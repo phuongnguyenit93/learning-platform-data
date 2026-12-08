@@ -1,10 +1,10 @@
-# Feature flag
+# Feature Flags
 
-**Feature flag** (cờ tính năng) là một cơ chế cho phép bật hoặc tắt một phần hành vi của ứng dụng bằng cấu hình hoặc quyết định tại runtime. Thay vì phải tạo một bản build mới mỗi khi muốn thay đổi tính năng đang hoạt động, hệ thống kiểm tra trạng thái flag rồi chọn nhánh xử lý tương ứng.
+A **feature flag** is a mechanism that enables or disables part of an application's behavior via configuration or runtime evaluation. Instead of creating a new build whenever active behavior needs to change, the system checks the flag state and branches accordingly.
 
-Trong chương **Phiên bản và di trú** của DSL, feature flag giúp triển khai thay đổi theo từng giai đoạn, thử nghiệm hành vi mới, chuyển đổi dần giữa hai implementation và khôi phục nhanh khi có sự cố. DSL có thể khai báo flag, default, điều kiện targeting, owner, thời hạn và cách xử lý khi flag không resolve được.
+Within the **Versioning and Migration** chapter for DSLs, feature flags enable phased rollouts, testing new behaviors, gradual transitions between two implementations, and rapid recovery during incidents. A DSL can declare flags, defaults, targeting rules, owners, expirations, and fallback behavior when a flag cannot be resolved.
 
-Ví dụ:
+Example:
 
 ~~~text
 feature "new-checkout" {
@@ -22,11 +22,11 @@ workflow Checkout {
 }
 ~~~
 
-Đây là cú pháp minh họa. Một hệ thống thực tế có thể lấy trạng thái flag từ file cấu hình, database, control plane hoặc dịch vụ quản lý flag. Điều quan trọng là quyết định flag phải có semantics rõ, được kiểm soát và quan sát được.
+This syntax is illustrative. A real system may fetch flag states from config files, databases, a control plane, or a dedicated flag service. What matters is that flag decisions have clear semantics, governance, and observability.
 
-## 1. Feature flag là gì?
+## 1. What Is a Feature Flag?
 
-Feature flag là một điều kiện cấu hình có tên, dùng để quyết định một tính năng hoặc một nhánh hành vi có được thực thi hay không.
+A feature flag is a named configuration condition controlling whether a feature or behavioral branch executes.
 
 ~~~text
 if featureEnabled("new-search") {
@@ -36,104 +36,104 @@ if featureEnabled("new-search") {
 }
 ~~~
 
-Flag có thể được thay đổi mà không cần thay đổi source code, tùy kiến trúc triển khai. Một flag đơn giản có thể chỉ là boolean; flag nâng cao có thể dùng targeting rule, percentage rollout hoặc segment.
+Depending on deployment architecture, flags can toggle without modifying source code. Simple flags are booleans; advanced flags support targeting rules, percentage rollouts, or segments.
 
-### 1.1. Flag và configuration
+### 1.1. Flags vs. Configuration
 
-Configuration thường mô tả giá trị hoặc cách ứng dụng vận hành, ví dụ timeout, endpoint hoặc số worker. Feature flag tập trung vào việc chọn hành vi hoặc phiên bản tính năng.
+General configuration describes operational parameters such as timeouts, endpoints, or worker counts. Feature flags focus on selecting features or behavioral versions.
 
-Một feature flag cũng là configuration, nhưng có vòng đời và yêu cầu quản trị riêng.
+A feature flag is a form of configuration, yet carries dedicated lifecycle and governance requirements.
 
-### 1.2. Flag và release
+### 1.2. Flags vs. Releases
 
-Release là phiên bản phần mềm đã được đóng gói và phát hành. Feature flag cho phép code mới có mặt trong release nhưng chỉ được bật cho một nhóm người dùng hoặc môi trường.
+A release is a packaged, published software version. Feature flags let new code ship in a release while remaining enabled only for selected users or environments.
 
-Điều này tách thời điểm deploy code khỏi thời điểm công bố tính năng.
+This decouples code deployment from feature release.
 
-### 1.3. Flag và permission
+### 1.3. Flags vs. Permissions
 
-Feature flag quyết định tính năng có được cung cấp theo rollout policy hay không. Permission hoặc authorization quyết định một principal có quyền thực hiện hành động hay không.
+Feature flags govern whether a feature is offered under a rollout policy. Permissions or authorization govern whether a principal is allowed to perform an action.
 
-Không dùng feature flag thay thế kiểm tra quyền truy cập. Một tính năng đang bật vẫn phải xác thực và authorize request.
+Never substitute feature flags for access control checks. An enabled feature must still authenticate and authorize requests.
 
-### 1.4. Flag và experiment
+### 1.4. Flags vs. Experiments
 
-Experiment thường phân chia người dùng vào các biến thể để đo tác động. Feature flag có thể cung cấp cơ chế phân nhóm, nhưng experiment còn cần assignment stability, metric, hypothesis và phân tích kết quả.
+Experiments split users into variants to measure impact. Feature flags can supply the bucketing mechanism, though experiments additionally need assignment stability, metrics, hypotheses, and statistical analysis.
 
-## 2. Vì sao cần feature flag?
+## 2. Why Use Feature Flags?
 
-Feature flag giúp giảm rủi ro khi thay đổi phần mềm và hỗ trợ nhiều quy trình phát hành.
+Feature flags lower software change risk and support flexible release workflows.
 
-Các mục đích phổ biến:
+Common goals include:
 
-- Deploy code trước khi bật tính năng cho người dùng.
-- Rollout theo môi trường hoặc nhóm người dùng.
-- Bật dần cho tỷ lệ traffic tăng lên.
-- Thử nghiệm hai hoặc nhiều biến thể.
-- Tắt nhanh tính năng gặp sự cố.
-- Chuyển từ implementation cũ sang implementation mới.
-- Hỗ trợ migration schema hoặc backend.
-- Bật tính năng nội bộ cho nhóm thử nghiệm.
-- Quản lý feature có điều kiện theo tenant hoặc region.
+- Deploying code before exposing the feature to users.
+- Rolling out by environment or user cohort.
+- Gradually ramping traffic percentages.
+- Testing two or more variants.
+- Quickly disabling misbehaving features.
+- Transitioning from a legacy implementation to a new one.
+- Supporting schema or backend migrations.
+- Enabling internal preview features for test groups.
+- Managing conditional features per tenant or region.
 
-### 2.1. Decouple deploy và release
+### 2.1. Decoupling Deploy and Release
 
-Deploy đưa code vào môi trường. Release làm tính năng có hiệu lực với người dùng. Flag cho phép hai hoạt động này diễn ra ở thời điểm khác nhau.
+Deployment pushes code to an environment. Release exposes the feature to users. Flags allow those two events to happen independently.
 
-### 2.2. Controlled rollout
+### 2.2. Controlled Rollouts
 
-Thay vì bật cho toàn bộ người dùng, có thể bắt đầu với internal users, sau đó một tỷ lệ nhỏ, rồi tăng dần nếu metrics ổn định.
+Rather than enabling for everyone at once, start with internal users, expand to a small percentage, and ramp up as metrics stay healthy.
 
-### 2.3. Fast rollback behavior
+### 2.3. Fast Rollback Behavior
 
-Nếu nhánh mới gây lỗi, flag có thể được tắt để quay về nhánh cũ mà không cần build và deploy lại, miễn là nhánh cũ vẫn còn trong code và tương thích dữ liệu.
+If the new branch misbehaves, toggling the flag off reverts to the legacy branch without rebuilding or redeploying—provided the old branch remains present and data-compatible.
 
-### 2.4. Migration safety
+### 2.4. Migration Safety
 
-Trong migration, flag có thể điều khiển việc đọc hoặc ghi qua implementation mới, giúp chuyển đổi từng bước và quan sát kết quả.
+During migrations, flags govern reads or writes against the new implementation, allowing step-by-step transitions and observation.
 
-## 3. Các loại feature flag
+## 3. Types of Feature Flags
 
-Không phải flag nào cũng có cùng mục đích hoặc vòng đời.
+Not all flags share the same purpose or lifespan.
 
-| Loại | Mục đích | Vòng đời thường gặp |
+| Type | Purpose | Typical lifespan |
 |---|---|---|
-| Release flag | Giữ tính năng chưa công bố | Ngắn hạn |
-| Experiment flag | Chia traffic giữa các biến thể | Theo experiment |
-| Operational flag | Điều khiển hành vi vận hành | Có thể dài hạn |
-| Kill switch | Tắt nhanh một tính năng hoặc dependency | Cần luôn sẵn sàng |
-| Permission flag | Bật khả năng theo gói hoặc entitlement | Dài hạn, cần kiểm tra quyền riêng |
-| Migration flag | Điều khiển chuyển đổi dữ liệu hoặc implementation | Có giai đoạn kết thúc |
+| Release flag | Hide unreleased features | Short-lived |
+| Experiment flag | Split traffic across variants | Duration of experiment |
+| Operational flag | Tune operational behavior | Potentially long-lived |
+| Kill switch | Rapidly disable a feature or dependency | Always ready |
+| Permission flag | Enable capabilities by plan or entitlement | Long-lived; needs separate authz check |
+| Migration flag | Control data or implementation cutovers | Bounded end state |
 
-### 3.1. Release flag
+### 3.1. Release Flags
 
-Release flag giữ code mới ở trạng thái tắt cho đến khi đội phát hành sẵn sàng công bố.
+Release flags keep unfinished or unannounced code disabled until the launch team is ready.
 
-### 3.2. Experiment flag
+### 3.2. Experiment Flags
 
-Experiment flag phân phối người dùng vào control và treatment group. Assignment cần ổn định để một người không liên tục đổi biến thể giữa các request.
+Experiment flags assign users to control and treatment groups. Assignment must stay sticky so a user does not flip variants across requests.
 
-### 3.3. Operational flag
+### 3.3. Operational Flags
 
-Operational flag cho phép vận hành điều chỉnh hành vi, ví dụ giảm số worker hoặc tắt một integration đang gặp lỗi.
+Operational flags let operators tune runtime behavior, such as reducing worker concurrency or disabling an unhealthy integration.
 
-### 3.4. Kill switch
+### 3.4. Kill Switches
 
-Kill switch ưu tiên khả năng tắt nhanh. Cần thiết kế đường đọc flag tin cậy và default an toàn khi control plane không truy cập được.
+Kill switches prioritize rapid shutoff. They need highly reliable evaluation paths and safe defaults if the control plane is unreachable.
 
-### 3.5. Migration flag
+### 3.5. Migration Flags
 
-Migration flag điều khiển đọc/ghi giữa hệ thống cũ và mới, hoặc chuyển traffic giữa hai phiên bản backend.
+Migration flags direct reads/writes between old and new systems or shift traffic between backend versions.
 
-### 3.6. Permission và entitlement
+### 3.6. Permissions and Entitlements
 
-Một entitlement flag có thể biểu diễn tính năng nằm trong gói dịch vụ nào. Tuy nhiên, authorization vẫn phải được thực hiện ở backend; trạng thái hiển thị UI không phải ranh giới bảo mật.
+An entitlement flag may represent which service tier includes a feature. However, authorization must still be enforced on the backend; UI visibility is never a security boundary.
 
-## 4. Boolean flag và multi-variant flag
+## 4. Boolean Flags and Multi-Variant Flags
 
-Boolean flag có hai trạng thái: enabled và disabled. Multi-variant flag trả về một trong nhiều biến thể.
+Boolean flags have two states: enabled and disabled. Multi-variant flags return one of several variants.
 
-### 4.1. Boolean flag
+### 4.1. Boolean Flags
 
 ~~~text
 feature "new-invoice" {
@@ -141,9 +141,9 @@ feature "new-invoice" {
 }
 ~~~
 
-Boolean phù hợp khi chỉ cần chọn giữa hành vi mới và cũ.
+Booleans fit straightforward choices between new and legacy behavior.
 
-### 4.2. Multi-variant flag
+### 4.2. Multi-Variant Flags
 
 ~~~text
 feature "search-layout" {
@@ -152,11 +152,11 @@ feature "search-layout" {
 }
 ~~~
 
-Multi-variant flag có thể dùng cho experiment hoặc gradual migration. Cần định nghĩa variant mặc định và behavior khi nhận giá trị không hợp lệ.
+Multi-variant flags support experiments or staged migrations. Define the default variant and behavior when an unknown variant is received.
 
-### 4.3. Typed flag
+### 4.3. Typed Flags
 
-Một flag có thể trả số, string hoặc cấu hình có kiểu. Ví dụ:
+A flag can return numbers, strings, or typed configuration values. Example:
 
 ~~~text
 feature "search-limit" {
@@ -165,15 +165,15 @@ feature "search-limit" {
 }
 ~~~
 
-Typed flag cần schema, range và validation để tránh giá trị runtime không tương thích.
+Typed flags require schemas, ranges, and validation to prevent incompatible runtime values.
 
-### 4.4. Không dùng flag thay cho mọi config
+### 4.4. Do Not Turn Every Config into a Flag
 
-Nếu một giá trị thay đổi liên tục và không biểu diễn một quyết định tính năng, có thể phù hợp hơn với configuration thông thường. Quá nhiều flag làm tăng nhánh code và chi phí quản trị.
+If a value changes continuously and does not represent a feature toggle, regular configuration is more appropriate. Flag proliferation multiplies code branches and governance overhead.
 
-## 5. Khai báo flag trong DSL
+## 5. Declaring Flags in a DSL
 
-DSL có thể cung cấp declaration block để định nghĩa flag và metadata.
+A DSL can provide declaration blocks defining flags and metadata.
 
 ~~~text
 feature "new-checkout" {
@@ -186,39 +186,39 @@ feature "new-checkout" {
 }
 ~~~
 
-### 5.1. Flag key
+### 5.1. Flag Keys
 
-Flag key cần duy nhất trong namespace hoặc project. Nên dùng tên mô tả tính năng hoặc mục đích, tránh tên chung như flag1.
+Flag keys must be unique within a namespace or project. Use descriptive names tied to the feature or intent, avoiding generic names like `flag1`.
 
 ### 5.2. Description
 
-Description giải thích flag điều khiển hành vi nào và phạm vi tác động.
+Descriptions explain which behavior the flag controls and its blast radius.
 
 ### 5.3. Owner
 
-Owner là nhóm hoặc người chịu trách nhiệm bật/tắt, xử lý sự cố và dọn flag sau khi hoàn thành.
+The owner is the team or individual responsible for toggling, incident response, and cleanup once rollout completes.
 
 ### 5.4. Category
 
-Category giúp phân biệt release, experiment, operational và migration flag.
+Categories distinguish release, experiment, operational, and migration flags.
 
 ### 5.5. Expiration
 
-Expiration hoặc review date nhắc owner đánh giá flag. Ngày hết hạn không nên tự động xóa flag khi việc xóa có thể thay đổi behavior ngoài dự kiến.
+Expiration or review dates remind owners to evaluate flags. Expirations should not auto-delete flags if deletion could unexpectedly alter live behavior.
 
-### 5.6. Default value
+### 5.6. Default Value
 
-Default cần được định nghĩa tường minh. Nếu provider không truy cập được, runtime phải có fallback policy rõ ràng.
+Defaults must be declared explicitly. If the flag provider is unreachable, the runtime needs a deterministic fallback policy.
 
 ### 5.7. Scope
 
-Flag có thể có scope global, environment, tenant, user hoặc request. Scope quyết định flag áp dụng cho đối tượng nào và precedence ra sao.
+Flags may be scoped globally or per environment, tenant, user, or request. Scopes determine targeting eligibility and precedence.
 
-## 6. Đánh giá trạng thái flag
+## 6. Evaluating Flag State
 
-Runtime cần có một API hoặc expression để lấy trạng thái flag.
+Runtimes expose an API or expression to query flag states.
 
-Ví dụ:
+Example:
 
 ~~~text
 if featureEnabled("new-checkout") {
@@ -226,17 +226,17 @@ if featureEnabled("new-checkout") {
 }
 ~~~
 
-### 6.1. Boolean evaluation
+### 6.1. Boolean Evaluation
 
-Hàm evaluation trả true hoặc false theo configuration và targeting rule.
+Evaluation returns `true` or `false` per configuration and targeting rules.
 
-### 6.2. Typed evaluation
+### 6.2. Typed Evaluation
 
-Với multi-variant flag, runtime trả variant hoặc typed value. Caller cần xử lý default và unknown variant.
+For multi-variant flags, the runtime returns the selected variant or typed value. Callers must handle defaults and unknown variants.
 
-### 6.3. Evaluation context
+### 6.3. Evaluation Context
 
-Evaluation context có thể gồm:
+An evaluation context may contain:
 
 - Environment.
 - Tenant ID.
@@ -244,27 +244,27 @@ Evaluation context có thể gồm:
 - Region.
 - Account plan.
 - Application version.
-- Request attributes được phép dùng.
+- Approved request attributes.
 
-Context chỉ nên chứa dữ liệu cần thiết. Không đưa PII hoặc secret vào targeting context nếu không có lý do và kiểm soát phù hợp.
+Include only necessary fields. Never inject PII or secrets into targeting contexts without justification and safeguards.
 
-### 6.4. Stable identity
+### 6.4. Stable Identity
 
-Percentage rollout thường cần một key ổn định như user ID hoặc tenant ID. Nếu dùng random value mới cho mỗi request, cùng người dùng có thể liên tục nhận kết quả khác nhau.
+Percentage rollouts require a stable key such as user ID or tenant ID. Generating fresh random values per request causes the same user to bounce between variants.
 
-### 6.5. Evaluation consistency
+### 6.5. Evaluation Consistency
 
-Trong một request hoặc transaction, các lần đọc cùng flag có thể cần trả cùng kết quả. Runtime nên quy định snapshot hoặc evaluation consistency.
+Within a single request or transaction, repeated reads of the same flag may need identical results. Runtimes should define snapshot or per-request evaluation consistency.
 
-### 6.6. Evaluation result metadata
+### 6.6. Evaluation Result Metadata
 
-Ngoài giá trị, engine có thể trả reason hoặc metadata như rule nào match, variant được chọn và configuration version. Metadata này hỗ trợ diagnostics nhưng cần redaction.
+Alongside the value, the engine can return reasons or metadata such as matched rule, selected variant, and config revision. Metadata aids diagnostics but requires redaction.
 
-## 7. Targeting rule
+## 7. Targeting Rules
 
-Targeting rule xác định đối tượng nào được bật flag.
+Targeting rules specify which subjects receive the flag.
 
-Ví dụ:
+Example:
 
 ~~~text
 feature "new-checkout" {
@@ -277,39 +277,39 @@ feature "new-checkout" {
 }
 ~~~
 
-### 7.1. Environment targeting
+### 7.1. Environment Targeting
 
-Flag có thể bật ở development và staging trước khi bật ở production.
+Enable flags in development and staging before enabling in production.
 
-### 7.2. User targeting
+### 7.2. User Targeting
 
-Có thể bật cho internal user hoặc tester. Cần dùng identity được xác thực từ backend.
+Target internal users or testers using backend-authenticated identities.
 
-### 7.3. Tenant targeting
+### 7.3. Tenant Targeting
 
-Bật tính năng cho một số tenant giúp rollout theo khách hàng hoặc tổ chức.
+Enabling features for specific tenants supports customer-by-customer or organization-level rollouts.
 
-### 7.4. Region targeting
+### 7.4. Region Targeting
 
-Một tính năng có thể được bật theo region khi dependency hoặc regulatory requirement khác nhau.
+Features may roll out regionally when dependencies or regulatory rules differ.
 
-### 7.5. Attribute targeting
+### 7.5. Attribute Targeting
 
-Rule có thể dựa trên account plan, client version hoặc thuộc tính nghiệp vụ. Cần validate attribute source và tránh cho client tự gửi giá trị có thể giả mạo.
+Rules may evaluate account plans, client versions, or business attributes. Validate attribute sources and never trust spoofable client-supplied claims.
 
-### 7.6. Rule precedence
+### 7.6. Rule Precedence
 
-Nếu nhiều rule cùng match, DSL cần quy định thứ tự ưu tiên, first-match hoặc cách kết hợp. Nếu không, cùng context có thể tạo kết quả không rõ ràng.
+When multiple rules match, the DSL must define priority order, first-match, or combination rules. Otherwise, identical contexts yield nondeterministic results.
 
-### 7.7. Default rule
+### 7.7. Default Rule
 
-Phải có kết quả khi không rule nào match. Default thường được định nghĩa ở flag declaration hoặc policy riêng.
+A fallback outcome must exist when no targeting rule matches, usually taken from the flag declaration or a default policy.
 
-## 8. Percentage rollout
+## 8. Percentage Rollouts
 
-Percentage rollout bật flag cho một tỷ lệ đối tượng.
+Percentage rollouts activate a flag for a slice of subjects.
 
-Ví dụ:
+Example:
 
 ~~~text
 feature "new-search" {
@@ -321,37 +321,37 @@ feature "new-search" {
 }
 ~~~
 
-### 8.1. Deterministic bucketing
+### 8.1. Deterministic Bucketing
 
-Runtime có thể hash flag key cùng stable identity để đưa đối tượng vào bucket. Cùng identity và cùng rollout configuration sẽ cho bucket ổn định.
+The runtime hashes the flag key together with a stable identity to assign a bucket. Identical identity and rollout config yield consistent buckets.
 
-### 8.2. Tăng dần tỷ lệ
+### 8.2. Gradual Ramp-Up
 
-Một rollout có thể đi từ 1%, 5%, 10%, 25%, 50% đến 100%. Mỗi bước cần có tiêu chí quan sát và điều kiện dừng.
+A rollout may step through 1%, 5%, 10%, 25%, 50%, and 100%, with observation windows and stop conditions at each step.
 
 ### 8.3. Stickiness
 
-Stickiness xác định đơn vị được phân nhóm: user, tenant, session hoặc device. Chọn key phù hợp với phạm vi trải nghiệm cần ổn định.
+Stickiness defines the bucketing unit: user, tenant, session, or device. Pick a key matching the scope where consistency matters.
 
-### 8.4. Bucket stability
+### 8.4. Bucket Stability
 
-Thay đổi thuật toán hash, salt hoặc bucketing key có thể làm người dùng đổi nhóm. Cần version thuật toán nếu assignment phải ổn định qua release.
+Changing hash algorithms, salts, or bucketing keys shifts users across buckets. Version bucketing algorithms whenever assignments must stay stable across releases.
 
-### 8.5. Percentage không phải sample size
+### 8.5. Percentage Is Not Sample Size
 
-Tỷ lệ 10% không bảo đảm đủ số người dùng cho phân tích thống kê. Experiment cần tính sample size và thời gian chạy.
+10% traffic does not guarantee statistical power. Experiments must compute sample sizes and runtime durations independently.
 
-### 8.6. Rollout và capacity
+### 8.6. Rollout and Capacity
 
-Tăng traffic đến backend mới có thể làm quá tải hệ thống dù tỷ lệ phần trăm có vẻ nhỏ. Cần quan sát capacity và dependency load.
+Shifting traffic to a new backend can overload it even at low percentages. Monitor capacity and downstream load throughout ramp-up.
 
-## 9. Experiment và variant assignment
+## 9. Experiments and Variant Assignment
 
-Experiment sử dụng flag để phân phối các nhóm đối tượng vào những biến thể khác nhau.
+Experiments use flags to route subjects into distinct variants.
 
-### 9.1. Control và treatment
+### 9.1. Control and Treatment
 
-Control là trải nghiệm chuẩn; treatment là biến thể đang được đánh giá.
+Control is the baseline experience; treatment is the candidate variant under evaluation.
 
 ~~~text
 experiment "checkout-button" {
@@ -364,121 +364,121 @@ experiment "checkout-button" {
 }
 ~~~
 
-### 9.2. Mutually exclusive experiment
+### 9.2. Mutually Exclusive Experiments
 
-Nếu một người dùng tham gia nhiều experiment có thể ảnh hưởng lẫn nhau, cần namespace hoặc layer để quản lý assignment.
+When users entering multiple concurrent experiments could confound results, use namespaces or layers to isolate assignments.
 
-### 9.3. Assignment persistence
+### 9.3. Assignment Persistence
 
-Lưu assignment hoặc dùng deterministic bucketing để cùng người dùng tiếp tục ở một variant trong thời gian experiment.
+Persist assignments or use deterministic bucketing so users remain in one variant throughout the experiment.
 
-### 9.4. Exposure event
+### 9.4. Exposure Events
 
-Ghi exposure khi người dùng thực sự được hiển thị hoặc sử dụng treatment, không chỉ khi runtime evaluate flag.
+Record exposure only when a user actually encounters or uses the treatment, not merely whenever the runtime evaluates the flag.
 
-### 9.5. Metric
+### 9.5. Metrics
 
-Experiment cần xác định metric chính, guardrail metric, population và thời gian quan sát trước khi chạy.
+Define primary metrics, guardrail metrics, target populations, and observation windows before starting an experiment.
 
-### 9.6. Không thay đổi biến thể giữa chừng tùy tiện
+### 9.6. Avoid Arbitrary Mid-Flight Variant Edits
 
-Thay tỷ lệ hoặc variant mapping giữa experiment có thể làm assignment thay đổi và ảnh hưởng tính hợp lệ của kết quả. Cần ghi lại configuration revision.
+Altering ratios or variant mappings mid-experiment shifts assignments and invalidates results. Record configuration revisions.
 
-## 10. Flag evaluation và cache
+## 10. Flag Evaluation and Caching
 
-Flag provider có thể nằm trong process hoặc ở dịch vụ từ xa. Cache giúp giảm network call nhưng ảnh hưởng thời gian cập nhật.
+Flag providers may run in-process or remotely. Caching cuts network overhead at the cost of propagation delay.
 
-### 10.1. Local evaluation
+### 10.1. Local Evaluation
 
-Runtime giữ snapshot flag configuration trong memory và evaluate tại chỗ. Cách này giảm latency và phụ thuộc network khi xử lý request.
+The runtime holds a config snapshot in memory and evaluates locally, reducing latency and eliminating per-request network calls.
 
-### 10.2. Remote evaluation
+### 10.2. Remote Evaluation
 
-Runtime gửi context đến service quản lý flag và nhận kết quả. Cách này tập trung policy nhưng tăng network dependency và latency.
+The runtime sends context to a flag service and receives decisions. This centralizes policy but adds latency and network coupling.
 
 ### 10.3. Polling
 
-SDK có thể định kỳ lấy configuration mới. Polling đơn giản nhưng thay đổi có độ trễ đến chu kỳ tiếp theo.
+SDKs fetch updated configurations periodically. Polling is simple, though updates lag until the next interval.
 
-### 10.4. Streaming update
+### 10.4. Streaming Updates
 
-Provider có thể đẩy thay đổi đến client qua stream hoặc event channel. Cần reconnect, ordering và snapshot recovery.
+Providers push updates over streams or event channels. Implement reconnection, ordering, and snapshot recovery.
 
 ### 10.5. Cache TTL
 
-TTL xác định thời gian snapshot được xem là còn hiệu lực. TTL ngắn giúp cập nhật nhanh nhưng tăng tải provider.
+TTL governs how long snapshots remain valid. Short TTLs speed up updates while increasing provider load.
 
-### 10.6. Stale configuration
+### 10.6. Stale Configurations
 
-Khi provider unavailable, runtime có thể tiếp tục dùng last-known-good configuration hoặc fallback. Policy phải được chọn theo mức độ rủi ro của flag.
+When the provider is unreachable, runtimes may retain last-known-good snapshots or fall back. Choose policies according to each flag's risk profile.
 
-### 10.7. Cache invalidation
+### 10.7. Cache Invalidation
 
-Configuration revision hoặc version giúp runtime biết snapshot nào mới hơn và tránh áp dụng event cũ sau event mới.
+Configuration revisions or version numbers let runtimes detect newer snapshots and discard out-of-order stale events.
 
-## 11. Failure mode và default behavior
+## 11. Failure Modes and Default Behavior
 
-Feature flag là dependency của ứng dụng. Runtime cần xử lý khi không đọc được provider hoặc nhận configuration không hợp lệ.
+Feature flags are application dependencies. Runtimes must handle unreachable providers and malformed configurations gracefully.
 
-### 11.1. Provider unavailable
+### 11.1. Provider Unavailable
 
-Các tình huống gồm network timeout, DNS failure, authentication failure, service outage hoặc client chưa load snapshot.
+Failure scenarios include network timeouts, DNS failures, authentication failures, service outages, or startup before initial snapshot load.
 
-### 11.2. Fail open và fail closed
+### 11.2. Fail Open vs. Fail Closed
 
-Fail open cho phép tính năng tiếp tục bật hoặc request tiếp tục đi qua khi evaluation lỗi. Fail closed chọn trạng thái an toàn hơn, thường là disabled hoặc từ chối thao tác.
+Fail open keeps the feature active or permits requests to proceed on evaluation errors. Fail closed selects the safer state—typically disabled or denying the action.
 
-Không có default đúng cho mọi flag. Ví dụ:
+No single default fits every flag:
 
-- Một giao diện mới có thể fallback về UI cũ.
-- Một thao tác ghi dữ liệu mới có thể cần fail closed.
-- Một kill switch cho dependency quan trọng cần có đường tắt đáng tin cậy.
+- A new UI can fall back to the legacy UI.
+- A new data-writing path may need to fail closed.
+- A kill switch for a critical dependency needs a reliable shutoff path.
 
-### 11.3. Last-known-good
+### 11.3. Last-Known-Good
 
-Runtime có thể giữ snapshot hợp lệ cuối cùng. Cần ghi tuổi snapshot và cảnh báo khi quá cũ.
+Runtimes may keep the last valid snapshot in memory or on disk. Track snapshot age and alert when stale beyond limits.
 
-### 11.4. Unknown flag
+### 11.4. Unknown Flags
 
-Nếu code hỏi flag không được khai báo, runtime cần quy định trả default, báo warning hoặc fail. Với môi trường phát triển, warning có thể giúp phát hiện typo sớm.
+When code queries an undeclared flag, define whether the runtime returns a default, logs a warning, or fails. Warnings in development catch typos early.
 
-### 11.5. Type mismatch
+### 11.5. Type Mismatches
 
-Nếu provider trả string cho flag được khai báo Boolean, runtime cần reject hoặc dùng default theo policy. Không ép kiểu ngầm nếu có thể tạo behavior bất ngờ.
+If the provider supplies a string for a flag declared `Boolean`, reject or fall back per policy. Never silently coerce types if doing so causes surprising behavior.
 
-### 11.6. Deterministic fallback
+### 11.6. Deterministic Fallbacks
 
-Fallback phải ổn định và được ghi trong declaration hoặc policy. Không nên để mỗi service tự chọn một giá trị fallback khác nhau.
+Fallbacks must be deterministic and codified in declarations or policies—never chosen ad hoc differently by each service.
 
-## 12. Kill switch và operational control
+## 12. Kill Switches and Operational Control
 
-Kill switch là flag được thiết kế để tắt nhanh một hành vi có rủi ro hoặc một dependency đang gặp sự cố.
+Kill switches are flags engineered to shut off risky behaviors or failing dependencies rapidly.
 
-### 12.1. Emergency disable
+### 12.1. Emergency Disable
 
-Kill switch có thể tắt một integration, một endpoint, một workflow hoặc một nhánh xử lý tốn tài nguyên.
+Kill switches can disable integrations, endpoints, workflows, or resource-intensive branches.
 
-### 12.2. Fast propagation
+### 12.2. Fast Propagation
 
-Với kill switch, thời gian từ lúc operator thay đổi đến lúc mọi instance nhận trạng thái mới cần được xác định. Polling chậm có thể không phù hợp với sự cố cần phản ứng nhanh.
+Define propagation SLA from operator action to every running instance. Slow polling loops may be unacceptable during fast-moving incidents.
 
-### 12.3. Local emergency override
+### 12.3. Local Emergency Overrides
 
-Một runtime có thể hỗ trợ override cục bộ khi control plane không truy cập được. Quyền override cần giới hạn, ghi audit và có cơ chế tự hết hạn.
+Runtimes can support local overrides when the control plane is unreachable. Restrict override permissions, audit usage, and enforce automatic expiration.
 
-### 12.4. Fail-safe default
+### 12.4. Fail-Safe Defaults
 
-Default của kill switch cần được chọn theo rủi ro. Nếu flag điều khiển một hành động nguy hiểm, khi không thể xác định trạng thái có thể cần dừng hành động.
+Choose kill-switch defaults by risk. If a flag guards a hazardous operation, uncertain states should halt execution.
 
-### 12.5. Test kill switch
+### 12.5. Testing Kill Switches
 
-Đường tắt phải được kiểm tra định kỳ. Một kill switch chưa từng được thử có thể thất bại đúng lúc cần dùng.
+Exercise kill switches periodically. An untested shutoff path often fails precisely when an incident hits.
 
-## 13. Feature flag trong migration
+## 13. Feature Flags in Migrations
 
-Migration thường yêu cầu chuyển dần từ implementation hoặc data model cũ sang mới. Flag giúp điều khiển từng bước.
+Migrations often require shifting gradually from legacy implementations or data models to new ones. Flags orchestrate each phase.
 
-### 13.1. Branch migration
+### 13.1. Branch Migration
 
 ~~~text
 if featureEnabled("new-pricing-engine") {
@@ -488,60 +488,60 @@ if featureEnabled("new-pricing-engine") {
 }
 ~~~
 
-### 13.2. Shadow read
+### 13.2. Shadow Reads
 
-Hệ thống có thể đọc bằng implementation mới nhưng vẫn dùng kết quả cũ để phục vụ request. Kết quả mới được so sánh và ghi nhận để đánh giá.
+Execute reads via the new implementation while serving requests with the legacy result, logging discrepancies for evaluation.
 
-### 13.3. Dual write
+### 13.3. Dual Writes
 
-Trong một số migration, ứng dụng ghi vào hệ thống cũ và mới. Cần xác định thứ tự ghi, xử lý partial failure, idempotency và reconciliation.
+Some migrations write to both old and new systems. Define write ordering, partial-failure handling, idempotency, and reconciliation.
 
-### 13.4. Read switch
+### 13.4. Read Switch
 
-Sau khi dữ liệu mới được đồng bộ và xác minh, flag có thể chuyển read path sang datastore mới.
+Once new data is synchronized and verified, flip the flag to route reads to the new datastore.
 
-### 13.5. Write switch
+### 13.5. Write Switch
 
-Write path có thể được chuyển sau khi đã có kế hoạch rollback và xác nhận compatibility.
+Shift the write path once rollback plans are ready and compatibility is confirmed.
 
-### 13.6. Remove legacy path
+### 13.6. Removing Legacy Paths
 
-Khi migration hoàn tất và ổn định, xóa flag cùng implementation cũ. Không để hai đường xử lý tồn tại vô thời hạn nếu không còn nhu cầu.
+When migration finishes and stabilizes, delete both the flag and the old implementation. Never leave dual code paths lingering indefinitely without need.
 
-## 14. Backward compatibility và data compatibility
+## 14. Backward Compatibility and Data Compatibility
 
-Tắt một flag không đảm bảo hệ thống quay lại trạng thái cũ nếu dữ liệu đã được ghi theo schema mới.
+Disabling a flag will not restore system health if data has already been written in a new schema.
 
-### 14.1. Expand-and-contract
+### 14.1. Expand-and-Contract
 
-Một migration an toàn thường có các giai đoạn:
+Safe migrations generally follow four stages:
 
-1. Expand: thêm field hoặc schema mới nhưng vẫn hỗ trợ schema cũ.
-2. Migrate: chuyển dữ liệu và cập nhật consumer.
-3. Switch: chuyển traffic sang implementation mới.
-4. Contract: loại bỏ field hoặc code cũ sau khi không còn consumer.
+1. Expand: add new fields or schemas while keeping legacy schema support.
+2. Migrate: backfill data and update consumers.
+3. Switch: route traffic to the new implementation.
+4. Contract: delete old fields or code once zero consumers remain.
 
-### 14.2. Read compatibility
+### 14.2. Read Compatibility
 
-Code mới có thể đọc cả schema cũ và mới trong giai đoạn chuyển đổi. Reference và migration plan cần xác định mapping.
+New code can read both old and new schemas during transitions. References and migration plans must specify mappings.
 
-### 14.3. Write compatibility
+### 14.3. Write Compatibility
 
-Nếu cả code cũ và mới cùng ghi, phải bảo đảm format và invariant tương thích. Dual write không tự động bảo đảm consistency.
+If old and new code write concurrently, formats and invariants must stay compatible. Dual writes alone do not guarantee consistency.
 
-### 14.4. Rollback compatibility
+### 14.4. Rollback Compatibility
 
-Trước khi bật flag, cần xác định có thể tắt lại hay không. Nếu code mới đã ghi dữ liệu mà code cũ không đọc được, rollback chỉ bằng flag có thể không an toàn.
+Before enabling a flag, verify whether disabling it remains safe. If new code writes records unreadable by old code, flag-based rollback is unsafe.
 
-### 14.5. Irreversible migration
+### 14.5. Irreversible Migrations
 
-Nếu migration không thể đảo ngược, cần có backup, recovery plan và approval phù hợp trước khi chuyển traffic.
+If a migration cannot be reversed, secure backups, recovery plans, and approvals before shifting traffic.
 
-## 15. Flag dependency và composition
+## 15. Flag Dependencies and Composition
 
-Một tính năng có thể phụ thuộc nhiều flag hoặc capability khác.
+A feature may depend on other flags or capabilities.
 
-### 15.1. Flag dependency
+### 15.1. Flag Dependencies
 
 ~~~text
 feature "new-checkout" {
@@ -549,9 +549,9 @@ feature "new-checkout" {
 }
 ~~~
 
-Nếu new-payment-api bị tắt, new-checkout không được bật.
+If `new-payment-api` is off, `new-checkout` must not activate.
 
-### 15.2. Dependency graph
+### 15.2. Dependency Graphs
 
 ~~~text
 new-checkout
@@ -563,13 +563,13 @@ new-payment-api
 payment-token-v2
 ~~~
 
-### 15.3. Cycle detection
+### 15.3. Cycle Detection
 
-Flag dependency không nên tạo vòng lặp. Compiler hoặc configuration validator có thể phát hiện cycle và báo lỗi.
+Flag dependencies must stay acyclic. Compilers or config validators should detect and reject cycles.
 
-### 15.4. Composite flag
+### 15.4. Composite Flags
 
-Composite flag có thể được tính từ nhiều điều kiện:
+Composite conditions combine multiple flags and context checks:
 
 ~~~text
 checkoutAvailable =
@@ -578,36 +578,36 @@ checkoutAvailable =
     and environment != "maintenance"
 ~~~
 
-### 15.5. Evaluation order
+### 15.5. Evaluation Order
 
-Nếu dependency có side effect hoặc provider call, cần xác định evaluation order. Tốt hơn nên giữ evaluation thuần và dùng snapshot configuration.
+If dependencies invoke provider calls or side effects, specify evaluation order. Better yet, keep evaluations pure against snapshot configurations.
 
-### 15.6. Avoid flag explosion
+### 15.6. Avoiding Flag Explosion
 
-Quá nhiều flag phụ thuộc lẫn nhau làm behavior khó dự đoán. Có thể gom các điều kiện liên quan vào một capability hoặc policy có tên rõ ràng.
+Deeply interdependent flags make behavior hard to predict. Consolidate related conditions into clearly named capabilities or policies.
 
-## 16. Flag governance và lifecycle
+## 16. Flag Governance and Lifecycle
 
-Feature flag cần owner và kế hoạch kết thúc. Flag tồn tại quá lâu làm tăng số nhánh code và độ phức tạp kiểm thử.
+Flags require owners and retirement plans. Long-lived temporary flags multiply code paths and test complexity.
 
-### 16.1. Flag inventory
+### 16.1. Flag Inventory
 
-Một registry có thể lưu:
+A registry may track:
 
 - Key.
 - Description.
 - Owner.
 - Category.
-- Created date.
-- Expiration hoặc review date.
+- Creation date.
+- Expiration or review date.
 - Default.
 - Current state.
 - Environment scope.
-- Related release hoặc migration.
+- Related release or migration.
 
-### 16.2. Lifecycle states
+### 16.2. Lifecycle States
 
-Một vòng đời phổ biến:
+A common lifecycle:
 
 ~~~text
 Proposed
@@ -625,216 +625,216 @@ Cleanup scheduled
 Removed
 ~~~
 
-Experiment có thể có trạng thái hoàn tất hoặc archived. Operational flag có thể có vòng đời dài hơn nhưng vẫn cần owner và review.
+Experiments may enter completed or archived states. Operational flags live longer yet still need owners and periodic reviews.
 
 ### 16.3. Expiration
 
-Expiration date là tín hiệu yêu cầu review hoặc cleanup. Hệ thống có thể cảnh báo owner khi đến hạn.
+Expiration dates prompt review or cleanup. Systems can notify owners when deadlines arrive.
 
-### 16.4. Stale flag
+### 16.4. Stale Flags
 
-Flag stale là flag không còn cần thiết nhưng vẫn tồn tại trong code hoặc registry. Stale flag làm tăng test matrix và tạo nhánh không được quan sát.
+Stale flags are obsolete flags lingering in code or registries. They bloat test matrices and leave unmonitored branches behind.
 
-### 16.5. Ownership transfer
+### 16.5. Ownership Transfer
 
-Khi team hoặc service owner thay đổi, cần chuyển ownership của flag để không bị bỏ quên.
+When team or service ownership shifts, transfer flag ownership so flags are not orphaned.
 
-### 16.6. Change approval
+### 16.6. Change Approvals
 
-Flag ảnh hưởng thanh toán, bảo mật hoặc dữ liệu quan trọng có thể cần approval trước khi bật ở production.
+Flags affecting billing, security, or critical data may require peer approval before toggling in production.
 
-## 17. Audit và change history
+## 17. Audits and Change History
 
-Thay đổi flag có thể làm thay đổi behavior của ứng dụng mà không cần deploy code. Vì vậy cần lịch sử thay đổi.
+Toggling flags changes application behavior without code deploys, making change history vital.
 
-### 17.1. Audit event
+### 17.1. Audit Events
 
-Một event nên ghi:
+An audit event should record:
 
 - Flag key.
-- Giá trị trước và sau.
-- Environment hoặc scope.
-- Actor hoặc service identity.
-- Thời điểm.
-- Lý do hoặc change ticket.
+- Previous and new values.
+- Environment or scope.
+- Actor or service identity.
+- Timestamp.
+- Reason or change ticket.
 - Configuration revision.
 
-### 17.2. Who changed what
+### 17.2. Who Changed What
 
-Audit giúp trả lời ai đã bật flag, khi nào, ở môi trường nào và thay đổi từ trạng thái nào sang trạng thái nào.
+Audits answer who toggled a flag, when, in which environment, and from which state to which state.
 
-### 17.3. Rollback configuration
+### 17.3. Configuration Rollback
 
-Có thể khôi phục một revision cấu hình trước đó. Cần xác minh revision cũ vẫn phù hợp với version code hiện tại.
+Reverting to an earlier config revision requires verifying that active code still supports the schema and flag keys in that revision.
 
-### 17.4. Separation of duties
+### 17.4. Separation of Duties
 
-Người tạo flag có thể khác người phê duyệt hoặc người bật flag production. Quyền nên được giới hạn theo vai trò.
+Flag authors may differ from approvers or production operators. Enforce role-based permissions.
 
-### 17.5. Audit retention
+### 17.5. Audit Retention
 
-Lịch sử flag cần được giữ theo yêu cầu vận hành và compliance. Không chỉ giữ trạng thái hiện tại nếu cần điều tra incident.
+Retain flag history to meet operational and compliance needs. Current state alone is insufficient for incident investigations.
 
-## 18. Security và privacy
+## 18. Security and Privacy
 
-Targeting và flag evaluation có thể sử dụng user hoặc tenant attribute. Cần bảo vệ dữ liệu và không để flag trở thành lỗ hổng authorization.
+Targeting and flag evaluation often use user or tenant attributes. Protect data and prevent flags from becoming authorization bypasses.
 
-### 18.1. Trusted evaluation context
+### 18.1. Trusted Evaluation Contexts
 
-User ID, tenant ID và role cần đến từ identity context đã xác thực. Không tin trực tiếp giá trị do client tự gửi.
+User IDs, tenant IDs, and roles must originate from authenticated identity contexts. Never trust raw client-supplied targeting claims.
 
-### 18.2. Server-side evaluation
+### 18.2. Server-Side Evaluation
 
-Các quyết định bảo mật hoặc entitlement cần được đánh giá ở server. Client-side flag chỉ nên điều khiển hiển thị và trải nghiệm.
+Security and entitlement checks must evaluate server-side. Client-side flags should control only UI presentation and user experience.
 
-### 18.3. No secret in flag value
+### 18.3. No Secrets in Flag Values
 
-Không lưu token, password hoặc private key trong flag value. Flag provider không phải secret manager.
+Never store tokens, passwords, or private keys in flag values. Flag providers are not secret managers.
 
-### 18.4. PII minimization
+### 18.4. PII Minimization
 
-Chỉ truyền attribute cần cho targeting. Không ghi raw user attributes vào evaluation log nếu không cần thiết.
+Pass only attributes required for targeting. Avoid writing raw user attributes into evaluation logs unnecessarily.
 
-### 18.5. Access control
+### 18.5. Access Control
 
-Giới hạn ai có thể tạo, sửa, bật, tắt và xem targeting rule. Quyền read có thể khác quyền write.
+Restrict who can create, modify, toggle, and view targeting rules. Read permissions may differ from write permissions.
 
-### 18.6. Configuration tampering
+### 18.6. Configuration Tampering
 
-Configuration cần được xác thực qua kênh tin cậy, có integrity check hoặc signature khi phù hợp. Client không nên nhận cấu hình từ nguồn không được xác minh.
+Deliver configs over trusted channels with integrity checks or signatures where appropriate. Clients must reject configs from unverified sources.
 
-## 19. Observability và metrics
+## 19. Observability and Metrics
 
-Flag cần được quan sát để biết nó có được đánh giá, bật và sử dụng đúng như dự kiến hay không.
+Flags must be observable to confirm they evaluate, activate, and perform as intended.
 
-### 19.1. Evaluation metrics
+### 19.1. Evaluation Metrics
 
-Có thể theo dõi số lần evaluation, tỷ lệ enabled/disabled, variant distribution, evaluation error và provider latency.
+Track evaluation counts, enabled/disabled ratios, variant distributions, evaluation errors, and provider latency.
 
-### 19.2. Exposure metrics
+### 19.2. Exposure Metrics
 
-Exposure event ghi nhận người dùng thực sự thấy hoặc sử dụng tính năng. Nó khác evaluation count.
+Exposure events record when users genuinely see or exercise a feature—distinct from raw evaluation counts.
 
-### 19.3. Business metrics
+### 19.3. Business Metrics
 
-Rollout có thể theo dõi conversion, error rate, latency, revenue hoặc metric phù hợp với tính năng.
+Monitor conversions, error rates, latency, revenue, or domain metrics tied to the rollout.
 
-### 19.4. Guardrail metrics
+### 19.4. Guardrail Metrics
 
-Guardrail như crash rate, failed transaction hoặc latency giúp phát hiện tác động tiêu cực trong khi rollout.
+Guardrails such as crash rates, failed transactions, or tail latency catch regressions during ramp-up.
 
 ### 19.5. Correlation
 
-Metrics và trace có thể ghi flag key, variant và config revision để liên kết sự cố với trạng thái rollout.
+Tag metrics and traces with flag keys, variants, and config revisions to correlate incidents with rollout changes.
 
 ### 19.6. Cardinality
 
-Không nên dùng user ID hoặc tenant ID làm metric label có cardinality cao. Có thể dùng aggregate hoặc trace attributes có kiểm soát.
+Never use unbounded user IDs or tenant IDs as high-cardinality metric labels. Use aggregates or bounded trace attributes.
 
-## 20. Testing feature flag
+## 20. Testing Feature Flags
 
-Flag tạo nhiều nhánh behavior, vì vậy test cần bao phủ các trạng thái quan trọng.
+Flags introduce branching behavior, requiring tests across critical states.
 
-### 20.1. Test enabled và disabled
+### 20.1. Testing Enabled and Disabled
 
-Với boolean flag, kiểm tra cả nhánh bật và nhánh tắt.
+For boolean flags, test both the enabled and disabled branches.
 
-### 20.2. Test default
+### 20.2. Testing Defaults
 
-Kiểm tra behavior khi flag không được khai báo, provider chưa load hoặc configuration thiếu.
+Test behavior when flags are undeclared, providers have not loaded, or configurations are missing.
 
-### 20.3. Test targeting
+### 20.3. Testing Targeting
 
-Kiểm tra các context match và không match rule, bao gồm precedence khi nhiều rule cùng đúng.
+Test matching and non-matching contexts, including precedence when multiple rules fire.
 
-### 20.4. Test variants
+### 20.4. Testing Variants
 
-Kiểm tra mọi variant hợp lệ và hành vi với unknown variant.
+Test every valid variant plus handling of unknown variants.
 
-### 20.5. Test provider failure
+### 20.5. Testing Provider Failures
 
-Mô phỏng timeout, stale snapshot, invalid payload và authentication failure.
+Simulate timeouts, stale snapshots, invalid payloads, and authentication failures.
 
-### 20.6. Test deterministic assignment
+### 20.6. Testing Deterministic Assignment
 
-Kiểm tra cùng identity có nhận cùng bucket trong cùng configuration revision hay không.
+Verify that identical identities land in the same bucket under the same config revision.
 
-### 20.7. Test migration rollback
+### 20.7. Testing Migration Rollbacks
 
-Kiểm tra việc tắt flag sau khi đã có dữ liệu mới. Đảm bảo implementation cũ có thể đọc dữ liệu hoặc có recovery plan.
+Test toggling a flag off after new data has been written. Confirm old code still reads the data or a recovery path exists.
 
-### 20.8. Test matrix
+### 20.8. Test Matrices
 
-Không nên kiểm thử mọi tổ hợp của hàng chục flag nếu không cần. Chọn các combination có dependency hoặc rủi ro cao, đồng thời test invariant quan trọng.
+Avoid testing every permutation of dozens of flags unnecessarily. Test high-risk combinations, coupled dependencies, and core invariants.
 
-## 21. Flag trong DSL compiler và runtime
+## 21. Flags in DSL Compilers and Runtimes
 
-Compiler và runtime có thể chia trách nhiệm xử lý flag.
+Compilers and runtimes divide flag responsibilities cleanly.
 
-### 21.1. Compile-time declaration
+### 21.1. Compile-Time Declarations
 
-Compiler có thể kiểm tra flag key, type, duplicate declaration, default và dependency graph.
+Compilers validate flag keys, types, duplicate declarations, defaults, and dependency cycles.
 
-### 21.2. Runtime evaluation
+### 21.2. Runtime Evaluation
 
-Runtime resolve state theo environment, identity và targeting context.
+Runtimes resolve states using environment, identity, and targeting contexts.
 
-### 21.3. Static reference checking
+### 21.3. Static Reference Checking
 
-Compiler có thể phát hiện code tham chiếu flag chưa được khai báo hoặc khai báo nhưng không được dùng.
+Compilers detect references to undeclared flags as well as declared-but-unused flags.
 
-### 21.4. Type-safe accessor
+### 21.4. Type-Safe Accessors
 
-DSL có thể sinh accessor có type:
+DSLs can generate typed accessors:
 
 ~~~text
 flags.newCheckout.enabled(context)
 flags.searchLimit.value(context)
 ~~~
 
-Type-safe accessor giúp giảm typo và type mismatch.
+Typed accessors eliminate typos and type mismatches.
 
-### 21.5. Snapshot semantics
+### 21.5. Snapshot Semantics
 
-Một execution có thể sử dụng cùng configuration snapshot để tránh flag đổi giữa chừng làm một workflow chạy hai nhánh không nhất quán.
+An execution can pin one configuration snapshot so mid-flight flag toggles do not send one workflow down inconsistent branches.
 
-### 21.6. Dynamic refresh
+### 21.6. Dynamic Refresh
 
-Runtime có thể nhận configuration revision mới. Cần quy định thời điểm revision mới có hiệu lực với request đang chạy và request mới.
+Runtimes can receive updated config revisions. Define explicitly when new revisions apply to in-flight versus new requests.
 
-## 22. Performance và reliability
+## 22. Performance and Reliability
 
-Flag evaluation thường nằm trên request path. Nếu thiết kế kém, nó có thể tăng latency hoặc tạo dependency không cần thiết.
+Flag evaluation often sits on the hot request path. Poor design adds latency or fragile dependencies.
 
-### 22.1. Local cache
+### 22.1. Local Caches
 
-Local evaluation từ snapshot thường giảm latency và tránh remote call cho mỗi request.
+Local evaluation from snapshots keeps latency low and avoids per-request network hops.
 
-### 22.2. Batch evaluation
+### 22.2. Batch Evaluation
 
-Nếu một workflow cần nhiều flag, runtime có thể resolve một context hoặc snapshot chung thay vì gọi provider riêng từng flag.
+When workflows read many flags, resolve one shared context or snapshot rather than calling the provider individually per flag.
 
-### 22.3. Avoid repeated evaluation
+### 22.3. Avoid Repeated Evaluation
 
-Nếu cùng một request cần nhiều lần dùng cùng flag, có thể lưu kết quả trong request context để bảo đảm consistency.
+When a single request checks the same flag multiple times, cache the decision in request context for consistency.
 
-### 22.4. Bounded refresh
+### 22.4. Bounded Refreshes
 
-Polling và streaming cần backoff, jitter và giới hạn reconnect để tránh tạo tải lớn khi provider phục hồi.
+Polling and streaming need backoff, jitter, and reconnect bounds to avoid thundering herds when providers recover.
 
-### 22.5. Startup readiness
+### 22.5. Startup Readiness
 
-Nếu ứng dụng yêu cầu flag snapshot trước khi nhận traffic, readiness nên chỉ thành công sau khi snapshot hợp lệ đã được load. Nếu cho phép fallback, cần ghi rõ.
+If an application requires a valid flag snapshot before serving traffic, fail readiness checks until loaded. Document explicitly if fallback defaults are permitted instead.
 
-### 22.6. Provider redundancy
+### 22.6. Provider Redundancy
 
-Flag service có thể cần redundancy, replication và disaster recovery. Tuy nhiên, runtime vẫn nên có behavior xác định khi provider mất kết nối.
+Flag services may require redundancy, replication, and disaster recovery, yet runtimes must still behave deterministically when disconnected.
 
-## 23. Rollout plan
+## 23. Rollout Plans
 
-Rollout nên được thiết kế như một chuỗi bước có điều kiện dừng.
+Design rollouts as gated steps with clear stop criteria.
 
-Ví dụ:
+Example:
 
 ~~~text
 Internal users
@@ -858,83 +858,83 @@ Internal users
 Remove temporary flag
 ~~~
 
-### 23.1. Pre-rollout
+### 23.1. Pre-Rollout
 
-Kiểm tra code đã deploy, default an toàn, dashboards sẵn sàng, rollback path và owner trực.
+Verify code deployment, safe defaults, dashboards, rollback paths, and on-call owners.
 
-### 23.2. Small cohort
+### 23.2. Small Cohorts
 
-Bắt đầu với nhóm nhỏ để quan sát lỗi chức năng và tải.
+Start with a small group to validate functional behavior and load impact.
 
-### 23.3. Guardrail gate
+### 23.3. Guardrail Gates
 
-Chỉ tăng tỷ lệ khi error rate, latency và business metric nằm trong ngưỡng đã định.
+Increase traffic percentages only when error rates, latency, and business metrics remain within thresholds.
 
-### 23.4. Pause và rollback
+### 23.4. Pause and Rollback
 
-Nếu metric xấu, dừng rollout hoặc tắt flag. Ghi lại configuration revision và lý do.
+If metrics degrade, halt rollout or disable the flag, recording the config revision and reason.
 
 ### 23.5. Completion
 
-Khi đã bật toàn bộ và ổn định, lên kế hoạch xóa flag và nhánh code cũ.
+Once fully enabled and stable, schedule removal of the flag and legacy code branch.
 
-## 24. Flag debt và cleanup
+## 24. Flag Debt and Cleanup
 
-Feature flag tạo thêm nhánh trong code. Nếu không dọn, mỗi thay đổi sau này phải cân nhắc nhiều combination hơn.
+Feature flags add conditional branches. Uncleaned flags complicate every subsequent change.
 
-### 24.1. Flag debt
+### 24.1. Flag Debt
 
-Flag debt là chi phí bảo trì do flag tạm thời còn tồn tại lâu, owner không rõ hoặc targeting rule không còn cần thiết.
+Flag debt is the maintenance drag from stale temporary flags, missing owners, or obsolete targeting rules.
 
-### 24.2. Cleanup criteria
+### 24.2. Cleanup Criteria
 
-Một flag có thể được dọn khi:
+A flag is ready for removal when:
 
-- Rollout hoàn tất.
-- Không còn cần rollback qua flag.
-- Data migration đã hoàn tất.
-- Metrics ổn định.
-- Owner xác nhận nhánh cũ không còn cần.
+- Rollout is at 100% complete.
+- Flag-based rollback is no longer needed.
+- Data migrations have finished.
+- Metrics are stable.
+- Owners confirm the old path is obsolete.
 
-### 24.3. Remove declaration and branch
+### 24.3. Removing Declarations and Branches
 
-Xóa cả flag declaration, accessor, targeting rule, test và documentation liên quan.
+Delete flag declarations, accessors, targeting rules, tests, and docs together.
 
-### 24.4. Choose permanent behavior
+### 24.4. Choosing Permanent Behavior
 
-Khi xóa flag, chọn nhánh behavior sẽ trở thành mặc định. Không chỉ xóa điều kiện mà quên kiểm tra side effect và cleanup.
+When deleting a flag, promote the winning branch as permanent default and verify side effects and cleanup rather than blindly stripping conditionals.
 
-### 24.5. Registry cleanup
+### 24.5. Registry Cleanup
 
-Đánh dấu flag archived hoặc removed trong registry để giữ lịch sử và tránh key cũ bị tái sử dụng nhầm.
+Mark flags archived or removed in registries to preserve history and prevent accidental key reuse.
 
-## 25. Versioning flag configuration
+## 25. Versioning Flag Configurations
 
-Flag configuration có thể thay đổi độc lập với code release, vì vậy cần version hoặc revision riêng.
+Flag configurations evolve independently of code releases and need their own versions or revisions.
 
-### 25.1. Configuration revision
+### 25.1. Configuration Revisions
 
-Mỗi thay đổi có thể tạo revision tăng dần hoặc immutable revision ID.
+Every edit can generate a monotonic revision or immutable revision ID.
 
-### 25.2. Compatibility with code version
+### 25.2. Compatibility with Code Versions
 
-Code version mới có thể tham chiếu flag mới. Nếu config chưa được publish, runtime cần xử lý unknown flag theo policy an toàn.
+New code may reference new flags. When configs have not published yet, runtimes must handle unknown flags safely.
 
-### 25.3. Rollback revision
+### 25.3. Rolling Back Revisions
 
-Có thể khôi phục revision trước, nhưng cần kiểm tra code hiện tại còn hỗ trợ schema và flag keys trong revision đó.
+Previous revisions can be restored after verifying current code still supports the schemas and keys in that revision.
 
-### 25.4. Schema evolution
+### 25.4. Schema Evolution
 
-Nếu flag provider thay đổi payload schema, SDK và control plane cần versioning để tránh parse sai.
+When flag providers change payload schemas, SDKs and control planes require versioning to prevent parsing failures.
 
-### 25.5. Audit relation
+### 25.5. Audit Relations
 
-Deployment record và flag revision nên có thể liên kết để điều tra behavior tại một thời điểm.
+Deployment records and flag revisions should link together to reconstruct live behavior at any historical timestamp.
 
-## 26. DSL example: quản lý rollout và migration
+## 26. DSL Example: Managing Rollouts and Migrations
 
-Ví dụ một service chuyển từ pricing engine cũ sang mới:
+Example of a service migrating from an old pricing engine to a new one:
 
 ~~~text
 feature "pricing-v2" {
@@ -966,20 +966,20 @@ service Pricing {
 }
 ~~~
 
-Một rollout thực tế có thể thực hiện:
+A real rollout may proceed as:
 
-1. Deploy code có cả pricingV1 và pricingV2.
-2. Giữ default disabled trong production.
-3. Bật ở staging và chạy integration test.
-4. Bật cho tenant pilot.
-5. Tăng percentage theo guardrail.
-6. Theo dõi price difference, latency và error rate.
-7. Chuyển 100% khi kết quả ổn định.
-8. Xóa pricingV1 và flag sau khi rollback window kết thúc.
+1. Deploy code containing both `pricingV1` and `pricingV2`.
+2. Keep the default disabled in production.
+3. Enable in staging and run integration tests.
+4. Enable for pilot tenants.
+5. Ramp percentage against guardrails.
+6. Monitor price differences, latency, and error rates.
+7. Cut over to 100% once outcomes stabilize.
+8. Delete `pricingV1` and the flag after the rollback window ends.
 
-### 26.1. Shadow comparison
+### 26.1. Shadow Comparison
 
-Trong giai đoạn đầu, có thể tính cả hai kết quả nhưng chỉ trả kết quả cũ:
+Initially, compute both results while returning only the legacy result:
 
 ~~~text
 oldResult = pricingV1.calculate(order)
@@ -989,115 +989,115 @@ recordDifference(oldResult, newResult)
 return oldResult
 ~~~
 
-Shadow execution cần tránh side effect kép. Nếu pricing engine ghi log, tạo event hoặc gọi dịch vụ bên ngoài, cần chế độ read-only hoặc simulation.
+Shadow execution must suppress duplicate side effects. If the pricing engine writes logs, emits events, or calls external services, use read-only or simulation mode.
 
 ### 26.2. Cutover
 
-Khi đã xác nhận kết quả, flag chuyển sang trả kết quả mới. Cần ghi config revision và thời điểm cutover.
+Once verified, toggle the flag to return the new result, logging the config revision and cutover timestamp.
 
 ### 26.3. Rollback
 
-Nếu pricingV2 có lỗi, tắt flag để quay về pricingV1. Điều này chỉ an toàn nếu dữ liệu và contract vẫn tương thích.
+If `pricingV2` misbehaves, disable the flag to revert to `pricingV1`—safe only as long as data and contracts stay compatible.
 
-## 27. Troubleshooting feature flag
+## 27. Troubleshooting Feature Flags
 
-Khi tính năng không bật như dự kiến, cần tìm nguyên nhân theo từng bước.
+When a feature does not activate as expected, diagnose step by step.
 
-### 27.1. Unknown flag
+### 27.1. Unknown Flag
 
-Kiểm tra key, namespace, declaration và configuration đã được publish.
+Check flag key, namespace, declaration, and published configuration.
 
-### 27.2. Wrong environment
+### 27.2. Wrong Environment
 
-Kiểm tra environment context thực tế và rule targeting.
+Inspect the actual runtime environment context against targeting rules.
 
-### 27.3. User not targeted
+### 27.3. User Not Targeted
 
-Kiểm tra identity, tenant, attributes và rule precedence. Không dùng dữ liệu client chưa xác thực làm căn cứ.
+Check user identity, tenant, attributes, and rule precedence. Never rely on unauthenticated client attributes.
 
-### 27.4. Percentage mismatch
+### 27.4. Percentage Mismatch
 
-Kiểm tra stable key, hashing algorithm, salt, bucket range và revision.
+Verify stable key, hash algorithm, salt, bucket bounds, and active revision.
 
-### 27.5. Stale configuration
+### 27.5. Stale Configuration
 
-Kiểm tra snapshot age, polling interval, stream connection và configuration revision.
+Inspect snapshot age, polling intervals, stream connections, and config revisions.
 
-### 27.6. Type mismatch
+### 27.6. Type Mismatch
 
-Đối chiếu declared type với provider payload và SDK version.
+Compare the declared type against provider payloads and SDK versions.
 
-### 27.7. Cache inconsistency
+### 27.7. Cache Inconsistency
 
-Kiểm tra instance có đang dùng revision khác nhau không. So sánh metadata và update timestamp.
+Check whether instances hold different revisions by comparing metadata and update timestamps.
 
-### 27.8. Flag appears enabled but feature fails
+### 27.8. Flag Enabled Yet Feature Fails
 
-Flag chỉ chọn nhánh code. Vẫn cần kiểm tra dependency, permission, data compatibility và runtime error trong nhánh mới.
+Flags only pick code branches. Still inspect dependencies, permissions, data compatibility, and runtime errors inside the new branch.
 
-## 28. Những sai lầm thường gặp
+## 28. Common Mistakes
 
-**Dùng feature flag thay authorization.** Flag không xác định người dùng có quyền thực hiện hành động hay không.
+**Using feature flags instead of authorization.** Flags do not establish user permissions.
 
-**Không khai báo default.** Khi provider lỗi hoặc flag chưa được publish, behavior có thể khác nhau giữa instance.
+**Omitting defaults.** When providers fail or flags are unpublished, behavior diverges across instances.
 
-**Đánh giá flag qua remote call ở mọi request.** Điều này tăng latency và tạo dependency trực tiếp vào control plane.
+**Making remote flag calls on every request.** Adds latency and creates hard runtime coupling to the control plane.
 
-**Không dùng stable identity cho rollout.** Người dùng có thể đổi variant liên tục giữa các request.
+**Missing stable identities for rollouts.** Users bounce unpredictably between variants across requests.
 
-**Bật percentage mà không theo dõi capacity.** Backend mới có thể quá tải khi traffic tăng.
+**Ramping percentages without watching capacity.** New backends saturate under rising traffic.
 
-**Không kiểm tra data compatibility.** Tắt flag sau khi schema mới đã được ghi có thể khiến code cũ không đọc được dữ liệu.
+**Ignoring data compatibility.** Toggling a flag off after writing a new schema leaves old code unable to read data.
 
-**Dùng dual write mà không reconciliation.** Hai datastore có thể lệch dữ liệu khi một lần ghi thất bại.
+**Dual-writing without reconciliation.** Two datastores silently drift when partial writes fail.
 
-**Giữ flag tạm thời quá lâu.** Nhiều nhánh cũ làm tăng chi phí bảo trì và test.
+**Leaving temporary flags too long.** Accumulated branches inflate maintenance and testing overhead.
 
-**Không có owner hoặc expiration.** Không ai chịu trách nhiệm kết thúc vòng đời flag.
+**Lacking owners or expiration dates.** Nobody takes responsibility for retiring obsolete flags.
 
-**Không ghi audit history.** Khó xác định ai thay đổi trạng thái trước incident.
+**Skipping audit logs.** Incident responders cannot tell who changed flag state beforehand.
 
-**Để client tự quyết targeting context.** Người dùng có thể giả mạo tenant, role hoặc account plan.
+**Letting clients supply targeting contexts.** Users spoof tenants, roles, or account plans.
 
-**Thay đổi experiment assignment tùy tiện.** Kết quả đo lường có thể mất tính hợp lệ.
+**Altering experiment assignments arbitrarily.** Measurement validity collapses mid-flight.
 
-## 29. Ghi nhớ
+## 29. Key Takeaways
 
-- Feature flag điều khiển nhánh hành vi tại runtime và giúp tách deploy khỏi release.
-- Flag khác permission; authorization vẫn phải được kiểm tra riêng.
-- Release, experiment, operational, kill switch, entitlement và migration flag có mục đích và vòng đời khác nhau.
-- Flag có thể là boolean, multi-variant hoặc typed value.
-- Declaration nên có key, type, default, owner, category, scope và expiration/review date.
-- Evaluation context cần dùng identity đáng tin cậy và chỉ chứa attribute cần thiết.
-- Targeting rule cần precedence và default behavior rõ ràng.
-- Percentage rollout cần deterministic bucketing và stable identity.
-- Experiment cần assignment persistence, exposure event, metric và guardrail.
-- Local evaluation và cache giảm latency nhưng cần quản lý freshness và invalidation.
-- Provider failure cần fallback policy được xác định theo rủi ro.
-- Migration flag cần hỗ trợ shadow read, dual write, cutover, rollback và cleanup.
-- Data compatibility quyết định rollback có an toàn sau khi ghi dữ liệu mới hay không.
-- Flag configuration cần versioning, audit, access control và observability.
-- Flag tạm thời cần được dọn sau rollout để giảm flag debt.
+- Feature flags control runtime branches and decouple deployment from release.
+- Flags differ from permissions; enforce authorization separately.
+- Release, experiment, operational, kill switch, entitlement, and migration flags have distinct roles and lifecycles.
+- Flags can be boolean, multi-variant, or typed values.
+- Declarations should specify key, type, default, owner, category, scope, and expiration/review date.
+- Evaluation contexts need trusted identities and minimal necessary attributes.
+- Targeting rules require explicit precedence and default behavior.
+- Percentage rollouts rely on deterministic bucketing and stable identities.
+- Experiments require sticky assignments, exposure events, metrics, and guardrails.
+- Local evaluation and caching cut latency while requiring freshness and invalidation controls.
+- Provider failures need risk-aligned fallback policies.
+- Migration flags coordinate shadow reads, dual writes, cutovers, rollbacks, and cleanup.
+- Data compatibility governs whether toggling a flag off remains safe after writing new data.
+- Flag configurations require versioning, auditing, access control, and observability.
+- Temporary flags must be retired after rollout to curb flag debt.
 
-## 30. Câu hỏi tự kiểm tra
+## 30. Self-Check Questions
 
-1. Feature flag là gì và giúp tách deploy khỏi release như thế nào?
-2. Feature flag khác permission hoặc authorization ở điểm nào?
-3. Phân biệt release flag, experiment flag, operational flag, kill switch và migration flag.
-4. Boolean flag, multi-variant flag và typed flag khác nhau như thế nào?
-5. Một flag declaration nên có metadata nào?
-6. Evaluation context cần những thuộc tính nào và vì sao phải dùng identity đáng tin cậy?
-7. Targeting rule và rule precedence hoạt động như thế nào?
-8. Deterministic bucketing và stickiness giúp rollout ổn định ra sao?
-9. Exposure event khác evaluation event như thế nào?
-10. Local evaluation, remote evaluation, polling và streaming có trade-off nào?
-11. Fail open, fail closed và last-known-good khác nhau như thế nào?
-12. Kill switch cần những đặc tính nào để hữu ích khi có incident?
-13. Shadow read và dual write hỗ trợ migration như thế nào?
-14. Vì sao rollback qua flag có thể không an toàn sau schema migration?
-15. Làm thế nào quản lý flag dependency và phát hiện dependency cycle?
-16. Audit history nên lưu những thông tin gì khi flag thay đổi?
-17. Những metrics nào cần theo dõi khi rollout?
-18. Vì sao cần expiration, owner và cleanup cho temporary flag?
-19. Hãy thiết kế rollout plan cho một implementation mới từ staging đến 100% production.
-20. Hãy mô tả quy trình kiểm thử và rollback một migration được điều khiển bằng feature flag.
+1. What is a feature flag, and how does it decouple deploy from release?
+2. How does a feature flag differ from permissions or authorization?
+3. Distinguish release flags, experiment flags, operational flags, kill switches, and migration flags.
+4. How do boolean flags, multi-variant flags, and typed flags differ?
+5. What metadata should a flag declaration contain?
+6. Which attributes belong in an evaluation context, and why must identities be trusted?
+7. How do targeting rules and rule precedence work?
+8. How do deterministic bucketing and stickiness keep rollouts consistent?
+9. How does an exposure event differ from an evaluation event?
+10. What are the trade-offs among local evaluation, remote evaluation, polling, and streaming?
+11. How do fail-open, fail-closed, and last-known-good policies differ?
+12. What properties make a kill switch dependable during incidents?
+13. How do shadow reads and dual writes support migrations?
+14. Why can flag-based rollback become unsafe after schema migrations?
+15. How do you manage flag dependencies and detect dependency cycles?
+16. What details should audit history capture when a flag changes?
+17. Which metrics should be monitored during a rollout?
+18. Why do temporary flags need expirations, owners, and cleanup?
+19. Design a rollout plan taking a new implementation from staging to 100% production.
+20. Describe how to test and roll back a feature-flag-controlled migration.

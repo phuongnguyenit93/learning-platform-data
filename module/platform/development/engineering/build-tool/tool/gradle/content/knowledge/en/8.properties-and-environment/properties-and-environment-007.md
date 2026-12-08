@@ -1,12 +1,12 @@
-# Quản lý thông tin bí mật mà không ghi vào source hoặc log trong Gradle
+# Managing Secrets Without Putting Them in Source or Logs in Gradle
 
-## 1. Mục tiêu và vấn đề cần giải quyết
+## 1. Goal and Problem to Solve
 
-Một dự án Gradle có thể cần username/password để tải thư viện từ Maven repository riêng, token để publish artifact, khóa ký bản phát hành hoặc credentials để chạy tác vụ triển khai. **Secret** là giá trị nhạy cảm cần được bảo vệ, ví dụ password, access token, API key, private key và passphrase.
+A Gradle project may need a username/password to download libraries from a private Maven repository, a token to publish artifacts, a signing key for releases, or credentials to run deployment tasks. A **secret** is sensitive data that must be protected, such as a password, access token, API key, private key, or passphrase.
 
-Nguyên tắc quan trọng: **mã nguồn mô tả cần lấy secret ở đâu, còn môi trường được cấp quyền mới cung cấp giá trị thật**. Không viết giá trị trong `build.gradle`, `build.gradle.kts`, `settings.gradle(.kts)`, file cấu hình được commit, ví dụ test hoặc tài liệu. Cũng không được in giá trị vào terminal, log CI, báo cáo, artifact hay metadata của build.
+Core principle: **source code describes where to obtain a secret, while only an authorized environment supplies the actual value**. Never write secret values in `build.gradle`, `build.gradle.kts`, `settings.gradle(.kts)`, committed configuration files, test fixtures, or documentation. Also never print values to the terminal, CI logs, reports, artifacts, or build metadata.
 
-Bảo vệ secret cần xét toàn bộ luồng:
+Protecting secrets requires examining the entire pipeline:
 
 ~~~text
 Developer / CI secret store
@@ -20,68 +20,68 @@ Gradle Provider API / repository credentials API
       v
 Repository authentication / publishing / signing
       |
-      +--> log, cache, report, artifact: KHONG duoc chua secret
+      +--> log, cache, report, artifact: MUST NOT contain secret
 ~~~
 
-Một secret để ngoài Git vẫn có thể bị lộ nếu task dùng `println`, HTTP client log request headers, lệnh CI bật shell trace, hoặc plugin ghi giá trị vào output. Vì vậy, cần hiểu **nơi lưu**, **cách cấp**, **cách tiêu thụ** và **đầu ra**.
+A secret kept out of Git can still leak if a task uses `println`, an HTTP client logs request headers, a CI command enables shell tracing, or a plugin writes values into outputs. Therefore you must understand **where secrets are stored**, **how they are supplied**, **how they are consumed**, and **what gets emitted**.
 
-## 2. Những gì được và không được đưa vào source
+## 2. What Can and Cannot Be Placed in Source
 
-| Dữ liệu | Có thể commit? | Lý do |
+| Data | Safe to Commit? | Reason |
 | --- | --- | --- |
-| Plugin ID, Gradle Wrapper version, tọa độ dependency | Có | Thông tin cần để tái lập build |
-| Tên repository và URL không chứa credentials | Thường có | Là cấu hình, miễn URL không chứa secret |
-| Tên property như `internalRepoUsername` | Có | Chỉ là khóa tham chiếu, không phải giá trị |
-| Username nội bộ | Xem chính sách của tổ chức | Có thể tiết lộ tài khoản/định danh |
-| Password, token, private key, passphrase | Không | Có thể cấp quyền truy cập khi bị lộ |
-| `gradle.properties` của dự án chỉ chứa thông số không bí mật | Có thể | Phục vụ cấu hình chung |
-| `GRADLE_USER_HOME/gradle.properties` chứa credentials cá nhân | Không | Cấu hình riêng của người dùng, nằm ngoài Git |
-| File `.env` có secret | Không | Dễ bị commit/sao chép và Gradle không tự đọc file `.env` |
-| Log có Authorization header hoặc token trong URL | Không | Bản ghi được lưu, chia sẻ hoặc upload |
+| Plugin IDs, Gradle Wrapper version, dependency coordinates | Yes | Information needed for reproducible builds |
+| Repository names and URLs without credentials | Usually yes | Configuration data, provided URLs contain no secrets |
+| Property names like `internalRepoUsername` | Yes | Reference keys only, not values |
+| Internal usernames | Follow organizational policy | May reveal account/identity information |
+| Passwords, tokens, private keys, passphrases | No | Can grant unauthorized access if exposed |
+| Project `gradle.properties` with only non-secret settings | Yes | Supports shared configuration |
+| `GRADLE_USER_HOME/gradle.properties` containing personal credentials | No | User-specific configuration, kept outside Git |
+| `.env` files containing secrets | No | Easily committed/copied by mistake, and Gradle does not auto-read `.env` |
+| Logs containing `Authorization` headers or tokens in URLs | No | Records are stored, shared, or uploaded |
 
-Không đặt token trong URL repository dạng username/password, query parameter hoặc thông tin request được in ra lỗi. Không truyền secret trực tiếp như giá trị của tham số `-Ppassword=...` hoặc `-Dtoken=...` vì shell history, tiến trình và log CI có thể ghi lại cả dòng lệnh.
+Do not place tokens in repository URLs using `username:password` format, query parameters, or request details printed on errors. Do not pass secrets directly as values of `-Ppassword=...` or `-Dtoken=...`, because shell history, process listings, and CI logs can record the full command line.
 
-## 3. Cấu trúc Gradle User Home và file gradle.properties
+## 3. Gradle User Home Structure and `gradle.properties`
 
-Gradle thường sử dụng hai file cùng tên nhưng ở phạm vi khác nhau:
+Gradle commonly uses two identically named files with different scopes:
 
 ~~~text
 my-project/
 ├── build.gradle.kts
 ├── settings.gradle.kts
-├── gradle.properties                 # Cau hinh du an; chi commit gia tri khong bi mat
+├── gradle.properties                 # Project configuration; commit non-secret values only
 ├── gradlew
 ├── gradlew.bat
 └── gradle/wrapper/...
 
 <GRADLE_USER_HOME>/
-├── gradle.properties                 # Cau hinh user rieng, co the chua credentials
+├── gradle.properties                 # Private user configuration; may hold credentials
 ├── caches/
 ├── daemon/
 └── wrapper/dists/
 ~~~
 
-Gradle User Home mặc định thường là `$HOME/.gradle` trên Linux/macOS và thư mục `.gradle` bên trong user profile Windows. Có thể thay vị trí bằng biến `GRADLE_USER_HOME` hoặc tùy chọn CLI `--gradle-user-home`. **`project/.gradle` là trạng thái/cache của project, không phải `GRADLE_USER_HOME`.**
+Default Gradle User Home is usually `$HOME/.gradle` on Linux/macOS and the `.gradle` directory inside the Windows user profile. Its location can be changed via the `GRADLE_USER_HOME` environment variable or the `--gradle-user-home` CLI option. **`project/.gradle` is project-local state/cache, not `GRADLE_USER_HOME`.**
 
-Với máy developer, `GRADLE_USER_HOME/gradle.properties` là nơi hợp lý để cấu hình secret dạng Gradle property. Gradle đọc file này mà không cần đặt một bản sao vào project; vì file nằm ngoài working tree nên tránh được việc commit nhầm khi commit source.
+On a developer machine, `GRADLE_USER_HOME/gradle.properties` is a sensible place to configure Gradle-property secrets. Gradle reads this file without needing a copy inside the project; because it resides outside the working tree, you avoid accidentally committing it with source code.
 
-Khi dùng file này:
+When using this file:
 
-1. Tạo hoặc quản lý file bằng công cụ được phép, chỉ cấp quyền đọc cho account/process cần thiết.
-2. Đặt các property theo **tên** mà build yêu cầu; lấy **giá trị** từ hệ thống cấp secrets thật. Không gửi giá trị vào issue, chat công khai, README hoặc screenshot.
-3. Không dùng cloud sync, artifact upload hoặc chia sẻ nguyên thư mục `GRADLE_USER_HOME` như cách phân phối credentials.
-4. Tách tài khoản và quyền theo nhu cầu: tài khoản chỉ tải dependency không cần quyền publish.
-5. Khi thay đổi hoặc thu hồi token, cập nhật bên cấp quyền và xóa bản sao cũ trong môi trường liên quan.
+1. Create or manage the file with approved tools, granting read permissions only to the necessary account/process.
+2. Set properties under the **names** expected by the build; retrieve **values** from your actual secret provisioning system. Never paste values into issues, public chats, READMEs, or screenshots.
+3. Do not use cloud sync, artifact uploads, or copying the entire `GRADLE_USER_HOME` folder as a way to distribute credentials.
+4. Separate accounts and permissions by need: an account that only downloads dependencies does not need publish permissions.
+5. When rotating or revoking a token, update the issuing service and purge old copies across affected environments.
 
-Với các file `gradle.properties`, user-level trong Gradle User Home được ưu tiên hơn project-level và installation-level. Tuy nhiên, Gradle còn nhận project properties từ CLI, system property và environment; không nên dựa vào sự trùng tên để “đè” secret một cách ngầm định. Quy định một nguồn cấu hình rõ ràng cho từng môi trường là cách dễ kiểm soát hơn.
+Among `gradle.properties` files, user-level in Gradle User Home takes precedence over project-level and installation-level. However, Gradle also accepts project properties from CLI, system properties, and environment variables; do not rely on key collisions to implicitly "override" secrets. Defining one clear configuration source per environment is far easier to control.
 
-## 4. Cách dùng Gradle credentials API cho Maven repository
+## 4. Using Gradle's Credentials API for Maven Repositories
 
-Gradle có API khai báo **kiểu credential** của repository. Với `PasswordCredentials`, Gradle tự tìm username/password từ các project properties theo identity của repository. Cách này giúp script không cần lấy password ra rồi gán hoặc log.
+Gradle provides an API to declare a repository's **credential type**. With `PasswordCredentials`, Gradle automatically looks up username/password from project properties matching the repository's identity. This avoids fetching the password manually in script code just to assign or log it.
 
 ### 4.1. Kotlin DSL
 
-Đoạn sau là ví dụ file `build.gradle.kts`. Nó thêm repository nội bộ chỉ khi có property `internalRepoUrl` chứa URL thực tế, không bí mật:
+The snippet below is an example `build.gradle.kts`. It adds an internal repository only when the non-secret `internalRepoUrl` property provides an actual URL:
 
 ~~~kotlin
 import org.gradle.api.credentials.PasswordCredentials
@@ -100,18 +100,18 @@ repositories {
 }
 ~~~
 
-Khi repository có identity tên `internalRepo`, Gradle lookup:
+When the repository has identity name `internalRepo`, Gradle looks up:
 
 - `internalRepoUsername`
 - `internalRepoPassword`
 
-Đó là **tên properties**, không phải bí mật được viết trực tiếp trong script. Giá trị của chúng phải được cấp qua `GRADLE_USER_HOME/gradle.properties` hoặc nguồn project property được hỗ trợ, chẳng hạn biến môi trường CI. Khi build thật sự cần credentials nhưng chưa được cấp, Gradle có thể báo lỗi về credentials trước khi chạy task phụ thuộc.
+Those are **property names**, not secrets hardcoded in the script. Their values must be supplied via `GRADLE_USER_HOME/gradle.properties` or a supported project property source such as CI environment variables. When a build genuinely needs credentials and none are supplied, Gradle can report a credentials error before running dependent tasks.
 
-Dòng `internalUrl.get()` chỉ lấy URL cấu hình **không nhạy cảm**. Không sao chép cách gọi `get()` này sang password rồi đưa vào `println`. URL phải là endpoint HTTPS đáng tin cậy của hệ thống sử dụng; không tắt TLS verification để khắc phục lỗi đăng nhập.
+`internalUrl.get()` only reads the **non-sensitive** URL setting. Do not copy this `get()` pattern onto passwords and pass them to `println`. The URL must be a trusted HTTPS endpoint for the target system; never disable TLS verification to work around login failures.
 
-### 4.2. Groovy DSL tương đương
+### 4.2. Equivalent Groovy DSL
 
-Ví dụ file `build.gradle`:
+Example `build.gradle`:
 
 ~~~groovy
 import org.gradle.api.credentials.PasswordCredentials
@@ -131,58 +131,58 @@ repositories {
 }
 ~~~
 
-Hai ví dụ dùng cùng repository identity và cùng tên credentials; chỉ khác cú pháp DSL. Để tải dependency thật, cần thêm artifact/dependency nội bộ và URL hợp lệ. Đây là **ví dụ cấu hình credentials**, không tự tạo ra Maven repository hoặc user account.
+Both examples use the same repository identity and credential names, differing only in DSL syntax. To download real dependencies, you must add internal artifacts/dependencies and a valid URL. This is a **credentials configuration example**; it does not create a Maven repository or user account on its own.
 
-### 4.3. Mỗi kiểu authentication cần đúng credential type
+### 4.3. Matching Authentication Type to Credential Type
 
-| Loại | Dữ liệu cần cung cấp | Trường hợp |
+| Type | Required Data | Use Case |
 | --- | --- | --- |
-| `PasswordCredentials` | `Username` + `Password` | Username/password hoặc token được server chấp nhận như password |
-| `HttpHeaderCredentials` | `AuthHeaderName` + `AuthHeaderValue` | Server dùng HTTP authentication header tùy chỉnh |
-| `AwsCredentials` | `AccessKey` + `SecretKey`; session token khi áp dụng | Repository dùng cơ chế AWS phù hợp |
+| `PasswordCredentials` | `Username` + `Password` | Username/password or a token accepted by the server as a password |
+| `HttpHeaderCredentials` | `AuthHeaderName` + `AuthHeaderValue` | Server uses a custom HTTP authentication header |
+| `AwsCredentials` | `AccessKey` + `SecretKey`; session token when applicable | Repository uses the matching AWS authentication mechanism |
 
-Các suffix dựa trên identity của repository. Ví dụ tên `internalRepo` cộng `Username` thành `internalRepoUsername`. Nếu server yêu cầu header token, không tự gắn token vào URL; dùng đúng cơ chế `HttpHeaderCredentials` và authentication hỗ trợ bởi repository theo tài liệu.
+Suffixes derive from the repository's identity. For example, name `internalRepo` plus `Username` becomes `internalRepoUsername`. If the server expects a header token, do not embed the token into the URL; use `HttpHeaderCredentials` and the authentication scheme supported by the repository per its documentation.
 
-### 4.4. Download và publish có phạm vi khác nhau
+### 4.4. Downloading and Publishing Have Different Scopes
 
-`repositories { }` cho dependency resolution, trong khi `publishing { repositories { } }` thuộc cấu hình plugin `maven-publish` dùng để đẩy artifact lên server. Có thể khai báo credentials theo identity cho publish repository tương tự, nhưng nên dùng **tài khoản và token riêng**, cấp quyền tối thiểu. Một script có maven repository không tự tạo tác vụ publish đầy đủ: cần plugin, publications và repository thực tế.
+`repositories { }` is for dependency resolution, whereas `publishing { repositories { } }` belongs to `maven-publish` plugin configuration for pushing artifacts to a server. You can declare identity-based credentials for a publish repository in the same way, yet you should use **separate accounts and tokens** with least privilege. A script with a maven repository does not automatically create full publishing tasks: you need the plugin, publications, and a real target repository.
 
-## 5. ORG_GRADLE_PROJECT_: cấp secrets từ môi trường
+## 5. `ORG_GRADLE_PROJECT_`: Supplying Secrets from the Environment
 
-Gradle cho phép ánh xạ environment variable thành project property theo mẫu:
+Gradle allows mapping an environment variable to a project property using the pattern:
 
 ~~~text
 ORG_GRADLE_PROJECT_<propertyName>
 ~~~
 
-Để cấp credentials cho ví dụ `internalRepo`, tên biến là:
+To supply credentials for the `internalRepo` example, the variable names are:
 
 ~~~text
 ORG_GRADLE_PROJECT_internalRepoUsername
 ORG_GRADLE_PROJECT_internalRepoPassword
 ~~~
 
-Gradle ánh xạ chúng thành properties `internalRepoUsername` và `internalRepoPassword`, để cơ chế credentials lookup có thể dùng. Đây là cách phù hợp cho CI vì secret có thể được inject vào process Gradle ở thời điểm chạy, không cần tạo file chứa plaintext trong repository.
+Gradle maps them to properties `internalRepoUsername` and `internalRepoPassword`, allowing credentials lookup to consume them. This fits CI well because secrets can be injected into the Gradle process at runtime without creating plaintext files in the repository.
 
-Để dùng project property có tên khác, API Kotlin DSL là `providers.gradleProperty("propertyName")`; để đọc biến môi trường không theo prefix trên, dùng `providers.environmentVariable("ENV_NAME")`.
+To use a project property with a different name, the Kotlin DSL API is `providers.gradleProperty("propertyName")`; to read an unprefixed environment variable directly, use `providers.environmentVariable("ENV_NAME")`.
 
-**Không nhầm Gradle project properties với OS environment variables:** `providers.gradleProperty("internalRepoPassword")` có thể lấy property được cung cấp qua `ORG_GRADLE_PROJECT_internalRepoPassword`, trong khi `providers.environmentVariable("DEPLOY_TOKEN")` trực tiếp lấy biến `DEPLOY_TOKEN` từ môi trường.
+**Do not confuse Gradle project properties with OS environment variables:** `providers.gradleProperty("internalRepoPassword")` can read a property supplied via `ORG_GRADLE_PROJECT_internalRepoPassword`, whereas `providers.environmentVariable("DEPLOY_TOKEN")` reads the `DEPLOY_TOKEN` variable directly from the environment.
 
-Để tránh sai lệch, giữ tên property đúng chữ hoa/thường; không tự đổi `internalRepoPassword` thành `INTERNALREPOPASSWORD`.
+To avoid mismatches, preserve exact property casing; never casually turn `internalRepoPassword` into `INTERNALREPOPASSWORD`.
 
-### 5.1. Giới hạn của biến môi trường
+### 5.1. Limitations of Environment Variables
 
-Environment variable không được tự động mã hóa. Process Gradle và các tiến trình con có thể đọc nó; debugger hoặc script/plugin được chạy cùng quyền có thể truy xuất. Vì vậy:
+Environment variables are not automatically encrypted. The Gradle process and child processes can read them; debuggers or scripts/plugins running under the same privileges can access them. Therefore:
 
-- Chỉ cấp secret cho job hoặc step thật sự cần.
-- Không dump toàn bộ environment ra stdout hoặc upload vào artifact.
-- Không cho code hoặc plugin không đáng tin chạy trong process có quyền truy cập secret.
-- Cân nhắc token ngắn hạn, vault/secret manager và workload identity/OIDC khi dịch vụ hỗ trợ.
-- Thu hồi/rotate token khi có dấu hiệu rò rỉ; xóa biến trong shell không xóa những bản sao đã lọt vào logs.
+- Supply secrets only to the job or step that genuinely needs them.
+- Never dump the entire environment to stdout or upload it as an artifact.
+- Never run untrusted code or plugins inside a process that has access to secrets.
+- Consider short-lived tokens, vaults/secret managers, and workload identity/OIDC where supported.
+- Revoke/rotate tokens on any sign of exposure; unsetting a variable in a shell does not erase copies already written to logs.
 
-## 6. Ví dụ cấu hình CI mà không ghi giá trị vào YAML
+## 6. Example CI Configuration Without Hardcoding Values in YAML
 
-Trong một job GitHub Actions đã được cấu hình checkout, Java, Gradle Wrapper và plugin publish, có thể cấp credentials **chỉ trong step publish** bằng snippet:
+In a GitHub Actions job already configured with checkout, Java, Gradle Wrapper, and a publish plugin, you can supply credentials **only during the publish step** with the snippet:
 
 ~~~yaml
 - name: Publish artifacts
@@ -192,25 +192,25 @@ Trong một job GitHub Actions đã được cấu hình checkout, Java, Gradle 
   run: ./gradlew publish --console=plain
 ~~~
 
-`secrets.INTERNAL_REPO_USERNAME` và `secrets.INTERNAL_REPO_PASSWORD` là **tham chiếu tới tên secrets** được quản lý trong hệ thống CI; YAML không chứa giá trị thật. Snippet này không phải workflow độc lập: cần plugin publish, publication, URL repository và permissions phù hợp.
+`secrets.INTERNAL_REPO_USERNAME` and `secrets.INTERNAL_REPO_PASSWORD` are **references to secret names** managed in the CI system; the YAML holds no actual values. This snippet is not a standalone workflow: it requires the publish plugin, publications, repository URL, and appropriate permissions.
 
-Để triển khai có trách nhiệm:
+For responsible deployment:
 
-1. Chỉ cấp secrets vào bước publish, không truyền sẵn cho mọi job build/test.
-2. Kiểm tra người có quyền sửa workflow, script Gradle, plugin hoặc bước shell trong job.
-3. Hạn chế workflows dùng untrusted pull requests/fork chạy với publish credentials.
-4. Sử dụng CI environments bảo vệ, approval cho release khi quy trình yêu cầu.
-5. Không dùng `echo`, `env`, `printenv`, shell trace `set -x` hoặc command logging có thể in secrets.
-6. Đừng phụ thuộc hoàn toàn vào việc CI tự mask giá trị: log của một token đã encode hoặc bị biến đổi có thể không được che.
-7. Không upload secrets file, Gradle User Home, Configuration Cache có thông tin nhạy cảm hoặc debug logs thô.
+1. Inject secrets only into the publish step, not pre-loaded into every build/test job.
+2. Audit who has permission to modify workflows, Gradle scripts, plugins, or shell steps in the job.
+3. Restrict workflows triggered by untrusted pull requests/forks from running with publish credentials.
+4. Use protected CI environments and release approvals where required by workflow policy.
+5. Never use `echo`, `env`, `printenv`, shell tracing `set -x`, or command logging that can print secrets.
+6. Do not rely completely on CI automatic masking: encoded or transformed forms of a token in logs may go unmasked.
+7. Never upload secret files, Gradle User Home, Configuration Cache containing sensitive info, or raw debug logs.
 
-Có thể chuyển nguyên tắc này sang các hệ thống CI khác: secret store được phân quyền cấp biến môi trường đúng phạm vi, Gradle tiêu thụ qua credentials API, logs chỉ chứa kết quả cần thiết.
+You can adapt this principle to other CI systems: a permissioned secret store injects scoped environment variables, Gradle consumes them through the credentials API, and logs record only necessary outcomes.
 
-## 7. Provider API: sử dụng và kiểm tra mà không in secret
+## 7. Provider API: Using and Checking Without Printing Secrets
 
-API `Provider` giúp tham chiếu giá trị từ cấu hình môi trường theo cách lazy, nhưng **Provider không phải cơ chế mã hóa**. Khi gọi `get()` để lấy giá trị secret, mã sử dụng vẫn nhận chuỗi thật và chịu trách nhiệm bảo vệ.
+The `Provider` API lets you reference environment configuration lazily, yet **Provider is not an encryption mechanism**. Once `get()` is called to obtain a secret value, calling code receives the raw string and bears responsibility for protecting it.
 
-Trong Kotlin DSL, có thể phối hợp hai nguồn:
+In Kotlin DSL, you can combine two sources:
 
 ~~~kotlin
 val tokenFromGradle = providers.gradleProperty("deployToken")
@@ -218,11 +218,11 @@ val tokenFromEnv = providers.environmentVariable("DEPLOY_TOKEN")
 val tokenProvider = tokenFromGradle.orElse(tokenFromEnv)
 ~~~
 
-`orElse` ưu tiên nguồn đầu tiên khi có giá trị. Đây là thứ tự ưu tiên **do code định nghĩa**, không phải quy tắc ưu tiên mặc định chung cho mọi project properties.
+`orElse` prefers the first source when present. This is a precedence order **defined by your code**, not a universal default rule for all project properties.
 
-### 7.1. Thử nghiệm runnable chỉ kiểm tra presence
+### 7.1. Runnable Experiment That Checks Presence Only
 
-File `build.gradle.kts` tối giản:
+Minimal `build.gradle.kts`:
 
 ~~~kotlin
 val hasToken = providers.environmentVariable("DEPLOY_TOKEN").isPresent
@@ -241,52 +241,52 @@ tasks.register("checkSecretPresence") {
 }
 ~~~
 
-Chạy từ thư mục chứa Gradle Wrapper:
+Run from the directory containing the Gradle Wrapper:
 
 ~~~bash
 ./gradlew -q checkSecretPresence
 ~~~
 
-Hoặc trên Windows PowerShell:
+Or on Windows PowerShell:
 
 ~~~powershell
 .\gradlew.bat -q checkSecretPresence
 ~~~
 
-Nếu `DEPLOY_TOKEN` chưa tồn tại, stdout của task là:
+If `DEPLOY_TOKEN` does not exist yet, the task stdout is:
 
 ~~~text
 DEPLOY_TOKEN is missing
 ~~~
 
-Nếu biến tồn tại, dòng thay thành `DEPLOY_TOKEN is configured`. Mã **không đọc hoặc in giá trị của token**; nó chỉ chuyển thông tin tồn tại thành Boolean. Nhưng kiểm tra presence **không chứng minh token đúng**, chưa hết hạn hoặc được cấp đủ quyền. Muốn kiểm tra đăng nhập thật phải dùng task/plugin thực hiện yêu cầu có kiểm soát, không log credentials hoặc request headers.
+If the variable exists, the line changes to `DEPLOY_TOKEN is configured`. The code **never reads or prints the token's value**; it reduces presence to a Boolean. Still, checking presence **does not prove the token is valid**, unexpired, or granted sufficient permissions. To verify real authentication, a task/plugin must perform a controlled request without logging credentials or request headers.
 
-Khi thiết kế custom task có secrets, tránh giải quyết bằng cách đưa `tokenProvider.get()` vào `println`, command-line argument, report hoặc output. Ưu tiên API chuyên dụng của plugin, managed property/provider và sử dụng giá trị tại thời điểm cần; đặc biệt chú ý quy tắc của Configuration Cache và tác dụng phụ của task publish.
+When designing custom tasks that handle secrets, avoid passing `tokenProvider.get()` to `println`, command-line arguments, reports, or outputs. Prefer dedicated plugin APIs, managed properties/providers, and consuming values only when needed; pay close attention to Configuration Cache rules and publish task side effects.
 
-## 8. Ngăn secret lọt vào log và artifact
+## 8. Preventing Secrets from Leaking into Logs and Artifacts
 
-Các đường rò rỉ không chỉ là source control:
+Leakage vectors extend well beyond source control:
 
-| Nơi có thể lộ | Nguyên nhân | Cách giảm rủi ro |
+| Potential Exposure Vector | Cause | Risk Mitigation |
 | --- | --- | --- |
-| `println` / `logger.lifecycle` / `logger.debug` | Build script hoặc plugin log chuỗi raw | Không log secret; log thông báo trạng thái trung tính |
-| `--info` / `--debug` / `--stacktrace` | Plugin hoặc HTTP client in tham số, header, exception | Chỉ dùng nơi tin cậy; kiểm tra log trước khi chia sẻ |
-| Shell history / command line | Truyền `-Ppassword=...`, `-Dtoken=...` hoặc gọi tool với token trong args | Cấp qua secret store/biến môi trường thích hợp; không đưa raw token vào args |
-| GitHub Actions log | Shell trace, env dump, command echo | Giới hạn step, tránh in, kiểm tra masking nhưng không phụ thuộc hoàn toàn |
-| Build scan / telemetry | Custom tags/values, environment capture, plugin reporting | Xem phạm vi dữ liệu thu thập và quyền truy cập; không publish secrets |
-| Unit test / integration test reports | Test in env, URL hoặc request | Không đưa token vào stdout hoặc stacktrace của test |
-| HTTP URL / exception | Password trong URL, query token hoặc lỗi chứa header | Dùng credentials API và TLS, cấm ghi raw request |
-| `build/`, JAR, ZIP, Docker image | Task copy file credentials vào output | Không đóng gói secret; dùng runtime injection/secret mount khi phù hợp |
-| Remote Build Cache | Task output có plaintext secret được cache | Không tạo output chứa secret; giới hạn cache theo trust boundary |
-| Configuration Cache | Task configuration/state giữ secret có thể bị serialize | Dùng API phù hợp, hạn chế serialize và bảo vệ cache/khóa |
+| `println` / `logger.lifecycle` / `logger.debug` | Build script or plugin logs raw string | Never log secrets; log neutral status messages |
+| `--info` / `--debug` / `--stacktrace` | Plugin or HTTP client prints arguments, headers, exceptions | Use only in trusted contexts; inspect logs before sharing |
+| Shell history / command line | Passing `-Ppassword=...`, `-Dtoken=...`, or invoking tools with tokens in args | Supply via secret store/proper env vars; keep raw tokens out of args |
+| GitHub Actions logs | Shell trace, env dump, command echo | Scope steps, avoid printing, verify masking without relying on it solely |
+| Build scans / telemetry | Custom tags/values, environment capture, plugin reporting | Review captured data scope and access control; never publish secrets |
+| Unit test / integration test reports | Tests print env, URLs, or requests | Keep tokens out of test stdout or stacktraces |
+| HTTP URLs / exceptions | Password in URL, query token, or error containing headers | Use credentials API and TLS; forbid logging raw requests |
+| `build/`, JAR, ZIP, Docker image | Task copies credentials file into output | Never package secrets; use runtime injection/secret mounts where appropriate |
+| Remote Build Cache | Task output with plaintext secret gets cached | Never produce outputs containing secrets; restrict cache by trust boundary |
+| Configuration Cache | Task configuration/state holding secrets gets serialized | Use proper APIs, avoid serializing plaintext, and protect caches/keys |
 
-Không coi việc `--quiet` là đủ để giấu một secret: nó giảm log của Gradle, còn `println` trong task vẫn có thể in. Cũng không nên tin mọi plugin sẽ tự che bất kỳ chuỗi nào trông giống token.
+Do not assume `--quiet` is enough to hide a secret: it suppresses Gradle's own logs, while `println` inside a task still prints. Nor should you trust every plugin to redact any token-looking string automatically.
 
-Khi cần gửi log cho người hỗ trợ, hãy **kiểm tra và redact** trước khi chia sẻ. Ngoài token cần tìm Authorization header, cookie, username, private key, URL có credentials và dữ liệu cá nhân. Tránh đăng log nguyên gốc lên ticket công khai; log bản sao cũng có thể tồn tại lâu sau khi issue đã đóng.
+When sending logs for support, **inspect and redact** them before sharing. Beyond tokens, scan for `Authorization` headers, cookies, usernames, private keys, URLs with credentials, and personal data. Avoid posting raw logs onto public issue trackers; log copies can linger long after an issue closes.
 
-## 9. Git và .gitignore: tránh commit nhầm, xử lý khi đã lộ
+## 9. Git and `.gitignore`: Avoiding Accidental Commits and Responding to Exposure
 
-Một `.gitignore` của project có thể bỏ qua file local thường gặp:
+A project `.gitignore` can exclude common local files:
 
 ~~~gitignore
 .gradle/
@@ -296,99 +296,99 @@ Một `.gitignore` của project có thể bỏ qua file local thường gặp:
 secrets.local.properties
 ~~~
 
-Đây là những tên file cục bộ minh họa; Gradle **không tự đọc** `.env` hoặc `secrets.local.properties` nếu không có build logic/plugin riêng. File `GRADLE_USER_HOME/gradle.properties` mặc định nằm ngoài project nên không phụ thuộc `.gitignore` trong project.
+These are illustrative local filenames; Gradle **does not automatically read** `.env` or `secrets.local.properties` without custom build logic or a plugin. `GRADLE_USER_HOME/gradle.properties` resides outside the project by default and thus does not depend on the project's `.gitignore`.
 
-**Quan trọng:** thêm file vào `.gitignore` sau khi đã được Git track **không xóa file khỏi index hoặc Git history**. Nếu credentials từng được commit, hành động đúng là:
+**Important:** adding a file to `.gitignore` after Git has already tracked it **does not remove the file from the index or Git history**. If credentials were ever committed, the proper response is:
 
-1. Xem secret đã bị lộ đối với mọi người/hệ thống có quyền truy cập bản commit hoặc bản sao.
-2. **Thu hồi hoặc rotate** token/mật khẩu từ dịch vụ cấp quyền càng sớm càng tốt.
-3. Loại giá trị khỏi phiên bản source hiện tại và xử lý file đã track.
-4. Kiểm tra Git history, pull requests, forks, CI logs, artifacts, mirror, backup và cache theo phạm vi có thể.
-5. Phối hợp xử lý history nếu cần; rewrite Git history tác động người dùng khác và **không thay thế việc thu hồi secret**.
-6. Bổ sung secret scanning trong local/CI mà không đưa token thật lên công cụ quét không được phê duyệt.
+1. Treat the secret as compromised for everyone and every system with access to that commit or any copy.
+2. **Revoke or rotate** the token/password at the issuing service as soon as possible.
+3. Remove the value from the current source tree and untrack/clean the tracked file.
+4. Audit Git history, pull requests, forks, CI logs, artifacts, mirrors, backups, and caches as far as possible.
+5. Coordinate history cleanup if needed; rewriting Git history impacts other contributors and **does not replace revoking the secret**.
+6. Add secret scanning locally/in CI without uploading real tokens to unapproved scanning tools.
 
-Không chụp màn hình phần cấu hình có password, không paste token vào issue chỉ để nhờ người khác tái hiện lỗi.
+Never take screenshots of configuration containing passwords, and never paste tokens into issues just to help someone reproduce an error.
 
-## 10. Configuration Cache và Build Cache có liên quan đến secret thế nào?
+## 10. How Configuration Cache and Build Cache Relate to Secrets
 
-**Configuration Cache** lưu trạng thái cấu hình và task graph đã được xử lý để tái sử dụng. Nếu một secret bị lấy ra sớm rồi lưu trong trạng thái task được serialize, giá trị ấy có thể đi vào cache entry. Gradle hiện hỗ trợ mã hóa Configuration Cache trên đĩa, nhưng đó không phải lý do để chia sẻ cache entry và khóa mã hóa một cách công khai.
+**Configuration Cache** stores processed configuration state and the task graph for reuse. If a secret is resolved early and stored in serialized task state, that value can enter a cache entry. Gradle supports encrypting the Configuration Cache on disk, yet that is no excuse to share cache entries and encryption keys publicly.
 
-Theo hướng dẫn Gradle, đối với **repository credentials**, nên dùng Gradle credentials API và nguồn user-level `GRADLE_USER_HOME/gradle.properties`. Nội dung file user-level properties không tự động được serialize vào Configuration Cache chỉ vì được dùng làm nguồn; nhưng một task/plugin tự lưu plaintext vào state vẫn có thể tạo rủi ro. Cần xem quyền truy cập `project/.gradle/configuration-cache`, khóa mã hóa ở Gradle User Home và chính sách cache trong CI.
+According to Gradle guidance, for **repository credentials**, use the Gradle credentials API and user-level `GRADLE_USER_HOME/gradle.properties`. User-level properties contents are not automatically serialized into the Configuration Cache merely by serving as a source; however, a task/plugin that stores plaintext into its own state still creates risk. Review access permissions on `project/.gradle/configuration-cache`, encryption keys in Gradle User Home, and CI cache policies.
 
-**Build Cache** là hệ thống khác: nó lưu output của những task được phép cache. Nếu output của task chứa file credentials hoặc token, Build Cache có thể giữ hoặc phát tán file đó. Không tạo artifact/cache output mang secrets; với task triển khai/publish có tác dụng bên ngoài, không giả định cache giúp thay thế việc thực thi nghiệp vụ.
+**Build Cache** is a separate system: it stores outputs of cacheable tasks. If a task output includes a credentials file or token, the Build Cache can retain or distribute that file. Never create artifacts/cached outputs containing secrets; for deployment/publish tasks with external side effects, never rely on caching to replace business execution.
 
-**Gradle User Home** còn chứa caches, daemon logs và wrapper distributions; không nên upload nguyên thư mục như build artifact hay chia sẻ giữa các runner không tin cậy. Các tool cache chính thức cần được cấu hình quyền truy cập và nội dung phù hợp.
+**Gradle User Home** also holds caches, daemon logs, and wrapper distributions; never upload the whole directory as a build artifact or share it across untrusted runners. Official tool caches should have tightly controlled access permissions and contents.
 
-## 11. Các tình huống gỡ lỗi điển hình
+## 11. Typical Troubleshooting Scenarios
 
-| Triệu chứng | Nguyên nhân có thể | Hành động đúng |
+| Symptom | Possible Cause | Right Action |
 | --- | --- | --- |
-| Báo thiếu `internalRepoUsername` | Name/identity repo hoặc property chưa khớp | Kiểm tra tên repo, property và nguồn cấp; không hardcode |
-| Local tải được dependency, CI thất bại | Developer có user gradle.properties, CI chưa có secret | Cấp secret vào đúng step CI, không copy file user lên Git |
-| CI báo 401/403 | Token hết hạn, sai quyền hoặc authentication type | Kiểm tra repository URL/TLS, quyền và rotation |
-| Dùng `providers.gradleProperty` nhưng nhận missing | Property không được cấp hoặc tên không đúng | Kiểm tra tên và source, có thể kiểm tra presence mà không log value |
-| Task in token trong `--debug` | Script/plugin tự log credentials | Ngừng chia sẻ log, rotate token, sửa logging |
-| Gradle build scan chứa nội dung nội bộ | Plugin/custom value gửi quá nhiều metadata | Loại dữ liệu nhạy cảm, kiểm tra phạm vi và quyền truy cập scan |
-| Secret đã commit, đã thêm gitignore | Lịch sử Git vẫn có secret | Rotate và xử lý history/bản sao theo quy trình |
-| CI lưu cache chứa file secret | Task viết secrets vào output hoặc lưu User Home bừa bãi | Sửa output, giới hạn cache, thu hồi credentials đã lộ |
-| Configuration Cache gây lo ngại | Secret có thể được serialize qua state | Dùng credentials API và tránh capture plaintext; bảo vệ cache/key |
-| Token chỉ có thể dùng khi chạy trên một máy | Token bị ràng buộc scope/IP/role hoặc đã hết hạn | Cấp credentials đúng môi trường, không chuyển token cá nhân bừa bãi |
+| Reports missing `internalRepoUsername` | Repo name/identity or property mismatch | Verify repo name, property name, and supply source; never hardcode |
+| Local build downloads dependencies, CI fails | Developer has user `gradle.properties`, CI lacks secret | Inject secret into the right CI step; never copy user file into Git |
+| CI reports 401/403 | Token expired, insufficient permissions, or wrong auth type | Check repository URL/TLS, permissions, and rotation |
+| `providers.gradleProperty` reports missing | Property not supplied or wrong name | Verify name and source; check presence without logging value |
+| Task prints token under `--debug` | Script/plugin logs credentials | Stop sharing logs, rotate token, fix logging |
+| Gradle build scan contains internal data | Plugin/custom value sends too much metadata | Strip sensitive data; audit scan scope and access controls |
+| Secret committed, later added to `.gitignore` | Git history still contains the secret | Rotate and clean history/copies per incident process |
+| CI caches a directory containing secret files | Task wrote secrets to output or saved User Home indiscriminately | Fix outputs, scope cache, revoke exposed credentials |
+| Configuration Cache concerns | Secret may be serialized via task state | Use credentials API and avoid capturing plaintext; protect caches/keys |
+| Token works only on one machine | Token is scoped by IP/role/host or expired | Provision environment-appropriate credentials; do not pass personal tokens around |
 
-Nên ghi vào tài liệu vận hành **tên property cần cấu hình**, môi trường nhận nó, quyền tối thiểu và nguồn cấp, nhưng không ghi giá trị thật. Người thực hiện build có thể tự kiểm tra bước cung cấp secret bằng công cụ quản trị của tổ chức.
+Operational documentation should record **the property names to configure**, the target environment, minimum permissions, and the provisioning source—never actual values. Anyone running the build can verify secret provisioning through the organization's management tools.
 
-## 12. Checklist trước khi mở PR hoặc chạy release
+## 12. Checklist Before Opening a PR or Running a Release
 
-- [ ] Không có password/token/key trong build script, file được commit, test fixture, tài liệu hoặc URL.
-- [ ] Tên credentials được đặt rõ ràng; dùng `PasswordCredentials` hoặc API phù hợp thay cho hardcode.
-- [ ] Secret local lưu ngoài project ở `GRADLE_USER_HOME`/secret manager với quyền file đúng.
-- [ ] CI cấp secret đúng job/step, không cho mã không tin cậy truy cập.
-- [ ] Token có quyền tối thiểu, thời hạn sống và cơ chế thu hồi hợp lý.
-- [ ] Không truyền secret như đối số CLI, không `echo`/dump environment hay header.
-- [ ] Logs, stacktrace, test reports, build scans và artifacts được xem xét trước khi chia sẻ.
-- [ ] Task output, cache, Docker image không chứa file secret.
-- [ ] Nếu đã lộ, token được rotate; Git history, CI logs, cache và bản sao được xử lý.
-- [ ] Tài liệu hướng dẫn onboarding ghi tên property và cách cấp quyền, không ghi plaintext.
+- [ ] No passwords/tokens/keys in build scripts, committed files, test fixtures, documentation, or URLs.
+- [ ] Credential names are clear; `PasswordCredentials` or appropriate API is used instead of hardcoding.
+- [ ] Local secrets are stored outside the project in `GRADLE_USER_HOME`/secret manager with proper file permissions.
+- [ ] CI supplies secrets only to the appropriate job/step, never exposed to untrusted code.
+- [ ] Tokens follow least privilege, have bounded lifetimes, and have a revocation process.
+- [ ] Secrets are never passed as CLI arguments, echoed, or dumped via environment/headers.
+- [ ] Logs, stacktraces, test reports, build scans, and artifacts are reviewed before sharing.
+- [ ] Task outputs, caches, and Docker images contain no secret files.
+- [ ] If exposed, tokens are rotated and Git history, CI logs, caches, and copies are handled.
+- [ ] Onboarding docs specify property names and provisioning steps, never plaintext secrets.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-**Bài 1.** Repository khai báo `name = "internalRepo"` và `credentials(PasswordCredentials::class)`. Gradle đọc những property nào?  
-**Đáp án:** `internalRepoUsername` và `internalRepoPassword`.
+**Exercise 1.** A repository declares `name = "internalRepo"` and `credentials(PasswordCredentials::class)`. Which properties does Gradle read?  
+**Answer:** `internalRepoUsername` and `internalRepoPassword`.
 
-**Bài 2.** Muốn cấp `internalRepoPassword` qua environment của CI, dùng tên biến nào?  
-**Đáp án:** `ORG_GRADLE_PROJECT_internalRepoPassword`.
+**Exercise 2.** To supply `internalRepoPassword` through a CI environment variable, which variable name do you use?  
+**Answer:** `ORG_GRADLE_PROJECT_internalRepoPassword`.
 
-**Bài 3.** File `GRADLE_USER_HOME/gradle.properties` có nằm trong project/.gradle không?  
-**Đáp án:** không. Đó là hai vùng khác nhau; Gradle User Home mặc định ở home user.
+**Exercise 3.** Does `GRADLE_USER_HOME/gradle.properties` live inside `project/.gradle`?  
+**Answer:** No. Those are two separate areas; Gradle User Home defaults to the user's home directory.
 
-**Bài 4.** `providers.environmentVariable("DEPLOY_TOKEN").isPresent` có xác nhận token hợp lệ không?  
-**Đáp án:** không. Nó chỉ kiểm tra có giá trị môi trường ở thời điểm đó.
+**Exercise 4.** Does `providers.environmentVariable("DEPLOY_TOKEN").isPresent` confirm the token is valid?  
+**Answer:** No. It only checks whether the environment variable has a value at that moment.
 
-**Bài 5.** Dùng `Provider<String>` có tự bảo vệ token khỏi mọi log hay cache không?  
-**Đáp án:** không. Provider có tính lazy, nhưng mã sau đó vẫn có thể lấy plaintext và làm lộ.
+**Exercise 5.** Does using `Provider<String>` automatically protect a token from all logs or caches?  
+**Answer:** No. Providers are lazy, yet downstream code can still resolve plaintext and leak it.
 
-**Bài 6.** `--quiet` có ngăn `println(token)` in ra không?  
-**Đáp án:** không nên dựa vào `--quiet`; code tự in ra vẫn có thể lộ giá trị.
+**Exercise 6.** Does `--quiet` prevent `println(token)` from printing?  
+**Answer:** You should not rely on `--quiet`; code explicitly printing values can still expose them.
 
-**Bài 7.** Token đã nằm trong commit cũ, xóa dòng trong commit mới đã đủ chưa?  
-**Đáp án:** chưa. Cần thu hồi/rotate, xử lý history và các bản sao.
+**Exercise 7.** A token is in an older commit; is deleting the line in a new commit enough?  
+**Answer:** No. You must revoke/rotate it, clean history, and audit copies.
 
-**Bài 8.** Vì sao credentials cho download dependency nên khác credentials cho publish?  
-**Đáp án:** nguyên tắc quyền tối thiểu; build chỉ download không cần quyền ghi.
+**Exercise 8.** Why should credentials for downloading dependencies differ from credentials for publishing?  
+**Answer:** Principle of least privilege; a build that only downloads needs no write permissions.
 
-**Bài 9.** Configuration Cache mã hóa có thể được public không?  
-**Đáp án:** không. Cache có thể chứa state nhạy cảm, phải bảo vệ cả cache và khóa.
+**Exercise 9.** Can an encrypted Configuration Cache be made public?  
+**Answer:** No. The cache may contain sensitive state; both the cache and its key must be protected.
 
-**Bài 10.** Khi có thể dùng secret manager để cấp môi trường cho job CI, tại sao không viết mật khẩu vào `-P...`?  
-**Đáp án:** args/command history/log có thể làm lộ giá trị; CI secret injection hạn chế những kênh đó khi cấu hình đúng.
+**Exercise 10.** When a secret manager can inject environment variables into a CI job, why avoid passing passwords via `-P...`?  
+**Answer:** CLI args, command history, and logs can expose values; properly configured CI secret injection reduces those exposure paths.
 
-## 14. Tài liệu tham khảo chính thức
+## 14. Official References
 
-- [Gradle — Build Environment Configuration](https://docs.gradle.org/current/userguide/build_environment.html): `gradle.properties`, project properties, environment và Provider API.
-- [Gradle — Supported Repository Protocols / Handling credentials](https://docs.gradle.org/current/userguide/supported_repository_protocols.html): credentials lookup theo repository identity.
-- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): cache entry, bảo vệ credentials và cấu hình tin cậy.
-- [Gradle — Configuration Cache Requirements](https://docs.gradle.org/current/userguide/configuration_cache_requirements.html): hạn chế đối với task state, provider và secrets.
-- [Gradle — Securing the Build Tool](https://docs.gradle.org/current/userguide/securing_build_tool.html): hướng dẫn bảo vệ công cụ build.
-- [Gradle — Maven Publish Plugin](https://docs.gradle.org/current/userguide/publishing_maven.html): publish repository, publication và authentication.
-- [GitHub Actions — Using secrets](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets): cấu hình secrets cho CI.
+- [Gradle — Build Environment Configuration](https://docs.gradle.org/current/userguide/build_environment.html): `gradle.properties`, project properties, environment, and Provider API.
+- [Gradle — Supported Repository Protocols / Handling credentials](https://docs.gradle.org/current/userguide/supported_repository_protocols.html): credentials lookup by repository identity.
+- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): cache entries, protecting credentials, and trusted configuration.
+- [Gradle — Configuration Cache Requirements](https://docs.gradle.org/current/userguide/configuration_cache_requirements.html): constraints on task state, providers, and secrets.
+- [Gradle — Securing the Build Tool](https://docs.gradle.org/current/userguide/securing_build_tool.html): guidance on securing the build tool.
+- [Gradle — Maven Publish Plugin](https://docs.gradle.org/current/userguide/publishing_maven.html): publish repositories, publications, and authentication.
+- [GitHub Actions — Using secrets](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets): configuring secrets for CI.
 
-**Kết luận:** source chỉ nên chứa tên property và logic Gradle; **giá trị** đến từ User Home hoặc môi trường/secret store có quyền kiểm soát; logging, cache, artifact và quy trình phát hành phải giữ secret không bị phát tán.
+**Conclusion:** source code should contain only property names and Gradle logic; **values** come from User Home or a controlled environment/secret store; logging, caches, artifacts, and release workflows must keep secrets from spreading.

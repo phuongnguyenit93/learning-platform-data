@@ -1,151 +1,151 @@
-# Phân biệt tái cấu trúc, sửa lỗi và thay đổi yêu cầu
+# Distinguishing Refactoring, Bug Fixing, and Requirements Changes
 
-Một lập trình viên đổi một phương thức Java dài thành ba phương thức nhỏ và thấy kiểm thử vẫn xanh: đó có thể là **tái cấu trúc** (*refactoring*). Một người khác thay điều kiện `> 500_000` thành `>= 500_000` vì quy định đã có từ trước yêu cầu tính đúng ngưỡng: đó là **sửa lỗi** (*bug fixing*). Đến tháng sau, bộ phận sản phẩm quyết định miễn phí giao nhanh cho một nhóm khách mới: đó là **thay đổi yêu cầu**, ngay cả khi chỉ cần sửa một câu `if`.
+One developer turns a long Java method into three smaller methods and sees tests stay green: that may be **refactoring**. Another developer changes `> 500_000` to `>= 500_000` because an existing specification required including the threshold: that is **bug fixing**. The next month, the product team decides to waive express shipping fees for a new customer group: that is a **requirements change**, even if it only requires editing one `if` statement.
 
-Ba công việc đều có thể tác động đến cùng một tệp mã. Tuy nhiên, **mục tiêu, căn cứ xác định đúng/sai, loại kiểm thử và ảnh hưởng tới người sử dụng** rất khác nhau. Nếu gộp tất cả vào nhãn “refactor”, nhóm có thể vô tình thay đổi hành vi mà không cập nhật hợp đồng, hoặc giữ nguyên một lỗi đang tồn tại vì hiểu nhầm “refactor phải giữ mọi thứ”.
+All three tasks can touch the exact same source file. However, their **purpose, basis for judging correctness, test types, and impact on consumers** differ greatly. If everything is lumped under the label "refactor", a team might accidentally alter behavior without updating the contract, or preserve an existing bug due to the misconception that "refactoring must keep everything as is".
 
-Trong chương **Tái cấu trúc** thuộc module **CODE_QUALITY_FUNDAMENTALS**, chúng ta học cách phân loại thay đổi dựa trên **hợp đồng và hành vi quan sát được**, rồi lựa chọn cách triển khai có bằng chứng để mã nguồn ngày càng **đáng tin cậy, dễ hiểu và dễ thay đổi**.
+In the **Refactoring** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, we learn to classify changes based on **the contract and observable behavior**, and then choose an evidence-backed implementation path so source code grows increasingly **reliable, understandable, and easy to change**.
 
-## 1. Ba loại thay đổi: cùng sửa mã, khác mục tiêu
+## 1. Three Types of Changes: Same Code Edits, Different Goals
 
-| Tiêu chí | **Tái cấu trúc (refactoring)** | **Sửa lỗi (bug fixing)** | **Thay đổi yêu cầu (requirements change)** |
+| Criterion | **Refactoring** | **Bug Fixing** | **Requirements Change** |
 | --- | --- | --- | --- |
-| Mục đích | Cải thiện cấu trúc nội bộ, cách diễn đạt, ranh giới trách nhiệm | Đưa triển khai đang sai về đúng hợp đồng đã được xác nhận | Thay đổi hợp đồng mà hệ thống phải đáp ứng |
-| Hành vi công khai dự kiến | **Giữ nguyên** trong phạm vi hợp đồng | **Cố ý đổi** ở những trường hợp trước đây sai | **Cố ý đổi** theo quyết định mới |
-| Căn cứ kiểm tra | Hành vi trước/sau phù hợp cùng hợp đồng | Đặc tả đã có + bằng chứng lỗi + test hồi quy | Đặc tả mới, tiêu chí chấp nhận và tác động tương thích |
-| Ví dụ | Tách biểu thức phí thành phương thức thuần, không đổi kết quả | Sửa lỗi không tính đúng ngưỡng miễn phí | Thêm chính sách miễn phí giao nhanh cho một nhóm khách |
-| Rủi ro chính | Vô tình đổi hành vi hoặc tác dụng phụ | Sửa sai nguyên nhân, tạo hồi quy | Hiểu sai yêu cầu mới, phá client và dữ liệu cũ |
-| Dấu hiệu hoàn thành | Mã dễ hiểu/thay đổi hơn; hợp đồng cũ vẫn được bảo vệ | Ca lỗi trước đây thất bại, sau sửa đạt; không phá ca khác | Kịch bản mới đạt, tương thích và migration đã xử lý |
+| Purpose | Improve internal structure, expressiveness, responsibility boundaries | Bring a faulty implementation back in line with a confirmed contract | Change the contract the system must fulfill |
+| Expected public behavior | **Unchanged** within contract scope | **Intentionally changed** for previously broken cases | **Intentionally changed** per new decision |
+| Verification basis | Before/after behavior conforms to the same contract | Existing spec + bug evidence + regression tests | New spec, acceptance criteria, and compatibility impact |
+| Example | Extracting a fee expression into a pure method without altering results | Fixing failure to apply the free-shipping threshold properly | Adding free express shipping policy for a customer group |
+| Primary risk | Accidentally altering behavior or side effects | Fixing the wrong root cause, causing regressions | Misunderstanding new requirements, breaking old clients and data |
+| Definition of done | Code is easier to understand/change; old contract remains protected | Previously failing bug case passes; other cases unbroken | New scenarios pass; compatibility and migration handled |
 
-**Điểm phân biệt không phải số dòng thay đổi.** Một lần đổi tên lớn có thể là refactor; một ký tự `=` thêm vào điều kiện có thể là sửa lỗi; một hằng số đổi giá trị có thể là thay đổi sản phẩm đáng kể.
+**The distinction is not the number of lines changed.** A large rename can be a refactoring; adding a single `=` character to a condition can be a bug fix; changing a constant's value can be a significant product change.
 
-### 1.1. Tái cấu trúc không phải “sửa cho đẹp” bằng mọi giá
+### 1.1. Refactoring Is Not "Beautifying" at Any Cost
 
-Refactoring là quá trình thay đổi **cấu trúc nội bộ** để mã dễ hiểu, dễ kiểm thử hoặc dễ mở rộng mà không cố ý làm khác những gì bên gọi đang được hứa. Ví dụ:
+Refactoring is the process of changing **internal structure** to make code easier to understand, test, or extend without intentionally altering what callers have been promised. For example:
 
-- Đặt tên `amountDueVnd` thay cho `x` trong phương thức private.
-- Tách phép tính thuần khỏi việc ghi cơ sở dữ liệu.
-- Thay các nhánh lặp bằng một chính sách có trách nhiệm rõ, **khi đã xác nhận chúng thật sự cùng nghĩa**.
-- Giảm sự phụ thuộc vào lớp hạ tầng cụ thể thông qua ranh giới hợp đồng phù hợp.
-- Tách một phương thức dài thành các bước mang tên nghiệp vụ, vẫn giữ nguyên thứ tự tác dụng phụ quan trọng.
+- Naming a local variable `amountDueVnd` instead of `x` in a private method.
+- Separating pure calculation from database persistence.
+- Replacing duplicated branches with a clearly responsible policy, **once confirmed they truly share the same meaning**.
+- Reducing dependence on concrete infrastructure classes through an appropriate contract boundary.
+- Splitting a long method into business-named steps while preserving critical side-effect ordering.
 
-Refactor không đồng nghĩa với “lúc nào cũng tách lớp” hoặc “càng ít dòng càng tốt”. Cấu trúc mới chỉ có ích nếu giảm chi phí hiểu và thay đổi **trong thực tế**, thay vì thêm quá nhiều mức gián tiếp.
+Refactoring does not mean "always split into more classes" or "fewer lines is always better". A new structure is only worthwhile if it reduces the cost of understanding and changing code **in practice**, instead of adding excessive layers of indirection.
 
-### 1.2. Sửa lỗi là thay đổi hành vi có căn cứ
+### 1.2. Bug Fixing Is Evidence-Based Behavior Change
 
-Một lỗi (*bug*) là sai khác giữa hành vi hiện tại và điều hệ thống **đã phải làm**. Ví dụ, hợp đồng đã chốt là miễn phí khi `amountDueVnd >= 500_000`, nhưng code dùng `>`.
+A *bug* is a discrepancy between current behavior and what the system **was already supposed to do**. For example, the agreed contract states free shipping when `amountDueVnd >= 500_000`, yet the code uses `>`.
 
-Sửa lỗi cần:
+Bug fixing requires:
 
-1. Chứng minh **hành vi thực tế** lệch khỏi yêu cầu đã tồn tại.
-2. Tạo ca kiểm thử có dữ liệu gây lỗi, tốt nhất kiểm thử thất bại trước khi sửa.
-3. Sửa nguyên nhân ở nơi sở hữu quy tắc hoặc dữ liệu.
-4. Kiểm tra đường thành công, trường hợp biên, tác dụng phụ và các luồng có liên quan.
+1. Demonstrating **actual behavior** deviates from an existing requirement.
+2. Creating a test case with failing inputs, ideally failing before the fix.
+3. Fixing the root cause where the rule or data is owned.
+4. Checking the happy path, boundary cases, side effects, and related flows.
 
-Không thể gọi việc này là “refactor thuần” vì kết quả tại `500_000` **có chủ ý thay đổi**.
+You cannot call this a "pure refactoring" because the output at `500_000` **intentionally changes**.
 
-### 1.3. Thay đổi yêu cầu là đổi điều được cam kết
+### 1.3. Requirements Changes Alter What Is Promised
 
-Khi sản phẩm quyết định “từ phiên bản mới, thành viên đạt 1.000.000 VND được miễn phí giao nhanh”, hành vi cũ có thể vẫn hoàn toàn đúng với hợp đồng cũ. Thay đổi này cần:
+When product decides "starting from the new version, members reaching 1,000,000 VND get free express shipping", the old behavior may still have been completely faithful to the old contract. This change requires:
 
-- Người chịu trách nhiệm xác nhận quy tắc mới, ngưỡng, thời điểm áp dụng và ngoại lệ.
-- Cập nhật đặc tả, bảng quyết định, tài liệu API và tiêu chí chấp nhận.
-- Phân tích tương thích với đơn đã tạo, client cũ và dữ liệu lưu trữ.
-- Viết kiểm thử cho cả chính sách mới và các trường hợp phải tiếp tục theo chính sách cũ.
+- Authorized stakeholders confirming the new rule, threshold, effective time, and exceptions.
+- Updating specifications, decision tables, API documentation, and acceptance criteria.
+- Analyzing compatibility with existing orders, old clients, and stored data.
+- Writing tests for both the new policy and cases that must continue following the old policy.
 
-Nếu bỏ bước xác nhận yêu cầu và chỉ thay một hằng số trong mã, không có căn cứ để nói kết quả mới là đúng.
+If you skip requirement confirmation and simply swap a constant in code, there is no basis to claim the new output is right.
 
-## 2. Thế nào là “hành vi được giữ nguyên”?
+## 2. What Does "Behavior Preserved" Mean?
 
-Muốn xác định có phải refactor hay không, phải trả lời **hành vi nào được xem là hợp đồng**. Bên gọi không nhất thiết quan tâm số helper private hoặc dùng vòng lặp hay Stream, nhưng có thể quan tâm:
+To decide whether something is a refactoring, you must answer **which behaviors are considered contractual**. Callers may not care how many private helpers exist or whether a loop or Stream is used, but they may care about:
 
-- Giá trị trả về, kiểu dữ liệu và đơn vị.
-- Ngoại lệ, mã lỗi và điều kiện từ chối đầu vào.
-- Trạng thái lưu trữ sau thành công hoặc thất bại.
-- Tác dụng phụ như ghi DB, gọi dịch vụ ngoài, gửi email, phát sự kiện.
-- Tính nguyên tử, tính duy nhất dưới đồng thời và khả năng thử lại.
-- Schema JSON, thứ tự công bố dữ liệu, mức tương thích API.
-- Các cam kết phi chức năng đã công bố, ví dụ giới hạn độ trễ, tải hoặc bộ nhớ.
+- Return values, data types, and units.
+- Exceptions, error codes, and input rejection conditions.
+- Stored state after success or failure.
+- Side effects such as DB writes, external service calls, sending emails, or publishing events.
+- Atomicity, uniqueness under concurrency, and retryability.
+- JSON schema, field ordering/publication, and API compatibility levels.
+- Published non-functional commitments, such as latency, load, or memory limits.
 
-Một sự thay đổi chỉ có thể coi là **giữ hành vi trong phạm vi đã xác định**. Không nên hứa “hoàn toàn không khác biệt trong mọi quan sát” nếu thay đổi cả thuật toán, dữ liệu thời gian hoặc nhiều luồng.
+A change can only be considered **behavior-preserving within a defined scope**. Do not promise "zero observable difference under any observation" if you change algorithms, time-dependent data, or multithreading.
 
-### 2.1. Quan sát bên ngoài và chi tiết nội bộ
+### 2.1. External Observations vs. Internal Details
 
-| Thay đổi | Thường có thể là refactor? | Cần kiểm tra thêm |
+| Change | Usually a Refactoring? | Additional Checks Needed |
 | --- | --- | --- |
-| Đổi tên helper `private calculateFee` | Có | Không ảnh hưởng tên được dùng qua reflection hoặc framework |
-| Đổi `for` thành Stream để tính toán | Có, nếu tương đương | Thứ tự, ngoại lệ, side effect và hiệu năng theo hợp đồng |
-| Tách một lớp lớn thành các lớp trách nhiệm rõ | Có | Không đổi đường gọi công khai hoặc hợp đồng trạng thái |
-| Đổi tên field `totalChargeVnd` trong JSON trả client | **Không** nếu phá hợp đồng JSON | Phiên bản API, mapping, client cũ |
-| Đổi loại ngoại lệ của phương thức công khai | Không mặc nhiên | Client đang bắt ngoại lệ nào? |
-| Chuyển gửi email từ trước commit sang sau commit | Thường đổi ngữ nghĩa tác dụng phụ | Kết quả khi lỗi, retry và yêu cầu nghiệp vụ |
-| Tối ưu truy vấn SQL | Có thể | Kết quả, thứ tự dữ liệu, isolation và thời gian đáp ứng |
-| Đổi giới hạn giá trị tối đa theo sản phẩm | Không | Đây là yêu cầu mới hoặc sửa lỗi tùy đặc tả trước đó |
+| Renaming `private calculateFee` helper | Yes | Not referenced by name via reflection or framework |
+| Changing `for` loop to Stream for calculation | Yes, if equivalent | Ordering, exceptions, side effects, and contractual performance |
+| Splitting a large class into classes with clear responsibilities | Yes | Public call paths and state contracts unchanged |
+| Renaming `totalChargeVnd` JSON field returned to client | **No** if it breaks JSON contract | API versioning, mapping, legacy clients |
+| Changing exception type of a public method | Not by default | Which exceptions are clients catching? |
+| Moving email sending from before commit to after commit | Often changes side-effect semantics | Error outcomes, retries, and business requirements |
+| Optimizing SQL queries | Possibly | Results, data ordering, isolation, and response time |
+| Changing maximum allowed value per product decision | No | Either a new requirement or a bug fix depending on prior spec |
 
-**Ngoại lệ quan trọng:** một tên phương thức private có thể là “nội bộ” đối với người dùng Java bình thường nhưng lại được framework gọi bằng reflection. Nếu sự phụ thuộc đó là một phần môi trường thực, việc đổi tên cần được kiểm tra như một thay đổi có thể quan sát.
+**Important exception:** a private method name may be "internal" to ordinary Java callers yet invoked by a framework via reflection. If that dependency is part of the real runtime environment, renaming it must be treated as an observable change.
 
-### 2.2. Bảo toàn hợp đồng khác với chép lại mọi lỗi hiện có
+### 2.2. Preserving a Contract Differs From Copying Existing Bugs
 
-Khi mã cũ có hành vi sai, có hai loại kỳ vọng:
+When old code behaves wrongly, there are two kinds of expectations:
 
-1. **Kỳ vọng mô tả hiện trạng:** hệ thống *đang làm gì*, kể cả lỗi.
-2. **Kỳ vọng chuẩn tắc:** hệ thống *được yêu cầu phải làm gì*.
+1. **Descriptive expectations (current state):** what the system *is doing*, including bugs.
+2. **Normative expectations (specification):** what the system *is required to do*.
 
-Ví dụ code cũ dùng `>` và trả 15.000 VND tại đúng 500.000 VND. Một kiểm thử mô tả hiện trạng (*characterization test*) có thể ghi nhận điều đó để bảo vệ quá trình di chuyển cấu trúc. Nhưng nếu đặc tả đã yêu cầu `>=`, kiểm thử ấy **không được coi là câu trả lời nghiệp vụ đúng**.
+For example, old code uses `>` and returns 15,000 VND at exactly 500,000 VND. A *characterization test* may record that to guard structural migration. However, if the specification already requires `>=`, that test **must not be treated as the right business answer**.
 
-Cách làm có căn cứ là **tách bước bảo toàn hiện trạng để đổi cấu trúc** và **bước sửa lỗi được xác nhận**, ghi rõ test nào là mô tả hiện trạng và test nào xác nhận hợp đồng. Nếu lỗi gây rủi ro nghiêm trọng, có thể ưu tiên sửa lỗi trước; điều quan trọng là không âm thầm trộn hai mục tiêu khiến khó review.
+A sound approach is **separating the step that preserves current behavior to change structure** from **the confirmed bug-fixing step**, clearly documenting which tests describe current behavior and which confirm the contract. If a bug poses severe risk, fixing the bug first may take priority; the key is not silently mixing both goals in a way that complicates review.
 
-## 3. Cây quyết định phân loại thay đổi
+## 3. Decision Tree for Classifying Changes
 
-Khi thấy một đoạn mã cần chỉnh sửa, có thể đi qua luồng hỏi sau:
+When a code snippet needs editing, you can walk through this question flow:
 
 ```mermaid
 flowchart TD
-    A["Đề xuất sửa mã"] --> B{"Có thay đổi hành vi quan sát được theo hợp đồng?"}
-    B -- "Không, đã có bằng chứng" --> C["Tái cấu trúc"]
-    B -- "Có" --> D{"Hành vi cũ trái với hợp đồng đã chốt?"}
-    D -- "Có" --> E["Sửa lỗi"]
-    D -- "Không, hợp đồng mới được phê duyệt" --> F["Thay đổi yêu cầu"]
-    D -- "Chưa rõ" --> G["Làm rõ đặc tả và nguồn kỳ vọng trước"]
+    A["Proposed code change"] --> B{"Does it change observable behavior per contract?"}
+    B -- "No, with evidence" --> C["Refactoring"]
+    B -- "Yes" --> D{"Does old behavior violate the agreed contract?"}
+    D -- "Yes" --> E["Bug fix"]
+    D -- "No, new contract approved" --> F["Requirements change"]
+    D -- "Unclear" --> G["Clarify spec and expectation source first"]
     G --> B
-    C --> H["Giữ regression/contract tests"]
-    E --> I["Thêm test tái hiện lỗi và chống hồi quy"]
-    F --> J["Thêm acceptance tests, xem phiên bản và dữ liệu"]
+    C --> H["Keep regression/contract tests"]
+    E --> I["Add bug reproduction and anti-regression tests"]
+    F --> J["Add acceptance tests, check versioning and data"]
 ```
 
-Cây quyết định là **công cụ lập luận**, không phải máy phân loại tuyệt đối. Một pull request có thể chứa cả ba loại thay đổi. Khi đó nên phân biệt **phần nào thuộc từng mục tiêu**, tách commit hoặc PR nếu khả thi và đảm bảo lịch sử thay đổi dễ truy vết.
+The decision tree is a **reasoning tool**, not an absolute classifier. One pull request may contain all three kinds of changes. In that case, distinguish **which parts belong to each goal**, split commits or PRs when feasible, and ensure change history stays traceable.
 
-### 3.1. Nếu không có đặc tả thì sao?
+### 3.1. What If There Is No Specification?
 
-Không có đặc tả rõ ràng không khiến mọi hành vi của mã cũ tự động trở thành chuẩn. Khi gặp khoảng trống:
+Lacking a clear specification does not automatically make every behavior of old code the standard. When encountering gaps:
 
-1. Thu thập ví dụ đang sử dụng và hành vi của hệ thống cũ.
-2. Đối chiếu quy định nghiệp vụ, tài liệu và kỳ vọng của client.
-3. Nêu rõ trường hợp biên, lỗi, tác dụng phụ, tương thích.
-4. Đề nghị người có thẩm quyền **quyết định chính sách**.
-5. Ghi lựa chọn và thiết kế test oracle trước khi thay đổi hành vi.
+1. Collect active usage examples and current system behavior.
+2. Cross-check business rules, documentation, and client expectations.
+3. Highlight boundary cases, errors, side effects, and compatibility.
+4. Ask authorized stakeholders to **decide the policy**.
+5. Record the choice and design test oracles before altering behavior.
 
-Nếu buộc phải bảo trì trong lúc chưa có quyết định, có thể tạm giữ hành vi hiện tại để tránh hồi quy và ghi đây là **giả định tạm thời**, không gọi nó là chân lý nghiệp vụ.
+If maintenance cannot wait for a decision, you can temporarily preserve current behavior to avoid regressions and note it as a **temporary assumption**, without calling it business truth.
 
-## 4. Ví dụ xuyên suốt: chính sách phí giao hàng
+## 4. Running Example: Shipping Fee Policy
 
-Giả sử nhóm đã xác nhận hợp đồng của một phép tính báo giá đơn giản:
+Suppose the team has confirmed the contract for a simple quote calculation:
 
-| Mã quy tắc | Điều kiện | Kết quả |
+| Rule ID | Condition | Outcome |
 | --- | --- | --- |
-| R1 | Tiền hàng `subtotal` và voucher không âm; voucher không vượt subtotal | Nếu vi phạm, ném `IllegalArgumentException` |
-| R2 | Tiền sau giảm giá = subtotal trừ voucher | Trả đúng `amountDueVnd` |
-| R3 | Giao nhanh | Phí giao 30.000 VND |
-| R4 | Giao tiêu chuẩn, thành viên, `amountDueVnd >= 500_000` | Phí giao bằng 0 |
-| R5 | Các trường hợp giao tiêu chuẩn còn lại | Phí giao 15.000 VND |
-| R6 | Tổng trả = tiền sau giảm + phí giao | Dùng số nguyên VND; không im lặng tràn `long` |
-| R7 | Không có thay đổi trạng thái ngoài | Phép tính không ghi DB, gửi email hoặc phát sự kiện |
+| R1 | Merchandise `subtotal` and voucher are non-negative; voucher does not exceed subtotal | If violated, throw `IllegalArgumentException` |
+| R2 | Payable amount after discount = subtotal minus voucher | Return exact `amountDueVnd` |
+| R3 | Express delivery | Shipping fee 30,000 VND |
+| R4 | Standard delivery, member, `amountDueVnd >= 500_000` | Shipping fee is 0 |
+| R5 | All other standard delivery cases | Shipping fee 15,000 VND |
+| R6 | Total charge = amount due + shipping fee | Use integer VND; do not silently overflow `long` |
+| R7 | No external state changes | Calculation does not write DB, send email, or publish events |
 
-Đây là **quy tắc giả định cho bài học**, không phải quy định của một cửa hàng thật. Ta dùng **cùng một bảng** để phân biệt refactor, sửa bug và thay yêu cầu.
+These are **hypothetical rules for this lesson**, not rules from a real store. We use the **same table** to distinguish refactoring, bug fixing, and requirements changes.
 
-### 4.1. Phiên bản trước: đúng hợp đồng nhưng hơi khó đọc
+### 4.1. Before Version: Contract-Compliant but Slightly Hard to Read
 
-Tệp `ShippingQuotes.java`, Java 17:
+File `ShippingQuotes.java`, Java 17:
 
 ```java
 package com.example.refactoring;
@@ -205,13 +205,13 @@ public final class ShippingQuotes {
 }
 ```
 
-Phương thức vẫn tuân theo chính sách: phí giao nhanh luôn 30.000 VND; đúng mốc 500.000 VND được miễn cho thành viên giao tiêu chuẩn; dữ liệu sai bị từ chối; `Math.addExact` bảo vệ khỏi tràn số khi cộng tổng.
+The method obeys the policy: express fee is always 30,000 VND; exactly 500,000 VND qualifies for free standard delivery for members; invalid data is rejected; `Math.addExact` guards against overflow when adding the total.
 
-Mùi cục bộ là **các nhánh lồng sâu và hai lần viết `15_000L`**, cộng với tên biến `fee`/`payable` ít nhất quán với kiểu dữ liệu trả về. Mục tiêu refactor là làm logic dễ đọc hơn **mà không thay chính sách**.
+The local smell is **deeply nested branches and writing `15_000L` twice**, along with variable names `fee`/`payable` being inconsistent with the return record fields. The refactoring goal is to make the logic easier to read **without altering the policy**.
 
-### 4.2. Phiên bản sau: tách cách tính, giữ nguyên kết quả
+### 4.2. After Version: Extracted Calculation, Same Results
 
-Đây là **toàn bộ tệp `ShippingQuotes.java` sau refactor**, thay thế phiên bản trước chứ không dùng đồng thời hai bản cùng tên lớp:
+This is the **entire refactored `ShippingQuotes.java` file**, replacing the prior version rather than placing two classes of the same name side by side:
 
 ```java
 package com.example.refactoring;
@@ -275,20 +275,20 @@ public final class ShippingQuotes {
 }
 ```
 
-Những thay đổi cấu trúc:
+Structural changes:
 
-- Đặt tên hằng số phí giao thay cho hai giá trị số lặp.
-- Đưa việc chọn phí sang helper `private` có tên rõ.
-- Dùng `switch` trên enum thay cho nhánh lồng sâu.
-- Đặt tên `amountDueVnd`, `shippingFeeVnd`, `totalChargeVnd` nhất quán với giá trị nghiệp vụ.
+- Named shipping fee constants instead of two repeated numeric literals.
+- Moved fee selection into a clearly named `private` helper.
+- Used `switch` over enum instead of deeply nested branches.
+- Named `amountDueVnd`, `shippingFeeVnd`, `totalChargeVnd` consistently with business values.
 
-**Những điều không thay đổi theo thiết kế:** chữ ký phương thức công khai, các kiểu dữ liệu, thứ tự từ chối đầu vào, giá trị trả về, trường hợp tràn số và việc không có tác dụng phụ.
+**Unchanged by design:** public method signature, data types, input rejection order, return values, overflow cases, and absence of side effects.
 
-Nếu sau refactor ta vô tình đổi `>=` thành `>`, đó không còn là một refactor giữ hành vi; nó là **hồi quy**. Nếu đồng thời cố ý thêm miễn phí giao nhanh, đó là **thay đổi yêu cầu bị trộn vào refactor**.
+If after refactoring we accidentally changed `>=` to `>`, it would no longer be a behavior-preserving refactoring; it would be a **regression**. If we simultaneously added free express shipping intentionally, that would be a **requirements change mixed into a refactoring**.
 
-### 4.3. Kiểm thử hành vi cho cả trước và sau
+### 4.3. Behavioral Tests for Both Before and After
 
-Tệp `ShippingQuotesTest.java` dùng JUnit 5, đặt cùng package:
+File `ShippingQuotesTest.java` using JUnit 5, placed in the same package:
 
 ```java
 package com.example.refactoring;
@@ -360,82 +360,82 @@ class ShippingQuotesTest {
 }
 ```
 
-Các trường hợp kiểm thử tập trung vào **hành vi và hợp đồng đã chốt**, không vào việc `calculateShippingFeeVnd` có tồn tại, có gọi đúng một lần hoặc trong phương thức có bao nhiêu câu `if`. Vì vậy cùng một bộ kiểm thử có thể được dùng khi kiểm tra **cả hai phiên bản** lớp ở hai thời điểm khác nhau.
+These test cases focus on **behavior and the agreed contract**, not on whether `calculateShippingFeeVnd` exists, is called once, or how many `if` statements exist inside the method. Therefore, the same test suite can be used when verifying **both versions** of the class at different points in time.
 
-**Lưu ý:** đây là ví dụ mã và kiểm thử để học; không khẳng định đã biên dịch hoặc chạy JUnit trong repository. Mã này là phép tính thuần, nên chưa cần kiểm thử database, giao dịch hoặc mạng; khi đưa vào API có I/O cần thêm kiểm thử ở ranh giới đó.
+**Note:** these are code and test examples for learning; there is no claim they were compiled or executed with JUnit in a repository. This code is a pure computation, so it does not yet require database, transaction, or network tests; when placed in an I/O-capable API, add tests at those boundaries.
 
-### 4.4. Vì sao test xanh chưa đủ để bảo đảm refactor an toàn?
+### 4.4. Why Green Tests Alone Do Not Guarantee a Safe Refactoring
 
-Một vài trường hợp sai khác vẫn có thể bị bỏ sót:
+Several discrepancies can still slip through:
 
-- Test không bao phủ đúng giá trị biên hoặc loại đầu vào hiếm.
-- Test oracle dựa vào kết quả cũ sai chứ không dựa trên yêu cầu.
-- Có phụ thuộc ngầm vào tên helper, thứ tự gọi hoặc cấu hình framework.
-- Thay đổi thuật toán làm thay đổi thứ tự tác dụng phụ, tính nguyên tử hoặc tính ổn định đồng thời.
-- Tác vụ có yêu cầu hiệu năng mà unit test không kiểm tra.
+- Tests fail to cover exact boundary values or rare input types.
+- Test oracles are based on faulty legacy output rather than requirements.
+- Hidden dependencies on helper names, call order, or framework configuration exist.
+- Algorithmic changes alter side-effect order, atomicity, or concurrency stability.
+- Operations have performance requirements that unit tests do not check.
 
-Vì vậy **chạy lại test là bằng chứng cần thiết nhưng không phải bằng chứng duy nhất**. Cần review diff, phân tích các nhánh quan trọng và chọn kiểm tra bổ sung theo rủi ro.
+Therefore, **re-running tests is necessary evidence, not the only evidence**. You must review the diff, analyze critical branches, and select supplementary checks based on risk.
 
-## 5. Tình huống thứ hai: sửa bug không phải refactor
+## 5. Second Scenario: Bug Fixing Is Not Refactoring
 
-Giả sử một phiên bản khác của mã có điều kiện sau:
+Suppose another version of the code has this condition:
 
 ```java
-// Phiên bản sai so với hợp đồng R4:
+// Faulty version compared to contract R4:
 case STANDARD ->
         member && amountDueVnd > FREE_THRESHOLD_VND
                 ? 0L : STANDARD_FEE_VND;
 ```
 
-Hợp đồng đã xác nhận **từ 500.000 VND trở lên**. Với thành viên, giao tiêu chuẩn và `amountDueVnd = 500_000L`, đoạn trên trả **15.000 VND**, trong khi kết quả đúng là **0 VND**.
+The confirmed contract states **500,000 VND and above**. For a member, standard delivery, and `amountDueVnd = 500_000L`, the snippet above returns **15,000 VND**, while the right result is **0 VND**.
 
-Sửa:
+Fix:
 
 ```java
-// Sửa lỗi: bao gồm chính giá trị ngưỡng.
+// Bug fix: include the exact threshold value.
 case STANDARD ->
         member && amountDueVnd >= FREE_THRESHOLD_VND
                 ? 0L : STANDARD_FEE_VND;
 ```
 
-Chỉ thêm một dấu `=` nhưng hành vi tại ngưỡng **cố ý thay đổi**. Đó là **bug fix** theo R4, không phải refactor. Nếu nhóm dùng bộ test ở phần 4.3, ca `500_000` làm bộ kiểm thử thất bại trước sửa và đạt sau sửa, theo đúng loại bằng chứng cần có.
+Only a single `=` sign was added, yet behavior at the threshold **intentionally changes**. That is a **bug fix** per R4, not a refactoring. If the team uses the test suite from section 4.3, the `500_000` case fails before the fix and passes after the fix, matching the right kind of evidence.
 
-### 5.1. Sửa bug nên bắt đầu từ trường hợp thất bại
+### 5.1. Bug Fixes Should Start With a Failing Case
 
-Một vòng sửa lỗi hữu ích:
+A useful bug-fixing cycle:
 
-1. **Ghi lỗi quan sát:** đầu vào, môi trường, kết quả thực tế, kết quả mong đợi.
-2. **Xác nhận nguồn kỳ vọng:** yêu cầu R4 có hiệu lực từ trước khi lỗi xuất hiện.
-3. **Tạo kiểm thử tái hiện:** ca đúng ngưỡng thất bại trên mã bị lỗi.
-4. **Sửa ở nguyên nhân phù hợp:** dấu so sánh trong thành phần sở hữu chính sách.
-5. **Chạy ca lân cận:** 499.999, 500.000, 500.001; thành viên/không thành viên; giao tiêu chuẩn/giao nhanh.
-6. **Rà soát các nơi dùng:** báo giá và chốt đơn có cùng chính sách không?
-7. **Ghi ảnh hưởng dữ liệu nếu cần:** khách từng bị tính dư phí có cần đối soát hay xử lý hậu quả không?
+1. **Record observed failure:** inputs, environment, actual result, expected result.
+2. **Confirm expectation source:** requirement R4 was already in effect before the bug appeared.
+3. **Create a reproduction test:** exact threshold case fails on the buggy code.
+4. **Fix at the appropriate root cause:** comparison operator in the component owning the policy.
+5. **Run neighboring cases:** 499,999, 500,000, 500,001; member/non-member; standard/express.
+6. **Audit call sites:** do quoting and order confirmation share the same policy?
+7. **Note data impact if needed:** do customers who were overcharged need reconciliation or follow-up?
 
-Ở hệ thống thanh toán, một fix tính đúng phí cho **đơn mới** không tự sửa những khoản đã thu sai trong lịch sử. Nếu có hậu quả thực tế, cần xác định phạm vi dữ liệu và quy trình hoàn/đối soát riêng.
+In payment systems, a fix that computes fees correctly for **new orders** does not automatically repair past overcharges. If real-world impact occurred, determine the affected data scope and a separate refund/reconciliation process.
 
-### 5.2. Nếu hiện trạng sai nhưng test cũ đang xanh
+### 5.2. If Current State Is Wrong Yet Old Tests Are Green
 
-Có thể test cũ đã viết:
+Perhaps an old test was written like this:
 
 ```java
-// Test mô tả hành vi cũ sai theo R4:
+// Test describing faulty old behavior per R4:
 assertEquals(15_000L, feeAtExactly500000Vnd);
 ```
 
-Không nên để test ấy ngăn sửa bug vì coi mọi hành vi cũ là “hợp đồng”. Cần xác minh **nguồn đúng độc lập** rồi cập nhật test thành kỳ vọng 0. Có thể giữ chú thích lịch sử trong issue hoặc test regression ghi rõ vì sao đã đổi, không cần tiếp tục bảo vệ kết quả sai.
+Do not let that test block fixing the bug by treating every old behavior as "the contract". Verify the **independent source of truth** and update the test to expect 0. You can keep historical notes in the issue or regression test explaining why it changed, without continuing to protect wrong output.
 
-Ngược lại, nếu chưa biết mốc 500.000 được tính hay không, **đừng tự nhận đó là bug**. Lúc này thiếu đặc tả; phải có quyết định nghiệp vụ trước khi định nghĩa đáp án đúng.
+Conversely, if it is not yet known whether 500,000 counts as free or not, **do not unilaterally call it a bug**. At that point the spec is missing; a business decision is required before defining the right answer.
 
-## 6. Tình huống thứ ba: yêu cầu mới, dù code cũ hoàn toàn đúng
+## 6. Third Scenario: New Requirements, Even When Old Code Is Completely Right
 
-Giả sử R3 đang nói “giao nhanh luôn 30.000 VND”. Sản phẩm phê duyệt quy tắc mới:
+Suppose R3 currently states "express delivery is always 30,000 VND". Product approves a new rule:
 
-> Đối với **đơn mới** từ một thời điểm hiệu lực được xác định, thành viên có `amountDueVnd >= 1_000_000` được miễn phí giao nhanh. Các đơn cũ giữ nguyên giá và điều kiện đã chốt.
+> For **new orders** from a specified effective timestamp, members with `amountDueVnd >= 1_000_000` get free express shipping. Existing orders retain their locked prices and conditions.
 
-Trong hợp đồng mới, R3 không còn đúng cho mọi giao nhanh. Đây là một **thay đổi yêu cầu** vì hệ thống phải cung cấp hành vi khác so với hợp đồng trước đó.
+Under the new contract, R3 no longer holds for all express orders. This is a **requirements change** because the system must provide behavior different from the previous contract.
 
-Một đoạn thay đổi trong helper có thể là:
+A change snippet inside the helper might look like:
 
 ```java
 case EXPRESS ->
@@ -443,253 +443,253 @@ case EXPRESS ->
                 ? 0L : EXPRESS_FEE_VND;
 ```
 
-Đây chỉ là **mảnh mã minh họa biểu thức mới**. Triển khai đầy đủ cần xác định **thời điểm hiệu lực**, đơn nào áp dụng, giá đã chốt có được giữ, và cách khôi phục báo giá cũ. Nếu quy tắc phụ thuộc thời điểm, không nên chỉ thay hằng số toàn cục rồi tính lại mọi đơn lịch sử như thể chính sách luôn như vậy.
+This is only a **snippet illustrating the new expression**. Full implementation needs to determine the **effective time**, which orders qualify, whether locked prices stay intact, and how old quotes are restored. If rules are time-dependent, you should not merely replace a global constant and recalculate all historical orders as if the policy had always been that way.
 
-### 6.1. Cần làm gì ngoài sửa câu `switch`?
+### 6.1. What Else Must Be Done Beyond Editing the `switch`?
 
-| Công việc | Lý do |
+| Task | Reason |
 | --- | --- |
-| Chốt thời điểm bắt đầu, múi giờ và phạm vi áp dụng | Đơn mới và đơn đã chốt có thể dùng chính sách khác |
-| Cập nhật đặc tả R3 và bảng quyết định | Có test oracle mới, không chỉ kết quả của code |
-| Bổ sung ca tại 999.999 / 1.000.000 / 1.000.001 VND | Bảo vệ ngưỡng mới |
-| Kiểm tra giao nhanh với thành viên và không thành viên | Không ảnh hưởng các nhóm không thuộc ưu đãi |
-| Cân nhắc versioning hoặc lưu snapshot giá | Tránh đổi tổng tiền của đơn đã xác nhận |
-| Kiểm tra client hiển thị báo giá và chốt đơn | Client hiểu rõ giá nào đang được áp dụng |
-| Đánh giá tác dụng tới báo cáo, hoàn tiền và dữ liệu cũ | Không thay đổi ngầm các phép tính quá khứ |
+| Lock down start time, timezone, and applicability scope | New orders and confirmed orders may use different policies |
+| Update R3 spec and decision tables | Establish new test oracles, not just code outputs |
+| Add cases at 999,999 / 1,000,000 / 1,000,001 VND | Protect the new threshold |
+| Test express delivery for members and non-members | Avoid affecting groups outside the promotion |
+| Consider versioning or storing price snapshots | Avoid changing totals of already confirmed orders |
+| Check clients displaying quotes and placing orders | Clients clearly understand which price applies |
+| Assess impact on reporting, refunds, and old data | Avoid silently altering historical calculations |
 
-Nếu yêu cầu mới thật ra chỉ muốn **sửa cách diễn đạt văn bản** mà hành vi không đổi, chưa chắc cần sửa code. Ngược lại, nếu một thay đổi code tuy nhỏ nhưng làm thay đổi dữ liệu người dùng quan sát được, nó cần được xử lý như thay đổi hành vi.
+If a new requirement actually only wants to **reword text copy** without changing behavior, code may not even need changes. Conversely, if a tiny code change alters data observed by users, it must be handled as a behavior change.
 
-### 6.2. Phân biệt lỗi cũ với yêu cầu mới bằng mốc thời gian
+### 6.2. Distinguishing Old Bugs From New Requirements Using Timelines
 
-Cùng một diff:
+The exact same diff:
 
 ```diff
 - return amountDueVnd > 500_000L;
 + return amountDueVnd >= 500_000L;
 ```
 
-có thể mang hai ý nghĩa:
+can carry two meanings:
 
-- **Sửa lỗi:** từ trước yêu cầu đã nói “từ 500.000 VND”, nhưng lập trình dùng sai `>`.
-- **Đổi yêu cầu:** trước đây sản phẩm chính thức quy định “lớn hơn 500.000”, nay mới quyết định “từ 500.000 trở lên”.
+- **Bug fix:** the requirement previously said "from 500,000 VND", yet programming mistakenly used `>`.
+- **Requirements change:** product previously officially specified "greater than 500,000", and only now decided "500,000 and above".
 
-Vì vậy **chỉ nhìn diff không đủ để phân loại thay đổi**. Cần nhìn **lịch sử hợp đồng có hiệu lực**, người chấp thuận quy tắc và dữ liệu bị ảnh hưởng.
+Thus, **reading the diff alone is insufficient to classify a change**. You need the **history of active contracts**, who approved the rule, and what data is affected.
 
-## 7. Cách kết hợp ba loại thay đổi mà vẫn dễ kiểm soát
+## 7. How to Combine All Three Change Types While Keeping Control
 
-Thực tế một tính năng có thể vừa khó đọc vừa có bug, và sản phẩm đồng thời muốn đổi chính sách. Không nhất thiết luôn tách thành ba pull request, nhưng phải **tách được ý định và bằng chứng**.
+In practice, a feature may be hard to read while also having a bug, and product simultaneously wants to change a policy. You do not always have to split into three pull requests, but you must be able to **separate intents and evidence**.
 
-### 7.1. Thứ tự tham khảo khi rủi ro được kiểm soát
+### 7.1. Reference Sequence When Risk Is Controlled
 
 ```mermaid
 flowchart TD
-    A["Nhận lỗi hoặc yêu cầu thay đổi"] --> B["Làm rõ hợp đồng cũ và mới"]
-    B --> C["Thêm kiểm thử mô tả/kiểm thử nghiệp vụ phù hợp"]
-    C --> D{"Có lỗi nguy cấp cần xử lý ngay?"}
-    D -- "Có" --> E["Sửa bug nhỏ nhất, xác minh hậu quả"]
-    D -- "Không" --> F["Refactor nhỏ để mã dễ thay đổi"]
+    A["Receive bug or change request"] --> B["Clarify old and new contracts"]
+    B --> C["Add appropriate characterization/business tests"]
+    C --> D{"Is there a critical bug needing immediate fix?"}
+    D -- "Yes" --> E["Fix smallest bug, verify impact"]
+    D -- "No" --> F["Small refactoring to make code easier to change"]
     E --> F
-    F --> G["Chạy regression và contract tests"]
-    G --> H["Áp dụng yêu cầu mới trong phạm vi đã chốt"]
-    H --> I["Chạy acceptance/integration tests và đánh giá tương thích"]
-    I --> J["Review, ghi mốc và triển khai có kiểm soát"]
+    F --> G["Run regression and contract tests"]
+    G --> H["Apply new requirement within agreed scope"]
+    H --> I["Run acceptance/integration tests and assess compatibility"]
+    I --> J["Review, record milestones, and deploy with control"]
 ```
 
-Sơ đồ là **một chiến lược có thể điều chỉnh**. Không nên trì hoãn hotfix rủi ro cao chỉ để hoàn thành refactor đẹp. Nếu refactor bắt buộc để tiếp cận logic bị lỗi, cần giới hạn thật nhỏ và giữ bằng chứng ở mỗi bước.
+This diagram is an **adaptable strategy**. Never delay a high-risk hotfix just to finish a pretty refactoring. If refactoring is required to reach the buggy logic, keep it minimal and retain evidence at every step.
 
-### 7.2. Dùng commit/PR có mục đích rõ
+### 7.2. Using Commits/PRs With Clear Intent
 
-Một chuỗi minh họa:
+An illustrative sequence:
 
-| Thay đổi | Loại | Mô tả nên có trong lịch sử |
+| Change | Type | Description That Should Appear in History |
 | --- | --- | --- |
-| Đặt tên hằng số, tách `calculateShippingFeeVnd` | Refactor | Không đổi quy tắc, các test cũ vẫn được dùng |
-| Thay `>` bằng `>=` theo R4 cũ | Bug fix | Có ca lỗi đúng ngưỡng thất bại trước sửa |
-| Thêm miễn phí giao nhanh cho thành viên đạt 1.000.000 | Requirements change | Có quyết định sản phẩm, test mới và phạm vi áp dụng |
-| Bổ sung contract test giữ tương thích JSON | Test/verification | Bảo vệ client trong quá trình đổi triển khai |
+| Name constants, extract `calculateShippingFeeVnd` | Refactoring | Rules unchanged; existing tests still apply |
+| Replace `>` with `>=` per existing R4 | Bug fix | Exact-threshold failure case failed prior to fix |
+| Add free express shipping for members reaching 1,000,000 | Requirements change | Product decision, new tests, and applicability scope included |
+| Add contract tests preserving JSON compatibility | Test/verification | Protects clients during implementation change |
 
-Cách chia này giúp review tìm nguyên nhân hồi quy. Nếu thay đổi chính sách bị lỗi, có thể xem riêng commit/PR đổi yêu cầu thay vì phải đọc một diff khổng lồ vừa đổi định dạng, vừa đổi cấu trúc, vừa đổi thuật toán.
+This separation helps reviewers trace the cause of regressions. If a policy change introduces an issue, the requirements-change commit/PR can be inspected separately instead of reading a giant diff that mixes formatting, structural shifts, and algorithm changes.
 
-**Không ép tách máy móc.** Một bug fix một dòng đi kèm test và đổi tên biến nhỏ có thể nằm trong một PR dễ hiểu; điều cần thiết là người review **thấy rõ phần nào thay hành vi**.
+**Do not force mechanical splitting.** A one-line bug fix accompanied by tests and a minor variable rename can live in one understandable PR; what matters is that reviewers **clearly see which parts change behavior**.
 
-## 8. Kiểm thử nào phù hợp với từng loại thay đổi?
+## 8. Which Tests Fit Which Type of Change?
 
-| Loại | Kiểm thử ưu tiên | Kỳ vọng khi có khác biệt |
+| Type | Priority Testing | Expectation When Differences Occur |
 | --- | --- | --- |
-| Refactor phép tính thuần | Unit test theo hợp đồng, ca biên và lỗi đầu vào | Cùng đầu vào, cùng kết quả/hành vi lỗi |
-| Refactor code có DB | Unit + integration test transaction, mapping và trạng thái | Không đổi dữ liệu quan sát được sau thành công/lỗi |
-| Refactor API | Contract test schema/mã lỗi, E2E quan trọng | Client cũ không bị phá |
-| Bug fix quy tắc | Test tái hiện lỗi, case lân cận, regression | Ca bị lỗi đổi từ sai thành đúng |
-| Bug fix concurrency | Kiểm thử cạnh tranh, invariant, adapter thật | Không còn double booking/lost update trong phạm vi kiểm chứng |
-| Thay yêu cầu | Acceptance tests mới, test tương thích/version/migration | Hành vi mới đúng, hành vi cũ còn được bảo vệ nếu phải tương thích |
-| Thay đổi phi chức năng | Load/performance/resource tests cùng workload | Đạt mục tiêu mới và không phá các giới hạn hiện hữu |
+| Pure calculation refactoring | Contract-based unit tests, boundary cases, input errors | Same input, same result/error behavior |
+| DB-backed code refactoring | Unit + integration tests for transactions, mapping, and state | No change in observable data after success/failure |
+| API refactoring | Schema/error-code contract tests, key E2E | Old clients are not broken |
+| Rule bug fix | Bug reproduction test, neighbor cases, regression | Broken case flips from wrong to right |
+| Concurrency bug fix | Contention tests, invariants, real adapters | No more double booking / lost updates within verified scope |
+| Requirements change | New acceptance tests, compatibility/version/migration tests | New behavior passes; old behavior remains protected where compatibility is required |
+| Non-functional change | Load/performance/resource tests with same workload | Meets new target without breaking existing limits |
 
-### 8.1. “Test trước và sau cùng xanh” là cần nhưng chưa đủ
+### 8.1. "Tests Green Before and After" Is Necessary but Insufficient
 
-Nếu bộ kiểm thử không chứa ca `500_000`, thay đổi `>=` thành `>` có thể vẫn xanh. Nếu test dùng mock và chỉ xác nhận lời gọi helper, việc thay đổi tính phí thật có thể không được phát hiện. Nếu refactor đổi thứ tự commit DB và gửi sự kiện, unit test của phép tính sẽ không biết.
+If the test suite does not include the `500_000` case, changing `>=` to `>` can stay green. If tests use mocks and only assert helper invocations, real fee changes can go undetected. If refactoring reorders DB commit and event publishing, calculation unit tests will not know.
 
-Vì vậy cần:
+Therefore, you need:
 
-- Test oracle độc lập với triển khai.
-- Dữ liệu biên, đầu vào không hợp lệ, trạng thái sau lỗi.
-- Kiểm thử ở ranh giới đã thay đổi: DB, HTTP, hàng đợi, thời gian, đồng thời.
-- Review cấu trúc/chiều phụ thuộc và quyết định nghiệp vụ.
-- Xác nhận những điều **chưa được kiểm thử**, không diễn giải test xanh thành bảo đảm tuyệt đối.
+- Test oracles independent of implementation.
+- Boundary data, invalid inputs, post-error state.
+- Testing at altered boundaries: DB, HTTP, queues, time, concurrency.
+- Review of structure/dependency direction and business decisions.
+- Acknowledging what **has not been tested**, instead of interpreting green tests as an absolute guarantee.
 
-### 8.2. Characterization test khác acceptance test
+### 8.2. Characterization Tests vs. Acceptance Tests
 
-**Characterization test** ghi lại hành vi đang diễn ra trong hệ thống cũ, giúp giảm rủi ro khi thay cấu trúc mà chưa hiểu hết code. Nó hữu ích với hệ thống thiếu tài liệu.
+**Characterization tests** capture what the legacy system is currently doing, reducing risk when changing structure without fully understanding the code. They are helpful for under-documented systems.
 
-**Acceptance test** xác nhận hành vi **được yêu cầu**. Nếu hiện trạng đang sai, hai loại test có thể có kết quả kỳ vọng khác nhau.
+**Acceptance tests** confirm the **required** behavior. If current behavior is buggy, the two test types can expect different outputs.
 
-| Trường hợp | Test mô tả hiện trạng | Test theo hợp đồng |
+| Case | Characterization Test | Contract-Based Test |
 | --- | --- | --- |
-| Code cũ dùng `> 500_000` | Đúng 500.000 → tính 15.000 | Đúng 500.000 → miễn phí nếu R4 đã quy định `>=` |
-| Refactor tạm thời để dễ cô lập lỗi | Có thể giữ hành vi cũ ở bước này | Test hợp đồng còn đỏ, được ghi rõ |
-| Sửa bug sau đó | Test mô tả lỗi cũ cần thay hoặc bỏ | Test hợp đồng phải xanh |
+| Old code uses `> 500_000` | Exactly 500,000 → charges 15,000 | Exactly 500,000 → free if R4 specifies `>=` |
+| Temporary refactoring to isolate bug | May keep old behavior at this step | Contract test remains red, clearly noted |
+| Subsequent bug fix | Test capturing old bug needs replacing or removal | Contract test must turn green |
 
-Không nên giữ một test mô tả bug như **quality gate vĩnh viễn** chống lại việc sửa bug. Cũng không nên xóa mọi characterization test trước khi đủ hiểu những hành vi đang có client phụ thuộc.
+Do not keep a bug-describing test as a **permanent quality gate** blocking the bug fix. Nor should you delete all characterization tests before understanding behaviors that real clients already depend on.
 
-## 9. Cẩn trọng với hành vi lỗi và tác dụng phụ
+## 9. Watch Out for Error Behavior and Side Effects
 
-Ở code có trạng thái, phân biệt ba loại thay đổi trở nên khó hơn vì kết quả không chỉ là một giá trị trả về.
+In stateful code, distinguishing the three change types gets harder because outcomes go beyond a single return value.
 
-Giả sử có quy trình:
+Suppose a workflow is:
 
 ```text
-1. Kiểm tra điều kiện đơn
-2. Ghi trạng thái đơn
-3. Gọi cổng thanh toán
-4. Phát sự kiện xác nhận
+1. Validate order preconditions
+2. Persist order status
+3. Call payment gateway
+4. Publish confirmation event
 ```
 
-Một refactor chuyển bước 3 lên trước bước 2 có thể trông như “đổi vị trí lời gọi cho dễ đọc”, nhưng nó làm thay đổi **hậu quả khi một bước bị lỗi**. Nếu cổng thanh toán thu tiền thành công rồi ghi DB thất bại, trạng thái hệ thống khác trước.
+A refactoring that moves step 3 ahead of step 2 may look like "reordering calls for readability", yet it changes the **consequence when a step fails**. If the payment gateway succeeds in charging and then DB persistence fails, system state differs from before.
 
-### 9.1. Ma trận tác dụng phụ trước và sau
+### 9.1. Side-Effect Matrix Before and After
 
-| Điểm lỗi | Hợp đồng cần làm rõ | Nếu refactor đổi thứ tự, rủi ro |
+| Failure Point | Contract to Clarify | Risk If Refactoring Reorders Steps |
 | --- | --- | --- |
-| Đầu vào không hợp lệ | Không ghi trạng thái và không thu tiền | Validation bị chuyển xuống sau tác dụng phụ |
-| DB rollback | Không commit dữ liệu thuộc transaction | Gọi hệ thống ngoài không tự được rollback |
-| Cổng thanh toán timeout | Kết quả có thể chưa rõ; tra cứu theo request ID | Retry với ID mới tạo thanh toán lặp |
-| Phát sự kiện thất bại | Đơn đã chốt cần cơ chế phát lại | Làm mất thông báo hoặc gửi trùng |
-| Hai lời gọi cùng lúc | Không được tạo hai khoản thu cho một thao tác logic | Đổi khóa hoặc transaction làm mất bảo đảm |
+| Invalid input | Do not write state and do not charge | Validation pushed after side effects |
+| DB rollback | Do not commit transactional data | External system calls are not automatically rolled back |
+| Payment gateway timeout | Outcome may be unknown; query by request ID | Retrying with a new ID creates duplicate charges |
+| Event publishing failure | Confirmed orders need a replay mechanism | Losing notifications or sending duplicates |
+| Two concurrent calls | Must not create two charges for one logical operation | Changing locks or transactions breaks guarantees |
 
-Một refactor có thể giữ **kết quả cuối cùng trong ca thành công** nhưng phá **hợp đồng khi thất bại**. Vì vậy cần kiểm tra cả success path, failure path, trạng thái và side effect.
+A refactoring may preserve **the final outcome on the success path** while breaking **the failure contract**. Thus, you must check success paths, failure paths, state, and side effects.
 
-### 9.2. Khi thay đổi cách xử lý lỗi là bug fix hay requirements change?
+### 9.2. When Is Changing Error Handling a Bug Fix vs. Requirements Change?
 
-Ví dụ API đang trả `500 Internal Server Error` cho yêu cầu không đủ hàng.
+For example, an API currently returns `500 Internal Server Error` for insufficient inventory requests.
 
-- Nếu hợp đồng **đã quy định** lỗi nghiệp vụ tương ứng phải là phản hồi từ chối có nghĩa (chẳng hạn `409 Conflict` trong thiết kế cụ thể), đổi cách báo là **bug fix**.
-- Nếu trước đây API **chính thức hứa** một định dạng lỗi và nay sản phẩm muốn đổi sang định dạng mới, đó là **thay đổi hợp đồng**, cần kiểm tra client.
-- Nếu chỉ tách logic kiểm tra mà giữ mã lỗi/body/trạng thái đã hứa, đó có thể là **refactor**.
+- If the contract **already specified** the corresponding business error must return a meaningful rejection response (such as `409 Conflict` in a specific design), changing how it reports is a **bug fix**.
+- If the API previously **officially promised** one error format and product now wants a new format, that is a **contract change**, requiring client impact checks.
+- If you merely extract validation logic while keeping the promised error codes/body/status, that can be a **refactoring**.
 
-Một mã HTTP hoặc tên ngoại lệ không tự trả lời câu hỏi; phải có **hợp đồng trước và sau**.
+An HTTP status code or exception name does not answer the question on its own; you need the **before and after contracts**.
 
-## 10. Refactor an toàn theo những bước nhỏ và có điểm dừng
+## 10. Refactor Safely in Small Steps With Stopping Points
 
-Một quy trình có thể áp dụng trong dự án Java:
+A workflow applicable in Java projects:
 
-### Bước 1 — Ghi mục tiêu thay đổi
+### Step 1 — Write Down the Change Goal
 
-Ví dụ: “Giảm nhánh lồng trong `ShippingQuotes.quote`, không đổi quy tắc R1–R7 và không đổi public API”. Đây là **tiêu chí đánh giá**, không phải khẩu hiệu “làm sạch”.
+For example: "Reduce nested branches in `ShippingQuotes.quote`, without changing rules R1–R7 and without changing the public API". This is an **evaluation criterion**, not a slogan like "clean up".
 
-### Bước 2 — Chốt hợp đồng quan sát được
+### Step 2 — Lock Down the Observable Contract
 
-Ghi input, output, lỗi, side effect và phạm vi đồng thời. Nếu nghi ngờ code hiện sai, đánh dấu trường hợp chưa rõ để không trộn sửa bug vào refactor một cách âm thầm.
+Document inputs, outputs, errors, side effects, and concurrency scope. If current code is suspected of having a bug, flag the ambiguous case so bug fixing is not silently mixed into refactoring.
 
-### Bước 3 — Xây dựng bằng chứng trước
+### Step 3 — Build Evidence First
 
-Dùng unit test cho quy tắc, contract/integration test cho ranh giới bị tác động, characterization test để hiểu hành vi cũ khi đặc tả thiếu. Không cần viết hàng nghìn test trước mỗi lần đổi tên private, nhưng thay đổi có rủi ro phải có điểm kiểm chứng tương xứng.
+Use unit tests for rules, contract/integration tests for affected boundaries, and characterization tests to understand legacy behavior when specs are missing. You do not need to write thousands of tests before every private rename, but risky changes need commensurate verification points.
 
-### Bước 4 — Thực hiện một phép chuyển đổi dễ review
+### Step 4 — Perform One Easy-to-Review Transformation
 
-Đổi tên có ý nghĩa, tách một helper, dời một phép tính thuần, bỏ một nhánh trùng. Không vội di chuyển đồng thời mọi file, đổi framework, cập nhật DB và đổi chính sách.
+Choose meaningful names, extract a helper, move a pure calculation, remove a duplicate branch. Do not rush to move every file, switch frameworks, update the DB, and alter policies all at once.
 
-### Bước 5 — Kiểm tra ngay sau bước chuyển
+### Step 5 — Verify Immediately After the Transformation
 
-Đọc diff, chạy những kiểm tra liên quan và đối chiếu hợp đồng. Khi thất bại, khoanh vùng: lỗi do cách chuyển cấu trúc, do test gắn vào helper private, hay do hợp đồng trước đó sai?
+Read the diff, run relevant checks, and compare against the contract. On failure, isolate: is the bug from the structural shift, from tests coupled to private helpers, or from a flawed prior contract?
 
-### Bước 6 — Ghi lại kết quả và giới hạn
+### Step 6 — Record Results and Limits
 
-Review mã có dễ hiểu hơn không, trách nhiệm có rõ hơn không, dependency có được cải thiện không; những nguy cơ nào còn thiếu test. Đừng chỉ báo “giảm 40 dòng mã”.
+Review whether code is easier to read, responsibilities are clearer, and dependencies improved; note which risks still lack tests. Do not simply report "reduced 40 lines of code".
 
-### Bước 7 — Khi cần đổi hành vi, chuyển sang mục tiêu khác
+### Step 7 — When Behavior Needs Changing, Switch to a Separate Goal
 
-Nếu phát hiện bug hoặc requirement mới, ghi rõ quyết định, test oracle và tác động tương thích. Thực hiện thay đổi hành vi như một bước có thể truy vết.
+If you uncover a bug or new requirement, record the decision, test oracle, and compatibility impact. Execute the behavioral change as a traceable step.
 
-### 10.1. Điều gì là một “điểm dừng” tốt?
+### 10.1. What Makes a Good "Stopping Point"?
 
-Sau một bước refactor tốt, repository nên có thể được hiểu và kiểm tra: mã biên dịch, các test liên quan đạt trong điều kiện kiểm chứng, diff có mục đích rõ. Không nên để nhiều ngày trong trạng thái “đang dở một tá thay đổi cùng lúc, chưa thể chạy test”.
+After a good refactoring step, the repository should remain understandable and verifiable: code compiles, relevant tests pass under verified conditions, and the diff has a clear purpose. Do not linger for days in a state of "halfway through a dozen simultaneous edits, unable to run tests".
 
-Đây là **nguyên tắc giảm rủi ro**, không phải đòi hỏi mỗi thao tác phím đều phải tạo commit. Khi cần sửa tên public method qua nhiều tệp, có thể thực hiện như một lát cắt thống nhất để dự án luôn biên dịch được.
+This is a **risk-reduction principle**, not a demand to commit every keystroke. When renaming a public method across multiple files, you can perform it as one unified slice so the project always compiles.
 
-## 11. Ví dụ phân loại những thay đổi dễ nhầm
+## 11. Examples Classifying Easily Confused Changes
 
-| Thay đổi đề xuất | Phân loại có thể đúng | Điều kiện quyết định |
+| Proposed Change | Likely Valid Classification | Deciding Condition |
 | --- | --- | --- |
-| Đổi `private getFee` thành `calculateShippingFeeVnd` | Refactor | Không có client/framework phụ thuộc tên cũ |
-| Đổi `List` thành `Set` để loại bản ghi trùng | Bug fix hoặc requirements change | Trùng trước đây là sai hay nay mới bị cấm? |
-| Thêm `@NotNull` cho trường JSON | Bug fix hoặc requirements change | Trước đó null có hợp lệ theo hợp đồng không? |
-| Bỏ một lần gọi DB bằng cache | Có thể là refactor/tối ưu | Tính mới của dữ liệu và các yêu cầu phi chức năng có được giữ? |
-| Chuyển `double` sang `BigDecimal` để tính tiền | Có thể là bug fix, refactor hoặc thay yêu cầu | Trước đó đã có sai số trái hợp đồng, hay thay quy tắc làm tròn? |
-| Đổi `>` thành `>=` ở ngưỡng nghiệp vụ | Bug fix hoặc requirements change | Hợp đồng trước đây quy định thế nào? |
-| Tách `OrderService` thành domain và adapter | Refactor | Hành vi công khai, lỗi và transaction giữ đúng |
-| Đổi `HTTP 200` thành `HTTP 201` | Bug fix hoặc requirements change | Hợp đồng hiện hành và client có cam kết gì? |
-| Tối ưu thuật toán làm p99 giảm | Có thể là refactor/tối ưu | Không đổi kết quả, lỗi, thứ tự/tác dụng phụ; mục tiêu tốc độ có thay đổi không? |
-| Thêm một bước xác nhận của người dùng | Requirements change | Luồng nghiệp vụ được sản phẩm chấp thuận đổi |
+| Rename `private getFee` to `calculateShippingFeeVnd` | Refactoring | No client/framework depends on old name |
+| Change `List` to `Set` to drop duplicate records | Bug fix or requirements change | Were duplicates previously wrong, or only now forbidden? |
+| Add `@NotNull` to a JSON field | Bug fix or requirements change | Was null previously valid under the contract? |
+| Eliminate a DB call using a cache | Could be refactoring/optimization | Are data freshness and non-functional requirements preserved? |
+| Switch `double` to `BigDecimal` for money | Could be bug fix, refactoring, or requirements change | Was there prior precision error violating contract, or is the rounding rule changing? |
+| Change `>` to `>=` at a business threshold | Bug fix or requirements change | What did the prior contract state? |
+| Split `OrderService` into domain and adapter | Refactoring | Public behavior, errors, and transactions remain accurate |
+| Change `HTTP 200` to `HTTP 201` | Bug fix or requirements change | What do the current contract and clients commit to? |
+| Optimize algorithm reducing p99 | Could be refactoring/optimization | Results, errors, ordering/side effects unchanged; did speed targets change? |
+| Add a user confirmation step | Requirements change | Business flow approved for change by product |
 
-Bảng cố ý dùng cụm **“có thể”**. Phân loại thay đổi cần **ngữ cảnh hợp đồng**, không chỉ cú pháp của đoạn diff.
+The table intentionally uses the phrase **"Could be"**. Classifying changes requires **contract context**, not just diff syntax.
 
-## 12. Những ngộ nhận phổ biến
+## 12. Common Misconceptions
 
-| Ngộ nhận | Vì sao không chính xác | Cách nhìn phù hợp |
+| Misconception | Why It Is Inaccurate | Appropriate Perspective |
 | --- | --- | --- |
-| “Refactor là bất kỳ việc gì làm code đẹp hơn.” | Có thể vô tình đổi đầu ra, lỗi hoặc side effect | Đặt tiêu chí giữ hành vi trước |
-| “Sửa một dòng thì chắc là refactor nhỏ.” | Một ký tự có thể đổi chính sách tính tiền | Xem tác động hành vi, không đếm dòng |
-| “Mã cũ đang làm thế nào thì đó là hợp đồng.” | Mã có thể đang có bug, thiếu đặc tả | Phân biệt hiện trạng và kỳ vọng được chấp thuận |
-| “Test cũ xanh nghĩa là giữ hành vi chắc chắn.” | Test có thể thiếu biên và ranh giới tích hợp | Bổ sung oracle, ca lỗi và review |
-| “Characterization test phải giữ mãi.” | Có thể đang mã hóa bug cũ | Dùng để hiểu/bảo toàn tạm thời, sửa khi chốt hợp đồng |
-| “Thay yêu cầu chỉ là sửa giá trị hằng số.” | Có thể ảnh hưởng đơn cũ, client, phiên bản và dữ liệu | Phân tích vòng đời chính sách và tương thích |
-| “Bug fix không cần quan tâm cấu trúc.” | Sửa sai nơi có thể tạo nhiều bản sao hoặc hồi quy | Xác định nơi sở hữu quy tắc, test các đường gọi |
-| “Tách phương thức không thể đổi hành vi.” | Có thể đổi thứ tự evaluation, exception và side effect | Kiểm tra toàn bộ hợp đồng quan sát được |
-| “Tối ưu hiệu năng chắc chắn là refactor.” | Có thể thay thứ tự, độ chính xác, tài nguyên và SLO | Đo ranh giới và xác minh ngữ nghĩa |
-| “Cứ refactor toàn bộ trước khi sửa bug.” | Có thể trì hoãn hotfix và mở rộng rủi ro | Chọn thứ tự theo mức độ nghiêm trọng và bằng chứng |
+| "Refactoring is anything that makes code prettier." | Can accidentally change outputs, errors, or side effects | Put behavior preservation criteria first |
+| "A one-line edit must be a small refactoring." | A single character can alter pricing policy | Look at behavioral impact, not line counts |
+| "Whatever old code does is the contract." | Code may contain bugs or lack specs | Distinguish current behavior from approved expectations |
+| "Old tests staying green guarantees behavior is kept." | Tests may lack boundaries and integration boundaries | Add oracles, failure cases, and reviews |
+| "Characterization tests must be kept forever." | They may encode legacy bugs | Use for temporary understanding/protection; update when contract is finalized |
+| "Changing requirements is just editing a constant." | Can impact old orders, clients, versions, and data | Analyze policy lifecycle and compatibility |
+| "Bug fixes don't need to care about structure." | Fixing in the wrong spot creates duplicates or regressions | Identify rule owner and test call paths |
+| "Extracting a method cannot change behavior." | Can alter evaluation order, exceptions, and side effects | Inspect the full observable contract |
+| "Performance optimization is definitely refactoring." | Can alter ordering, precision, resources, and SLOs | Measure boundaries and verify semantics |
+| "Always refactor everything before fixing bugs." | Can delay hotfixes and expand risk | Choose order based on severity and evidence |
 
-## 13. Bài tập vận dụng: sửa dịch vụ hoàn tiền
+## 13. Applied Exercise: Fixing a Refund Service
 
-Một hệ thống có phương thức `refund(orderId, amountVnd, requestId)`. Hợp đồng **đang có hiệu lực** quy định:
+A system has `refund(orderId, amountVnd, requestId)`. The **currently active** contract states:
 
-- Chỉ đơn đã thanh toán mới được hoàn tiền.
-- `amountVnd` phải dương và không vượt số tiền còn được hoàn.
-- Cùng `requestId` cho cùng yêu cầu không được tạo khoản hoàn thứ hai.
-- Sau khi gửi lệnh đến cổng thanh toán mà mất phản hồi, kết quả có thể **chưa rõ**; client phải đối soát trước khi gửi lệnh mới.
-- Một đơn đã hoàn đủ tiền không được hoàn thêm.
+- Only paid orders can be refunded.
+- `amountVnd` must be positive and not exceed the remaining refundable amount.
+- The same `requestId` for the same request must not create a second refund.
+- After sending a command to the payment gateway without receiving a response, the outcome may be **unknown**; the client must reconcile before sending a new command.
+- A fully refunded order cannot be refunded further.
 
-Trong code hiện tại, phương thức `refund` dài 180 dòng, gồm điều kiện rối, trừ số tiền còn hoàn, ghi DB, gọi cổng thanh toán và gửi email. Khách hàng phản ánh đôi khi bị hoàn tiền trùng sau timeout. Nhóm sản phẩm đồng thời muốn **cho phép hoàn tiền một phần nhiều lần**, nhưng điều kiện mới chỉ áp dụng cho đơn phát sinh sau một mốc xác định.
+In the current code, `refund` is 180 lines long, containing tangled conditions, deducting remaining refundable amount, DB writes, payment gateway calls, and sending emails. Customers report occasionally receiving duplicate refunds after timeouts. The product team also wants to **allow multiple partial refunds**, with the new condition applying only to orders created after a specific cutoff time.
 
-Hãy hoàn thành:
+Complete the following:
 
-1. **Phân loại thay đổi:** tách `refund` thành các helper có tên rõ, chống tạo hoàn tiền trùng theo `requestId`, thêm quyền hoàn nhiều lần là refactor, bug fix hay thay yêu cầu? Giải thích theo hợp đồng.
-2. **Truy vấn đặc tả:** nêu ít nhất sáu câu hỏi cần chốt, gồm giới hạn tổng hoàn, trạng thái sau timeout, tính duy nhất của request ID, xử lý yêu cầu cạnh tranh, thời điểm áp dụng chính sách mới và trách nhiệm gửi email.
-3. **Viết bảng quyết định:** ít nhất sáu hàng cho đơn chưa thanh toán, `amountVnd = 0`, vượt hạn mức, hoàn thành công, retry cùng ID và kết quả chưa rõ.
-4. **Đề xuất đường thay đổi từng bước:** khi nào cần characterization test, khi nào cần regression test tái hiện lỗi, khi nào thực hiện refactor và khi nào cập nhật acceptance criteria.
-5. **Thiết kế kiểm thử:** ít nhất hai unit test cho bất biến số tiền, hai integration test cho transaction/idempotency, một contract test cho trạng thái `PENDING/UNKNOWN` và một test đối soát sau mất phản hồi.
-6. **Đánh giá tương thích:** nếu chính sách mới chỉ áp dụng cho đơn mới, cách nào ngăn việc tính lại đơn cũ theo chính sách mới?
-7. **Mẫu mô tả PR:** tách phần giữ hành vi, phần sửa bug và phần đổi yêu cầu; nêu dữ liệu và hệ thống nào phải theo dõi sau triển khai.
+1. **Classify the changes:** extracting `refund` into clearly named helpers, preventing duplicate refunds by `requestId`, and adding multi-partial-refund eligibility—are these refactoring, bug fixes, or requirements changes? Explain per contract.
+2. **Interrogate the specification:** list at least six questions to lock down, including total refund cap, state after timeout, request ID uniqueness, concurrent request handling, new policy effective time, and email-sending responsibility.
+3. **Write a decision table:** at least six rows covering unpaid orders, `amountVnd = 0`, exceeding the limit, successful refund, retry with same ID, and unknown outcome.
+4. **Propose a step-by-step change path:** when characterization tests are needed, when bug-reproducing regression tests are needed, when refactoring happens, and when acceptance criteria are updated.
+5. **Design tests:** at least two unit tests for amount invariants, two integration tests for transactions/idempotency, one contract test for `PENDING/UNKNOWN` state, and one reconciliation test after lost response.
+6. **Assess compatibility:** if the new policy applies only to new orders, how do you prevent recalculating old orders under the new policy?
+7. **PR description template:** separate behavior-preserving parts, bug-fix parts, and requirements-change parts; state which data and systems must be monitored post-deployment.
 
-**Hướng tự đối chiếu:** tách helper mà giữ nguyên kết quả/lỗi/tác dụng phụ là refactor. Nếu từ trước đã hứa một `requestId` không tạo hai khoản hoàn, sửa lỗi xử lý trùng là bug fix. Nếu trước đây chính sách hợp lệ không cho hoàn nhiều lần và nay mới cho, đó là thay đổi yêu cầu cần thời điểm hiệu lực. Timeout không chứng minh khoản hoàn chưa xảy ra; kiểm thử phải quan sát **tác dụng phụ và trạng thái bền vững**, không chỉ mã lỗi. Refactor không thể thay thế cơ chế idempotency, transaction và đối soát.
+**Self-check guide:** extracting helpers while keeping results/errors/side effects identical is refactoring. If one `requestId` was already promised not to create two refunds, fixing duplicate processing is a bug fix. If valid prior policy forbade multiple refunds and only now permits them, that is a requirements change needing an effective time. Timeouts do not prove a refund failed to occur; tests must observe **side effects and durable state**, not just error codes. Refactoring cannot substitute for idempotency, transaction, and reconciliation mechanisms.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-- **Refactor** chủ đích cải thiện cấu trúc nhưng giữ nguyên hành vi thuộc phạm vi hợp đồng.
-- **Bug fix** cố ý thay đổi hành vi sai để đáp ứng **yêu cầu đã tồn tại**.
-- **Requirements change** cố ý thay đổi điều hệ thống phải làm theo **quyết định mới**.
-- **Chỉ nhìn diff không phân loại được thay đổi**; cần biết hợp đồng trước/sau và nguồn kỳ vọng.
-- **Bảo toàn hành vi bao gồm cả lỗi và tác dụng phụ**, không chỉ kết quả trả về ở ca thành công.
-- **Characterization test và acceptance test có mục tiêu khác nhau**; không biến bug cũ thành quy tắc bất biến.
-- **Thực hiện thay đổi theo lát cắt có bằng chứng**, tách mục đích trong lịch sử và chọn kiểm thử ở đúng ranh giới.
-- **Đổi yêu cầu phải xét thời điểm hiệu lực, phiên bản, dữ liệu lịch sử và client** để tránh thay đổi ngầm các cam kết cũ.
+- **Refactoring** intentionally improves structure while preserving behavior within the contract scope.
+- **Bug fixing** intentionally alters faulty behavior to satisfy **an existing requirement**.
+- **Requirements changes** intentionally alter what the system must do per **a new decision**.
+- **Reading a diff alone cannot classify a change**; you need the before/after contracts and expectation sources.
+- **Preserving behavior includes errors and side effects**, not just return values on the happy path.
+- **Characterization tests and acceptance tests serve different goals**; do not turn legacy bugs into permanent invariants.
+- **Execute changes in evidence-backed slices**, separating intents in history and placing tests at the right boundaries.
+- **Requirements changes must consider effective times, versions, historical data, and clients** to avoid silently breaking old commitments.
 
-Một thay đổi chất lượng không được đánh giá chỉ bằng việc mã ngắn hơn hay có ít câu `if` hơn. Nó phải cho thấy **điều gì được giữ, điều gì cố ý sửa, điều gì mới được yêu cầu, và bằng chứng nào chứng minh từng lời khẳng định ấy**. Phân biệt rõ ba loại thay đổi giúp nhóm kiểm soát rủi ro và cải thiện khả năng sửa đổi mã nguồn một cách bền vững.
+A quality change is not judged solely by shorter code or fewer `if` statements. It must demonstrate **what is preserved, what is intentionally fixed, what is newly required, and what evidence proves each claim**. Distinguishing the three change types helps teams manage risk and improve code modifiability sustainably.

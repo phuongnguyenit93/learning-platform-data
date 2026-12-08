@@ -1,101 +1,101 @@
-# Quan hệ giữa chiều cao với số nút và số lá
+# Relationship Between Height, Node Count, and Leaf Count
 
-Hai cây có cùng **15 nút** nhưng có thể có hình dạng rất khác nhau: một cây nhị phân hoàn hảo chỉ cao **3 cạnh**, trong khi một cây nhị phân suy biến thành đường thẳng có chiều cao **14 cạnh**. Số nút không đổi, nhưng số bước đi từ gốc đến nút sâu nhất khác nhau đáng kể. Điều này ảnh hưởng trực tiếp tới độ dài đường tìm kiếm, độ sâu lời gọi đệ quy và chi phí thao tác trên cây.
+Two trees can both have **15 nodes** yet take completely different shapes: a perfect binary tree is only **3 edges** tall, whereas a degenerate binary tree stretched into a straight line has a height of **14 edges**. The node count is unchanged, yet the number of steps from the root to the deepest node differs dramatically. This directly affects search path length, recursive call depth, and tree operation costs.
 
-Trong chương **Cây cơ bản** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**, chúng ta học cách mô tả cây bằng bất biến, quan hệ cha–con và chi phí thời gian/bộ nhớ. Học phần đặt nền tảng cho mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị, nhằm lựa chọn cấu trúc phù hợp với bài toán. Bài này tập trung vào **quan hệ giữa chiều cao (`h`), số nút (`n`) và số lá (`L`)**, trước hết ở cây có gốc, sau đó chuyên biệt cho cây nhị phân.
+In the **Basic Trees** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, we learn to describe trees through invariants, parent–child relationships, and time/space costs. The module builds foundations for arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs in order to pick the right structure for each problem. This lesson focuses on **the relationships among height (`h`), node count (`n`), and leaf count (`L`)**, first for rooted trees in general, then specializing to binary trees.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **độ sâu**, **chiều cao**, **số mức**, **số nút** và **số lá**, thống nhất quy ước đếm cạnh hay đếm nút.
-- Chứng minh các cận dưới/cận trên về `n` và `L` khi cây có chiều cao `h` và giới hạn số con `b`.
-- Phân biệt cây nhị phân bất kỳ, **cây nhị phân đầy đủ** (*full/proper*), **hoàn hảo** (*perfect*) và **hoàn chỉnh** (*complete*).
-- Áp dụng công thức `n=2L-1` đúng trong điều kiện cây nhị phân **đầy đủ**, không áp dụng tùy tiện cho mọi cây.
-- Suy ra chiều cao tối thiểu và tối đa theo `n`; giải thích tác động tới chi phí tìm kiếm `O(h)`.
-- Viết thuật toán Python/C++ tính chiều cao, số nút, số lá và kiểm tra các ví dụ biên.
+- Distinguish **depth**, **height**, **level count**, **node count**, and **leaf count**, aligning on edge-counting vs. node-counting conventions.
+- Prove lower and upper bounds on `n` and `L` given tree height `h` and branching bound `b`.
+- Distinguish arbitrary binary trees, **full/proper**, **perfect**, and **complete** binary trees.
+- Apply `n=2L-1` accurately under the **full** binary tree condition, rather than blindly to every tree.
+- Derive minimum and maximum heights in terms of `n`; explain the impact on `O(h)` search cost.
+- Write Python/C++ algorithms to compute height, node count, and leaf count, and test boundary cases.
 
-## 1. Khái niệm và quy ước cần thống nhất
+## 1. Concepts and Conventions to Align On
 
-**Cây có gốc** (*rooted tree*) là cấu trúc gồm những nút và liên kết cha–con, có đúng một nút gốc nếu không rỗng. Mỗi nút khác gốc có đúng một cha; không tồn tại chu trình; từ gốc có đúng một đường đi tới mỗi nút.
+A **rooted tree** is a structure of nodes and parent–child links with a unique root when non-empty. Every non-root node has exactly one parent; there are no cycles; from the root there is a unique path to every node.
 
-- **Gốc** (*root*): nút không có cha.
-- **Nút trong** (*internal node*): nút có ít nhất một con.
-- **Lá** (*leaf*): nút không có con.
-- **Độ sâu** (*depth*) của nút `v`: số **cạnh** trên đường từ gốc đến `v`.
-- **Chiều cao** (*height*) của cây không rỗng: độ sâu lớn nhất của một nút, tức số cạnh trên đường dài nhất từ gốc đến lá.
-- **Số nút `n`**: đếm mọi nút, gồm cả gốc, nút trong và lá.
-- **Số lá `L`**: đếm những nút không có con.
+- **Root**: node with no parent.
+- **Internal node**: node with at least one child.
+- **Leaf**: node with no children.
+- **Depth** of node `v`: number of **edges** on the path from the root to `v`.
+- **Height** of a non-empty tree: maximum depth of any node, i.e., number of edges on the longest root-to-leaf path.
+- **Node count `n`**: counts all nodes, including root, internal nodes, and leaves.
+- **Leaf count `L`**: counts nodes with no children.
 
-Ví dụ:
+Example:
 
 ```text
-                 A                  độ sâu 0
+                 A                  depth 0
                /   \
-              B     C               độ sâu 1
+              B     C               depth 1
              / \     \
-            D   E     F             độ sâu 2
+            D   E     F             depth 2
                      /
-                    G               độ sâu 3
+                    G               depth 3
 ```
 
-Với cây này:
+For this tree:
 
-- `n=7` nút: `A,B,C,D,E,F,G`.
-- `L=3` lá: `D,E,G`.
-- Nút `A` có độ sâu `0`, nút `G` có độ sâu `3`.
-- Chiều cao toàn cây là `h=3` **cạnh**, tương ứng **4 mức** từ `0` đến `3`.
+- `n=7` nodes: `A,B,C,D,E,F,G`.
+- `L=3` leaves: `D,E,G`.
+- Node `A` has depth `0`; node `G` has depth `3`.
+- Tree height is `h=3` **edges**, corresponding to **4 levels** from `0` to `3`.
 
-### 1.1. Hai quy ước chiều cao dễ gây lệch một đơn vị
+### 1.1. Two Height Conventions Easily Off by One
 
-Tài liệu và thư viện có thể định nghĩa chiều cao theo **cạnh** hoặc theo **số nút** của đường dài nhất.
+References and libraries can define height by **edges** or by **nodes** on the longest path.
 
-| Trường hợp | Chiều cao tính theo **cạnh** | Chiều cao tính theo **nút** |
+| Case | Height in **edges** | Height in **nodes** |
 | --- | ---: | ---: |
-| Cây rỗng | `-1` theo quy ước bài này | `0` |
-| Cây chỉ có gốc | `0` | `1` |
-| Gốc và một con | `1` | `2` |
-| Đường gốc → con → cháu | `2` | `3` |
+| Empty tree | `-1` under this lesson's convention | `0` |
+| Root-only tree | `0` | `1` |
+| Root and one child | `1` | `2` |
+| Path root → child → grandchild | `2` | `3` |
 
-**Từ đây tới cuối bài, `h` luôn tính bằng số cạnh**, trừ khi nói rõ khác đi. Với cây không rỗng, chiều cao theo số nút bằng `h+1`. Cây rỗng có `n=0`, `L=0` và quy ước `h=-1` để công thức đệ quy hoạt động thuận tiện.
+**From here to the end of the lesson, `h` is always measured in edges**, unless stated otherwise. For a non-empty tree, node-based height equals `h+1`. An empty tree has `n=0`, `L=0`, and convention `h=-1` so recursive formulas work cleanly.
 
-Khi gặp công thức “chiều cao cây chỉ có gốc bằng 1”, đó thường là **quy ước theo số nút**, không phải một kết quả toán học đối lập.
+When encountering a statement like "height of a single-node tree is 1", that is normally the **node-counting convention**, not a contradictory mathematical fact.
 
-### 1.2. Chiều cao của nút khác độ sâu của nút
+### 1.2. Node Height Differs from Node Depth
 
-**Độ sâu** đo từ **gốc đi xuống nút**. **Chiều cao của một nút** đo đường dài nhất từ **nút ấy đi xuống một lá**.
+**Depth** measures from **the root down to a node**. **Height of a node** measures the longest path from **that node down to a leaf**.
 
-Trong cây ví dụ:
+In the example tree:
 
-- `depth(C)=1`, trong khi `height(C)=2` do đường `C→F→G`.
-- `depth(G)=3` nhưng `height(G)=0` vì `G` là lá.
-- `height(A)=3`, đúng bằng chiều cao của cây.
+- `depth(C)=1`, while `height(C)=2` along path `C→F→G`.
+- `depth(G)=3`, yet `height(G)=0` because `G` is a leaf.
+- `height(A)=3`, matching the height of the whole tree.
 
-Nếu sử dụng công thức đệ quy tính chiều cao theo cạnh:
+When using the recursive edge-height formula:
 
 \[
 h(v)=1+\max(h(v.left),h(v.right)),
 \]
 
-và đặt chiều cao cây con rỗng bằng `-1`, lá có `h(v)=1+max(-1,-1)=0`. Với cây nhiều hơn hai con, lấy `max` trên **mọi cây con**.
+and setting the height of an empty subtree to `-1`, a leaf gets `h(v)=1+max(-1,-1)=0`. For trees with more than two children, take `max` over **all subtrees**.
 
-## 2. Quan hệ tổng quát giữa nút, cạnh, chiều cao và lá
+## 2. General Relationships Among Nodes, Edges, Height, and Leaves
 
-Với mọi cây **không rỗng** gồm `n` nút:
+For any **non-empty** tree of `n` nodes:
 
 \[
-\boxed{\text{số cạnh}=n-1.}
+\boxed{\text{edge count}=n-1.}
 \]
 
-Đây là tính chất nền tảng của cây. Mỗi nút khác gốc có đúng một cạnh nối từ cha, nên có đúng `n-1` cạnh.
+This is a foundational tree property. Each non-root node has exactly one incoming edge from its parent, giving `n-1` edges total.
 
-### 2.1. Đường dài nhất bắt buộc có `h+1` nút
+### 2.1. The Longest Path Necessarily Has `h+1` Nodes
 
-Một đường từ gốc tới lá sâu nhất chứa `h` cạnh và `h+1` nút phân biệt. Do đó:
+A path from the root to the deepest leaf contains `h` edges and `h+1` distinct nodes. Thus:
 
 \[
 \boxed{n\ge h+1,\qquad h\le n-1.}
 \]
 
-Cận trên `h=n-1` đạt được khi **mọi nút trừ lá cuối có đúng một con**, tức cây trở thành một đường thẳng:
+The upper bound `h=n-1` is achieved when **every node except the final leaf has one child**, turning the tree into a straight line:
 
 ```text
 A
@@ -109,35 +109,35 @@ D
 n = 4, L = 1, h = 3 = n-1
 ```
 
-Đây là cận đúng cho cả cây nhị phân và cây có số con bất kỳ. Nó là **chiều cao lớn nhất**, không phải chiều cao của mọi cây có `n` nút.
+This bound holds for both binary trees and trees of arbitrary degree. It is the **maximum height**, not the height of every `n`-node tree.
 
-### 2.2. Quan hệ giữa số lá và bậc của nút trong
+### 2.2. Relationship Between Leaves and Internal-Node Degrees
 
-Gọi `I` là số nút trong, `L` là số lá. Khi cây không rỗng:
+Let `I` be the number of internal nodes and `L` be the number of leaves. When the tree is non-empty:
 
 \[
 n=I+L.
 \]
 
-Gọi `d(v)` là số con của nút `v`. Tổng số con của mọi nút bằng tổng số cạnh:
+Let `d(v)` be the child count of node `v`. The sum of children across all nodes equals the edge count:
 
 \[
-\sum_{v\ \text{là nút trong}} d(v)=n-1.
+\sum_{v\ \text{is internal}} d(v)=n-1.
 \]
 
-Thay `n=I+L`:
+Substituting `n=I+L`:
 
 \[
-\boxed{L=1+\sum_{v\ \text{là nút trong}}(d(v)-1).}
+\boxed{L=1+\sum_{v\ \text{is internal}}(d(v)-1).}
 \]
 
-Công thức này rất hữu ích: mỗi nút trong có một con đóng góp `0` vào số lá “tăng thêm”; một nút có hai con đóng góp `1`; một nút có ba con đóng góp `2`.
+This formula is very informative: each one-child internal node contributes `0` to the "extra" leaf count; a two-child node contributes `1`; a three-child node contributes `2`.
 
-**Ví dụ:** nếu một cây có 2 nút trong mang lần lượt 3 và 2 con, và mọi con của chúng không có thêm con, trừ liên kết cần thiết để cấu thành một cây, ta có `L=1+(3-1)+(2-1)=4`. Khi đó tổng số nút `n=I+L=6`.
+**Example:** if a tree has 2 internal nodes carrying 3 and 2 children respectively, and none of their children have further children—forming a single tree—then `L=1+(3-1)+(2-1)=4`, giving total nodes `n=I+L=6`.
 
-### 2.3. Chỉ biết chiều cao chưa đủ để chặn số lá trong mọi cây
+### 2.3. Knowing Only Height Does Not Bound Leaves in Arbitrary Trees
 
-Giả sử **không giới hạn số con mỗi nút**. Với `h=1`, gốc có thể có:
+Suppose **there is no bound on children per node**. With `h=1`, the root can have:
 
 ```text
           Root
@@ -145,23 +145,23 @@ Giả sử **không giới hạn số con mỗi nút**. Với `h=1`, gốc có t
       a    b    c           z
 ```
 
-Ta có thể thêm bao nhiêu lá trực tiếp dưới gốc tùy ý. Chiều cao vẫn là `1`, nhưng cả `n` và `L` đều có thể lớn tùy ý. Vì vậy muốn có cận trên về số nút/số lá chỉ từ `h`, phải bổ sung một giả định như **mỗi nút có tối đa `b` con**.
+We can attach arbitrarily many leaves directly under the root. Height remains `1`, yet both `n` and `L` can grow arbitrarily large. Therefore, to get an upper bound on node/leaf count from `h` alone, an extra assumption such as **each node has at most `b` children** is required.
 
-## 3. Cây có tối đa `b` con mỗi nút
+## 3. Trees with At Most `b` Children per Node
 
-Xét cây có gốc không rỗng, mỗi nút có **không quá `b` con**, với `b>=2`. Gọi `w_d` là số nút ở độ sâu `d`. Khi đó:
+Consider a non-empty rooted tree where each node has **at most `b` children**, with `b>=2`. Let `w_d` be the number of nodes at depth `d`. Then:
 
 \[
 w_0=1,\qquad w_{d+1}\le b\,w_d.
 \]
 
-Suy ra bằng quy nạp:
+By induction:
 
 \[
 \boxed{w_d\le b^d.}
 \]
 
-Vì cây cao `h` nên chỉ có các mức `0,1,...,h`:
+Since a tree of height `h` has levels `0,1,...,h`:
 
 \[
 n=\sum_{d=0}^{h}w_d
@@ -169,41 +169,41 @@ n=\sum_{d=0}^{h}w_d
 =\frac{b^{h+1}-1}{b-1}.
 \]
 
-Vậy:
+Hence:
 
 \[
 \boxed{h+1\ \le\ n\ \le\ \frac{b^{h+1}-1}{b-1}.}
 \]
 
-Cận dưới là cây dạng đường thẳng; cận trên đạt được khi **mỗi nút ở mọi mức trước mức `h` đều có đúng `b` con**.
+The lower bound is a straight-line tree; the upper bound is achieved when **every node at every level before level `h` has `b` children**.
 
-### 3.1. Cận số lá theo chiều cao
+### 3.1. Bounding Leaves by Height
 
-Trong cây có tối đa `b` con, số lá nhiều nhất khi mọi nhánh được phát triển đầy đủ tới mức `h`:
+In a tree with at most `b` children per node, leaves are maximized when every branch extends fully to level `h`:
 
 \[
 \boxed{1\le L\le b^h.}
 \]
 
-**Cần hiểu đúng:** không phải mọi lá đều phải nằm ở mức `h`. Cây bất kỳ có thể có lá ở các độ sâu khác nhau. Bất đẳng thức `L<= b^h` vẫn đúng; ta có thể chứng minh bằng quy nạp theo chiều cao hoặc gắn mỗi lá với một vị trí hậu duệ khả dĩ ở mức `h` trong cây `b`-phân đầy đủ.
+**Be clear:** not all leaves must lie at level `h`. An arbitrary tree can have leaves at different depths. The inequality `L<= b^h` still holds; it can be proved by induction on height or by mapping each leaf to a distinct possible descendant slot at level `h` in a full `b`-ary tree.
 
-Nếu biết `L` và giới hạn `b`, suy ra:
+Given `L` and branching bound `b`, it follows that:
 
 \[
 h\ge\left\lceil\log_b L\right\rceil.
 \]
 
-Đây chỉ là **cận dưới**: một cây rất cao nhưng chỉ có một lá vẫn hợp lệ nếu cho phép các nút có một con.
+This is only a **lower bound**: a very tall tree with just one leaf is still valid if nodes are allowed to have one child.
 
-### 3.2. Suy chiều cao tối thiểu từ `n`
+### 3.2. Deriving Minimum Height from `n`
 
-Từ cận trên của `n`:
+From the upper bound on `n`:
 
 \[
 (b-1)n+1\le b^{h+1}.
 \]
 
-Do đó:
+Therefore:
 
 \[
 \boxed{
@@ -212,18 +212,18 @@ h\ge
 }
 \]
 
-Kết hợp với `h<= n-1` cho khoảng có thể có của chiều cao khi `n>=1`. Công thức logarit là một **cận toán học**, không khẳng định mọi cấu trúc cây đạt gần mức thấp nhất.
+Combined with `h<= n-1`, this gives the feasible height range when `n>=1`. The logarithmic formula is a **mathematical bound**, not a guarantee that every tree stays near its minimum height.
 
-### 3.3. Trường hợp `b=1` và cây rỗng
+### 3.3. The `b=1` and Empty-Tree Cases
 
-- Nếu mỗi nút có **tối đa một con**, cây không rỗng là đường thẳng: `n=h+1`, `L=1`. Công thức cấp số nhân có mẫu `b-1` không được áp dụng trực tiếp cho `b=1`.
-- Nếu cây rỗng, `n=L=0`, `h=-1` theo quy ước đã chọn; các công thức dùng logarit chỉ xét `n>=1` và cần xử lý cây rỗng riêng.
+- If each node has **at most one child**, a non-empty tree is a line: `n=h+1`, `L=1`. The geometric formula with denominator `b-1` cannot be applied directly for `b=1`.
+- If the tree is empty, `n=L=0` and `h=-1` under the chosen convention; logarithmic formulas assume `n>=1` and empty trees must be handled separately.
 
-## 4. Chuyên biệt cho cây nhị phân bất kỳ
+## 4. Specializing to Arbitrary Binary Trees
 
-**Cây nhị phân** (*binary tree*) là cây có gốc mà mỗi nút có **tối đa hai con**, thường phân biệt con trái `left` và con phải `right`. Có thể có nút không con, một con hoặc hai con.
+A **binary tree** is a rooted tree in which each node has **at most two children**, usually distinguished as left `left` and right `right`. Nodes may have zero, one, or two children.
 
-Đặt `b=2` vào các cận ở mục trước:
+Setting `b=2` in the bounds from the previous section:
 
 \[
 \boxed{h+1\le n\le 2^{h+1}-1,}
@@ -233,91 +233,91 @@ Kết hợp với `h<= n-1` cho khoảng có thể có của chiều cao khi `n>
 \boxed{1\le L\le2^h.}
 \]
 
-Với `n>=1`, từ cận số nút suy ra:
+For `n>=1`, the node-count bound yields:
 
 \[
 \boxed{\lfloor\log_2 n\rfloor\le h\le n-1.}
 \]
 
-Vế trái là **chiều cao nhỏ nhất có thể**, đạt được khi cây đủ rộng ở các mức trên; vế phải đạt ở cây suy biến.
+The left side is the **minimum possible height**, achieved when upper levels are sufficiently wide; the right side is reached by a degenerate tree.
 
-### 4.1. Bảng so sánh cùng `n` nhưng hình dạng khác
+### 4.1. Comparing Two Trees with the Same `n` and Different Shapes
 
-Với `n=7`:
+For `n=7`:
 
 ```text
-Cây 1 — gần tối đa bề rộng        Cây 2 — một đường thẳng
+Tree 1 — near maximum width         Tree 2 — a straight line
 
            A                               A
          /   \                             |
         B     C                            B
        / \   / \                           |
       D   E F   G                          C
-                                          |
-                                          D
-                                          |
-                                          E
-                                          |
-                                          F
-                                          |
-                                          G
+                                           |
+                                           D
+                                           |
+                                           E
+                                           |
+                                           F
+                                           |
+                                           G
 
 n=7, L=4, h=2                     n=7, L=1, h=6
 ```
 
-Tổng số nút giống nhau, nhưng đường đi dài nhất chênh lệch gấp ba lần về số cạnh. **Đó là lý do chiều cao quan trọng khi phân tích cấu trúc cây**.
+Total node counts are identical, yet the longest path differs by a factor of three in edges. **That is why height is central when analyzing tree structures.**
 
-### 4.2. Đếm nút theo số con: `n_0`, `n_1`, `n_2`
+### 4.2. Counting Nodes by Child Count: `n_0`, `n_1`, `n_2`
 
-Gọi:
+Let:
 
-- `n_0`: số nút có **0 con**; chính là số lá `L`.
-- `n_1`: số nút có **đúng 1 con**.
-- `n_2`: số nút có **đúng 2 con**.
+- `n_0`: number of nodes with **0 children**; equal to leaf count `L`.
+- `n_1`: number of nodes with **1 child**.
+- `n_2`: number of nodes with **2 children**.
 
-Hiển nhiên:
+Clearly:
 
 \[
 n=n_0+n_1+n_2.
 \]
 
-Mặt khác, số cạnh bằng tổng số con của mọi nút:
+On the other hand, edge count equals total children across all nodes:
 
 \[
 n-1=n_1+2n_2.
 \]
 
-Lấy hai đẳng thức trừ nhau:
+Subtracting the two equations:
 
 \[
-\boxed{n_0=n_2+1,\quad\text{hay}\quad L=n_2+1.}
+\boxed{n_0=n_2+1,\quad\text{or}\quad L=n_2+1.}
 \]
 
-**Đây là công thức đúng với mọi cây nhị phân không rỗng**, kể cả khi có nút một con. Nó nói rằng số lá bằng số nút hai con cộng một.
+**This formula holds for every non-empty binary tree**, even with one-child nodes. It states that the number of leaves equals the number of two-child nodes plus one.
 
-Ví dụ: nếu một cây có 6 nút hai con và 3 nút một con, thì `L=7` và tổng số nút `n=7+3+6=16`.
+Example: if a tree has 6 two-child nodes and 3 one-child nodes, then `L=7` and total nodes `n=7+3+6=16`.
 
-### 4.3. Cận số lá theo tổng số nút
+### 4.3. Bounding Leaves by Total Nodes
 
-Vì `n_1>=0`:
+Since `n_1>=0`:
 
 \[
 n=2L+n_1-1\ge2L-1.
 \]
 
-Suy ra:
+Thus:
 
 \[
 \boxed{1\le L\le\left\lfloor\frac{n+1}{2}\right\rfloor.}
 \]
 
-Cận dưới `L=1` có thể đạt bằng cây đường thẳng. Cận trên đạt khi số nút một con là ít nhất có thể: bằng `0` nếu `n` lẻ, hoặc bằng `1` nếu `n` chẵn.
+The lower bound `L=1` is reached by a straight-line tree. The upper bound is reached when one-child nodes are minimized: `0` if `n` is odd, or `1` if `n` is even.
 
-**Cẩn thận:** `L=(n+1)/2` **không đúng với mọi cây nhị phân**. Nó chỉ đúng khi `n_1=0`, tức không có nút một con.
+**Careful:** `L=(n+1)/2` **does not hold for every binary tree**. It holds only when `n_1=0`, i.e., there are no one-child nodes.
 
-### 4.4. Kết hợp cả chiều cao và tổng số nút
+### 4.4. Combining Height and Total Nodes
 
-Với cây nhị phân không rỗng có `n` nút, cao `h` và `L` lá:
+For a non-empty binary tree with `n` nodes, height `h`, and `L` leaves:
 
 \[
 \boxed{
@@ -325,29 +325,29 @@ Với cây nhị phân không rỗng có `n` nút, cao `h` và `L` lá:
 }
 \]
 
-Đây là cận tổng quát cần thiết, nhưng **không phải mọi bộ ba `(n,h,L)` nằm trong các cận riêng lẻ đều tạo được một cây**. Các ràng buộc về hình dạng và số nút một con còn phải được thỏa mãn.
+This is a necessary general bound, yet **not every triple `(n,h,L)` inside the individual bounds forms a valid tree**. Shape constraints and one-child node counts must still be consistent.
 
-## 5. Cây nhị phân đầy đủ: mỗi nút trong có đúng hai con
+## 5. Full Binary Trees: Every Internal Node Has Two Children
 
-**Cây nhị phân đầy đủ** (*full binary tree*, đôi khi gọi *proper* hoặc *strict binary tree*) yêu cầu:
+A **full binary tree** (sometimes called *proper* or *strict binary tree*) requires:
 
-> Mỗi nút hoặc có **0 con**, hoặc có **đúng 2 con**; không có nút chỉ có một con.
+> Every node has either **0 children** or **2 children**; no node has only one child.
 
-Ký hiệu `I` là số nút trong. Vì mọi nút trong đều có 2 con:
+Let `I` denote internal nodes. Because every internal node has 2 children:
 
 \[
 n=I+L,\qquad n-1=2I.
 \]
 
-Suy ra:
+Therefore:
 
 \[
 \boxed{L=I+1,\qquad n=2L-1,\qquad L=\frac{n+1}{2}.}
 \]
 
-Đặc biệt, số nút `n` của một cây nhị phân đầy đủ không rỗng luôn là **số lẻ**.
+In particular, node count `n` of a non-empty full binary tree is always **odd**.
 
-### 5.1. Ví dụ đầy đủ nhưng không hoàn hảo
+### 5.1. Example: Full Yet Not Perfect
 
 ```text
           A
@@ -357,29 +357,29 @@ Suy ra:
           D   E
 ```
 
-Cây có `n=5`, `I=2` (A, C), `L=3` (B, D, E), `h=2`.
+The tree has `n=5`, `I=2` (A, C), `L=3` (B, D, E), `h=2`.
 
-- Mỗi nút trong đều có hai con ⇒ **đầy đủ**.
-- Lá `B` ở mức 1, còn `D` và `E` ở mức 2 ⇒ **không hoàn hảo**.
-- Nút cuối mức 2 xuất hiện về phía phải, trong khi các vị trí về phía trái còn thiếu ⇒ **không hoàn chỉnh** theo quy ước cây nhị phân complete.
+- Every internal node has two children ⇒ **full**.
+- Leaf `B` is at level 1, while `D` and `E` are at level 2 ⇒ **not perfect**.
+- Last-level nodes appear on the right while slots on the left are empty ⇒ **not complete** under complete binary tree rules.
 
-Tên gọi “đầy đủ” dễ gây nhầm với “mọi mức đều được lấp đầy”. Trong bài này, **full** chỉ nghĩa là *0 hoặc 2 con*; **perfect** mới có tất cả các mức đầy.
+The term "full" is easily confused with "every level filled". In this lesson, **full** strictly means *0 or 2 children*; **perfect** is when all levels are completely filled.
 
-### 5.2. Cận về chiều cao và số nút của cây full
+### 5.2. Height and Node Bounds of Full Trees
 
-Muốn có chiều cao `h`, tồn tại một đường gốc–lá chứa `h` nút trong. Vì mỗi nút trong trên đường đó phải có thêm một con **ở phía bên cạnh**, cây cần ít nhất:
+To achieve height `h`, there is a root-to-leaf path containing `h` internal nodes. Since each internal node on that path must also have a sibling child **on the side**, the tree needs at least:
 
 \[
 L\ge h+1,\qquad n\ge2h+1.
 \]
 
-Tối đa vẫn là cây hoàn hảo:
+The maximum remains the perfect tree:
 
 \[
 n\le2^{h+1}-1,\qquad L\le2^h.
 \]
 
-Vậy với cây nhị phân đầy đủ:
+Thus for a full binary tree:
 
 \[
 \boxed{2h+1\le n\le2^{h+1}-1,}
@@ -389,46 +389,46 @@ Vậy với cây nhị phân đầy đủ:
 \boxed{h+1\le L\le2^h.}
 \]
 
-Từ `n=2L-1` còn suy ra:
+From `n=2L-1`, we also get:
 
 \[
 \boxed{\lceil\log_2L\rceil\le h\le L-1.}
 \]
 
-Những cận này mạnh hơn cây nhị phân bất kỳ vì đã loại bỏ cấu trúc có nút một con.
+These bounds are tighter than for arbitrary binary trees because one-child structures are excluded.
 
-### 5.3. Cây full có cùng số nút nhưng chiều cao vẫn khác
+### 5.3. Full Trees with the Same Node Count Can Still Differ in Height
 
-Với `n=7` ⇒ `L=4`:
+For `n=7` ⇒ `L=4`:
 
-- Cây **hoàn hảo** có `h=2`.
-- Một cây full kéo dài bằng cách để mỗi nút trên một nhánh có một lá bên cạnh có thể có `h=3`.
+- A **perfect** tree has `h=2`.
+- A full tree stretched by giving each node along one branch a leaf on the side can have `h=3`.
 
-Do đó, điều kiện “full” tự nó **không** bảo đảm chiều cao nhỏ nhất hoặc độ cân bằng theo nghĩa thuật toán.
+Hence, being "full" alone **does not** guarantee minimum height or algorithmic balance.
 
-## 6. Cây nhị phân hoàn hảo: mọi mức đều kín
+## 6. Perfect Binary Trees: Every Level Completely Filled
 
-**Cây nhị phân hoàn hảo** (*perfect binary tree*) có mọi nút trong đều có đúng hai con, và **mọi lá cùng ở độ sâu `h`**. Vì vậy mức `d` có đúng `2^d` nút.
+A **perfect binary tree** has every internal node with two children and **all leaves at the same depth `h`**. Thus level `d` has exactly `2^d` nodes.
 
-Ví dụ với `h=3`:
+Example for `h=3`:
 
 ```text
-Mức 0:                  o                   1 nút
-                      /   \
-Mức 1:               o       o              2 nút
-                    / \     / \
-Mức 2:             o   o   o   o            4 nút
-                  /\  /\  /\  /\
-Mức 3:           oo  oo  oo  oo            8 lá
+Level 0:                  o                   1 node
+                        /   \
+Level 1:               o       o              2 nodes
+                      / \     / \
+Level 2:             o   o   o   o            4 nodes
+                    /\  /\  /\  /\
+Level 3:           oo  oo  oo  oo            8 leaves
 ```
 
-Số lá nằm hoàn toàn ở mức cuối:
+All leaves lie at the last level:
 
 \[
 \boxed{L=2^h.}
 \]
 
-Tổng số nút là tổng cấp số nhân:
+Total nodes are the geometric sum:
 
 \[
 \begin{aligned}
@@ -437,18 +437,18 @@ n&=1+2+4+\cdots+2^h\\
 \end{aligned}
 \]
 
-Do đó:
+Hence:
 
 \[
 \boxed{n=2L-1,\qquad
 h=\log_2(n+1)-1=\log_2 L.}
 \]
 
-Các đẳng thức logarit ở đây là **chính xác** vì `n` và `L` có dạng đặc biệt của cây hoàn hảo. Không thể thay `n` tùy ý vào rồi kết luận cây với số nút đó là hoàn hảo.
+The logarithmic equalities here are **exact** because `n` and `L` take the special forms of a perfect tree. You cannot plug in an arbitrary `n` and conclude a tree with that many nodes is perfect.
 
-### 6.1. Bảng giá trị mẫu
+### 6.1. Sample Value Table
 
-| Chiều cao `h` (cạnh) | Số mức | Số lá `L=2^h` | Số nút `n=2^{h+1}-1` |
+| Height `h` (edges) | Levels | Leaves `L=2^h` | Nodes `n=2^{h+1}-1` |
 | ---: | ---: | ---: | ---: |
 | 0 | 1 | 1 | 1 |
 | 1 | 2 | 2 | 3 |
@@ -457,18 +457,18 @@ Các đẳng thức logarit ở đây là **chính xác** vì `n` và `L` có d�
 | 4 | 5 | 16 | 31 |
 | 5 | 6 | 32 | 63 |
 
-Cứ tăng chiều cao thêm một cạnh, **số lá tăng gấp đôi** và tổng số nút gần gấp đôi. Đó là lý do chiều cao của một cây phân nhánh đều chỉ cần tăng theo logarit khi số nút tăng rất lớn.
+Each time height increases by one edge, **leaf count doubles** and total nodes nearly double. That is why the height of an evenly branching tree only needs to grow logarithmically as node count grows very large.
 
-## 7. Cây nhị phân hoàn chỉnh: lấp mức cuối từ trái sang phải
+## 7. Complete Binary Trees: Last Level Filled Left to Right
 
-**Cây nhị phân hoàn chỉnh** (*complete binary tree*) có:
+A **complete binary tree** has:
 
-1. Tất cả các mức **trước mức cuối** đều đầy.
-2. Các nút ở mức cuối được lấp **liên tục từ trái sang phải**, không có khoảng trống trước một nút hiện hữu.
+1. All levels **before the last** completely full.
+2. Nodes on the last level filled **contiguously from left to right**, with no gap before an existing node.
 
-Cây hoàn chỉnh không nhất thiết hoàn hảo.
+A complete tree need not be perfect.
 
-Ví dụ với `n=6`:
+Example for `n=6`:
 
 ```text
            A
@@ -480,79 +480,79 @@ Ví dụ với `n=6`:
 n=6, L=3 (D,E,F), h=2
 ```
 
-Mức 0 và mức 1 đầy; mức 2 có ba nút ở ba vị trí trái nhất ⇒ cây **hoàn chỉnh**. Nhưng `C` có đúng một con, nên cây **không đầy đủ** theo định nghĩa full.
+Levels 0 and 1 are full; level 2 has three nodes in the three leftmost positions ⇒ **complete**. Yet `C` has only one child, so the tree is **not full**.
 
-### 7.1. Khoảng số nút theo chiều cao
+### 7.1. Node-Count Range by Height
 
-Với cây hoàn chỉnh cao `h>=0`, tất cả các mức `0..h-1` đều đầy, mức cuối có từ một đến `2^h` nút.
+For a complete tree of height `h>=0`, levels `0..h-1` are full, and the last level holds between 1 and `2^h` nodes.
 
-Số nút của các mức trên:
+Nodes on earlier levels:
 
 \[
 1+2+\cdots+2^{h-1}=2^h-1.
 \]
 
-Thêm từ 1 đến `2^h` nút ở mức cuối:
+Adding 1 to `2^h` nodes on the last level:
 
 \[
 \boxed{2^h\le n\le2^{h+1}-1.}
 \]
 
-Do đó, đối với mọi cây hoàn chỉnh không rỗng:
+Hence, for every non-empty complete tree:
 
 \[
 \boxed{h=\lfloor\log_2n\rfloor.}
 \]
 
-Đây là **đẳng thức**, không chỉ là cận, vì dạng hoàn chỉnh ép hình dạng gần như đầy từ trên xuống.
+This is an **equality**, not merely a bound, because completeness packs the shape tightly from the top down.
 
-### 7.2. Số lá của cây hoàn chỉnh
+### 7.2. Leaf Count of a Complete Tree
 
-Nếu đánh số các nút từ `1` đến `n` theo thứ tự mức (*level order*):
+If nodes are numbered `1` through `n` in level order:
 
-- Gốc có chỉ số `1`.
-- Nút chỉ số `i` có con trái `2i` và con phải `2i+1` nếu chỉ số ấy không vượt `n`.
-- Một nút có ít nhất một con khi `2i<= n`, tức `i<=floor(n/2)`.
-- Những nút mang chỉ số `floor(n/2)+1` đến `n` chính là **các lá**.
+- The root has index `1`.
+- Node at index `i` has left child `2i` and right child `2i+1` if those indices do not exceed `n`.
+- A node has at least one child when `2i<= n`, i.e., `i<=floor(n/2)`.
+- Nodes numbered `floor(n/2)+1` through `n` are **the leaves**.
 
-Vì vậy:
+Therefore:
 
 \[
 \boxed{L=n-\lfloor n/2\rfloor=\lceil n/2\rceil.}
 \]
 
-Ví dụ `n=6` ⇒ `L=3`; `n=7` ⇒ `L=4`; `n=8` ⇒ `L=4`.
+For example, `n=6` ⇒ `L=3`; `n=7` ⇒ `L=4`; `n=8` ⇒ `L=4`.
 
-Lưu ý `L=ceil(n/2)` là tính chất của cây hoàn chỉnh; không phải công thức chung của mọi cây nhị phân.
+Note `L=ceil(n/2)` is a property of complete trees, not a general formula for all binary trees.
 
-### 7.3. Vì sao heap dựa trên cây hoàn chỉnh?
+### 7.3. Why Are Heaps Based on Complete Trees?
 
-Một **binary heap** dùng cấu trúc cây nhị phân hoàn chỉnh để giữ chiều cao `Θ(log n)` và hỗ trợ lưu trong mảng theo chỉ số `i,2i,2i+1`. Các thao tác đưa phần tử lên hoặc xuống theo đường gốc–lá đi qua tối đa `h` cạnh nên thường có chi phí `O(log n)`.
+A **binary heap** uses a complete binary tree structure to keep height `Θ(log n)` and allow array storage using indices `i,2i,2i+1`. Operations moving elements up or down a root–leaf path cross at most `h` edges and thus typically cost `O(log n)`.
 
-Tuy nhiên, tính **hoàn chỉnh** chỉ quyết định hình dạng và chiều cao; tính chất **heap-order** (cha có ưu tiên cao hơn/thấp hơn con) là một **bất biến khác**.
+However, **completeness** only governs shape and height; **heap-order** (parent having higher/lower priority than children) is a **separate invariant**.
 
-## 8. Không nhầm full, perfect, complete và balanced
+## 8. Do Not Confuse Full, Perfect, Complete, and Balanced
 
-Các tên cây thường bị dịch hoặc sử dụng lẫn nhau. Hãy xem **định nghĩa hình dạng**, không dựa vào từ “đầy đủ” trong tiếng Việt.
+Tree names are often mistranslated or conflated. Check **shape definitions**, rather than relying on the Vietnamese phrase "đầy đủ".
 
-| Loại cây nhị phân | Điều kiện chính | Hệ quả về `n,h,L` |
+| Binary tree type | Key condition | Consequences for `n,h,L` |
 | --- | --- | --- |
-| **Bất kỳ** (*arbitrary*) | Mỗi nút tối đa 2 con | `h+1<= n<=2^{h+1}-1`; `L=n_2+1` |
-| **Full / proper** | Mỗi nút 0 hoặc 2 con | `n=2L-1`; số nút lẻ |
-| **Perfect** | Full và mọi lá ở cùng mức | `L=2^h`; `n=2^{h+1}-1` |
-| **Complete** | Các mức trên đầy, mức cuối lấp trái sang phải | `h=floor(log₂ n)`; `L=ceil(n/2)` |
-| **Balanced** | Thỏa một **tiêu chuẩn cân bằng cụ thể** | Chiều cao phụ thuộc tiêu chuẩn; nhiều loại bảo đảm `O(log n)` |
+| **Arbitrary** | Each node at most 2 children | `h+1<= n<=2^{h+1}-1`; `L=n_2+1` |
+| **Full / proper** | Each node has 0 or 2 children | `n=2L-1`; odd node count |
+| **Perfect** | Full and all leaves at same level | `L=2^h`; `n=2^{h+1}-1` |
+| **Complete** | Earlier levels full, last level filled left to right | `h=floor(log₂ n)`; `L=ceil(n/2)` |
+| **Balanced** | Satisfies a **specific balance criterion** | Height depends on criterion; many guarantee `O(log n)` |
 
-Quan hệ đáng nhớ:
+Relationships to remember:
 
-- Mọi cây **perfect** đều **full** và **complete**.
-- Một cây **full** chưa chắc **complete**.
-- Một cây **complete** chưa chắc **full**.
-- “**Balanced**” không phải một điều kiện duy nhất: AVL, red-black và các cấu trúc khác có bất biến riêng. Không thể suy chiều cao chính xác nếu chưa nêu tiêu chuẩn.
+- Every **perfect** tree is both **full** and **complete**.
+- A **full** tree is not necessarily **complete**.
+- A **complete** tree is not necessarily **full**.
+- "**Balanced**" is not a single condition: AVL, red-black, and other structures have distinct invariants. You cannot deduce exact height without stating the criterion.
 
-### 8.1. Ví dụ phản chứng ngắn
+### 8.1. Brief Counterexamples
 
-**Full nhưng không complete:**
+**Full but not complete:**
 
 ```text
       A
@@ -562,7 +562,7 @@ Quan hệ đáng nhớ:
       D   E
 ```
 
-**Complete nhưng không full:**
+**Complete but not full:**
 
 ```text
       A
@@ -572,7 +572,7 @@ Quan hệ đáng nhớ:
   D  E F
 ```
 
-**Bất kỳ nhưng không full:**
+**Arbitrary but not full:**
 
 ```text
       A
@@ -582,11 +582,11 @@ Quan hệ đáng nhớ:
           C
 ```
 
-Nếu một lời giải nói “cây có `n` nút nên chiều cao là `log₂ n`”, phải hỏi lại: **cây thuộc loại nào?** Với cây bất kỳ, điều này chỉ là mức thấp nhất có thể, không phải chiều cao được bảo đảm.
+If a solution says "the tree has `n` nodes so its height is `log₂ n`", you must ask: **what kind of tree is it?** For an arbitrary tree, that is only the minimum possible height, not a guaranteed height.
 
-## 9. Các ví dụ tính tay: từ hình dạng đến công thức
+## 9. Worked Examples by Hand: From Shape to Formulas
 
-### 9.1. Ví dụ A — cây nhị phân một nhánh
+### 9.1. Example A — Single-Branch Binary Tree
 
 ```text
 P
@@ -599,11 +599,11 @@ S
 ```
 
 - `n=4`, `L=1`, `h=3`.
-- Cận tổng quát `h<= n-1` đạt dấu bằng.
-- `n_2=0` nên `L=n_2+1=1`.
-- `h` lớn dù chỉ có 4 nút; tìm kiếm bằng cách lần theo đường có thể cần tới 3 cạnh.
+- The general bound `h<= n-1` achieves equality.
+- `n_2=0` so `L=n_2+1=1`.
+- `h` is large despite only 4 nodes; path-following search can take up to 3 edges.
 
-### 9.2. Ví dụ B — cây hoàn hảo ba mức
+### 9.2. Example B — Three-Level Perfect Tree
 
 ```text
         8
@@ -613,15 +613,15 @@ S
     2  6 10 14
 ```
 
-- `h=2` cạnh, `n=7`, `L=4`.
+- `h=2` edges, `n=7`, `L=4`.
 - `2^{h+1}-1=2^3-1=7`.
-- `2^h=4` lá.
-- Nếu các giá trị còn tuân thủ quy tắc BST, tìm kiếm theo khóa có đường dài tối đa `h` cạnh.
+- `2^h=4` leaves.
+- If values also follow BST rules, key search has maximum path length `h` edges.
 
-### 9.3. Ví dụ C — cùng số lá, chiều cao khác
+### 9.3. Example C — Same Leaf Count, Different Height
 
 ```text
-Cây P:                Cây Q:
+Tree P:                Tree Q:
 
       A                    A
      / \                  / \
@@ -632,29 +632,29 @@ Cây P:                Cây Q:
                              F   G
 ```
 
-Ở cả hai, `n=7` và `L=4`, đều là cây **full**.
+In both, `n=7` and `L=4`, and both are **full**.
 
-- Cây P: `h=2`, là perfect.
-- Cây Q: `h=3`, không perfect.
+- Tree P: `h=2`, perfect.
+- Tree Q: `h=3`, not perfect.
 
-Kết luận: **biết `n` và `L`, thậm chí biết cây full, vẫn chưa đủ để quyết định chiều cao chính xác**.
+Conclusion: **knowing `n` and `L`, even knowing the tree is full, still does not determine exact height**.
 
-### 9.4. Ví dụ D — 10 nút hoàn chỉnh
+### 9.4. Example D — 10-Node Complete Tree
 
-Với cây hoàn chỉnh có `n=10`:
+For a complete tree with `n=10`:
 
 \[
 h=\lfloor\log_2 10\rfloor=3,\qquad
 L=\lceil10/2\rceil=5.
 \]
 
-Vì `2^3=8<=10<=15=2^4-1`, cây cao 3 cạnh. Theo cách đánh số mức, các nút chỉ số `6,7,8,9,10` là lá. Không cần vẽ toàn bộ cây để tính kết quả.
+Since `2^3=8<=10<=15=2^4-1`, the tree is 3 edges tall. Under 1-based level numbering, nodes at indices `6,7,8,9,10` are leaves. No need to draw the entire tree to compute the answer.
 
-## 10. Python: đo chiều cao, đếm nút, đếm lá
+## 10. Python: Measuring Height, Counting Nodes, Counting Leaves
 
-Hãy triển khai thuật toán đo **trực tiếp từ liên kết** thay vì suy chiều cao từ `n` theo một công thức không phù hợp. Một cách an toàn với cây có thể rất sâu là **duyệt theo chiều rộng** (*BFS*) bằng `deque`.
+Implement algorithms that measure **directly from links** rather than inferring height from `n` with an inapplicable formula. A safe approach for potentially very deep trees is **breadth-first search** (*BFS*) with `deque`.
 
-### 10.1. Cài đặt cho cây nhị phân
+### 10.1. Binary Tree Implementation
 
 ```python
 from __future__ import annotations
@@ -671,16 +671,16 @@ class Node:
 
 
 def tree_stats(root: Node | None) -> tuple[int, int, int]:
-    """Trả về (height_edges, nodes, leaves).
+    """Return (height_edges, nodes, leaves).
 
-    Quy ước cây rỗng: (-1, 0, 0).
-    Tiền điều kiện: các liên kết thực sự tạo thành một cây,
-    không chu trình và không chia sẻ cùng một nút qua nhiều nhánh.
+    Empty tree convention: (-1, 0, 0).
+    Precondition: links actually form a tree,
+    with no cycles and no node shared across branches.
     """
     if root is None:
         return -1, 0, 0
 
-    queue = deque([(root, 0)])  # (nút, độ sâu theo số cạnh)
+    queue = deque([(root, 0)])  # (node, depth in edges)
     height = 0
     nodes = 0
     leaves = 0
@@ -701,7 +701,7 @@ def tree_stats(root: Node | None) -> tuple[int, int, int]:
     return height, nodes, leaves
 
 
-# Cây hoàn hảo 7 nút.
+# 7-node perfect tree.
 perfect = Node(
     8,
     Node(4, Node(2), Node(6)),
@@ -709,7 +709,7 @@ perfect = Node(
 )
 assert tree_stats(perfect) == (2, 7, 4)
 
-# Cây hoàn chỉnh nhưng không full: 6 nút.
+# Complete but not full: 6 nodes.
 complete = Node(
     8,
     Node(4, Node(2), Node(6)),
@@ -717,26 +717,26 @@ complete = Node(
 )
 assert tree_stats(complete) == (2, 6, 3)
 
-# Cây đường thẳng: 4 nút, 1 lá.
+# Straight-line tree: 4 nodes, 1 leaf.
 chain = Node(1, Node(2, Node(3, Node(4))))
 assert tree_stats(chain) == (3, 4, 1)
 
-# Cây rỗng và cây một nút.
+# Empty tree and single-node tree.
 assert tree_stats(None) == (-1, 0, 0)
 assert tree_stats(Node(99)) == (0, 1, 1)
 ```
 
-Đối với cây hợp lệ có `n` nút, mỗi nút được lấy từ hàng đợi đúng một lần và mỗi liên kết con được xét hằng số lần. Do đó:
+For a valid tree of `n` nodes, each node is dequeued once and each child link is checked a constant number of times. Thus:
 
-- **Thời gian:** `O(n)`.
-- **Bộ nhớ phụ của BFS:** `O(w)`, trong đó `w` là độ rộng lớn nhất của một mức (cận trên tổng quát `O(n)`).
-- **Giá trị trả về:** `(h,n,L)` với chiều cao đo theo **cạnh**.
+- **Time:** `O(n)`.
+- **BFS auxiliary space:** `O(w)`, where `w` is the maximum width of a level (general upper bound `O(n)`).
+- **Return value:** `(h,n,L)` with height measured in **edges**.
 
-Nếu input chứa **chu trình** hoặc cùng một đối tượng nút xuất hiện ở hai nhánh, đây không còn là cây đúng nghĩa; hàm trên có thể đếm sai hoặc không kết thúc. Kiểm tra cấu trúc đầu vào là bài toán riêng, không thuộc chứng minh BFS trên cây hợp lệ.
+If the input contains a **cycle** or the same node object appears in two branches, it is no longer a true tree; the function above can miscount or fail to halt. Input validation is a separate problem, outside the proof of BFS on valid trees.
 
-### 10.2. Đếm số nút theo từng mức
+### 10.2. Counting Nodes per Level
 
-Có thể dùng BFS để quan sát trực tiếp `w_d`:
+BFS can directly observe `w_d`:
 
 ```python
 def level_widths(root: Node | None) -> list[int]:
@@ -766,16 +766,16 @@ assert level_widths(chain) == [1, 1, 1, 1]
 assert level_widths(None) == []
 ```
 
-Với mọi cây không rỗng:
+For any non-empty tree:
 
 - `sum(level_widths(root)) == n`.
 - `len(level_widths(root)) == h+1`.
-- Với cây nhị phân, `widths[d] <= 2**d`.
-- Nếu các mức có đúng `1,2,4,...,2^h` nút, cây là **perfect**.
+- For binary trees, `widths[d] <= 2**d`.
+- If levels have exact counts `1,2,4,...,2^h`, the tree is **perfect**.
 
-### 10.3. Tính chiều cao bằng DFS đệ quy
+### 10.3. Computing Height with Recursive DFS
 
-Một công thức khác trực tiếp hơn:
+Another more direct formulation:
 
 ```python
 def height_edges(root: Node | None) -> int:
@@ -790,11 +790,11 @@ assert height_edges(chain) == 3
 assert height_edges(None) == -1
 ```
 
-Thuật toán thăm mỗi nút đúng một lần, nên thời gian `O(n)`; bộ nhớ ngăn xếp lời gọi `O(h+1)` với cây không rỗng. Trên cây suy biến quá sâu, Python có thể gặp giới hạn độ sâu đệ quy; khi đó BFS hoặc DFS lặp tường minh thích hợp hơn.
+The algorithm visits each node once, so time is `O(n)`; call stack space is `O(h+1)` for a non-empty tree. On overly deep degenerate trees, Python can hit its recursion limit; BFS or explicit-stack iterative DFS is better suited then.
 
-## 11. C++: đo trực tiếp và tránh lệch quy ước
+## 11. C++: Direct Measurement and Avoiding Convention Offsets
 
-Đo chiều cao theo cạnh bằng BFS cũng được dùng trong C++. Ví dụ này tạo các nút trên stack để minh họa; không dùng `new` hoặc quản lý cấp phát động.
+Measuring edge-based height via BFS is also used in C++. This example allocates nodes on the stack for demonstration; it avoids `new` or dynamic lifetime management.
 
 ```cpp
 #include <algorithm>
@@ -810,7 +810,7 @@ struct Node {
 };
 
 struct Stats {
-    int height;             // Số cạnh; cây rỗng = -1.
+    int height;             // Edge count; empty tree = -1.
     std::size_t nodes;
     std::size_t leaves;
 };
@@ -864,123 +864,123 @@ int main() {
 }
 ```
 
-**Tiền điều kiện:** các con trỏ chỉ đến nút còn tồn tại trong suốt phép đo, không có chu trình và không dùng chung một nút qua nhiều nhánh. Trong ứng dụng thực tế, cấu trúc sở hữu nút có thể dùng `std::unique_ptr`, bộ cấp phát vùng hoặc các cơ chế khác để quản lý vòng đời.
+**Precondition:** pointers reference nodes that remain alive throughout the measurement, with no cycles and no node shared across multiple branches. In real applications, node ownership may use `std::unique_ptr`, arena allocators, or other mechanisms to manage lifetimes.
 
-## 12. Tại sao chiều cao quan trọng đối với độ phức tạp?
+## 12. Why Does Height Matter for Complexity?
 
-Số nút `n` phản ánh **quy mô dữ liệu**, còn chiều cao `h` phản ánh **số liên kết lớn nhất phải đi qua trên một đường gốc–lá**.
+Node count `n` reflects **data scale**, whereas height `h` reflects the **maximum number of links traversed along a root–leaf path**.
 
-### 12.1. Tìm kiếm trên BST
+### 12.1. Searching in a BST
 
-Trong một cây tìm kiếm nhị phân (*binary search tree*, BST), tìm một khóa bắt đầu ở gốc, mỗi bước chọn con trái hoặc con phải theo so sánh khóa.
+In a binary search tree (*BST*), searching for a key starts at the root and chooses left or right at each step by key comparison.
 
-- **Thời gian tìm kiếm:** thường mô tả là `O(h+1)` lần so sánh, hoặc `O(h)` khi `h>=1`.
-- Cây cao `h=Θ(log n)` ⇒ tìm kiếm `O(log n)`.
-- Cây suy biến cao `h=n-1` ⇒ tìm kiếm `O(n)`.
+- **Search time:** commonly described as `O(h+1)` comparisons, or `O(h)` when `h>=1`.
+- Tree of height `h=Θ(log n)` ⇒ `O(log n)` search.
+- Degenerate tree of height `h=n-1` ⇒ `O(n)` search.
 
-**Quan trọng:** một BST **không tự động cân bằng**. Nếu chèn các khóa tăng dần vào BST thông thường mà không có phép cân bằng, cây có thể thành đường thẳng. AVL và red-black tree bổ sung bất biến để kiểm soát chiều cao theo `O(log n)`, nhưng không phải mọi cây nhị phân đều được hưởng cận này.
+**Important:** a BST **does not balance automatically**. Inserting ascending keys into a standard BST without rebalancing can turn the tree into a straight line. AVL and red-black trees add invariants to keep height `O(log n)`, yet not every binary tree enjoys this bound.
 
-### 12.2. Heap trên cây hoàn chỉnh
+### 12.2. Heaps on Complete Trees
 
-Binary heap có hình dạng complete, nên `h=floor(log₂ n)`. Các thao tác đi lên/đi xuống theo một đường (sift-up/sift-down) tốn `O(log n)`.
+A binary heap has complete shape, so `h=floor(log₂ n)`. Operations walking up or down a path (sift-up/sift-down) take `O(log n)`.
 
-Thuộc tính heap-order quyết định **chỗ cần hoán đổi**, còn thuộc tính complete quyết định **độ dài tối đa của đường di chuyển**. Hai bất biến phục vụ hai mục đích khác nhau.
+The heap-order property decides **where to swap**, while the complete property bounds **the maximum travel distance**. The two invariants serve two different purposes.
 
-### 12.3. Duyệt toàn cây không chỉ tốn `O(h)`
+### 12.3. Full-Tree Traversal Does Not Cost Only `O(h)`
 
-Nếu mục tiêu là đếm tất cả nút, đếm lá hay duyệt mọi giá trị, không thể chỉ đi theo một đường gốc–lá. Với `n` nút, thông thường phải thăm tất cả `n` nút:
+If the goal is counting all nodes, counting leaves, or visiting every value, following just one root–leaf path is impossible. With `n` nodes, all `n` nodes usually must be visited:
 
-- **DFS/BFS duyệt toàn cây:** `O(n)` thời gian.
-- **DFS đệ quy:** `O(h+1)` bộ nhớ stack trong trường hợp cây không rỗng.
-- **BFS:** `O(w)` bộ nhớ hàng đợi, với `w` là độ rộng mức lớn nhất.
+- **Full-tree DFS/BFS:** `O(n)` time.
+- **Recursive DFS:** `O(h+1)` stack space for a non-empty tree.
+- **BFS:** `O(w)` queue space, where `w` is maximum level width.
 
-Cây đường thẳng có `h=n-1` nhưng `w=1`; cây hoàn hảo có `h=Θ(log n)` và độ rộng mức cuối `w=Θ(n)`. Do đó, hình dạng cây ảnh hưởng **cả độ sâu lời gọi lẫn bộ nhớ duyệt theo chiều rộng**.
+A straight-line tree has `h=n-1` yet `w=1`; a perfect tree has `h=Θ(log n)` and last-level width `w=Θ(n)`. Thus, tree shape impacts **both call depth and breadth-first memory**.
 
-### 12.4. So sánh với mảng và danh sách liên kết
+### 12.4. Comparison with Arrays and Linked Lists
 
-- Mảng động hỗ trợ truy cập theo chỉ số `O(1)`, không cần lần theo đường từ gốc như cây.
-- Danh sách liên kết đơn dạng đường thẳng giống một cây mỗi nút có tối đa một con; chiều cao với `n` nút là `n-1`.
-- Cây nhị phân cân bằng khai thác phân nhánh để giữ đường gốc–lá ngắn, đổi lại cần con trỏ và bất biến về hình dạng/thứ tự.
+- Dynamic arrays support `O(1)` indexed access without following a path from a root like trees.
+- A straight-line singly linked list resembles a tree where each node has at most one child; height for `n` nodes is `n-1`.
+- Balanced binary trees exploit branching to keep root–leaf paths short, trading off pointers and shape/order invariants.
 
-Chọn cấu trúc dựa vào thao tác chính: truy cập theo chỉ số, tìm khóa có thứ tự, duyệt tất cả phần tử hay cập nhật theo nhánh.
+Choose a structure based on the primary operation: indexed access, ordered key lookup, iterating over all elements, or branch updates.
 
-## 13. Lỗi thường gặp và cách tự kiểm tra
+## 13. Common Mistakes and Self-Check Strategies
 
-| Sai lầm | Vì sao sai? | Cách tránh |
+| Mistake | Why is it wrong? | How to avoid |
 | --- | --- | --- |
-| Tính gốc là chiều cao 1 nhưng dùng công thức theo cạnh | Lệch một đơn vị trong mọi đáp án | Nêu rõ `h` theo cạnh; cây một nút `h=0` |
-| Áp `n=2^{h+1}-1` cho mọi cây nhị phân | Công thức chỉ đúng với cây **perfect** | Với cây bất kỳ, dùng cận `n<=2^{h+1}-1` |
-| Áp `L=(n+1)/2` cho mọi cây | Cần giả định **full** hoặc ràng buộc tương ứng | Dùng `L=n_2+1` cho cây bất kỳ |
-| Xem full và complete là một | Một bên cấm nút một con, bên kia lấp mức cuối từ trái | Kiểm tra từng định nghĩa |
-| Nghĩ full luôn cân bằng | Cây full có thể rất lệch | Phân tích chiều cao riêng |
-| Nghĩ complete luôn perfect | Mức cuối có thể chưa kín | Perfect yêu cầu mọi mức đều kín |
-| Viết `h=log₂ n` với cây bất kỳ | Cây suy biến có `h=n-1` | Chỉ dùng `Θ(log n)` nếu có bất biến bảo đảm |
-| Quên xét cây rỗng | Hàm chiều cao có thể lỗi hoặc trả sai | Quy ước `(-1,0,0)` rõ ràng |
-| Gọi nút một con là lá | Lá phải có **0 con** | Kiểm tra cả left và right đều rỗng |
-| Dùng số mức bằng `h` | Với quy ước theo cạnh, số mức là `h+1` | Phân biệt cạnh và số nút trên đường |
-| Cho rằng biết `n` và `L` đủ xác định `h` | Có nhiều hình dạng cùng `n,L` | Dùng ví dụ hai cây full 7 nút |
-| Cây có con trỏ tạo chu trình nhưng vẫn gọi là cây | Các chứng minh và thuật toán đếm không còn đúng | Duy trì tính không chu trình và duy nhất cha |
-| Quên giới hạn số con khi suy cận trên số lá | Với bậc không giới hạn, `h=1` có thể có vô số lá theo kích thước tùy ý | Nêu giả định `b` con tối đa |
-| Nhầm chi phí tìm một đường với duyệt toàn bộ | `O(h)` không thay `O(n)` | Đếm số nút phải thăm theo bài toán |
+| Treating root as height 1 while using edge-based formulas | Off by one in every answer | State `h` in edges; single-node tree `h=0` |
+| Applying `n=2^{h+1}-1` to any binary tree | Formula holds only for **perfect** trees | For arbitrary trees, use bound `n<=2^{h+1}-1` |
+| Applying `L=(n+1)/2` to any tree | Requires **full** or matching constraint | Use `L=n_2+1` for arbitrary trees |
+| Treating full and complete as identical | One forbids 1-child nodes; the other packs last level left | Check each definition |
+| Thinking full is always balanced | A full tree can be heavily skewed | Analyze height separately |
+| Thinking complete is always perfect | Last level need not be full | Perfect requires every level full |
+| Writing `h=log₂ n` for an arbitrary tree | Degenerate trees have `h=n-1` | Use `Θ(log n)` only with a guaranteeing invariant |
+| Forgetting the empty tree | Height function can fail or return wrong value | Specify `(-1,0,0)` clearly |
+| Calling a one-child node a leaf | A leaf must have **0 children** | Check both left and right are empty |
+| Using level count equal to `h` | Under edge convention, level count is `h+1` | Distinguish edges from nodes on a path |
+| Claiming knowing `n` and `L` determines `h` | Multiple shapes share the same `n,L` | Remember the two 7-node full trees example |
+| Calling a cyclic pointer graph a tree | Counting proofs and algorithms break down | Maintain acyclicity and unique parents |
+| Forgetting branching limits when bounding leaves | With unbounded degree, `h=1` can have arbitrarily many leaves | State the max `b` children assumption |
+| Confusing single-path cost with full-tree traversal | `O(h)` does not replace `O(n)` | Count how many nodes the problem must visit |
 
-### 13.1. Checklist trước khi áp dụng công thức
+### 13.1. Pre-Formula Checklist
 
-1. Cây rỗng hay không rỗng?
-2. Chiều cao đang tính **cạnh** hay **nút**?
-3. Mỗi nút tối đa bao nhiêu con, có phân biệt trái/phải không?
-4. Cây **arbitrary, full, perfect, complete** hay có bất biến cân bằng cụ thể?
-5. Bài toán cho `n`, `L`, `h`, hay yêu cầu tìm cận?
-6. Muốn **giá trị chính xác** hay chỉ cần **cận trên/cận dưới**?
-7. Kết luận về thời gian đang tính **đường đi** hay **toàn cây**?
+1. Is the tree empty or non-empty?
+2. Is height measured in **edges** or **nodes**?
+3. At most how many children per node, and are left/right distinguished?
+4. Is the tree **arbitrary, full, perfect, complete**, or governed by a specific balance invariant?
+5. Does the problem provide `n`, `L`, `h`, or ask for bounds?
+6. Is an **exact value** needed or only an **upper/lower bound**?
+7. Does the time claim apply to a **single path** or the **whole tree**?
 
-## 14. Bài tập vận dụng
+## 14. Practice Exercises
 
-**Bài 1 — Quy ước.** Một cây có đường gốc–lá dài nhất gồm 6 nút. Chiều cao theo số cạnh là bao nhiêu? Nếu cây chỉ có gốc thì chiều cao theo hai quy ước lần lượt bằng bao nhiêu?
+**Exercise 1 — Conventions.** A tree's longest root-to-leaf path contains 6 nodes. What is its height in edges? If the tree has only a root, what are its heights under the two conventions?
 
-**Bài 2 — Cận số nút.** Một cây nhị phân cao `h=4`. Số nút tối thiểu và tối đa có thể là bao nhiêu? Mô tả hình dạng đạt hai cực trị.
+**Exercise 2 — Node Bounds.** A binary tree has height `h=4`. What are the minimum and maximum possible node counts? Describe the shapes achieving both extremes.
 
-**Bài 3 — Cây có tối đa 3 con.** Với `b=3` và `h=3`, có tối đa bao nhiêu nút và tối đa bao nhiêu lá? Điều gì thay đổi nếu cho phép gốc có số con không giới hạn?
+**Exercise 3 — At Most 3 Children.** With `b=3` and `h=3`, what are the maximum node count and maximum leaf count? What changes if the root is allowed an unbounded number of children?
 
-**Bài 4 — Đếm bậc.** Một cây nhị phân không rỗng có `n_2=8` nút hai con và `n_1=5` nút một con. Tính số lá `L` và tổng số nút `n`.
+**Exercise 4 — Counting by Degree.** A non-empty binary tree has `n_2=8` two-child nodes and `n_1=5` one-child nodes. Compute leaf count `L` and total nodes `n`.
 
-**Bài 5 — Cây đầy đủ.** Một cây nhị phân full có `L=9` lá. Tính `n` và `I`. Chiều cao có thể nằm trong khoảng nào?
+**Exercise 5 — Full Tree.** A full binary tree has `L=9` leaves. Compute `n` and `I`. What range can its height lie in?
 
-**Bài 6 — Cây hoàn hảo.** Một cây nhị phân perfect có `h=5`. Tính `n`, `L`, số nút ở độ sâu 3 và số mức.
+**Exercise 6 — Perfect Tree.** A perfect binary tree has `h=5`. Compute `n`, `L`, nodes at depth 3, and number of levels.
 
-**Bài 7 — Cây hoàn chỉnh.** Một cây nhị phân complete có `n=10` nút. Tính `h` và `L`; theo chỉ số level-order 1-based, các lá có chỉ số nào?
+**Exercise 7 — Complete Tree.** A complete binary tree has `n=10` nodes. Compute `h` and `L`; under 1-based level-order indexing, what are the indices of the leaves?
 
-**Bài 8 — Phản chứng.** Vẽ một cây nhị phân **full nhưng không complete**, và một cây **complete nhưng không full**. Với mỗi cây, nêu `n,L,h`.
+**Exercise 8 — Counterexamples.** Draw a binary tree that is **full but not complete**, and one that is **complete but not full**. For each, state `n,L,h`.
 
-**Bài 9 — Cùng số nút.** Vẽ hoặc mô tả hai cây nhị phân có `n=7` nhưng chiều cao khác nhau. Chỉ ra vì sao `n` không quyết định `h` nếu chưa có điều kiện hình dạng.
+**Exercise 9 — Same Node Count.** Draw or describe two binary trees with `n=7` yet different heights. Show why `n` does not determine `h` without shape constraints.
 
-**Bài 10 — Kiểm tra công thức.** Với cây nhị phân có `n=12`, số lá lớn nhất có thể là bao nhiêu? Nếu có `L=4` lá thì số nút một con bằng bao nhiêu?
+**Exercise 10 — Checking Formulas.** For a binary tree with `n=12`, what is the maximum possible number of leaves? If it has `L=4` leaves, how many one-child nodes does it have?
 
-**Bài 11 — Chi phí.** So sánh chi phí tìm kiếm theo đường gốc–lá trên BST cân bằng `h=Θ(log n)` và BST suy biến `h=n-1`. Khi đếm tất cả nút, có thể chỉ mất `O(h)` thời gian không?
+**Exercise 11 — Cost.** Compare root-to-leaf search cost on a balanced BST (`h=Θ(log n)`) vs. a degenerate BST (`h=n-1`). When counting all nodes, can it take only `O(h)` time?
 
-**Bài 12 — Viết chương trình.** Viết hàm nhận gốc cây nhị phân, trả `(h,n,L)` theo quy ước cạnh. Cho biết kết quả với cây rỗng, một nút, đường thẳng bốn nút và cây hoàn hảo 7 nút. Nêu thời gian và bộ nhớ.
+**Exercise 12 — Programming.** Write a function taking a binary tree root and returning `(h,n,L)` under the edge convention. Give outputs for empty, single-node, four-node line, and 7-node perfect trees. State time and space complexity.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Answer Hints</summary>
 
-1. Đường gồm 6 nút có 5 cạnh ⇒ `h=5`. Cây một nút cao 0 theo cạnh, cao 1 theo nút.
-2. Tối thiểu `h+1=5` nút (đường thẳng); tối đa `2^{h+1}-1=31` nút (perfect).
-3. Số nút tối đa `1+3+9+27=40`, số lá tối đa `3^3=27`. Nếu không giới hạn số con, với `h>=1` không tồn tại cận trên hữu hạn chỉ theo `h`.
+1. A 6-node path has 5 edges ⇒ `h=5`. A single-node tree has height 0 in edges, 1 in nodes.
+2. Minimum `h+1=5` nodes (straight line); maximum `2^{h+1}-1=31` nodes (perfect).
+3. Maximum nodes `1+3+9+27=40`, maximum leaves `3^3=27`. Without a child bound, for `h>=1` no finite upper bound exists in terms of `h` alone.
 4. `L=n_2+1=9`; `n=n_0+n_1+n_2=9+5+8=22`.
-5. Vì full, `n=2L-1=17`; `I=L-1=8`. Cận `ceil(log₂ 9)=4<= h<= L-1=8`.
-6. `L=2^5=32`, `n=2^6-1=63`, mức sâu 3 có `2^3=8` nút, tổng 6 mức.
-7. `h=floor(log₂ 10)=3`, `L=ceil(10/2)=5`; các lá là chỉ số `6,7,8,9,10`.
-8. Full không complete: gốc có một lá trái, một nút trong bên phải với hai lá ⇒ `n=5,L=3,h=2`. Complete không full: gốc có hai con; con trái có hai lá, con phải có một lá trái ⇒ `n=6,L=3,h=2`.
-9. Một cây perfect 7 nút có `h=2,L=4`; một cây đường thẳng 7 nút có `h=6,L=1`. Cùng `n` không suy được `h`.
-10. `L_{max}=floor((12+1)/2)=6`. Nếu `L=4` thì từ `n=2L+n_1-1` suy ra `n_1=12-8+1=5`.
-11. BST cân bằng có đường tìm `O(log n)`; BST suy biến có thể cần `O(n)`. Đếm toàn bộ nút cần xét `n` nút nên mất `Θ(n)` trong mô hình duyệt đầy đủ.
-12. Kết quả tương ứng: cây rỗng `(-1,0,0)`; cây một nút `(0,1,1)`; đường thẳng bốn nút `(3,4,1)`; cây perfect bảy nút `(2,7,4)`. BFS/DFS thăm toàn cây mất `O(n)` thời gian; BFS dùng `O(w)` bộ nhớ, DFS đệ quy dùng `O(h+1)` stack.
+5. Since full, `n=2L-1=17`; `I=L-1=8`. Bound `ceil(log₂ 9)=4<= h<= L-1=8`.
+6. `L=2^5=32`, `n=2^6-1=63`, depth 3 has `2^3=8` nodes, 6 levels total.
+7. `h=floor(log₂ 10)=3`, `L=ceil(10/2)=5`; leaves are indices `6,7,8,9,10`.
+8. Full not complete: root has a left leaf, and a right internal node with two leaves ⇒ `n=5,L=3,h=2`. Complete not full: root has two children; left child has two leaves, right child has one left leaf ⇒ `n=6,L=3,h=2`.
+9. A 7-node perfect tree has `h=2,L=4`; a 7-node line tree has `h=6,L=1`. Same `n` cannot determine `h`.
+10. `L_{max}=floor((12+1)/2)=6`. If `L=4`, then `n=2L+n_1-1` gives `n_1=12-8+1=5`.
+11. Balanced BST has `O(log n)` search path; degenerate BST can need `O(n)`. Counting all nodes inspects `n` nodes, taking `Θ(n)` in a full-traversal model.
+12. Respective outputs: empty `(-1,0,0)`; single node `(0,1,1)`; four-node line `(3,4,1)`; 7-node perfect `(2,7,4)`. Full-tree BFS/DFS takes `O(n)` time; BFS uses `O(w)` space, recursive DFS uses `O(h+1)` stack.
 
 </details>
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-**Chiều cao `h` đo độ sâu tối đa; số nút `n` đo quy mô; số lá `L` đo số điểm kết thúc nhánh.** Với mọi cây không rỗng, `n>= h+1`. Nếu mỗi nút có tối đa `b>=2` con, thì `n<=(b^{h+1}-1)/(b-1)` và `L<= b^h`.
+**Height `h` measures maximum depth; node count `n` measures scale; leaf count `L` measures branch endpoints.** For every non-empty tree, `n>= h+1`. If each node has at most `b>=2` children, then `n<=(b^{h+1}-1)/(b-1)` and `L<= b^h`.
 
-Riêng cây nhị phân, luôn có **`L=n_2+1`** (số lá bằng số nút có hai con cộng một). Với cây **full**, `n=2L-1`; với cây **perfect**, `L=2^h` và `n=2^{h+1}-1`; với cây **complete**, `h=floor(log₂ n)` và `L=ceil(n/2)`. Các công thức mạnh hơn chỉ đúng khi **đã xác nhận điều kiện hình dạng tương ứng**.
+Specifically for binary trees, **`L=n_2+1`** always holds (leaves equal two-child nodes plus one). For **full** trees, `n=2L-1`; for **perfect** trees, `L=2^h` and `n=2^{h+1}-1`; for **complete** trees, `h=floor(log₂ n)` and `L=ceil(n/2)`. Stronger formulas hold only when **the corresponding shape conditions are verified**.
 
-Khi phân tích thuật toán, một thao tác **đi theo một đường** thường tốn chi phí theo `h`, trong khi **duyệt toàn bộ cây** tốn chi phí theo `n`. Vì vậy, để biết cây có phù hợp với bài toán hay không, hãy luôn kiểm tra **bất biến hình dạng, quy ước chiều cao và trường hợp xấu**, thay vì suy hiệu năng chỉ từ tên “cây”.
+When analyzing algorithms, an operation **following one path** typically scales with `h`, whereas **traversing the entire tree** scales with `n`. Therefore, to tell whether a tree suits a problem, always check **shape invariants, height conventions, and worst cases**, rather than inferring performance from the name "tree" alone.

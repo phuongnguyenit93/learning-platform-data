@@ -1,294 +1,294 @@
-# Kiểm tra tính năng bảo mật theo phiên bản, giấy phép và loại triển khai
+# Checking Security Features by Version, License, and Deployment Type
 
-Elasticsearch có nhiều khả năng bảo mật, nhưng không phải mọi khả năng đều xuất hiện trong mọi phiên bản, gói thuê bao hoặc mô hình triển khai. Một cấu hình có thể hợp lệ trên cluster self-managed nhưng không áp dụng được trên Elastic Cloud Serverless; một API có thể tồn tại trong phiên bản đang chạy nhưng bị giới hạn bởi license; một hướng dẫn TLS của ECK có thể yêu cầu phiên bản operator mới hơn phiên bản Elasticsearch mà người vận hành quen dùng.
+Elasticsearch offers extensive security capabilities, but not every capability is available across every version, subscription tier, or deployment model. A configuration valid on a self-managed cluster may not apply on Elastic Cloud Serverless; an API may exist in the running version yet be restricted by license; an ECK TLS guide may require a newer operator version than the Elasticsearch version operators are familiar with.
 
-Vì vậy, trước khi thiết kế hoặc bật một tính năng bảo mật, cần xác minh đồng thời bốn yếu tố: phiên bản Elasticsearch và các thành phần liên quan, license hoặc feature tier hiện tại, loại triển khai, và quyền của tài khoản thực hiện thao tác. Bài học này hướng dẫn cách lập ma trận tương thích, kiểm tra bằng API, đọc đúng tài liệu theo phiên bản và xử lý những khác biệt giữa self-managed, ECK, Elastic Cloud Hosted và Elastic Cloud Serverless.
+Therefore, before designing or enabling a security feature, verify four factors together: the version of Elasticsearch and related components, the current license or feature tier, the deployment type, and the permissions of the account performing the action. This lesson shows how to build a compatibility matrix, inspect environments via APIs, consult version-matched documentation, and handle differences across self-managed, ECK, Elastic Cloud Hosted, and Elastic Cloud Serverless.
 
-## 1. Vì sao phải kiểm tra nhiều điều kiện?
+## 1. Why Check Multiple Conditions?
 
-Một tính năng bảo mật có thể bị chi phối bởi nhiều lớp:
+A security feature can be governed by multiple layers:
 
-- **Phiên bản sản phẩm:** API, setting, cơ chế xác thực hoặc cách cấu hình có thể được thêm mới, đổi tên, thay đổi mặc định hoặc bị loại bỏ qua các bản phát hành.
-- **License/subscription:** một số tính năng có sẵn trong Basic, một số yêu cầu gói cao hơn hoặc trial đang hoạt động. Tên gói và quyền lợi cũng có thể thay đổi theo thời gian.
-- **Loại triển khai:** self-managed cho phép quản trị node và file cấu hình; ECK để Kubernetes operator quản lý một số tài nguyên; Elastic Cloud Hosted giới hạn một phần cấu hình; Serverless quản lý hạ tầng và một số cơ chế xác thực ở cấp organization/project.
-- **Quyền của principal:** tính năng có thể được hỗ trợ và license hợp lệ nhưng user hoặc API key đang dùng không có cluster privilege, index privilege hay quyền quản trị tương ứng.
-- **Thành phần tích hợp:** Kibana, ECK, Elastic Agent, Logstash, Beats, Java API Client và các integration có thể có yêu cầu phiên bản riêng.
+- **Product version:** APIs, settings, authentication mechanisms, or configuration syntax can be added, renamed, changed in default behavior, or removed across releases.
+- **License/subscription:** some features are included in Basic, while others require higher tiers or an active trial. Tier names and entitlements can also evolve over time.
+- **Deployment type:** self-managed exposes node and config file management; ECK delegates certain resources to a Kubernetes operator; Elastic Cloud Hosted restricts part of node configuration; Serverless manages infrastructure and some authentication controls at the organization/project level.
+- **Principal permissions:** a feature may be supported and licensed, yet the user or API key lacks the required cluster, index, or administrative privileges.
+- **Integrated components:** Kibana, ECK, Elastic Agent, Logstash, Beats, Java API Client, and integrations may have separate version requirements.
 
-Do đó, câu hỏi “Elasticsearch có hỗ trợ tính năng này không?” chưa đủ. Cần trả lời rõ: tính năng nào, trên phiên bản nào, license nào, loại triển khai nào, qua API hay giao diện nào, và tài khoản nào được phép cấu hình hoặc sử dụng.
+Thus, asking "Does Elasticsearch support this feature?" is not enough. You must specify: which feature, on which version, under which license, on which deployment type, via which API or UI, and which account is authorized to configure or use it.
 
-## 2. Phân biệt các lớp phiên bản, license và deployment
+## 2. Distinguishing Version, License, and Deployment Layers
 
-### 2.1. Phiên bản Elasticsearch và phiên bản thành phần
+### 2.1. Elasticsearch Version and Component Versions
 
-Phiên bản Elasticsearch quyết định API và setting mà cluster hiểu. Tuy nhiên, khi một tính năng đi qua nhiều thành phần, cần kiểm tra thêm phiên bản của các thành phần đó:
+The Elasticsearch version determines which APIs and settings the cluster understands. However, when a feature spans multiple components, check their versions as well:
 
-- Elasticsearch và Kibana nên được triển khai theo ma trận tương thích của Elastic.
-- ECK có vòng đời phiên bản riêng. Phiên bản operator quyết định những trường trong Custom Resource, cách tạo Secret và khả năng tự động cấu hình certificate.
-- Elastic Agent, Fleet Server, Beats, Logstash và APM Server có thể cần phiên bản tối thiểu để hỗ trợ một cơ chế xác thực hoặc TLS mới.
-- Java API Client có phiên bản phát hành riêng. Cần xác nhận API mà client sinh mã hỗ trợ và khả năng tương thích với cluster đích.
+- Elasticsearch and Kibana should be deployed according to Elastic's compatibility matrix.
+- ECK has its own release lifecycle. The operator version dictates Custom Resource fields, Secret generation, and automated certificate capabilities.
+- Elastic Agent, Fleet Server, Beats, Logstash, and APM Server may require minimum versions to support newer authentication or TLS features.
+- Java API Client has independent release versions. Verify which APIs the client supports and compatibility with the target cluster.
 
-Kiểm tra phiên bản cluster:
+Check cluster version:
 
 ```http
 GET /
 ```
 
-Response có các trường như `version.number`, `version.build_flavor` và `version.build_type`. Ghi lại chính xác phiên bản đang chạy, không chỉ ghi “8.x” hoặc “9.x”. Khi làm việc với ECK, kiểm tra riêng phiên bản operator và trường `spec.version` của resource Elasticsearch. Với Elastic Cloud, xem phiên bản stack/project trong Cloud Console hoặc API quản trị tương ứng.
+The response includes fields such as `version.number`, `version.build_flavor`, and `version.build_type`. Record the exact running version, not just "8.x" or "9.x." When working with ECK, check both the operator version and the Elasticsearch resource's `spec.version` field. On Elastic Cloud, check stack/project versions in Cloud Console or the management API.
 
-### 2.2. License và subscription
+### 2.2. License and Subscription
 
-License quyết định một số tính năng nào được phép sử dụng và mức hỗ trợ đi kèm. Trong self-managed Elasticsearch, license được áp dụng ở cấp cluster. Với Elastic Cloud, Elastic Cloud Enterprise (ECE) và Elastic Cloud on Kubernetes (ECK), subscription được quản lý ở cấp organization hoặc orchestrator theo mô hình sản phẩm. Với Serverless, subscription của organization chủ yếu xác định mức hỗ trợ; tính năng của project phụ thuộc feature tier và add-on của từng project.
+Licenses determine which features are permitted and the included support level. In self-managed Elasticsearch, licenses apply at the cluster level. For Elastic Cloud, Elastic Cloud Enterprise (ECE), and Elastic Cloud on Kubernetes (ECK), subscriptions are managed at the organization or orchestrator level per the product model. In Serverless, the organization's subscription mainly determines support level; project capabilities depend on each project's feature tier and add-ons.
 
-Các tên thường gặp trong hệ sinh thái self-managed gồm Basic, Gold, Platinum và Enterprise; có thể có trial. Một số gói cũ đã ngừng bán hoặc chỉ còn áp dụng cho khách hàng hiện hữu. Không nên dùng một bảng giá hoặc ma trận tính năng cũ để kết luận cho cluster hiện tại.
+Common names in the self-managed ecosystem include Basic, Gold, Platinum, and Enterprise; trials may be available. Some legacy tiers are no longer sold or apply only to existing customers. Never rely on an outdated pricing table or feature matrix to draw conclusions about a current cluster.
 
-Kiểm tra license của cluster self-managed:
+Check a self-managed cluster's license:
 
 ```http
 GET _license
 ```
 
-Các trường thường cần ghi nhận gồm `type`, `status`, `issued_to`, `expiry_date` và `max_nodes` nếu response có cung cấp. `status` cho biết license đang ở trạng thái hợp lệ hay đã hết hạn. API này không thay thế việc đối chiếu ma trận subscription hiện hành và không tự chứng minh rằng mọi tính năng mong muốn đều dùng được.
+Fields typically worth recording include `type`, `status`, `issued_to`, `expiry_date`, and `max_nodes` if provided in the response. `status` shows whether the license is valid or expired. This API does not replace checking the current subscription matrix and does not by itself prove every desired feature is available.
 
-Nếu đang dùng trial, ghi rõ ngày hết hạn và kế hoạch sau khi trial kết thúc. Không thiết kế quy trình production dựa trên một tính năng chỉ hoạt động trong giai đoạn trial mà chưa có subscription phù hợp.
+If running a trial, record the expiration date and post-trial plan. Never design production workflows around features that only work during a trial without an appropriate subscription.
 
-### 2.3. Loại triển khai
+### 2.3. Deployment Type
 
-| Loại triển khai | Quyền kiểm soát | Cách quản lý bảo mật cần chú ý |
+| Deployment Type | Control Surface | Security Management Considerations |
 |---|---|---|
-| Self-managed | Tự quản lý node, file cấu hình, certificate, network và nâng cấp | Tự thiết kế TLS, realm, role, audit, secret storage và quy trình xoay vòng certificate |
-| ECK trên Kubernetes | Quản lý Elasticsearch bằng Custom Resource và Kubernetes; operator điều phối lifecycle | ECK tự tạo TLS và Secret mặc định; thay đổi cấu hình theo trường ECK hỗ trợ, tránh ghi đè tài nguyên do operator quản lý |
-| Elastic Cloud Hosted (ECH) | Elastic quản lý hạ tầng; người dùng quản lý deployment trong giới hạn dịch vụ | Security và TLS được cấu hình mặc định; một số cấu hình node/certificate bị giới hạn; kiểm tra khả năng theo deployment và region |
-| Elastic Cloud Enterprise (ECE) | Orchestrator quản lý deployment trên hạ tầng do tổ chức vận hành | Tách bảo mật của deployment khỏi bảo mật của chính ECE orchestrator; license và cấu hình được quản lý theo ECE |
-| Elastic Cloud Serverless | Elastic quản lý hạ tầng, node, shard và nâng cấp | Quản lý người dùng ở organization/project; không có cấu hình realm Elasticsearch ở cấp deployment và không truy cập node để chỉnh setting |
+| Self-managed | Full management of nodes, config files, certificates, networking, and upgrades | Self-design TLS, realms, roles, auditing, secret storage, and certificate rotation workflows |
+| ECK on Kubernetes | Manage Elasticsearch via Custom Resources and Kubernetes; operator orchestrates lifecycle | ECK generates TLS and Secrets by default; apply changes via ECK-supported fields and avoid overwriting operator-managed resources |
+| Elastic Cloud Hosted (ECH) | Elastic manages infrastructure; users manage deployments within service limits | Security and TLS are enabled by default; some node/certificate configs are restricted; check capabilities per deployment and region |
+| Elastic Cloud Enterprise (ECE) | Orchestrator manages deployments on organization-owned infrastructure | Separate deployment security from ECE orchestrator security; licenses and configs are managed via ECE |
+| Elastic Cloud Serverless | Elastic manages infrastructure, nodes, shards, and upgrades | Users managed at organization/project level; no deployment-level Elasticsearch realms and no node access to edit settings |
 
-Một số khả năng bảo mật được nhà cung cấp quản lý tự động. Điều đó không có nghĩa ứng dụng được miễn kiểm tra xác thực, quyền truy cập, network policy, secret, log hoặc quy trình quản trị danh tính.
+Some security capabilities are managed automatically by the provider. That does not exempt applications from verifying authentication, access permissions, network policies, secrets, logs, or identity governance processes.
 
-## 3. Đọc ma trận tính năng bảo mật theo license
+## 3. Reading the Security Feature Matrix by License
 
-Không nên học thuộc một danh sách tính năng gắn cố định với một tên license. Elastic có thể điều chỉnh tên gói, quyền lợi và phạm vi sản phẩm theo thời gian. Hãy dùng trang Elastic subscriptions và tài liệu đúng phiên bản làm nguồn quyết định cuối cùng.
+Do not memorize a static feature list tied permanently to a license name. Elastic may adjust tier names, entitlements, and product scopes over time. Use the Elastic subscriptions page and version-specific documentation as the final authority.
 
-Bảng dưới đây là cách phân nhóm để bắt đầu kiểm tra; đây không phải bảng cấp quyền thay thế subscription matrix chính thức:
+The table below provides a grouping to start your verification; it is not an entitlement table replacing the official subscription matrix:
 
-| Nhóm tính năng | Nội dung cần kiểm tra | Câu hỏi khi xác minh |
+| Feature Group | What to Check | Verification Questions |
 |---|---|---|
-| Bảo vệ nền tảng | TLS, authentication, RBAC, native/file user, API keys | Cluster có security enabled không? Tính năng nền có nằm trong license/deployment hiện tại không? |
-| Tích hợp danh tính | LDAP, Active Directory, PKI, SAML, OIDC, Kerberos, JWT, custom realms | Cơ chế realm hoặc SSO có yêu cầu subscription cụ thể không? Deployment có cho cấu hình realm đó không? |
-| Giới hạn dữ liệu | Document-level security (DLS), field-level security (FLS), attribute-based access control (ABAC) | Feature có trong subscription và được hỗ trợ trên loại triển khai này không? |
-| Kiểm toán | Elasticsearch audit logging, Kibana audit logging, audit trail của Cloud | Đang cần audit sự kiện ở cluster, Kibana, organization hay project? Gói nào cung cấp đúng loại log đó? |
-| Bảo vệ mạng | IP filtering, private connectivity, mTLS | Đây là tính năng ở Elasticsearch, Cloud network layer hay Kubernetes ingress? Có phụ thuộc region hoặc phiên bản operator không? |
-| Bảo vệ dữ liệu lưu trữ | Encryption at rest, customer-managed encryption key, FIPS mode | Nhà cung cấp mã hóa mặc định hay khách hàng cần bật? Có yêu cầu gói, phần cứng hoặc chứng nhận cụ thể không? |
-| Liên cụm | Advanced security cho remote cluster, API-key-based cross-cluster access | Cả hai cluster có hỗ trợ security model tương thích và subscription phù hợp không? |
+| Core protection | TLS, authentication, RBAC, native/file users, API keys | Is security enabled on the cluster? Are core capabilities included in the current license/deployment? |
+| Identity integration | LDAP, Active Directory, PKI, SAML, OIDC, Kerberos, JWT, custom realms | Does the realm or SSO mechanism require a specific subscription? Does the deployment allow configuring that realm? |
+| Data restrictions | Document-level security (DLS), field-level security (FLS), attribute-based access control (ABAC) | Is the feature in the subscription and supported on this deployment type? |
+| Auditing | Elasticsearch audit logging, Kibana audit logging, Cloud audit trails | Do you need events from the cluster, Kibana, organization, or project? Which tier provides that exact log type? |
+| Network protection | IP filtering, private connectivity, mTLS | Is this an Elasticsearch setting, Cloud network layer feature, or Kubernetes ingress control? Does it depend on region or operator version? |
+| Data-at-rest protection | Encryption at rest, customer-managed encryption keys, FIPS mode | Does the provider encrypt by default or must the customer configure it? Are specific tiers, hardware, or certifications required? |
+| Cross-cluster | Advanced security for remote clusters, API-key-based cross-cluster access | Do both clusters support compatible security models and appropriate subscriptions? |
 
-### 3.1. Một số điểm thường bị nhầm
+### 3.1. Common Misconceptions
 
-- TLS, authentication và role-based access control là nhóm khả năng nền tảng của Elastic Stack. Với các phiên bản hiện đại, security thường được bật và cấu hình tự động khi điều kiện khởi tạo đáp ứng; vẫn cần xác minh thực tế trên cluster.
-- Audit logging của Elasticsearch là tính năng có điều kiện subscription. Audit trail của Elastic Cloud organization/project là một nguồn log khác, không thể mặc định coi hai loại log là tương đương.
-- DLS/FLS, ABAC, external realms và SSO có điều kiện subscription hoặc feature tier. Cần kiểm tra từng cơ chế cụ thể thay vì suy từ việc native user và RBAC đang hoạt động.
-- API keys có thể được hỗ trợ trong nhiều loại license/deployment, nhưng loại API key, phạm vi quyền và endpoint quản lý khác nhau giữa Elasticsearch API key và Elastic Cloud API key.
-- Encryption at rest có thể do hạ tầng Cloud cung cấp tự động; khả năng dùng customer-managed key hoặc cấu hình FIPS có điều kiện riêng.
+- TLS, authentication, and role-based access control are core Elastic Stack capabilities. In modern versions, security is often enabled and auto-configured when initialization requirements are met; still verify the live cluster state.
+- Elasticsearch audit logging is subscription-gated. Elastic Cloud organization/project audit trails are a different log source; do not assume the two log types are equivalent by default.
+- DLS/FLS, ABAC, external realms, and SSO are governed by subscription or feature tier. Check each specific mechanism rather than inferring availability just because native users and RBAC work.
+- API keys may be supported across multiple licenses/deployments, but key types, permission scopes, and management endpoints differ between Elasticsearch API keys and Elastic Cloud API keys.
+- Encryption at rest may be supplied automatically by Cloud infrastructure; customer-managed keys or FIPS mode carry separate requirements.
 
-Nếu trang subscription hiển thị một tính năng có trong gói cao hơn, cần xác minh gói đó đang áp dụng cho đúng cluster hoặc project. Một license hợp lệ ở organization không có nghĩa mọi project Serverless đều tự động có mọi add-on.
+If a subscription page shows a feature in a higher tier, verify that tier applies to the exact cluster or project. A valid organization-level license does not mean every Serverless project automatically includes every add-on.
 
-## 4. Khác biệt bảo mật giữa các loại triển khai
+## 4. Security Differences Across Deployment Types
 
-### 4.1. Self-managed Elasticsearch
+### 4.1. Self-Managed Elasticsearch
 
-Self-managed cung cấp quyền kiểm soát sâu nhất. Người vận hành chịu trách nhiệm bật và cấu hình security, tạo CA/certificate, bảo vệ transport và HTTP, quản lý realm, role, user, API key, secure settings, audit log, firewall, backup và nâng cấp.
+Self-managed provides the deepest control. Operators are responsible for enabling and configuring security, creating CAs/certificates, securing transport and HTTP, managing realms, roles, users, API keys, secure settings, audit logs, firewalls, backups, and upgrades.
 
-Từ Elasticsearch 8.x, quá trình khởi tạo bảo mật được tự động hóa trong nhiều tình huống cài đặt mới: security được bật, mật khẩu `elastic` được tạo và TLS có thể được cấu hình tự động. Tuy nhiên, không phải mọi cách cài đặt hoặc nâng cấp đều chạy cùng luồng tự động. Cần kiểm tra log khởi động và trạng thái thực tế, đặc biệt với cluster nhiều node, cluster nâng cấp từ phiên bản cũ, cài đặt package/container tùy chỉnh hoặc cấu hình certificate riêng.
+Starting in Elasticsearch 8.x, security initialization is automated in many fresh installs: security is enabled, the `elastic` password is generated, and TLS can be auto-configured. However, not every installation method or upgrade follows the same automated flow. Inspect startup logs and actual status, especially for multi-node clusters, upgrades from older versions, custom package/container setups, or custom certificate deployments.
 
-Kiểm tra trạng thái danh tính hiện tại:
+Check current identity status:
 
 ```http
 GET _security/_authenticate
 ```
 
-Response giúp xác nhận principal đang được xác thực, realm hoặc cơ chế xác thực nếu được cung cấp, cùng role liên quan. Nó không chứng minh rằng TLS đã được xác minh đúng ở phía client; TLS cần được kiểm tra riêng bằng endpoint, CA và cấu hình client.
+The response confirms the authenticated principal, realm or authentication mechanism if provided, and associated roles. It does not prove TLS was properly verified on the client side; verify TLS separately via endpoint, CA, and client settings.
 
 ### 4.2. Elastic Cloud on Kubernetes (ECK)
 
-ECK triển khai Elasticsearch trên Kubernetes và tự động cấu hình basic authentication cùng TLS cho các tài nguyên do operator quản lý. Operator tạo certificate và Kubernetes Secret, cấu hình Kibana kết nối an toàn, đồng thời có thể tự xoay vòng certificate do ECK tạo.
+ECK deploys Elasticsearch on Kubernetes and automatically configures basic authentication and TLS for operator-managed resources. The operator generates certificates and Kubernetes Secrets, configures Kibana for secure connectivity, and can automatically rotate ECK-generated certificates.
 
-Khi tùy chỉnh bảo mật trên ECK:
+When customizing security on ECK:
 
-- Đọc tài liệu ECK đúng phiên bản trước khi thêm trường vào Custom Resource.
-- Dùng Kubernetes Secret cho secure settings và certificate; không commit private key hoặc password vào Git.
-- Kiểm tra resource nào do operator quản lý. Sửa trực tiếp file trong Pod thường không bền vững vì operator có thể tái tạo Pod hoặc reconcile cấu hình.
-- Nếu dùng CA riêng hoặc `cert-manager`, xác định rõ ai chịu trách nhiệm cấp phát, phân phối, trust và xoay vòng certificate.
-- Kiểm tra compatibility giữa ECK, Elasticsearch, Kibana và các workload kết nối.
+- Read ECK documentation for your exact version before adding Custom Resource fields.
+- Use Kubernetes Secrets for secure settings and certificates; never commit private keys or passwords to Git.
+- Check which resources are operator-managed. Editing files directly inside Pods is usually non-persistent because the operator may recreate Pods or reconcile configurations.
+- If using a custom CA or `cert-manager`, clarify who is responsible for issuing, distributing, trusting, and rotating certificates.
+- Check compatibility across ECK, Elasticsearch, Kibana, and connecting workloads.
 
-Ví dụ cấu hình ECK hiện đại có thể tự bật TLS qua trường `spec.http.tls`; cấu trúc chính xác phải theo CRD của phiên bản operator đang cài. Một số tính năng mới chỉ xuất hiện ở ECK release cụ thể. Chẳng hạn, tài liệu ECK hiện hành ghi nhận cấu hình Elasticsearch yêu cầu HTTP client certificate (mTLS) từ ECK 3.4 trở lên và yêu cầu Enterprise license hoặc Enterprise trial. Hỗ trợ tự động tạo client certificate cho các thành phần Elastic kết nối cũng có khác biệt giữa ECK 3.4 và 3.5+. Đây là ví dụ điển hình cho việc phải kiểm tra cả operator version, component version và license.
+For example, modern ECK configurations can manage TLS via `spec.http.tls`; exact structures must follow the installed operator's CRD. Some newer features appear only in specific ECK releases. For instance, current ECK documentation notes configuring Elasticsearch to require HTTP client certificates (mTLS) from ECK 3.4 onward and requiring an Enterprise license or Enterprise trial. Automated client certificate generation for connecting Elastic components also differs between ECK 3.4 and 3.5+. This is a clear example of checking operator version, component version, and license together.
 
 ### 4.3. Elastic Cloud Hosted (ECH)
 
-Elastic Cloud Hosted quản lý hạ tầng và bảo vệ các kênh liên lạc mặc định. Người dùng vẫn cần cấu hình user, role, API key, SSO, IP filter và private connectivity theo kiến trúc ứng dụng. Cloud Console cung cấp các điểm quản lý phù hợp với dịch vụ.
+Elastic Cloud Hosted manages infrastructure and protects communication channels by default. Users still configure users, roles, API keys, SSO, IP filters, and private connectivity according to application architecture. Cloud Console provides management controls matching the service.
 
-Không nên áp dụng hướng dẫn self-managed yêu cầu chỉnh `elasticsearch.yml`, truy cập node filesystem hoặc cài plugin tùy chỉnh nếu ECH không hỗ trợ thao tác đó. Một số cấu hình TLS do Elastic quản lý; ví dụ endpoint ECH không hỗ trợ tùy chỉnh SSL certificate theo cách self-managed. Cần kiểm tra giới hạn deployment và tính năng của region/plan trước khi thiết kế custom domain hoặc certificate.
+Do not apply self-managed guides instructing edits to `elasticsearch.yml`, node filesystem access, or custom plugins when ECH does not support those operations. Certain TLS settings are Elastic-managed; for example, ECH endpoints do not support customizing SSL certificates in the self-managed manner. Check deployment limits and region/plan capabilities before designing custom domains or certificates.
 
 ### 4.4. Elastic Cloud Serverless
 
-Serverless có mô hình danh tính khác cluster self-managed hoặc ECH. Người dùng được quản lý ở cấp Elastic Cloud organization; Serverless không cung cấp Elasticsearch authentication realms. Quyền được điều khiển qua organization roles và project-level custom roles. Ứng dụng có thể dùng Serverless project API key cho quyền trong project; Elastic Cloud API key dùng cho tác vụ quản trị organization hoặc project tùy phạm vi được cấp.
+Serverless uses a different identity model than self-managed or ECH clusters. Users are managed at the Elastic Cloud organization level; Serverless does not expose Elasticsearch authentication realms. Permissions are governed through organization roles and project-level custom roles. Applications can use Serverless project API keys for project permissions; Elastic Cloud API keys handle organization or project administrative tasks depending on granted scope.
 
-Serverless quản lý node, shard, nâng cấp và nhiều hoạt động vận hành. Vì vậy:
+Serverless manages nodes, shards, upgrades, and many operational tasks. Therefore:
 
-- Không tìm cách chỉnh `elasticsearch.yml`, node setting hoặc realm trên project.
-- Không giả định có thể tạo native user hay LDAP realm như ECH/self-managed.
-- Phân biệt project API key với Cloud API key; chọn quyền API access đúng nhu cầu.
-- Kiểm tra feature tier và add-on của project thay vì chỉ xem subscription organization.
-- Dùng audit trail phù hợp của Serverless/Cloud; không giả định có Elasticsearch audit logging giống cluster tự quản lý.
+- Do not attempt to edit `elasticsearch.yml`, node settings, or realms on a project.
+- Do not assume you can create native users or LDAP realms as on ECH/self-managed.
+- Distinguish project API keys from Cloud API keys; select API access permissions matching requirements.
+- Check project feature tiers and add-ons instead of checking only the organization subscription.
+- Use appropriate Serverless/Cloud audit trails; do not assume node-configured Elasticsearch audit logging exists.
 
-## 5. Quy trình xác minh một tính năng bảo mật
+## 5. Process for Verifying a Security Feature
 
-Áp dụng quy trình sau trước khi đưa tính năng vào thiết kế, tài liệu triển khai hoặc tiêu chí nghiệm thu.
+Follow this process before incorporating a feature into designs, deployment docs, or acceptance criteria.
 
-### Bước 1: Mô tả yêu cầu thật cụ thể
+### Step 1: State the Requirement Specifically
 
-Ví dụ, “cần SSO” chưa đủ. Hãy xác định:
+For example, "needs SSO" is too vague. Specify:
 
-- Người dùng đăng nhập Kibana, Elasticsearch API hay cả hai?
-- Nhà cung cấp danh tính là SAML, OpenID Connect, Kerberos, LDAP hay JWT?
-- Cần đồng bộ group/attribute nào sang role?
-- Có cần service account hoặc API key cho ứng dụng không?
-- Cần audit login, thay đổi role, truy cập dữ liệu hay hành động ở Cloud Console?
+- Are users logging into Kibana, calling Elasticsearch APIs, or both?
+- Is the identity provider SAML, OpenID Connect, Kerberos, LDAP, or JWT?
+- Which groups/attributes must map to roles?
+- Do applications need service accounts or API keys?
+- Does auditing need login events, role changes, data access, or Cloud Console actions?
 
-Tương tự, “cần mã hóa” phải phân biệt TLS trên HTTP, TLS giữa node, mã hóa snapshot, mã hóa ổ đĩa và customer-managed key.
+Similarly, "needs encryption" must distinguish HTTP TLS, node-to-node TLS, snapshot encryption, disk encryption, and customer-managed keys.
 
-### Bước 2: Thu thập thông tin môi trường
+### Step 2: Gather Environment Details
 
-Ghi lại phiên bản Elasticsearch, Kibana, ECK hoặc agent liên quan; loại triển khai; region/project; license/subscription và ngày hết hạn nếu có. Không đưa password, API key hoặc private key vào báo cáo.
+Record exact versions of Elasticsearch, Kibana, ECK, or related agents; deployment type; region/project; license/subscription and expiration date if applicable. Never include passwords, API keys, or private keys in reports.
 
-### Bước 3: Đọc đúng tài liệu phiên bản
+### Step 3: Read Version-Matched Documentation
 
-Chọn documentation version tương ứng với cluster. Đọc phần feature availability, prerequisites, license, deployment limitations, API reference, breaking changes và deprecation notes. Nếu tính năng cần Kibana hoặc ECK, đọc tài liệu của chính thành phần đó.
+Select the documentation version matching your cluster. Read feature availability, prerequisites, licensing, deployment limitations, API references, breaking changes, and deprecation notes. If a feature involves Kibana or ECK, read the documentation for that component as well.
 
-Không dùng trang `/current/` như bằng chứng duy nhất cho cluster cũ. Trang current mô tả phiên bản mới nhất và có thể chứa setting hoặc API mà cluster cũ chưa hỗ trợ.
+Do not use `/current/` pages as sole proof for older clusters. Current pages describe the latest release and may document settings or APIs unsupported on older clusters.
 
-### Bước 4: Đối chiếu subscription và deployment
+### Step 4: Cross-Check Subscription and Deployment
 
-Tra ma trận subscription chính thức. Sau đó mở bảng so sánh deployment để xác định dịch vụ có cho phép cấu hình tính năng hay không. Nếu dùng Serverless, kiểm tra feature tier/add-on của project. Nếu dùng ECK, kiểm tra operator version và các trường CRD được hỗ trợ.
+Consult the official subscription matrix. Then review deployment comparison tables to verify whether the service permits configuring the feature. On Serverless, check project feature tiers/add-ons. On ECK, check operator version and supported CRD fields.
 
-### Bước 5: Kiểm tra quyền của tài khoản
+### Step 5: Verify Account Permissions
 
-Xác định user/API key đang gọi API có đủ quyền hay không. Một lỗi `403` có thể do thiếu privilege, không phải license. Kiểm tra principal, role và effective privileges trước khi kết luận feature không được hỗ trợ.
+Determine whether the user/API key calling the API holds sufficient privileges. A `403` error may stem from missing privileges rather than licensing. Check the principal, roles, and effective privileges before concluding a feature is unsupported.
 
-### Bước 6: Thử trên môi trường kiểm thử
+### Step 6: Test in a Non-Production Environment
 
-Tạo một kiểm thử nhỏ có thể lặp lại: cấu hình tính năng, gọi API tương ứng, xác minh hành vi được mong đợi, kiểm tra log và thử bằng một principal không có quyền. Ghi nhận lỗi chính xác cùng response body. Không thử bật tính năng mới trực tiếp trên production nếu thao tác có thể làm gián đoạn xác thực hoặc khóa quyền quản trị.
+Build a small repeatable test: configure the feature, invoke the corresponding API, verify expected behavior, inspect logs, and test with an unprivileged principal. Record exact errors and response bodies. Never test enabling new features directly in production if the change could disrupt authentication or lock out administrative access.
 
-### Bước 7: Lưu kết luận có thể kiểm chứng
+### Step 7: Record Verifiable Conclusions
 
-Ghi rõ phiên bản, loại triển khai, license/tier, tài liệu tham chiếu, API hoặc cấu hình đã thử, kết quả, ngày kiểm tra và giới hạn còn lại. Khi nâng cấp hoặc thay subscription, chạy lại ma trận.
+Document version, deployment type, license/tier, reference docs, tested APIs or settings, outcomes, verification date, and remaining limitations. Re-run the matrix whenever upgrading or changing subscriptions.
 
-## 6. Các API hữu ích khi kiểm tra
+## 6. Useful APIs for Verification
 
-| API | Mục đích | Giới hạn cần nhớ |
+| API | Purpose | Caveats to Remember |
 |---|---|---|
-| `GET /` | Xác nhận phiên bản và build Elasticsearch | Không cho biết license hoặc deployment feature tier |
-| `GET /_license` | Xem loại và trạng thái license cluster self-managed | Không thay thế subscription matrix hoặc Cloud project tier |
-| `GET /_security/_authenticate` | Xem principal hiện tại đã được xác thực như thế nào | Không xác nhận đầy đủ quyền trên mọi index |
-| `GET /_security/user/_privileges` | Xem effective privileges của principal hiện tại | Chỉ phản ánh principal thực hiện request |
-| `GET /_security/role` | Kiểm tra các role mà principal có quyền xem | Không tự chứng minh role mapping từ IdP đang hoạt động đúng |
-| `GET /_nodes/settings?include_defaults=true` | Kiểm tra setting node có thể đọc qua API | Một số secure setting không được trả về; managed deployment có thể giới hạn |
-| Cloud Console / Cloud API | Xác nhận deployment, project, region, subscription hoặc feature tier | Cloud API key cần đúng API access level và role |
+| `GET /` | Confirm Elasticsearch version and build | Does not show license or deployment feature tier |
+| `GET /_license` | View self-managed cluster license type and status | Does not replace subscription matrix or Cloud project tier |
+| `GET /_security/_authenticate` | Inspect how the current principal authenticated | Does not confirm full privileges on all indices |
+| `GET /_security/user/_privileges` | View effective privileges of the current principal | Reflects only the principal making the request |
+| `GET /_security/role` | Inspect roles the principal is allowed to view | Does not prove IdP role mappings work properly |
+| `GET /_nodes/settings?include_defaults=true` | Inspect node settings readable via API | Some secure settings are omitted; managed deployments may restrict access |
+| Cloud Console / Cloud API | Confirm deployment, project, region, subscription, or feature tier | Cloud API keys require appropriate API access levels and roles |
 
-Ví dụ kiểm tra principal và quyền hiện tại:
+Example checking the current principal and privileges:
 
 ```http
 GET _security/_authenticate
 GET _security/user/_privileges
 ```
 
-Nếu một API trả `403`, kiểm tra user đang gọi, role mapping và privilege cần thiết. Nếu API trả lỗi liên quan license hoặc tính năng không được phép, đối chiếu thông báo với subscription hiện tại. Không coi mọi lỗi `403`, `400` hoặc `404` là bằng chứng license không hợp lệ.
+If an API returns `403`, inspect the calling user, role mappings, and required privileges. If the API returns an error indicating licensing or disallowed operations, cross-check the message against your current subscription. Never treat every `403`, `400`, or `404` as proof of an invalid license.
 
-## 7. Đọc lỗi để phân biệt version, license, deployment và privilege
+## 7. Reading Errors to Distinguish Version, License, Deployment, and Privilege Issues
 
-| Dấu hiệu | Nguyên nhân có thể | Cách xác minh |
+| Symptom | Possible Cause | How to Verify |
 |---|---|---|
-| `unknown setting` hoặc `unknown field` | Setting/CRD field không tồn tại ở phiên bản đó, sai tên hoặc không được hỗ trợ trong deployment | Đối chiếu versioned docs, release notes và CRD schema |
-| API trả `404` | Endpoint chưa tồn tại, sai route, API không được expose hoặc tài nguyên không tồn tại | Kiểm tra API reference và loại deployment; thử đúng endpoint theo phiên bản |
-| `403 security_exception` | Thiếu cluster/index/application privilege hoặc policy từ chối | Kiểm tra `_authenticate`, effective privileges và role mapping |
-| Thông báo feature/license operation không được phép | License hết hạn hoặc không bao gồm tính năng | Kiểm tra `GET _license`, subscription matrix và trạng thái trial |
-| ECK từ chối resource hoặc không reconcile | CRD/operator chưa hỗ trợ field, resource không hợp lệ hoặc cấu hình xung đột với operator | Kiểm tra ECK release notes, events, status và CRD version |
-| Cloud Console không có tùy chọn cấu hình | Tính năng bị managed service quản lý hoặc không được hỗ trợ ở deployment/region/plan đó | Đọc deployment comparison, restrictions và Cloud feature docs |
-| Tính năng xuất hiện trong tài liệu nhưng API không có trên cluster | Đọc nhầm `/current/`, sai version, API ở thành phần khác hoặc tính năng thuộc add-on | Chọn đúng version docs và kiểm tra thành phần sở hữu API |
+| `unknown setting` or `unknown field` | Setting/CRD field does not exist in that version, misspelled, or unsupported in deployment | Check versioned docs, release notes, and CRD schemas |
+| API returns `404` | Endpoint does not exist yet, wrong route, API unexposed, or resource missing | Check API reference and deployment type; test version-accurate endpoint |
+| `403 security_exception` | Missing cluster/index/application privilege or policy denial | Check `_authenticate`, effective privileges, and role mappings |
+| Feature/license operation not permitted message | License expired or does not include the feature | Check `GET _license`, subscription matrix, and trial status |
+| ECK rejects resource or fails to reconcile | CRD/operator does not support field, invalid resource, or conflict with operator | Check ECK release notes, events, status, and CRD version |
+| Cloud Console lacks configuration option | Managed by service or unsupported in deployment/region/plan | Read deployment comparisons, restrictions, and Cloud feature docs |
+| Feature appears in docs but API missing on cluster | Reading `/current/` by mistake, wrong version, API belongs to another component, or add-on feature | Switch to exact version docs and check owning component |
 
-Thông báo lỗi chỉ là một phần bằng chứng. Kết luận nên dựa trên ít nhất ba nguồn: thông tin phiên bản/deployment, license hoặc feature tier, và response/log của thao tác kiểm thử.
+Error messages are only one piece of evidence. Conclusions should rest on at least three sources: version/deployment facts, license or feature tier, and test responses/logs.
 
-## 8. Ví dụ: chọn phương án bảo mật cho ba môi trường
+## 8. Example: Choosing a Security Approach Across Three Environments
 
-Một nhóm phát triển cần đáp ứng ba yêu cầu: người dùng đăng nhập tập trung, giới hạn dữ liệu theo tenant và lưu lại sự kiện quản trị.
+A development team needs to meet three requirements: centralized user login, tenant-based data restrictions, and capturing administrative events.
 
-### Phương án A: self-managed cluster
+### Option A: Self-Managed Cluster
 
-Nhóm có thể thiết kế realm phù hợp với subscription, ánh xạ danh tính vào role, dùng DLS/FLS nếu license cho phép, và bật audit logging nếu gói hiện tại bao gồm. Nhóm tự vận hành TLS, network boundary, lưu trữ log audit và xoay vòng certificate. Trước khi cam kết DLS/FLS hoặc audit, cần xác minh license trên cluster và kiểm thử API.
+The team can design a subscription-compatible realm, map identities to roles, apply DLS/FLS if licensed, and enable audit logging if covered by the current tier. The team operates TLS, network boundaries, audit log storage, and certificate rotation themselves. Before committing to DLS/FLS or auditing, verify the cluster license and test the APIs.
 
-### Phương án B: ECK
+### Option B: ECK
 
-Nhóm dùng ECK để quản lý certificate và Secret, cấu hình HTTP/transport TLS qua Custom Resource và dùng cơ chế xác thực được phiên bản ECK/Elasticsearch hỗ trợ. Nếu cần mTLS cho HTTP client, kiểm tra ECK 3.4+ và điều kiện Enterprise license trong tài liệu tương ứng. DLS/FLS và audit vẫn cần kiểm tra subscription của Elastic Stack; ECK không tự cấp quyền cho những tính năng license-gated.
+The team uses ECK to manage certificates and Secrets, configures HTTP/transport TLS via Custom Resources, and uses authentication supported by the ECK/Elasticsearch versions. If HTTP client mTLS is needed, verify ECK 3.4+ and Enterprise license requirements in the corresponding documentation. DLS/FLS and auditing still require checking Elastic Stack subscriptions; ECK does not grant entitlements to license-gated features.
 
-### Phương án C: Serverless
+### Option C: Serverless
 
-Nhóm dùng organization SSO và project custom roles để quản lý người dùng, tạo project API key với quyền tối thiểu cho service. Vì Serverless không có Elasticsearch realms, không thể bê nguyên thiết kế LDAP/native realm từ self-managed sang. Với yêu cầu audit, cần xác định đúng Serverless audit trail hoặc Cloud audit trail được cung cấp cho project/organization; không giả định Elasticsearch audit logging cấu hình ở node có sẵn.
+The team uses organization SSO and project custom roles to manage users, and creates least-privilege project API keys for services. Because Serverless has no Elasticsearch realms, an LDAP/native realm design from self-managed cannot be copied over directly. For auditing, identify the exact Serverless or Cloud audit trail provided for the project/organization; do not assume node-configured Elasticsearch audit logging exists.
 
-### Ma trận quyết định mẫu
+### Sample Decision Matrix
 
-| Yêu cầu | Self-managed | ECK | Serverless |
+| Requirement | Self-Managed | ECK | Serverless |
 |---|---|---|---|
-| TLS HTTP và transport | Tự cấu hình và xoay vòng | ECK quản lý mặc định, có tùy chọn tùy chỉnh được hỗ trợ | Elastic quản lý |
-| Native/LDAP realm | Kiểm tra license và cấu hình realm | Tương tự Elasticsearch, nhưng cấu hình qua operator/Secret theo hướng dẫn | Không có Elasticsearch realms; dùng organization SSO |
-| Project-level custom role | Role Elasticsearch theo cluster/index | Role Elasticsearch theo cluster/index | Có project custom roles |
-| DLS/FLS | Kiểm tra subscription và version | Kiểm tra subscription và version | Kiểm tra project feature tier và khả năng cụ thể |
-| Audit | Elasticsearch audit logging nếu subscription cho phép | Elasticsearch audit logging nếu subscription cho phép | Dùng audit trail của Serverless/Cloud phù hợp |
-| mTLS HTTP client | Theo khả năng Elasticsearch version/license | Kiểm tra phiên bản ECK và Enterprise license | Kiểm tra khả năng được dịch vụ quản lý công bố |
+| HTTP and transport TLS | Self-configured and rotated | ECK-managed by default, with supported customization options | Elastic-managed |
+| Native/LDAP realm | Check license and configure realm | Same as Elasticsearch, configured via operator/Secrets per guide | No Elasticsearch realms; use organization SSO |
+| Project-level custom roles | Elasticsearch roles by cluster/index | Elasticsearch roles by cluster/index | Project custom roles available |
+| DLS/FLS | Check subscription and version | Check subscription and version | Check project feature tier and specific capabilities |
+| Auditing | Elasticsearch audit logging if licensed | Elasticsearch audit logging if licensed | Use appropriate Serverless/Cloud audit trails |
+| HTTP client mTLS | Per Elasticsearch version/license capabilities | Check ECK version and Enterprise license | Check documented managed-service capabilities |
 
-Đây là ma trận hướng dẫn câu hỏi cần xác minh. Không triển khai dựa trên dấu check chung; luôn đối chiếu tài liệu và subscription hiện hành của môi trường thật.
+This matrix guides which questions to verify. Never deploy based on generic checkmarks; always cross-check current documentation and subscriptions for the actual environment.
 
-## 9. Quản lý thay đổi khi nâng cấp hoặc đổi license
+## 9. Managing Changes During Upgrades or License Changes
 
-Một tính năng hoạt động hôm nay có thể thay đổi hành vi sau nâng cấp hoặc khi trial hết hạn. Trước mỗi lần nâng cấp:
+A feature working today can change behavior after an upgrade or trial expiration. Before every upgrade:
 
-1. Lập danh sách setting và API bảo mật đang dùng.
-2. Đọc release notes, deprecation logs và breaking changes của từng phiên bản đi qua.
-3. Kiểm tra compatibility giữa Elasticsearch, Kibana, ECK và agent/client.
-4. Kiểm tra license hiện tại và license sau khi chuyển môi trường.
-5. Kiểm thử login, role mapping, API key, DLS/FLS, audit, TLS trust và certificate rotation trong staging.
-6. Chuẩn bị tài khoản quản trị dự phòng và quy trình rollback đã kiểm chứng.
-7. Sau nâng cấp, chạy lại API kiểm tra và lưu bằng chứng.
+1. Inventory all security settings and APIs currently in use.
+2. Read release notes, deprecation logs, and breaking changes for every intermediate version.
+3. Check compatibility across Elasticsearch, Kibana, ECK, and agents/clients.
+4. Check current licenses and licenses after environment transitions.
+5. Test login, role mappings, API keys, DLS/FLS, auditing, TLS trust, and certificate rotation in staging.
+6. Prepare a fallback administrative account and a tested rollback procedure.
+7. After upgrading, re-run verification APIs and archive evidence.
 
-Khi đổi license hoặc subscription, xác minh trạng thái license sau khi áp dụng, theo dõi log cảnh báo và kiểm tra lại những tính năng phụ thuộc gói. Không xóa cấu hình cũ chỉ vì giao diện không còn hiển thị tùy chọn; trước tiên xác định cấu hình đó còn được hỗ trợ, có hiệu lực và có cần migration hay không.
+When changing licenses or subscriptions, verify license status afterward, watch warning logs, and re-test tier-dependent features. Do not delete old settings simply because a UI option disappears; first determine whether the setting remains supported, active, or requires migration.
 
-## 10. Checklist kiểm tra tính năng trước khi triển khai
+## 10. Pre-Deployment Feature Verification Checklist
 
-**Thông tin môi trường**
+**Environment Information**
 
-- [ ] Đã ghi phiên bản Elasticsearch và build chính xác.
-- [ ] Đã ghi phiên bản Kibana, ECK, Elastic Agent hoặc thành phần liên quan.
-- [ ] Đã xác định self-managed, ECK, ECH, ECE hay Serverless.
-- [ ] Đã xác nhận license/subscription, feature tier, add-on và ngày hết hạn nếu có.
+- [ ] Recorded exact Elasticsearch version and build.
+- [ ] Recorded versions of Kibana, ECK, Elastic Agent, or related components.
+- [ ] Identified self-managed, ECK, ECH, ECE, or Serverless.
+- [ ] Confirmed license/subscription, feature tier, add-ons, and expiration date if applicable.
 
-**Tính năng**
+**Feature Verification**
 
-- [ ] Đã mô tả yêu cầu bảo mật cụ thể và xác định thành phần sở hữu tính năng.
-- [ ] Đã đọc documentation đúng phiên bản.
-- [ ] Đã đối chiếu subscription matrix và deployment comparison.
-- [ ] Đã kiểm tra prerequisites, region, managed-service limitations và API availability.
-- [ ] Đã xác minh user/API key có quyền cần thiết.
+- [ ] Defined concrete security requirements and identified the owning component.
+- [ ] Read version-matched documentation.
+- [ ] Checked subscription matrix and deployment comparison.
+- [ ] Checked prerequisites, regions, managed-service limitations, and API availability.
+- [ ] Verified the user/API key holds necessary privileges.
 
-**Kiểm thử và vận hành**
+**Testing and Operations**
 
-- [ ] Đã thử API/configuration trong staging và lưu response.
-- [ ] Đã kiểm tra cả trường hợp có quyền và không có quyền.
-- [ ] Đã xác minh TLS trust, certificate rotation và secret storage khi có liên quan.
-- [ ] Đã có kế hoạch nâng cấp, gia hạn license và chạy lại ma trận.
-- [ ] Đã ghi lại nguồn tài liệu, ngày xác minh và người chịu trách nhiệm.
+- [ ] Tested APIs/configurations in staging and saved responses.
+- [ ] Tested both authorized and unauthorized cases.
+- [ ] Verified TLS trust, certificate rotation, and secret storage where relevant.
+- [ ] Planned upgrades, license renewals, and matrix re-evaluation.
+- [ ] Recorded documentation sources, verification date, and owner.
 
-## 11. Kết luận
+## 11. Conclusion
 
-Tính năng bảo mật của Elasticsearch được quyết định bởi phiên bản, license/subscription, loại triển khai và quyền của principal. Self-managed cung cấp quyền kiểm soát sâu nhưng yêu cầu đội vận hành tự chịu trách nhiệm cấu hình. ECK thêm lớp quản lý của Kubernetes operator; Elastic Cloud Hosted quản lý hạ tầng và giới hạn một số cấu hình; Serverless dùng mô hình organization/project và không cung cấp Elasticsearch realms.
+Elasticsearch security capabilities are determined by version, license/subscription, deployment type, and principal permissions. Self-managed offers deep control but places configuration responsibility on operations teams. ECK adds Kubernetes operator management; Elastic Cloud Hosted manages infrastructure with some configuration limits; Serverless uses an organization/project model without Elasticsearch realms.
 
-Hãy bắt đầu từ yêu cầu cụ thể, thu thập version và deployment, kiểm tra license hoặc project tier, đọc tài liệu đúng phiên bản rồi thử bằng API trong staging. Lưu lại kết luận cùng bằng chứng để việc nâng cấp, đổi subscription hoặc chuyển deployment không làm mất những giả định bảo mật quan trọng.
+Start with concrete requirements, gather version and deployment facts, check licenses or project tiers, read version-matched documentation, and validate via APIs in staging. Record conclusions with evidence so upgrades, subscription changes, or deployment migrations never break critical security assumptions.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Security in the Elastic Stack](https://www.elastic.co/docs/deploy-manage/security)
 - [Detailed deployment comparison](https://www.elastic.co/docs/deploy-manage/deploy/deployment-comparison)

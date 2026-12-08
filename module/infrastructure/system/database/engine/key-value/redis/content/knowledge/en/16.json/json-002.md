@@ -1,14 +1,14 @@
-# Lựa chọn tài liệu JSON, Hash hoặc chuỗi JSON trong Redis
+# Choosing JSON Document, Hash, or JSON String in Redis
 
-## 1. Ba cách lưu một đối tượng: giống nhau về dữ liệu, khác nhau về khả năng thao tác
+## 1. Three Ways to Store an Object: Same Data, Different Operation Capabilities
 
-Redis là hệ thống khóa–giá trị có nhiều kiểu dữ liệu như String, Hash, Set, Sorted Set và Streams. Một đối tượng nghiệp vụ trong ứng dụng Java, chẳng hạn hồ sơ người dùng, có thể được lưu trong Redis theo ít nhất ba cách:
+Redis is a key–value system with multiple data types such as String, Hash, Set, Sorted Set, and Streams. A business object in a Java application, such as a user profile, can be stored in Redis in at least three ways:
 
-1. **Tài liệu JSON được Redis xử lý theo cấu trúc:** sử dụng các lệnh `JSON.SET`, `JSON.GET` và những lệnh liên quan khi máy chủ có **khả năng JSON** (thường được cung cấp bởi RedisJSON/Redis Stack hoặc bản phân phối Redis hỗ trợ JSON).
-2. **Redis Hash:** một key chứa các cặp **field–value**; dùng `HSET`, `HGET`, `HMGET`, `HINCRBY` và những lệnh Hash phổ biến.
-3. **Redis String chứa văn bản JSON:** ứng dụng tự tuần tự hóa đối tượng thành một chuỗi JSON rồi lưu bằng `SET`, đọc bằng `GET`; Redis không tự hiểu cấu trúc JSON bên trong String đó.
+1. **Structurally managed JSON document in Redis:** use `JSON.SET`, `JSON.GET`, and related commands when the server has **JSON capabilities** (typically provided by RedisJSON/Redis Stack or a Redis distribution supporting JSON).
+2. **Redis Hash:** one key containing **field–value** pairs; use `HSET`, `HGET`, `HMGET`, `HINCRBY`, and common Hash commands.
+3. **Redis String containing JSON text:** the application serializes the object into a JSON string and stores it with `SET`, reads it with `GET`; Redis does not natively understand the JSON structure inside that String.
 
-Ví dụ cùng một đối tượng:
+Consider the same object:
 
 ```json
 {
@@ -23,52 +23,52 @@ Ví dụ cùng một đối tượng:
 }
 ```
 
-Với **JSON document**, đây là cây giá trị có Boolean, Number, Object và Array. Với **Hash**, cần quyết định cách biểu diễn `stats` và `tags` thành các chuỗi field/value. Với **String JSON**, ứng dụng lưu toàn bộ nội dung dưới dạng một blob văn bản, rồi tự parse khi cần thao tác.
+With a **JSON document**, this is a value tree with Boolean, Number, Object, and Array types. With a **Hash**, you must decide how to represent `stats` and `tags` as field/value strings. With a **String JSON**, the application stores the entire content as a text blob, then parses it whenever manipulation is needed.
 
-**Không có một lựa chọn luôn tốt nhất về hiệu năng hoặc bộ nhớ.** Quyết định phụ thuộc vào cấu trúc đối tượng, kiểu truy vấn, tần suất cập nhật từng phần, nhu cầu tìm kiếm, TTL, khả năng của Redis server, chi phí vận hành và Java client.
+**No single choice is always best for performance or memory.** The decision depends on object structure, query patterns, partial-update frequency, search needs, TTL, Redis server capabilities, operational cost, and the Java client.
 
-**Mục tiêu học tập**
+**Learning objectives**
 
-- Hiểu khác biệt giữa Redis có hỗ trợ JSON document và Redis chỉ có String/Hash.
-- So sánh tính biểu đạt kiểu dữ liệu, thao tác từng trường, đồng thời, băng thông và bộ nhớ.
-- Biết lựa chọn kiểu lưu cho cache đối tượng, cấu hình, session, hồ sơ hoặc dữ liệu lồng nhau.
-- Thực hành các lệnh `JSON.*`, `H*` và `GET`/`SET` trong đúng điều kiện hỗ trợ.
-- Phân biệt TTL cấp key, thao tác ghi nguyên tử và chuỗi đọc–sửa–ghi có thể gây lost update.
-- Thiết kế quy trình đo và chuyển đổi mô hình dữ liệu trong ứng dụng Java.
+- Understand the differences between Redis supporting JSON documents and Redis having only String/Hash.
+- Compare type expressiveness, per-field operations, concurrency, bandwidth, and memory.
+- Know how to choose a storage format for object caches, configurations, sessions, profiles, or nested data.
+- Practice `JSON.*`, `H*`, and `GET`/`SET` commands under the right support conditions.
+- Distinguish key-level TTL, atomic writes, and read–modify–write sequences that can cause lost updates.
+- Design measurement and data-model migration processes in Java applications.
 
-## 2. Bước đầu tiên: xác định server Redis có hỗ trợ JSON hay không
+## 2. First Step: Determine Whether the Redis Server Supports JSON
 
-Redis String và Hash là kiểu dữ liệu phổ biến của Redis. Ngược lại, **các lệnh `JSON.*` không mặc nhiên có trên mọi Redis server hoặc mọi phiên bản**. Khả năng JSON có thể đến từ RedisJSON, Redis Stack hoặc một bản phân phối tích hợp tính năng JSON. Các dịch vụ được quản lý cũng có thể giới hạn phiên bản, module và quyền gọi lệnh.
+Redis String and Hash are standard Redis data types. In contrast, **`JSON.*` commands are not present by default on every Redis server or version**. JSON capabilities may come from RedisJSON, Redis Stack, or a distribution with integrated JSON features. Managed services may also restrict versions, modules, and command permissions.
 
-Để kiểm tra trên một endpoint được phép sử dụng:
+To check on an authorized endpoint:
 
 ```redis
 INFO server
 COMMAND INFO JSON.SET JSON.GET JSON.NUMINCRBY
 ```
 
-Nếu có quyền, có thể kiểm tra thêm:
+If permitted, you can also check:
 
 ```redis
 MODULE LIST
 ```
 
-**Cách hiểu kết quả:**
+**How to interpret the results:**
 
-- `COMMAND INFO JSON.SET` có thông tin về lệnh: server đã đăng ký lệnh; vẫn cần xem ACL và các tính năng cụ thể.
-- Trả `nil` hoặc lệnh không tồn tại: không nên gửi `JSON.SET` rồi kỳ vọng Redis tự chuyển sang String.
-- `MODULE LIST` chỉ phản ánh những module được liệt kê theo cách triển khai; **không nên dùng một kết quả trống làm bằng chứng duy nhất rằng mọi triển khai đều không có JSON**.
-- Kết nối Redis client dùng được `GET`/`HGET` **không có nghĩa** client hoặc server chắc chắn hỗ trợ các lệnh JSON.
+- `COMMAND INFO JSON.SET` returns command info: the server has registered the command; ACLs and specific features still need checking.
+- Returns `nil` or command not found: do not send `JSON.SET` expecting Redis to fall back to String automatically.
+- `MODULE LIST` reflects only modules listed under that deployment model; **do not use an empty result as sole proof that every deployment lacks JSON**.
+- A Redis client connection working with `GET`/`HGET` **does not mean** the client or server definitely supports JSON commands.
 
-Nếu hạ tầng **không hỗ trợ `JSON.*`**, hai lựa chọn thực tế vẫn là Hash hoặc String chứa JSON. Nếu yêu cầu truy vấn cây JSON bằng lệnh Redis và cập nhật các đường dẫn lồng nhau, cần xem xét triển khai có hỗ trợ JSON, đồng thời kiểm tra chi phí bản quyền, tương thích và vận hành phù hợp với tổ chức.
+If the infrastructure **does not support `JSON.*`**, the two practical options remain Hash or String containing JSON. If querying JSON trees via Redis commands and updating nested paths are required, evaluate a deployment that supports JSON while checking licensing, compatibility, and operational fit for your organization.
 
-## 3. Cách A: tài liệu JSON được lưu và thao tác theo cấu trúc
+## 3. Approach A: Structurally Stored and Manipulated JSON Document
 
-Khi server hỗ trợ JSON, một key có thể chứa đối tượng/array/giá trị JSON mà Redis hiểu được cấu trúc bên trong. Những đường dẫn JSON cho phép thao tác mà không cần ứng dụng kéo toàn bộ tài liệu về mỗi lần.
+When the server supports JSON, a key can hold a JSON object/array/value whose internal structure Redis understands. JSON paths allow manipulation without pulling the whole document back to the application every time.
 
-### Tạo tài liệu
+### Creating a document
 
-Ví dụ trên Redis có `JSON.SET`:
+Example on Redis with `JSON.SET`:
 
 ```redis
 JSON.SET lab:profile:json:42 $ '{"id":42,"name":"An","active":true,"stats":{"views":10,"likes":2},"tags":["new","vip"]}'
@@ -76,11 +76,11 @@ JSON.GET lab:profile:json:42
 JSON.TYPE lab:profile:json:42 $
 ```
 
-`$` là **đường dẫn JSONPath biểu thị gốc của tài liệu** trong các lệnh RedisJSON hiện đại. `JSON.SET` yêu cầu tham số value là **văn bản JSON hợp lệ**, vì vậy `true` là Boolean, `42` là Number, còn `"An"` phải có dấu nháy JSON bên trong chuỗi được gửi đến server.
+`$` is the **JSONPath representing the document root** in modern RedisJSON commands. `JSON.SET` requires the value argument to be **valid JSON text**, so `true` is a Boolean, `42` is a Number, and `"An"` must retain JSON quotes inside the string sent to the server.
 
-Trong trình bao `redis-cli` hoặc terminal, dấu nháy đơn bên ngoài ví dụ dùng để giữ nguyên nội dung JSON khi truyền tới Redis. Cách escape tham số trong PowerShell, Java hoặc các shell khác có thể khác; không đưa nguyên dấu nháy của một shell vào Java client mà không kiểm tra cách encode.
+In the `redis-cli` shell or terminal, the outer single quotes in the example preserve the JSON content when passed to Redis. Argument escaping in PowerShell, Java, or other shells may differ; do not paste one shell's quoting literally into a Java client without checking encoding.
 
-### Đọc một phần tài liệu
+### Reading part of a document
 
 ```redis
 JSON.GET lab:profile:json:42 '$.name'
@@ -88,9 +88,9 @@ JSON.GET lab:profile:json:42 '$.stats.views'
 JSON.GET lab:profile:json:42 '$.tags'
 ```
 
-Với cú pháp **JSONPath** có tiền tố `$`, nhiều lệnh RedisJSON trả dữ liệu theo dạng **mảng các kết quả khớp đường dẫn**. Chẳng hạn `JSON.GET key '$.name'` có thể trả văn bản JSON là `["An"]`, chứ không đơn giản là `An`. Cú pháp đường dẫn truyền thống (legacy path) có thể trả hình dạng kết quả khác. Java client phải giải mã kết quả theo **cú pháp đường dẫn và phiên bản server**, không giả định luôn là một scalar.
+With **`$`-prefixed JSONPath** syntax, many RedisJSON commands return data as an **array of path matches**. For instance, `JSON.GET key '$.name'` may return JSON text `["An"]`, not simply `An`. Legacy path syntax may return a different result shape. The Java client must decode results according to the **path syntax and server version**, never assuming a scalar is always returned.
 
-### Cập nhật từng phần
+### Partial updates
 
 ```redis
 JSON.SET lab:profile:json:42 '$.name' '"Binh"'
@@ -100,22 +100,22 @@ JSON.GET lab:profile:json:42 '$.stats'
 JSON.GET lab:profile:json:42 '$.tags'
 ```
 
-- `JSON.SET` sửa giá trị tại đường dẫn; chỉ định JSON string phải truyền thêm dấu nháy bên trong `'"Binh"'`.
-- `JSON.NUMINCRBY` tăng giá trị số hiện có tại đường dẫn phù hợp; không phải phép cộng vào chuỗi văn bản.
-- `JSON.ARRAPPEND` thêm phần tử vào một array, không yêu cầu ứng dụng nhận rồi gửi lại toàn bộ document.
-- Các lệnh tác động trực tiếp trên Redis được thực thi như một đơn vị tại server cho thao tác tương ứng. Nhưng một **chuỗi nhiều lệnh** vẫn có thể bị thao tác của client khác xen giữa.
+- `JSON.SET` updates the value at the path; specifying a JSON string requires inner quotes like `'"Binh"'`.
+- `JSON.NUMINCRBY` increments an existing numeric value at the matching path; it is not string concatenation.
+- `JSON.ARRAPPEND` appends an element to an array without requiring the application to fetch and resend the entire document.
+- Commands operating directly in Redis execute as a single unit on the server for that operation. However, a **sequence of multiple commands** can still be interleaved with operations from other clients.
 
-Đừng suy luận rằng thao tác một đường dẫn luôn có thời gian hoặc bộ nhớ hằng số: Redis phải định vị đường dẫn, kiểm tra kiểu và có thể cần cấp phát hay cập nhật phần cấu trúc nội bộ. Cây rất lớn, đường dẫn khớp nhiều node hoặc chỉnh sửa array khổng lồ vẫn có thể đắt.
+Do not assume that a single-path operation always takes constant time or memory: Redis still has to locate the path, check types, and potentially allocate or update internal structures. Very large trees, paths matching many nodes, or edits to huge arrays can still be expensive.
 
-### Ưu điểm và giới hạn của JSON document
+### Strengths and limitations of JSON documents
 
-**Phù hợp khi** dữ liệu có Object/Array lồng nhau; ứng dụng phải cập nhật vài nhánh nhưng muốn giữ ngữ nghĩa JSON (Number, Boolean, null, Array); nhiều thành phần ứng dụng dùng chung cấu trúc tài liệu.
+**Suitable when** data has nested Objects/Arrays; the application updates specific branches while preserving JSON semantics (Number, Boolean, null, Array); multiple application components share the document structure.
 
-**Cần cân nhắc khi** chỉ có vài trường phẳng; server không hỗ trợ JSON; key có document quá lớn; yêu cầu bộ nhớ rất chặt; các query cần index nhưng hệ thống chưa có Redis Query Engine/RediSearch. **Lưu JSON document không tự động tạo index cho mọi field**.
+**Reconsider when** there are only a few flat fields; the server lacks JSON support; keys hold oversized documents; memory constraints are very tight; queries require indexing but the system lacks Redis Query Engine/RediSearch. **Storing JSON documents does not automatically index every field.**
 
-## 4. Cách B: Redis Hash cho thuộc tính phẳng và thao tác theo field
+## 4. Approach B: Redis Hash for Flat Attributes and Per-Field Operations
 
-Hash lưu nhiều cặp field–value dưới một Redis key:
+A Hash stores multiple field–value pairs under one Redis key:
 
 ```redis
 HSET lab:profile:hash:42 id "42" name "An" active "true" views "10" likes "2"
@@ -124,11 +124,11 @@ HMGET lab:profile:hash:42 name views
 HGETALL lab:profile:hash:42
 ```
 
-Hash có lợi khi đối tượng gồm một số trường phẳng thường được cập nhật độc lập. Nếu chỉ cần lấy tên và lượt xem, `HMGET` tránh kéo về các trường không liên quan. Với Redis hỗ trợ mã hóa Hash gọn như `listpack`, các Hash có ít field/value ngắn có thể sử dụng bộ nhớ rất tiết kiệm.
+Hashes are advantageous when an object consists of flat fields frequently updated independently. If only the name and views are needed, `HMGET` avoids fetching unrelated fields. On Redis versions supporting compact Hash encodings such as `listpack`, Hashes with few fields and short values can be very memory-efficient.
 
-### Hash lưu chuỗi field/value, không giữ ngữ nghĩa JSON đầy đủ
+### Hashes store field/value strings, not full JSON semantics
 
-Ví dụ `active "true"` là **chuỗi byte**, không phải Boolean JSON thực. Tương tự, `id "42"` ở Hash là dữ liệu chuỗi, dù ứng dụng có thể parse thành số. Các lệnh số học như `HINCRBY` kiểm tra và xử lý biểu diễn số nguyên khi chạy, nhưng bản thân field không được gắn schema kiểu JSON.
+For example, `active "true"` is a **byte string**, not a true JSON Boolean. Similarly, `id "42"` in a Hash is string data, even if the application parses it as a number. Arithmetic commands like `HINCRBY` parse and validate integer representations at runtime, but the field itself has no JSON type schema attached.
 
 ```redis
 HINCRBY lab:profile:hash:42 views 1
@@ -136,16 +136,16 @@ HGET lab:profile:hash:42 views
 HSET lab:profile:hash:42 active "false"
 ```
 
-Nếu cần lưu thuộc tính lồng nhau hoặc array trong Hash, có hai hướng thường gặp:
+If you need nested attributes or arrays in a Hash, there are two common patterns:
 
-1. **Flatten:** đặt field `stats.views`, `stats.likes` và `tags` theo quy ước riêng.
-2. **Nhúng JSON trong field:** ví dụ `HSET key stats '{"views":10,"likes":2}'`, tức field `stats` là một blob chuỗi JSON.
+1. **Flatten:** name fields `stats.views`, `stats.likes`, and `tags` using your own convention.
+2. **Embed JSON inside a field:** e.g., `HSET key stats '{"views":10,"likes":2}'`, making the `stats` field a JSON string blob.
 
-Cả hai **không biến Hash thành RedisJSON**. `HGET` không hiểu JSONPath; `HINCRBY key stats.views 1` chỉ làm việc nếu `stats.views` là một field riêng biểu diễn số nguyên. Nếu toàn bộ `stats` nằm trong một field JSON, muốn cập nhật `views` bên trong phải parse/serialize field đó và kiểm soát truy cập đồng thời.
+Neither **turns a Hash into RedisJSON**. `HGET` does not understand JSONPath; `HINCRBY key stats.views 1` only works if `stats.views` is a separate field holding an integer representation. If all of `stats` lives inside a JSON field, updating `views` inside it requires parsing/serializing that field and controlling concurrent access.
 
-### Một field có thể lớn đến đâu?
+### How large can a field be?
 
-Redis không mặc định bắt Hash phải có mọi field ngắn; nhưng field/value rất dài có thể khiến Hash chuyển mã hóa nội bộ từ dạng gọn sang `hashtable`, tăng overhead. Cấu hình điển hình để xem xét trên Redis có hỗ trợ:
+Redis does not by default force every Hash field to be short; however, very long fields/values can cause a Hash to switch its internal encoding from a compact representation to `hashtable`, increasing overhead. Typical settings to inspect on supporting Redis servers:
 
 ```redis
 CONFIG GET hash-max-listpack-entries
@@ -154,11 +154,11 @@ OBJECT ENCODING lab:profile:hash:42
 MEMORY USAGE lab:profile:hash:42
 ```
 
-Ngưỡng cụ thể phụ thuộc phiên bản và cấu hình; không lấy một giá trị mặc định ở môi trường khác làm bảo đảm. Tách hay gộp field phải dựa vào mẫu dữ liệu thật và cách ứng dụng truy cập, không chỉ số field.
+Exact thresholds depend on version and configuration; do not treat a default value from another environment as a guarantee. Splitting or combining fields should be based on actual data samples and application access patterns, not field count alone.
 
-## 5. Cách C: String chứa JSON do ứng dụng tự serialize
+## 5. Approach C: String Containing Application-Serialized JSON
 
-Đây là cách đơn giản về hạ tầng: Redis chỉ nhìn thấy một **String** gồm các byte biểu diễn văn bản JSON. Java client tự quyết định schema và dùng thư viện như Jackson để đọc/ghi.
+This is the simplest option from an infrastructure perspective: Redis sees only a **String** of bytes representing JSON text. The Java client owns the schema and uses a library like Jackson to read/write.
 
 ```redis
 SET lab:profile:string:42 '{"id":42,"name":"An","active":true,"stats":{"views":10,"likes":2},"tags":["new","vip"]}' EX 300
@@ -166,110 +166,110 @@ GET lab:profile:string:42
 TYPE lab:profile:string:42
 ```
 
-`TYPE` trả `string`. `GET` trả toàn bộ văn bản JSON; Redis **không tự parse** và không biết `stats.views` là số, `active` là Boolean hay `tags` là Array.
+`TYPE` returns `string`. `GET` returns the full JSON text; Redis **does not parse it** and does not know `stats.views` is a number, `active` is a Boolean, or `tags` is an Array.
 
-Vì không có cấu trúc JSON được server hiểu, lệnh:
+Because there is no server-understood JSON structure, the command:
 
 ```redis
 HGET lab:profile:string:42 name
 ```
 
-sẽ báo lỗi kiểu dữ liệu `WRONGTYPE` trên key String đang tồn tại. `JSON.GET` cũng không phải công cụ mặc nhiên dùng được trên String chứa JSON; RedisJSON đòi một tài liệu mang định dạng JSON của nó, không tự coi String JSON tùy ý là JSON document.
+returns a `WRONGTYPE` data-type error on an existing String key. `JSON.GET` is likewise not usable by default on a String containing JSON; RedisJSON expects a document in its own JSON format and does not treat an arbitrary JSON String as a JSON document.
 
-### Ưu điểm
+### Strengths
 
-- Hoạt động với Redis hỗ trợ String thông thường, không cần triển khai tính năng JSON riêng.
-- Phù hợp với **cache một đối tượng** thường đọc/ghi nguyên khối.
-- Dễ dùng với Java ObjectMapper, version hóa schema trong mã nguồn và tái sử dụng DTO.
-- Tài liệu nhỏ có thể tiết kiệm chi phí cấu trúc bên trong Redis so với mô hình nhiều metadata, nhưng không nên khẳng định luôn dùng ít RAM nhất khi chưa đo.
-- Có thể đặt giá trị và TTL trong **cùng lệnh** `SET ... EX/PX`.
+- Works with Redis supporting standard Strings, without needing a separate JSON feature deployment.
+- Well-suited for **single-object caching** that is mostly read/written as a whole.
+- Easy to use with Java `ObjectMapper`, version schemas in code, and reuse DTOs.
+- Small documents may save internal structural overhead in Redis compared to metadata-heavy models, though you should never claim it always uses the least RAM without measuring.
+- Can set both value and TTL in the **same command** `SET ... EX/PX`.
 
-### Giới hạn
+### Limitations
 
-- Muốn sửa một trường, ứng dụng thường phải `GET`, parse, thay đổi, serialize và `SET` lại **toàn bộ blob**.
-- Băng thông cho cập nhật nhỏ có thể lớn; thay một số đếm 10 thành 11 vẫn phải gửi cả tài liệu.
-- Khi hai request cùng đọc rồi ghi lại, có thể xảy ra **lost update**.
-- Redis không tự tìm kiếm theo các field bên trong blob JSON bằng những lệnh String thông thường.
+- To edit one field, the application typically must `GET`, parse, modify, serialize, and `SET` **the entire blob** again.
+- Bandwidth for small updates can be high; changing a counter from 10 to 11 still sends the whole document.
+- When two requests read and write concurrently, a **lost update** can occur.
+- Redis cannot natively search fields inside a JSON blob using standard String commands.
 
-Không nên chọn String JSON chỉ vì DTO được định nghĩa dưới dạng JSON: nếu cập nhật từng trường là luồng nóng nhất, chi phí truyền/parse và tính đồng thời có thể lớn hơn lợi thế triển khai ban đầu.
+Do not pick String JSON solely because the DTO is defined as JSON: if per-field updates are on your hottest path, transfer/parsing overhead and concurrency contention can outweigh the initial deployment simplicity.
 
-## 6. So sánh trực tiếp ba mô hình
+## 6. Direct Comparison of the Three Models
 
-| Tiêu chí | JSON document (có JSON capability) | Hash | String chứa JSON |
+| Criterion | JSON document (with JSON capability) | Hash | String containing JSON |
 | --- | --- | --- | --- |
-| Hạ tầng | Cần server hỗ trợ lệnh JSON. | Redis với kiểu Hash. | Redis với kiểu String. |
-| Cấu trúc lồng nhau | Object, Array và kiểu JSON thực. | Chủ yếu field–value phẳng; phải tự flatten/serialize. | Có thể biểu diễn JSON bất kỳ nhưng **ứng dụng** phải parse. |
-| Đọc một field | `JSON.GET key path`. | `HGET key field`. | Thường `GET` toàn blob rồi parse. |
-| Ghi một field | `JSON.SET` đường dẫn, `JSON.NUMINCRBY`, ... | `HSET`, `HINCRBY`, ... | Thường đọc–sửa–ghi cả String. |
-| Mảng/đối tượng lồng nhau | Trực tiếp qua các lệnh JSON phù hợp. | Tự biểu diễn bằng field hoặc JSON phụ. | Có trong blob; server không biết cấu trúc. |
-| Kiểu Number/Boolean/null | Theo JSON. | Giá trị field là chuỗi byte; cần quy ước. | Theo JSON sau khi Java parse. |
-| Đọc toàn bộ đối tượng | `JSON.GET key`. | `HGETALL key` rồi dựng DTO. | `GET key`. |
-| Tìm theo field ở nhiều key | Cần cấu hình index/search được hỗ trợ, không tự động. | Cần index/search hoặc mô hình tra cứu riêng. | Thường phải duy trì index ngoài blob. |
-| Chi phí bộ nhớ | Có overhead cấu trúc JSON; phụ thuộc kích thước và dạng cây. | Hash nhỏ có thể rất gọn; ngưỡng mã hóa ảnh hưởng. | Blob thường đơn giản; kích thước JSON và metadata vẫn có chi phí. |
-| TTL | TTL của **key**. | TTL của **key** theo cách thông thường. | TTL của **key**. |
-| Đồng thời sửa cùng field | Một lệnh cập nhật đường dẫn nguyên tử; nhiều lệnh vẫn cần phối hợp. | Một lệnh `HSET`/`HINCRBY` nguyên tử. | `SET` nguyên tử, nhưng chuỗi GET→SET không nguyên tử. |
-| Phù hợp điển hình | Đối tượng lồng nhau, cập nhật từng phần. | Thuộc tính phẳng, cập nhật field. | Cache nguyên đối tượng, đọc/ghi nguyên khối. |
+| Infrastructure | Requires server supporting JSON commands. | Redis with Hash type. | Redis with String type. |
+| Nested structures | Real Objects, Arrays, and JSON types. | Mostly flat field–values; must flatten/serialize manually. | Can represent any JSON, but **the application** must parse it. |
+| Reading one field | `JSON.GET key path`. | `HGET key field`. | Usually `GET` whole blob then parse. |
+| Writing one field | `JSON.SET` path, `JSON.NUMINCRBY`, ... | `HSET`, `HINCRBY`, ... | Usually read–modify–write the entire String. |
+| Nested arrays/objects | Directly via appropriate JSON commands. | Represented manually via fields or sub-JSON. | Inside the blob; server is unaware of structure. |
+| Number/Boolean/null types | Native JSON types. | Field values are byte strings; requires conventions. | JSON types after Java parses. |
+| Reading whole object | `JSON.GET key`. | `HGETALL key` then build DTO. | `GET key`. |
+| Searching by field across keys | Requires supported index/search setup; not automatic. | Requires index/search or separate lookup structure. | Typically requires maintaining an external index. |
+| Memory cost | Has JSON structural overhead; depends on size and tree shape. | Small Hashes can be very compact; encoding thresholds apply. | Simple blob; JSON size and metadata still carry cost. |
+| TTL | **Key** TTL. | **Key** TTL in the standard way. | **Key** TTL. |
+| Concurrent edits to same field | Single path-update command is atomic; multi-command flows still need coordination. | Single `HSET`/`HINCRBY` command is atomic. | `SET` is atomic, but the GET→SET sequence is not atomic. |
+| Typical fit | Nested objects, partial updates. | Flat attributes, per-field updates. | Whole-object cache, read/write as a unit. |
 
-**Câu hỏi cốt lõi không phải “JSON hay Hash nhanh hơn?” mà là “ứng dụng đọc và cập nhật theo đơn vị nào?”** Nếu truy vấn chủ yếu là hồ sơ đầy đủ, String JSON có thể hợp lý. Nếu chỉ thay các bộ đếm và cờ trạng thái riêng lẻ, Hash thường đơn giản hơn. Nếu phải thao tác các phần tử của mảng hoặc đường dẫn lồng nhau, JSON document có thể giảm nhiều mã ứng dụng.
+**The core question is not “is JSON or Hash faster?” but “at what unit does the application read and update?”** If queries primarily fetch full profiles, String JSON may be reasonable. If only counters and status flags change individually, Hash is often simpler. If array elements or nested paths must be manipulated, JSON documents can eliminate significant application boilerplate.
 
-## 7. Ba tình huống cập nhật: chỉ thay một giá trị, thêm phần tử và ghi lại toàn bộ
+## 7. Three Update Scenarios: Changing One Value, Appending an Element, and Full Rewrite
 
-Giả sử hồ sơ `user:42` đang có `stats.views = 10`.
+Suppose profile `user:42` currently has `stats.views = 10`.
 
-### JSON document: cập nhật đường dẫn số
+### JSON document: updating a numeric path
 
 ```redis
 JSON.NUMINCRBY lab:profile:json:42 '$.stats.views' 1
 ```
 
-Server hiểu đường dẫn đến phần tử số và tăng giá trị. Một lệnh thành công làm cập nhật này như một thao tác Redis đơn lẻ; không cần Java parse cả document. Nếu đường dẫn không tồn tại hoặc kiểu dữ liệu không phù hợp, phải xem phản hồi và ngữ nghĩa của lệnh trên server.
+The server resolves the path to the numeric element and increments the value. A successful command performs this update as a single Redis operation; Java does not need to parse the whole document. If the path does not exist or the data type does not match, inspect the response and command semantics on the server.
 
-### Hash: cập nhật một field số nguyên
+### Hash: updating an integer field
 
 ```redis
 HINCRBY lab:profile:hash:42 views 1
 ```
 
-Tương tự, Redis tự xử lý tăng giá trị số nguyên nằm trong field, không cần một cặp `HGET` rồi `HSET`. Nếu cần tăng số thực, Redis có các lệnh phù hợp như `HINCRBYFLOAT`, nhưng phải cân nhắc quy tắc làm tròn và miền giá trị.
+Similarly, Redis handles incrementing the integer value stored in the field without needing an `HGET` followed by `HSET`. If floating-point increments are needed, Redis provides appropriate commands like `HINCRBYFLOAT`, though rounding rules and value domains must be considered.
 
-### String JSON: đọc–sửa–ghi dễ mất cập nhật
+### String JSON: read–modify–write is prone to lost updates
 
 ```text
 Request A: GET profile -> views=10
 Request B: GET profile -> views=10
-Request A: đổi views=11, SET toàn bộ JSON
-Request B: đổi views=11, SET toàn bộ JSON
+Request A: set views=11, SET whole JSON
+Request B: set views=11, SET whole JSON
 
-Mong muốn: 12 lượt xem
-Kết quả: 11 lượt xem (một cập nhật bị mất)
+Expected: 12 views
+Actual: 11 views (one update lost)
 ```
 
-`SET` của từng request vẫn là một lệnh Redis nguyên tử, nhưng quy trình `GET -> sửa -> SET` gồm nhiều bước **không nguyên tử**. Nếu bắt buộc giữ String JSON và có sửa từng phần đồng thời, cần một cơ chế như `WATCH` + `MULTI/EXEC` với retry có giới hạn, hoặc Lua script được thiết kế/kiểm thử thích hợp.
+Each request's `SET` is still an atomic Redis command, but the multi-step `GET -> modify -> SET` workflow is **non-atomic**. If String JSON must be kept with concurrent partial edits, use a mechanism like `WATCH` + `MULTI/EXEC` with bounded retries, or a properly designed and tested Lua script.
 
-Đối với đếm lượt xem có lưu lượng lớn, một lựa chọn khác là giữ bộ đếm trong một field Hash hoặc String số riêng, sau đó tổng hợp thành DTO khi trả về, thay vì luôn sửa blob JSON.
+For high-traffic view counters, another option is keeping the counter in a separate Hash field or numeric String, then combining it into the DTO on read instead of constantly rewriting the JSON blob.
 
-## 8. Tính nguyên tử và cập nhật đồng thời cần hiểu đúng
+## 8. Atomicity and Concurrent Updates Explained Properly
 
-Redis bảo đảm mỗi lệnh đơn được xử lý như một đơn vị trên server, nhưng **không tự tạo giao dịch cho toàn bộ quy trình Java/SQL/Redis**.
+Redis guarantees each single command is processed as a single unit on the server, **but does not automatically create a transaction across an entire Java/SQL/Redis workflow**.
 
-| Tác vụ | Tình huống an toàn tương đối | Điều kiện cần chú ý |
+| Task | Relatively safe scenario | Conditions to watch |
 | --- | --- | --- |
-| `JSON.NUMINCRBY` trên một đường dẫn số | Nhiều client tăng cùng field qua một lệnh. | Kiểu dữ liệu/đường dẫn hợp lệ; không gộp với các bước ngoài Redis. |
-| `HINCRBY` trên field số | Nhiều client tăng cùng field theo lệnh nguyên tử. | Xem khả năng tràn số và trạng thái khởi tạo field. |
-| `HSET` sửa một field | Mỗi lần ghi một field không bị thực thi dở dang. | Hai client cùng sửa field vẫn có nguyên tắc giá trị cuối cùng được ghi. |
-| `JSON.SET` sửa một đường dẫn | Một lệnh cập nhật tại Redis. | Nhiều client có thể ghi đè cùng đường dẫn; JSONPath khớp nhiều node cần được hiểu rõ. |
-| `SET` ghi lại blob JSON | Một bản JSON mới được thay thế nguyên tử. | Read–modify–write trước đó có thể mất cập nhật. |
-| `HSET` nhiều field trong một lệnh | Các field của một lệnh được ghi cùng nhau. | Không đảm bảo nhất quán với SQL hay một key khác. |
+| `JSON.NUMINCRBY` on a numeric path | Multiple clients incrementing the same field via one command. | Valid data type/path; not combined with external non-Redis steps. |
+| `HINCRBY` on a numeric field | Multiple clients incrementing the same field atomically. | Watch for integer overflow and field initialization state. |
+| `HSET` updating one field | Each single-field write does not execute halfway. | Two clients editing the same field still follow last-writer-wins. |
+| `JSON.SET` updating one path | Single update command in Redis. | Multiple clients can overwrite the same path; multi-match JSONPath behavior must be understood. |
+| `SET` rewriting JSON blob | A new JSON version is replaced atomically. | Preceding read–modify–write can suffer lost updates. |
+| `HSET` multiple fields in one command | Fields in that command are written together. | Does not guarantee consistency with SQL or another key. |
 
-Nếu cập nhật phụ thuộc **phiên bản** của dữ liệu (`version`, `updatedAt`) hoặc nhiều key phải thay đổi nhất quán, một lệnh field đơn lẻ có thể chưa đủ. Hãy xác định rõ invariant trước khi chọn transaction, optimistic locking, script hay mô hình sự kiện.
+If updates depend on a data **version** (`version`, `updatedAt`) or multiple keys must change consistently, a single field command may not suffice. Define the invariants clearly before choosing transactions, optimistic locking, scripts, or event-driven models.
 
-### Hạn chế của các thao tác nhiều key
+### Limitations of multi-key operations
 
-Trong Redis Cluster, mỗi key được ánh xạ tới một hash slot. Một tài liệu JSON, một Hash hay một String có thể được thao tác trên key riêng theo slot của nó. Khi dùng `MULTI/EXEC`, script hoặc lệnh nhiều key, cần kiểm tra ràng buộc các key phải thuộc slot phù hợp; không mặc nhiên một transaction có thể thay đổi tùy ý nhiều slot.
+In Redis Cluster, each key maps to a hash slot. A JSON document, Hash, or String can be operated on individually within its slot. When using `MULTI/EXEC`, scripts, or multi-key commands, verify the constraint that keys must belong to compatible slots; do not assume a transaction can arbitrarily mutate multiple slots.
 
-## 9. TTL và vòng đời đối tượng
+## 9. TTL and Object Lifecycle
 
-Ba kiểu lưu đều cần xác định dữ liệu là cache tạm hay trạng thái có vòng đời dài hạn.
+All three storage formats require deciding whether data is a temporary cache or long-lived state.
 
 ```redis
 EXPIRE lab:profile:json:42 300
@@ -278,32 +278,32 @@ TTL lab:profile:json:42
 TTL lab:profile:hash:42
 ```
 
-Đối với String JSON:
+For String JSON:
 
 ```redis
 SET lab:profile:string:42 '{"id":42,"name":"An"}' EX 300
 TTL lab:profile:string:42
 ```
 
-**TTL thông thường gắn với toàn bộ key**, không gắn với từng thuộc tính `name`, `views` hoặc phần tử `tags`. Khi key hết hạn, toàn bộ tài liệu/Hash/String hết hiệu lực.
+**Standard TTL attaches to the entire key**, not individual attributes like `name`, `views`, or elements of `tags`. When the key expires, the entire document/Hash/String expires.
 
-Đặc biệt:
+In particular:
 
-- `SET key value` thông thường làm mất TTL cũ nếu ghi đè key; nếu muốn giữ hạn, Redis hỗ trợ `KEEPTTL` ở các phiên bản phù hợp hoặc ứng dụng chủ động đặt lại hạn.
-- Các lệnh sửa field Hash như `HSET` thường giữ TTL đang có của **key**.
-- Với các lệnh JSON, cần xác minh hành vi TTL trên **phiên bản tính năng JSON đang dùng**; không suy diễn từ thao tác String `SET` sang mọi lệnh JSON.
-- Nếu mục tiêu là **sliding expiration**, cần logic gia hạn có chủ đích và không vượt quá deadline tuyệt đối; đừng cho rằng mỗi lượt đọc tự kéo dài TTL.
-- Một số bản Redis mới có tính năng hết hạn theo field Hash; sự tồn tại/tương thích của tính năng này không làm `EXPIRE key` trở thành TTL cho từng field/JSON path trên mọi deployment.
+- Standard `SET key value` drops the previous TTL when overwriting the key; to preserve expiration, Redis supports `KEEPTTL` in compatible versions or the application can explicitly reset it.
+- Hash field updates such as `HSET` typically preserve the **key's** existing TTL.
+- For JSON commands, verify TTL behavior on the **JSON feature version in use**; do not extrapolate String `SET` behavior to all JSON commands.
+- If **sliding expiration** is desired, implement explicit renewal logic bounded by an absolute deadline; do not assume every read automatically extends TTL.
+- Some newer Redis releases include per-field expiration for Hashes; the existence/compatibility of that feature does not turn `EXPIRE key` into per-field or per-JSON-path TTL across every deployment.
 
-Nếu đối tượng có trường `verificationCode` chỉ tồn tại 5 phút nhưng hồ sơ tồn tại 30 ngày, không nên đặt TTL 5 phút cho cả tài liệu. Cân nhắc lưu mã xác thực thành key riêng với TTL riêng, đồng thời đặt chính sách bảo mật và xóa dữ liệu nhạy cảm đúng yêu cầu.
+If an object has a `verificationCode` field that lives only 5 minutes while the profile lives 30 days, do not set a 5-minute TTL on the whole document. Consider storing the verification code in a separate key with its own TTL, along with proper security and sensitive-data deletion policies.
 
-## 10. Bộ nhớ: vì sao phải đo thay vì đoán?
+## 10. Memory: Why Measure Instead of Guessing?
 
-Kích thước tệp JSON nhìn thấy từ Java **không bằng** bộ nhớ Redis cấp phát cho một document. Còn có metadata key, đối tượng nội bộ, bảng băm, cấu trúc cây JSON, overhead module và allocator.
+The JSON file size observed from Java **does not equal** the memory Redis allocates for a document. There is also key metadata, internal objects, hash tables, JSON tree structures, module overhead, and allocator overhead.
 
-### Một bộ so sánh hợp lý
+### A sensible comparison set
 
-Với ba key thử nghiệm chứa cùng thông tin logic, quan sát:
+With three test keys holding the same logical data, observe:
 
 ```redis
 TYPE lab:profile:json:42
@@ -317,70 +317,70 @@ HLEN lab:profile:hash:42
 OBJECT ENCODING lab:profile:hash:42
 ```
 
-Nếu Redis không hỗ trợ JSON document, bỏ phần thử nghiệm JSON thay vì giả lập bằng String rồi gọi nó là JSON native. `MEMORY USAGE key` trả byte được Redis ước tính cho key và dữ liệu cùng overhead liên quan; không bằng toàn bộ RSS của tiến trình và không phản ánh đầy đủ băng thông, CPU parse hoặc bộ nhớ heap của Java.
+If Redis does not support JSON documents, skip the JSON test instead of simulating it with a String and calling it native JSON. `MEMORY USAGE key` returns Redis's byte estimate for the key, its data, and associated overhead; it does not equal full process RSS and does not fully reflect bandwidth, parsing CPU, or Java heap usage.
 
-### Những yếu tố ảnh hưởng tới kết quả
+### Factors influencing results
 
-| Yếu tố | Tác động có thể có |
+| Factor | Possible impact |
 | --- | --- |
-| Số field và độ dài tên | Hash lặp tên field và cấu trúc lưu; JSON document cũng có khóa thuộc tính, String JSON chứa nguyên tên trong văn bản. |
-| Độ sâu của object/array | JSON document chịu overhead cấu trúc; String giữ blob; Hash cần flatten hoặc encode riêng. |
-| Value dài | Có thể phá lợi ích mã hóa gọn của Hash; tăng payload phản hồi ở cả ba cách. |
-| Mã hóa số | String JSON lưu dạng văn bản; Hash có biểu diễn/mã hóa phụ thuộc kiểu; JSON document lưu số theo cơ chế nội bộ. |
-| Lịch sử cập nhật | Hash có thể chuyển mã hóa; phân mảnh/cấp phát khác nhau tùy thao tác. |
-| Số key | Mỗi key có overhead; chia một hồ sơ thành quá nhiều key sẽ tăng chi phí. |
-| TTL và index | Metadata expiration và index tìm kiếm nếu bật đều có chi phí riêng. |
-| Dạng truy vấn | Đọc cả tài liệu hay vài trường làm thay đổi chi phí mạng và parse ở phía client. |
+| Field count and name length | Hashes repeat field names and storage structures; JSON documents also carry property keys; String JSON embeds names verbatim in text. |
+| Object/array nesting depth | JSON documents incur structural overhead; Strings keep a flat blob; Hashes require flattening or custom encoding. |
+| Long values | Can break compact Hash encodings; increases response payloads across all three approaches. |
+| Number encoding | String JSON stores text; Hashes use string/type-dependent representations; JSON documents store numbers via internal representations. |
+| Update history | Hashes may transition encodings; fragmentation/allocation varies by operation. |
+| Key count | Every key has overhead; splitting one profile into too many keys increases cost. |
+| TTL and indexes | Expiration metadata and search indexes (if enabled) each add their own cost. |
+| Query pattern | Reading full documents vs. a few fields alters network and client-side parsing cost. |
 
-Đối với 100.000 hồ sơ, không lấy số byte của **một** key nhỏ rồi nhân 100.000 làm kết luận cuối. Hãy đo nhiều mẫu đại diện, sau đó đo tổng `used_memory`, độ trễ, băng thông và heap khi chạy workload gần thực tế.
+For 100,000 profiles, do not measure the bytes of **one** small key and multiply by 100,000 as your final conclusion. Measure multiple representative samples, then measure total `used_memory`, latency, bandwidth, and heap under a realistic workload.
 
-## 11. Truy vấn theo field trên nhiều key: cần mô hình index riêng
+## 11. Querying by Field Across Many Keys: Requires a Separate Index Model
 
-Một câu hỏi khác với “đọc field `city` của key user:42” là: **“tìm tất cả user có city = Ha Noi”**.
+A different question from “read the `city` field of key `user:42`” is: **“find all users with city = Ha Noi”**.
 
-- `JSON.GET user:42 '$.city'` chỉ đọc trên **một key** đã biết.
-- `HGET user:42 city` cũng chỉ đọc một key đã biết.
-- `GET user:42` lấy blob JSON, không có chức năng truy vấn tự động trên mọi key theo trường.
+- `JSON.GET user:42 '$.city'` only reads from **one known key**.
+- `HGET user:42 city` also reads only one known key.
+- `GET user:42` fetches the JSON blob, with no automatic querying across all keys by field.
 
-Nếu server có Redis Query Engine/RediSearch phù hợp, có thể tạo index cho JSON document hoặc Hash theo schema đã khai báo. Tuy nhiên **index không xuất hiện tự động khi gọi `JSON.SET` hoặc `HSET`**; phải xác nhận khả năng search, định nghĩa index, prefix, trường cần đánh chỉ số, bộ nhớ và chiến lược cập nhật.
+If the server has a suitable Redis Query Engine/RediSearch, you can create an index for JSON documents or Hashes according to a declared schema. However, **an index does not appear automatically when calling `JSON.SET` or `HSET`**; you must verify search capability, define the index, prefixes, indexed fields, memory, and update strategy.
 
-Nếu môi trường không có search/index trong Redis, lựa chọn khác là duy trì thêm một chỉ mục phụ theo nghiệp vụ, ví dụ Set chứa user IDs theo thành phố, hoặc truy vấn nguồn dữ liệu chính (SQL/search service). Chỉ mục phụ phải có quy trình cập nhật và khôi phục nhất quán; **không** dùng `KEYS user:*` rồi `GET/HGET` từng key để lọc trên đường request production.
+If the environment lacks Redis search/indexing, alternatives include maintaining a secondary index per business logic (such as a Set of user IDs per city) or querying the primary data store (SQL/search service). Secondary indexes require consistent update and recovery procedures; **do not** run `KEYS user:*` and then `GET/HGET` each key to filter on a production request path.
 
-## 12. Chọn kiểu lưu theo truy vấn chủ đạo
+## 12. Choosing Storage Format by Primary Query Pattern
 
-### Trường hợp A — Cache DTO đọc/ghi nguyên khối
+### Case A — Whole-object DTO cache
 
-**Tình huống:** Java API lấy hồ sơ sản phẩm từ database, cache 5 phút; request chủ yếu lấy cả đối tượng, thỉnh thoảng invalidation toàn bộ.
+**Scenario:** a Java API fetches product profiles from the database and caches them for 5 minutes; requests mostly retrieve the entire object, with occasional full invalidations.
 
-**Khuyến nghị ban đầu:** **String chứa JSON** với `SET key json EX 300` có thể là lựa chọn đơn giản. Redis không cần biết cấu trúc nội bộ; ứng dụng dùng chung serializer với API. Nếu tài liệu khổng lồ hoặc tỷ lệ hit rất cao, cần đo băng thông và heap.
+**Initial recommendation:** **String containing JSON** with `SET key json EX 300` can be a simple choice. Redis does not need to understand internal structure; the application shares the serializer with the API. If documents are huge or hit rates are very high, measure bandwidth and heap.
 
-### Trường hợp B — Một nhóm trường phẳng, đọc/cập nhật độc lập
+### Case B — A set of flat fields read/updated independently
 
-**Tình huống:** session nội bộ có `userId`, `status`, `lastSeen`, `requestCount`; server thường `HGET status` và `HINCRBY requestCount`.
+**Scenario:** an internal session holds `userId`, `status`, `lastSeen`, `requestCount`; the server frequently runs `HGET status` and `HINCRBY requestCount`.
 
-**Khuyến nghị ban đầu:** **Hash**, vì phù hợp với cập nhật field phẳng, lệnh số nguyên trên server và khả năng lưu gọn các field nhỏ. Chú ý toàn bộ Hash cùng TTL key và quy ước giá trị số/Boolean bằng chuỗi.
+**Initial recommendation:** **Hash**, because it fits flat field updates, server-side integer increments, and compact storage of small fields. Note that the entire Hash shares one key TTL and numeric/Boolean values follow string conventions.
 
-### Trường hợp C — Đối tượng có nhiều nested object/array, cập nhật từng phần
+### Case C — Objects with deep nested objects/arrays and partial updates
 
-**Tình huống:** giỏ hàng có array items, object địa chỉ, nhiều phần tử cần thêm/xóa mà không muốn client viết lại toàn bộ document.
+**Scenario:** a shopping cart has an items array and address object, with items added/removed frequently without wanting the client to rewrite the whole document.
 
-**Khuyến nghị ban đầu:** **JSON document** nếu hạ tầng hỗ trợ và chi phí phù hợp. Các lệnh thao tác đường dẫn/mảng giúp giảm logic parse/rewrite ở Java. Cần đo chi phí cập nhật mảng lớn, kiểm thử điều kiện đồng thời và xác định index có thật sự cần thiết hay không.
+**Initial recommendation:** **JSON document** if infrastructure supports it and cost fits. Path/array commands reduce parse/rewrite logic in Java. Measure large-array update costs, test concurrency conditions, and decide whether indexing is genuinely needed.
 
-### Trường hợp D — Bộ đếm/cờ có lưu lượng rất cao
+### Case D — Very high-throughput counters/flags
 
-**Tình huống:** hàng trăm request/giây chỉ tăng `views` của một sản phẩm.
+**Scenario:** hundreds of requests/second only increment `views` on a product.
 
-**Khuyến nghị ban đầu:** cân nhắc **Hash với `HINCRBY`** hoặc **String số với `INCR`** nếu chỉ là một bộ đếm. Không bắt buộc đặt bộ đếm bên trong một JSON blob; nếu phải giữ đồng bộ giữa counter và document, thiết kế rõ độ trễ nhất quán hay cơ chế hợp nhất.
+**Initial recommendation:** consider **Hash with `HINCRBY`** or **numeric String with `INCR`** if it is purely a counter. Do not force counters inside a JSON blob; if synchronization between counters and documents is needed, explicitly design consistency lag or reconciliation mechanisms.
 
-### Trường hợp E — Dữ liệu bền vững cần tìm kiếm phức tạp
+### Case E — Durable data requiring complex search
 
-**Tình huống:** cần lọc đa điều kiện, join, audit và transaction trên nhiều thực thể.
+**Scenario:** multi-condition filtering, joins, auditing, and transactions across multiple entities.
 
-**Khuyến nghị:** Redis có thể làm cache/index bổ trợ, không mặc định thay database chính. Chọn mô hình của hệ thống nguồn làm cơ sở; xác định tính nhất quán, TTL, replication, persistence, khôi phục và cách rebuild cache/index khi có lỗi.
+**Recommendation:** Redis can serve as an auxiliary cache/index, not a default replacement for the primary database. Use the source system's model as the baseline; define consistency, TTL, replication, persistence, recovery, and how to rebuild caches/indexes upon failure.
 
-## 13. Java Lettuce: triển khai Hash và String JSON
+## 13. Java Lettuce: Implementing Hash and String JSON
 
-Ví dụ dưới đây dùng Lettuce cho hai lựa chọn không cần module JSON, và Jackson để serialize dữ liệu. Các dependency Lettuce/Jackson phải được thêm đúng phiên bản vào dự án; ví dụ dành cho Redis thử nghiệm.
+The example below uses Lettuce for the two approaches that do not require a JSON module, and Jackson to serialize data. Lettuce/Jackson dependencies must be added with matching versions to the project; the example targets a test Redis instance.
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -398,7 +398,7 @@ public class RedisObjectStorageExample {
         try (StatefulRedisConnection<String, String> connection = client.connect()) {
             var redis = connection.sync();
 
-            // A. String JSON: ghi và đọc nguyên cả DTO.
+            // A. String JSON: write and read the entire DTO.
             String jsonKey = "lab:profile:serialized:42";
             String jsonValue = mapper.writeValueAsString(Map.of(
                     "id", 42,
@@ -414,7 +414,7 @@ public class RedisObjectStorageExample {
                 System.out.println("JSON name=" + dto.path("name").asText());
             }
 
-            // B. Hash: thao tác từng field, value là chuỗi.
+            // B. Hash: per-field operations, values are strings.
             String hashKey = "lab:profile:hash-java:42";
             redis.hset(hashKey, Map.of(
                     "id", "42",
@@ -434,19 +434,19 @@ public class RedisObjectStorageExample {
 }
 ```
 
-Điểm cần lưu ý:
+Key notes:
 
-- Ví dụ dùng `Map.of`/Java hiện đại và API Lettuce tương ứng; chỉnh theo phiên bản JDK và thư viện thực tế.
-- **String JSON:** thao tác `setex` gắn TTL cùng ghi giá trị. `ObjectMapper` bảo toàn cấu trúc JSON theo kiểu dữ liệu Java khi tuần tự hóa.
-- **Hash:** `hset` rồi `expire` là hai lệnh riêng; nếu tiến trình chết giữa hai lệnh, key có thể chưa được gắn TTL. Với yêu cầu bắt buộc, dùng quy trình khởi tạo/giao dịch/script phù hợp.
-- `hincrby` phù hợp bộ đếm nguyên; `active` ở Hash chỉ là chuỗi `"true"`, phải được giải mã theo schema ứng dụng.
-- Trên production, dùng cấu hình TLS, ACL, timeout, connection pool và chính sách retry; không tạo client kết nối mới cho mỗi HTTP request.
+- The example uses `Map.of`/modern Java and corresponding Lettuce APIs; adjust to your actual JDK and library versions.
+- **String JSON:** `setex` attaches TTL together with writing the value. `ObjectMapper` preserves JSON structure according to Java data types during serialization.
+- **Hash:** `hset` followed by `expire` are two separate commands; if the process crashes between them, the key may be left without a TTL. For strict requirements, use an appropriate initialization flow/transaction/script.
+- `hincrby` fits integer counters; `active` in a Hash is just the string `"true"`, which must be decoded according to the application schema.
+- In production, configure TLS, ACLs, timeouts, connection pooling, and retry policies; do not create a new client connection per HTTP request.
 
-### Khi Java cần RedisJSON
+### When Java needs RedisJSON
 
-Các Java client hoặc thư viện bổ trợ có thể cung cấp API cho `JSON.SET`, `JSON.GET` hoặc lệnh mở rộng. Không nên tự giả định mọi `RedisCommands` đều có phương thức `jsonSet` cùng chữ ký. Hãy kiểm tra thư viện/module, schema JSONPath và cách parse phản hồi; có thể dùng API hỗ trợ RedisJSON hoặc cơ chế gửi custom command được thư viện cho phép.
+Java clients or add-on libraries may provide APIs for `JSON.SET`, `JSON.GET`, or extended commands. Do not assume every `RedisCommands` implementation has a `jsonSet` method with the same signature. Check the library/module, JSONPath schema, and response parsing; you can use a RedisJSON-capable API or the library's custom command dispatch mechanism.
 
-Thiết kế Java nên ẩn lựa chọn storage sau repository/service interface:
+Java design should hide the storage choice behind a repository/service interface:
 
 ```java
 public interface ProfileCache {
@@ -456,43 +456,43 @@ public interface ProfileCache {
 }
 ```
 
-Interface trên chỉ là ví dụ về ranh giới thiết kế, không phải khẳng định cả ba backend triển khai hoàn toàn giống nhau. Khi dịch vụ cần tăng số đếm hoặc thêm array element, nên thiết kế method **theo nghiệp vụ**, để một bản triển khai Hash/JSON có thể dùng lệnh nguyên tử thích hợp; không ép mọi backend vào chiến lược `GET` rồi `SET`.
+The interface above is merely an example of a design boundary, not a claim that all three backends implement things identically. When a service needs to increment a counter or append an array element, design methods **by business operation** so a Hash/JSON implementation can use appropriate atomic commands; do not force every backend into a `GET` then `SET` strategy.
 
-## 14. Chuyển đổi giữa ba mô hình mà không gây mất dữ liệu
+## 14. Migrating Between the Three Models Without Data Loss
 
-Không nên chuyển kiểu dữ liệu của key đang được nhiều phiên bản ứng dụng cùng đọc mà không có kế hoạch. Một key Hash không thể đột ngột được `GET` như String; một key String không thể được `HGET`; một key JSON document cần lệnh JSON tương ứng.
+Do not switch the data type of a key actively read by multiple application versions without a plan. A Hash key cannot suddenly be `GET` as a String; a String key cannot be `HGET`; a JSON document key requires corresponding JSON commands.
 
-Quy trình chuyển đổi nên có các bước:
+A migration plan should include these steps:
 
-1. **Kiểm kê cách truy cập:** những nơi đang `GET`, `HGET`, `JSON.GET`, cập nhật đồng thời và xử lý TTL.
-2. **Định nghĩa schema đích:** kiểu giá trị, quy ước `null`, trường thiếu, số nguyên/số thực, tên field/path và kiểu array.
-3. **Tạo namespace/version key mới:** ví dụ `profile:v2:user:42`, tránh ghi đè key kiểu cũ khi còn client sử dụng.
-4. **Backfill có kiểm soát:** đọc dữ liệu cũ và chuyển đổi, giới hạn tốc độ, ghi nhận lỗi JSON không hợp lệ, field thiếu hoặc trùng logic.
-5. **Duy trì cập nhật đúng:** tạm thời dual-write hoặc đổi đường ghi theo thứ tự an toàn; đo độ lệch dữ liệu giữa hai mô hình.
-6. **Chuyển đường đọc:** thử nghiệm theo nhóm nhỏ, có fallback và cơ chế rollback.
-7. **Kiểm tra TTL và memory:** key mới phải có chính sách hết hạn riêng; không để dữ liệu tạm trở thành vĩnh viễn.
-8. **Dọn key cũ sau khi hết thời gian chuyển đổi:** chỉ xóa khi chắc các consumer cũ đã ngừng dùng và dữ liệu được xác minh.
+1. **Inventory access patterns:** where `GET`, `HGET`, `JSON.GET`, concurrent updates, and TTL are handled.
+2. **Define the target schema:** value types, `null` conventions, missing fields, integers/floats, field/path names, and array types.
+3. **Create a new key namespace/version:** e.g., `profile:v2:user:42`, avoiding overwriting keys of the old type while legacy clients are still active.
+4. **Controlled backfill:** read legacy data and convert it, rate-limit the job, and log invalid JSON, missing fields, or logical duplicates.
+5. **Maintain consistent updates:** temporarily dual-write or switch write paths in a safe order; measure data drift between the two models.
+6. **Switch read paths:** roll out gradually in small cohorts, with fallback and rollback mechanisms.
+7. **Verify TTL and memory:** new keys must have their own expiration policy; do not let temporary data become permanent.
+8. **Clean up legacy keys after the migration window:** delete only after confirming old consumers have stopped and data is verified.
 
-Đặc biệt khi chuyển **Hash → JSON document**, một field `active="false"` phải được chuyển thành Boolean `false` nếu schema đích yêu cầu, không phải chuỗi `"false"`. Khi chuyển **String JSON → Hash**, một array `tags` không thể đưa nguyên vào Hash rồi giả định `HGET tags` trả một array kiểu Redis; phải thống nhất cách encode.
+In particular, when migrating **Hash → JSON document**, a field `active="false"` must be converted to Boolean `false` if the target schema requires it, not the string `"false"`. When migrating **String JSON → Hash**, an array `tags` cannot simply be put directly into a Hash and expected to return a Redis array from `HGET tags`; agree on the encoding beforehand.
 
-## 15. Vận hành: chẩn đoán lỗi và giới hạn
+## 15. Operations: Troubleshooting Errors and Limitations
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| `JSON.SET` báo `unknown command`. | Server không có khả năng JSON hoặc lệnh bị giới hạn. | Kiểm tra `COMMAND INFO JSON.SET`, bản phân phối và ACL. |
-| `HGET` trên String chứa JSON báo `WRONGTYPE`. | Redis chỉ thấy kiểu String, không phải Hash. | Dùng `GET` rồi parse hoặc chuyển mô hình dữ liệu có kế hoạch. |
-| `JSON.GET '$.name'` trả mảng thay vì chuỗi. | JSONPath trả tập kết quả khớp đường dẫn. | Parse theo cú pháp path và kiểu phản hồi của RedisJSON đang chạy. |
-| `JSON.SET` với chuỗi tên người dùng thất bại. | Dữ liệu value không phải literal JSON hợp lệ. | Truyền JSON string có dấu nháy JSON, ví dụ `'"An"'`. |
-| Hai request cùng sửa blob JSON làm mất một thay đổi. | Chuỗi `GET` → parse → `SET` không nguyên tử. | Chọn cập nhật field/JSONPath hoặc WATCH/script thích hợp. |
-| Bộ đếm trong Hash không tăng. | Field không chứa chuỗi số nguyên hợp lệ. | Kiểm tra schema và `HINCRBY`, không dùng trực tiếp field JSON phức tạp. |
-| Cache String JSON không tự hết hạn sau lần ghi lại. | `SET` thường xóa TTL cũ khi ghi đè. | Dùng `SET ... EX/PX` hoặc `KEEPTTL` khi thích hợp. |
-| Hash không tự mất dù ứng dụng có gọi `HSET`. | `HSET` không tự tạo TTL key. | Kiểm tra `TTL`, chiến lược khởi tạo và lỗi giữa các lệnh. |
-| Đổi từ Hash sang JSON document làm bộ nhớ tăng. | Overhead cấu trúc, hình dạng dữ liệu và phiên bản khác nhau. | Đo `MEMORY USAGE` trên dữ liệu đại diện, không giả định JSON luôn gọn. |
-| Không tìm được tất cả key có field `city`. | Lệnh đọc theo key không phải công cụ search toàn keyspace. | Dùng index/search được hỗ trợ hoặc nguồn dữ liệu có chỉ mục. |
-| Cluster có một key JSON rất nóng. | Tất cả dữ liệu của một key nằm trên một hash slot. | Chia theo thực thể/tenant khi phù hợp; cân bằng tải và ngữ nghĩa truy vấn. |
-| Tái tạo DTO từ Hash ra sai kiểu. | Hash lưu chuỗi value, thiếu schema kiểu JSON. | Khai báo quy ước parse rõ ràng và kiểm thử các trường null/Boolean/number. |
+| `JSON.SET` reports `unknown command`. | Server lacks JSON capability or command is restricted. | Check `COMMAND INFO JSON.SET`, distribution, and ACLs. |
+| `HGET` on String containing JSON reports `WRONGTYPE`. | Redis sees String type, not Hash. | Use `GET` and parse, or migrate data models with a plan. |
+| `JSON.GET '$.name'` returns an array instead of a string. | JSONPath returns a set of matching results. | Parse according to the path syntax and response type of the running RedisJSON version. |
+| `JSON.SET` with a user name string fails. | Value payload is not a valid JSON literal. | Pass a JSON string with JSON quotes, e.g., `'"An"'`. |
+| Two requests modifying a JSON blob lose one update. | `GET` → parse → `SET` sequence is non-atomic. | Choose field/JSONPath updates or appropriate WATCH/scripts. |
+| Counter in Hash fails to increment. | Field does not hold a valid integer string. | Check schema and `HINCRBY`; do not use complex JSON fields directly. |
+| String JSON cache stops expiring after rewrite. | Standard `SET` clears prior TTL on overwrite. | Use `SET ... EX/PX` or `KEEPTTL` when appropriate. |
+| Hash never expires even though the app calls `HSET`. | `HSET` does not automatically set a key TTL. | Inspect `TTL`, initialization strategy, and errors between commands. |
+| Switching from Hash to JSON document increases memory. | Structural overhead, data shape, and versions differ. | Measure `MEMORY USAGE` on representative data; never assume JSON is always smaller. |
+| Cannot find all keys with field `city`. | Key-lookup commands are not full-keyspace search tools. | Use supported index/search or an indexed data store. |
+| Cluster has a very hot JSON key. | All data for one key resides on a single hash slot. | Shard by entity/tenant where appropriate; balance load and query semantics. |
+| Reconstructing DTO from Hash yields wrong types. | Hash stores string values, lacking JSON type schema. | Declare explicit parsing conventions and test null/Boolean/number fields. |
 
-### Đọc số liệu đo mà không tự tạo tải lớn
+### Reading metrics without creating heavy load
 
 ```redis
 INFO memory
@@ -501,57 +501,57 @@ TTL lab:profile:string:42
 MEMORY USAGE lab:profile:string:42
 ```
 
-`INFO commandstats` là số liệu tổng hợp theo lệnh của server, không thay thế đo độ trễ một API Java thực tế. `MEMORY USAGE` trên vài key mẫu có ích để xác định xu hướng; tránh chạy chẩn đoán quy mô lớn hoặc quét tất cả key ngay trên production khi chưa đánh giá tải.
+`INFO commandstats` provides server-wide aggregate metrics per command, not a replacement for measuring real Java API latency. `MEMORY USAGE` on a few sample keys helps identify trends; avoid running large-scale diagnostics or scanning all keys directly in production without assessing load first.
 
-## 16. Bài thực hành lựa chọn mô hình
+## 16. Model Selection Exercises
 
-### Bài A — Cùng một hồ sơ lưu theo ba cách
+### Exercise A — Same Profile Stored Three Ways
 
-1. Trên Redis có khả năng JSON, tạo `lab:profile:json:42` bằng `JSON.SET` và dùng `JSON.GET '$.stats.views'`.
-2. Tạo `lab:profile:hash:42` bằng `HSET`, xem `HGET views` và tăng bằng `HINCRBY`.
-3. Tạo `lab:profile:string:42` bằng `SET ... EX 300`, rồi `GET` và kiểm tra `TYPE`.
-4. Ghi lại `MEMORY USAGE`, số byte truyền khi chỉ đọc `views`, số lệnh phải dùng và trạng thái TTL.
-5. Nếu server không hỗ trợ JSON, ghi rõ **không thực hiện được phần 1**; không giả kết quả.
+1. On a JSON-capable Redis, create `lab:profile:json:42` with `JSON.SET` and run `JSON.GET '$.stats.views'`.
+2. Create `lab:profile:hash:42` with `HSET`, inspect `HGET views`, and increment with `HINCRBY`.
+3. Create `lab:profile:string:42` with `SET ... EX 300`, then `GET` and check `TYPE`.
+4. Record `MEMORY USAGE`, bytes transferred when reading only `views`, number of commands needed, and TTL state.
+5. If the server does not support JSON, explicitly note **Part 1 could not be performed**; do not fabricate results.
 
-Giải thích vì sao một Hash chỉ lưu `views="10"` không hoàn toàn cùng schema với JSON document có `stats.views = 10`, và vì sao phép so sánh bộ nhớ phải tính đến cách biểu diễn thực tế.
+Explain why a Hash storing only `views="10"` does not share the exact same schema as a JSON document with `stats.views = 10`, and why memory comparisons must account for actual representations.
 
-### Bài B — Tình huống mất cập nhật
+### Exercise B — Lost Update Scenario
 
-Giả sử hai request đọc một String JSON có `views=10`, cả hai cùng ghi `views=11`. Hãy vẽ timeline và đề xuất hai cách giải quyết:
+Suppose two requests read a String JSON with `views=10`, and both write `views=11`. Draw the timeline and propose two solutions:
 
-- Dùng một trường số Hash với `HINCRBY`, hoặc đường dẫn số trong JSON document với `JSON.NUMINCRBY`.
-- Nếu bắt buộc giữ String JSON, dùng optimistic locking như `WATCH`/`MULTI`/`EXEC` và retry có giới hạn.
+- Using a numeric Hash field with `HINCRBY`, or a numeric path in a JSON document with `JSON.NUMINCRBY`.
+- If String JSON must be kept, using optimistic locking such as `WATCH`/`MULTI`/`EXEC` with bounded retries.
 
-Giải thích vì sao `SET` nguyên tử không đủ ngăn lost update.
+Explain why atomic `SET` alone is not enough to prevent lost updates.
 
-### Bài C — Bộ nhớ và kích thước dữ liệu
+### Exercise C — Memory and Data Size
 
-Với 100.000 hồ sơ, mỗi hồ sơ có 8 trường phẳng ngắn và một array `recentPurchases` khoảng 50 phần tử:
+With 100,000 profiles, each having 8 short flat fields and a `recentPurchases` array of about 50 elements:
 
-- Nêu chiến lược lưu bằng JSON document, Hash hoặc String JSON.
-- Chỉ ra trường nào có thể khiến Hash phải nhúng một blob JSON phụ.
-- Đề xuất một bài đo với `MEMORY USAGE` và thời gian truy cập cho ba kiểu workload: đọc toàn bộ, cập nhật lượt xem, thêm một phần tử vào array.
-- Giải thích vì sao tối ưu một tiêu chí (RAM) có thể làm xấu tiêu chí khác (CPU, băng thông, độ phức tạp ứng dụng).
+- Outline storage strategies using JSON document, Hash, or String JSON.
+- Identify which field could force a Hash to embed an auxiliary JSON blob.
+- Propose a benchmark using `MEMORY USAGE` and access time for three workloads: full read, increment views, append one element to the array.
+- Explain why optimizing one metric (RAM) can worsen others (CPU, bandwidth, application complexity).
 
-### Bài D — Cache có TTL và migrate
+### Exercise D — Cache with TTL and Migration
 
-Một dịch vụ chuyển cache profile từ String JSON sang Hash, trong lúc vẫn còn hai phiên bản ứng dụng chạy đồng thời. Hãy xây kế hoạch key version, backfill, TTL, dual-write, cutover, theo dõi tỷ lệ miss, rollback và xóa key cũ. Xác định rủi ro khi dùng cùng tên key và gọi `HSET` lên một key đang chứa String.
+A service migrates profile caching from String JSON to Hash while two application versions run concurrently. Build a plan covering key versioning, backfill, TTL, dual-write, cutover, miss-rate monitoring, rollback, and old key cleanup. Identify the risk of reusing the same key name and calling `HSET` on a key currently holding a String.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Redis String chứa JSON có tự hỗ trợ `JSON.GET` hoặc JSONPath không? Điều kiện nào phải thỏa để dùng `JSON.SET`?
-2. Vì sao `active="true"` trong Hash không có cùng kiểu dữ liệu với Boolean `true` trong JSON document?
-3. Khi nào `HINCRBY` là lựa chọn đơn giản hơn việc cập nhật một blob JSON?
-4. Tại sao String JSON có thể phù hợp với cache DTO nhưng không phù hợp với bộ đếm cập nhật dày đặc?
-5. `JSON.GET '$.name'` có thể trả hình dạng kết quả nào, và vì sao Java client phải chú ý JSONPath?
-6. Ba mô hình có tự tạo index tìm kiếm theo field trên toàn bộ keyspace không?
-7. Vì sao `SET` ghi đè String JSON cần được xem lại TTL?
-8. Một tài liệu JSON hay Hash bị chia ra nhiều primary Redis Cluster theo field không?
-9. Vì sao không thể kết luận JSON document luôn dùng ít RAM hơn Hash/chuỗi JSON?
-10. Nếu phải chuyển kiểu lưu khi ứng dụng đang phục vụ, cần tránh rủi ro gì về key type, schema và cache consistency?
+1. Does a Redis String containing JSON automatically support `JSON.GET` or JSONPath? What conditions must be met to use `JSON.SET`?
+2. Why does `active="true"` in a Hash not have the same data type as Boolean `true` in a JSON document?
+3. When is `HINCRBY` a simpler choice than updating a JSON blob?
+4. Why can String JSON fit whole-DTO caching yet be unsuitable for high-frequency counters?
+5. What result shape can `JSON.GET '$.name'` return, and why must the Java client pay attention to JSONPath?
+6. Do the three models automatically create per-field search indexes across the entire keyspace?
+7. Why does overwriting String JSON with `SET` require reviewing TTL?
+8. Is a JSON document or Hash split across multiple Redis Cluster primaries by field?
+9. Why can't you conclude that JSON documents always use less RAM than Hash/String JSON?
+10. If you must change storage formats while the application is serving traffic, what risks around key type, schema, and cache consistency must be avoided?
 
-## 17. Kết luận
+## 17. Conclusion
 
-**JSON document** là lựa chọn đáng cân nhắc khi máy chủ Redis hỗ trợ JSON và ứng dụng có đối tượng lồng nhau cần thao tác từng phần. **Redis Hash** thường hợp với các thuộc tính phẳng, cập nhật độc lập, bộ đếm và các key nhỏ cần tối ưu bộ nhớ. **Redis String chứa JSON** đơn giản cho cache nguyên DTO, nhưng việc cập nhật từng field thường đòi đọc–sửa–ghi toàn bộ và cần bảo vệ đồng thời.
+A **JSON document** is worth considering when the Redis server supports JSON and the application has nested objects needing partial updates. A **Redis Hash** generally fits flat attributes, independent updates, counters, and small keys where memory efficiency matters. A **Redis String containing JSON** is simple for caching whole DTOs, though per-field updates usually require read–modify–write of the whole value and concurrency protection.
 
-Không nên quyết định chỉ dựa vào tên cấu trúc dữ liệu. Hãy bắt đầu từ **truy vấn và cập nhật thực tế**, kiểm tra tính sẵn có của JSON/Query Engine, xác định TTL/key namespace, đồng thời đo bộ nhớ, chi phí mạng, CPU parse và độ trễ Java. Một mô hình tốt phải đáp ứng tính đúng đắn của nghiệp vụ trước, sau đó mới tối ưu hiệu năng và tài nguyên theo dữ liệu đại diện.
+Do not decide based solely on data structure names. Start from **actual queries and updates**, verify JSON/Query Engine availability, define TTL/key namespaces, and measure memory, network cost, parsing CPU, and Java latency. A good model must satisfy business correctness first, then optimize performance and resource usage against representative data.

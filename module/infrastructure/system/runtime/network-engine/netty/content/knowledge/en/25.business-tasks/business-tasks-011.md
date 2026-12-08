@@ -1,79 +1,79 @@
-# Giới hạn hệ thống phụ thuộc bằng semaphore hoặc pool hữu hạn trong Netty
+# Bounding Downstream Dependencies with Semaphores or Finite Pools in Netty
 
-## 1. Vì sao Netty không nên gửi vô hạn tác vụ xuống hệ thống phụ thuộc?
+## 1. Why Netty should not send unbounded tasks to downstream dependencies
 
-Trong module `RUNTIME_NETWORK_ENGINE_NETTY`, chúng ta xây dựng client/server bất đồng bộ với Netty, hiểu `EventLoop`, `Channel`, pipeline handler, codec TCP/UDP, đồng thời luyện quản lý `ByteBuf`, reference counting, backpressure, TLS và kiểm thử bằng `EmbeddedChannel`. Một điểm quan trọng của tác vụ nghiệp vụ là: **server nhận request rất nhanh không có nghĩa database, API thanh toán hoặc dịch vụ nội bộ phía sau cũng xử lý được nhanh như vậy**.
+In the `RUNTIME_NETWORK_ENGINE_NETTY` module, we build asynchronous clients/servers with Netty, understand `EventLoop`, `Channel`, pipeline handlers, TCP/UDP codecs, and practice managing `ByteBuf`, reference counting, backpressure, TLS, and testing with `EmbeddedChannel`. A crucial aspect of business tasks is: **a server receiving requests very fast does not mean the database, payment API, or internal backend service can process them just as fast**.
 
-Ví dụ, server WebSocket nhận 2.000 yêu cầu/giây, nhưng một API tra cứu bên ngoài chỉ có thể duy trì khoảng 80 yêu cầu đồng thời mà vẫn đáp ứng thời hạn. Nếu mỗi request được đẩy thẳng vào một `ExecutorService` có queue không giới hạn, số task chờ có thể tăng nhanh. Kết quả là:
+For example, a WebSocket server receives 2,000 requests/second, while an external lookup API can sustain only ~80 concurrent requests while meeting its latency SLA. If every request goes straight into an `ExecutorService` with an unbounded queue, pending tasks pile up rapidly. The consequences are:
 
-- Dùng nhiều heap/direct memory để giữ request, buffer, callback và các object chờ.
-- Tăng độ trễ p95/p99 vì request phải chờ trong queue trước khi thực sự chạy.
-- Khi downstream chậm hơn, server tiếp tục nhận thêm request, kéo dài thời gian phục hồi.
-- Retry đồng loạt có thể làm downstream quá tải nặng hơn.
-- Một nhóm client hoặc một loại nghiệp vụ chiếm hết công suất của dịch vụ khác.
+- Consuming large amounts of heap/direct memory to hold requests, buffers, callbacks, and queued objects.
+- Rising p95/p99 latency because requests wait in queues before actually starting.
+- When downstream slows down further, the server keeps accepting more requests, prolonging recovery time.
+- Synchronized retries can overload downstream even harder.
+- One client group or one business workload starves the capacity of other services.
 
-Giải pháp nền tảng là đặt một **giới hạn tài nguyên có kiểm soát (bulkhead/concurrency limit)** ngay trước khi truy cập hệ thống phụ thuộc:
+The foundational solution is placing a **controlled resource limit (bulkhead/concurrency limit)** right before accessing a downstream dependency:
 
-1. Với API bất đồng bộ: dùng `Semaphore.tryAcquire()` để giới hạn số lời gọi thực sự đang diễn ra.
-2. Với SDK blocking: đưa công việc sang **pool hữu hạn** với số thread, số task chờ và chính sách từ chối rõ ràng.
-3. Với mọi phương án: có quota per-channel/global, timeout, cleanup, tín hiệu quá tải và metric.
+1. With asynchronous APIs: use `Semaphore.tryAcquire()` to bound the number of actually active calls.
+2. With blocking SDKs: offload work to a **bounded pool** with explicit thread counts, queue capacity, and rejection policy.
+3. For every approach: enforce per-channel/global quotas, timeouts, cleanup, overload signals, and metrics.
 
-**Mục tiêu bài học:** xây dựng các bất biến và cách triển khai để khi downstream chậm, Netty **giảm hoặc từ chối tải đúng lúc**, thay vì giữ bộ đệm/tác vụ tăng vô hạn hoặc chặn `EventLoop`.
+**Lesson goal:** establish invariants and implementations so that when downstream slows down, Netty **throttles or rejects load promptly**, rather than letting buffers/tasks grow unboundedly or blocking the `EventLoop`.
 
-## 2. Phân biệt concurrency limit, queue limit và rate limit
+## 2. Distinguishing concurrency limit, queue limit, and rate limit
 
-Ba giới hạn giải quyết các vấn đề khác nhau:
+Three limits solve different problems:
 
-| Cơ chế | Giới hạn cái gì? | Ví dụ | Không tự giải quyết |
+| Mechanism | What it bounds | Example | What it does not solve alone |
 | --- | --- | --- | --- |
-| **Concurrency limit** | Số thao tác đang chiếm tài nguyên downstream | Tối đa 16 lời gọi DB đồng thời | Tốc độ tạo request/giây và queue trước semaphore |
-| **Queue limit** | Số request đã nhận nhưng chưa được xử lý | Chỉ cho tối đa 64 task chờ | Tổng lượng dữ liệu nếu mỗi request rất lớn |
-| **Rate limit** | Số lần bắt đầu yêu cầu trong một cửa sổ thời gian | 200 request/giây | Số lời gọi đồng thời khi latency tăng |
-| **Per-client/tenant quota** | Mức tải của một nguồn cụ thể | Mỗi channel tối đa 4 request in-flight | Tổng tải của nhiều channel |
-| **Deadline/timeout** | Thời gian một request được phép tồn tại theo hợp đồng | 2 giây để phản hồi | Việc tác vụ phía sau đã thực sự dừng hay chưa |
+| **Concurrency limit** | Number of operations actively occupying downstream resources | Max 16 concurrent DB calls | Request creation rate/s and queuing before the semaphore |
+| **Queue limit** | Number of accepted requests not yet executing | Allow at most 64 waiting tasks | Total data volume if each request is huge |
+| **Rate limit** | Number of request starts within a time window | 200 requests/second | Concurrent in-flight calls when latency rises |
+| **Per-client/tenant quota** | Load from one specific source | Max 4 in-flight requests per channel | Aggregate load across many channels |
+| **Deadline/timeout** | Maximum lifetime permitted per contract | 2 seconds to respond | Whether the backend work actually stopped |
 
-Ví dụ: downstream xử lý 100 request/giây khi ổn định. Nếu thời gian xử lý tăng từ 100 ms lên 1 giây, cùng lưu lượng đầu vào tạo ra số request đồng thời lớn hơn nhiều. **Rate limit không đủ để bảo vệ concurrency** khi độ trễ biến động.
+Example: downstream processes 100 requests/second in steady state. If processing latency climbs from 100 ms to 1 second, the same arrival rate produces far more concurrent requests. **Rate limiting alone does not protect concurrency** when latency fluctuates.
 
-Công thức gần đúng theo định luật Little trong trạng thái ổn định:
+Approximation from Little's Law in steady state:
 
 ```text
 L ≈ λ × W
 
-L = số request đang ở trong hệ thống trung bình
-λ = thông lượng hoàn tất (request/giây)
-W = thời gian lưu trong hệ thống trung bình (giây)
+L = average requests in the system
+λ = completion throughput (requests/second)
+W = average time in the system (seconds)
 
-Ví dụ: 150 req/s × 0,20 s = khoảng 30 request đồng thời.
+Example: 150 req/s × 0.20 s ≈ 30 concurrent requests.
 ```
 
-Đây là công cụ suy luận công suất, **không phải lý do để đặt semaphore bằng đúng giá trị tính được**. Cần tính dự phòng cho tải đột biến, phân bố latency dài đuôi, bão hòa downstream và các quota nội bộ. Phải đo với workload thực.
+This is a capacity reasoning tool, **not a reason to set the semaphore equal to the exact calculated value**. Leave headroom for traffic bursts, long-tail latency distributions, downstream saturation, and internal quotas. Always measure under realistic workloads.
 
-## 3. Con đường một request nghiệp vụ đi qua Netty
+## 3. Path of a business request through Netty
 
 ```mermaid
 flowchart LR
-    C["Client TCP/WSS"] --> N["Netty decoder<br/>Channel EventLoop"]
-    N --> A{"Kiểm tra quota<br/>và admission"}
-    A -->|"Hết chỗ"| R["BUSY / retry-later<br/>hoặc từ chối"]
-    A -->|"Được nhận"| B["Tác vụ downstream<br/>async client / worker pool"]
+    C["TCP/WSS Client"] --> N["Netty decoder<br/>Channel EventLoop"]
+    N --> A{"Check quota<br/>and admission"}
+    A -->|"No capacity"| R["BUSY / retry-later<br/>or reject"]
+    A -->|"Admitted"| B["Downstream task<br/>async client / worker pool"]
     B --> D["DB / REST API / cache"]
     D --> B
-    B --> E["Callback về EventLoop<br/>hoàn tất response"]
-    E --> W{"Channel còn active<br/>và writable?"}
-    W -->|Có| O["Gửi response"]
-    W -->|Không| X["Đóng / bỏ response<br/>theo chính sách"]
+    B --> E["Callback to EventLoop<br/>complete response"]
+    E --> W{"Channel active<br/>and writable?"}
+    W -->|Yes| O["Send response"]
+    W -->|No| X["Close / discard response<br/>per policy"]
 ```
 
-Ranh giới quan trọng nằm ở **admission**: không nên tạo ra hàng nghìn future, task hay `ByteBuf` trước rồi mới kiểm tra semaphore. Khi tải vượt ngân sách, từ chối hoặc giảm nhu cầu **trước** khi cấp phát những tài nguyên đắt tiền.
+The critical boundary is **admission**: do not allocate thousands of futures, tasks, or `ByteBuf`s first and check the semaphore afterward. When load exceeds budget, reject or shed demand **before** allocating expensive resources.
 
-Với request-response trên một TCP connection, hãy xác định liệu protocol có yêu cầu phản hồi **đúng thứ tự request** hay chấp nhận completion ngoài thứ tự kèm request ID. Mẫu trong bài này minh họa các request độc lập, response được ghép bằng ID ứng dụng nếu cần; nó **không mặc nhiên bảo toàn thứ tự response** khi downstream chạy song song.
+For request-response over one TCP connection, decide whether the protocol requires responses **in request order** or permits out-of-order completion paired by request ID. The pattern in this lesson demonstrates independent requests correlated via application IDs if needed; it **does not preserve response order automatically** when downstream runs in parallel.
 
-## 4. Những điều tuyệt đối không làm trên EventLoop
+## 4. Things you must never do on the EventLoop
 
-Một `EventLoop` phục vụ I/O và handler của nhiều channel. Chặn một callback khiến mọi channel chia sẻ EventLoop chịu độ trễ.
+An `EventLoop` serves I/O and handlers for many channels. Blocking one callback inflicts latency on every channel sharing that EventLoop.
 
 ```java
-// SAI: chặn EventLoop để đợi một permit.
+// WRONG: blocks EventLoop waiting for a permit.
 semaphore.acquire();
 try {
     String response = blockingDatabase.fetch(request);
@@ -83,110 +83,110 @@ try {
 }
 ```
 
-Đoạn trên có **hai lỗi nghiêm trọng**:
+The snippet above has **two severe bugs**:
 
-- `Semaphore.acquire()` đợi khi không còn permit: nếu gọi trên EventLoop, các channel khác không được phục vụ đúng hạn.
-- `blockingDatabase.fetch()` chạy ngay trên EventLoop: dù đã lấy permit, thao tác database vẫn có thể chặn hàng trăm mili giây hoặc vài giây.
+- `Semaphore.acquire()` blocks when no permit is free: if called on the EventLoop, other channels cannot be served on time.
+- `blockingDatabase.fetch()` executes right on the EventLoop: even after acquiring a permit, the database operation can block for hundreds of milliseconds or several seconds.
 
-Một lỗi khác thường bị bỏ qua:
+Another frequently overlooked bug:
 
 ```java
-// SAI trong EventLoop nếu executor dùng CallerRunsPolicy:
+// WRONG on EventLoop if executor uses CallerRunsPolicy:
 blockingPool.execute(() -> blockingDatabase.fetch(request));
-// Khi queue của pool đầy, CallerRunsPolicy có thể chạy task ngay trên
-// thread gọi execute() — chính là EventLoop!
+// When pool queue is full, CallerRunsPolicy can run the task right on
+// the thread calling execute() — which is the EventLoop!
 ```
 
-**Quy tắc:**
+**Rules:**
 
-- Trong handler Netty chỉ thực hiện thao tác nhanh: validate, `tryAcquire()`, enqueue có giới hạn, đặt listener.
-- Dùng API async không blocking nếu có; với SDK blocking, dùng một pool chuyên biệt.
-- Khi hết quota, **không đợi semaphore trên EventLoop**. Trả lỗi quá tải, tạm dừng nguồn phát, hoặc đưa vào một queue có giới hạn thật sự.
-- Không gọi `future.get()`, `await()` hoặc `sync()` để đợi nghiệp vụ từ EventLoop.
+- Inside Netty handlers perform only fast operations: validate, `tryAcquire()`, bounded enqueue, attach listeners.
+- Use non-blocking async APIs when available; for blocking SDKs, use a dedicated bounded pool.
+- When quota is exhausted, **never block waiting on the semaphore on the EventLoop**. Return an overload error, pause the source, or place into a genuinely bounded queue.
+- Never call `future.get()`, `await()`, or `sync()` to wait for business logic from the EventLoop.
 
-## 5. Semaphore: giới hạn số lời gọi thực sự đồng thời
+## 5. Semaphore: bounding truly concurrent calls
 
-`java.util.concurrent.Semaphore` quản lý một số lượng **permit**. Với N permit, tối đa N công việc có thể chiếm permit đồng thời nếu mọi đường đi đều tuân thủ quy tắc acquire/release.
+`java.util.concurrent.Semaphore` manages a count of **permits**. With N permits, at most N operations can hold permits concurrently provided every path obeys the acquire/release contract.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.concurrent.Semaphore;
 
-// Một limiter dùng chung cho các Channel gọi cùng downstream.
+// A shared limiter for Channels calling the same downstream.
 Semaphore paymentSlots = new Semaphore(16);
 
 if (!paymentSlots.tryAcquire()) {
-    // Không đợi, từ chối ngay hoặc báo server đang quá tải.
+    // Do not wait; reject immediately or signal server overload.
     return;
 }
 
 try {
-    // Bắt đầu một lời gọi xuống payment service.
+    // Start one call to the payment service.
 } finally {
-    // Chỉ release sau khi lời gọi thật sự kết thúc.
+    // Only release after the call has genuinely ended.
     paymentSlots.release();
 }
 ```
 
-Đây là **mẫu tư duy**, không phải ví dụ hoàn chỉnh cho lời gọi bất đồng bộ: nếu đặt `release()` ngay sau khi khởi tạo asynchronous request trong `finally`, permit bị trả về quá sớm dù I/O phía sau vẫn đang chạy.
+This is a **conceptual pattern**, not a complete asynchronous example: placing `release()` directly in `finally` right after initiating an async request returns the permit prematurely while backend I/O is still running.
 
-### 5.1. Định nghĩa rõ “một permit đang được giữ”
+### 5.1. Clearly defining "a permit is held"
 
-Một hợp đồng phù hợp cho downstream async:
+A proper contract for async downstream calls:
 
 ```text
-tryAcquire() thành công
-  → bắt đầu hoặc tiếp nhận đúng một thao tác downstream
-  → giữ permit trong toàn bộ thời gian thao tác thực tế còn hoạt động
-  → completion/failure được xác nhận
-  → release() đúng một lần
+tryAcquire() succeeds
+  → initiate or admit exactly one downstream operation
+  → hold permit for the entire duration the operation remains active
+  → completion/failure is confirmed
+  → release() exactly once
 ```
 
-Nếu request bị timeout ở tầng ứng dụng sau 1 giây nhưng SDK tiếp tục chạy thêm 8 giây, **không được tự ý release permit ngay tại timeout** rồi cho bắt đầu lời gọi thứ N+1. Khi đó concurrency thực tế có thể vượt giới hạn N. Có hai lựa chọn:
+If a request times out at the application layer after 1 second while the SDK keeps running for another 8 seconds, **do not prematurely release the permit at timeout** and admit the (N+1)th call. Actual concurrency would exceed the N cap. There are two choices:
 
-1. Giữ permit đến khi lời gọi thực sự kết thúc, đồng thời cấu hình **transport/backend timeout độc lập** bảo đảm có kết cục cuối cùng.
-2. Hủy lời gọi bằng API của client và chỉ trả permit khi có xác nhận tác vụ không còn chiếm tài nguyên được giới hạn.
+1. Hold the permit until the call truly finishes, while configuring **independent transport/backend timeouts** guaranteeing a terminal outcome.
+2. Cancel the call using the client's API and release the permit only once cancellation confirms the task no longer occupies the bounded resource.
 
-Chỉ gọi `CompletableFuture.cancel(true)` không luôn đồng nghĩa kết nối HTTP, câu SQL hoặc tác vụ đang chạy đã chấm dứt. Hợp đồng cancellation của thư viện downstream phải được kiểm chứng trước.
+Calling `CompletableFuture.cancel(true)` alone does not always terminate an underlying HTTP connection, SQL statement, or running task. Verify the downstream library's cancellation contract first.
 
-### 5.2. Semaphore công bằng và không công bằng
+### 5.2. Fair vs. non-fair semaphores
 
-`new Semaphore(16)` mặc định là dạng không công bằng. `new Semaphore(16, true)` bật thứ tự cấp phát công bằng đối với những thread đang xếp hàng **theo quy tắc của API**; nhưng:
+`new Semaphore(16)` is non-fair by default. `new Semaphore(16, true)` enables fair ordering for waiting threads **per API rules**; however:
 
-- Với `tryAcquire()` không timeout, Java cho phép lấy permit ngay cả khi fairness bật (có thể vượt người đang chờ). Vì thế fairness flag không tạo hàng đợi request ứng dụng cho `tryAcquire()`.
-- Không nên biến fairness thành lý do dùng `acquire()` chờ trên EventLoop.
-- Công bằng giữa tenant, channel hoặc loại nghiệp vụ cần một scheduler/quota riêng, không chỉ một boolean của Semaphore.
+- For zero-timeout `tryAcquire()`, Java permits barging ahead of queued waiters even when fairness is enabled. Thus the fairness flag creates no application request queue for `tryAcquire()`.
+- Never use fairness as an excuse to call blocking `acquire()` on the EventLoop.
+- Fairness across tenants, channels, or task types requires a dedicated scheduler/quota, not merely a boolean flag on `Semaphore`.
 
-Với mô hình **fail-fast admission**, semaphore mặc định cùng `tryAcquire()` thường dễ triển khai; điều quan trọng nhất là số permit và chính sách khi không lấy được.
+With a **fail-fast admission** model, a default semaphore with `tryAcquire()` is usually straightforward; what matters most is permit count and the rejection policy.
 
-## 6. Ví dụ hoàn chỉnh: Netty WebSocket gọi downstream bất đồng bộ
+## 6. Complete example: Netty WebSocket calling an async downstream
 
-Giả sử client gửi một `TextWebSocketFrame` chứa mã tra cứu. Server gọi một HTTP client nội bộ đã có API asynchronous. Ta muốn:
+Suppose clients send a `TextWebSocketFrame` containing a lookup key. The server calls an internal HTTP client that already has an asynchronous API. We want to:
 
-- Giới hạn toàn server tối đa 16 lời gọi đang hoạt động tới API này.
-- Giới hạn từng Channel tối đa 4 request đã nhận nhưng chưa hoàn tất downstream.
-- Đặt hạn phản hồi nghiệp vụ, tránh client chờ vô hạn.
-- Không block `EventLoop` và không giữ `WebSocketFrame` qua callback.
-- Khi lời gọi hoàn tất thật, hoàn trả permit **chính xác một lần**.
-- Nếu client đã rời mạng, bỏ response nhưng vẫn quản lý permit theo lifetime downstream.
+- Limit the entire server to at most 16 active calls to this API.
+- Limit each Channel to at most 4 accepted requests not yet finished downstream.
+- Enforce a business response deadline so clients do not wait forever.
+- Never block `EventLoop` and never hold `WebSocketFrame` across callbacks.
+- Return the permit **exactly once** when the call genuinely finishes.
+- If the client disconnects, drop the response while still managing the permit per downstream lifetime.
 
-Ví dụ dùng `CompletionStage<String>`. Hợp đồng của `AsyncCatalogClient.lookup(key)` là: **stage chỉ hoàn tất khi lời gọi downstream tương ứng thực sự đã kết thúc**, không đơn thuần khi timeout của một wrapper được bắn ra trong khi I/O bên dưới vẫn tiếp tục.
+The example uses `CompletionStage<String>`. The contract of `AsyncCatalogClient.lookup(key)` is: **the stage completes only when the underlying downstream call actually ends**, not merely when a wrapper timeout fires while underlying I/O keeps running.
 
-### 6.1. Interface của hệ thống phụ thuộc
+### 6.1. Downstream dependency interface
 
 ```java
 import java.util.concurrent.CompletionStage;
 
 public interface AsyncCatalogClient {
 
-    // Phải có connection/read/request timeout ở chính HTTP/DB client.
-    // CompletionStage hoàn tất khi request thực sự ngừng chiếm tài nguyên.
+    // Must enforce connection/read/request timeouts on the HTTP/DB client itself.
+    // CompletionStage completes when the request actually stops holding resources.
     CompletionStage<String> lookup(String key);
 }
 ```
 
-### 6.2. Handler có semaphore và giới hạn theo Channel
+### 6.2. Handler with semaphore and per-Channel limit
 
 ```java
 import io.netty.channel.ChannelFutureListener;
@@ -211,11 +211,11 @@ public final class LimitedCatalogHandler
     private static final int PER_CHANNEL_LIMIT = 4;
     private static final long RESPONSE_DEADLINE_MS = 2500;
 
-    // Chia sẻ toàn server cho các Channel dùng cùng downstream.
+    // Shared server-wide across Channels using the same downstream.
     private final Semaphore globalSlots;
     private final AsyncCatalogClient backend;
 
-    // Các trường mutable chỉ được truy cập từ EventLoop của Channel này.
+    // Mutable fields accessed only from this Channel's EventLoop.
     private final Set<Call> active = new HashSet<>();
     private boolean stopped;
 
@@ -238,7 +238,7 @@ public final class LimitedCatalogHandler
             return;
         }
 
-        // Kiểm tra trước khi tạo String hoặc khởi tạo lời gọi downstream.
+        // Check before creating String or starting downstream call.
         if (frame.content().readableBytes() > MAX_REQUEST_BYTES) {
             respond(ctx, "ERROR|request_too_large");
             return;
@@ -249,14 +249,14 @@ public final class LimitedCatalogHandler
             return;
         }
 
-        // Không được chờ permit trên EventLoop.
+        // Never block waiting for permit on EventLoop.
         if (!globalSlots.tryAcquire()) {
             respond(ctx, "BUSY|downstream_limit");
             return;
         }
 
-        // Text sau đây tách khỏi ByteBuf inbound.
-        // SimpleChannelInboundHandler sẽ auto-release frame.
+        // Text below is independent of inbound ByteBuf.
+        // SimpleChannelInboundHandler auto-releases frame.
         String key = frame.text();
         Call call = new Call();
         active.add(call);
@@ -283,48 +283,48 @@ public final class LimitedCatalogHandler
         }
 
         stage.whenComplete((value, failure) -> {
-            // Completion thật của downstream là điểm giải phóng permit.
-            // Callback chạy chính xác một lần cho stage này.
+            // Actual downstream completion is the point to release permit.
+            // Callback runs exactly once for this stage.
             globalSlots.release();
 
-            // Stage có thể hoàn thành từ I/O thread/worker khác.
-            // State per-channel chỉ được sửa trên EventLoop.
+            // Stage may complete on another I/O thread/worker.
+            // Per-channel state is mutated only on EventLoop.
             try {
                 ctx.executor().execute(
                         () -> completeOnEventLoop(
                                 ctx, call, value, failure));
             } catch (RejectedExecutionException shuttingDown) {
-                // EventLoop không còn nhận task: không tạo response.
-                // Permit đã được trả, không còn ByteBuf nào được giữ.
-                // Đường channelInactive/handlerRemoved dọn state.
+                // EventLoop no longer accepting tasks: send no response.
+                // Permit already released; no ByteBuf retained.
+                // channelInactive/handlerRemoved handles state cleanup.
             }
         });
     }
 
-    // EventLoop: timeout phản hồi nhưng không khẳng định backend đã dừng.
+    // EventLoop: response deadline expired, does not assert backend stopped.
     private void onResponseDeadline(
             ChannelHandlerContext ctx, Call call) {
         if (!stopped && active.contains(call) && !call.replied) {
             call.replied = true;
             respond(ctx, "ERROR|downstream_timeout");
         }
-        // Không xóa call và KHÔNG release global permit tại đây:
-        // downstream có thể vẫn đang chạy.
+        // Do NOT remove call and do NOT release global permit here:
+        // downstream may still be running.
     }
 
-    // Chạy trên EventLoop, không chạy trực tiếp trong worker callback.
+    // Runs on EventLoop, never directly inside worker callback.
     private void completeOnEventLoop(
             ChannelHandlerContext ctx, Call call,
             String value, Throwable failure) {
 
         if (!active.remove(call)) {
-            return; // Channel đã dọn, hoặc response đã được xử lý.
+            return; // Channel cleaned up, or response already handled.
         }
         if (call.deadline != null) {
             call.deadline.cancel(false);
         }
         if (stopped || call.replied || !ctx.channel().isActive()) {
-            return; // Đã timeout phản hồi hoặc Channel đã đóng.
+            return; // Response already timed out or Channel closed.
         }
 
         call.replied = true;
@@ -342,8 +342,8 @@ public final class LimitedCatalogHandler
             return;
         }
 
-        // Không tích tụ vô hạn response lỗi khi transport đã bão hòa.
-        // Ví dụ chọn đóng nếu không writable.
+        // Do not buffer unbounded error replies when transport is saturated.
+        // Example chooses to close if unwritable.
         if (!ctx.channel().isWritable()) {
             ctx.close();
             return;
@@ -361,8 +361,8 @@ public final class LimitedCatalogHandler
             }
         }
         active.clear();
-        // Không release globalSlots tại đây. Những lời gọi đã thực sự
-        // được backend khởi động sẽ trả permit khi stage kết thúc.
+        // Do NOT release globalSlots here. Calls actually started
+        // on backend will return their permits when stages finish.
     }
 
     @Override
@@ -381,56 +381,56 @@ public final class LimitedCatalogHandler
 }
 ```
 
-Ở thời điểm tạo pipeline, dùng một `Semaphore` chia sẻ cho mọi Channel cùng phụ thuộc; **không tạo semaphore mới trong mỗi `channelRead0`**. Nếu tạo 16 permit riêng cho mỗi Channel, 1.000 Channel có thể cùng tạo 16.000 lời gọi, hoàn toàn không bảo vệ được downstream.
+When building pipelines, share one `Semaphore` across all Channels hitting the same dependency; **do not create a new semaphore inside each `channelRead0`**. Creating 16 permits per Channel allows 1,000 Channels to launch 16,000 concurrent calls, failing completely to protect downstream.
 
-Một điểm triển khai quan trọng: mẫu dùng `active.size()` làm số lời gọi của Channel **chưa thực sự kết thúc**, kể cả khi response deadline đã trôi qua. Vì vậy request timeout không vô tình cho Channel tạo nhiều backend call mới khi các call trước vẫn đang chiếm capacity. Khi callback cuối cùng đến, entry được xóa.
+An important implementation detail: the pattern uses `active.size()` as the Channel's count of **not-yet-finished calls**, even after the response deadline has elapsed. That prevents request timeouts from letting a Channel launch new backend calls while earlier ones still occupy capacity. Once the final callback arrives, the entry is removed.
 
-Với ứng dụng thật cần thêm correlation ID, xác thực/ủy quyền, parsing protocol, tổng hạn response byte sau mã hóa, quan sát failure, circuit breaker và chính sách shutdown. Mẫu trả `BUSY/ERROR` dạng văn bản dành cho demo; hệ thống production cần một schema lỗi nhất quán.
+Real applications also need correlation IDs, authentication/authorization, protocol parsing, total encoded response byte caps, failure monitoring, circuit breakers, and shutdown policies. Returning plain-text `BUSY/ERROR` is for demo purposes; production systems need a consistent error schema.
 
-### 6.3. Giới hạn timeout: đừng nhầm SLA response với timeout thật của backend
+### 6.3. Timeout limits: do not confuse client response SLA with actual backend timeout
 
-Mẫu có `RESPONSE_DEADLINE_MS = 2500`. Đây là **thời hạn phản hồi client**, không tự đảm bảo request HTTP/DB đã bị hủy. Hợp đồng vận hành phải bổ sung deadline phía backend, ví dụ:
-
-```text
-Client-facing response deadline   : 2,5 giây
-Backend connection/read deadline  : giới hạn thích hợp theo hạ tầng
-Global semaphore occupancy       : tới khi backend thật sự complete
-Per-channel in-flight slot        : tới khi backend thật sự complete
-```
-
-Nếu SDK downstream có thể **treo mãi không hoàn tất stage**, permit cũng có thể bị giữ mãi. Đây là lỗi hợp đồng/lifecycle của client downstream, cần giải quyết bằng timeout ở tầng I/O, cancellation có xác nhận hoặc khởi tạo lại client khi cần; không “sửa” bằng cách release permit ngay khi trả response timeout.
-
-Để tránh race ở đường lỗi đồng bộ, mẫu chỉ lấy permit sau khi đã kiểm tra quota; nếu `backend.lookup(key)` ném `RuntimeException` trước khi trả stage, code release ngay tại catch. Nếu phía backend có khả năng ném lỗi nghiêm trọng hoặc trả về stage không tuân thủ hợp đồng completion, cần xây dựng adapter/kiểm thử riêng, không suy đoán trạng thái I/O.
-
-## 7. Khi client disconnect: permit phải sống đến lúc nào?
-
-Một trường hợp dễ phát sinh lỗi:
+The example uses `RESPONSE_DEADLINE_MS = 2500`. This is the **client response deadline**, which does not automatically cancel the HTTP/DB request. Operational contracts must add backend deadlines, e.g.:
 
 ```text
-t=0 ms   Client A gửi request; server lấy permit.
-t=10 ms  Backend bắt đầu truy vấn.
-t=50 ms  Client A đóng WebSocket.
-t=70 ms  Handler channelInactive được gọi.
-t=900 ms Backend thật sự trả kết quả / kết thúc.
+Client-facing response deadline   : 2.5 seconds
+Backend connection/read deadline  : appropriate limit per infrastructure
+Global semaphore occupancy        : until backend truly completes
+Per-channel in-flight slot        : until backend truly completes
 ```
 
-**Không tự release permit ở cả `channelInactive()` và `whenComplete()`.** Nếu làm vậy, một lời gọi sẽ trả permit hai lần, khiến semaphore tin rằng có nhiều capacity hơn thực tế. Ngược lại, nếu chỉ release trong callback được xếp lịch trên EventLoop thì EventLoop đã shutdown có thể từ chối callback, gây rò permit.
+If a downstream SDK can **hang forever without completing its stage**, permits can also remain held forever. That is a downstream client contract/lifecycle bug to fix via I/O-level timeouts, confirmed cancellation, or client re-initialization when needed; do not "patch" it by releasing permits upon sending a timeout response.
 
-Mẫu ở mục 6 tách các trách nhiệm:
+To avoid synchronous-error races, the pattern acquires the permit only after quota checks; if `backend.lookup(key)` throws `RuntimeException` before returning a stage, the catch block releases immediately. If the backend can throw fatal errors or return stages violating completion contracts, build dedicated adapters/tests instead of guessing I/O state.
 
-| Thời điểm | Handler per-channel | Permit global |
+## 7. When the client disconnects: how long must the permit live?
+
+An easily misimplemented sequence:
+
+```text
+t=0 ms   Client A sends request; server acquires permit.
+t=10 ms  Backend starts query.
+t=50 ms  Client A closes WebSocket.
+t=70 ms  Handler channelInactive runs.
+t=900 ms Backend actually replies / finishes.
+```
+
+**Never release the permit in both `channelInactive()` and `whenComplete()`.** Doing so returns two permits for one call, tricking the semaphore into allowing more concurrency than real capacity. Conversely, releasing only inside an EventLoop-scheduled callback leaks permits if the EventLoop rejects callbacks during shutdown.
+
+The Section 6 pattern separates responsibilities:
+
+| Moment | Per-channel handler | Global permit |
 | --- | --- | --- |
-| Admission thành công | Đưa `Call` vào `active` | Giảm 1 permit |
-| Response deadline | Đánh dấu đã trả lỗi timeout; vẫn theo dõi call | **Vẫn giữ** |
-| Client disconnect | Hủy timer, bỏ state phản hồi | **Vẫn giữ nếu backend còn chạy** |
-| Backend complete thật | Có thể không cần gửi response | Tăng 1 permit **ngay trong completion callback** |
-| EventLoop shutdown, callback không xếp lịch được | Không gửi response | Permit đã được trả trước bước xếp lịch |
+| Admission succeeds | Add `Call` to `active` | Decrement 1 permit |
+| Response deadline | Mark timed-out reply sent; keep tracking call | **Still held** |
+| Client disconnects | Cancel timer, drop reply state | **Still held if backend is still running** |
+| Backend truly completes | No response needed if closed | Increment 1 permit **right inside completion callback** |
+| EventLoop shuts down, callback cannot schedule | No response sent | Permit already returned before scheduling step |
 
-Muốn ngừng tốn tài nguyên cho client đã đi, nên dùng API hủy request của SDK, có deadline hoặc hủy theo token. Nhưng phải hiểu lúc nào hủy có hiệu lực: một future bị đánh dấu cancelled **không nhất thiết** nghĩa câu truy vấn database/HTTP request đã dừng ở server bên kia.
+To stop wasting resources on departed clients, use the SDK's request cancellation API, deadlines, or token cancellation. Yet understand when cancellation takes effect: marking a future cancelled **does not necessarily** mean the SQL query or HTTP request stopped on the remote server.
 
-## 8. Bounded ThreadPoolExecutor cho thư viện blocking
+## 8. Bounded ThreadPoolExecutor for blocking libraries
 
-Không phải thư viện nào cũng hỗ trợ asynchronous I/O. Một JDBC client đồng bộ hoặc SDK legacy có thể chặn thread trong thời gian chờ response. Khi đó phải tách khỏi `EventLoop` và dùng một **pool hữu hạn**.
+Not every library supports asynchronous I/O. A synchronous JDBC driver or legacy SDK may block threads waiting for responses. In that case, isolate it from `EventLoop` using a **bounded pool**.
 
 ```java
 import java.util.concurrent.ArrayBlockingQueue;
@@ -445,18 +445,18 @@ ThreadPoolExecutor blockingPool = new ThreadPoolExecutor(
         new ThreadPoolExecutor.AbortPolicy());
 ```
 
-Ý nghĩa:
+Meaning:
 
-- Có tối đa 8 worker thread dùng cho thư viện blocking.
-- Tối đa 32 task **đang chờ trong queue của pool**.
-- Khi không còn thread/queue, `execute()` ném `RejectedExecutionException`, giúp ứng dụng **từ chối sớm**.
-- `AbortPolicy` tránh biến EventLoop thành worker. **Không dùng `CallerRunsPolicy`** trong đường mà thread gọi submit có thể là EventLoop.
+- At most 8 worker threads dedicated to blocking libraries.
+- At most 32 tasks **waiting in the pool's queue**.
+- When no thread/queue slot remains, `execute()` throws `RejectedExecutionException`, enabling **fail-fast rejection**.
+- `AbortPolicy` avoids turning the EventLoop into a worker. **Never use `CallerRunsPolicy`** on paths where the submitting thread can be the EventLoop.
 
-**Sự khác biệt:** 8 thread đang chạy + 32 task chờ có nghĩa tối đa khoảng 40 task đã được executor nhận. Nếu mỗi task giữ payload lớn, queue 32 task vẫn có thể là quá nhiều. Pool hữu hạn phải đi kèm giới hạn bytes/size per-request và quota per-channel.
+**Important distinction:** 8 running threads + 32 queued tasks means up to ~40 tasks accepted by the executor. If each task retains large payloads, 32 queued tasks can still be too heavy. Bounded pools must pair with per-request byte/size limits and per-channel quotas.
 
-### 8.1. Mẫu gửi task blocking an toàn từ EventLoop
+### 8.1. Pattern for safely submitting blocking tasks from EventLoop
 
-Ví dụ một hàm helper khi có JDBC/SDK đồng bộ. Đây là ví dụ về lifecycle permit và thread; `blockingClient.query()` là API giả định của ứng dụng:
+Example helper for synchronous JDBC/SDK calls. This illustrates permit and thread lifecycles; `blockingClient.query()` is a hypothetical application API:
 
 ```java
 import io.netty.channel.ChannelFutureListener;
@@ -485,7 +485,7 @@ public final class BlockingCallBridge {
         this.blockingClient = blockingClient;
     }
 
-    // Gọi từ Channel EventLoop, sau khi WebSocket handshake thành công.
+    // Called from Channel EventLoop after WebSocket handshake succeeds.
     public void submit(ChannelHandlerContext ctx, String key) {
         if (!admittedSlots.tryAcquire()) {
             reject(ctx);
@@ -500,12 +500,12 @@ public final class BlockingCallBridge {
                 } catch (Exception error) {
                     postBack(ctx, "ERROR|backend_failed");
                 } finally {
-                    // Task đã thực sự hoàn tất việc chiếm tài nguyên.
+                    // Task genuinely finished occupying resources.
                     admittedSlots.release();
                 }
             });
         } catch (RejectedExecutionException overloaded) {
-            // Pool từ chối task nên worker không thể release hộ.
+            // Pool rejected task so worker cannot release for us.
             admittedSlots.release();
             reject(ctx);
         }
@@ -525,8 +525,8 @@ public final class BlockingCallBridge {
                 }
             });
         } catch (RejectedExecutionException shuttingDown) {
-            // EventLoop đã dừng; không xếp được response.
-            // Permit được release bởi finally của worker.
+            // EventLoop stopped; cannot enqueue response.
+            // Permit is released by worker's finally block.
         }
     }
 
@@ -541,76 +541,76 @@ public final class BlockingCallBridge {
 }
 ```
 
-Trong mẫu trên, `admittedSlots` có thể được cấu hình giới hạn **tổng task đang chạy hoặc đã vào queue**. Đó là một budget về accepted work, không nhất thiết chỉ đếm active downstream calls. Ví dụ pool có 8 thread + 32 slot queue nhưng semaphore có 16 permit: các kết nối dùng bridge này nhận tối đa 16 task tổng cộng; một số task đang chờ queue vẫn giữ permit. Điều đó an toàn về memory nhưng có thể ít tận dụng khả năng queue hơn kỳ vọng.
+In this pattern, `admittedSlots` can be configured to limit **total running or queued tasks**. It acts as an accepted-work budget rather than strictly active downstream calls. For example, a pool with 8 threads + 32 queue slots and a 16-permit semaphore admits at most 16 tasks total across connections using this bridge; queued tasks hold permits while waiting. That bounds memory safely, though it may utilize less queue capacity than expected.
 
-Nếu muốn giới hạn **riêng số cuộc gọi downstream đồng thời** còn queue chỉ chờ với quota độc lập, phải lấy semaphore ở **worker ngay trước khi gọi backend**. Trường hợp đó tuyệt đối không chặn `EventLoop`, nhưng cần quản lý một bounded queue có deadline và số lượng task, cùng quy tắc hủy trước khi chạy. Không nên tạo hai cơ chế quota mâu thuẫn rồi cho rằng capacity tự được tối ưu.
+To limit **strictly concurrent downstream calls** while letting a queue wait under a separate quota, acquire the semaphore on the **worker right before calling the backend**. Never block the `EventLoop` there, and manage a bounded queue with deadlines, task counts, and pre-execution cancellation rules. Do not invent two conflicting quota mechanisms and assume capacity optimizes itself.
 
-**Giới hạn mẫu:** worker có thể hoàn thành truy vấn và xếp callback lên EventLoop trước khi callback thực sự gửi response; semaphore chỉ bảo vệ backend, không bảo vệ outbound response queue. Phải bổ sung backpressure và giới hạn callback/outbound phù hợp nếu payload response lớn hoặc peer chậm. Mẫu chỉ bắt `Exception`, không nuốt các lỗi nghiêm trọng kiểu `Error` của JVM.
+**Pattern limitations:** a worker can finish querying and schedule an EventLoop callback before the callback writes the response; the semaphore protects the backend, not the outbound response queue. Add backpressure and callback/outbound limits if response payloads are large or peers are slow. The snippet catches `Exception`, not swallowing fatal JVM `Error`s.
 
-### 8.2. Timeout và hủy task đang chờ trong pool
+### 8.2. Timeouts and cancelling tasks queued in the pool
 
-Một pool hữu hạn cũng có thể làm request phải chờ lâu trong queue. Hãy phân biệt:
+A finite pool can also make requests wait long in its queue. Distinguish:
 
-1. **Queue wait timeout:** request chưa bắt đầu gọi backend mà đã quá hạn.
-2. **Execution timeout:** đã chạy nhưng backend phản hồi chậm.
-3. **Client deadline:** client đã chờ vượt SLA, có thể trả lỗi và không cần gửi kết quả nữa.
+1. **Queue wait timeout:** request expired before starting the backend call.
+2. **Execution timeout:** running, but backend responds slowly.
+3. **Client deadline:** client waited past SLA; return error and discard later result.
 
-Cấu hình timeout của JDBC/HTTP client thực tế và timeout khi chờ connection từ connection pool; không chỉ hẹn giờ trả lỗi ở Netty.
+Configure actual JDBC/HTTP client timeouts and connection-pool acquisition timeouts; do not rely solely on Netty response timers.
 
-Khi huỷ một task ở queue, phải đảm bảo queue/caller trả lại tài nguyên mà task đã giữ; khi huỷ một task đã chạy, phải xác minh backend/driver có hỗ trợ ngắt hay không. Tránh thiết kế vừa release trong nhánh hủy vừa release trong `finally` của worker, bởi đó là double-release.
+When cancelling a queued task, ensure the queue/caller releases resources held by that task; when cancelling a running task, verify whether the backend/driver supports interruption. Avoid releasing in both the cancel path and the worker's `finally`, which causes double-release.
 
-## 9. Semaphore, thread pool và connection pool khác nhau thế nào?
+## 9. How do semaphores, thread pools, and connection pools differ?
 
-| Thành phần | Bảo vệ gì? | Có thể đang đợi ở đâu? |
+| Component | What it protects | Where waiting can happen |
 | --- | --- | --- |
-| `Semaphore` cho downstream | Số lời gọi/đơn vị tài nguyên được nhận | Nếu dùng `acquire()` thì thread chờ; trong Netty nên `tryAcquire()` fail-fast |
-| Bounded `ThreadPoolExecutor` | Số thread blocking và task xếp hàng | Queue hữu hạn của executor |
-| HTTP connection pool | Số kết nối/socket tới backend | Queue chờ lấy connection trong HTTP client |
-| JDBC connection pool | Số DB connection sẵn sàng | Chờ mượn connection, đôi khi chặn worker thread |
-| Netty outbound watermark | Pending bytes đang chờ transport ghi | `ChannelOutboundBuffer` và các tầng pipeline |
-| Circuit breaker | Tránh tiếp tục gọi phụ thuộc khi lỗi/latency vượt ngưỡng | Trạng thái đóng/mở của breaker; không phải capacity limit |
+| Downstream `Semaphore` | Number of admitted calls/resource units | Threads wait if using `acquire()`; in Netty use fail-fast `tryAcquire()` |
+| Bounded `ThreadPoolExecutor` | Number of blocking threads and queued tasks | Bounded executor queue |
+| HTTP connection pool | Number of sockets/connections to backend | Queue waiting to borrow a connection inside HTTP client |
+| JDBC connection pool | Number of available DB connections | Waiting to borrow a connection, often blocking worker threads |
+| Netty outbound watermark | Pending bytes waiting for transport write | `ChannelOutboundBuffer` and pipeline layers |
+| Circuit breaker | Stops calling dependency when errors/latency spike | Open/closed breaker state; not a capacity limit |
 
-Chúng có thể phối hợp nhưng không phải thay thế nhau. Ví dụ JDBC pool có tối đa 8 connection và worker pool có 64 thread; nếu không điều tiết, nhiều worker có thể chỉ ngồi chờ lấy DB connection, tiêu tốn thread và tăng latency. Có thể đặt semaphore hoặc admission capacity gần với sức chứa DB pool để tránh xếp hàng vô ích.
+They complement one another rather than replacing each other. For instance, if a JDBC pool allows at most 8 connections and a worker pool has 64 threads, without throttling many workers simply sit idle waiting for DB connections, wasting threads and inflating latency. Align semaphore or admission capacity near DB pool capacity to avoid useless queuing.
 
-Không nên đặt tất cả request của các phụ thuộc khác nhau vào **một pool chung** nếu cần cách ly lỗi. Một API báo cáo chậm có thể chiếm toàn bộ worker và khiến truy vấn kiểm tra trạng thái nhanh cũng bị chậm theo. Hãy dùng **bulkhead theo loại phụ thuộc/tác vụ** khi các SLA và mức ưu tiên khác nhau.
+Avoid dumping requests for unrelated dependencies into **one shared pool** when fault isolation is needed. A slow reporting API can occupy every worker and stall fast health/status queries. Use **separate bulkheads by dependency/task type** when SLAs and priorities differ.
 
-## 10. Ngân sách đồng thời và ngân sách bộ nhớ phải được tính cùng nhau
+## 10. Concurrency budgets and memory budgets must be calculated together
 
-Ví dụ một node có:
+Example node limits:
 
 ```text
-Tối đa 10.000 Channel active
-Per Channel: tối đa 4 request đang gọi downstream
+Max active Channels: 10,000
+Per Channel: max 4 requests calling downstream
 Global downstream semaphore: 32 permits
-Request payload tối đa: 8 KiB
-Response payload tối đa: 32 KiB
+Max request payload: 8 KiB
+Max response payload: 32 KiB
 Worker pool: 8 threads + 32 queued tasks
 ```
 
-Những giá trị trên là **ví dụ để minh họa**, không phải cấu hình mặc định nên áp dụng cho mọi dịch vụ.
+These values are **illustrative examples**, not default settings to copy blindly to every service.
 
-Nếu server nhận rất nhiều request vào cùng một lúc:
+When the server receives a burst of concurrent requests:
 
-- Quota per-channel không cho một client giữ toàn bộ tài nguyên.
-- Semaphore toàn cục giới hạn tổng hoạt động tại downstream.
-- Executor hữu hạn giới hạn số task chờ và worker blocking.
-- Giới hạn kích thước payload giảm rủi ro một message chiếm lượng lớn bộ nhớ.
-- Backpressure outbound bảo vệ khi client không đọc response.
+- Per-channel quotas keep one client from monopolizing resources.
+- Global semaphore bounds total downstream concurrency.
+- Bounded executor caps waiting tasks and blocking workers.
+- Payload size caps prevent one message from consuming huge memory.
+- Outbound backpressure protects against clients that stop reading responses.
 
-Tuy nhiên, còn **queue của nguồn phát** và **queue EventLoop task**. Nếu thread khác liên tục gọi:
+However, **producer queues** and **EventLoop task queues** remain. If another thread keeps calling:
 
 ```java
-// Nguy hiểm nếu không có bounded admission ở phía caller:
+// Dangerous without bounded admission on the caller side:
 channel.eventLoop().execute(() -> submitBusinessRequest(message));
 ```
 
-thì hàng triệu callback có thể được xếp trước khi `submitBusinessRequest()` chạy và kiểm tra quota. Cần kiểm soát input **trước ranh giới thread**, hoặc sử dụng bounded mailbox/credit theo session.
+millions of callbacks can queue up before `submitBusinessRequest()` runs and checks quotas. Control input **before crossing the thread boundary**, or use a bounded mailbox/per-session credits.
 
-Một cơ chế quota chỉ hữu ích nếu đặt ở **đường đi bắt buộc** của mọi nguồn tải. Nếu có đường gọi backend khác bỏ qua semaphore, giới hạn toàn cục bị phá.
+A quota only works if enforced on **every mandatory path** from all load sources. If another code path calls the backend bypassing the semaphore, the global limit breaks.
 
-## 11. Gắn vào pipeline Netty, HTTP và WebSocket
+## 11. Integrating into Netty, HTTP, and WebSocket pipelines
 
-Một pipeline WSS phổ biến:
+A typical WSS pipeline:
 
 ```java
 pipeline.addLast("tls", sslContext.newHandler(ch.alloc()));
@@ -620,23 +620,23 @@ pipeline.addLast("ws", new WebSocketServerProtocolHandler("/ws"));
 pipeline.addLast("catalog", new LimitedCatalogHandler(globalSlots, backend));
 ```
 
-Đoạn mã chỉ minh họa cách ghép trong `ChannelInitializer`; `pipeline`, `ch`, `sslContext`, `globalSlots` và `backend` phải được tạo/cấp từ ứng dụng. Cấu hình `WebSocketServerProtocolHandler` phù hợp và chỉ gửi frame nghiệp vụ sau khi HTTP Upgrade đã hoàn tất.
+This snippet illustrates assembly inside `ChannelInitializer`; `pipeline`, `ch`, `sslContext`, `globalSlots`, and `backend` must be provided by the application. Configure `WebSocketServerProtocolHandler` properly and send business frames only after HTTP Upgrade finishes.
 
-Các quy tắc cần giữ:
+Rules to preserve:
 
-- `SslHandler` và WebSocket codec ở trước handler nghiệp vụ theo hướng inbound.
-- `LimitedCatalogHandler` có **state per-channel**, nên tạo instance mới cho từng Channel và không đánh dấu `@Sharable`.
-- Semaphore và async backend client nên được **chia sẻ theo phạm vi dependency** phù hợp; nếu mỗi Channel có semaphore riêng, giới hạn không còn là global.
-- Khi handler trả lỗi quá tải, payload lỗi cũng có thể phải đi qua TLS/WebSocket encoder và outbound buffer; cần kiểm tra writability trước khi phát hàng loạt error.
-- Nếu chạy nhiều process/nodes, semaphore trong JVM chỉ giới hạn **một process**, không phải tổng công suất toàn cụm. Cần chia budget theo node, autoscaling, hoặc admission control tập trung khi SLA yêu cầu giới hạn cụm.
+- `SslHandler` and WebSocket codecs precede the business handler inbound.
+- `LimitedCatalogHandler` holds **per-channel state**, so instantiate a fresh one per Channel and never mark it `@Sharable`.
+- Share the semaphore and async backend client at the appropriate **dependency scope**; giving each Channel its own semaphore destroys the global limit.
+- When returning overload errors, error payloads still traverse TLS/WebSocket encoders and outbound buffers; check writability before emitting bursts of errors.
+- Across multiple processes/nodes, an in-JVM semaphore bounds only **one process**, not cluster-wide capacity. Split budgets per node, autoscale, or use centralized admission control when cluster-wide limits are required.
 
-Với Netty TCP thuần, thay `TextWebSocketFrame` bằng message đã được length-field decoder/codec giải mã. Không xử lý raw `ByteBuf` trong async callback nếu frame đã được `SimpleChannelInboundHandler` auto-release.
+In raw Netty TCP, replace `TextWebSocketFrame` with messages decoded by length-field/frame codecs. Never process raw `ByteBuf` inside async callbacks if `SimpleChannelInboundHandler` has auto-released the frame.
 
-## 12. ByteBuf ownership và chi phí giữ request khi chờ downstream
+## 12. ByteBuf ownership and retention cost while waiting downstream
 
-`TextWebSocketFrame` chứa `ByteBuf` có reference counting. `SimpleChannelInboundHandler<TextWebSocketFrame>` tự giải phóng inbound frame sau khi `channelRead0()` kết thúc, nếu dùng thiết lập mặc định.
+`TextWebSocketFrame` contains a reference-counted `ByteBuf`. `SimpleChannelInboundHandler<TextWebSocketFrame>` auto-releases the inbound frame once `channelRead0()` ends under default settings.
 
-**Cách ưu tiên:** xác minh kích thước rồi chuyển payload thành đối tượng độc lập trước khi rời callback:
+**Preferred approach:** validate size and convert payload into an independent object before leaving the callback:
 
 ```java
 @Override
@@ -646,11 +646,11 @@ protected void channelRead0(
         return;
     }
     String key = frame.text();
-    startAsyncLookup(key); // Không giữ frame gốc.
+    startAsyncLookup(key); // Does not retain original frame.
 }
 ```
 
-Nếu thật sự cần dùng `ByteBuf` trực tiếp trong worker:
+If you truly must use `ByteBuf` directly on a worker:
 
 ```java
 frame.retain();
@@ -663,19 +663,19 @@ try {
         }
     });
 } catch (RejectedExecutionException rejected) {
-    frame.release(); // Task chưa được nhận; trả reference tăng thêm.
+    frame.release(); // Task rejected; return extra reference.
     throw rejected;
 }
-// SimpleChannelInboundHandler tự release reference ban đầu.
+// SimpleChannelInboundHandler auto-releases original reference.
 ```
 
-Ví dụ giữ frame là cách minh họa lifecycle, **không phải khuyến nghị mặc định**: phải xử lý hủy task trước khi chạy, timeout, Channel đóng, ownership đa thread và giới hạn số buffer đang chờ. Nếu task có thể bị hủy khi chưa chạy, chỉ release trong `finally` của task là chưa đủ; cần một cơ chế cleanup đúng một lần cho entry đó.
+This frame-retention snippet illustrates lifecycle mechanics, **not a default recommendation**: you must handle pre-execution task cancellation, timeouts, Channel close, multi-thread ownership, and pending buffer caps. If tasks can be cancelled before running, releasing solely in the task's `finally` is insufficient; design an exactly-once cleanup hook for that queued entry.
 
-**Lỗi quan trọng:** dùng semaphore giới hạn 16 lời gọi nhưng vẫn giữ 100.000 inbound `ByteBuf` trong queue đợi semaphore. Lúc đó concurrency được giới hạn, song memory vẫn tăng vô hạn. Đừng enqueue khi không có quota hoặc chỉ enqueue trong queue thực sự bounded với cleanup rõ ràng.
+**Critical bug:** bounding concurrency to 16 calls via a semaphore while buffering 100,000 inbound `ByteBuf`s in a queue waiting for the semaphore. Concurrency is bounded, yet memory grows without limit. Never enqueue without quota, or enqueue only into genuinely bounded queues with explicit cleanup.
 
-## 13. Kiểm thử bằng EmbeddedChannel: chứng minh không vượt số permit
+## 13. Testing with EmbeddedChannel: proving permits are never exceeded
 
-Một unit test xác định được thứ tự hoàn tất không cần socket thật. Mô phỏng backend trả về `CompletableFuture` do test điều khiển:
+A unit test can dictate completion order deterministically without real sockets. Mock the backend to return test-controlled `CompletableFuture`s:
 
 ```java
 import io.netty.channel.embedded.EmbeddedChannel;
@@ -709,7 +709,7 @@ class LimitedCatalogHandlerTest {
         assertEquals(1, calls.size());
 
         ch.writeInbound(new TextWebSocketFrame("item-2"));
-        assertEquals(1, calls.size()); // Backend không nhận thêm.
+        assertEquals(1, calls.size()); // Backend did not receive another call.
 
         TextWebSocketFrame busy = ch.readOutbound();
         assertNotNull(busy);
@@ -730,153 +730,153 @@ class LimitedCatalogHandlerTest {
 }
 ```
 
-Test kiểm tra hai bất biến quan trọng:
+The test verifies two critical invariants:
 
-1. Trong lúc một lời gọi thực sự chưa hoàn tất, request thứ hai **không đi vào backend** khi không còn permit.
-2. Sau completion, permit được trả đúng một lần và response được phát qua EventLoop.
+1. While an actual call remains incomplete, a second request **does not reach the backend** when no permit is available.
+2. After completion, the permit is returned exactly once and the response is emitted via the EventLoop.
 
-`EmbeddedChannel` không thay thế kiểm thử thật với database, HTTP client hoặc TLS. Trong hệ thống thực, cần kiểm thử timeout ở tầng I/O và xác minh không release permit sớm khi wrapper future timeout nhưng request HTTP/DB vẫn còn chạy.
+`EmbeddedChannel` does not replace real integration testing with databases, HTTP clients, or TLS. In production systems, test I/O-level timeouts and verify permits are not released early when wrapper futures time out while HTTP/DB I/O continues running.
 
-### 13.1. Ma trận kiểm thử cần có
+### 13.1. Required test matrix
 
-| Tình huống | Bất biến mong đợi |
+| Scenario | Expected invariant |
 | --- | --- |
-| Có permit, backend thành công | Nhận kết quả; permit trả đúng một lần |
-| Không có permit | Từ chối sớm; không gọi backend |
-| Quá quota per-channel | Một Channel không chiếm quá hạn mức của nó |
-| `backend.lookup` ném lỗi đồng bộ | Permit được trả; không kẹt state |
-| Backend stage hoàn tất thất bại | Permit được trả; response lỗi có kiểm soát |
-| Client deadline hết nhưng backend còn chạy | Client nhận timeout; permit **vẫn giữ** |
-| Backend hoàn tất sau client timeout | Permit được trả; không phát response thứ hai |
-| Client đóng khi backend chưa xong | Hủy timer/state; permit giữ tới completion thật |
-| EventLoop đã shutdown khi completion callback đến | Không mất permit dù không gửi response |
-| Bounded pool từ chối task | Admission/permit được hoàn trả trong nhánh reject |
-| Một worker block lâu | Không block EventLoop; thread pool không tăng vượt giới hạn |
-| Nhiều Channel | Chia sẻ semaphore global, state từng Channel độc lập |
-| Outbound Channel unwritable | Không giữ response vô hạn trong Netty |
-| Thư viện backend không hoàn tất stage | Phát hiện qua metric/timeout thật, có đường hủy/khôi phục |
+| Permit available, backend succeeds | Result received; permit returned once |
+| No permit available | Rejected early; backend not invoked |
+| Per-channel quota exceeded | One Channel cannot consume beyond its share |
+| `backend.lookup` throws synchronously | Permit returned; state not stuck |
+| Backend stage completes exceptionally | Permit returned; controlled error reply |
+| Client deadline expires while backend runs | Client receives timeout; permit **remains held** |
+| Backend completes after client timeout | Permit returned; no second response emitted |
+| Client closes while backend running | Timer/state cleaned up; permit held until true completion |
+| EventLoop shuts down before completion callback | No permit lost even without sending response |
+| Bounded pool rejects task | Admission/permit returned in reject path |
+| One worker blocks long | EventLoop unblocked; thread pool stays bounded |
+| Multiple Channels | Share global semaphore, independent per-Channel state |
+| Outbound Channel unwritable | Netty does not buffer responses unboundedly |
+| Backend library fails to complete stage | Detected via metrics/real timeout, with cancel/recovery path |
 
-### 13.2. Kiểm thử trường hợp timeout nhưng lời gọi chưa ngừng
+### 13.2. Testing timeouts when calls have not stopped
 
-Sử dụng backend giả với một future chưa hoàn tất, cho timer phản hồi của handler chạy vượt deadline trong test có clock kiểm soát hoặc integration test có deadline ngắn. Sau timeout, kiểm tra:
+Use a fake backend returning an incomplete future and advance the handler's response timer past its deadline in a clock-controlled test or short-deadline integration test. After timeout, assert:
 
 ```text
-availablePermits() == 0   // Backend giả vẫn chưa complete.
-Số response timeout = 1
+availablePermits() == 0   // Fake backend still incomplete.
+Timeout responses sent = 1
 
-Sau khi future hoàn tất:
-availablePermits() == 1   // Permit trả về.
-Không có response thành công/failed thứ hai.
+After future completes:
+availablePermits() == 1   // Permit returned.
+No second success/failed response emitted.
 ```
 
-Đây là ca kiểm thử phân biệt rõ **client-facing timeout** và **lifetime thật của downstream**. Nếu test giải phóng permit ngay khi hẹn giờ timeout, đó là dấu hiệu có khả năng oversubscribe backend trong thực tế.
+This test clearly distinguishes **client-facing timeout** from **actual downstream lifetime**. Releasing permits as soon as the timeout timer fires indicates a risk of oversubscribing the backend in production.
 
-## 14. Quan sát, cảnh báo và vận hành
+## 14. Observability, alerting, and operations
 
-Một giới hạn tốt cần đi kèm đo lường:
+A good limiter needs matching telemetry:
 
-| Metric gợi ý | Câu hỏi nó trả lời |
+| Suggested metric | Question it answers |
 | --- | --- |
-| `downstream_inflight{dependency}` | Hiện có bao nhiêu lời gọi đang chiếm capacity? |
-| `downstream_permits_available{dependency}` | Còn chỗ cho bao nhiêu lời gọi mới? |
-| `downstream_rejected_total{reason}` | Có bao nhiêu request bị từ chối vì global/per-channel/pool? |
-| `downstream_call_duration_seconds` | Downstream thực tế nhanh hay chậm? |
-| `downstream_response_deadline_total` | Bao nhiêu client đã quá hạn phản hồi? |
-| `downstream_late_completion_total` | Có bao nhiêu lời gọi kết thúc sau khi client timeout? |
-| `worker_pool_active_threads` | Pool blocking đang chiếm bao nhiêu worker? |
-| `worker_pool_queue_depth` | Có bao nhiêu task đang chờ worker? |
-| `event_loop_lag_seconds` | Có thao tác blocking lọt vào EventLoop không? |
-| `channel_unwritable_duration_seconds` | Bên nhận có đang gây backpressure outbound? |
+| `downstream_inflight{dependency}` | How many calls are currently occupying capacity? |
+| `downstream_permits_available{dependency}` | How much room remains for new calls? |
+| `downstream_rejected_total{reason}` | How many requests were rejected due to global/per-channel/pool limits? |
+| `downstream_call_duration_seconds` | Is downstream actually fast or slow? |
+| `downstream_response_deadline_total` | How many clients exceeded response deadlines? |
+| `downstream_late_completion_total` | How many calls finished after client timeout? |
+| `worker_pool_active_threads` | How many workers is the blocking pool occupying? |
+| `worker_pool_queue_depth` | How many tasks await workers? |
+| `event_loop_lag_seconds` | Did any blocking slip onto the EventLoop? |
+| `channel_unwritable_duration_seconds` | Are receivers causing outbound backpressure? |
 
-Hãy dùng nhãn có cardinality thấp: tên dependency, loại nghiệp vụ, mã lỗi. Đừng biến request ID, session ID hoặc địa chỉ IP tùy ý thành label có cardinality cao trên mọi metric.
+Keep labels low-cardinality: dependency name, business type, error code. Never turn arbitrary request IDs, session IDs, or IP addresses into high-cardinality labels on every metric.
 
-Khi tỷ lệ `BUSY` tăng, không vội tăng số permit. Cần kiểm tra:
+When `BUSY` rates climb, do not rush to raise the permit count. Investigate:
 
-- Downstream đang chậm do mạng, database lock, giới hạn connection hay CPU?
-- Thời gian request thật sự ở backend hay chỉ nằm chờ queue?
-- Có retry storm hoặc một nhóm tenant gửi quá nhiều request?
-- Có giữ permit sau deadline do backend client thiếu timeout thật không?
-- EventLoop có bị blocking khiến callback hoàn tất bị trì hoãn?
-- Có thể giảm tải, cache, batch, circuit-breaker hoặc tách bulkhead thay vì tăng concurrency?
+- Is downstream slow due to network, database locks, connection limits, or CPU?
+- Is time spent inside the backend or just waiting in queues?
+- Is there a retry storm or one tenant group sending excessive traffic?
+- Are permits pinned past deadlines because the backend client lacks real timeouts?
+- Is the EventLoop blocked, delaying completion callbacks?
+- Can load be shed, cached, batched, circuit-broken, or isolated into separate bulkheads instead of raising concurrency?
 
-**Số permit quá cao có thể làm downstream sụp nhanh hơn**, kéo theo nhiều timeout và retry. Giới hạn nên được điều chỉnh theo khả năng xử lý bền vững và SLO của backend, không chỉ theo mức CPU của Netty server.
+**Setting permits too high can crash downstream faster**, triggering cascades of timeouts and retries. Tune limits to sustainable backend throughput and SLOs, not just Netty server CPU headroom.
 
-## 15. Những sai lầm thường gặp
+## 15. Common mistakes
 
-| Sai lầm | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| `Semaphore.acquire()` trên EventLoop | Chặn I/O nhiều Channel | Dùng `tryAcquire()` và admission fail-fast |
-| Tạo semaphore mới trong mỗi request | Không có giới hạn global thực tế | Dùng limiter chia sẻ theo dependency |
-| Release permit ngay sau khi gọi API async | Downstream vẫn chạy nhưng capacity đã “trả” | Release tại completion thật |
-| Release ở cả timeout và completion | Double-release, vượt concurrency cap | Định nghĩa ownership permit duy nhất |
-| Release ở `channelInactive` dù backend chưa dừng | Vẫn có call đang chiếm tài nguyên | Chờ completion/hủy có xác nhận |
-| Dùng `Executors.newFixedThreadPool()` không xét queue | Queue của factory này mặc định không bounded | Tự tạo `ThreadPoolExecutor` với bounded queue |
-| Dùng `CallerRunsPolicy` để “giảm tải” | Task blocking có thể chạy ngay trên EventLoop | Dùng `AbortPolicy` hoặc từ chối có kiểm soát |
-| Chỉ giới hạn pool, không giới hạn payload | Một vài task có thể giữ nhiều RAM | Per-message/response byte quota |
-| Chỉ giới hạn per-channel | Nhiều Channel cộng lại vượt năng lực backend | Thêm global/per-dependency budget |
-| Chỉ giới hạn số permit, vẫn enqueue request vô hạn | Không còn memory bounded | Admission trước queue; queue bounded |
-| Dùng response timeout mà không đặt timeout backend | Permit có thể bị giữ mãi | Timeout I/O ở client/driver thực tế |
-| Coi `ChannelFuture` success là downstream thành công | Nhầm outbound transport với nghiệp vụ | Theo dõi completion backend riêng |
-| Một pool chung cho mọi dịch vụ phụ thuộc | Phụ thuộc chậm làm nghẽn phụ thuộc khỏe | Bulkhead riêng theo SLA/loại task |
-| Retry ngay lập tức khi `BUSY` | Làm overload tệ hơn | Exponential backoff, jitter, retry budget |
+| `Semaphore.acquire()` on EventLoop | Blocks I/O for many Channels | Use `tryAcquire()` and fail-fast admission |
+| Creating a new semaphore per request | No real global limit | Share limiter per dependency |
+| Releasing permit immediately after calling async API | Downstream still running while capacity is "freed" | Release at true completion |
+| Releasing on both timeout and completion | Double-release, exceeds concurrency cap | Define a single permit ownership |
+| Releasing in `channelInactive` while backend still runs | Calls still occupy backend capacity | Wait for completion or confirmed cancellation |
+| Using `Executors.newFixedThreadPool()` blindly | Factory default queue is unbounded | Construct `ThreadPoolExecutor` with bounded queue |
+| Using `CallerRunsPolicy` to "shed load" | Blocking tasks execute right on EventLoop | Use `AbortPolicy` or controlled rejection |
+| Bounding pool only, not payloads | A few tasks consume excessive RAM | Per-message/response byte quotas |
+| Limiting per-channel only | Aggregate Channels overwhelm backend | Add global/per-dependency budgets |
+| Limiting permits while queueing requests unboundedly | Memory is no longer bounded | Enforce admission before queues; bound queues |
+| Setting response timeout without backend timeout | Permits held indefinitely | Real I/O timeouts on client/driver |
+| Treating `ChannelFuture` success as downstream success | Confuses outbound transport with business completion | Track backend completion separately |
+| One shared pool for all dependencies | Slow dependency stalls healthy ones | Separate bulkheads per SLA/task type |
+| Retrying immediately on `BUSY` | Amplifies overload | Exponential backoff, jitter, retry budgets |
 
-## 16. Quy trình chọn tham số triển khai
+## 16. Workflow for choosing deployment parameters
 
-Một cách thực tế để bắt đầu:
+A practical starting process:
 
-1. **Đo baseline**: thông lượng và latency downstream, nhất là p95/p99 và tỉ lệ lỗi khi có tải.
-2. **Chọn budget đồng thời ban đầu** theo khả năng downstream thực tế, connection pool và nguyên tắc tải an toàn. Đừng lấy con số lớn vì “Netty rất nhanh”.
-3. **Chọn per-channel/per-tenant quota** để một nguồn không monopolize global permits.
-4. **Đặt giới hạn kích thước request/response**, deadline và bounded queue (nếu chấp nhận chờ).
-5. **Đặt policy khi overload**: trả lỗi `BUSY`, HTTP 429/503 nếu ứng dụng HTTP phù hợp, hoặc tín hiệu WebSocket theo protocol; nêu rõ retry/backoff.
-6. **Kiểm thử failure mode**: downstream chậm, timeouts, disconnect, pool reject, shutdown, event-loop lag và các race về permit.
-7. **Giám sát và điều chỉnh** dựa trên latency, rejection rate, CPU, queue depth, throughput thành công và tải hệ thống phụ thuộc.
+1. **Measure baseline:** downstream throughput and latency, especially p95/p99 and error rates under load.
+2. **Pick initial concurrency budgets** from real downstream capacity, connection pools, and safe load headroom. Never pick huge numbers just because "Netty is fast."
+3. **Choose per-channel/per-tenant quotas** so no single source monopolizes global permits.
+4. **Set request/response size limits**, deadlines, and bounded queues (if waiting is allowed).
+5. **Define overload policy:** return `BUSY`, HTTP 429/503 for HTTP apps, or protocol-level WebSocket signals; specify retry/backoff rules.
+6. **Test failure modes:** slow downstream, timeouts, disconnects, pool rejections, shutdown, event-loop lag, and permit races.
+7. **Monitor and tune** based on latency, rejection rate, CPU, queue depth, successful throughput, and dependency load.
 
-Với HTTP/REST, có thể cân nhắc phản hồi `503 Service Unavailable` và `Retry-After` khi có chính sách phù hợp. Với WebSocket đã upgrade, không thể gửi một HTTP status code cho từng message như HTTP request bình thường; phải định nghĩa một response lỗi ở tầng message hoặc đóng kết nối đúng giao thức.
+For HTTP/REST, consider returning `503 Service Unavailable` with `Retry-After` when policy fits. Over an upgraded WebSocket, you cannot send an HTTP status code per message like regular HTTP requests; define a message-level error response or close the connection per protocol.
 
-### 16.1. Khi nào nên dùng cả semaphore và pool?
+### 16.1. When should you use both a semaphore and a pool?
 
-- **Async nonblocking client:** chỉ semaphore có thể đủ để giới hạn active calls, kèm chính sách admission và timeout; thêm một thread pool lớn không mang lại lợi ích nếu chỉ chờ I/O async.
-- **Blocking client:** bounded worker pool là bắt buộc để không chặn EventLoop; semaphore có thể bổ sung để giới hạn số accepted/active calls theo capacity của một dependency, đặc biệt khi nhiều loại task dùng chung worker pool.
-- **Connection pool downstream:** pool đã có hard cap cho số connection nhưng vẫn cần xem queue wait policy. Semaphore ở phía trước giúp từ chối nhanh thay vì tiêu tốn nhiều worker chỉ để chờ connection.
-- **Nhiều loại dependency:** giới hạn riêng theo phụ thuộc và ngăn nguồn phát không kiểm soát tạo áp lực xuyên hệ thống.
+- **Async non-blocking client:** a semaphore alone may suffice to bound active calls alongside admission and timeouts; adding a large thread pool brings no benefit when merely waiting on async I/O.
+- **Blocking client:** a bounded worker pool is mandatory so EventLoop stays unblocked; a semaphore can complement it to cap accepted/active calls for one dependency, especially when multiple task types share a worker pool.
+- **Downstream connection pool:** the pool already hard-caps connections, yet check its queue wait policy. A front-facing semaphore fails fast instead of wasting workers waiting for connections.
+- **Multiple dependency types:** isolate limits per dependency and stop uncontrolled producers from pushing pressure across the system.
 
-Không có công thức “16 permit và 8 thread” luôn đúng. Hệ thống dùng I/O async có thể duy trì nhiều request đồng thời mà không cần một thread cho mỗi request, nhưng vẫn phải tôn trọng capacity và rate của downstream.
+There is no universal "16 permits and 8 threads" formula. Async I/O systems can sustain many concurrent requests without one thread per request, yet still must respect downstream capacity and rate limits.
 
-## 17. Bài tập thực hành
+## 17. Practice exercises
 
-**Bài 1 — Semaphore bất đồng bộ.** Dùng `EmbeddedChannel` và một fake backend trả `CompletableFuture`, cấu hình 2 permit global, gửi 5 request từ 3 Channel. Xác minh chỉ 2 downstream call được bắt đầu, các request còn lại bị từ chối theo policy và permit được trả đúng sau completion.
+**Exercise 1 — Async semaphore.** Using `EmbeddedChannel` and a fake backend returning `CompletableFuture`, configure 2 global permits and send 5 requests across 3 Channels. Verify only 2 downstream calls start, the remaining ones are rejected per policy, and permits return properly upon completion.
 
-**Bài 2 — Race timeout/disconnect.** Một request timeout phản hồi lúc 2 giây, client disconnect lúc 2,2 giây, backend complete lúc 3 giây. Lập bảng ownership của `Call`, timer, response và permit. Chứng minh không double-release và không phản hồi sau khi Channel đóng.
+**Exercise 2 — Timeout/disconnect race.** A request hits its response timeout at 2 s, client disconnects at 2.2 s, and backend completes at 3 s. Build an ownership table for `Call`, timer, response, and permit. Prove no double-release and no reply after Channel close.
 
-**Bài 3 — Pool blocking.** Dùng `ThreadPoolExecutor` 4 worker, queue 8, `AbortPolicy`. Tạo 100 request đồng thời và đo bao nhiêu task được nhận/từ chối. Xác minh tác vụ blocking không bao giờ chạy trên `EventLoop`.
+**Exercise 3 — Blocking pool.** Use a `ThreadPoolExecutor` with 4 workers, queue 8, `AbortPolicy`. Send 100 concurrent requests and measure accepted vs. rejected counts. Verify blocking work never executes on `EventLoop`.
 
-**Bài 4 — Nhiều hệ thống phụ thuộc.** Một server gọi API thanh toán nhanh và API báo cáo chậm. Thiết kế hai bulkhead độc lập, timeout và metric. Mô phỏng báo cáo bị treo và chứng minh đường thanh toán vẫn có capacity.
+**Exercise 4 — Multiple dependencies.** One server calls a fast payment API and a slow reporting API. Design two independent bulkheads, timeouts, and metrics. Simulate reporting hanging and prove the payment path keeps its capacity.
 
-**Bài 5 — Quota byte và request.** Mỗi request có thể giữ 64 KiB payload và mỗi client có 4 request in-flight. Với 10.000 client, hãy ước lượng rủi ro tổng bộ nhớ dù global limit được cấu hình. Thiết kế admission trước khi tạo task, không lưu request ngoài hạn mức.
+**Exercise 5 — Byte and request quotas.** Each request may hold 64 KiB of payload and each client gets 4 in-flight requests. With 10,000 clients, estimate total memory risk even when a global limit is configured. Design pre-task admission so excess requests are never buffered.
 
-**Bài 6 — Bảo đảm tính đúng đắn.** Request `debit(account)` timeout phía client nhưng backend có thể commit muộn. Giải thích vì sao retry cần idempotency key và phân biệt giới hạn concurrency với bảo đảm exactly-once của nghiệp vụ.
+**Exercise 6 — Correctness guarantees.** A `debit(account)` request times out client-side while the backend may commit late. Explain why retries need idempotency keys and distinguish concurrency limiting from business exactly-once guarantees.
 
-### Câu hỏi tự đánh giá
+### Self-assessment questions
 
-1. Vì sao `tryAcquire()` an toàn hơn `acquire()` trên EventLoop?
-2. Vì sao một `ExecutorService` có 8 thread chưa chắc giữ được memory bounded?
-3. Khi client deadline đã trôi qua, lúc nào có thể trả semaphore permit?
-4. Vì sao timeout của `CompletableFuture` không luôn tương đương timeout của socket/database?
-5. Tại sao phải giới hạn theo dependency thay vì một limiter riêng mỗi request?
-6. Khi pool dùng `CallerRunsPolicy` và đầy queue, điều gì có thể xảy ra với Netty?
-7. Nếu code release permit trong `finally` của worker và thêm một lần trong `channelInactive`, có lỗi gì?
-8. Vì sao cần xét cả inbound admission, queue worker và outbound writability?
+1. Why is `tryAcquire()` safer than `acquire()` on the EventLoop?
+2. Why might an `ExecutorService` with 8 threads still fail to keep memory bounded?
+3. Once a client deadline passes, when may the semaphore permit be released?
+4. Why is a `CompletableFuture` timeout not always equivalent to a socket/database timeout?
+5. Why bound per dependency instead of creating a fresh limiter per request?
+6. When a pool uses `CallerRunsPolicy` and its queue fills, what can happen to Netty?
+7. If code releases a permit in the worker's `finally` and once more in `channelInactive`, what bug occurs?
+8. Why must you consider inbound admission, worker queues, and outbound writability together?
 
-**Gợi ý:** (1) không chặn; (2) queue có thể vô hạn; (3) khi thao tác downstream thực sự kết thúc/hủy được xác nhận; (4) wrapper future có thể hoàn tất mà I/O vẫn chạy; (5) cần ngân sách chung; (6) blocking chạy trên EventLoop; (7) double-release; (8) tránh dồn dữ liệu/tác vụ ở tầng chưa được giới hạn.
+**Hints:** (1) non-blocking; (2) queue may be unbounded; (3) when the downstream operation truly ends or cancellation is confirmed; (4) wrapper future can complete while underlying I/O continues; (5) shared budget needed; (6) blocking runs on EventLoop; (7) double-release; (8) prevent piling data/tasks in an unbounded layer.
 
-## 18. Kết luận
+## 18. Conclusion
 
-Giới hạn hệ thống phụ thuộc trong Netty không đơn giản là tạo một thread pool hay thêm timeout. Điều cốt lõi là **quyết định có nhận thêm việc hay không trước khi tạo ra backlog**, xác định rõ lúc nào một lời gọi còn chiếm tài nguyên, và trả capacity đúng một lần khi lời gọi thật sự kết thúc.
+Bounding downstream dependencies in Netty is more than creating a thread pool or adding timeouts. The essence is **deciding whether to accept work before building a backlog**, defining clearly when a call still occupies resources, and returning capacity exactly once when the call truly ends.
 
-Với client async, `Semaphore.tryAcquire()` và callback completion giúp bảo vệ số request đang chạy mà không block `EventLoop`. Với thư viện blocking, dùng `ThreadPoolExecutor` có worker/queue hữu hạn, chính sách từ chối rõ ràng và timeout ở chính backend. Kết hợp quota per-channel, per-dependency, byte limits, backpressure, cleanup `ByteBuf` và kiểm thử tình huống lỗi sẽ giúp server Netty chịu tải tốt hơn mà không đẩy sự cố từ một hệ thống phụ thuộc sang toàn bộ nền tảng.
+For async clients, `Semaphore.tryAcquire()` and completion callbacks protect active call counts without blocking the `EventLoop`. For blocking libraries, use a `ThreadPoolExecutor` with bounded workers/queues, explicit rejection policies, and backend-level timeouts. Combining per-channel and per-dependency quotas, byte limits, backpressure, `ByteBuf` cleanup, and failure-mode tests helps Netty servers handle heavy load without letting one dependency failure bring down the entire platform.
 
-### Tài liệu tham khảo
+### References
 
 - [Netty 4.1 API — EventLoop](https://netty.io/4.1/api/io/netty/channel/EventLoop.html).
 - [Netty 4.1 API — Channel](https://netty.io/4.1/api/io/netty/channel/Channel.html).

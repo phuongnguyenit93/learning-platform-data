@@ -1,31 +1,31 @@
-# Thời gian ảo cho `delay`, debounce, `timeout` và `retry`
+# Virtual Time for `delay`, Debounce, `timeout`, and `retry`
 
-Các pipeline reactive thường phụ thuộc vào thời gian: trì hoãn phát dữ liệu, chỉ giữ giá trị cuối cùng sau một khoảng yên lặng, kết thúc một thao tác nếu chờ quá lâu hoặc thử lại sau lỗi tạm thời. Nếu kiểm thử những hành vi này bằng đồng hồ thật và `Thread.sleep`, test sẽ chậm, dễ dao động theo tải máy và khó kiểm tra chính xác ranh giới thời gian.
+Reactive pipelines often depend on time: delaying data emission, keeping only the latest value after a quiet window, ending an operation if it waits too long, or retrying after transient errors. If you test these behaviors using the real clock and `Thread.sleep`, tests become slow, sensitive to machine load, and hard to verify at exact time boundaries.
 
-Reactor Test cung cấp **virtual time** (thời gian ảo) để điều khiển đồng hồ mà các toán tử thời gian sử dụng. Test có thể tiến đồng hồ vài giây trong thời gian thực rất ngắn, xác nhận trước một deadline chưa có tín hiệu, rồi tiến tới đúng mốc để kiểm tra `onNext`, `onError` hoặc `onComplete`. Cách này đặc biệt hữu ích với `delay`, debounce, `timeout` và retry có backoff.
+Reactor Test provides **virtual time** to control the clock used by time-based operators. A test can advance the clock by several seconds in very little real time, confirm no signal occurred before a deadline, and then jump to the exact milestone to verify `onNext`, `onError`, or `onComplete`. This is especially useful for `delay`, debounce, `timeout`, and retry with backoff.
 
-Chủ đề này thuộc chương **Kiểm thử** của REACTIVE_PROGRAMMING. Module học tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và backpressure của Reactive Streams; đồng thời thực hành Mono, Flux, kết hợp operator, scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Mục tiêu của bài là làm chủ đồng hồ kiểm thử, đặt pipeline đúng thời điểm để virtualize và xác nhận các mốc thời gian mà không phải chờ đồng hồ thật.
+This topic belongs to the **Testing** chapter of REACTIVE_PROGRAMMING. The module teaches reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure, while practicing Mono, Flux, operator composition, schedulers, error handling, and pipeline testing in the Java ecosystem. The goal of this lesson is to master the test clock, place pipelines at the right moment for virtualization, and verify time boundaries without waiting on the real clock.
 
-## Thời gian ảo hoạt động như thế nào?
+## How Does Virtual Time Work?
 
-Thông thường, các toán tử như `Mono.delay`, `Flux.interval`, `delayElements`, `timeout` và một số chiến lược retry dùng scheduler để lên lịch tác vụ trong tương lai. Scheduler dựa trên đồng hồ thực nên test phải chờ khoảng thời gian đã cấu hình.
+Normally, operators such as `Mono.delay`, `Flux.interval`, `delayElements`, `timeout`, and some retry strategies use a scheduler to schedule future tasks. Schedulers rely on the real clock, so tests must wait for the configured duration.
 
-`StepVerifier.withVirtualTime` tạo một `VirtualTimeScheduler`, cài nó vào các scheduler mặc định mà Reactor sử dụng cho pipeline được tạo trong phạm vi test, rồi cho phép test tiến đồng hồ theo yêu cầu. Thay vì đợi năm giây, test có thể gọi `thenAwait(Duration.ofSeconds(5))` để nhảy đồng hồ ảo tới mốc đó.
+`StepVerifier.withVirtualTime` creates a `VirtualTimeScheduler`, installs it into the default schedulers Reactor uses for pipelines created within the test scope, and lets the test advance the clock on demand. Instead of waiting five seconds, a test can call `thenAwait(Duration.ofSeconds(5))` to jump the virtual clock to that point.
 
 ```text
-Đồng hồ thực                         Đồng hồ ảo
-────────────                         ──────────
-Đợi 1 giây                           tiến +1 giây
-Đợi thêm 2 giây                       tiến +2 giây
-Đợi thêm 5 giây                       tiến +5 giây
-Test tốn ít nhất 8 giây               test chạy gần như tức thời
+Real clock                           Virtual clock
+──────────                           ─────────────
+Wait 1 second                        advance +1 second
+Wait 2 more seconds                  advance +2 seconds
+Wait 5 more seconds                  advance +5 seconds
+Test takes at least 8 seconds        test runs almost instantaneously
 ```
 
-Virtual time chỉ điều khiển các tác vụ được lên lịch qua scheduler mà test kiểm soát. Nó không làm cho một lời gọi blocking, `Thread.sleep`, thao tác I/O thật hoặc clock riêng do ứng dụng tự tạo tự động nhảy theo. Muốn kiểm thử thời gian ổn định, hãy đưa scheduler/clock thành dependency có thể thay thế và tránh hard-code việc chờ đồng hồ thật trong logic.
+Virtual time controls only tasks scheduled via a scheduler controlled by the test. It does not automatically fast-forward blocking calls, `Thread.sleep`, real I/O operations, or custom clocks created directly by the application. For reliable time testing, inject schedulers/clocks as replaceable dependencies and avoid hard-coding real-clock waits in business logic.
 
-## Quy tắc quan trọng: tạo pipeline bên trong supplier
+## Important Rule: Create the Pipeline Inside the Supplier
 
-`StepVerifier.withVirtualTime` nhận một `Supplier<Publisher<T>>`. Hãy tạo toàn bộ pipeline có toán tử thời gian bên trong supplier này:
+`StepVerifier.withVirtualTime` accepts a `Supplier<Publisher<T>>`. Create the entire pipeline containing time-based operators inside this supplier:
 
 ```java
 StepVerifier.withVirtualTime(() ->
@@ -37,12 +37,12 @@ StepVerifier.withVirtualTime(() ->
     .verifyComplete();
 ```
 
-Supplier chỉ được gọi sau khi virtual scheduler đã được cài đặt. Nhờ đó, `Mono.delay` lấy scheduler ảo thay vì scheduler thực.
+The supplier is invoked only after the virtual scheduler has been installed. As a result, `Mono.delay` picks up the virtual scheduler instead of the real scheduler.
 
-Tránh tạo Publisher thời gian trước rồi truyền biến đã tạo vào `withVirtualTime`:
+Avoid creating the time-based Publisher beforehand and passing an already constructed variable into `withVirtualTime`:
 
 ```java
-// Không nên: pipeline có thể đã giữ scheduler thực trước khi virtual time được cài.
+// Avoid: the pipeline may have already captured the real scheduler before virtual time was installed.
 Mono<Long> source = Mono.delay(Duration.ofSeconds(5));
 
 StepVerifier.withVirtualTime(() -> source)
@@ -51,9 +51,9 @@ StepVerifier.withVirtualTime(() -> source)
     .verifyComplete();
 ```
 
-Một số operator chỉ chọn scheduler khi subscribe, nhưng không nên dựa vào chi tiết triển khai đó. Quy tắc an toàn là tạo nguồn và gắn tất cả operator phụ thuộc thời gian bên trong supplier. Điều này cũng áp dụng cho `Retry` spec hoặc Publisher con có scheduler được chọn khi tạo.
+Some operators select their scheduler only at subscription time, yet you should not rely on that implementation detail. The safe rule is to create the source and attach all time-dependent operators inside the supplier. This also applies to `Retry` specs or inner Publishers whose scheduler is captured upon creation.
 
-### Cấu trúc cơ bản của một test virtual time
+### Basic Structure of a Virtual Time Test
 
 ```java
 import java.time.Duration;
@@ -68,18 +68,18 @@ StepVerifier.withVirtualTime(() -> Mono.delay(Duration.ofSeconds(3)))
     .verifyComplete();
 ```
 
-- `expectSubscription()` xác nhận subscription trước khi bắt đầu kiểm tra khoảng không có tín hiệu.
-- `expectNoEvent(duration)` tiến thời gian ảo trong khoảng đó và thất bại nếu có tín hiệu không mong đợi.
-- `thenAwait(duration)` tiến thời gian ảo nhưng không yêu cầu khoảng đó phải không có tín hiệu.
-- `expectNext(...)`, `expectError(...)` và `verifyComplete()` kiểm tra tín hiệu sau khi đồng hồ đã tới mốc cần thiết.
+- `expectSubscription()` confirms the subscription before checking a no-signal window.
+- `expectNoEvent(duration)` advances virtual time over that interval and fails if any unexpected signal appears.
+- `thenAwait(duration)` advances virtual time without requiring the interval to have no signals.
+- `expectNext(...)`, `expectError(...)`, and `verifyComplete()` verify signals once the clock reaches the target milestone.
 
-`expectNoEvent` tính cả subscription như một sự kiện, vì vậy thường đặt `expectSubscription()` trước nó. Dùng `thenAwait` khi chỉ muốn cho timer chạy tới mốc tiếp theo mà không cần khẳng định khoảng đó hoàn toàn im lặng.
+`expectNoEvent` counts subscription itself as an event, so typically place `expectSubscription()` before it. Use `thenAwait` when you only want timers to advance to the next milestone without asserting complete silence during the interval.
 
-## Kiểm thử `delay` và `delayElements`
+## Testing `delay` and `delayElements`
 
-### Trì hoãn một giá trị bằng `Mono.delay`
+### Delaying a Single Value with `Mono.delay`
 
-`Mono.delay(duration)` phát một số `long` sau khoảng thời gian chỉ định rồi hoàn tất. Đây là nguồn timer thường dùng trong ví dụ và cũng là nền tảng cho nhiều operator thời gian.
+`Mono.delay(duration)` emits a `long` after the specified duration and then completes. It is a common timer source in examples and also the building block for many time-based operators.
 
 ```java
 import java.time.Duration;
@@ -100,11 +100,11 @@ class DelayTest {
 }
 ```
 
-Test xác nhận hai giây đầu chưa có `onNext`; sau khi tiến thêm một giây, Mono phát `0L`. Test không phải đợi ba giây ngoài đời.
+The test confirms there is no `onNext` during the first two seconds; after advancing one more second, the Mono emits `0L`. The test does not have to wait three real-world seconds.
 
-### Trì hoãn từng phần tử bằng `delayElements`
+### Delaying Each Element with `delayElements`
 
-`delayElements` trì hoãn việc phát từng phần tử của Flux theo duration:
+`delayElements` delays the emission of each element of a Flux by a duration:
 
 ```java
 import java.time.Duration;
@@ -127,7 +127,7 @@ class DelayElementsTest {
 }
 ```
 
-Với scheduler mặc định, mỗi phần tử được phát theo timer của `delayElements`. Có thể chia nhỏ bước tiến thời gian để kiểm tra từng mốc:
+With the default scheduler, each element is emitted according to `delayElements`'s timer. You can split time advancement into smaller steps to inspect each milestone:
 
 ```java
 StepVerifier.withVirtualTime(() ->
@@ -141,11 +141,11 @@ StepVerifier.withVirtualTime(() ->
     .verifyComplete();
 ```
 
-Khi kiểm thử một operator trì hoãn, hãy xác nhận cả thứ tự và thời điểm phát. Nếu chỉ gọi `thenAwait` đủ lâu rồi kiểm tra tất cả phần tử, test có thể bỏ sót lỗi lệch thời điểm giữa các phần tử.
+When testing a delaying operator, verify both order and emission timing. If you only call `thenAwait` long enough and check all elements at once, the test may miss timing skew between elements.
 
-### Trì hoãn subscription bằng `delaySubscription`
+### Delaying Subscription with `delaySubscription`
 
-`delaySubscription` trì hoãn thời điểm đăng ký vào nguồn. Điều này khác với `delayElements`: nguồn chưa bắt đầu được subscribe cho tới khi khoảng chờ kết thúc.
+`delaySubscription` delays when subscription to the source takes place. This differs from `delayElements`: the source is not subscribed to until the wait period ends.
 
 ```java
 StepVerifier.withVirtualTime(() ->
@@ -159,13 +159,13 @@ StepVerifier.withVirtualTime(() ->
     .verifyComplete();
 ```
 
-Nếu nguồn có side effect khi subscribe, `delaySubscription` trì hoãn cả side effect đó. Hãy phân biệt thời điểm tạo Publisher với thời điểm subscription thực sự bắt đầu.
+If the source has side effects upon subscription, `delaySubscription` delays those side effects as well. Distinguish when a Publisher is constructed from when subscription actually begins.
 
-## Kiểm thử debounce trong Reactor bằng `sampleTimeout`
+## Testing Debounce in Reactor with `sampleTimeout`
 
-Debounce phát một giá trị khi không có giá trị mới hơn xuất hiện trong một khoảng thời gian. Đây là hành vi hữu ích cho ô tìm kiếm: khi người dùng gõ liên tục, chỉ gửi truy vấn sau khi họ ngừng gõ một khoảng ngắn.
+Debouncing emits a value when no newer value arrives within a quiet window. This is useful for search boxes: when a user types continuously, send a query only after they pause briefly.
 
-Trong Reactor, operator thường dùng cho hành vi debounce là `Flux.sampleTimeout` với một Publisher timer cho mỗi phần tử. Không nên nhầm tên API với RxJava, nơi operator có tên `debounce`.
+In Reactor, the operator commonly used for debouncing is `Flux.sampleTimeout` with a timer Publisher per element. Do not confuse the API name with RxJava, where the operator is named `debounce`.
 
 ```java
 import java.time.Duration;
@@ -176,11 +176,11 @@ Flux<String> searchTerms = inputEvents()
     .sampleTimeout(term -> Mono.delay(Duration.ofMillis(300)));
 ```
 
-Mỗi phần tử tạo một timer 300 ms. Nếu phần tử mới tới trước khi timer của phần tử trước kết thúc, timer cũ bị hủy và giá trị cũ không được phát. Giá trị gần nhất được phát khi khoảng yên lặng của nó hoàn tất.
+Each element creates a 300 ms timer. If a new element arrives before the previous element's timer expires, the old timer is cancelled and the old value is not emitted. The latest value is emitted once its quiet window completes.
 
-### Kiểm thử chuỗi sự kiện có debounce
+### Testing a Debounced Event Sequence
 
-Tạo ba sự kiện tại các mốc 0 ms, 100 ms và 400 ms. Với cửa sổ debounce 200 ms, sự kiện đầu bị thay thế bởi sự kiện thứ hai; sự kiện thứ hai được phát ở mốc 300 ms. Sự kiện thứ ba được phát ở mốc 600 ms nếu nguồn vẫn còn mở đủ lâu.
+Create three events at 0 ms, 100 ms, and 400 ms. With a 200 ms debounce window, the first event is superseded by the second; the second event is emitted at 300 ms. The third event is emitted at 600 ms if the source stays open long enough.
 
 ```java
 import java.time.Duration;
@@ -211,23 +211,23 @@ class DebounceTest {
 }
 ```
 
-Nguồn được tạo bên trong supplier để các `Mono.delay` và timer của `sampleTimeout` cùng dùng virtual scheduler. Phần trì hoãn rỗng sau `C` giữ nguồn mở tới mốc 700 ms, giúp test xác nhận `C` được phát sau cửa sổ 200 ms ở mốc 600 ms thay vì chỉ dựa vào hành vi flush phần tử cuối khi nguồn hoàn tất.
+The source is created inside the supplier so the `Mono.delay` calls and `sampleTimeout` timers share the virtual scheduler. The empty delay after `C` keeps the source open until 700 ms, allowing the test to verify that `C` is emitted after the 200 ms window at 600 ms rather than relying solely on last-element flushing when the source completes.
 
-### Những điểm cần kiểm tra với debounce
+### What to Check with Debounce
 
-- Giá trị mới đến trước khi timer cũ kết thúc phải hủy timer cũ.
-- Giá trị cuối được phát nếu không có giá trị mới trong cửa sổ debounce.
-- Khi nguồn hoàn tất, xác nhận chính sách phát giá trị cuối theo semantics của operator.
-- Khi nguồn lỗi, xác nhận lỗi được truyền xuống và không bị biến thành một giá trị bình thường.
-- Nếu dùng `switchMap` để tự xây debounce, kiểm tra cancellation của Publisher timer cũ.
+- A new value arriving before the old timer finishes must cancel the old timer.
+- The latest value is emitted if no new value arrives within the debounce window.
+- When the source completes, verify the policy for emitting the last element according to operator semantics.
+- When the source errors, verify the error propagates downstream and is not turned into a normal value.
+- If building debounce manually with `switchMap`, verify cancellation of the old timer Publisher.
 
-Debounce không giống throttle. Debounce chờ khoảng yên lặng sau giá trị gần nhất; throttle thường giới hạn tần suất phát theo một cửa sổ hoặc quy tắc lấy mẫu. Chọn operator theo hành vi sản phẩm cần có.
+Debounce is not the same as throttle. Debounce waits for a quiet period after the most recent value; throttle typically limits emission rate over a window or sampling rule. Choose the operator matching the required product behavior.
 
-## Kiểm thử `timeout`
+## Testing `timeout`
 
-`timeout` phát lỗi `TimeoutException` nếu nguồn không phát tín hiệu tiếp theo trong khoảng thời gian quy định. Với `Mono`, timer bắt đầu chờ kết quả; với `Flux`, timeout thường được áp dụng cho khoảng chờ giữa các tín hiệu, và timer được đặt lại khi có phần tử mới.
+`timeout` emits a `TimeoutException` if the source does not emit the next signal within the specified duration. With `Mono`, the timer waits for the result; with `Flux`, timeout typically applies to the gap between signals, resetting whenever a new element arrives.
 
-### Kiểm tra timeout đúng deadline
+### Checking Timeout at the Exact Deadline
 
 ```java
 import java.time.Duration;
@@ -251,11 +251,11 @@ class TimeoutTest {
 }
 ```
 
-`Mono.never()` không phát giá trị hoặc terminal signal. Test xác nhận chưa có lỗi trong bốn giây đầu và timeout xảy ra khi đồng hồ đạt năm giây.
+`Mono.never()` emits neither a value nor a terminal signal. The test verifies there is no error in the first four seconds and that the timeout occurs when the clock reaches five seconds.
 
-### Kiểm tra fallback khi timeout
+### Checking Fallback on Timeout
 
-Overload có Publisher dự phòng cho phép thay lỗi timeout bằng kết quả fallback:
+The overload with a fallback Publisher allows replacing a timeout error with a fallback result:
 
 ```java
 StepVerifier.withVirtualTime(() ->
@@ -268,9 +268,9 @@ StepVerifier.withVirtualTime(() ->
     .verifyComplete();
 ```
 
-Fallback cần biểu diễn kết quả có ý nghĩa. Nếu trả dữ liệu cache cũ, ứng dụng nên có metadata hoặc trạng thái cho biết dữ liệu có thể stale. Không trả một giá trị giả chỉ để che giấu dependency đã timeout.
+A fallback must represent a meaningful outcome. If returning stale cached data, the application should include metadata or status indicating that the data may be stale. Do not return a fake value merely to hide a timed-out dependency.
 
-### Timeout giữa các phần tử của Flux
+### Timeout Between Flux Elements
 
 ```java
 StepVerifier.withVirtualTime(() ->
@@ -287,15 +287,15 @@ StepVerifier.withVirtualTime(() ->
     .verify();
 ```
 
-Khoảng cách từ `1` tới `2` là hai giây nên không vượt timeout ba giây. Sau `2`, phần tử `3` cần chờ năm giây; timeout xảy ra sau ba giây không có tín hiệu tiếp theo. Test này xác nhận timer được đặt lại theo từng phần tử.
+The interval from `1` to `2` is two seconds, so it does not exceed the three-second timeout. After `2`, element `3` requires waiting five seconds; timeout triggers after three seconds with no subsequent signal. This test confirms the timer resets on each element.
 
-Timeout của Reactor giới hạn thời gian chờ tín hiệu trong pipeline. Nó không tự bảo đảm thao tác blocking bên dưới đã dừng; API client hoặc driver phải hỗ trợ cancellation/timeout tương ứng. Khi kiểm thử, không dùng một timeout của test quá ngắn khiến test harness kết thúc trước timeout của pipeline cần kiểm tra.
+Reactor's timeout limits how long the pipeline waits for signals. It does not automatically guarantee that underlying blocking operations stop; the client API or driver must support the corresponding cancellation/timeout. When testing, do not use a test timeout shorter than the pipeline timeout under test, which would cause the test harness to abort prematurely.
 
-## Kiểm thử retry và backoff
+## Testing Retry and Backoff
 
-Retry resubscribe vào nguồn sau lỗi theo chính sách được cấu hình. Với retry có delay, test cần xác nhận số lần thử, khoảng chờ và kết quả cuối. `Retry.fixedDelay` tạo khoảng chờ cố định giữa các lần thử; `Retry.backoff` tăng khoảng chờ theo cấp số nhân và có thể thêm jitter.
+Retry resubscribes to the source after an error according to a configured policy. With delayed retries, tests need to confirm the attempt count, wait intervals, and final outcome. `Retry.fixedDelay` creates a fixed pause between attempts; `Retry.backoff` increases the wait exponentially and can add jitter.
 
-Ví dụ nguồn thất bại hai lần rồi thành công:
+Example where the source fails twice before succeeding:
 
 ```java
 import java.time.Duration;
@@ -330,11 +330,11 @@ class RetryVirtualTimeTest {
 }
 ```
 
-`Retry.fixedDelay(2, ...)` cho phép tối đa hai lần retry sau lần gọi ban đầu. Nguồn dùng `Mono.defer` để mỗi lần resubscribe thực hiện logic tạo kết quả mới và tăng bộ đếm. Toàn bộ `defer` và `retryWhen` được tạo trong supplier để scheduler backoff được chọn sau khi virtual time đã cài đặt.
+`Retry.fixedDelay(2, ...)` allows at most two retries after the initial attempt. The source uses `Mono.defer` so each resubscription executes fresh logic to produce a result and increments the counter. Both `defer` and `retryWhen` are created inside the supplier so the backoff scheduler is chosen after virtual time is installed.
 
-### Kiểm tra retry chưa xảy ra trước thời điểm backoff
+### Verifying Retry Does Not Occur Before the Backoff Deadline
 
-Có thể chia nhỏ bước tiến thời gian để xác nhận lần thử tiếp theo chưa chạy sớm:
+You can split time advancement into smaller steps to confirm the next attempt does not run early:
 
 ```java
 import java.time.Duration;
@@ -361,11 +361,11 @@ StepVerifier.withVirtualTime(() ->
     .verify();
 ```
 
-Sau lần lỗi đầu tiên, bộ đếm vẫn là một trong ba giây đầu. Khi đủ bốn giây, lần retry diễn ra; nguồn lỗi lần nữa và không còn lượt retry nên test nhận lỗi cuối. Cách chia nhỏ thời gian giúp test kiểm tra chính sách backoff thay vì chỉ kiểm tra kết quả cuối.
+After the first failure, the counter remains at one during the first three seconds. Once four seconds elapse, the retry runs; the source fails again and has no remaining retries, so the test receives the final error. Splitting time steps lets the test verify the backoff policy rather than only the final outcome.
 
-### Retry backoff có jitter
+### Retry Backoff with Jitter
 
-`Retry.backoff` thường thêm jitter để nhiều client không đồng loạt retry tại cùng một thời điểm. Jitter là yếu tố ngẫu nhiên, vì vậy test thời gian chính xác nên tắt jitter hoặc đặt một scheduler và nguồn randomness có thể kiểm soát nếu API hỗ trợ. Ví dụ kiểm tra backoff không jitter:
+`Retry.backoff` often adds jitter so multiple clients do not retry simultaneously at the exact same moment. Jitter introduces randomness, so exact-timing tests should disable jitter or inject a controllable scheduler and randomness source if supported by the API. Example checking backoff without jitter:
 
 ```java
 import java.time.Duration;
@@ -376,15 +376,15 @@ Retry retryPolicy = Retry.backoff(2, Duration.ofSeconds(1))
     .jitter(0d);
 ```
 
-Trong test virtual time, tạo `retryPolicy` bên trong supplier cùng với pipeline. Với jitter khác 0, đừng khẳng định một mốc thời gian duy nhất nếu chính sách cho phép khoảng ngẫu nhiên; thay vào đó, kiểm tra giới hạn min/max hoặc tắt jitter trong test đơn vị và kiểm thử phân phối riêng ở cấp tích hợp.
+In a virtual time test, construct `retryPolicy` inside the supplier along with the pipeline. With non-zero jitter, do not assert a single exact timestamp if the policy allows a random range; instead, verify min/max bounds or disable jitter in unit tests and test distribution separately at the integration level.
 
-Retry có thể lặp side effect vì mỗi lần thử là một subscription mới. Chỉ retry lỗi tạm thời, giới hạn số lần thử và tổng deadline, đồng thời dùng idempotency key cho thao tác ghi hoặc thanh toán. Virtual time kiểm tra được lịch retry; nó không chứng minh thao tác lặp là an toàn về nghiệp vụ.
+Retries can repeat side effects because each attempt is a new subscription. Retry only transient errors, cap retry counts and total deadlines, and use idempotency keys for writes or payments. Virtual time verifies the retry schedule; it does not prove that repeating the operation is business-safe.
 
-## Kiểm thử nhiều operator thời gian trong cùng pipeline
+## Testing Multiple Time Operators in the Same Pipeline
 
-Một pipeline thực tế có thể trì hoãn nguồn, debounce input, gọi service với timeout và retry khi lỗi tạm thời. Khi kiểm thử, nên tách các hành vi thành test nhỏ trước, sau đó thêm một test tích hợp cho thứ tự và tương tác giữa các timer.
+A real-world pipeline may delay a source, debounce input, call a service with a timeout, and retry on transient failures. When testing, separate behaviors into small tests first, then add an integration test for the ordering and interaction among timers.
 
-Ví dụ mô tả pipeline tìm kiếm:
+Illustrative search pipeline:
 
 ```java
 import java.time.Duration;
@@ -399,13 +399,13 @@ Flux<SearchResult> results = queryEvents()
         .retryWhen(Retry.fixedDelay(1, Duration.ofMillis(500))));
 ```
 
-Trong test, tạo `queryEvents`, `sampleTimeout`, `timeout` và retry bên trong supplier của `withVirtualTime`. Sau đó tiến đồng hồ theo timeline: input ổn định 250 ms, request chờ response tối đa hai giây, và nếu lỗi tạm thời thì chờ 500 ms trước lần thử tiếp theo.
+In the test, create `queryEvents`, `sampleTimeout`, `timeout`, and retry inside the `withVirtualTime` supplier. Then advance the clock along the timeline: input settles for 250 ms, the request waits at most two seconds for a response, and on a transient error it waits 500 ms before the next attempt.
 
-Khi nhiều timer cùng tồn tại, ghi timeline rõ ràng trước khi viết expectation. Xác định timer nào bắt đầu khi subscribe, timer nào bắt đầu sau `onNext`, timer nào được reset khi có tín hiệu mới và timer nào bị hủy khi upstream/downstream kết thúc. Điều này tránh nhầm tổng thời gian với khoảng timeout giữa hai tín hiệu.
+When multiple timers coexist, write down the timeline clearly before writing expectations. Identify which timer starts on subscribe, which starts after `onNext`, which resets on new signals, and which is cancelled when upstream/downstream finishes. This prevents confusing total duration with inter-signal timeout intervals.
 
-## Dùng `VirtualTimeScheduler` khi cần scheduler tường minh
+## Using `VirtualTimeScheduler` When an Explicit Scheduler Is Needed
 
-`withVirtualTime` thuận tiện khi operator dùng scheduler mặc định. Nếu ứng dụng truyền scheduler riêng vào operator, hãy đưa scheduler đó vào như dependency và dùng `VirtualTimeScheduler` trong test.
+`withVirtualTime` is convenient when operators use default schedulers. If the application passes a dedicated scheduler into an operator, inject that scheduler as a dependency and use `VirtualTimeScheduler` in tests.
 
 ```java
 import java.time.Duration;
@@ -435,22 +435,22 @@ class ExplicitSchedulerTest {
 }
 ```
 
-Test tự tạo `VirtualTimeScheduler` và truyền trực tiếp vào `Flux.interval`. Sau khi subscription bắt đầu, `advanceTimeBy` điều khiển đúng scheduler đó. `finally` dispose scheduler để test không để lại tài nguyên.
+The test creates `VirtualTimeScheduler` itself and passes it directly into `Flux.interval`. After subscription begins, `advanceTimeBy` controls that exact scheduler. `finally` disposes the scheduler so the test leaves no lingering resources.
 
-Đây cũng là mẫu thiết kế tốt cho production: service nhận scheduler/clock qua constructor hoặc cấu hình, thay vì tự gọi `Schedulers.newSingle()` bên trong mỗi phương thức. Test có thể inject scheduler ảo; ứng dụng thật inject scheduler phù hợp với vòng đời và tải.
+This is also a good production design pattern: services accept a scheduler/clock via constructor or configuration rather than calling `Schedulers.newSingle()` inside every method. Tests can inject a virtual scheduler; the real application injects a scheduler appropriate for its lifecycle and load.
 
-## Các giới hạn của virtual time
+## Limitations of Virtual Time
 
-Virtual time không thể tự điều khiển mọi thứ trong JVM:
+Virtual time cannot automatically control everything in the JVM:
 
-- `Thread.sleep`, `System.currentTimeMillis()` và `Instant.now()` không tự chuyển sang đồng hồ ảo.
-- JDBC, file I/O, HTTP client blocking hoặc thao tác chờ thread thật vẫn mất thời gian thật.
-- Scheduler được tạo tường minh trước khi test cài virtual scheduler có thể không bị thay thế.
-- Scheduler từ thư viện bên ngoài có thể không dùng Reactor scheduler factory.
-- Một Publisher hot đã bắt đầu phát trước khi test subscribe có thể đã bỏ lỡ sự kiện; virtual time không quay ngược lịch sử của nó.
-- Timer phụ thuộc clock riêng hoặc hệ thống bên ngoài cần abstraction clock/scheduler được inject để kiểm thử.
+- `Thread.sleep`, `System.currentTimeMillis()`, and `Instant.now()` do not automatically switch to the virtual clock.
+- JDBC, file I/O, blocking HTTP clients, or real thread waits still take real time.
+- A scheduler created explicitly before the test installs the virtual scheduler may not be replaced.
+- Schedulers from external libraries may not use the Reactor scheduler factory.
+- A hot Publisher that already started emitting before the test subscribes may have missed events; virtual time does not rewind its history.
+- Timers depending on a custom clock or external system require injected clock/scheduler abstractions to be testable.
 
-Nếu code cần biết thời điểm hiện tại, có thể inject `Clock` của Java thay vì gọi `Instant.now()` trực tiếp:
+If code needs to read the current time, inject Java's `Clock` instead of calling `Instant.now()` directly:
 
 ```java
 import java.time.Clock;
@@ -469,39 +469,39 @@ final class ExpirationService {
 }
 ```
 
-Test có thể dùng `Clock.fixed(...)` để xác nhận logic thời gian lịch mà không cần chờ. `Clock` điều khiển thời điểm lịch (wall-clock time), còn `VirtualTimeScheduler` điều khiển tác vụ được lên lịch trong pipeline; hai abstraction giải quyết hai nhu cầu khác nhau.
+Tests can use `Clock.fixed(...)` to verify calendar-time logic without waiting. `Clock` controls calendar time (wall-clock time), whereas `VirtualTimeScheduler` controls scheduled tasks inside the pipeline; the two abstractions solve two different needs.
 
-## Lỗi thường gặp khi viết test virtual time
+## Common Mistakes When Writing Virtual Time Tests
 
-**Tạo pipeline trước `withVirtualTime`.** Operator có thể giữ scheduler thật. Tạo nguồn và gắn operator bên trong supplier.
+**Creating the pipeline before `withVirtualTime`.** Operators may retain the real scheduler. Create the source and attach operators inside the supplier.
 
-**Dùng `Thread.sleep` trong test.** Sleep chờ đồng hồ thật, làm test chậm và không đồng bộ với virtual scheduler. Dùng `thenAwait`, `expectNoEvent` hoặc `advanceTimeBy`.
+**Using `Thread.sleep` in tests.** Sleeping waits on the real clock, slowing tests down and desynchronizing from the virtual scheduler. Use `thenAwait`, `expectNoEvent`, or `advanceTimeBy`.
 
-**Quên subscription trước `expectNoEvent`.** `expectNoEvent` cũng xem subscription là sự kiện. Gọi `expectSubscription()` trước khi xác nhận khoảng yên lặng.
+**Forgetting subscription before `expectNoEvent`.** `expectNoEvent` also treats subscription as an event. Call `expectSubscription()` before verifying a quiet window.
 
-**Nhầm `thenAwait` với `expectNoEvent`.** `thenAwait` chỉ tiến thời gian; `expectNoEvent` tiến thời gian và khẳng định không có tín hiệu trong khoảng đó.
+**Confusing `thenAwait` with `expectNoEvent`.** `thenAwait` only advances time; `expectNoEvent` advances time and asserts no signals occur during that interval.
 
-**Tạo scheduler riêng bên ngoài supplier.** Scheduler đó có thể vẫn là scheduler thực. Inject `VirtualTimeScheduler` hoặc tạo scheduler bên trong supplier theo đúng cách test quản lý.
+**Creating a separate scheduler outside the supplier.** That scheduler may remain a real scheduler. Inject `VirtualTimeScheduler` or create the scheduler inside the supplier according to how the test manages it.
 
-**Không tính đến timer bị reset.** `timeout` trên Flux thường đo khoảng chờ giữa các tín hiệu, không chỉ tổng thời gian từ subscription. Hãy viết timeline theo từng `onNext`.
+**Overlooking timer resets.** `timeout` on a Flux typically measures the wait between signals, not just total time since subscription. Map out the timeline per `onNext`.
 
-**Kiểm tra retry nhưng không đếm số lần thử.** Kết quả cuối có thể đúng dù số lần retry sai. Dùng `AtomicInteger` hoặc fake dependency để xác nhận số lần gọi.
+**Testing retry without counting attempts.** The final result can look right even with the wrong retry count. Use `AtomicInteger` or a fake dependency to verify the call count.
 
-**Dùng jitter ngẫu nhiên nhưng kỳ vọng một mốc cố định.** Tắt jitter trong test đơn vị hoặc kiểm tra khoảng thời gian hợp lệ thay vì một timestamp chính xác.
+**Using random jitter while expecting a fixed timestamp.** Disable jitter in unit tests or check a valid time range rather than one exact timestamp.
 
-**Giả định virtual time làm blocking code chạy tức thời.** Virtual scheduler không thay đổi thời gian của JDBC, `Thread.sleep` hay API đồng bộ. Cô lập hoặc thay thế dependency đó trong test.
+**Assuming virtual time makes blocking code run instantaneously.** The virtual scheduler does not alter timing of JDBC, `Thread.sleep`, or synchronous APIs. Isolate or replace those dependencies in tests.
 
-## Tự kiểm tra
+## Self-Check Questions
 
-1. `StepVerifier.withVirtualTime` cài scheduler ảo vào thời điểm nào và vì sao pipeline cần được tạo trong supplier?
-2. Khác biệt giữa `thenAwait` và `expectNoEvent` là gì?
-3. Vì sao nên gọi `expectSubscription()` trước `expectNoEvent()`?
-4. Làm thế nào kiểm thử `delayElements` để xác nhận từng phần tử xuất hiện đúng mốc?
-5. Trong Reactor, có thể dùng operator nào để mô phỏng debounce và vì sao không nên nhầm tên API với RxJava?
-6. `timeout` trên Flux đo tổng thời gian hay khoảng chờ giữa các tín hiệu?
-7. Làm thế nào xác nhận retry chỉ diễn ra sau đúng backoff và đúng số lần?
-8. Khi nào cần inject `VirtualTimeScheduler` thay vì chỉ dùng `withVirtualTime`?
-9. Vì sao virtual time không làm `Thread.sleep` hoặc JDBC blocking chạy tức thời?
-10. `Clock.fixed` khác `VirtualTimeScheduler` ở mục đích nào?
+1. At what point does `StepVerifier.withVirtualTime` install the virtual scheduler, and why must the pipeline be created inside the supplier?
+2. What is the difference between `thenAwait` and `expectNoEvent`?
+3. Why should you call `expectSubscription()` before `expectNoEvent()`?
+4. How do you test `delayElements` to confirm each element appears at the expected milestone?
+5. In Reactor, which operator can implement debouncing, and why should you not confuse its API name with RxJava?
+6. Does `timeout` on a Flux measure total duration or the gap between signals?
+7. How do you confirm a retry occurs only after the exact backoff and the expected number of times?
+8. When should you inject `VirtualTimeScheduler` instead of relying only on `withVirtualTime`?
+9. Why does virtual time not make `Thread.sleep` or blocking JDBC run instantaneously?
+10. How does `Clock.fixed` differ in purpose from `VirtualTimeScheduler`?
 
-Khi tạo pipeline đúng thời điểm và điều khiển đồng hồ bằng virtual time, bạn có thể kiểm thử delay, debounce, timeout và retry nhanh, xác định chính xác ranh giới thời gian, đồng thời tránh test phụ thuộc vào tốc độ máy hoặc lịch chạy thread thực.
+When you construct pipelines at the right moment and control the clock with virtual time, you can test delays, debouncing, timeouts, and retries quickly, pinpoint exact time boundaries, and prevent tests from depending on machine speed or real thread scheduling.

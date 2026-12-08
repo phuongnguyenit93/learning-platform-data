@@ -1,43 +1,43 @@
-# FixedLengthFrameDecoder và kích thước khung cố định
+# FixedLengthFrameDecoder and Fixed Frame Sizes
 
-## 1. Vì sao TCP cần định khung message?
+## 1. Why Does TCP Need Message Framing?
 
-TCP cung cấp một **luồng byte liên tục**, không giữ ranh giới giữa các lần ứng dụng gọi `write()` hoặc `writeAndFlush()`. Một server có thể gửi hai message trong hai lần write, nhưng client nhận chúng trong một lần đọc; ngược lại, một message có thể bị chia thành nhiều lần đọc.
+TCP provides a **continuous byte stream**, preserving no boundaries between application calls to `write()` or `writeAndFlush()`. A server might send two messages across two writes while the client receives them in one read; conversely, a single message might be split across multiple reads.
 
-Giả sử protocol quy định mỗi record có đúng **8 byte**:
+Suppose a protocol specifies every record is exactly **8 bytes**:
 
 ```text
 Record A: 01 02 03 04 05 06 07 08
 Record B: 11 12 13 14 15 16 17 18
 
-Một lần socket read có thể nhận:
-  lần 1: 01 02 03
-  lần 2: 04 05 06 07 08 11 12
-  lần 3: 13 14 15 16 17 18
+Socket reads might receive:
+  read 1: 01 02 03
+  read 2: 04 05 06 07 08 11 12
+  read 3: 13 14 15 16 17 18
 
-Hoặc:
-  lần 1: 01 02 03 04 05 06 07 08 11 12 13 14 15 16 17 18
+Or:
+  read 1: 01 02 03 04 05 06 07 08 11 12 13 14 15 16 17 18
 ```
 
-Nếu handler coi mỗi lần `channelRead()` là một message, logic sẽ sai ngay khi TCP chia nhỏ hoặc gộp byte. `FixedLengthFrameDecoder` giải quyết trường hợp protocol có **kích thước frame cố định**: nó tích lũy các byte inbound và chỉ phát một frame khi đã có đủ đúng số byte cấu hình.
+If a handler treats every `channelRead()` as one message, logic breaks immediately whenever TCP splits or coalesces bytes. `FixedLengthFrameDecoder` handles protocols with a **fixed frame size**: it cumulates inbound bytes and emits a frame only once the exact configured number of bytes has arrived.
 
-Bài học thuộc chương **Codec và định khung** của module **RUNTIME_NETWORK_ENGINE_NETTY**. Module hướng tới xây dựng client/server mạng bất đồng bộ với Netty, hiểu `EventLoop`, `Channel`, `ChannelPipeline`, handler, codec, transport TCP/UDP, `ByteBuf`, reference counting, backpressure, TLS và kiểm thử `EmbeddedChannel`.
+This lesson belongs to the **Codecs and Framing** chapter of the **RUNTIME_NETWORK_ENGINE_NETTY** module. The module aims to build asynchronous network clients/servers with Netty, covering `EventLoop`, `Channel`, `ChannelPipeline`, handlers, codecs, TCP/UDP transports, `ByteBuf`, reference counting, backpressure, TLS, and `EmbeddedChannel` testing.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao TCP không bảo toàn ranh giới message.
-- Cấu hình `FixedLengthFrameDecoder` với độ dài tính bằng **byte**.
-- Phân biệt một frame bị chia nhỏ, nhiều frame được gộp và một frame chưa hoàn chỉnh.
-- Xây dựng decoder/encoder cho record nhị phân có kích thước cố định.
-- Bố trí pipeline inbound/outbound đúng thứ tự, kể cả khi có TLS.
-- Kiểm tra frame bằng `EmbeddedChannel` và quản lý ownership của `ByteBuf`.
-- Nhận biết khi nào protocol fixed-size phù hợp và khi nào nên dùng length-field hoặc delimiter framing.
+- Explain why TCP does not preserve message boundaries.
+- Configure `FixedLengthFrameDecoder` with lengths measured in **bytes**.
+- Distinguish a fragmented frame, multiple coalesced frames, and an incomplete frame.
+- Build decoders/encoders for fixed-size binary records.
+- Arrange inbound/outbound pipelines in proper order, including with TLS.
+- Test frames with `EmbeddedChannel` and manage `ByteBuf` ownership.
+- Recognize when fixed-size protocols fit and when length-field or delimiter framing is better.
 
-## 2. Fixed-length framing là gì?
+## 2. What Is Fixed-Length Framing?
 
-### 2.1. Định nghĩa
+### 2.1. Definition
 
-Một protocol fixed-length quy định mỗi message có kích thước byte giống nhau. Ví dụ:
+A fixed-length protocol mandates that every message has the exact same byte size. For example:
 
 ```text
 FRAME_SIZE = 16 bytes
@@ -49,36 +49,36 @@ FRAME_SIZE = 16 bytes
                   16 bytes
 ```
 
-Khi đã biết kích thước frame là 16 byte, decoder có thể cắt luồng thành các khối:
+Once the frame size is known to be 16 bytes, the decoder slices the stream into blocks:
 
-- 0–15: frame thứ nhất.
-- 16–31: frame thứ hai.
-- 32–47: frame thứ ba.
+- 0–15: first frame.
+- 16–31: second frame.
+- 32–47: third frame.
 
-Các offset trên là tương đối với đầu luồng protocol; trong một `ByteBuf` thực tế, vị trí còn phụ thuộc `readerIndex()` hiện tại.
+These offsets are relative to the start of the protocol stream; in a live `ByteBuf`, positions also depend on the current `readerIndex()`.
 
-### 2.2. Decoder không cần đọc trường length
+### 2.2. Decoder Does Not Need to Read a Length Field
 
-Khác với length-prefix framing, fixed-length framing **không cần trường payload length để tìm điểm kết thúc**. Kích thước đã được hai phía thống nhất trước qua protocol/configuration.
+Unlike length-prefix framing, fixed-length framing **needs no payload length field to locate the end**. The size is agreed upon beforehand via protocol or configuration.
 
-Ví dụ một frame 16 byte:
+Example of a 16-byte frame:
 
-| Offset | Kích thước | Trường | Ý nghĩa |
+| Offset | Size | Field | Meaning |
 | ---: | ---: | --- | --- |
-| 0 | 2 byte | Magic | Nhận diện protocol. |
-| 2 | 1 byte | Version | Phiên bản record. |
-| 3 | 1 byte | Type | Loại message. |
-| 4 | 4 byte | Request ID | Correlation ID. |
-| 8 | 8 byte | Payload | Dữ liệu có độ dài cố định. |
-| | **16 byte** | **Tổng** | Kích thước frame. |
+| 0 | 2 bytes | Magic | Identifies protocol. |
+| 2 | 1 byte | Version | Record version. |
+| 3 | 1 byte | Type | Message type. |
+| 4 | 4 bytes | Request ID | Correlation ID. |
+| 8 | 8 bytes | Payload | Fixed-length data. |
+| | **16 bytes** | **Total** | Frame size. |
 
-Nếu payload thực tế ngắn hơn 8 byte, protocol phải quy định rõ padding hoặc cách biểu diễn độ dài nội dung trong chính 8 byte đó. Decoder fixed-length không tự biết phần nào là padding.
+If the actual payload is shorter than 8 bytes, the protocol must explicitly define padding or how content length is encoded within those 8 bytes. The fixed-length decoder does not know which bytes are padding.
 
-### 2.3. Kích thước là byte, không phải ký tự
+### 2.3. Size Is in Bytes, Not Characters
 
-Độ dài frame luôn tính theo **byte**. Với UTF-8, một ký tự có thể chiếm từ 1 tới nhiều byte; `String.length()` trả số UTF-16 code units của Java String, không phải số byte UTF-8.
+Frame length is always measured in **bytes**. With UTF-8, a character can occupy one to several bytes; `String.length()` returns the number of UTF-16 code units in a Java String, not UTF-8 bytes.
 
-Ví dụ:
+Example:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -90,16 +90,16 @@ int wireLength = text.getBytes(StandardCharsets.UTF_8).length; // 5
 String vietnamese = "mạng";
 int charUnits = vietnamese.length();
 int utf8Bytes = vietnamese.getBytes(StandardCharsets.UTF_8).length;
-// Hai giá trị không nhất thiết bằng nhau.
+// The two values are not necessarily equal.
 ```
 
-Không tính frame size bằng số ký tự Java. Phải xác định charset và đếm byte sau encode.
+Never compute frame sizes using Java character count. Determine the charset and count bytes after encoding.
 
-## 3. TCP segmentation và coalescing
+## 3. TCP Segmentation and Coalescing
 
-### 3.1. Một frame có thể đến qua nhiều lần read
+### 3.1. One Frame Can Arrive Across Multiple Reads
 
-Giả sử frame có 8 byte, nhưng lần đầu Netty nhận 3 byte:
+Suppose a frame is 8 bytes, but Netty initially receives 3 bytes:
 
 ```text
 Expected frame:  [01 02 03 04 05 06 07 08]
@@ -107,58 +107,58 @@ Expected frame:  [01 02 03 04 05 06 07 08]
 Inbound chunk #1:
                   [01 02 03]
                   readableBytes = 3
-                  chưa đủ 8 → chưa phát frame
+                  fewer than 8 → emit no frame yet
 
 Inbound chunk #2:
                   [04 05 06 07 08]
-                  cumulation có đủ 8 → phát frame
+                  cumulation reaches 8 → emit frame
 ```
 
-Không có lỗi chỉ vì một lần read nhận ít byte hơn frame size. Decoder cần **giữ phần chưa đủ** để kết hợp với chunk tiếp theo.
+There is no error simply because one read receives fewer bytes than the frame size. The decoder must **retain the incomplete portion** to combine with the next chunk.
 
-### 3.2. Nhiều frame có thể đến trong cùng một chunk
+### 3.2. Multiple Frames Can Arrive in One Chunk
 
 ```text
-Một inbound chunk:
+One inbound chunk:
 [01 02 03 04 05 06 07 08 11 12 13 14 15 16 17 18]
  \---------------/ \---------------/
-    frame A             frame B
+     frame A             frame B
 
 FixedLengthFrameDecoder(8):
   output #1: [01 02 03 04 05 06 07 08]
   output #2: [11 12 13 14 15 16 17 18]
 ```
 
-Decoder không được giả định một lần `channelRead()` tương ứng đúng một frame. Khi đã có nhiều frame hoàn chỉnh, `ByteToMessageDecoder` có thể gọi logic decode tiếp để phát từng frame còn lại.
+A decoder must never assume one `channelRead()` corresponds to exactly one frame. When multiple complete frames are present, `ByteToMessageDecoder` invokes decode logic repeatedly to emit each remaining frame.
 
-### 3.3. Mô hình xử lý
+### 3.3. Processing Model
 
 ```mermaid
 flowchart TD
     A["TCP inbound ByteBuf"] --> B["ByteToMessageDecoder cumulation"]
     B --> C{"readableBytes >= frameLength?"}
-    C -->|Không| D["Giữ byte chưa đủ<br/>return, chờ chunk tiếp"]
+    C -->|No| D["Hold incomplete bytes<br/>return, wait for next chunk"]
     D --> B
-    C -->|Có| E["Tách đúng frameLength bytes"]
-    E --> F["Phát một ByteBuf frame"]
-    F --> G{"Còn đủ một frame nữa?"}
-    G -->|Có| E
-    G -->|Không| H["Giữ phần dư nếu có"]
+    C -->|Yes| E["Slice exact frameLength bytes"]
+    E --> F["Emit one frame ByteBuf"]
+    F --> G{"Enough for another frame?"}
+    G -->|Yes| E
+    G -->|No| H["Keep remainder if any"]
 ```
 
-Cơ chế tích lũy và gọi decode lặp là lý do nên dùng decoder Netty có sẵn thay vì tự nối từng chunk trong handler nghiệp vụ.
+Cumulation and repeated decode invocation are why you should use Netty's built-in decoder instead of manually concatenating chunks in business handlers.
 
-## 4. FixedLengthFrameDecoder trong Netty
+## 4. FixedLengthFrameDecoder in Netty
 
-### 4.1. API và hành vi chính
+### 4.1. API and Key Behavior
 
-`FixedLengthFrameDecoder` nằm trong package:
+`FixedLengthFrameDecoder` resides in package:
 
 ```java
 io.netty.handler.codec.FixedLengthFrameDecoder
 ```
 
-Cách dùng cơ bản:
+Basic usage:
 
 ```java
 import io.netty.handler.codec.FixedLengthFrameDecoder;
@@ -167,17 +167,17 @@ int frameLength = 16;
 ch.pipeline().addLast(new FixedLengthFrameDecoder(frameLength));
 ```
 
-Các điểm cần nhớ:
+Points to remember:
 
-- `frameLength` là số **byte** của mỗi frame.
-- Giá trị phải là số nguyên dương; cấu hình 0 hoặc âm không hợp lệ.
-- Decoder là inbound decoder, kế thừa cơ chế tích lũy của `ByteToMessageDecoder`.
-- Khi chưa đủ byte, nó chưa phát frame hoàn chỉnh.
-- Khi đủ, nó phát một frame đúng kích thước.
-- Nó không tự parse magic, version, type, checksum hoặc business payload.
-- Nó không tự tạo outbound fixed-length record; muốn encode phải có encoder tương ứng.
+- `frameLength` is the number of **bytes** per frame.
+- The value must be a positive integer; 0 or negative values are invalid.
+- The decoder is an inbound decoder inheriting `ByteToMessageDecoder` cumulation.
+- When insufficient bytes are present, it emits no complete frame.
+- Once sufficient bytes arrive, it emits a frame of exact size.
+- It does not parse magic, version, type, checksum, or business payloads.
+- It does not produce outbound fixed-length records; encoding requires a separate encoder.
 
-### 4.2. Ví dụ tối thiểu
+### 4.2. Minimal Example
 
 ```java
 import io.netty.channel.ChannelInitializer;
@@ -198,40 +198,40 @@ public final class FixedFrameInitializer
 }
 ```
 
-Sau decoder này, handler tiếp theo nhận từng `ByteBuf` có `readableBytes()` bằng 16 (với điều kiện frame size được cấu hình là 16). Decoder chỉ cắt frame; nội dung vẫn là byte thô.
+Downstream of this decoder, the next handler receives `ByteBuf`s each having `readableBytes()` equal to 16 (assuming frame size is configured as 16). The decoder only slices frames; contents remain raw bytes.
 
-### 4.3. Không nhầm decoder với message parser
+### 4.3. Do Not Confuse Frame Decoder With Message Parser
 
-Pipeline có thể tiếp tục như sau:
+The pipeline can continue as:
 
 ```text
 HEAD
   FixedLengthFrameDecoder(16)  ByteBuf stream → ByteBuf[16]
   FixedRecordDecoder           ByteBuf[16] → FixedRecord
-  BusinessHandler              xử lý FixedRecord
+  BusinessHandler              process FixedRecord
 TAIL
 ```
 
-`FixedLengthFrameDecoder` chỉ giải quyết **ranh giới frame**. `FixedRecordDecoder` giải mã các trường protocol; `BusinessHandler` thực hiện nghiệp vụ. Tách ba trách nhiệm này giúp test từng lớp và xử lý lỗi rõ ràng.
+`FixedLengthFrameDecoder` handles only **frame boundaries**. `FixedRecordDecoder` decodes protocol fields; `BusinessHandler` runs business logic. Separating these three responsibilities clarifies unit testing and error handling.
 
-## 5. Xây dựng protocol record 16 byte
+## 5. Building a 16-Byte Record Protocol
 
-### 5.1. Định nghĩa wire format
+### 5.1. Defining the Wire Format
 
-Ta dùng ví dụ một record cố định:
+Let's use a fixed-record example:
 
-| Offset | Field | Kiểu wire | Giá trị/kích thước |
+| Offset | Field | Wire Type | Value / Size |
 | ---: | --- | --- | --- |
 | 0 | Magic | unsigned 16-bit, big-endian | `0xCAFE` |
 | 2 | Version | unsigned 8-bit | `1` |
-| 3 | Type | unsigned 8-bit | Theo protocol |
-| 4 | Request ID | signed 32-bit big-endian trong ví dụ | 4 byte |
-| 8 | Payload | byte array | Đúng 8 byte |
-| | **Tổng** | | **16 byte** |
+| 3 | Type | unsigned 8-bit | Per protocol |
+| 4 | Request ID | signed 32-bit big-endian in example | 4 bytes |
+| 8 | Payload | byte array | Exactly 8 bytes |
+| | **Total** | | **16 bytes** |
 
-`FixedLengthFrameDecoder(16)` đảm bảo frame có 16 byte trước khi parser đọc. Decoder nghiệp vụ vẫn phải validate magic/version/type và mọi quy tắc payload.
+`FixedLengthFrameDecoder(16)` guarantees the frame has 16 bytes before the parser reads it. The business decoder must still validate magic/version/type and all payload rules.
 
-### 5.2. Immutable domain object
+### 5.2. Immutable Domain Object
 
 ```java
 public final class FixedRecord {
@@ -267,9 +267,9 @@ public final class FixedRecord {
 }
 ```
 
-Bản sao trong constructor/getter tránh việc caller mutate payload sau khi object được tạo. Với payload lớn, cần cân nhắc chi phí copy; trong ví dụ này 8 byte là nhỏ và immutable state giúp ownership đơn giản.
+Cloning in the constructor and getter prevents callers from mutating the payload after object construction. For large payloads, weigh copy cost; in this example 8 bytes is tiny and immutable state simplifies ownership.
 
-### 5.3. Decode một frame thành FixedRecord
+### 5.3. Decoding One Frame Into FixedRecord
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -317,9 +317,9 @@ public final class FixedRecordDecoder
 }
 ```
 
-`MessageToMessageDecoder` mặc định auto-release input được chấp nhận sau khi decode. Ở đây parser copy 8 byte payload sang `byte[]` của `FixedRecord`, nên domain object không giữ reference tới frame đầu vào. Nếu domain object giữ trực tiếp một `ByteBuf` hoặc view của nó, phải thiết kế ownership riêng; không được để object trỏ vào input đã auto-release.
+`MessageToMessageDecoder` auto-releases the accepted input by default after decoding. Here the parser copies 8 payload bytes into `FixedRecord`'s `byte[]`, so the domain object holds no reference to the input frame. If a domain object holds a `ByteBuf` or a view directly, you must design explicit ownership; never let the object point to an auto-released input.
 
-### 5.4. Encoder tạo đúng 16 byte
+### 5.4. Encoder Producing Exactly 16 Bytes
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -356,9 +356,9 @@ public final class FixedRecordEncoder
 }
 ```
 
-`MessageToByteEncoder` cấp output buffer và quản lý nó theo contract encoder. Ứng dụng không tự release `out` trong method này. Nếu encode thất bại, exception được truyền theo pipeline; cần có policy xử lý write failure/connection.
+`MessageToByteEncoder` allocates the output buffer and manages it per the encoder contract. The application never releases `out` manually inside this method. If encoding fails, the exception propagates through the pipeline; define a policy for write failures and connection handling.
 
-### 5.5. Lắp pipeline hai chiều
+### 5.5. Assembling a Bidirectional Pipeline
 
 ```java
 import io.netty.channel.ChannelInitializer;
@@ -381,8 +381,8 @@ public final class FixedRecordInitializer
                 @Override
                 protected void channelRead0(
                         ChannelHandlerContext ctx, FixedRecord record) {
-                    // Business logic nhận object đã decode.
-                    // Response phải được tạo thành FixedRecord hợp lệ.
+                    // Business logic receives decoded object.
+                    // Responses must be created as valid FixedRecords.
                 }
             }
         );
@@ -390,26 +390,26 @@ public final class FixedRecordInitializer
 }
 ```
 
-Inbound đi từ HEAD đến TAIL: frame decoder → record decoder → business handler. Outbound từ business handler đi ngược về HEAD: record encoder xử lý `FixedRecord` rồi transport ghi bytes. Hai decoder inbound phía trước không phải encoder; chúng không biến message outbound thành frame.
+Inbound flows HEAD to TAIL: frame decoder → record decoder → business handler. Outbound from the business handler flows backward toward HEAD: record encoder serializes `FixedRecord` and then transport writes bytes. The two preceding inbound decoders are not encoders; they do not frame outbound messages.
 
-Không gọi `channel.writeAndFlush()` hay `ctx.writeAndFlush()` với một kiểu object mà outbound pipeline không có encoder tương ứng. Nếu dùng `ctx.writeAndFlush`, encoder phải nằm **phía HEAD so với context gọi write** để được đi qua.
+Never call `channel.writeAndFlush()` or `ctx.writeAndFlush()` with an object type lacking a matching encoder on the outbound path. When using `ctx.writeAndFlush`, the encoder must sit **closer to HEAD than the context initiating the write** in order to be traversed.
 
-## 6. Padding và trường văn bản có kích thước byte cố định
+## 6. Padding and Fixed-Byte Text Fields
 
-### 6.1. Khi payload ngắn hơn field
+### 6.1. When Payload Is Shorter Than the Field
 
-Một protocol fixed-size có thể dành 32 byte cho tên thiết bị. Nếu tên ngắn hơn, sender ghi byte UTF-8 rồi padding bằng `0x00`:
+A fixed-size protocol might reserve 32 bytes for a device name. If the name is shorter, the sender writes UTF-8 bytes and pads with `0x00`:
 
 ```text
-Field 8 byte minh họa:
+Example 8-byte field:
 "AB" UTF-8 = 41 42
-padding     = 00 00 00 00 00 00
-wire field  = 41 42 00 00 00 00 00 00
+padding    = 00 00 00 00 00 00
+wire field = 41 42 00 00 00 00 00 00
 ```
 
-Phải định nghĩa chính xác padding byte, quy tắc cắt/overflow, charset, có cho phép byte zero trong nội dung hay không và cách validate dữ liệu nhận.
+You must specify the exact padding byte, truncation/overflow rules, charset, whether zero bytes are allowed in content, and how received data is validated.
 
-### 6.2. Encode UTF-8 theo byte length
+### 6.2. Encoding UTF-8 by Byte Length
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -429,9 +429,9 @@ static void writeFixedUtf8(ByteBuf out, String value, int fieldBytes) {
 }
 ```
 
-Không cắt `String` bằng `substring(0, fieldBytes)` để vừa field: thao tác đó tính theo UTF-16 code units, có thể cắt giữa surrogate pair hoặc tạo byte UTF-8 vượt giới hạn sau encode.
+Do not truncate a `String` using `substring(0, fieldBytes)` to fit a field: that counts UTF-16 code units, risking splitting a surrogate pair or producing UTF-8 bytes exceeding the limit after encoding.
 
-### 6.3. Decode trường zero-padded
+### 6.3. Decoding a Zero-Padded Field
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -446,8 +446,8 @@ static String readFixedUtf8(ByteBuf frame, int fieldBytes) {
         contentLength--;
     }
 
-    // Nếu protocol quy định zero-padding, byte 0 trước vùng padding
-    // cần được xem là dữ liệu không hợp lệ.
+    // If the protocol specifies zero-padding, a 0 byte before the padding
+    // region should be treated as invalid data.
     for (int i = 0; i < contentLength; i++) {
         if (raw[i] == 0) {
             throw new IllegalArgumentException("Embedded NUL is not allowed");
@@ -458,17 +458,17 @@ static String readFixedUtf8(ByteBuf frame, int fieldBytes) {
 }
 ```
 
-Đây là ví dụ cho protocol **cấm NUL trong nội dung** và dùng zero-padding ở cuối. Nếu protocol dùng space padding hoặc length byte riêng, hãy viết decoder tương ứng; không gọi `trim()` một cách mù quáng nếu khoảng trắng cuối có ý nghĩa.
+This example is for a protocol that **forbids NUL in content** and uses trailing zero-padding. If the protocol uses space padding or a separate length byte, write the matching decoder; never blindly call `trim()` if trailing whitespace is meaningful.
 
-### 6.4. Fixed-size không đồng nghĩa mọi record đều phải padding
+### 6.4. Fixed-Size Does Not Mean Every Record Must Be Padded
 
-Nếu payload có độ dài biến thiên, ép mọi message lên kích thước lớn nhất có thể lãng phí bandwidth và memory. Có thể dùng header cố định chứa payload length rồi dùng `LengthFieldBasedFrameDecoder`, hoặc delimiter framing cho text protocol. Chọn framing dựa trên hợp đồng protocol, không chỉ vì decoder nào dễ viết hơn.
+If payloads vary in size, forcing every message up to the maximum size wastes bandwidth and memory. You can use a fixed header containing a payload length with `LengthFieldBasedFrameDecoder`, or delimiter framing for text protocols. Base framing choices on protocol requirements, not merely whichever decoder looks simplest to write.
 
-## 7. Đặt FixedLengthFrameDecoder trong pipeline TLS
+## 7. Placing FixedLengthFrameDecoder in a TLS Pipeline
 
-### 7.1. Thứ tự inbound và outbound
+### 7.1. Inbound and Outbound Ordering
 
-Với TCP+TLS, TLS giải mã ciphertext thành plaintext byte stream trước khi decoder ứng dụng định khung. Một pipeline khái quát:
+With TCP+TLS, TLS decrypts ciphertext into a plaintext byte stream before the application decoder frames it. Overview pipeline:
 
 ```text
 HEAD
@@ -480,19 +480,19 @@ HEAD
 TAIL
 ```
 
-Inbound đi HEAD → TAIL: `SslHandler` giải mã, sau đó `FixedLengthFrameDecoder` tách frame. Outbound từ `BusinessHandler` đi ngược về HEAD: encoder tạo record bytes, rồi `SslHandler` mã hóa trước khi ghi socket.
+Inbound moves HEAD → TAIL: `SslHandler` decrypts, then `FixedLengthFrameDecoder` splits frames. Outbound from `BusinessHandler` moves backward toward HEAD: the encoder builds record bytes, then `SslHandler` encrypts before writing to the socket.
 
-Nếu đặt frame decoder trước `SslHandler` trên inbound, nó sẽ nhìn ciphertext thay vì plaintext protocol; việc chia frame sẽ sai vì TLS record boundary không đồng nghĩa application frame boundary.
+If you place the frame decoder before `SslHandler` on inbound, it will inspect ciphertext instead of protocol plaintext; framing will break because TLS record boundaries do not correspond to application frame boundaries.
 
-### 7.2. TLS handshake không phải application readiness
+### 7.2. TLS Handshake Is Not Application Readiness
 
-`SslHandler.handshakeFuture()` báo kết quả TLS handshake. Một Channel active không nhất thiết TLS handshake đã hoàn tất. Nếu ứng dụng chỉ được phép gửi business record sau khi TLS sẵn sàng, hãy gate request theo handshake completion và xử lý handshake failure/timeout. Fixed-length framing không thay thế certificate validation, hostname verification hoặc xác thực peer.
+`SslHandler.handshakeFuture()` reports the TLS handshake outcome. An active Channel does not imply the TLS handshake has completed. If the application may only send business records once TLS is ready, gate requests on handshake completion and handle handshake failures/timeouts. Fixed-length framing does not replace certificate validation, hostname verification, or peer authentication.
 
-## 8. UDP: datagram boundary khác fixed-length TCP stream
+## 8. UDP: Datagram Boundaries Differ From Fixed-Length TCP Streams
 
-UDP đã giữ ranh giới từng datagram. Mỗi `DatagramPacket` là một packet riêng; không cần decoder tích lũy các lần read để ghép một datagram thành stream frame như TCP.
+UDP preserves individual datagram boundaries. Each `DatagramPacket` is a distinct packet; no cumulating decoder is needed to reassemble a datagram from stream reads like TCP.
 
-Có thể dùng một handler kiểm tra packet phải đúng kích thước:
+You can use a handler verifying that each packet has the exact expected size:
 
 ```java
 import io.netty.channel.ChannelHandlerContext;
@@ -509,68 +509,68 @@ public final class FixedDatagramHandler
             ChannelHandlerContext ctx, DatagramPacket packet) {
         int size = packet.content().readableBytes();
         if (size != PACKET_BYTES) {
-            // Drop packet sai định dạng và ghi metric có giới hạn.
+            // Drop malformed packet and record a bounded metric.
             return;
         }
 
-        // Parse packet.content() trong callback.
-        // Wrapper DatagramPacket sẽ được auto-release sau callback.
+        // Parse packet.content() inside callback.
+        // DatagramPacket wrapper will be auto-released after callback.
     }
 }
 ```
 
-Không dùng `FixedLengthFrameDecoder` như thể UDP là TCP stream. Nếu protocol UDP có fragmentation/reassembly ở tầng ứng dụng, đó là một cơ chế riêng với packet ID, fragment index, timeout và giới hạn memory. UDP cũng không bảo đảm packet delivery, thứ tự hay không trùng lặp.
+Do not use `FixedLengthFrameDecoder` as though UDP were a TCP stream. If a UDP protocol has application-level fragmentation/reassembly, that is a separate mechanism with packet IDs, fragment indices, timeouts, and memory limits. UDP also does not guarantee delivery, ordering, or deduplication.
 
-## 9. Giới hạn và bảo mật của fixed-size framing
+## 9. Limits and Security of Fixed-Size Framing
 
-### 9.1. Kích thước cố định là một giới hạn tốt, nhưng phải chọn hợp lý
+### 9.1. Fixed Size Is a Good Bound, Yet Must Be Chosen Sensibly
 
-Frame size cố định giúp biết trước kích thước mỗi record và đơn giản hóa parser. Tuy vậy, nếu chọn 1 MiB cho mọi frame trong khi phần lớn message chỉ cần 100 byte, hệ thống sẽ lãng phí bandwidth và buffer capacity.
+A fixed frame size makes every record's size predictable and simplifies parsing. However, choosing 1 MiB for all frames when most messages need only 100 bytes wastes bandwidth and buffer capacity.
 
-Khi chọn frame size, cần xét:
+When selecting frame size, evaluate:
 
-- Payload lớn nhất thực sự cần thiết.
-- Số connections đồng thời và số frame in-flight.
-- Chi phí padding/bandwidth.
-- TLS overhead và batch size.
+- The largest payload actually required.
+- Concurrent connections and in-flight frames.
+- Padding/bandwidth overhead.
+- TLS overhead and batch sizes.
 - Outbound queue/backpressure.
-- Thời gian nhận đủ một frame từ client chậm.
+- Time required to receive a full frame from slow clients.
 
-Một ước lượng sơ bộ cho payload đang chờ: `connectionCount × bytes giữ trung bình mỗi connection`. Đây không phải công thức chính xác cho RSS vì allocator có capacity/fragmentation và nhiều connection có thể không cùng giữ một frame hoàn chỉnh, nhưng giúp nhận ra tác động của frame size lớn.
+A rough estimate for pending payloads is `connectionCount × average bytes held per connection`. This is not an exact RSS formula because allocators have capacity/fragmentation overhead and many connections may not hold a full frame at once, yet it illustrates the impact of large frame sizes.
 
-### 9.2. Slow sender và incomplete frame
+### 9.2. Slow Senders and Incomplete Frames
 
-Một peer có thể kết nối rồi gửi 1 byte trong frame 16 KiB, sau đó dừng. Decoder cần giữ các byte đã nhận cho tới khi frame hoàn chỉnh hoặc Channel đóng. Với nhiều peers, incomplete cumulation có thể tiêu thụ memory và connection slots.
+A peer can connect, send 1 byte of a 16 KiB frame, and stop. The decoder must hold received bytes until the frame completes or the Channel closes. Across many peers, incomplete cumulations consume memory and connection slots.
 
-Dùng:
+Use:
 
-- Read/idle timeout và deadline nhận đủ frame.
-- Giới hạn số connections và request in-flight.
-- Frame size vừa đủ, không đặt quá lớn.
-- Metrics incomplete frame và thời gian chờ.
-- Admission control và chính sách close cho slow/malicious peer.
+- Read/idle timeouts and a deadline to finish receiving a frame.
+- Connection limits and in-flight request caps.
+- A frame size only as large as needed.
+- Metrics for incomplete frames and wait durations.
+- Admission control and close policies for slow/malicious peers.
 
-`FixedLengthFrameDecoder` không tự tạo deadline nghiệp vụ cho một frame thiếu byte. Cần handler timeout hoặc cơ chế quản lý lifecycle phù hợp.
+`FixedLengthFrameDecoder` does not enforce an application-level deadline for an incomplete frame. Pair it with timeout handlers or appropriate lifecycle management.
 
-### 9.3. Fixed decoder không xác thực nội dung
+### 9.3. Fixed Decoders Do Not Validate Content
 
-Decoder cắt mỗi N byte bất kể nội dung có hợp lệ không. Một frame 16 byte có magic sai vẫn được phát như frame 16 byte; decoder nghiệp vụ phải kiểm tra magic, version, flags, type, reserved bytes và checksum nếu protocol quy định.
+The decoder slices every N bytes regardless of content validity. A 16-byte frame with an invalid magic number is still emitted as a 16-byte frame; the business decoder must validate magic, version, flags, type, reserved bytes, and checksums if specified by the protocol.
 
-Nếu stream bắt đầu lệch một byte do sender/receiver không thống nhất format hoặc parser upstream sai, fixed-length decoder tiếp tục chia theo các nhóm N byte và có thể **mất đồng bộ lâu dài**. TCP không tự chèn/xóa byte; lỗi thường đến từ framing/configuration/protocol mismatch hoặc dữ liệu đầu vào không hợp lệ.
+If the stream shifts by one byte due to a sender/receiver format mismatch or a buggy upstream parser, the fixed-length decoder keeps slicing N-byte groups and can remain **permanently desynchronized**. TCP does not insert or drop bytes by itself; errors normally stem from framing/configuration/protocol mismatches or invalid input data.
 
-Protocol cần khả năng phục hồi có thể dùng magic marker, checksum, sequence number và custom resynchronization policy. Không thể mong `FixedLengthFrameDecoder` tự tìm lại ranh giới sau một frame bị hỏng.
+Protocols needing recovery can include magic markers, checksums, sequence numbers, and custom resynchronization policies. Never expect `FixedLengthFrameDecoder` to rediscover alignment after a corrupted frame.
 
-### 9.4. Frame incomplete khi Channel đóng
+### 9.4. Incomplete Frame When Channel Closes
 
-Nếu peer đóng connection trước khi gửi đủ frame, decoder không có đủ byte để phát một frame hoàn chỉnh. Ứng dụng cần định nghĩa chính sách: ghi metric, coi là request dở dang, hủy session hoặc báo lỗi protocol tùy yêu cầu.
+If a peer closes the connection before sending a full frame, the decoder lacks enough bytes to emit a complete frame. The application must define a policy: record a metric, treat as an aborted request, tear down the session, or raise a protocol error depending on requirements.
 
-Không được giả định decoder sẽ tự phát frame cuối với byte padding; cũng không được xử lý phần byte dở dang như một record hoàn chỉnh. Nếu protocol cần báo lỗi cụ thể khi đóng giữa frame, hãy bổ sung lifecycle/error handling và integration test cho close giữa frame.
+Never assume the decoder will pad and emit a final frame; nor should partial bytes be processed as a complete record. If the protocol requires explicit error reporting on mid-frame close, add lifecycle/error handling and integration tests for mid-frame disconnects.
 
-## 10. ByteBuf ownership và reference counting
+## 10. ByteBuf Ownership and Reference Counting
 
-### 10.1. Frame output là một ByteBuf mới theo contract decoder
+### 10.1. Frame Output Is a ByteBuf per the Decoder Contract
 
-`FixedLengthFrameDecoder` phát các frame `ByteBuf` qua pipeline. Trong implementation Netty 4.1.x thông dụng, frame được tạo từ vùng cumulation bằng một retained slice có đúng `frameLength` byte; vì vậy output giữ reference hợp lệ độc lập với reference mà decoder dùng để quản lý cumulation. Downstream phải xử lý đúng ownership. Với handler:
+`FixedLengthFrameDecoder` emits `ByteBuf` frames down the pipeline. In standard Netty 4.1.x implementations, frames are produced from cumulation via a retained slice of exact length `frameLength`; hence the output holds a valid reference independent of the reference the decoder uses to manage cumulation. Downstream must manage ownership properly. With a handler:
 
 ```java
 public final class FixedFrameConsumer
@@ -580,15 +580,15 @@ public final class FixedFrameConsumer
     protected void channelRead0(
             ChannelHandlerContext ctx, ByteBuf frame) {
         int type = frame.getUnsignedByte(0);
-        // Parse nhanh trong callback.
-        // SimpleChannelInboundHandler mặc định auto-release frame.
+        // Parse quickly inside callback.
+        // SimpleChannelInboundHandler auto-releases frame by default.
     }
 }
 ```
 
-Không cần release thủ công trong callback trên. Nếu lưu frame cho worker, phải copy hoặc retain đúng lifetime.
+No manual release is needed in the callback above. If saving the frame for a worker, copy or retain for the required lifetime.
 
-Vòng đời khái quát:
+Conceptual lifecycle:
 
 ```mermaid
 sequenceDiagram
@@ -596,16 +596,16 @@ sequenceDiagram
     participant B as Cumulation ByteBuf
     participant H as Downstream handler
     D->>B: readRetainedSlice(frameLength)
-    Note over B: Một reference bổ sung cho frame output
-    D->>H: Phát frame ByteBuf
-    H->>H: Đọc trong callback
-    H->>H: autoRelease frame sau callback
-    Note over B: Reference của cumulation được quản lý riêng
+    Note over B: Extra reference for output frame
+    D->>H: Emit frame ByteBuf
+    H->>H: Read in callback
+    H->>H: autoRelease frame after callback
+    Note over B: Cumulation reference managed separately
 ```
 
-### 10.2. Forward frame sang handler khác
+### 10.2. Forwarding a Frame to Another Handler
 
-Nếu `SimpleChannelInboundHandler<ByteBuf>` chấp nhận frame và muốn forward cùng object:
+If `SimpleChannelInboundHandler<ByteBuf>` accepts a frame and wants to forward the same object:
 
 ```java
 @Override
@@ -614,25 +614,25 @@ protected void channelRead0(ChannelHandlerContext ctx, ByteBuf frame) {
 }
 ```
 
-Reference mới được chuyển cho handler kế tiếp; reference inbound ban đầu được auto-release khi callback kết thúc. Nếu dùng `ChannelInboundHandlerAdapter` và chuyển nguyên ownership bằng `ctx.fireChannelRead(frame)`, không release cùng reference sau khi forward.
+The new reference is handed to the next handler; the original inbound reference is auto-released when the callback exits. If using `ChannelInboundHandlerAdapter` and passing ownership straight through via `ctx.fireChannelRead(frame)`, do not release that same reference after forwarding.
 
-### 10.3. Echo frame
+### 10.3. Echoing a Frame
 
 ```java
 @Override
 protected void channelRead0(ChannelHandlerContext ctx, ByteBuf frame) {
-    // Encoder outbound (nếu cần) phải nằm đúng phía HEAD.
+    // Outbound encoder (if needed) must sit closer to HEAD.
     ctx.writeAndFlush(frame.retain());
 }
 ```
 
-Nếu protocol yêu cầu gửi lại 16 byte nguyên vẹn, outbound path cần đảm bảo frame được gửi đúng kích thước và qua TLS nếu đang bật. Nếu encoder tạo một record mới từ domain object, hãy tạo output buffer mới; không dùng cùng input buffer sau auto-release mà thiếu retain.
+If the protocol requires echoing the exact 16 bytes back, the outbound path must preserve exact size and pass through TLS if enabled. If an encoder creates a new record from a domain object, allocate a new output buffer; never reuse the same input buffer after auto-release without retaining.
 
-## 11. Kiểm thử FixedLengthFrameDecoder bằng EmbeddedChannel
+## 11. Testing FixedLengthFrameDecoder With EmbeddedChannel
 
-`EmbeddedChannel` cho phép đưa nhiều chunk inbound vào pipeline trong bộ nhớ và đọc từng frame ở cuối pipeline. Test cần release mọi `ByteBuf` đã lấy ra vì test là consumer sở hữu các frame đó.
+`EmbeddedChannel` lets you feed multiple inbound chunks into the pipeline in memory and read frames at the end. Tests must release every `ByteBuf` pulled out because the test becomes the consumer owning those frames.
 
-### 11.1. Test 1 — một frame bị chia thành hai chunk
+### 11.1. Test 1 — One Frame Split Across Two Chunks
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -653,7 +653,7 @@ class FixedLengthFrameDecoderTest {
         try {
             ch.writeInbound(Unpooled.wrappedBuffer(
                 new byte[] {1, 2, 3}));
-            assertNull(ch.readInbound()); // Mới có 3/8 byte.
+            assertNull(ch.readInbound()); // Only 3/8 bytes so far.
 
             ch.writeInbound(Unpooled.wrappedBuffer(
                 new byte[] {4, 5, 6, 7, 8}));
@@ -676,9 +676,9 @@ class FixedLengthFrameDecoderTest {
 }
 ```
 
-Test chứng minh decoder không phát một frame khi mới có 3 byte; sau chunk thứ hai, tổng cộng 8 byte thì frame được phát.
+This test proves the decoder emits nothing when only 3 bytes arrive; after the second chunk completes 8 bytes, the frame is emitted.
 
-### 11.2. Test 2 — hai frame trong một inbound chunk
+### 11.2. Test 2 — Two Frames in One Inbound Chunk
 
 ```java
 @Test
@@ -713,9 +713,9 @@ void emitsMultipleFramesFromOneChunk() {
 }
 ```
 
-Đây là phương thức test thứ hai đặt cùng class ở trên. Nó xác nhận ranh giới frame do decoder quy định, không phụ thuộc số lần write inbound.
+This is a second test method in the same class above. It verifies frame boundaries are determined by the decoder, independent of inbound write counts.
 
-### 11.3. Test 3 — frame còn dư qua nhiều chunk và phần dư bắt đầu frame tiếp theo
+### 11.3. Test 3 — Frame Spanning Chunks With Remainder Starting Next Frame
 
 ```java
 @Test
@@ -737,7 +737,7 @@ void preservesRemainderForNextFrame() {
             first.release();
         }
 
-        assertNull(ch.readInbound()); // Hai byte đầu frame thứ hai còn thiếu.
+        assertNull(ch.readInbound()); // First two bytes of second frame missing.
 
         ch.writeInbound(Unpooled.wrappedBuffer(new byte[] {22, 23}));
         ByteBuf second = ch.readInbound();
@@ -754,9 +754,9 @@ void preservesRemainderForNextFrame() {
 }
 ```
 
-Test này cho thấy một chunk có thể chứa một frame hoàn chỉnh cộng một phần frame tiếp theo. Phần dư không bị mất khi decoder phát frame đầu.
+This test demonstrates that a single chunk can hold a complete frame plus part of the next frame. The remainder is not lost when the decoder emits the first frame.
 
-### 11.4. Test 4 — cấu hình frame length không hợp lệ
+### 11.4. Test 4 — Invalid Frame Length Configuration
 
 ```java
 import io.netty.handler.codec.FixedLengthFrameDecoder;
@@ -778,75 +778,75 @@ class FixedLengthConfigurationTest {
 }
 ```
 
-Một frame length bằng 0 không tạo được ranh giới tiến triển; giá trị âm cũng không hợp lệ. Test này kiểm tra cấu hình decoder, không phải protocol semantic validation.
+A frame length of 0 makes no progress boundary; negative values are also invalid. This test validates decoder configuration rather than protocol semantic validation.
 
-### 11.5. Test 5 — decoder nghiệp vụ phát hiện magic sai
+### 11.5. Test 5 — Business Decoder Detects Invalid Magic
 
-Với `FixedRecordDecoder` ở mục 5, tạo một frame 16 byte nhưng magic khác `0xCAFE`. Dùng `EmbeddedChannel(new FixedRecordDecoder())`, gửi frame, chạy pending tasks và xác nhận pipeline báo lỗi theo contract exception handler/version Netty đang dùng. Nếu test bắt exception trực tiếp, hãy kiểm tra đúng behavior của `EmbeddedChannel` và exception propagation ở phiên bản dự án; trong production, `exceptionCaught` nên có policy close và metric.
+Using `FixedRecordDecoder` from section 5, build a 16-byte frame whose magic differs from `0xCAFE`. Use `EmbeddedChannel(new FixedRecordDecoder())`, send the frame, run pending tasks, and verify the pipeline reports an error per the exception handler/Netty version contract in use. If catching exceptions directly in tests, verify exact `EmbeddedChannel` exception propagation in your Netty version; in production, `exceptionCaught` should enforce close and metrics policies.
 
-### 11.6. Test 6 — Channel đóng khi frame chưa đủ
+### 11.6. Test 6 — Channel Closes Mid-Frame
 
-Gửi 5 byte vào decoder 8 byte rồi đóng Channel. Không có frame hoàn chỉnh được phát. Kiểm tra cumulation/buffer được dọn theo lifecycle của decoder và ứng dụng ghi nhận request dở dang nếu protocol yêu cầu. Đây là test tốt để phát hiện ứng dụng vô tình giữ một buffer bên ngoài pipeline; không giả định `FixedLengthFrameDecoder` sẽ tự tạo exception nghiệp vụ cho mọi incomplete frame khi close.
+Send 5 bytes into an 8-byte decoder and close the Channel. No complete frame is emitted. Verify cumulation/buffers are cleaned up by the decoder's lifecycle and that the application records an incomplete request if required by the protocol. This is a good test to catch accidentally retaining buffers outside the pipeline; do not assume `FixedLengthFrameDecoder` automatically throws a business exception on every incomplete frame at close.
 
-### 11.7. Test giới hạn của EmbeddedChannel
+### 11.7. Limitations of EmbeddedChannel Tests
 
-`EmbeddedChannel` kiểm tra logic cumulation/segmentation ở pipeline. Nó không mô phỏng đầy đủ TCP packetization của kernel, retransmission, congestion control, TLS handshake thật, network latency hoặc slow-reader pressure. Cần bổ sung loopback/integration/load test cho các hành vi phụ thuộc socket và OS.
+`EmbeddedChannel` tests pipeline cumulation/segmentation logic. It does not fully simulate kernel TCP packetization, retransmissions, congestion control, real TLS handshakes, network latency, or slow-reader pressure. Add loopback/integration/load tests for socket- and OS-dependent behaviors.
 
-## 12. So sánh các chiến lược framing
+## 12. Comparing Framing Strategies
 
-| Chiến lược | Ranh giới message | Ưu điểm | Hạn chế | Netty codec thường dùng |
+| Strategy | Message Boundary | Pros | Cons | Common Netty Codec |
 | --- | --- | --- | --- | --- |
-| **Fixed length** | Mọi frame có đúng N byte. | Parser đơn giản, size dự đoán được. | Padding/lãng phí; không linh hoạt; sai offset có thể desync. | `FixedLengthFrameDecoder`. |
-| **Length field** | Header mang độ dài payload/frame. | Payload biến thiên, hiệu quả bandwidth. | Phải validate length và giới hạn frame. | `LengthFieldBasedFrameDecoder` / prepender. |
-| **Delimiter** | Kết thúc bằng byte/chuỗi phân cách. | Hợp với text protocol, dễ đọc. | Escape delimiter, frame dài, charset. | `DelimiterBasedFrameDecoder`, `LineBasedFrameDecoder`. |
-| **Custom state machine** | Quy tắc protocol riêng. | Hỗ trợ magic, version, checksum, optional fields. | Nhiều code và test hơn. | `ByteToMessageDecoder`. |
-| **UDP datagram** | Một datagram là một packet. | Boundary đã có ở transport. | Loss/reorder/duplicate; giới hạn packet size. | `DatagramPacket` handler. |
+| **Fixed length** | Every frame is exactly N bytes. | Simple parser, predictable size. | Padding/waste; inflexible; offset bugs desync stream. | `FixedLengthFrameDecoder`. |
+| **Length field** | Header carries payload/frame length. | Variable payloads, bandwidth-efficient. | Must validate length and bound frames. | `LengthFieldBasedFrameDecoder` / prepender. |
+| **Delimiter** | Ends with separator byte/sequence. | Fits text protocols, human-readable. | Escaping delimiters, long frames, charset issues. | `DelimiterBasedFrameDecoder`, `LineBasedFrameDecoder`. |
+| **Custom state machine** | Custom protocol rules. | Supports magic, version, checksum, optional fields. | More code and tests needed. | `ByteToMessageDecoder`. |
+| **UDP datagram** | One datagram is one packet. | Transport provides boundary. | Loss/reordering/duplicates; packet size limits. | `DatagramPacket` handler. |
 
-### 12.1. Khi nào fixed length phù hợp?
+### 12.1. When Is Fixed Length Appropriate?
 
-- Binary record có cấu trúc cố định theo thiết kế thiết bị/protocol.
-- Telemetry hoặc message có schema kích thước cố định.
-- Protocol cũ yêu cầu record width không đổi.
-- Một số message control nhỏ có layout xác định trước.
+- Binary records with fixed structure dictated by hardware/protocol design.
+- Telemetry or messages with fixed-size schemas.
+- Legacy protocols requiring constant record widths.
+- Small control messages with predetermined layouts.
 
-### 12.2. Khi nào không nên ép fixed length?
+### 12.2. When Should You Avoid Forcing Fixed Length?
 
-- Payload có kích thước biến thiên đáng kể.
-- Text protocol không có padding semantics.
-- Message lớn với phần lớn payload rất nhỏ.
-- Protocol cần forward compatibility qua optional fields.
-- Cần truyền streaming content không biết trước độ dài.
+- Payloads vary widely in size.
+- Text protocols without padding semantics.
+- Large max messages where most payloads are tiny.
+- Protocols needing forward compatibility via optional fields.
+- Streaming content with unknown upfront length.
 
-Với các trường hợp đó, length-field framing, delimiter framing hoặc custom decoder có thể phù hợp hơn.
+In those cases, length-field framing, delimiter framing, or custom decoders are better choices.
 
-## 13. Lỗi thường gặp và cách chẩn đoán
+## 13. Common Errors and Diagnosis
 
-| Triệu chứng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Handler nhận frame nhỏ hơn N | Handler chạy trước frame decoder hoặc code đọc một chunk thô. | Đặt decoder trước business handler. |
-| Một frame bị xử lý nhiều lần/ghép sai | Giả định một read = một message hoặc tự giữ chunk sai cách. | Dùng decoder tích lũy chuẩn và test fragmentation. |
-| Hai frame bị gộp thành một | Không dùng frame decoder hoặc frame size sai. | Xác minh protocol size theo byte. |
-| Frame bị cắt sai khi có UTF-8 | Dùng số ký tự thay số byte. | Encode đúng charset rồi tính byte length. |
-| Tất cả frame sau một vị trí đều sai | Hai phía cấu hình N khác nhau hoặc stream bắt đầu lệch. | Kiểm tra version/config/magic; thiết kế resync nếu cần. |
-| Frame có đúng N byte nhưng dữ liệu sai | Decoder framing không validate field. | Thêm typed decoder validate magic/version/type/checksum. |
-| Memory tăng khi client gửi dở frame | Cumulation bị giữ bởi slow sender. | Timeout, frame size, connection cap. |
-| Direct memory tăng khi client đọc chậm | Outbound pending queue và response buffers. | Watermark, isWritable, producer throttling. |
-| Frame echo không có header | Thiếu outbound encoder/LengthFieldPrepender. | Bố trí encoder trên đường outbound. |
-| TLS client không parse được frame | Frame decoder đặt trước TLS decrypt hoặc encoder bypass SslHandler. | Đặt SslHandler gần HEAD đúng thứ tự. |
-| ByteBuf leak sau test | Không release frame đọc từ readInbound/readOutbound. | Test consumer release đúng reference. |
-| Packet UDP bị chờ để ghép frame | Dùng sai giả định TCP stream cho datagram. | Validate từng DatagramPacket riêng. |
+| Handler receives fewer than N bytes | Handler runs before frame decoder or reads raw chunk. | Place decoder before business handler. |
+| One frame processed repeatedly / mismerged | Assumed one read = one message or kept chunks wrongly. | Use standard cumulating decoder and test fragmentation. |
+| Two frames merged into one | Missing frame decoder or wrong frame size. | Verify protocol size in bytes. |
+| Frame cut wrong with UTF-8 | Used character count instead of byte count. | Encode with exact charset first, then measure byte length. |
+| Every frame after some point is wrong | Mismatched N between sides or initial stream misalignment. | Check version/config/magic; design resync if needed. |
+| Frame has exact N bytes yet data is bad | Framing decoder does not validate fields. | Add typed decoder validating magic/version/type/checksum. |
+| Memory grows when client sends partial frames | Cumulation pinned by slow sender. | Timeouts, frame size, connection caps. |
+| Direct memory grows when client reads slowly | Outbound pending queue and response buffers. | Watermarks, isWritable, producer throttling. |
+| Echoed frame lacks header | Missing outbound encoder / LengthFieldPrepender. | Place encoder on the outbound path. |
+| TLS client fails to parse frames | Frame decoder placed before TLS decryption or encoder bypasses SslHandler. | Place SslHandler near HEAD in proper order. |
+| ByteBuf leak after test | Failed to release frames read from readInbound/readOutbound. | Have test consumer release references properly. |
+| UDP packets wait to be merged | Wrongly applied TCP stream assumptions to datagrams. | Validate each DatagramPacket independently. |
 
-## 14. Hiệu năng, memory và backpressure
+## 14. Performance, Memory, and Backpressure
 
-### 14.1. Frame size ảnh hưởng trực tiếp tới capacity
+### 14.1. Frame Size Directly Affects Capacity
 
-Fixed frame đơn giản hóa kích thước message, nhưng frame càng lớn thì phần dữ liệu chưa hoàn chỉnh cần tích lũy có thể càng lớn. Với nhiều Channel, memory pressure phụ thuộc số connections, bytes đã nhận, allocator capacity và số frame đang chờ consumer.
+Fixed frames simplify message sizing, yet larger frames mean more incomplete data may be cumulated. Across many Channels, memory pressure depends on connection counts, received bytes, allocator capacity, and frames waiting for consumers.
 
-Đừng chỉ tính `frameLength × connectionCount` rồi xem đó là RSS chính xác: Netty allocator có chunk/size classes, nhiều Channel có thể không giữ đủ frame, và các buffers khác cũng tồn tại. Tuy vậy, công thức thô này hữu ích để thấy vì sao frame 1 MiB trên hàng chục nghìn connections cần cân nhắc kỹ.
+Do not simply multiply `frameLength × connectionCount` and treat it as exact RSS: Netty's allocator uses chunk/size classes, many Channels may not hold complete frames simultaneously, and other buffers exist too. Still, this rough formula shows why 1 MiB frames across tens of thousands of connections require careful scrutiny.
 
-### 14.2. Outbound backpressure
+### 14.2. Outbound Backpressure
 
-Nếu peer đọc chậm, response frame có thể nằm trong outbound buffer. Cấu hình `WriteBufferWaterMark` tạo tín hiệu writable/non-writable:
+If a peer reads slowly, response frames accumulate in the outbound buffer. Configure `WriteBufferWaterMark` to produce writable/non-writable signals:
 
 ```java
 serverBootstrap.childOption(
@@ -855,63 +855,63 @@ serverBootstrap.childOption(
 );
 ```
 
-Watermark **không tự chặn** ứng dụng gọi write vô hạn. Business producer phải kiểm tra `channel.isWritable()` hoặc phản ứng trong `channelWritabilityChanged()`, giới hạn queue và deadline. Không dùng `Thread.sleep()` hoặc `Future.get()` trong EventLoop để đợi channel writable.
+Watermarks **do not automatically block** an application from writing unboundedly. Business producers must inspect `channel.isWritable()` or react in `channelWritabilityChanged()`, bounding queues and deadlines. Never use `Thread.sleep()` or `Future.get()` on the EventLoop waiting for writability.
 
-### 14.3. Metrics nên theo dõi
+### 14.3. Metrics Worth Tracking
 
-- Frame size distribution (nếu protocol có nhiều profile).
-- Incomplete frame count và thời gian chờ frame.
+- Frame size distribution (if the protocol has multiple profiles).
+- Incomplete frame count and frame wait durations.
 - Decoder errors: invalid magic/version/type.
-- Active connections và connections idle/slow.
-- Pending outbound bytes, số lần channel non-writable.
-- Heap/direct allocator metrics, RSS và cgroup memory.
-- Requests in-flight, queue depth, timeout, throughput và p95/p99 latency.
+- Active connections and idle/slow connections.
+- Pending outbound bytes and channel non-writable transitions.
+- Heap/direct allocator metrics, RSS, and cgroup memory.
+- In-flight requests, queue depth, timeouts, throughput, and p95/p99 latency.
 
-FixedLengthFrameDecoder giảm độ phức tạp cắt frame, nhưng không thay thế admission control, timeout hay resource quotas.
+`FixedLengthFrameDecoder` reduces frame-splitting complexity, yet does not replace admission control, timeouts, or resource quotas.
 
-## 15. Bài thực hành và câu hỏi tự kiểm tra
+## 15. Practice Exercises and Self-Check Questions
 
-### 15.1. Bài tập A — fixed record 16 byte
+### 15.1. Exercise A — 16-Byte Fixed Record
 
-Tạo protocol 16 byte gồm magic 2 byte, version 1 byte, type 1 byte, request ID 4 byte và payload 8 byte. Viết `FixedLengthFrameDecoder(16)`, `FixedRecordDecoder` và `FixedRecordEncoder`. Kiểm tra round-trip bằng `EmbeddedChannel` và xác minh encoder luôn tạo đúng 16 byte.
+Build a 16-byte protocol with 2-byte magic, 1-byte version, 1-byte type, 4-byte request ID, and 8-byte payload. Write `FixedLengthFrameDecoder(16)`, `FixedRecordDecoder`, and `FixedRecordEncoder`. Test round-trip with `EmbeddedChannel` and verify the encoder always writes 16 bytes.
 
-### 15.2. Bài tập B — fragmentation/coalescing
+### 15.2. Exercise B — Fragmentation / Coalescing
 
-Viết test gửi một frame qua 4 chunk khác nhau, rồi test gửi 10 frame trong cùng một chunk. Kiểm tra số lượng output và byte của từng frame. Không giả định số lần `writeInbound` bằng số frame.
+Write a test sending one frame across 4 chunks, then a test sending 10 frames in a single chunk. Verify output counts and exact bytes of every frame. Never assume `writeInbound` count equals frame count.
 
-### 15.3. Bài tập C — UTF-8 padding
+### 15.3. Exercise C — UTF-8 Padding
 
-Tạo field 32 byte zero-padded. Encode tiếng Việt có dấu; xác minh độ dài byte sau UTF-8, không dùng `String.length()`. Thử chuỗi vượt 32 byte và byte NUL trong nội dung; định nghĩa policy reject rõ ràng.
+Create a 32-byte zero-padded field. Encode accented Vietnamese text; verify byte length after UTF-8 encoding rather than using `String.length()`. Test strings exceeding 32 bytes and embedded NUL bytes; define explicit rejection policies.
 
-### 15.4. Bài tập D — TLS và outbound
+### 15.4. Exercise D — TLS and Outbound
 
-Lắp `SslHandler`, frame decoder, typed decoder, encoder và business handler theo đúng chiều. Dùng TLS integration test xác minh handshake trước khi gửi business message; quan sát frame plaintext sau decrypt và bytes được mã hóa outbound.
+Assemble `SslHandler`, frame decoder, typed decoder, encoder, and business handler in the right directions. Use a TLS integration test to confirm handshake before sending business messages; observe plaintext frames after decryption and encrypted bytes outbound.
 
-### 15.5. Bài tập E — slow sender và memory
+### 15.5. Exercise E — Slow Sender and Memory
 
-Cho client gửi một frame 16 KiB rất chậm. Đo số incomplete frames, thời gian chờ và memory. Thêm read timeout, connection cap và metric. Giải thích tại sao fixed-size frame vẫn có thể gây resource exhaustion nếu giữ nhiều incomplete cumulations.
+Have a client send a 16 KiB frame very slowly. Measure incomplete frames, wait times, and memory. Add a read timeout, connection cap, and metrics. Explain why fixed-size frames can still cause resource exhaustion if many incomplete cumulations are held.
 
-### 15.6. Câu hỏi tự kiểm tra
+### 15.6. Self-Check Questions
 
-1. Vì sao TCP không bảo toàn ranh giới giữa các lần write?
-2. `FixedLengthFrameDecoder(16)` tính 16 theo byte hay ký tự?
-3. Một frame có thể bị chia qua bao nhiêu lần socket read?
-4. Một lần read có thể chứa bao nhiêu frame?
-5. Decoder làm gì khi readableBytes nhỏ hơn frameLength?
-6. `FixedLengthFrameDecoder` có validate magic, version hay checksum không?
-7. Vì sao hai phía dùng frame size khác nhau có thể làm toàn bộ stream lệch?
-8. Khi field là UTF-8 fixed-width, vì sao không dùng `String.length()`?
-9. Padding zero phải có contract nào để decode không làm mất dữ liệu?
-10. `FixedLengthFrameDecoder` có phải outbound encoder không?
-11. Encoder nên nằm ở đâu so với business handler khi dùng `ctx.writeAndFlush()`?
-12. TLS handler nên đứng ở đâu để framing xử lý plaintext?
-13. UDP có cần FixedLengthFrameDecoder để ghép packet không?
-14. Khi Channel đóng giữa frame, ứng dụng nên xử lý incomplete record thế nào?
-15. Vì sao fixed frame size lớn có thể tăng memory pressure ở nhiều connections?
-16. `WriteBufferWaterMark` có tự ngăn mọi outbound write không?
-17. Downstream `SimpleChannelInboundHandler<ByteBuf>` phải làm gì nếu muốn giữ frame sau callback?
-18. Những trường hợp nào nên chọn length-field hoặc delimiter framing thay fixed-length?
-19. EmbeddedChannel xác minh được segmentation/cumulation logic nào và không mô phỏng được điều gì của TCP thật?
-20. Vì sao cần kiểm thử slow sender/slow reader cùng với frame decoder?
+1. Why does TCP not preserve boundaries between write calls?
+2. Does `FixedLengthFrameDecoder(16)` count 16 in bytes or characters?
+3. Across how many socket reads can a single frame be split?
+4. How many frames can a single read contain?
+5. What does the decoder do when readableBytes is less than frameLength?
+6. Does `FixedLengthFrameDecoder` validate magic, version, or checksums?
+7. Why can differing frame sizes between two sides desynchronize the entire stream?
+8. For a fixed-width UTF-8 field, why must you not use `String.length()`?
+9. What contract must zero-padding have so decoding does not lose data?
+10. Is `FixedLengthFrameDecoder` an outbound encoder?
+11. Where should an encoder sit relative to the business handler when calling `ctx.writeAndFlush()`?
+12. Where should the TLS handler sit so framing operates on plaintext?
+13. Does UDP need FixedLengthFrameDecoder to reassemble packets?
+14. When a Channel closes mid-frame, how should the application handle the incomplete record?
+15. Why can a large fixed frame size increase memory pressure across many connections?
+16. Does `WriteBufferWaterMark` automatically prevent all outbound writes?
+17. What must a downstream `SimpleChannelInboundHandler<ByteBuf>` do to keep a frame beyond the callback?
+18. When should you choose length-field or delimiter framing instead of fixed-length?
+19. What segmentation/cumulation logic can EmbeddedChannel verify, and what aspects of real TCP can it not simulate?
+20. Why should slow senders and slow readers be tested alongside the frame decoder?
 
-**Kết luận:** `FixedLengthFrameDecoder` là lựa chọn rõ ràng khi protocol quy định mỗi message có **đúng N byte**. Nó xử lý việc TCP chia nhỏ hoặc gộp byte bằng cơ chế tích lũy và phát từng frame hoàn chỉnh. Tuy nhiên, nó chỉ tạo ranh giới; typed decoder vẫn phải validate nội dung, encoder phải tạo đúng số byte, TLS phải nằm đúng thứ tự và ứng dụng phải quản lý ByteBuf ownership, timeout, backpressure cùng giới hạn tài nguyên. Chọn fixed-size khi record thực sự cố định; với payload biến thiên, dùng chiến lược framing phù hợp hơn.
+**Conclusion:** `FixedLengthFrameDecoder` is a clear choice when the protocol specifies every message is **exactly N bytes**. It handles TCP splitting and coalescing via cumulation and emits complete frames one by one. Still, it only establishes boundaries; typed decoders must validate content, encoders must emit exact byte counts, TLS must be ordered properly, and applications must manage ByteBuf ownership, timeouts, backpressure, and resource limits. Pick fixed-size framing when records are genuinely fixed; for variable payloads, choose a more suitable framing strategy.

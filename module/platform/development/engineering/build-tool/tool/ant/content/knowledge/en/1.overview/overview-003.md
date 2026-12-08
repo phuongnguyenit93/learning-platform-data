@@ -1,21 +1,21 @@
-# Mối quan hệ giữa project, target, task, property và kiểu dữ liệu trong Apache Ant
+# Relationships Between Project, Target, Task, Property, and Data Types in Apache Ant
 
-Trong Apache Ant, một file build mô tả một **project**, chia công việc thành các **target**. Mỗi target chứa các **task** để thực hiện công việc cụ thể. Task lấy cấu hình từ **property** và có thể nhận dữ liệu có cấu trúc như **path**, **fileset** hoặc **patternset**.
+In Apache Ant, a build file describes a **project**, dividing work into **targets**. Each target contains **tasks** to carry out specific work. Tasks obtain configuration from **properties** and can accept structured data such as **path**, **fileset**, or **patternset**.
 
-Năm khái niệm này kết hợp để tạo thành quy trình build có thể đọc, tái sử dụng và điều khiển từ dòng lệnh.
+These five concepts combine to form a build process that is readable, reusable, and controllable from the command line.
 
-## 1. Bức tranh tổng thể
+## 1. The Big Picture
 
 ~~~text
 Project (build.xml)
 │
-├── Properties: giá trị cấu hình
+├── Properties: configuration values
 │   ├── src.dir = "src"
 │   └── build.dir = "build"
 │
-├── Data types: dữ liệu có cấu trúc
-│   ├── Path: danh sách đường dẫn
-│   └── Fileset: tập file được chọn theo mẫu
+├── Data types: structured data
+│   ├── Path: list of paths
+│   └── Fileset: set of files selected by patterns
 │
 ├── Target: init
 │   └── Tasks: mkdir, copy
@@ -27,39 +27,39 @@ Project (build.xml)
     └── Task: jar
 ~~~
 
-- **Project** là phạm vi của toàn bộ cấu hình và các target trong một build file.
-- **Target** là một bước công việc có tên. Target có thể phụ thuộc vào target khác.
-- **Task** là thao tác thực tế được thực thi bên trong target.
-- **Property** cung cấp giá trị cấu hình để target và task sử dụng.
-- **Data type** biểu diễn dữ liệu có cấu trúc mà task cần, chẳng hạn danh sách đường dẫn hoặc tập file được chọn.
+- **Project** is the scope of all configuration and targets in a build file.
+- **Target** is a named step of work. A target can depend on other targets.
+- **Task** is the actual operation executed inside a target.
+- **Property** provides configuration values for targets and tasks to use.
+- **Data type** represents structured data that tasks need, such as a list of paths or a set of selected files.
 
-Property và data type thường được khai báo ở cấp project để nhiều target có thể dùng chung. Task thường được đặt trong target để Ant thực thi theo thứ tự của quy trình build.
+Properties and data types are usually declared at the project level so multiple targets can share them. Tasks are usually placed inside targets so Ant executes them in the order of the build process.
 
-## 2. Project: phạm vi của một build
+## 2. Project: Scope of a Build
 
-Project là phần tử gốc của file Ant. Một build file thông thường có một phần tử project bao quanh các khai báo và target.
+Project is the root element of an Ant file. A typical build file has a single project element wrapping declarations and targets.
 
 ~~~xml
 <project name="sample-app" default="package" basedir=".">
-    <!-- Properties và data types -->
+    <!-- Properties and data types -->
 
     <target name="init">
-        <!-- Các task -->
+        <!-- Tasks -->
     </target>
 </project>
 ~~~
 
-Ba thuộc tính thường gặp:
+Three common attributes:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| name | Tên dễ nhận biết của project. |
-| default | Target được chọn khi gọi Ant mà không chỉ định target. |
-| basedir | Thư mục gốc để phân giải các đường dẫn tương đối trong build file. |
+| name | A recognizable name for the project. |
+| default | The target selected when invoking Ant without specifying a target. |
+| basedir | The base directory for resolving relative paths in the build file. |
 
-### 2.1. basedir và đường dẫn
+### 2.1. basedir and Paths
 
-Nếu đặt basedir bằng dấu chấm, thư mục chứa build file thường được dùng làm thư mục cơ sở. Đường dẫn tương đối như src hoặc build/classes được hiểu dựa trên thư mục này.
+If `basedir` is set to a dot, the directory containing the build file is typically used as the base directory. Relative paths such as `src` or `build/classes` are interpreted relative to this directory.
 
 ~~~xml
 <project name="sample-app" default="compile" basedir=".">
@@ -68,39 +68,39 @@ Nếu đặt basedir bằng dấu chấm, thư mục chứa build file thường
 </project>
 ~~~
 
-Thuộc tính location của task property diễn giải giá trị như một đường dẫn theo ngữ cảnh của project và chuẩn hóa đường dẫn đó. Vì vậy, src.dir và classes.dir có thể được dùng ở nhiều target mà không phải lặp lại cách ghép đường dẫn.
+The `location` attribute of the `property` task interprets the value as a path in the context of the project and normalizes that path. Thus, `src.dir` and `classes.dir` can be used across multiple targets without repeating path concatenation.
 
-### 2.2. Target mặc định không phải target duy nhất
+### 2.2. The Default Target Is Not the Only Target
 
-Với khai báo:
+With the declaration:
 
 ~~~xml
 <project name="sample-app" default="package">
 ~~~
 
-Lệnh **ant** chọn target package làm điểm bắt đầu. Nếu người dùng chỉ định **ant compile**, Ant bắt đầu từ target compile và thực hiện các dependency của target đó nếu có. Giá trị default không có nghĩa là mọi target khác sẽ tự động chạy sau target mặc định.
+The **ant** command selects the `package` target as the starting point. If the user specifies **ant compile**, Ant starts from the `compile` target and executes its dependencies if any. The `default` value does not mean that all other targets will automatically run after the default target.
 
-Project cũng cung cấp một số property dựng sẵn:
+Project also provides several built-in properties:
 
-- **basedir**: thư mục cơ sở của project.
-- **ant.file**: file build đang được Ant nạp.
-- **ant.project.name**: tên project.
-- **ant.version**: phiên bản Ant.
+- **basedir**: the project's base directory.
+- **ant.file**: the build file currently loaded by Ant.
+- **ant.project.name**: the project name.
+- **ant.version**: the Ant version.
 
-Có thể tham chiếu property bằng cú pháp **${tên-property}**.
+Properties can be referenced using the **${property-name}** syntax.
 
-## 3. Target: một bước trong quy trình build
+## 3. Target: A Step in the Build Process
 
-Target là một nhóm thao tác có tên. Target giúp chia quy trình lớn thành các bước có mục đích rõ ràng:
+A target is a named group of operations. Targets help break a large process into steps with clear purposes:
 
-- **clean**: xóa kết quả build cũ.
-- **init**: tạo thư mục cần thiết.
-- **compile**: biên dịch mã nguồn.
-- **test**: chạy kiểm thử.
-- **package**: đóng gói ứng dụng.
-- **deploy**: triển khai sản phẩm.
+- **clean**: deletes old build outputs.
+- **init**: creates required directories.
+- **compile**: compiles source code.
+- **test**: runs tests.
+- **package**: packages the application.
+- **deploy**: deploys the artifact.
 
-Một target có thể chứa nhiều task. Ant thực thi các task trong target theo thứ tự chúng xuất hiện trong XML.
+A target can contain multiple tasks. Ant executes tasks inside a target in the order they appear in the XML.
 
 ~~~xml
 <target name="init">
@@ -110,11 +110,11 @@ Một target có thể chứa nhiều task. Ant thực thi các task trong targe
 </target>
 ~~~
 
-Target init có ba task mkdir. Ant tạo thư mục build trước, sau đó tạo hai thư mục con.
+The `init` target has three `mkdir` tasks. Ant creates the `build` directory first, then creates the two subdirectories.
 
-### 3.1. Quan hệ phụ thuộc bằng depends
+### 3.1. Dependency Relationships with depends
 
-Thuộc tính depends khai báo những target phải hoàn thành trước target hiện tại.
+The `depends` attribute declares which targets must finish before the current target.
 
 ~~~xml
 <target name="init">
@@ -130,13 +130,13 @@ Thuộc tính depends khai báo những target phải hoàn thành trước targ
 </target>
 ~~~
 
-Khi gọi **ant package**, Ant xử lý chuỗi phụ thuộc:
+When calling **ant package**, Ant processes the dependency chain:
 
 ~~~text
 init → compile → package
 ~~~
 
-Target package không cần tự gọi target compile; dependency đã mô tả quan hệ đó. Nếu một target phụ thuộc vào nhiều target, có thể liệt kê tên bằng dấu phẩy:
+The `package` target does not need to invoke the `compile` target itself; the dependency already describes that relationship. If a target depends on multiple targets, names can be listed separated by commas:
 
 ~~~xml
 <target name="package" depends="compile,copy-resources">
@@ -144,13 +144,13 @@ Target package không cần tự gọi target compile; dependency đã mô tả 
 </target>
 ~~~
 
-Ant thực hiện dependency trước target phụ thuộc. Một target đã được thực hiện trong cùng một lần chạy build sẽ không bị chạy lặp lại chỉ vì nhiều nhánh dependency cùng tham chiếu đến nó.
+Ant executes dependencies before the dependent target. A target that has already been executed in the same build run will not be run repeatedly just because multiple dependency branches reference it.
 
-Nên khai báo dependency theo quan hệ thực sự giữa các bước. Ví dụ, đóng gói cần biên dịch xong; kiểm thử tích hợp có thể cần ứng dụng đã được chuẩn bị. Dependency giúp người đọc hiểu tại sao một target cần những target khác.
+Dependencies should be declared according to the real relationships between steps. For example, packaging needs compilation finished; integration tests may need the application prepared. Dependencies help readers understand why a target requires other targets.
 
-### 3.2. Điều kiện chạy target: if và unless
+### 3.2. Target Execution Conditions: if and unless
 
-Target có thể được điều khiển bằng if hoặc unless:
+Targets can be controlled with `if` or `unless`:
 
 ~~~xml
 <target name="publish" if="publish.enabled">
@@ -162,50 +162,50 @@ Target có thể được điều khiển bằng if hoặc unless:
 </target>
 ~~~
 
-- **if="publish.enabled"**: chạy target khi property publish.enabled đã được đặt.
-- **unless="publish.enabled"**: chạy target khi property đó chưa được đặt.
+- **if="publish.enabled"**: runs the target when the `publish.enabled` property has been set.
+- **unless="publish.enabled"**: runs the target when that property has not been set.
 
-Điểm cần nhớ: if và unless kiểm tra **sự tồn tại của property**, không diễn giải nội dung property như một biểu thức boolean. Nếu publish.enabled được đặt thành chuỗi false, property vẫn tồn tại và target có if="publish.enabled" vẫn đủ điều kiện chạy.
+Point to remember: `if` and `unless` check **the existence of the property**, not whether the property's content evaluates as a boolean expression. If `publish.enabled` is set to the string `false`, the property still exists and the target with `if="publish.enabled"` is still eligible to run.
 
-Có thể đặt property từ dòng lệnh:
+Properties can be set from the command line:
 
 ~~~bash
 ant -Dpublish.enabled=true publish
 ~~~
 
-Nếu cần điều kiện phức tạp hơn, có thể dùng task condition để tạo property dựa trên điều kiện cụ thể rồi dùng property đó trong target.
+If more complex conditions are needed, the `condition` task can be used to create a property based on specific conditions and then use that property in the target.
 
-### 3.3. Target không phải hàm
+### 3.3. A Target Is Not a Function
 
-Target có tên và dependency, nhưng không hoạt động như một hàm thông thường:
+Targets have names and dependencies, but they do not behave like ordinary functions:
 
-- Target không có danh sách tham số riêng.
-- Target không trả về giá trị.
-- Target không tạo phạm vi biến cục bộ độc lập theo cách một lời gọi hàm thường làm.
-- Các task trong target được thực thi theo thứ tự của build.
+- A target does not have its own parameter list.
+- A target does not return a value.
+- A target does not create an independent local variable scope in the way a function call normally does.
+- Tasks in a target are executed according to the build order.
 
-Khi cần thay đổi hành vi, thường dùng property, data type, dependency hoặc điều kiện của target để mô tả cấu hình.
+When behavior needs to vary, properties, data types, dependencies, or target conditions are typically used to describe configuration.
 
-## 4. Task: thao tác thực tế
+## 4. Task: The Actual Operation
 
-Task là đơn vị thực thi công việc trong Ant. Tên phần tử XML tương ứng với tên task; thuộc tính và phần tử con cung cấp cấu hình cho nó.
+A task is the unit of work execution in Ant. The XML element name corresponds to the task name; attributes and child elements supply configuration for it.
 
-Một số task phổ biến:
+Some common tasks:
 
-| Task | Công việc |
+| Task | Work |
 |---|---|
-| mkdir | Tạo thư mục. |
-| delete | Xóa file hoặc thư mục. |
-| copy | Sao chép file. |
-| move | Di chuyển file. |
-| javac | Biên dịch mã nguồn Java. |
-| jar | Tạo file JAR. |
-| java | Chạy một lớp Java. |
-| echo | In thông điệp ra log. |
-| available | Kiểm tra sự tồn tại của file, class hoặc resource và có thể đặt property. |
-| fail | Chủ động làm build thất bại khi điều kiện không được đáp ứng. |
+| mkdir | Creates a directory. |
+| delete | Deletes a file or directory. |
+| copy | Copies files. |
+| move | Moves files. |
+| javac | Compiles Java source code. |
+| jar | Creates a JAR file. |
+| java | Runs a Java class. |
+| echo | Prints a message to the log. |
+| available | Checks the existence of a file, class, or resource and can set a property. |
+| fail | Explicitly fails the build when a condition is not met. |
 
-Ví dụ:
+Example:
 
 ~~~xml
 <target name="prepare">
@@ -215,21 +215,21 @@ Ví dụ:
 </target>
 ~~~
 
-Ant thực hiện lần lượt: tạo thư mục build, sao chép file cấu hình, rồi in thông điệp.
+Ant executes sequentially: creating the `build` directory, copying the configuration file, and then printing the message.
 
-### 4.1. Task nhận cấu hình bằng thuộc tính XML
+### 4.1. Tasks Receive Configuration via XML Attributes
 
-Các thuộc tính trên task thường nhận giá trị đơn giản:
+Attributes on a task usually accept simple values:
 
 ~~~xml
 <mkdir dir="${build.dir}"/>
 ~~~
 
-Ở đây, mkdir là task, dir là thuộc tính cấu hình và ${build.dir} là tham chiếu đến property. Task không cần biết property được khai báo ở đâu; nó nhận giá trị sau khi Ant phân giải tham chiếu.
+Here, `mkdir` is the task, `dir` is the configuration attribute, and `${build.dir}` is a reference to a property. The task does not need to know where the property was declared; it receives the value after Ant resolves the reference.
 
-### 4.2. Task có thể chứa data type
+### 4.2. Tasks Can Contain Data Types
 
-Một số task nhận dữ liệu có cấu trúc thông qua phần tử con:
+Some tasks receive structured data through child elements:
 
 ~~~xml
 <copy todir="build/config">
@@ -239,17 +239,17 @@ Một số task nhận dữ liệu có cấu trúc thông qua phần tử con:
 </copy>
 ~~~
 
-copy là task thực hiện sao chép. fileset mô tả tập file nguồn, còn include chỉ định mẫu file được chọn. fileset và include ở đây đóng vai trò cấu hình dữ liệu cho task copy; chúng không phải thao tác độc lập cần Ant thực thi như một target riêng.
+`copy` is the task performing the copy. `fileset` describes the set of source files, while `include` specifies the file pattern to select. Here, `fileset` and `include` serve as data configuration for the `copy` task; they are not standalone operations that Ant needs to execute as a separate target.
 
-### 4.3. Thứ tự và lỗi khi task chạy
+### 4.3. Order and Errors When Tasks Run
 
-Trong một target, thứ tự khai báo task có ý nghĩa. Nếu task tạo thư mục đứng trước task ghi file vào thư mục đó, quy trình sẽ rõ ràng và có thể thực thi đúng.
+Inside a target, the order in which tasks are declared matters. If the directory creation task comes before the task that writes files into that directory, the flow is clear and can execute properly.
 
-Thông thường, nếu một task thất bại, Ant đánh dấu build thất bại và dừng các bước tiếp theo. Một số task có tùy chọn riêng như failonerror để thay đổi cách xử lý lỗi. Chỉ nên dùng tùy chọn này khi việc tiếp tục build sau lỗi là hành vi có chủ đích.
+Normally, if a task fails, Ant marks the build as failed and stops subsequent steps. Some tasks have specific options such as `failonerror` to alter error handling. This option should only be used when continuing the build after an error is intentional behavior.
 
-## 5. Property: giá trị cấu hình của build
+## 5. Property: Build Configuration Values
 
-Property là một cặp tên và giá trị. Nó đưa các giá trị thường dùng ra khỏi cấu hình task để có thể tái sử dụng và thay đổi theo môi trường.
+A property is a name-value pair. It pulls commonly used values out of task configurations so they can be reused and varied across environments.
 
 ~~~xml
 <project name="sample-app" default="compile" basedir=".">
@@ -264,37 +264,37 @@ Property là một cặp tên và giá trị. Nó đưa các giá trị thườn
 </project>
 ~~~
 
-Thay vì lặp lại build/classes ở nhiều nơi, build file định nghĩa classes.dir một lần rồi tham chiếu bằng ${classes.dir}.
+Instead of repeating `build/classes` in multiple places, the build file defines `classes.dir` once and references it with `${classes.dir}`.
 
-### 5.1. Property luôn có dạng tên và giá trị
+### 5.1. Properties Always Have a Name-and-Value Form
 
-Cú pháp tham chiếu:
+Reference syntax:
 
 ~~~xml
 <echo message="Source directory: ${src.dir}"/>
 ~~~
 
-Cú pháp khai báo thường gặp:
+Common declaration syntax:
 
 ~~~xml
 <property name="app.version" value="1.0.0"/>
 <property name="src.dir" location="src"/>
 ~~~
 
-value gán một giá trị chuỗi. location diễn giải giá trị như một đường dẫn theo ngữ cảnh của project và chuẩn hóa đường dẫn đó.
+`value` assigns a string value. `location` interprets the value as a path in the project's context and normalizes that path.
 
-Property của Ant là **giá trị dạng chuỗi**. Một giá trị trông giống số, boolean hoặc đường dẫn vẫn được lưu dưới dạng chuỗi; task sử dụng nó sẽ diễn giải theo mục đích của task.
+Ant properties are **string values**. A value that looks like a number, boolean, or path is still stored as a string; the task using it interprets it according to the task's purpose.
 
 ~~~xml
 <property name="debug.enabled" value="true"/>
 <property name="retry.count" value="3"/>
 ~~~
 
-Không nên hiểu debug.enabled là một biến boolean có thể thay đổi hoặc retry.count là một biến số nguyên mà Ant tự động cập nhật. Đây là các giá trị chuỗi được truyền cho task hoặc điều kiện phù hợp.
+`debug.enabled` should not be viewed as a mutable boolean variable, nor `retry.count` as an integer variable that Ant automatically updates. These are string values passed to appropriate tasks or conditions.
 
-### 5.2. Property có tính bất biến
+### 5.2. Properties Are Immutable
 
-Một đặc điểm quan trọng của Ant là **property đã được đặt thì không thể bị ghi đè bằng một lần khai báo property thông thường tiếp theo**. Ant áp dụng nguyên tắc first definition wins: giá trị được đặt đầu tiên sẽ được giữ lại.
+An important characteristic of Ant is that **once a property is set, it cannot be overwritten by a subsequent normal property declaration**. Ant applies the first-definition-wins principle: the first value set is retained.
 
 ~~~xml
 <property name="app.version" value="1.0"/>
@@ -305,61 +305,61 @@ Một đặc điểm quan trọng của Ant là **property đã được đặt 
 </target>
 ~~~
 
-Khi chạy target show-version, giá trị được dùng vẫn là 1.0.
+When running the `show-version` target, the value used is still `1.0`.
 
-Quy tắc này hữu ích khi cho phép người dùng cung cấp giá trị từ bên ngoài và đặt giá trị mặc định trong build file:
+This rule is useful when allowing users to provide values from outside while setting default values in the build file:
 
 ~~~bash
 ant -Dapp.version=2.5 package
 ~~~
 
-Nếu property app.version đã được thiết lập từ dòng lệnh trước khi build file khai báo giá trị mặc định, khai báo mặc định trong file sẽ không thay thế giá trị đó.
+If the `app.version` property has already been set from the command line before the build file declares the default value, the default declaration in the file will not replace that value.
 
-Vì property không phải biến có thể gán lại, không nên thiết kế quy trình theo giả định rằng một task có thể thay đổi property đã được đặt. Khi cần nhiều giá trị cho nhiều giai đoạn, hãy dùng tên property khác nhau hoặc mô hình cấu hình phù hợp.
+Because properties are not reassignable variables, you should not design processes assuming a task can modify an already-set property. When different values are needed for different stages, use different property names or an appropriate configuration model.
 
-### 5.3. Các nguồn khai báo property
+### 5.3. Property Declaration Sources
 
-Property có thể đến từ nhiều nguồn.
+Properties can come from multiple sources.
 
-**Khai báo trực tiếp trong build file**
+**Declared directly in the build file**
 
 ~~~xml
 <property name="build.dir" location="build"/>
 ~~~
 
-**Truyền từ dòng lệnh**
+**Passed from the command line**
 
 ~~~bash
 ant -Denv=staging -Dapp.version=2.5 package
 ~~~
 
-**Đọc từ file cấu hình**
+**Read from a configuration file**
 
 ~~~xml
 <property file="build.properties"/>
 ~~~
 
-File build.properties có thể chứa:
+The `build.properties` file may contain:
 
 ~~~properties
 env=staging
 app.version=2.5
 ~~~
 
-**Đọc biến môi trường**
+**Read from environment variables**
 
 ~~~xml
 <property environment="env"/>
 <echo message="User home: ${env.USERPROFILE}"/>
 ~~~
 
-Tên property được tạo từ tiền tố env và tên biến môi trường. Trên hệ điều hành khác nhau, tên biến môi trường có thể khác nhau.
+The property name is constructed from the `env` prefix and the environment variable name. On different operating systems, environment variable names may differ.
 
-Do tính bất biến, thứ tự thiết lập property ảnh hưởng đến giá trị cuối cùng. Khi một giá trị cần được người chạy build tùy chỉnh, nên chọn cách khai báo và thứ tự nạp cấu hình có chủ đích.
+Due to immutability, the order in which properties are set affects the final value. When a value needs to be customized by the person running the build, the declaration method and configuration loading order should be chosen intentionally.
 
-### 5.4. Property và điều kiện
+### 5.4. Properties and Conditions
 
-Property thường được dùng để bật hoặc tắt một phần quy trình:
+Properties are often used to enable or disable part of a process:
 
 ~~~xml
 <target name="integration-test" if="integration.enabled">
@@ -367,34 +367,34 @@ Property thường được dùng để bật hoặc tắt một phần quy trì
 </target>
 ~~~
 
-Gọi:
+Calling:
 
 ~~~bash
 ant -Dintegration.enabled=true integration-test
 ~~~
 
-sẽ đặt property trước khi Ant đánh giá điều kiện target. if chỉ quan tâm property có tồn tại hay không. Nếu cần tính toán điều kiện, hãy dùng các điều kiện Ant như isset, equals, available hoặc task condition thay vì xem chuỗi true/false là phép kiểm tra tự động.
+will set the property before Ant evaluates the target condition. `if` only cares whether the property exists. If conditional evaluation is needed, use Ant conditions such as `isset`, `equals`, `available`, or the `condition` task instead of treating `true`/`false` strings as an automatic check.
 
-## 6. Data type: dữ liệu có cấu trúc
+## 6. Data Types: Structured Data
 
-Property phù hợp với một giá trị đơn giản. Tuy nhiên, nhiều task cần một tập hợp dữ liệu, chẳng hạn:
+Properties work well for a single simple value. However, many tasks require a collection of data, such as:
 
-- Danh sách thư mục và file JAR tạo thành classpath.
-- Tập file được chọn theo mẫu.
-- Danh sách các thư mục cần xử lý.
-- Bộ quy tắc chọn hoặc đổi tên file.
+- A list of directories and JAR files forming a classpath.
+- A set of files selected by patterns.
+- A list of directories to process.
+- A set of rules for selecting or renaming files.
 
-Ant cung cấp các **data type** để biểu diễn những cấu trúc này. Data type thường được khai báo bằng phần tử XML và có thể lồng trong task hoặc data type khác.
+Ant provides **data types** to represent these structures. Data types are usually declared using XML elements and can be nested inside tasks or other data types.
 
-### 6.1. Phân biệt property, data type và task
+### 6.1. Distinguishing Property, Data Type, and Task
 
-| Khái niệm | Mục đích | Ví dụ |
+| Concept | Purpose | Example |
 |---|---|---|
-| Property | Lưu một giá trị cấu hình dạng chuỗi. | build.dir, app.version |
-| Data type | Mô tả dữ liệu có cấu trúc để task sử dụng. | path, fileset, patternset |
-| Task | Thực hiện một thao tác. | javac, copy, jar |
+| Property | Stores a single string configuration value. | `build.dir`, `app.version` |
+| Data type | Describes structured data for tasks to use. | `path`, `fileset`, `patternset` |
+| Task | Performs an operation. | `javac`, `copy`, `jar` |
 
-Ví dụ:
+Example:
 
 ~~~xml
 <property name="build.dir" location="build"/>
@@ -411,30 +411,30 @@ Ví dụ:
 </target>
 ~~~
 
-Trong đoạn này:
+In this snippet:
 
-- build.dir là property chứa một đường dẫn.
-- compile.classpath là data type path, mô tả danh sách đường dẫn.
-- javac là task thực hiện biên dịch và nhận classpath đã khai báo.
+- `build.dir` is a property holding a path.
+- `compile.classpath` is a `path` data type describing a list of paths.
+- `javac` is the task performing compilation and receiving the declared classpath.
 
-### 6.2. Các data type thường gặp
+### 6.2. Common Data Types
 
-| Data type | Dùng để mô tả | Ví dụ sử dụng |
+| Data type | Used to describe | Usage example |
 |---|---|---|
-| path | Một chuỗi đường dẫn gồm file hoặc thư mục. | Classpath, source path. |
-| pathelement | Một phần tử đường dẫn bên trong path. | Một thư mục hoặc file JAR. |
-| fileset | Tập file được chọn từ một thư mục theo include/exclude. | Sao chép file cấu hình hoặc resource. |
-| dirset | Tập thư mục được chọn theo mẫu. | Xử lý các thư mục con phù hợp. |
-| filelist | Danh sách file được chỉ định rõ ràng. | Xử lý một nhóm file đã biết tên. |
-| patternset | Tập mẫu include/exclude có thể tái sử dụng. | Dùng chung quy tắc lọc file. |
-| filterset | Tập quy tắc thay thế token trong quá trình xử lý file. | Thay token cấu hình khi copy. |
-| mapper | Quy tắc ánh xạ tên hoặc đường dẫn nguồn sang đích. | Đổi tên file khi copy. |
+| path | A sequence of paths consisting of files or directories. | Classpath, source path. |
+| pathelement | A single path element inside a path. | A directory or JAR file. |
+| fileset | A set of files selected from a directory via include/exclude. | Copying configuration files or resources. |
+| dirset | A set of directories selected by patterns. | Processing matching subdirectories. |
+| filelist | An explicitly specified list of files. | Processing a group of known file names. |
+| patternset | A reusable set of include/exclude patterns. | Sharing file filtering rules. |
+| filterset | A set of token replacement rules during file processing. | Replacing configuration tokens when copying. |
+| mapper | Rules mapping source names or paths to targets. | Renaming files when copying. |
 
-Tên data type không có nghĩa là mọi task đều hỗ trợ nó. Mỗi task quy định loại dữ liệu nào có thể được nhận qua thuộc tính hoặc phần tử con.
+A data type's name does not mean every task supports it. Each task specifies which data types it can accept through attributes or child elements.
 
-### 6.3. Path: mô tả danh sách đường dẫn
+### 6.3. Path: Describing a List of Paths
 
-path thường được dùng để mô tả classpath hoặc danh sách thư mục mà task cần tìm kiếm.
+`path` is commonly used to describe a classpath or list of directories a task needs to search.
 
 ~~~xml
 <path id="compile.classpath">
@@ -444,7 +444,7 @@ path thường được dùng để mô tả classpath hoặc danh sách thư m�
 </path>
 ~~~
 
-Path trên chứa ba phần tử. Một task có thể sử dụng nó bằng refid:
+The path above contains three elements. A task can use it via `refid`:
 
 ~~~xml
 <javac srcdir="src"
@@ -454,15 +454,15 @@ Path trên chứa ba phần tử. Một task có thể sử dụng nó bằng re
 </javac>
 ~~~
 
-Cách khai báo này giúp nhiều task dùng cùng classpath mà không phải lặp lại từng đường dẫn.
+This declaration lets multiple tasks use the same classpath without repeating each path.
 
-### 6.4. Fileset: chọn file theo quy tắc
+### 6.4. Fileset: Selecting Files by Rules
 
-fileset biểu diễn một tập file lấy từ một thư mục. Nó thường kết hợp:
+`fileset` represents a set of files taken from a directory. It usually combines:
 
-- **dir**: thư mục gốc.
-- **include**: mẫu file cần chọn.
-- **exclude**: mẫu file cần loại bỏ.
+- **dir**: the root directory.
+- **include**: file patterns to select.
+- **exclude**: file patterns to exclude.
 
 ~~~xml
 <fileset id="config.files" dir="config">
@@ -471,14 +471,14 @@ fileset biểu diễn một tập file lấy từ một thư mục. Nó thườn
 </fileset>
 ~~~
 
-Trong mẫu Ant:
+In Ant patterns:
 
-- * khớp với một phần tên trong một cấp thư mục.
-- ** cho phép khớp qua nhiều cấp thư mục.
-- **/*.properties chọn các file có đuôi .properties trong cây thư mục.
-- **/secret/** loại các file nằm trong nhánh thư mục secret.
+- `*` matches part of a name within a single directory level.
+- `**` allows matching across multiple directory levels.
+- `**/*.properties` selects files ending with `.properties` across the directory tree.
+- `**/secret/**` excludes files located under any `secret` directory branch.
 
-Có thể đưa fileset vào task copy:
+A `fileset` can be passed to the `copy` task:
 
 ~~~xml
 <copy todir="build/config">
@@ -486,7 +486,7 @@ Có thể đưa fileset vào task copy:
 </copy>
 ~~~
 
-Hoặc khai báo trực tiếp bên trong task:
+Or declared directly inside the task:
 
 ~~~xml
 <copy todir="build/config">
@@ -497,11 +497,11 @@ Hoặc khai báo trực tiếp bên trong task:
 </copy>
 ~~~
 
-Cách khai báo trực tiếp phù hợp khi tập file chỉ dùng một lần. Dùng id và refid phù hợp khi nhiều task cần cùng một quy tắc chọn file.
+Inline declaration fits when the file set is used only once. Using `id` and `refid` fits when multiple tasks need the same file selection rules.
 
-### 6.5. Patternset: tái sử dụng quy tắc lọc
+### 6.5. Patternset: Reusing Filtering Rules
 
-patternset gom các mẫu include/exclude thành một cấu hình có thể dùng lại:
+`patternset` groups include/exclude patterns into a reusable configuration:
 
 ~~~xml
 <patternset id="java.source.patterns">
@@ -514,11 +514,11 @@ patternset gom các mẫu include/exclude thành một cấu hình có thể dù
 </fileset>
 ~~~
 
-Ở đây, patternset chỉ mô tả quy tắc. fileset kết hợp quy tắc đó với thư mục gốc để tạo tập file cụ thể.
+Here, `patternset` only describes the rules. `fileset` combines those rules with a root directory to produce a concrete set of files.
 
-### 6.6. Dùng id và refid để chia sẻ data type
+### 6.6. Using id and refid to Share Data Types
 
-Data type có thể được đặt tên bằng id rồi tham chiếu lại bằng refid, nếu task hoặc data type nhận nó hỗ trợ cách dùng này.
+A data type can be named with `id` and then referenced again with `refid`, if the receiving task or data type supports this usage.
 
 ~~~xml
 <path id="shared.path">
@@ -538,18 +538,18 @@ Data type có thể được đặt tên bằng id rồi tham chiếu lại bằ
 </target>
 ~~~
 
-id là định danh của đối tượng dữ liệu trong project. refid yêu cầu Ant sử dụng lại đối tượng đã được định nghĩa. Nó không tạo bản sao độc lập của cấu hình.
+`id` is the identifier of the data object within the project. `refid` tells Ant to reuse the already-defined object. It does not create an independent copy of the configuration.
 
-Khi đặt id, cần bảo đảm định danh không bị trùng trong phạm vi mà Ant quản lý. Khi dùng refid, data type được tham chiếu phải được khai báo và có loại tương thích với vị trí sử dụng.
+When assigning `id`, ensure the identifier is not duplicated within the scope managed by Ant. When using `refid`, the referenced data type must be declared and have a type compatible with the location where it is used.
 
-## 7. Các khái niệm phối hợp trong một build
+## 7. How the Concepts Work Together in a Build
 
-Năm khái niệm không tồn tại độc lập. Chúng liên kết với nhau thành một quy trình:
+The five concepts do not exist in isolation. They link together into a process:
 
 ~~~mermaid
 flowchart TD
-    P["Project<br/>build.xml"] --> CFG["Cấu hình project"]
-    CFG --> PROP["Properties<br/>giá trị cấu hình"]
+    P["Project<br/>build.xml"] --> CFG["Project configuration"]
+    CFG --> PROP["Properties<br/>configuration values"]
     CFG --> DATA["Data types<br/>path, fileset, patternset"]
     P --> T1["Target: init"]
     T1 --> T2["Target: compile"]
@@ -557,68 +557,68 @@ flowchart TD
     T1 --> A1["Tasks: mkdir, copy"]
     T2 --> A2["Task: javac"]
     T3 --> A3["Task: jar"]
-    PROP -. "cung cấp giá trị" .-> A1
-    PROP -. "cung cấp giá trị" .-> A2
-    PROP -. "cung cấp giá trị" .-> A3
-    DATA -. "cung cấp dữ liệu" .-> A2
+    PROP -. "provides values" .-> A1
+    PROP -. "provides values" .-> A2
+    PROP -. "provides values" .-> A3
+    DATA -. "provides data" .-> A2
 ~~~
 
-Một cách đọc sơ đồ:
+One way to read the diagram:
 
-1. Project xác định phạm vi của build file.
-2. Property cung cấp giá trị cấu hình như thư mục nguồn, thư mục đầu ra và phiên bản ứng dụng.
-3. Data type mô tả tập hợp đường dẫn hoặc file cần xử lý.
-4. Target tổ chức các bước công việc và quan hệ phụ thuộc.
-5. Task thực hiện thao tác, sử dụng property và data type làm đầu vào.
+1. Project defines the scope of the build file.
+2. Properties provide configuration values such as source directory, output directory, and application version.
+3. Data types describe collections of paths or files to process.
+4. Targets organize work steps and dependency relationships.
+5. Tasks perform operations, using properties and data types as inputs.
 
-### 7.1. Luồng xử lý khi gọi Ant
+### 7.1. Processing Flow When Invoking Ant
 
-Giả sử người dùng chạy:
+Suppose the user runs:
 
 ~~~bash
 ant -Dapp.version=2.0 package
 ~~~
 
-Có thể theo dõi quá trình ở mức khái niệm:
+The process can be followed conceptually:
 
-1. Ant nạp build file và xác định project.
-2. Các cấu hình project như property và data type được khởi tạo.
-3. Property app.version đã được cung cấp từ dòng lệnh, nên khai báo mặc định cùng tên trong build file sẽ không ghi đè nó.
-4. Ant xác định target được yêu cầu là package.
-5. Ant giải quyết các dependency của package trước khi chạy target này.
-6. Trong từng target, Ant thực hiện các task theo thứ tự khai báo.
-7. Khi task cần giá trị như ${build.dir}, Ant sử dụng property tương ứng.
-8. Khi task cần danh sách file hoặc đường dẫn, Ant sử dụng data type được truyền vào.
-9. Nếu các bước hoàn tất, build kết thúc thành công; nếu task phát sinh lỗi không được xử lý theo cách cho phép tiếp tục, build kết thúc với trạng thái thất bại.
+1. Ant loads the build file and identifies the project.
+2. Project configurations such as properties and data types are initialized.
+3. The `app.version` property was already supplied from the command line, so a default declaration with the same name in the build file will not overwrite it.
+4. Ant identifies the requested target as `package`.
+5. Ant resolves the dependencies of `package` before running this target.
+6. Inside each target, Ant executes tasks in their order of declaration.
+7. When a task needs a value such as `${build.dir}`, Ant uses the corresponding property.
+8. When a task needs a list of files or paths, Ant uses the passed data type.
+9. If all steps complete, the build finishes successfully; if a task raises an error that is not handled in a way that allows continuation, the build finishes with a failed status.
 
-## 8. Ví dụ hoàn chỉnh: biên dịch và đóng gói ứng dụng Java
+## 8. Complete Example: Compiling and Packaging a Java Application
 
-Ví dụ sau kết hợp project, target, task, property và data type trong một build file.
+The following example combines project, target, task, property, and data type in a single build file.
 
 ~~~xml
 <project name="sample-app" default="package" basedir=".">
 
-    <!-- Properties: các giá trị cấu hình dùng chung -->
+    <!-- Properties: shared configuration values -->
     <property name="src.dir" location="src"/>
     <property name="build.dir" location="build"/>
     <property name="classes.dir" location="${build.dir}/classes"/>
     <property name="dist.dir" location="${build.dir}/dist"/>
     <property name="jar.name" value="sample-app.jar"/>
 
-    <!-- Data type: classpath dùng khi biên dịch -->
+    <!-- Data type: classpath used during compilation -->
     <path id="compile.classpath">
         <fileset dir="lib">
             <include name="*.jar"/>
         </fileset>
     </path>
 
-    <!-- Target: chuẩn bị thư mục -->
+    <!-- Target: prepare directories -->
     <target name="init">
         <mkdir dir="${classes.dir}"/>
         <mkdir dir="${dist.dir}"/>
     </target>
 
-    <!-- Target: biên dịch, phụ thuộc vào init -->
+    <!-- Target: compile, depends on init -->
     <target name="compile" depends="init">
         <javac srcdir="${src.dir}"
                destdir="${classes.dir}"
@@ -627,7 +627,7 @@ Ví dụ sau kết hợp project, target, task, property và data type trong m�
         </javac>
     </target>
 
-    <!-- Target: sao chép resource sau khi biên dịch -->
+    <!-- Target: copy resources after compilation -->
     <target name="resources" depends="compile">
         <copy todir="${classes.dir}">
             <fileset dir="${src.dir}">
@@ -637,13 +637,13 @@ Ví dụ sau kết hợp project, target, task, property và data type trong m�
         </copy>
     </target>
 
-    <!-- Target mặc định: đóng gói -->
+    <!-- Default target: package -->
     <target name="package" depends="resources">
         <jar destfile="${dist.dir}/${jar.name}"
              basedir="${classes.dir}"/>
     </target>
 
-    <!-- Target độc lập: dọn kết quả build -->
+    <!-- Standalone target: clean build outputs -->
     <target name="clean">
         <delete dir="${build.dir}"/>
     </target>
@@ -651,105 +651,104 @@ Ví dụ sau kết hợp project, target, task, property và data type trong m�
 </project>
 ~~~
 
-Phân tích các thành phần:
+Component breakdown:
 
-| Thành phần | Vai trò trong ví dụ |
+| Component | Role in the Example |
 |---|---|
-| Project sample-app | Bao bọc cấu hình và toàn bộ target. |
-| default="package" | Chọn package khi gọi ant không kèm tên target. |
-| src.dir, build.dir, classes.dir, dist.dir, jar.name | Property chứa đường dẫn và tên file đầu ra. |
-| compile.classpath | Data type path, chứa các JAR trong thư mục lib. |
-| init | Target tạo thư mục đầu ra. |
-| compile | Target chạy task javac, phụ thuộc init. |
-| resources | Target dùng task copy và data type fileset để sao chép resource. |
-| package | Target dùng task jar để đóng gói, phụ thuộc resources. |
-| clean | Target dùng task delete để xóa thư mục build. |
+| Project sample-app | Wraps configuration and all targets. |
+| default="package" | Selects `package` when calling `ant` without a target name. |
+| src.dir, build.dir, classes.dir, dist.dir, jar.name | Properties holding paths and output file name. |
+| compile.classpath | `path` data type containing JARs in the `lib` directory. |
+| init | Target creating output directories. |
+| compile | Target running the `javac` task, depending on `init`. |
+| resources | Target using the `copy` task and `fileset` data type to copy resources. |
+| package | Target using the `jar` task to package, depending on `resources`. |
+| clean | Target using the `delete` task to remove the `build` directory. |
 
-Các lệnh có thể dùng:
+Commands that can be used:
 
 ~~~bash
-# Chạy target mặc định: package
+# Run default target: package
 ant
 
-# Chạy riêng target compile và các dependency của nó
+# Run only the compile target and its dependencies
 ant compile
 
-# Chạy target clean
+# Run the clean target
 ant clean
 
-# Truyền thêm property từ dòng lệnh
+# Pass an additional property from the command line
 ant -Djar.name=sample-app-2.0.jar package
 ~~~
 
-Khi chạy ant, luồng dependency là:
+When running `ant`, the dependency flow is:
 
 ~~~text
 init → compile → resources → package
 ~~~
 
-Target clean không nằm trong chuỗi dependency đó, vì vậy nó chỉ chạy khi được yêu cầu trực tiếp. Đây là cách thường dùng: dọn dẹp là thao tác riêng, không nên tự động xóa kết quả trước khi đóng gói.
+The `clean` target is not in that dependency chain, so it only runs when requested directly. This is a common approach: cleaning is a separate operation and should not automatically delete outputs before packaging.
 
-Ví dụ giả định project có mã nguồn Java trong src, thư mục lib chứa các JAR phụ thuộc và Ant có thể tìm thấy task javac cùng công cụ biên dịch phù hợp. Nếu project không có thư mục lib, hãy điều chỉnh hoặc bỏ phần classpath tương ứng theo cấu trúc thực tế.
+The example assumes the project has Java source code in `src`, a `lib` directory containing dependent JARs, and that Ant can locate the `javac` task and an appropriate compiler tool. If the project does not have a `lib` directory, adjust or remove the corresponding classpath section according to the actual structure.
 
-## 9. Những nhầm lẫn thường gặp
+## 9. Common Misconceptions
 
-### 9.1. Nhầm project với target
+### 9.1. Confusing Project with Target
 
-Project là phạm vi của toàn bộ build file. Target chỉ là một bước trong project. Một project thường có nhiều target, nhưng không vì thế mà mỗi target trở thành một project riêng.
+Project is the scope of the entire build file. Target is just one step within the project. A project usually has many targets, but that does not make each target a separate project.
 
-### 9.2. Nhầm target với task
+### 9.2. Confusing Target with Task
 
-Target tổ chức công việc và dependency. Task thực hiện thao tác. Ví dụ, compile thường là tên target do người viết build file đặt; javac là task Ant dùng để biên dịch Java.
+Target organizes work and dependencies. Task performs the operation. For example, `compile` is usually a target name chosen by the build file author; `javac` is the Ant task used to compile Java.
 
-### 9.3. Nghĩ rằng gọi target sẽ tự chạy mọi target khác
+### 9.3. Thinking Calling a Target Will Automatically Run All Other Targets
 
-Ant chỉ chạy target được yêu cầu cùng các dependency cần thiết. Target không nằm trong chuỗi dependency sẽ không tự động chạy. Target mặc định chỉ được chọn khi lệnh gọi không chỉ định target.
+Ant only runs the requested target along with its required dependencies. Targets not in the dependency chain will not run automatically. The default target is only selected when the invocation does not specify a target.
 
-### 9.4. Nghĩ rằng property có thể ghi đè như biến thông thường
+### 9.4. Thinking Properties Can Be Overwritten Like Normal Variables
 
-Property theo nguyên tắc first definition wins. Khai báo lại cùng tên không thay thế giá trị đã được đặt. Hãy thiết kế thứ tự nạp cấu hình và giá trị mặc định phù hợp.
+Properties follow the first-definition-wins rule. Declaring the same name again does not replace an already-set value. Design your configuration loading order and default values accordingly.
 
-### 9.5. Nghĩ rằng if="flag" kiểm tra chuỗi có giá trị true
+### 9.5. Thinking `if="flag"` Checks Whether the String Has the Value `true`
 
-if và unless kiểm tra sự tồn tại của property. Property có giá trị chuỗi false vẫn là property đã được đặt.
+`if` and `unless` check whether the property exists. A property with the string value `false` is still a set property.
 
-### 9.6. Nhầm data type với task
+### 9.6. Confusing Data Types with Tasks
 
-fileset mô tả tập file; copy thực hiện sao chép. path mô tả danh sách đường dẫn; javac sử dụng classpath đó khi biên dịch. Data type thường cung cấp dữ liệu cho task thay vì tự thực hiện một thao tác build.
+`fileset` describes a set of files; `copy` performs the copy. `path` describes a list of paths; `javac` uses that classpath when compiling. Data types typically supply data to tasks rather than executing a build operation themselves.
 
-### 9.7. Lặp cấu hình thay vì dùng id và refid
+### 9.7. Duplicating Configuration Instead of Using id and refid
 
-Nếu nhiều task cần cùng classpath hoặc cùng quy tắc lọc file, có thể khai báo data type một lần bằng id rồi tham chiếu bằng refid. Điều này giảm trùng lặp và giúp cấu hình nhất quán.
+If multiple tasks need the same classpath or the same file filtering rules, you can declare the data type once using `id` and then reference it with `refid`. This reduces duplication and keeps configuration consistent.
 
-## 10. Cách tự phân tích một build file
+## 10. How to Analyze a Build File Yourself
 
-Khi đọc một file Ant mới, có thể đi theo thứ tự sau:
+When reading a new Ant file, you can follow this order:
 
-1. Tìm phần tử project để biết tên project, target mặc định và thư mục cơ sở.
-2. Tìm các khai báo property để hiểu những giá trị cấu hình quan trọng.
-3. Tìm các data type như path, fileset và patternset; ghi nhận id và nơi chúng được tham chiếu.
-4. Liệt kê các target và đọc thuộc tính depends, if, unless để hiểu luồng điều khiển.
-5. Đọc task trong từng target theo đúng thứ tự XML để biết thao tác thực tế.
-6. Lần theo các tham chiếu ${...} và refid để xác định đầu vào của mỗi task.
-7. Từ target được gọi trên dòng lệnh, lần ngược dependency để xác định những bước thực sự được chạy.
+1. Find the `project` element to learn the project name, default target, and base directory.
+2. Find `property` declarations to understand key configuration values.
+3. Find data types such as `path`, `fileset`, and `patternset`; note their `id` and where they are referenced.
+4. List the targets and read `depends`, `if`, and `unless` attributes to understand the control flow.
+5. Read the tasks inside each target in exact XML order to know the actual operations.
+6. Trace `${...}` and `refid` references to identify each task's inputs.
+7. From the target invoked on the command line, trace dependencies backward to identify which steps actually execute.
 
-Khi cần kiểm tra target có sẵn trong build file, có thể dùng:
+When you need to check available targets in a build file, you can use:
 
 ~~~bash
 ant -projecthelp
 ~~~
 
-Lệnh này hiển thị trợ giúp và các target có mô tả phù hợp trong project.
+This command displays help and targets that have appropriate descriptions in the project.
 
-## 11. Ghi nhớ
+## 11. Takeaways
 
-- **Project** là gốc của build file, chứa cấu hình và các target.
-- **Target** đặt tên cho một bước công việc và liên kết các bước bằng depends.
-- **Task** thực hiện thao tác cụ thể theo thứ tự khai báo trong target.
-- **Property** lưu giá trị cấu hình dạng chuỗi; property đã đặt thường không bị ghi đè.
-- **Data type** mô tả dữ liệu có cấu trúc như đường dẫn, tập file và quy tắc lọc.
-- **id/refid** cho phép đặt tên và tái sử dụng data type.
-- Khi Ant chạy, target quyết định các task nào được thực hiện; property và data type cung cấp cấu hình, dữ liệu cho những task đó.
+- **Project** is the root of the build file, containing configuration and targets.
+- **Target** names a work step and links steps together using `depends`.
+- **Task** executes a specific operation in the order declared inside the target.
+- **Property** stores string configuration values; an already-set property is generally not overwritten.
+- **Data type** describes structured data such as paths, file sets, and filter rules.
+- **id/refid** lets you name and reuse data types.
+- When Ant runs, targets determine which tasks are executed; properties and data types supply configuration and data to those tasks.
 
-Nếu phân biệt rõ năm khái niệm này, bạn có thể đọc một build file Ant từ cấu hình project, lần theo dependency giữa các target, hiểu thao tác của từng task và xác định chính xác dữ liệu đầu vào mà task sử dụng.
-
+If you clearly distinguish these five concepts, you can read an Ant build file starting from the project configuration, trace dependencies between targets, understand each task's operation, and accurately identify the input data that tasks use.

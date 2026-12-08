@@ -1,40 +1,40 @@
-# Kubernetes: StatefulSet, Service và khám phá nút trong Redis
+# Kubernetes: StatefulSet, Service, and Node Discovery in Redis
 
-## 1. Bài toán triển khai Redis trên Kubernetes
+## 1. The Problem of Deploying Redis on Kubernetes
 
-Redis là hệ thống dữ liệu khóa–giá trị có các cấu trúc String, Hash, Set, Sorted Set và Streams. Khi ứng dụng dùng Redis làm cache hoặc lưu trạng thái cần độ bền, việc chạy Redis trong Kubernetes phải giải quyết đồng thời ba vấn đề:
+Redis is a key-value data system featuring String, Hash, Set, Sorted Set, and Streams structures. When an application uses Redis as a cache or durable state store, running Redis in Kubernetes must solve three problems simultaneously:
 
-1. **Danh tính ổn định của từng tiến trình Redis** để các nút nhận ra nhau sau khi Pod được tạo lại.
-2. **Định tuyến kết nối** từ ứng dụng tới đúng nút, nhất là khi Redis Cluster phân chia 16.384 hash slot.
-3. **Lưu dữ liệu và cấu hình cụm** qua vòng đời của Pod, đồng thời xử lý failover, mở rộng và cập nhật có kiểm soát.
+1. **Stable identity for each Redis process** so nodes recognize one another after Pod recreation.
+2. **Connection routing** from applications to the right node, especially when Redis Cluster partitions 16,384 hash slots.
+3. **Persisting data and cluster config** across the Pod lifecycle while handling failover, scaling, and controlled updates.
 
-Bài này tập trung vào ba thành phần Kubernetes: **StatefulSet**, **Service** và **DNS/khám phá nút**. Ví dụ sử dụng **Redis Cluster gồm 6 tiến trình Redis** (thường khởi tạo thành 3 master và 3 replica), Redis 7.4, namespace `redis-demo`. Đây là cấu hình minh họa để học và thử nghiệm trong cụm Kubernetes có StorageClass cấp được volume. Môi trường production cần bổ sung chính sách mạng, TLS, giám sát, sao lưu, kế hoạch nâng cấp và kiểm tra đặt replica trên các failure domain khác nhau.
+This lesson focuses on three Kubernetes primitives: **StatefulSet**, **Service**, and **DNS/node discovery**. The example uses a **Redis Cluster of 6 Redis processes** (typically initialized as 3 masters and 3 replicas), Redis 7.4, namespace `redis-demo`. This is an illustrative setup for learning and testing in a Kubernetes cluster with a StorageClass capable of provisioning volumes. Production environments require adding network policies, TLS, monitoring, backups, upgrade plans, and verifying replica placement across distinct failure domains.
 
-Sau bài học, người đọc có thể:
+After this lesson, readers will be able to:
 
-- Phân biệt danh tính Pod, địa chỉ Pod, địa chỉ Service và topology của Redis Cluster.
-- Xây dựng StatefulSet với volume riêng cho từng Redis Pod.
-- Dùng headless Service để phân giải tên DNS của từng nút, hiểu vai trò của Service dạng ClusterIP.
-- Khởi tạo cụm, kiểm tra Redis Cluster, và chẩn đoán các lỗi DNS, kết nối hoặc mất quorum.
-- Giải thích vì sao tăng số replica của StatefulSet chưa đồng nghĩa với mở rộng dữ liệu Redis.
+- Distinguish Pod identity, Pod IP, Service IP, and Redis Cluster topology.
+- Build a StatefulSet with dedicated volumes for each Redis Pod.
+- Use a headless Service to resolve DNS names of individual nodes, and understand the role of a ClusterIP Service.
+- Initialize a cluster, inspect Redis Cluster, and diagnose DNS, connectivity, or quorum-loss failures.
+- Explain why increasing StatefulSet replica count alone does not equate to scaling Redis data.
 
-## 2. Chọn mô hình Redis trước khi chọn Kubernetes resource
+## 2. Choose the Redis Model Before Choosing Kubernetes Resources
 
-| Mô hình Redis | Cấu trúc | Cách client tìm nút phục vụ | Vai trò của Kubernetes |
+| Redis model | Structure | How clients find serving nodes | Kubernetes role |
 |---|---|---|---|
-| **Standalone** | Một Redis chính, không có phân mảnh hoặc failover tự động | Kết nối tới một endpoint cố định | StatefulSet 1 replica và Service ClusterIP thường đủ |
-| **Primary + replica, Sentinel** | Replication và Sentinel giám sát, bầu primary mới | Client tương thích Sentinel hỏi Sentinel để biết primary hiện tại | StatefulSet, headless Service cho địa chỉ nút; Service chỉ trỏ primary cần cơ chế cập nhật selector hoặc controller |
-| **Redis Cluster** | Phân mảnh 16.384 hash slot, replication và failover do Redis Cluster quản lý | Redis Cluster client học bản đồ slot từ Redis và xử lý chuyển hướng `MOVED`/`ASK` | StatefulSet cung cấp Pod ổn định; headless Service cung cấp DNS; Redis tự duy trì quan hệ giữa các nút |
+| **Standalone** | One primary Redis, no sharding or auto-failover | Connects to one fixed endpoint | 1-replica StatefulSet and ClusterIP Service usually suffice |
+| **Primary + replica, Sentinel** | Replication and Sentinel monitoring/electing new primary | Sentinel-aware client queries Sentinel for current primary | StatefulSet, headless Service for node addresses; a primary-only Service requires selector updates or a controller |
+| **Redis Cluster** | 16,384 hash slots sharded; replication and failover managed by Redis Cluster | Redis Cluster client learns slot map from Redis and handles `MOVED`/`ASK` redirects | StatefulSet provides stable Pods; headless Service provides DNS; Redis maintains node relationships internally |
 
-**Kubernetes không tự biến nhiều Pod Redis thành một Redis Cluster.** StatefulSet chỉ tạo Pod, volume và danh tính mạng theo thứ tự xác định. Redis Cluster cần được khởi tạo bằng công cụ Redis hoặc một controller/operator có khả năng quản lý cụm.
+**Kubernetes does not automatically turn multiple Redis Pods into a Redis Cluster.** A StatefulSet only creates Pods, volumes, and deterministic network identities. Redis Cluster must be initialized via Redis tooling or a cluster-capable controller/operator.
 
-Trong Redis Cluster, số replica của **StatefulSet** là tổng số Pod, còn từ “replica” của **Redis** chỉ một nút sao chép dữ liệu từ master. Hai khái niệm này không tương đương: cấu hình `replicas: 6` cho StatefulSet không tự tạo 3 master + 3 replica trong Redis.
+In Redis Cluster, **StatefulSet** `replicas` is the total Pod count, whereas a **Redis** "replica" is a node replicating data from a master. These two terms are not equivalent: setting `replicas: 6` on a StatefulSet does not automatically create 3 masters + 3 replicas inside Redis.
 
-## 3. StatefulSet cung cấp danh tính và storage như thế nào?
+## 3. How Does StatefulSet Provide Identity and Storage?
 
-Giả sử có StatefulSet tên `redis`, thuộc namespace `redis-demo`, với `replicas: 6`. Kubernetes đặt tên Pod theo ordinal:
+Suppose we have a StatefulSet named `redis`, in namespace `redis-demo`, with `replicas: 6`. Kubernetes names Pods by ordinal:
 
-| Pod | Tên DNS khi dùng headless Service `redis-headless` | PersistentVolumeClaim do StatefulSet tạo |
+| Pod | DNS name with headless Service `redis-headless` | PersistentVolumeClaim created by StatefulSet |
 |---|---|---|
 | `redis-0` | `redis-0.redis-headless.redis-demo.svc.cluster.local` | `data-redis-0` |
 | `redis-1` | `redis-1.redis-headless.redis-demo.svc.cluster.local` | `data-redis-1` |
@@ -43,75 +43,75 @@ Giả sử có StatefulSet tên `redis`, thuộc namespace `redis-demo`, với `
 | `redis-4` | `redis-4.redis-headless.redis-demo.svc.cluster.local` | `data-redis-4` |
 | `redis-5` | `redis-5.redis-headless.redis-demo.svc.cluster.local` | `data-redis-5` |
 
-Tên DNS giả định cluster domain mặc định `cluster.local`; nếu cụm Kubernetes dùng cluster domain khác thì thay phần hậu tố tương ứng.
+DNS names assume the default cluster domain `cluster.local`; if your Kubernetes cluster uses a different domain, substitute the corresponding suffix.
 
-StatefulSet bảo đảm **tên Pod và liên kết với PVC theo ordinal** ổn định. Khi `redis-2` bị thay thế, Pod mới vẫn có tên `redis-2` và thường gắn lại PVC `data-redis-2`. Tuy nhiên, **địa chỉ IP của Pod có thể thay đổi** và Redis node ID không phải là tên Pod:
+StatefulSet guarantees stable **Pod names and ordinal-bound PVCs**. When `redis-2` is replaced, the new Pod keeps the name `redis-2` and normally reattaches PVC `data-redis-2`. However, **Pod IP addresses can change**, and a Redis node ID is not the Pod name:
 
-- Redis lưu node ID, quan hệ peer và thông tin cluster trong file `nodes.conf` do Redis tự quản lý. Ví dụ đặt file này trong `/data` để tồn tại qua lần khởi động lại.
-- Redis lưu RDB/AOF trong volume dữ liệu nếu được cấu hình persistence.
-- Kubernetes Service/DNS giúp tìm địa chỉ IP hiện tại của Pod theo tên ổn định.
-- Redis Cluster vẫn phải trao đổi trạng thái bằng cluster bus và cập nhật thông tin thành viên khi IP thay đổi. Tên DNS ổn định không bảo đảm mọi tình huống thay IP đều tự phục hồi hoàn toàn.
+- Redis stores its node ID, peer relationships, and cluster metadata in `nodes.conf`, managed by Redis itself. Keeping this file in `/data` persists it across restarts.
+- Redis stores RDB/AOF inside the data volume if persistence is enabled.
+- Kubernetes Service/DNS resolves the Pod's current IP from its stable hostname.
+- Redis Cluster must still exchange state over the cluster bus and update membership when IPs change. Stable DNS names do not guarantee automatic recovery across every IP change scenario.
 
-Với `volumeClaimTemplates`, mỗi Pod được cấp PVC riêng. **Không dùng một volume chung có thể ghi cho toàn bộ Pod Redis** để thay thế cơ chế replication của Redis. Cần storage có hành vi phù hợp workload, hỗ trợ gắn lại volume khi Pod được lên lịch sang node khác, và có phương án backup/restore riêng.
+With `volumeClaimTemplates`, each Pod receives its own PVC. **Never use one shared writable volume across all Redis Pods** to replace Redis replication. Choose storage suited to the workload, capable of reattaching when Pods reschedule across nodes, and pair it with a separate backup/restore plan.
 
-## 4. Headless Service, ClusterIP Service và hai lớp khám phá
+## 4. Headless Service, ClusterIP Service, and Two Discovery Layers
 
-### 4.1. Headless Service ánh xạ tên nút thành địa chỉ Pod
+### 4.1. Headless Service Maps Node Names to Pod Addresses
 
-Một Service khai báo `clusterIP: None` được gọi là *headless Service*. Nó không tạo một IP ảo để cân bằng tải các kết nối Redis. Thay vào đó, DNS của Kubernetes trả về địa chỉ của các endpoint/Pod phù hợp. Khi StatefulSet có `serviceName: redis-headless`, từng Pod còn có tên ổn định theo mẫu:
+A Service declaring `clusterIP: None` is called a *headless Service*. It does not allocate a virtual IP to load-balance Redis connections. Instead, Kubernetes DNS returns the addresses of matching endpoints/Pods. When a StatefulSet sets `serviceName: redis-headless`, each Pod also receives a stable DNS name following:
 
 ~~~text
 <pod-name>.<headless-service>.<namespace>.svc.<cluster-domain>
 redis-0.redis-headless.redis-demo.svc.cluster.local
 ~~~
 
-Các giá trị quan trọng phải khớp nhau: tên `StatefulSet.spec.serviceName`, tên headless Service và nhãn Pod khớp `Service.spec.selector`.
+Key fields must match: `StatefulSet.spec.serviceName`, headless Service name, and Pod labels matching `Service.spec.selector`.
 
-Thông thường, DNS record của Pod/endpoint phụ thuộc trạng thái Ready. Trong quy trình bootstrap, có thể xảy ra vòng lặp: Redis chưa tìm được peer nên chưa Ready, DNS lại chưa công bố peer vì chưa Ready. Thuộc tính `publishNotReadyAddresses: true` trên headless Service giúp DNS công bố các Pod ngay cả khi chưa Ready. Chỉ dùng cách này cho kênh khám phá peer; nó **không phải xác nhận Pod đã sẵn sàng nhận lưu lượng ứng dụng**.
+Normally, Pod/endpoint DNS records depend on Ready state. During bootstrap, a circular dependency can arise: Redis cannot find peers so it stays unready, while DNS hides peers because they are unready. Setting `publishNotReadyAddresses: true` on the headless Service makes DNS publish Pods even before Ready. Use this solely for peer discovery; it is **not confirmation that the Pod is ready for application traffic**.
 
-### 4.2. ClusterIP Service dùng làm điểm vào, không đại diện cho mọi hash slot
+### 4.2. ClusterIP Service Serves as an Entry Point, Not a Proxy for All Hash Slots
 
-Một Service `redis-seed` loại ClusterIP có thể chọn tất cả Pod Redis và trả về một Pod đang Ready khi client mở kết nối đầu tiên. Cách này phù hợp làm **seed endpoint** cho client hiểu Redis Cluster. Khi đã kết nối:
+A `redis-seed` ClusterIP Service can select all Redis Pods and route initial connections to a Ready Pod. This works well as a **seed endpoint** for Redis Cluster-aware clients. Once connected:
 
-1. Client lấy bản đồ hash slot qua giao thức Redis (ví dụ `CLUSTER SLOTS` hoặc `CLUSTER SHARDS`).
-2. Client giao tiếp trực tiếp với nút đang nắm slot của khóa.
-3. Nếu topology thay đổi, Redis trả `MOVED` hoặc `ASK`; client Cluster cập nhật tuyến kết nối.
+1. The client fetches the hash slot map via Redis protocol (e.g., `CLUSTER SLOTS` or `CLUSTER SHARDS`).
+2. The client talks directly to the node holding a key's slot.
+3. If topology changes, Redis returns `MOVED` or `ASK`; the Cluster client updates its routing table.
 
-Vì thế, **không dùng Service ClusterIP cân bằng tải thông thường như một endpoint duy nhất cho client không hỗ trợ Redis Cluster**. Một yêu cầu `GET` đến Pod ngẫu nhiên có thể bị chuyển hướng tới Pod khác. Client phải truy cập được những endpoint mà Redis công bố; hostname `*.svc.cluster.local` chỉ có thể phân giải trong phạm vi mạng/DNS phù hợp.
+Therefore, **never use a standard load-balancing ClusterIP Service as a single endpoint for Cluster-unaware clients**. A `GET` sent to a random Pod may be redirected elsewhere. Clients must be able to reach the endpoints Redis advertises; `*.svc.cluster.local` hostnames resolve only within compatible network/DNS scopes.
 
-### 4.3. Kubernetes DNS không thay Redis Cluster gossip
+### 4.3. Kubernetes DNS Does Not Replace Redis Cluster Gossip
 
 ~~~mermaid
 flowchart TD
-    C["Ứng dụng dùng Redis Cluster client"] -->|"1. Kết nối đầu tiên"| S["Service redis-seed (ClusterIP)"]
+    C["App using Redis Cluster client"] -->|"1. Initial connection"| S["Service redis-seed (ClusterIP)"]
     S --> P0["redis-0"]
     S --> P1["redis-1"]
     S --> P2["redis-2 ... redis-5"]
-    C -.->|"2. CLUSTER SHARDS / MOVED / ASK"| N["Các endpoint Redis theo hash slot"]
+    C -.->|"2. CLUSTER SHARDS / MOVED / ASK"| N["Redis endpoints by hash slot"]
     N --> P0
     N --> P1
     N --> P2
-    D["DNS headless redis-headless"] -.->|"Tên ổn định → IP hiện tại"| P0
+    D["Headless DNS redis-headless"] -.->|"Stable name -> current IP"| P0
     D -.-> P1
     D -.-> P2
     P0 <-->|"Cluster bus TCP 16379"| P1
     P1 <-->|"Cluster bus TCP 16379"| P2
 ~~~
 
-Hai lớp khám phá có nhiệm vụ riêng:
+Both discovery layers have distinct jobs:
 
-- **Kubernetes DNS**: phân giải tên Pod hoặc Service thành địa chỉ mạng đang có.
-- **Redis Cluster**: quyết định nút nào sở hữu slot, nút nào là master/replica, nhận diện lỗi và điều phối failover qua cluster bus.
+- **Kubernetes DNS:** resolves Pod or Service names to current network addresses.
+- **Redis Cluster:** decides which node owns which slots, who is master/replica, detects failures, and coordinates failover over the cluster bus.
 
-Với port Redis thông thường `6379`, cluster bus mặc định dùng `16379` (port dịch vụ cộng 10.000; ví dụ cấu hình bên dưới đặt rõ giá trị này). Các Redis Pod phải liên lạc được với nhau trên **cả hai cổng**. Chỉ mở cổng 6379 có thể khiến `PING` thành công nhưng cluster không hội tụ.
+With standard Redis port `6379`, the cluster bus defaults to `16379` (service port + 10,000; the sample config below sets this explicitly). Redis Pods must reach one another on **both ports**. Opening only port 6379 can let `PING` succeed while preventing the cluster from converging.
 
-## 5. Triển khai Redis Cluster mẫu bằng StatefulSet
+## 5. Deploying a Sample Redis Cluster via StatefulSet
 
-Ví dụ dưới đây dành cho cụm Kubernetes có DNS hoạt động, StorageClass mặc định, đủ tài nguyên và tối thiểu một vài worker node. Ba master và ba replica chỉ thực sự chịu được lỗi theo yêu cầu khi việc phân bố Pod, vai trò Redis và failure domain được thiết kế, kiểm tra cẩn thận.
+The example below assumes a Kubernetes cluster with working DNS, a default StorageClass, sufficient resources, and at least a few worker nodes. Three masters and three replicas only meet fault-tolerance goals when Pod placement, Redis roles, and failure domains are carefully designed and verified.
 
-### 5.1. Chuẩn bị namespace và Secret
+### 5.1. Prepare Namespace and Secret
 
-Ví dụ dùng chung một mật khẩu để xác thực client và replication, lưu trong Kubernetes Secret. Các lệnh sau chạy trên máy có `kubectl` và `openssl`; file chứa mật khẩu chỉ là tệp tạm trên máy quản trị:
+The example uses a shared password for client and replication auth stored in a Kubernetes Secret. Run these commands on an admin machine with `kubectl` and `openssl`; the password file is strictly temporary:
 
 ~~~bash
 kubectl create namespace redis-demo
@@ -122,11 +122,11 @@ kubectl -n redis-demo create secret generic redis-auth \
 rm redis.password
 ~~~
 
-Mật khẩu dạng hexadecimal giúp ví dụ sinh cấu hình Redis đơn giản, không phải xử lý escaping ký tự đặc biệt. Kubernetes Secret được mã hóa base64 ở dạng manifest, **base64 không phải cơ chế bảo mật**; ở production cần bật bảo vệ Secret tại nơi lưu trữ, giới hạn RBAC và cân nhắc secret manager. Tránh commit mật khẩu hoặc đưa mật khẩu thật vào tài liệu.
+Hexadecimal passwords simplify generating Redis config in the example without special-character escaping. Kubernetes Secrets are base64-encoded in manifests, and **base64 is not encryption**; in production, enable encryption at rest for Secrets, restrict RBAC, and consider a secret manager. Never commit passwords or put real credentials in docs.
 
-### 5.2. Manifest ConfigMap, hai Service và StatefulSet
+### 5.2. ConfigMap, Two Services, and StatefulSet Manifests
 
-Lưu manifest sau thành `redis-cluster.yaml` để chạy thử. Các giá trị CPU, RAM, dung lượng volume và chính sách eviction chỉ mang tính minh họa; cần định cỡ theo dataset, persistence và tốc độ ghi.
+Save the following manifest as `redis-cluster.yaml` to test. CPU, RAM, volume sizes, and eviction settings are illustrative; size them according to your dataset, persistence, and write rate.
 
 ~~~yaml
 apiVersion: v1
@@ -301,19 +301,19 @@ spec:
             storage: 10Gi
 ~~~
 
-Giải thích các lựa chọn trọng tâm:
+Key design choices explained:
 
-- `serviceName: redis-headless` kết hợp với headless Service tạo DNS cho các Pod `redis-0` đến `redis-5`.
-- `podManagementPolicy: Parallel` cho phép tạo đồng thời các Pod để chuẩn bị bootstrap. Việc này không đồng nghĩa Redis Cluster được khởi tạo tự động.
-- `volumeClaimTemplates` tạo PVC riêng cho mỗi ordinal; `/data/nodes.conf`, AOF và dữ liệu nằm trên storage riêng của từng Pod. **Không chỉnh sửa thủ công `nodes.conf` khi Redis đang chạy**.
-- `POD_IP` lấy qua Downward API giúp Redis công bố IP hiện tại trên cluster bus. `cluster-announce-hostname` và `cluster-preferred-endpoint-type hostname` (Redis 7+) ưu tiên công bố DNS của Pod cho Cluster client. Client vẫn cần truy cập được địa chỉ và cổng Redis được công bố.
-- `REDISCLI_AUTH` lấy từ Secret; lúc khởi động, container tạo một file cấu hình xác thực trong `emptyDir` ở RAM với quyền hạn chế. Lệnh khởi động Redis không đưa mật khẩu trực tiếp vào đối số của tiến trình.
-- `maxmemory-policy noeviction` làm Redis từ chối một số lệnh ghi khi vượt ngưỡng bộ nhớ thay vì xóa khóa; phù hợp với ví dụ có dữ liệu cần giữ. Nếu Redis chỉ làm cache, phải cân nhắc chính sách eviction và mục tiêu cache hit theo nhu cầu thực tế.
-- `topologySpreadConstraints` cố gắng dàn Pod giữa các node; `ScheduleAnyway` **không bảo đảm** tách được master và replica trên các node/zone khác nhau. Cần kiểm tra vai trò Redis sau bootstrap và thiết kế scheduler thích hợp khi đòi hỏi HA.
+- `serviceName: redis-headless` pairs with the headless Service to generate DNS entries for Pods `redis-0` through `redis-5`.
+- `podManagementPolicy: Parallel` starts Pods concurrently in preparation for bootstrap. This does not mean Redis Cluster is auto-initialized.
+- `volumeClaimTemplates` creates a dedicated PVC per ordinal; `/data/nodes.conf`, AOF, and data sit on each Pod's separate storage. **Never manually edit `nodes.conf` while Redis runs**.
+- `POD_IP` via the Downward API lets Redis advertise its current IP on the cluster bus. `cluster-announce-hostname` and `cluster-preferred-endpoint-type hostname` (Redis 7+) prefer advertising Pod DNS names to Cluster clients. Clients still need reachability to the advertised address and port.
+- `REDISCLI_AUTH` comes from the Secret; on startup, the container writes an auth config file into an in-memory `emptyDir` with restricted permissions. Redis's startup arguments never expose the password in process args.
+- `maxmemory-policy noeviction` makes Redis reject memory-allocating writes when full rather than dropping keys; suitable for examples retaining state. For caches, select an eviction policy and hit-ratio target suited to real needs.
+- `topologySpreadConstraints` tries to spread Pods across nodes; `ScheduleAnyway` **does not guarantee** separating masters and replicas across distinct nodes/zones. Verify Redis roles post-bootstrap and enforce stricter scheduling rules when HA is required.
 
-Các probe dùng lệnh `PING` đã xác thực để kiểm tra tiến trình có phản hồi. **PING trả `PONG` không khẳng định cluster đã có đủ 16.384 slot hoặc đang phục vụ dữ liệu thành công.** Nếu muốn readiness phụ thuộc `cluster_state:ok`, cần thiết kế bootstrap riêng để tránh kẹt vòng lặp Pod chưa Ready → không khám phá được peer → chưa tạo cluster. Trong manifest mẫu, ứng dụng chỉ kết nối sau khi bước khởi tạo và kiểm tra cluster hoàn tất.
+Probes execute an authenticated `PING` to check process responsiveness. **`PING` returning `PONG` does not confirm the cluster holds all 16,384 slots or is serving data successfully.** If you want readiness tied to `cluster_state:ok`, design bootstrap carefully to avoid deadlocks where unready Pods cannot discover peers and the cluster never forms. In this template, applications connect only after initialization and cluster checks finish.
 
-### 5.3. Áp dụng và kiểm tra Pod, PVC, DNS
+### 5.3. Apply and Inspect Pods, PVCs, and DNS
 
 ~~~bash
 kubectl apply -f redis-cluster.yaml
@@ -326,9 +326,9 @@ kubectl -n redis-demo get endpointslice \
   -l kubernetes.io/service-name=redis-headless
 ~~~
 
-Đến đây, các Pod đã chạy Redis ở chế độ cluster nhưng **chưa được ghép thành một cụm có slot**. Một số lệnh dữ liệu có thể trả `CLUSTERDOWN`; đó là trạng thái chờ bootstrap, không nhất thiết là lỗi cấu hình.
+At this stage, Pods are running Redis in cluster mode yet **have not been joined into a slotted cluster**. Data commands may return `CLUSTERDOWN`; that is expected pre-bootstrap state, not necessarily a config bug.
 
-Kiểm tra phân giải DNS nội bộ bằng một Pod công cụ:
+Test internal DNS resolution using a utility Pod:
 
 ~~~bash
 kubectl -n redis-demo run dns-check --rm -it \
@@ -336,11 +336,11 @@ kubectl -n redis-demo run dns-check --rm -it \
   nslookup redis-0.redis-headless.redis-demo.svc.cluster.local
 ~~~
 
-Lệnh `nslookup` phải phân giải được tên của Pod `redis-0` thành IP hiện tại. Nếu môi trường không dùng hậu tố `cluster.local`, cần thay bằng cluster domain thực tế. Ngoài DNS, hãy bảo đảm NetworkPolicy/CNI cho phép Redis Pod truy cập nhau trên TCP 6379 và 16379.
+`nslookup` must resolve `redis-0`'s hostname to its current IP. If your cluster does not use `cluster.local`, adjust the domain suffix accordingly. Beyond DNS, ensure NetworkPolicies/CNI allow Redis Pods to reach each other over TCP 6379 and 16379.
 
-### 5.4. Khởi tạo 3 master và 3 replica
+### 5.4. Initialize 3 Masters and 3 Replicas
 
-Thực hiện lệnh sau **một lần trên tập Pod mới, chưa có cluster cũ**, sau khi cả sáu Pod chạy và có thể phân giải DNS lẫn nhau:
+Run the following **once on a fresh set of Pods with no pre-existing cluster**, after all six Pods are running and can resolve one another via DNS:
 
 ~~~bash
 kubectl -n redis-demo exec redis-0 -- \
@@ -354,11 +354,11 @@ kubectl -n redis-demo exec redis-0 -- \
   --cluster-replicas 1 --cluster-yes
 ~~~
 
-Lệnh chạy trong Pod có biến môi trường `REDISCLI_AUTH`, nên Redis CLI sử dụng mật khẩu của Secret. `--cluster-replicas 1` yêu cầu một replica cho mỗi master; Redis CLI chọn phân công cụ thể. Không được mặc định `redis-0`, `redis-1` và `redis-2` luôn là master: phải đọc topology thực tế.
+Because the command executes inside the Pod where `REDISCLI_AUTH` is set, `redis-cli` authenticates with the Secret's password. `--cluster-replicas 1` requests one replica per master; `redis-cli` chooses exact assignments. Never assume `redis-0`, `redis-1`, and `redis-2` are always masters: inspect actual topology.
 
-**Không chạy lại `--cluster create` khi Pod bị restart hoặc khi cluster đã tồn tại.** Node ID và topology được Redis giữ trong file `nodes.conf` trên volume; chạy lại bootstrap trong môi trường còn dữ liệu/cluster cũ có thể thất bại hoặc làm rối quy trình khôi phục. Để bổ sung nút, dùng thủ tục Redis Cluster `add-node`/`reshard` thích hợp.
+**Never re-run `--cluster create` when Pods restart or a cluster already exists.** Node IDs and topology persist in `nodes.conf` on the volume; re-running bootstrap on existing data/cluster state can fail or corrupt recovery. To add nodes, use proper Redis Cluster `add-node`/`reshard` procedures.
 
-### 5.5. Kiểm tra trạng thái, phân mảnh và chuyển hướng
+### 5.5. Verify Cluster Status, Sharding, and Redirects
 
 ~~~bash
 kubectl -n redis-demo exec redis-0 -- redis-cli cluster info
@@ -373,79 +373,79 @@ kubectl -n redis-demo exec redis-0 -- \
   redis-cli -c -h redis-seed -p 6379 GET demo:deployment
 ~~~
 
-Kết quả kỳ vọng:
+Expected results:
 
-- `cluster_state:ok`: cluster có thể phục vụ theo kiểm tra nội bộ Redis.
-- `cluster_slots_assigned:16384` và không có slot chưa được gán.
-- Danh sách `CLUSTER NODES` có sáu node ID với quan hệ master/replica phù hợp; các node giao tiếp được.
-- Lệnh `SET`/`GET` với `redis-cli -c` thành công; tùy slot, client có thể theo chuyển hướng tới nút sở hữu slot.
+- `cluster_state:ok`: the cluster is healthy according to Redis's internal checks.
+- `cluster_slots_assigned:16384` with zero unassigned slots.
+- `CLUSTER NODES` lists six node IDs with matching master/replica relationships; nodes communicate cleanly.
+- `SET`/`GET` with `redis-cli -c` succeeds; depending on the slot, the client follows redirects to the slot-owning node.
 
-Thử kết nối **không có `-c`** tới một Pod không sở hữu slot của khóa có thể thấy phản hồi dạng:
+Connecting **without `-c`** to a Pod not owning the key's slot may return a response like:
 
 ~~~text
 MOVED 1234 redis-2.redis-headless.redis-demo.svc.cluster.local:6379
 ~~~
 
-Số slot, tên node và vai trò trong ví dụ trên chỉ để minh họa; giá trị thực tế phụ thuộc hash của khóa và việc Redis phân công slot. `MOVED` là một phần của cơ chế định tuyến Redis Cluster, không phải một thông báo rằng Kubernetes Service bị lỗi.
+The slot number, node name, and role here are illustrative; actual values depend on the key's hash and Redis's slot assignment. `MOVED` is a normal part of Redis Cluster routing, not an error indicating the Kubernetes Service is broken.
 
-## 6. Chu trình sự cố và thay đổi topology
+## 6. Failure Cycles and Topology Changes
 
-### 6.1. Khi Pod bị xóa rồi tạo lại
+### 6.1. When a Pod Is Deleted and Recreated
 
-Giả sử Kubernetes tái tạo Pod `redis-2`:
+Suppose Kubernetes recreates Pod `redis-2`:
 
-1. Kubernetes cố gắng sử dụng lại PVC `data-redis-2`; Pod mới giữ nguyên tên `redis-2`.
-2. Pod có thể nhận IP mới; tên DNS trỏ sang IP mới sau khi endpoint và DNS được cập nhật.
-3. Redis nạp `nodes.conf`, AOF/RDB từ `/data` và công bố thông tin IP/hostname đã cấu hình.
-4. Các peer Redis Cluster phải trao đổi lại thông tin; ứng dụng có thể nhận `MOVED` hoặc gặp lỗi tạm thời trong giai đoạn chuyển tiếp.
-5. Kiểm tra lại `CLUSTER NODES`, `CLUSTER INFO`, log và kết nối thực tế. Nếu peer vẫn giữ IP cũ hoặc không giao tiếp được, cần xử lý cluster membership theo trạng thái thực.
+1. Kubernetes tries to reattach PVC `data-redis-2`; the new Pod retains the name `redis-2`.
+2. The Pod may get a new IP; DNS updates to the new IP once endpoints and DNS propagate.
+3. Redis loads `nodes.conf` and AOF/RDB from `/data` and advertises its configured IP/hostname.
+4. Redis Cluster peers must re-establish gossip; applications may receive `MOVED` or encounter transient errors during the transition.
+5. Re-check `CLUSTER NODES`, `CLUSTER INFO`, logs, and live connectivity. If peers still cling to an old IP or fail to communicate, repair cluster membership according to live state.
 
-Kubernetes chỉ cung cấp hạ tầng để khởi động lại và gắn lại storage. Quyết định failover, đồng bộ dữ liệu và công bố owner của slot thuộc về Redis.
+Kubernetes only provides infrastructure to restart and reattach storage. Failover decisions, data sync, and slot ownership announcements belong to Redis.
 
-### 6.2. Khi một master không còn truy cập được
+### 6.2. When a Master Becomes Unreachable
 
-Redis Cluster có thể bầu một replica thành master nếu điều kiện quorum, kết nối và thời gian phát hiện lỗi cho phép. Một cụm **3 master + 3 replica** là bố cục thường gặp để chịu một số lỗi nút, nhưng không cam kết sẽ chịu được mọi cách mất hai node, mất cả zone hoặc phân vùng mạng. Nếu master và replica của nó nằm chung một worker node, mất worker node đó có thể mất cả bản gốc lẫn bản sao.
+Redis Cluster can elect a replica as master if quorum, connectivity, and failure-detection timeouts allow. A **3-master + 3-replica** layout is standard for surviving single-node faults, yet does not guarantee surviving arbitrary two-node failures, full zone outages, or network partitions. If a master and its replica land on the same worker node, losing that worker wipes out both original and copy.
 
-Để tăng độ sẵn sàng:
+To raise availability:
 
-- Thiết kế node/zone affinity và topology spread sao cho master và replica không cùng failure domain quan trọng.
-- Dùng `PodDisruptionBudget` phù hợp để hạn chế tác động của bảo trì tự nguyện, đồng thời nhớ rằng PDB không ngăn lỗi node và không điều khiển vai trò Redis.
-- Theo dõi replication lag, số replica khỏe, quorum, cluster bus, số slot và hoạt động failover.
-- Có backup độc lập; replication tự động không thay thế backup và không tránh được mọi dạng mất dữ liệu.
+- Design node/zone affinity and topology spread so masters and their replicas never share critical failure domains.
+- Use an appropriate `PodDisruptionBudget` to limit voluntary maintenance disruptions, remembering PDB does not prevent node failures or manage Redis roles.
+- Monitor replication lag, healthy replica counts, quorum, cluster bus, slot status, and failover events.
+- Keep independent backups; automatic replication does not replace backups or prevent all forms of data loss.
 
-### 6.3. Scale StatefulSet không tự thực hiện Redis reshard
+### 6.3. Scaling the StatefulSet Does Not Automatically Reshard Redis
 
-Lệnh:
+Running:
 
 ~~~bash
 kubectl -n redis-demo scale statefulset/redis --replicas=7
 ~~~
 
-chỉ tạo thêm `redis-6` và PVC của nó. Node mới chưa tự nhận hash slot hoặc vai trò replica mong muốn. Cần dùng quy trình Redis Cluster để **add-node**, có thể **reshard** slot hoặc chỉ định nút làm replica; sau đó kiểm tra cluster và cập nhật chính sách đặt Pod.
+only creates `redis-6` and its PVC. The new node does not automatically acquire hash slots or a replica assignment. You must use Redis Cluster procedures to **add-node**, optionally **reshard** slots or assign the node as a replica; then inspect the cluster and update Pod placement rules.
 
-Khi giảm số Pod, phải chuyển dữ liệu/slot, loại nút khỏi Redis Cluster một cách có kiểm soát **trước** khi scale down. Không xóa PVC như một cách “dọn cụm”: PVC chứa dữ liệu và node ID; chính sách giữ PVC sau scale down/xóa StatefulSet còn phụ thuộc cấu hình retention và phiên bản Kubernetes.
+When scaling down Pods, migrate data/slots and remove the node cleanly from Redis Cluster **before** scaling down. Never delete PVCs as a "cluster cleanup" shortcut: PVCs hold data and node IDs; PVC retention on scale-down/StatefulSet deletion also depends on retention policies and Kubernetes version.
 
-### 6.4. Rolling update và thay đổi cấu hình
+### 6.4. Rolling Updates and Configuration Changes
 
-StatefulSet hỗ trợ cập nhật Pod có thứ tự, nhưng việc đổi image, mật khẩu, port hay cấu hình cluster đều có thể ảnh hưởng quorum hoặc client. Trước rolling update, kiểm tra cluster đang khỏe, đã có replica đủ điều kiện và storage hoạt động. ConfigMap cập nhật không có nghĩa Redis tự đọc lại mọi tham số; nhiều thay đổi đòi restart hoặc cách áp dụng cấu hình riêng.
+StatefulSet updates Pods sequentially, yet changing images, passwords, ports, or cluster settings can disrupt quorum or clients. Before a rolling update, confirm the cluster is healthy, eligible replicas exist, and storage works. Updating a ConfigMap does not mean Redis reloads every parameter dynamically; many settings require restarts or dedicated apply procedures.
 
-Nếu đổi mật khẩu đang dùng trong Redis Cluster, cần có kế hoạch xoay vòng toàn cụm: Secret mới được tạo không lập tức cập nhật giá trị biến môi trường trong Pod đang chạy. Trong production, nên dùng operator/chart được kiểm chứng và quy trình vận hành kiểm soát failover, nâng cấp và backup/restore.
+If rotating passwords in a live Redis Cluster, plan a cluster-wide rotation: updating a Secret does not immediately refresh environment variables inside running Pods. In production, prefer proven operators/charts with clear operational workflows for failover, upgrades, and backup/restore.
 
-## 7. Chẩn đoán các lỗi thường gặp
+## 7. Diagnosing Common Failures
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Bước xác minh hoặc hướng khắc phục |
+| Symptom | Cause to check | Verification or remediation step |
 |---|---|---|
-| Pod `Pending`, PVC `Pending` | Không có StorageClass phù hợp, thiếu volume, quota hoặc ràng buộc scheduler | `kubectl describe pod`, `kubectl describe pvc`; kiểm tra provisioner và dung lượng |
-| `nslookup redis-0.redis-headless...` trả NXDOMAIN | Sai `serviceName`, namespace, selector, cluster domain hoặc DNS chưa cập nhật | Kiểm tra Service headless, Pod labels, EndpointSlice và CoreDNS; lưu ý DNS negative caching |
-| Có sáu Pod Ready nhưng `CLUSTERDOWN` | Chưa chạy bootstrap, slot chưa đủ hoặc cluster mất quorum | `redis-cli cluster info` và `redis-cli --cluster check` |
-| `PING` hoạt động nhưng cluster không hội tụ | Chặn TCP 16379, IP announce sai, kết nối mạng giữa các Pod lỗi | Kiểm tra NetworkPolicy/CNI, port client và cluster bus, `CLUSTER NODES`, log |
-| Client nhận `MOVED` nhưng không theo được | Client không hỗ trợ Cluster hoặc không thể phân giải/truy cập endpoint được announce | Dùng Redis Cluster client; kiểm tra hostname/IP công bố và DNS/mạng của client |
-| Client bên ngoài Kubernetes không kết nối được tới nút sau redirect | Redis công bố Pod IP hoặc DNS nội bộ không có tuyến truy cập từ ngoài cluster | Thiết kế ingress/proxy hỗ trợ Redis Cluster hoặc endpoint được công bố có thể truy cập từ bên ngoài; ClusterIP đơn lẻ không giải quyết redirect |
-| Pod mới tạo lại nhưng peer vẫn trỏ tới IP cũ | Thông tin node/cluster bus chưa cập nhật sau chuyển Pod | Kiểm tra `cluster-announce-ip`, DNS, `nodes.conf` và gossip; thực hiện thủ tục repair nếu cần |
-| Redis bị `OOMKilled` | Dung lượng thực tế và overhead AOF, replication, fork lớn hơn giới hạn container | Kiểm tra `kubectl describe pod`, Redis `INFO memory`; điều chỉnh `maxmemory` và giới hạn Pod với headroom |
-| Dữ liệu hoặc cluster identity mất sau restart | `/data` không được gắn PVC, volume bị thay/xóa hoặc quy trình restore sai | Kiểm tra volumeMount, PVC ordinal, file AOF/RDB và `nodes.conf`; khôi phục từ backup thích hợp |
+| Pod `Pending`, PVC `Pending` | Missing matching StorageClass, out of storage, quota, or scheduler constraints | `kubectl describe pod`, `kubectl describe pvc`; check provisioner and capacity |
+| `nslookup redis-0.redis-headless...` returns NXDOMAIN | Wrong `serviceName`, namespace, selector, cluster domain, or DNS not updated | Check headless Service, Pod labels, EndpointSlice, and CoreDNS; watch DNS negative caching |
+| Six Pods Ready yet `CLUSTERDOWN` | Bootstrap not run, incomplete slots, or lost cluster quorum | `redis-cli cluster info` and `redis-cli --cluster check` |
+| `PING` works yet cluster fails to converge | TCP 16379 blocked, wrong announced IP, Pod-to-Pod network broken | Check NetworkPolicy/CNI, client and cluster bus ports, `CLUSTER NODES`, logs |
+| Client receives `MOVED` yet cannot follow | Client is not Cluster-aware or cannot resolve/reach announced endpoint | Use Redis Cluster client; check advertised hostname/IP and client DNS/routing |
+| External clients outside Kubernetes fail after redirect | Redis advertises internal Pod IP or internal DNS unreachable outside cluster | Design Redis Cluster-capable ingress/proxy or externally routable advertised endpoints; a lone ClusterIP does not fix redirects |
+| Recreated Pod sees peers still targeting old IP | Node/cluster bus state stale after Pod move | Check `cluster-announce-ip`, DNS, `nodes.conf`, and gossip; run repair procedure if needed |
+| Redis `OOMKilled` | Live dataset plus AOF, replication, and fork overhead exceed container limit | Check `kubectl describe pod`, Redis `INFO memory`; adjust `maxmemory` and Pod limits with headroom |
+| Data or cluster identity lost after restart | `/data` lacks PVC mount, volume replaced/deleted, or flawed restore | Check `volumeMounts`, ordinal PVCs, AOF/RDB files, and `nodes.conf`; restore from valid backup |
 
-Một chuỗi kiểm tra nhanh:
+A quick diagnostic sequence:
 
 ~~~bash
 kubectl -n redis-demo get pods -l app=redis-cluster -o wide
@@ -457,36 +457,36 @@ kubectl -n redis-demo exec redis-0 -- redis-cli cluster info
 kubectl -n redis-demo exec redis-0 -- redis-cli cluster nodes
 ~~~
 
-Khi chẩn đoán, luôn hỏi theo thứ tự: **DNS có phân giải đúng không → có kết nối được 6379 và 16379 không → Redis có xác thực thành công không → Redis Cluster có đủ slot và quorum không → client có theo redirect được không?** Thứ tự này giúp phân biệt lỗi Kubernetes với lỗi cluster topology và lỗi phía ứng dụng.
+When troubleshooting, always ask in order: **Does DNS resolve correctly → can 6379 and 16379 connect → does Redis authenticate → does Redis Cluster have full slots and quorum → can clients follow redirects?** This sequence separates Kubernetes issues from cluster topology issues and application-side bugs.
 
-## 8. Các giới hạn cần xử lý trước production
+## 8. Limitations to Address Before Production
 
-Ví dụ triển khai giúp hiểu cơ chế, nhưng chưa phải một bộ cấu hình production hoàn chỉnh:
+The sample deployment illustrates mechanics, not a complete production configuration:
 
-1. **Bảo mật mạng và truy cập:** Cần NetworkPolicy giới hạn ứng dụng nào được đến port 6379 và chỉ Redis peers được đến cluster bus; cân nhắc TLS, ACL riêng theo ứng dụng, secret manager, RBAC và chính sách image. Mật khẩu Redis trong ví dụ là điểm bắt đầu, không thay TLS.
-2. **Khả dụng:** Cần kiểm tra thực sự vị trí master/replica theo worker node và availability zone. Cấu hình spread `ScheduleAnyway` chỉ thể hiện mong muốn phân bố, không bảo đảm một kịch bản hỏng node cụ thể.
-3. **Lưu bền:** AOF `appendfsync everysec` có đánh đổi giữa thông lượng và khả năng mất một khoảng dữ liệu khi lỗi đột ngột. Có thể dùng RDB, snapshot storage, backup ngoài cụm và diễn tập restore theo RPO/RTO.
-4. **Sức chứa:** Redis dùng nhiều bộ nhớ; `maxmemory` cần chừa chỗ cho overhead, bộ đệm replica, persistence/fork và các tác vụ khác. PVC cũng phải đủ dung lượng cho AOF rewrite và dữ liệu lâu dài.
-5. **Tự động hóa cluster lifecycle:** Kubernetes StatefulSet không tự khởi tạo, reshard, sửa membership hay quản lý failover Redis thay bạn. Khi yêu cầu HA cao, hãy đánh giá operator hoặc chart Redis Cluster có quy trình vận hành và hỗ trợ phiên bản rõ ràng.
-6. **Client:** Ứng dụng Java nên dùng client hỗ trợ Redis Cluster (ví dụ Lettuce hoặc Jedis ở chế độ cluster), cấu hình seed nodes, timeout, reconnect/topology refresh và kiểm chứng `MOVED`/`ASK`. Java client chạy ngoài Kubernetes cần phương án kết nối có thể truy cập đầy đủ các nút được Redis quảng bá.
+1. **Network and access security:** Add NetworkPolicies restricting which apps can reach port 6379 and allowing only Redis peers to reach the cluster bus; consider TLS, per-app ACLs, secret managers, RBAC, and image policies. The sample Redis password is a starting point, not a substitute for TLS.
+2. **Availability:** Verify actual master/replica placement across worker nodes and availability zones. `ScheduleAnyway` spread expresses a preference, not a guarantee against specific node failures.
+3. **Persistence:** AOF `appendfsync everysec` trades off throughput against potential small data loss during abrupt failures. Add RDB, storage snapshots, off-cluster backups, and RPO/RTO restore drills as needed.
+4. **Capacity:** Redis is memory-intensive; `maxmemory` must reserve space for overhead, replica buffers, persistence/fork, and other work. PVCs also need room for AOF rewrites and long-term growth.
+5. **Cluster lifecycle automation:** Kubernetes StatefulSet does not initialize, reshard, repair membership, or orchestrate Redis failover for you. For high HA needs, evaluate a Redis Cluster operator or chart with clear operational procedures and version support.
+6. **Clients:** Java applications should use Cluster-capable clients (such as Lettuce or Jedis in cluster mode), configure seed nodes, timeouts, reconnect/topology refresh, and verify `MOVED`/`ASK`. Java clients outside Kubernetes need a connectivity path reaching every advertised Redis node.
 
-## 9. Bài thực hành và câu hỏi tự kiểm tra
+## 9. Hands-On Labs and Self-Check Questions
 
-**Thực hành A — DNS và danh tính:** Kiểm tra địa chỉ IP, DNS và tên PVC của `redis-1`. Trong môi trường lab có thể xóa Pod này rồi quan sát IP thay đổi ra sao, DNS cập nhật thế nào và PVC có được dùng lại không. Sau đó kiểm tra `CLUSTER NODES` và dữ liệu.
+**Lab A — DNS and identity:** Inspect the IP, DNS, and PVC name of `redis-1`. In a lab environment, delete that Pod and observe how the IP changes, how DNS updates, and whether the PVC reattaches. Then check `CLUSTER NODES` and stored data.
 
-**Thực hành B — Định tuyến slot:** Dùng `redis-cli -c` gửi `SET`/`GET` qua `redis-seed`, sau đó thử Redis CLI không bật cluster mode tới một nút không sở hữu slot của khóa. Giải thích `MOVED` trả về tên hoặc IP nào và vì sao client cần kết nối tới đích được trả về.
+**Lab B — Slot routing:** Use `redis-cli -c` to send `SET`/`GET` via `redis-seed`, then try non-cluster `redis-cli` against a node not owning the key's slot. Explain what hostname or IP `MOVED` returns and why the client must connect to that target.
 
-**Thực hành C — Khả dụng:** Ghi lại master/replica thực tế và node Kubernetes đang chạy từng Pod. Xác định liệu mất một worker node có làm mất đồng thời một master và replica của nó hay không. Không thử tình huống lỗi phá hủy trên hệ thống có dữ liệu quan trọng.
+**Lab C — Availability:** Record actual master/replica roles and which Kubernetes node hosts each Pod. Determine whether losing one worker node takes down both a master and its replica simultaneously. Never run destructive fault tests on systems holding critical data.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-1. Vì sao StatefulSet tạo Pod tên cố định nhưng Redis vẫn có thể gặp lỗi peer dùng IP cũ?
-2. Tại sao một headless Service và một Service ClusterIP phục vụ hai mục đích khác nhau trong Redis Cluster?
-3. Vì sao `publishNotReadyAddresses: true` có ích khi bootstrap nhưng không nên coi các Pod được công bố là đã phục vụ ứng dụng?
-4. Sau khi tăng `StatefulSet.spec.replicas` từ 6 lên 7, cần thao tác gì với Redis Cluster để tận dụng nút mới?
-5. Tại sao `PING = PONG` không đủ để xác nhận cluster có thể đọc/ghi mọi khóa?
+1. Why can Redis peers still hit stale-IP errors even though StatefulSet gives Pods fixed names?
+2. Why do a headless Service and a ClusterIP Service serve two distinct purposes in Redis Cluster?
+3. Why is `publishNotReadyAddresses: true` helpful during bootstrap yet unsafe as proof Pods can serve app traffic?
+4. After scaling `StatefulSet.spec.replicas` from 6 to 7, what Redis Cluster steps are needed to utilize the new node?
+5. Why is `PING = PONG` insufficient to verify the cluster can read/write every key?
 
-## 10. Tài liệu chính thức để tra cứu
+## 10. Official Reference Documentation
 
 - [Kubernetes — StatefulSets](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/)
 - [Kubernetes — DNS for Services and Pods](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/)
@@ -494,4 +494,4 @@ Ví dụ triển khai giúp hiểu cơ chế, nhưng chưa phải một bộ c�
 - [Redis — Redis Cluster specification](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/)
 - [Redis — Redis Cluster tutorial](https://redis.io/docs/latest/operate/oss_and_stack/management/scaling/)
 
-Kết quả cần đạt là hiểu rõ sự phân công trách nhiệm: **StatefulSet giữ danh tính và volume, headless Service cung cấp đường khám phá Pod, ClusterIP Service có thể làm seed, còn Redis Cluster quyết định thành viên, vai trò và đường đi của từng hash slot.**
+The key takeaway is clear division of responsibility: **StatefulSet maintains identity and volumes, headless Service provides Pod discovery, ClusterIP Service can serve as seed, while Redis Cluster governs membership, roles, and hash-slot routing.**

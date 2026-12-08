@@ -1,14 +1,14 @@
-# Thay đổi một mô-đun ảnh hưởng đến phạm vi kiểm chứng nào
+# Which Verification Scope Does Changing One Module Affect?
 
-Trong dự án Java nhiều mô-đun, một thay đổi thường bắt đầu ở một mô-đun nhưng tác động có thể lan sang các mô-đun khác. Nếu `app` sử dụng API của `domain`, thay đổi trong `domain` có thể làm `app` không biên dịch được hoặc hoạt động sai dù mã nguồn `app` không thay đổi. Ngược lại, nếu chỉ sửa một chi tiết nội bộ không ảnh hưởng hợp đồng của `domain`, phạm vi kiểm chứng có thể nhỏ hơn.
+In a multi-module Java project, a change often begins in a single module, yet its impact can spread to other modules. If `app` uses `domain`'s API, a change in `domain` can prevent `app` from compiling or cause it to behave incorrectly even though `app`'s source code was untouched. Conversely, modifying only an internal detail that does not affect `domain`'s contract may require a smaller verification scope.
 
-Vì vậy, sau mỗi thay đổi cần xác định **phạm vi bị ảnh hưởng** (*change impact scope*) rồi chọn các bước kiểm chứng tương ứng. Chỉ chạy test trong mô-đun vừa sửa có thể bỏ sót lỗi ở consumer. Chạy toàn bộ build cho mọi thay đổi lại có thể tốn thời gian và làm chậm phản hồi. Mục tiêu là kiểm chứng đủ các quan hệ có thể bị ảnh hưởng, dựa trên dependency graph, loại thay đổi và mức độ rủi ro.
+Therefore, after each change you need to determine the **change impact scope** and select the corresponding verification steps. Running tests only in the edited module can miss failures in consumers. Running the entire build for every change can waste time and slow down feedback. The goal is to verify all relationships that could be affected, based on the dependency graph, the type of change, and the risk level.
 
-## 1. Mô-đun thay đổi và mô-đun tiêu thụ
+## 1. Changed Modules and Consuming Modules
 
-Một mô-đun thường cung cấp một phần chức năng hoặc một API cho các mô-đun khác. Mô-đun sử dụng nó được gọi là consumer (mô-đun tiêu thụ). Quan hệ này tạo thành dependency graph.
+A module typically provides a slice of functionality or an API to other modules. A module that uses it is called a consumer. These relationships form a dependency graph.
 
-Ví dụ:
+For example:
 
 ```text
                  :app
@@ -23,20 +23,20 @@ Ví dụ:
              :batch-worker
 ```
 
-Trong sơ đồ, `:service` và `:batch-worker` phụ thuộc vào `:domain`; `:app` phụ thuộc vào `:service`. Nếu `:domain` thay đổi, các consumer trực tiếp là `:service` và `:batch-worker`. Consumer gián tiếp là `:app`, vì nó phụ thuộc vào `:service` mà `:service` lại phụ thuộc vào `:domain`.
+In the diagram, `:service` and `:batch-worker` depend on `:domain`; `:app` depends on `:service`. If `:domain` changes, the direct consumers are `:service` and `:batch-worker`. The transitive consumer is `:app`, because it depends on `:service`, which in turn depends on `:domain`.
 
-Khi một mô-đun thay đổi, cần nhìn theo chiều ngược của quan hệ phụ thuộc để tìm những mô-đun có thể bị tác động:
+When a module changes, look along the reverse direction of dependencies to find modules that may be impacted:
 
-- **Dependency/prerequisite:** mô-đun mà mô-đun đang xét sử dụng.
-- **Direct dependent:** mô-đun phụ thuộc trực tiếp vào mô-đun đang xét.
-- **Transitive dependent:** mô-đun phụ thuộc thông qua một hoặc nhiều mô-đun trung gian.
-- **Affected set:** tập hợp mô-đun, task và kiểm thử cần xem xét do thay đổi có thể ảnh hưởng đến chúng.
+- **Dependency/prerequisite:** a module used by the module under consideration.
+- **Direct dependent:** a module that directly depends on the module under consideration.
+- **Transitive dependent:** a module that depends through one or more intermediate modules.
+- **Affected set:** the set of modules, tasks, and tests to review because the change may affect them.
 
-Không phải mọi dependent đều chắc chắn bị lỗi. Dependency graph giúp tìm vùng có liên quan; loại thay đổi và hợp đồng API giúp quyết định cần kiểm chứng sâu đến đâu.
+Not every dependent is guaranteed to break. The dependency graph helps identify the relevant region; the kind of change and API contracts determine how deeply you need to verify.
 
-## 2. Vì sao chỉ kiểm thử mô-đun đã sửa có thể chưa đủ?
+## 2. Why Testing Only the Edited Module May Not Be Enough
 
-Giả sử `domain` có lớp:
+Suppose `domain` has a class:
 
 ```java
 package com.example.domain;
@@ -48,7 +48,7 @@ public class Order {
 }
 ```
 
-`service` sử dụng API đó:
+`service` uses that API:
 
 ```java
 package com.example.service;
@@ -62,36 +62,36 @@ public class OrderService {
 }
 ```
 
-Nếu đổi tên `getNumber()` thành `number()` trong `domain` mà không giữ phương thức cũ, test bên trong `domain` vẫn có thể thành công. Nhưng `service` không còn biên dịch được vì nó vẫn gọi `getNumber()`.
+If `getNumber()` is renamed to `number()` in `domain` without keeping the old method, tests inside `domain` can still pass. Yet `service` no longer compiles because it still calls `getNumber()`.
 
-Đây là lỗi ở ranh giới giữa các mô-đun. Để phát hiện, cần biên dịch ít nhất các consumer chịu ảnh hưởng, sau đó chạy test phù hợp của chúng.
+This is a failure at the boundary between modules. To catch it, you must compile at least the affected consumers, then run their relevant tests.
 
-Một tình huống khác: API vẫn biên dịch nhưng ý nghĩa thay đổi. `getNumber()` trước đây trả về mã đơn hàng đã chuẩn hóa; sau thay đổi lại trả về giá trị chưa chuẩn hóa. Consumer có thể vẫn biên dịch nhưng logic nghiệp vụ hoặc integration test thất bại. Vì vậy, kiểm chứng không chỉ gồm compile; cần xét cả hành vi.
+Another scenario: the API still compiles, yet its semantics change. `getNumber()` previously returned a normalized order code; after the change it returns an unnormalized value. The consumer may still compile, while business logic or integration tests fail. Thus, verification is not just compilation; behavior must also be considered.
 
-## 3. Phân loại thay đổi trước khi chọn phạm vi kiểm chứng
+## 3. Classifying the Change Before Choosing Verification Scope
 
-Loại thay đổi là yếu tố quan trọng để ước lượng vùng bị ảnh hưởng.
+The type of change is a key factor in estimating the affected area.
 
-| Loại thay đổi | Ví dụ | Phạm vi cần xem xét |
+| Change Type | Example | Scope to Consider |
 |---|---|---|
-| Thay đổi implementation nội bộ | Tối ưu thuật toán private, sửa điều kiện bên trong method | Test mô-đun thay đổi; test consumer theo rủi ro hành vi |
-| Thay đổi public API | Đổi tên method, kiểu tham số, kiểu trả về hoặc visibility | Compile và test các direct/transitive consumer có sử dụng API |
-| Thay đổi ngữ nghĩa API | Giữ chữ ký nhưng đổi quy tắc tính toán hoặc lỗi trả về | Unit test mô-đun, consumer test, contract/integration test liên quan |
-| Thay đổi dependency | Nâng version thư viện hoặc đổi scope | Compile/test module dùng dependency và các consumer bị ảnh hưởng bởi API/metadata |
-| Thay đổi resource/configuration | Đổi tên file, key cấu hình, schema hoặc template | Test nơi đọc resource, module triển khai và integration test |
-| Thay đổi generated code | Sửa schema, generator hoặc annotation processor | Generator task, compile source được sinh và consumer của API sinh ra |
-| Thay đổi test/build logic | Sửa test framework, convention plugin, task hoặc compiler option | Các module chịu cấu hình đó; có thể là toàn build |
-| Thay đổi contract dùng chung | Schema REST, event, database migration hoặc message format | Producer, consumer, integration/contract test và triển khai liên quan |
+| Internal implementation change | Optimizing a private algorithm, adjusting conditions inside a method | Tests of the changed module; consumer tests according to behavioral risk |
+| Public API change | Renaming a method, changing parameter types, return types, or visibility | Compiling and testing direct/transitive consumers that use the API |
+| API semantic change | Keeping signature while changing calculation rules or thrown errors | Module unit tests, consumer tests, relevant contract/integration tests |
+| Dependency change | Upgrading a library version or changing scope | Compiling/testing modules using the dependency and consumers affected by API/metadata |
+| Resource/configuration change | Renaming files, config keys, schemas, or templates | Testing places reading the resource, deployment modules, and integration tests |
+| Generated code change | Modifying schemas, generators, or annotation processors | Generator tasks, compiling generated sources, and consumers of the generated API |
+| Test/build logic change | Editing test framework, convention plugins, tasks, or compiler options | Modules subject to that configuration; possibly the entire build |
+| Shared contract change | REST schema, event, database migration, or message format | Producers, consumers, integration/contract tests, and related deployments |
 
-Một thay đổi có thể thuộc nhiều loại. Ví dụ, đổi version BOM vừa là thay đổi dependency vừa có thể thay đổi public API được expose bởi module thư viện.
+A single change can belong to multiple categories. For example, changing a BOM version is both a dependency change and potentially a change to public APIs exposed by library modules.
 
-## 4. Phân biệt implementation detail và public API
+## 4. Distinguishing Implementation Details from Public APIs
 
-Không phải mọi thay đổi trong một mô-đun đều có tác động giống nhau.
+Not every change inside a module carries the same impact.
 
-### Thay đổi implementation detail
+### Implementation Detail Change
 
-Ví dụ:
+For example:
 
 ```java
 public class PriceCalculator {
@@ -100,33 +100,33 @@ public class PriceCalculator {
     }
 
     private Money applyDiscount(Order order) {
-        // Thay đổi thuật toán nội bộ tại đây.
+        // Internal algorithm change here.
         return order.total();
     }
 }
 ```
 
-Nếu chỉ sửa `applyDiscount` mà không thay đổi chữ ký hoặc hợp đồng của `calculate`, consumer có thể không cần biên dịch lại về mặt tương thích API. Tuy nhiên, hành vi của consumer có thể thay đổi, nên cần test mô-đun và những consumer phụ thuộc vào kết quả đó ở mức phù hợp.
+If only `applyDiscount` is modified without altering the signature or contract of `calculate`, consumers may not need recompilation for API compatibility. However, consumer behavior could change, so test the module and consumers relying on that result at an appropriate level.
 
-### Thay đổi public API
+### Public API Change
 
-Nếu đổi chữ ký:
+If the signature changes:
 
 ```java
-// Trước
+// Before
 public Money calculate(Order order)
 
-// Sau
+// After
 public CalculationResult calculate(Order order, PricingContext context)
 ```
 
-consumer có thể cần sửa mã nguồn. Phạm vi kiểm chứng phải bao gồm các mô-đun gọi API này, cả trực tiếp lẫn gián tiếp nếu API được truyền qua lớp trung gian.
+consumers may require source code updates. The verification scope must cover modules calling this API, both directly and transitively if the API passes through intermediate layers.
 
-### API công khai có thể được phơi bày qua dependency
+### Public APIs Can Be Exposed Through Dependencies
 
-Với Gradle `java-library`, `api` và `implementation` giúp thể hiện dependency nào thuộc compile API của thư viện. Nếu một kiểu từ dependency xuất hiện trong public signature, consumer có thể cần dependency đó trên compile classpath.
+With Gradle `java-library`, `api` and `implementation` express which dependencies belong to the library's compile API. If a type from a dependency appears in a public signature, consumers may need that dependency on their compile classpath.
 
-Ví dụ:
+For example:
 
 ```groovy
 plugins {
@@ -139,22 +139,22 @@ dependencies {
 }
 ```
 
-Nếu public API trả về `ImmutableList` của Guava, Guava là một phần của compile API và có thể cần khai báo bằng `api`. Jackson chỉ được dùng bên trong implementation thì có thể để `implementation`.
+If the public API returns Guava's `ImmutableList`, Guava is part of the compile API and may need to be declared with `api`. If Jackson is used only internally in the implementation, it can stay in `implementation`.
 
-Khi thay đổi dependency scope hoặc kiểu được expose, consumer compile classpath có thể thay đổi dù mã nguồn consumer không được sửa. Vì vậy, thay đổi build metadata cũng cần được tính vào impact analysis.
+When dependency scopes or exposed types change, a consumer's compile classpath can change even if the consumer's source code was untouched. Therefore, build metadata changes must also be included in impact analysis.
 
-## 5. Xây dựng phạm vi ảnh hưởng từ dependency graph
+## 5. Building the Impact Scope from the Dependency Graph
 
-Trước khi chạy kiểm chứng, hãy xác định:
+Before running verification, determine:
 
-1. Mô-đun nào được sửa trực tiếp?
-2. Mô-đun đó phụ thuộc vào những mô-đun nào?
-3. Những mô-đun nào phụ thuộc trực tiếp vào nó?
-4. Có consumer gián tiếp nào nhận API hoặc hành vi qua mô-đun trung gian không?
-5. Có build logic, plugin, resource hoặc contract dùng chung nào bị thay đổi không?
-6. Có hệ thống bên ngoài hoặc module triển khai nào tiêu thụ artifact này không?
+1. Which module was modified directly?
+2. Which modules does that module depend on?
+3. Which modules depend directly on it?
+4. Are there transitive consumers receiving its API or behavior through intermediate modules?
+5. Was any shared build logic, plugin, resource, or contract modified?
+6. Do any external systems or deployment modules consume this artifact?
 
-Ví dụ dependency graph:
+Example dependency graph:
 
 ```text
                  :web-app
@@ -169,44 +169,44 @@ Ví dụ dependency graph:
                 :batch
 ```
 
-Nếu `:domain` thay đổi, `:orders` và `:batch` là consumer trực tiếp. `:web-app` là consumer gián tiếp qua `:orders`. `:persistence` có thể không phụ thuộc vào `:domain` theo sơ đồ, nhưng nếu cả hai cùng dùng một schema hoặc contract bên ngoài, vẫn cần xem xét mối liên hệ đó.
+If `:domain` changes, `:orders` and `:batch` are direct consumers. `:web-app` is a transitive consumer via `:orders`. `:persistence` may not depend on `:domain` in the diagram, yet if both share an external schema or contract, that relationship still needs attention.
 
-Dependency graph chỉ mô tả quan hệ build được khai báo. Nó không tự phát hiện mọi quan hệ ở runtime, qua database, message broker, file cấu hình hoặc hệ thống khác. Người phát triển cần bổ sung hiểu biết về kiến trúc và contract của hệ thống.
+The dependency graph only describes declared build relationships. It does not automatically discover runtime relationships through databases, message brokers, config files, or external systems. Developers must supplement it with knowledge of system architecture and contracts.
 
-## 6. Phạm vi kiểm chứng theo các lớp
+## 6. Verification Scope by Layers
 
-Có thể chia việc kiểm chứng thành các lớp từ gần đến xa.
+Verification can be organized into layers from nearest to farthest.
 
-### Lớp 1: kiểm chứng mô-đun thay đổi
+### Layer 1: Verifying the Changed Module
 
-- Biên dịch mã nguồn chính.
-- Chạy unit test.
-- Kiểm tra resource và generated source liên quan.
-- Chạy static analysis hoặc kiểm tra đặc thù của module nếu được yêu cầu.
+- Compile main source code.
+- Run unit tests.
+- Check relevant resources and generated sources.
+- Run static analysis or module-specific checks if required.
 
-Đây là phạm vi cơ bản cho hầu hết thay đổi.
+This is the baseline scope for most changes.
 
-### Lớp 2: kiểm chứng direct consumers
+### Layer 2: Verifying Direct Consumers
 
-Biên dịch các mô-đun phụ thuộc trực tiếp để phát hiện lỗi chữ ký, classpath, resource hoặc dependency metadata. Nếu hành vi của API thay đổi, chạy test của các consumer đó.
+Compile directly dependent modules to catch signature, classpath, resource, or dependency metadata errors. If API behavior changed, run tests of those consumers.
 
-### Lớp 3: kiểm chứng transitive consumers
+### Layer 3: Verifying Transitive Consumers
 
-Nếu public API hoặc hành vi được truyền qua nhiều tầng, mở rộng sang mô-đun phụ thuộc gián tiếp. Không nhất thiết mọi thay đổi implementation nhỏ đều phải chạy toàn bộ transitive consumer, nhưng thay đổi contract hoặc API chung thường cần phạm vi rộng hơn.
+If public APIs or behavior pass through multiple layers, extend verification to transitively dependent modules. Not every small implementation change requires running every transitive consumer, but shared contract or API changes usually call for a broader scope.
 
-### Lớp 4: kiểm chứng tích hợp và hệ thống
+### Layer 4: Integration and System Verification
 
-Chạy integration test, contract test, end-to-end test hoặc smoke test cho những đường đi sử dụng chức năng đã thay đổi. Lớp này đặc biệt quan trọng khi thay đổi ảnh hưởng đến database, HTTP API, event, message schema hoặc cấu hình triển khai.
+Run integration tests, contract tests, end-to-end tests, or smoke tests covering paths that exercise the changed functionality. This layer is especially important when changes affect databases, HTTP APIs, events, message schemas, or deployment configuration.
 
-### Lớp 5: kiểm chứng toàn build hoặc release
+### Layer 5: Full Build or Release Verification
 
-Áp dụng khi thay đổi build logic dùng chung, toolchain, plugin, dependency platform/BOM, cấu hình repository, packaging hoặc các contract rộng. Có thể cần full build, toàn bộ test suite, package verification và kiểm tra artifact cuối.
+Applies when changing shared build logic, toolchains, plugins, dependency platforms/BOMs, repository configuration, packaging, or broad contracts. This may require a full build, the entire test suite, package verification, and checks on final artifacts.
 
 ```text
-Module thay đổi
+Changed module
       |
       v
-Compile + unit test
+Compile + unit tests
       |
       v
 Direct consumers
@@ -221,27 +221,27 @@ Integration / contract / E2E
 Full build / release verification
 ```
 
-Không phải thay đổi nào cũng cần đi qua mọi lớp. Chọn điểm dừng dựa trên hợp đồng bị ảnh hưởng và mức rủi ro.
+Not every change needs to pass through every layer. Choose where to stop based on impacted contracts and risk level.
 
-## 7. Chọn phạm vi kiểm chứng theo loại thay đổi
+## 7. Selecting Verification Scope by Change Type
 
-Bảng sau là gợi ý để lập kế hoạch; cần điều chỉnh theo kiến trúc thực tế.
+The following table suggests a planning baseline; adapt it to the actual architecture.
 
-| Thay đổi | Module đã sửa | Direct consumers | Transitive consumers | Integration/Full build |
+| Change | Edited module | Direct consumers | Transitive consumers | Integration/Full build |
 |---|---|---|---|---|
-| Sửa private method, giữ nguyên hợp đồng | Compile + unit test | Theo rủi ro hành vi | Thường chọn lọc | Nếu logic quan trọng hoặc có side effect |
-| Sửa public method signature | Compile + unit test | Compile + test | Compile/test theo đường API | Thường cần integration test liên quan |
-| Đổi ngữ nghĩa public method | Unit + contract test | Test hành vi | Test đường đi liên quan | Nên chạy integration/E2E phù hợp |
-| Thêm dependency implementation-only | Compile + test | Kiểm tra runtime nếu dependency ảnh hưởng hành vi | Theo graph thực tế | Khi thay đổi runtime/packaging |
-| Đổi dependency `api` hoặc public type | Compile + test | Compile + test | Theo API được truyền tiếp | Thường kiểm chứng tích hợp |
-| Đổi resource key hoặc schema | Resource test | Consumer đọc resource | Consumer gián tiếp | Nên chạy integration test |
-| Sửa shared convention plugin | Các module áp dụng plugin | Tất cả module dùng convention | Tùy plugin áp dụng | Thường cần full build đại diện hoặc toàn build |
-| Nâng BOM/platform chung | Module dùng dependency | Module tiêu thụ API liên quan | Theo graph | Thường cần full verification |
-| Sửa database migration | Module migration | Module truy cập dữ liệu | Service liên quan | Cần integration test trên database tương ứng |
+| Edit private method, keep contract | Compile + unit tests | Based on behavioral risk | Usually selective | If logic is critical or has side effects |
+| Change public method signature | Compile + unit tests | Compile + tests | Compile/test along API path | Usually needs relevant integration tests |
+| Change public method semantics | Unit + contract tests | Behavioral tests | Tests along affected paths | Should run suitable integration/E2E tests |
+| Add implementation-only dependency | Compile + tests | Runtime check if dependency affects behavior | Per actual graph | When runtime/packaging changes |
+| Change `api` dependency or public type | Compile + tests | Compile + tests | Along propagated API | Usually integration verification |
+| Change resource key or schema | Resource tests | Consumers reading resource | Transitive consumers | Should run integration tests |
+| Edit shared convention plugin | Modules applying plugin | All modules using convention | Depends on applied plugins | Usually needs representative or full build |
+| Upgrade shared BOM/platform | Modules using dependencies | Consumers of affected APIs | Per graph | Usually needs full verification |
+| Edit database migration | Migration module | Data access modules | Related services | Needs integration tests against matching database |
 
-## 8. Kiểm chứng trong Gradle multi-project
+## 8. Verifying in a Gradle Multi-Project Build
 
-Gradle biểu diễn project dependency trong build model. Ví dụ `settings.gradle`:
+Gradle represents project dependencies in its build model. Example `settings.gradle`:
 
 ```groovy
 rootProject.name = 'commerce'
@@ -264,54 +264,54 @@ dependencies {
 }
 ```
 
-Quan hệ là:
+The relationships are:
 
 ```text
 :app -> :service -> :domain
 ```
 
-### Chạy kiểm chứng mô-đun thay đổi
+### Running Verification for the Changed Module
 
 ```bash
 ./gradlew :domain:check
 ```
 
-Task `check` của project `:domain` thường gom các kiểm tra được plugin áp dụng đăng ký, bao gồm test nếu cấu hình Java tiêu chuẩn được dùng. Nó cũng có thể chạy các task prerequisite cần thiết của `domain`.
+The `check` task of project `:domain` typically aggregates checks registered by applied plugins, including tests if standard Java configuration is used. It can also run `:domain`'s required prerequisite tasks.
 
-### Chạy compile/test của consumer
+### Running Compilation/Tests of Consumers
 
 ```bash
 ./gradlew :service:compileJava :service:test
 ./gradlew :app:compileJava :app:test
 ```
 
-Các lệnh này kiểm tra consumer trực tiếp và consumer tiếp theo trong ví dụ. Có thể ghép task vào cùng một lần chạy:
+These commands check the direct consumer and the next consumer in the example. You can combine tasks in one invocation:
 
 ```bash
 ./gradlew :domain:check :service:check :app:check
 ```
 
-Lệnh trên yêu cầu Gradle thực hiện các task `check` của ba project đã chọn. Gradle sẽ xử lý các prerequisite theo task graph.
+This tells Gradle to run the `check` tasks of the three selected projects. Gradle resolves prerequisites according to the task graph.
 
-### Một điểm quan trọng: task của dependency không tự chạy consumer
+### An Important Point: Dependency Tasks Do Not Automatically Run Consumers
 
-Khi chạy:
+When running:
 
 ```bash
 ./gradlew :domain:build
 ```
 
-Gradle xây dựng `:domain` và các dependency cần thiết của nó. Lệnh này không tự động chạy `:service:test` hoặc `:app:test` chỉ vì những project đó phụ thuộc vào `:domain`.
+Gradle builds `:domain` and its required dependencies. This command does not automatically run `:service:test` or `:app:test` just because those projects depend on `:domain`.
 
-Quan hệ project dependency chủ yếu cho biết consumer cần artifact của producer. Task graph được tạo từ những task được yêu cầu và các prerequisite của chúng; nó không tự mở rộng sang tất cả project phụ thuộc ngược lại. Do đó, nếu cần kiểm chứng consumer, phải yêu cầu task của consumer một cách rõ ràng hoặc dùng workflow/CI có logic xác định affected projects.
+Project dependency relationships primarily state that a consumer needs a producer's artifact. The task graph is constructed from the requested tasks and their prerequisites; it does not automatically expand outward to all reverse-dependent projects. Therefore, to verify consumers, you must explicitly request consumer tasks or use a workflow/CI step that identifies affected projects.
 
-### Xem dependency của một configuration
+### Viewing Dependencies of a Configuration
 
 ```bash
 ./gradlew :service:dependencies --configuration compileClasspath
 ```
 
-Lệnh này giúp xem `:service` nhận dependency nào trên compile classpath. Khi cần hiểu một dependency cụ thể đến từ đâu:
+This command shows which dependencies `:service` receives on its compile classpath. To see where a specific dependency comes from:
 
 ```bash
 ./gradlew :service:dependencyInsight \
@@ -319,21 +319,21 @@ Lệnh này giúp xem `:service` nhận dependency nào trên compile classpath.
   --configuration compileClasspath
 ```
 
-Với project dependency, output có thể giúp thấy đường dependency và phiên bản/variant được chọn theo Gradle model. Cấu hình có thể khác tùy plugin và loại project.
+For project dependencies, the output helps trace the dependency path and selected variant/version in the Gradle model. Exact configuration names may vary depending on plugins and project types.
 
-### Xem task graph trước khi chạy
+### Inspecting the Task Graph Before Running
 
 ```bash
 ./gradlew :domain:check :service:check :app:check --dry-run
 ```
 
-`--dry-run` hiển thị các task sẽ được xem xét mà không thực thi action của chúng. Đây là cách kiểm tra sơ bộ phạm vi task được đưa vào graph. Nó không chứng minh test sẽ pass và cũng không tự tìm mọi consumer bị ảnh hưởng.
+`--dry-run` displays the tasks that would be considered without executing their actions. This is a quick way to check the scope of tasks added to the graph. It does not prove tests will pass and does not automatically discover every affected consumer.
 
-## 9. Kiểm chứng trong Maven multi-module
+## 9. Verifying in a Maven Multi-Module Reactor
 
-Maven reactor quản lý các module được khai báo trong POM gốc và sắp xếp thứ tự build theo quan hệ giữa chúng.
+The Maven reactor manages modules declared in the root POM and orders builds according to relationships between them.
 
-Ví dụ root `pom.xml`:
+Example root `pom.xml`:
 
 ```xml
 <packaging>pom</packaging>
@@ -345,134 +345,134 @@ Ví dụ root `pom.xml`:
 </modules>
 ```
 
-`service` khai báo dependency tới `domain`, còn `app` khai báo dependency tới `service`.
+`service` declares a dependency on `domain`, and `app` declares a dependency on `service`.
 
-### Chọn module bằng `-pl`
+### Selecting Modules with `-pl`
 
 ```bash
 mvn -pl domain test
 ```
 
-`-pl` (*projects list*) chọn project/module cần build trong reactor. Lệnh này yêu cầu Maven chạy mục tiêu `test` cho module được chọn, nhưng nếu module cần một artifact reactor chưa được build hoặc cài đặt, có thể cần thêm tùy chọn chọn prerequisite.
+`-pl` (*projects list*) selects projects/modules to build in the reactor. This command tells Maven to run the `test` goal for the selected module, though if the module needs a reactor artifact not yet built or installed, you may need an additional option to include prerequisites.
 
-### Thêm các dependency module bằng `-am`
+### Adding Dependency Modules with `-am`
 
 ```bash
 mvn -pl domain -am verify
 ```
 
-`-am` (*also make*) yêu cầu Maven đưa cả những project mà module được chọn phụ thuộc vào vào reactor build. Đây là hướng mở rộng về phía dependency/prerequisite.
+`-am` (*also make*) tells Maven to include projects that the selected module depends on in the reactor build. This expands toward dependencies/prerequisites.
 
-### Thêm các module phụ thuộc vào module được chọn bằng `-amd`
+### Adding Dependent Modules with `-amd`
 
 ```bash
 mvn -pl domain -amd verify
 ```
 
-`-amd` (*also make dependents*) yêu cầu Maven đưa các project phụ thuộc vào module được chọn vào reactor build. Đây là hướng mở rộng về phía consumer.
+`-amd` (*also make dependents*) tells Maven to include projects that depend on the selected module in the reactor build. This expands toward consumers.
 
-### Kết hợp dependency và dependent
+### Combining Dependencies and Dependents
 
 ```bash
 mvn -pl domain -am -amd verify
 ```
 
-Kết hợp hai tùy chọn có thể mở rộng reactor sang các prerequisite và dependent liên quan. Phạm vi cuối cùng phụ thuộc vào module được chọn, quan hệ reactor và cấu hình Maven. Hãy xem log reactor để xác nhận những project nào thực sự được đưa vào build.
+Combining both options expands the reactor to relevant prerequisites and dependents. The final scope depends on the selected module, reactor relationships, and Maven configuration. Inspect the reactor log to confirm which projects were actually included in the build.
 
-Với một thay đổi API trong `domain`, `-amd` đặc biệt hữu ích vì nó giúp kiểm chứng các module tiêu thụ. Nếu các module đó lại cần prerequisite khác trong reactor, thêm `-am` để Maven có đủ đầu vào.
+For an API change in `domain`, `-amd` is especially useful because it verifies consuming modules. If those modules need other prerequisites in the reactor, add `-am` so Maven has all required inputs.
 
-## 10. Phân biệt dependency graph với test dependency graph
+## 10. Distinguishing the Dependency Graph from the Test Dependency Graph
 
-Một module có thể phụ thuộc vào `domain` ở compile/runtime nhưng không có nghĩa mọi test trong `domain` tự động chạy khi test consumer.
+A module may depend on `domain` at compile/runtime without every test in `domain` automatically running when testing consumers.
 
-Ví dụ:
+For example:
 
 ```text
 :app:test
    |
-   +--> cần artifact của :service
+   +--> needs artifact from :service
              |
-             +--> cần artifact của :domain
+             +--> needs artifact from :domain
 ```
 
-Khi chạy `:app:test`, Gradle cần các artifact prerequisite phù hợp. Điều đó không đồng nghĩa task `:domain:test` hoặc `:service:test` luôn được chạy. Test task của từng project là task riêng và chỉ chạy khi task graph đưa chúng vào.
+When running `:app:test`, Gradle needs the appropriate prerequisite artifacts. That does not mean `:domain:test` or `:service:test` necessarily runs. Each project's test task is a separate task and runs only when included in the task graph.
 
-Vì vậy, nếu muốn kiểm chứng unit test của cả chuỗi, hãy yêu cầu rõ:
+Therefore, to run unit tests across the whole chain, request them explicitly:
 
 ```bash
 ./gradlew :domain:test :service:test :app:test
 ```
 
-Maven `verify` trên reactor có thể chạy lifecycle cho các module đã được đưa vào reactor, nhưng cần chọn đúng tập module bằng `-pl`, `-am` và `-amd`.
+Maven `verify` on a reactor runs the lifecycle for the modules included in the reactor, so you must select the right module set using `-pl`, `-am`, and `-amd`.
 
-## 11. Thay đổi public API cần kiểm chứng rộng hơn implementation detail
+## 11. Public API Changes Require Broader Verification Than Internal Implementation Details
 
-Hãy xét ví dụ `domain` đổi API:
+Consider an example where `domain` changes an API:
 
 ```java
-// Phiên bản cũ
+// Old version
 public Order findById(String id)
 
-// Phiên bản mới
+// New version
 public Optional<Order> findById(OrderId id)
 ```
 
-Những tác động có thể xảy ra:
+Potential impacts:
 
-- `service` không biên dịch vì truyền `String` thay vì `OrderId`.
-- `service` biên dịch sau khi sửa nhưng xử lý trường hợp không tìm thấy order khác trước.
-- `app` có thể không gọi trực tiếp `domain`, nhưng vẫn bị ảnh hưởng qua thay đổi của `service`.
-- Test fixture, mock hoặc test data builder dùng chữ ký cũ cần cập nhật.
-- Module khác trong repository có thể sử dụng API thông qua test dependency hoặc plugin mà compile graph chính không thể hiện rõ.
+- `service` fails to compile because it passes `String` instead of `OrderId`.
+- `service` compiles after updating, yet handles missing orders differently than before.
+- `app` may not call `domain` directly, yet is affected through changes in `service`.
+- Test fixtures, mocks, or test data builders using the old signature need updating.
+- Other modules in the repository may use the API through test dependencies or plugins not obvious from the main compile graph.
 
-Vì vậy, thay đổi public API nên kéo theo:
+Therefore, a public API change should trigger:
 
-1. Compile mô-đun cung cấp API.
-2. Compile direct consumers.
-3. Compile transitive consumers có đường API bị ảnh hưởng.
-4. Chạy unit test của các module liên quan.
-5. Chạy contract/integration test của các đường nghiệp vụ sử dụng API.
-6. Xác nhận artifact được publish hoặc đóng gói có metadata/API đúng.
+1. Compiling the module providing the API.
+2. Compiling direct consumers.
+3. Compiling transitive consumers on affected API paths.
+4. Running unit tests of related modules.
+5. Running contract/integration tests for business flows using the API.
+6. Confirming published or packaged artifacts have correct metadata/APIs.
 
-Nếu API được nhiều dự án ngoài repository sử dụng, cần xem xét compatibility test hoặc kiểm tra consumer representative; dependency graph nội bộ không thể liệt kê mọi consumer bên ngoài.
+If the API is used by projects outside the repository, consider compatibility tests or checking representative consumers; the internal dependency graph cannot list external consumers.
 
-## 12. Thay đổi implementation nội bộ có thể cần phạm vi nhỏ hơn
+## 12. Internal Implementation Changes May Need a Narrower Scope
 
-Giả sử chỉ tối ưu một private method trong `domain`, không đổi public signature, không đổi dữ liệu persistence và không đổi kết quả theo contract. Phạm vi cơ bản có thể gồm:
+Suppose you only optimize a private method in `domain` without changing public signatures, persistence data, or contract-defined results. The baseline scope may include:
 
-- Compile `domain`.
-- Chạy unit test của `domain`.
-- Chạy test của một số consumer quan trọng nếu logic mới có thể ảnh hưởng hành vi.
-- Chạy integration test khi thay đổi liên quan đến I/O, transaction, concurrency hoặc hiệu năng có ý nghĩa.
+- Compiling `domain`.
+- Running unit tests of `domain`.
+- Running tests of key consumers if the new logic could affect behavior.
+- Running integration tests if the change touches I/O, transactions, concurrency, or significant performance characteristics.
 
-Không nên mặc định mọi thay đổi private đều an toàn. Một thuật toán private có thể ảnh hưởng tới kết quả public, dữ liệu lưu trữ, thứ tự xử lý hoặc timing. Phạm vi kiểm chứng cần dựa vào hành vi bị tác động, không chỉ dựa vào modifier `private`.
+Do not assume every `private` change is safe. A private algorithm can alter public outputs, stored data, processing order, or timing. Verification scope should be based on impacted behavior, not just the `private` modifier.
 
-## 13. Thay đổi resource và configuration có thể ảnh hưởng đến consumer runtime
+## 13. Resource and Configuration Changes Can Affect Consumer Runtime
 
-Không phải thay đổi nào cũng thể hiện qua Java public API.
+Not every change shows up in the Java public API.
 
-Ví dụ `domain` cung cấp một schema hoặc file cấu hình:
+For example, `domain` supplies a schema or configuration file:
 
 ```text
 domain/src/main/resources/
 └── order-statuses.json
 ```
 
-`service` đọc file theo đường dẫn cố định. Nếu đổi tên thành `statuses.json`, `service` vẫn có thể biên dịch nhưng runtime không tìm thấy resource.
+`service` reads the file by a fixed path. If it is renamed to `statuses.json`, `service` can still compile while failing at runtime because the resource is missing.
 
-Những thay đổi cần xem xét:
+Changes to watch out for:
 
-- Đổi tên hoặc di chuyển resource.
-- Đổi key trong `application.yml` hoặc properties.
-- Thay schema JSON/XML/Avro/Protobuf.
-- Thay template, message bundle hoặc file SQL migration.
-- Thay default value hoặc quy tắc phân giải cấu hình.
+- Renaming or moving resources.
+- Changing keys in `application.yml` or properties files.
+- Changing JSON/XML/Avro/Protobuf schemas.
+- Changing templates, message bundles, or SQL migration files.
+- Changing default values or configuration resolution rules.
 
-Phạm vi kiểm chứng nên bao gồm module đọc resource, module đóng gói resource, consumer runtime và integration test tương ứng. Compile-only checks không đủ để phát hiện mọi lỗi kiểu này.
+Verification scope should include modules reading the resource, modules packaging the resource, runtime consumers, and corresponding integration tests. Compile-only checks are not enough to catch these issues.
 
-## 14. Thay đổi generated source và annotation processor
+## 14. Generated Source and Annotation Processor Changes
 
-Một module có thể tạo mã nguồn từ schema hoặc annotation processor. Thay đổi đầu vào generator có thể làm API được sinh ra đổi theo.
+A module can generate source code from schemas or annotation processors. Changing generator inputs can alter the generated API.
 
 ```text
 schema / annotations
@@ -484,36 +484,36 @@ schema / annotations
 generated Java source
         |
         v
-    compile module
+     compile module
         |
         v
-  downstream consumers
+   downstream consumers
 ```
 
-Nếu generator đổi tên method hoặc kiểu dữ liệu trong mã sinh, các consumer có thể bị ảnh hưởng dù file Java được viết tay không thay đổi.
+If the generator renames methods or data types in generated code, consumers can break even though hand-written Java files did not change.
 
-Phạm vi kiểm chứng nên gồm:
+Verification scope should include:
 
-- Chạy task sinh mã.
-- Kiểm tra output được cập nhật và không còn file cũ mồ côi.
-- Biên dịch module chứa mã sinh.
-- Biên dịch/test consumer sử dụng API sinh ra.
-- Chạy integration/contract test nếu schema là giao diện giữa các thành phần.
+- Running the code generation task.
+- Checking that outputs are updated and no orphaned old files remain.
+- Compiling the module containing generated code.
+- Compiling/testing consumers using the generated API.
+- Running integration/contract tests if the schema is a boundary between components.
 
-Nếu chỉ sửa implementation của generator nhưng output không thay đổi, vẫn cần test generator và một số build representative để xác nhận tính ổn định.
+If only the generator's implementation changed without changing its output, still test the generator and a few representative builds to confirm stability.
 
-## 15. Thay đổi dependency hoặc version platform
+## 15. Dependency or Platform Version Changes
 
-Nâng một thư viện trong module có thể ảnh hưởng đến:
+Upgrading a library in a module can impact:
 
-- Compile API mà module expose.
+- The compile API exposed by the module.
 - Runtime behavior.
-- Dependency bắc cầu và version được chọn.
-- Service provider, reflection hoặc serialization.
-- Packaging và kích thước artifact.
-- Các module khác dùng cùng platform/BOM.
+- Transitive dependencies and selected versions.
+- Service providers, reflection, or serialization.
+- Packaging and artifact size.
+- Other modules using the same platform/BOM.
 
-Nếu thay đổi chỉ trong một module, xem compile/runtime classpath của module đó và consumer liên quan. Nếu thay đổi BOM/platform ở root hoặc module platform chung, phạm vi có thể là mọi module import platform.
+If the change is confined to one module, inspect the compile/runtime classpaths of that module and related consumers. If changing a root BOM/platform or shared platform module, the scope can extend to every module importing that platform.
 
 Gradle:
 
@@ -528,103 +528,103 @@ Maven:
 mvn -pl service dependency:tree
 ```
 
-Sau khi nâng version, nên chạy test module và consumer, đồng thời kiểm tra dependency graph để phát hiện version conflict hoặc dependency bị loại bỏ.
+After upgrading versions, run module and consumer tests and inspect the dependency graph to catch version conflicts or evicted dependencies.
 
-## 16. Thay đổi build logic dùng chung có thể ảnh hưởng toàn build
+## 16. Shared Build Logic Changes Can Affect the Entire Build
 
-Một thay đổi ở root build, `buildSrc`, included build hoặc convention plugin có thể ảnh hưởng nhiều module dù không sửa source code của chúng.
+A change in the root build, `buildSrc`, an included build, or a convention plugin can affect many modules even without editing their source code.
 
-Ví dụ:
+For example:
 
-- Thay compiler arguments hoặc Java toolchain.
-- Thay cấu hình test framework hoặc test task.
-- Đổi repository hoặc dependency resolution rule.
-- Thay cách đóng gói JAR/WAR.
-- Sửa convention plugin được nhiều module áp dụng.
-- Nâng Gradle wrapper hoặc Maven plugin version dùng chung.
-- Thay cấu hình annotation processor hoặc generated source.
+- Changing compiler arguments or Java toolchain.
+- Changing test framework or test task configuration.
+- Changing repositories or dependency resolution rules.
+- Changing JAR/WAR packaging behavior.
+- Editing a convention plugin applied by many modules.
+- Upgrading the Gradle wrapper or shared Maven plugin versions.
+- Changing annotation processor or generated source configuration.
 
-Trong trường hợp này, affected set được xác định bởi những project áp dụng logic đó, không chỉ bởi project chứa file build logic. Nếu convention plugin được tất cả module Java sử dụng, cần kiểm chứng đại diện hoặc toàn bộ các module bị tác động theo mức rủi ro.
+In these cases, the affected set is determined by the projects applying that logic, not merely the project containing the build logic file. If a convention plugin is used by all Java modules, verify a representative subset or all impacted modules depending on risk.
 
-## 17. Contract bên ngoài dependency graph
+## 17. Contracts Outside the Dependency Graph
 
-Một mô-đun có thể không có project dependency trực tiếp tới consumer nhưng vẫn trao đổi dữ liệu qua:
+A module may have no direct project dependency on a consumer yet still exchange data through:
 
-- REST/HTTP API.
-- Message queue hoặc event stream.
-- Database schema.
-- File exchange hoặc object storage.
-- Shared cache hoặc protocol.
-- Scheduled batch và hệ thống downstream.
+- REST/HTTP APIs.
+- Message queues or event streams.
+- Database schemas.
+- File exchanges or object storage.
+- Shared caches or protocols.
+- Scheduled batch jobs and downstream systems.
 
-Ví dụ, module `orders` đổi tên trường `orderNumber` thành `reference` trong JSON response. Một service khác trong repository có thể không được khai báo là Gradle project dependency vì nó chạy ở deployment độc lập. Dependency graph không phát hiện mối quan hệ đó.
+For instance, the `orders` module renames the `orderNumber` field to `reference` in a JSON response. Another service in the repository may not be declared as a Gradle project dependency because it runs as an independent deployment. The dependency graph will not detect that relationship.
 
-Với contract change, phạm vi kiểm chứng phải dựa trên danh sách producer/consumer trong kiến trúc, schema registry, API contract hoặc deployment map. Cần kiểm tra tính tương thích ngược, khả năng triển khai theo từng bước và phiên bản consumer đang chạy.
+For contract changes, verification scope must rely on architectural producer/consumer lists, schema registries, API contracts, or deployment maps. Check backward compatibility, phased rollout safety, and running consumer versions.
 
-Một cách giảm rủi ro là dùng contract test để xác nhận provider vẫn đáp ứng kỳ vọng của consumer, và consumer-driven contract test khi hệ thống có nhiều bên tích hợp độc lập.
+One way to reduce risk is using contract tests to confirm providers still satisfy consumer expectations, and consumer-driven contract tests when systems have multiple independent integrators.
 
-## 18. Phạm vi kiểm chứng theo mức độ rủi ro
+## 18. Verification Scope by Risk Level
 
-Không phải mọi thay đổi cùng loại đều có rủi ro như nhau. Có thể phân loại:
+Not every change of the same type carries the same risk. You can classify them:
 
-| Mức rủi ro | Dấu hiệu | Phạm vi gợi ý |
+| Risk Level | Indicators | Suggested Scope |
 |---|---|---|
-| Thấp | Refactor nội bộ, không đổi hành vi hoặc dependency | Compile và unit test module thay đổi |
-| Trung bình | Đổi implementation ảnh hưởng kết quả, resource hoặc dependency nội bộ | Module thay đổi, direct consumers quan trọng, integration test liên quan |
-| Cao | Đổi public API, schema, database, event hoặc shared dependency | Direct/transitive consumers, contract/integration test và full build phù hợp |
-| Rất cao | Thay build logic toàn cục, toolchain, release plugin hoặc nền tảng dùng chung | Toàn bộ project chịu ảnh hưởng, clean/CI build và release verification đại diện |
+| Low | Internal refactoring, no behavioral or dependency change | Compile and unit tests of changed module |
+| Medium | Implementation change affecting results, resources, or internal dependencies | Changed module, key direct consumers, relevant integration tests |
+| High | Public API, schema, database, event, or shared dependency change | Direct/transitive consumers, contract/integration tests, and appropriate full build |
+| Very High | Global build logic, toolchain, release plugin, or shared platform change | All affected projects, clean/CI builds, and representative release verification |
 
-Đây là hướng dẫn lập kế hoạch, không phải nhãn tự động. Một private method xử lý tiền tệ hoặc xác thực bảo mật có thể có rủi ro cao dù phạm vi code nhỏ. Ngược lại, một thay đổi tài liệu có thể không cần chạy test.
+This is a planning guideline, not an automated label. A private method handling money or security validation can carry high risk despite a small code diff. Conversely, a documentation edit may require no test runs at all.
 
-## 19. Không nhầm incremental build với phạm vi kiểm chứng
+## 19. Do Not Confuse Incremental Builds with Verification Scope
 
-Gradle và Maven có thể bỏ qua một số công việc khi đầu vào không thay đổi hoặc kết quả được khôi phục từ cache. Điều đó giúp tiết kiệm thời gian nhưng không tự quyết định rằng những consumer nào cần được kiểm chứng.
+Gradle and Maven can skip certain work when inputs have not changed or results are restored from cache. That saves time, but it does not determine which consumers need to be verified.
 
-**Incremental build** trả lời câu hỏi: task nào cần thực thi lại dựa trên input/output và trạng thái build.
+**Incremental builds** answer the question: which tasks need to re-execute based on inputs/outputs and build state.
 
-**Change impact analysis** trả lời câu hỏi: những module, contract và hành vi nào có thể bị ảnh hưởng bởi thay đổi.
+**Change impact analysis** answers the question: which modules, contracts, and behaviors could be affected by a change.
 
-**Test selection** trả lời câu hỏi: test nào cần chạy để cung cấp bằng chứng phù hợp.
+**Test selection** answers the question: which tests need to run to provide adequate evidence.
 
-Ba khái niệm phối hợp nhưng không thay thế nhau. Một task có thể được đánh dấu `UP-TO-DATE`, trong khi test của consumer vẫn cần chạy vì hành vi mà test xác minh có thể bị ảnh hưởng. Ngược lại, một full build có thể chạy nhiều task nhưng không có nghĩa mọi test tích hợp bên ngoài đã được thực hiện.
+These three concepts work together, not as replacements for each other. A task can be marked `UP-TO-DATE` while consumer tests still need to run because the behavior those tests verify may be affected. Conversely, a full build may run many tasks without proving every external integration test was executed.
 
-## 20. Thiết kế CI theo phạm vi thay đổi
+## 20. Designing CI Around Change Scope
 
-CI có thể sử dụng changed files, dependency graph và metadata module để chọn job phù hợp. Một pipeline có thể có các tầng:
+CI can use changed files, the dependency graph, and module metadata to pick appropriate jobs. A pipeline can be structured in tiers:
 
 ```text
 Pull request
     |
     v
-Xác định module/file thay đổi
+Identify changed modules/files
     |
     v
-Phân loại thay đổi và tìm dependents
+Classify changes and find dependents
     |
     v
-Compile + unit test module liên quan
+Compile + unit test relevant modules
     |
     v
-Compile/test consumers bị ảnh hưởng
+Compile/test affected consumers
     |
     v
-Contract/integration test theo rủi ro
+Contract/integration tests by risk
     |
     v
-Full verification trên nhánh chính hoặc release
+Full verification on main branch or release
 ```
 
-Một số nguyên tắc:
+Several principles:
 
-- Nếu không thể xác định chắc chắn affected set, mở rộng phạm vi thay vì bỏ qua consumer có thể bị ảnh hưởng.
-- Thay đổi shared build logic hoặc version platform thường cần phạm vi rộng.
-- Giữ full verification định kỳ hoặc trên nhánh chính để phát hiện lỗi mà selective testing bỏ sót.
-- Lưu lại module và test đã chọn để reviewer biết CI đã kiểm chứng phần nào.
-- Không xem một job selective pass là bằng chứng toàn hệ thống đã được kiểm thử.
+- If you cannot determine the affected set with certainty, broaden the scope rather than skipping potentially affected consumers.
+- Changes to shared build logic or version platforms usually require a wide scope.
+- Keep periodic or main-branch full verification to catch defects missed by selective testing.
+- Record which modules and tests were selected so reviewers know what CI verified.
+- Do not treat a passing selective job as proof that the entire system was tested.
 
-## 21. Ví dụ: sửa `domain` trong Gradle build
+## 21. Example: Editing `domain` in a Gradle Build
 
-Giả sử build có:
+Suppose the build has:
 
 ```text
 commerce/
@@ -635,32 +635,32 @@ commerce/
 └── web-app/
 ```
 
-Dependency:
+Dependencies:
 
 ```text
 web-app -> service -> domain
 batch-worker -> domain
 ```
 
-### Trường hợp A: sửa private method trong `domain`
+### Case A: Editing a Private Method in `domain`
 
-Chạy tối thiểu:
+Minimum run:
 
 ```bash
 ./gradlew :domain:check
 ```
 
-Nếu method ảnh hưởng logic mà `service` và `batch-worker` sử dụng, thêm test của hai consumer:
+If the method affects logic used by `service` and `batch-worker`, add tests for those two consumers:
 
 ```bash
 ./gradlew :service:test :batch-worker:test
 ```
 
-Nếu logic đi qua endpoint của `web-app`, chạy thêm integration test hoặc test liên quan ở `web-app`.
+If the logic flows through endpoints in `web-app`, additionally run integration tests or relevant tests in `web-app`.
 
-### Trường hợp B: đổi public API của `domain`
+### Case B: Changing the Public API of `domain`
 
-Chạy:
+Run:
 
 ```bash
 ./gradlew :domain:check \
@@ -669,92 +669,92 @@ Chạy:
   :web-app:compileJava :web-app:test
 ```
 
-Lệnh này yêu cầu compile/test các consumer trực tiếp và gián tiếp đã biết trong sơ đồ. Nếu có integration test task riêng, cần gọi thêm task đó.
+This command requests compilation/testing of known direct and transitive consumers in the diagram. If there are separate integration test tasks, invoke those as well.
 
-### Trường hợp C: sửa convention plugin áp dụng cho tất cả module Java
+### Case C: Editing a Convention Plugin Applied to All Java Modules
 
-Không nên chỉ chạy `:domain:check`. Cần xác định mọi project áp dụng convention plugin và chạy các kiểm tra đại diện hoặc toàn bộ build, ví dụ:
+Do not run only `:domain:check`. Identify every project applying the convention plugin and run representative checks or the full build, for example:
 
 ```bash
 ./gradlew check
 ```
 
-Nếu `check` của root không aggregate các project theo cách dự án mong đợi, hãy xác nhận cấu hình root hoặc gọi task theo từng project. Task graph thực tế là bằng chứng để kiểm tra phạm vi được chạy.
+If the root's `check` does not aggregate projects the way the project expects, verify the root configuration or invoke tasks per project. The actual task graph is the proof of the executed scope.
 
-## 22. Ví dụ: sửa `domain` trong Maven reactor
+## 22. Example: Editing `domain` in a Maven Reactor
 
-Giả sử reactor có `domain`, `service`, `batch-worker` và `web-app`.
+Suppose the reactor has `domain`, `service`, `batch-worker`, and `web-app`.
 
-Chạy module thay đổi cùng prerequisite:
+Run the changed module with its prerequisites:
 
 ```bash
 mvn -pl domain -am verify
 ```
 
-Chạy module thay đổi cùng các dependent:
+Run the changed module with its dependents:
 
 ```bash
 mvn -pl domain -amd verify
 ```
 
-Kết hợp cả dependency và dependent:
+Combine both dependencies and dependents:
 
 ```bash
 mvn -pl domain -am -amd verify
 ```
 
-Maven sẽ xây dựng các project được chọn theo thứ tự reactor. Kiểm tra log để xác nhận module nào đã được đưa vào và goal nào được thực thi. Nếu muốn chỉ chạy compile hoặc test thay vì toàn lifecycle `verify`, chọn goal phù hợp với mức kiểm chứng cần thiết.
+Maven builds the selected projects in reactor order. Check the logs to confirm which modules were included and which goals ran. If you only want compile or test instead of the full `verify` lifecycle, choose the goal matching the required verification level.
 
-Nếu module consumer không nằm trong cùng reactor, Maven không thể tự đưa nó vào bằng `-amd`. Cần build repository consumer riêng hoặc dùng pipeline phối hợp giữa các repository.
+If a consumer module is not in the same reactor, Maven cannot include it automatically with `-amd`. Build the consumer repository separately or use a cross-repository pipeline.
 
-## 23. Các bước lập kế hoạch kiểm chứng cho một thay đổi
+## 23. Steps to Plan Verification for a Change
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. **Đọc phạm vi diff.** Xác định source, resource, test, build script, schema và dependency nào thay đổi.
-2. **Xác định contract bị tác động.** Public API, event, database, resource path, configuration key hay build convention?
-3. **Tìm consumer.** Dùng Gradle/Maven dependency graph và hiểu biết kiến trúc để liệt kê direct/transitive consumers.
-4. **Phân loại rủi ro.** Đánh giá tác động đến compile, runtime, dữ liệu và triển khai.
-5. **Chọn lớp kiểm chứng.** Module unit test, consumer compile/test, integration/contract test hoặc full build.
-6. **Chạy kiểm chứng gần trước.** Bắt đầu với module thay đổi, sau đó mở rộng sang consumer và integration.
-7. **Xem task graph/log.** Xác nhận các task cần thiết thực sự được đưa vào và thực thi hoặc được cache hợp lệ.
-8. **Lưu bằng chứng.** Ghi lại command, module, test report, commit và kết quả.
-9. **Ghi rõ giới hạn.** Nếu không chạy được một consumer hoặc môi trường tích hợp, nêu rõ phạm vi chưa được kiểm chứng.
+1. **Read the diff scope.** Identify which sources, resources, tests, build scripts, schemas, and dependencies changed.
+2. **Identify impacted contracts.** Public API, events, database, resource paths, configuration keys, or build conventions?
+3. **Find consumers.** Use Gradle/Maven dependency graphs and architectural knowledge to list direct/transitive consumers.
+4. **Classify risk.** Assess impact on compilation, runtime, data, and deployment.
+5. **Select verification layers.** Module unit tests, consumer compile/tests, integration/contract tests, or full build.
+6. **Run close verification first.** Start with the changed module, then expand to consumers and integration.
+7. **Inspect the task graph/logs.** Confirm the required tasks were genuinely included and executed or validly cached.
+8. **Record evidence.** Save commands, modules, test reports, commits, and results.
+9. **State limitations explicitly.** If a consumer or integration environment could not be run, clearly note what remains unverified.
 
-## 24. Những nhầm lẫn thường gặp
+## 24. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| Sửa module nào thì chỉ cần test module đó | Consumer có thể bị ảnh hưởng bởi API, hành vi, resource hoặc metadata của module đã sửa. |
-| Gradle tự chạy mọi project phụ thuộc vào project được build | Gradle chạy task được yêu cầu và prerequisite; consumer task cần được yêu cầu rõ. |
-| `:domain:build` kiểm chứng toàn bộ ứng dụng | Nó build project `domain` và prerequisite của nó, không tự test mọi dependent. |
-| Mọi thay đổi private đều rủi ro thấp | Implementation private có thể thay đổi hành vi public, dữ liệu hoặc timing. |
-| Compile consumer thành công nghĩa là hành vi đúng | Cần test hành vi và integration/contract test khi ngữ nghĩa thay đổi. |
-| Dependency graph thể hiện mọi quan hệ hệ thống | Quan hệ database, HTTP, message và deployment có thể nằm ngoài build graph. |
-| Maven `-am` và `-amd` giống nhau | `-am` thêm prerequisite; `-amd` thêm dependent. |
-| Incremental build tự chọn đủ test cần thiết | Incremental task execution không thay thế change impact analysis hoặc test selection. |
-| Chạy full build một lần chứng minh mọi môi trường đều đúng | Cần kiểm tra toolchain, cấu hình và môi trường triển khai phù hợp. |
+| Only test whichever module was edited | Consumers can be impacted by the edited module's API, behavior, resources, or metadata. |
+| Gradle automatically runs every project that depends on the built project | Gradle runs requested tasks and prerequisites; consumer tasks must be requested explicitly. |
+| `:domain:build` verifies the entire application | It builds `domain` and its prerequisites, without automatically testing every dependent. |
+| Every `private` change is low risk | Private implementations can change public behavior, persisted data, or timing. |
+| Consumer compiling successfully means behavior is right | Behavioral tests and integration/contract tests are needed when semantics change. |
+| The dependency graph shows every system relationship | Database, HTTP, messaging, and deployment relationships may sit outside the build graph. |
+| Maven `-am` and `-amd` are the same | `-am` adds prerequisites; `-amd` adds dependents. |
+| Incremental builds automatically pick all needed tests | Incremental task execution does not replace change impact analysis or test selection. |
+| Running a full build once proves every environment works | Matching toolchains, configurations, and deployment environments must be checked. |
 
-## 25. Checklist xác định phạm vi kiểm chứng
+## 25. Checklist for Determining Verification Scope
 
-Trước khi kết luận một thay đổi đã được kiểm chứng, hãy xác định:
+Before concluding a change is verified, check:
 
-- Module và file nào thay đổi?
-- Thay đổi là implementation, public API, resource, dependency, generated code hay build logic?
-- Direct consumers là những module nào?
-- Có transitive consumers hoặc consumer bên ngoài repository không?
-- Có contract database, HTTP, event hoặc message bị ảnh hưởng không?
-- Compile của consumer đã được kiểm tra chưa?
-- Unit test và integration/contract test nào cần chạy?
-- Có module nào dùng shared convention plugin, BOM hoặc toolchain vừa thay đổi không?
-- Task graph/ reactor thực tế có chứa các module cần kiểm chứng không?
-- Báo cáo/log nào chứng minh các bước đã chạy?
-- Phần nào chưa được kiểm chứng và vì sao?
+- Which modules and files changed?
+- Is the change implementation, public API, resource, dependency, generated code, or build logic?
+- Which modules are direct consumers?
+- Are there transitive consumers or consumers outside the repository?
+- Are any database, HTTP, event, or message contracts affected?
+- Has consumer compilation been checked?
+- Which unit tests and integration/contract tests need to run?
+- Do any modules use a shared convention plugin, BOM, or toolchain that just changed?
+- Does the actual task graph / reactor include the modules needing verification?
+- Which reports/logs prove the steps ran?
+- What remains unverified and why?
 
-## 26. Nguyên tắc áp dụng trong nhóm
+## 26. Team Practice Principles
 
-Phạm vi kiểm chứng nên được xác định từ quan hệ giữa thay đổi và những thành phần tiêu thụ nó. Với thay đổi implementation hẹp, kiểm tra mô-đun và các hành vi liên quan có thể đủ. Với thay đổi public API, dependency metadata, resource contract hoặc schema, cần mở rộng sang consumer trực tiếp và gián tiếp. Với thay đổi build logic dùng chung hoặc nền tảng version, phạm vi thường rộng hơn nhiều và có thể cần full verification.
+Verification scope should be determined from the relationship between the change and the components that consume it. For a narrow implementation change, checking the module and affected behaviors may suffice. For public API, dependency metadata, resource contract, or schema changes, expand to direct and transitive consumers. For shared build logic or version platform changes, the scope is usually much wider and may require full verification.
 
-Dependency graph cung cấp điểm xuất phát để tìm module liên quan, nhưng kiến trúc runtime và contract bên ngoài cũng phải được xem xét. Gradle và Maven có lệnh chọn module và mở rộng phạm vi theo dependency/dependent; người phát triển cần hiểu hướng mở rộng của từng công cụ và xác nhận task thực tế đã chạy.
+The dependency graph provides a starting point for finding related modules, while runtime architecture and external contracts must also be considered. Gradle and Maven provide commands to select modules and expand scope along dependencies/dependents; developers must understand each tool's expansion direction and verify which tasks actually executed.
 
-Một báo cáo kiểm chứng tốt cần nói rõ thay đổi nào đã được kiểm tra, module/test nào đã chạy và phần nào còn nằm ngoài phạm vi. Điều đó giúp reviewer đánh giá rủi ro dựa trên bằng chứng, đồng thời giữ thời gian build phù hợp với mức độ ảnh hưởng của thay đổi.
+A good verification report states clearly which changes were checked, which modules/tests ran, and what remains out of scope. That helps reviewers assess risk based on evidence while keeping build time proportional to the change's impact.

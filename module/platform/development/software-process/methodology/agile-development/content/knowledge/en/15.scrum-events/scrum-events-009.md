@@ -1,681 +1,681 @@
-# Xử lý thay đổi, công việc chưa hoàn tất và điều kiện hủy Sprint
+# Handling Changes, Unfinished Work, and Sprint Cancellation Conditions
 
-Một Sprint vừa bắt đầu được vài ngày thì người dùng báo lỗi nghiêm trọng, đối tác đổi hợp đồng API và một bên liên quan đề nghị thêm tính năng mới. Đến cuối Sprint, nhóm vẫn còn hai Product Backlog Item chưa hoàn tất. Những tình huống này không hiếm trong phát triển phần mềm; nếu cố giữ kế hoạch ban đầu bằng mọi giá, nhóm sẽ bỏ qua thông tin mới. Nhưng nếu cứ có thay đổi là thay Sprint Goal, bỏ kiểm thử hoặc hủy Sprint, nhóm cũng không thể tạo ra nhịp làm việc ổn định.
+Just days into a Sprint, users report a critical bug, a partner alters an API contract, and a stakeholder asks for a new feature. By Sprint end, two Product Backlog Items remain unfinished. Such situations are common in software development; clinging to the initial plan at all costs ignores new information. Yet changing the Sprint Goal, skipping testing, or cancelling the Sprint on every shift destroys a stable working cadence.
 
-**Scrum tạo ra một khung thời gian cố định để tập trung vào mục tiêu và học hỏi, chứ không biến mọi hạng mục được dự kiến thành hợp đồng bất biến.** Trong Sprint, nhóm có thể làm rõ và thương lượng phạm vi khi biết thêm thông tin, nhưng không được thực hiện thay đổi làm nguy hại Sprint Goal và không được hạ chất lượng. Khi Sprint kết thúc, phần chưa đáp ứng Definition of Done phải được thể hiện đúng trạng thái, không được tính thành Increment hoàn chỉnh. Trong một trường hợp đặc biệt, **Product Owner có quyền hủy Sprint nếu Sprint Goal trở nên lỗi thời**.
+**Scrum establishes a fixed time window to focus on a goal and learn, rather than turning planned items into an immutable contract.** During a Sprint, teams can clarify and negotiate scope as more is learned, but must never make changes that endanger the Sprint Goal or let quality decrease. When the Sprint ends, work not meeting the Definition of Done must be represented accurately and never counted as a completed Increment. In one exceptional case, **only the Product Owner has authority to cancel the Sprint if the Sprint Goal becomes obsolete**.
 
-Bài học thuộc chương **Sự kiện Scrum** trong module **AGILE_DEVELOPMENT**. Nội dung kết nối tinh thần Agile về thích ứng theo phản hồi sớm, giao sản phẩm tăng dần và cải tiến liên tục với Product Backlog, user story, trách nhiệm Scrum, cách quản lý dòng công việc kiểu Kanban và thực hành chất lượng từ XP. Mục tiêu là biết xử lý thay đổi một cách minh bạch và có trách nhiệm, không chỉ thuộc lòng quy tắc.
+This lesson belongs to the **Scrum Events** chapter in the **AGILE_DEVELOPMENT** module. It connects Agile adaptability from early feedback, incremental delivery, and continuous improvement with the Product Backlog, user stories, Scrum accountabilities, Kanban workflow management, and XP quality practices. The goal is handling change transparently and responsibly, not merely memorizing rules.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **Sprint Goal**, **phạm vi Sprint** và **kế hoạch thực hiện**.
-2. Giải thích những thay đổi có thể xảy ra trong Sprint và giới hạn bắt buộc phải giữ.
-3. Xử lý yêu cầu mới, công việc khẩn và những thông tin bất ngờ mà không tự ý phá Sprint Goal.
-4. Quyết định cách xử lý Product Backlog Item chưa đạt Definition of Done khi Sprint kết thúc.
-5. Nhận diện đúng điều kiện **Sprint Goal trở nên lỗi thời** và thẩm quyền hủy Sprint.
-6. Mô tả trách nhiệm của Product Owner, Developers và Scrum Master trong các tình huống trên.
-7. Truyền đạt tác động, dự báo và rủi ro với stakeholder dựa trên bằng chứng.
-8. Áp dụng các nguyên tắc qua một tình huống phát triển chức năng đăng ký workshop.
+1. Distinguish the **Sprint Goal**, **Sprint scope**, and **delivery plan**.
+2. Explain which changes are allowed during a Sprint and the mandatory boundaries that must hold.
+3. Handle new requests, urgent work, and surprises without arbitrarily breaking the Sprint Goal.
+4. Decide how to handle Product Backlog Items that miss the Definition of Done when a Sprint ends.
+5. Recognize accurately when a **Sprint Goal becomes obsolete** and who holds Sprint cancellation authority.
+6. Describe the accountabilities of the Product Owner, Developers, and Scrum Master in those scenarios.
+7. Communicate impact, forecasts, and risks to stakeholders based on evidence.
+8. Apply these principles through a workshop-registration feature scenario.
 
-## 2. Nền tảng: Sprint là nhịp tập trung, kiểm tra và thích ứng
+## 2. Foundation: Sprints as a Cadence of Focus, Inspection, and Adaptation
 
-Theo [Scrum Guide 2020](https://scrumguides.org/scrum-guide.html), **Sprint** là sự kiện bao trùm các sự kiện Scrum khác, có độ dài **không quá một tháng**. Sprint mới bắt đầu ngay sau Sprint trước kết thúc. Sprint tạo khoảng thời gian đủ ngắn để giới hạn rủi ro, kiểm tra tiến độ tới Product Goal và điều chỉnh hướng đi thường xuyên.
+According to the [2020 Scrum Guide](https://scrumguides.org/scrum-guide.html), the **Sprint** is the container for all other Scrum events, lasting **one month or less**. A new Sprint starts immediately after the conclusion of the previous Sprint. Sprints keep horizons short enough to bound risk, inspect progress toward the Product Goal, and adapt direction frequently.
 
-Ba thành phần cần phân biệt ngay từ đầu:
+Three elements to separate right from the start:
 
-| Thành phần | Câu hỏi trả lời | Ví dụ về đăng ký workshop | Mức độ có thể thay đổi |
+| Element | Question it answers | Workshop registration example | Degree of changeability |
 | --- | --- | --- | --- |
-| **Sprint Goal** | Vì sao Sprint này có giá trị? Điều gì cả nhóm đang hướng tới? | Học viên đăng ký được workshop còn chỗ và biết chính xác kết quả | Là mục tiêu tập trung của Sprint; không thay tùy tiện chỉ để phù hợp với danh sách việc mới |
-| **Product Backlog Item được chọn** | Những hạng mục nào được lựa chọn để thực hiện nhằm tiến tới mục tiêu? | Danh sách workshop, đăng ký chỗ, trạng thái xác nhận, thông báo | Có thể được làm rõ và thương lượng phạm vi với Product Owner khi nhóm học thêm |
-| **Kế hoạch trong Sprint Backlog** | Developers sẽ làm việc đó thế nào và điều chỉnh ra sao? | Thứ tự tích hợp, thiết kế lưu trữ, kiểm thử cạnh tranh, chia việc giữa thành viên | Developers liên tục điều chỉnh dựa trên tiến độ và điều mới biết |
+| **Sprint Goal** | Why is this Sprint valuable? What shared outcome is the team aiming at? | Eligible learners register for an open workshop and receive accurate status | The Sprint's focus objective; never changed impulsively just to match a new task list |
+| **Selected Product Backlog Items** | Which items were selected to advance toward the goal? | Workshop list, seat booking, confirmation status, notifications | Scope can be clarified and negotiated with the Product Owner as more is learned |
+| **Plan in the Sprint Backlog** | How will Developers do the work and adjust as they go? | Integration order, storage design, concurrency tests, pairing | Developers adapt continuously based on progress and new discoveries |
 
-**Sprint Backlog** gồm Sprint Goal, các Product Backlog Item được chọn cho Sprint và kế hoạch thực hiện của Developers. Developers có trách nhiệm tạo, cập nhật và tự quản Sprint Backlog trong Sprint. **Product Backlog** tiếp tục phát triển và được sắp thứ tự bởi trách nhiệm của Product Owner.
+The **Sprint Backlog** comprises the Sprint Goal, selected Product Backlog Items, and the Developers' actionable delivery plan. Developers are accountable for creating, updating, and self-managing the Sprint Backlog during the Sprint. The **Product Backlog** continues evolving and is ordered under the Product Owner's accountability.
 
-### 2.1. Những quy tắc giữ Sprint có ý nghĩa
+### 2.1. Rules Keeping the Sprint Meaningful
 
-Trong Sprint:
+During the Sprint:
 
-- **Không thực hiện thay đổi làm nguy hại Sprint Goal.**
-- **Chất lượng không được suy giảm.**
-- **Product Backlog có thể được refinement khi cần.**
-- **Phạm vi công việc có thể được làm rõ và thương lượng lại với Product Owner khi nhóm học được điều mới.**
+- **No changes are made that would endanger the Sprint Goal.**
+- **Quality does not decrease.**
+- **The Product Backlog is refined as needed.**
+- **Scope may be clarified and renegotiated with the Product Owner as more is learned.**
 
-Các quy tắc này cùng tồn tại. Scrum không nói rằng **không được thay một dòng kế hoạch nào**; cũng không nói rằng **cứ thay đổi là có quyền hạ tiêu chuẩn chất lượng**.
+These rules coexist. Scrum neither forbids **changing a single line of the plan** nor grants **permission to cut quality whenever change arrives**.
 
-### 2.2. Sprint Goal không phải phép cộng tất cả hạng mục
+### 2.2. The Sprint Goal Is Not the Sum of Every Item
 
-Giả sử Sprint Goal là:
+Suppose the Sprint Goal is:
 
-> **Học viên đủ điều kiện đăng ký được workshop còn chỗ và nhận trạng thái đáng tin cậy.**
+> **Eligible learners can register for an open workshop and receive reliable status.**
 
-Nhóm đã chọn các việc hiển thị workshop, đăng ký chỗ, cập nhật trạng thái và gửi email xác nhận. Sau vài ngày, nhóm nhận ra tích hợp email phức tạp hơn dự tính. Nếu hệ thống vẫn có thể đáp ứng Sprint Goal bằng **trạng thái trong ứng dụng** và việc gửi email chưa phải điều kiện bắt buộc của mục tiêu, nhóm có thể trao đổi để chuyển phần email sang sau, miễn không vi phạm những cam kết đã thống nhất.
+The team selected displaying workshops, booking a seat, updating status, and sending confirmation emails. After a few days, email integration proves far more complex than expected. If the system still meets the Sprint Goal through **in-app status** and email is not a mandatory condition of the goal, the team can discuss deferring email without violating commitments.
 
-Ngược lại, **không thể bỏ kiểm tra chống đăng ký vượt sức chứa** rồi tuyên bố đạt Sprint Goal, bởi trạng thái không còn đáng tin cậy. Nhóm cần phân biệt:
+Conversely, **they cannot drop overbooking checks** and still claim to meet the Sprint Goal, because status would no longer be reliable. Distinguish:
 
-- **Phương án và phạm vi bổ sung:** Có thể thay khi vẫn đạt mục tiêu và chất lượng.
-- **Điều kiện cốt lõi để mục tiêu có ý nghĩa:** Không thể bỏ chỉ để làm đẹp số lượng hoàn tất.
+- **Means and optional scope:** Can change while preserving the goal and quality.
+- **Core conditions giving the goal meaning:** Cannot be dropped to inflate completion counts.
 
-## 3. Điều gì được xem là thay đổi trong Sprint?
+## 3. What Counts as Change During a Sprint?
 
-Không phải mọi thay đổi đều cùng bản chất hoặc cần cùng cách xử lý.
+Not every change shares the same nature or calls for the same response.
 
-| Loại thay đổi | Ví dụ | Cách phản ứng phù hợp |
+| Type of change | Example | Appropriate response |
 | --- | --- | --- |
-| **Làm rõ yêu cầu** | Học viên chỉ được hủy khi chưa qua thời hạn khóa danh sách | Làm rõ tiêu chí chấp nhận; Developers cập nhật kế hoạch và trao đổi với Product Owner |
-| **Phát hiện công việc kỹ thuật cần thiết** | Cần kiểm tra cạnh tranh khi chỉ còn một chỗ | Bổ sung vào cách triển khai để đáp ứng chất lượng; xem lại phạm vi và năng lực |
-| **Đổi giải pháp** | Thay thiết kế xử lý đồng bộ bằng hàng đợi sau thử nghiệm | Developers lựa chọn trong ranh giới kiến trúc, tham vấn bên liên quan nếu có ảnh hưởng |
-| **Đề xuất tính năng mới** | Bộ phận kinh doanh muốn thêm mã giảm giá | Product Owner đánh giá giá trị, sắp thứ tự trong Product Backlog; không tự chen vào Sprint |
-| **Lỗi nghiêm trọng hoặc sự cố** | Một học viên xem được đăng ký của người khác | Theo quy trình xử lý sự cố; báo ngay rủi ro và tác động tới Sprint Goal |
-| **Phụ thuộc bị thay đổi** | Dịch vụ thông báo bên ngoài đổi API | Xác minh tác động, chọn phương án phù hợp và thương lượng phạm vi khi cần |
-| **Mục tiêu sản phẩm bị vô hiệu hóa** | Tổ chức ngừng hoàn toàn dịch vụ workshop mà Sprint đang phục vụ | Product Owner xem xét liệu Sprint Goal đã lỗi thời và có cần hủy Sprint |
+| **Requirement clarification** | Learners may cancel only before the roster cutoff | Clarify acceptance criteria; Developers update plan and consult Product Owner |
+| **Discovered necessary technical work** | Need concurrency lock when one seat remains | Add to implementation to uphold quality; review scope and capacity |
+| **Solution shift** | Switch from synchronous call to a queue after testing | Developers choose within architecture boundaries, consulting affected parties |
+| **New feature proposal** | Business wants promo codes added | Product Owner weighs value and orders in Product Backlog; do not slip into Sprint automatically |
+| **Critical bug or incident** | A learner can view another learner's registration | Follow incident response; surface risk and Sprint Goal impact immediately |
+| **Changed dependency** | External notification provider alters its API | Verify impact, pick fitting option, and negotiate scope if needed |
+| **Product objective invalidated** | Organization shuts down the entire workshop service | Product Owner assesses whether Sprint Goal is obsolete and needs cancellation |
 
-Một yêu cầu mới **không tự động trở thành việc của Sprint đang diễn ra**. Nó cũng không tự động bị từ chối: Product Owner cùng nhóm phân tích mức cấp bách và tác động, rồi quyết định cách xử lý theo trách nhiệm tương ứng.
+A new request **does not automatically enter the active Sprint**. Nor is it blindly rejected: the Product Owner and team analyze urgency and impact, then decide within their respective accountabilities.
 
-### 3.1. Phân biệt “mới” với “cấp bách”
+### 3.1. Distinguishing "New" from "Urgent"
 
-Stakeholder có thể gửi một yêu cầu hôm nay và gọi đó là “khẩn” vì họ vừa nghĩ ra nó. Nhưng cấp bách thực sự cần căn cứ: người dùng đang bị ảnh hưởng nghiêm trọng, nghĩa vụ sắp có hiệu lực, chi phí trì hoãn lớn, hoặc một cơ hội có hạn.
+A stakeholder may submit a request today and label it "urgent" simply because they just thought of it. Genuine urgency rests on evidence: users suffer real harm, a regulatory deadline approaches, delay carries heavy cost, or a time-bound window is closing.
 
-Khi được đề nghị thêm việc, nên hỏi:
+When asked to add work, ask:
 
-1. **Ai bị ảnh hưởng và mức độ ra sao?**
-2. **Điều gì xảy ra nếu xử lý sau Sprint hiện tại?**
-3. **Yêu cầu gắn với Product Goal và Sprint Goal nào?**
-4. **Có lựa chọn nhỏ hoặc tạm thời an toàn hơn không?**
-5. **Nếu nhận việc này, công việc nào sẽ bị dời hoặc rủi ro nào tăng?**
-6. **Ai có thẩm quyền quyết định việc ưu tiên và những ràng buộc liên quan?**
+1. **Who is affected and how severely?**
+2. **What happens if handled after this Sprint?**
+3. **How does it relate to the Product Goal and Sprint Goal?**
+4. **Is there a smaller or temporary safe alternative?**
+5. **If we pull this in, what other work shifts out or what risk rises?**
+6. **Who holds authority over priority decisions and related constraints?**
 
-Những câu hỏi này tránh cả hai cực đoan: từ chối mọi yêu cầu mới theo khẩu hiệu “Sprint đã đóng”, hoặc nhận mọi việc không xét ảnh hưởng.
+These questions avoid both extremes: rejecting every request under a "Sprint is locked" slogan, or pulling everything in without examining consequences.
 
-## 4. Quy trình xử lý thay đổi khi Sprint Goal vẫn còn giá trị
+## 4. Process for Handling Change When the Sprint Goal Remains Valuable
 
-Nếu mục tiêu Sprint vẫn hữu ích và có thể tiếp tục theo đuổi, nhóm nên **thích ứng phạm vi hoặc cách làm trước khi nghĩ tới hủy Sprint**.
+If the Sprint Goal remains useful and reachable, **adapt scope or execution before thinking about Sprint cancellation**.
 
-### Bước 1. Ghi nhận và hiểu thông tin mới
+### Step 1. Capture and Understand the New Information
 
-Phân biệt sự kiện đã quan sát với giả định. Ví dụ:
+Separate observed facts from assumptions. Example:
 
-- **Sự kiện:** Hai yêu cầu đặt chỗ đồng thời có thể tạo ra hai trạng thái xác nhận cho một chỗ.
-- **Giả định:** Lỗi chỉ xảy ra khi tải cao.
-- **Điều cần kiểm tra:** Lỗi xuất hiện với điều kiện nào, có ảnh hưởng dữ liệu thật không và bản sửa có yêu cầu thay đổi kiến trúc hay không?
+- **Fact:** Two concurrent booking requests can generate two confirmations for one last seat.
+- **Assumption:** The bug only happens under heavy load.
+- **What to check:** Under what conditions does it trigger, does it corrupt real data, and does fixing it require architectural change?
 
-Đối với rủi ro bảo mật, mất dữ liệu hoặc sự cố thật, **không chờ tới Daily Scrum kế tiếp mới thông báo**; sử dụng kênh phản ứng sự cố phù hợp.
+For security risks, data loss, or live incidents, **never wait until the next Daily Scrum to raise them**; use the proper incident-response channel immediately.
 
-### Bước 2. Đối chiếu với Sprint Goal và Definition of Done
+### Step 2. Check Against the Sprint Goal and Definition of Done
 
-Hãy hỏi:
+Ask:
 
-> **Thông tin mới thay đổi cách đạt Sprint Goal, hay làm chính Sprint Goal không còn đáng theo đuổi?**
+> **Does this information change how we reach the Sprint Goal, or make the Sprint Goal itself no longer worth pursuing?**
 
-Nếu chỉ thay đổi cách thực hiện, nhóm có thể xem lại thiết kế và thứ tự công việc. Nếu thông tin mới cho thấy một điều kiện chất lượng thiết yếu chưa đạt, cần xử lý để đạt DoD. Nếu Sprint Goal không còn có giá trị trong bối cảnh sản phẩm hiện tại, đưa vấn đề cho Product Owner xem xét **hủy Sprint**.
+If only execution changes, revisit design and task order. If a vital quality requirement is missing, fix it to satisfy the DoD. If the Sprint Goal has lost value in the current product context, bring it to the Product Owner to weigh **Sprint cancellation**.
 
-### Bước 3. Đánh giá tác động tới năng lực và phụ thuộc
+### Step 3. Assess Impact on Capacity and Dependencies
 
-Developers đánh giá:
+Developers evaluate:
 
-- Công việc đang làm và chưa bắt đầu.
-- Những yêu cầu bổ sung để đạt DoD.
-- Năng lực còn lại trong Sprint, bao gồm hỗ trợ và sự cố.
-- Phụ thuộc với người hoặc dịch vụ bên ngoài.
-- Khả năng chia thành lát cắt nhỏ hơn mà vẫn tạo giá trị.
-- Rủi ro khi không đổi kế hoạch.
+- Work in progress and unstarted items.
+- Extra tasks needed to satisfy the DoD.
+- Remaining Sprint capacity, including support and incidents.
+- Dependencies on external people or services.
+- Options to slice smaller while preserving value.
+- Risks of keeping the plan unchanged.
 
-Không dùng một ước lượng mới để cam kết chắc chắn; cần nêu điều chưa biết và mức tự tin.
+Never use a hasty new estimate as an ironclad promise; state unknowns and confidence transparently.
 
-### Bước 4. Thương lượng phạm vi phù hợp với trách nhiệm
+### Step 4. Negotiate Scope Within Proper Accountabilities
 
-Developers và Product Owner có thể trao đổi phương án:
+Developers and the Product Owner explore options:
 
-- Làm rõ hoặc thu hẹp phạm vi một PBI mà vẫn đáp ứng Sprint Goal.
-- Dời hạng mục bổ sung chưa cần thiết.
-- Tách một ý tưởng lớn thành phần có thể kiểm chứng trong Sprint.
-- Bổ sung công việc kỹ thuật bắt buộc để đáp ứng chất lượng.
-- Nếu thật sự cần một hạng mục khẩn, nêu rõ việc nào bị ảnh hưởng và có thể dời.
+- Clarify or narrow one PBI's scope while still meeting the Sprint Goal.
+- Defer non-essential enhancements.
+- Split a large idea into a slice verifiable within the Sprint.
+- Add mandatory technical work needed for quality.
+- If an urgent item truly must enter, name explicitly what gets pushed out or deferred.
 
-**Developers quản lý kế hoạch trong Sprint Backlog; Product Owner chịu trách nhiệm thứ tự Product Backlog và phối hợp về giá trị/phạm vi.** Scrum Master hỗ trợ minh bạch, hiểu Scrum và giải quyết trở ngại, không đơn phương viết lại Sprint Goal hoặc giao task.
+**Developers manage the plan in the Sprint Backlog; the Product Owner is accountable for Product Backlog ordering and collaborates on value/scope.** The Scrum Master supports transparency, Scrum understanding, and removing impediments — never rewriting the Sprint Goal unilaterally or assigning tasks.
 
-### Bước 5. Cập nhật trạng thái và truyền đạt quyết định
+### Step 5. Update Status and Communicate Decisions
 
-Thay đổi cần được thấy trong Sprint Backlog và những thông tin có liên quan, không chỉ nói miệng với một người. Nếu dự báo phát hành hoặc phạm vi cam kết với stakeholder thay đổi, Product Owner và nhóm phải truyền đạt sớm với lý do và lựa chọn.
+Changes must appear in the Sprint Backlog and relevant artifacts, not merely in side chats with one person. If release forecasts or committed stakeholder expectations shift, the Product Owner and team communicate early with reasoning and options.
 
-### Bước 6. Kiểm tra tiếp và điều chỉnh
+### Step 6. Continue Inspecting and Adapting
 
-Daily Scrum giúp Developers kiểm tra tiến độ tới Sprint Goal và điều chỉnh kế hoạch. Những trao đổi chi tiết bổ sung có thể diễn ra khi cần, không nhất thiết gói trong sự kiện 15 phút. Mục tiêu là **sớm phát hiện rủi ro và đưa hạng mục tới trạng thái thực sự Done**.
+The Daily Scrum helps Developers inspect progress toward the Sprint Goal and adapt the plan. Deeper technical discussions happen outside the 15-minute event as needed. The goal is **catching risks early and bringing items genuinely to Done**.
 
 ~~~mermaid
 flowchart TD
-    A["Thông tin hoặc yêu cầu mới trong Sprint"] --> B{"Có sự cố cần phản ứng ngay?"}
-    B -->|"Có"| C["Bảo vệ người dùng, xử lý theo quy trình sự cố; thông báo tác động"]
-    B -->|"Không"| D["Làm rõ nhu cầu, rủi ro và bằng chứng"]
+    A["New info or request mid-Sprint"] --> B{"Incident needing immediate action?"}
+    B -->|"Yes"| C["Protect users, follow incident process; report impact"]
+    B -->|"No"| D["Clarify need, risk, and evidence"]
     C --> D
-    D --> E{"Sprint Goal còn phù hợp và có giá trị?"}
-    E -->|"Có"| F["Developers đánh giá tác động; trao đổi phạm vi với Product Owner"]
-    F --> G["Điều chỉnh Sprint Backlog trong quyền hạn; giữ DoD và Sprint Goal"]
-    G --> H["Thực hiện, kiểm chứng, cập nhật dự báo"]
-    E -->|"Không"| I["Product Owner đánh giá khả năng hủy Sprint"]
-    I --> J{"Product Owner quyết định hủy?"}
-    J -->|"Không"| F
-    J -->|"Có"| K["Kết thúc Sprint bị hủy, minh bạch trạng thái, lập kế hoạch tiếp"]
+    D --> E{"Sprint Goal still valid and valuable?"}
+    E -->|"Yes"| F["Developers assess impact; negotiate scope with Product Owner"]
+    F --> G["Adapt Sprint Backlog within authority; uphold DoD and Sprint Goal"]
+    G --> H["Execute, verify, update forecast"]
+    E -->|"No"| I["Product Owner evaluates cancelling Sprint"]
+    I --> J{"Product Owner decides to cancel?"}
+    J -->|"No"| F
+    J -->|"Yes"| K["End cancelled Sprint, keep status transparent, plan next"]
 ~~~
 
-Sơ đồ là công cụ suy nghĩ, **không phải thủ tục chính thức bổ sung vào Scrum Guide**. Đối với sự cố thật, các biện pháp bảo vệ dữ liệu và người dùng không bị trì hoãn chỉ vì đang có một Sprint.
+This flowchart is a thinking aid, **not a formal procedure added onto the Scrum Guide**. For real incidents, protecting users and data is never delayed just because a Sprint is underway.
 
-## 5. Thay đổi phạm vi không đồng nghĩa thay Sprint Goal
+## 5. Changing Scope Is Not Changing the Sprint Goal
 
-Đây là phân biệt quan trọng nhất khi xử lý thay đổi.
+This is the single most critical distinction when handling change.
 
-### 5.1. Sprint Goal là định hướng chung
+### 5.1. The Sprint Goal Is Shared Direction
 
-Sprint Goal giúp Scrum Team linh hoạt trong cách làm nhưng vẫn **tập trung vào cùng một kết quả**. Nếu nhóm chỉ có danh sách 12 task rời rạc mà không có mục tiêu, việc một task gặp khó sẽ khiến cả Sprint bị xem là thất bại; nhóm khó biết phần nào cần bảo vệ.
+The Sprint Goal gives the Scrum Team flexibility in how it works while staying **focused on one outcome**. If a team only holds 12 disconnected tasks without a goal, one blocked task makes the whole Sprint feel broken; nobody knows what to protect.
 
-Ví dụ:
+Example:
 
-> **Sprint Goal:** Học viên tự đăng ký một workshop còn chỗ và nhận trạng thái đúng.
+> **Sprint Goal:** Eligible learners self-register for an open workshop and receive accurate status.
 
-Có thể thay **cách hiển thị kết quả**, **phương án lưu giao dịch** hoặc **thứ tự triển khai** nếu vẫn đạt mục tiêu và chất lượng. Nhưng thay toàn bộ mục tiêu thành “xây dashboard quản trị” chỉ vì có người quản lý mới yêu cầu không phải một điều chỉnh kế hoạch nhỏ.
+The team can change **how status is displayed**, **how transactions are persisted**, or **implementation order** as long as the goal and quality hold. Replacing the entire goal with "build an executive dashboard" because a new manager asks for it is not a minor plan adjustment.
 
-### 5.2. Ba tình huống đối chiếu
+### 5.2. Three Contrasting Cases
 
-| Tình huống | Sprint Goal còn giá trị? | Cách xử lý |
+| Scenario | Is the Sprint Goal still valuable? | How to handle |
 | --- | --- | --- |
-| Email xác nhận mất nhiều thời gian nhưng trạng thái đăng ký trong ứng dụng đáp ứng nhu cầu cốt lõi đã thống nhất | **Có thể còn** | Thương lượng dời email nếu nó không phải điều kiện bắt buộc để đạt mục tiêu |
-| Kiểm thử phát hiện lỗi xác nhận vượt số chỗ | **Vẫn còn**; cách thực hiện chưa đạt | Sửa lỗi và kiểm chứng; cân nhắc dời phần tùy chọn, không bỏ chất lượng |
-| Tổ chức chính thức hủy toàn bộ dịch vụ workshop do thay đổi chiến lược, chức năng đăng ký không còn được sử dụng | **Có thể đã lỗi thời** | Product Owner xem xét hủy Sprint, đưa ra quyết định và truyền đạt |
+| Confirmation emails take longer than planned, yet in-app registration status satisfies the agreed core need | **Likely yes** | Negotiate deferring email if not mandatory for the goal |
+| Testing catches an overbooking defect past capacity | **Yes**; implementation falls short | Fix and verify; defer optional polish rather than cutting quality |
+| Organization formally shuts down the entire workshop service due to a strategy shift; registration will never be used | **Likely obsolete** | Product Owner evaluates Sprint cancellation, decides, and communicates |
 
-**Không tự kết luận từ một tình huống tách rời.** Một email xác nhận có thể là bắt buộc về pháp lý hoặc nghiệp vụ; khi ấy không thể đơn giản bỏ qua. Phạm vi tối thiểu luôn phụ thuộc Product Goal, Sprint Goal và các ràng buộc đã được xác nhận.
+**Never jump to conclusions from one isolated detail.** A confirmation email might be legally or operationally mandatory; in that case it cannot simply be dropped. Minimum viable scope always depends on the Product Goal, Sprint Goal, and verified constraints.
 
-### 5.3. Không dùng Sprint Goal như lý do che giấu thông tin xấu
+### 5.3. Do Not Use the Sprint Goal as an Excuse to Hide Bad News
 
-Nếu Sprint Goal vẫn còn giá trị nhưng nhóm phát hiện quá ít năng lực để hoàn tất trong timebox, họ phải **minh bạch dự báo và rủi ro**, điều chỉnh phạm vi khi có thể và cố gắng tạo Increment đúng chất lượng. Sprint không được kéo dài tùy ý; cũng không nên tự tuyên bố đã đạt mục tiêu khi điều kiện thiết yếu chưa hoàn thành.
+If the Sprint Goal remains valid yet capacity falls too short to finish inside the timebox, **be transparent about forecasts and risks**, adjust scope where possible, and strive for quality Increments. Never extend a Sprint arbitrarily, and never declare the goal achieved when essential conditions remain unfinished.
 
-Không đạt mục tiêu theo dự kiến **không tự động làm mục tiêu lỗi thời**. Đây là khác biệt giữa **mục tiêu còn giá trị nhưng thực hiện khó khăn** và **mục tiêu không còn đáng theo đuổi**.
+Missing a goal forecast **does not automatically make the goal obsolete**. There is a clear line between **a valuable goal that proved hard to reach** and **a goal no longer worth pursuing**.
 
-## 6. Xử lý công việc khẩn ngoài kế hoạch
+## 6. Handling Unplanned Urgent Work
 
-Sự cố sản xuất, lỗ hổng bảo mật hoặc mất dữ liệu có thể đòi hỏi phản ứng ngay, bất kể nhóm đang trong Sprint. Scrum không phải lý do để bỏ mặc người dùng hoặc vi phạm quy trình phản ứng sự cố.
+Production outages, security vulnerabilities, or data loss can demand immediate action regardless of active Sprints. Scrum is never a reason to neglect users or bypass incident response.
 
-### 6.1. Quy trình ưu tiên bảo vệ sản phẩm
+### 6.1. Product-Protection First Flow
 
-Giả sử API đăng ký workshop vô tình cho phép người dùng xem đăng ký của người khác:
+Suppose the workshop registration API accidentally lets users view someone else's booking:
 
-1. **Đánh giá và ngăn tác động ngay** theo quy trình sự cố: xác minh, hạn chế truy cập hoặc áp dụng biện pháp an toàn trong quyền hạn.
-2. **Thông báo tới người chịu trách nhiệm** bảo mật, vận hành, sản phẩm và các bên cần biết.
-3. **Làm rõ khối lượng công việc và năng lực bị ảnh hưởng**: ai tham gia xử lý, những PBI Sprint nào có nguy cơ chậm?
-4. **Developers điều chỉnh kế hoạch**, phối hợp Product Owner về thứ tự, phạm vi và dự báo.
-5. **Kiểm chứng bản sửa và trạng thái dữ liệu**, không bỏ qua DoD hoặc điều kiện phát hành.
-6. **Rút kinh nghiệm về nguyên nhân hệ thống** trong kênh đánh giá sự cố và cải tiến phù hợp.
+1. **Assess and contain impact immediately** per incident protocol: verify, restrict access, or apply safe mitigations within authority.
+2. **Notify accountable owners** in security, operations, product, and affected stakeholders.
+3. **Clarify workload and impacted capacity**: who handles remediation, and which Sprint PBIs face delays?
+4. **Developers adapt their plan**, coordinating with the Product Owner on order, scope, and forecasts.
+5. **Verify the fix and data state** without skipping the DoD or release checks.
+6. **Learn systemic root causes** in the proper incident review and improvement channels.
 
-Đây là cách xử lý công việc khẩn **cùng với Scrum**, không phải “mọi sự cố phải đợi Product Owner thêm PBI mới vào ngày Sprint sau”.
+This integrates urgent work **alongside Scrum**, rather than claiming "every incident must wait until the Product Owner adds a PBI next Sprint."
 
-### 6.2. Công việc khẩn không luôn dẫn tới hủy Sprint
+### 6.2. Urgent Work Does Not Automatically Trigger Sprint Cancellation
 
-Một lỗi nghiêm trọng có thể làm giảm năng lực còn lại và khiến Sprint Goal khó đạt, nhưng **tiêu chí hủy Sprint trong Scrum không phải là “có lỗi nghiêm trọng”**. Câu hỏi vẫn là Sprint Goal **có trở nên lỗi thời hay không**. Nếu mục tiêu còn giá trị, Scrum Team có thể ứng phó sự cố, cập nhật Sprint Backlog và minh bạch khả năng hoàn tất.
+A severe bug can drain remaining capacity and threaten reaching the Sprint Goal, yet **Scrum's criterion for cancelling a Sprint is not "a severe bug happened."** The question remains whether the Sprint Goal **became obsolete**. If the goal stays valuable, the Scrum Team responds to the incident, updates the Sprint Backlog, and keeps forecasts transparent.
 
-### 6.3. Tăng khả năng xử lý thay đổi bằng Kanban và XP
+### 6.3. Boosting Change Resilience with Kanban and XP
 
-Nhóm có thể kết hợp:
+Teams can combine:
 
-- **Chính sách xử lý công việc khẩn:** Khi nào được ngắt luồng bình thường, ai xác nhận và hệ quả đối với công việc đang làm.
-- **Giới hạn WIP:** Tránh mở thêm nhiều việc trong khi lỗi quan trọng còn chưa xử lý.
-- **Work item age và cycle time:** Phát hiện hạng mục đang bị chờ quá lâu.
-- **Kiểm thử tự động và tích hợp liên tục từ XP:** Sửa lỗi, thay đổi phương án và kiểm chứng nhanh hơn mà không hạ chất lượng.
+- **Expedite / urgent-work policy:** When normal flow may be interrupted, who approves, and how work in progress adjusts.
+- **WIP limits:** Avoid opening more work while critical bugs remain unresolved.
+- **Work item age and cycle time:** Spot items stalled too long.
+- **Automated testing and continuous integration from XP:** Fix bugs, pivot approaches, and verify faster without sacrificing quality.
 
-Những thực hành bổ trợ này không làm thay đổi vai trò và quy tắc cốt lõi của Scrum; chúng giúp nhóm **thực hiện Scrum hiệu quả trong bối cảnh thực tế**.
+These complementary practices leave Scrum's core roles and rules intact while helping teams **run Scrum effectively under real pressure**.
 
-## 7. Công việc chưa hoàn tất: thế nào là Done?
+## 7. Unfinished Work: What Does "Done" Mean?
 
-Trong Scrum, một Product Backlog Item chỉ góp phần vào **Increment** khi đáp ứng **Definition of Done (DoD)**. Đây là cam kết của Increment, mô tả trạng thái chất lượng phải đạt.
+In Scrum, a Product Backlog Item contributes to an **Increment** only when it meets the **Definition of Done (DoD)**. This is the commitment of the Increment, defining the required quality state.
 
-**Đã code xong, đã merge, đã demo trên máy cá nhân hoặc đã hoàn thành 90% không tự động đồng nghĩa Done.** Tất cả còn phụ thuộc tiêu chuẩn chất lượng đã được thống nhất và áp dụng.
+**Code complete, merged, demoed on a laptop, or "90% done" does not automatically mean Done.** Everything hinges on meeting the agreed and enforced quality standard.
 
-### 7.1. Phân biệt các trạng thái thực tế
+### 7.1. Distinguishing Real Completion States
 
-| Tình trạng khi Sprint kết thúc | Có được tính là Increment hoàn chỉnh? | Cách xử lý |
+| State at Sprint end | Counts as completed Increment? | How to handle |
 | --- | --- | --- |
-| Hành vi đã hoàn tất, tích hợp và kiểm thử đáp ứng DoD | **Có** | Là phần của Increment; có thể được phát hành khi điều kiện liên quan phù hợp |
-| Đã viết mã nhưng chưa kiểm thử tích hợp bắt buộc | **Không** | Minh bạch trạng thái, tiếp tục công việc nếu còn giá trị |
-| Đạt chức năng nhưng phát hiện lỗi bảo mật khiến không đạt DoD | **Không** | Không đánh dấu Done; ưu tiên khắc phục theo rủi ro |
-| Một phần story có thể dùng nhưng toàn bộ PBI chưa đạt DoD | **Không đối với PBI ban đầu** | Xem có lát cắt độc lập nào thực sự đạt DoD; không tự hợp thức hóa phần chưa kiểm chứng |
-| Cần thêm phản hồi về giá trị người dùng sau phát hành, nhưng Increment đã đạt DoD | **Có**, nếu mọi điều kiện DoD được thỏa mãn | Ghi kế hoạch đo lường và cập nhật backlog khi có dữ liệu |
-| Một PBI được dừng vì không còn giá trị trước khi hoàn tất | **Không** đối với phần chưa Done | Minh bạch việc dừng, xem xét bỏ hoặc thay đổi hạng mục trong Product Backlog |
+| Behavior finished, integrated, and verified per DoD | **Yes** | Part of Increment; releasable when relevant conditions fit |
+| Code written yet missing required integration tests | **No** | Keep status transparent; continue work if still valuable |
+| Functional behavior works yet security defect violates DoD | **No** | Do not mark Done; prioritize fix by risk |
+| Part of a story is usable yet full PBI misses DoD | **Not for original PBI** | Check if a genuine standalone slice met DoD; never retroactively legitimize unverified parts |
+| Needs post-release user feedback yet Increment met DoD | **Yes**, if all DoD rules satisfied | Plan measurement and adapt backlog once data arrives |
+| PBI stopped because value vanished before completion | **No** for unfinished part | Keep stop transparent; remove or revise item in Product Backlog |
 
-**Sprint Review không phải nơi biến việc chưa đạt DoD thành Done.** Theo Scrum Guide, công việc không đạt Definition of Done không thể được xem là một phần của Increment hoặc được trình bày ở Sprint Review như Increment hoàn chỉnh. Nhóm có thể minh bạch các vấn đề, công việc còn lại và rủi ro trong cuộc trao đổi, nhưng không được tạo ấn tượng phần chưa hoàn tất là sản phẩm đã đạt chất lượng.
+**The Sprint Review does not turn unfinished work into Done.** Per the Scrum Guide, work not meeting the Definition of Done cannot be released or even presented at the Sprint Review as part of an Increment. Teams can candidly discuss issues, remaining work, and risks, yet must never create the impression unfinished work meets product quality.
 
-### 7.2. Vì sao quy tắc Done đặc biệt quan trọng?
+### 7.2. Why the Done Rule Matters So Much
 
-Nếu nhóm tính “code complete” là Done trong ba Sprint và tới Sprint thứ tư mới bắt đầu kiểm thử, tốc độ báo cáo có thể rất cao nhưng sản phẩm vẫn không thể sử dụng an toàn. Công việc dở dang trở thành một **hàng đợi ẩn**, khiến dự báo mất căn cứ và việc giao giá trị bị trì hoãn.
+If a team calls "code complete" Done for three Sprints and waits until Sprint four to test, reported velocity looks high while the product remains unsafe to ship. Unfinished work turns into a **hidden queue**, breaking forecasts and delaying value.
 
-Ngược lại, nếu nhóm chỉ tính Done khi đạt một tiêu chuẩn rõ, số lượng có thể thấp hơn nhưng phản ánh **năng lực tạo Increment thực**. Trong Agile, phần mềm hoạt động được và phản hồi thực tế quan trọng hơn một báo cáo phần trăm hoàn thành thiếu kiểm chứng.
+Conversely, counting Done only at a clear standard may yield lower counts yet reflects **true Increment-building capability**. In Agile, working software and real feedback outweigh unverified completion percentages.
 
-## 8. Điều gì xảy ra với PBI chưa Done khi Sprint kết thúc?
+## 8. What Happens to Undone PBIs When the Sprint Ends?
 
-Sprint có timebox cố định. **Không kéo dài Sprint thêm hai ngày chỉ để hoàn thành những việc dự kiến**, vì như vậy sẽ làm mất nhịp kiểm tra và thích ứng của Scrum.
+Sprints have fixed timeboxes. **Never extend a Sprint by two days just to finish planned tasks**, because doing so breaks Scrum's inspection-and-adaptation cadence.
 
-Theo Scrum Guide, công việc chưa đáp ứng DoD **quay lại Product Backlog để được xem xét trong tương lai**, thay vì trở thành Increment. Cách thực hiện cụ thể trên công cụ có thể khác nhau, nhưng nguyên tắc phải giữ:
+Per the Scrum Guide, work failing to meet the DoD **returns to the Product Backlog for future consideration**, rather than becoming an Increment. Specific tool mechanics vary, yet core principles stay constant:
 
-1. **Nêu rõ trạng thái:** Phần nào đạt DoD, phần nào chưa và còn vấn đề gì.
-2. **Phân biệt công việc dở dang với Increment:** Không cộng phần chưa Done vào kết quả hoàn tất của Sprint.
-3. **Đưa phần chưa hoàn thành về Product Backlog để xem xét:** Product Owner có trách nhiệm quản lý thứ tự, Developers đóng góp thông tin còn lại và độ khả thi.
-4. **Refinement khi cần:** Có thể giữ, chia nhỏ, đổi mô tả, đánh giá lại hoặc bỏ hạng mục nếu không còn giá trị.
-5. **Lập kế hoạch Sprint tiếp theo dựa trên ưu tiên và năng lực hiện tại:** Không mặc định tất cả việc chưa xong **phải** được chuyển thẳng sang Sprint kế tiếp.
-6. **Học từ nguyên nhân:** Tìm xem PBI quá lớn, phụ thuộc, hiểu sai yêu cầu, chất lượng chưa đủ hay WIP quá cao.
+1. **State status honestly:** What met DoD, what did not, and what remains open.
+2. **Separate work-in-progress from Increments:** Do not add unfinished items to Sprint completion totals.
+3. **Return unfinished work to the Product Backlog for consideration:** The Product Owner owns ordering; Developers inform remaining effort and feasibility.
+4. **Refine as needed:** Keep, split, rewrite, re-evaluate, or drop items no longer valuable.
+5. **Plan the next Sprint from current priorities and capacity:** Never assume every unfinished item **must** automatically roll straight into the next Sprint.
+6. **Learn from causes:** Inspect whether PBIs were too big, blocked by dependencies, misunderstood, short on quality, or slowed by excessive WIP.
 
-### 8.1. Ví dụ: story “hủy đăng ký workshop” chưa hoàn tất
+### 8.1. Example: Unfinished "Cancel Workshop Registration" Story
 
-Đến cuối Sprint, Developers đã triển khai API hủy nhưng chưa qua kiểm thử trường hợp hai yêu cầu hủy đồng thời; phần trạng thái chỗ ngồi còn nguy cơ sai.
+At Sprint end, Developers built the cancel API yet did not test concurrent cancellation requests; seat-count accuracy remains at risk.
 
-**Cách làm sai:** Đánh dấu Done vì “đã hoàn thành 90%”, trình bày luồng hủy là tính năng sẵn sàng ở Sprint Review, rồi mở một bug nhỏ cho 10% còn lại.
+**Wrong approach:** Mark it Done as "90% complete," demo cancellation as ready at Sprint Review, and file a minor bug for the remaining 10%.
 
-**Cách làm phù hợp:** Ghi rõ PBI chưa đạt DoD. Chỉ những Increment khác đã đạt DoD mới được coi là hoàn chỉnh. Product Owner cùng Developers xem xét công việc còn lại, độ ưu tiên và khả năng chia thành phần hoàn chỉnh trong Sprint kế tiếp. Trong Sprint Review, nhóm minh bạch điều đã đạt và giới hạn chưa đạt, không trình bày tính năng hủy chưa hoàn chỉnh như kết quả đã Done.
+**Right approach:** Record clearly that the PBI missed the DoD. Only other DoD-compliant Increments count as finished. The Product Owner and Developers inspect remaining work, priority, and slicing options for the next Sprint. At Sprint Review, stay transparent on achievements and limits without presenting incomplete cancellation as Done.
 
-### 8.2. Có thể chia phần hoàn tất thành một PBI nhỏ hơn không?
+### 8.2. Can the Completed Part Become a Smaller PBI?
 
-Có thể **tái cấu trúc backlog một cách trung thực** khi thực sự tồn tại một lát cắt độc lập, có ích và đã đáp ứng DoD. Ví dụ, PBI lớn “xem và hủy đăng ký” ban đầu gồm hai hành vi độc lập; nếu chức năng **xem đăng ký của chính mình** đã được tích hợp, kiểm thử và đạt DoD, nhóm có thể cùng Product Owner làm rõ cách ghi nhận phần giá trị hoàn chỉnh đó, còn phần hủy trở về Product Backlog để xem xét.
+A team can **honestly restructure the backlog** when a genuinely independent, useful slice already meets the DoD. For instance, if an oversized PBI "view and cancel registration" held two independent behaviors and **viewing one's own registration** was integrated, tested, and met the DoD, the team and Product Owner can clarify capturing that finished value while cancellation returns to the Product Backlog.
 
-Nhưng **không được chia giả sau sự kiện** để hợp thức hóa một phần chưa an toàn hoặc tính công việc dở dang thành Increment. Việc tái cấu trúc cần minh bạch trạng thái, hành vi thật và tiêu chuẩn chất lượng.
+However, **never artificially split work after the fact** just to legitimize unsafe parts or count work-in-progress as an Increment. Any restructuring must reflect true status, real behavior, and full quality standards.
 
-### 8.3. Có được phát hành phần Increment đã Done không?
+### 8.3. Can Done Increments Still Be Released?
 
-Scrum không yêu cầu phải chờ Sprint Review mới được phát hành Increment. Nếu một Increment đáp ứng DoD và các điều kiện phát hành phù hợp, nó có thể được giao sớm hơn. Tương tự, nếu một PBI chưa Done thì việc một số hạng mục khác đã Done **không bị vô hiệu hóa**.
+Scrum does not force waiting for Sprint Review to release an Increment. Once an Increment meets the DoD and fitting release conditions, it can ship earlier. Similarly, one unfinished PBI **does not invalidate** other PBIs that genuinely met the DoD.
 
-Tuy nhiên, **đạt DoD không tự thay thế tất cả nghĩa vụ phát hành** của tổ chức, ví dụ yêu cầu phê duyệt pháp lý hoặc kiểm tra vận hành phù hợp rủi ro. Phải phân biệt sự hoàn chỉnh của Increment với quyết định phát hành cho đối tượng cụ thể.
+Still, **meeting the DoD does not replace every organizational release obligation**, such as legal approvals or risk-appropriate operational checks. Distinguish Increment completeness from the release decision for specific users.
 
-## 9. Khi nào được hủy Sprint?
+## 9. When Can a Sprint Be Cancelled?
 
-Scrum Guide 2020 đưa ra điều kiện trọng tâm:
+The 2020 Scrum Guide states the central condition:
 
-> **Một Sprint có thể bị hủy nếu Sprint Goal trở nên lỗi thời. Chỉ Product Owner có thẩm quyền hủy Sprint.**
+> **A Sprint could be cancelled if the Sprint Goal becomes obsolete. Only the Product Owner has the authority to cancel the Sprint.**
 
-Đây là trường hợp khác biệt căn bản với việc Sprint “đang khó”, “không đạt đủ điểm”, “có thêm yêu cầu”, hoặc “bị chậm tiến độ”.
+This differs fundamentally from a Sprint "feeling hard," "missing target points," "getting new requests," or "running behind."
 
-### 9.1. “Sprint Goal lỗi thời” nghĩa là gì?
+### 9.1. What Does "Sprint Goal Becomes Obsolete" Mean?
 
-**Lỗi thời** (*obsolete*) có nghĩa mục tiêu đã **không còn phù hợp hoặc không còn đáng theo đuổi trong bối cảnh sản phẩm hiện tại**, ngay cả khi Developers có thể hoàn thành công việc kỹ thuật.
+**Obsolete** means the goal is **no longer relevant or worth pursuing in the product's current context**, even if Developers could still finish the technical work.
 
-Ví dụ:
+Examples:
 
-- Tổ chức chính thức ngừng sản phẩm hoặc dòng dịch vụ mà Sprint Goal đang phục vụ.
-- Chính sách hoặc quyết định có hiệu lực làm mục tiêu Sprint mất ý nghĩa; không còn được phép thực hiện mục đích dự kiến.
-- Thông tin thị trường/người dùng đáng tin cậy khiến Product Owner xác định mục tiêu Sprint hoàn toàn không còn tạo giá trị và cần chuyển hướng.
-- Một phụ thuộc chiến lược bị chấm dứt khiến kết quả Sprint không còn được sử dụng, chứ không chỉ khó triển khai hơn.
+- The organization formally discontinues the product or service line the Sprint Goal serves.
+- A regulation or binding decision takes effect rendering the Sprint's intended purpose impermissible or meaningless.
+- Credible market/user evidence convinces the Product Owner the Sprint Goal yields zero value and direction must pivot completely.
+- A strategic dependency is terminated so Sprint output will never be used — not merely harder to integrate.
 
-**Không phải mọi thay đổi chiến lược hoặc phản hồi tiêu cực đều buộc phải hủy Sprint.** Product Owner phải đánh giá có thể đạt một mục tiêu vẫn có giá trị trong timebox hiện tại thông qua điều chỉnh phạm vi hoặc cách làm hay không.
+**Not every strategic shift or negative feedback forces Sprint cancellation.** The Product Owner weighs whether a valuable goal can still be reached within the timebox by adapting scope or approach.
 
-### 9.2. Những lý do không tự động đủ để hủy Sprint
+### 9.2. Reasons That Do Not Automatically Justify Cancelling a Sprint
 
-| Tình huống | Vì sao không tự động đồng nghĩa lỗi thời? | Phản ứng nên xem xét trước |
+| Situation | Why it does not automatically mean obsolete | Responses to consider first |
 | --- | --- | --- |
-| Một PBI lớn hơn dự kiến | Mục tiêu người dùng có thể vẫn đúng | Chia nhỏ, thương lượng phạm vi, xử lý rủi ro |
-| Sprint chỉ còn hai ngày và chưa đạt nhiều PBI | Trễ tiến độ khác với mục tiêu mất giá trị | Minh bạch dự báo, ưu tiên Increment đạt DoD, kết thúc đúng timebox |
-| Stakeholder đề nghị một tính năng mới | Yêu cầu mới không nhất thiết làm mục tiêu hiện tại vô ích | Product Owner đánh giá thứ tự backlog và thời điểm |
-| Nhà cung cấp API chậm | Kết quả cần đạt có thể vẫn hữu ích | Xem phương án thay thế, phối hợp phụ thuộc, điều chỉnh phạm vi |
-| Một sự cố sản xuất phải xử lý ngay | Công việc khẩn có thể làm giảm năng lực nhưng không nhất thiết làm mục tiêu lỗi thời | Phản ứng sự cố, cập nhật kế hoạch, đánh giá lại khả thi |
-| Developers bất đồng về giải pháp | Bất đồng là vấn đề quyết định kỹ thuật, không phải mất mục tiêu | Thu thập bằng chứng, thử phương án nhỏ, coaching cộng tác |
-| Velocity thấp hơn Sprint trước | Chỉ số không chứng minh mục tiêu mất ý nghĩa | Xem bối cảnh, công việc và rào cản; không chạy theo điểm |
+| A PBI proves larger than expected | User objective may remain valid | Split smaller, negotiate scope, address risks |
+| Two days left with multiple PBIs unfinished | Schedule slip differs from valueless goal | Keep forecast transparent, focus on DoD Increments, end on timebox |
+| Stakeholder proposes a new feature | New requests rarely render active goals useless | Product Owner evaluates backlog order and timing |
+| Partner API is slow | Needed outcome can still hold value | Explore alternatives, align dependencies, adjust scope |
+| Production incident requires immediate fix | Urgent work lowers capacity without necessarily invalidating the goal | Respond to incident, update plan, reassess feasibility |
+| Developers disagree on technical design | Disagreement is an engineering choice, not a lost goal | Gather evidence, test small option, coach collaboration |
+| Velocity drops below last Sprint | Numbers never prove a goal lost meaning | Inspect context, work, and blockers; stop chasing points |
 
-**Mục tiêu khó đạt** và **mục tiêu không còn giá trị** là hai câu hỏi khác nhau. Trong thực tế, Sprint có thể kết thúc mà không đạt Sprint Goal; đó là thông tin quan trọng cho việc học hỏi, không phải lý do tự động hủy Sprint vào phút cuối.
+**A hard-to-reach goal** and **a valueless goal** are two different questions. Practically, a Sprint may conclude without achieving the Sprint Goal; that provides vital learning, not a reason to cancel the Sprint at the last minute.
 
-### 9.3. Ai có quyền quyết định?
+### 9.3. Who Holds Decision Authority?
 
-**Chỉ Product Owner** có thẩm quyền hủy Sprint. Các bên liên quan, Developers, Scrum Master và quản lý có thể nêu bằng chứng, thảo luận tác động và đề nghị xem xét, nhưng không được **đơn phương tuyên bố hủy** theo định nghĩa Scrum.
+**Only the Product Owner** has authority to cancel a Sprint. Stakeholders, Developers, Scrum Master, and managers can supply evidence, discuss impacts, and recommend options, yet cannot **unilaterally declare cancellation** under Scrum.
 
-Scrum Master hỗ trợ hiểu đúng điều kiện và tạo cuộc trao đổi minh bạch; Developers làm rõ trạng thái công việc, rủi ro và những Increment đã đạt DoD. Nếu có ràng buộc tổ chức như chi phí, pháp lý, truyền thông hoặc vận hành, Product Owner cần phối hợp với người có thẩm quyền phù hợp để xử lý tác động thực tế.
+The Scrum Master helps everyone understand cancellation criteria and facilitates transparent dialogue; Developers clarify work status, risks, and DoD-compliant Increments. Where organizational constraints like cost, legal, communications, or operations exist, the Product Owner coordinates with appropriate authorities to manage real-world impacts.
 
-### 9.4. Hủy Sprint không phải công cụ quản trị hằng ngày
+### 9.4. Sprint Cancellation Is Not a Daily Management Tool
 
-Hủy Sprint khiến nhịp tập trung bị gián đoạn, công việc dở dang cần được xem lại, các kế hoạch phối hợp thay đổi và người liên quan phải cập nhật kỳ vọng. Vì vậy, Scrum Guide mô tả đây là tình huống khi **Sprint Goal không còn phù hợp**, không phải cách “reset” Sprint mỗi khi tiến độ khó khăn.
+Cancelling a Sprint disrupts cadence and focus, forces reviewing unfinished work, shifts coordination plans, and resets stakeholder expectations. Thus the Scrum Guide treats it as a response when the **Sprint Goal becomes obsolete**, not a "reset button" whenever delivery gets tough.
 
-Nếu một tổ chức thường xuyên hủy Sprint vì yêu cầu ưu tiên đổi liên tục, cần xem lại Product Goal, cách quản lý Product Backlog, quyền quyết định và sự ổn định của nhịp phản hồi, thay vì coi số Sprint bị hủy là thước đo thích ứng.
+If an organization routinely cancels Sprints due to constantly shifting priorities, examine the Product Goal, Product Backlog governance, decision authority, and feedback cadence rather than treating cancellation counts as a badge of agility.
 
-## 10. Xử lý minh bạch khi Product Owner quyết định hủy Sprint
+## 10. Handling Cancellation Transparently When the Product Owner Decides to Cancel
 
-Scrum Guide **không quy định một buổi “cancellation ceremony” bắt buộc**. Vì vậy, các bước dưới đây là **gợi ý thực hành nhằm quản lý hệ quả**, không phải các sự kiện Scrum chính thức mới.
+The Scrum Guide **prescribes no mandatory "cancellation ceremony."** The steps below are **practical guidance for managing consequences**, not new official Scrum events.
 
-### Bước 1. Công bố quyết định và lý do mục tiêu đã lỗi thời
+### Step 1. Communicate the Decision and Why the Goal Is Obsolete
 
-Product Owner giải thích:
+The Product Owner explains:
 
-- Sprint Goal nào không còn đáng theo đuổi?
-- Thông tin hoặc quyết định nào làm mục tiêu mất giá trị?
-- Điều gì sẽ thay đổi về định hướng sản phẩm?
-- Những stakeholder và phụ thuộc nào cần được thông báo?
+- Which Sprint Goal is no longer worth pursuing?
+- What information or decision invalidated the goal's value?
+- What changes in product direction?
+- Which stakeholders and dependent teams must be informed?
 
-Phải phân biệt lý do **lỗi thời của mục tiêu** với một nguyên nhân khác như “hết giờ”, “quản lý bực mình” hoặc “cần thêm việc”.
+Clearly distinguish **goal obsolescence** from unrelated excuses like "ran out of time," "manager got frustrated," or "need to add more tasks."
 
-### Bước 2. Kiểm tra những gì thực sự đã hoàn tất
+### Step 2. Inspect What Genuinely Finished
 
-Developers xem phần nào đạt DoD và có thể trở thành Increment sử dụng được; phần nào còn dở, có vấn đề chất lượng hoặc rủi ro vận hành. Không xóa dấu vết công việc chỉ vì Sprint đã hủy.
+Developers identify what met the DoD and can form a usable Increment, and what remains incomplete, defective, or operationally risky. Never erase work history simply because the Sprint was cancelled.
 
-Nếu một Increment đã Done và còn giá trị trong định hướng mới, nhóm và Product Owner xem cách sử dụng hoặc phát hành phù hợp. Việc hủy Sprint **không khiến một Increment đã đạt DoD tự động trở nên chưa Done**.
+If an Increment is Done and remains valuable in the new direction, the team and Product Owner decide how to use or release it. Cancelling a Sprint **does not automatically make a DoD-compliant Increment unfinished**.
 
-### Bước 3. Xem lại mọi công việc chưa hoàn thành
+### Step 3. Review All Unfinished Work
 
-Những PBI chưa Done không được tính thành Increment; chúng cần được xem xét lại trong Product Backlog. Product Owner quyết định thứ tự dựa trên mục tiêu mới. Có thể giữ, sửa, gộp, chia hoặc loại bỏ; không tự động chuyển nguyên xi sang Sprint kế tiếp.
+Undone PBIs do not count as Increments; they are reconsidered in the Product Backlog. The Product Owner updates ordering around the new objective — keeping, editing, merging, splitting, or removing items rather than copying everything blindly into the next Sprint.
 
-### Bước 4. Xử lý phụ thuộc, dữ liệu và vận hành
+### Step 4. Secure Dependencies, Data, and Operations
 
-Nếu nhóm đang thực hiện di trú dữ liệu, thay đổi cấu hình hoặc tích hợp bên ngoài, cần:
+If the team was mid-way through data migrations, config edits, or external integrations:
 
-- Đảm bảo trạng thái hệ thống an toàn và nhất quán.
-- Xác định những thay đổi đã triển khai hoặc đang có hiệu lực.
-- Quyết định dừng, khôi phục hoặc tiếp tục phần kỹ thuật tối thiểu để bảo vệ dữ liệu.
-- Thông báo cho nhóm phụ thuộc và người chịu trách nhiệm vận hành.
-- Lưu lại các quyết định và giới hạn chưa xử lý.
+- Ensure system state remains safe and consistent.
+- Identify changes already deployed or live.
+- Decide whether to halt, roll back, or finish minimal technical safeguards to protect data.
+- Inform dependent teams and operational owners.
+- Document decisions and unresolved boundaries.
 
-**Hủy Sprint không được dùng làm lý do bỏ mặc một hệ thống đang ở trạng thái nguy hiểm**. Nếu có sự cố thật, quy trình xử lý sự cố vẫn phải được thực hiện.
+**Sprint cancellation must never excuse leaving a system in an unsafe state.** If a live incident exists, incident response still runs to completion.
 
-### Bước 5. Cập nhật Product Backlog và bắt đầu nhịp kế hoạch phù hợp
+### Step 5. Update the Product Backlog and Start the Next Planning Cadence
 
-Product Owner làm rõ Product Goal hoặc định hướng mới; Scrum Team dùng Sprint Planning để lập kế hoạch Sprint tiếp theo với Sprint Goal có ý nghĩa. Sprint bị hủy kết thúc sớm, **không kéo dài hoặc biến thành một Sprint không có mục tiêu**.
+The Product Owner clarifies the Product Goal or new direction; the Scrum Team uses Sprint Planning to plan the next Sprint around a meaningful Sprint Goal. A cancelled Sprint ends early; **never drag it out or convert it into a goalless Sprint**.
 
-### Bước 6. Học hỏi từ quyết định
+### Step 6. Learn from the Decision
 
-Nhóm có thể trao đổi ngắn về tín hiệu cảnh báo sớm, chất lượng dữ liệu cho ưu tiên sản phẩm và cách truyền đạt thay đổi. Đây là hoạt động cải tiến có ích, nhưng **không cần phát minh một nghi thức chính thức** rồi bắt mọi tình huống hủy Sprint phải theo thủ tục nặng nề.
+The team can briefly reflect on early warning signals, data quality behind product priorities, and how changes were communicated. This improvement check is helpful, yet **do not invent a rigid ceremony** forcing heavy bureaucracy onto cancellations.
 
-## 11. Bảng quyết định: điều chỉnh, để kết thúc, hay hủy Sprint?
+## 11. Decision Table: Adapt, Let Finish, or Cancel Sprint?
 
-| Câu hỏi | Điều kiện | Hành động hợp lý |
+| Question | Condition | Reasonable action |
 | --- | --- | --- |
-| Sprint Goal còn hữu ích không? | **Có** | Tiếp tục Sprint; kiểm tra phương án thích ứng |
-| Công việc có thay đổi nhưng vẫn giữ Sprint Goal và DoD không? | **Có** | Developers điều chỉnh kế hoạch, thương lượng phạm vi với Product Owner |
-| Có sự cố gây hại ngay không? | **Có** | Phản ứng sự cố, bảo vệ người dùng; minh bạch tác động tới Sprint |
-| Một số PBI có nguy cơ không Done trước timebox? | **Có**, mục tiêu vẫn có giá trị | Tập trung hoàn tất hạng mục quan trọng, không hạ DoD; cập nhật dự báo |
-| Sprint đã tới ngày kết thúc mà còn PBI chưa Done? | **Có** | Kết thúc đúng timebox; công việc chưa Done quay về Product Backlog để xem xét |
-| Sprint Goal đã không còn đáng theo đuổi? | **Có bằng chứng** | Product Owner đánh giá quyết định hủy; các vai trò khác cung cấp thông tin |
-| Product Owner quyết định hủy? | **Có** | Kết thúc sớm, kiểm kê Increment đã Done và công việc dở, cập nhật backlog và lập kế hoạch tiếp |
+| Is the Sprint Goal still useful? | **Yes** | Continue Sprint; inspect adaptation options |
+| Can work change while keeping Sprint Goal and DoD? | **Yes** | Developers adapt plan, negotiate scope with Product Owner |
+| Is there an incident causing immediate harm? | **Yes** | Execute incident response, protect users; make Sprint impact transparent |
+| Are some PBIs at risk of missing DoD before timebox? | **Yes**, goal still valuable | Focus on finishing vital items, never cut DoD; update forecast |
+| Has the Sprint reached its end date with PBIs still undone? | **Yes** | End at timebox; undone work returns to Product Backlog for review |
+| Is the Sprint Goal no longer worth pursuing? | **With evidence** | Product Owner weighs cancellation; other roles provide info |
+| Did the Product Owner decide to cancel? | **Yes** | End early, inventory Done Increments and unfinished work, update backlog, plan next |
 
-### Một ví dụ đối chiếu đặc biệt
+### A Contrasting Example
 
-Nhóm đang phát triển hệ thống đăng ký workshop. Có hai tin mới:
+A team builds workshop registration and receives two updates:
 
-1. **Dịch vụ email hỏng trong ba ngày.** Mục tiêu đăng ký đúng chỗ vẫn hữu ích; có thể dùng thông báo trong ứng dụng, xem phương án gửi email sau và giữ DoD phù hợp. Đây trước hết là vấn đề **thích ứng phạm vi và phụ thuộc**.
-2. **Tổ chức chính thức dừng toàn bộ hoạt động workshop, không còn kế hoạch mở lại.** Mục tiêu giúp học viên đăng ký workshop không còn người dùng hoặc giá trị dự kiến. Đây là tình huống **có thể đáp ứng điều kiện hủy Sprint**, và Product Owner là người có thẩm quyền quyết định.
+1. **The email service goes down for three days.** Reliable registration remains useful; in-app status can serve users, email can follow later, and DoD holds. This is primarily a **scope and dependency adaptation** issue.
+2. **The organization formally shuts down all workshops permanently.** Helping learners register for workshops has zero target users or expected value left. This **may satisfy Sprint cancellation conditions**, and the Product Owner holds authority to decide.
 
-Hai vấn đề đều là “thay đổi lớn”, nhưng chỉ tình huống thứ hai thể hiện rõ **mục tiêu có thể đã lỗi thời**.
+Both are "big changes," yet only the second clearly demonstrates **a potentially obsolete goal**.
 
-## 12. Vai trò Product Owner, Developers và Scrum Master trong thay đổi
+## 12. Roles of Product Owner, Developers, and Scrum Master During Change
 
-Ba nhóm trách nhiệm của Scrum cùng xử lý tình huống nhưng không thay nhau nắm quyền.
+Scrum's three accountabilities collaborate on change without usurping one another's authority.
 
-| Tình huống | Product Owner | Developers | Scrum Master |
+| Situation | Product Owner | Developers | Scrum Master |
 | --- | --- | --- | --- |
-| Yêu cầu mới | Đánh giá giá trị, sắp thứ tự Product Backlog, trao đổi ràng buộc và kỳ vọng | Đánh giá khả thi, tác động kỹ thuật, năng lực | Giúp hội thoại minh bạch và hiểu đúng cách vận dụng Scrum |
-| Cần đổi phạm vi trong Sprint | Trao đổi và thương lượng phạm vi nhằm giữ Sprint Goal | Tự quản Sprint Backlog, điều chỉnh cách thực hiện | Coaching tự quản, giúp gỡ trở ngại |
-| Phát hiện lỗi/việc cần thiết để đạt DoD | Làm rõ giá trị và ưu tiên theo tác động; hỗ trợ quyết định phạm vi | Kiểm chứng, sửa lỗi và không đánh dấu Done khi chưa đạt chuẩn | Bảo vệ sự minh bạch, hỗ trợ loại bỏ trở ngại |
-| PBI chưa Done cuối Sprint | Sắp thứ tự lại Product Backlog cho tương lai | Báo trạng thái, rủi ro, phần còn lại, khả năng chia nhỏ | Hỗ trợ đánh giá nguyên nhân và cải tiến |
-| Sprint Goal có nguy cơ lỗi thời | Đánh giá mục tiêu sản phẩm và bằng chứng | Cung cấp thông tin Increment, năng lực, chi phí kỹ thuật | Giúp mọi người hiểu điều kiện hủy, hỗ trợ thảo luận |
-| Quyết định hủy Sprint | **Người duy nhất có thẩm quyền hủy** | Minh bạch phần đã Done và chưa Done; bảo vệ trạng thái an toàn | Hỗ trợ truyền đạt, cải tiến và cách vận dụng đúng |
-| Lập kế hoạch Sprint tiếp theo | Làm rõ mục tiêu và Product Backlog có thứ tự | Chọn công việc, tạo Sprint Backlog và kế hoạch | Giúp Sprint Planning hiệu quả, đúng timebox |
+| New request | Assesses value, orders Product Backlog, communicates constraints and expectations | Assesses feasibility, technical impact, capacity | Supports transparent dialogue and proper Scrum usage |
+| Need scope change mid-Sprint | Discusses and negotiates scope to preserve Sprint Goal | Self-manages Sprint Backlog, adapts execution | Coaches self-management, helps clear impediments |
+| Bug / necessary work found for DoD | Clarifies value and priority by impact; supports scope decisions | Verifies, fixes, never marks Done below standard | Protects transparency, helps remove impediments |
+| Undone PBIs at Sprint end | Reorders Product Backlog for future | Reports status, risks, remainder, splitting options | Supports cause analysis and improvement |
+| Sprint Goal risks obsolescence | Evaluates product objective and evidence | Supplies Increment status, capacity, technical cost | Helps everyone understand cancellation criteria and dialogue |
+| Decision to cancel Sprint | **Sole authority to cancel** | Keeps Done vs. undone clear; secures safe system state | Supports communication, learning, and proper application |
+| Planning next Sprint | Clarifies goal and ordered Product Backlog | Selects work, builds Sprint Backlog and plan | Keeps Sprint Planning effective and within timebox |
 
-### 12.1. Tránh biến Scrum Master thành người điều hành mọi thay đổi
+### 12.1. Avoid Turning the Scrum Master into the Change Boss
 
-Scrum Master có trách nhiệm về việc hiểu và vận dụng Scrum hiệu quả, nhưng **không quyết định thay Product Owner về giá trị và hủy Sprint**, cũng **không ra lệnh Developers thay đổi giải pháp kỹ thuật hoặc phân chia task**.
+The Scrum Master is accountable for Scrum being understood and applied effectively, yet **neither decides value and cancellations instead of the Product Owner nor commands Developers on designs or task splits**.
 
-Scrum Master có thể hỏi:
+A Scrum Master might ask:
 
-- “Yêu cầu này thực sự làm Sprint Goal lỗi thời, hay chỉ làm cách thực hiện khó hơn?”
-- “Những phần nào đã đạt DoD, phần nào vẫn là công việc dở?”
-- “Ai có quyền chốt quyết định này và cần những bằng chứng gì?”
-- “Nếu vẫn theo Sprint Goal, chúng ta có thể thương lượng phạm vi nào?”
-- “Cải tiến nào giúp hạn chế vấn đề lặp lại ở Sprint tiếp theo?”
+- "Does this request genuinely make the Sprint Goal obsolete, or merely make execution harder?"
+- "Which parts already met DoD, and which remain work in progress?"
+- "Who holds authority to finalize this call and what evidence do they need?"
+- "While keeping the Sprint Goal, what scope can we negotiate?"
+- "What improvement prevents this from recurring next Sprint?"
 
-Đó là **hỗ trợ năng lực ra quyết định**, không phải biến mọi thay đổi thành việc Scrum Master cấp phép.
+That **supports decision capability** rather than turning the Scrum Master into an approver for every change.
 
-## 13. Tình huống xuyên suốt: Sprint xây chức năng đăng ký workshop
+## 13. End-to-End Scenario: Workshop Registration Sprint
 
-Một Scrum Team có Sprint hai tuần. Product Goal là giúp học viên **tự tìm, đăng ký và quản lý workshop đáng tin cậy**, giảm công việc thủ công của bộ phận hỗ trợ.
+A Scrum Team runs a two-week Sprint. The Product Goal is helping learners **find, register for, and manage workshops reliably**, cutting manual support load.
 
-**Sprint Goal:** Học viên đủ điều kiện đăng ký được một workshop còn chỗ và nhận trạng thái chính xác.
+**Sprint Goal:** Eligible learners can register for an open workshop and receive accurate status.
 
-Các Product Backlog Item được chọn lúc Sprint Planning:
+Product Backlog Items selected in Sprint Planning:
 
-| PBI | Giá trị mong muốn | Điều kiện quan trọng |
+| PBI | Desired value | Key condition |
 | --- | --- | --- |
-| A. Hiển thị workshop còn chỗ | Học viên biết lựa chọn phù hợp | Dữ liệu chỗ trống chính xác với phạm vi đã hỗ trợ |
-| B. Đăng ký và xác nhận chỗ | Học viên tự đăng ký được | Không xác nhận vượt sức chứa, kiểm tra quyền |
-| C. Xem trạng thái đăng ký của chính mình | Học viên biết kết quả | Không xem được đăng ký của người khác |
-| D. Gửi email xác nhận | Giảm việc phải tự kiểm tra lại | Không gửi sai trạng thái; phụ thuộc dịch vụ email |
+| A. Display open workshops | Learners see valid options | Seat availability accurate within supported scope |
+| B. Register and confirm seat | Learners self-register | Never overbook capacity; enforce authorization |
+| C. View own registration status | Learners know outcome | Cannot view other users' registrations |
+| D. Send confirmation email | Cuts manual re-checking | Never send wrong status; depends on email service |
 
-### Ngày 3: một giả định về giao diện bị bác bỏ
+### Day 3: A UI Assumption Is Disproven
 
-Người dùng thử bản đầu và cho biết họ không cần lịch tháng; chỉ cần danh sách giờ còn chỗ rõ ràng trên điện thoại.
+Early testers report they do not need a monthly calendar grid; they simply want a clear list of open slots on mobile.
 
-**Cách xử lý:** Product Owner cân nhắc giá trị; Developers điều chỉnh giao diện theo lát cắt đơn giản. Sprint Goal vẫn còn giá trị. Không cần hủy Sprint vì một giả định thiết kế thay đổi.
+**How to handle:** Product Owner weighs value; Developers simplify the UI slice. The Sprint Goal stays valuable. No reason to cancel a Sprint over a shifted UI assumption.
 
-### Ngày 5: phát hiện lỗi tranh chỗ cuối
+### Day 5: Last-Seat Race Condition Discovered
 
-Kiểm thử cho thấy hai yêu cầu đồng thời có thể xác nhận cùng một chỗ. PBI B **chưa đạt điều kiện chất lượng cốt lõi**.
+Testing shows two concurrent requests can confirm the exact same last seat. PBI B **fails a core quality condition**.
 
-**Cách xử lý:** Developers ưu tiên giải quyết tính nhất quán, kiểm chứng qua các kịch bản đồng thời. Nhóm thương lượng dời phần D nếu điều đó không làm mất Sprint Goal và vẫn tuân thủ nghĩa vụ nghiệp vụ. Không đánh dấu PBI B Done khi vấn đề còn tồn tại.
+**How to handle:** Developers prioritize fixing consistency and verify concurrency scenarios. The team negotiates deferring part D if doing so preserves the Sprint Goal and complies with business obligations. Never mark PBI B Done while the bug exists.
 
-### Ngày 7: đối tác email thông báo đổi API
+### Day 7: Email Partner Announces API Change
 
-Việc tích hợp email có thể mất thêm thời gian; Product Owner và Developers xem xét phương án trạng thái trong ứng dụng và bổ sung email sau, nếu đã đáp ứng các yêu cầu thực sự của mục tiêu.
+Email integration will take extra time; the Product Owner and Developers review relying on in-app status and adding email later if core goal conditions are already met.
 
-**Cách xử lý:** Điều chỉnh kế hoạch, ghi ảnh hưởng tới PBI D và dự báo. **Thay đổi phạm vi** là biện pháp phù hợp hơn hủy Sprint khi mục tiêu đăng ký đáng tin vẫn có giá trị.
+**How to handle:** Adapt the plan, record impact on PBI D and forecasts. **Scope adaptation** beats cancelling the Sprint while reliable registration remains valuable.
 
-### Ngày 9: một stakeholder muốn thay thành dashboard quản trị
+### Day 9: A Stakeholder Wants to Swap in an Admin Dashboard
 
-Yêu cầu mới là xây bảng thống kê marketing trước cuộc họp tuần sau. Đây có thể là tính năng có ích nhưng chưa chứng minh rằng Sprint Goal hiện tại đã lỗi thời.
+A new request seeks a marketing analytics dashboard before next week's executive call. It may be useful, yet does not prove the current Sprint Goal became obsolete.
 
-**Cách xử lý:** Product Owner đánh giá giá trị và thứ tự Product Backlog; Developers nêu tác động; Scrum Master tạo điều kiện đối thoại. Không tự thay Sprint Goal bằng việc dashboard chỉ vì người yêu cầu có chức vụ cao.
+**How to handle:** Product Owner evaluates value and Product Backlog order; Developers state impact; Scrum Master facilitates dialogue. Do not replace the Sprint Goal with a dashboard merely because a senior stakeholder asked.
 
-### Ngày 10: Sprint kết thúc, PBI D vẫn chưa đạt DoD
+### Day 10: Sprint Ends with PBI D Still Missing DoD
 
-Giả sử A, B, C đã hoàn chỉnh theo DoD; D chưa kiểm thử trường hợp dịch vụ email thất bại.
+Suppose A, B, and C meet the DoD; D has not passed email-failure handling tests.
 
-**Cách xử lý:**
+**How to handle:**
 
-- A, B, C đủ điều kiện là một phần của Increment.
-- D **không được tính Done hoặc trình bày như Increment hoàn chỉnh**.
-- D được xem xét lại trong Product Backlog với thứ tự phù hợp; không tự động ép vào Sprint sau.
-- Sprint kết thúc đúng timebox. Nhóm kiểm tra kết quả trong Sprint Review và cải tiến trong Retrospective.
+- A, B, and C qualify as part of the Increment.
+- D **is not counted Done or presented as a finished Increment**.
+- D returns to the Product Backlog at an appropriate order; never forced blindly into next Sprint.
+- The Sprint ends at its timebox. The team inspects outcomes at Sprint Review and improves at Retrospective.
 
-### Tình huống thay thế: Product Owner nhận tin dịch vụ workshop bị chấm dứt
+### Alternative Scenario: Product Owner Learns Workshops Are Discontinued
 
-Nếu vào ngày 6 tổ chức chính thức quyết định **ngừng toàn bộ sản phẩm workshop**, không còn người dùng mục tiêu hoặc kế hoạch sử dụng chức năng đăng ký, Product Owner có cơ sở xem xét Sprint Goal đã lỗi thời.
+If on day six the organization officially **terminates the entire workshop product**, leaving zero target users or future plan for registration, the Product Owner has grounds to view the Sprint Goal as obsolete.
 
-Lúc này, Product Owner có thể **hủy Sprint**. Developers xác định phần nào đã Done và bảo vệ trạng thái hệ thống; Product Owner cập nhật Product Backlog theo định hướng mới, còn Scrum Master hỗ trợ mọi người hiểu quyết định và giữ minh bạch. Đây là trường hợp **khác về bản chất** với việc API email chậm.
+Here, the Product Owner may **cancel the Sprint**. Developers inventory what is Done and secure system state; the Product Owner updates the Product Backlog for the new direction, while the Scrum Master helps everyone understand the call and maintain transparency. This differs **in kind** from a slow email API.
 
-## 14. Sprint kết thúc: Sprint Review và Sprint Retrospective giúp học gì?
+## 14. Sprint Ends: What Do Sprint Review and Sprint Retrospective Help Learn?
 
-Một Sprint không chỉ được đánh giá bằng “có hoàn tất tất cả PBI hay không”. Scrum còn cần xem **Increment đạt được, giá trị tạo ra, lý do sai lệch và hành động tiếp theo**.
+A Sprint is not judged solely by "did every PBI finish?". Scrum also inspects **achieved Increments, delivered value, reasons for variance, and next steps**.
 
-### 14.1. Sprint Review: kiểm tra kết quả và thích ứng Product Backlog
+### 14.1. Sprint Review: Inspect Outcomes and Adapt the Product Backlog
 
-Trong Sprint Review, Scrum Team và stakeholder trao đổi về kết quả Sprint và tiến độ tới Product Goal. Những câu hỏi hữu ích:
+In Sprint Review, the Scrum Team and stakeholders discuss Sprint results and progress toward the Product Goal. Useful questions:
 
-- Increment nào đã đạt DoD và có thể sử dụng?
-- Kết quả thực tế giúp người dùng làm gì mới hoặc tốt hơn?
-- Điều gì trong bối cảnh đã thay đổi?
-- Những PBI nào chưa hoàn tất, đang có rủi ro hoặc không còn giá trị?
-- Product Backlog và ưu tiên có cần cập nhật không?
+- Which Increments met the DoD and are usable?
+- What new or improved capability do real outcomes give users?
+- What changed in the environment?
+- Which PBIs remain unfinished, carry risk, or lost value?
+- Do the Product Backlog and priorities need updates?
 
-**Sprint Review không phải cổng bắt buộc để được phát hành**, và cũng không phải cuộc họp để “nghiệm thu hộ” phần chưa đạt DoD. Nhóm có thể nêu rõ công việc chưa hoàn tất để cùng hiểu tình hình, nhưng không được giới thiệu nó là Increment hoàn chỉnh.
+**Sprint Review is not a mandatory release gate**, nor a meeting to "sign off" unfinished work missing the DoD. Teams can note incomplete items openly to share context, yet must never pitch them as finished Increments.
 
-### 14.2. Sprint Retrospective: cải thiện hiệu quả và chất lượng
+### 14.2. Sprint Retrospective: Improve Effectiveness and Quality
 
-Nếu PBI dở dang thường xuyên qua nhiều Sprint, hãy xem dữ liệu và nguyên nhân:
+When unfinished PBIs recur across Sprints, inspect data and causes:
 
-| Dấu hiệu | Câu hỏi nên đặt | Thử cải tiến nhỏ |
+| Signal | Question to ask | Small improvement experiment |
 | --- | --- | --- |
-| PBI quá lớn | Có lát cắt người dùng nhỏ hơn mà vẫn đủ chất lượng? | Chia nhỏ trước Sprint Planning hoặc trong refinement |
-| Review/kiểm thử bị dồn cuối Sprint | Vì sao kiểm chứng không diễn ra cùng với triển khai? | Tích hợp sớm, kiểm thử theo lát cắt |
-| WIP cao, nhiều việc cùng dang dở | Nhóm có mở thêm việc thay vì hoàn tất việc cũ? | Giới hạn WIP và cùng hỗ trợ hạng mục gần Done |
-| Yêu cầu mới chen ngang không có quyết định rõ | Có chính sách ưu tiên việc khẩn và vai trò PO chưa? | Thống nhất cách phân loại thay đổi, truyền đạt tác động |
-| Phụ thuộc liên nhóm gây chờ đợi | Ai sở hữu phụ thuộc, cần tín hiệu và thời hạn phản hồi gì? | Kết nối sớm, chính sách tích hợp và dự báo phụ thuộc |
-| Đánh dấu Done sớm | DoD chưa rõ hoặc đang bị ép số lượng? | Làm rõ tiêu chuẩn, kiểm tra dữ liệu chất lượng và giảm áp lực sai |
+| Oversized PBIs | Is there a smaller user slice retaining full quality? | Slice smaller before Sprint Planning or during refinement |
+| Review/testing bunched at end | Why doesn't verification happen alongside coding? | Integrate early; test slice by slice |
+| High WIP, many items half-done | Are we opening new work instead of finishing old items? | Limit WIP and swarm on near-Done items |
+| Unplanned requests cutting in without clear decisions | Do we lack an urgent-work policy and clear PO role? | Align on change triage and communicate impact |
+| Cross-team dependencies causing waits | Who owns the dependency, and what signals/SLAs are needed? | Engage early; align integration policies and forecasts |
+| Premature Done labels | Is DoD unclear or is volume pressure distorting behavior? | Clarify criteria, inspect quality data, ease wrong pressure |
 
-Một Retrospective tốt chọn ít nhất một cải tiến có thể thực hiện và kiểm chứng, thay vì chỉ ghi “lần sau cố gắng hơn”.
+A good Retrospective picks at least one actionable, verifiable improvement instead of writing "try harder next time."
 
-### 14.3. Không biến phần chưa Done thành “nợ chuyển Sprint”
+### 14.3. Do Not Turn Undone Work into "Automatic Carryover Debt"
 
-Chuyển hạng mục chưa Done sang Sprint sau một cách tự động khiến backlog mất thứ tự thực và dễ tạo cam kết giả. Product Owner cần xem lại **giá trị, rủi ro và thời điểm**; Developers xem **phần còn lại, khả năng chia nhỏ và năng lực**. Đôi khi hạng mục tiếp tục được ưu tiên cao; đôi khi một lựa chọn mới đáng làm hơn.
+Rolling unfinished items into the next Sprint automatically obscures true backlog order and breeds false commitments. The Product Owner must re-evaluate **value, risk, and timing**; Developers assess **remaining work, slicing options, and capacity**. Sometimes the item keeps high priority; sometimes a newer option deserves priority first.
 
-## 15. Quản lý dự báo và truyền thông khi kế hoạch thay đổi
+## 15. Managing Forecasts and Communication When Plans Shift
 
-Khi có thay đổi, stakeholder thường quan tâm “Bao giờ xong?” và “Phần nào bị ảnh hưởng?”. Câu trả lời tốt nên có **kết quả, điều đã biết, tác động, lựa chọn và thời điểm cập nhật**, không chỉ một ngày dự báo thiếu điều kiện.
+When changes strike, stakeholders usually ask "When will it finish?" and "What is affected?". Strong answers include **outcomes, known facts, impact, options, and next check-in time**, not an unconditional date promise.
 
-### 15.1. Mẫu thông điệp thay đổi phạm vi
+### 15.1. Scope-Change Communication Template
 
 ~~~text
 SPRINT GOAL:
-THÔNG TIN MỚI / BẰNG CHỨNG:
-PHẠM VI HOẶC RỦI RO BỊ ẢNH HƯỞNG:
-NHỮNG PHẦN ĐÃ ĐẠT DEFINITION OF DONE:
-NHỮNG PHẦN CÒN CHƯA ĐẠT:
+NEW INFORMATION / EVIDENCE:
+AFFECTED SCOPE OR RISKS:
+PARTS MEETING DEFINITION OF DONE:
+PARTS NOT YET MET:
 
-PHƯƠNG ÁN:
-- Giữ mục tiêu, điều chỉnh cách thực hiện:
-- Giữ mục tiêu, thương lượng dời hạng mục bổ sung:
-- Điều kiện hoặc nghĩa vụ không được bỏ:
+OPTIONS:
+- Keep goal, adapt implementation approach:
+- Keep goal, negotiate deferring secondary item:
+- Non-negotiable conditions or obligations:
 
-QUYẾT ĐỊNH VÀ NGƯỜI CÓ QUYỀN CHỐT:
-DỰ BÁO CÓ ĐIỀU KIỆN:
-RỦI RO CÒN MỞ / PHỤ THUỘC:
-THỜI ĐIỂM XEM LẠI / KÊNH THÔNG BÁO:
+DECISION AND ACCOUNTABLE OWNER:
+CONDITIONAL FORECAST:
+OPEN RISKS / DEPENDENCIES:
+NEXT CHECKPOINT / CHANNEL:
 ~~~
 
-Mẫu này chỉ là gợi ý, **không phải artifact bắt buộc của Scrum**. Với một thay đổi rất nhỏ, cập nhật Sprint Backlog và trao đổi trực tiếp có thể đủ. Với sự cố, ràng buộc pháp lý hoặc cam kết đối tác, cần kênh chính thức phù hợp.
+This template is solely a suggestion, **not a mandatory Scrum artifact**. For minor shifts, updating the Sprint Backlog and talking directly may suffice. For incidents, legal rules, or partner commitments, use appropriate formal channels.
 
-### 15.2. Ví dụ truyền đạt ngắn gọn
+### 15.2. Concise Communication Example
 
-> “Sprint Goal đăng ký workshop đáng tin cậy vẫn còn giá trị. Kiểm thử ngày thứ năm phát hiện lỗi tranh chỗ cuối, vì vậy nhóm đang ưu tiên khắc phục và kiểm chứng. Tính năng email có nguy cơ chưa đạt DoD trong Sprint này; Product Owner và Developers đã thống nhất xem xét dời phần email nếu không ảnh hưởng cam kết bắt buộc. Chúng tôi sẽ cập nhật kết quả kiểm thử và phạm vi hoàn chỉnh vào Sprint Review, không tuyên bố email đã Done khi chưa kiểm chứng.”
+> "Our Sprint Goal for reliable workshop registration remains valuable. Testing on day five caught a last-seat race condition, so the team is prioritizing fixing and verifying that path. Email confirmation risks missing the DoD this Sprint; the Product Owner and Developers agreed to consider deferring email if no mandatory commitment is broken. We will share test results and final completed scope at Sprint Review without claiming email is Done until verified."
 
-Thông điệp giúp người nghe thấy **quyết định có căn cứ và trách nhiệm chất lượng**, không phải lời biện hộ vì trễ kế hoạch.
+This message shows **grounded decisions and quality accountability**, not excuses for a slipped plan.
 
-### 15.3. Đo lường nhưng không chạy theo số lượng
+### 15.3. Measure Without Chasing Raw Counts
 
-Có thể dùng:
+Helpful measures:
 
-- **Work item age** của các PBI đang thực hiện để phát hiện việc bị chặn.
-- **Cycle time và throughput** theo định nghĩa Done nhất quán để xem dòng công việc.
-- **Lỗi sau phát hành và công việc làm lại** để đánh giá chất lượng.
-- **Tỷ lệ hạng mục đạt DoD** và nguyên nhân chưa hoàn tất để cải thiện cách chia nhỏ.
-- **Kết quả người dùng** để biết Increment có tạo giá trị hay không.
-- **Thời gian chờ phụ thuộc và số lần công việc bị ngắt** để thấy rào cản hệ thống.
+- **Work item age** of active PBIs to spot stalled work.
+- **Cycle time and throughput** under a consistent Done definition to watch flow.
+- **Post-release defects and rework** to evaluate quality.
+- **DoD completion rate** and non-completion reasons to sharpen slicing.
+- **User outcomes** to verify whether Increments create value.
+- **Dependency wait time and interruption frequency** to surface systemic barriers.
 
-Không nên dùng story point, velocity hoặc số PBI hoàn thành làm chỉ tiêu thưởng phạt cho từng người. Những cách đo đó dễ khiến nhóm đánh dấu Done thiếu kiểm chứng, chia việc giả hoặc giấu rủi ro. Số liệu phải **giúp kiểm tra và thích ứng**, không thay thế Sprint Goal và chất lượng.
+Never use story points, velocity, or completed PBI counts as individual bonus/penalty targets. Those metrics push teams toward unverified Done marks, artificial splitting, and hiding risks. Metrics must **power inspection and adaptation**, not replace the Sprint Goal and quality.
 
-## 16. Những hiểu lầm và sai lầm thường gặp
+## 16. Common Misconceptions and Mistakes
 
-| Hiểu lầm | Hậu quả | Cách hiểu đúng |
+| Misconception | Consequence | Accurate understanding |
 | --- | --- | --- |
-| “Sprint đã bắt đầu thì cấm mọi thay đổi” | Nhóm bỏ qua thông tin mới, phản hồi chậm | Có thể làm rõ và thương lượng phạm vi khi học thêm, nhưng giữ Sprint Goal và chất lượng |
-| “Stakeholder có yêu cầu mới thì phải thêm ngay vào Sprint” | Sprint Goal mất tập trung, WIP tăng | Product Owner đánh giá giá trị và thứ tự; Developers nêu tác động |
-| “Sprint Goal là hoàn thành 100% PBI đã chọn” | Mục tiêu bị đồng nhất với danh sách việc | Sprint Goal diễn đạt kết quả tập trung; phạm vi là công cụ đạt mục tiêu |
-| “Không đủ điểm dự kiến thì cần hủy Sprint” | Dùng hủy Sprint để che sai lệch dự báo | Hủy chỉ khi Sprint Goal lỗi thời, do Product Owner quyết |
-| “Scrum Master hoặc trưởng bộ phận có thể tự hủy Sprint” | Sai thẩm quyền Scrum | Chỉ Product Owner có thẩm quyền hủy Sprint |
-| “Để giữ lịch, có thể bỏ kiểm thử” | Increment không đủ chất lượng, tăng lỗi người dùng | Chất lượng không được suy giảm; làm rõ hoặc dời phạm vi tùy chọn |
-| “Code xong 90% thì tính Done 90%” | Báo cáo sai khả năng giao giá trị | PBI chỉ góp vào Increment khi đáp ứng DoD |
-| “Sprint chưa hoàn tất thì kéo dài thêm vài ngày” | Mất timebox và nhịp kiểm tra | Sprint kết thúc đúng thời hạn; xử lý công việc chưa Done minh bạch |
-| “PBI chưa Done mặc định sang Sprint kế tiếp” | Tạo ưu tiên và cam kết giả | Đưa về Product Backlog để Product Owner và nhóm xem xét lại |
-| “Sprint Review là buổi ký duyệt những gì nhóm code được” | Che việc chưa Done, thiếu phản hồi | Review đánh giá Increment và điều chỉnh hướng đi; không thay DoD |
-| “Có sự cố là phải hủy Sprint” | Nhầm ảnh hưởng năng lực với mục tiêu lỗi thời | Phản ứng sự cố; chỉ cân nhắc hủy nếu Sprint Goal thực sự lỗi thời |
-| “Hủy Sprint thì xóa toàn bộ mã và quên công việc cũ” | Mất giá trị đã hoàn tất, tăng rủi ro dữ liệu | Kiểm kê Increment đạt DoD, bảo vệ trạng thái, xem lại backlog |
-| “Đổi Sprint Goal liên tục để báo cáo luôn thành công” | Không còn mục tiêu tập trung hoặc cam kết đáng tin | Giữ định hướng trong Sprint; nếu mục tiêu lỗi thời, Product Owner cân nhắc hủy |
-| “Cứ đưa phần dở vào demo rồi xin stakeholder chấp thuận” | Trình bày chưa đạt DoD như Increment | Minh bạch phần chưa xong mà không gọi là sản phẩm hoàn chỉnh |
-| “Càng hủy Sprint nhiều càng Agile” | Nhịp làm việc thiếu ổn định, tổn thất phối hợp | Thích ứng dựa trên bằng chứng; hủy khi có điều kiện đúng, không xem hủy là mục tiêu |
+| "Once a Sprint starts, zero change is allowed" | Team ignores new insight, reacts slowly | Scope can be clarified and negotiated as more is learned, keeping Sprint Goal and quality intact |
+| "Any stakeholder request must enter the Sprint immediately" | Sprint Goal loses focus, WIP spikes | Product Owner evaluates value and order; Developers assess impact |
+| "Sprint Goal means completing 100% of selected PBIs" | Confuses goal with task list | Sprint Goal states a focused outcome; scope is a means toward it |
+| "Missing planned points requires cancelling the Sprint" | Uses cancellation to hide forecast variance | Cancel only when Sprint Goal becomes obsolete, decided by Product Owner |
+| "Scrum Master or department head can cancel a Sprint" | Violates Scrum authority | Only the Product Owner holds authority to cancel a Sprint |
+| "To hit dates, skip testing" | Increments lack quality; user bugs rise | Quality must not decrease; clarify or defer optional scope |
+| "90% coded equals 90% Done" | Misrepresents value delivery | A PBI contributes to an Increment only when meeting the DoD |
+| "Unfinished Sprint means extending by a few days" | Destroys timebox and inspection rhythm | End Sprint on schedule; handle unfinished work transparently |
+| "Undone PBIs auto-roll to the next Sprint" | Creates stale priorities and fake commitments | Return to Product Backlog for Product Owner and team review |
+| "Sprint Review is signing off whatever was coded" | Hides incomplete work; misses feedback | Review inspects Increments and adapts direction; never replaces DoD |
+| "Any incident forces Sprint cancellation" | Confuses capacity hit with obsolete goal | Respond to incident; weigh cancellation only if Sprint Goal truly turned obsolete |
+| "Cancelling a Sprint deletes all code and forgets old work" | Wastes finished value; risks data | Inventory DoD Increments, secure system state, revisit backlog |
+| "Change the Sprint Goal constantly to always report success" | Destroys focus and credible commitments | Protect direction inside Sprint; if obsolete, Product Owner weighs cancellation |
+| "Demo half-baked work and ask stakeholders to approve" | Presents non-DoD work as an Increment | Keep incomplete status clear without calling it finished product |
+| "More cancelled Sprints means more Agile" | Unstable rhythm, high coordination loss | Adapt from evidence; cancel only when conditions truly apply, never as a goal |
 
-## 17. Quy trình phản ứng ngắn cho Scrum Team
+## 17. Short Response Protocol for Scrum Teams
 
-Để dễ nhớ, có thể dùng **sáu câu hỏi** trong mọi tình huống thay đổi hoặc công việc không hoàn tất:
+To remember easily, apply **six questions** whenever change hits or work stays unfinished:
 
-1. **Sự thật mới là gì?** Phân biệt bằng chứng và suy đoán.
-2. **Sprint Goal còn giá trị không?** Đừng nhầm khó đạt với lỗi thời.
-3. **Điều gì bắt buộc phải đúng để đạt DoD và giữ an toàn?** Không đánh đổi chất lượng để giữ lịch.
-4. **Ai có quyền quyết việc nào?** Product Owner về giá trị, thứ tự backlog và hủy Sprint; Developers về kế hoạch Sprint; Scrum Master giúp vận dụng Scrum hiệu quả.
-5. **Phạm vi, phụ thuộc và dự báo cần điều chỉnh gì?** Thương lượng rõ và thông báo sớm.
-6. **Chúng ta sẽ kiểm tra lại bằng chứng nào và khi nào?** Dùng Increment, phản hồi và dữ liệu dòng công việc để thích ứng.
+1. **What is the new fact?** Separate evidence from guesses.
+2. **Is the Sprint Goal still valuable?** Never confuse hard-to-reach with obsolete.
+3. **What must hold true to meet DoD and stay safe?** Never trade quality for schedule.
+4. **Who holds authority over each decision?** Product Owner for value, backlog order, and Sprint cancellation; Developers for Sprint plan; Scrum Master for Scrum effectiveness.
+5. **What scope, dependencies, and forecasts need updating?** Negotiate clearly and inform early.
+6. **What evidence will we re-check and when?** Use Increments, feedback, and workflow data to adapt.
 
-### Checklist lựa chọn hành động
+### Action-Selection Checklist
 
 ~~~text
-[ ] Đã làm rõ thông tin mới và tác động tới người dùng
-[ ] Đã xác nhận Sprint Goal còn giá trị hay đã lỗi thời
-[ ] Đã xác định ràng buộc bảo mật, chất lượng và DoD cần giữ
-[ ] Developers đã kiểm tra Sprint Backlog và phần công việc còn lại
-[ ] Product Owner đã tham gia khi cần thương lượng phạm vi/ưu tiên
-[ ] Rủi ro khẩn đã được xử lý theo quy trình phù hợp
-[ ] Những phần chưa Done không được tính là Increment
-[ ] Nếu Sprint kết thúc, công việc chưa Done được đưa về Product Backlog để xem xét
-[ ] Chỉ Product Owner quyết định hủy nếu Sprint Goal lỗi thời
-[ ] Các bên chịu ảnh hưởng đã nhận được thông tin và dự báo có điều kiện
-[ ] Có thời điểm kiểm tra lại và cơ hội cải tiến cách làm
+[ ] Clarified new information and user impact
+[ ] Confirmed whether Sprint Goal remains valuable or turned obsolete
+[ ] Identified security, quality, and DoD constraints to uphold
+[ ] Developers inspected Sprint Backlog and remaining work
+[ ] Product Owner engaged where scope or priority negotiation is needed
+[ ] Urgent risks handled under appropriate incident protocol
+[ ] Undone work excluded from Increment claims
+[ ] If Sprint ended, undone work returned to Product Backlog for review
+[ ] Only Product Owner decided cancellation if Sprint Goal became obsolete
+[ ] Affected parties received transparent updates and conditional forecasts
+[ ] Set check-in point and opportunity to improve ways of working
 ~~~
 
-Checklist là **công cụ ghi nhớ**, không phải luật bổ sung của Scrum. Hành động cần tương xứng với rủi ro và hoàn cảnh thực tế.
+The checklist is a **memory aid**, not an extra Scrum rule. Actions should fit actual risk and context.
 
-## 18. Bài tập thực hành: quyết định trong Sprint
+## 18. Practice Exercise: Decisions Inside a Sprint
 
-Một Scrum Team làm Sprint hai tuần cho nền tảng học tập. **Sprint Goal:** “Học viên hoàn thành một bài có thể tiếp tục sang bài phù hợp tiếp theo và tiến độ được lưu đáng tin cậy.”
+A Scrum Team runs a two-week Sprint for a learning platform. **Sprint Goal:** "Learners finishing a lesson can move to the appropriate next lesson with progress saved reliably."
 
-Nhóm đã chọn các PBI:
+Selected PBIs:
 
-| Mã | PBI | Trạng thái vào ngày thứ bảy |
+| ID | PBI | Status on day seven |
 | --- | --- | --- |
-| A | Nút “Học bài tiếp theo” | Đã tích hợp và kiểm thử đạt DoD |
-| B | Lưu tiến độ khi mạng gián đoạn | Đang sửa lỗi trùng trạng thái |
-| C | Thông báo nhắc học hằng ngày | Đã code, chưa kiểm thử quyền riêng tư |
-| D | Bảng thống kê tiến độ | Chưa bắt đầu |
+| A | "Next Lesson" button | Integrated and verified per DoD |
+| B | Save progress during network drops | Fixing duplicate-state bug |
+| C | Daily study reminder notification | Coded, missing privacy checks |
+| D | Progress analytics dashboard | Not started |
 
-Trong ngày thứ bảy xuất hiện bốn thông tin:
+On day seven, four items surface:
 
-1. Một stakeholder muốn ưu tiên bảng xếp hạng điểm của học viên thay cho mọi hạng mục còn lại.
-2. Dữ liệu thử nghiệm cho thấy lỗi mất tiến độ của B ảnh hưởng đáng kể tới học viên.
-3. Tổ chức thông báo sẽ **ngừng hỗ trợ nền tảng học tập hiện tại**, chuyển toàn bộ người dùng sang sản phẩm khác và mục tiêu lưu tiến độ trên nền tảng cũ không còn sử dụng.
-4. Một quản lý đề nghị “bỏ kiểm thử quyền riêng tư của C cho kịp thời hạn”.
+1. A stakeholder wants to prioritize a learner leaderboard ahead of everything remaining.
+2. Test data shows B's progress-loss bug impacts learners significantly.
+3. The organization announces it will **discontinue the current learning platform**, migrating all users to another product, leaving progress saving on the old platform unused.
+4. A manager suggests "skipping privacy tests on C to hit the deadline."
 
-### Yêu cầu
+### Tasks
 
-Với từng thông tin, hãy trả lời:
+For each item, answer:
 
-1. Sprint Goal có còn giá trị không? Bạn cần thêm bằng chứng nào?
-2. Đây là thay đổi phạm vi, rủi ro chất lượng, hay trường hợp có thể hủy Sprint?
-3. Product Owner, Developers và Scrum Master làm gì, ai có quyền chốt?
-4. Những PBI nào đã có thể là Increment và những PBI nào chưa Done?
-5. Nếu Sprint kết thúc bình thường vào ngày thứ mười mà B, C, D vẫn chưa đạt DoD, chúng sẽ được xử lý thế nào?
-6. Nếu Product Owner hủy Sprint vì mục tiêu lỗi thời, cần làm gì với A, B, C, D và những dữ liệu đã thay đổi?
-7. Bạn sẽ nói gì với stakeholder để vừa minh bạch vừa không tạo cam kết sai?
+1. Does the Sprint Goal remain valuable? What additional evidence do you need?
+2. Is this a scope adjustment, a quality risk, or a candidate for Sprint cancellation?
+3. What do the Product Owner, Developers, and Scrum Master do, and who makes the final call?
+4. Which PBIs already qualify as Increments and which are not Done?
+5. If the Sprint ends normally on day ten with B, C, and D still short of DoD, how are they handled?
+6. If the Product Owner cancels the Sprint due to an obsolete goal, what happens to A, B, C, D, and already-modified data?
+7. How would you brief stakeholders to stay transparent without creating false commitments?
 
-### Gợi ý hướng giải
+### Suggested Approach
 
-**Thông tin 1:** Yêu cầu bảng xếp hạng mới không tự làm Sprint Goal lỗi thời. Product Owner đánh giá giá trị và thứ tự Product Backlog; Developers nêu tác động tới Sprint Goal. Có thể để đề xuất cho giai đoạn sau nếu chưa cấp bách thật.
+**Item 1:** The leaderboard request does not automatically make the Sprint Goal obsolete. The Product Owner weighs value and Product Backlog order; Developers state Sprint Goal impact. Deferring it for later consideration makes sense unless genuinely urgent.
 
-**Thông tin 2:** Lỗi B ảnh hưởng trực tiếp tới Sprint Goal “tiến độ được lưu đáng tin cậy”. Nhóm ưu tiên kiểm chứng và sửa lỗi; cân nhắc dời D hoặc C nếu đó là phạm vi tùy chọn và không vi phạm điều kiện cốt lõi.
+**Item 2:** Bug B directly threatens the Sprint Goal ("progress saved reliably"). Prioritize verifying and fixing it; consider deferring D or C if optional and free of core obligations.
 
-**Thông tin 3:** Nếu quyết định chính thức khiến mục tiêu trên nền tảng cũ không còn giá trị, đây là **ứng viên thực sự cho hủy Sprint**. Product Owner có thẩm quyền quyết định, sau khi làm rõ bối cảnh và tác động. Không tự kết luận chỉ từ một tin đồn chưa được xác nhận.
+**Item 3:** If the formal decision strips all value from the goal on the legacy platform, this is a **legitimate candidate for Sprint cancellation**. The Product Owner holds decision authority after confirming context and impacts — never act on unverified rumor alone.
 
-**Thông tin 4:** Không được tự hạ yêu cầu chất lượng hoặc quyền riêng tư. C **chưa đạt DoD**; nhóm có thể điều chỉnh phạm vi hoặc thời điểm, không giả vờ phần này hoàn chỉnh.
+**Item 4:** Never relax quality or privacy requirements. C **misses the DoD**; adapt scope or timing instead of pretending C is finished.
 
-**Nếu Sprint kết thúc bình thường:** A là phần hoàn chỉnh nếu đã đáp ứng DoD. B, C, D chưa Done, không được tính là Increment và trở về Product Backlog để xem xét lại; không có quy tắc bắt buộc chúng phải vào Sprint tiếp.
+**If the Sprint finishes normally:** A counts as finished if it satisfied the DoD. B, C, and D remain undone, form no Increment, and return to the Product Backlog for reconsideration with no rule forcing them into the next Sprint.
 
-**Nếu Sprint bị hủy:** Product Owner công bố lý do mục tiêu lỗi thời. Developers giữ minh bạch A đã Done, xử lý trạng thái an toàn của công việc B/C đang dang dở; Product Owner xem lại tất cả hạng mục theo định hướng sản phẩm mới. Việc xử lý dữ liệu và nghĩa vụ quyền riêng tư vẫn phải tuân thủ dù Sprint bị hủy.
+**If the Sprint is cancelled:** The Product Owner communicates why the goal became obsolete. Developers keep A's Done status clear and leave ongoing B/C work in a safe state; the Product Owner re-evaluates all items under the new product direction. Data handling and privacy obligations still hold even when a Sprint is cancelled.
 
-Một câu trả lời tốt nêu rõ **tại sao**, **ai có trách nhiệm**, **điều gì đã đạt DoD** và **sự thật nào làm thay đổi quyết định**, chứ không chỉ chọn “hủy” hay “không hủy”.
+A strong response explains **why**, **who is accountable**, **what met DoD**, and **which facts drive the decision**, rather than simply picking "cancel" or "don't cancel."
 
-## 19. Ghi nhớ và tự kiểm tra
+## 19. Takeaways and Self-Check
 
-Ba nguyên tắc cần giữ là:
+Three principles to remember:
 
-1. **Thay đổi trong Sprint được xử lý bằng minh bạch và thích ứng:** Developers có thể điều chỉnh kế hoạch, làm rõ và thương lượng phạm vi với Product Owner khi học thêm, miễn Sprint Goal không bị làm nguy hại và chất lượng không giảm.
-2. **Công việc chưa đạt Definition of Done không phải Increment hoàn chỉnh:** Khi Sprint kết thúc, phần chưa Done được xem xét lại trong Product Backlog, không tự động được tính thành kết quả hoặc chuyển thẳng sang Sprint sau.
-3. **Chỉ Product Owner có thẩm quyền hủy Sprint, và điều kiện cốt lõi là Sprint Goal trở nên lỗi thời:** Trễ tiến độ, PBI lớn hơn dự kiến hoặc xuất hiện yêu cầu mới không tự đủ để hủy.
+1. **Changes during a Sprint are handled through transparency and adaptation:** Developers can adjust their plan, and clarify or negotiate scope with the Product Owner as more is learned, as long as the Sprint Goal is not endangered and quality does not decrease.
+2. **Work missing the Definition of Done is not a finished Increment:** At Sprint end, undone work is reconsidered in the Product Backlog rather than counted as results or automatically pushed into the next Sprint.
+3. **Only the Product Owner holds authority to cancel a Sprint, centered on an obsolete Sprint Goal:** Schedule delays, oversized PBIs, or new requests do not by themselves justify cancellation.
 
-Tự kiểm tra:
+Self-check:
 
-1. Sprint Goal khác các PBI được chọn và kế hoạch trong Sprint Backlog thế nào?
-2. Những thay đổi nào được phép trong Sprint và hai ràng buộc cốt lõi không được vi phạm là gì?
-3. Ai chịu trách nhiệm quản lý Sprint Backlog? Ai chịu trách nhiệm thứ tự Product Backlog?
-4. Nếu một lỗi bảo mật khẩn xảy ra giữa Sprint, nhóm có phải đợi Sprint Planning tiếp theo mới được xử lý không?
-5. Vì sao “đã code xong nhưng chưa qua kiểm thử bắt buộc” không được coi là Done?
-6. Điều gì xảy ra với PBI chưa hoàn tất khi Sprint kết thúc đúng timebox?
-7. Tại sao không được mặc định chuyển toàn bộ công việc dở sang Sprint kế tiếp?
-8. Phân biệt “Sprint Goal khó đạt” và “Sprint Goal lỗi thời” bằng một ví dụ.
-9. Ai có thẩm quyền hủy Sprint và Scrum Master đóng vai trò gì trong quyết định?
-10. Một Increment đã đạt DoD có bị mất trạng thái hoàn chỉnh chỉ vì Sprint bị hủy không?
-11. Sprint Review và Sprint Retrospective giúp nhóm học được gì từ thay đổi và công việc dở dang?
-12. Bạn sẽ thông báo với stakeholder ra sao khi phải dời phạm vi nhưng vẫn bảo vệ chất lượng và mục tiêu?
+1. How does the Sprint Goal differ from selected PBIs and the delivery plan in the Sprint Backlog?
+2. Which changes are permitted during a Sprint, and what two core boundaries must hold?
+3. Who is accountable for managing the Sprint Backlog? Who is accountable for Product Backlog ordering?
+4. If an urgent security flaw surfaces mid-Sprint, must the team wait until next Sprint Planning to fix it?
+5. Why does "coding finished, missing mandatory tests" fail to count as Done?
+6. What happens to unfinished PBIs when a Sprint reaches its timebox?
+7. Why should undone work not roll blindly into the next Sprint?
+8. Distinguish a "hard Sprint Goal" from an "obsolete Sprint Goal" with an example.
+9. Who has authority to cancel a Sprint, and what role does the Scrum Master play in that decision?
+10. Does an Increment meeting the DoD lose its completed state simply because a Sprint gets cancelled?
+11. What do Sprint Review and Sprint Retrospective help a team learn from changes and unfinished work?
+12. How do you inform stakeholders when deferring scope while protecting quality and the goal?
 
-Trước khi quyết định **giữ kế hoạch, điều chỉnh phạm vi, xử lý công việc dở hay hủy Sprint**, hãy hỏi: **“Sprint Goal còn tạo giá trị không, phần mềm nào thực sự đã đạt Definition of Done, và ai có thẩm quyền quyết định bước tiếp theo?”** Ba câu hỏi đó giúp Scrum Team thích ứng trước thay đổi mà vẫn đáng tin cậy, tập trung và có trách nhiệm với người dùng.
+Before deciding **to hold the plan, adapt scope, handle unfinished work, or cancel a Sprint**, ask: **"Does the Sprint Goal still create value, what software genuinely meets the Definition of Done, and who holds authority over the next decision?"** Those three questions help a Scrum Team adapt to change while staying reliable, focused, and accountable to users.

@@ -1,58 +1,58 @@
-# Thiết kế target `clean`, kiểm tra và phát hành có thể chạy độc lập trong Apache Ant
+# Designing Clean, Check, and Release Targets That Can Run Independently in Apache Ant
 
-Trong Apache Ant, `target` là đơn vị tổ chức các bước của quy trình build. Một buildfile dễ sử dụng thường cung cấp một số target đầu vào rõ ràng: target dọn sản phẩm build cũ, target kiểm tra mã nguồn và target tạo bản phát hành. Người dùng có thể gọi từng target trực tiếp từ dòng lệnh, còn Ant tự chạy các target phụ thuộc theo đúng thứ tự.
+In Apache Ant, `target` is the unit for organizing steps of the build process. An easy-to-use buildfile typically provides a few clear entry-point targets: a target to clean old build artifacts, a target to check source code, and a target to create a release. Users can invoke each target directly from the command line, while Ant automatically runs dependent targets in the proper order.
 
-“Chạy độc lập” ở đây có nghĩa là người dùng có thể chọn target làm điểm bắt đầu, ví dụ `ant clean`, `ant check` hoặc `ant release`. Một target vẫn có thể khai báo `depends` để bảo đảm các bước chuẩn bị cần thiết được thực hiện. Thiết kế tốt giúp target có hợp đồng rõ ràng, không phụ thuộc vào việc người dùng đã vô tình chạy một target khác trước đó.
+"Running independently" here means that a user can choose a target as a starting point—such as `ant clean`, `ant check`, or `ant release`. A target can still declare `depends` to ensure required preparation steps are executed. Good design gives targets a clear contract that does not rely on whether the user happened to run some other target beforehand.
 
-## 1. Mục tiêu khi thiết kế các target
+## 1. Goals when designing targets
 
-Một buildfile có thể được gọi từ IDE, CI server, terminal của lập trình viên hoặc một script phát hành. Các điểm gọi này cần có hành vi dự đoán được. Khi thiết kế target, hãy xác định rõ:
+A buildfile may be invoked from an IDE, a CI server, a developer's terminal, or a release script. These entry points need predictable behavior. When designing targets, define clearly:
 
-- **Nhiệm vụ:** target dọn gì, kiểm tra điều gì hoặc tạo ra sản phẩm nào?
-- **Đầu vào:** target cần mã nguồn, thư viện, cấu hình hay sản phẩm từ bước trước nào?
-- **Đầu ra:** target tạo file ở đâu và tên file là gì?
-- **Điều kiện tiên quyết:** những target nào phải chạy trước?
-- **Tác động:** target có xóa dữ liệu, ghi đè file hay gửi sản phẩm ra hệ thống bên ngoài không?
+- **Task:** what does the target clean, verify, or produce?
+- **Inputs:** which sources, libraries, configs, or prior-step artifacts does the target need?
+- **Outputs:** where does the target write files and what are their names?
+- **Prerequisites:** which targets must run first?
+- **Impact:** does the target delete data, overwrite files, or send artifacts to external systems?
 
-Có thể chia các target thành ba nhóm:
+Targets can be grouped into three categories:
 
-| Nhóm | Ví dụ | Trách nhiệm |
+| Group | Examples | Responsibility |
 |---|---|---|
-| Target thao tác nền tảng | `init`, `compile`, `test`, `package` | Thực hiện một công đoạn cụ thể |
-| Target điểm vào/kiểm tra | `check`, `verify` | Gom các bước cần thiết thành một lệnh dễ gọi |
-| Target quản lý sản phẩm | `clean`, `release`, `clean-release` | Dọn sản phẩm sinh ra hoặc chuẩn bị đầu ra phát hành |
+| Core operational targets | `init`, `compile`, `test`, `package` | Perform a specific stage |
+| Entry-point / verification targets | `check`, `verify` | Group required checks into an easy-to-call command |
+| Artifact-management targets | `clean`, `release`, `clean-release` | Clean generated outputs or prepare release outputs |
 
-Các tên trên là quy ước do dự án chọn. Ant không bắt buộc phải đặt tên target theo một bộ tên cố định.
+The names above are conventions chosen by the project. Ant does not force targets to follow a fixed set of names.
 
-## 2. Target có thể được gọi trực tiếp và vẫn có dependency
+## 2. Targets can be invoked directly while still having dependencies
 
-Khi chạy:
+When running:
 
 ```bash
 ant check
 ```
 
-Ant tìm target `check`, chạy các target trong thuộc tính `depends` trước, rồi mới thực hiện nội dung của `check`. Vì vậy, target `check` có thể là điểm vào độc lập dù bản thân nó chỉ gom các bước kiểm tra khác.
+Ant finds target `check`, runs the targets listed in its `depends` attribute first, and then executes the body of `check`. Therefore, target `check` can serve as an independent entry point even if it only gathers other verification steps.
 
-Ví dụ:
+Example:
 
 ```xml
 <target name="compile" depends="init">
-    <!-- Biên dịch mã nguồn chính -->
+    <!-- Compile main source code -->
 </target>
 
 <target name="test" depends="compile">
-    <!-- Biên dịch và chạy kiểm thử -->
+    <!-- Compile and run tests -->
 </target>
 
 <target name="check" depends="test"
-        description="Biên dịch và chạy các kiểm thử">
+        description="Compile and run tests">
 </target>
 ```
 
-Người dùng chỉ cần gọi `ant check`. Ant tự đi theo chuỗi `init` → `compile` → `test` → `check`. Không cần yêu cầu người dùng chạy thủ công từng target theo đúng thứ tự.
+Users only need to invoke `ant check`. Ant automatically follows the chain `init` → `compile` → `test` → `check`. Users do not need to be instructed to manually run each target in the right order.
 
-Các dependency được khai báo bằng tên target, phân cách bởi dấu phẩy. Ví dụ `depends="check,package"` có nghĩa là chạy `check` và `package` trước target hiện tại. Với một lần gọi Ant, mỗi target trong đồ thị dependency chỉ được thực thi một lần, kể cả khi nhiều nhánh cùng phụ thuộc vào nó.
+Dependencies are declared by target name, separated by commas. For example, `depends="check,package"` means running `check` and `package` before the current target. Within a single Ant invocation, each target in the dependency graph executes once, even when multiple branches depend on it.
 
 ```mermaid
 flowchart TD
@@ -68,43 +68,43 @@ flowchart TD
     R --> CR
 ```
 
-Sơ đồ thể hiện các target tiền đề nằm trước target phụ thuộc. `clean` là nhánh riêng; `clean-release` chủ động yêu cầu dọn trước rồi mới phát hành.
+The diagram shows prerequisite targets placed ahead of dependent targets. `clean` is a separate branch; `clean-release` explicitly requests cleaning first and then releasing.
 
-## 3. Thiết kế target `clean`
+## 3. Designing the `clean` target
 
-`clean` chịu trách nhiệm xóa các sản phẩm được tạo ra trong quá trình build, chẳng hạn thư mục class đã biên dịch, file JAR và thư mục staging. Nó thường không cần dependency vào `compile`, `test` hay `package`.
+`clean` is responsible for deleting artifacts generated during the build, such as compiled class directories, JAR files, and staging directories. It usually does not need dependencies on `compile`, `test`, or `package`.
 
 ```xml
 <property name="build.dir" location="build"/>
 
-<target name="clean" description="Xóa các sản phẩm build được sinh tự động">
+<target name="clean" description="Remove automatically generated build outputs">
     <delete dir="${build.dir}"/>
 </target>
 ```
 
-Với cấu hình này, lệnh:
+With this configuration, the command:
 
 ```bash
 ant clean
 ```
 
-sẽ xóa thư mục `build`. Nếu thư mục chưa tồn tại, task `delete` vẫn có thể hoàn tất bình thường.
+deletes the `build` directory. If the directory does not exist yet, the `delete` task still completes normally.
 
-Khi thiết kế `clean`, cần tuân thủ một số nguyên tắc:
+When designing `clean`, follow these principles:
 
-- Chỉ xóa thư mục hoặc file mà buildfile sở hữu và có thể tạo lại.
-- Dùng property cho thư mục đầu ra để vị trí xóa nhất quán với vị trí ghi sản phẩm.
-- Không xóa `src`, `lib`, file cấu hình do người dùng quản lý hoặc dữ liệu môi trường.
-- Không đặt `clean` làm dependency mặc định của `compile`, `check` hay `release`; nếu làm vậy, mọi lần build đều xóa đầu ra trước khi làm việc và mất lợi ích incremental build.
-- Nếu cần bản phát hành từ trạng thái sạch, cung cấp một target riêng như `clean-release` hoặc hướng dẫn gọi `ant clean release`.
+- Delete only directories or files that the buildfile owns and can regenerate.
+- Use properties for output directories so the deletion location stays consistent with where artifacts are written.
+- Do not delete `src`, `lib`, user-managed config files, or environment data.
+- Do not make `clean` a default dependency of `compile`, `check`, or `release`; doing so causes every build to delete outputs before working and loses the benefits of incremental builds.
+- If a release from a clean state is needed, provide a separate target such as `clean-release` or instruct users to run `ant clean release`.
 
-`clean` nên có thể chạy lặp lại. Việc gọi `ant clean` hai lần liên tiếp không nên gây lỗi chỉ vì thư mục đầu ra đã bị xóa ở lần đầu.
+`clean` should be repeatable. Running `ant clean` twice in a row should not fail simply because the output directory was already deleted on the first run.
 
-## 4. Thiết kế target kiểm tra
+## 4. Designing verification targets
 
-Target kiểm tra thường là điểm vào mà lập trình viên và CI gọi thường xuyên. Nó có thể gom các bước biên dịch, biên dịch test, chạy unit test, kiểm tra định dạng hoặc kiểm tra tĩnh.
+A verification target is often an entry point invoked frequently by developers and CI. It can combine compilation, test compilation, unit test execution, formatting checks, or static analysis.
 
-Không nên để `check` giả định rằng một target khác đã được người dùng chạy trong terminal trước đó. Hãy khai báo toàn bộ điều kiện tiên quyết bằng `depends`:
+Do not let `check` assume that the user already ran another target in the terminal beforehand. Declare all prerequisites with `depends`:
 
 ```xml
 <target name="init">
@@ -127,21 +127,21 @@ Không nên để `check` giả định rằng một target khác đã được 
 </target>
 
 <target name="test" depends="test-compile">
-    <!-- Chạy test runner -->
+    <!-- Run test runner -->
 </target>
 
 <target name="check" depends="test"
-        description="Biên dịch và chạy kiểm thử"/>
+        description="Compile and run tests"/>
 ```
 
-Ở đây, `check` là target tổng hợp. Nó không cần có task trực tiếp nếu các target tiền đề đã thực hiện toàn bộ công việc. Khi dự án có thêm kiểm tra tĩnh, có thể bổ sung target `static-check` và đưa nó vào danh sách dependency của `check`.
+Here, `check` is a composite target. It needs no direct tasks if its prerequisite targets already perform all the work. When the project adds static analysis, you can add a `static-check` target and include it in `check`'s dependency list.
 
 ```xml
 <target name="check" depends="static-check,test"
-        description="Chạy kiểm tra tĩnh và kiểm thử"/>
+        description="Run static checks and tests"/>
 ```
 
-Các target kiểm tra nên trả về trạng thái thất bại khi phát hiện lỗi. Ví dụ, nếu dùng task `java` để chạy một test runner trong tiến trình riêng, hãy bật `failonerror="true"` để lỗi của tiến trình con làm build thất bại:
+Verification targets should return a failure status when errors are detected. For example, if using the `java` task to run a test runner in a separate process, enable `failonerror="true"` so a child process error fails the build:
 
 ```xml
 <target name="test" depends="test-compile">
@@ -154,16 +154,16 @@ Các target kiểm tra nên trả về trạng thái thất bại khi phát hi�
 </target>
 ```
 
-Ví dụ này sử dụng JUnit 4.13.2 và Hamcrest 1.3 được đặt trong thư mục `lib`. Nếu dự án dùng framework kiểm thử khác, thay phần thực thi test runner bằng task hoặc lệnh phù hợp, nhưng vẫn giữ nguyên hợp đồng: target `test` phải báo build thất bại khi test không đạt.
+This example uses JUnit 4.13.2 and Hamcrest 1.3 placed in the `lib` directory. If your project uses another testing framework, replace the test runner execution with the appropriate task or command while keeping the same contract: target `test` must fail the build when tests fail.
 
-## 5. Thiết kế target đóng gói và phát hành
+## 5. Designing packaging and release targets
 
-Phát hành nên phụ thuộc vào các điều kiện chất lượng và sản phẩm cần có. Có thể tách `package` và `release` để hai công việc có thể được gọi riêng:
+Releasing should depend on quality conditions and required artifacts. You can separate `package` and `release` so the two operations can be invoked individually:
 
-- `package`: tạo file JAR từ class đã biên dịch.
-- `release`: yêu cầu kiểm tra thành công, yêu cầu có file JAR, rồi đưa file đó vào thư mục staging.
+- `package`: creates the JAR file from compiled classes.
+- `release`: requires checks to pass, requires the JAR file, and places that file into a staging directory.
 
-Ví dụ:
+Example:
 
 ```xml
 <property name="archive.name" value="sample-app.jar"/>
@@ -172,7 +172,7 @@ Ví dụ:
 <property name="release.dir" location="${build.dir}/release"/>
 
 <target name="package" depends="compile"
-        description="Đóng gói ứng dụng thành JAR">
+        description="Package the application into a JAR">
     <mkdir dir="${build.dir}/libs"/>
     <jar destfile="${archive.file}" basedir="${classes.dir}">
         <manifest>
@@ -182,7 +182,7 @@ Ví dụ:
 </target>
 
 <target name="release" depends="check,package"
-        description="Kiểm tra và chuẩn bị JAR phát hành">
+        description="Verify and prepare release JAR">
     <mkdir dir="${release.dir}"/>
     <copy file="${archive.file}"
           todir="${release.dir}"
@@ -190,13 +190,13 @@ Ví dụ:
 </target>
 ```
 
-Khi chạy `ant release`, Ant thực hiện `check` và `package` trước. Nếu kiểm tra thất bại, build dừng và target `release` không được thực hiện. Nếu mọi điều kiện đạt, file JAR được đưa vào `build/release`.
+When running `ant release`, Ant executes `check` and `package` first. If verification fails, the build stops and target `release` is not executed. If all conditions pass, the JAR file is placed in `build/release`.
 
-Ví dụ trên chỉ chuẩn bị bản phát hành trong thư mục local. Nếu dự án cần upload lên repository, registry hoặc máy chủ, hãy đặt thao tác đó trong một target riêng như `publish`, phụ thuộc vào `release`. Như vậy việc tạo sản phẩm và việc gửi sản phẩm ra bên ngoài có điểm gọi và tác động rõ ràng.
+The example above only prepares the release in a local directory. If the project needs to upload to a repository, registry, or server, place that operation in a separate target such as `publish`, depending on `release`. That way, creating artifacts and sending artifacts externally have distinct entry points and impacts.
 
-## 6. Ví dụ buildfile hoàn chỉnh
+## 6. Complete buildfile example
 
-Giả sử dự án có cấu trúc:
+Suppose a project has the structure:
 
 ```text
 project/
@@ -209,12 +209,12 @@ project/
     └── test/java/com/example/MainTest.java
 ```
 
-Buildfile sau cung cấp các điểm vào `clean`, `check`, `package`, `release` và `clean-release`. Ví dụ dùng JUnit 4 để minh họa target test; dự án thực tế cần có mã nguồn và hai file JAR test tương ứng.
+The buildfile below provides entry points `clean`, `check`, `package`, `release`, and `clean-release`. The example uses JUnit 4 to illustrate the `test` target; a real project needs source code and the two corresponding test JAR files.
 
 ```xml
 <project name="sample-app" default="check" basedir=".">
 
-    <!-- Các đường dẫn và tên sản phẩm được khai báo tập trung. -->
+    <!-- Paths and artifact names are declared centrally. -->
     <property name="src.dir" location="src/main/java"/>
     <property name="test.src.dir" location="src/test/java"/>
     <property name="lib.dir" location="lib"/>
@@ -233,26 +233,26 @@ Buildfile sau cung cấp các điểm vào `clean`, `check`, `package`, `release
         <pathelement location="${lib.dir}/hamcrest-core-1.3.jar"/>
     </path>
 
-    <!-- Xóa sản phẩm do build tạo ra. -->
+    <!-- Remove build-generated artifacts. -->
     <target name="clean"
-            description="Xóa toàn bộ thư mục build">
+            description="Remove the entire build directory">
         <delete dir="${build.dir}"/>
     </target>
 
-    <!-- Tạo các thư mục đầu ra cần thiết. -->
+    <!-- Create required output directories. -->
     <target name="init">
         <mkdir dir="${classes.dir}"/>
         <mkdir dir="${test.classes.dir}"/>
     </target>
 
-    <!-- Biên dịch mã nguồn chính. -->
+    <!-- Compile main source code. -->
     <target name="compile" depends="init">
         <javac srcdir="${src.dir}"
                destdir="${classes.dir}"
                includeantruntime="false"/>
     </target>
 
-    <!-- Biên dịch mã nguồn kiểm thử. -->
+    <!-- Compile test source code. -->
     <target name="test-compile" depends="compile">
         <javac srcdir="${test.src.dir}"
                destdir="${test.classes.dir}"
@@ -261,7 +261,7 @@ Buildfile sau cung cấp các điểm vào `clean`, `check`, `package`, `release
         </javac>
     </target>
 
-    <!-- Chạy JUnit; test thất bại sẽ làm build thất bại. -->
+    <!-- Run JUnit; failing tests fail the build. -->
     <target name="test" depends="test-compile">
         <java classname="org.junit.runner.JUnitCore"
               fork="true"
@@ -271,13 +271,13 @@ Buildfile sau cung cấp các điểm vào `clean`, `check`, `package`, `release
         </java>
     </target>
 
-    <!-- Điểm vào cho quy trình kiểm tra. -->
+    <!-- Entry point for the verification workflow. -->
     <target name="check" depends="test"
-            description="Biên dịch và chạy unit test"/>
+            description="Compile and run unit tests"/>
 
-    <!-- Tạo JAR; có thể gọi riêng bằng ant package. -->
+    <!-- Create JAR; can be invoked separately via ant package. -->
     <target name="package" depends="compile"
-            description="Đóng gói ứng dụng thành JAR">
+            description="Package the application into a JAR">
         <mkdir dir="${build.dir}/libs"/>
         <jar destfile="${archive.file}" basedir="${classes.dir}">
             <manifest>
@@ -286,111 +286,110 @@ Buildfile sau cung cấp các điểm vào `clean`, `check`, `package`, `release
         </jar>
     </target>
 
-    <!-- Chỉ staging khi kiểm tra và đóng gói đều thành công. -->
+    <!-- Stage only when both checks and packaging succeed. -->
     <target name="release" depends="check,package"
-            description="Kiểm tra và chuẩn bị JAR phát hành">
+            description="Verify and prepare release JAR">
         <mkdir dir="${release.dir}"/>
         <copy file="${archive.file}"
               todir="${release.dir}"
               overwrite="true"/>
     </target>
 
-    <!-- Điểm vào tùy chọn để tạo release từ đầu ra sạch. -->
+    <!-- Optional entry point to produce a release from clean outputs. -->
     <target name="clean-release" depends="clean,release"
-            description="Dọn build rồi tạo bản phát hành mới"/>
+            description="Clean build and create a new release"/>
 
 </project>
 ```
 
-Trong buildfile này, `default="check"` có nghĩa là chạy lệnh `ant` không kèm tên target sẽ thực hiện quy trình kiểm tra. Người dùng vẫn có thể gọi từng target công khai trực tiếp. `clean-release` là lựa chọn rõ ràng khi muốn xóa toàn bộ thư mục build trước khi kiểm tra và tạo lại bản phát hành.
+In this buildfile, `default="check"` means running `ant` without a target name executes the verification workflow. Users can still invoke each public target directly. `clean-release` is an explicit choice when you want to delete the entire build directory before checking and recreating the release.
 
-## 7. Các lệnh thường dùng
+## 7. Common commands
 
-| Lệnh | Hành vi |
+| Command | Behavior |
 |---|---|
-| `ant` | Chạy target mặc định `check` |
-| `ant clean` | Xóa thư mục `build` |
-| `ant check` | Biên dịch và chạy unit test |
-| `ant package` | Biên dịch và tạo JAR |
-| `ant release` | Kiểm tra, đóng gói và staging JAR |
-| `ant clean-release` | Dọn đầu ra cũ rồi chạy quy trình phát hành |
-| `ant clean release` | Chạy lần lượt hai target được chỉ định trong cùng lần gọi Ant |
-| `ant -f path/to/build.xml release` | Chọn buildfile cụ thể và gọi target `release` |
-| `ant -p` | Liệt kê các target có mô tả trợ giúp |
+| `ant` | Runs the default target `check` |
+| `ant clean` | Deletes the `build` directory |
+| `ant check` | Compiles and runs unit tests |
+| `ant package` | Compiles and creates the JAR |
+| `ant release` | Verifies, packages, and stages the JAR |
+| `ant clean-release` | Cleans old outputs and runs the release workflow |
+| `ant clean release` | Runs the two specified targets sequentially within the same Ant invocation |
+| `ant -f path/to/build.xml release` | Selects a specific buildfile and invokes target `release` |
+| `ant -p` | Lists targets with help descriptions |
 
-Khi cung cấp buildfile cho nhóm, hãy ghi rõ các target công khai và ý nghĩa của chúng trong README hoặc tài liệu phát triển. Thuộc tính `description` giúp lệnh trợ giúp của Ant hiển thị mục đích target.
+When providing a buildfile to a team, document public targets and their meanings in the README or developer documentation. The `description` attribute lets Ant's help command display each target's purpose.
 
-## 8. Dependency, thứ tự và tính độc lập
+## 8. Dependencies, ordering, and independence
 
-### Dependency mô tả điều kiện tiên quyết
+### Dependencies describe prerequisites
 
-`depends` là một đồ thị phụ thuộc, không phải lời gọi hàm thông thường. Ant giải quyết dependency trước khi chạy phần thân của target được yêu cầu. Nếu một target cần class đã biên dịch, hãy để target đó phụ thuộc vào `compile`; đừng yêu cầu người dùng nhớ chạy `ant compile` trước.
+`depends` is a dependency graph, not a regular function call. Ant resolves dependencies before running the body of the requested target. If a target needs compiled classes, make that target depend on `compile`; do not require users to remember to run `ant compile` first.
 
-### Thứ tự trong danh sách dependency có ý nghĩa
+### Order in the dependency list matters
 
-Với `depends="check,package"`, Ant xử lý dependency theo thứ tự khai báo, cùng với các dependency bắc cầu của từng target. Điều này giúp `release` chỉ chạy sau khi cả kiểm tra và đóng gói hoàn tất. Tránh để hai target cùng ghi vào một file hoặc thư mục theo cách phụ thuộc vào thứ tự không được mô tả.
+With `depends="check,package"`, Ant processes dependencies in the declared order, along with each target's transitive dependencies. This ensures `release` runs only after both verification and packaging complete. Avoid having two targets write to the same file or directory in a way that relies on an undocumented ordering.
 
-### Mỗi target chỉ chạy một lần trong một invocation
+### Each target runs once per invocation
 
-Nếu cả `check` và `package` đều phụ thuộc `compile`, khi gọi `ant release`, target `compile` không bị chạy lặp lại chỉ vì xuất hiện trong hai nhánh. Điều này giúp đồ thị dependency có thể chia sẻ các bước nền tảng.
+If both `check` and `package` depend on `compile`, when invoking `ant release`, target `compile` is not run repeatedly just because it appears in two branches. This lets the dependency graph share foundational steps.
 
-### Tránh dependency vòng
+### Avoiding circular dependencies
 
-Không để `compile` phụ thuộc `check` trong khi `check` lại phụ thuộc `compile`. Một vòng dependency khiến Ant không thể lập lịch target hợp lệ. Hãy xác định hướng từ bước nền tảng đến bước tổng hợp: `init` → `compile` → `test` → `check` → `release`.
+Do not make `compile` depend on `check` while `check` depends on `compile`. A dependency cycle prevents Ant from scheduling targets validly. Establish direction from foundational steps to composite steps: `init` → `compile` → `test` → `check` → `release`.
 
-### Target độc lập không đồng nghĩa với target không có dependency
+### An independent target does not mean a target without dependencies
 
-`ant release` là một lệnh độc lập với người dùng vì nó tự kéo theo `check` và `package`. `release` vẫn có dependency; chính dependency làm cho điểm vào này an toàn và dễ dùng.
+`ant release` is an independent command for the user because it pulls in `check` and `package` automatically. `release` still has dependencies; those very dependencies make this entry point safe and easy to use.
 
-## 9. Những lỗi thiết kế thường gặp
+## 9. Common design mistakes
 
-| Cách thiết kế | Vấn đề | Hướng điều chỉnh |
+| Design pattern | Problem | How to adjust |
 |---|---|---|
-| `compile` phụ thuộc `clean` | Mỗi lần biên dịch đều xóa toàn bộ đầu ra; mất khả năng build tăng dần | Giữ `clean` độc lập; tạo `clean-release` nếu cần build sạch |
-| `release` không phụ thuộc `check` | Có thể tạo bản phát hành dù kiểm thử chưa chạy hoặc đã thất bại ở lần gọi trước | Đưa target kiểm tra vào dependency của `release` |
-| `check` giả định người dùng đã chạy `compile` | Gọi trực tiếp `ant check` có thể thiếu class hoặc thư mục đầu ra | Khai báo dependency từ `check` qua `test` đến `compile` |
-| Target kiểm tra bỏ qua exit code lỗi | CI có thể báo thành công dù test thất bại | Cấu hình task hoặc tiến trình con truyền lỗi về Ant |
-| `clean` xóa thư mục dữ liệu dùng chung | Có thể mất dữ liệu do người dùng hoặc môi trường tạo ra | Chỉ xóa thư mục build-owned, khai báo bằng property riêng |
-| `release` vừa đóng gói vừa upload vừa thông báo | Khó xác định bước nào gây lỗi và khó tái sử dụng sản phẩm local | Tách `package`, `release` (staging) và `publish` (gửi ra ngoài) |
-| Nhiều target cùng ghi một đầu ra | Kết quả phụ thuộc thứ tự thực thi hoặc target được gọi | Chỉ định một target sở hữu mỗi đầu ra |
-| Có dependency vòng | Ant không thể hoàn tất đồ thị target | Sắp xếp lại dependency theo chiều từ bước nền tảng đến bước tổng hợp |
+| `compile` depends on `clean` | Every compile deletes all outputs; loses incremental builds | Keep `clean` independent; create `clean-release` if clean builds are needed |
+| `release` does not depend on `check` | Can create a release even if tests have not run or failed in a previous invocation | Put the verification target in `release`'s dependencies |
+| `check` assumes the user already ran `compile` | Running `ant check` directly may lack classes or output directories | Declare dependencies from `check` through `test` to `compile` |
+| Verification target ignores failing exit codes | CI may report success even when tests fail | Configure tasks or child processes to propagate errors back to Ant |
+| `clean` deletes shared data directories | Can lose data created by users or the environment | Delete only build-owned directories, declared via dedicated properties |
+| `release` packages, uploads, and notifies all at once | Hard to identify which step failed and hard to reuse local artifacts | Separate `package`, `release` (staging), and `publish` (external delivery) |
+| Multiple targets write to the same output | Result depends on execution order or which target was called | Assign a single target to own each output |
+| Circular dependencies exist | Ant cannot resolve the target graph | Reorder dependencies from foundational steps toward composite steps |
 
-## 10. Tính lặp lại và đầu ra có thể dự đoán
+## 10. Repeatability and predictable outputs
 
-Một target dễ vận hành cần tạo kết quả ở vị trí cố định và có thể được gọi lại. Một số thực hành hữu ích:
+An operable target should produce outputs in fixed locations and be safe to re-invoke. Some helpful practices:
 
-- Tập trung đường dẫn đầu ra như `build.dir`, `classes.dir`, `archive.file` và `release.dir` ở phần property đầu buildfile.
-- Để `init` tạo các thư mục cần thiết; không yêu cầu người dùng tự tạo chúng trước.
-- Để task kiểm tra trả mã lỗi phù hợp khi điều kiện không đạt.
-- Ghi rõ target nào được phép xóa hoặc ghi đè sản phẩm.
-- Để `release` luôn staging từ đúng file do `package` tạo ra.
-- Dùng `clean-release` khi cần loại bỏ class cũ còn sót lại, ví dụ khi một file nguồn đã bị xóa.
+- Centralize output paths such as `build.dir`, `classes.dir`, `archive.file`, and `release.dir` in the property section at the top of the buildfile.
+- Have `init` create required directories; do not require users to create them beforehand.
+- Ensure verification tasks return appropriate error codes when conditions fail.
+- Clearly specify which targets are permitted to delete or overwrite artifacts.
+- Make `release` always stage from the exact file produced by `package`.
+- Use `clean-release` when leftover stale classes must be removed, such as after a source file has been deleted.
 
-Ant property thông thường có tính bất biến sau khi được thiết lập. Vì vậy, nên khai báo cấu hình như thư mục nguồn, thư mục build và tên archive ở cấp project, thay vì cố gắng thay đổi property ở các target theo thứ tự thực thi. Nếu cần build theo nhiều môi trường, hãy thiết kế property đầu vào qua file cấu hình hoặc tham số dòng lệnh một cách rõ ràng.
+Standard Ant properties are immutable once set. Therefore, declare configuration such as source directories, build directories, and archive names at project level rather than trying to mutate properties inside targets according to execution order. If builds need multiple environments, design input properties explicitly via config files or command-line parameters.
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-check exercises
 
-**Bài 1.** Vì sao không nên để `compile` phụ thuộc `clean`?
+**Exercise 1.** Why should `compile` not depend on `clean`?
 
-**Đáp án:** Vì mỗi lần gọi `compile` sẽ xóa đầu ra trước khi biên dịch, làm mất lợi ích build tăng dần và khiến target có tác động phá hủy ngoài trách nhiệm biên dịch. Hãy gọi `clean` riêng hoặc tạo target `clean-release`.
+**Answer:** Because every invocation of `compile` would delete outputs before compiling, losing incremental build benefits and giving the target a destructive side effect outside its compilation responsibility. Invoke `clean` separately or create a `clean-release` target.
 
-**Bài 2.** Một lập trình viên chạy `ant release`. Những bước nào cần được bảo đảm chạy trước?
+**Exercise 2.** A developer runs `ant release`. Which steps should be guaranteed to run beforehand?
 
-**Đáp án:** Target `release` nên phụ thuộc vào target kiểm tra như `check` và target tạo sản phẩm như `package`. Các target này khai báo tiếp dependency của chúng, ví dụ `test` → `test-compile` → `compile` → `init`.
+**Answer:** Target `release` should depend on a verification target such as `check` and an artifact-creating target such as `package`. Those targets in turn declare their own dependencies, for example `test` → `test-compile` → `compile` → `init`.
 
-**Bài 3.** Có thể để `check` là target rỗng không?
+**Exercise 3.** Can `check` be an empty target?
 
-**Đáp án:** Có. Nếu `check` chỉ đóng vai trò target tổng hợp và toàn bộ công việc nằm trong các target dependency, phần thân của nó có thể rỗng. `depends` vẫn làm Ant chạy các bước cần thiết.
+**Answer:** Yes. If `check` serves only as a composite target and all work resides in its dependency targets, its body can be empty. `depends` still causes Ant to run the necessary steps.
 
-**Bài 4.** Khi nào nên dùng `clean-release` thay vì `release`?
+**Exercise 4.** When should `clean-release` be used instead of `release`?
 
-**Đáp án:** Dùng `release` cho quy trình phát hành thông thường khi dependency bảo đảm đầu ra cần thiết. Dùng `clean-release` khi muốn xóa toàn bộ sản phẩm build cũ trước, tránh class hoặc file thừa còn sót lại.
+**Answer:** Use `release` for normal release workflows when dependencies ensure the necessary outputs. Use `clean-release` when you want to delete all old build artifacts first, avoiding leftover classes or extra files.
 
-**Bài 5.** Target `release` có nên tự upload JAR lên máy chủ không?
+**Exercise 5.** Should the `release` target upload the JAR to a server by itself?
 
-**Đáp án:** Điều đó phụ thuộc quy ước dự án. Một thiết kế dễ kiểm soát thường tách bước chuẩn bị sản phẩm local (`release`) khỏi thao tác gửi sản phẩm ra ngoài (`publish`), để có thể kiểm tra artifact trước khi thực hiện side effect.
+**Answer:** That depends on project conventions. An easy-to-control design typically separates preparing local artifacts (`release`) from sending artifacts externally (`publish`), so artifacts can be verified before causing external side effects.
 
-## Kết luận
+## Conclusion
 
-Thiết kế target độc lập bắt đầu từ các điểm vào có trách nhiệm rõ ràng. `clean` dọn sản phẩm build, `check` gom các bước kiểm tra, `package` tạo artifact và `release` chỉ chuẩn bị artifact sau khi các điều kiện cần thiết hoàn tất. Dependency mô tả thứ tự và điều kiện tiên quyết, còn target mặc định giúp lệnh `ant` có hành vi rõ ràng. Khi tách riêng các trách nhiệm này, lập trình viên và CI có thể gọi từng quy trình trực tiếp, lặp lại và dự đoán được kết quả.
-
+Designing independent targets starts from entry points with clear responsibilities. `clean` removes build artifacts, `check` gathers verification steps, `package` creates the artifact, and `release` prepares the artifact only after required conditions succeed. Dependencies describe ordering and prerequisites, while the default target gives the `ant` command predictable behavior. Separating these responsibilities lets developers and CI invoke each workflow directly, repeatably, and with predictable results.

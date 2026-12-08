@@ -1,12 +1,12 @@
-# Inbox hoặc sổ ghi nhận thông điệp ở phía tiếp nhận
+# Inbox or Message Receipt Ledger on the Receiving Side
 
-## 1. Vì sao phía nhận cần Inbox?
+## 1. Why Does the Receiving Side Need an Inbox?
 
-Trong hệ thống microservices trao đổi sự kiện bất đồng bộ, producer có thể gửi một event qua Kafka, RabbitMQ, một hàng đợi cloud hoặc một hệ thống message broker khác. Consumer nhận event, cập nhật database của mình, rồi xác nhận với broker rằng đã xử lý.
+In an asynchronous event-driven microservices system, a producer can send an event through Kafka, RabbitMQ, a cloud queue, or another message broker. The consumer receives the event, updates its database, and then acknowledges to the broker that processing is done.
 
-Vấn đề là **xử lý database và ACK message thường không nằm trong cùng một local transaction**.
+The issue is that **database processing and message ACK usually do not happen within the same local transaction**.
 
-Ví dụ:
+For example:
 
 ~~~text
 Order Service
@@ -18,116 +18,116 @@ Message Broker
     v
 Fulfillment Consumer
     |
-    +--> INSERT shipment vào Fulfillment DB
+    +--> INSERT shipment into Fulfillment DB
     |
     +--> ACK message / commit offset
 ~~~
 
-Giả sử INSERT shipment thành công nhưng consumer crash ngay trước ACK. Broker có thể giao lại **chính event đó**. Nếu handler không biết mình đã xử lý trước đây, nó tạo thêm một shipment và làm hỏng quy tắc “mỗi đơn chỉ có một lệnh giao hàng tương ứng”.
+Suppose `INSERT shipment` succeeds, yet the consumer crashes right before ACK. The broker may redeliver **that exact event**. If the handler does not know it processed it previously, it creates another shipment and breaks the rule "each order has only one corresponding fulfillment shipment."
 
-**Inbox pattern** hoặc **sổ ghi nhận thông điệp đã tiếp nhận** là cách lưu vết bền vững để phía nhận biết message/operation nào đã được xử lý và ngăn tạo lại cùng một hiệu ứng nghiệp vụ khi bị giao trùng, retry hoặc replay.
+The **Inbox pattern**, or **received-message ledger**, persists a durable record so the receiver knows which messages/operations have already been processed and prevents recreating the same business effect upon redelivery, retry, or replay.
 
-Trong bài này, từ **Inbox** được dùng cho hai biến thể liên quan nhưng khác nhau:
+In this lesson, the term **Inbox** covers two related yet distinct variants:
 
-1. **Transactional deduplication ledger:** bảng ghi nhận event đã được áp dụng; ghi marker và dữ liệu nghiệp vụ trong **cùng transaction**.
-2. **Durable receiver inbox:** lưu raw/envelope của event vào bảng bền vững, ACK broker sau khi lưu; một worker sau đó xử lý message qua trạng thái và retry riêng.
+1. **Transactional deduplication ledger:** a table recording applied events; the marker and business data are written in **the same transaction**.
+2. **Durable receiver inbox:** stores the raw/envelope event into a durable table and ACKs the broker right after saving; a separate worker subsequently processes the message through its own states and retries.
 
-Cả hai đều hữu ích. Nhưng chúng giải quyết các ranh giới transaction khác nhau; phải chọn theo nhu cầu phục hồi, throughput và hiệu ứng phụ.
+Both are useful, yet they address different transaction boundaries; choose based on recovery requirements, throughput, and side effects.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-- Giải thích tại sao at-least-once delivery có thể tạo xử lý trùng.
-- Phân biệt Inbox với Outbox, consumer offset, ACK, DLQ và business idempotency.
-- Thiết kế bảng Inbox/ledger với khóa chống trùng, transaction và trạng thái.
-- Hiểu thứ tự **database COMMIT → broker ACK** và các cửa sổ lỗi.
-- Kiểm soát cạnh tranh khi nhiều worker cùng thấy một event.
-- Xử lý lỗi tạm thời, poison message, replay và retention của dedup ledger.
-- Biết giới hạn của Inbox khi handler gửi email, gọi payment hoặc phát event.
-- Viết ví dụ PostgreSQL và Java/Spring, cùng kịch bản kiểm thử crash/retry.
+- Explain why at-least-once delivery can cause duplicate processing.
+- Distinguish Inbox from Outbox, consumer offsets, ACKs, DLQs, and business idempotency.
+- Design Inbox/ledger tables with deduplication keys, transactions, and states.
+- Understand the **database COMMIT -> broker ACK** order and its failure windows.
+- Control concurrency when multiple workers see the same event.
+- Handle transient errors, poison messages, replays, and deduplication ledger retention.
+- Recognize Inbox limits when handlers send emails, invoke payments, or emit events.
+- Write PostgreSQL and Java/Spring examples along with crash/retry test scenarios.
 
-**Thông điệp chính:** một message được giao đúng một lần không phải điều kiện cần để một hiệu ứng nghiệp vụ diễn ra đúng một lần. Ta thiết kế **xử lý lặp an toàn** vì thông điệp có thể được nhận lại.
+**Key takeaway:** a message delivered once is not a prerequisite for a business effect occurring once. Design **safe repeated execution** because messages can arrive again.
 
-## 2. Các thuật ngữ phải phân biệt
+## 2. Terms to Distinguish
 
-| Thuật ngữ | Vai trò | Có tự chống xử lý trùng không? |
+| Term | Role | Prevents duplicate processing alone? |
 |---|---|---|
-| **Message/event ID** | Định danh một sự kiện cụ thể do producer công bố | Không, chỉ là khóa đầu vào để dedup |
-| **Business operation ID** | Định danh một thao tác nghiệp vụ logic, ví dụ một lần charge | Không, phải được lưu/kiểm tra ở nơi có hiệu ứng |
-| **Inbox/processed-message ledger** | Lưu bằng chứng phía consumer đã tiếp nhận/áp dụng event | Có thể, nếu atomic với hiệu ứng và scope đúng |
-| **Broker ACK / offset commit** | Thông báo tiến độ tiêu thụ cho broker | Không, ACK có thể bị mất sau DB commit |
-| **Outbox** | Lưu ý định phát sự kiện/command cùng transaction của producer | Không tự chống trùng ở consumer |
-| **Idempotent handler** | Chạy lại với cùng thao tác logic vẫn tạo kết quả nghiệp vụ đúng | Có, nếu thật sự bảo vệ mọi hiệu ứng |
-| **Dead-letter queue (DLQ)** | Cách ly thông điệp không xử lý được theo policy | Không phải ledger đầy đủ các event đã xử lý |
-| **Replay** | Đọc lại dữ liệu lịch sử còn được giữ | Có thể gây trùng nếu ledger/logic không phù hợp |
-| **Checkpoint/offset** | Vị trí đọc/tiến độ theo partition hoặc queue | Không chứng minh business transaction đã commit |
+| **Message/event ID** | Identifies a specific event published by a producer | No; merely an input key for deduplication |
+| **Business operation ID** | Identifies a logical business operation, e.g., a single charge | No; must be stored/checked where the effect occurs |
+| **Inbox/processed-message ledger** | Stores evidence the consumer received/applied an event | Can, if atomic with the effect and properly scoped |
+| **Broker ACK / offset commit** | Reports consumption progress to the broker | No; ACK can be lost after DB commit |
+| **Outbox** | Persists event/command emission intent in the producer's transaction | Does not stop duplicates at consumers |
+| **Idempotent handler** | Re-running with the same logical operation yields the right business result | Yes, if it genuinely guards all effects |
+| **Dead-letter queue (DLQ)** | Isolates unprocessable messages per policy | Not a complete ledger of processed events |
+| **Replay** | Re-reading historical retained data | Can cause duplicates if ledger/logic is unsuitable |
+| **Checkpoint/offset** | Read position/progress per partition or queue | Does not prove a business transaction committed |
 
-Không nên mô tả Inbox là “bảo đảm exactly-once delivery”. Inbox xử lý **duplicate business effect** trong phạm vi đã thiết kế, trong khi broker vẫn có thể giao nhiều bản sao.
+Do not describe Inbox as "guaranteeing exactly-once delivery." Inbox handles **duplicate business effects** within its designed scope, while the broker can still deliver multiple copies.
 
-## 3. At-least-once delivery tạo duplicate thế nào?
+## 3. How Does At-Least-Once Delivery Create Duplicates?
 
-### 3.1. Failure window kinh điển
+### 3.1. The Classic Failure Window
 
 ~~~text
-T0  Broker giao message M cho consumer
-T1  Consumer bắt đầu DB transaction
-T2  Consumer cập nhật domain state
-T3  Consumer COMMIT DB thành công
-T4  Consumer crash / mất mạng trước ACK
-T5  Broker không thấy ACK hợp lệ
-T6  Broker giao lại message M
-T7  Consumer chạy lại handler nếu không có dedup
+T0  Broker delivers message M to consumer
+T1  Consumer begins DB transaction
+T2  Consumer updates domain state
+T3  Consumer COMMITs DB successfully
+T4  Consumer crashes / drops network before ACK
+T5  Broker sees no valid ACK
+T6  Broker redelivers message M
+T7  Consumer re-runs handler if no deduplication exists
 ~~~
 
-Broker làm đúng nhiệm vụ **không làm mất message** khi không nhận được xác nhận. Nhưng từ góc nhìn nghiệp vụ, lần giao lại không nên tạo lệnh giao hàng, khoản thu hoặc email không mong muốn.
+The broker does its job **by not losing the message** when it lacks confirmation. From a business standpoint, however, redelivery must not create unwanted shipments, charges, or emails.
 
-Một cửa sổ lỗi khác:
+Another failure window:
 
 ~~~text
-Consumer cập nhật DB
+Consumer updates DB
     |
-ACK broker quá sớm
+ACKs broker too early
     |
-DB transaction lỗi/rollback
+DB transaction fails / rolls back
     |
-Message không còn được giao lại
+Message is no longer redelivered
 ~~~
 
-Nếu ACK **trước** khi DB commit mà không có bản Inbox bền vững, message có thể bị mất hiệu ứng.
+ACKing **before** DB commit without a durable Inbox record risks losing the message's effect.
 
-Hai sự cố này giải thích vì sao việc xác định **điểm bền vững** và **thứ tự ACK** quan trọng hơn việc chỉ cấu hình số lần retry.
+These two failure modes show why identifying the **durability point** and **ACK ordering** matters more than merely tweaking retry counts.
 
-### 3.2. Inbox không thay thế thiết kế business invariant
+### 3.2. Inbox Does Not Replace Business Invariant Design
 
-Nếu event **PaymentCaptured** được công bố hai lần với **hai eventId khác nhau** cho cùng một payment operation, ledger khóa theo eventId không phát hiện đây là cùng một giao dịch. Cần thêm **operationId, paymentId, unique business constraint** hoặc trạng thái nghiệp vụ phù hợp.
+If a `PaymentCaptured` event is emitted twice with **two different `eventId`s** for the same payment operation, a ledger keyed by `eventId` will not detect they belong to the same transaction. You also need **`operationId`, `paymentId`, unique business constraints**, or appropriate business state guards.
 
-Mức bảo vệ có thể gồm hai tầng:
+Protection can span two layers:
 
 ~~~text
-Dedup theo event identity:
-   "Event evt-001 đã xử lý chưa?"
+Deduplication by event identity:
+   "Has event evt-001 already been processed?"
 
-Bất biến theo business identity:
-   "Shipment cho order ord-123 đã tồn tại chưa?"
+Invariant by business identity:
+   "Does a shipment for order ord-123 already exist?"
 ~~~
 
-Không dùng một event ID do broker ngẫu nhiên cấp lại ở mỗi lần publish làm khóa duy nhất khi cần nhận diện cùng event gốc. Hợp đồng producer phải xác định identity có ổn định qua retry/replay hay không.
+Do not use a random event ID reassigned by the broker on each publish as the sole key when you need to recognize the same originating event. Producer contracts must define whether identity stays stable across retries/replays.
 
-## 4. Biến thể A: processed-message ledger trong cùng transaction
+## 4. Variant A: Processed-Message Ledger in the Same Transaction
 
-Đây là phương án đơn giản khi **toàn bộ hiệu ứng cần bảo vệ nằm trong một database local**.
+This is the simplest approach when **all protected effects reside in one local database**.
 
 ~~~text
-Broker giao event M
+Broker delivers event M
        |
        v
 BEGIN DB transaction
        |
        +-- INSERT consumer_inbox(consumer, eventId)
-       |      nếu đã tồn tại -> bỏ qua
+       |      if already exists -> skip
        |
-       +-- áp dụng thay đổi nghiệp vụ
+       +-- apply business changes
        |
-       +-- ghi outbox event nếu cần
+       +-- write outbox event if needed
        |
 COMMIT DB transaction
        |
@@ -135,27 +135,27 @@ COMMIT DB transaction
 ACK broker / commit offset
 ~~~
 
-Điểm quyết định:
+Decisive points:
 
-- Ledger marker và business change **commit hoặc rollback cùng nhau**.
-- Nếu crash **trước COMMIT**, cả marker và domain write rollback; broker redeliver và message được xử lý lại.
-- Nếu crash **sau COMMIT nhưng trước ACK**, broker redeliver; unique constraint cho biết event đã được áp dụng và không tạo thêm business change.
-- Nếu ACK thất bại, consumer có thể nhận lại nhưng **không mất tính đúng đắn** khi dedup đúng.
-- Nếu message đã được commit business nhưng downstream external API chưa thực hiện, cần Outbox/worker riêng; không hứa một local transaction bảo vệ cả external side effect.
+- The ledger marker and business change **commit or roll back together**.
+- On crash **before COMMIT**, both marker and domain write roll back; the broker redelivers and the message is processed again.
+- On crash **after COMMIT but before ACK**, the broker redelivers; the unique constraint shows the event was already applied, avoiding extra business writes.
+- If ACK fails, the consumer may receive it again without **losing correctness** when properly deduplicated.
+- If business state committed yet a downstream external API call remains, use an Outbox/separate worker; do not promise a local transaction protects external side effects.
 
-### 4.1. Vì sao marker phải nằm trong cùng transaction?
+### 4.1. Why Must the Marker Be in the Same Transaction?
 
-**Sai:**
+**Wrong:**
 
 ~~~text
 TX1: INSERT inbox("evt-1") -> COMMIT
 Crash
-TX2: UPDATE business_state  -> chưa xảy ra
-Redelivery thấy evt-1 đã có -> bỏ qua
-=> MẤT HIỆU ỨNG NGHIỆP VỤ
+TX2: UPDATE business_state  -> never occurred
+Redelivery sees evt-1 present -> skips
+=> LOST BUSINESS EFFECT
 ~~~
 
-**Đúng khi hiệu ứng cùng database:**
+**Right when the effect shares the database:**
 
 ~~~text
 BEGIN
@@ -163,18 +163,18 @@ BEGIN
   UPDATE business_state
 COMMIT
 
-Nếu crash trước COMMIT:
-  cả hai rollback
+If crash before COMMIT:
+  both roll back
 
-Nếu COMMIT:
-  cả hai cùng bền vững
+If COMMIT:
+  both are durable together
 ~~~
 
-Với worker chạy trên nhiều thread/instance, dùng **unique constraint của database** để phân xử cạnh tranh thay vì mẫu SELECT rồi INSERT không có khóa.
+With workers running across multiple threads/instances, rely on **database unique constraints** to arbitrate races instead of an unlocked `SELECT`-then-`INSERT` check.
 
-## 5. Thiết kế schema cho Inbox ledger
+## 5. Designing the Schema for an Inbox Ledger
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ~~~sql
 CREATE TABLE consumer_inbox (
@@ -193,49 +193,49 @@ CREATE INDEX idx_consumer_inbox_processed_at
     ON consumer_inbox (processed_at);
 ~~~
 
-### 5.1. Ý nghĩa các trường
+### 5.1. Field Meanings
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| **consumer_name** | Phạm vi dedup thuộc một consumer logic |
-| **event_id** | Identity ổn định của event nguồn |
-| **event_type** | Giúp kiểm tra routing/version sự kiện |
-| **payload_fingerprint** | Phát hiện cùng ID nhưng payload khác trong phạm vi hợp đồng |
-| **source_producer** | Biết producer chịu trách nhiệm dữ liệu |
-| **aggregate_id** | Hỗ trợ truy vấn/phân tích theo entity |
-| **aggregate_version** | Hỗ trợ kiểm tra ordering, stale message hoặc gap |
-| **processed_at** | Thời điểm local transaction ghi nhận xử lý thành công |
+| **consumer_name** | Deduplication scope belonging to one logical consumer |
+| **event_id** | Stable identity of the source event |
+| **event_type** | Helps check event routing/version |
+| **payload_fingerprint** | Detects same ID with differing payload within contract scope |
+| **source_producer** | Identifies producer responsible for the data |
+| **aggregate_id** | Supports querying/analysis by entity |
+| **aggregate_version** | Supports checking ordering, stale messages, or gaps |
+| **processed_at** | Timestamp when local transaction recorded successful processing |
 
-**consumer_name** không nhất thiết bằng tên Pod hoặc tên consumer group runtime. Nó là **identity logic của hiệu ứng**.
+**`consumer_name`** need not equal a Pod name or runtime consumer group name. It is the **logical identity of the effect**.
 
-Ví dụ event **OrderPaid** có thể được dùng bởi:
+For example, an `OrderPaid` event might be consumed by:
 
-- **order-search-v1** để cập nhật search index.
-- **revenue-analytics-v1** để cộng doanh thu.
-- **notification-intent-v1** để ghi ý định gửi thông báo.
+- **`order-search-v1`** to update a search index.
+- **`revenue-analytics-v1`** to add revenue.
+- **`notification-intent-v1`** to record a notification intent.
 
-Mỗi consumer cần quyết định phạm vi ledger riêng. Nếu ba handler dùng chung khóa chỉ theo eventId mà không có consumer_name, handler đầu có thể khiến hai handler còn lại tưởng event đã xử lý.
+Each consumer needs its own ledger scope. If all three handlers shared a key solely on `eventId` without `consumer_name`, the first handler would trick the remaining two into thinking the event was already processed.
 
-### 5.2. Khi đổi phiên bản handler
+### 5.2. When Changing Handler Versions
 
-Nếu cần xây dựng lại một projection bằng logic hoàn toàn mới, có thể dùng **projection table mới + consumer_name mới** để cho phép đọc toàn bộ event lịch sử một cách hợp lệ.
+If you need to rebuild a projection with completely new logic, you can use a **new projection table + new `consumer_name`** to legitimately re-read all historical events.
 
-Nhưng đổi consumer_name cho handler có **tác dụng phụ bên ngoài** sẽ khiến dedup cũ không còn hiệu lực. Không được đổi namespace tùy tiện rồi gửi lại email, refund hoặc charge cũ.
+However, changing `consumer_name` for a handler with **external side effects** invalidates prior deduplication. Never rename namespaces arbitrarily and accidentally re-send old emails, refunds, or charges.
 
-### 5.3. Có cần lưu toàn bộ payload?
+### 5.3. Should You Store the Full Payload?
 
-Với ledger kiểu processed-message, thường chỉ cần event identity, dấu kiểm tra và metadata đủ vận hành. Lưu full payload:
+For a processed-message ledger, usually only event identity, checksums, and operational metadata are needed. Storing full payloads:
 
-- Tăng dung lượng và chi phí.
-- Có thể sao chép PII nhạy cảm.
-- Yêu cầu retention/deletion/backup phức tạp hơn.
-- Có thể bị xem nhầm là source of truth.
+- Increases storage size and cost.
+- May copy sensitive PII.
+- Complicates retention/deletion/backup policies.
+- Can mistakenly be treated as a source of truth.
 
-Biến thể **durable receiver inbox** có thể cần envelope/payload để worker xử lý về sau; nhưng nên lưu tối thiểu, có mã hóa/quyền truy cập phù hợp và chính sách xóa rõ ràng.
+The **durable receiver inbox** variant may need the envelope/payload for delayed worker processing; store the minimum required, apply proper encryption/access control, and enforce explicit deletion policies.
 
-## 6. PostgreSQL: chống trùng bằng INSERT ... ON CONFLICT
+## 6. PostgreSQL: Preventing Duplicates with `INSERT ... ON CONFLICT`
 
-Một transaction cơ bản:
+A basic transaction:
 
 ~~~sql
 BEGIN;
@@ -258,8 +258,8 @@ VALUES (
 )
 ON CONFLICT (consumer_name, event_id) DO NOTHING;
 
--- Chỉ thực hiện thay đổi nghiệp vụ khi INSERT thật sự thêm 1 dòng.
--- Kiểm tra số affected rows trong application.
+-- Perform business change ONLY when INSERT actually inserted 1 row.
+-- Check affected row count in application code.
 
 INSERT INTO shipments (
     shipment_id,
@@ -271,18 +271,18 @@ VALUES ('ship-001', 'ord-123', 'PENDING');
 COMMIT;
 ~~~
 
-**Quan trọng:** code phía ứng dụng **phải** kiểm tra số row INSERT Inbox thực sự thành công; không được chạy INSERT shipment vô điều kiện như một script thô ở trên. Đoạn SQL chỉ minh họa các lệnh sẽ nằm trong cùng transaction khi event là mới.
+**Important:** application code **must** verify the Inbox `INSERT` affected row count; never execute the shipment `INSERT` unconditionally like a raw script above. The SQL simply illustrates statements grouped inside one transaction when an event is new.
 
-Nên thêm unique constraint nghiệp vụ:
+Add a business unique constraint:
 
 ~~~sql
 ALTER TABLE shipments
 ADD CONSTRAINT uq_shipments_order_id UNIQUE (order_id);
 ~~~
 
-Ràng buộc nghiệp vụ giúp chặn lỗi khi eventId khác nhưng cùng orderId, hoặc khi logic producer phát hai sự kiện có ý nghĩa trùng. Nếu một order được phép nhiều chuyến giao, khóa phải được thiết kế theo **shipment intent ID/fulfillment request ID** thay vì đơn giản là orderId.
+Business constraints block errors when `eventId`s differ yet `orderId` matches, or when producer logic emits two events with identical intent. If an order permits multiple shipments, design the key around **shipment intent ID / fulfillment request ID** instead of simply `orderId`.
 
-### 6.1. Concurrency: hai worker cùng thấy một event
+### 6.1. Concurrency: Two Workers See the Same Event
 
 ~~~text
 Worker A                          Worker B
@@ -291,25 +291,25 @@ BEGIN                              BEGIN
    |                                 |
 INSERT inbox(evt-1)                INSERT inbox(evt-1)
    |                                 |
-unique constraint xử lý xung đột, không dựa vào
-SELECT trước rồi INSERT theo kiểu check-then-act
+unique constraint resolves conflict rather than relying
+on check-then-act SELECT before INSERT
    |                                 |
-A commit/rollback                B nhận kết quả tương ứng
+A commits/rolls back             B receives corresponding result
 ~~~
 
-Với PostgreSQL, unique constraint/transaction isolation quyết định tiến trình nào chờ và tiến trình nào thêm marker. Nếu A commit, B sẽ không tạo marker trùng. Nếu A rollback, B có thể thêm marker rồi xử lý. Cần test bằng concurrency thực, không chỉ unit test tuần tự.
+In PostgreSQL, unique constraints and transaction isolation decide which worker waits and which inserts the marker. If A commits, B will not create a duplicate marker. If A rolls back, B can insert the marker and process. Test with real concurrency, not only sequential unit tests.
 
-### 6.2. Cùng ID nhưng payload khác
+### 6.2. Same ID, Different Payload
 
-Nếu eventId bị tái sử dụng cho payload khác, bỏ qua một cách im lặng có thể che lỗi nguồn. Khi **ON CONFLICT** xảy ra, hệ thống có thể đọc fingerprint đã lưu và so với payload nhận được, rồi cảnh báo hoặc cách ly sự kiện có identity bất thường.
+If an `eventId` is reused for a different payload, silently ignoring it hides source bugs. When **`ON CONFLICT`** occurs, the system can read the stored fingerprint, compare it against the incoming payload, and alert or quarantine events with anomalous identities.
 
-Fingerprint cần có định nghĩa ổn định (canonical JSON, định dạng bytes hoặc các trường nghiệp vụ xác định). Hash trực tiếp chuỗi JSON với thứ tự field/whitespace khác nhau có thể tạo false mismatch. Không dùng fingerprint như phương án thay thế cho chữ ký/xác thực producer.
+Fingerprints need a stable definition (canonical JSON, byte representation, or specific business fields). Hashing raw JSON strings with varying key order or whitespace triggers false mismatches. Never treat fingerprints as a replacement for producer signatures/authentication.
 
-## 7. Ví dụ Java/Spring: transaction xử lý Inbox
+## 7. Java/Spring Example: Inbox Processing Transaction
 
-Giả sử consumer nhận một **OrderPaid** event. Nó cần tạo một **fulfillment intent** trong PostgreSQL của Fulfillment và ghi Inbox marker trong cùng transaction.
+Suppose a consumer receives an **`OrderPaid`** event. It needs to create a **fulfillment intent** in Fulfillment's PostgreSQL DB and record the Inbox marker in the same transaction.
 
-### 7.1. Domain contract đơn giản
+### 7.1. Simple Domain Contract
 
 ~~~java
 public record OrderPaid(
@@ -320,9 +320,9 @@ public record OrderPaid(
 ) {}
 ~~~
 
-Trong thực tế cần validation, producer authentication, schema version, correlation ID và payload hash; ví dụ tập trung vào transaction và dedup.
+Production code needs validation, producer authentication, schema versioning, correlation IDs, and payload hashes; this example focuses on transactions and deduplication.
 
-### 7.2. Handler dùng JdbcTemplate
+### 7.2. Handler Using `JdbcTemplate`
 
 ~~~java
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -357,8 +357,8 @@ public class OrderPaidHandler {
         );
 
         if (inserted == 0) {
-            // Đơn giản hóa: production nên đối chiếu fingerprint
-            // và cảnh báo nếu cùng eventId mang payload khác.
+            // Simplified: production should compare fingerprint
+            // and alert if the same eventId carries a different payload.
             return ProcessingResult.DUPLICATE;
         }
 
@@ -378,7 +378,7 @@ public class OrderPaidHandler {
     }
 
     private String fingerprint(OrderPaid event) {
-        // Ví dụ placeholder: triển khai canonicalize + SHA-256 ổn định.
+        // Placeholder example: implement deterministic canonicalization + SHA-256.
         return "payload-hash-from-validated-envelope";
     }
 
@@ -388,21 +388,21 @@ public class OrderPaidHandler {
 }
 ~~~
 
-**Giả định vận hành của mẫu:**
+**Operational assumptions of this pattern:**
 
-1. **fulfillment_intents** có unique constraint cho **intent_id** và các ràng buộc nghiệp vụ cần thiết.
-2. **consumer_inbox** và **fulfillment_intents** thuộc cùng một transaction manager/database.
-3. Nếu một lỗi database xảy ra sau INSERT Inbox mà trước commit, transaction phải rollback; không được bắt lỗi rồi vẫn commit.
-4. **fingerprint()** ở đây chỉ là placeholder minh họa vị trí tính hash, không phải triển khai thật; production phải dùng canonicalization và hashing đúng.
-5. Return **DUPLICATE** mới chỉ chứng minh đã có marker với cùng eventId; nên kiểm tra payload fingerprint, consumer version và trạng thái business khi cần.
-6. Fulfillment intent là **ý định thực hiện**, chưa phải khẳng định đã giao hàng hoặc đã gọi hãng vận chuyển thành công.
-7. Nếu handler phải gọi REST bên ngoài, không đặt lời gọi đó giữa transaction chỉ vì đã có **@Transactional**; cần Outbox/worker và idempotency riêng.
+1. **`fulfillment_intents`** has a unique constraint on **`intent_id`** and required business constraints.
+2. **`consumer_inbox`** and **`fulfillment_intents`** share the same transaction manager/database.
+3. If a database error happens after the Inbox `INSERT` and before commit, the transaction rolls back; never catch exceptions and commit anyway.
+4. **`fingerprint()`** here is a placeholder showing where hashing occurs, not a real implementation; production must use proper canonicalization and hashing.
+5. Returning **`DUPLICATE`** only proves a marker exists for the same `eventId`; check payload fingerprint, consumer version, and business state when needed.
+6. A fulfillment intent is an **intent to execute**, not proof that goods were shipped or the carrier API succeeded.
+7. If the handler must call an external REST API, never place that call inside the transaction simply because **`@Transactional`** is present; separate Outbox/worker and idempotency are needed.
 
-**Tại sao code chỉ tạo intent?** Vì tạo một bản ghi trong cùng DB có thể atomic với Inbox marker. Còn gọi nhà vận chuyển qua HTTP không thể rollback bằng local transaction Fulfillment.
+**Why does the code only create an intent?** Because creating a row in the same DB is atomic with the Inbox marker. Calling a shipping carrier over HTTP cannot be rolled back by Fulfillment's local transaction.
 
-### 7.3. Kafka listener và ACK sau khi DB commit
+### 7.3. Kafka Listener and ACK After DB Commit
 
-Một ví dụ bố trí lớp:
+Example class layout:
 
 ~~~java
 import org.springframework.kafka.annotation.KafkaListener;
@@ -423,29 +423,29 @@ public class OrderPaidConsumer {
         groupId = "fulfillment-order-paid"
     )
     public void onMessage(OrderPaid event, Acknowledgment ack) {
-        // Handler là bean khác; @Transactional áp dụng qua proxy.
-        // Thành công hoặc trùng đã được xử lý bền vững.
+        // Handler is a separate bean; @Transactional applies via proxy.
+        // Success or duplicate has been durably handled.
         handler.apply(event);
 
-        // Chỉ ACK sau khi DB transaction trả về thành công.
+        // ACK only after the DB transaction returns successfully.
         ack.acknowledge();
     }
 }
 ~~~
 
-**Mẫu này cần containerFactory được cấu hình manual acknowledgment thích hợp**, consumer deserializer/schema, error handler và offset commit policy. Không copy vào production mà bỏ qua cấu hình Kafka listener. Không swallow exception ở **handler.apply** rồi ACK; lỗi phải khiến broker/retry flow xử lý theo chính sách.
+**This pattern requires a `containerFactory` configured for proper manual acknowledgment**, consumer deserializers/schemas, error handlers, and offset commit policies. Do not copy into production while omitting Kafka listener settings. Never swallow exceptions in **`handler.apply`** and then ACK; errors must flow through the broker/retry policy.
 
-**Cần phân biệt ACK và commit offset trong Kafka:** cơ chế, thời điểm commit và xử lý lỗi phụ thuộc ack mode, concurrency, error handler và transactional integration của Spring Kafka. ACK tại đây biểu thị ý định xác nhận sau local commit; bảo đảm thật phải được xác minh bằng integration test với broker và database.
+**Distinguish ACK from offset commit in Kafka:** commit timing, mechanism, and error handling depend on ack mode, concurrency, error handlers, and Spring Kafka transactional integration. Here, ACK expresses intent to confirm after local commit; actual guarantees must be verified via integration tests with the broker and database.
 
-### 7.4. Vấn đề commit offset khi có nhiều record
+### 7.4. Offset Commit Issues with Multiple Records
 
-Trong Kafka, offset là **tiến độ theo partition**. Không nên commit một offset sau khi message sau đã hoàn thành nếu message trước cùng partition vẫn đang xử lý thất bại mà chưa có cơ chế bảo vệ tương ứng. Nếu xử lý song song, phải thiết kế partition ordering, xử lý gap và checkpoint đúng.
+In Kafka, offsets track **per-partition progress**. Do not commit an offset past a later message if an earlier message in the same partition is still failing without corresponding protection. Under parallel processing, design partition ordering, gap handling, and proper checkpoints.
 
-Một ledger theo eventId có thể chịu redelivery của message cũ, nhưng không tự đảm bảo trạng thái được xây dựng đúng nếu event cùng aggregate áp dụng **sai thứ tự**. Ordering vẫn cần giải quyết riêng.
+An `eventId` ledger handles redelivery of past messages, yet does not ensure state builds properly if events for the same aggregate apply **out of order**. Ordering still needs its own solution.
 
-## 8. Biến thể B: durable receiver inbox trước khi xử lý
+## 8. Variant B: Durable Receiver Inbox Before Processing
 
-Không phải mọi handler có thể hoàn tất trong một transaction ngắn ngay khi broker giao event. Một service có thể muốn **nhận bền vững**, ACK broker sớm và xử lý bởi worker độc lập.
+Not every handler can finish in one short transaction when the broker delivers an event. A service may prefer **durable ingestion**, ACKing the broker early, and processing via an independent worker.
 
 ~~~text
 Broker
@@ -469,16 +469,16 @@ Inbox Worker
    +--> mark COMPLETED or schedule retry
 ~~~
 
-Điều khác biến thể A:
+Differences from Variant A:
 
-- ACK có thể xảy ra khi message mới được **lưu bền vững**, chưa được xử lý nghiệp vụ.
-- Inbox table **trở thành hàng đợi nội bộ** và phải có worker, retry, monitoring, retention, capacity/backpressure.
-- Khi worker crash, record vẫn còn để xử lý tiếp.
-- Nếu worker thực hiện side effect rồi crash trước khi mark COMPLETED, side effect có thể bị lặp; phải có idempotency/Outbox hoặc cách đối soát riêng.
+- ACK can happen once the message is **durably stored**, before business processing completes.
+- The Inbox table **becomes an internal queue** requiring workers, retries, monitoring, retention, and capacity/backpressure.
+- If a worker crashes, the record remains for further processing.
+- If a worker executes an external side effect and crashes before marking `COMPLETED`, the side effect can repeat; idempotency/Outbox or reconciliation is still needed.
 
-Đây là pattern hữu ích để **tách nhịp tiêu thụ broker khỏi nhịp xử lý nghiệp vụ**, nhưng làm tăng độ trễ và trách nhiệm vận hành.
+This pattern helps **decouple broker consumption pace from business processing pace**, at the cost of higher latency and operational responsibility.
 
-### 8.1. Schema cho durable receiver inbox
+### 8.1. Schema for a Durable Receiver Inbox
 
 ~~~sql
 CREATE TABLE inbox_records (
@@ -505,9 +505,9 @@ CREATE INDEX idx_inbox_ready
     ON inbox_records (status, next_attempt_at, id);
 ~~~
 
-Các trường là mẫu thiết kế, cần xem xét index/cardinality, lock contention, kích thước payload, retention, policy dữ liệu nhạy cảm và scalability.
+These fields are a design example; evaluate index/cardinality, lock contention, payload size, retention, sensitive-data policies, and scalability.
 
-### 8.2. Trạng thái
+### 8.2. States
 
 ~~~text
                     +-------------------+
@@ -538,11 +538,11 @@ Các trường là mẫu thiết kế, cần xem xét index/cardinality, lock co
                                   QUARANTINED
 ~~~
 
-**PROCESSING** phải có lease/claim timeout hoặc cơ chế tương đương: nếu worker chết, một worker khác có thể lấy lại công việc sau khi lease hết hạn. Nếu chỉ đặt PROCESSING và không có đường recovery, message bị mắc kẹt vĩnh viễn.
+**`PROCESSING`** must have a lease/claim timeout or equivalent mechanism: if a worker dies, another worker can reclaim the work after the lease expires. Setting `PROCESSING` without a recovery path leaves messages stuck forever.
 
-### 8.3. Claim record bằng row lock
+### 8.3. Claiming Records via Row Locks
 
-Ví dụ PostgreSQL, chọn một số message sẵn sàng xử lý:
+PostgreSQL example picking ready messages:
 
 ~~~sql
 WITH candidates AS (
@@ -568,50 +568,50 @@ WHERE i.id = candidates.id
 RETURNING i.*;
 ~~~
 
-Các worker có thể chia nhau record bằng **FOR UPDATE SKIP LOCKED**, khi transaction claim được commit đúng. Nhưng một lease 30 giây chỉ là ví dụ, không phải giá trị mặc định.
+Workers can split records via **`FOR UPDATE SKIP LOCKED`** once the claim transaction commits properly. A 30-second lease is merely an example, not a universal default.
 
-**Cảnh báo:** lease hết không chứng minh worker cũ đã ngừng. Có thể có hai worker cùng đang xử lý một event khi worker cũ bị chậm, pause hoặc mất kết nối rồi hoạt động trở lại. Để tránh side effect kép cần:
+**Warning:** lease expiration does not prove the old worker has stopped. Two workers may process the same event concurrently when the old worker paused, slowed down, or temporarily disconnected before resuming. To prevent double side effects, use:
 
-- Idempotency của thao tác nghiệp vụ.
-- **Fencing token / claim version** nếu resource có thể kiểm tra generation.
-- Gia hạn lease có kiểm soát cho tác vụ dài.
-- So sánh **leased_by, claim_version** khi mark COMPLETED.
-- Không dùng lease như bảo đảm exactly-once.
+- Idempotency on business operations.
+- **Fencing tokens / claim versions** if the target resource checks generation.
+- Controlled lease renewal for long-running tasks.
+- Checking **`leased_by`, `claim_version`** when marking `COMPLETED`.
+- Never treating leases as an exactly-once guarantee.
 
-Một thiết kế production thường thêm **claim_version** tăng đơn điệu. Các update state và thao tác với resource có hỗ trợ fencing phải xác nhận phiên claim mới nhất. Nếu external API không hỗ trợ fencing, business idempotency key vẫn là cơ chế quan trọng.
+Production designs commonly add a monotonically increasing **`claim_version`**. State updates and fencing-aware resources verify the latest claim generation. If an external API lacks fencing, business idempotency keys remain essential.
 
-### 8.4. Đánh dấu COMPLETED an toàn
+### 8.4. Marking `COMPLETED` Safely
 
-Một worker có thể xử lý business change ở cùng DB với inbox_records. Khi đó nên để **business update + state COMPLETED** trong cùng local transaction, sau khi xác thực claim hợp lệ.
+A worker may apply business changes in the same DB as `inbox_records`. In that case, put **business update + `COMPLETED` status** in the same local transaction after validating the claim.
 
-Nếu xử lý gồm HTTP bên ngoài, không thể atomically mark COMPLETED cùng request HTTP; cần mô hình outbox/dispatch và xác định “COMPLETED” nghĩa là:
+If processing includes an external HTTP call, you cannot atomically mark `COMPLETED` alongside the HTTP request; use an outbox/dispatch model and clearly define whether `COMPLETED` means:
 
-- Đã tạo durable intent để gửi?
-- Đã gửi tới provider?
-- Provider xác nhận chấp nhận?
-- Hay nghiệp vụ cuối đã được xác minh?
+- Durable intent to send was created?
+- Sent to provider?
+- Provider confirmed acceptance?
+- Or final business state was verified?
 
-Không thể dùng một status COMPLETED mơ hồ cho mọi bước có mức độ bảo đảm khác nhau.
+Do not use an ambiguous `COMPLETED` status for steps carrying different levels of assurance.
 
-## 9. Hai biến thể Inbox khác nhau thế nào?
+## 9. How Do the Two Inbox Variants Differ?
 
-| Khía cạnh | Transactional ledger | Durable receiver inbox |
+| Aspect | Transactional ledger | Durable receiver inbox |
 |---|---|---|
-| Điểm ACK broker | Sau khi local business transaction commit | Sau khi message được ghi bền vào inbox |
-| Tác vụ ban đầu | Dedup + thay đổi nghiệp vụ ngắn | Persist envelope, xử lý sau |
-| Cần worker nội bộ | Không bắt buộc | Có |
-| Trạng thái | Có thể chỉ có marker đã xử lý | RECEIVED/PROCESSING/RETRY/COMPLETED |
-| Latency nghiệp vụ | Phụ thuộc thời gian handler | Có thể có queue lag |
-| Recovery | Broker redelivery + DB dedup | Inbox worker retry/claim + DB dedup |
-| Backpressure | Theo broker consumer | Cả broker và inbox backlog |
-| Rủi ro bên ngoài DB | Cần Outbox/idempotency riêng | Cũng cần Outbox/idempotency riêng |
-| Độ phức tạp | Thấp hơn nếu handler chỉ dùng một DB | Cao hơn nhưng tách nhịp xử lý |
+| Broker ACK point | After local business transaction commits | After message is durably saved to inbox |
+| Initial work | Deduplication + short business update | Persist envelope, process later |
+| Needs internal worker | Not required | Yes |
+| States | Can be just a processed marker | RECEIVED/PROCESSING/RETRY/COMPLETED |
+| Business latency | Depends on handler duration | Can incur queue lag |
+| Recovery | Broker redelivery + DB deduplication | Inbox worker retry/claim + DB deduplication |
+| Backpressure | Follows broker consumer | Both broker and inbox backlog |
+| Risks outside DB | Needs separate Outbox/idempotency | Also needs separate Outbox/idempotency |
+| Complexity | Lower if handler uses a single DB | Higher, yet decouples processing cadence |
 
-Khi chọn, hãy hỏi **điểm nào cần được xem là “đã nhận thành công”** trong hợp đồng giữa các hệ thống. Không nên ACK broker sớm nếu local inbox chưa thực sự durable.
+When choosing, ask **which point counts as "safely received"** in the inter-system contract. Do not ACK the broker early if the local inbox is not genuinely durable.
 
-## 10. Inbox và Transactional Outbox là hai nửa của dòng sự kiện đáng tin cậy
+## 10. Inbox and Transactional Outbox Are Two Halves of Reliable Event Flow
 
-Một cặp pattern thông dụng:
+A common pattern pair:
 
 ~~~text
 Order Service                                Fulfillment Service
@@ -629,67 +629,67 @@ Outbox publisher                           COMMIT
                                            ACK broker
 ~~~
 
-### Outbox bảo vệ phía gửi
+### Outbox Protects the Sending Side
 
-Nếu Order commit mà tiến trình crash trước khi publish, outbox record còn lại để relay gửi sau. Nhưng publisher có thể phát trùng nếu crash sau khi broker nhận event mà trước khi đánh dấu outbox đã gửi.
+If Order commits and crashes before publishing, the outbox record remains for the relay to send later. Yet the publisher can emit duplicates if it crashes after the broker accepts the event and before marking the outbox as sent.
 
-### Inbox bảo vệ phía nhận
+### Inbox Protects the Receiving Side
 
-Fulfillment biết eventId nào đã được áp dụng thành công. Nếu broker redeliver, nó không tạo thêm fulfillment intent.
+Fulfillment knows which `eventId`s were already applied successfully. If the broker redelivers, it does not create another fulfillment intent.
 
-### Cả hai không tự bảo vệ external side effect
+### Neither Automatically Protects External Side Effects
 
-Ví dụ Fulfillment cần gọi hãng vận chuyển. Lệnh gọi đó nên mang **shipment operation ID ổn định**, và provider cần hỗ trợ idempotency/status query hoặc một quy trình đối soát.
+For instance, Fulfillment must call a shipping carrier. That call should carry a **stable shipment operation ID**, and the provider needs idempotency/status-query support or a reconciliation process.
 
-**Outbox + Inbox thường giúp hướng tới một business effect ổn định**, không bảo đảm mọi giao thức mạng đều “giao chính xác một lần” theo nghĩa tuyệt đối.
+**Outbox + Inbox help achieve stable business effects**, rather than guaranteeing every network protocol delivers "strictly once" in an absolute sense.
 
-## 11. Vì sao consumer offset không thay thế Inbox?
+## 11. Why Do Consumer Offsets Not Replace an Inbox?
 
-Một số đội hỏi: “Kafka đã có consumer group offset, sao còn cần bảng Inbox?”
+Some teams ask: "Kafka already has consumer group offsets—why do we still need an Inbox table?"
 
-Vì offset và business state được ghi ở **hai nơi khác nhau**:
+Because offsets and business state are recorded in **two different places**:
 
 ~~~text
 Kafka committed offset       Database commit state
           |                          |
-          +---------- không tự atomic nhau ----------+
+          +---------- not mutually atomic -----------+
 ~~~
 
-Các cửa sổ:
+Failure windows:
 
-1. DB commit trước, Kafka offset commit sau: crash → message redelivery.
-2. Kafka offset commit trước, DB commit sau: crash → có thể mất business effect.
-3. DB commit thành công, phản hồi Kafka ACK bị mất: message có thể được gửi lại.
-4. Consumer rebalance hoặc retry làm một record được xử lý bởi instance khác.
+1. DB commits first, Kafka offset commits after: crash -> message redelivery.
+2. Kafka offset commits first, DB commits after: crash -> business effect can be lost.
+3. DB commit succeeds, Kafka ACK response lost: message may be redelivered.
+4. Consumer rebalance or retry causes a record to be processed by another instance.
 
-Inbox gắn identity xử lý với business transaction tại DB. Nhưng Kafka offset vẫn cần để quản lý tiến độ, partition ordering và tài nguyên broker. **Hai cơ chế bổ sung nhau**.
+Inbox binds processing identity to the DB business transaction. Kafka offsets remain necessary to track progress, partition ordering, and broker resources. **The two mechanisms complement each other.**
 
-Một số stream processing framework hoặc broker transaction hỗ trợ atomicity trong phạm vi xác định, chẳng hạn Kafka-to-Kafka. Phải xem chính xác những resource nào thuộc cùng transaction. Không mặc định nó cũng bảo vệ một PostgreSQL write hoặc HTTP charge bên ngoài.
+Some stream processing frameworks or broker transactions provide atomicity within defined scopes, such as Kafka-to-Kafka. Verify exactly which resources belong to the transaction. Never assume it also protects an independent PostgreSQL write or external HTTP charge.
 
-## 12. Chọn khóa dedup: eventId, messageId hay operationId?
+## 12. Choosing the Deduplication Key: `eventId`, `messageId`, or `operationId`?
 
-### 12.1. Event identity
+### 12.1. Event Identity
 
-Nếu producer phát cùng một event lại với **cùng eventId**, consumer có thể dedup theo **(consumerName, eventId)**.
+If a producer re-emits the same event with the **same `eventId`**, consumers can deduplicate on **`(consumerName, eventId)`**.
 
-Ưu điểm: rõ ràng, giữ được qua broker redelivery và replay nếu envelope ổn định.
+Pros: clear, preserved across broker redeliveries and replays if envelopes are stable.
 
-Giới hạn: nếu producer tạo **hai event khác ID cho cùng thao tác**, ledger không coi chúng trùng.
+Limit: if the producer generates **two differently ID'd events for the same operation**, the ledger will not treat them as duplicates.
 
-### 12.2. Business operation identity
+### 12.2. Business Operation Identity
 
-Một số hành vi cần ràng buộc theo operation:
+Certain actions require operation-level constraints:
 
-- Một lần capture payment: **captureOperationId**.
-- Một lệnh tạo shipment: **fulfillmentIntentId**.
-- Một lần reserve inventory: **reservationOperationId**.
-- Một webhook notification logic: **notificationIntentId**.
+- Capturing a payment: **`captureOperationId`**.
+- Creating a shipment: **`fulfillmentIntentId`**.
+- Reserving inventory: **`reservationOperationId`**.
+- Sending a logical webhook notification: **`notificationIntentId`**.
 
-Ví dụ, consumer nhận hai event **PaymentSucceeded** có eventId khác nhau nhưng cùng **paymentId**. Nếu handler phải tạo một invoice cho payment đó, **UNIQUE(paymentId)** hoặc unique business key tương đương là tuyến phòng thủ quan trọng.
+For instance, a consumer receives two `PaymentSucceeded` events with different `eventId`s yet the same **`paymentId`**. If the handler must create one invoice per payment, **`UNIQUE(paymentId)`** or an equivalent unique business key is a vital line of defense.
 
-### 12.3. Aggregate version
+### 12.3. Aggregate Version
 
-Nếu event cùng aggregate cần được xử lý theo thứ tự, một số consumer cần khóa/version:
+When events of the same aggregate must process in order, some consumers require keys/versions:
 
 ~~~text
 Order ord-123:
@@ -698,19 +698,19 @@ Order ord-123:
    version 3: SHIPPED
 ~~~
 
-Consumer chỉ ghi **version 2** khi đã có version 1 nếu thuật toán phụ thuộc các thay đổi liên tiếp. Nếu event version 3 tới trước version 2, một upsert “chỉ nhận version lớn hơn” có thể đúng cho **snapshot event chứa toàn trạng thái** nhưng sai cho **delta event cần áp đủ từng bước**.
+A consumer only writes **version 2** after **version 1** if the algorithm relies on sequential changes. If version 3 arrives before version 2, an upsert taking "only higher versions" works for **full-state snapshot events** yet breaks for **delta events that must apply every step**.
 
-Ledger chống trùng không tự giải quyết gap hoặc out-of-order. Cần:
+A deduplication ledger does not automatically resolve gaps or out-of-order events. You also need:
 
-- Partitioning/ordering theo aggregate khi broker hỗ trợ.
-- Trường aggregateVersion hay sequence.
-- Version guard và chính sách phát hiện thiếu event.
-- Buffer/quarantine/retry khi chưa có predecessor.
-- Snapshot/rebuild để khôi phục nếu mất sự kiện.
+- Per-aggregate partitioning/ordering when supported by the broker.
+- `aggregateVersion` or sequence fields.
+- Version guards and missing-event detection policies.
+- Buffering/quarantine/retries when predecessors are absent.
+- Snapshots/rebuilds to recover if events are lost.
 
-## 13. Nhiều consumer và nhiều handler: phạm vi sổ ghi nhận
+## 13. Multiple Consumers and Multiple Handlers: Ledger Scoping
 
-Giả sử event **OrderPaid** được ba hệ thống dùng:
+Suppose **`OrderPaid`** is consumed by three systems:
 
 ~~~text
 order.paid.v1
@@ -722,142 +722,142 @@ order.paid.v1
       +--> FulfillmentIntentHandler
 ~~~
 
-Nếu mọi handler dùng một bảng chung với PRIMARY KEY(eventId), handler Search xử lý trước sẽ “chiếm” event và hai handler sau bỏ qua nhầm.
+If all handlers share one table with `PRIMARY KEY(eventId)`, whichever handler runs first "claims" the event and the other two skip it wrongly.
 
-Một phương án là PRIMARY KEY(consumerName, eventId), trong đó consumerName có nghĩa **đơn vị logic sở hữu hiệu ứng**.
+One solution is `PRIMARY KEY(consumerName, eventId)`, where `consumerName` means the **logical unit owning the effect**.
 
-Với một consumer phức hợp thực hiện nhiều loại hiệu ứng, có thể tách ledger theo từng effect intent hoặc dùng một transaction thống nhất nếu tất cả hiệu ứng nằm trong cùng local DB. Nếu một phần thành công, một phần thất bại ngoài DB, đánh dấu toàn event “đã xử lý” dễ che mất việc chưa hoàn tất.
+For a composite consumer performing multiple effects, split ledgers per effect intent or use one unified transaction if all effects live in the same local DB. If one part succeeds and an external step fails, marking the whole event "processed" hides unfinished work.
 
-**Nên viết hợp đồng rõ:** marker trong ledger chứng minh **đã áp dụng phần nào**? Domain state update, outbox intent, notification delivery, hay cả workflow terminal?
+**Write an explicit contract:** which part does the ledger marker prove **was applied**? Domain state update, outbox intent, notification delivery, or terminal workflow completion?
 
-## 14. Inbox retention: giữ marker trong bao lâu?
+## 14. Inbox Retention: How Long Should Markers Be Kept?
 
-Một rủi ro bị bỏ quên:
+An overlooked risk:
 
 ~~~text
-Broker giữ event lịch sử 30 ngày.
-Inbox ledger chỉ giữ marker 3 ngày.
+Broker keeps event history for 30 days.
+Inbox ledger keeps markers for only 3 days.
 
-Ngày 10: replay lại event ngày 1.
-Marker đã bị xóa.
-Handler tưởng message mới.
-=> Có thể tạo tác dụng phụ trùng.
+Day 10: replay Day 1 events.
+Markers were already deleted.
+Handler thinks the message is new.
+=> May create duplicate side effects.
 ~~~
 
-Cửa sổ dedup nên được chọn theo khả năng message được giao lại **và** yêu cầu bảo vệ nghiệp vụ.
+Choose the deduplication window based on how long a message can reappear **and** business protection needs.
 
-Những yếu tố cần xem:
+Factors to consider:
 
-1. Broker retention và vùng lịch sử có thể replay.
-2. Kho archive/event store có thể cho replay lâu hơn broker không?
-3. Thời hạn retry/reconciliation/DLQ redrive.
-4. Có event duplicate do hệ thống đối tác phát lại sau nhiều tháng không?
-5. Những tác dụng phụ nào không được lặp dù sau nhiều năm?
-6. Có thể dùng business unique key/trạng thái cuối để bảo vệ lâu dài mà không giữ mọi event marker không?
-7. Yêu cầu xóa dữ liệu, pháp lý, dữ liệu nhạy cảm và chi phí storage.
+1. Broker retention and replayable history range.
+2. Can archives/event stores replay further back than the broker?
+3. Retry/reconciliation/DLQ redrive deadlines.
+4. Can partner systems re-emit duplicate events months later?
+5. Which side effects must never repeat even after years?
+6. Can long-lived business unique keys/final states protect invariants without retaining every event marker?
+7. Data deletion obligations, regulations, sensitive data, and storage costs.
 
-**Không có một TTL Inbox đúng cho mọi hệ thống.** Với payment/refund, có thể cần bảo vệ bởi identity nghiệp vụ tồn tại lâu dài; với cache projection có thể tái dựng, marker có thể quản lý theo lifecycle projection và replay plan.
+**No single Inbox TTL fits every system.** For payments/refunds, durable business operation uniqueness may be required long-term; for rebuildable cache projections, markers can follow the projection lifecycle and replay plan.
 
-### 14.1. Đừng xóa marker chỉ vì status COMPLETED
+### 14.1. Do Not Delete Markers Just Because Status Is `COMPLETED`
 
-Một ledger có vài triệu record mỗi ngày sẽ lớn nhanh. Có thể partition theo thời gian, archive hoặc dọn theo policy. Nhưng trước khi xóa phải xác định:
+A ledger adding millions of records daily grows quickly. Partitioning by time, archiving, or policy-based cleanup helps. Before deleting, determine:
 
-- Nguồn message cũ còn có thể xuất hiện trong bao lâu.
-- Business unique constraint còn bảo vệ được gì.
-- Snapshot/checkpoint nào đã trở thành nguồn phục hồi mới.
-- Replay operator có được phép bỏ qua dedup cũ hay không.
-- Dữ liệu nào phải xóa theo privacy policy.
+- How long old messages from any source can still surface.
+- What business unique constraints still guard.
+- Which snapshots/checkpoints have become the new recovery baseline.
+- Whether replay operators are allowed to bypass old deduplication.
+- Which data must be erased under privacy policies.
 
-Giảm dung lượng ledger bằng cách hạ TTL xuống vài giờ **không an toàn** nếu DLQ hoặc replay có thể đưa message cũ trở lại sau nhiều ngày.
+Shrinking ledger size by cutting TTL to a few hours **is unsafe** if DLQs or replays can bring back old messages days later.
 
-## 15. ACK, retry và Dead-letter queue: thứ tự nào an toàn?
+## 15. ACK, Retry, and Dead-Letter Queue: Which Order Is Safe?
 
-### 15.1. Thành công
+### 15.1. Success
 
 ~~~text
 Receive -> BEGIN -> Inbox + Domain COMMIT -> ACK
 ~~~
 
-### 15.2. Duplicate đã commit trước
+### 15.2. Already-Committed Duplicate
 
 ~~~text
-Receive -> kiểm tra Inbox cho biết đã xử lý
-        -> không chạy lại business effect
+Receive -> Inbox check shows already processed
+        -> do not re-run business effect
         -> ACK
 ~~~
 
-### 15.3. Lỗi tạm thời trước commit
+### 15.3. Transient Error Before Commit
 
 ~~~text
-Receive -> BEGIN -> lỗi DB -> ROLLBACK
-        -> không ACK thành công
-        -> retry/backoff theo policy
+Receive -> BEGIN -> DB error -> ROLLBACK
+        -> do not ACK success
+        -> retry/backoff per policy
 ~~~
 
-### 15.4. Poison message
+### 15.4. Poison Message
 
-Ví dụ schema không tương thích hoặc dữ liệu vi phạm invariant. Không nên retry vô hạn cùng event khiến partition/queue tắc nghẽn.
+For example, incompatible schema or invariant-violating data. Do not infinitely retry the same event, blocking the partition/queue.
 
-Cần policy:
+Policies needed:
 
-- Số lần retry và backoff.
-- Cách phân loại lỗi **transient** với **permanent**.
-- Nơi cách ly message, reason code, stack trace đã được lọc bí mật.
-- Ai chịu trách nhiệm sửa dữ liệu/handler.
-- Khi nào được redrive từ DLQ.
-- Trước khi ACK message gốc, DLQ/quarantine đã được ghi **bền vững** chưa?
-- Nếu broker/DB không có atomic handoff tới DLQ, xử lý khả năng publish DLQ trùng hoặc thất bại như thế nào?
+- Retry count and backoff.
+- Classifying **transient** vs. **permanent** errors.
+- Where to quarantine messages, reason codes, and secret-scrubbed stack traces.
+- Who owns fixing the data/handler.
+- When redrive from DLQ is permitted.
+- Before ACKing the original message, is the DLQ/quarantine write **durable**?
+- If the broker/DB lacks atomic handoff to DLQ, how are duplicate DLQ writes or failures handled?
 
-**Đừng đánh dấu COMPLETED chỉ vì đã bỏ vào DLQ.** Cần trạng thái nói rõ message chưa áp dụng business effect hoặc bị quarantine theo policy.
+**Do not mark `COMPLETED` simply because a message was moved to a DLQ.** Use a status making clear the business effect was not applied or was quarantined per policy.
 
-### 15.5. Retry vô hạn với lỗi nghiệp vụ có thể sai
+### 15.5. Infinite Retries on Business Errors Can Be Wrong
 
-Một event yêu cầu phát hành shipment nhưng order chưa tồn tại có thể là **event đến sai thứ tự** và cần retry có giới hạn hoặc chờ predecessor. Nhưng nếu orderId bị giả mạo và không bao giờ hợp lệ, retry mãi sẽ lãng phí tài nguyên. Phân biệt bằng evidence, timeout nghiệp vụ và đường điều tra.
+An event requesting shipment creation when the order does not yet exist might be an **out-of-order event** needing bounded retries or waiting on a predecessor. Yet if the `orderId` is forged and will never be valid, infinite retries waste resources. Distinguish these via evidence, business timeouts, and investigation paths.
 
-## 16. Khi Inbox và business state nằm ở hai database
+## 16. When Inbox and Business State Live in Two Separate Databases
 
-Giả sử ledger nằm trong PostgreSQL A còn business state nằm trong PostgreSQL B. Code gọi:
+Suppose the ledger is in PostgreSQL A while business state is in PostgreSQL B. Code runs:
 
 ~~~text
-INSERT inbox trong DB-A -> COMMIT
-UPDATE domain trong DB-B -> COMMIT
+INSERT inbox in DB-A -> COMMIT
+UPDATE domain in DB-B -> COMMIT
 ~~~
 
-Đây là **hai local transactions**, không atomic với nhau. Crash giữa hai bước có thể làm consumer ghi đã xử lý nhưng chưa cập nhật domain.
+These are **two local transactions**, not mutually atomic. A crash between the two steps can leave the consumer recording "processed" while never updating the domain.
 
-Một số lựa chọn:
+Options:
 
-- Đặt Inbox ledger và business state cùng một database/transaction manager nếu khả thi.
-- Thiết kế **durable inbox + worker** với trạng thái tiến độ và business idempotency, để không cần giả định cùng transaction.
-- Dùng transactional outbox/command intent khi một bước cần chuyển tới resource khác.
-- Nếu yêu cầu global atomic commit thực sự và các resource phù hợp, đánh giá 2PC/XA cùng toàn bộ trade-off blocking/recovery; không giả định Spring @Transactional tự tạo 2PC.
-- Thay đổi service boundary để những bất biến cần atomic nằm trong cùng owner.
+- Place the Inbox ledger and business state in the same database/transaction manager if feasible.
+- Design a **durable inbox + worker** with progress state and business idempotency so shared transactions are not assumed.
+- Use a transactional outbox/command intent when work must cross to another resource.
+- If true global atomic commit is required and resources support it, evaluate 2PC/XA with all blocking/recovery trade-offs; do not assume Spring `@Transactional` creates 2PC.
+- Adjust service boundaries so invariants needing atomicity live under one owner.
 
-**Điểm kiểm tra:** mọi dấu “đã xử lý” chỉ được coi là cuối cùng khi các hiệu ứng mà dấu đó đại diện đã được xác nhận theo hợp đồng.
+**Checkpoint:** any "processed" marker is final only once the effects it represents are confirmed per contract.
 
-## 17. External side effects: gọi Payment, Email hoặc Webhook
+## 17. External Side Effects: Calling Payment, Email, or Webhooks
 
-Ledger có thể bảo vệ database state, nhưng không tự bảo vệ lời gọi ngoài transaction.
+A ledger can protect database state, yet cannot automatically guard calls outside the transaction.
 
-### 17.1. Lỗi điển hình: đã gửi email nhưng chưa lưu marker
+### 17.1. Classic Bug: Email Sent, Marker Not Saved
 
 ~~~text
-Consumer nhận OrderPaid
+Consumer receives OrderPaid
    |
-Email Provider gửi thành công
+Email Provider sends successfully
    |
-Consumer crash trước Inbox COMMIT
+Consumer crashes before Inbox COMMIT
    |
 Broker redelivery
    |
-Email được gửi lại
+Email sent again
 ~~~
 
-Nếu đổi thứ tự, ghi marker trước rồi email sau, crash có thể khiến email không được gửi bao giờ.
+Reversing the order—saving the marker first and sending email after—means a crash can cause the email never to be sent.
 
-### 17.2. Thiết kế durable intent
+### 17.2. Designing Durable Intent
 
-Một phương án an toàn hơn về khả năng khôi phục:
+A safer recovery design:
 
 ~~~text
 BEGIN DB transaction
@@ -873,65 +873,65 @@ Outbox dispatcher
     +-- record provider outcome
 ~~~
 
-Nếu provider có idempotency key, dùng **notificationIntentId** ổn định. Nếu provider không hỗ trợ, vẫn có thể xảy ra trường hợp “đã gửi nhưng mất response”. Cần:
+If the provider accepts idempotency keys, pass the stable **`notificationIntentId`**. If the provider lacks support, "sent yet lost response" can still happen. You need:
 
-- Chính sách retry hạn chế.
-- Trạng thái UNKNOWN/PENDING khi kết quả chưa rõ.
-- Cơ chế tìm trạng thái provider hoặc đối soát khi có.
-- Ghi nhật ký gửi/nhận đủ để hỗ trợ.
-- Tránh tuyên bố “exactly one email” nếu hệ thống thực tế chỉ có at-least-once attempt.
+- Bounded retry policies.
+- `UNKNOWN`/`PENDING` states when outcomes are unclear.
+- Provider status lookup or reconciliation where available.
+- Sufficient send/receive logs for support.
+- Avoiding claims of "exactly one email" when the system actually uses at-least-once attempts.
 
-### 17.3. Payment và refund còn nhạy cảm hơn
+### 17.3. Payments and Refunds Are Even More Sensitive
 
-Một event **OrderCreated** không được khiến consumer tự gọi charge mà không có business operation ID. Nếu charge timeout, không tạo charge mới bằng ID mới. Cần dùng cùng idempotency key theo hợp đồng provider và đối soát kết quả cũ trước khi quyết định retry hay compensation.
+An **`OrderCreated`** event must never trigger a charge without a business operation ID. If a charge times out, never initiate a new charge with a fresh ID. Reuse the same idempotency key per provider contract and reconcile the prior result before deciding to retry or compensate.
 
-Inbox chỉ là một lớp trong chiến lược **idempotency end-to-end**, không thay thế state machine tài chính.
+An Inbox is only one layer in an **end-to-end idempotency** strategy, not a substitute for a financial state machine.
 
-## 18. Inbox và replay: xây lại projection thế nào?
+## 18. Inbox and Replay: How to Rebuild Projections?
 
-Consumer Search cần dựng lại index sau bug. Nếu đọc lại tất cả event với **consumer_name cũ**, Inbox nói event đã xử lý và bỏ qua toàn bộ; index mới vẫn trống.
+Search consumer needs to rebuild its index after a bug. If it re-reads all events using its **old `consumer_name`**, the Inbox sees events already processed and skips everything; the new index stays empty.
 
-Cách tiếp cận hợp lý:
+Reasonable approach:
 
-1. Xác định đây là **rebuild projection**, không phải workflow phát lệnh nghiệp vụ.
-2. Tạo bảng/index mới và namespace ledger mới, ví dụ search-projection-v2.
-3. Dùng consumer group/replay job riêng, không reset live consumer group nếu không có kế hoạch.
-4. Chọn snapshot/cutoff rõ và đọc lịch sử đủ.
-5. Áp event theo ordering/version yêu cầu, không gọi external side effect.
-6. Đối soát số bản ghi, trạng thái, tombstone, schema và độ trễ.
-7. Bắt kịp live stream và chuyển read alias/route khi đạt guardrail.
-8. Giữ khả năng rollback rồi dọn namespace cũ theo policy.
+1. Identify this as a **projection rebuild**, not a business command workflow.
+2. Create a new table/index and new ledger namespace, e.g., `search-projection-v2`.
+3. Use a separate consumer group/replay job rather than resetting the live consumer group without a plan.
+4. Pick clear snapshots/cutoffs and read sufficient history.
+5. Apply events with required ordering/versioning, invoking zero external side effects.
+6. Reconcile record counts, states, tombstones, schemas, and lag.
+7. Catch up to the live stream and switch read aliases/routes when guardrails pass.
+8. Keep rollback capability, then clean up old namespaces per policy.
 
-**Không áp dụng quy trình đổi namespace như vậy cho Payment/Notification**, vì nó mở khóa xử lý lại các hiệu ứng bên ngoài có thể đã xảy ra. Với những consumer đó, cần đối soát business operation status, dedup key và giới hạn redrive.
+**Do not apply this namespace-renaming trick to Payment/Notification**, because doing so unlocks re-executing external effects that may have already occurred. For those consumers, reconcile business operation statuses, deduplication keys, and redrive limits.
 
-### 18.1. Khi lịch sử không còn đủ
+### 18.1. When History Is No Longer Sufficient
 
-Nếu broker chỉ giữ event 7 ngày, nhưng muốn dựng lại state 30 ngày trước, consumer group mới không tự tạo lại phần đã bị xóa. Phải có archive/snapshot/source of truth đủ hoặc công bố khoảng thiếu dữ liệu. Inbox không phải event store đầy đủ nếu chỉ lưu ID event.
+If the broker keeps events for 7 days yet you need to rebuild 30 days of state, a new consumer group cannot recreate purged events. Maintain sufficient archives/snapshots/sources of truth, or explicitly state data gaps. An Inbox storing only event IDs is not a complete event store.
 
-### 18.2. Event schema đã đổi
+### 18.2. When Event Schemas Changed
 
-Replay event v1 qua handler chỉ hiểu v3 có thể sai dù eventId hợp lệ. Cần schema version, upcaster/adapter, compatible defaults và kiểm thử trên dữ liệu cũ. Ledger bảo vệ **duplicate** chứ không kiểm chứng ý nghĩa event.
+Replaying a v1 event through a handler expecting only v3 can break even when `eventId` is valid. You need schema versions, upcasters/adapters, compatible defaults, and tests on historical data. The ledger guards against **duplicates**, not semantic misinterpretation.
 
-## 19. Xử lý ordering, gap và upsert
+## 19. Handling Ordering, Gaps, and Upserts
 
-### 19.1. Idempotent không có nghĩa commutative
+### 19.1. Idempotent Does Not Mean Commutative
 
-Giả sử hai event cùng order:
+Suppose two events target the same order:
 
 ~~~text
 v2: OrderPaid
 v3: OrderCancelled
 ~~~
 
-Nếu consumer nhận v3 trước v2, chỉ dedup theo eventId không bảo đảm kết quả hợp lệ. Một handler cần đảm bảo thứ tự hoặc có mô hình update không phụ thuộc thứ tự.
+If the consumer receives v3 before v2, deduplicating by `eventId` alone does not guarantee valid results. Handlers must enforce ordering or use order-independent update models.
 
-**Ba kiểu xử lý:**
+**Three handling styles:**
 
-- **Full-state event:** mỗi event chứa trạng thái mới đầy đủ; có thể dùng version guard, chỉ ghi nếu version lớn hơn.
-- **Delta event:** áp chênh lệch, ví dụ +5 điểm; phải áp mỗi delta đúng một lần và xử lý version gap.
-- **Command/event có điều kiện:** phải kiểm tra trạng thái hiện tại và phép chuyển trạng thái hợp lệ.
+- **Full-state event:** each event contains the complete new state; a version guard writes only if the incoming version is higher.
+- **Delta event:** applies an increment/decrement, e.g., +5 points; must apply every delta exactly once and handle version gaps.
+- **Conditional command/event:** must verify current state and valid state transitions.
 
-### 19.2. Ví dụ version guard
+### 19.2. Version Guard Example
 
 ~~~sql
 INSERT INTO order_read_model (
@@ -946,20 +946,20 @@ WHERE order_read_model.aggregate_version
       < EXCLUDED.aggregate_version;
 ~~~
 
-Đoạn này phù hợp khi event mang **snapshot trạng thái tự đủ** và “giữ version mới nhất” là semantics mong muốn. Nó **không** thay thế việc xử lý event delta từng bước, phát hiện missing version hoặc các side effect phải xảy ra khi một transition cụ thể được áp dụng.
+This fits when events carry **self-contained state snapshots** and "keep highest version" is the desired semantics. It does **not** replace step-by-step delta processing, missing-version detection, or side effects required when a specific transition applies.
 
-### 19.3. Không đánh dấu event đã xử lý nếu còn thiếu predecessor
+### 19.3. Do Not Mark an Event Processed When a Predecessor Is Missing
 
-Nếu handler đòi v2 có mặt trước v3, nhưng nhận v3 khi state mới ở v1:
+If a handler requires v2 before v3, yet receives v3 while state is still at v1:
 
-- Từ chối/hoãn v3 trong transaction và rollback ledger marker, hoặc
-- Lưu v3 vào durable inbox chờ thứ tự theo thiết kế.
+- Reject/defer v3 inside the transaction and roll back the ledger marker, or
+- Persist v3 in a durable inbox awaiting proper order per design.
 
-Không mark v3 COMPLETED rồi bỏ qua chỉ vì hiện tại chưa áp dụng được; làm vậy khiến retry sau không còn cơ hội bổ sung event hợp lệ.
+Never mark v3 `COMPLETED` and drop it simply because it cannot apply yet; doing so robs future retries of the chance to apply the valid event.
 
-## 20. Schema cho sổ ghi nhận trạng thái chi tiết
+## 20. Schema for a Detailed Processing State Ledger
 
-Trong workflow dài, một bảng chỉ gồm eventId/processedAt có thể chưa đủ. Có thể xây **message processing ledger** chứa trạng thái từng bước:
+In long workflows, a table holding only `eventId`/`processedAt` may be insufficient. You can build a **message processing ledger** tracking step-by-step state:
 
 ~~~sql
 CREATE TABLE message_processing_ledger (
@@ -980,29 +980,29 @@ CREATE TABLE message_processing_ledger (
 );
 ~~~
 
-Cần quy định:
+Specify:
 
-- Trạng thái **RECEIVED** có nghĩa payload đã được lưu bền ở đâu?
-- **IN_PROGRESS** có lease/claim và recovery ra sao?
-- **WAITING** đợi điều kiện nào hoặc callback nào?
-- **DONE** chứng minh business effect nào đã hoàn thành?
-- **FAILED** là terminal hay có thể được redrive?
-- EventId và businessKey khác nhau thế nào?
-- Ai thay đổi status, trong transaction nào?
-- Khi nào purge marker mà vẫn an toàn với replay?
+- When status is **`RECEIVED`**, where is the payload durably stored?
+- How do leases/claims and recovery work for **`IN_PROGRESS`**?
+- Which condition or callback is **`WAITING`** awaiting?
+- Which business effects does **`DONE`** prove are finished?
+- Is **`FAILED`** terminal or eligible for redrive?
+- How do `eventId` and `businessKey` differ?
+- Who updates status, and in which transaction?
+- When can markers be purged safely without breaking replays?
 
-Bảng ledger chi tiết tăng khả năng quan sát nhưng cũng tăng chi phí và độ phức tạp. Chọn mức trạng thái theo workflow cần thiết, tránh tạo một transaction coordinator “thủ công” không có protocol rõ.
+Detailed ledger tables improve observability while adding cost and complexity. Pick state granularity matching workflow needs without inventing an ad-hoc "manual transaction coordinator" lacking a clear protocol.
 
-## 21. Một sự kiện – nhiều hiệu ứng: tách trạng thái hợp lý
+## 21. One Event, Many Effects: Splitting State Properly
 
-Ví dụ consumer OrderPaid phải:
+For example, an `OrderPaid` consumer must:
 
-1. Cập nhật read model.
-2. Tạo invoice intent.
-3. Tạo notification intent.
-4. Phát sự kiện FulfillmentRequested.
+1. Update read model.
+2. Create invoice intent.
+3. Create notification intent.
+4. Emit `FulfillmentRequested`.
 
-Nếu tất cả bốn bước được ghi vào **cùng một database** dưới dạng state/outbox intent, chúng có thể dùng chung transaction và một Inbox marker.
+If all four steps write to **the same database** as state/outbox intents, they can share a transaction and one Inbox marker.
 
 ~~~text
 BEGIN:
@@ -1015,136 +1015,136 @@ COMMIT
 ACK broker
 ~~~
 
-Tuy nhiên, nếu bước 2 gọi hệ thống kế toán bên ngoài ngay, còn bước 3 gọi Email API ngay, một Inbox marker đơn không đủ biểu diễn trạng thái của các hiệu ứng ngoài DB.
+However, if step 2 calls an external accounting system immediately and step 3 calls an Email API immediately, a single Inbox marker cannot accurately represent the states of those non-DB effects.
 
-**Nguyên tắc:** chuyển external side effects thành **durable intents có identity riêng** rồi cho worker xử lý với idempotency và trạng thái theo từng operation. Nhờ vậy Inbox marker có nghĩa rõ ràng: **đã ghi nhận thành công các ý định phải thực hiện**, chưa phải mọi tác vụ bên ngoài đều hoàn tất.
+**Principle:** turn external side effects into **durable intents with distinct identities** processed by workers using per-operation idempotency and states. The Inbox marker then has a clear meaning: **all required intents were durably recorded**, rather than claiming all external actions already succeeded.
 
-## 22. Dữ liệu nhạy cảm và vòng đời của Inbox
+## 22. Sensitive Data and the Inbox Lifecycle
 
-Durable Inbox có thể lưu bản sao của event gốc chứa:
+A durable Inbox may store copies of incoming events containing:
 
-- Customer ID, email, địa chỉ.
-- Payment reference và thông tin order.
-- Token/metadata không nên được giữ lâu.
-- Dữ liệu nhạy cảm dưới nhiều schema version.
+- Customer ID, email, physical address.
+- Payment references and order details.
+- Tokens/metadata that should not be retained long.
+- Sensitive data across multiple schema versions.
 
-Thiết kế cần:
+Design requirements:
 
-1. Chỉ lưu trường thực sự cần cho retry/recovery.
-2. Mã hóa phù hợp khi lưu và truyền dữ liệu.
-3. Hạn chế quyền đọc dữ liệu Inbox theo service/đội vận hành.
-4. Tránh ghi raw payload vào log lỗi hoặc traces.
-5. Có retention và chính sách xóa phù hợp nghĩa vụ dữ liệu.
-6. Xử lý bản sao trong backup, archive, DLQ và snapshot.
-7. Ngăn replay khôi phục dữ liệu đã phải xóa.
-8. Không dùng email/phone/raw userId làm metric label high-cardinality.
-9. Định nghĩa ai được redrive message có tác dụng phụ.
-10. Audit các thao tác xóa marker hoặc force retry.
+1. Store only fields truly needed for retry/recovery.
+2. Apply proper encryption at rest and in transit.
+3. Restrict Inbox read access per service/operations team.
+4. Avoid logging raw payloads in error logs or traces.
+5. Enforce retention and deletion policies compliant with data obligations.
+6. Handle copies across backups, archives, DLQs, and snapshots.
+7. Prevent replays from resurrecting deleted data.
+8. Never use emails/phones/raw user IDs as high-cardinality metric labels.
+9. Define who is authorized to redrive side-effecting messages.
+10. Audit marker deletions and forced retries.
 
-**Dedupe retention và privacy retention có thể xung đột.** Có thể giữ business operation identity tối thiểu hoặc hash/cơ chế tối thiểu hóa dữ liệu phù hợp để bảo vệ idempotency lâu dài mà không giữ nguyên payload nhạy cảm.
+**Deduplication retention and privacy retention can conflict.** You can retain minimal business operation identities or appropriate hashes/data-minimized keys to preserve long-term idempotency without keeping full sensitive payloads.
 
-## 23. Hiệu năng: Inbox có làm chậm consumer?
+## 23. Performance: Does an Inbox Slow Down the Consumer?
 
-Inbox thêm ít nhất một DB operation và unique-index lookup cho mỗi event. Với tải lớn, nó có thể thành bottleneck:
+An Inbox adds at least one DB operation and unique-index lookup per event. Under heavy load, it can become a bottleneck:
 
-- Unique index tăng kích thước theo số event.
-- Insert conflict trên hot key gây contention.
-- Bảng quá lớn làm vacuum/backup/index maintenance nặng.
-- Durable Inbox lưu JSONB đầy đủ có thể tốn dung lượng.
-- Worker retry liên tục tạo nhiều update trên một record.
-- Nhiều message thuộc một aggregate tranh chấp business row.
-- Purge/partition theo thời gian ảnh hưởng các truy vấn dedup nếu thiết kế chưa đúng.
+- Unique indexes grow alongside event volume.
+- Insert conflicts on hot keys cause contention.
+- Oversized tables slow down vacuuming/backups/index maintenance.
+- Durable Inboxes storing full JSONB consume significant storage.
+- Repeated worker retries generate frequent updates on single rows.
+- Multiple messages for the same aggregate contend on business rows.
+- Time-based partitioning/purges can degrade deduplication queries if poorly designed.
 
-Các hướng tối ưu có điều kiện:
+Conditional optimizations:
 
-1. Chọn khóa và index đúng workload; tránh thêm index không cần thiết.
-2. Dùng INSERT ... ON CONFLICT thay check-then-insert.
-3. Giữ local transaction ngắn, không gọi HTTP chậm khi giữ lock.
-4. Partition/archive theo retention policy có bằng chứng về replay horizon.
-5. Dùng batch processing **khi vẫn bảo vệ atomicity và checkpoint đúng**.
-6. Giới hạn worker concurrency theo capacity database và per-aggregate ordering.
-7. Dùng backpressure/rate limit để tránh overload.
-8. Tách dữ liệu envelope khỏi processing metadata nếu payload lớn.
-9. Theo dõi p95/p99 xử lý, lock waits và DB saturation.
-10. Đừng tối ưu bằng cách xóa marker sớm đến mức làm hỏng dedup.
+1. Match keys and indexes to query patterns; avoid unnecessary indexes.
+2. Use `INSERT ... ON CONFLICT` instead of check-then-insert.
+3. Keep local transactions short; never hold locks across slow HTTP calls.
+4. Partition/archive under retention policies backed by verified replay horizons.
+5. Use batch processing **only while preserving atomicity and proper checkpoints**.
+6. Bound worker concurrency to database capacity and per-aggregate ordering.
+7. Apply backpressure/rate limits to avoid overload.
+8. Separate envelope payload from processing metadata when payloads are large.
+9. Track processing p95/p99, lock waits, and DB saturation.
+10. Never "optimize" by purging markers prematurely at the cost of breaking deduplication.
 
-Không có throughput tối đa phổ quát. Một ledger nhỏ với 1.000 event/giây và một ledger lớn với hàng trăm nghìn event/giây cần cấu hình, lưu trữ và mô hình partition khác nhau; phải benchmark theo workload thực tế.
+There is no universal max throughput. A small ledger at 1,000 events/sec and a large ledger at hundreds of thousands of events/sec need different configurations, storage, and partitioning; benchmark against realistic workloads.
 
-## 24. Observability và cảnh báo
+## 24. Observability and Alerting
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Received message count | Số lần broker giao message |
-| Unique events applied | Số event thật sự tạo business effect local |
-| Duplicate suppressed count | Số lần redelivery/replay được chặn |
-| Inbox insert conflict rate | Tín hiệu duplicate hoặc lỗi identity |
-| Inbox backlog size | Durable Inbox còn bao nhiêu record chưa DONE |
-| Oldest pending age | Message lâu nhất chưa hoàn thành |
-| Worker claim/lease expiry | Phát hiện worker crash, task bị lấy lại |
-| Retry attempts / backoff | Phân biệt transient failure và poison |
-| Quarantined/DLQ count | Số event cần can thiệp |
-| Handler latency p50/p95/p99 | Thời gian xử lý local business transaction |
-| Database lock wait / deadlocks | Tắc nghẽn unique index và domain rows |
-| Broker lag / offset commit failures | Khoảng cách consumer với producer |
-| Inbox-vs-business mismatch | Marker có nhưng business effect không đủ hoặc ngược lại |
-| External side-effect duplicate incidents | Lỗi nghiêm trọng Inbox không ngăn được |
-| Dedup retention horizon | Thời gian marker còn bảo vệ được |
-| Schema mismatch count | Event cũ/mới không tương thích |
-| Recovery/redrive duration | Năng lực xử lý sự cố |
+| Received message count | Broker message delivery count |
+| Unique events applied | Events that actually produced local business effects |
+| Duplicate suppressed count | Redeliveries/replays blocked |
+| Inbox insert conflict rate | Signal of duplicates or identity errors |
+| Inbox backlog size | Durable Inbox records not yet `DONE` |
+| Oldest pending age | Longest-waiting unfinished message |
+| Worker claim/lease expiry | Detects worker crashes and reclaimed tasks |
+| Retry attempts / backoff | Distinguishes transient failures from poison messages |
+| Quarantined/DLQ count | Events requiring intervention |
+| Handler latency p50/p95/p99 | Local business transaction duration |
+| Database lock wait / deadlocks | Contention on unique indexes and domain rows |
+| Broker lag / offset commit failures | Consumer distance behind producer |
+| Inbox-vs-business mismatch | Marker exists without matching business effect, or vice versa |
+| External side-effect duplicate incidents | Severe errors Inbox could not prevent |
+| Dedup retention horizon | How long markers still protect |
+| Schema mismatch count | Incompatible old/new events |
+| Recovery/redrive duration | Incident recovery speed |
 
-Trace/log có thể ghi **eventId, businessOperationId, consumerName, aggregateId, traceId**, nhưng cần bảo vệ giá trị nhạy cảm; tránh biến chúng thành metric labels gây cardinality rất cao. Một cảnh báo tốt không chỉ nói “Inbox queue lớn” mà chỉ ra business capability, thời gian backlog và số message đang bị kẹt theo trạng thái.
+Traces/logs can include **`eventId`, `businessOperationId`, `consumerName`, `aggregateId`, `traceId`** while protecting sensitive values; avoid turning them into high-cardinality metric labels. Good alerts do not merely say "Inbox queue is large"—they identify the business capability, backlog age, and stuck message counts by state.
 
-## 25. Test cần chạy: không chỉ happy path
+## 25. Tests to Run: Not Just the Happy Path
 
-| Tình huống | Cách mô phỏng | Kết quả mong đợi |
+| Scenario | Simulation method | Expected result |
 |---|---|---|
-| Event mới | Broker giao một event hợp lệ | Một business effect, marker lưu |
-| Duplicate đơn giản | Giao cùng eventId hai lần | Chỉ một business effect |
-| Hai worker đồng thời | Hai consumer xử lý cùng ID | Unique constraint chỉ cho một transaction áp dụng |
-| Crash trước COMMIT | Kill sau insert marker trước commit | Marker và business change rollback, redelivery xử lý lại |
-| Crash sau COMMIT, trước ACK | Kill sau DB commit | Broker redeliver; ledger chặn duplicate |
-| ACK thất bại | Giả lập broker không nhận ACK | Redelivery không gây effect kép |
-| Business update exception | Throw sau inbox INSERT | Cả marker và domain change rollback |
-| Cùng ID, payload khác | Producer gửi eventId trùng với nội dung khác | Phát hiện fingerprint mismatch, không bỏ qua âm thầm |
-| Cùng operation, khác event ID | Gửi hai event cho cùng payment/shipment | Business unique key/idempotency ngăn effect kép |
-| Out-of-order | Gửi aggregate v3 trước v2 | Không áp sai hoặc bỏ quên predecessor |
-| Missing predecessor | Không có v2 nhưng nhận v3 | Message được retry/quarantine thay vì mark DONE sai |
-| External API timeout | Provider xử lý nhưng mất response | Operation status/idempotency ngăn tác dụng phụ lặp |
-| Worker lease expiry | Tạm dừng worker lâu hơn lease | Claim/fencing + idempotency giữ an toàn |
-| Poison message | Event schema sai vĩnh viễn | Retry giới hạn, quarantine/DLQ và giám sát |
-| Replay dài ngày | Replay event ngoài TTL marker | Có business safeguard hoặc kiểm soát phạm vi replay |
-| Rebuild projection | Dựng index mới với namespace riêng | Không kích hoạt lại notification/payment |
-| Retention cleanup | Purge marker theo policy | Không làm mất bảo đảm đã công bố |
-| Consumer rebalance | Đổi partition owner khi đang xử lý | Không ack quá sớm, duplicate được chặn |
+| New event | Broker delivers valid event | One business effect, marker saved |
+| Simple duplicate | Deliver same `eventId` twice | Only one business effect |
+| Concurrent workers | Two consumers process same ID | Unique constraint lets only one transaction apply |
+| Crash before COMMIT | Kill after inserting marker before commit | Marker and business change roll back; redelivery re-processes |
+| Crash after COMMIT, before ACK | Kill after DB commit | Broker redelivers; ledger blocks duplicate |
+| ACK failure | Simulate broker missing ACK | Redelivery creates no double effect |
+| Business update exception | Throw after inbox INSERT | Both marker and domain change roll back |
+| Same ID, different payload | Producer sends duplicate `eventId` with different body | Fingerprint mismatch detected, not silently ignored |
+| Same operation, different event ID | Send two events for same payment/shipment | Business unique key/idempotency blocks double effect |
+| Out-of-order | Send aggregate v3 before v2 | Does not misapply or lose predecessor |
+| Missing predecessor | Missing v2 while receiving v3 | Retried/quarantined instead of wrongly marked `DONE` |
+| External API timeout | Provider executes yet drops response | Operation status/idempotency blocks duplicate side effects |
+| Worker lease expiry | Pause worker past lease | Claim/fencing + idempotency preserve safety |
+| Poison message | Permanently invalid event schema | Bounded retries, quarantined/DLQed and monitored |
+| Multi-day replay | Replay event past marker TTL | Business safeguards or replay scoping protects |
+| Projection rebuild | Build new index with separate namespace | Does not re-trigger notifications/payments |
+| Retention cleanup | Purge markers per policy | Does not invalidate published guarantees |
+| Consumer rebalance | Partition ownership shifts mid-processing | No early ACK; duplicates blocked |
 
-### 25.1. Kịch bản crash đáng thử nhất
+### 25.1. The Most Valuable Crash Test
 
 ~~~text
-1. Consumer nhận OrderPaid(evt-888).
+1. Consumer receives OrderPaid(evt-888).
 2. BEGIN transaction.
 3. INSERT Inbox(evt-888).
 4. INSERT fulfillment_intent(intent-888).
-5. COMMIT thành công.
-6. Kill consumer trước ACK broker.
-7. Khởi động consumer lại.
-8. Broker gửi lại evt-888.
-9. Consumer nhận thấy Inbox conflict và ACK.
-10. Kiểm tra chỉ có một intent-888.
+5. COMMIT succeeds.
+6. Kill consumer before broker ACK.
+7. Restart consumer.
+8. Broker redelivers evt-888.
+9. Consumer hits Inbox conflict and ACKs.
+10. Verify only one intent-888 exists.
 ~~~
 
-Nếu chỉ assert listener chạy thành công hai lần, test chưa chứng minh được idempotency. Cần đọc business state thật và kiểm tra số bản ghi/hiệu ứng.
+Merely asserting the listener ran twice without throwing does not prove idempotency. Inspect real database state and count resulting records/effects.
 
-### 25.2. Test ACK trước commit
+### 25.2. Testing ACK Before Commit
 
-Cố tình thiết kế một phiên bản lỗi trong môi trường lab: ACK message rồi throw exception trước DB COMMIT. Quan sát message không còn được broker retry theo cơ chế thông thường dù domain state không thay đổi. Bài thử cho thấy tại sao hệ thống phải chọn điểm ACK đúng.
+Intentionally build a broken test version in a lab: ACK the message, then throw an exception before DB COMMIT. Observe that the broker no longer retries the message normally even though domain state never changed. This demonstrates why choosing the exact ACK point matters.
 
-Không chạy failure injection trên production nếu chưa có kế hoạch bảo vệ dữ liệu và người dùng.
+Never run fault injection in production without safeguards for data and users.
 
-## 26. Ví dụ kiến trúc hoàn chỉnh: OrderPaid → Fulfillment
+## 26. Complete Architectural Example: `OrderPaid` -> Fulfillment
 
-### 26.1. Bên gửi
+### 26.1. Sending Side
 
-Order Service nhận kết quả Payment, cập nhật order state:
+Order Service receives Payment outcome and updates order state:
 
 ~~~text
 BEGIN
@@ -1157,19 +1157,19 @@ BEGIN
 COMMIT
 ~~~
 
-Outbox relay phát **evt-123** lên broker. Relay có thể publish trùng nhưng vẫn dùng cùng eventId theo contract producer.
+The outbox relay publishes **`evt-123`** to the broker. The relay may emit duplicates, yet reuses the same `eventId` per producer contract.
 
-### 26.2. Bên nhận
+### 26.2. Receiving Side
 
-Fulfillment Consumer xử lý:
+Fulfillment Consumer processes it:
 
 ~~~text
 Receive evt-123
    |
 BEGIN
   INSERT inbox('fulfillment-order-paid-v1', 'evt-123')
-  Nếu trùng: skip
-  Nếu mới:
+  If duplicate: skip
+  If new:
       INSERT fulfillment_intent(
           id='fulfillment:payment-456',
           orderId='ord-123',
@@ -1184,118 +1184,118 @@ COMMIT
 ACK
 ~~~
 
-Fulfillment Dispatcher sau đó gửi command cho hệ thống giao hàng với intent ID ổn định. Nếu provider không có idempotency, cần đối soát và chính sách retry an toàn.
+Fulfillment Dispatcher then calls the shipping system using the stable intent ID. If the provider lacks idempotency, add reconciliation and safe retry policies.
 
-### 26.3. Chuỗi lỗi và kết quả
+### 26.3. Failure Chain and Outcomes
 
-| Lỗi xảy ra | Điều còn lại | Khi khôi phục |
+| Failure point | What remains | On recovery |
 |---|---|---|
-| Order crash trước COMMIT | Không có order paid/outbox | Retry transaction nghiệp vụ theo idempotency |
-| Order crash sau COMMIT, trước publish | Outbox còn event | Relay publish sau |
-| Relay publish rồi crash trước mark sent | Broker có thể nhận duplicate | Fulfillment Inbox dedup |
-| Fulfillment crash trước DB COMMIT | Không có marker/intent | Broker redelivery để xử lý lại |
-| Fulfillment crash sau COMMIT, trước ACK | Có marker + intent | Broker redelivery; Inbox skip |
-| Fulfillment Dispatcher timeout sau provider accepted | Intent vẫn có trạng thái cần đối soát | Không tự gửi operation mới với key mới |
-| Event mới đến trước event phụ thuộc | Thiếu predecessor | Hoãn/đợi hoặc xử lý theo contract |
+| Order crashes before COMMIT | No paid order / outbox | Retry business transaction with idempotency |
+| Order crashes after COMMIT, before publish | Outbox still holds event | Relay publishes later |
+| Relay publishes then crashes before mark sent | Broker may get duplicates | Fulfillment Inbox deduplicates |
+| Fulfillment crashes before DB COMMIT | No marker/intent | Broker redelivers for reprocessing |
+| Fulfillment crashes after COMMIT, before ACK | Marker + intent exist | Broker redelivers; Inbox skips |
+| Fulfillment Dispatcher times out after provider accepted | Intent still needs reconciliation | Never auto-send a new operation with a new key |
+| Newer event arrives before dependency | Missing predecessor | Defer/wait or handle per contract |
 
-Kết quả mong muốn không phải “mạng không bao giờ gửi trùng”; mà là **mọi lần gửi trùng được hấp thụ để business state vẫn đúng**.
+The goal is not "the network never delivers twice," but that **all redeliveries are absorbed so business state stays right**.
 
-## 27. Các phản ví dụ cần tránh
+## 27. Anti-Patterns to Avoid
 
-**“Đã dùng Kafka consumer group thì khỏi cần Inbox.”** Offset không atomic với business DB transaction theo mặc định; crash sau commit vẫn tạo redelivery.
+**"Using Kafka consumer groups means no Inbox is needed."** Offsets are not atomic with business DB transactions by default; crashes after commit still trigger redelivery.
 
-**“Check SELECT trước, không thấy thì INSERT.”** Hai worker có thể cùng thấy chưa có và chạy song song. Dùng unique constraint/transaction và invariant nghiệp vụ.
+**"Check with `SELECT` first, then `INSERT` if absent."** Two workers can both see absent and execute concurrently. Use unique constraints/transactions and business invariants.
 
-**“Chỉ cần giữ eventId 24 giờ.”** Replay/DLQ redrive sau 10 ngày có thể khiến event bị áp dụng lại. TTL phải gắn với nguy cơ duplicate và business safeguard.
+**"Keep `eventId` for just 24 hours."** Replays/DLQ redrives 10 days later can re-apply old events. TTL must cover duplicate exposure and business safeguards.
 
-**“Đã insert Inbox thì ACK ngay.”** Nếu chỉ có processed-message ledger mà domain change chưa commit, ACK sớm có thể làm mất hiệu ứng. Với durable receiver inbox, chỉ ACK sau khi **bản Inbox đã commit bền** và worker recovery đáng tin.
+**"Once Inbox is inserted, ACK immediately."** With a processed-message ledger where domain updates have not committed, early ACKs lose effects. With a durable receiver inbox, ACK only after **the Inbox row durably commits** and worker recovery is reliable.
 
-**“Cứ thêm @Transactional là hai database và HTTP API cùng atomic.”** Local transaction chỉ bảo vệ resource được enlist phù hợp. External API không tự rollback.
+**"Adding `@Transactional` makes two databases and an HTTP API atomic."** Local transactions protect only properly enlisted resources. External APIs do not roll back automatically.
 
-**“Inbox bảo đảm gửi đúng một email.”** DB marker không biết Email Provider đã chấp nhận request khi response bị mất. Cần provider idempotency, trạng thái và đối soát.
+**"Inbox guarantees sending exactly one email."** A DB marker cannot know if the Email Provider accepted a request when the response was lost. Provider idempotency, state tracking, and reconciliation are needed.
 
-**“EventId luôn duy nhất cho business operation.”** Hai event ID khác nhau có thể phản ánh cùng thao tác. Cần khóa nghiệp vụ độc lập.
+**"`eventId` is always unique per business operation."** Two different event IDs can represent the same operation. Independent business keys are needed.
 
-**“Dedupe giúp giải quyết event out-of-order.”** Duplicate và ordering là hai bài toán riêng.
+**"Deduplication solves out-of-order events."** Duplicates and ordering are two distinct problems.
 
-**“Bất kỳ event cũ cũng có thể replay.”** Handler mang side effect có thể kích hoạt hành vi không còn hợp lệ. Cần quy trình phân biệt projection rebuild và workflow re-execution.
+**"Any historical event can be replayed."** Side-effecting handlers can re-trigger actions that are no longer valid. Separate projection rebuilds from workflow re-executions.
 
-**“Xóa Inbox càng nhanh càng tốt để tiết kiệm storage.”** Có thể phá khả năng chống trùng trong cửa sổ replay còn tồn tại.
+**"Purge Inbox as fast as possible to save storage."** Can break deduplication within active replay windows.
 
-**“Nếu worker giữ lease thì không thể có worker khác chạy cùng lúc.”** Pause/partition khiến lease hết, worker cũ vẫn sống; cần fencing/idempotency.
+**"If a worker holds a lease, no other worker can run concurrently."** Pauses/partitions expire leases while the old worker remains alive; fencing/idempotency are required.
 
-## 28. Quy trình đưa Inbox vào hệ thống cũ
+## 28. Adopting Inbox in a Legacy System
 
-Không nhất thiết sửa mọi consumer trong một đợt.
+You do not need to rewrite every consumer in one batch.
 
-### Bước 1: chọn luồng có hậu quả rõ ràng
+### Step 1: Pick a Flow with Clear Consequences
 
-Ví dụ OrderPaid → FulfillmentIntent hoặc CustomerRegistered → WelcomeNotification. Ưu tiên luồng có duplicate thực tế, có thể xác định business key và có owner vận hành.
+For instance, `OrderPaid -> FulfillmentIntent` or `CustomerRegistered -> WelcomeNotification`. Prioritize flows with real duplicates, identifiable business keys, and operational owners.
 
-### Bước 2: ghi nhận delivery contract
+### Step 2: Document the Delivery Contract
 
-- Broker/queue nào?
-- Message được ACK/commit offset khi nào?
-- Retry và DLQ được cấu hình ra sao?
-- Event ID có ổn định qua redelivery/replay không?
-- Có consumer chạy song song, rebalances hoặc out-of-order không?
+- Which broker/queue?
+- When is the message ACKed / offset committed?
+- How are retries and DLQs configured?
+- Is Event ID stable across redeliveries/replays?
+- Are there concurrent consumers, rebalances, or out-of-order deliveries?
 
-### Bước 3: xác định hiệu ứng cần bảo vệ
+### Step 3: Identify Protected Effects
 
-Ghi rõ business operation ID, invariant và dữ liệu cần cập nhật. Nếu gọi hệ thống ngoài DB, thiết kế outbox/intent và idempotency của provider.
+Specify the business operation ID, invariants, and modified data. When calling external systems outside the DB, design outbox/intents and provider idempotency.
 
-### Bước 4: chọn biến thể Inbox
+### Step 4: Choose an Inbox Variant
 
-- Handler ngắn, chỉ cập nhật DB local: **transactional ledger**.
-- Cần tách thời gian nhận và xử lý, payload có thể lưu bền, workflow nhiều bước: **durable receiver inbox**.
+- Short handlers updating only a local DB: **transactional ledger**.
+- Need to decouple ingestion from processing, durably buffer payloads, multi-step workflows: **durable receiver inbox**.
 
-### Bước 5: thiết kế schema và transaction
+### Step 5: Design Schema and Transactions
 
-Thêm unique key đúng phạm vi, migration, index, retention, quyền và metric. Đảm bảo marker và business state chung transaction khi chọn biến thể ledger.
+Add properly scoped unique keys, migrations, indexes, retention, permissions, and metrics. Ensure markers and business state share the transaction when using the ledger variant.
 
-### Bước 6: thay ACK policy
+### Step 6: Update ACK Policy
 
-Chỉ ACK khi đã đạt điểm durable được mô tả. Với manual ACK, kiểm tra hành vi listener container, concurrency và offset commit thực tế.
+ACK only upon reaching the documented durability milestone. For manual ACKs, verify listener container behavior, concurrency, and actual offset commits.
 
-### Bước 7: thử nghiệm lỗi
+### Step 7: Failure Testing
 
-Mô phỏng crash ngay trước/sau COMMIT và trước ACK; hai worker đồng thời; event trùng khác payload; retry/DLQ; timeout sau external provider accepted.
+Simulate crashes right before/after COMMIT and before ACK; two concurrent workers; duplicate events with different payloads; retries/DLQs; timeouts after external provider acceptance.
 
-### Bước 8: rollout có quan sát
+### Step 8: Observable Rollout
 
-Theo dõi duplicate suppression, backlog, handler latency, DB load, DLQ và business mismatch. Bật từng nhóm consumer với rollback plan về code/traffic, nhưng **không xóa ledger bừa** khi rollback.
+Monitor duplicate suppression, backlog, handler latency, DB load, DLQs, and business mismatches. Roll out consumer groups incrementally with code/traffic rollback plans—and **never casually wipe ledgers** on rollback.
 
-### Bước 9: viết runbook
+### Step 9: Write a Runbook
 
-Runbook gồm cách truy vết eventId, tái xử lý, sửa ledger, cách ly poison event, đối soát business effect và người có quyền redrive.
+Include how to trace `eventId`, reprocess, repair ledgers, quarantine poison events, reconcile business effects, and who holds redrive authority.
 
-### Bước 10: xem lại retention theo số liệu
+### Step 10: Revisit Retention Using Real Data
 
-So sánh độ dài broker retention, DLQ, archive, replay và sự cố thực tế. Điều chỉnh partition/retention theo bảo đảm đã cam kết thay vì chỉ dung lượng đĩa.
+Compare broker retention, DLQ durations, archives, replays, and real incidents. Adjust partitioning/retention to honor promised guarantees rather than disk space alone.
 
-## 29. Mẫu tài liệu hợp đồng Inbox
+## 29. Inbox Contract Document Template
 
 ~~~markdown
 # Inbox Processing Contract: <consumer-name>
 
-## Mục đích
+## Purpose
 - Event type / producer:
-- Business effect được bảo vệ:
+- Protected business effect:
 - Consumer owner / on-call:
 
 ## Message identity
 - eventId / messageId:
 - businessOperationId:
 - aggregateId / aggregateVersion:
-- Producer có giữ ID ổn định khi retry không:
+- Does producer keep IDs stable on retry:
 - Schema version / compatibility:
 
-## Ranh giới transaction
-- Local DB và bảng Inbox:
+## Transaction boundary
+- Local DB and Inbox table:
 - Unique key:
-- Domain tables / outbox được ghi cùng transaction:
-- ACK/offset được thực hiện sau bước nào:
-- Các external side effects và idempotency:
+- Domain tables / outboxes written in same transaction:
+- After which step is ACK/offset executed:
+- External side effects and idempotency:
 
 ## Delivery / ordering
 - Broker / consumer group / partition key:
@@ -1310,52 +1310,52 @@ So sánh độ dài broker retention, DLQ, archive, replay và sự cố thực 
 - Inbox/dedup retention:
 - Archive / snapshot:
 - Projection rebuild namespace:
-- Cách tránh duplicate external effect:
+- How duplicate external effects are prevented:
 - Privacy/deletion policy:
 
 ## Observability / recovery
-- Metric và dashboard:
+- Metrics and dashboards:
 - Tracing fields:
-- Poison messages và incident runbook:
+- Poison messages and incident runbook:
 - Crash/rebalance tests:
-- Reconciliation và cutoff:
+- Reconciliation and cutoffs:
 - Review date / owner:
 ~~~
 
-Mẫu trên nên nằm gần contract event và code consumer. Khi đổi cách ACK, đổi khóa dedup hay giảm retention, phải cập nhật cùng deployment và kiểm thử hồi quy.
+Keep this template near event contracts and consumer code. Whenever changing ACK behavior, deduplication keys, or reducing retention, update it in the same deployment and run regression tests.
 
-## 30. Bài tập thực hành
+## 30. Applied Exercises
 
-### Bài 1: xử lý duplicate cơ bản
+### Exercise 1: Basic Duplicate Handling
 
-Một consumer nhận **InventoryReserved(eventId=evt-10, orderId=ord-7)**. Handler tạo một shipment request rồi ACK. Sau khi tạo shipment request, consumer crash trước ACK. Broker redeliver evt-10.
+A consumer receives **`InventoryReserved(eventId=evt-10, orderId=ord-7)`**. The handler creates a shipment request and ACKs. After creating the shipment request, the consumer crashes before ACK. The broker redelivers `evt-10`.
 
-Hãy:
+Tasks:
 
-1. Vẽ lại failure window.
-2. Viết bảng Inbox cần có và unique key.
-3. Xác định transaction boundary.
-4. Giải thích ACK đặt ở đâu và vì sao.
-5. Nêu business constraint bổ sung nếu producer gửi event mới **evt-11** nhưng vẫn đại diện cho cùng reservation.
+1. Draw the failure window.
+2. Write the required Inbox table and unique key.
+3. Define the transaction boundary.
+4. Explain where ACK belongs and why.
+5. State the additional business constraint needed if the producer emits a new event **`evt-11`** representing the same reservation.
 
-**Gợi ý:** không chỉ chặn evt-10, còn cần nhận diện cùng **fulfillment intent** theo nghiệp vụ.
+**Hint:** do not block only `evt-10`; recognize the same business **fulfillment intent**.
 
-### Bài 2: phân biệt processed-message ledger và durable receiver inbox
+### Exercise 2: Processed-Message Ledger vs. Durable Receiver Inbox
 
-Consumer nhận 50.000 event/phút, handler gọi một API chậm khoảng vài giây. Đội kỹ thuật muốn ACK broker nhanh để tránh lag rồi đưa event vào PostgreSQL xử lý sau.
+A consumer receives 50,000 events/minute, and the handler calls a slow API taking several seconds. The engineering team wants to ACK the broker fast to avoid lag, persisting events in PostgreSQL for later processing.
 
-Hãy thiết kế:
+Design:
 
-- Schema Inbox gồm trạng thái và lease.
-- Thời điểm ACK.
-- Cách worker claim và phục hồi khi crash.
-- Cách tránh hai worker xử lý trùng khi lease hết.
-- Cơ chế không tạo side effect đôi khi external API đã xử lý nhưng mất response.
-- Ba metric để phát hiện backlog/rủi ro.
+- Inbox schema including states and leases.
+- ACK timing.
+- How workers claim work and recover from crashes.
+- How to avoid two workers double-processing when leases expire.
+- Mechanism preventing duplicate side effects when an external API succeeded yet lost its response.
+- Three metrics to detect backlog/risk.
 
-**Gợi ý:** ACK sau khi lưu Inbox bền là hợp lệ trong mô hình durable receiver; nhưng còn phải thiết kế worker retry và idempotency sau ACK.
+**Hint:** ACKing after durable Inbox persistence is valid under the durable receiver model, yet still requires designing worker retries and post-ACK idempotency.
 
-### Bài 3: tìm lỗi trong Java pseudocode
+### Exercise 3: Find Bugs in Java Pseudocode
 
 ~~~java
 public void onMessage(OrderPaid event) {
@@ -1367,20 +1367,20 @@ public void onMessage(OrderPaid event) {
 }
 ~~~
 
-Hãy chỉ ra ít nhất sáu lỗi/rủi ro, bao gồm:
+Identify at least six bugs/risks, including:
 
 - Check-then-act race.
-- External API không cùng transaction.
-- Email đã gửi nhưng chưa insert Inbox.
-- ACK khi xử lý chưa durable.
-- Thiếu business operation ID.
-- Không có retry/DLQ/reconciliation policy.
+- External API outside transaction.
+- Email sent without inserting into Inbox.
+- ACKing when processing is not durable.
+- Missing business operation ID.
+- Missing retry/DLQ/reconciliation policy.
 
-Viết lại thành sơ đồ durable notification intent + outbox + provider idempotency nếu có.
+Rewrite as a diagram showing durable notification intent + outbox + provider idempotency where supported.
 
-### Bài 4: sự kiện out-of-order
+### Exercise 4: Out-of-Order Events
 
-Event cùng order:
+Events for the same order:
 
 ~~~text
 v1: CREATED
@@ -1388,45 +1388,45 @@ v2: PAID
 v3: CANCELLED
 ~~~
 
-Consumer nhận **v3 trước v2**. Hãy giải thích khi nào có thể dùng “ghi version lớn nhất”, khi nào phải chờ v2, và vì sao Inbox theo eventId không trả lời được câu hỏi này.
+The consumer receives **v3 before v2**. Explain when "keep highest version" works, when waiting for v2 is required, and why an `eventId`-based Inbox cannot answer this question.
 
-### Bài 5: retention và replay
+### Exercise 5: Retention and Replay
 
-Broker giữ event 30 ngày; Inbox giữ 7 ngày; DLQ có thể redrive sau 20 ngày. Consumer Notification đã gửi email ở ngày 1. Ngày 20, operator redrive một event cũ.
+Broker keeps events 30 days; Inbox keeps 7 days; DLQ can redrive after 20 days. Notification consumer sent an email on Day 1. On Day 20, an operator redrives an old event.
 
-Hãy đề xuất:
+Propose:
 
-1. Lỗi có thể xảy ra nếu chỉ dựa vào Inbox.
-2. Cách chọn dedup horizon hoặc business notification intent key.
-3. Cách bảo vệ privacy khi giữ ledger dài.
-4. Runbook trước khi redrive.
-5. Cách kiểm thử trước khi thay TTL.
+1. Failure possible if relying only on Inbox.
+2. How to choose the deduplication horizon or business notification intent key.
+3. How to protect privacy when retaining ledgers long-term.
+4. Pre-redrive runbook.
+5. Tests to run before altering TTL.
 
-## 31. Checklist trước khi production
+## 31. Pre-Production Checklist
 
-- [ ] Event có ID ổn định và business key khi cần.
-- [ ] Consumer identity/namespace được định nghĩa đúng phạm vi hiệu ứng.
-- [ ] Có unique constraint của DB để phân xử concurrency, không chỉ check-then-insert.
-- [ ] Marker ledger và domain change nằm trong cùng local transaction nếu dùng biến thể A.
-- [ ] Nếu ACK sau lưu vào durable Inbox, worker recovery/retry đã được thiết kế đầy đủ.
-- [ ] ACK/offset không được tiến trước điểm durability đã công bố.
-- [ ] Crash trước/sau COMMIT và trước ACK đã được kiểm thử.
-- [ ] Có kiểm tra same ID/different payload khi cần.
-- [ ] Business invariant chống duplicate khác eventId.
-- [ ] Có chính sách ordering, aggregate version và gap.
-- [ ] External side effect có intent/outbox/idempotency hoặc đối soát.
-- [ ] Worker lease có đường phục hồi và fencing/idempotency phù hợp.
-- [ ] Retry/DLQ phân biệt transient và permanent failure.
-- [ ] Không mark COMPLETED khi event chưa áp dụng đúng phần hiệu ứng đã cam kết.
-- [ ] Retention ledger phù hợp replay/DLQ/archive và bảo đảm nghiệp vụ.
-- [ ] Có kế hoạch projection rebuild tách khỏi việc gửi tác dụng phụ.
-- [ ] Dữ liệu nhạy cảm, backup và deletion được kiểm soát.
-- [ ] Có metric duplicate suppression, backlog, age, mismatch và incident.
-- [ ] Có owner/runbook cho manual redrive và reconciliation.
-- [ ] Đã đo chi phí DB/index và áp backpressure ở tải thật.
+- [ ] Events have stable IDs and business keys where needed.
+- [ ] Consumer identity/namespace is defined for the exact scope of effects.
+- [ ] DB unique constraints arbitrate concurrency rather than check-then-insert alone.
+- [ ] Ledger marker and domain change share one local transaction if using Variant A.
+- [ ] If ACKing after durable Inbox persistence, worker recovery/retries are fully designed.
+- [ ] ACK/offset never advances past the declared durability point.
+- [ ] Crashes before/after COMMIT and before ACK have been tested.
+- [ ] Same-ID/different-payload checks exist where needed.
+- [ ] Business invariants prevent duplicates across differing `eventId`s.
+- [ ] Ordering, aggregate version, and gap policies exist.
+- [ ] External side effects use intents/outboxes/idempotency or reconciliation.
+- [ ] Worker leases have recovery paths and suitable fencing/idempotency.
+- [ ] Retry/DLQ policies separate transient from permanent failures.
+- [ ] Never mark `COMPLETED` before the committed effect portion actually applies.
+- [ ] Ledger retention aligns with replay/DLQ/archive windows and business guarantees.
+- [ ] Projection rebuild plans are isolated from triggering side effects.
+- [ ] Sensitive data, backups, and deletions are governed.
+- [ ] Metrics track duplicate suppression, backlog, age, mismatches, and incidents.
+- [ ] Owners/runbooks exist for manual redrives and reconciliation.
+- [ ] DB/index costs and backpressure have been measured under realistic load.
 
-## 32. Ghi nhớ
+## 32. Key Takeaways
 
-**Inbox là điểm ghi nhận bền vững ở phía nhận để biến việc giao message có thể lặp thành xử lý nghiệp vụ có thể kiểm soát.** Với transactional ledger, marker chống trùng và thay đổi domain được commit trong cùng một local transaction, sau đó mới ACK broker. Với durable receiver inbox, message được lưu bền và ACK trước, rồi worker xử lý qua trạng thái/retry riêng.
+**The Inbox is a durable receipt checkpoint on the receiving side that turns potentially repeated message deliveries into controllable business processing.** With a transactional ledger, the deduplication marker and domain mutation commit in the same local transaction before ACKing the broker. With a durable receiver inbox, the message is persisted and ACKed first, then processed by workers through explicit states and retries.
 
-Inbox **không** tự bảo đảm exactly-once delivery, không tự giải quyết ordering, không ngăn hai event khác ID đại diện cùng thao tác và không atomically bảo vệ external HTTP side effects. Để có luồng sự kiện đáng tin cậy, hãy kết hợp **event identity, unique business constraints, Outbox, idempotent consumers, checkpoint đúng, retention, DLQ, observability và reconciliation**. Thiết kế tốt không cố loại bỏ mọi lần giao trùng, mà bảo đảm **giao trùng không làm thay đổi sai kết quả nghiệp vụ**.
+Inbox **does not** by itself guarantee exactly-once delivery, solve ordering, block two differently ID'd events for the same operation, or atomically guard external HTTP side effects. For reliable event streams, combine **event identity, unique business constraints, Outbox, idempotent consumers, proper checkpoints, retention, DLQs, observability, and reconciliation**. Good design does not attempt to eliminate every duplicate delivery, but ensures **duplicate deliveries never corrupt business outcomes**.

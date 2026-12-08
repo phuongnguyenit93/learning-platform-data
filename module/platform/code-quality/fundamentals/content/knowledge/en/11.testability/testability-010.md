@@ -1,43 +1,43 @@
-# Nhận diện thiết kế khó kiểm thử từ một tình huống cụ thể
+# Recognizing Hard-to-Test Design from a Concrete Scenario
 
-Một nhóm phát triển nhận yêu cầu: “Khi người mua xác nhận giỏ hàng, hệ thống phải lấy phí vận chuyển do dịch vụ giao hàng cung cấp, lưu đơn thành công và cho người mua xem mã đơn cùng tổng tiền. Nếu dịch vụ vận chuyển gặp lỗi, không được lưu đơn với phí vận chuyển chưa xác định”. Người viết chức năng thử bằng cách chạy ứng dụng, kết nối cơ sở dữ liệu thật, gọi dịch vụ giao hàng và kiểm tra bản ghi sau mỗi lần chạy. Ngay cả kiểm tra thời điểm tạo đơn cũng cho kết quả thay đổi giữa các lần chạy.
+A development team received a requirement: "When a buyer confirms the cart, the system must fetch the shipping fee from the shipping service, save the order successfully, and show the buyer the order ID and total amount. If the shipping service fails, the order must not be saved with an undefined shipping fee." The author tested the feature by running the app, connecting to a real database, calling the shipping service, and checking records after each run. Even checking order creation timestamps produced different results across runs.
 
-Nhìn từ bên ngoài, chức năng không quá phức tạp. Nhưng **việc xác nhận một quy tắc nhỏ lại phụ thuộc vào quá nhiều thành phần ngoài tầm kiểm soát của bài kiểm thử**. Đây là dấu hiệu thiết kế có khả năng kiểm thử (*testability*) thấp: việc đặt đầu vào, tạo điều kiện lỗi và quan sát kết quả đều tốn công hoặc thiếu tính ổn định.
+From the outside, the feature does not look overly complex. Yet **verifying one small rule depended on far too many components outside the test's control**. That is a sign of low *testability*: setting inputs, triggering failure conditions, and observing outcomes are all costly or unstable.
 
-Trong chương **Khả năng kiểm thử** của module `CODE_QUALITY_FUNDAMENTALS`, khả năng kiểm thử liên hệ trực tiếp với mục tiêu xây dựng mã **đáng tin cậy, dễ hiểu và dễ thay đổi**. Thiết kế dễ kiểm thử giúp một người xác nhận điều gì đang được bảo đảm, phát hiện sai lệch trước khi phát hành và sửa yêu cầu với phạm vi hồi quy có thể dự đoán.
+In the **Testability** chapter of the `CODE_QUALITY_FUNDAMENTALS` module, testability connects directly to building code that is **reliable, understandable, and easy to change**. A testable design helps someone confirm what is guaranteed, catch defects before release, and modify requirements with predictable regression scope.
 
-Bài này đi từ **một tình huống Java cụ thể**, phân tích vì sao khó kiểm thử, thử cải thiện các ranh giới phụ thuộc và viết những bài kiểm thử có ý nghĩa. Mục tiêu là học cách chẩn đoán thiết kế qua bằng chứng, không phải thêm interface cho mọi lớp.
+This lesson starts from **one concrete Java scenario**, analyzes why it is hard to test, tries improving dependency boundaries, and writes meaningful tests. The goal is learning to diagnose design through evidence, not adding interfaces to every class.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhìn vào một tình huống và chỉ ra chính xác **đầu vào khó điều khiển, kết quả khó quan sát và phụ thuộc gây bất ổn**.
-- Phân biệt vấn đề thuộc thiết kế sản phẩm với vấn đề thuộc môi trường và cách viết test.
-- Đánh giá việc dùng thời gian hệ thống, ID ngẫu nhiên, I/O, biến toàn cục và tác dụng phụ trong logic nghiệp vụ.
-- Tách quyết định nghiệp vụ khỏi tương tác với hệ thống ngoài khi điều đó làm mã rõ ràng hơn.
-- Viết unit test có kiểm soát bằng fake/stub, rồi xác định những gì vẫn cần integration test.
-- Tránh cải thiện “testability” bằng cách phá vỡ hợp đồng hay làm thiết kế phức tạp quá mức.
+- Look at a scenario and pinpoint **hard-to-control inputs, hard-to-observe outcomes, and destabilizing dependencies**.
+- Distinguish product design problems from test environment and test-authoring problems.
+- Evaluate the use of system time, random IDs, I/O, global variables, and side effects in business logic.
+- Separate business decisions from external system interactions when doing so makes code clearer.
+- Write controlled unit tests using fakes/stubs, then identify what still needs integration testing.
+- Avoid improving "testability" by breaking contracts or overcomplicating design.
 
-## 1. Tình huống: tạo đơn hàng phụ thuộc dịch vụ bên ngoài
+## 1. Scenario: Placing an Order Dependent on External Services
 
-Giả sử luồng tạo đơn gồm những bước sau:
+Suppose the checkout flow consists of these steps:
 
-1. Nhận mã khách và giá trị tạm tính của giỏ.
-2. Gọi dịch vụ vận chuyển để lấy phí.
-3. Tạo mã đơn ngẫu nhiên và ghi nhận thời điểm tạo.
-4. Lưu đơn vào cơ sở dữ liệu.
-5. Trả kết quả gồm mã đơn và tổng tiền.
+1. Receive customer ID and cart subtotal.
+2. Call the shipping service to get the fee.
+3. Generate a random order ID and record creation timestamp.
+4. Persist the order to the database.
+5. Return order ID and total amount.
 
-Các yêu cầu nghiệp vụ đã xác định:
+Defined business requirements:
 
-- Giá trị đơn không âm và mã khách không rỗng.
-- Phí vận chuyển nhận từ dịch vụ ngoài không được âm.
-- Khi không lấy được phí vận chuyển, không lưu đơn với phí mặc định.
-- Tổng tiền bằng tạm tính cộng phí vận chuyển.
-- Nếu lưu đơn thất bại, không được trả kết quả thành công.
+- Order subtotal is non-negative and customer ID is non-blank.
+- Shipping fee received from the external service must not be negative.
+- When shipping fee cannot be obtained, do not save the order with a default fee.
+- Total equals subtotal plus shipping fee.
+- If saving the order fails, never return a success result.
 
-### Phiên bản đầu dễ viết nhưng khó kiểm thử
+### Initial Version: Easy to Write, Hard to Test
 
-Đoạn mã sau là **mã minh họa**; các lớp `HttpShippingClient` và `JdbcOrderStore` được giả định là các adapter sẵn có trong ứng dụng:
+The snippet below is **illustrative code**; `HttpShippingClient` and `JdbcOrderStore` are assumed to be existing application adapters:
 
 ```java
 import java.time.Instant;
@@ -62,56 +62,56 @@ final class CheckoutService {
 }
 ```
 
-Mã có vẻ ngắn. Nhưng để kiểm tra “phí vận chuyển âm phải bị từ chối” hoặc “dịch vụ ngoài lỗi thì không lưu”, người viết test gặp nhiều khó khăn:
+The code looks short. Yet to test "negative shipping fee must be rejected" or "if the external service fails, do not save," test authors hit many obstacles:
 
-- Không thể truyền một phản hồi giả từ `HttpShippingClient` mà không thay code hoặc dùng công cụ can thiệp vào cách tạo đối tượng.
-- Mỗi lần chạy cần cấu hình mạng, dịch vụ ngoài và có thể cả thông tin xác thực.
-- `UUID.randomUUID()` và `Instant.now()` khiến kết quả chính xác thay đổi giữa các lần chạy.
-- `new JdbcOrderStore()` buộc test chuẩn bị database hoặc can thiệp vào hạ tầng.
-- Không có bước kiểm tra phí âm và đầu vào; test có thể phát hiện lỗi nghiệp vụ nhưng cách chèn dữ liệu bất thường khá tốn công.
-- Để biết bản ghi đã lưu hay chưa, test phải truy vấn database thật.
+- Cannot pass a simulated response from `HttpShippingClient` without editing code or using tools that intercept object creation.
+- Every run needs network connectivity, the external service, and possibly credentials.
+- `UUID.randomUUID()` and `Instant.now()` cause exact results to vary across runs.
+- `new JdbcOrderStore()` forces tests to provision a database or manipulate infrastructure.
+- There is no validation for negative fees or bad inputs; tests might catch the business bug, yet injecting abnormal responses is cumbersome.
+- To tell whether the record was saved, tests must query a real database.
 
-Những điều này **không chứng minh bản thân HTTP, JDBC hoặc UUID là xấu**. Chúng cho thấy phần quyết định nghiệp vụ đang tự chọn và tạo các phụ thuộc, khiến một bài test phải chạy gần như cả hệ thống.
+These issues **do not prove HTTP, JDBC, or UUID themselves are bad**. They show that the business-decision code chooses and constructs its own dependencies, forcing one test to run almost the entire system.
 
-## 2. Nhận diện khó kiểm thử qua ba câu hỏi
+## 2. Recognizing Hard-to-Test Code Through Three Questions
 
-Khi đọc một hàm hay một quy trình, hãy hỏi:
+When reading a function or workflow, ask:
 
-**A. Tôi có điều khiển được đầu vào và điều kiện của test không?**
+**A. Can I control the test's inputs and conditions?**
 
-Đầu vào không chỉ là tham số truyền trực tiếp. Nó còn có thời điểm hiện tại, số ngẫu nhiên, trạng thái database, phản hồi mạng, biến môi trường, file cấu hình, locale và trạng thái được giữ từ lần chạy trước. Nếu muốn kiểm tra một nhánh lỗi phải chờ dịch vụ thật bị lỗi, bài test đang khó điều khiển.
+Inputs are more than direct parameters. They include current timestamp, random numbers, database state, network responses, environment variables, config files, locale, and state left from prior runs. If testing an error branch requires waiting for a real service outage, the test lacks controllability.
 
-**B. Tôi có quan sát được kết quả quan trọng không?**
+**B. Can I observe the important outcomes?**
 
-Kết quả có thể là giá trị trả về, exception, bản ghi lưu hoặc thông điệp gửi đi. Nếu test phải đọc log, ngủ vài giây rồi đoán kết quả, hoặc truy vấn hàng loạt bảng không liên quan, rất có thể ranh giới quan sát chưa rõ. Không nhất thiết công khai trạng thái nội bộ chỉ để test; nên quan sát qua hợp đồng mà hành vi thực sự tạo ra.
+Outcomes can be return values, exceptions, saved records, or sent messages. If a test must read logs, sleep a few seconds and guess, or query unrelated tables, observation boundaries are probably unclear. You need not expose internal state just for tests; observe through the contract the behavior actually produces.
 
-**C. Test có độc lập, chạy nhanh và lặp lại ổn định không?**
+**C. Are tests independent, fast, and consistently repeatable?**
 
-Nếu cùng dữ liệu cho kết quả khác nhau vì thời gian, trạng thái chia sẻ hoặc thứ tự chạy test, khả năng khoanh vùng lỗi giảm. Thử chạy một test riêng, chạy cùng cả bộ và chạy lại nhiều lần: khác biệt sẽ gợi ý phụ thuộc ẩn hoặc cách thiết lập môi trường chưa được kiểm soát.
+If identical data produces varying results due to timing, shared state, or test order, fault localization suffers. Try running one test alone, running with the full suite, and repeating runs: differences hint at hidden dependencies or uncontrolled environments.
 
-| Câu hỏi | Ví dụ trong `CheckoutService` ban đầu | Bằng chứng có thể quan sát |
+| Question | Example in Initial `CheckoutService` | Observable Evidence |
 | --- | --- | --- |
-| Điều khiển điều kiện | Không chọn được phản hồi HTTP, thời điểm và mã đơn | Khó tạo phản hồi âm, timeout hoặc ID cố định |
-| Quan sát kết quả | Lưu dữ liệu thông qua repository được tạo trong hàm | Cần truy vấn DB để biết có gọi lưu hay chưa |
-| Lặp lại độc lập | Dùng mạng, DB, đồng hồ và UUID thật | Test cần khởi động nhiều dịch vụ, có thể chập chờn |
-| Xác định nguyên nhân lỗi | Quá nhiều bước diễn ra trong một lần kiểm thử | Khi thất bại không rõ do quy tắc, mạng hay database |
+| Controlling conditions | Cannot choose HTTP responses, timestamps, or order IDs | Hard to trigger negative fees, timeouts, or fixed IDs |
+| Observing outcomes | Persists data through a repository created inline | Must query DB to tell whether save was called |
+| Independent repeatability | Uses real network, DB, clock, and UUID | Tests must boot multiple services and can flake |
+| Isolating failure causes | Too many steps execute in a single check | Failures obscure whether rule, network, or DB broke |
 
-Một bài integration test có chủ đích vẫn có thể chạm mạng và database. Vấn đề là **mọi bài test**, kể cả kiểm tra một quy tắc đơn giản, đều phải trả chi phí đó.
+An intentional integration test can still touch network and database. The problem is when **every test**, even checking one simple rule, pays that cost.
 
-## 3. Những dấu hiệu cụ thể trong mã nguồn
+## 3. Concrete Warning Signs in Source Code
 
-### 3.1. Tạo phụ thuộc ngay trong phương thức xử lý
+### 3.1. Constructing Dependencies Inside Processing Methods
 
 ```java
 new HttpShippingClient().quoteFee(...);
 new JdbcOrderStore().save(...);
 ```
 
-Cách viết này làm nhiệm vụ của `CheckoutService` trộn với quyết định “dùng nhà cung cấp nào” và “khởi tạo adapter ra sao”. Muốn test riêng nghiệp vụ, phải sửa mã triển khai hoặc dùng cơ chế phức tạp để thay thế lời gọi.
+This mixes `CheckoutService`'s job with deciding "which provider to use" and "how to initialize adapters." To test business rules alone, you must modify production code or use complex interception tricks.
 
-Giải pháp thường dùng là **truyền phụ thuộc từ bên ngoài** qua constructor, để mã sản xuất cung cấp adapter thật và test cung cấp bản thay thế có hành vi được kiểm soát. Không cần tạo một hệ thống dependency injection phức tạp chỉ để làm điều đó.
+The standard fix is **passing dependencies from outside** via constructors, letting production supply real adapters and tests supply controlled substitutes. You do not need a complex dependency injection framework just to do this.
 
-### 3.2. Thời gian, ngẫu nhiên và cấu hình toàn cục bị giấu
+### 3.2. Hidden Time, Randomness, and Global Configuration
 
 ```java
 Instant createdAt = Instant.now();
@@ -119,17 +119,17 @@ String id = UUID.randomUUID().toString();
 String region = System.getenv("SHIPPING_REGION");
 ```
 
-Những nguồn này tạo ra đầu vào ngầm. Test kiểm tra thời gian biên hoặc một ID cụ thể khó viết chính xác. Thay thế phù hợp:
+These sources introduce implicit inputs. Tests checking boundary timestamps or specific IDs become hard to write accurately. Suitable replacements:
 
-- `Clock` cho thời điểm.
-- Một nguồn sinh ID có hợp đồng rõ nếu giá trị ID ảnh hưởng kết quả cần xác nhận.
-- Cấu hình được truyền vào hoặc cung cấp qua thành phần có phạm vi rõ ràng.
+- `Clock` for timestamps.
+- An ID source with a clear contract when ID values affect asserted outcomes.
+- Configuration passed in or supplied through a clearly scoped component.
 
-Không phải cứ thấy `Instant.now()` là phải refactor; một phương thức logging nhỏ có thể chấp nhận đọc đồng hồ trực tiếp. Hãy quan tâm khi nguồn biến động làm **hành vi cần kiểm thử** trở nên không xác định.
+Not every `Instant.now()` needs refactoring; a small logging helper may accept reading the clock directly. Pay attention when a variable source makes **behavior under test** non-deterministic.
 
-### 3.3. Quy tắc và tác dụng phụ đan xen
+### 3.3. Intertwined Rules and Side Effects
 
-Ví dụ:
+Example:
 
 ```java
 long fee = shippingClient.quoteFee(...);
@@ -139,17 +139,17 @@ if (fee < 0) {
 }
 ```
 
-Nếu kiểm tra phí âm sau khi lưu, việc trả exception không xóa tác dụng phụ đã xảy ra. Cấu trúc khiến test phải kiểm tra cả dữ liệu đã ghi để phát hiện lỗi.
+Checking for a negative fee after saving means throwing an exception does not undo the side effect that already happened. This structure forces tests to inspect persisted data just to catch the bug.
 
-Đưa validation và quyết định có thể thực hiện **trước tác dụng phụ** giúp luồng rõ hơn; điều này không thay transaction cho nhiều thao tác ghi phụ thuộc nhau, nhưng thu hẹp số trường hợp trạng thái dở dang.
+Putting validation and decisions **before side effects** clarifies the flow; this does not replace transactions across multiple dependent writes, yet narrows partial-state failure cases.
 
-### 3.4. Trạng thái dùng chung giữa các test
+### 3.4. Shared Mutable State Across Tests
 
-Một `static Map` có thể sửa, singleton giữ bộ đếm hoặc cache không được reset sẽ khiến kết quả phụ thuộc thứ tự chạy. Test A để lại dữ liệu làm test B thất bại, dù khi chạy riêng B luôn qua.
+A mutable `static Map`, stateful singleton counter, or unreset cache makes results depend on execution order. Test A leaves data that breaks test B, even though B always passes alone.
 
-Nên xác định rõ chủ sở hữu và vòng đời dữ liệu test. Mỗi test có thể tạo đối tượng mới, hoặc làm sạch dữ liệu trong một transaction/test fixture có kiểm soát. Tránh vá bằng cách “chạy test theo đúng thứ tự” nếu các test đáng ra phải độc lập.
+Define ownership and lifecycle of test data clearly. Each test can construct fresh instances or clean up inside a controlled transaction/fixture. Avoid patching with "run tests in exact order" when tests ought to be independent.
 
-### 3.5. Lỗi bị nuốt hoặc bị đổi thành giá trị thành công
+### 3.5. Swallowing Errors or Turning Them into Success Values
 
 ```java
 try {
@@ -159,30 +159,30 @@ try {
 }
 ```
 
-Nếu `0L` mang nghĩa **miễn phí vận chuyển**, mã đã biến lỗi mạng thành chính sách miễn phí. Điều này đồng thời che lỗi nghiệp vụ và làm test khó quan sát rằng phụ thuộc thất bại.
+If `0L` means **free shipping**, the code turns a network outage into a free-shipping policy. That both hides business bugs and prevents tests from observing dependency failure.
 
-Testability tốt cần kết quả phân biệt được **thành công hợp lệ**, **bị từ chối theo quy tắc** và **không thực hiện được vì sự cố**. Một exception cụ thể hoặc kiểu kết quả rõ ràng có thể phù hợp; chọn cách nào tùy hợp đồng.
+Good testability requires distinguishing **valid success**, **rule-based rejection**, and **failure due to incident**. A specific exception or explicit result type may suit; choose per contract.
 
-### 3.6. Cần sleep để chờ một kết quả có thể kiểm soát
+### 3.6. Needing Sleep to Wait for Controllable Outcomes
 
 ```java
 Thread.sleep(2000);
 assertTrue(jobCompleted());
 ```
 
-Đây có thể là dấu hiệu test đang phụ thuộc lịch chạy, thời gian thực hoặc đồng bộ kém. Với logic tính hạn, dùng đồng hồ giả/fixed clock; với bất đồng bộ, dùng tín hiệu hoàn tất, future, latch hoặc cơ chế chờ có deadline rõ. Không dùng sleep dài như biện pháp chính để “làm test ổn định”.
+This often signals reliance on scheduling, real time, or weak synchronization. For expiration logic, use a fixed/fake clock; for asynchrony, use completion signals, futures, latches, or bounded waits. Never rely on long sleeps as the main way to "stabilize tests."
 
-Trong test tích hợp với hệ thống ngoài, chờ có giới hạn và kiểm tra trạng thái cuối có thể cần thiết. Nhưng độ trễ giả định nên được thay bằng điều kiện có thể quan sát.
+In integration tests against external systems, bounded waits checking final state may be necessary. Yet assumed delays should be replaced with observable conditions.
 
-## 4. Thiết kế lại đúng phần cần kiểm thử
+## 4. Redesigning Only What Needs Testing
 
-Đầu tiên, xác định ba trách nhiệm:
+First, identify three responsibilities:
 
-1. **Quy tắc nghiệp vụ**: yêu cầu hợp lệ, phí vận chuyển hợp lệ, tổng tiền không tràn và chỉ lưu khi dữ liệu đầy đủ.
-2. **Tương tác hạ tầng**: gọi nhà vận chuyển và lưu đơn vào database.
-3. **Nguồn dữ liệu biến động**: thời điểm tạo và mã đơn.
+1. **Business rules:** valid request, valid shipping fee, non-overflowing total, save only when data is complete.
+2. **Infrastructure interaction:** calling shipping provider and saving order to database.
+3. **Variable data sources:** creation timestamp and order ID.
 
-Ta có thể tạo các ranh giới nhỏ. Đoạn sau là phiên bản Java 17 tự chứa về mặt cấu trúc; phần triển khai thật cho các interface được cung cấp tại điểm khởi tạo ứng dụng.
+We can introduce small boundaries. Below is a structurally self-contained Java 17 version; real interface implementations are supplied at application startup.
 
 ```java
 import java.time.Clock;
@@ -267,28 +267,28 @@ final class CheckoutService {
 }
 ```
 
-Trong ví dụ này, `totalVnd` được tính bằng `Math.addExact` để phát hiện tràn số **trước khi lưu** và trở thành một phần của kết quả `Purchase`. Ở sản phẩm thật có thể đưa phép tính này vào mô hình miền hoặc tính tổng từ các thành phần theo quy tắc nghiệp vụ. Mục tiêu ở đây là tránh phát sinh một bản ghi rồi mới phát hiện kết quả số học không hợp lệ.
+In this example, `totalVnd` is calculated using `Math.addExact` to detect numeric overflow **before saving**, becoming part of `Purchase`. Production systems might place that calculation in a domain model or sum components per business rules. The goal here is avoiding persisting a record before discovering an invalid arithmetic result.
 
-### Điều gì thực sự được cải thiện?
+### What Actually Improved?
 
-`CheckoutService` vẫn điều phối các bước chính; không cần biết cách tạo kết nối HTTP hoặc JDBC. Người viết test có thể chọn:
+`CheckoutService` still coordinates the main steps without knowing how HTTP or JDBC connections are constructed. Test authors can choose:
 
-- Gateway trả phí `25_000L`, `0L`, `-1L` hoặc ném exception.
-- Store ghi nhận các `Purchase` đã nhận, không cần database.
-- `Clock.fixed(...)` để có thời điểm tạo bất biến.
-- `OrderIdSource` trả `"order-123"` để xác nhận kết quả chính xác.
+- Gateway returning `25_000L`, `0L`, `-1L`, or throwing an exception.
+- Store recording received `Purchase` instances without a database.
+- `Clock.fixed(...)` for an immutable creation timestamp.
+- `OrderIdSource` returning `"order-123"` to assert exact outcomes.
 
-Những ranh giới này làm đầu vào dễ điều khiển và kết quả dễ quan sát hơn. Đồng thời chúng làm rõ hợp đồng: phí vận chuyển không âm, phải có mã đơn, lỗi báo giá hoặc lỗi lưu không được coi là thành công.
+These boundaries make inputs easier to control and results easier to observe, while clarifying the contract: non-negative shipping fee, required order ID, and quote or save failures never count as success.
 
-### Điều gì chưa được giải quyết?
+### What Remains Unsolved?
 
-Ví dụ **chưa** xử lý kiểm soát đồng thời, chống tạo đơn trùng khi client thử lại, transaction của nhiều bản ghi, timeout/retry của HTTP hoặc tính đúng của triển khai `PurchaseStore`. Đó là trách nhiệm phải được thiết kế và kiểm thử ở tầng tích hợp. Một unit test tốt không chứng minh tất cả các ranh giới vận hành này đã an toàn.
+This example **does not yet** handle concurrency control, duplicate-order prevention when clients retry, multi-record transactions, HTTP timeouts/retries, or correctness of the real `PurchaseStore` implementation. Those responsibilities must be designed and tested at the integration layer. Good unit tests do not prove all operational boundaries are safe.
 
-Chúng ta cũng không đưa ra cơ chế thông báo hay phát sự kiện, vì yêu cầu tình huống chưa có chúng. Thêm outbox, message broker hay factory tổng quát chỉ để phục vụ test sẽ làm tăng độ phức tạp không cần thiết.
+We also omitted notifications or event publishing since the scenario requirements did not include them. Adding an outbox, message broker, or generic factories solely for testing would introduce needless complexity.
 
-## 5. Một bộ test có ý nghĩa cho tình huống
+## 5. A Meaningful Test Suite for the Scenario
 
-Sử dụng JUnit 5 với fake store đơn giản: fake ghi nhận điều đã được yêu cầu lưu; stub gateway trả dữ liệu do test chọn. Chúng ta **quan sát hợp đồng nghiệp vụ** thay vì kiểm tra từng lời gọi nội bộ.
+Use JUnit 5 with a simple fake store: the fake records what was requested to save; the stub gateway returns test-selected data. We **observe the business contract** rather than checking every internal call.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -408,48 +408,48 @@ class CheckoutServiceTest {
 }
 ```
 
-Điểm đáng chú ý:
+Notable points:
 
-- Test xác định được **phí, thời gian và ID** mà không chạy HTTP hoặc DB.
-- Test kiểm tra cả **kết quả** lẫn **tác dụng phụ có ý nghĩa**: khi phí sai hoặc gateway lỗi thì không có đơn nào được lưu.
-- Test không phụ thuộc vào thời gian thực, số ngẫu nhiên hoặc thứ tự chạy.
-- Không cần mock mọi phương thức nội bộ; fake store là đủ để quan sát hành vi.
+- Tests control **fee, timestamp, and ID** without running HTTP or a DB.
+- Tests assert both **outcomes** and **meaningful side effects**: when fee is invalid or gateway fails, no order is saved.
+- Tests do not depend on real time, random numbers, or run order.
+- No need to mock every internal method; a fake store suffices to observe behavior.
 
-Đoạn test trên dùng các interface và record đã định nghĩa ở mục 4; các trường hợp lỗi lưu và tràn số cũng được kiểm tra trực tiếp. Không nên đánh đồng số lượng test nhiều với độ tin cậy cao; một test tốt thường tập trung vào **một hợp đồng hoặc một rủi ro** có thể nêu tên.
+These tests use the interfaces and records defined in section 4; storage failures and numeric overflow are also tested directly. Do not equate high test counts with high reliability; a good test usually targets **one named contract or risk**.
 
-### Bảng ca kiểm thử xuất phát từ yêu cầu
+### Test Case Table Derived from Requirements
 
-| Điều kiện | Kết quả quan sát cần xác nhận | Mức kiểm thử |
+| Condition | Observed Outcome to Verify | Test Level |
 | --- | --- | --- |
-| Giá trị giỏ hợp lệ, gateway trả 25.000 VND | Lưu đúng đơn và trả cùng nội dung | Unit |
-| Gateway trả phí âm | Báo lỗi, không gọi lưu | Unit |
-| Gateway ném lỗi | Không lưu đơn, lỗi không bị biến thành phí 0 | Unit |
-| Tổng tiền vượt phạm vi `long` | Không lưu giá trị sai do tràn số | Unit |
-| Store ném lỗi | Không trả `Purchase` như một kết quả thành công | Unit |
-| Gateway HTTP thật trả JSON hợp lệ | Adapter parse và chuyển đổi đúng dữ liệu | Integration |
-| Gateway timeout, trả mã lỗi hoặc JSON sai | Adapter phân loại lỗi theo hợp đồng | Integration |
-| Database từ chối ghi | Transaction, rollback và phản hồi đúng | Integration |
-| Hai request cùng một mã nghiệp vụ | Có cơ chế chống trùng nếu sản phẩm yêu cầu | Integration/concurrency |
+| Valid cart, gateway returns 25,000 VND | Saves matching order and returns identical contents | Unit |
+| Gateway returns negative fee | Raises error, does not invoke save | Unit |
+| Gateway throws error | Does not save order; error not turned into 0 fee | Unit |
+| Total exceeds `long` range | Never saves corrupted overflow value | Unit |
+| Store throws error | Does not return `Purchase` as success | Unit |
+| Real HTTP gateway returns valid JSON | Adapter parses and maps data accurately | Integration |
+| Gateway times out, returns error status, or malformed JSON | Adapter classifies errors per contract | Integration |
+| Database rejects write | Transactions, rollbacks, and error responses match | Integration |
+| Two requests with same business key | Deduplication enforced if required by product | Integration/concurrency |
 
-Bảng này cũng nhắc chúng ta không thể chỉ nhìn unit test rồi khẳng định mọi tương tác ngoài đều đúng.
+This table also reminds us we cannot look solely at unit tests and claim all external interactions work.
 
-## 6. Test khó viết có thể chỉ ra lỗi thiết kế thật
+## 6. Hard-to-Write Tests Can Reveal Real Design Flaws
 
-Nhiều khi vấn đề kiểm thử không dừng ở sự bất tiện.
+Often a testing obstacle is more than inconvenience.
 
-**Ví dụ 1: không thể giả lập phí âm.** Khi buộc phải tạo stub trả `-1L`, ta nhận ra mã cũ không kiểm tra phí trước khi lưu. Thiết kế mới đặt validation tại nơi sở hữu quyết định.
+**Example 1: unable to simulate a negative fee.** When forced to write a stub returning `-1L`, we noticed old code did not validate fees before saving. The new design puts validation where decisions belong.
 
-**Ví dụ 2: không thể mô phỏng lỗi lưu.** Khi thử một fake store ném exception, nhóm phải quyết định rõ kết quả API nên thế nào. Không thể trả “đặt hàng thành công” chỉ vì phí đã tính xong nếu dữ liệu chưa lưu.
+**Example 2: unable to simulate a save failure.** When trying a fake store throwing an exception, the team had to specify what the API should return. It cannot return "order placed successfully" simply because the fee was computed if nothing persisted.
 
-**Ví dụ 3: không xác định được ID theo yêu cầu.** Nếu tính năng cần chống trùng theo idempotency key, test sẽ chỉ ra ID đơn ngẫu nhiên khác với định danh yêu cầu từ phía client. Sinh ID riêng cho đơn hàng là hợp lý, nhưng chưa giải quyết yêu cầu “cùng một request chỉ xử lý một lần”. Có thể cần định danh yêu cầu bền vững, ràng buộc duy nhất và kiểm tra tích hợp.
+**Example 3: unable to determine ID as required.** If the feature needs deduplication by idempotency key, tests reveal that a random order ID differs from the client's request identifier. Generating an internal order ID makes sense, yet does not solve "process the same request only once." Durable request IDs, unique constraints, and integration tests may be required.
 
-**Ví dụ 4: test phải chờ đúng thời điểm.** Khi có chính sách khuyến mãi hết hạn lúc 00:00 UTC, dùng `Clock.fixed` cho phép kiểm tra ngay trước, đúng và sau ranh giới. Nếu mã còn `Instant.now()` nằm sâu ở nơi khác, test có thể phát hiện hai nguồn thời gian không nhất quán.
+**Example 4: test had to wait for a real timestamp.** Given a promotion expiring at 00:00 UTC, `Clock.fixed` allows testing right before, at, and after the boundary. If `Instant.now()` still lurks elsewhere, tests can uncover two inconsistent time sources.
 
-Như vậy, khả năng kiểm thử là **một công cụ phản hồi về thiết kế**: khi không thể diễn đạt tình huống lỗi trong test, ta thường chưa xác định rõ ai sở hữu đầu vào, bất biến và hành vi thất bại.
+Thus testability acts as **a design feedback tool**: when you cannot express an error scenario in a test, you often have not clearly defined who owns inputs, invariants, and failure behavior.
 
-## 7. Tách quyết định thuần túy khỏi việc điều phối I/O
+## 7. Separating Pure Decisions from I/O Orchestration
 
-Không phải cứ có phụ thuộc vào HTTP là toàn bộ lớp phải trở thành phức tạp. Trong nhiều bài toán, có thể đưa tính toán thuần túy vào một hàm riêng:
+Having an HTTP dependency does not require the whole class to grow complex. In many problems, pure calculation can live in its own function:
 
 ```java
 final class PurchaseTotals {
@@ -485,52 +485,52 @@ class PurchaseTotalsTest {
 }
 ```
 
-Phương thức này xác định kết quả chỉ từ tham số và không gây tác dụng phụ. Unit test rất nhanh và có thể bao phủ các ranh giới toán học. Khi nhóm muốn thay quy tắc tổng tiền (ví dụ áp dụng giảm giá), việc tách trách nhiệm giúp dễ xác định chỗ thay đổi.
+This method determines output solely from arguments with no side effects. Unit tests run very fast and cover arithmetic boundaries. When the team updates total rules (such as adding discounts), separated responsibilities clarify where edits belong.
 
-Tuy nhiên, **không cần tách mỗi biểu thức thành một class**. Nếu phép cộng chỉ dùng một nơi, đơn giản và đã đủ rõ, một phương thức nhỏ hoặc validation ngay trong lớp nghiệp vụ cũng có thể hợp lý. Động lực tách là sự rõ ràng về trách nhiệm và khả năng xác nhận rủi ro, không phải theo đuổi “100% pure functions”.
+However, **do not extract every expression into its own class**. If an addition appears in one place, is simple, and is already clear, a small method or inline validation inside the business class can make sense. Extraction should be driven by clear responsibility and risk verification, not chasing "100% pure functions."
 
-## 8. Phân biệt stub, fake, mock và hệ thống thật
+## 8. Distinguishing Stubs, Fakes, Mocks, and Real Systems
 
-Những cách thay phụ thuộc có mục đích khác nhau:
+Different dependency substitutes serve different aims:
 
-| Công cụ | Dùng để làm gì? | Trong tình huống checkout |
+| Tool | What Is It Used For? | In the Checkout Scenario |
 | --- | --- | --- |
-| **Stub** | Cung cấp phản hồi có kiểm soát | Gateway luôn trả 25.000 VND hoặc ném lỗi |
-| **Fake** | Triển khai đơn giản có hoạt động nhưng không tương đương hệ thống thật | Store ghi vào danh sách trong bộ nhớ |
-| **Mock/spy** | Xác nhận tương tác được kỳ vọng, thường qua thư viện | Kiểm tra chỉ gửi lệnh lưu một lần nếu đó là hợp đồng |
-| **Adapter thật** | Kiểm tra giao thức và đặc tính hạ tầng thực | HTTP client và JDBC repository thật |
+| **Stub** | Supply controlled responses | Gateway always returns 25,000 VND or throws |
+| **Fake** | Simplified working implementation, not equivalent to real system | Store appends to an in-memory list |
+| **Mock/spy** | Verify expected interactions, often via library | Verify save command issued once if contracted |
+| **Real adapter** | Verify real protocol and infrastructure properties | Real HTTP client and JDBC repository |
 
-Có thể test bằng lambda mà không cần framework mock. Mặt khác, mock hữu ích khi hợp đồng quan trọng nằm ở **việc tương tác**, chẳng hạn gửi một lệnh không được lặp. Nguy cơ là test bám quá sát chi tiết triển khai:
+You can write tests using lambdas without a mocking framework. Conversely, mocks help when the critical contract lies in **interaction**, such as never repeating a command. The danger is coupling tests too tightly to implementation details:
 
 ```text
-Test kiểm tra:
-  controller gọi facade
-  facade gọi service
-  service gọi helper
-  helper gọi mapper
+Test verifies:
+  controller calls facade
+  facade calls service
+  service calls helper
+  helper calls mapper
 
-Nhưng không kiểm tra:
-  phí âm bị từ chối
-  tổng tiền đúng
-  đơn chỉ được lưu khi dữ liệu hợp lệ
+Yet never verifies:
+  negative fee is rejected
+  total amount is right
+  order is saved only when data is valid
 ```
 
-Khi refactor đổi tên hoặc gộp phương thức nội bộ, các test tương tác cơ học có thể hỏng dù hành vi vẫn đúng. Với logic nghiệp vụ, ưu tiên xác nhận kết quả và tác dụng phụ nhìn thấy từ ranh giới được hỗ trợ.
+When refactoring renames or merges internal methods, mechanical interaction tests break even when behavior holds. For business logic, prefer verifying outcomes and side effects visible at supported boundaries.
 
-### Fake không phải database thật
+### A Fake Is Not a Real Database
 
-Một `RecordingStore` dùng `ArrayList` không kiểm tra được:
+A `RecordingStore` backed by `ArrayList` cannot test:
 
-- SQL syntax, mapping cột, migration.
-- Unique constraint, foreign key, transaction.
-- Khóa và mức cô lập khi nhiều request đồng thời.
-- Lỗi kết nối, thời gian timeout hoặc dữ liệu lớn.
+- SQL syntax, column mappings, or migrations.
+- Unique constraints, foreign keys, or transactions.
+- Locks and isolation levels under concurrent requests.
+- Connection failures, timeouts, or large datasets.
 
-Vì thế testability tốt **không đồng nghĩa với thay toàn bộ tích hợp bằng fake**. Fake giúp kiểm tra quyết định nghiệp vụ nhanh; test tích hợp xác minh adapter thật và các ràng buộc mà fake không thể mô phỏng đáng tin.
+Therefore good testability **does not mean replacing all integration tests with fakes**. Fakes check business decisions quickly; integration tests verify real adapters and constraints fakes cannot reliably emulate.
 
-## 9. Testability không phụ thuộc vào việc có nhiều interface
+## 9. Testability Does Not Depend on Having Many Interfaces
 
-Một lớp có thể có một interface nhưng vẫn rất khó kiểm thử:
+A class can implement an interface and still be very hard to test:
 
 ```java
 interface OrderWorkflow {
@@ -538,9 +538,9 @@ interface OrderWorkflow {
 }
 ```
 
-Kiểu `Object` và chuỗi điều khiển giấu thông tin, người viết test khó biết đầu vào/đầu ra hợp lệ và phải ép kiểu ở nhiều nơi. Tạo ra interface không sửa được vấn đề hợp đồng mơ hồ.
+`Object` types and string dispatch hide information; test authors struggle to know valid inputs/outputs and must cast everywhere. Creating an interface does not fix a vague contract.
 
-Ngược lại, một phương thức Java thuần túy với dữ liệu rõ ràng có thể rất dễ kiểm thử mà không cần interface:
+Conversely, a plain Java method with clear data can be effortless to test without any interface:
 
 ```java
 boolean eligibleForFreeShipping(long subtotalVnd) {
@@ -548,153 +548,153 @@ boolean eligibleForFreeShipping(long subtotalVnd) {
 }
 ```
 
-Hãy đánh giá khả năng kiểm thử qua **khả năng đặt điều kiện và xác nhận hành vi**, không qua số lượng abstraction. Chỉ tạo ranh giới thay thế khi nó tương ứng với nguồn bất định, I/O hoặc biến thể thực sự.
+Evaluate testability by **your ability to set conditions and verify behavior**, not by abstraction count. Create substitution boundaries only when they correspond to real uncertainty, I/O, or variation.
 
-### Khi nào interface chỉ có một triển khai vẫn hữu ích?
+### When Is a Single-Implementation Interface Still Useful?
 
-Nếu `ShippingFeeGateway` hiện chỉ có `HttpShippingGateway`, một interface vẫn có lý do: ứng dụng cần cô lập hợp đồng phí vận chuyển khỏi thư viện HTTP cụ thể, cần kiểm thử lỗi mạng hoặc có rủi ro tích hợp bên ngoài.
+If `ShippingFeeGateway` currently has only `HttpShippingGateway`, an interface still has a valid reason: the application needs to isolate the shipping-fee contract from a specific HTTP library, test network errors, or manage external integration risk.
 
-Ngược lại, một `OrderTotalCalculator` chỉ làm phép cộng, không có phụ thuộc và không dự kiến có biến thể, thường không cần thêm interface `IOrderTotalCalculator` riêng chỉ để test.
+By contrast, an `OrderTotalCalculator` that only performs addition, has no dependencies, and expects no variants rarely needs a separate `IOrderTotalCalculator` interface just for tests.
 
-## 10. Những khó khăn do test gây ra, chưa chắc do thiết kế
+## 10. Difficulties Caused by Tests Themselves, Not Always Design
 
-Một test bất ổn có thể do chính cách viết test. Đừng vội sửa mã sản xuất khi chưa xác định nguyên nhân.
+An unstable test may stem from how the test is written. Do not rush to modify production code before diagnosing the cause.
 
-### Dữ liệu thử thiếu cách ly
+### Unisolated Test Data
 
-Test dùng chung database và không dọn bản ghi sẽ phụ thuộc thứ tự chạy. Cần chiến lược fixture, transaction rollback hoặc dữ liệu riêng theo test. Một phương thức nghiệp vụ thiết kế tốt vẫn bị test đỏ nếu môi trường bị ô nhiễm.
+Tests sharing a database without cleanup become order-dependent. Use fixture strategies, transaction rollbacks, or per-test isolated data. Well-designed business methods still fail if the test environment is polluted.
 
-### Khẳng định không đúng ranh giới
+### Asserting at the Wrong Boundary
 
-Kiểm tra toàn bộ nội dung JSON bao gồm thứ tự các trường trong khi hợp đồng chỉ nói về các trường có tên có thể tạo lỗi giả. Hãy assert những giá trị thực sự thuộc hợp đồng.
+Checking entire JSON payloads including field ordering when the contract only specifies named fields creates false failures. Assert values that truly belong to the contract.
 
-### Sử dụng đồng hồ thật trong test thời gian
+### Using Real Clocks in Time-Sensitive Tests
 
-Một bài test dựa vào `Instant.now()` ở hai điểm khác nhau có thể hỏng quanh thời hạn. Nếu mã cho phép truyền `Clock`, dùng fixed clock; nếu bài test không tận dụng được ranh giới đã có, đó là vấn đề cách viết test.
+A test calling `Instant.now()` at two different points can fail around deadlines. If production code supports passing `Clock`, use a fixed clock; if the test failed to use an existing seam, that is a test-authoring issue.
 
-### Test phụ thuộc hệ thống ngoài không ổn định
+### Tests Depending on Unstable External Systems
 
-Test tích hợp có thể dùng môi trường thử do nhóm quản lý, stub server hoặc cơ chế giả lập giao thức để kiểm soát phản hồi. Sau đó giữ một số kiểm tra end-to-end phù hợp nhằm phát hiện khác biệt với nhà cung cấp thật. Tùy rủi ro, contract test với provider hoặc kiểm tra môi trường staging có thể cần bổ sung.
+Integration tests can use team-managed test environments, stub servers, or protocol simulators to control responses. Then keep selected end-to-end checks to detect drift from real providers. Depending on risk, provider contract tests or staging checks may be warranted.
 
-### Test quá rộng cho một quy tắc quá nhỏ
+### Tests Too Broad for a Tiny Rule
 
-Nếu test “đổi một ngưỡng” phải khởi chạy UI, HTTP server, database và hàng đợi, thời gian phản hồi dài không chỉ do thiết kế lớp. Nó cũng có thể do **lựa chọn cấp kiểm thử** chưa hợp lý. Nên cân bằng unit, integration và end-to-end theo rủi ro thực tế.
+If testing "change one threshold" requires booting UI, HTTP server, database, and queues, slow feedback is not solely class design's fault. It may also stem from an **unsuitable test level choice**. Balance unit, integration, and end-to-end tests against real risk.
 
-## 11. Quy trình chẩn đoán thiết kế khó kiểm thử từ một yêu cầu thay đổi
+## 11. Workflow to Diagnose Hard-to-Test Design from a Change Request
 
-Khi gặp một lớp hoặc một tính năng mới, có thể làm theo trình tự sau.
+When encountering a class or new feature, follow this sequence.
 
-### Bước 1: Viết một hành vi cụ thể cần kiểm chứng
+### Step 1: Write One Concrete Behavior to Verify
 
-Ví dụ: “Nếu gateway vận chuyển trả phí âm, hệ thống từ chối tạo đơn và không ghi bất kỳ đơn nào.”
+For example: "If the shipping gateway returns a negative fee, the system refuses to create the order and persists nothing."
 
-Tránh bắt đầu bằng kết luận “class này phải dùng dependency injection”. Hành vi được nêu rõ mới cho biết test cần điều khiển và quan sát điều gì.
+Avoid starting with the conclusion "this class must use dependency injection." Stating the behavior clarifies what tests need to control and observe.
 
-### Bước 2: Liệt kê đầu vào nhìn thấy và đầu vào ngầm
+### Step 2: List Visible Inputs and Hidden Inputs
 
-| Đầu vào trực tiếp | Đầu vào ngầm ban đầu |
+| Direct Inputs | Initial Hidden Inputs |
 | --- | --- |
-| Mã khách | Phản hồi HTTP |
-| Giá trị giỏ | Đồng hồ hệ thống |
-| | UUID ngẫu nhiên |
-| | Cấu hình kết nối DB |
-| | Trạng thái DB hiện tại |
+| Customer ID | HTTP responses |
+| Cart subtotal | System clock |
+| | Random UUID |
+| | DB connection config |
+| | Current DB state |
 
-Các đầu vào ngầm sẽ chỉ ra nơi nào có thể cần ranh giới được kiểm soát.
+Hidden inputs point out where controlled boundaries may be needed.
 
-### Bước 3: Liệt kê tác dụng phụ và trạng thái có thể quan sát
+### Step 3: List Side Effects and Observable State
 
-Ngoài giá trị `Purchase` trả về, tính năng có tác dụng phụ **lưu đơn**. Nếu sau này gửi email, thanh toán hay phát sự kiện, mỗi tác dụng phụ cần một hợp đồng rõ về thứ tự, thất bại và retry. Đừng bỏ qua side effect chỉ vì kết quả trả về đúng.
+Beyond returning `Purchase`, the feature has the side effect of **saving the order**. If later it sends emails, processes payments, or emits events, each side effect needs a clear contract for ordering, failure, and retry. Never overlook side effects simply because the return value looks right.
 
-### Bước 4: Đánh dấu chỗ khó tạo tình huống lỗi
+### Step 4: Mark Where Error Scenarios Are Hard to Trigger
 
-Thử viết test giả định gateway trả phí âm, ném exception hoặc store từ chối lưu. Nếu không thể tạo trạng thái này một cách gọn gàng, xem xét ranh giới phụ thuộc.
+Try writing tests where the gateway returns a negative fee, throws an exception, or the store refuses to save. If you cannot construct that state cleanly, examine dependency boundaries.
 
-### Bước 5: Thực hiện thay đổi nhỏ nhất
+### Step 5: Make the Minimal Change
 
-Có thể chỉ cần:
+It might only take:
 
-- Truyền `Clock` thay vì dùng `Instant.now()` ở nhiều nơi.
-- Truyền gateway vào constructor thay vì `new` bên trong.
-- Tách phép tính thuần túy khỏi adapter I/O.
-- Đưa validation trước thao tác ghi.
+- Passing `Clock` instead of calling `Instant.now()` in multiple places.
+- Passing the gateway into the constructor instead of calling `new` inline.
+- Separating pure calculation from I/O adapters.
+- Moving validation before write operations.
 
-Không nhất thiết phải tạo service locator, container DI hay một lớp trừu tượng cho từng dòng mã.
+You rarely need a service locator, DI container, or an abstraction layer for every line of code.
 
-### Bước 6: Kiểm tra lại những rủi ro đã được giải quyết
+### Step 6: Verify Which Risks Were Resolved
 
-Test nhanh và ổn định là tín hiệu tích cực, nhưng cần xác nhận:
+Fast, stable tests are positive signals, yet confirm:
 
-- Quy tắc nghiệp vụ được test bằng dữ liệu biên.
-- Tác dụng phụ quan trọng được quan sát.
-- Hợp đồng lỗi không bị thay đổi âm thầm.
-- Có test tích hợp cho phần mà fake không mô phỏng đúng.
-- Đường đi trong mã sản xuất vẫn dễ đọc.
+- Business rules are tested with boundary values.
+- Important side effects are observed.
+- Error contracts were not silently altered.
+- Integration tests cover what fakes fail to emulate accurately.
+- Production execution paths remain easy to read.
 
-### Bước 7: Đánh giá chi phí duy trì
+### Step 7: Assess Maintenance Cost
 
-Một interface mới có ích nếu giảm công sức tạo các điều kiện kiểm thử và cô lập một phụ thuộc thật. Nếu chỉ thêm một factory, nhiều kiểu chung chung và cấu hình để làm một phép cộng, thiết kế có thể đã phức tạp hơn.
+A new interface pays off when it reduces effort to create test conditions and isolates a real dependency. If it merely adds a factory, generic types, and config for a simple addition, design complexity may have worsened.
 
-## 12. Ma trận từ triệu chứng đến nguyên nhân và hướng xử lý
+## 12. Matrix from Test Symptoms to Likely Causes and Remedies
 
-| Triệu chứng khi test | Nguyên nhân khả dĩ | Hướng kiểm tra/cải thiện |
+| Test Symptom | Possible Cause | Investigation / Improvement Direction |
 | --- | --- | --- |
-| Test chỉ chạy được khi có kết nối DB | Lớp nghiệp vụ tự tạo repository | Tiêm store, test nghiệp vụ bằng fake; bổ sung integration test riêng |
-| Test fail ngẫu nhiên quanh nửa đêm | Logic gọi thời gian thực | Tiêm `Clock`, kiểm tra trước/đúng/sau ngưỡng |
-| Không mô phỏng được phản hồi API lỗi | HTTP client bị tạo cứng trong hàm | Đặt ranh giới gateway có hợp đồng rõ |
-| Chạy riêng qua, chạy cả bộ fail | Trạng thái mutable chia sẻ hoặc fixture bẩn | Cách ly state và dữ liệu mỗi test |
-| Phải `Thread.sleep` để đoán kết quả | Chưa có tín hiệu hoàn tất hoặc phụ thuộc lịch chạy | Chờ theo điều kiện có deadline, dùng completion signal |
-| Test thay đổi theo ID sinh ngẫu nhiên | Nguồn ID bị giấu | Cung cấp nguồn ID có thể điều khiển |
-| Dùng nhiều mock mà ít kiểm tra hành vi | Test quá gắn chi tiết lời gọi nội bộ | Xác nhận trạng thái cuối và hợp đồng nghiệp vụ |
-| Lỗi mạng bị hiển thị thành dữ liệu rỗng | Ngoại lệ bị nuốt | Phân biệt lỗi với kết quả vắng mặt hợp lệ |
-| Interface nhiều nhưng test vẫn khó | Hợp đồng quá chung, kiểu dữ liệu mơ hồ | Đặt tên API theo nghiệp vụ, kiểm soát input/output |
-| Fake test qua nhưng sản xuất lỗi concurrency | Thiếu kiểm tra ràng buộc ở tầng lưu trữ | Bổ sung integration/concurrency test và thiết kế transaction |
+| Test only runs with a DB connection | Business class creates repository itself | Inject store, test logic with fake; add separate integration test |
+| Test fails randomly around midnight | Logic reads wall-clock time directly | Inject `Clock`, test before/at/after boundary |
+| Cannot simulate API error responses | HTTP client hardcoded inside method | Introduce gateway boundary with explicit contract |
+| Passes alone, fails in full suite | Shared mutable state or dirty fixtures | Isolate state and data per test |
+| Must `Thread.sleep` to guess outcome | Lacks completion signal or scheduling-dependent | Wait on bounded condition, use completion signals |
+| Test varies with random generated IDs | Hidden ID source | Provide controllable ID source |
+| Many mocks yet little behavior verified | Test coupled to internal call details | Assert final state and business contracts |
+| Network errors appear as empty data | Exceptions swallowed | Distinguish errors from valid absent results |
+| Many interfaces yet testing remains hard | Overly generic contracts, vague types | Name APIs in business terms, control inputs/outputs |
+| Fake tests pass yet production hits concurrency bugs | Missing storage-layer constraint tests | Add integration/concurrency tests and transactional design |
 
-Bảng là **gợi ý điều tra**, không phải quy tắc kết luận tự động. Mỗi triệu chứng có thể có nhiều nguyên nhân; cần bằng chứng từ luồng gọi, dữ liệu và môi trường chạy.
+This table is an **investigation guide**, not an automatic diagnostic rule. Every symptom can have multiple causes; gather evidence from call flows, data, and runtime environment.
 
-## 13. Bài tập tình huống
+## 13. Scenario Exercises
 
-### Tình huống A: khuyến mãi hết hạn đúng thời điểm
+### Scenario A: Promotion Expiring at Exact Timestamp
 
-Một `DiscountService` gọi `LocalDateTime.now()` rồi so sánh với giờ kết thúc khuyến mãi. Test chạy lúc 23:59 và 00:00 cho kết quả khác nhau.
+A `DiscountService` calls `LocalDateTime.now()` and compares it to the promotion end time. Tests run at 23:59 and 00:00 produce different results.
 
-Hãy xác định đầu vào ngầm và đề xuất cách mô hình hóa thời hạn theo múi giờ. Viết ba ca kiểm thử: trước hạn, đúng hạn và sau hạn. Giải thích vì sao sử dụng `Clock.fixed` hữu ích hơn ngủ cho tới giờ cần test.
+Identify the hidden input and propose how to model the deadline with a time zone. Write three test cases: before deadline, at deadline, and after deadline. Explain why `Clock.fixed` is better than sleeping until the target time.
 
-### Tình huống B: kho hàng và cạnh tranh
+### Scenario B: Inventory and Concurrency
 
-Một unit test dùng fake repository luôn báo còn 1 sản phẩm và xác nhận đặt hàng thành công. Sản xuất có hai request đồng thời đặt sản phẩm cuối cùng và cả hai đều được chấp nhận.
+A unit test using a fake repository always reports 1 item in stock and confirms order placement succeeds. In production, two concurrent requests order the last item and both get accepted.
 
-Hãy giải thích vì sao unit test với fake chưa kiểm chứng được bất biến tồn kho dùng chung; nêu một integration test chạy đồng thời và cơ chế cập nhật nguyên tử ở database cần quan sát. Không được kết luận mã an toàn cạnh tranh chỉ vì việc tiêm repository đã làm test dễ viết.
+Explain why unit tests with fakes fail to verify the shared inventory invariant; describe a concurrent integration test and atomic database update mechanism to observe. Never conclude code is concurrency-safe simply because injecting a repository made unit tests easy to write.
 
-### Tình huống C: email sau khi lưu
+### Scenario C: Email After Save
 
-Một service lưu đơn rồi gọi `new SmtpClient().send(...)`. SMTP lỗi khiến API trả lỗi dù đơn đã lưu thành công. Người dùng thử lại và có nguy cơ tạo đơn trùng.
+A service saves an order and calls `new SmtpClient().send(...)`. An SMTP failure makes the API return an error even though the order was saved. The user retries and risks creating duplicate orders.
 
-Hãy xác định những ranh giới khó kiểm thử và những trạng thái nghiệp vụ phải phân biệt. Bạn sẽ kiểm thử hành vi khi SMTP lỗi thế nào? Khi nào cần chuyển gửi email sang tiến trình riêng, dùng outbox hoặc cơ chế idempotency?
+Identify hard-to-test boundaries and business states that must be distinguished. How would you test behavior when SMTP fails? When should email delivery move to a separate process, use an outbox, or use idempotency?
 
-### Tình huống D: test nhiều mock nhưng ít giá trị
+### Scenario D: Tests with Many Mocks Yet Low Value
 
-Bộ test kiểm tra `CheckoutController` gọi `CheckoutFacade`, facade gọi `CheckoutService`, service gọi `CheckoutHelper` đúng một lần. Tuy nhiên, không có test cho phí âm hoặc lỗi lưu.
+A test suite asserts `CheckoutController` calls `CheckoutFacade`, facade calls `CheckoutService`, and service calls `CheckoutHelper` once. Yet there are no tests for negative fees or save failures.
 
-Hãy đề xuất một test hành vi bao trùm hợp đồng nghiệp vụ quan trọng, xác định mock/fake nào thật sự cần và loại nào chỉ khiến test phụ thuộc cấu trúc nội bộ.
+Propose behavior tests covering critical business contracts, identifying which mocks/fakes are genuinely needed and which merely bind tests to internal structure.
 
-### Tình huống E: phương thức dài với nhiều trường hợp đặc biệt
+### Scenario E: Long Method with Many Special Cases
 
-Một phương thức `calculatePrice` có 200 dòng gồm thuế, phí và giảm giá, nhưng không dùng I/O. Nhóm đề xuất tạo interface cho từng phép tính chỉ để “dễ mock”.
+A 200-line `calculatePrice` method computes taxes, fees, and discounts with zero I/O. The team proposes creating an interface for every calculation just to "mock easily."
 
-Hãy xem liệu nên trích các quy tắc nghiệp vụ thành hàm thuần túy với dữ liệu rõ ràng trước không. Nêu cách đặt đầu vào và xác nhận ranh giới mà không cần mock. Nếu thuế và giảm giá có nguồn dữ liệu bên ngoài, đâu là ranh giới phù hợp để tách?
+Evaluate whether extracting business rules into pure functions with explicit data first makes more sense. Explain how to supply inputs and assert boundaries without mocks. If tax rates and discounts come from external sources, where is the right boundary to split?
 
-Với mỗi tình huống, trả lời theo chuỗi: **hành vi cần kiểm chứng → điều kiện khó điều khiển → kết quả khó quan sát → thay đổi thiết kế nhỏ nhất → test còn thiếu**.
+For each scenario, answer along the chain: **behavior to verify → hard-to-control conditions → hard-to-observe outcomes → minimal design change → remaining missing tests**.
 
-## 14. Ghi nhớ
+## 14. Takeaways
 
-Khả năng kiểm thử không được quyết định bởi số lượng test, số interface hoặc việc có dùng một framework mock. Nó thể hiện ở việc **chúng ta có thể đặt hệ thống vào tình huống cần xác nhận và quan sát đúng hành vi với chi phí hợp lý hay không**.
+Testability is not determined by test count, interface count, or whether a mocking framework is used. It shows in whether **we can place the system into scenarios needing verification and observe the right behavior at reasonable cost**.
 
-- Bắt đầu bằng một yêu cầu cụ thể, rồi tìm những đầu vào ẩn như thời gian, ngẫu nhiên, I/O và trạng thái dùng chung.
-- Làm rõ kết quả và tác dụng phụ nào thuộc hợp đồng để test xác nhận điều quan trọng.
-- Tách quyết định có thể kiểm tra riêng khỏi phụ thuộc ngoài khi điều đó làm luồng rõ hơn.
-- Dùng stub/fake để kiểm soát tình huống nghiệp vụ; giữ integration test cho giao thức, transaction, concurrency và adapter thật.
-- Tránh test dễ vỡ do kiểm tra chi tiết nội bộ, do thời gian thực hoặc dữ liệu test bị chia sẻ.
-- Khi test khó viết, hãy điều tra cả **thiết kế sản xuất, hợp đồng nghiệp vụ lẫn cách xây dựng test**, rồi chỉ thay đổi phần có bằng chứng.
+- Start from a concrete requirement, then hunt for hidden inputs like time, randomness, I/O, and shared state.
+- Clarify which outcomes and side effects belong to the contract so tests assert what matters.
+- Separate independently testable decisions from external dependencies when doing so clarifies the flow.
+- Use stubs/fakes to control business scenarios; keep integration tests for protocols, transactions, concurrency, and real adapters.
+- Avoid brittle tests caused by verifying internal details, real-time clocks, or shared test data.
+- When tests are hard to write, inspect **production design, business contracts, and test construction**, changing only what evidence warrants.
 
-Một thiết kế dễ kiểm thử thường cũng dễ hiểu hơn: đầu vào quan trọng hiện rõ, tác dụng phụ có ranh giới, lỗi có nghĩa và mỗi thay đổi có nơi để xác nhận hành vi.
+A testable design is usually easier to understand too: key inputs are visible, side effects have boundaries, errors carry meaning, and every change has a clear place to verify behavior.

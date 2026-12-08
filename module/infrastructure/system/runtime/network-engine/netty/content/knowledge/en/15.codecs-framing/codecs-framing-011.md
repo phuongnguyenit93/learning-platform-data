@@ -1,10 +1,10 @@
-# MessageToMessageDecoder và biến đổi đối tượng
+# MessageToMessageDecoder and Object Transformation
 
-## 1. Vì sao cần một tầng biến đổi message?
+## 1. Why Do We Need a Message Transformation Layer?
 
-Một ứng dụng Netty thường nhận dữ liệu qua nhiều tầng. TCP chỉ cung cấp byte stream; decoder framing xác định ranh giới thông điệp; bước tiếp theo có thể chuyển frame thành chuỗi, command hoặc DTO để tầng nghiệp vụ không phải tự đọc từng byte.
+A Netty application typically processes data through multiple layers. TCP provides only a byte stream; the framing decoder establishes message boundaries; the next step converts a frame into a string, command, or DTO so the business layer does not have to parse individual bytes.
 
-Ví dụ một giao thức text:
+Example of a text protocol:
 
 ~~~text
 TCP byte stream
@@ -20,16 +20,16 @@ MessageToMessageDecoder<String>
    |  Command(kind=PING)
    v
 BusinessHandler
-   |  xử lý nghiệp vụ, tạo response
+   |  business logic, produces response
    v
 StringEncoder -> TCP
 ~~~
 
-`MessageToMessageDecoder<I>` là một abstraction của Netty để **nhận một message kiểu I và tạo ra không, một hoặc nhiều message khác**. Nó giúp tách việc diễn giải message khỏi logic nghiệp vụ, đồng thời cung cấp cơ chế quản lý input reference-counted theo hợp đồng của decoder.
+`MessageToMessageDecoder<I>` is a Netty abstraction that **accepts a message of type I and produces zero, one, or more different messages**. It decouples message interpretation from business logic while providing reference-counted input management per the decoder contract.
 
-Trong module **RUNTIME_NETWORK_ENGINE_NETTY**, tầng này kết nối codec/framing với `ChannelPipeline`, `EventLoop`, `ByteBuf`, reference counting, TCP/UDP, TLS, backpressure và kiểm thử `EmbeddedChannel`. Mục tiêu là biến đổi dữ liệu rõ ràng, đúng ownership và không chặn `EventLoop`.
+In the **RUNTIME_NETWORK_ENGINE_NETTY** module, this layer connects codecs/framing with `ChannelPipeline`, `EventLoop`, `ByteBuf`, reference counting, TCP/UDP, TLS, backpressure, and `EmbeddedChannel` testing. The goal is clear data transformation with accurate ownership and without blocking the `EventLoop`.
 
-### Ba kết quả mà decode() có thể tạo
+### Three Outcomes `decode()` Can Produce
 
 ~~~text
 Input message
@@ -37,25 +37,25 @@ Input message
      v
 decode(ctx, input, out)
      |
-     +---- out không có phần tử ----> Consume / drop theo protocol
+     +---- out has no elements ------> Consume / drop per protocol
      |
-     +---- out có một phần tử ------> Transform 1 -> 1
+     +---- out has one element ------> Transform 1 -> 1
      |
-     +---- out có nhiều phần tử ----> Transform 1 -> N
+     +---- out has many elements ----> Transform 1 -> N
 ~~~
 
-Ví dụ:
+Examples:
 
-- `"PING"` → `Command(PING)`: biến đổi một message thành một object.
-- `"BATCH"` → hai command: một message sinh nhiều object.
-- `"NOOP"` → không có output: decoder tiêu thụ message mà không chuyển tiếp.
-- Input không thuộc kiểu decoder nhận: framework chuyển tiếp message đó, không gọi `decode()`.
+- `"PING"` → `Command(PING)`: transforms one message into one object.
+- `"BATCH"` → two commands: one message produces multiple objects.
+- `"NOOP"` → no output: the decoder consumes the message without forwarding.
+- Input does not match the decoder's accepted type: the framework forwards that message untouched without calling `decode()`.
 
-**Điểm cần phân biệt:** `MessageToMessageDecoder` biến đổi một *message đã được đưa tới handler*. Nó không tự ghép các mảnh TCP thành một frame hoàn chỉnh. Framing phải được xử lý trước, thường bởi `ByteToMessageDecoder` hoặc decoder có sẵn.
+**Key distinction:** `MessageToMessageDecoder` transforms a *message already delivered to the handler*. It does not assemble TCP fragments into a complete frame on its own. Framing must be handled beforehand, typically by a `ByteToMessageDecoder` or built-in framing decoder.
 
-## 2. MessageToMessageDecoder hoạt động trong pipeline ra sao?
+## 2. How Does MessageToMessageDecoder Work in a Pipeline?
 
-Một pipeline inbound đi từ HEAD đến TAIL:
+An inbound pipeline flows from HEAD to TAIL:
 
 ~~~text
 HEAD
@@ -76,44 +76,44 @@ HEAD
 TAIL
 ~~~
 
-Mỗi handler nhận sự kiện từ context trước đó. Với `MessageToMessageDecoder`:
+Each handler receives events from the preceding context. For `MessageToMessageDecoder`:
 
-1. Netty kiểm tra message đầu vào có được decoder chấp nhận không.
-2. Nếu không đúng kiểu, message được chuyển tiếp tới handler tiếp theo.
-3. Nếu được chấp nhận, Netty gọi `decode(ctx, msg, out)`.
-4. Decoder thêm các output vào `List<Object> out`.
-5. Framework chuyển các output đó tiếp tục đi qua pipeline.
-6. Với cấu hình mặc định, input được auto-release sau khi decoder xử lý xong.
+1. Netty checks whether the incoming message is accepted by the decoder.
+2. If the type does not match, the message is forwarded to the next handler.
+3. If accepted, Netty calls `decode(ctx, msg, out)`.
+4. The decoder adds outputs to `List<Object> out`.
+5. The framework forwards those outputs down the pipeline.
+6. With default settings, the input is auto-released once the decoder finishes processing it.
 
-**Không gọi `ctx.fireChannelRead(msg)` bên trong `decode()` để phát output thông thường.** Hãy dùng `out.add(...)`. Framework của `MessageToMessageDecoder` chịu trách nhiệm chuyển các phần tử output tới handler tiếp theo.
+**Never call `ctx.fireChannelRead(msg)` inside `decode()` to emit normal outputs.** Use `out.add(...)`. `MessageToMessageDecoder`'s framework takes care of forwarding output elements to the next handler.
 
-### Khác biệt với ChannelInboundHandlerAdapter
+### Differences From ChannelInboundHandlerAdapter
 
-| Cách xử lý | `ChannelInboundHandlerAdapter` | `MessageToMessageDecoder<I>` |
+| Handling Aspect | `ChannelInboundHandlerAdapter` | `MessageToMessageDecoder<I>` |
 | --- | --- | --- |
-| Callback chính | `channelRead(ctx, msg)` | `decode(ctx, msg, out)` |
-| Lọc kiểu input | Tự kiểm tra/cast | Có matcher theo kiểu I mặc định |
-| Forward nguyên message | Gọi `ctx.fireChannelRead(msg)` | Có thể `out.add(msg.retain())` nếu cần phát lại input ref-counted |
-| Transform | Tự tạo output và gọi fire | Thêm output vào `out` |
-| Consume | Không forward; tự release nếu đang sở hữu | Không thêm output; input được auto-release mặc định |
-| Số output | Do handler tự điều phối | 0..N phần tử trong out |
-| Auto-release input | Không tự động theo hợp đồng Adapter | Mặc định bật với message được chấp nhận |
+| Primary callback | `channelRead(ctx, msg)` | `decode(ctx, msg, out)` |
+| Input type filtering | Manual check/cast | Default matcher for type I |
+| Forwarding original message | Call `ctx.fireChannelRead(msg)` | Can call `out.add(msg.retain())` if re-emitting a ref-counted input |
+| Transformation | Manually create output and call fire | Add outputs to `out` |
+| Consuming | Do not forward; release manually if owned | Add no output; input is auto-released by default |
+| Output count | Managed by handler manually | 0..N elements in `out` |
+| Input auto-release | Not automatic per Adapter contract | Enabled by default for accepted messages |
 
-### MessageToMessageDecoder không phải ByteToMessageDecoder
+### MessageToMessageDecoder Is Not ByteToMessageDecoder
 
 | | `ByteToMessageDecoder` | `MessageToMessageDecoder<I>` |
 | --- | --- | --- |
-| Đầu vào | Byte stream trong `ByteBuf` | Một message đã được pipeline đưa tới |
-| Tích lũy fragment TCP | Có cumulation | Không tự tích lũy byte stream |
-| Mục đích chính | Tách frame/giải mã luồng byte | Biến đổi message thành object/message khác |
-| State theo channel | Có cumulation nội bộ | Tùy state của subclass |
-| Ví dụ | Length-prefix, delimiter framing | String → Command, ByteBuf frame → DTO |
+| Input | Byte stream in `ByteBuf` | A message already delivered by the pipeline |
+| Cumulates TCP fragments | Yes, has cumulation | Does not cumulate byte streams |
+| Primary purpose | Split frames / decode byte streams | Transform messages into other objects/messages |
+| Per-channel state | Has internal cumulation | Depends on subclass state |
+| Examples | Length-prefix, delimiter framing | String → Command, frame ByteBuf → DTO |
 
-Một `MessageToMessageDecoder<ByteBuf>` vẫn có thể nhận một `ByteBuf` chứa **frame chưa hoàn chỉnh** nếu pipeline trước đó không framing. Kiểu generic không chứng minh nội dung đã đủ. Thiết kế đúng là đặt decoder sau bước framing phù hợp.
+A `MessageToMessageDecoder<ByteBuf>` can still receive a `ByteBuf` holding an **incomplete frame** if no upstream framing handler is present. The generic type does not guarantee the content is complete. Proper design places this decoder after an appropriate framing step.
 
-## 3. Cấu trúc lớp và các API quan trọng
+## 3. Class Structure and Key APIs
 
-Một decoder cơ bản:
+A basic decoder:
 
 ~~~java
 public final class MyDecoder
@@ -125,26 +125,26 @@ public final class MyDecoder
             String message,
             List<Object> out) throws Exception {
 
-        // Phân tích message và thêm output vào out.
+        // Parse message and add outputs to out.
     }
 }
 ~~~
 
-| API | Vai trò |
+| API | Role |
 | --- | --- |
-| `MessageToMessageDecoder<I>` | Lớp cha cho decoder nhận kiểu I |
-| `decode(ctx, msg, out)` | Hàm con định nghĩa cách biến đổi input |
-| `acceptInboundMessage(msg)` | Quyết định decoder có nhận message này không |
-| `out.add(value)` | Thêm một message đầu ra |
-| `out.addAll(values)` | Thêm nhiều message đầu ra |
-| `super(false)` | Tắt auto-release input; chỉ dùng khi tự quản lý ownership |
-| `ReferenceCountUtil.release(msg)` | Giảm reference khi code đang sở hữu message |
-| `CorruptedFrameException` | Báo lỗi dữ liệu/frame sai định dạng |
-| `DecoderException` | Bao lỗi decode theo cơ chế codec Netty |
+| `MessageToMessageDecoder<I>` | Base class for decoders accepting type I |
+| `decode(ctx, msg, out)` | Subclass method defining how input is transformed |
+| `acceptInboundMessage(msg)` | Decides whether the decoder accepts this message |
+| `out.add(value)` | Adds one output message |
+| `out.addAll(values)` | Adds multiple output messages |
+| `super(false)` | Disables input auto-release; use only when managing ownership manually |
+| `ReferenceCountUtil.release(msg)` | Decrements reference when code holds ownership |
+| `CorruptedFrameException` | Signals malformed data/frame format |
+| `DecoderException` | Wraps decode errors per Netty's codec mechanism |
 
-### Generic I được kiểm tra lúc chạy như thế nào?
+### How Is Generic Type I Checked at Runtime?
 
-Java generic bị type erasure, nhưng Netty sử dụng cơ chế matcher để xác định kiểu I mà subclass khai báo. Ví dụ:
+Java generics undergo type erasure, yet Netty uses a type matcher to resolve the type parameter I declared by the subclass. For example:
 
 ~~~java
 final class TextDecoder
@@ -159,13 +159,13 @@ final class TextDecoder
 }
 ~~~
 
-Decoder này mặc định chỉ nhận message phù hợp với `String`. Một `ByteBuf` đi vào vị trí đó sẽ không được truyền vào `decode()`; nó được chuyển tiếp nguyên vẹn xuống handler tiếp theo.
+By default, this decoder accepts only messages matching `String`. A `ByteBuf` arriving at this stage will not be passed to `decode()`; it is forwarded untouched to the next handler.
 
-Nếu cần quy tắc lọc chi tiết hơn, có thể override `acceptInboundMessage(Object)`. Phải đảm bảo mọi message bị từ chối đều được downstream mong đợi xử lý; nếu pipeline sau không có handler phù hợp, message có thể đi tới TAIL mà không có consumer nghiệp vụ.
+If finer filtering rules are needed, override `acceptInboundMessage(Object)`. Ensure any rejected messages are expected to be handled downstream; if no downstream handler handles them, they may reach TAIL without a business consumer.
 
-## 4. Chuyển String thành DTO: ví dụ cơ bản
+## 4. Converting String to DTO: Basic Example
 
-Giả sử protocol theo dòng nhận các lệnh:
+Suppose a line-based protocol receives commands:
 
 ~~~text
 PING
@@ -173,7 +173,7 @@ ECHO hello
 NOOP
 ~~~
 
-Tầng nghiệp vụ không cần tự so sánh chuỗi. Ta biến mỗi dòng thành một command:
+The business layer should not compare raw strings itself. We convert each line into a command:
 
 ~~~java
 import java.util.Objects;
@@ -220,7 +220,7 @@ public final class TextCommandDecoder
             List<Object> out) {
 
         if ("NOOP".equals(line)) {
-            return; // Consume: không tạo output.
+            return; // Consume: emit no output.
         }
 
         if ("PING".equals(line)) {
@@ -240,29 +240,29 @@ public final class TextCommandDecoder
 }
 ~~~
 
-Ở đây:
+Here:
 
-- `PING` tạo một DTO `Command`.
-- `ECHO hello` tạo một DTO có argument là `hello`.
-- `NOOP` được decoder tiêu thụ mà không phát output.
-- Command không hợp lệ tạo lỗi decode; chính sách đóng/trả lỗi được xử lý ở handler phù hợp.
+- `PING` produces a `Command` DTO.
+- `ECHO hello` produces a DTO with argument `hello`.
+- `NOOP` is consumed by the decoder without emitting output.
+- Invalid commands raise a decode error; closure/error-response policies are handled by the appropriate handler.
 
-`Command` là object Java bình thường, không reference-counted. Vì vậy, output này không cần `release()`.
+`Command` is a plain Java object, not reference-counted. Therefore, this output does not require `release()`.
 
-### Vì sao DTO nên bất biến?
+### Why Should DTOs Be Immutable?
 
-DTO bất biến giúp giảm rủi ro khi message được chuyển qua nhiều handler hoặc đưa sang worker executor:
+Immutable DTOs reduce risks when messages pass across multiple handlers or are offloaded to worker executors:
 
-- Handler sau không vô tình sửa dữ liệu mà handler trước đang dùng.
-- Không phải đồng bộ hóa các field mutable khi callback chạy trên executor khác.
-- Có thể ghi log/trace có kiểm soát mà không giữ `ByteBuf` gốc.
-- Vòng đời của DTO không phụ thuộc pooled direct memory.
+- Downstream handlers cannot accidentally mutate data still used by upstream handlers.
+- No synchronization is needed on mutable fields when callbacks run on another executor.
+- Controlled logging/tracing is possible without holding the original `ByteBuf`.
+- The DTO's lifetime does not pin pooled direct memory.
 
-Không phải mọi payload đều nên chuyển thành String; dữ liệu lớn/binary có thể cần DTO giữ metadata cùng một view/copy được quản lý ownership rõ.
+Not every payload should be converted to a String; large/binary data may need a DTO holding metadata plus an ownership-managed view or copy.
 
-## 5. Một input tạo nhiều output: decode 1 → N
+## 5. One Input Producing Multiple Outputs: 1 → N Decoding
 
-Một message envelope có thể chứa nhiều lệnh con. Ví dụ `BATCH` trong protocol demo biểu diễn hai command:
+An envelope message may contain multiple sub-commands. For example, `BATCH` in the demo protocol expands into two commands:
 
 ~~~text
 Input frame: "BATCH"
@@ -290,26 +290,26 @@ protected void decode(
         return;
     }
 
-    // Các nhánh xử lý khác...
+    // Other branches...
 }
 ~~~
 
-Framework chuyển từng output tới handler tiếp theo theo thứ tự trong `out`. Đây là một lợi ích lớn của `MessageToMessageDecoder`: parser có thể biến một message cấp transport thành nhiều event/command cấp ứng dụng.
+The framework forwards each output to the next handler in the order added to `out`. This is a major benefit of `MessageToMessageDecoder`: a parser can turn one transport-level message into multiple application-level events/commands.
 
-**Cần đặt giới hạn số output.** Nếu một frame nhỏ có thể tạo hàng triệu DTO, decoder có thể chiếm CPU và heap của EventLoop. Hãy giới hạn số lệnh con, kích thước batch và tổng công việc được phép phát sinh từ một input.
+**Always cap the output count.** If a tiny frame can generate millions of DTOs, the decoder can saturate the EventLoop's CPU and heap. Limit sub-command counts, batch sizes, and total work triggered by one input.
 
-### 0 output khác với input không được chấp nhận
+### 0 Outputs vs. Unaccepted Input
 
-Hai trường hợp dễ nhầm:
+Two cases that are easy to confuse:
 
-- Decoder **chấp nhận** input và `decode()` không thêm output: input được tiêu thụ, auto-release theo mặc định.
-- Decoder **không chấp nhận** input qua `acceptInboundMessage()`: framework chuyển tiếp chính message đó, không gọi `decode()`.
+- Decoder **accepts** the input and `decode()` adds no output: the input is consumed and auto-released by default.
+- Decoder **rejects** the input via `acceptInboundMessage()`: the framework forwards the message itself without calling `decode()`.
 
-Nếu muốn drop message không hợp lệ, hãy chấp nhận đúng kiểu rồi chủ động không thêm output hoặc phát lỗi theo protocol. Đừng từ chối kiểu input với kỳ vọng Netty tự loại bỏ nó.
+If you want to drop invalid messages, accept the type and explicitly add no output or throw a protocol error. Do not reject the input type expecting Netty to drop it automatically.
 
-## 6. acceptInboundMessage(): lọc theo nội dung hoặc kiểu
+## 6. acceptInboundMessage(): Filtering by Content or Type
 
-Mặc định, matcher được tạo từ generic I. Có thể override để chỉ nhận các chuỗi thuộc một namespace:
+By default, the matcher checks generic type I. You can override it to accept only strings in a specific namespace:
 
 ~~~java
 @Override
@@ -319,22 +319,22 @@ public boolean acceptInboundMessage(Object msg) {
 }
 ~~~
 
-Nếu input là `"METRIC:..."`, decoder này không gọi `decode()` mà chuyển tiếp input tới handler tiếp theo. Vì vậy, pipeline cần có handler xử lý message không khớp.
+If input is `"METRIC:..."`, this decoder skips `decode()` and forwards the input to the next handler. Therefore, the pipeline needs a handler capable of handling non-matching messages.
 
-**Không đặt logic nghiệp vụ quá phức tạp trong acceptInboundMessage().** Hàm này nên nhanh, không blocking, không sửa message và không giữ buffer. Nó được gọi để quyết định decoder có nhận input hay không.
+**Never put heavy business logic inside acceptInboundMessage().** This method must be fast, non-blocking, non-mutating, and must not retain buffers. It exists solely to decide whether the decoder accepts an input.
 
-### Tách lọc kiểu và kiểm tra tính hợp lệ
+### Separating Type Filtering From Validity Checking
 
-- `acceptInboundMessage()`: message có thuộc loại mà decoder này chịu trách nhiệm không?
-- `decode()`: nếu đã nhận, nội dung có hợp lệ và biến đổi ra sao?
+- `acceptInboundMessage()`: does this message belong to the kind this decoder handles?
+- `decode()`: once accepted, is its content valid and how should it be transformed?
 
-Ví dụ một decoder nhận `String` nhưng chỉ hiểu command bắt đầu bằng `CMD:`. Một chuỗi không có prefix có thể thuộc handler khác; còn `CMD:???` có prefix đúng nhưng cú pháp command sai thì nên báo lỗi trong `decode()`.
+For instance, a decoder accepts `String` yet only understands commands starting with `CMD:`. A string lacking that prefix belongs to another handler; whereas `CMD:???` has the right prefix but invalid command syntax and should fail inside `decode()`.
 
-## 7. MessageToMessageDecoder và auto-release input
+## 7. MessageToMessageDecoder and Input Auto-Release
 
-Đây là phần quan trọng nhất khi input là `ByteBuf` hoặc một holder reference-counted.
+This is the most critical detail when input is a `ByteBuf` or a reference-counted holder.
 
-Mặc định, `MessageToMessageDecoder<I>` có auto-release bật. Với message được chấp nhận, Netty gọi `decode()` rồi giải phóng reference input theo hợp đồng của lớp.
+By default, `MessageToMessageDecoder<I>` enables auto-release. For accepted messages, Netty invokes `decode()` and then releases the input reference per the class contract.
 
 ~~~text
 Input ByteBuf (refCnt = 1)
@@ -342,17 +342,17 @@ Input ByteBuf (refCnt = 1)
           v
 MessageToMessageDecoder.decode(input, out)
           |
-          +-- tạo output DTO mới
+          +-- creates new output DTO
           |
-          +-- framework auto-release input
+          +-- framework auto-releases input
           |
           v
-Output được forward downstream
+Output forwarded downstream
 ~~~
 
-Nếu decoder biến `ByteBuf` thành `String` hoặc DTO copy dữ liệu, input có thể được auto-release sau khi decode kết thúc mà output vẫn độc lập.
+If the decoder turns a `ByteBuf` into a `String` or a DTO that copies data, the input can be auto-released after decoding while the output remains independent.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Override
@@ -366,15 +366,15 @@ protected void decode(
 
     String text = new String(bytes, StandardCharsets.UTF_8);
     out.add(new TextMessage(text));
-    // Output không chia sẻ vùng nhớ với input.
+    // Output shares no memory with input.
 }
 ~~~
 
-`TextMessage` là DTO do ứng dụng định nghĩa. Vì byte đã được copy sang mảng mới, input có thể được auto-release sau callback.
+`TextMessage` is an application-defined DTO. Since the bytes were copied into a fresh array, the input can be safely auto-released after the callback.
 
-### Không release input lần nữa trong decode()
+### Do Not Release Input Again Inside decode()
 
-Ví dụ sai:
+Broken example:
 
 ~~~java
 @Override
@@ -383,17 +383,17 @@ protected void decode(
         ByteBuf input,
         List<Object> out) {
     out.add(parse(input));
-    input.release(); // SAI nếu autoRelease mặc định vẫn bật.
+    input.release(); // WRONG while default autoRelease is enabled.
 }
 ~~~
 
-Framework sẽ auto-release input sau callback. Gọi `release()` thêm có thể khiến refcount về 0 quá sớm hoặc gây double release. Với decoder mặc định, **không tự release input đã được framework nhận**.
+The framework will auto-release input after the callback. Calling `release()` again can drop refCnt to 0 early or cause a double release. With default decoders, **never manually release inputs accepted by the framework**.
 
-## 8. Khi output chia sẻ vùng nhớ với input
+## 8. When Output Shares Memory With Input
 
-Nếu muốn tránh copy payload, output có thể là view của input. Nhưng input sẽ được auto-release sau `decode()`; vì vậy output phải có reference hợp lệ độc lập.
+To avoid copying payloads, output can be a view of input. However, input will be auto-released after `decode()`, so output must hold an independent valid reference.
 
-Sai:
+Wrong:
 
 ~~~java
 @Override
@@ -402,11 +402,11 @@ protected void decode(
         ByteBuf input,
         List<Object> out) {
     ByteBuf payload = input.readSlice(input.readableBytes());
-    out.add(payload); // Nguy hiểm: view không retain, input sắp bị release.
+    out.add(payload); // Dangerous: unretained view, input is about to be released.
 }
 ~~~
 
-Đúng:
+Correct:
 
 ~~~java
 @Override
@@ -419,17 +419,17 @@ protected void decode(
 
     ByteBuf payload = input.retainedSlice(index, length);
     out.add(payload);
-    // Framework release input; retained output còn reference của nó.
+    // Framework releases input; retained output keeps its own reference.
 }
 ~~~
 
-Output retained được chuyển cho downstream; handler downstream phải consume/forward/release theo ownership của nó. Nếu downstream là `SimpleChannelInboundHandler<ByteBuf>` mặc định, nó có thể auto-release output sau callback.
+The retained output passes downstream; the downstream handler must consume/forward/release per its ownership contract. If downstream is a default `SimpleChannelInboundHandler<ByteBuf>`, it auto-releases the output after the callback.
 
-`retainedDuplicate()` cũng có thể dùng khi cần một view bao trùm buffer với `readerIndex`/`writerIndex` riêng. Nó chia sẻ vùng byte với input nhưng giữ thêm reference; việc có indices riêng **không** làm nội dung byte trở thành bản sao hoặc tự thread-safe.
+`retainedDuplicate()` can also be used when you need a view over the whole buffer with independent `readerIndex`/`writerIndex`. It shares backing bytes with input while retaining a reference; having separate indices **does not** copy byte contents or make them thread-safe.
 
-### Nhiều output cùng chia sẻ một input
+### Multiple Outputs Sharing One Input
 
-Nếu một input được tách thành hai vùng:
+If one input is split into two regions:
 
 ~~~java
 int start = input.readerIndex();
@@ -440,15 +440,15 @@ out.add(input.retainedSlice(start, firstLength));
 out.add(input.retainedSlice(start + firstLength, secondLength));
 ~~~
 
-Mỗi retained slice tạo một reference hợp lệ cho output tương ứng. Downstream phải release từng output. Đừng chỉ retain một lần rồi phát hai view độc lập mà không kiểm tra semantics reference counting của từng view.
+Each retained slice acquires a valid reference for its corresponding output. Downstream must release each output. Never retain only once and emit two independent views without verifying reference-counting semantics for both views.
 
-### Dùng copy khi vòng đời dễ phức tạp
+### Use copy When Lifetimes Are Complex
 
-`copy()` tạo vùng dữ liệu độc lập, đơn giản hóa quyền sở hữu và truy cập từ nhiều thread, đổi lại chi phí cấp phát/copy. Nếu payload nhỏ hoặc cần giữ lâu trong cache, copy phần cần thiết đôi khi an toàn và rẻ hơn việc giữ sống một allocation direct lớn.
+`copy()` creates independent backing storage, simplifying ownership and cross-thread access at the cost of allocation and copying. When payloads are small or kept long-term in caches, copying just the needed bytes is often safer and cheaper than pinning a large direct allocation.
 
-## 9. Tạo output mới và xử lý lỗi giữa chừng
+## 9. Allocating New Outputs and Handling Mid-Way Errors
 
-Nếu decoder tạo một `ByteBuf` mới, nó phải xác định ai sở hữu buffer trước khi đưa vào `out`.
+If a decoder allocates a new `ByteBuf`, it must track buffer ownership before adding to `out`.
 
 ~~~java
 @Override
@@ -465,28 +465,28 @@ protected void decode(
             input, StandardCharsets.UTF_8);
 
         out.add(encoded);
-        transferred = true; // Output đã được đưa vào danh sách giao cho pipeline.
+        transferred = true; // Output was added to list handed to pipeline.
     } finally {
         if (!transferred) {
-            encoded.release(); // Lỗi trước khi bàn giao.
+            encoded.release(); // Error before handoff.
         }
     }
 }
 ~~~
 
-Đây là khung minh họa. Nếu thao tác thêm output hoặc logic trước đó ném exception, buffer chưa bàn giao phải được giải phóng. Sau khi đã đưa vào output list theo hợp đồng codec, không release cùng reference thêm lần nữa.
+This is an illustrative skeleton. If adding to `out` or earlier logic throws, the untransferred buffer must be freed. Once added to the output list per codec contract, never release that same reference again.
 
-**Một output mới không tự động được bảo vệ chỉ vì nó được tạo trong decode.** Ownership vẫn phải có điểm chuyển rõ ràng.
+**A newly created output is not automatically protected just because it was allocated inside decode.** Ownership still needs an explicit handoff point.
 
-### Trường hợp nhiều output và lỗi ở output thứ hai
+### Multiple Outputs With an Error on the Second Output
 
-Nếu decoder tạo output A, thêm vào `out`, sau đó tạo output B nhưng lỗi trước khi thêm B, cần cleanup B chưa bàn giao. Output A đã được giao cho cơ chế phát output của decoder. Thiết kế tốt là tạo và bàn giao từng output với trạng thái ownership rõ, hoặc gom logic tạo DTO không reference-counted trước khi thêm.
+If a decoder builds output A, adds it to `out`, then builds output B and fails before adding B, it must clean up untransferred B. Output A has already been handed over to the decoder's output emission mechanism. A clean design creates and hands off each output with explicit ownership tracking, or builds non-reference-counted DTOs before adding them.
 
-Đối với DTO không reference-counted, cleanup thường chỉ là bỏ tham chiếu; với `ByteBuf`/holder, phải release đúng reference.
+For non-reference-counted DTOs, cleanup is simply dropping references; for `ByteBuf`/holders, the exact reference must be released.
 
-## 10. Tắt auto-release: chỉ khi thực sự cần quyền quản lý thủ công
+## 10. Disabling Auto-Release: Only When Manual Ownership Is Truly Needed
 
-Có thể gọi constructor `super(false)` để tắt auto-release:
+You can call `super(false)` to disable auto-release:
 
 ~~~java
 public final class ManualOwnershipDecoder
@@ -502,7 +502,7 @@ public final class ManualOwnershipDecoder
             ByteBuf input,
             List<Object> out) {
         try {
-            // Parse và tạo output.
+            // Parse and create outputs.
         } finally {
             ReferenceCountUtil.release(input);
         }
@@ -510,13 +510,13 @@ public final class ManualOwnershipDecoder
 }
 ~~~
 
-Đây là ví dụ khung: khi tắt auto-release, decoder chịu trách nhiệm release input đã được chấp nhận trên **mọi nhánh**, kể cả exception. Không release input nếu đã chuyển chính reference đó sang nơi khác; khi ấy quyền sở hữu đã đổi.
+This is a skeleton: with auto-release disabled, the decoder is responsible for releasing accepted inputs on **every path**, including exceptions. Do not release input if you transferred that very reference elsewhere, because ownership has moved.
 
-Nếu không có yêu cầu đặc biệt, nên giữ mặc định `autoRelease=true`. Tự quản lý thủ công làm tăng số đường lỗi cần kiểm thử.
+Unless there is a special requirement, keep the default `autoRelease=true`. Manual management multiplies error paths that require testing.
 
-## 11. Pipeline đúng thứ tự: framing trước rồi mới biến đổi object
+## 11. Proper Pipeline Order: Framing First, Object Transformation Second
 
-Với TCP protocol theo dòng, pipeline ví dụ:
+For a line-based TCP protocol, an example pipeline:
 
 ~~~java
 ch.pipeline()
@@ -526,18 +526,18 @@ ch.pipeline()
     .addLast("business", new CommandHandler());
 ~~~
 
-Luồng dữ liệu:
+Data flow:
 
-1. `LineBasedFrameDecoder` nhận byte stream, chờ newline và phát một frame hoàn chỉnh.
-2. `StringDecoder` chuyển frame `ByteBuf` thành `String`.
-3. `TextCommandDecoder` chuyển String thành `Command`.
-4. `CommandHandler` chỉ xử lý DTO và không cần biết byte framing.
+1. `LineBasedFrameDecoder` receives the byte stream, waits for newline, and emits a complete frame.
+2. `StringDecoder` converts the frame `ByteBuf` into a `String`.
+3. `TextCommandDecoder` converts the String into a `Command`.
+4. `CommandHandler` handles only the DTO without knowing byte framing.
 
-Nếu đặt `TextCommandDecoder` trước `StringDecoder`, nó sẽ không nhận String; tùy matcher, input có thể đi tiếp mà không được chuyển đổi. Nếu bỏ frame decoder, một lần TCP read có thể chứa nửa dòng hoặc nhiều dòng gộp; decoder String không tự tạo message boundary.
+Placing `TextCommandDecoder` before `StringDecoder` prevents it from receiving Strings; depending on the matcher, inputs may pass straight through untransformed. Omitting the frame decoder lets a TCP read hold half a line or multiple concatenated lines; StringDecoder does not establish message boundaries.
 
-### Outbound đi ngược chiều
+### Outbound Flows Backward
 
-Nếu business handler trả `String`:
+If the business handler writes a `String`:
 
 ~~~text
 Inbound:
@@ -547,19 +547,19 @@ Outbound:
 Business -> StringEncoder -> transport
 ~~~
 
-`StringEncoder` phải nằm về phía HEAD so với context phát write. `MessageToMessageDecoder` là decoder **inbound**; nếu muốn biến DTO thành ByteBuf ở chiều outbound, dùng `MessageToMessageEncoder` hoặc encoder phù hợp.
+`StringEncoder` must sit closer to HEAD than the write-initiating context. `MessageToMessageDecoder` is an **inbound** decoder; to convert DTOs into ByteBufs outbound, use `MessageToMessageEncoder` or another appropriate encoder.
 
-## 12. Ví dụ kiểm thử đầy đủ bằng EmbeddedChannel
+## 12. Complete Testing Example With EmbeddedChannel
 
-Bộ test sau minh họa:
+The test suite below demonstrates:
 
-- Một dòng PING tạo một Command.
-- ECHO tạo một Command có payload.
-- BATCH tạo hai Command.
-- NOOP tạo zero output.
-- TCP input bị chia mảnh vẫn không phát command trước newline.
+- A `PING` line yields one Command.
+- `ECHO` yields one Command with payload.
+- `BATCH` yields two Commands.
+- `NOOP` yields zero outputs.
+- Fragmented TCP input emits no command before newline.
 
-Các lớp `Command` và `TextCommandDecoder` lấy từ phần 4.
+`Command` and `TextCommandDecoder` come from section 4.
 
 ~~~java
 import io.netty.buffer.Unpooled;
@@ -601,7 +601,7 @@ public final class MessageToMessageDecoderCheck {
         );
 
         try {
-            // Chưa đủ một dòng; framing chưa được phát.
+            // Incomplete line; framing has not emitted yet.
             boolean emitted = channel.writeInbound(
                 Unpooled.copiedBuffer("PI", StandardCharsets.UTF_8));
 
@@ -610,7 +610,7 @@ public final class MessageToMessageDecoderCheck {
             }
             expectNoCommand(channel);
 
-            // Hoàn tất PING, rồi thêm các dòng khác.
+            // Finish PING, plus additional lines.
             channel.writeInbound(Unpooled.copiedBuffer(
                 "NG\nECHO hello\nBATCH\nNOOP\n",
                 StandardCharsets.UTF_8));
@@ -629,11 +629,11 @@ public final class MessageToMessageDecoderCheck {
 }
 ~~~
 
-`Command` là object Java thường nên test không cần release từng Command. `finishAndReleaseAll()` dọn các message reference-counted còn nằm trong EmbeddedChannel. Nếu test đọc một `ByteBuf` bằng `readInbound()`, test đã nhận ownership và phải release nó.
+`Command` is a plain Java object, so the test does not release each Command. `finishAndReleaseAll()` cleans up any remaining reference-counted messages inside EmbeddedChannel. If a test reads a `ByteBuf` via `readInbound()`, the test takes ownership and must release it.
 
-### Test riêng cho output retained ByteBuf
+### Dedicated Test for Retained ByteBuf Outputs
 
-Với decoder tạo `retainedSlice()`, phải xác minh downstream đọc được output sau khi input được auto-release:
+For a decoder producing `retainedSlice()`, verify downstream can read the output after input is auto-released:
 
 ~~~java
 ByteBuf frame = Unpooled.copiedBuffer(
@@ -671,20 +671,20 @@ try {
 }
 ~~~
 
-Đây là test minh họa cần import `ByteBuf`, `ChannelHandlerContext`, `MessageToMessageDecoder` và `List`. Sau khi `writeInbound()` hoàn tất, input đã được auto-release; retained output vẫn sống đến khi test release.
+This illustrative test needs imports for `ByteBuf`, `ChannelHandlerContext`, `MessageToMessageDecoder`, and `List`. After `writeInbound()` finishes, the input has been auto-released; the retained output remains alive until the test releases it.
 
-## 13. Lỗi decode và cách xử lý
+## 13. Decode Errors and Handling
 
-Các lỗi thường gặp trong `decode()`:
+Common errors inside `decode()`:
 
-- Prefix hoặc cú pháp không đúng.
-- Giá trị enum/command không hỗ trợ.
-- Payload vượt kích thước hoặc vi phạm schema.
-- Charset không hợp lệ theo protocol.
-- Một trường bắt buộc bị thiếu.
-- Input đã bị handler trước biến đổi sai kiểu hoặc sai vị trí pipeline.
+- Incorrect prefix or syntax.
+- Unsupported enum/command value.
+- Payload exceeds size or violates schema.
+- Invalid charset per protocol.
+- Missing required field.
+- Input converted to wrong type by an upstream handler or misplaced in pipeline.
 
-Ví dụ:
+Example:
 
 ~~~java
 if (!message.startsWith("CMD:")) {
@@ -692,18 +692,18 @@ if (!message.startsWith("CMD:")) {
 }
 ~~~
 
-Exception từ decoder có thể được Netty bọc trong `DecoderException` theo cơ chế codec. Handler ở phía sau hoặc `exceptionCaught()` của pipeline cần quyết định:
+Exceptions thrown by decoders may be wrapped by Netty in `DecoderException` per codec machinery. Downstream handlers or the pipeline's `exceptionCaught()` must decide whether to:
 
-- Gửi lỗi protocol rồi giữ kết nối nếu có thể tiếp tục đồng bộ.
-- Đóng channel khi không còn tin cậy ranh giới/định dạng.
-- Ghi metric và log metadata có kiểm soát.
-- Không ghi token, thông tin cá nhân hoặc payload nhạy cảm vào log.
+- Send a protocol error and keep the connection if synchronization remains intact.
+- Close the channel when boundaries/formats can no longer be trusted.
+- Record metrics and log metadata in a controlled manner.
+- Never log tokens, PII, or sensitive payloads.
 
-**Không biến mọi lỗi thành zero output.** Nếu decoder lặng lẽ bỏ message sai định dạng, client có thể không biết request đã bị từ chối và tiếp tục chờ response. Chỉ dùng zero output khi protocol định nghĩa message đó là loại được bỏ qua, như `NOOP` trong ví dụ.
+**Do not turn every error into zero output.** If a decoder silently drops malformed messages, the client may never learn the request was rejected and wait indefinitely for a response. Use zero output only when the protocol explicitly defines an ignorable message type, like `NOOP` in the example.
 
-## 14. MessageToMessageDecoder với binary protocol
+## 14. MessageToMessageDecoder With Binary Protocols
 
-Đầu vào `ByteBuf` có thể được biến đổi thành DTO binary. Ví dụ frame sau khi framing đã có:
+A `ByteBuf` input can be transformed into a binary DTO. Suppose after framing a frame looks like:
 
 ~~~text
 +-------------+---------------------+
@@ -713,7 +713,7 @@ Exception từ decoder có thể được Netty bọc trong `DecoderException` t
   0x02 = HEARTBEAT
 ~~~
 
-Decoder có thể tạo DTO độc lập bằng cách copy:
+The decoder can build an independent DTO by copying:
 
 ~~~java
 public final class BinaryMessageDecoder
@@ -756,44 +756,44 @@ public final class BinaryMessageDecoder
 }
 ~~~
 
-`TextMessage` và `HeartbeatMessage` là DTO của ứng dụng. Decoder dùng `getUnsignedByte/getBytes` nên không cần thay đổi reader index input; input được auto-release sau decode. Nếu protocol có checksum hoặc field độ dài riêng, phải xác minh chúng trước khi tạo DTO.
+`TextMessage` and `HeartbeatMessage` are application DTOs. The decoder uses `getUnsignedByte/getBytes` so it does not mutate input's reader index; input is auto-released after decode. If the protocol includes a checksum or internal length field, validate them before constructing DTOs.
 
-### Nếu payload lớn cần tránh copy
+### Avoiding Copies for Large Payloads
 
-Có thể phát retained slice thay vì copy, nhưng DTO khi ấy phải có hợp đồng sở hữu buffer rõ ràng. Ví dụ:
+You can emit a retained slice instead of copying, though the DTO must then implement an explicit buffer ownership contract. For example:
 
 ~~~java
 public final class BinaryPayload implements ReferenceCounted {
     private final int type;
     private final ByteBuf content;
 
-    // Các phương thức retain/release/refCnt được ủy quyền
-    // tới content hoặc dùng một holder phù hợp của Netty.
+    // retain/release/refCnt methods delegated
+    // to content or using a suitable Netty holder.
 }
 ~~~
 
-Đây là ý tưởng thiết kế, không phải implementation đầy đủ. Khi tự tạo holder reference-counted, phải triển khai đúng toàn bộ hợp đồng `ReferenceCounted`, bao gồm retain/release/touch và xử lý deallocation. Nếu không muốn mang ownership vào tầng nghiệp vụ, chuyển thành DTO copy thường đơn giản hơn.
+This is a design sketch, not a full implementation. When writing a custom reference-counted holder, implement the entire `ReferenceCounted` contract properly, including retain/release/touch and deallocation. If you prefer not to carry buffer ownership into the business layer, copying into a plain DTO is usually simpler.
 
-## 15. Một input không đúng kiểu được chuyển tiếp thế nào?
+## 15. How Are Non-Matching Input Types Forwarded?
 
-Giả sử pipeline:
+Suppose the pipeline is:
 
 ~~~text
 HEAD -> StringToCommandDecoder -> MetricsHandler -> TAIL
 ~~~
 
-Decoder có generic I là String. Khi input là `ByteBuf`, matcher không chấp nhận, nên framework chuyển tiếp nguyên message tới `MetricsHandler`. `decode()` không được gọi và input không bị auto-release bởi decoder đó.
+The decoder's generic I is String. When an input is a `ByteBuf`, the matcher rejects it, so the framework forwards the message untouched to `MetricsHandler`. `decode()` is not called and the input is not auto-released by that decoder.
 
-Điều này có hệ quả:
+Consequences:
 
-- Đừng cho rằng decoder nhận mọi loại inbound message.
-- Đừng viết code cleanup cho input bị từ chối như thể decoder đã nhận ownership.
-- Đặt handler xử lý message ngoài kiểu ở vị trí phù hợp.
-- Nếu pipeline kết thúc mà không handler nào consume, cần xác định nơi drop/release để tránh leak đối với message reference-counted.
+- Do not assume a decoder receives every inbound message type.
+- Do not write cleanup code for rejected inputs as if the decoder owned them.
+- Place handlers for non-matching message types at appropriate spots.
+- If the pipeline ends with no consuming handler, ensure a clear drop/release point to avoid leaks for reference-counted messages.
 
 ### Custom acceptInboundMessage
 
-Có thể nhận nhiều kiểu message hoặc lọc theo điều kiện:
+You can accept multiple types or filter by conditions:
 
 ~~~java
 @Override
@@ -803,42 +803,42 @@ public boolean acceptInboundMessage(Object msg) {
 }
 ~~~
 
-Nếu chuỗi không bắt đầu bằng `CMD:`, nó được forward nguyên vẹn. Đây là cơ chế dispatch theo kiểu/prefix, nhưng không nên dùng để thay thế router nghiệp vụ quá phức tạp. Tách nhiều decoder theo loại message có thể dễ kiểm thử hơn.
+Strings not starting with `CMD:` are forwarded untouched. This provides type/prefix-based dispatch, though it should not replace an overly complex business router. Splitting separate decoders per message kind can be easier to test.
 
-## 16. Quan hệ với MessageToMessageEncoder
+## 16. Relationship With MessageToMessageEncoder
 
-Decoder xử lý inbound, encoder xử lý outbound:
+Decoders handle inbound; encoders handle outbound:
 
 | | Decoder | Encoder |
 | --- | --- | --- |
-| Lớp | `MessageToMessageDecoder<I>` | `MessageToMessageEncoder<I>` |
-| Hướng | Inbound HEAD → TAIL | Outbound TAIL → HEAD |
-| Hàm chính | `decode(ctx, msg, out)` | `encode(ctx, msg, out)` |
-| Ví dụ | String → Command | Command → ByteBuf |
-| Auto-release input mặc định | Có với message được chấp nhận | Có với message được chấp nhận |
-| Output | Các inbound message tiếp theo | Các outbound message tiếp theo |
+| Class | `MessageToMessageDecoder<I>` | `MessageToMessageEncoder<I>` |
+| Direction | Inbound HEAD → TAIL | Outbound TAIL → HEAD |
+| Key method | `decode(ctx, msg, out)` | `encode(ctx, msg, out)` |
+| Example | String → Command | Command → ByteBuf |
+| Default input auto-release | Yes for accepted messages | Yes for accepted messages |
+| Output | Next inbound messages | Next outbound messages |
 
-Một encoder có thể nhận `Command` và tạo frame `ByteBuf` gồm header + payload. Khi tạo output reference-counted, cần bàn giao đúng vào output list và cleanup nếu lỗi trước khi bàn giao. Nếu output chia sẻ vùng nhớ input, phải retain/copy tương ứng với hợp đồng auto-release.
+An encoder can accept a `Command` and produce a `ByteBuf` frame containing header + payload. When creating reference-counted outputs, transfer ownership into the output list properly and clean up on errors before handoff. If an output shares input memory, retain or copy per the auto-release contract.
 
-**Không gọi `ctx.writeAndFlush()` bên trong `encode()` để thay thế output list.** Giống decoder, encoder có cơ chế chuyển output do framework quản lý; hãy thêm kết quả vào `out`.
+**Never call `ctx.writeAndFlush()` inside `encode()` instead of adding to the output list.** Like the decoder, the encoder relies on framework-managed output forwarding; add results to `out`.
 
-## 17. Hiệu năng, allocation và EventLoop
+## 17. Performance, Allocations, and the EventLoop
 
-Mỗi lần decode String → DTO có thể tạo object mới. Đây là chi phí có chủ đích để tách tầng, nhưng cần kiểm soát:
+Every decode from String → DTO allocates new objects. This is an intentional cost of layering, yet must be bounded:
 
-- **Độ lớn input:** giới hạn frame trước khi decode.
-- **Số output:** giới hạn batch/command được tạo từ một message.
-- **String allocation:** tránh decode lặp cùng payload ở nhiều handler.
-- **Parsing CPU:** không thực hiện công việc quá nặng trên I/O EventLoop.
-- **Worker queue:** nếu offload, dùng queue hữu hạn và xử lý reject.
-- **Reference counting:** không retain buffer lớn khi DTO chỉ cần vài trường nhỏ.
-- **Backpressure:** kiểm soát inbound, in-flight request và outbound writability.
+- **Input size:** cap frames before decoding.
+- **Output count:** cap batch/command counts spawned from one message.
+- **String allocations:** avoid re-decoding the same payload across handlers.
+- **Parsing CPU:** never run heavy work on the I/O EventLoop.
+- **Worker queues:** when offloading, use bounded queues and handle rejections.
+- **Reference counting:** avoid retaining large buffers when DTOs need only a few small fields.
+- **Backpressure:** control inbound reads, in-flight requests, and outbound writability.
 
-`MessageToMessageDecoder` thường chạy trên executor của handler/channel. Nếu `decode()` làm regex nặng, giải nén lớn hoặc parse dữ liệu có độ phức tạp cao, EventLoop có thể bị chiếm. Hãy giới hạn độ dài/độ sâu, đo latency và offload tác vụ phù hợp sau khi đã tạo dữ liệu có ownership rõ.
+`MessageToMessageDecoder` normally runs on the handler/channel's executor. If `decode()` runs heavy regexes, large decompressions, or complex parsing, the EventLoop can stall. Bound input length/depth, measure latency, and offload appropriate tasks after producing data with clear ownership.
 
-### Chuyển input sang worker và xử lý queue bị từ chối
+### Offloading Input to a Worker and Handling Queue Rejection
 
-Nếu decoder cần chuyển việc sang worker, retained view phải có chủ sở hữu cụ thể. Ví dụ sau minh họa decoder tiêu thụ input, giữ một reference riêng cho worker rồi để worker giải phóng trong `finally`:
+If a decoder needs to offload work to a worker, the retained view must have an explicit owner. The example below consumes input, retains a dedicated reference for the worker, and lets the worker release it in `finally`:
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -871,103 +871,103 @@ public final class AsyncInspectDecoder
                     retained.release();
                 }
             });
-            // Không thêm output: input được tiêu thụ bởi công việc async.
-            // Framework vẫn auto-release reference input ban đầu.
+            // No output added: input is consumed by async work.
+            // Framework still auto-releases original input reference.
         } catch (RejectedExecutionException rejected) {
-            // Task chưa nhận ownership, decoder vẫn chịu trách nhiệm.
+            // Task never took ownership; decoder stays responsible.
             retained.release();
             throw rejected;
         }
     }
 
     private static void inspectPayload(ByteBuf payload) {
-        // Chỉ đọc payload trong thời gian worker sở hữu retained view.
+        // Read payload only while worker owns the retained view.
     }
 }
 ~~~
 
-Đây là ví dụ khung; executor cần có queue hữu hạn và chính sách từ chối rõ ràng. Tránh `CallerRunsPolicy` nếu task có thể chạy trên I/O EventLoop, vì worker bị quá tải có thể khiến chính thread gọi `execute()` phải chạy việc nặng. Nếu worker cần tạo response, đưa thao tác ghi ngắn về executor của channel và kiểm tra channel còn active; không giữ retained view sau khi worker đã release.
+This is a skeleton; the executor needs a bounded queue and explicit rejection policy. Avoid `CallerRunsPolicy` when tasks can be submitted from the I/O EventLoop, as an overloaded worker pool would force the calling thread to run heavy work. When a worker needs to send a response, schedule the short write back onto the channel's executor and check whether the channel is still active; never use the retained view after the worker releases it.
 
-### Handler có state có thể được chia sẻ không?
+### Can Stateful Handlers Be Shared?
 
-Một decoder chỉ dùng hằng số và không giữ trạng thái per-channel có thể được thiết kế thread-safe. Tuy nhiên, không đánh dấu `@Sharable` chỉ vì lớp kế thừa `MessageToMessageDecoder`. Nếu lưu bộ đếm mutable, cache tạm, parser state hoặc pending message trong field, cần phân tích concurrency. Decoder giữ state theo connection nên thường được tạo riêng trong `ChannelInitializer`.
+A decoder using only constants and holding no per-channel state can be designed thread-safe. However, never annotate with `@Sharable` merely because a class extends `MessageToMessageDecoder`. If mutable counters, temporary caches, parser state, or pending messages sit in fields, analyze concurrency carefully. Stateful per-connection decoders are normally instantiated separately in `ChannelInitializer`.
 
-## 18. Kiểm thử và chẩn đoán
+## 18. Testing and Diagnostics
 
-Ngoài test happy path, nên kiểm tra:
+Beyond happy-path tests, verify:
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to Verify |
 | --- | --- |
-| Input đúng kiểu, hợp lệ | Decoder tạo DTO mong đợi |
-| Input đúng kiểu, NOOP | Không tạo output, input được auto-release |
-| Input đúng kiểu, sai cú pháp | Exception/policy rõ ràng |
-| Input không đúng kiểu | Được forward nguyên vẹn |
-| Một input tạo nhiều output | Đúng số lượng và thứ tự |
-| Output là retained ByteBuf | Còn sống sau input auto-release |
-| Decoder tạo output rồi lỗi | Không leak output chưa bàn giao |
-| Worker executor từ chối task | Buffer retained được release |
-| Frame TCP bị chia | Chỉ framing decoder chờ đủ; object decoder không thấy fragment |
-| Nhiều frame gộp | Mỗi frame biến thành đúng số object |
-| Channel đóng trong xử lý async | Không ghi response muộn; cleanup ownership |
-| Payload quá lớn | Bị chặn trước khi tạo nhiều object |
+| Valid input of matching type | Decoder emits expected DTO |
+| Matching type, NOOP | Zero outputs emitted, input auto-released |
+| Matching type, invalid syntax | Clear exception/policy |
+| Non-matching input type | Forwarded untouched |
+| One input yielding multiple outputs | Exact count and ordering |
+| Output is a retained ByteBuf | Survives input auto-release |
+| Decoder allocates output then errors | No leak of untransferred output |
+| Worker executor rejects task | Retained buffer is released |
+| Fragmented TCP frame | Only framing decoder waits; object decoder sees no fragments |
+| Coalesced frames | Each frame turns into exact objects |
+| Channel closes during async work | No late response writes; ownership cleaned up |
+| Oversized payload | Rejected before creating many objects |
 
-### Dùng EmbeddedChannel
+### Using EmbeddedChannel
 
-`EmbeddedChannel` phù hợp kiểm tra pipeline, loại output, số lượng output và refcount. Khi đọc `ByteBuf` bằng `readInbound()` hoặc `readOutbound()`, test nhận ownership và phải release. DTO thường không cần release.
+`EmbeddedChannel` is ideal for verifying pipeline wiring, output types, output counts, and refcounts. When reading a `ByteBuf` via `readInbound()` or `readOutbound()`, the test takes ownership and must release it. Plain DTOs need no release.
 
-Đối với lỗi protocol, cần kiểm tra exception phát sinh hoặc được chuyển tới `exceptionCaught()` theo cách test cấu hình; đừng chỉ khẳng định `writeInbound()` trả true/false vì cờ đó chủ yếu phản ánh có inbound message được thêm vào queue, không phải toàn bộ semantics của decoder.
+For protocol errors, assert either the thrown exception or what arrives at `exceptionCaught()` depending on test setup; do not rely solely on `writeInbound()` returning true/false, since that flag merely reflects whether inbound messages entered the queue, not full decoder semantics.
 
-### Leak detector
+### Leak Detector
 
-Netty có ResourceLeakDetector để hỗ trợ tìm một số buffer không được release. Có thể bật mức phù hợp trong môi trường test và dùng `touch("decoder output")` để thêm gợi ý. Không có cảnh báo leak không chứng minh mọi đường ownership đều đúng; cần test failure/cancel/close và đối chiếu refcount.
+Netty includes `ResourceLeakDetector` to help track unreleased buffers. Enable an appropriate level in test environments and use `touch("decoder output")` to add hints. Absence of leak warnings does not prove all ownership paths are bug-free; test failure/cancel/close paths and verify refcounts directly.
 
-## 19. Những lỗi thường gặp
+## 19. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách làm đúng |
+| Mistake | Consequence | Right Approach |
 | --- | --- | --- |
-| Dùng `MessageToMessageDecoder` để tự tích lũy TCP fragment | Parser nhận dữ liệu chưa đủ frame | Đặt ByteToMessageDecoder/framing trước |
-| Gọi `ctx.fireChannelRead()` trong decode thay vì `out.add()` | Sai luồng output hoặc xử lý trùng | Đưa output vào danh sách |
-| Release input thủ công khi autoRelease bật | Double release | Để framework release input |
-| Thêm input ByteBuf vào out không retain | Output có thể chết sau callback | Retained slice/duplicate hoặc copy |
-| Không release output mới khi lỗi trước bàn giao | Leak | Theo dõi ownership của output tạm |
-| Nghĩ input không đúng kiểu sẽ bị drop | Message đi tiếp và có thể không ai xử lý | Hiểu acceptInboundMessage và pipeline downstream |
-| Trả zero output cho message sai mà không phản hồi | Client chờ vô hạn | Chọn lỗi protocol hoặc drop có chủ đích |
-| Tạo vô hạn DTO từ một batch | EventLoop/heap bị quá tải | Giới hạn output count và batch size |
-| Parse JSON/XML lớn trên EventLoop | Tăng latency các channel khác | Giới hạn input, offload CPU-heavy work |
-| Chia sẻ decoder có state mutable | Race giữa kết nối | Per-channel instance hoặc thiết kế sharable thread-safe |
-| Coi StringDecoder là framing decoder | TCP fragment bị hiểu sai | Framing trước rồi mới decode String |
-| Giữ ByteBuf trong DTO mà không có ownership contract | Leak hoặc use-after-release | Copy hoặc holder reference-counted đúng chuẩn |
-| Chỉ test một output | Bỏ sót 0..N behavior | Test zero, one, multiple outputs |
-| Không kiểm thử input bị từ chối | Message reference-counted có thể đi tới TAIL | Kiểm tra downstream xử lý/drop đúng |
+| Using `MessageToMessageDecoder` to cumulate TCP fragments | Parser receives partial frames | Place ByteToMessageDecoder/framing ahead |
+| Calling `ctx.fireChannelRead()` inside decode instead of `out.add()` | Broken output flow or duplicate handling | Add outputs to `out` list |
+| Releasing input manually while autoRelease is enabled | Double release | Let framework release input |
+| Adding input ByteBuf to `out` without retaining | Output dies after callback | Use retained slice/duplicate or copy |
+| Forgetting to release new output on error before handoff | Leak | Track temporary output ownership |
+| Thinking non-matching inputs are dropped | Message passes onward potentially unhandled | Understand acceptInboundMessage and downstream pipeline |
+| Returning zero outputs on bad message without replying | Client hangs waiting forever | Emit protocol error or drop intentionally |
+| Creating unbounded DTOs from a batch | EventLoop/heap overload | Cap output count and batch size |
+| Parsing huge JSON/XML on EventLoop | Latency spikes across other channels | Bound inputs, offload CPU-heavy work |
+| Sharing decoder with mutable state | Cross-connection race conditions | Per-channel instance or proven thread-safe sharable |
+| Treating StringDecoder as a framing decoder | TCP fragments misparsed | Frame first, then decode Strings |
+| Holding ByteBuf inside DTO without ownership contract | Leak or use-after-release | Copy or build proper reference-counted holder |
+| Testing only single-output cases | Misses 0..N behavior | Test zero, one, and multiple outputs |
+| Not testing rejected input types | Reference-counted messages can hit TAIL | Verify downstream handles/drops properly |
 
-## 20. Bài tập vận dụng
+## 20. Practice Exercises
 
-**Tình huống:** một TCP server nhận dòng UTF-8 qua `LineBasedFrameDecoder`, đổi thành String, sau đó dùng `MessageToMessageDecoder<String>` để tạo command. Một dòng `"BATCH"` có thể tạo tối đa 10 command; `"NOOP"` không tạo output.
+**Scenario:** A TCP server receives UTF-8 lines via `LineBasedFrameDecoder`, converts them to String, and then uses `MessageToMessageDecoder<String>` to construct commands. A `"BATCH"` line may generate up to 10 commands; `"NOOP"` emits zero outputs.
 
-1. **Nếu client gửi nửa dòng, MessageToMessageDecoder có nên tự giữ String tạm không?** Không. Framing decoder phải tích lũy byte cho tới delimiter; tầng String/object chỉ nhận frame hoàn chỉnh.
-2. **Một input tạo hai command cần làm gì?** Thêm cả hai vào `out` theo đúng thứ tự; framework chuyển tiếp từng output.
-3. **Vì sao không gọi `ctx.fireChannelRead(command)` trong decode?** Dùng `out.add(command)` để framework quản lý output list và ownership.
-4. **Nếu decoder nhận ByteBuf rồi tạo retainedSlice, ai release?** Decoder auto-release input; downstream nhận retained output và phải release theo handler contract.
-5. **Nếu decoder nhận một ByteBuf không đúng kiểu generic I thì sao?** Matcher không gọi decode; message được chuyển tiếp nguyên vẹn.
-6. **Nếu NOOP không tạo output, có phải tự release String không?** Không cần; String không reference-counted. Nếu input là ByteBuf, framework auto-release theo mặc định.
-7. **Nếu parser tạo output ByteBuf rồi phát sinh exception trước khi thêm vào out, cần làm gì?** Release output tạm do decoder vẫn sở hữu.
-8. **Nếu batch 100.000 command, điều gì có thể xảy ra?** Allocation và CPU bùng nổ trên EventLoop; phải giới hạn batch/output count và áp dụng backpressure.
-9. **Có thể đánh dấu @Sharable cho decoder chỉ vì nó extends MessageToMessageDecoder không?** Không. Phải chứng minh subclass stateless/thread-safe và không giữ dữ liệu per-channel.
-10. **MessageToMessageDecoder có thay ByteToMessageDecoder trong TCP stream được không?** Không khi cần cumulate và xác định frame từ byte stream; cần framing decoder trước.
+1. **If a client sends half a line, should MessageToMessageDecoder buffer partial Strings itself?** No. The framing decoder must cumulate bytes up to the delimiter; the String/object layer receives only complete frames.
+2. **What must happen when one input generates two commands?** Add both to `out` in order; the framework forwards each output individually.
+3. **Why not call `ctx.fireChannelRead(command)` inside decode?** Use `out.add(command)` so the framework manages the output list and ownership.
+4. **If the decoder receives a ByteBuf and creates a retainedSlice, who releases?** The decoder auto-releases the input; downstream receives the retained output and must release per handler contract.
+5. **What happens if the decoder receives a ByteBuf not matching its generic type I?** The matcher skips `decode`; the message is forwarded untouched.
+6. **If NOOP produces no output, must you manually release the String?** Not needed; String is not reference-counted. If the input were a ByteBuf, the framework auto-releases it by default.
+7. **If the parser allocates an output ByteBuf and throws before adding it to `out`, what must it do?** Release the temporary output still owned by the decoder.
+8. **If a batch expands to 100,000 commands, what can happen?** Allocation and CPU spike on the EventLoop; cap batch/output counts and apply backpressure.
+9. **Can you annotate a decoder with `@Sharable` just because it extends MessageToMessageDecoder?** No. You must prove the subclass is stateless/thread-safe and holds no per-channel data.
+10. **Can MessageToMessageDecoder replace ByteToMessageDecoder on a TCP stream?** Not when cumulating and framing a byte stream; a framing decoder is still required beforehand.
 
-### Checklist thiết kế MessageToMessageDecoder
+### MessageToMessageDecoder Design Checklist
 
-- [ ] Xác định rõ kiểu input I và vị trí decoder trong pipeline.
-- [ ] Có framing phù hợp trước decoder nếu transport là TCP.
-- [ ] Phân biệt input được chấp nhận với input bị forward vì không đúng kiểu.
-- [ ] Trong decode, phát 0..N output bằng `out.add()`/`out.addAll()`.
-- [ ] Không tự gọi `ctx.fireChannelRead()` cho output thông thường bên trong decode.
-- [ ] Hiểu auto-release mặc định của input được chấp nhận.
-- [ ] Nếu output chia sẻ ByteBuf input, dùng retained view hoặc copy.
-- [ ] Release output reference-counted tạm nếu lỗi trước điểm bàn giao.
-- [ ] Giới hạn kích thước input và số output mỗi message.
-- [ ] Không blocking hoặc làm CPU-heavy work không giới hạn trên EventLoop.
-- [ ] Có test zero/one/many outputs, invalid input, rejected type và refcount.
-- [ ] Với handler có state, chỉ chia sẻ khi thread-safe đã được chứng minh.
+- [ ] Define input type I and exact decoder placement in pipeline.
+- [ ] Ensure proper upstream framing over TCP.
+- [ ] Distinguish accepted inputs from non-matching inputs forwarded onward.
+- [ ] Emit 0..N outputs inside `decode` using `out.add()` / `out.addAll()`.
+- [ ] Never call `ctx.fireChannelRead()` manually for normal outputs inside `decode`.
+- [ ] Understand default auto-release on accepted inputs.
+- [ ] When outputs share input ByteBuf memory, use retained views or copies.
+- [ ] Release temporary reference-counted outputs if errors happen before handoff.
+- [ ] Bound input size and maximum output count per message.
+- [ ] Avoid blocking or unbounded CPU-heavy work on the EventLoop.
+- [ ] Test zero/one/many outputs, invalid inputs, rejected types, and refcounts.
+- [ ] For stateful handlers, share only if thread safety is proven.
 
-**Ghi nhớ:** `MessageToMessageDecoder<I>` biến đổi **một message đầu vào đã được pipeline chuyển tới** thành **0..N message đầu ra**. Hãy dùng `out.add()` để chuyển output, hiểu input auto-release mặc định và giữ reference hợp lệ nếu output chia sẻ vùng nhớ. Đặt framing TCP ở tầng trước, giới hạn công việc mỗi message và kiểm thử cả đường zero-output, nhiều output, lỗi cùng ownership để pipeline Netty hoạt động ổn định.
+**Takeaway:** `MessageToMessageDecoder<I>` transforms **an input message already delivered by the pipeline** into **0..N output messages**. Use `out.add()` to emit outputs, understand default input auto-release, and retain valid references if outputs share memory. Place TCP framing ahead of it, bound work per message, and test zero-output, multi-output, error, and ownership paths so your Netty pipeline runs reliably.

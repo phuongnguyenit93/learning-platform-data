@@ -1,53 +1,53 @@
-# Không để lỗi ghi nhật ký làm thay đổi kết quả ngoài chính sách trong AOP
+# Preventing Logging Failures from Altering Business Outcomes Outside Policy in AOP
 
-## 1. Mục tiêu: tính đúng đắn nghiệp vụ phải đi trước cơ chế quan sát
+## 1. Goal: Business Correctness Must Come Before Observation
 
-Logging advice trong AOP có thể chạy trước, sau hoặc bao quanh nhiều join point để ghi tình trạng lời gọi. Khác với các bài về chọn sự kiện hay lọc dữ liệu, ở đây câu hỏi chính là: **khi chính hệ thống ghi log thất bại, kết quả nghiệp vụ phải được bảo vệ như thế nào?**
+Logging advice in AOP can run before, after, or around multiple join points to record invocation status. Unlike lessons on event selection or data filtering, the central question here is: **when the logging system itself fails, how must business outcomes be protected?**
 
-Tuy nhiên, **ghi nhật ký cũng là một thao tác có thể thất bại**. Hệ thống ghi log có thể hết dung lượng, không truy cập được tệp, bị từ chối gửi mạng, đầy hàng đợi, serialize dữ liệu lỗi, mắc lỗi khi định dạng chuỗi hoặc chính đoạn instrumentation bị lỗi. Nếu thực hiện sơ suất, lỗi thứ cấp từ logger sẽ:
+**Logging is itself an operation that can fail.** A logging system can run out of disk space, fail to access a file, get rejected over the network, hit a full queue, fail serialization, hit string-formatting bugs, or have bugs in the instrumentation code itself. If written carelessly, secondary logger errors will:
 
-- Biến một thao tác nghiệp vụ thành công thành một lời gọi ném ngoại lệ.
-- Che mất ngoại lệ nghiệp vụ ban đầu, khiến caller chỉ thấy lỗi ghi log.
-- Chặn việc gọi nghiệp vụ vì lời ghi log ở advice *before* thất bại.
-- Thay đổi giá trị trả về, loại ngoại lệ, thông điệp hoặc trạng thái future.
-- Làm một callback/thao tác bất đồng bộ bị đánh dấu thất bại dù công việc gốc đã thành công.
-- Gây chậm, tắc hàng đợi, deadlock hoặc tiêu tốn tài nguyên ngoài giới hạn dự kiến.
+- Turn a successful business operation into a call that throws an exception.
+- Mask the original business exception so the caller sees only a logging error.
+- Block business execution because a log write in *before* advice failed.
+- Alter the return value, exception type, message, or future state.
+- Cause an asynchronous callback/operation to be marked failed even though the underlying work succeeded.
+- Introduce slowdowns, queue congestion, deadlocks, or resource exhaustion beyond planned budgets.
 
-Vì vậy, trước khi viết advice cần có **chính sách lỗi ghi nhật ký**. Với log quan sát thông thường, chính sách phổ biến là *best effort/fail-open*: logger lỗi thì ghi nhận sự cố theo cơ chế dự phòng được kiểm soát, nhưng vẫn giữ nguyên kết quả nghiệp vụ. Với nhật ký bắt buộc vì kiểm toán, bảo mật hoặc ràng buộc pháp lý, có thể cần *fail-closed*: không cho phép thực hiện hành động khi điều kiện ghi audit chưa được đáp ứng. **Đó phải là quyết định nghiệp vụ có chủ đích**, được thực thi tại một ranh giới phù hợp, không phải tác dụng phụ ngẫu nhiên của một lệnh ghi log bị lỗi.
+Therefore, before writing advice, establish a **logging failure policy**. For routine observational logs, the common policy is *best effort / fail-open*: if the logger fails, record the degradation via a controlled fallback mechanism while keeping the business outcome intact. For logs mandated by audit, security, or regulatory obligations, *fail-closed* may be required: disallow performing the action unless audit recording conditions are satisfied. **That must be an intentional business decision**, enforced at an appropriate boundary, never an accidental side effect of a failing log statement.
 
-Mục tiêu học tập:
+Learning objectives:
 
-1. Hiểu vì sao lời gọi logger trong advice có thể phá tính minh bạch của một aspect.
-2. Nhận diện các vị trí logging che khuất kết quả hoặc ngoại lệ nghiệp vụ.
-3. Thiết kế ranh giới cô lập lỗi cho log best effort, cả đồng bộ lẫn bất đồng bộ.
-4. Biết lúc nào cần chính sách fail-open, fail-closed, buffer hoặc cơ chế lưu audit bền vững.
-5. Kiểm chứng bằng Java 17+ rằng logger thất bại nhưng caller vẫn nhận đúng giá trị hoặc ngoại lệ gốc.
+1. Understand why logger calls inside advice can break an aspect's transparency.
+2. Identify places where logging masks business outcomes or exceptions.
+3. Design error-isolation boundaries for best-effort logging, both synchronous and asynchronous.
+4. Know when to choose fail-open, fail-closed, buffering, or durable audit storage.
+5. Verify in Java 17+ that even when the logger fails, the caller still receives the exact original value or exception.
 
-## 2. Kết quả “không thay đổi” nghĩa là gì?
+## 2. What Does "Unchanged Outcome" Mean?
 
-**Tính minh bạch quan sát (observational transparency)** ở phạm vi này có nghĩa: trừ những khác biệt đã được chính sách cho phép, thêm logging aspect không làm thay đổi các kết quả mà thành phần nghiệp vụ và caller có thể quan sát.
+**Observational transparency** in this scope means: aside from differences explicitly permitted by policy, adding a logging aspect does not alter the outcomes observable by business components and callers.
 
-Với một lời gọi đồng bộ, cần bảo toàn:
+For a synchronous call, preserve:
 
-- **Giá trị trả về**, gồm giá trị null nếu hợp đồng cho phép.
-- **Việc ném ngoại lệ hay trả bình thường**: không đổi nhánh điều khiển chỉ vì sink log lỗi.
-- **Loại và đối tượng ngoại lệ** khi hợp đồng yêu cầu; tốt nhất truyền tiếp chính ngoại lệ nghiệp vụ đã nhận, không tự thay bằng lỗi logging.
-- **Nguyên nhân và stack trace** của lỗi nghiệp vụ; đừng tự đóng gói hoặc xóa mất chúng nếu không có yêu cầu.
-- **Tác dụng phụ và thứ tự nghiệp vụ**: logging không được bất ngờ khiến nghiệp vụ chạy hai lần, bỏ qua hoặc rollback giả tạo.
-- **Ràng buộc hiệu năng được công bố**: best effort không có nghĩa chấp nhận treo vô hạn khi ghi log.
+- **The return value**, including `null` when permitted by contract.
+- **Whether an exception is thrown or a normal return occurs**: never change control flow merely because a log sink failed.
+- **Exception type and instance** when required by contract; ideally forward the exact received business exception without replacing it with a logging error.
+- **Cause and stack trace** of business errors; never wrap or strip them unless required.
+- **Business side effects and ordering**: logging must never unexpectedly cause business logic to run twice, be skipped, or roll back spuriously.
+- **Declared performance constraints**: best effort does not mean accepting indefinite blocking when logging.
 
-Với bất đồng bộ, còn phải xem **kết quả cuối cùng của future, callback, task hoặc stream**. Phương thức trả về một future bình thường chưa phải công việc thành công. Nếu observer log ném lỗi vào dependent stage, caller có thể thấy lỗi logging thay cho kết quả công việc. Vì vậy, chỉ kiểm tra advice đồng bộ là chưa đủ.
+For asynchronous work, also consider the **final outcome of futures, callbacks, tasks, or streams**. A method returning a future normally does not mean the work succeeded. If a log observer throws an error into a dependent stage, the caller may observe a logging error instead of the work's result. Testing synchronous advice alone is therefore insufficient.
 
-Không có bảo đảm tuyệt đối rằng logging sẽ không bao giờ ảnh hưởng tới hệ thống: ghi log luôn tốn CPU, bộ nhớ và có thể gây lỗi nghiêm trọng của JVM. Mục tiêu thực tế là **quy định và kiểm soát những failure mode có thể xử lý**, nhất là RuntimeException ở tầng ghi log, chi phí blocking và chính sách quá tải. Không nên hứa rằng bắt mọi Throwable có thể khiến chương trình an toàn trước OutOfMemoryError hay lỗi nghiêm trọng của runtime.
+There is no absolute guarantee that logging will never affect the system: logging always consumes CPU and memory and can trigger fatal JVM errors. The practical goal is to **define and control handleable failure modes**, especially `RuntimeException` in the logging layer, blocking overhead, and overload policies. Never claim that catching `Throwable` makes a program safe against `OutOfMemoryError` or severe runtime failures.
 
-## 3. Các lỗi cơ bản khi viết advice
+## 3. Fundamental Mistakes When Writing Advice
 
-### 3.1. Ghi log trong finally có thể che ngoại lệ hoặc làm mất kết quả
+### 3.1. Logging Inside `finally` Can Mask Exceptions or Lose Return Values
 
-Đoạn minh họa sau có lỗi thiết kế:
+The following illustration has a design flaw:
 
 ~~~java
-// Minh họa anti-pattern; target và sink là thành phần đã được khai báo.
+// Anti-pattern illustration; target and sink are already declared components.
 try {
     return target.call();
 } finally {
@@ -55,13 +55,13 @@ try {
 }
 ~~~
 
-Nếu target trả về “OK” nhưng sink.write ném IllegalStateException, caller sẽ nhận **IllegalStateException từ sink**, không nhận “OK”. Nếu target đã ném IllegalArgumentException và sink.write ném lỗi khi finally chạy, lỗi từ sink có thể thay thế ngoại lệ nghiệp vụ trên đường thoát. Finally bảo đảm có cơ hội thực thi cleanup; nó **không bảo đảm thao tác trong finally là vô hại**.
+If `target` returns `"OK"` while `sink.write` throws `IllegalStateException`, the caller receives **`IllegalStateException` from the sink**, not `"OK"`. If `target` threw `IllegalArgumentException` and `sink.write` throws inside `finally`, the sink's error suppresses the business exception on the exit path. `finally` guarantees cleanup gets a chance to run; it **does not guarantee operations inside `finally` are harmless**.
 
-Cách sử dụng đúng cho log best effort là bọc riêng thao tác logger trong một vùng xử lý lỗi:
+The proper way for best-effort logging is wrapping logger operations in their own error-handling boundary:
 
 ~~~java
-// Mã minh họa một đoạn advice; safeLog có hợp đồng không ném
-// những lỗi logger thông thường thuộc chính sách best effort.
+// Illustrative advice snippet; safeLog has a contract not to throw
+// routine logger errors under a best-effort policy.
 try {
     return target.call();
 } finally {
@@ -69,9 +69,9 @@ try {
 }
 ~~~
 
-Bản chất của safeLog quan trọng hơn tên gọi: nó phải xử lý được **toàn bộ thao tác thuộc logging**, kể cả tạo dữ liệu log nếu dữ liệu đó có thể ném RuntimeException.
+What `safeLog` actually does matters more than its name: it must handle **the entire logging operation**, including constructing log data if building that data could throw a `RuntimeException`.
 
-### 3.2. Ghi log ngay trong catch có thể che ngoại lệ gốc
+### 3.2. Logging Directly Inside `catch` Can Mask the Original Exception
 
 ~~~java
 // Anti-pattern
@@ -83,9 +83,9 @@ try {
 }
 ~~~
 
-Nếu sink.write lỗi, lệnh throw businessError không chạy đến. Caller nhận lỗi logging. Đây là tình huống che giấu nguyên nhân phổ biến trong xử lý ngoại lệ.
+If `sink.write` fails, `throw businessError` is never reached. The caller receives the logging failure. This is a classic cause-masking bug in exception handling.
 
-Phiên bản phù hợp với chính sách best effort:
+A version aligned with best-effort policy:
 
 ~~~java
 try {
@@ -96,19 +96,19 @@ try {
 }
 ~~~
 
-**Điểm then chốt:** giữ lại đối tượng businessError và ném lại chính nó sau khi thử ghi log. Không dùng một catch tổng quát rồi vô tình trả giá trị mặc định hoặc đổi thành ngoại lệ “Logging failed” nếu chính sách không cho phép.
+**Key point:** keep the `businessError` instance and rethrow that exact instance after attempting to log. Never use a broad `catch` that accidentally returns a default value or replaces the exception with `"Logging failed"` when policy forbids it.
 
-### 3.3. Advice trước lời gọi có thể ngăn nghiệp vụ chạy
+### 3.3. Logging in Before Advice Can Prevent Business Logic from Running
 
 ~~~java
-// Anti-pattern trong chính sách fail-open
+// Anti-pattern under a fail-open policy
 sink.write("starting work");
 return target.call();
 ~~~
 
-Nếu sink.write ném lỗi, target.call không được thực thi. Có thể sửa bằng helper ghi log an toàn, rồi tiếp tục gọi target. Với chính sách audit bắt buộc, chặn trước khi hành động diễn ra có thể đúng, nhưng phải nêu tường minh rằng *thiếu audit thì từ chối hành động*, thay vì xem đó là bug logging tình cờ.
+If `sink.write` throws, `target.call` never executes. Fix this with a safe logging helper so execution continues to `target`. Under a mandatory audit policy, blocking before an action occurs can be right, yet it must be explicitly specified as *refuse action if audit is unavailable* rather than happening as an accidental logging bug.
 
-### 3.4. Ghi log sau return có thể biến thành công thành lỗi
+### 3.4. Logging After Return Can Turn Success into Failure
 
 ~~~java
 // Anti-pattern
@@ -117,12 +117,12 @@ sink.write("success");
 return result;
 ~~~
 
-Một lỗi từ sink sau khi target đã gây side effect sẽ làm caller thấy lời gọi thất bại. Nếu caller retry dựa trên ngoại lệ đó, side effect nghiệp vụ có thể **bị lặp**. Đây là lý do cần tách lỗi logging khỏi kết quả trước khi trả về.
+A sink failure after `target` already produced side effects makes the caller see a failed call. If the caller retries based on that exception, business side effects can **be duplicated**. That is why logging errors must be decoupled from the return path.
 
-### 3.5. Gom mọi thao tác vào một catch có thể nuốt nhầm lỗi nghiệp vụ
+### 3.5. Grouping Everything Under One `catch` Can Accidentally Swallow Business Errors
 
 ~~~java
-// Anti-pattern: kết quả fallback không hề có trong contract
+// Anti-pattern: fallback result not part of the contract at all
 try {
     sink.write("start");
     return target.call();
@@ -131,11 +131,11 @@ try {
 }
 ~~~
 
-Catch này không phân biệt lỗi logging với lỗi target. Nếu target lỗi thật, nó cũng bị chuyển thành fallback. Hãy dùng **ranh giới try/catch riêng** cho logger; nếu cần catch lỗi nghiệp vụ, catch để ghi nhận và ném lại theo hợp đồng nghiệp vụ.
+This `catch` does not distinguish logging errors from target errors. If `target` genuinely fails, it also gets turned into `fallback`. Use **separate `try`/`catch` boundaries** for the logger; if business errors need catching, catch them to observe and rethrow per the business contract.
 
-## 4. Thiết kế helper logging best effort đúng trách nhiệm
+## 4. Designing a Best-Effort Logging Helper with Clear Responsibilities
 
-Một wrapper nhỏ giúp các advice tái sử dụng cùng một chính sách:
+A small wrapper lets advice reuse one policy consistently:
 
 ~~~java
 @FunctionalInterface
@@ -147,45 +147,45 @@ static void safeLog(LogSink sink, String event) {
     try {
         sink.append(event);
     } catch (RuntimeException loggingFailure) {
-        // Chính sách best effort:
-        // không để lỗi logger thay thế outcome của target.
-        // Ghi nhận degradation ở cơ chế riêng nếu có,
-        // nhưng cơ chế dự phòng cũng phải được kiểm soát.
+        // Best-effort policy:
+        // never let logger errors replace the target's outcome.
+        // Record degradation via a separate mechanism if available,
+        // ensuring the fallback mechanism itself is also controlled.
     }
 }
 ~~~
 
-Đây là đoạn minh họa, chưa phải chương trình độc lập. Những điều cần xác định rõ khi triển khai thực tế:
+This is an illustrative snippet, not a standalone program. Things to specify explicitly in real implementations:
 
-1. **Phạm vi lỗi được chấp nhận:** helper bắt RuntimeException đến từ thao tác ghi log. Không bọc cả target.call trong helper này. Không vô điều kiện bắt Throwable rồi nuốt cả Error của JVM.
-2. **Tạo event thuộc vùng được bảo vệ:** nếu message serialization, gọi toString, truy cập dữ liệu hoặc thêm trường ngữ cảnh có thể lỗi, thực hiện chúng **bên trong** ranh giới best effort.
-3. **Phản ứng của hệ thống khi log lỗi:** có thể tăng bộ đếm trong bộ nhớ, cảnh báo qua health status, dùng kênh sự cố độc lập hoặc sampling; không gọi ngược cùng sink đang hỏng vô hạn.
-4. **Giới hạn thời gian và tài nguyên:** catch exception không giải quyết logger bị treo hay ghi log chặn luồng quá lâu. Cần timeout, queue hữu hạn hoặc phương án non-blocking tùy độ quan trọng của log.
-5. **Bảo toàn ngoại lệ đang truyền:** helper không được ném exception riêng, thay đổi cause chain, sửa return value hoặc gọi lại target để “bù” sự cố logging.
-6. **Tránh nuốt âm thầm ở mọi trường hợp:** best effort là quyết định có chủ đích; hệ thống vẫn cần chỉ báo đang mất khả năng quan sát ở kênh độc lập nếu yêu cầu vận hành cần biết.
+1. **Accepted error scope:** the helper catches `RuntimeException` coming from the logging operation. Do not wrap `target.call` inside this helper. Never unconditionally catch `Throwable` and swallow JVM `Error`s.
+2. **Event construction inside the protected boundary:** if message serialization, `toString()` calls, data access, or context enrichment can fail, execute them **inside** the best-effort boundary.
+3. **System reaction when logging fails:** increment an in-memory counter, flag via health status, use an independent incident channel, or sample; never infinitely recurse back into the same broken sink.
+4. **Time and resource bounds:** catching exceptions does not solve a hung logger or blocking writes stalling threads. Use timeouts, bounded queues, or non-blocking dispatch depending on log criticality.
+5. **Preserve active exceptions:** the helper must never throw its own exception, mutate the cause chain, alter return values, or re-invoke `target` to "make up" for a logging failure.
+6. **Avoid silent swallowing everywhere:** best effort is a deliberate choice; the system still needs an independent indicator of lost observability when operations require visibility.
 
-Khi event được xây dựng từ đầu vào có thể lỗi, có thể dùng callback trì hoãn định dạng để đưa toàn bộ thao tác vào catch:
+When events are built from inputs that might fail, use a deferred formatting callback to put the entire construction inside `try`/`catch`:
 
 ~~~java
-// Đoạn minh họa; Supplier lấy từ java.util.function.
+// Illustrative snippet; Supplier comes from java.util.function.
 static void safeLog(
         LogSink sink,
         java.util.function.Supplier<String> eventSupplier) {
     try {
         sink.append(eventSupplier.get());
     } catch (RuntimeException loggingFailure) {
-        // Ghi nhận logger degraded theo kênh độc lập (nếu khả thi).
+        // Report logger degraded via an independent channel (if feasible).
     }
 }
 ~~~
 
-Thời điểm đánh giá supplier vẫn nằm trong luồng gọi, do đó tránh xây dựng log quá tốn kém hoặc chứa dữ liệu nhạy cảm. Helper này không bảo đảm cô lập tác vụ blocking; cần cấu hình vận chuyển log riêng cho trường hợp đó.
+The supplier still evaluates on the calling thread, so avoid expensive log construction or embedding sensitive data. This helper does not isolate blocking I/O; configure separate log transport for that.
 
-## 5. Một chương trình Java 17+ kiểm chứng trực tiếp
+## 5. A Runnable Java 17+ Program for Direct Verification
 
-Ví dụ dưới mô phỏng sink luôn ném IllegalStateException. Aspect được biểu diễn bằng các hàm bao quanh lời gọi và completion observer để tập trung vào **ngữ nghĩa lỗi**; đây không phải một runtime weaving đầy đủ.
+The example below simulates a sink that always throws `IllegalStateException`. Aspects are represented by wrapping functions and a completion observer to focus on **error semantics**; this is not a full runtime weaving setup.
 
-Tạo file **LoggingIsolationDemo.java**:
+Create the file **LoggingIsolationDemo.java**:
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -263,14 +263,14 @@ public class LoggingIsolationDemo {
 }
 ~~~
 
-Biên dịch, chạy:
+Compile and run:
 
 ~~~bash
 javac LoggingIsolationDemo.java
 java LoggingIsolationDemo
 ~~~
 
-Kết quả stdout xác định:
+Deterministic stdout output:
 
 ~~~text
 LOGGER DOWN: storage unavailable
@@ -285,67 +285,67 @@ LOGGER DOWN: storage unavailable
 ASYNC ERROR: timeout
 ~~~
 
-### Phân tích kết quả
+### Result Analysis
 
-**Trường hợp read:** logging ở đầu và cuối đều hỏng nhưng around vẫn trả “DATA”. Advice giữ đúng đường return.
+**The `read` case:** logging at both start and end fails, yet `around` still returns `"DATA"`. Advice preserves the normal return path.
 
-**Trường hợp parse:** target ném một đối tượng IllegalArgumentException đã tạo sẵn. Logging lúc bắt đầu và lúc xử lý thất bại đều hỏng nhưng advice ném lại **chính đối tượng ngoại lệ gốc**. Biểu thức so sánh tham chiếu trả true.
+**The `parse` case:** target throws a pre-created `IllegalArgumentException` instance. Both start and failure-handling logs fail, yet advice rethrows **the exact original exception object**. Reference equality evaluates to `true`.
 
-**Trường hợp calculate:** source là completedFuture(42), nên observer có thể chạy ngay khi đăng ký. Lỗi logger bị cô lập; stage phụ thuộc vẫn hoàn thành với 42.
+**The `calculate` case:** source is `completedFuture(42)`, so the observer can run immediately on registration. Logger errors are isolated; the dependent stage still completes with `42`.
 
-**Trường hợp remote:** source future đang pending được gắn observer. Khi completeExceptionally được gọi, callback logging chạy và xử lý lỗi sink. Stage quan sát vẫn hoàn tất exceptional bằng lỗi nghiệp vụ; khi join, caller nhận CompletionException chứa IllegalArgumentException("timeout").
+**The `remote` case:** a pending source future receives an observer. When `completeExceptionally` is called, the logging callback runs and handles the sink error. The observed stage still completes exceptionally with the business error; upon `join()`, the caller receives `CompletionException` wrapping `IllegalArgumentException("timeout")`.
 
-Cách tạo future trong ví dụ tránh yếu tố nondeterministic của lịch chạy nhiều thread, nhờ đó thứ tự stdout ổn định. Trong code sản xuất, completion callback có thể chạy trên nhiều luồng tùy API và thời điểm hoàn tất. Vì vậy không được dựa vào thứ tự dòng log giữa các luồng để kết luận thứ tự nghiệp vụ.
+The way futures are constructed avoids thread-scheduling nondeterminism, keeping stdout order stable. In production code, completion callbacks can execute on various threads depending on API and completion timing. Never rely on log line order across threads to infer business ordering.
 
-**Giới hạn chủ ý của ví dụ:** safeLog in ra console khi log lỗi để dễ học và kiểm chứng. Console ở ví dụ là **kênh minh họa**, không phải lời hứa rằng kênh dự phòng luôn hoạt động. Nếu chính System.out cũng lỗi, đoạn này chưa cô lập lỗi đó. Trong hệ thống thực, hãy thiết kế một kênh báo degradation phù hợp hoặc chấp nhận best effort hoàn toàn và xác định phạm vi lỗi được cô lập. around chỉ xử lý RuntimeException từ supplier; checked exception cần một giao diện có throws và chính sách tương ứng.
+**Intentional limitations of the example:** `safeLog` prints to console when logging fails for ease of learning and verification. Console output here is an **illustrative channel**, not a promise that a fallback channel never fails. If `System.out` itself fails, this code does not isolate that failure. In a real system, design an appropriate degradation reporting channel or accept full best effort and clearly state the isolated error scope. `around` handles only `RuntimeException` from `Supplier`; checked exceptions require an interface with `throws` and a matching policy.
 
-## 6. Phân biệt ba chính sách khi hệ thống ghi log hỏng
+## 6. Distinguishing Three Policies When Logging Systems Fail
 
-Không có một chính sách đúng cho tất cả kiểu nhật ký. Hãy phân loại **mục đích của dữ liệu** trước:
+No single policy fits all log types. Classify **the purpose of the data** first:
 
-| Loại ghi nhận | Ví dụ | Chính sách thường phù hợp | Điều cần bảo toàn |
+| Record Type | Examples | Typically Suitable Policy | What Must Be Preserved |
 | --- | --- | --- | --- |
-| Log chẩn đoán best effort | Thời gian gọi, dòng debug, thông tin xử lý | Fail-open, có giới hạn hao phí | Kết quả nghiệp vụ không phụ thuộc sink |
-| Metrics/tracing quan sát | Số lời gọi, latency, span, sự kiện tracing | Thường fail-open; có sampling/backpressure | Không thay return, exception hay completion |
-| Audit bắt buộc | Sự kiện nghiệp vụ cần chứng minh, yêu cầu tuân thủ | Theo yêu cầu nghiệp vụ: lưu bền vững hoặc fail-closed | Không thực thi thay đổi bị cấm nếu thiếu bảo đảm audit |
-| Log vận hành quan trọng | Lỗi cần điều tra, cảnh báo an toàn | Buffer, retry hữu hạn, báo health degraded; có thể nâng mức cảnh báo | Không gây nghẽn vô hạn hoặc vòng lặp lỗi |
-| Nhật ký quyết định nghiệp vụ | Bản ghi làm căn cứ thanh toán/đối soát | Coi là dữ liệu nghiệp vụ với transaction/reconciliation rõ ràng | Tính nhất quán và khôi phục theo hợp đồng |
+| Best-effort diagnostic logs | Call timing, debug lines, execution details | Fail-open, bounded overhead | Business outcome independent of sink |
+| Observational metrics/tracing | Call counts, latency, spans, trace events | Usually fail-open; with sampling/backpressure | Never alter return, exception, or completion |
+| Mandatory audit | Proven business events, compliance requirements | Per business need: durable storage or fail-closed | Never perform prohibited changes without audit guarantee |
+| Critical operational logs | Errors needing investigation, safety alerts | Bounded buffer, finite retries, degraded health flag; may escalate alerts | Never cause unbounded blocks or error loops |
+| Business decision ledgers | Records backing settlement/reconciliation | Treat as business data with clear transactions/reconciliation | Consistency and recovery per contract |
 
-**Fail-open**: khi kênh quan sát thất bại, nghiệp vụ vẫn chạy và trả kết quả theo chính hợp đồng của nó. Cần quy định hệ thống chấp nhận mất log bao nhiêu, cách báo hệ thống mất quan sát, giới hạn queue và tỷ lệ drop.
+**Fail-open**: when the observation channel fails, business logic runs and returns according to its own contract. Specify acceptable log loss, how loss of observability is reported, queue limits, and drop rates.
 
-**Fail-closed**: nếu điều kiện audit là bắt buộc **trước khi thực hiện** một hành động nhạy cảm, có thể từ chối bắt đầu hành động khi chưa thể đảm bảo ghi nhận audit. Đây là một phần của contract nghiệp vụ và có thể phát sinh lỗi rõ ràng như “audit unavailable” theo chính sách được chấp thuận. Không sử dụng fail-closed một cách ngẫu nhiên chỉ vì logger throw sau khi tác dụng phụ đã xảy ra.
+**Fail-closed**: if audit conditions are mandatory **before executing** a sensitive action, refuse to start the action when audit recording cannot be guaranteed. This is part of the business contract and may surface an explicit error such as `"audit unavailable"` under approved policy. Never fail-closed accidentally simply because a logger threw after side effects already occurred.
 
-**Lưu bền vững/audit transaction**: khi nghiệp vụ và audit phải nhất quán, cần thiết kế commit chung trong phạm vi transaction phù hợp hoặc mẫu transactional outbox. Ví dụ cùng lưu thay đổi nghiệp vụ và một sự kiện audit/outbox trong một transaction của cùng kho dữ liệu; sender gửi tiếp sau commit và có cơ chế retry, idempotency, giám sát tồn đọng. Không tự suy diễn rằng hai hệ thống lưu trữ độc lập có thể atomic chỉ nhờ đặt chúng trong around advice.
+**Durable storage / transactional audit**: when business mutations and audits must be consistent, commit them together within an appropriate transaction scope or via the transactional outbox pattern. For instance, persist both the business mutation and an audit/outbox record in one transaction on the same datastore; a relay dispatches downstream post-commit with retries, idempotency, and backlog monitoring. Never assume two independent storage systems become atomic merely by placing them inside around advice.
 
-### Vì sao một lời gọi ghi log sau khi nghiệp vụ chạy không tạo được audit atomic?
+### Why Can't a Log Call After Business Execution Create an Atomic Audit?
 
-Giả sử chuyển tiền thành công rồi ghi audit bị lỗi. Nếu advice ném “audit unavailable” ra caller, tiền vẫn có thể đã chuyển; caller tưởng thao tác thất bại và có thể thực hiện lại. Ngược lại nếu âm thầm bỏ qua audit, yêu cầu tuân thủ có thể bị vi phạm. Giải pháp là ràng buộc đúng tính nguyên tử hoặc khả năng phục hồi của **thao tác ghi sự kiện audit** với **thao tác nghiệp vụ**, không chỉ đổi catch behavior.
+Suppose a money transfer succeeds and then audit logging fails. If advice throws `"audit unavailable"` to the caller, the money may already have transferred; the caller thinks the operation failed and might retry. Conversely, silently skipping the audit may violate compliance rules. The solution is binding the atomicity or recoverability of **writing the audit event** with **the business operation**, not merely changing `catch` behavior.
 
-Một quyết định chính sách hoàn chỉnh cần trả lời:
+A complete policy decision must answer:
 
-1. Loại log nào được phép mất?
-2. Trạng thái logger degraded có làm từ chối thao tác mới không?
-3. Ai được phép retry và có cơ chế idempotency nào?
-4. Nếu lỗi xảy ra *sau commit*, caller sẽ nhận thông tin gì để tránh thực thi lại không an toàn?
-5. Có replay, reconcile hay kiểm tra tồn đọng audit được không?
-6. Các giá trị nào là dữ liệu nhạy cảm và phải được loại bỏ/che khi ghi nhận?
+1. Which log categories are permitted to be lost?
+2. Does a degraded logger state reject new operations?
+3. Who is allowed to retry and what idempotency mechanism exists?
+4. If failure happens *after commit*, what information does the caller receive to avoid unsafe retries?
+5. Are replay, reconciliation, or audit backlog checks available?
+6. Which values are sensitive data that must be stripped/masked when recording?
 
-## 7. Lỗi logger phát sinh ngoài lời gọi đồng bộ
+## 7. Logger Errors Occurring Outside Synchronous Calls
 
-### 7.1. CompletionStage và future
+### 7.1. `CompletionStage` and Futures
 
-Một advice quanh phương thức trả CompletionStage có thể kết thúc trước khi future hoàn tất. Nếu cần ghi log tại lúc hoàn tất, callback của stage cũng có khả năng ném lỗi. Trong Java, whenComplete tạo một **stage phụ thuộc**: lỗi do action của observer ném có thể khiến stage mới thất bại nếu stage gốc thành công.
+Advice around a method returning `CompletionStage` may finish before the future completes. If logging at completion time is needed, the stage callback can also throw. In Java, `whenComplete` creates a **dependent stage**: an error thrown by the observer action can fail the new stage if the upstream stage succeeded.
 
-Mã nguy hiểm:
+Dangerous code:
 
 ~~~java
-// Đoạn minh họa; stage và sink đã có sẵn.
+// Illustrative snippet; stage and sink are already available.
 return stage.whenComplete((value, error) -> {
-    sink.append("operation ended"); // có thể throw
+    sink.append("operation ended"); // may throw
 });
 ~~~
 
-Mã phù hợp với chính sách best effort:
+Code aligned with best-effort policy:
 
 ~~~java
 return stage.whenComplete((value, error) -> {
@@ -353,36 +353,36 @@ return stage.whenComplete((value, error) -> {
 });
 ~~~
 
-Cần hiểu các ràng buộc bổ sung:
+Additional constraints to understand:
 
-- Nếu callback thành công hoặc lỗi đã được helper cô lập, observer không cố tình thay đổi kết quả nguồn.
-- Nếu callback observer ném lỗi nghiêm trọng ngoài phạm vi helper, dependent stage có thể chịu ảnh hưởng; không tuyên bố bất biến tuyệt đối.
-- whenComplete trả stage mới; nếu giữ nguyên identity object là một phần của contract, có thể attach observer bên cạnh rồi trả source gốc, nhưng phải có chính sách riêng với dependent stage tạo ra.
-- Cancellation propagation giữa dependent stage và upstream không nên suy đoán. Cần kiểm tra hành vi theo implementation và contract.
-- Logger có thể chặn thread hoàn tất future. Bảo vệ chống throw chưa giải quyết độ trễ; có thể cần kênh gửi log không chặn với queue hữu hạn.
+- If the callback succeeds or errors are isolated by the helper, the observer does not intentionally alter the source outcome.
+- If the observer callback throws a fatal error outside the helper's scope, the dependent stage may still be affected; never claim absolute invulnerability.
+- `whenComplete` returns a new stage; if preserving object identity is part of the contract, attach the observer alongside and return the original source, while defining a dedicated policy for the created dependent stage.
+- Do not guess cancellation propagation between dependent stages and upstream; verify behavior against the implementation and contract.
+- The logger may block the thread completing the future. Guarding against throws does not solve latency; non-blocking log dispatch with a bounded queue may be needed.
 
-Đặc biệt, một callback thenApply/thenAccept do nghiệp vụ định nghĩa có thể throw; đó là lỗi của nhánh xử lý, không nhất thiết là lỗi của stage trước. Instrumentation phải ghi nhận đúng stage được định nghĩa là outcome chính.
+In particular, business `thenApply`/`thenAccept` callbacks can throw; that is a processing-branch error, not necessarily a failure of the preceding stage. Instrumentation must observe whichever stage the contract defines as the primary outcome.
 
-### 7.2. Callback API và dispatcher
+### 7.2. Callback APIs and Dispatchers
 
-Nếu một API đăng ký callback rồi trả về, advice quanh register không thể thấy lỗi logging phát sinh sau đó khi callback chạy. Để cô lập lỗi logger ở callback, cần đặt helper **bên trong chính callback hoặc wrapper thực thi callback**.
+If an API registers a callback and returns immediately, advice around registration cannot catch logging errors occurring later when the callback runs. To isolate logger errors in callbacks, place the helper **inside the callback itself or a callback execution wrapper**.
 
 ~~~java
-// Đoạn minh họa; delegate và sink là các thành phần đã khai báo.
+// Illustrative snippet; delegate and sink are declared components.
 void onResult(String value) {
     safeLog(sink, "result delivered");
-    delegate.onResult(value); // lỗi của delegate là lỗi riêng của delegate
+    delegate.onResult(value); // delegate errors belong to the delegate
 }
 ~~~
 
-Không được viết catch RuntimeException quanh cả safeLog và delegate rồi nuốt mọi lỗi, vì như vậy có thể nuốt lỗi nghiệp vụ do delegate phát sinh. Nếu callback có phương thức removeListener hoặc sử dụng identity để unsubscribe, cần bảo toàn mapping từ callback gốc sang wrapper. Không gọi callback thêm lần nào chỉ để retry logging.
+Never wrap both `safeLog` and `delegate` in a single `catch (RuntimeException)` that swallows all errors, as that swallows business errors thrown by `delegate`. If the callback supports `removeListener` or relies on identity for unsubscribing, preserve mapping between the original callback and its wrapper. Never invoke the callback again just to retry logging.
 
-### 7.3. Executor và tác vụ chạy nền
+### 7.3. Executors and Background Tasks
 
-Nếu target chỉ gọi execute/submit để đưa một task vào hàng đợi, lời gọi đó có thể thành công dù task sau đó thất bại. Nếu logging được thực thi trong Runnable wrapper, helper bảo vệ logging tại **task execution boundary**:
+If the target merely calls `execute`/`submit` to enqueue a task, that call may succeed even if the task fails later. When logging runs inside a `Runnable` wrapper, the helper protects logging at the **task execution boundary**:
 
 ~~~java
-// Đoạn minh họa; delegate và sink đã được khai báo.
+// Illustrative snippet; delegate and sink are already declared.
 Runnable wrapped = () -> {
     safeLog(sink, "task started");
     try {
@@ -395,20 +395,20 @@ Runnable wrapped = () -> {
 };
 ~~~
 
-Nếu một task chưa bao giờ chạy vì bị hủy trước lúc thực thi, wrapper không quan sát được thời điểm hủy. Nếu cần metrics đầy đủ, gắn thêm hook ở future/task lifecycle. Tránh gọi logging đồng bộ tốn thời gian trên thread quan trọng; nếu logger hết dung lượng queue, quy định rõ drop, backpressure hoặc blocking trong giới hạn.
+If a task never runs because it was cancelled before execution, the wrapper will not observe the cancellation moment. For complete metrics, attach hooks to the future/task lifecycle. Avoid expensive synchronous logging on critical threads; if the logger's queue fills, explicitly specify drop, backpressure, or bounded blocking.
 
-### 7.4. Reactive stream hoặc nguồn sự kiện liên tục
+### 7.4. Reactive Streams or Continuous Event Sources
 
-Với mô hình phát nhiều sự kiện, logging có thể thực hiện tại các tín hiệu subscribe, onNext, onError, onComplete và cancel. Observer log ném exception trong xử lý một phần tử có thể làm pipeline bị dừng hoặc tạo error signal mới tùy mô hình. Phải dùng hook “do/observe” đúng theo hợp đồng của stream và cô lập lỗi logger trong callback quan sát.
+In multi-event models, logging can occur on `subscribe`, `onNext`, `onError`, `onComplete`, and `cancel` signals. A log observer throwing during element handling can terminate the pipeline or inject a new error signal depending on the model. Use stream-contract observation hooks (`do`/`observe`) properly and isolate logger errors inside those observation callbacks.
 
-Không tự subscribe lần nữa chỉ để ghi log, vì có thể kích hoạt thêm công việc hoặc nhân đôi side effect. Với stream có nhiều subscriber, xác định rõ một dòng log đại diện cho **mỗi sự kiện**, **mỗi subscription** hay **toàn bộ nguồn**, tránh nhân đôi hoặc sai metric.
+Never subscribe a second time just to log, as that can trigger extra work or duplicate side effects. For streams with multiple subscribers, specify whether each log line represents **each event**, **each subscription**, or **the entire source**, avoiding duplicate or skewed metrics.
 
-## 8. Xử lý chính exception của nghiệp vụ mà không làm méo thông tin lỗi
+## 8. Handling Business Exceptions Without Distorting Error Information
 
-Nếu advice bắt được lỗi nghiệp vụ, mục tiêu logging thường là thêm ngữ cảnh chẩn đoán mà vẫn cho caller nhận lại lỗi gốc:
+When advice catches a business error, logging's goal is typically to add diagnostic context while letting the caller receive the original error:
 
 ~~~java
-// Minh họa: chỉ log; không thay businessError.
+// Illustration: log only; do not alter businessError.
 try {
     return target.call();
 } catch (RuntimeException businessError) {
@@ -417,23 +417,23 @@ try {
 }
 ~~~
 
-Một số quyết định cần cân nhắc:
+Decisions to weigh:
 
-**Giữ object identity:** Ném lại chính businessError cho phép code caller đang kiểm tra ngoại lệ tham chiếu gốc hoặc đặc tính bổ sung tiếp tục hoạt động. Tạo một ngoại lệ mới chỉ vì logger thất bại sẽ thay contract.
+**Preserve object identity:** rethrowing the exact `businessError` lets caller code checking original exception references or extra properties continue working. Creating a new exception merely because logging failed breaks the contract.
 
-**Giữ cause chain:** Nếu cần phân loại lỗi và log cause, hãy đọc có kiểm soát. Lỗi logging không nên trở thành cause của lỗi nghiệp vụ. Không thay stack trace để “đẹp log”.
+**Preserve the cause chain:** if classifying errors and logging causes, read them safely. Logging failures must never become the cause of a business error. Never rewrite stack traces to "make logs prettier".
 
-**Suppressed exception:** Có thể bổ sung lỗi logging bằng addSuppressed trên businessError khi chính sách cho phép; tuy nhiên hành động này **thay đổi dữ liệu ngoại lệ** và có thể tăng bộ nhớ hay lộ chi tiết vận hành. Với log best effort yêu cầu không đổi kết quả có thể quan sát, không tự động đính loggingFailure vào businessError.
+**Suppressed exceptions:** logging errors could be attached via `addSuppressed` on `businessError` when policy allows; however, doing so **mutates exception data** and can increase memory or leak operational details. For best-effort logs requiring unobservable impact, do not attach `loggingFailure` to `businessError` automatically.
 
-**Checked exception:** Java cho phép phương thức ném checked exception theo khai báo. Around advice phải có chữ ký/giao diện phù hợp và truyền lại chính exception đó. Đừng bọc mọi Exception thành RuntimeException chỉ để viết interceptor gọn hơn.
+**Checked exceptions:** Java allows methods to declare checked exceptions. Around advice must have compatible signatures/interfaces and rethrow those exact exceptions. Never wrap every `Exception` in `RuntimeException` just to write a tidier interceptor.
 
-**Error nghiêm trọng:** Một helper chỉ catch RuntimeException không che VirtualMachineError, ThreadDeath hoặc lỗi JVM khác. Việc cố “bảo đảm không có lỗi ghi log nào thoát ra” bằng catch Throwable không tự làm chương trình an toàn; các lỗi fatal có thể là dấu hiệu runtime không còn khả năng phục hồi. Phạm vi chống lỗi cần được công bố chính xác.
+**Fatal errors:** a helper catching only `RuntimeException` does not hide `VirtualMachineError`, `ThreadDeath`, or other JVM errors. Trying to "guarantee no logging error ever escapes" by catching `Throwable` does not make a program safe; fatal errors may signal an unrecoverable runtime. State fault-tolerance boundaries accurately.
 
-**Độ nhạy dữ liệu:** Một dòng stack trace hoặc toString có thể chứa thông tin cá nhân, mã thông báo hay bí mật. Aspect nên log theo trường đã lọc, tuân theo chính sách ẩn danh/che dữ liệu. Log hỏng không phải lý do dùng fallback kém bảo mật hơn.
+**Data sensitivity:** a stack trace line or `toString()` may contain personal data, tokens, or secrets. Aspects should log filtered fields complying with anonymization/masking policies. A failing logger is never an excuse to fall back to a less secure channel.
 
-## 9. Khi bản thân hệ thống báo lỗi logger lại bị lỗi
+## 9. When the Logger-Failure Reporter Itself Fails
 
-Một anti-pattern nguy hiểm là gọi lại chính logger từ catch loggingFailure:
+A dangerous anti-pattern is calling the same logger inside `catch (RuntimeException loggingFailure)`:
 
 ~~~java
 // Anti-pattern
@@ -444,75 +444,75 @@ try {
 }
 ~~~
 
-Nếu sink vẫn hỏng, exception thứ hai lại thoát và có thể che kết quả nghiệp vụ. Nếu logger nội bộ cũng ghi thông qua chính aspect đang áp dụng, vòng gọi lồng nhau có thể dẫn đến đệ quy vô hạn.
+If the sink is still broken, the second exception escapes and can mask the business outcome. If the internal logger also routes through the same aspect, nested calls can trigger infinite recursion.
 
-Chiến lược thay thế:
+Alternative strategies:
 
-- Ghi nhận trạng thái “logging degraded” bằng một thành phần độc lập, giới hạn tần suất và tránh route qua cùng sink lỗi.
-- Có thể dùng counter trong bộ nhớ cho số lần ghi thất bại, kết hợp health check hoặc cảnh báo nội bộ; xác định rõ xử lý khi bộ đếm/health reporter cũng gặp lỗi.
-- Nếu cần fallback, dùng **kênh khác thật sự** và đảm bảo đường fallback không kích hoạt chính aspect gây sự cố.
-- Dùng cơ chế chống reentrancy có vòng đời rõ, ví dụ trạng thái theo scope của invocation và cleanup đúng ở finally; không sử dụng một cờ global đơn nhất cho nhiều task đồng thời.
-- Giới hạn dung lượng lưu sự cố, tần suất gửi, số lần retry, mức độ backpressure để lỗi logger không khuếch đại thành quá tải hệ thống.
+- Record `"logging degraded"` via an independent component, rate-limited and never routed through the same failing sink.
+- Use an in-memory counter for write failures combined with health checks or internal alerts; specify clearly what happens if the counter/health reporter also fails.
+- If a fallback is needed, use a **genuinely separate channel** and ensure the fallback path does not trigger the problematic aspect.
+- Use a reentrancy guard with an explicit lifecycle, such as per-invocation scoped state cleaned up properly in `finally`; never use a single global flag across concurrent tasks.
+- Bound failure storage, emission rate, retry counts, and backpressure so logger failures never amplify into system overload.
 
-Không nên dùng một logger hỏng để liên tục thông báo chính lỗi hỏng của nó. Mất vài bản ghi chẩn đoán ít nguy hiểm hơn tạo một failure cascade ảnh hưởng trực tiếp nghiệp vụ.
+Never use a broken logger to repeatedly announce its own failure. Losing a few diagnostic records is far less dangerous than triggering a failure cascade that directly harms business operations.
 
-## 10. Đồng bộ, bất đồng bộ và điểm đo chính xác
+## 10. Synchronous, Asynchronous, and Exact Observation Points
 
-AOP cho quan sát chương trình phải xác định **ranh giới** của từng sự kiện:
+Observational AOP must clarify the **boundary** of each event:
 
-| Sự kiện | Có thể ghi ở đâu? | Logger hỏng có thể ảnh hưởng gì nếu không cô lập? |
+| Event | Where Can It Be Logged? | What Can an Unisolated Broken Logger Affect? |
 | --- | --- | --- |
-| Enter invocation | Before/around advice | Chặn target chưa được gọi |
-| Normal return | After-returning/around | Đổi success thành throw |
-| Business throw | After-throwing/around catch | Che business exception |
-| Invocation finally | Finally của advice | Che cả return lẫn throw |
-| Future completion | Completion observer | Làm dependent stage exceptional |
-| Callback execution | Callback wrapper | Làm dispatcher/callback thất bại |
-| Task execution | Runnable/Callable wrapper | Làm task lỗi hoặc thay exception |
-| Stream signal | Subscriber/operator observer | Đổi tiến trình hoặc terminal signal |
+| Enter invocation | Before / around advice | Blocks target before it is even called |
+| Normal return | After-returning / around | Turns success into a thrown exception |
+| Business throw | After-throwing / around catch | Masks the business exception |
+| Invocation finally | Advice `finally` | Masks both normal returns and throws |
+| Future completion | Completion observer | Causes dependent stage to complete exceptionally |
+| Callback execution | Callback wrapper | Fails the dispatcher or callback |
+| Task execution | `Runnable`/`Callable` wrapper | Fails the task or replaces its exception |
+| Stream signal | Subscriber/operator observer | Alters stream progress or terminal signals |
 
-**Một thao tác return thành công không tương đương một công việc async thành công.** Nếu aspect ghi “operation success” ngay khi trả future, log có thể sai ngay cả khi logger hoàn toàn khỏe mạnh. Phân biệt log “invocation returned” với “operation completed successfully”; hook completion được dùng cho trạng thái thứ hai.
+**A normally returning operation is not equivalent to a successful async job.** If an aspect logs `"operation success"` right when returning a future, the log can be wrong even when the logger is completely healthy. Separate `"invocation returned"` from `"operation completed successfully"`; use completion hooks for the latter.
 
-Cũng cần phân biệt **lỗi business**, **lỗi callback xử lý business** và **lỗi logger**. Nếu callback nghiệp vụ throw sau khi xử lý một stage thành công, dependent stage có thể thất bại trong khi stage upstream vẫn thành công. Hãy quan sát outcome của đúng stage mà contract coi là kết quả cuối cùng.
+Also distinguish **business errors**, **business processing callback errors**, and **logger errors**. If a business callback throws after handling a successful upstream stage, the dependent stage may fail even though the upstream stage succeeded. Observe whichever stage the contract defines as the final outcome.
 
-## 11. Logging bất đồng bộ không tự động an toàn
+## 11. Asynchronous Logging Is Not Automatically Safe
 
-Ghi log vào hàng đợi rồi trả nhanh thường giúp giảm chi phí trên đường xử lý nghiệp vụ, nhưng chỉ chuyển lỗi sang một tầng khác:
+Queueing logs and returning quickly reduces overhead on the business path, yet merely shifts failures to another layer:
 
-- Queue có thể đầy; producer bị block, bị reject hoặc log bị drop tùy chính sách.
-- Worker gửi log có thể bị lỗi I/O, lỗi serialization hoặc chết.
-- Khi tiến trình dừng, phần log chưa flush có thể bị mất.
-- Retry quá mạnh khi sink chậm có thể chiếm CPU, bộ nhớ và băng thông.
-- Mỗi event log có thể chứa dữ liệu mutable, bị thay đổi trước khi worker serialize.
+- The queue can fill up; producers block, get rejected, or drop logs depending on policy.
+- Background log workers can hit I/O errors, serialization errors, or crash.
+- On process shutdown, unflushed queued logs can be lost.
+- Aggressive retries when a sink is slow can consume CPU, memory, and bandwidth.
+- Log events may hold mutable data that changes before the worker serializes it.
 
-Với log best effort, nên quy định một ngân sách rõ ràng: queue hữu hạn, chính sách drop/sampling hoặc phương án không chặn, số retry tối đa, cách quan sát tỉ lệ drop và shutdown flush trong giới hạn. Nếu nghiệp vụ không được phép mất audit, thiết kế queue volatile đơn thuần không đáp ứng yêu cầu durability.
+For best-effort logs, establish an explicit budget: bounded queue, drop/sampling or non-blocking policy, max retries, drop-rate observability, and bounded shutdown flush. If the business cannot tolerate losing audits, a volatile in-memory queue alone does not meet durability requirements.
 
-Không đảm bảo “logger không ảnh hưởng business” chỉ bằng try/catch nếu sink có thể block vô thời hạn. Cần cả chính sách latency và backpressure.
+Try/catch alone never guarantees "logging cannot affect business logic" if the sink can block indefinitely. Latency and backpressure policies are required as well.
 
-## 12. Testing: xác minh cả logger hỏng và nghiệp vụ hỏng
+## 12. Testing: Verify Both Broken Logger and Broken Business Logic
 
-Một bài kiểm thử tốt phải tiêm lỗi tại từng điểm logging và kiểm tra **outcome quan sát từ caller**, không chỉ kiểm tra rằng chương trình “không crash”:
+Good tests inject faults at every logging point and assert **outcomes observed by the caller**, not merely that the program "did not crash":
 
-| Tình huống | Kỳ vọng với log best effort |
+| Scenario | Expectation Under Best-Effort Logging |
 | --- | --- |
-| Logger hỏng ở before; target trả giá trị | Target vẫn chạy đúng một lần, caller nhận nguyên giá trị |
-| Logger hỏng sau khi target trả | Caller vẫn nhận giá trị, không bị throw từ logger |
-| Target throw; logger hỏng trong catch | Caller nhận chính lỗi target, cause/identity không bị thay |
-| Target throw; logger hỏng trong finally | Không che lỗi gốc |
-| Target trả null; logger hỏng | Trả đúng null |
-| Future thành công; observer log throw | Stage được trả vẫn có kết quả thành công theo contract |
-| Future exceptional; observer log throw | Lỗi nghiệp vụ không bị che hoặc chuyển thành success |
-| Callback/stream phát nhiều tín hiệu; logger lỗi | Không thêm callback, không chuyển sai terminal signal |
-| Logger bị block/queue đầy | Hành vi phù hợp time budget và overflow policy |
-| Fallback reporter cũng lỗi | Không tạo recursion hoặc failure cascade |
-| Logging yêu cầu audit bắt buộc không sẵn sàng | Hành vi từ chối/hoãn hoặc transaction recovery đúng chính sách đã công bố |
+| Logger fails in before; target returns value | Target still runs exactly once, caller gets original value |
+| Logger fails after target returns | Caller still gets value, no throw from logger |
+| Target throws; logger fails in catch | Caller gets exact target error, cause/identity preserved |
+| Target throws; logger fails in finally | Original error is not masked |
+| Target returns null; logger fails | Exact `null` returned |
+| Future succeeds; log observer throws | Returned stage still resolves successfully per contract |
+| Future fails exceptionally; log observer throws | Business error is not masked or converted to success |
+| Callback/stream emits multiple signals; logger fails | No extra callbacks added, terminal signals unaltered |
+| Logger blocks / queue full | Behavior stays within time budget and overflow policy |
+| Fallback reporter also fails | No recursion or failure cascade |
+| Mandatory audit log unavailable | Rejection/deferral or transaction recovery follows published policy |
 
-### 12.1. Kiểm tra giá trị và tham chiếu ngoại lệ
+### 12.1. Checking Exception Value and Reference
 
-Trong Java có thể kiểm tra:
+In Java you can verify:
 
 ~~~java
-// Minh họa kiểm thử với target và around được thiết lập sẵn.
+// Illustrative test with target and around set up beforehand.
 RuntimeException original = new IllegalArgumentException("bad input");
 
 try {
@@ -527,65 +527,65 @@ try {
 }
 ~~~
 
-Đoạn này là **mảnh kiểm thử minh họa**, cần các biến/method tương ứng từ ứng dụng hoặc từ chương trình ở phần 5. Để test đầy đủ, cũng cần bảo đảm target được gọi đúng một lần và mọi side effect của nó không bị lặp.
+This is an **illustrative test fragment** requiring corresponding variables/methods from the application or Section 5's program. For thorough testing, also verify `target` ran exactly once and none of its side effects repeated.
 
-### 12.2. Kiểm tra lỗi completion và logging callback
+### 12.2. Testing Completion Failures and Callback Logging
 
-Với CompletableFuture, hoàn tất source bằng một exception đã tạo trước; quan sát dependent stage và kiểm tra exception có cause là lỗi gốc, thay vì thông điệp lỗi logger. Đừng chỉ assert advice đồng bộ trả stage thành công; phải quan sát **terminal state**.
+With `CompletableFuture`, complete the source with a pre-created exception; inspect the dependent stage and verify the exception's cause is the original error rather than a logger error message. Do not only assert that synchronous advice returned a stage successfully; observe the **terminal state**.
 
-Với callback/error channel của một API khác, cần tiêm lỗi vào từng callback và kiểm tra dispatch contract cụ thể. Với stream, kiểm tra cả onError/onComplete/cancel và việc không phát thêm tín hiệu. Trường hợp callback thực thi ngay khi đăng ký cũng cần được kiểm chứng.
+For callback/error channels in other APIs, inject faults into each callback and verify the specific dispatch contract. For streams, test `onError`/`onComplete`/`cancel` and verify no extra signals are emitted. Also test cases where callbacks execute synchronously upon registration.
 
-### 12.3. Kiểm tra overload và khả năng quan sát sự cố logger
+### 12.3. Testing Overload and Logger-Failure Visibility
 
-Dùng fake sink có thể chặn, từ chối hoặc ném lỗi theo kịch bản để đo overhead, số event được drop và trạng thái degraded. Không mặc định best effort nghĩa là mọi thất bại đều phải có thêm một dòng log mới; nếu toàn bộ pipeline ghi log đang sập, health signal hoặc counter riêng có thể thực tế hơn.
+Use fake sinks configurable to block, reject, or throw under test scenarios to measure overhead, dropped events, and degraded status. Do not assume best effort means every failure must produce yet another log line; if the entire logging pipeline is down, a health signal or separate counter may be more realistic.
 
-## 13. Quy trình áp dụng tại join point
+## 13. Process for Applying Logging at Join Points
 
-Khi thêm một logging aspect vào hệ thống, có thể làm theo trình tự:
+When adding a logging aspect to a system, follow this sequence:
 
-1. **Phân loại bản ghi:** debug, telemetry, operational, audit bắt buộc hay event dữ liệu nghiệp vụ? Nếu khác độ tin cậy, không gom vào chung một chính sách.
-2. **Xác định join point:** invocation return/throw, completion stage, callback, task execution, subscription lifecycle. Gắn đúng nơi có tín hiệu thực.
-3. **Viết contract bảo toàn outcome:** nêu rõ return value, exception, future completion, cancellation, side effects và time budget phải giữ thế nào.
-4. **Đặt logging trong vùng xử lý lỗi riêng:** khoanh thao tác sink và chuẩn bị dữ liệu event. Không nuốt nhầm lỗi target.
-5. **Thiết kế failure policy:** fail-open, fail-closed ở trước điểm commit, buffered/durable, fallback hoặc degraded mode; ghi rõ quyết định và giới hạn.
-6. **Xem xét reentrancy, context và redaction:** tránh aspect gọi chính mình, quản lý trace context qua callback, lọc thông tin nhạy cảm.
-7. **Tiêm lỗi để kiểm tra:** before, after, catch, finally, completion callback, task wrapper, sink block, queue full, audit store unavailable và khôi phục sau lỗi.
-8. **Theo dõi vận hành:** tỷ lệ mất log, queue depth, thời gian ghi, logger degraded và đối soát audit nếu liên quan.
+1. **Classify records:** debug, telemetry, operational, mandatory audit, or business data event? If reliability tiers differ, never lump them under one policy.
+2. **Identify join points:** invocation return/throw, completion stage, callback, task execution, subscription lifecycle. Attach where the true signal lives.
+3. **Write an outcome-preservation contract:** specify how return values, exceptions, future completions, cancellations, side effects, and time budgets must be preserved.
+4. **Place logging inside its own error-handling boundary:** enclose sink calls and event construction. Never accidentally swallow target errors.
+5. **Design failure policies:** fail-open, pre-commit fail-closed, buffered/durable, fallback, or degraded mode; document decisions and bounds.
+6. **Review reentrancy, context, and redaction:** avoid aspect self-invocation, propagate trace context across callbacks, filter sensitive data.
+7. **Inject faults to verify:** before, after, catch, finally, completion callbacks, task wrappers, sink blocks, full queues, unavailable audit stores, and recovery after failure.
+8. **Monitor in operations:** log drop rates, queue depth, write latency, logger degraded flags, and audit reconciliation where applicable.
 
-### Quy tắc lựa chọn nhanh
+### Quick Selection Rules
 
-- **Chỉ ghi log chẩn đoán** → ưu tiên best effort, không làm đổi outcome nghiệp vụ khi sink ném lỗi thuộc phạm vi đã định.
-- **Log gắn với kết quả bất đồng bộ** → bổ sung hook completion/callback/task/stream phù hợp và cô lập lỗi log tại chính hook đó.
-- **Audit là điều kiện bắt buộc để thao tác được phép diễn ra** → thiết kế bước bảo đảm audit trước hành động hoặc transaction/outbox có bảo đảm; từ chối minh bạch nếu chưa đạt điều kiện.
-- **Không chấp nhận mất dữ liệu nghiệp vụ** → coi record đó là phần của luồng giao dịch nghiệp vụ, không dựa vào một logger best effort.
-- **Yêu cầu latency nghiêm ngặt** → ngoài catch exception còn phải giới hạn thời gian, kích thước queue và backpressure.
+- **Diagnostic logging only** -> prefer best effort, never altering business outcomes when the sink throws within the defined scope.
+- **Logs tied to async outcomes** -> add appropriate completion/callback/task/stream hooks and isolate logger errors inside those hooks.
+- **Audit is a prerequisite for permitting an operation** -> design pre-action audit verification or guaranteed transaction/outbox persistence; fail transparently if unmet.
+- **Zero tolerance for losing business data** -> treat those records as part of the business transaction flow, never relying on a best-effort logger.
+- **Strict latency requirements** -> beyond catching exceptions, bound timeouts, queue capacities, and backpressure.
 
-## 14. Câu hỏi tự đánh giá
+## 14. Self-Assessment Questions
 
-**1. Một phương thức đã ghi dữ liệu thành công, nhưng lệnh ghi log ở finally ném exception. Caller sẽ thấy gì nếu không cô lập lỗi logger?**
+**1. A method persisted data successfully, yet logging in `finally` threw an exception. What will the caller see if logger errors are not isolated?**
 
-Caller có thể thấy exception từ logger, trong khi side effect nghiệp vụ đã xảy ra. Điều này dễ khiến caller retry nhầm và sinh thay đổi trùng lặp. Với best effort, bọc riêng logging để return hoặc business exception được giữ nguyên.
+The caller may see the logger's exception even though business side effects already occurred. This easily causes mistaken retries and duplicate mutations. For best effort, wrap logging separately so normal returns or business exceptions remain intact.
 
-**2. Một target ném IllegalArgumentException, advice cố log lỗi nhưng logger cũng ném IllegalStateException. Ngoại lệ nào phải đến caller trong chính sách best effort?**
+**2. A target throws `IllegalArgumentException`, advice tries to log the failure, and the logger also throws `IllegalStateException`. Which exception must reach the caller under best-effort policy?**
 
-IllegalArgumentException từ target. Advice phải catch lỗi logger ở vùng riêng rồi ném lại **chính business exception**, không thay bằng lỗi logger hoặc fallback.
+`IllegalArgumentException` from the target. Advice must catch the logger failure in an isolated block and rethrow **the exact business exception**, never replacing it with a logger error or fallback.
 
-**3. Future hoàn tất thành công nhưng whenComplete observer ném lỗi logging. Hệ quả có thể là gì?**
+**3. A future completes successfully, yet a `whenComplete` observer throws a logging error. What can happen?**
 
-Stage phụ thuộc do whenComplete tạo ra có thể hoàn tất exceptional dù source thành công. Cần cô lập lỗi logger trong callback observer, đồng thời hiểu rằng attach observer có thể thay đổi identity và một số đặc tính của stage được trả.
+The dependent stage created by `whenComplete` may complete exceptionally even though the source succeeded. Isolate logger errors inside the observer callback, and recognize that attaching an observer can change the identity and some characteristics of the returned stage.
 
-**4. Một thao tác chuyển tiền yêu cầu lưu audit bắt buộc. Có nên cứ bỏ qua khi audit store hỏng không?**
+**4. A money transfer requires mandatory audit storage. Should it simply be skipped when the audit store is down?**
 
-Không nếu hợp đồng bắt buộc lưu audit để thao tác hợp lệ. Cần cơ chế bền vững/transactional hoặc điều kiện từ chối trước hành động với thông báo rõ ràng; không để một log sau side effect ném lỗi tùy tiện vì như vậy có thể khiến caller hiểu nhầm rằng chuyển tiền chưa diễn ra.
+No, if the contract requires audit persistence for the operation to be valid. Use durable/transactional mechanisms or pre-action rejection with clear messaging; never let post-side-effect logging arbitrarily throw and mislead the caller into thinking the transfer did not happen.
 
-**5. Bắt RuntimeException quanh cả target và logger rồi trả fallback có giúp cô lập lỗi logging không?**
+**5. Does catching `RuntimeException` around both target and logger and returning a fallback isolate logger failures?**
 
-Không. Catch đó nuốt cả lỗi target và đổi kết quả nghiệp vụ. Ranh giới bắt lỗi logger phải tách biệt với ranh giới bắt lỗi nghiệp vụ.
+No. That catch swallows target errors too and alters business outcomes. Logger error-handling boundaries must be separate from business error-handling boundaries.
 
-**6. Đã catch exception logger, vì sao vẫn có thể gây sự cố?**
+**6. Even with logger exceptions caught, why can logging still cause incidents?**
 
-Logger có thể block, queue đầy, phát sinh recursion ở fallback, dùng quá nhiều bộ nhớ hoặc làm rò dữ liệu. Chỉ bắt exception chưa đủ; cần chính sách về thời gian, dung lượng, retry, fallback, context và dữ liệu.
+Loggers can block, fill queues, recurse in fallbacks, consume excessive memory, or leak data. Catching exceptions alone is insufficient; policies for timing, capacity, retries, fallbacks, context, and data safety are also required.
 
-## Kết luận kiến thức
+## Conclusion
 
-Logging aspect tốt giúp quan sát rõ hệ thống mà **không vô tình quyết định kết quả nghiệp vụ**. Với log best effort, hãy cô lập những lỗi ghi log có thể xử lý tại chính nơi phát sinh, kể cả before, after, catch, finally và completion/callback; giữ nguyên giá trị trả về, ngoại lệ gốc, trạng thái tương lai và số lần thực hiện tác dụng phụ. Với audit bắt buộc, hãy diễn đạt rõ quy tắc từ chối hoặc lưu bền vững và triển khai ở ranh giới nghiệp vụ phù hợp. Nguyên tắc xuyên suốt là: **mỗi loại bản ghi có một chính sách đáng tin cậy, và lỗi của cơ chế quan sát chỉ được phép ảnh hưởng nghiệp vụ theo chính sách đó**.
+Good logging aspects provide clear system visibility without **accidentally deciding business outcomes**. For best-effort logs, isolate handleable logging failures right where they arise—including before, after, catch, finally, and completion/callback hooks; preserve return values, original exceptions, future states, and side-effect counts. For mandatory audits, express rejection or durable storage rules explicitly and enforce them at the appropriate business boundary. The guiding rule is: **each record type has a reliability contract, and observation failures may affect business execution only as permitted by that policy**.

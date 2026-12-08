@@ -1,22 +1,22 @@
-# Chọn executable và giới hạn bộ nhớ cho trình biên dịch ngoài trong Apache Ant
+# Choosing an Executable and Memory Limits for External Compilers in Apache Ant
 
-Task javac của Apache Ant có thể biên dịch mã nguồn Java ngay trong JVM đang chạy Ant hoặc khởi chạy một tiến trình compiler riêng. Khi cần chọn chính xác bộ JDK dùng để biên dịch, cô lập bộ nhớ compiler hoặc điều chỉnh heap cho dự án lớn, có thể bật fork và chỉ định executable của javac.
+Apache Ant's javac task can compile Java source code right inside the JVM running Ant or launch a separate compiler process. When you need to choose the exact JDK used for compilation, isolate compiler memory, or tune the heap for large projects, you can enable fork and specify the javac executable.
 
-Ba thuộc tính cần phân biệt:
+Three attributes to distinguish:
 
-- fork quyết định compiler có chạy trong tiến trình riêng hay không.
-- executable chỉ định chương trình compiler bên ngoài được gọi khi fork được bật.
-- memoryInitialSize và memoryMaximumSize đặt bộ nhớ ban đầu và giới hạn heap cho JVM chạy compiler được fork.
+- fork determines whether the compiler runs in a separate process.
+- executable specifies the external compiler program invoked when fork is enabled.
+- memoryInitialSize and memoryMaximumSize set the initial memory and heap limit for the JVM running the forked compiler.
 
-Các thuộc tính bộ nhớ này không điều chỉnh heap của chính tiến trình Ant. Hiểu đúng ranh giới đó giúp xử lý lỗi thiếu bộ nhớ ở đúng tiến trình.
+These memory attributes do not adjust the heap of the Ant process itself. Understanding that boundary clearly helps resolve out-of-memory errors in the right process.
 
-## 1. Hai cách Ant gọi trình biên dịch Java
+## 1. Two Ways Ant Invokes the Java Compiler
 
-Task javac cung cấp một giao diện thống nhất để biên dịch mã nguồn. Tùy cấu hình, Ant có thể gọi compiler theo hai cách.
+The javac task provides a unified interface for compiling source code. Depending on configuration, Ant can invoke the compiler in two ways.
 
-### 1.1. Biên dịch trong JVM của Ant
+### 1.1. Compiling in Ant's JVM
 
-Mặc định, fork là false. Ant sử dụng compiler thông qua API trong cùng JVM đang chạy build:
+By default, fork is false. Ant uses the compiler through APIs inside the same JVM running the build:
 
 ~~~xml
 <javac srcdir="src/main/java"
@@ -24,18 +24,18 @@ Mặc định, fork là false. Ant sử dụng compiler thông qua API trong cù
        includeantruntime="false" />
 ~~~
 
-Ở chế độ này:
+In this mode:
 
-- Compiler chạy trong tiến trình Ant.
-- Các thuộc tính executable, memoryInitialSize và memoryMaximumSize không được dùng để khởi chạy một JVM compiler riêng.
-- Bộ nhớ dành cho compiler nằm trong heap của JVM Ant.
-- Việc chọn compiler adapter được điều khiển bởi thuộc tính compiler của task hoặc property build.compiler.
+- The compiler runs inside the Ant process.
+- The executable, memoryInitialSize, and memoryMaximumSize attributes are not used to launch a separate compiler JVM.
+- Memory used by the compiler resides inside Ant's JVM heap.
+- Compiler adapter selection is controlled by the task's compiler attribute or the build.compiler property.
 
-Cách này thuận tiện cho build thông thường vì không phải quản lý thêm một tiến trình ngoài. Tuy nhiên, nếu cần gọi một file javac cụ thể hoặc muốn cấu hình heap riêng cho compiler, chế độ mặc định không đáp ứng được mục tiêu đó.
+This approach is convenient for standard builds because no extra external process needs to be managed. However, if you need to invoke a specific javac binary or configure a dedicated heap for the compiler, the default mode does not meet that requirement.
 
-### 1.2. Biên dịch trong tiến trình riêng
+### 1.2. Compiling in a Separate Process
 
-Đặt fork="true" để Ant khởi chạy compiler ở tiến trình riêng:
+Set fork="true" so Ant launches the compiler in a separate process:
 
 ~~~xml
 <javac srcdir="src/main/java"
@@ -44,28 +44,28 @@ Cách này thuận tiện cho build thông thường vì không phải quản l�
        includeantruntime="false" />
 ~~~
 
-Khi đó, Ant gọi chương trình compiler bên ngoài. Nếu không chỉ định executable, Ant sử dụng lệnh javac theo cơ chế tìm executable của môi trường, thường là thông qua PATH.
+Ant then invokes an external compiler program. If executable is not specified, Ant runs the javac command using the environment's executable lookup mechanism, usually via PATH.
 
-Chế độ fork phù hợp khi:
+Fork mode is appropriate when:
 
-- Cần chọn một JDK cụ thể để biên dịch.
-- Muốn tách heap compiler khỏi heap của Ant.
-- Muốn truyền các tùy chọn JVM dành cho compiler.
-- Cần chạy một compiler executable bên ngoài theo cấu hình của môi trường build.
+- A specific JDK needs to be chosen for compilation.
+- You want to separate the compiler heap from Ant's heap.
+- You want to pass JVM options intended for the compiler.
+- You need to run an external compiler executable configured by the build environment.
 
-Đổi lại, build phải khởi chạy thêm tiến trình. Cần bảo đảm executable tồn tại, có quyền chạy và tương thích với mã nguồn cùng các tùy chọn javac được sử dụng.
+In return, the build must launch an extra process. Ensure the executable exists, has execute permissions, and is compatible with the source code and javac options being used.
 
-## 2. Chọn compiler adapter và chọn executable là hai việc khác nhau
+## 2. Choosing a Compiler Adapter and Choosing an Executable Are Two Different Things
 
-Trong task javac, thuộc tính compiler và executable có mục đích riêng.
+In the javac task, the compiler and executable attributes have distinct purposes.
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| compiler | Chọn adapter mà Ant dùng để giao tiếp với một loại compiler hoặc phiên bản compiler |
-| fork | Chọn chạy compiler trong JVM Ant hay trong tiến trình riêng |
-| executable | Chỉ định đường dẫn tới chương trình compiler bên ngoài khi fork=true |
+| compiler | Selects the adapter Ant uses to communicate with a compiler type or version |
+| fork | Selects whether to run the compiler in Ant's JVM or in a separate process |
+| executable | Specifies the path to the external compiler program when fork=true |
 
-Ví dụ:
+Example:
 
 ~~~xml
 <javac srcdir="src/main/java"
@@ -75,17 +75,17 @@ Ví dụ:
        executable="/opt/jdk-21/bin/javac" />
 ~~~
 
-compiler="modern" chọn compiler adapter của Ant; executable chỉ ra file chương trình thực sự được chạy. Không nên nhầm compiler="..." với đường dẫn đến javac.
+compiler="modern" selects Ant's compiler adapter; executable points to the actual program file to run. Do not confuse compiler="..." with the path to javac.
 
-Nếu dự án cần sử dụng một bản JDK cụ thể, hãy chỉ định executable rõ ràng và kiểm tra phiên bản của file đó. Điều này tránh trường hợp Ant vô tình sử dụng một javac khác trên PATH.
+If the project requires using a specific JDK build, specify executable explicitly and check that file's version. This prevents Ant from accidentally picking up a different javac on PATH.
 
-Tên và các adapter compiler được hỗ trợ có thể thay đổi theo phiên bản Ant. Với các dự án mới dùng javac tiêu chuẩn, adapter mặc định thường là lựa chọn phù hợp; chỉ đặt compiler khi có lý do tương thích cụ thể.
+Supported compiler adapter names and options can vary by Ant version. For new projects using standard javac, the default adapter is usually the appropriate choice; only set compiler when there is a specific compatibility reason.
 
-## 3. Chỉ định executable của javac
+## 3. Specifying the javac Executable
 
-Thuộc tính executable nhận đường dẫn hoặc tên chương trình compiler. Khi dùng đường dẫn tuyệt đối, buildfile xác định rõ bộ JDK cần sử dụng.
+The executable attribute takes a path or compiler program name. Using an absolute path clearly identifies the JDK installation to use in the buildfile.
 
-Ví dụ trên Linux hoặc macOS:
+Example on Linux or macOS:
 
 ~~~xml
 <property name="jdk.home" location="/opt/jdk-21" />
@@ -104,7 +104,7 @@ Ví dụ trên Linux hoặc macOS:
 </target>
 ~~~
 
-Ví dụ trên Windows:
+Example on Windows:
 
 ~~~xml
 <property name="jdk.home"
@@ -124,59 +124,59 @@ Ví dụ trên Windows:
 </target>
 ~~~
 
-Đường dẫn trong ví dụ cần được thay bằng vị trí JDK thực tế trên máy hoặc máy build. Với đường dẫn chứa khoảng trắng, hãy khai báo property bằng location hoặc đặt đường dẫn đúng cách trong cấu hình XML; Ant xử lý thuộc tính này như một đường dẫn chương trình thay vì một chuỗi lệnh shell tự ghép.
+Paths in the examples should be replaced with the actual JDK location on the machine or build server. For paths containing spaces, declare properties with location or specify the path properly in XML; Ant treats this attribute as a program path rather than a manually concatenated shell command string.
 
-### 3.1. Dùng JAVA_HOME làm nguồn cấu hình
+### 3.1. Using JAVA_HOME as a Configuration Source
 
-Có thể lấy vị trí JDK từ biến môi trường JAVA_HOME:
+You can obtain the JDK location from the JAVA_HOME environment variable:
 
 ~~~xml
 <property environment="env" />
 <property name="jdk.home" value="${env.JAVA_HOME}" />
 ~~~
 
-Sau đó đặt executable phù hợp với hệ điều hành. Ví dụ trên Unix-like:
+Then set executable appropriately for the operating system. Example on Unix-like systems:
 
 ~~~xml
 <property name="javac.executable"
           location="${jdk.home}/bin/javac" />
 ~~~
 
-Trên Windows:
+On Windows:
 
 ~~~xml
 <property name="javac.executable"
           location="${jdk.home}/bin/javac.exe" />
 ~~~
 
-Cần bảo đảm JAVA_HOME trỏ đến thư mục JDK có chứa bin/javac. Nếu JAVA_HOME trỏ đến một runtime chỉ có java mà không có compiler, Ant không thể biên dịch bằng executable đó.
+Ensure JAVA_HOME points to a JDK directory containing bin/javac. If JAVA_HOME points to a runtime that only has java without a compiler, Ant cannot compile with that executable.
 
-Không nên mặc định rằng java.home luôn chính là thư mục JDK mong muốn. Giá trị này có thể trỏ đến runtime đang chạy Ant; nếu cần một JDK khác, hãy cấu hình jdk.home riêng.
+Do not assume that java.home is always the desired JDK directory. That value may point to the runtime currently running Ant; if a different JDK is needed, configure jdk.home separately.
 
-### 3.2. Kiểm tra executable
+### 3.2. Verifying the Executable
 
-Trước khi chạy build, có thể kiểm tra chương trình được chỉ định:
+Before running a build, you can verify the specified program:
 
 ~~~bash
 /opt/jdk-21/bin/javac -version
 ~~~
 
-Trên Windows:
+On Windows:
 
 ~~~powershell
 & "C:/Program Files/Java/jdk-21/bin/javac.exe" -version
 ~~~
 
-Lệnh phải chạy thành công và hiển thị phiên bản javac mong muốn. Nếu không chạy được, kiểm tra lại đường dẫn, quyền thực thi, biến môi trường và bản cài JDK.
+The command should succeed and display the expected javac version. If it fails to run, check the path, execute permissions, environment variables, and JDK installation.
 
-## 4. Giới hạn bộ nhớ cho compiler bằng memoryInitialSize và memoryMaximumSize
+## 4. Memory Limits for the Compiler Using memoryInitialSize and memoryMaximumSize
 
-Khi fork="true", task javac hỗ trợ hai thuộc tính để cấu hình heap của JVM chạy compiler:
+When fork="true", the javac task supports two attributes to configure the heap of the JVM running the compiler:
 
-- memoryInitialSize: kích thước heap ban đầu.
-- memoryMaximumSize: giới hạn heap tối đa.
+- memoryInitialSize: initial heap size.
+- memoryMaximumSize: maximum heap limit.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <javac srcdir="src/main/java"
@@ -188,36 +188,36 @@ Ví dụ:
        includeantruntime="false" />
 ~~~
 
-Các giá trị như 256m hoặc 2g biểu diễn dung lượng bộ nhớ. Ant chuyển các thiết lập này thành tùy chọn JVM dành cho tiến trình compiler, tương ứng với -J-Xms và -J-Xmx khi gọi javac.
+Values such as 256m or 2g represent memory capacities. Ant translates these settings into JVM options for the compiler process, corresponding to -J-Xms and -J-Xmx when invoking javac.
 
-Ý nghĩa:
+Meaning:
 
-- Xms là heap ban đầu mà JVM compiler yêu cầu.
-- Xmx là giới hạn heap tối đa JVM compiler được phép sử dụng.
-- memoryInitialSize không phải cam kết rằng compiler sẽ dùng hết dung lượng đó ngay khi khởi động.
-- memoryMaximumSize giới hạn heap, không phải tổng toàn bộ RAM của tiến trình; bộ nhớ native và các vùng ngoài heap vẫn có thể tiêu thụ thêm tài nguyên.
+- Xms is the initial heap requested by the compiler JVM.
+- Xmx is the maximum heap limit the compiler JVM is permitted to use.
+- memoryInitialSize is not a guarantee that the compiler will use that entire amount immediately at startup.
+- memoryMaximumSize limits the heap, not the total RAM of the process; native memory and off-heap regions can still consume additional resources.
 
-Các thuộc tính này chỉ có tác dụng khi compiler được fork. Nếu fork=false, đặt memoryInitialSize hoặc memoryMaximumSize không làm tăng heap của Ant.
+These attributes only take effect when the compiler is forked. If fork=false, setting memoryInitialSize or memoryMaximumSize does not increase Ant's heap.
 
-### 4.1. Chọn mức heap hợp lý
+### 4.1. Choosing Reasonable Heap Sizes
 
-Không có một con số phù hợp cho mọi dự án. Mức heap phụ thuộc số lượng mã nguồn, độ phức tạp của kiểu dữ liệu, annotation processor, plugin compiler và tài nguyên của máy build.
+No single number suits every project. Heap size depends on source volume, type complexity, annotation processors, compiler plugins, and build machine resources.
 
-Một số mức tham khảo để bắt đầu thử nghiệm:
+Some reference starting points for testing:
 
-| Quy mô / đặc điểm build | Heap tối đa tham khảo |
+| Build Scale / Characteristics | Reference Maximum Heap |
 |---|---:|
-| Dự án nhỏ, ít module | 512m |
-| Dự án vừa, nhiều thư viện | 1g |
-| Dự án lớn, nhiều module hoặc annotation processor | 2g hoặc cao hơn nếu máy có đủ RAM |
+| Small project, few modules | 512m |
+| Medium project, many libraries | 1g |
+| Large project, many modules or annotation processors | 2g or higher if the machine has enough RAM |
 
-Đây chỉ là điểm bắt đầu, không phải định mức bắt buộc. Hãy theo dõi mức dùng bộ nhớ và thời gian biên dịch trên môi trường thực tế trước khi tăng heap.
+These are starting points, not mandatory quotas. Monitor memory usage and compilation times in the actual environment before increasing heap.
 
-Nếu đặt memoryMaximumSize quá thấp, compiler có thể kết thúc với lỗi OutOfMemoryError. Nếu đặt quá cao, nhiều tiến trình build đồng thời có thể gây áp lực lên RAM và hệ điều hành.
+If memoryMaximumSize is set too low, the compiler may terminate with OutOfMemoryError. If set too high, multiple concurrent build processes can put pressure on RAM and the operating system.
 
-### 4.2. Chỉ đặt memoryMaximumSize khi cần
+### 4.2. Setting Only memoryMaximumSize When Needed
 
-Có thể chỉ định giới hạn tối đa mà không đặt heap ban đầu:
+You can specify the maximum limit without setting the initial heap:
 
 ~~~xml
 <javac srcdir="src/main/java"
@@ -228,15 +228,15 @@ Có thể chỉ định giới hạn tối đa mà không đặt heap ban đầu
        includeantruntime="false" />
 ~~~
 
-Khi không chỉ định memoryInitialSize, JVM compiler sử dụng mặc định của JVM. Cách này phù hợp khi chỉ muốn giới hạn mức tối đa để tránh compiler chiếm quá nhiều bộ nhớ.
+When memoryInitialSize is unspecified, the compiler JVM uses the JVM default. This is suitable when you only want to cap maximum memory to prevent the compiler from consuming too much.
 
-Nếu cần kiểm soát cả mức ban đầu và tối đa, đặt cả hai. Không nên đặt Xms bằng Xmx một cách máy móc; điều đó khiến JVM yêu cầu heap lớn ngay từ đầu và có thể làm tăng áp lực RAM khi chạy nhiều build đồng thời.
+If you need to control both initial and maximum sizes, set both. Do not mechanically set Xms equal to Xmx; doing so makes the JVM request a large heap upfront and can increase RAM pressure when running multiple builds concurrently.
 
-## 5. Ví dụ hoàn chỉnh: fork javac với executable và heap riêng
+## 5. Complete Example: Forked javac with Executable and Dedicated Heap
 
-Ví dụ dưới đây minh họa một dự án Java sử dụng JDK 21, thư viện trong thư mục lib và compiler chạy ở tiến trình riêng.
+The example below illustrates a Java project using JDK 21, libraries in the lib directory, and the compiler running in a separate process.
 
-Cấu trúc thư mục:
+Directory structure:
 
 ~~~text
 inventory/
@@ -252,7 +252,7 @@ inventory/
     └── classes/
 ~~~
 
-Buildfile trên Linux hoặc macOS:
+Buildfile on Linux or macOS:
 
 ~~~xml
 <project name="inventory" default="compile" basedir=".">
@@ -290,132 +290,131 @@ Buildfile trên Linux hoặc macOS:
 </project>
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 ant clean compile
 ~~~
 
-Ant thực hiện target clean trước, sau đó compile. Task javac khởi chạy executable đã cấu hình, truyền classpath từ các JAR trong lib và cấp giới hạn heap tối đa 2 GB cho JVM compiler.
+Ant executes the clean target first, then compile. The javac task launches the configured executable, passes the classpath from JARs in lib, and assigns a 2 GB maximum heap limit to the compiler JVM.
 
-Đối với Windows, thay jdk.home bằng đường dẫn JDK trên máy và executable bằng bin/javac.exe. Các phần còn lại của buildfile có thể giữ nguyên nếu đường dẫn được khai báo bằng property phù hợp.
+For Windows, replace jdk.home with the JDK path on the machine and executable with bin/javac.exe. The rest of the buildfile can remain unchanged if paths are declared with appropriate properties.
 
-## 6. Phân biệt bộ nhớ compiler và bộ nhớ của Ant
+## 6. Distinguishing Compiler Memory from Ant Memory
 
-Đây là điểm quan trọng khi xử lý OutOfMemoryError.
+This is an important point when troubleshooting OutOfMemoryError.
 
-Khi fork=true, có ít nhất hai tiến trình JVM liên quan:
+When fork=true, at least two JVM processes are involved:
 
 ~~~text
-Máy build
+Build machine
   |
-  +-- JVM chạy Ant
+  +-- JVM running Ant
   |     |
-  |     +-- Đọc build.xml
-  |     +-- Tổ chức task và dependency
-  |     +-- Điều phối compiler
+  |     +-- Reads build.xml
+  |     +-- Orchestrates tasks and dependencies
+  |     +-- Coordinates compiler
   |
-  +-- JVM chạy javac (compiler fork)
+  +-- JVM running javac (forked compiler)
         |
-        +-- Đọc mã nguồn
-        +-- Phân tích và biên dịch
-        +-- Tạo file .class
+        +-- Reads source code
+        +-- Parses and compiles
+        +-- Generates .class files
 ~~~
 
-memoryMaximumSize điều chỉnh heap của JVM chạy compiler. Nó không thay đổi heap của JVM chạy Ant.
+memoryMaximumSize adjusts the heap of the JVM running the compiler. It does not change the heap of the JVM running Ant.
 
-Nếu lỗi xuất hiện trong compiler, ví dụ javac báo OutOfMemoryError khi phân tích mã nguồn hoặc chạy annotation processor, hãy xem xét tăng memoryMaximumSize.
+If the error occurs inside the compiler—for example, javac reports OutOfMemoryError while parsing source code or running annotation processors—consider increasing memoryMaximumSize.
 
-Nếu chính tiến trình Ant hết bộ nhớ khi đọc buildfile, xử lý nhiều resource hoặc thực hiện các task khác, cần điều chỉnh heap của JVM Ant, thường thông qua biến môi trường ANT_OPTS hoặc cách khởi chạy JVM phù hợp. Ví dụ:
+If the Ant process itself runs out of memory while reading buildfile, processing many resources, or running other tasks, adjust Ant's JVM heap, typically via the ANT_OPTS environment variable or appropriate JVM launch options. For example:
 
 ~~~bash
 ANT_OPTS="-Xms256m -Xmx1g" ant compile
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 $env:ANT_OPTS = "-Xms256m -Xmx1g"
 ant compile
 ~~~
 
-ANT_OPTS được dùng khi khởi chạy Ant; các cờ trong đó không thay thế memoryMaximumSize của compiler fork. Ngược lại, memoryMaximumSize cũng không sửa được lỗi thiếu heap của chính Ant.
+ANT_OPTS is used when launching Ant; flags inside it do not replace memoryMaximumSize of the forked compiler. Conversely, memoryMaximumSize does not fix out-of-heap errors in Ant itself.
 
-## 7. Khi nào nên bật fork?
+## 7. When Should Fork Be Enabled?
 
-Bật fork khi có yêu cầu cụ thể:
+Enable fork when there is a specific requirement:
 
-- Cần chọn executable javac ở một JDK riêng.
-- Muốn giới hạn heap compiler độc lập với Ant.
-- Cần cô lập compiler khỏi JVM điều phối build.
-- Muốn kiểm soát rõ phiên bản compiler được gọi trên CI.
+- Need to choose a javac executable from a separate JDK.
+- Want to cap compiler heap independently of Ant.
+- Need to isolate the compiler from the build-orchestrating JVM.
+- Want explicit control over which compiler version is invoked in CI.
 
-Giữ fork=false khi compiler mặc định phù hợp, build không cần chỉ định executable và không có nhu cầu tách bộ nhớ. Chạy trong cùng JVM thường đơn giản hơn và tránh chi phí tạo tiến trình riêng.
+Keep fork=false when the default compiler is suitable, the build does not need to specify an executable, and there is no need to separate memory. Running in the same JVM is usually simpler and avoids the overhead of spawning a separate process.
 
-Việc bật fork không tự động làm compiler nhanh hơn. Quá trình khởi chạy tiến trình có chi phí; hiệu năng thực tế còn phụ thuộc vào số file, dependency, annotation processor, filesystem và khả năng tái sử dụng kết quả của task javac.
+Enabling fork does not automatically make the compiler faster. Spawning a process has overhead; actual performance also depends on file count, dependencies, annotation processors, filesystem, and how well the javac task reuses prior outputs.
 
-## 8. Những lỗi thường gặp và cách xử lý
+## 8. Common Errors and Troubleshooting
 
-### 8.1. executable không được sử dụng
+### 8.1. executable Is Not Used
 
-Nếu đã khai báo executable nhưng fork=false, Ant không khởi chạy executable đó theo cấu hình fork. Hãy đặt fork="true" khi muốn gọi chương trình bên ngoài.
+If executable is declared while fork=false, Ant does not launch that executable in forked mode. Set fork="true" when you want to invoke an external program.
 
-### 8.2. Không tìm thấy javac
+### 8.2. javac Not Found
 
-Kiểm tra:
+Check:
 
-- Đường dẫn executable có đúng tên file và phần mở rộng không?
-- JAVA_HOME hoặc jdk.home có trỏ đến JDK không?
-- Tiến trình chạy Ant có quyền thực thi file không?
-- Đường dẫn có chứa khoảng trắng hoặc ký tự đặc biệt cần xử lý không?
-- Máy CI có cài JDK tương ứng không?
+- Does the executable path have the exact filename and extension?
+- Does JAVA_HOME or jdk.home point to a JDK?
+- Does the Ant process have execute permission on the file?
+- Does the path contain spaces or special characters that need handling?
+- Does the CI machine have the corresponding JDK installed?
 
-Có thể chạy trực tiếp javac -version để xác nhận executable hoạt động.
+You can run javac -version directly to confirm the executable works.
 
-### 8.3. Vẫn thiếu bộ nhớ dù đã tăng memoryMaximumSize
+### 8.3. Still Out of Memory After Increasing memoryMaximumSize
 
-Trước tiên, xác định tiến trình nào báo lỗi. Nếu compiler fork báo OutOfMemoryError, hãy xem giới hạn heap, annotation processor và kích thước dự án. Nếu Ant JVM báo lỗi, điều chỉnh ANT_OPTS hoặc JVM options dùng để chạy Ant.
+First, identify which process reported the error. If the forked compiler reported OutOfMemoryError, inspect the heap limit, annotation processors, and project size. If Ant's JVM reported the error, adjust ANT_OPTS or the JVM options used to run Ant.
 
-Cũng cần bảo đảm máy có đủ RAM. Tăng Xmx lên mức lớn hơn RAM khả dụng có thể làm hệ thống swap hoặc kết thúc tiến trình.
+Also ensure the machine has sufficient RAM. Increasing Xmx above available RAM can cause the system to swap or kill the process.
 
-### 8.4. Đặt memoryMaximumSize nhưng quên fork
+### 8.4. Set memoryMaximumSize but Forgot fork
 
-Hai thuộc tính memoryInitialSize và memoryMaximumSize chỉ dùng cho compiler được fork. Khi fork=false, chúng không thay đổi heap của JVM Ant. Hãy bật fork nếu muốn áp dụng giới hạn riêng cho compiler.
+Both memoryInitialSize and memoryMaximumSize apply only to a forked compiler. When fork=false, they do not change Ant's JVM heap. Enable fork if you want to apply separate limits to the compiler.
 
-### 8.5. Dùng nhầm java thay cho javac
+### 8.5. Mistakenly Using java Instead of javac
 
-Thuộc tính executable của task javac phải trỏ đến chương trình compiler javac, không phải java. Trên JDK thông thường, javac nằm trong thư mục bin cạnh chương trình java.
+The executable attribute of the javac task must point to the javac compiler program, not java. On a typical JDK, javac is located in the bin directory next to java.
 
-### 8.6. Compiler executable khác phiên bản Java chạy ứng dụng
+### 8.6. Compiler Executable Differs from Application Runtime Java Version
 
-JDK dùng để biên dịch có thể khác JDK dùng để chạy Ant hoặc ứng dụng. Hãy ghi rõ JDK được yêu cầu và kiểm tra phiên bản compiler thực tế. Nếu dự án đặt yêu cầu về API hoặc bytecode, cấu hình thêm release hoặc source/target phù hợp với phiên bản Ant và JDK đang dùng.
+The JDK used to compile can differ from the JDK used to run Ant or the application. Document the required JDK clearly and verify the actual compiler version. If the project specifies API or bytecode requirements, also configure release or source/target appropriate for the Ant and JDK versions in use.
 
-### 8.7. Đặt heap quá lớn trên CI
+### 8.7. Setting Heap Too Large on CI
 
-Một pipeline có thể chạy nhiều job song song. Nếu mỗi compiler được cấp 4 GB heap, nhiều tiến trình đồng thời có thể vượt quá RAM máy build. Hãy tính tổng tài nguyên cho tất cả job và chọn giới hạn phù hợp với mức song song thực tế.
+A pipeline may run multiple jobs concurrently. If each compiler is given 4 GB of heap, multiple concurrent processes can exceed the build machine's RAM. Calculate total resources across all jobs and pick limits suited to actual concurrency.
 
-## 9. Thực hành tốt
+## 9. Best Practices
 
-- **Chỉ bật fork khi có nhu cầu.** Không nên thêm tiến trình ngoài nếu compiler mặc định đã đáp ứng dự án.
-- **Chỉ định executable từ cấu hình JDK rõ ràng.** Tránh phụ thuộc vào một javac bất kỳ trong PATH khi CI cần phiên bản xác định.
-- **Dùng property cho đường dẫn JDK.** Tách jdk.home và javac.executable để dễ cấu hình theo môi trường.
-- **Phân biệt compiler và executable.** compiler chọn adapter; executable chọn chương trình bên ngoài.
-- **Đặt giới hạn heap theo số liệu.** Bắt đầu từ mức phù hợp, quan sát log và mức dùng RAM rồi điều chỉnh.
-- **Không nhầm heap compiler với heap Ant.** memoryMaximumSize chỉ dành cho JVM compiler fork; ANT_OPTS điều chỉnh JVM chạy Ant.
-- **Giữ classpath rõ ràng.** Dùng Path có id để compiler nhận đúng thư mục lớp và các JAR cần thiết.
-- **Kiểm tra phiên bản javac thực tế.** Chạy executable với -version khi chẩn đoán môi trường.
-- **Tính đến build song song.** Tổng heap của nhiều compiler fork có thể vượt quá RAM dù từng job riêng lẻ hoạt động tốt.
-- **Ghi rõ yêu cầu môi trường.** Tài liệu build nên chỉ ra JDK tối thiểu, đường dẫn cấu hình và cách chạy trên Windows/Linux/macOS.
+- **Only enable fork when needed.** Do not add an external process if the default compiler already fits the project.
+- **Specify executable from an explicit JDK configuration.** Avoid relying on an arbitrary javac on PATH when CI requires a deterministic version.
+- **Use properties for JDK paths.** Separate jdk.home and javac.executable so they are easy to configure per environment.
+- **Distinguish compiler and executable.** compiler chooses the adapter; executable chooses the external program.
+- **Set heap limits based on measurements.** Start from a reasonable level, observe logs and RAM usage, then adjust.
+- **Do not confuse compiler heap with Ant heap.** memoryMaximumSize applies only to the forked compiler JVM; ANT_OPTS configures the JVM running Ant.
+- **Keep the classpath clear.** Use a Path with an id so the compiler receives the right class directories and required JARs.
+- **Verify the actual javac version.** Run the executable with -version when diagnosing environments.
+- **Account for parallel builds.** Combined heap across multiple forked compilers can exceed RAM even if individual jobs run fine.
+- **Document environment requirements.** Build documentation should specify the minimum JDK, configuration paths, and how to run on Windows/Linux/macOS.
 
-## 10. Kết luận
+## 10. Conclusion
 
-Trong Apache Ant, fork="true" yêu cầu task javac chạy compiler ở tiến trình riêng. Khi đó, executable chọn chương trình javac cụ thể, còn memoryInitialSize và memoryMaximumSize cấu hình heap ban đầu và tối đa cho JVM compiler. Các thuộc tính này không điều chỉnh bộ nhớ của JVM chạy Ant.
+In Apache Ant, fork="true" instructs the javac task to run the compiler in a separate process. In that mode, executable selects the specific javac program, while memoryInitialSize and memoryMaximumSize configure the initial and maximum heap for the compiler JVM. These attributes do not adjust the memory of the JVM running Ant.
 
-Hãy chọn fork khi cần kiểm soát JDK hoặc tách bộ nhớ compiler. Đặt executable trỏ đúng đến javac trong JDK, chọn heap theo kích thước dự án và tài nguyên máy, đồng thời phân biệt lỗi thiếu bộ nhớ của compiler với lỗi thiếu bộ nhớ của Ant. Cấu hình rõ ràng giúp build ổn định và dễ tái hiện giữa máy lập trình viên và CI.
+Choose fork when you need JDK control or separate compiler memory. Point executable directly to javac inside the JDK, choose heap sizes based on project size and machine resources, and distinguish compiler out-of-memory errors from Ant out-of-memory errors. Clear configuration keeps builds stable and reproducible between developer machines and CI.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Ant Javac Task](https://ant.apache.org/manual/Tasks/javac.html)
 - [Apache Ant Running Ant](https://ant.apache.org/manual/running.html)
 - [Java Compiler javac — Command Reference](https://docs.oracle.com/en/java/javase/21/docs/specs/man/javac.html)
-

@@ -1,426 +1,426 @@
-# Phân biệt điều đã biết, giả định và điều cần khám phá
+# Distinguishing Knowns, Assumptions, and Unknowns to Explore
 
-Trong phát triển phần mềm, nhóm thường phải quyết định trước khi có đầy đủ thông tin: người dùng có thực sự cần tính năng này không, giải pháp kỹ thuật có đáp ứng tải không, hay thời gian chờ kiểm thử có phải nguyên nhân khiến phát hành chậm? Nếu mọi nhận định đều được trình bày như sự thật, nhóm dễ xây sai sản phẩm hoặc lập kế hoạch dựa trên niềm tin chưa kiểm chứng.
+In software development, teams often have to make decisions before having complete information: do users really need this feature, can the technical solution handle the load, or is testing wait time the cause of slow releases? If every claim is presented as fact, the team easily builds the wrong product or plans based on untested beliefs.
 
-Bài học này thuộc chương **Tư duy thực nghiệm** của module **AGILE_DEVELOPMENT**. Tư duy Agile hướng đến việc giao giá trị tăng dần, lấy phản hồi sớm và cải tiến liên tục. Để làm được điều đó, nhóm cần phân biệt rạch ròi giữa **điều đã biết dựa trên bằng chứng**, **giả định đang dùng để ra quyết định** và **điều chưa biết cần khám phá**. Sự phân biệt này giúp biến bất định thành những câu hỏi có thể kiểm tra bằng cách làm nhỏ, quan sát kết quả và cập nhật quyết định.
+This lesson belongs to the **Empirical Mindset** chapter of the **AGILE_DEVELOPMENT** module. Agile thinking aims at delivering value incrementally, gathering early feedback, and continuously improving. To do that, the team needs to clearly distinguish between **what is known based on evidence**, **assumptions currently used to make decisions**, and **unknowns that need exploration**. This distinction helps turn uncertainty into testable questions by working in small batches, observing results, and updating decisions.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân loại một phát biểu thành điều đã biết, giả định hoặc điều cần khám phá, đồng thời chỉ ra bằng chứng còn thiếu.
-- Phân biệt **quan sát**, **diễn giải**, **giả thuyết** và **quyết định**; không biến một phản hồi đơn lẻ thành kết luận chắc chắn.
-- Ghi rõ mức độ tin cậy, phạm vi áp dụng và thời điểm của những điều nhóm cho là đã biết.
-- Chuyển một giả định quan trọng thành câu hỏi kiểm chứng, lựa chọn phương pháp khám phá phù hợp và đặt tiêu chí đánh giá trước khi thực hiện.
-- Đưa kết quả học được vào backlog, user story, kế hoạch Sprint hoặc luồng công việc mà không đánh đồng “đã làm xong” với “đã tạo ra giá trị”.
+- Classify a statement as a known, an assumption, or an unknown to explore, while identifying missing evidence.
+- Distinguish **observation**, **interpretation**, **hypothesis**, and **decision**; avoid turning a single piece of feedback into a firm conclusion.
+- Specify the confidence level, applicable scope, and timestamp of what the team considers known.
+- Turn a critical assumption into a testable question, choose an appropriate discovery method, and set evaluation criteria before execution.
+- Incorporate what was learned into the backlog, user stories, Sprint plan, or workflow without equating “done building” with “value delivered”.
 
-## 2. Ba loại tri thức cần tách biệt
+## 2. Three Categories of Knowledge to Separate
 
-Giả sử nhóm xây dựng nền tảng học trực tuyến và nhận yêu cầu: “Thêm tính năng nhắc học để học viên quay lại nhiều hơn”. Hãy xem ba cách phát biểu:
+Suppose a team builds an online learning platform and receives a request: “Add a study reminder feature so learners return more often.” Consider three ways of stating this:
 
-1. “Trong 30 ngày vừa qua, 28% học viên mới quay lại mở bài học trong vòng bảy ngày sau bài đầu tiên.” Đây **có thể là điều đã biết**, nếu số liệu được kiểm tra, định nghĩa rõ đối tượng và khoảng thời gian.
-2. “Học viên không quay lại vì quên mất khóa học.” Đây là **giả định về nguyên nhân**, chưa được xác nhận chỉ bằng tỷ lệ quay lại thấp.
-3. “Lý do chính khiến học viên bỏ dở là gì và lời nhắc có làm thay đổi hành vi hay không?” Đây là **điều cần khám phá**.
+1. “In the past 30 days, 28% of new learners returned to open a lesson within seven days after their first lesson.” This **can be a known fact**, if the figures are verified and the target group and time window are clearly defined.
+2. “Learners do not return because they forget about the course.” This is an **assumption about the cause**, not confirmed solely by a low return rate.
+3. “What is the main reason learners drop off, and do reminders change their behavior?” This is an **unknown to explore**.
 
-| Loại | Bản chất | Câu hỏi kiểm tra | Cách xử lý |
+| Category | Nature | Check Questions | How to Handle |
 | --- | --- | --- | --- |
-| **Điều đã biết (known / evidence-backed)** | Một thông tin hoặc kết luận có căn cứ đủ tin cậy **trong phạm vi đã nêu** | Bằng chứng đến từ đâu? Đo lúc nào? Áp dụng cho ai? Có thể kiểm tra lại không? | Ghi nguồn, định nghĩa, giới hạn và thời điểm; sử dụng làm đầu vào cho quyết định |
-| **Giả định (assumption)** | Điều nhóm đang tạm coi là đúng, dù chưa có bằng chứng đủ mạnh để dựa vào một cách chắc chắn | Chúng ta đang tin điều gì? Nếu sai, hậu quả ra sao? Có thể bác bỏ không? | Phát biểu rõ ràng, đánh giá rủi ro, lập giả thuyết để kiểm chứng khi cần |
-| **Điều cần khám phá (unknown / question)** | Khoảng trống hiểu biết, mâu thuẫn dữ liệu hoặc câu hỏi chưa có câu trả lời đạt yêu cầu | Chính xác chúng ta cần biết điều gì để đưa ra quyết định nào? | Chọn cách học phù hợp, người phụ trách, thời điểm và tiêu chí dừng khám phá |
+| **Known (evidence-backed)** | Information or a conclusion with sufficiently reliable grounds **within the stated scope** | Where did the evidence come from? When was it measured? Who does it apply to? Can it be re-verified? | Record source, definition, limitations, and timestamp; use as input for decisions |
+| **Assumption** | Something the team temporarily treats as true, even without strong enough evidence to rely on with certainty | What are we believing? If wrong, what are the consequences? Can it be disproven? | State explicitly, assess risk, formulate a hypothesis to test when needed |
+| **Unknown / Question** | Knowledge gap, conflicting data, or an unanswered question lacking an adequate answer | What exactly do we need to know in order to make which decision? | Choose an appropriate learning method, owner, timing, and stopping criteria for discovery |
 
-**Điều đã biết không đồng nghĩa chân lý vĩnh viễn.** Một đo lường đúng trong tháng trước có thể không đại diện cho tháng sau; một phát biểu đúng với người học trên điện thoại có thể không đúng với người học trên máy tính. “Đã biết” luôn nên đi kèm **nguồn, thời gian, phạm vi và mức độ tin cậy**.
+**Known does not mean eternal truth.** A measurement accurate last month may not represent next month; a statement true for mobile learners may not hold for desktop learners. “Known” should always be accompanied by **source, time, scope, and confidence level**.
 
-**Giả định không đồng nghĩa sai lầm.** Mọi thiết kế và kế hoạch đều cần những giả định tạm thời. Vấn đề xuất hiện khi nhóm quên rằng đó là giả định, đặc biệt khi chi phí sai cao.
+**An assumption does not mean a mistake.** Every design and plan requires temporary assumptions. Problems arise when the team forgets they are assumptions, especially when the cost of being wrong is high.
 
-**Điều cần khám phá không chỉ là câu hỏi chung chung.** Câu hỏi “Sản phẩm có tốt không?” khó dẫn đến hành động. Câu hỏi “Với học viên mới học bài đầu, điểm nào khiến họ không tiếp tục trong vòng bảy ngày?” đã khoanh được người dùng, hành vi và khoảng thời gian.
+**An unknown to explore is not just a vague question.** A question like “Is the product good?” rarely leads to action. A question like “For new learners who completed their first lesson, what prevents them from continuing within seven days?” narrows down the user, behavior, and time window.
 
-### Ba loại này có thể thay đổi qua thời gian
+### These Three Categories Can Change Over Time
 
 ~~~mermaid
 flowchart TD
-    A["Phát biểu ban đầu"] --> B{"Đủ bằng chứng tin cậy<br/>cho phạm vi ra quyết định?"}
-    B -->|Có| C["Điều đã biết<br/>ghi nguồn và giới hạn"]
-    B -->|Chưa| D{"Đang mặc nhiên<br/>coi là đúng?"}
-    D -->|Có| E["Giả định<br/>nêu rõ rủi ro nếu sai"]
-    D -->|Chưa| F["Điều cần khám phá<br/>biến thành câu hỏi"]
-    E --> G["Thiết kế cách kiểm chứng"]
+    A["Initial statement"] --> B{"Sufficient reliable evidence<br/>for the decision scope?"}
+    B -->|Yes| C["Known<br/>record source and limitations"]
+    B -->|Not yet| D{"Implicitly treated<br/>as true?"}
+    D -->|Yes| E["Assumption<br/>state risk if wrong"]
+    D -->|No| F["Unknown to explore<br/>turn into a question"]
+    E --> G["Design verification method"]
     F --> G
-    G --> H["Thu thập quan sát và dữ liệu"]
-    H --> I["Đánh giá bằng chứng, giới hạn<br/>và tác động đến quyết định"]
+    G --> H["Collect observations and data"]
+    H --> I["Evaluate evidence, limitations,<br/>and decision impact"]
     I --> C
     I --> E
     I --> F
-    C --> J["Bối cảnh thay đổi hoặc<br/>bằng chứng mới mâu thuẫn"]
+    C --> J["Context changes or<br/>new conflicting evidence"]
     J --> F
 ~~~
 
-Sơ đồ là cách suy nghĩ thực hành, không phải một quy trình bắt buộc. Một giả thuyết có thể bị bác bỏ, được ủng hộ một phần hoặc vẫn chưa rõ sau thử nghiệm. Khi đó, nhóm phải giữ đúng mức độ chắc chắn thay vì ép kết quả thành “đúng/sai” tuyệt đối.
+The diagram is a practical way of thinking, not a rigid process. A hypothesis may be disproven, partially supported, or remain inconclusive after testing. In such cases, the team must preserve the true level of certainty rather than forcing results into an absolute “true/false.”
 
-## 3. Phân biệt quan sát, diễn giải, giả thuyết và quyết định
+## 3. Distinguishing Observation, Interpretation, Hypothesis, and Decision
 
-Một lỗi tư duy phổ biến là đi thẳng từ điều vừa quan sát sang kết luận về nguyên nhân. Bốn tầng sau giúp ngắt bước nhảy đó:
+A common thinking trap is jumping straight from an observation to a conclusion about the cause. The following four layers help break that leap:
 
-| Tầng | Ví dụ trong sản phẩm học trực tuyến | Nhận xét |
+| Layer | Example in an Online Learning Product | Note |
 | --- | --- | --- |
-| **Quan sát / dữ kiện thô** | “Trong phiên nghiên cứu, 6/8 người tham gia không nhìn thấy nút ‘Học tiếp’ trong 20 giây đầu.” | Đây là điều **quan sát được ở tám người tham gia**; chưa đại diện cho toàn bộ học viên |
-| **Diễn giải** | “Vị trí nút có thể khó thấy.” | Cách giải thích hợp lý nhưng chưa phải kết luận chắc chắn |
-| **Giả thuyết có thể kiểm tra** | “Đưa nút ‘Học tiếp’ lên vùng dễ thấy sẽ giúp học viên mới tìm đúng bài nhanh hơn.” | Có đối tượng, thay đổi và tác động mong đợi để kiểm chứng |
-| **Quyết định** | “Thử hai cách bố trí với một nhóm người dùng, đo tỷ lệ hoàn thành nhiệm vụ trước khi triển khai rộng.” | Hành động dựa trên mức độ hiểu biết hiện có, có cơ chế học tiếp |
+| **Observation / raw fact** | “In the research session, 6 out of 8 participants did not see the ‘Continue Learning’ button in the first 20 seconds.” | This is what was **observed in eight participants**; it does not yet represent all learners |
+| **Interpretation** | “The button placement may be hard to notice.” | A plausible explanation, not yet a confirmed conclusion |
+| **Testable hypothesis** | “Moving the ‘Continue Learning’ button to a more prominent area will help new learners find the right lesson faster.” | Specifies target users, change, and expected impact to test |
+| **Decision** | “Test two layouts with a group of users and measure task completion rate before broad rollout.” | Action based on current knowledge, with a mechanism to keep learning |
 
-Câu “Sáu trong tám người không thấy nút” và câu “75% học viên không thấy nút” **không tương đương**. Câu thứ nhất mô tả chính xác mẫu quan sát nhỏ; câu thứ hai suy rộng sang quần thể mà mẫu chưa đủ đại diện.
+The statement “Six out of eight people did not see the button” and “75% of learners do not see the button” are **not equivalent**. The first accurately describes a small observed sample; the second generalizes to a population without a sufficiently representative sample.
 
-Tương tự:
+Similarly:
 
-- **Sự kiện:** Một khách hàng nói “Tôi cần xuất báo cáo PDF”. **Diễn giải chưa kiểm chứng:** “Mọi khách hàng cần tính năng xuất PDF”.
-- **Sự kiện:** Một lỗi xuất hiện sau khi triển khai. **Giả định:** “Bản triển khai mới chắc chắn gây lỗi”. Cần điều tra tương quan thời gian, bản thay đổi, nhật ký và điều kiện tái hiện.
-- **Sự kiện:** Sprint trước hoàn thành ít mục backlog. **Giả định:** “Nhóm làm việc kém hiệu quả”. Có thể tồn tại nhiều nguyên nhân: đầu việc quá lớn, phụ thuộc bên ngoài, định nghĩa Done chưa rõ hoặc chất lượng kỹ thuật giảm.
+- **Fact:** A customer says “I need to export a PDF report.” **Unverified interpretation:** “All customers need a PDF export feature.”
+- **Fact:** A bug appears after deployment. **Assumption:** “The new deployment definitely caused the bug.” Need to investigate timing correlation, the changeset, logs, and reproduction conditions.
+- **Fact:** The previous Sprint completed fewer backlog items. **Assumption:** “The team performed poorly.” Multiple causes may exist: items were too large, external dependencies, unclear Definition of Done, or declining technical quality.
 
-Một thói quen hữu ích trong họp là hỏi: **“Đâu là bằng chứng, đâu là cách chúng ta đang diễn giải và điều gì có thể khiến chúng ta đổi ý?”**
+A helpful habit in meetings is to ask: **“What is the evidence, what is our interpretation, and what would change our minds?”**
 
-## 4. Điều đã biết cần có nguồn, phạm vi và hạn sử dụng
+## 4. Knowns Need Source, Scope, and Expiration
 
-Khi ghi điều đã biết, tránh câu khẳng định trống như “Hệ thống chịu được 5.000 người dùng” hoặc “Khách hàng thích giao diện mới”. Một phát biểu đáng tin cậy tối thiểu nên chỉ ra:
+When recording knowns, avoid bare claims like “The system handles 5,000 users” or “Customers like the new interface.” A reliable statement should at minimum indicate:
 
-1. **Nội dung:** cụ thể điều gì được quan sát hoặc kiểm chứng.
-2. **Nguồn:** sự kiện trong hệ thống, báo cáo đo lường, nghiên cứu người dùng, thử tải hay tài liệu kỹ thuật được xác minh.
-3. **Phạm vi:** loại người dùng, thiết bị, môi trường, phiên bản, khu vực và điều kiện áp dụng.
-4. **Thời điểm:** bằng chứng được tạo ra khi nào và còn phù hợp không.
-5. **Giới hạn:** dữ liệu thiếu, sai số, độ lệch chọn mẫu hoặc tác động chưa đo.
+1. **Content:** specifically what was observed or verified.
+2. **Source:** system events, analytics reports, user research, load tests, or verified technical documentation.
+3. **Scope:** user type, device, environment, version, region, and applicable conditions.
+4. **Timestamp:** when the evidence was produced and whether it is still relevant.
+5. **Limitations:** missing data, margin of error, sampling bias, or unmeasured effects.
 
-Ví dụ tốt:
+Good example:
 
-> “Trong bản thử tải ngày 10/11, môi trường staging với cấu hình X xử lý 500 yêu cầu đồng thời trong 15 phút, thời gian phản hồi p95 là 420 ms và tỷ lệ lỗi là 0,2%. Kết quả chưa chứng minh hệ thống production chịu được tải tương tự.”
+> “In the load test on 10/11, the staging environment with configuration X handled 500 concurrent requests for 15 minutes, with p95 response time of 420 ms and an error rate of 0.2%. These results do not prove that production can handle the same load.”
 
-Phát biểu trên có giá trị hơn nhiều so với “Hệ thống đủ nhanh” vì nhóm biết điều gì đã đo và điều gì **chưa** được chứng minh. Các con số chỉ là minh họa giả định của một tình huống học tập.
+The statement above is far more valuable than “The system is fast enough” because the team knows what was measured and what has **not** been proven. The numbers are solely illustrative values for a learning scenario.
 
-### Mức độ tin cậy là một chiều khác
+### Confidence Level Is Another Dimension
 
-Có thể bổ sung thang nhận định nội bộ:
+An internal rating scale can be added:
 
-| Mức độ | Ví dụ | Cách dùng |
+| Level | Example | How to Use |
 | --- | --- | --- |
-| **Cao trong phạm vi rõ ràng** | Kết quả kiểm thử tự động được lặp lại, kèm mã nguồn/phiên bản và điều kiện chạy | Dùng để quyết định trong phạm vi đã thử; vẫn theo dõi khi hệ thống đổi |
-| **Trung bình** | Dữ liệu hành vi đủ thời gian nhưng phân khúc người dùng còn thiếu | Tạm dùng để ưu tiên, tránh kết luận vượt phạm vi |
-| **Thấp** | Một cuộc phỏng vấn, ý kiến cá nhân hoặc dữ liệu không có định nghĩa nhất quán | Ghi như tín hiệu, tạo câu hỏi và kiểm chứng thêm trước quyết định lớn |
+| **High within clear scope** | Repeatable automated test results, with source code/version and execution conditions | Use for decisions within the tested scope; continue monitoring when the system changes |
+| **Medium** | Behavioral data over an adequate period, though user segmentation is incomplete | Use provisionally for prioritization; avoid conclusions beyond scope |
+| **Low** | A single interview, personal opinion, or data without consistent definitions | Log as a signal, generate questions, and verify further before major decisions |
 
-Thang này chỉ là **quy ước giao tiếp**. Không có phép biến “tin cậy cao” thành “đúng 100%”. Đồng thời không nên đòi một mức chắc chắn như nhau cho mọi quyết định: đổi nhãn một nút có thể cần ít bằng chứng hơn thay toàn bộ cơ sở dữ liệu.
+This scale is simply a **communication convention**. There is no magic formula turning “high confidence” into “100% true.” At the same time, not every decision requires the same certainty: renaming a button label requires less evidence than replacing an entire database.
 
-## 5. Nhận diện các dạng giả định trong sản phẩm và quy trình
+## 5. Identifying Types of Assumptions in Product and Process
 
-Một backlog có thể chứa nhiều **giả định ngầm** hơn số câu hỏi được viết ra. Dùng bảng dưới để rà soát trước khi đầu tư lớn:
+A backlog often contains more **hidden assumptions** than written questions. Use the table below to review before making large investments:
 
-| Nhóm giả định | Câu nói thường gặp | Rủi ro nếu sai | Điều cần xác minh |
+| Assumption Category | Common Statement | Risk if Wrong | What to Verify |
 | --- | --- | --- | --- |
-| **Nhu cầu / giá trị** | “Học viên muốn được nhắc qua email.” | Làm tính năng mà ít người cần hoặc gây phiền | Có vấn đề thực, ai gặp, tần suất và mức ảnh hưởng ra sao? |
-| **Khả năng sử dụng** | “Người dùng sẽ hiểu biểu tượng này.” | Tính năng đúng nhưng khó dùng | Người dùng có tìm, hiểu và hoàn thành nhiệm vụ không? |
-| **Khả thi kỹ thuật** | “Dịch vụ hiện tại lưu tiến độ ổn định khi mạng chập chờn.” | Lỗi mất dữ liệu, phát sinh chi phí sửa | Kiểm thử tình huống ngoại lệ, đồng bộ và phục hồi |
-| **Hiệu quả kinh doanh / vận hành** | “Cách này không làm tăng chi phí hỗ trợ.” | Tăng chi phí, giảm tính bền vững | Chi phí gửi thông báo, vận hành, hỗ trợ và lợi ích đo được |
-| **Chất lượng và an toàn** | “Không có dữ liệu cá nhân nhạy cảm trong sự kiện đo này.” | Thu thập hoặc xử lý dữ liệu vượt mục đích | Kiểm tra trường dữ liệu, quyền truy cập, lưu giữ và các yêu cầu áp dụng |
-| **Phối hợp và kế hoạch** | “Nhóm đối tác sẽ cấp API tuần sau.” | Sprint Goal hoặc phát hành phụ thuộc điều ngoài tầm kiểm soát | Có cam kết và bản mẫu tích hợp có thể kiểm tra chưa? |
-| **Đo lường** | “Sự kiện ‘lesson_completed’ luôn phản ánh việc học viên thực sự học xong.” | Quyết định dựa trên số đo sai | Xem lại điểm bắn sự kiện, trường hợp phát lặp và điều kiện tính |
+| **Desirability / Value** | “Learners want email reminders.” | Building a feature few need or that annoys users | Is there a real problem, who has it, how often, and with what impact? |
+| **Usability** | “Users will understand this icon.” | Feature works as built but is hard to use | Can users find, understand, and complete the task? |
+| **Technical Feasibility** | “The current service saves progress reliably on unstable networks.” | Data loss bugs, rework costs | Test edge cases, synchronization, and recovery |
+| **Business / Operational Viability** | “This approach won’t increase support costs.” | Higher costs, reduced sustainability | Notification sending costs, operations, support, and measurable benefits |
+| **Quality and Safety** | “There is no sensitive personal data in this tracking event.” | Collecting or processing data beyond intended purpose | Audit data fields, access permissions, retention, and applicable requirements |
+| **Coordination and Planning** | “The partner team will deliver the API next week.” | Sprint Goal or release depends on things outside team control | Is there a commitment and a testable integration stub? |
+| **Measurement** | “The ‘lesson_completed’ event always reflects that the learner actually finished the lesson.” | Decisions based on flawed metrics | Review event firing points, duplicate firing cases, and calculation rules |
 
-Có những giả định **nền tảng**: nếu sai, toàn bộ hướng giải pháp cần đổi. Có những giả định **chi tiết**: nếu sai, nhóm chỉ cần chỉnh sửa nhỏ. Nhóm nên tìm giả định nền tảng trước, nhất là những điều kết hợp **bất định cao và hậu quả lớn**.
+There are **foundational** assumptions: if wrong, the entire solution direction must change. There are **detail** assumptions: if wrong, the team only needs minor adjustments. The team should surface foundational assumptions first, especially those combining **high uncertainty and high impact**.
 
-### Từ giả định chung chung sang giả thuyết kiểm tra được
+### Turning a Vague Assumption into a Testable Hypothesis
 
-Giả định mơ hồ: “Học viên thích lời nhắc”.
+Vague assumption: “Learners like reminders.”
 
-Giả thuyết cụ thể hơn:
+More concrete hypothesis:
 
-> “Đối với học viên mới đã hoàn thành bài đầu nhưng chưa quay lại sau ba ngày, gửi **một lời nhắc có liên kết trở lại đúng bài** sẽ làm tăng tỷ lệ quay lại học trong bảy ngày so với nhóm không nhận lời nhắc, mà không làm tỷ lệ hủy nhận thông báo vượt ngưỡng chấp nhận.”
+> “For new learners who completed the first lesson but have not returned after three days, sending **one reminder linking directly back to the lesson** will increase the seven-day return rate compared to a group receiving no reminder, without causing the notification opt-out rate to exceed an acceptable threshold.”
 
-Để sử dụng trong thử nghiệm, nhóm phải xác định thêm: người dùng nào được đưa vào, “quay lại học” đo bằng sự kiện nào, khoảng thời gian, cỡ mẫu khả thi, mức tăng nào đủ đáng để triển khai, ngưỡng tác động phụ và cách đánh giá sự khác biệt. Không cần biến mọi cuộc thảo luận thành nghiên cứu thống kê, nhưng quyết định lớn cần tiêu chí rõ từ trước.
+To use this in an experiment, the team must further specify: which users are included, which event measures “returning to learn,” the time window, feasible sample size, what lift is worthwhile to roll out, side-effect thresholds, and how differences will be evaluated. Not every discussion needs to become a statistical study, but major decisions need clear criteria defined upfront.
 
-Một giả thuyết tốt **có thể sai**. Câu “Một số người chắc chắn sẽ thích” gần như không thể bác bỏ và ít giúp ra quyết định.
+A good hypothesis **can be wrong**. A statement like “Some people will definitely like it” is nearly impossible to disprove and offers little help in decision-making.
 
-## 6. Từ điều chưa biết đến câu hỏi khám phá có ích
+## 6. From Unknowns to Useful Discovery Questions
 
-“Chúng ta chưa biết” chưa đủ để bắt đầu tìm hiểu. Câu hỏi nên gắn với **quyết định sắp phải đưa ra**.
+“We don’t know” is not enough to start investigating. Questions should tie directly to an **upcoming decision**.
 
-| Câu hỏi quá rộng | Câu hỏi khám phá tốt hơn | Quyết định được hỗ trợ |
+| Too Broad | Better Discovery Question | Decision Supported |
 | --- | --- | --- |
-| “Người dùng nghĩ gì về ứng dụng?” | “Học viên bỏ dở ở bước nào khi muốn tiếp tục khóa học đang học?” | Có nên ưu tiên sửa luồng tiếp tục học? |
-| “Có nên dùng công nghệ mới không?” | “Giải pháp hiện tại có đáp ứng mục tiêu tải và khả năng phục hồi trong kịch bản X không?” | Tiếp tục kiến trúc hiện tại hay thử phương án khác? |
-| “Bao giờ xong?” | “Với loại việc tương tự, thời gian hoàn thành từ bắt đầu đến Done phân bố thế nào?” | Đặt kỳ vọng thời gian và điều chỉnh WIP |
-| “Khách hàng có muốn tính năng này?” | “Nhóm người dùng nào gặp vấn đề, hiện giải quyết ra sao và sẵn sàng thay đổi hành vi không?” | Đầu tư xây dựng hay dừng lại? |
-| “Tại sao Sprint chậm?” | “Trong 4 Sprint gần đây, công việc chờ review, phụ thuộc bên ngoài và sửa lỗi chiếm bao nhiêu thời gian?” | Thử thay đổi quy trình ở điểm nghẽn nào? |
+| “What do users think of the app?” | “At which step do learners drop off when trying to resume an in-progress course?” | Should we prioritize fixing the resume-learning flow? |
+| “Should we adopt a new technology?” | “Does the current solution meet load and resilience targets in scenario X?” | Continue with the current architecture or test an alternative? |
+| “When will it be done?” | “For similar work items, how is completion time from start to Done distributed?” | Set time expectations and adjust WIP |
+| “Do customers want this feature?” | “Which user group faces this problem, how do they currently solve it, and are they willing to change behavior?” | Invest in building or stop? |
+| “Why are Sprints slow?” | “In the last 4 Sprints, how much time did work spend waiting for review, external dependencies, and bug fixes?” | Which bottleneck should we test a process change on? |
 
-**Điều chưa biết đã nhận diện** thường được gọi là *known unknown*: “Chúng ta biết mình chưa biết tỷ lệ lỗi trong điều kiện mạng yếu”. Còn *unknown unknown* là những vấn đề nhóm chưa nghĩ tới. Nhóm không thể lập danh sách hoàn chỉnh các vấn đề chưa biết trước, nhưng có thể tạo điều kiện để chúng lộ ra: giao phần nhỏ, thử với người dùng thật, mời góc nhìn khác, kiểm thử tình huống biên và kiểm tra giả định sau mỗi vòng.
+**Identified unknowns** are often called *known unknowns*: “We know we don’t yet know the error rate under weak network conditions.” *Unknown unknowns* are issues the team has not yet thought of. Teams cannot list all unknowns upfront, but can create conditions for them to surface: deliver small slices, test with real users, invite diverse perspectives, test edge cases, and review assumptions after every cycle.
 
-Không phải mọi câu hỏi đều cần nghiên cứu ngay. Câu hỏi nên được xử lý sớm nếu nó có thể làm thay đổi quyết định trọng yếu, làm tăng rủi ro lớn hoặc tạo phụ thuộc kéo dài. Câu hỏi ít tác động có thể được ghi nhận để kiểm tra khi đến lúc phù hợp.
+Not every question needs immediate research. Prioritize a question early if it could change a major decision, introduce significant risk, or create long-lasting dependencies. Low-impact questions can be logged to verify when the time is right.
 
-## 7. Ưu tiên khám phá: bất định, tác động và chi phí học
+## 7. Prioritizing Discovery: Uncertainty, Impact, and Cost of Learning
 
-Nhóm có thời gian hữu hạn. Nếu chỉ xác minh những điều dễ đo, nhóm có thể thu được nhiều con số nhưng vẫn không giải quyết được rủi ro quan trọng.
+Teams have finite time. If they only verify what is easy to measure, they may gather lots of numbers while leaving critical risks unresolved.
 
-Một cách đánh giá đơn giản:
+A simple evaluation approach:
 
-- **Bất định:** ta đang có ít bằng chứng đến đâu?
-- **Tác động nếu sai:** quyết định có khiến phải làm lại, mất khách hàng, chậm phát hành hoặc tạo lỗi nghiêm trọng không?
-- **Thời điểm cần biết:** có cần trả lời trước một cam kết hoặc quyết định gần tới không?
-- **Chi phí và tốc độ khám phá:** có cách học nhanh, rẻ và an toàn hơn xây toàn bộ tính năng không?
+- **Uncertainty:** how little evidence do we currently have?
+- **Impact if wrong:** could the decision cause rework, customer churn, release delays, or severe bugs?
+- **When we need to know:** is an answer needed before an upcoming commitment or decision?
+- **Cost and speed of discovery:** is there a faster, cheaper, and safer way to learn than building the full feature?
 
-| Giả định | Bất định | Hậu quả nếu sai | Hướng xử lý |
+| Assumption | Uncertainty | Consequence if Wrong | How to Handle |
 | --- | --- | --- | --- |
-| “Người dùng sẵn sàng bật thông báo cho mọi khóa học.” | Cao | Cao: dễ gây khó chịu và ảnh hưởng niềm tin | Phỏng vấn theo tình huống, thử lựa chọn nhận thông báo và đo tỷ lệ chấp nhận |
-| “API hiện tại hỗ trợ cập nhật tiến độ không trùng khi thử lại.” | Trung bình | Cao: có thể sai dữ liệu | Tạo thử nghiệm kỹ thuật và kiểm thử tình huống gửi lặp |
-| “Đổi màu nút từ xám sang xanh giúp dễ thấy hơn.” | Trung bình | Thấp nếu thay đổi dễ đảo ngược | Thử trong prototype hoặc một nhóm nhỏ sau các giả định quan trọng |
-| “Một đơn vị liên quan sẽ phản hồi trong hôm nay.” | Cao | Trung bình đến cao nếu đang chặn Sprint Goal | Hỏi xác nhận và chuẩn bị phương án giảm phụ thuộc |
+| “Users are willing to enable notifications for all courses.” | High | High: easily annoys users and erodes trust | Scenario-based interviews, test opt-in choices and measure acceptance rate |
+| “The current API supports idempotent progress updates on retries.” | Medium | High: potential data corruption | Create technical spike and test duplicate submission cases |
+| “Changing the button color from gray to green makes it easier to notice.” | Medium | Low if easily reversible | Test in a prototype or small group after higher-priority assumptions |
+| “A stakeholder unit will respond today.” | High | Medium to high if blocking the Sprint Goal | Request confirmation and prepare dependency mitigation options |
 
-Không cần gán điểm số giả chính xác cho mọi ô. Mục tiêu của bảng là khiến nhóm **nói rõ rủi ro**. Khi hậu quả liên quan bảo mật, an toàn, tính đúng đắn của dữ liệu hoặc nghĩa vụ tuân thủ, nhóm cần biện pháp kiểm soát phù hợp ngay cả khi chưa có nhiều dữ liệu lịch sử.
+There is no need to assign pseudo-precise scores to every cell. The table’s purpose is to get the team to **articulate risks explicitly**. When consequences involve security, safety, data integrity, or compliance obligations, appropriate controls are needed even without extensive historical data.
 
-### Chọn phương pháp học phù hợp với loại câu hỏi
+### Choosing the Right Learning Method for the Question Type
 
-| Muốn tìm hiểu | Phương pháp thường hữu ích | Bằng chứng nhận được | Giới hạn cần lưu ý |
+| What You Want to Learn | Useful Methods | Evidence Obtained | Limitations to Note |
 | --- | --- | --- | --- |
-| Người dùng gặp khó khăn gì và vì sao | Phỏng vấn theo trải nghiệm đã xảy ra, quan sát công việc | Bối cảnh, động cơ, trở ngại, cách xử lý hiện tại | Lời nói và mẫu nhỏ không trực tiếp đo tần suất trong quần thể |
-| Người dùng có tìm được nút hoặc hoàn thành tác vụ không | Kiểm thử khả dụng với prototype | Khó khăn quan sát trực tiếp, thời gian và tỷ lệ hoàn thành trong mẫu thử | Cần người tham gia phù hợp; kết quả phụ thuộc kịch bản |
-| Có bao nhiêu người thực hiện một hành vi | Phân tích sự kiện và funnel với định nghĩa rõ | Tần suất, phân khúc, điểm rơi trong luồng | Tương quan không tự chứng minh nguyên nhân |
-| Công nghệ có đáp ứng yêu cầu không | Spike, proof of concept, thử tải, kiểm thử tích hợp | Ràng buộc, giới hạn hoặc bằng chứng khả thi trong môi trường thử | Prototype không tự chứng minh khả năng vận hành thật |
-| Một thay đổi có gây ra cải thiện không | Thử nghiệm có đối chứng / phân nhóm ngẫu nhiên nếu phù hợp | Bằng chứng về tác động nhân quả mạnh hơn quan sát trước–sau | Phải kiểm soát sai lệch, số lượng mẫu, thời gian và tác động phụ |
-| Vì sao công việc giao chậm | Quan sát workflow, dữ liệu cycle time/WIP, trao đổi với nhóm | Điểm chờ, biến thiên, phụ thuộc và trở ngại | Định nghĩa các mốc đo phải nhất quán |
+| What difficulties users face and why | Past-experience interviews, contextual observation | Context, motivation, obstacles, current workarounds | Self-reports and small samples do not directly measure population frequency |
+| Can users find a button or complete a task | Usability testing with a prototype | Directly observed friction, task time, and completion rate in test sample | Requires suitable participants; results depend on the scenario |
+| How many people perform a behavior | Event and funnel analysis with clear definitions | Frequency, segments, drop-off points in the flow | Correlation does not prove causation |
+| Does the technology meet requirements | Spike, proof of concept, load test, integration test | Constraints, limits, or feasibility evidence in a test environment | A prototype does not prove production readiness |
+| Does a change cause an improvement | Controlled experiment / randomized grouping if appropriate | Stronger causal evidence than before–after observation | Must control bias, sample size, duration, and side effects |
+| Why work is delivered slowly | Workflow observation, cycle time/WIP data, team discussion | Wait points, variation, dependencies, and impediments | Measurement milestones must be defined consistently |
 
-**Thử nghiệm rẻ nhất không phải lúc nào cũng tốt nhất.** Một cuộc thăm dò hỏi “Bạn có thích tính năng này không?” có thể rẻ nhưng quá yếu để quyết định đầu tư lớn. Hãy chọn **thử nghiệm nhỏ nhất tạo ra bằng chứng đủ dùng cho quyết định**.
+**The cheapest test is not always the best.** A poll asking “Would you like this feature?” may be cheap but is too weak to justify a major investment. Choose **the smallest test that produces good-enough evidence for the decision**.
 
-## 8. Chu trình tư duy thực nghiệm trong Agile
+## 8. The Empirical Mindset Cycle in Agile
 
 ~~~mermaid
 flowchart LR
-    A["1. Nêu quyết định<br/>cần đưa ra"] --> B["2. Tách điều biết,<br/>giả định, câu hỏi"]
-    B --> C["3. Chọn rủi ro<br/>cần học trước"]
-    C --> D["4. Thiết kế thử nghiệm<br/>và tiêu chí đánh giá"]
-    D --> E["5. Thực hiện, quan sát,<br/>thu thập bằng chứng"]
-    E --> F["6. Cập nhật hiểu biết<br/>và quyết định"]
-    F -->|"Xuất hiện câu hỏi mới"| B
-    F -->|"Đã đủ bằng chứng"| G["Giao phần giá trị tiếp theo<br/>và tiếp tục theo dõi"]
+    A["1. State the decision<br/>to be made"] --> B["2. Separate knowns,<br/>assumptions, questions"]
+    B --> C["3. Pick the risk<br/>to learn first"]
+    C --> D["4. Design the test<br/>and evaluation criteria"]
+    D --> E["5. Execute, observe,<br/>gather evidence"]
+    E --> F["6. Update knowledge<br/>and decision"]
+    F -->|"New questions emerge"| B
+    F -->|"Sufficient evidence"| G["Deliver next value slice<br/>and continue monitoring"]
 ~~~
 
-### Bước 1 — Nêu rõ quyết định
+### Step 1 — State the Decision Clearly
 
-Ví dụ: “Có nên dành hai Sprint xây hệ thống nhắc học bằng email hay nên ưu tiên cải thiện nút tiếp tục học?”. Khi quyết định rõ, nhóm biết cần thu thập **loại bằng chứng nào**. Nếu chưa có quyết định cần đưa ra, việc khám phá dễ bị kéo dài thành thu thập thông tin vô hạn.
+Example: “Should we spend two Sprints building an email reminder system or prioritize improving the resume-learning button?” When the decision is clear, the team knows **what kind of evidence** to gather. Without a clear decision to make, discovery easily stretches into endless information gathering.
 
-### Bước 2 — Liệt kê những gì biết và chưa biết
+### Step 2 — List What Is Known and Unknown
 
-Viết riêng các dữ kiện đã kiểm tra (“Tỷ lệ quay lại 7 ngày là X trong phân khúc Y”), giả định (“Quên học là lý do chính”) và câu hỏi (“Cách nào ít gây phiền mà giúp học viên quay lại?”). Nêu nguồn và lỗ hổng thay vì lập luận bằng chức danh hoặc thâm niên người phát biểu.
+Write down verified facts (“7-day return rate is X in segment Y”), assumptions (“Forgetting is the main reason”), and questions (“What non-intrusive approach helps learners return?”) separately. Cite sources and gaps instead of arguing by job title or seniority.
 
-### Bước 3 — Chọn rủi ro học trước
+### Step 3 — Pick the Risk to Learn First
 
-Nếu người dùng không có vấn đề cần giải quyết, tính khả thi của dịch vụ gửi email không còn là rủi ro đầu tiên. Nếu nhu cầu đã được chứng minh nhưng nguy cơ mất dữ liệu lớn, cần chứng minh tính đúng đắn kỹ thuật trước khi phát hành. Thứ tự phụ thuộc vào **quyết định và hậu quả nếu giả định sai**.
+If users do not have a problem worth solving, the technical feasibility of an email service is no longer the first risk. If demand is proven but data-loss risk is high, technical correctness must be proven before release. Ordering depends on **the decision and consequences if the assumption is wrong**.
 
-### Bước 4 — Thiết kế kiểm chứng trước khi nhìn kết quả
+### Step 4 — Design Verification Before Looking at Results
 
-Nêu: đối tượng, thay đổi hoặc phương pháp quan sát, biến đo, khoảng thời gian, nguồn dữ liệu, ngưỡng hỗ trợ quyết định, các chỉ số cảnh báo và phương án khi kết quả không rõ. Định nghĩa trước giúp giảm thói quen chọn một con số thuận lợi sau khi thử.
+Specify: target users, change or observation method, metrics, duration, data source, decision-supporting threshold, guardrail metrics, and fallback plan if results are unclear. Pre-defining these reduces the habit of cherry-picking favorable numbers after the test.
 
-### Bước 5 — Quan sát cả kết quả không như mong đợi
+### Step 5 — Observe Unexpected Results Too
 
-Thực hiện nhỏ và có kiểm soát: phỏng vấn vài người dùng phù hợp, dựng prototype, kiểm tra kỹ thuật, hoặc triển khai cho một nhóm hạn chế nếu an toàn. Chú ý bằng chứng trái với giả thuyết, dữ liệu thiếu và lỗi đo. Nếu thử nghiệm thất bại, bài học vẫn có giá trị khi nó giúp tránh một quyết định sai đắt đỏ.
+Execute small and controlled: interview a few suitable users, build a prototype, run technical checks, or roll out to a limited group if safe. Pay attention to disconfirming evidence, missing data, and measurement bugs. If an experiment fails, the lesson is still valuable when it prevents an expensive wrong decision.
 
-### Bước 6 — Quyết định và ghi lại điều đã học
+### Step 6 — Decide and Record What Was Learned
 
-Các lựa chọn hợp lệ gồm: **tiếp tục**, **thay đổi hướng giải pháp**, **thử thêm vì bằng chứng chưa đủ**, hoặc **dừng đầu tư**. Không phải mọi thử nghiệm đều kết luận được ngay. Sau khi quyết định, cập nhật backlog, tiêu chí chấp nhận, rủi ro và quy trình làm việc.
+Valid choices include: **proceed**, **pivot solution direction**, **test further due to insufficient evidence**, or **stop investing**. Not every test yields an immediate conclusion. After deciding, update the backlog, acceptance criteria, risks, and workflow.
 
-## 9. Ví dụ xuyên suốt: vì sao học viên không quay lại học?
+## 9. End-to-End Example: Why Do Learners Not Return?
 
-Một nhóm phát triển nền tảng đào tạo muốn cải thiện việc học viên tiếp tục khóa học sau bài đầu. Các số liệu dưới đây là **giả định minh họa** để thực hành phân loại; chúng không phải kết quả nghiên cứu thực tế.
+A training platform team wants to improve how learners continue a course after their first lesson. The figures below are **illustrative assumptions** for practicing classification; they are not real research findings.
 
-### 9.1. Trạng thái hiểu biết ban đầu
+### 9.1. Initial Knowledge State
 
-| Phát biểu | Loại lúc đầu | Vì sao |
+| Statement | Initial Classification | Why |
 | --- | --- | --- |
-| “Trong 30 ngày, 2.000 học viên mới bắt đầu bài đầu; 600 người hoàn thành bài đầu; trong số 600 người đó, 180 người mở bài tiếp theo trong vòng bảy ngày.” | **Đã biết có điều kiện** | Chỉ khi xác nhận cách tính người dùng duy nhất, định nghĩa “hoàn thành” và “mở bài tiếp theo”, nguồn log và tính đầy đủ dữ liệu |
-| “Phần lớn học viên bỏ dở vì quên quay lại.” | **Giả định** | Log cho thấy hành vi, không trực tiếp chỉ ra nguyên nhân |
-| “Gửi email nhắc sau ba ngày sẽ giải quyết vấn đề.” | **Giả định giải pháp** | Chưa biết người dùng có muốn email hay email có tạo thay đổi tích cực không |
-| “Trong nhóm 600 người hoàn thành, điều gì cản trở 420 người còn lại mở bài tiếp theo trong bảy ngày?” | **Điều cần khám phá** | Câu hỏi mở về bối cảnh và nguyên nhân |
-| “Bao nhiêu người thực sự không thấy nút ‘Học tiếp’?” | **Điều cần khám phá** | Cần kiểm tra khả dụng hoặc phân tích hành vi phù hợp |
+| “Over 30 days, 2,000 new learners started the first lesson; 600 completed it; of those 600, 180 opened the next lesson within seven days.” | **Conditionally known** | Only after confirming unique user counting, definitions of “completed” and “opened next lesson,” log source, and data completeness |
+| “Most learners drop off because they forget to return.” | **Assumption** | Logs show behavior, not directly the underlying cause |
+| “Sending a reminder email after three days will solve the problem.” | **Solution assumption** | Unknown whether users want emails or whether emails drive positive change |
+| “Among the 600 who completed it, what prevented the remaining 420 from opening the next lesson within seven days?” | **Unknown to explore** | Open question about context and causes |
+| “How many people genuinely did not see the ‘Continue Learning’ button?” | **Unknown to explore** | Requires usability testing or appropriate behavioral analysis |
 
-Nếu 180/600 người mở bài tiếp theo trong vòng bảy ngày, tỷ lệ tương ứng là **30% trong tập 600 người**. Không được nói “30% tất cả học viên quay lại”, vì mẫu số và điều kiện đã đổi. Đây là ví dụ điển hình về cách một con số đúng biến thành kết luận sai khi bị tách khỏi ngữ cảnh.
+If 180/600 people opened the next lesson within seven days, the rate is **30% of the 600-person cohort**. Do not say “30% of all learners return,” because the denominator and conditions have changed. This is a classic example of how an accurate number turns into a false conclusion when stripped of context.
 
-### 9.2. Câu hỏi nghiên cứu và bằng chứng ban đầu
+### 9.2. Research Questions and Initial Evidence
 
-Nhóm chọn hai câu hỏi:
+The team selects two questions:
 
-1. Học viên muốn tiếp tục học nhưng không tìm được đúng vị trí, hay họ chưa có nhu cầu quay lại?
-2. Nếu cần can thiệp, cải thiện luồng tiếp tục học hay gửi email nhắc mang lại lợi ích lớn hơn với ít phiền nhiễu hơn?
+1. Do learners want to continue but cannot find the right place, or do they not have an immediate need to return?
+2. If intervention is needed, does improving the resume-learning flow or sending email reminders bring greater benefit with less annoyance?
 
-Nhóm kiểm tra tính toàn vẹn dữ liệu sự kiện, quan sát học viên thực hiện nhiệm vụ tìm bài đang học, phỏng vấn về một lần bỏ dở gần đây và phân tích các nhóm thiết bị. Trong phiên thử khả dụng giả định, một số học viên phải mở nhiều màn hình mới tìm được bài; nhiều người khác nói họ chủ động tạm nghỉ vì lịch cá nhân. Hai kết quả này cho thấy có **nhiều nguyên nhân khả dĩ**, nên lời nhắc hàng loạt chưa chắc là giải pháp đúng.
+The team checks event data integrity, observes learners trying to find their in-progress lesson, interviews them about a recent drop-off, and analyzes device segments. In a hypothetical usability test session, some learners had to open multiple screens to find the lesson; many others said they intentionally paused due to personal schedules. Both findings indicate **multiple plausible causes**, so mass reminders may not be the right solution.
 
-Nhóm không suy rộng số người trong nghiên cứu nhỏ thành tỷ lệ của toàn bộ người học. Kết quả định tính giúp hình thành và chọn giả thuyết; số liệu hành vi có thể giúp ước lượng độ phổ biến khi được thu thập đúng cách.
+The team does not extrapolate counts from a small study into a percentage for all learners. Qualitative findings help form and select hypotheses; behavioral metrics help estimate prevalence when properly collected.
 
-### 9.3. Chọn một thử nghiệm tăng dần
+### 9.3. Choosing an Incremental Experiment
 
-Giả thuyết được ưu tiên:
+Prioritized hypothesis:
 
-> “Với học viên mới đã hoàn thành bài đầu, đặt nút ‘Học tiếp’ trên trang khóa học và mở đúng bài chưa học sẽ tăng tỷ lệ mở bài tiếp theo trong bảy ngày, đồng thời không làm tăng lỗi điều hướng và yêu cầu hỗ trợ.”
+> “For new learners who completed the first lesson, placing the ‘Continue Learning’ button on the course page and opening the exact next uncompleted lesson will increase the seven-day next-lesson open rate without increasing navigation errors or support requests.”
 
-Nhóm làm lát cắt nhỏ: lưu tiến độ, hiện tên bài tiếp theo, kiểm thử tình huống học trên nhiều thiết bị và phát hành có kiểm soát. Nếu có đủ lượng người dùng và điều kiện phù hợp, nhóm có thể so sánh nhóm trải nghiệm cũ với nhóm trải nghiệm mới bằng phân nhóm ngẫu nhiên. Nếu lượng mẫu nhỏ, nhóm có thể ưu tiên quan sát khả dụng, dữ liệu định tính và một đợt thí điểm, đồng thời **không tuyên bố đã chứng minh tác động thống kê**.
+The team builds a small slice: saving progress, displaying the next lesson title, testing multi-device scenarios, and doing a controlled rollout. If user volume and conditions permit, the team can compare the old and new experiences using randomized assignment. If sample size is small, the team can prioritize usability observation, qualitative data, and a pilot, while **not claiming proven statistical impact**.
 
-| Thành phần thử nghiệm | Ví dụ thiết kế |
+| Experiment Component | Design Example |
 | --- | --- |
-| **Đối tượng** | Học viên mới vừa hoàn thành bài đầu, phân định nhất quán theo tài khoản |
-| **Biến thay đổi** | Vị trí và hành vi nút “Học tiếp”; các yếu tố khác giữ ổn định nếu có thể |
-| **Chỉ số chính** | Tỷ lệ mở bài tiếp theo trong bảy ngày từ lần hoàn thành bài đầu |
-| **Chỉ số phụ** | Thời gian tìm bài, số lần điều hướng lỗi, tỷ lệ hoàn thành bài tiếp theo |
-| **Chỉ số bảo vệ** | Lỗi mất tiến độ, số yêu cầu hỗ trợ, tác động hiệu năng |
-| **Điều kiện ra quyết định** | Định trước mức cải thiện có ý nghĩa thực tế, bằng chứng đủ tin cậy, phạm vi triển khai và ngưỡng tác động phụ |
-| **Nếu kết quả chưa rõ** | Kiểm tra cỡ mẫu, phân khúc, thời gian quan sát, chất lượng đo; quyết định thử tiếp hoặc không đầu tư lớn |
+| **Target audience** | New learners who just completed the first lesson, consistently identified by account |
+| **Variable changed** | Position and behavior of the “Continue Learning” button; keep other factors stable if possible |
+| **Primary metric** | Rate of opening the next lesson within seven days of completing the first lesson |
+| **Secondary metrics** | Time to find the lesson, navigation error count, next-lesson completion rate |
+| **Guardrail metrics** | Progress-loss errors, support ticket count, performance impact |
+| **Decision criteria** | Pre-defined practically meaningful improvement, sufficiently reliable evidence, rollout scope, and side-effect thresholds |
+| **If results are unclear** | Check sample size, segments, observation window, measurement quality; decide whether to test further or avoid heavy investment |
 
-Ví dụ, nếu tỷ lệ quan sát tăng từ 30% lên 33%, nhóm **chưa được tự động kết luận** giao diện mới gây tăng 3 điểm phần trăm: cần xem cách chia nhóm, kích thước mẫu, biến động ngẫu nhiên, thời điểm và những thay đổi cùng xảy ra. **Khác biệt quan sát được** và **hiệu quả nhân quả được kiểm chứng** là hai điều khác nhau.
+For example, if the observed rate rises from 30% to 33%, the team **must not automatically conclude** the new UI caused a 3 percentage-point increase: they must inspect group assignment, sample size, random variation, timing, and concurrent changes. **Observed difference** and **verified causal effect** are two different things.
 
-### 9.4. Cập nhật tri thức sau một vòng học
+### 9.4. Updating Knowledge After One Learning Cycle
 
-Giả sử nghiên cứu khả dụng cho thấy nhiều người thử nghiệm tìm nút mới nhanh hơn, nhưng dữ liệu hành vi sau thí điểm chưa đủ để kết luận có tăng tỷ lệ quay lại dài hạn. Bảng hiểu biết nên cập nhật trung thực:
+Suppose usability research shows many test participants find the new button faster, yet post-pilot behavioral data is insufficient to conclude long-term retention increased. The knowledge table should be updated honestly:
 
-| Trước khi thử | Sau khi thử | Hành động |
+| Before Testing | After Testing | Action |
 | --- | --- | --- |
-| Giả định: nút hiện tại khó tìm | Có **bằng chứng định tính trong mẫu thử** rằng vị trí cũ gây khó khăn | Giữ phương án mới để tiếp tục kiểm chứng với người dùng phù hợp |
-| Giả định: nút mới tăng tỷ lệ quay lại | **Chưa đủ bằng chứng** về mức tăng dài hạn | Theo dõi chỉ số đã định nghĩa trong khoảng thời gian phù hợp |
-| Giả định: gửi email là cách tốt nhất | Vẫn là **giả định chưa kiểm chứng** | Chưa xây hàng loạt; nghiên cứu mức chấp nhận và tác động phụ nếu cần |
-| Đã biết trong mẫu 30 ngày: 180/600 học viên mở bài tiếp theo | Vẫn là đường cơ sở **trong phạm vi đo trước thay đổi**, nếu dữ liệu đạt chất lượng | Dùng để lập so sánh tiếp, không mở rộng sai mẫu số |
+| Assumption: current button is hard to find | **Qualitative evidence in test sample** that old placement caused difficulty | Keep new design to verify further with target users |
+| Assumption: new button increases return rate | **Insufficient evidence** on long-term lift | Track defined metric over an appropriate period |
+| Assumption: email is the best approach | Still an **untested assumption** | Do not build at scale yet; research acceptance and side effects if needed |
+| Known in 30-day sample: 180/600 learners opened next lesson | Remains the **pre-change baseline within measured scope**, provided data quality holds | Use for subsequent comparison; do not misstate denominator |
 
-Nhóm đã học được điều có ích dù chưa thể tuyên bố “tính năng thành công”. Đây là tinh thần **empiricism**: quyết định dựa trên bằng chứng hiện có, minh bạch về giới hạn, rồi thích ứng theo điều mới.
+The team learned something useful even without declaring “the feature succeeded.” This is the spirit of **empiricism**: decide based on current evidence, stay transparent about limitations, and adapt to new information.
 
-## 10. Kết nối tư duy thực nghiệm với các thực hành Agile
+## 10. Connecting Empirical Thinking to Agile Practices
 
-### Product Backlog và user story
+### Product Backlog and User Stories
 
-**Backlog** không chỉ là danh sách “tính năng phải xây”; nó có thể phản ánh cơ hội, vấn đề người dùng, rủi ro và những việc cần làm để học thêm. Một user story mô tả nhu cầu mong muốn, nhưng bản thân câu chuyện chưa chứng minh nhu cầu đó tồn tại rộng rãi. Ví dụ:
+A **Backlog** is not just a list of “features to build”; it can reflect opportunities, user problems, risks, and learning tasks. A user story describes a desired need, yet the story itself does not prove that need exists widely. For example:
 
-> “Là học viên đang học dở, tôi muốn tiếp tục đúng bài đã dừng để không phải tìm lại thủ công.”
+> “As an in-progress learner, I want to resume the exact lesson where I stopped so I don’t have to search for it manually.”
 
-Nhóm có thể gắn với user story các trường thông tin: bằng chứng về vấn đề, giả định giải pháp, tiêu chí chấp nhận và cách đánh giá kết quả sau phát hành. **Acceptance criteria** giúp xác định phần mềm cần hoạt động thế nào; **tiêu chí kiểm chứng giá trị** giúp biết giải pháp có ích hay không. Chúng có liên hệ nhưng không thay thế nhau.
+Teams can attach fields to a user story: evidence of the problem, solution assumptions, acceptance criteria, and post-release evaluation method. **Acceptance criteria** define how the software should behave; **value validation criteria** show whether the solution actually helps. They are related but do not replace each other.
 
-### Scrum: minh bạch, kiểm tra và thích ứng
+### Scrum: Transparency, Inspection, and Adaptation
 
-Scrum dựa trên tư duy thực nghiệm, với ba trụ cột **transparency, inspection, adaptation**:
+Scrum is founded on empiricism, with three pillars: **transparency, inspection, adaptation**:
 
-- **Transparency — minh bạch:** các bên hiểu trạng thái công việc, chất lượng, rủi ro và điều chưa chắc chắn. Definition of Done làm rõ khi nào Increment đáp ứng tiêu chuẩn chất lượng.
-- **Inspection — kiểm tra:** nhóm xem Increment, tiến độ hướng đến Sprint Goal, phản hồi sản phẩm và cách phối hợp; dùng thông tin thực tế thay vì báo cáo cho có.
-- **Adaptation — thích ứng:** cập nhật kế hoạch và cách làm dựa trên điều vừa học. Product Backlog có thể được điều chỉnh sau Sprint Review; Sprint Retrospective tập trung cải thiện cách nhóm làm việc.
+- **Transparency:** stakeholders understand work status, quality, risks, and uncertainties. The Definition of Done clarifies when an Increment meets quality standards.
+- **Inspection:** the team examines the Increment, progress toward the Sprint Goal, product feedback, and collaboration; using real information rather than cosmetic reporting.
+- **Adaptation:** updating plans and ways of working based on what was just learned. The Product Backlog may be adjusted after Sprint Review; the Sprint Retrospective focuses on improving how the team works.
 
-**Sprint Goal** giúp giữ hướng đi trong khi nhóm học thêm và điều chỉnh chi tiết công việc. Không nên viện lý do “Agile phải linh hoạt” để liên tục đổi mục tiêu tùy hứng hoặc giảm chất lượng nhằm kịp mốc. Increment vẫn phải đáp ứng Definition of Done.
+The **Sprint Goal** preserves direction while the team learns and adjusts work details. Do not use “Agile means flexible” as an excuse to constantly change goals arbitrarily or lower quality to hit a date. The Increment must still meet the Definition of Done.
 
-Một Spike hoặc thử nghiệm khám phá có thể giúp giảm bất định, nhưng việc tổ chức nó trong Scrum cần gắn với giá trị và mục tiêu phù hợp; không biến toàn bộ Sprint thành nghiên cứu không có đầu ra rõ ràng.
+A Spike or discovery experiment can reduce uncertainty, but organizing it in Scrum must tie to value and appropriate goals; do not turn an entire Sprint into research with no clear output.
 
-### Kanban và Lean: đo luồng, kiểm chứng điểm nghẽn
+### Kanban and Lean: Measuring Flow, Verifying Bottlenecks
 
-Trong quản lý dòng công việc, các nhận định như “Review lúc nào cũng chậm” cần dữ liệu về thời gian chờ, work item age, cycle time, WIP, throughput và quan sát thực tế. Chẳng hạn, nếu công việc thường chờ kiểm thử nhiều ngày, nhóm có thể thử giới hạn WIP hoặc cùng giải quyết việc đang bị chặn, sau đó kiểm tra liệu thời gian hoàn thành có cải thiện mà không tăng lỗi.
+In workflow management, claims like “Review is always slow” need data on wait time, work item age, cycle time, WIP, throughput, and real observation. For instance, if work often waits days for testing, the team can try limiting WIP or swarming on blocked items, then check whether completion time improves without increasing defects.
 
-Lean nhắc nhóm nhìn **toàn dòng giá trị**; tối ưu thời gian lập trình có thể ít hiệu quả nếu điểm nghẽn nằm ở phê duyệt, phát hành hoặc hiểu sai nhu cầu. Định luật Little và các chỉ số flow hữu ích khi ranh giới đo rõ ràng, dữ liệu đủ phù hợp; không nên dùng công thức để đưa ra lời hứa chắc chắn cho một công việc riêng lẻ.
+Lean reminds teams to view the **entire value stream**; optimizing coding time may have little effect if the bottleneck lies in approvals, releases, or misunderstood requirements. Little’s Law and flow metrics are helpful when measurement boundaries are clear and data is adequate; formulas should not be used to make rigid promises for an individual item.
 
-### XP và thực hành kỹ thuật: giả thuyết cũng tồn tại trong mã
+### XP and Technical Practices: Hypotheses Exist in Code Too
 
-Giả định “mỗi lần lưu tiến độ đều thành công” có thể kiểm chứng bằng kiểm thử tự động với điều kiện mạng gián đoạn; “đổi cấu trúc không ảnh hưởng hành vi” cần bộ kiểm thử hồi quy; “mọi thay đổi đều tích hợp được” cần tích hợp liên tục và phản hồi sớm. TDD, refactoring, CI, kiểm thử tích hợp và phát hành nhỏ giúp biến **rủi ro kỹ thuật** thành tín hiệu sớm, hỗ trợ khả năng thích ứng của sản phẩm.
+The assumption “every progress save succeeds” can be tested with automated tests under intermittent network conditions; “refactoring does not alter behavior” needs a regression suite; “every change integrates cleanly” needs continuous integration and fast feedback. TDD, refactoring, CI, integration testing, and small releases turn **technical risk** into early signals, supporting product adaptability.
 
-## 11. Công cụ thực hành: sổ ghi tri thức và giả định
+## 11. Practical Tool: Knowledge and Assumption Register
 
-Không cần công cụ phức tạp để bắt đầu. Một bảng chung, cập nhật trong quá trình làm việc, có thể lưu dấu vết từ giả định đến bằng chứng và quyết định:
+No complex tool is needed to start. A shared table, updated during work, can trace from assumptions to evidence and decisions:
 
-| ID | Phát biểu / câu hỏi | Trạng thái | Bằng chứng hoặc khoảng trống | Mức tác động | Cách kiểm chứng tiếp | Người theo dõi |
+| ID | Statement / Question | Status | Evidence or Gap | Impact | Next Verification | Owner |
 | --- | --- | --- | --- | --- | --- | --- |
-| K-01 | 180/600 học viên hoàn thành bài đầu mở bài tiếp theo trong 7 ngày ở kỳ đo A | Đã biết có điều kiện | Báo cáo sự kiện, cần xác minh định nghĩa và phạm vi | Cao | Kiểm tra nguồn log và phân khúc | Nhóm sản phẩm + phân tích |
-| A-02 | Học viên không quay lại chủ yếu vì quên | Giả định | Chưa có bằng chứng trực tiếp về nguyên nhân | Cao | Phỏng vấn trải nghiệm bỏ dở gần đây | Product Owner |
-| U-03 | Nút “Học tiếp” có dễ tìm trên điện thoại không? | Cần khám phá | Chưa có kiểm thử khả dụng trên thiết bị di động | Trung bình–cao | Quan sát nhiệm vụ với người học mục tiêu | Thiết kế + phát triển |
-| A-04 | Lưu tiến độ khi mất mạng không mất dữ liệu | Giả định kỹ thuật | Chưa có thử nghiệm điều kiện offline/retry | Cao | Viết kiểm thử và mô phỏng lỗi mạng | Developers |
+| K-01 | 180/600 learners who completed lesson 1 opened the next lesson within 7 days in period A | Conditionally known | Event report; need to verify definitions and scope | High | Audit log source and segments | Product + Analytics |
+| A-02 | Learners do not return mainly because they forget | Assumption | No direct evidence on cause | High | Interview about recent drop-off experience | Product Owner |
+| U-03 | Is the “Continue Learning” button easy to find on mobile? | To explore | No mobile usability test yet | Medium–High | Task observation with target learners | Design + Engineering |
+| A-04 | Saving progress offline does not lose data | Technical assumption | No offline/retry test yet | High | Write tests and simulate network failures | Developers |
 
-Một bản ghi chất lượng nên được cập nhật khi xuất hiện bằng chứng, với **ngày ghi nhận**, **nguồn**, **ngữ cảnh**, **quyết định liên quan** và **điều gì sẽ khiến nhóm xem xét lại**. Không cần giữ bảng này như thủ tục hành chính; chỉ cần giúp người nhận việc tiếp theo thấy được logic của quyết định.
+A quality record should be updated as evidence emerges, noting **recorded date**, **source**, **context**, **related decision**, and **what would make the team reconsider**. There is no need to maintain this table as bureaucracy; it simply helps the next person understand the logic behind decisions.
 
-### Mẫu ngắn cho một giả định có rủi ro
+### Short Template for a Risky Assumption
 
 ~~~text
-Quyết định cần đưa ra:
-  Có nên ưu tiên tính năng X trong vòng phát triển tới?
+Decision to make:
+  Should we prioritize feature X in the upcoming development cycle?
 
-Điều đã biết:
-  [Dữ kiện + nguồn + thời gian + đối tượng + giới hạn]
+Knowns:
+  [Facts + source + time + audience + limitations]
 
-Giả định quan trọng:
-  [Nếu điều này sai, quyết định sẽ bị ảnh hưởng ra sao?]
+Critical assumption:
+  [If this is wrong, how will the decision be affected?]
 
-Điều cần khám phá:
-  [Câu hỏi cụ thể để ra quyết định]
+Unknown to explore:
+  [Specific question needed to make the decision]
 
-Giả thuyết:
-  [Đối tượng] + [thay đổi] + [tác động dự kiến]
+Hypothesis:
+  [Target audience] + [change] + [expected impact]
 
-Cách kiểm chứng:
-  [Phương pháp] + [chỉ số/quan sát] + [thời gian] + [mức đủ bằng chứng]
+Verification method:
+  [Method] + [metrics/observations] + [timeframe] + [sufficient evidence threshold]
 
-Kết quả:
-  [Bằng chứng ủng hộ/phản bác/chưa rõ + giới hạn]
+Result:
+  [Supporting/disconfirming/inconclusive evidence + limitations]
 
-Quyết định tiếp:
-  [Tiếp tục, điều chỉnh, thử thêm hoặc dừng] + [người phụ trách]
+Next decision:
+  [Proceed, adjust, test more, or stop] + [owner]
 ~~~
 
-## 12. Những sai lầm thường gặp
+## 12. Common Pitfalls
 
-**1. Biến ý kiến của người có thâm niên thành sự thật.** Kinh nghiệm giúp nêu giả thuyết tốt, nhưng cần phân biệt “tôi tin” với “chúng ta đã đo/quan sát trong điều kiện nào”.
+**1. Turning a senior person’s opinion into fact.** Experience helps formulate good hypotheses, but “I believe” must be separated from “what we measured/observed and under what conditions.”
 
-**2. Gọi dữ liệu là bằng chứng mà không kiểm tra cách thu thập.** Một biểu đồ đẹp vẫn có thể dùng sự kiện phát lặp, mẫu số sai hoặc bỏ sót người dùng. Độ chính xác của phép tính không cứu được một định nghĩa sai.
+**2. Calling data “evidence” without checking how it was collected.** A pretty chart may still rely on duplicate events, a wrong denominator, or missed users. Mathematical precision cannot rescue a flawed definition.
 
-**3. Nhầm tương quan với nguyên nhân.** Người dùng có bật thông báo có thể quay lại học nhiều hơn vì họ vốn tích cực hơn. Chỉ quan sát hai đặc điểm đi cùng không chứng minh thông báo tạo tác động.
+**3. Confusing correlation with causation.** Users who enable notifications may return more often simply because they are already more engaged. Observing two traits together does not prove notifications caused the effect.
 
-**4. Chỉ tìm tín hiệu xác nhận ý mình.** Nếu nhóm đã thích giải pháp gửi email, họ dễ bỏ qua người dùng không muốn nhận thư. Hãy chủ động hỏi “Bằng chứng nào có thể bác bỏ giả thuyết?”.
+**4. Only looking for signals that confirm your view.** If the team already favors an email solution, they easily overlook users who dislike emails. Actively ask “What evidence could disprove this hypothesis?”
 
-**5. Tránh ghi giả định vì sợ thiếu chắc chắn.** Công khai bất định là điều kiện của minh bạch; giả vờ chắc chắn làm giảm khả năng nhận phản hồi sớm.
+**5. Avoiding recording assumptions out of fear of looking uncertain.** Making uncertainty visible is a prerequisite for transparency; faking certainty reduces the chance of getting early feedback.
 
-**6. Muốn đo mọi thứ trước khi bắt đầu.** Không phải quyết định nào cũng cần nghiên cứu dài. Với thay đổi nhỏ, dễ đảo ngược và ít rủi ro, nhóm có thể thử an toàn rồi theo dõi. Với rủi ro bảo mật, mất dữ liệu hay tác động lớn, mức kiểm chứng phải cao hơn.
+**6. Trying to measure everything before starting.** Not every decision needs lengthy research. For small, easily reversible, low-risk changes, teams can test safely and monitor. For security, data loss, or high-impact risks, verification rigor must be higher.
 
-**7. Đánh đồng hoàn thành tính năng với giả thuyết giá trị đã đúng.** Phần mềm chạy theo yêu cầu là bằng chứng về **việc triển khai**; người dùng được lợi hay không cần bằng chứng từ sử dụng thực tế và mục tiêu sản phẩm.
+**7. Equating feature completion with a validated value hypothesis.** Software working as specified is evidence of **implementation**; whether users benefit requires evidence from real usage and product goals.
 
-**8. Thử nghiệm mà không xác định tiêu chí đánh giá trước.** Sau khi có số liệu, nhóm dễ lựa chọn chỉ số thuận lợi hoặc đổi khoảng thời gian để tuyên bố thành công.
+**8. Running tests without pre-defined evaluation criteria.** Once numbers arrive, teams easily pick a favorable metric or shift the time window to declare success.
 
-**9. Dùng kết quả của nhóm nhỏ để khẳng định cho mọi người dùng.** Nghiên cứu định tính rất hữu ích để phát hiện vấn đề và giải thích hành vi, nhưng một mẫu thuận tiện không thể tự đưa ra tỷ lệ cho cả quần thể.
+**9. Using a small group’s results to generalize to all users.** Qualitative research is great for uncovering issues and explaining behavior, but a convenience sample cannot establish population-wide rates.
 
-**10. Không cập nhật giả định sau khi học.** Nếu kết quả mới không được đưa vào backlog, tài liệu quyết định và tiêu chí chấp nhận, nhóm có thể lặp lại chính sai lầm cũ.
+**10. Failing to update assumptions after learning.** If new findings are not fed back into the backlog, decision log, and acceptance criteria, the team may repeat the exact same mistake.
 
-## 13. Bài tập áp dụng
+## 13. Applied Exercises
 
-### Bài tập A — Phân loại phát biểu
+### Exercise A — Classify Statements
 
-Nhóm đang xây tính năng tìm kiếm khóa học. Với mỗi câu dưới đây, hãy chọn **đã biết**, **giả định** hoặc **cần khám phá** và nêu điều kiện để phân loại:
+The team is building a course search feature. For each statement below, choose **known**, **assumption**, or **to explore**, and state the condition for classification:
 
-1. “Theo log đã xác minh của tuần trước, 230/1.000 phiên tìm kiếm trả về trang kết quả rỗng.”
-2. “Người dùng bỏ cuộc vì thuật toán tìm kiếm thiếu từ đồng nghĩa.”
-3. “Có bao nhiêu truy vấn kết quả rỗng thực sự là do lỗi chính tả?”
-4. “Nếu thêm đề xuất từ khóa, tỷ lệ người dùng tìm được khóa học phù hợp sẽ tăng.”
-5. “Trong thử nghiệm trên môi trường staging với dữ liệu X, truy vấn p95 hoàn thành dưới 300 ms.”
+1. “According to verified logs from last week, 230/1,000 search sessions returned an empty results page.”
+2. “Users give up because the search algorithm lacks synonyms.”
+3. “How many empty-result queries are actually caused by typos?”
+4. “If keyword suggestions are added, the rate of users finding a suitable course will increase.”
+5. “In staging tests with dataset X, p95 queries completed in under 300 ms.”
 
-**Gợi ý tự đối chiếu:** (1) Đã biết trong đúng tập phiên, khoảng thời gian và định nghĩa đã kiểm tra; (2) giả định nguyên nhân; (3) điều cần khám phá; (4) giả thuyết/giả định cần kiểm chứng; (5) đã biết trong điều kiện thử nghiệm, chưa đại diện cho production.
+**Self-check hints:** (1) Known within that exact session set, time window, and verified definition; (2) causal assumption; (3) unknown to explore; (4) hypothesis/assumption needing verification; (5) known under test conditions, not yet representative of production.
 
-### Bài tập B — Thiết kế một vòng học
+### Exercise B — Design a Learning Cycle
 
-Tình huống: Product Owner muốn có bộ lọc khóa học theo trình độ vì cho rằng người mới học không tìm được nội dung phù hợp.
+Scenario: The Product Owner wants a course filter by skill level because they believe beginners cannot find suitable content.
 
-Hãy hoàn thành:
+Complete the following:
 
-1. **Quyết định cần đưa ra:** xây ngay bộ lọc hay kiểm tra nhu cầu trước?
-2. **Dữ liệu đã biết:** hiện đã có bằng chứng nào, ai cung cấp và trong phạm vi nào?
-3. **Giả định rủi ro:** người dùng có thực sự gặp khó khăn, có hiểu nhãn trình độ, có dữ liệu phân loại khóa học đáng tin không?
-4. **Câu hỏi cần khám phá:** những người mới bắt đầu hiện tìm khóa học thế nào, bị chặn ở đâu, phân loại nào có ý nghĩa với họ?
-5. **Thử nghiệm nhỏ:** quan sát người dùng thực hiện nhiệm vụ tìm khóa học; thử prototype bộ lọc; kiểm tra dữ liệu gán nhãn khóa học.
-6. **Tiêu chí quyết định:** bằng chứng nào khiến nhóm xây tiếp, thay đổi phương án hoặc hoãn tính năng?
+1. **Decision to make:** build the filter right away or test demand first?
+2. **Known data:** what evidence already exists, who provided it, and within what scope?
+3. **Risky assumptions:** do users actually struggle, do they understand skill-level labels, and is course tagging data reliable?
+4. **Questions to explore:** how do beginners currently find courses, where do they get stuck, and what categorization makes sense to them?
+5. **Small experiment:** observe users performing course-search tasks; test a filter prototype; audit course tagging data.
+6. **Decision criteria:** what evidence will cause the team to continue building, pivot the approach, or postpone the feature?
 
-Không có một câu trả lời mẫu duy nhất. Lời giải tốt phải **nêu được ranh giới của điều đã biết**, có giả thuyết có thể kiểm tra, và chọn cách khám phá đủ tin cậy so với chi phí sai.
+There is no single template answer. A good solution must **state the boundaries of what is known**, have a testable hypothesis, and choose a discovery method reliable enough relative to the cost of being wrong.
 
-## 14. Checklist dùng trong mỗi vòng phát triển
+## 14. Checklist for Every Development Cycle
 
-Trước khi cam kết với một tính năng, thay đổi kiến trúc hoặc cải tiến quy trình, nhóm có thể rà lại:
+Before committing to a feature, architectural change, or process improvement, the team can review:
 
-- [ ] Chúng ta đang ra **quyết định cụ thể** nào?
-- [ ] Có tách **quan sát**, **diễn giải** và **giả định** trong lời giải thích không?
-- [ ] Mọi điều gọi là “đã biết” có **nguồn, phạm vi, thời điểm, giới hạn** không?
-- [ ] Giả định nào có **hậu quả lớn nhất nếu sai**?
-- [ ] Điều cần khám phá đã được viết thành **câu hỏi trả lời được** chưa?
-- [ ] Có cách kiểm chứng nhỏ, an toàn và đủ hữu ích trước khi đầu tư lớn không?
-- [ ] Thước đo, tiêu chí quyết định và tác động phụ được xác định **trước khi xem kết quả** chưa?
-- [ ] Khi bằng chứng trái kỳ vọng xuất hiện, nhóm có sẵn sàng cập nhật quyết định không?
-- [ ] Kết quả đã được phản ánh vào backlog, chất lượng sản phẩm hoặc workflow chưa?
+- [ ] Which **specific decision** are we making?
+- [ ] Are **observations**, **interpretations**, and **assumptions** separated in our reasoning?
+- [ ] Does everything called “known” have a **source, scope, timestamp, and limitations**?
+- [ ] Which assumption has the **largest consequence if wrong**?
+- [ ] Has the unknown to explore been written as an **answerable question**?
+- [ ] Is there a small, safe, and sufficiently informative way to verify before heavy investment?
+- [ ] Were metrics, decision criteria, and side effects defined **before viewing results**?
+- [ ] When disconfirming evidence appears, is the team ready to update its decision?
+- [ ] Have results been reflected in the backlog, product quality, or workflow?
 
-## 15. Tài liệu tham khảo và bước học tiếp
+## 15. References and Next Steps
 
-- [Manifesto for Agile Software Development](https://agilemanifesto.org/): các giá trị nền tảng về cộng tác, phần mềm hoạt động được, phản hồi và khả năng thích ứng.
-- [The Scrum Guide](https://scrumguides.org/): nền tảng thực nghiệm của Scrum, ba trụ cột minh bạch, kiểm tra, thích ứng, và mối quan hệ giữa Product Goal, Sprint Goal, Increment.
-- [The Kanban Guide](https://kanbanguides.org/): các khái niệm dòng chảy, WIP và số đo cơ bản giúp kiểm tra những nhận định về hiệu quả công việc.
+- [Manifesto for Agile Software Development](https://agilemanifesto.org/): foundational values on collaboration, working software, feedback, and adaptability.
+- [The Scrum Guide](https://scrumguides.org/): empirical foundation of Scrum, the three pillars of transparency, inspection, and adaptation, and the relationship between Product Goal, Sprint Goal, and Increment.
+- [The Kanban Guide](https://kanbanguides.org/): flow concepts, WIP, and basic metrics to test claims about work efficiency.
 
-**Điểm cốt lõi cần nhớ:** Tư duy thực nghiệm không đòi hỏi nhóm biết tất cả trước khi làm; nó đòi hỏi nhóm **biết rõ mình đã xác minh điều gì, đang tin điều gì và cần học thêm điều gì**. Mỗi lần giao phần giá trị nhỏ, nhận phản hồi và cập nhật quyết định là một cơ hội biến bất định thành tri thức đủ tốt cho bước tiếp theo.
+**Core takeaway:** Empirical thinking does not require the team to know everything before acting; it requires the team to **know clearly what it has verified, what it is assuming, and what it still needs to learn**. Every small value delivery, feedback cycle, and updated decision is an opportunity to turn uncertainty into good-enough knowledge for the next step.

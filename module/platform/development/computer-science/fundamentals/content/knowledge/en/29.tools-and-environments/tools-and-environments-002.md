@@ -1,86 +1,86 @@
-# Terminal, shell, đối số, mã thoát và biến môi trường
+# Terminal, Shell, Arguments, Exit Codes, and Environment Variables
 
-Khi lập trình, chúng ta thường mở một cửa sổ dòng lệnh để chạy chương trình, cài thư viện, kiểm thử, quản lý tệp hoặc triển khai ứng dụng. Phía sau thao tác tưởng như đơn giản đó có nhiều khái niệm: **terminal** hiển thị tương tác, **shell** phân tích lệnh, hệ điều hành tạo **tiến trình**, chương trình nhận **đối số** và **biến môi trường**, rồi thông báo kết quả qua **mã thoát** cùng các luồng dữ liệu. Hiểu rõ những ranh giới này giúp chạy đúng lệnh, chẩn đoán lỗi và thiết kế chương trình dễ tự động hóa.
+When programming, we often open a command-line window to run programs, install libraries, run tests, manage files, or deploy applications. Behind that seemingly simple action lie several concepts: the **terminal** displays interaction, the **shell** parses commands, the operating system spawns **processes**, programs receive **arguments** and **environment variables**, and then report results via **exit codes** and data streams. Understanding these boundaries helps run commands accurately, diagnose errors, and design programs that are easy to automate.
 
-Bài học thuộc chương **Công cụ và môi trường** trong **COMPUTER_SCIENCE_FUNDAMENTALS**. Kiến thức này kết nối tư duy tính toán, biểu diễn chuỗi và số, logic điều kiện, thuật toán với cách chương trình thực sự vận hành trên hệ điều hành, mạng và cơ sở dữ liệu.
+This lesson belongs to the **Tools and Environments** chapter in **COMPUTER_SCIENCE_FUNDAMENTALS**. This knowledge connects computational thinking, string and number representation, conditional logic, and algorithms to how programs actually operate on the operating system, network, and databases.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt terminal, shell, chương trình và tiến trình.
-- Giải thích vì sao một dòng lệnh biến thành danh sách đối số và shell có thể làm thay đổi ý nghĩa các ký tự đặc biệt.
-- Sử dụng thư mục hiện tại, đường dẫn tuyệt đối/tương đối, tìm lệnh qua `PATH`.
-- Phân biệt đầu vào chuẩn, đầu ra chuẩn và đầu ra lỗi chuẩn; sử dụng pipe và chuyển hướng phù hợp.
-- Đọc và kiểm tra mã thoát của lệnh, dùng nó để điều khiển các bước tiếp theo.
-- Hiểu biến môi trường được cấp cho tiến trình con và cách cấu hình chúng mà không làm lộ bí mật.
-- Nhận diện khác biệt cơ bản giữa shell kiểu POSIX/Bash và PowerShell.
-- Viết script nhỏ có kiểm tra đầu vào, kết quả và thông báo lỗi rõ ràng.
+- Distinguish terminals, shells, programs, and processes.
+- Explain why a command line turns into a list of arguments and how the shell can alter the meaning of special characters.
+- Use the current directory, absolute/relative paths, and locate commands via `PATH`.
+- Distinguish standard input, standard output, and standard error; use pipes and redirection appropriately.
+- Read and inspect a command's exit code and use it to control subsequent steps.
+- Understand how environment variables are provided to child processes and how to configure them without leaking secrets.
+- Identify fundamental differences between POSIX/Bash-style shells and PowerShell.
+- Write small scripts with clear input validation, result checking, and error reporting.
 
-## 1. Terminal, shell và chương trình khác nhau thế nào?
+## 1. How do terminal, shell, and program differ?
 
-Ba thành phần thường xuất hiện cùng nhau nhưng có vai trò khác nhau:
+Three components frequently appear together yet play different roles:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Examples |
 | --- | --- | --- |
-| **Terminal / terminal emulator** | Cung cấp giao diện nhập lệnh, hiển thị ký tự, hỗ trợ cuộn, chọn văn bản, tương tác bàn phím | Windows Terminal, terminal trong VS Code, GNOME Terminal |
-| **Shell** | Đọc dòng lệnh, phân tích cú pháp, thực hiện mở rộng ký tự, quản lý chuyển hướng và gọi chương trình | `sh`, Bash, Zsh, PowerShell |
-| **Chương trình** | Thực thi công việc cụ thể từ đối số và dữ liệu nhận được | `git`, `python`, `node`, `curl`, ứng dụng tự viết |
+| **Terminal / terminal emulator** | Provides the interface for entering commands, displaying characters, scrolling, text selection, keyboard interaction | Windows Terminal, integrated terminal in VS Code, GNOME Terminal |
+| **Shell** | Reads the command line, parses syntax, performs character expansions, manages redirection, and invokes programs | `sh`, Bash, Zsh, PowerShell |
+| **Program** | Executes specific work from the received arguments and data | `git`, `python`, `node`, `curl`, custom-written applications |
 
-Trong một phiên tương tác thông thường:
+In a typical interactive session:
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng"] --> T["Terminal"]
+    U["User"] --> T["Terminal"]
     T --> S["Shell"]
-    S --> P["Chương trình / tiến trình"]
-    P --> O["stdout / stderr / mã thoát"]
+    S --> P["Program / process"]
+    P --> O["stdout / stderr / exit code"]
     O --> S
     S --> T
     T --> U
 ~~~
 
-Đây là sơ đồ khái niệm. Trên hệ điều hành Unix, terminal emulator và shell dùng những cơ chế như pseudo-terminal; việc nhập/xuất thực tế còn phụ thuộc foreground process group và cách hệ điều hành điều khiển terminal. Khi kết nối SSH, terminal hiển thị trên máy bạn nhưng shell có thể đang chạy **trên máy chủ từ xa**.
+This is a conceptual diagram. On Unix operating systems, a terminal emulator and shell use mechanisms such as pseudo-terminals; actual input/output also depends on foreground process groups and how the OS controls the terminal. When connecting over SSH, the terminal renders on your local machine while the shell may be running **on the remote server**.
 
-**Terminal không phải là shell.** Đổi từ Bash sang PowerShell trong cùng một cửa sổ terminal sẽ làm thay đổi ngữ pháp lệnh, cách đọc biến và cách xử lý một số ký tự, dù cửa sổ trông gần như không đổi.
+**A terminal is not a shell.** Switching from Bash to PowerShell inside the same terminal window changes command grammar, how variables are read, and how certain characters are handled, even though the window looks nearly identical.
 
-**Shell cũng là chương trình.** Shell nhận đầu vào, có thể gọi các chương trình khác, tạo tiến trình con, chờ chúng kết thúc và kiểm tra kết quả.
+**A shell is also a program.** The shell reads input, can invoke other programs, spawns child processes, waits for them to finish, and inspects their results.
 
-### 1.1. Lệnh nội bộ và chương trình bên ngoài
+### 1.1. Built-in commands and external programs
 
-Một số lệnh là **builtin** của shell, chẳng hạn `cd` trong Bash hoặc PowerShell. Một số là chương trình độc lập trên đĩa, chẳng hạn `git`.
+Some commands are shell **builtins**, such as `cd` in Bash or PowerShell. Others are standalone programs on disk, such as `git`.
 
-Ví dụ trong Bash:
+Example in Bash:
 
 ~~~bash
 type cd
 type git
 ~~~
 
-Trong PowerShell:
+In PowerShell:
 
 ~~~powershell
 Get-Command Set-Location
 Get-Command git
 ~~~
 
-Tại sao `cd` thường do shell thực hiện? Vì **thư mục hiện tại là trạng thái của chính tiến trình shell**. Một chương trình con không thể tự đổi thư mục hiện tại của shell cha bằng cách gọi thao tác đổi thư mục trong tiến trình của nó.
+Why is `cd` usually executed by the shell itself? Because **the current directory is state belonging to the shell process itself**. A child process cannot directly change its parent shell's current directory by calling a directory-change operation inside its own process.
 
-## 2. Một lệnh được xử lý như thế nào?
+## 2. How is a command processed?
 
-Xét dòng lệnh trên shell kiểu POSIX:
+Consider a command line in a POSIX-style shell:
 
 ~~~bash
 python3 report.py --format csv --output "ket qua.csv"
 ~~~
 
-Hình thức tổng quát:
+General form:
 
 ~~~text
-tên_lệnh  đối_số_1  đối_số_2  đối_số_3 ...
+command_name  arg_1  arg_2  arg_3 ...
 ~~~
 
-Shell đọc dòng ký tự rồi áp dụng quy tắc ngôn ngữ shell, bao gồm xác định vị trí ngắt từ, nhận biết ký tự đặc biệt, thực hiện mở rộng, chuyển hướng và tìm chương trình cần chạy. Sau đó chương trình được gọi với **một dãy đối số**. Nó không nhất thiết nhìn thấy nguyên văn dòng lệnh người dùng đã gõ.
+The shell reads the character line and applies shell language rules, including word splitting, recognizing special characters, performing expansions, setting up redirections, and locating the program to run. Afterward, the program is invoked with **a sequence of arguments**. It does not necessarily see the verbatim command line typed by the user.
 
-Với ví dụ trên, chương trình Python thường nhận những chuỗi tương ứng:
+For the example above, the Python program typically receives corresponding strings:
 
 ~~~text
 argv[0] = "report.py"
@@ -90,105 +90,105 @@ argv[3] = "--output"
 argv[4] = "ket qua.csv"
 ~~~
 
-Trong Python, `sys.argv` bắt đầu bằng đường dẫn/tên script (cách hệ thống ghi tên có thể khác). Ở giao diện hệ điều hành, `argv[0]` của **tiến trình** thường là tên/đường dẫn chương trình được gọi. Do đó phải phân biệt `sys.argv` của script Python và dãy đối số cấp cho trình thông dịch Python.
+In Python, `sys.argv` begins with the script path/name (how the system records the name can vary). At the OS interface, a **process's** `argv[0]` is usually the name/path of the invoked executable. Therefore, distinguish a Python script's `sys.argv` from the argument array passed to the Python interpreter.
 
-Dấu ngoặc kép quanh `"ket qua.csv"` **không trở thành một phần của tên file**; chúng báo cho shell rằng khoảng trắng nằm bên trong một đối số.
+The double quotes around `"ket qua.csv"` **do not become part of the file name**; they tell the shell that the space lies inside a single argument.
 
-### 2.1. Dấu cách và cú pháp shell
+### 2.1. Spaces and shell syntax
 
-Ví dụ trong Bash:
+Example in Bash:
 
 ~~~bash
 mytool --file "ho so.txt"
 ~~~
 
-Hai thành phần `--file` và `ho so.txt` là hai đối số riêng. Nếu bỏ dấu nháy:
+The two elements `--file` and `ho so.txt` are two separate arguments. If you omit the quotes:
 
 ~~~bash
 mytool --file ho so.txt
 ~~~
 
-thì shell có thể truyền ba đối số sau tên chương trình: `--file`, `ho`, `so.txt`.
+then the shell may pass three arguments after the program name: `--file`, `ho`, and `so.txt`.
 
-Tên tham số không nhất thiết được hiểu giống nhau ở mọi chương trình. Việc chấp nhận `--file=abc`, `--file abc`, `-f abc` hay các dạng khác là do **giao diện dòng lệnh (CLI)** của chương trình quyết định. Shell chỉ giúp chuyển chúng thành đối số.
+Parameter names are not necessarily interpreted the same way by every program. Whether `--file=abc`, `--file abc`, `-f abc`, or other forms are accepted is decided by the program's **command-line interface (CLI)**. The shell only converts tokens into arguments.
 
-## 3. Đối số dòng lệnh: vị trí, tùy chọn và dữ liệu
+## 3. Command-line arguments: positional, options, and data
 
-Có hai kiểu thường gặp:
+There are two common kinds:
 
-- **Đối số vị trí:** vị trí mang ý nghĩa, ví dụ `git log` hoặc một tên file cuối lệnh.
-- **Tùy chọn (option/flag):** thường bắt đầu bằng `-` hoặc `--`, ví dụ `--verbose`, `--output result.txt`.
+- **Positional arguments:** position carries meaning, such as `git log` or a file name at the end of a command.
+- **Options (flags):** typically start with `-` or `--`, such as `--verbose`, `--output result.txt`.
 
-Ví dụ:
+Example:
 
 ~~~bash
 python3 convert.py input.json --output result.csv --verbose
 ~~~
 
-Ứng dụng có thể quy định:
+The application might specify:
 
-| Thành phần | Ý nghĩa theo hợp đồng CLI |
+| Component | Meaning per CLI contract |
 | --- | --- |
-| `input.json` | File đầu vào, bắt buộc |
-| `--output result.csv` | Đường dẫn đầu ra |
-| `--verbose` | Bật log chi tiết |
-| `--help` | In hướng dẫn |
-| `--` | Thường dùng để kết thúc phần tùy chọn nếu chương trình hỗ trợ |
+| `input.json` | Input file, required |
+| `--output result.csv` | Output path |
+| `--verbose` | Enable verbose logging |
+| `--help` | Print usage instructions |
+| `--` | Usually marks the end of options if supported by the program |
 
-**Quy tắc `--` là quy ước của nhiều chương trình và thư viện phân tích đối số**, không phải lời bảo đảm rằng mọi lệnh đều hỗ trợ.
+**The `--` convention is followed by many programs and argument-parsing libraries**, not a guarantee that every command supports it.
 
-Nếu muốn truyền tên file bắt đầu bằng dấu trừ, `--` có thể phân biệt dữ liệu với cờ:
+If you need to pass a file name starting with a dash, `--` can separate data from flags:
 
 ~~~bash
-# Với chương trình hỗ trợ dấu --.
+# For programs that support the -- marker.
 mytool -- --strange-filename
 ~~~
 
-Nếu không hỗ trợ, có thể dùng đường dẫn tường minh như `./-data.txt` trong môi trường Unix và xem tài liệu chương trình. Tránh để dữ liệu không tin cậy bị hiểu thành tùy chọn điều khiển.
+If not supported, you can use an explicit path like `./-data.txt` in Unix environments and consult the program's documentation. Avoid letting untrusted data be interpreted as control options.
 
-### 3.1. Minh họa nhận đối số trong Python
+### 3.1. Demonstrating argument reception in Python
 
 ~~~python
 # args_demo.py
 import sys
 
-print("Số phần tử sys.argv:", len(sys.argv))
+print("Number of sys.argv elements:", len(sys.argv))
 for index, value in enumerate(sys.argv):
     print(index, repr(value))
 ~~~
 
-Khi dùng Bash chạy:
+When run using Bash:
 
 ~~~bash
 python3 args_demo.py --name "Nguyen Van A"
 ~~~
 
-thường in:
+typically prints:
 
 ~~~text
-Số phần tử sys.argv: 3
+Number of sys.argv elements: 3
 0 'args_demo.py'
 1 '--name'
 2 'Nguyen Van A'
 ~~~
 
-Đây là ví dụ đơn giản nhằm thấy ranh giới đối số. Với CLI có nhiều tham số, nên dùng bộ phân tích đối số như `argparse` (Python), đồng thời quy định lỗi khi thiếu, sai kiểu hoặc sử dụng cờ không hỗ trợ.
+This is a simple example to see argument boundaries. For CLIs with multiple parameters, use an argument parser such as `argparse` (Python), and define errors for missing arguments, wrong types, or unsupported flags.
 
-### 3.2. Đối số khác đầu vào chuẩn
+### 3.2. Arguments differ from standard input
 
-Một chương trình có thể nhận:
+A program can receive:
 
-1. Đối số để xác định **phải làm gì**.
-2. Dữ liệu từ **stdin** để xử lý, đặc biệt khi đọc dữ liệu dài hoặc truyền qua pipeline.
-3. **Biến môi trường** để nhận cấu hình tiến trình.
+1. Arguments to specify **what to do**.
+2. Data from **stdin** to process, especially when reading long data or passing through a pipeline.
+3. **Environment variables** to receive process configuration.
 
-Ví dụ `mytool --mode strict` dùng đối số để chọn cách hoạt động; dữ liệu JSON có thể đến từ stdin, còn endpoint của dịch vụ có thể đến từ biến môi trường. Mỗi kênh có mục đích và giới hạn bảo mật khác nhau.
+For example, `mytool --mode strict` uses arguments to choose operating mode; JSON data may arrive via stdin, while a service endpoint may arrive via an environment variable. Each channel has a different purpose and security boundary.
 
-## 4. Shell mở rộng ký tự trước khi chạy chương trình
+## 4. Shell expansion before running a program
 
-Một số ký tự không được gửi nguyên vẹn đến chương trình vì shell dùng chúng làm cú pháp.
+Some characters are not sent verbatim to the program because the shell treats them as syntax.
 
-Trong Bash hoặc shell POSIX, ví dụ:
+In Bash or POSIX shells, for example:
 
 ~~~bash
 echo "$HOME"
@@ -196,69 +196,69 @@ echo '*.txt'
 echo *.txt
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `"$HOME"`: shell thay `$HOME` bằng giá trị biến, nhưng dấu nháy kép bảo toàn giá trị thành **một đối số**.
-- `'*.txt'`: dấu nháy đơn giữ nguyên dấu sao, nên chương trình thường nhận chuỗi `*.txt`.
-- `*.txt`: shell có thể mở rộng thành tên các tệp khớp mẫu trong thư mục hiện tại.
+- `"$HOME"`: the shell replaces `$HOME` with the variable's value, while double quotes preserve the value as **one argument**.
+- `'*.txt'`: single quotes keep the asterisk literal, so the program usually receives the string `*.txt`.
+- `*.txt`: the shell may expand this into names of matching files in the current directory.
 
-Kết quả của mẫu glob khi không có tệp khớp **khác nhau giữa các shell/cấu hình**; ví dụ Bash mặc định có thể giữ nguyên mẫu. Không viết script quan trọng dựa trên hành vi không được xác định.
+The result of a glob pattern when no files match **differs across shells/configurations**; for example, Bash by default may keep the pattern literal. Never write critical scripts relying on unspecified behavior.
 
-### 4.1. Dấu nháy đơn và nháy kép
+### 4.1. Single quotes and double quotes
 
-Trong Bash:
+In Bash:
 
-| Biểu thức | Vai trò |
+| Expression | Role |
 | --- | --- |
-| `'text $HOME'` | Giữ nguyên các ký tự bên trong, không mở rộng biến |
-| `"text $HOME"` | Mở rộng biến nhưng bảo toàn khoảng trắng trong một từ |
-| `"$filename"` | Dùng giá trị tên tệp làm một đối số |
-| `$(command)` | Chạy lệnh thay thế và dùng đầu ra làm một phần của lệnh |
-| `\` trước ký tự đặc biệt | Thường dùng để escape một ký tự tùy ngữ cảnh |
+| `'text $HOME'` | Preserves characters inside literally, no variable expansion |
+| `"text $HOME"` | Expands variables while preserving whitespace within one word |
+| `"$filename"` | Uses the file name value as a single argument |
+| `$(command)` | Runs command substitution and uses its output as part of the command |
+| `\` before a special character | Typically used to escape one character depending on context |
 
-Ví dụ:
+Example:
 
 ~~~bash
 name="An Binh"
 
 printf '%s\n' '$name'
-# In nguyên văn: $name
+# Prints literally: $name
 
 printf '%s\n' "$name"
-# In: An Binh
+# Prints: An Binh
 ~~~
 
-**Nguyên tắc quan trọng:** trong script Bash/POSIX, thường nên viết `"$variable"` khi cần chuyển **một chuỗi** thành **một đối số**.
+**Important rule:** in Bash/POSIX scripts, you should usually write `"$variable"` when passing **one string** as **one argument**.
 
-Ví dụ:
+Example:
 
 ~~~bash
 file="bao cao 2026.csv"
 
-cat "$file"   # Một đường dẫn có dấu cách.
-cat $file     # Có thể bị chia thành nhiều đối số.
+cat "$file"   # A single path containing spaces.
+cat $file     # Can be split into multiple arguments.
 ~~~
 
-Lời khuyên này không có nghĩa mọi biến đều phải nháy trong mọi cú pháp. Bối cảnh của toán tử, mảng, biểu thức số học và các cấu trúc đặc biệt có quy tắc riêng; quan trọng là hiểu shell đang **mở rộng thành bao nhiêu từ**.
+This advice does not mean every variable must be quoted in every syntax construct. Operators, arrays, arithmetic expressions, and special constructs have their own rules; what matters is understanding **how many words** the shell expands an expression into.
 
-### 4.2. Command substitution và nguy cơ vô tình thực thi
+### 4.2. Command substitution and the risk of unintended execution
 
-Trong Bash:
+In Bash:
 
 ~~~bash
 today=$(date +%Y-%m-%d)
-printf 'Ngay: %s\n' "$today"
+printf 'Date: %s\n' "$today"
 ~~~
 
-Shell **thực sự chạy** `date` rồi lấy stdout để thay vào biểu thức. Dấu nháy kép không khiến biểu thức `$(...)` trở thành văn bản nguyên gốc; nó vẫn được thực thi.
+The shell **actually executes** `date` and substitutes its stdout into the expression. Double quotes do not turn `$(...)` into literal text; it is still executed.
 
-Khi nhập lệnh lấy từ tài liệu hoặc nội dung không rõ nguồn, phải đọc cả các ký tự đặc biệt như `$(...)`, dấu backtick, `;`, `|`, `&&`, `>` vì chúng có thể thực thi thêm chương trình hoặc thay đổi tệp ngoài dự kiến.
+When entering commands taken from documentation or untrusted sources, inspect special characters such as `$(...)`, backticks, `;`, `|`, `&&`, and `>` because they can execute additional programs or modify files unexpectedly.
 
-## 5. Thư mục hiện tại và đường dẫn
+## 5. Current directory and paths
 
-**Current working directory (CWD)** là thư mục hiện tại của tiến trình. CWD quyết định cách giải quyết nhiều đường dẫn tương đối.
+The **current working directory (CWD)** is the process's current directory. The CWD determines how many relative paths are resolved.
 
-Ví dụ POSIX:
+POSIX example:
 
 ~~~bash
 pwd
@@ -266,7 +266,7 @@ cd project
 ls
 ~~~
 
-Ví dụ PowerShell:
+PowerShell example:
 
 ~~~powershell
 Get-Location
@@ -274,151 +274,151 @@ Set-Location .\project
 Get-ChildItem
 ~~~
 
-Giả sử CWD là `/home/student/project`:
+Suppose the CWD is `/home/student/project`:
 
-| Đường dẫn | Cách hiểu |
+| Path | Interpretation |
 | --- | --- |
 | `src/main.py` | `/home/student/project/src/main.py` |
-| `./src/main.py` | Cũng trong thư mục hiện tại, có tiền tố `./` |
-| `../notes.txt` | Tệp trong thư mục cha `/home/student/notes.txt` |
-| `/etc/hosts` | Đường dẫn tuyệt đối trên hệ thống Unix |
-| `~` (ở ngữ cảnh shell phù hợp) | Thư mục home của người dùng |
+| `./src/main.py` | Also in the current directory, with `./` prefix |
+| `../notes.txt` | File in the parent directory `/home/student/notes.txt` |
+| `/etc/hosts` | Absolute path on Unix systems |
+| `~` (in appropriate shell context) | The user's home directory |
 
-Trên Windows, đường dẫn có thể có ổ đĩa như `C:\Projects\demo`; PowerShell dùng các lệnh như `Get-Location` và có thể làm việc với đường dẫn Windows. Không nên tự ghép `/` và `\` trong mã đa nền tảng nếu thư viện đường dẫn của ngôn ngữ có thể xử lý chính xác hơn.
+On Windows, paths can include a drive letter like `C:\Projects\demo`; PowerShell uses commands such as `Get-Location` and works with Windows paths. Do not manually concatenate `/` and `\` in cross-platform code when the language's path library handles it accurately.
 
-### 5.1. Vì sao chạy file bằng tên lại thất bại?
+### 5.1. Why does running a file by bare name fail?
 
-Trong Bash hoặc PowerShell, tên lệnh được tìm trong các vị trí theo quy tắc phân giải lệnh. Thư mục hiện tại **không nhất thiết nằm trong đường tìm kiếm**. Trên các môi trường thông thường, muốn gọi script local có thể cần:
+In Bash or PowerShell, command names are searched in locations according to command resolution rules. The current directory **does not necessarily lie in the search path**. In typical environments, calling a local script may require:
 
 ~~~bash
 ./my-script.sh
 ~~~
 
-hoặc:
+or:
 
 ~~~powershell
 .\my-script.ps1
 ~~~
 
-Cách gọi không chỉ phụ thuộc đường dẫn: file có quyền thực thi hay không, interpreter có tồn tại hay không, và chính sách thực thi của môi trường cũng ảnh hưởng.
+How it runs depends not only on the path: whether the file has execute permission, whether the interpreter exists, and the environment's execution policy also take effect.
 
-## 6. Ba luồng chuẩn: stdin, stdout và stderr
+## 6. Three standard streams: stdin, stdout, and stderr
 
-Chương trình dòng lệnh thường làm việc với ba kênh logic:
+Command-line programs usually work with three logical channels:
 
-| Kênh | Số descriptor thường dùng trên Unix | Vai trò |
+| Channel | Common descriptor number on Unix | Role |
 | --- | ---: | --- |
-| **stdin** | 0 | Dữ liệu đầu vào |
-| **stdout** | 1 | Kết quả thông thường |
-| **stderr** | 2 | Thông báo lỗi hoặc chẩn đoán |
+| **stdin** | 0 | Input data |
+| **stdout** | 1 | Normal output results |
+| **stderr** | 2 | Error or diagnostic messages |
 
-Ví dụ trong Python:
+Example in Python:
 
 ~~~python
 import sys
 
 text = sys.stdin.readline().rstrip("\n")
-print("Nhan duoc:", text)
-print("Thong bao chan doan", file=sys.stderr)
+print("Received:", text)
+print("Diagnostic message", file=sys.stderr)
 ~~~
 
-Chương trình có thể đọc từ bàn phím khi stdin nối với terminal, hoặc đọc dữ liệu từ một file/pipeline khi stdin được chuyển hướng. Tương tự, stdout có thể hiển thị trên màn hình hoặc được chuyển vào tệp.
+A program can read from the keyboard when stdin is connected to a terminal, or read data from a file/pipeline when stdin is redirected. Similarly, stdout can appear on screen or be directed into a file.
 
-**Mã thoát không nằm trong stdout/stderr.** Chương trình có thể in “thành công” nhưng vẫn thoát với mã khác 0; hoặc không in gì nhưng kết thúc thành công. Shell và chương trình tự động hóa cần kiểm tra cả dữ liệu và trạng thái.
+**Exit codes are not inside stdout/stderr.** A program can print "success" yet exit with a non-zero code; or print nothing yet finish successfully. Shells and automation tools must check both data and status.
 
-### 6.1. Chuyển hướng trên Bash/POSIX
+### 6.1. Redirection in Bash/POSIX
 
 ~~~bash
-# Đọc dữ liệu từ file vào stdin:
+# Read data from a file into stdin:
 mytool < input.txt
 
-# Ghi stdout vào file, ghi đè nội dung cũ:
+# Write stdout to a file, overwriting old contents:
 mytool > output.txt
 
-# Ghi nối stdout:
+# Append stdout:
 mytool >> output.txt
 
-# Ghi stderr vào file:
+# Write stderr to a file:
 mytool 2> error.log
 
-# Ghi cả stdout và stderr vào cùng file:
+# Write both stdout and stderr to the same file:
 mytool > combined.log 2>&1
 ~~~
 
-Ở lệnh cuối, thứ tự chuyển hướng **có ý nghĩa**: chuyển stdout vào file trước, rồi cho stderr dùng cùng đích. Dạng `mytool 2>&1 > combined.log` có thể để stderr tiếp tục hướng về đích stdout trước khi stdout được chuyển sang file; hai lệnh không tương đương.
+In the last command, the redirection order **matters**: redirect stdout to the file first, then send stderr to the same destination. Writing `mytool 2>&1 > combined.log` can leave stderr pointing at stdout's earlier destination before stdout is redirected to the file; the two commands are not equivalent.
 
-Không nên chuyển hướng file quan trọng bằng `>` khi chưa xác định nội dung cũ có thể bị ghi đè. Nếu đầu ra cần được lưu an toàn, hãy thiết kế bước tạo tệp tạm và thay thế theo quy trình phù hợp.
+Do not redirect over an important file with `>` without checking whether old contents may be overwritten. If output must be saved safely, design a step that writes a temporary file and replaces the target via an appropriate workflow.
 
-### 6.2. Pipe: chuyển đầu ra làm đầu vào
+### 6.2. Pipes: turning output into input
 
-Trong Bash:
+In Bash:
 
 ~~~bash
 printf 'apple\nbanana\napricot\n' | grep '^a'
 ~~~
 
-Lệnh `printf` sinh ba dòng; `grep` chỉ chọn dòng bắt đầu bằng chữ a, nên kết quả là:
+`printf` outputs three lines; `grep` selects only lines starting with `a`, so the output is:
 
 ~~~text
 apple
 apricot
 ~~~
 
-Ký tự `|` tạo **pipeline**: stdout của lệnh trước trở thành stdin của lệnh sau. Theo mặc định, stderr không tự đi vào pipe như stdout, trừ khi được chuyển hướng phù hợp.
+The `|` character creates a **pipeline**: the stdout of the preceding command becomes the stdin of the following command. By default, stderr does not automatically enter the pipe like stdout, unless explicitly redirected.
 
-Điều này minh họa nguyên lý **composability**: nhiều chương trình nhỏ, mỗi chương trình làm rõ một việc, có thể kết hợp thành quy trình lớn hơn mà không cần tích hợp trực tiếp vào mã nguồn.
+This illustrates the principle of **composability**: many small programs, each doing one thing clearly, can be combined into a larger workflow without modifying their source code directly.
 
-### 6.3. PowerShell có pipeline đối tượng
+### 6.3. PowerShell has an object pipeline
 
-PowerShell có cú pháp pipe tương tự nhưng trong nhiều tình huống truyền **đối tượng .NET** giữa các cmdlet:
+PowerShell has a similar pipe syntax, but in many situations passes **.NET objects** between cmdlets:
 
 ~~~powershell
 Get-Process | Where-Object { $_.CPU -gt 10 } |
     Select-Object ProcessName, CPU
 ~~~
 
-Không nên suy luận rằng PowerShell pipeline luôn là các dòng byte như pipeline giữa chương trình native trong Unix. Khi giao tiếp giữa cmdlet và chương trình native, PowerShell có quy tắc chuyển đổi qua văn bản; kết quả cụ thể còn phụ thuộc phiên bản PowerShell và cách gọi.
+Do not assume PowerShell pipelines are always byte streams like pipelines between native Unix programs. When communicating between cmdlets and native programs, PowerShell applies text-conversion rules; exact results depend on the PowerShell version and how commands are invoked.
 
-## 7. Quá trình chạy và chờ lệnh
+## 7. Running and waiting for commands
 
-Khi shell khởi chạy một chương trình ngoài, hệ điều hành cung cấp cho tiến trình đó:
+When a shell launches an external program, the operating system provides that process with:
 
-- Chương trình cần thực thi.
-- Danh sách đối số.
-- Môi trường (những biến môi trường liên quan).
-- Thư mục hiện tại, các luồng vào/ra và tài nguyên được cấp.
-- Danh tính và quyền của tiến trình theo nền tảng.
+- The program to execute.
+- The list of arguments.
+- The environment (relevant environment variables).
+- The current directory, input/output streams, and allocated resources.
+- Process identity and permissions according to the platform.
 
-Shell thông thường chờ chương trình foreground kết thúc rồi nhận lại trạng thái. Có thể chạy một công việc ở background nếu shell hỗ trợ; ví dụ trong Bash:
+Normally, the shell waits for a foreground program to finish and receives its status. You can run a job in the background if supported by the shell; for example, in Bash:
 
 ~~~bash
 long_task &
 pid=$!
 wait "$pid"
-printf 'Trang thai: %s\n' "$?"
+printf 'Status: %s\n' "$?"
 ~~~
 
-`$!` trong Bash lưu PID công việc nền vừa tạo; `wait` chờ và trả trạng thái hoàn thành của công việc được chờ. Một tiến trình chạy nền vẫn có thể chia sẻ stdout/stderr và in ra terminal; chạy ở background **không đồng nghĩa** tự cô lập hoàn toàn.
+`$!` in Bash stores the PID of the most recently created background job; `wait` waits for and returns the completion status of the awaited job. A background process can still share stdout/stderr and print to the terminal; running in the background **does not mean** complete isolation.
 
-Trong ứng dụng máy chủ, việc quản lý vòng đời tiến trình thường do service manager, container orchestrator hoặc quy trình triển khai đảm nhận. Không nên dựa vào một cửa sổ terminal mở mãi để chạy dịch vụ production.
+In server applications, process lifecycle management is usually handled by a service manager, container orchestrator, or deployment workflow. Do not rely on keeping a terminal window open forever to run a production service.
 
-## 8. Mã thoát (exit code/status) là gì?
+## 8. What is an exit code/status?
 
-Khi một chương trình kết thúc, nó thường trả một **mã trạng thái kết thúc** cho tiến trình cha. Đây là một kênh quan trọng để công cụ tự động hóa biết bước vừa chạy có thành công hay không.
+When a program finishes, it typically returns an **exit status code** to its parent process. This is an important channel for automation tools to know whether the step just executed succeeded.
 
-Theo quy ước phổ biến trên Unix và nhiều công cụ CLI:
+By common convention on Unix and across many CLI tools:
 
-- **0:** thành công theo hợp đồng của chương trình.
-- **Khác 0:** một kết quả không được coi là thành công thông thường; mã cụ thể cần đọc theo tài liệu.
+- **0:** success according to the program's contract.
+- **Non-zero:** an outcome not considered normal success; the specific code must be read in the documentation.
 
-Ví dụ:
+Example:
 
 ~~~bash
 python3 build.py
-printf 'Ma thoat: %s\n' "$?"
+printf 'Exit code: %s\n' "$?"
 ~~~
 
-Trong Bash/POSIX, biến đặc biệt **`$?`** chứa trạng thái của pipeline/lệnh vừa hoàn thành gần nhất. Vì một lệnh mới sẽ cập nhật trạng thái, cần đọc hoặc lưu nó **ngay sau lệnh cần theo dõi**:
+In Bash/POSIX, the special variable **`$?`** holds the status of the most recently completed pipeline/command. Because a new command updates this status, you must read or save it **immediately after the command being monitored**:
 
 ~~~bash
 python3 build.py
@@ -426,31 +426,31 @@ status=$?
 printf 'Build exit code: %s\n' "$status"
 ~~~
 
-Nếu chèn một lệnh khác trước khi lấy `$?`, kết quả có thể là trạng thái của lệnh mới chứ không phải build.
+If another command is inserted before capturing `$?`, the result will be the status of that newer command rather than the build.
 
-### 8.1. Mã thoát không phải thông báo lỗi
+### 8.1. Exit codes are not error messages
 
-Chương trình có thể in lỗi trên stderr nhưng trả mã 0 do lỗi triển khai; hoặc in thông tin lên stdout và trả mã 1 vì yêu cầu nghiệp vụ không thỏa. **Đừng dựa vào câu chữ log để xác định thành công** nếu CLI có hợp đồng mã thoát.
+A program might print an error to stderr yet return code 0 due to an implementation bug; or print info to stdout and return code 1 because a business rule was not satisfied. **Do not rely on log wording to determine success** if the CLI defines an exit code contract.
 
-Một số ví dụ quen thuộc:
+Some familiar examples:
 
-| Tình huống | Trạng thái thường gặp | Cách hiểu |
+| Situation | Typical status | How to interpret |
 | --- | --- | --- |
-| `true` trong POSIX shell | 0 | Lệnh cố ý thành công |
-| `false` trong POSIX shell | 1 | Lệnh cố ý không thành công |
-| `grep` tìm thấy dòng khớp | 0 | Có kết quả phù hợp |
-| `grep` không có dòng khớp | 1 | Không tìm thấy, không nhất thiết là lỗi hệ thống |
-| `grep` gặp lỗi đọc/tùy chọn | Thường 2 | Lỗi khi thực hiện thao tác |
-| Trình biên dịch gặp lỗi cú pháp | Khác 0 | Build thất bại |
-| Chương trình bị ngắt bằng Ctrl+C | Thường 130 với Bash | Mã theo quy ước shell, tùy môi trường |
+| `true` in POSIX shell | 0 | Command intentionally succeeds |
+| `false` in POSIX shell | 1 | Command intentionally fails |
+| `grep` finds matching lines | 0 | Match found |
+| `grep` finds no matching lines | 1 | Not found, not necessarily a system error |
+| `grep` encounters read/option error | Usually 2 | Error performing the operation |
+| Compiler encounters syntax error | Non-zero | Build failed |
+| Program interrupted by Ctrl+C | Often 130 in Bash | Shell convention code, depends on environment |
 
-Các mã **126** (không thực thi được) và **127** (không tìm thấy lệnh) thường có ý nghĩa đặc biệt trong shell kiểu POSIX. Mã **128 + số hiệu signal** là cách biểu diễn phổ biến khi chương trình bị kết thúc do tín hiệu trên Unix, nhưng chi tiết phụ thuộc shell/hệ điều hành. Trên Windows, mã kết thúc tiến trình có quy ước khác; không nên áp đặt bảng Unix cho mọi công cụ.
+Codes **126** (not executable) and **127** (command not found) usually carry special meaning in POSIX-style shells. Code **128 + signal number** is a common representation when a program is terminated by a signal on Unix, though details depend on the shell/OS. On Windows, process exit codes follow different conventions; do not impose the Unix table on every tool.
 
-**Mã khác 0 không có nghĩa luôn có lỗi phần mềm.** Với `grep`, mã 1 có thể là câu trả lời hợp lệ cho câu hỏi “có dòng khớp hay không?”. Quy trình kiểm thử cần hiểu mã thoát theo **ngữ nghĩa của từng lệnh**.
+**A non-zero code does not always mean a software bug.** With `grep`, code 1 can be a valid answer to the question "are there any matching lines?" Test pipelines must interpret exit codes according to **each command's semantics**.
 
-### 8.2. Tự đặt mã thoát trong script
+### 8.2. Setting exit codes in your own script
 
-Ví dụ script Python:
+Python script example:
 
 ~~~python
 # check_file.py
@@ -471,78 +471,78 @@ print(f"OK: {path}")
 sys.exit(0)
 ~~~
 
-Nếu file không tồn tại, script xuất thông báo chẩn đoán trên **stderr** và trả mã 2. Trường hợp thành công ghi thông báo trên **stdout** và trả mã 0. Đây là **quy ước minh họa do script định nghĩa**; không bắt buộc mọi ứng dụng phải dùng mã 2 cho file thiếu.
+If the file does not exist, the script writes a diagnostic message on **stderr** and returns code 2. On success, it prints a message on **stdout** and returns code 0. This is an **illustrative convention defined by the script**; not every application is required to use code 2 for a missing file.
 
-Một hợp đồng CLI tốt nên tài liệu hóa mã thoát ổn định. Không cần tạo hàng trăm mã khó nhớ; có thể dùng một số mã phân loại rõ và cung cấp thông báo chi tiết có cấu trúc khi cần.
+A good CLI contract should document stable exit codes. You do not need hundreds of hard-to-remember codes; use a small set of clearly categorized codes and provide structured detailed messages when needed.
 
-## 9. Điều khiển luồng theo mã thoát
+## 9. Controlling flow with exit codes
 
-Trong shell POSIX/Bash, mã trạng thái có thể quyết định các bước tiếp theo.
+In POSIX/Bash shells, status codes can determine subsequent steps.
 
 ### 9.1. `if`, `&&`, `||`
 
 ~~~bash
 if python3 check_file.py report.csv; then
-    printf 'Dau vao hop le\n'
+    printf 'Valid input\n'
 else
-    printf 'Can kiem tra lai duong dan\n' >&2
+    printf 'Please check the path again\n' >&2
 fi
 ~~~
 
-Trong `if`, shell đánh giá **trạng thái lệnh**: mã 0 là điều kiện đúng, mã khác 0 là điều kiện sai theo quy ước shell. Không cần so sánh chuỗi kết quả in ra.
+In `if`, the shell evaluates **command status**: code 0 is a true condition, and non-zero is a false condition per shell convention. There is no need to compare printed output strings.
 
 ~~~bash
 npm test && npm run build
 ~~~
 
-Lệnh build chạy **chỉ khi** `npm test` trả thành công.
+The build command runs **only if** `npm test` succeeds.
 
 ~~~bash
 mkdir -p reports || exit 1
 ~~~
 
-Với cú pháp POSIX, phần sau `||` chạy khi lệnh trước không thành công. Ví dụ này giả định `mkdir` và `exit` có thể dùng tại ngữ cảnh tương ứng.
+With POSIX syntax, the part after `||` runs when the preceding command fails. This example assumes `mkdir` and `exit` are valid in the corresponding context.
 
-### 9.2. Khác biệt giữa `;`, `&&` và `||`
+### 9.2. Differences among `;`, `&&`, and `||`
 
-| Cú pháp Bash/POSIX | Ý nghĩa |
+| Bash/POSIX syntax | Meaning |
 | --- | --- |
-| `A; B` | Chạy A, rồi chạy B dù A trả mã gì |
-| `A && B` | Chỉ chạy B nếu A thành công |
-| `A || B` | Chỉ chạy B nếu A không thành công |
-| `if A; then B; else C; fi` | Rẽ nhánh theo mã trạng thái của A |
+| `A; B` | Run A, then run B regardless of what code A returns |
+| `A && B` | Run B only if A succeeds |
+| `A || B` | Run B only if A fails |
+| `if A; then B; else C; fi` | Branch according to the exit status of A |
 
-Một pipeline triển khai nguy hiểm có thể là:
+A dangerous deployment pipeline might look like:
 
 ~~~bash
 run_tests
 deploy
 ~~~
 
-Nếu không kiểm tra trạng thái, lệnh `deploy` vẫn chạy khi test thất bại. Có thể viết rõ hơn:
+Without checking status, `deploy` still runs when tests fail. Writing it explicitly is safer:
 
 ~~~bash
 if run_tests; then
     deploy
 else
-    printf 'Test that bai; dung trien khai\n' >&2
+    printf 'Tests failed; stopping deployment\n' >&2
     exit 1
 fi
 ~~~
 
-Tùy framework CI/CD, một bước có thể dừng job theo mã thoát riêng; không nên suy đoán mọi hệ thống sẽ tự dừng đúng cách nếu script cố tình che trạng thái.
+Depending on the CI/CD framework, a step may stop the job based on its own exit code handling; do not assume every system will stop properly if a script intentionally masks status codes.
 
-### 9.3. Cẩn thận với `set -e`
+### 9.3. Be careful with `set -e`
 
-Trong nhiều script Bash, người ta dùng:
+In many Bash scripts, people write:
 
 ~~~bash
 set -e
 ~~~
 
-để yêu cầu shell thoát trong một số trường hợp lệnh thất bại. Tuy nhiên **`set -e` có những ngoại lệ và ngữ nghĩa phức tạp** trong `if`, `while`, pipeline, tổ hợp `&&`/`||`, command substitution và khác biệt giữa shell. Không nên coi nó là cơ chế xử lý lỗi đầy đủ.
+to instruct the shell to exit in certain failure cases. However, **`set -e` has exceptions and subtle semantics** inside `if`, `while`, pipelines, `&&`/`||` chains, command substitutions, and across different shells. Do not treat it as a complete error-handling mechanism.
 
-Đối với thao tác quan trọng, viết **điều kiện thất bại rõ ràng** sẽ dễ kiểm tra:
+For critical operations, writing **explicit failure checks** is easier to verify:
 
 ~~~bash
 if ! python3 verify.py; then
@@ -551,26 +551,26 @@ if ! python3 verify.py; then
 fi
 ~~~
 
-Lưu ý `!` đảo trạng thái được đánh giá, nên khi cần giữ **mã lỗi gốc**, hãy viết nhánh `if ... else` và lấy `$?` bên trong phần `else` phù hợp, hoặc ghi trạng thái trước khi sử dụng toán tử đảo.
+Note that `!` negates the evaluated status, so when you need to preserve the **original error code**, use an `if ... else` branch and capture `$?` inside the `else` block, or record the status before using the negation operator.
 
-## 10. Mã thoát của pipeline và `pipefail`
+## 10. Pipeline exit codes and `pipefail`
 
-Trong Bash/POSIX, trạng thái của một **pipeline** theo mặc định thường lấy từ **lệnh cuối cùng**, trừ khi shell có tùy chọn thay đổi cách tính. Vì vậy:
+In Bash/POSIX, the status of a **pipeline** defaults to the status of **the last command**, unless a shell option alters this calculation. Thus:
 
 ~~~bash
 false | cat
 printf 'Pipeline status: %s\n' "$?"
 ~~~
 
-Ở chế độ mặc định, `cat` có thể thành công và pipeline trả **0**, dù lệnh đầu `false` trả **1**. Điều đó nguy hiểm khi một bước quan trọng trong pipeline thất bại nhưng lệnh cuối vẫn có đầu ra thành công.
+In default mode, `cat` can succeed and the pipeline returns **0**, even though the first command `false` returned **1**. This is dangerous when an important earlier step fails while the final command still finishes cleanly.
 
-Bash hỗ trợ:
+Bash supports:
 
 ~~~bash
 set -o pipefail
 ~~~
 
-Khi bật, trạng thái pipeline là mã khác 0 từ **lệnh thất bại ở bên phải nhất**, hoặc 0 nếu tất cả thành công. Ví dụ:
+When enabled, the pipeline status is the non-zero code of **the rightmost failing command**, or 0 if all succeed. Example:
 
 ~~~bash
 set -o pipefail
@@ -579,13 +579,13 @@ status=$?
 printf 'Pipeline status: %s\n' "$status"
 ~~~
 
-Trong ví dụ này, trạng thái pipeline là 1.
+In this example, the pipeline status is 1.
 
-**`pipefail` không thuộc POSIX `sh`**, nên đừng giả định nó chạy được với mọi shell. Nếu bắt buộc dùng Bash, hãy khai báo Bash là shell thực thi script; nếu cần tương thích POSIX `sh`, hãy thiết kế luồng kiểm tra lỗi phù hợp với POSIX thay vì copy trực tiếp cú pháp Bash.
+**`pipefail` is not part of POSIX `sh`**, so do not assume it works in every shell. If Bash is required, declare Bash as the script's interpreter; if POSIX `sh` compatibility is required, design error-checking flow for POSIX instead of copying Bash syntax directly.
 
-### 10.1. Trạng thái của từng phần tử pipeline
+### 10.1. Status of each pipeline element
 
-Bash có mảng đặc biệt `PIPESTATUS` chứa trạng thái từng lệnh trong pipeline **gần nhất**:
+Bash has a special array `PIPESTATUS` containing the status of each command in the **most recent** pipeline:
 
 ~~~bash
 false | true | false
@@ -594,74 +594,74 @@ printf 'First=%s Second=%s Third=%s\n' \
     "${statuses[0]}" "${statuses[1]}" "${statuses[2]}"
 ~~~
 
-Cần **sao chép mảng ngay**: thực hiện một lệnh mới có thể thay thế thông tin trạng thái trước đó. Đây là cú pháp **Bash**, không phải mảng của POSIX `sh`.
+You must **copy the array immediately**: running another command replaces the previous status array. This is **Bash** syntax, not a POSIX `sh` array.
 
-## 11. Biến môi trường (environment variable) là gì?
+## 11. What is an environment variable?
 
-**Biến môi trường** là những cặp tên–giá trị được cấp cho môi trường thực thi của tiến trình, phổ biến dưới dạng chuỗi. Chúng thường mang cấu hình vận hành, đường dẫn công cụ, lựa chọn ngôn ngữ, endpoint dịch vụ hoặc tham chiếu tới bí mật.
+**Environment variables** are name–value pairs supplied to a process's execution environment, commonly represented as strings. They frequently carry runtime configuration, tool paths, locale settings, service endpoints, or references to secrets.
 
-Ví dụ:
+Examples:
 
-| Tên | Vai trò thường gặp |
+| Name | Common role |
 | --- | --- |
-| `PATH` | Danh sách thư mục tìm chương trình |
-| `HOME` | Thư mục home trên nhiều hệ Unix |
-| `USER` / `USERNAME` | Thông tin tên người dùng tùy nền tảng |
-| `LANG`, `LC_ALL` | Cấu hình locale ảnh hưởng đến xử lý/hiển thị |
-| `TZ` | Quy ước múi giờ khi ứng dụng hỗ trợ |
-| `APP_ENV` | Môi trường ứng dụng: development, test, production |
-| `DATABASE_URL` | Địa chỉ kết nối database (có thể chứa thông tin nhạy cảm) |
-| `LOG_LEVEL` | Mức chi tiết ghi log |
+| `PATH` | List of directories searched for programs |
+| `HOME` | User home directory on many Unix systems |
+| `USER` / `USERNAME` | Username information depending on platform |
+| `LANG`, `LC_ALL` | Locale settings affecting processing/display |
+| `TZ` | Time zone convention when supported by applications |
+| `APP_ENV` | Application environment: development, test, production |
+| `DATABASE_URL` | Database connection address (may contain sensitive info) |
+| `LOG_LEVEL` | Logging verbosity level |
 
-Không phải mọi biến trong bảng đều tồn tại trên mọi nền tảng. Tên và định dạng phụ thuộc hệ điều hành, shell và ứng dụng. **Biến môi trường không được tự động kiểm tra hợp lệ**; chương trình phải định nghĩa cách đọc, kiểu, giá trị mặc định và tình huống thiếu.
+Not every variable in this table exists on every platform. Names and formats depend on the operating system, shell, and application. **Environment variables are not automatically validated**; the program must define how to read them, their types, defaults, and behavior when missing.
 
-### 11.1. Biến shell và biến đã export khác nhau
+### 11.1. Shell variables vs. exported variables
 
-Trong Bash/POSIX:
+In Bash/POSIX:
 
 ~~~bash
 message="hello"
 printf '%s\n' "$message"
 ~~~
 
-Ở đây `message` tồn tại trong shell, nhưng một chương trình con thường **chưa được nhận** nó qua environment nếu chưa export.
+Here `message` exists in the shell, but a child program **does not yet receive** it via the environment unless it is exported.
 
 ~~~bash
 export message
 python3 -c 'import os; print(os.environ.get("message"))'
 ~~~
 
-Khi đã export, các chương trình con được khởi chạy sau đó có thể nhận giá trị `message`.
+Once exported, child programs launched afterward can receive the value of `message`.
 
-Có thể tạo và export trong một thao tác:
+You can create and export in one step:
 
 ~~~bash
 export APP_ENV=development
 ~~~
 
-Hoặc chỉ cấp biến cho **một lệnh** theo cú pháp shell POSIX:
+Or supply a variable for **a single command** in POSIX shell syntax:
 
 ~~~bash
 APP_ENV=test python3 app.py
 ~~~
 
-Cách gán trước tên lệnh này không có cú pháp tương đương trực tiếp ở PowerShell 5.1; cách viết cho PowerShell được trình bày ở phần sau.
+This inline prefix assignment has no direct syntactic equivalent in PowerShell 5.1; PowerShell syntax is covered in a later section.
 
-### 11.2. Môi trường truyền từ cha sang con
+### 11.2. Environment propagates from parent to child
 
 ~~~mermaid
 flowchart TD
-    P["Shell cha: APP_ENV=test"] --> C["Chạy chương trình con"]
-    C --> E["Tiến trình con nhận bản môi trường"]
-    E --> M["Con có thể thay đổi môi trường của chính nó"]
-    M -. "Không tự sửa môi trường của cha" .-> P
+    P["Parent shell: APP_ENV=test"] --> C["Launch child program"]
+    C --> E["Child process receives environment copy"]
+    E --> M["Child can modify its own environment"]
+    M -. "Does not modify parent's environment" .-> P
 ~~~
 
-Trên các hệ thống thông thường, khi một tiến trình tạo tiến trình con, nó cấp một tập biến môi trường ban đầu dựa trên môi trường của cha, có thể có điều chỉnh. Sau đó mỗi tiến trình quản lý môi trường của mình. **Con không thể tự thay đổi biến môi trường của tiến trình cha bằng cách gán biến trong con.**
+On ordinary systems, when a process creates a child process, it supplies an initial set of environment variables based on the parent's environment, possibly with adjustments. Afterward, each process manages its own environment. **A child cannot directly alter its parent process's environment variables by assigning variables inside the child.**
 
-Vì vậy, lệnh chạy một script như chương trình con không khiến mọi biến mà script tự export trở thành biến của shell đang mở. Nếu muốn script thay đổi trạng thái shell hiện tại, cú pháp như `source` (Bash) hoặc `.` trong shell POSIX có mục đích riêng, nhưng **chỉ nên source nội dung tin cậy** vì code được chạy trong bối cảnh shell hiện tại.
+Therefore, running a script as a child process does not make variables exported inside the script become variables of the open shell. If you want a script to modify the current shell's state, syntax like `source` (Bash) or `.` in POSIX shells serves that purpose, though **only trusted content should be sourced** because the code executes in the current shell's context.
 
-### 11.3. Đọc biến bằng Python
+### 11.3. Reading variables in Python
 
 ~~~python
 import os
@@ -670,13 +670,13 @@ app_env = os.environ.get("APP_ENV", "development")
 print("Environment:", app_env)
 ~~~
 
-`os.environ.get()` trả về giá trị chuỗi nếu tồn tại; dùng mặc định nếu không tồn tại. Giá trị `""` (chuỗi rỗng) khác với **không có biến**; cần kiểm tra riêng nếu yêu cầu phân biệt.
+`os.environ.get()` returns the string value if present, or the default if absent. The value `""` (empty string) differs from **the variable being absent**; check explicitly if distinguishing them is required.
 
-### 11.4. Biến môi trường có kiểu dữ liệu không?
+### 11.4. Do environment variables have data types?
 
-Trên nhiều nền tảng, biến môi trường được biểu diễn dưới dạng **chuỗi**. Nếu `PORT=8080`, ứng dụng không tự nhận số nguyên 8080; nó nhận một chuỗi và phải parse.
+On many platforms, environment variables are represented as **strings**. If `PORT=8080`, the application does not automatically receive the integer 8080; it receives a string and must parse it.
 
-Ví dụ Python:
+Python example:
 
 ~~~python
 import os
@@ -690,46 +690,46 @@ if not 1 <= port <= 65535:
     raise ValueError("PORT is outside 1..65535")
 ~~~
 
-Ngay cả khi giá trị parse được thành số, vẫn phải kiểm tra **miền hợp lệ**, đơn vị và ý nghĩa. Không nên để lỗi cấu hình xuất hiện muộn dưới dạng “không thể mở cổng” khi có thể phát hiện ngay lúc khởi động.
+Even when a value parses as a number, you must still validate **valid range**, units, and meaning. Do not let configuration mistakes surface late as "cannot open port" when they can be caught at startup.
 
-## 12. Phạm vi, vòng đời và nơi lưu biến môi trường
+## 12. Scope, lifetime, and where environment variables are stored
 
-Không phải mọi cách đặt biến đều có cùng phạm vi:
+Not every way of setting a variable has the same scope:
 
-| Cách cấp | Phạm vi thường gặp | Khi nào mất hiệu lực |
+| Provisioning method | Typical scope | When it expires |
 | --- | --- | --- |
-| Gán biến shell chưa export | Shell hiện tại | Khi shell kết thúc/biến bị bỏ |
-| `export NAME=value` | Shell và các tiến trình con được khởi chạy sau đó | Khi shell kết thúc hoặc thay đổi |
-| `NAME=value command` (POSIX) | Lệnh được gọi và môi trường con liên quan | Khi lệnh kết thúc |
-| Thiết lập trong job CI | Job/bước theo cấu hình CI | Khi hết phạm vi được cấp |
-| Thiết lập trong container | Tiến trình container theo cấu hình chạy | Khi container được thay thế/tạo lại |
-| Kho secret của hệ triển khai | Các tiến trình được cấp quyền | Theo vòng đời cấp phát/luân chuyển |
+| Unexported shell variable assignment | Current shell | When shell exits / variable is unset |
+| `export NAME=value` | Shell and subsequently launched child processes | When shell exits or variable changes |
+| `NAME=value command` (POSIX) | The invoked command and its child environment | When command finishes |
+| Set in a CI job | Job/step per CI configuration | When the granted scope ends |
+| Set in a container | Container processes per runtime config | When container is replaced/recreated |
+| Deployment secret store | Authorized processes | Per provisioning/rotation lifecycle |
 
-Câu hỏi nên luôn là: **ai cấp biến, ai có thể đọc, biến được cấp lúc nào, có tồn tại ở tiến trình con không, có được ghi lại vào artifact/log không?**
+Always ask: **who provides the variable, who can read it, when is it provided, does it propagate to child processes, and could it be written into artifacts/logs?**
 
-### 12.1. Xóa biến và tránh giá trị cũ
+### 12.1. Unsetting variables and avoiding stale values
 
-Trong Bash/POSIX:
+In Bash/POSIX:
 
 ~~~bash
 unset APP_ENV
 ~~~
 
-Lệnh này xóa biến trong **shell hiện tại**. Nó không tự thu hồi giá trị đã được sao chép sang tiến trình con đang chạy. Đối với bí mật đã bị lộ, thao tác `unset` không thay thế quy trình **thu hồi và đổi bí mật**.
+This removes the variable from the **current shell**. It does not revoke values already copied into running child processes. For an exposed secret, `unset` does not replace proper **revocation and rotation**.
 
-Trong PowerShell:
+In PowerShell:
 
 ~~~powershell
 Remove-Item Env:APP_ENV
 ~~~
 
-Nếu muốn dùng cấu hình mặc định, chương trình phải quy định rõ: biến không tồn tại có được dùng mặc định hay phải báo lỗi? Không nên tự gán mật khẩu production mặc định.
+If using default configuration, the program must clearly specify: is a missing variable allowed to fall back to a default, or must it fail? Never set a default production password.
 
-## 13. `PATH`: cách shell tìm chương trình
+## 13. `PATH`: how the shell finds programs
 
-Khi nhập lệnh như `python3`, shell cần xác định chương trình nào sẽ chạy. Một nguồn thường dùng là biến **`PATH`**, chứa các thư mục mà hệ thống tìm kiếm chương trình. Shell có thể ưu tiên builtin, alias, function hoặc lệnh đã được xác định sẵn trước khi tìm file thực thi; chi tiết tùy shell.
+When you enter a command like `python3`, the shell must determine which program to run. One common source is the **`PATH`** variable, containing directories where the system searches for executables. A shell may prioritize builtins, aliases, functions, or previously hashed commands before searching executables; details depend on the shell.
 
-Trên nhiều hệ Unix, các đường dẫn trong `PATH` được ngăn bằng dấu **`:`**:
+On many Unix systems, directories in `PATH` are separated by **`:`**:
 
 ~~~bash
 printf '%s\n' "$PATH"
@@ -737,75 +737,75 @@ command -v python3
 type python3
 ~~~
 
-Trên Windows, các thư mục `PATH` thường ngăn bằng dấu **`;`**. Trong PowerShell:
+On Windows, directories in `PATH` are typically separated by **`;`**. In PowerShell:
 
 ~~~powershell
 $env:PATH
 Get-Command python
 ~~~
 
-Không thể lấy cú pháp `PATH` của Unix thay nguyên vẹn cho Windows.
+You cannot take Unix `PATH` syntax verbatim for Windows.
 
-### 13.1. Chỉnh `PATH` khi cần
+### 13.1. Adjusting `PATH` when needed
 
-Ví dụ Bash/POSIX:
+Bash/POSIX example:
 
 ~~~bash
 export PATH="$HOME/.local/bin:$PATH"
 ~~~
 
-Cách này thêm một thư mục vào **đầu** danh sách. Thứ tự có ý nghĩa: nếu nhiều thư mục có lệnh cùng tên, lệnh nào được tìm trước có thể được chọn. Cần bảo đảm thư mục mới **đáng tin cậy** và không cho người không được phép ghi tệp vào đó.
+This prepends a directory to the **front** of the list. Order matters: if multiple directories contain commands with the same name, the one found first may be chosen. Ensure the added directory is **trusted** and cannot be written to by unauthorized users.
 
-Trong PowerShell, ví dụ thêm thư mục vào `PATH` của **tiến trình PowerShell hiện tại**:
+In PowerShell, an example of prepending a directory to `PATH` for the **current PowerShell process**:
 
 ~~~powershell
 $env:PATH = "C:\Tools;" + $env:PATH
 ~~~
 
-Cách viết này không tự thay đổi `PATH` vĩnh viễn của người dùng hoặc toàn hệ thống.
+This does not permanently alter the user's or system-wide `PATH`.
 
-### 13.2. Không tin tên lệnh một cách mù quáng
+### 13.2. Never trust a command name blindly
 
-Trên những máy có nhiều phiên bản Python/Node/Java, cùng tên `python` có thể trỏ tới chương trình khác nhau. Khi kết quả có vẻ lạ, hãy kiểm tra:
+On machines with multiple Python/Node/Java versions, the same name `python` can point to different binaries. When behavior looks strange, check:
 
-- Đang dùng shell nào?
-- Shell sẽ chọn lệnh nào?
-- Chương trình được chọn có phiên bản nào?
-- `PATH` và các alias/function có bị thay đổi?
-- Thư mục hiện tại có ảnh hưởng đến tệp cấu hình hoặc đầu vào không?
+- Which shell is running?
+- Which executable will the shell resolve?
+- What version is the chosen program?
+- Have `PATH` or aliases/functions been altered?
+- Does the current directory affect configuration files or inputs?
 
-Đường dẫn tuyệt đối đến công cụ hoặc cơ chế quản lý phiên bản của dự án có thể giúp giảm sự mơ hồ trong môi trường build.
+Using an explicit path to a tool or a project version-management mechanism can reduce ambiguity in build environments.
 
-## 14. Cấu hình ứng dụng bằng biến môi trường
+## 14. Configuring applications with environment variables
 
-Biến môi trường thường phù hợp để cấp **cấu hình thay đổi theo nơi chạy**, trong khi mã nguồn giữ nguyên.
+Environment variables are often suitable for supplying **settings that vary by runtime location**, while keeping source code unchanged.
 
-Ví dụ một dịch vụ web cần:
+For example, a web service might need:
 
-| Biến | Kiểu mong đợi | Quy tắc |
+| Variable | Expected type | Rules |
 | --- | --- | --- |
-| `APP_ENV` | Chuỗi thuộc enum | `development`, `test`, `production` |
-| `PORT` | Số nguyên | 1–65535 |
-| `DATABASE_URL` | URL | Bắt buộc, đúng loại database và chính sách bảo mật |
+| `APP_ENV` | Enum string | `development`, `test`, `production` |
+| `PORT` | Integer | 1–65535 |
+| `DATABASE_URL` | URL | Required, right database type and security policy |
 | `LOG_LEVEL` | Enum | `debug`, `info`, `warn`, `error` |
-| `REQUEST_TIMEOUT_MS` | Số nguyên | 100–60000 mili giây |
+| `REQUEST_TIMEOUT_MS` | Integer | 100–60000 milliseconds |
 
-Thiết kế một **hợp đồng cấu hình** rõ:
+Design a clear **configuration contract**:
 
-1. Tên biến và ý nghĩa.
-2. Kiểu dữ liệu sau khi parse, đơn vị đo và miền giá trị.
-3. Biến bắt buộc hay có mặc định.
-4. Cách hệ thống phản ứng khi thiếu hoặc sai.
-5. Biến nào nhạy cảm và nguồn cấp được cho phép.
-6. Mức độ áp dụng: trước khởi động, khởi động lại mới nhận, hay tải lại được.
+1. Variable name and meaning.
+2. Data type after parsing, measurement unit, and valid range.
+3. Whether the variable is required or has a default.
+4. How the system reacts when missing or invalid.
+5. Which variables are sensitive and which provisioning sources are allowed.
+6. When changes take effect: before startup, on restart, or reloadable.
 
-Chỉ định `PORT` là chuỗi chữ số chưa đủ: `99999` vẫn sai miền cổng TCP/UDP thông thường. Tương tự `REQUEST_TIMEOUT_MS=5` có thể bị hiểu nhầm thành 5 giây nếu người viết quên đơn vị mili giây.
+Checking that `PORT` is a string of digits is not enough: `99999` is still outside typical TCP/UDP port ranges. Likewise, `REQUEST_TIMEOUT_MS=5` might be misunderstood as 5 seconds if the author forgets the millisecond unit.
 
-### 14.1. `.env` không phải tính năng mặc định của mọi shell
+### 14.1. `.env` is not a default feature of every shell
 
-Nhiều dự án có `.env` hoặc `.env.example` để liệt kê cấu hình. Tuy nhiên, **không phải shell hay runtime nào cũng tự đọc tệp `.env`**. Việc nạp nó phụ thuộc công cụ khởi chạy, thư viện hoặc phiên bản runtime đã được chọn.
+Many projects include `.env` or `.env.example` to list configuration. However, **not every shell or runtime automatically reads `.env` files**. Loading them depends on the launcher, library, or runtime version chosen.
 
-Ví dụ file mẫu chỉ ghi giá trị phát triển không nhạy cảm:
+Example template containing only non-sensitive development values:
 
 ~~~dotenv
 APP_ENV=development
@@ -814,45 +814,45 @@ LOG_LEVEL=debug
 REQUEST_TIMEOUT_MS=5000
 ~~~
 
-Có thể lưu `.env.example` trong Git để hướng dẫn, còn `.env` chứa bí mật thật phải được xử lý riêng theo quy trình bảo mật. **Đừng mặc định `source .env` sẽ đọc đúng mọi định dạng dotenv**: một file dotenv không nhất thiết tuân thủ cú pháp shell, và `source` còn thực thi nội dung như code trong shell hiện tại.
+You can commit `.env.example` in Git as guidance, while real `.env` files containing secrets must be handled separately per security procedures. **Do not assume `source .env` parses every dotenv format properly**: a dotenv file does not necessarily follow shell syntax, and `source` executes contents as code inside the current shell.
 
-### 14.2. Bí mật không trở nên an toàn chỉ vì nằm trong biến môi trường
+### 14.2. Secrets do not become safe merely by living in environment variables
 
-Biến môi trường có thể chứa token hoặc mật khẩu nhưng vẫn có các rủi ro:
+Environment variables can hold tokens or passwords, yet still carry risks:
 
-- Bị in ra trong log/debug.
-- Bị đưa vào báo cáo lỗi, crash dump, màn hình hoặc ảnh chụp.
-- Được thừa kế bởi tiến trình con không cần quyền sử dụng.
-- Bị ghi vào cấu hình CI, script hoặc lịch sử shell nếu gõ trực tiếp.
-- Bị lộ cho các công cụ có quyền quan sát tiến trình trong một số môi trường.
+- Printed into logs or debug output.
+- Included in error reports, crash dumps, screens, or screenshots.
+- Inherited by child processes that do not need access.
+- Recorded in CI configs, scripts, or shell history if typed directly.
+- Readable by tools with process-inspection privileges in some environments.
 
-Nên cấp bí mật qua secret manager hoặc cơ chế do nền tảng triển khai hỗ trợ, giới hạn quyền truy cập và che giá trị khi ghi log. Biến môi trường là **một kênh truyền cấu hình**, không phải hệ thống bảo mật bí mật toàn diện.
+Supply secrets through a secret manager or deployment-platform support, restrict access permissions, and mask values when logging. Environment variables are **a configuration channel**, not a comprehensive secret security system.
 
-Cũng cần phân biệt: **tham số dòng lệnh** có thể xuất hiện trong danh sách tiến trình hoặc log, còn bí mật trong biến môi trường có thể bị đọc bằng cơ chế kiểm tra tiến trình theo quyền tương ứng. Không nên khẳng định một cách truyền luôn an toàn tuyệt đối.
+Also distinguish: **command-line arguments** may appear in process listings or logs, while secrets in environment variables may be read by process-inspection mechanisms with appropriate privileges. Do not claim any single delivery method is unconditionally secure.
 
-## 15. Bash/POSIX và PowerShell: giống tên, khác ngữ pháp
+## 15. Bash/POSIX and PowerShell: similar names, different grammar
 
-Lệnh trông giống nhau trong nhiều terminal nhưng cách shell xử lý có thể khác. Ví dụ **Windows PowerShell 5.1** có ngôn ngữ và pipeline khác với Bash; PowerShell 7 cũng có những thay đổi so với PowerShell 5.1 khi gọi chương trình native.
+Commands can look alike across terminals yet be processed differently by each shell. For instance, **Windows PowerShell 5.1** has a different language and pipeline from Bash; PowerShell 7 also has changes compared to PowerShell 5.1 when invoking native programs.
 
-| Nhu cầu | POSIX shell / Bash | PowerShell |
+| Need | POSIX shell / Bash | PowerShell |
 | --- | --- | --- |
-| Xem thư mục hiện tại | `pwd` | `Get-Location` |
-| Đổi thư mục | `cd project` | `Set-Location .\project` |
-| Liệt kê | `ls` | `Get-ChildItem` |
-| Đọc biến môi trường | `printf '%s\n' "$APP_ENV"` | `$env:APP_ENV` |
-| Đặt biến cho shell | `APP_ENV=test` | `$env:APP_ENV = 'test'` |
-| Cấp cho tiến trình con | `export APP_ENV=test` | `$env:APP_ENV = 'test'` rồi gọi chương trình |
-| Xóa biến môi trường | `unset APP_ENV` | `Remove-Item Env:APP_ENV` |
-| Kiểm tra lệnh có tồn tại | `command -v python3` | `Get-Command python` |
-| Ký hiệu lệnh vừa thành công? | `$?` là mã trạng thái số | `$?` là giá trị Boolean của lệnh PowerShell gần nhất |
-| Mã thoát chương trình native | `$?` ngay sau lệnh | `$LASTEXITCODE` |
-| Chạy file local | `./script.sh` | `.\script.ps1` (theo chính sách thực thi) |
+| View current directory | `pwd` | `Get-Location` |
+| Change directory | `cd project` | `Set-Location .\project` |
+| List items | `ls` | `Get-ChildItem` |
+| Read environment variable | `printf '%s\n' "$APP_ENV"` | `$env:APP_ENV` |
+| Set shell variable | `APP_ENV=test` | `$env:APP_ENV = 'test'` |
+| Provide to child process | `export APP_ENV=test` | `$env:APP_ENV = 'test'` then invoke program |
+| Remove environment variable | `unset APP_ENV` | `Remove-Item Env:APP_ENV` |
+| Check if command exists | `command -v python3` | `Get-Command python` |
+| Did last command succeed? | `$?` is numeric status code | `$?` is Boolean value of last PowerShell operation |
+| Native program exit code | `$?` immediately after command | `$LASTEXITCODE` |
+| Run local file | `./script.sh` | `.\script.ps1` (subject to execution policy) |
 
-Bảng mô tả **hành vi thường gặp**, không phải danh sách thay thế cú pháp hoàn toàn: `ls` trong PowerShell 5.1 có thể là alias của `Get-ChildItem`, nhưng tham số, đối tượng đầu ra và cách lọc không giống Unix `ls`.
+This table describes **common behavior**, not an exact syntax substitution guide: `ls` in PowerShell 5.1 may be an alias for `Get-ChildItem`, yet its parameters, output objects, and filtering differ from Unix `ls`.
 
-### 15.1. Đọc mã thoát trên PowerShell
+### 15.1. Reading exit codes in PowerShell
 
-Ví dụ:
+Example:
 
 ~~~powershell
 & python .\check_file.py .\report.csv
@@ -866,55 +866,55 @@ if ($code -ne 0) {
 }
 ~~~
 
-Trong PowerShell:
+In PowerShell:
 
-- `$LASTEXITCODE` thường chứa mã thoát của chương trình **native** được chạy gần nhất. Nên chụp lại ngay sau lệnh cần đánh giá.
-- `$?` là **Boolean** cho biết thao tác gần nhất thành công theo cách PowerShell đánh giá. Nó không phải mã số của mọi chương trình.
-- Cmdlet có thể báo lỗi bằng *error record* hoặc exception; cách bắt và dừng lỗi chịu ảnh hưởng bởi cơ chế error handling của PowerShell, chẳng hạn `-ErrorAction Stop` khi phù hợp.
-- Không nên dùng `$LASTEXITCODE` để suy ra trạng thái của một **cmdlet** vừa chạy vì giá trị này có thể còn từ chương trình native trước đó.
+- `$LASTEXITCODE` usually holds the exit code of the most recently run **native** program. Capture it immediately after the command being evaluated.
+- `$?` is a **Boolean** indicating whether the most recent operation succeeded as evaluated by PowerShell. It is not the numeric code of every program.
+- Cmdlets may report errors via *error records* or exceptions; catching and halting errors depends on PowerShell error handling, such as `-ErrorAction Stop` where appropriate.
+- Do not use `$LASTEXITCODE` to infer the status of a **cmdlet** just executed, because it may still hold the value from an earlier native program.
 
-Nếu cần một bước PowerShell đáng tin cậy, hãy phân biệt **chương trình native** với **cmdlet** và kiểm tra loại lỗi phù hợp.
+For reliable PowerShell steps, distinguish **native programs** from **cmdlets** and check the appropriate error channel.
 
-### 15.2. Dấu nháy và cách gọi đường dẫn trên PowerShell
+### 15.2. Quoting and invoking paths in PowerShell
 
-Bash và PowerShell đều có dấu nháy đơn/kép nhưng **không có toàn bộ quy tắc giống nhau**.
+Bash and PowerShell both have single and double quotes, yet **not all rules are identical**.
 
-Ví dụ PowerShell:
+PowerShell example:
 
 ~~~powershell
 $name = 'Lan Anh'
 
 Write-Output '$name'
-# In nguyên văn: $name
+# Prints literally: $name
 
 Write-Output "$name"
-# In: Lan Anh
+# Prints: Lan Anh
 ~~~
 
-Khi đường dẫn đến chương trình có dấu cách, PowerShell dùng **toán tử gọi `&`**:
+When the path to a program contains spaces, PowerShell uses the **call operator `&`**:
 
 ~~~powershell
 & "C:\Program Files\Example\tool.exe" --help
 ~~~
 
-Đây là ví dụ minh họa; không khẳng định đường dẫn trên tồn tại. Với lệnh native có cú pháp tham số đặc biệt, nên kiểm tra tài liệu cho **phiên bản PowerShell** đang dùng thay vì sao chép mẫu escape của Bash.
+This is an illustrative example and does not assert that the path exists. For native commands with special argument syntax, consult documentation for the **PowerShell version** in use rather than copying Bash escaping patterns.
 
-### 15.3. Shell `cmd.exe` cũng khác
+### 15.3. `cmd.exe` is also different
 
-Windows Command Prompt (`cmd.exe`) dùng cú pháp như `%PATH%`, `set NAME=value` và `%ERRORLEVEL%` trong nhiều ngữ cảnh; những cú pháp này **không phải cú pháp PowerShell**. Khi tài liệu yêu cầu “mở terminal trên Windows”, vẫn phải biết shell thực tế là `cmd`, Windows PowerShell hay PowerShell 7.
+Windows Command Prompt (`cmd.exe`) uses syntax like `%PATH%`, `set NAME=value`, and `%ERRORLEVEL%` in many contexts; these **are not PowerShell syntax**. When documentation says "open a terminal on Windows," you still need to know whether the actual shell is `cmd`, Windows PowerShell, or PowerShell 7.
 
-## 16. Viết script dòng lệnh có thể dự đoán được
+## 16. Writing predictable command-line scripts
 
-Đối với những thao tác lặp lại, script là một cách biến quy trình thủ công thành chương trình kiểm thử được.
+For repetitive operations, scripts turn manual workflows into testable programs.
 
-### 16.1. Script POSIX đọc đối số và trả mã rõ
+### 16.1. A POSIX script reading arguments and returning clear codes
 
-Ví dụ script `count-lines.sh`, giả định có `/bin/sh` và tiện ích `wc`:
+Example script `count-lines.sh`, assuming `/bin/sh` and the `wc` utility are available:
 
 ~~~sh
 #!/bin/sh
 
-# Yêu cầu tham số được thiết lập.
+# Require variables to be initialized.
 set -u
 
 if [ "$#" -ne 1 ]; then
@@ -935,23 +935,23 @@ if ! wc -l < "$input"; then
 fi
 ~~~
 
-Giải thích:
+Explanation:
 
-- `#!/bin/sh` là **shebang** chỉ trình thông dịch trên hệ hỗ trợ.
-- `$0` thường là tên/đường dẫn dùng để gọi script; `$#` là số đối số vị trí.
-- `$1` là đối số vị trí thứ nhất.
-- `"$input"` bảo toàn đường dẫn chứa khoảng trắng.
-- `>&2` gửi thông báo tới stderr.
-- `exit 64`, `exit 2`, `exit 1` thể hiện các lỗi do **chính script quy định**.
-- `wc -l < "$input"` đọc dữ liệu qua stdin và in số ký tự xuống dòng; một file có dòng cuối không kết thúc bởi newline có thể cho kết quả thấp hơn số dòng nhìn thấy trong editor.
+- `#!/bin/sh` is the **shebang** specifying the interpreter on supporting systems.
+- `$0` is usually the name/path used to invoke the script; `$#` is the number of positional arguments.
+- `$1` is the first positional argument.
+- `"$input"` preserves paths containing spaces.
+- `>&2` sends messages to stderr.
+- `exit 64`, `exit 2`, `exit 1` represent errors defined by **the script itself**.
+- `wc -l < "$input"` reads data via stdin and prints the count of newline characters; a file whose last line lacks a trailing newline may report one fewer than the lines visible in an editor.
 
-Các mã 64, 2 và 1 chỉ là lựa chọn minh họa của hợp đồng CLI; chương trình khác có thể dùng bảng mã khác.
+The codes 64, 2, and 1 are merely illustrative choices in this CLI contract; another program may use a different code table.
 
-Ở hệ Unix, nếu chạy trực tiếp bằng `./count-lines.sh`, file thường cần có quyền thực thi; nếu chạy qua `sh count-lines.sh`, shell đọc file như dữ liệu đầu vào của trình thông dịch. Cách gọi và quyền cần phù hợp với môi trường.
+On Unix systems, if run directly via `./count-lines.sh`, the file usually needs execute permission; if run via `sh count-lines.sh`, the shell reads the file as input to the interpreter. Invocation method and permissions must match the environment.
 
-### 16.2. Giữ nguyên danh sách đối số với `"$@"`
+### 16.2. Preserving the argument list with `"$@"`
 
-Trong POSIX shell, `"$@"` biểu diễn **từng đối số vị trí**, giữ ranh giới của chúng:
+In POSIX shells, `"$@"` expands to **each positional argument**, preserving boundaries:
 
 ~~~sh
 #!/bin/sh
@@ -963,17 +963,17 @@ for arg in "$@"; do
 done
 ~~~
 
-Khác với `$*` chưa nháy hoặc `$@` chưa nháy, `"$@"` giúp tránh việc đối số chứa khoảng trắng bị chia lại ngoài ý muốn. Đây là cách an toàn khi một script cần chuyển tiếp các đối số có sẵn cho chương trình khác:
+Unlike unquoted `$*` or unquoted `$@`, `"$@"` prevents arguments containing spaces from being split again unexpectedly. This is the safe way for a script to forward received arguments to another program:
 
 ~~~sh
 some_command "$@"
 ~~~
 
-Tên file bắt đầu bằng `-` còn cần được công cụ đích xử lý đúng với `--` hoặc quy tắc đường dẫn, như đã trình bày ở phần 3.
+File names beginning with `-` still need proper handling by the target tool using `--` or explicit path rules, as discussed in section 3.
 
-### 16.3. Dùng `bash` khi thật sự cần Bash
+### 16.3. Use `bash` when Bash features are genuinely needed
 
-Các tính năng như **mảng Bash** và `pipefail` không được POSIX `sh` yêu cầu. Nếu script dùng những khả năng đó, hãy khai báo interpreter phù hợp:
+Features like **Bash arrays** and `pipefail` are not required by POSIX `sh`. If a script uses those capabilities, declare the appropriate interpreter:
 
 ~~~bash
 #!/usr/bin/env bash
@@ -982,51 +982,51 @@ set -o pipefail
 printf 'Shell: Bash\n'
 ~~~
 
-Dòng `#!/usr/bin/env bash` phụ thuộc khả năng tìm thấy Bash qua môi trường PATH; nó không tự bảo đảm một phiên bản Bash cụ thể. Với môi trường build quan trọng, còn phải xác định phiên bản shell và các công cụ được dùng.
+`#!/usr/bin/env bash` depends on finding Bash via `PATH`; it does not guarantee a specific Bash version. In critical build environments, also specify the shell and tool versions used.
 
-## 17. Thiết kế một CLI có hợp đồng rõ ràng
+## 17. Designing a CLI with a clear contract
 
-Một công cụ dòng lệnh nên công bố tối thiểu:
+A command-line tool should publish at minimum:
 
-- **Cú pháp và tham số bắt buộc:** tên, thứ tự, kiểu và cách dùng.
-- **Tùy chọn:** giá trị mặc định, tác dụng, xung đột giữa các cờ.
-- **Dữ liệu vào/ra:** dùng stdin/stdout hay file; định dạng và encoding.
-- **Mã thoát:** 0 có nghĩa gì, mã lỗi quan trọng phản ánh điều gì.
-- **Biến môi trường:** tên, kiểu, quy tắc hợp lệ và mức ưu tiên so với đối số.
-- **Tác dụng phụ:** tạo/xóa/ghi đè file, gửi request, cập nhật cơ sở dữ liệu.
-- **Chính sách xử lý lỗi:** thông báo ổn định, không làm lộ token hoặc dữ liệu nhạy cảm.
-- **Tương thích nền tảng:** cần Bash, sh, PowerShell hay phiên bản công cụ nào.
+- **Syntax and required parameters:** names, order, types, and usage.
+- **Options:** default values, effects, and conflicts between flags.
+- **Input/output data:** whether it uses stdin/stdout or files; formats and encoding.
+- **Exit codes:** what 0 means, and what key error codes signify.
+- **Environment variables:** names, types, validation rules, and precedence relative to arguments.
+- **Side effects:** creating/deleting/overwriting files, making network requests, updating databases.
+- **Error-handling policy:** stable messages without leaking tokens or sensitive data.
+- **Platform compatibility:** whether Bash, sh, PowerShell, or specific tool versions are needed.
 
-Ví dụ hợp đồng cho lệnh giả định `grade-report`:
+Example contract for a hypothetical command `grade-report`:
 
 ~~~text
 grade-report --input PATH [--output PATH] [--format csv|json]
 
 Input:
-  --input: đường dẫn tệp UTF-8 bắt buộc.
-  --output: tệp đầu ra; nếu thiếu thì ghi stdout.
-  --format: csv hoặc json; mặc định csv.
+  --input: required UTF-8 file path.
+  --output: output file; if omitted, writes to stdout.
+  --format: csv or json; default csv.
 Environment:
-  LOG_LEVEL: debug|info|warn|error; mặc định info.
+  LOG_LEVEL: debug|info|warn|error; default info.
 Exit:
-  0: thành công.
-  2: tham số hoặc dữ liệu đầu vào không hợp lệ.
-  3: không đọc/ghi được file.
+  0: success.
+  2: invalid arguments or input data.
+  3: unable to read/write file.
 stdout:
-  dữ liệu báo cáo hoặc không có dữ liệu nếu dùng --output.
+  report data, or empty when --output is used.
 stderr:
-  chẩn đoán và thông báo lỗi, không chứa bí mật.
+  diagnostics and error messages, containing no secrets.
 ~~~
 
-Đây là đặc tả **minh họa**, chưa phải chương trình được cài đặt. Việc tách stdout dùng cho dữ liệu và stderr dùng cho log cho phép người dùng đưa stdout qua pipeline mà không bị xen thông báo chẩn đoán.
+This is an **illustrative** specification, not an implemented program. Separating stdout for data and stderr for logs allows users to pipe stdout without diagnostic notices interfering.
 
-Nếu một tham số CLI và biến môi trường cùng điều khiển `LOG_LEVEL`, phải công bố quy tắc ưu tiên, chẳng hạn “tham số CLI ghi đè biến môi trường, sau đó mới dùng mặc định”. Không để người dùng phải đoán.
+If a CLI parameter and an environment variable both control `LOG_LEVEL`, document the precedence rule, such as "CLI argument overrides environment variable, which overrides default." Never leave users guessing.
 
-## 18. Gọi chương trình an toàn: tránh shell injection
+## 18. Invoking programs safely: avoiding shell injection
 
-**Shell injection** xảy ra khi dữ liệu không tin cậy được ghép vào một chuỗi lệnh rồi bị shell phân tích như cú pháp điều khiển.
+**Shell injection** happens when untrusted data is concatenated into a command string and then parsed by a shell as control syntax.
 
-Ví dụ Python **không an toàn**:
+**Unsafe** Python example:
 
 ~~~python
 import subprocess
@@ -1038,9 +1038,9 @@ subprocess.run(
 )
 ~~~
 
-Dữ liệu người dùng có thể chứa dấu cách, tùy chọn hoặc các ký tự shell đặc biệt như `;`, `|`, `$()` và khiến chương trình làm điều ngoài ý muốn. Rủi ro đến từ việc **trộn dữ liệu với cú pháp shell**.
+User input can contain spaces, options, or special shell characters like `;`, `|`, and `$()`, causing the program to perform unintended actions. The risk comes from **mixing data with shell syntax**.
 
-Cách an toàn hơn là truyền **danh sách đối số trực tiếp**:
+A safer way is passing an **explicit argument list**:
 
 ~~~python
 import subprocess
@@ -1062,30 +1062,30 @@ else:
     raise SystemExit(result.returncode)
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- Mặc định `subprocess.run` không dùng shell, nên các phần tử trong danh sách là **đối số**, không được phân tích như một dòng lệnh shell.
-- `-F` khiến `grep` tìm chuỗi cố định thay vì biểu thức chính quy.
-- `--` báo kết thúc phần tùy chọn cho chương trình hỗ trợ quy ước này; dữ liệu bắt đầu bằng `-` không bị hiểu thành cờ.
-- Mã 1 của `grep` được xem là **không có kết quả**, còn các mã khác 0/1 cần được kiểm tra là lỗi theo hợp đồng.
+- By default `subprocess.run` does not use a shell, so elements in the list are **arguments**, not parsed as a shell command line.
+- `-F` tells `grep` to search for a fixed string instead of a regular expression.
+- `--` marks the end of options for programs supporting this convention; data starting with `-` will not be interpreted as flags.
+- Code 1 from `grep` is treated as **no matches**, while codes other than 0/1 are checked as errors per contract.
 
-Ví dụ sử dụng chương trình `grep` có các tùy chọn trên, phù hợp với môi trường Unix; trên Windows thuần PowerShell chưa chắc có `grep` native. Đừng nhầm “dùng danh sách đối số” với bảo đảm an toàn tuyệt đối: vẫn cần xác thực file đầu vào, phân quyền và các ranh giới tin cậy khác.
+This example uses the `grep` program with those options, suited for Unix environments; pure Windows PowerShell may not have native `grep`. Do not confuse "using an argument list" with complete security: you must still validate input files, permissions, and other trust boundaries.
 
-### 18.1. Tránh `eval` cho dữ liệu ngoài
+### 18.1. Avoid `eval` on external data
 
-Câu lệnh `eval` ở nhiều shell diễn giải chuỗi như **mã lệnh mới**. Nó làm việc phân biệt giữa dữ liệu và cú pháp khó khăn và nguy hiểm, nhất là khi chuỗi đến từ người dùng, biến môi trường hoặc API ngoài.
+The `eval` statement in many shells interprets strings as **new command code**. It makes separating data from syntax difficult and dangerous, especially when strings originate from users, environment variables, or external APIs.
 
-Khi cần cấu hình hành vi, hãy chọn cấu trúc dữ liệu và nhánh xử lý đã định nghĩa; khi cần chạy chương trình, truyền đối số qua giao diện tạo tiến trình phù hợp thay vì lắp ghép chuỗi shell.
+When behavior needs configuration, use defined data structures and control branches; when running programs, pass arguments through a proper process-spawning API instead of assembling shell command strings.
 
-### 18.2. Biến môi trường cũng là dữ liệu không tin cậy
+### 18.2. Environment variables are also untrusted data
 
-Một tiến trình có thể được chạy trong bối cảnh có `PATH`, `HOME`, `PYTHONPATH`, `NODE_OPTIONS` hoặc biến khác không đúng dự kiến. Biến môi trường có thể ảnh hưởng đến cách chương trình tải thư viện hoặc chọn executable. Không nên giả định rằng nội dung biến chỉ vì “được cấp từ môi trường” là đáng tin cậy.
+A process may run in a context where `PATH`, `HOME`, `PYTHONPATH`, `NODE_OPTIONS`, or other variables are not as expected. Environment variables can affect how a program loads libraries or locates executables. Never assume a variable's value is trustworthy merely because it "comes from the environment."
 
-Đối với tác vụ có quyền cao, nên kiểm soát **tập biến được truyền**, dùng đường dẫn/công cụ đã xác định và tránh đưa những biến không cần thiết từ bối cảnh không tin cậy vào tiến trình con.
+For privileged tasks, control the **set of variables passed**, use explicit paths/tools, and avoid forwarding unnecessary variables from untrusted contexts into child processes.
 
-## 19. Tình huống thực tế: một job kiểm thử thất bại
+## 19. Real-world scenario: a failing test job
 
-Giả sử một dự án Node.js có hai bước: **chạy test** và **build**. Ban đầu nhóm viết:
+Suppose a Node.js project has two steps: **running tests** and **building**. Initially the team writes:
 
 ~~~sh
 npm test
@@ -1093,9 +1093,9 @@ npm run build
 printf 'Job done\n'
 ~~~
 
-Vấn đề: nếu `npm test` thất bại, hai bước sau vẫn có thể chạy. Chuỗi “Job done” **không nói** rằng cả job thành công. Nếu script kết thúc ngay sau lệnh `printf` chạy thành công, mã thoát cuối cùng có thể là **0**, che đi lỗi test trước đó.
+Problem: if `npm test` fails, the next two steps can still run. Printing "Job done" **does not mean** the whole job succeeded. If the script finishes right after `printf` succeeds, the final exit code may be **0**, masking the earlier test failure.
 
-Một bản rõ ràng hơn:
+A clearer version:
 
 ~~~sh
 #!/bin/sh
@@ -1117,18 +1117,18 @@ else
 fi
 ~~~
 
-**Vì sao tốt hơn?**
+**Why is this better?**
 
-1. Job chỉ build sau khi test thành công.
-2. Trạng thái thất bại được trả cho hệ thống CI, thay vì chỉ in lỗi.
-3. Thông báo chẩn đoán được gửi qua stderr.
-4. Mã lỗi từ chương trình con được giữ lại để điều tra.
+1. The job only builds after tests pass.
+2. Failure status is returned to the CI system instead of only printing an error.
+3. Diagnostic messages go to stderr.
+4. Error codes from child programs are preserved for investigation.
 
-Không phải lúc nào cũng cần in cả mã và message ở mỗi bước; một CI có cơ chế báo lỗi riêng có thể tự quản lý trạng thái. Tuy vậy, phải hiểu script đang **trả trạng thái nào**, không chỉ nhìn log.
+Printing both code and message at every step is not always necessary; a CI runner with its own step reporting can track status directly. Still, you must understand **which status the script returns**, rather than just reading logs.
 
-### 19.1. Chuyển môi trường chạy cùng một mã
+### 19.1. Switching environments with the same code
 
-Giả sử chương trình có logic:
+Suppose a program contains this logic:
 
 ~~~python
 # app.py
@@ -1143,13 +1143,13 @@ if app_env not in {"development", "test", "production"}:
 print("Running in", app_env)
 ~~~
 
-Trên Bash:
+In Bash:
 
 ~~~bash
 APP_ENV=test python3 app.py
 ~~~
 
-Ở PowerShell:
+In PowerShell:
 
 ~~~powershell
 $env:APP_ENV = 'test'
@@ -1160,180 +1160,180 @@ if ($code -ne 0) {
 }
 ~~~
 
-Nếu `APP_ENV` chưa được cấp, ví dụ được thiết kế để **báo lỗi ngay**, tránh âm thầm chạy như production hoặc development ngoài dự kiến. Ứng dụng thực tế có thể có giá trị mặc định an toàn nếu hợp đồng quy định, nhưng phải là quyết định có chủ đích.
+If `APP_ENV` is not provided, this example is designed to **fail fast**, preventing silently running as production or development unexpectedly. A real application can have a safe default if its contract specifies one, but that must be an intentional decision.
 
-### 19.2. Script chạy đúng local nhưng sai trong CI
+### 19.2. Script works locally but fails in CI
 
-Các giả thuyết cần kiểm tra theo thứ tự hợp lý:
+Hypotheses to inspect in a reasonable order:
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| `command not found` | Chưa cài công cụ hoặc PATH khác | Kiểm tra `command -v`, `Get-Command`, phiên bản toolchain |
-| Không tìm thấy file | CWD khác hoặc đường dẫn tương đối sai | Ghi CWD và đường dẫn theo quy ước, kiểm tra file |
-| Đối số bị tách | Quên nháy đường dẫn có dấu cách | In rõ số lượng và từng đối số khi debug an toàn |
-| Cấu hình thiếu | Biến chỉ được đặt ở terminal local | Kiểm tra **tên** biến và phạm vi cấp trong CI |
-| Test lỗi nhưng job xanh | Script che mã thoát, lệnh sau thành công | Kiểm tra `if`/`&&`, mã thoát cuối cùng |
-| Pipeline bỏ qua lỗi bước đầu | Chỉ lấy trạng thái lệnh cuối | Dùng `pipefail` nếu là Bash hoặc kiểm tra từng bước |
-| Kết quả khác giữa máy | Khác runtime, shell, locale, timezone, encoding | Kiểm tra phiên bản và môi trường có ảnh hưởng |
-| `permission denied` | Chưa có quyền thực thi/truy cập | Kiểm tra quyền tệp và quyền tiến trình phù hợp |
-| Log trống dù lệnh lỗi | stderr bị chuyển đi hoặc bị bỏ | Xem lại `2>` và cấu hình thu thập log |
+| `command not found` | Tool not installed or `PATH` differs | Check `command -v`, `Get-Command`, toolchain versions |
+| File not found | Different CWD or wrong relative path | Log CWD and expected path, check files |
+| Argument split | Forgot quotes around path with spaces | Safely inspect argument count and values during debugging |
+| Missing configuration | Variable only set in local terminal | Check variable **name** and provisioning scope in CI |
+| Tests fail yet job is green | Script masks exit code, later command succeeds | Check `if`/`&&` and final exit code |
+| Pipeline ignores early failure | Only takes last command's status | Use `pipefail` in Bash or check each step individually |
+| Different results across machines | Different runtime, shell, locale, time zone, encoding | Check versions and influencing environment settings |
+| `permission denied` | Missing execute or access permissions | Check file permissions and process identity |
+| Empty log despite failure | stderr redirected away or discarded | Inspect `2>` and log collection configuration |
 
-Khi chẩn đoán, hãy thu thập **bằng chứng tối thiểu cần thiết**: tên shell, phiên bản công cụ, CWD, tên biến thiếu, mã thoát, lỗi chẩn đoán không nhạy cảm. Không in toàn bộ biến môi trường hoặc access token vào log chỉ để “xem cho chắc”.
+When diagnosing, gather the **minimum necessary evidence**: shell name, tool versions, CWD, missing variable name, exit code, and non-sensitive diagnostic errors. Do not dump all environment variables or access tokens into logs just "to be sure."
 
-## 20. Terminal từ xa, container và môi trường tiến trình
+## 20. Remote terminals, containers, and process environments
 
-Một dòng lệnh có thể được chạy trong nhiều lớp bối cảnh:
+A command line can execute across multiple context layers:
 
 ~~~text
-Terminal trên máy cá nhân
-    → Shell cục bộ
-        → SSH vào máy chủ từ xa
-            → Shell từ xa
-                → Chương trình trên máy chủ
+Terminal on personal machine
+    → Local shell
+        → SSH into remote server
+            → Remote shell
+                → Program on server
 
-Terminal trên máy cá nhân
-    → Lệnh Docker/Kubernetes
-        → Tiến trình trong container
-            → Chương trình cùng môi trường container
+Terminal on personal machine
+    → Docker/Kubernetes command
+        → Process inside container
+            → Program with container environment
 ~~~
 
-Cùng dòng `pwd`, `python --version` hoặc `printenv APP_ENV` có thể cho kết quả khác nhau tùy **nó đang chạy ở đâu**.
+The same `pwd`, `python --version`, or `printenv APP_ENV` can yield different results depending on **where it is running**.
 
-### 20.1. SSH và môi trường từ xa
+### 20.1. SSH and remote environments
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~bash
 ssh example-host 'pwd'
 ~~~
 
-Lệnh bên trong nháy đơn được gửi để thực thi ở phía từ xa theo cơ chế SSH và shell/thiết lập bên đó; kết quả được đưa lại qua kết nối. Nó không nhất thiết đọc cùng thư mục, PATH hoặc biến môi trường với máy cục bộ.
+The command inside single quotes is sent for remote execution according to SSH and the remote shell/configuration; output comes back over the connection. It does not necessarily read the same directory, `PATH`, or environment variables as the local machine.
 
-Có **hai tầng phân tích cú pháp** cần suy nghĩ khi ghép lệnh SSH phức tạp: shell ở máy cục bộ và shell/thiết bị thực thi ở máy từ xa. Nếu dữ liệu không tin cậy phải đi qua nhiều tầng quoting, khả năng shell injection có thể tăng. Ưu tiên các giao thức truyền dữ liệu và giao diện điều khiển phù hợp thay vì lắp ghép chuỗi lệnh phức tạp.
+There are **two parsing layers** to consider when constructing complex SSH commands: the local shell and the remote shell/executor. If untrusted data passes through multiple quoting layers, shell injection risk increases. Prefer structured data-transfer protocols and proper control interfaces over assembling complex command strings.
 
-### 20.2. Container không tự nhận mọi biến của shell host
+### 20.2. Containers do not automatically inherit all host shell variables
 
-Container thường nhận môi trường theo cách khởi chạy, image và nền tảng điều phối. Không được giả định biến trong shell host tự đi vào container. Tương tự, CWD trong container là thư mục được cấu hình cho tiến trình/container, có thể không trùng CWD trên máy host.
+Containers usually receive their environment from launch flags, the image, and the orchestration platform. Do not assume variables in the host shell automatically enter the container. Similarly, the CWD inside a container is the directory configured for the process/container, which may not match the host CWD.
 
-Một công cụ khởi chạy container cần quy định rõ **biến nào truyền qua**, volume nào được gắn, port nào được công bố, và chương trình trong container có quyền gì. Cần tránh đưa toàn bộ bí mật từ host vào container nếu không có nhu cầu.
+A container launch config should explicitly state **which variables are passed**, which volumes are mounted, which ports are published, and what privileges the container process holds. Avoid passing all host secrets into a container unnecessarily.
 
-### 20.3. Môi trường không thay thế quy tắc tin cậy
+### 20.3. Environments do not replace trust validation
 
-Biến môi trường, đối số, file cấu hình và HTTP request đều là những **đầu vào**. Chương trình vẫn cần kiểm tra kiểu, quyền, miền giá trị và các quy tắc nghiệp vụ. Ví dụ `PORT=70000` là một chuỗi hợp lệ về mặt lưu trữ biến môi trường nhưng không hợp lệ để dùng làm cổng mạng thông thường.
+Environment variables, arguments, config files, and HTTP requests are all **inputs**. Programs still need to validate types, permissions, value ranges, and business rules. For instance, `PORT=70000` is valid as an environment variable string, yet invalid as a standard network port.
 
-## 21. Cách chẩn đoán một lệnh thất bại
+## 21. How to diagnose a failing command
 
-Một quy trình thực hành hiệu quả gồm:
+An effective practical workflow includes:
 
-1. **Xác định bối cảnh:** đang ở máy nào, trong container hay SSH, dùng shell gì, CWD ở đâu?
-2. **Kiểm tra lệnh có được tìm thấy không:** builtin, alias, function hay chương trình ngoài; đường dẫn nào được chọn?
-3. **Xác định đối số thực tế:** có khoảng trắng, ký tự đại diện, đường dẫn bắt đầu bằng `-`, lỗi quoting hoặc chuyển đổi giá trị?
-4. **Phân biệt stdout và stderr:** đầu ra nào là dữ liệu, đầu ra nào là chẩn đoán; pipeline hoặc redirect có làm mất thông tin?
-5. **Lấy mã thoát ngay:** đừng để một lệnh in/log khác ghi đè trạng thái cần đọc.
-6. **Kiểm tra tên và hợp đồng biến môi trường:** thiếu, rỗng, sai kiểu, sai đơn vị, bị cấp trong phạm vi khác?
-7. **Kiểm tra phụ thuộc ngoài:** file, quyền, mạng, database, dịch vụ, phiên bản công cụ.
-8. **Tái hiện tối thiểu:** chạy với đầu vào nhỏ, không nhạy cảm, ghi lại điều kiện và kết quả.
-9. **Sửa nguyên nhân và bổ sung kiểm thử:** nếu bug thuộc shell script, kiểm tra thất bại và thành công; nếu thuộc cấu hình, thêm bước xác thực lúc khởi động.
+1. **Identify the context:** which machine, inside a container or SSH, which shell, and where is the CWD?
+2. **Check whether the command is found:** builtin, alias, function, or external executable; which path was resolved?
+3. **Check actual arguments:** spaces, wildcards, paths starting with `-`, quoting mistakes, or value conversions?
+4. **Separate stdout and stderr:** which output is data and which is diagnostics; did a pipeline or redirect drop information?
+5. **Capture the exit code immediately:** do not let a subsequent print/log command overwrite the status you need to read.
+6. **Check variable names and configuration contract:** missing, empty, wrong type, wrong unit, or set in another scope?
+7. **Check external dependencies:** files, permissions, network, databases, services, tool versions.
+8. **Create a minimal reproduction:** run with small, non-sensitive inputs and record conditions and results.
+9. **Fix the root cause and add tests:** if the bug is in a shell script, test both failure and success paths; if in configuration, add startup validation.
 
-Một sơ đồ nhỏ:
+A small diagram:
 
 ~~~mermaid
 flowchart TD
-    A["Lệnh không cho kết quả mong muốn"] --> B{"Tìm được chương trình?"}
-    B -- "Không" --> C["Kiểm tra PATH, tên, quyền, shell"]
-    B -- "Có" --> D{"Đối số và CWD đúng?"}
-    D -- "Không" --> E["Kiểm tra quoting, file, option"]
-    D -- "Có" --> F{"Exit code bằng 0?"}
-    F -- "Không" --> G["Đọc stderr, hợp đồng mã lỗi, biến môi trường"]
-    F -- "Có" --> H["Kiểm tra dữ liệu stdout, side effect và expected"]
-    G --> I["Tái hiện nhỏ và sửa nguyên nhân"]
+    A["Command does not give expected result"] --> B{"Program found?"}
+    B -- "No" --> C["Check PATH, name, permissions, shell"]
+    B -- "Yes" --> D{"Arguments and CWD correct?"}
+    D -- "No" --> E["Check quoting, files, options"]
+    D -- "Yes" --> F{"Exit code is 0?"}
+    F -- "No" --> G["Read stderr, error code contract, env vars"]
+    F -- "Yes" --> H["Check stdout data, side effects, and expected output"]
+    G --> I["Minimal reproduction and fix root cause"]
     H --> I
 ~~~
 
-Mã thoát 0 chỉ thể hiện rằng chương trình **báo thành công theo hợp đồng của nó**. Vẫn cần xác nhận nội dung file, bản ghi database, phản hồi HTTP hoặc hành vi người dùng phù hợp với yêu cầu.
+Exit code 0 only indicates that the program **reported success per its contract**. You must still verify file contents, database records, HTTP responses, or user-visible behavior against requirements.
 
-## 22. Bài tập thực hành
+## 22. Practice exercises
 
-### Bài 1 — Phân biệt các thành phần
+### Exercise 1 — Distinguishing components
 
-Một người mở terminal trong VS Code, chọn PowerShell, gõ `python app.py --port 8080`. Hãy chỉ ra đâu là terminal, shell, chương trình và đối số.
+Someone opens a terminal in VS Code, selects PowerShell, and types `python app.py --port 8080`. Identify the terminal, shell, program, and arguments.
 
-**Gợi ý:** VS Code cung cấp giao diện terminal; PowerShell đọc và phân tích lệnh; Python là trình thông dịch thực thi script; `app.py`, `--port` và `8080` là các tham số theo từng tầng gọi.
+**Hint:** VS Code provides the terminal interface; PowerShell reads and parses the command; Python is the interpreter executing the script; `app.py`, `--port`, and `8080` are arguments across the respective invocation layers.
 
-### Bài 2 — Quoting và ranh giới đối số
+### Exercise 2 — Quoting and argument boundaries
 
-Trong Bash, chương trình cần đọc file tên `du lieu.csv`. So sánh:
+In Bash, a program needs to read a file named `du lieu.csv`. Compare:
 
 ~~~bash
 mytool --file du lieu.csv
 mytool --file "du lieu.csv"
 ~~~
 
-**Câu hỏi:** chương trình có thể nhận bao nhiêu đối số sau tên lệnh trong từng trường hợp? Vì sao?
+**Question:** How many arguments after the command name can the program receive in each case? Why?
 
-**Gợi ý:** câu thứ nhất thường là ba đối số (`--file`, `du`, `lieu.csv`); câu thứ hai là hai đối số (`--file`, `du lieu.csv`).
+**Hint:** The first case usually yields three arguments (`--file`, `du`, `lieu.csv`); the second yields two arguments (`--file`, `du lieu.csv`).
 
-### Bài 3 — Kết quả và trạng thái
+### Exercise 3 — Output and status
 
 ~~~sh
 false
 printf 'Complete\n'
 ~~~
 
-**Câu hỏi:** trạng thái cuối của đoạn script có thể là gì? Làm sao để thất bại của `false` không bị che?
+**Question:** What can the final status of this script snippet be? How can you prevent `false`'s failure from being masked?
 
-**Gợi ý:** lệnh `printf` có thể trả 0; script kết thúc sau `printf` nên cũng có thể báo thành công. Cần `if false; then ... else exit ... fi` hoặc `false || exit 1` tùy hợp đồng.
+**Hint:** `printf` can return 0; the script exits after `printf` and thus can report success. Use `if false; then ... else exit ... fi` or `false || exit 1` depending on the contract.
 
-### Bài 4 — Pipeline
+### Exercise 4 — Pipelines
 
 ~~~bash
 false | cat
 printf '%s\n' "$?"
 ~~~
 
-**Câu hỏi:** tại sao kết quả có thể là 0 mặc dù `false` trả 1? Nếu dùng Bash, có tùy chọn gì để pipeline phản ánh lỗi từ bước trước?
+**Question:** Why can the output be 0 even though `false` returns 1? In Bash, what option makes the pipeline reflect earlier step failures?
 
-**Gợi ý:** mặc định lấy trạng thái lệnh cuối; dùng `set -o pipefail` khi phù hợp.
+**Hint:** By default it takes the status of the last command; use `set -o pipefail` when appropriate.
 
-### Bài 5 — Biến môi trường và tiến trình con
+### Exercise 5 — Environment variables and child processes
 
 ~~~sh
 APP_MODE=test
 python3 app.py
 ~~~
 
-**Câu hỏi:** Python có chắc đọc được `APP_MODE` qua environment không? Sửa cách đặt biến trong shell POSIX để cung cấp cho Python.
+**Question:** Is Python guaranteed to read `APP_MODE` via its environment? Fix how the variable is set in a POSIX shell to provide it to Python.
 
-**Gợi ý:** không chắc vì biến shell chưa export. Dùng `export APP_MODE=test` hoặc `APP_MODE=test python3 app.py`.
+**Hint:** Not guaranteed because the shell variable was not exported. Use `export APP_MODE=test` or `APP_MODE=test python3 app.py`.
 
-### Bài 6 — Mã thoát trong PowerShell
+### Exercise 6 — Exit codes in PowerShell
 
-Một chương trình native trả mã 2 khi file đầu vào sai. Bạn chạy:
+A native program returns code 2 when the input file is invalid. You run:
 
 ~~~powershell
 & python .\check_file.py missing.csv
 Write-Output "Finished"
 ~~~
 
-**Câu hỏi:** tại sao không nên chỉ kiểm tra `$?` sau `Write-Output`? Dùng biến nào để lưu mã thoát Python?
+**Question:** Why shouldn't you simply check `$?` after `Write-Output`? Which variable should you use to save Python's exit code?
 
-**Gợi ý:** `$?` sau lệnh mới phản ánh lệnh gần nhất. Chụp `$LASTEXITCODE` ngay sau khi Python kết thúc, trước khi chạy thêm lệnh native khác.
+**Hint:** `$?` afterward reflects the most recent command (`Write-Output`). Capture `$LASTEXITCODE` right after Python finishes, before running another native command.
 
-### Bài 7 — `PATH` và phiên bản công cụ
+### Exercise 7 — `PATH` and tool versions
 
-Máy có hai bản Python ở hai thư mục khác nhau. Gõ `python` trong hai cửa sổ shell cho phiên bản khác nhau. Hãy đề xuất ba bước tìm nguyên nhân.
+A machine has two Python installations in different directories. Typing `python` in two shell windows gives different versions. Propose three steps to find the cause.
 
-**Gợi ý:** kiểm tra loại shell và đường dẫn lệnh được phân giải; kiểm tra PATH/alias/virtual environment; so sánh phiên bản và CWD, sau đó ghi rõ toolchain dự án.
+**Hint:** Check which shell and resolved executable path are used; inspect `PATH`/aliases/virtual environments; compare versions and CWD, then document the project's toolchain clearly.
 
-### Bài 8 — Thiết kế CLI
+### Exercise 8 — Designing a CLI
 
-Đề xuất công cụ `csv-summary` với đối số input file, tùy chọn `--output`, biến `LOG_LEVEL` và ba mã thoát có ý nghĩa.
+Propose a `csv-summary` tool with an input file argument, an `--output` option, a `LOG_LEVEL` variable, and three meaningful exit codes.
 
-**Gợi ý:** quy định hợp đồng CLI, cách nhận tên file có dấu cách, stdout cho dữ liệu, stderr cho lỗi; 0 cho thành công, mã riêng cho tham số không hợp lệ, mã khác cho lỗi file. Tránh đặt bí mật trong tên file/log nếu không cần.
+**Hint:** Define the CLI contract, handling of file names with spaces, stdout for data, stderr for errors; 0 for success, a specific code for invalid arguments, and another code for file errors. Avoid placing secrets in file names or logs unnecessarily.
 
-### Bài 9 — Phát hiện lỗi bảo mật
+### Exercise 9 — Spotting a security flaw
 
-Một web server nhận `filename` từ HTTP request và chạy:
+A web server receives `filename` from an HTTP request and executes:
 
 ~~~python
 import subprocess
@@ -1341,38 +1341,38 @@ import subprocess
 subprocess.run("cat " + filename, shell=True)
 ~~~
 
-**Câu hỏi:** có những vấn đề gì? Hãy đề xuất cách thiết kế an toàn hơn.
+**Question:** What problems exist? Propose a safer design.
 
-**Gợi ý:** dữ liệu người dùng được phân tích như cú pháp shell. Tránh shell, dùng API đọc file của ngôn ngữ, kiểm tra đường dẫn trong vùng cho phép, quyền truy cập, loại file và giới hạn kích thước. Kể cả dùng danh sách đối số cũng cần kiểm soát những giới hạn này.
+**Hint:** User input is parsed as shell syntax. Avoid the shell, use the language's file-reading APIs, validate paths within an allowed directory, check access permissions, file types, and size limits. Even when using an argument list, these checks remain necessary.
 
-### Bài 10 — Phân tích đường đi của lỗi
+### Exercise 10 — Tracing an error path
 
-Trong CI, một file có tên chứa dấu cách làm lệnh thất bại, nhưng script cuối vẫn in `SUCCESS` và job trả 0. Hãy xác định ít nhất **ba lớp lỗi**.
+In CI, a file name containing spaces makes a command fail, yet the script still prints `SUCCESS` at the end and the job returns 0. Identify at least **three layers of failure**.
 
-**Gợi ý:** thiếu quoting khiến tách đối số; mã thoát không được kiểm tra; một lệnh in sau cùng trả 0 làm che lỗi. Giải pháp phải sửa cả việc truyền tham số lẫn việc kiểm soát trạng thái.
+**Hint:** Missing quoting caused argument splitting; exit code was not checked; a final print command returning 0 masked the failure. The fix must correct both argument passing and status control.
 
-## 23. Bảng kiểm trước khi dùng một lệnh hoặc viết script
+## 23. Checklist before running a command or writing a script
 
-- [ ] Biết terminal và shell đang dùng, gồm phiên bản khi cần.
-- [ ] Biết lệnh là builtin hay chương trình ngoài, và đường dẫn executable được chọn.
-- [ ] Biết thư mục hiện tại; dùng đường dẫn đúng và có quoting cho tên chứa dấu cách.
-- [ ] Phân biệt đối số, stdin và biến môi trường; chọn kênh phù hợp.
-- [ ] Không ghép dữ liệu không tin cậy vào chuỗi shell để thực thi.
-- [ ] Có hợp đồng CLI: tùy chọn, định dạng, hành vi lỗi và mã thoát.
-- [ ] Phân biệt stdout phục vụ dữ liệu với stderr phục vụ chẩn đoán.
-- [ ] Đã xem xét redirection, thứ tự `2>&1` và trạng thái pipeline.
-- [ ] Kiểm tra mã thoát ngay sau lệnh quan trọng; không để bước sau che lỗi.
-- [ ] Xác định phạm vi và thời điểm cấp biến môi trường cho tiến trình con.
-- [ ] Cấu hình có kiểu, miền giá trị, quy tắc mặc định và báo lỗi rõ.
-- [ ] Không in bí mật vào log, lịch sử shell hoặc artifact; cấp quyền tối thiểu.
-- [ ] Không áp cú pháp Bash/POSIX cho PowerShell hoặc ngược lại khi chưa xác minh.
-- [ ] Test cả đường thành công lẫn đường thất bại của script.
-- [ ] Với quy trình tự động, ghi rõ phiên bản công cụ và các điều kiện môi trường cần thiết.
+- [ ] Know which terminal and shell are active, including version when relevant.
+- [ ] Know whether the command is a builtin or external program, and which executable path is chosen.
+- [ ] Know the current directory; use accurate paths and quote names containing spaces.
+- [ ] Distinguish arguments, stdin, and environment variables; pick the right channel.
+- [ ] Never concatenate untrusted data into a shell string for execution.
+- [ ] Have a CLI contract: options, formats, error behavior, and exit codes.
+- [ ] Separate stdout for data from stderr for diagnostics.
+- [ ] Account for redirection, `2>&1` order, and pipeline status.
+- [ ] Check exit codes immediately after important commands; do not let later steps mask errors.
+- [ ] Determine scope and timing of environment variables provided to child processes.
+- [ ] Validate configuration types, ranges, default rules, and clear error messages.
+- [ ] Never print secrets into logs, shell history, or artifacts; grant minimum permissions.
+- [ ] Do not apply Bash/POSIX syntax to PowerShell or vice versa without verifying.
+- [ ] Test both success and failure paths of scripts.
+- [ ] For automated workflows, record tool versions and required environment conditions.
 
-## 24. Ghi nhớ
+## 24. Key takeaways
 
-**Terminal** là giao diện tương tác; **shell** phân tích câu lệnh và điều phối việc chạy; **chương trình** nhận một danh sách đối số, các luồng vào/ra và một tập biến môi trường; khi kết thúc, chương trình trả một **mã thoát** để bên gọi quyết định bước tiếp theo.
+The **terminal** is the interactive interface; the **shell** parses commands and coordinates execution; a **program** receives an argument list, I/O streams, and a set of environment variables; upon finishing, it returns an **exit code** so the caller can decide the next step.
 
-Các lỗi thực tế thường xuất hiện tại ranh giới giữa những khái niệm này: tên file chứa dấu cách bị tách thành nhiều đối số, shell mở rộng ký tự không như dự tính, script bỏ qua lỗi lệnh trước, biến môi trường không được export, chương trình khác phiên bản được tìm qua PATH hoặc một đoạn lệnh Bash bị chạy trong PowerShell.
+Real-world bugs often appear at the boundaries between these concepts: file names with spaces split into multiple arguments, unexpected shell character expansions, scripts ignoring earlier command failures, unexported environment variables, wrong tool versions resolved via `PATH`, or Bash snippets run inside PowerShell.
 
-Cách làm hiệu quả là **xác định rõ bối cảnh → truyền dữ liệu đúng kênh → kiểm tra đầu vào → quan sát stdout/stderr và mã thoát → kiểm chứng kết quả thực tế**. Đó cũng là cách tư duy hệ thống trong khoa học máy tính: nhìn thấy đầu vào, trạng thái, ranh giới tiến trình và quy tắc điều khiển, rồi biến những thao tác thủ công thành quy trình có thể giải thích và lặp lại.
+An effective approach is **clarify the context → pass data on the right channel → validate inputs → observe stdout/stderr and exit codes → verify actual outcomes**. That is also systems thinking in computer science: seeing inputs, state, process boundaries, and control rules, and turning manual steps into explainable, repeatable workflows.

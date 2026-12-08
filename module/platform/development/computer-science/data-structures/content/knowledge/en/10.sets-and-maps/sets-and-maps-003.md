@@ -1,27 +1,27 @@
-# Thêm mới, cập nhật, tra cứu và xóa theo khóa
+# Insert, Update, Lookup, and Delete by Key
 
-> **Chương:** Tập hợp và ánh xạ  
-> **Học phần:** `COMPUTER_SCIENCE_DATA_STRUCTURES`
+> **Chapter:** Sets and Maps  
+> **Course:** `COMPUTER_SCIENCE_DATA_STRUCTURES`
 
-Khi quản lý điểm của học sinh, trạng thái đơn hàng hoặc danh sách mã đã xử lý, ta thường cần trả lời các câu hỏi: “Khóa này đã tồn tại chưa?”, “Giá trị tương ứng là gì?”, “Nếu khóa đã có thì sửa thế nào?”, “Nếu muốn bỏ một khóa, kết quả sau thao tác phải ra sao?”. Đó là những câu hỏi cốt lõi của **tập hợp** (*set*) và **ánh xạ** (*map*, *dictionary*).
+When managing student scores, order statuses, or lists of processed codes, we often need to answer questions such as: "Does this key already exist?", "What is its corresponding value?", "If the key already exists, how should it be modified?", "If we want to remove a key, what should the post-operation result be?". Those are the core questions of **sets** and **maps** (*dictionaries*).
 
-Thao tác “thêm mới” **không nhất thiết giống** thao tác “cập nhật”, và cả hai cũng khác thao tác “thêm hoặc ghi đè” (*upsert*). Một API có thể từ chối khóa trùng; API khác âm thầm ghi đè; API thứ ba trả về tín hiệu cho biết khóa đã tồn tại. Nếu không hiểu rõ hợp đồng, chương trình có thể mất dữ liệu hoặc không phân biệt được giá trị vắng mặt với giá trị hợp lệ bằng `None`.
+An "insert" operation is **not necessarily the same** as an "update" operation, and both differ from an "insert or overwrite" (*upsert*) operation. One API may reject duplicate keys; another silently overwrites; a third returns a signal indicating whether the key already existed. Without understanding the contract clearly, a program may lose data or fail to distinguish an absent value from a valid `None` value.
 
-Trong học phần `COMPUTER_SCIENCE_DATA_STRUCTURES`, nội dung này nối kết cấu trúc mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị. Mục tiêu của bài là **đặc tả đúng bốn thao tác theo khóa**, hiểu bất biến biểu diễn, phân tích thời gian/bộ nhớ và chọn giữa bảng băm, cây cân bằng, mảng sắp xếp hoặc đánh địa chỉ trực tiếp.
+In the `COMPUTER_SCIENCE_DATA_STRUCTURES` course, this topic connects arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs. The goal of this lesson is to **properly specify the four key-based operations**, understand representation invariants, analyze time/space complexity, and choose among hash tables, balanced trees, sorted arrays, or direct addressing.
 
-## 1. Tập hợp và ánh xạ khác nhau ở điều gì?
+## 1. What Distinguishes a Set from a Map?
 
-### 1.1. Tập hợp: chỉ quan tâm một khóa có thuộc tập hay không
+### 1.1. Set: Only Cares Whether a Key Belongs to the Collection
 
-Một tập hợp `S` là một tập các phần tử **khác nhau**. Thao tác cốt lõi là:
+A set `S` is a collection of **distinct** elements. The core operations are:
 
 ```text
-contains(S, key)  → true hoặc false
-add(S, key)       → đưa key vào tập
-remove(S, key)    → loại key khỏi tập
+contains(S, key)  → true or false
+add(S, key)       → place key into the set
+remove(S, key)    → remove key from the set
 ```
 
-Ví dụ:
+Example:
 
 ```text
 S = {"CS101", "CS102", "CS103"}
@@ -30,20 +30,20 @@ contains(S, "CS102") = true
 contains(S, "CS999") = false
 
 add(S, "CS102")
-S vẫn là {"CS101", "CS102", "CS103"}
+S remains {"CS101", "CS102", "CS103"}
 ```
 
-Thêm một khóa đã có **không tạo thêm phần tử trùng**. Tập hợp là lựa chọn tốt khi câu hỏi cần trả lời chỉ là **“có hay không?”**, chẳng hạn danh sách tài khoản đã đăng nhập hoặc tập đỉnh đã thăm của một thuật toán đồ thị.
+Adding a key that is already present **does not create a duplicate element**. A set is a good choice when the question to answer is simply **"is it present or not?"**, such as a list of logged-in accounts or the visited vertex set of a graph algorithm.
 
-### 1.2. Ánh xạ: một khóa xác định một giá trị
+### 1.2. Map: One Key Identifies One Value
 
-Một ánh xạ `M` là một ánh xạ *từng phần* từ tập khóa `K` sang tập giá trị `V`:
+A map `M` is a *partial* mapping from a key set `K` to a value set `V`:
 
 \[
 M: K \rightharpoonup V.
 \]
 
-Tại một thời điểm, mỗi khóa **đang tồn tại** được liên kết với **đúng một giá trị**. Một ánh xạ có thể được biểu diễn dưới dạng các cặp:
+At any point in time, each **existing** key is associated with **exactly one value**. A map can be represented as pairs:
 
 ```text
 M = {
@@ -53,70 +53,70 @@ M = {
 }
 ```
 
-Ở đây `"CS101"` là **khóa**, còn `25` là **giá trị**. Khóa là đối tượng dùng để xác định mục cần thao tác; giá trị là dữ liệu mà mục lưu. Hai khóa khác nhau **có thể** có cùng giá trị:
+Here `"CS101"` is the **key**, while `25` is the **value**. The key is the object used to identify the target entry; the value is the data stored in that entry. Two different keys **can** share the same value:
 
 ```text
 "CS101" → 25
 "CS104" → 25
 ```
 
-Khóa phải duy nhất **trong ánh xạ**, nhưng **giá trị không bắt buộc duy nhất**.
+Keys must be unique **within the map**, but **values are not required to be unique**.
 
-### 1.3. Miền xác định và độ dài
+### 1.3. Domain and Length
 
-Ký hiệu `dom(M)` là tập các khóa mà ánh xạ đang lưu:
+Denote `dom(M)` as the set of keys currently stored by the map:
 
 \[
-\operatorname{dom}(M)=\{k\in K\mid M(k)\text{ được xác định}\}.
+\operatorname{dom}(M)=\{k\in K\mid M(k)\text{ is defined}\}.
 \]
 
-Số mục của map là `n = |dom(M)|`. Một khóa có thể thuộc tập khóa khả dĩ `K` nhưng **chưa nằm trong** `dom(M)`. Khi ấy thao tác đọc map theo khóa phải có hợp đồng xử lý “không tìm thấy”.
+The number of entries in the map is `n = |dom(M)|`. A key may belong to the domain of possible keys `K` yet **not yet reside in** `dom(M)`. In that case, a key-based read operation must have a contract for handling "not found".
 
-**Ví dụ:** học sinh mới có thể có mã hợp lệ `"HS900"` nhưng chưa được ghi vào bảng điểm. Điều này không có nghĩa điểm của em ấy tự động bằng 0; nó có nghĩa khóa **chưa tồn tại** trong map.
+**Example:** a new student may have a valid ID `"HS900"` that has not yet been entered into the gradebook. This does not mean their score is automatically 0; it means the key **does not yet exist** in the map.
 
-| Cấu trúc | Lưu gì? | Số phần tử là gì? | Câu hỏi chính |
+| Structure | What does it store? | What is the element count? | Primary question |
 |---|---|---|---|
-| Set `S` | Các khóa/phần tử phân biệt | `|S|` | “`k` có thuộc `S` không?” |
-| Map `M` | Cặp khóa → giá trị | `|dom(M)|` | “`M[k]` là gì, nếu `k` có mặt?” |
-| Multiset / multimap | Một khóa có thể đi kèm nhiều lần xuất hiện hoặc nhiều giá trị, theo API | Theo chính sách riêng | “Có bao nhiêu lần/mấy giá trị?” |
+| Set `S` | Distinct keys/elements | `|S|` | "Does `k` belong to `S`?" |
+| Map `M` | Key → value pairs | `|dom(M)|` | "What is `M[k]`, if `k` is present?" |
+| Multiset / multimap | A key may have multiple occurrences or multiple values, depending on API | Per specific policy | "How many occurrences / how many values?" |
 
-Bài này chủ yếu nói về **set và map không có khóa trùng**. Các container `multimap` hoặc cấu trúc lưu danh sách giá trị cho mỗi khóa có hợp đồng khác, không nên trộn lẫn khi phân tích.
+This lesson primarily discusses **sets and maps without duplicate keys**. `multimap` containers or structures storing a list of values per key have different contracts and should not be conflated during analysis.
 
-## 2. “Theo khóa” nghĩa là xác định mục nào?
+## 2. What Does "By Key" Mean for Identifying an Entry?
 
-Ta cần phân biệt **khóa** và **vị trí lưu vật lý**. Trong mảng, một phần tử thường được tìm trực tiếp qua chỉ số nguyên `i`. Trong map, thao tác:
+We must distinguish the **key** from the **physical storage location**. In an array, an element is usually accessed directly via an integer index `i`. In a map, the operation:
 
 ```text
 lookup("CS102")
 ```
 
-không yêu cầu người gọi biết mục đó đang nằm ở bucket nào, nút cây nào hoặc vị trí nào của mảng. **ADT map che giấu chi tiết biểu diễn**: chỉ đưa khóa vào, nhận kết quả hoặc tín hiệu lỗi.
+does not require the caller to know which bucket, tree node, or array slot holds that entry. **The map ADT hides representation details**: just pass the key in and receive the result or an error signal.
 
-### 2.1. Quy tắc bằng nhau của khóa
+### 2.1. Key Equality Rules
 
-Để set/map hoạt động đúng, phải định nghĩa khi nào hai khóa được coi là **cùng một khóa**.
+For a set/map to work properly, we must define when two keys are considered **the same key**.
 
-Ví dụ, nếu khóa là chuỗi phân biệt chữ hoa chữ thường:
+For example, if keys are case-sensitive strings:
 
 ```text
-"abc"  khác "ABC"
+"abc"  differs from "ABC"
 ```
 
-Nếu hệ thống muốn coi chúng là một, phải **chuẩn hóa khóa** nhất quán trước khi ghi và tra cứu, ví dụ dùng `casefold()` cho một chính sách không phân biệt hoa/thường phù hợp. Không nên tự mặc định mọi hệ thống đều xem chúng như nhau.
+If the system wants to treat them as one, it must **normalize keys** consistently before writing and looking up, for instance using `casefold()` for an appropriate case-insensitive policy. Do not automatically assume every system treats them alike.
 
-Với **bảng băm**, còn có điều kiện quan trọng:
+For **hash tables**, there is also an important condition:
 
 \[
 a=b \implies hash(a)=hash(b).
 \]
 
-Chiều ngược lại **không bắt buộc**: hai khóa khác nhau có thể có cùng mã băm (*hash collision*). Vì vậy mã băm không phải định danh duy nhất, và thuật toán phải kiểm tra bằng nhau theo quy tắc khóa sau khi xác định nhóm ứng viên.
+The converse is **not required**: two distinct keys may share the same hash code (*hash collision*). Therefore, a hash code is not a unique identifier, and the algorithm must check key equality after locating the candidate group.
 
-Với **cây tìm kiếm có thứ tự**, phép so sánh khóa phải tạo một quan hệ thứ tự nhất quán (ví dụ thứ tự toàn phần hoặc bộ so sánh phù hợp hợp đồng của container). Khóa không nên bị sửa theo cách làm thay đổi thứ tự của nó khi đang nằm trong cây.
+For **ordered search trees**, key comparison must form a consistent ordering relation (such as a total order or a comparator conforming to the container's contract). A key should not be modified in a way that changes its ordering while inside the tree.
 
-### 2.2. Không nhầm khóa với giá trị
+### 2.2. Do Not Confuse Keys with Values
 
-Giả sử:
+Suppose:
 
 ```text
 M = {
@@ -126,143 +126,143 @@ M = {
 }
 ```
 
-Thao tác `remove(M, "B")` xóa mục có **khóa "B"**, không phải mọi mục có giá trị bằng `100`. Sau xóa:
+The operation `remove(M, "B")` deletes the entry with **key "B"**, not every entry whose value equals `100`. After deletion:
 
 ```text
 M = {"A": 100, "C": 200}
 ```
 
-Nếu bài toán yêu cầu “tìm mọi mục có giá trị 100”, map bình thường **không tự có chỉ mục theo giá trị**. Có thể phải duyệt `O(n)` mục hoặc tạo thêm một chỉ mục phụ `value → tập khóa`. Chỉ mục phụ tăng bộ nhớ và phải cập nhật khi giá trị thay đổi.
+If a problem requires "find all entries with value 100", a normal map **does not automatically have a value index**. You may have to scan `O(n)` entries or build a secondary index `value → set of keys`. A secondary index increases memory usage and must be updated whenever values change.
 
-## 3. Bốn thao tác cơ bản và hợp đồng của chúng
+## 3. The Four Basic Operations and Their Contracts
 
-Để không mơ hồ, bài học tách **thêm mới**, **cập nhật**, **tra cứu** và **xóa** theo khóa. Một số thư viện có một thao tác gộp, nhưng khi phân tích phải nói rõ ngữ nghĩa.
+To avoid ambiguity, this lesson separates **insert**, **update**, **lookup**, and **delete** by key. Some libraries provide a combined operation, so when analyzing one must state the exact semantics.
 
-Giả sử map hiện tại là `M`, khóa cần thao tác là `k` và giá trị mới là `v`.
+Assume the current map is `M`, the target key is `k`, and the new value is `v`.
 
-### 3.1. Thêm mới chỉ khi khóa vắng mặt — `insert_if_absent(k, v)`
+### 3.1. Insert Only When Key Is Absent — `insert_if_absent(k, v)`
 
-**Tiền điều kiện** cho phiên bản “chỉ thêm nếu chưa có”: `k ∉ dom(M)`.
+**Precondition** for the "insert only if absent" version: `k ∉ dom(M)`.
 
-**Hậu điều kiện** sau khi thành công:
+**Postcondition** upon success:
 
 \[
 \operatorname{dom}(M')=\operatorname{dom}(M)\cup\{k\},
 \quad M'[k]=v.
 \]
 
-Với mọi khóa cũ `j ∈ dom(M)`, `M'[j]=M[j]`. Không được vì thêm một khóa mà vô tình ghi đè các giá trị khác.
+For all old keys `j ∈ dom(M)`, `M'[j]=M[j]`. Adding one key must not inadvertently overwrite other values.
 
-Ví dụ:
+Example:
 
 ```text
-Trước: {"A": 10, "B": 20}
+Before: {"A": 10, "B": 20}
 insert_if_absent("C", 30)
-Sau:   {"A": 10, "B": 20, "C": 30}
+After:  {"A": 10, "B": 20, "C": 30}
 ```
 
-Nếu `k` **đã có**, cần chính sách rõ:
+If `k` **already exists**, an explicit policy is needed:
 
-- **Từ chối** và giữ nguyên map, có thể ném lỗi.
-- **Không làm gì** và trả `False` để báo không tạo mục mới.
-- **Chuyển sang ghi đè** — nhưng khi ấy không còn là “insert-if-absent” thuần túy; đó là *upsert*.
+- **Reject** and keep the map unchanged, possibly raising an error.
+- **No-op** and return `False` to indicate no new entry was created.
+- **Switch to overwrite** — though then it is no longer pure "insert-if-absent"; it becomes *upsert*.
 
-### 3.2. Cập nhật giá trị của khóa đã tồn tại — `update_existing(k, v)`
+### 3.2. Update the Value of an Existing Key — `update_existing(k, v)`
 
-**Tiền điều kiện:** `k ∈ dom(M)`.
+**Precondition:** `k ∈ dom(M)`.
 
-**Hậu điều kiện:**
+**Postcondition:**
 
 \[
 \operatorname{dom}(M')=\operatorname{dom}(M),\quad M'[k]=v.
 \]
 
-Mọi khóa khác `j ≠ k` giữ nguyên giá trị. Đây là thao tác **thay giá trị của mục đang tồn tại**, không làm tăng số mục.
+All other keys `j ≠ k` retain their values. This operation **replaces the value of an existing entry** and does not increase the entry count.
 
 ```text
-Trước: {"A": 10, "B": 20}
+Before: {"A": 10, "B": 20}
 update_existing("B", 99)
-Sau:   {"A": 10, "B": 99}
+After:  {"A": 10, "B": 99}
 
-|dom(M)| vẫn bằng 2
+|dom(M)| remains 2
 ```
 
-Nếu khóa `"B"` chưa tồn tại, một hàm *update-existing* nên báo “không tìm thấy” hoặc trả tín hiệu thất bại; **không tự tạo khóa mới**, trừ khi hợp đồng đã nói khác.
+If key `"B"` does not exist, an *update-existing* function should report "not found" or return a failure signal; **do not auto-create a new key**, unless the contract states otherwise.
 
-### 3.3. Gộp thêm hoặc cập nhật — `upsert(k, v)`
+### 3.3. Combined Insert or Update — `upsert(k, v)`
 
-`Upsert` nghĩa là: khóa chưa có thì **insert**, khóa đã có thì **update**.
+`Upsert` means: if the key is absent, **insert**; if the key is present, **update**.
 
 ```text
-Trước: {"A": 10}
+Before: {"A": 10}
 
-upsert("A", 15) → {"A": 15}          # cập nhật
-upsert("B", 20) → {"A": 15, "B": 20}  # thêm mới
+upsert("A", 15) → {"A": 15}          # update
+upsert("B", 20) → {"A": 15, "B": 20}  # insert new
 ```
 
-Phép gán `d[k] = v` trong Python `dict` và `insert_or_assign` trong C++ `std::map` / `std::unordered_map` (C++17 trở lên) có ngữ nghĩa rất gần với upsert.
+Assignment `d[k] = v` in Python `dict` and `insert_or_assign` in C++ `std::map` / `std::unordered_map` (C++17 and later) have semantics very close to upsert.
 
-**Chú ý ngôn ngữ API:** tên `dict.update(...)` của Python **không** có nghĩa “chỉ sửa khóa đã tồn tại”; nó **gộp thêm hoặc thay các cặp** từ dữ liệu đầu vào, tức có thể tạo khóa mới. Vì vậy phải hiểu ngữ nghĩa từng API thay vì suy từ tên hàm.
+**API naming caution:** Python's `dict.update(...)` name does **not** mean "modify only existing keys"; it **merges in or replaces pairs** from input data, meaning it can create new keys. Therefore, understand each API's semantics rather than guessing from the method name.
 
-### 3.4. Tra cứu — `lookup(k)`
+### 3.4. Lookup — `lookup(k)`
 
-Tra cứu lý tưởng **không thay đổi ánh xạ**:
+An ideal lookup **does not mutate the map**:
 
 ```text
 lookup(M, k):
-    nếu k thuộc dom(M):
-        trả về (found=True, value=M[k])
-    nếu không:
-        trả về (found=False, ...)
-    không thay đổi M
+    if k is in dom(M):
+        return (found=True, value=M[k])
+    else:
+        return (found=False, ...)
+    do not modify M
 ```
 
-Một API khác có thể ném `KeyError` khi vắng mặt, hoặc trả một giá trị mặc định. Nhưng phải phân biệt **giá trị được lưu thật** với **giá trị chỉ được tạo ra để báo không tìm thấy**.
+Another API might raise `KeyError` when absent, or return a default value. However, one must distinguish a **genuinely stored value** from a **value produced solely to report not found**.
 
-Ví dụ:
+Example:
 
 ```text
 M = {"A": None}
 
-lookup("A")  → có khóa, giá trị None
-lookup("B")  → không có khóa
+lookup("A")  → key present, value None
+lookup("B")  → key absent
 ```
 
-Nếu dùng cách `M.get(k) is None` để suy ra “không tồn tại”, ta sẽ nhầm hai trường hợp này.
+If we use `M.get(k) is None` to deduce "does not exist", we will conflate these two cases.
 
-### 3.5. Xóa — `erase(k)`
+### 3.5. Delete — `erase(k)`
 
-Nếu `k ∈ dom(M)`, xóa thành công tạo ánh xạ mới với:
+If `k ∈ dom(M)`, a successful deletion creates a new map with:
 
 \[
 \operatorname{dom}(M')=\operatorname{dom}(M)\setminus\{k\}.
 \]
 
-Mọi mục có khóa khác `k` giữ nguyên giá trị logic. Số mục giảm đúng một. Một số API trả lại **giá trị đã xóa**, số lượng mục bị xóa, hoặc boolean thành công.
+All entries with keys other than `k` retain their logical values. The entry count decreases by exactly one. Some APIs return the **removed value**, the count of deleted entries, or a success boolean.
 
-Nếu khóa vắng mặt, có hai hợp đồng thông dụng:
+If the key is absent, there are two common contracts:
 
-- **Xóa nghiêm ngặt:** báo lỗi, ví dụ `del d[k]` và `set.remove(k)` trong Python.
-- **Xóa nếu có:** không làm gì, ví dụ `set.discard(k)` hoặc `dict.pop(k, default)`.
+- **Strict delete:** raise an error, such as `del d[k]` and `set.remove(k)` in Python.
+- **Delete if present:** do nothing, such as `set.discard(k)` or `dict.pop(k, default)`.
 
-Trong map không có khóa trùng, một lần xóa theo khóa thành công loại **tối đa một mục**.
+In a map without duplicate keys, a successful delete by key removes **at most one entry**.
 
-### 3.6. Bảng so sánh bốn nhóm thao tác
+### 3.6. Comparison Table of the Four Operation Groups
 
-| Thao tác | Khóa phải có trước? | Khi thành công, số mục `n` | Có thay giá trị cũ? |
+| Operation | Must key exist beforehand? | On success, entry count `n` | Modifies old value? |
 |---|---|---|---|
-| Insert-if-absent | **Không** | Tăng 1 | Không |
-| Update-existing | **Có** | Không đổi | Có, tại đúng khóa |
-| Upsert | Không bắt buộc | Tăng 1 nếu mới, không đổi nếu đã có | Có thể |
-| Lookup | Không bắt buộc | Không đổi | Không |
-| Erase | Thường có nếu dùng phiên bản nghiêm ngặt | Giảm 1 nếu tìm thấy | Loại bỏ mục |
-| Contains-key | Không bắt buộc | Không đổi | Không |
+| Insert-if-absent | **No** | Increases by 1 | No |
+| Update-existing | **Yes** | Unchanged | Yes, at that exact key |
+| Upsert | Not required | Increases by 1 if new, unchanged if existing | Potentially |
+| Lookup | Not required | Unchanged | No |
+| Erase | Usually yes if using strict variant | Decreases by 1 if found | Removes entry |
+| Contains-key | Not required | Unchanged | No |
 
-Với **set**, không có “giá trị gắn với khóa” riêng, nên “cập nhật một phần tử theo khóa” không phải phép nguyên thủy như map. Nếu muốn đổi khóa `a` thành `b`, thường phải loại `a` rồi thêm `b`, đồng thời xử lý trường hợp `b` đã tồn tại.
+For a **set**, there is no separate "value associated with key", so "updating an element by key" is not a primitive operation like in a map. If you want to change key `a` to `b`, you usually must remove `a` and then add `b`, while also handling the case where `b` already exists.
 
-## 4. Ví dụ theo dõi trạng thái từng bước
+## 4. Step-by-Step State Trace Example
 
-Giả sử một map lưu số lượng tồn kho theo mã sản phẩm:
+Suppose a map stores inventory counts by product code:
 
 ```text
 inventory = {
@@ -271,68 +271,68 @@ inventory = {
 }
 ```
 
-Cùng một tập thao tác sẽ cho kết quả khác nhau tùy hợp đồng:
+The same sequence of operations produces different outcomes depending on the contract:
 
-| Thao tác | Trạng thái sau (nếu thành công) | Kết quả |
+| Operation | State after (if successful) | Result |
 |---|---|---|
-| `insert_if_absent("P03", 5)` | `{P01:8, P02:3, P03:5}` | Thêm mới, `n=3` |
-| `insert_if_absent("P01", 99)` | Giữ nguyên | Khóa trùng: từ chối hoặc trả `False` |
-| `update_existing("P02", 7)` | `{P01:8, P02:7, P03:5}` | Sửa giá trị cũ, `n=3` |
-| `lookup("P02")` | Giữ nguyên | Trả `7` |
-| `lookup("P99")` | Giữ nguyên | Báo không có khóa |
-| `upsert("P04", 10)` | Thêm `P04:10` | `n=4` |
-| `upsert("P01", 6)` | Thay `P01:6` | `n=4` |
-| `erase("P03")` | Bỏ `P03` | `n=3` |
+| `insert_if_absent("P03", 5)` | `{P01:8, P02:3, P03:5}` | Newly added, `n=3` |
+| `insert_if_absent("P01", 99)` | Unchanged | Duplicate key: reject or return `False` |
+| `update_existing("P02", 7)` | `{P01:8, P02:7, P03:5}` | Updated old value, `n=3` |
+| `lookup("P02")` | Unchanged | Returns `7` |
+| `lookup("P99")` | Unchanged | Reports key not found |
+| `upsert("P04", 10)` | Adds `P04:10` | `n=4` |
+| `upsert("P01", 6)` | Replaces `P01:6` | `n=4` |
+| `erase("P03")` | Removes `P03` | `n=3` |
 
-Bảng diễn giải **theo thứ tự từ trên xuống**. Các thao tác tra cứu không đổi map. Khi một thao tác bị từ chối, bài học giả định nó không thay trạng thái; một API thực tế cần cam kết về ngoại lệ và tính nhất quán theo cách riêng.
+The table is evaluated **sequentially from top to bottom**. Lookup operations do not mutate the map. When an operation is rejected, the lesson assumes it does not alter state; a real API must commit to its own exception and consistency guarantees.
 
-### 4.1. Bất biến về số lượng
+### 4.1. Count Invariants
 
-Với map không hỗ trợ khóa trùng, sau mỗi thao tác:
+For a map that does not allow duplicate keys, after every operation:
 
 ```text
-size = số khóa khác nhau đang tồn tại
-insert khóa mới thành công  → size tăng 1
-update khóa đã có          → size giữ nguyên
-upsert khóa cũ             → size giữ nguyên
-upsert khóa mới            → size tăng 1
-delete khóa đang có        → size giảm 1
-lookup / contains          → size giữ nguyên
+size = number of distinct existing keys
+successful insert of new key  → size increases by 1
+update of existing key        → size unchanged
+upsert of existing key        → size unchanged
+upsert of new key             → size increases by 1
+delete of existing key        → size decreases by 1
+lookup / contains             → size unchanged
 ```
 
-Đây là một trong những phép kiểm tra đầu tiên khi tự cài map hoặc set.
+This is one of the first checks to write when implementing a map or set yourself.
 
-## 5. Python `dict`: thêm, cập nhật, đọc, xóa theo khóa
+## 5. Python `dict`: Insert, Update, Read, and Delete by Key
 
-Trong Python, `dict` là kiểu ánh xạ khóa → giá trị, còn `set` lưu các phần tử duy nhất. Những ví dụ sau tập trung vào **ngữ nghĩa**, không dựa vào chi tiết bucket nội bộ của Python.
+In Python, `dict` is a key → value mapping type, while `set` stores unique elements. The following examples focus on **semantics**, without relying on Python's internal bucket details.
 
-### 5.1. Ngữ nghĩa của thao tác thông dụng
+### 5.1. Semantics of Common Operations
 
-| Cú pháp / phương thức | Khóa vắng mặt | Khóa đã tồn tại |
+| Syntax / method | Key absent | Key already exists |
 |---|---|---|
-| `d[k] = v` | **Tạo** `k → v` | **Thay** giá trị thành `v` |
-| `d[k]` | Ném `KeyError` | Trả giá trị |
-| `d.get(k, default)` | Trả `default`, không chèn | Trả giá trị |
+| `d[k] = v` | **Create** `k → v` | **Replace** value with `v` |
+| `d[k]` | Raises `KeyError` | Returns value |
+| `d.get(k, default)` | Returns `default`, does not insert | Returns value |
 | `k in d` | `False` | `True` |
-| `d.setdefault(k, default)` | Chèn `k → default` rồi trả `default` | Trả giá trị cũ, không ghi đè |
-| `d.update(other)` | Có thể thêm khóa mới | Ghi đè khóa trùng từ `other` |
-| `del d[k]` | Ném `KeyError` | Xóa khóa |
-| `d.pop(k)` | Ném `KeyError` | Xóa và trả giá trị cũ |
-| `d.pop(k, default)` | Trả `default` | Xóa và trả giá trị cũ |
+| `d.setdefault(k, default)` | Inserts `k → default` then returns `default` | Returns old value, does not overwrite |
+| `d.update(other)` | May add new keys | Overwrites duplicate keys from `other` |
+| `del d[k]` | Raises `KeyError` | Deletes key |
+| `d.pop(k)` | Raises `KeyError` | Deletes and returns old value |
+| `d.pop(k, default)` | Returns `default` | Deletes and returns old value |
 
-**Quan trọng:** `d[k] = v` là **upsert**, không phải “update-existing” nghiêm ngặt. Tương tự, `setdefault` chỉ đặt mặc định **nếu chưa có**, không cập nhật giá trị cũ.
+**Important:** `d[k] = v` is an **upsert**, not a strict "update-existing". Similarly, `setdefault` sets the default **only if absent** and does not update an old value.
 
-Ví dụ:
+Example:
 
 ```python
 scores: dict[str, int] = {}
 
 scores["A"] = 10             # insert
 scores["A"] = 20             # update
-assert len(scores) == 1      # khóa A không xuất hiện hai lần
+assert len(scores) == 1      # key A does not appear twice
 
-scores.setdefault("A", 99)   # không thay giá trị A=20
-scores.setdefault("B", 30)   # tạo B=30
+scores.setdefault("A", 99)   # does not change A=20
+scores.setdefault("B", 30)   # creates B=30
 assert scores == {"A": 20, "B": 30}
 
 assert scores.get("missing", -1) == -1
@@ -343,9 +343,9 @@ assert removed_value == 30
 assert scores == {"A": 20}
 ```
 
-### 5.2. Phân biệt khóa vắng mặt với giá trị `None`
+### 5.2. Distinguishing an Absent Key from a `None` Value
 
-Đây là một lỗi logic rất phổ biến:
+This is a very common logic bug:
 
 ```python
 profile = {"nickname": None}
@@ -353,40 +353,40 @@ profile = {"nickname": None}
 assert profile.get("nickname") is None
 assert profile.get("phone") is None
 
-# Không thể kết luận hai khóa đều vắng mặt.
+# Cannot conclude both keys are absent.
 assert "nickname" in profile
 assert "phone" not in profile
 ```
 
-Có hai cách an toàn:
+There are two safe ways:
 
-**Cách 1 — kiểm tra khóa:**
+**Approach 1 — check key membership:**
 
 ```python
 if "nickname" in profile:
-    value = profile["nickname"]  # có thể chính là None
+    value = profile["nickname"]  # may literally be None
 else:
-    # xử lý khóa không tồn tại
+    # handle missing key
     pass
 ```
 
-**Cách 2 — dùng sentinel riêng:**
+**Approach 2 — use a dedicated sentinel:**
 
 ```python
 _MISSING = object()
 
 value = profile.get("nickname", _MISSING)
-assert value is None            # có khóa, giá trị None
+assert value is None            # key present, value None
 
 value = profile.get("phone", _MISSING)
-assert value is _MISSING        # không có khóa
+assert value is _MISSING        # key absent
 ```
 
-Dùng một đối tượng sentinel riêng cho phép phân biệt chính xác **“không tồn tại”** với **“tồn tại và có giá trị bằng None”**. Với `pop` có giá trị mặc định cũng cần lưu ý tương tự: nếu chọn `None` làm mặc định, giá trị `None` bị xóa sẽ không phân biệt được với việc không có khóa thông qua **giá trị trả về đơn thuần**.
+Using a private sentinel object allows accurately distinguishing **"does not exist"** from **"exists with value None"**. The same care is needed with `pop` taking a default value: if `None` is chosen as the default, a deleted `None` value cannot be distinguished from a missing key through the **return value alone**.
 
-### 5.3. Một lớp thể hiện rõ hợp đồng insert-only / update-only / upsert
+### 5.3. A Class Clearly Expressing Insert-Only / Update-Only / Upsert Contracts
 
-Đoạn mã sau minh họa cách xây API rõ ràng trên nền `dict`. Giá trị `None` là dữ liệu hợp lệ; khóa là chuỗi; phương thức `create` chỉ thêm mới, `replace` chỉ cập nhật khóa đã có, `put` cho phép cả hai.
+The following code illustrates building a clean API on top of `dict`. `None` is valid data; keys are strings; `create` only inserts new keys, `replace` only updates existing keys, and `put` allows both.
 
 ```python
 from __future__ import annotations
@@ -403,29 +403,29 @@ class KeyValueStore:
         return key in self._data
 
     def create(self, key: str, value: int | None) -> None:
-        """Chỉ thêm khi key chưa tồn tại."""
+        """Insert only when key does not yet exist."""
         if key in self._data:
             raise KeyError(f"duplicate key: {key}")
         self._data[key] = value
 
     def replace(self, key: str, value: int | None) -> None:
-        """Chỉ sửa khi key đã tồn tại."""
+        """Modify only when key already exists."""
         if key not in self._data:
             raise KeyError(f"missing key: {key}")
         self._data[key] = value
 
     def put(self, key: str, value: int | None) -> bool:
-        """Upsert; trả True nếu vừa tạo khóa mới."""
+        """Upsert; return True if a new key was created."""
         created = key not in self._data
         self._data[key] = value
         return created
 
     def read(self, key: str) -> int | None:
-        """Đọc giá trị; nếu thiếu khóa sẽ ném KeyError."""
+        """Read value; raises KeyError if key is missing."""
         return self._data[key]
 
     def delete(self, key: str) -> int | None:
-        """Xóa và trả giá trị cũ; nếu thiếu sẽ ném KeyError."""
+        """Delete and return old value; raises KeyError if missing."""
         return self._data.pop(key)
 
 
@@ -442,11 +442,11 @@ store.replace("A", 15)
 assert store.read("A") == 15
 assert len(store) == 2
 
-assert store.put("A", 20) is False   # cập nhật
-assert store.put("C", 30) is True    # tạo mới
+assert store.put("A", 20) is False   # update
+assert store.put("C", 30) is True    # create new
 assert len(store) == 3
 
-assert store.delete("B") is None    # đã xóa đúng khóa B
+assert store.delete("B") is None    # deleted key B properly
 assert not store.contains("B")
 assert len(store) == 2
 
@@ -455,64 +455,64 @@ try:
 except KeyError:
     pass
 else:
-    raise AssertionError("create phải từ chối khóa trùng")
+    raise AssertionError("create must reject duplicate key")
 
 try:
     store.replace("B", 99)
 except KeyError:
     pass
 else:
-    raise AssertionError("replace phải từ chối khóa không tồn tại")
+    raise AssertionError("replace must reject missing key")
 ```
 
-Bất biến chính của lớp là `len(store) == số khóa đang có`, khóa không trùng, và các thao tác chỉ thay đổi **đúng mục được chỉ định**. Do phương thức `create` kiểm tra `key in d` trước khi gán, đoạn mã là mô hình **đơn luồng**; thao tác “kiểm tra rồi ghi” không tự nguyên tử nếu nhiều luồng hoặc tác nhân có thể sửa cùng dữ liệu đồng thời.
+The main invariants of the class are `len(store) == number of active keys`, unique keys, and operations only mutating **the specified entry**. Because `create` checks `key in d` before assigning, this code is a **single-threaded** model; "check-then-write" is not automatically atomic if multiple threads or agents can mutate the same data concurrently.
 
-Không nên coi ví dụ là thư viện lưu trữ hoàn chỉnh: nó chưa có kiểm tra kiểu runtime, đồng bộ, ghi xuống đĩa, giao dịch hay xử lý lỗi cấp phát theo ứng dụng cụ thể.
+Do not treat this example as a complete storage library: it lacks runtime type checking, synchronization, disk persistence, transactions, or application-specific allocation error handling.
 
-## 6. Python `set`: thêm/xóa phần tử mà không có giá trị đi kèm
+## 6. Python `set`: Adding/Removing Elements Without Associated Values
 
-Với tập hợp, khóa **chính là phần tử**. Một số thao tác thường gặp:
+For a set, the key **is the element itself**. Common operations:
 
 ```python
 visited: set[str] = set()
 
 visited.add("A")
 visited.add("B")
-visited.add("A")             # không tạo thêm mục trùng
+visited.add("A")             # does not create a duplicate entry
 assert len(visited) == 2
 assert "A" in visited
 
-visited.discard("A")         # xóa nếu có
-visited.discard("A")         # lần hai không báo lỗi
+visited.discard("A")         # delete if present
+visited.discard("A")         # second call does not error
 assert "A" not in visited
 
 try:
-    visited.remove("A")      # nghiêm ngặt: thiếu khóa
+    visited.remove("A")      # strict: missing key
 except KeyError:
     pass
 else:
-    raise AssertionError("remove phải ném KeyError")
+    raise AssertionError("remove must raise KeyError")
 
 visited.add("C")
 assert visited == {"B", "C"}
 ```
 
-| Thao tác `set` | Ý nghĩa |
+| `set` operation | Meaning |
 |---|---|
-| `s.add(x)` | Bảo đảm `x` thuộc tập; nếu đã có thì không thêm bản sao |
-| `x in s` | Kiểm tra có mặt |
-| `s.discard(x)` | Loại `x` nếu có, không báo lỗi khi vắng |
-| `s.remove(x)` | Loại `x`; báo `KeyError` nếu vắng |
-| `s.pop()` | Lấy bỏ **một phần tử bất kỳ**, không phải phần tử đầu/cuối theo thứ tự bảo đảm |
-| `len(s)` | Số phần tử khác nhau |
+| `s.add(x)` | Ensure `x` belongs to the set; if already present, do not add a duplicate |
+| `x in s` | Check membership |
+| `s.discard(x)` | Remove `x` if present, no error when absent |
+| `s.remove(x)` | Remove `x`; raises `KeyError` when absent |
+| `s.pop()` | Remove and return **an arbitrary element**, not a guaranteed first/last element |
+| `len(s)` | Number of distinct elements |
 
-**Đừng nhầm `set.pop()` với `stack.pop()` hoặc `queue.dequeue()`.** Set thường không hứa một thứ tự lấy cụ thể. Trong Python, `dict` giữ thứ tự chèn như một bảo đảm ngôn ngữ từ Python 3.7, nhưng **đó không phải thứ tự sắp xếp theo khóa**; `set` không bảo đảm thứ tự duyệt theo nghĩa logic.
+**Do not confuse `set.pop()` with `stack.pop()` or `queue.dequeue()`.** Sets usually do not promise a specific removal order. In Python, `dict` preserves insertion order as a language guarantee since Python 3.7, though **that is not sorted key order**; `set` does not guarantee logical iteration order.
 
-## 7. C++: phân biệt `insert`, `insert_or_assign`, `at` và `erase`
+## 7. C++: Distinguishing `insert`, `insert_or_assign`, `at`, and `erase`
 
-C++ cung cấp cả `std::unordered_map` (thường dựa trên bảng băm) và `std::map` (thường dựa trên cây tìm kiếm cân bằng). Hai container có cách tổ chức khác nhau nhưng cùng tinh thần lưu **mỗi khóa duy nhất**.
+C++ provides both `std::unordered_map` (typically hash-table-based) and `std::map` (typically balanced-search-tree-based). The two containers differ in organization yet share the principle of storing **each key uniquely**.
 
-Ví dụ với C++17 trở lên:
+Example with C++17 or later:
 
 ```cpp
 #include <cassert>
@@ -526,12 +526,12 @@ int main() {
     assert(inserted1);
     assert(score.at("A") == 10);
 
-    // emplace không ghi đè khi khóa A đã có.
+    // emplace does not overwrite when key A already exists.
     auto [it2, inserted2] = score.emplace("A", 99);
     assert(!inserted2);
     assert(it2->second == 10);
 
-    // Gộp thêm hoặc thay giá trị.
+    // Combined insert or replace value.
     auto [it3, inserted3] = score.insert_or_assign("A", 20);
     assert(!inserted3);
     assert(score.at("A") == 20);
@@ -540,41 +540,41 @@ int main() {
     assert(inserted4);
     assert(score.size() == 2);
 
-    // Chỉ sửa khóa có sẵn: at() báo lỗi nếu không tồn tại.
+    // Update existing key only: at() throws if absent.
     score.at("B") = 35;
     assert(score.at("B") == 35);
 
-    // Chỉ kiểm tra có mặt, không làm thay đổi map.
+    // Check presence only, does not mutate the map.
     assert(score.find("missing") == score.end());
 
-    // Xóa theo khóa, trả số mục bị xóa (0 hoặc 1).
+    // Delete by key, returns count of removed entries (0 or 1).
     assert(score.erase("A") == 1);
     assert(score.erase("A") == 0);
     assert(score.size() == 1);
 
-    // Chú ý: score["C"] sẽ tạo khóa C với int mặc định = 0
-    // nếu C chưa tồn tại. Không dùng operator[] để "đọc thử"
-    // khi muốn bảo đảm thao tác tra cứu không thay đổi map.
+    // Note: score["C"] will create key C with default int = 0
+    // if C does not exist. Do not use operator[] to "peek"
+    // when you want lookup to leave the map unchanged.
 }
 ```
 
-Các phân biệt quan trọng:
+Important distinctions:
 
-- `emplace` có thể **không ghi đè** mục có khóa tương đương đã tồn tại; kết quả cho biết có chèn mới hay không.
-- `insert_or_assign` thực hiện **upsert**.
-- `at(key)` trả tham chiếu tới giá trị đang có hoặc ném `std::out_of_range` khi khóa vắng mặt.
-- `operator[](key)` của map C++ có thể **tạo phần tử mới** khi đọc khóa vắng mặt, nếu loại giá trị hỗ trợ khởi tạo cần thiết.
-- `erase(key)` trả số mục bị xóa; trong map khóa duy nhất, số đó bằng 0 hoặc 1.
+- `emplace` may **avoid overwriting** an existing entry with an equivalent key; the result indicates whether insertion occurred.
+- `insert_or_assign` performs an **upsert**.
+- `at(key)` returns a reference to the existing value or throws `std::out_of_range` when the key is absent.
+- `operator[](key)` on C++ maps can **create a new entry** on a missing key if the value type supports the required initialization.
+- `erase(key)` returns the number of entries removed; in a unique-key map, that number is 0 or 1.
 
-Với `std::map`, các khóa được duyệt theo thứ tự so sánh; với `std::unordered_map`, không có bảo đảm duyệt theo thứ tự khóa hoặc theo thứ tự chèn. Sự khác biệt này ảnh hưởng trực tiếp đến việc chọn cấu trúc cho truy vấn theo khoảng khóa.
+With `std::map`, keys are traversed in comparison order; with `std::unordered_map`, there is no guarantee of key order or insertion order. This difference directly affects selecting a structure for key-range queries.
 
-## 8. Vì sao cùng một API theo khóa có thể có chi phí khác nhau?
+## 8. Why Can the Same Key-Based API Have Different Costs?
 
-Cấu trúc set/map là **giao diện logic**. Các loại biểu diễn khác nhau mang đến chi phí khác nhau cho `contains`, `insert`, `update` và `erase`.
+Set/map structures are a **logical interface**. Different underlying representations incur different costs for `contains`, `insert`, `update`, and `erase`.
 
-### 8.1. Hash map / hash set: trung bình nhanh nếu hàm băm phù hợp
+### 8.1. Hash Map / Hash Set: Fast on Average If Hashing Is Suitable
 
-Bảng băm tính mã băm của khóa, đưa khóa tới một bucket hoặc vị trí ứng viên, rồi dùng kiểm tra bằng nhau để tìm đúng mục. Ví dụ:
+A hash table computes the key's hash code, maps the key to a candidate bucket or slot, and uses equality checks to locate the exact entry. Example:
 
 ```text
 key = "CS101"
@@ -583,172 +583,172 @@ key = "CS101"
    hash(key)
        │
        ▼
- bucket/slot ứng viên
+ candidate bucket/slot
        │
-       └── so sánh khóa thật để xác định mục
+       └── compare actual key to identify entry
 ```
 
-Khi có va chạm, nhiều khóa khác nhau có thể rơi vào cùng bucket. Bảng băm cần cơ chế xử lý như **chaining** (danh sách/nhóm các mục cùng bucket) hoặc **open addressing** (thăm dò các slot ứng viên).
+When collisions occur, multiple different keys may land in the same bucket. The hash table needs a collision-handling mechanism such as **chaining** (lists/groups of entries per bucket) or **open addressing** (probing candidate slots).
 
-Với giả định hàm băm phân bố hợp lý, hệ số tải được kiểm soát và việc tính hash/so sánh khóa có chi phí hằng số, các thao tác tra cứu, thêm và xóa thường có thời gian **kỳ vọng `O(1)`**.
+Assuming a well-distributed hash function, controlled load factor, and constant-time key hashing/comparison, lookup, insertion, and deletion generally take **expected `O(1)`** time.
 
-Nhưng trường hợp xấu nhất của bảng băm thông dụng có thể lên tới `O(n)`, chẳng hạn nhiều khóa gây va chạm hoặc phân bố băm bất lợi. Một lần **rehash** khi mở rộng bảng có thể chuyển `O(n)` mục; vì vậy thêm có thể là **khấu hao** hiệu quả chứ không bảo đảm mỗi lần thao tác đều `O(1)`.
+However, the worst case of common hash tables can reach `O(n)`, for example when many keys collide or hash distribution is adversarial. A **rehash** during table expansion may move `O(n)` entries; hence insertion can be **amortized** efficient rather than guaranteeing `O(1)` on every individual call.
 
-### 8.2. Bất biến của bảng băm
+### 8.2. Hash Table Invariants
 
-Các bất biến điển hình bao gồm:
+Typical invariants include:
 
-1. Mỗi khóa logic xuất hiện đúng một lần.
-2. Mỗi mục có thể được tìm bằng cùng quy tắc băm/so sánh dùng khi chèn.
-3. Nếu hai khóa được xem là bằng nhau, giá trị hash của chúng tương thích với quy tắc bằng nhau.
-4. Trạng thái slot đang dùng, trống hoặc đã xóa được phân biệt đúng theo cơ chế xử lý va chạm.
-5. Số mục logic `size` bằng số khóa đang lưu, không tự đồng nhất với số bucket/capacity.
+1. Each logical key appears exactly once.
+2. Every entry can be found using the same hashing/comparison rules used at insertion.
+3. If two keys are considered equal, their hash values are compatible with the equality rule.
+4. Slot states—occupied, empty, or deleted—are properly distinguished according to the collision-resolution mechanism.
+5. The logical entry count `size` equals the number of stored keys, not the bucket count/capacity.
 
-Với **open addressing**, xóa mục có thể cần đánh dấu *tombstone* thay vì biến slot ngay thành “chưa từng dùng”, vì chuỗi thăm dò của các khóa khác có thể đi qua slot vừa xóa. Làm sai điều này sẽ khiến tra cứu báo không tồn tại dù khóa vẫn nằm trong bảng.
+With **open addressing**, deleting an entry may require marking a *tombstone* instead of immediately resetting the slot to "never used", because probe sequences of other keys may pass through the deleted slot. Getting this wrong causes lookups to report absent even though the key is still in the table.
 
-### 8.3. Mối liên hệ với cây cân bằng
+### 8.3. Relationship to Balanced Trees
 
-Một **cây tìm kiếm nhị phân cân bằng** (chẳng hạn cây đỏ–đen) giữ các khóa theo thứ tự và có chiều cao `O(log n)`. Tra cứu, chèn và xóa có thể đạt `O(log n)` trong trường hợp xấu nhất nếu bất biến cân bằng được bảo đảm.
+A **balanced binary search tree** (such as a red–black tree) keeps keys in sorted order with height `O(log n)`. Lookup, insertion, and deletion can achieve `O(log n)` worst-case if balance invariants are maintained.
 
-Ưu điểm so với bảng băm:
+Advantages over hash tables:
 
-- Hỗ trợ duyệt khóa **theo thứ tự**.
-- Có thể tìm khóa nhỏ nhất/lớn nhất, khóa tiền nhiệm/kế nhiệm.
-- Truy vấn khóa trong một **khoảng** có thể thực hiện hiệu quả, chẳng hạn `O(log n + k)` để lấy `k` mục trong khoảng với iterator phù hợp.
+- Supports iterating keys **in sorted order**.
+- Can find minimum/maximum keys and predecessor/successor keys.
+- **Range** key queries can be answered efficiently, e.g., `O(log n + k)` to retrieve `k` entries in a range with appropriate iterators.
 
-Đổi lại, mỗi nút cây thường lưu các liên kết và metadata cân bằng; theo chỉ số mảng không trực tiếp, và chi phí so sánh/di chuyển theo nút có thể khác bảng băm. **Tính có thứ tự** là lợi ích thực sự khi ứng dụng cần nó, không phải chỉ để đổi `O(1)` kỳ vọng lấy `O(log n)`.
+In return, each tree node typically stores links and balance metadata; array indexing is not direct, and comparison/node-traversal costs differ from hash tables. **Ordering** is the true benefit when the application needs it, not trading expected `O(1)` for `O(log n)` without reason.
 
-### 8.4. Mảng khóa sắp xếp và tra cứu trực tiếp
+### 8.4. Sorted Key Arrays and Direct Lookup
 
-Nếu số khóa gần như không đổi, có thể lưu các cặp `(key,value)` theo thứ tự trong **mảng sắp xếp**:
+If the set of keys rarely changes, `(key,value)` pairs can be stored in order in a **sorted array**:
 
-- Tra cứu bằng tìm kiếm nhị phân: `O(log n)`.
-- Thêm/xóa mà phải giữ thứ tự: `O(n)` vì dịch phần tử.
-- Duyệt toàn bộ: `O(n)` và thường có **tính cục bộ bộ nhớ** tốt hơn cấu trúc cấp phát từng nút.
+- Lookup via binary search: `O(log n)`.
+- Insertion/deletion while preserving order: `O(n)` due to shifting elements.
+- Full traversal: `O(n)` and often enjoys better **memory locality** than per-node allocated structures.
 
-Nếu khóa là số nguyên trong miền nhỏ, liên tiếp `0..U-1`, có thể dùng **mảng đánh địa chỉ trực tiếp**:
+If keys are integers within a small, contiguous range `0..U-1`, a **direct-address array** can be used:
 
 ```text
-data[key]  → slot tương ứng với khóa
-present[key] → trạng thái có/không có mục (nếu cần)
+data[key]    → slot corresponding to the key
+present[key] → present/absent status (if needed)
 ```
 
-Các thao tác theo khóa có thể `O(1)`, nhưng bộ nhớ phụ thuộc **miền `U`** chứ không phải chỉ số khóa đang dùng `n`. Khi khóa cực thưa trong miền rất lớn, mảng trực tiếp lãng phí bộ nhớ; bảng băm hoặc cây có thể hợp lý hơn.
+Key-based operations can be `O(1)`, but space depends on **universe `U`** rather than just the number of active keys `n`. When keys are very sparse across a huge domain, direct arrays waste memory; hash tables or trees may be more sensible.
 
-## 9. Bảng độ phức tạp và bộ nhớ
+## 9. Complexity and Space Table
 
-Đặt `n` là số khóa hiện có và `U` là kích thước miền khóa nguyên liên tiếp nếu dùng bảng trực tiếp. Bảng giả định thao tác hash, so sánh khóa và thao tác với một giá trị có chi phí `O(1)`; nếu khóa là chuỗi rất dài hoặc giá trị lớn cần sao chép, phải cộng thêm chi phí đó.
+Let `n` be the number of existing keys and `U` be the size of the contiguous integer key domain if using a direct table. The table assumes hashing, key comparison, and manipulating a single value take `O(1)`; if keys are very long strings or large values requiring copies, add those costs.
 
-| Biểu diễn | Tra cứu theo khóa | Thêm mới | Cập nhật giá trị khóa đã biết | Xóa theo khóa | Bộ nhớ |
+| Representation | Lookup by key | Insert new | Update value of known key | Delete by key | Space |
 |---|---|---|---|---|---|
-| **Hash map/set** | `O(1)` kỳ vọng | `O(1)` kỳ vọng, có thể rehash | `O(1)` kỳ vọng | `O(1)` kỳ vọng | `O(n)` mục và dung lượng/bucket dự phòng |
-| **Cây tìm kiếm cân bằng** | `O(log n)` xấu nhất | `O(log n)` xấu nhất | `O(log n)` để tìm rồi thay | `O(log n)` xấu nhất | `O(n)` nút |
-| **Mảng cặp khóa–giá trị sắp xếp** | `O(log n)` | `O(n)` xấu nhất | `O(log n)` để tìm, thay một slot | `O(n)` xấu nhất | `O(n)` nếu lưu đúng quy mô và capacity tương ứng |
-| **Mảng đánh địa chỉ trực tiếp** | `O(1)` | `O(1)` trong miền có chỗ | `O(1)` | `O(1)` | `O(U)` slot hoặc bit dấu |
-| **Danh sách liên kết không có chỉ mục** | `O(n)` | Có thể `O(1)` khi đã biết nơi nối, nhưng phải kiểm tra trùng khóa | `O(n)` nếu phải tìm theo khóa | `O(n)` nếu phải tìm theo khóa | `O(n)` nút + liên kết |
+| **Hash map/set** | `O(1)` expected | `O(1)` expected, may rehash | `O(1)` expected | `O(1)` expected | `O(n)` entries and spare bucket/capacity |
+| **Balanced search tree** | `O(log n)` worst-case | `O(log n)` worst-case | `O(log n)` to find then replace | `O(log n)` worst-case | `O(n)` nodes |
+| **Sorted key–value pair array** | `O(log n)` | `O(n)` worst-case | `O(log n)` to find, replace one slot | `O(n)` worst-case | `O(n)` if sized appropriately |
+| **Direct-address array** | `O(1)` | `O(1)` within allocated domain | `O(1)` | `O(1)` | `O(U)` slots or presence bits |
+| **Unindexed linked list** | `O(n)` | May be `O(1)` when link point is known, but must check duplicates | `O(n)` if searching by key | `O(n)` if searching by key | `O(n)` nodes + links |
 
-**Lưu ý quan trọng về “thêm mới” vào danh sách liên kết:** nếu set/map yêu cầu **khóa duy nhất**, không thể đơn giản chèn một nút trong `O(1)` rồi tuyên bố thao tác insert-if-absent đúng. Trước đó phải biết khóa chưa tồn tại (thường cần tìm tuyến tính), hoặc phải duy trì **chỉ mục bổ trợ**. Ưu thế `O(1)` của linked list chỉ áp dụng cho bước **nối nút đã biết vị trí**.
+**Important note on "insert new" into a linked list:** if a set/map requires **unique keys**, one cannot simply insert a node in `O(1)` and claim insert-if-absent is correct. You must first know the key does not exist (usually requiring linear search), or maintain a **supporting index**. The `O(1)` advantage of a linked list applies only to the step of **linking a node at a known position**.
 
-Bảng cũng cho thấy một phân biệt cốt lõi: **tìm bằng khóa** và **sửa giá trị sau khi đã có handle/nút tương ứng** là hai bài toán khác nhau. Khi tính độ phức tạp toàn thao tác theo khóa, phải tính cả bước tìm khóa.
+The table also highlights a core distinction: **searching by key** and **modifying a value once you already have its handle/node** are two different problems. When computing the total complexity of a key-based operation, you must include the key-search step.
 
-### 9.1. Chi phí băm và so sánh khóa không phải lúc nào cũng hằng số
+### 9.1. Key Hashing and Comparison Are Not Always Constant-Time
 
-Với khóa nguyên kích thước máy, việc tính hash và so sánh thường có thể coi là `O(1)`. Với khóa là chuỗi dài `m` ký tự, tạo mã băm mới hoặc so sánh khi cần có thể phải xử lý nhiều ký tự, tốn tới `O(m)`. Một số runtime cache giá trị hash, nhưng không nên coi đó là bảo đảm cho mọi kiểu khóa.
+For machine-sized integer keys, computing hashes and comparisons can usually be treated as `O(1)`. For keys that are `m`-character strings, computing a new hash or comparing when needed may process many characters, taking up to `O(m)`. Some runtimes cache hash values, but that should not be assumed as a guarantee across all key types.
 
-Vì vậy câu “hash map tra cứu `O(1)` kỳ vọng” cần đọc đầy đủ: `O(1)` **theo số mục `n`**, **nếu chi phí xử lý khóa được xem là hằng số** và điều kiện phân bố băm phù hợp.
+Therefore, the statement "hash map lookup is `O(1)` expected" should be read in full: `O(1)` **in the number of entries `n`**, **provided key processing cost is treated as constant** and hash distribution conditions hold.
 
-### 9.2. Bộ nhớ và dữ liệu giá trị
+### 9.2. Memory and Value Data
 
-Map lưu cả khóa và giá trị, không chỉ một bit có/không. Với bảng băm, còn có bucket, khoảng trống phục vụ hệ số tải và metadata. Với cây, mỗi mục thường có nút chứa liên kết cha/con và metadata cân bằng. Với mảng sắp xếp, dữ liệu liên tiếp giảm một số overhead nhưng cập nhật có thể phải dịch nhiều mục.
+A map stores both keys and values, not merely a presence bit. Hash tables also include buckets, load-factor slack, and metadata. Trees typically allocate a node per entry with parent/child pointers and balancing metadata. Sorted arrays store contiguous data reducing some overhead, but updates may shift many entries.
 
-Nếu giá trị là tham chiếu tới đối tượng lớn, bộ nhớ của các **đối tượng được tham chiếu** phải được tính riêng. Cấp phát trong map không nhất thiết sao chép toàn bộ nội dung đối tượng theo mọi ngôn ngữ/kiểu dữ liệu.
+If values are references to large objects, the memory of the **referenced objects** must be accounted for separately. Allocating an entry in a map does not necessarily copy the entire object contents across all languages/data types.
 
-## 10. Tính đúng đắn: bất biến và điều kiện bảo toàn mục khác
+## 10. Correctness: Invariants and Frame Conditions Preserving Other Entries
 
-Một API map đúng không chỉ trả ra giá trị mong đợi tại khóa `k`. Nó còn cần cam kết **không phá các mục khác**.
+A correct map API does not merely return the expected value for key `k`. It must also guarantee **not to corrupt other entries**.
 
-Với thao tác cập nhật thành công:
+For a successful update:
 
 \[
 M'[k]=v,\quad \operatorname{dom}(M')=\operatorname{dom}(M),
 \]
 
-và với mọi khóa `j≠k` có trong map:
+and for all keys `j≠k` present in the map:
 
 \[
 M'[j]=M[j].
 \]
 
-Với xóa thành công:
+For a successful delete:
 
 \[
 \operatorname{dom}(M')=\operatorname{dom}(M)\setminus\{k\},
 \]
 
-còn giá trị của những khóa khác vẫn giữ nguyên. Đây là **frame condition**, điều kiện bảo toàn phần trạng thái không bị thao tác nhắm tới.
+while the values of other keys remain unchanged. This is the **frame condition**—preserving the part of state not targeted by the operation.
 
-### 10.1. Định nghĩa trạng thái hợp lệ
+### 10.1. Defining Valid State
 
-Đối với map dùng bảng băm, một số bất biến logic là:
+For a hash-table-backed map, some logical invariants are:
 
 ```text
 size >= 0
-size = số khóa phân biệt thực sự tồn tại
+size = number of distinct keys actually present
 
-mọi khóa trong map có đúng một giá trị
-không có hai mục được xem là cùng khóa nhưng lưu thành hai bản ghi
+every key in the map has exactly one value
+no two entries considered the same key are stored as two records
 
-lookup(k) trả đúng giá trị hiện thời khi k tồn tại
-lookup(k) không làm thay đổi dom(M) hoặc giá trị các mục
+lookup(k) returns the current value when k exists
+lookup(k) does not alter dom(M) or entry values
 ```
 
-Khi dùng một cấu trúc cây, phải bổ sung bất biến thứ tự và cân bằng. Khi dùng bảng trực tiếp, phải bảo đảm chỉ khóa trong miền có chỉ số hợp lệ và bit/slot đánh dấu hiện diện khớp dữ liệu thực.
+When using a tree structure, ordering and balance invariants must be added. When using a direct table, one must ensure only in-domain keys have valid indices and presence bits/slots match actual data.
 
-### 10.2. Trạng thái vắng mặt khác giá trị mặc định
+### 10.2. Absent State Differs from Default Value
 
-Giả sử map lưu số lượt mua hàng:
+Suppose a map stores purchase counts:
 
 ```text
 M["customer-A"] = 0
-`"customer-B"` chưa tồn tại
+"customer-B" does not exist yet
 ```
 
-Hai trạng thái có ý nghĩa kinh doanh khác nhau:
+The two states have different business meanings:
 
-- `customer-A` **đã có hồ sơ**, với số lượt mua hiện tại bằng `0`;
-- `customer-B` **chưa có hồ sơ**.
+- `customer-A` **has a record**, with a current purchase count of `0`;
+- `customer-B` **does not have a record yet**.
 
-Nếu thao tác đọc trả 0 khi khóa vắng mặt, người gọi có thể dùng kết quả đó cho **phép tính**, nhưng không được kết luận khóa chắc chắn đã tồn tại. Muốn hỏi về sự tồn tại, hãy dùng `contains_key` hoặc sentinel phân biệt.
+If a read operation returns 0 for an absent key, the caller may use that result in **arithmetic**, but must not conclude the key definitely existed. To ask about existence, use `contains_key` or a distinct sentinel.
 
-### 10.3. Thay đổi khóa khác với thay đổi giá trị
+### 10.3. Changing a Key Differs from Changing a Value
 
-Một map tìm kiếm các mục dựa trên **khóa đã dùng để lập chỉ mục**. Đổi giá trị của khóa đang có thường không đổi vị trí logic trong tập khóa. Nhưng nếu muốn “đổi tên khóa” từ `old_key` sang `new_key`, thường phải:
+A map locates entries based on **the key used for indexing**. Changing the value of an existing key typically does not alter its logical position in the key set. However, if you want to "rename a key" from `old_key` to `new_key`, you generally must:
 
-1. Kiểm tra `old_key` có tồn tại.
-2. Xác định chính sách nếu `new_key` đã tồn tại.
-3. Tạo mục dưới khóa mới với giá trị mong muốn.
-4. Xóa mục dưới khóa cũ, bảo đảm không mất dữ liệu khi xảy ra lỗi.
+1. Check that `old_key` exists.
+2. Decide the policy if `new_key` already exists.
+3. Create the entry under the new key with the desired value.
+4. Delete the entry under the old key, ensuring no data loss if an error occurs.
 
-Đây là một chuỗi thao tác có các trạng thái trung gian. Nếu yêu cầu đổi khóa phải **nguyên tử**, một giải pháp cần giao dịch/khóa hoặc cơ chế cập nhật chuyên biệt. Không nên sửa trực tiếp trường bên trong một đối tượng khóa đang dùng để hash hoặc sắp xếp.
+This is a sequence of operations with intermediate states. If key renaming must be **atomic**, a solution requires transactions/locks or specialized update mechanisms. Do not mutate fields directly inside a key object currently being used for hashing or sorting.
 
-## 11. Khóa có thể thay đổi và các lỗi tinh vi
+## 11. Mutable Keys and Subtle Bugs
 
-### 11.1. Khóa trong bảng băm cần ổn định khi đang được lưu
+### 11.1. Keys in a Hash Table Must Stay Stable While Stored
 
-Trong Python, các đối tượng làm khóa `dict` hoặc phần tử `set` phải **hashable** và đáp ứng quan hệ nhất quán giữa hash và bằng nhau. Các kiểu như `int`, `str`, `tuple` chứa toàn thành phần hashable thường dùng được làm khóa. `list` và `dict` không dùng trực tiếp làm khóa vì chúng có thể thay đổi và không hashable.
+In Python, objects used as `dict` keys or `set` elements must be **hashable** and satisfy consistency between hash and equality. Types like `int`, `str`, and `tuple` containing only hashable components can generally serve as keys. `list` and `dict` cannot be used directly as keys because they are mutable and unhashable.
 
 ```python
 cache: dict[tuple[int, int], str] = {}
 cache[(2, 5)] = "cell"
 assert cache[(2, 5)] == "cell"
 
-# Sai: list không phải kiểu khóa hashable trong dict.
+# Invalid: list is not a hashable key type in dict.
 # cache[[2, 5]] = "cell"   # TypeError: unhashable type: 'list'
 ```
 
-Một đối tượng do lập trình viên tự định nghĩa có thể được dùng làm khóa nếu định nghĩa hash và equality phù hợp. **Nếu các trường ảnh hưởng đến hash/equality bị sửa sau khi chèn**, map có thể không tìm được mục dưới cùng đối tượng như trước hoặc phát sinh hành vi không đúng kỳ vọng. Thiết kế khóa **bất biến về mặt logic** là lựa chọn an toàn.
+A user-defined object can be used as a key if appropriate hash and equality methods are defined. **If fields affecting hash/equality are mutated after insertion**, the map may fail to find the entry under the same object or exhibit unexpected behavior. Designing keys to be **logically immutable** is the safe choice.
 
-### 11.2. Va chạm hash không đồng nghĩa khóa bằng nhau
+### 11.2. Hash Collision Does Not Mean Equal Keys
 
 ```text
 hash(k1) = 42
@@ -756,23 +756,23 @@ hash(k2) = 42
 k1 != k2
 ```
 
-Hai mục này vẫn phải được lưu như **hai khóa riêng biệt**. Nếu cài set bằng cách chỉ lưu hash mà không kiểm tra khóa thật, ta có thể xóa nhầm hoặc báo sai rằng một khóa đã tồn tại.
+These two entries must still be stored as **two separate keys**. If a set is implemented by storing only hashes without checking actual keys, it may delete the wrong key or falsely report that a key already exists.
 
-Cơ chế băm mạnh và phân bố tốt giúp hiệu năng; tính đúng đắn của một hash map chính xác vẫn dựa trên **kiểm tra khóa theo equality** và cách xử lý va chạm.
+Strong, well-distributed hashing aids performance; the correctness of an accurate hash map still rests on **key equality checks** and collision handling.
 
-### 11.3. Không thay đổi cấu trúc trong lúc đang duyệt nếu API cấm
+### 11.3. Do Not Mutate the Structure While Iterating If Forbidden by the API
 
-Ví dụ Python:
+Python example:
 
 ```python
 scores = {"A": 10, "B": 20}
 
-# Không nên thay đổi số khóa trong khi duyệt trực tiếp dict.
+# Do not change the number of keys while iterating directly over dict.
 # for key in scores:
 #     if scores[key] < 15:
 #         del scores[key]  # RuntimeError: dictionary changed size during iteration
 
-# Nếu cần, duyệt trên ảnh chụp danh sách khóa.
+# If needed, iterate over a snapshot list of keys.
 for key in list(scores):
     if scores[key] < 15:
         del scores[key]
@@ -780,15 +780,15 @@ for key in list(scores):
 assert scores == {"B": 20}
 ```
 
-Các thư viện khác có quy tắc **iterator invalidation** khác nhau. Với bảng băm dạng vector/bucket, rehash có thể vô hiệu hóa iterator; với cây cân bằng, một số iterator có thể ổn định qua chèn nhưng không còn hợp lệ sau khi nút tương ứng bị xóa. Phải theo đúng hợp đồng container, không suy diễn từ ADT set/map.
+Other libraries have different **iterator invalidation** rules. For bucket/vector-based hash tables, rehashing may invalidate iterators; for balanced trees, some iterators may remain valid across insertions yet become invalid once the pointed-to node is erased. Always follow the container's contract rather than inferring from the abstract set/map ADT.
 
-## 12. Bốn tình huống ứng dụng
+## 12. Four Application Scenarios
 
-### 12.1. Đếm tần suất xuất hiện
+### 12.1. Frequency Counting
 
-Bài toán: đọc một dãy mã và đếm mỗi mã xuất hiện bao nhiêu lần.
+Problem: read a sequence of codes and count how many times each code appears.
 
-Cần **map từ mã tới số đếm**, không chỉ set:
+We need a **map from code to count**, not merely a set:
 
 ```python
 items = ["A", "B", "A", "C", "B", "A"]
@@ -800,150 +800,150 @@ for key in items:
 assert counts == {"A": 3, "B": 2, "C": 1}
 ```
 
-Mỗi lần gặp mã, ta **upsert**: khóa chưa có thì coi số đếm trước đó bằng 0, khóa đã có thì tăng số đếm. Kết quả trả về mặc định 0 ở đây phù hợp vì **bài toán cho phép** hiểu khóa chưa xuất hiện như số đếm 0; không được áp dụng mặc định ấy tùy tiện cho mọi map.
+Each time a code is seen, we **upsert**: if the key is absent, treat the prior count as 0; if present, increment the count. Returning a default of 0 is appropriate here because **the problem allows** interpreting an unseen key as count 0; that default should not be applied indiscriminately to every map.
 
-Với hash map và hash/so sánh khóa có chi phí phù hợp, tổng thời gian kỳ vọng `O(m)` cho `m` phần tử đầu vào và bộ nhớ `O(n)` theo số khóa phân biệt. Với `n≪m`, bộ nhớ thấp hơn lưu mọi lần xuất hiện.
+With a hash map and appropriate key hashing/comparison costs, total expected time is `O(m)` for `m` input items and space is `O(n)` in the number of distinct keys. When `n≪m`, memory usage is lower than storing every occurrence.
 
-### 12.2. Tập đỉnh đã thăm trong BFS/DFS
+### 12.2. Visited Vertex Set in BFS/DFS
 
-Thuật toán đồ thị cần tránh xử lý lại những đỉnh đã đi qua. Với ID đỉnh rời rạc hoặc chuỗi, **set** là cấu trúc tự nhiên:
+Graph algorithms must avoid reprocessing vertices already traversed. For discrete or string vertex IDs, a **set** is the natural structure:
 
 ```python
 visited: set[str] = set()
 queue = ["A"]
 
 while queue:
-    node = queue.pop(0)  # chỉ là minh họa logic FIFO; list.pop(0) O(n)
+    node = queue.pop(0)  # FIFO logic illustration only; list.pop(0) is O(n)
     if node in visited:
         continue
     visited.add(node)
-    # đưa láng giềng của node vào queue theo hợp đồng thuật toán
+    # enqueue neighbors of node according to algorithm contract
 ```
 
-Trong ứng dụng hiệu năng, nên dùng `collections.deque` cho hàng đợi FIFO thay vì `list.pop(0)` vì thao tác xóa đầu list phải dịch phần tử. Còn nhiệm vụ của **set** là trả lời câu hỏi “đỉnh này đã gặp chưa?”. Nếu ID đỉnh là số nguyên liên tiếp trong miền nhỏ, **bitset hoặc mảng boolean** có thể tiết kiệm bộ nhớ hơn set.
+In performance-sensitive code, use `collections.deque` for a FIFO queue instead of `list.pop(0)` because removing from the front of a list shifts elements. Meanwhile, the role of the **set** is to answer "has this vertex been seen yet?". If vertex IDs are contiguous integers in a small domain, a **bitset or boolean array** can be more memory-efficient than a set.
 
-### 12.3. Tra cứu sản phẩm theo mã
+### 12.3. Product Lookup by Code
 
-Nếu ứng dụng có mã sản phẩm khác nhau và cần đọc/sửa/xóa theo mã hàng, map phù hợp:
+If an application has distinct product codes and needs to read/edit/delete by SKU, a map fits well:
 
 ```text
 sku → {name, price, quantity}
 ```
 
-Nếu yêu cầu chính là **tìm nhanh một SKU**, hash map là lựa chọn thường gặp. Nếu cần liệt kê sản phẩm **theo khoảng mã tăng dần** hoặc lấy mã gần nhất, cây tìm kiếm có thứ tự hoặc mảng khóa sắp xếp có thể tốt hơn.
+If the main requirement is **fast single-SKU lookup**, a hash map is a common choice. If listing products **in ascending code range** or fetching the nearest code is needed, an ordered search tree or sorted key array may be better.
 
-Khi sửa tồn kho, phải xác định là **update-existing** hay **upsert**. Không nên vô tình tạo sản phẩm mới chỉ vì nhập sai mã trong thao tác điều chỉnh tồn kho của sản phẩm đã có.
+When modifying inventory, clarify whether the operation is **update-existing** or **upsert**. Do not accidentally create a new product just because a wrong SKU was typed during an inventory adjustment for an existing product.
 
-### 12.4. Cache tra cứu
+### 12.4. Lookup Cache
 
-Một cache có thể dùng map `key → cached_value` để tìm dữ liệu nhanh. Nhưng nếu cache còn cần **loại mục ít được sử dụng gần đây** (*LRU*), map một mình không tự theo dõi thứ tự sử dụng hiệu quả. Một thiết kế thông dụng kết hợp **hash map + danh sách liên kết kép**:
+A cache can use a map `key → cached_value` to locate data quickly. However, if the cache must also **evict the least recently used** (*LRU*) item, a map alone cannot efficiently track usage order. A common design combines a **hash map + doubly linked list**:
 
-- Hash map ánh xạ khóa đến nút, cho tra cứu kỳ vọng `O(1)` dưới giả định thích hợp.
-- Danh sách liên kết kép giúp di chuyển hoặc xóa nút đã biết trong `O(1)`.
-- Hai biểu diễn phải giữ bất biến nhất quán: không có khóa trong map trỏ tới nút đã xóa, và danh sách chứa đúng các mục của cache.
+- The hash map maps keys to nodes, giving expected `O(1)` lookup under appropriate assumptions.
+- The doubly linked list allows moving or deleting a known node in `O(1)`.
+- Both representations must maintain consistent invariants: no key in the map points to a deleted node, and the list contains the exact items in the cache.
 
-Ứng dụng có thể dùng heap nếu chính sách loại dựa trên **độ ưu tiên** hoặc thời hạn khác; khi ấy phải cân nhắc cập nhật độ ưu tiên và việc xóa theo khóa cần chỉ mục phụ.
+Applications may use a heap if the eviction policy relies on **priority** or another expiration metric; in that case, priority updates and key-based deletions require a secondary index.
 
-## 13. Xử lý lỗi và truy cập đồng thời
+## 13. Error Handling and Concurrent Access
 
-Một chương trình đơn luồng có thể thực hiện:
+A single-threaded program can do:
 
 ```python
 if key not in table:
     table[key] = value
 ```
 
-Nhưng trong môi trường nhiều thread, tiến trình hoặc máy chủ, có thể xảy ra:
+However, in a multi-threaded, multi-process, or multi-server environment, the following can happen:
 
 ```text
-Tác nhân 1: kiểm tra key chưa tồn tại
-Tác nhân 2: kiểm tra key chưa tồn tại
-Tác nhân 1: tạo key → v1
-Tác nhân 2: tạo key → v2
-Kết quả: mất cập nhật hoặc sai điều kiện "chỉ tạo một lần"
+Agent 1: check key does not exist
+Agent 2: check key does not exist
+Agent 1: create key → v1
+Agent 2: create key → v2
+Result: lost update or violation of "create only once" condition
 ```
 
-Đây là tình huống **check-then-act race**. Dù hash map đơn lẻ tra cứu/thêm rất nhanh, một **chuỗi** gồm kiểm tra rồi ghi không tự trở thành thao tác nguyên tử. Nếu dữ liệu chia sẻ, nên dùng khóa, giao dịch, hoặc một API nguyên tử có hợp đồng rõ như “insert if absent”, “compare-and-swap”, hay ràng buộc khóa duy nhất của cơ sở dữ liệu.
+This is a **check-then-act race**. Even though a single hash map lookup/insert is very fast, a **sequence** of checking and then writing does not automatically become atomic. For shared data, use locks, transactions, or an atomic API with an explicit contract like "insert if absent", "compare-and-swap", or a database unique key constraint.
 
-Tương tự, thao tác “cập nhật điểm từ 10 lên 11” theo các bước `read → +1 → write` có thể bị **lost update** khi nhiều tác nhân thực hiện đồng thời. Độ phức tạp Big-O không thay thế việc thiết kế đồng bộ.
+Similarly, "increment score from 10 to 11" via `read → +1 → write` can suffer a **lost update** under concurrent execution. Big-O complexity does not substitute for concurrency design.
 
-Các API cũng có thể có quy tắc khác về ngoại lệ, bộ nhớ, ghi log và rollback khi thao tác lỗi. Trước khi sử dụng trong môi trường quan trọng, cần biết:
+APIs can also have different rules for exceptions, memory, logging, and rollback when an operation fails. Before using one in critical environments, know:
 
-- Nếu insert thất bại, map có giữ nguyên trạng thái không?
-- Nếu khóa đã tồn tại, có ghi đè hay không?
-- Nếu xóa khóa vắng mặt, báo lỗi hay bỏ qua?
-- Nếu đang duyệt, thao tác thêm/xóa có làm mất hiệu lực iterator không?
-- Nếu các giá trị là đối tượng có thể thay đổi, ai giữ quyền sở hữu và ai chịu trách nhiệm đồng bộ?
+- If insertion fails, does the map preserve its prior state?
+- If the key already exists, does it overwrite or not?
+- If deleting an absent key, does it error or ignore?
+- During iteration, do insertions/deletions invalidate iterators?
+- If values are mutable objects, who owns them and who is responsible for synchronization?
 
-## 14. Những hiểu nhầm thường gặp
+## 14. Common Misconceptions
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| “Set lưu nhiều bản sao nếu thêm cùng khóa nhiều lần.” | Set chỉ giữ một phần tử cho mỗi khóa tương đương. |
-| “Map chỉ cho phép các giá trị khác nhau.” | **Khóa** phải duy nhất; nhiều khóa có thể có cùng giá trị. |
-| “Thêm mới và cập nhật là một thao tác.” | Insert-if-absent và update-existing có tiền điều kiện khác nhau; upsert là thao tác gộp. |
-| “`d[k] = v` chỉ sửa khóa đã có.” | Trong Python dict, phép gán này có thể **tạo khóa mới**. |
-| “`dict.update()` không thêm khóa.” | Nó có thể thêm khóa vắng và ghi đè khóa trùng. |
-| “`d.get(k) is None` nghĩa là `k` không tồn tại.” | Khóa có thể tồn tại với giá trị `None`. |
-| “Tra cứu luôn không làm thay đổi map.” | Hợp đồng logic lookup nên như vậy, nhưng một số API có **lookup mang tác dụng chèn**, như `operator[]` của C++ map. |
-| “Hash bằng nhau nghĩa là hai khóa bằng nhau.” | Va chạm hash có thể xảy ra; còn phải kiểm tra equality. |
-| “Hash map bảo đảm tất cả thao tác `O(1)` trong mọi trường hợp.” | Thường `O(1)` kỳ vọng với giả định phù hợp; trường hợp xấu nhất hoặc rehash có thể cao hơn. |
-| “Linked list chèn `O(1)` nên là map nhanh.” | Cần tìm khóa và kiểm tra trùng, thường `O(n)` nếu không có chỉ mục. |
-| “Map không có thứ tự nên không thể duyệt theo thứ tự.” | Có **ordered map** bằng cây; hash map thông thường không bảo đảm thứ tự khóa. |
-| “Xóa một khóa sẽ xóa mọi mục có cùng giá trị.” | Thao tác xóa theo khóa chỉ nhắm đến khóa đã chỉ định. |
-| “Khóa có thể đổi tùy ý khi đang nằm trong hash map/cây.” | Thay đổi thuộc tính dùng để hash/so sánh có thể phá khả năng tìm khóa hoặc bất biến thứ tự. |
-| “Một lệnh kiểm tra rồi chèn luôn nguyên tử.” | Trong truy cập đồng thời cần cơ chế đồng bộ hoặc API nguyên tử phù hợp. |
+| "A set stores multiple copies if the same key is added multiple times." | A set keeps only one element per equivalent key. |
+| "A map only allows distinct values." | **Keys** must be unique; multiple keys may share the same value. |
+| "Inserting and updating are the same operation." | Insert-if-absent and update-existing have different preconditions; upsert is the combined operation. |
+| "`d[k] = v` only modifies an existing key." | In Python dicts, this assignment can **create a new key**. |
+| "`dict.update()` does not add keys." | It can add missing keys and overwrite matching keys. |
+| "`d.get(k) is None` means `k` does not exist." | The key may exist with value `None`. |
+| "Lookups never mutate a map." | Logical lookup contracts should work that way, but some APIs have **inserting lookups**, such as C++ map's `operator[]`. |
+| "Equal hashes mean two keys are equal." | Hash collisions can occur; equality must still be checked. |
+| "Hash maps guarantee `O(1)` for all operations in all cases." | Usually `O(1)` expected under suitable assumptions; worst case or rehashing can be higher. |
+| "Linked list insertion is `O(1)`, so it makes a fast map." | Must search for the key and check duplicates, usually `O(n)` without an index. |
+| "Maps are unordered, so they cannot be iterated in order." | There are tree-based **ordered maps**; plain hash maps do not guarantee key order. |
+| "Deleting a key deletes all entries with the same value." | Key-based deletion targets only the specified key. |
+| "Keys can be mutated freely while inside a hash map/tree." | Changing attributes used for hashing/comparison can break lookup or ordering invariants. |
+| "A check-then-insert statement is always atomic." | Under concurrent access, proper synchronization or atomic APIs are required. |
 
-## 15. Bài tập tự luyện và gợi ý
+## 15. Practice Exercises and Hints
 
-**Bài 1 — Miền xác định.** Cho `M={"A":2, "B":0, "C":2}`. Hãy tìm `dom(M)`, `|dom(M)|`, và giải thích vì sao `M["B"]=0` khác với việc `"B"` không tồn tại.
+**Exercise 1 — Domain.** Given `M={"A":2, "B":0, "C":2}`. Find `dom(M)`, `|dom(M)|`, and explain why `M["B"]=0` differs from `"B"` not existing.
 
-*Gợi ý:* `dom(M)={"A","B","C"}`, số mục bằng 3. Giá trị 0 được lưu thực sự là một trạng thái hợp lệ.
+*Hint:* `dom(M)={"A","B","C"}`, entry count is 3. The genuinely stored value 0 is a valid state.
 
-**Bài 2 — Khóa trùng.** Bắt đầu với `M={"A":10}`, thực hiện `insert_if_absent("A",99)`. Với hợp đồng “không ghi đè khóa cũ”, map sau thao tác là gì? Nếu thay bằng upsert thì khác ra sao?
+**Exercise 2 — Duplicate key.** Starting with `M={"A":10}`, execute `insert_if_absent("A",99)`. Under a "do not overwrite existing key" contract, what is the map after the operation? How would it differ with upsert?
 
-*Gợi ý:* Insert-if-absent thất bại và giữ `A:10`; upsert đổi thành `A:99`.
+*Hint:* Insert-if-absent fails and keeps `A:10`; upsert changes it to `A:99`.
 
-**Bài 3 — Cập nhật nghiêm ngặt.** Bảng tồn kho chỉ có `P01` và `P02`. Người dùng yêu cầu cập nhật số lượng của `P99`. Vì sao không nên tự tạo `P99` chỉ vì dùng cú pháp gán map?
+**Exercise 3 — Strict update.** An inventory table has only `P01` and `P02`. A user requests updating the quantity of `P99`. Why should we not auto-create `P99` just by using map assignment syntax?
 
-*Gợi ý:* Hợp đồng nghiệp vụ là cập nhật **mục đã có**. Khóa sai phải được báo không tìm thấy, tránh tạo sản phẩm giả.
+*Hint:* The domain contract is updating an **existing entry**. An invalid key must report not found to avoid creating bogus products.
 
-**Bài 4 — Vắng mặt hay giá trị None.** Cho `d={"phone":None}`. Viết hai cách xác định `"phone"` có phải khóa tồn tại không và giải thích hạn chế của `d.get("phone") is None`.
+**Exercise 4 — Absent vs. None value.** Given `d={"phone":None}`. Write two ways to determine whether `"phone"` is an existing key and explain the limitation of `d.get("phone") is None`.
 
-*Gợi ý:* Dùng `"phone" in d` hoặc một sentinel riêng cho `get`. `None` có thể là giá trị dữ liệu.
+*Hint:* Use `"phone" in d` or a private sentinel with `get`. `None` can be a valid data value.
 
-**Bài 5 — Python set.** Với `s={"A","B"}`, thực hiện `s.add("B")`, `s.discard("C")`, rồi `s.remove("C")`. Số phần tử trước lời gọi cuối là bao nhiêu? Lời gọi cuối gây gì?
+**Exercise 5 — Python set.** With `s={"A","B"}`, execute `s.add("B")`, `s.discard("C")`, then `s.remove("C")`. How many elements are present before the final call? What does the final call cause?
 
-*Gợi ý:* Vẫn có hai phần tử; `remove("C")` ném `KeyError` vì `C` vắng.
+*Hint:* Still two elements; `remove("C")` raises `KeyError` because `C` is absent.
 
-**Bài 6 — Độ phức tạp.** Nêu điều kiện cần để hash map tra cứu có thời gian kỳ vọng `O(1)` theo số mục. Khi nào trường hợp xấu nhất có thể thành `O(n)`?
+**Exercise 6 — Complexity.** State the conditions needed for hash map lookup to take `O(1)` expected time in the number of entries. When can the worst case become `O(n)`?
 
-*Gợi ý:* Hash phân bố phù hợp, kiểm soát hệ số tải, chi phí xử lý khóa hằng số. Va chạm tập trung hoặc cách xử lý va chạm bất lợi có thể khiến phải xét nhiều mục.
+*Hint:* Suitable hash distribution, controlled load factor, constant-time key processing cost. Concentrated collisions or adversarial collision resolution can force checking many entries.
 
-**Bài 7 — Chọn cấu trúc.** Bài toán cần quản lý một triệu khóa số nguyên nhưng chỉ vài nghìn khóa thực sự xuất hiện, giá trị khóa có thể tới hàng tỷ. Nên chọn mảng trực tiếp hay hash map/cây?
+**Exercise 7 — Choosing a structure.** A problem manages up to one million integer keys, yet only a few thousand keys actually appear, and key values can reach billions. Should you choose a direct array or a hash map/tree?
 
-*Gợi ý:* Mảng trực tiếp cần dung lượng theo **miền khóa**; biểu diễn thưa dùng bộ nhớ theo số khóa thực tế, thường phù hợp hơn.
+*Hint:* A direct array requires space proportional to the **key universe**; a sparse representation uses space proportional to actual keys, which is usually better.
 
-**Bài 8 — Ordered map.** Một hệ thống cần tìm tất cả khóa nằm trong khoảng `[L,H]` theo thứ tự tăng. Vì sao cây tìm kiếm cân bằng có thể phù hợp hơn hash map?
+**Exercise 8 — Ordered map.** A system needs to find all keys within the interval `[L,H]` in ascending order. Why can a balanced search tree be more suitable than a hash map?
 
-*Gợi ý:* Cây hỗ trợ thứ tự, lower bound và duyệt từ vị trí bắt đầu; với `k` kết quả có thể `O(log n + k)`.
+*Hint:* Trees support ordering, lower bound, and traversal from the starting position; for `k` results, it can take `O(log n + k)`.
 
-**Bài 9 — Bất biến thay đổi khóa.** Một đối tượng được dùng làm khóa hash map, sau khi insert thì một trường góp phần tạo mã băm bị sửa. Rủi ro gì xảy ra?
+**Exercise 9 — Key mutation invariant.** An object is used as a hash map key; after insertion, a field contributing to its hash code is modified. What risk occurs?
 
-*Gợi ý:* Hash mới không còn dẫn đến vị trí lưu ban đầu; thao tác tra cứu/xóa có thể không tìm được mục. Nên dùng khóa bất biến.
+*Hint:* The new hash no longer leads to the original storage location; lookup/deletion may fail to find the entry. Immutable keys should be used.
 
-**Bài 10 — Phân biệt tra cứu và xóa.** Nếu `M={"A":10,"B":20}`, hãy viết hậu điều kiện sau `lookup("A")` và sau `erase("A")`, bao gồm việc bảo toàn mục `B`.
+**Exercise 10 — Distinguishing lookup and delete.** If `M={"A":10,"B":20}`, write the postconditions after `lookup("A")` and after `erase("A")`, including preserving entry `B`.
 
-*Gợi ý:* Lookup trả 10, map không đổi. Erase làm miền khóa còn `{"B"}`, giá trị `B` vẫn 20.
+*Hint:* Lookup returns 10, map unchanged. Erase leaves domain `{"B"}`, with `B`'s value still 20.
 
-**Bài 11 — Đồng thời.** Hai tác nhân đều thực hiện “nếu chưa có khóa K thì tạo”. Vì sao ngay cả khi `contains` và `insert` riêng lẻ rất nhanh, toàn thao tác vẫn có thể sai?
+**Exercise 11 — Concurrency.** Two agents both execute "if key K does not exist, create it". Why can the overall operation still fail even if individual `contains` and `insert` calls are very fast?
 
-*Gợi ý:* Hai tác nhân có thể cùng thấy khóa vắng trước khi một tác nhân ghi; cần insert-if-absent **nguyên tử** hoặc giao dịch/khóa.
+*Hint:* Both agents may see the key absent before either writes; an **atomic** insert-if-absent or transaction/lock is required.
 
-**Bài 12 — Chỉ mục bổ trợ.** Một map lưu `id → score` nhưng ứng dụng thường xuyên hỏi “tất cả ID có score 100”. Vì sao chỉ dùng map theo ID có thể phải quét `O(n)`, và chỉ mục phụ nào có thể giúp?
+**Exercise 12 — Supporting index.** A map stores `id → score`, but the application frequently asks "all IDs with score 100". Why might using only the ID-keyed map require an `O(n)` scan, and what secondary index can help?
 
-*Gợi ý:* Map tối ưu tra cứu **theo khóa id**, không phải theo score; có thể tạo `score → set[id]` nhưng phải cập nhật cả hai chiều khi sửa/xóa.
+*Hint:* The map optimizes lookup **by ID key**, not by score; one can maintain `score → set[id]`, though both directions must be updated on edits/deletions.
 
 ---
 
-**Điểm cần nắm:** **Set** biểu diễn sự có mặt của khóa, còn **map** gắn đúng một giá trị với mỗi khóa đang tồn tại. **Insert-if-absent** chỉ tạo khóa mới, **update-existing** chỉ sửa khóa cũ, **upsert** làm một trong hai tùy trạng thái, **lookup** nên phân biệt khóa vắng với giá trị hợp lệ, và **erase** phải nêu rõ cách xử lý khóa không tồn tại. Khi phân tích hiệu năng, nhớ rằng hash map thường có chi phí theo khóa **`O(1)` kỳ vọng**, cây cân bằng có `O(log n)` trong trường hợp xấu nhất, còn mảng trực tiếp đánh đổi bộ nhớ theo kích thước miền. Bất biến **khóa duy nhất, equality/hash nhất quán và không làm thay đổi mục khác** là nền tảng để thao tác đúng.
+**Takeaways:** A **Set** represents key presence, whereas a **map** attaches exactly one value to each existing key. **Insert-if-absent** creates only new keys, **update-existing** modifies only existing keys, **upsert** does one or the other depending on state, **lookup** should distinguish absent keys from valid values, and **erase** must specify how missing keys are handled. When analyzing performance, remember that hash maps typically have **`O(1)` expected** key cost, balanced trees have `O(log n)` worst-case, and direct arrays trade memory for universe size. The invariants of **unique keys, consistent equality/hashing, and preserving unrelated entries** are the foundation for correct operations.

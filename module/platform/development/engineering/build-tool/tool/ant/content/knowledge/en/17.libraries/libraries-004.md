@@ -1,16 +1,16 @@
-# Phân biệt thư viện ứng dụng với thư viện cần cho task tùy chọn
+# Distinguishing Application Libraries from Optional Task Libraries
 
-Khi build một dự án Java bằng Apache Ant, bạn có thể phải khai báo nhiều JAR ở những vị trí khác nhau. Một số JAR chứa các lớp mà ứng dụng của bạn sử dụng; một số JAR lại chứa chính task mở rộng mà Ant cần nạp để thực hiện build. Hai nhóm thư viện này có thể cùng xuất hiện trong một dự án, nhưng phục vụ hai môi trường thực thi khác nhau.
+When building a Java project with Apache Ant, you may need to declare multiple JARs in different places. Some JARs contain classes used by your application; other JARs contain extension tasks that Ant itself must load to execute the build. Both groups of libraries can appear in the same project, yet they serve two distinct execution environments.
 
-**Thư viện ứng dụng** là dependency của mã nguồn hoặc chương trình được build. Ant đưa chúng vào classpath của task như `javac` hoặc `java` để biên dịch và chạy ứng dụng.
+**Application libraries** are dependencies of the source code or program being built. Ant places them on the classpaths of tasks such as `javac` or `java` to compile and run the application.
 
-**Thư viện cần cho task tùy chọn** là dependency của phần mở rộng build. Ant cần nạp chúng vào classpath của chính Ant hoặc classloader được tạo khi đăng ký task để có thể nhận diện và thực thi task đó.
+**Optional task libraries** are dependencies of build extensions. Ant must load them onto Ant's own classpath or the classloader created when registering the task so that Ant can recognize and execute that task.
 
-Nếu đặt nhầm thư viện vào classpath, một lỗi thường gặp là Ant vẫn báo không tìm thấy task dù JAR đã có trong thư mục `lib` của ứng dụng; hoặc task chạy được nhưng chương trình cuối cùng lại thiếu dependency khi khởi chạy. Phân biệt hai nhóm này giúp build file rõ ràng và môi trường CI có thể tái tạo.
+If libraries are placed on the wrong classpath, a common error is that Ant still reports a task as missing even though the JAR is in the application's `lib` directory; or the task runs, yet the resulting program is missing dependencies at startup. Distinguishing these two groups keeps the build file clear and CI environments reproducible.
 
-## 1. Hai nhóm thư viện phục vụ hai mục đích khác nhau
+## 1. Two Library Groups Serving Different Purposes
 
-Giả sử dự án có cấu trúc:
+Suppose a project has the following layout:
 
 ```text
 hello-ant/
@@ -26,42 +26,42 @@ hello-ant/
 └── build/
 ```
 
-Trong ví dụ:
+In this example:
 
-- `domain-api.jar` và `json-library.jar` là thư viện mà mã nguồn ứng dụng sử dụng.
-- `report-ant-task.jar` chứa lớp triển khai một task mở rộng cho Ant.
-- `report-engine.jar` là dependency mà chính task báo cáo cần khi thực thi.
+- `domain-api.jar` and `json-library.jar` are libraries used by the application source code.
+- `report-ant-task.jar` contains a class implementing an Ant extension task.
+- `report-engine.jar` is a dependency required by the reporting task itself during execution.
 
-Hai nhóm có thể được mô tả như sau:
+The two groups can be contrasted as follows:
 
-| Tiêu chí | Thư viện ứng dụng | Thư viện của task tùy chọn |
+| Criterion | Application Libraries | Optional Task Libraries |
 |---|---|---|
-| Ai cần nạp? | Compiler hoặc JVM chạy ứng dụng | Ant hoặc classloader của task |
-| Mục đích | Cung cấp API/lớp cho mã nguồn ứng dụng | Cung cấp implementation và dependency cho task build |
-| Vị trí cấu hình thường gặp | Nested `<classpath>` của `javac`, `java`, test task | `ANT_HOME/lib`, tùy chọn `-lib`, hoặc classpath của `taskdef` |
-| Lỗi khi thiếu | Lỗi biên dịch, `ClassNotFoundException`, `NoClassDefFoundError` trong ứng dụng | Không nhận diện task, không nạp được task class hoặc thiếu dependency khi task chạy |
-| Có tự động thay thế nhóm kia không? | Không | Không |
+| Who loads them? | The compiler or the JVM running the application | Ant or the task's classloader |
+| Purpose | Provide APIs/classes for application code | Provide implementations and dependencies for build tasks |
+| Typical configuration location | Nested `<classpath>` of `javac`, `java`, test tasks | `ANT_HOME/lib`, the `-lib` option, or `taskdef` classpath |
+| Error when missing | Compile errors, `ClassNotFoundException`, `NoClassDefFoundError` in application | Task unrecognized, task class fails to load, or missing dependency when task runs |
+| Automatically substitutes for the other? | No | No |
 
-Tên thư mục `lib` hay `task-libs` chỉ là quy ước để người đọc dễ phân biệt. Điều quyết định là classpath nào thực sự được cấu hình cho từng thành phần.
+Directory names like `lib` or `task-libs` are merely conventions to help readers tell them apart. What matters is which classpath is actually configured for each component.
 
-## 2. Classpath của Ant và classpath của ứng dụng
+## 2. Ant's Classpath and the Application Classpath
 
-Để hiểu rõ sự khác nhau, cần phân biệt ít nhất hai môi trường:
+To understand the difference clearly, distinguish at least two environments:
 
-**Classpath của Ant** là nơi Ant tìm các lớp phục vụ chính quá trình build, bao gồm task tùy chọn và các dependency của chúng.
+**Ant's classpath** is where Ant looks for classes supporting the build process itself, including optional tasks and their dependencies.
 
-**Classpath của ứng dụng** là nơi compiler hoặc JVM tìm các lớp của ứng dụng và thư viện mà ứng dụng sử dụng.
+**The application classpath** is where the compiler or JVM looks for the application's classes and the libraries the application uses.
 
-Có thể hình dung:
+You can visualize this as:
 
 ```text
-Tiến trình Ant
+Ant Process
 │
 ├── Ant classloader / task classloader
 │   ├── report-ant-task.jar
 │   └── report-engine.jar
 │
-└── Task đang được thực thi
+└── Executing Task
     │
     ├── javac classpath
     │   ├── domain-api.jar
@@ -73,22 +73,22 @@ Tiến trình Ant
         └── json-library.jar
 ```
 
-Sơ đồ này thể hiện hai mục đích nạp lớp. Classpath của task cung cấp mã thực thi cho Ant; classpath của ứng dụng cung cấp dependency cho mã Java đang được biên dịch hoặc chạy.
+This diagram shows two classloading purposes. The task classpath provides executable code for Ant; the application classpath provides dependencies for the Java code being compiled or run.
 
-Một JAR có thể xuất hiện trong cả hai môi trường nếu nó thực sự được cả task và ứng dụng sử dụng. Tuy nhiên, việc đặt nó vào một classpath không có nghĩa nó tự động xuất hiện trong classpath còn lại.
+A JAR can appear in both environments if it is genuinely used by both a task and the application. However, placing it on one classpath does not automatically put it on the other.
 
-Ví dụ:
+For example:
 
-- Đưa `json-library.jar` vào nested `<classpath>` của `javac` giúp compiler tìm được các lớp JSON mà mã nguồn tham chiếu.
-- Đưa `report-ant-task.jar` vào classpath của `taskdef` giúp Ant nạp lớp task báo cáo.
-- Đưa `report-ant-task.jar` vào classpath ứng dụng không tự đăng ký tên task XML với Ant.
-- Đưa `json-library.jar` vào classpath của Ant không tự làm cho JVM chạy ứng dụng tìm thấy thư viện đó.
+- Adding `json-library.jar` to `javac`'s nested `<classpath>` allows the compiler to find JSON classes referenced in source code.
+- Adding `report-ant-task.jar` to `taskdef`'s classpath allows Ant to load the report task class.
+- Adding `report-ant-task.jar` to the application classpath does not register an XML task name with Ant.
+- Adding `json-library.jar` to Ant's classpath does not make the application's runtime JVM find that library.
 
-## 3. Thư viện ứng dụng được khai báo ở đâu?
+## 3. Where Are Application Libraries Declared?
 
-Dependency của ứng dụng thường được đưa vào path datatype rồi tham chiếu từ các task cần nó.
+Application dependencies are typically placed in a path datatype and referenced by the tasks that need them.
 
-Ví dụ:
+Example:
 
 ```xml
 <project name="application-build" default="compile" basedir=".">
@@ -116,9 +116,9 @@ Ví dụ:
 </project>
 ```
 
-Trong ví dụ, nested `<classpath>` nằm bên trong `javac`. Các JAR trong `application.classpath` được dùng để phân giải kiểu dữ liệu và lớp mà mã nguồn tham chiếu trong lúc biên dịch.
+In this example, the nested `<classpath>` sits inside `javac`. The JARs in `application.classpath` are used to resolve types and classes referenced by source code during compilation.
 
-Nếu ứng dụng cần các dependency đó khi chạy, chúng cũng phải được cung cấp cho JVM. Có thể tạo một path runtime riêng:
+If the application needs those dependencies at runtime, they must also be provided to the JVM. A separate runtime path can be created:
 
 ```xml
 <path id="application.runtime.classpath">
@@ -137,15 +137,15 @@ Nếu ứng dụng cần các dependency đó khi chạy, chúng cũng phải đ
 </target>
 ```
 
-`javac` và `java` dùng classpath ở hai giai đoạn khác nhau. Dependency có thể cần ở cả hai giai đoạn, nhưng danh sách không nhất thiết giống hệt nhau: một số thư viện chỉ cần khi biên dịch, trong khi một số thư viện khác chỉ được nạp động lúc chạy.
+`javac` and `java` use classpaths at two different phases. Dependencies may be needed at both phases, though the lists do not have to be identical: some libraries are needed only at compile time, while others are loaded dynamically at runtime.
 
-Nếu đóng gói thành JAR để phân phối, hãy bảo đảm người dùng cuối cũng có cách tìm các dependency runtime, chẳng hạn phân phối thư mục `lib/` cùng ứng dụng và khai báo `Class-Path` trong manifest, hoặc dùng cơ chế đóng gói dependency phù hợp.
+If packaging into a JAR for distribution, ensure end users also have a way to locate runtime dependencies—for example, distributing a `lib/` directory alongside the application and declaring `Class-Path` in the manifest, or using an appropriate dependency-packaging mechanism.
 
-## 4. Thư viện của task tùy chọn được khai báo ở đâu?
+## 4. Where Are Optional Task Libraries Declared?
 
-Task tùy chọn là phần mở rộng của Ant. Trước khi sử dụng thẻ task trong build file, Ant phải nạp được lớp triển khai task và các thư viện mà lớp đó cần.
+Optional tasks are extensions to Ant. Before using a task tag in a build file, Ant must be able to load the task implementation class and any libraries that class depends on.
 
-Ví dụ, thư viện `report-ant-task.jar` chứa lớp:
+For example, `report-ant-task.jar` contains the class:
 
 ```java
 package com.example.ant;
@@ -160,7 +160,7 @@ public class ReportTask extends Task {
 }
 ```
 
-Giả sử lớp này còn sử dụng một thư viện `report-engine.jar`. Có thể đăng ký task bằng `taskdef` và cung cấp cả hai JAR:
+Suppose this class also uses a library `report-engine.jar`. You can register the task with `taskdef` and supply both JARs:
 
 ```xml
 <taskdef
@@ -177,21 +177,21 @@ Giả sử lớp này còn sử dụng một thư viện `report-engine.jar`. C�
 </target>
 ```
 
-Nested `<classpath>` ở đây phục vụ việc nạp lớp task. Nó không phải classpath dành cho ứng dụng được build.
+The nested `<classpath>` here serves to load the task class. It is not a classpath for the application being built.
 
-Nếu task tùy chọn đã được Ant nhận diện sẵn theo tên, thư viện triển khai vẫn phải có mặt theo hướng dẫn cài đặt của task. Tùy phiên bản Ant và cách phân phối, có thể cần JAR task cùng các dependency đặt trong `ANT_HOME/lib`, hoặc cung cấp qua tùy chọn `-lib` khi chạy Ant.
+If an optional task is already recognized by Ant by name, its implementation libraries must still be present according to the task's installation instructions. Depending on the Ant version and distribution, the task JAR and its dependencies may need to be placed in `ANT_HOME/lib` or supplied via the `-lib` option when running Ant.
 
-Ví dụ:
+Example:
 
 ```bash
 ant -lib task-libs report
 ```
 
-Tùy chọn `-lib` bổ sung thư mục hoặc JAR vào classpath của Ant cho lần chạy đó. Nếu task cần nhiều JAR, bạn có thể đặt chúng trong một thư mục được quản lý cùng dự án và truyền thư mục đó. Với task đăng ký bằng `taskdef`, khai báo classpath tường minh giúp người đọc biết thư viện task đến từ đâu.
+The `-lib` option adds directories or JARs to Ant's classpath for that invocation. If a task requires multiple JARs, you can place them in a project-managed directory and pass that directory. For tasks registered via `taskdef`, declaring the classpath explicitly helps readers see where task libraries come from.
 
-## 5. Ví dụ kết hợp cả hai nhóm thư viện
+## 5. Example Combining Both Library Groups
 
-Một build file có thể cần cả thư viện ứng dụng và thư viện của task tùy chọn. Ví dụ:
+A build file may need both application libraries and optional task libraries. Example:
 
 ```xml
 <project name="combined-build" default="report" basedir=".">
@@ -199,13 +199,13 @@ Một build file có thể cần cả thư viện ứng dụng và thư viện c
     <property name="src.dir" location="src"/>
     <property name="classes.dir" location="build/classes"/>
 
-    <!-- Classpath dành cho mã nguồn ứng dụng -->
+    <!-- Classpath for application source code -->
     <path id="application.classpath">
         <pathelement location="lib/domain-api.jar"/>
         <pathelement location="lib/json-library.jar"/>
     </path>
 
-    <!-- Nạp task mở rộng và dependency của chính task -->
+    <!-- Load extension task and its own dependencies -->
     <taskdef
         name="generate-report"
         classname="com.example.ant.ReportTask">
@@ -233,18 +233,18 @@ Một build file có thể cần cả thư viện ứng dụng và thư viện c
 </project>
 ```
 
-Trong cấu hình này:
+In this configuration:
 
-1. `application.classpath` chứa các thư viện mà mã nguồn Java sử dụng.
-2. Classpath lồng trong `taskdef` chứa lớp triển khai `ReportTask` và dependency của chính task.
-3. Target `compile` dùng `application.classpath` cho `javac`.
-4. Target `report` gọi task mở rộng sau khi compile hoàn tất.
+1. `application.classpath` holds the libraries used by the Java source code.
+2. The classpath nested inside `taskdef` holds the `ReportTask` implementation class and the task's own dependencies.
+3. The `compile` target uses `application.classpath` for `javac`.
+4. The `report` target invokes the extension task after compilation completes.
 
-Nếu chỉ khai báo `report-ant-task.jar` trong `application.classpath`, compiler có thể nhìn thấy lớp task nếu mã nguồn tham chiếu đến nó, nhưng Ant chưa chắc đã đăng ký được thẻ `<generate-report>`. Ngược lại, nếu chỉ đưa `domain-api.jar` vào classpath của `taskdef`, ứng dụng vẫn có thể không biên dịch được nếu `javac` không nhận được thư viện đó.
+If `report-ant-task.jar` is only declared in `application.classpath`, the compiler can see the task class if source code references it, but Ant will not automatically register the `<generate-report>` tag. Conversely, if `domain-api.jar` is only added to `taskdef`'s classpath, the application still fails to compile because `javac` does not receive that library.
 
-## 6. Dependency bắc cầu của task tùy chọn
+## 6. Transitive Dependencies of Optional Tasks
 
-Một task tùy chọn có thể phụ thuộc vào nhiều thư viện khác. Ví dụ:
+An optional task may depend on multiple other libraries. For example:
 
 ```text
 report-ant-task.jar
@@ -256,29 +256,29 @@ report-engine.jar
 commons-io.jar
 ```
 
-Nếu Ant nạp được lớp `ReportTask` nhưng khi thực thi lại thiếu `commons-io.jar`, build có thể gặp `NoClassDefFoundError`. Vì vậy, classpath của task phải chứa đầy đủ dependency cần thiết, không chỉ JAR có lớp task chính.
+If Ant loads `ReportTask` but `commons-io.jar` is missing at execution time, the build may encounter `NoClassDefFoundError`. Therefore, a task's classpath must contain all necessary dependencies, not just the JAR containing the main task class.
 
-Khi bổ sung một task library:
+When adding a task library:
 
-- Đọc tài liệu cài đặt của đúng phiên bản task.
-- Xác định JAR triển khai task.
-- Xác định các dependency runtime mà task cần.
-- Kiểm tra phiên bản Ant và JDK tương thích.
-- Cung cấp toàn bộ JAR cần thiết cho classloader của Ant theo cách thư viện yêu cầu.
-- Tránh đưa nhiều phiên bản khác nhau của cùng một dependency vào cùng classloader nếu chúng có thể xung đột.
+- Read the installation documentation for that exact version of the task.
+- Identify the task implementation JAR.
+- Identify the runtime dependencies required by the task.
+- Check Ant and JDK version compatibility.
+- Supply all required JARs to Ant's classloader as specified by the library.
+- Avoid placing multiple different versions of the same dependency into the same classloader if they could conflict.
 
-Không nên đoán dependency chỉ từ tên file. Một số thư viện đóng gói dependency bên trong JAR, một số yêu cầu cung cấp riêng, và một số dùng cơ chế antlib hoặc service discovery. Hãy dùng tài liệu và metadata phát hành của thư viện làm nguồn xác định.
+Do not guess dependencies from filenames alone. Some libraries bundle dependencies inside their JAR, some require providing them separately, and some use antlib or service discovery mechanisms. Use the library's documentation and release metadata as the authoritative source.
 
-## 7. Ví dụ quen thuộc: task JUnit và thư viện JUnit
+## 7. Familiar Example: The JUnit Task and the JUnit Library
 
-Kiểm thử là tình huống dễ thấy sự khác nhau giữa task library và application/test classpath.
+Testing is a situation where the difference between task libraries and application/test classpaths is easy to see.
 
-Khi dùng task JUnit cổ điển của Ant, có hai phần cần phân biệt:
+When using Ant's classic JUnit task, two parts must be distinguished:
 
-- Phần tích hợp task của Ant để Ant nhận diện và thực thi task JUnit.
-- Thư viện JUnit và các lớp kiểm thử mà task cần để chạy test.
+- Ant's task integration part so Ant recognizes and executes the JUnit task.
+- The JUnit library and test classes that the task needs in order to run tests.
 
-Một cấu hình minh họa:
+An illustrative configuration:
 
 ```xml
 <target name="test" depends="compile">
@@ -301,72 +301,72 @@ Một cấu hình minh họa:
 </target>
 ```
 
-Nested `<classpath>` trong task là các lớp cần thiết cho tiến trình kiểm thử, bao gồm output của ứng dụng, output test và thư viện kiểm thử. Phần triển khai optional task JUnit của Ant cùng các dependency mà chính task cần vẫn phải được cài đặt theo hướng dẫn của phiên bản Ant đang sử dụng.
+The nested `<classpath>` in the task provides the classes required for the test process, including application output, test output, and testing libraries. Ant's optional JUnit task implementation and the dependencies required by the task itself must still be installed according to the instructions for the Ant version in use.
 
-Với JUnit Platform, Ant có task `junitlauncher` ở các phiên bản hỗ trợ. Task này có cách cấu hình và dependency khác với task JUnit cổ điển; không nên sao chép nguyên classpath hoặc hướng dẫn cài đặt giữa hai task. Hãy đọc tài liệu đúng phiên bản Ant và JUnit.
+For JUnit Platform, Ant provides the `junitlauncher` task in supported versions. This task has different configuration and dependencies from the classic JUnit task; do not copy classpaths or setup instructions verbatim between the two tasks. Read the documentation for your exact Ant and JUnit versions.
 
-Ví dụ này cho thấy cùng một target kiểm thử có thể cần cả thư viện của Ant task lẫn thư viện ứng dụng/test. Chúng giải quyết hai nhu cầu khác nhau.
+This example shows that the same test target can require both Ant task libraries and application/test libraries. They address two different needs.
 
-## 8. Vì sao đưa JAR vào nhầm classpath không giải quyết được lỗi?
+## 8. Why Putting a JAR on the Wrong Classpath Does Not Fix the Error
 
-### Đưa task JAR vào classpath của javac
+### Putting a Task JAR on `javac`'s Classpath
 
-Nếu Ant báo:
+If Ant reports:
 
 ```text
 taskdef class com.example.ant.ReportTask cannot be found
 ```
 
-thì việc thêm `report-ant-task.jar` vào nested `<classpath>` của `javac` không giải quyết đúng vấn đề. `javac` chỉ dùng classpath đó để biên dịch mã nguồn. Ant cần JAR trong classpath dùng để nạp task, ví dụ classpath của `taskdef` hoặc classpath Ant theo hướng dẫn cài đặt.
+adding `report-ant-task.jar` to `javac`'s nested `<classpath>` does not solve the real problem. `javac` only uses that classpath to compile source code. Ant needs the JAR on the classpath used to load tasks, such as `taskdef`'s classpath or Ant's classpath per installation instructions.
 
-### Đưa application JAR vào classpath của Ant
+### Putting an Application JAR on Ant's Classpath
 
-Nếu ứng dụng báo:
+If the application reports:
 
 ```text
 java.lang.NoClassDefFoundError: com/example/domain/Customer
 ```
 
-thì thêm `domain-api.jar` vào `ANT_HOME/lib` có thể khiến một lớp xuất hiện trong môi trường Ant, nhưng đó không phải cách cấu hình classpath runtime rõ ràng cho ứng dụng. Hãy bổ sung nó vào classpath của task `java`, test runner hoặc cơ chế phân phối ứng dụng phù hợp.
+adding `domain-api.jar` to `ANT_HOME/lib` might cause a class to appear inside Ant's environment, but it is not an explicit runtime classpath configuration for the application. Add it to the classpath of the `java` task, the test runner, or the appropriate application distribution mechanism.
 
-### Đặt task JAR vào thư mục lib của dự án
+### Placing a Task JAR in the Project's `lib` Directory
 
-Việc có file `task-libs/report-ant-task.jar` trên đĩa không khiến Ant tự động nhận diện task. JAR phải được đưa vào classpath của Ant và task phải được đăng ký hoặc được phát hiện theo cơ chế mà thư viện hỗ trợ.
+Having `task-libs/report-ant-task.jar` on disk does not cause Ant to discover the task automatically. The JAR must be placed on Ant's classpath and the task must be registered or discovered by a mechanism supported by the library.
 
-### Chỉ có JAR chính nhưng thiếu dependency
+### Having Only the Main JAR Without Its Dependencies
 
-Ant có thể nạp được lớp task chính nhưng lỗi khi task gọi đến một lớp phụ thuộc chưa có. Khi đó, hãy xem class name trong stack trace để xác định JAR nào còn thiếu và bổ sung nó vào classpath task.
+Ant may load the main task class yet fail when the task calls a missing dependent class. In that case, inspect the class name in the stack trace to identify which JAR is missing and add it to the task classpath.
 
-## 9. Chọn cách cung cấp task library
+## 9. Choosing How to Provide Task Libraries
 
-Có một số cách phổ biến để đưa thư viện task vào môi trường Ant:
+There are several common ways to supply task libraries to Ant's environment:
 
-| Cách | Phạm vi | Khi phù hợp |
+| Method | Scope | When Appropriate |
 |---|---|---|
-| `ANT_HOME/lib` | Bản cài Ant trên máy | Môi trường dùng chung, được quản trị và kiểm soát phiên bản |
-| Truyền `-lib` | Một lần chạy Ant | Script CI hoặc lệnh build muốn chỉ rõ thư mục task library |
-| Khai báo classpath trong `taskdef` | Task được đăng ký trong build file | Muốn build file thể hiện rõ JAR triển khai và dependency của task |
-| Cơ chế antlib do thư viện cung cấp | Nhóm task/data type theo namespace | Thư viện hỗ trợ đóng gói định nghĩa qua antlib |
+| `ANT_HOME/lib` | Local Ant installation | Shared environments that are administered and version-controlled |
+| Passing `-lib` | Single Ant invocation | CI scripts or build commands that explicitly specify a task library directory |
+| Declaring classpath in `taskdef` | Tasks registered in the build file | When the build file should explicitly show task implementation JARs and dependencies |
+| Antlib mechanism provided by library | Group of tasks/data types under a namespace | When the library supports packaging definitions via antlib |
 
-### Dùng ANT_HOME/lib
+### Using ANT_HOME/lib
 
-Đặt JAR vào thư mục thư viện của Ant là cách đơn giản, nhưng có thể tạo dependency ẩn: build file không cho biết task library đến từ đâu và hai máy có thể dùng hai phiên bản khác nhau.
+Placing JARs into Ant's lib directory is simple, but it can create hidden dependencies: the build file does not reveal where task libraries come from and two machines may end up using different versions.
 
-Nếu dùng cách này, nhóm nên ghi rõ phiên bản Ant, danh sách JAR bổ sung và cách cài đặt trong tài liệu môi trường.
+If using this method, the team should document the Ant version, list of added JARs, and installation steps in environment documentation.
 
-### Dùng -lib
+### Using -lib
 
-Ví dụ:
+Example:
 
 ```bash
 ant -lib task-libs report
 ```
 
-Cách này làm rõ thư mục task library trong lệnh chạy. Nó phù hợp với CI hoặc script khởi chạy có thể kiểm soát đường dẫn. Tuy nhiên, lệnh vẫn cần cung cấp đầy đủ dependency của task và build phải đăng ký task nếu thư viện không tự được phát hiện.
+This makes the task library directory explicit in the command invocation. It works well for CI or wrapper scripts that control paths. However, the command still must supply all task dependencies and the build must register the task if the library is not auto-discovered.
 
-### Dùng classpath trong taskdef
+### Using Classpath Inside taskdef
 
-Ví dụ:
+Example:
 
 ```xml
 <taskdef
@@ -379,24 +379,24 @@ Ví dụ:
 </taskdef>
 ```
 
-Ví dụ này giả định JAR cung cấp resource antlib ở đường dẫn đã nêu. Hãy dùng đúng resource và URI do thư viện tài liệu hóa; không phải mọi task library đều cung cấp antlib.
+This example assumes the JAR provides the antlib resource at the stated path. Use the exact resource and URI documented by the library; not every task library provides an antlib.
 
-## 10. Quản lý dependency để build tái lập
+## 10. Managing Dependencies for Reproducible Builds
 
-Một build file chỉ chạy được trên máy tác giả vì máy đó đã cài task library toàn cục là dấu hiệu của dependency chưa được mô tả đầy đủ.
+A build file that only works on the author's machine because task libraries were installed globally there is a sign of inadequately described dependencies.
 
-Để thành viên khác và CI có thể tái tạo:
+So that teammates and CI can reproduce the build:
 
-- Ghi rõ phiên bản Ant và JDK được hỗ trợ.
-- Ghi rõ các optional task cần dùng và nguồn phát hành của chúng.
-- Quản lý phiên bản task JAR và dependency bắc cầu.
-- Phân biệt thư mục task library với thư mục dependency ứng dụng.
-- Khai báo application classpath rõ ràng cho compile, test và runtime.
-- Dùng một script hoặc tài liệu thống nhất để truyền `-lib` nếu dự án chọn cách đó.
-- Không phụ thuộc ngầm vào `ANT_HOME/lib` của từng máy.
-- Tránh commit thông tin xác thực hoặc thư viện không rõ nguồn gốc vào repository.
+- Specify supported Ant and JDK versions.
+- Document required optional tasks and their release sources.
+- Version-control task JARs and their transitive dependencies.
+- Separate task library directories from application dependency directories.
+- Declare application classpaths explicitly for compile, test, and runtime.
+- Use a uniform script or documentation for passing `-lib` if the project chooses that approach.
+- Avoid implicit reliance on each machine's `ANT_HOME/lib`.
+- Avoid committing credentials or libraries of unknown provenance into the repository.
 
-Ví dụ cấu trúc có thể giúp phân biệt:
+An example directory structure that helps separate them:
 
 ```text
 project/
@@ -411,25 +411,25 @@ project/
 └── build/
 ```
 
-Nếu dùng `-lib task-libs`, hãy bảo đảm thư mục đó được tạo và có đúng dependency trước khi gọi Ant. Nếu dùng `taskdef` với classpath cục bộ, build file cần tham chiếu các JAR ở vị trí ổn định.
+If using `-lib task-libs`, ensure that directory exists and contains the right dependencies before invoking Ant. If using `taskdef` with local classpaths, the build file should reference JARs in stable locations.
 
-Không phải lúc nào cũng cần duy trì hai thư mục vật lý riêng. Một dự án nhỏ có thể lưu chung các JAR trong một nơi, nhưng vẫn nên khai báo riêng hai path theo mục đích để không vô tình đưa task library vào sản phẩm ứng dụng hoặc bỏ quên application dependency ở runtime.
+Maintaining two separate physical directories is not always necessary. A small project may store JARs in one place, yet it should still declare two separate paths by purpose so task libraries are not accidentally packaged into application artifacts or application dependencies omitted at runtime.
 
-## 11. Chẩn đoán lỗi theo classloader
+## 11. Diagnosing Errors by Classloader
 
-| Lỗi | Nơi cần kiểm tra trước | Hướng xử lý |
+| Error | Where to Check First | Resolution |
 |---|---|---|
-| `task ... not found` | Đăng ký task và classpath của Ant | Kiểm tra `taskdef`, antlib, `-lib` và tên task |
-| `taskdef class ... cannot be found` | JAR triển khai task | Bổ sung đúng JAR vào classpath của `taskdef` hoặc Ant |
-| `NoClassDefFoundError` khi task bắt đầu chạy | Dependency của task tùy chọn | Xác định lớp thiếu và thêm JAR tương ứng vào task classpath |
-| `package ... does not exist` khi javac chạy | Application compile classpath | Thêm thư viện ứng dụng vào nested `<classpath>` của `javac` |
-| `ClassNotFoundException` khi ứng dụng chạy | Application runtime classpath | Bổ sung dependency cho task `java`, test runner hoặc gói phát hành |
-| Task chạy được trên máy cá nhân nhưng lỗi trên CI | Cấu hình Ant toàn cục hoặc JAR task thiếu trong CI | So sánh `ANT_HOME`, phiên bản Ant, tùy chọn `-lib` và task classpath |
-| `NoSuchMethodError` hoặc lỗi liên kết | Phiên bản JAR không tương thích hoặc trùng lặp | Kiểm tra dependency graph và loại bỏ phiên bản xung đột |
+| `task ... not found` | Task registration and Ant classpath | Check `taskdef`, antlib, `-lib`, and task name |
+| `taskdef class ... cannot be found` | Task implementation JAR | Add the correct JAR to `taskdef` or Ant classpath |
+| `NoClassDefFoundError` when task starts running | Optional task dependencies | Identify missing class and add corresponding JAR to task classpath |
+| `package ... does not exist` when javac runs | Application compile classpath | Add application library to `javac`'s nested `<classpath>` |
+| `ClassNotFoundException` when application runs | Application runtime classpath | Add dependency to `java` task, test runner, or distribution package |
+| Task works locally but fails on CI | Global Ant setup or missing task JAR on CI | Compare `ANT_HOME`, Ant version, `-lib` options, and task classpath |
+| `NoSuchMethodError` or linkage error | Incompatible or duplicate JAR versions | Check dependency graph and remove conflicting version |
 
-Khi đọc stack trace, hãy xác định lỗi xảy ra trong lúc Ant nạp task, lúc task thực thi, lúc compiler biên dịch ứng dụng hay trong JVM của ứng dụng. Vị trí phát sinh lỗi thường chỉ ra classpath cần kiểm tra.
+When reading a stack trace, determine whether the error occurred while Ant was loading a task, while the task was executing, while the compiler was compiling the application, or inside the application's JVM. Where the error occurs usually points to which classpath needs inspection.
 
-Các lệnh hữu ích:
+Useful commands:
 
 ```bash
 ant -version
@@ -437,16 +437,16 @@ ant -diagnostics
 ant -verbose report
 ```
 
-`ant -version` xác nhận bản Ant đang chạy. `ant -diagnostics` cung cấp thông tin môi trường và thư viện Ant nhận diện được. `-verbose` giúp theo dõi quá trình nạp và thực thi task chi tiết hơn.
+`ant -version` confirms which Ant version is running. `ant -diagnostics` reports environment details and libraries recognized by Ant. `-verbose` provides more detailed tracking of task loading and execution.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- Thư viện ứng dụng cung cấp lớp cho mã nguồn hoặc chương trình; khai báo chúng trong classpath của `javac`, `java` hoặc test task.
-- Thư viện của task tùy chọn cung cấp implementation và dependency cho Ant; đưa chúng vào classpath Ant hoặc classpath của `taskdef` theo tài liệu task.
-- Classpath của Ant và classpath của ứng dụng là hai cấu hình khác nhau; đặt JAR vào một nơi không tự động đưa nó vào nơi còn lại.
-- Một task tùy chọn có thể có dependency bắc cầu; phải cung cấp đầy đủ các JAR cần thiết.
-- Task library có thể được cung cấp qua `ANT_HOME/lib`, `-lib`, `taskdef` hoặc antlib, tùy cơ chế mà thư viện hỗ trợ.
-- Với task kiểm thử, thường phải phân biệt thư viện triển khai task của Ant với thư viện framework và classpath của các lớp test.
-- Muốn build chạy ổn định trên máy khác, hãy ghi rõ phiên bản và quản lý cả hai nhóm dependency.
+- Application libraries supply classes for source code or programs; declare them on the classpaths of `javac`, `java`, or test tasks.
+- Optional task libraries supply implementations and dependencies for Ant; place them on Ant's classpath or `taskdef`'s classpath according to the task's documentation.
+- Ant's classpath and the application classpath are two separate configurations; placing a JAR in one does not automatically place it in the other.
+- An optional task can have transitive dependencies; all required JARs must be provided.
+- Task libraries can be supplied via `ANT_HOME/lib`, `-lib`, `taskdef`, or antlib, depending on what mechanisms the library supports.
+- For test tasks, you often must distinguish Ant's task implementation libraries from test framework libraries and the classpath of test classes.
+- For builds to run reliably on other machines, document versions explicitly and manage both dependency groups.
 
-Khi gặp lỗi thiếu lớp, trước tiên hãy xác định lớp đó thuộc về Ant task hay ứng dụng đang được build. Sau đó đặt JAR vào đúng classpath: task implementation cho môi trường Ant, application dependency cho compiler hoặc JVM chạy chương trình. Cách phân chia này giúp tránh các dependency ẩn và làm build dễ tái lập hơn.
+When encountering a missing-class error, first determine whether the class belongs to an Ant task or to the application being built. Then place the JAR on the right classpath: task implementations for Ant's environment, application dependencies for the compiler or runtime JVM. This separation avoids hidden dependencies and makes builds easier to reproduce.

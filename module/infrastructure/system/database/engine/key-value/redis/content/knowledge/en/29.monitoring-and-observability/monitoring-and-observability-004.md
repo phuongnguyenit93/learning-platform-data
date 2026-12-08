@@ -1,22 +1,22 @@
-# Hit rate, miss rate, expired keys và evicted keys trong Redis
+# Hit Rate, Miss Rate, Expired Keys, and Evicted Keys in Redis
 
-Một nền tảng học trực tuyến dùng Redis để cache thông tin khóa học, đếm lượt truy cập, lưu session có TTL và xử lý dữ liệu tốc độ cao. Khi API chậm hoặc cơ sở dữ liệu phía sau tăng tải, người vận hành thường hỏi: **Redis đang cache hiệu quả không? Key mất vì hết hạn bình thường hay vì thiếu RAM? Có bao nhiêu cache miss thực sự xảy ra trong năm phút vừa qua?** Những câu hỏi này không thể trả lời chính xác bằng cách nhìn mỗi số key hiện tại hoặc một chỉ số `used_memory`.
+An online learning platform uses Redis to cache course details, count visits, store TTL-backed sessions, and handle high-speed data. When APIs slow down or the backing database sees rising load, operators often ask: **Is Redis caching effectively? Are keys disappearing due to normal expiration or RAM shortage? How many real cache misses happened in the past five minutes?** These questions cannot be answered accurately by looking at the current key count alone or a single `used_memory` figure.
 
-Redis cung cấp bốn counter rất quan trọng qua `INFO stats`: **`keyspace_hits`, `keyspace_misses`, `expired_keys` và `evicted_keys`**. Hai counter đầu giúp quan sát số lần Redis tìm thấy/không tìm thấy key trong các đường tra cứu mà server thống kê; hai counter sau nói về **nguyên nhân loại bỏ key**: hết thời hạn TTL hoặc bị thu hồi để đáp ứng quản lý bộ nhớ. Khi đọc đúng, chúng giúp phát hiện cache miss storm, TTL thiết kế chưa phù hợp, lỗi cache-aside hoặc áp lực `maxmemory`.
+Redis exposes four crucial counters in `INFO stats`: **`keyspace_hits`, `keyspace_misses`, `expired_keys`, and `evicted_keys`**. The first two track how often Redis found or missed keys on server-counted lookup paths; the latter two explain **why keys were removed**: TTL expiration or eviction under memory management. Read properly, they reveal cache miss storms, poorly sized TTLs, cache-aside bugs, and `maxmemory` pressure.
 
-Đây là bài thuộc chương **Quan sát vận hành** của mô-đun `DATABASE_ENGINE_KEY_VALUE_REDIS`, liên hệ với String, Hash, Set, Sorted Set, Streams, TTL, thiết kế cache, replication, Redis Cluster và Java client. Bài hướng dẫn cách đo, tính rate theo cửa sổ, đặt cảnh báo, phân biệt thống kê Redis với tỷ lệ cache hit thật của ứng dụng, và diễn tập bằng Docker trong môi trường cô lập.
+This lesson belongs to the **Monitoring and Observability** chapter of the `DATABASE_ENGINE_KEY_VALUE_REDIS` module, connecting String, Hash, Set, Sorted Set, Streams, TTL, cache design, replication, Redis Cluster, and Java clients. It covers measuring, computing windowed rates, alerting, distinguishing Redis statistics from true application cache hit ratios, and practicing in an isolated Docker lab.
 
-**Điểm cốt lõi:** một counter tích lũy **không phải** tỷ lệ trong giây hiện tại; `expired_keys` **không phải** `evicted_keys`; và Redis `keyspace_hits` **không đồng nghĩa** tỷ lệ request HTTP được phục vụ hoàn toàn từ cache.
+**Core takeaway:** a cumulative counter is **not** a per-second rate; `expired_keys` is **not** `evicted_keys`; and Redis `keyspace_hits` does **not** equal the proportion of HTTP requests served entirely from cache.
 
-## 1. Bốn counter trả lời bốn câu hỏi khác nhau
+## 1. Four Counters Answering Four Different Questions
 
-Lệnh đầu tiên để đọc:
+First command to inspect:
 
 ```redis
 INFO stats
 ```
 
-Trong output có thể thấy các dòng như sau:
+The output may include lines like:
 
 ```text
 # Stats
@@ -26,20 +26,20 @@ expired_keys:1500
 evicted_keys:140
 ```
 
-Đây là **số liệu giả định** để giải thích, không phải kết quả đo trên instance thực.
+These are **hypothetical numbers** for explanation, not measurements from a live instance.
 
-| Counter | Bản chất | Trả lời câu hỏi | Không thể tự kết luận |
+| Counter | Nature | Question Answered | What It Cannot Conclude Alone |
 | --- | --- | --- | --- |
-| `keyspace_hits` | Bộ đếm tích lũy những lần tra cứu key được server ghi nhận là tìm thấy | Các đường lookup được tính đã tìm thấy key bao nhiêu lần? | Bao nhiêu HTTP request được cache phục vụ |
-| `keyspace_misses` | Bộ đếm tích lũy những lần tra cứu key được ghi nhận là không tìm thấy | Lookup nào bị thiếu key, dữ liệu đã hết hạn hoặc chưa được đưa vào cache? | Có bao nhiêu truy vấn SQL thật |
-| `expired_keys` | Tổng key Redis đã loại bỏ do cơ chế hết hạn | Có bao nhiêu key bị xóa vì TTL từ lúc khởi động/đặt lại thống kê? | Bao nhiêu key đang có TTL hoặc sẽ hết hạn |
-| `evicted_keys` | Tổng key bị chính sách quản lý bộ nhớ của Redis thu hồi | Có xảy ra eviction khi áp lực bộ nhớ không? | Bao nhiêu key đã hết TTL, bao nhiêu byte RAM được giải phóng |
+| `keyspace_hits` | Cumulative counter of server-tracked key lookups that succeeded | How many times did tracked lookup paths find the key? | How many HTTP requests were served by cache |
+| `keyspace_misses` | Cumulative counter of server-tracked key lookups that missed | Which lookups missed keys, found expired keys, or uncached entries? | Exact count of real SQL queries |
+| `expired_keys` | Total keys removed by Redis expiration | How many keys were removed due to TTL since start/stats reset? | How many keys currently have TTL or will expire soon |
+| `evicted_keys` | Total keys reclaimed by Redis memory eviction policy | Did eviction occur under memory pressure? | How many keys expired by TTL or how many bytes of RAM were freed |
 
-**Một điểm quan trọng:** các counter thường **tích lũy từ khi Redis process khởi động hoặc thống kê được reset**. Giá trị `keyspace_hits:120000` không có nghĩa Redis đang đạt **120.000 hit/giây**. Muốn biết tốc độ và hit rate gần đây phải **lấy chênh lệch giữa hai mốc thời gian**.
+**Key point:** these counters **accumulate since the Redis process started or stats were reset**. Seeing `keyspace_hits:120000` does not mean Redis is serving **120,000 hits/sec**. To measure recent rate and hit ratio, **compute the difference between two timestamps**.
 
-## 2. Hit và miss của Redis không giống cache hit ở ứng dụng
+## 2. Redis Hits and Misses Differ from Application Cache Hits
 
-Giả sử:
+Consider:
 
 ```redis
 SET edu:course:42:title "Redis Fundamentals"
@@ -47,42 +47,42 @@ GET edu:course:42:title
 GET edu:course:404:title
 ```
 
-`GET` đầu thường trả giá trị; `GET` thứ hai trả `nil` vì key không tồn tại. Những tra cứu như vậy tác động đến số hit/miss mà Redis thống kê. Tuy nhiên **không phải mọi Redis command tương ứng đúng một lookup**:
+The first `GET` normally returns a value; the second returns `nil` because the key does not exist. Such lookups update Redis's hit/miss statistics. However, **not every Redis command maps 1:1 to a single lookup**:
 
-- Một `MGET` có thể tra cứu nhiều key trong cùng một lệnh.
-- `EXISTS` với nhiều key, Lua/Functions hoặc các cấu trúc dữ liệu khác có những đường truy cập riêng.
-- Một HTTP request có thể gọi nhiều Redis command, hoặc không gọi Redis lần nào vì L1 cache của Java đã phục vụ.
-- Một lần key lookup thành công không đảm bảo dữ liệu có **phiên bản mới nhất** hoặc đúng semantics nghiệp vụ.
-- Lookup không tìm thấy key có thể là **hành vi dự kiến**, ví dụ tìm ID chưa từng tồn tại, không nhất thiết là sự cố.
+- A single `MGET` can look up multiple keys in one command.
+- Multi-key `EXISTS`, Lua/Functions, or other data structures follow their own accounting paths.
+- One HTTP request may issue multiple Redis commands, or zero Redis calls if served by a Java L1 cache.
+- Finding a key does not guarantee the payload has the **latest version** or valid business semantics.
+- A key miss can be **expected behavior**, such as looking up a nonexistent ID, rather than an incident.
 
-### Hai sơ đồ cache khác nhau
+### Two Different Cache Flows
 
 ```mermaid
 flowchart TD
-    A["HTTP request"] --> B{"L1 cache trong JVM?"}
-    B -->|"HIT"| C["Trả response"]
+    A["HTTP request"] --> B{"In JVM L1 cache?"}
+    B -->|"HIT"| C["Return response"]
     B -->|"MISS"| D{"Redis GET"}
-    D -->|"HIT"| E["Đưa vào L1, trả response"]
+    D -->|"HIT"| E["Populate L1, return response"]
     D -->|"MISS"| F["Database / source of truth"]
-    F --> G["Populate Redis và L1 theo policy"]
+    F --> G["Populate Redis and L1 per policy"]
     G --> C
     E --> C
 ```
 
-Redis **không thấy những request dừng ở L1**. Vì vậy:
+Redis **never sees requests absorbed by L1**. Therefore:
 
-| Thước đo | Nguồn | Mẫu số thích hợp |
+| Measurement | Source | Appropriate Denominator |
 | --- | --- | --- |
-| **Redis keyspace hit rate** | `INFO stats` | Số keyspace hit + miss được Redis ghi nhận |
-| **L1 cache hit rate** | Caffeine/Java client | Số lookup L1 |
-| **L2 Redis cache hit rate từ ứng dụng** | Instrument ở cache-aside layer | Số request đã tới tầng Redis theo logic cache |
-| **End-to-end cache effectiveness** | App metrics và database metrics | Tổng request có thể cache / số lần phải xuống nguồn |
+| **Redis keyspace hit rate** | `INFO stats` | Server-recorded keyspace hits + misses |
+| **L1 cache hit rate** | Caffeine / Java client | L1 lookups |
+| **Application L2 Redis hit rate** | Cache-aside layer instrumentation | Requests reaching Redis per cache logic |
+| **End-to-end cache effectiveness** | App metrics + database metrics | Cacheable requests / calls falling back to source |
 
-Tuyệt đối không kết luận “HTTP cache hit rate 95%” chỉ vì Redis báo keyspace hit rate 95%.
+Never claim "95% HTTP cache hit rate" solely because Redis reports a 95% keyspace hit rate.
 
-## 3. Tính hit rate và miss rate bằng chênh lệch counter
+## 3. Computing Hit Rate and Miss Rate from Counter Deltas
 
-Trong một khoảng quan sát mà Redis chưa restart hoặc reset thống kê:
+Over an observation interval with no Redis restart or stats reset:
 
 \[
 \Delta H = H_{t_1}-H_{t_0},\qquad
@@ -94,73 +94,73 @@ Trong một khoảng quan sát mà Redis chưa restart hoặc reset thống kê:
 \mathrm{MissRate} = \frac{\Delta M}{\Delta H+\Delta M}\times100\%.
 \]
 
-Khi `\Delta H+\Delta M=0`, **không có lookup nào được tính trong cửa sổ**: hit rate phải được đánh dấu **N/A/undefined**, không phải tự ép bằng 0% hay 100%.
+When \(\Delta H+\Delta M=0\), **zero lookups occurred in the window**: display hit rate as **N/A or undefined**, never force 0% or 100%.
 
-### Ví dụ tính trong cửa sổ 60 giây
+### Calculation Example Over a 60-Second Window
 
-| Counter | Lúc 10:00 | Lúc 10:01 | Chênh lệch |
+| Counter | At 10:00 | At 10:01 | Delta |
 | --- | ---: | ---: | ---: |
-| `keyspace_hits` | 120.000 | 123.600 | **3.600** |
-| `keyspace_misses` | 30.000 | 30.400 | **400** |
-| `expired_keys` | 1.500 | 1.550 | **50** |
+| `keyspace_hits` | 120,000 | 123,600 | **3,600** |
+| `keyspace_misses` | 30,000 | 30,400 | **400** |
+| `expired_keys` | 1,500 | 1,550 | **50** |
 | `evicted_keys` | 140 | 158 | **18** |
 
-Tính:
+Calculation:
 
 \[
 \mathrm{HitRate}=\frac{3600}{3600+400}=90\%,\qquad
 \mathrm{MissRate}=10\%.
 \]
 
-Tốc độ:
+Rates:
 
 \[
 \begin{aligned}
 \mathrm{Hit/s} &= 3600/60=60\\
-\mathrm{Miss/s} &= 400/60\approx6{,}67\\
-\mathrm{Expired/s} &= 50/60\approx0{,}83\\
-\mathrm{Evicted/s} &= 18/60=0{,}30.
+\mathrm{Miss/s} &= 400/60\approx6.67\\
+\mathrm{Expired/s} &= 50/60\approx0.83\\
+\mathrm{Evicted/s} &= 18/60=0.30.
 \end{aligned}
 \]
 
-**Cách đọc đúng:** 90% là **tỷ lệ hit trong 60 giây ấy**, không phải số liệu suốt đời Redis, và không tự nói 10% miss gây đúng 400 lần SQL query.
+**Correct reading:** 90% is the **hit ratio during that 60-second window**, not Redis's lifetime figure, and it does not mean the 10% misses caused exactly 400 SQL queries.
 
-### Chênh lệch trước/sau deploy hữu ích hơn số tích lũy
-
-```text
-Trước deploy: hit rate 96%, miss/s 8, DB qps ổn định
-Sau deploy : hit rate 71%, miss/s 150, DB qps tăng
-```
-
-Chênh lệch này gợi ý cache key format, TTL, warm-up, phân phối workload hoặc invalidation đã thay đổi. Nhưng để xác định nguyên nhân, cần xem **API nào, node nào, key pattern nào**, không kết luận mọi miss đều do lỗi cache.
-
-## 4. Tại sao không dùng trực tiếp tỷ số counter tích lũy?
-
-Nếu Redis đã hoạt động 30 ngày, tổng hits và misses có thể chứa quá nhiều lịch sử. Thay đổi đột ngột trong 5 phút sẽ bị làm mờ:
+### Pre/Post-Deploy Deltas Are More Useful Than Lifetime Totals
 
 ```text
-30 ngày đầu: hits 9.900.000, misses 100.000 -> 99% lifetime
-5 phút sau: hits 100, misses 900             -> 10% gần đây
+Pre-deploy : hit rate 96%, miss/s 8, DB qps stable
+Post-deploy: hit rate 71%, miss/s 150, DB qps rising
 ```
 
-Khi ghép tổng cả đời, tỷ lệ vẫn gần 99%, che mất việc **cache gần như không còn hữu ích trong 5 phút vừa qua**. Vì vậy dashboard nên vẽ:
+This shift suggests changes in cache key format, TTL, warm-up, workload mix, or invalidation. To pinpoint root cause, check **which API, node, and key pattern** changed rather than blaming all misses on a cache outage.
 
-- Hit/s và miss/s theo cửa sổ 1–5 phút.
-- Hit rate/miss rate theo cửa sổ 5–15 phút.
-- Tỷ lệ request từ Java phải xuống database.
-- Phân đoạn theo shard, service, môi trường và thời gian deploy.
+## 4. Why Not Use Cumulative Lifetime Counter Ratios Directly?
 
-### Counter reset/restart
+If Redis has run for 30 days, lifetime hits and misses carry massive historical weight. A sudden drop over 5 minutes gets diluted:
 
-Redis restart, failover, `CONFIG RESETSTAT` hoặc thay đổi node mà exporter đang scrape có thể khiến counter **giảm**. Khi đó phép trừ đơn giản tạo chênh lệch âm, vốn không mang nghĩa “miss âm”.
+```text
+First 30 days: hits 9,900,000, misses 100,000 -> 99% lifetime
+Next 5 mins  : hits 100, misses 900             -> 10% recent
+```
 
-**Nguyên tắc:** nhận diện reset và bắt đầu cửa sổ mới; trong hệ thống Prometheus, hàm kiểu `rate()` cho counter xử lý những lần reset được quan sát theo nguyên tắc của Prometheus. Đừng áp dụng `max(t1-t0, 0)` trên mọi dữ liệu rồi khẳng định đã đo chính xác qua restart: nó có thể che phần hoạt động trước/sau reset.
+Combined over the whole lifetime, the ratio still hovers near 99%, hiding that **the cache was nearly ineffective during the last 5 minutes**. Dashboards should therefore plot:
 
-Một nhãn node hay pod **không đủ** nếu IP/endpoint được tái sử dụng cho tiến trình mới. Gắn thêm thông tin process uptime, role và identity khi có thể.
+- Hit/s and miss/s over 1–5 minute windows.
+- Hit rate and miss rate over 5–15 minute windows.
+- Ratio of Java requests falling back to the database.
+- Breakdown by shard, service, environment, and deployment markers.
 
-## 5. expired_keys: key bị xóa vì hết thời hạn
+### Counter Resets and Restarts
 
-Redis hỗ trợ TTL trên key:
+A Redis restart, failover, `CONFIG RESETSTAT`, or exporter target change can make counters **drop**. Naive subtraction yields negative deltas, which never mean "negative misses."
+
+**Rule:** detect resets and start a new window; in Prometheus, `rate()` handles observed counter resets per Prometheus semantics. Never apply `max(t1 - t0, 0)` everywhere and claim accurate measurement across restarts, as it hides activity before/after the reset.
+
+A node or pod label alone is **not enough** if an IP or endpoint is reused by a new process. Attach process uptime, role, and identity where possible.
+
+## 5. expired_keys: Keys Removed Because Their TTL Elapsed
+
+Redis supports key TTLs:
 
 ```redis
 SET lab:obs:otp:123 "temporary" EX 30
@@ -168,78 +168,78 @@ TTL lab:obs:otp:123
 PTTL lab:obs:otp:123
 ```
 
-Sau thời điểm hết hạn, key không còn hợp lệ. Redis có thể loại bỏ key theo **lazy expiration** khi truy cập hoặc bằng **active expiration** trong những chu kỳ kiểm tra. `expired_keys` tăng khi server thực hiện xóa key do cơ chế hết hạn, **không nhất thiết ngay đúng thời điểm đồng hồ vừa chạm TTL 0**.
+Once the deadline passes, the key is no longer valid. Redis removes expired keys via **lazy expiration** on access or **active expiration** during periodic sampling cycles. `expired_keys` increments when the server actually removes a key via expiration, **not necessarily at the exact instant the clock crosses TTL 0**.
 
-| Lệnh/trường | Ý nghĩa |
+| Command/Field | Meaning |
 | --- | --- |
-| `EXPIRE key seconds` | Đặt thời hạn tương đối theo giây |
-| `PEXPIRE key ms` | Đặt thời hạn theo mili giây |
-| `SET key value EX seconds` | Tạo/ghi key kèm TTL |
-| `TTL key` | TTL còn lại theo giây |
-| `PTTL key` | TTL còn lại theo mili giây |
-| `PERSIST key` | Xóa thời hạn của key đang có |
-| `INFO keyspace` | Số key và số key có expiry theo database |
-| `INFO stats` `expired_keys` | Tổng số key thực sự bị expire/loại bỏ qua cơ chế hết hạn |
+| `EXPIRE key seconds` | Set relative TTL in seconds |
+| `PEXPIRE key ms` | Set relative TTL in milliseconds |
+| `SET key value EX seconds` | Create/overwrite key with TTL |
+| `TTL key` | Remaining TTL in seconds |
+| `PTTL key` | Remaining TTL in milliseconds |
+| `PERSIST key` | Remove expiration from an existing key |
+| `INFO keyspace` | Total keys and keys with expiry per database |
+| `INFO stats` `expired_keys` | Total keys actually expired/removed via expiration |
 
-### TTL có ba trường hợp đặc biệt
+### Three Special Cases of TTL
 
 ```redis
 TTL lab:obs:otp:123
 ```
 
-- Trả `-2`: key không tồn tại (có thể chưa từng có hoặc đã biến mất).
-- Trả `-1`: key có tồn tại nhưng **không có expiration**.
-- Trả số không âm: thời gian còn lại theo giây (có độ làm tròn/độ hạt của phép đo).
+- Returns `-2`: key does not exist (never existed or already removed).
+- Returns `-1`: key exists but **has no expiration**.
+- Returns a non-negative integer: remaining seconds (subject to rounding/granularity).
 
-**Không suy từ `expired_keys` rằng có từng ấy key được cấu hình TTL hôm nay.** Đây là số lần loại bỏ do hết hạn được đếm từ trước, còn `INFO keyspace` cho biết trạng thái key tại thời điểm đo.
+**Do not infer from `expired_keys` that exactly that many keys were assigned a TTL today.** It counts cumulative removals due to expiration, whereas `INFO keyspace` shows the current state at sample time.
 
-## 6. Lazy expiration và active expiration
+## 6. Lazy Expiration and Active Expiration
 
-Redis không cần lập một timer hệ điều hành độc lập cho mọi key có TTL. Nó phối hợp hai đường chính:
+Redis does not allocate a separate OS timer for every key with a TTL. It combines two main mechanisms:
 
-**Lazy expiration:** khi một lệnh truy cập key đã quá hạn, Redis kiểm tra thời hạn và loại bỏ key thay vì trả dữ liệu cũ như còn hợp lệ.
+**Lazy expiration:** when a command accesses an expired key, Redis checks the deadline and deletes the key rather than returning stale data.
 
-**Active expiration:** Redis định kỳ lấy mẫu/duyệt tập key có expiry và loại bỏ những key đã hết hạn kể cả khi chúng không được truy cập ngay.
+**Active expiration:** Redis periodically samples keys with expirations and removes expired ones even if nobody reads them.
 
 ```mermaid
 flowchart TD
-    A["Key có TTL"] --> B{"Đã tới deadline?"}
-    B -->|"Chưa"| C["Vẫn có hiệu lực"]
-    B -->|"Rồi"| D{"Có request đọc key?"}
-    D -->|"Có"| E["Lazy expire, key không còn hợp lệ"]
-    D -->|"Không"| F["Active expire phát hiện trong chu kỳ"]
-    E --> G["Đếm expired_keys khi loại bỏ"]
+    A["Key with TTL"] --> B{"Deadline reached?"}
+    B -->|"No"| C["Still valid"]
+    B -->|"Yes"| D{"Read request arrives?"}
+    D -->|"Yes"| E["Lazy expire; key no longer valid"]
+    D -->|"No"| F["Active expire detects in cycle"]
+    E --> G["Increment expired_keys on removal"]
     F --> G
 ```
 
-### Điều gì khiến counter tăng chậm?
+### Why Might the Counter Grow Slowly?
 
-- Chưa có key nào thực sự đến hạn.
-- Key đã bị `DEL`, `UNLINK` hoặc overwrite làm bỏ TTL trước deadline.
-- Active expiration chưa xử lý hết những key đã đến hạn.
-- Redis vừa restart và thống kê được bắt đầu lại.
-- Bạn đang đọc counter trên **node khác** với node chứa key.
+- No keys have actually reached their deadlines yet.
+- Keys were removed by `DEL`, `UNLINK`, or overwritten without TTL before expiry.
+- Active expiration has not yet scanned all expired keys.
+- Redis just restarted and counters reset.
+- You are reading the counter on a **different node** from the one holding the keys.
 
-**Lưu ý đối với replication:** cơ chế hết hạn trên primary và replica có vai trò riêng để bảo toàn tính nhất quán của replication; không nên cộng `expired_keys` từ primary và replica rồi gọi là số key nghiệp vụ duy nhất đã hết hạn trên toàn hệ thống.
+**Note on replication:** primary and replica expiration mechanisms serve replication consistency in distinct ways; do not sum `expired_keys` across primary and replicas and call it unique business keys expired system-wide.
 
-### Số key có expiry chưa phải expired_keys
+### Keys with Expiry Are Not expired_keys
 
 ```redis
 INFO keyspace
 ```
 
-Ví dụ:
+Example:
 
 ```text
 # Keyspace
 db0:keys=100000,expires=75000,avg_ttl=420000
 ```
 
-`keys` là số key hiện có trong database tương ứng, `expires` là số key hiện có gắn thời hạn, `avg_ttl` là thông tin TTL trung bình theo cách Redis thống kê (thường biểu diễn bằng mili giây), **không** phải số key sẽ expire trong một giây. Output có thể khác theo Redis version và dataset.
+`keys` is the current key count in that database, `expires` is the current count of keys with expirations, and `avg_ttl` is Redis's estimated average TTL (typically in milliseconds)—**not** the number of keys expiring per second. Output varies by Redis version and dataset.
 
-## 7. Evicted keys: key bị thu hồi vì áp lực bộ nhớ
+## 7. Evicted Keys: Keys Reclaimed Due to Memory Pressure
 
-**Eviction** xảy ra khi Redis cần quản lý memory theo `maxmemory` và `maxmemory-policy`, có thể loại bỏ một số key **trước khi TTL của chúng kết thúc**, hoặc cả những key không có TTL nếu chính sách cho phép.
+**Eviction** occurs when Redis manages memory per `maxmemory` and `maxmemory-policy`, potentially removing keys **before their TTL finishes**, or even removing keys with no TTL if the policy allows.
 
 ```redis
 CONFIG GET maxmemory
@@ -248,206 +248,206 @@ INFO memory
 INFO stats
 ```
 
-Một số chính sách:
+Common policies:
 
-| Chính sách | Key ứng viên | Ngữ nghĩa |
+| Policy | Candidate Keys | Semantics |
 | --- | --- | --- |
-| `noeviction` | Không tự chọn key để evict | Những lệnh ghi cần thêm memory có thể báo OOM |
-| `allkeys-lru` | Mọi key | Ước lượng least recently used |
-| `allkeys-lfu` | Mọi key | Ước lượng least frequently used |
-| `allkeys-random` | Mọi key | Chọn ngẫu nhiên |
-| `volatile-lru` | Chỉ key có TTL | Ưu tiên LRU trong tập TTL |
-| `volatile-lfu` | Chỉ key có TTL | Ưu tiên LFU trong tập TTL |
-| `volatile-ttl` | Chỉ key có TTL | Ưu tiên key có thời hạn gần nhất |
-| `volatile-random` | Chỉ key có TTL | Chọn ngẫu nhiên trong tập TTL |
+| `noeviction` | None chosen automatically | Memory-allocating writes can return OOM |
+| `allkeys-lru` | All keys | Approximate least recently used |
+| `allkeys-lfu` | All keys | Approximate least frequently used |
+| `allkeys-random` | All keys | Random selection |
+| `volatile-lru` | Only keys with TTL | Approximate LRU among TTL keys |
+| `volatile-lfu` | Only keys with TTL | Approximate LFU among TTL keys |
+| `volatile-ttl` | Only keys with TTL | Prefer keys with nearest expiration |
+| `volatile-random` | Only keys with TTL | Random among TTL keys |
 
-`evicted_keys` cho biết **số key đã bị loại theo cơ chế eviction**; nó **không** cho biết số byte giải phóng, cũng không phải count những key bị xóa bằng `DEL`.
+`evicted_keys` counts **keys removed by the eviction policy**; it does **not** report bytes freed or keys deleted via `DEL`.
 
-### Nguy cơ nghiệp vụ của eviction
+### Business Risk of Eviction
 
-Nếu Redis chỉ lưu cache có thể tái tạo từ PostgreSQL, mất key do eviction gây cache miss và thêm tải nguồn phía sau. Nhưng nếu Redis đang lưu **session quan trọng, lock, quyền truy cập, counter nghiệp vụ hoặc Stream event chưa xử lý**, tự động thu hồi có thể làm mất trạng thái hoặc vi phạm hợp đồng ứng dụng.
+If Redis stores only cache data rebuildable from PostgreSQL, eviction causes cache misses and extra backend load. However, if Redis holds **critical sessions, locks, access permissions, business counters, or unprocessed Stream events**, automatic eviction can lose state or violate application invariants.
 
-**Đừng chuyển `maxmemory-policy` sang `allkeys-lru` trên production chỉ để tránh lỗi OOM** khi Redis đang chứa dữ liệu không được phép mất. Khi những lớp dữ liệu có yêu cầu khác nhau, nên cân nhắc **tách instance/cache cluster và stateful Redis**.
+**Never switch `maxmemory-policy` to `allkeys-lru` in production just to stop OOM errors** when Redis holds data that must not be lost. When data classes have different durability requirements, **separate cache instances/clusters from stateful Redis**.
 
-## 8. Expired, evicted, deleted và overwritten khác nhau
+## 8. Expired, Evicted, Deleted, and Overwritten Differ
 
-| Tình huống | Có thể tăng `expired_keys`? | Có thể tăng `evicted_keys`? | Ví dụ |
+| Scenario | Increments `expired_keys`? | Increments `evicted_keys`? | Example |
 | --- | --- | --- | --- |
-| Key quá hạn và Redis loại bỏ theo expiration | **Có** | Không theo lý do eviction | `SET k v EX 1` rồi hết hạn |
-| Redis thu hồi key vì maxmemory policy | Không theo lý do hết TTL | **Có** | `allkeys-lru` khi vượt budget |
-| Ứng dụng `DEL k` | Không phải expiration | Không phải eviction | Xóa chủ động |
-| Ứng dụng `UNLINK k` | Không phải expiration | Không phải eviction | Xóa bất đồng bộ bộ nhớ |
-| `SET k newValue` thay thế giá trị | Không tự xem là expire | Không tự xem là evict | Overwrite và có thể đổi TTL |
-| Lệnh `PERSIST k` bỏ TTL | Không | Không | Key vẫn tồn tại |
-| `FLUSHDB`/`FLUSHALL` | Xóa key trực tiếp, không phải cơ chế expire/evict | Không theo nghĩa eviction | Hành động quản trị nguy hiểm |
+| Key expires and Redis removes it via expiration | **Yes** | Not for eviction | `SET k v EX 1` then expires |
+| Redis reclaims key under `maxmemory` policy | Not for TTL expiry | **Yes** | `allkeys-lru` exceeding budget |
+| Application runs `DEL k` | No (not expiration) | No (not eviction) | Explicit delete |
+| Application runs `UNLINK k` | No (not expiration) | No (not eviction) | Asynchronous memory free |
+| `SET k newValue` replaces value | Not counted as expire | Not counted as evict | Overwrite (may also change TTL) |
+| `PERSIST k` removes TTL | No | No | Key remains persistent |
+| `FLUSHDB`/`FLUSHALL` | Direct wipe, not expiration | Not eviction | Dangerous admin action |
 
-**Một key có thể bị evict trước khi TTL hết hạn**. Khi đó không được đếm thêm một lần “expired” tương lai chỉ vì nó từng có TTL. Tương tự, một cache key được xóa bởi luồng invalidation của ứng dụng không phải bằng chứng Redis thiếu RAM.
+**A key can be evicted before its TTL expires.** It will not be double-counted later as "expired" just because it once had a TTL. Similarly, cache keys removed by application invalidation are not evidence that Redis is out of RAM.
 
-### Eviction khác với eviction của client
+### Key Eviction vs. Client Eviction
 
-Ở một số phiên bản Redis mới có thể thấy metric liên quan **client eviction** khi giới hạn bộ nhớ client; đó là một cơ chế khác với **key eviction**. Khi xây dashboard, phân biệt tên trường và version, không gộp số client bị ngắt vào `evicted_keys`.
+Newer Redis versions may expose metrics for **client eviction** when client memory limits are exceeded; that mechanism is distinct from **key eviction**. When building dashboards, verify field names and versions, and never merge disconnected clients into `evicted_keys`.
 
-## 9. Hai counter tăng cùng lúc có phải cùng nguyên nhân?
+## 9. Both Counters Rising Together: Same Cause?
 
-Một instance có TTL ngắn và `maxmemory` chặt có thể có **cả `expired_keys` và `evicted_keys` tăng**:
+An instance with short TTLs and a tight `maxmemory` budget can see **both `expired_keys` and `evicted_keys` rise**:
 
 ```text
-09:00  Cache keys được nạp, TTL 10 phút
-09:05  Đột biến truy cập + nhiều key mới -> maxmemory pressure
-09:06  Một phần key bị evict trước khi hết TTL
-09:10  Các key còn lại tới deadline, bị expire
+09:00  Cache keys populated, 10-minute TTL
+09:05  Traffic spike + many new keys -> maxmemory pressure
+09:06  Some keys evicted before TTL expires
+09:10  Remaining keys reach deadline and expire
 ```
 
-Đây là **hai nhóm key/hai nguyên nhân loại bỏ**, không phải Redis “xóa một key hai lần vì vừa expire vừa evict”. Phải phân tách nguyên nhân bằng chính sách TTL, lượng key mới, `used_memory`, `maxmemory` và diễn biến lưu lượng.
+These are **two distinct key sets and removal reasons**, not Redis "removing the same key twice." Separate causes by analyzing TTL policies, new key creation rates, `used_memory`, `maxmemory`, and traffic timelines.
 
-### Ma trận diễn giải
+### Interpretation Matrix
 
-| Hit rate | Expired/s | Evicted/s | Giả thuyết ban đầu |
+| Hit Rate | Expired/s | Evicted/s | Initial Hypothesis |
 | --- | --- | --- | --- |
-| Cao | Bình thường | Gần 0 | Cache có thể hoạt động tốt; vẫn kiểm tra độ mới dữ liệu |
-| Giảm | Tăng mạnh | Gần 0 | TTL quá ngắn, nhiều key hết hạn cùng lúc, workload thay đổi |
-| Giảm | Thấp | Tăng mạnh | Memory pressure, policy eviction, keyspace churn |
-| Giảm | Thấp | Gần 0 | Cold start, sai key, request ID không tồn tại, invalidation, noeviction/OOM |
-| Cao | Tăng mạnh | Tăng mạnh | Cache vẫn nhiều hit nhưng churn cao; cần đo downstream và RAM |
-| Cao | Gần 0 | Gần 0 | Có thể cache ổn định **hoặc** TTL bị bỏ quên trên dữ liệu cần expire |
+| High | Normal | Near 0 | Cache may be healthy; still verify data freshness |
+| Dropping | Spiking | Near 0 | TTL too short, synchronized batch expiry, workload shift |
+| Dropping | Low | Spiking | Memory pressure, eviction policy, keyspace churn |
+| Dropping | Low | Near 0 | Cold start, changed key format, nonexistent IDs, invalidation, `noeviction`/OOM |
+| High | Spiking | Spiking | Cache still getting hits but high churn; check downstream & RAM |
+| High | Near 0 | Near 0 | Cache may be stable **or** TTLs were forgotten on expiring data |
 
-Đây chỉ là **hướng điều tra**, không phải quy tắc tự động xác định nguyên nhân từ bốn số. Hai tỷ lệ giống nhau có thể thuộc hai workload hoàn toàn khác.
+This is an **investigation guide**, not an automatic rule mapping four numbers to one root cause. Two identical ratios can reflect completely different workloads.
 
-## 10. Hit rate cao nhưng hiệu năng vẫn có thể tệ
+## 10. High Hit Rate Can Still Have Terrible Performance
 
-Giả sử hit rate Redis đạt 99% nhưng một API vẫn mất 300 ms:
+Suppose Redis hit rate is 99%, yet an API still takes 300 ms:
 
 ```text
-Request GET -> Redis HIT
+GET request -> Redis HIT
                  |
-                 +--> Value JSON 10 MiB
-                 +--> Network transfer lớn
+                 +--> 10 MiB JSON value
+                 +--> Heavy network transfer
                  +--> Java deserialization / GC
-                 +--> Response HTTP lớn
+                 +--> Large HTTP response
 ```
 
-Hoặc:
+Or:
 
 ```text
 Redis hit rate = 99%
-100.000 Redis lookups/s
-=> khoảng 1.000 misses/s
-=> nếu mỗi miss tạo SQL query đắt, PostgreSQL vẫn có thể quá tải.
+100,000 Redis lookups/s
+=> ~1,000 misses/s
+=> if every miss triggers an expensive SQL query, PostgreSQL can still overload.
 ```
 
-**Một tỷ lệ đẹp không cho biết tuyệt đối số miss.** Luôn đo đồng thời:
+**A pretty percentage hides absolute miss volume.** Always measure together:
 
-- `keyspace_hits/s` và `keyspace_misses/s` tuyệt đối.
-- Latency p50/p95/p99 và timeouts của Redis/client.
-- Bytes in/out, kích thước payload, command mix (`INFO commandstats`).
+- Absolute `keyspace_hits/s` and `keyspace_misses/s`.
+- Redis/client p50/p95/p99 latency and timeouts.
+- Bytes in/out, payload sizes, command mix (`INFO commandstats`).
 - Java pool wait, L1 cache hit/miss, deserialization.
-- Database QPS, CPU, số truy vấn nặng, concurrency.
-- Eviction/expiration rates, tình trạng keyspace và memory.
+- Database QPS, CPU, heavy queries, concurrency.
+- Eviction/expiration rates, keyspace state, and memory.
 
-Nếu Redis cache trả dữ liệu cũ, hit rate càng cao **càng có thể che lỗi consistency**. Cache effectiveness luôn phải đi cùng **freshness và correctness**, không tối ưu số hit một cách tách biệt.
+If Redis serves stale cached data, a higher hit rate **can actually mask consistency bugs**. Cache effectiveness must always pair with **freshness and correctness**, never optimizing hit counts in isolation.
 
-## 11. Hit rate thấp chưa chắc là lỗi
+## 11. Low Hit Rate Is Not Always a Bug
 
-Có những workload mà miss là bình thường:
+In some workloads, misses are completely expected:
 
-- API tra cứu mã khóa học không tồn tại, thường trả 404.
-- Hệ thống ingest sự kiện mới, mỗi event ID được kiểm tra lần đầu.
-- Cache vừa startup, chưa warm-up.
-- Key đặt TTL rất ngắn vì dữ liệu nhạy cảm với freshness.
-- Workload chủ yếu là ghi `SET`/`XADD`, không có nhiều key lookup thuộc tập mà Redis thống kê.
-- Một số request bị chặn từ cache L1 nên chỉ những trường hợp khó mới tới Redis L2.
+- APIs checking nonexistent course codes that routinely return 404.
+- Event ingestion pipelines checking every new event ID on first arrival.
+- Cache right after startup, before warm-up.
+- Keys given very short TTLs due to strict freshness requirements.
+- Write-heavy workloads (`SET`/`XADD`) with few tracked key lookups.
+- Requests intercepted by an L1 cache so only hard/unseen keys reach Redis L2.
 
-Ví dụ L1 có hit rate 95% nhưng Redis L2 chỉ phục vụ 5% tổng request, trong đó nhiều key chưa có. **Redis keyspace hit rate thấp không tự chứng minh caching end-to-end thất bại**.
+For example, if L1 achieves a 95% hit rate, Redis L2 only sees 5% of total traffic—often the long tail of unseen keys. **A low Redis keyspace hit rate does not by itself prove end-to-end caching failed**.
 
-### Cách đánh giá đúng
+### Evaluating Properly
 
-Đặt chỉ tiêu theo **loại dữ liệu và API**:
+Set expectations per **data class and API**:
 
-| Nhóm | Hit/miss có nghĩa gì? | Điều cần so với số liệu |
+| Category | What Hit/Miss Means | Metrics to Compare Against |
 | --- | --- | --- |
-| Catalog cache dài hạn | Kỳ vọng nhiều hit sau warm-up | DB fallback, TTL, version |
-| Session store | Miss có thể báo session hết hạn/chưa có | Tỷ lệ logout, auth errors, SLA |
-| Negative lookup | Miss trên Redis có thể được cải thiện bằng cache “không có” | Abuse prevention, TTL ngắn, correctness |
-| Counter write-heavy | Hit/miss có thể không đại diện throughput chính | INCR QPS, p99, replication |
-| Queue/Stream | Hit rate không phải SLI chính | Stream lag, PEL, throughput, failures |
+| Long-lived catalog cache | High hits expected after warm-up | DB fallback, TTL, version |
+| Session store | Misses may mean expired or unauthenticated sessions | Logout rate, auth errors, SLA |
+| Negative lookup | Misses on Redis might benefit from negative caching | Abuse prevention, short TTL, correctness |
+| Write-heavy counters | Hit/miss may not reflect main throughput | `INCR` QPS, p99, replication |
+| Queue/Stream | Hit rate is not a primary SLI | Stream lag, PEL, throughput, failures |
 
-Không áp một ngưỡng 95% cho mọi Redis instance nếu chúng đang phục vụ những trách nhiệm khác nhau.
+Never enforce a blanket "95% hit rate" rule across Redis instances serving different roles.
 
-## 12. Cache-aside: nối Redis misses với database load
+## 12. Cache-Aside: Connecting Redis Misses to Database Load
 
-Một chiến lược cache-aside thường có luồng:
+A standard cache-aside flow:
 
 ```mermaid
 flowchart TD
-    A["Java GET cache key"] --> B{"Redis có key?"}
-    B -->|"HIT"| C["Deserialize / trả kết quả"]
-    B -->|"MISS"| D["Đọc PostgreSQL"]
-    D --> E{"Có dữ liệu?"}
-    E -->|"Có"| F["SET EX cache key, trả dữ liệu"]
-    E -->|"Không"| G["404 / negative cache có kiểm soát"]
+    A["Java GET cache key"] --> B{"Key in Redis?"}
+    B -->|"HIT"| C["Deserialize / return result"]
+    B -->|"MISS"| D["Read PostgreSQL"]
+    D --> E{"Data found?"}
+    E -->|"Yes"| F["SET EX cache key, return data"]
+    E -->|"No"| G["404 / controlled negative cache"]
 ```
 
-Một Redis keyspace miss có thể **không** sinh một SQL query vì:
+One Redis keyspace miss does **not** necessarily produce one SQL query because:
 
-1. Java gộp request theo single-flight.
-2. Backend có tầng cache khác hoặc request bị chặn trước khi gọi DB.
-3. Một miss dẫn tới nhiều SQL query, không phải một.
-4. Negative cache lưu trạng thái “không có” được xử lý riêng.
-5. HTTP request gọi nhiều key, có hit và miss lẫn nhau.
+1. Java may coalesce concurrent requests via single-flight.
+2. Another cache layer or validation step may short-circuit before hitting the DB.
+3. One miss may trigger multiple SQL queries rather than one.
+4. Negative caching handles "not found" states separately.
+5. One HTTP request may fetch multiple keys with a mix of hits and misses.
 
-**Instrument ở tầng cache-aside** là cách xác định “Redis miss dẫn đến DB load bao nhiêu”. Dashboard chỉ có bốn Redis counter không thể suy ra chính xác tỷ lệ SQL fallback.
+**Instrumenting the cache-aside layer** is the only accurate way to measure how much DB load Redis misses generate. Four Redis counters alone cannot deduce exact SQL fallback ratios.
 
-### Cache stampede
+### Cache Stampede
 
-Khi một key cực nóng hết TTL, hàng nghìn Java request có thể đồng thời miss:
+When an ultra-hot key's TTL expires, thousands of Java requests can miss simultaneously:
 
 ```text
-TTL key hot hết hạn
-    -> nhiều request Redis MISS cùng lúc
-    -> nhiều request đọc cùng một hàng PostgreSQL
-    -> pool DB cạn / latency tăng
+Hot key TTL expires
+    -> many concurrent Redis MISSES
+    -> many concurrent reads to the same PostgreSQL row
+    -> DB pool exhausted / latency spikes
 ```
 
-Giảm nguy cơ bằng:
+Mitigations:
 
-- **Single-flight/request coalescing** trong cùng JVM hoặc cơ chế phối hợp thích hợp.
-- **TTL jitter** để những key độc lập không cùng hết hạn tại một thời điểm.
-- **Pre-warm** những key cực nóng với rate limit.
-- **Stale-while-revalidate** khi nghiệp vụ cho phép trả dữ liệu cũ ngắn hạn.
-- **Negative caching** với TTL ngắn cho key không tồn tại, thận trọng với quyền truy cập và thay đổi nguồn dữ liệu.
-- Backpressure/circuit breaker khi DB đang quá tải.
+- **Single-flight / request coalescing** within the JVM or via appropriate coordination.
+- **TTL jitter** so independent keys do not all expire at the exact same second.
+- **Rate-limited pre-warming** for ultra-hot keys.
+- **Stale-while-revalidate** when business logic permits brief stale responses.
+- **Short-TTL negative caching** for missing keys, carefully respecting access permissions and source updates.
+- Backpressure and circuit breakers when the DB is overloaded.
 
-**Không kéo TTL dài vô hạn chỉ để tăng hit rate** nếu dữ liệu phải được cập nhật kịp thời.
+**Never extend TTLs indefinitely just to boost hit rate** when data must stay fresh.
 
-## 13. TTL jitter: tăng hit rate không phải mục tiêu duy nhất
+## 13. TTL Jitter: Boosting Hit Rate Is Not the Only Goal
 
-Giả sử 50.000 key được populate trong cùng một batch, mỗi key có TTL đúng 600 giây. Sau 10 phút, nhiều key hết hạn đồng loạt, dẫn tới miss spike.
+Suppose 50,000 keys are populated in one batch, each with an exact 600-second TTL. Ten minutes later, all expire together, causing a miss spike.
 
-Có thể đặt TTL có jitter:
+Adding TTL jitter:
 
 ```text
-TTL nominal = 600 s
-TTL thực tế = 540..660 s, chọn theo key/bản triển khai phù hợp
+Nominal TTL = 600 s
+Actual TTL  = 540..660 s, chosen appropriately per key/deployment
 ```
 
-Nếu nghiệp vụ quy định TTL **tối đa 600 giây**, không được tăng lên 660 giây; phải dùng một khoảng không vượt giới hạn (ví dụ 540..600 giây). Jitter chỉ hợp lệ khi không vi phạm **freshness/SLA/security**.
+If business rules cap max TTL at **600 seconds**, do not extend it to 660 seconds; stay within the upper bound (e.g., 540..600 seconds). Jitter is valid only when it respects **freshness, SLAs, and security**.
 
 ```java
 import java.util.concurrent.ThreadLocalRandom;
 
 public class CacheTtlPolicy {
-    // TTL thực tế nằm trong [540, 600] giây.
+    // Actual TTL falls within [540, 600] seconds.
     public static long ttlSeconds() {
         return ThreadLocalRandom.current().nextLong(540, 601);
     }
 }
 ```
 
-Ví dụ Java trên chỉ sinh TTL, **không áp dụng cho session/token nhạy cảm khi thời hạn nghiệp vụ cố định**, và không thay thế invalidation. Trước khi triển khai, xác minh tầng cache/driver thực sự ghi key kèm TTL mong muốn.
+This Java snippet only generates TTL values; **do not apply random jitter to sensitive sessions or tokens with fixed business lifetimes**, and do not use it as a replacement for invalidation. Before deploying, verify the cache layer/driver actually writes keys with the intended TTL.
 
-## 14. Eviction rate và bộ nhớ: tại sao cần nhìn nhiều số hơn?
+## 14. Eviction Rate and Memory: Why More Metrics Are Needed
 
-`evicted_keys/s` tăng là tín hiệu quan trọng nhưng không đủ để kết luận vấn đề:
+Rising `evicted_keys/s` is an important clue, but insufficient on its own:
 
 ```redis
 INFO memory
@@ -457,45 +457,45 @@ CONFIG GET maxmemory
 CONFIG GET maxmemory-policy
 ```
 
-Một số trường liên quan:
+Related fields:
 
-| Trường | Câu hỏi |
+| Field | Question |
 | --- | --- |
-| `used_memory` | Redis allocator đang quản lý bao nhiêu byte? |
-| `used_memory_rss` | RSS resident của process gần mức nào? |
-| `maxmemory` | Ngưỡng điều khiển eviction hiện là gì? |
-| `maxmemory_policy` | Những key nào có thể bị thu hồi? |
-| `mem_not_counted_for_evict` | Những phần buffer nào được loại khỏi phép tính eviction? |
-| `evicted_keys` | Key eviction tích lũy bao nhiêu? |
-| `evicted_clients` (nếu có) | Cơ chế thu hồi client/buffer khác key eviction ra sao? |
-| `expired_keys` | Expiration có chiếm phần lớn churn không? |
-| `INFO keyspace` | Có bao nhiêu key hiện tại, bao nhiêu key có TTL? |
+| `used_memory` | How many bytes is Redis's allocator managing? |
+| `used_memory_rss` | How much resident RAM is the process holding? |
+| `maxmemory` | What threshold triggers eviction? |
+| `maxmemory_policy` | Which keys are eligible for eviction? |
+| `mem_not_counted_for_evict` | Which buffers are excluded from eviction calculations? |
+| `evicted_keys` | Cumulative evicted keys? |
+| `evicted_clients` (if present) | How are client/buffer evictions behaving separately from keys? |
+| `expired_keys` | Is expiration driving most key churn? |
+| `INFO keyspace` | How many keys exist currently, and how many have TTL? |
 
-**`maxmemory` không phải mức trần RSS tuyệt đối**. Redis còn có buffers, allocator fragmentation, replication, AOF/RDB fork copy-on-write (COW) và memory của container/OS. Một Redis có ít eviction vẫn có thể bị OOMKilled nếu budget host/cgroup không đủ.
+**`maxmemory` is not a hard ceiling on total RSS**. Redis also uses memory for buffers, allocator fragmentation, replication, AOF/RDB fork copy-on-write (CoW), and OS/container overhead. Even with zero evictions, Redis can still get `OOMKilled` if host/cgroup limits are tight.
 
-### Trường hợp noeviction
+### The noeviction Case
 
-Khi `maxmemory-policy noeviction` và bộ nhớ chịu quản lý vượt ngưỡng, `evicted_keys` thường không tăng vì Redis **không chọn key để evict**. Thay vào đó, những lệnh cần cấp phát thêm bộ nhớ có thể trả lỗi OOM. Vì thế:
+With `maxmemory-policy noeviction` and managed memory exceeding the limit, `evicted_keys` stays flat because Redis **refuses to evict keys**. Instead, commands requiring new memory return OOM errors. Therefore:
 
-> `evicted_keys/s = 0` không đủ để khẳng định “Redis không bị áp lực RAM”.
+> `evicted_keys/s = 0` does not guarantee "Redis has no RAM pressure."
 
-Cần đồng thời theo dõi **write errors, application exceptions, memory headroom, replication buffers, cgroup usage và latency**.
+Simultaneously track **write errors, application exceptions, memory headroom, replication buffers, cgroup usage, and latency**.
 
-## 15. Theo dõi expired_keys để chẩn đoán TTL và tăng trưởng
+## 15. Tracking expired_keys to Diagnose TTLs and Growth
 
-Nếu `expired_keys/s` tăng mạnh, có thể xảy ra:
+If `expired_keys/s` surges, possible reasons include:
 
-1. Một batch key có TTL gần giống nhau vừa hết hạn.
-2. Lượng key tạo mới có TTL tăng theo traffic.
-3. TTL được cấu hình ngắn hơn dự kiến sau deploy.
-4. Redis đang xử lý các key đã đến deadline trong active expiration cycle.
-5. Một ứng dụng đổi prefix/format key và khiến nhiều key cũ hết hạn tự nhiên.
+1. A batch of keys with identical TTLs expired together.
+2. Creation of TTL-backed keys increased with traffic.
+3. TTLs were configured shorter than intended after a deploy.
+4. Redis caught up on expired keys during an active expiration cycle.
+5. The application changed key prefixes/formats, letting old keys expire naturally.
 
-Không phải trường hợp nào cũng xấu. Một hệ thống cache dùng TTL chủ động có thể tạo **rất nhiều `expired_keys` mỗi ngày** và vẫn hoạt động tốt. Vấn đề là **mức miss tăng, database load, CPU cho expiration và yêu cầu freshness**.
+Not every spike is bad. An active TTL-based cache can generate **large daily `expired_keys`** while operating normally. What matters is **rising miss volume, database load, expiration CPU, and freshness guarantees**.
 
-Một số phiên bản Redis cung cấp thêm trường như `expired_stale_perc`, `expired_time_cap_reached_count` hoặc `expire_cycle_cpu_milliseconds`. Chúng hữu ích để nghiên cứu active expire effort khi có hiện tượng nhiều key hết hạn; **không mặc định mọi trường có trên mọi phiên bản**, và không thay đổi `active-expire-effort` trên production chỉ từ một cảnh báo đơn lẻ.
+Some Redis versions also expose `expired_stale_perc`, `expired_time_cap_reached_count`, or `expire_cycle_cpu_milliseconds`. These help diagnose active expiration effort during mass expirations; **do not assume every version exposes them**, and never change `active-expire-effort` in production from a single isolated alert.
 
-### Một cách kiểm tra vòng đời cache key
+### Checking a Cache Key's Lifecycle
 
 ```redis
 SET lab:obs:course:42 "Redis" EX 120
@@ -506,33 +506,33 @@ EXPIRE lab:obs:course:42 60
 TTL lab:obs:course:42
 ```
 
-Nếu `PERSIST` thành công, key tồn tại nhưng không còn TTL, lúc đó `TTL` trả `-1`. Sau `EXPIRE`, TTL trở lại dương nếu key còn tồn tại. **Đừng áp dụng PERSIST cho cache/session production khi không có chủ đích**, vì làm key tồn tại lâu hơn thiết kế.
+If `PERSIST` succeeds, the key remains without a TTL and `TTL` returns `-1`. After `EXPIRE`, `TTL` becomes positive again while the key exists. **Never run `PERSIST` on production cache/session keys unintentionally**, as it prevents them from expiring as designed.
 
-## 16. Đo định kỳ: bản đồ nguồn số liệu và nhãn
+## 16. Periodic Measurement: Metric Sources and Labels Map
 
-Một hệ thống quan sát vận hành nên lấy:
+An observability setup should collect:
 
-| Nguồn | Các số liệu | Nhãn cần giữ |
+| Source | Metrics | Labels to Keep |
 | --- | --- | --- |
-| `INFO stats` | hits, misses, expired, evicted, ops/s | Environment, node, role, thời điểm |
-| `INFO memory` | used_memory, RSS, maxmemory, buffers | Node/shard, host/container |
-| `INFO keyspace` | keys, expires, avg_ttl từng DB | DB, node |
+| `INFO stats` | hits, misses, expired, evicted, ops/s | Environment, node, role, timestamp |
+| `INFO memory` | `used_memory`, RSS, `maxmemory`, buffers | Node/shard, host/container |
+| `INFO keyspace` | keys, expires, `avg_ttl` per DB | DB, node |
 | `INFO replication` | Primary/replica, offset, link | Role, primary, shard |
-| Java cache layer | L1 hits/misses, L2 lookup, DB fallback | Service, API, cache name |
-| Java Redis client | RTT, timeout, pool wait, retry | Command, endpoint, outcome |
-| PostgreSQL/nguồn | Query rate, p99, connection usage | Service, DB, query family |
+| Java cache layer | L1 hits/misses, L2 lookups, DB fallback | Service, API, cache name |
+| Java Redis client | RTT, timeouts, pool wait, retries | Command, endpoint, outcome |
+| PostgreSQL / source | Query rate, p99, connection usage | Service, DB, query family |
 
-**Không lưu nhãn mỗi Redis key dưới dạng time series thông thường.** Hàng triệu user/key sẽ làm metric cardinality tăng quá lớn, ảnh hưởng chính hệ thống giám sát. Theo dõi **key template**, cache name hoặc tenant cohort, rồi dùng sampling có kiểm soát khi điều tra hot key cụ thể.
+**Never emit individual Redis keys as time-series labels.** Millions of users or keys cause cardinality explosion and destabilize monitoring itself. Label by **key template**, cache name, or tenant cohort, and use controlled sampling when investigating specific hot keys.
 
-### Scrape interval và cửa sổ tính tỷ lệ
+### Scrape Interval and Rate Windows
 
-Ví dụ scrape mỗi **15 giây** và tính tỷ lệ trong cửa sổ **5 phút**. Một cửa sổ quá ngắn sẽ dao động mạnh khi lưu lượng thấp; quá dài che spike. Chọn theo traffic và SLO, không mặc định “5 phút luôn tốt nhất”.
+For example, scrape every **15 seconds** and compute rates over a **5-minute** window. Too short a window fluctuates wildly under low traffic; too long a window hides spikes. Choose windows based on traffic and SLOs rather than assuming "5 minutes is always best."
 
-Nếu `INFO` từ một node bị lỗi thu thập, giá trị phải là **missing/unknown**, không phải tự đưa hits/misses/expired/evicted về 0.
+If `INFO` fails on a node, record the metric as **missing/unknown** rather than setting hits/misses/expired/evicted to `0`.
 
-## 17. Prometheus/Grafana: công thức trước, tên metric sau
+## 17. Prometheus/Grafana: Formulas First, Metric Names Second
 
-Những Redis exporter khác nhau có thể đặt tên metric khác nhau. Ví dụ **chỉ là tên minh họa**:
+Different Redis exporters name metrics differently. The following are **illustrative names only**:
 
 ```text
 redis_keyspace_hits_total
@@ -541,11 +541,11 @@ redis_expired_keys_total
 redis_evicted_keys_total
 ```
 
-Đừng copy nguyên dashboard/PromQL nếu exporter thực tế xuất tên khác, thêm prefix khác hoặc đo từ replica thay vì primary. Cần xem đúng tên và labels do exporter đang sử dụng.
+Never copy dashboards or PromQL verbatim if your exporter uses different names, prefixes, or scrapes replicas instead of primaries. Check actual `/metrics` names and labels first.
 
-### Minh họa biểu thức PromQL
+### Illustrative PromQL Expressions
 
-Giả sử các tên trên có thật trong môi trường đang triển khai:
+Assuming those metric names exist in your environment:
 
 ```promql
 sum(rate(redis_keyspace_hits_total{role="primary"}[5m]))
@@ -555,7 +555,7 @@ sum(rate(redis_keyspace_hits_total{role="primary"}[5m]))
 sum(rate(redis_keyspace_misses_total{role="primary"}[5m]))
 ```
 
-Hit rate trong 5 phút có thể viết:
+5-minute hit rate:
 
 ```promql
 sum(rate(redis_keyspace_hits_total{role="primary"}[5m]))
@@ -567,9 +567,9 @@ sum(rate(redis_keyspace_hits_total{role="primary"}[5m]))
 )
 ```
 
-Nếu mẫu số không có lookup, kết quả có thể không được định nghĩa; dashboard nên hiển thị **N/A** thay vì lặng lẽ cho 100%. Với hệ thống multi-shard, giữ những nhãn shard/cluster cần thiết, **không gộp staging với production**.
+If the denominator has zero lookups, the result is undefined; dashboards should show **N/A** rather than silently showing 100%. In multi-shard setups, preserve shard/cluster labels and **never merge staging with production**.
 
-Tốc độ expiration/eviction:
+Expiration and eviction rates:
 
 ```promql
 sum(rate(redis_expired_keys_total{role="primary"}[5m]))
@@ -579,15 +579,15 @@ sum(rate(redis_expired_keys_total{role="primary"}[5m]))
 sum(rate(redis_evicted_keys_total{role="primary"}[5m]))
 ```
 
-**Vì sao dùng rate?** Counter tăng dần theo thời gian, đôi khi reset khi restart. `rate` tính tốc độ trung bình trong cửa sổ, xử lý reset được Prometheus nhìn thấy theo semantics của nó. Nếu bạn tự xây collector chỉ có hai điểm mà ở giữa đã restart nhiều lần, không đủ bằng chứng để dựng lại mọi event bị reset.
+**Why use `rate()`?** Counters increase monotonically and reset on restarts. `rate` computes the per-second average over the window while accounting for observed counter resets per Prometheus semantics. If a custom collector takes only two points across multiple unseen restarts, it cannot reconstruct missed reset events.
 
-### Tổng hợp đúng khi nhiều node
+### Aggregating Correctly Across Multiple Nodes
 
-Để lấy hit rate của **toàn bộ lưu lượng lookup đã đến các primary**, dùng **tổng hit rates dạng tốc độ** chia **tổng hits + misses dạng tốc độ** (weighted ratio). **Không** lấy trung bình số học các tỷ lệ phần trăm của từng primary nếu QPS rất khác nhau.
+To get the hit rate across **all lookup traffic hitting primaries**, divide **the sum of hit rates** by **the sum of hit + miss rates** (weighted ratio). **Never** take the unweighted arithmetic mean of per-primary percentages when QPS differs sharply.
 
-## 18. Redis Cluster và replica: tránh đếm trùng, nhầm node
+## 18. Redis Cluster and Replicas: Avoiding Double-Counts and Node Confusion
 
-Trong Redis Cluster, 16.384 hash slot được phân trên nhiều primary. Mỗi primary có counters `INFO stats` của node mình. Client có thể đọc từ replica nếu cấu hình phù hợp, khiến phân phối lookup/metrics khác khi chỉ xem primary.
+In Redis Cluster, 16,384 hash slots span multiple primaries. Each primary tracks its own `INFO stats` counters. Clients configured for replica reads change lookup distributions relative to primary-only views.
 
 ```mermaid
 flowchart LR
@@ -597,43 +597,43 @@ flowchart LR
     P1 --> R1["Replica A"]
     P2 --> R2["Replica B"]
     P3 --> R3["Replica C"]
-    C -.->|"Nếu cho phép đọc replica"| R2
+    C -.->|"If replica reads enabled"| R2
 ```
 
-Các sai lầm phổ biến:
+Common mistakes:
 
-- Chỉ lấy `INFO stats` của entry node rồi gọi là “Redis Cluster hit rate”.
-- Cộng counter của primary và replica mà **không** xác định loại traffic được ghi nhận và mục tiêu phép đo.
-- Lấy trung bình `(hit rate A + B + C)/3` dù primary A xử lý 100.000 lookups/s, B/C chỉ 100/s.
-- Không gắn role trong metrics; sau failover, số liệu node mới bị nhập chung timeline cũ.
-- Gắn nhãn bằng hostname cố định mà không theo dõi process restart hoặc slot ownership.
+- Reading `INFO stats` from a single seed node and calling it "Redis Cluster hit rate."
+- Summing primary and replica counters **without** clarifying which traffic each reflects and what is being measured.
+- Averaging `(hit_rate_A + B + C) / 3` when primary A handles 100,000 lookups/s while B and C handle 100/s.
+- Omitting role labels so post-failover data from a new node merges into the old timeline.
+- Labeling only by static hostname without tracking restarts or slot ownership.
 
-### Ví dụ weighted hit rate
+### Weighted Hit Rate Example
 
-| Primary | Hits/5 phút | Misses/5 phút | Hit rate riêng |
+| Primary | Hits / 5 min | Misses / 5 min | Individual Hit Rate |
 | --- | ---: | ---: | ---: |
-| A | 90.000 | 10.000 | 90% |
-| B | 9.900 | 100 | 99% |
+| A | 90,000 | 10,000 | 90% |
+| B | 9,900 | 100 | 99% |
 | C | 100 | 0 | 100% |
 
-Trung bình thô ba tỷ lệ ≈ **96,33%**, nhưng tổng:
+The raw average of the three percentages is ~**96.33%**, whereas the weighted total is:
 
 \[
 \mathrm{HitRate}_{cluster}
 =\frac{90000+9900+100}{90000+10000+9900+100+100}
 =\frac{100000}{110100}
-\approx90{,}83\%.
+\approx90.83\%.
 \]
 
-Trong ví dụ, node A có trọng số lớn nhất vì nhiều lookup; để biết Redis đang phục vụ gì trên replica, cần định nghĩa lại phạm vi tính và đưa các metrics tương ứng vào đúng nhóm.
+In this example, node A carries the highest weight due to lookup volume; to reflect replica read traffic, redefine the measurement scope and group the relevant metrics explicitly.
 
-### Replication không đồng nghĩa hai bộ counter thống kê giống nhau
+### Replication Does Not Synchronize Lookup Counters
 
-Replica nhận thay đổi dữ liệu từ primary, nhưng `keyspace_hits`/`keyspace_misses` là chỉ số các đường tra cứu **của tiến trình Redis được đo**, không phải một cặp counter nghiệp vụ tự đồng bộ theo replication. Không yêu cầu số hits của primary và replica bằng nhau.
+Replicas receive data mutations from primaries, but `keyspace_hits`/`keyspace_misses` measure lookup paths **within each measured Redis process**, not replicated business counters. Never expect primary and replica hit counts to match.
 
-## 19. Java Jedis: lấy hai snapshot, tính delta và xử lý reset
+## 19. Java Jedis: Taking Two Snapshots, Computing Deltas, and Handling Resets
 
-Ví dụ Java dưới đây đọc `INFO stats` từ **một Redis endpoint cụ thể** và tính tỷ lệ theo hai mốc. Dùng Java 17+ và Jedis có API `info("stats")` tương ứng:
+The Java 17+ example below reads `INFO stats` from **one specific Redis endpoint** and computes ratios across two points in time using Jedis's `info("stats")` API:
 
 ```java
 import java.util.HashMap;
@@ -656,7 +656,7 @@ public class RedisKeyspaceWindow {
             try {
                 result.put(key, Long.parseLong(value));
             } catch (NumberFormatException ignored) {
-                // Những field khác dạng số không được dùng trong bài.
+                // Non-numeric fields are not used in this example.
             }
         }
         return result;
@@ -664,7 +664,7 @@ public class RedisKeyspaceWindow {
 
     static Snapshot snapshot(Jedis jedis) {
         Map<String, Long> metrics = parseInfo(jedis.info("stats"));
-        // Không tự gán missing field = 0 vì dễ làm sai delta.
+        // Do not default missing fields to 0, as that skews deltas.
         return new Snapshot(
             required(metrics, "keyspace_hits"),
             required(metrics, "keyspace_misses"),
@@ -703,7 +703,7 @@ public class RedisKeyspaceWindow {
         try (Jedis jedis = new Jedis("127.0.0.1", 6379)) {
             Snapshot before = snapshot(jedis);
             long start = System.nanoTime();
-            Thread.sleep(5_000); // Đo cửa sổ ngắn để minh họa.
+            Thread.sleep(5_000); // Short window for demonstration.
             Snapshot after = snapshot(jedis);
             double seconds = (System.nanoTime() - start) / 1_000_000_000.0;
             printWindow(before, after, seconds);
@@ -712,56 +712,56 @@ public class RedisKeyspaceWindow {
 }
 ```
 
-**Giới hạn của code mẫu:** đây là bài minh họa đọc **cùng một connection/node** trong khoảng 5 giây. Nó không xử lý mọi trường hợp node restart rồi tăng counter vượt mốc cũ giữa hai lần lấy mẫu; production nên dùng collector time-series có process identity, uptime và xử lý reset. Cấu hình auth, TLS, pool, timeout, Redis Cluster và thay đổi API Jedis phải phù hợp môi trường.
+**Code limitations:** this demo reads **a single connection/node** over 5 seconds. It cannot detect cases where a node restarted and surpassed its previous counter value between samples; production should use a time-series collector tracking process identity, uptime, and reset handling. Auth, TLS, pooling, timeouts, Redis Cluster, and Jedis API differences must match your environment.
 
-Không chạy `Thread.sleep` trên một thread request HTTP; ví dụ chỉ dành cho chương trình giám sát độc lập. Không đưa key/giá trị nhạy cảm vào metric/log.
+Never run `Thread.sleep` on an HTTP request thread; this snippet is strictly for an independent monitoring tool. Never emit sensitive keys or values into metrics or logs.
 
-## 20. Cảnh báo: dùng xu hướng và tác động, không ngưỡng phần trăm đơn độc
+## 20. Alerting: Use Trends and Impact, Not Isolated Percentage Thresholds
 
-Một dashboard tốt nên có ít nhất bốn chuỗi thời gian và những thước đo đi kèm:
+A solid dashboard should include at least four time series and supporting metrics:
 
-| Panel | Tín hiệu chính | Tại sao hữu ích |
+| Panel | Key Signals | Why Useful |
 | --- | --- | --- |
-| Redis hit/miss rate | Hit%, miss%, hit/s, miss/s | Thấy thay đổi tỷ lệ và lượng truy vấn |
-| TTL lifecycle | Expired/s, keys with expires, avg_ttl | Chẩn đoán TTL wave hoặc churn |
-| Memory/eviction | Evicted/s, used_memory, maxmemory, RSS | Phân biệt thiếu RAM với TTL |
-| App/downstream | Cache L1, DB fallback/s, p99, SQL QPS | Thấy tác động đến người dùng và nguồn dữ liệu |
+| Redis hit/miss rate | Hit%, miss%, hit/s, miss/s | Shows shifts in both ratio and lookup volume |
+| TTL lifecycle | Expired/s, keys with expires, `avg_ttl` | Diagnoses TTL waves or churn |
+| Memory/eviction | Evicted/s, `used_memory`, `maxmemory`, RSS | Separates RAM shortage from TTL expiry |
+| App/downstream | L1 cache, DB fallback/s, p99, SQL QPS | Reveals user and source-of-truth impact |
 
-Một số **điều kiện cảnh báo tham khảo**, phải hiệu chỉnh theo SLA:
+**Reference alert conditions** (tune to your SLAs):
 
-- **Warning:** miss rate tăng liên tục so với baseline của cùng API/giờ, đồng thời miss/s cao.
-- **Warning:** expired/s tăng đột ngột ngay trước spike DB reads; kiểm tra batch TTL.
-- **Warning/Critical:** evicted/s tăng cùng cache misses, DB CPU và memory gần budget.
-- **Critical:** Redis trả OOM/write failures dù evicted/s = 0, đặc biệt khi `noeviction`.
-- **Critical:** p99 ứng dụng vượt SLO sau deploy, dù hit rate vẫn cao.
-- **Warning:** collector không thu được số liệu, role/instance thay đổi nhưng dashboard đang gộp nhầm.
+- **Warning:** miss rate climbs persistently above the same-API/same-hour baseline alongside high miss/s.
+- **Warning:** `expired/s` spikes immediately before a DB read spike; check batch TTLs.
+- **Warning/Critical:** `evicted/s` climbs alongside cache misses, DB CPU, and memory near budget.
+- **Critical:** Redis returns OOM/write failures even with `evicted/s = 0`, especially under `noeviction`.
+- **Critical:** application p99 breaches SLO after deploy even if hit rate stays high.
+- **Warning:** collector fails to scrape or role/instance changes are accidentally merged.
 
-**Không dùng “hit rate dưới 90%” làm cảnh báo chung cho mọi cache**. Một Redis session store có logic miss bình thường khác hoàn toàn cache catalog; một workload vừa cold start cần warm-up trước khi so với steady-state.
+**Never apply "hit rate < 90%" as a generic alert across every cache**. A Redis session store has completely different normal miss patterns from a catalog cache, and a cold-started workload needs warm-up time before matching steady-state baselines.
 
-### Tỷ lệ và lượng tuyệt đối nên đi đôi
+### Ratios and Absolute Volumes Belong Together
 
 ```text
-Hệ A: hit rate 50%, lookup tổng 2/s   -> miss 1/s
-Hệ B: hit rate 99%, lookup tổng 1M/s  -> miss 10.000/s
+System A: 50% hit rate, 2 total lookups/s   -> 1 miss/s
+System B: 99% hit rate, 1M total lookups/s  -> 10,000 misses/s
 ```
 
-Hệ B có hit rate cao hơn nhưng có thể tạo tải database nguy hiểm hơn nếu mỗi miss phải xuống DB. Tính cả cache fallback, coalescing và cost mỗi miss.
+System B has a higher hit rate yet puts far heavier stress on the database if every miss queries the DB. Always account for cache fallback, coalescing, and per-miss cost.
 
-## 21. Runbook: điều tra hit rate giảm hoặc eviction tăng
+## 21. Runbook: Investigating Falling Hit Rate or Rising Evictions
 
-Thứ tự điều tra ít rủi ro:
+Low-risk investigation sequence:
 
-1. **Xác định phạm vi:** node/shard, service, thời gian, deploy, lượng traffic và thay đổi DNS/routing.
-2. **Đọc counter:** `INFO stats` hai mốc, tính delta/rate, kiểm tra process reset.
-3. **Đọc keyspace/TTL:** `INFO keyspace`, `TTL` key mẫu, xác định TTL có đúng cấu hình không.
-4. **Kiểm tra memory:** `INFO memory`, `maxmemory-policy`, cgroup/RSS, replica buffers và fork/COW.
-5. **Kiểm tra đường cache:** thay đổi key format, invalidation, source-of-truth, cache fill, negative caching.
-6. **Phân tích workload:** hit/miss theo API/tenant, hot key, burst, request concurrency.
-7. **So sánh backend:** DB QPS, p95/p99, connection pool, timeout và retry.
-8. **Thay một yếu tố có kiểm soát:** TTL jitter, single-flight, cache prewarm, giảm payload hoặc tăng dung lượng đúng mức.
-9. **Đo lại và xác minh:** hit/miss, expired/evicted, memory, p99 và correctness/freshness.
+1. **Define scope:** node/shard, service, time window, deploys, traffic volume, and DNS/routing changes.
+2. **Read counters:** two `INFO stats` snapshots, compute deltas/rates, check for process resets.
+3. **Check keyspace/TTL:** `INFO keyspace`, sample `TTL`s, confirm TTLs match configuration.
+4. **Check memory:** `INFO memory`, `maxmemory-policy`, cgroup/RSS, replica buffers, and fork/CoW.
+5. **Inspect cache paths:** changes in key format, invalidation, source-of-truth, cache fill, negative caching.
+6. **Analyze workload:** hits/misses by API/tenant, hot keys, bursts, request concurrency.
+7. **Compare backend:** DB QPS, p95/p99, connection pools, timeouts, and retries.
+8. **Make one controlled change:** TTL jitter, single-flight, cache prewarm, smaller payloads, or right-sized capacity.
+9. **Re-measure and verify:** hit/miss, expired/evicted, memory, p99, and correctness/freshness.
 
-Các lệnh kiểm tra không làm thay đổi dữ liệu:
+Non-mutating inspection commands:
 
 ```redis
 INFO stats
@@ -773,15 +773,15 @@ CONFIG GET maxmemory-policy
 TTL lab:obs:course:42
 ```
 
-**Không chạy `FLUSHALL`, thay eviction policy, tăng `maxmemory` vượt giới hạn container hoặc đổi TTL hàng loạt để “xử lý khẩn”** mà không có đánh giá dữ liệu và quyền thao tác. Những cách đó có thể biến một cache miss spike thành mất state hoặc OOM toàn hệ thống.
+**Never run `FLUSHALL`, alter eviction policies, raise `maxmemory` past container limits, or mass-change TTLs as an "emergency fix"** without assessing data semantics and authorization. Such actions can turn a cache miss spike into lost state or a system-wide OOM.
 
-## 22. Lab Docker: quan sát hit/miss, expiration và eviction
+## 22. Docker Lab: Observing Hit/Miss, Expiration, and Eviction
 
-Lab dùng **một container Redis riêng**, không publish port, tắt persistence chỉ trong lab. Các lệnh sau là hướng dẫn để tự chạy trong Docker với đủ tài nguyên, **không phải kết quả Redis đã được thực thi khi soạn bài**.
+This lab uses **one dedicated Redis container** with no published ports and persistence disabled only for the lab. The commands below are instructions to run in Docker with adequate resources—**not outputs captured during lesson authoring**.
 
-### Bước A — Khởi tạo instance có giới hạn bộ nhớ
+### Step A — Start a Memory-Limited Instance
 
-Trong shell POSIX/Bash:
+In a POSIX/Bash shell:
 
 ```bash
 docker pull redis:7.4
@@ -795,9 +795,9 @@ docker exec redis-observability-lab redis-cli CONFIG GET maxmemory
 docker exec redis-observability-lab redis-cli CONFIG GET maxmemory-policy
 ```
 
-`--memory 384m` giới hạn bộ nhớ container, `--maxmemory 16mb` đặt ngưỡng thấp hơn để quan sát eviction mà vẫn có headroom. **Đây chỉ là cấu hình demo**; Redis production cần memory sizing, auth/TLS và persistence phù hợp.
+`--memory 384m` caps container memory while `--maxmemory 16mb` sets a lower threshold to observe eviction with ample headroom. **This is strictly a demo setup**; production Redis requires proper memory sizing, auth/TLS, and persistence.
 
-### Bước B — Đo hit và miss đơn giản
+### Step B — Measure Simple Hits and Misses
 
 ```bash
 docker exec redis-observability-lab redis-cli INFO stats
@@ -808,9 +808,9 @@ docker exec redis-observability-lab redis-cli GET lab:obs:known
 docker exec redis-observability-lab redis-cli INFO stats
 ```
 
-Kỳ vọng `GET lab:obs:known` trả `"Redis"` và `GET lab:obs:missing` trả `nil`. So sánh **delta keyspace_hits/misses** giữa hai lần `INFO stats`; trong lab chỉ có các lệnh mẫu, kết quả thường phản ánh hit/miss tương ứng, nhưng không gán cố định giá trị counter gốc vì chúng phụ thuộc vòng đời server.
+Expected: `GET lab:obs:known` returns `"Redis"` and `GET lab:obs:missing` returns `nil`. Compare **delta `keyspace_hits`/`misses`** across the two `INFO stats` calls; in a lab with only these commands, the deltas reflect the corresponding hits and misses, though absolute starting counter values depend on server uptime.
 
-### Bước C — Quan sát expired_keys qua TTL
+### Step C — Observe expired_keys via TTL
 
 ```bash
 docker exec redis-observability-lab redis-cli SET lab:obs:short "ttl" EX 2
@@ -821,11 +821,11 @@ docker exec redis-observability-lab redis-cli TTL lab:obs:short
 docker exec redis-observability-lab redis-cli INFO stats
 ```
 
-Kỳ vọng sau khi hết hạn, `GET` trả `nil` và `TTL` trả `-2`. `expired_keys` có thể tăng vì active/lazy expiration. **Không suy rằng counter nhất định tăng đúng tại giây thứ hai**; thời điểm loại bỏ chịu ảnh hưởng chu kỳ expire và hoạt động của instance.
+Expected after expiration: `GET` returns `nil` and `TTL` returns `-2`. `expired_keys` may increase via active or lazy expiration. **Do not expect the counter to increment at exact second 2**; removal timing depends on expire cycles and server activity.
 
-### Bước D — Cố ý tạo eviction có giới hạn, chỉ trong lab
+### Step D — Trigger Bounded Evictions, Lab Only
 
-Trong container lab, hạ `maxmemory` từ 16 MiB xuống **4 MiB**:
+Inside the lab container, lower `maxmemory` from 16 MiB to **4 MiB**:
 
 ```bash
 docker exec redis-observability-lab redis-cli CONFIG SET maxmemory 4mb
@@ -833,7 +833,7 @@ docker exec redis-observability-lab redis-cli INFO memory
 docker exec redis-observability-lab redis-cli INFO stats
 ```
 
-Chạy benchmark **có tổng số request hữu hạn** và payload 2 KiB:
+Run a **bounded request benchmark** with 2 KiB payloads:
 
 ```bash
 docker exec redis-observability-lab redis-benchmark \
@@ -841,9 +841,9 @@ docker exec redis-observability-lab redis-benchmark \
   -n 10000 -r 20000 -d 2048 -c 2 -q
 ```
 
-`redis-benchmark` dùng key riêng của công cụ (không chỉ namespace `lab:obs:`), nên **chỉ chạy trong container Redis lab tách biệt**. Nó có thể làm các key lab trước bị evict vì `allkeys-lru`; đây là tác động cố ý. **Không chạy bài benchmark này trên Redis shared/production**.
+`redis-benchmark` uses its own keys (beyond the `lab:obs:` namespace), so **run it only inside an isolated lab container**. It can evict earlier lab keys under `allkeys-lru`, which is intentional. **Never run this benchmark against shared or production Redis**.
 
-Sau đó:
+Afterward:
 
 ```bash
 docker exec redis-observability-lab redis-cli INFO stats
@@ -852,11 +852,11 @@ docker exec redis-observability-lab redis-cli INFO keyspace
 docker stats --no-stream redis-observability-lab
 ```
 
-Vì số key ngẫu nhiên và overhead thực phụ thuộc môi trường, không cam kết `evicted_keys` bằng một số tuyệt đối. Khi dataset vượt `maxmemory` và Redis thực hiện eviction, counter có thể tăng. Nếu không tăng, kiểm tra key thực sự còn bao nhiêu, memory và policy trước khi thay tải; **không tạo vòng benchmark vô hạn**.
+Because random key distribution and overhead vary by environment, do not expect a fixed exact `evicted_keys` number. Once the dataset exceeds `maxmemory` and Redis evicts keys, the counter rises. If it does not rise, inspect remaining key count, memory, and policy before adjusting load; **never run an unbounded benchmark loop**.
 
-### Bước E — So sánh expiration với eviction
+### Step E — Compare Expiration and Eviction
 
-Quan sát lại:
+Inspect again:
 
 ```bash
 docker exec redis-observability-lab redis-cli INFO stats
@@ -864,141 +864,141 @@ docker exec redis-observability-lab redis-cli CONFIG GET maxmemory-policy
 docker exec redis-observability-lab redis-cli INFO keyspace
 ```
 
-Ghi kết quả vào bảng:
+Record observations in a table:
 
-| Mốc | Hits | Misses | Expired | Evicted | Ghi chú |
+| Milestone | Hits | Misses | Expired | Evicted | Notes |
 | --- | ---: | ---: | ---: | ---: | --- |
-| Baseline | Theo output | Theo output | Theo output | Theo output | Trước khi tạo key |
-| Sau GET | Theo output | Theo output | Theo output | Theo output | Hit/miss mẫu |
-| Sau TTL | Theo output | Theo output | Theo output | Theo output | Key hết hạn |
-| Sau benchmark | Theo output | Theo output | Theo output | Theo output | Eviction do memory |
+| Baseline | From output | From output | From output | From output | Before creating keys |
+| After GET | From output | From output | From output | From output | Sample hit/miss |
+| After TTL | From output | From output | From output | From output | Key expiration |
+| After benchmark | From output | From output | From output | From output | Memory-driven eviction |
 
-**Không dùng số trong ví dụ tính toán ở mục 3 làm kết quả thực của lab.** Bảng cần được điền từ chính output tại môi trường học.
+**Do not copy the example numbers from Section 3 as your lab results.** Fill the table from your actual environment output.
 
-### Bước F — Dọn lab an toàn
+### Step F — Clean Up the Lab Safely
 
 ```bash
 docker stop redis-observability-lab
 ```
 
-Container dùng `--rm`, không gắn volume và không publish port; dừng container sẽ bỏ dữ liệu lab. **Chỉ dừng đúng container đã tạo**, không dùng `FLUSHALL`/`FLUSHDB` hay xóa instance dữ liệu khác.
+The container uses `--rm`, no volumes, and no published ports; stopping it removes lab data. **Stop only the container you created**; never run `FLUSHALL`/`FLUSHDB` or delete other data instances.
 
-## 23. Các tình huống phân tích dữ liệu thật
+## 23. Real-World Data Analysis Scenarios
 
-### Tình huống A — Hit rate giảm sau khi đổi key prefix
+### Scenario A — Hit Rate Drops After Changing Key Prefix
 
-Trước deploy Java đọc `edu:v1:course:42`, sau deploy chuyển thành `edu:v2:course:42`; dữ liệu cũ vẫn nằm trong Redis và chưa hết TTL.
+Before deploy, Java read `edu:v1:course:42`; after deploy, it switched to `edu:v2:course:42`, while old keys remained in Redis unexpired.
 
-**Triệu chứng:** `keyspace_misses/s` tăng, `expired_keys/s` chưa tăng tương ứng, memory vẫn cao. **Giả thuyết:** cache key format đổi dẫn tới cold cache, không phải TTL hết hạn. Cách xử lý: backfill/warm-up có giới hạn, migration version và đo DB fallback.
+**Symptoms:** `keyspace_misses/s` spikes, `expired_keys/s` stays flat, memory remains high. **Hypothesis:** key format change caused a cold cache, not TTL expiry. Handling: bounded backfill/warm-up, versioned migration, and tracking DB fallback.
 
-### Tình huống B — Expired spike trùng đợt mở lớp
+### Scenario B — Expiration Spike Coincides with Class Enrollment Surge
 
-Một batch warm-up 100.000 key được ghi cùng giờ với TTL cố định 10 phút. Khi hết hạn, expired/s và miss/s tăng, nhiều request cùng đổ xuống database.
+A warm-up batch of 100,000 keys was written at the same time with a fixed 10-minute TTL. When they expire together, `expired/s` and `miss/s` surge, flooding the database.
 
-**Hướng xử lý:** xác minh TTL policy, dùng jitter không vi phạm freshness, single-flight/prewarm và giới hạn tải DB. Đừng tăng TTL vượt SLA chỉ vì muốn tăng hit rate.
+**Handling:** verify TTL policy, add jitter within freshness bounds, use single-flight/prewarm, and protect DB concurrency. Never extend TTL beyond SLA just to raise hit rate.
 
-### Tình huống C — Evicted spike, nhưng không có expired spike
+### Scenario C — Eviction Spike Without Expiration Spike
 
-Tải truy cập tăng, key mới được thêm liên tục, `used_memory` sát `maxmemory` với policy `allkeys-lru`. `evicted_keys` tăng mạnh và database load tăng.
+Traffic grows, new keys arrive continuously, and `used_memory` hits `maxmemory` under `allkeys-lru`. `evicted_keys` surges and database load climbs.
 
-**Hướng xử lý:** đo memory và key churn, xem capacity, giảm payload, phân loại key có thể mất, tăng headroom hợp lý; không áp chính sách cache eviction lên Streams/lock có trạng thái thiết yếu.
+**Handling:** measure memory and key churn, check capacity, shrink payloads, classify evictable keys, and add headroom; never apply cache eviction policies to Streams or locks holding critical state.
 
-### Tình huống D — evicted_keys vẫn bằng 0 nhưng API ghi lỗi
+### Scenario D — evicted_keys Stays 0 While Write APIs Error
 
-Redis đang dùng `noeviction` và gần `maxmemory`. Java ghi session mới bị OOM; `evicted_keys` không tăng.
+Redis uses `noeviction` near `maxmemory`. Java writes for new sessions fail with OOM; `evicted_keys` stays flat.
 
-**Hướng xử lý:** điều tra write error, `maxmemory`, RAM/cgroup và nguồn tăng dataset; xử lý áp lực, quota/rate limit và yêu cầu dữ liệu. `evicted_keys=0` không có nghĩa mọi thứ khỏe.
+**Handling:** investigate write errors, `maxmemory`, RAM/cgroup, and dataset growth sources; address pressure, quotas/rate limits, and data lifecycle. `evicted_keys=0` does not mean everything is healthy.
 
-### Tình huống E — Redis hit rate thấp nhưng API nhanh
+### Scenario E — Low Redis Hit Rate Yet Fast API
 
-Java Caffeine L1 hit rate đạt 98%, chỉ những request chưa cache mới tới Redis. Redis `keyspace_hit_rate` thấp, database QPS vẫn thấp và HTTP p99 đạt mục tiêu.
+Java Caffeine L1 achieves a 98% hit rate, so only uncached requests hit Redis. Redis `keyspace_hit_rate` looks low, yet DB QPS stays low and HTTP p99 meets target.
 
-**Hướng xử lý:** coi Redis L2 metrics theo đúng mẫu số; dùng end-to-end cache effectiveness, không đánh giá thất bại dựa vào tỷ lệ L2 đơn lẻ.
+**Handling:** interpret Redis L2 metrics using the right denominator; measure end-to-end cache effectiveness rather than declaring failure from L2 ratio alone.
 
-### Tình huống F — Cluster hit rate có vẻ tốt nhưng một shard quá tải
+### Scenario F — Cluster Hit Rate Looks Good While One Shard Overloads
 
-Primary A phục vụ gần hết traffic, hit rate 85%; B/C ít request nhưng đạt 99%. Một dashboard lấy trung bình số học của ba tỷ lệ hiển thị gần 94% và che được lệch tải.
+Primary A serves almost all traffic at an 85% hit rate; B and C see minimal traffic at 99%. An unweighted average dashboard displays ~94%, hiding the skew.
 
-**Hướng xử lý:** tổng hợp **weighted theo số lookup** và xem per-primary QPS, p99, hot slot/key. Thêm primary không tự giải quyết một key nóng; cần cache/repartition phù hợp.
+**Handling:** aggregate **weighted by lookup count** and track per-primary QPS, p99, and hot slots/keys. Adding more primaries will not split a single hot key; apply proper caching or repartitioning.
 
-## 24. Troubleshooting và cách xác minh
+## 24. Troubleshooting and Verification
 
-| Quan sát | Giả thuyết | Kiểm tra tiếp |
+| Observation | Hypothesis | Next Check |
 | --- | --- | --- |
-| Hit rate giảm, miss/s tăng | TTL đổi, key format đổi, cold start | Deploy, `TTL`, app key builder |
-| Expired/s tăng | Batch TTL, active expire, nhiều key ngắn hạn | `INFO keyspace`, TTL sample |
-| Evicted/s tăng | Memory pressure và eviction policy | `INFO memory`, `maxmemory-policy` |
-| Evicted/s bằng 0, write OOM | `noeviction` hoặc không có candidate `volatile-*` | Config, Java exceptions, RAM |
-| Expired/s bằng 0 dù có key TTL | Chưa tới deadline, chưa loại key, reset | TTL, counter lifecycle, node |
-| High hit rate nhưng DB QPS vẫn cao | Nhiều miss tuyệt đối, nhiều cache keys/request | App fallback/s, total lookups |
-| High hit rate nhưng dữ liệu cũ | TTL/invalidation sai | Version, L1 stale, time-to-refresh |
-| Low Redis hit rate nhưng p99 vẫn tốt | L1 phục vụ đa số hoặc cache optional | App L1 metrics, DB QPS |
-| Counter giảm đột ngột | Restart/RESETSTAT, failover, endpoint mới | Uptime, process ID, role |
-| Tổng % trên Cluster bất thường | Average percentages thay vì weighted | Tổng hits/misses theo shard |
-| Replica và primary counters khác nhau | Traffic lookup khác, role/failover | Node/source labels, read routing |
-| Memory RSS cao nhưng eviction thấp | Buffers/COW/fragmentation hoặc noeviction | `INFO memory`, container memory |
-| Miss tăng khi batch key hết TTL | Cache stampede | Single-flight, TTL jitter, DB pool |
-| Exporter không trả expired metric | Tên metric/schema hoặc scrape lỗi | Exporter version, Redis `INFO stats` |
-| Tỷ lệ ra 0/0 | Cửa sổ không có Redis keyspace lookups | Hiển thị N/A, kiểm tra traffic |
+| Hit rate drops, miss/s rises | TTL changed, key format changed, cold start | Deployments, `TTL`, app key builder |
+| Expired/s rises | Batch TTL, active expire, many short-lived keys | `INFO keyspace`, TTL samples |
+| Evicted/s rises | Memory pressure and eviction policy | `INFO memory`, `maxmemory-policy` |
+| Evicted/s is 0, write OOM | `noeviction` or no `volatile-*` candidates | Config, Java exceptions, RAM |
+| Expired/s is 0 despite TTL keys | Deadlines not reached, not reclaimed yet, reset | TTL, counter lifecycle, node |
+| High hit rate yet high DB QPS | High absolute miss volume, multi-key requests | App fallback/s, total lookups |
+| High hit rate yet stale data | Wrong TTL/invalidation | Version, stale L1, time-to-refresh |
+| Low Redis hit rate yet good p99 | L1 handles majority or cache is optional | App L1 metrics, DB QPS |
+| Counter drops abruptly | Restart/`RESETSTAT`, failover, endpoint switch | Uptime, process ID, role |
+| Cluster % total looks skewed | Averaged percentages instead of weighted | Summed hits/misses per shard |
+| Replica and primary counters differ | Different lookup traffic, role/failover | Node/source labels, read routing |
+| High RSS yet low evictions | Buffers/CoW/fragmentation or `noeviction` | `INFO memory`, container memory |
+| Misses spike when batch TTL ends | Cache stampede | Single-flight, TTL jitter, DB pool |
+| Exporter stops reporting expired metric | Metric name/schema or scrape failure | Exporter version, Redis `INFO stats` |
+| Ratio evaluates to 0/0 | Zero Redis keyspace lookups in window | Display N/A, check traffic |
 
-## 25. Checklist triển khai dashboard và cảnh báo
+## 25. Dashboard and Alerting Implementation Checklist
 
-1. Đọc bốn counter từ `INFO stats`: `keyspace_hits`, `keyspace_misses`, `expired_keys`, `evicted_keys`.
-2. Dùng **delta/rate trong cửa sổ**, không nhầm counter tích lũy với tốc độ.
-3. Nếu không có lookup trong cửa sổ, hiển thị **hit rate = N/A**, không ép 100%.
-4. Theo dõi **miss/s tuyệt đối** bên cạnh miss rate.
-5. Phân biệt cache metrics của Java L1, Redis L2 và source-of-truth fallback.
-6. Xem expiration cùng `TTL`, `INFO keyspace` và vòng đời cache key.
-7. Xem eviction cùng `maxmemory`, `maxmemory-policy`, `used_memory`, RSS và errors.
-8. Phân biệt `DEL`/`UNLINK`/overwrite với expire/evict.
-9. Không áp dụng eviction lên dữ liệu thiết yếu mà chưa hiểu hậu quả mất key.
-10. Xây alert theo **xu hướng + tác động tới p99/DB**, không chỉ threshold hit rate chung.
-11. Khi sử dụng Redis Cluster, lấy dữ liệu theo **từng primary** và tính tỷ lệ tổng **có trọng số**.
-12. Gắn node, role, shard, environment, process uptime; phát hiện restart/reset/failover.
-13. Không bỏ qua replica reads nếu ứng dụng cố ý đọc replica; định nghĩa phạm vi tỷ lệ rõ ràng.
-14. Tránh metric label theo từng key/user; sử dụng mẫu key/API/tenant cohort.
-15. Kiểm thử load, TTL wave, eviction và OOM **trong lab riêng**, không tạo lỗi trên production.
-16. Đo trước/sau thay đổi TTL/cache/prewarm với cùng workload và xác minh freshness.
-17. Không coi một dashboard “màu xanh” là bằng chứng dữ liệu an toàn; RPO/RTO, backup và replication phải được giám sát riêng.
+1. Read the four counters from `INFO stats`: `keyspace_hits`, `keyspace_misses`, `expired_keys`, `evicted_keys`.
+2. Use **windowed deltas/rates**; never confuse cumulative counters with current rates.
+3. When zero lookups occur in a window, display **hit rate = N/A**, never force 100%.
+4. Track **absolute miss/s** alongside miss rate.
+5. Distinguish Java L1, Redis L2, and source-of-truth fallback metrics.
+6. Correlate expirations with `TTL`, `INFO keyspace`, and key lifecycles.
+7. Correlate evictions with `maxmemory`, `maxmemory-policy`, `used_memory`, RSS, and errors.
+8. Distinguish `DEL`/`UNLINK`/overwrites from expiration and eviction.
+9. Never enable eviction on critical state without understanding key-loss consequences.
+10. Build alerts around **trends + p99/DB impact**, not blanket hit-rate thresholds.
+11. For Redis Cluster, collect per **primary** and compute **lookup-weighted** totals.
+12. Attach node, role, shard, environment, and process uptime; detect restarts, resets, and failovers.
+13. Account for replica reads if the application intentionally reads from replicas; define ratio scope clearly.
+14. Avoid per-key or per-user metric labels; use key templates, APIs, or tenant cohorts.
+15. Test load, TTL waves, eviction, and OOM **in a dedicated lab**, never inject faults in production.
+16. Measure before/after TTL/cache/prewarm changes under matching workloads and verify freshness.
+17. Never treat a "green" dashboard as proof of data safety; monitor RPO/RTO, backups, and replication separately.
 
-## 26. Câu hỏi tự kiểm tra
+## 26. Self-Test Questions
 
-1. `keyspace_hits` và `keyspace_misses` đo điều gì? Chúng có tương đương số HTTP request không?
-2. Vì sao không được lấy `keyspace_hits / (hits + misses)` suốt đời để phát hiện sự cố trong 5 phút gần đây?
-3. Từ 3.600 hit và 400 miss trong 60 giây, tính hit rate, miss rate và miss/s.
-4. Khi cả hit và miss delta đều bằng 0, nên hiển thị hit rate bao nhiêu?
-5. Nếu hits counter giảm sau khi failover, điều gì có thể đã xảy ra?
-6. `expired_keys` tăng khi đặt TTL hay khi key bị Redis loại do hết hạn?
-7. Lazy expiration và active expiration khác nhau như thế nào?
-8. `TTL` trả `-1` và `-2` có nghĩa gì?
-9. `INFO keyspace` `expires` khác `expired_keys` trong `INFO stats` ở đâu?
-10. Khi key có TTL bị evict trước deadline, có được tính hai lần vào expired và evicted không?
-11. `DEL`, `UNLINK` và `FLUSHDB` có làm tăng `evicted_keys` như cache pressure không?
-12. Khi dùng `noeviction`, vì sao Redis vẫn có thể trả OOM dù evicted/s = 0?
-13. Vì sao `maxmemory` không được xem là trần tuyệt đối của RSS/container?
-14. Tại sao hit rate 99% vẫn có thể khiến database quá tải?
-15. Khi Java có L1 cache, vì sao Redis L2 hit rate thấp có thể là bình thường?
-16. TTL jitter giúp giảm cache stampede trong hoàn cảnh nào và cần tránh vi phạm điều gì?
-17. Negative caching có lợi/hại ra sao với API tra cứu khóa học không tồn tại?
-18. Redis Cluster có nên lấy trung bình các tỷ lệ hit của từng primary để ra hit rate toàn cluster không?
-19. Với A 90k hit/10k miss, B 9,9k hit/100 miss, C 100 hit/0 miss, hit rate toàn cluster xấp xỉ bao nhiêu?
-20. Vì sao không nên cộng nguyên các counter của primary và replica rồi gọi đó là “số key nghiệp vụ đã hết hạn”?
-21. Phải đặt những nhãn nào để tránh nhầm counter khi Sentinel/Cluster failover?
-22. Prometheus `rate` giúp xử lý sự kiện reset counter thế nào, và đâu là giới hạn nếu thiếu số liệu trong khoảng restart?
-23. Nếu expired/s tăng nhưng database không tăng tải và p99 vẫn tốt, có nhất thiết là sự cố không?
-24. Nếu evicted/s tăng nhưng hit rate vẫn cao, cần kiểm tra thêm những tín hiệu nào?
-25. Một chương trình Java tính hit rate cần xử lý field missing, zero denominator và thay đổi node ra sao?
-26. Hãy đề xuất bốn panel dashboard và ba alert kết hợp hit/miss, TTL, eviction và chất lượng API.
+1. What do `keyspace_hits` and `keyspace_misses` measure? Are they equal to HTTP request counts?
+2. Why should you not use lifetime `keyspace_hits / (hits + misses)` to detect an incident in the last 5 minutes?
+3. Given 3,600 hits and 400 misses in 60 seconds, calculate hit rate, miss rate, and miss/s.
+4. When both hit and miss deltas equal 0, what should hit rate display?
+5. If the hits counter drops after a failover, what may have happened?
+6. Does `expired_keys` increment when a TTL is set or when Redis removes the key after expiration?
+7. How do lazy expiration and active expiration differ?
+8. What do `TTL` values `-1` and `-2` mean?
+9. How does `INFO keyspace` `expires` differ from `expired_keys` in `INFO stats`?
+10. When a key with a TTL is evicted before its deadline, is it counted twice in both expired and evicted?
+11. Do `DEL`, `UNLINK`, and `FLUSHDB` increment `evicted_keys` like memory pressure?
+12. Under `noeviction`, why can Redis return OOM even when `evicted/s = 0`?
+13. Why should `maxmemory` not be treated as a hard ceiling on RSS/container RAM?
+14. Why can a 99% hit rate still overload the backing database?
+15. When Java uses an L1 cache, why can a low Redis L2 hit rate be completely normal?
+16. Under what conditions does TTL jitter reduce cache stampedes, and what constraint must it respect?
+17. What are the pros and cons of negative caching for an API looking up nonexistent courses?
+18. In Redis Cluster, should you average each primary's hit ratio to get the cluster-wide hit rate?
+19. Given A with 90k hits/10k misses, B with 9.9k hits/100 misses, and C with 100 hits/0 misses, what is the approximate cluster-wide hit rate?
+20. Why should you not add primary and replica counters together and call them "unique business keys expired"?
+21. Which labels must be attached to avoid confusing counters during Sentinel/Cluster failovers?
+22. How does Prometheus `rate` handle counter resets, and what is its limitation if samples are missing during a restart?
+23. If `expired/s` rises while database load stays flat and p99 remains healthy, is it necessarily an incident?
+24. If `evicted/s` rises while hit rate remains high, what other signals should you check?
+25. How should a Java hit-rate program handle missing fields, zero denominators, and node changes?
+26. Propose four dashboard panels and three alerts combining hit/miss, TTL, eviction, and API quality.
 
-**Ghi nhớ:** bốn counter của Redis có ý nghĩa khác nhau: **`keyspace_hits`/`keyspace_misses`** mô tả kết quả tra cứu key được Redis thống kê; **`expired_keys`** đếm key bị loại bởi TTL; **`evicted_keys`** đếm key bị thu hồi do chính sách bộ nhớ. Để có hit rate và miss rate có ích, phải lấy **chênh lệch trong cửa sổ**, xử lý restart/reset và không chia cho 0. Khi tối ưu cache, đo cả **miss/s, DB fallback, Java L1, p99, freshness, `maxmemory` và RSS**. Trong Redis Cluster, quan sát từng node và tổng hợp **theo số lookup**, không trung bình tỷ lệ mù quáng. Dashboard tốt không chỉ nói Redis có bao nhiêu hit, mà giúp giải thích **vì sao request chậm, key biến mất và hệ thống còn chịu tải được hay không**.
+**Key Takeaway:** Four Redis counters carry distinct meanings: **`keyspace_hits`/`keyspace_misses`** capture Redis-tracked key lookup outcomes; **`expired_keys`** counts keys removed by TTL; **`evicted_keys`** counts keys reclaimed under memory policy. Meaningful hit and miss rates require **windowed deltas**, handling restarts/resets, and avoiding division by zero. When tuning caches, measure **miss/s, DB fallback, Java L1, p99, freshness, `maxmemory`, and RSS**. In Redis Cluster, inspect per node and aggregate **weighted by lookups** rather than blindly averaging percentages. A good dashboard does not merely show how many hits Redis got—it explains **why requests slowed down, why keys vanished, and whether the system can sustain the load**.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [INFO — mục stats, keyspace, memory và replication](https://redis.io/docs/latest/commands/info/).
-- [Redis key eviction — maxmemory và các eviction policy](https://redis.io/docs/latest/develop/reference/eviction/).
-- [EXPIRE — TTL và vòng đời key](https://redis.io/docs/latest/commands/expire/).
-- [TTL — giá trị TTL, -1 và -2](https://redis.io/docs/latest/commands/ttl/).
-- [Redis keyspace notifications — các loại sự kiện expired/evicted](https://redis.io/docs/latest/develop/pubsub/keyspace-notifications/).
-- [Redis latency optimization — điều tra latency, memory pressure](https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/latency/).
-- [Redis replication — cách Redis xử lý key expiration trên replica](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/).
-- [Redis Cluster specification — hash slot và shard](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/).
+- [INFO — stats, keyspace, memory, and replication sections](https://redis.io/docs/latest/commands/info/).
+- [Redis key eviction — `maxmemory` and eviction policies](https://redis.io/docs/latest/develop/reference/eviction/).
+- [EXPIRE — TTL and key lifecycle](https://redis.io/docs/latest/commands/expire/).
+- [TTL — return values, -1 and -2](https://redis.io/docs/latest/commands/ttl/).
+- [Redis keyspace notifications — expired/evicted event types](https://redis.io/docs/latest/develop/pubsub/keyspace-notifications/).
+- [Redis latency optimization — investigating latency and memory pressure](https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/latency/).
+- [Redis replication — how Redis handles key expiration on replicas](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/).
+- [Redis Cluster specification — hash slots and shards](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/).

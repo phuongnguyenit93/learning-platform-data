@@ -1,12 +1,12 @@
-# Query String, Simple Query String và xử lý cú pháp người dùng
+# Query String, Simple Query String, and User Syntax Handling
 
-**Chương:** Tìm kiếm toàn văn  
+**Chapter:** Full-Text Search  
 **Module:** DATABASE_ENGINE_SEARCH_ELASTICSEARCH  
-**Phạm vi:** Cho phép người dùng tìm kiếm bằng biểu thức có cú pháp; phân biệt `query_string` với `simple_query_string`; hiểu toán tử, dấu ngoặc, cụm từ, wildcard, fuzzy, range và escaping; giới hạn field được truy vấn; xử lý cú pháp sai và nguy cơ query tốn tài nguyên. Bài học kết nối analyzer, Query DSL, relevance scoring và cách tích hợp REST API/Java/Spring Data Elasticsearch.
+**Scope:** Allowing users to search using syntax-based expressions; distinguishing `query_string` from `simple_query_string`; understanding operators, parentheses, phrases, wildcards, fuzziness, ranges, and escaping; restricting queried fields; handling malformed syntax and expensive query risks. This lesson connects analyzers, Query DSL, relevance scoring, and REST API/Java/Spring Data Elasticsearch integration.
 
-## 1. Bài toán: người dùng muốn tìm kiếm linh hoạt hơn một ô nhập văn bản
+## 1. The Problem: Users Want More Flexibility Than a Plain Text Input
 
-Một cổng tài liệu kỹ thuật lưu hàng nghìn bài viết. Người dùng có thể chỉ nhập:
+A technical documentation portal stores thousands of articles. Users might enter simple or structured strings such as:
 
 - `elasticsearch java`
 - `"spring boot"`
@@ -14,72 +14,72 @@ Một cổng tài liệu kỹ thuật lưu hàng nghìn bài viết. Người d�
 - `(java OR kotlin) AND spring`
 - `title:elast* AND category:search`
 
-Các biểu thức này thể hiện những nhu cầu khác nhau: tìm nhiều từ, tìm đúng cụm từ, giới hạn field, kết hợp điều kiện, tìm tiền tố và loại trừ kết quả. Nếu ứng dụng chỉ gửi một chuỗi vào `match`, nó không tự hiểu toàn bộ cú pháp nâng cao đó.
+These expressions represent distinct needs: searching multiple words, exact phrases, field restrictions, combining conditions, prefix matching, and excluding results. If an application passes the raw string straight into `match`, it will not interpret all of that advanced syntax.
 
-Elasticsearch có hai query thường được dùng cho kiểu tìm kiếm này:
+Elasticsearch provides two queries commonly used for this search style:
 
-- **`query_string`**: phân tích chuỗi theo cú pháp Query String dựa trên Lucene; mạnh và linh hoạt, nhưng cú pháp sai có thể khiến toàn query thất bại.
-- **`simple_query_string`**: cung cấp một tập cú pháp đơn giản hơn; bỏ qua phần cú pháp không hợp lệ thay vì báo lỗi parse theo cách nghiêm ngặt như `query_string`.
+- **`query_string`**: parses the string using Lucene-based Query String syntax; powerful and flexible, though malformed syntax can cause the entire query to fail.
+- **`simple_query_string`**: provides a simpler syntax subset; ignores invalid syntax parts instead of failing strictly on parse errors like `query_string`.
 
-Lựa chọn query phải phù hợp với giao diện:
+Your query choice must fit the UI:
 
-| Loại giao diện | Hướng phù hợp |
+| UI Type | Suitable Approach |
 |---|---|
-| Ô tìm kiếm phổ thông, người dùng nhập văn bản tự nhiên | `match` hoặc `multi_match` |
-| Ô tìm kiếm có hỗ trợ một số toán tử cơ bản | `simple_query_string` với field allowlist và flags giới hạn |
-| Advanced search cho người dùng hiểu cú pháp Lucene | `query_string` với cú pháp được tài liệu hóa, validate và giới hạn |
-| Bộ lọc form như trạng thái, ngày, giá, tenant | Query DSL có cấu trúc: `term`, `terms`, `range`, `bool` |
+| General search box where users type natural language | `match` or `multi_match` |
+| Search box supporting a few basic operators | `simple_query_string` with a field allowlist and restricted `flags` |
+| Advanced search for users familiar with Lucene syntax | `query_string` with documented syntax, validation, and limits |
+| Form filters like status, date, price, tenant | Structured Query DSL: `term`, `terms`, `range`, `bool` |
 
-**Không nên mặc định biến mọi input của người dùng thành `query_string`.** Một truy vấn linh hoạt có thể giúp người dùng chuyên sâu, nhưng cũng mở ra khả năng nhập cú pháp sai, truy vấn field không mong muốn hoặc tạo query tốn tài nguyên.
+**Never turn every user input into `query_string` by default.** Flexible query syntax helps power users, but also introduces risks of syntax errors, querying unintended fields, or triggering expensive queries.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích `query_string` và `simple_query_string` khác nhau thế nào.
-- Đọc và viết biểu thức tìm kiếm có AND, OR, NOT, phrase, grouping, range, boost, wildcard và fuzzy.
-- Biết những toán tử nào được hỗ trợ bởi simple query syntax và cách giới hạn chúng bằng `flags`.
-- Escape ký tự đặc biệt ở đúng tầng JSON và query parser.
-- Giới hạn field, operator, wildcard, fuzzy và kích thước input.
-- Chọn `match`, `multi_match`, `term`, `range` hoặc `bool` khi query DSL cấu trúc an toàn và rõ nghĩa hơn.
-- Kiểm tra analyzer, lỗi parse và hiệu năng bằng `_analyze`, `_validate/query`, `_explain` và `profile`.
-- Thiết kế advanced search trong Java/Spring Data Elasticsearch mà không để người dùng tự điều khiển quyền truy cập.
+- Explain how `query_string` and `simple_query_string` differ.
+- Read and write search expressions with AND, OR, NOT, phrases, grouping, ranges, boosts, wildcards, and fuzziness.
+- Know which operators are supported by simple query syntax and how to restrict them with `flags`.
+- Escape special characters at both the JSON and query parser layers properly.
+- Restrict fields, operators, wildcards, fuzziness, and input sizes.
+- Choose `match`, `multi_match`, `term`, `range`, or `bool` when structured Query DSL is safer and clearer.
+- Inspect analyzers, parse errors, and performance using `_analyze`, `_validate/query`, `_explain`, and `profile`.
+- Design advanced search in Java/Spring Data Elasticsearch without letting users control access boundaries.
 
-## 2. Hai query cùng đọc chuỗi, nhưng có hợp đồng khác nhau
+## 2. Two Queries Reading Strings, with Different Contracts
 
-| Đặc điểm | `query_string` | `simple_query_string` |
+| Characteristic | `query_string` | `simple_query_string` |
 |---|---|---|
-| Bộ cú pháp | Rộng, theo Query String/Lucene syntax | Tập con đơn giản hơn |
-| Cú pháp không hợp lệ | Có thể trả lỗi parse và làm request thất bại | Bỏ qua phần cú pháp không hợp lệ theo cách parser hỗ trợ |
-| Field selector trong biểu thức | Hỗ trợ dạng `field:value` và nhóm field | Thường nên chỉ định field qua thuộc tính `fields`, không cho input điều khiển field |
-| Toán tử | AND, OR, NOT, dấu `+`, `-`, ngoặc, range, wildcard, fuzzy, regex và các dạng khác | Các toán tử đơn giản được bật qua `flags`, ví dụ `+`, `|`, `-`, phrase, prefix, fuzzy và grouping |
-| Mức linh hoạt | Cao | Có kiểm soát hơn |
-| Xử lý lỗi cú pháp | Nghiêm ngặt | Khoan dung hơn |
-| Use case | Advanced search với người dùng hiểu cú pháp | Search box có một tập toán tử được hỗ trợ |
+| Syntax set | Broad, following Query String / Lucene syntax | Simpler subset |
+| Invalid syntax | Can return a parse error and fail the request | Ignores invalid syntax portions as supported by the parser |
+| Field selector in expression | Supports `field:value` and field groups | Should usually specify fields via the `fields` property, not letting input select fields |
+| Operators | AND, OR, NOT, `+`, `-`, parentheses, range, wildcard, fuzzy, regex, and others | Simple operators enabled via `flags`, e.g., `+`, `|`, `-`, phrase, prefix, fuzzy, and grouping |
+| Flexibility | High | More controlled |
+| Syntax error handling | Strict | Forgiving |
+| Use case | Advanced search for syntax-aware users | Search boxes with a small supported operator set |
 
-**"Khoan dung" không đồng nghĩa "an toàn tuyệt đối".** `simple_query_string` vẫn có thể tạo wildcard/fuzzy query hoặc truy vấn trên nhiều field; cần kiểm soát fields, flags, độ dài và chi phí.
+**"Forgiving" does not mean "completely safe".** `simple_query_string` can still build wildcard/fuzzy queries or search across many fields; you still need to control fields, flags, length, and cost.
 
-### Sơ đồ chọn query
+### Query Selection Flow
 
 ~~~mermaid
 flowchart TD
-    A["Nhận input tìm kiếm"] --> B{"Người dùng cần cú pháp nâng cao?"}
-    B -- "Không" --> C["match / multi_match"]
-    B -- "Một số toán tử đơn giản" --> D["simple_query_string"]
-    B -- "Cú pháp Lucene đầy đủ" --> E["query_string"]
-    C --> F["Fields và filters do server kiểm soát"]
-    D --> G["Whitelist fields + flags + giới hạn input"]
-    E --> H["Validate cú pháp + whitelist + giới hạn chi phí"]
-    F --> I["Query DSL và thực thi"]
+    A["Receive search input"] --> B{"Do users need advanced syntax?"}
+    B -- "No" --> C["match / multi_match"]
+    B -- "Some simple operators" --> D["simple_query_string"]
+    B -- "Full Lucene syntax" --> E["query_string"]
+    C --> F["Server-controlled fields and filters"]
+    D --> G["Whitelist fields + flags + input limits"]
+    E --> H["Validate syntax + whitelist + cost limits"]
+    F --> I["Query DSL and execution"]
     G --> I
     H --> I
 ~~~
 
-## 3. Mapping và analyzer quyết định cách chuỗi được hiểu
+## 3. Mapping and Analyzers Determine How Strings Are Interpreted
 
-Query String parser không thay thế mapping. Sau khi parse biểu thức, Elasticsearch vẫn phải phân tích giá trị theo field và analyzer thích hợp.
+The Query String parser does not replace mappings. After parsing the expression, Elasticsearch still analyzes values using the appropriate field and analyzer.
 
-Ví dụ mapping:
+Example mapping:
 
 ~~~http
 PUT /fulltext-query-lab
@@ -129,16 +129,16 @@ PUT /fulltext-query-lab
 }
 ~~~
 
-Ở đây:
+Here:
 
-- `title` và `body` là `text`, phù hợp full-text query và analyzer.
-- `title.raw` là multi-field `keyword`, dùng cho exact match/sort nếu cần.
-- `category`, `status` là keyword để lọc theo giá trị chính xác.
-- `published_at` là date, `price_cents` là số.
+- `title` and `body` are `text`, suitable for full-text queries and analyzers.
+- `title.raw` is a `keyword` multi-field for exact matching/sorting if needed.
+- `category` and `status` are `keyword` for exact value filtering.
+- `published_at` is `date`, and `price_cents` is numeric.
 
-Ví dụ `query_string` có thể tìm `title:elasticsearch`, nhưng từ `elasticsearch` vẫn được phân tích theo cấu hình của field `title`. Query trên `status:published` được xử lý theo mapping keyword.
+For example, `query_string` can search `title:elasticsearch`, where `elasticsearch` is still analyzed per `title`'s configuration. A query on `status:published` is processed according to the keyword mapping.
 
-Kiểm tra analyzer:
+Inspect the analyzer:
 
 ~~~http
 POST /fulltext-query-lab/_analyze
@@ -148,129 +148,129 @@ POST /fulltext-query-lab/_analyze
 }
 ~~~
 
-Đầu ra của analyzer quyết định term nào có thể khớp. Nếu analyzer lowercase, query term được xử lý phù hợp với cấu hình field; nếu mapping đổi, cùng một biểu thức có thể cho kết quả khác.
+The analyzer's output determines which terms can match. If the analyzer lowercases, query terms are processed consistently with the field config; if the mapping changes, the same expression can yield different results.
 
-## 4. Cú pháp thường gặp của `query_string`
+## 4. Common `query_string` Syntax
 
-Query String syntax là một ngôn ngữ biểu thức. Cần hiểu mỗi ký hiệu có nghĩa gì trước khi cho phép người dùng nhập.
+Query String syntax is an expression language. You should understand what every symbol means before allowing users to enter it.
 
-### 4.1. Toán tử AND, OR và NOT
+### 4.1. AND, OR, and NOT Operators
 
-| Cú pháp | Ý nghĩa | Ví dụ |
+| Syntax | Meaning | Example |
 |---|---|---|
-| `AND` | Cả hai vế phải khớp | `java AND spring` |
-| `OR` | Một trong hai vế khớp | `java OR kotlin` |
-| `NOT` | Loại trừ vế sau | `java NOT legacy` |
-| `+` | Term/vế sau là bắt buộc | `+java +spring` |
-| `-` | Term/vế sau bị loại trừ | `java -legacy` |
-| `&&` | Dạng AND khác | `java && spring` |
-| `||` | Dạng OR khác | `java || kotlin` |
+| `AND` | Both sides must match | `java AND spring` |
+| `OR` | Either side matches | `java OR kotlin` |
+| `NOT` | Excludes the following term/clause | `java NOT legacy` |
+| `+` | Following term/clause is required | `+java +spring` |
+| `-` | Following term/clause is excluded | `java -legacy` |
+| `&&` | Alternate AND form | `java && spring` |
+| `||` | Alternate OR form | `java || kotlin` |
 
-Ví dụ:
+Examples:
 
 ~~~text
 java AND spring
 ~~~
 
-Tìm document chứa cả hai khái niệm theo analyzer của field được truy vấn.
+Finds documents containing both concepts according to the queried field's analyzer.
 
 ~~~text
 java OR kotlin
 ~~~
 
-Tìm document chứa ít nhất một trong hai.
+Finds documents containing at least one of the two.
 
 ~~~text
 +java -legacy
 ~~~
 
-Yêu cầu term `java` và loại document khớp `legacy`.
+Requires the term `java` and excludes documents matching `legacy`.
 
-**Lưu ý về độ ưu tiên:** Khi biểu thức có nhiều toán tử, hãy dùng ngoặc để thể hiện ý định rõ ràng thay vì dựa vào quy tắc ưu tiên mà người dùng có thể không nhớ.
+**Precedence note:** When an expression has multiple operators, use parentheses to express intent clearly instead of relying on precedence rules users might forget.
 
-### 4.2. Nhóm điều kiện bằng ngoặc
+### 4.2. Grouping Conditions with Parentheses
 
 ~~~text
 (java OR kotlin) AND spring
 ~~~
 
-Tìm tài liệu có `spring` và có ít nhất một trong `java` hoặc `kotlin`.
+Finds documents with `spring` and at least one of `java` or `kotlin`.
 
-Có thể giới hạn field:
+You can scope to a field:
 
 ~~~text
 title:(java OR kotlin) AND body:spring
 ~~~
 
-Vế đầu tìm trong title; vế sau tìm trong body. Field selector cần nằm trong danh sách field được ứng dụng cho phép. Không nên để người dùng tự truy vấn các field nội bộ hoặc nhạy cảm.
+The first clause searches `title`; the second searches `body`. Field selectors must stay within the application's allowed field list. Never let users arbitrarily query internal or sensitive fields.
 
-### 4.3. Tìm cụm từ chính xác theo vị trí
+### 4.3. Positional Exact Phrase Search
 
 ~~~text
 "spring boot"
 ~~~
 
-Dấu ngoặc kép yêu cầu phrase query trên token stream sau analyzer. Đây không phải so sánh nguyên chuỗi JSON từng byte; analyzer vẫn có thể lowercase, bỏ stop word hoặc biến đổi token.
+Double quotes request a phrase query over the post-analyzer token stream. This is not a byte-for-byte comparison against raw JSON strings; the analyzer may still lowercase, drop stopwords, or transform tokens.
 
-Có thể cho phép một khoảng cách vị trí:
+You can allow positional slack:
 
 ~~~text
 "spring boot"~2
 ~~~
 
-Đây là phrase slop, cho phép các token nằm gần nhau trong phạm vi phù hợp. Nó không có nghĩa chuỗi ký tự phải cách nhau đúng hai dấu cách.
+This is phrase slop, allowing tokens to sit near each other within an appropriate range. It does not mean the raw characters are separated by literally two spaces.
 
-### 4.4. Wildcard và prefix
+### 4.4. Wildcards and Prefixes
 
 ~~~text
 elast*
 ~~~
 
-Khớp các term có tiền tố `elast`, chẳng hạn `elasticsearch` nếu term đã index phù hợp.
+Matches terms with the prefix `elast`, such as `elasticsearch` if indexed terms match.
 
 ~~~text
 te?t
 ~~~
 
-Ký tự `?` đại diện một ký tự trong term theo wildcard syntax.
+The `?` character represents a single character within a term under wildcard syntax.
 
-Wildcard query có thể tốn tài nguyên, đặc biệt khi:
+Wildcard queries can be expensive, especially when:
 
-- Dùng wildcard ở đầu term như `*search`.
-- Field có cardinality cao hoặc có rất nhiều term.
-- Query mở rộng trên nhiều field.
-- Người dùng gửi nhiều wildcard trong cùng biểu thức.
+- Using leading wildcards such as `*search`.
+- The field has high cardinality or very many terms.
+- The query expands across many fields.
+- Users submit multiple wildcards in the same expression.
 
-Không bật leading wildcard cho ô tìm kiếm phổ thông nếu không có nhu cầu rõ ràng. Có thể đặt `allow_leading_wildcard: false` trong `query_string`.
+Do not enable leading wildcards in general search boxes without a clear need. You can set `allow_leading_wildcard: false` in `query_string`.
 
-### 4.5. Fuzzy query
+### 4.5. Fuzzy Queries
 
 ~~~text
 elastisearch~1
 ~~~
 
-Tìm term gần giống `elastisearch` với mức sai khác cho phép. Fuzzy thường hữu ích cho lỗi gõ, nhưng có thể mở rộng thành nhiều term và tăng chi phí. Không xem fuzzy là giải pháp sửa lỗi chính tả hoàn chỉnh cho tiếng Việt.
+Searches for terms close to `elastisearch` within an allowed edit distance. Fuzziness often helps with typos, but can expand into many terms and increase cost. Do not treat fuzziness as a complete spelling correction solution for Vietnamese.
 
-Các tham số như `fuzziness`, `fuzzy_prefix_length` và `fuzzy_max_expansions` cần được giới hạn phù hợp khi dùng Query String API.
+Parameters such as `fuzziness`, `fuzzy_prefix_length`, and `fuzzy_max_expansions` must be bounded appropriately when using the Query String API.
 
-### 4.6. Range query
+### 4.6. Range Queries
 
-Query String hỗ trợ range theo cú pháp:
+Query String supports ranges with the following syntax:
 
-| Cú pháp | Ý nghĩa |
+| Syntax | Meaning |
 |---|---|
-| `price_cents:[100000 TO 500000]` | Hai biên bao gồm |
-| `price_cents:{100000 TO 500000}` | Hai biên không bao gồm |
-| `price_cents:[100000 TO 500000}` | Bao gồm biên dưới, loại biên trên |
-| `published_at:[2026-01-01 TO 2026-12-31]` | Khoảng ngày theo mapping date |
+| `price_cents:[100000 TO 500000]` | Both bounds inclusive |
+| `price_cents:{100000 TO 500000}` | Both bounds exclusive |
+| `price_cents:[100000 TO 500000}` | Lower bound inclusive, upper bound exclusive |
+| `published_at:[2026-01-01 TO 2026-12-31]` | Date range per date mapping |
 
-Ví dụ:
+Example:
 
 ~~~text
 price_cents:[100000 TO 500000] AND status:published
 ~~~
 
-Với form lọc giá/ngày do ứng dụng tạo, thường nên dùng Query DSL `range` thay vì bắt người dùng viết range trong chuỗi:
+For application-generated price/date filter forms, prefer Query DSL `range` instead of forcing users to write range syntax inside a string:
 
 ~~~http
 GET /fulltext-query-lab/_search
@@ -286,55 +286,55 @@ GET /fulltext-query-lab/_search
 }
 ~~~
 
-DSL rõ kiểu dữ liệu hơn và tránh lỗi parse ngày/số từ biểu thức tự do.
+DSL has stronger type clarity and avoids date/number parsing errors from free-form expressions.
 
-### 4.7. Boost term và phrase proximity
+### 4.7. Term Boosting and Phrase Proximity
 
 ~~~text
 title:elasticsearch^3
 ~~~
 
-Boost tăng trọng số của nhánh `title:elasticsearch` so với nhánh không được boost, nhưng không phải bảo đảm document đứng đầu tuyệt đối.
+Boosting increases the weight of the `title:elasticsearch` branch relative to unboosted branches, though it does not guarantee a document ranks strictly at the top.
 
 ~~~text
 "distributed search"~3
 ~~~
 
-Cho phép phrase match có slop. Giá trị slop càng lớn có thể mở rộng nhiều kết quả hơn và làm tăng chi phí.
+Allows a phrase match with slop. Higher slop can expand more results and affect performance.
 
 ### 4.8. Regex
 
-Query String có hỗ trợ regex term theo cú pháp dấu gạch chéo:
+Query String supports regex term matching using slash delimiters:
 
 ~~~text
 title:/elastic.*/
 ~~~
 
-Regex trên term dictionary có thể rất tốn tài nguyên, đặc biệt với biểu thức phức tạp hoặc có thể mở rộng tới nhiều term. Không nên cung cấp regex tùy ý cho người dùng phổ thông. Nếu cần, chỉ cho phép tập pattern được kiểm soát và đánh giá trên staging.
+Regex over the term dictionary can be very expensive, particularly with complex patterns or patterns expanding to many terms. Do not expose arbitrary regex to general users. If needed, allow only controlled patterns evaluated in staging.
 
-## 5. Escape ký tự đặc biệt đúng cách
+## 5. Properly Escaping Special Characters
 
-Query String parser dành một số ký tự cho cú pháp. Khi muốn tìm chính ký tự đó, cần escape ở **tầng query parser**.
+The Query String parser reserves several characters for syntax. When searching for those literal characters, escape them at the **query parser layer**.
 
-Các ký tự đặc biệt thường gặp:
+Common reserved characters:
 
 ~~~text
 + - = && || > < ! ( ) { } [ ] ^ " ~ * ? : \ /
 ~~~
 
-Ví dụ muốn tìm mã có dấu cộng:
+For example, searching for a term with plus signs:
 
 ~~~text
 C\+\+
 ~~~
 
-Muốn tìm chuỗi chứa dấu hai chấm:
+Searching for a string containing a colon:
 
 ~~~text
 sku\:SKU-001
 ~~~
 
-Khi biểu thức nằm trong JSON, dấu backslash lại là ký tự escape của JSON. Do đó JSON body phải chứa **hai backslash** để Query String parser nhận được một backslash:
+When the expression sits inside JSON, backslash is also the JSON escape character. Therefore, the JSON payload must contain **two backslashes** so the Query String parser receives one backslash:
 
 ~~~http
 GET /fulltext-query-lab/_search
@@ -348,31 +348,31 @@ GET /fulltext-query-lab/_search
 }
 ~~~
 
-Đây là hai lớp escape:
+There are two escaping layers:
 
-1. JSON parser biến hai dấu gạch chéo ngược trong chuỗi JSON thành một dấu gạch chéo ngược.
-2. Query String parser dùng dấu gạch chéo ngược đó để escape dấu `+`.
+1. The JSON parser turns two backslashes in the JSON string into one backslash.
+2. The Query String parser uses that backslash to escape the `+` sign.
 
-Nếu ứng dụng serialize JSON bằng thư viện, hãy truyền **chuỗi biểu thức đã escape cho Query String parser** vào object rồi để JSON serializer xử lý lớp JSON. Không tự nối chuỗi JSON thủ công.
+If your application serializes JSON via a library, pass the **expression string already escaped for the Query String parser** into the object and let the JSON serializer handle the JSON layer. Never concatenate JSON strings manually.
 
-### 5.1. Escape không phải là cách duy nhất để xử lý mã định danh
+### 5.1. Escaping Is Not the Only Way to Handle Identifiers
 
-Nếu người dùng cần tìm `C++`, `node.js`, `SKU:001`, email hoặc URL, hãy cân nhắc field keyword riêng và `term` query. Dùng Query String để tìm mọi ký tự đặc biệt thường phức tạp hơn một field chuyên biệt.
+If users need to search for `C++`, `node.js`, `SKU:001`, emails, or URLs, consider a dedicated `keyword` field and a `term` query. Using Query String to match every special character is usually more fragile than a dedicated field.
 
-### 5.2. Không được nhầm JSON injection với query syntax injection
+### 5.2. Do Not Confuse JSON Injection with Query Syntax Injection
 
-JSON serializer bảo vệ cấu trúc JSON, nhưng **không làm mất ý nghĩa cú pháp Lucene** của chuỗi. Ví dụ input `foo OR status:private` vẫn có thể được parser hiểu thành biểu thức nếu đưa nguyên văn vào `query_string`.
+A JSON serializer protects the JSON structure, **but does not strip Lucene syntax meaning** from the string. For instance, input like `foo OR status:private` can still be parsed as an expression if passed verbatim into `query_string`.
 
-Vì vậy:
+Therefore:
 
-- Serialize JSON đúng cách để tránh hỏng payload.
-- Chọn query type phù hợp để tránh cho input văn bản thường điều khiển cấu trúc query.
-- Giới hạn fields và toán tử.
-- Nếu chỉ cần tìm từ người dùng nhập, dùng `match`/`multi_match`.
+- Serialize JSON properly to avoid broken payloads.
+- Choose the appropriate query type so plain text input cannot alter query structure.
+- Restrict fields and operators.
+- If you only need to search user-entered words, use `match`/`multi_match`.
 
-## 6. `query_string`: cấu hình và ví dụ thực tế
+## 6. `query_string`: Configuration and Practical Examples
 
-### 6.1. Truy vấn trên danh sách field được chỉ định
+### 6.1. Querying Across a Specified Field List
 
 ~~~http
 GET /fulltext-query-lab/_search
@@ -393,17 +393,17 @@ GET /fulltext-query-lab/_search
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-- `query`: biểu thức Query String người dùng/ứng dụng đã xác thực và kiểm tra.
-- `fields`: field được phép tìm; `title^3` được boost.
-- `default_operator`: toán tử mặc định giữa các term không có toán tử tường minh. Giá trị mặc định thường là OR; ở đây khai báo rõ để dễ đọc.
-- `allow_leading_wildcard: false`: chặn wildcard bắt đầu bằng `*` hoặc `?`.
-- `lenient: false`: không bỏ qua một số lỗi parse/format; lỗi dữ liệu cần được phát hiện.
+- `query`: validated and checked Query String expression from user/application.
+- `fields`: allowed fields to search; `title^3` is boosted.
+- `default_operator`: default operator between terms lacking an explicit operator. The default is usually OR; here it is stated explicitly for clarity.
+- `allow_leading_wildcard: false`: blocks wildcards starting with `*` or `?`.
+- `lenient: false`: does not ignore parse/format errors; data errors should surface.
 
-Vì biểu thức đã dùng AND/OR tường minh, `default_operator` không thay thế ý nghĩa các toán tử đó.
+Since the expression already uses explicit AND/OR, `default_operator` does not override those explicit operators.
 
-### 6.2. Field selector trong biểu thức
+### 6.2. Field Selectors in Expressions
 
 ~~~http
 GET /fulltext-query-lab/_search
@@ -417,26 +417,26 @@ GET /fulltext-query-lab/_search
 }
 ~~~
 
-Field selector `title:` và `status:` trong biểu thức cần được giới hạn bởi `fields` và mapping. Không cho phép người dùng tự do truy cập field nhạy cảm như `internal_notes`, `tenant_secret`, hoặc field metadata không dành cho tìm kiếm.
+Field selectors `title:` and `status:` in the expression should be constrained by `fields` and the mapping. Do not allow users to freely query sensitive fields like `internal_notes`, `tenant_secret`, or non-searchable metadata fields.
 
-Nếu advanced search cần trường lọc riêng, cân nhắc xây UI filter thành DSL có cấu trúc thay vì yêu cầu người dùng gõ `status:published`.
+If advanced search needs dedicated filter fields, consider turning UI filters into structured DSL rather than requiring users to type `status:published`.
 
-### 6.3. `default_field` và `fields`
+### 6.3. `default_field` and `fields`
 
-Nếu không chỉ định `fields`, `query_string` dùng cấu hình `index.query.default_field`; giá trị mặc định trong nhiều cấu hình là wildcard `*`. Điều này có thể khiến một biểu thức được mở rộng trên nhiều field hơn ứng dụng dự định.
+If `fields` is omitted, `query_string` uses the `index.query.default_field` setting; in many configurations its default is the wildcard `*`. This can cause an expression to expand over far more fields than the application intended.
 
-Best practice:
+Best practices:
 
-- Chỉ định `fields` rõ ràng cho search endpoint.
-- Đặt boost theo mục tiêu relevance, ví dụ title cao hơn body.
-- Tránh wildcard field expansion trên index có nhiều field.
-- Không dùng field động do client gửi nếu chưa kiểm tra allowlist.
+- Specify `fields` explicitly on search endpoints.
+- Set boosts based on relevance goals, e.g., title higher than body.
+- Avoid wildcard field expansion on indexes with many fields.
+- Never accept dynamic client-supplied fields without allowlist validation.
 
-### 6.4. Analyzer và query parser
+### 6.4. Analyzers and the Query Parser
 
-`query_string` có thể nhận `analyzer` để chỉ định analyzer phân tích chuỗi truy vấn. Nếu không ghi, Elasticsearch dùng analyzer phù hợp theo cấu hình field/default field. Cần kiểm tra mapping thực tế để không tạo bất đối xứng giữa index-time và search-time.
+`query_string` accepts `analyzer` to specify the analyzer applied to the query string. If omitted, Elasticsearch uses the appropriate analyzer from the field/default-field config. Inspect actual mappings to avoid index-time vs. search-time mismatches.
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /fulltext-query-lab/_search
@@ -452,11 +452,11 @@ GET /fulltext-query-lab/_search
 }
 ~~~
 
-`phrase_slop` cho phép một mức sai khác vị trí trong phrase. Chỉ đặt nếu sản phẩm cần; slop lớn có thể mở rộng kết quả và ảnh hưởng hiệu năng.
+`phrase_slop` allows a positional offset within phrases. Only set it if product requirements demand it; large slop can broaden results and hurt performance.
 
 ### 6.5. `minimum_should_match`
 
-Với query nhiều term theo OR, có thể yêu cầu một tỷ lệ/số lượng clause phải khớp:
+For multi-term queries with OR, you can require a minimum count or ratio of clauses to match:
 
 ~~~http
 GET /fulltext-query-lab/_search
@@ -472,52 +472,52 @@ GET /fulltext-query-lab/_search
 }
 ~~~
 
-Ví dụ yêu cầu tối thiểu hai phần trong các term/clause được sinh phải khớp. Ngữ nghĩa chính xác phụ thuộc cách parser tạo clause và cấu trúc biểu thức; nếu cần logic bắt buộc chính xác cho form, hãy tạo `bool` query thay vì dựa vào một biểu thức tự do.
+This example requires at least two of the generated terms/clauses to match. Exact semantics depend on how the parser builds clauses and the expression structure; when exact mandatory logic is needed for forms, build a `bool` query rather than relying on a free-form expression.
 
-### 6.6. `lenient` không phải chế độ "sửa mọi lỗi"
+### 6.6. `lenient` Is Not an "Ignore All Errors" Mode
 
-`lenient: true` có thể bỏ qua một số lỗi chuyển đổi kiểu dữ liệu, ví dụ query value không parse được cho field số/ngày. Nó không làm cho mọi cú pháp Lucene sai trở nên hợp lệ và cũng có thể che giấu lỗi mapping hoặc input mà ứng dụng nên báo cho người dùng.
+`lenient: true` can ignore certain data-type conversion errors, such as an unparseable query value against a numeric/date field. It does not make arbitrary invalid Lucene syntax valid and can also mask mapping or input errors that the application should report to users.
 
-Giữ `lenient: false` khi cần phát hiện vấn đề rõ ràng; nếu bật lenient, phải có lý do, log và kiểm thử.
+Keep `lenient: false` when issues must be detected clearly; if enabling lenient, have a clear rationale, logging, and tests.
 
-## 7. `simple_query_string`: tập cú pháp đơn giản hơn
+## 7. `simple_query_string`: A Simpler Syntax Subset
 
-### 7.1. Các toán tử cơ bản
+### 7.1. Basic Operators
 
-Simple Query String hỗ trợ một tập toán tử đơn giản. Các toán tử thường dùng:
+Simple Query String supports a simpler operator set. Common operators:
 
-| Ký hiệu | Ý nghĩa |
+| Symbol | Meaning |
 |---|---|
-| `+` | AND / term bắt buộc |
+| `+` | AND / required term |
 | `|` | OR |
-| `-` | NOT / loại trừ term |
-| `"` | Cụm từ |
-| `*` | Prefix wildcard ở cuối term |
-| `~N` | Fuzzy term hoặc phrase proximity |
-| `()` | Nhóm biểu thức |
-| Backslash (dấu gạch chéo ngược) | Escape ký tự đặc biệt |
+| `-` | NOT / exclude term |
+| `"` | Phrase |
+| `*` | Prefix wildcard at the end of a term |
+| `~N` | Fuzzy term or phrase proximity |
+| `()` | Expression grouping |
+| Backslash (`\`) | Escape special characters |
 
-Ví dụ:
+Examples:
 
 ~~~text
 java +spring -legacy
 ~~~
 
-Yêu cầu `spring`, tìm `java` theo logic biểu thức và loại `legacy` theo toán tử được bật. Khi thiết kế search box, hãy ghi rõ trong hướng dẫn người dùng ý nghĩa chính xác của `+`, `|` và `-`.
+Requires `spring`, searches `java` per expression logic, and excludes `legacy` per enabled operators. When designing a search box, document clearly in user help what `+`, `|`, and `-` mean.
 
 ~~~text
 "spring boot" | "quarkus"
 ~~~
 
-Tìm một trong hai cụm từ.
+Matches either phrase.
 
 ~~~text
 (java | kotlin) + backend
 ~~~
 
-Tìm backend và ít nhất một trong hai term java/kotlin.
+Matches `backend` and at least one of `java` or `kotlin`.
 
-### 7.2. Ví dụ REST API
+### 7.2. REST API Example
 
 ~~~http
 GET /fulltext-query-lab/_search
@@ -533,22 +533,22 @@ GET /fulltext-query-lab/_search
 }
 ~~~
 
-Trong ví dụ, `fields` xác định phạm vi tìm kiếm; `flags` giới hạn những toán tử được phép dùng. Danh sách flags cần đối chiếu theo phiên bản Elasticsearch và tính năng cụ thể; không bật `ALL` chỉ vì tiện nếu UI chỉ cần một tập toán tử nhỏ.
+In this example, `fields` defines the search scope; `flags` restricts which operators are enabled. Verify flag names against your Elasticsearch version and specific features; do not enable `ALL` purely for convenience if the UI only needs a small operator set.
 
-### 7.3. `flags` giúp giới hạn ngôn ngữ biểu thức
+### 7.3. `flags` Constrains the Expression Language
 
-`simple_query_string` có thuộc tính `flags` để chọn toán tử được bật. Một số flags có tên như:
+`simple_query_string` has a `flags` property to select enabled operators. Common flag names include:
 
-- `AND`, `OR`, `NOT`: các phép logic.
+- `AND`, `OR`, `NOT`: logical operators.
 - `PREFIX`: prefix wildcard.
-- `PHRASE`: phrase.
-- `PRECEDENCE`: grouping bằng ngoặc.
-- `ESCAPE`: escape ký tự đặc biệt.
-- `FUZZY`, `NEAR`: fuzzy và phrase proximity.
+- `PHRASE`: phrases.
+- `PRECEDENCE`: grouping with parentheses.
+- `ESCAPE`: escaping special characters.
+- `FUZZY`, `NEAR`: fuzziness and phrase proximity.
 
-Chỉ bật những toán tử mà giao diện thực sự hỗ trợ. Khi flags bị giới hạn, người dùng có thể nhập ký hiệu không được hỗ trợ; parser không nhất thiết báo lỗi giống `query_string`. Cần mô tả hành vi đó trong UI và test trường hợp đầu vào.
+Enable only operators the UI actually supports. When flags are restricted, users might still type unsupported symbols; the parser does not necessarily throw errors like `query_string`. Document this behavior in the UI and test edge-case inputs.
 
-### 7.4. Default operator và minimum_should_match
+### 7.4. Default Operator and minimum_should_match
 
 ~~~http
 GET /fulltext-query-lab/_search
@@ -564,30 +564,30 @@ GET /fulltext-query-lab/_search
 }
 ~~~
 
-`default_operator: "and"` yêu cầu các term mặc định kết hợp theo AND. Khi đã dùng AND, `minimum_should_match` không phải cách thay thế để nới điều kiện; hãy hiểu cấu trúc query được tạo và kiểm tra bằng validate/explain. Trong UI, thường chọn một chính sách rõ ràng (OR hoặc AND) để người dùng dự đoán kết quả.
+`default_operator: "and"` requires terms to combine with AND by default. When AND is already used, `minimum_should_match` is not a substitute for relaxing the condition; inspect the generated query structure using validate/explain. In UIs, typically pick one clear policy (OR or AND) so users can predict results.
 
-### 7.5. Cú pháp không hợp lệ
+### 7.5. Invalid Syntax
 
-`simple_query_string` được thiết kế để không thất bại chỉ vì một phần cú pháp sai; parser có thể bỏ qua phần không hợp lệ và tiếp tục phần còn lại. Điều này hữu ích cho search box, nhưng có rủi ro: người dùng tưởng toàn bộ điều kiện được áp dụng trong khi một phần đã bị bỏ qua.
+`simple_query_string` is designed not to fail merely because part of the syntax is invalid; the parser can ignore invalid parts and continue with the remainder. This helps public search boxes, but carries a risk: users may think their whole condition was applied when part of it was silently dropped.
 
-Vì vậy:
+Therefore:
 
-- Có thể hiển thị gợi ý cú pháp và ví dụ.
-- Nên ghi nhận input đã được chuẩn hóa/kiểm tra mà không log dữ liệu nhạy cảm.
-- Nếu một filter bắt buộc cho bảo mật/nghiệp vụ, xây filter đó bằng Query DSL riêng, **không đặt trong chuỗi người dùng**.
-- Với advanced search cần báo lỗi chính xác cho người dùng, có thể validate biểu thức và trả thông báo phù hợp.
+- Display syntax hints and examples.
+- Record normalized/validated inputs without logging sensitive data.
+- If a filter is mandatory for security or business rules, build it as a separate Query DSL filter, **never inside the user's string**.
+- For advanced search that needs to report exact syntax errors to users, validate the expression and return appropriate error messages.
 
-## 8. Chọn giữa Query String và Query DSL có cấu trúc
+## 8. Choosing Between Query String and Structured Query DSL
 
-Query String tiện cho người dùng nhập biểu thức, nhưng không phải mọi filter nên được viết trong một chuỗi.
+Query String is convenient for user-entered expressions, yet not every filter belongs inside a single string.
 
-### 8.1. Cùng một yêu cầu bằng Query String
+### 8.1. Same Requirement via Query String
 
 ~~~text
 title:(elasticsearch OR lucene) AND status:published AND price_cents:[100000 TO 500000]
 ~~~
 
-### 8.2. Cùng yêu cầu bằng Query DSL
+### 8.2. Same Requirement via Query DSL
 
 ~~~http
 GET /fulltext-query-lab/_search
@@ -622,14 +622,14 @@ GET /fulltext-query-lab/_search
 }
 ~~~
 
-Đây thường là thiết kế tốt hơn cho sản phẩm:
+This is generally the better design for products:
 
-- Người dùng điều khiển phần văn bản tự do.
-- Ứng dụng kiểm soát trạng thái, quyền truy cập, ngày, giá và tenant bằng các clause riêng.
-- Không cho chuỗi query sửa hoặc loại bỏ filter bảo mật.
-- Có thể đo/boost phần full-text độc lập với filter.
+- Users control only the free-text portion.
+- The application controls status, access permissions, dates, prices, and tenant via separate clauses.
+- User query strings cannot alter or bypass security filters.
+- Full-text scoring/boosting can be tuned independently of filters.
 
-### 8.3. Dùng `simple_query_string` cho phần văn bản
+### 8.3. Using `simple_query_string` for the Text Portion
 
 ~~~http
 GET /fulltext-query-lab/_search
@@ -658,25 +658,25 @@ GET /fulltext-query-lab/_search
 }
 ~~~
 
-Trong ví dụ, filter `status=published` do server tạo và không thể bị chuỗi query người dùng loại bỏ bằng `-status:published`.
+In this example, the `status=published` filter is server-generated and cannot be overridden by user input such as `-status:published`.
 
-## 9. Analyzer, phrase query và field multi-field
+## 9. Analyzers, Phrase Queries, and Multi-Fields
 
-### 9.1. Phrase query vẫn dùng analyzer
+### 9.1. Phrase Queries Still Use Analyzers
 
-Biểu thức:
+The expression:
 
 ~~~text
 title:"spring boot"
 ~~~
 
-Yêu cầu phrase theo token stream của field. Nếu analyzer lowercase và chuẩn hóa, cụm từ được phân tích tương ứng. Nếu analyzer loại stop word hoặc sinh synonym, vị trí token có thể ảnh hưởng phrase matching.
+requests a phrase over the field's token stream. If the analyzer lowercases and normalizes, the phrase is analyzed accordingly. If the analyzer removes stopwords or generates synonyms, token positions can affect phrase matching.
 
-Không hiểu phrase query là so sánh nguyên chuỗi ký tự. Nếu cần exact title, dùng `title.raw` (keyword) và term-level query phù hợp.
+Do not treat phrase queries as raw character-string comparisons. If an exact title match is needed, use `title.raw` (`keyword`) with an appropriate term-level query.
 
-### 9.2. Quoted field suffix
+### 9.2. Quoted Field Suffix
 
-Trong một số thiết kế multi-field, `quote_field_suffix` có thể chỉ định hậu tố field được dùng cho cụm từ đặt trong dấu ngoặc kép. Ví dụ field `title` có subfield `title.exact`; có thể cấu hình quoted search hướng đến field đó khi mapping và use case phù hợp.
+In some multi-field designs, `quote_field_suffix` can specify a field suffix used for quoted phrases. For example, if `title` has a `title.exact` subfield, quoted searches can be directed to that field when the mapping and use case suit it.
 
 ~~~http
 GET /fulltext-query-lab/_search
@@ -691,13 +691,13 @@ GET /fulltext-query-lab/_search
 }
 ~~~
 
-Ví dụ này chỉ hữu ích nếu các field liên quan có subfield hậu tố `.exact` và mapping phù hợp. Không có field đó thì không tự sinh ra một exact field.
+This example only works if the relevant fields actually define a `.exact` subfield with an appropriate mapping. Without that subfield, it does not automatically create an exact field.
 
-### 9.3. Trường nested
+### 9.3. Nested Fields
 
-`query_string` không tự thay thế `nested` query cho dữ liệu được mapping là `nested`. Khi cần tìm trong object lồng nhau mà các thuộc tính phải thuộc cùng một nested object, hãy dùng `nested` Query DSL và đặt query con bên trong.
+`query_string` does not automatically replace `nested` query semantics for data mapped as `nested`. When searching inside nested objects where attributes must belong to the same nested object, use the `nested` Query DSL and place sub-queries inside it.
 
-Ví dụ cấu trúc:
+Structural example:
 
 ~~~http
 GET /orders/_search
@@ -718,51 +718,51 @@ GET /orders/_search
 }
 ~~~
 
-Index `orders` và mapping nested phải tồn tại. Đây là ví dụ về lựa chọn Query DSL khi yêu cầu cấu trúc quan trọng hơn một chuỗi biểu thức.
+The `orders` index and nested mapping must exist. This illustrates choosing Query DSL when structural semantics matter more than a flat expression string.
 
-## 10. Xử lý input người dùng: cú pháp, bảo mật và hiệu năng
+## 10. Handling User Input: Syntax, Security, and Performance
 
-### 10.1. Không cho người dùng điều khiển toàn bộ query
+### 10.1. Do Not Let Users Control the Entire Query
 
-Người dùng không nên tự chọn:
+Users should never arbitrarily choose:
 
-- Field nội bộ hoặc field nhạy cảm.
-- Index/alias cần truy vấn.
-- Tenant ID hoặc security filter.
-- Script, runtime field hay tùy chọn cluster.
-- Số lượng field, wildcard và regex không giới hạn.
+- Internal or sensitive fields.
+- Which index/alias to query.
+- Tenant ID or security filters.
+- Scripts, runtime fields, or cluster options.
+- Unbounded field counts, wildcards, or regexes.
 
-Ứng dụng nên tạo query với field allowlist cố định và áp dụng filter phân quyền độc lập.
+The application should build queries against a fixed field allowlist and apply authorization filters independently.
 
-### 10.2. Dùng query phù hợp với loại input
+### 10.2. Match the Query Type to the Input Type
 
-| Input | Query đề xuất |
+| Input | Recommended Query |
 |---|---|
-| Chuỗi văn bản bình thường | `match` / `multi_match` |
-| Cụm từ | `match_phrase` |
-| Một mã chính xác | `term` trên keyword |
-| Một danh sách giá trị | `terms` |
-| Khoảng ngày/giá | `range` |
-| Biểu thức đơn giản có toán tử | `simple_query_string` |
-| Biểu thức Lucene nâng cao | `query_string` với validation/limits |
+| Ordinary text string | `match` / `multi_match` |
+| Phrase | `match_phrase` |
+| Exact code | `term` on `keyword` |
+| List of exact values | `terms` |
+| Date/price range | `range` |
+| Simple expression with operators | `simple_query_string` |
+| Advanced Lucene expression | `query_string` with validation/limits |
 
-Đừng bắt người dùng gõ `price_cents:[100000 TO 500000]` nếu UI có hai ô giá thấp/cao; Query DSL range rõ ràng và an toàn hơn.
+Do not force users to type `price_cents:[100000 TO 500000]` if the UI already provides min/max price inputs; a Query DSL `range` is clearer and safer.
 
-### 10.3. Giới hạn input
+### 10.3. Input Limits
 
-Đặt chính sách ở tầng ứng dụng:
+Enforce policies at the application layer:
 
-- Giới hạn độ dài chuỗi, số term và số field.
-- Giới hạn số wildcard, fuzzy, regex và phrase slop.
-- Cấm leading wildcard ở giao diện phổ thông.
-- Giới hạn số lượng kết quả, timeout và concurrency.
-- Kiểm tra cú pháp trước khi gửi nếu advanced search cần thông báo lỗi rõ.
-- Không gửi query rỗng hoặc chỉ gồm ký hiệu.
-- Chỉ cho phép flags phù hợp với chức năng sản phẩm.
+- Cap string length, term count, and field count.
+- Limit wildcard, fuzzy, regex, and phrase slop usage.
+- Disallow leading wildcards in general interfaces.
+- Enforce result size caps, timeouts, and concurrency limits.
+- Validate syntax beforehand if advanced search needs clear error messages.
+- Reject empty or symbol-only queries.
+- Enable only `flags` corresponding to product features.
 
-### 10.4. Wildcard, fuzzy và regex có thể đắt
+### 10.4. Wildcards, Fuzziness, and Regex Can Be Expensive
 
-Các truy vấn như:
+Queries such as:
 
 ~~~text
 *search
@@ -770,32 +770,32 @@ title:/.*elastic.*/
 elasticsearch~2
 ~~~
 
-có thể mở rộng nhiều term. Chi phí phụ thuộc từ điển term, field, shard và cách rewrite. `allow_leading_wildcard: false` là một hàng rào hữu ích cho `query_string`, nhưng không thay thế mọi biện pháp giới hạn.
+can expand across many terms. Cost depends on the term dictionary, fields, shards, and query rewriting. `allow_leading_wildcard: false` is a useful guardrail for `query_string`, though not a substitute for comprehensive limits.
 
-Setting `search.allow_expensive_queries` có thể ảnh hưởng việc thực thi một số loại query đắt tùy tính năng/phiên bản; không nên dựa vào setting này như cơ chế bảo vệ duy nhất. Thiết kế endpoint, whitelist, rate limit và quan sát vẫn cần thiết.
+The `search.allow_expensive_queries` setting can block certain expensive query types depending on feature and version; do not rely on this setting as your sole defense. Endpoint design, allowlists, rate limiting, and observability remain essential.
 
-### 10.5. Không dùng lenient để che lỗi mapping
+### 10.5. Do Not Use `lenient` to Mask Mapping Errors
 
-Nếu field số nhận query text không parse được, `lenient: true` có thể khiến phần điều kiện đó bị bỏ qua. Người dùng có thể nhận kết quả rộng hơn mong muốn. Với filter quan trọng, hãy parse kiểu ở ứng dụng và tạo Query DSL typed.
+If a numeric field receives unparseable text, `lenient: true` can cause that condition to be ignored. Users may then receive broader results than intended. For critical filters, parse types in the application and construct typed Query DSL.
 
-### 10.6. Xử lý cú pháp sai và phản hồi UI
+### 10.6. Handling Invalid Syntax and UI Feedback
 
-Với `query_string`:
+With `query_string`:
 
-- Bắt lỗi parse từ Elasticsearch.
-- Trả thông báo dễ hiểu, ví dụ vị trí/ký hiệu không hợp lệ nếu response cho phép trích xuất an toàn.
-- Không trả nguyên stack trace hoặc thông tin cluster.
-- Có thể gợi ý cú pháp được hỗ trợ.
+- Catch parse errors returned by Elasticsearch.
+- Return understandable messages, e.g., invalid symbol/position if safely extractable from the response.
+- Never expose raw stack traces or cluster internals.
+- Optionally suggest supported syntax.
 
-Với `simple_query_string`:
+With `simple_query_string`:
 
-- Không mặc định request lỗi khi có cú pháp không hợp lệ.
-- Có thể phần sai bị bỏ qua; ghi rõ trong UI rằng đây là parser đơn giản.
-- Nếu điều kiện phải được thực thi, tách nó thành filter riêng do server tạo.
+- Do not assume requests fail when syntax is invalid.
+- Invalid portions may be ignored; state clearly in the UI that it uses a simplified parser.
+- If a condition must always be enforced, separate it into a server-constructed filter.
 
-## 11. Kiểm tra và chẩn đoán query
+## 11. Validating and Diagnosing Queries
 
-### 11.1. Validate query
+### 11.1. Validate Query
 
 ~~~http
 GET /fulltext-query-lab/_validate/query?explain=true
@@ -809,9 +809,9 @@ GET /fulltext-query-lab/_validate/query?explain=true
 }
 ~~~
 
-Biểu thức cố ý thiếu dấu ngoặc đóng để minh họa kiểm tra cú pháp. API validate giúp phát hiện query không hợp lệ trước khi thực thi search đầy đủ. Hành vi/chi tiết response cần đối chiếu phiên bản; đừng dùng validate thay cho kiểm thử quyền và hiệu năng.
+The expression intentionally omits a closing parenthesis to illustrate syntax checking. The Validate API catches invalid queries before full search execution. Check exact behavior/response format for your version; never use validate as a substitute for permission or performance testing.
 
-### 11.2. So sánh với simple query string
+### 11.2. Comparing with Simple Query String
 
 ~~~http
 GET /fulltext-query-lab/_search
@@ -825,9 +825,9 @@ GET /fulltext-query-lab/_search
 }
 ~~~
 
-`simple_query_string` được thiết kế để bỏ qua phần cú pháp không hợp lệ và tiếp tục xử lý phần hợp lệ theo parser. Kết quả không nên được hiểu là toàn bộ ý định ban đầu của người dùng đã được áp dụng.
+`simple_query_string` is designed to ignore invalid syntax parts and continue parsing valid portions. The results should not be assumed to reflect all of the user's original intent.
 
-### 11.3. Explain và profile
+### 11.3. Explain and Profile
 
 `_explain`:
 
@@ -843,7 +843,7 @@ GET /fulltext-query-lab/_explain/article-1
 }
 ~~~
 
-Giải thích điểm của một document cụ thể, hữu ích khi điều tra vì sao document được/không được match hoặc có score như vậy.
+Explains the score of a specific document, useful when investigating why a document matched/did not match or received a particular score.
 
 `profile`:
 
@@ -860,9 +860,9 @@ GET /fulltext-query-lab/_search
 }
 ~~~
 
-Profile cung cấp thông tin thời gian thực thi các phần query trên shard. Nó có overhead và response lớn; dùng trong điều tra có mục đích, không bật cho mọi request production.
+Profile provides execution timing for query parts on shards. It carries overhead and produces large responses; use it for targeted investigations, never enabled on every production request.
 
-### 11.4. Kiểm tra analyzer độc lập
+### 11.4. Inspecting the Analyzer Independently
 
 ~~~http
 POST /fulltext-query-lab/_analyze
@@ -872,13 +872,13 @@ POST /fulltext-query-lab/_analyze
 }
 ~~~
 
-Nếu query string không tìm được kết quả, hãy so token của document và query. Đặc biệt kiểm tra lowercase, stemming, synonym, stop word, Unicode và multi-field.
+If a query string finds no results, compare document tokens against query tokens. Pay close attention to lowercasing, stemming, synonyms, stopwords, Unicode, and multi-fields.
 
-## 12. Lab thực hành: xây advanced search cho bài viết kỹ thuật
+## 12. Hands-On Lab: Building Advanced Search for Technical Articles
 
-**Điều kiện:** Chạy trên Elasticsearch development/staging, có quyền tạo index và search. Tên `fulltext-query-lab` chỉ dùng cho bài thực hành.
+**Prerequisites:** Run on a development/staging Elasticsearch cluster with index creation and search permissions. The name `fulltext-query-lab` is for this lab only.
 
-### Bước 1 — Tạo index và mapping
+### Step 1 — Create Index and Mapping
 
 ~~~http
 PUT /fulltext-query-lab
@@ -918,7 +918,7 @@ PUT /fulltext-query-lab
 }
 ~~~
 
-### Bước 2 — Nạp document mẫu
+### Step 2 — Index Sample Documents
 
 ~~~http
 POST /fulltext-query-lab/_bulk
@@ -932,16 +932,16 @@ POST /fulltext-query-lab/_bulk
 {"title":"Lucene and Distributed Search","body":"Phrase query, wildcard, fuzzy matching và relevance scoring.","category":"search","status":"published","published_at":"2026-11-10T10:00:00Z","price_cents":200000}
 ~~~
 
-Kiểm tra Bulk response, sau đó refresh:
+Check the Bulk response, then refresh:
 
 ~~~http
 POST /fulltext-query-lab/_refresh
 GET /fulltext-query-lab/_count
 ~~~
 
-Kỳ vọng bốn document nếu tất cả item Bulk thành công.
+Expect four documents if all Bulk items succeeded.
 
-### Bước 3 — Thử query_string AND/OR
+### Step 3 — Test query_string AND/OR
 
 ~~~http
 GET /fulltext-query-lab/_search
@@ -955,9 +955,9 @@ GET /fulltext-query-lab/_search
 }
 ~~~
 
-Quan sát document khớp, field nào chứa term và score. Không chỉ nhìn số hit; hãy giải thích vì sao mỗi document khớp.
+Observe which documents matched, which fields contained the terms, and the scores. Do not just look at the hit count; explain why each document matched.
 
-### Bước 4 — Thử phrase
+### Step 4 — Test Phrases
 
 ~~~http
 GET /fulltext-query-lab/_search
@@ -971,9 +971,9 @@ GET /fulltext-query-lab/_search
 }
 ~~~
 
-Thử thay bằng `"distributed search"` và quan sát khác biệt. Phrase dùng token position, không so nguyên văn bản.
+Try replacing with `"distributed search"` and observe the difference. Phrases rely on token positions, not raw string matching.
 
-### Bước 5 — Thử wildcard và fuzzy
+### Step 5 — Test Wildcards and Fuzziness
 
 ~~~http
 GET /fulltext-query-lab/_search
@@ -1004,9 +1004,9 @@ GET /fulltext-query-lab/_search
 }
 ~~~
 
-So sánh số hit, thời gian và kết quả. Không mở rộng fuzzy/wildcard vô hạn chỉ để làm query có thêm hit.
+Compare hit counts, timings, and results. Do not expand fuzziness/wildcards without limits just to get more hits.
 
-### Bước 6 — Thử simple_query_string
+### Step 6 — Test simple_query_string
 
 ~~~http
 GET /fulltext-query-lab/_search
@@ -1022,9 +1022,9 @@ GET /fulltext-query-lab/_search
 }
 ~~~
 
-Thử thêm một biểu thức sai cú pháp có chủ đích và so sánh với `query_string`. Ghi nhận phần nào bị bỏ qua và vì sao UI cần mô tả rõ tập cú pháp hỗ trợ.
+Try entering an intentionally malformed expression and compare with `query_string`. Note which parts are ignored and why the UI must clearly describe supported syntax.
 
-### Bước 7 — Tách full-text khỏi filter bảo mật/nghiệp vụ
+### Step 7 — Separate Full-Text from Security/Business Filters
 
 ~~~http
 GET /fulltext-query-lab/_search
@@ -1056,9 +1056,9 @@ GET /fulltext-query-lab/_search
 }
 ~~~
 
-Document draft bị loại bởi filter do server tạo. Nếu ứng dụng có tenant hoặc ACL, thêm các filter tương ứng dựa trên identity đã xác thực, không nhận chúng từ query string của người dùng.
+Draft documents are excluded by the server-generated filter. If the application uses tenants or ACLs, add corresponding filters derived from the authenticated identity rather than accepting them from the user's query string.
 
-### Bước 8 — Validate cú pháp
+### Step 8 — Validate Syntax
 
 ~~~http
 GET /fulltext-query-lab/_validate/query?explain=true
@@ -1072,30 +1072,30 @@ GET /fulltext-query-lab/_validate/query?explain=true
 }
 ~~~
 
-Quan sát kết quả validate. Sau đó sửa dấu ngoặc và chạy lại. Đây là cách thực hành phân biệt cú pháp strict parser và simple parser.
+Observe the validation result. Then fix the parenthesis and re-run. This is a practical way to compare strict and simple parsers.
 
-### Bước 9 — Dọn index lab
+### Step 9 — Clean Up the Lab Index
 
 ~~~http
 DELETE /fulltext-query-lab
 ~~~
 
-Chỉ xóa index lab do bạn tạo trong môi trường phát triển, sau khi xác nhận không có dữ liệu cần giữ.
+Delete only the lab index you created in a development environment after confirming no data needs to be kept.
 
-## 13. Tích hợp Java/Spring Data Elasticsearch
+## 13. Java/Spring Data Elasticsearch Integration
 
-### 13.1. Khi nào dùng repository query?
+### 13.1. When to Use Repository Queries?
 
-Với tìm kiếm văn bản phổ thông, repository method hoặc query annotation có thể đủ. Với advanced search, cần quyết định rõ:
+For general text search, repository methods or query annotations may suffice. For advanced search, clearly decide:
 
-- Cho phép người dùng nhập cú pháp hay chỉ văn bản?
-- Có dùng `simple_query_string` hay `query_string`?
-- Field list, flags, boost và filter nào do server quản lý?
-- Làm sao validate và xử lý lỗi parse?
+- Should users be allowed syntax or only plain text?
+- Will you use `simple_query_string` or `query_string`?
+- Which field lists, flags, boosts, and filters are server-managed?
+- How will parse errors be validated and handled?
 
-Không để repository nhận một chuỗi JSON/DSL hoàn toàn tự do từ client HTTP.
+Never allow a repository to accept a completely free-form JSON/DSL string from an HTTP client.
 
-### 13.2. Ví dụ query annotation (phụ thuộc phiên bản)
+### 13.2. Query Annotation Example (Version-Dependent)
 
 ~~~java
 import org.springframework.data.elasticsearch.annotations.Query;
@@ -1119,14 +1119,14 @@ public interface ArticleRepository
 }
 ~~~
 
-Đây là **ví dụ phụ thuộc phiên bản Java/Spring Data** về annotation và cách thay tham số. Cần kiểm tra cách framework escape/serialize tham số `?0` trong bản đang dùng; không giả định placeholder bảo vệ cú pháp Query String. Nếu nhận input từ người dùng, vẫn phải kiểm soát expression và fields trước khi gọi repository.
+This is a **Java/Spring Data version-dependent example** of annotations and parameter substitution. Verify how your framework version escapes/serializes `?0`; never assume placeholders sanitize Query String syntax. When accepting user input, you must still validate expressions and fields before calling the repository.
 
-### 13.3. Khi cần kiểm soát rõ hơn
+### 13.3. When Tighter Control Is Needed
 
-Với Elasticsearch Java API Client, có thể tạo `SearchRequest` bằng query builder. Pseudocode:
+With the Elasticsearch Java API Client, you can construct `SearchRequest` using query builders. Pseudocode:
 
 ~~~java
-// PSEUDOCODE: cấu trúc minh họa, không phải API builder đảm bảo biên dịch mọi version.
+// PSEUDOCODE: illustrative structure, not a builder API guaranteed to compile on every version.
 SearchRequest request = SearchRequest.of(s -> s
     .index("fulltext-query-lab")
     .query(q -> q
@@ -1148,96 +1148,96 @@ SearchRequest request = SearchRequest.of(s -> s
 );
 ~~~
 
-`validatedExpression` phải được kiểm tra theo cú pháp UI cho phép; `status=published` và field list do server quyết định. Tên builder/overload có thể thay đổi theo phiên bản Java API Client. Kiểm tra generated API và JSON cuối cùng được gửi tới cluster.
+`validatedExpression` must be validated against the UI's permitted syntax; `status=published` and the field list are decided by the server. Builder names/overloads vary across Java API Client versions. Inspect the generated API and final JSON sent to the cluster.
 
-### 13.4. Tách parser khỏi lớp HTTP controller
+### 13.4. Separating Parsing from the HTTP Controller Layer
 
-Một cấu trúc ứng dụng rõ ràng:
+A clean application architecture:
 
-1. Controller nhận chuỗi tìm kiếm và giới hạn độ dài.
-2. Search expression validator kiểm tra ký tự/toán tử theo grammar được công bố.
-3. Search service chọn query type và field allowlist.
-4. Query builder tạo Query DSL có cấu trúc.
-5. Security layer thêm tenant/ACL filters.
-6. Repository/client thực thi, bắt lỗi parse/timeout và trả kết quả an toàn.
+1. Controller receives the search string and enforces length limits.
+2. Search expression validator checks characters/operators against a published grammar.
+3. Search service selects the query type and field allowlist.
+4. Query builder constructs structured Query DSL.
+5. Security layer adds tenant/ACL filters.
+6. Repository/client executes, catches parse/timeout errors, and returns safe results.
 
-Không nên để một chuỗi raw từ URL đi thẳng tới Elasticsearch mà không có chính sách.
+Never pass a raw URL string straight to Elasticsearch without policy enforcement.
 
-## 14. Checklist thiết kế Advanced Search
+## 14. Advanced Search Design Checklist
 
-Trước khi đưa tính năng vào production, xác nhận:
+Before shipping the feature to production, verify:
 
-- [ ] Người dùng có biết các toán tử được hỗ trợ và ví dụ cú pháp không?
-- [ ] Dùng `match`/`multi_match` cho văn bản phổ thông?
-- [ ] Nếu dùng `simple_query_string`, flags có giới hạn đúng nhu cầu?
-- [ ] Nếu dùng `query_string`, đã xử lý parse error và escaping?
-- [ ] Field allowlist rõ ràng, không mở wildcard field expansion tùy tiện?
-- [ ] Filter tenant/ACL/status do server áp dụng độc lập?
-- [ ] Có giới hạn input length, số term, wildcard, fuzzy, regex, phrase slop?
-- [ ] Có deadline, rate limit và giới hạn concurrency?
-- [ ] Có test analyzer và query trên dữ liệu tiếng Việt, Unicode, ký tự đặc biệt?
-- [ ] Có theo dõi query latency, timeout, lỗi parse và tỷ lệ không kết quả?
-- [ ] Có regression test khi mapping/analyzer/Elasticsearch version thay đổi?
+- [ ] Do users know the supported operators and syntax examples?
+- [ ] Are `match`/`multi_match` used for ordinary text?
+- [ ] If using `simple_query_string`, are `flags` restricted to actual needs?
+- [ ] If using `query_string`, are parse errors and escaping handled?
+- [ ] Is the field allowlist explicit, avoiding arbitrary wildcard field expansion?
+- [ ] Are tenant/ACL/status filters enforced independently by the server?
+- [ ] Are there limits on input length, term count, wildcards, fuzziness, regex, and phrase slop?
+- [ ] Are deadlines, rate limits, and concurrency limits enforced?
+- [ ] Are analyzers and queries tested on Vietnamese, Unicode, and special characters?
+- [ ] Are query latency, timeouts, parse errors, and zero-result rates monitored?
+- [ ] Are regression tests in place for mapping/analyzer/Elasticsearch version changes?
 
-## 15. Các lỗi thường gặp
+## 15. Common Mistakes
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Query String trả lỗi parse | Thiếu ngoặc, dấu quote, ký tự đặc biệt chưa escape | Validate expression và trả lỗi cú pháp thân thiện |
-| Simple query string trả kết quả rộng | Parser bỏ qua phần cú pháp sai | Giới hạn grammar và thông báo phần syntax hỗ trợ |
-| `title:...` không hoạt động | Field không có trong allowlist/mapping hoặc cú pháp không phù hợp | Kiểm tra fields và mapping |
-| Query tìm trên quá nhiều field | Không chỉ định `fields`, default field expansion rộng | Đặt fields rõ ràng |
-| `term`/range trong Query String lỗi kiểu | Giá trị không parse theo mapping | Dùng DSL typed cho filter |
-| Phrase query không ra kết quả | Token position/analyzer không khớp | Kiểm tra `_analyze`, phrase slop và mapping |
-| Wildcard query chậm | Leading wildcard hoặc expansion lớn | Chặn leading wildcard, giới hạn pattern, cân nhắc prefix/ngram field |
-| Fuzzy query quá nhiều kết quả | Fuzziness/expansions rộng | Giới hạn fuzziness và fuzzy max expansions |
-| Input `C++` bị parse sai | Dấu `+` là toán tử | Escape đúng tầng hoặc dùng keyword exact field |
-| User bỏ filter status/tenant | Filter được nhúng trong chuỗi người dùng | Tách filter bảo mật do server tạo |
-| `lenient=true` che lỗi | Giá trị không parse được bị bỏ qua | Dùng typed Query DSL và log validation |
-| Query String trên nested field sai | Query không đặt trong nested context | Dùng `nested` query |
+| Query String returns parse error | Missing parenthesis, quote, or unescaped special character | Validate expressions and return friendly syntax errors |
+| Simple query string returns broad results | Parser ignored malformed syntax portion | Restrict grammar and document supported syntax |
+| `title:...` does not work | Field missing from allowlist/mapping or syntax mismatch | Check fields and mappings |
+| Query searches too many fields | `fields` omitted, broad default field expansion | Specify `fields` explicitly |
+| `term`/range in Query String throws type error | Value cannot parse per mapping | Use typed DSL for filters |
+| Phrase query returns no results | Token positions/analyzer mismatch | Check `_analyze`, phrase slop, and mapping |
+| Wildcard query is slow | Leading wildcard or large expansion | Block leading wildcards, limit patterns, consider prefix/ngram fields |
+| Fuzzy query returns too many hits | Excessive fuzziness/expansions | Limit fuzziness and `fuzzy_max_expansions` |
+| Input `C++` parses incorrectly | `+` is an operator | Escape at the right layer or use a keyword exact field |
+| User bypasses status/tenant filter | Filter embedded in user string | Separate server-generated security filters |
+| `lenient=true` hides errors | Unparseable values are ignored | Use typed Query DSL and validation logging |
+| Query String on nested field fails | Query not wrapped in nested context | Use a `nested` query |
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Vì sao `query_string` có thể thất bại khi cú pháp sai còn `simple_query_string` thường bỏ qua phần sai?
-2. Khi nào nên dùng `match` thay vì một trong hai query string?
-3. Ý nghĩa của AND, OR, NOT, `+`, `-` và ngoặc trong Query String là gì?
-4. Phrase query với `"spring boot"~2` khác exact string match như thế nào?
-5. Wildcard `elast*` khác fuzzy `elastisearch~1` như thế nào?
-6. Vì sao leading wildcard và regex có thể tạo query tốn tài nguyên?
-7. Ký tự `+` trong `C++` cần escape thế nào trong query parser và JSON?
-8. Tại sao chỉ định `fields` rõ ràng tốt hơn để default field wildcard trên index lớn?
-9. `simple_query_string.flags` dùng để làm gì?
-10. Vì sao `lenient=true` không nên được dùng như cách sửa lỗi mapping?
-11. Vì sao tenant/ACL filters phải được xây ở server thay vì nằm trong chuỗi query?
-12. Khi nào dùng Query DSL `range` thay cho range syntax trong query string?
-13. `query_string` có tự giải quyết nested object semantics không?
-14. Khi điều tra query sai, bạn sẽ dùng `_analyze`, `_validate/query`, `_explain` và `profile` vào lúc nào?
+1. Why can `query_string` fail on invalid syntax while `simple_query_string` typically ignores invalid portions?
+2. When should `match` be used instead of either query string query?
+3. What are the meanings of AND, OR, NOT, `+`, `-`, and parentheses in Query String?
+4. How does a phrase query with `"spring boot"~2` differ from an exact string match?
+5. How does wildcard `elast*` differ from fuzzy `elastisearch~1`?
+6. Why can leading wildcards and regexes create expensive queries?
+7. How must the `+` character in `C++` be escaped in the query parser and in JSON?
+8. Why is explicitly specifying `fields` better than leaving the default field wildcard on large indexes?
+9. What is `simple_query_string.flags` used for?
+10. Why should `lenient=true` not be used as a workaround for mapping errors?
+11. Why must tenant/ACL filters be built on the server instead of inside the query string?
+12. When should Query DSL `range` be used instead of range syntax in a query string?
+13. Does `query_string` automatically handle nested object semantics?
+14. When investigating a broken query, when would you use `_analyze`, `_validate/query`, `_explain`, and `profile`?
 
-### Bài tập tình huống
+### Scenario Exercise
 
-Một cổng kiến thức cho phép hai nhóm người dùng: người đọc phổ thông và quản trị viên kỹ thuật. Người đọc chỉ nhập từ khóa/cụm từ; quản trị viên muốn dùng toán tử AND/OR, field selector và wildcard. Mọi tài liệu còn phải tuân theo tenant và ACL.
+A knowledge portal serves two user groups: general readers and technical administrators. Readers only type keywords/phrases; administrators want AND/OR operators, field selectors, and wildcards. Every document must also obey tenant and ACL constraints.
 
-Hãy thiết kế:
+Design:
 
-1. Hai endpoint search với query type phù hợp cho từng nhóm.
-2. Danh sách fields và boost cho title/body/tags.
-3. Grammar/flags mà advanced search được phép dùng.
-4. Cách escape các mã như `C++`, `node.js`, `SKU:001`.
-5. Cách áp dụng tenant/ACL filters mà người dùng không thể loại bỏ.
-6. Giới hạn wildcard/fuzzy/regex, input length, timeout và concurrency.
-7. Test cú pháp sai, query rỗng, Unicode tiếng Việt, field không hợp lệ, truy vấn đắt và dữ liệu nested.
-8. Dashboard theo dõi parse error, query latency, timeout, hit count và query bị từ chối.
+1. Two search endpoints with appropriate query types for each group.
+2. Field lists and boosts for title/body/tags.
+3. The grammar/flags allowed in advanced search.
+4. How to handle codes such as `C++`, `node.js`, and `SKU:001`.
+5. How to apply tenant/ACL filters so users cannot bypass them.
+6. Limits on wildcards/fuzziness/regex, input length, timeouts, and concurrency.
+7. Tests for malformed syntax, empty queries, Vietnamese Unicode, invalid fields, expensive queries, and nested data.
+8. A dashboard tracking parse errors, query latency, timeouts, hit counts, and rejected queries.
 
-Giải thích vì sao một query có cú pháp hợp lệ vẫn có thể không phù hợp để thực thi trong production.
+Explain why a syntactically valid query can still be unsafe or unsuitable to execute in production.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-- [Query string query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query) — cú pháp Lucene, field, operator, wildcard, fuzzy, range và các tham số.
-- [Simple query string query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-simple-query-string) — tập cú pháp đơn giản, flags và hành vi bỏ qua lỗi cú pháp.
-- [Match query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-match-query) — tìm kiếm toàn văn phổ thông.
-- [Multi-match query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-multi-match-query) — tìm trên nhiều field và boost.
-- [Bool query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-bool-query) — kết hợp must/filter/should/must_not.
-- [Validate query API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-validate-query) — kiểm tra query trước khi search.
-- [Profile search requests](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-profile) — phân tích chi phí thực thi query.
+- [Query string query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-query-string-query) — Lucene syntax, fields, operators, wildcards, fuzziness, ranges, and parameters.
+- [Simple query string query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-simple-query-string) — simpler syntax set, flags, and syntax-error-ignoring behavior.
+- [Match query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-match-query) — general full-text search.
+- [Multi-match query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-multi-match-query) — multi-field search and boosting.
+- [Bool query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-bool-query) — combining must/filter/should/must_not.
+- [Validate query API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-validate-query) — validating queries before searching.
+- [Profile search requests](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-profile) — analyzing query execution costs.
 
-**Tiêu chí hoàn thành:** Người học phân biệt được `query_string` và `simple_query_string`, viết và đọc được biểu thức tìm kiếm, escape ký tự đặc biệt đúng tầng, chọn fields/flags có kiểm soát, xử lý cú pháp sai và tách filter bảo mật khỏi input người dùng. Một advanced search chỉ sẵn sàng production khi cú pháp, quyền truy cập, giới hạn chi phí và chất lượng kết quả đều được kiểm thử.
+**Completion criteria:** Learners distinguish `query_string` from `simple_query_string`, read and write search expressions, escape special characters at the right layer, choose controlled fields/flags, handle malformed syntax, and separate security filters from user input. An advanced search feature is production-ready only once syntax, access control, cost limits, and result quality are all thoroughly tested.

@@ -1,41 +1,41 @@
-# Vai trò của công cụ build so với trình biên dịch, IDE và hệ thống CI
+# The Role of a Build Tool vs. Compiler, IDE, and CI System
 
-Khi làm việc với một dự án Java, bạn thường gặp bốn thành phần cùng tham gia vào quá trình tạo và kiểm tra phần mềm: **trình biên dịch**, **công cụ build**, **IDE** và **hệ thống CI**. Chúng có thể xuất hiện cạnh nhau trong một nút bấm hoặc một lệnh duy nhất, nhưng mỗi thành phần giải quyết một nhóm vấn đề khác nhau.
+When working on a Java project, you typically encounter four components participating together in creating and verifying software: the **compiler**, the **build tool**, the **IDE**, and the **CI system**. They may appear side by side behind a single button click or a single command, yet each component solves a different set of problems.
 
-Trình biên dịch chuyển mã nguồn thành dạng mã mà nền tảng có thể xử lý. Công cụ build điều phối các bước cần thiết để biến một dự án thành kết quả có thể kiểm tra hoặc phân phối. IDE cung cấp môi trường làm việc cho lập trình viên và tích hợp với công cụ build. Hệ thống CI tự động lấy mã nguồn, chuẩn bị môi trường rồi chạy quy trình kiểm tra và build khi có thay đổi.
+The compiler converts source code into a code form the platform can process. The build tool orchestrates the steps needed to turn a project into testable or distributable results. The IDE provides a workspace for developers and integrates with the build tool. The CI system automatically fetches source code, prepares the environment, and runs the verification and build workflow on changes.
 
-Hiểu đúng ranh giới này giúp bạn biết nên tìm lỗi ở đâu, vì sao build trên máy cá nhân có thể khác CI, và vì sao một dự án thường cần cả bốn thành phần.
+Understanding these boundaries helps you know where to look for errors, why a build on a local machine might differ from CI, and why a project usually needs all four components.
 
-## 1. Nhìn toàn cảnh một quy trình build
+## 1. Overview of a Build Process
 
-Một dự án Java không chỉ cần biên dịch một tệp `.java`. Trước khi có thể tạo ra một JAR hoặc WAR đáng tin cậy, dự án có thể cần lấy thư viện bên ngoài, xử lý tài nguyên, biên dịch mã chính và mã kiểm thử, chạy test, kiểm tra chất lượng rồi đóng gói kết quả.
+A Java project needs more than compiling a single `.java` file. Before a reliable JAR or WAR can be produced, the project may need to fetch external libraries, process resources, compile main and test code, run tests, check quality, and package results.
 
-Các thành phần tham gia có thể được hình dung như sau:
+The participating components can be visualized as follows:
 
 ```mermaid
 flowchart TD
-    S["Mã nguồn và cấu hình dự án"] --> I["IDE của lập trình viên"]
-    I -->|"gọi lệnh hoặc tích hợp build"| B["Công cụ build"]
+    S["Source code and project configuration"] --> I["Developer IDE"]
+    I -->|"invokes command or build integration"| B["Build tool"]
     S --> B
-    B --> D["Phân giải dependency và lập kế hoạch tác vụ"]
-    D --> C["Trình biên dịch"]
-    C --> O["Các tệp mã đã biên dịch"]
-    D --> R["Xử lý tài nguyên"]
-    O --> T["Chạy kiểm thử và kiểm tra"]
+    B --> D["Resolve dependencies and plan tasks"]
+    D --> C["Compiler"]
+    C --> O["Compiled code files"]
+    D --> R["Process resources"]
+    O --> T["Run tests and checks"]
     R --> T
-    T --> P["Đóng gói artifact"]
-    CI["Hệ thống CI: checkout, chuẩn bị môi trường"] -->|"chạy cùng công cụ build"| B
-    P --> A["Artifact và báo cáo"]
-    A --> CI2["CI lưu kết quả, áp dụng điều kiện pipeline"]
+    T --> P["Package artifact"]
+    CI["CI system: checkout, prepare environment"] -->|"runs same build tool"| B
+    P --> A["Artifacts and reports"]
+    A --> CI2["CI stores results, applies pipeline conditions"]
 ```
 
-Sơ đồ mô tả trách nhiệm ở mức khái niệm. Tùy dự án và plugin, thứ tự thực tế, số lượng tác vụ và cách thực thi có thể khác nhau. Điểm cốt lõi là công cụ build tổ chức công việc; trình biên dịch chỉ đảm nhiệm phần chuyển đổi mã nguồn thuộc phạm vi của nó; IDE và CI là hai môi trường khác nhau có thể yêu cầu công cụ build thực hiện công việc.
+The diagram describes responsibilities at a conceptual level. Depending on the project and plugins, actual execution order, task count, and execution mechanisms may vary. The core point is that the build tool organizes the work; the compiler only handles source code transformation within its scope; the IDE and CI are two different environments that can ask the build tool to perform work.
 
-## 2. Trình biên dịch: chuyển đổi mã nguồn
+## 2. Compiler: Transforming Source Code
 
-**Trình biên dịch (compiler)** đọc mã nguồn theo ngôn ngữ và quy tắc của nó, kiểm tra các điều kiện cần thiết, sau đó tạo ra dạng mã đích. Với Java, `javac` biên dịch mã nguồn `.java` thành bytecode trong các tệp `.class`. JVM sử dụng bytecode đó khi chạy chương trình.
+A **compiler** reads source code according to its language and rules, checks required conditions, and produces a target code format. In Java, `javac` compiles `.java` source code into bytecode in `.class` files. The JVM uses that bytecode when running the program.
 
-Ví dụ, xét tệp `Hello.java`:
+For example, consider `Hello.java`:
 
 ```java
 public class Hello {
@@ -45,67 +45,67 @@ public class Hello {
 }
 ```
 
-Có thể gọi trình biên dịch Java trực tiếp:
+The Java compiler can be invoked directly:
 
 ```bash
 javac Hello.java
 ```
 
-Nếu biên dịch thành công, lệnh tạo `Hello.class`. Lệnh này minh họa đúng công việc của compiler: chuyển một hoặc nhiều đơn vị mã nguồn thành bytecode và báo lỗi biên dịch khi mã không hợp lệ.
+If compilation succeeds, the command produces `Hello.class`. This command illustrates the exact job of the compiler: converting one or more source code units into bytecode and reporting compilation errors when code is invalid.
 
-Trong dự án thực tế, việc biên dịch còn cần biết nhiều thông tin như:
+In a real-world project, compilation also needs to know many details such as:
 
-- Phiên bản Java và mức tương thích của bytecode.
-- Đường dẫn chứa các thư viện mà mã nguồn tham chiếu.
-- Thư mục mã nguồn và thư mục đầu ra.
-- Các tùy chọn biên dịch, annotation processor và cấu hình liên quan.
-- Thứ tự hoặc quan hệ giữa những phần mã cần được tạo trước.
+- The Java version and bytecode compatibility level.
+- Paths containing libraries referenced by source code.
+- Source directories and output directories.
+- Compiler options, annotation processors, and related configuration.
+- The order or relationships between code sections that need to be generated first.
 
-Compiler không phải nơi thuận tiện để quản lý toàn bộ các thông tin và bước này cho cả dự án. Có thể gọi `javac` bằng script tự viết, nhưng khi dự án có nhiều thư mục, dependency, test và quy trình đóng gói, script sẽ phải tự gánh thêm nhiều trách nhiệm. Đây là một trong những lý do công cụ build tồn tại.
+The compiler is not a convenient place to manage all this information and all these steps for an entire project. One can invoke `javac` via a custom-written script, but when a project has many directories, dependencies, tests, and packaging workflows, the script would have to take on many extra responsibilities. This is one of the reasons build tools exist.
 
-Compiler thường trả lời câu hỏi: **mã nguồn này có thể được chuyển thành mã đích hay không, và kết quả là gì?** Nó không tự chịu trách nhiệm đầy đủ cho việc lấy dependency, chạy toàn bộ test suite, tạo báo cáo, đóng gói mọi tài nguyên hay quyết định khi nào pipeline được phép phát hành.
+The compiler generally answers the question: **can this source code be converted into target code, and what is the result?** It is not directly responsible for fetching dependencies, running the full test suite, generating reports, packaging all resources, or deciding when a pipeline is allowed to release.
 
-## 3. Công cụ build: điều phối toàn bộ quy trình tạo sản phẩm
+## 3. Build Tool: Orchestrating the Entire Artifact Creation Process
 
-**Công cụ build (build tool)** tự động hóa và điều phối các công việc cần thực hiện để tạo, kiểm tra và đóng gói một dự án. Nó biết cấu trúc dự án, dependency, các tác vụ, điều kiện phụ thuộc giữa tác vụ và nơi lưu kết quả.
+A **build tool** automates and orchestrates the work needed to build, verify, and package a project. It knows the project structure, dependencies, tasks, inter-task dependency conditions, and where to store outputs.
 
-Trong hệ sinh thái Java, những công cụ phổ biến gồm:
+In the Java ecosystem, popular tools include:
 
-- **Gradle**: mô tả build bằng build script, tổ chức công việc thành các task và xây dựng đồ thị thực thi.
-- **Maven**: mô tả dự án và dependency trong `pom.xml`, tổ chức build theo lifecycle và các goal/plugin.
-- **Ant**: sử dụng các target và task được khai báo trong build file.
+- **Gradle**: describes builds using build scripts, organizes work into tasks, and constructs an execution graph.
+- **Maven**: describes projects and dependencies in `pom.xml`, organizing builds by lifecycle and goals/plugins.
+- **Ant**: uses targets and tasks declared in a build file.
 
-Tên và cách cấu hình khác nhau, nhưng chúng cùng giải quyết bài toán tự động hóa quy trình build.
+Names and configuration styles differ, yet they all solve the problem of build process automation.
 
-### 3.1. Các trách nhiệm thường gặp
+### 3.1. Common Responsibilities
 
-Một build tool có thể đảm nhiệm hoặc điều phối các công việc sau:
+A build tool can handle or orchestrate the following responsibilities:
 
-| Trách nhiệm | Ý nghĩa |
+| Responsibility | Meaning |
 |---|---|
-| Đọc cấu hình dự án | Xác định plugin, phiên bản, thư mục, tùy chọn và các thành phần tham gia build. |
-| Phân giải dependency | Tìm và tải thư viện cần thiết, xác định phiên bản và classpath cho từng tác vụ. |
-| Lập kế hoạch thực thi | Xác định tác vụ nào cần chạy và quan hệ phụ thuộc giữa chúng. |
-| Biên dịch | Gọi hoặc tích hợp compiler với cấu hình phù hợp. |
-| Xử lý tài nguyên | Sao chép hoặc xử lý tệp cấu hình, ảnh, template và tài nguyên khác. |
-| Kiểm thử | Biên dịch mã test, khởi chạy test framework và thu thập kết quả. |
-| Kiểm tra bổ sung | Chạy các tác vụ như kiểm tra kiểu, phân tích mã, kiểm tra định dạng hoặc kiểm tra dependency nếu dự án đã cấu hình. |
-| Đóng gói | Tạo JAR, WAR hoặc artifact theo cấu hình dự án. |
-| Tái sử dụng kết quả | Có thể bỏ qua tác vụ không cần chạy lại, dùng cache hoặc chạy song song khi điều kiện cho phép. |
+| Reading project configuration | Determines plugins, versions, directories, options, and participants in the build. |
+| Dependency resolution | Finds and downloads required libraries, determining versions and classpaths for each task. |
+| Execution planning | Determines which tasks need to run and dependency relationships between them. |
+| Compilation | Invokes or integrates with the compiler using appropriate configuration. |
+| Resource processing | Copies or processes configuration files, images, templates, and other resources. |
+| Testing | Compiles test code, launches the test framework, and collects results. |
+| Additional checks | Runs tasks such as type checking, static analysis, formatting checks, or dependency checks if configured by the project. |
+| Packaging | Creates JAR, WAR, or artifacts according to project configuration. |
+| Result reuse | Can skip tasks that do not need re-running, use cache, or run in parallel when conditions allow. |
 
-Không phải dự án nào cũng bật tất cả các khả năng trên. Build tool cung cấp cơ chế; plugin và cấu hình dự án xác định những việc cụ thể sẽ diễn ra.
+Not every project enables all the capabilities above. The build tool provides the mechanism; plugins and project configuration determine which specific work takes place.
 
-### 3.2. Build tool phối hợp với compiler như thế nào?
+### 3.2. How Does a Build Tool Coordinate with the Compiler?
 
-Khi chạy tác vụ biên dịch, build tool chuẩn bị đầu vào cho compiler. Chẳng hạn, nó xác định tệp nguồn, phiên bản Java, classpath, thư mục đích và tùy chọn biên dịch. Sau đó, nó thực thi compiler hoặc tích hợp với compiler để tạo bytecode. Nếu có lỗi, kết quả lỗi được trả về qua tác vụ build.
+When running a compilation task, the build tool prepares inputs for the compiler. For instance, it determines source files, Java version, classpath, target directory, and compiler options. Then, it executes or integrates with the compiler to produce bytecode. If there is an error, the error result is returned through the build task.
 
-Vì vậy, khi một lệnh Gradle biên dịch mã Java, không nên hiểu rằng Gradle chính là `javac`. Gradle điều phối task biên dịch và cung cấp cấu hình; Java compiler thực hiện việc biên dịch. Quan hệ tương tự cũng tồn tại giữa Maven và compiler mà plugin biên dịch của Maven sử dụng.
+Therefore, when a Gradle command compiles Java code, you should not think of Gradle as being `javac`. Gradle orchestrates the compilation task and supplies configuration; the Java compiler performs the compilation. A similar relationship exists between Maven and the compiler used by Maven's compiler plugin.
 
-### 3.3. Task graph: mô tả quan hệ giữa các bước
+### 3.3. Task Graph: Describing Relationships Between Steps
 
-Với Gradle, công việc được biểu diễn bằng các **task**. Task có thể phụ thuộc vào task khác. Gradle sử dụng các quan hệ đó để xác định những task cần chạy và thứ tự phù hợp.
+In Gradle, work is represented by **tasks**. Tasks can depend on other tasks. Gradle uses those relationships to determine which tasks need to run and in what appropriate order.
 
-Trong một dự án sử dụng Java plugin tiêu chuẩn của Gradle, luồng khái quát có thể gồm:
+In a project using Gradle's standard Java plugin, a high-level flow might look like:
 
 ```text
 build
@@ -121,256 +121,256 @@ build
             └── processResources
 ```
 
-Đây là sơ đồ rút gọn để minh họa các quan hệ chính. Plugin khác có thể bổ sung task và dependency. Một task cũng có thể được dùng chung bởi nhiều nhánh; Gradle không cần thực thi cùng một task nhiều lần chỉ vì có nhiều task phụ thuộc vào nó.
+This is a simplified diagram illustrating main relationships. Other plugins may add tasks and dependencies. A single task can also be shared by multiple branches; Gradle does not need to execute the same task multiple times simply because multiple tasks depend on it.
 
-Lệnh sau yêu cầu Gradle xóa kết quả build cũ rồi thực hiện build:
+The following command tells Gradle to delete old build outputs and then perform a build:
 
 ```bash
 ./gradlew clean build
 ```
 
-Trên Windows, có thể gọi wrapper bằng:
+On Windows, the wrapper can be invoked with:
 
 ```powershell
 .\gradlew.bat clean build
 ```
 
-Với Java plugin tiêu chuẩn, task `build` phụ thuộc vào các nhóm kiểm tra (`check`) và lắp ráp (`assemble`); `check` thường kéo theo `test`, còn `assemble` tạo artifact như JAR. Plugin dự án có thể thay đổi hoặc mở rộng đồ thị này.
+With the standard Java plugin, the `build` task depends on verification (`check`) and assembly (`assemble`) groups; `check` typically pulls in `test`, while `assemble` creates artifacts like JARs. Project plugins can alter or extend this graph.
 
-Trong Maven, có thể yêu cầu chạy lifecycle đến giai đoạn `verify`:
+In Maven, you can request running the lifecycle up to the `verify` stage:
 
 ```bash
 ./mvnw clean verify
 ```
 
-Maven và Gradle có mô hình cấu hình, tên bước và quy tắc riêng. Không nên giả định một task Gradle và một phase Maven có quan hệ một-một chỉ vì tên gọi gần giống nhau.
+Maven and Gradle have their own configuration models, step names, and rules. Do not assume a Gradle task and a Maven phase have a one-to-one relationship simply because their names look similar.
 
-### 3.4. Vì sao build tool quan trọng với dự án?
+### 3.4. Why Are Build Tools Important for a Project?
 
-Build tool đưa quy trình build vào cấu hình có thể lưu cùng mã nguồn. Thành viên trong nhóm có thể sử dụng cùng dependency, task và tùy chọn thay vì mỗi người tự viết một chuỗi lệnh khác nhau.
+A build tool puts the build workflow into configuration that can be stored alongside source code. Team members can use the same dependencies, tasks, and options instead of each person writing a different sequence of commands.
 
-Điều này hỗ trợ:
+This supports:
 
-- **Tính nhất quán**: các bước build được mô tả tập trung và có thể xem xét trong phiên bản hóa mã nguồn.
-- **Khả năng lặp lại**: nhóm có thể chạy lại cùng quy trình trên máy khác hoặc CI, với điều kiện môi trường và đầu vào tương ứng.
-- **Quản lý dependency**: thư viện và phiên bản được khai báo, phân giải theo quy tắc rõ ràng.
-- **Tự động hóa**: biên dịch, test, đóng gói và kiểm tra được kết nối thành một quy trình.
-- **Hiệu quả**: task graph, incremental build, cache và thực thi song song có thể giảm công việc lặp lại khi cấu hình hỗ trợ.
+- **Consistency**: build steps are centrally described and can be reviewed in source control history.
+- **Repeatability**: the team can re-run the same workflow on another machine or CI, given matching environment and inputs.
+- **Dependency management**: libraries and versions are declared and resolved according to clear rules.
+- **Automation**: compilation, testing, packaging, and checks are connected into a single workflow.
+- **Efficiency**: task graphs, incremental builds, caching, and parallel execution can reduce redundant work when configuration supports them.
 
-Build tool không tự bảo đảm mọi máy đều cho ra kết quả giống hệt nhau. Muốn build đáng tin cậy, dự án vẫn cần kiểm soát phiên bản JDK, phiên bản build tool, dependency, cấu hình và những đầu vào bên ngoài có ảnh hưởng đến kết quả.
+A build tool does not automatically guarantee identical results across all machines. For reliable builds, a project still needs to control JDK versions, build tool versions, dependencies, configuration, and external inputs that affect results.
 
-## 4. IDE: môi trường làm việc của lập trình viên
+## 4. IDE: The Developer's Workspace
 
-**IDE (Integrated Development Environment)** là môi trường phát triển tích hợp. IDE hỗ trợ lập trình viên viết, đọc, điều hướng, chạy và gỡ lỗi mã nguồn trong một giao diện thống nhất.
+An **IDE (Integrated Development Environment)** is an integrated development environment. An IDE helps developers write, read, navigate, run, and debug source code within a unified interface.
 
-Các chức năng thường gặp của IDE gồm:
+Common IDE features include:
 
-- Soạn thảo mã với tô màu cú pháp, tự động hoàn thành và gợi ý lỗi.
-- Điều hướng đến khai báo, tìm nơi sử dụng, đổi tên và tái cấu trúc mã.
-- Quản lý cấu trúc project và cấu hình chạy.
-- Chạy chương trình, đặt breakpoint và gỡ lỗi.
-- Tích hợp Git, terminal, công cụ kiểm tra mã và trình quản lý dependency.
-- Tích hợp Gradle hoặc Maven để đồng bộ project, xem task và chạy build.
+- Code editing with syntax highlighting, autocompletion, and error hints.
+- Navigating to declarations, finding usages, renaming, and refactoring code.
+- Managing project structure and run configurations.
+- Running programs, setting breakpoints, and debugging.
+- Integrating Git, terminal, code inspection tools, and dependency managers.
+- Integrating Gradle or Maven to sync projects, view tasks, and run builds.
 
-IDE tập trung vào trải nghiệm phát triển. Nó giúp lập trình viên thao tác thuận tiện, nhưng không thay thế vai trò cấu hình quy trình build của dự án.
+The IDE focuses on the development experience. It helps developers operate conveniently, but does not replace the role of configuring the project's build workflow.
 
-### 4.1. IDE gọi build tool
+### 4.1. The IDE Invokes the Build Tool
 
-Khi mở một dự án Gradle, IDE thường đọc build script và đồng bộ mô hình dự án. IDE có thể hiển thị source set, dependency, task và cấu hình chạy dựa trên thông tin đó.
+When opening a Gradle project, the IDE typically reads the build script and syncs the project model. Based on that information, the IDE can display source sets, dependencies, tasks, and run configurations.
 
-Khi lập trình viên bấm nút chạy một task Gradle trong IDE, IDE có thể gọi Gradle thông qua wrapper hoặc Gradle Tooling API. Khi đó, Gradle vẫn thực hiện quy trình build theo cấu hình của dự án; IDE là giao diện để yêu cầu và quan sát kết quả.
+When a developer clicks a button to run a Gradle task inside the IDE, the IDE may invoke Gradle via the wrapper or the Gradle Tooling API. In that case, Gradle still executes the build process according to the project's configuration; the IDE acts as the interface to trigger and observe the results.
 
-Ví dụ, cùng một task có thể được chạy theo hai cách:
+For example, the same task can be run in two ways:
 
 ```text
-Trong IDE:
-  Mở cửa sổ Gradle → chọn task test → Run
+In the IDE:
+  Open the Gradle window → select the test task → Run
 
-Trong terminal:
+In the terminal:
   ./gradlew test
 ```
 
-Nếu cả hai cách đều gọi cùng Gradle project và dùng cùng môi trường, chúng thường thực hiện cùng quy tắc build. Tuy nhiên, cấu hình chạy riêng của IDE, JDK mà IDE chọn, biến môi trường hoặc cách IDE biên dịch có thể khiến kết quả khác nhau.
+If both methods invoke the same Gradle project and use the same environment, they typically execute the same build rules. However, the IDE's own run configuration, the JDK chosen by the IDE, environment variables, or how the IDE compiles can cause results to differ.
 
-### 4.2. IDE đôi khi có cơ chế biên dịch riêng
+### 4.2. The IDE Sometimes Uses Its Own Compilation Mechanism
 
-Một số IDE có thể dùng compiler hoặc cơ chế build nội bộ cho một số thao tác, ví dụ biên dịch nhanh khi lưu hoặc chạy một cấu hình riêng. Vì thế, thao tác **Build Project** trong IDE không phải lúc nào cũng đồng nghĩa với việc chạy task `build` của Gradle hay lifecycle `verify` của Maven.
+Some IDEs can use an internal compiler or build mechanism for certain operations, such as quick compilation on save or running a custom configuration. Therefore, the **Build Project** action in an IDE is not always synonymous with running Gradle's `build` task or Maven's `verify` lifecycle.
 
-Điều này có thể tạo ra tình huống:
+This can create situations where:
 
-- Mã chạy được trong IDE nhưng build từ terminal thất bại.
-- IDE báo lỗi hoặc không nhận dependency dù lệnh build thành công.
-- IDE và build tool đang dùng hai phiên bản JDK khác nhau.
-- Annotation processing, generated source hoặc classpath được cấu hình khác nhau.
+- Code runs in the IDE but fails when built from the terminal.
+- The IDE reports errors or fails to recognize dependencies even though the build command succeeds.
+- The IDE and the build tool are using two different JDK versions.
+- Annotation processing, generated sources, or classpath are configured differently.
 
-Khi cần xác nhận dự án có thể build theo quy trình đã khai báo, hãy chạy wrapper của dự án trong terminal. IDE vẫn rất hữu ích để tìm lỗi và sửa mã, còn lệnh build của dự án cung cấp một cách kiểm tra rõ ràng có thể dùng lại trong CI.
+When you need to confirm that a project builds according to the declared workflow, run the project's wrapper in the terminal. The IDE remains very useful for finding errors and editing code, while the project's build command provides a clear check that can be reused in CI.
 
-## 5. Hệ thống CI: tự động kiểm tra thay đổi trong môi trường tích hợp
+## 5. CI System: Automatically Verifying Changes in an Integration Environment
 
-**CI (Continuous Integration — tích hợp liên tục)** là cách tổ chức việc tích hợp và kiểm tra các thay đổi mã nguồn thường xuyên bằng quy trình tự động. Hệ thống CI theo dõi sự kiện như push commit, tạo pull request hoặc yêu cầu chạy thủ công, sau đó khởi chạy pipeline trên một runner.
+**CI (Continuous Integration)** is a practice for organizing the frequent integration and verification of source code changes via an automated process. A CI system watches events such as commit pushes, pull request creations, or manual triggers, then launches a pipeline on a runner.
 
-Các hệ thống CI phổ biến gồm GitHub Actions, GitLab CI, Jenkins và Azure Pipelines. Tùy hệ thống, pipeline có thể được mô tả bằng YAML, giao diện cấu hình hoặc mã lệnh.
+Popular CI systems include GitHub Actions, GitLab CI, Jenkins, and Azure Pipelines. Depending on the system, pipelines can be described via YAML, a configuration UI, or code.
 
-Một pipeline CI điển hình có thể thực hiện:
+A typical CI pipeline might perform:
 
-1. Nhận sự kiện kích hoạt, chẳng hạn một pull request.
-2. Lấy đúng commit cần kiểm tra từ repository.
-3. Chuẩn bị môi trường như JDK, hệ điều hành, biến môi trường và quyền truy cập cần thiết.
-4. Khôi phục cache nếu pipeline được cấu hình.
-5. Gọi build tool của dự án để biên dịch, chạy test và đóng gói.
-6. Thu thập báo cáo test, log và artifact.
-7. Đánh dấu pipeline thành công hoặc thất bại để nhóm sử dụng kết quả đó trong quá trình review và tích hợp.
+1. Receiving a trigger event, such as a pull request.
+2. Checking out the exact commit to verify from the repository.
+3. Preparing the environment such as JDK, operating system, environment variables, and required access permissions.
+4. Restoring cache if the pipeline is configured to do so.
+5. Invoking the project's build tool to compile, run tests, and package.
+6. Collecting test reports, logs, and artifacts.
+7. Marking the pipeline as passed or failed so the team can use that result during review and integration.
 
-CI chịu trách nhiệm tự động hóa quy trình ở cấp repository hoặc nhóm dự án. Nó có thể điều phối nhiều job, nhiều môi trường và nhiều bước ngoài build. Việc biên dịch và đóng gói dự án thường vẫn do build tool thực hiện trên runner.
+CI is responsible for process automation at the repository or project-group level. It can orchestrate multiple jobs, multiple environments, and many steps outside the build. Compiling and packaging the project are usually still performed by the build tool on the runner.
 
-### 5.1. CI gọi build tool như thế nào?
+### 5.1. How Does CI Invoke the Build Tool?
 
-Ví dụ dưới đây mô tả một pipeline Java ở mức khái quát:
+The example below describes a Java pipeline at a high level:
 
 ```yaml
 steps:
-  - name: Lấy mã nguồn
+  - name: Check out source code
     run: checkout repository
 
-  - name: Chuẩn bị Java
+  - name: Set up Java
     run: install JDK 21
 
-  - name: Kiểm tra dự án
+  - name: Verify project
     run: ./gradlew --no-daemon clean build
 
-  - name: Lưu kết quả
+  - name: Store results
     run: upload test reports and build artifacts
 ```
 
-Các dòng `checkout repository`, `install JDK 21` và `upload test reports and build artifacts` là mô tả hành động để dễ đọc, không phải cú pháp lệnh dùng nguyên văn trong mọi hệ thống CI. Cú pháp thật phụ thuộc nền tảng CI.
+The lines `checkout repository`, `install JDK 21`, and `upload test reports and build artifacts` are human-readable action descriptions, not literal command syntax usable verbatim across all CI systems. Actual syntax depends on the CI platform.
 
-Điểm quan trọng nằm ở lệnh:
-
-```bash
-./gradlew --no-daemon clean build
-```
-
-Runner gọi Gradle Wrapper được lưu trong repository. Wrapper chọn phiên bản Gradle đã khai báo; Gradle đọc cấu hình và thực hiện task graph. Task biên dịch gọi compiler, task test chạy test framework, task đóng gói tạo artifact. CI nhận mã thoát và các tệp kết quả để xác định trạng thái job.
-
-Khi chạy trên máy cá nhân, lập trình viên cũng có thể gọi cùng wrapper:
+The key point lies in the command:
 
 ```bash
 ./gradlew --no-daemon clean build
 ```
 
-Nhờ đó, quy trình build được chia sẻ giữa máy cá nhân và CI. Kết quả vẫn có thể khác nếu JDK, hệ điều hành, biến môi trường, quyền truy cập, dependency bên ngoài hoặc đầu vào khác không giống nhau.
+The runner invokes the Gradle Wrapper stored in the repository. The wrapper selects the declared Gradle version; Gradle reads the configuration and executes the task graph. Compilation tasks invoke the compiler, test tasks run the test framework, and packaging tasks create artifacts. CI receives the exit code and output files to determine the job status.
 
-### 5.2. CI không phải là build tool
+When running locally, developers can also invoke the same wrapper:
 
-CI và build tool thường được nhắc cùng nhau vì pipeline CI thường chạy lệnh build. Tuy nhiên, chúng nằm ở hai cấp trách nhiệm:
+```bash
+./gradlew --no-daemon clean build
+```
 
-- CI quyết định **khi nào** pipeline chạy, chạy trên runner nào, gồm những job nào và điều kiện nào được xem là thành công.
-- Build tool quyết định **dự án cần làm những bước build nào**, dependency ra sao, task nào phụ thuộc task nào và artifact được tạo như thế nào.
+As a result, the build process is shared between local machines and CI. Results can still differ if the JDK, operating system, environment variables, access permissions, external dependencies, or other inputs are not the same.
 
-Một pipeline có thể gọi Gradle, Maven, npm, Docker hoặc nhiều công cụ khác. Ngược lại, bạn có thể chạy Gradle hoặc Maven trên máy cá nhân mà không cần một hệ thống CI.
+### 5.2. CI Is Not a Build Tool
 
-CI cũng không đồng nghĩa với triển khai ứng dụng lên production. Một pipeline có thể chỉ kiểm tra và tạo artifact; việc phát hành hoặc triển khai có thể là các giai đoạn tiếp theo với điều kiện và quyền riêng.
+CI and build tools are frequently mentioned together because CI pipelines commonly run build commands. However, they operate at two different levels of responsibility:
 
-## 6. So sánh bốn thành phần
+- CI decides **when** a pipeline runs, which runner it runs on, which jobs it contains, and what conditions count as success.
+- The build tool decides **which build steps the project needs to perform**, how dependencies work, which tasks depend on which tasks, and how artifacts are created.
 
-| Thành phần | Câu hỏi chính | Trách nhiệm tiêu biểu | Ví dụ |
+A pipeline can invoke Gradle, Maven, npm, Docker, or many other tools. Conversely, you can run Gradle or Maven on a personal machine without needing a CI system.
+
+CI is also not synonymous with deploying an application to production. A pipeline might only verify and create artifacts; releasing or deploying can be subsequent stages with separate conditions and permissions.
+
+## 6. Comparing the Four Components
+
+| Component | Core Question | Typical Responsibilities | Examples |
 |---|---|---|---|
-| Trình biên dịch | Mã nguồn chuyển thành mã đích như thế nào? | Phân tích và biên dịch mã nguồn, báo lỗi biên dịch, tạo bytecode hoặc mã đích. | `javac`, Kotlin compiler |
-| Công cụ build | Cần thực hiện những bước nào để tạo và kiểm tra dự án? | Quản lý dependency, lập kế hoạch task, gọi compiler, chạy test, xử lý tài nguyên, đóng gói. | Gradle, Maven, Ant |
-| IDE | Lập trình viên làm việc với mã nguồn thuận tiện ra sao? | Soạn thảo, điều hướng, refactor, chạy, debug và tích hợp công cụ. | IntelliJ IDEA, Eclipse, VS Code |
-| Hệ thống CI | Làm sao tự động kiểm tra thay đổi trong môi trường dùng chung? | Kích hoạt pipeline, lấy mã nguồn, chuẩn bị runner, gọi build tool, lưu kết quả và áp dụng điều kiện job. | GitHub Actions, GitLab CI, Jenkins |
+| Compiler | How is source code converted into target code? | Parses and compiles source code, reports compilation errors, produces bytecode or target code. | `javac`, Kotlin compiler |
+| Build tool | What steps must be executed to build and verify the project? | Manages dependencies, plans tasks, invokes compiler, runs tests, processes resources, packages. | Gradle, Maven, Ant |
+| IDE | How does a developer work comfortably with source code? | Editing, navigation, refactoring, running, debugging, and tool integration. | IntelliJ IDEA, Eclipse, VS Code |
+| CI system | How are changes automatically verified in a shared environment? | Triggers pipelines, checks out source code, prepares runners, invokes build tool, stores results, and applies job conditions. | GitHub Actions, GitLab CI, Jenkins |
 
-Có thể ghi nhớ sự phân công bằng bốn câu hỏi:
+You can remember this division of labor with four phrases:
 
 ```text
-Compiler  → Biên dịch mã nguồn.
-Build tool → Điều phối quy trình build của dự án.
-IDE        → Hỗ trợ lập trình viên làm việc với dự án.
-CI         → Tự động chạy quy trình trên runner khi có sự kiện.
+Compiler   → Compiles source code.
+Build tool → Orchestrates the project's build process.
+IDE        → Assists the developer in working with the project.
+CI         → Automatically runs workflows on a runner upon events.
 ```
 
-Các thành phần có thể tích hợp sâu với nhau. Một nút bấm trong IDE có thể gọi task Gradle; một job CI có thể gọi Gradle Wrapper; task Gradle có thể gọi compiler và test framework. Việc chúng xuất hiện trong cùng một chuỗi không làm trách nhiệm của chúng trở thành một.
+The components can integrate deeply with one another. A button click in an IDE can run a Gradle task; a CI job can invoke the Gradle Wrapper; a Gradle task can invoke the compiler and test framework. Appearing in the same chain does not merge their responsibilities into one.
 
-## 7. Ví dụ xuyên suốt: từ sửa mã đến CI
+## 7. End-to-End Example: From Editing Code to CI
 
-Giả sử bạn đang phát triển một ứng dụng Java dùng Gradle.
+Suppose you are developing a Java application using Gradle.
 
-**Bước 1 — Viết mã trong IDE.** Bạn mở lớp `OrderService`, thêm một phương thức và dùng tính năng tự động hoàn thành hoặc điều hướng của IDE. IDE giúp bạn làm việc với mã nguồn và có thể cảnh báo lỗi ngay trong trình soạn thảo.
+**Step 1 — Write code in the IDE.** You open the `OrderService` class, add a method, and use the IDE's autocompletion or navigation features. The IDE helps you work with source code and can warn about errors directly in the editor.
 
-**Bước 2 — Yêu cầu build tool kiểm tra.** Bạn chạy `./gradlew test`. Gradle đọc cấu hình, phân giải dependency, xây dựng task graph và xác định các tác vụ cần chạy. Nó chuẩn bị classpath rồi gọi compiler để biên dịch mã chính và mã test.
+**Step 2 — Ask the build tool to verify.** You run `./gradlew test`. Gradle reads configuration, resolves dependencies, builds the task graph, and identifies tasks to run. It prepares the classpath and invokes the compiler to compile main and test code.
 
-**Bước 3 — Compiler thực hiện phần biên dịch.** Java compiler kiểm tra mã và tạo bytecode. Nếu có lỗi cú pháp hoặc kiểu dữ liệu, compiler báo lỗi; Gradle nhận lỗi từ task và đánh dấu build thất bại.
+**Step 3 — The compiler performs compilation.** The Java compiler checks code and generates bytecode. If there is a syntax or type error, the compiler reports the error; Gradle receives the failure from the task and marks the build as failed.
 
-**Bước 4 — Build tool chạy test.** Nếu biên dịch thành công, Gradle chạy các test theo cấu hình. Test framework thực thi các trường hợp kiểm thử; Gradle thu thập kết quả và tạo báo cáo theo cấu hình dự án.
+**Step 4 — The build tool runs tests.** If compilation succeeds, Gradle runs tests according to configuration. The test framework executes test cases; Gradle collects results and creates reports per project configuration.
 
-**Bước 5 — Đẩy thay đổi lên repository.** Khi bạn push commit hoặc mở pull request, hệ thống CI nhận sự kiện và khởi chạy pipeline.
+**Step 5 — Push changes to the repository.** When you push a commit or open a pull request, the CI system receives the event and launches the pipeline.
 
-**Bước 6 — CI kiểm tra trong runner.** Runner lấy đúng commit, chuẩn bị JDK và gọi lại lệnh build của dự án. Build tool thực hiện quy trình đã khai báo. CI thu thập trạng thái, báo cáo và artifact rồi hiển thị kết quả cho nhóm.
+**Step 6 — CI verifies in a runner.** The runner checks out the exact commit, prepares the JDK, and re-invokes the project's build command. The build tool executes the declared workflow. CI collects status, reports, and artifacts, then displays the results to the team.
 
-Nếu lệnh build trên máy cá nhân thành công nhưng CI thất bại, hãy so sánh môi trường và đầu vào trước khi kết luận mã nguồn có vấn đề. Ví dụ, máy cá nhân có thể dùng JDK 21 trong khi runner dùng JDK 17; IDE có thể có biến môi trường mà runner không có; hoặc dependency chỉ tồn tại trong cache cục bộ.
+If the build command succeeds locally but fails on CI, compare environments and inputs before concluding that the source code has a bug. For example, the local machine might use JDK 21 while the runner uses JDK 17; the IDE might have an environment variable the runner lacks; or a dependency might exist only in the local cache.
 
-## 8. Chọn đúng nơi để tìm lỗi
+## 8. Choosing the Right Place to Look for Errors
 
-Nhận diện đúng thành phần thường giúp thu hẹp phạm vi điều tra:
+Identifying the right component usually helps narrow the scope of investigation:
 
-| Triệu chứng | Nơi nên kiểm tra đầu tiên | Điều cần xem |
+| Symptom | Where to Check First | What to Inspect |
 |---|---|---|
-| Lỗi cú pháp, kiểu dữ liệu hoặc không tìm thấy symbol khi biên dịch | Compiler và mã nguồn | Thông báo compiler, import, kiểu dữ liệu, classpath mà task biên dịch nhận được. |
-| Không tải được thư viện hoặc xung đột phiên bản dependency | Build tool | Khai báo dependency, repository, phiên bản, cấu hình và kết quả phân giải dependency. |
-| Task không chạy, chạy sai thứ tự hoặc thiếu đầu ra | Build tool | Task graph, quan hệ phụ thuộc, input/output và cấu hình plugin. |
-| IDE không nhận source folder hoặc dependency dù terminal build thành công | IDE và bước đồng bộ project | Gradle/Maven sync, JDK của IDE, cấu hình project model và cache của IDE. |
-| Chạy được trong IDE nhưng lệnh wrapper thất bại | Build tool và môi trường local | JDK, compiler options, annotation processing, cấu hình chạy và lệnh build thực tế. |
-| Local thành công nhưng CI thất bại | Môi trường CI trước, sau đó là build | JDK, OS, biến môi trường, secret, quyền truy cập, cache, working directory và commit được checkout. |
-| CI không được kích hoạt hoặc chạy sai job | Cấu hình CI | Trigger, điều kiện, nhánh, quyền và quan hệ giữa các job. |
+| Syntax errors, type errors, or missing symbols at compile time | Compiler and source code | Compiler messages, imports, data types, classpath passed to the compile task. |
+| Cannot download libraries or dependency version conflicts | Build tool | Dependency declarations, repositories, versions, configurations, and dependency resolution results. |
+| Tasks do not run, run in wrong order, or missing outputs | Build tool | Task graph, dependency relationships, inputs/outputs, and plugin configuration. |
+| IDE does not recognize source folders or dependencies even though terminal build succeeds | IDE and project sync step | Gradle/Maven sync, IDE JDK, project model configuration, and IDE cache. |
+| Runs in IDE but wrapper command fails | Build tool and local environment | JDK, compiler options, annotation processing, run configuration, and actual build command. |
+| Succeeds locally but fails on CI | CI environment first, then build | JDK, OS, environment variables, secrets, permissions, cache, working directory, and checked-out commit. |
+| CI is not triggered or runs the wrong job | CI configuration | Triggers, conditions, branches, permissions, and relationships between jobs. |
 
-Một cách điều tra có hệ thống là lấy lệnh CI thực sự chạy rồi thử chạy cùng lệnh bằng wrapper trên máy cá nhân. Sau đó so sánh phiên bản JDK, build tool, hệ điều hành và biến môi trường. Khi cần, bật log chi tiết của build tool để xác định task nào thất bại và lỗi xuất phát từ compiler, test hay một plugin.
+A systematic investigation method is to take the exact command CI runs and try running that same command using the wrapper on your local machine. Then compare JDK versions, build tool versions, operating systems, and environment variables. When needed, enable verbose logging in the build tool to identify which task failed and whether the error came from the compiler, tests, or a plugin.
 
-## 9. Một số hiểu nhầm thường gặp
+## 9. Some Common Misconceptions
 
-### “Gradle là trình biên dịch Java”
+### "Gradle is a Java compiler"
 
-Không chính xác. Gradle là build automation tool. Nó có thể điều phối task biên dịch và gọi Java compiler, nhưng bản thân trách nhiệm của Gradle rộng hơn biên dịch.
+Incorrect. Gradle is a build automation tool. It can orchestrate compilation tasks and invoke the Java compiler, but Gradle's own responsibilities are broader than compilation.
 
-### “Bấm Build trong IDE là đã chạy toàn bộ build của dự án”
+### "Clicking Build in the IDE runs the entire project build"
 
-Không phải lúc nào cũng vậy. Nút Build có thể sử dụng tích hợp Gradle/Maven hoặc cơ chế build nội bộ của IDE, tùy cấu hình. Hãy kiểm tra lệnh hoặc task thực tế được gọi.
+Not always. The Build button may use Gradle/Maven integration or the IDE's internal build mechanism, depending on configuration. Check the actual command or task being invoked.
 
-### “CI biên dịch mã nguồn nên CI chính là compiler”
+### "CI compiles source code, so CI is the compiler"
 
-CI khởi chạy job và lệnh. Lệnh đó thường gọi build tool, rồi build tool gọi compiler. CI chịu trách nhiệm điều phối pipeline và môi trường thực thi.
+CI launches jobs and commands. That command usually invokes the build tool, which in turn invokes the compiler. CI is responsible for orchestrating the pipeline and execution environment.
 
-### “Có build tool là không cần IDE”
+### "Having a build tool means no IDE is needed"
 
-Build tool có thể chạy độc lập trong terminal hoặc CI, nhưng không cung cấp đầy đủ trải nghiệm soạn thảo, điều hướng và gỡ lỗi mà IDE hướng đến. Hai thành phần phục vụ các nhu cầu khác nhau.
+A build tool can run standalone in a terminal or CI, but it does not provide the full editing, navigation, and debugging experience that an IDE targets. The two components serve different needs.
 
-### “Build thành công nghĩa là ứng dụng chắc chắn đúng và sẵn sàng production”
+### "A successful build means the application is definitely correct and production-ready"
 
-Build thành công chỉ cho biết các bước đã được cấu hình trong lần chạy đó hoàn tất. Chất lượng kết quả còn phụ thuộc độ bao phủ của test, các kiểm tra được bật, cấu hình môi trường và những tiêu chí phát hành khác. Một build không chạy test hoặc không có kiểm tra bảo mật không thể chứng minh các điều kiện đó đã được đáp ứng.
+A successful build only indicates that the configured steps in that run completed. Output quality also depends on test coverage, enabled checks, environment configuration, and other release criteria. A build that skips tests or lacks security checks cannot prove those conditions have been met.
 
-## 10. Thực hành: lần theo một lệnh build
+## 10. Practice: Tracing a Build Command
 
-Trong một dự án Gradle có Java plugin, hãy thực hiện các bước sau:
+In a Gradle project with the Java plugin, perform the following steps:
 
-1. Mở terminal tại thư mục chứa `gradlew` hoặc `gradlew.bat`.
-2. Chạy `./gradlew tasks` để xem những task được công khai trong dự án. Trên Windows, dùng `.\gradlew.bat tasks`.
-3. Chạy `./gradlew clean build` và quan sát các task xuất hiện trong log.
-4. Tìm task biên dịch Java, chẳng hạn `compileJava`, và nhận diện thông báo lỗi nếu có.
-5. Tìm task test, chẳng hạn `test`, rồi xem báo cáo test do dự án tạo ra.
-6. Tìm artifact được đóng gói, chẳng hạn JAR trong thư mục `build/libs/` của module.
-7. So sánh kết quả khi chạy task từ cửa sổ Gradle trong IDE và khi chạy cùng lệnh wrapper từ terminal.
+1. Open a terminal in the directory containing `gradlew` or `gradlew.bat`.
+2. Run `./gradlew tasks` to view the tasks exposed in the project. On Windows, use `.\gradlew.bat tasks`.
+3. Run `./gradlew clean build` and observe the tasks appearing in the log.
+4. Locate the Java compilation task, such as `compileJava`, and identify error messages if any.
+5. Locate the test task, such as `test`, then inspect the test report generated by the project.
+6. Locate the packaged artifact, such as a JAR in the module's `build/libs/` directory.
+7. Compare the result when running tasks from the Gradle window in the IDE versus running the same wrapper command from the terminal.
 
-Khi thực hành, hãy tự trả lời:
+While practicing, answer these questions for yourself:
 
-- Task nào gọi compiler?
-- Dependency được phân giải trước khi compiler chạy như thế nào?
-- Task nào chạy test và task nào đóng gói artifact?
-- IDE đang gọi Gradle hay dùng cơ chế build riêng?
-- Nếu CI chạy cùng lệnh wrapper, những khác biệt môi trường nào vẫn có thể làm kết quả thay đổi?
+- Which task invokes the compiler?
+- How are dependencies resolved before the compiler runs?
+- Which task runs tests and which task packages the artifact?
+- Is the IDE invoking Gradle or using its own build mechanism?
+- If CI runs the same wrapper command, which environmental differences could still alter the result?
 
-Nếu dự án dùng Maven, có thể làm bài thực hành tương tự bằng Maven Wrapper và quan sát các phase từ `clean` đến `verify`.
+If the project uses Maven, you can perform a similar exercise using the Maven Wrapper and observe phases from `clean` to `verify`.
 
-## 11. Kết luận
+## 11. Conclusion
 
-Trình biên dịch là thành phần chuyển mã nguồn thành mã đích. Công cụ build tổ chức các bước cần thiết để tạo và kiểm tra sản phẩm của dự án, đồng thời kết nối compiler với dependency, test, xử lý tài nguyên và đóng gói. IDE cung cấp môi trường phát triển và có thể tích hợp để gọi công cụ build. Hệ thống CI tự động chuẩn bị môi trường, lấy mã nguồn và chạy quy trình build khi có thay đổi.
+The compiler is the component that converts source code into target code. The build tool organizes the steps required to create and verify the project's product, connecting the compiler with dependencies, tests, resource processing, and packaging. The IDE provides a development environment and can integrate to invoke the build tool. The CI system automatically prepares the environment, checks out source code, and runs the build workflow when changes occur.
 
-Trong một dự án Java hiện đại, cách phối hợp phổ biến là lập trình viên làm việc trong IDE, dùng Gradle hoặc Maven để mô tả và chạy quy trình build, còn CI gọi lại quy trình đó trên runner để kiểm tra các thay đổi một cách nhất quán. Khi biết thành phần nào chịu trách nhiệm cho từng bước, bạn có thể đọc log chính xác hơn, xử lý lỗi nhanh hơn và thiết kế quy trình phát triển đáng tin cậy hơn.
+In a modern Java project, the common collaboration pattern is that developers work in an IDE, use Gradle or Maven to describe and run the build workflow, and CI re-invokes that workflow on a runner to verify changes consistently. Knowing which component is responsible for each step allows you to read logs more accurately, troubleshoot errors faster, and design more reliable development workflows.

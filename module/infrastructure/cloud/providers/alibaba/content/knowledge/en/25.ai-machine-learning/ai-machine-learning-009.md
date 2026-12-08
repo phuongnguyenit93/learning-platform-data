@@ -1,62 +1,62 @@
-# Quản lý phiên bản mô hình và quan sát lỗi ứng dụng AI
+# Model Versioning and Error Observability for AI Applications
 
-> **Chương:** AI và machine learning  
-> **Phạm vi:** Vận hành ứng dụng AI trên Alibaba Cloud, từ mô hình huấn luyện và triển khai qua Platform for AI (PAI), Object Storage Service (OSS), Elastic Algorithm Service (EAS) đến ứng dụng gọi mô hình qua Alibaba Cloud Model Studio. Tích hợp quan sát với Simple Log Service (SLS), Application Real-Time Monitoring Service (ARMS) và các công cụ theo dõi tài nguyên/cảnh báo thích hợp. Ví dụ dùng tên và ngưỡng minh họa, cần hiệu chỉnh theo hạ tầng, region, phiên bản sản phẩm và SLO thực tế.
+> **Chapter:** AI and Machine Learning  
+> **Scope:** Operating AI applications on Alibaba Cloud, from models trained and deployed via Platform for AI (PAI), Object Storage Service (OSS), and Elastic Algorithm Service (EAS) to applications calling models through Alibaba Cloud Model Studio. Integrates observability with Simple Log Service (SLS), Application Real-Time Monitoring Service (ARMS), and appropriate resource/alerting tools. Illustrative names and thresholds must be calibrated to your infrastructure, region, product versions, and actual SLOs.
 
-Một ứng dụng AI có thể trả HTTP `200` nhưng vẫn cung cấp câu trả lời sai, suy luận trên dữ liệu cũ hoặc tạo nội dung không đúng định dạng. Ngược lại, cùng một mã ứng dụng có thể cho kết quả khác khi phiên bản mô hình, prompt, dữ liệu truy xuất hay cấu hình suy luận thay đổi. Bởi vậy, **quản lý phiên bản** và **quan sát lỗi** phải bao phủ toàn bộ chuỗi tạo kết quả, chứ không chỉ phiên bản mã nguồn hoặc tình trạng container.
+An AI application can return HTTP `200` yet still deliver a wrong answer, reason over stale data, or emit malformed output. Conversely, identical application code can behave differently when the model version, prompt, retrieved data, or inference configuration changes. Therefore, **version management** and **error observability** must cover the entire response-generation chain, not just source code versions or container health.
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt phiên bản *model artifact*, phiên bản *dịch vụ inference*, phiên bản *prompt*, *dữ liệu/embedding/index* và phiên bản *release ứng dụng*.
-2. Xây dựng bản kê phát hành bất biến để truy lại vì sao một yêu cầu nhận được một câu trả lời cụ thể.
-3. Sử dụng PAI Model Management và EAS cho luồng đăng ký, triển khai, giám sát, chuyển lưu lượng và quay lại bản trước; nhận diện điểm khác biệt khi gọi mô hình qua Model Studio.
-4. Thiết kế metrics, logs, traces và đánh giá chất lượng để phát hiện lỗi vận hành lẫn lỗi ngữ nghĩa của mô hình.
-5. Viết runbook xử lý lỗi, điều kiện canary/rollback, cùng chính sách an toàn dữ liệu và kiểm soát chi phí quan sát.
+1. Distinguish *model artifact* versions, *inference service* versions, *prompt* versions, *data/embedding/index* versions, and *application release* versions.
+2. Construct an immutable release manifest to trace why a specific request produced a specific answer.
+3. Use PAI Model Management and EAS for registration, deployment, monitoring, traffic shifting, and rollback; recognize differences when invoking models via Model Studio.
+4. Design metrics, logs, traces, and quality evaluations to catch both operational failures and semantic model errors.
+5. Write an incident runbook, canary/rollback gates, data-safety policies, and observability cost controls.
 
-**Tình huống thực tế:** Một cửa hàng trực tuyến triển khai trợ lý hỗ trợ khách hàng. Dịch vụ nhận câu hỏi, tìm tài liệu chính sách từ kho tri thức, gọi mô hình sinh câu trả lời rồi kiểm tra schema trước khi trả về. Đội ngũ thử mô hình mới vì chất lượng tiếng Việt tốt hơn. Sau triển khai, API vẫn trả `200` nhưng số câu trả lời thiếu nguồn tăng lên, thời gian đến token đầu tiên kéo dài và chi phí mỗi lượt hỏi tăng. Khi có khiếu nại, đội vận hành cần trả lời được: yêu cầu đó chạy **model/prompt/index/version nào**, lỗi xảy ra ở bước nào, và có thể đưa phần nào về phiên bản an toàn.
+**Real-world scenario:** An online retailer deploys a customer support assistant. The service receives a question, retrieves policy documents from a knowledge base, calls a model to generate an answer, and validates the schema before replying. The team tests a new model for better Vietnamese fluency. After deployment, the API still returns `200`, but answers missing citations increase, time to first token stretches, and cost per query rises. When complaints arrive, operations needs to answer: which **model/prompt/index/version** served that request, which stage failed, and how to roll back safely.
 
-### 1.1. Sơ đồ đường đi của một lượt suy luận
+### 1.1. Request Path of a Single Inference Call
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng"] --> A["Ứng dụng API / BFF"]
-    A --> R["Truy xuất dữ liệu (RAG)"]
-    R --> V["Kho tài liệu / vector index"]
+    U["User"] --> A["API / BFF application"]
+    A --> R["Data retrieval (RAG)"]
+    R --> V["Document store / vector index"]
     A --> P["Prompt template + policy"]
     P --> G["Inference gateway"]
     R --> G
-    G --> M["Model Studio API hoặc PAI-EAS"]
+    G --> M["Model Studio API or PAI-EAS"]
     M --> O["Validator / post-processing"]
     O --> A
     A --> U
-    A -. "Log/metrics/trace" .-> T["SLS / ARMS / monitoring"]
+    A -. "Logs/metrics/trace" .-> T["SLS / ARMS / monitoring"]
     G -. "Request ID, latency, tokens" .-> T
     M -. "Service / provider metrics" .-> T
 ~~~
 
-Sơ đồ mang tính khái niệm: ở triển khai thực tế, các bước retrieval, prompt và validation thường nằm cùng service; tín hiệu quan sát cần nối bằng cùng `trace_id`.
+Conceptual diagram: in production deployments, retrieval, prompt assembly, and validation often run inside the same service; telemetry signals must correlate via a shared `trace_id`.
 
-## 2. Khái niệm về phiên bản: không nhầm các lớp
+## 2. Versioning Concepts: Do Not Conflate Layers
 
-| Thành phần | Ví dụ định danh | Cần lưu để làm gì? |
+| Component | Identifier example | Why track it? |
 | --- | --- | --- |
-| Mã ứng dụng | Git commit, image digest ACR | Xác định code, thư viện, logic route, serialization và timeout |
-| Model artifact | `support-model:7`, checksum của file trong OSS | Xác định trọng số, tokenizer và cấu hình đã huấn luyện |
-| Model registry version | Bản đăng ký trong PAI Model Management | Liên hệ artifact với metadata, kết quả evaluation và quyền triển khai |
-| EAS service version | Revision cấu hình dịch vụ EAS | Xác định image, artifact, tài nguyên, replicas, runtime và routing tại thời điểm deploy |
-| Model Studio model ID | ID mô hình yêu cầu tới provider | Xác định đối tượng được gọi; cần xem ID có cố định snapshot hay là alias có thể cập nhật |
-| Prompt version | `support-prompt-v12` | Xác định system/developer instructions, template và tham số |
-| Retrieval/data version | `kb-corpus-2026-11-27`, `index-v9` | Xác định tài liệu nguồn, chunking, embedding model và chỉ mục |
-| Decoding/runtime config | Temperature, top-p, max tokens, tools, safety policy | Giải thích sự khác biệt của câu trả lời dù dùng cùng model |
-| Release/bundle version | `support-ai-r20261129-03` | Liên kết mọi thành phần để canary, truy vết và rollback có kiểm soát |
+| Application code | Git commit, ACR image digest | Pin code, libraries, routing logic, serialization, and timeouts |
+| Model artifact | `support-model:7`, checksum of file in OSS | Identify trained weights, tokenizer, and model config |
+| Model registry version | Registered entry in PAI Model Management | Link artifact to metadata, evaluation results, and deploy permissions |
+| EAS service version | EAS service configuration revision | Identify image, artifact, compute, replicas, runtime, and routing at deploy time |
+| Model Studio model ID | Model ID sent to provider | Identify invoked target; verify whether ID is a pinned snapshot or a mutable alias |
+| Prompt version | `support-prompt-v12` | Identify system/developer instructions, template, and parameters |
+| Retrieval/data version | `kb-corpus-2026-11-27`, `index-v9` | Identify source corpus, chunking, embedding model, and index |
+| Decoding/runtime config | Temperature, top-p, max tokens, tools, safety policy | Explain behavioral differences when using the same model |
+| Release/bundle version | `support-ai-r20261129-03` | Bind every layer together for canarying, tracing, and controlled rollback |
 
-**Phân biệt quan trọng:** Đăng ký `support-model:7` không đồng nghĩa dịch vụ inference đang phục vụ phiên bản đó. Một EAS service version có thể dùng artifact và image khác; một bản release ứng dụng có thể đồng thời gọi nhiều mô hình. Mặt khác, tên model API do Model Studio cung cấp không mặc nhiên chứng minh trọng số ở backend cố định mãi: nếu nhà cung cấp dùng alias, phải nắm được chính sách cập nhật của model ID và ghi lại thông tin phiên bản hiệu lực khi được cung cấp.
+**Crucial distinction:** Registering `support-model:7` does not mean the inference service is actively serving it. An EAS service version may point to a different artifact or image; an application release may invoke multiple models. Similarly, a Model Studio API model name does not automatically guarantee immutable backend weights forever: if the provider uses aliases, understand the model ID's update policy and record effective snapshot/version metadata when exposed.
 
-### 2.1. Bản kê phát hành (release manifest)
+### 2.1. Release Manifest
 
-Duy trì một manifest trong kho cấu hình có quản lý thay đổi; đối tượng này **không phải schema cấu hình của EAS**, mà là hợp đồng nội bộ của ứng dụng.
+Maintain a manifest in a change-controlled configuration repository; this artifact is **not an EAS configuration schema**, but your application's internal release contract.
 
 ~~~yaml
 release_id: support-ai-r20261129-03
@@ -96,122 +96,122 @@ evaluation:
   approved_by: "release-review"
 ~~~
 
-Những giá trị trong dấu `<...>` là vị trí cần điền dữ liệu thật từ pipeline, không phải giá trị đưa thẳng lên production. Đối với luồng **Model Studio API**, thay nhánh `inference.route` bằng `model-studio` và ghi ít nhất `model_id` đã gửi, region/workspace, cấu hình gọi, provider request ID và version/snapshot thực nếu API cung cấp. Không gán phiên bản nội bộ giả định cho provider model khi nhà cung cấp không công bố.
+Placeholders in `<...>` must be populated with real values from your CI/CD pipeline, never shipped literally to production. For a **Model Studio API** flow, set `inference.route` to `model-studio` and record at least the sent `model_id`, region/workspace, call parameters, provider request ID, and actual version/snapshot if returned by the API. Do not invent internal version numbers for a provider model when the provider does not publish them.
 
-Quy tắc thực hành:
+Operational practices:
 
-- **Bất biến hóa artifact:** Đặt model, tokenizer, script tiền xử lý ở đường dẫn phân biệt theo version; ghi checksum và giới hạn quyền ghi đè ở OSS. Không dùng một đối tượng có thể thay nội dung làm bằng chứng duy nhất cho release cũ.
-- **Pin dependency:** Ưu tiên image digest của ACR, khóa dependency runtime và lưu version file cấu hình. Giữ các bản đủ lâu để khôi phục theo quy định retention.
-- **Liên kết evaluation:** Một model chỉ được gắn trạng thái `approved` khi có báo cáo offline trên bộ dữ liệu giữ riêng, các kiểm thử bảo mật và hiệu năng phù hợp.
-- **Không nhầm version với nhãn trạng thái:** `candidate`, `staging`, `production` là trạng thái/tuyến phân phối có thể đổi; version của artifact phải bất biến.
-- **Cân bằng tái lập:** Với dịch vụ sinh văn bản, cùng seed và tham số chưa chắc đảm bảo output giống hệt trên mọi runtime/GPU/provider. Mục tiêu là truy vết cấu hình và kiểm định kết quả, không hứa tái lập tuyệt đối từng token.
+- **Immutable artifacts:** Store models, tokenizers, and preprocessing scripts at versioned paths; record checksums and restrict OSS overwrite permissions. Never rely on a mutable object as sole evidence for an older release.
+- **Pin dependencies:** Prefer ACR image digests, lock runtime dependencies, and version config files. Retain old artifacts long enough to cover rollback and retention requirements.
+- **Link evaluations:** Mark a model `approved` only when backed by an offline evaluation report on a held-out dataset plus relevant security and performance tests.
+- **Do not confuse versions with status labels:** `candidate`, `staging`, and `production` are mutable deployment stages/routes; artifact versions must be immutable.
+- **Realistic reproducibility:** For generative models, identical seeds and parameters do not guarantee bit-identical outputs across runtimes, GPUs, or providers. Aim for configuration traceability and output validation, not token-for-token determinism.
 
-### 2.2. Quản lý artifact, dữ liệu và truy nguyên (lineage)
+### 2.2. Artifact, Data, and Lineage Management
 
-Ví dụ pipeline huấn luyện:
+Example training pipeline:
 
 ~~~mermaid
 flowchart LR
     D["Dataset snapshot + schema"] --> F["Feature/preprocess version"]
     F --> T["Training job + code + seed"]
-    T --> O["Artifact trên OSS + checksum"]
+    T --> O["Artifact in OSS + checksum"]
     O --> E["Evaluation report"]
     E --> R["PAI Model Management"]
     R --> S["EAS version / Model serving"]
     S --> M["Production telemetry"]
-    M --> B["Báo cáo drift / feedback"]
+    M --> B["Drift / feedback report"]
     B --> D
 ~~~
 
-Để truy nguyên chất lượng, giữ cả định danh bản dữ liệu huấn luyện, logic tiền xử lý, hyperparameter, image/runtime, thư viện quan trọng, đánh giá validation/test và nguồn dữ liệu dùng inference. Với bài toán RAG, một mô hình ngôn ngữ không đổi vẫn có thể tạo câu trả lời khác khi tài liệu hoặc index thay đổi; index phải có version riêng và quy trình quay lại tương ứng.
+To trace quality regressions, retain training dataset identifiers, preprocessing logic, hyperparameters, image/runtime, key libraries, validation/test evaluations, and inference data sources. In RAG systems, an unchanged language model will still produce different answers when documents or indexes change; indexes require independent versioning and rollback plans.
 
-## 3. Đăng ký và triển khai mô hình trên Alibaba Cloud
+## 3. Registering and Deploying Models on Alibaba Cloud
 
-### 3.1. Luồng dùng PAI Model Management và EAS
+### 3.1. PAI Model Management and EAS Flow
 
-PAI **Model Management** hỗ trợ đăng ký mô hình đã huấn luyện, thêm phiên bản cho mô hình hiện có và triển khai bản đã đăng ký tới **Elastic Algorithm Service (EAS)**. Theo quy trình tài liệu chính thức, sau khi hoàn tất huấn luyện và đưa model files lên OSS, người vận hành vào workspace của PAI, chọn **AI Computing Asset Management → Models**, đăng ký model hoặc thêm version mới, rồi dùng EAS làm dịch vụ inference trực tuyến.
+PAI **Model Management** supports registering trained models, adding versions to existing models, and deploying registered versions to **Elastic Algorithm Service (EAS)**. Following official documentation, once training completes and model files reside in OSS, operators open the PAI workspace, navigate to **AI Computing Asset Management → Models**, register the model or add a new version, and deploy to EAS as an online inference service.
 
-Quy trình triển khai hợp lý:
+Sound deployment sequence:
 
-1. **Xuất artifact** từ pipeline huấn luyện; kiểm tra checksum và truy cập OSS bằng quyền tối thiểu.
-2. **Đăng ký model version** trong Model Management; gắn tag về dataset, evaluation, người phê duyệt và runtime tương thích theo quy trình nội bộ.
-3. **Tạo một EAS deployment candidate** dùng image và artifact xác định; hạn chế cập nhật trực tiếp bản đang phục vụ nhiều traffic nếu thay đổi có rủi ro.
-4. **Kiểm tra chất lượng và hiệu năng**: đầu ra đúng schema, mẫu tiếng Việt, P95 latency, throughput, memory/GPU, cold start và tải cao.
-5. **Quảng bá** candidate bằng tuyến traffic có kiểm soát; giám sát theo version, tiếp tục tăng lưu lượng khi đạt các cổng chất lượng.
-6. **Lưu lịch sử EAS service** và manifest toàn bộ release để rollback được cả model lẫn thành phần liên quan.
+1. **Export artifacts** from the training pipeline; verify checksums and access OSS under least privilege.
+2. **Register the model version** in Model Management; tag dataset, evaluation report, approver, and compatible runtime per internal policy.
+3. **Create a candidate EAS deployment** with pinned image and artifact; avoid overwriting a live high-traffic deployment in place for risky changes.
+4. **Verify quality and performance:** schema conformance, Vietnamese test cases, P95 latency, throughput, memory/GPU usage, cold start, and load behavior.
+5. **Promote** the candidate via controlled traffic shifting; monitor per version and expand traffic only as quality gates pass.
+6. **Retain EAS service history** and the full release manifest so both the model and coupled components can roll back together.
 
-EAS cung cấp service version và lịch sử triển khai. Trong giao diện EAS, người vận hành có thể xem lịch sử version và thao tác rollback về version dịch vụ tương ứng; cần nhớ version này **không tự khôi phục** nội dung OSS đã bị ghi đè hoặc cơ sở dữ liệu bên ngoài. Các lần **update tại chỗ** có thể gây gián đoạn dịch vụ, nên kiểm thử và chọn cơ chế chuyển traffic phù hợp với yêu cầu thời gian hoạt động.
+EAS tracks service versions and deployment history. In the EAS console, operators can inspect version history and roll back to an earlier service version; remember that rolling back a service version **does not restore** overwritten OSS objects or external databases. **In-place updates** can cause service disruption, so test and pick traffic-shifting strategies suited to your availability requirements.
 
-### 3.2. Canary qua EAS service group
+### 3.2. Canary Rollouts via EAS Service Groups
 
-EAS hỗ trợ **service group** để đặt nhiều dịch vụ inference phía sau một điểm truy cập chung và điều phối lưu lượng. Trong tùy chọn *Custom Allocation*, có thể đặt trọng số traffic cho từng dịch vụ. Ví dụ minh họa:
+EAS supports **service groups** to place multiple inference services behind a single endpoint and route traffic across them. Under *Custom Allocation*, you can assign traffic weights per service. Illustrative example:
 
-| Dịch vụ | Artifact | Trọng số | Tỷ trọng kỳ vọng |
+| Service | Artifact | Weight | Expected traffic share |
 | --- | --- | ---: | ---: |
 | `support-stable` | `support-model:6` | 95 | 95% |
 | `support-candidate` | `support-model:7` | 5 | 5% |
 
-Trọng số thể hiện tỷ lệ phân phối mục tiêu của service group, không bảo đảm chính xác 5% trong một cửa sổ rất ngắn hoặc mỗi phân khúc người dùng. Khi giám sát có đủ dữ liệu, tăng candidate theo các bước `5% → 20% → 50% → 100%`; sau mỗi bước đánh giá lỗi, độ trễ, chi phí và chất lượng riêng cho từng version.
+Weights represent target distribution ratios for the service group, not a mathematical guarantee of exactly 5% over very short windows or specific user segments. As sufficient telemetry accumulates, ramp the candidate through `5% → 20% → 50% → 100%`, evaluating errors, latency, cost, and quality per version at each step.
 
-Nếu candidate thất bại, **đưa trọng số candidate về 0 hoặc vô hiệu hóa phân phối** và bảo đảm dịch vụ stable còn đủ tài nguyên. Nếu stable cũng dùng chung dependency bị lỗi, chỉ đổi trọng số sẽ không sửa được sự cố gốc. Luôn test thực tế tuyến traffic, session behavior và persistence của request nếu ứng dụng yêu cầu trải nghiệm nhất quán.
+If the candidate fails, **set candidate weight to 0 or disable its routing** and ensure the stable service has adequate capacity. If stable shares a broken downstream dependency, shifting weights alone will not resolve the root outage. Always test actual routing paths, session stickiness, and persistence when user flows require consistency.
 
-### 3.3. Trường hợp gọi Model Studio API
+### 3.3. Calling the Model Studio API
 
-Ứng dụng gọi Model Studio thường **không sở hữu model weights hay EAS service revision**. Vì vậy cần versioning ở lớp của mình:
+Applications calling Model Studio typically **do not own model weights or EAS service revisions**. Implement versioning in your own layer:
 
-- Quản lý `model_id`, region/workspace, các tham số suy luận và thời điểm đổi model trong release manifest.
-- Quản lý phiên bản prompt, tools/function schemas, guardrails và RAG index riêng.
-- Đặt cấu hình route model phía sau một inference gateway để dễ canary, fallback và quay lại model ID đã kiểm chứng.
-- Lưu `provider_request_id`, HTTP status/error code, token usage và timing khi API trả về; không trông chờ HTTP 200 là bằng chứng chất lượng.
-- Kiểm tra năng lực monitoring/logging của model cụ thể theo console và region; không suy ra tất cả loại model hoặc mode suy luận đều có bộ chỉ số giống nhau.
+- Track `model_id`, region/workspace, inference parameters, and model switch timestamps in the release manifest.
+- Version prompts, tool/function schemas, guardrails, and RAG indexes independently.
+- Place model routing behind an inference gateway to simplify canarying, fallback, and reverting to a verified model ID.
+- Record `provider_request_id`, HTTP status/error code, token usage, and timing from API responses; never treat HTTP 200 as proof of quality.
+- Verify monitoring/logging capabilities for your specific model in the console and region; do not assume every model or inference mode emits identical metrics.
 
-**Ví dụ:** Ứng dụng chuyển từ `model-A` sang `model-B` trong Model Studio và đồng thời đổi `prompt-v11` sang `prompt-v12`. Nếu chất lượng giảm, việc chỉ quay về `model-A` có thể không khôi phục kết quả khi prompt vẫn là `v12`; release manifest phải cho phép hoàn nguyên bundle đúng.
+**Example:** An application switches from `model-A` to `model-B` on Model Studio while simultaneously updating `prompt-v11` to `prompt-v12`. If quality degrades, reverting only to `model-A` may fail to restore behavior while `prompt-v12` remains active; the release manifest must support rolling back the coherent bundle.
 
-## 4. Các lớp quan sát cần kết hợp
+## 4. Combining Observability Layers
 
-Khác với API CRUD truyền thống, ứng dụng AI cần quan sát **độ tin cậy vận hành**, **hiệu năng/công suất**, **chất lượng đầu ra** và **an toàn/chi phí**.
+Unlike traditional CRUD APIs, AI applications must monitor **operational reliability**, **performance/capacity**, **output quality**, and **safety/cost**.
 
-| Lớp | Tín hiệu trọng tâm | Câu hỏi vận hành |
+| Layer | Key signals | Operational question |
 | --- | --- | --- |
-| API/gateway | QPS, mã HTTP, tỷ lệ 4xx/5xx, timeout, retry, circuit breaker | Người dùng có gọi được API hay không? |
-| Model serving | Request latency, time to first token (TTFT), token throughput, hàng đợi, replica, CPU/GPU/VRAM | Model có đủ nhanh và đủ tài nguyên không? |
-| Retrieval/RAG | Retrieval success, hit rate, số chunk, thời gian vector search, phiên bản index, tỷ lệ thiếu tài liệu | Câu trả lời có dựa đúng tri thức được truy xuất không? |
-| Parser/agent/tools | JSON/schema validation rate, tool-call error rate, vòng lặp agent, số bước, deadline | Output có dùng được bởi nghiệp vụ không? |
-| Chất lượng | Correctness trên golden set, groundedness, citation coverage, hallucination proxy, phân khúc ngôn ngữ | Câu trả lời có đúng và có căn cứ không? |
-| An toàn | Tỷ lệ vi phạm policy, prompt injection được chặn, lộ dữ liệu, hành động ngoài quyền | Hệ thống có vận hành an toàn không? |
-| Chi phí | Input/output tokens, chi phí ước tính/request, tổng chi phí/ngày, hiệu quả cache, GPU-hour | Release mới có vượt ngân sách không? |
+| API/gateway | QPS, HTTP status codes, 4xx/5xx rates, timeouts, retries, circuit breakers | Can users reach and call the API? |
+| Model serving | Request latency, time to first token (TTFT), token throughput, queues, replicas, CPU/GPU/VRAM | Is the model fast enough and adequately provisioned? |
+| Retrieval/RAG | Retrieval success, hit rate, chunk count, vector search latency, index version, empty-retrieval rate | Are answers grounded in the right retrieved knowledge? |
+| Parser/agent/tools | JSON/schema validation rate, tool-call error rate, agent loops, step counts, deadlines | Are outputs usable by downstream business logic? |
+| Quality | Golden-set correctness, groundedness, citation coverage, hallucination proxies, language slices | Are answers accurate and properly supported? |
+| Safety | Policy violation rate, blocked prompt injections, data leaks, unauthorized actions | Is the system operating safely? |
+| Cost | Input/output tokens, estimated cost/request, daily spend, cache hit rate, GPU-hours | Is the new release staying within budget? |
 
-**Tách lỗi hạ tầng và lỗi ngữ nghĩa.** Một phản hồi `200` có thể thất bại ở khâu parse JSON hoặc trả lời không có căn cứ. Một câu trả lời có vẻ hợp lệ có thể là sai sự thật. Các lỗi này chỉ có thể nhận diện bằng validation, bộ đánh giá và phản hồi người dùng, không thể suy luận từ số lượng HTTP 5xx.
+**Separate infrastructure errors from semantic errors.** An HTTP `200` can still fail JSON parsing or produce an ungrounded answer. A fluent answer can still be factually wrong. These failures are detectable only through output validation, evaluation suites, and user feedback—never from HTTP 5xx counts alone.
 
-### 4.1. Định nghĩa chỉ số đáng tin
+### 4.1. Defining Reliable SLIs
 
-Ví dụ SLI cần ghi rõ **tử số/mẫu số** và loại trừ các loại yêu cầu phù hợp:
+SLI definitions must state explicit **numerators/denominators** and exclusions:
 
-- `availability = successful_user_requests / eligible_user_requests`. "Successful" nên tính yêu cầu được ứng dụng trả lời đúng hợp đồng; phân biệt lỗi người dùng (ví dụ sai input) với lỗi dịch vụ.
-- `model_error_rate = failed_model_calls / attempted_model_calls`, phân nhóm timeout, provider 5xx, throttling, exception và kết quả bị hủy có chủ ý.
-- `invalid_output_rate = schema_invalid_outputs / completed_model_outputs`. Đặc biệt hữu ích khi đầu ra đi qua parser tự động.
-- `citation_missing_rate = answers_without_required_citations / answers_requiring_citations`. Chỉ dùng nếu nghiệp vụ quy định câu trả lời phải có nguồn.
-- `cost_per_success = estimated_inference_cost / successful_business_requests`. Cần tính cả retry, fallback và prompt dài để tránh đánh giá thấp chi phí.
+- `availability = successful_user_requests / eligible_user_requests`. "Successful" covers requests answered per contract; separate client errors (e.g., invalid input) from service failures.
+- `model_error_rate = failed_model_calls / attempted_model_calls`, broken down into timeouts, provider 5xx, throttling, exceptions, and intentional cancellations.
+- `invalid_output_rate = schema_invalid_outputs / completed_model_outputs`. Essential whenever outputs feed automated parsers.
+- `citation_missing_rate = answers_without_required_citations / answers_requiring_citations`. Apply when business rules mandate source citations.
+- `cost_per_success = estimated_inference_cost / successful_business_requests`. Include retries, fallbacks, and oversized prompts to avoid undercounting cost.
 
-**Mẫu số nhỏ gây nhiễu:** Một canary 5% trong 3 phút có thể chỉ nhận vài request. Đừng tự động rollback dựa vào một tỷ lệ lỗi tăng mạnh nếu không xem số lượng mẫu tuyệt đối, baseline và mức nghiêm trọng của lỗi. Với sự cố nghiêm trọng như lộ dữ liệu hoặc tool thực hiện hành động sai, dừng ngay mà không chờ đủ mẫu thống kê.
+**Small-denominator noise:** A 5% canary over 3 minutes may receive only a handful of requests. Do not trigger automated rollbacks solely on a sharp percentage spike without checking absolute sample counts, baseline rates, and severity. Conversely, for critical incidents like PII leaks or unauthorized tool writes, halt immediately without waiting for statistical significance.
 
-### 4.2. Golden set, đánh giá online và drift
+### 4.2. Golden Sets, Online Evaluation, and Drift
 
-Thiết lập **golden dataset** gồm câu hỏi đại diện (đơn giản, khó, tiếng Việt, chính sách ngoại lệ, input xấu), đầu ra hoặc tiêu chí mong đợi và phiên bản dữ liệu. Trước khi phát hành chạy đánh giá offline, theo dõi precision/recall hoặc metric chuyên biệt phù hợp task. Sau khi phát hành:
+Maintain a **golden dataset** covering representative queries (simple, complex, Vietnamese, policy exceptions, malformed inputs), expected outputs or criteria, and data versions. Run offline evaluation prior to release, tracking precision/recall or task-specific metrics. Post-release:
 
-1. Chạy synthetic probes theo chu kỳ để đo khả năng gọi và output đúng schema.
-2. Lấy mẫu những yêu cầu được phép xử lý theo chính sách dữ liệu, đánh giá chất lượng bằng rule/human review hoặc một evaluator có kiểm chứng.
-3. So sánh theo `release_id`, model version, ngôn ngữ, vùng, loại câu hỏi và nhóm người dùng **đã được tổng hợp**.
-4. Theo dõi thay đổi phân phối input, tỷ lệ không tìm thấy tài liệu, concept drift, độ dài prompt/context và tỷ lệ fallback.
-5. Nếu chưa có nhãn chất lượng tức thời, ghi rõ rằng chất lượng online là chỉ báo gần đúng; có thể cần human review và dữ liệu trễ để kết luận.
+1. Run periodic synthetic probes to verify reachability and schema conformance.
+2. Sample eligible requests under data governance rules and evaluate quality via rules, human review, or a calibrated evaluator.
+3. Slice comparisons by `release_id`, model version, language, region, query category, and **aggregated** user cohorts.
+4. Monitor input distribution shifts, empty-retrieval rates, concept drift, prompt/context lengths, and fallback rates.
+5. When immediate ground-truth labels are unavailable, clearly label online quality metrics as proxies; rely on human review and delayed outcome data for final conclusions.
 
-**Không dùng mô hình làm giám khảo duy nhất** rồi coi điểm số đó là chân lý. Cần kiểm tra evaluator bằng mẫu do con người đánh giá, có version evaluator và báo cáo độ bất đồng.
+**Never treat a single model judge as infallible truth.** Calibrate automated evaluators against human-scored samples, version the evaluator itself, and report disagreement rates.
 
-## 5. Log và trace: biết từng yêu cầu đã dùng phiên bản nào
+## 5. Logs and Traces: Knowing Which Version Served Each Request
 
-### 5.1. Hợp đồng log sự kiện đã được lọc dữ liệu
+### 5.1. Sanitized Event Log Contract
 
-Định dạng sự kiện minh họa cho lớp ứng dụng (JSON Lines):
+Illustrative application-layer event format (JSON Lines):
 
 ~~~json
 {
@@ -240,18 +240,18 @@ Thiết lập **golden dataset** gồm câu hỏi đại diện (đơn giản, k
 }
 ~~~
 
-Các giá trị, đặc biệt thời gian, số token và chi phí, là dữ liệu giả lập. Sự kiện minh họa **HTTP 200 nhưng kết quả xử lý nghiệp vụ thất bại**. Trường `trace_id` cho phép nối từ request của người dùng qua retrieval, model call, parser và response. Nếu provider có request ID, lưu cả ID phía provider để tra cứu log hoặc tạo ticket hỗ trợ.
+Values—especially timestamps, token counts, and costs—are synthetic. The event illustrates **HTTP 200 accompanied by a business-logic failure**. `trace_id` links the user request across retrieval, model call, parser, and response. When the provider returns a request ID, store it as well for log correlation or support escalations.
 
-**Nguyên tắc ghi log:**
+**Logging principles:**
 
-- Log **định danh và kết quả** theo schema chung; không mặc định ghi prompt, response, tài liệu nguồn, PII, API key hoặc token bí mật.
-- Nếu cần lưu input/output để đánh giá, phải có cơ sở quyền truy cập, kiểm tra dữ liệu nhạy cảm, mã hóa, retention, chính sách xóa và cơ chế bật/tắt phù hợp.
-- Không đưa mã khách hàng hay text prompt vào metric labels (gây cardinality cao và rò rỉ dữ liệu); dùng `trace_id`/`request_id` trong log/trace với kiểm soát truy cập, không dùng làm metric tag.
-- Đảm bảo đồng hồ các dịch vụ được đồng bộ, timestamps dùng UTC hoặc ghi timezone rõ ràng; hỗ trợ nối trace xuyên region nếu kiến trúc yêu cầu.
+- Log **identifiers and outcomes** using a consistent schema; never log prompts, responses, source documents, PII, API keys, or secret tokens by default.
+- If storing inputs/outputs is required for evaluation, enforce access controls, sensitive-data scanning, encryption, retention limits, deletion workflows, and explicit opt-in toggles.
+- Never place customer IDs or prompt text in metric labels (causes high cardinality and data leaks); keep `trace_id`/`request_id` in access-controlled logs/traces rather than metric tags.
+- Synchronize clocks across services, emit UTC timestamps or explicit timezones, and preserve trace propagation across regions if your architecture spans them.
 
-### 5.2. Span cho chuỗi inference
+### 5.2. Tracing Spans Across the Inference Chain
 
-Ví dụ cây trace theo các span có tên nhất quán:
+Example trace tree with consistent span names:
 
 ~~~text
 POST /v1/assistant/answer                 1,920 ms
@@ -264,9 +264,9 @@ POST /v1/assistant/answer                 1,920 ms
 └── validate_output                     41 ms  (schema_invalid)
 ~~~
 
-Các span nên gắn các attribute ít nhạy cảm như `release_id`, `model_route`, `model_version`, `prompt_version`, `retrieval_index_version`, `provider_status_code` và `error_class`. Truy vết riêng cho retrieval và call provider giúp phát hiện lúc nào p95 tăng do vector index, network, queue hoặc model.
+Attach low-sensitivity attributes to spans such as `release_id`, `model_route`, `model_version`, `prompt_version`, `retrieval_index_version`, `provider_status_code`, and `error_class`. Separate spans for retrieval and provider invocation clarify whether p95 spikes stem from vector search, network, queueing, or model compute.
 
-Ví dụ pseudocode Java/Micrometer để tính latency trong lớp gateway:
+Java/Micrometer pseudocode for recording gateway latency:
 
 ~~~java
 // Pseudocode: adapt gateway, context and exception mapping to the real project.
@@ -298,161 +298,161 @@ try {
 }
 ~~~
 
-Đây là pseudocode để minh họa vị trí đặt phép đo trong ứng dụng Java/Spring Boot, không phải class có thể chạy độc lập. Trong code thật cần thêm metric cho số request, token và thời gian đến token đầu tiên; chỉ lấy TTFT khi API streaming/engine có thể cung cấp chính xác. Định nghĩa `latency_ms` phải nhất quán giữa thời gian model thuần, toàn bộ inference gateway và end-to-end HTTP.
+This pseudocode illustrates instrumentation placement in Java/Spring Boot and is not a standalone compilable class. Real code should also emit counters for requests, tokens, and TTFT; record TTFT only when streaming APIs/engines provide it accurately. Keep `latency_ms` definitions consistent across pure model time, gateway time, and end-to-end HTTP time.
 
-### 5.3. Taxonomy lỗi và cách phản ứng
+### 5.3. Error Taxonomy and Response Actions
 
-| Tình huống | Tín hiệu thường thấy | Hành động gợi ý |
+| Condition | Typical signal | Recommended action |
 | --- | --- | --- |
-| Input không hợp lệ | HTTP 400 hoặc validation error ở API | Trả lỗi rõ ràng; sửa client/data contract; không retry cùng input |
-| Sai key hoặc thiếu quyền RAM | HTTP 401/403 hoặc permission denied | Kiểm tra secret, phạm vi key, workspace/role; không retry liên tục |
-| Giới hạn lưu lượng/quota | HTTP 429 hoặc error throttling | Backoff có jitter, giới hạn retry và concurrency; xem quota/chi phí |
-| Backend/provider lỗi | HTTP 5xx hoặc connection reset | Retry giới hạn nếu an toàn, circuit breaker/fallback; giám sát sự cố diện rộng |
-| Quá thời gian | Timeout ở network, queue hoặc model | Kiểm tra deadline và TTFT; không tự tăng timeout vô hạn |
-| Out of memory/GPU quá tải | Replica restart, VRAM cao, model load error | Giảm concurrency, scale hoặc điều chỉnh cấu hình model |
-| Output sai schema | HTTP 200 nhưng parser/validator lỗi | Kiểm tra prompt, model version, schema và post-processor; fallback theo hợp đồng |
-| Câu trả lời thiếu nguồn hoặc sai | Metric chất lượng xấu, feedback, golden test fail | Kiểm tra corpus/index, prompt/model và đánh giá mẫu; chặn rollout |
-| Prompt injection/tool misuse | Sự kiện policy violation, hành động bị từ chối | Cô lập input, kiểm tra phân quyền tools; dừng canary nếu nghiêm trọng |
+| Invalid input | HTTP 400 or API validation error | Return clear error; fix client/data contract; do not retry unchanged input |
+| Invalid key or missing RAM permission | HTTP 401/403 or permission denied | Inspect secrets, key scope, workspace/role; do not keep retrying |
+| Rate/quota limit | HTTP 429 or throttling error | Backoff with jitter, bound retries and concurrency; review quota/spend |
+| Backend/provider error | HTTP 5xx or connection reset | Bounded retry if safe, circuit breaker/fallback; check for wider outage |
+| Timeout | Network, queue, or model timeout | Enforce deadlines and inspect TTFT; never increase timeouts indefinitely |
+| Out of memory / GPU overload | Replica restarts, high VRAM, model load errors | Reduce concurrency, scale, or adjust model settings |
+| Schema mismatch in output | HTTP 200 but parser/validator fails | Inspect prompt, model version, schema, and post-processor; apply contract fallback |
+| Ungrounded or wrong answer | Poor quality metrics, user feedback, golden test failure | Inspect corpus/index, prompt/model, and sample cases; halt rollout |
+| Prompt injection / tool misuse | Policy violation events, denied actions | Isolate input, verify tool authorization; stop canary immediately if severe |
 
-**Chiến lược retry:** Dùng exponential backoff kèm jitter cho lỗi có tính tạm thời như 429/5xx/connection reset, tôn trọng `Retry-After` nếu được hỗ trợ; đặt số lần tối đa và tổng deadline. Không retry vô hạn hoặc đẩy toàn bộ lỗi vào hàng đợi lặp. Với tác vụ có side effect (đặt hàng, gửi email, ghi dữ liệu), chỉ retry sau khi có idempotency key hoặc cơ chế bảo đảm không thực hiện trùng.
+**Retry strategy:** Use exponential backoff with jitter for transient errors such as 429/5xx/connection resets, honoring `Retry-After` if provided; enforce max attempts and an overall deadline. Never retry indefinitely or requeue all errors blindly. For actions with side effects (placing orders, sending emails, writing records), retry only with an idempotency key or duplicate-execution safeguard.
 
-## 6. Công cụ quan sát cụ thể trên Alibaba Cloud
+## 6. Alibaba Cloud-Specific Observability Tools
 
-### 6.1. EAS: metrics, logs và service version
+### 6.1. EAS: Metrics, Logs, and Service Versions
 
-Trong PAI-EAS, trang chi tiết inference service có phần monitoring với các chỉ số như QPS, response code, response time, CPU/memory, tài nguyên GPU (khi dùng GPU) và số instance theo trạng thái. Một số dashboard LLM hỗ trợ **TTFT, token throughput, request waiting/running, end-to-end latency** khi dùng engine và cấu hình được hỗ trợ như vLLM/SGLang. Không suy ra mọi service đều có metric token hay TTFT; kiểm tra dashboard của engine đang chạy.
+In PAI-EAS, the inference service details page provides monitoring charts for QPS, response codes, response time, CPU/memory, GPU resources (when using GPUs), and instance counts by status. Certain LLM dashboards also expose **TTFT, token throughput, waiting/running requests, and end-to-end latency** when running supported engines such as vLLM/SGLang. Do not assume every service exposes token or TTFT metrics; check the dashboard for your active engine.
 
-EAS có log để điều tra từng instance và có thể tích hợp **SLS** để thu thập dài hạn, phân tích liên dịch vụ, thiết lập alert. **ARMS** có thể hỗ trợ tracing để chẩn đoán bottleneck, tùy image/cấu hình instrument. Với ứng dụng Java gọi EAS qua API, nên instrument thêm chính ứng dụng chứ không chỉ dựa vào log máy chủ mô hình.
+EAS provides per-instance logs for debugging and integrates with **SLS** for long-term retention, cross-service correlation, and alerting. **ARMS** can provide distributed tracing to diagnose bottlenecks depending on image/instrumentation config. For Java apps calling EAS over HTTP, instrument the application itself rather than relying solely on model-server logs.
 
-Checklist khi theo dõi EAS:
+EAS monitoring checklist:
 
-- Chọn đúng region, workspace, service, version và khoảng thời gian.
-- Đối chiếu QPS, 5xx, latency p95/p99, memory/GPU và replicas; xem instance cụ thể khi có một instance lỗi.
-- Theo dõi sự kiện deploy/scale/restart và log container khi có model-load failure.
-- Tách metric canary/stable theo service; nếu dashboard tổng hợp không có version dimension, ứng dụng phải phát metric theo route/version với tags có cardinality giới hạn.
-- Thiết lập cảnh báo về lỗi, độ trễ, resource saturation và trạng thái service; kiểm tra kênh nhận cảnh báo và quyền truy cập.
+- Select the exact region, workspace, service, version, and time range.
+- Correlate QPS, 5xx rate, p95/p99 latency, memory/GPU, and replica count; inspect individual instances when one replica misbehaves.
+- Check deploy/scale/restart events and container logs on model-load failures.
+- Separate canary vs. stable metrics per service; if aggregate dashboards lack a version dimension, emit low-cardinality route/version tags from your application.
+- Configure alerts on error rate, latency, resource saturation, and service health; verify notification channels and access permissions.
 
-### 6.2. Model Studio: model monitoring, audit log và inference log
+### 6.2. Model Studio: Model Monitoring, Audit Logs, and Inference Logs
 
-Theo tài liệu Model Studio cập nhật năm 2026:
+According to Model Studio documentation updated in 2026:
 
-- **Model monitoring** cung cấp thống kê model calls, failures, duration, TTFT và các chỉ số sử dụng theo phạm vi model/workspace phù hợp. Khả năng giám sát và alert có thể khác nhau theo model/loại inference.
-- **Audit logs** được Model Studio ghi mặc định trên nền tảng: chứa thông tin cuộc gọi như request ID, thời điểm, model, token usage, latency, status và error code, **không chứa prompt/response**.
-- **Inference logs** ghi thêm nội dung prompt/response và các bước trung gian, cần **bật chủ động** và cấu hình chuyển log đến SLS Logstore của người dùng; có chi phí lưu trữ. Theo tài liệu ngày 27/10/2026, tính năng này mới hỗ trợ vùng **China (Beijing)** và **Singapore**; phải kiểm tra lại hỗ trợ thực tế theo region/model khi triển khai.
-- **Data delivery** cho phép đưa thông số monitoring đến Prometheus thuộc CloudMonitor và logs đến SLS theo chính sách sản phẩm. Không dùng dữ liệu monitoring để suy ra chi phí thanh toán chính thức; đối chiếu trang Expenses and Costs/billing.
+- **Model monitoring** reports call counts, failures, duration, TTFT, and usage metrics scoped by model/workspace. Exact metrics and alert options can vary by model and inference mode.
+- **Audit logs** are recorded by default on the platform: they capture call metadata such as request ID, timestamp, model, token usage, latency, status, and error code, **without storing prompts or responses**.
+- **Inference logs** additionally capture prompt/response payloads and intermediate steps; they must be **explicitly enabled** and routed to a user-owned SLS Logstore, incurring storage charges. Per docs dated 27/10/2026, this feature is supported only in **China (Beijing)** and **Singapore**; re-verify regional and model support before relying on it.
+- **Data delivery** can forward monitoring metrics to CloudMonitor Prometheus and logs to SLS per product policies. Never treat monitoring metrics as official billing data; verify charges on the Expenses and Costs/billing pages.
 
-Trong sự cố, bắt đầu bằng `trace_id` từ ứng dụng và `provider_request_id` nếu có; tra audit log theo thời gian, model ID hoặc request ID; so với version manifest và SLS application logs. Không bật inference log chỉ để gỡ một lỗi đơn lẻ nếu việc lưu nội dung nhạy cảm chưa được kiểm soát.
+During an incident, start from application `trace_id` and `provider_request_id` (if available); query audit logs by timestamp, model ID, or request ID; and cross-check against the release manifest and SLS application logs. Do not enable full inference logging just to debug a single bug unless sensitive-data storage is approved and governed.
 
-### 6.3. Phân chia trách nhiệm quan sát
+### 6.3. Division of Observability Responsibilities
 
-| Nơi phát sinh | Trách nhiệm | Công cụ gợi ý |
+| Origin layer | Responsibility | Suggested tools |
 | --- | --- | --- |
-| Ứng dụng Java/web | Tỷ lệ thành công nghiệp vụ, validation, retry, user-facing latency, release version, trace | Micrometer/OpenTelemetry, ARMS, structured logs tới SLS |
-| PAI-EAS | Tài nguyên model serving, tải instance, response time, status, deploy version | EAS Monitor/Logs, SLS, ARMS (theo cấu hình) |
-| Model Studio | Model call metadata, request ID, tokens, TTFT/status và monitoring theo hỗ trợ | Model Monitoring/Audit Logs; inference logs nếu bật và đủ điều kiện |
-| Dữ liệu | Phiên bản corpus/index, retrieval latency, tính toàn vẹn nguồn | OSS/DB/vector store logs, dataset registry do đội dự án duy trì |
-| Cloud/chi phí | CPU/GPU, network, quota, token consumption, chi phí | CloudMonitor, PAI/Model Studio billing, ngân sách và báo cáo chi phí |
+| Java/web application | Business success rate, validation, retries, user-facing latency, release version, trace | Micrometer/OpenTelemetry, ARMS, structured logs to SLS |
+| PAI-EAS | Model-serving resources, instance load, response times, status, deployment version | EAS Monitor/Logs, SLS, ARMS (as configured) |
+| Model Studio | Model call metadata, request ID, tokens, TTFT/status, and supported monitoring | Model Monitoring/Audit Logs; inference logs if enabled and eligible |
+| Data layer | Corpus/index versions, retrieval latency, source integrity | OSS/DB/vector store logs, team-maintained dataset registry |
+| Cloud/FinOps | CPU/GPU, network, quotas, token consumption, spend | CloudMonitor, PAI/Model Studio billing, budgets and cost reports |
 
-## 7. Cảnh báo và canary: điều kiện tiến, dừng, quay lại
+## 7. Alerting and Canarying: Advance, Pause, and Rollback Gates
 
-Một lượt deploy nên có **baseline**, **giới hạn rủi ro**, **thời gian quan sát** và **tiêu chí khôi phục**. Ngưỡng dưới đây chỉ minh họa, không thay thế SLO thực tế.
+Every deployment needs a **baseline**, **risk bounds**, **observation window**, and **rollback triggers**. Thresholds below are illustrative, not universal production SLOs.
 
-| Cổng quyết định | Dữ liệu cần theo dõi | Hành động |
+| Decision gate | Signals to watch | Action |
 | --- | --- | --- |
-| PAI/EAS candidate vừa chạy | Health, readiness, log tải model, resource headroom | Không cấp traffic nếu chưa sẵn sàng |
-| Canary 5% traffic | 5xx/429, p95/TTFT, schema errors, cost per success | Giữ hoặc dừng nếu vượt ngân sách lỗi |
-| Canary tăng 20–50% | So sánh stable/candidate với cùng nhóm request, golden probes, quality review | Chỉ tăng khi có đủ mẫu và kết quả ổn định |
-| Regression chất lượng | Tỷ lệ không có nguồn, sai định dạng, feedback nghiêm trọng | Đóng băng rollout; quay lại bundle phù hợp |
-| Sự kiện an toàn | Lộ PII, tool vượt quyền, nội dung vi phạm nghiêm trọng | Tắt route lỗi ngay và kích hoạt quy trình ứng phó |
-| Sự cố dùng chung | Cả stable và candidate cùng 5xx do network/quota phụ thuộc | Ưu tiên khắc phục nguyên nhân chung; đổi model có thể không hiệu quả |
+| PAI/EAS candidate launched | Health, readiness, model load logs, resource headroom | Do not route traffic until ready |
+| Canary 5% traffic | 5xx/429, p95/TTFT, schema errors, cost per success | Hold or halt if error budget is breached |
+| Canary ramped 20–50% | Compare stable vs. candidate on matched slices, golden probes, quality review | Advance only with sufficient samples and stable behavior |
+| Quality regression | Missing citations, invalid formatting, severe user feedback | Freeze rollout; revert to a known-good bundle |
+| Safety incident | PII leak, unauthorized tool action, severe policy breach | Disable offending route immediately and initiate incident response |
+| Shared failure | Both stable and candidate return 5xx from shared network/quota issue | Fix shared root cause first; swapping models may not help |
 
-Một tiêu chí minh họa cho dịch vụ giao tiếp với khách hàng: 5xx vượt 2% trong 5 phút và có ít nhất 100 request, p95 tăng trên 50% so với baseline, hoặc `invalid_output_rate` vượt 1% trên số mẫu đủ lớn. Những ngưỡng này phải hiệu chỉnh bằng dữ liệu lịch sử và mức độ nghiêm trọng. Với quality metric cần nhãn trễ, không nên dựa độc nhất vào ngưỡng tự động.
+An illustrative trigger for a customer-facing service: 5xx exceeding 2% over 5 minutes with at least 100 requests, p95 rising over 50% above baseline, or `invalid_output_rate` exceeding 1% over a sufficient sample. Calibrate these thresholds against historical variance and impact severity. For quality metrics dependent on delayed labels, do not rely solely on automated thresholds.
 
-### 7.1. Runbook ứng phó từng bước
+### 7.1. Step-by-Step Incident Runbook
 
-**Tình huống:** `support-model:7` đang nhận 20% traffic thì câu trả lời không có trích dẫn tăng, request latency vượt SLO.
+**Scenario:** `support-model:7` is receiving 20% of traffic when uncited answers spike and request latency breaches SLO.
 
-1. **Khoanh vùng:** Ghi thời điểm, release ID, model/service/prompt/index version, region, số người dùng ảnh hưởng và triệu chứng cụ thể. Đối chiếu bằng request ID/trace ID; xác nhận hiện tượng nằm ở candidate hay cả stable.
-2. **Bảo toàn bằng chứng:** Chụp dashboard trong thời gian xảy ra lỗi, lưu reference đến log/trace, export manifest và kết quả synthetic/golden test. Tránh sao chép prompt/response nhạy cảm vào ticket công khai.
-3. **Dừng tăng traffic:** Khóa automation quảng bá, tạm dừng thay đổi prompt/index. Nếu là EAS service group, giảm candidate về 0 và đảm bảo stable xử lý đủ công suất. Nếu gọi Model Studio, đổi gateway route về model ID đã được chấp thuận.
-4. **Rollback đúng lớp:** Nếu lỗi bắt nguồn từ prompt `v12`, quay về prompt `v11`; nếu index mới hỏng, phục hồi index alias/snapshot; nếu model artifact hoặc runtime lỗi, dùng EAS service version ổn định hoặc triển khai lại artifact bất biến. Trường hợp thay đổi đồng thời nhiều lớp, phục hồi toàn bộ release bundle đã kiểm thử.
-5. **Kiểm chứng:** Test qua cùng tuyến truy cập của người dùng; kiểm tra HTTP, schema, citations, p95/TTFT, tokens, 5xx, quota và tỷ lệ lỗi nghiệp vụ. Quan sát đủ thời gian và mẫu trước khi đóng sự cố.
-6. **Phân tích nguyên nhân:** Kiểm tra version mismatch, dữ liệu index, prompt, inference limits, resource saturation, lỗi provider và cơ chế retry. Ghi action item và thêm test hồi quy để ngăn tái diễn.
+1. **Scope:** Record timestamp, release ID, model/service/prompt/index versions, region, impacted users, and exact symptoms. Correlate via request ID/trace ID; determine whether only the candidate or both candidate and stable are affected.
+2. **Preserve evidence:** Capture dashboard snapshots for the incident window, save log/trace references, and export manifests plus synthetic/golden test outputs. Avoid pasting sensitive prompts/responses into public tickets.
+3. **Stop traffic expansion:** Halt automated promotion and freeze prompt/index changes. In an EAS service group, set candidate weight to 0 and verify stable has enough capacity. For Model Studio, revert the gateway route to the approved model ID.
+4. **Roll back the right layer:** If `prompt v12` caused the bug, revert to `prompt v11`; if a new index broke retrieval, restore the previous index alias/snapshot; if the model artifact or runtime failed, revert the EAS service version or redeploy the immutable artifact. If multiple layers changed together, roll back the entire tested release bundle.
+5. **Verify:** Test along the actual user path; check HTTP status, schema validity, citations, p95/TTFT, token counts, 5xx rates, quotas, and business error rates. Observe long enough with adequate traffic before closing the incident.
+6. **Post-mortem:** Inspect version mismatches, index data, prompts, inference limits, resource saturation, provider outages, and retry behavior. Record action items and add regression tests to prevent recurrence.
 
-Nếu EAS đang quản lý nhiều phiên bản, có thể xem **Version Information** và thao tác **Rollback to this version** theo bản được xác minh. Nếu dùng GitOps/pipeline, cũng phải phục hồi bản khai báo ở nguồn quản lý để lần đồng bộ sau không đẩy lại bản lỗi. **Không xóa artifact cũ trước khi chắc chắn đã hết cửa sổ rollback.**
+When EAS retains multiple versions, you can open **Version Information** and execute **Rollback to this version** targeting a verified revision. If using GitOps/pipelines, also revert the declarative config in source control so the next sync does not redeploy the broken version. **Never delete old artifacts before the rollback window has safely closed.**
 
-### 7.2. Khi rollback chưa đủ
+### 7.2. When Rollback Alone Is Not Enough
 
-- Mô hình đã ghi trạng thái sai vào DB hoặc một tool tạo tác vụ thật: phải kiểm tra và bù trừ thay đổi đó; rollback model không tự đảo ngược hành động.
-- Corpus bị sửa/xóa và index cũ không còn: cần khôi phục snapshot và xây lại index có version rõ ràng.
-- Provider thay đổi alias hoặc mô hình không còn khả dụng: phải có phương án fallback đã kiểm thử; không giả định tên model cũ luôn gọi được.
-- Quota, khóa truy cập hoặc lỗi mạng tác động mọi version: xử lý nguyên nhân gốc và dùng cơ chế dự phòng phù hợp, không vòng lặp rollback.
-- Lỗi chỉ hiện trên một nhóm người dùng hoặc ngôn ngữ: cảnh báo và bảng điều khiển phải phân tách được nhóm dữ liệu phù hợp, vẫn tuân thủ bảo vệ riêng tư.
+- The model wrote bad state to a DB or a tool triggered real-world actions: inspect and compensate those mutations; rolling back the model does not undo executed side effects.
+- The corpus was edited/deleted and the old index is gone: restore the snapshot and rebuild a properly versioned index.
+- The provider updated an alias or retired a model: maintain a pre-tested fallback option; do not assume legacy model names remain callable forever.
+- Quotas, revoked keys, or network faults affect every version: fix the underlying cause and activate resiliency fallbacks rather than looping rollbacks.
+- Errors occur only for one user group or language: alerts and dashboards must slice by relevant cohorts while preserving privacy.
 
-## 8. Thiết kế bảo mật và kiểm soát chi phí
+## 8. Security Design and Observability Cost Control
 
-Việc thu thập toàn bộ prompt/response sẽ tạo ra một kho dữ liệu nhạy cảm mới. Thiết kế observability đồng thời với cơ chế bảo mật:
+Collecting every prompt and response creates a new repository of sensitive data. Design observability alongside security:
 
-- **Quyền tối thiểu:** Dùng RAM roles/credentials tương ứng cho OSS, EAS, SLS, Model Studio; lưu API key trong secret manager/cơ chế quản lý bí mật, không nhúng vào config hoặc log.
-- **Dữ liệu cần thiết:** Ưu tiên log metadata, token usage, timing, lỗi và version. Chỉ bật full inference logs khi có mục đích rõ, được phép lưu và có quyền truy cập, retention và quy trình xóa.
-- **Masking và redaction:** Loại bỏ PII, authorization headers, API keys, tài liệu mật trước khi ghi log/trace. Kiểm tra cả exception message, tool arguments, stack trace và payload fallback.
-- **Chi phí:** Dự toán chi phí EAS GPU/replicas, token API, canary traffic kép, SLS ingestion/retention, metric cardinality và tracing sampling. Theo dõi cost per successful answer thay vì chỉ cost per call.
-- **Quản lý vòng đời:** Đặt retention cho logs và artifact theo cửa sổ điều tra/rollback, bucket/object versioning phù hợp; kiểm tra quyền xóa để tránh rollback phụ thuộc bản đã bị dọn.
-- **Độ tin cậy:** Giữ đường thu thập telemetry không chặn hoạt động của ứng dụng nếu SLS/collector chậm; batch/sampling có giới hạn, bounded queues và giám sát lượng log bị rơi.
+- **Least privilege:** Use scoped RAM roles/credentials for OSS, EAS, SLS, and Model Studio; store API keys in a secret manager rather than configs or logs.
+- **Data minimization:** Prefer logging metadata, token usage, timings, error codes, and versions. Enable full inference logs only with an explicit purpose, authorization, access controls, retention, and deletion workflow.
+- **Masking and redaction:** Scrub PII, authorization headers, API keys, and confidential documents before writing logs/traces. Check exception messages, tool arguments, stack traces, and fallback payloads too.
+- **Cost:** Budget for EAS GPU/replicas, API tokens, dual canary traffic, SLS ingestion/retention, metric cardinality, and trace sampling. Track cost per successful answer rather than merely cost per call.
+- **Lifecycle management:** Align log and artifact retention with investigation/rollback windows, along with bucket/object versioning; restrict delete permissions so rollbacks never fail due to premature cleanup.
+- **Reliability:** Keep telemetry non-blocking so slow SLS/collectors cannot stall application paths; apply bounded batching/sampling, bounded queues, and drop metrics.
 
-Một quyết định hay gặp: ghi toàn bộ output để tìm hallucination nhưng làm tăng rủi ro dữ liệu và chi phí. Cách phù hợp hơn là ghi **kết quả đánh giá tổng hợp**, dùng synthetic/golden set để debug công khai và lưu mẫu production đã được phép, đã ẩn danh với thời gian giữ ngắn.
+A common temptation is logging all outputs to hunt for hallucinations, which inflates data exposure and storage bills. A safer pattern is logging **aggregated evaluation metrics**, debugging openly against synthetic/golden sets, and retaining only authorized, anonymized production samples with short retention.
 
-## 9. Bài thực hành: theo dõi hai bản AI và diễn tập rollback
+## 9. Hands-On Lab: Monitoring Two AI Variants and Practicing Rollback
 
-**Đề bài:** Xây dựng dịch vụ FAQ demo có hai phiên bản mô hình hoặc hai cấu hình model API, hai prompt versions, và bộ dữ liệu kiểm thử tiếng Việt. Triển khai theo một trong hai lối:
+**Exercise:** Build a demo FAQ service with two model versions or two model API configs, two prompt versions, and a Vietnamese test suite. Implement one of two paths:
 
-- **PAI-EAS:** Đăng ký model version mới, deploy candidate thành EAS service, dùng service group phân phối tỷ trọng traffic và chuyển lại stable khi có lỗi.
-- **Model Studio:** Dùng ứng dụng/gateway sở hữu `model_id` và `prompt_version`; tạo flag route candidate 5%, ghi telemetry ứng dụng; chuyển về stable bằng cấu hình route.
+- **PAI-EAS:** Register a new model version, deploy the candidate EAS service, configure a service group with traffic weights, and shift back to stable on failure.
+- **Model Studio:** Use an application/gateway owning `model_id` and `prompt_version`; configure a 5% candidate route flag, emit application telemetry, and revert to stable via route config.
 
-Dù chọn lối nào, giữ các artifact và log của bài thực hành trong workspace/region phù hợp và tắt tài nguyên trả phí sau khi kết thúc.
+Whichever path you choose, isolate lab artifacts and logs within an approved workspace/region and shut down billable resources afterward.
 
-### 9.1. Các bước thực hiện
+### 9.1. Execution Steps
 
-1. Tạo release manifest cho bản stable, gồm ứng dụng, model, prompt, data/index version và kết quả golden evaluation.
-2. Chuẩn bị 30–50 câu hỏi vàng và các trường hợp xấu: input trống, yêu cầu vượt phạm vi, không có tài liệu, ngôn ngữ tiếng Việt, JSON lỗi định dạng.
-3. Đặt synthetic request; kiểm tra response code, schema, citation requirement và thời gian end-to-end.
-4. Triển khai candidate; canary 5% rồi tăng lưu lượng khi đủ dữ liệu. Lưu `release_id`, `trace_id`, provider request ID, token usage, latency và error class.
-5. Chủ động gây lỗi bằng một prompt version làm output sai schema hoặc mô phỏng timeout của provider. Xác minh dashboard phát hiện lỗi ngay cả khi HTTP còn 200.
-6. Kích hoạt cơ chế giảm traffic/rollback; kiểm tra không còn request đi qua candidate và kết quả golden set trở lại mức chấp nhận.
-7. Viết báo cáo sự cố ngắn với timeline, phiên bản tác động, metric trước/sau và bằng chứng trace/log đã được lọc dữ liệu.
+1. Author a release manifest for the stable release covering application, model, prompt, data/index versions, and golden evaluation scores.
+2. Prepare 30–50 golden questions plus negative cases: empty input, out-of-scope queries, missing documents, Vietnamese inputs, and malformed JSON triggers.
+3. Configure synthetic probes checking status code, schema, citation rules, and end-to-end latency.
+4. Deploy the candidate; route 5% canary traffic, then ramp once enough samples arrive. Record `release_id`, `trace_id`, provider request ID, token usage, latency, and error class.
+5. Intentionally inject a fault via a prompt version that breaks schema output or simulate a provider timeout. Verify dashboards catch the failure even when HTTP stays 200.
+6. Trigger traffic drain/rollback; confirm requests stop reaching the candidate and golden-set pass rates return to acceptable levels.
+7. Write a concise incident report with timeline, impacted versions, before/after metrics, and sanitized trace/log evidence.
 
-### 9.2. Tiêu chí nghiệm thu
+### 9.2. Acceptance Criteria
 
-| Tiêu chí | Bằng chứng mong đợi |
+| Criterion | Expected evidence |
 | --- | --- |
-| Truy vết phiên bản | Từ một request ID tra được release, model, prompt, index và service version tương ứng |
-| Phát hiện lỗi ngữ nghĩa | Có metric hoặc synthetic test phát hiện output invalid/thiếu nguồn dù HTTP 200 |
-| Quan sát hiệu năng | Có p95 latency, trạng thái lỗi, token/cost theo route/version; TTFT nếu runtime có hỗ trợ |
-| Phát hành an toàn | Có stable/candidate, ít nhất một lần tăng traffic có quan sát và khả năng quay lại |
-| Rollback thành công | Sau rollback, tuyến request mới dùng bản ổn định, bài kiểm thử chất lượng và SLO được kiểm chứng |
-| An toàn dữ liệu | Log mặc định không chứa key, prompt/response nhạy cảm hay PII; quyền truy cập và retention được xác định |
-| Ghi nhận sự cố | Có timeline, chỉ số chứng minh, nguyên nhân giả định và hành động phòng ngừa |
+| Version traceability | From a single request ID, trace the exact release, model, prompt, index, and service versions |
+| Semantic error detection | Metrics or synthetic probes flag invalid/uncited outputs despite HTTP 200 |
+| Performance visibility | p95 latency, error states, and tokens/cost sliced by route/version; TTFT if runtime supports it |
+| Safe release | Stable/candidate setup, at least one observed traffic increase, and verified rollback path |
+| Successful rollback | Post-rollback requests route to stable, with quality tests and SLOs restored |
+| Data safety | Default logs contain no keys, sensitive prompts/responses, or PII; access and retention defined |
+| Incident record | Timeline, supporting metrics, root-cause hypothesis, and preventive actions documented |
 
-## 10. Lỗi thiết kế phổ biến cần tránh
+## 10. Common Design Mistakes to Avoid
 
-1. **Chỉ lưu tên model:** Bỏ qua phiên bản prompt và index khiến không thể tái dựng release đã phát sinh lỗi.
-2. **Gắn nhãn `latest`:** Artifact có thể bị ghi đè mà không ai biết, khiến rollback thiếu cơ sở xác nhận checksum.
-3. **Dùng uptime thay chất lượng:** EAS khỏe nhưng JSON schema sai, RAG thiếu trích dẫn hoặc tool chạy sai vẫn là lỗi ứng dụng.
-4. **Ghi log toàn bộ dữ liệu nhạy cảm:** Biến công cụ quan sát thành nguồn lộ dữ liệu và tăng chi phí lưu trữ.
-5. **Tổng hợp metric hai model vào một biểu đồ:** Regression của candidate bị che bởi lưu lượng stable; phải có phân đoạn theo route/version ở mức nhãn cardinality thấp.
-6. **Retry đồng loạt khi 429:** Tạo thêm tải và chi phí, kéo dài outage; cần quota-aware rate limiting, jitter và deadline.
-7. **Rollback chỉ một thành phần:** Model được đưa về bản cũ nhưng prompt/index/config tiếp tục ở bản mới không tương thích.
-8. **Không kiểm tra lệnh rollback:** Tài liệu chỉ có nút "Rollback" nhưng không còn artifact hay công suất dự phòng; cần diễn tập định kỳ.
-9. **Nhầm log kiểm toán với log suy luận:** Audit mặc định thường không chứa full prompt/response; bật inference logs đòi hỏi cân nhắc region, chi phí và quyền truy cập.
-10. **Tuyên bố kết quả luôn lặp lại:** Đầu ra mô hình phi tất định hoặc backend provider cập nhật có thể khác; cần đánh giá theo tiêu chí kết quả và báo cáo mức độ tin cậy.
+1. **Tracking only the model name:** Omitting prompt and index versions makes it impossible to reproduce a broken release.
+2. **Tagging artifacts as `latest`:** Artifacts can be silently overwritten, leaving rollbacks without checksum verification.
+3. **Treating uptime as quality:** Healthy EAS instances returning broken JSON schemas, uncited RAG answers, or unsafe tool calls are still application failures.
+4. **Logging full sensitive payloads:** Turns observability pipelines into data-leak vectors while inflating storage bills.
+5. **Combining two models into one metric chart:** Candidate regressions get hidden by stable traffic; slice by route/version using low-cardinality tags.
+6. **Thundering-herd retries on 429:** Adds load and cost, prolonging outages; use quota-aware rate limiting, jitter, and deadlines.
+7. **Rolling back only one component:** Reverting the model while leaving an incompatible prompt/index/config active.
+8. **Never testing rollback:** Assuming a "Rollback" button works when old artifacts or spare capacity no longer exist; run regular drills.
+9. **Confusing audit logs with inference logs:** Default audit logs typically exclude full prompts/responses; enabling inference logs requires regional, cost, and access-control review.
+10. **Promising deterministic outputs:** Non-deterministic generation or provider backend updates alter phrasing; evaluate against outcome criteria and report confidence bounds.
 
-## 11. Tài liệu chính thức để đối chiếu
+## 11. Official Reference Documentation
 
-- [Alibaba Cloud PAI – Register and manage models](https://www.alibabacloud.com/help/en/pai/register-and-manage-models): đăng ký model và quản lý các version trong Model Management.
-- [Alibaba Cloud PAI – Deploy a model as an online service](https://www.alibabacloud.com/help/en/pai/model-deployment): khái niệm EAS, triển khai model và giám sát tài nguyên.
-- [Alibaba Cloud PAI – Manage service groups](https://www.alibabacloud.com/help/en/pai/manage-service-groups): phân bổ traffic theo replica hoặc trọng số phục vụ canary.
-- [Alibaba Cloud PAI – Configure scheduled model deployment](https://www.alibabacloud.com/help/en/pai/configure-scheduled-model-deployment): xem lịch sử service version và thao tác rollback bản cụ thể.
-- [Alibaba Cloud PAI – Service monitoring overview](https://www.alibabacloud.com/help/en/pai/service-monitoring): QPS, response time, tài nguyên, metric LLM và giới hạn dashboard.
-- [Alibaba Cloud PAI – Logging, monitoring, and alerting](https://www.alibabacloud.com/help/en/pai/service-monitoring-and-alerting/): log EAS, SLS, ARMS và cảnh báo.
-- [Alibaba Cloud Model Studio – Model monitoring](https://www.alibabacloud.com/help/en/model-studio/model-telemetry/): audit/inference logs, monitoring/alert, data delivery và phạm vi hỗ trợ.
-- [Alibaba Cloud Model Studio – Error codes](https://www.alibabacloud.com/help/en/model-studio/error-code-start): nhận diện lỗi và dùng request ID để điều tra.
+- [Alibaba Cloud PAI – Register and manage models](https://www.alibabacloud.com/help/en/pai/register-and-manage-models): registering models and managing versions in Model Management.
+- [Alibaba Cloud PAI – Deploy a model as an online service](https://www.alibabacloud.com/help/en/pai/model-deployment): EAS concepts, model deployment, and resource monitoring.
+- [Alibaba Cloud PAI – Manage service groups](https://www.alibabacloud.com/help/en/pai/manage-service-groups): replica/weighted traffic routing for canary rollouts.
+- [Alibaba Cloud PAI – Configure scheduled model deployment](https://www.alibabacloud.com/help/en/pai/configure-scheduled-model-deployment): viewing service version history and rolling back to a specific revision.
+- [Alibaba Cloud PAI – Service monitoring overview](https://www.alibabacloud.com/help/en/pai/service-monitoring): QPS, response time, resources, LLM metrics, and dashboard limits.
+- [Alibaba Cloud PAI – Logging, monitoring, and alerting](https://www.alibabacloud.com/help/en/pai/service-monitoring-and-alerting/): EAS logs, SLS, ARMS, and alerting.
+- [Alibaba Cloud Model Studio – Model monitoring](https://www.alibabacloud.com/help/en/model-studio/model-telemetry/): audit/inference logs, monitoring/alerts, data delivery, and regional scope.
+- [Alibaba Cloud Model Studio – Error codes](https://www.alibabacloud.com/help/en/model-studio/error-code-start): error identification and request ID investigation.

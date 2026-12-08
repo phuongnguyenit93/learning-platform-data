@@ -1,111 +1,111 @@
-# Business day calculation — Tính ngày làm việc an toàn trong quy tắc nghiệp vụ
+# Business day calculation — Safe Business Day Calculation in Business Rules
 
-## 1. Vì sao tính ngày làm việc là vấn đề bảo mật logic nghiệp vụ?
+## 1. Why is business day calculation a business logic security issue?
 
-Trong chương **Time Based Rules**, tính ngày làm việc không chỉ là tiện ích hiển thị ngày. Kết quả có thể quyết định một yêu cầu còn được phê duyệt, đơn hàng còn được sửa, hạn mức tạm giữ đã phải giải phóng hay người dùng còn được thực hiện một thao tác có điều kiện.
+In the **Time Based Rules** chapter, business day calculation is not just a date-display utility. Its output can decide whether a request can still be approved, an order can still be edited, a hold limit must be released, or a user can still perform a conditional operation.
 
-Nếu backend tin vào ngày hết hạn do client gửi, bỏ qua múi giờ của nghiệp vụ hoặc tính lại thời hạn từ thời điểm mỗi lần retry, người dùng có thể kéo dài quyền thao tác ngoài giới hạn. Một phép tính đúng khi chạy đơn lẻ cũng chưa bảo vệ được hệ thống nếu tác vụ hết hạn và yêu cầu thực hiện cùng thay đổi một đối tượng mà không kiểm soát xung đột.
+If the backend trusts a client-submitted due date, ignores the business time zone, or recalculates the deadline from the time of each retry, users can extend operation rights beyond limits. Even a calculation that works in isolation cannot protect the system if an expiration job and an execution request modify the same object without conflict control.
 
-Bài học tập trung vào các bất biến, quyền theo đối tượng, vòng đời trạng thái, transaction, idempotency và kiểm thử tình huống lạm dụng liên quan đến ngày làm việc. Các chính sách lịch trong ví dụ là quy ước giả định để minh họa thiết kế phần mềm, không đại diện cho một lịch nghỉ chính thức hoặc quy định pháp lý.
+This lesson focuses on invariants, object-level authorization, state lifecycles, transactions, idempotency, and abuse-case testing related to business days. The calendar policies in the examples are hypothetical conventions to illustrate software design, not official holiday calendars or legal regulations.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Đặc tả chính xác ngày bắt đầu, ngày được tính, giờ chốt và thời điểm hết hạn.
-- Tách lịch nghiệp vụ khỏi dữ liệu thời gian do client cung cấp.
-- Xây dựng phép tính tái lập được theo phiên bản lịch và chính sách.
-- Gắn deadline với đối tượng nghiệp vụ để retry không tạo thêm thời gian.
-- Kiểm soát tranh chấp giữa thực hiện, hết hạn và thay đổi deadline.
-- Thiết kế kiểm thử ở biên thời gian, ngày nghỉ, quyền và trạng thái.
+- Precisely specify the start date, counted days, cutoff time, and expiration instant.
+- Separate business calendars from client-supplied time data.
+- Build reproducible calculations keyed to calendar and policy versions.
+- Bind deadlines to business objects so retries do not create extra time.
+- Control contention between execution, expiration, and deadline changes.
+- Design tests at time boundaries, holidays, permissions, and states.
 
-## 2. Ngày làm việc không đồng nghĩa với khoảng thời gian cố định
+## 2. Business days are not fixed durations
 
-### 2.1. Ba bài toán cần tách biệt
+### 2.1. Three problems to separate
 
-| Quy tắc | Cách hiểu |
+| Rule | Interpretation |
 | --- | --- |
-| Sau 48 giờ | Cộng một khoảng thời gian thực 48 giờ vào thời điểm bắt đầu |
-| Sau 2 ngày theo lịch | Dịch ngày theo múi giờ và quy tắc giờ trong ngày được chỉ định |
-| Sau 2 ngày làm việc | Bỏ qua các ngày không làm việc theo một lịch nghiệp vụ cụ thể |
+| After 48 hours | Add an actual 48-hour duration to the start instant |
+| After 2 calendar days | Shift dates according to the specified time zone and time-of-day rule |
+| After 2 business days | Skip non-business days according to a specific business calendar |
 
-Không thể thay “2 ngày làm việc” bằng `2 * 24 * 60 * 60` giây. Thời gian chờ có thể đi qua cuối tuần, ngày nghỉ hoặc khoảng đổi giờ địa phương. Ngay cả “ngày làm việc” cũng không có một lịch duy nhất cho mọi tenant, thị trường, loại dịch vụ hay bộ phận.
+"2 business days" cannot be replaced with `2 * 24 * 60 * 60` seconds. The waiting period may cross weekends, holidays, or local clock transitions. Even "business day" does not have a single universal calendar for every tenant, market, service type, or department.
 
-Một ngày thứ Bảy có thể được khai báo là ngày làm việc bù. Một ngày thứ Hai có thể là ngày đóng cửa riêng của dịch vụ. Kiểm tra duy nhất `dayOfWeek != SATURDAY && dayOfWeek != SUNDAY` không thể biểu diễn đầy đủ các trường hợp đó.
+A Saturday may be declared a makeup working day. A Monday may be a service-specific closure day. Checking solely `dayOfWeek != SATURDAY && dayOfWeek != SUNDAY` cannot represent those cases accurately.
 
-### 2.2. Ngày làm việc và giờ làm việc là hai đại lượng khác nhau
+### 2.2. Business days and business hours are two different quantities
 
-Giả sử một ngày chỉ hoạt động buổi sáng. Theo chính sách đếm ngày, ngày đó vẫn có thể tính là một ngày làm việc, nhưng giờ chốt nhận yêu cầu và giờ kết thúc có thể sớm hơn.
+Suppose a day only operates in the morning. Under a day-counting policy, that day may still count as one business day, while its intake cutoff and closing time may be earlier.
 
-Nếu hợp đồng yêu cầu “16 giờ làm việc”, cần cộng thời lượng bên trong các khoảng mở cửa hợp lệ, trừ các khoảng đóng cửa và tránh đếm chồng khoảng giao nhau. Thuật toán cộng số ngày làm việc trong bài này không giải quyết bài toán giờ làm việc và không nên được dùng thay thế.
+If a contract specifies "16 business hours", you must sum durations inside valid opening intervals, subtract closed intervals, and avoid double-counting overlapping spans. The business-day addition algorithm in this article does not solve the business-hours problem and should not be used in its place.
 
-### 2.3. Dữ liệu đầu vào tối thiểu
+### 2.3. Minimum input data
 
-Một phép tính cần xác định được:
+A calculation needs to identify:
 
 ```text
-acceptedAt          Thời điểm nghiệp vụ bắt đầu, do server ghi nhận
-businessZone        Múi giờ có thẩm quyền của nghiệp vụ
-calendarId          Lịch áp dụng cho đúng phạm vi
-calendarVersion     Phiên bản lịch bất biến dùng để tính
-calculationPolicy   Quy tắc chọn ngày gốc, đếm ngày và giờ hết hạn
-policyVersion       Phiên bản quy tắc tính
-businessDays        Số ngày được chính sách cho phép
+acceptedAt          Business start instant, recorded by the server
+businessZone        Authoritative time zone of the business
+calendarId          Calendar applicable to the exact scope
+calendarVersion     Immutable calendar version used for calculation
+calculationPolicy   Rules for choosing anchor date, counting days, and expiry time
+policyVersion       Calculation rule version
+businessDays        Number of days permitted by policy
 ```
 
-`acceptedAt` không phải `clientCreatedAt`. Một timestamp có chữ ký của một hệ thống khác cũng chỉ được dùng nếu chính sách công nhận hệ thống đó là nguồn có thẩm quyền cho sự kiện bắt đầu này.
+`acceptedAt` is not `clientCreatedAt`. A signed timestamp from another system is only usable if policy recognizes that system as an authoritative source for this start event.
 
-## 3. Đặc tả chính sách trước khi viết thuật toán
+## 3. Specifying the policy before writing the algorithm
 
-### 3.1. Các câu hỏi bắt buộc phải trả lời
+### 3.1. Mandatory questions to settle
 
-| Thành phần | Câu hỏi cần chốt |
+| Component | Question to Lock Down |
 | --- | --- |
-| Sự kiện bắt đầu | Tính từ lúc tạo nháp, gửi hợp lệ, đủ phê duyệt hay nhận đủ hồ sơ? |
-| Múi giờ | Dùng múi giờ của đối tượng, dịch vụ, thị trường hay tenant? |
-| Ngày gốc | Có tính ngày tiếp nhận là ngày thứ nhất không? |
-| Giờ chốt | Đúng giờ chốt còn thuộc lượt nhận của ngày hiện tại không? |
-| Ngày đóng cửa | Dời ngày gốc đến ngày làm việc tiếp theo hay xử lý theo quy tắc khác? |
-| Giờ hết hạn | Hết hạn vào giờ đóng cửa, giờ chốt hay một giờ riêng? |
-| Biên hết hạn | Đúng thời điểm deadline còn được thao tác không? |
-| Đổi lịch | Đề nghị đang mở giữ lịch cũ hay được tính lại có kiểm soát? |
-| Thiếu dữ liệu | Chờ xử lý hay áp dụng một phương án dự phòng đã được phê chuẩn? |
+| Start event | Count from draft creation, valid submission, full approval, or complete dossier? |
+| Time zone | Use the object's, service's, market's, or tenant's time zone? |
+| Anchor date | Does the intake day count as day one? |
+| Cutoff time | Is an intake at the exact cutoff part of today's batch? |
+| Closed day | Shift anchor date to next business day or handle by another rule? |
+| Expiration time | Expire at closing time, cutoff time, or a separate time? |
+| Expiration boundary | Are operations still allowed at the exact deadline instant? |
+| Calendar change | Do open items keep the old calendar or recalculate under control? |
+| Missing data | Pause pending processing or apply an approved fallback? |
 
-Một yêu cầu chỉ ghi “hạn 2 ngày làm việc” chưa đủ để lập trình. Các cách hiểu khác nhau ở ngày gốc và giờ chốt có thể lệch một ngày hoặc nhiều ngày sau một kỳ nghỉ dài.
+A requirement stating only "2 business days deadline" is insufficient for implementation. Different interpretations of anchor date and cutoff can shift results by one day or several days across a long holiday.
 
-### 3.2. Chính sách minh họa của bài
+### 3.2. Illustrative policy for this article
 
-Để các ví dụ có kết quả nhất quán, bài sử dụng chính sách sau:
+To keep examples consistent, this article uses the following policy:
 
-1. Server ghi một `acceptedAt` khi đề nghị lần đầu được tiếp nhận hợp lệ.
-2. Chuyển `acceptedAt` sang ngày địa phương trong `businessZone`.
-3. Nếu ngày đó làm việc và thời điểm tiếp nhận **trước** giờ chốt, ngày đó là `anchorDate`.
-4. Nếu ngày đó đóng cửa hoặc thời điểm tiếp nhận đúng hay sau giờ chốt, lấy ngày làm việc tiếp theo làm `anchorDate`.
-5. Cộng `N` ngày làm việc **sau** `anchorDate`, không tính chính ngày gốc vào `N`.
-6. Deadline nằm ở giờ kết thúc được cấu hình cho ngày kết quả.
-7. Quyền thao tác theo thời gian dùng khoảng nửa mở: `decisionAt < dueAt`. Đúng `dueAt` là đã hết hạn.
+1. The server records one `acceptedAt` when the submission is first validly accepted.
+2. Convert `acceptedAt` to a local date in `businessZone`.
+3. If that day is a business day and intake is **before** cutoff, that date is `anchorDate`.
+4. If that day is closed or intake is at or after cutoff, take the next business day as `anchorDate`.
+5. Add `N` business days **after** `anchorDate`, excluding `anchorDate` itself from `N`.
+6. The deadline sits at the configured expiration time of the resulting date.
+7. Time-based operation entitlement uses a half-open interval: `decisionAt < dueAt`. At exact `dueAt`, it is expired.
 
-Với `N = 0`, ngày kết quả là `anchorDate`. Đây là lựa chọn được nêu rõ, không phải mặc định cho mọi hệ thống. Nếu nghiệp vụ tính ngày tiếp nhận là ngày thứ nhất, phải dùng một chính sách khác và có định danh phiên bản khác.
+For `N = 0`, the resulting date is `anchorDate`. This is an explicitly stated choice, not a universal default. If business rules count the intake day as day one, a different policy and distinct version identifier must be used.
 
-Trong ví dụ Java ở phần sau, mỗi ngày làm việc có một giờ chốt và một giờ kết thúc trên cùng ngày, với giờ chốt không muộn hơn giờ kết thúc. Ca làm việc qua nửa đêm cần mô hình khoảng hoạt động riêng.
+In the Java example later, each business day has one cutoff time and one deadline time on the same date, with cutoff no later than deadline. Shifts spanning midnight require a separate operating-interval model.
 
-### 3.3. Ví dụ có ngày nghỉ giả định
+### 3.3. Example with hypothetical holidays
 
-Giả sử lịch dịch vụ dùng `Asia/Ho_Chi_Minh`, giờ chốt và giờ hết hạn đều là 17:00. Thứ Bảy, Chủ nhật đóng cửa; thứ Hai **09/03/2026** cũng đóng cửa theo dữ liệu giả định của ví dụ. Số ngày cần cộng là `N = 2`.
+Suppose the service calendar uses `Asia/Ho_Chi_Minh`, both cutoff and expiration are 17:00. Saturdays and Sundays are closed; Monday **2026-03-09** is also closed per the example's hypothetical data. The number of days to add is `N = 2`.
 
-| Thời điểm tiếp nhận theo giờ nghiệp vụ | Ngày gốc | Các ngày được đếm | Deadline |
+| Intake Instant in Business Time | Anchor Date | Counted Days | Deadline |
 | --- | --- | --- | --- |
-| Thứ Sáu 06/03/2026, 16:59:59 | 06/03 | 10/03 là ngày 1, 11/03 là ngày 2 | 11/03/2026, 17:00 |
-| Thứ Sáu 06/03/2026, 17:00:00 | 10/03 | 11/03 là ngày 1, 12/03 là ngày 2 | 12/03/2026, 17:00 |
-| Thứ Bảy 07/03/2026, 10:00:00 | 10/03 | 11/03 là ngày 1, 12/03 là ngày 2 | 12/03/2026, 17:00 |
+| Friday 2026-03-06, 16:59:59 | 03/06 | 03/10 is day 1, 03/11 is day 2 | 2026-03-11, 17:00 |
+| Friday 2026-03-06, 17:00:00 | 03/10 | 03/11 is day 1, 03/12 is day 2 | 2026-03-12, 17:00 |
+| Saturday 2026-03-07, 10:00:00 | 03/10 | 03/11 is day 1, 03/12 is day 2 | 2026-03-12, 17:00 |
 
-Sự khác biệt giữa 16:59:59 và 17:00:00 là hệ quả trực tiếp của quy tắc “trước giờ chốt”, không phải sai số cần tự làm tròn. Nếu sản phẩm có thời gian ân hạn, phải đặc tả riêng khoảng ân hạn và điều kiện áp dụng.
+The difference between 16:59:59 and 17:00:00 is a direct consequence of the "before cutoff" rule, not an error to round away. If the product has a grace period, specify the grace period and its applicability conditions separately.
 
-## 4. Nguồn có thẩm quyền và các bất biến bảo mật
+## 4. Authoritative sources and security invariants
 
-### 4.1. Không để client chọn quy tắc có lợi cho mình
+### 4.1. Do not let clients choose rules favorable to themselves
 
-Client có thể gửi ý định như “nộp yêu cầu xử lý cho hồ sơ X”. Backend phải suy ra tenant, loại dịch vụ, lịch và chính sách từ hồ sơ cùng ngữ cảnh xác thực.
+Clients can send an intent such as "submit processing request for case X". The backend must derive tenant, service type, calendar, and policy from the case and authenticated context.
 
-Các trường dưới đây không được mặc nhiên nhận làm dữ liệu quyết định từ request:
+The fields below must not be accepted as authoritative decision inputs from a request:
 
 ```json
 {
@@ -119,71 +119,71 @@ Các trường dưới đây không được mặc nhiên nhận làm dữ liệ
 }
 ```
 
-Nếu một API quản trị cho phép thay đổi các giá trị này, đó là một nghiệp vụ riêng cần quyền trên đối tượng, kiểm tra lý do, giới hạn, dấu vết và phê duyệt tương ứng. Việc một trường có định dạng ISO hợp lệ không chứng minh người gọi được phép đặt nó.
+If an administrative API permits modifying these values, that is a separate workflow requiring object authorization, reason checks, bounds, audit trail, and appropriate approval. A field having valid ISO syntax does not prove the caller is allowed to set it.
 
-### 4.2. Các bất biến cần giữ
+### 4.2. Invariants to preserve
 
-- **Tái lập được:** cùng sự kiện bắt đầu, chính sách và snapshot lịch phải cho cùng kết quả.
-- **Không tự gia hạn khi retry:** gửi lại cùng nghiệp vụ không đổi `acceptedAt`, lịch hay deadline đã chốt.
-- **Đúng phạm vi:** lịch áp dụng thuộc đúng tenant, loại dịch vụ và thị trường được chính sách chọn.
-- **Không bỏ qua trạng thái:** còn thời gian là một điều kiện; quyền đối tượng và trạng thái cho phép vẫn phải đồng thời thỏa mãn.
-- **Không tin đồng hồ client:** quyết định hết hạn dùng thời điểm phía server hoặc nguồn thời gian được hệ thống công nhận.
-- **Không tạo quyền từ dữ liệu thiếu:** thiếu lịch hoặc gặp thời gian địa phương không được hỗ trợ không được tự dẫn đến “chưa hết hạn”.
-- **Có thể truy nguyên:** deadline lưu được gắn với dữ liệu đầu vào và phiên bản đã tạo ra nó.
+- **Reproducibility:** the same start event, policy, and calendar snapshot must yield the same result.
+- **No auto-extension on retry:** resending the same operation does not change the locked `acceptedAt`, calendar, or deadline.
+- **Proper scope:** the applied calendar belongs to the exact tenant, service type, and market selected by policy.
+- **Do not skip state:** still having time is one condition; object permissions and allowed state must simultaneously hold.
+- **Do not trust client clocks:** expiration decisions use server time or a system-recognized time source.
+- **Do not grant rights from missing data:** missing calendar data or unsupported local times must never default to "not yet expired".
+- **Traceability:** stored deadlines are linked to the inputs and versions that generated them.
 
-Với chính sách đếm ở mục 3 và cùng một snapshot lịch, tăng `N` không được làm deadline sớm hơn. Tuy nhiên, không nên so sánh tính đơn điệu giữa hai lịch có giờ chốt hoặc cách mở cửa khác nhau rồi kết luận một cách tổng quát.
+Under the counting policy in Section 3 and the same calendar snapshot, increasing `N` must never make the deadline earlier. However, one should not compare monotonicity across two calendars with different cutoffs or opening patterns and generalize.
 
-### 4.3. Quản trị lịch cũng là một bề mặt tấn công
+### 4.3. Calendar administration is also an attack surface
 
-Nếu người dùng sửa được lịch áp dụng cho hồ sơ của mình, họ có thể thêm ngày nghỉ để kéo dài thời hạn hoặc đánh dấu ngày làm việc để làm hồ sơ của người khác hết hạn sớm. Cần kiểm soát quyền sửa và quyền công bố lịch, giới hạn phạm vi và kiểm tra các thay đổi có ảnh hưởng lớn.
+If a user can edit the calendar applied to their own case, they can add holidays to extend deadlines or mark business days to expire someone else's case early. Edit and publish permissions, scope limits, and review of high-impact changes must be enforced.
 
-Không sửa âm thầm một phiên bản lịch đã được dùng để chốt deadline. Công bố phiên bản mới và lưu nguồn thay đổi. Nếu cần áp dụng thay đổi cho đối tượng đang mở, thực hiện theo một quy trình tính lại có kiểm soát, được phân tích ở mục 8.
+Do not silently edit a calendar version already used to lock deadlines. Publish a new version and record the change source. If updates must apply to open objects, execute a controlled recalculation flow, as analyzed in Section 8.
 
-## 5. Mô hình thời gian và snapshot lịch
+## 5. Time model and calendar snapshots
 
-### 5.1. Vai trò của từng kiểu dữ liệu
+### 5.1. Role of each data type
 
-Trong Java, có thể tách các đại lượng như sau:
+In Java, quantities can be separated as follows:
 
-| Kiểu | Vai trò trong bài |
+| Type | Role in This Article |
 | --- | --- |
-| `Instant` | Thời điểm tiếp nhận, thời điểm quyết định và deadline để so sánh trên cùng trục thời gian |
-| `ZoneId` | Múi giờ nghiệp vụ có định danh, chẳng hạn `Asia/Ho_Chi_Minh` |
-| `LocalDate` | Ngày dùng để tra cứu lịch làm việc |
-| `LocalTime` | Giờ chốt hoặc giờ kết thúc của một ngày trong lịch |
-| `LocalDateTime` | Kết hợp ngày và giờ địa phương trước khi áp dụng quy tắc múi giờ |
+| `Instant` | Intake instant, decision instant, and deadline compared on a shared timeline |
+| `ZoneId` | Named business time zone, such as `Asia/Ho_Chi_Minh` |
+| `LocalDate` | Date used to look up the working calendar |
+| `LocalTime` | Cutoff time or closing deadline time of a day in the calendar |
+| `LocalDateTime` | Combining local date and time before applying time-zone rules |
 
-`LocalDate` không tự có múi giờ. Một `LocalDateTime` cũng chưa xác định duy nhất một thời điểm thực. Không lấy múi giờ mặc định của máy chạy ứng dụng hoặc trình duyệt làm quy tắc nghiệp vụ; hai instance cấu hình khác nhau có thể đưa ra deadline khác nhau.
+`LocalDate` carries no time zone. A `LocalDateTime` also does not uniquely identify an actual instant. Do not use the default time zone of the application host or browser as a business rule; two differently configured instances can produce different deadlines.
 
-Chuyển một `Instant` đã biết sang múi giờ để lấy ngày tiếp nhận là thao tác xác định được. Chiều ngược lại, từ ngày và giờ địa phương sang `Instant`, cần chú ý các múi giờ có đổi giờ: có thời gian địa phương không tồn tại hoặc xuất hiện hai lần.
+Converting a known `Instant` to a time zone to get the intake date is deterministic. In the reverse direction, from local date and time to `Instant`, watch out for time zones with clock transitions: some local times do not exist or occur twice.
 
-Trong ví dụ, chính sách là **từ chối tự tính nếu giờ chốt hoặc giờ hết hạn rơi vào thời gian không tồn tại hay không duy nhất**. Hệ thống chuyển sang xử lý lỗi lịch có kiểm soát, không tự chọn một offset có thể kéo dài thời hạn. Một chính sách khác có thể chọn offset sớm hoặc muộn, nhưng phải được đặc tả và kiểm thử riêng.
+In the example, the policy is to **reject automatic calculation if cutoff or expiration time falls on a non-existent or ambiguous local time**. The system transitions to controlled calendar error handling instead of guessing an offset that could extend the deadline. Another policy might pick the earlier or later offset, but that must be separately specified and tested.
 
-### 5.2. Phân biệt ngày đóng cửa với dữ liệu chưa biết
+### 5.2. Distinguishing closed days from unknown data
 
-Một snapshot lịch nên trả về một trong các kết quả rõ ràng:
+A calendar snapshot should return one of clear outcomes:
 
-- Ngày làm việc, có giờ chốt và giờ kết thúc hợp lệ.
-- Ngày đóng cửa theo lịch đã công bố.
-- Không có dữ liệu cho ngày đó, hoặc snapshot không sử dụng được.
+- A business day, with valid cutoff and deadline times.
+- A closed day per the published calendar.
+- No data available for that date, or snapshot unusable.
 
-Trường hợp cuối không tương đương ngày đóng cửa, cũng không tương đương ngày làm việc. Nếu cứ coi mọi ngày thiếu là ngày nghỉ, một phép cộng có thể bị đẩy rất xa hoặc lặp không giới hạn. Nếu coi ngày thiếu là ngày làm việc, hệ thống có thể đặt hạn sớm hơn cam kết.
+The last case is neither a closed day nor a business day. Treating every missing day as a holiday can push an addition far out or loop indefinitely. Treating missing days as business days can set deadlines earlier than promised.
 
-Có thể tạo snapshot từ lịch tuần, ngày nghỉ, ngày mở bù và các ngoại lệ giờ hoạt động. Cần quy định thứ tự ưu tiên, ví dụ ngoại lệ đã công bố cho một ngày ghi đè lịch tuần của ngày đó. Dù lưu dạng quy tắc hay bản đồ ngày đã tính sẵn, snapshot dùng trong một phép tính phải nhất quán và bất biến.
+Snapshots can be built from weekly schedules, holidays, makeup working days, and operating-hour exceptions. Precedence rules must be specified, e.g., published exceptions for a date override that date's weekly schedule. Whether stored as rules or precomputed date maps, the snapshot used within a calculation must be consistent and immutable.
 
-Nếu cache lịch, key phải phân biệt đầy đủ phạm vi, định danh và phiên bản cần thiết. Không dùng một key chung như `holidays` cho nhiều tenant. Chỉ dùng snapshot cũ làm dự phòng khi chính sách cho phép, snapshot đúng phiên bản và có đủ dữ liệu cho phép tính.
+If caching calendars, keys must fully distinguish scope, identifier, and required version. Do not use a shared key like `holidays` across tenants. Use an old snapshot as fallback only when policy permits, the snapshot matches the version, and it covers sufficient dates for the calculation.
 
-### 5.3. Tái dựng qua các lần cập nhật dữ liệu múi giờ
+### 5.3. Reconstructing across time-zone data updates
 
-Các quy tắc ánh xạ giờ địa phương sang thời điểm thực cũng là một phần của phép tính. Khi dữ liệu múi giờ của môi trường được cập nhật, việc tính lại một ngày tương lai có thể khác kết quả trước đó.
+The rules mapping local times to real instants are also part of the calculation. When the environment's time-zone data is updated, recalculating a future date may differ from earlier results.
 
-Vì vậy, lưu `dueAt` đã chốt như kết quả có thẩm quyền, cùng ngày địa phương, múi giờ, phiên bản lịch và phiên bản chính sách. Nếu cần tái dựng chính xác qua các lần cập nhật dữ liệu múi giờ, phải lưu hoặc quản lý thêm phiên bản quy tắc múi giờ đã dùng. Tính tái lập được ở đây giả định cùng quy tắc ánh xạ thời gian, không chỉ cùng chuỗi tên múi giờ.
+Therefore, store the locked `dueAt` as the authoritative outcome, alongside local date, time zone, calendar version, and policy version. If exact reproduction across time-zone data updates is needed, also store or manage the time-zone rule version used. Reproducibility here assumes the same time-mapping rules, not just the same time-zone name string.
 
-## 6. Ví dụ thuật toán Java
+## 6. Java algorithm example
 
-Ví dụ dưới đây dùng cú pháp Java 17, không phụ thuộc framework. Đây là bộ tính thuần: nó nhận thời điểm bắt đầu đã được xác định, không gọi đồng hồ hiện tại và không đọc request HTTP.
+The example below uses Java 17 syntax with no framework dependencies. This is a pure calculator: it receives an already determined start instant, does not call the current clock, and does not read HTTP requests.
 
-`CalendarSnapshot` có hợp đồng trả dữ liệu của đúng phiên bản bất biến. `ruleFor` trả `null` khi ngày nằm ngoài dữ liệu có sẵn; bộ tính xử lý trường hợp đó như lỗi. Các giới hạn 365 ngày làm việc và 3.660 ngày tìm kiếm là giới hạn minh họa phía server, không phải giới hạn chung cho mọi sản phẩm.
+`CalendarSnapshot` has a contract to return data for an immutable version. `ruleFor` returns `null` when a date is outside available data; the calculator treats that as an error. The limits of 365 business days and 3,660 search days are server-side illustrative bounds, not universal product limits.
 
 ```java
 import java.time.Instant;
@@ -313,22 +313,22 @@ public final class BusinessDayCalculator {
 }
 ```
 
-Các điểm cần giữ khi tích hợp:
+Key points to uphold during integration:
 
-- `acceptedAt` được server cấp một lần cho sự kiện bắt đầu; không lấy từ body của người dùng.
-- `businessDays` do chính sách xác định. Kiểm tra miền giá trị không thay thế việc kiểm tra quyền chọn số ngày.
-- `calendar` đã được lựa chọn theo đối tượng nghiệp vụ và được cố định phiên bản.
-- `requireRule` bảo đảm không âm thầm bỏ qua dữ liệu lịch thiếu.
-- Vòng tìm ngày bị chặn bởi horizon phía server, kể cả khi lịch cấu hình đóng cửa liên tục.
-- Chuyển sang thời điểm thực chỉ thực hiện sau khi chọn được ngày và giờ theo chính sách.
+- `acceptedAt` is issued once by the server for the start event; do not take it from the user's request body.
+- `businessDays` is determined by policy. Range validation does not replace authorization checks on choosing day counts.
+- `calendar` is selected per business object and pinned to a version.
+- `requireRule` ensures missing calendar data is never silently skipped.
+- The search loop is bounded by a server-side horizon, even if the calendar is configured as closed indefinitely.
+- Conversion to an actual instant occurs only after the date and time are selected per policy.
 
-Ví dụ chỉ có một phiên bản chính sách trong mã. Khi cần nhiều cách đếm, nên chọn bộ tính bằng phiên bản đã lưu trên đối tượng, thay vì sửa ý nghĩa của phiên bản cũ tại chỗ. Phần chọn chính sách và phần lưu kết quả nằm ngoài bộ tính này.
+The example contains only one policy version in code. When multiple counting methods are needed, select the calculator using the version stored on the object rather than modifying an old version's meaning in place. Policy selection and result persistence sit outside this calculator.
 
-## 7. Gắn deadline với transaction, trạng thái và idempotency
+## 7. Binding deadlines to transactions, state, and idempotency
 
-### 7.1. Chốt deadline ở sự kiện bắt đầu
+### 7.1. Lock the deadline at the start event
 
-Một đối tượng có thời hạn có thể lưu:
+An object with a deadline may store:
 
 ```text
 id, tenantId, state, objectVersion
@@ -338,41 +338,41 @@ policyVersion, anchorDate, dueDate, dueAt
 deadlineRevision
 ```
 
-Trong lần tiếp nhận đầu tiên, backend xác thực quyền, xác định sự kiện bắt đầu, chọn lịch và chính sách, tính deadline rồi lưu cùng trạng thái nghiệp vụ thích hợp. `acceptedAt` và `dueAt` trở thành dữ liệu được kiểm soát của đối tượng.
+On initial intake, the backend verifies permissions, identifies the start event, selects the calendar and policy, computes the deadline, and persists it alongside the appropriate business state. `acceptedAt` and `dueAt` become controlled data of the object.
 
-Idempotency của lệnh tạo hoặc gửi phải trả lại cùng đối tượng và deadline khi key cùng nội dung được gửi lại. Cùng key nhưng nội dung khác phải bị từ chối. Key cần được phân phạm vi theo tenant, chủ thể và loại lệnh phù hợp, có ràng buộc duy nhất để chống hai request cùng tạo mới.
+Idempotency of the create or submit command must return the same object and deadline when the same key and content are resent. Same key with different content must be rejected. Keys must be scoped to tenant, principal, and command type, with a unique constraint to stop two requests from both creating new records.
 
-Chống retry bằng key chưa đủ nếu người dùng có thể dùng key mới để lặp lại một sự kiện vốn chỉ được bắt đầu một lần. Cần cả quy tắc nghiệp vụ, chẳng hạn một hồ sơ chỉ có một lần gửi hợp lệ đang hoạt động hoặc một định danh sự kiện gửi duy nhất.
+Key-based retry protection is insufficient if a user can use a new key to repeat an event meant to start only once. Business rules are also needed, e.g., a case can have only one active valid submission or a unique submission event identifier.
 
-Ví dụ lỗi cần tránh:
+Mistake to avoid:
 
 ```java
-// Sai nếu chạy lại mỗi lần người dùng bấm thử hoặc retry lệnh thực hiện.
+// Wrong if rerun every time the user retries or re-invokes the execution command.
 Instant acceptedAt = Instant.now();
 Instant dueAt = calculateFrom(acceptedAt, policy.businessDays());
 ```
 
-Nếu deadline được tính lại từ hiện tại trong mỗi lần gọi, cửa sổ thao tác có thể không bao giờ đóng. Trong lệnh thực hiện, đọc deadline đã chốt; không tạo lại nó từ đồng hồ hiện tại.
+If the deadline is recomputed from the current time on every call, the action window might never close. In execution commands, read the locked deadline; do not regenerate it from the current clock.
 
-### 7.2. Thời điểm nào quyết định yêu cầu còn hạn?
+### 7.2. Which instant decides whether the request is on time?
 
-Phải phân biệt thời điểm client bấm nút, gateway nhận request, server ra quyết định và transaction commit. Với chính sách của bài, điểm quyết định là **thời điểm server lấy sau khi đã khóa đối tượng và ngay trước khi quyết định chuyển trạng thái**. Thời điểm này được lưu thành `decisionAt`.
+Distinguish when the client clicks the button, when the gateway receives the request, when the server decides, and when the transaction commits. Under this article's policy, the decision point is **the server-sampled time after locking the object and right before deciding the state transition**. This instant is stored as `decisionAt`.
 
-Điều kiện là:
+The condition is:
 
 ```text
-state cho phép hành động
-AND người gọi có quyền trên đối tượng
+state permits the action
+AND caller has permission on the object
 AND decisionAt < dueAt
 ```
 
-Một transaction được quyết định hợp lệ trước deadline có thể commit hoặc trả phản hồi sau deadline. Điều đó vẫn đúng theo chính sách đã chọn. Không được mô tả điều kiện này thành bảo đảm “mọi commit đều xảy ra trước deadline”.
+A transaction validly decided before the deadline may commit or respond after the deadline. That remains valid under the chosen policy. Do not describe this condition as a guarantee that "every commit happens before the deadline".
 
-Nếu sản phẩm cam kết nhận request trước hạn dù xử lý sau hạn, phải dùng một chính sách tiếp nhận khác: thời điểm nhận có thẩm quyền được ghi bền vững, gắn với đúng request đã xác thực và không cho client tự khai hoặc tạo placeholder giữ chỗ vô hạn. Không trộn hai cách hiểu khi xử lý tranh chấp.
+If the product promises accepting requests received before the deadline even if processed later, a different intake policy must be used: authoritative receipt time is durably recorded, bound to the exact authenticated request, and clients cannot self-declare or create infinite hold placeholders. Do not mix the two interpretations when resolving disputes.
 
-### 7.3. Kiểm tra và chuyển trạng thái trong cùng ranh giới giao dịch
+### 7.3. Checking and transitioning state within the same transaction boundary
 
-Mã giả dưới đây chỉ minh họa vị trí các kiểm soát, không phải API framework có sẵn:
+The pseudocode below illustrates control placement only, not a ready-made framework API:
 
 ```java
 return transaction.required(() -> {
@@ -408,47 +408,47 @@ return transaction.required(() -> {
 });
 ```
 
-Giữ cùng transaction cho hiệu ứng nghiệp vụ, chuyển trạng thái, dấu vết cần thiết và kết quả idempotency. Nếu hành động tác động nhiều đối tượng hoặc tạo hiệu ứng ở hệ thống khác, cần bổ sung kiểm soát transaction hay giao thức tương ứng; đoạn mã không tự làm các lời gọi bên ngoài trở nên nguyên tử.
+Keep business effects, state transitions, required audit trails, and idempotency results in the same transaction. If the action spans multiple objects or produces effects in another system, add corresponding transaction controls or protocols; the snippet does not automatically make external calls atomic.
 
-Lấy khóa hàng chỉ có tác dụng khi các luồng cập nhật liên quan phối hợp cùng quy tắc. Nếu dùng optimistic locking hoặc cập nhật có điều kiện, phải kiểm tra xung đột và đánh giá lại quyền, trạng thái cùng thời gian cho lần thử mới. Không dùng `decisionAt` cũ của một transaction đã rollback để vượt qua deadline ở lần thử tiếp theo.
+Row locking only works when related update paths cooperate under the same rules. If using optimistic locking or conditional updates, detect conflicts and re-evaluate permissions, state, and time on the new attempt. Do not use a stale `decisionAt` from a rolled-back transaction to bypass the deadline on a retry.
 
-### 7.4. Worker hết hạn chỉ là một đường chuyển trạng thái
+### 7.4. Expiration workers are just one state-transition path
 
-Worker có thể tìm đối tượng `OPEN` đã đến hạn và chuyển sang `EXPIRED`, giải phóng reservation hoặc phát sự kiện cần thiết. Luồng này phải cạnh tranh với lệnh thực hiện qua khóa hoặc điều kiện phiên bản tương đương.
+A worker can find `OPEN` objects past due and transition them to `EXPIRED`, releasing reservations or emitting necessary events. This flow must contend with execution commands via locks or equivalent version conditions.
 
-- Nếu lệnh thực hiện quyết định hợp lệ và hoàn tất trước trong thứ tự giao dịch, worker thấy trạng thái đã hoàn tất và không hết hạn đối tượng đó.
-- Nếu worker hết hạn trước, lệnh thực hiện phải đọc lại và từ chối vì trạng thái không còn `OPEN`.
-- Nếu worker chưa chạy dù `dueAt` đã qua, API vẫn phải từ chối theo `decisionAt`; không coi trạng thái `OPEN` là bằng chứng còn thời gian.
+- If the execution command decides validly and completes first in transaction order, the worker sees the completed state and does not expire that object.
+- If the worker expires first, the execution command must re-read and reject because the state is no longer `OPEN`.
+- If the worker has not yet run even though `dueAt` passed, the API must still reject based on `decisionAt`; do not treat `OPEN` state as proof that time remains.
 
-Nếu việc hết hạn giải phóng một tài nguyên giữ chỗ, thao tác giải phóng cũng phải chống thực hiện trùng. Sự kiện gửi qua outbox có thể được phát lại; consumer cần định danh hiệu ứng để không giải phóng hoặc hoàn tài nguyên thêm lần nữa.
+If expiration releases a held resource, the release operation must also be idempotent. Events sent via outbox can be redelivered; consumers need effect identifiers to avoid releasing or refunding resources a second time.
 
-## 8. Thay đổi lịch và tính lại deadline
+## 8. Calendar changes and recalculating deadlines
 
-### 8.1. Giữ kết quả đã chốt hay áp dụng lịch mới?
+### 8.1. Keep locked outcomes or apply the new calendar?
 
-Có hai cách tiếp cận chính, cần chọn theo hợp đồng nghiệp vụ:
+There are two main approaches, chosen per business contract:
 
-| Cách áp dụng | Hành vi |
+| Application Approach | Behavior |
 | --- | --- |
-| Giữ kết quả đã chốt | Đối tượng đang mở tiếp tục dùng deadline và phiên bản lịch đã lưu; đối tượng mới dùng phiên bản mới |
-| Tính lại có kiểm soát | Một nghiệp vụ riêng xác định đối tượng bị ảnh hưởng, tính deadline mới và cập nhật có dấu vết |
+| Keep locked outcomes | Open objects keep their stored deadline and calendar version; new objects use the new version |
+| Controlled recalculation | A dedicated workflow identifies affected objects, computes new deadlines, and updates with audit trail |
 
-Không để cùng đối tượng nhận hai deadline khác nhau chỉ vì request được chuyển đến hai instance đang cache hai phiên bản lịch. Giao diện xem chi tiết nên lấy deadline đã chốt của đối tượng, thay vì tự tính từ lịch mới nhất.
+Do not let the same object receive two different deadlines simply because requests hit two instances caching different calendar versions. Detail views should read the object's locked deadline rather than recalculating from the latest calendar.
 
-Trong một quy trình tính lại, phải nêu rõ:
+A recalculation workflow must specify:
 
-- Đối tượng và trạng thái nào được áp dụng.
-- Có được rút ngắn hạn đã thông báo hay chỉ được gia hạn.
-- Có được mở lại đối tượng đã hết hạn hay không.
-- Ai có quyền đề xuất và ai có quyền phê duyệt.
-- Kết quả mới dựa trên sự kiện bắt đầu gốc nào.
-- Cách xử lý các tác vụ lên lịch, reservation và thông báo liên quan.
+- Which objects and states are eligible.
+- Whether announced deadlines may be shortened or only extended.
+- Whether already-expired objects may be reopened.
+- Who has permission to propose and who has permission to approve.
+- Which original start event the new result is based on.
+- How scheduled tasks, reservations, and related notifications are handled.
 
-Một phiên bản lịch mới không tự cấp quyền mở lại hồ sơ đã đóng. Nếu cần mở lại, đó phải là một chuyển trạng thái được cho phép, cùng chính sách phục hồi tài nguyên tương ứng.
+A new calendar version does not automatically grant permission to reopen closed cases. If reopening is needed, it must be an authorized state transition with a corresponding resource restoration policy.
 
-### 8.2. Phê duyệt phải gắn với thay đổi cụ thể
+### 8.2. Approvals must bind to specific changes
 
-Một đề nghị tính lại có thể chứa:
+A recalculation proposal may contain:
 
 ```text
 objectId, currentDeadlineRevision
@@ -458,160 +458,158 @@ policyVersion, reason, requestedBy
 approvalRevision
 ```
 
-Người duyệt phải duyệt đúng nội dung. Nếu sau phê duyệt người yêu cầu đổi lịch, deadline đề xuất hoặc tập đối tượng, phải yêu cầu revision và phê duyệt mới theo chính sách. Không sử dụng một cờ `approved=true` có thể tái dùng cho mọi thay đổi.
+Approvers must approve the exact content. If after approval the requester alters the calendar, proposed deadline, or object set, a new revision and approval are required per policy. Do not use a generic `approved=true` flag reusable for any change.
 
-Khi áp dụng, khóa đối tượng hoặc dùng điều kiện cập nhật trên `currentDeadlineRevision`, kiểm tra trạng thái hiện tại và lưu deadline mới cùng revision tăng lên. Nếu lệnh thực hiện đã hoàn tất đối tượng trong lúc chờ duyệt, không được ghi đè kết quả đó bằng dữ liệu snapshot cũ.
+When applying, lock the object or conditionally update on `currentDeadlineRevision`, verify current state, and save the new deadline with an incremented revision. If an execution command completed the object while awaiting approval, do not overwrite that outcome with stale snapshot data.
 
-### 8.3. Không để tác vụ cũ áp dụng deadline đã lỗi thời
+### 8.3. Prevent stale tasks from applying outdated deadlines
 
-Tác vụ hết hạn được tạo trước khi gia hạn có thể vẫn tồn tại trong hàng đợi. Nó nên mang `objectId` và `deadlineRevision` kỳ vọng, rồi đọc lại đối tượng trước khi thực hiện.
+An expiration task scheduled before an extension may still sit in the queue. It should carry `objectId` and the expected `deadlineRevision`, and re-read the object before acting.
 
 ```text
-Chỉ hết hạn khi:
+Expire only when:
     state == OPEN
     AND currentDeadlineRevision == expectedDeadlineRevision
     AND authoritativeNow >= currentDueAt
 ```
 
-Một worker quét trực tiếp cơ sở dữ liệu không nhất thiết có revision từ message, nhưng vẫn cần đánh giá trạng thái và deadline hiện tại trong cùng thao tác được kiểm soát xung đột. Timer hay message đã đến giờ chỉ là tín hiệu kiểm tra, không phải quyền cưỡng ép đóng đối tượng.
+A worker scanning the database directly does not necessarily have a revision from a message, yet it still must evaluate current state and deadline within the same conflict-controlled operation. A due timer or message is only a trigger to check, not an unconditional mandate to close the object.
 
-## 9. Thiếu dữ liệu, đồng hồ và giới hạn vận hành
+## 9. Missing data, clocks, and operational limits
 
-### 9.1. Không tự tạo deadline có lợi khi lịch lỗi
+### 9.1. Do not fabricate favorable deadlines when calendars fail
 
-Khi chưa thể tính deadline cho đối tượng mới, có thể từ chối tiếp nhận hoặc đưa vào trạng thái chờ lịch theo chính sách sản phẩm. Trạng thái chờ không được cấp quyền thao tác vốn cần một deadline hợp lệ.
+When a deadline cannot yet be calculated for a new object, either reject intake or place it in a calendar-pending state per product policy. A pending state must not grant permissions to perform actions that require a valid deadline.
 
-Nếu hệ thống đã công nhận sự kiện tiếp nhận và lưu `acceptedAt`, lần xử lý tiếp phải dùng thời điểm đó, không lấy thời điểm dịch vụ lịch phục hồi làm ngày bắt đầu mới. Nếu không, lỗi lịch sẽ âm thầm gia hạn thời gian.
+If the system already acknowledged intake and saved `acceptedAt`, subsequent processing must use that timestamp, not the time the calendar service recovered as a new start date. Otherwise, calendar outages silently extend deadlines.
 
-Đối với đối tượng đã có deadline được chốt, việc dịch vụ lịch tạm mất kết nối không tự làm deadline mất hiệu lực. Nếu chính sách cho phép tiếp tục dùng kết quả đã lưu, API có thể kiểm tra `dueAt` đó mà không tải lại lịch cho từng thao tác. Phân biệt trường hợp này với một snapshot bị thu hồi hiệu lực bởi quyết định quản trị rõ ràng.
+For objects with already-locked deadlines, a temporary calendar service outage does not invalidate their deadlines. If policy permits using stored outcomes, the API can check that `dueAt` without reloading the calendar per operation. Distinguish this from a snapshot explicitly revoked by an administrative decision.
 
-### 9.2. Nguồn thời gian phải được quản lý
+### 9.2. Time sources must be managed
 
-Các instance cần nguồn thời gian được vận hành nhất quán. Nếu dùng thời gian của cơ sở dữ liệu, phải biết giá trị được lấy tại lúc bắt đầu transaction hay tại điểm câu lệnh được thực thi; không mặc nhiên coi mọi hàm “thời gian hiện tại” có cùng ngữ nghĩa.
+Instances need a consistently operated time source. If using database time, know whether the value is captured at transaction start or statement execution; do not assume every "current time" function shares the same semantics.
 
-Đồng hồ phía server vẫn có thể sai lệch hoặc bị điều chỉnh. Cần theo dõi sai lệch, xử lý các bước nhảy bất thường theo chính sách và điều tra khi thời điểm quyết định lùi không hợp lý so với dữ liệu đã ghi. Không giải quyết vấn đề bằng cách cho client truyền một timestamp thay thế.
+Server clocks can still skew or be adjusted. Monitor drift, handle abnormal jumps per policy, and investigate when decision instants move backward unreasonably relative to persisted data. Do not solve this by allowing clients to pass a substitute timestamp.
 
-Đồng hồ đơn điệu có ích để đo thời lượng trong một tiến trình, nhưng giá trị của nó không thay cho `Instant` bền vững dùng so sánh deadline qua nhiều tiến trình và sau khởi động lại.
+Monotonic clocks are useful for measuring durations within a process, but their values cannot replace durable `Instant`s for comparing deadlines across processes and restarts.
 
-### 9.3. Thống nhất độ chính xác
+### 9.3. Standardize precision
 
-API, cơ sở dữ liệu, bộ tính và luồng kiểm tra cần có quy ước độ chính xác tương thích. Nếu một nơi giữ nano giây, nơi khác cắt xuống mili giây còn nơi khác làm tròn lên giây, các request gần biên có thể nhận kết quả khác nhau.
+APIs, databases, calculators, and validation paths need compatible precision conventions. If one place keeps nanoseconds, another truncates to milliseconds, and another rounds up to seconds, requests near boundaries can get conflicting results.
 
-Lưu và so sánh theo kiểu thời gian đúng; không so sánh chuỗi ngày được định dạng theo locale. Giao diện có thể hiển thị đến phút, nhưng backend vẫn phải áp dụng biên theo dữ liệu có thẩm quyền. Nếu muốn có ân hạn do độ chính xác hoặc trải nghiệm người dùng, hãy biến nó thành chính sách rõ ràng.
+Store and compare using proper temporal types; do not compare locale-formatted date strings. The UI may display to the minute, while the backend must enforce boundaries using authoritative data. If a grace buffer is desired for precision or UX reasons, make it an explicit policy.
 
-### 9.4. Chặn việc lạm dụng bộ tính
+### 9.4. Prevent abuse of the calculator
 
-Không để client yêu cầu cộng một lượng ngày vô hạn, chọn lịch ngoài phạm vi hoặc tạo hàng loạt preview tốn tài nguyên. Giới hạn số ngày và horizon tìm kiếm thuộc cấu hình server; lịch đóng cửa liên tục phải kết thúc bằng lỗi có kiểm soát.
+Do not let clients request adding an unbounded number of days, pick out-of-scope calendars, or trigger expensive bulk previews. Day limits and search horizons belong to server configuration; continuously closed calendars must fail cleanly with a controlled error.
 
-Endpoint xem thử deadline có thể hữu ích cho giao diện, nhưng kết quả preview không tự cấp quyền và không thay thế deadline đã chốt. Khi gửi thật, backend phải gắn kết quả với sự kiện tiếp nhận và phiên bản phù hợp. Nếu sản phẩm cam kết bảo lưu một báo giá hoặc deadline preview, cần một đối tượng cam kết riêng có thời hạn và chống sửa nội dung.
+Preview endpoints can help UX, but preview results grant no entitlement and do not replace locked deadlines. Upon real submission, the backend must bind the result to the intake event and appropriate versions. If the product commits to honoring a quoted or previewed deadline, a dedicated time-bounded commitment object with tamper protection is required.
 
-## 10. Các tình huống lạm dụng và kiểm thử
+## 10. Abuse scenarios and testing
 
-### 10.1. Kiểm thử phép tính thuần
+### 10.1. Testing pure calculations
 
-Dùng snapshot lịch giả định và thời điểm đầu vào cố định. Không gọi đồng hồ thật trong kiểm thử phép tính. Với lịch ở mục 3, các kết quả phải khớp chính sách đếm đã công bố.
+Use hypothetical calendar snapshots and fixed input instants. Do not call the real clock in calculation tests. With the calendar in Section 3, outputs must match the published counting policy.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Nhận 06/03/2026 lúc 16:59:59, `N=2` | Deadline 11/03/2026 lúc 17:00 theo giờ nghiệp vụ |
-| Nhận 06/03/2026 đúng 17:00, `N=2` | Deadline 12/03/2026 lúc 17:00 |
-| Nhận trong ngày đóng cửa 07/03/2026, `N=2` | Ngày gốc 10/03; deadline 12/03 lúc 17:00 |
-| `N=0`, nhận trước giờ chốt của một ngày làm việc | Ngày hết hạn là chính ngày gốc |
-| `N=0`, nhận đúng giờ chốt | Ngày hết hạn là ngày làm việc tiếp theo theo chính sách |
-| Ngày cuối tuần được mở bù trong snapshot | Ngày đó được đếm là ngày làm việc |
-| Ngày làm việc có giờ chốt sớm | Chọn ngày gốc theo giờ chốt riêng của ngày đó |
-| Đi qua cuối tháng, cuối năm hoặc ngày nhuận | Đếm theo ngày lịch hợp lệ, không dựa vào số ngày cố định của tháng |
-| Snapshot thiếu một ngày cần tra cứu | Báo lỗi dữ liệu lịch; không tự coi là ngày nghỉ hay làm việc |
-| Toàn bộ horizon được cấu hình đóng cửa | Dừng ở giới hạn tìm kiếm, không lặp vô hạn |
-| `N` âm hoặc vượt giới hạn server | Từ chối đầu vào |
-| Giờ chốt hoặc giờ deadline rơi vào khoảng giờ địa phương bị thiếu hoặc lặp | Từ chối theo chính sách thời gian nghiêm ngặt của ví dụ |
-| Hai lần tính với cùng đầu vào và cùng quy tắc thời gian | Kết quả giống nhau |
+| Received 2026-03-06 at 16:59:59, `N=2` | Deadline 2026-03-11 at 17:00 business time |
+| Received 2026-03-06 at exact 17:00, `N=2` | Deadline 2026-03-12 at 17:00 |
+| Received on closed day 2026-03-07, `N=2` | Anchor date 03/10; deadline 03/12 at 17:00 |
+| `N=0`, received before cutoff on a business day | Due date is the anchor date itself |
+| `N=0`, received at exact cutoff | Due date is the next business day per policy |
+| Weekend day opened as makeup in snapshot | That day is counted as a business day |
+| Business day with an early cutoff | Anchor date chosen using that day's specific cutoff |
+| Crossing month-end, year-end, or leap day | Counted per valid calendar dates, not fixed month lengths |
+| Snapshot missing a queried date | Reports calendar data error; does not treat as holiday or business day |
+| Entire configured horizon is closed | Stops at search limit; does not loop infinitely |
+| `N` negative or exceeding server limit | Input rejected |
+| Cutoff or deadline time falls in missing or ambiguous local time | Rejected per the example's strict time policy |
+| Two calculations with identical inputs and time rules | Identical outputs |
 
-Với kiểm thử đổi giờ, fixture phải chủ động chọn một vùng và ngày chuyển giờ phù hợp với dữ liệu múi giờ của môi trường kiểm thử. Kiểm tra riêng hai trường hợp không tồn tại và có hai offset; không chỉ kiểm tra một ngày thông thường rồi kết luận đã hỗ trợ đổi giờ.
+For clock-transition tests, fixtures must deliberately pick a zone and transition date compatible with the test environment's time-zone data. Test both non-existent and dual-offset cases separately; do not test only ordinary days and conclude clock transitions are supported.
 
-### 10.2. Kiểm thử quyền, trạng thái và retry
+### 10.2. Testing authorization, state, and retries
 
-| Tình huống tấn công hoặc lỗi | Bất biến cần xác nhận |
+| Attack or Failure Scenario | Invariant to Verify |
 | --- | --- |
-| Client đổi múi giờ, lịch hoặc số ngày trong body | Không thay đổi lựa chọn có thẩm quyền của backend |
-| Client gửi `dueAt` rất xa hoặc `acceptedAt` lùi về trước giờ chốt | Không ghi đè các giá trị do server quản lý |
-| Chọn lịch hoặc đối tượng thuộc tenant khác | Từ chối theo phạm vi và quyền đối tượng |
-| Đổi giờ hoặc locale của trình duyệt | Không đổi deadline và kết quả cấp quyền |
-| Retry cùng lệnh tiếp nhận sau vài ngày | Cùng đối tượng, cùng thời điểm bắt đầu và deadline đã chốt |
-| Cùng key nhưng thay nội dung | Từ chối xung đột key, không gia hạn hoặc tạo đối tượng khác |
-| Dùng key mới để gửi lại sự kiện chỉ được phép xảy ra một lần | Quy tắc duy nhất nghiệp vụ vẫn chặn việc khởi động lại cửa sổ |
-| Còn hạn nhưng người dùng không có quyền | Từ chối; điều kiện thời gian không thay thế quyền |
-| Còn hạn nhưng trạng thái đã hoàn tất hoặc bị hủy | Không thực hiện hiệu ứng lần nữa |
-| Đã quá `dueAt` nhưng worker chưa đổi trạng thái | API từ chối theo thời gian có thẩm quyền |
-| Sau commit mất phản hồi rồi retry | Trả kết quả gốc nếu có quyền đọc, không chạy hiệu ứng lần nữa |
-| Gia hạn đã duyệt rồi sửa deadline đề xuất | Không áp dụng bằng phê duyệt của revision cũ |
-| Task hết hạn mang revision cũ sau một lần gia hạn | Không đóng đối tượng theo deadline cũ |
-| Sự kiện hết hạn được phát lại | Không giải phóng reservation hay hoàn tài nguyên thêm lần nữa |
+| Client changes time zone, calendar, or day count in body | Does not alter backend's authoritative selection |
+| Client sends far-future `dueAt` or backdated `acceptedAt` before cutoff | Does not overwrite server-managed values |
+| Selecting a calendar or object from another tenant | Rejected by scope and object authorization |
+| Changing browser clock or locale | Does not alter deadline or entitlement outcome |
+| Retrying same intake command days later | Same object, start time, and locked deadline |
+| Same key with altered content | Rejected as key conflict; does not extend or create another object |
+| Using a new key to resubmit an event allowed only once | Business uniqueness rule still blocks restarting the window |
+| Within deadline but user lacks permission | Rejected; time condition does not replace authorization |
+| Within deadline but state is already completed or cancelled | Side effect is not executed again |
+| Past `dueAt` while worker has not updated state | API rejects per authoritative time |
+| Response lost after commit, then retried | Returns original outcome if authorized to read; does not rerun effects |
+| Editing proposed deadline after extension approval | Cannot apply using old revision's approval |
+| Expiration task carrying old revision after an extension | Does not close object under old deadline |
+| Expiration event redelivered | Does not release reservation or refund resources again |
 
-Người dùng cố ý gửi sau giờ chốt để nhận ngày gốc muộn hơn có thể là hành vi được chính sách cho phép. Chỉ coi đó là lỗ hổng khi nó vi phạm quy tắc đã cam kết, chẳng hạn sửa được thời điểm tiếp nhận hoặc khởi động lại sự kiện không được phép lặp. Kiểm thử cần phân biệt lựa chọn hợp lệ với bỏ qua điều kiện nghiệp vụ.
+Users intentionally submitting after cutoff to obtain a later anchor date may be allowed by policy. Treat it as a vulnerability only if it violates committed rules, such as tampering with intake time or restarting a non-repeatable event. Tests must distinguish valid user choice from bypassing business conditions.
 
-### 10.3. Kiểm thử tại biên và khi đồng thời
+### 10.3. Boundary and concurrency testing
 
-Với `tick` là đơn vị chính xác đã thống nhất, kiểm tra ít nhất:
+With `tick` as the agreed precision unit, test at least:
 
 ```text
-decisionAt = dueAt - tick  → được phép nếu quyền và trạng thái hợp lệ
-decisionAt = dueAt         → hết hạn
-decisionAt = dueAt + tick  → hết hạn
+decisionAt = dueAt - tick  -> allowed if permissions and state are valid
+decisionAt = dueAt         -> expired
+decisionAt = dueAt + tick  -> expired
 ```
 
-Đối với tranh chấp, chủ động cho các luồng gặp nhau tại điểm khóa hoặc cập nhật có điều kiện:
+For contention, deliberately coordinate threads to meet at locking or conditional update points:
 
-1. Lệnh thực hiện đối đầu worker hết hạn.
-2. Lệnh thực hiện đối đầu lệnh tính lại deadline.
-3. Hai lần thực hiện cùng đối tượng với cùng hoặc khác idempotency key.
-4. Worker cũ đối đầu worker mới sau khi deadline revision tăng.
+1. Execution command vs. expiration worker.
+2. Execution command vs. deadline recalculation command.
+3. Two executions on the same object with the same or different idempotency keys.
+4. Stale worker vs. newer worker after deadline revision increments.
 
-Xác nhận trạng thái cuối, số hiệu ứng, revision và dấu vết thời gian. Không ép một luồng cụ thể phải thắng nếu quy tắc giao dịch cho phép cả hai thứ tự; chỉ cho phép những kết cục thỏa bất biến.
+Verify final state, effect counts, revision, and time audit trails. Do not force one specific thread to win if transaction rules permit both orderings; only allow outcomes satisfying invariants.
 
-Khi một transaction thất bại vì xung đột rồi được chạy lại sau deadline, nó phải lấy thời điểm quyết định mới và có thể bị từ chối. Trường hợp thành công đã commit nhưng phản hồi bị mất phải nhận lại kết quả đã lưu, kể cả khi lúc retry đã quá hạn. Đó là đọc lại hiệu ứng hợp lệ trước đó, không phải cấp quyền thực hiện một hiệu ứng mới sau hạn.
+When a transaction fails due to conflict and retries after the deadline, it must sample a new decision time and may be rejected. A committed success whose response was lost must still retrieve the stored result even if the retry arrives past the deadline. That is reading back an earlier valid effect, not authorizing a new effect after the deadline.
 
-## 11. Dấu vết và quan sát vận hành
+## 11. Audit trails and operational observability
 
-Để giải thích vì sao một yêu cầu còn hoặc hết hạn, nên truy được:
+To explain why a request was on time or expired, one should be able to trace:
 
-- Đối tượng nghiệp vụ, tenant, loại sự kiện bắt đầu và `acceptedAt` gốc.
-- Lịch, phiên bản lịch, múi giờ và phiên bản chính sách tính.
-- Số ngày, ngày gốc, ngày kết quả và `dueAt` đã chốt.
-- `deadlineRevision`, trạng thái trước và sau thao tác.
-- `decisionAt`, chủ thể thực hiện, kết quả cho phép hoặc từ chối.
-- Lý do và phê duyệt khi deadline được điều chỉnh.
+- Business object, tenant, start event type, and original `acceptedAt`.
+- Calendar, calendar version, time zone, and calculation policy version.
+- Day count, anchor date, resulting date, and locked `dueAt`.
+- `deadlineRevision`, state before and after the operation.
+- `decisionAt`, acting principal, allow or deny outcome.
+- Reason and approval when deadlines are adjusted.
 
-Không ghi token truy cập, bí mật hoặc toàn bộ dữ liệu nhạy cảm của hồ sơ vào log. Quyền truy cập log và bản ghi audit cũng phải theo phạm vi đối tượng, tenant và vai trò phù hợp.
+Do not log access tokens, secrets, or full sensitive case payloads. Access to logs and audit records must also follow appropriate object, tenant, and role scopes.
 
-Các tín hiệu đáng theo dõi gồm tỷ lệ lỗi lịch thiếu, horizon bị vượt, số lần client cố thay trường thời gian, nhiều lần khởi động lại cùng một nghiệp vụ, xung đột revision, worker dùng deadline cũ và sai lệch nguồn thời gian.
+Signals worth monitoring include missing-calendar error rates, horizon exceeded counts, client attempts to alter time fields, repeated restarts of the same workflow, revision conflicts, workers using stale deadlines, and time-source skew.
 
-Đối soát có thể phát hiện đối tượng `OPEN` đã quá hạn quá lâu, đối tượng thiếu metadata tính deadline hoặc reservation chưa được giải phóng sau trạng thái cuối. Tuy nhiên, một job đối soát không thay thế việc kiểm tra deadline ngay ở lệnh thực hiện.
+Reconciliation can detect `OPEN` objects long past due, objects missing deadline metadata, or reservations unreleased after terminal states. However, a reconciliation job does not replace checking deadlines directly in execution commands.
 
-## 12. Ví dụ xuyên suốt và câu hỏi tự kiểm tra
+## 12. End-to-end walkthrough and self-check questions
 
-Giả sử một hồ sơ được phép sửa trong 2 ngày làm việc theo chính sách minh họa, có ngày nghỉ giả định như mục 3:
+Suppose a case may be edited for 2 business days under the illustrative policy, with hypothetical holidays as in Section 3:
 
-1. Server tiếp nhận hợp lệ lúc `2026-03-06T09:59:59Z`, tương ứng 16:59:59 tại `Asia/Ho_Chi_Minh`.
-2. Backend xác định lịch dịch vụ và snapshot đã công bố, không nhận lịch do client tự chọn.
-3. Ngày gốc là 06/03/2026. Bỏ qua hai ngày cuối tuần và ngày đóng cửa giả định 09/03, bộ tính đếm 10/03 và 11/03.
-4. Deadline được chốt là `2026-03-11T10:00:00Z`, tương ứng 17:00 ngày 11/03 tại múi giờ nghiệp vụ; hồ sơ lưu cả phiên bản lịch, chính sách và deadline revision.
-5. Client gửi lại lệnh tiếp nhận vào ngày hôm sau. Backend trả cùng hồ sơ, không bắt đầu lại 2 ngày.
-6. Khi sửa hồ sơ, backend khóa đối tượng, kiểm tra quyền, trạng thái và `decisionAt < dueAt` rồi mới ghi hiệu ứng.
-7. Nếu quyết định diễn ra đúng `2026-03-11T10:00:00Z`, yêu cầu sửa mới bị từ chối vì đã hết hạn, kể cả worker chưa xử lý hồ sơ.
-8. Nếu một lần sửa đã commit hợp lệ trước hạn nhưng client mất phản hồi, retry có kiểm soát trả kết quả gốc; không thực hiện một lần sửa mới.
+1. Server validly accepts intake at `2026-03-06T09:59:59Z`, corresponding to 16:59:59 in `Asia/Ho_Chi_Minh`.
+2. Backend identifies the service calendar and published snapshot, ignoring client-selected calendars.
+3. Anchor date is 2026-03-06. Skipping the weekend and hypothetical closure on 03/09, the calculator counts 03/10 and 03/11.
+4. Deadline is locked at `2026-03-11T10:00:00Z`, corresponding to 17:00 on 03/11 in business time; the case stores calendar version, policy version, and deadline revision.
+5. Client resends the intake command the next day. Backend returns the same case without restarting the 2 days.
+6. When editing the case, backend locks the object, checks permissions, state, and `decisionAt < dueAt` before writing effects.
+7. If the decision occurs at exactly `2026-03-11T10:00:00Z`, the new edit request is rejected as expired even if the worker has not processed the case.
+8. If an edit validly commits before the deadline and the client loses the response, a controlled retry returns the original outcome without performing a new edit.
 
-Trước khi đưa quy tắc ngày làm việc vào một luồng nghiệp vụ, cần trả lời được:
+Before introducing business-day rules into a workflow, you must be able to answer:
 
-- Sự kiện nào bắt đầu tính hạn, và có được phép xảy ra lại không?
-- Ai chọn lịch, múi giờ và số ngày? Ai được thay đổi những lựa chọn đó?
-- Ngày gốc có được đếm không? Đúng giờ chốt thì xử lý thế nào?
-- Deadline biểu diễn bằng giờ nào, theo độ chính xác nào, và biên nào được chấp nhận?
-- Nếu thiếu lịch hoặc gặp giờ địa phương không hợp lệ, hệ thống sẽ đưa đối tượng về trạng thái nào?
-- Thay đổi lịch ảnh hưởng đối tượng đang mở ra sao, và task cũ bị vô hiệu hóa bằng cách nào?
-- Quyền, trạng thái và thời gian được kiểm tra ở cùng điểm quyết định nào?
-- Retry trước và sau commit có thể làm thay đổi deadline hoặc tạo hiệu ứng trùng không?
+- Which event starts the clock, and may it occur again?
+- Who selects the calendar, time zone, and day count? Who may change those choices?
+- Is the anchor date counted? How is exact cutoff handled?
+- In what time unit, precision, and boundary convention is the deadline expressed?
+- If calendar data is missing or local time is invalid, what state does the object enter?
+- How do calendar changes affect open objects, and how are stale tasks invalidated?
+- At which single decision point are permissions, state, and time checked together?
+- Can pre-commit or post-commit retries alter the deadline or create duplicate effects?
 
-Một quy tắc ngày làm việc được bảo vệ khi lịch có thẩm quyền, cách đếm rõ ràng, deadline được gắn với sự kiện và phiên bản cụ thể, còn hiệu ứng chỉ được tạo qua quyết định giao dịch thỏa quyền, trạng thái và thời gian. Bộ tính ngày là một thành phần của kiểm soát nghiệp vụ; toàn bộ luồng phải giữ được các điều kiện đó cả khi có sửa request, retry và xử lý đồng thời.
-
-
+A business-day rule is protected when the calendar is authoritative, counting rules are unambiguous, deadlines are bound to specific events and versions, and side effects occur only through transactional decisions satisfying authorization, state, and time. The day calculator is one piece of business control; the entire flow must preserve those conditions under request tampering, retries, and concurrency.

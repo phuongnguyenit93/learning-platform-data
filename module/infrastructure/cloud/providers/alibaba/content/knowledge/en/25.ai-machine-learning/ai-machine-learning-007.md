@@ -1,79 +1,79 @@
-# Lựa chọn inference endpoint và phương án co giãn
+# Selecting Inference Endpoints and Scaling Strategies
 
-## 1. Bối cảnh và mục tiêu học tập
+## 1. Context and Learning Objectives
 
-Trong mô-đun **CLOUD_PROVIDERS_ALIBABA**, người học xây dựng và vận hành ứng dụng trên Alibaba Cloud từ VPC, ECS, OSS, cơ sở dữ liệu, container đến giám sát, bảo mật và kiểm soát chi phí. Chương **AI và machine learning** bổ sung lớp suy luận (inference): ứng dụng Java/Spring Boot gửi dữ liệu tới một mô hình đã triển khai rồi nhận kết quả phân loại, dự đoán, embedding, thị giác máy tính hoặc nội dung được sinh ra.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners build and operate applications on Alibaba Cloud across VPC, ECS, OSS, databases, containers, monitoring, security, and cost control. The **AI and Machine Learning** chapter adds the inference layer: Java/Spring Boot applications send inputs to deployed models and receive classifications, predictions, embeddings, computer vision outputs, or generated content.
 
-Một nhóm làm dịch vụ chăm sóc khách hàng trên ACK muốn tích hợp mô hình ngôn ngữ lớn (LLM); một nhóm khác cần chạy mô hình phát hiện gian lận đã huấn luyện; hệ thống bán hàng còn muốn tạo embedding số lượng lớn vào ban đêm. Nếu cả ba nhóm chọn cùng một endpoint và cùng cơ chế autoscaling, có thể gặp tỷ lệ `429` cao, GPU nhàn rỗi tốn tiền, cold start gây timeout hoặc model không đáp ứng yêu cầu bảo mật dữ liệu.
+A customer support team on ACK wants to integrate a large language model (LLM); another team needs to run a trained fraud-detection model; the sales platform also wants to generate bulk embeddings overnight. If all three teams pick the same endpoint type and autoscaling policy, they risk high `429` rates, expensive idle GPUs, cold-start timeouts, or violating data security requirements.
 
-Bài học trả lời ba câu hỏi:
+This lesson answers three questions:
 
-1. **Mô hình được phục vụ ở đâu?** Gọi API mô hình do Alibaba Cloud quản lý, triển khai model riêng bằng PAI-EAS, hay tự vận hành trên ACK/ECS?
-2. **Client truy cập endpoint theo đường nào?** Chọn vùng địa lý, public/VPC, shared/dedicated gateway, bảo mật, giao thức và vòng đời endpoint.
-3. **Công suất thay đổi theo tải ra sao?** Dùng quota của dịch vụ quản lý, số replica cố định, horizontal autoscaling, scheduled scaling, xử lý bất đồng bộ hoặc scale-to-zero.
+1. **Where is the model served?** Managed model APIs from Alibaba Cloud, custom models on PAI-EAS, or self-operated serving on ACK/ECS?
+2. **How do clients reach the endpoint?** Geographic region, public vs. VPC access, shared vs. dedicated gateways, security, protocols, and endpoint lifecycle.
+3. **How does capacity adapt to load?** Managed service quotas, fixed replicas, horizontal autoscaling, scheduled scaling, async processing, or scale-to-zero.
 
-Sau bài học, người học có thể thiết kế endpoint và chính sách co giãn có **bằng chứng tải thực tế**, tính sơ bộ số replica, viết ứng dụng Java gọi dịch vụ an toàn, đo `p95/p99`, `TTFT`, throughput, tỷ lệ lỗi và chi phí rồi giải thích các đánh đổi.
+After this lesson, learners can design endpoints and scaling policies backed by **empirical load evidence**, estimate initial replica counts, write safe Java clients, measure `p95/p99`, `TTFT`, throughput, error rates, and costs, and articulate the trade-offs.
 
-Các dịch vụ, hình thức thanh toán và endpoint có thể thay đổi theo **region, edition, thời điểm và quota tài khoản**. Mọi URL, ngưỡng và tên model trong ví dụ phải được xác minh tại console của đúng vùng đang triển khai.
+Services, billing options, and endpoints vary by **region, edition, time, and account quota**. Every URL, threshold, and model name in these examples must be verified in the console of your target deployment region.
 
-## 2. Inference endpoint là gì?
+## 2. What Is an Inference Endpoint?
 
-**Inference endpoint** là địa chỉ mạng và API contract để client gửi đầu vào tới dịch vụ đang phục vụ một mô hình. Một endpoint thường gắn với:
+An **inference endpoint** is the network address and API contract through which a client sends inputs to a model-serving service. An endpoint typically comprises:
 
-- **Access URL:** tên miền hoặc IP, giao thức HTTP/gRPC, port và path; một base URL có thể cần nối thêm path operation.
-- **Model/deployment:** model ID, phiên bản, khả năng xử lý input/output, kích cỡ context hoặc schema do service xác định.
-- **Authentication/authorization:** API key, service token, RAM/workspace permissions, private network policy và TLS.
-- **Routing:** gateway, load balancer, nhiều replica, một vùng/nhóm tài nguyên, canary hoặc traffic splitting.
-- **SLO và quota:** latency, throughput, concurrent requests, RPM/TPM, GPU/CPU, hàng đợi, tỷ lệ timeout hoặc error.
-- **Lifecycle:** deploy, warming/model loading, readiness, update, autoscaling, failover và decommission.
+- **Access URL:** domain or IP, HTTP/gRPC protocol, port, and path; a base URL may require appending an operation path.
+- **Model/deployment:** model ID, version, input/output capabilities, context size, or service-defined schema.
+- **Authentication/authorization:** API keys, service tokens, RAM/workspace permissions, private network policies, and TLS.
+- **Routing:** gateways, load balancers, multiple replicas, resource groups/zones, canary, or traffic splitting.
+- **SLOs and quotas:** latency, throughput, concurrent requests, RPM/TPM, GPU/CPU, queues, and timeout/error rates.
+- **Lifecycle:** deployment, warming/model loading, readiness, updates, autoscaling, failover, and decommissioning.
 
-Không đồng nhất **endpoint**, **model** và **replica**. Một base URL có thể phục vụ nhiều model; một model có nhiều bản triển khai; một deployment có thể chạy qua nhiều replica. Nếu tăng replica mà client vẫn bị quota API của dịch vụ quản lý giới hạn, nguyên nhân không nằm ở số Pod Java.
+Never conflate **endpoint**, **model**, and **replica**. One base URL can serve multiple models; one model can have multiple deployments; one deployment can span many replicas. If scaling up Java client replicas still hits API rate limits on a managed service, adding more Java Pods is not the bottleneck.
 
-### 2.1. Đồng bộ, streaming và bất đồng bộ
+### 2.1. Synchronous, Streaming, and Asynchronous Invocation
 
-| Kiểu gọi | Client đợi gì? | Phù hợp | Rủi ro cần quản lý |
+| Call pattern | What the client waits for | Best fit | Risks to manage |
 | --- | --- | --- | --- |
-| **Synchronous HTTP** | Nhận toàn bộ kết quả rồi kết thúc request | Phân loại ngắn, dự đoán giá, embedding ít dữ liệu | Request timeout; hàng đợi kéo dài khi burst. |
-| **Streaming HTTP/SSE hoặc gRPC streaming** | Nhận từng phần kết quả khi model sinh | Chat, LLM cần phản hồi sớm, audio/video real-time | Connection sống lâu; proxy timeout, cancel, backpressure. |
-| **Asynchronous queue/job** | Nhận job ID, tra/push kết quả về sau | OCR hàng loạt, embedding batch, sinh ảnh, ETL | Xếp hàng, retry, duplicate, TTL, kết quả/metadata nhạy cảm. |
-| **Batch inference** | Hoàn thành tập dữ liệu theo lịch | Khối lượng lớn, ít nhạy latency | Thời gian hoàn tất, storage và chi phí vận hành. |
+| **Synchronous HTTP** | Full response before completing request | Short classification, price prediction, small embeddings | Request timeouts; queueing delays under bursts. |
+| **Streaming HTTP/SSE or gRPC streaming** | Incremental output chunks as generated | Chat, interactive LLMs, real-time audio/video | Long-lived connections; proxy timeouts, cancellation, backpressure. |
+| **Asynchronous queue/job** | Job ID returned; poll or push results later | Bulk OCR, batch embeddings, image generation, ETL | Queueing, retries, duplicates, TTLs, sensitive results/metadata. |
+| **Batch inference** | Scheduled completion of a dataset | High volume, low latency sensitivity | Completion deadline, storage, and operational cost. |
 
-Với LLM streaming, **time to first token (TTFT)** và **time per output token (TPOT)** quan trọng hơn một con số HTTP duration đơn lẻ. Người dùng có thể cảm thấy nhanh nếu token đầu đến sớm, dù toàn bộ câu trả lời vẫn cần vài giây.
+For streaming LLMs, **time to first token (TTFT)** and **time per output token (TPOT)** matter more than a single raw HTTP duration. Users perceive responsiveness when the first token arrives quickly, even if full generation takes several seconds.
 
-## 3. Chọn nơi triển khai mô hình
+## 3. Choosing Where to Deploy Models
 
-Alibaba Cloud có nhiều cách phục vụ mô hình; cần chọn theo **mức kiểm soát**, **chính sách dữ liệu** và **khả năng vận hành**.
+Alibaba Cloud offers multiple serving models; pick based on **control needs**, **data policies**, and **operational capacity**.
 
-| Phương án | Ai vận hành model server? | Khi nên chọn | Co giãn và thanh toán |
+| Option | Who operates the model server? | When to choose | Scaling and billing |
 | --- | --- | --- | --- |
-| **Alibaba Cloud Model Studio** (API model quản lý) | Nhà cung cấp quản lý hạ tầng/model; ứng dụng gọi API theo model ID | Chat/Qwen, embedding hoặc mô hình có sẵn; muốn tích hợp nhanh, không quản trị GPU | Quota/RPM/TPM do dịch vụ quản lý; thường tính theo token/loại tác vụ và chính sách model. Không tự tăng replica backend của dịch vụ. |
-| **Platform for AI (PAI) – Elastic Algorithm Service (EAS)** | Nhóm chọn model/image, tài nguyên CPU/GPU và cấu hình; EAS vận hành phần triển khai/scheduling | Model tự huấn luyện hoặc tùy biến, inference online có SLO riêng, muốn tuning vLLM/SGLang/serving stack | Replica cố định hoặc autoscaling, tài nguyên pay-as-you-go/subscription/dedicated, gateway và storage có thể phát sinh phí. |
-| **ACK + KServe/Knative/HPA/KEDA** | Nhóm quản lý phần lớn model-serving stack và Kubernetes workloads | Có platform engineering, cần tích hợp sâu service mesh, autoscaler hoặc policy doanh nghiệp | HPA/KEDA/Knative/KServe theo cấu hình; trả phí cluster/nodes/GPU/storage/network. Scale-to-zero tùy chế độ và thành phần đã cài. |
-| **ECS tự quản lý** | Nhóm trực tiếp cài model server, reverse proxy và giám sát | PoC, môi trường đặc biệt, workload đơn giản ít thay đổi | Scale thủ công hoặc tự xây dựng; chịu trách nhiệm failover, bảo mật, cập nhật và hiệu quả tài nguyên. |
+| **Alibaba Cloud Model Studio** (managed model APIs) | Provider manages infra/models; app calls API by model ID | Chat/Qwen, embeddings, or catalog models; fast integration without managing GPUs | Service-managed RPM/TPM quotas; typically billed per token/task per model policy. You do not scale provider backend replicas directly. |
+| **Platform for AI (PAI) – Elastic Algorithm Service (EAS)** | Team picks model/image, CPU/GPU specs, and settings; EAS manages deployment/scheduling | Custom-trained or specialized models, custom online SLOs, tuning vLLM/SGLang/serving stacks | Fixed or autoscaled replicas; pay-as-you-go/subscription/dedicated resources; gateway and storage may incur extra fees. |
+| **ACK + KServe/Knative/HPA/KEDA** | Team manages most of the model-serving stack and K8s workloads | Strong platform engineering, deep service mesh/autoscaler/enterprise policy integration | HPA/KEDA/Knative/KServe as configured; billed for cluster/nodes/GPUs/storage/network. Scale-to-zero depends on installed mode/components. |
+| **Self-managed ECS** | Team installs model servers, reverse proxies, and monitoring directly | PoCs, specialized environments, simple static workloads | Manual or custom scaling; team owns failover, security, patching, and utilization efficiency. |
 
-**Model Studio không phải cùng loại tài nguyên với PAI-EAS.** Model Studio cung cấp API tới mô hình của nhà cung cấp; PAI-EAS cho phép người dùng triển khai và quản lý service của model riêng. Vì thế không lấy đơn giá token của Model Studio để ước tính phí một GPU EAS đang chạy 24/7.
+**Model Studio is not the same resource type as PAI-EAS.** Model Studio exposes APIs to provider-hosted models; PAI-EAS runs and scales services for your own models. Never use Model Studio token rates to estimate the bill for an always-on 24/7 EAS GPU instance.
 
-**ACK/KServe không mặc nhiên rẻ hơn EAS.** Chi phí kỹ thuật, giám sát, nâng cấp inference runtime, scheduler GPU, cân bằng tải và khôi phục sự cố phải được tính cùng phí cloud.
+**ACK/KServe is not automatically cheaper than EAS.** Engineering effort, monitoring, runtime upgrades, GPU scheduling, load balancing, and incident recovery must be factored alongside cloud bills.
 
-### Quy tắc quyết định ban đầu
+### Initial Decision Rules
 
-1. Nếu dùng được mô hình tiêu chuẩn và cần đưa tính năng ra thị trường nhanh, **thử Model Studio trước**, kiểm tra chất lượng, độ trễ, quota và vùng xử lý dữ liệu.
-2. Nếu bắt buộc sở hữu weights, runtime hoặc tối ưu GPU cụ thể nhưng không muốn tự vận hành Kubernetes serving, **đánh giá PAI-EAS**.
-3. Nếu có sẵn đội platform/Kubernetes mạnh và cần chính sách inference tùy biến cao, **đánh giá ACK/KServe**.
-4. Nếu tác vụ không đòi phản hồi tức thời, **ưu tiên batch/async** trước khi thuê nhiều GPU luôn bật.
+1. If standard catalog models work and time-to-market matters, **try Model Studio first**, verifying quality, latency, quotas, and data processing regions.
+2. If you must own weights, runtimes, or GPU optimizations without running Kubernetes serving yourself, **evaluate PAI-EAS**.
+3. If you already have strong platform/Kubernetes operations and need deep custom inference policies, **evaluate ACK/KServe**.
+4. If workloads do not require instant responses, **favor batch/async** before provisioning always-on GPUs.
 
-## 4. Kiến trúc tham khảo trên Alibaba Cloud
+## 4. Reference Architecture on Alibaba Cloud
 
 ```mermaid
 flowchart TB
-    U["Web/mobile/ứng dụng doanh nghiệp"] --> A["ALB/API Gateway<br/>Java/Spring Boot trên ECS hoặc ACK"]
-    A --> D{"Chọn serving path"}
-    D -->|"Mô hình sẵn có"| M["Model Studio<br/>workspace-dedicated API"]
-    D -->|"Mô hình tự triển khai"| G["PAI-EAS gateway<br/>public/VPC/dedicated"]
-    D -->|"Tự quản lý"| K["ACK Service / KServe<br/>private ingress"]
-    G --> E["EAS replicas CPU/GPU<br/>load balancer + autoscaling"]
+    U["Web/mobile/enterprise apps"] --> A["ALB/API Gateway<br/>Java/Spring Boot on ECS or ACK"]
+    A --> D{"Select serving path"}
+    D -->|"Catalog models"| M["Model Studio<br/>workspace-dedicated API"]
+    D -->|"Self-deployed models"| G["PAI-EAS gateway<br/>public/VPC/dedicated"]
+    D -->|"Self-managed"| K["ACK Service / KServe<br/>private ingress"]
+    G --> E["EAS CPU/GPU replicas<br/>load balancer + autoscaling"]
     K --> N["Model server replicas<br/>GPU nodes + autoscaling"]
-    A -->|"Tác vụ dài"| Q["Queue/job store"]
+    A -->|"Long tasks"| Q["Queue/job store"]
     Q --> W["Async workers"]
     W --> G
     W --> K
@@ -84,47 +84,47 @@ flowchart TB
     N -. "Metrics" .-> R
 ```
 
-Trong kiến trúc này, Java API có thể **scale riêng** với inference backend. Tăng số Pod Java không tăng tốc model nếu EAS vẫn chỉ có một GPU; tăng số GPU không giải quyết `429` từ Model Studio nếu cùng một account đã đạt quota TPM.
+In this architecture, the Java API **scales independently** of the inference backend. Adding Java Pods will not accelerate a single-GPU EAS service, and adding GPUs will not resolve Model Studio `429` errors once account TPM quota is exhausted.
 
-Vì luồng có thể đi qua Internet hoặc VPC, cần xác nhận **địa điểm thực thi inference** và yêu cầu lưu trữ/xử lý dữ liệu theo region/deployment scope, đồng thời không để frontend lộ API key. Một endpoint đặt ở region gần người dùng chưa chắc model thật được chạy chỉ trong region đó; xem quy định service deployment scope của Model Studio.
+Because calls may traverse the Internet or VPCs, confirm **where inference actually executes** and comply with regional data residency/processing rules, while keeping API keys off the frontend. An endpoint URL in a nearby region does not automatically guarantee execution stays strictly within that country; review Model Studio's service deployment scope terms.
 
-## 5. Lựa chọn endpoint với Model Studio
+## 5. Selecting Endpoints with Model Studio
 
-### 5.1. Vùng, workspace, model và API key phải nhất quán
+### 5.1. Region, Workspace, Model, and API Key Must Align
 
-Theo tài liệu Model Studio cập nhật năm 2026, với **pay-as-you-go** có các loại base URL:
+Per Model Studio 2026 docs, **pay-as-you-go** uses distinct base URL types:
 
-- **Workspace-dedicated domain:** khuyến nghị cho ứng dụng production, có mức cách ly traffic/quota theo workspace tốt hơn; URL gắn với region và workspace ID.
-- **DashScope domain:** domain dùng chung cũ vẫn có thể phục vụ các API tương thích; khi thiết kế mới nên kiểm tra định hướng chuyển sang workspace-dedicated.
-- **Trial domain:** dùng thử/kiểm chứng nhanh, có hạn mức và bảo đảm dịch vụ khác production.
+- **Workspace-dedicated domain:** recommended for production, offering better per-workspace traffic/quota isolation; URL includes region and workspace ID.
+- **DashScope domain:** legacy shared domains may still serve compatible APIs; new designs should plan toward workspace-dedicated endpoints.
+- **Trial domain:** quick testing/prototyping with distinct limits and service guarantees unsuitable for production.
 
-Ví dụ base URL **OpenAI-compatible** của workspace ở Singapore:
+Example **OpenAI-compatible** workspace base URL in Singapore:
 
 ```text
 https://<workspace-id>.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1
 ```
 
-API chat sẽ nối `/chat/completions` vào base URL. Với service có region khác, cần lấy URL chính xác từ [Base URL overview](https://www.alibabacloud.com/help/en/model-studio/base-url) và lựa chọn model khả dụng tại vùng đó. **API key phải cùng region, workspace và loại billing plan tương thích với base URL**; sai cặp có thể trả `401`/`403`. Không dùng endpoint của **Coding Plan/Token Plan** dành cho công cụ coding tương tác để chạy backend service; chọn pay-as-you-go hoặc dịch vụ được nhà cung cấp cho phép.
+Chat calls append `/chat/completions` to the base URL. For other regions, obtain exact URLs from the [Base URL overview](https://www.alibabacloud.com/help/en/model-studio/base-url) and verify model availability there. **API keys must match the region, workspace, and billing plan of the base URL**; mismatches can return `401`/`403`. Never use **Coding Plan/Token Plan** endpoints meant for interactive coding tools to power backend services; use pay-as-you-go or authorized production plans.
 
-Chọn region không chỉ theo ping: xem quy định cư trú dữ liệu, deployment scope, danh sách model, quota, độ trễ từ Pod và tuyến mạng. Nếu ứng dụng trên ACK Singapore gọi Model Studio region Singapore thì ít nhất tránh được đường gọi xuyên lục địa; độ trễ cuối cùng vẫn phụ thuộc loại model, input/output tokens, traffic và queue ở nền tảng.
+Choose regions based on more than ping times: check data residency, deployment scopes, model catalogs, quotas, Pod latency, and network routing. Calling Singapore Model Studio from ACK in Singapore avoids intercontinental hops, though end-to-end latency still depends on model size, input/output tokens, load, and platform queueing.
 
-### 5.2. Rate limits không phải là replica count
+### 5.2. Rate Limits Are Not Replica Counts
 
-Model Studio áp hạn mức theo **request per minute (RPM)**, **tokens per minute (TPM)** và một số giới hạn theo giây (`RPS/TPS`); nhiều model có soft/dynamic rate limiting còn model khác có static quotas. Quota có thể tính gộp theo Alibaba Cloud **primary account + model** dù có nhiều workspace/API keys; tách khóa không mặc nhiên nhân đôi công suất. Có thể cấu hình hạn mức workspace cụ thể theo tính năng được hỗ trợ.
+Model Studio enforces limits by **requests per minute (RPM)**, **tokens per minute (TPM)**, and per-second bounds (`RPS/TPS`); many models apply soft/dynamic rate limiting while others use static quotas. Quotas can aggregate across an Alibaba Cloud **primary account + model** even across multiple workspaces/API keys; creating extra keys does not automatically multiply throughput. Workspace-level quotas may be configurable where supported.
 
-Khi service trả `429`, điều tra quota và lượng token, không lập tức tạo thêm Pod. Hướng giảm áp lực:
+When receiving `429`, inspect quotas and token volume instead of adding Pods. Mitigation steps:
 
-1. Giảm input context/output tối đa nếu chất lượng vẫn đạt.
-2. Dùng admission control và queue tốc độ đều; giới hạn concurrency theo cả RPM và TPM dự toán.
-3. Retry có giới hạn, exponential backoff và jitter đối với lỗi có thể thử lại; tôn trọng `Retry-After` nếu phản hồi cung cấp.
-4. Dùng batch API cho tác vụ không cần real-time khi model/region hỗ trợ.
-5. Chọn model phù hợp tốc độ/chi phí hoặc làm việc với nhà cung cấp về quota, thay vì gửi burst vô hạn.
+1. Trim input context or max output where quality permits.
+2. Apply admission control and request smoothing; bound concurrency against both RPM and projected TPM.
+3. Use bounded retries with exponential backoff and jitter on retryable errors; honor `Retry-After` if returned.
+4. Use batch APIs for non-real-time jobs when supported by the model/region.
+5. Pick faster/lower-cost models or request official quota increases instead of firing unbounded bursts.
 
-**Không nhầm `429` (rate limiting) với `403` do thiếu quyền/hết quota gói cụ thể hoặc `401` do sai API key.** Nếu nhận `429` liên tục, retry không kiểm soát sẽ làm tình hình tệ hơn.
+**Do not confuse `429` (rate limiting) with `403` (missing permissions/exhausted plan quota) or `401` (invalid API key).** Uncontrolled retries under sustained `429`s worsen congestion.
 
-### 5.3. Thử gọi endpoint qua Java 17
+### 5.3. Calling the Endpoint from Java 17
 
-Ví dụ dùng Java HTTP Client có sẵn và Jackson (có thể dùng dependency từ Spring Boot `spring-boot-starter-web`). Chạy từ backend; truyền URL, model và key qua secret/config runtime. Mẫu **không** in prompt, response hoặc token vào log:
+Example using built-in Java HttpClient and Jackson (available via Spring Boot `spring-boot-starter-web`). Run strictly server-side, supplying URL, model, and key via runtime secrets/config. The sample **never** logs prompts, responses, or tokens:
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -148,7 +148,7 @@ public final class ModelStudioClient {
         String baseUrl = requiredEnv("MODEL_STUDIO_BASE_URL");
         String apiKey = requiredEnv("MODEL_STUDIO_API_KEY");
         String model = requiredEnv("MODEL_STUDIO_MODEL");
-        // Base URL phải là HTTPS, thuộc endpoint được nhóm vận hành duyệt.
+        // Base URL must use HTTPS and belong to an operations-approved endpoint.
         if (!baseUrl.startsWith("https://")) {
             throw new IllegalArgumentException("HTTPS endpoint required");
         }
@@ -173,7 +173,7 @@ public final class ModelStudioClient {
                 request,
                 HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)
         );
-        // Đừng log response body khi lỗi: nó có thể chứa nội dung nhạy cảm.
+        // Never log the response body on errors: it may contain sensitive data.
         if (response.statusCode() != 200) {
             throw new IllegalStateException(
                     "Model Studio call failed, HTTP " + response.statusCode());
@@ -197,42 +197,42 @@ public final class ModelStudioClient {
 }
 ```
 
-Đây là ví dụ **non-streaming**. Với SSE, cần client và parser streaming, kiểm soát cancellation/backpressure/timeouts, đo TTFT và xử lý dữ liệu theo chunk. Trên production cần xác thực hostname đích theo **allowlist cấu hình** (không chỉ kiểm tra prefix HTTPS), giới hạn kích thước request/response, phân loại lỗi, retry/circuit breaker ở adapter và tái sử dụng `HttpClient`. Không dùng API key trong frontend browser hoặc gửi nguyên prompt/response tới logs.
+This is a **non-streaming** example. For SSE, implement a streaming client/parser with cancellation/backpressure/timeouts, measure TTFT, and process incremental chunks. In production, validate target hostnames against a **configured allowlist** (not just an `https://` prefix check), cap request/response sizes, classify errors, implement adapter retries/circuit breakers, and reuse `HttpClient`. Never expose API keys to browsers or log raw prompts/responses.
 
-## 6. Lựa chọn endpoint với PAI-EAS
+## 6. Selecting Endpoints with PAI-EAS
 
-### 6.1. Service invocation và gateway
+### 6.1. Service Invocation and Gateways
 
-EAS là nền tảng managed serving cho mô hình được triển khai: sau khi service ở trạng thái `Running`, vào PAI console → **Elastic Algorithm Service (EAS)** → service → **View Endpoint Information / Invocation Method** để lấy endpoint và token. Không tự tạo URL từ tên service, vì URL thực tế phụ thuộc gateway và phương thức truy cập.
+EAS provides managed serving for deployed models: once a service reaches `Running`, open PAI console → **Elastic Algorithm Service (EAS)** → service → **View Endpoint Information / Invocation Method** to obtain the exact endpoint and token. Never guess URLs from service names, as paths depend on gateway and access mode.
 
-| Cách truy cập EAS | Đường mạng | Lợi ích | Chi phí và điều kiện |
+| EAS access mode | Network path | Benefits | Costs and conditions |
 | --- | --- | --- | --- |
-| **Shared gateway – Internet endpoint** | Từ client có Internet tới gateway dùng chung | PoC, kiểm tra từ laptop, tích hợp nhanh | Không nên mặc định làm endpoint production nhạy cảm; cần hạn chế quyền/địa chỉ nguồn và bảo vệ token. |
-| **Shared gateway – VPC endpoint** | Truy cập nội bộ từ hệ thống cùng region có đường mạng phù hợp | Độ trễ/chi phí mạng thường tốt hơn public | Shared gateway phù hợp kiểm thử và lưu lượng thấp; kiểm tra region/VPC thực tế. |
-| **Dedicated gateway – Internet/VPC** | Gateway riêng cho service/nhóm service | Ổn định, kiểm soát hơn, có allowlist tùy loại gateway | Cần tạo và trả phí gateway; network/region phải tương thích. |
-| **VPC direct connection** | Client cùng VPC gọi các backend instances | Bỏ gateway, giảm overhead khi tải cao | Client phải thực hiện service discovery/load balancing; dùng **EAS SDK** để tránh tự duy trì IP instance. |
-| **NLB hoặc Nacos** | Cùng VPC, phân phối qua load balancer hoặc service discovery | Tích hợp hệ thống hiện có, traffic lớn | Vận hành thêm thành phần; cấu hình security group/route cẩn thận. |
+| **Shared gateway – Internet endpoint** | Internet clients to shared gateway | PoC, testing from laptop, quick integration | Do not default for sensitive production traffic; restrict permissions/sources and protect tokens. |
+| **Shared gateway – VPC endpoint** | Private access from same-region VPC systems | Typically better latency and network cost than public | Shared gateway suits tests and low traffic; verify region/VPC compatibility. |
+| **Dedicated gateway – Internet/VPC** | Dedicated gateway per service/group | Higher stability, tighter control, gateway-level allowlists | Must provision and pay for gateway; verify network/region compatibility. |
+| **VPC direct connection** | In-VPC client calls backend instances directly | Bypasses gateway, lowers high-load overhead | Client handles discovery/load balancing; use **EAS SDK** instead of tracking raw instance IPs. |
+| **NLB or Nacos** | In-VPC distribution via load balancer or service discovery | Fits existing infra and high traffic | Extra components to operate; configure security groups/routes carefully. |
 
-**Lưu ý security group rất dễ nhầm:** theo tài liệu EAS, khi gọi qua **shared/dedicated gateway**, security group của network gắn với EAS service **không** trực tiếp giới hạn traffic đi qua gateway; với **VPC direct, NLB, Nacos**, security group có hiệu lực với lưu lượng tương ứng. Vì vậy không thể nói “đã chọn security group nên shared public gateway tự được khóa”. Cần áp chính sách gateway, token, allowlist và TLS theo loại truy cập.
+**Common security group pitfall:** per EAS documentation, when calling through a **shared/dedicated gateway**, the network security group attached to the EAS service **does not** directly filter traffic arriving via the gateway; for **VPC direct, NLB, and Nacos**, security groups govern that traffic. Never assume attaching a security group locks down a shared public gateway. Enforce gateway policies, tokens, allowlists, and TLS per access mode.
 
-**Authentication bắt buộc:** client phải gửi `Authorization` bằng **EAS service token** đối với shared gateway theo định dạng dịch vụ quy định; không dùng Model Studio API key thay thế. Trong ví dụ gateway tiêu chuẩn, header có dạng:
+**Mandatory authentication:** callers must supply an **EAS service token** in `Authorization` for shared gateways per service format; never substitute a Model Studio API key. For standard gateways, headers look like:
 
 ```http
 Authorization: <EAS_SERVICE_TOKEN>
 Content-Type: application/json
 ```
 
-Giá trị thật lấy từ console hoặc secret store; không commit vào repository. Nếu endpoint được cung cấp bằng HTTP nội bộ, token/payload có thể không được mã hóa ở lớp ứng dụng: chỉ dùng trong mạng tin cậy và đối chiếu lựa chọn **TLS/HTTPS** hoặc dedicated gateway phù hợp với yêu cầu bảo mật; không chuyển token qua Internet bằng HTTP plaintext. Endpoint/path đầy đủ và body JSON phụ thuộc custom model server (TensorFlow Serving, vLLM, SGLang, model tự viết...). Một endpoint `/api/predict/<service-name>` không mặc nhiên chấp nhận body `messages` hoặc OpenAI-compatible path.
+Fetch real tokens from the console or a secret store; never commit them. If an internal endpoint uses plaintext HTTP, tokens and payloads are unencrypted at the application layer: restrict strictly to trusted networks and verify **TLS/HTTPS** or dedicated gateway options matching security standards; never send tokens over public plaintext HTTP. Full paths and JSON schemas depend on the deployed model server (TensorFlow Serving, vLLM, SGLang, custom server, etc.). An `/api/predict/<service-name>` endpoint does not automatically accept OpenAI-compatible `messages` payloads.
 
-### 6.2. Gọi EAS từ Java
+### 6.2. Calling EAS from Java
 
-Với **shared/dedicated gateway**, `java.net.http.HttpClient` như phần Model Studio thường đủ; thay `MODEL_STUDIO_BASE_URL` bằng **full invocation URL** của EAS, thay authentication theo token EAS và thay JSON schema theo model server. Ví dụ khung an toàn:
+For **shared/dedicated gateways**, `java.net.http.HttpClient` works similarly to Model Studio: replace `MODEL_STUDIO_BASE_URL` with the EAS **full invocation URL**, swap in the EAS token, and match the model server's JSON schema. Safe adapter skeleton:
 
 ```java
-// Khung minh họa; payload schema phụ thuộc API của model đã deploy.
-String url = System.getenv("EAS_INVOKE_URL");       // Full URL từ console
+// Illustrative skeleton; payload schema depends on the deployed model's API.
+String url = System.getenv("EAS_INVOKE_URL");       // Full URL from console
 String token = System.getenv("EAS_SERVICE_TOKEN");  // Secret
-String payload = json.writeValueAsString(inputDto);  // Schema model yêu cầu
+String payload = json.writeValueAsString(inputDto);  // Model-required schema
 
 HttpRequest request = HttpRequest.newBuilder(URI.create(url))
         .header("Authorization", token)
@@ -242,109 +242,109 @@ HttpRequest request = HttpRequest.newBuilder(URI.create(url))
         .build();
 HttpResponse<String> response = http.send(
         request, HttpResponse.BodyHandlers.ofString());
-// Phân loại status, xử lý schema, giữ token/payload khỏi log.
+// Classify status, validate response schema, keep token/payload out of logs.
 ```
 
-Đoạn trên minh họa **phần thân trong adapter** giả định đã có `json`/`inputDto`/`http`; không phải ứng dụng Java hoàn chỉnh hay API schema áp dụng cho mọi EAS deployment. Nếu dùng **VPC direct connection**, ưu tiên EAS SDK Java (ví dụ `PredictClient` theo tài liệu SDK) để hỗ trợ discovery, load balancing và retry, thay vì ghép IP backend thủ công. Khi dùng HTTP URL từ config, thêm kiểm tra allowlist host và network/permission ở tầng deployment.
+This snippet shows an **adapter method body** assuming existing `json`/`inputDto`/`http` fields; it is neither a standalone program nor a universal schema for all EAS deployments. For **VPC direct connections**, prefer the EAS Java SDK (e.g., `PredictClient` per SDK docs) for service discovery, load balancing, and retries rather than hardcoding instance IPs. Validate config-supplied URLs against host allowlists and deployment network rules.
 
-### 6.3. Public hay private endpoint?
+### 6.3. Public vs. Private Endpoints
 
-Chọn dựa trên đường mạng:
+Choose based on caller location:
 
-- **ECS/ACK cùng region:** ưu tiên private/VPC access, kiểm tra DNS, route, vSwitch, security group (nếu dùng direct/NLB) và loại gateway.
-- **Ứng dụng ngoài Alibaba Cloud:** Internet endpoint có kiểm soát hoặc đường riêng VPN/CEN; đo latency thực, TLS, egress và data residency.
-- **Khác region:** không giả định shared gateway VPC endpoint hoạt động qua liên kết liên vùng; kiểm tra hỗ trợ từng loại gateway theo tài liệu. Dedicated gateway có cơ chế liên VPC/region riêng nhưng phát sinh cấu hình và chi phí.
-- **Client di động/browser:** nên gọi **backend Java** hoặc gateway API đã kiểm soát, không trao EAS token/model key cho client.
+- **ECS/ACK in the same region:** prefer private/VPC access; check DNS, routes, vSwitches, security groups (for direct/NLB), and gateway mode.
+- **External apps outside Alibaba Cloud:** controlled Internet endpoints or private VPN/CEN links; measure real latency, TLS, egress, and data residency.
+- **Cross-region:** do not assume shared-gateway VPC endpoints traverse cross-region links; verify gateway documentation. Dedicated gateways support cross-VPC/region topologies at added config and cost.
+- **Mobile/browser clients:** call your **Java backend** or controlled API gateway; never distribute EAS tokens or model keys to clients.
 
-Một private endpoint không thay thế xác thực; một endpoint TLS cũng không thay thế IAM/quyền truy cập.
+A private endpoint does not replace authentication; TLS does not replace IAM or authorization.
 
-## 7. Chọn phương án co giãn của inference backend
+## 7. Choosing a Scaling Strategy for the Inference Backend
 
-| Cơ chế | Cách hoạt động | Khi nên dùng | Điểm yếu |
+| Strategy | How it works | When to use | Weaknesses |
 | --- | --- | --- | --- |
-| **Replica cố định (always-on)** | Giữ `N` instance sẵn sàng | QPS ổn định, SLO p99 thấp, model load lâu | Trả phí cả khi không có request; dư tài nguyên lúc thấp điểm. |
-| **Horizontal auto scaling** | Thay `N` theo QPS/CPU/GPU/queue/custom metric | Traffic biến thiên, mô hình có thể nhân bản ngang | Scale không tức thì, warm-up GPU/model và giới hạn quota/capacity. |
-| **Scheduled scaling** | Tăng/giảm replica theo thời gian dự báo | Cao điểm biết trước, campaign định kỳ | Không thích nghi tốt với đột biến bất ngờ. |
-| **Scale-to-zero** | Giảm xuống 0 khi nhàn rỗi rồi khởi động lại | Dev, batch/async không nhạy latency | **Cold start** và nguy cơ không đáp ứng request đầu; không hỗ trợ ở mọi chế độ gateway. |
-| **Async queue scaling** | Scale worker theo backlog và thời gian chờ | Inference kéo dài, job có thể chờ | Cần queue/result store/retry/idempotency; độ trễ xếp hàng. |
-| **Vertical scale/model optimization** | Chọn GPU/CPU mạnh hơn, tăng memory, giảm precision/quantization | Replica cũ thiếu VRAM, một request quá nặng, throughput thấp | Có giới hạn chi phí/card, rollback và tính tương thích model. |
+| **Fixed replicas (always-on)** | Keep `N` instances running | Steady QPS, tight p99 SLO, slow model loading | Pay even at zero traffic; idle waste off-peak. |
+| **Horizontal autoscaling** | Adjust `N` by QPS/CPU/GPU/queue/custom metrics | Variable traffic, horizontally replicable models | Scaling is not instant; GPU/model warm-up and quota/capacity caps. |
+| **Scheduled scaling** | Pre-scale replicas on known schedules | Predictable peaks, recurring campaigns | Handles unexpected traffic spikes poorly. |
+| **Scale-to-zero** | Drop to 0 when idle, spin up on demand | Dev environments, latency-tolerant batch/async | **Cold starts** can miss initial requests; unsupported on some gateway modes. |
+| **Async queue scaling** | Scale workers by backlog and queue age | Long inference jobs tolerable to delay | Needs queue/result store/retries/idempotency; queue wait latency. |
+| **Vertical scaling / model optimization** | Bigger GPU/CPU, more memory, lower precision/quantization | Single replica lacks VRAM, heavy single requests, low throughput | Hardware/card limits, rollback friction, model quality checks. |
 
-**Model Studio:** backend co giãn do nền tảng quản lý; phía ứng dụng điều khiển **tốc độ gửi**, concurrency, queue và quotas. Thêm instance Java chỉ làm nhiều request được phát ra, không tự tăng TPM của model. **PAI-EAS:** có auto scaling ở service theo QPS, CPU, GPU utilization và **asynchronous queue backlog**. **ACK/KServe:** có thể dùng HPA/KEDA/Knative/KServe theo addon và phiên bản hỗ trợ; không mặc định mọi cluster ACK đã bật scale-to-zero hoặc có GPU node sẵn.
+**Model Studio:** backend scaling is provider-managed; your application governs **send rate**, concurrency, queues, and quotas. Adding Java instances only sends more requests faster—it never raises model TPM. **PAI-EAS:** supports service autoscaling by QPS, CPU, GPU utilization, and **asynchronous queue backlog**. **ACK/KServe:** supports HPA/KEDA/Knative/KServe depending on installed add-ons and versions; do not assume every ACK cluster has scale-to-zero enabled or GPU nodes ready.
 
-### 7.1. Phân biệt scale ngang với scale dọc
+### 7.1. Horizontal vs. Vertical Scaling
 
-- **Scale ngang:** tăng số replica có weights giống nhau. Với stateless classification hoặc inference độc lập, thường dễ tăng throughput; với LLM GPU phải cân nhắc model weights, KV cache, VRAM và request routing.
-- **Scale dọc:** tăng CPU/RAM/GPU cho mỗi replica; giúp model lớn hơn hoặc batch/concurrency cao hơn nhưng có thể cần thay loại instance và khởi động lại service.
-- **Model parallelism:** với model lớn hơn VRAM của một GPU, cần tensor/pipeline parallelism hoặc nhiều GPU trong một replica. Đây **không** đồng nghĩa tăng số replica; tăng replicas sau đó còn nhân chi phí mỗi nhóm GPU.
-- **Dynamic batching:** gom các request nhỏ trong thời gian chờ ngắn để tăng sử dụng GPU, nhưng tăng queue wait và có thể làm TTFT/p99 tệ hơn khi tải thấp.
-- **Quantization/optimization:** giảm VRAM và tăng throughput có thể giúp ít replica hơn, đổi lại cần đánh giá suy giảm độ chính xác/chất lượng.
+- **Horizontal scaling:** adds replicas holding identical weights. Works cleanly for stateless classifiers; for GPU LLMs, account for model weights, KV cache, VRAM, and request routing.
+- **Vertical scaling:** upgrades CPU/RAM/GPU per replica to fit larger models or higher batching/concurrency, often requiring instance replacement and service restarts.
+- **Model parallelism:** models exceeding one GPU's VRAM require tensor/pipeline parallelism across multiple GPUs inside a single replica. This is **not** horizontal replica scaling—adding replicas afterward multiplies the full multi-GPU group cost.
+- **Dynamic batching:** groups small requests over a short window to raise GPU efficiency, at the expense of higher queue wait and worse TTFT/p99 at low load.
+- **Quantization/optimization:** shrinks VRAM and boosts throughput to use fewer replicas, requiring validation against accuracy/quality regressions.
 
-### 7.2. Scale-to-zero trên EAS có điều kiện
+### 7.2. Conditional Scale-to-Zero on EAS
 
-Tài liệu EAS horizontal scaling cho phép `Minimum Replicas = 0` trong **một số** loại service. Tuy nhiên, dịch vụ synchronous production có SLO thấp nên giữ ít nhất **1 replica**, vì cold start có thể từ vài chục giây đến vài phút tùy tải model/image/GPU; **dịch vụ dùng dedicated gateway không hỗ trợ min=0** theo hướng dẫn hiện hành.
+EAS horizontal scaling allows `Minimum Replicas = 0` on **certain** service types. However, synchronous production services with tight SLOs should keep at least **1 replica**, because cold starts can range from tens of seconds to minutes depending on model/image/GPU loading; **services using a dedicated gateway do not support `min=0`** per current guidance.
 
-**Đừng nhầm auto scaling xuống 0 với sản phẩm tính tiền theo request.** EAS public-resource pay-as-you-go thông thường vẫn tính phí thời gian tài nguyên được cấp phát trong lúc replica đang chạy, kể cả không có inference. Tài liệu EAS Serverless billing theo thời gian xử lý có giới hạn sản phẩm/edition cụ thể; không được mặc định mọi PAI-EAS custom model đều chỉ trả tiền khi gọi API.
+**Do not confuse scaling to zero with pure per-request billing.** Standard EAS pay-as-you-go public resources still bill for allocated resource duration while replicas are up, even with zero requests. EAS Serverless billing by active processing time carries specific product/edition constraints; never assume every custom PAI-EAS model bills solely per API call.
 
-### 7.3. Giá trị nào nên kích hoạt autoscaling?
+### 7.3. Which Metrics Should Trigger Autoscaling?
 
-| Model/workload | Metric khởi đầu | Metric xác nhận SLO |
+| Model / workload | Initial scaling metric | SLO validation metrics |
 | --- | --- | --- |
-| CPU-bound classification | QPS/replica và CPU usage | `p95/p99`, error rate, saturation |
-| GPU inference ảnh/embedding | GPU utilization, memory, QPS | p95/p99, VRAM OOM, GPU busy time |
-| LLM sinh token | GPU utilization, running/queued requests, token throughput | TTFT, TPOT, output tokens/s, p99 |
-| Async OCR/batch inference | Queue backlog, age of oldest job, processing time | Thời gian hoàn tất job, DLQ, retry |
-| Workload theo giờ | Scheduled scaling + QPS/GPU để bắt burst | Readiness trước cao điểm và chi phí idle |
+| CPU-bound classification | QPS/replica and CPU usage | `p95/p99`, error rate, saturation |
+| GPU vision/embedding inference | GPU utilization, memory, QPS | p95/p99, VRAM OOM, GPU busy time |
+| Token-generating LLM | GPU utilization, running/queued requests, token throughput | TTFT, TPOT, output tokens/s, p99 |
+| Async OCR/batch inference | Queue backlog, oldest job age, processing time | Job completion time, DLQ, retries |
+| Time-of-day workloads | Scheduled scaling + QPS/GPU for bursts | Pre-peak readiness and idle cost |
 
-**GPU utilization cao không luôn xấu**, vì có thể cho thấy batch dùng GPU hiệu quả; nhưng nếu **queue wait và TTFT** đang tăng thì đã vượt mục tiêu. Ngược lại GPU utilization thấp vẫn có thể p99 cao do CPU pre-processing, serialization, storage I/O hoặc một model đơn luồng.
+**High GPU utilization is not always bad**—it can reflect efficient GPU batching—unless **queue wait and TTFT** climb past targets. Conversely, low GPU utilization can still exhibit high p99 due to CPU preprocessing, serialization, storage I/O, or single-threaded bottlenecks.
 
-## 8. Tính sơ bộ số replica từ SLO và load test
+## 8. Estimating Initial Replica Counts from SLOs and Load Tests
 
-### 8.1. Từ QPS an toàn cho mỗi replica
+### 8.1. From Safe QPS Per Replica
 
-Không dùng QPS cực đại ở mức bắt đầu lỗi làm công suất thiết kế. Trước hết **load test một replica** với dữ liệu đại diện, các độ dài input/output thực, warm-up đầy đủ và cùng tài nguyên CPU/GPU dự kiến.
+Never size capacity using the peak failure-edge QPS. First **load test a single replica** with representative payloads, realistic input/output length distributions, full warm-up, and target CPU/GPU hardware.
 
-Giả sử kết quả test:
+Suppose testing shows:
 
-- Một replica đạt **18 QPS** tại ngưỡng p95 chấp nhận được trong một khoảng đo ổn định.
-- Để giữ headroom cho jitter và biến động, chỉ thiết kế sử dụng **70% công suất** đó.
-- Dự kiến đỉnh traffic là **120 QPS**.
+- One replica sustains **18 QPS** within acceptable p95 latency over a steady window.
+- To preserve headroom for jitter and variance, design for **70% target utilization**.
+- Expected peak traffic is **120 QPS**.
 
-Khi đó:
-
-```text
-QPS mục tiêu mỗi replica = 18 × 70% = 12,6 QPS
-Số replica tối thiểu ≈ ceil(120 / 12,6) = 10
-```
-
-Có thể chọn `min=3` hoặc `4` cho baseline đo được, `max=12` hoặc hơn để dành headroom cho đỉnh dự kiến. **Đây là công thức hoạch định ban đầu**, không phải cam kết chính xác: autoscaling cần thời gian cấp GPU, tải không đều giữa replicas, replica lỗi có thể làm công suất giảm, client có retries và độ dài tác vụ thay đổi. Thực nghiệm phải xác nhận mức `max`/warm-up có đáp ứng burst hay không.
-
-### 8.2. Kiểm tra queueing và concurrency
-
-Với một hệ thống ở trạng thái tương đối ổn định, **Little's Law** cho quan hệ trung bình:
+Then:
 
 ```text
-Concurrency trung bình ≈ QPS hoàn thành × response time trung bình (giây)
+Target QPS per replica = 18 × 70% = 12.6 QPS
+Minimum replicas ≈ ceil(120 / 12.6) = 10
 ```
 
-Ví dụ 50 QPS với thời gian trung bình 0,4 giây → xấp xỉ 20 request đồng thời. Với LLM cần nhìn riêng **prefill**, **decode**, KV cache, số token input/output và mức chia sẻ GPU; phép tính tổng quát trên không đủ để chọn concurrency cho vLLM/SGLang.
+You might set `min=3` or `4` for steady baseline load and `max=12` or higher for peak bursts. **This is an initial planning estimate**, not an exact guarantee: autoscaling takes time to provision GPUs, traffic imbalances occur across replicas, unhealthy replicas shrink capacity, clients retry, and payload lengths fluctuate. Empirical burst tests must confirm `max` and warm-up speed handle spikes.
 
-Đừng dùng `p99` thay cho latency trung bình trong Little's Law, và đừng cộng p95 của nhiều chặng rồi coi là p95 đầu cuối.
+### 8.2. Checking Queueing and Concurrency
 
-### 8.3. Sizing cho mô hình ngôn ngữ lớn
+In a relatively steady system, **Little's Law** relates averages:
 
-Đo ít nhất:
+```text
+Average concurrency ≈ completed QPS × average response time (seconds)
+```
 
-- `input_tokens`, `output_tokens` và phân phối độ dài `p50/p95`, không chỉ số request.
-- **TTFT** từ lúc request gửi đến token đầu; **TPOT** cho quá trình sinh token.
-- **Prefill throughput** và **decode throughput** (tokens/giây), queue wait, running/queued sequences.
-- GPU compute utilization, GPU memory/VRAM (model weights + KV cache + runtime buffers), host RAM, CPU tokenization và storage I/O.
-- Max context length, max concurrent requests/batch size, mức OOM/timeout, chất lượng model khi quantization.
+For example, 50 QPS at 0.4 s average response time gives ~20 concurrent requests. For LLMs, examine **prefill**, **decode**, KV cache, input/output token counts, and GPU sharing separately; Little's Law alone is insufficient to pick concurrency for vLLM/SGLang.
 
-Một GPU còn dư `20%` utilization nhưng KV cache gần hết VRAM vẫn có thể từ chối request context dài. Vì vậy **scaling bằng GPU utilization đơn độc** là chưa đủ; cần chỉ số queue, TTFT và lỗi cấp phát VRAM.
+Never plug `p99` into Little's Law as average latency, and never sum per-stage `p95`s to claim an end-to-end `p95`.
 
-## 9. Ví dụ chính sách autoscaling cho PAI-EAS
+### 8.3. Sizing for Large Language Models
 
-Theo tài liệu [Horizontal auto scaling feature](https://www.alibabacloud.com/help/en/pai/enable-or-disable-the-horizontal-auto-scaling-feature), có thể vào **PAI console → EAS service → Auto Scaling → Enable/Update** hoặc dùng `eascmd`. Một chính sách mẫu cho **online CPU inference**:
+Measure at minimum:
+
+- `input_tokens`, `output_tokens`, and `p50/p95` length distributions—not request counts alone.
+- **TTFT** from request send to first token; **TPOT** during token generation.
+- **Prefill throughput** and **decode throughput** (tokens/s), queue wait, and running/queued sequences.
+- GPU compute utilization, GPU memory/VRAM (weights + KV cache + runtime buffers), host RAM, CPU tokenization, and storage I/O.
+- Max context length, max concurrent requests/batch size, OOM/timeout rates, and quantized model quality.
+
+A GPU at `80%` compute utilization whose KV cache has nearly filled VRAM will still reject long-context requests. Therefore **scaling solely on GPU utilization is insufficient**; monitor queues, TTFT, and VRAM allocation errors.
+
+## 9. Example Autoscaling Policy for PAI-EAS
+
+Per [Horizontal auto scaling feature](https://www.alibabacloud.com/help/en/pai/enable-or-disable-the-horizontal-auto-scaling-feature), configure scaling via **PAI console → EAS service → Auto Scaling → Enable/Update** or `eascmd`. Sample policy for **online CPU inference**:
 
 ```json
 {
@@ -371,287 +371,287 @@ Theo tài liệu [Horizontal auto scaling feature](https://www.alibabacloud.com/
 }
 ```
 
-Các giá trị `min=2`, `max=8`, QPS 8/replica và CPU 70% là **giả định lab**. Với nhiều metrics, autoscaler EAS tính mục tiêu riêng và chọn số replica lớn nhất trong các mục tiêu. Quy tắc tính định hướng là:
+Values `min=2`, `max=8`, QPS 8/replica, and CPU 70% are **lab assumptions**. With multiple metrics, the EAS autoscaler computes target replicas per strategy and takes the maximum. Directional sizing rule:
 
 ```text
 desiredReplicas ≈ ceil(currentReplicas × currentMetric / targetMetric)
-desiredReplicas bị kẹp theo min/max và chịu chính sách delay/tolerance.
+desiredReplicas is clamped to [min, max] and governed by stabilization/tolerance rules.
 ```
 
-Ví dụ đang chạy 2 replica với QPS trung bình 20/replica, mục tiêu 8/replica → đề xuất `ceil(2 × 20/8)=5` replica (trước khi xét tolerance, cooldown và khả năng cấp tài nguyên). Đây là cách **tính replica đích**, không phải bảo đảm 3 replica GPU mới sẵn sàng tức thì.
+For example, 2 active replicas averaging 20 QPS/replica against a target of 8 QPS/replica suggests `ceil(2 × 20 / 8) = 5` replicas (before tolerance, cooldown, and capacity availability). This computes **target replicas**—it does not guarantee 3 new GPU replicas become ready instantaneously.
 
-Chính sách trên dành cho service CPU synchronous; với **GPU LLM** nên xem thêm `gpu[util]` và custom/queue metrics được hỗ trợ; `queue[backlog]` áp dụng cho **asynchronous inference**, không thêm vào policy synchronous không có queue. Với QPS trung bình thấp hơn 1, tài liệu dùng tham số `qps1k` để biểu diễn số thập phân khi cấu hình bằng client.
+The policy above fits synchronous CPU services; for **GPU LLMs**, include `gpu[util]` and supported custom/queue metrics; `queue[backlog]` applies to **asynchronous inference**, not synchronous services lacking a queue. For average QPS below 1, docs use `qps1k` to express fractional targets in client configs.
 
-### 9.1. Dùng `eascmd` (chỉ khi có quyền)
+### 9.1. Using `eascmd` (Only with Proper Permissions)
 
-Ví dụ cú pháp từ tài liệu:
+Syntax example from documentation:
 
 ```bash
-# Lấy region và service name thật từ PAI console.
+# Obtain actual region and service name from the PAI console.
 eascmd autoscale cn-shanghai/my-inference \
   -Dmin=2 -Dmax=8 -Dstrategies.qps=8
 
-# Hoặc lưu policy mẫu thành scaler.json rồi áp:
+# Or save the sample policy as scaler.json and apply it:
 eascmd autoscale cn-shanghai/my-inference -s scaler.json
 ```
 
-**Không áp lệnh vào production chỉ vì đã copy ví dụ.** Thực hiện theo quy trình thay đổi, kiểm tra command/version `eascmd`, quyền, quota, budget và test trên service riêng. Bản thân bước ghi policy không xác nhận replica đã scale; phải quan sát status `Scaling`, số replica ready, QPS thực tế, p99 và lỗi sau thay đổi.
+**Never run copied commands directly in production.** Follow change management, verify `eascmd` syntax/version, permissions, quotas, and budgets, and test on an isolated service first. Writing a policy does not prove replicas scaled; observe `Scaling` status, ready replica count, live QPS, p99, and errors afterward.
 
-### 9.2. Mua tài nguyên không đồng nghĩa có công suất ngay
+### 9.2. Buying Compute Does Not Mean Instant Capacity
 
-Auto scaling có hai độ trễ:
+Autoscaling has two lag phases:
 
-1. **Decision latency:** thời gian lấy metric, vượt ngưỡng, cửa sổ quan sát và trigger.
-2. **Provisioning/warm-up latency:** cấp instance/GPU, kéo image/model từ OSS/NAS, khởi động runtime, nạp weights, kiểm tra readiness.
+1. **Decision latency:** metric collection, threshold breach, stabilization window, and trigger.
+2. **Provisioning/warm-up latency:** allocating instances/GPUs, pulling images/models from OSS/NAS, starting runtime, loading weights, and passing readiness checks.
 
-Nếu lưu lượng tăng trong 10 giây nhưng model cần 120 giây để warm, autoscaler QPS phản ứng nhanh vẫn có khoảng thời gian backend thiếu capacity. Các lựa chọn xử lý gồm giữ baseline replica lớn hơn, scheduled pre-warming trước campaign, dự trữ tài nguyên, queue/circuit breaker và giảm max input/output tokens.
+If traffic spikes in 10 seconds while a model takes 120 seconds to warm up, even an aggressive QPS autoscaler leaves the backend under-provisioned during the gap. Mitigations include keeping a larger baseline replica floor, scheduled pre-warming before campaigns, reserved capacity, queues/circuit breakers, and capping max input/output tokens.
 
-## 10. Scale-to-zero, batch và async: khi nào nên dùng?
+## 10. Scale-to-Zero, Batch, and Async: When to Use Each?
 
-Một inference service có thời gian load model dài có thể không phù hợp với real-time request đầu tiên nếu replica giảm về 0. Nên phân theo tính chất yêu cầu:
+An inference service with slow model loading is ill-suited to serve live first requests from 0 replicas. Match pattern to workload:
 
-| Kịch bản | Mục tiêu | Gợi ý |
+| Scenario | Goal | Recommendation |
 | --- | --- | --- |
-| Chat realtime, TTFT dưới ngưỡng SLO | Đáp nhanh kể cả lúc ít người dùng | Giữ `min >= 1`, thường nhiều hơn một replica để giảm rủi ro mất sẵn sàng. |
-| OCR tài liệu nền / sinh ảnh theo job | Chấp nhận chờ vài phút | Queue/async inference, worker scale theo backlog, có thể cân nhắc scale-to-zero nếu edition hỗ trợ. |
-| Embedding hàng triệu dòng mỗi đêm | Hoàn tất trước giờ cắt | Batch hoặc scheduled scaling, tính tổng token/batch và chi phí. |
-| Dev/test làm việc giờ hành chính | Tiết kiệm khi nhàn rỗi | Stop/delete service hoặc scale-to-zero đúng tính năng; dự trù cold start. |
-| Sự kiện flash-sale dự báo trước | Bảo vệ p99 khi burst | Scheduled pre-scale + auto scale theo metric và load shedding. |
+| Real-time chat, tight TTFT SLO | Fast response even at low traffic | Keep `min >= 1`, often >1 replica for availability. |
+| Background document OCR / image jobs | Multi-minute wait acceptable | Queue/async inference, worker scaling by backlog, optional scale-to-zero if edition supports it. |
+| Nightly embeddings for millions of rows | Finish before cutoff window | Batch or scheduled scaling; budget total tokens/batches and cost. |
+| Business-hours dev/test | Save money when idle | Stop/delete service or supported scale-to-zero; expect cold starts. |
+| Forecasted flash-sale event | Protect p99 during burst | Scheduled pre-scale + metric autoscaling + load shedding. |
 
-Với job async, cần các trạng thái rõ ràng `QUEUED/RUNNING/SUCCEEDED/FAILED/EXPIRED`; xác định ai sở hữu result store, timeout, retry count, dedupe key và quyền đọc kết quả. Retry không kiểm soát với job sinh nội dung có thể tăng chi phí và tạo duplicate. Đặt hạn mức thời gian/chi phí mỗi job và chính sách retention đầu vào/đầu ra.
+Async jobs require explicit states (`QUEUED/RUNNING/SUCCEEDED/FAILED/EXPIRED`), clear result-store ownership, timeouts, retry caps, deduplication keys, and result access controls. Unbounded retries on generative jobs inflate cost and create duplicates. Enforce per-job time/cost caps and input/output retention policies.
 
-## 11. Chính sách độ tin cậy ở client Java
+## 11. Reliability Policies in the Java Client
 
-### 11.1. Timeout, retry và lỗi
+### 11.1. Timeouts, Retries, and Errors
 
-Một inference client nên có:
+An inference client should enforce:
 
-- **Connect timeout** (ví dụ 3–5 s trong cùng region) để tránh đợi DNS/TCP vô hạn.
-- **Request deadline** theo SLO và đặc điểm model: classification ngắn khác LLM tạo báo cáo dài.
-- **Concurrency limit** tại Java adapter, đặc biệt khi có nhiều Pod; cân nhắc tổng concurrency toàn hệ thống.
-- **Retries có giới hạn** cho lỗi có thể phục hồi (`429`, `502/503`, transient network timeout) với exponential backoff/jitter, tôn trọng `Retry-After` khi được trả. Không retry `400` sai schema, `401` sai key hay `403` thiếu quyền.
-- **Circuit breaker** và fail-fast khi downstream bão hòa, để không dồn hàng chờ request đến khi quá hạn.
-- **Graceful cancellation** cho streaming; đóng kết nối và ngừng gửi khi client ngắt kết nối.
-- **Idempotency/job ID** cho request có side effect hoặc kết quả được ghi vào database, vì retry có thể làm hệ thống tạo nhiều bản ghi hoặc tính phí nhiều lần.
+- **Connect timeout** (e.g., 3–5 s same-region) to fail fast on DNS/TCP hangs.
+- **Request deadline** aligned with SLO and task shape: short classification differs from long LLM report generation.
+- **Concurrency limits** in the Java adapter, especially across multiple Pods; budget total system-wide concurrency.
+- **Bounded retries** on recoverable errors (`429`, `502/503`, transient network timeouts) with exponential backoff + jitter, honoring `Retry-After` if present. Never retry `400` bad schemas, `401` bad keys, or `403` permission errors.
+- **Circuit breakers** and fail-fast behavior when downstream saturates, preventing queued requests from piling up past deadlines.
+- **Graceful cancellation** for streaming; close connections and halt upstream work when the client disconnects.
+- **Idempotency/job IDs** for requests with side effects or DB writes so retries do not duplicate records or double-bill.
 
-Ví dụ timeout:
+Timeout budgeting example:
 
 ```text
-SLO API người dùng: 3.000 ms
-   ↳ budget route/security/serialization: 300 ms
-   ↳ budget model call + queue + network: 2.400 ms
+User API SLO: 3,000 ms
+   ↳ routing/security/serialization budget: 300 ms
+   ↳ model call + queue + network budget: 2,400 ms
    ↳ headroom: 300 ms
 
-Model cần >2.400 ms khi output dài?
-   → Giới hạn output / dùng streaming hoặc async job;
-     không chỉ tăng HTTP timeout lên vô hạn.
+Model needs >2,400 ms for long outputs?
+   → Cap output / use streaming or async jobs;
+     do not just raise the HTTP timeout indefinitely.
 ```
 
-**Retry không chữa được quá tải** nếu client tiếp tục gửi nhanh hơn capacity của model. Với burst kéo dài, cần giảm tốc, điều chỉnh quota/capacity, queue hoặc trả lỗi có thể hiểu được cho người dùng.
+**Retries cannot cure overload** if clients keep sending faster than model capacity. Under sustained bursts, throttle callers, adjust quotas/capacity, queue, or return clear degradation messages.
 
-### 11.2. Versioning, canary và readiness
+### 11.2. Versioning, Canarying, and Readiness
 
-Đầu vào/đầu ra phải có schema version hoặc API version; pin model snapshot khi cần tái lập, vì alias model được cập nhật có thể thay đổi hành vi/chất lượng. Khi nâng model:
+Version input/output schemas or APIs; pin model snapshots when reproducibility matters, since mutable model aliases can shift behavior/quality. When upgrading models:
 
-1. Đo chất lượng trên bộ dữ liệu kiểm thử offline, kiểm tra regression và bias/quality theo tiêu chí nghiệp vụ.
-2. Deploy phiên bản mới song song; warm weights, kiểm tra health/readiness.
-3. Chuyển phần nhỏ traffic qua canary hoặc routing policy phù hợp, so sánh `p99`, TTFT, token cost, error và chất lượng.
-4. Chỉ tăng traffic nếu đạt tiêu chí; có rollback endpoint/version khi xuất hiện regression.
+1. Evaluate quality on offline test sets, checking regressions and subgroup behavior against business criteria.
+2. Deploy the new version in parallel; warm weights and verify health/readiness.
+3. Shift a small slice of traffic via canary or routing rules, comparing `p99`, TTFT, token cost, errors, and quality.
+4. Expand traffic only when gates pass; maintain a rollback endpoint/version on regression.
 
-Không route vào replica chỉ vì process đã mở port: model có thể chưa load xong. Readiness probe nên xác nhận inference runtime đã sẵn sàng, nhưng không chạy phép suy luận quá nặng trên mỗi probe.
+Never route traffic simply because a process opened its TCP port: weights may still be loading. Readiness probes should confirm the inference runtime is initialized without running heavy inference on every probe tick.
 
-## 12. Bảo mật và vị trí dữ liệu
+## 12. Security and Data Residency
 
-- **Credentials:** Model Studio API key khác EAS token. Dùng secret store/Kubernetes Secret có kiểm soát, RAM/permission tối thiểu, rotation, audit; không ghi key/token vào Git, log, trace, URL hoặc frontend.
-- **Transport:** ưu tiên HTTPS/TLS và xác minh hostname/certificate. Khi EAS shared gateway chỉ cung cấp HTTP trên mạng nội bộ, đánh giá rủi ro, hạn chế network và chọn gateway/đường truy cập đáp ứng tiêu chuẩn bảo mật. Tránh truyền dữ liệu nhạy cảm trên public plaintext.
-- **Network:** kết hợp VPC, security group, NLB/dedicated gateway allowlist, API Gateway/WAF khi cần. Quy tắc security group của EAS **khác nhau theo đường gọi gateway/direct**.
-- **Data residency:** chọn region và inference deployment scope theo loại dữ liệu. Kiểm tra có log/training retention hay dịch vụ phụ trợ nào tiếp nhận input/output.
-- **Data minimization:** lọc PII, secrets trong prompt, file và model output; kiểm tra injection/malicious content theo mô hình đe dọa. Tránh log prompt/embedding/vector chứa dữ liệu cá nhân khi không cần.
-- **Access boundaries:** dùng service-to-service authentication và workload identity nếu có, mạng private, RBAC cho PAI/ACK, tách dev/staging/prod và quota/cost accounting.
-- **Output validation:** kết quả do model sinh là dữ liệu **không đáng tin cậy** cho hành động có hậu quả lớn; xác thực schema, giới hạn quyền action/tool và có kiểm soát nghiệp vụ khi ghi dữ liệu hoặc gọi hệ thống ngoài.
+- **Credentials:** Model Studio API keys differ from EAS tokens. Use controlled secret stores/Kubernetes Secrets, least-privilege RAM/permissions, rotation, and audits; keep keys/tokens out of Git, logs, traces, URLs, and frontends.
+- **Transport:** prefer HTTPS/TLS with certificate/hostname verification. When an EAS shared gateway provides internal HTTP only, assess risks, isolate networks, and pick gateways/paths meeting security policy; never send sensitive data over public plaintext.
+- **Network:** combine VPC, security groups, NLB/dedicated gateway allowlists, and API Gateway/WAF as needed. Remember EAS security group rules **differ between gateway and direct paths**.
+- **Data residency:** choose regions and deployment scopes matching data classification. Audit whether logs, training retention, or auxiliary services touch inputs/outputs.
+- **Data minimization:** strip PII and secrets from prompts, files, and outputs; apply prompt-injection defenses per threat model. Avoid logging prompts/embeddings/vectors containing personal data unnecessarily.
+- **Access boundaries:** use service-to-service auth and workload identities where supported, private networking, PAI/ACK RBAC, dev/staging/prod separation, and quota/cost accounting.
+- **Output validation:** model outputs are **untrusted data** for high-impact actions; validate schemas, constrain tool/action scopes, and enforce business checks before writing data or calling external systems.
 
-## 13. Quan sát và vận hành inference
+## 13. Inference Observability and Operations
 
-Theo dõi metric theo **service, model, version, region, route** có cardinality thấp. Tránh dùng `requestId`, `userId`, prompt hash hay raw model output làm metric labels.
+Emit metrics sliced by **service, model, version, region, and route** with bounded cardinality. Never put `requestId`, `userId`, prompt hashes, or raw model outputs in metric labels.
 
-| Nhóm | Metric | Dấu hiệu cần phân tích |
+| Group | Metrics | Diagnostic questions |
 | --- | --- | --- |
-| API experience | p50/p95/p99 latency, success/error rate, timeout, 429 | Có đạt SLO của client hay không? |
-| LLM experience | TTFT, TPOT, tokens/sec, input/output tokens | Có chậm vì prefill/context lớn hay decode/queue? |
-| Capacity | QPS per replica, in-flight requests, queue length/age | Số replica đủ cho burst và tuổi job? |
-| Compute | GPU util, GPU memory/VRAM, CPU, RAM, disk I/O | GPU OOM/CPU preprocessing/model load bottleneck? |
-| Autoscaling | desired/ready replicas, scale events, provisioning duration | Scale trigger có đúng lúc; replica mới sẵn sàng trước khi SLO hỏng? |
-| Model lifecycle | cold start, readiness, deployment failures, rollout version | Nạp weights, init, failover và khả năng rollback? |
-| Cost | token usage/model, GPU instance-minutes, gateway, OSS/NAS, network | Cost per 1.000 successful inferences hoặc cost per 1 triệu token? |
-| Data quality | invalid output/schema, hallucination rate theo benchmark, drift | Model đúng nghiệp vụ không, dù latency thấp? |
+| API experience | p50/p95/p99 latency, success/error rate, timeouts, 429s | Are we meeting client SLOs? |
+| LLM experience | TTFT, TPOT, tokens/sec, input/output tokens | Slow due to prefill/long context or decode/queueing? |
+| Capacity | QPS per replica, in-flight requests, queue length/age | Enough replicas for bursts and queue age limits? |
+| Compute | GPU util, GPU memory/VRAM, CPU, RAM, disk I/O | GPU OOM, CPU preprocessing, or model-load bottleneck? |
+| Autoscaling | desired/ready replicas, scale events, provisioning duration | Triggering on time; ready before SLO breaks? |
+| Model lifecycle | cold start, readiness, deployment failures, rollout version | Weight load speed, init, failover, rollback readiness? |
+| Cost | token usage/model, GPU instance-minutes, gateway, OSS/NAS, network | Cost per 1,000 successful inferences or per 1M tokens? |
+| Data quality | invalid output/schema rate, benchmark hallucination rate, drift | Still accurate for the business despite low latency? |
 
-**Không lấy trung bình p99 từng replica** làm p99 toàn service. Hãy dùng histogram hoặc công cụ percentiles có khả năng tổng hợp đúng theo số mẫu; so sánh cùng data distribution và cùng mốc tải.
+**Never average per-replica p99s** to compute service-wide p99. Aggregate raw histograms or properly weighted percentile sketches across equal distributions and load windows.
 
-Trong PAI-EAS có thể dùng service dashboard, monitoring/alerts và tính năng [stress testing](https://www.alibabacloud.com/help/en/pai/automatic-service-stress-testing). Với LLM, bài test hiện hỗ trợ TTFT, TPOT và tokens/sec; với general inference dùng QPS/RT. Nếu dùng ACK/KServe, tích hợp Managed Service for Prometheus, ARMS và SLS; nếu dùng Model Studio, khai thác usage/rate limit/monitoring do service cung cấp rồi ghép với Java client metrics.
+In PAI-EAS, use service dashboards, monitoring/alerts, and [stress testing](https://www.alibabacloud.com/help/en/pai/automatic-service-stress-testing). For LLMs, stress tests report TTFT, TPOT, and tokens/sec; general inference reports QPS/RT. On ACK/KServe, integrate Managed Service for Prometheus, ARMS, and SLS; on Model Studio, combine platform usage/rate-limit monitoring with Java client metrics.
 
-### Chẩn đoán lỗi nhanh
+### Quick Troubleshooting Guide
 
-| Dấu hiệu | Nguyên nhân khả dĩ | Bằng chứng nên kiểm tra |
+| Symptom | Likely cause | Evidence to inspect |
 | --- | --- | --- |
-| `401/403` từ Model Studio | Sai region/base URL–API key/plan, scope model hoặc quyền | Base URL, region, loại key, workspace, model ID; không log key. |
-| `429` từ Model Studio | RPM/TPM/RPS/TPS, burst hoặc nền tảng bảo vệ capacity | Rate limits theo model/account, token usage, queued calls, mã lỗi thực. |
-| `401` từ EAS | Token EAS sai/thiếu | Header, loại gateway, endpoint/token từ console. |
-| `404` từ EAS | Thiếu path operation hoặc sai service/model API | Full URL từ console và API contract của model server. |
-| `502/503`/timeout tại EAS | Replica không ready, model load, gateway/backend hoặc quá tải | Service state, ready replicas, logs, CPU/GPU/queue, scale events. |
-| TTFT cao nhưng TPOT bình thường | Queue wait, prefill/context lớn, cold start | Queue wait, input tokens, replica readiness, GPU prefill metrics. |
-| TPOT cao và GPU/VRAM bão hòa | Decode throughput/competition, KV cache, batch | GPU memory, running requests, output tokens/s, OOM errors. |
-| GPU util thấp nhưng p99 cao | CPU preprocessing, network/OSS load, batching wait, serialization | CPU/IO profile, network RTT, model load, client traces. |
-| Autoscaler tăng desired nhưng ready chưa tăng | Hết quota/GPU inventory, kéo image/model lâu, readiness fail | Scheduling events, error, scale/provisioning duration, account quota. |
-| Chi phí cao khi QPS thấp | Always-on replicas, không stop EAS public resources, gateway phí cố định | Billing EAS, thời gian resource provisioned, replica min và idle ratio. |
+| `401/403` from Model Studio | Region/base URL–API key/plan mismatch, model scope, or permissions | Base URL, region, key type, workspace, model ID; never log key. |
+| `429` from Model Studio | RPM/TPM/RPS/TPS, burst, or platform capacity protection | Per-model/account rate limits, token usage, queued calls, exact subcode. |
+| `401` from EAS | Bad/missing EAS token | Headers, gateway mode, endpoint/token in console. |
+| `404` from EAS | Missing operation path or wrong service/model API | Full console URL and model server API contract. |
+| `502/503`/timeout at EAS | Unready replicas, model loading, gateway/backend issue, overload | Service state, ready replicas, logs, CPU/GPU/queue, scale events. |
+| High TTFT with normal TPOT | Queue wait, large prefill/context, cold start | Queue wait, input tokens, replica readiness, GPU prefill metrics. |
+| High TPOT and saturated GPU/VRAM | Decode competition, KV cache pressure, batch size | GPU memory, running requests, output tokens/s, OOM errors. |
+| Low GPU util yet high p99 | CPU preprocessing, network/OSS load, batching wait, serialization | CPU/IO profile, network RTT, model load, client traces. |
+| Autoscaler raises desired but ready lags | Exhausted quota/GPU inventory, slow image/model pull, readiness failure | Scheduling events, errors, scale/provisioning time, account quotas. |
+| High cost at low QPS | Always-on replicas, unstopped EAS public resources, fixed gateway fees | EAS billing, provisioned resource duration, min replicas, idle ratio. |
 
-## 14. So sánh chi phí và công suất
+## 14. Comparing Cost and Capacity
 
-### 14.1. Model Studio: chi phí theo model/usage
+### 14.1. Model Studio: Usage/Model-Based Cost
 
-Tính sơ bộ từ số lượt gọi và token:
+Rough calculation from calls and tokens:
 
 ```text
-Chi phí model API (khái quát)
-  = input_tokens × giá đầu vào theo model
-  + output_tokens × giá đầu ra theo model
-  + các khoản phát sinh theo modality/batch/caching nếu dịch vụ áp dụng
+Model API cost (conceptual)
+  = input_tokens × model_input_rate
+  + output_tokens × model_output_rate
+  + any modality/batch/caching charges applied by the service
 ```
 
-Không dùng một đơn giá chung cho mọi model: giá thay đổi theo model, region, input/output length, cached tokens và tính năng. Tài khoản có thể vẫn gặp quota/RPM/TPM dù ngân sách còn. Lập cảnh báo chi phí/quota và cap số tokens trên request.
+Do not apply a single blended rate across models: rates vary by model, region, input/output length, cached tokens, and features. An account can also hit RPM/TPM quotas while budget remains. Set spend/quota alerts and cap per-request tokens.
 
-### 14.2. PAI-EAS: chi phí tài nguyên và hạ tầng
+### 14.2. PAI-EAS: Resource and Infrastructure Cost
 
-Đối với EAS trả theo tài nguyên:
+For resource-billed EAS:
 
 ```text
-Chi phí EAS ước tính
-  ≈ Σ(replica_count_theo_thời_gian × giá instance × thời_gian)
-  + chi phí gateway dedicated
-  + disk/OSS/NAS và network (nếu phát sinh)
-  + chi phí tài nguyên dedicated/subscription theo hợp đồng
+Estimated EAS cost
+  ≈ Σ(replica_count_over_time × instance_rate × duration)
+  + dedicated_gateway_cost
+  + disk/OSS/NAS and network (if incurred)
+  + dedicated/subscription resource commitments per contract
 ```
 
-Ví dụ **minh họa không phải giá Alibaba Cloud**:
+**Illustrative example (not Alibaba Cloud pricing):**
 
-| Phương án | Giả định | Ước tính giờ tài nguyên/ngày |
+| Strategy | Assumption | Estimated instance-hours/day |
 | --- | --- | ---: |
-| Fixed 4 replica | 4 replica chạy 24 giờ | 96 instance-hours |
-| Min 2 + peak 8 | 2 replica trong 20 giờ, 8 replica trong 4 giờ | 72 instance-hours |
-| Scale-to-zero (nếu hỗ trợ) | 0 replica trong 18 giờ, 4 replica trong 6 giờ | 24 instance-hours |
+| Fixed 4 replicas | 4 replicas running 24 hours | 96 instance-hours |
+| Min 2 + peak 8 | 2 replicas for 20 h, 8 replicas for 4 h | 72 instance-hours |
+| Scale-to-zero (if supported) | 0 replicas for 18 h, 4 replicas for 6 h | 24 instance-hours |
 
-Chỉ tính instance-hours ở trên, **chưa** tính phí gateway, disk, việc cấp phát, warm-up, sự thiếu hụt công suất, overhead/efficiency, chính sách min=0 hoặc yêu cầu sẵn sàng của SLO. Số tiền thật phải lấy từ [EAS billing](https://www.alibabacloud.com/help/en/pai/product-overview/billing-of-eas) và invoice, vì public/dedicated resources và serverless variant có quy tắc khác nhau.
+This counts instance-hours only—**excluding** gateway fees, disks, provisioning, warm-up, capacity shortages, overhead/efficiency, `min=0` restrictions, and SLO readiness constraints. Pull real figures from [EAS billing](https://www.alibabacloud.com/help/en/pai/product-overview/billing-of-eas) and invoices, as public/dedicated resources and serverless variants follow distinct rules.
 
-Với workload baseline lớn, EAS dedicated/subscription có thể tối ưu giá; nếu có traffic burst, [elastic resource pool](https://www.alibabacloud.com/help/en/pai/elastic-resource-pool) có thể cho dedicated resources ưu tiên trước, rồi overflow sang pay-as-you-go public khi thiếu capacity. Cần xem quota, inventory và cấu hình resource type, không cho rằng burst luôn tự được cấp đủ GPU.
+For large steady baselines, EAS dedicated/subscription plans can lower unit cost; for bursty traffic, an [elastic resource pool](https://www.alibabacloud.com/help/en/pai/elastic-resource-pool) can prioritize dedicated capacity first and overflow to pay-as-you-go public resources. Verify quotas, inventory, and resource types—never assume bursts always receive unlimited GPUs.
 
-### 14.3. ACK/KServe: chi phí sở hữu giải pháp
+### 14.3. ACK/KServe: Total Cost of Ownership
 
-Tính node/GPU reservations, phần idle, cluster management, OSS/NAS/PVC, ingress/NLB, monitoring và công vận hành. GPU utilization thấp kéo dài có thể do batch nhỏ hoặc model quá nhỏ; thử batching, nhiều model trên cùng GPU (nếu kiểm soát resource isolation), quantization hoặc chọn instance nhỏ hơn trước khi mở rộng.
+Include node/GPU reservations, idle headroom, cluster management, OSS/NAS/PVC storage, ingress/NLB, monitoring, and operational labor. Sustained low GPU utilization often signals small batches or oversized instances; test dynamic batching, multi-model co-location (with verified isolation), quantization, or smaller instances before scaling out.
 
-## 15. Quy trình chọn giải pháp cho dự án
+## 15. Project Selection Workflow
 
-### Bước 1 — Ghi rõ workload và ràng buộc
+### Step 1 — Specify Workload and Constraints
 
-Lập **hợp đồng inference** gồm: loại model, size, input/output schema, số tokens/request hoặc dữ liệu ảnh, peak QPS/concurrency, p95/p99/TTFT, error budget, data residency, thời gian giữ dữ liệu, budget tháng, RTO/RPO và đội chịu trách nhiệm vận hành.
+Create an **inference contract** listing model type, size, input/output schemas, tokens/request or image specs, peak QPS/concurrency, p95/p99/TTFT, error budget, data residency, retention, monthly budget, RTO/RPO, and owning operations team.
 
-### Bước 2 — So sánh phương án theo cùng bộ dữ liệu
+### Step 2 — Compare Options on the Same Dataset
 
-Thử Model Studio nếu model sẵn có đáp ứng chất lượng. Thử PAI-EAS với model artifact và serving engine tương đương. Nếu dùng ACK/KServe, đo thêm chi phí vận hành/khả năng scale cùng SLO. Chạy load test với cùng dataset và thời gian warm-up; không so model 1B với model 70B rồi kết luận bản nào có “hạ tầng tốt hơn” chỉ từ QPS.
+Test Model Studio if catalog models meet quality targets. Test PAI-EAS with equivalent artifacts and serving engines. For ACK/KServe, include operational overhead alongside SLO scaling tests. Load test with identical datasets and warm-up periods; never compare a 1B model against a 70B model and declare one platform "faster" purely from QPS.
 
-### Bước 3 — Chọn endpoint/network thực
+### Step 3 — Verify Actual Endpoint and Network Path
 
-Xác minh DNS, TLS, region, gateway/path, auth, IAM và giới hạn payload. Từ ECS/ACK kiểm tra kết nối ở **đúng mạng deploy**, không dùng kết quả curl trên laptop ngoài VPC để kết luận private endpoint hoạt động.
+Validate DNS, TLS, region, gateway/path, auth, IAM, and payload caps. Test connectivity from ECS/ACK **inside the target deployment network**; never assume a `curl` from an external laptop proves a private endpoint works.
 
-### Bước 4 — Xây policy co giãn
+### Step 4 — Author the Scaling Policy
 
-Chọn min/max replicas, QPS/GPU/CPU/queue threshold, scale-in/out delay, warm-up, reserved capacity. Với Model Studio, chọn traffic shaping, request/token budgets và quota thay vì cấu hình EAS autoscaler. Với KServe, kiểm tra addon/serverless mode thực sự đã sẵn có.
+Pick min/max replicas, QPS/GPU/CPU/queue thresholds, scale-in/out delays, warm-up, and reserved headroom. For Model Studio, design traffic shaping, request/token budgets, and quotas instead of EAS autoscalers. For KServe, verify which add-ons/serverless modes are actually installed.
 
-### Bước 5 — Test và rollback
+### Step 5 — Test and Prepare Rollback
 
-Thử tải ổn định, burst, low traffic/cold start, failure, long context/large payload, provider 429, invalid token, timeout, rollout new model. Đặt alert khi SLO xấu đi hoặc chi phí tăng; giữ khả năng rollback model/endpoint nếu canary không đạt.
+Exercise steady load, bursts, cold starts, failures, long contexts/large payloads, provider 429s, invalid tokens, timeouts, and new model rollouts. Set alerts on SLO degradation and cost spikes; keep model/endpoint rollback ready if a canary fails.
 
-## 16. Bài thực hành
+## 16. Hands-On Labs
 
-### Bài A — Chọn endpoint cho ứng dụng Java
+### Lab A — Choosing an Endpoint for a Java App
 
-**Tình huống:** cần chat AI trong cổng hỗ trợ khách hàng. Yêu cầu p95 TTFT dưới ngưỡng nhóm tự xác định, không được để API key ở frontend.
+**Scenario:** a customer support portal needs AI chat. P95 TTFT must stay under your team's target threshold, and API keys must never reach the frontend.
 
-1. Chọn region phù hợp nhu cầu dữ liệu, tạo workspace/key Model Studio theo quyền được cấp và xác nhận model được hỗ trợ tại region.
-2. Dùng `ModelStudioClient` với secret giả/thật được quản lý qua runtime, không commit key vào Git.
-3. Chạy ba mẫu prompt ngắn/vừa/dài qua backend Java; ghi status, total latency, TTFT nếu streaming và token usage (không ghi nội dung nhạy cảm).
-4. Tạo lưu lượng tăng dần với công cụ kiểm thử được phép; quan sát `429`, RPM/TPM, p95 và chi phí ước tính.
-5. Trình bày vì sao tạo thêm Pod Java không giúp khi quota Model Studio đã bị giới hạn.
+1. Pick a compliant region, create a Model Studio workspace/key per granted permissions, and confirm regional model support.
+2. Run `ModelStudioClient` using runtime-injected secrets; never commit keys to Git.
+3. Send short, medium, and long sample prompts through the Java backend; record status, total latency, streaming TTFT, and token usage (omit sensitive payloads).
+4. Ramp traffic gently with an approved test tool; observe `429`, RPM/TPM, p95, and estimated spend.
+5. Explain why adding Java Pods does not relieve Model Studio quota limits.
 
-### Bài B — Thử PAI-EAS endpoint
+### Lab B — Testing a PAI-EAS Endpoint
 
-**Tình huống:** cần triển khai mô hình classification custom cho ứng dụng trên ACK. Dùng model nhỏ/instance CPU trong tài khoản test để hạn chế chi phí.
+**Scenario:** deploy a custom classifier for an ACK application using a small model/CPU instance in a test account to control costs.
 
-1. Tạo service EAS bằng model hoặc image được phép; đợi trạng thái `Running`, ghi rõ model version và resource spec.
-2. Lấy **public/shared** và **VPC/shared** endpoint từ console (nếu có), kiểm tra đúng full invocation path và service token.
-3. Từ Pod trong ACK cùng region, gửi request mẫu schema đã xác minh; quan sát status, p95 latency và lượt request thành công.
-4. Thử gọi sai token, sai path để phân biệt `401` và `404` (môi trường test, không log credentials).
-5. Với service test phù hợp, bật min=2, max=4 và ngưỡng QPS thấp có chủ đích; chạy load test để thấy desired/ready replicas và scale-in delay.
-6. Dừng hoặc xóa service test sau khi hoàn thành để tránh phí instance nhàn rỗi; kiểm tra Billing của EAS và tài nguyên phụ trợ.
+1. Create an EAS service with an approved model or image; wait for `Running`, recording model version and resource spec.
+2. Retrieve **public/shared** and **VPC/shared** endpoints from the console (where available); verify full invocation path and service token.
+3. From an ACK Pod in the same region, send schema-valid sample requests; observe status, p95 latency, and success rate.
+4. Test a bad token and bad path to distinguish `401` vs. `404` (in test only; never log credentials).
+5. On a test service, enable `min=2`, `max=4`, and an intentionally low QPS threshold; run load to observe desired/ready replicas and scale-down stabilization.
+6. Stop or delete the test service afterward to avoid idle instance charges; check EAS and auxiliary resource billing.
 
-### Bài C — So sánh policy scaling
+### Lab C — Comparing Scaling Policies
 
-Từ kết quả load test một replica, giả sử đạt 15 QPS ở p95 yêu cầu. Thiết kế ba chính sách: **fixed**, **autoscale min>0**, **async scale-to-zero** (chỉ nếu hệ thống hỗ trợ). Với peak 75 QPS và hệ số sử dụng mục tiêu 0,7:
+From a single-replica load test achieving 15 QPS at target p95, design three policies: **fixed**, **autoscale min>0**, and **async scale-to-zero** (only if supported). For a 75 QPS peak and 0.7 target utilization:
 
 ```text
-QPS thiết kế/replica = 15 × 0,7 = 10,5 QPS
-Replica tối thiểu tại peak = ceil(75 / 10,5) = 8
+Design QPS per replica = 15 × 0.7 = 10.5 QPS
+Minimum replicas at peak = ceil(75 / 10.5) = 8
 ```
 
-Lập bảng min/max, thời gian khởi động model, chi phí instance-hours, p99 khi burst và khả năng đáp ứng sau một replica bị lỗi. Giải thích tại sao một policy `max=8` có thể đủ cho tải lý thuyết nhưng thiếu dự phòng khi phải rollout/khởi động lại GPU.
+Tabulate min/max, model startup time, instance-hour cost, burst p99, and survivability if one replica fails. Explain why `max=8` covers theoretical load yet lacks headroom during rollouts or GPU restarts.
 
-### Bài D — Chẩn đoán bottleneck
+### Lab D — Diagnosing a Bottleneck
 
-1. Tạo input dài hơn bình thường nhưng không có dữ liệu nhạy cảm; đo TTFT, TPOT và token throughput.
-2. Tăng đồng thời request trong phạm vi tài khoản test; quan sát queue wait, GPU memory, `429`/`503` và timeouts.
-3. Xác định một nguyên nhân làm p99 tăng: quota model API, CPU preprocessing, model queue hay thiếu VRAM; dựa trên **ít nhất hai nguồn số liệu**.
-4. Thử một thay đổi (giảm output tokens, tăng replica, cải thiện batching hoặc queue) rồi đo lại với cùng workload.
+1. Send longer-than-usual non-sensitive inputs; measure TTFT, TPOT, and token throughput.
+2. Increase concurrency within test account limits; observe queue wait, GPU memory, `429`/`503`, and timeouts.
+3. Identify one root cause of rising p99—model API quota, CPU preprocessing, model queue, or VRAM shortage—backed by **at least two telemetry sources**.
+4. Apply one change (cap output tokens, add replicas, tune batching or queueing) and re-measure on the identical workload.
 
-### Tiêu chí nghiệm thu
+### Acceptance Criteria
 
-- [ ] Chọn phương án Model Studio/PAI-EAS/ACK có lập luận theo model, dữ liệu, SLO, chi phí và khả năng vận hành.
-- [ ] Endpoint có region, path, protocol, mạng, credential và TLS phù hợp; không đưa secret ra frontend/log.
-- [ ] Phân biệt Model Studio quota/RPM/TPM với replica autoscaling của EAS/ACK.
-- [ ] Tính được số replica ban đầu bằng QPS đo được và headroom, có kế hoạch capacity khi burst/cold start.
-- [ ] Đọc được p95/p99, TTFT/TPOT, queue, ready replicas, GPU memory và error rate; có load test thực tế.
-- [ ] Giải thích được scale-to-zero không phù hợp với nhiều ứng dụng realtime, và không đồng nhất với serverless billing.
-- [ ] Có retry/backpressure/idempotency theo loại tác vụ, canary/rollback và alert chi phí.
-- [ ] Dọn tài nguyên lab và xác nhận các khoản có thể tiếp tục bị tính phí.
+- [ ] Selected Model Studio/PAI-EAS/ACK with rationale covering model, data, SLO, cost, and operations.
+- [ ] Endpoint uses proper region, path, protocol, networking, credentials, and TLS; zero secrets in frontend/logs.
+- [ ] Distinguished Model Studio RPM/TPM quotas from EAS/ACK replica autoscaling.
+- [ ] Computed initial replica count from measured QPS and headroom, accounting for bursts and cold starts.
+- [ ] Read and interpreted p95/p99, TTFT/TPOT, queues, ready replicas, GPU memory, and error rates from real load tests.
+- [ ] Explained why scale-to-zero fails many real-time SLOs and differs from serverless per-call billing.
+- [ ] Configured task-appropriate retries/backpressure/idempotency, canary/rollback, and cost alerts.
+- [ ] Cleaned up lab resources and verified any lingering billable items.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Hai ứng dụng Java cùng gọi một Model Studio model nhưng dùng hai API key khác nhau: vì sao vẫn có thể cùng bị `429`?
-2. Khi muốn chạy custom model có weights riêng và tối ưu vLLM trên GPU, nên đánh giá PAI-EAS hay Model Studio trước? Cần đo những gì?
-3. EAS shared gateway và VPC direct connection khác nhau thế nào về routing, chi phí cấu hình và security group?
-4. Vì sao một GPU sử dụng 55% vẫn có thể làm request context dài thất bại vì VRAM?
-5. Một replica đạt 20 QPS trong stress test nhưng p99 xấu ở 20 QPS. Có nên chọn threshold 20 QPS để scale không?
-6. Có 100 QPS peak, mỗi replica phục vụ an toàn 12,5 QPS. Cần tối thiểu bao nhiêu replica trước khi thêm dự phòng?
-7. Tại sao scale-to-zero có thể làm time-to-first-token không đáp ứng SLO dù chi phí khi idle thấp?
-8. Vì sao pay-as-you-go EAS đang chạy 2 replica vẫn có thể có phí khi không nhận request nào?
-9. `TTFT` và `TPOT` phân biệt điều gì? Đâu là tín hiệu giúp phân biệt queue/prefill chậm với decode chậm?
-10. Nếu tăng số Pod Spring Boot mà tỷ lệ lỗi `429` không giảm, hướng điều tra tiếp theo là gì?
-11. Khi dùng EAS qua public/shared gateway, vì sao chỉ gắn security group cho instance chưa đủ giới hạn mọi luồng?
-12. Trong roll-out model mới, làm thế nào để xác nhận chất lượng đầu ra và độ trễ không hồi quy trước khi chuyển toàn bộ traffic?
+1. Two Java apps call the same Model Studio model with different API keys: why can both still hit `429` together?
+2. To run a custom model with private weights and tune vLLM on GPUs, should you evaluate PAI-EAS or Model Studio first, and what should you measure?
+3. How do EAS shared gateways and VPC direct connections differ in routing, setup cost, and security group behavior?
+4. Why can a GPU at 55% compute utilization still fail long-context requests due to VRAM?
+5. A replica hits 20 QPS in a stress test, but p99 degrades at 20 QPS. Should you set the scale threshold to 20 QPS?
+6. At 100 QPS peak and 12.5 safe QPS per replica, what is the minimum replica count before spare headroom?
+7. Why can scale-to-zero breach a time-to-first-token SLO despite lower idle cost?
+8. Why can a pay-as-you-go EAS service with 2 running replicas still incur charges with zero requests?
+9. What do `TTFT` and `TPOT` distinguish, and which signals separate slow queue/prefill from slow decode?
+10. If adding Spring Boot Pods does not reduce `429` errors, what should you investigate next?
+11. When calling EAS via a public/shared gateway, why is attaching a security group to the instance insufficient to restrict all traffic?
+12. During a new model rollout, how do you verify output quality and latency do not regress before shifting 100% traffic?
 
-## 18. Tài liệu tham khảo
+## 18. References
 
-Tài liệu chính thức được đối chiếu đến **tháng 11/2026**. Nên kiểm tra lại trang theo region/edition vì giá, quota, model list và tính năng thay đổi:
+Official documentation reviewed through **November 2026**. Verify pages by region/edition as pricing, quotas, model lists, and features change:
 
-1. Alibaba Cloud Model Studio, [Base URL overview](https://www.alibabacloud.com/help/en/model-studio/base-url) — workspace-dedicated/legacy/trial endpoints, khác biệt vùng và billing plan.
-2. Alibaba Cloud Model Studio, [Regions and service deployment scopes](https://www.alibabacloud.com/help/en/model-studio/regions) — nơi lưu và thực thi inference, model/region availability.
-3. Alibaba Cloud Model Studio, [OpenAI compatible — Chat](https://www.alibabacloud.com/help/en/model-studio/compatibility-of-openai-with-dashscope) — REST/OpenAI-compatible schema và model IDs.
-4. Alibaba Cloud Model Studio, [Rate limiting](https://www.alibabacloud.com/help/en/model-studio/rate-limit) — RPM, TPM, giới hạn theo giây, dynamic/static throttling và `429`.
-5. Alibaba Cloud PAI, [EAS overview](https://www.alibabacloud.com/help/en/pai/overview-2) — managed inference, GPU/CPU, monitoring, scaling và deployment.
-6. Alibaba Cloud PAI, [Deploy and call a model service on EAS](https://www.alibabacloud.com/help/en/pai/product-overview/eas-quick-start) — triển khai thử và lấy endpoint/token.
-7. Alibaba Cloud PAI, [Overview of invocation methods](https://www.alibabacloud.com/help/en/pai/methods-for-calling-services/) — shared/dedicated gateway, VPC direct, NLB/Nacos và gRPC.
-8. Alibaba Cloud PAI, [Invoke through shared gateway](https://www.alibabacloud.com/help/en/pai/call-via-shared-gateway-public-network-intranet) — public/VPC addresses, token và full request path.
-9. Alibaba Cloud PAI, [EAS client SDK](https://www.alibabacloud.com/help/en/pai/sdks/) — Java SDK cho direct connection/discovery.
-10. Alibaba Cloud PAI, [Horizontal auto scaling](https://www.alibabacloud.com/help/en/pai/enable-or-disable-the-horizontal-auto-scaling-feature) — min/max, QPS/CPU/GPU/queue, delay, scale-to-zero.
-11. Alibaba Cloud PAI, [Asynchronous inference](https://www.alibabacloud.com/help/en/pai/queue-service-and-asynchronous-inference) — queue service và scale theo backlog.
-12. Alibaba Cloud PAI, [Service stress testing](https://www.alibabacloud.com/help/en/pai/automatic-service-stress-testing) — QPS/RT và TTFT/TPOT/tokens per second.
-13. Alibaba Cloud PAI, [EAS billing](https://www.alibabacloud.com/help/en/pai/product-overview/billing-of-eas) — resource duration, subscription và giới hạn serverless billing.
-14. Alibaba Cloud PAI, [Elastic resource pool](https://www.alibabacloud.com/help/en/pai/elastic-resource-pool) — dedicated baseline và burst sang public resources.
-15. Alibaba Cloud ACK, [Deploy KServe model inference in serverless mode](https://www.alibabacloud.com/help/en/ack/cloud-native-ai-suite/user-guide/deploy-kserve-model-inference-service) — KServe, Knative/ASM prerequisites và scale-to-zero.
+1. Alibaba Cloud Model Studio, [Base URL overview](https://www.alibabacloud.com/help/en/model-studio/base-url) — workspace-dedicated/legacy/trial endpoints, regional differences, and billing plans.
+2. Alibaba Cloud Model Studio, [Regions and service deployment scopes](https://www.alibabacloud.com/help/en/model-studio/regions) — where inference runs/stores data, model/region availability.
+3. Alibaba Cloud Model Studio, [OpenAI compatible — Chat](https://www.alibabacloud.com/help/en/model-studio/compatibility-of-openai-with-dashscope) — REST/OpenAI-compatible schemas and model IDs.
+4. Alibaba Cloud Model Studio, [Rate limiting](https://www.alibabacloud.com/help/en/model-studio/rate-limit) — RPM, TPM, per-second limits, dynamic/static throttling, and `429`.
+5. Alibaba Cloud PAI, [EAS overview](https://www.alibabacloud.com/help/en/pai/overview-2) — managed inference, GPU/CPU, monitoring, scaling, and deployment.
+6. Alibaba Cloud PAI, [Deploy and call a model service on EAS](https://www.alibabacloud.com/help/en/pai/product-overview/eas-quick-start) — test deployment and retrieving endpoints/tokens.
+7. Alibaba Cloud PAI, [Overview of invocation methods](https://www.alibabacloud.com/help/en/pai/methods-for-calling-services/) — shared/dedicated gateways, VPC direct, NLB/Nacos, and gRPC.
+8. Alibaba Cloud PAI, [Invoke through shared gateway](https://www.alibabacloud.com/help/en/pai/call-via-shared-gateway-public-network-intranet) — public/VPC addresses, tokens, and full request paths.
+9. Alibaba Cloud PAI, [EAS client SDK](https://www.alibabacloud.com/help/en/pai/sdks/) — Java SDK for direct connection and discovery.
+10. Alibaba Cloud PAI, [Horizontal auto scaling](https://www.alibabacloud.com/help/en/pai/enable-or-disable-the-horizontal-auto-scaling-feature) — min/max, QPS/CPU/GPU/queue, delays, and scale-to-zero.
+11. Alibaba Cloud PAI, [Asynchronous inference](https://www.alibabacloud.com/help/en/pai/queue-service-and-asynchronous-inference) — queue service and backlog-driven scaling.
+12. Alibaba Cloud PAI, [Service stress testing](https://www.alibabacloud.com/help/en/pai/automatic-service-stress-testing) — QPS/RT and TTFT/TPOT/tokens per second.
+13. Alibaba Cloud PAI, [EAS billing](https://www.alibabacloud.com/help/en/pai/product-overview/billing-of-eas) — resource duration, subscriptions, and serverless billing limits.
+14. Alibaba Cloud PAI, [Elastic resource pool](https://www.alibabacloud.com/help/en/pai/elastic-resource-pool) — dedicated baseline overflowing to public resources.
+15. Alibaba Cloud ACK, [Deploy KServe model inference in serverless mode](https://www.alibabacloud.com/help/en/ack/cloud-native-ai-suite/user-guide/deploy-kserve-model-inference-service) — KServe, Knative/ASM prerequisites, and scale-to-zero.

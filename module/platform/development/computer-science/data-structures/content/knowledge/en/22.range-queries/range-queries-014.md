@@ -1,16 +1,16 @@
-# Hợp thành nhãn cập nhật và bảo toàn bất biến tổng hợp
+# Composing Update Tags and Preserving Aggregate Invariants
 
-Lazy propagation cho phép cây phân đoạn xử lý cập nhật trên cả một đoạn mà không phải đi xuống từng lá. Thay vì cập nhật ngay mọi phần tử, ta áp dụng phép biến đổi lên giá trị tổng hợp ở nút đại diện cho đoạn đó và lưu một **nhãn cập nhật đang chờ** (lazy tag) để truyền xuống các nút con khi cần.
+Lazy propagation allows a segment tree to process updates across an entire range without descending to every leaf. Instead of updating every element immediately, we apply a transformation to the aggregate value at the node representing that range and store a **pending update tag** (lazy tag) to propagate down to child nodes when needed.
 
-Khi một đoạn nhận nhiều cập nhật liên tiếp, các nhãn phải được **hợp thành theo đúng thứ tự thời gian**. Đây là phần dễ sai nhất: phép cộng rồi gán không tương đương với gán rồi cộng. Nếu hợp thành sai thứ tự, giá trị tổng hợp tại nút có thể trông hợp lệ trong một số truy vấn toàn đoạn nhưng sai khi truy vấn một đoạn con sau khi đẩy nhãn xuống.
+When a range receives multiple consecutive updates, tags must be **composed in chronological order**. This is the easiest part to get wrong: adding then assigning is not equivalent to assigning then adding. If composed in the wrong order, a node's aggregate may look right on some whole-range queries yet turn out wrong when querying a subrange after pushing tags down.
 
-Bài thuộc chương **Truy vấn đoạn** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; trọng tâm là **bất biến, thao tác và độ phức tạp thời gian/bộ nhớ**. Bài này trình bày cách mô hình hóa nhãn như phép biến đổi trên aggregate, quy tắc hợp thành, các bất biến khi apply/push/pull, ví dụ range add/range assign, và cài đặt cây phân đoạn lazy cho tổng đoạn.
+This lesson belongs to the **Range Queries** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** course. The course builds data structure foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs; the focus is on **invariants, operations, and time/space complexity**. This lesson shows how to model tags as transformations on aggregates, composition rules, invariants during apply/push/pull, range add/range assign examples, and an implementation of a lazy segment tree for range sums.
 
-## 1. Cây phân đoạn và aggregate của một đoạn
+## 1. Segment Trees and Range Aggregates
 
-Cho mảng A có n phần tử. Cây phân đoạn chia mảng thành các đoạn liên tiếp. Mỗi nút biểu diễn một đoạn [l,r) và lưu một giá trị tổng hợp của các phần tử trong đoạn đó.
+Given an array A with n elements. A segment tree partitions the array into contiguous ranges. Each node represents a range [l,r) and stores an aggregate value of the elements in that range.
 
-Ví dụ với mảng:
+Example with array:
 
 ~~~text
 A = [2, 1, 4, 3]
@@ -22,64 +22,64 @@ A = [2, 1, 4, 3]
        [0,1)2  [1,2)1   [2,3)4  [3,4)3
 ~~~
 
-Ở đây aggregate là tổng. Nếu cần truy vấn min hoặc max, mỗi nút có thể lưu giá trị nhỏ nhất hoặc lớn nhất. Nếu cần nhiều loại truy vấn, nút có thể lưu một tuple như (sum, min, max, length).
+Here the aggregate is sum. If min or max queries are needed, each node can store the minimum or maximum value. If multiple query types are needed, a node can store a tuple such as (sum, min, max, length).
 
-Phép gộp aggregate của hai đoạn con là:
+The operation combining two child aggregates is:
 
 \[
 sum(parent)=sum(left)+sum(right).
 \]
 
-Ta gọi phép gộp này là combine. Với tổng, phần tử đơn vị là 0; với min, phần tử đơn vị thường là +∞; với max là -∞.
+We call this combine. For sum, the identity element is 0; for min, the identity is typically +∞; for max, it is -∞.
 
-### 1.1. Vì sao cần lazy propagation?
+### 1.1. Why Is Lazy Propagation Needed?
 
-Nếu cập nhật cộng d vào từng phần tử của đoạn [l,r), cách cập nhật trực tiếp có thể mất O(n) trong trường hợp xấu nhất. Cây phân đoạn thường chỉ cần O(log n) nút biên và các nút phủ trọn đoạn.
+If adding d to every element of range [l,r), direct updates can take O(n) in the worst case. A segment tree typically touches only O(log n) boundary and fully covered nodes.
 
-Với một nút biểu diễn đoạn có length = r-l và tổng s, cập nhật cộng d cho mọi phần tử biến tổng thành:
+For a node representing a range with length = r-l and sum s, adding d to every element transforms the sum into:
 
 \[
 s'=s+d\cdot length.
 \]
 
-Không cần đi xuống từng lá để tính lại từng phần tử. Ta cập nhật aggregate tại nút và ghi nhãn “cộng d” để các nút con nhận cập nhật đó sau.
+There is no need to walk down to every leaf to recompute individual elements. We update the aggregate at the node and record an "add d" tag so child nodes receive that update later.
 
-## 2. Nhãn cập nhật là một phép biến đổi
+## 2. An Update Tag Is a Transformation
 
-Một lazy tag không chỉ là con số cần cộng; nó biểu diễn **một phép biến đổi sẽ được áp dụng lên từng phần tử trong đoạn**.
+A lazy tag is not merely a number to add; it represents **a transformation to be applied to each element in the range**.
 
-Gọi f là phép biến đổi trên giá trị phần tử. Với một đoạn X, ký hiệu aggregate của đoạn là S(X). Ta cần một hàm map để cập nhật aggregate mà không duyệt mọi phần tử:
+Let f be the transformation on element values. For a range X, denote its aggregate by S(X). We need a map function to update the aggregate without iterating over every element:
 
 \[
 map(f,S(X),length(X))=S(f(X)).
 \]
 
-Ví dụ với tổng và phép cộng d:
+For example, with sum and addition d:
 
 \[
 map(add(d),sum,length)=sum+d\cdot length.
 \]
 
-Với phép gán mọi phần tử thành c:
+With assigning every element to c:
 
 \[
 map(assign(c),sum,length)=c\cdot length.
 \]
 
-Nếu chỉ lưu sum, length của đoạn là thông tin cần thiết để cập nhật chính xác.
+If only sum is stored, range length is required information to update accurately.
 
-### 2.1. Hai điều kiện để lazy propagation hợp lệ
+### 2.1. Two Conditions for Valid Lazy Propagation
 
-Một aggregate và một họ nhãn có thể dùng lazy propagation hiệu quả khi:
+An aggregate and a family of tags support efficient lazy propagation when:
 
-1. Có thể cập nhật aggregate của cả đoạn bằng một công thức đủ nhanh, thường O(1).
-2. Có thể hợp thành hai nhãn thành một nhãn tương đương, không cần lưu lại toàn bộ lịch sử cập nhật.
+1. The aggregate of an entire range can be updated by a sufficiently fast formula, typically O(1).
+2. Two tags can be composed into a single equivalent tag without storing the entire update history.
 
-Nếu một phép cập nhật không thể được biểu diễn chính xác trên aggregate đang lưu, ta phải bổ sung metadata hoặc chọn cấu trúc khác. Không thể chỉ lưu sum rồi kỳ vọng xử lý mọi phép biến đổi tùy ý.
+If an update cannot be expressed accurately on the stored aggregate, we must add metadata or choose another structure. You cannot store only sum and expect to handle arbitrary transformations.
 
-### 2.2. Tính tương thích với phép combine
+### 2.2. Compatibility with combine
 
-Nếu một đoạn gồm hai đoạn con L và R, aggregate của cha là combine(SL, SR). Phép biến đổi phải tương thích với combine:
+If a range consists of two subranges L and R, the parent aggregate is combine(SL, SR). The transformation must be compatible with combine:
 
 \[
 map(f,combine(S_L,S_R))
@@ -87,7 +87,7 @@ map(f,combine(S_L,S_R))
 combine(map(f,S_L),map(f,S_R)).
 \]
 
-Với tổng, combine là cộng và map của phép cộng d dùng cả length:
+For sum, combine is addition and the map of add(d) uses length:
 
 \[
 (s_L+s_R)+d(len_L+len_R)
@@ -95,323 +95,323 @@ Với tổng, combine là cộng và map của phép cộng d dùng cả length:
 (s_L+d\,len_L)+(s_R+d\,len_R).
 \]
 
-Hai vế bằng nhau. Vì vậy có thể cập nhật aggregate cha trước rồi đẩy nhãn xuống con sau mà vẫn giữ bất biến.
+Both sides are equal. Therefore we can update the parent aggregate first and push the tag down to children later while preserving the invariant.
 
-## 3. Bất biến lazy của một nút
+## 3. Lazy Invariant of a Node
 
-Một nút lazy segment tree cần giữ hai lớp thông tin:
+A lazy segment tree node maintains two layers of information:
 
-- **Aggregate:** kết quả đúng cho toàn bộ đoạn của nút sau tất cả cập nhật đã áp dụng lên đoạn đó.
-- **Lazy tag:** phép biến đổi còn đang chờ truyền xuống các nút con.
+- **Aggregate:** the exact result for the node's entire range after all updates applied to that range.
+- **Lazy tag:** the transformation still pending propagation down to child nodes.
 
-Nhãn đang chờ đã được áp dụng lên aggregate của nút. Nó chỉ chưa được áp dụng lên aggregate của các con.
+The pending tag has already been applied to the node's own aggregate. It just has not yet been applied to the children's aggregates.
 
-Đây là bất biến quan trọng:
+This is the critical invariant:
 
-> Aggregate tại nút luôn phản ánh trạng thái mới nhất của toàn đoạn; lazy tag ghi lại phần cập nhật mà các cây con chưa nhận.
+> The aggregate at a node always reflects the latest state of its entire range; the lazy tag records the update portion that its subtrees have not yet received.
 
-Ví dụ nút [0,4) đang có sum=30 sau khi cộng 5 lên cả bốn phần tử. Hai con có thể vẫn lưu tổng cũ, chẳng hạn 7 và 3, nhưng nút cha lưu 30 và lazy tag là add(5). Khi push, mỗi con được cộng thêm 5 trên từng phần tử thuộc đoạn của nó; tổng hai con sau push sẽ bằng 30.
+For instance, node [0,4) has sum=30 after adding 5 across all four elements. Its two children may still store old sums, such as 7 and 3, while the parent stores 30 and lazy tag add(5). On push, each child gets +5 on every element in its range; the sum of the two children after push will equal 30.
 
 ### 3.1. Apply
 
-Apply một tag f lên nút:
+Applying a tag f to a node:
 
-1. Biến đổi aggregate của nút bằng map(f, aggregate, length).
-2. Hợp thành f vào lazy tag đang có của nút.
-3. Không đi xuống các con.
+1. Transform the node's aggregate using map(f, aggregate, length).
+2. Compose f onto the node's existing lazy tag.
+3. Do not descend to children.
 
-Nếu nút có tag cũ g và vừa nhận cập nhật mới f, tag mới phải biểu diễn “làm g trước, rồi làm f”:
+If the node had an old tag g and just received a new update f, the new tag must represent "do g first, then do f":
 
 \[
 tag_{new}=f\circ g.
 \]
 
-Đọc từ phải sang trái: g được thực hiện trước; f được thực hiện sau.
+Read right to left: g is executed first; f is executed second.
 
 ### 3.2. Push
 
-Push truyền tag đang chờ từ nút cha xuống hai con:
+Push propagates the pending tag from a parent down to its two children:
 
-1. Apply tag của cha lên aggregate và lazy tag của con trái.
-2. Apply tag của cha lên aggregate và lazy tag của con phải.
-3. Xóa tag đang chờ ở cha về identity.
+1. Apply the parent's tag to the left child's aggregate and lazy tag.
+2. Apply the parent's tag to the right child's aggregate and lazy tag.
+3. Reset the parent's pending tag back to the identity.
 
-Sau push, aggregate cha vẫn đúng. Vì tag đã được truyền xuống, combine của hai aggregate con giờ cũng bằng aggregate cha.
+After pushing, the parent's aggregate stays accurate. Because the tag has been propagated, the combine of the two child aggregates now equals the parent's aggregate.
 
 ### 3.3. Pull
 
-Sau khi cập nhật một phần đoạn con, pull tính lại aggregate cha từ hai con:
+After updating part of a subrange, pull recomputes the parent aggregate from its two children:
 
 \[
 aggregate(parent)=combine(aggregate(left),aggregate(right)).
 \]
 
-Pull chỉ an toàn sau khi tag của cha đã được push xuống trước đó. Nếu cha vẫn giữ một tag chưa truyền mà ta ghi đè aggregate bằng combine của hai con cũ, ta sẽ làm mất cập nhật đang chờ.
+Pull is safe only after the parent's tag has already been pushed down beforehand. If the parent still holds an unpropagated tag and we overwrite its aggregate with the combine of stale children, the pending update is lost.
 
-## 4. Hợp thành nhãn phải giữ thứ tự thời gian
+## 4. Tag Composition Must Preserve Chronological Order
 
-Giả sử một phần tử ban đầu là x. Ta thực hiện:
+Suppose an element initially equals x. We perform:
 
-1. Cộng 5.
-2. Gán kết quả thành 3.
+1. Add 5.
+2. Assign the result to 3.
 
-Kết quả cuối là 3, bất kể x ban đầu là gì.
+The final result is 3, regardless of the initial x.
 
-Nếu đảo thứ tự:
+If we reverse the order:
 
-1. Gán thành 3.
-2. Cộng 5.
+1. Assign to 3.
+2. Add 5.
 
-Kết quả cuối là 8.
+The final result is 8.
 
-Vậy:
+Thus:
 
 \[
 assign(3)\circ add(5)\ne add(5)\circ assign(3).
 \]
 
-Các phép cập nhật không giao hoán. Một lazy tag tổng hợp phải giữ đúng thứ tự.
+Updates do not commute. A combined lazy tag must preserve the exact order.
 
-### 4.1. Quy ước hàm compose
+### 4.1. Convention of the compose Function
 
-Trong bài, định nghĩa:
+In this lesson, define:
 
 \[
 compose(new,old)=new\circ old.
 \]
 
-Nghĩa là old được áp dụng trước, new được áp dụng sau.
+This means old is applied first, and new is applied second.
 
-Nếu nút đã có tag old và nhận thêm cập nhật new, ta lưu compose(new, old). Đây là quy ước dùng xuyên suốt các ví dụ và code.
+If a node already holds tag old and receives a new update new, we store compose(new, old). This convention is used consistently across all examples and code.
 
-Có thư viện hoặc codebase đặt tên tham số theo chiều ngược lại. Khi đọc implementation, hãy xác minh bằng một ví dụ không giao hoán như assign và add; không suy ra thứ tự chỉ từ tên hàm.
+Some libraries or codebases order parameters in the opposite direction. When reading an implementation, verify with a non-commutative example like assign and add; never infer order solely from the function name.
 
-## 5. Ví dụ tag cộng và gán
+## 5. Example of Addition and Assignment Tags
 
-Với cập nhật range add(d) và range assign(c), có thể biểu diễn tag bằng một trong hai dạng:
+With range add(d) and range assign(c) updates, a tag can be represented in one of two forms:
 
-- add(d): cộng d.
-- assign(c): thay mọi giá trị bằng c.
+- add(d): add d.
+- assign(c): replace every value with c.
 
-Bảng hợp thành, với cập nhật mới ở hàng và tag cũ ở cột:
+Composition table, with new update in the middle column and old tag in the left column:
 
-| Tag cũ | Tag mới | Tag sau hợp thành |
+| Old tag | New tag | Composed tag |
 | --- | --- | --- |
 | add(a) | add(b) | add(a+b) |
 | assign(c) | add(b) | assign(c+b) |
 | add(a) | assign(c) | assign(c) |
 | assign(c1) | assign(c2) | assign(c2) |
 
-Ví dụ:
+Examples:
 
-- Cũ add(5), mới assign(3): tag cuối là assign(3).
-- Cũ assign(3), mới add(5): tag cuối là assign(8).
-- Cũ add(5), mới add(2): tag cuối là add(7).
+- Old add(5), new assign(3): final tag is assign(3).
+- Old assign(3), new add(5): final tag is assign(8).
+- Old add(5), new add(2): final tag is add(7).
 
-Nếu code chỉ lưu một trường add và một trường assign, cần định nghĩa rõ trạng thái “không có assignment” và cách xóa add cũ khi có assignment mới.
+If code stores only one add field and one assign field, clearly define the "no assignment" state and clear old adds whenever a new assignment arrives.
 
-## 6. Biểu diễn tổng quát bằng phép affine
+## 6. General Representation Using Affine Transformations
 
-Một cách thống nhất là biểu diễn tag bằng hai hệ số (a,b), tương ứng phép biến đổi:
+A unified approach is representing a tag with two coefficients (a,b), corresponding to the transformation:
 
 \[
 f(x)=a x+b.
 \]
 
-Các thao tác phổ biến:
+Common operations:
 
-| Cập nhật | a | b |
+| Update | a | b |
 | --- | ---: | ---: |
-| Không đổi | 1 | 0 |
-| Cộng d | 1 | d |
-| Nhân m | m | 0 |
-| Gán c | 0 | c |
-| Nhân m rồi cộng d | m | d |
+| No change | 1 | 0 |
+| Add d | 1 | d |
+| Multiply by m | m | 0 |
+| Assign c | 0 | c |
+| Multiply by m then add d | m | d |
 
-Cách biểu diễn này hỗ trợ add, multiply, assign và các tổ hợp của chúng, miễn là miền giá trị và phép toán được định nghĩa phù hợp.
+This representation supports add, multiply, assign, and their combinations, provided the value domain and operations are properly defined.
 
-### 6.1. Công thức hợp thành affine
+### 6.1. Affine Composition Formula
 
-Giả sử tag cũ:
+Suppose the old tag is:
 
 \[
 g(x)=a_1x+b_1
 \]
 
-và tag mới:
+and the new tag is:
 
 \[
 f(x)=a_2x+b_2.
 \]
 
-Ta áp dụng g trước, rồi f:
+We apply g first, then f:
 
 \[
 f(g(x))=a_2(a_1x+b_1)+b_2.
 \]
 
-Rút gọn:
+Simplify:
 
 \[
 f(g(x))=(a_2a_1)x+(a_2b_1+b_2).
 \]
 
-Vì vậy:
+Therefore:
 
 \[
 \boxed{compose((a_2,b_2),(a_1,b_1))
 =(a_2a_1,\ a_2b_1+b_2)}.
 \]
 
-Trong code, nếu tag hiện tại là (lazy_a, lazy_b) và cập nhật mới là (a,b), ta gán:
+In code, if the current tag is (lazy_a, lazy_b) and the new update is (a,b), we assign:
 
 ~~~python
 lazy_a = a * lazy_a
 lazy_b = a * lazy_b + b
 ~~~
 
-Không được dùng lazy_b = lazy_b + b trong trường hợp tổng quát, vì phép nhân mới phải tác động lên cả phần b cũ.
+Do not use lazy_b = lazy_b + b in general, because a new multiplication must act on the old b part as well.
 
-### 6.2. Kiểm tra bằng ví dụ không giao hoán
+### 6.2. Verification with a Non-Commutative Example
 
-Cũ add(5) = (1,5), mới assign(3) = (0,3):
+Old add(5) = (1,5), new assign(3) = (0,3):
 
 \[
 (0,3)\circ(1,5)=(0,3).
 \]
 
-Kết quả là assign(3), đúng.
+Result is assign(3), correct.
 
-Cũ assign(3) = (0,3), mới add(5) = (1,5):
+Old assign(3) = (0,3), new add(5) = (1,5):
 
 \[
 (1,5)\circ(0,3)=(0,8).
 \]
 
-Kết quả là assign(8), đúng.
+Result is assign(8), correct.
 
-Đây là phép thử ngắn nhưng rất hiệu quả để phát hiện lỗi đảo thứ tự compose.
+This is a short yet very effective test for catching inverted composition order.
 
-## 7. Map tag lên aggregate tổng
+## 7. Mapping Tags onto Sum Aggregates
 
-Nếu một nút đại diện cho đoạn có length = L và tổng sum, với tag affine:
+If a node represents a range with length = L and sum, under affine tag:
 
 \[
 x'=ax+b,
 \]
 
-thì:
+then:
 
 \[
 sum'=\sum_{i=1}^{L}(ax_i+b)
 =a\sum_{i=1}^{L}x_i+bL.
 \]
 
-Do đó:
+Thus:
 
 \[
 \boxed{map((a,b),sum,L)=a\cdot sum+b\cdot L}.
 \]
 
-Các trường hợp đặc biệt:
+Special cases:
 
 - Range add(d): sum' = sum + dL.
 - Range assign(c): sum' = cL.
 - Range multiply(m): sum' = m·sum.
 - Identity: sum' = sum.
 
-Chiều dài đoạn là bắt buộc. Nếu quên nhân b với L, phép gán sẽ chỉ đặt tổng bằng c thay vì c nhân số phần tử.
+Range length is mandatory. Forgetting to multiply b by L would set the sum to c instead of c times the number of elements.
 
-### 7.1. Aggregate gồm sum và length
+### 7.1. Aggregate Consisting of Sum and Length
 
-Có thể lưu cặp (sum,length). Khi combine:
+We can store the pair (sum,length). On combine:
 
 \[
 (s_1,l_1)\oplus(s_2,l_2)=(s_1+s_2,l_1+l_2).
 \]
 
-Khi map affine:
+On affine map:
 
 \[
 map((a,b),(s,l))=(as+bl,l).
 \]
 
-Cách này làm rõ rằng length là một phần của summary cần thiết để map chính xác.
+This makes explicit that length is part of the summary needed for accurate mapping.
 
-## 8. Map tag lên min và max
+## 8. Mapping Tags onto Min and Max
 
-Nếu aggregate lưu min và max của đoạn, với affine tag x' = ax+b:
+If the aggregate stores the min and max of a range, with affine tag x' = ax+b:
 
-- Nếu a >= 0, thứ tự không đảo:
+- If a >= 0, order does not reverse:
   - min' = a·min+b.
   - max' = a·max+b.
-- Nếu a < 0, thứ tự đảo:
+- If a < 0, order reverses:
   - min' = a·max+b.
   - max' = a·min+b.
 
-Ví dụ đoạn có min=2, max=9. Áp dụng x'=-2x+1:
+For example, a range has min=2, max=9. Applying x'=-2x+1:
 
-- Giá trị cũ nhỏ nhất 2 biến thành -3.
-- Giá trị cũ lớn nhất 9 biến thành -17.
-- Min mới là -17; max mới là -3.
+- Old minimum 2 becomes -3.
+- Old maximum 9 becomes -17.
+- New min is -17; new max is -3.
 
-Nếu chỉ lưu min mà cho phép nhân với hệ số âm, ta không đủ thông tin để tính min mới; cần lưu cả min và max.
+If only min is stored while allowing multiplication by negative factors, we lack enough info to compute the new min; both min and max must be stored.
 
-### 8.1. Range add với min/max
+### 8.1. Range Add with Min/Max
 
-Với range add(d), a=1 nên:
+For range add(d), a=1 so:
 
 \[
 min'=min+d,\qquad max'=max+d.
 \]
 
-Không cần length. Với range assign(c), min'=max'=c.
+Length is not needed. For range assign(c), min'=max'=c.
 
-Đây là lý do cùng một tag có thể map lên các loại aggregate khác nhau, nhưng mỗi loại cần đủ metadata.
+This shows why the same tag can map onto different aggregate types, though each type requires adequate metadata.
 
-## 9. Bất biến khi cập nhật một đoạn
+## 9. Invariants When Updating a Range
 
-Giả sử nút u biểu diễn đoạn I và đang có lazy tag t.
+Suppose node u represents interval I and holds lazy tag t.
 
-- Aggregate[u] phải bằng aggregate thật của mọi phần tử trong I sau tất cả cập nhật đã áp dụng lên I.
-- Tag t phải biểu diễn chính xác phép biến đổi còn chưa truyền xuống các con.
-- Nếu áp dụng t lên aggregate của mỗi con, rồi combine, kết quả phải bằng aggregate[u].
-- Nếu u là lá, không có con để push; tag có thể được giữ lại hoặc bỏ đi tùy implementation vì giá trị lá đã được cập nhật trực tiếp.
+- Aggregate[u] must equal the true aggregate of all elements in I after all updates applied to I.
+- Tag t must accurately represent the transformation not yet propagated to its children.
+- Applying t to each child's aggregate and then combining must equal aggregate[u].
+- If u is a leaf, there are no children to push to; the tag can be kept or discarded depending on the implementation since the leaf value is already updated directly.
 
-Khi thực hiện một cập nhật mới f phủ trọn I:
+When executing a new update f fully covering I:
 
-1. Map f lên aggregate[u].
-2. Thay lazy[u] bằng compose(f, lazy[u]).
-3. Không cần chạm vào con.
+1. Map f onto aggregate[u].
+2. Replace lazy[u] with compose(f, lazy[u]).
+3. No need to touch children.
 
-Khi cập nhật chỉ phủ một phần I:
+When the update only partially covers I:
 
-1. Push lazy[u] xuống con.
-2. Đệ quy vào những con giao với đoạn cập nhật.
-3. Pull aggregate[u] từ hai con.
+1. Push lazy[u] down to children.
+2. Recurse into children intersecting the update range.
+3. Pull aggregate[u] from both children.
 
-### 9.1. Bất biến sau push
+### 9.1. Invariant After Push
 
-Trước push, cha đã phản ánh tag nhưng con chưa phản ánh tag đó. Sau push:
+Before push, the parent reflected the tag while the children did not. After push:
 
-- Cả hai con đã nhận tag.
-- Lazy tag của cha trở về identity.
-- Aggregate cha không cần thay đổi.
-- Combine của hai con bằng aggregate cha.
+- Both children have received the tag.
+- The parent's lazy tag returns to the identity.
+- The parent's aggregate does not change.
+- Combining both children equals the parent's aggregate.
 
-Nếu code xóa tag cha trước khi apply thành công lên cả hai con, lỗi giữa chừng có thể làm mất cập nhật. Trong implementation không có exception giữa các phép gán đơn giản, thứ tự này ít rủi ro; với hệ thống có transaction hoặc phép map có thể lỗi, cần bảo đảm cập nhật nguyên tử.
+If code clears the parent tag before applying successfully to both children, a mid-operation failure could drop an update. In implementations without exceptions between simple assignments, that risk is low; in transactional systems or where map can fail, ensure updates are atomic.
 
-## 10. Cài đặt Python: Lazy Segment Tree cho tổng với affine tags
+## 10. Python Implementation: Lazy Segment Tree for Sums with Affine Tags
 
-Cài đặt sau hỗ trợ:
+The implementation below supports:
 
-- Cộng d trên đoạn.
-- Gán c trên đoạn.
-- Nhân m trên đoạn.
-- Cập nhật affine x := ax+b.
-- Truy vấn tổng đoạn.
+- Adding d on a range.
+- Assigning c on a range.
+- Multiplying by m on a range.
+- Affine update x := ax+b.
+- Range sum queries.
 
-Quy ước đoạn nửa mở [l,r): bao gồm l, không bao gồm r. Vì vậy length = r-l.
+Half-open convention [l,r): includes l, excludes r. Thus length = r-l.
 
 ~~~python
 class RangeAffineSumTree:
@@ -420,7 +420,7 @@ class RangeAffineSumTree:
         capacity = max(1, 4 * self.n)
 
         self.tree = [0] * capacity
-        # Lazy tag tại node: x -> lazy_a*x + lazy_b.
+        # Lazy tag at node: x -> lazy_a*x + lazy_b.
         self.lazy_a = [1] * capacity
         self.lazy_b = [0] * capacity
 
@@ -445,10 +445,10 @@ class RangeAffineSumTree:
     def _apply(self, node, left, right, a, b):
         length = right - left
 
-        # Map phép affine lên aggregate sum.
+        # Map affine transformation onto sum aggregate.
         self.tree[node] = a * self.tree[node] + b * length
 
-        # Tag mới được thực hiện sau tag cũ:
+        # New tag executes after old tag:
         # (a,b) o (old_a,old_b).
         self.lazy_a[node] = a * self.lazy_a[node]
         self.lazy_b[node] = a * self.lazy_b[node] + b
@@ -465,12 +465,12 @@ class RangeAffineSumTree:
         self._apply(node * 2, left, middle, a, b)
         self._apply(node * 2 + 1, middle, right, a, b)
 
-        # Các con đã nhận tag; cha không còn tag chờ.
+        # Children received tag; parent has no pending tag.
         self.lazy_a[node] = 1
         self.lazy_b[node] = 0
 
     def _update(self, ql, qr, a, b, node, left, right):
-        # Đoạn node nằm hoàn toàn trong đoạn cập nhật.
+        # Node range lies completely inside update range.
         if ql <= left and right <= qr:
             self._apply(node, left, right, a, b)
             return
@@ -542,65 +542,65 @@ class RangeAffineSumTree:
             and isinstance(right, int)
             and not isinstance(right, bool)
         ):
-            raise TypeError("chỉ số đoạn phải là số nguyên")
+            raise TypeError("range indices must be integers")
 
         if not 0 <= left <= right <= self.n:
-            raise IndexError("đoạn nằm ngoài mảng")
+            raise IndexError("range is out of bounds")
 ~~~
 
-### 10.1. Điểm quan trọng trong hàm apply
+### 10.1. Key Detail in _apply
 
-Hai dòng hợp thành tag:
+The two tag-composition lines:
 
 ~~~python
 self.lazy_a[node] = a * self.lazy_a[node]
 self.lazy_b[node] = a * self.lazy_b[node] + b
 ~~~
 
-tương ứng:
+correspond to:
 
 \[
 new\circ old.
 \]
 
-Nếu đổi thành lazy_b += b, trường hợp một tag nhân hoặc gán xuất hiện sau tag cũ sẽ sai.
+Changing this to `lazy_b += b` fails whenever a multiply or assign tag follows an existing tag.
 
-### 10.2. Vì sao push không cần pull ngay?
+### 10.2. Why Doesn't push Need an Immediate pull?
 
-Trước push, aggregate cha đã là giá trị đúng sau tag đang chờ. Khi apply cùng tag lên hai con, tổng hai con sau cập nhật bằng aggregate cha cũ. Vì vậy push chỉ chuyển vị trí lưu thông tin; nó không thay đổi nội dung logic của đoạn cha.
+Before pushing, the parent's aggregate already holds the exact value after pending tags. When applying the same tag to both children, the sum of the two updated children equals the old parent aggregate. Hence push merely moves where the information is stored; it does not change the logical content of the parent's range.
 
-Sau một cập nhật một phần, ta mới pull để kết hợp các con đã được sửa theo yêu cầu mới.
+Only after a partial update do we pull to recombine children modified according to the new request.
 
-## 11. Ví dụ cập nhật có thứ tự khác nhau
+## 11. Examples of Differently Ordered Updates
 
 ~~~python
 tree = RangeAffineSumTree([1, 2, 3, 4, 5])
 
-# [1,4): cộng 10
+# [1,4): add 10
 tree.range_add(1, 4, 10)
 assert tree.range_sum(0, 5) == 45
 
-# [2,5): gán thành 7
+# [2,5): assign 7
 tree.range_assign(2, 5, 7)
 assert tree.range_sum(0, 5) == 34
 
-# [3,4): cộng thêm 3
+# [3,4): add 3
 tree.range_add(3, 4, 3)
 
 assert tree.range_sum(0, 5) == 37
 assert tree.range_sum(1, 4) == 29
 ~~~
 
-Mảng logic sau từng bước:
+Logical array after each step:
 
 ~~~text
-Ban đầu:          [1, 2,  3,  4, 5]
-Sau add [1,4):    [1,12, 13, 14, 5]
-Sau assign [2,5): [1,12,  7,  7, 7]
-Sau add [3,4):    [1,12,  7, 10, 7]
+Initial:          [1, 2,  3,  4, 5]
+After add [1,4):  [1,12, 13, 14, 5]
+After set [2,5):  [1,12,  7,  7, 7]
+After add [3,4):  [1,12,  7, 10, 7]
 ~~~
 
-### 11.1. Hai thứ tự cho kết quả khác nhau
+### 11.1. Two Orders Yield Different Results
 
 ~~~python
 first = RangeAffineSumTree([1, 2])
@@ -614,91 +614,91 @@ second.range_add(0, 2, 5)
 assert second.range_sum(0, 2) == 16
 ~~~
 
-Trong trường hợp đầu, tag cuối là assign(3), nên hai phần tử đều bằng 3. Trong trường hợp sau, tag cuối tương đương assign(8), nên hai phần tử đều bằng 8.
+In the first case, the final tag is assign(3), so both elements equal 3. In the second case, the final tag corresponds to assign(8), so both elements equal 8.
 
-## 12. Bảo toàn aggregate khi có nhiều loại thống kê
+## 12. Preserving Aggregates When Multiple Statistics Exist
 
-Một nút có thể lưu nhiều trường để hỗ trợ nhiều truy vấn. Ví dụ:
+A node can store multiple fields to support multiple queries. For instance:
 
 \[
 Summary=(sum,min,max,length).
 \]
 
-Khi combine hai con:
+When combining two children:
 
 - sum = sumL + sumR.
 - min = min(minL,minR).
 - max = max(maxL,maxR).
 - length = lengthL + lengthR.
 
-Với affine tag x' = ax+b:
+With affine tag x' = ax+b:
 
 - sum' = a·sum+b·length.
-- Nếu a >= 0: min'=a·min+b và max'=a·max+b.
-- Nếu a < 0: min'=a·max+b và max'=a·min+b.
-- length không đổi.
+- If a >= 0: min'=a·min+b and max'=a·max+b.
+- If a < 0: min'=a·max+b and max'=a·min+b.
+- length is unchanged.
 
-Như vậy một tag affine có thể map lên toàn bộ summary trong O(1).
+Thus an affine tag maps onto the entire summary in O(1).
 
-### 12.1. Không phải aggregate nào cũng đủ thông tin
+### 12.1. Not Every Aggregate Has Enough Information
 
-Nếu chỉ lưu sum, không thể trả lời min sau một cập nhật tùy ý. Nếu chỉ lưu min, không thể tính sum. Metadata phải đủ cho toàn bộ truy vấn và phép biến đổi mà cấu trúc hỗ trợ.
+If only sum is stored, you cannot answer min after arbitrary updates. If only min is stored, you cannot compute sum. Metadata must suffice for every query and transformation supported by the structure.
 
-Ví dụ:
-- Range add + range sum: chỉ cần sum và length.
-- Range add + range min/max: cần min và/hoặc max.
-- Range affine có hệ số âm + min/max: cần cả min và max để đổi vai trò khi đảo thứ tự.
-- Range assign + range sum: cần length để tính c·length.
+Examples:
+- Range add + range sum: needs sum and length.
+- Range add + range min/max: needs min and/or max.
+- Range affine with negative factor + min/max: needs both min and max to swap roles when order reverses.
+- Range assign + range sum: needs length to compute c·length.
 
-## 13. Khi phép cập nhật không thể map lên aggregate
+## 13. When an Update Cannot Map onto the Aggregate
 
-Không phải phép cập nhật nào cũng có thể xử lý bằng lazy tag đơn giản.
+Not every update can be handled with a simple lazy tag.
 
-Ví dụ muốn range chmin(c): thay mỗi phần tử x bằng min(x,c), đồng thời truy vấn sum. Nếu chỉ lưu sum và length, ta không thể biết tổng mới vì cần biết có bao nhiêu phần tử lớn hơn c và giá trị của chúng.
+For example, range chmin(c): replace each element x with min(x,c), while querying sum. If only sum and length are stored, we cannot determine the new sum because we need to know how many elements exceed c and their values.
 
-Segment Tree Beats giải quyết một số bài toán như vậy bằng cách lưu thêm max, second maximum và số lần xuất hiện max, rồi chỉ áp dụng cập nhật khi điều kiện an toàn thỏa mãn. Đây là kỹ thuật chuyên biệt, không phải mọi phép cập nhật đều có thể được đưa vào lazy affine tag.
+Segment Tree Beats solves some problems of this kind by storing additional max, second maximum, and count of max, applying updates only when safety conditions hold. This is a specialized technique; not every update fits a lazy affine tag.
 
-Trước khi thiết kế tag, hãy kiểm tra xem aggregate hiện có có đủ để tính aggregate sau cập nhật mà không duyệt mọi phần tử hay không.
+Before designing a tag, check whether the current aggregate suffices to compute the post-update aggregate without scanning every element.
 
-## 14. Độ phức tạp
+## 14. Complexity
 
-Với cây phân đoạn có n phần tử:
+For a segment tree with n elements:
 
-| Thao tác | Độ phức tạp |
+| Operation | Complexity |
 | --- | --- |
-| Build cây | O(n) |
-| Range update với lazy tag hợp lệ | O(log n) cho cập nhật đoạn chuẩn |
-| Range query | O(log n) cho truy vấn đoạn chuẩn |
-| Apply một tag tại một nút | O(1) nếu map và compose là O(1) |
-| Push một nút | O(1) |
-| Pull một nút | O(1) nếu combine là O(1) |
-| Bộ nhớ | O(n) |
+| Build tree | O(n) |
+| Range update with valid lazy tag | O(log n) for standard range update |
+| Range query | O(log n) for standard range query |
+| Apply one tag at one node | O(1) if map and compose are O(1) |
+| Push one node | O(1) |
+| Pull one node | O(1) if combine is O(1) |
+| Memory | O(n) |
 
-Một cập nhật đoạn phân rã thành O(log n) nút phủ chuẩn; mỗi nút được apply O(1). Push/pull diễn ra trên các đường đi biên có O(log n) nút. Vì vậy range update và range query có O(log n) trong mô hình chuẩn.
+A range update decomposes into O(log n) canonical covered nodes; each node is applied in O(1). Push/pull occur along boundary paths of O(log n) nodes. Thus range updates and range queries are O(log n) in the standard model.
 
-Nếu map hoặc compose tốn C, chi phí mỗi thao tác cần nhân thêm chi phí đó. Nếu summary là một vector có k trường cố định, C thường O(k).
+If map or compose costs C, each operation's cost is multiplied by that factor. If summary is a fixed vector of k fields, C is typically O(k).
 
-## 15. Các lỗi thường gặp
+## 15. Common Mistakes
 
-1. **Hợp thành sai thứ tự.** Tag mới phải được áp dụng sau tag cũ: new ∘ old.
-2. **Cho rằng add và assign giao hoán.** Add rồi assign khác assign rồi add.
-3. **Cộng b vào lazy_b mà quên nhân phần tag cũ.** Công thức affine cần lazy_b = a·old_b+b.
-4. **Quên nhân delta với length khi cập nhật sum.** Range add d làm sum tăng d·length.
-5. **Gán sum bằng c khi assign(c).** Tổng đúng phải là c·length.
-6. **Pull khi cha vẫn còn lazy tag chưa push.** Có thể ghi đè aggregate đã được cập nhật.
-7. **Push xuống con nhưng không compose với lazy tag cũ của con.** Cập nhật trước đó ở con sẽ bị mất.
-8. **Xóa tag cha trước khi truyền cho cả hai con.** Có thể làm mất cập nhật nếu thao tác truyền thất bại giữa chừng.
-9. **Query đi xuống mà không push.** Con có thể chưa phản ánh trạng thái mới nhất.
-10. **Dùng min để cập nhật affine với a âm mà không lưu max.** Phép nhân âm đảo thứ tự.
-11. **Dùng sum để xử lý range chmin.** Aggregate không đủ thông tin để tính tổng mới.
-12. **Nhầm đoạn đóng [l,r] với đoạn nửa mở [l,r).** Công thức length và điều kiện giao đoạn sẽ sai lệch một đơn vị.
-13. **Không xử lý đoạn rỗng.** [l,l) không chứa phần tử và sum phải là 0.
-14. **Không phân biệt tag identity với assignment bằng 0.** assign(0) là cập nhật thật; identity là không thay đổi.
-15. **Cho rằng tag phải được push ngay sau mỗi update.** Lazy propagation trì hoãn có chủ đích; chỉ push khi cần đi xuống.
+1. **Composing in the wrong order.** The new tag must be applied after the old tag: new ∘ old.
+2. **Assuming add and assign commute.** Add then assign differs from assign then add.
+3. **Adding b to lazy_b while forgetting to multiply the old tag.** Affine composition needs lazy_b = a·old_b+b.
+4. **Forgetting to multiply delta by length when updating sum.** Range add d increases sum by d·length.
+5. **Setting sum to c on assign(c).** The true sum must be c·length.
+6. **Pulling while parent still has an unpushed lazy tag.** Can overwrite an already-updated aggregate.
+7. **Pushing down to children without composing with children's existing lazy tags.** Prior updates on children get lost.
+8. **Clearing the parent tag before propagating to both children.** Can drop updates if propagation fails halfway.
+9. **Descending in a query without pushing.** Children may not reflect the latest state.
+10. **Using min to apply affine with negative a without storing max.** Negative multiplication reverses order.
+11. **Using sum to handle range chmin.** The aggregate lacks info to compute the new sum.
+12. **Confusing closed [l,r] with half-open [l,r).** Length formulas and overlap checks will be off by one.
+13. **Not handling empty ranges.** [l,l) has no elements and sum must be 0.
+14. **Not distinguishing the identity tag from assigning 0.** assign(0) is a real update; identity is no change.
+15. **Thinking tags must be pushed immediately after every update.** Lazy propagation defers deliberately; push only when descending.
 
-## 16. Kiểm thử bất biến và mô hình tham chiếu
+## 16. Testing Invariants and Reference Models
 
-Một cách kiểm thử đáng tin cậy là giữ một list Python làm mô hình tham chiếu. Sau mỗi cập nhật đoạn, áp dụng cùng thao tác trực tiếp lên list; sau đó so sánh các truy vấn tổng ngẫu nhiên.
+A reliable testing method is maintaining a Python list as a reference model. After each range update, apply the same operation directly to the list; then compare random sum queries.
 
 ~~~python
 def apply_affine_naive(values, left, right, a, b):
@@ -715,7 +715,7 @@ def check_against_list():
         ("assign", 1, 5, 7),
         ("add", 3, 6, -3),
         ("affine", 0, 6, 2, 1),
-        ("assign", 2, 2, 8),  # đoạn rỗng: không đổi
+        ("assign", 2, 2, 8),  # empty range: no change
     ]
 
     for operation in operations:
@@ -741,27 +741,27 @@ def check_against_list():
                 assert tree.range_sum(ql, qr) == sum(values[ql:qr])
 ~~~
 
-Đoạn code này minh họa kiểm thử tuần tự, bao gồm cả cập nhật gán và cộng không giao hoán. Trong một bộ test đầy đủ, nên thêm chuỗi thao tác sinh từ seed cố định và kiểm tra sau từng thao tác.
+This code illustrates sequential testing, including non-commutative assignments and additions. In a complete test suite, add sequences generated from a fixed seed and check after every operation.
 
-### 16.1. Các trường hợp biên
+### 16.1. Edge Cases
 
-- Mảng rỗng.
-- Mảng một phần tử.
-- Cập nhật toàn mảng.
-- Cập nhật một phần tử.
-- Cập nhật đoạn rỗng.
-- Truy vấn đoạn rỗng.
-- Gán thành 0.
-- Cộng số âm.
-- Nhân với 0.
-- Nhân với số âm.
-- Add rồi assign và assign rồi add.
-- Nhiều cập nhật phủ toàn đoạn trước khi query một đoạn con.
-- Query xen giữa các update để buộc push tag xuống.
+- Empty array.
+- Single-element array.
+- Whole-array update.
+- Single-element update.
+- Empty-range update.
+- Empty-range query.
+- Assigning 0.
+- Adding negative numbers.
+- Multiplying by 0.
+- Multiplying by negative numbers.
+- Add then assign, and assign then add.
+- Multiple full-range updates before querying a subrange.
+- Queries interleaved between updates to force tag pushes.
 
-### 16.2. Kiểm tra trực tiếp thứ tự compose
+### 16.2. Testing Compose Order Directly
 
-Ngoài test trên cây, nên kiểm tra hàm compose riêng:
+Besides tree tests, test the compose function directly:
 
 ~~~python
 def compose(new_tag, old_tag):
@@ -774,67 +774,67 @@ def compose(new_tag, old_tag):
     )
 
 
-assert compose((0, 3), (1, 5)) == (0, 3)  # add 5, rồi assign 3
-assert compose((1, 5), (0, 3)) == (0, 8)  # assign 3, rồi add 5
+assert compose((0, 3), (1, 5)) == (0, 3)  # add 5, then assign 3
+assert compose((1, 5), (0, 3)) == (0, 8)  # assign 3, then add 5
 assert compose((1, 2), (1, 5)) == (1, 7)
 ~~~
 
-Các assertion này khóa lại quy ước new ∘ old. Nếu đổi quy ước tham số trong codebase, cần đổi đồng thời tài liệu và test.
+These assertions lock down the new ∘ old convention. If you change the parameter convention in a codebase, update documentation and tests simultaneously.
 
-## 17. Bài tập tự luyện và gợi ý
+## 17. Practice Exercises and Hints
 
-**Bài 1.** Một đoạn có 6 phần tử và tổng bằng 20. Sau range add(3), tổng mới là bao nhiêu?
+**Exercise 1.** A range has 6 elements and sum 20. After range add(3), what is the new sum?
 
-*Gợi ý:* 20 + 3×6 = 38.
+*Hint:* 20 + 3×6 = 38.
 
-**Bài 2.** Một đoạn dài 4 được assign(5). Aggregate sum phải bằng bao nhiêu?
+**Exercise 2.** A range of length 4 is given assign(5). What must the sum aggregate equal?
 
-*Gợi ý:* 5×4 = 20.
+*Hint:* 5×4 = 20.
 
-**Bài 3.** Tag cũ là add(7), tag mới là assign(2). Tag hợp thành là gì?
+**Exercise 3.** Old tag is add(7), new tag is assign(2). What is the composed tag?
 
-*Gợi ý:* assign(2), vì phép gán mới ghi đè kết quả trước đó.
+*Hint:* assign(2), because the new assignment overwrites the prior result.
 
-**Bài 4.** Tag cũ là assign(2), tag mới là add(7). Tag hợp thành là gì?
+**Exercise 4.** Old tag is assign(2), new tag is add(7). What is the composed tag?
 
-*Gợi ý:* assign(9), không phải add(7).
+*Hint:* assign(9), not add(7).
 
-**Bài 5.** Với tag affine cũ (2,3) và tag mới (4,5), tag hợp thành new ∘ old là gì?
+**Exercise 5.** With old affine tag (2,3) and new tag (4,5), what is the composed tag new ∘ old?
 
-*Gợi ý:* (4×2, 4×3+5) = (8,17).
+*Hint:* (4×2, 4×3+5) = (8,17).
 
-**Bài 6.** Vì sao map affine lên sum cần biết length?
+**Exercise 6.** Why does mapping affine onto sum require knowing length?
 
-*Gợi ý:* Mỗi phần tử nhận thêm b; tổng tăng b lần số phần tử.
+*Hint:* Every element receives +b; total sum increases by b times the number of elements.
 
-**Bài 7.** Với đoạn có min=2, max=9, áp dụng x'=-x. Min và max mới là bao nhiêu?
+**Exercise 7.** Given a range with min=2, max=9, apply x'=-x. What are the new min and max?
 
-*Gợi ý:* Min mới = -9; max mới = -2. Hệ số âm đảo thứ tự.
+*Hint:* New min = -9; new max = -2. Negative factor reverses order.
 
-**Bài 8.** Vì sao không được pull một nút khi lazy tag của nó chưa được push?
+**Exercise 8.** Why must you not pull a node while its lazy tag has not been pushed?
 
-*Gợi ý:* Hai con có thể chưa nhận cập nhật mà aggregate cha đã phản ánh cập nhật đó; pull sẽ ghi đè trạng thái đúng.
+*Hint:* Both children may not have received the update yet while the parent's aggregate already reflects it; pulling would overwrite the valid state.
 
-**Bài 9.** Một cập nhật range chmin(c) và truy vấn sum có thể dùng tag chỉ lưu sum và length không? Vì sao?
+**Exercise 9.** Can range chmin(c) and sum queries use tags storing only sum and length? Why?
 
-*Gợi ý:* Không. Cần biết những phần tử nào vượt c và giá trị của chúng; Segment Tree Beats lưu thêm metadata.
+*Hint:* No. We need to know which elements exceed c and their values; Segment Tree Beats stores extra metadata.
 
-**Bài 10.** Trong quy ước compose(new, old)=new∘old, tag nào được áp dụng trước?
+**Exercise 10.** Under convention compose(new, old)=new∘old, which tag is applied first?
 
-*Gợi ý:* old được áp dụng trước, new được áp dụng sau.
+*Hint:* old is applied first, new is applied second.
 
-## 18. Ghi nhớ trọng tâm
+## 18. Key Takeaways
 
-- Lazy tag là phép biến đổi đang chờ truyền xuống con; aggregate của nút đã phản ánh tag đó.
-- Khi nhận cập nhật mới f trong khi đang có tag g, tag mới là **f ∘ g**: làm g trước, f sau.
-- Add và assign không giao hoán; phải kiểm tra bằng ví dụ có thứ tự khác nhau.
-- Với affine tag x' = ax+b, hợp thành tag mới (a2,b2) với tag cũ (a1,b1) là (a2a1, a2b1+b2).
-- Với aggregate sum và length L, map affine là sum' = a·sum+b·L.
-- Với min/max, hệ số âm làm đảo thứ tự nên phải đổi vai trò min và max.
-- Apply cập nhật aggregate và compose lazy; push truyền tag xuống hai con rồi xóa tag cha; pull combine hai con sau khi cha đã được push.
-- Lazy propagation chỉ hợp lệ khi aggregate đủ thông tin để map và phép map tương thích với combine.
-- Không phải mọi cập nhật như range chmin + sum đều dùng được tag đơn giản; có thể cần Segment Tree Beats.
-- Với map/compose/combine O(1), build O(n), range update và range query O(log n), bộ nhớ O(n).
-- Kiểm thử phải bao gồm add/assign theo cả hai thứ tự, đoạn rỗng, cập nhật toàn đoạn rồi truy vấn con và đối chiếu với mô hình list.
+- A lazy tag is a transformation waiting to be pushed down to children; the node's own aggregate already reflects that tag.
+- When receiving a new update f while holding tag g, the new tag is **f ∘ g**: apply g first, f second.
+- Add and assign do not commute; verify with differently ordered examples.
+- For affine tag x' = ax+b, composing new tag (a2,b2) onto old tag (a1,b1) yields (a2a1, a2b1+b2).
+- For sum aggregate and length L, affine map is sum' = a·sum+b·L.
+- For min/max, negative factors reverse order, requiring swapping min and max roles.
+- Apply updates aggregate and composes lazy; push propagates tags to both children and clears parent tag; pull combines both children after parent has been pushed.
+- Lazy propagation is valid only when aggregates have enough info to map and map is compatible with combine.
+- Not every update, such as range chmin + sum, supports a simple tag; Segment Tree Beats may be needed.
+- With O(1) map/compose/combine, build is O(n), range updates and range queries are O(log n), and memory is O(n).
+- Testing must include add/assign in both orders, empty ranges, whole-range updates followed by subrange queries, and cross-checking against a list model.
 
-Khi thiết kế lazy segment tree, hãy viết rõ ba thứ trước khi viết code: **aggregate lưu gì, tag biến đổi aggregate bằng công thức nào, và tag mới hợp thành với tag cũ theo thứ tự nào**. Nếu ba quy tắc đó nhất quán, apply, push và pull sẽ bảo toàn bất biến ngay cả khi nhiều cập nhật chồng lấn nhau.
+When designing a lazy segment tree, write down three things before coding: **what the aggregate stores, the formula by which a tag transforms the aggregate, and the order in which a new tag composes with an existing tag**. If those three rules are consistent, apply, push, and pull will preserve invariants even across overlapping updates.

@@ -1,138 +1,138 @@
-# Ownership change approval: phê duyệt thay đổi chủ sở hữu đối tượng
+# Ownership change approval
 
-Trong chương **Object Ownership**, thay đổi chủ sở hữu là một hành động làm thay đổi quan hệ quyền với đối tượng. Nó có thể quyết định ai được quản lý thành viên, xuất dữ liệu, thay cấu hình hoặc tiếp tục các quy trình nghiệp vụ. Vì vậy, trường `ownerId` không nên được xem như một thuộc tính mô tả mà bất kỳ người có quyền sửa đối tượng nào cũng được cập nhật.
+In the **Object Ownership** chapter, changing ownership is an action that alters the permission relationship over an object. It can determine who can manage members, export data, change configuration, or continue business workflows. Therefore, the `ownerId` field must not be treated as a descriptive attribute that anyone with edit permission on the object can update.
 
-Trong module bảo vệ logic nghiệp vụ, phê duyệt đổi chủ sở hữu cần ngăn chiếm quyền đối tượng, chuyển cho sai người, dùng quyết định cũ hoặc thay chủ trong lúc hệ thống đang kiểm tra quyền. Cơ chế phải kết hợp business invariants, state machine, quyền theo đối tượng, transaction và idempotency.
+In the business logic security module, ownership change approval must prevent object hijacking, transferring to the wrong person, reusing stale decisions, or swapping the owner while the system is checking permissions. The mechanism must combine business invariants, state machines, object-level authorization, transactions, and idempotency.
 
-Bài học sử dụng ví dụ bàn giao chủ sở hữu chính của một dự án. Chính sách minh họa yêu cầu người chủ hiện tại đề nghị, người nhận chấp nhận và một người độc lập phê duyệt trước khi hệ thống áp dụng thay đổi.
+This lesson uses the example of handing over the primary ownership of a project. The illustrative policy requires the current owner to propose, the recipient to accept, and an independent party to approve before the system applies the change.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt quyền sửa đối tượng với quyền đề nghị và phê duyệt đổi chủ sở hữu.
-- Gắn mọi bằng chứng với đúng đối tượng, chủ hiện tại, người nhận và phiên bản đề nghị.
-- Thiết kế tiếp nhận, phê duyệt, áp dụng, hủy và hết hạn thành các bước rõ ràng.
-- Ngăn quyết định cũ hoặc yêu cầu đồng thời ghi đè quan hệ sở hữu mới.
-- Xử lý quyền dẫn xuất, cache, tác vụ nền và kết quả bên ngoài sau bàn giao.
+- Distinguish object-editing permissions from permissions to propose and approve an ownership change.
+- Bind all evidence to the exact object, current owner, recipient, and proposal revision.
+- Design acceptance, approval, application, cancellation, and expiration as explicit steps.
+- Prevent stale decisions or concurrent requests from overwriting a new ownership relationship.
+- Handle derived permissions, caches, background tasks, and external outcomes after handover.
 
-## 1. Đổi owner là chuyển một quan hệ quyền
+## 1. Changing owner transfers a permission relationship
 
-Giả sử một thành viên có quyền sửa tên và mô tả dự án gửi:
+Suppose a member with permission to edit a project's name and description sends:
 
 ```http
 PATCH /projects/p-17
 Content-Type: application/json
 
 {
-  "name": "Dự án vận hành",
+  "name": "Operations Project",
   "ownerId": "account-controlled-by-caller"
 }
 ```
 
-Nếu máy chủ bind toàn bộ body vào entity, một quyền chỉnh sửa nội dung có thể biến thành quyền chiếm sở hữu. Việc caller biết ID dự án hoặc đang là thành viên không chứng minh họ được chuyển quan hệ owner.
+If the server binds the entire body to the entity, content-editing permission can turn into ownership hijacking. Knowing the project ID or being a member does not prove the caller is authorized to transfer the owner relationship.
 
-Một biến thể khác là endpoint đổi owner có kiểm tra vai trò quản lý nhưng không kiểm tra người nhận có thuộc tenant hay không. Dữ liệu có thể bị gắn với principal ngoài phạm vi, làm các API suy diễn quyền từ `ownerId` hoạt động sai.
+Another variant is an owner-change endpoint that checks a manager role without verifying whether the recipient belongs to the tenant. Data can end up bound to an out-of-scope principal, causing APIs that derive permissions from `ownerId` to behave erroneously.
 
-Cần định nghĩa rõ ý nghĩa owner trong mô hình của hệ thống:
+Clarify what owner means in the system's model:
 
-| Quan hệ | Ý nghĩa có thể có | Có tự đồng nghĩa owner không? |
+| Relationship | Possible meaning | Automatically synonymous with owner? |
 | --- | --- | --- |
-| Người tạo | Ai đã tạo đối tượng trong lịch sử | Không |
-| Chủ sở hữu chính | Chủ thể nắm một nhóm quyền quản lý theo chính sách | Theo định nghĩa của hệ thống |
-| Người được giao xử lý | Ai đang chịu trách nhiệm một nhiệm vụ | Không |
-| Người thanh toán hoặc đơn vị chịu phí | Chủ thể liên quan tới nghĩa vụ chi phí | Không mặc định |
-| Thành viên hoặc người được chia sẻ | Có một phần quyền truy cập | Không |
+| Creator | Who created the object historically | No |
+| Primary owner | Principal holding a management permission set per policy | Per system definition |
+| Assignee | Who is responsible for a task | No |
+| Payer or cost center | Party tied to cost obligations | Not by default |
+| Member or shared user | Holds a subset of access rights | No |
 
-Bàn giao owner không phải lý do ghi đè `createdBy`, người đã duyệt hoặc người đã thực hiện các giao dịch trước đó. Các trường lịch sử phải tiếp tục phản ánh đúng người thực sự tham gia.
+Handing over ownership is not a reason to overwrite `createdBy`, prior approvers, or those who executed earlier transactions. Historical fields must continue to reflect the actual participants.
 
-## 2. Chính sách ví dụ cho dự án nhạy cảm
+## 2. Illustrative policy for a sensitive project
 
-Giả sử dự án P17 có chủ hiện tại là An và người nhận dự kiến là Bình, cùng thuộc tenant T1. Chính sách ví dụ quy định:
+Suppose project P17 currently has owner An and proposed recipient Binh, both in tenant T1. The illustrative policy states:
 
-1. Chỉ chủ hiện tại đang đủ điều kiện mới được mở đề nghị chuyển chủ theo đường thông thường.
-2. Người nhận phải là tài khoản nhân sự hợp lệ, đang hoạt động, thuộc cùng tenant và đủ điều kiện làm owner.
-3. Người nhận phải là cá nhân khác chủ hiện tại; chuyển giữa hai tài khoản của cùng người dùng là quy trình quản trị khác trong ví dụ này.
-4. Người nhận phải chấp nhận đúng đề nghị, không chỉ mở một liên kết thông báo.
-5. Một reviewer có quyền trên dự án phải phê duyệt, độc lập với chủ hiện tại và người nhận.
-6. Dự án phải ở trạng thái cho phép bàn giao; ví dụ chỉ chấp nhận khi `ACTIVE`.
-7. Mỗi dự án chỉ có một đề nghị chuyển chủ đang có hiệu lực theo chính sách đã chọn.
-8. Không có quyền owner mới trước khi bước áp dụng được commit.
-9. Việc áp dụng phải kiểm tra lại các điều kiện có thể thay đổi, gồm quyền nguồn, người nhận, hạn mức sở hữu nếu có và hiệu lực bằng chứng.
+1. Only the eligible current owner may open a transfer proposal through the standard path.
+2. The recipient must be a valid, active staff account in the same tenant who is eligible to be an owner.
+3. The recipient must be a different individual from the current owner; transferring between two accounts of the same user is a separate administrative workflow in this example.
+4. The recipient must accept that exact proposal, not merely open a notification link.
+5. A reviewer with authority on the project must approve, independent of both the current owner and the recipient.
+6. The project must be in a state allowing handover; for example, only accepted when `ACTIVE`.
+7. Each project may have at most one active transfer proposal under the chosen policy.
+8. No new owner permissions take effect before the apply step commits.
+9. Applying the change must re-verify conditions that may have changed, including source authority, recipient, ownership quota if any, and evidence validity.
 
-Không phải mọi loại đối tượng đều cần cả ba người. Một tài nguyên ít rủi ro có thể dùng quy trình đơn giản hơn; một đối tượng khác có thể cần nhiều cấp duyệt. Số bước và mức độc lập phải là quyết định chính sách rõ ràng.
+Not every object type needs all three parties. A low-risk resource may use a simpler workflow; another object might require multiple approval tiers. The number of steps and independence level must be an explicit policy decision.
 
-Sự chấp nhận của Bình và phê duyệt của reviewer trả lời hai câu hỏi khác nhau:
+Binh's acceptance and the reviewer's approval answer two different questions:
 
 ```text
-Người nhận: tôi đồng ý tiếp nhận quan hệ sở hữu cụ thể này.
-Reviewer: việc chuyển giao này được phép theo chính sách của tổ chức.
+Recipient: I agree to take on this specific ownership relationship.
+Reviewer: This handover is permitted under organizational policy.
 ```
 
-Không dùng một bằng chứng để thay thế bằng chứng còn lại nếu chính sách yêu cầu cả hai.
+Do not substitute one piece of evidence for the other if policy requires both.
 
-## 3. Chốt nội dung đề nghị thành một snapshot
+## 3. Locking proposal contents into a snapshot
 
-Đề nghị chuyển chủ cần xác định đầy đủ thay đổi được xét:
+An ownership-change proposal must fully specify the proposed change:
 
 ```text
 transferId
-tenantId và projectId
+tenantId and projectId
 fromOwnerPrincipalId
 sourceOwnershipEpoch
 toOwnerPrincipalId
 proposalRevision
-phiên bản chính sách và phạm vi quyền bàn giao liên quan
-thời hạn của đề nghị
-lý do và dữ liệu cần cho quyết định
+policy version and related handover permission scope
+proposal expiration
+reason and data needed for the decision
 ```
 
-Người nhận và reviewer phải đưa ra bằng chứng cho đúng snapshot đó. Nếu đích chuyển từ Bình sang Chi sau khi Bình đã chấp nhận, bằng chứng cũ không được dùng để chuyển cho Chi.
+The recipient and reviewer must provide evidence for that exact snapshot. If the target changes from Binh to Chi after Binh has accepted, the old evidence must not be used to transfer to Chi.
 
-Các loại phiên bản có ý nghĩa khác nhau:
+Different version types serve distinct purposes:
 
-| Phiên bản | Điều nó giúp bảo vệ |
+| Version | What it helps protect |
 | --- | --- |
-| `proposalRevision` | Nội dung đề nghị đã được ai chấp nhận hoặc duyệt |
-| `ownershipEpoch` | Một thế hệ quan hệ sở hữu, tăng khi đổi owner có hiệu lực |
-| `projectVersion` | Phát hiện cập nhật cạnh tranh trên bản ghi dự án |
-| Phiên bản chính sách | Điều kiện phê duyệt và bàn giao được áp dụng |
+| `proposalRevision` | Which proposal contents someone accepted or approved |
+| `ownershipEpoch` | An ownership generation, incremented when an owner change takes effect |
+| `projectVersion` | Detecting concurrent updates on the project record |
+| Policy version | Which approval and handover rules were applied |
 
-`ownershipEpoch` giúp phát hiện trường hợp An từng là chủ, dự án chuyển cho Chi, rồi lại chuyển về An. Chỉ so sánh `ownerId == An` không nhận ra đã có các lần bàn giao ở giữa. Một đề nghị được lập ở thế hệ cũ không được tự có hiệu lực trở lại.
+`ownershipEpoch` catches the case where An was owner, the project transferred to Chi, and then transferred back to An. Comparing only `ownerId == An` misses the intermediate handovers. A proposal created in an older generation must not become valid again.
 
-Không nhất thiết mọi thay đổi nhỏ của dự án đều làm mất đề nghị. Nhưng dữ liệu ảnh hưởng quyết định như phạm vi tài nguyên, ràng buộc bảo mật hoặc nghĩa vụ bàn giao phải có quy tắc version và đánh giá lại phù hợp. Không dùng một snapshot cũ để che việc đối tượng đã thay đổi ý nghĩa.
+Not every minor edit to a project needs to invalidate the proposal. However, decision-affecting data such as resource scope, security constraints, or handover obligations must have appropriate versioning and re-evaluation rules. Do not use a stale snapshot to mask that the object changed in meaning.
 
-## 4. Vòng đời đề nghị và thời điểm đổi chủ thực sự
+## 4. Proposal lifecycle and when the owner actually changes
 
-Có thể lưu sự chấp nhận và phê duyệt dưới dạng các bằng chứng độc lập. Hai bước này không nhất thiết phải diễn ra theo một thứ tự cố định, trừ khi chính sách yêu cầu.
+Acceptance and approval can be stored as independent pieces of evidence. These two steps do not necessarily occur in a fixed order unless required by policy.
 
 ```mermaid
 flowchart TD
-    A["Chủ hiện tại mở đề nghị"] --> O["OPEN: snapshot đã chốt"]
-    O --> T["Người nhận chấp nhận đúng snapshot"]
-    O --> R["Reviewer độc lập phê duyệt đúng snapshot"]
-    T --> G["Đủ cả hai bằng chứng còn hiệu lực"]
+    A["Current owner opens proposal"] --> O["OPEN: snapshot locked"]
+    O --> T["Recipient accepts exact snapshot"]
+    O --> R["Independent reviewer approves exact snapshot"]
+    T --> G["Both valid pieces of evidence collected"]
     R --> G
-    G --> Q["READY: chưa đổi owner"]
-    Q --> V["Kiểm tra lại và áp dụng nguyên tử"]
-    V --> P["APPLIED: owner mới có hiệu lực cục bộ"]
+    G --> Q["READY: owner not yet changed"]
+    Q --> V["Re-verify and apply atomically"]
+    V --> P["APPLIED: new owner effective locally"]
     O --> X["REJECTED / CANCELLED / EXPIRED"]
     Q --> X
 ```
 
-Trong mô hình này:
+In this model:
 
-- `OPEN`: đề nghị đang nhận các quyết định hợp lệ.
-- `READY`: đã đủ bằng chứng theo chính sách, nhưng quan hệ owner vẫn chưa đổi.
-- `APPLIED`: thay đổi owner tại nguồn có thẩm quyền cục bộ đã commit.
-- `REJECTED`: người nhận hoặc reviewer đã từ chối theo quyền và quy tắc tương ứng.
-- `CANCELLED`: đề nghị bị hủy hợp lệ trước ranh giới áp dụng.
-- `EXPIRED`: không còn được áp dụng vì hết hạn.
-- `STALE`: căn cứ nguồn hoặc nội dung đã không còn phù hợp và không thể dùng tiếp như cũ.
+- `OPEN`: the proposal is currently accepting valid decisions.
+- `READY`: sufficient evidence exists per policy, yet the owner relationship has not changed.
+- `APPLIED`: the owner change at the local authoritative source has committed.
+- `REJECTED`: the recipient or reviewer declined according to their respective permissions and rules.
+- `CANCELLED`: the proposal was validly cancelled before the apply boundary.
+- `EXPIRED`: no longer applicable due to expiration.
+- `STALE`: source basis or content is no longer suitable and cannot proceed as-is.
 
-Các trạng thái kết thúc không tự mở lại khi có callback hoặc request cũ. Nếu muốn chuyển lại sau khi đã áp dụng, chủ mới phải tạo quy trình bàn giao mới theo chính sách.
+Terminal states must never reopen when an old callback or request arrives. To transfer again after application, the new owner must initiate a new handover workflow per policy.
 
-## 5. Mở đề nghị từ quyền nguồn có thẩm quyền
+## 5. Opening a proposal from an authoritative source
 
-Ví dụ endpoint:
+Example endpoint:
 
 ```http
 POST /projects/p-17/ownership-transfers
@@ -142,28 +142,28 @@ Content-Type: application/json
 {
   "targetPrincipalId": "account-binh",
   "expectedProjectVersion": 14,
-  "reason": "Bàn giao trách nhiệm vận hành dự án"
+  "reason": "Handing over project operations responsibility"
 }
 ```
 
-Máy chủ phải:
+The server must:
 
-1. Xác thực actor và xác lập tenant scope.
-2. Tải P17 trong scope đó, kiểm tra actor là chủ hiện tại và có quyền mở đề nghị.
-3. Lấy `fromOwnerPrincipalId` và `sourceOwnershipEpoch` từ dự án đã lưu.
-4. Tải người nhận và kiểm tra tenant, trạng thái, loại principal cùng điều kiện sở hữu.
-5. Kiểm tra dự án và version, cùng quy tắc không có đề nghị đang có hiệu lực khác.
-6. Tạo snapshot và thời hạn phía máy chủ, ghi đề nghị cùng audit.
+1. Authenticate the actor and establish the tenant scope.
+2. Load P17 within that scope and verify the actor is the current owner and has permission to open a proposal.
+3. Read `fromOwnerPrincipalId` and `sourceOwnershipEpoch` from the stored project.
+4. Load the recipient and check tenant, status, principal kind, and ownership eligibility.
+5. Check project state and version, plus the rule that no other active proposal exists.
+6. Create the snapshot and server-side expiration, then persist the proposal and audit.
 
-Không nhận `fromOwnerId`, `approvedBy`, `accepted=true`, tenant hoặc epoch từ body làm sự thật. Người gọi chỉ đề xuất đích và ý định; máy chủ xác định căn cứ quyền.
+Never accept `fromOwnerId`, `approvedBy`, `accepted=true`, tenant, or epoch from the request body as truth. The caller only proposes the target and intent; the server determines authority bases.
 
-Việc tạo đề nghị không được đồng thời ghi owner mới. Không cho người nhận quyền quản lý chỉ vì đã có một transfer record trỏ tới họ.
+Creating a proposal must not simultaneously write the new owner. Do not grant management permissions to the recipient merely because a transfer record points to them.
 
-Nếu chủ hiện tại không còn hoạt động hoặc không thể tham gia, đường thông thường phải xử lý theo chính sách. Không dùng quy tắc “không tìm thấy chủ thì cho caller nhận luôn” làm fallback.
+If the current owner is inactive or unavailable, the standard path must follow policy. Never use a rule like "if no owner is found, let the caller claim it" as a fallback.
 
-## 6. Người nhận chấp nhận đúng đối tượng và đúng vai trò
+## 6. Recipient accepts the right object in the right role
 
-Người nhận có thể gửi:
+The recipient may send:
 
 ```http
 POST /projects/p-17/ownership-transfers/tr-8/accept
@@ -174,36 +174,36 @@ Content-Type: application/json
 }
 ```
 
-Máy chủ kiểm tra actor là principal nhận của snapshot hiện tại, vẫn thuộc tenant và còn đủ điều kiện. Chỉ có email giống tên hoặc biết ID `tr-8` không đủ.
+The server verifies that the actor is the recipient principal of the current snapshot, still belongs to the tenant, and remains eligible. Having a matching name/email or knowing ID `tr-8` is insufficient.
 
-Nếu dùng liên kết mời hoặc token, kiểm tra mục đích, transfer, người nhận và thời hạn theo cơ chế của hệ thống. Việc sở hữu một liên kết bị chuyển tiếp không tự chứng minh người bấm là người nhận đã được chỉ định.
+If an invite link or token is used, verify its purpose, transfer, recipient, and expiration per system mechanism. Possessing a forwarded link does not prove the clicker is the designated recipient.
 
-Màn hình chấp nhận cần cho biết đủ nội dung để quyết định, chẳng hạn dự án, chủ hiện tại, phạm vi bàn giao và các nghĩa vụ được mô hình hóa. Nó không tự cấp quyền đọc toàn bộ tài liệu riêng tư trước khi Bình trở thành owner.
+The acceptance screen must display enough context to make a decision, such as the project, current owner, handover scope, and modeled obligations. It must not implicitly grant read access to all private documents before Binh becomes owner.
 
-Sự chấp nhận cần được lưu với actor thực tế, snapshot và thời điểm máy chủ. Nếu chính sách cho rút chấp nhận trước áp dụng, thao tác rút phải cạnh tranh qua cùng cơ chế trạng thái; không chỉ xóa một cờ ở giao diện.
+Acceptance must be stored with the actual actor, snapshot, and server timestamp. If policy allows withdrawing acceptance before application, withdrawal must compete through the same state mechanism—not just clear a UI flag.
 
-## 7. Reviewer phê duyệt độc lập và đúng phạm vi
+## 7. Independent and properly scoped reviewer approval
 
-Reviewer cần quyền phê duyệt đổi owner trên chính dự án, không chỉ một vai trò quản lý chung không có phạm vi.
+The reviewer requires permission to approve owner changes on that specific project, not merely an unscoped general management role.
 
-Các kiểm tra gồm:
+Checks include:
 
-- Đề nghị thuộc đúng tenant, đúng dự án và đang nhận quyết định.
-- Reviewer đủ quyền theo chính sách và phạm vi hiện tại.
-- Reviewer không là chủ nguồn hoặc người nhận theo danh tính cá nhân đáng tin cậy.
-- Snapshot đã xem khớp revision được quyết định.
-- Không có điều kiện cấm như dự án đang xóa hoặc dữ liệu bàn giao đã thay đổi trái chính sách.
-- Lý do, mức bảo đảm xác thực hoặc bằng chứng bổ sung đạt yêu cầu nếu có.
+- The proposal belongs to the right tenant, right project, and is still accepting decisions.
+- The reviewer holds sufficient permissions under current policy and scope.
+- The reviewer is neither the source owner nor the recipient according to trusted personal identity.
+- The reviewed snapshot matches the revision being decided.
+- No prohibiting conditions apply, such as the project being deleted or handover data having changed contrary to policy.
+- Reason, authentication assurance level, or additional evidence meets requirements if applicable.
 
-Hai tài khoản của cùng một người không tự tạo thành hai bên độc lập. Nếu có hành động thay mặt hoặc ủy quyền, lưu actor thực tế và người được đại diện rồi đánh giá xung đột theo chính sách.
+Two accounts belonging to the same person do not form two independent parties. If someone acts on behalf of or via delegation, store both the actual actor and represented party, then evaluate conflicts per policy.
 
-Nếu reviewer muốn thay đích nhận hoặc phạm vi quyền, đó là sửa nội dung đề nghị. Cần revision mới và bằng chứng áp dụng cho bản mới; không vừa đổi đích vừa phê duyệt bằng một snapshot cũ.
+If the reviewer wants to change the recipient or permission scope, that is editing the proposal content. A new revision and fresh evidence for the new version are required; never change the target while approving under an old snapshot.
 
-Timeout không tạo đồng ý. Thiếu reviewer có thể dẫn tới hết hạn hoặc chuyển nhiệm vụ theo policy, nhưng không được coi service account là một người duyệt độc lập chỉ để đủ số lượng.
+Timeouts do not imply consent. Lacking a reviewer may lead to expiration or task reassignment per policy, but a service account must never be treated as an independent reviewer merely to satisfy the count.
 
-## 8. Minh họa Java: đối chiếu nguồn sở hữu và bằng chứng
+## 8. Java illustration: verifying ownership source and evidence
 
-Đoạn mã sau kiểm tra một phần điều kiện sẵn sàng trên dữ liệu máy chủ đã xác minh. Các record là mô hình nội bộ, không phải DTO nhận cờ phê duyệt từ client. Ví dụ dùng record của Java 16 trở lên.
+The following snippet checks part of the readiness conditions against verified server data. Records represent internal models, not DTOs accepting approval flags from clients. The example uses Java 16+ records.
 
 ```java
 import java.time.Instant;
@@ -302,34 +302,34 @@ final class OwnershipTransferPolicy {
 }
 ```
 
-So sánh đầy đủ `TransferSpec` minh họa rằng bằng chứng không được dùng cho transfer, đích hoặc revision khác. Trong ứng dụng thật, có thể so ID snapshot bất biến và các quan hệ được cơ sở dữ liệu bảo vệ.
+Comparing the full `TransferSpec` illustrates that evidence cannot be reused for another transfer, target, or revision. In a real application, you can compare immutable snapshot IDs and database-protected relationships.
 
-Hàm chưa kiểm tra quyền reviewer, trạng thái tài khoản, membership hiện tại, quota người nhận, trạng thái transfer hoặc project version. Các danh tính và bằng chứng phải được tải từ nguồn có thẩm quyền; bằng chứng đã rút hoặc bị thu hồi không được truyền như vẫn có hiệu lực.
+This method does not yet verify reviewer permissions, account statuses, current memberships, recipient quota, transfer status, or project version. Identities and evidence must be loaded from authoritative sources; withdrawn or revoked evidence must never be passed in as still valid.
 
-Các trường bắt buộc cần được xác thực khi dựng mô hình. Kết quả kiểm tra chỉ có giá trị nếu service bảo vệ dữ liệu tương ứng tới ranh giới áp dụng bằng transaction hoặc cơ chế nhất quán phù hợp.
+Required fields must be validated when constructing the models. Check results are only meaningful if the service protects the underlying data up to the apply boundary using transactions or an appropriate consistency mechanism.
 
-## 9. Áp dụng thay đổi trong transaction
+## 9. Applying the change in a transaction
 
-Với owner được quản lý tại cơ sở dữ liệu cục bộ, luồng áp dụng có thể là:
+When the owner is managed in a local database, the apply flow can be:
 
 ```text
 BEGIN TRANSACTION
-  nhận quyền xử lý idempotency key hoặc operation hiện tại
-  bảo vệ project, transfer và dữ liệu quyền liên quan theo thứ tự thống nhất
-  tải lại owner, ownershipEpoch và projectVersion
-  kiểm tra transfer vẫn là đề nghị hiện tại, chưa kết thúc hoặc hết hạn
-  kiểm tra nguồn còn đủ quyền theo chính sách
-  kiểm tra người nhận vẫn hoạt động, cùng tenant và đủ điều kiện sở hữu
-  đối chiếu chấp nhận, phê duyệt, snapshot và quyền reviewer
-  kiểm tra quota hoặc tổ hợp quyền của người nhận nếu có
-  cập nhật owner có điều kiện và tăng ownershipEpoch, projectVersion
-  cập nhật các quan hệ quyền cục bộ bắt buộc theo kế hoạch bàn giao
-  chuyển transfer thành APPLIED
-  ghi audit, version quyền, outbox và kết quả operation
+  claim authority to process the idempotency key or current operation
+  protect project, transfer, and related permission data in a consistent order
+  reload owner, ownershipEpoch, and projectVersion
+  verify transfer is still the current proposal, neither terminal nor expired
+  verify source still has sufficient authority per policy
+  verify recipient remains active, same-tenant, and eligible to own
+  match acceptance, approval, snapshot, and reviewer authority
+  check recipient quota or permission combinations if applicable
+  conditionally update owner and increment ownershipEpoch and projectVersion
+  update required local permission relationships per handover plan
+  transition transfer to APPLIED
+  write audit, permission version, outbox, and operation result
 COMMIT
 ```
 
-Một câu SQL bảo vệ cập nhật có thể có dạng:
+A guarding SQL update can take the form:
 
 ```sql
 UPDATE project
@@ -344,183 +344,183 @@ WHERE tenant_id = :authorized_tenant_id
   AND state = 'ACTIVE';
 ```
 
-Phải cập nhật đúng một hàng. Không có hàng bị tác động thì không được đánh dấu transfer thành công. Mệnh đề SQL không thay thế những kiểm tra bằng chứng và quyền trong transaction.
+Exactly one row must be updated. If zero rows are affected, the transfer must not be marked successful. The SQL predicate does not replace evidence and permission checks inside the transaction.
 
-Nếu một bước cục bộ bắt buộc như cập nhật quyền hoặc ghi kết quả thất bại, rollback toàn bộ phần cục bộ. Không để owner đã đổi nhưng transfer vẫn chưa áp dụng, hoặc transfer báo thành công trong khi owner còn cũ.
+If a mandatory local step such as updating permissions or writing the outcome fails, roll back the entire local transaction. Never leave the owner changed while the transfer remains unapplied, or report transfer success while the old owner remains.
 
-Không giữ transaction mở trong lúc chờ người nhận hay reviewer. Các bước con người được nối bằng dữ liệu bền vững; transaction áp dụng là một ranh giới ngắn sau khi đã có bằng chứng.
+Never hold a database transaction open while waiting for the recipient or reviewer. Human steps are connected via durable stored state; the apply transaction is a short boundary executed once evidence is ready.
 
-## 10. Tranh chấp, thế hệ sở hữu và hạn mức người nhận
+## 10. Contention, ownership generations, and recipient quotas
 
-### Hai đề nghị hoặc hai lần áp dụng
+### Two proposals or two applications
 
-Nếu chính sách chỉ cho một đề nghị đang có hiệu lực, việc mở đề nghị phải bảo vệ trạng thái đó bằng khóa, version hoặc ràng buộc phù hợp. Hai request không được cùng đọc “chưa có transfer” rồi tạo hai đường bàn giao hợp lệ độc lập.
+If policy permits only one active proposal, opening a proposal must protect that state with appropriate locks, versions, or constraints. Two requests must not both read "no transfer exists" and create two independent valid handover paths.
 
-Dù có lớp chặn đề nghị trùng, bước áp dụng vẫn phải kiểm tra owner nguồn và epoch. Một lỗi ở bước tạo không được làm hai lần chuyển cùng thắng trên cùng thế hệ sở hữu.
+Even with duplicate-proposal prevention, the apply step must still check source owner and epoch. A bug at creation time must not allow two transfers to both succeed against the same ownership generation.
 
-### Owner thay đổi rồi quay lại
-
-```text
-epoch 7: An là owner, mở đề nghị TR-8 chuyển cho Bình
-epoch 8: một quy trình hợp lệ khác chuyển cho Chi
-epoch 9: một quy trình mới chuyển lại cho An
-```
-
-TR-8 không được dùng tiếp chỉ vì owner hiện lại là An. Nó được tạo cho epoch 7 và phải bị coi là không còn áp dụng cho epoch 9.
-
-### Người nhận cùng lúc nhận nhiều dự án
-
-Nếu một người chỉ được làm owner tối đa một số lượng dự án, hai transfer trên hai project khác nhau có thể cùng vượt hạn mức. Khóa riêng từng project không bảo vệ quota chung của người nhận.
-
-Cần một cơ chế nhất quán ở dữ liệu quota hoặc tập quan hệ sở hữu liên quan. Chọn thứ tự khóa thống nhất để tránh các quy trình bàn giao song song tự gây deadlock không cần thiết.
-
-### Hủy hoặc rút chấp nhận trong lúc áp dụng
-
-Các hành động này phải cạnh tranh trên trạng thái có thẩm quyền. Nếu hủy thắng trước ranh giới áp dụng, không đổi owner. Nếu áp dụng đã commit, không trả kết quả “đã hủy, không có gì thay đổi”; muốn quay lại cần quy trình mới hoặc xử lý ngoại lệ đúng chính sách.
-
-## 11. Quyền dẫn xuất và quyền được giữ lại sau bàn giao
-
-Đổi `ownerId` có thể làm thay đổi một phần quyền, nhưng không tự xác định mọi membership hoặc credential khác.
-
-| Nguồn quyền | Điều cần quy định |
-| --- | --- |
-| Quyền suy ra trực tiếp từ owner | Khi nào owner cũ mất và owner mới nhận khả năng tương ứng |
-| Vai trò được gán riêng | Giữ, gỡ hay đánh giá lại theo kế hoạch bàn giao |
-| Chia sẻ đối tượng | Có tiếp tục tồn tại và ai được quản lý sau bàn giao |
-| Ủy quyền do owner cũ cấp | Có phụ thuộc quan hệ sở hữu hiện tại hay không |
-| Token hoặc cache quyền | Cơ chế làm quyết định cũ không tiếp tục cấp quyền ngoài hợp đồng |
-| Khóa hoặc tích hợp bên ngoài | Có cần chuyển giao, thu hồi hoặc thay credential bằng quy trình riêng không |
-
-Trong ví dụ, quyền owner được suy ra từ owner hiện tại. Một vai trò editor gán riêng cho An không tự mất nếu kế hoạch bàn giao không quy định gỡ. Nếu mục tiêu là An không còn bất kỳ quyền nào, phải mô tả và thực thi phạm vi thu hồi đó rõ ràng.
-
-Quyền mới cũng không được mở rộng quá ý nghĩa owner đã duyệt. Một chuyển chủ dự án không tự cấp vai trò quản trị toàn tenant cho Bình.
-
-Cache, token hoặc bản chiếu quyền cần version và ngữ nghĩa hiệu lực phù hợp. Không chỉ xóa cache ở một máy rồi tuyên bố mọi điểm thực thi đã thấy owner mới. Cổng hành động nhạy cảm cần đọc hoặc kiểm chứng nguồn quyền theo bảo đảm đã chọn.
-
-Các lịch sử như người tạo đề nghị, người hưởng chi hoặc người đã duyệt không được đổi thành owner mới để đơn giản hóa dữ liệu. Việc làm đó có thể phá vỡ quy tắc không tự duyệt và khả năng audit các giao dịch đang tồn tại.
-
-## 12. Hệ thống ngoài và sự kiện đến muộn
-
-Nếu đổi owner cục bộ còn cần cập nhật kho tài liệu, nền tảng triển khai hoặc nhà cung cấp khác, một transaction cục bộ không tự bao trùm các thay đổi đó.
-
-Cần xác định đâu là nguồn owner có thẩm quyền:
-
-- Nếu nguồn là cơ sở dữ liệu cục bộ, `APPLIED` có thể chỉ xác nhận quan hệ cục bộ đã đổi; các bước đồng bộ ngoài phải có trạng thái riêng.
-- Nếu nguồn thực sự là hệ thống ngoài, không nên báo đã bàn giao hoàn tất trước khi có bằng chứng phù hợp từ nguồn đó.
-
-Thiết kế cần operation ổn định, outbox hoặc cơ chế bền vững tương đương, chống lặp và đối soát. Nếu các điểm thực thi tạm thời không đồng nhất, phải có chính sách rõ về hành động nhạy cảm trong giai đoạn chuyển tiếp.
-
-Timeout không chứng minh chưa đổi owner bên ngoài. Không tạo lại một operation khác hoặc tự đổi owner về nguồn cũ khi chưa biết kết quả. Bù trừ sau một bàn giao đã xảy ra là hành động mới cần điều kiện và thẩm quyền tương ứng.
-
-Với sự kiện muộn, đối chiếu transfer, operation và thế hệ sở hữu. Một sự kiện “An chuyển cho Bình” của epoch cũ không được ghi đè Bình đã chuyển tiếp cho Chi qua một quy trình hợp lệ mới.
-
-Consumer của bản chiếu nên có version hoặc thứ tự có thẩm quyền để tránh trạng thái cũ ghi đè trạng thái mới. Timestamp tùy ý trong message không tự chứng minh quan hệ nhân quả.
-
-## 13. Idempotency, hết hạn và bằng chứng đã kết thúc
-
-Sau khi áp dụng thành công nhưng mất phản hồi, retry cùng ý định phải nhận kết quả tương ứng mà không tăng epoch hoặc tạo thêm tác dụng phụ.
-
-| Tình huống | Hành vi cần thiết |
-| --- | --- |
-| Cùng key, cùng transfer và revision đã áp dụng | Không thực hiện lại; trả kết quả theo quyền xem hiện tại |
-| Cùng key nhưng đổi project hoặc đích nhận | Từ chối tái sử dụng key cho ý định khác |
-| Key khác trên transfer đã áp dụng | Không tạo một lần đổi owner mới |
-| Acceptance hoặc approval của revision cũ | Không tính cho nội dung hiện tại |
-| Link cũ sau khi hủy hoặc hết hạn | Không hồi sinh transfer hoặc đổi owner |
-| Callback lặp | Không tăng epoch hoặc cấp quyền thêm lần nữa |
-
-Idempotency key không phải quyền truy cập. Sau bàn giao, An có thể không còn quyền đọc toàn bộ dự án; việc xem biên nhận transfer cần chính sách riêng và chỉ trả dữ liệu được phép.
-
-Thời hạn proposal, acceptance và approval cần được kiểm tra theo thời gian có thẩm quyền tại ranh giới được quy định. Hết hạn không tự tạo chấp nhận hoặc phê duyệt; tạo đề nghị mới phải đi lại các bước bắt buộc.
-
-Giữ lịch sử hoặc tombstone cần thiết theo chính sách để nhận diện transfer đã đóng, message lặp và kết quả đến muộn. Xóa bản ghi quá sớm có thể làm một liên kết cũ hoặc operation cũ mất khả năng đối chiếu.
-
-## 14. Chuyển tenant và khôi phục quyền là các quy trình riêng
-
-Ví dụ chỉ cho bàn giao giữa các principal trong cùng tenant. Máy chủ phải kiểm tra quan hệ tenant của project, chủ nguồn, người nhận và reviewer bằng dữ liệu có thẩm quyền.
-
-Chuyển một dự án sang tenant khác có thể kéo theo dữ liệu, thành viên, nghĩa vụ, tích hợp và chính sách bảo mật khác. Không thực hiện bằng cách mở rộng endpoint này để patch thêm `tenant_id`.
-
-Khi chủ hiện tại nghỉ việc hoặc không thể truy cập, hệ thống có thể có quy trình khôi phục quản trị. Quy trình đó cần quyền chuyên biệt, bằng chứng, mức độc lập, phạm vi và audit phù hợp. Không giả vờ chủ cũ đã đồng ý bằng cách tạo acceptance hoặc chữ ký dưới tên họ.
-
-Các công cụ quản trị, import, CLI và worker cũng phải tuân thủ cùng ranh giới hoặc một đường ngoại lệ được cấp quyền rõ ràng. Một endpoint công khai an toàn không bảo vệ được hệ thống nếu script quản trị thường ngày vẫn cho sửa owner tùy ý.
-
-Quyền sửa policy, mapping danh tính hoặc credential thực thi cũng là một phần của ranh giới tin cậy. Người có thể tự biến mình thành reviewer hoặc đổi mapping cá nhân có thể làm mất tính độc lập nếu các thay đổi đó không được kiểm soát.
-
-## 15. Ma trận kiểm thử quyền, nội dung và vòng đời
-
-| Ca kiểm thử | Kết quả cần giữ |
-| --- | --- |
-| Chủ hợp lệ đề nghị, đúng người nhận chấp nhận, reviewer độc lập duyệt | Chỉ đổi owner sau bước áp dụng hợp lệ |
-| Người chỉ được sửa mô tả gửi thêm `ownerId` | Không đổi quan hệ sở hữu |
-| Người ngoài scope mở transfer bằng ID dự án thật | Không tạo đề nghị hoặc lộ dữ liệu ngoài quyền |
-| Người nhận thuộc tenant khác hoặc không còn hoạt động | Không được áp dụng theo đường thông thường |
-| Một người dùng hai tài khoản làm nguồn và đích | Bị chặn theo chính sách khác cá nhân của ví dụ |
-| Chủ nguồn hoặc người nhận tự làm reviewer | Không đủ bằng chứng độc lập |
-| Người khác biết link accept | Không chấp nhận thay người nhận đã chỉ định |
-| Sửa đích hoặc revision sau khi có bằng chứng | Không tái sử dụng acceptance hoặc approval cũ |
-| Dự án chuyển sang `DELETING` | Không áp dụng transfer chỉ vì đã từng đủ bằng chứng |
-| Transfer hết hạn, bị hủy hoặc bị từ chối | Không mở lại qua link hoặc request cũ |
-| Hai tài khoản của cùng reviewer được dùng để tránh xung đột | Quyết định dựa trên danh tính cá nhân phù hợp |
-
-Luôn có ca đối chứng hợp lệ. Nếu mọi request đều bị chặn do route sai, dữ liệu thiếu hoặc target không hợp lệ, bộ test chưa chứng minh được kiểm soát ownership.
-
-Kiểm tra owner, epoch, version, quan hệ quyền, transfer, audit và outbox sau thao tác. Một response lỗi không đủ nếu owner đã đổi hoặc ý định bàn giao bên ngoài đã được tạo.
-
-## 16. Kiểm thử cạnh tranh và lỗi giữa các bước
-
-| Kịch bản | Invariant hoặc hành vi cần giữ |
-| --- | --- |
-| Hai request mở transfer cùng lúc | Không có hai đề nghị hiệu lực trái chính sách |
-| Hai worker áp dụng cùng transfer | Chỉ một lần đổi owner và tăng epoch |
-| Hủy hoặc rút chấp nhận đồng thời với áp dụng | Kết quả theo ranh giới quyết định, không báo hủy giả sau commit |
-| Owner đổi rồi quay lại cùng principal | Proposal epoch cũ vẫn không được dùng |
-| Người nhận bị khóa hoặc reviewer mất quyền trước áp dụng | Kiểm tra lại theo chính sách hiệu lực đã chọn |
-| Hai dự án cùng chuyển cho một người gần chạm quota | Không vượt quota chung do chỉ khóa từng project |
-| Lỗi sau cập nhật owner nhưng trước ghi transfer | Transaction rollback phần cục bộ bắt buộc |
-| Mất phản hồi sau commit | Retry không đổi owner hoặc epoch thêm lần nữa |
-| Nhà cung cấp đã đổi nhưng phản hồi timeout | Đối soát operation cũ, không giả định chưa áp dụng |
-| Sự kiện cũ đến sau một lần chuyển mới | Không ghi đè owner thế hệ mới |
-| Cache quyền còn owner cũ | Hành vi khớp bảo đảm hiệu lực mà hệ thống công bố |
-| Import hoặc API quản trị cố sửa owner trực tiếp | Bị chặn hoặc đi đúng quy trình ngoại lệ có thẩm quyền |
-
-Các test transaction và tranh chấp cần lịch thực thi có kiểm soát và cơ chế lưu trữ phù hợp. Mock hai lần cập nhật thành công hoặc gọi tuần tự không chứng minh được điều kiện loại trừ khi chạy đồng thời.
-
-Với tác dụng bên ngoài, thu nhận lời gọi ở một biên kiểm thử độc lập để phát hiện hiệu ứng đã gửi trước khi request lỗi. Không chỉ nhìn dữ liệu cục bộ sau rollback.
-
-## 17. Audit và thông tin trạng thái cho người tham gia
-
-Audit cần giải thích được:
+### Owner changes and then returns
 
 ```text
-project, tenant, transfer và revision
-owner nguồn, owner đích và sourceOwnershipEpoch
-actor thực sự mở đề nghị
-người nhận chấp nhận hoặc từ chối, thời điểm và snapshot
-reviewer thực tế, phạm vi quyền và quyết định
-policy version và các điều kiện quan trọng đã kiểm tra
-thời điểm áp dụng, project version và ownershipEpoch trước–sau
-operation, kết quả đồng bộ ngoài, hủy hoặc đối soát liên quan
+epoch 7: An is owner, opens proposal TR-8 to transfer to Binh
+epoch 8: another valid workflow transfers to Chi
+epoch 9: a new workflow transfers back to An
 ```
 
-Phân biệt rõ “đang chờ người nhận”, “đang chờ reviewer”, “đủ điều kiện nhưng chưa áp dụng”, “đã đổi owner cục bộ” và “đang đồng bộ hoặc đối soát”. Một email chấp nhận không phải bằng chứng rằng Bình đã có quyền owner.
+TR-8 must not be reused simply because the current owner is An again. It was created for epoch 7 and must be treated as inapplicable to epoch 9.
 
-Thông báo nên phát từ ý định đã commit. Lỗi gửi thông báo được retry mà không đảo ngược hoặc lặp lại quyết định bàn giao.
+### Recipient concurrently receives multiple projects
 
-Người tham gia chỉ được xem dữ liệu phù hợp với vai trò của họ. Reviewer hoặc người nhận cần biết nội dung quyết định, nhưng không mặc nhiên được đọc mọi tài liệu dự án. Giới hạn cả API trạng thái, link thông báo và biên nhận sau khi quyền sở hữu đã đổi.
+If one person may own at most a capped number of projects, two transfers across two different projects can concurrently exceed the quota. Locking individual projects does not protect the recipient's shared quota.
 
-Theo dõi các lần cố đổi owner qua patch, dùng bằng chứng sai revision, áp dụng proposal epoch cũ và thao tác quản trị ngoại lệ. Không ghi token mời, credential hoặc bí mật tích hợp vào log để phục vụ theo dõi.
+A consistency mechanism over quota data or the relevant set of ownership relationships is required. Choose a consistent lock order so parallel handover workflows do not needlessly deadlock.
 
-## 18. Cách áp dụng ownership change approval vào hệ thống của bạn
+### Cancelling or withdrawing acceptance during application
 
-1. Định nghĩa quan hệ owner mang những quyền và nghĩa vụ nào, tách khỏi người tạo hoặc người được giao nhiệm vụ.
-2. Xác định ai được đề nghị, ai phải chấp nhận và ai phải phê duyệt độc lập.
-3. Chốt snapshot gồm đối tượng, nguồn, đích, thế hệ sở hữu, revision và chính sách.
-4. Thiết kế trạng thái bằng chứng và proposal mà không đổi owner trước ranh giới áp dụng.
-5. Kiểm tra lại quyền nguồn, eligibility người nhận, reviewer, trạng thái và quota tại lúc áp dụng.
-6. Cập nhật owner cùng dữ liệu cục bộ bắt buộc trong transaction có version và chống lặp.
-7. Xác định rõ quyền nào mất, quyền nào được giữ, cách xử lý cache, token và các hệ thống ngoài.
-8. Tách chuyển tenant, khôi phục quản trị và bù trừ thành các quy trình có thẩm quyền riêng.
-9. Kiểm thử thay đích, tự duyệt, epoch cũ, áp dụng đồng thời, timeout và sự kiện muộn.
+These actions must compete over authoritative state. If cancellation wins before the apply boundary, do not change the owner. If application has already committed, do not return "cancelled, nothing changed"; reversing it requires a new workflow or policy-compliant exception handling.
 
-Phê duyệt đổi chủ sở hữu bảo vệ một sự chuyển giao quyền cụ thể. Bằng chứng chỉ có giá trị khi gắn với đúng nguồn, đúng người nhận và đúng thế hệ đối tượng, rồi được tiêu thụ tại một ranh giới áp dụng mà các thao tác cạnh tranh không thể vượt qua.
+## 11. Derived permissions and retained permissions after handover
+
+Changing `ownerId` may change a subset of permissions, yet it does not automatically determine every other membership or credential.
+
+| Permission source | What must be specified |
+| --- | --- |
+| Permissions derived directly from owner | When the former owner loses and the new owner gains corresponding capabilities |
+| Separately assigned roles | Kept, removed, or re-evaluated per handover plan |
+| Object shares | Whether they persist and who manages them after handover |
+| Delegations granted by former owner | Whether they depend on current ownership |
+| Permission tokens or caches | Mechanism preventing stale decisions from granting access beyond contract |
+| Keys or external integrations | Whether credentials must be handed over, revoked, or rotated via a separate workflow |
+
+In this example, owner permissions are derived from the current owner. An editor role separately assigned to An is not automatically removed unless the handover plan specifies removing it. If the goal is for An to retain zero permissions, specify and enforce that revocation scope explicitly.
+
+New permissions must also not expand beyond the approved owner semantics. A project ownership transfer must not automatically grant tenant-wide administrator roles to Binh.
+
+Caches, tokens, or permission projections need appropriate versioning and validity semantics. Do not merely clear cache on one machine and claim every enforcement point now sees the new owner. Sensitive action gates must read or verify the authority source per stated guarantees.
+
+Historical records such as creator, payee, or prior approvers must never be overwritten with the new owner to simplify data. Doing so can break anti-self-approval rules and the auditability of existing transactions.
+
+## 12. External systems and late-arriving events
+
+If a local owner change must also update a document store, deployment platform, or third-party provider, a single local transaction does not span those external changes.
+
+Determine which source is the authoritative owner record:
+
+- If the local database is authoritative, `APPLIED` may confirm only that the local relationship changed; external sync steps require their own state.
+- If the external system is truly authoritative, do not report handover complete before receiving appropriate proof from that source.
+
+The design needs stable operation IDs, an outbox or equivalent durable mechanism, deduplication, and reconciliation. If enforcement points are temporarily inconsistent, establish an explicit policy for sensitive actions during the transition window.
+
+A timeout does not prove the external owner did not change. Never spin up a new operation or revert the local owner before knowing the outcome. Compensating after a handover has occurred is a new action requiring its own conditions and authority.
+
+For late events, match transfer, operation, and ownership generation. A delayed "An transferred to Binh" event from an old epoch must never overwrite Binh's subsequent valid transfer to Chi.
+
+Projection consumers should use authoritative versions or ordering so stale states cannot overwrite newer states. Arbitrary timestamps inside messages do not by themselves prove causality.
+
+## 13. Idempotency, expiration, and terminal evidence
+
+After a successful application where the response was lost, retrying with the same intent must return the matching outcome without bumping the epoch or causing additional side effects.
+
+| Scenario | Required behavior |
+| --- | --- |
+| Same key, same transfer and applied revision | Do not re-execute; return outcome per current view permissions |
+| Same key but different project or target | Reject reuse of key for a different intent |
+| Different key on an already applied transfer | Do not trigger a second owner change |
+| Acceptance or approval from an old revision | Does not count toward current content |
+| Stale link after cancellation or expiration | Does not revive transfer or change owner |
+| Duplicate callback | Does not bump epoch or grant permissions again |
+
+An idempotency key is not an access credential. After handover, An may no longer hold permission to read the full project; viewing transfer receipts requires its own policy and must return only permitted fields.
+
+Proposal, acceptance, and approval deadlines must be checked against authoritative time at the defined boundary. Expiration never implies acceptance or approval; creating a new proposal must go through all mandatory steps again.
+
+Retain necessary history or tombstones per policy to recognize closed transfers, duplicate messages, and late-arriving outcomes. Purging records too early can make stale links or old operations impossible to reconcile.
+
+## 14. Tenant migration and access recovery are separate workflows
+
+The example permits handover only between principals in the same tenant. The server must verify tenant relationships for the project, source owner, recipient, and reviewer using authoritative data.
+
+Moving a project to another tenant can affect child data, members, obligations, integrations, and security policies. Never implement it by widening this endpoint to patch `tenant_id`.
+
+When the current owner leaves the company or becomes unreachable, the system may provide an administrative recovery workflow. That workflow requires dedicated permissions, evidence, independence checks, scope, and auditing. Never pretend the former owner consented by forging acceptance or signatures under their name.
+
+Admin tools, imports, CLIs, and workers must also obey the same boundaries or an explicitly authorized exception path. A secure public endpoint cannot protect the system if routine admin scripts still allow arbitrary owner edits.
+
+Permissions to edit policies, identity mappings, or execution credentials are also part of the trust boundary. Someone who can make themselves a reviewer or alter personal identity mappings can defeat independence if those changes go uncontrolled.
+
+## 15. Permission, content, and lifecycle test matrix
+
+| Test case | Outcome to preserve |
+| --- | --- |
+| Valid owner proposes, right recipient accepts, independent reviewer approves | Owner changes only after the valid apply step |
+| User with description-edit permission sends `ownerId` | Ownership relationship does not change |
+| Out-of-scope user opens transfer using real project ID | Does not create proposal or leak unauthorized data |
+| Recipient belongs to another tenant or is inactive | Cannot be applied via the normal path |
+| One person uses two accounts as source and target | Blocked under the example's distinct-person policy |
+| Source owner or recipient acts as reviewer | Insufficient independent evidence |
+| Third party knows the accept link | Cannot accept in place of the designated recipient |
+| Target or revision modified after evidence collected | Old acceptance or approval cannot be reused |
+| Project transitions to `DELETING` | Transfer cannot apply merely because prior evidence was complete |
+| Expired, cancelled, or rejected transfer | Cannot reopen via stale link or request |
+| Two accounts of the same reviewer used to evade conflict | Decision relies on appropriate personal identity |
+
+Always include a valid control case. If every request is blocked due to wrong routes, missing data, or invalid targets, the test suite has not proven ownership controls.
+
+Verify owner, epoch, version, permission relationships, transfer state, audit, and outbox after the operation. An error response is insufficient if the owner still changed or an external handover intent was emitted.
+
+## 16. Testing concurrency and mid-step failures
+
+| Scenario | Invariant or behavior to maintain |
+| --- | --- |
+| Two requests open a transfer simultaneously | Never produces two active proposals violating policy |
+| Two workers apply the same transfer | Only one owner change and epoch increment |
+| Cancel or withdraw acceptance races with apply | Outcome follows the decision boundary; no false cancellation after commit |
+| Owner changes and returns to the same principal | Proposal from old epoch remains unusable |
+| Recipient disabled or reviewer loses authority before apply | Re-evaluated under chosen validity policy |
+| Two projects concurrently transfer to someone near quota | Shared quota is not exceeded due to locking only per project |
+| Failure after updating owner but before saving transfer | Mandatory local state rolls back together |
+| Response lost after commit | Retry does not change owner or bump epoch again |
+| External provider changed owner before timing out | Reconcile old operation; do not assume unapplied |
+| Stale event arrives after a newer transfer | Does not overwrite newer-generation owner |
+| Permission cache still holds old owner | Behavior matches stated freshness guarantees |
+| Import or admin API attempts direct owner edit | Blocked or routed through authorized exception workflow |
+
+Transaction and contention tests require controlled execution schedules and appropriate storage. Mocking two successful updates or calling endpoints sequentially does not prove mutual exclusion under concurrency.
+
+For external side effects, capture outbound calls at an independent test boundary to detect effects sent before a request failed. Do not inspect only local database state after rollback.
+
+## 17. Auditing and status visibility for participants
+
+Audits must explain:
+
+```text
+project, tenant, transfer, and revision
+source owner, target owner, and sourceOwnershipEpoch
+actual actor opening the proposal
+recipient acceptance or rejection, timestamp, and snapshot
+actual reviewer, permission scope, and decision
+policy version and key conditions evaluated
+application timestamp, project version, and before–after ownershipEpoch
+operation, external sync outcome, cancellation, or related reconciliation
+```
+
+Clearly distinguish "awaiting recipient," "awaiting reviewer," "ready but not yet applied," "owner changed locally," and "syncing or reconciling." An acceptance email is not proof that Binh already holds owner permissions.
+
+Notifications should emit from committed intent. Notification delivery failures are retried without reversing or repeating the handover decision.
+
+Participants may view only data suited to their role. Reviewers or recipients need decision context, yet do not automatically gain read access to every project document. Restrict status APIs, notification links, and receipts after ownership has changed.
+
+Monitor attempts to alter owners via PATCH, use wrong-revision evidence, apply stale-epoch proposals, and invoke exception admin actions. Never log invitation tokens, credentials, or integration secrets for monitoring.
+
+## 18. Applying ownership change approval to your system
+
+1. Define which permissions and obligations the owner relationship carries, separate from creators or assignees.
+2. Specify who may propose, who must accept, and who must independently approve.
+3. Lock the snapshot covering object, source, target, ownership generation, revision, and policy.
+4. Design evidence and proposal states without changing the owner before the apply boundary.
+5. Re-check source authority, recipient eligibility, reviewer, state, and quota at application time.
+6. Update the owner and mandatory local data in a versioned, deduplicated transaction.
+7. Explicitly specify which permissions are lost or retained, and how caches, tokens, and external systems behave.
+8. Separate tenant migration, administrative recovery, and compensation into dedicated authorized workflows.
+9. Test target swapping, self-approval, stale epochs, concurrent application, timeouts, and late events.
+
+Ownership change approval protects a specific transfer of authority. Evidence is valid only when bound to the right source, right recipient, and right object generation, then consumed at an apply boundary that concurrent operations cannot bypass.

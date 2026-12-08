@@ -1,8 +1,8 @@
-# Ràng buộc tham chiếu
+# Reference Constraints
 
-Trong một ngôn ngữ miền đặc thù (Domain-Specific Language — DSL), một thành phần thường không đứng độc lập. Quy tắc có thể tham chiếu đến thực thể, thuộc tính, kiểu, hành động hoặc quy tắc khác; một workflow có thể gọi một workflow con; một mô hình có thể liên kết đến một mô hình khác; một chính sách có thể sử dụng khai báo được import từ module bên ngoài. Bộ phân giải tên xác định tham chiếu đang trỏ đến đối tượng nào, còn **ràng buộc tham chiếu** (*reference constraints*) xác định tham chiếu đó có hợp lệ theo cấu trúc và ngữ nghĩa của DSL hay không.
+In a Domain-Specific Language (DSL), components rarely stand in isolation. A rule may reference entities, attributes, types, actions, or other rules; a workflow may invoke a sub-workflow; one model may link to another; a policy may use declarations imported from external modules. Name resolution identifies which object a reference points to, whereas **reference constraints** determine whether that reference is valid according to the DSL's structural and semantic rules.
 
-Ví dụ, một chính sách phê duyệt đơn hàng có thể viết:
+For example, an order approval policy might be written as:
 
 ~~~text
 policy OrderApproval {
@@ -11,48 +11,48 @@ policy OrderApproval {
 }
 ~~~
 
-Để chương trình hợp lệ, `order` phải là một biến hoặc tham số đã được khai báo; kiểu của nó phải có thuộc tính `customer`; kiểu của `customer` phải có `creditProfile`; `riskLevel` phải tồn tại và có kiểu phù hợp với `LOW`; `approveOrder` phải là hành động có thể gọi trong ngữ cảnh này; tham số truyền vào phải tương thích với chữ ký hành động. Nếu `creditProfile` là tham chiếu tùy chọn, DSL còn cần quy định điều gì xảy ra khi hồ sơ tín dụng chưa tồn tại.
+For this program to be valid, `order` must be a declared variable or parameter; its type must have a `customer` attribute; `customer`'s type must have `creditProfile`; `riskLevel` must exist and have a type compatible with `LOW`; `approveOrder` must be an action callable in this context; and the passed argument must match the action's signature. If `creditProfile` is an optional reference, the DSL must also specify what happens when a credit profile does not yet exist.
 
-Như vậy, kiểm tra tham chiếu không dừng ở việc tìm thấy một tên. Nó kiểm tra quan hệ giữa nguồn tham chiếu và đích tham chiếu, loại đối tượng được phép trỏ đến, phạm vi nhìn thấy, tính tồn tại, số lượng liên kết, tính duy nhất, các quy tắc toàn vẹn và những điều kiện miền liên quan. Các ràng buộc này thường được kiểm tra trong giai đoạn phân tích ngữ nghĩa sau khi parser đã tạo AST và bộ phân giải tên đã xác định các symbol có thể tham chiếu.
+Thus, reference checking goes beyond merely finding a name. It checks the relationship between the reference source and target, the kind of object permitted as a target, visibility scope, existence, link cardinality, uniqueness, integrity rules, and related domain conditions. These constraints are typically checked during semantic analysis after the parser builds the AST and the name resolver identifies referencable symbols.
 
-## 1. Tham chiếu trong DSL là gì?
+## 1. What is a reference in a DSL?
 
-**Tham chiếu** (*reference*) là một liên kết từ một phần tử của chương trình hoặc mô hình đến một phần tử khác. Tùy loại DSL, tham chiếu có thể được biểu diễn bằng tên văn bản, đường dẫn có cấu trúc, ID, khóa, cổng kết nối hoặc một đối tượng liên kết trong mô hình nội bộ.
+A **reference** is a link from one element of a program or model to another element. Depending on the DSL, a reference can be represented as a textual name, structured path, ID, key, connection port, or object link in an internal model.
 
-Ví dụ các dạng tham chiếu:
+Examples of reference forms:
 
 ~~~text
-// Tham chiếu biến và thuộc tính
+// Variable and attribute reference
 order.total
 
-// Tham chiếu hành động
+// Action reference
 approveOrder(order)
 
-// Tham chiếu quy tắc
+// Policy reference
 use policy StandardApproval;
 
-// Tham chiếu kiểu
+// Type reference
 let customer: Customer;
 
-// Tham chiếu module
+// Module reference
 import Finance.Payment;
 
-// Tham chiếu phần tử trong mô hình
+// Model element reference
 connect StartNode.output -> ApproveNode.input;
 ~~~
 
-Tham chiếu thường có hai phía:
+A reference typically has two sides:
 
-- **Nguồn tham chiếu (source):** nơi chứa liên kết, chẳng hạn thuộc tính `customer` của một đơn hàng hoặc lời gọi `approveOrder` trong rule.
-- **Đích tham chiếu (target):** phần tử mà liên kết trỏ đến, chẳng hạn đối tượng `Customer`, hành động `approveOrder` hoặc node `ApproveNode`.
+- **Reference source:** the place holding the link, such as the `customer` attribute of an order or the `approveOrder` call inside a rule.
+- **Reference target:** the element the link points to, such as a `Customer` object, the `approveOrder` action, or `ApproveNode`.
 
-Trong mô hình dữ liệu, có thể phân biệt tham chiếu đơn (*single reference*) và tham chiếu nhiều (*multi-reference*). Một thuộc tính `customer` có thể trỏ đến đúng một khách hàng; một thuộc tính `approvers` có thể trỏ đến nhiều người phê duyệt.
+In a data model, one can distinguish a **single reference** from a **multi-reference**. A `customer` attribute may point to exactly one customer; an `approvers` attribute may point to multiple approvers.
 
-### Tham chiếu không phải là containment
+### References are not containment
 
-**Containment** biểu diễn quan hệ sở hữu hoặc cấu trúc cha–con: một phần tử nằm bên trong phần tử khác và thường có vòng đời phụ thuộc vào phần tử chứa. **Cross-reference** liên kết hai phần tử độc lập, có thể nằm ở các nhánh hoặc tài liệu khác nhau.
+**Containment** represents an ownership or parent–child structural relationship: one element resides inside another and typically shares a lifecycle dependent on its container. A **cross-reference** links two independent elements, which may reside in different branches or documents.
 
-Ví dụ:
+Example:
 
 ~~~text
 entity Order {
@@ -61,60 +61,60 @@ entity Order {
 }
 ~~~
 
-`items` có thể là quan hệ containment nếu `OrderItem` thuộc sở hữu của `Order`. `customer` thường là cross-reference vì `Customer` tồn tại độc lập và có thể được nhiều đơn hàng tham chiếu.
+`items` may be a containment relationship if `OrderItem` is owned by `Order`. `customer` is typically a cross-reference because `Customer` exists independently and can be referenced by many orders.
 
-Sự phân biệt này ảnh hưởng đến việc xóa phần tử, sao chép mô hình, serialization, kiểm tra vòng đời và tính toàn vẹn. Không nên mặc định mọi thuộc tính trỏ đến một đối tượng đều là containment.
+This distinction affects element deletion, model copying, serialization, lifecycle validation, and integrity. Never assume every attribute pointing to an object represents containment.
 
-## 2. Ràng buộc tham chiếu là gì?
+## 2. What is a reference constraint?
 
-Ràng buộc tham chiếu là điều kiện mà một liên kết phải thỏa để được xem là hợp lệ trong mô hình DSL. Một ràng buộc có thể kiểm tra:
+A reference constraint is a condition that a link must satisfy to be considered valid within the DSL model. A constraint may check:
 
-- Đích tham chiếu có tồn tại hay không.
-- Đích có đúng loại hoặc kiểu được yêu cầu hay không.
-- Đích có nằm trong phạm vi mà nguồn được phép truy cập hay không.
-- Tham chiếu đơn có đúng số lượng đích hay không.
-- Danh sách tham chiếu có phần tử trùng lặp hay không.
-- Đích có đang ở trạng thái hoặc giai đoạn vòng đời phù hợp hay không.
-- Liên kết có vi phạm quy tắc toàn vẹn, tính duy nhất hoặc quan hệ hai chiều hay không.
-- Đồ thị tham chiếu có tạo chu kỳ bị cấm hay không.
-- Tham chiếu ngoài có thể được tải, xác thực và tin cậy hay không.
+- Whether the reference target exists.
+- Whether the target has the required kind or type.
+- Whether the target is within a scope accessible to the source.
+- Whether a single reference has the required number of targets.
+- Whether a reference list contains duplicate elements.
+- Whether the target is in an appropriate state or lifecycle stage.
+- Whether the link violates integrity, uniqueness, or bidirectional consistency rules.
+- Whether the reference graph introduces a forbidden cycle.
+- Whether an external reference can be loaded, validated, and trusted.
 
-Một tham chiếu có thể được phân giải thành công nhưng vẫn vi phạm ràng buộc. Ví dụ, `approveOrder` tồn tại và được nhìn thấy, nhưng chỉ nhận tham số `Order`; nếu lời gọi truyền một `Customer`, tên đã được phân giải nhưng tham chiếu đến hành động được dùng sai kiểu.
+A reference can resolve successfully yet still violate a constraint. For instance, `approveOrder` exists and is visible, but accepts only an `Order` parameter; if the call passes a `Customer`, the name resolves yet the action reference is used with the wrong type.
 
-### Phân biệt name resolution và reference validation
+### Distinguishing name resolution and reference validation
 
-| Hoạt động | Câu hỏi chính | Ví dụ kết quả |
+| Activity | Primary question | Example outcome |
 |---|---|---|
-| Name resolution | Tên này trỏ đến khai báo nào? | `approveOrder` được liên kết đến symbol `Action#42`. |
-| Kiểm tra loại tham chiếu | Đích có đúng loại không? | Vị trí cần một `Action`, nhưng tên trỏ đến `Entity`. |
-| Kiểm tra kiểu | Kiểu nguồn và đích có tương thích không? | `Customer` không thể truyền vào tham số `Order`. |
-| Kiểm tra toàn vẹn | Liên kết có thỏa quy tắc mô hình không? | Một `Order` bắt buộc phải có đúng một `Customer`. |
-| Kiểm tra ngữ nghĩa miền | Liên kết có hợp lệ trong nghiệp vụ không? | Không được phê duyệt đơn của khách hàng bị khóa. |
+| Name resolution | Which declaration does this name point to? | `approveOrder` binds to symbol `Action#42`. |
+| Reference kind check | Is the target of the right kind? | Position expects an `Action`, but name points to an `Entity`. |
+| Type check | Are source and target types compatible? | `Customer` cannot be passed to an `Order` parameter. |
+| Integrity check | Does the link satisfy model rules? | An `Order` must have exactly one `Customer`. |
+| Domain semantic check | Is the link valid in the business domain? | Cannot approve an order for a suspended customer. |
 
-Các bước này có thể được triển khai trong cùng một pass hoặc nhiều pass riêng. Dù tổ chức thế nào, cần giữ ranh giới khái niệm để diagnostic cho biết lỗi thuộc loại nào.
+These steps may be implemented in a single pass or separate passes. Regardless of organization, maintaining clear conceptual boundaries ensures diagnostics accurately identify the kind of error.
 
-## 3. Các nhóm ràng buộc tham chiếu phổ biến
+## 3. Common categories of reference constraints
 
-| Nhóm | Nội dung kiểm tra | Ví dụ |
+| Category | What is checked | Example |
 |---|---|---|
-| Existence | Đích tham chiếu phải tồn tại. | Rule gọi một action đã được khai báo. |
-| Type/kind | Đích phải đúng loại hoặc kiểu. | Cổng đầu ra chỉ nối đến cổng đầu vào tương thích. |
-| Scope/visibility | Nguồn được phép nhìn thấy và truy cập đích. | Module không thể dùng khai báo private của module khác. |
-| Cardinality | Số lượng liên kết nằm trong giới hạn. | Mỗi `Order` có đúng một `Customer`. |
-| Uniqueness | Liên kết hoặc khóa không trùng theo quy tắc. | Một node không được có hai cạnh cùng định danh. |
-| Referential integrity | Đích vẫn hợp lệ trong mô hình hoặc kho dữ liệu. | Không để tham chiếu đến entity đã bị xóa. |
-| Lifecycle | Đích ở trạng thái cho phép được tham chiếu. | Chỉ dùng phiên bản workflow đã publish. |
-| Bidirectional consistency | Hai đầu quan hệ phản ánh cùng một liên kết. | `order.customer` tương ứng với `customer.orders`. |
-| Acyclicity | Đồ thị tham chiếu không chứa chu kỳ bị cấm. | Kế thừa kiểu không được tạo vòng. |
-| Domain constraint | Quan hệ thỏa quy tắc nghiệp vụ. | Người phê duyệt phải thuộc đơn vị có quyền xử lý. |
+| Existence | Target must exist. | A rule invokes a declared action. |
+| Type/kind | Target must be the right kind or type. | Output port connects only to a compatible input port. |
+| Scope/visibility | Source must be allowed to see and access target. | A module cannot use a `private` declaration from another module. |
+| Cardinality | Link count falls within bounds. | Each `Order` has exactly one `Customer`. |
+| Uniqueness | Links or keys are not duplicated per rules. | A node must not have two edges with the same identifier. |
+| Referential integrity | Target remains valid in the model or data store. | Prevent references to deleted entities. |
+| Lifecycle | Target is in a referencable state. | Only use published workflow versions. |
+| Bidirectional consistency | Both ends of a relation reflect the same link. | `order.customer` matches `customer.orders`. |
+| Acyclicity | Reference graph contains no forbidden cycles. | Type inheritance must not form cycles. |
+| Domain constraint | Relationship satisfies business rules. | Approver must belong to an authorized organizational unit. |
 
-Không phải DSL nào cũng cần mọi nhóm. Một DSL tính toán biểu thức có thể chủ yếu cần existence, scope và type. Một DSL mô hình dữ liệu hoặc workflow có thể cần cardinality, lifecycle, integrity và graph constraints.
+Not every DSL needs all categories. An expression-evaluation DSL may primarily need existence, scope, and type checks. A data-modeling or workflow DSL may require cardinality, lifecycle, integrity, and graph constraints.
 
-## 4. Ràng buộc tồn tại của đích (existence)
+## 4. Target existence constraints
 
-Một tham chiếu thường phải trỏ đến một phần tử đã được khai báo hoặc có thể được tải từ nguồn hợp lệ.
+A reference must usually point to an element that has been declared or can be loaded from a valid source.
 
-Ví dụ:
+Example:
 
 ~~~text
 workflow ProcessOrder {
@@ -124,11 +124,11 @@ workflow ProcessOrder {
 }
 ~~~
 
-Nếu `CreateShipment` không được khai báo, tham chiếu đó không hợp lệ. Compiler có thể phát diagnostic tại tên `CreateShipment` và gợi ý các workflow có tên gần giống.
+If `CreateShipment` has not been declared, that reference is invalid. The compiler can emit a diagnostic at `CreateShipment` and suggest similarly named workflows.
 
-### Khai báo chưa tồn tại và forward reference
+### Undeclared vs. forward references
 
-Một DSL có thể cho phép tham chiếu đến khai báo xuất hiện phía sau:
+A DSL may permit referencing declarations that appear later in the file:
 
 ~~~text
 workflow Main {
@@ -140,11 +140,11 @@ workflow ValidateOrder {
 }
 ~~~
 
-Đây là forward reference. Nó không phải tham chiếu chưa tồn tại nếu compiler thu thập khai báo toàn module trước khi phân giải. Đặc tả cần xác định phạm vi của forward reference: cùng block, cùng module, toàn dự án hay chỉ các module được import.
+This is a forward reference. It is not a missing declaration if the compiler collects module-wide declarations before resolving references. The specification must define the scope of forward references: within the same block, same module, entire project, or only imported modules.
 
-### Tham chiếu tùy chọn và tham chiếu bắt buộc
+### Optional vs. required references
 
-Một trường có thể được phép để trống:
+A field may be permitted to remain unset:
 
 ~~~text
 entity Order {
@@ -152,7 +152,7 @@ entity Order {
 }
 ~~~
 
-Dấu `?` minh họa một tham chiếu tùy chọn. Nếu trường không có giá trị, điều đó có thể hợp lệ. Với trường bắt buộc:
+The `?` illustrates an optional reference. If the field has no value, that can be valid. For a required field:
 
 ~~~text
 entity Order {
@@ -160,23 +160,23 @@ entity Order {
 }
 ~~~
 
-mô hình cần bảo đảm có một đích hợp lệ trước khi được xem là hoàn chỉnh hoặc trước khi thực hiện thao tác yêu cầu khách hàng.
+the model must ensure a valid target exists before being considered complete or before executing operations requiring a customer.
 
-### Deferred reference
+### Deferred references
 
-Một số DSL cho phép tham chiếu chưa được giải quyết ngay vì tài liệu được tải từng phần, module có thể chưa được đồng bộ hoặc đích nằm ở dịch vụ bên ngoài. Khi đó, hệ thống cần phân biệt:
+Some DSLs allow references that are not immediately resolved because documents load incrementally, modules are not yet synced, or targets reside in external services. In such cases, the system must distinguish:
 
-- Tham chiếu chưa phân giải tạm thời do nguồn chưa được tải.
-- Tham chiếu không tồn tại sau khi đã hoàn tất phạm vi tra cứu.
-- Tham chiếu bị từ chối do quyền truy cập hoặc nguồn không đáng tin cậy.
+- Temporarily unresolved references because the source has not yet loaded.
+- Non-existent references after lookup across the full scope completes.
+- References rejected due to access permissions or untrusted sources.
 
-Không nên báo lỗi “unknown reference” ngay khi một module phụ thuộc chưa được tải nếu DSL hỗ trợ tải trì hoãn. Ngược lại, không nên coi một tham chiếu chưa được xác minh là hợp lệ chỉ vì có thể sẽ tồn tại sau này.
+Do not report an "unknown reference" error immediately while a dependent module is still unloaded if the DSL supports lazy loading. Conversely, do not treat an unverified reference as valid merely because it might exist later.
 
-## 5. Ràng buộc loại và kiểu của đích
+## 5. Target kind and type constraints
 
-Một tham chiếu có thể tìm thấy tên nhưng trỏ đến loại đối tượng không được phép.
+A reference may find a name yet point to a disallowed kind of object.
 
-Ví dụ:
+Example:
 
 ~~~text
 entity Customer { ... }
@@ -187,11 +187,11 @@ workflow ProcessOrder {
 }
 ~~~
 
-Nếu vị trí `call` yêu cầu một action hoặc workflow nhưng `Customer` là entity, bộ kiểm tra phải báo lỗi loại tham chiếu. Việc tên tồn tại không làm cho cách dùng đó hợp lệ.
+If `call` requires an action or workflow but `Customer` is an entity, the checker must report a reference kind error. The fact that the name exists does not make that usage valid.
 
-### Kiểu đích và kiểu nguồn
+### Target type and source type
 
-Giả sử một quan hệ được định nghĩa:
+Suppose a relationship is defined as:
 
 ~~~text
 entity Order {
@@ -199,25 +199,25 @@ entity Order {
 }
 ~~~
 
-Mọi giá trị được gán vào `Order.customer` phải là đối tượng tương thích với `Customer` theo quy tắc kiểu của DSL. Nếu DSL có subtyping, một kiểu con có thể được chấp nhận; nếu có interface hoặc trait, đích có thể phải thỏa hợp đồng tương ứng.
+Any value assigned to `Order.customer` must be an object compatible with `Customer` under the DSL's type rules. If the DSL supports subtyping, a subtype may be accepted; if it has interfaces or traits, the target may have to fulfill the corresponding contract.
 
-### Covariance và contravariance
+### Covariance and contravariance
 
-Trong một số mô hình kiểu, quan hệ tham chiếu đến kiểu con/kiểu cha có thể phụ thuộc variance. Ví dụ, một danh sách chỉ đọc các `Customer` có thể chấp nhận danh sách `PreferredCustomer` nếu `PreferredCustomer` là kiểu con. Nhưng một danh sách có thể ghi thêm mọi `Customer` không thể an toàn thay bằng danh sách chỉ nhận `PreferredCustomer`.
+In some type models, reference relationships to subtypes/supertypes depend on variance. For instance, a read-only list of `Customer` can accept a list of `PreferredCustomer` if `PreferredCustomer` is a subtype. However, a writable list accepting any `Customer` cannot safely be replaced by a list that accepts only `PreferredCustomer`.
 
-DSL không cần hỗ trợ covariance hoặc contravariance nếu không có generic hoặc collection type. Nếu có, cần định nghĩa rõ variance của tham chiếu và cách kiểm tra khi gán hoặc truyền tham số.
+A DSL does not need covariance or contravariance if it lacks generic or collection types. If it has them, reference variance and assignment/parameter checking rules must be clearly defined.
 
-### Kiểu tham chiếu có thể khác kiểu đích thực tế
+### Reference type may differ from runtime target type
 
-Một biến có kiểu tham chiếu là `Customer` có thể trỏ đến một đối tượng thực tế thuộc kiểu `PreferredCustomer`. Kiểm tra tĩnh xác nhận kiểu khai báo tương thích; kiểm tra runtime có thể xác nhận loại đối tượng thực tế nếu DSL hỗ trợ dynamic dispatch hoặc dữ liệu động.
+A variable typed as `Customer` might point at runtime to an object whose actual type is `PreferredCustomer`. Static checks verify declared type compatibility; runtime checks can verify the concrete object type if the DSL supports dynamic dispatch or dynamic data.
 
-## 6. Ràng buộc phạm vi và khả năng truy cập
+## 6. Scope and accessibility constraints
 
-Đích tồn tại và đúng kiểu vẫn có thể không được phép tham chiếu từ nguồn hiện tại.
+A target that exists and has the right type may still be inaccessible from the current source.
 
 ### Lexical scope
 
-Một biến cục bộ chỉ có thể được tham chiếu trong phạm vi có hiệu lực. Ví dụ:
+A local variable can only be referenced within its valid scope. Example:
 
 ~~~text
 workflow Process {
@@ -226,15 +226,15 @@ workflow Process {
         sendReceipt(receipt);
     }
 
-    archive(receipt); // ngoài phạm vi của receipt
+    archive(receipt); // out of scope for receipt
 }
 ~~~
 
-Nếu `receipt` chỉ tồn tại trong block của `if`, tham chiếu bên ngoài không hợp lệ. Đây là lỗi phạm vi, dù khai báo `receipt` có tồn tại ở nơi khác trong tài liệu.
+If `receipt` exists only inside the `if` block, referencing it outside is invalid. This is a scope error, even if another `receipt` declaration exists elsewhere in the document.
 
 ### Visibility
 
-Một module có thể khai báo thành phần `public`, `internal` hoặc `private`:
+A module can declare members as `public`, `internal`, or `private`:
 
 ~~~text
 module Finance {
@@ -245,42 +245,42 @@ module Finance {
 module Billing {
     import Finance;
     use Finance.Invoice;
-    use Finance.RecalculateLedger; // không được phép nếu private
+    use Finance.RecalculateLedger; // disallowed if private
 }
 ~~~
 
-Ràng buộc visibility kiểm tra quyền truy cập theo module, package, namespace hoặc vai trò. Diagnostic nên trỏ đến tham chiếu và có thể chỉ ra khai báo đích cùng mức visibility.
+Visibility constraints enforce access rights by module, package, namespace, or role. Diagnostics should point to the reference and may identify the target declaration along with its visibility level.
 
-### Namespace và qualified reference
+### Namespaces and qualified references
 
-Khi nhiều module có tên giống nhau, qualified name giúp xác định đích:
+When multiple modules define identical names, qualified names identify the intended target:
 
 ~~~text
 Finance.Invoice
 Sales.Invoice
 ~~~
 
-Compiler cần kiểm tra từng phần của đường dẫn: namespace gốc tồn tại, thành phần con được export, kiểu cuối cùng phù hợp và không có alias xung đột.
+The compiler must check each path segment: the root namespace exists, child members are exported, the final type matches, and no conflicting aliases exist.
 
-### Import và dependency
+### Imports and dependencies
 
-Một tham chiếu qua module chỉ hợp lệ nếu module được import hoặc nằm trong dependency graph được phép. Không nên để một module truy cập mọi khai báo trên classpath hoặc trong kho dữ liệu chỉ vì chúng có cùng tên.
+A cross-module reference is valid only if the target module is imported or lies within an allowed dependency graph. Never allow a module to access every declaration on the classpath or repository merely because they share a name.
 
-## 7. Ràng buộc số lượng liên kết (cardinality)
+## 7. Link cardinality constraints
 
-Cardinality quy định số lượng đích mà một tham chiếu hoặc quan hệ có thể có. Đây là một ràng buộc quan trọng trong DSL mô hình hóa dữ liệu, quy trình và quan hệ giữa thực thể.
+Cardinality specifies how many targets a reference or relationship can have. This is a vital constraint in DSLs modeling data, workflows, and entity relationships.
 
-Các dạng thường gặp:
+Common notations:
 
-| Ký hiệu | Ý nghĩa | Ví dụ |
+| Notation | Meaning | Example |
 |---|---|---|
-| `0..1` | Không có hoặc có tối đa một đích. | Một đơn hàng có thể chưa gán người giao. |
-| `1` hoặc `1..1` | Bắt buộc đúng một đích. | Mỗi hóa đơn thuộc về một khách hàng. |
-| `0..*` | Không có giới hạn trên. | Một khách hàng có thể có nhiều đơn hàng. |
-| `1..*` | Ít nhất một đích. | Một workflow phải có ít nhất một bước. |
-| `2..5` | Từ hai đến năm đích. | Một yêu cầu cần từ hai đến năm người duyệt. |
+| `0..1` | Zero or at most one target. | An order might not yet have an assigned courier. |
+| `1` or `1..1` | Exactly one target required. | Every invoice belongs to one customer. |
+| `0..*` | No upper bound. | A customer can have many orders. |
+| `1..*` | At least one target. | A workflow must have at least one step. |
+| `2..5` | Between two and five targets. | A request requires two to five approvers. |
 
-Ví dụ:
+Example:
 
 ~~~text
 entity Customer {
@@ -292,27 +292,27 @@ entity Order {
 }
 ~~~
 
-Mỗi `Order` phải tham chiếu đúng một `Customer`; một `Customer` có thể được nhiều `Order` tham chiếu.
+Every `Order` must reference exactly one `Customer`; a `Customer` may be referenced by many `Order`s.
 
-### Kiểm tra cardinality tĩnh và động
+### Static vs. dynamic cardinality checks
 
-Nếu mô hình khai báo tường minh các liên kết, compiler có thể đếm và kiểm tra ngay. Nếu liên kết được tạo trong lúc chạy, cardinality có thể cần được kiểm tra tại runtime hoặc khi lưu giao dịch.
+If links are declared statically in the model, the compiler can count and verify them immediately. If links are constructed at runtime, cardinality may need to be validated at runtime or upon saving a transaction.
 
-Ví dụ, một workflow khai báo ba nhánh phê duyệt có thể được kiểm tra tĩnh. Một đơn hàng chỉ được gán người duyệt sau khi nhận dữ liệu thực tế thì cần kiểm tra ở thời điểm tạo hoặc cập nhật.
+For example, a workflow declaring three approval branches can be checked statically. An order assigned approvers only after receiving real input must be checked upon creation or update.
 
-### Cardinality của tham số
+### Parameter cardinality
 
-Một hành động có thể nhận một hoặc nhiều đối tượng:
+An action may accept one or multiple objects:
 
 ~~~text
 action Approve(order: Order, reviewers: Reviewer[2..3]);
 ~~~
 
-Lời gọi phải truyền đúng một `Order` và từ hai đến ba `Reviewer`. Nếu tham số collection có thể chứa null hoặc phần tử trùng, đó là các ràng buộc riêng cần được đặc tả.
+Calls must pass exactly one `Order` and between two and three `Reviewer`s. Whether a collection parameter may contain `null` or duplicate elements are separate constraints that must be specified.
 
-## 8. Ràng buộc duy nhất và tham chiếu trùng lặp
+## 8. Uniqueness and duplicate reference constraints
 
-Một collection tham chiếu có thể yêu cầu không có cùng một đích xuất hiện nhiều lần.
+A reference collection may forbid the same target from appearing multiple times.
 
 ~~~text
 entity ApprovalRequest {
@@ -320,7 +320,7 @@ entity ApprovalRequest {
 }
 ~~~
 
-Nếu DSL dùng `Set`, tính duy nhất có thể được bảo đảm bởi kiểu dữ liệu. Nếu dùng `List`, có thể cần ràng buộc riêng:
+If the DSL uses `Set`, uniqueness can be enforced by the data type. If it uses `List`, a separate constraint may be needed:
 
 ~~~text
 constraint UniqueReviewers on ApprovalRequest {
@@ -328,11 +328,11 @@ constraint UniqueReviewers on ApprovalRequest {
 }
 ~~~
 
-Khóa so sánh cần được định nghĩa. Hai đối tượng khác nhau trong bộ nhớ có thể đại diện cùng một thực thể nghiệp vụ nếu có cùng ID. Ngược lại, hai đối tượng có cùng một số thuộc tính không nhất thiết là cùng một thực thể. DSL cần quy định uniqueness dựa trên identity, khóa tự nhiên hay giá trị.
+The comparison key must be defined. Two distinct in-memory objects may represent the same business entity if they share the same ID. Conversely, two objects with some matching attributes are not necessarily the same entity. The DSL must define whether uniqueness is based on identity, natural keys, or value equality.
 
-### Tham chiếu duy nhất đến một đích
+### Unique reference to a target
 
-Một quan hệ có thể yêu cầu mỗi đích chỉ được gắn với tối đa một nguồn:
+A relationship may require each target to be linked to at most one source:
 
 ~~~text
 constraint OneActiveAssignmentPerDevice {
@@ -341,29 +341,29 @@ constraint OneActiveAssignmentPerDevice {
 }
 ~~~
 
-Đây là ràng buộc toàn cục giữa nhiều phần tử. Kiểm tra một tham chiếu riêng lẻ là chưa đủ; validator cần xem xét tập dữ liệu hoặc mô hình có liên quan.
+This is a global constraint across multiple elements. Checking a single reference in isolation is insufficient; the validator must inspect the relevant dataset or model.
 
-## 9. Referential integrity – tính toàn vẹn tham chiếu
+## 9. Referential integrity
 
-Tính toàn vẹn tham chiếu bảo đảm một liên kết không trỏ đến đích không còn hợp lệ. Khái niệm này thường gặp trong cơ sở dữ liệu, nhưng cũng áp dụng cho mô hình DSL, workflow, tài liệu cấu hình và đồ thị thành phần.
+Referential integrity ensures a link never points to a target that is no longer valid. Though commonly encountered in databases, this concept also applies to DSL models, workflows, configuration files, and component graphs.
 
-Ví dụ, `Order.customerId` tham chiếu đến một `Customer`. Nếu khách hàng bị xóa trong khi đơn hàng vẫn còn, liên kết có thể trở thành dangling reference.
+For example, `Order.customerId` references a `Customer`. If the customer is deleted while the order remains, the link can become a dangling reference.
 
-### Các quy tắc khi đích bị xóa
+### Rules when a target is deleted
 
-Khi một phần tử đang được tham chiếu bị xóa, DSL hoặc công cụ quản lý mô hình có thể chọn:
+When a referenced element is deleted, the DSL or model management tool can choose:
 
-- **Restrict:** từ chối xóa nếu còn tham chiếu.
-- **Cascade delete:** xóa các phần tử phụ thuộc theo quy tắc sở hữu.
-- **Set null:** đặt tham chiếu tùy chọn về rỗng.
-- **Reassign:** yêu cầu người dùng chọn một đích thay thế.
-- **Mark unresolved:** giữ liên kết nhưng đánh dấu chưa phân giải, nếu mô hình cho phép trạng thái này.
+- **Restrict:** reject deletion if references still exist.
+- **Cascade delete:** delete dependent elements according to ownership rules.
+- **Set null:** reset optional references to empty/`null`.
+- **Reassign:** require the user to choose a replacement target.
+- **Mark unresolved:** retain the link but flag it as unresolved, if the model permits that state.
 
-Không nên áp dụng cascade delete cho mọi cross-reference. Nếu một khách hàng được nhiều đơn hàng tham chiếu, xóa khách hàng có thể làm mất dữ liệu nghiệp vụ quan trọng. Quy tắc cần phân biệt containment với liên kết tham chiếu độc lập.
+Never apply cascade delete indiscriminately to all cross-references. If a customer is referenced by many orders, deleting the customer could destroy critical business records. Rules must distinguish containment from independent reference links.
 
-### Tham chiếu đến phiên bản
+### Versioned references
 
-Một workflow có thể tham chiếu đến phiên bản policy cụ thể:
+A workflow may reference a specific policy version:
 
 ~~~text
 workflow OrderReview {
@@ -371,23 +371,23 @@ workflow OrderReview {
 }
 ~~~
 
-Nếu `v3` bị xóa hoặc không còn được phép sử dụng, tham chiếu có thể mất tính hợp lệ. Một số hệ thống giữ artifact phiên bản bất biến để bảo đảm workflow lịch sử có thể replay. Chính sách vòng đời cần được định nghĩa rõ.
+If `v3` is deleted or deprecated from use, the reference may lose validity. Some systems retain immutable versioned artifacts so historical workflows can still replay. Lifecycle policies must be clearly defined.
 
-### Dangling reference
+### Dangling references
 
-Dangling reference là tham chiếu có thông tin liên kết nhưng không còn tìm được đích. Nó có thể xuất hiện khi:
+A dangling reference is a reference holding link metadata whose target can no longer be found. It can occur when:
 
-- Phần tử đích bị xóa.
-- ID bị đổi hoặc dữ liệu được nhập thiếu.
-- Module chứa đích không được tải.
-- Tệp được di chuyển mà tham chiếu không được cập nhật.
-- Kho dữ liệu bên ngoài không đồng bộ.
+- The target element is deleted.
+- IDs change or data is imported partially.
+- The module containing the target is unloaded.
+- Files are moved without updating references.
+- External data stores fall out of sync.
 
-Validator cần phân biệt đích thực sự không tồn tại với đích tạm thời chưa được tải.
+The validator must distinguish a truly non-existent target from a target that is temporarily unloaded.
 
-## 10. Ràng buộc hai chiều (bidirectional references)
+## 10. Bidirectional reference constraints
 
-Một quan hệ có thể được biểu diễn ở cả hai phía. Ví dụ, `Order.customer` và `Customer.orders` có thể mô tả cùng một liên kết.
+A relationship can be represented on both sides. For instance, `Order.customer` and `Customer.orders` can describe the same link.
 
 ~~~text
 entity Order {
@@ -399,15 +399,15 @@ entity Customer {
 }
 ~~~
 
-Nếu một đơn hàng tham chiếu đến khách hàng A, danh sách `A.orders` cần phản ánh đơn hàng đó. Hai phía phải nhất quán.
+If an order references customer A, `A.orders` must reflect that order. Both sides must remain consistent.
 
-### Đồng bộ hai đầu quan hệ
+### Synchronizing both ends of a relation
 
-Nếu người dùng sửa `order.customer`, hệ thống có thể tự cập nhật `customer.orders`. Nếu người dùng sửa `customer.orders`, hệ thống có thể cập nhật lại `order.customer`. DSL hoặc model runtime phải xác định một nguồn sự thật và quy tắc đồng bộ để tránh vòng lặp cập nhật.
+If the user edits `order.customer`, the system can automatically update `customer.orders`. If the user edits `customer.orders`, the system can update `order.customer`. The DSL or model runtime must establish a single source of truth and synchronization rules to avoid update loops.
 
-### Kiểm tra tính nhất quán
+### Checking consistency
 
-Một validator có thể kiểm tra:
+A validator can verify:
 
 ~~~text
 for each order in Orders:
@@ -418,17 +418,17 @@ for each customer in Customers:
         assert order.customer == customer;
 ~~~
 
-Các biểu thức trên minh họa tính hai chiều; cú pháp thực tế phụ thuộc DSL. Với dữ liệu lớn, nên xây dựng chỉ mục hoặc kiểm tra theo các thay đổi thay vì duyệt toàn bộ mô hình sau mỗi thao tác.
+These expressions illustrate bidirectionality; actual syntax depends on the DSL. For large models, maintain indexes or validate incrementally rather than scanning the entire model on every edit.
 
-### Quan hệ hai chiều không có nghĩa hai collection giống nhau
+### Bidirectionality does not mean identical shapes
 
-Một phía có thể là tham chiếu đơn, phía kia là collection nhiều phần tử. Ví dụ `Order.customer` có cardinality 1, còn `Customer.orders` có cardinality 0..*. Hai phía mô tả cùng một quan hệ nhưng hình dạng dữ liệu khác nhau.
+One side can be a single reference while the other is a multi-element collection. For example, `Order.customer` has cardinality `1`, whereas `Customer.orders` has cardinality `0..*`. Both sides describe the same relationship, yet their data shapes differ.
 
-## 11. Ràng buộc vòng đời và trạng thái đích
+## 11. Target lifecycle and state constraints
 
-Một đích có thể tồn tại nhưng không ở trạng thái được phép tham chiếu.
+A target may exist yet not be in a state eligible to be referenced.
 
-Ví dụ, DSL quản lý workflow có các trạng thái `Draft`, `Published`, `Retired`:
+For example, a workflow-management DSL has states `Draft`, `Published`, and `Retired`:
 
 ~~~text
 workflow OrderProcessing {
@@ -436,27 +436,27 @@ workflow OrderProcessing {
 }
 ~~~
 
-Tham chiếu có thể yêu cầu workflow đích đã được publish. Nếu nó đang ở trạng thái Draft hoặc Retired, liên kết có thể không hợp lệ đối với một workflow production.
+A reference may require the target workflow to be published. If it is in `Draft` or `Retired`, the link may be invalid for a production workflow.
 
-Các ràng buộc vòng đời có thể gồm:
+Lifecycle constraints can include:
 
-- Chỉ tham chiếu đến phiên bản đã publish.
-- Không tham chiếu đến đối tượng đã archived hoặc deleted.
-- Không dùng component đã hết hạn trong workflow mới.
-- Không dùng policy có hiệu lực trong tương lai hoặc đã hết hiệu lực tại thời điểm thực thi.
-- Chỉ cho phép liên kết giữa các thành phần thuộc cùng tenant hoặc môi trường.
+- Reference only published versions.
+- Do not reference archived or deleted objects.
+- Do not use expired components in new workflows.
+- Do not use policies effective only in the future or already expired at execution time.
+- Permit links only between components in the same tenant or environment.
 
-### Thời điểm kiểm tra lifecycle
+### Timing of lifecycle checks
 
-Có ràng buộc cần kiểm tra khi thiết kế hoặc compile; có ràng buộc cần kiểm tra lúc publish; có ràng buộc cần kiểm tra lại khi thực thi vì trạng thái đích có thể thay đổi. Ví dụ, một người phê duyệt có thể hợp lệ lúc cấu hình workflow nhưng bị khóa trước thời điểm đơn hàng được xử lý.
+Some constraints are checked at design or compile time; some at publish time; and some must be re-checked at execution time because target states can change. For instance, an approver might be valid when designing the workflow yet be locked before an order is processed.
 
-Do đó, đặc tả cần nêu rõ tính hợp lệ là bất biến tĩnh hay phụ thuộc trạng thái động.
+Consequently, the specification must state whether validity is a static invariant or depends on dynamic state.
 
-## 12. Ràng buộc chu kỳ trong đồ thị tham chiếu
+## 12. Cycle constraints in reference graphs
 
-Các tham chiếu giữa phần tử có thể tạo thành đồ thị. Một số quan hệ cho phép chu kỳ, một số quan hệ yêu cầu đồ thị không chu kỳ (*acyclic*).
+References among elements can form graphs. Some relationships permit cycles, while others require an **acyclic** graph.
 
-### Ví dụ chu kỳ kế thừa
+### Inheritance cycle example
 
 ~~~text
 type A extends B;
@@ -464,9 +464,9 @@ type B extends C;
 type C extends A;
 ~~~
 
-Nếu kế thừa kiểu yêu cầu đồ thị có hướng không chu kỳ, chu kỳ `A -> B -> C -> A` là không hợp lệ. Compiler cần phát hiện và chỉ ra các cạnh tham chiếu tạo chu kỳ.
+If type inheritance requires a directed acyclic graph, the cycle `A -> B -> C -> A` is invalid. The compiler must detect and pinpoint the reference edges forming the cycle.
 
-### Ví dụ dependency workflow
+### Workflow dependency example
 
 ~~~text
 task Prepare dependsOn Validate;
@@ -474,31 +474,31 @@ task Validate dependsOn Reserve;
 task Reserve dependsOn Prepare;
 ~~~
 
-Nếu quan hệ `dependsOn` được dùng để xác định thứ tự thực hiện, chu kỳ có thể khiến không có thứ tự topo hợp lệ.
+If `dependsOn` determines execution order, a cycle prevents any valid topological ordering.
 
-### Không phải mọi chu kỳ đều sai
+### Not every cycle is an error
 
-Quan hệ hai chiều như `Order.customer` và `Customer.orders` có thể tạo đường đi quay lại cùng đối tượng nhưng không nhất thiết là chu kỳ sai. Một đồ thị object có thể chứa chu kỳ hợp lệ. Cần kiểm tra theo **loại quan hệ** và quy tắc miền, không cấm mọi chu kỳ một cách tổng quát.
+Bidirectional relationships like `Order.customer` and `Customer.orders` create paths returning to the same object, yet are not erroneous cycles. An object graph can contain valid cycles. Constraints must be tied to the **relationship kind** and domain rules, rather than banning all cycles globally.
 
-Ví dụ, kế thừa có thể yêu cầu acyclic; liên kết bạn bè có thể cho phép chu kỳ; quan hệ parent-child có thể yêu cầu không tạo chu kỳ; graph workflow có thể cho phép vòng lặp nếu có điều kiện dừng được định nghĩa.
+For instance, inheritance may require acyclicity; friend links may allow cycles; parent-child hierarchies may forbid cycles; workflow graphs may allow loops when termination conditions are defined.
 
-### Phát hiện chu kỳ
+### Cycle detection
 
-Với đồ thị có hướng, có thể dùng DFS với ba trạng thái:
+For directed graphs, DFS with three states can be used:
 
-- `WHITE`: chưa thăm.
-- `GRAY`: đang nằm trên đường DFS hiện tại.
-- `BLACK`: đã xử lý xong.
+- `WHITE`: unvisited.
+- `GRAY`: currently on the active DFS path.
+- `BLACK`: completely processed.
 
-Nếu duyệt một cạnh đến node `GRAY`, đã phát hiện chu kỳ. Thuật toán có độ phức tạp `O(V + E)` với `V` là số đỉnh và `E` là số cạnh trong đồ thị được kiểm tra.
+Encountering an edge to a `GRAY` node indicates a cycle. The algorithm runs in `O(V + E)` time, where `V` is the number of vertices and `E` is the number of edges in the checked graph.
 
-Một cách khác là dùng thuật toán strongly connected components (SCC) để tìm các thành phần liên thông mạnh. Thành phần có nhiều hơn một đỉnh hoặc có self-loop thể hiện chu kỳ. SCC hữu ích khi cần báo cáo nhiều nhóm chu kỳ trong mô hình.
+Another approach uses strongly connected components (SCC) to locate strongly connected subgraphs. A component with more than one vertex or with a self-loop indicates a cycle. SCC is useful when reporting multiple cycle groups in a model.
 
-## 13. Ràng buộc tham chiếu trong mô hình đồ thị và workflow
+## 13. Reference constraints in graph and workflow models
 
-DSL đồ họa thường biểu diễn tham chiếu bằng edge giữa các node. Một edge không chỉ cần hai đầu mút tồn tại; nó còn phải nối đúng cổng và thỏa điều kiện tương thích.
+Graphical DSLs typically represent references as edges between nodes. An edge needs more than valid endpoints; it must connect valid ports and satisfy compatibility rules.
 
-Ví dụ:
+Example:
 
 ~~~text
 node Start: StartEvent;
@@ -509,34 +509,34 @@ connect Start.output -> Approve.input;
 connect Approve.approved -> Notify.input;
 ~~~
 
-Các ràng buộc có thể gồm:
+Constraints may include:
 
-- Cả node nguồn và node đích đều tồn tại.
-- Cổng nguồn và cổng đích tồn tại trên node tương ứng.
-- Kiểu dữ liệu hoặc loại sự kiện của hai cổng tương thích.
-- Cổng chỉ nhận một kết nối không được nhận nhiều edge.
-- Edge không được nối từ output sang output hoặc input sang input.
-- Node bắt buộc phải có đường vào hoặc đường ra.
-- Đồ thị phải có một entry point và một hoặc nhiều exit point theo quy tắc.
-- Một số loại cycle được cho phép, một số loại bị cấm.
+- Both source and target nodes exist.
+- Source and target ports exist on their respective nodes.
+- Data or event types of the two ports are compatible.
+- Single-connection input ports do not receive multiple edges.
+- Edges do not connect output-to-output or input-to-input.
+- Required nodes have incoming or outgoing connections.
+- The graph has one entry point and one or more exit points as required.
+- Specific cycle kinds are allowed while others are forbidden.
 
-### Kiểm tra kiểu cổng
+### Checking port types
 
-Nếu `Approve.approved` phát ra sự kiện `ApprovalResult` còn `Notify.input` chỉ nhận `Text`, kết nối có thể sai kiểu. Bộ kiểm tra cần trỏ đến edge hoặc cổng gây lỗi và chỉ ra kiểu nguồn/đích.
+If `Approve.approved` emits an `ApprovalResult` event while `Notify.input` accepts only `Text`, the connection is type-mismatched. The checker should point to the offending edge or port and report both source and target types.
 
-### Kiểm tra số lượng kết nối
+### Checking connection counts
 
-Một node có thể có cổng `input` bắt buộc đúng một edge, còn cổng `error` có thể không có hoặc có một edge. Cardinality của edge là một ràng buộc tham chiếu giữa node và cổng.
+A node's `input` port may require exactly one edge, while its `error` port may take zero or one edge. Edge cardinality is a reference constraint between nodes and ports.
 
-### Kiểm tra khả năng đi tới
+### Checking reachability
 
-Một node tồn tại nhưng không thể được đi tới từ entry point có thể là cấu trúc chết. Đây không phải lỗi tham chiếu cơ bản mà là ràng buộc ngữ nghĩa trên đồ thị. Validator cần phân biệt “edge trỏ đến node không tồn tại” với “node tồn tại nhưng không reachable”.
+A node that exists yet is unreachable from the entry point may represent dead structure. This is not a basic reference error, but a semantic graph constraint. The validator should distinguish "edge points to a non-existent node" from "node exists but is unreachable".
 
-## 14. Ràng buộc tham chiếu trong DSL mô hình dữ liệu
+## 14. Reference constraints in data-modeling DSLs
 
-DSL mô hình dữ liệu thường mô tả entity, thuộc tính, quan hệ và khóa. Ràng buộc tham chiếu giúp bảo đảm các quan hệ nhất quán.
+Data-modeling DSLs typically describe entities, attributes, relationships, and keys. Reference constraints keep relationships consistent.
 
-### Quan hệ một-nhiều
+### One-to-many relationships
 
 ~~~text
 entity Customer {
@@ -550,31 +550,31 @@ entity Order {
 }
 ~~~
 
-Mỗi `Order` phải tham chiếu một `Customer`; một `Customer` có thể có nhiều `Order`. Nếu một `Customer` bị xóa, chính sách delete cần xử lý các đơn liên quan.
+Each `Order` must reference one `Customer`; a `Customer` can have many `Order`s. If a `Customer` is deleted, the delete policy must address the associated orders.
 
-### Khóa ngoại
+### Foreign keys
 
-Một tham chiếu có thể được triển khai bằng foreign key:
+A reference may be implemented via a foreign key:
 
 ~~~text
 Order.customerId -> Customer.id
 ~~~
 
-Khi lưu dữ liệu, database có thể bảo đảm khóa ngoại trỏ đến một hàng tồn tại. Tuy nhiên, kiểm tra trong DSL vẫn cần xác nhận kiểu khóa, phạm vi tenant, quyền truy cập và chính sách xóa.
+When persisting data, the database can ensure the foreign key points to an existing row. Still, DSL-level validation must check key types, tenant boundaries, access permissions, and deletion policies.
 
-### Khóa ghép và định danh
+### Composite keys and identifiers
 
-Một đích có thể được xác định bằng khóa ghép:
+A target can be identified by a composite key:
 
 ~~~text
 reference product by (tenantId, productCode);
 ~~~
 
-Ràng buộc cần xác nhận toàn bộ tổ hợp khóa là duy nhất và thuộc cùng phạm vi dữ liệu. Chỉ kiểm tra `productCode` có thể không đủ nếu mã chỉ duy nhất trong từng tenant.
+The constraint must confirm that the entire key tuple is unique and resides in the same data scope. Checking `productCode` alone is insufficient if codes are unique only per tenant.
 
-### Quan hệ có thuộc tính
+### Relationships with attributes
 
-Một quan hệ có thể chứa dữ liệu riêng, ví dụ `Membership` liên kết `User` với `Team` và lưu vai trò:
+A relationship can carry its own data, such as `Membership` linking `User` to `Team` while storing a role:
 
 ~~~text
 entity Membership {
@@ -584,13 +584,13 @@ entity Membership {
 }
 ~~~
 
-Ràng buộc có thể yêu cầu một cặp `(user, team)` chỉ có một Membership đang hiệu lực. Đây là uniqueness trên quan hệ, không chỉ trên một tham chiếu riêng lẻ.
+A constraint might stipulate that a `(user, team)` pair can have only one active `Membership`. This enforces uniqueness on the relationship rather than on an individual reference.
 
-## 15. Ràng buộc tham chiếu giữa module và phiên bản
+## 15. Cross-module and versioned reference constraints
 
-DSL lớn thường chia thành nhiều module hoặc package. Một tham chiếu xuyên module cần tuân thủ dependency và version constraints.
+Large DSLs are often split across modules or packages. Cross-module references must satisfy dependency and version constraints.
 
-Ví dụ:
+Example:
 
 ~~~text
 module OrderService {
@@ -599,28 +599,28 @@ module OrderService {
 }
 ~~~
 
-Các điều kiện có thể gồm:
+Conditions may include:
 
-- Module đích tồn tại trong dependency graph.
-- Phiên bản được chọn thỏa version range.
-- Symbol được export từ module đích.
-- Không có dependency cycle nếu hệ thống cấm.
-- Không có hai phiên bản không tương thích của cùng module trong một context.
-- Tham chiếu không vượt qua ranh giới tenant hoặc môi trường bị cấm.
+- The target module exists in the dependency graph.
+- The selected version satisfies the version range.
+- The symbol is exported by the target module.
+- No dependency cycles exist if prohibited by the system.
+- No two incompatible versions of the same module coexist in a single context.
+- References do not cross restricted tenant or environment boundaries.
 
-### Version range
+### Version ranges
 
-Một module có thể yêu cầu phiên bản tương thích như `2.x` hoặc `>=2.1 <3.0`. Bộ phân giải dependency cần chọn một phiên bản cụ thể và ghi nhận nó để build có thể tái lập. Nếu chỉ dùng “latest”, cùng source có thể phân giải đến API khác nhau theo thời gian.
+A module may request compatible versions like `2.x` or `>=2.1 <3.0`. The dependency resolver must select a concrete version and lock/record it so builds are reproducible. Relying purely on "latest" can cause the same source to resolve against different APIs over time.
 
 ### API compatibility
 
-Module đích có thể tồn tại nhưng đã đổi chữ ký hoặc xóa symbol. Ràng buộc tham chiếu cần xác nhận API mà module nguồn sử dụng vẫn được cung cấp trong phiên bản được chọn. Một tham chiếu tên còn tồn tại nhưng đổi kiểu hoặc cardinality vẫn có thể làm module nguồn không tương thích.
+The target module may exist yet have altered a signature or removed a symbol. Reference constraints must verify that the API used by the source module is still provided in the selected version. Even if a symbol name persists, changing its type or cardinality can break source compatibility.
 
-## 16. Tham chiếu ngoài và liên kết đến hệ thống khác
+## 16. External references and links to other systems
 
-Một DSL có thể tham chiếu đến tài nguyên bên ngoài như URL, API endpoint, bảng dữ liệu, topic sự kiện hoặc định danh dịch vụ.
+A DSL can reference external resources such as URLs, API endpoints, database tables, event topics, or service identifiers.
 
-Ví dụ:
+Example:
 
 ~~~text
 connector PaymentGateway {
@@ -632,29 +632,29 @@ workflow CapturePayment {
 }
 ~~~
 
-Tham chiếu ngoài cần các ràng buộc riêng:
+External references require dedicated constraints:
 
-- Định danh hoặc URI có cú pháp hợp lệ.
-- Connector hoặc dịch vụ đích đã được cấu hình.
-- API hoặc operation tồn tại trong phiên bản được khai báo.
-- Kiểu request/response tương thích.
-- Nguồn tham chiếu được phép truy cập đích theo chính sách.
-- Secret hoặc credential cần thiết được quản lý ngoài mã DSL.
-- Đích có thể không sẵn sàng lúc compile; cần phân biệt kiểm tra cấu hình với kiểm tra kết nối thực tế.
+- The identifier or URI has valid syntax.
+- The target connector or service is configured.
+- The API or operation exists in the declared version.
+- Request/response types are compatible.
+- The reference source is authorized by policy to access the target.
+- Necessary secrets or credentials are managed outside DSL source code.
+- The target may not be reachable at compile time; distinguish configuration checks from live connectivity checks.
 
-### Static validation và connectivity check
+### Static validation vs. connectivity checks
 
-Compiler có thể kiểm tra cấu trúc endpoint, tên operation và schema request mà không gọi dịch vụ. Kiểm tra dịch vụ có phản hồi hay không thường là health check hoặc validation lúc triển khai. Không nên biến mọi lần compile thành một lời gọi mạng bắt buộc nếu điều đó làm build phụ thuộc trạng thái dịch vụ.
+The compiler can verify endpoint structure, operation names, and request schemas without calling the live service. Verifying whether the service responds is typically a health check or deployment validation step. Never make every compilation perform mandatory network calls if that couples builds to live service availability.
 
-### Trust boundary
+### Trust boundaries
 
-Tham chiếu đến plugin, script hoặc service bên ngoài có thể vượt qua ranh giới tin cậy. DSL cần xác định nguồn nào được phép, quyền nào cần có và cách xác thực schema. Một tên tồn tại không đồng nghĩa tài nguyên đó an toàn để gọi.
+References to external plugins, scripts, or services can cross trust boundaries. The DSL must specify which sources are permitted, which permissions are needed, and how schemas are verified. A name's existence does not mean the resource is safe to invoke.
 
-## 17. Ràng buộc tham chiếu và điều kiện nghiệp vụ
+## 17. Reference constraints and business conditions
 
-Một tham chiếu có thể hợp lệ về cấu trúc nhưng không hợp lệ theo nghiệp vụ.
+A reference can be structurally valid yet invalid under business rules.
 
-Ví dụ:
+Example:
 
 ~~~text
 entity Order {
@@ -666,75 +666,75 @@ constraint OrderCustomerCanPurchase {
 }
 ~~~
 
-Tham chiếu `order.customer` có thể tồn tại và đúng kiểu `Customer`, nhưng nếu tài khoản khách hàng đã bị khóa thì thao tác mua hàng không được phép.
+The `order.customer` reference may exist and have type `Customer`, yet if the customer's account is suspended, purchasing is disallowed.
 
-Một số ràng buộc miền:
+Examples of domain constraints:
 
-- Người phê duyệt phải thuộc đơn vị quản lý đơn hàng.
-- Người giao hàng phải được phân công trong vùng phục vụ.
-- Sản phẩm phải thuộc catalog đang mở bán.
-- Tài khoản thanh toán phải thuộc cùng khách hàng hoặc tổ chức.
-- Một bước workflow chỉ được gọi service đã được phê duyệt.
-- Một policy chỉ được tham chiếu đến model có phiên bản tương thích.
+- Approvers must belong to the organizational unit managing the order.
+- Couriers must be assigned within the service area.
+- Products must belong to an active sales catalog.
+- Payment accounts must belong to the same customer or organization.
+- A workflow step may invoke only pre-approved services.
+- A policy may reference only models of compatible versions.
 
-### Ràng buộc phụ thuộc dữ liệu
+### Data-dependent constraints
 
-Điều kiện nghiệp vụ có thể phụ thuộc dữ liệu đang thay đổi. Ví dụ, người phê duyệt có thể hợp lệ khi thiết kế workflow nhưng bị vô hiệu hóa trước lúc xử lý đơn. DSL cần quy định ràng buộc được kiểm tra ở thời điểm nào và có cần kiểm tra lại trước khi thực hiện hành động không.
+Business conditions can depend on mutable data. For instance, an approver might be valid when the workflow is designed yet be deactivated before an order is processed. The DSL must define when constraints are checked and whether they must be re-verified before executing actions.
 
-### Phân biệt lỗi cấu trúc và lỗi trạng thái
+### Distinguishing structural errors from state errors
 
-Nếu tham chiếu trỏ đến một symbol không tồn tại trong model, đó thường là lỗi cấu trúc hoặc phân giải. Nếu symbol tồn tại nhưng đối tượng đang ở trạng thái không cho phép thao tác, đó là lỗi trạng thái hoặc nghiệp vụ. Tách hai loại giúp thông báo đúng và xác định nơi cần sửa.
+If a reference points to a symbol missing from the model, that is typically a structural or resolution error. If the symbol exists but the object is in a state disallowing the operation, that is a state or business error. Separating the two clarifies messages and identifies what needs fixing.
 
-## 18. Ràng buộc tham chiếu tĩnh và động
+## 18. Static and dynamic reference constraints
 
-Không phải mọi điều kiện đều có thể kiểm tra tại thời điểm compile.
+Not every condition can be verified at compile time.
 
-### Kiểm tra tĩnh
+### Static checks
 
-Có thể kiểm tra tĩnh khi thông tin cần thiết đã có trong AST, symbol table, type model hoặc dependency graph:
+Checks can be performed statically when all required data resides in the AST, symbol table, type model, or dependency graph:
 
-- Tên đích có được khai báo không?
-- Loại đích có phù hợp không?
-- Phạm vi và visibility có cho phép không?
-- Cardinality của các liên kết được khai báo tường minh có đúng không?
-- Đồ thị kế thừa có chu kỳ không?
-- Module dependency có thỏa phiên bản không?
+- Is the target name declared?
+- Does the target kind match?
+- Do scope and visibility permit access?
+- Is the cardinality of explicitly declared links valid?
+- Is the inheritance graph acyclic?
+- Do module dependencies satisfy version ranges?
 
-### Kiểm tra lúc tải hoặc xác thực mô hình
+### Model load or validation checks
 
-Một số tham chiếu chỉ có thể kiểm tra khi mô hình dữ liệu đã được tải:
+Some references can only be checked once the data model is loaded:
 
-- ID đích có tồn tại trong repository không?
-- Các liên kết hai chiều có nhất quán không?
-- Có vi phạm uniqueness trên toàn bộ mô hình không?
-- Các node workflow có được kết nối đầy đủ không?
+- Does the target ID exist in the repository?
+- Are bidirectional links consistent?
+- Are there global uniqueness violations across the model?
+- Are workflow nodes properly connected?
 
-### Kiểm tra lúc chạy
+### Runtime checks
 
-Một số điều kiện phụ thuộc dữ liệu và trạng thái thực tế:
+Some conditions depend on live data and runtime state:
 
-- Đối tượng đích còn hoạt động không?
-- Người dùng hiện tại có quyền truy cập không?
-- Dịch vụ ngoài có khả dụng không?
-- Số lượng tham chiếu thực tế có nằm trong giới hạn không?
-- Quan hệ có còn hợp lệ sau một cập nhật đồng thời không?
+- Is the target object still active?
+- Does the current user have access permissions?
+- Is the external service available?
+- Does the actual reference count remain within bounds?
+- Is the relationship still valid after a concurrent update?
 
-### Bảng phân loại
+### Classification table
 
-| Thời điểm | Ví dụ | Công cụ thực hiện |
+| Timing | Examples | Responsible component |
 |---|---|---|
-| Compile-time | Tên action không tồn tại, sai kiểu tham số | Name resolver, type checker. |
-| Model load/validation | Dangling ID, quan hệ hai chiều không khớp | Model validator, repository layer. |
-| Publish/deploy | Module sai phiên bản, workflow chưa publish | Build/deployment validator. |
-| Runtime | Đích bị xóa, quyền thay đổi, service không sẵn sàng | Interpreter, runtime guard, service adapter. |
+| Compile-time | Missing action name, parameter type mismatch | Name resolver, type checker. |
+| Model load/validation | Dangling ID, mismatched bidirectional link | Model validator, repository layer. |
+| Publish/deploy | Wrong module version, unpublished workflow | Build/deployment validator. |
+| Runtime | Deleted target, changed permissions, unavailable service | Interpreter, runtime guard, service adapter. |
 
-Một ràng buộc có thể được kiểm tra ở nhiều giai đoạn. Ví dụ, compiler xác nhận một tham chiếu đến `Customer` có kiểu đúng; runtime vẫn kiểm tra customer ID thực tế có tồn tại và người gọi có quyền truy cập.
+A constraint may be checked across multiple stages. For example, the compiler verifies that a `Customer` reference has the right type; the runtime still checks that the concrete customer ID exists and the caller has access rights.
 
-## 19. Đặc tả ràng buộc tham chiếu
+## 19. Specifying reference constraints
 
-Ràng buộc nên được biểu diễn bằng quy tắc rõ ràng, có thể kiểm tra và giải thích. DSL có thể dùng type declaration, multiplicity, constraint expression hoặc một ngôn ngữ truy vấn.
+Constraints should be expressed through clear, checkable, and explainable rules. A DSL can use type declarations, multiplicities, constraint expressions, or a query language.
 
-### Khai báo quan hệ bằng kiểu và multiplicity
+### Declaring relationships via types and multiplicities
 
 ~~~text
 entity Order {
@@ -744,9 +744,9 @@ entity Order {
 }
 ~~~
 
-Kiểu đích và multiplicity mô tả một phần hợp đồng tham chiếu. Compiler hoặc model validator có thể kiểm tra dữ liệu thực tế có thỏa số lượng liên kết hay không.
+The target type and multiplicity express part of the reference contract. The compiler or model validator can verify that real data satisfies those link counts.
 
-### Constraint expression
+### Constraint expressions
 
 ~~~text
 constraint EveryOrderHasCustomer on Order {
@@ -758,9 +758,9 @@ constraint ReviewersAreUnique on Order {
 }
 ~~~
 
-Biểu thức ràng buộc có thể kiểm tra các thuộc tính không thể diễn đạt chỉ bằng kiểu và multiplicity. DSL cần quy định giá trị null, cách xử lý collection rỗng và liệu biểu thức constraint có được phép có tác dụng phụ hay không. Thông thường, constraint nên thuần để kết quả kiểm tra ổn định.
+Constraint expressions can check properties that types and multiplicities alone cannot express. The DSL must specify null handling, empty collection behavior, and whether constraint expressions may have side effects. Generally, constraints should be pure so validation results remain deterministic.
 
-### Ràng buộc tham chiếu trong mô hình đồ thị
+### Reference constraints in graph models
 
 ~~~text
 constraint CompatiblePorts on Edge {
@@ -772,25 +772,25 @@ constraint SingleIncomingEdge on InputPort {
 }
 ~~~
 
-Các ví dụ này mô tả quan hệ giữa edge và port. Cú pháp cụ thể có thể khác, nhưng cần nêu rõ đối tượng ngữ cảnh của `self` và cách truy cập các liên kết.
+These examples describe relationships between edges and ports. Exact syntax varies, but the context object `self` and navigation paths across links must be clearly specified.
 
-## 20. Thứ tự kiểm tra và phụ thuộc giữa các ràng buộc
+## 20. Checking order and dependencies between constraints
 
-Các ràng buộc tham chiếu có thể phụ thuộc nhau. Không nên kiểm tra một ràng buộc đòi hỏi đích đã được phân giải trước khi hoàn thành bước phân giải tên.
+Reference constraints can depend on one another. Never evaluate a constraint requiring a resolved target before name resolution finishes.
 
-Một pipeline thường có thể gồm:
+A typical pipeline might include:
 
-1. Parse văn bản hoặc đọc mô hình đầu vào.
-2. Thu thập khai báo và xây dựng namespace/scope.
-3. Phân giải các tham chiếu tường minh.
-4. Kiểm tra loại symbol, visibility và kiểu.
-5. Xây dựng đồ thị quan hệ hoặc chỉ mục liên kết.
-6. Kiểm tra existence, cardinality, uniqueness và integrity.
-7. Kiểm tra chu kỳ, tính liên thông hoặc các thuộc tính toàn cục.
-8. Kiểm tra ràng buộc nghiệp vụ cần dữ liệu hoặc trạng thái bổ sung.
-9. Tổng hợp diagnostic và vị trí liên quan.
+1. Parse text or load the input model.
+2. Collect declarations and build namespaces/scopes.
+3. Resolve explicit references.
+4. Check symbol kinds, visibility, and types.
+5. Build the relationship graph or link index.
+6. Check existence, cardinality, uniqueness, and integrity.
+7. Check cycles, connectivity, and global properties.
+8. Check business constraints requiring additional data or state.
+9. Aggregate diagnostics and related locations.
 
-Sơ đồ khái quát:
+Overview diagram:
 
 ~~~mermaid
 flowchart TD
@@ -804,27 +804,27 @@ flowchart TD
     H --> I[Diagnostics with source locations]
 ~~~
 
-Thứ tự thực tế phụ thuộc DSL. Một số ràng buộc có thể kiểm tra song song sau khi các dependency đã sẵn sàng. Nếu một tham chiếu chưa phân giải, các kiểm tra phụ thuộc vào đích đó nên được bỏ qua hoặc đánh dấu là chưa thể kết luận để tránh tạo nhiều lỗi thứ cấp.
+The actual order depends on the DSL. Some constraints can be evaluated in parallel once their dependencies are ready. If a reference remains unresolved, checks depending on its target should be skipped or marked inconclusive to avoid emitting spurious secondary errors.
 
-## 21. Thuật toán kiểm tra tham chiếu
+## 21. Algorithms for checking references
 
-### Tra cứu đích
+### Target lookup
 
-Với tham chiếu dựa trên tên, bộ phân giải tra symbol table theo scope và namespace. Với tham chiếu dựa trên ID, hệ thống tra repository hoặc index. Cần phân biệt kết quả không tìm thấy với kết quả chưa tải hoặc không được phép truy cập.
+For name-based references, the resolver queries the symbol table by scope and namespace. For ID-based references, the system queries a repository or index. Distinguish not-found results from unloaded or unauthorized results.
 
-### Kiểm tra cardinality
+### Cardinality checking
 
-Với một collection, có thể đếm số liên kết `k` và so sánh với giới hạn `[min, max]`:
+For a collection, count the number of links `k` and compare against `[min, max]`:
 
 ~~~text
 min <= k <= max
 ~~~
 
-Nếu collection lớn hoặc dữ liệu nằm trong database, có thể dùng truy vấn đếm hoặc constraint ở tầng lưu trữ. Cần bảo đảm dữ liệu không thay đổi giữa lúc kiểm tra và lúc ghi nếu tính toàn vẹn cần được bảo vệ đồng thời.
+If the collection is large or stored in a database, use a count query or storage-layer constraint. Ensure data cannot change between validation and persistence when integrity must be guarded concurrently.
 
-### Kiểm tra uniqueness
+### Uniqueness checking
 
-Có thể xây dựng set các khóa đã gặp:
+Build a set of seen keys:
 
 ~~~text
 seen = empty set
@@ -837,102 +837,102 @@ for each reference in references:
         seen.add(key)
 ~~~
 
-Thuật toán có thời gian trung bình `O(n)` với hash set, giả sử thao tác hash và so sánh có chi phí hằng số. Nếu khóa không hash được hoặc cần thứ tự ổn định, có thể dùng sort rồi kiểm tra phần tử liền kề với chi phí `O(n log n)`.
+This algorithm runs in `O(n)` average time with a hash set, assuming constant-time hashing and comparison. If keys are unhashable or deterministic order is needed, sort and inspect adjacent elements in `O(n log n)` time.
 
-### Kiểm tra chu kỳ
+### Cycle checking
 
-Với quan hệ yêu cầu DAG, DFS hoặc SCC có thể phát hiện chu kỳ trong `O(V + E)`. Diagnostic nên giữ đường đi hoặc tập cạnh tạo chu kỳ để người dùng biết những tham chiếu nào cần sửa.
+For relationships requiring a DAG, DFS or SCC can detect cycles in `O(V + E)`. Diagnostics should preserve the cycle path or edge set so users know which references need adjustment.
 
-### Kiểm tra quan hệ hai chiều
+### Bidirectional relationship checking
 
-Có thể duyệt một phía và xác nhận mỗi liên kết có phần tử nghịch đảo tương ứng. Dùng index theo ID giúp tránh tìm tuyến tính cho từng phần tử. Với mô hình lớn, validator có thể chỉ kiểm tra các liên kết bị ảnh hưởng bởi thay đổi gần nhất.
+Traverse one side and confirm each link has a corresponding inverse entry. Use an ID index to avoid linear scans per element. For large models, the validator can inspect only links touched by the latest edit.
 
-## 22. Xử lý tham chiếu chưa phân giải và mô hình từng phần
+## 22. Handling unresolved references and partial models
 
-Trong IDE, dự án có thể chưa hoàn chỉnh: người dùng đang gõ tên, module chưa tải, file import đang được tạo hoặc repository đang đồng bộ. Một validator tốt cần phân biệt trạng thái chưa hoàn tất với lỗi chắc chắn.
+In an IDE, a project may be incomplete: the user is mid-typing a name, modules are still loading, imported files are being created, or repositories are syncing. A good validator must distinguish incomplete states from definitive errors.
 
-Các trạng thái có thể gồm:
+Possible states include:
 
-- `RESOLVED`: tìm được đích và đã kiểm tra.
-- `UNRESOLVED`: không tìm được đích sau khi tra cứu hoàn tất.
-- `PENDING`: nguồn hoặc dependency chưa sẵn sàng.
-- `INACCESSIBLE`: đích tồn tại nhưng không được phép truy cập.
-- `INVALID_TYPE`: đích tồn tại nhưng sai loại hoặc kiểu.
-- `AMBIGUOUS`: có nhiều đích cùng phù hợp.
+- `RESOLVED`: target found and verified.
+- `UNRESOLVED`: target not found after full lookup completes.
+- `PENDING`: source or dependency not yet ready.
+- `INACCESSIBLE`: target exists, but access is forbidden.
+- `INVALID_TYPE`: target exists, but has the wrong kind or type.
+- `AMBIGUOUS`: multiple targets match equally.
 
-Ví dụ, người dùng đang gõ `approveOr` và chưa hoàn thành tên. IDE có thể hiển thị completion mà không lập tức phát lỗi nghiêm trọng. Khi tài liệu đã được lưu hoặc compile, tên chưa phân giải có thể trở thành error.
+For example, when a user types `approveOr` mid-identifier, the IDE can show completions without immediately raising severe errors. Once the file is saved or compiled, unresolved names can become errors.
 
-### Proxy hoặc lazy reference
+### Proxy or lazy references
 
-Một mô hình lớn có thể lưu tham chiếu dưới dạng proxy chứa ID hoặc URI và chỉ tải đối tượng đích khi cần. Khi đó, validator cần biết proxy đã được tải, tải thất bại hay đích không tồn tại. Không nên nhầm trạng thái “chưa tải” với “dangling reference”.
+A large model may store references as proxies holding an ID or URI and load the target object only on demand. The validator must then distinguish whether the proxy is loaded, failed to load, or points to a non-existent target. Never confuse an "unloaded" state with a "dangling reference".
 
-### Chính sách khi build và publish
+### Build and publish policies
 
-IDE có thể chấp nhận trạng thái pending để người dùng tiếp tục làm việc. Build hoặc publish thường cần mức xác thực nghiêm ngặt hơn và có thể từ chối mọi tham chiếu chưa phân giải. Hai chế độ nên dùng cùng quy tắc ngữ nghĩa nhưng khác chính sách xử lý trạng thái chưa hoàn tất.
+An IDE may tolerate `PENDING` states so the user can keep working. Building or publishing typically requires stricter validation and may reject any unresolved reference. Both modes should apply the same semantic rules while differing in how they treat incomplete states.
 
-## 23. Ràng buộc tham chiếu và cập nhật mô hình
+## 23. Reference constraints and model updates
 
-Một mô hình có thể hợp lệ trước khi chỉnh sửa và không hợp lệ sau khi một phần tử bị đổi tên, di chuyển hoặc xóa. Các thao tác chỉnh sửa cần cập nhật hoặc xác thực lại những tham chiếu phụ thuộc.
+A model can be valid before an edit and become invalid after an element is renamed, moved, or deleted. Edit operations must update or re-validate dependent references.
 
 ### Rename
 
-Đổi tên một phần tử cần cập nhật mọi tham chiếu đến symbol đó. Công cụ nên dựa trên symbol identity, không tìm và thay mọi chuỗi có cùng ký tự. Comment hoặc string literal có thể chứa cùng tên nhưng không phải tham chiếu.
+Renaming an element must update all references to that symbol. Tooling should operate by symbol identity, not by string search-and-replace. Comments or string literals might contain the same text without being references.
 
 ### Move
 
-Di chuyển một khai báo sang module khác có thể làm thay đổi visibility, namespace và dependency. Một tham chiếu từng hợp lệ có thể cần import mới hoặc qualified name.
+Moving a declaration to another module can change visibility, namespaces, and dependencies. Previously valid references may require new imports or qualified names.
 
 ### Delete
 
-Xóa đích có thể tạo dangling reference. Công cụ cần áp dụng chính sách restrict, cascade, set null hoặc yêu cầu người dùng sửa các liên kết.
+Deleting a target can create dangling references. Tooling must apply restrict, cascade, or set-null policies, or ask the user to fix affected links.
 
 ### Copy
 
-Sao chép một mô hình có thể cần tạo ID mới cho các phần tử được copy, đồng thời quyết định tham chiếu nào giữ nguyên đích cũ và tham chiếu nào trỏ đến bản copy. Quyết định này phụ thuộc semantics của containment và cross-reference.
+Copying a model may require generating fresh IDs for copied elements while deciding which references retain their original targets and which point to the newly copied targets. That decision depends on containment versus cross-reference semantics.
 
-### Refactoring an toàn
+### Safe refactoring
 
-Một thao tác refactoring nên:
+A refactoring operation should:
 
-1. Xác định symbol hoặc phần tử đích.
-2. Tìm tất cả tham chiếu theo identity.
-3. Tính các thay đổi cần thiết.
-4. Kiểm tra visibility, kiểu và integrity sau thay đổi.
-5. Áp dụng thay đổi theo giao dịch hoặc snapshot.
-6. Báo lỗi nếu thao tác làm mô hình vi phạm ràng buộc không thể tự sửa.
+1. Identify the target symbol or element.
+2. Locate all references by identity.
+3. Compute required updates.
+4. Check visibility, types, and integrity after the update.
+5. Apply changes transactionally or on a snapshot.
+6. Report errors if the operation leaves the model violating constraints that cannot be auto-fixed.
 
-## 24. Kiểm tra gia tăng các ràng buộc tham chiếu
+## 24. Incremental checking of reference constraints
 
-Với mô hình lớn, kiểm tra toàn bộ ràng buộc sau mỗi chỉnh sửa có thể tốn kém. Incremental validation chỉ kiểm tra những ràng buộc có thể bị ảnh hưởng bởi thay đổi.
+For large models, re-validating every constraint after every edit can be expensive. Incremental validation re-checks only constraints potentially affected by the change.
 
-Ví dụ, nếu người dùng đổi `order.customer` từ Customer A sang Customer B, các kiểm tra liên quan có thể gồm:
+For instance, if the user changes `order.customer` from Customer A to Customer B, relevant checks may include:
 
-- Kiểu của Customer B.
-- Customer B có tồn tại và được truy cập không.
-- Cardinality của quan hệ mới.
-- Danh sách `CustomerA.orders` và `CustomerB.orders` có được cập nhật không.
-- Ràng buộc một đơn hàng thuộc đúng một khách hàng.
-- Các điều kiện nghiệp vụ phụ thuộc khách hàng.
+- The type of Customer B.
+- Whether Customer B exists and is accessible.
+- The cardinality of the new relationship.
+- Whether `CustomerA.orders` and `CustomerB.orders` are updated.
+- The constraint that an order belongs to exactly one customer.
+- Business conditions depending on the customer.
 
-Không nhất thiết phải kiểm tra lại mọi workflow hoặc mọi entity không phụ thuộc vào quan hệ này.
+Unrelated workflows or independent entities need not be re-validated.
 
-### Dependency graph của validator
+### Validator dependency graph
 
-Validator có thể duy trì đồ thị phụ thuộc từ phần tử nguồn đến các ràng buộc cần kiểm tra. Khi một phần tử thay đổi, hệ thống đánh dấu các validator liên quan là dirty rồi chạy lại chúng.
+The validator can maintain a dependency graph from source elements to the constraints that inspect them. When an element changes, the system marks dependent validators dirty and re-runs only those.
 
-### Giữ đúng tính nhất quán
+### Maintaining consistency
 
-Tối ưu gia tăng không được bỏ sót ràng buộc toàn cục. Ví dụ, đổi một khóa ID có thể ảnh hưởng uniqueness trên toàn repository. Nếu không có chỉ mục hoặc dependency tracking đủ mạnh, hệ thống cần chạy kiểm tra rộng hơn hoặc trì hoãn xác nhận đến giai đoạn commit.
+Incremental optimization must never skip global constraints. Changing an ID key, for example, can affect uniqueness across the entire repository. Without strong indexing or dependency tracking, the system must run broader checks or defer final confirmation to commit time.
 
-### Snapshot và concurrent update
+### Snapshots and concurrent updates
 
-Nếu hai người dùng cùng chỉnh sửa mô hình, một kiểm tra tham chiếu trên snapshot cũ có thể không còn đúng khi ghi. Các ràng buộc quan trọng cần được xác nhận lại trong giao dịch hoặc bằng cơ chế optimistic concurrency, unique constraint và foreign key ở tầng lưu trữ.
+If two users edit a model simultaneously, a reference check performed on an old snapshot may no longer hold at write time. Critical constraints must be re-verified within transactions or protected via optimistic concurrency, unique constraints, and foreign keys in the storage layer.
 
-## 25. Diagnostic cho ràng buộc tham chiếu
+## 25. Diagnostics for reference constraints
 
-Thông báo lỗi nên chỉ rõ tham chiếu nào sai, ràng buộc nào bị vi phạm và nếu có thể thì đích hoặc khai báo liên quan nằm ở đâu.
+Error messages should clearly indicate which reference is invalid, which constraint was violated, and—where possible—where the related target or declaration resides.
 
-### Tham chiếu không tồn tại
+### Missing reference
 
 ~~~text
 policies/order.dsl:8:10: error DSL3001: Unknown action 'ApproveOrdr'.
@@ -941,26 +941,26 @@ policies/order.dsl:8:10: error DSL3001: Unknown action 'ApproveOrdr'.
   help: Did you mean 'ApproveOrder'?
 ~~~
 
-### Sai kiểu đích
+### Wrong target kind
 
 ~~~text
 error DSL3004: Expected an Action reference, but 'Customer' resolves to an Entity.
 ~~~
 
-### Vi phạm cardinality
+### Cardinality violation
 
 ~~~text
 error DSL3010: 'Order.customer' requires exactly one Customer reference; found none.
 ~~~
 
-### Tham chiếu bị xóa
+### Deleted reference
 
 ~~~text
 error DSL3020: Reference to Customer#C104 is unresolved because the target was deleted.
   Referencing element: Order#O882.customer
 ~~~
 
-### Chu kỳ
+### Cycle
 
 ~~~text
 error DSL3030: Inheritance cycle detected: A -> B -> C -> A.
@@ -969,44 +969,44 @@ error DSL3030: Inheritance cycle detected: A -> B -> C -> A.
   C extends A at model.dsl:14
 ~~~
 
-Diagnostic có thể có primary location tại tham chiếu gây lỗi và related locations tại khai báo đích, khai báo xung đột hoặc các cạnh tạo chu kỳ. Với lỗi runtime, có thể thêm execution ID hoặc object ID thay vì đưa dữ liệu nhạy cảm vào message.
+A diagnostic can carry a primary location at the offending reference and related locations at target declarations, conflicting declarations, or cycle-forming edges. For runtime errors, include an execution ID or object ID rather than leaking sensitive data into messages.
 
-## 26. Vị trí nguồn và tham chiếu trong IDE
+## 26. Source locations and references in IDEs
 
-IDE cần giữ liên kết từ AST hoặc model node đến vị trí văn bản để hiển thị diagnostic và hỗ trợ điều hướng.
+An IDE must maintain links from AST or model nodes to source text positions in order to display diagnostics and support navigation.
 
-Các tính năng hữu ích:
+Useful features:
 
-- Go to Definition đưa người dùng đến khai báo đích.
-- Find References liệt kê mọi nguồn đang trỏ đến một phần tử.
-- Rename cập nhật đúng các tham chiếu theo identity.
-- Hover hiển thị loại, cardinality, visibility và trạng thái phân giải.
-- Diagnostic tô sáng tham chiếu vi phạm.
-- Quick Fix đề xuất import, qualified name, đổi tên hoặc chọn đích thay thế.
-- Model explorer hiển thị nguồn và đích của một quan hệ.
+- Go to Definition navigates the user to the target declaration.
+- Find References lists all sources pointing to an element.
+- Rename accurately updates references by identity.
+- Hover displays kind, cardinality, visibility, and resolution state.
+- Diagnostics highlight violating references.
+- Quick Fix suggests imports, qualified names, renames, or alternative targets.
+- Model explorer visualizes sources and targets of relationships.
 
-Nếu DSL hỗ trợ nhiều tệp, mỗi reference phải giữ source ID và target ID. Không nên chỉ lưu chuỗi tên vì cùng một tên có thể xuất hiện trong nhiều namespace hoặc scope.
+If the DSL spans multiple files, each reference must retain both source ID and target ID. Never store only a raw name string, since the same name may appear across multiple namespaces or scopes.
 
-## 27. Kiểm thử ràng buộc tham chiếu
+## 27. Testing reference constraints
 
-Kiểm thử nên bao phủ từng loại ràng buộc và cả tương tác giữa chúng.
+Testing should cover each constraint category as well as interactions between them.
 
-| Nhóm kiểm thử | Trường hợp |
+| Test group | Cases |
 |---|---|
-| Existence | Đích tồn tại, không tồn tại, chưa tải và bị xóa. |
-| Type/kind | Đúng loại, sai loại, kiểu con, kiểu không tương thích. |
-| Scope/visibility | Cùng scope, scope cha, module import, private/public. |
-| Cardinality | Không có, đúng giới hạn, dưới min và vượt max. |
-| Uniqueness | Đích trùng theo ID, trùng theo khóa tự nhiên và khác identity. |
-| Referential integrity | Xóa đích, đổi ID, import/export mô hình và lưu lại. |
-| Bidirectional | Hai đầu khớp, một đầu thiếu hoặc một đầu trỏ sai. |
-| Lifecycle | Draft, published, retired, archived và expired. |
-| Cycles | Không chu kỳ, self-loop, chu kỳ nhiều node và quan hệ cho phép chu kỳ. |
-| External reference | Endpoint hợp lệ, schema sai, service chưa sẵn sàng và quyền bị từ chối. |
-| Incremental validation | Sửa một liên kết và xác nhận các ràng buộc phụ thuộc được chạy lại. |
-| Diagnostics | Primary/related location, source ID, version và message. |
+| Existence | Target exists, does not exist, unloaded, and deleted. |
+| Type/kind | Valid kind, wrong kind, subtype, incompatible type. |
+| Scope/visibility | Same scope, parent scope, module import, private/public. |
+| Cardinality | Empty, within bounds, below min, and above max. |
+| Uniqueness | Duplicate target ID, duplicate natural key, distinct identity. |
+| Referential integrity | Target deletion, ID change, model import/export and re-save. |
+| Bidirectional | Both ends match, one end missing, or one end mismatched. |
+| Lifecycle | Draft, published, retired, archived, and expired. |
+| Cycles | Acyclic, self-loop, multi-node cycle, and relations permitting cycles. |
+| External references | Valid endpoint, wrong schema, unavailable service, and denied permission. |
+| Incremental validation | Edit a link and confirm dependent constraints re-run. |
+| Diagnostics | Primary/related locations, source ID, version, and message. |
 
-### Kiểm thử ví dụ
+### Example test cases
 
 ~~~text
 Given:
@@ -1020,7 +1020,7 @@ Then:
   reference is valid
 ~~~
 
-Trường hợp lỗi:
+Error case:
 
 ~~~text
 Given:
@@ -1032,17 +1032,17 @@ Then:
   diagnostic points to Order.customer
 ~~~
 
-### Kiểm thử property-based
+### Property-based testing
 
-Có thể sinh mô hình ngẫu nhiên theo metamodel, áp dụng các thao tác thêm, xóa, đổi tên và liên kết, rồi xác nhận validator cho kết quả phù hợp với một validator tham chiếu đơn giản hoặc các bất biến đã định nghĩa.
+You can generate random models conforming to the metamodel, apply additions, deletions, renames, and link mutations, and assert that the validator matches a simple reference validator or defined invariants.
 
-### Kiểm thử đồng thời
+### Concurrency testing
 
-Nếu hai giao dịch cùng sửa liên kết, kiểm tra rằng kết quả commit không tạo dangling reference, vi phạm uniqueness hoặc phá vỡ quan hệ hai chiều. Kiểm thử cần bao gồm lịch cập nhật xen kẽ và xung đột optimistic locking.
+If two transactions modify links simultaneously, verify that committed outcomes never produce dangling references, uniqueness violations, or broken bidirectional links. Tests should include interleaved update schedules and optimistic locking conflicts.
 
-## 28. Ví dụ tổng hợp: ràng buộc tham chiếu trong quy trình đơn hàng
+## 28. Comprehensive example: reference constraints in an order workflow
 
-Giả sử DSL mô tả khách hàng, đơn hàng, người phê duyệt và workflow:
+Suppose a DSL describes customers, orders, approvers, and workflows:
 
 ~~~text
 entity Customer {
@@ -1065,107 +1065,107 @@ workflow OrderApproval {
 }
 ~~~
 
-Một bộ kiểm tra tham chiếu có thể áp dụng các quy tắc:
+A reference checker can enforce these rules:
 
-1. `Order.customer` phải trỏ đến một `Customer` tồn tại.
-2. `Customer.orders` phải phản ánh các đơn hàng có `customer` trỏ đến khách hàng đó.
-3. Mỗi đơn hàng có từ một đến ba người phê duyệt.
-4. Mỗi phần tử trong `approvers` phải là `Reviewer` hợp lệ và không trùng theo reviewer ID.
-5. `payment` là tùy chọn, nhưng nếu có thì phải trỏ đến một `Payment` thuộc đúng đơn hàng.
-6. `StandardApproval`, `ValidateCustomer` và `ApproveOrder` phải được khai báo, được import và có loại phù hợp.
-7. Các workflow hoặc policy được tham chiếu phải ở phiên bản tương thích và trạng thái được phép sử dụng.
-8. Người phê duyệt phải thuộc phạm vi tổ chức có quyền xử lý đơn hàng.
+1. `Order.customer` must point to an existing `Customer`.
+2. `Customer.orders` must reflect all orders whose `customer` points to that customer.
+3. Each order must have one to three approvers.
+4. Every item in `approvers` must be a valid `Reviewer` with no duplicate reviewer IDs.
+5. `payment` is optional, but if present must point to a `Payment` belonging to the right order.
+6. `StandardApproval`, `ValidateCustomer`, and `ApproveOrder` must be declared, imported, and of the appropriate kind.
+7. Referenced workflows or policies must have compatible versions and permitted lifecycle states.
+8. Approvers must belong to an organizational scope authorized to handle the order.
 
-### Phân loại lỗi
+### Error classification
 
-| Tình huống | Loại ràng buộc | Thời điểm kiểm tra phù hợp |
+| Situation | Constraint category | Appropriate check timing |
 |---|---|---|
-| Không khai báo `ApproveOrder` | Existence/name resolution | Compile-time. |
-| `StandardApproval` là một Entity thay vì Policy | Kind/type | Compile-time. |
-| Không gán `Order.customer` | Cardinality | Model validation hoặc trước commit. |
-| `approvers` có bốn phần tử | Cardinality | Model validation. |
-| Một reviewer xuất hiện hai lần | Uniqueness | Model validation. |
-| Customer bị xóa khi Order còn tồn tại | Referential integrity | Repository transaction. |
-| Reviewer bị khóa trước lúc duyệt | Lifecycle/domain | Runtime. |
-| Workflow dependency tạo chu kỳ | Acyclicity | Compile/publish. |
+| `ApproveOrder` undeclared | Existence/name resolution | Compile-time. |
+| `StandardApproval` is an Entity instead of a Policy | Kind/type | Compile-time. |
+| `Order.customer` unassigned | Cardinality | Model validation or pre-commit. |
+| `approvers` has four items | Cardinality | Model validation. |
+| One reviewer appears twice | Uniqueness | Model validation. |
+| Customer deleted while Order exists | Referential integrity | Repository transaction. |
+| Reviewer locked prior to approval | Lifecycle/domain | Runtime. |
+| Workflow dependencies form a cycle | Acyclicity | Compile/publish. |
 
-Ví dụ này cho thấy ràng buộc tham chiếu bao gồm cả cấu trúc tĩnh và điều kiện phụ thuộc trạng thái thực tế. Một thiết kế tốt phân loại rõ để kiểm tra đúng giai đoạn và đưa ra thông báo phù hợp.
+This example demonstrates that reference constraints span both static structure and state-dependent runtime conditions. Good design categorizes them cleanly so checks run at the right stage and yield clear diagnostics.
 
-## 29. Những lỗi thiết kế thường gặp
+## 29. Common design mistakes
 
-**Chỉ kiểm tra tên có tồn tại.** Một tên có thể tồn tại nhưng trỏ đến sai loại, sai kiểu hoặc nằm ngoài phạm vi truy cập.
+**Checking only whether a name exists.** A name may exist yet point to the wrong kind, wrong type, or an inaccessible scope.
 
-**Nhầm unresolved với chưa tải.** Trong dự án nhiều module hoặc repository từ xa, đích có thể chưa được tải. Cần phân biệt trạng thái pending với lỗi thật.
+**Confusing unresolved with unloaded.** In multi-module projects or remote repositories, a target may simply not be loaded yet. Distinguish pending states from genuine errors.
 
-**Không quy định cardinality.** Quan hệ bắt buộc và tùy chọn có thể bị diễn giải khác nhau giữa parser, model editor và runtime.
+**Leaving cardinality unspecified.** Required versus optional relationships can be interpreted differently across parsers, model editors, and runtimes.
 
-**Coi mọi quan hệ là containment.** Xóa một phần tử có thể làm mất dữ liệu khác nếu cascade delete được áp dụng không đúng.
+**Treating every relationship as containment.** Deleting an element can cause unintended data loss if cascade delete is misapplied.
 
-**Không kiểm tra dangling reference sau khi xóa hoặc đổi ID.** Mô hình có thể lưu được nhưng không còn nhất quán.
+**Failing to check for dangling references after deletion or ID changes.** Models may save successfully yet become inconsistent.
 
-**Không đồng bộ hai đầu quan hệ.** `Order.customer` và `Customer.orders` có thể mâu thuẫn sau chỉnh sửa.
+**Failing to synchronize bidirectional relationships.** `Order.customer` and `Customer.orders` can diverge after edits.
 
-**Cấm mọi chu kỳ.** Một số quan hệ hai chiều hoặc graph có vòng lặp là hợp lệ; chỉ cấm chu kỳ ở loại quan hệ có yêu cầu acyclic.
+**Forbidding all cycles.** Some bidirectional links or workflow loops are valid; prohibit cycles only on relationships requiring acyclicity.
 
-**Kiểm tra toàn cục ở mọi lần sửa.** Validator có thể quá chậm; cần dependency tracking nhưng vẫn phải bảo đảm các ràng buộc toàn cục được kiểm tra ở commit hoặc publish.
+**Running global checks on every edit.** Validators become slow; use dependency tracking while ensuring global constraints still run at commit or publish time.
 
-**Để thứ tự module quyết định tham chiếu.** Dependency và qualified name phải được phân giải theo quy tắc ổn định, không theo thứ tự tải ngẫu nhiên.
+**Letting module load order dictate references.** Dependencies and qualified names must resolve deterministically, not by arbitrary load order.
 
-**Chỉ kiểm tra lúc compile.** Trạng thái đối tượng, quyền truy cập và dịch vụ ngoài có thể thay đổi trước khi runtime sử dụng tham chiếu.
+**Checking only at compile time.** Object states, access rights, and external services can change before the runtime uses a reference.
 
-**Diagnostic không chỉ ra đích hoặc quan hệ liên quan.** Người dùng khó tìm nơi khai báo hoặc cạnh tạo chu kỳ nếu chỉ nhận một thông báo chung.
+**Diagnostics omitting targets or related links.** Users struggle to find conflicting declarations or cycle edges when shown only generic messages.
 
-## 30. Quy trình thiết kế và triển khai ràng buộc tham chiếu
+## 30. Process for designing and implementing reference constraints
 
-Một quy trình thực tế có thể gồm:
+A practical process includes:
 
-1. **Mô hình hóa quan hệ:** xác định nguồn, đích, loại tham chiếu và việc quan hệ là containment hay cross-reference.
-2. **Định nghĩa đích hợp lệ:** loại, kiểu, namespace, scope, visibility và dependency.
-3. **Định nghĩa cardinality:** số lượng tối thiểu/tối đa, optionality và quy tắc collection.
-4. **Định nghĩa identity và uniqueness:** khóa, định danh ổn định, phạm vi duy nhất và xử lý trùng.
-5. **Định nghĩa vòng đời:** hành vi khi đích bị xóa, đổi tên, archive hoặc đổi phiên bản.
-6. **Định nghĩa quan hệ nghịch đảo:** nếu có hai đầu liên kết, quy tắc đồng bộ và kiểm tra nhất quán.
-7. **Định nghĩa graph constraints:** quan hệ nào phải acyclic, quan hệ nào cho phép chu kỳ và cách phát hiện.
-8. **Phân loại thời điểm kiểm tra:** compile, load, validate, publish, transaction hay runtime.
-9. **Xây dựng symbol/reference index:** lưu target identity, source identity và dependency.
-10. **Thiết kế diagnostic:** mã, severity, primary/related location, thông tin đích và gợi ý sửa.
-11. **Tích hợp kiểm tra gia tăng:** theo dõi những ràng buộc bị ảnh hưởng khi một phần tử thay đổi.
-12. **Kiểm thử:** existence, type, scope, cardinality, integrity, cycle, lifecycle, external reference và concurrency.
+1. **Model relationships:** identify source, target, reference kind, and whether the link is containment or a cross-reference.
+2. **Define valid targets:** kind, type, namespace, scope, visibility, and dependencies.
+3. **Define cardinality:** min/max bounds, optionality, and collection rules.
+4. **Define identity and uniqueness:** keys, stable identifiers, uniqueness scope, and duplicate handling.
+5. **Define lifecycle behavior:** handling when targets are deleted, renamed, archived, or re-versioned.
+6. **Define inverse relationships:** if bidirectional, specify synchronization and consistency checks.
+7. **Define graph constraints:** which relations must be acyclic, which allow cycles, and how to detect them.
+8. **Classify check timing:** compile, load, validate, publish, transaction, or runtime.
+9. **Build symbol/reference indexes:** track target identity, source identity, and dependencies.
+10. **Design diagnostics:** codes, severity, primary/related locations, target details, and fix suggestions.
+11. **Integrate incremental checking:** track which constraints are impacted when an element changes.
+12. **Test thoroughly:** existence, type, scope, cardinality, integrity, cycles, lifecycle, external references, and concurrency.
 
-## 31. Checklist cho một loại tham chiếu mới
+## 31. Checklist for a new reference kind
 
-Khi thêm một quan hệ mới vào DSL, có thể xem xét:
+When adding a new relationship to a DSL, consider:
 
-- Nguồn và đích của tham chiếu là những loại phần tử nào?
-- Tham chiếu được biểu diễn bằng tên, ID, đường dẫn hay edge?
-- Đích phải tồn tại ở thời điểm nào?
-- Có cho phép forward reference hoặc lazy resolution không?
-- Kiểu hoặc loại đích nào được chấp nhận?
-- Tham chiếu có bị giới hạn bởi scope, module, visibility hoặc tenant không?
-- Cardinality tối thiểu và tối đa là bao nhiêu?
-- Có cho phép nhiều nguồn trỏ cùng một đích không?
-- Có yêu cầu uniqueness theo identity hoặc khóa nghiệp vụ không?
-- Quan hệ có phía nghịch đảo không và cách đồng bộ thế nào?
-- Khi xóa hoặc đổi đích, hệ thống xử lý ra sao?
-- Đích có điều kiện lifecycle hoặc version không?
-- Quan hệ có được phép tạo chu kỳ không?
-- Điều kiện nào kiểm tra tĩnh, điều kiện nào cần runtime?
-- Diagnostic sẽ trỏ đến nguồn, đích hay cả hai?
-- Có thể kiểm tra gia tăng khi một phần tử thay đổi không?
+- What element kinds are the source and target of the reference?
+- Is the reference represented by name, ID, path, or edge?
+- At what stage must the target exist?
+- Are forward references or lazy resolution permitted?
+- Which target kinds or types are accepted?
+- Is the reference restricted by scope, module, visibility, or tenant?
+- What are the minimum and maximum cardinalities?
+- May multiple sources point to the same target?
+- Is uniqueness required by identity or business key?
+- Does the relationship have an inverse side, and how is it kept in sync?
+- How does the system behave when a target is deleted or modified?
+- Does the target have lifecycle or version requirements?
+- May the relationship form cycles?
+- Which conditions are checked statically, and which require runtime checks?
+- Should diagnostics point to the source, the target, or both?
+- Can the constraint be checked incrementally when an element changes?
 
-## 32. Kết quả cần có sau khi đặc tả ràng buộc tham chiếu
+## 32. Expected deliverables after specifying reference constraints
 
-Một thiết kế ràng buộc tham chiếu đầy đủ thường tạo ra:
+A complete reference constraint design typically produces:
 
-- **Mô hình tham chiếu:** source, target, loại liên kết, containment và cross-reference.
-- **Quy tắc phân giải:** existence, namespace, scope, visibility, import và dependency.
-- **Quy tắc kiểu:** kind, type compatibility, subtype và chữ ký được chấp nhận.
-- **Quy tắc cấu trúc:** cardinality, optionality, uniqueness và quan hệ nghịch đảo.
-- **Quy tắc toàn vẹn:** dangling reference, delete policy, lifecycle và version compatibility.
-- **Quy tắc đồ thị:** acyclicity, reachability và những loại chu kỳ được phép.
-- **Chính sách thời điểm:** compile-time, model validation, publish và runtime.
-- **Cơ chế triển khai:** symbol/reference index, validator, dependency graph và incremental validation.
-- **Diagnostic:** vị trí nguồn, vị trí đích, quan hệ liên quan, mã lỗi và gợi ý sửa.
-- **Bộ kiểm thử:** trường hợp hợp lệ, không hợp lệ, biên, thay đổi mô hình và cập nhật đồng thời.
+- **Reference model:** source, target, link kind, containment, and cross-references.
+- **Resolution rules:** existence, namespaces, scopes, visibility, imports, and dependencies.
+- **Type rules:** kind, type compatibility, subtyping, and accepted signatures.
+- **Structural rules:** cardinality, optionality, uniqueness, and inverse links.
+- **Integrity rules:** dangling references, delete policies, lifecycle, and version compatibility.
+- **Graph rules:** acyclicity, reachability, and permitted cycle kinds.
+- **Timing policy:** compile-time, model validation, publish, and runtime boundaries.
+- **Implementation mechanisms:** symbol/reference index, validator, dependency graph, and incremental validation.
+- **Diagnostics:** source location, target location, related relationship, error codes, and fix suggestions.
+- **Test suite:** valid, invalid, boundary, model mutation, and concurrent update scenarios.
 
-Ràng buộc tham chiếu giúp bảo đảm các liên kết trong DSL trỏ đến đúng đối tượng, đúng loại, đúng phạm vi và đúng trạng thái. Khi chỉ kiểm tra tên tồn tại, một mô hình vẫn có thể chứa liên kết sai kiểu, sai số lượng, trỏ đến đối tượng đã xóa hoặc tạo ra chu kỳ không hợp lệ. Vì vậy, bộ kiểm tra ngữ nghĩa cần xem xét cả đích tham chiếu lẫn quan hệ mà nó tham gia, xác định thời điểm kiểm tra phù hợp và cung cấp diagnostic đủ rõ để người dùng sửa đúng liên kết. Những quy tắc này tạo nền tảng cho mô hình DSL nhất quán, workflow đáng tin cậy và các công cụ biên tập có thể giải thích được vì sao một tham chiếu được chấp nhận hoặc bị từ chối.
+Reference constraints ensure that links in a DSL point to the right objects, kinds, scopes, and states. Checking only whether a name exists can leave a model with wrong-typed links, invalid counts, references to deleted targets, or illegal cycles. Therefore, the semantic analyzer must evaluate both the reference target and the relationship it participates in, choose the right checking stage, and emit diagnostics clear enough for users to repair invalid links. These rules form the bedrock of consistent DSL models, reliable workflows, and editors capable of explaining why any reference is accepted or rejected.

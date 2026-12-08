@@ -1,273 +1,273 @@
-# Phân biệt nhịp phát triển, nhịp kiểm chứng và nhịp phát hành
+# Distinguishing Development Cadence, Verification Cadence, and Release Cadence
 
-Một Scrum Team làm nền tảng học trực tuyến có Sprint dài hai tuần. Đến Sprint Review, đội trình bày một tính năng **“Tiếp tục bài học đang dở”** đã đáp ứng Definition of Done. Nhưng doanh nghiệp muốn chỉ phát hành tính năng cho một nhóm học viên nhỏ vào tuần sau để theo dõi lỗi dữ liệu, và cần thêm một khoảng thời gian để quan sát liệu người dùng có học tiếp nhanh hơn hay không.
+A Scrum Team building an online learning platform runs two-week Sprints. At the Sprint Review, the team demonstrates a **"Resume unfinished lesson"** feature that meets the Definition of Done. However, the business wants to release the feature only to a small group of learners next week to monitor data errors, and needs additional time to observe whether users resume learning faster.
 
-Có người nói: “Sprint kết thúc rồi thì phải phát hành ngay”. Người khác nói: “Chưa đủ dữ liệu người dùng thì chưa thể gọi công việc là Done”. Một người khác đề nghị chờ tới cuối quý để gom tất cả thay đổi, kể cả sửa lỗi nhỏ. Ba quan điểm ấy đang trộn lẫn **những hoạt động có mục tiêu và tần suất khác nhau**.
+Someone says: "The Sprint is over, so we must release immediately." Another says: "Without enough user data, we cannot call the work Done." Someone else proposes waiting until the end of the quarter to batch all changes, even minor bug fixes. Those three views mix up **activities with different goals and frequencies**.
 
-Trong Agile, cần phân biệt:
+In Agile, we need to distinguish:
 
-- **Nhịp phát triển (*development cadence*):** tần suất đội làm rõ công việc, thiết kế, viết mã, tích hợp và tạo phần sản phẩm mới.
-- **Nhịp kiểm chứng (*verification/validation cadence*):** tần suất đội thu thập bằng chứng rằng phần mềm **đúng và đủ an toàn** (*verification*) và rằng giải pháp **thật sự giải quyết nhu cầu** (*validation*).
-- **Nhịp phát hành (*release cadence*):** tần suất chức năng hoặc thay đổi được **cho phép tới tay một nhóm người sử dụng** theo điều kiện kinh doanh và an toàn.
+- **Development cadence:** how frequently the team refines work, designs, writes code, integrates, and creates a new product slice.
+- **Verification/validation cadence:** how frequently the team gathers evidence that the software is **correct and sufficiently safe** (*verification*) and that the solution **actually solves the need** (*validation*).
+- **Release cadence:** how frequently a capability or change is **made available to a defined group of users** according to business and safety conditions.
 
-Ba nhịp có liên hệ nhưng **không phải một chiếc đồng hồ duy nhất**. Đội có thể tích hợp mã nhiều lần mỗi ngày, kiểm thử tự động ngay khi có thay đổi, lấy phản hồi stakeholder mỗi hai tuần và phát hành có kiểm soát vài lần trong một tuần hoặc theo một lịch ít thường xuyên hơn. **Tần suất nào phù hợp phải dựa trên giá trị, rủi ro, năng lực kiểm chứng và giới hạn vận hành**, chứ không dựa trên một khẩu hiệu “càng nhanh càng Agile”.
+The three cadences are connected, but they are **not a single clock**. A team can integrate code multiple times a day, run automated tests on every change, gather stakeholder feedback every two weeks, and perform controlled releases several times a week or on a less frequent schedule. **Which frequency is appropriate must be based on value, risk, verification capability, and operational constraints**, rather than a slogan like "faster is more Agile."
 
-Bài học thuộc chương **Phản hồi và phát hành** của mô-đun **AGILE_DEVELOPMENT**. Nó kết nối giá trị, nguyên tắc Agile với user story, Product Backlog, Scrum, Kanban, XP và đo lường dòng công việc: giao Increment nhỏ, kiểm tra và thích ứng qua bằng chứng, phát hành an toàn và học từ người sử dụng.
+This lesson belongs to the **Feedback and Release** chapter of the **AGILE_DEVELOPMENT** module. It connects Agile values and principles with user stories, the Product Backlog, Scrum, Kanban, XP, and workflow metrics: delivering small Increments, inspecting and adapting through evidence, releasing safely, and learning from users.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích ba khái niệm **nhịp phát triển, nhịp kiểm chứng và nhịp phát hành** và vì sao chúng có thể vận hành độc lập tương đối.
-- Phân biệt **verification** (“xây đúng theo điều kiện?”) và **validation** (“đang giải quyết đúng nhu cầu?”), không biến hai câu hỏi thành hai giai đoạn cứng.
-- Phân biệt **code complete, integrated, tested, Done, Increment, deployed, released và outcome**.
-- Mô tả mối quan hệ giữa **Sprint, Sprint Review, Sprint Goal, Increment, Definition of Done** và thời điểm phát hành theo *Scrum Guide 2020*.
-- So sánh **Continuous Integration, Continuous Delivery và Continuous Deployment** ở mức khái niệm.
-- Chọn nhịp kiểm tra tự động, phản hồi người dùng và phát hành theo **chi phí chậm trễ, rủi ro và mức độ bất định**.
-- Thiết kế một lịch phối hợp nhiều tuần có **phát triển thường xuyên, kiểm chứng nhiều tầng và phát hành có điều kiện**.
-- Lựa chọn cách phát hành theo giai đoạn như **feature flag, canary, rolling deployment hoặc blue–green** khi phù hợp và hiểu giới hạn của chúng.
-- Theo dõi **WIP, cycle time, throughput, lead time for changes, lỗi hồi quy, khả năng phục hồi và outcome** mà không dùng số liệu để xếp hạng cá nhân.
-- Nhận diện các anti-pattern như “Sprint Review là cổng cho phép phát hành”, “CI xanh đồng nghĩa Done”, “triển khai code nghĩa là tất cả người dùng đã thấy” hoặc “phải phát hành mọi PBI vào cuối Sprint”.
-- Xây dựng phương án thực hành để vừa **nhận phản hồi sớm**, vừa giữ chất lượng và bảo vệ người dùng.
+- Explain the three concepts—**development cadence, verification/validation cadence, and release cadence**—and why they can operate relatively independently.
+- Distinguish **verification** ("Are we building it right according to conditions?") from **validation** ("Are we solving the right need?"), without turning the two questions into two rigid phases.
+- Distinguish **code complete, integrated, tested, Done, Increment, deployed, released, and outcome**.
+- Describe the relationship between **Sprint, Sprint Review, Sprint Goal, Increment, Definition of Done**, and release timing according to the *Scrum Guide 2020*.
+- Compare **Continuous Integration, Continuous Delivery, and Continuous Deployment** at a conceptual level.
+- Choose cadences for automated checks, user feedback, and releases based on **cost of delay, risk, and level of uncertainty**.
+- Design a multi-week coordination schedule featuring **frequent development, multi-layered verification, and conditional releases**.
+- Select staged release approaches such as **feature flags, canary, rolling deployment, or blue–green** when appropriate and understand their limitations.
+- Track **WIP, cycle time, throughput, lead time for changes, regression defects, recoverability, and outcomes** without using metrics to rank individuals.
+- Recognize anti-patterns such as "Sprint Review is a release approval gate," "green CI equals Done," "deploying code means all users can see it," or "every PBI must be released at the end of the Sprint."
+- Build practical approaches to both **get early feedback** and maintain quality and protect users.
 
-## 2. Trước hết: ba câu hỏi khác nhau
+## 2. First: Three Different Questions
 
-### 2.1. Nhịp phát triển hỏi “chúng ta tạo thay đổi mới khi nào?”
+### 2.1. Development cadence asks "when do we create new changes?"
 
-Các hoạt động có thể gồm:
+Activities may include:
 
-1. Làm rõ vấn đề và lựa chọn từ backlog.
-2. Trao đổi ví dụ nghiệp vụ với Product Owner hoặc người sử dụng.
-3. Viết mã, kiểm thử, review, refactor.
-4. Tích hợp thường xuyên vào dòng mã chung.
-5. Hoàn tất lát cắt phần mềm đủ chất lượng để sử dụng.
+1. Clarifying the problem and selecting items from the backlog.
+2. Discussing business examples with the Product Owner or users.
+3. Writing code, testing, reviewing, and refactoring.
+4. Integrating frequently into the shared mainline.
+5. Completing a slice of software at sufficient quality to be usable.
 
-Đội dùng Scrum có thể tổ chức công việc thành **Sprint không quá một tháng**. Đội theo Kanban có thể kéo việc liên tục dựa trên năng lực, chính sách và giới hạn WIP. Cả hai vẫn có thể viết và tích hợp mã nhiều lần mỗi ngày.
+A team using Scrum can organize work into **Sprints of one month or less**. A team following Kanban can pull work continuously based on capacity, policies, and WIP limits. Both can still write and integrate code multiple times a day.
 
-**Sprint là một nhịp lập kế hoạch và kiểm tra thích ứng, không phải đơn vị bắt buộc để đo số lần deploy.**
+**A Sprint is a cadence for planning, inspection, and adaptation—not a mandatory unit for counting deployments.**
 
-### 2.2. Nhịp kiểm chứng hỏi “chúng ta học được điều gì và nhanh tới đâu?”
+### 2.2. Verification/validation cadence asks "what are we learning and how fast?"
 
-Cần tách hai lớp:
+Two layers should be separated:
 
-- **Verification — kiểm tra tính đúng và sự phù hợp tiêu chuẩn:** phần mềm có đáp ứng hợp đồng, acceptance criteria, test, khả năng sử dụng và Definition of Done hay không?
-- **Validation — kiểm chứng giả thuyết giá trị:** sau khi có giải pháp phù hợp để thử, người dùng có hoàn thành tác vụ tốt hơn? Kết quả có đáng đầu tư tiếp? Có tác dụng phụ không?
+- **Verification — checking correctness and conformance to standards:** Does the software satisfy contracts, acceptance criteria, tests, usability, and the Definition of Done?
+- **Validation — validating the value hypothesis:** Once a suitable solution is available to try, do users complete tasks better? Is the result worth further investment? Are there side effects?
 
-Một test chạy trong vài giây có thể trả lời câu hỏi về hàm xử lý dữ liệu. Một quan sát thực tế có thể diễn ra vài ngày sau khi một nhóm người dùng được tiếp cận tính năng. Hai loại bằng chứng có thể xuất hiện **ở nhiều điểm trong vòng phát triển**, không nhất thiết nối thành hai giai đoạn “test xong mới nói với người dùng”.
+A test running in seconds can answer a question about a data-processing function. A real-world observation may take place days after a group of users gains access to the feature. Both types of evidence can appear **at multiple points in the development loop**, rather than forming two strict sequential phases where you "finish all testing before talking to users."
 
-### 2.3. Nhịp phát hành hỏi “khi nào thay đổi được đưa đến người dùng?”
+### 2.3. Release cadence asks "when is a change delivered to users?"
 
-Phát hành là quyết định để một khả năng hoặc thay đổi được sử dụng bởi **nhóm đối tượng xác định**. Đội cần xét:
+Releasing is the decision to make a capability or change usable by a **defined target audience**. The team must consider:
 
-- Phần mềm đã đủ chất lượng và đủ an toàn trong phạm vi nào?
-- Những người dùng nào có quyền nhìn thấy tính năng?
-- Có yêu cầu phối hợp, thời điểm kinh doanh hoặc nghĩa vụ tuân thủ?
-- Đã có theo dõi lỗi, giới hạn tác động và cách khôi phục phù hợp chưa?
-- Có sẵn cách thu thập phản hồi sau phát hành không?
+- Within what scope is the software sufficiently high quality and safe?
+- Which users are authorized to see the feature?
+- Are there coordination needs, business timing, or compliance obligations?
+- Are error monitoring, blast-radius limits, and suitable recovery mechanisms in place?
+- Is there a way to collect post-release feedback ready?
 
-**Phát hành có thể thường xuyên hoặc theo lịch rõ ràng**. Điều cần tránh là chờ đợi không tạo giá trị hoặc phát hành quá nhanh khi không kiểm soát được rủi ro.
+**Releases can be frequent or follow a clear schedule.** What must be avoided is waiting without creating value or releasing too fast without controlling risk.
 
-## 3. Bản đồ thuật ngữ: tránh gọi mọi thứ là “đã xong”
+## 3. Terminology Map: Avoid Calling Everything "Done"
 
-| Khái niệm | Bằng chứng/ý nghĩa | Không đồng nghĩa với |
+| Concept | Evidence / Meaning | Not synonymous with |
 | --- | --- | --- |
-| **Code complete** | Một phần mã dự kiến đã được viết | Đã kiểm tra đầy đủ hoặc đã Done |
-| **Integrated** | Thay đổi đã được tích hợp với dòng mã/hệ thống liên quan | Đã đáp ứng mọi tiêu chuẩn chất lượng |
-| **Verified** | Một tập yêu cầu và kiểm tra xác định đã được xác nhận | Đã tạo giá trị thật cho người sử dụng |
-| **Done theo Definition of Done** | Increment đáp ứng tiêu chuẩn chất lượng chính thức của sản phẩm | Đã phát hành cho tất cả người dùng |
-| **Increment** | Bước tiến cụ thể đến Product Goal, sử dụng được, cộng dồn và đã kiểm chứng để hoạt động với các Increment trước | “Số ticket đã đóng” |
-| **Build artifact** | Gói phần mềm/sản phẩm được hệ thống build tạo ra | Đã an toàn cho mọi điều kiện production |
-| **Deployed** | Mã/gói được triển khai vào môi trường xác định | Chức năng đã được mở cho mọi người dùng |
-| **Released** | Một thay đổi/khả năng được làm sẵn cho nhóm người dùng theo chính sách | Người dùng chắc chắn đã nhận được giá trị |
-| **Validated** | Có bằng chứng về giả thuyết giải pháp/giá trị trong một phạm vi người dùng và bối cảnh | Đã chứng minh mọi tác động dài hạn |
-| **Outcome** | Sự thay đổi quan sát được trong hành vi hoặc kết quả người dùng | Chỉ số output như số tính năng hoặc số PR |
+| **Code complete** | A planned portion of code has been written | Fully verified or Done |
+| **Integrated** | Changes have been integrated with the shared codebase/related systems | Meeting all quality standards |
+| **Verified** | A defined set of requirements and checks has been confirmed | Having created real value for users |
+| **Done per Definition of Done** | The Increment meets the product's formal quality standard | Released to all users |
+| **Increment** | A concrete stepping stone toward the Product Goal, usable, additive, and verified to work with prior Increments | "Number of closed tickets" |
+| **Build artifact** | Software/product package produced by the build system | Safe for all production conditions |
+| **Deployed** | Code/package deployed to a specific environment | Functionality enabled for all users |
+| **Released** | A change/capability made available to a user group per policy | Users definitely received value |
+| **Validated** | Evidence exists for the solution/value hypothesis within a user scope and context | All long-term impacts proven |
+| **Outcome** | Observable change in user behavior or results | Output metrics such as feature count or PR count |
 
-Các từ **delivery, deployment, release** đôi khi được dùng khác nhau giữa các tổ chức. Để phối hợp, đội cần **định nghĩa rõ sự kiện, đối tượng và điều kiện** thay vì chỉ dựa vào nhãn trên công cụ.
+Terms like **delivery, deployment, and release** are sometimes used differently across organizations. To collaborate effectively, the team should **explicitly define events, audiences, and conditions** rather than relying solely on tool labels.
 
-### 3.1. Ví dụ về một Increment Done nhưng chưa released
+### 3.1. Example of a Done Increment that is not yet released
 
-Nhóm đã hoàn thành lát cắt “người học đăng nhập và tiếp tục bài trên cùng thiết bị”:
+The team has completed the slice "learner logs in and resumes the lesson on the same device":
 
-- Kiểm tra chức năng chính và các trường hợp biên đạt.
-- Kiểm tra quyền truy cập với tài khoản A/B đạt.
-- Mã tích hợp, Increment có thể sử dụng.
-- DoD của sản phẩm đã được đáp ứng.
+- Core functional and edge-case tests pass.
+- Access-control checks with accounts A/B pass.
+- Code is integrated, and the Increment is usable.
+- The product's DoD has been met.
 
-Tổ chức quyết định **chưa bật tính năng cho tất cả học viên**, vì muốn làm một đợt thử giới hạn trước. Việc chưa bật rộng rãi **không tự động phủ nhận trạng thái Done** của Increment. Quyết định phát hành và kiểm chứng outcome tiếp tục diễn ra sau đó.
+The organization decides **not to enable the feature for all learners yet**, because it wants to run a limited trial first. Not enabling it broadly **does not automatically invalidate the Done status** of the Increment. Release decisions and outcome validation continue afterward.
 
-### 3.2. Ví dụ về code đã deploy nhưng chưa phải tính năng released
+### 3.2. Example of deployed code that is not yet a released feature
 
-Một ứng dụng có mã cho tính năng mới trong production nhưng feature flag đang tắt cho mọi người dùng. **Deployment đã xảy ra**; việc phát hành tính năng mới cho người dùng **chưa xảy ra**.
+An application has the code for a new feature in production, but the feature flag is off for all users. **Deployment has occurred**; releasing the new feature to users **has not occurred**.
 
-Tuy nhiên, chỉ có flag **không tự động chứng minh mã an toàn hoặc đạt DoD**. Mã vẫn có thể gây migration dữ liệu, tải nền, thay đổi cấu hình hoặc lỗi ngay cả khi giao diện bị ẩn. Cần kiểm tra những rủi ro thật.
+However, merely having a flag **does not automatically prove the code is safe or meets DoD**. Code can still cause data migrations, background load, configuration changes, or errors even when the UI is hidden. Real risks must be checked.
 
-## 4. Nhịp phát triển: thường xuyên tạo lát cắt có thể kiểm chứng
+## 4. Development Cadence: Frequently Creating Verifiable Slices
 
-### 4.1. Trong Scrum, Sprint là khung chứa công việc
+### 4.1. In Scrum, the Sprint is a container for work
 
-*Scrum Guide 2020* mô tả Sprint là sự kiện chứa các sự kiện khác, có độ dài cố định **một tháng hoặc ngắn hơn**. Trong Sprint:
+The *Scrum Guide 2020* describes the Sprint as a container event for all other events, with a fixed length of **one month or less**. Within a Sprint:
 
-- **Sprint Planning** làm rõ vì sao Sprint có giá trị, việc nào có thể hoàn tất và cách tiếp cận.
-- **Daily Scrum** giúp Developers kiểm tra tiến độ hướng Sprint Goal và thích ứng kế hoạch.
-- Developers cùng những người cần thiết làm rõ, thiết kế, triển khai, test và tích hợp.
-- Có thể tạo **nhiều Increment**; Increment có thể được chuyển giao trước khi Sprint kết thúc.
-- **Sprint Review** kiểm tra kết quả và khả năng thích ứng tiếp theo.
-- **Sprint Retrospective** xem cách nâng cao chất lượng và hiệu quả.
+- **Sprint Planning** clarifies why the Sprint is valuable, what can be Done, and how the work will be done.
+- **Daily Scrum** helps Developers inspect progress toward the Sprint Goal and adapt the plan.
+- Developers collaborate with whoever is needed to refine, design, implement, test, and integrate.
+- **Multiple Increments** can be created; an Increment can be delivered before the Sprint ends.
+- **Sprint Review** inspects the outcome and determines future adaptations.
+- **Sprint Retrospective** examines ways to increase quality and effectiveness.
 
-Không có quy tắc “mỗi Sprint phải đúng một Increment” hoặc “chỉ được merge mã khi Sprint kết thúc”.
+There is no rule saying "there must be exactly one Increment per Sprint" or "code may only be merged when the Sprint ends."
 
-### 4.2. Trong Kanban, công việc có thể được kéo liên tục
+### 4.2. In Kanban, work can be pulled continuously
 
-Một nhóm không dùng Sprint vẫn có thể:
+A team that does not use Sprints can still:
 
-- Có một tập lựa chọn công việc được sắp thứ tự.
-- Trực quan hóa từ “Ready” tới “Done”.
-- Giới hạn WIP để khuyến khích hoàn tất trước khi mở thêm.
-- Đo work item age, cycle time, throughput.
-- Tổ chức các vòng phản hồi và review chính sách theo nhịp thích hợp.
+- Maintain an ordered set of work options.
+- Visualize work from "Ready" to "Done."
+- Limit WIP to encourage finishing before starting more.
+- Measure work item age, cycle time, and throughput.
+- Hold feedback loops and policy reviews at an appropriate cadence.
 
-**Nhịp phát triển liên tục không có nghĩa không có lịch họp hoặc không có mục tiêu.** Nó nghĩa là công việc được kéo theo năng lực và chính sách, không đợi cuối một timebox mới chuyển trạng thái.
+**A continuous development cadence does not mean having no meeting schedule or no goals.** It means work is pulled based on capacity and policies rather than waiting until the end of a timebox to change state.
 
-### 4.3. Hạn chế lô công việc quá lớn
+### 4.3. Limiting overly large batches of work
 
-Nếu mỗi lần chỉ tích hợp một thay đổi lớn sau nhiều tuần, chi phí kiểm chứng và khắc phục có thể cao hơn:
+If a team only integrates a large change after several weeks, verification and remediation costs can be higher:
 
-- Khó xác định commit nào gây lỗi.
-- Nhiều người đổi cùng một hợp đồng trong thời gian dài.
-- Tính năng bị phụ thuộc vào nhau.
-- Phản hồi người dùng tới muộn.
-- Công việc dở dang tăng.
+- Hard to identify which commit caused a defect.
+- Multiple people modify the same contract over a long period.
+- Features become coupled to one another.
+- User feedback arrives late.
+- Work in progress increases.
 
-Có thể tạo lát cắt dọc nhỏ: “tiếp tục bài học trên cùng thiết bị” trước, rồi mới xem “đồng bộ hai thiết bị”, nếu mỗi lát cắt đủ giá trị và đáp ứng DoD. **Không tách thành “frontend Done” và “backend Done” để làm đẹp số ticket khi chưa có Increment sử dụng được**.
+You can create small vertical slices: "resume lesson on the same device" first, and then address "two-device sync," provided each slice delivers enough value and meets the DoD. **Do not split into "frontend Done" and "backend Done" just to inflate ticket counts when no usable Increment exists.**
 
-## 5. Nhịp kiểm chứng kỹ thuật: phản hồi sát lúc thay đổi
+## 5. Technical Verification Cadence: Feedback Close to the Change
 
-### 5.1. Các tầng phản hồi có tốc độ khác nhau
+### 5.1. Feedback loops operate at different speeds
 
-| Vòng | Thời điểm ví dụ | Câu hỏi kiểm tra | Bằng chứng |
+| Loop | Example timing | Verification question | Evidence |
 | --- | --- | --- | --- |
-| **Trong IDE/local** | Khi Developer sửa mã | Quy tắc nhỏ có đúng không? | Compile, unit test, formatter, static checks |
-| **Trên PR/commit** | Mỗi khi gửi thay đổi | Các phần đã biết còn hoạt động chung không? | CI, kiểm thử tích hợp chọn lọc, code review |
-| **Môi trường tích hợp** | Khi cần kiểm tra hệ thống thật | API, database, giao diện và cấu hình có tương thích? | Contract, integration và E2E tests |
-| **Trước phát hành** | Theo rủi ro của release | Có đủ kiểm soát an toàn, dữ liệu và khả năng khôi phục? | Kiểm tra release readiness, quan sát, kế hoạch vận hành |
-| **Sau phát hành** | Khi có người dùng thật | Có lỗi/độ trễ/tác dụng phụ mới không? | Log phù hợp, metrics, incident signals |
+| **In IDE / local** | While a Developer edits code | Are small rules correct? | Compile, unit tests, formatter, static checks |
+| **On PR / commit** | Every time a change is submitted | Do known parts still work together? | CI, selective integration tests, code review |
+| **Integration environment** | When testing the real system is needed | Are APIs, database, UI, and config compatible? | Contract, integration, and E2E tests |
+| **Pre-release** | According to the risk of the release | Are safety, data, and recovery controls sufficient? | Release readiness checks, observability, operations plan |
+| **Post-release** | When real users are active | Are there new errors, latency, or side effects? | Appropriate logs, metrics, incident signals |
 
-Không bắt buộc mọi thay đổi phải chạy toàn bộ E2E vài trăm phút tại local. Đội nên có **vòng nhanh cho lỗi phổ biến** và **vòng sâu hơn cho rủi ro cần kiểm chứng**, theo chính sách rõ.
+Not every change needs to run a full multi-hundred-minute E2E suite locally. The team should have **fast loops for common defects** and **deeper loops for risks that require verification**, governed by clear policies.
 
-### 5.2. Chạy test nhiều lần không đủ nếu test không đáng tin
+### 5.2. Running tests often is not enough if tests are untrustworthy
 
-Một test có thể xanh vì:
+A test can be green because:
 
-- Chỉ kiểm tra “happy path”.
-- Dùng mock che chính phần tích hợp cần kiểm tra.
-- Bỏ qua test phân quyền.
-- Không chạy một số bộ test do cấu hình.
-- Kết quả không gắn với đúng revision.
-- Flaky test được rerun đến khi xanh.
+- It only checks the "happy path."
+- Mocks hide the very integration that needs testing.
+- Authorization tests are skipped.
+- Some test suites did not run due to configuration.
+- Results are not tied to the right revision.
+- Flaky tests are rerun until they pass.
 
-**Nhịp kiểm chứng kỹ thuật phải đo cả độ tin cậy và phạm vi của bằng chứng**, không chỉ số lần chạy pipeline.
+**The technical verification cadence must measure both the reliability and coverage of evidence**, not just pipeline run counts.
 
-### 5.3. Bằng chứng chất lượng được thu thập dần
+### 5.3. Quality evidence is gathered incrementally
 
-Không nhất thiết có một cổng “đến QA” duy nhất vào ngày cuối Sprint. Developers, người có chuyên môn kiểm thử, bảo mật và vận hành có thể cùng thiết kế điều kiện xác nhận ngay từ lúc refinement:
+There does not have to be a single "hand off to QA" gate on the last day of the Sprint. Developers and specialists in testing, security, and operations can co-design verification conditions right during refinement:
 
-- Những hành vi nào người dùng cần?
-- Trường hợp biên và thất bại nào quan trọng?
-- Điều gì thuộc DoD?
-- Test nào ở unit, API hoặc E2E phù hợp?
-- Phần nào cần quan sát khi chạy thật?
+- What behaviors do users need?
+- Which edge cases and failure modes matter?
+- What belongs in the DoD?
+- Which tests are appropriate at unit, API, or E2E levels?
+- Which parts need observability in live operation?
 
-**Kiểm chứng sớm là cách giảm rủi ro giao muộn**, không phải làm thủ tục test sớm hơn vài ngày mà vẫn dồn tích hợp cuối Sprint.
+**Early verification is a way to reduce late-delivery risk**, not merely performing a testing formality a few days earlier while still piling up integration at the end of the Sprint.
 
-## 6. Nhịp kiểm chứng giá trị: học xem giải pháp có đúng nhu cầu
+## 6. Value Validation Cadence: Learning Whether the Solution Fits the Need
 
-### 6.1. Verification khác Validation
+### 6.1. Verification differs from Validation
 
-Một cách ghi nhớ:
+A way to remember:
 
-- **Verification:** “Chúng ta có xây phần mềm đúng với hành vi, tiêu chuẩn và ràng buộc đã biết không?”
-- **Validation:** “Hành vi đó có thật sự giúp nhóm người dùng mục tiêu giải quyết vấn đề đáng quan tâm không?”
+- **Verification:** "Did we build the software correctly against known behaviors, standards, and constraints?"
+- **Validation:** "Does that behavior actually help the target user group solve a meaningful problem?"
 
-Ví dụ:
+Example:
 
-**Verification:** với tài khoản còn quyền, nhấp “Tiếp tục” mở đúng bài; tài khoản hết quyền không mở được bài; tiến độ không bị trộn giữa người học A/B.
+**Verification:** for an authorized account, clicking "Resume" opens the right lesson; an expired account cannot open the lesson; progress is never mixed between learners A and B.
 
-**Validation:** những người thường quay lại khóa sau gián đoạn có **tìm được điểm học nhanh hơn**, bớt bỏ dở ở bước tìm bài và cảm thấy tiến độ đáng tin hơn không?
+**Validation:** do learners returning to a course after an interruption **find their study point faster**, abandon less at the lesson-finding step, and feel their progress is more trustworthy?
 
-Một sản phẩm có thể **verified nhưng chưa validated** về giả thuyết giá trị. Hoặc có tín hiệu giá trị tích cực nhưng còn lỗi an toàn không chấp nhận được; khi đó không được lấy outcome để biện minh cho việc bỏ chuẩn chất lượng.
+A product can be **verified yet not validated** regarding its value hypothesis. Or it may show positive value signals while still having unacceptable safety defects; in that case, outcomes must never be used to justify dropping quality standards.
 
-### 6.2. Validation diễn ra trước và sau khi có phần mềm
+### 6.2. Validation happens before and after software exists
 
-Đội có thể học trước khi xây lớn bằng:
+A team can learn before heavy building through:
 
-- Phỏng vấn tình huống thật.
-- Quan sát hành trình hiện tại.
-- Prototype hoặc thử tác vụ với bản mẫu.
-- Phân tích yêu cầu hỗ trợ, dữ liệu hành vi hợp lệ.
-- Giới thiệu lát cắt nhỏ cho nhóm người dùng phù hợp.
+- Real-context interviews.
+- Observing current user journeys.
+- Prototypes or task testing with mockups.
+- Analyzing support requests and valid behavioral data.
+- Introducing a small slice to an appropriate user group.
 
-Sau khi có Increment đạt DoD, đội có thể kiểm tra tiếp:
+Once an Increment meets the DoD, the team can check further:
 
-- Người dùng có nhận ra tính năng?
-- Tác vụ có thành công?
-- Thời gian thực hiện có giảm?
-- Có tác dụng phụ về lỗi, độ tin cậy hoặc khả năng tiếp cận?
-- Thay đổi có mang lại outcome đủ quan trọng để tiếp tục đầu tư?
+- Do users notice the feature?
+- Does the task succeed?
+- Does task completion time decrease?
+- Are there side effects on errors, reliability, or accessibility?
+- Does the change produce an outcome significant enough to warrant further investment?
 
-**Validation không phải một buổi họp duy nhất và cũng không nhất thiết chờ đến lúc release rộng rãi**. Những phép thử khác nhau tạo bằng chứng ở những mức tin cậy khác nhau.
+**Validation is not a single meeting and does not necessarily wait for a broad release.** Different tests generate evidence at different confidence levels.
 
-### 6.3. Nhịp học phụ thuộc độ trễ của outcome
+### 6.3. Learning cadence depends on outcome latency
 
-Một thay đổi về tốc độ tìm bài có thể quan sát trong một phiên thử tác vụ. Một thay đổi về **tỷ lệ hoàn thành khóa học** có thể cần nhiều tuần hoặc tháng. Một tính năng kế toán theo quý có thể chỉ được sử dụng đúng một vài thời điểm trong năm.
+A change in lesson-finding speed can be observed in a single task-testing session. A change in **course completion rate** may take weeks or months. A quarterly accounting feature may only be used at a few specific times of the year.
 
-Không nên kết luận “không có giá trị” chỉ vì sau một ngày chưa thấy outcome dài hạn. Ngược lại, không nên dùng câu “cần nhiều thời gian hơn” để kéo dài mãi một giả thuyết mà bằng chứng liên tục không ủng hộ.
+You should not conclude "no value" just because a long-term outcome has not appeared after one day. Conversely, you should not use "we need more time" to endlessly prolong a hypothesis that evidence consistently fails to support.
 
-**Chọn thời gian quan sát dựa trên cơ chế tạo giá trị và tần suất sử dụng thực tế.**
+**Choose observation windows based on the value-creation mechanism and actual usage frequency.**
 
-## 7. Nhịp phát hành: tách triển khai phần mềm khỏi mở khả năng cho người dùng
+## 7. Release Cadence: Decoupling Software Deployment from User Enablement
 
-### 7.1. Deployment và Release không đồng nghĩa
+### 7.1. Deployment and Release are not synonymous
 
-- **Deployment:** chuyển một bản build/cấu hình vào một môi trường cụ thể, ví dụ production.
-- **Release:** cho phép một nhóm người dùng hoặc khách hàng tiếp cận một khả năng/phiên bản theo quyết định của sản phẩm và vận hành.
+- **Deployment:** moving a build/configuration to a specific environment, such as production.
+- **Release:** allowing a group of users or customers to access a capability/version based on product and operational decisions.
 
-Một số hệ thống **deployment đồng thời là release**, chẳng hạn website đơn giản mà mọi thay đổi tới production đều hiện với tất cả người dùng. Nhưng nhiều hệ thống có thể **tách hai sự kiện** nhờ cấu hình, feature flag, entitlement hoặc rollout theo nhóm.
+In some systems, **deployment is simultaneously a release**, such as a simple website where every change pushed to production is visible to all users. But many systems can **decouple the two events** using configuration, feature flags, entitlements, or cohort rollouts.
 
-### 7.2. Ví dụ ba trường hợp
+### 7.2. Three case examples
 
-| Trường hợp | Đã deploy? | Đã release tính năng mới? |
+| Case | Deployed? | New feature released? |
 | --- | --- | --- |
-| Đưa mã mới tới staging để chạy integration test | Có, ở staging | Chưa cho người dùng production |
-| Đưa mã tới production nhưng flag tắt | Có | Chưa, nếu chức năng vẫn không khả dụng với người dùng |
-| Bật flag cho nhóm 5% học viên đủ điều kiện | Có thể không có deployment mới ở thời điểm bật | Có, với nhóm 5% |
-| Chỉ đổi nội dung cấu hình đang phục vụ người dùng | Có thể không deploy gói mã mới | Có thể là một release thay đổi hành vi |
-| Gỡ một tính năng lỗi bằng kill switch | Có thể không deploy mã mới | Có thay đổi khả năng cung cấp tính năng |
+| Pushing new code to staging for integration tests | Yes, in staging | Not yet for production users |
+| Pushing code to production with the flag off | Yes | Not yet, if the capability remains unavailable to users |
+| Enabling the flag for 5% of eligible learners | Possibly no new deployment at the moment of enabling | Yes, for the 5% group |
+| Changing only configuration content served to users | Possibly no new code package deployed | May be a behavior-changing release |
+| Disabling a faulty feature via kill switch | Possibly no new code deployed | Changes feature availability |
 
-Những trường hợp là **mô hình khái niệm**. Thực tế một flag tắt vẫn có thể ảnh hưởng thực thi, cơ sở dữ liệu hoặc chi phí; vì vậy phải kiểm tra cả **trạng thái khi bật lẫn khi tắt** ở mức phù hợp.
+These cases are **conceptual models**. In practice, an off flag can still affect execution, the database, or costs; therefore, both **enabled and disabled states** must be tested to an appropriate degree.
 
-### 7.3. Nhịp phát hành tùy môi trường
+### 7.3. Release cadence depends on the environment
 
-Một website dịch vụ có thể phát hành thay đổi nhỏ nhiều lần mỗi ngày nếu kiểm chứng, giám sát và khả năng phục hồi tốt. Một ứng dụng di động có thể chịu lịch phê duyệt cửa hàng ứng dụng, độ trễ nâng phiên bản và nhu cầu tương thích giữa client/server. Hệ thống xử lý dữ liệu tài chính có thể cần khung giờ và trách nhiệm kiểm soát chặt hơn.
+A service website can release small changes multiple times a day if verification, monitoring, and recoverability are strong. A mobile app may face app-store review schedules, version-upgrade lag, and client/server compatibility needs. A system processing financial data may require stricter windows and control responsibilities.
 
-**Không có tần suất phát hành duy nhất “đúng chuẩn Agile” cho mọi sản phẩm.** Nguyên tắc cốt lõi là làm giảm thời gian từ học được nhu cầu đến tạo giá trị thực, trong khi rủi ro được kiểm soát.
+**There is no single "Agile-standard" release frequency for every product.** The core principle is reducing the time from learning a need to delivering real value while keeping risks under control.
 
-## 8. Sơ đồ ba nhịp vận hành song song
+## 8. Diagram of the Three Cadences Operating in Parallel
 
 ```mermaid
 flowchart TB
-  subgraph DEV["Nhịp phát triển"]
-    A1["Backlog và mục tiêu"] --> A2["Thiết kế, code, test nhỏ"]
-    A2 --> A3["Tích hợp và tạo Increment"]
+  subgraph DEV["Development cadence"]
+    A1["Backlog and goals"] --> A2["Design, code, small tests"]
+    A2 --> A3["Integrate and create Increment"]
     A3 --> A1
   end
-  subgraph CHECK["Nhịp kiểm chứng"]
-    B1["Verification: test, CI, DoD"] --> B2["Validation: người dùng và outcome"]
-    B2 --> B3["Giả thuyết mới và điều chỉnh"]
+  subgraph CHECK["Verification/validation cadence"]
+    B1["Verification: tests, CI, DoD"] --> B2["Validation: users and outcomes"]
+    B2 --> B3["New hypotheses and adjustments"]
     B3 --> B1
   end
-  subgraph REL["Nhịp phát hành"]
-    C1["Đánh giá khả năng phát hành"] --> C2["Deploy và/hoặc bật quyền"]
-    C2 --> C3["Giám sát, mở rộng hoặc quay lại"]
+  subgraph REL["Release cadence"]
+    C1["Assess release readiness"] --> C2["Deploy and/or enable access"]
+    C2 --> C3["Monitor, expand, or roll back"]
     C3 --> C1
   end
   A3 --> B1
@@ -277,189 +277,189 @@ flowchart TB
   C3 --> B3
 ```
 
-Sơ đồ thể hiện **những vòng phản hồi tương tác**, không quy định mọi công việc phải đi qua đúng thứ tự. Validation có thể có **trước khi code**, verification có thể tiếp diễn sau triển khai, và một Increment Done có thể chưa được release.
+The diagram shows **interacting feedback loops**, not a mandate that all work must pass through in strict sequence. Validation can occur **before coding**, verification can continue after deployment, and a Done Increment may remain unreleased.
 
-### 8.1. So sánh trực tiếp
+### 8.1. Direct comparison
 
-| Chiều | Phát triển | Kiểm chứng | Phát hành |
+| Dimension | Development | Verification / Validation | Release |
 | --- | --- | --- | --- |
-| **Mục đích** | Tạo thay đổi giá trị có thể dùng | Biết phần mềm có đúng/an toàn và giải pháp có ích | Đưa khả năng vào sử dụng trong điều kiện quản lý được |
-| **Đơn vị thảo luận** | PBI, thay đổi mã, lát cắt, Increment | Assertion, hợp đồng, giả thuyết, bằng chứng, chỉ số | Phiên bản, nhóm người dùng, đợt rollout, release decision |
-| **Nhịp minh họa** | Nhiều commit/ngày; Sprint hai tuần | Unit test/phút, CI/PR; nghiên cứu mỗi vài ngày; outcome theo hành vi | Theo nhu cầu và mức kiểm soát: hằng ngày, hằng tuần, định kỳ |
-| **Ai cộng tác** | Developers, PO, chuyên gia liên quan | Developers, người kiểm thử, PO, UX, vận hành, người dùng | Người chịu trách nhiệm phát hành, vận hành, PO, bảo mật/tuân thủ khi cần |
-| **Tín hiệu** | WIP, cycle time, Increment Done | Test result, lỗi, trải nghiệm, outcome | Sự cố, tác động rollout, khả năng khôi phục, mức sử dụng |
-| **Rủi ro nếu gộp nhịp** | Chờ nhiều việc rồi mới tích hợp | Test muộn hoặc đánh đồng UI demo với giá trị | Phát hành dồn lô lớn hoặc mở tính năng chưa an toàn |
+| **Purpose** | Create usable, valuable changes | Know whether software is correct/safe and whether the solution helps | Put capability into use under manageable conditions |
+| **Unit of discussion** | PBI, code change, slice, Increment | Assertions, contracts, hypotheses, evidence, metrics | Version, user cohort, rollout wave, release decision |
+| **Illustrative cadence** | Multiple commits/day; two-week Sprint | Unit tests/minute, CI/PR; research every few days; behavioral outcomes | By need and control level: daily, weekly, periodic |
+| **Who collaborates** | Developers, PO, relevant specialists | Developers, testers, PO, UX, operations, users | Release owner, operations, PO, security/compliance as needed |
+| **Signals** | WIP, cycle time, Done Increment | Test results, defects, experience, outcomes | Incidents, rollout impact, recoverability, usage level |
+| **Risk if cadences are collapsed** | Waiting on large batches before integrating | Late testing or equating a UI demo with value | Batching huge releases or enabling unsafe features |
 
-Tần suất trong bảng là **ví dụ**, không phải lịch bắt buộc theo Scrum, Kanban hoặc XP.
+The frequencies in the table are **examples**, not mandatory schedules under Scrum, Kanban, or XP.
 
-## 9. Scrum: Sprint Review không phải cổng phê duyệt release
+## 9. Scrum: Sprint Review Is Not a Release Approval Gate
 
-### 9.1. Increment và Definition of Done
+### 9.1. Increment and Definition of Done
 
-Theo *Scrum Guide 2020*, **Increment** là bước tiến cụ thể hướng Product Goal. Increment cộng dồn với các Increment trước, được kiểm chứng để bảo đảm chúng hoạt động cùng nhau và phải **có thể sử dụng**.
+According to the *Scrum Guide 2020*, an **Increment** is a concrete stepping stone toward the Product Goal. Each Increment is additive to all prior Increments and thoroughly verified, ensuring that all Increments work together, and it must be **usable**.
 
-**Definition of Done** mô tả trạng thái Increment đáp ứng tiêu chuẩn chất lượng cần thiết. Khi một Product Backlog Item đáp ứng DoD, một Increment hình thành. **Một PBI chưa đáp ứng DoD không được tính vào Increment**; không được phát hành hoặc trình bày ở Sprint Review như phần đã hoàn thành, và phải trở lại Product Backlog để cân nhắc trong tương lai.
+The **Definition of Done** is a formal description of the state of the Increment when it meets the quality measures required for the product. The moment a Product Backlog Item meets the Definition of Done, an Increment is born. **If a Product Backlog Item does not meet the Definition of Done, it cannot be released or even presented at the Sprint Review** as completed work; instead, it returns to the Product Backlog for future consideration.
 
-Điều này giữ ranh giới **chất lượng** rõ ràng ngay cả khi lịch phát hành thay đổi.
+This keeps the **quality** boundary clear even when release schedules shift.
 
-### 9.2. Nhiều Increment và giao trước cuối Sprint
+### 9.2. Multiple Increments and delivery before the end of the Sprint
 
-Scrum Guide nêu:
+The Scrum Guide states:
 
-- Nhiều Increment **có thể được tạo trong một Sprint**.
-- Một Increment **có thể được chuyển giao cho stakeholder trước khi Sprint kết thúc**.
-- **Sprint Review không nên bị xem là cổng cho phép phát hành giá trị**.
+- Multiple Increments **may be created within a Sprint**.
+- An Increment **may be delivered to stakeholders prior to the end of the Sprint**.
+- **The Sprint Review should never be considered a gate to releasing value.**
 
-Vì vậy:
+Therefore:
 
-> **Sprint hai tuần không đồng nghĩa release hai tuần một lần.**
+> **A two-week Sprint does not mean releasing once every two weeks.**
 
-Đội có thể kết thúc một PBI đạt DoD vào ngày thứ tư, chuyển giao theo chính sách thích hợp và tiếp tục công việc khác. Họ không cần chờ Sprint Review mới được phép giao phần mềm đã hoàn tất. Đồng thời, một Increment Done có thể được giữ chưa mở cho người dùng vì quyết định rollout có cơ sở.
+A team can finish a PBI that meets the DoD on day four, deliver it according to appropriate policy, and move on to other work. They do not have to wait for the Sprint Review to be allowed to deliver completed software. At the same time, a Done Increment can be kept hidden from users based on a well-founded rollout decision.
 
-### 9.3. Sprint Review kiểm tra gì nếu đã release trước?
+### 9.3. What does Sprint Review inspect if releases happened earlier?
 
-Sprint Review vẫn có giá trị:
+The Sprint Review remains valuable:
 
-- Xem Increment và tiến triển tới Product Goal.
-- Thảo luận điều thay đổi ở môi trường sản phẩm.
-- Kiểm tra phản hồi mới từ người sử dụng và stakeholder.
-- Cùng xác định lựa chọn và điều chỉnh Product Backlog.
-- Xem điều đã học từ các release trong Sprint.
+- Inspecting the Increment and progress toward the Product Goal.
+- Discussing what has changed in the product environment.
+- Inspecting new feedback from users and stakeholders.
+- Collaboratively determining options and adapting the Product Backlog.
+- Reviewing what was learned from releases during the Sprint.
 
-**Release trước Sprint Review không làm Sprint Review vô dụng.** Nó còn giúp cuộc trao đổi dựa trên bằng chứng sử dụng thực, thay vì chỉ một bản demo trong môi trường trình diễn.
+**Releasing before the Sprint Review does not make the Sprint Review useless.** In fact, it grounds the conversation in real usage evidence rather than only a demo in a staging environment.
 
-### 9.4. Sprint Retrospective làm gì với các nhịp?
+### 9.4. What does the Sprint Retrospective do with the cadences?
 
-Retrospective kiểm tra cách Scrum Team làm việc và lập kế hoạch nâng cao chất lượng, hiệu quả. Ví dụ:
+The Retrospective inspects how the Scrum Team works and plans ways to increase quality and effectiveness. For example:
 
-- Vì sao tích hợp dồn cuối Sprint?
-- Tại sao CI thường đỏ làm release chậm?
-- Vì sao không có dữ liệu người dùng sau khi bật tính năng?
-- Quy trình phê duyệt nào tạo hàng chờ không cần thiết?
-- Điều gì làm rollback khó hoặc dữ liệu có nguy cơ?
+- Why does integration pile up at the end of the Sprint?
+- Why is CI frequently red and delaying releases?
+- Why is user data missing after enabling a feature?
+- Which approval processes create unnecessary queues?
+- What makes rollback difficult or puts data at risk?
 
-Retrospective **không phải nơi PO chấp nhận hạ DoD để khớp lịch phát hành**. Đội tìm cải tiến ở cách chia lát cắt, kỹ thuật, phối hợp và kiểm soát rủi ro.
+The Retrospective is **not a place for the PO to accept lowering the DoD to match a release date**. The team seeks improvements in slicing, engineering, collaboration, and risk control.
 
-## 10. Scrum, Kanban và XP cho những nhịp khác nhau
+## 10. Scrum, Kanban, and XP for Different Cadences
 
-### 10.1. Scrum tạo nhịp kiểm tra và thích ứng có timebox
+### 10.1. Scrum establishes a timeboxed inspect-and-adapt cadence
 
-Scrum hữu ích khi đội muốn có **Sprint Goal, kế hoạch tập trung, Product Goal và nhịp sự kiện chính thức**. Mỗi Sprint không phải gói phát hành bắt buộc. Tại bất kỳ thời điểm nào trong Sprint, Developers vẫn cần kiểm chứng phần mềm và có thể tạo Increment.
+Scrum is helpful when a team wants a **Sprint Goal, focused planning, a Product Goal, and a formal cadence of events**. Not every Sprint has to be a mandatory release package. At any point during the Sprint, Developers still need to verify software and can create Increments.
 
-### 10.2. Kanban giúp quản lý luồng không phụ thuộc mốc release
+### 10.2. Kanban helps manage flow independently of release milestones
 
-Kanban có thể trực quan hóa:
+Kanban can visualize:
 
 ```text
 Options -> Ready -> In Progress -> Review -> Verification -> Done
                          WIP 2       WIP 2         WIP 2
 ```
 
-Các cột và WIP limit là **ví dụ minh họa**, không phải sơ đồ bắt buộc.
+These columns and WIP limits are **illustrative examples**, not a mandatory board layout.
 
-Đội có thể kéo việc theo năng lực và đo:
+A team can pull work based on capacity and measure:
 
-- **WIP:** công việc đang xử lý song song.
-- **Work item age:** thời gian một hạng mục chưa hoàn tất đã nằm trong luồng.
-- **Cycle time:** thời gian từ mốc bắt đầu đến hoàn thành theo chính sách đo.
-- **Throughput:** số hạng mục hoàn tất trong một khoảng thời gian.
+- **WIP:** work currently in progress concurrently.
+- **Work item age:** how long an unfinished item has been in the flow.
+- **Cycle time:** time from start point to completion per measurement policy.
+- **Throughput:** number of items completed within a time period.
 
-Các tín hiệu này trả lời **dòng công việc đang trôi thế nào**, không tự nói phát hành có an toàn hoặc giải pháp có giá trị không. Một bảng Done đầy ticket chưa chắc người dùng đã nhận Increment.
+These signals answer **how work is flowing**; they do not by themselves indicate whether a release is safe or whether the solution is valuable. A Done column full of tickets does not guarantee users received a usable Increment.
 
-### 10.3. XP cung cấp vòng phản hồi kỹ thuật nhỏ
+### 10.3. XP provides tight technical feedback loops
 
-Các thực hành **Extreme Programming** như TDD, Pair Programming, Continuous Integration, Refactoring, Collective Code Ownership và Small Releases giúp:
+**Extreme Programming** practices such as TDD, Pair Programming, Continuous Integration, Refactoring, Collective Code Ownership, and Small Releases help:
 
-- Phản hồi về lỗi sớm khi thay đổi nhỏ.
-- Chia sẻ hiểu biết và tránh phụ thuộc một tác giả.
-- Giữ mã có khả năng thay đổi.
-- Tích hợp thường xuyên, giảm lô thay đổi lớn.
-- Hỗ trợ việc release thường xuyên khi đáp ứng điều kiện sản phẩm.
+- Provide early defect feedback while changes are small.
+- Share understanding and avoid single-author bottlenecks.
+- Keep code changeable.
+- Integrate frequently, reducing large change batches.
+- Support frequent releases when product conditions are met.
 
-Không được đánh đồng **small releases** với “bật feature chưa kiểm chứng cho mọi người”. Nhỏ giúp giảm phạm vi rủi ro, nhưng chỉ có lợi khi chất lượng và khả năng theo dõi phù hợp.
+Do not equate **small releases** with "turning on unverified features for everyone." Small batches reduce risk scope, but only help when quality and observability are appropriate.
 
-## 11. Continuous Integration, Continuous Delivery và Continuous Deployment
+## 11. Continuous Integration, Continuous Delivery, and Continuous Deployment
 
-Ba thuật ngữ này thường bị trộn lẫn khi bàn về “nhịp phát hành”.
+These three terms are often mixed up when discussing "release cadence."
 
-| Thực hành | Trọng tâm | Tác động tới nhịp |
+| Practice | Focus | Impact on cadence |
 | --- | --- | --- |
-| **Continuous Integration (CI)** | Tích hợp thay đổi thường xuyên, build/test tự động và xử lý lỗi tích hợp sớm | Rút ngắn vòng phát triển và verification |
-| **Continuous Delivery** | Duy trì trạng thái phần mềm **có thể phát hành theo yêu cầu** nhờ quy trình kiểm chứng và triển khai đáng tin | Giảm chi phí và chờ giữa Done/ready và release; thời điểm phát hành có thể do con người quyết định |
-| **Continuous Deployment** | Những thay đổi vượt qua pipeline và chính sách được **tự động đưa đến production** không cần phê duyệt thủ công từng lần | Deployment có thể theo nhịp thay đổi; release cho người dùng vẫn có thể được kiểm soát bằng flag |
+| **Continuous Integration (CI)** | Integrating changes frequently, automated builds/tests, and fixing integration failures early | Shortens development and verification loops |
+| **Continuous Delivery** | Keeping software in a **releasable state on demand** via reliable verification and deployment pipelines | Reduces cost and waiting between Done/ready and release; release timing can be decided by humans |
+| **Continuous Deployment** | Changes passing pipeline and policy checks are **automatically deployed to production** without per-change manual approval | Deployment can match change cadence; user release can still be controlled by flags |
 
-**Continuous Delivery không bắt buộc tự động phát hành mọi thay đổi.** **Continuous Deployment** nói về tự động triển khai; tính năng có thực sự được bật cho người dùng hay không còn phụ thuộc cấu hình và cách hệ thống tách release khỏi deployment.
+**Continuous Delivery does not require automatically releasing every change.** **Continuous Deployment** is about automated deployment; whether a feature is actually turned on for users still depends on configuration and how the system decouples release from deployment.
 
-### 11.1. Chuỗi có thể xảy ra
+### 11.1. A possible pipeline sequence
 
 ```mermaid
 flowchart LR
-    A["Commit nhỏ"] --> B["CI: build và kiểm tra"]
-    B --> C["Artifact đủ điều kiện"]
-    C --> D["Deploy theo chính sách"]
-    D --> E["Release cho nhóm người dùng"]
-    E --> F["Quan sát hành vi và lỗi"]
-    F --> G["Giữ, mở rộng, điều chỉnh hoặc tắt"]
+    A["Small commit"] --> B["CI: build and check"]
+    B --> C["Qualified artifact"]
+    C --> D["Deploy per policy"]
+    D --> E["Release to user cohort"]
+    E --> F["Observe behavior and errors"]
+    F --> G["Keep, expand, adjust, or disable"]
 ```
 
-Sơ đồ **không có nghĩa mọi chính sách đều kết thúc ở release tự động**. Giữa C, D và E có thể có các quyết định do con người, yêu cầu kiểm soát hoặc khung thời gian kinh doanh.
+The diagram **does not mean every policy ends in an automated release**. Between C, D, and E there may be human decisions, compliance controls, or business timing windows.
 
-### 11.2. Bảo vệ dòng mã chung
+### 11.2. Protecting the shared mainline
 
-Khi nhóm muốn tăng nhịp CI:
+When a team wants to increase CI cadence:
 
-- Tích hợp thay đổi nhỏ thay vì giữ nhánh nhiều tuần.
-- Có test nhanh tại local và CI.
-- Phân biệt lỗi mã, lỗi môi trường và test flaky.
-- Xử lý nhánh chính hỏng nhanh thay vì tiếp tục xây trên kết quả đỏ.
-- Giữ cấu hình môi trường và dependency có thể tái hiện.
-- Có review theo rủi ro mà không tạo hàng chờ không cần thiết.
+- Integrate small changes instead of keeping branches open for weeks.
+- Maintain fast tests locally and in CI.
+- Distinguish code defects, environment failures, and flaky tests.
+- Fix a broken main branch quickly instead of continuing to build on red.
+- Keep environment configuration and dependencies reproducible.
+- Conduct risk-appropriate reviews without creating unnecessary queues.
 
-**CI xanh chỉ xác nhận những kiểm tra được cấu hình đã đạt**. Nó không thay thế DoD, kiểm thử rủi ro ngoài pipeline, quyết định release hoặc validation của người dùng.
+**Green CI only confirms that configured checks passed.** It does not replace the DoD, risk-based testing outside the pipeline, release decisions, or user validation.
 
-## 12. Phát hành an toàn bằng nhiều mức tiếp cận
+## 12. Safe Releases Through Multiple Approaches
 
-### 12.1. Big bang và phát hành từng phần
+### 12.1. Big bang vs. partial releases
 
-Một **big-bang release** cho tất cả người dùng cùng lúc có thể đơn giản về mặt thông báo nhưng tăng **phạm vi ảnh hưởng** nếu lỗi xuất hiện. Phát hành từng phần cho phép:
+A **big-bang release** to all users at once may be simple to communicate, but it increases the **blast radius** if a defect appears. Partial releases allow the team to:
 
-- Quan sát nhóm nhỏ trước.
-- Giới hạn số người bị tác động bởi lỗi.
-- Điều chỉnh trước khi mở rộng.
-- Thử giả thuyết giá trị trong điều kiện phù hợp.
+- Observe a small group first.
+- Limit how many people are affected by an error.
+- Adjust before expanding.
+- Test value hypotheses under appropriate conditions.
 
-Nhưng phát hành từng phần cũng tăng **độ phức tạp cấu hình, phân nhóm, hỗ trợ và kiểm chứng**. Không phải sản phẩm nào cũng cần mọi kỹ thuật rollout.
+However, partial releases also increase **configuration, segmentation, support, and verification complexity**. Not every product needs every rollout technique.
 
-### 12.2. Một số kỹ thuật thường dùng
+### 12.2. Common techniques
 
-| Kỹ thuật | Ý tưởng chính | Cẩn trọng |
+| Technique | Core idea | Caution |
 | --- | --- | --- |
-| **Feature flag** | Bật/tắt khả năng theo cấu hình hoặc đối tượng | Mã tắt vẫn có thể ảnh hưởng hệ thống; flag cũ tạo nợ cấu hình |
-| **Canary release** | Đưa thay đổi cho một nhóm nhỏ, quan sát trước khi mở rộng | Mẫu nhỏ có thể không đại diện; cần điều kiện dừng |
-| **Rolling deployment** | Thay dần các instance chạy phần mềm | Các phiên bản cũ/mới cần tương thích trong khoảng giao nhau |
-| **Blue–green deployment** | Duy trì hai môi trường/nhóm triển khai và chuyển lưu lượng | Dữ liệu chung, migration và chi phí môi trường có thể gây khó rollback |
-| **Phased rollout** | Mở rộng nhóm người dùng theo các đợt | Cần công bằng, support và điều kiện tiến từng nấc |
-| **Kill switch** | Tắt nhanh một hành vi gây rủi ro | Không thay thế khôi phục dữ liệu đã hỏng hoặc xử lý sự cố |
+| **Feature flag** | Enable/disable capability via configuration or target group | Inactive code can still affect the system; stale flags create config debt |
+| **Canary release** | Expose change to a small group and observe before expanding | Small sample may not be representative; stop conditions needed |
+| **Rolling deployment** | Gradually replace running software instances | Old/new versions must remain compatible during overlap |
+| **Blue–green deployment** | Maintain two environments/deployment groups and switch traffic | Shared data, migrations, and environment costs can complicate rollback |
+| **Phased rollout** | Expand user groups in waves | Requires fairness, support readiness, and criteria to advance |
+| **Kill switch** | Quickly disable a risky behavior | Does not replace recovering corrupted data or handling incidents |
 
-Không nên dùng rollout từng phần để **thử một tính năng vốn đã vi phạm điều kiện chất lượng tối thiểu**. Phát hành hạn chế không phải miễn trừ bảo mật hoặc quyền riêng tư.
+Partial rollouts should not be used to **test a feature that already violates minimum quality conditions**. Limited release is not an exemption from security or privacy.
 
-### 12.3. Điều kiện nâng từ 5% lên 100%
+### 12.3. Conditions to ramp from 5% to 100%
 
-Một phương án rollout minh họa có thể là:
+An illustrative rollout plan might be:
 
-1. Release cho 5% học viên đủ điều kiện và đã được chuẩn bị hỗ trợ phù hợp.
-2. Quan sát tính đúng của tiến độ, lỗi phân quyền, độ trễ API và phản hồi sử dụng.
-3. Kiểm tra ngưỡng cảnh báo do đội thống nhất trên baseline thực tế.
-4. Nếu tín hiệu chấp nhận được, mở lên 25%, theo dõi tiếp.
-5. Tiếp tục mở rộng hoặc dừng/điều chỉnh nếu có rủi ro.
+1. Release to 5% of eligible learners with appropriate support prepared.
+2. Observe progress accuracy, authorization errors, API latency, and usage feedback.
+3. Check team-agreed alert thresholds against a real baseline.
+4. If signals are acceptable, expand to 25% and continue monitoring.
+5. Continue expanding or pause/adjust if risks appear.
 
-**5% và 25% chỉ là ví dụ**, không phải ngưỡng tối ưu mặc định. Chọn kích thước nhóm theo số người đủ điều kiện, độ nhạy của tính năng, khả năng phát hiện lỗi và mức tác động nếu thất bại.
+**5% and 25% are only examples**, not universal optimal thresholds. Choose cohort sizes based on eligible user count, feature sensitivity, defect detectability, and failure impact.
 
-## 13. Feature flag: tách release khỏi deployment mà không bỏ chất lượng
+## 13. Feature Flags: Decoupling Release from Deployment Without Compromising Quality
 
-### 13.1. Minh họa về hành vi
+### 13.1. Behavior illustration
 
-Một đoạn mã giả, **không phải mã triển khai có thể dùng ngay**:
+Pseudocode, **not production-ready deployment code**:
 
 ```text
 function resumeLesson(request):
@@ -472,561 +472,561 @@ function resumeLesson(request):
     return resumeV1(learner, request.courseId)
 ```
 
-Điều quan trọng:
+Key points:
 
-- **Danh tính phải đến từ cơ chế xác thực đáng tin**, không lấy một ID do client gửi rồi coi là đã kiểm chứng.
-- Hai nhánh cũ/mới vẫn phải đáp ứng chất lượng và quyền truy cập áp dụng.
-- Flag phải có định nghĩa đối tượng, chủ trách nhiệm và cách khôi phục.
-- Kiểm thử cần bao gồm **flag bật và tắt** khi cả hai đường còn hoạt động.
-- Nếu flag thay đổi dữ liệu hoặc schema, tắt flag có thể **không khôi phục trạng thái cũ**.
+- **Identity must come from a trusted authentication mechanism**, never by trusting a client-supplied ID as verified.
+- Both old and new paths must meet applicable quality and access-control standards.
+- A flag must have defined targeting, an owner, and a recovery path.
+- Testing must cover **flag enabled and disabled** while both paths remain active.
+- If a flag alters data or schema, disabling the flag may **not restore the old state**.
 
-### 13.2. Đừng để flag tồn tại vô thời hạn
+### 13.2. Do not let flags live indefinitely
 
-Feature flags cần vòng đời:
+Feature flags need a lifecycle:
 
-1. Tạo với mục đích và thời điểm xem lại.
-2. Đặt mặc định an toàn.
-3. Đo trạng thái thực và người dùng được áp dụng.
-4. Bỏ nhánh cũ khi rollout hoàn tất và rủi ro đã được xử lý.
-5. Xóa flag, test và cấu hình không còn dùng.
+1. Create with a clear purpose and review date.
+2. Set a safe default.
+3. Measure actual state and affected users.
+4. Remove the legacy path once rollout completes and risks are addressed.
+5. Delete the flag, obsolete tests, and unused configuration.
 
-Nếu mỗi release bổ sung hai nhánh mà không loại nhánh cũ, tổ hợp trạng thái tăng lên và kiểm chứng trở nên tốn kém — chính nó là một dạng **nợ kỹ thuật trong cấu hình phát hành**.
+If each release adds two branches without removing old ones, state combinations grow and verification becomes costly—this itself is a form of **technical debt in release configuration**.
 
-### 13.3. Flag và dữ liệu cần kế hoạch riêng
+### 13.3. Flags and data require a separate plan
 
-Ví dụ version mới lưu tiến độ theo nhiều thiết bị vào bảng mới. Đội có thể tắt giao diện v2 nhưng không thể tự động “đảo ngược” những bản ghi đã được ghi theo schema mới.
+For example, the new version stores multi-device progress in a new table. The team can turn off the v2 UI, but cannot automatically "reverse" records already written under the new schema.
 
-Với thay đổi dữ liệu, cần kiểm tra **khả năng tương thích khi chạy song song, thứ tự migration, cách khôi phục, dữ liệu còn thiếu và quyền truy cập**. Khả năng tắt giao diện không đồng nghĩa khả năng rollback dữ liệu.
+For data changes, teams must verify **parallel compatibility, migration ordering, recovery paths, missing data, and access controls**. The ability to turn off a UI does not equal the ability to roll back data.
 
-## 14. Điều kiện chất lượng trước release
+## 14. Pre-Release Quality Conditions
 
-Đội nên thống nhất các lớp điều kiện tương xứng rủi ro. Một bảng minh họa:
+Teams should agree on condition layers proportional to risk. An illustrative table:
 
-| Nhóm điều kiện | Câu hỏi | Ví dụ bằng chứng |
+| Condition group | Question | Example evidence |
 | --- | --- | --- |
-| **DoD/Increment** | Phần sản phẩm đã đạt tiêu chuẩn chất lượng chính thức? | Test, review, tích hợp và điều kiện áp dụng đều đạt |
-| **Bảo mật/dữ liệu** | Có nguy cơ truy cập sai, rò rỉ dữ liệu hoặc migration không thể phục hồi? | Kiểm tra phân quyền, dữ liệu thử, kế hoạch migration |
-| **Tương thích** | Client cũ và phiên bản API mới có hoạt động trong khoảng chuyển đổi? | Contract/integration tests |
-| **Khả năng quan sát** | Có nhận biết lỗi và tác động tới người dùng? | Metrics, log an toàn, alert, dashboard vận hành |
-| **Khôi phục** | Có thể dừng rollout, tắt chức năng, rollback/fix forward theo tình huống? | Runbook/diễn tập phù hợp, người trực phụ trách |
-| **Sẵn sàng hỗ trợ** | Người dùng và bộ phận hỗ trợ có hiểu thay đổi cần biết? | Thông báo, hướng dẫn, điều kiện bật theo nhóm |
-| **Tuân thủ/quy định** | Có nghĩa vụ bắt buộc với loại sản phẩm/dữ liệu? | Phê duyệt và hồ sơ cần thiết theo tổ chức |
-| **Kiểm chứng giá trị** | Có kế hoạch đo outcome sau khi người dùng tiếp cận? | Giả thuyết, baseline, guardrails và mốc đánh giá |
+| **DoD / Increment** | Has the product increment met formal quality standards? | Tests, reviews, integration, and applicable conditions all pass |
+| **Security / data** | Is there risk of unauthorized access, data leaks, or irreversible migrations? | Authorization checks, test data, migration plan |
+| **Compatibility** | Do old clients and new API versions work during transition? | Contract / integration tests |
+| **Observability** | Can errors and user impact be detected? | Metrics, safe logs, alerts, operational dashboards |
+| **Recovery** | Can rollout be halted, feature disabled, or rolled back/fixed forward as needed? | Suitable runbook/drills, assigned on-call owner |
+| **Support readiness** | Do users and support understand the changes they need to know? | Announcements, guides, cohort enablement conditions |
+| **Compliance / regulatory** | Are there mandatory obligations for this product/data type? | Required organizational approvals and records |
+| **Value validation** | Is there a plan to measure outcomes once users have access? | Hypothesis, baseline, guardrails, evaluation checkpoint |
 
-Bảng là **khung suy nghĩ**, không phải nói mọi sửa lỗi đều phải có tám cuộc họp phê duyệt. Độ sâu kiểm tra phải dựa trên rủi ro. Với phần mềm liên quan tiền, sức khỏe, an toàn hoặc dữ liệu nhạy cảm, các điều kiện bắt buộc không được bỏ qua để tăng tần suất release.
+This table is a **thinking framework**, not a statement that every bug fix requires eight approval meetings. Verification depth must be risk-based. For software involving money, health, safety, or sensitive data, mandatory conditions must never be skipped to increase release frequency.
 
-### 14.1. Không biến kiểm soát thành hàng chờ vô hạn
+### 14.1. Do not turn controls into endless queues
 
-Nếu một release đơn giản luôn phải chờ nhiều bộ phận ký giấy dù kiểm chứng đủ rõ, đội nên xem:
+If a simple release always waits on multiple departments for sign-off despite clear verification, the team should examine:
 
-- Phần phê duyệt nào là yêu cầu pháp lý/bảo mật?
-- Phần nào có thể được chuẩn hóa thành chính sách và bằng chứng tự động?
-- Ai thực sự có thẩm quyền quyết định?
-- Có thể phân loại thay đổi theo rủi ro?
-- Có thể chuyển những điều kiện kiểm tra sớm hơn trong vòng phát triển?
+- Which approvals are legal/security requirements?
+- Which parts can be standardized into policy and automated evidence?
+- Who actually holds decision-making authority?
+- Can changes be categorized by risk?
+- Can verification conditions be shifted earlier in the development loop?
 
-**Tăng năng lực phát hành không đồng nghĩa gỡ bỏ quản trị**, mà là làm quản trị chính xác, minh bạch và ít lãng phí hơn.
+**Increasing release capability does not mean removing governance**—it means making governance more accurate, transparent, and less wasteful.
 
-## 15. Tình huống xuyên suốt: ba nhịp cho chức năng “Tiếp tục bài học”
+## 15. End-to-End Scenario: Three Cadences for "Resume Lesson"
 
-Tất cả các mốc và con số sau là **tình huống giả định** phục vụ học tập. Scrum Team có Sprint hai tuần, nhưng không quy định chỉ được triển khai hoặc kiểm chứng vào ngày kết thúc Sprint.
+All milestones and numbers below are **hypothetical scenarios** for learning. The Scrum Team runs two-week Sprints, without requiring deployment or validation to happen only on the last day of the Sprint.
 
-### 15.1. Vấn đề sản phẩm và giả thuyết
+### 15.1. Product problem and hypothesis
 
-Học viên thường quay lại khóa học sau một thời gian gián đoạn, phải mất thời gian tìm lại bài đang dở.
+Learners returning to a course after a break often waste time finding their unfinished lesson.
 
-**Giả thuyết giá trị:**
+**Value hypothesis:**
 
-> “Nếu học viên nhìn thấy một hành động ‘Tiếp tục’ mở đúng bài gần nhất, họ sẽ bắt đầu học nhanh hơn và ít bỏ cuộc tại bước tìm bài, miễn tính năng không làm mất tiến độ hoặc truy cập sai quyền.”
+> "If learners see a 'Resume' action that opens the right most-recent lesson, they will start learning faster and abandon less at the lesson-finding step, provided the feature does not lose progress or grant wrong access."
 
 **Guardrails:**
 
-- Không tăng lỗi mở nhầm bài/tài khoản.
-- Không cho truy cập nội dung khóa đã hết quyền.
-- Không làm tăng sự cố mất tiến độ.
-- Không làm hành trình dùng bàn phím/công nghệ hỗ trợ bị hỏng.
-- Không thu thập dữ liệu cá nhân ngoài nhu cầu đo hợp lệ.
+- Do not increase errors opening the wrong lesson/account.
+- Do not allow access to course content with expired entitlements.
+- Do not increase progress-loss incidents.
+- Do not break keyboard/assistive-technology journeys.
+- Do not collect personal data beyond legitimate measurement needs.
 
-### 15.2. Lịch sáu tuần minh họa
+### 15.2. Illustrative six-week schedule
 
-| Tuần | Nhịp phát triển | Nhịp kiểm chứng | Nhịp phát hành |
+| Week | Development cadence | Verification/validation cadence | Release cadence |
 | --- | --- | --- | --- |
-| **1** | Refinement, chọn lát cắt đầu, code/test từng phần | Quan sát người học tìm bài; unit test, API test và CI thường xuyên | Chưa mở tính năng mới |
-| **2** | Hoàn tất Increment đầu đáp ứng DoD; Sprint Review/Retrospective | Kiểm chứng phân quyền A/B, test tích hợp; stakeholder thử Increment | Có thể deploy mã sau flag tắt, chưa release tính năng |
-| **3** | Sprint mới, sửa phản hồi và chuẩn bị lát cắt tiếp | Thử tác vụ với học viên đủ điều kiện, kiểm tra hỗ trợ và log | Bật tính năng cho nhóm nhỏ theo chính sách |
-| **4** | Tiếp tục phát triển cải tiến không phụ thuộc release | Quan sát thời gian bắt đầu đúng bài, lỗi và phản hồi; Sprint Review | Quyết định mở rộng rollout nếu guardrails đạt |
-| **5** | Bổ sung lát cắt giá trị tiếp theo nếu có bằng chứng | Kiểm tra dữ liệu đa thiết bị và giả thuyết mới; CI/DoD tiếp diễn | Có thể phát hành sửa lỗi nhỏ độc lập theo mức rủi ro |
-| **6** | Sprint Review và chọn backlog theo kết quả | Tổng hợp dữ liệu sử dụng và câu hỏi còn chưa biết | Giữ, điều chỉnh, mở rộng hoặc dừng tính năng theo bằng chứng |
+| **1** | Refinement, pick first slice, incremental code/tests | Observe learners finding lessons; frequent unit, API, and CI tests | New feature not yet enabled |
+| **2** | Complete first Increment meeting DoD; Sprint Review/Retrospective | Verify A/B authorization, integration tests; stakeholders try Increment | Code may be deployed behind off flag; feature not yet released |
+| **3** | New Sprint, address feedback, prepare next slice | Task testing with eligible learners, check support and logs | Enable feature for small group per policy |
+| **4** | Continue developing improvements independently of release | Observe time to start right lesson, errors, and feedback; Sprint Review | Decide whether to expand rollout if guardrails hold |
+| **5** | Add next value slice if evidence supports it | Verify multi-device data and new hypothesis; CI/DoD continue | Minor bug fixes can be released independently by risk level |
+| **6** | Sprint Review and backlog selection from results | Synthesize usage data and remaining open questions | Keep, adjust, expand, or stop feature based on evidence |
 
-**Một tuần không nhất thiết tương ứng một Sprint hoặc một đợt phát hành.** Bảng thể hiện các vòng diễn ra song song và được quyết định bởi điều kiện, không phải bởi “ngày thứ 10 phải bật tính năng”.
+**One week does not necessarily equal one Sprint or one release wave.** The table illustrates loops running in parallel and governed by conditions—not by "day 10 must turn on the feature."
 
-### 15.3. Sơ đồ thời gian ba làn
+### 15.3. Three-lane timeline diagram
 
 ```text
-                         Tuần 1    Tuần 2    Tuần 3    Tuần 4    Tuần 5    Tuần 6
-Phát triển              [Lát cắt đầu + CI] [Cải tiến + CI] [Lát cắt kế tiếp + CI]
+                       Week 1    Week 2    Week 3    Week 4    Week 5    Week 6
+Development              [First slice + CI] [Improvements + CI] [Next slice + CI]
 Scrum                    |---Sprint 1---|    |---Sprint 2---|    |---Sprint 3---|
-Kiểm chứng kỹ thuật      test liên tục trên PR/commit, tích hợp và kiểm tra theo rủi ro
-Kiểm chứng giá trị       quan sát sớm    thử tác vụ    dữ liệu sử dụng   tổng hợp/học
-Phát hành                                 nhóm nhỏ      mở rộng tùy tín hiệu   quyết định mới
+Technical verification   continuous tests on PR/commit, integration, risk-based checks
+Value validation         early obs.    task tests     usage data       synthesis/learning
+Release                                small group   expand by signals  new decision
 ```
 
-Sơ đồ **không biểu diễn chính xác từng ngày** và chỉ minh họa việc các làn có nhịp khác nhau.
+The diagram **does not represent exact day-by-day boundaries** and only illustrates that the lanes operate on different cadences.
 
-### 15.4. Kết thúc Sprint đầu, chưa có release rộng
+### 15.4. End of first Sprint, no broad release yet
 
-Developers hoàn thành lát cắt đã chọn và có bằng chứng DoD. Đội vẫn có thể quyết định:
+Developers complete the chosen slice with DoD evidence. The team can still decide to:
 
-- Tiếp tục quan sát một nhóm nhỏ trước khi mở rộng.
-- Không phát hành một phần chưa đạt tiêu chuẩn dữ liệu.
-- Giữ mốc kinh doanh đã thống nhất cho nhóm khách hàng doanh nghiệp.
-- Phát hành bản sửa lỗi nhỏ độc lập khi phù hợp.
+- Continue observing a small group before expanding.
+- Hold back releasing a part that has not yet met data standards.
+- Respect an agreed business milestone for enterprise customers.
+- Release minor bug fixes independently when appropriate.
 
-**Không release rộng không có nghĩa đội không tạo Increment.** Ngược lại, một release rộng xảy ra không chứng minh đã giải quyết đúng nhu cầu người dùng.
+**Not releasing broadly does not mean the team failed to create an Increment.** Conversely, a broad release occurring does not prove the right user need was solved.
 
-### 15.5. Sprint Review học được gì?
+### 15.5. What does the Sprint Review learn?
 
-Giả sử tại Sprint Review:
+Suppose at the Sprint Review:
 
-- Increment mở đúng bài theo tài khoản và quyền truy cập.
-- Stakeholder cho rằng nhãn “Tiếp tục” còn khó hiểu với người học mới.
-- Nhóm hỗ trợ nhận thấy người dùng thường quay lại từ trang danh sách khóa, không từ trang chi tiết.
+- The Increment opens the right lesson according to account and access rights.
+- Stakeholders note that the "Resume" label is still confusing for new learners.
+- Support notices users often return from the course-list page rather than the detail page.
 
-Product Owner cập nhật Product Backlog để cân nhắc cách hiển thị hành động. Đây là **phản hồi về sản phẩm**, không phải chỉ tiêu buộc Developer mở thêm số lượng PBI.
+The Product Owner updates the Product Backlog to consider how the action is displayed. This is **product feedback**, not a quota forcing Developers to open more PBIs.
 
-### 15.6. Sau release nhóm nhỏ: kiểm chứng outcome
+### 15.6. Post-small-group release: outcome validation
 
-Khi nhóm nhỏ đã được tiếp cận:
+Once the small group has access:
 
-- Quan sát tỷ lệ người học hoàn thành tác vụ tìm đúng bài.
-- Đo thời gian tới khi thực sự bắt đầu học.
-- Xem lỗi tiến độ và phân quyền.
-- Phỏng vấn một số trường hợp thành công và thất bại.
-- Xem các khác biệt thiết bị, nhóm người dùng, tần suất quay lại.
+- Observe the rate at which learners complete the task of finding the right lesson.
+- Measure time until actually starting study.
+- Watch progress and authorization errors.
+- Interview both successful and unsuccessful cases.
+- Check differences across devices, user segments, and return frequency.
 
-Nếu nút được bấm nhiều nhưng người dùng vẫn chọn sai bài, **lượt bấm cao không phải bằng chứng thành công**. Đội cần tìm nguyên nhân và cập nhật giả thuyết.
+If the button is clicked frequently but users still land on the wrong lesson, **high click counts are not evidence of success**. The team must investigate the cause and update the hypothesis.
 
-## 16. Ví dụ số liệu: output, verification và outcome khác nhau
+## 16. Numbers Example: Output, Verification, and Outcome Differ
 
-Giả sử một nhóm thử tác vụ có 20 người ở mỗi điều kiện:
+Suppose a task-testing group has 20 participants in each condition:
 
-| Tín hiệu giả định | Trước thay đổi | Sau thay đổi |
+| Hypothetical signal | Before change | After change |
 | --- | ---: | ---: |
-| Số người vào đúng bài mà không cần hỗ trợ | 12/20 | 17/20 |
-| Tỷ lệ hoàn tất tác vụ | 60% | 85% |
-| Thời gian trung vị tới khi bắt đầu đúng bài | 90 giây | 42 giây |
-| Lỗi phân quyền trong kịch bản kiểm thử bắt buộc | 0 | 0 |
-| Số người báo nhầm vị trí tiến độ | 3 | 1 |
+| People entering the right lesson without assistance | 12/20 | 17/20 |
+| Task completion rate | 60% | 85% |
+| Median time to start right lesson | 90 seconds | 42 seconds |
+| Authorization errors in mandatory test scenarios | 0 | 0 |
+| People reporting wrong progress location | 3 | 1 |
 
-**Đây là dữ liệu minh họa, không phải kết quả nghiên cứu thực tế.**
+**This is illustrative data, not actual research results.**
 
-Chênh lệch tỷ lệ hoàn tất được quan sát là **25 điểm phần trăm**. Tuy nhiên, không thể khẳng định tất cả người học sẽ tăng đúng 25 điểm phần trăm, bởi:
+The observed difference in completion rate is **25 percentage points**. However, one cannot conclude that all learners will improve by exactly 25 percentage points, because:
 
-- Mẫu nhỏ hoặc không đại diện.
-- Hai nhóm có thể khác kinh nghiệm, thiết bị và nội dung học.
-- Một số người có thể được hướng dẫn khác nhau.
-- Hiệu ứng học lại tác vụ có thể làm kết quả tốt hơn.
-- Khoảng thời gian chưa đủ đánh giá tác dụng lâu dài.
-- Chỉ số kiểm thử phân quyền bằng 0 trong mẫu không có nghĩa mọi rủi ro an toàn đã biến mất.
+- The sample is small or unrepresentative.
+- The two groups may differ in experience, devices, and study content.
+- Some people may have received slightly different guidance.
+- Task-learning effects can make subsequent results look better.
+- The timeframe is insufficient to assess long-term effects.
+- Zero authorization errors in sample tests does not mean all safety risks are gone.
 
-Cần **kết hợp định lượng, định tính và kiểm chứng chất lượng**. Khi kết quả chưa rõ, đội có thể kiểm tra tiếp thay vì tự tuyên bố thắng/thua.
+Teams must **combine quantitative, qualitative, and quality verification**. When results are unclear, the team can investigate further rather than prematurely declaring win/loss.
 
-### 16.1. Output không phải outcome
+### 16.1. Output is not outcome
 
-- **Output:** đã xây nút Tiếp tục, số PBI Done, số commit.
-- **Verification:** đúng bài, đúng quyền, kiểm tra tích hợp đạt.
-- **Outcome:** người dùng bắt đầu đúng bài nhanh hơn, ít bị kẹt.
-- **Impact dài hạn:** có thể là tỷ lệ duy trì học tập hoặc hoàn thành khóa cải thiện, nhưng cần thời gian và phương pháp đo phù hợp.
+- **Output:** built the Resume button, number of Done PBIs, number of commits.
+- **Verification:** right lesson, right permissions, integration checks passed.
+- **Outcome:** users start the right lesson faster and get stuck less often.
+- **Long-term impact:** possibly improved retention or course completion, but requires time and proper measurement methods.
 
-Không nên lấy **số release** hoặc **velocity** thay thế kết quả người dùng.
+Do not use **release count** or **velocity** as substitutes for user results.
 
-## 17. Điều chỉnh nhịp theo mức bất định và rủi ro
+## 17. Adjusting Cadence Based on Uncertainty and Risk
 
-### 17.1. Bài toán ít bất định, rủi ro thấp
+### 17.1. Low uncertainty, low risk
 
-Ví dụ sửa lỗi chính tả trên trang trợ giúp công khai. Nếu có kiểm tra và chính sách cho phép, đội có thể phát triển, kiểm chứng và phát hành nhanh, gần nhau. Không cần một chiến dịch nghiên cứu outcome dài nếu tác động đã rõ và chi phí đo quá lớn so với giá trị.
+For example, fixing a typo on a public help page. With checks and policy allowing it, the team can develop, verify, and release quickly and closely together. A long outcome-research campaign is unnecessary when the impact is clear and measurement cost outweighs value.
 
-### 17.2. Bài toán bất định về giá trị
+### 17.2. Value uncertainty
 
-Ví dụ đề xuất “thêm 12 biểu đồ học tập”. Cần quan sát người dùng và thử prototype **trước khi phát triển lớn**; release theo nhóm chỉ sau khi có lát cắt đủ chất lượng. Nhịp validation có thể cần nhiều vòng trước khi backlog được mở rộng.
+For example, a proposal to "add 12 learning charts." The team should observe users and test prototypes **before heavy development**; phased release happens only after a quality slice exists. The validation cadence may need multiple rounds before expanding the backlog.
 
-### 17.3. Bài toán rủi ro kỹ thuật cao
+### 17.3. High technical risk
 
-Ví dụ thay đổi quyền truy cập, dữ liệu thanh toán hoặc migration tiến độ trên nhiều thiết bị. Đội có thể vẫn làm các commit nhỏ và tích hợp liên tục, nhưng **nhịp release rộng** phụ thuộc kiểm chứng chuyên sâu, khả năng khôi phục và các điều kiện bắt buộc.
+For example, changing access permissions, payment data, or multi-device progress migrations. The team can still make small commits and integrate continuously, but **broad release cadence** depends on deep verification, recoverability, and mandatory conditions.
 
-### 17.4. Bài toán có deadline hoặc mùa vụ
+### 17.4. Deadline-driven or seasonal domains
 
-Một hệ thống đăng ký lớp học có đợt cao điểm theo học kỳ. Đội có thể:
+A class-registration system has semester peaks. The team can:
 
-- Phát triển và kiểm chứng trong nhiều tuần.
-- Tập dượt tải và migration trước thời điểm đông người dùng.
-- Đặt cửa sổ rollout phù hợp và hạn chế thay đổi rủi ro cao khi đang cao điểm.
-- Giữ đường sửa lỗi khẩn khi cần.
+- Develop and verify over multiple weeks.
+- Rehearse load and migrations ahead of peak traffic.
+- Set suitable rollout windows and restrict high-risk changes during peaks.
+- Keep an emergency bug-fix path ready when needed.
 
-**Không có mâu thuẫn bắt buộc giữa Agile và một số cửa sổ phát hành có lịch**, miễn đội vẫn học và điều chỉnh thường xuyên, không để một đợt release lớn trở thành lý do ngừng phản hồi.
+**There is no inherent contradiction between Agile and scheduled release windows**, provided the team continues learning and adapting frequently and never lets a big release stop feedback.
 
-## 18. Khi một nhịp chạy chậm hơn nhịp khác
+## 18. When One Cadence Runs Slower Than Another
 
-### 18.1. Phát triển nhanh, kiểm chứng chậm
+### 18.1. Fast development, slow verification
 
-Dấu hiệu:
+Signs:
 
-- Nhiều PBI “code complete” chờ kiểm thử.
-- Test tích hợp chỉ chạy cuối Sprint.
-- Thay đổi tích tụ trong nhánh dài.
-- Người kiểm thử nhận một lô lớn vào một thời điểm.
+- Many "code complete" PBIs waiting for testing.
+- Integration tests only run at the end of the Sprint.
+- Changes accumulate on long-lived branches.
+- Testers receive one large batch at a time.
 
-Hệ quả: WIP tăng, lỗi phát hiện muộn, khó tìm nguồn và khó dự báo Done.
+Consequences: WIP rises, defects are found late, root causes are hard to isolate, and Done becomes unpredictable.
 
-Hướng cải thiện: chia lát cắt nhỏ, cùng viết ví dụ nghiệm thu sớm, tự động hóa kiểm tra lặp lại, giới hạn WIP và cùng xử lý hàng chờ Verification.
+Improvements: slice smaller, co-write acceptance examples early, automate repetitive checks, limit WIP, and swarm on the Verification queue.
 
-### 18.2. Kiểm chứng kỹ thuật nhanh, phát hành chậm
+### 18.2. Fast technical verification, slow release
 
-Dấu hiệu:
+Signs:
 
-- CI xanh và Increment đạt DoD nhưng đợi nhiều tuần cho một đợt release.
-- Nhiều thay đổi xếp hàng trong release branch.
-- Việc kiểm tra phát hành bị lặp lại nhiều lần do lô quá lớn.
+- CI is green and Increments meet DoD, yet wait weeks for a release.
+- Many changes queue up in a release branch.
+- Release checks are repeated multiple times because batches are too big.
 
-Cần phân biệt **chờ có lý do** (tuân thủ, thiết bị, đối tác, người dùng) với **chờ không tạo giá trị**. Có thể cải thiện pipeline, thu nhỏ gói release, phân loại rủi ro hoặc tách deployment khỏi release; không tự ý bỏ phê duyệt bắt buộc.
+Distinguish **justified waiting** (compliance, hardware, partners, users) from **non-value-adding waiting**. Teams can improve pipelines, shrink release batches, classify risk, or decouple deployment from release—without arbitrarily bypassing mandatory approvals.
 
-### 18.3. Phát hành nhanh, validation chậm
+### 18.3. Fast release, slow validation
 
-Dấu hiệu:
+Signs:
 
-- Đội bật nhiều chức năng nhưng không biết người dùng có sử dụng đúng mục đích.
-- Dashboard chỉ có số lượt nhấp.
-- Product Owner ưu tiên ý tưởng mới dựa trên cảm giác.
-- Không có baseline hoặc guardrails.
+- The team enables many features without knowing if users use them as intended.
+- Dashboards show only click counts.
+- The Product Owner prioritizes new ideas based on gut feeling.
+- There are no baselines or guardrails.
 
-Hướng cải thiện: trước release, viết giả thuyết và cách đo; sau release, xem chỉ số cùng phỏng vấn/quan sát; đặt mốc đánh giá và cơ chế dừng đầu tư khi chưa có bằng chứng.
+Improvements: before release, write hypotheses and measurement plans; after release, combine metrics with interviews/observation; set evaluation checkpoints and stop-investment criteria when evidence is lacking.
 
-### 18.4. Validation nhanh, phát triển không theo kịp
+### 18.4. Fast validation, development cannot keep up
 
-Người dùng đã xác nhận nhu cầu nhưng đội bị nghẽn ở môi trường, review, coupling hoặc phụ thuộc một chuyên gia. Khi đó vấn đề không phải tăng số cuộc phỏng vấn; cần cải thiện **năng lực giao thay đổi** bằng WIP, test, CI, chia sẻ tri thức và thiết kế tiến hóa.
+Users have confirmed the need, but the team is bottlenecked by environments, reviews, coupling, or single-specialist dependencies. Here, adding more interviews is not the fix; the team must improve **change-delivery capability** via WIP control, tests, CI, knowledge sharing, and evolutionary design.
 
-### 18.5. Ba nhịp đều “nhanh” nhưng vẫn sai hướng
+### 18.5. All three cadences are "fast" yet moving in the wrong direction
 
-Tối ưu throughput, tốc độ CI và deployment frequency có thể khiến đội **làm nhanh một sản phẩm ít giá trị**. Ngay cả khi không có sự cố, vẫn cần hỏi: người dùng có đạt kết quả mong muốn không? Có nhóm người nào bị bỏ sót? Chi phí vận hành và độ tin cậy có bền vững?
+Optimizing throughput, CI speed, and deployment frequency can lead a team to **rapidly build a low-value product**. Even with zero incidents, still ask: Are users achieving desired outcomes? Is any group being left behind? Are operational costs and reliability sustainable?
 
-## 19. Dùng flow metrics và release metrics đúng mục đích
+## 19. Using Flow Metrics and Release Metrics Properly
 
-### 19.1. Các tín hiệu theo từng vòng
+### 19.1. Signals per loop
 
-| Vòng | Tín hiệu có thể dùng | Điều cần hiểu đúng |
+| Loop | Usable signals | What to interpret accurately |
 | --- | --- | --- |
-| **Phát triển/dòng công việc** | WIP, work item age, cycle time, throughput, blocked time | Nói về luồng việc, không tự đo giá trị |
-| **Kiểm chứng kỹ thuật** | Thời gian CI, test flaky, lỗi hồi quy, thất bại build, độ phủ kiểm tra rủi ro | Build xanh chỉ phản ánh những kiểm tra có trong pipeline |
-| **Triển khai/phát hành** | Lead time for changes, deployment frequency, tỷ lệ thay đổi gây sự cố, thời gian khôi phục | Cần định nghĩa ranh giới và phân loại release/deploy nhất quán |
-| **Validation và giá trị** | Thành công tác vụ, thời gian đạt mục tiêu, phản hồi người dùng, lỗi gây bỏ cuộc, guardrails | Outcome phụ thuộc nhiều yếu tố và thường có độ trễ |
+| **Development / workflow** | WIP, work item age, cycle time, throughput, blocked time | Describes workflow, does not by itself measure value |
+| **Technical verification** | CI duration, flaky tests, regression defects, build failures, risk-based test coverage | Green builds only reflect checks present in the pipeline |
+| **Deployment / release** | Lead time for changes, deployment frequency, change failure rate, time to restore | Requires consistent boundary definitions and release/deploy classification |
+| **Validation and value** | Task success, time to goal, user feedback, abandonment-causing errors, guardrails | Outcomes depend on multiple factors and often have latency |
 
-Những chỉ số nghiên cứu/áp dụng theo DORA có thể giúp nhìn **khả năng giao phần mềm của hệ thống**, nhưng nên dùng theo định nghĩa hiện hành mà tổ chức thống nhất, không trộn cách đo cũ/mới và không xếp hạng cá nhân.
+Research-backed DORA metrics can help inspect a **system's software delivery capability**, but should follow consistent organizational definitions, never mixing old/new measurement rules and never ranking individuals.
 
-### 19.2. Đặt thời điểm bắt đầu và kết thúc nhất quán
+### 19.2. Set consistent start and end points
 
-Ví dụ:
+Examples:
 
-- **Cycle time** của một PBI: từ khi đội bắt đầu thực hiện tới lúc đáp ứng chính sách Done đã định, nếu đội dùng ranh giới ấy.
-- **Lead time for changes:** thường liên hệ thời gian từ thay đổi mã được ghi nhận tới khi chạy trong production, theo định nghĩa đo được chọn.
-- **Deployment frequency:** số lần triển khai trong kỳ theo phạm vi hệ thống đã chọn.
-- **Release frequency:** số lần mở thay đổi cho nhóm người dùng theo định nghĩa tổ chức.
+- **Cycle time** of a PBI: from when the team starts work until it meets the defined Done policy, if the team uses that boundary.
+- **Lead time for changes:** typically tracks time from code change committed to running in production, per the chosen measurement definition.
+- **Deployment frequency:** number of deployments in a period within the selected system scope.
+- **Release frequency:** number of times changes are opened to user groups per organizational definition.
 
-**Deployment frequency và release frequency không phải cùng chỉ số** nếu dùng feature flag hoặc rollout theo nhóm.
+**Deployment frequency and release frequency are not the same metric** when feature flags or phased rollouts are used.
 
-### 19.3. Không tối ưu một số rồi phá số khác
+### 19.3. Do not optimize one metric while breaking another
 
-Giả sử team tăng deployment từ một lần/tuần lên năm lần/tuần nhưng lỗi dữ liệu tăng và mất nhiều thời gian khôi phục. Không thể gọi đó là cải tiến toàn diện.
+Suppose a team increases deployments from once a week to five times a week, but data errors rise and recovery takes longer. That cannot be called an overall improvement.
 
-Ngược lại, team giảm tần suất phát hành trong một giai đoạn migration nhạy cảm nhưng vẫn giữ CI nhanh, kiểm chứng tốt và kế hoạch rollout minh bạch; điều này không tự động nghĩa họ “kém Agile”.
+Conversely, a team reduces release frequency during a sensitive migration phase while keeping fast CI, thorough verification, and a transparent rollout plan; this does not automatically mean they are "less Agile."
 
-### 19.4. Đo giá trị sau release
+### 19.4. Measure value after release
 
-Một dashboard phù hợp có thể kết hợp:
+An appropriate dashboard might combine:
 
-- **Outcome chính:** tỷ lệ học viên quay lại đúng bài và thời gian bắt đầu buổi học.
-- **Guardrail chất lượng:** lỗi phân quyền, mất tiến độ, tỷ lệ yêu cầu hỗ trợ.
-- **Tín hiệu sản phẩm:** tỷ lệ người dùng đủ điều kiện nhìn thấy/bật tính năng.
-- **Tín hiệu phát hành:** tỷ lệ rollout, lỗi theo nhóm phiên bản, thời gian khôi phục.
-- **Tín hiệu phát triển:** cycle time của lát cắt tiếp theo và thời gian chờ CI.
+- **Primary outcome:** rate at which learners resume the right lesson and time to start a study session.
+- **Quality guardrails:** authorization errors, progress loss, support request rate.
+- **Product signals:** share of eligible users exposed to/enabling the feature.
+- **Release signals:** rollout percentage, errors by version cohort, recovery time.
+- **Development signals:** cycle time of the next slice and CI wait time.
 
-Khi xem dữ liệu, cần phân biệt **mẫu người dùng, phạm vi phát hành, thay đổi mùa vụ và các hoạt động khác** trước khi suy luận nguyên nhân.
+When reading data, account for **user samples, release scope, seasonality, and concurrent activities** before inferring causality.
 
-## 20. Phối hợp vai trò mà không tạo thêm quá nhiều cổng
+## 20. Coordinating Roles Without Creating Excessive Gates
 
-### 20.1. Product Owner và giá trị
+### 20.1. Product Owner and value
 
-Trong Scrum, Product Owner chịu trách nhiệm tối đa hóa giá trị và quản lý Product Backlog hiệu quả. PO cần làm rõ:
+In Scrum, the Product Owner is accountable for maximizing value and effective Product Backlog management. The PO should clarify:
 
-- Người dùng nào cần khả năng mới?
-- Giả thuyết outcome là gì?
-- Khi nào dữ liệu đủ hữu ích để quyết định mở rộng?
-- Ưu tiên tiếp theo thay đổi thế nào?
-- Có ràng buộc kinh doanh nào cần tính vào lịch release?
+- Which users need the new capability?
+- What is the outcome hypothesis?
+- When is data sufficient to decide on expansion?
+- How do next priorities change?
+- Are there business constraints to factor into the release schedule?
 
-PO **không thể một mình tuyên bố PBI chưa đạt DoD là Done** để kịp ngày ra mắt.
+The PO **cannot unilaterally declare a PBI that fails the DoD as Done** just to hit a launch date.
 
-### 20.2. Developers và chất lượng Increment
+### 20.2. Developers and Increment quality
 
-Developers chịu trách nhiệm về việc tạo Increment đáp ứng chất lượng. Họ cần:
+Developers are accountable for creating Increments that meet quality standards. They need to:
 
-- Chia lát cắt đủ nhỏ để tích hợp và kiểm chứng.
-- Làm rõ acceptance criteria và test phù hợp.
-- Giữ nhịp CI đáng tin.
-- Nêu sớm rủi ro release/rollback.
-- Phối hợp với chuyên gia phù hợp về vận hành, dữ liệu, an toàn.
-- Không che công việc chưa Done bằng trạng thái “code complete”.
+- Slice small enough to integrate and verify.
+- Clarify acceptance criteria and suitable tests.
+- Keep CI cadence trustworthy.
+- Surface release/rollback risks early.
+- Collaborate with relevant specialists in operations, data, and security.
+- Never mask unfinished work with a "code complete" status.
 
-### 20.3. Scrum Master và hiệu quả Scrum Team
+### 20.3. Scrum Master and Scrum Team effectiveness
 
-Scrum Master hỗ trợ hiệu quả của Scrum Team, có thể giúp đội thấy trở ngại như:
+The Scrum Master supports the Scrum Team's effectiveness and can help surface impediments such as:
 
-- Sprint Review bị biến thành cuộc phê duyệt release bắt buộc.
-- Công việc kiểm thử tách riêng, dồn cuối Sprint.
-- CI chậm, thiếu người duy trì.
-- Review một chữ ký mất nhiều ngày.
-- Không có vòng phản hồi từ người dùng sau release.
+- Sprint Review being turned into a mandatory release approval meeting.
+- Testing separated and pushed to the end of the Sprint.
+- Slow CI lacking ownership/maintenance.
+- Single-signature reviews taking days.
+- Lack of post-release user feedback loops.
 
-**Scrum Master không tự động là người duyệt mọi đợt phát hành hoặc chủ sở hữu pipeline.** Cơ chế release cần phân định trách nhiệm thực tế theo tổ chức và hệ thống.
+**The Scrum Master is not automatically the approver for every release or the owner of the pipeline.** Release mechanisms must assign practical responsibilities aligned with the organization and system.
 
-### 20.4. Vận hành, bảo mật, UX và hỗ trợ
+### 20.4. Operations, security, UX, and support
 
-Tùy sản phẩm, release cần người có thẩm quyền và tri thức:
+Depending on the product, releases require people with authority and expertise:
 
-- **Vận hành:** môi trường, quan sát, cảnh báo, khả năng khôi phục.
-- **Bảo mật/tuân thủ:** rủi ro dữ liệu, kiểm tra nghĩa vụ bắt buộc.
-- **UX/nghiên cứu:** phương pháp quan sát và đánh giá outcome.
-- **Chăm sóc khách hàng:** vấn đề thường gặp và điều người dùng khó hiểu.
-- **Người dùng/stakeholder:** phản hồi và điều chỉnh nhu cầu.
+- **Operations:** environments, observability, alerting, recoverability.
+- **Security / compliance:** data risks, mandatory obligation checks.
+- **UX / research:** observation methods and outcome evaluation.
+- **Customer support:** common issues and points of user confusion.
+- **Users / stakeholders:** feedback and evolving needs.
 
-Sự cộng tác nên xuất hiện **từ sớm khi có rủi ro**, không phải chỉ gọi mọi nhóm đến để ký vào ngày release.
+Collaboration should begin **early when risks exist**, not by summoning every group to sign off on release day.
 
-## 21. Quy trình quyết định nhịp phát hành
+## 21. Decision Process for Release Cadence
 
-Một khung ra quyết định gọn:
+A concise decision framework:
 
-### Bước 1 — Xác định thay đổi và người được lợi
+### Step 1 — Identify the change and beneficiaries
 
-“Chúng ta đang phát hành cái gì? Nhóm học viên nào nhận được thay đổi? Outcome nào cần quan sát?”
+"What are we releasing? Which learner group receives the change? Which outcome should be observed?"
 
-### Bước 2 — Xác nhận chất lượng và phạm vi
+### Step 2 — Confirm quality and scope
 
-“Increment nào thực sự đạt DoD? Có dữ liệu hoặc phần tích hợp chưa được kiểm chứng? Có điều kiện pháp lý/vận hành nào cần đáp ứng?”
+"Which Increment truly meets DoD? Is any data or integration unverified? Are there legal/operational conditions to satisfy?"
 
-### Bước 3 — Chọn mức phạm vi ảnh hưởng
+### Step 3 — Choose blast radius
 
-“Có thể đưa cho một nhóm nhỏ theo cách công bằng, an toàn và có đại diện không? Có khả năng tắt/khôi phục thích hợp? Có rủi ro ngay cả khi flag tắt không?”
+"Can we expose a small group fairly, safely, and representatively? Do we have suitable disable/recovery mechanisms? Are there risks even when the flag is off?"
 
-### Bước 4 — Xác định bằng chứng để đi tiếp hoặc dừng
+### Step 4 — Define evidence to proceed or stop
 
-“Nếu lỗi vượt ngưỡng, ai có quyền dừng? Nếu outcome chưa rõ, quan sát thêm bao lâu? Dữ liệu gì phải sẵn sàng?”
+"If errors exceed the threshold, who has authority to stop? If outcomes are unclear, how long will we keep observing? What data must be ready?"
 
-### Bước 5 — Theo dõi, thích ứng và cập nhật backlog
+### Step 5 — Monitor, adapt, and update the backlog
 
-“Phát hành có hoạt động ổn không? Người dùng có làm được việc tốt hơn? Có cần sửa, mở rộng, thu hẹp hoặc ngừng đầu tư?”
+"Is the release operating stably? Are users completing tasks better? Should we fix, expand, narrow, or stop investing?"
 
 ```mermaid
 flowchart TD
-    A["Increment/đổi hành vi được đề xuất phát hành"] --> B{"Đạt DoD và điều kiện an toàn áp dụng?"}
-    B -->|Không| C["Chưa phát hành; làm rõ và xử lý thiếu sót"]
-    B -->|Có| D["Chọn nhóm, thời điểm, cách rollout"]
-    D --> E["Kiểm tra observability và phương án dừng/khôi phục"]
-    E --> F{"Điều kiện release sẵn sàng?"}
-    F -->|Không| G["Sửa điều kiện, điều chỉnh kế hoạch"]
+    A["Increment/behavior change proposed for release"] --> B{"Meets DoD and applicable safety conditions?"}
+    B -->|No| C["Do not release yet; clarify and resolve gaps"]
+    B -->|Yes| D["Select cohort, timing, and rollout method"]
+    D --> E["Verify observability and stop/recovery plan"]
+    E --> F{"Release conditions ready?"}
+    F -->|No| G["Fix conditions, adjust plan"]
     G --> D
-    F -->|Có| H["Phát hành trong phạm vi đã chọn"]
-    H --> I["Quan sát lỗi, guardrail và outcome"]
-    I --> J{"Rủi ro không chấp nhận được?"}
-    J -->|Có| K["Dừng/mở lại theo kế hoạch ứng phó sự cố"]
-    J -->|Không| L["Giữ, mở rộng hoặc học thêm"]
-    K --> M["Điều chỉnh backlog và cách làm"]
+    F -->|Yes| H["Release within selected scope"]
+    H --> I["Observe errors, guardrails, and outcomes"]
+    I --> J{"Unacceptable risk?"}
+    J -->|Yes| K["Stop/roll back per incident response plan"]
+    J -->|No| L["Keep, expand, or learn more"]
+    K --> M["Adapt backlog and ways of working"]
     L --> M
 ```
 
-Đây là **sơ đồ tư duy**, không tự tạo quy trình phê duyệt mới. Nếu có rủi ro an toàn nghiêm trọng, cần thực hiện quy trình xử lý sự cố ngay, không chờ đến buổi review định kỳ.
+This is a **thinking diagram**, not a prescription to create a new approval bureaucracy. If a severe safety risk arises, execute incident response immediately rather than waiting for a scheduled review meeting.
 
-## 22. Những ngộ nhận và anti-pattern thường gặp
+## 22. Common Misconceptions and Anti-Patterns
 
-| Ngộ nhận | Vì sao thiếu hoặc sai | Cách hiểu phù hợp |
+| Misconception | Why it is incomplete or wrong | Appropriate understanding |
 | --- | --- | --- |
-| “Sprint hai tuần thì release đúng hai tuần/lần.” | Sprint là timebox, không buộc một lịch release duy nhất. | Tạo Increment trong Sprint; phát hành theo điều kiện và khả năng. |
-| “Sprint Review là cổng cho phép release.” | Scrum Guide không coi Review là cổng phát hành. | Review kiểm tra Increment, hướng đi và phản hồi stakeholder. |
-| “Một Sprint chỉ có một Increment.” | Nhiều Increment có thể hình thành trong Sprint. | Hoàn tất lát cắt theo DoD ngay khi đủ điều kiện. |
-| “Chưa release thì PBI chưa Done.” | Done thuộc tiêu chuẩn chất lượng, release là quyết định đưa đến người dùng. | Phân biệt Increment có thể dùng và lịch mở khả năng. |
-| “Đã code xong thì được phát hành.” | Code complete chưa bảo đảm tích hợp, bảo mật và DoD. | Kiểm tra đầy đủ chất lượng và release readiness. |
-| “CI xanh nghĩa là đã validated.” | CI kiểm tra những điều đã mã hóa, không đo nhu cầu người dùng đầy đủ. | Kiểm chứng kỹ thuật và kiểm chứng giá trị bổ trợ nhau. |
-| “Deployed nghĩa là tất cả học viên đã thấy tính năng.” | Feature flag hoặc entitlement có thể tách hai sự kiện. | Theo dõi nhóm nào thực sự được tiếp cận. |
-| “Feature flag bảo đảm không có rủi ro.” | Mã tắt vẫn có thể ảnh hưởng schema, tải và dữ liệu. | Test cả hai trạng thái và những tác động nền. |
-| “Canary không cần test vì chỉ có 5% người dùng.” | Rủi ro dữ liệu hoặc an toàn có thể không chấp nhận được cho bất kỳ nhóm nào. | Đạt chất lượng bắt buộc rồi mới rollout có kiểm soát. |
-| “Continuous Delivery = tự phát hành mọi commit.” | Khả năng luôn sẵn sàng release khác tự động đưa tới production. | Phân biệt CI, Delivery và Deployment. |
-| “Càng nhiều lần deploy càng tạo nhiều giá trị.” | Đếm hoạt động không đo outcome; có thể tăng sự cố. | Kết hợp hiệu quả giao phần mềm với chất lượng và người dùng. |
-| “Mỗi release phải mang thật nhiều tính năng.” | Lô lớn thường khó chẩn đoán và rollback hơn. | Ưu tiên lát cắt nhỏ, theo rủi ro và chi phí điều phối. |
-| “Verification và validation phải diễn ra theo hai giai đoạn cứng.” | Có thể và nên nhận phản hồi ở nhiều thời điểm. | Kiểm chứng giá trị sớm; kiểm tra kỹ thuật liên tục. |
-| “Demo đẹp chứng minh người dùng sẽ thích.” | Demo cho stakeholder không thay quan sát sử dụng thật. | Đo tác vụ và outcome trong nhóm phù hợp. |
-| “Không có uplift sau một ngày thì thất bại.” | Outcome có độ trễ và mẫu sử dụng khác nhau. | Chọn thời hạn đo theo cơ chế sản phẩm. |
-| “Rollback nút bấm sẽ khôi phục toàn bộ dữ liệu.” | Migration và dữ liệu mới có thể không đảo ngược. | Có kế hoạch dữ liệu và phục hồi riêng. |
-| “Test bị chậm thì cứ bỏ để release nhanh.” | Làm giảm năng lực phát hiện rủi ro. | Cải thiện pipeline và chọn kiểm tra theo mức rủi ro. |
-| “Product Owner tự mình chấp nhận bỏ DoD.” | DoD là cam kết chất lượng của Increment. | Giảm phạm vi hoặc điều chỉnh kế hoạch, không hợp thức hóa phần chưa Done. |
-| “Kanban không có Sprint thì không cần review.” | Luồng liên tục vẫn cần các vòng phản hồi và cải tiến. | Chọn cadence kiểm tra phù hợp theo nhu cầu. |
-| “Người dùng thử được tính năng mới thì chắc nó có giá trị.” | Sử dụng chưa chứng minh công việc được hoàn tất tốt hơn. | Kiểm chứng outcome và tác dụng phụ. |
+| "Two-week Sprint means releasing every two weeks." | A Sprint is a timebox, not a single forced release schedule. | Create Increments within the Sprint; release based on conditions and capability. |
+| "Sprint Review is a release approval gate." | The Scrum Guide does not treat Review as a release gate. | Review inspects the Increment, direction, and stakeholder feedback. |
+| "One Sprint has only one Increment." | Multiple Increments can be formed within a Sprint. | Complete slices to DoD as soon as conditions allow. |
+| "Not released means the PBI is not Done." | Done belongs to quality standards; release is a decision to deliver to users. | Distinguish a usable Increment from the schedule for enabling capability. |
+| "Code complete means ready to release." | Code complete does not guarantee integration, security, or DoD. | Verify full quality and release readiness. |
+| "Green CI means validated." | CI checks what is encoded, not full user needs. | Technical verification and value validation complement each other. |
+| "Deployed means all learners see the feature." | Feature flags or entitlements can decouple the two events. | Track which groups actually have access. |
+| "Feature flags guarantee zero risk." | Disabled code can still affect schema, load, and data. | Test both states and background effects. |
+| "Canary needs no testing since it's only 5% of users." | Data or safety risks may be unacceptable for any group. | Meet mandatory quality first, then run controlled rollouts. |
+| "Continuous Delivery = auto-releasing every commit." | Always being releasable differs from automatically pushing to production. | Distinguish CI, Delivery, and Deployment. |
+| "More deploys equal more value." | Counting activity does not measure outcomes; it can increase incidents. | Combine delivery efficiency with quality and user outcomes. |
+| "Every release must pack many features." | Large batches are harder to diagnose and roll back. | Favor small slices balanced against risk and coordination cost. |
+| "Verification and validation must be two rigid phases." | Feedback can and should happen at multiple points. | Validate value early; verify technically continuously. |
+| "A good demo proves users will like it." | Stakeholder demos do not replace real-use observation. | Measure tasks and outcomes in an appropriate group. |
+| "No uplift after one day means failure." | Outcomes have latency and varying usage patterns. | Pick measurement windows matching product mechanics. |
+| "Button-click rollback restores all data." | Migrations and new records may be irreversible. | Have a separate data and recovery plan. |
+| "If tests are slow, skip them to release fast." | Reduces ability to detect risks. | Improve the pipeline and choose checks by risk level. |
+| "The Product Owner can unilaterally waive DoD." | DoD is the quality commitment for the Increment. | Reduce scope or adjust plans; never legitimize incomplete work. |
+| "Kanban has no Sprints so it needs no reviews." | Continuous flow still needs feedback and improvement loops. | Choose inspection cadences fitting needs. |
+| "Users tried the new feature so it must be valuable." | Usage does not prove the job was completed better. | Validate outcomes and side effects. |
 
-## 23. Checklist phối hợp ba nhịp
+## 23. Checklist for Coordinating the Three Cadences
 
-### 23.1. Khi lập kế hoạch phát triển
+### 23.1. When planning development
 
-- [ ] Biết **người dùng, nhu cầu, Product Goal hoặc outcome** cần đạt.
-- [ ] Có lát cắt nhỏ tạo hành vi có thể sử dụng.
-- [ ] Phân biệt story/PBI với task kỹ thuật.
-- [ ] Có acceptance criteria và các rủi ro quan trọng.
-- [ ] Developers dự kiến cả thời gian kiểm chứng và tích hợp, không chỉ code.
-- [ ] Có chính sách WIP và cách xử lý blocker phù hợp.
-- [ ] Không ép lịch merge hoặc Done theo ngày demo nếu chất lượng chưa đạt.
+- [ ] Know the **users, need, Product Goal, or outcome** to achieve.
+- [ ] Have small slices producing usable behavior.
+- [ ] Distinguish stories/PBIs from technical tasks.
+- [ ] Have acceptance criteria and key risks identified.
+- [ ] Developers budget time for verification and integration, not just coding.
+- [ ] Have WIP policies and blocker-handling practices in place.
+- [ ] Do not force merge or Done dates to match a demo day if quality is unmet.
 
-### 23.2. Khi thiết kế nhịp kiểm chứng
+### 23.2. When designing the verification/validation cadence
 
-- [ ] Phân biệt **verification** và **validation** bằng câu hỏi rõ.
-- [ ] Có unit/integration/API/E2E tests theo rủi ro.
-- [ ] Có cơ chế nhận biết kết quả CI gắn với đúng revision.
-- [ ] Không bỏ qua flaky test quan trọng bằng cách rerun tới khi xanh.
-- [ ] Có kế hoạch quan sát người dùng hoặc dữ liệu outcome khi phù hợp.
-- [ ] Định nghĩa baseline, nhóm đủ điều kiện và guardrails.
-- [ ] Xem xét quyền riêng tư, khả năng tiếp cận và dữ liệu nhạy cảm.
-- [ ] Phân biệt bằng chứng giai đoạn đầu với kết luận chắc chắn.
+- [ ] Distinguish **verification** and **validation** with clear questions.
+- [ ] Have unit/integration/API/E2E tests proportional to risk.
+- [ ] Have mechanisms tying CI results to the exact revision.
+- [ ] Do not ignore critical flaky tests by rerunning until green.
+- [ ] Have a plan for user observation or outcome data when appropriate.
+- [ ] Define baseline, eligible cohort, and guardrails.
+- [ ] Consider privacy, accessibility, and sensitive data.
+- [ ] Distinguish early-stage evidence from firm conclusions.
 
-### 23.3. Khi chuẩn bị release
+### 23.3. When preparing a release
 
-- [ ] Increment đã đạt DoD và điều kiện an toàn bắt buộc.
-- [ ] Biết rõ thay đổi đã deploy ở môi trường nào.
-- [ ] Biết **ai sẽ thực sự được tiếp cận** tính năng sau release.
-- [ ] Nếu dùng feature flag, đã xét trạng thái bật/tắt và cách dọn flag.
-- [ ] Nếu rollout từng phần, đã có điều kiện đi tiếp/dừng.
-- [ ] Có observability, cảnh báo và kế hoạch khôi phục tương xứng rủi ro.
-- [ ] Dữ liệu/migration có kế hoạch tương thích và phục hồi riêng khi cần.
-- [ ] Người vận hành/hỗ trợ liên quan biết điều cần biết.
-- [ ] Không coi release là bằng chứng đủ về giá trị.
+- [ ] Increment meets DoD and mandatory safety conditions.
+- [ ] Know clearly which environment the change has been deployed to.
+- [ ] Know **who will actually gain access** to the feature after release.
+- [ ] If using feature flags, tested enabled/disabled states and planned flag cleanup.
+- [ ] If doing partial rollout, defined go/stop conditions.
+- [ ] Have observability, alerts, and recovery plans proportional to risk.
+- [ ] Data/migrations have separate compatibility and recovery plans when needed.
+- [ ] Relevant operations/support personnel know what they need to know.
+- [ ] Do not treat release as sufficient proof of value.
 
-### 23.4. Sau release và trong Retrospective
+### 23.4. Post-release and in the Retrospective
 
-- [ ] Xem lỗi, hiệu năng, khiếu nại và rủi ro theo nhóm được release.
-- [ ] Đo outcome chính và các guardrail theo thời gian thích hợp.
-- [ ] Tách yếu tố mùa vụ, khác biệt nhóm và thay đổi khác khi diễn giải.
-- [ ] Cập nhật backlog từ phản hồi mới.
-- [ ] Xem WIP, cycle time, thời gian CI, lead time và khả năng khôi phục.
-- [ ] Chọn một hoặc hai cải tiến cụ thể cho vòng sau.
-- [ ] Xóa feature flag hoặc đường chuyển tiếp không còn cần khi an toàn.
+- [ ] Review errors, performance, complaints, and risks per released cohort.
+- [ ] Measure primary outcomes and guardrails over an appropriate timeframe.
+- [ ] Separate seasonality, cohort differences, and concurrent changes when interpreting.
+- [ ] Update the backlog from new feedback.
+- [ ] Inspect WIP, cycle time, CI duration, lead time, and recoverability.
+- [ ] Pick one or two concrete improvements for the next cycle.
+- [ ] Remove feature flags or transition paths no longer needed once safe.
 
-Checklist là **công cụ trao đổi**, không phải chuẩn bắt buộc với cùng mức chi tiết cho mọi thay đổi.
+Checklists are **conversation tools**, not mandatory bureaucracy requiring identical detail for every change.
 
-## 24. Bài tập ứng dụng
+## 24. Applied Exercises
 
-### Bài tập 1 — Phân loại ba nhịp
+### Exercise 1 — Classify the three cadences
 
-Một đội có các sự kiện:
+A team has the following events:
 
-1. Developers hợp nhất mã ba lần trong ngày.
-2. CI chạy unit và API tests cho từng PR.
-3. PO quan sát học viên thử một prototype vào thứ Ba.
-4. Production được triển khai bản mới nhưng flag đang tắt.
-5. Thứ Sáu, tính năng bật cho 10% học viên.
-6. Tuần kế tiếp, đội đo tỷ lệ bắt đầu học đúng bài.
-7. Cuối Sprint, đội tổ chức Sprint Review.
+1. Developers merge code three times a day.
+2. CI runs unit and API tests for each PR.
+3. The PO observes learners testing a prototype on Tuesday.
+4. Production deploys a new build with the flag turned off.
+5. On Friday, the feature is enabled for 10% of learners.
+6. The next week, the team measures the rate of starting the right lesson.
+7. At the end of the Sprint, the team holds a Sprint Review.
 
-Hãy phân loại từng hoạt động thuộc **phát triển, verification, validation, deployment hoặc release**. Giải thích những hoạt động có thể thuộc nhiều vòng phản hồi.
+Classify each activity as **development, verification, validation, deployment, or release**. Explain which activities can belong to multiple feedback loops.
 
-### Bài tập 2 — Sprint không bằng release
+### Exercise 2 — Sprint does not equal release
 
-Một Scrum Team dùng Sprint hai tuần. Increment A đạt DoD vào ngày thứ tư. Increment B chưa đáp ứng kiểm tra quyền truy cập ở cuối Sprint. Bộ phận kinh doanh muốn phát hành cả A và B đúng ngày Sprint Review.
+A Scrum Team runs two-week Sprints. Increment A meets the DoD on day four. Increment B fails an authorization check at the end of the Sprint. The business wants to release both A and B on the Sprint Review day.
 
-Hãy trả lời:
+Answer:
 
-- A có thể được chuyển giao trước Sprint Review không?
-- B có thể được trình bày như phần hoàn thành không?
-- B được xử lý thế nào trong Product Backlog?
-- Nếu muốn đúng mốc kinh doanh, có thể điều chỉnh phạm vi thay vì chất lượng ra sao?
+- Can A be delivered before the Sprint Review?
+- Can B be presented as completed work?
+- How is B handled in the Product Backlog?
+- If hitting a business milestone is needed, how can scope be adjusted instead of quality?
 
-### Bài tập 3 — Phân biệt Continuous Integration/Delivery/Deployment
+### Exercise 3 — Distinguish Continuous Integration / Delivery / Deployment
 
-Một công ty tự động build và chạy tests cho mỗi PR, sau đó tạo bản có thể triển khai. Nhân viên vận hành bấm nút triển khai khi đủ điều kiện. Feature flag cho phép mở tính năng sau đó.
+A company automatically builds and runs tests on every PR, then produces a deployable package. Operations staff click a button to deploy when conditions are met. Feature flags allow turning on the feature afterward.
 
-Hãy xác định bước nào thuộc CI, khả năng Continuous Delivery và phần nào có thể tự động hóa thành Continuous Deployment. Vì sao **deploy** không luôn trùng **release**?
+Identify which step belongs to CI, which reflects Continuous Delivery capability, and which part could be automated into Continuous Deployment. Why does **deploy** not always coincide with **release**?
 
-### Bài tập 4 — Thiết kế validation
+### Exercise 4 — Design validation
 
-Tính năng “Tiếp tục bài học” đã đạt unit, API và E2E tests. Hãy viết:
+The "Resume lesson" feature has passed unit, API, and E2E tests. Write:
 
-1. Một giả thuyết giá trị cho nhóm học viên quay lại.
-2. Một outcome chính và hai chỉ số guardrail.
-3. Cách xác định người dùng đủ điều kiện trong mẫu.
-4. Một cách quan sát trước và một cách quan sát sau release.
-5. Lý do không thể dùng số lượt bấm duy nhất để kết luận.
+1. One value hypothesis for returning learners.
+2. One primary outcome and two guardrail metrics.
+3. How to define eligible users in the sample.
+4. One pre-release observation method and one post-release observation method.
+5. Why click count alone cannot be used to draw conclusions.
 
-### Bài tập 5 — Canary và rủi ro dữ liệu
+### Exercise 5 — Canary and data risk
 
-Đội muốn chuyển lưu tiến độ sang schema mới, bật phiên bản mới cho 5% người dùng và dựa vào kill switch để rollback khi lỗi. Phân tích:
+A team wants to migrate progress storage to a new schema, enable the new version for 5% of users, and rely on a kill switch to roll back on errors. Analyze:
 
-- Vì sao flag tắt có thể không phục hồi được dữ liệu?
-- Những kiểm tra tương thích client/schema nào cần?
-- Điều kiện dừng rollout nào phải có?
-- Khi nào cần fix forward, khôi phục dữ liệu hoặc quy trình sự cố thay vì chỉ tắt UI?
+- Why disabling the flag may fail to recover data.
+- Which client/schema compatibility checks are needed.
+- Which rollout stop conditions must exist.
+- When fix forward, data recovery, or incident procedures are needed instead of only turning off UI.
 
-### Bài tập 6 — Chọn nhịp khác nhau
+### Exercise 6 — Choosing different cadences
 
-So sánh hai sản phẩm:
+Compare two products:
 
-- A: website tin tức với thay đổi câu chữ thường xuyên và khả năng sửa nhanh.
-- B: hệ thống thanh toán với dữ liệu nhạy cảm và thay đổi API đối tác.
+- A: a news website with frequent copy updates and fast fix capability.
+- B: a payment system with sensitive data and partner API changes.
 
-Hãy đề xuất **nhịp phát triển, kiểm chứng kỹ thuật, validation và release** thích hợp cho từng bên; nêu những điều kiện khiến phải đổi nhịp. Không dùng một con số chung cho cả hai.
+Propose appropriate **development, technical verification, validation, and release cadences** for each; list conditions requiring a cadence change. Do not use a single number for both.
 
-### Bài tập 7 — Đọc số liệu mà không tối ưu sai
+### Exercise 7 — Reading metrics without mis-optimizing
 
-Nhóm A deploy năm lần/ngày, CI mất 8 phút, có nhiều sự cố phải rollback. Nhóm B deploy một lần/tuần, CI mất 12 phút, ít sự cố nhưng phải gom 20 tính năng mỗi release và người dùng nhận phản hồi muộn.
+Team A deploys five times/day, CI takes 8 minutes, and has frequent incidents requiring rollback. Team B deploys once/week, CI takes 12 minutes, has few incidents, but bundles 20 features per release and gets late user feedback.
 
-Hãy xác định **điểm mạnh, rủi ro và dữ liệu còn thiếu** của mỗi nhóm. Đề xuất một cải tiến nhỏ cho từng nhóm, không kết luận chỉ dựa trên số lần deploy.
+Identify **strengths, risks, and missing data** for each team. Propose one small improvement for each team without concluding solely from deployment counts.
 
-### Bài tập 8 — Dựng lịch sáu tuần
+### Exercise 8 — Build a six-week schedule
 
-Với tính năng “Tiếp tục bài học”, hãy tự lập ba làn thời gian gồm:
+For the "Resume lesson" feature, construct a three-lane timeline covering:
 
-- Các lát cắt phát triển và Sprint/flow của đội.
-- Unit/integration tests, quan sát người dùng và mốc đánh giá outcome.
-- Các đợt release theo nhóm, điều kiện mở rộng/dừng và người chịu trách nhiệm.
+- Development slices and the team's Sprint/flow.
+- Unit/integration tests, user observation, and outcome evaluation milestones.
+- Cohort release waves, expand/stop conditions, and accountable owners.
 
-Yêu cầu: **không ép tất cả nhịp trùng ngày cuối Sprint**, và phải nêu rõ khi nào một Increment đạt DoD nhưng chưa release.
+Requirement: **do not force every cadence to align with the last day of the Sprint**, and clearly state when an Increment meets DoD yet remains unreleased.
 
-### Bài tập 9 — Xử lý lệch nhịp
+### Exercise 9 — Handling cadence mismatch
 
-Trong ba Sprint, đội hoàn tất mã nhanh nhưng phải đợi QA tích hợp vào hai ngày cuối. CI không ổn định; sau release không ai xem dữ liệu outcome. Hãy đề xuất:
+Over three Sprints, a team finishes coding fast but waits for QA integration in the last two days. CI is unstable; after release nobody reviews outcome data. Propose:
 
-1. Một thử nghiệm giảm WIP hoặc chia PBI nhỏ hơn.
-2. Một cải tiến chất lượng CI và kiểm chứng sớm.
-3. Một cơ chế lấy phản hồi người dùng sau release.
-4. Cách đo hiệu quả và rào chắn chất lượng.
-5. Mốc xem lại trong Retrospective.
+1. One experiment to reduce WIP or slice PBIs smaller.
+2. One improvement to CI quality and early verification.
+3. One mechanism for gathering post-release user feedback.
+4. How to measure effectiveness and quality guardrails.
+5. Review checkpoints in the Retrospective.
 
-### Bài tập 10 — Tranh luận với stakeholder
+### Exercise 10 — Debating with a stakeholder
 
-Stakeholder nói: “Sprint Review là ngày cho phép phát hành. Nếu chức năng chưa release thì Sprint không có giá trị.” Hãy viết một đoạn giải thích ngắn cho họ, phân biệt **Increment đạt DoD, Sprint Review, release theo chính sách và validation outcome**. Đề xuất cách dùng Sprint Review để ra quyết định tốt hơn, không trở thành cổng duyệt mang tính hình thức.
+A stakeholder says: "Sprint Review is release-approval day. If a feature isn't released, the Sprint has no value." Write a short explanation for them distinguishing **Done Increment, Sprint Review, policy-based release, and outcome validation**. Propose how to use the Sprint Review for better decisions instead of a rubber-stamp approval gate.
 
-## 25. Tóm tắt kiến thức cốt lõi
+## 25. Core Summary
 
-**Nhịp phát triển** mô tả tần suất đội làm việc và tạo những thay đổi có thể tích hợp; **nhịp kiểm chứng** mô tả tần suất đội kiểm tra tính đúng/an toàn và kiểm tra giả thuyết giá trị; **nhịp phát hành** mô tả khi nào thay đổi được đưa tới nhóm người dùng theo điều kiện đã chọn. **Ba nhịp có thể khác nhau, tương tác và được điều chỉnh theo rủi ro, độ bất định và mục tiêu sản phẩm**.
+**Development cadence** describes how often the team works and creates integratable changes; **verification/validation cadence** describes how often the team checks correctness/safety and tests value hypotheses; **release cadence** describes when changes reach user groups under chosen conditions. **The three cadences can differ, interact, and be tuned to risk, uncertainty, and product goals.**
 
-Trong Scrum, **Sprint là timebox kiểm tra và thích ứng, không phải ngày release bắt buộc**. Một Sprint có thể tạo nhiều Increment, và một Increment đáp ứng Definition of Done có thể được chuyển giao trước Sprint Review. **Sprint Review không phải cổng cho phép release**. Ngược lại, PBI chưa đạt DoD không được công nhận thành Increment chỉ vì đã đến lịch phát hành.
+In Scrum, **the Sprint is an inspect-and-adapt timebox, not a mandatory release date**. A Sprint can produce multiple Increments, and an Increment meeting the Definition of Done can be delivered before the Sprint Review. **Sprint Review is not a release approval gate.** Conversely, a PBI that has not met the DoD cannot be recognized as an Increment merely because a release date arrived.
 
-**Continuous Integration, Continuous Delivery và Continuous Deployment** khác nhau về mục tiêu: tích hợp thường xuyên, duy trì khả năng phát hành theo yêu cầu, và triển khai tự động khi điều kiện đạt. Deployment vào production cũng không nhất thiết là release cho mọi người dùng; feature flag hoặc rollout từng phần có thể tách hai sự kiện, nhưng không được bỏ kiểm tra chất lượng.
+**Continuous Integration, Continuous Delivery, and Continuous Deployment** differ in goal: integrating frequently, maintaining on-demand releasability, and deploying automatically when conditions pass. Deploying to production is not necessarily releasing to all users; feature flags or partial rollouts can decouple the two events, without skipping quality checks.
 
-Đội Agile hiệu quả không chỉ tối đa hóa số commit, số test xanh hay số lần deploy. Đội cần **giao lát cắt nhỏ có chất lượng, nhận phản hồi kỹ thuật sớm, thu thập bằng chứng về giá trị thực, phát hành an toàn và điều chỉnh backlog liên tục**. Đây là cách ba nhịp cùng phục vụ **khả năng thích ứng và giá trị cho người sử dụng**, thay vì biến thành ba bộ lịch tách rời.
+Effective Agile teams do not merely maximize commit counts, green tests, or deployment counts. They **deliver small quality slices, gather early technical feedback, collect real-value evidence, release safely, and continuously adapt the backlog**. This is how the three cadences jointly serve **adaptability and user value**, rather than becoming three disconnected schedules.
 
-## Tài liệu tham khảo
+## References
 
-1. [Ken Schwaber & Jeff Sutherland — The Scrum Guide](https://scrumguides.org/scrum-guide.html), phiên bản tháng 11/2020 — Sprint, Increment, Definition of Done, Sprint Review và khả năng chuyển giao Increment trước khi Sprint kết thúc.
-2. [Manifesto for Agile Software Development](https://agilemanifesto.org/) và [12 Principles](https://agilemanifesto.org/principles.html) — phản hồi sớm, giao phần mềm hoạt động thường xuyên, cộng tác và thích ứng.
-3. [Martin Fowler — Continuous Integration](https://martinfowler.com/articles/continuousIntegration.html) — tích hợp thường xuyên và phản hồi tự động.
-4. [Martin Fowler — Feature Toggles](https://martinfowler.com/articles/feature-toggles.html) — tách triển khai và công bố chức năng, phân loại và quản lý vòng đời flag.
-5. Jez Humble & David Farley, *Continuous Delivery: Reliable Software Releases through Build, Test, and Deployment Automation* (2010) — khả năng phát hành theo yêu cầu với pipeline và kiểm soát đáng tin.
-6. [DORA — DevOps Research and Assessment](https://dora.dev/) — nghiên cứu và hướng dẫn về hiệu quả giao phần mềm, các nhóm chỉ số và cải tiến hệ thống.
-7. [Kanban Guide](https://kanbanguides.org/english/) — WIP, work item age, cycle time, throughput và quản lý dòng công việc.
-8. Kent Beck & Cynthia Andres, *Extreme Programming Explained: Embrace Change*, ấn bản 2 (2004) — các giá trị XP, tích hợp liên tục, kiểm thử và small releases.
-9. Jeff Patton & Peter Economy, *User Story Mapping: Discover the Whole Story, Build the Right Product* (2014) — giao lát cắt giá trị, học về hành trình người dùng và phản hồi để quyết định ưu tiên.
-10. Eric Ries, *The Lean Startup* (2011) — vòng Build–Measure–Learn, giả thuyết và kiểm chứng giá trị bằng thử nghiệm nhỏ.
-11. [Agile Alliance — Continuous Delivery](https://agilealliance.org/glossary/continuous-delivery/) — mô tả khái niệm và mục tiêu phát hành phần mềm đáng tin.
+1. [Ken Schwaber & Jeff Sutherland — The Scrum Guide](https://scrumguides.org/scrum-guide.html), November 2020 edition — Sprint, Increment, Definition of Done, Sprint Review, and delivering Increments before the end of the Sprint.
+2. [Manifesto for Agile Software Development](https://agilemanifesto.org/) and [12 Principles](https://agilemanifesto.org/principles.html) — early feedback, frequent delivery of working software, collaboration, and adaptation.
+3. [Martin Fowler — Continuous Integration](https://martinfowler.com/articles/continuousIntegration.html) — frequent integration and automated feedback.
+4. [Martin Fowler — Feature Toggles](https://martinfowler.com/articles/feature-toggles.html) — decoupling deployment and feature release, toggle classification, and lifecycle management.
+5. Jez Humble & David Farley, *Continuous Delivery: Reliable Software Releases through Build, Test, and Deployment Automation* (2010) — on-demand releasability through reliable pipelines and controls.
+6. [DORA — DevOps Research and Assessment](https://dora.dev/) — research and guidance on software delivery performance, metric groups, and systemic improvement.
+7. [Kanban Guide](https://kanbanguides.org/english/) — WIP, work item age, cycle time, throughput, and workflow management.
+8. Kent Beck & Cynthia Andres, *Extreme Programming Explained: Embrace Change*, 2nd edition (2004) — XP values, continuous integration, testing, and small releases.
+9. Jeff Patton & Peter Economy, *User Story Mapping: Discover the Whole Story, Build the Right Product* (2014) — delivering value slices, learning user journeys, and using feedback to prioritize.
+10. Eric Ries, *The Lean Startup* (2011) — Build–Measure–Learn loop, hypotheses, and validating value through small experiments.
+11. [Agile Alliance — Continuous Delivery](https://agilealliance.org/glossary/continuous-delivery/) — conceptual description and goal of reliable software releases.

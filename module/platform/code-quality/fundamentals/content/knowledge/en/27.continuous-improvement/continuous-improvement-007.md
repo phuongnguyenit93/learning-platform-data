@@ -1,14 +1,14 @@
-# Kiểm tra tác dụng phụ và chi phí bảo trì phát sinh
+# Checking Side Effects and Induced Maintenance Costs
 
-Một thay đổi có thể làm test hiện tại xanh nhưng đồng thời tạo thêm một cuộc gọi mạng, kéo dài thời gian giữ transaction, làm phát sinh retry, tăng số cấu hình phải quản lý hoặc buộc một nhóm khác cập nhật consumer. Những hệ quả này đôi khi không xuất hiện trong diff chính, nhưng lại quyết định hệ thống có còn dễ vận hành và thay đổi sau khi merge hay không.
+A change can turn existing tests green while silently adding a network call, holding database transactions open longer, triggering retries, adding configuration to manage, or forcing another team to update consumers. These consequences sometimes never show up in the main diff, yet determine whether the system remains operable and easy to change after merge.
 
-**Tác dụng phụ (side effect)** là ảnh hưởng của một thao tác vượt ra ngoài việc tính toán và trả về kết quả, chẳng hạn ghi database, gửi message, thay đổi cache, ghi log, tạo file hoặc gọi dịch vụ khác. Tác dụng phụ là một phần bình thường của phần mềm. Điều cần kiểm tra là chúng có đúng với hợp đồng, xảy ra đúng thời điểm, có thể kiểm soát khi lỗi và có tạo ra chi phí bảo trì tương xứng hay không.
+**A side effect** is any effect of an operation beyond computing and returning a value—such as writing to a database, sending messages, mutating caches, logging, writing files, or calling external services. Side effects are normal in software. What needs checking is whether they match contracts, happen in the right order, stay controllable on failure, and incur proportionate maintenance costs.
 
-Bài học thuộc chương **Cải thiện liên tục** của **CODE_QUALITY_FUNDAMENTALS**. Theo mục tiêu module — hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi hay không** — bài này hướng dẫn lập bản đồ tác động của một thay đổi, phát hiện hệ quả ngoài dự kiến, đánh giá chi phí bảo trì mới phát sinh, kiểm chứng trước và sau triển khai, rồi dùng kết quả để cải thiện cách phát triển.
+This lesson belongs to the **Continuous Improvement** chapter of **CODE_QUALITY_FUNDAMENTALS**. Aligned with the module goal—understanding properties that make code **reliable, understandable, and easy to change**—this lesson shows how to map a change's impact, catch unintended consequences, evaluate newly induced maintenance costs, verify before and after deploy, and feed findings back into better engineering practices.
 
-## 1. Tác dụng phụ là gì và vì sao cần kiểm tra?
+## 1. What Are Side Effects and Why Check Them?
 
-Một phép tính thuần nhận đầu vào và trả kết quả mà không thay đổi trạng thái bên ngoài. Ví dụ:
+A pure computation accepts inputs and returns a result without altering external state. For example:
 
 ~~~java
 static long discountVnd(long subtotalVnd) {
@@ -16,116 +16,116 @@ static long discountVnd(long subtotalVnd) {
 }
 ~~~
 
-Với cùng đầu vào, hàm trả cùng kết quả và không ghi dữ liệu, gửi mạng hay thay đổi state dùng chung.
+Given identical inputs, this method returns identical outputs without writing data, touching the network, or mutating shared state.
 
-Một thao tác có tác dụng phụ có thể:
-- Lưu hoặc cập nhật bản ghi.
-- Gửi email, SMS hoặc thông báo push.
-- Phát event lên message broker.
-- Ghi log hoặc audit record.
-- Thay đổi cache, file hoặc trạng thái tiến trình.
-- Gọi API thanh toán, vận chuyển hoặc xác thực.
-- Lấy lock, mở connection hoặc tiêu thụ tài nguyên.
-- Thay đổi quyền, cấu hình hoặc trạng thái của một đối tượng được chia sẻ.
+An operation with side effects may:
+- Insert or update persisted records.
+- Send email, SMS, or push notifications.
+- Publish events to a message broker.
+- Write logs or audit records.
+- Mutate caches, files, or process state.
+- Call payment, shipping, or auth APIs.
+- Acquire locks, open connections, or consume resources.
+- Alter permissions, configuration, or shared object state.
 
-Tác dụng phụ không mặc nhiên xấu. Ứng dụng cần ghi đơn hàng và gửi thông báo để thực hiện nghiệp vụ. Vấn đề xuất hiện khi một thay đổi làm **tác dụng phụ mới không được dự kiến, sai thứ tự, khó phục hồi, khó kiểm thử hoặc không có người chịu trách nhiệm**.
+Side effects are not inherently bad. Applications must save orders and send notices to do business. Trouble starts when a change introduces **unplanned, misordered, hard-to-recover, hard-to-test, or unowned side effects**.
 
-### 1.1. Phân biệt kết quả trực tiếp và hệ quả lan truyền
+### 1.1. Distinguish Direct Results from Propagating Consequences
 
-Một thay đổi thường có nhiều lớp kết quả:
+A change typically spans multiple layers of effect:
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 | --- | --- | --- |
-| **Kết quả trực tiếp** | Hàm hoặc API trả gì? | Trả về mã đơn hàng |
-| **Trạng thái bền vững** | Dữ liệu nào được ghi? | Một bản ghi đơn hàng được commit |
-| **Tác dụng phụ bên ngoài** | Hệ thống khác nhận gì? | Event đơn hàng được phát |
-| **Thời gian và thứ tự** | Việc gì xảy ra trước/sau? | Gửi email sau khi đơn được commit |
-| **Tài nguyên** | Dùng thêm gì? | Một HTTP call và một connection |
-| **Vận hành** | Cần theo dõi và xử lý gì? | Retry, dead-letter queue, cảnh báo |
-| **Bảo trì** | Ai phải thay đổi khi hợp đồng đổi? | Team notification cập nhật consumer |
+| **Direct result** | What does the method or API return? | Returns order ID |
+| **Persistent state** | What data is written? | An order record commits |
+| **External side effects** | What do other systems receive? | Order event published |
+| **Timing and ordering** | What happens before/after what? | Email sent after order commits |
+| **Resources** | What extra resources are consumed? | One HTTP call and one connection |
+| **Operations** | What needs monitoring and handling? | Retries, dead-letter queues, alerts |
+| **Maintenance** | Who must update when contracts shift? | Notification team updates consumers |
 
-Một test chỉ kiểm tra giá trị trả về có thể không phát hiện email được gửi hai lần hoặc event được phát trước khi transaction commit. Vì vậy, cần xem **hành vi quan sát được của toàn luồng**, không chỉ kết quả của một method.
+A test checking only the return value can miss duplicate emails or events published before a transaction commits. Inspect **observable end-to-end flow behavior**, not just one method's return value.
 
-## 2. Các nhóm tác dụng phụ cần xem xét
+## 2. Side-Effect Categories to Review
 
-### 2.1. Thay đổi trạng thái và dữ liệu
+### 2.1. State and Data Mutations
 
-- Insert, update, delete trong database.
-- Cập nhật cache hoặc session.
-- Ghi file, object storage hoặc dữ liệu tạm.
-- Thay đổi trạng thái workflow.
-- Tạo bản ghi audit hoặc lịch sử.
+- Database inserts, updates, deletes.
+- Cache or session updates.
+- File, object-storage, or temp-data writes.
+- Workflow state transitions.
+- Audit or history records created.
 
-Câu hỏi quan trọng: nếu thao tác chạy hai lần, chạy một phần hoặc bị timeout sau khi thành công, trạng thái cuối sẽ ra sao?
+Key question: if the operation runs twice, runs halfway, or times out after succeeding, what is the final state?
 
-### 2.2. Giao tiếp với hệ thống bên ngoài
+### 2.2. External System Interactions
 
-- HTTP/gRPC call.
-- Gửi email, SMS, push notification.
-- Publish message/event.
-- Gọi cổng thanh toán hoặc đối tác.
-- Truy vấn dịch vụ danh tính hoặc cấu hình.
+- HTTP/gRPC calls.
+- Sending email, SMS, push notifications.
+- Publishing messages/events.
+- Calling payment gateways or partners.
+- Querying identity or config services.
 
-Cần xem timeout, retry, rate limit, xác thực, dữ liệu gửi đi, hợp đồng phiên bản và cách xử lý khi hệ thống ngoài không sẵn sàng.
+Check timeouts, retries, rate limits, authentication, outbound payload, versioning contracts, and unavailability handling.
 
-### 2.3. Thời gian và thứ tự
+### 2.3. Timing and Ordering
 
-Một thay đổi có thể giữ nguyên số thao tác nhưng đổi thời điểm:
-- Gửi event trước hay sau commit.
-- Ghi log trước hay sau khi xác thực.
-- Xóa cache trước hay sau khi cập nhật dữ liệu.
-- Mở transaction trước hay sau lời gọi mạng.
-- Chạy đồng bộ hay chuyển sang background worker.
+A change can keep the exact same operations while shifting when they happen:
+- Publishing events before vs. after commit.
+- Logging before vs. after validation.
+- Invalidating cache before vs. after data updates.
+- Opening transactions before vs. after network calls.
+- Running synchronously vs. moving to background workers.
 
-Thứ tự có thể là một phần của hợp đồng. Ví dụ, gửi email trước khi lưu đơn có thể thông báo một giao dịch chưa tồn tại; gửi sau commit nhưng thất bại có thể để đơn đã tạo mà không có email.
+Ordering can be part of the contract. Sending confirmation email before saving the order may announce a nonexistent transaction; sending after commit without recovery leaves an order created without confirmation.
 
-### 2.4. Tài nguyên và tải
+### 2.4. Resources and Load
 
-- Số lượng truy vấn database.
-- Số lần gọi API bên ngoài.
-- Thread, connection, lock và file handle.
-- Bộ nhớ cache, kích thước queue và số message tồn đọng.
-- CPU, thời gian serialize và kích thước payload.
-- Thời gian giữ transaction hoặc lock.
+- Database query counts.
+- External API call counts.
+- Threads, connections, locks, and file handles.
+- Cache memory, queue depth, and message backlogs.
+- CPU, serialization time, and payload size.
+- Transaction or lock hold duration.
 
-Một thay đổi nhỏ trong code có thể nhân số lần gọi theo số phần tử, số tenant hoặc số request. Cần xem quy mô đầu vào và cách tải tăng theo thời gian.
+A small code edit can multiply calls by item count, tenant count, or request volume. Consider input scale and load growth over time.
 
-### 2.5. Quan sát và dữ liệu nhạy cảm
+### 2.5. Observability and Sensitive Data
 
-Thêm log hoặc tracing cũng là thay đổi hành vi vận hành:
-- Log có chứa token, email, địa chỉ hoặc thông tin thanh toán không?
-- Số lượng log có tăng mạnh không?
-- Correlation ID có được truyền qua async boundary không?
-- Metric label có tạo cardinality quá cao không?
-- Dữ liệu audit có đáp ứng yêu cầu truy vết và lưu giữ không?
+Adding logs or tracing also changes operational behavior:
+- Do logs expose tokens, emails, addresses, or payment details?
+- Does log volume jump sharply?
+- Does correlation ID propagate across async boundaries?
+- Do metric labels create high cardinality?
+- Do audit records meet traceability and retention requirements?
 
-“Thêm log để dễ debug” vẫn cần đánh giá quyền truy cập, chi phí lưu trữ và chính sách dữ liệu.
+"Add logs for easier debugging" still needs access-control, storage-cost, and data-policy review.
 
-## 3. Tác dụng phụ dự kiến và ngoài dự kiến
+## 3. Intended vs. Unintended Side Effects
 
-Không phải hệ quả mới nào cũng là bug. Một feature có thể cần gửi email hoặc tạo event. Điều cần phân biệt là **tác dụng phụ được yêu cầu và thiết kế** với **hệ quả phát sinh ngoài hợp đồng**.
+Not every new consequence is a bug. A feature may require sending an email or emitting an event. Distinguish **intended, designed side effects** from **off-contract consequences**.
 
-| Tác dụng phụ | Được dự kiến khi | Dấu hiệu cần điều tra |
+| Side effect | Intended when | Signals needing investigation |
 | --- | --- | --- |
-| Ghi thêm audit record | Có yêu cầu audit, schema và retention rõ | Ghi thiếu, ghi trùng hoặc chứa dữ liệu nhạy cảm |
-| Gửi email xác nhận | Email là một phần luồng nghiệp vụ | Gửi trước commit, gửi hai lần hoặc không retry được |
-| Thêm cache | Có mục tiêu giảm tải và chính sách freshness | Dữ liệu cũ, key sai tenant, cache không giới hạn |
-| Phát event | Consumer cần phản ứng với thay đổi | Event sai phiên bản, sai thứ tự hoặc phát dù transaction rollback |
-| Thêm log | Có câu hỏi vận hành cụ thể cần trả lời | Lộ bí mật, log quá nhiều hoặc khó liên kết request |
-| Chuyển xử lý sang async | Có yêu cầu tách thời gian xử lý | Mất lỗi, mất context hoặc job tồn đọng không được giám sát |
+| Extra audit records | Clear audit requirement, schema, and retention | Missing, duplicated, or containing sensitive data |
+| Confirmation emails | Email is part of business flow | Sent pre-commit, sent twice, or non-retryable |
+| Added cache | Clear load-reduction goal and freshness policy | Stale reads, wrong-tenant keys, unbounded memory |
+| Published events | Consumers need to react to changes | Wrong version, wrong order, or emitted on rollback |
+| Added logs | Concrete operational question to answer | Leaked secrets, log flooding, untraceable requests |
+| Moved work async | Clear requirement to decouple request latency | Dropped errors, lost context, unmonitored backlog |
 
-Một nhận xét hữu ích nên nói rõ:
-- Điều gì đã thay đổi.
-- Hợp đồng nào cho phép hoặc yêu cầu thay đổi đó.
-- Hệ quả nào là chủ ý.
-- Hệ quả nào chưa được đánh giá.
-- Bằng chứng nào xác nhận hành vi đúng.
+A useful review note clarifies:
+- What changed.
+- Which contract permits or requires it.
+- Which consequences are intentional.
+- Which consequences remain unverified.
+- What evidence confirms proper behavior.
 
-## 4. Lập bản đồ tác động trước khi sửa
+## 4. Mapping Impact Before Making Changes
 
-Trước khi đánh giá side effect, cần hiểu luồng thay đổi đi qua những thành phần nào.
+Before evaluating side effects, map which components a change touches.
 
-Một bản đồ tác động đơn giản:
+A simple impact map:
 
 ~~~mermaid
 flowchart TD
@@ -140,52 +140,52 @@ flowchart TD
     H --> J[Analytics consumer]
 ~~~
 
-Sơ đồ này chỉ minh họa một kiến trúc có outbox. Khi phân tích hệ thống thật, phải dùng luồng và thành phần đã xác minh; không suy ra có outbox hoặc consumer nào chỉ từ tên class.
+This diagram illustrates an outbox architecture. When analyzing real systems, map only verified flows and components; never infer an outbox or consumer solely from class names.
 
-### 4.1. Lần theo dữ liệu từ đầu vào tới tác dụng phụ
+### 4.1. Trace Data from Input to Side Effects
 
-Với mỗi giá trị quan trọng, hỏi:
-1. Ai tạo giá trị?
-2. Nó có được xác thực và chuẩn hóa không?
-3. Có chứa dữ liệu nhạy cảm không?
-4. Nó đi qua những module nào?
-5. Nó được lưu hoặc gửi ở đâu?
-6. Có bị biến đổi hoặc serialize không?
-7. Ai tiêu thụ và dựa vào hợp đồng nào?
+For every key value, ask:
+1. Who creates the value?
+2. Is it validated and normalized?
+3. Does it contain sensitive data?
+4. Which modules does it traverse?
+5. Where is it persisted or transmitted?
+6. Is it transformed or serialized?
+7. Who consumes it and under what contract?
 
-Ví dụ, tenant ID lấy từ authentication context có ý nghĩa khác với tenant ID do client gửi trong request body. Nếu một thay đổi chuyển nguồn dữ liệu mà không kiểm tra quyền, tác dụng phụ có thể là truy cập hoặc ghi dữ liệu sai tenant.
+For instance, tenant ID from authentication context means something very different from tenant ID passed in a request body. Switching data sources without authorization checks can cause side effects reading or writing the wrong tenant's data.
 
-### 4.2. Xác định chiều phụ thuộc và owner
+### 4.2. Identify Dependency Direction and Owners
 
-Ghi lại:
-- Thành phần gọi.
-- Thành phần được gọi.
-- Hợp đồng dữ liệu.
-- Người sở hữu từng module hoặc dịch vụ.
-- Ranh giới transaction.
-- Điểm retry và timeout.
-- Nơi quan sát lỗi.
+Record:
+- Caller component.
+- Callee component.
+- Data contract.
+- Owners of each module or service.
+- Transaction boundaries.
+- Retry and timeout points.
+- Where errors are observed.
 
-Nếu không biết owner của consumer, một thay đổi event có thể bị merge mà không ai kiểm tra tương thích. Đây là chi phí phối hợp phát sinh cần được tính vào kế hoạch.
+If consumer owners are unknown, an event change may merge without compatibility verification. That coordination overhead is an induced cost to include in planning.
 
-### 4.3. Phân biệt đường đồng bộ và bất đồng bộ
+### 4.3. Separate Synchronous and Asynchronous Paths
 
-**Đồng bộ:** caller chờ kết quả. Lỗi có thể truyền ngược về caller và làm tăng latency.
+**Synchronous:** the caller waits for the result. Failures propagate back to the caller and raise latency.
 
-**Bất đồng bộ:** caller thường không chờ consumer hoàn thành. Lỗi có thể xuất hiện muộn hơn, queue có thể tồn đọng và cần cơ chế quan sát riêng.
+**Asynchronous:** the caller typically does not wait for consumers to finish. Errors surface later, queues can back up, and dedicated observability is required.
 
-Chuyển một thao tác từ đồng bộ sang bất đồng bộ không chỉ là thay API. Nó thay đổi:
-- Thời điểm caller biết thành công/thất bại.
-- Cách truyền context và danh tính.
-- Cách retry và chống trùng.
-- Cách kiểm thử và debug.
-- Trách nhiệm vận hành queue và worker.
+Moving work from sync to async is more than an API swap. It changes:
+- When callers learn success or failure.
+- How context and identity propagate.
+- Retry and deduplication strategies.
+- Testing and debugging workflows.
+- Operational ownership of queues and workers.
 
-## 5. Ví dụ xuyên suốt: thêm email xác nhận sau khi tạo đơn
+## 5. End-to-End Example: Adding Order Confirmation Email
 
-Giả sử trước thay đổi, hệ thống tạo đơn và lưu vào database. Yêu cầu mới là gửi email xác nhận sau khi đặt hàng.
+Suppose the system currently creates and saves orders in the database. A new requirement asks to send a confirmation email after order placement.
 
-### 5.1. Luồng ban đầu
+### 5.1. Initial Flow
 
 ~~~java
 record Order(String id, String customerEmail, long amountVnd) {}
@@ -207,9 +207,9 @@ final class OrderService {
 }
 ~~~
 
-Hành vi hiện tại: lưu đơn và trả kết quả theo hợp đồng repository. Ví dụ này không mô tả đầy đủ transaction hoặc validation của một hệ thống thật.
+Current behavior: persists the order and returns it per repository contract. This snippet omits full real-world validation and transaction setup.
 
-### 5.2. Thay đổi đơn giản nhưng tạo hệ quả mới
+### 5.2. A Simple Change Creating New Consequences
 
 ~~~java
 interface ConfirmationSender {
@@ -235,56 +235,56 @@ final class OrderService {
 }
 ~~~
 
-Diff chỉ thêm một dependency và một lời gọi. Nhưng tác động đã thay đổi:
+The diff adds only one dependency and one call. Yet impact shifted substantially:
 
-- Mỗi lần đặt hàng có thêm một lời gọi mạng hoặc dịch vụ gửi email.
-- Latency của API phụ thuộc vào dịch vụ email nếu gửi đồng bộ.
-- Email có thể thất bại sau khi đơn đã được lưu.
-- Caller có thể nhận lỗi dù đơn đã tồn tại.
-- Retry request có thể tạo đơn hoặc gửi email trùng.
-- Test cần kiểm tra tương tác với sender.
-- Môi trường local/CI cần fake hoặc cấu hình sender.
-- Vận hành cần theo dõi lỗi, quota, timeout và backlog nếu chuyển async.
+- Every order now triggers a network or email-service call.
+- API latency depends on the email provider if sent synchronously.
+- Email sending can fail after the order is already persisted.
+- Callers may receive errors even though the order exists.
+- Retrying the request can create duplicate orders or duplicate emails.
+- Tests must verify interactions with the sender.
+- Local/CI environments need fakes or sender config.
+- Operations must monitor failures, quotas, timeouts, and backlogs if moved async.
 
-Một thay đổi có vẻ nhỏ đã tạo ra nhiều chi phí bảo trì mới. Không có nghĩa không nên thêm email; nghĩa là phải quyết định **hợp đồng thành công và phục hồi** trước khi triển khai.
+A seemingly small diff created significant maintenance costs. That does not mean skip emails; it means **agree on success and recovery contracts** before shipping.
 
-## 6. Phân tích các tình huống lỗi của tác dụng phụ
+## 6. Analyzing Failure Modes of Side Effects
 
-Với luồng lưu đơn rồi gửi email đồng bộ, hãy xem:
+For saving an order then sending email synchronously, examine:
 
-| Tình huống | Trạng thái có thể xảy ra | Câu hỏi cần quyết định |
+| Scenario | Possible resulting state | Decision needed |
 | --- | --- | --- |
-| Lưu đơn thất bại | Không có đơn; email chưa được gọi | Caller nhận lỗi gì? |
-| Lưu thành công, gửi email thành công | Có đơn và email đã gửi | Đây có phải hành vi mong muốn? |
-| Lưu thành công, gửi email thất bại | Có đơn nhưng caller có thể nhận lỗi | Có retry email riêng hay retry toàn bộ request? |
-| Gửi email thành công, response bị mất | Đơn và email đã tồn tại; caller không biết kết quả | Retry có tạo bản ghi/email trùng? |
-| Sender timeout nhưng thực tế đã nhận yêu cầu | Kết quả gửi không xác định | Có idempotency key hoặc trạng thái tra cứu không? |
-| Gửi email trước khi transaction commit | Email có thể thông báo đơn sẽ rollback | Làm sao bảo đảm thứ tự? |
+| Order save fails | No order; sender never called | What error does caller receive? |
+| Save succeeds, email succeeds | Order saved and email sent | Expected happy path? |
+| Save succeeds, email fails | Order exists yet caller may get an error | Retry email separately or retry whole request? |
+| Email succeeds, response lost | Order and email exist; caller sees failure | Will retry duplicate order or email? |
+| Sender times out after accepting | Send outcome indeterminate | Is there an idempotency key or status lookup? |
+| Email sent before DB commit | Email could announce an order that rolls back | How is ordering guaranteed? |
 
-Đây là lý do cần kiểm tra cả **thành công một phần**. Một luồng có nhiều hệ thống không tự động trở thành một giao dịch nguyên tử.
+This is why **partial success** must be tested. Spanning multiple systems does not automatically give you an atomic transaction.
 
-### 6.1. Không giữ transaction mở trong lúc gọi mạng nếu không cần
+### 6.1. Do Not Hold Transactions Open Across Network Calls Unnecessarily
 
-Nếu database transaction mở rồi gọi email provider, transaction có thể giữ connection và lock trong suốt thời gian chờ mạng. Khi provider chậm, tài nguyên DB bị giữ lâu hơn, tăng contention và làm các request khác chờ.
+If a database transaction opens and then calls an email provider, the transaction holds connections and locks throughout network wait. When the provider slows down, DB resources stay tied up longer, raising contention and blocking other requests.
 
-Có trường hợp cần phối hợp chặt giữa dữ liệu và tác dụng phụ, nhưng HTTP call không thể tự tham gia transaction ACID của database theo cách thông thường. Cần thiết kế ranh giới rõ thay vì giả định mọi thao tác cùng rollback.
+Some cases require tight coordination between data and side effects, yet standard HTTP calls cannot participate in database ACID transactions. Design explicit boundaries instead of assuming everything rolls back together.
 
-## 7. Chọn chiến lược phù hợp cho side effect
+## 7. Choosing an Appropriate Strategy for Side Effects
 
-Không có một cách duy nhất đúng cho mọi hệ thống. Cần chọn theo yêu cầu về thời gian phản hồi, độ tin cậy, khả năng chấp nhận gửi trễ và chi phí vận hành.
+No single pattern fits all systems. Choose based on response-time needs, reliability, tolerance for delayed delivery, and operational cost.
 
-| Chiến lược | Khi phù hợp | Chi phí/rủi ro |
+| Strategy | When suitable | Cost / risk |
 | --- | --- | --- |
-| **Gửi đồng bộ** | Kết quả gửi là một phần của phản hồi và có hợp đồng rõ | Latency, lỗi bên ngoài truyền về caller, retry phức tạp |
-| **Gửi sau commit** | Cần tránh thông báo dữ liệu chưa commit | Có thể mất sự kiện nếu process dừng giữa commit và publish |
-| **Transactional outbox** | Cần ghi dữ liệu và sự kiện bền vững trong cùng transaction DB | Thêm bảng, publisher, retry, cleanup và monitoring |
-| **Message queue** | Cần tách tải và xử lý bất đồng bộ | Queue, consumer, duplicate delivery, ordering và vận hành |
-| **Job nền có lịch** | Có thể xử lý theo batch hoặc thời điểm định kỳ | Độ trễ, scheduling, idempotency và quan sát job |
-| **Best effort** | Tác dụng phụ có thể mất mà không vi phạm nghiệp vụ | Cần nói rõ điều gì có thể mất và không tạo kỳ vọng sai |
+| **Send synchronously** | Send outcome is part of response under clear contract | Latency, external errors leak to caller, tricky retries |
+| **Send after commit** | Must avoid announcing uncommitted data | Events can be lost if process crashes between commit and publish |
+| **Transactional outbox** | Need durable data and event writes in one DB transaction | Extra table, publisher, retries, cleanup, monitoring |
+| **Message queue** | Need load decoupling and async processing | Queues, consumers, duplicates, ordering, ops overhead |
+| **Scheduled background job** | Batch or periodic processing acceptable | Delay, scheduling, idempotency, job observability |
+| **Best effort** | Side effect may be lost without breaking business rules | Must state what can drop and avoid false promises |
 
-### 7.1. Transactional outbox giải quyết vấn đề nào?
+### 7.1. What Does Transactional Outbox Solve?
 
-Nếu đơn hàng và một bản ghi outbox được ghi trong **cùng transaction database**, khi transaction commit thì cả hai cùng tồn tại; nếu rollback thì cả hai cùng rollback. Một worker riêng đọc outbox và phát event/email request sau đó.
+If the order and an outbox row are written inside the **same database transaction**, committing saves both and rolling back discards both. A separate worker reads the outbox and dispatches events/emails afterward.
 
 ~~~mermaid
 flowchart TD
@@ -298,9 +298,9 @@ flowchart TD
     H --> I[Mark event delivered]
 ~~~
 
-Outbox giúp tránh khoảng trống giữa “đã commit đơn” và “process dừng trước khi phát event”. Nhưng nó **không tự bảo đảm exactly-once delivery** tới hệ thống ngoài. Publisher có thể gửi thành công rồi chết trước khi đánh dấu delivered; lần sau gửi lại. Consumer hoặc provider vẫn cần idempotency phù hợp.
+Outbox closes the gap between "order committed" and "process crashed before publishing." Yet it **does not guarantee exactly-once delivery** to external systems. A publisher can send successfully and crash before marking delivered, triggering a resend next run. Consumers or providers still need appropriate idempotency.
 
-### 7.2. Ví dụ Java về ghi outbox cùng transaction
+### 7.2. Java Example Writing Outbox in the Same Transaction
 
 ~~~java
 record OrderPlaced(String eventId, String orderId) {}
@@ -318,7 +318,7 @@ final class OrderService {
         this.outbox = outbox;
     }
 
-    // Giả định hai repository tham gia cùng một transaction DB.
+    // Assumes both repositories participate in the same DB transaction.
     Order place(Order order) {
         Order saved = orders.save(order);
         outbox.append(new OrderPlaced(
@@ -328,617 +328,617 @@ final class OrderService {
 }
 ~~~
 
-Comment trong ví dụ là điều kiện quan trọng: nếu hai repository không tham gia cùng transaction hoặc dùng hai database khác nhau, tính nguyên tử không được bảo đảm. Trong ứng dụng thực, annotation transaction, transaction manager và connection binding phụ thuộc framework.
+The comment is critical: if the repositories do not share one transaction or hit different databases, atomicity fails. In real apps, transaction annotations, managers, and connection binding depend on the framework.
 
-### 7.3. Kiểm thử đúng ranh giới
+### 7.3. Testing at the Right Boundary
 
-Unit test có thể xác nhận service yêu cầu ghi order và thêm outbox event với ID phù hợp. Nhưng để xác nhận **cùng transaction**, cần integration test với database và transaction manager thật hoặc môi trường tương đương.
+Unit tests can verify the service requests saving the order and appending an outbox event with the expected ID. Yet verifying **same-transaction semantics** requires integration tests against a real database and transaction manager or equivalent environment.
 
-Các kiểm tra hữu ích:
-- Khi transaction commit, cả order và outbox record đều tồn tại.
-- Khi transaction rollback, cả hai đều không tồn tại.
-- Publisher gửi event pending và chỉ đánh dấu sau kết quả phù hợp.
-- Nếu gửi thành công nhưng worker dừng trước khi đánh dấu, lần gửi lại không tạo tác động nghiệp vụ trùng ở consumer.
-- Outbox record lỗi lâu ngày được quan sát và xử lý.
+Useful checks:
+- On commit, both order and outbox row exist.
+- On rollback, neither exists.
+- Publisher sends pending events and marks delivered only after valid confirmation.
+- If delivery succeeds yet worker crashes before marking, resending does not duplicate business impact at the consumer.
+- Stuck/failing outbox rows are observed and handled.
 
-## 8. Kiểm tra tính idempotent và retry
+## 8. Verifying Idempotency and Retries
 
-**Idempotent** là thao tác có thể được thực hiện lặp lại với cùng một khóa/ý nghĩa mà không tạo thêm tác động nghiệp vụ ngoài dự kiến.
+**Idempotent** means an operation can run repeatedly with the same key/intent without creating unintended extra business effects.
 
-Retry cần xem xét:
-- Lỗi có thực sự transient không?
-- Lần đầu có thể đã thành công dù caller timeout không?
-- Có khóa idempotency ổn định không?
-- Retry có deadline, backoff và giới hạn không?
-- Có phân biệt lỗi không thể retry với lỗi tạm thời?
-- Ai theo dõi message/job thất bại kéo dài?
+Retries require checking:
+- Is the failure genuinely transient?
+- Could the first attempt have succeeded despite caller timeout?
+- Is there a stable idempotency key?
+- Do retries have deadlines, backoff, and attempt limits?
+- Are non-retryable failures separated from transient ones?
+- Who monitors persistently failing messages/jobs?
 
-Ví dụ, nếu mỗi lần retry tạo một event ID ngẫu nhiên mới, consumer có thể không nhận ra đó là cùng một yêu cầu. Nếu dùng khóa ổn định theo order ID và loại event, consumer có thể kiểm soát trùng lặp trong phạm vi hợp đồng.
+For example, generating a fresh random event ID on every retry prevents consumers from recognizing duplicates. Using a stable key derived from order ID and event type lets consumers deduplicate within contract rules.
 
-**Không retry mù quáng** một thao tác trừ tiền, tạo đơn hoặc gửi thông báo mà chưa hiểu trạng thái lần trước.
+**Never blindly retry** operations that charge cards, create orders, or send notices without understanding prior state.
 
-## 9. Chi phí bảo trì phát sinh gồm những gì?
+## 9. What Do Induced Maintenance Costs Include?
 
-Một thay đổi có thể không làm chức năng sai ngay nhưng tạo thêm chi phí trong các lần sửa tiếp theo.
+A change can keep features working today while adding cost to every future edit.
 
-| Loại chi phí | Biểu hiện |
+| Cost category | Manifestation |
 | --- | --- |
-| **Cognitive cost** | Người bảo trì phải hiểu thêm nhiều trạng thái và đường đi |
-| **Coupling cost** | Thay đổi một module buộc sửa hoặc phối hợp nhiều consumer |
-| **Testing cost** | Test cần thêm mock, container, fixture hoặc môi trường |
-| **Operational cost** | Cần dashboard, alert, retry, queue và runbook |
-| **Resource cost** | Tăng DB connection, network call, storage, CPU hoặc memory |
-| **Compatibility cost** | Phải duy trì nhiều phiên bản API/event/schema |
-| **Data lifecycle cost** | Cần retention, cleanup, migration và xử lý dữ liệu cũ |
-| **Security/privacy cost** | Thêm nơi lưu, truyền hoặc log dữ liệu nhạy cảm |
-| **Ownership cost** | Cần owner mới hoặc phối hợp với team khác |
-| **Change coordination cost** | PR phải chờ consumer, release window hoặc phê duyệt |
+| **Cognitive cost** | Maintainers must track more states and code paths |
+| **Coupling cost** | Changing one module requires editing or coordinating many consumers |
+| **Testing cost** | Tests need more mocks, containers, fixtures, or environments |
+| **Operational cost** | Needs dashboards, alerts, retries, queues, and runbooks |
+| **Resource cost** | Extra DB connections, network calls, storage, CPU, or memory |
+| **Compatibility cost** | Must support multiple API/event/schema versions |
+| **Data lifecycle cost** | Needs retention, cleanup, migrations, and legacy-data handling |
+| **Security/privacy cost** | More places storing, transmitting, or logging sensitive data |
+| **Ownership cost** | Needs new owners or cross-team coordination |
+| **Change coordination cost** | PRs wait on consumers, release windows, or approvals |
 
-Chi phí không nhất thiết xuất hiện ngay trong sprint hiện tại. Một event mới có thể yêu cầu consumer duy trì nhiều năm; một cache mới có thể cần chính sách invalidation ở mọi luồng cập nhật; một dependency mới có thể phải theo dõi CVE và nâng phiên bản.
+Costs need not surface in the current sprint. A new event may commit consumers for years; a new cache may need invalidation across every write path; a new dependency brings CVE monitoring and upgrades.
 
-### 9.1. Chi phí trực tiếp và chi phí ẩn
+### 9.1. Direct vs. Hidden Costs
 
-**Trực tiếp:** thêm một service, một bảng, một job, một config, một test suite.
+**Direct:** adding a service, table, job, config, or test suite.
 
-**Ẩn:** người mới cần hiểu thêm một vòng đời; lỗi xảy ra ở thời điểm khác; phải đối chiếu hai nguồn dữ liệu; cần thêm quyền truy cập; phải giữ tương thích cho client cũ.
+**Hidden:** newcomers must learn another lifecycle; failures occur asynchronously later; two data stores need reconciliation; extra permissions are needed; older clients need backward compatibility.
 
-Một kế hoạch đánh giá tác động chỉ liệt kê file thay đổi sẽ bỏ sót phần lớn chi phí ẩn.
+An impact review listing only modified files misses most hidden costs.
 
-### 9.2. Chi phí vận hành kéo dài
+### 9.2. Long-Term Operational Costs
 
-Khi thêm một queue, nhóm phải trả lời:
-- Ai theo dõi độ sâu queue?
-- Mức backlog nào cần cảnh báo?
-- Message poison được xử lý ra sao?
-- Có dead-letter queue không?
-- Cách replay message có an toàn không?
-- Ai chịu trách nhiệm khi consumer dừng?
-- Có giới hạn lưu trữ và cleanup không?
+Adding a queue obligates the team to answer:
+- Who watches queue depth?
+- What backlog level triggers alerts?
+- How are poison messages handled?
+- Is there a dead-letter queue?
+- Is replaying messages safe?
+- Who is accountable if consumers stall?
+- Are storage limits and cleanup configured?
 
-Nếu không có owner và runbook, “chuyển sang async để nhanh hơn” có thể chỉ chuyển độ phức tạp từ request path sang vận hành.
+Without owners and runbooks, "make it async to be faster" merely shifts complexity from the request path into operations.
 
-## 10. Kiểm tra thay đổi bằng ma trận tác động
+## 10. Reviewing Changes with an Impact Matrix
 
-Trước khi merge, có thể lập bảng:
+Before merge, build a table:
 
-| Khía cạnh | Trước thay đổi | Sau thay đổi | Bằng chứng cần có |
+| Aspect | Before change | After change | Evidence needed |
 | --- | --- | --- | --- |
-| Kết quả nghiệp vụ | Chỉ tạo đơn | Tạo đơn và yêu cầu gửi xác nhận | Unit/contract tests |
-| Database | Ghi order | Ghi order và outbox nếu chọn kiến trúc đó | Integration/transaction test |
-| External call | Không có email | Có publisher/worker gửi email | Contract test, failure test |
-| Latency | Không chờ email | Request không chờ worker nếu async | Benchmark/tracing |
-| Retry | Retry request theo hợp đồng cũ | Retry publisher có idempotency | Duplicate/failure test |
-| Monitoring | Theo dõi checkout | Thêm backlog và delivery failure | Dashboard/alert |
-| Privacy | Email trong dữ liệu order | Email có thể xuất hiện trong event/log | Data classification và log review |
-| Ownership | Checkout team | Có thể cần notification/platform owner | Owner xác nhận |
+| Business outcome | Creates order only | Creates order and requests confirmation | Unit/contract tests |
+| Database | Writes order | Writes order and outbox (if chosen) | Integration/transaction test |
+| External calls | No email | Publisher/worker sends email | Contract test, failure test |
+| Latency | No email wait | Request skips worker wait if async | Benchmark/tracing |
+| Retries | Request retry per old contract | Publisher retries with idempotency | Duplicate/failure test |
+| Monitoring | Checkout metrics | Add backlog and delivery failures | Dashboard/alert |
+| Privacy | Email in order record | Email may enter events/logs | Data classification and log review |
+| Ownership | Checkout team | May need notification/platform owner | Owner sign-off |
 
-Ma trận này không phải biểu mẫu bắt buộc cho mọi thay đổi nhỏ. Dùng khi thay đổi có side effect, dependency hoặc chi phí vận hành đáng kể.
+This matrix is not mandatory paperwork for trivial edits. Use it when changes add side effects, dependencies, or significant operational overhead.
 
-### 10.1. Phân loại mức độ tác động
+### 10.1. Classifying Impact Levels
 
-Có thể đánh dấu:
-- **Không đổi:** có bằng chứng hành vi và cấu trúc liên quan giữ nguyên.
-- **Đã dự kiến:** thay đổi là mục tiêu của yêu cầu và có test/owner.
-- **Cần xác minh:** chưa rõ consumer, thứ tự hoặc hợp đồng.
-- **Ngoài phạm vi:** phát hiện thêm việc cần issue hoặc quyết định riêng.
+Mark items as:
+- **Unchanged:** evidence confirms behavior and structure remain intact.
+- **Intended:** change matches requirements with tests and owners.
+- **Needs verification:** consumers, ordering, or contracts remain unclear.
+- **Out of scope:** uncovered follow-up requiring a separate issue or decision.
 
-Không nên đánh dấu “không đổi” chỉ vì file đó không xuất hiện trong diff. Một thay đổi interface có thể ảnh hưởng consumer không được sửa trực tiếp.
+Do not mark "unchanged" just because a file is absent from the diff. An interface change can break consumers untouched in the PR.
 
-## 11. Kiểm tra chi phí trước và sau thay đổi
+## 11. Checking Costs Before and After Changes
 
-Cần có baseline trước khi tuyên bố thay đổi đã giảm chi phí.
+Establish a baseline before claiming a change lowered costs.
 
-Ví dụ:
-- Thời gian unit test policy trước/sau.
-- Số lần gọi HTTP hoặc DB trong một request.
-- p50/p95/p99 latency theo workload đại diện.
-- Số connection đồng thời và thời gian giữ connection.
-- Queue depth, retry count và age của message cũ nhất.
-- Tỷ lệ gửi trùng hoặc xử lý trùng.
-- Thời gian review và số module phải thay đổi.
-- Số cảnh báo hoặc sự cố liên quan trong cửa sổ theo dõi.
+Examples:
+- Policy unit-test runtime before/after.
+- HTTP or DB calls per request.
+- p50/p95/p99 latency on representative workloads.
+- Concurrent connections and connection hold times.
+- Queue depth, retry count, and oldest message age.
+- Duplicate send or duplicate processing rate.
+- Review turnaround and count of touched modules.
+- Related alerts or incidents over the watch window.
 
-### 11.1. Đo cùng điều kiện
+### 11.1. Measure Under Matching Conditions
 
-So sánh trước/sau cần:
-- Cùng loại workload hoặc dữ liệu tương đương.
-- Cùng cấu hình môi trường.
-- Cùng cách thu thập metric.
-- Ghi rõ phiên bản code và dependency.
-- Tách ảnh hưởng của thay đổi khác.
-- Nêu giới hạn nếu mẫu nhỏ hoặc biến động lớn.
+Before/after checks require:
+- Matching workloads or equivalent datasets.
+- Identical environment configurations.
+- Consistent metric collection rules.
+- Explicit code and dependency versions.
+- Isolation from concurrent changes.
+- Explicit limits if samples are small or noisy.
 
-Không so sánh test trên máy local trước thay đổi với CI runner sau thay đổi rồi kết luận thời gian giảm/tăng là do code.
+Never compare pre-change local machine tests against post-change CI runners and blame or credit code for the delta.
 
-### 11.2. Không tối ưu một metric bằng cách chuyển chi phí nơi khác
+### 11.2. Do Not Optimize One Metric by Shifting Cost Elsewhere
 
-Ví dụ, chuyển gửi email sang async làm API latency giảm nhưng queue tăng và thời gian email tới người dùng dài hơn. Cần đánh giá cả:
+For instance, moving email sending async lowers API latency while growing queues and delaying email arrival for users. Evaluate together:
 - Request latency.
 - Delivery latency.
 - Failure rate.
-- Backlog và retry.
-- Chi phí vận hành.
+- Backlog and retries.
+- Operational cost.
 
-Một metric tốt lên không có nghĩa toàn hệ thống tốt lên.
+One green metric does not mean the whole system improved.
 
-## 12. Kiểm thử tác dụng phụ theo cấp phù hợp
+## 12. Testing Side Effects at Appropriate Levels
 
-| Loại kiểm tra | Điều cần xác minh |
+| Test type | What to verify |
 | --- | --- |
-| **Unit test** | Logic quyết định side effect nào cần xảy ra, với dữ liệu nào |
-| **Interaction test** | Gọi dependency đúng số lần và đúng tham số khi tương tác là hợp đồng |
-| **Integration test** | Transaction, persistence, adapter và serialization hoạt động đúng |
-| **Contract test** | Provider và consumer hiểu cùng schema/semantics |
-| **Failure-path test** | Timeout, exception, rollback và retry tạo trạng thái đúng |
-| **Concurrency test** | Nhiều request/message không làm trùng hoặc ghi đè state |
-| **Performance/load test** | Tải, latency và tài nguyên trong workload đại diện |
-| **Operational smoke test** | Health, log, metric, alert và worker hoạt động sau deploy |
+| **Unit test** | Logic deciding which side effects occur with what data |
+| **Interaction test** | Dependency called right number of times with right arguments when interaction is the contract |
+| **Integration test** | Transactions, persistence, adapters, and serialization work properly |
+| **Contract test** | Provider and consumer share schema/semantics |
+| **Failure-path test** | Timeouts, exceptions, rollbacks, and retries leave valid state |
+| **Concurrency test** | Concurrent requests/messages avoid duplicates or lost updates |
+| **Performance/load test** | Load, latency, and resources hold under representative traffic |
+| **Operational smoke test** | Health, logs, metrics, alerts, and workers function post-deploy |
 
-Không phải mọi thay đổi đều cần tất cả các loại test. Chọn theo đường tác động và hậu quả nếu sai.
+Not every change needs every test type. Choose based on impact paths and failure severity.
 
-### 12.1. Test tương tác không thay test kết quả
+### 12.1. Interaction Tests Do Not Replace Outcome Tests
 
-Một test xác nhận notifier được gọi một lần không chứng minh email thực sự được gửi đúng, cũng không chứng minh transaction đã commit. Cần phân biệt:
-- Service có yêu cầu gửi không?
-- Adapter có gửi đúng request không?
-- Provider có chấp nhận không?
-- Người nhận có nhận được không?
-- Retry có thể gửi trùng không?
+Verifying `notifier` was called once proves neither that the email actually delivered correctly nor that the transaction committed. Separate:
+- Did the service request sending?
+- Did the adapter issue the right request?
+- Did the provider accept it?
+- Did the recipient receive it?
+- Could retries send duplicates?
 
-Mỗi câu hỏi thuộc một lớp bằng chứng khác nhau.
+Each question belongs to a distinct evidence layer.
 
-### 12.2. Test thất bại một phần
+### 12.2. Partial-Failure Tests
 
-Các kịch bản quan trọng:
-- Database thành công, provider thất bại.
-- Provider thành công, response timeout.
-- Outbox insert lỗi trước commit.
-- Worker chết sau publish nhưng trước khi mark delivered.
-- Consumer xử lý message hai lần.
-- Cache update lỗi sau khi database commit.
+Critical scenarios:
+- Database succeeds, provider fails.
+- Provider succeeds, response times out.
+- Outbox insert fails before commit.
+- Worker crashes after publishing yet before marking delivered.
+- Consumer processes the same message twice.
+- Cache update fails after database commits.
 
-Test cần xác nhận trạng thái và khả năng phục hồi, không chỉ exception được ném ra.
+Tests must verify final state and recoverability, not just thrown exceptions.
 
-## 13. Kiểm tra bảo mật và quyền riêng tư của side effect
+## 13. Security and Privacy Review of Side Effects
 
-Mỗi nơi mới nhận hoặc lưu dữ liệu là một ranh giới cần xem xét:
-- Event có chứa dữ liệu cá nhân không cần thiết không?
-- Log có ghi token, mật khẩu hoặc thông tin thanh toán không?
-- Notification có thể gửi nhầm người do email/tenant ID sai không?
-- Consumer có xác thực nguồn và kiểm tra quyền phù hợp không?
-- Secret của provider được lưu và xoay vòng thế nào?
-- Dữ liệu trong outbox, queue và dead-letter queue có retention không?
-- Replay message có thể tạo lại tác dụng phụ nguy hiểm không?
+Every new place receiving or storing data is a boundary to audit:
+- Do events include unnecessary personal data?
+- Do logs record tokens, passwords, or payment details?
+- Could wrong email/tenant ID send notifications to the wrong person?
+- Do consumers authenticate origins and enforce permissions?
+- How are provider secrets stored and rotated?
+- Do outbox tables, queues, and dead-letter queues have retention rules?
+- Could message replay re-trigger dangerous side effects?
 
-**Tối thiểu hóa dữ liệu** thường giúp giảm rủi ro và chi phí. Event chỉ nên mang thông tin consumer cần theo hợp đồng; không đưa toàn bộ object nghiệp vụ vào message theo thói quen.
+**Data minimization** reduces both risk and cost. Events should carry only what contracts require—never dump entire domain objects by habit.
 
-## 14. Theo dõi sau triển khai
+## 14. Post-Deployment Monitoring
 
-Một thay đổi có side effect mới cần quan sát cả thành công và thất bại.
+Changes adding side effects must monitor both successes and failures.
 
-Ví dụ với notification worker:
-- Số event được tạo.
-- Số event đang chờ.
-- Tuổi của event chờ lâu nhất.
-- Tỷ lệ publish thành công.
-- Số retry và dead-letter.
-- Thời gian từ lúc tạo đơn đến lúc gửi.
-- Tỷ lệ gửi trùng nếu provider hoặc consumer hỗ trợ nhận diện.
-- Lỗi xác thực, quota và timeout.
+For a notification worker:
+- Events created.
+- Events pending.
+- Oldest pending event age.
+- Publish success rate.
+- Retries and dead-letter counts.
+- Time from order creation to send completion.
+- Duplicate detection rate if provider/consumer tracks it.
+- Auth, quota, and timeout errors.
 
-### 14.1. Alert phải gắn với hành động
+### 14.1. Alerts Must Link to Actions
 
-Một alert tốt trả lời:
-- Điều kiện nào đang vượt ngưỡng?
-- Người nhận alert là ai?
-- Người đó cần kiểm tra dashboard/log nào?
-- Có runbook xử lý không?
-- Khi nào cần escalation?
+A good alert answers:
+- Which threshold was breached?
+- Who receives the alert?
+- Which dashboard/logs should they inspect?
+- Is there a runbook?
+- When should it escalate?
 
-Alert chỉ tăng số thông báo mà không có owner hoặc hành động sẽ tạo thêm chi phí vận hành.
+Alerts that only boost notification counts without owners or actions add operational burden.
 
-### 14.2. Cửa sổ quan sát phụ thuộc vào hành vi
+### 14.2. Observation Windows Depend on Behavior
 
-Một luồng có tải thấp hoặc chạy batch theo tuần không thể được đánh giá bằng vài phút sau deploy. Chọn cửa sổ theo:
-- Tần suất giao dịch.
-- Chu kỳ batch/job.
-- Thời gian queue có thể tồn tại.
-- Thời gian provider phản hồi.
-- Số lượng mẫu đủ để so sánh.
-- Mức độ nghiêm trọng nếu vấn đề bị phát hiện muộn.
+Low-traffic flows or weekly batch jobs cannot be judged in a few post-deploy minutes. Size watch windows by:
+- Transaction frequency.
+- Batch/job cadence.
+- Maximum queue dwell time.
+- Provider response times.
+- Sample count needed for comparison.
+- Severity of late detection.
 
-## 15. Rollout và rollback khi tác dụng phụ thay đổi
+## 15. Rollout and Rollback When Side Effects Change
 
-Nếu thay đổi thêm event, queue, bảng outbox hoặc schema, rollback source không tự đảo ngược những gì đã được phát đi.
+When a change adds events, queues, outbox tables, or schemas, rolling back code does not undo what was already emitted.
 
-Trước deploy, xác định:
-- Artifact cũ có đọc được dữ liệu mới không?
-- Consumer cũ có xử lý được event mới không?
-- Có thể tắt publisher mà không mất event không?
-- Message đã gửi có thể replay không?
-- Có dữ liệu nào cần bù trừ hoặc đối soát?
-- Feature flag có kiểm soát được cả write path và read path không?
-- Khi rollback, event tồn đọng được xử lý thế nào?
+Before deploy, verify:
+- Can old artifacts read new data?
+- Can old consumers process new events?
+- Can publishers pause without losing events?
+- Can emitted messages be replayed?
+- Does any data need compensation or reconciliation?
+- Do feature flags govern both write and read paths?
+- During rollback, how are in-flight events handled?
 
-### 15.1. Thay đổi tương thích theo giai đoạn
+### 15.1. Phased Compatible Changes
 
-Với schema/event, có thể cần:
-1. Mở rộng schema để consumer cũ vẫn hoạt động.
-2. Triển khai consumer hiểu cả dạng cũ và mới.
-3. Chuyển producer sang dạng mới.
-4. Theo dõi và đối chiếu.
-5. Chỉ bỏ dạng cũ khi không còn consumer phụ thuộc.
+For schemas/events, you may need to:
+1. Expand schema so old consumers still function.
+2. Deploy consumers supporting both old and new formats.
+3. Switch producers to the new format.
+4. Monitor and reconcile.
+5. Drop old formats only once zero consumers depend on them.
 
-Đây là ví dụ về chiến lược chuyển đổi, không phải trình tự áp dụng cho mọi hệ thống. Cần kiểm tra khả năng tương thích thực tế của schema và consumer.
+This is an example migration strategy, not a universal sequence. Verify actual schema and consumer compatibility.
 
-### 15.2. Đừng dùng rollback như kế hoạch phục hồi duy nhất
+### 15.2. Do Not Rely Solely on Rollback as Recovery
 
-Một email đã gửi không thể thu hồi bằng Git. Một payment đã thực hiện cần đối soát hoặc giao dịch bù, không thể đơn giản chạy lại code cũ. Một event đã được consumer xử lý có thể đã tạo dữ liệu downstream.
+An emailed message cannot be recalled via Git. A settled payment requires reconciliation or compensating entries, not just re-running old code. Consumed events may have created downstream state.
 
-Kế hoạch cần phân biệt:
-- **Rollback code:** trở lại artifact trước.
-- **Rollback config/flag:** tắt đường mới nếu an toàn.
-- **Data recovery:** khôi phục hoặc sửa dữ liệu.
-- **Compensating action:** hành động nghiệp vụ bù trừ.
-- **Replay/reconciliation:** xử lý lại hoặc đối chiếu các sự kiện.
+Plans must distinguish:
+- **Code rollback:** revert to prior artifact.
+- **Config/flag rollback:** turn off new path if safe.
+- **Data recovery:** restore or repair corrupted records.
+- **Compensating action:** offsetting business transaction.
+- **Replay/reconciliation:** reprocess or cross-check events.
 
-## 16. Chi phí bảo trì trong vòng đời dài hạn
+## 16. Long-Term Lifecycle Maintenance Costs
 
-Một thay đổi được chấp nhận hôm nay có thể tạo nghĩa vụ trong nhiều tháng hoặc năm.
+A change accepted today creates obligations for months or years.
 
-### 16.1. Dependency và nâng cấp
+### 16.1. Dependencies and Upgrades
 
-Thêm SDK/provider mới đồng nghĩa:
-- Theo dõi phiên bản và lỗ hổng.
-- Xử lý thay đổi API.
-- Quản lý credential và quota.
-- Cập nhật test contract.
-- Xem xét điều khoản và mức độ phụ thuộc nhà cung cấp.
+Adding an SDK/provider brings:
+- Tracking releases and CVEs.
+- Adapting to breaking API updates.
+- Managing credentials and quotas.
+- Updating contract tests.
+- Reviewing vendor terms and lock-in.
 
-Nếu lợi ích chỉ là tiện lợi nhỏ, dependency mới có thể không đáng chi phí.
+If the gain is minor convenience, a new dependency may cost more than it saves.
 
-### 16.2. Schema và dữ liệu lịch sử
+### 16.2. Schemas and Historical Data
 
-Thêm field hoặc event có thể yêu cầu:
-- Migration.
-- Backfill.
-- Tương thích phiên bản.
-- Retention và cleanup.
-- Công cụ replay.
-- Chính sách xử lý dữ liệu lỗi.
+Adding fields or events can require:
+- Migrations.
+- Backfills.
+- Version compatibility.
+- Retention and cleanup.
+- Replay tooling.
+- Malformed-data policies.
 
-Không nên đánh giá chi phí chỉ dựa trên việc thêm một cột hoặc một record Java.
+Never judge cost solely by adding one column or Java record field.
 
-### 16.3. Tài liệu và onboarding
+### 16.3. Documentation and Onboarding
 
-Nếu thay đổi tạo một worker, queue hoặc state mới, cần cập nhật:
-- Sơ đồ luồng.
-- Hợp đồng event.
-- Runbook.
-- Cấu hình môi trường.
-- Hướng dẫn debug và replay.
-- Owner và kênh escalation.
+If a change introduces a worker, queue, or state, update:
+- Flow diagrams.
+- Event contracts.
+- Runbooks.
+- Environment configs.
+- Debugging and replay guides.
+- Owners and escalation channels.
 
-Thiếu tài liệu khiến kiến thức tập trung ở người triển khai ban đầu và làm tăng thời gian xử lý sự cố sau này.
+Missing docs trap knowledge with the original author and lengthen future incident recovery.
 
-### 16.4. Phụ thuộc vào một cá nhân hoặc team
+### 16.4. Single-Person or Single-Team Bottlenecks
 
-Nếu chỉ một người biết cách replay dead-letter message hoặc khôi phục cache, đó là chi phí tổ chức. Cần:
-- Chia sẻ cách vận hành.
-- Có ít nhất người dự phòng phù hợp.
-- Ghi quy trình và quyền cần thiết.
-- Thực hành phục hồi trong môi trường an toàn.
-- Xác định team sở hữu hợp đồng với hệ thống ngoài.
+If only one engineer knows how to replay dead-letter messages or rebuild a cache, that is an organizational cost. Ensure:
+- Shared operational knowledge.
+- Suitable backup personnel.
+- Documented procedures and required permissions.
+- Recovery drills in safe environments.
+- Clear team ownership of external contracts.
 
-## 17. Cân nhắc lợi ích với chi phí mới
+## 17. Weighing Benefits Against New Costs
 
-Không nên thêm abstraction, queue, cache hay service chỉ vì chúng là kỹ thuật phổ biến. Mỗi cơ chế tạo ra nghĩa vụ.
+Never add abstractions, queues, caches, or services purely because they are trendy. Every mechanism carries obligations.
 
-| Lựa chọn | Lợi ích tiềm năng | Chi phí cần tính |
+| Choice | Potential benefit | Costs to weigh |
 | --- | --- | --- |
-| Cache | Giảm tải và latency | Invalidation, stale data, memory, tenant isolation |
-| Queue | Tách tải và retry | Backlog, ordering, duplicate, monitoring, replay |
-| Event-driven | Giảm coupling thời gian chạy | Schema, consumer ownership, eventual consistency |
-| Audit log | Truy vết | Retention, access control, data volume |
-| Retry | Chịu lỗi transient | Duplicate side effect, backoff, retry storm |
-| Circuit breaker | Giới hạn tác động dependency lỗi | Cấu hình threshold, trạng thái, alert và test |
-| Thêm abstraction | Cô lập thay đổi | Hợp đồng, indirection, onboarding và maintenance |
-| Thêm dependency | Tận dụng chức năng có sẵn | Upgrade, CVE, license, compatibility |
+| Cache | Lower load and latency | Invalidation, stale data, memory, tenant isolation |
+| Queue | Decouple load and retries | Backlogs, ordering, duplicates, monitoring, replay |
+| Event-driven | Lower runtime coupling | Schemas, consumer ownership, eventual consistency |
+| Audit log | Traceability | Retention, access control, storage volume |
+| Retries | Handle transient faults | Duplicate side effects, backoff, retry storms |
+| Circuit breaker | Contain failing dependencies | Threshold tuning, states, alerts, tests |
+| Extra abstraction | Isolate change | Contracts, indirection, onboarding, maintenance |
+| Extra dependency | Reuse existing capability | Upgrades, CVEs, licensing, compatibility |
 
-### 17.1. Đánh giá theo tổng chi phí sở hữu
+### 17.1. Evaluate Total Cost of Ownership
 
-Một mô hình suy nghĩ:
+A mental model:
 
 ~~~text
-Tổng chi phí vòng đời =
-    chi phí triển khai ban đầu
-  + chi phí kiểm thử và tích hợp
-  + chi phí vận hành và quan sát
-  + chi phí bảo trì/nâng cấp
-  + chi phí tương thích và chuyển đổi
-  + chi phí xử lý lỗi và phục hồi
+Total lifecycle cost =
+    initial implementation cost
+  + testing and integration cost
+  + operations and observability cost
+  + maintenance/upgrade cost
+  + compatibility and migration cost
+  + failure handling and recovery cost
 ~~~
 
-Đây là mô hình phân tích, không phải công thức tài chính chính xác. Mỗi hạng mục cần dữ liệu và giả thiết riêng nếu dùng để so sánh phương án.
+This is an analytical checklist, not an exact accounting formula. Comparing options requires concrete data and assumptions per item.
 
-### 17.2. Đừng tính lợi ích bằng số liệu chưa có
+### 17.2. Do Not Count Unmeasured Benefits
 
-Nếu thêm cache, không tuyên bố “giảm tải 50%” trước khi đo. Nếu thêm queue, không tuyên bố “hệ thống tin cậy hơn” chỉ vì request không chờ provider. Hãy định nghĩa mục tiêu:
-- Giảm bao nhiêu latency trong workload nào?
-- Tỷ lệ mất/duplicate event cho phép là gì?
-- Mức độ trễ notification có chấp nhận được không?
-- Ai chịu chi phí vận hành mới?
+If adding a cache, do not claim "50% load drop" before measuring. If adding a queue, do not claim "higher reliability" just because requests stopped waiting on providers. Define goals:
+- How much latency reduction on which workload?
+- What event loss/duplicate rate is acceptable?
+- What notification delay is tolerable?
+- Who bears the new operational cost?
 
-## 18. Khi nào nên từ chối hoặc hoãn một side effect mới?
+## 18. When to Reject or Defer a New Side Effect
 
-Một side effect có thể chưa nên thêm nếu:
-- Chưa có yêu cầu nghiệp vụ hoặc người dùng cần nó.
-- Không xác định được owner của provider/consumer.
-- Không biết dữ liệu nào sẽ được gửi.
-- Chưa có cách xử lý timeout, retry hoặc duplicate.
-- Chi phí vận hành lớn hơn lợi ích hiện tại.
-- Không có cách kiểm tra tác dụng phụ trong môi trường an toàn.
-- Thay đổi phá hợp đồng hoặc rollback mà chưa có kế hoạch.
-- Không có metric hoặc runbook cho luồng mới có rủi ro đáng kể.
+Hold off on adding a side effect if:
+- No business or user requirement calls for it.
+- Provider/consumer ownership is undefined.
+- Outbound data contents are unclear.
+- Timeout, retry, or duplicate handling is missing.
+- Operational costs outweigh current benefits.
+- No safe environment exists to test the side effect.
+- The change breaks contracts or rollback without a plan.
+- High-risk new flows lack metrics or runbooks.
 
-Có thể triển khai từng phần:
-- Bắt đầu bằng audit record nội bộ nếu đó là yêu cầu đã xác nhận.
-- Chạy shadow hoặc dry-run chỉ khi không tạo side effect thật.
-- Giới hạn rollout theo nhóm người dùng.
-- Giữ feature flag có owner và thời hạn.
-- Tách phần tích hợp provider thành một bước riêng.
+Consider staged delivery:
+- Start with internal audit records if confirmed required.
+- Run shadow or dry-run modes only when they trigger zero real side effects.
+- Limit rollouts to specific user cohorts.
+- Put expiration dates and owners on feature flags.
+- Isolate provider integration into a separate step.
 
-Không nên tạo cơ chế tạm thời rồi để lại vĩnh viễn mà không có tiêu chí kết thúc.
+Avoid introducing temporary mechanisms that linger indefinitely without retirement criteria.
 
-## 19. Ghi nhận tác động của thay đổi
+## 19. Documenting Change Impact
 
-Một ghi chú ngắn giúp reviewer, người vận hành và người tiếp quản biết điều gì đã thay đổi.
+A brief note tells reviewers, operators, and future maintainers what shifted.
 
 ~~~markdown
-### CHANGE-IMPACT-007 — <tên thay đổi>
+### CHANGE-IMPACT-007 — <change name>
 
-Mục tiêu:
-- Yêu cầu hoặc vấn đề cần giải quyết:
+Goal:
+- Requirement or problem to solve:
 
-Hành vi trước thay đổi:
+Behavior before change:
 - Input/output:
-- Trạng thái được ghi:
-- Side effect hiện có:
+- Persisted state:
+- Existing side effects:
 
-Hành vi sau thay đổi:
-- Side effect mới hoặc thay đổi:
-- Thứ tự và thời điểm:
-- Dependency/consumer:
-- Dữ liệu được truyền:
+Behavior after change:
+- New or modified side effects:
+- Ordering and timing:
+- Dependencies/consumers:
+- Data transmitted:
 
-Tính đúng và phục hồi:
-- Timeout/failure:
-- Retry/idempotency:
-- Transaction/rollback:
+Correctness and recovery:
+- Timeouts/failures:
+- Retries/idempotency:
+- Transactions/rollback:
 - Compatibility:
 
-Chi phí bảo trì:
-- Test và môi trường:
-- Monitoring/alert/runbook:
-- Resource và dependency:
-- Owner và phối hợp:
+Maintenance costs:
+- Tests and environments:
+- Monitoring/alerts/runbooks:
+- Resources and dependencies:
+- Owners and coordination:
 
-Bằng chứng:
+Evidence:
 - Unit/integration/contract tests:
-- Performance/load data nếu có:
-- Kết quả staging/production:
-- Điều chưa xác minh:
+- Performance/load data if any:
+- Staging/production results:
+- Unverified items:
 
 Rollout:
-- Phạm vi và điều kiện mở rộng:
-- Tín hiệu dừng:
+- Scope and expansion criteria:
+- Stop signals:
 - Rollback/data recovery:
-- Người quyết định:
+- Decision maker:
 
-Theo dõi:
-- Metric:
-- Cửa sổ quan sát:
+Monitoring:
+- Metrics:
+- Observation window:
 - Owner:
-- Điều kiện đóng:
+- Closure criteria:
 ~~~
 
-Không cần tạo tài liệu đầy đủ cho mọi thay đổi nhỏ. Dùng khi có side effect mới, dependency ngoài, schema, retry hoặc chi phí vận hành đáng kể.
+Not every small change needs a full document. Use this when introducing new side effects, external dependencies, schemas, retries, or substantial operational costs.
 
-## 20. Ví dụ nhận xét review có trọng tâm
+## 20. Examples of Focused Review Comments
 
-### 20.1. Gửi email đồng bộ sau khi lưu
+### 20.1. Synchronous Email After Save
 
-**Nhận xét yếu:** “Không nên gọi email ở đây.”
+**Weak comment:** "Don't call email here."
 
-**Nhận xét có ích:**
+**Useful comment:**
 
-> “Sau khi repository lưu thành công, lời gọi sender vẫn chạy trong request. Nếu provider timeout, caller có thể nhận lỗi dù đơn đã tồn tại; retry có thể tạo đơn hoặc email trùng. Cần thống nhất hợp đồng lỗi và idempotency trước khi merge. Nếu email không cần nằm trong phản hồi đồng bộ, cân nhắc outbox/worker và integration test cho transaction.”
+> "After repository save succeeds, the sender call still runs inside the request. If the provider times out, callers can receive an error even though the order exists; retries may duplicate orders or emails. Agree on error contracts and idempotency before merging. If confirmation does not belong in the synchronous response, consider outbox/worker plus integration tests for transaction boundaries."
 
-### 20.2. Thêm cache nhưng không có invalidation
+### 20.2. Caching Without Invalidation Keys
 
-**Nhận xét yếu:** “Cache dễ lỗi.”
+**Weak comment:** "Caching is buggy."
 
-**Nhận xét có ích:**
+**Useful comment:**
 
-> “Kết quả được cache theo product ID nhưng giá còn phụ thuộc tenant và currency. Hai tenant có thể nhận cùng một cache entry dù chính sách khác nhau. Cần đưa mọi chiều ảnh hưởng vào cache key hoặc xác nhận dữ liệu thực sự dùng chung; thêm test hai tenant và currency khác nhau.”
+> "Results cache by product ID, yet pricing also depends on tenant and currency. Two tenants can receive the same cache entry despite differing policies. Include every dimension affecting output in the cache key or confirm data is truly shared; add tests across two tenants and currencies."
 
-### 20.3. Thêm log chứa dữ liệu nhạy cảm
+### 20.3. Logging Sensitive Payloads
 
-**Nhận xét yếu:** “Đừng log request.”
+**Weak comment:** "Don't log requests."
 
-**Nhận xét có ích:**
+**Useful comment:**
 
-> “Request object có thể chứa token và email nhưng đang được ghi toàn bộ khi provider lỗi. Log có thể được nhiều nhóm truy cập và lưu lâu hơn dữ liệu nghiệp vụ. Hãy log correlation ID và mã lỗi cần thiết, loại bỏ hoặc che trường nhạy cảm; xác nhận chính sách log hiện hành.”
+> "The request object can hold tokens and email addresses and is logged verbatim on provider failures. Logs may be accessible to broader teams and retained longer than business records. Log only correlation ID and essential error codes, mask or strip sensitive fields, and verify against current logging policy."
 
-### 20.4. Thêm retry không giới hạn
+### 20.4. Unbounded Retries
 
-**Nhận xét yếu:** “Retry không tốt.”
+**Weak comment:** "Retries are bad."
 
-**Nhận xét có ích:**
+**Useful comment:**
 
-> “Vòng lặp retry hiện không có giới hạn và không phân biệt lỗi transient với lỗi xác thực. Khi provider từ chối credential, worker có thể gọi liên tục và làm tăng tải. Cần deadline/backoff, giới hạn attempt, phân loại lỗi và trạng thái dead-letter có owner.”
+> "This retry loop has no cap and does not separate transient faults from auth errors. If the provider rejects credentials, the worker will hammer it and spike load. Add deadlines/backoff, attempt limits, error classification, and an owned dead-letter state."
 
-## 21. Cải thiện liên tục từ những tác dụng phụ đã quan sát
+## 21. Continuous Improvement from Observed Side Effects
 
-Sau khi một thay đổi được triển khai, hãy so sánh điều đã dự kiến với điều thực tế:
+Post-deployment, compare expectations against reality:
 
-1. Tác dụng phụ nào đã xảy ra?
-2. Tác dụng phụ nào không xuất hiện như dự kiến?
-3. Có lỗi một phần hoặc trạng thái không xác định không?
-4. Chi phí vận hành mới có phát sinh?
-5. Metric nào xác nhận lợi ích?
-6. Có chi phí nào bị chuyển sang team hoặc hệ thống khác?
-7. Có tài liệu, test hoặc quy trình cần cập nhật?
-8. Có thể loại bỏ cơ chế tạm thời nào?
+1. Which expected side effects occurred?
+2. Which expected side effects failed to appear?
+3. Did partial failures or indeterminate states occur?
+4. Did new operational costs surface?
+5. Which metrics confirm expected gains?
+6. Did any cost shift onto another team or system?
+7. Which docs, tests, or workflows need updates?
+8. Which temporary mechanisms can now be removed?
 
-Một vòng cải thiện:
+An improvement loop:
 
 ~~~mermaid
 flowchart TD
-    A[Đề xuất thay đổi] --> B[Lập bản đồ tác động]
-    B --> C[Định nghĩa kiểm chứng và chi phí]
-    C --> D[Triển khai có kiểm soát]
-    D --> E[Quan sát hành vi thực tế]
-    E --> F{Kết quả phù hợp?}
-    F -- Có --> G[Ghi nhận và chuẩn hóa]
-    F -- Không --> H[Điều tra side effect/chi phí]
-    H --> I[Sửa, rollback hoặc điều chỉnh]
+    A[Propose change] --> B[Map impact]
+    B --> C[Define verification and costs]
+    C --> D[Controlled rollout]
+    D --> E[Observe real behavior]
+    E --> F{Results acceptable?}
+    F -- Yes --> G[Document and standardize]
+    F -- No --> H[Investigate side effects/costs]
+    H --> I[Fix, roll back, or tune]
     I --> E
-    G --> J[Cập nhật checklist và kế hoạch tiếp theo]
+    G --> J[Update checklists and next plans]
 ~~~
 
-Cải thiện liên tục không có nghĩa mọi metric phải tăng sau mỗi PR. Nó có nghĩa nhóm **học từ kết quả thật và cập nhật cách làm**, kể cả khi kết quả cho thấy giả thuyết ban đầu sai.
+Continuous improvement does not mean every metric climbs after every PR. It means the team **learns from real outcomes and refines practices**, even when evidence disproves the original hypothesis.
 
-## 22. Những sai lầm thường gặp
+## 22. Common Mistakes
 
-**“Tác dụng phụ là xấu, nên loại bỏ tất cả.”** Không. Ứng dụng cần tương tác với dữ liệu và thế giới bên ngoài. Mục tiêu là quản lý hợp đồng, thứ tự, lỗi và chi phí.
+**"Side effects are bad, eliminate all of them."** No. Applications must interact with data and the external world. The goal is managing contracts, ordering, failures, and costs.
 
-**“Thêm một lời gọi email chỉ là thêm một dòng.”** Nó có thể tạo dependency, latency, lỗi một phần, retry và trách nhiệm vận hành mới.
+**"Adding an email call is just one line."** It can add external dependencies, latency, partial failures, retries, and ongoing ops burden.
 
-**“Database đã commit thì gửi event chắc chắn thành công.”** Không. Process có thể dừng giữa commit và publish. Nếu cần bảo đảm bền vững, phải thiết kế lưu event và phát lại phù hợp.
+**"Once the database commits, publishing events definitely succeeds."** No. Processes can crash between commit and publish. Durable event guarantees require persisted intent and safe replay.
 
-**“Transactional outbox bảo đảm exactly once.”** Không. Nó giúp lưu thay đổi và event cùng transaction DB; publish/consume vẫn có thể lặp, nên cần idempotency.
+**"Transactional outbox guarantees exactly-once."** No. It writes state and events in one DB transaction; publishing/consuming can still repeat, requiring idempotency.
 
-**“Retry càng nhiều càng đáng tin.”** Retry vô hạn có thể tạo retry storm, duplicate side effect và backlog. Cần deadline, backoff, giới hạn và phân loại lỗi.
+**"More retries mean higher reliability."** Unbounded retries trigger retry storms, duplicate side effects, and backlogs. Use deadlines, backoff, limits, and error classification.
 
-**“Chuyển sang async làm hệ thống đơn giản hơn.”** Nó có thể giảm latency request nhưng thêm queue, worker, eventual consistency, monitoring và replay.
+**"Going async simplifies the system."** It may trim request latency while adding queues, workers, eventual consistency, monitoring, and replay.
 
-**“Test gọi notifier một lần là đủ.”** Test đó không chứng minh provider nhận đúng, transaction đã commit hay email không bị gửi trùng.
+**"Testing that notifier ran once is enough."** That proves neither delivery, commit, nor duplicate protection.
 
-**“Không thấy side effect trong diff thì không có tác động.”** Thay đổi contract hoặc state có thể lan qua caller, consumer, config và dữ liệu ngoài repository.
+**"No side effects in the diff means no broader impact."** Contract or state changes propagate across callers, consumers, configs, and external stores.
 
-**“Thêm log luôn giúp debug.”** Log có thể lộ dữ liệu nhạy cảm, tăng chi phí lưu trữ và làm nhiễu cảnh báo.
+**"More logs always help debugging."** Logs can leak sensitive data, inflate storage bills, and drown alerts.
 
-**“Metric tốt lên nghĩa toàn hệ thống tốt lên.”** Một chi phí có thể chỉ bị chuyển sang queue, worker hoặc team khác. Phải đo cả hai phía.
+**"One better metric means the whole system improved."** Costs may simply have moved to queues, workers, or other teams. Measure both sides.
 
-**“Rollback code sẽ đảo ngược mọi thứ.”** Message đã phát, email đã gửi, payment đã thực hiện và dữ liệu đã ghi cần xử lý riêng.
+**"Code rollback reverses everything."** Emitted messages, sent emails, settled payments, and persisted rows need separate handling.
 
-**“Mọi thay đổi cần một bản đồ tác động dài.”** Không. Chọn mức phân tích theo side effect, phạm vi và hậu quả nếu sai.
+**"Every change needs a long impact map."** No. Scale analysis depth to side-effect complexity, blast radius, and failure consequences.
 
-## 23. Bài tập vận dụng
+## 23. Applied Exercises
 
-### Tình huống A — Gửi email sau khi lưu đơn
+### Case A — Email After Saving Order
 
-Một PR thêm lời gọi email ngay sau repository save. Nếu email provider timeout, request trả lỗi nhưng đơn đã tồn tại.
+A PR adds an email call right after repository save. On email timeout, the request errors while the order already exists.
 
-**Câu hỏi:** cần xác định những hợp đồng và kiểm tra nào?
+**Question:** What contracts and tests need defining?
 
-**Gợi ý:** trạng thái thành công của API, retry request, duplicate order/email, timeout, idempotency và thời điểm commit. Nếu email có thể gửi trễ, cân nhắc outbox/worker; integration test phải xác minh order và outbox cùng transaction nếu chọn thiết kế đó.
+**Hint:** API success semantics, request retries, duplicate order/email risk, timeouts, idempotency, and commit timing. If email can be delayed, consider outbox/worker; integration tests must verify order and outbox share one transaction if chosen.
 
-### Tình huống B — Thêm cache theo product ID
+### Case B — Caching by Product ID
 
-Giá sản phẩm phụ thuộc tenant và loại tiền, nhưng cache key chỉ chứa product ID.
+Product prices depend on tenant and currency, yet the cache key uses only product ID.
 
-**Câu hỏi:** side effect hoặc hệ quả nào có thể xảy ra?
+**Question:** What side effects or consequences can arise?
 
-**Gợi ý:** cache có thể trả giá của tenant hoặc currency khác. Kiểm tra mọi chiều ảnh hưởng đến kết quả, key, invalidation và test hai tenant/currency. Đừng chỉ đo hit rate.
+**Hint:** The cache can serve another tenant's or currency's price. Check every input dimension affecting output, cache keys, invalidation, and test across tenants/currencies. Do not monitor hit rate alone.
 
-### Tình huống C — Retry khi timeout
+### Case C — Retrying After Timeouts
 
-Một client gọi API tạo payment. Request timeout, client retry và provider thực tế đã xử lý request đầu.
+A client calls a payment creation API. The request times out, the client retries, yet the provider had already processed the first call.
 
-**Câu hỏi:** cần thiết kế gì để tránh trừ tiền hai lần?
+**Question:** What design prevents double charging?
 
-**Gợi ý:** idempotency key ổn định, tra cứu trạng thái giao dịch, phân biệt timeout với từ chối, đối soát khi kết quả không xác định. Không giả định timeout nghĩa là thao tác chưa xảy ra.
+**Hint:** Stable idempotency keys, transaction status lookup, separating timeouts from declines, and reconciliation for indeterminate outcomes. Never assume timeout means nothing happened.
 
-### Tình huống D — Thêm log toàn bộ payload
+### Case D — Logging Full Payloads
 
-Một worker ghi toàn bộ event vào log để hỗ trợ debug. Event chứa email và địa chỉ khách hàng.
+A worker logs full event payloads to help debug. Events contain customer emails and addresses.
 
-**Câu hỏi:** chi phí và rủi ro mới là gì?
+**Question:** What new costs and risks arise?
 
-**Gợi ý:** privacy, quyền truy cập log, retention, storage, cardinality và khả năng tìm kiếm. Chỉ log trường tối thiểu, dùng correlation ID và che dữ liệu nhạy cảm theo chính sách.
+**Hint:** Privacy, log access controls, retention, storage volume, cardinality, and searchability. Log minimal fields, use correlation IDs, and mask sensitive data per policy.
 
-### Tình huống E — Chuyển gửi thông báo sang queue
+### Case E — Moving Notifications to a Queue
 
-API trả nhanh hơn sau khi chuyển notification sang worker. Nhưng một số notification đến chậm và queue tăng dần.
+API responds faster after moving notifications to workers. Yet some notices arrive late and the queue keeps growing.
 
-**Câu hỏi:** metric nào cần theo dõi để đánh giá toàn bộ thay đổi?
+**Question:** Which metrics evaluate the full change?
 
-**Gợi ý:** request latency, delivery latency, queue depth, oldest message age, retry/dead-letter, provider errors và chi phí worker. Xác định SLO giao thông báo và owner backlog.
+**Hint:** Request latency, delivery latency, queue depth, oldest message age, retries/dead-letters, provider errors, and worker cost. Set delivery SLOs and backlog ownership.
 
-### Tình huống F — Outbox nhưng consumer xử lý trùng
+### Case F — Outbox with Duplicate Consumer Delivery
 
-Publisher gửi event thành công, sau đó worker dừng trước khi đánh dấu event đã gửi. Lần chạy tiếp theo gửi lại.
+The publisher emits an event, then crashes before marking it delivered. The next run resends it.
 
-**Câu hỏi:** outbox đã hỏng hay consumer cần thay đổi?
+**Question:** Did the outbox break, or must the consumer adapt?
 
-**Gợi ý:** đây là khả năng giao ít nhất một lần thường gặp. Consumer cần idempotency theo event ID hoặc khóa nghiệp vụ; kiểm tra side effect downstream và trạng thái đánh dấu. Không tuyên bố exactly-once chỉ nhờ outbox.
+**Hint:** This is normal at-least-once delivery. Consumers need idempotency by event ID or business key; verify downstream side effects and marking state. Never claim exactly-once from outbox alone.
 
-### Tình huống G — Thêm audit table
+### Case G — Adding an Audit Table
 
-Một thay đổi ghi audit record cho mọi lần đọc hồ sơ. Dữ liệu tăng nhanh và query báo cáo chậm.
+A change logs an audit row on every record read. Data explodes and reporting queries slow down.
 
-**Câu hỏi:** cần xem những chi phí nào?
+**Question:** Which costs need reviewing?
 
-**Gợi ý:** volume, index, retention, partition/archival, access control, query workload và yêu cầu audit thật. Xác định sự kiện nào cần lưu, không mặc định mọi lần đọc đều phải ghi chi tiết giống nhau.
+**Hint:** Volume, indexing, retention, partitioning/archival, access control, query load, and actual audit requirements. Specify which events require logging rather than logging every read identically.
 
-### Tình huống H — Thay đổi thứ tự cache và database
+### Case H — Changing Cache/Database Ordering
 
-Code mới xóa cache trước khi database commit. Khi transaction rollback, cache bị xóa dù dữ liệu không đổi; điều này gây tải đọc tăng.
+New code deletes cache entries before database commit. When transactions roll back, caches clear despite unchanged data, spiking read load.
 
-**Câu hỏi:** tác dụng phụ phát sinh là gì và nên kiểm chứng thế nào?
+**Question:** What side effect emerged and how to test it?
 
-**Gợi ý:** thứ tự invalidation thay đổi có thể tạo cache miss không cần thiết. Xem consistency model, thời điểm commit và failure path; test rollback và quan sát cache hit/miss cùng DB load.
+**Hint:** Changed invalidation order triggers unnecessary cache misses. Check consistency model, commit timing, and failure paths; test rollbacks and monitor cache hit/miss alongside DB load.
 
-## 24. Checklist kiểm tra tác dụng phụ và chi phí bảo trì
+## 24. Checklist for Side Effects and Maintenance Costs
 
-### Trước thay đổi
+### Before Changing
 
-- **Hợp đồng:** kết quả trực tiếp và hành vi quan sát được hiện tại là gì?
-- **Dữ liệu:** trạng thái nào được đọc, ghi, xóa hoặc gửi đi?
-- **Dependency:** hệ thống, provider và consumer nào liên quan?
-- **Thời gian:** thứ tự, transaction, async boundary và timeout là gì?
-- **Lỗi:** nếu từng bước thất bại, trạng thái cuối ra sao?
-- **Lặp lại:** retry hoặc duplicate request có tạo side effect trùng?
-- **Tài nguyên:** DB, network, thread, storage và queue thay đổi thế nào?
-- **Bảo mật:** dữ liệu nhạy cảm và quyền truy cập ở các boundary?
-- **Owner:** ai chịu trách nhiệm code, consumer và vận hành?
+- **Contract:** what are the current direct outputs and observable behaviors?
+- **Data:** what state is read, written, deleted, or transmitted?
+- **Dependencies:** which systems, providers, and consumers are involved?
+- **Timing:** what are ordering, transactions, async boundaries, and timeouts?
+- **Failures:** if any step fails, what is the resulting state?
+- **Repetition:** can retries or duplicate requests repeat side effects?
+- **Resources:** how do DB, network, threads, storage, and queues change?
+- **Security:** what sensitive data and access checks sit at each boundary?
+- **Ownership:** who owns the code, consumers, and operations?
 
-### Khi review và kiểm thử
+### During Review and Testing
 
-- **Bản đồ tác động:** đã xem caller và consumer ngoài diff?
-- **Test:** có unit, integration, contract hoặc failure-path test phù hợp?
-- **Transaction:** có kiểm tra commit/rollback và side effect liên quan?
-- **Idempotency:** có kiểm soát retry và delivery lặp?
-- **Performance:** workload và baseline đo có tương đương?
-- **Quan sát:** log, metric, trace và alert có đủ mà không lộ dữ liệu?
-- **Chi phí:** dependency, cấu hình, runbook và test mới có owner?
-- **Phạm vi:** có đang trộn refactor, feature và migration không?
+- **Impact map:** inspected callers and consumers outside the diff?
+- **Tests:** appropriate unit, integration, contract, and failure-path tests present?
+- **Transactions:** commit/rollback and linked side effects tested?
+- **Idempotency:** retries and duplicate deliveries handled?
+- **Performance:** comparable workloads and baselines measured?
+- **Observability:** adequate logs, metrics, traces, and alerts without data leaks?
+- **Costs:** new dependencies, configs, runbooks, and tests have owners?
+- **Scope:** avoids mixing refactors, features, and migrations?
 
-### Sau triển khai
+### Post-Deployment
 
-- **Hành vi:** tác dụng phụ thực tế có khớp điều đã dự kiến?
-- **Metric:** latency, error, backlog, resource và duplicate có trong giới hạn?
-- **Phục hồi:** rollback, replay, reconciliation và bù trừ có hoạt động?
-- **Chi phí:** có phát sinh việc bảo trì hoặc phối hợp mới?
-- **Tài liệu:** sơ đồ, hợp đồng, runbook và owner đã cập nhật?
-- **Học hỏi:** cần thay đổi checklist hoặc quy trình để tránh lặp lại?
+- **Behavior:** do real side effects match expectations?
+- **Metrics:** latency, errors, backlogs, resources, and duplicates within limits?
+- **Recovery:** rollback, replay, reconciliation, and compensation verified?
+- **Costs:** did new maintenance or coordination work appear?
+- **Docs:** diagrams, contracts, runbooks, and owners updated?
+- **Learning:** should checklists or processes update to prevent recurrence?
 
-## 25. Kết luận
+## 25. Conclusion
 
-**Kiểm tra tác dụng phụ giúp nhìn thấy những gì một thay đổi làm với toàn hệ thống, còn đánh giá chi phí bảo trì giúp biết nhóm sẽ phải chăm sóc những gì sau khi thay đổi được triển khai.** Một lời gọi mạng, cache, event hoặc log mới có thể hợp lý, nhưng cần được đặt trong hợp đồng rõ về dữ liệu, thứ tự, lỗi, retry, quyền và trách nhiệm vận hành.
+**Checking side effects shows what a change does across the system, while assessing maintenance costs shows what the team must care for after deploy.** A new network call, cache, event, or log can be justified, provided it sits inside clear contracts for data, ordering, failures, retries, permissions, and operational ownership.
 
-Hãy lập bản đồ tác động, kiểm tra cả đường thành công lẫn thất bại, đo trước/sau trong điều kiện tương đương và theo dõi sau triển khai. Nếu lợi ích không tương xứng với nghĩa vụ mới, hãy thu hẹp hoặc hoãn thay đổi; nếu tác dụng phụ là cần thiết, thiết kế cách quan sát và phục hồi ngay từ đầu.
+Map impact, test both success and failure paths, measure before/after under comparable conditions, and monitor post-deploy. If benefits fail to justify new obligations, narrow or defer the change; if side effects are essential, design observability and recovery from day one.
 
-Trong **CODE_QUALITY_FUNDAMENTALS**, kiểm tra tác dụng phụ và chi phí bảo trì phát sinh giúp mã **đáng tin cậy hơn nhờ quản lý trạng thái và lỗi xuyên hệ thống, dễ hiểu hơn nhờ hợp đồng và luồng tác động rõ ràng, và dễ thay đổi hơn nhờ nhận diện chi phí vòng đời trước khi chúng trở thành gánh nặng**.
+In **CODE_QUALITY_FUNDAMENTALS**, checking side effects and induced maintenance costs makes code **more reliable by managing state and failures across boundaries, easier to understand through explicit contracts and impact paths, and easier to change by catching lifecycle costs before they become burdens**.

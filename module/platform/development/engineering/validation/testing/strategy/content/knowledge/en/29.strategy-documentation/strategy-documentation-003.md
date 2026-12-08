@@ -1,438 +1,438 @@
-# Ghi danh mục rủi ro và lý do chọn cách tiếp cận
+# Recording the Risk Register and Rationale for Approach Selection
 
-Một chiến lược kiểm thử cần giải thích sản phẩm có thể thất bại ở đâu, hậu quả của những thất bại đó là gì và nhóm sẽ dùng cách nào để thu thập bằng chứng phù hợp. Nếu chỉ liệt kê các hoạt động như unit test, integration test hay kiểm thử thủ công mà không liên kết chúng với rủi ro, kế hoạch dễ trở thành danh sách công việc rời rạc. Nhóm có thể dành nhiều thời gian cho các trường hợp ít ảnh hưởng trong khi bỏ sót những luồng có hậu quả nghiêm trọng.
+A test strategy must explain where the product might fail, what the consequences of those failures are, and how the team will gather appropriate evidence. Simply listing activities such as unit tests, integration tests, or manual testing without linking them to risks turns the plan into a disconnected to-do list. The team may spend substantial time on low-impact cases while missing flows with severe consequences.
 
-**Danh mục rủi ro (risk register)** là bản ghi có cấu trúc về các rủi ro đã nhận diện, đánh giá, ưu tiên và theo dõi. Trong chiến lược kiểm thử xác thực, danh mục này giúp liên kết rủi ro sản phẩm với mục tiêu kiểm thử, cách tiếp cận, phạm vi, nguồn lực, bằng chứng và quyết định chấp nhận rủi ro còn lại.
+A **risk register** is a structured record of identified, assessed, prioritized, and tracked risks. In a validation testing strategy, this register links product risks to testing objectives, approach, scope, resources, evidence, and decisions to accept residual risks.
 
-Lý do chọn cách tiếp cận cần trả lời được: vì sao nhóm chọn loại kiểm thử này, kiểm tra ở cấp độ nào, dùng dữ liệu và môi trường nào, ưu tiên trường hợp nào, và giới hạn nào vẫn còn. Một quyết định tốt dựa trên mức độ tác động, khả năng xảy ra, độ khó phát hiện, yêu cầu tuân thủ, kiến trúc, lịch sử lỗi và chi phí kiểm thử. Danh mục rủi ro không phải tài liệu làm một lần rồi cất đi; nó cần được cập nhật khi sản phẩm, yêu cầu, kiến trúc hoặc bối cảnh sử dụng thay đổi.
+The rationale for selecting an approach must answer: why did the team choose this type of test, at what level to verify, which data and environment to use, which cases to prioritize, and what limitations remain. A good decision is based on impact, likelihood, difficulty of detection, compliance requirements, architecture, defect history, and testing cost. A risk register is not a document created once and filed away; it must be updated when the product, requirements, architecture, or usage context changes.
 
-## 1. Vai trò của danh mục rủi ro trong chiến lược kiểm thử
+## 1. Role of the Risk Register in a Test Strategy
 
-Rủi ro sản phẩm mô tả khả năng sản phẩm có hành vi sai hoặc không đáp ứng yêu cầu trong một điều kiện nhất định, cùng hậu quả có thể xảy ra. Ví dụ, dịch vụ thanh toán có thể ghi nhận một giao dịch hai lần khi client retry sau timeout; hậu quả là khách hàng bị trừ tiền nhiều lần và nhóm vận hành phải xử lý hoàn tiền.
+Product risk describes the possibility of the product behaving incorrectly or failing to meet requirements under specific conditions, along with potential consequences. For example, a payment service may record a transaction twice when a client retries after a timeout; the consequence is double-charging customers and requiring operations to process refunds.
 
-Danh mục rủi ro giúp nhóm:
+A risk register helps the team:
 
-- Tập trung kiểm thử vào hành vi có hậu quả lớn đối với người dùng, tổ chức hoặc hệ thống.
-- Giải thích vì sao một số chức năng cần kiểm thử sâu, nhiều cấp độ hoặc đánh giá độc lập.
-- Chọn kỹ thuật kiểm thử và mức bao phủ dựa trên loại rủi ro.
-- Phân bổ thời gian, nhân lực, môi trường và công cụ theo mức ưu tiên.
-- Xác định rủi ro chưa được kiểm tra hoặc chỉ được kiểm tra một phần.
-- Theo dõi biện pháp giảm thiểu và rủi ro còn lại sau kiểm thử.
-- Cung cấp căn cứ cho quyết định tiếp tục, trì hoãn, phát hành hoặc chấp nhận ngoại lệ.
-- Giữ được lý do của các quyết định khi thành viên hoặc ưu tiên dự án thay đổi.
+- Focus testing on behaviors with major consequences for users, the organization, or the system.
+- Explain why certain features need deep, multi-level testing or independent evaluation.
+- Select testing techniques and coverage levels based on risk type.
+- Allocate time, personnel, environments, and tools by priority.
+- Identify risks that are untested or only partially tested.
+- Track mitigation measures and post-testing residual risks.
+- Provide grounds for decisions to proceed, delay, release, or accept exceptions.
+- Retain decision rationale when team members or project priorities change.
 
-Danh mục rủi ro không thay thế backlog, danh sách lỗi hay ma trận truy vết yêu cầu. Backlog mô tả công việc; defect log ghi nhận lỗi đã quan sát; traceability matrix liên kết yêu cầu với thiết kế và kiểm thử. Risk register tập trung vào những điều có thể xảy ra và tác động của chúng, kể cả khi chưa có lỗi thực tế.
+The risk register does not replace the backlog, defect log, or requirements traceability matrix. The backlog describes work items; the defect log records observed faults; the traceability matrix links requirements to design and tests. The risk register focuses on what could happen and its impact, even before actual defects occur.
 
-## 2. Phân biệt rủi ro sản phẩm và rủi ro dự án
+## 2. Distinguishing Product Risks and Project Risks
 
-Trong lập kế hoạch, cần phân biệt hai nhóm rủi ro để chọn phản ứng phù hợp.
+In planning, separate these two risk categories to choose appropriate responses.
 
-| Nhóm | Mô tả | Ví dụ | Cách xử lý thường gặp |
+| Category | Description | Example | Common Handling |
 |---|---|---|---|
-| Rủi ro sản phẩm (product risk) | Khả năng sản phẩm có lỗi hoặc không đáp ứng nhu cầu, gây hậu quả khi sử dụng | Tính sai thuế, lộ dữ liệu, mất message, không khôi phục được bản sao lưu | Thiết kế kiểm thử, giảm thiểu trong sản phẩm, giám sát và kế hoạch khôi phục |
-| Rủi ro dự án (project risk) | Khả năng ảnh hưởng đến tiến độ, chi phí, nguồn lực hoặc khả năng hoàn thành dự án | Thiếu môi trường test, chuyên gia nghỉ, nhà cung cấp giao sandbox trễ | Điều phối, bổ sung nguồn lực, thay đổi lịch, quản lý phụ thuộc và kế hoạch dự phòng |
+| Product risk | Possibility of the product having faults or failing to meet needs, causing consequences in use | Incorrect tax calculation, data exposure, lost messages, unrecoverable backups | Test design, product mitigations, monitoring, and recovery plans |
+| Project risk | Possibility of affecting schedule, cost, resources, or project completion capability | Missing test environment, specialist on leave, vendor delivering sandbox late | Coordination, resource addition, schedule changes, dependency management, and contingency plans |
 
-Hai nhóm có thể liên quan. Ví dụ, môi trường kiểm thử chậm bàn giao là rủi ro dự án; nếu vì thế nhóm không kiểm tra được luồng khôi phục dữ liệu trước phát hành, phạm vi bằng chứng về rủi ro sản phẩm bị giảm. Cần ghi nhận cả nguyên nhân dự án lẫn tác động đến khả năng kiểm soát rủi ro sản phẩm.
+The two categories can relate. For example, delayed delivery of a test environment is a project risk; if it prevents testing data recovery before release, evidence coverage for product risk is reduced. Record both the project cause and its impact on controlling product risk.
 
-Trong bài học này, danh mục tập trung chủ yếu vào rủi ro sản phẩm và cách chúng định hướng kiểm thử. Rủi ro dự án vẫn cần được ghi nhận khi ảnh hưởng đến độ bao phủ, thời điểm hoặc tính hợp lệ của kết quả.
+In this lesson, the register focuses primarily on product risks and how they guide testing. Project risks still must be recorded when they affect coverage, timing, or result validity.
 
-## 3. Viết mô tả rủi ro rõ ràng
+## 3. Writing Clear Risk Descriptions
 
-Một mô tả rủi ro tốt cho biết điều kiện, sự kiện có thể xảy ra và hậu quả. Cách viết phổ biến là:
+A good risk description identifies the condition, potential event, and consequence. A common phrasing is:
 
-> Do [điều kiện hoặc nguyên nhân], [sự kiện không mong muốn] có thể xảy ra, dẫn đến [hậu quả].
+> Because of [condition or cause], [undesired event] may occur, leading to [consequence].
 
-Ví dụ:
+Examples:
 
-- Do API thanh toán có thể nhận lại request sau timeout, một yêu cầu bị xử lý lặp có thể tạo hai giao dịch, dẫn đến khách hàng bị trừ tiền hai lần.
-- Do kiểm tra quyền chỉ dựa trên vai trò mà không xét tenant, người dùng có thể đọc dữ liệu của tổ chức khác, dẫn đến vi phạm quyền riêng tư.
-- Do message được xử lý bất đồng bộ và cơ chế retry chưa idempotent, một sự kiện có thể cập nhật tồn kho nhiều lần, dẫn đến số lượng hàng sai.
-- Do dữ liệu migration có định dạng cũ chưa được bao phủ, một phần bản ghi có thể bị chuyển đổi sai hoặc mất, dẫn đến báo cáo không khớp.
+- Because the payment API can receive duplicate requests after timeouts, a repeated request could be processed twice, leading to customers being charged twice.
+- Because permission checks rely only on role without checking tenant, a user could read another organization's data, leading to a privacy violation.
+- Because messages are processed asynchronously and retries are not yet idempotent, an event could update inventory multiple times, leading to incorrect stock counts.
+- Because migration data contains uncovered legacy formats, some records could be converted wrongly or lost, leading to mismatched reports.
 
-Tránh mô tả quá chung như “hệ thống có thể lỗi”, “API không ổn định” hoặc “cần kiểm thử bảo mật”. Những câu này không cho biết sự kiện, điều kiện và tác động nên khó chuyển thành mục tiêu kiểm thử.
+Avoid overly generic descriptions such as "system may fail", "API is unstable", or "needs security testing". These statements omit the event, condition, and impact, making them hard to translate into testing objectives.
 
-Mỗi rủi ro nên tập trung vào một sự kiện và một nhóm hậu quả chính. Nếu một mô tả chứa nhiều sự kiện độc lập, hãy tách thành các rủi ro riêng để có thể đánh giá và chọn biện pháp khác nhau.
+Each risk should focus on one event and one primary group of consequences. If a description contains multiple independent events, split them into separate risks so they can be assessed and addressed differently.
 
-## 4. Nguồn nhận diện rủi ro
+## 4. Sources for Risk Identification
 
-Rủi ro có thể được phát hiện từ nhiều nguồn. Không nên chỉ dựa vào kinh nghiệm cá nhân hoặc danh sách lỗi của phiên bản trước.
+Risks can be uncovered from many sources. Do not rely solely on personal experience or the previous version's bug list.
 
-Các nguồn thường dùng:
+Common sources:
 
-- **Yêu cầu và tiêu chí chấp nhận:** Quy tắc nghiệp vụ, giới hạn, ngoại lệ và hành vi bắt buộc.
-- **Kiến trúc và thiết kế:** Ranh giới dịch vụ, luồng dữ liệu, tích hợp, điểm lỗi đơn và phụ thuộc.
-- **Luồng người dùng:** Hành trình phổ biến, hành động nhạy cảm và các bước có thể gây tác dụng phụ.
-- **Dữ liệu và quyền:** Dữ liệu cá nhân, dữ liệu tài chính, phân loại dữ liệu, tenant và quyền truy cập.
-- **Lịch sử lỗi và sự cố:** Defect, incident, support ticket, nguyên nhân gốc và lỗi tái diễn.
-- **Thay đổi hiện tại:** Mã mới, migration, thư viện nâng cấp, cấu hình, feature flag hoặc thay đổi nền tảng.
-- **Đánh giá bảo mật và mối đe dọa:** Threat modeling, lạm dụng chức năng, xác thực và phân quyền.
-- **Vận hành và giám sát:** Tải thực tế, giới hạn tài nguyên, khả năng phục hồi, backup và alert.
-- **Chuyên gia và người dùng:** Kinh nghiệm nghiệp vụ, phản hồi người dùng, yêu cầu hỗ trợ và bối cảnh sử dụng.
-- **Bên thứ ba và tuân thủ:** SLA, hợp đồng, tiêu chuẩn, nghĩa vụ pháp lý và thay đổi từ nhà cung cấp.
+- **Requirements and acceptance criteria:** Business rules, limits, exceptions, and mandatory behaviors.
+- **Architecture and design:** Service boundaries, data flows, integrations, single points of failure, and dependencies.
+- **User flows:** Common journeys, sensitive actions, and steps that may cause side effects.
+- **Data and permissions:** Personal data, financial data, data classification, tenants, and access rights.
+- **Defect and incident history:** Defects, incidents, support tickets, root causes, and recurring faults.
+- **Current changes:** New code, migrations, upgraded libraries, configs, feature flags, or platform changes.
+- **Security and threat assessments:** Threat modeling, feature abuse, authentication, and authorization.
+- **Operations and monitoring:** Real traffic loads, resource limits, recoverability, backups, and alerts.
+- **Experts and users:** Business domain experience, user feedback, support requests, and usage context.
+- **Third parties and compliance:** SLAs, contracts, standards, legal obligations, and vendor changes.
 
-Một phiên nhận diện hiệu quả nên có đại diện từ phát triển, QA, vận hành, bảo mật và nghiệp vụ khi các vai trò đó liên quan. Góc nhìn khác nhau giúp tìm ra giả định mà một nhóm riêng lẻ có thể bỏ qua.
+An effective identification session should involve representatives from development, QA, operations, security, and business where relevant. Different perspectives help uncover assumptions a single group might overlook.
 
-## 5. Các bước xây dựng danh mục rủi ro
+## 5. Steps to Build a Risk Register
 
-Có thể xây dựng risk register theo quy trình sau:
+A risk register can be built using the following process:
 
-1. **Xác định phạm vi:** Chọn sản phẩm, phiên bản, tính năng, hành trình hoặc thay đổi cần đánh giá.
-2. **Thu thập bối cảnh:** Đọc yêu cầu, sơ đồ kiến trúc, hợp đồng API, dữ liệu, lịch sử sự cố và kế hoạch phát hành.
-3. **Nhận diện sự kiện:** Mô tả điều kiện, sự kiện có thể xảy ra và hậu quả.
-4. **Xác định nguyên nhân và điểm dễ tổn thương:** Nêu yếu tố có thể làm sự kiện xảy ra, chẳng hạn retry, race condition, dữ liệu biên hoặc cấu hình sai.
-5. **Đánh giá rủi ro:** Ước lượng khả năng xảy ra, tác động và các yếu tố bổ sung theo quy ước của tổ chức.
-6. **Xếp ưu tiên:** Xác định rủi ro cần xử lý trước, căn cứ vào mức độ và khả năng giảm thiểu.
-7. **Chọn phản ứng và cách tiếp cận kiểm thử:** Xác định biện pháp phòng ngừa, ca kiểm thử, cấp độ, dữ liệu, môi trường và bằng chứng.
-8. **Phân công chủ sở hữu:** Chỉ định người theo dõi rủi ro, người thực hiện biện pháp và người có quyền chấp nhận rủi ro còn lại.
-9. **Theo dõi trạng thái:** Cập nhật khi kiểm thử, sửa lỗi, thay đổi thiết kế hoặc có thông tin mới.
-10. **Rà soát và lưu quyết định:** Ghi lại lý do thay đổi mức ưu tiên, phạm vi kiểm thử hoặc cách xử lý.
+1. **Define scope:** Select the product, version, feature, journey, or change to evaluate.
+2. **Gather context:** Read requirements, architecture diagrams, API contracts, data, incident history, and release plans.
+3. **Identify events:** Describe conditions, potential events, and consequences.
+4. **Identify causes and vulnerabilities:** Note factors that could trigger the event, such as retries, race conditions, boundary data, or misconfigurations.
+5. **Assess risk:** Estimate likelihood, impact, and additional factors per organizational conventions.
+6. **Prioritize:** Determine which risks need handling first based on severity and mitigability.
+7. **Select responses and testing approach:** Determine preventive controls, test cases, levels, data, environments, and evidence.
+8. **Assign owners:** Designate who tracks the risk, who executes mitigations, and who is authorized to accept residual risk.
+9. **Track status:** Update during testing, bug fixing, design changes, or as new information arrives.
+10. **Review and record decisions:** Document reasons for changes to priority, test scope, or handling approach.
 
-Risk register có thể bắt đầu ở mức đơn giản rồi được bổ sung dần. Không cần chờ mọi rủi ro được định lượng chính xác mới bắt đầu sử dụng; cần nêu rõ giả định và mức độ chắc chắn của đánh giá.
+The risk register can start simple and be expanded gradually. Do not wait until every risk is precisely quantified before using it; clearly state assumptions and assessment confidence.
 
-## 6. Cấu trúc đề xuất cho một risk register
+## 6. Suggested Structure for a Risk Register
 
-Các trường nên đủ để hiểu rủi ro, ưu tiên, biện pháp và quyết định. Tùy quy mô, có thể dùng bảng tính, công cụ quản lý rủi ro hoặc hệ thống quản lý yêu cầu.
+Fields should be sufficient to understand the risk, priority, mitigations, and decisions. Depending on scale, use a spreadsheet, risk management tool, or requirements management system.
 
-| Trường | Nội dung | Mục đích |
+| Field | Content | Purpose |
 |---|---|---|
-| Risk ID | Mã duy nhất, ví dụ `RISK-PAY-01` | Truy vết và tham chiếu giữa tài liệu |
-| Tên rủi ro | Tiêu đề ngắn, mô tả sự kiện chính | Nhận diện nhanh |
-| Mô tả | Điều kiện/nguyên nhân, sự kiện và hậu quả | Làm rõ điều có thể xảy ra |
-| Thành phần/phạm vi | Service, API, dữ liệu, hành trình hoặc môi trường liên quan | Xác định phạm vi ảnh hưởng |
-| Nguyên nhân/điểm dễ tổn thương | Yếu tố có thể kích hoạt rủi ro | Hỗ trợ chọn biện pháp |
-| Khả năng xảy ra | Mức hoặc ước lượng theo thang đã thống nhất | Đánh giá xác suất tương đối |
-| Tác động | Mức hậu quả đối với người dùng, tài chính, an toàn, dữ liệu hoặc vận hành | Đánh giá mức nghiêm trọng |
-| Mức ưu tiên | Kết quả đánh giá hoặc thứ tự xử lý | Hướng dẫn phân bổ nguồn lực |
-| Bằng chứng hiện có | Lịch sử lỗi, phân tích, log, review hoặc giả định | Giải thích cơ sở đánh giá |
-| Biện pháp phòng ngừa | Thay đổi thiết kế, kiểm soát hoặc vận hành để giảm khả năng | Giảm xác suất xảy ra |
-| Cách tiếp cận kiểm thử | Mục tiêu, cấp độ, kỹ thuật và phạm vi kiểm tra | Xác minh kiểm soát và phát hiện lỗi |
-| Liên kết kiểm thử | Test ID, suite, requirement ID hoặc báo cáo | Truy vết bằng chứng |
-| Chủ sở hữu | Người theo dõi rủi ro và người thực hiện hành động | Làm rõ trách nhiệm |
-| Rủi ro còn lại | Mức sau khi áp dụng biện pháp | Hỗ trợ quyết định chấp nhận |
-| Trạng thái/ngày rà soát | Mới, đang xử lý, đã giảm thiểu, chấp nhận, đóng; ngày cập nhật | Quản lý vòng đời |
+| Risk ID | Unique code, e.g., `RISK-PAY-01` | Traceability and cross-document reference |
+| Risk Name | Short title describing the main event | Quick identification |
+| Description | Condition/cause, event, and consequence | Clarifies what could happen |
+| Component / Scope | Relevant service, API, data, journey, or environment | Defines impact scope |
+| Cause / Vulnerability | Factors that can trigger the risk | Supports selecting controls |
+| Likelihood | Level or estimate on an agreed scale | Evaluates relative probability |
+| Impact | Consequence level for users, finance, safety, data, or operations | Evaluates severity |
+| Priority | Assessment outcome or handling order | Guides resource allocation |
+| Current Evidence | Defect history, analysis, logs, reviews, or assumptions | Explains assessment basis |
+| Preventive Controls | Design, control, or operational changes to reduce likelihood | Reduces probability of occurrence |
+| Testing Approach | Objectives, levels, techniques, and verification scope | Verifies controls and detects faults |
+| Test Links | Test ID, suite, requirement ID, or report | Evidence traceability |
+| Owner | Person tracking the risk and person executing actions | Clarifies accountability |
+| Residual Risk | Level after applying controls | Supports acceptance decision |
+| Status / Review Date | New, in progress, mitigated, accepted, closed; update date | Lifecycle management |
 
-Không phải trường nào cũng cần điền bằng con số. Với đánh giá định tính, có thể dùng thấp/trung bình/cao và giải thích căn cứ. Tránh ghi một điểm số không có định nghĩa hoặc không thể giải thích.
+Not every field needs a numeric value. For qualitative assessment, use low/medium/high and explain the basis. Avoid assigning an undefined or unexplainable score.
 
-## 7. Đánh giá khả năng xảy ra và tác động
+## 7. Assessing Likelihood and Impact
 
-Một phương pháp phổ biến là đánh giá hai chiều: khả năng xảy ra (likelihood) và mức độ tác động (impact). Nhóm có thể dùng thang ba hoặc năm mức. Điều quan trọng là định nghĩa từng mức bằng ngôn ngữ nhất quán.
+A common approach is two-dimensional evaluation: likelihood and impact. Teams can use a three- or five-level scale. What matters is defining each level in consistent language.
 
-Ví dụ thang định tính:
+Qualitative scale example:
 
-| Mức | Khả năng xảy ra | Tác động |
+| Level | Likelihood | Impact |
 |---|---|---|
-| 1 – Thấp | Hiếm, cần nhiều điều kiện đồng thời | Bất tiện nhỏ, dễ khôi phục, ảnh hưởng hẹp |
-| 2 – Trung bình | Có thể xảy ra trong một số điều kiện thường gặp | Ảnh hưởng đáng kể đến một nhóm người dùng hoặc quy trình |
-| 3 – Cao | Dễ xảy ra hoặc đã có dấu hiệu/lịch sử tương tự | Ảnh hưởng lớn, mất dữ liệu, gián đoạn hoặc thiệt hại tài chính đáng kể |
+| 1 – Low | Rare, requires multiple simultaneous conditions | Minor inconvenience, easy recovery, narrow impact |
+| 2 – Medium | Possible under some commonly occurring conditions | Significant impact on a user group or process |
+| 3 – High | Likely or has similar signs/history | Major impact, data loss, outage, or substantial financial loss |
 
-Với thang năm mức, tổ chức có thể phân biệt rõ hơn các mức rất thấp, thấp, trung bình, cao và rất cao. Cần có ví dụ và tiêu chí để hai người đánh giá không gán mức khác nhau chỉ vì cách hiểu chủ quan.
+With a five-level scale, the organization can more clearly distinguish very low, low, medium, high, and very high. Provide examples and criteria so two evaluators do not assign different levels due to subjective interpretation.
 
-### 7.1. Ma trận khả năng và tác động
+### 7.1. Likelihood and impact matrix
 
-Ma trận đơn giản có thể hỗ trợ sắp xếp thảo luận:
+A simple matrix can guide discussions:
 
-| Khả năng \ Tác động | Thấp | Trung bình | Cao |
+| Likelihood \ Impact | Low | Medium | High |
 |---|---|---|---|
-| Cao | Trung bình | Cao | Rất cao |
-| Trung bình | Thấp | Trung bình | Cao |
-| Thấp | Thấp | Thấp | Trung bình |
+| High | Medium | High | Very High |
+| Medium | Low | Medium | High |
+| Low | Low | Low | Medium |
 
-Ma trận này là ví dụ định tính. Một số tổ chức dùng tích số `likelihood × impact`, nhưng kết quả số học không tự động có nghĩa là xác suất hay tổn thất kỳ vọng chính xác. Chỉ dùng phép nhân khi thang đo và cách diễn giải đã được định nghĩa. Không để một điểm tổng thấp che khuất một tác động hiếm nhưng thảm khốc, chẳng hạn nguy cơ mất an toàn hoặc vi phạm dữ liệu nghiêm trọng.
+This matrix is a qualitative example. Some organizations multiply `likelihood × impact`, but arithmetic products do not automatically represent exact probabilities or expected loss. Only use multiplication when scales and interpretation rules are defined. Never let a low combined score mask a rare yet catastrophic impact, such as safety hazards or severe data breaches.
 
-### 7.2. Xem xét độ khó phát hiện và khả năng khôi phục
+### 7.2. Considering detectability and recoverability
 
-Ngoài khả năng và tác động, nhóm có thể xem xét:
+Beyond likelihood and impact, teams can consider:
 
-- **Khả năng phát hiện:** Lỗi có được phát hiện trước khi người dùng bị ảnh hưởng hay chỉ lộ ra trong vận hành?
-- **Khả năng khôi phục:** Có rollback, backup, bù trừ hoặc phục hồi trạng thái đáng tin cậy không?
-- **Phạm vi lan truyền:** Một lỗi có thể lan sang nhiều dịch vụ, tenant hoặc giao dịch không?
-- **Tốc độ tăng tác động:** Hậu quả có tăng nhanh theo thời gian trước khi được phát hiện không?
+- **Detectability:** Is the fault caught before users are impacted, or only exposed in operations?
+- **Recoverability:** Are there reliable rollbacks, backups, compensations, or state recovery?
+- **Blast radius:** Can one fault cascade across multiple services, tenants, or transactions?
+- **Escalation speed:** Do consequences grow rapidly over time before detection?
 
-Đây là các yếu tố bổ sung để tinh chỉnh ưu tiên, không nhất thiết phải gộp vào một công thức duy nhất. Hãy ghi rõ khi một rủi ro được nâng ưu tiên vì khó phát hiện hoặc khó khôi phục.
+These are supplementary factors to refine priority, without necessarily folding them into a single formula. Explicitly note when a risk's priority is raised due to poor detectability or recoverability.
 
-## 8. Phân biệt rủi ro vốn có và rủi ro còn lại
+## 8. Distinguishing Inherent Risk and Residual Risk
 
-**Rủi ro vốn có (inherent risk)** là mức rủi ro trước khi tính đến các biện pháp kiểm soát. **Rủi ro còn lại (residual risk)** là phần rủi ro vẫn tồn tại sau khi áp dụng biện pháp phòng ngừa, kiểm thử, giám sát hoặc khôi phục.
+**Inherent risk** is the risk level before accounting for controls. **Residual risk** is the risk remaining after preventive controls, testing, monitoring, or recovery measures are applied.
 
-Ví dụ, trước khi có idempotency key, API thanh toán có rủi ro xử lý request retry thành giao dịch trùng. Sau khi triển khai idempotency, kiểm thử các tình huống timeout/retry và đối soát, khả năng xảy ra có thể giảm. Tuy nhiên, rủi ro còn lại vẫn có thể tồn tại do lỗi tích hợp, cấu hình key hoặc giới hạn của nhà cung cấp.
+For example, before introducing an idempotency key, the payment API had the risk of processing retried requests into duplicate transactions. After implementing idempotency, testing timeout/retry scenarios, and reconciling, the likelihood may drop. However, residual risk may still remain due to integration bugs, key configuration, or provider limitations.
 
-Danh mục nên ghi riêng:
+The register should record separately:
 
-- Rủi ro ban đầu và căn cứ đánh giá.
-- Biện pháp đã triển khai hoặc đang dự kiến.
-- Bằng chứng cho thấy biện pháp hoạt động.
-- Mức rủi ro còn lại và giả định.
-- Người có thẩm quyền chấp nhận rủi ro còn lại nếu cần.
+- Initial risk and assessment rationale.
+- Implemented or planned controls.
+- Evidence showing controls work.
+- Residual risk level and assumptions.
+- Authorized person to accept residual risk if needed.
 
-Không giảm mức rủi ro chỉ vì đã viết test case. Cần có bằng chứng test đã thực thi, kết quả được đánh giá và biện pháp kiểm soát liên quan thực sự hoạt động. Một ca kiểm thử được thiết kế nhưng chưa chạy không làm giảm rủi ro hiện tại.
+Do not lower a risk level just because test cases were written. There must be evidence that tests ran, results were evaluated, and corresponding controls actually function. A designed but unexecuted test case does not reduce current risk.
 
-## 9. Chuyển rủi ro thành mục tiêu và cách tiếp cận kiểm thử
+## 9. Translating Risks into Testing Objectives and Approaches
 
-Mỗi rủi ro ưu tiên cần được chuyển thành câu hỏi kiểm thử có thể trả lời. Cách tiếp cận cần nêu mục tiêu, loại kiểm thử, cấp độ, dữ liệu, điều kiện, oracle và bằng chứng.
+Each priority risk must be converted into answerable testing questions. The approach should specify objectives, test types, levels, data, conditions, oracles, and evidence.
 
-Quy trình chuyển đổi:
+Conversion process:
 
-1. Xác định hành vi hoặc điều kiện gây ra rủi ro.
-2. Nêu điều gì cần chứng minh để biết biện pháp kiểm soát có hoạt động.
-3. Chọn cấp độ kiểm thử gần nơi lỗi có thể xuất hiện nhất, đồng thời bổ sung cấp cao hơn khi cần xác nhận tích hợp hoặc hành trình.
-4. Chọn kỹ thuật phù hợp: phân vùng tương đương, giá trị biên, decision table, state transition, property-based, negative testing, fault injection hoặc kỹ thuật khác.
-5. Xác định dữ liệu và trạng thái ban đầu có thể tái tạo.
-6. Chọn test oracle và tiêu chí đạt/không đạt.
-7. Xác định môi trường, phụ thuộc và quyền cần thiết.
-8. Ghi nhận giới hạn, trường hợp chưa kiểm tra và rủi ro còn lại.
+1. Identify the behavior or condition causing the risk.
+2. State what must be proven to know controls work.
+3. Choose the test level closest to where the fault can occur, adding higher levels when integration or end-to-end confirmation is needed.
+4. Choose appropriate techniques: equivalence partitioning, boundary values, decision tables, state transitions, property-based testing, negative testing, fault injection, or others.
+5. Define reproducible data and initial states.
+6. Choose test oracles and pass/fail criteria.
+7. Identify required environments, dependencies, and permissions.
+8. Record limitations, untested cases, and residual risks.
 
-Không phải rủi ro nào cũng cần một test case riêng. Một bất biến hoặc bộ kiểm thử có thể bao phủ nhiều rủi ro liên quan. Ngược lại, một rủi ro nghiêm trọng có thể cần nhiều lớp bằng chứng: unit test cho logic, contract test cho giao tiếp, integration test cho giao dịch và kiểm tra vận hành cho khả năng phát hiện sự cố.
+Not every risk needs its own separate test case. One invariant or test suite may cover multiple related risks. Conversely, a critical risk may require multiple layers of evidence: unit tests for logic, contract tests for communication, integration tests for transactions, and operational checks for incident detection.
 
-## 10. Ánh xạ loại rủi ro sang kỹ thuật kiểm thử
+## 10. Mapping Risk Types to Testing Techniques
 
-Loại rủi ro gợi ý kỹ thuật phù hợp, nhưng cần chọn theo cơ chế gây lỗi cụ thể.
+Risk types suggest suitable techniques, though selection depends on the specific failure mechanism.
 
-| Loại rủi ro | Kỹ thuật kiểm thử có thể phù hợp | Bằng chứng cần tìm |
+| Risk Type | Potentially Suitable Techniques | Evidence to Look For |
 |---|---|---|
-| Sai quy tắc nghiệp vụ | Decision table, equivalence partitioning, boundary value analysis | Kết quả đúng ở các nhánh, giới hạn và ngoại lệ |
-| Chuyển trạng thái sai | State transition testing, model-based testing | Chỉ cho phép chuyển trạng thái hợp lệ; từ chối chuyển sai |
-| Truy cập trái phép | Negative authorization test, role/tenant matrix, security testing | Request ngoài quyền bị từ chối và không tạo tác dụng phụ |
-| Giao dịch trùng | Retry testing, idempotency testing, concurrency testing | Một tác dụng nghiệp vụ duy nhất sau retry hoặc request đồng thời |
-| Mất hoặc sai dữ liệu | Migration testing, reconciliation, invariant checking, backup/restore test | Bản ghi được bảo toàn hoặc sai khác được giải thích |
-| Tích hợp không tương thích | Contract testing, schema validation, integration testing | Provider/consumer tuân thủ hợp đồng và xử lý lỗi đúng |
-| Suy giảm hiệu năng | Load, stress, spike, endurance testing | Độ trễ, throughput, error rate và tài nguyên trong ngưỡng |
-| Khó phục hồi | Failover, recovery, chaos/fault injection có kiểm soát | Hệ thống phục hồi theo mục tiêu và không mất dữ liệu ngoài giới hạn |
-| Không tương thích nền tảng | Compatibility matrix, cross-browser/device testing | Hành vi đúng trên tổ hợp nền tảng ưu tiên |
-| Dữ liệu đầu vào bất thường | Fuzzing, property-based, negative testing | Hệ thống xử lý an toàn và giữ bất biến |
+| Incorrect business rules | Decision tables, equivalence partitioning, boundary value analysis | Correct results across branches, limits, and exceptions |
+| Invalid state transitions | State transition testing, model-based testing | Only valid transitions permitted; invalid transitions rejected |
+| Unauthorized access | Negative authorization tests, role/tenant matrix, security testing | Out-of-scope requests rejected without side effects |
+| Duplicate transactions | Retry testing, idempotency testing, concurrency testing | A single business effect after retries or concurrent requests |
+| Lost or corrupted data | Migration testing, reconciliation, invariant checking, backup/restore tests | Records preserved or discrepancies explained |
+| Incompatible integration | Contract testing, schema validation, integration testing | Provider/consumer adhere to contract and handle errors properly |
+| Performance degradation | Load, stress, spike, endurance testing | Latency, throughput, error rate, and resources within thresholds |
+| Poor recoverability | Failover, recovery, controlled chaos/fault injection | System recovers to targets without exceeding data loss limits |
+| Platform incompatibility | Compatibility matrix, cross-browser/device testing | Correct behavior across prioritized platform combinations |
+| Abnormal input data | Fuzzing, property-based, negative testing | System handles safely and preserves invariants |
 
-Kỹ thuật phải gắn với mục tiêu. Chẳng hạn, load test không tự chứng minh hệ thống chống mất dữ liệu; security scan không thay thế kiểm thử phân quyền theo vai trò; contract test không chứng minh toàn bộ hành trình nghiệp vụ đúng.
+Techniques must tie to objectives. For instance, load tests do not by themselves prove protection against data loss; security scans do not replace role-based authorization tests; contract tests do not prove an entire business journey works.
 
-## 11. Ghi rõ lý do chọn cách tiếp cận
+## 11. Clearly Documenting Approach Rationale
 
-Phần rationale nên trả lời vì sao cách tiếp cận đã chọn phù hợp hơn các lựa chọn khả thi khác. Một mô tả ngắn nhưng có căn cứ có thể gồm:
+The rationale should answer why the chosen approach fits better than other viable options. A brief yet well-grounded description may include:
 
-- Rủi ro hoặc yêu cầu cần xử lý.
-- Cơ chế lỗi hoặc hậu quả đang quan tâm.
-- Cấp độ và kỹ thuật kiểm thử được chọn.
-- Dữ liệu, môi trường, oracle và mức độc lập cần thiết.
-- Lý do lựa chọn, chẳng hạn khả năng phát hiện, độ tái hiện, tốc độ phản hồi hoặc yêu cầu tuân thủ.
-- Những phương án không chọn và lý do loại trừ nếu điều đó quan trọng.
-- Giới hạn bằng chứng và rủi ro còn lại.
+- The risk or requirement to address.
+- The failure mechanism or consequence of concern.
+- Chosen test levels and techniques.
+- Needed data, environment, oracle, and level of independence.
+- Reasons for selection, such as detectability, reproducibility, feedback speed, or compliance requirements.
+- Unchosen options and reasons for exclusion if significant.
+- Evidence limitations and residual risks.
 
-Ví dụ rationale:
+Example rationale:
 
-> Rủi ro `RISK-PAY-01` liên quan đến việc một request retry có thể tạo giao dịch thanh toán trùng. Nhóm chọn unit test cho quy tắc idempotency, integration test với payment sandbox cho timeout/retry và kiểm tra đồng thời hai request có cùng idempotency key. Cách tiếp cận này xác minh cả logic nội bộ lẫn hành vi qua ranh giới nhà cung cấp. Dữ liệu giao dịch được tạo riêng theo test run; oracle là số giao dịch đã ghi nhận và trạng thái đơn hàng. Kiểm thử thủ công đơn lẻ không đủ để tái hiện ổn định tình huống cạnh tranh. Rủi ro còn lại gồm sự cố ngoài sandbox và hành vi nhà cung cấp ở môi trường thật.
+> Risk `RISK-PAY-01` concerns retried requests potentially creating duplicate payment transactions. The team chose unit tests for idempotency rules, integration tests with the payment sandbox for timeout/retry, and concurrent testing of two requests sharing the same idempotency key. This approach verifies both internal logic and behavior across the provider boundary. Transaction data is generated per test run; the oracle is the count of recorded transactions and order status. Manual testing alone cannot reliably reproduce race conditions. Residual risks include incidents outside the sandbox and provider behavior in production.
 
-Tránh các lý do chung như “đây là best practice”, “QA yêu cầu” hoặc “cần test đầy đủ”. Lý do phải giải thích mối quan hệ giữa rủi ro và bằng chứng cần thu thập.
+Avoid generic justifications like "this is best practice", "QA requested it", or "needs thorough testing". Rationale must explain the relationship between the risk and the evidence to gather.
 
-## 12. Ví dụ risk register cho nền tảng đặt hàng
+## 12. Example Risk Register for an Ordering Platform
 
-Giả sử hệ thống gồm web app, order service, payment service, inventory service, message broker và báo cáo. Một phần danh mục minh họa:
+Suppose the system includes a web app, order service, payment service, inventory service, message broker, and reporting. An illustrative portion of the register:
 
-| ID | Mô tả rủi ro | Khả năng | Tác động | Ưu tiên | Cách tiếp cận và lý do |
+| ID | Risk Description | Likelihood | Impact | Priority | Approach and Rationale |
 |---|---|---|---|---|---|
-| R-01 | Request thanh toán retry sau timeout có thể tạo giao dịch trùng, gây trừ tiền hai lần | Trung bình | Cao | Rất cao | Unit test idempotency, integration test với sandbox, retry/concurrency test và đối soát; cần xác minh cả logic lẫn ranh giới dịch vụ |
-| R-02 | Kiểm tra tenant không đầy đủ có thể cho phép đọc đơn hàng của tổ chức khác | Thấp đến trung bình | Rất cao | Rất cao | Role/tenant matrix, negative API test và đánh giá bảo mật độc lập theo phạm vi; hậu quả quyền riêng tư nghiêm trọng |
-| R-03 | Message giao hàng được xử lý lặp có thể trừ tồn kho nhiều lần | Trung bình | Cao | Cao | Contract/integration test, duplicate delivery và property kiểm tra tồn kho; lỗi xảy ra tại ranh giới bất đồng bộ |
-| R-04 | Migration không xử lý trường cũ có thể làm sai tổng tiền trong báo cáo | Thấp đến trung bình | Cao | Cao | Migration test trên snapshot đã ẩn danh, reconciliation và kiểm tra invariant; cần xác minh dữ liệu trước/sau |
-| R-05 | Trang danh mục có thể tải chậm khi số lượng sản phẩm tăng | Trung bình | Trung bình | Trung bình | Load test theo workload đại diện và theo dõi P95; cần đo ở quy mô dữ liệu dự kiến |
-| R-06 | Một số trình duyệt cũ có thể hiển thị sai biểu mẫu đặt hàng | Trung bình | Trung bình | Trung bình | Compatibility test trên tổ hợp trình duyệt ưu tiên; chọn theo dữ liệu sử dụng và phạm vi hỗ trợ |
+| R-01 | Payment request retried after timeout may create duplicate transaction, causing double charge | Medium | High | Very High | Idempotency unit tests, sandbox integration tests, retry/concurrency tests, and reconciliation; must verify both logic and service boundary |
+| R-02 | Incomplete tenant checks may allow reading orders of another organization | Low to Medium | Very High | Very High | Role/tenant matrix, negative API tests, and scoped independent security review; severe privacy consequences |
+| R-03 | Duplicate delivery message processing may deduct inventory multiple times | Medium | High | High | Contract/integration tests, duplicate delivery, and inventory invariant checks; fault occurs at asynchronous boundary |
+| R-04 | Migration failing to handle legacy fields may corrupt totals in reports | Low to Medium | High | High | Migration tests on anonymized snapshots, reconciliation, and invariant checks; must verify pre/post data |
+| R-05 | Catalog page may load slowly as product count grows | Medium | Medium | Medium | Representative workload load tests and P95 tracking; must measure at expected data scale |
+| R-06 | Some older browsers may misrender the order form | Medium | Medium | Medium | Compatibility testing on prioritized browser combinations; selected based on usage data and support scope |
 
-Các mức trong bảng chỉ minh họa. Dự án thực tế cần xác định thang đo, dữ liệu lịch sử và tiêu chí ưu tiên riêng. Không nên dùng bảng này như đánh giá chính thức cho một sản phẩm khác.
+Levels in this table are illustrative only. Real projects must establish their own scales, historical data, and prioritization criteria. Do not use this table as a formal assessment for another product.
 
-### 12.1. Từ một dòng rủi ro đến kế hoạch kiểm thử
+### 12.1. From a risk row to a test plan
 
-Với `R-01`, nhóm có thể phân rã cách tiếp cận:
+For `R-01`, the team can break down the approach:
 
-| Thành phần | Quyết định |
+| Component | Decision |
 |---|---|
-| Mục tiêu | Một yêu cầu thanh toán lặp không tạo thêm giao dịch hoặc tác dụng phụ |
-| Cấp độ | Unit, API/integration và một số luồng đầu cuối |
-| Kỹ thuật | Retry, boundary, concurrency và negative testing |
-| Dữ liệu | Đơn hàng và idempotency key riêng cho từng test run |
-| Oracle | Số giao dịch, trạng thái đơn hàng và bản ghi đối soát |
-| Môi trường | Sandbox thanh toán, queue test và database namespace riêng |
-| Bằng chứng | Request ID, correlation ID, payment reference và trạng thái cuối |
-| Chủ sở hữu | Payment team theo dõi biện pháp; QA sở hữu bằng chứng kiểm thử |
-| Giới hạn | Sandbox không chứng minh mọi tình huống vận hành của nhà cung cấp thật |
+| Objective | A repeated payment request creates no extra transaction or side effect |
+| Levels | Unit, API/integration, and selected end-to-end flows |
+| Techniques | Retry, boundary, concurrency, and negative testing |
+| Data | Dedicated orders and idempotency keys per test run |
+| Oracle | Transaction count, order status, and reconciliation records |
+| Environment | Payment sandbox, test queue, and isolated database namespace |
+| Evidence | Request ID, correlation ID, payment reference, and final state |
+| Owner | Payment team tracks mitigations; QA owns test evidence |
+| Limitations | Sandbox does not prove all operational scenarios of the live provider |
 
-Việc phân rã này biến một câu mô tả rủi ro thành kế hoạch có thể thực hiện và đánh giá.
+This breakdown turns a risk statement into an executable and evaluable plan.
 
-## 13. Liên kết rủi ro với yêu cầu, test case và lỗi
+## 13. Linking Risks to Requirements, Test Cases, and Defects
 
-Danh mục rủi ro phát huy giá trị khi có liên kết truy vết hai chiều. Một rủi ro có thể liên quan đến nhiều yêu cầu và nhiều ca kiểm thử; một ca kiểm thử có thể cung cấp bằng chứng cho nhiều rủi ro.
+A risk register delivers value when bidirectional traceability exists. One risk may relate to multiple requirements and test cases; one test case may provide evidence for multiple risks.
 
-Các liên kết hữu ích:
+Useful links:
 
-- Risk ID ↔ requirement hoặc business rule.
-- Risk ID ↔ component, API, data flow hoặc user journey.
-- Risk ID ↔ test objective và test case ID.
-- Test case ↔ test run, build và kết quả.
-- Risk ID ↔ defect/incident đã phát hiện.
-- Risk ID ↔ biện pháp giảm thiểu, quyết định và người chấp nhận.
+- Risk ID ↔ requirement or business rule.
+- Risk ID ↔ component, API, data flow, or user journey.
+- Risk ID ↔ test objective and test case ID.
+- Test case ↔ test run, build, and results.
+- Risk ID ↔ discovered defect/incident.
+- Risk ID ↔ mitigation control, decision, and acceptor.
 
-Ví dụ:
+Example:
 
 ```text
-R-01: Giao dịch thanh toán trùng
-  -> REQ-PAY-12: Xử lý request thanh toán lặp
+R-01: Duplicate payment transaction
+  -> REQ-PAY-12: Handle repeated payment requests
   -> API-PAY-07: Idempotency key
-  -> TC-PAY-031: Retry sau timeout
-  -> TC-PAY-032: Hai request đồng thời cùng key
-  -> RUN-2026-041: Kết quả integration test
-  -> DEF-882: Giao dịch trùng khi worker retry
+  -> TC-PAY-031: Retry after timeout
+  -> TC-PAY-032: Two concurrent requests with same key
+  -> RUN-2026-041: Integration test result
+  -> DEF-882: Duplicate transaction on worker retry
 ```
 
-Mã định danh cần ổn định và được dùng nhất quán trong công cụ quản lý. Nếu đổi ID, cần giữ alias hoặc lịch sử để báo cáo cũ vẫn truy vết được.
+Identifiers must be stable and used consistently across management tools. If an ID changes, preserve aliases or history so older reports remain traceable.
 
-## 14. Xếp ưu tiên và phân bổ nguồn lực
+## 14. Prioritizing and Allocating Resources
 
-Khi thời gian hoặc nguồn lực hạn chế, nhóm cần ưu tiên kiểm thử theo rủi ro thay vì chia đều số ca cho mọi tính năng.
+When time or resources are limited, teams must prioritize testing by risk rather than distributing test counts evenly across all features.
 
-Một cách thực hiện:
+One way to do this:
 
-1. Sắp xếp rủi ro theo mức ưu tiên và hậu quả.
-2. Xác định những rủi ro cần bằng chứng trước mốc hiện tại.
-3. Ưu tiên kỹ thuật có khả năng phát hiện sớm và phản hồi nhanh cho lỗi phổ biến.
-4. Dành thời gian cho rủi ro hiếm nhưng có hậu quả nghiêm trọng bằng phân tích, mô phỏng hoặc đánh giá chuyên sâu.
-5. Xác định rủi ro nào chưa thể kiểm tra và ai có quyền chấp nhận.
-6. Rà soát lại ưu tiên khi có lỗi mới, thay đổi thiết kế hoặc thông tin vận hành.
+1. Sort risks by priority and consequence.
+2. Identify risks needing evidence before the current milestone.
+3. Prioritize early-detection, fast-feedback techniques for common faults.
+4. Allocate time for rare but severe risks via analysis, simulation, or deep reviews.
+5. Identify which risks cannot be tested yet and who is authorized to accept them.
+6. Revisit priorities when new defects, design changes, or operational insights arise.
 
-Không nên chỉ dùng điểm số để quyết định. Một rủi ro tác động rất cao nhưng khả năng thấp vẫn có thể cần kiểm thử riêng vì hậu quả không thể chấp nhận. Các yêu cầu pháp lý, an toàn hoặc hợp đồng có thể đặt ra kiểm soát bắt buộc dù điểm tổng không cao.
+Do not rely on scores alone to decide. A very high-impact, low-likelihood risk may still need dedicated testing because the consequence is unacceptable. Legal, safety, or contractual obligations may mandate controls regardless of a low overall score.
 
-Nguồn lực cũng cần phù hợp với loại kiểm thử. Kiểm thử hiệu năng cần người hiểu workload và phân tích số liệu; kiểm thử bảo mật cần chuyên môn phù hợp; kiểm thử nghiệp vụ cần người hiểu quy tắc. Giao một rủi ro quan trọng cho người không có năng lực hoặc môi trường không phù hợp không tạo ra bằng chứng đáng tin cậy.
+Resources must also fit the test type. Performance testing requires staff who understand workloads and metric analysis; security testing requires appropriate expertise; business testing requires people who understand the rules. Assigning a critical risk to someone lacking the skills or an unsuitable environment fails to yield reliable evidence.
 
-## 15. Theo dõi trạng thái rủi ro và hiệu quả biện pháp
+## 15. Tracking Risk Status and Control Effectiveness
 
-Trạng thái trong risk register cần phản ánh tình hình thực tế. Có thể dùng các trạng thái:
+Statuses in the risk register must reflect reality. Possible statuses include:
 
-- **Mới nhận diện:** Đã ghi nhận nhưng chưa đánh giá đầy đủ.
-- **Đang đánh giá:** Đang thu thập thông tin hoặc xác minh mức độ.
-- **Đã lập kế hoạch:** Có biện pháp và chủ sở hữu nhưng chưa hoàn thành.
-- **Đang giảm thiểu:** Biện pháp đang được triển khai hoặc kiểm thử.
-- **Đã giảm thiểu:** Có bằng chứng cho thấy mức rủi ro giảm; vẫn cần theo dõi rủi ro còn lại.
-- **Chấp nhận:** Người có thẩm quyền đã chấp nhận rủi ro còn lại trong phạm vi và thời hạn xác định.
-- **Đóng:** Rủi ro không còn áp dụng hoặc đã được loại bỏ với căn cứ rõ.
+- **Newly identified:** Recorded but not yet fully assessed.
+- **Under assessment:** Gathering information or verifying severity.
+- **Planned:** Has controls and an owner, not yet completed.
+- **Mitigating:** Controls are being implemented or tested.
+- **Mitigated:** Evidence shows risk level decreased; residual risk still needs monitoring.
+- **Accepted:** Authorized person accepted residual risk within a defined scope and period.
+- **Closed:** Risk no longer applies or was eliminated with clear grounds.
 
-Không nên chuyển sang “đã giảm thiểu” chỉ vì đã hoàn thành một task. Cần kiểm tra biện pháp hoạt động và có bằng chứng tương ứng. Một test pass không chứng minh toàn bộ rủi ro đã biến mất; nó chỉ cung cấp bằng chứng trong phạm vi, dữ liệu và môi trường đã chạy.
+Do not transition to "mitigated" simply because a task was completed. Verify that controls operate and have corresponding evidence. A passing test does not prove the entire risk has vanished; it only provides evidence within the executed scope, data, and environment.
 
-Khi chấp nhận rủi ro, ghi rõ:
+When accepting a risk, explicitly record:
 
-- Mức rủi ro còn lại và hậu quả có thể xảy ra.
-- Lý do chưa xử lý hoặc không xử lý thêm.
-- Biện pháp giám sát, phát hiện và khôi phục.
-- Người có quyền quyết định và thời điểm phê duyệt.
-- Thời hạn hoặc sự kiện kích hoạt rà soát lại.
+- Residual risk level and potential consequences.
+- Reason for not addressing or addressing further.
+- Monitoring, detection, and recovery measures.
+- Authorized decision maker and approval timestamp.
+- Expiration date or review trigger event.
 
-## 16. Rà soát và cập nhật danh mục
+## 16. Reviewing and Updating the Register
 
-Risk register cần được xem xét ở các thời điểm có thể làm thay đổi rủi ro:
+The risk register must be reviewed at points that could alter risk:
 
-- Khi bắt đầu dự án hoặc một giai đoạn xác thực mới.
-- Khi yêu cầu, kiến trúc, API hoặc luồng dữ liệu thay đổi.
-- Khi có dependency, nhà cung cấp hoặc nền tảng mới.
-- Khi xuất hiện defect nghiêm trọng hoặc incident thực tế.
-- Khi kiểm thử phát hiện một giả định ban đầu không đúng.
-- Trước các quyết định phát hành hoặc nghiệm thu quan trọng.
-- Khi biện pháp giảm thiểu được triển khai hoặc ngừng sử dụng.
-- Theo chu kỳ đã thống nhất đối với sản phẩm đang vận hành.
+- At the start of a project or a new validation phase.
+- When requirements, architecture, APIs, or data flows change.
+- When new dependencies, vendors, or platforms are introduced.
+- When severe defects or real incidents occur.
+- When testing reveals an initial assumption was wrong.
+- Before key release or acceptance decisions.
+- When mitigation controls are deployed or retired.
+- On an agreed cadence for operating products.
 
-Trong buổi rà soát, hãy hỏi:
+During review meetings, ask:
 
-1. Có rủi ro mới nào từ thay đổi gần đây không?
-2. Mức khả năng hoặc tác động có thay đổi theo bằng chứng mới không?
-3. Các biện pháp đã thực sự hoạt động chưa?
-4. Ca kiểm thử có còn phù hợp với yêu cầu và kiến trúc hiện tại không?
-5. Có rủi ro nào chưa có test, test chưa chạy hoặc kết quả không đáng tin cậy không?
-6. Rủi ro còn lại có được người có thẩm quyền chấp nhận không?
-7. Có thể đóng rủi ro nào và căn cứ đóng là gì?
+1. Are there new risks from recent changes?
+2. Have likelihood or impact levels shifted based on new evidence?
+3. Are controls actually working?
+4. Do test cases still match current requirements and architecture?
+5. Are there untested risks, unexecuted tests, or unreliable results?
+6. Has residual risk been accepted by an authorized person?
+7. Which risks can be closed and on what grounds?
 
-Mọi thay đổi quan trọng cần lưu người cập nhật, ngày, lý do và bằng chứng. Lịch sử giúp giải thích vì sao mức ưu tiên hoặc chiến lược kiểm thử thay đổi.
+All significant changes must log the updater, date, reason, and evidence. History explains why priorities or the test strategy changed.
 
-## 17. Vai trò và trách nhiệm trong quản lý rủi ro
+## 17. Roles and Responsibilities in Risk Management
 
-Quản lý rủi ro là trách nhiệm phối hợp. Không nên để QA tự quyết định toàn bộ mức chấp nhận rủi ro sản phẩm.
+Risk management is a collaborative responsibility. Do not leave QA to unilaterally decide all product risk acceptance levels.
 
-| Vai trò | Trách nhiệm thường gặp |
+| Role | Typical Responsibilities |
 |---|---|
-| Chủ sở hữu sản phẩm/nghiệp vụ | Giải thích hậu quả, ưu tiên nghiệp vụ và chấp nhận rủi ro trong thẩm quyền |
-| Kiến trúc sư/kỹ sư | Nhận diện điểm lỗi kỹ thuật, phụ thuộc và biện pháp thiết kế |
-| QA/test lead | Điều phối nhận diện rủi ro, đề xuất cách tiếp cận và đánh giá bằng chứng kiểm thử |
-| Nhóm phát triển | Triển khai biện pháp, unit test, sửa lỗi và cung cấp thông tin thay đổi |
-| Vận hành/SRE | Đánh giá khả năng phục hồi, giám sát, năng lực và tác động vận hành |
-| Bảo mật/quyền riêng tư | Đánh giá mối đe dọa, quyền truy cập và xử lý dữ liệu nhạy cảm |
-| Quản lý phát hành | Tổng hợp bằng chứng, rủi ro còn lại và điều kiện phát hành |
+| Product / Business Owner | Explains consequences, business priorities, and accepts risks within authority |
+| Architect / Engineer | Identifies technical failure points, dependencies, and design controls |
+| QA / Test Lead | Facilitates risk identification, proposes testing approaches, and evaluates test evidence |
+| Development Team | Implements controls, unit tests, fixes defects, and provides change details |
+| Operations / SRE | Assesses recoverability, monitoring, capacity, and operational impact |
+| Security / Privacy | Assesses threats, access permissions, and sensitive data handling |
+| Release Manager | Consolidates evidence, residual risks, and release conditions |
 
-Một người có thể đảm nhiệm nhiều vai trò ở nhóm nhỏ, nhưng cần phân biệt ai đề xuất, ai thực hiện, ai xác minh và ai chấp nhận rủi ro. Với rủi ro cao, quyết định chấp nhận nên được chuyển đến người có thẩm quyền và không chỉ dựa trên ý kiến của người trực tiếp tạo ra thành phần.
+One person may hold multiple roles in a small team, but distinguish who proposes, who implements, who verifies, and who accepts risk. For high risks, acceptance decisions should go to authorized roles rather than relying solely on the person who built the component.
 
-## 18. Mẫu ghi một rủi ro và rationale
+## 18. Template for Recording a Risk and Rationale
 
-Có thể dùng mẫu sau trong tài liệu chiến lược hoặc công cụ quản lý:
+The following template can be used in a strategy document or management tool:
 
 ```text
 Risk ID:
-Tên rủi ro:
-Phạm vi/thành phần:
+Risk Name:
+Scope / Component:
 
-Mô tả:
-  Do [điều kiện/nguyên nhân], [sự kiện] có thể xảy ra,
-  dẫn đến [hậu quả].
+Description:
+  Because of [condition/cause], [event] may occur,
+  leading to [consequence].
 
-Nguyên nhân và bằng chứng:
-Khả năng xảy ra:
-Mức tác động:
-Yếu tố bổ sung (khả năng phát hiện/khôi phục):
-Mức ưu tiên:
+Causes and Evidence:
+Likelihood:
+Impact Level:
+Additional Factors (detectability / recoverability):
+Priority:
 
-Biện pháp phòng ngừa/giảm thiểu:
-Mục tiêu kiểm thử:
-Cách tiếp cận và lý do lựa chọn:
-  - Cấp độ kiểm thử:
-  - Kỹ thuật:
-  - Dữ liệu và môi trường:
-  - Test oracle/bằng chứng:
-  - Mức độc lập cần thiết:
+Preventive / Mitigation Controls:
+Testing Objective:
+Approach and Selection Rationale:
+  - Test levels:
+  - Techniques:
+  - Data and environment:
+  - Test oracle / evidence:
+  - Required independence level:
 
-Test ID/liên kết yêu cầu:
-Chủ sở hữu rủi ro:
-Người thực hiện biện pháp:
-Rủi ro còn lại:
-Quyết định chấp nhận (nếu có):
-Trạng thái/ngày rà soát tiếp theo:
+Test IDs / Requirement Links:
+Risk Owner:
+Control Implementer:
+Residual Risk:
+Acceptance Decision (if any):
+Status / Next Review Date:
 ```
 
-Mẫu cần được điều chỉnh theo quy trình của tổ chức. Với rủi ro thấp, có thể rút gọn; với rủi ro an toàn, tài chính hoặc bảo mật nghiêm trọng, cần bổ sung căn cứ, người phê duyệt và bằng chứng chi tiết.
+Adapt the template to organizational processes. For low risks, it can be trimmed; for critical safety, financial, or security risks, add supporting grounds, approvers, and detailed evidence.
 
-## 19. Những sai lầm thường gặp
+## 19. Common Mistakes
 
-- **Ghi rủi ro quá chung:** Không thể xác định ca kiểm thử hoặc biện pháp phù hợp.
-- **Chỉ ghi lỗi đã xảy ra:** Bỏ qua các sự kiện có thể xảy ra nhưng chưa từng xuất hiện.
-- **Đánh giá theo cảm giác:** Không có định nghĩa thang đo hoặc bằng chứng hỗ trợ.
-- **Chỉ dùng phép nhân điểm số:** Che khuất tác động rất cao hoặc nghĩa vụ bắt buộc.
-- **Nhầm rủi ro dự án với rủi ro sản phẩm:** Không thấy việc thiếu nguồn lực đang làm giảm bằng chứng về chất lượng.
-- **Gắn test case nhưng không nêu mục tiêu:** Không biết ca đang giảm hoặc phát hiện rủi ro nào.
-- **Coi test pass là rủi ro bằng không:** Bỏ qua giới hạn môi trường, dữ liệu và phạm vi.
-- **Không ghi rủi ro còn lại:** Người ra quyết định không biết điều gì vẫn có thể xảy ra.
-- **Không có chủ sở hữu:** Rủi ro tồn tại trong tài liệu nhưng không ai theo dõi.
-- **Không cập nhật sau thay đổi:** Danh mục trở nên lỗi thời và dẫn đến lựa chọn kiểm thử sai.
-- **Chọn kỹ thuật theo thói quen:** Dùng một loại test cho mọi rủi ro mà không xét cơ chế lỗi.
-- **Chấp nhận rủi ro không đúng thẩm quyền:** Người thực hiện kiểm thử tự quyết định thay cho chủ sở hữu chịu tác động.
-- **Không giữ lịch sử quyết định:** Không giải thích được vì sao phạm vi hoặc ưu tiên thay đổi.
+- **Writing overly vague risks:** Unable to identify suitable test cases or controls.
+- **Only recording past defects:** Overlooks events that can happen even if they haven't occurred yet.
+- **Assessing by gut feeling:** Lacks scale definitions or supporting evidence.
+- **Relying solely on score multiplication:** Masks very high impacts or mandatory obligations.
+- **Confusing project risks with product risks:** Fails to see how resource gaps reduce quality evidence.
+- **Attaching test cases without stating objectives:** Unclear which risk the case reduces or detects.
+- **Treating passing tests as zero risk:** Ignores environment, data, and scope limits.
+- **Omitting residual risks:** Decision makers do not know what could still go wrong.
+- **No owner:** Risks sit in documents with nobody tracking them.
+- **Failing to update after changes:** Register grows stale and drives wrong test selections.
+- **Choosing techniques out of habit:** Using one test type for every risk without examining failure mechanisms.
+- **Accepting risk without authority:** Test executors decide on behalf of impacted owners.
+- **Not keeping decision history:** Cannot explain why scope or priorities shifted.
 
-## 20. Checklist xây dựng và duy trì risk register
+## 20. Checklist for Building and Maintaining a Risk Register
 
-Trước khi phê duyệt danh mục rủi ro trong chiến lược kiểm thử, nhóm có thể rà soát:
+Before approving the risk register in a test strategy, the team can review:
 
-- [ ] Phạm vi sản phẩm, phiên bản và bối cảnh sử dụng đã rõ.
-- [ ] Rủi ro được mô tả theo điều kiện/nguyên nhân, sự kiện và hậu quả.
-- [ ] Rủi ro sản phẩm được phân biệt với rủi ro dự án.
-- [ ] Nguồn nhận diện gồm yêu cầu, kiến trúc, dữ liệu, lịch sử lỗi, vận hành và chuyên gia liên quan.
-- [ ] Mỗi rủi ro có ID duy nhất, thành phần và chủ sở hữu.
-- [ ] Khả năng xảy ra, tác động và thang đánh giá có định nghĩa rõ.
-- [ ] Các rủi ro có tác động nghiêm trọng được xem xét riêng, không bị che bởi điểm tổng.
-- [ ] Mức ưu tiên có căn cứ và được rà soát khi có thông tin mới.
-- [ ] Biện pháp giảm thiểu được phân biệt với hoạt động kiểm thử xác minh.
-- [ ] Cách tiếp cận nêu mục tiêu, cấp độ, kỹ thuật, dữ liệu, oracle và bằng chứng.
-- [ ] Lý do chọn cách tiếp cận giải thích mối liên hệ với cơ chế rủi ro.
-- [ ] Risk ID được liên kết với yêu cầu, test case, kết quả và defect liên quan.
-- [ ] Rủi ro còn lại và giới hạn kiểm thử được ghi rõ.
-- [ ] Quyết định chấp nhận rủi ro do đúng người có thẩm quyền thực hiện.
-- [ ] Danh mục có trạng thái, lịch sử thay đổi và thời điểm rà soát tiếp theo.
-- [ ] Rủi ro chưa được kiểm tra hoặc chưa có bằng chứng được báo cáo minh bạch.
+- [ ] Product scope, version, and usage context are clear.
+- [ ] Risks are described by condition/cause, event, and consequence.
+- [ ] Product risks are distinguished from project risks.
+- [ ] Identification sources cover requirements, architecture, data, defect history, operations, and relevant experts.
+- [ ] Every risk has a unique ID, component, and owner.
+- [ ] Likelihood, impact, and rating scales have clear definitions.
+- [ ] Severe-impact risks are reviewed individually, not masked by total scores.
+- [ ] Priority levels have justification and are revisited when new information arrives.
+- [ ] Mitigation controls are distinguished from verification testing activities.
+- [ ] Approach specifies objectives, levels, techniques, data, oracles, and evidence.
+- [ ] Approach rationale explains the link to the risk mechanism.
+- [ ] Risk IDs are linked to relevant requirements, test cases, results, and defects.
+- [ ] Residual risks and testing limitations are clearly recorded.
+- [ ] Risk acceptance decisions are made by properly authorized individuals.
+- [ ] The register has statuses, change history, and next review dates.
+- [ ] Untested risks or those lacking evidence are reported transparently.
 
-Ghi danh mục rủi ro và lý do chọn cách tiếp cận giúp chiến lược kiểm thử có căn cứ, ưu tiên đúng vấn đề và giải thích được giới hạn của bằng chứng. Khi rủi ro được mô tả rõ, đánh giá nhất quán, liên kết với kiểm thử và cập nhật theo thay đổi, nhóm có thể tập trung nguồn lực vào những hậu quả cần ngăn ngừa hoặc phát hiện sớm nhất, đồng thời cung cấp cơ sở minh bạch cho quyết định chất lượng.
+Recording the risk register and rationale for approach selection grounds the test strategy, prioritizes the right issues, and explains evidence limits. When risks are clearly described, consistently assessed, linked to tests, and updated with changes, the team can focus resources on the consequences most needing prevention or early detection while providing a transparent basis for quality decisions.

@@ -1,22 +1,22 @@
-# Danh sách cạnh và cấu trúc bản ghi của cạnh
+# Edge List and Edge Record Structure
 
-## 1. Biểu diễn đồ thị bằng một danh sách các cạnh
+## 1. Representing a Graph as a List of Edges
 
-Một đồ thị có thể được mô tả bằng tập đỉnh và tập cạnh:
+A graph can be described by a set of vertices and a set of edges:
 
 \[
 G=(V,E)
 \]
 
-Trong đó `V` là tập đỉnh, còn `E` là tập các cạnh nối những đỉnh với nhau. **Danh sách cạnh** (*edge list*) lưu các cạnh thành một dãy bản ghi. Mỗi bản ghi mô tả một cạnh, thường gồm đỉnh đầu, đỉnh cuối và có thể có trọng số hoặc thuộc tính khác.
+Where `V` is the vertex set, and `E` is the set of edges connecting vertices. An **edge list** stores edges as a sequence of records. Each record describes an edge, typically containing a source vertex, a target vertex, and optionally a weight or other attributes.
 
-Ví dụ một đồ thị vô hướng có các đỉnh `A, B, C, D` và các cạnh:
+For example, consider an undirected graph with vertices `A, B, C, D` and edges:
 
 \[
 E=\{(A,B),(A,C),(B,C),(C,D)\}.
 \]
 
-Ta có thể lưu:
+We can store it as:
 
 ```text
 vertices = [A, B, C, D]
@@ -28,79 +28,79 @@ edges = [
 ]
 ```
 
-Đây là cách biểu diễn trực tiếp: mỗi dòng tương ứng với một cạnh. Muốn duyệt toàn bộ cạnh, ta chỉ cần duyệt dãy. Muốn tìm các cạnh kề một đỉnh, ta thường phải quét danh sách để kiểm tra đầu mút.
+This is a direct representation: each line corresponds to one edge. To iterate through all edges, we simply iterate through the sequence. To find edges incident to a vertex, we typically scan the list and check endpoints.
 
-Danh sách cạnh đặc biệt hữu ích khi thuật toán cần xử lý mọi cạnh theo thứ tự, chẳng hạn sắp xếp cạnh trong Kruskal hoặc quét tất cả cạnh trong Bellman–Ford. Nó cũng là định dạng trao đổi dữ liệu đơn giản, dễ đọc và dễ tuần tự hóa.
+Edge lists are especially useful when algorithms process every edge in order, such as sorting edges in Kruskal's algorithm or scanning all edges in Bellman–Ford. They are also a simple, readable, and easily serializable data interchange format.
 
-Trong chương **Biểu diễn đồ thị** của module **COMPUTER_SCIENCE_DATA_STRUCTURES**, bài này tập trung vào cách thiết kế danh sách cạnh và bản ghi cạnh. Ta sẽ phân biệt đỉnh với cạnh, xử lý đồ thị có hướng/vô hướng, cạnh song song và khuyên, chọn định danh cạnh, lưu trọng số/thuộc tính, phân tích độ phức tạp và cài đặt một edge-list graph có các bất biến rõ ràng.
+Within the **Graph Representations** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, this lesson focuses on designing edge lists and edge records. We will distinguish vertices from edges, handle directed/undirected graphs, parallel edges and self-loops, choose edge identifiers, store weights/attributes, analyze complexity, and implement an edge-list graph with clear invariants.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Biểu diễn đồ thị bằng danh sách cạnh và tập đỉnh riêng.
-2. Thiết kế bản ghi cạnh gồm endpoint, ID, trọng số và metadata.
-3. Phân biệt cách lưu cạnh có hướng, vô hướng, cạnh song song và self-loop.
-4. Giải thích vì sao cần lưu đỉnh riêng để giữ các đỉnh cô lập.
-5. Phân tích chi phí duyệt, tìm, thêm, xóa cạnh và tính bậc đỉnh.
-6. Cài đặt danh sách cạnh bằng Python và kiểm tra tính nhất quán.
-7. Chọn edge list khi workload tập trung vào thao tác trên cạnh hoặc cần dữ liệu đầu vào gọn.
+1. Represent a graph using an edge list and a separate vertex set.
+2. Design edge records containing endpoints, ID, weight, and metadata.
+3. Distinguish how directed edges, undirected edges, parallel edges, and self-loops are stored.
+4. Explain why vertices must be stored separately to preserve isolated vertices.
+5. Analyze costs for iterating, finding, adding, removing edges, and computing vertex degrees.
+6. Implement an edge list in Python and validate consistency.
+7. Choose an edge list when workloads center on edge operations or require compact input data.
 
-## 2. Hai thành phần: tập đỉnh và danh sách cạnh
+## 2. Two Components: Vertex Set and Edge List
 
-Một mô hình đồ thị tổng quát cần giữ:
+A general graph model needs to keep:
 
-- Tập đỉnh `V`.
-- Danh sách cạnh `E`.
-- Quy tắc diễn giải cạnh: có hướng hay vô hướng.
+- Vertex set `V`.
+- Edge list `E`.
+- Edge interpretation rule: directed or undirected.
 
-Không nên giả định có thể suy ra đầy đủ tập đỉnh chỉ từ danh sách cạnh. Một đỉnh không nối với cạnh nào sẽ không xuất hiện trong bất kỳ bản ghi cạnh nào.
+Never assume the full vertex set can be inferred solely from the edge list. A vertex connected to no edges will not appear in any edge record.
 
-Ví dụ:
+Example:
 
 ```text
 V = {A, B, C, D}
 E = {(A, B), (B, C)}
 
-Đỉnh D cô lập: không có cạnh nào chứa D.
+Vertex D is isolated: no edge contains D.
 ```
 
-Nếu chỉ lưu `[(A,B), (B,C)]`, ta không thể biết D có tồn tại trong đồ thị hay không. Vì vậy, khi đồ thị cho phép đỉnh cô lập, cần lưu tập đỉnh riêng hoặc có một nguồn dữ liệu xác định đầy đủ các đỉnh.
+If only `[(A,B), (B,C)]` is stored, we cannot tell whether D exists in the graph. Therefore, when a graph allows isolated vertices, store the vertex set separately or maintain a data source defining all vertices.
 
-### 2.1. Đồ thị rỗng và đồ thị chỉ có đỉnh
+### 2.1. Empty Graphs and Vertex-Only Graphs
 
-- Đồ thị rỗng có `V = ∅` và `E = ∅`.
-- Đồ thị có đỉnh nhưng không có cạnh có `|V| > 0` và `E = ∅`.
-- Đồ thị có cạnh luôn có các đầu mút thuộc `V`.
+- An empty graph has `V = ∅` and `E = ∅`.
+- A graph with vertices but no edges has `|V| > 0` and `E = ∅`.
+- A graph with edges always has its endpoints in `V`.
 
-Đây là các trường hợp khác nhau. Một chương trình chỉ đếm số phần tử trong danh sách cạnh sẽ trả về 0 cho cả đồ thị rỗng và đồ thị có nhiều đỉnh cô lập.
+These are distinct cases. A program that merely counts elements in the edge list will return 0 for both an empty graph and a graph with many isolated vertices.
 
-### 2.2. Định danh đỉnh
+### 2.2. Vertex Identifiers
 
-Đỉnh có thể được biểu diễn bằng:
+Vertices can be represented by:
 
-- Số nguyên liên tục `0..n-1`.
-- Mã chuỗi như `station-A`.
-- UUID hoặc khóa nghiệp vụ.
-- Đối tượng có định danh hashable.
+- Contiguous integers `0..n-1`.
+- String codes such as `station-A`.
+- UUIDs or business keys.
+- Objects with hashable identifiers.
 
-Nếu dùng ID không liên tục, một danh sách cạnh vẫn lưu được trực tiếp các ID. Tuy nhiên, các thuật toán cần mảng đánh dấu có thể cần ánh xạ ID sang chỉ số nguyên nội bộ.
+With non-contiguous IDs, an edge list can still store IDs directly. However, algorithms needing marker arrays may need to map IDs to internal integer indices.
 
-## 3. Bản ghi cạnh cơ bản
+## 3. Basic Edge Record
 
-Một cạnh tối thiểu cần hai đầu mút:
+An edge requires at minimum two endpoints:
 
 \[
 e=(u,v)
 \]
 
-Trong đó `u` là đầu mút thứ nhất và `v` là đầu mút thứ hai. Với đồ thị có hướng, thứ tự hai đầu mút có ý nghĩa: cạnh đi từ `u` tới `v`. Với đồ thị vô hướng, `(u,v)` và `(v,u)` mô tả cùng một cạnh logic.
+Where `u` is the first endpoint and `v` is the second endpoint. For directed graphs, endpoint order matters: the edge goes from `u` to `v`. For undirected graphs, `(u,v)` and `(v,u)` describe the same logical edge.
 
-Với đồ thị có trọng số, bản ghi thường có thêm `weight`:
+For weighted graphs, the record typically adds `weight`:
 
 \[
 e=(u,v,w)
 \]
 
-Ví dụ:
+Example:
 
 ```text
 [
@@ -110,31 +110,31 @@ Ví dụ:
 ]
 ```
 
-Một bản ghi cạnh thực tế có thể chứa nhiều trường hơn:
+A practical edge record can include additional fields:
 
-| Trường | Ý nghĩa | Có bắt buộc không? |
+| Field | Meaning | Required? |
 | --- | --- | --- |
-| `source` | Đỉnh nguồn hoặc đầu mút thứ nhất | Có |
-| `target` | Đỉnh đích hoặc đầu mút thứ hai | Có |
-| `edge_id` | Định danh riêng của cạnh | Không, nhưng hữu ích |
-| `weight` | Trọng số hoặc chi phí | Tùy bài toán |
-| `capacity` | Dung lượng trên cạnh | Tùy bài toán |
-| `label` | Nhãn hiển thị hoặc loại cạnh | Tùy bài toán |
-| `attributes` | Các thuộc tính mở rộng | Tùy bài toán |
+| `source` | Source vertex or first endpoint | Yes |
+| `target` | Target vertex or second endpoint | Yes |
+| `edge_id` | Distinct edge identifier | No, but helpful |
+| `weight` | Weight or cost | Problem-dependent |
+| `capacity` | Edge capacity | Problem-dependent |
+| `label` | Display label or edge type | Problem-dependent |
+| `attributes` | Extended attributes | Problem-dependent |
 
-Không phải mọi đồ thị đều cần mọi trường. Nên bắt đầu từ những thuộc tính mà thuật toán hoặc ứng dụng thực sự sử dụng.
+Not every graph needs every field. Start with the attributes that algorithms or the application actually use.
 
-## 4. Cạnh có hướng và cạnh vô hướng
+## 4. Directed Edges and Undirected Edges
 
-### 4.1. Đồ thị có hướng
+### 4.1. Directed Graphs
 
-Trong đồ thị có hướng, cạnh `u → v` có hướng đi từ `u` tới `v`. Bản ghi `(u,v)` khác `(v,u)`:
+In a directed graph, edge `u → v` has direction from `u` to `v`. Record `(u,v)` differs from `(v,u)`:
 
 ```text
 u ─────► v
 ```
 
-Nếu cả hai hướng tồn tại, ta lưu hai bản ghi:
+If both directions exist, store two records:
 
 ```text
 u ─────► v
@@ -143,35 +143,35 @@ u ◄───── v
 edges = [(u, v), (v, u)]
 ```
 
-Một bản ghi không tự đại diện cho hướng ngược lại.
+One record does not automatically represent the reverse direction.
 
-### 4.2. Đồ thị vô hướng
+### 4.2. Undirected Graphs
 
-Trong đồ thị vô hướng, cạnh `{u,v}` không có hướng:
+In an undirected graph, edge `{u,v}` has no direction:
 
 ```text
 u ───── v
 ```
 
-Thông thường, ta lưu một bản ghi cho một cạnh logic. Hai cách viết `(u,v)` và `(v,u)` là tương đương về ngữ nghĩa. Không cần tự động lưu thêm bản ghi ngược, vì như vậy sẽ đếm một cạnh vô hướng hai lần khi duyệt toàn bộ danh sách.
+Normally, we store one record per logical edge. Writing `(u,v)` or `(v,u)` is semantically equivalent. Do not automatically store an extra reverse record, as doing so would double-count an undirected edge when scanning the entire list.
 
-### 4.3. Quy ước endpoint
+### 4.3. Endpoint Convention
 
-Với đồ thị vô hướng, có thể chuẩn hóa thứ tự hai đầu mút khi cần so sánh hoặc tuần tự hóa:
+For undirected graphs, the order of the two endpoints can be canonicalized when needed for comparison or serialization:
 
-- Nếu ID là số, lưu đầu mút nhỏ hơn trước.
-- Nếu ID là chuỗi, dùng một thứ tự so sánh ổn định.
-- Nếu ID không có thứ tự tự nhiên, dùng một khóa chuẩn hóa riêng hoặc dựa vào `edge_id`.
+- If IDs are numbers, store the smaller endpoint first.
+- If IDs are strings, use a stable comparison order.
+- If IDs have no natural order, use a separate canonical key or rely on `edge_id`.
 
-Chuẩn hóa chỉ là quy ước biểu diễn. Nó không thay đổi ý nghĩa vô hướng của cạnh.
+Canonicalization is purely a representation convention. It does not change the edge's undirected meaning.
 
-## 5. Cạnh song song và self-loop
+## 5. Parallel Edges and Self-Loops
 
-Không phải đồ thị nào cũng là đồ thị đơn (*simple graph*). Trong **đa đồ thị** (*multigraph*), có thể có nhiều cạnh khác nhau nối cùng một cặp đỉnh.
+Not every graph is a *simple graph*. In a **multigraph**, multiple distinct edges can connect the same pair of vertices.
 
-### 5.1. Cạnh song song
+### 5.1. Parallel Edges
 
-Ví dụ hai tuyến đường riêng biệt nối cùng hai ga:
+For example, two separate routes connecting the same two stations:
 
 ```text
        e1
@@ -180,7 +180,7 @@ Ví dụ hai tuyến đường riêng biệt nối cùng hai ga:
        e2
 ```
 
-Danh sách cạnh có thể chứa:
+The edge list may contain:
 
 ```text
 [
@@ -189,40 +189,40 @@ Danh sách cạnh có thể chứa:
 ]
 ```
 
-Hai cạnh có cùng đầu mút nhưng là hai thực thể khác nhau. Nếu chỉ dùng cặp `(A,B)` làm định danh, ta không thể phân biệt chúng khi cập nhật hoặc xóa một cạnh cụ thể.
+The two edges share endpoints yet are two distinct entities. If only the pair `(A,B)` is used as an identifier, they cannot be distinguished when updating or deleting a specific edge.
 
-### 5.2. Self-loop (khuyên)
+### 5.2. Self-Loop
 
-Self-loop là cạnh nối một đỉnh với chính nó:
+A self-loop is an edge connecting a vertex to itself:
 
 ```text
       ↻
       A
 ```
 
-Bản ghi của nó có hai đầu mút bằng nhau, ví dụ `(A,A)`. Một edge list tổng quát có thể cho phép self-loop. Nếu bài toán không cho phép, cần kiểm tra và từ chối khi thêm cạnh.
+Its record has equal endpoints, e.g., `(A,A)`. A general edge list can allow self-loops. If the problem forbids them, validate and reject when adding an edge.
 
-### 5.3. Đồ thị đơn
+### 5.3. Simple Graphs
 
-Đồ thị đơn không có self-loop và không có cạnh song song. Nếu mô hình là đồ thị đơn, cần áp dụng ràng buộc đó khi thêm cạnh. Đừng vô tình áp đặt ràng buộc này lên mọi bài toán, vì mạng giao thông, mạng nhiều kết nối hoặc đồ thị luồng có thể cần cạnh song song.
+A simple graph has no self-loops and no parallel edges. If the model is a simple graph, enforce that constraint upon edge insertion. Do not blindly impose this constraint on every problem, because transportation networks, multi-link networks, or flow graphs may require parallel edges.
 
-## 6. Vì sao cạnh cần ID riêng?
+## 6. Why Do Edges Need Separate IDs?
 
-Nếu đồ thị chỉ có một cạnh giữa mỗi cặp đỉnh và không có cập nhật riêng lẻ, cặp endpoint có thể đủ để xác định cạnh. Nhưng trong đa đồ thị, định danh riêng là cần thiết.
+If a graph has at most one edge per vertex pair and no per-edge updates, the endpoint pair may suffice to identify an edge. In a multigraph, however, separate identifiers are necessary.
 
-Một `edge_id` ổn định giúp:
+A stable `edge_id` helps:
 
-- Xóa đúng một cạnh trong số các cạnh song song.
-- Cập nhật trọng số hoặc thuộc tính của đúng cạnh.
-- Lưu tham chiếu tới cạnh trong kết quả thuật toán.
-- Phân biệt hai bản ghi có cùng endpoint và cùng trọng số nhưng là hai kết nối vật lý khác nhau.
-- Đồng bộ dữ liệu giữa edge list và các chỉ mục phụ.
+- Delete a specific edge among parallel edges.
+- Update the weight or attributes of the exact edge.
+- Store edge references in algorithm outputs.
+- Distinguish two records sharing endpoints and weight that represent two distinct physical connections.
+- Synchronize data between the edge list and auxiliary indices.
 
-### 6.1. ID cạnh khác ID đỉnh
+### 6.1. Edge IDs Differ from Vertex IDs
 
-`vertex_id` xác định một nút trong đồ thị. `edge_id` xác định một quan hệ cụ thể giữa các nút. Hai miền định danh này không nên bị trộn lẫn.
+`vertex_id` identifies a node in the graph. `edge_id` identifies a specific relationship between nodes. These two identifier domains must not be mixed.
 
-Ví dụ:
+Example:
 
 ```text
 vertices:
@@ -233,27 +233,27 @@ edges:
   edge_id=102: A -- B, weight=3
 ```
 
-Hai cạnh có endpoint và weight giống nhau nhưng ID khác nhau, nên vẫn là hai cạnh riêng.
+The two edges have identical endpoints and weights yet different IDs, so they remain two distinct edges.
 
-### 6.2. ID tăng tự động
+### 6.2. Auto-Incrementing IDs
 
-Một cách đơn giản là cấp ID nguyên tăng dần khi thêm cạnh. ID đã cấp không nên tái sử dụng tùy tiện nếu bên ngoài có thể lưu tham chiếu tới nó. Nếu xóa cạnh 101, cạnh mới có thể nhận 103 thay vì tái sử dụng 101.
+A simple approach is issuing incrementing integer IDs as edges are added. An issued ID should not be arbitrarily reused if external callers may store references to it. If edge 101 is deleted, a new edge can receive 103 instead of reusing 101.
 
-Nếu dữ liệu được nhập từ hệ thống khác, có thể dùng ID do nguồn cung cấp, nhưng phải kiểm tra tính duy nhất.
+If data is imported from another system, source-provided IDs can be used, provided uniqueness is verified.
 
-## 7. Trọng số và thuộc tính cạnh
+## 7. Edge Weights and Attributes
 
-### 7.1. Trọng số
+### 7.1. Weights
 
-Trọng số có thể biểu diễn:
+Weights can represent:
 
-- Khoảng cách.
-- Thời gian di chuyển.
-- Chi phí.
-- Độ trễ.
-- Mức độ rủi ro.
+- Distance.
+- Travel time.
+- Cost.
+- Latency.
+- Risk level.
 
-Ví dụ:
+Example:
 
 ```text
 edge_id | source | target | weight
@@ -263,58 +263,58 @@ edge_id | source | target | weight
 3       | C      | D      | 6.0
 ```
 
-Với đồ thị không trọng số, có thể bỏ trường weight hoặc quy ước mọi cạnh có trọng số 1. Cần nhất quán giữa dữ liệu và thuật toán sử dụng nó.
+For unweighted graphs, omit the weight field or adopt the convention that every edge has weight 1. Maintain consistency between the data and the algorithms using it.
 
-### 7.2. Không mặc định mọi trọng số đều không âm
+### 7.2. Do Not Assume All Weights Are Non-Negative
 
-Một số thuật toán có điều kiện về trọng số:
+Some algorithms impose weight conditions:
 
-- Dijkstra yêu cầu trọng số cạnh không âm.
-- Bellman–Ford xử lý được cạnh có trọng số âm và phát hiện chu trình âm có thể đi tới.
-- Kruskal sắp xếp cạnh theo trọng số, có thể xử lý trọng số âm trong bài toán cây khung nhỏ nhất.
+- Dijkstra requires non-negative edge weights.
+- Bellman–Ford handles negative-weight edges and detects reachable negative cycles.
+- Kruskal sorts edges by weight and handles negative weights in minimum spanning tree problems.
 
-Vì vậy, cấu trúc bản ghi nên lưu giá trị thực tế và để thuật toán xác nhận điều kiện đầu vào của nó. Không nên âm thầm ép mọi trọng số âm thành 0.
+Therefore, the record structure should store actual values and let the algorithm validate its own input preconditions. Do not silently clamp negative weights to 0.
 
-### 7.3. Thuộc tính ngoài trọng số
+### 7.3. Attributes Beyond Weight
 
-Một cạnh có thể có thêm:
+An edge can also carry:
 
-- `capacity`: dung lượng tối đa.
-- `cost`: chi phí sử dụng.
-- `travel_time`: thời gian đi.
-- `kind`: loại kết nối.
-- `enabled`: cạnh hiện có được sử dụng hay không.
-- `metadata`: thông tin nghiệp vụ.
+- `capacity`: maximum capacity.
+- `cost`: usage cost.
+- `travel_time`: travel duration.
+- `kind`: connection type.
+- `enabled`: whether the edge is currently active.
+- `metadata`: domain information.
 
-Nên tách các thuộc tính có ý nghĩa khác nhau. Ví dụ, không nên gộp capacity và weight thành một trường vì thuật toán luồng và thuật toán đường đi sử dụng chúng theo cách khác nhau.
+Keep attributes with different meanings separate. For example, do not merge `capacity` and `weight` into one field, because flow algorithms and shortest-path algorithms use them differently.
 
-## 8. Chọn kiểu dữ liệu cho bản ghi cạnh
+## 8. Choosing a Data Type for Edge Records
 
-Có một số cách lưu bản ghi cạnh.
+There are several ways to store an edge record.
 
 ### 8.1. Tuple
 
-Ví dụ:
+Example:
 
 ```python
 edge = ("A", "B", 4.5)
 ```
 
-Ưu điểm:
+Advantages:
 
-- Gọn.
-- Dễ duyệt và giải nén.
-- Phù hợp cho dữ liệu tạm hoặc thuật toán ngắn.
+- Compact.
+- Easy to iterate and unpack.
+- Suitable for temporary data or short algorithms.
 
-Hạn chế:
+Limitations:
 
-- Vị trí trường phải được nhớ.
-- Khó mở rộng nhiều thuộc tính.
-- Không tự mang tên trường.
+- Field positions must be remembered.
+- Hard to extend with many attributes.
+- Does not carry field names.
 
 ### 8.2. Dictionary
 
-Ví dụ:
+Example:
 
 ```python
 edge = {
@@ -325,11 +325,11 @@ edge = {
 }
 ```
 
-Ưu điểm là dễ đọc và dễ mở rộng. Đổi lại, mỗi bản ghi có overhead lớn hơn tuple hoặc object có layout gọn; truy cập trường qua khóa cũng có chi phí hash.
+The advantage is readability and extensibility. Conversely, each record has higher overhead than a tuple or compact-layout object; key lookup also incurs hashing cost.
 
 ### 8.3. Dataclass
 
-Với Python, dataclass cho phép đặt tên trường và định nghĩa kiểu rõ ràng:
+In Python, `dataclass` gives explicit field names and type definitions:
 
 ```python
 from dataclasses import dataclass
@@ -344,22 +344,22 @@ class Edge:
     weight: float = 1.0
 ```
 
-`frozen=True` giúp bản ghi không bị sửa trường sau khi tạo; `slots=True` giảm một phần overhead của object. Nếu cần cập nhật cạnh, có thể tạo bản ghi mới hoặc dùng một kiểu mutable có kiểm soát.
+`frozen=True` prevents mutating fields after creation; `slots=True` reduces object overhead. If edges need updates, create a new record or use a controlled mutable type.
 
-### 8.4. Chọn kiểu nào?
+### 8.4. Which Type to Choose?
 
-| Kiểu | Phù hợp khi | Điểm cần lưu ý |
+| Type | Suitable when | Things to note |
 | --- | --- | --- |
-| Tuple | Thuật toán ngắn, schema cố định | Trường phụ thuộc vị trí |
-| Dictionary | Schema linh hoạt, dữ liệu trao đổi | Overhead và lỗi chính tả tên khóa |
-| Dataclass | Mô hình ứng dụng rõ trường, cần type hints | Cần định nghĩa lớp |
-| Mảng song song | Dữ liệu lớn, tối ưu bộ nhớ/hiệu năng | Các mảng phải luôn đồng bộ |
+| Tuple | Short algorithms, fixed schema | Fields depend on position |
+| Dictionary | Flexible schema, data interchange | Overhead and key-name typos |
+| Dataclass | Application models with clear fields, needing type hints | Requires class definition |
+| Parallel arrays | Large data, optimizing memory/performance | Arrays must stay synchronized |
 
-Với một thư viện đồ thị có API rõ ràng, dataclass hoặc kiểu record tương đương thường giúp mã dễ đọc và dễ bảo trì.
+For a graph library with a clear API, a dataclass or equivalent record type makes code easier to read and maintain.
 
-## 9. Danh sách cạnh và mảng song song
+## 9. Edge Lists and Parallel Arrays
 
-Thay vì lưu một object cho mỗi cạnh, có thể lưu các mảng song song:
+Instead of storing one object per edge, you can store parallel arrays:
 
 ```text
 edge_ids = [10, 11, 12]
@@ -368,67 +368,67 @@ targets  = [B,  C,  C]
 weights  = [4,  7,  2]
 ```
 
-Phần tử ở chỉ số `i` trong mỗi mảng mô tả cùng một cạnh.
+Elements at index `i` across all arrays describe the same edge.
 
-Ưu điểm:
+Advantages:
 
-- Dữ liệu có thể liên tiếp và gọn hơn.
-- Có thể truyền riêng mảng trọng số cho thư viện số học.
-- Hữu ích khi xử lý hàng triệu cạnh theo kiểu vector hóa hoặc lưu dạng nhị phân.
+- Data can be contiguous and more compact.
+- The weight array can be passed directly to numerical libraries.
+- Useful when processing millions of edges in vectorized form or binary storage.
 
-Nhược điểm:
+Disadvantages:
 
-- Mọi thao tác phải giữ cùng độ dài và cùng thứ tự.
-- Xóa/chèn một cạnh phải cập nhật tất cả mảng.
-- Khó mở rộng schema vì phải thêm mảng mới.
+- Every operation must keep all arrays the same length and in the same order.
+- Deleting/inserting an edge requires updating every array.
+- Hard to extend schema because new arrays must be added.
 
-Đây là một trade-off giữa hiệu năng bộ nhớ và sự đơn giản của mô hình.
+This is a trade-off between memory performance and model simplicity.
 
-## 10. Các bất biến của edge list
+## 10. Invariants of an Edge List
 
-Một edge-list graph hợp lệ nên giữ các bất biến sau:
+A valid edge-list graph should preserve these invariants:
 
-1. Mỗi cạnh trong danh sách có đủ hai endpoint.
-2. Mọi endpoint đều thuộc tập đỉnh `V`.
-3. Nếu dùng `edge_id`, ID phải duy nhất trong đồ thị.
-4. Bản ghi cạnh phải tuân theo quy ước có hướng/vô hướng của đồ thị.
-5. Mỗi cạnh logic chỉ được lưu một lần theo quy ước edge list đã chọn.
-6. Cạnh song song chỉ bị loại nếu mô hình yêu cầu đồ thị đơn.
-7. Self-loop chỉ bị từ chối nếu bài toán cấm chúng.
-8. Nếu có chỉ mục phụ theo ID, chỉ mục phải khớp với danh sách cạnh.
+1. Every edge in the list has both endpoints.
+2. Every endpoint belongs to the vertex set `V`.
+3. If `edge_id` is used, IDs are unique within the graph.
+4. Edge records obey the graph's directed/undirected convention.
+5. Each logical edge is stored only once under the chosen edge-list convention.
+6. Parallel edges are rejected only if the model requires a simple graph.
+7. Self-loops are rejected only if the problem forbids them.
+8. If an auxiliary index by ID exists, it must match the edge list.
 
-### 10.1. Bất biến endpoint
+### 10.1. Endpoint Invariant
 
-Với mọi cạnh `e`:
+For every edge `e`:
 
 \[
 e.source\in V,\qquad e.target\in V.
 \]
 
-Nếu `add_edge` tự thêm endpoint chưa tồn tại, bất biến này được giữ tự động. Nếu API yêu cầu caller thêm đỉnh trước, thao tác thêm cạnh phải từ chối endpoint chưa đăng ký.
+If `add_edge` automatically adds missing endpoints, this invariant holds automatically. If the API requires callers to add vertices first, adding an edge must reject unregistered endpoints.
 
-### 10.2. Bất biến số lượng và chỉ mục
+### 10.2. Count and Index Invariant
 
-Nếu lưu `edges` cùng dictionary `edge_by_id`:
+If `edges` is stored alongside dictionary `edge_by_id`:
 
 \[
 |edges|=|edge\_by\_id|
 \]
 
-và mỗi cạnh trong list phải có cùng bản ghi ở dictionary theo ID của nó. Mọi thao tác thêm/xóa phải cập nhật cả hai nơi.
+and every edge in the list must match the record in the dictionary under its ID. Every add/remove operation must update both places.
 
-## 11. Cài đặt Edge List Graph bằng Python
+## 11. Implementing Edge List Graph in Python
 
-Cài đặt dưới đây có các lựa chọn:
+The implementation below makes the following choices:
 
-- Tập đỉnh riêng để giữ đỉnh cô lập.
-- Một danh sách cạnh, mỗi cạnh có ID riêng.
-- Hỗ trợ đồ thị có hướng hoặc vô hướng.
-- Giữ cạnh song song.
-- Cho phép self-loop; ứng dụng có thể bổ sung chính sách từ chối nếu cần.
-- Có dictionary tra cứu cạnh theo ID.
+- A separate vertex set to preserve isolated vertices.
+- An edge list where each edge has a distinct ID.
+- Supports directed or undirected graphs.
+- Preserves parallel edges.
+- Allows self-loops; applications can add a rejection policy if needed.
+- Maintains a dictionary to look up edges by ID.
 
-`add_edge` tự đăng ký hai endpoint. `remove_edge` xóa theo ID nên phân biệt được các cạnh song song.
+`add_edge` automatically registers both endpoints. `remove_edge` deletes by ID, distinguishing parallel edges.
 
 ```python
 from dataclasses import dataclass
@@ -555,14 +555,14 @@ class EdgeListGraph:
         return True
 ```
 
-### 11.1. Theo dõi một ví dụ
+### 11.1. Tracing an Example
 
 ```python
 graph = EdgeListGraph(directed=False)
 
 graph.add_vertex("isolated")
 e1 = graph.add_edge("A", "B", 4.5)
-e2 = graph.add_edge("A", "B", 6.0)  # cạnh song song
+e2 = graph.add_edge("A", "B", 6.0)  # parallel edge
 e3 = graph.add_edge("B", "C", 2.0)
 e4 = graph.add_edge("C", "C", 1.0)  # self-loop
 
@@ -577,41 +577,41 @@ assert graph.validate()
 assert len(list(graph.edges_between("A", "B"))) == 1
 ```
 
-Đỉnh `isolated` vẫn tồn tại dù không xuất hiện trong bất kỳ cạnh nào. Hai cạnh A–B được phân biệt bằng `e1` và `e2`. Self-loop tại C đóng góp 2 vào bậc vô hướng, còn cạnh B–C đóng góp thêm 1, nên `degree(C) = 3`.
+Vertex `isolated` still exists even though it appears in no edge. The two A–B edges are distinguished by `e1` and `e2`. The self-loop at C contributes 2 to undirected degree, while edge B–C contributes 1 more, giving `degree(C) = 3`.
 
-## 12. Tính bậc đỉnh từ danh sách cạnh
+## 12. Computing Vertex Degrees from an Edge List
 
-Danh sách cạnh không lưu sẵn các láng giềng theo từng đỉnh. Để tính bậc, ta thường quét toàn bộ `E`.
+An edge list does not pre-group neighbors by vertex. To compute degree, we typically scan all of `E`.
 
-### 12.1. Đồ thị vô hướng
+### 12.1. Undirected Graphs
 
-Bậc của đỉnh `v` là số đầu mút cạnh liên thuộc với `v`. Một cạnh thường đóng góp 1 vào bậc mỗi đầu mút; self-loop đóng góp 2 vào bậc của chính đỉnh đó.
+The degree of vertex `v` is the number of edge endpoints incident to `v`. A normal edge contributes 1 to each endpoint's degree; a self-loop contributes 2 to that vertex's degree.
 
 \[
 degree(v)=\sum_{e\in E}
 \begin{cases}
 2 & e=(v,v)\\
-1 & v\text{ là đúng một đầu mút của }e\\
-0 & \text{ngược lại}
+1 & v\text{ is exactly one endpoint of }e\\
+0 & \text{otherwise}
 \end{cases}
 \]
 
-Định lý bắt tay:
+Handshaking lemma:
 
 \[
 \sum_{v\in V}degree(v)=2|E|.
 \]
 
-Định lý vẫn đúng khi có self-loop, vì một loop đóng góp hai đầu mút tại cùng đỉnh.
+The lemma still holds with self-loops because a loop contributes two endpoints at the same vertex.
 
-### 12.2. Đồ thị có hướng
+### 12.2. Directed Graphs
 
-Với cạnh `u → v`:
+For edge `u → v`:
 
-- Đóng góp 1 vào `out_degree(u)`.
-- Đóng góp 1 vào `in_degree(v)`.
+- Contributes 1 to `out_degree(u)`.
+- Contributes 1 to `in_degree(v)`.
 
-Một self-loop `v → v` đóng góp 1 vào cả in-degree và out-degree của v.
+A self-loop `v → v` contributes 1 to both in-degree and out-degree of v.
 
 \[
 \sum_{v\in V}out\_degree(v)=|E|
@@ -621,64 +621,64 @@ Một self-loop `v → v` đóng góp 1 vào cả in-degree và out-degree của
 \sum_{v\in V}in\_degree(v)=|E|.
 \]
 
-### 12.3. Vì sao phải giữ các đỉnh cô lập?
+### 12.3. Why Must Isolated Vertices Be Kept?
 
-Đỉnh cô lập có bậc 0 nhưng vẫn là thành viên của V. Nếu chỉ duyệt endpoint trong danh sách cạnh để tạo bảng bậc, các đỉnh cô lập sẽ biến mất. Hãy khởi tạo bậc 0 cho mọi đỉnh trong `V` trước khi cộng đóng góp của từng cạnh.
+An isolated vertex has degree 0 yet remains a member of `V`. If you only scan endpoints in the edge list to build a degree table, isolated vertices vanish. Initialize degree 0 for every vertex in `V` before accumulating edge contributions.
 
-## 13. Chi phí truy vấn trên edge list
+## 13. Query Costs on an Edge List
 
-Gọi `V = |V|` là số đỉnh và `E = |E|` là số cạnh.
+Let `V = |V|` be vertex count and `E = |E|` be edge count.
 
-| Thao tác | Edge list cơ bản | Giải thích |
+| Operation | Basic edge list | Explanation |
 | --- | ---: | --- |
-| Duyệt mọi cạnh | `O(E)` | Đi qua từng bản ghi đúng một lần |
-| Thêm cạnh | `O(1)` khấu hao | Append list và cập nhật ID map |
-| Tìm cạnh theo ID | `O(1)` kỳ vọng | Dùng dictionary `edge_by_id` |
-| Xóa cạnh theo ID | `O(E)` | Tìm và loại bản ghi khỏi list |
-| Tìm cạnh giữa u và v | `O(E)` | Quét các endpoint |
-| Liệt kê cạnh kề v | `O(E)` | Kiểm tra mỗi cạnh |
-| Tính bậc một đỉnh | `O(E)` | Quét toàn bộ danh sách |
-| Tính bậc mọi đỉnh | `O(V+E)` | Khởi tạo V rồi quét E |
-| Sắp xếp cạnh | `O(E log E)` | Theo trọng số hoặc khóa khác |
+| Iterate all edges | `O(E)` | Visits each record once |
+| Add edge | `O(1)` amortized | Append to list and update ID map |
+| Find edge by ID | `O(1)` expected | Uses `edge_by_id` dictionary |
+| Remove edge by ID | `O(E)` | Locates and removes record from list |
+| Find edges between u and v | `O(E)` | Scans endpoints |
+| List edges incident to v | `O(E)` | Checks every edge |
+| Compute degree of one vertex | `O(E)` | Scans the entire list |
+| Compute degrees of all vertices | `O(V+E)` | Initializes V then scans E |
+| Sort edges | `O(E log E)` | By weight or another key |
 
-Nếu không có dictionary tra ID, tìm cạnh theo ID cũng cần `O(E)`. Chỉ mục phụ cải thiện truy vấn cụ thể nhưng tiêu tốn thêm `O(E)` bộ nhớ và phải được cập nhật đồng bộ.
+Without an ID lookup dictionary, finding an edge by ID also takes `O(E)`. Auxiliary indices improve specific queries at the cost of `O(E)` extra memory and synchronous updates.
 
-### 13.1. Chi phí bộ nhớ
+### 13.1. Memory Cost
 
-Edge list cần:
+An edge list requires:
 
 \[
 O(V+E)
 \]
 
-nếu lưu tập đỉnh riêng và một bản ghi cho mỗi cạnh. Nếu chỉ lưu danh sách cạnh mà không lưu `V`, bộ nhớ biểu diễn trực tiếp là `O(E)` nhưng không thể giữ thông tin đỉnh cô lập.
+when storing a separate vertex set and one record per edge. Storing only the edge list without `V` takes `O(E)` directly but cannot preserve isolated vertices.
 
-Mỗi bản ghi có số trường cố định thì dung lượng là tuyến tính theo số cạnh. Nếu `attributes` chứa payload lớn, bộ nhớ thực tế còn phụ thuộc kích thước metadata.
+When each record has a fixed number of fields, space is linear in edge count. If `attributes` carries large payloads, real memory also depends on metadata size.
 
-## 14. Edge list và adjacency list khác nhau thế nào?
+## 14. How Do Edge Lists and Adjacency Lists Differ?
 
-Hai cách biểu diễn trả lời hai kiểu truy vấn khác nhau:
+The two representations answer different query patterns:
 
-| Tiêu chí | Edge list | Adjacency list |
+| Criterion | Edge list | Adjacency list |
 | --- | --- | --- |
-| Lưu trữ chính | Một bản ghi cho mỗi cạnh | Danh sách láng giềng theo từng đỉnh |
-| Duyệt tất cả cạnh | `O(E)` | `O(V+E)` nếu duyệt mọi danh sách |
-| Liệt kê láng giềng của v | `O(E)` | `O(degree(v))` |
-| Kiểm tra có cạnh u–v | `O(E)` cơ bản | Thường `O(degree(u))`, hoặc nhanh hơn nếu dùng set/map |
-| Thêm cạnh | `O(1)` khấu hao | Thường `O(1)` khấu hao mỗi đầu mút |
-| Lưu cạnh song song | Tự nhiên, mỗi record riêng | Có thể lưu nhiều entry cho cùng neighbor |
-| Thuận tiện sắp xếp cạnh | Rất thuận tiện | Thường phải gom hoặc duyệt các danh sách |
-| Thuận tiện BFS/DFS | Kém nếu quét cạnh mỗi lần mở rộng | Tốt vì truy cập trực tiếp láng giềng |
+| Primary storage | One record per edge | Neighbor list per vertex |
+| Iterate all edges | `O(E)` | `O(V+E)` across all lists |
+| List neighbors of v | `O(E)` | `O(degree(v))` |
+| Check edge u–v | `O(E)` basic | Typically `O(degree(u))`, or faster with set/map |
+| Add edge | `O(1)` amortized | Usually `O(1)` amortized per endpoint |
+| Store parallel edges | Natural, separate records | Can store multiple entries for same neighbor |
+| Ease of sorting edges | Very convenient | Usually requires collecting or scanning lists |
+| Ease of BFS/DFS | Poor if scanning edges per expansion | Good via direct neighbor access |
 
-Edge list thường phù hợp với thuật toán cần xét toàn bộ cạnh. Adjacency list thường phù hợp với thuật toán thường xuyên mở rộng từ một đỉnh sang các láng giềng.
+Edge lists usually suit algorithms that inspect all edges. Adjacency lists usually suit algorithms that repeatedly expand from a vertex to its neighbors.
 
-## 15. Chuyển edge list sang adjacency list
+## 15. Converting an Edge List to an Adjacency List
 
-Với đồ thị có hướng, mỗi cạnh `u → v` thêm `v` vào danh sách kề đi ra của `u`.
+For directed graphs, each edge `u → v` adds `v` to `u`'s outgoing adjacency list.
 
-Với đồ thị vô hướng, một cạnh `{u,v}` thêm mỗi đầu mút vào danh sách của đầu mút kia. Nếu là self-loop, quy ước adjacency list thường ghi hai lần tại cùng danh sách để phản ánh hai đầu mút của loop khi tính bậc; một số API neighbor có thể chỉ muốn liệt kê đỉnh kề một lần. Cần chọn rõ mục đích.
+For undirected graphs, an edge `{u,v}` adds each endpoint to the other's list. For a self-loop, adjacency list conventions often record it twice in the same list to reflect both loop endpoints when computing degree; some neighbor APIs may prefer listing the adjacent vertex only once. Choose the intent explicitly.
 
-Ví dụ chuyển đổi:
+Conversion example:
 
 ```python
 def to_adjacency_list(graph):
@@ -697,60 +697,60 @@ def to_adjacency_list(graph):
     return adjacency
 ```
 
-Trong phiên bản này, self-loop của đồ thị vô hướng được thêm hai lần vào cùng một danh sách. Cạnh song song cũng tạo nhiều entry riêng vì mỗi cạnh có `edge_id` riêng.
+In this version, an undirected self-loop is added twice to the same list. Parallel edges also create multiple distinct entries since each edge has its own `edge_id`.
 
-### 15.1. Vì sao giữ edge_id trong adjacency list?
+### 15.1. Why Keep `edge_id` in the Adjacency List?
 
-Nếu chỉ lưu neighbor và weight, hai cạnh song song có cùng neighbor và weight có thể không phân biệt được khi xóa hoặc cập nhật một cạnh cụ thể. Giữ `edge_id` cho phép adjacency list tham chiếu ngược về bản ghi gốc.
+If only neighbor and weight are stored, two parallel edges sharing neighbor and weight cannot be distinguished when deleting or updating a specific edge. Keeping `edge_id` lets the adjacency list refer back to the original record.
 
-Nếu ứng dụng chỉ cần tìm đường và không cần thao tác trên từng cạnh riêng, có thể bỏ ID để giảm bộ nhớ. Đó là quyết định theo workload.
+If the application only needs pathfinding and does not manipulate individual edges, IDs can be omitted to save memory. That is a workload-driven decision.
 
-## 16. Thuật toán nào hợp với edge list?
+## 16. Which Algorithms Suit an Edge List?
 
 ### 16.1. Kruskal
 
-Kruskal cần sắp xếp toàn bộ cạnh theo trọng số. Edge list là đầu vào tự nhiên:
+Kruskal's algorithm needs to sort all edges by weight. An edge list is the natural input:
 
-1. Sao chép hoặc sắp xếp danh sách cạnh theo weight tăng dần.
-2. Dùng DSU để kiểm tra hai endpoint đã cùng thành phần chưa.
-3. Nếu khác thành phần, chọn cạnh và union hai tập.
-4. Dừng khi đã chọn `V-1` cạnh trong đồ thị liên thông.
+1. Copy or sort the edge list in ascending order of weight.
+2. Use DSU to check whether the two endpoints are already in the same component.
+3. If in different components, select the edge and union the two sets.
+4. Stop once `V-1` edges are chosen in a connected graph.
 
-Chi phí sắp xếp là `O(E log E)`. Các thao tác DSU gần hằng số khấu hao, nên phần sắp xếp thường chi phối.
+Sorting costs `O(E log E)`. DSU operations are nearly constant amortized, so sorting usually dominates.
 
 ### 16.2. Bellman–Ford
 
-Bellman–Ford lặp qua toàn bộ cạnh để nới lỏng khoảng cách:
+Bellman–Ford iterates over all edges to relax distances:
 
 \[
 dist[v]\gets\min(dist[v],dist[u]+w(u,v)).
 \]
 
-Danh sách cạnh cho phép quét toàn bộ `E` trực tiếp trong mỗi vòng. Với tối đa `V-1` vòng, độ phức tạp là `O(VE)`, cộng một lượt kiểm tra chu trình âm.
+An edge list lets us scan all `E` directly in each pass. Over up to `V-1` passes, time complexity is `O(VE)`, plus one pass to check negative cycles.
 
-### 16.3. BFS và DFS
+### 16.3. BFS and DFS
 
-BFS/DFS thường cần liệt kê láng giềng của đỉnh hiện tại. Nếu dùng edge list thuần, mỗi lần mở rộng một đỉnh có thể phải quét toàn bộ `E`; với nhiều đỉnh, tổng chi phí có thể lên tới `O(VE)`.
+BFS/DFS frequently need to list the neighbors of the current vertex. Using a raw edge list, expanding each vertex may scan all `E`; across many vertices, total cost can reach `O(VE)`.
 
-Chuyển sang adjacency list thường giúp BFS/DFS chạy trong `O(V+E)`.
+Converting to an adjacency list typically lets BFS/DFS run in `O(V+E)`.
 
 ### 16.4. Dijkstra
 
-Dijkstra thường cần lấy các cạnh đi ra từ đỉnh vừa được chọn. Edge list thuần không cung cấp danh sách cạnh đi ra nhanh, nên phải quét nhiều cạnh. Adjacency list thường là biểu diễn phù hợp hơn cho Dijkstra trên đồ thị thưa.
+Dijkstra needs outgoing edges from the newly selected vertex. A raw edge list does not provide fast outgoing-edge lists, forcing full scans. An adjacency list is generally better suited for Dijkstra on sparse graphs.
 
-Edge list vẫn có thể là định dạng đầu vào; chương trình có thể chuyển đổi sang adjacency list trước khi chạy.
+An edge list can still serve as the input format; the program can convert it into an adjacency list before running.
 
-## 17. Sắp xếp và lọc cạnh
+## 17. Sorting and Filtering Edges
 
-Một lợi thế của edge list là có thể thao tác theo toàn bộ bản ghi:
+One advantage of an edge list is operating across full records:
 
-- Sắp xếp theo trọng số.
-- Lọc cạnh theo loại.
-- Lấy các cạnh có capacity vượt ngưỡng.
-- Tìm cạnh có endpoint thuộc một nhóm.
-- Xuất dữ liệu cho công cụ phân tích khác.
+- Sort by weight.
+- Filter edges by type.
+- Extract edges whose capacity exceeds a threshold.
+- Find edges whose endpoints belong to a group.
+- Export data for external analysis tools.
 
-Ví dụ sắp xếp:
+Sorting example:
 
 ```python
 sorted_edges = sorted(
@@ -759,45 +759,45 @@ sorted_edges = sorted(
 )
 ```
 
-Thêm `edge_id` làm tiêu chí phụ giúp kết quả ổn định khi nhiều cạnh có cùng trọng số. Nếu chỉ cần thứ tự theo trọng số, có thể dùng riêng `edge.weight`.
+Adding `edge_id` as a secondary key keeps output deterministic when multiple edges share the same weight. If only weight order matters, `edge.weight` alone suffices.
 
-### 17.1. Không thay đổi danh sách trong lúc đang duyệt
+### 17.1. Do Not Mutate the List While Iterating
 
-Nếu xóa hoặc chèn trực tiếp vào list trong khi đang lặp, một số phần tử có thể bị bỏ qua hoặc duyệt lại tùy thao tác. Cách an toàn là:
+Deleting or inserting directly in a list during iteration can skip or revisit elements depending on the mutation. Safe alternatives:
 
-- Tạo danh sách kết quả mới khi lọc.
-- Thu thập ID cần xóa rồi xóa sau vòng lặp.
-- Dùng cấu trúc phù hợp nếu cập nhật liên tục.
+- Build a new result list when filtering.
+- Collect IDs to delete, then delete after the loop.
+- Use an appropriate structure if updates happen continuously.
 
-## 18. Xóa và cập nhật cạnh
+## 18. Removing and Updating Edges
 
-### 18.1. Xóa theo ID
+### 18.1. Removing by ID
 
-Với một ID riêng, dictionary cho phép tìm bản ghi trong `O(1)` kỳ vọng. Nhưng nếu lưu cạnh trong Python list, việc loại phần tử khỏi list vẫn cần tìm vị trí và dịch các phần tử phía sau, nên tổng chi phí `O(E)`.
+With a dedicated ID, a dictionary finds the record in expected `O(1)`. However, if edges live in a Python list, removing an element from the list still needs finding its position and shifting subsequent elements, totaling `O(E)`.
 
-Nếu cần xóa rất thường xuyên:
+If removals are very frequent:
 
-- Dùng dictionary làm kho cạnh chính, với `edge_id → Edge`.
-- Dùng cấu trúc hỗ trợ xóa nhanh hoặc danh sách liên kết có handle.
-- Dùng mảng vị trí và swap-delete nếu không cần giữ thứ tự cạnh.
+- Use a dictionary as the primary edge store mapping `edge_id → Edge`.
+- Use a structure supporting fast deletion or a linked list with handles.
+- Use a position array and swap-delete if edge ordering does not matter.
 
-Mỗi lựa chọn có trade-off về thứ tự duyệt, bộ nhớ và tính phức tạp của chỉ mục.
+Each choice trades off iteration order, memory, and index complexity.
 
-### 18.2. Cập nhật trọng số
+### 18.2. Updating Weights
 
-Nếu bản ghi là immutable, cập nhật bằng cách tạo bản ghi mới có cùng ID và thay thế bản ghi cũ trong kho lưu trữ. Nếu dùng list và map cùng lúc, phải cập nhật cả hai.
+If records are immutable, update by creating a new record with the same ID and replacing the old record in storage. When maintaining both a list and a map, update both.
 
-Một cách đơn giản là lưu dictionary làm nguồn dữ liệu chính và tạo list cạnh khi cần xuất hoặc sắp xếp. Khi đó cập nhật theo ID thuận tiện hơn, nhưng thứ tự duyệt cần được xác định riêng.
+A simpler approach is keeping the dictionary as the primary store and generating an edge list when exporting or sorting. Updates by ID become easier, though iteration order must be defined separately.
 
-### 18.3. Xóa đỉnh
+### 18.3. Removing Vertices
 
-Xóa một đỉnh thường kéo theo xóa tất cả cạnh có endpoint là đỉnh đó. Với edge list thuần, cần quét toàn bộ cạnh để lọc các bản ghi liên quan, tốn `O(E)`.
+Removing a vertex usually entails deleting all edges incident to it. With a raw edge list, filtering out matching records requires scanning all edges in `O(E)`.
 
-Sau đó xóa đỉnh khỏi `V`. Nếu có chỉ mục phụ theo endpoint, thao tác có thể nhanh hơn nhưng cần duy trì các chỉ mục đó mỗi khi thêm/xóa cạnh.
+Then remove the vertex from `V`. An auxiliary endpoint index makes this faster at the cost of maintaining that index on every edge addition/removal.
 
-## 19. Lưu trữ, tuần tự hóa và trao đổi dữ liệu
+## 19. Storage, Serialization, and Data Interchange
 
-Edge list dễ ghi ra file vì mỗi cạnh là một bản ghi độc lập. Một định dạng CSV đơn giản:
+Edge lists serialize cleanly to files because each edge is an independent record. A simple CSV format:
 
 ```text
 edge_id,source,target,weight
@@ -806,7 +806,7 @@ edge_id,source,target,weight
 12,C,D,6.0
 ```
 
-Tuy nhiên, để tái tạo đúng đồ thị, file cạnh có thể chưa đủ vì các đỉnh cô lập không xuất hiện trong đó. Có thể lưu thêm file vertex:
+However, to reconstruct the exact graph, an edge file alone may be insufficient because isolated vertices do not appear in it. A companion vertex file can be stored:
 
 ```text
 vertex_id
@@ -817,118 +817,118 @@ D
 isolated
 ```
 
-Khi nhập dữ liệu:
+When importing data:
 
-1. Đọc tập đỉnh.
-2. Tạo các đỉnh trước.
-3. Đọc từng bản ghi cạnh.
-4. Kiểm tra endpoint tồn tại hoặc áp dụng chính sách tự thêm.
-5. Kiểm tra ID trùng, kiểu trọng số và quy tắc hướng.
-6. Xác minh bất biến sau khi nhập.
+1. Read the vertex set.
+2. Create vertices first.
+3. Read each edge record.
+4. Validate endpoint existence or apply an auto-add policy.
+5. Validate duplicate IDs, weight types, and direction rules.
+6. Verify invariants after import.
 
-### 19.1. Định dạng dữ liệu cần lưu quy ước đồ thị
+### 19.1. Data Formats Need to Record Graph Conventions
 
-File nên ghi rõ:
+Files should explicitly state:
 
-- Đồ thị có hướng hay vô hướng.
-- Có cho phép cạnh song song hay không.
-- Có cho phép self-loop hay không.
-- Đơn vị và ý nghĩa của weight.
-- Quy tắc xử lý endpoint không tồn tại.
+- Whether the graph is directed or undirected.
+- Whether parallel edges are allowed.
+- Whether self-loops are allowed.
+- Units and meaning of `weight`.
+- Rules for handling missing endpoints.
 
-Nếu thiếu các thông tin này, cùng một danh sách bản ghi có thể bị diễn giải thành các đồ thị khác nhau.
+Without this metadata, the exact same list of records can be interpreted as different graphs.
 
-## 20. Những lỗi thường gặp
+## 20. Common Mistakes
 
-### Lỗi 1 — Chỉ lưu cạnh mà quên tập đỉnh
+### Mistake 1 — Storing only edges and forgetting the vertex set
 
-Các đỉnh cô lập biến mất. Hãy lưu `V` riêng nếu chúng là thành viên hợp lệ của đồ thị.
+Isolated vertices vanish. Store `V` separately if they are valid members of the graph.
 
-### Lỗi 2 — Lưu hai bản ghi cho một cạnh vô hướng
+### Mistake 2 — Storing two records for one undirected edge
 
-Nếu edge list quy ước một bản ghi cho mỗi cạnh vô hướng, tự thêm bản ghi ngược sẽ làm số cạnh và các phép đếm bị nhân đôi.
+If the edge list convention stores one record per undirected edge, adding a reverse record doubles edge counts and all edge-based totals.
 
-### Lỗi 3 — Xem (u,v) và (v,u) là khác nhau trong đồ thị vô hướng
+### Mistake 3 — Treating `(u,v)` and `(v,u)` as distinct in an undirected graph
 
-Hai cặp này cùng biểu diễn một cạnh logic trong đồ thị vô hướng. Có thể chuẩn hóa endpoint nếu cần khóa so sánh.
+Both pairs represent the same logical edge in an undirected graph. Canonicalize endpoints when a comparison key is needed.
 
-### Lỗi 4 — Gộp các cạnh song song
+### Mistake 4 — Merging parallel edges
 
-Hai cạnh cùng endpoint có thể là hai kết nối riêng. Chỉ gộp chúng khi mô hình bài toán yêu cầu đồ thị đơn hoặc có quy tắc tổng hợp rõ ràng.
+Two edges with the same endpoints can be two distinct connections. Merge them only when the problem model requires a simple graph or defines an explicit aggregation rule.
 
-### Lỗi 5 — Không cấp ID riêng cho cạnh song song
+### Mistake 5 — Not assigning separate IDs to parallel edges
 
-Không thể xóa hoặc cập nhật đúng một cạnh nếu chỉ định danh bằng cặp endpoint. Dùng edge ID khi cần thao tác riêng.
+You cannot delete or update a specific edge if you identify edges solely by endpoint pairs. Use edge IDs when per-edge operations are needed.
 
-### Lỗi 6 — Nhầm weight với capacity
+### Mistake 6 — Confusing `weight` with `capacity`
 
-Weight biểu diễn chi phí/độ dài theo thuật toán; capacity là giới hạn luồng. Hai trường có ngữ nghĩa khác nhau.
+`weight` represents cost/length in path algorithms; `capacity` is a flow limit. These two fields carry distinct semantics.
 
-### Lỗi 7 — Mặc định trọng số không âm
+### Mistake 7 — Assuming weights are non-negative by default
 
-Một số thuật toán chấp nhận trọng số âm. Hãy kiểm tra điều kiện của thuật toán, không âm thầm sửa dữ liệu.
+Some algorithms accept negative weights. Check algorithm preconditions rather than silently altering data.
 
-### Lỗi 8 — Tính bậc self-loop thành 1 trong đồ thị vô hướng
+### Mistake 8 — Counting a self-loop's degree as 1 in an undirected graph
 
-Self-loop có hai đầu mút tại cùng một đỉnh, nên đóng góp 2 vào bậc vô hướng.
+A self-loop has two endpoints at the same vertex, thus contributing 2 to undirected degree.
 
-### Lỗi 9 — Quên cạnh ngược khi chuyển đồ thị vô hướng sang adjacency list
+### Mistake 9 — Forgetting the reverse direction when converting an undirected graph to an adjacency list
 
-Một cạnh vô hướng cần xuất hiện trong danh sách kề của cả hai đầu mút. Với self-loop, quy ước bậc chuẩn thường thêm hai entry tại cùng đỉnh.
+An undirected edge must appear in both endpoints' adjacency lists. For self-loops, standard degree conventions typically add two entries at the same vertex.
 
-### Lỗi 10 — Dùng edge list thuần cho truy vấn láng giềng dày đặc
+### Mistake 10 — Using a raw edge list for heavy neighbor queries
 
-Mỗi lần tìm láng giềng phải quét `E`. Nếu BFS/DFS là thao tác chính, adjacency list thường phù hợp hơn.
+Every neighbor lookup scans `E`. If BFS/DFS is the main operation, an adjacency list is usually better.
 
-### Lỗi 11 — Xóa khỏi map nhưng quên xóa khỏi list
+### Mistake 11 — Deleting from the map while forgetting the list
 
-Hai bản sao lưu trữ mất đồng bộ. Mọi thao tác cập nhật phải giữ các bất biến của chỉ mục phụ.
+The two storage views fall out of sync. Every update operation must preserve auxiliary index invariants.
 
-### Lỗi 12 — Giả định thứ tự list là định danh cạnh
+### Mistake 12 — Assuming list position is an edge identifier
 
-Xóa hoặc sắp xếp có thể thay đổi vị trí. Dùng `edge_id` ổn định thay vì index hiện tại của list.
+Deletions or sorting change positions. Use a stable `edge_id` instead of current list index.
 
-## 21. Bài tập tự kiểm tra
+## 21. Self-Check Exercises
 
-**Bài 1 — Đỉnh cô lập.** Đồ thị có `V = {A,B,C,D}` và `E = {(A,B),(B,C)}`. Đỉnh nào cô lập? Vì sao edge list không đủ để suy ra toàn bộ V?
+**Exercise 1 — Isolated vertex.** A graph has `V = {A,B,C,D}` and `E = {(A,B),(B,C)}`. Which vertex is isolated? Why is an edge list insufficient to infer all of V?
 
-**Bài 2 — Có hướng.** Với cạnh `A → B`, có thể suy ra `B → A` tồn tại không? Hãy viết danh sách nếu cả hai hướng đều có.
+**Exercise 2 — Directed.** Given edge `A → B`, can we infer `B → A` exists? Write the list if both directions exist.
 
-**Bài 3 — Vô hướng.** Vì sao một cạnh `{A,B}` thường chỉ được lưu một lần trong edge list?
+**Exercise 3 — Undirected.** Why is an edge `{A,B}` usually stored only once in an edge list?
 
-**Bài 4 — Cạnh song song.** Có hai tuyến riêng nối A và B. Cần lưu trường nào để xóa đúng một tuyến?
+**Exercise 4 — Parallel edges.** Two separate routes connect A and B. Which field is needed to delete just one route?
 
-**Bài 5 — Self-loop.** Một self-loop tại C đóng góp bao nhiêu vào bậc của C trong đồ thị vô hướng?
+**Exercise 5 — Self-loop.** How much does a self-loop at C contribute to C's degree in an undirected graph?
 
-**Bài 6 — Bậc có hướng.** Với các cạnh `A→B`, `C→B`, `B→B`, hãy tính in-degree và out-degree của B.
+**Exercise 6 — Directed degree.** Given edges `A→B`, `C→B`, `B→B`, calculate the in-degree and out-degree of B.
 
-**Bài 7 — Độ phức tạp.** Vì sao tìm một cạnh giữa u và v trong edge list cơ bản là `O(E)`?
+**Exercise 7 — Complexity.** Why is finding an edge between u and v in a basic edge list `O(E)`?
 
-**Bài 8 — Chỉ mục ID.** Dictionary giúp tìm cạnh theo ID nhanh, nhưng vì sao xóa khỏi Python list vẫn là `O(E)`?
+**Exercise 8 — ID index.** A dictionary makes finding an edge by ID fast, yet why is removing from a Python list still `O(E)`?
 
-**Bài 9 — Chọn biểu diễn.** Kruskal và BFS có xu hướng phù hợp với edge list hay adjacency list? Giải thích.
+**Exercise 9 — Choosing representation.** Do Kruskal and BFS tend to fit an edge list or an adjacency list? Explain.
 
-**Bài 10 — Trọng số.** Vì sao cấu trúc edge record có thể lưu trọng số âm nhưng Dijkstra vẫn phải từ chối đồ thị có cạnh âm?
+**Exercise 10 — Weights.** Why can an edge record structure store negative weights while Dijkstra must still reject graphs with negative edges?
 
-**Bài 11 — Chuyển đổi.** Một cạnh vô hướng A–B được chuyển sang adjacency list như thế nào? Nếu A=B thì quy ước bậc chuẩn cần xử lý ra sao?
+**Exercise 11 — Conversion.** How is an undirected edge A–B converted to an adjacency list? If A=B, how should standard degree conventions handle it?
 
-**Bài 12 — Bất biến.** Nêu ít nhất bốn bất biến cần kiểm tra khi edge list có ID và chỉ mục `edge_by_id`.
+**Exercise 12 — Invariants.** List at least four invariants to check when an edge list has IDs and an `edge_by_id` index.
 
-### Gợi ý đáp án chọn lọc
+### Selected Answer Hints
 
-- **Bài 1:** D cô lập; edge list không ghi nhận D vì D không là endpoint của cạnh nào.
-- **Bài 2:** Không. Nếu cả hai hướng tồn tại, lưu `(A,B)` và `(B,A)` thành hai bản ghi.
-- **Bài 3:** Vì edge list lưu một bản ghi cho mỗi cạnh logic; lưu thêm chiều ngược sẽ đếm trùng.
-- **Bài 4:** Một `edge_id` duy nhất cho mỗi tuyến/cạnh.
-- **Bài 5:** 2.
-- **Bài 6:** `in-degree(B)=3` và `out-degree(B)=1`; cạnh loop đóng góp một vào cả hai.
-- **Bài 7:** Phải kiểm tra endpoint của tối đa E bản ghi nếu không có chỉ mục theo cặp đỉnh.
-- **Bài 8:** List cần tìm phần tử và dịch các phần tử sau vị trí xóa; dictionary chỉ làm bước tra ID nhanh.
-- **Bài 9:** Kruskal thuận tiện với edge list vì sắp xếp mọi cạnh; BFS thuận tiện với adjacency list vì cần láng giềng từng đỉnh.
-- **Bài 10:** Edge list là mô hình dữ liệu tổng quát; điều kiện trọng số là ràng buộc của thuật toán Dijkstra.
-- **Bài 11:** Thêm B vào adjacency[A] và A vào adjacency[B]. Với self-loop vô hướng, quy ước bậc chuẩn đếm hai đầu mút tại cùng đỉnh.
-- **Bài 12:** Endpoint thuộc V; ID duy nhất; list và map cùng số lượng; map trỏ đúng record; mỗi cạnh chỉ lưu theo quy ước hướng; ID kế tiếp không đụng ID đã cấp.
+- **Exercise 1:** D is isolated; the edge list does not record D because D is not an endpoint of any edge.
+- **Exercise 2:** No. If both directions exist, store `(A,B)` and `(B,A)` as two records.
+- **Exercise 3:** Because an edge list stores one record per logical edge; adding the reverse would double-count it.
+- **Exercise 4:** A unique `edge_id` per route/edge.
+- **Exercise 5:** 2.
+- **Exercise 6:** `in-degree(B)=3` and `out-degree(B)=1`; the self-loop contributes one to each.
+- **Exercise 7:** You must check the endpoints of up to E records without a vertex-pair index.
+- **Exercise 8:** The list must search for the element and shift elements after the removed position; the dictionary only speeds up the ID lookup step.
+- **Exercise 9:** Kruskal works well with an edge list because it sorts all edges; BFS works well with an adjacency list because it needs per-vertex neighbors.
+- **Exercise 10:** An edge list is a general data model; weight restrictions are preconditions of Dijkstra's algorithm.
+- **Exercise 11:** Add B to `adjacency[A]` and A to `adjacency[B]`. For an undirected self-loop, standard degree convention counts two endpoints at the same vertex.
+- **Exercise 12:** Endpoints belong to V; IDs are unique; list and map have equal size; map points to matching record; each edge is stored per direction convention; next ID does not collide with issued IDs.
 
-## 22. Ghi nhớ
+## 22. Key Takeaways
 
-Danh sách cạnh lưu đồ thị dưới dạng một bản ghi cho mỗi cạnh logic, còn tập đỉnh cần được giữ riêng để không mất các đỉnh cô lập. Bản ghi cơ bản có hai endpoint; có thể mở rộng bằng `edge_id`, weight, capacity và metadata. Đồ thị có hướng phân biệt `(u,v)` với `(v,u)`; đồ thị vô hướng thường lưu một bản ghi cho cạnh `{u,v}`. ID riêng giúp phân biệt cạnh song song và cập nhật/xóa đúng cạnh. Edge list duyệt toàn bộ cạnh trong `O(E)`, thêm cạnh cuối trong `O(1)` khấu hao, nhưng truy vấn láng giềng và bậc một đỉnh thường cần `O(E)`. Cấu trúc này phù hợp với Kruskal, Bellman–Ford, lọc/sắp xếp cạnh và trao đổi dữ liệu; BFS/DFS hoặc Dijkstra thường cần adjacency list để truy cập láng giềng hiệu quả. Luôn giữ rõ quy ước hướng, self-loop, cạnh song song, trọng số và các bất biến của chỉ mục phụ.
+An edge list stores a graph as one record per logical edge, while the vertex set must be maintained separately to avoid losing isolated vertices. Basic records contain two endpoints and can extend with `edge_id`, weight, capacity, and metadata. Directed graphs distinguish `(u,v)` from `(v,u)`; undirected graphs usually store one record per edge `{u,v}`. Separate IDs distinguish parallel edges and allow updating/deleting specific edges. An edge list iterates all edges in `O(E)` and appends in `O(1)` amortized, though neighbor queries and single-vertex degree queries usually take `O(E)`. This structure suits Kruskal, Bellman–Ford, edge filtering/sorting, and data exchange; BFS/DFS or Dijkstra generally require an adjacency list for efficient neighbor access. Always preserve direction conventions, self-loop rules, parallel edges, weights, and auxiliary index invariants.

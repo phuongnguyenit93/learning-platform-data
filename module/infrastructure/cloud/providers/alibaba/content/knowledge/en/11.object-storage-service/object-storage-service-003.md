@@ -1,32 +1,32 @@
-# Storage class và lựa chọn theo tần suất truy cập
+# Storage Classes and Selection by Access Frequency
 
-## 1. Đặt vấn đề: dữ liệu nào cần truy cập ngay, dữ liệu nào có thể chờ?
+## 1. Problem Statement: Which Data Needs Instant Access, and Which Can Wait?
 
-Một hệ thống thương mại điện tử có thể lưu **ảnh sản phẩm** được tải hàng triệu lần mỗi ngày, **hóa đơn điện tử** có thể được khách hàng tải lại vài lần mỗi năm, **log vận hành** chỉ dùng khi điều tra sự cố, và **bản sao lưu lịch sử** phải giữ nhiều năm nhưng hầu như không bao giờ được đọc. Nếu tất cả các loại dữ liệu đều sử dụng cùng một mức lưu trữ, hệ thống có thể tốn chi phí không cần thiết; nếu chuyển toàn bộ sang mức rẻ nhất, ứng dụng có nguy cơ không đọc được dữ liệu khi người dùng cần.
+An e-commerce system may store **product images** downloaded millions of times per day, **electronic invoices** downloaded by customers a few times a year, **operational logs** used only during incident investigations, and **historical backups** retained for years but almost never read. If all data types use the same storage tier, the system may incur unnecessary expense; if everything is moved to the cheapest tier, the application risks failing to read data when users need it.
 
-**Object Storage Service (OSS)** của Alibaba Cloud cung cấp nhiều **storage class** nhằm cân bằng giữa giá lưu trữ, tần suất truy cập, độ trễ đọc và chi phí lấy dữ liệu. Lớp lưu trữ không chỉ là một nhãn của file: thay đổi nó có thể ảnh hưởng đến cách đọc, cách khôi phục và hóa đơn.
+Alibaba Cloud **Object Storage Service (OSS)** provides multiple **storage classes** to balance storage price, access frequency, retrieval latency, and data retrieval costs. A storage class is not just a label on a file: changing it can affect how objects are read, restored, and billed.
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, người học tìm hiểu cách xây dựng và vận hành ứng dụng trên Alibaba Cloud, từ tài khoản, RAM, VPC, ECS, OSS và cơ sở dữ liệu đến container, serverless, tích hợp sự kiện, an toàn, khả năng mở rộng, giám sát và chi phí. Bài thuộc chương **Object Storage Service** này tập trung vào chủ đề **Storage class và lựa chọn theo tần suất truy cập**, với bài toán thực hành Spring Boot, ảnh sản phẩm, backup và log.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners study how to build and operate applications on Alibaba Cloud, from accounts, RAM, VPC, ECS, OSS, and databases to containers, serverless, event integration, security, scalability, monitoring, and cost control. This lesson in the **Object Storage Service** chapter focuses on **Storage classes and selection by access frequency**, grounded in practical Spring Boot, product image, backup, and log scenarios.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt **Standard, Infrequent Access (IA), Archive, Cold Archive và Deep Cold Archive**.
-- Xác định class phù hợp từ **tần suất truy cập, độ trễ truy xuất cho phép, thời gian lưu dự kiến, kích thước object và redundancy**.
-- Giải thích **64 KB minimum billable size**, **minimum storage duration**, early-deletion charge, data retrieval và temporary restored replica.
-- Phân biệt **Archive RestoreObject** với **Archive Direct Read**; biết khi nào ứng dụng cần workflow restore bất đồng bộ.
-- Thiết kế **lifecycle rules** dựa trên last-modified hoặc last-access, kiểm soát prefix/tag/object-size và thứ tự chuyển tier.
-- Đọc metadata/storage class, lập bảng TCO, áp dụng RAM least privilege, giám sát hóa đơn và thiết kế chính sách phục hồi dữ liệu.
+- Distinguish **Standard, Infrequent Access (IA), Archive, Cold Archive, and Deep Cold Archive**.
+- Select an appropriate class from **access frequency, acceptable retrieval latency, expected retention, object size, and redundancy**.
+- Explain **64 KB minimum billable size**, **minimum storage duration**, early-deletion charges, data retrieval fees, and temporary restored replicas.
+- Distinguish **Archive RestoreObject** from **Archive Direct Read**; recognize when an application needs an asynchronous restore workflow.
+- Design **lifecycle rules** based on last-modified or last-access time, controlling prefix/tag/object-size filters and tier transition ordering.
+- Inspect metadata/storage classes, build a TCO table, apply RAM least privilege, monitor billing, and design data recovery policies.
 
-> **Phạm vi:** Alibaba Cloud công bố năm storage class nêu trên trong tài liệu OSS tháng 9/2026. Khả năng hỗ trợ ZRS/LRS, thao tác chuyển class, restore priority, hạn mức, giá và API có thể phụ thuộc region và thời điểm. Tài liệu này dùng để ra quyết định và thực hành có kiểm soát; trước production cần kiểm tra giá/giới hạn tại region thật.
+> **Scope:** Alibaba Cloud documents the five storage classes above in the September 2026 OSS documentation. ZRS/LRS support, class transitions, restore priorities, quotas, pricing, and APIs may depend on Region and date. Use this material for design decisions and controlled labs; before production, verify pricing and limits in the target Region.
 
-## 2. Storage class nằm ở đâu trong OSS?
+## 2. Where Do Storage Classes Sit in OSS?
 
-Một **bucket** thuộc một region và có cấu hình redundancy, phân quyền, lifecycle, versioning và storage class mặc định. Bên trong bucket có **object** với tên khóa (object key), nội dung và metadata; mỗi object có storage class theo cách nó được tạo hoặc chuyển đổi.
+A **bucket** belongs to a Region and has settings for redundancy, permissions, lifecycle, versioning, and default storage class. Inside the bucket reside **objects**, each with an object key, content, and metadata; each object carries a storage class based on how it was created or transitioned.
 
 ```mermaid
 flowchart TB
-    CLIENT["Web/mobile và Spring Boot"]
-    EDGE["CDN hoặc API service"]
+    CLIENT["Web/mobile and Spring Boot"]
+    EDGE["CDN or API service"]
     BUCKET["OSS bucket: commerce-data"]
     STD["Standard: assets/hot/"]
     IA["IA: invoices/recent/"]
@@ -41,155 +41,155 @@ flowchart TB
     BUCKET --> DEEP
 ```
 
-Sơ đồ nhóm theo **prefix để diễn giải**, không hàm ý prefix tự động quyết định class. Cần đặt class khi upload, dùng `CopyObject` để chuyển thủ công, hoặc cấu hình **lifecycle rule** để OSS chuyển object vào class phù hợp. Một bucket có thể chứa nhiều class cùng lúc.
+The diagram groups by **prefix for illustration**; prefixes do not automatically determine storage class. You must specify the class on upload, use `CopyObject` to convert manually, or configure **lifecycle rules** for OSS to transition objects into the right class. A single bucket can hold objects of multiple classes simultaneously.
 
-**Cloud disk, NAS và OSS là ba loại storage khác nhau:**
+**Cloud disk, NAS, and OSS are three distinct storage types:**
 
-| Đặc tính | Cloud disk EBS | File Storage NAS | OSS |
+| Characteristic | Cloud Disk EBS | File Storage NAS | OSS |
 |---|---|---|---|
-Giao diện | Block device/file system của ECS | File system mạng | Object API theo bucket/key |
-Truy cập | OS read/write block | Mount và thao tác file | HTTP/SDK/ossutil |
-Đơn vị vận hành | Disk, partition, filesystem | File/share/mount | Bucket, object, version, metadata |
-Chuyển dữ liệu nóng/lạnh | Thường phải thiết kế disk/backup khác | Tùy loại NAS/tiering | Storage class + lifecycle rules |
-Ví dụ | Data disk của DB tự vận hành | Nhiều ECS dùng chung thư mục | Ảnh, log, tài liệu, backup, media |
+Interface | ECS block device / filesystem | Network filesystem | Object API by bucket/key |
+Access | OS block read/write | Mount and file operations | HTTP/SDK/ossutil |
+Operational unit | Disk, partition, filesystem | File/share/mount | Bucket, object, version, metadata |
+Hot/cold tiering | Often requires separate disks/backups | Depends on NAS type/tiering | Storage classes + lifecycle rules |
+Example | Self-managed DB data disk | Shared directory across ECS instances | Images, logs, documents, backups, media |
 
-Storage class OSS chủ yếu quyết định **cách lưu và lấy object**, không thay thế database index, khóa giao dịch hay filesystem POSIX. Ứng dụng cần cập nhật một phần của file liên tục theo byte offset thường không nên xem OSS như một block disk thông thường.
+OSS storage classes primarily govern **how objects are stored and retrieved**—they do not replace database indexes, transaction locks, or POSIX filesystems. Applications that continuously update parts of a file at arbitrary byte offsets should generally not treat OSS like a standard block disk.
 
-## 3. Năm storage class trên Alibaba Cloud OSS
+## 3. Five Storage Classes on Alibaba Cloud OSS
 
-| Storage class | Mẫu truy cập phù hợp | Đọc dữ liệu | Thời gian lưu tối thiểu | Dung lượng tính phí tối thiểu/object |
+| Storage Class | Suitable Access Pattern | Data Retrieval | Minimum Storage Duration | Minimum Billable Size / Object |
 |---|---|---|---|---|
-**Standard** | Truy cập thường xuyên, cần phản hồi ngay | Real-time | Không có | Kích thước thực |
-**Infrequent Access (IA)** | Thỉnh thoảng đọc, vẫn cần truy cập ngay | Real-time, có thể có retrieval fee | **30 ngày** | **64 KB** |
-**Archive** | Hiếm đọc, có thể chờ khôi phục hoặc mua direct read | Restore khoảng **1 phút**; direct read nếu bucket bật tính năng | **60 ngày** | **64 KB** |
-**Cold Archive** | Rất hiếm đọc, chấp nhận chờ theo giờ | Phải restore, khoảng **1–12 giờ** tùy ưu tiên | **180 ngày** | **64 KB** |
-**Deep Cold Archive** | Lưu rất lâu, rất hiếm đọc, chấp nhận chờ dài | Phải restore, khoảng **12 hoặc 48 giờ** | **180 ngày** | **64 KB** |
+**Standard** | Frequent access, instant response required | Real-time | None | Actual size |
+**Infrequent Access (IA)** | Occasional reads, still needs instant access | Real-time, retrieval fee may apply | **30 days** | **64 KB** |
+**Archive** | Rarely read, can wait for restore or pay for direct read | Restore ~**1 minute**; direct read if enabled on bucket | **60 days** | **64 KB** |
+**Cold Archive** | Very rarely read, hours-long wait acceptable | Must restore, ~**1–12 hours** depending on priority | **180 days** | **64 KB** |
+**Deep Cold Archive** | Very long-term retention, extremely rare reads, long wait acceptable | Must restore, ~**12 or 48 hours** | **180 days** | **64 KB** |
 
-Các mốc đọc là **ước lượng theo tài liệu**, không phải SLA độ trễ cho mọi object và mọi thời điểm. Các class lạnh có thể rẻ hơn trên **giá lưu trữ/GB-tháng** nhưng phát sinh **phí retrieval/request**, và restore Cold/Deep Cold còn có chi phí temporary replica. Một object nhỏ 1 KB ở IA/Archive/Cold/Deep Cold vẫn tính phần dung lượng tối thiểu tương đương **64 KB**.
+Retrieval times are **documented estimates**, not hard latency SLAs for every object at every moment. Colder classes may offer lower **storage unit prices per GB-month** while incurring **retrieval/request fees**, and restoring Cold/Deep Cold objects also incurs temporary replica charges. A tiny 1 KB object in IA/Archive/Cold/Deep Cold is still billed for a minimum of **64 KB**.
 
-### 3.1. Standard — dữ liệu nóng
+### 3.1. Standard — Hot Data
 
-Standard là class mặc định khi upload nếu không chỉ định class khác. Đây là lựa chọn cho ảnh/logo, CSS/JS, tài liệu đang được truy cập nhiều, sản phẩm media mới xuất bản, dữ liệu có tần suất đọc chưa rõ hoặc bất kỳ workload nào yêu cầu real-time mà không muốn điều phối restore.
+Standard is the default class on upload unless another class is specified. It fits product images/logos, CSS/JS, frequently accessed documents, newly published media, data with unknown read patterns, or any workload requiring real-time reads without coordinating restores.
 
-- Không có thời gian lưu trữ tối thiểu như IA/Archive.
-- Tính dung lượng theo kích thước thực của object.
-- Hỗ trợ **LRS hoặc ZRS** ở region phù hợp.
-- Lưu trữ có thể đắt hơn lớp lạnh, nhưng tránh retrieval charge đặc thù của những class lạnh.
+- No minimum storage duration like IA/Archive.
+- Billed by actual object size.
+- Supports **LRS or ZRS** in applicable Regions.
+- Storage may cost more than colder tiers, but avoids retrieval fees specific to colder classes.
 
-Không nên chuyển dữ liệu đang phục vụ giao diện khách hàng sang Archive chỉ vì hiện tại cache CDN có HIT cao: khi cache bị miss, purge hoặc deploy, origin vẫn cần trả ảnh/tệp kịp thời.
+Do not move customer-facing assets to Archive just because the CDN currently enjoys a high cache HIT ratio: on cache misses, purges, or deployments, the origin still needs to serve images/files promptly.
 
-### 3.2. Infrequent Access (IA) — ít đọc nhưng cần ngay
+### 3.2. Infrequent Access (IA) — Rarely Read, Needed Immediately
 
-IA phù hợp dữ liệu ít được lấy lại nhưng khi cần thì phải trả về ngay: backup gần đây, tài liệu kế toán có thể truy cập theo yêu cầu, ảnh cũ ít được xem hoặc hồ sơ lưu giữ cần truy xuất không phải qua restore job.
+IA suits data fetched infrequently that must still be returned immediately when requested: recent backups, on-demand accounting records, older rarely viewed images, or retained records that cannot wait for a restore job.
 
-- **Real-time access**, nhưng **đọc dữ liệu có phí retrieval** bên cạnh phí request/traffic thông thường.
-- **Minimum storage duration 30 ngày**: xóa hoặc chuyển class quá sớm vẫn có khoản phí cho thời gian còn thiếu.
-- **Minimum billable size 64 KB/object**: hàng triệu object rất nhỏ có thể khiến dung lượng tính phí lớn hơn dữ liệu thực nhiều lần.
-- Hỗ trợ **LRS và ZRS** khi region có khả năng tương ứng.
+- **Real-time access**, though **reads incur retrieval fees** alongside standard request/traffic charges.
+- **30-day minimum storage duration**: deleting or transitioning classes early still incurs charges for the remaining period.
+- **64 KB minimum billable size/object**: millions of tiny objects can inflate billable capacity far beyond raw data size.
+- Supports **LRS and ZRS** where supported by the Region.
 
-IA không phải phương án tốt chỉ vì “ít truy cập” nếu object chỉ sống 2–7 ngày hoặc được đọc đi đọc lại trong đợt cao điểm. Khi dữ liệu được truy cập nhiều lần, phí retrieval có thể làm tổng chi phí cao hơn Standard.
+IA is not a good choice merely because data is "infrequently accessed" if objects only live 2–7 days or get read repeatedly during traffic spikes. When read volume rises, retrieval fees can make total cost higher than Standard.
 
-### 3.3. Archive — dữ liệu lưu lâu, có lựa chọn đọc trực tiếp
+### 3.3. Archive — Long-Term Storage with Optional Direct Read
 
-Archive dùng cho media cũ, bản ghi tài chính, tài liệu pháp lý, ảnh nghiên cứu hoặc log dài hạn không thường xuyên tra cứu. Class này có:
+Archive targets old media, financial records, legal documents, research imagery, or long-term logs queried infrequently. Features include:
 
-- **Minimum storage duration 60 ngày**, **64 KB/object**.
-- Mặc định đọc qua **restore** để tạo bản tạm thời có thể truy cập; thời gian phục hồi thường khoảng **1 phút**.
-- **Archive Direct Read** cho phép truy cập object Archive chưa restore theo thời gian thực **nếu tính năng được bật cho bucket**; cách này có phí retrieval theo chính sách riêng.
-- Hỗ trợ **LRS và ZRS** ở nơi triển khai phù hợp.
+- **60-day minimum storage duration**, **64 KB/object** minimum billable size.
+- By default, read via **restore** to create a readable temporary copy; restore time is typically around **1 minute**.
+- **Archive Direct Read** enables real-time reads of unrestored Archive objects **if enabled on the bucket**; this carries separate retrieval pricing.
+- Supports **LRS and ZRS** in supported deployments.
 
-Không đánh đồng “Archive có thể direct read” với “Archive lúc nào cũng giống Standard”. Chức năng direct read phải bật và có giới hạn/biểu phí khác; với lưu lượng đọc tăng, Standard hoặc IA có thể kinh tế hơn.
+Do not equate "Archive supports direct read" with "Archive always behaves like Standard." Direct read must be explicitly enabled and comes with distinct limits and pricing; for growing read traffic, Standard or IA can be more economical.
 
-### 3.4. Cold Archive — dữ liệu lạnh có RTO theo giờ
+### 3.4. Cold Archive — Cold Data with Hour-Scale RTO
 
-Cold Archive phù hợp bản sao lưu dài hạn, video gốc ít dùng, hồ sơ tuân thủ hoặc dữ liệu phục vụ khôi phục định kỳ hiếm hoi.
+Cold Archive suits long-term backups, rarely used raw video, compliance records, or data for infrequent periodic recovery.
 
-- **Minimum storage duration 180 ngày**, **64 KB/object**.
-- **Không hỗ trợ Archive Direct Read**: phải gọi restore trước khi tải/đọc dữ liệu.
-- Có các mức ưu tiên restore: **Expedited** thường trong 1 giờ, **Standard** khoảng 2–5 giờ, **Bulk** khoảng 5–12 giờ.
-- Có **phí yêu cầu restore, phí retrieval theo dung lượng và phí temporary restored replica** theo biểu phí.
-- Class này theo tài liệu hỗ trợ **LRS**, không được suy ra có ZRS chỉ vì Standard trong cùng bucket dùng ZRS.
+- **180-day minimum storage duration**, **64 KB/object** minimum billable size.
+- **Does not support Archive Direct Read**: must call restore before reading/downloading data.
+- Restore priority tiers: **Expedited** typically within 1 hour, **Standard** ~2–5 hours, **Bulk** ~5–12 hours.
+- Incurs **restore request fees, capacity retrieval fees, and temporary restored replica fees** per pricing schedule.
+- Documented as supporting **LRS**; do not infer ZRS support just because Standard objects in the same bucket use ZRS.
 
-Nếu API cần phản hồi trong 200 ms, Cold Archive không phù hợp làm nguồn dữ liệu duy nhất. Thiết kế phải có tầng dữ liệu nóng hoặc workflow request-then-restore được chấp nhận.
+If an API must respond within 200 ms, Cold Archive cannot be the sole data source. Designs must include a hot tier or an accepted request-then-restore workflow.
 
-### 3.5. Deep Cold Archive — dữ liệu cực lạnh
+### 3.5. Deep Cold Archive — Extremely Cold Data
 
-Deep Cold Archive dùng cho dữ liệu cần giữ rất lâu và hiếm hoặc gần như không bao giờ truy xuất: tài liệu pháp lý ít thay đổi, historical research data, dữ liệu lưu trữ tuân thủ hoặc bản sao lưu cấp cuối.
+Deep Cold Archive is intended for data retained very long-term and accessed rarely or almost never: static legal archives, historical research data, compliance archives, or last-resort backups.
 
-- **Minimum storage duration 180 ngày**, **64 KB/object**.
-- Phải restore trước khi đọc; ưu tiên **Expedited** thường khoảng 12 giờ hoặc **Standard** khoảng 48 giờ.
-- Có phí retrieval request, retrieval capacity và temporary replica; cần xét hạn mức/khối lượng restore ở region.
-- **LRS** theo mô tả sản phẩm tại thời điểm đối chiếu.
+- **180-day minimum storage duration**, **64 KB/object** minimum billable size.
+- Must restore before reading; **Expedited** priority typically ~12 hours or **Standard** ~48 hours.
+- Incurs retrieval request, retrieval capacity, and temporary replica charges; consider regional restore quotas/throughput limits.
+- **LRS** per product specification at time of reference.
 
-Deep Cold Archive **không phù hợp** làm bucket mặc định cho tệp mới mà ứng dụng thường đọc. Chỉ chọn khi yêu cầu khôi phục cho phép chờ đến vài ngày và chi phí truy xuất đã được đưa vào mô hình TCO.
+Deep Cold Archive is **unsuitable** as the default bucket class for newly uploaded files that applications read regularly. Choose it only when recovery SLAs tolerate multi-day waits and retrieval costs are factored into TCO.
 
-## 4. Trục nóng → lạnh và quyết định đầu tiên
+## 4. The Hot → Cold Axis and Initial Decisions
 
 ```mermaid
 flowchart LR
-    HOT["Standard<br/>Real-time, đọc thường xuyên"]
-    WARM["IA<br/>Real-time, ít đọc"]
-    ARCH["Archive<br/>Restore ~1 phút hoặc direct read"]
-    COLD["Cold Archive<br/>Restore theo giờ"]
-    DEEP["Deep Cold Archive<br/>Restore 12/48 giờ"]
-    HOT -->|"Dữ liệu bớt truy cập"| WARM
-    WARM -->|"Lưu dài hơn"| ARCH
-    ARCH -->|"Hiếm truy xuất"| COLD
-    COLD -->|"Cực hiếm truy xuất"| DEEP
+    HOT["Standard<br/>Real-time, frequent reads"]
+    WARM["IA<br/>Real-time, infrequent reads"]
+    ARCH["Archive<br/>~1-min restore or direct read"]
+    COLD["Cold Archive<br/>Hours-scale restore"]
+    DEEP["Deep Cold Archive<br/>12/48-hour restore"]
+    HOT -->|"Less frequent reads"| WARM
+    WARM -->|"Longer retention"| ARCH
+    ARCH -->|"Rare retrieval"| COLD
+    COLD -->|"Extremely rare retrieval"| DEEP
 ```
 
-Sơ đồ biểu diễn **phương án thiết kế thông thường**; không có nghĩa mọi chuyển đổi giữa các class hoặc redundancy mode đều được hỗ trợ trong mọi region. Lifecycle có các đường chuyển được phép theo LRS/ZRS và điều kiện tối thiểu; việc chuyển ngược từ lạnh về nóng có thể phải dùng `CopyObject`, restore hoặc cách khác theo tài liệu.
+This diagram shows a **common design progression**; it does not imply every transition between classes or redundancy modes is supported in every Region. Lifecycle supports permitted transition paths across LRS/ZRS and minimum intervals; moving back from cold to hot may require `CopyObject`, restore, or other documented mechanisms.
 
-### 4.1. Sáu câu hỏi quyết định
+### 4.1. Six Decision Questions
 
-1. **Tần suất đọc:** object được GET bao nhiêu lần mỗi tuần/tháng/quý? Một object ít đọc không đại diện cho tổng bucket.
-2. **Mức độ khẩn cấp:** dữ liệu cần trả ngay hay chờ 1 phút, 5 giờ hoặc 48 giờ vẫn chấp nhận?
-3. **Tuổi thọ dự kiến:** object tồn tại vài ngày, vài tháng hay nhiều năm? Có thể bị delete/overwrite trước thời gian lưu tối thiểu không?
-4. **Kích thước và số lượng:** có hàng triệu file nhỏ dưới 64 KB không?
-5. **Yêu cầu chịu lỗi:** cần LRS hay ZRS, cần phục hồi khi mất một zone, có nhu cầu cross-region DR không?
-6. **Tổng chi phí:** storage + operations + retrieval + restore + temporary replica + traffic + lifecycle + backup/monitoring bằng bao nhiêu?
+1. **Read frequency:** how many GETs per week/month/quarter does an object receive? One cold object does not represent the entire bucket.
+2. **Urgency:** must data return immediately, or are 1-minute, 5-hour, or 48-hour waits acceptable?
+3. **Expected lifespan:** do objects live days, months, or years? Could they be deleted/overwritten before the minimum duration?
+4. **Size and count:** are there millions of small files under 64 KB?
+5. **Fault-tolerance needs:** is LRS or ZRS required, must data survive a zone failure, is cross-region DR needed?
+6. **Total cost:** what is storage + operations + retrieval + restore + temporary replica + traffic + lifecycle + backup/monitoring?
 
-Một quy tắc mở đầu hợp lý là **Standard khi chưa chắc access pattern**; đo thực tế rồi chuyển bằng lifecycle, thay vì khóa ngay dữ liệu mới vào lớp phục hồi chậm.
+A sensible starting rule is **Standard when access patterns are uncertain**; measure real usage and transition via lifecycle instead of locking fresh data into slow-restore tiers upfront.
 
-## 5. Tần suất truy cập không phải tiêu chí duy nhất
+## 5. Access Frequency Is Not the Only Criterion
 
-| Nhóm object | Tần suất thực tế | RTO đọc tối đa | Thời gian giữ | Class ứng viên |
+| Object Group | Actual Frequency | Max Read RTO | Retention | Candidate Class |
 |---|---|---|---|---|
-Ảnh sản phẩm đang bán | Nhiều lần/ngày | Vài chục–vài trăm ms ở đường ứng dụng | Còn sản phẩm | Standard + CDN |
-Ảnh sản phẩm đã ngừng bán | Có thể vài lần/tháng | Vẫn phải có ngay khi khách mở trang cũ | Nhiều tháng | Standard hoặc IA sau khi đo phí |
-PDF hóa đơn năm trước | Ít đọc | Có thể cần tải ngay khi khách yêu cầu | Theo chính sách kế toán | IA nếu ít đọc và object đủ lớn |
-Log tháng trước | Một vài lần khi điều tra | Có thể chờ phút | 6–12 tháng | IA hoặc Archive |
-Backup cũ dùng khi diễn tập DR | Rất hiếm | RTO tính bằng giờ | 1–3 năm | Archive/Cold Archive theo RTO |
-Tài liệu tuân thủ lâu dài | Gần như không bao giờ | Chờ 48 giờ được chấp nhận | Nhiều năm | Deep Cold Archive, kiểm soát retention |
-Tệp tạm của job import | Được tạo và xóa sau 1 ngày | Real-time khi job chạy | 24 giờ | Standard, lifecycle expiration |
-10 triệu JSON nhỏ 2 KB | Ít đọc | Tùy use case | Nhiều tháng | Cân nhắc Standard hoặc đóng gói logic trước khi chuyển IA |
+Active product images | Many times/day | Tens–hundreds of ms at app layer | While product is active | Standard + CDN |
+Discontinued product images | Maybe a few times/month | Still needed immediately on old pages | Many months | Standard or IA after measuring fees |
+Prior-year invoice PDFs | Rarely read | May need instant download on customer request | Per accounting policy | IA if rarely read and objects are large enough |
+Last month's logs | A few times during incidents | Minutes-long wait acceptable | 6–12 months | IA or Archive |
+Old backups for DR drills | Very rare | Hours-scale RTO | 1–3 years | Archive/Cold Archive per RTO |
+Long-term compliance docs | Almost never | 48-hour wait acceptable | Many years | Deep Cold Archive, controlled retention |
+Temp files from import job | Created and deleted after 1 day | Real-time while job runs | 24 hours | Standard, lifecycle expiration |
+10 million 2 KB JSONs | Rarely read | Depends on use case | Many months | Consider Standard or logical bundling before IA |
 
-Tần suất là **theo object**, không chỉ tổng GET trên bucket: trong một bucket ảnh, 1% ảnh có thể chiếm 90% lượt đọc. Do đó rule theo **prefix/tag/last-access** hoặc cách phân loại riêng thường tốt hơn áp một chính sách “mọi ảnh sau 30 ngày thành Cold Archive”.
+Frequency is **per object**, not merely total bucket GETs: in an image bucket, 1% of images may account for 90% of reads. Rules scoped by **prefix/tag/last-access** or explicit categorization therefore beat a blanket "move all images to Cold Archive after 30 days" policy.
 
-### 5.1. Phân biệt access latency và application latency
+### 5.1. Distinguish Access Latency from Application Latency
 
-Standard/IA có thể phục vụ object theo thời gian thực, nhưng thời gian phản hồi end-to-end còn phụ thuộc region, endpoint, TLS, mạng người dùng, kích thước object và CDN. Archive/Cold/Deep Cold có thêm **giai đoạn chuẩn bị dữ liệu** khi chưa restored. Giá thấp của lớp lạnh không làm truy vấn database hoặc HTTP của Spring Boot nhanh hơn.
+Standard/IA serve objects in real time, yet end-to-end response time still depends on Region, endpoint, TLS, user network, object size, and CDN. Archive/Cold/Deep Cold add a **data preparation stage** when unrestored. Lower cold-tier pricing does not speed up database queries or Spring Boot HTTP handling.
 
-### 5.2. Durability, availability và redundancy
+### 5.2. Durability, Availability, and Redundancy
 
-**Durability** là xác suất dữ liệu không bị mất, **availability** là khả năng đọc/ghi khi cần; chúng không đồng nghĩa. OSS có:
+**Durability** is the probability that data is not lost; **availability** is the ability to read/write when needed—they are not synonymous. OSS offers:
 
-- **LRS (Locally Redundant Storage):** nhiều bản sao trong cùng zone; hỏng cả zone có thể khiến dữ liệu tạm thời không thể truy cập.
-- **ZRS (Zone Redundant Storage):** lưu dữ liệu qua nhiều zone trong một region, theo kiểu dual-zone hoặc multi-zone được sản phẩm hỗ trợ; nâng khả năng chống lỗi một zone.
-- **Standard, IA, Archive** có hỗ trợ ZRS/LRS theo region và điều kiện tương ứng.
-- **Cold Archive, Deep Cold Archive** được tài liệu công bố với LRS. Chuyển từ Archive ZRS xuống Cold Archive có thể làm thay đổi mức redundancy; phải duyệt rủi ro trước khi đặt lifecycle.
+- **LRS (Locally Redundant Storage):** multiple replicas within one zone; an entire zone outage can make data temporarily unavailable.
+- **ZRS (Zone Redundant Storage):** distributes data across multiple zones within a Region, via product-supported dual-zone or multi-zone schemes; improves single-zone fault tolerance.
+- **Standard, IA, Archive** support ZRS/LRS depending on Region and conditions.
+- **Cold Archive, Deep Cold Archive** are documented with LRS. Transitioning from Archive ZRS down to Cold Archive can alter redundancy level; review risks before setting lifecycle rules.
 
-ZRS **không phải backup xuyên region** hoặc bảo vệ tuyệt đối trước xóa nhầm, sửa nội dung sai hay account compromise. Nhiều lớp storage class còn cần versioning, Object Lock/WORM, backup độc lập và quyền RAM chặt khi dữ liệu có giá trị.
+ZRS **is not a cross-region backup**, nor does it protect against accidental deletion, bad overwrites, or account compromise. High-value data across storage classes still needs versioning, Object Lock/WORM, independent backups, and tight RAM permissions.
 
-## 6. Cấu hình storage class: bucket mặc định và class của object
+## 6. Configuring Storage Classes: Bucket Default vs. Object Class
 
-Khi tạo bucket trong OSS console, có lựa chọn **storage class mặc định** (thường là Standard) và redundancy type. Class mặc định của bucket được cấu hình lúc tạo, **không thể trực tiếp đổi default bucket storage class sau đó** theo tài liệu tạo bucket cập nhật năm 2026. Tuy nhiên, object bên trong vẫn có thể thuộc class khác nhờ:
+When creating a bucket in the OSS Console, you choose a **default storage class** (usually Standard) and redundancy type. The bucket's default class is set at creation and **cannot be directly changed afterward** per bucket-creation documentation updated in 2026. However, individual objects inside can use different classes via:
 
-- Khi upload, truyền header `x-oss-storage-class` tương ứng nếu API/method hỗ trợ.
-- Chuyển class cho object bằng **`CopyObject`** với tham số storage class hợp lệ và điều kiện nguồn đích.
-- Cấu hình **lifecycle rule** để OSS chuyển class tự động sau một thời gian hoặc theo last-access.
+- Passing the `x-oss-storage-class` header on upload where supported by the API/method.
+- Converting an object's class via **`CopyObject`** with a valid target storage class and source/target conditions.
+- Configuring **lifecycle rules** so OSS automatically transitions classes by age or last-access time.
 
-Ví dụ cấu trúc đối tượng:
+Example object layout:
 
 ```text
 Bucket: commerce-objects-prod
@@ -200,241 +200,241 @@ Bucket: commerce-objects-prod
   retention/2018/contracts/year-2018.tar     -> Deep Cold Archive
 ```
 
-Đây là ví dụ **phân loại theo mục đích**, không phải lời khuyên tất cả ảnh cũ hay hóa đơn cần ở đúng class trên. Class gắn vào **object**, không tự động sinh ra từ tên folder; một prefix có thể chứa object khác class.
+This illustrates **classification by purpose**, not a prescription that every old image or invoice belongs in those exact classes. Storage class belongs to the **object**, not inferred from folder names; a single prefix can contain objects of different classes.
 
-Khi OSS bucket bật versioning, mỗi version có thể có tuổi và class riêng. Ghi đè object key bằng một version mới không đồng nghĩa các noncurrent versions tự biến mất hoặc không tiếp tục tính phí.
+When versioning is enabled on an OSS bucket, each version can have its own age and storage class. Overwriting an object key with a new version does not make noncurrent versions disappear or stop accruing charges.
 
-## 7. Lỗi kinh tế lớn nhất: object nhỏ và thời gian tối thiểu
+## 7. Biggest Economic Mistake: Tiny Objects and Minimum Duration
 
-### 7.1. Tối thiểu 64 KB/object
+### 7.1. 64 KB Minimum per Object
 
-Với IA, Archive, Cold Archive và Deep Cold Archive, dung lượng tính phí tối thiểu là **64 KB mỗi object**. Với Standard, tính theo kích thước thực.
+For IA, Archive, Cold Archive, and Deep Cold Archive, the minimum billable size is **64 KB per object**. Standard bills by actual size.
 
-Ví dụ một triệu tệp JSON nhỏ, mỗi tệp **4 KiB**:
+Example: one million small JSON files, **4 KiB** each:
 
 ```text
-Tổng dữ liệu thực:
-  1.000.000 × 4 KiB = 3,815 GiB (xấp xỉ)
+Actual total data:
+  1,000,000 × 4 KiB = 3.815 GiB (approx.)
 
-Dung lượng tính phí tối thiểu của các class IA/cold:
-  1.000.000 × 64 KiB = 61,035 GiB (xấp xỉ)
+Minimum billable capacity in IA/cold classes:
+  1,000,000 × 64 KiB = 61.035 GiB (approx.)
 
-Tỷ lệ phình: 64 / 4 = 16 lần
+Inflation factor: 64 / 4 = 16x
 ```
 
-Một class có giá/GB-tháng thấp hơn Standard vẫn có thể đắt hơn đối với nhóm object nhỏ như trên. Cần tính cả số lượng request khi tạo, tải, chuyển và xóa object.
+A class with a lower GB-month rate than Standard can still cost more for tiny objects like these. Also factor in request charges for creating, downloading, transitioning, and deleting objects.
 
-**Có thể đóng gói file nhỏ?** Với dữ liệu như log cũ hoặc JSON lịch sử thường chỉ khôi phục cả lô, đóng gói thành Parquet/JSONL/compressed tar có thể giảm số object và chi phí. Nhưng phải giữ manifest, index, checksum và quyền truy cập; nếu nghiệp vụ cần đọc ngẫu nhiên từng phần tử với độ trễ thấp, đóng gói một file lớn có thể tăng chi phí đọc/khôi phục.
+**Should small files be bundled?** For data like old logs or historical JSONs typically restored in batches, packing into Parquet/JSONL/compressed tar can cut object count and cost. You must maintain manifests, indexes, checksums, and access control; if business logic needs low-latency random reads of single items, packing into huge archives can raise read/restore costs.
 
-### 7.2. Thời gian lưu tối thiểu và phí chuyển/xóa sớm
+### 7.2. Minimum Storage Duration and Early Transition/Deletion Fees
 
-| Class | Minimum storage duration | Tình huống dễ bị tính phí |
+| Class | Minimum Storage Duration | Common Triggers for Early Charges |
 |---|---|---|
-Standard | Không có | Không có early-deletion charge theo class |
-IA | 30 ngày | Đổi class hoặc xóa sau 5 ngày |
-Archive | 60 ngày | Xóa/chuyển sau 20 ngày |
-Cold Archive | 180 ngày | Di chuyển sang lớp khác sau 90 ngày |
-Deep Cold Archive | 180 ngày | Xóa sau 30 ngày vì test nhầm |
+Standard | None | No class-based early-deletion charge |
+IA | 30 days | Changing class or deleting after 5 days |
+Archive | 60 days | Deleting/transitioning after 20 days |
+Cold Archive | 180 days | Moving to another tier after 90 days |
+Deep Cold Archive | 180 days | Deleting after 30 days due to test mistake |
 
-Ví dụ: một object 1 GiB được chuyển vào IA rồi xóa sau **10 ngày**. Ngoài phí đã phát sinh 10 ngày, hệ thống còn tính phần còn thiếu để đáp ứng **30 ngày** tối thiểu, theo quy tắc sản phẩm. Việc xóa object **không đồng nghĩa** ngừng mọi nghĩa vụ tính phí cho thời gian lưu tối thiểu.
+Example: a 1 GiB object transitions into IA and is deleted **10 days** later. Besides the 10 days already incurred, the system bills for the shortfall needed to satisfy the **30-day** minimum per product rules. Deleting an object **does not waive** billing obligations for the remaining minimum storage duration.
 
-Đây là lý do không nên thiết lập lifecycle theo cảm tính, chẳng hạn Standard ngày 10 → IA ngày 20 → Archive ngày 25: IA mới tồn tại khoảng 5 ngày đã bị chuyển tiếp, dễ phát sinh khoản phí cho 25 ngày chưa đáp ứng minimum duration.
+This is why lifecycle transitions must not be guessed arbitrarily, such as Standard day 10 → IA day 20 → Archive day 25: IA barely existed for 5 days before transitioning again, triggering fees for the 25 days short of its minimum duration.
 
-## 8. Lựa chọn class cho từng đối tượng: ma trận thiết kế
+## 8. Selecting Classes per Workload: Design Matrix
 
-| Yêu cầu | Ưu tiên chính | Mẫu lựa chọn | Điều cần đo |
+| Requirement | Primary Priority | Candidate Choice | Metrics to Measure |
 |---|---|---|---|
-Tải ảnh sản phẩm với CDN | Read real-time và giảm origin latency | Standard | CDN HIT/MISS, OSS GET, egress |
-PDF hợp đồng còn được tra cứu | Real-time retrieval dù đọc ít | IA sau thời gian ổn định | Số lần GET/tháng, retrieval GB |
-Log gần đây để quan sát | Search/incident response ngay | Standard hoặc IA | Thời gian điều tra và khả năng query |
-Log quá hạn truy vấn thường xuyên | Có thể chờ ~1 phút | Archive | Nhu cầu restore/batch retrieval |
-Backup định kỳ hiếm khi restore | RTO theo giờ | Cold Archive | Restore time, bandwidth và phí |
-Lưu trữ compliance lâu năm | Chờ 12–48 giờ | Deep Cold Archive | Retention, WORM, kiểm thử restore |
-Tệp trung gian job kéo dài 24 giờ | Phải đọc ngay và xóa sớm | Standard | Lifetime, số request |
-Hàng triệu object dưới 64 KB | Tránh minimum-billable inflation | Standard hoặc đóng gói trước tiering | Object-size histogram |
-User download lịch sử không dự đoán | Cần sẵn sàng nhanh | IA hoặc Standard, lifecycle last-access | Số GET/GB và freshness của access log |
+Serve product images with CDN | Real-time reads, low origin latency | Standard | CDN HIT/MISS, OSS GETs, egress |
+Contract PDFs still occasionally queried | Real-time retrieval despite low reads | IA after stabilization period | GETs/month, retrieval GB |
+Recent logs for observability | Immediate search/incident response | Standard or IA | Investigation time and query needs |
+Older logs past frequent query window | ~1-minute wait acceptable | Archive | Restore/batch retrieval demand |
+Periodic backups rarely restored | Hours-scale RTO | Cold Archive | Restore time, bandwidth, and fees |
+Multi-year compliance archiving | 12–48 hour wait acceptable | Deep Cold Archive | Retention, WORM, restore testing |
+24-hour intermediate job files | Instant read, deleted quickly | Standard | Object lifetime, request count |
+Millions of objects under 64 KB | Avoid minimum-billable inflation | Standard or pack before tiering | Object-size histogram |
+Unpredictable historical user downloads | Fast readiness needed | IA or Standard, last-access lifecycle | GETs/GB and access-log freshness |
 
-Không đưa giá/GB-month cố định vào ma trận vì thay đổi theo region, redundancy, ngày và hợp đồng. Đối với dữ liệu quan trọng, **bảo mật và RTO** phải được kiểm tra trước khi tối ưu giá lưu trữ.
+Do not hardcode fixed GB-month rates into design matrices because prices vary by Region, redundancy, date, and contract. For critical data, verify **security and RTO** before optimizing storage unit price.
 
-## 9. Mô hình chi phí: không chỉ có giá lưu trữ/GB-tháng
+## 9. Cost Model: More Than Storage Price per GB-Month
 
-Các nhóm chi phí cần đưa vào quyết định gồm:
+Cost components to include in decisions:
 
-| Khoản phí | Điều gì kích hoạt? | Vì sao ảnh hưởng lựa chọn tier? |
+| Cost Item | What Triggers It? | Why It Affects Tier Selection |
 |---|---|---|
-**Storage capacity** | Số GB được lưu theo class, thời gian, LRS/ZRS | Lớp lạnh thường có đơn giá lưu trữ thấp hơn |
-**Minimum billable size** | Object IA/Archive/Cold/Deep nhỏ hơn 64 KB | Hàng triệu object nhỏ tạo dung lượng tính phí lớn |
-**Minimum storage duration** | Xóa hoặc chuyển class trước mốc 30/60/180 ngày | Có thể bị tính khoản dung lượng cho thời gian còn thiếu |
-**PUT/COPY/GET/LIST request** | Upload, download, list, metadata và các thao tác API | Mỗi lớp có giá request khác nhau |
-**Data retrieval** | Đọc IA, restore Archive/Cold/Deep hoặc Archive Direct Read | Đọc nhiều có thể làm lớp lạnh đắt hơn Standard |
-**Restore request** | Gửi yêu cầu restore dữ liệu đã đóng băng | Đặc biệt quan trọng với số object nhiều |
-**Temporary restored replica** | Bản tạm được tạo khi restore Cold/Deep Cold | Bị tính song song với bản lưu ở class lạnh |
-**Network egress** | Truyền ra Internet hoặc các đường mạng bị tính phí | Phí tải dữ liệu không biến mất khi đổi storage class |
-**Lifecycle transition/deletion** | Rule tự chuyển/xóa object | Có thể tính request phí ngay cả khi rule không có phí cấu hình |
-**CDN/processing/replication/log** | Cache, xử lý ảnh, cross-region, access log, CRR | Cần tính TCO của toàn bộ kiến trúc |
+**Storage capacity** | GB stored by class, duration, LRS/ZRS | Colder tiers typically have lower storage rates |
+**Minimum billable size** | IA/Archive/Cold/Deep objects under 64 KB | Millions of tiny objects inflate billable capacity |
+**Minimum storage duration** | Deleting/transitioning before 30/60/180 days | Shortfall capacity charge for remaining days |
+**PUT/COPY/GET/LIST requests** | Uploads, downloads, lists, metadata, API calls | Request rates differ across storage classes |
+**Data retrieval** | Reading IA, restoring Archive/Cold/Deep, or Archive Direct Read | Frequent reads can make cold tiers costlier than Standard |
+**Restore requests** | Submitting restore jobs for frozen data | Especially significant with high object counts |
+**Temporary restored replica** | Temporary copy created when restoring Cold/Deep Cold | Billed concurrently alongside the cold-tier copy |
+**Network egress** | Outbound to Internet or billed network paths | Transfer fees do not vanish when switching classes |
+**Lifecycle transition/deletion** | Rules auto-transitioning/deleting objects | Can incur request fees even without rule-config fees |
+**CDN/processing/replication/logs** | Caching, image processing, cross-region, access logs, CRR | Must calculate whole-architecture TCO |
 
-### 9.1. Công thức khái niệm
+### 9.1. Conceptual Formula
 
-Với một nhóm object cùng class trong một khoảng thời gian:
+For a group of objects in the same class over a time window:
 
 ```text
 Total cost
   ≈ Billable storage GB × Storage rate × Time
    + Request count × Request price
    + Retrieved GB × Retrieval price
-   + Restore request/retrieval charges (nếu có)
-   + Temporary replica storage (nếu có)
-   + Early-deletion/minimum-duration charges (nếu có)
+   + Restore request/retrieval charges (if any)
+   + Temporary replica storage (if any)
+   + Early-deletion/minimum-duration charges (if any)
    + Internet/network transfer
    + Extra services (CDN, processing, cross-region replication, logs)
 
 Billable storage size:
-  Standard: kích thước object thực
+  Standard: actual object size
   IA, Archive, Cold Archive, Deep Cold Archive:
-    max(kích thước object, 64 KB) cho từng object
+    max(object size, 64 KB) per object
 ```
 
-**Không lấy giá giả định làm đơn giá thật.** Một bài toán học tập có thể giả sử Standard là 0,020 USD/GB-tháng, IA là 0,010 USD/GB-tháng và phí retrieval IA là 0,010 USD/GB đọc. Với 100 GB dữ liệu và một lần đọc toàn bộ/tháng:
+**Do not treat illustrative prices as real rates.** A learning exercise might assume Standard at \$0.020/GB-month, IA at \$0.010/GB-month, and IA retrieval at \$0.010/GB read. With 100 GB of data read once in full per month:
 
 ```text
-Ví dụ số giả định — KHÔNG phải giá Alibaba Cloud:
-  Standard storage: 100 × 0,020 = 2,00 USD/tháng
-  IA storage:       100 × 0,010 = 1,00 USD/tháng
-  IA retrieval:     100 × 0,010 = 1,00 USD cho một lần đọc hết
-  IA tổng:          2,00 USD (chưa tính requests/network)
+Hypothetical example — NOT Alibaba Cloud pricing:
+  Standard storage: 100 × 0.020 = $2.00/month
+  IA storage:       100 × 0.010 = $1.00/month
+  IA retrieval:     100 × 0.010 = $1.00 for one full read
+  IA total:         $2.00 (excluding requests/network)
 
-  Nếu đọc toàn bộ hai lần:
-    IA = 1,00 + 2 × 1,00 = 3,00 USD
-    Standard = 2,00 USD
+  If read in full twice:
+    IA = 1.00 + 2 × 1.00 = $3.00
+    Standard = $2.00
 ```
 
-Bài toán cho thấy **điểm hòa vốn phụ thuộc số GB được lấy thực**, chứ không chỉ tổng số lần GET. Đọc 1% của object khác với tải lại toàn bộ; với Archive Direct Read còn cần xem cách dịch vụ tính dung lượng theo **Range** tại lúc yêu cầu được thiết lập.
+This shows the **break-even point depends on actual retrieved GB**, not just GET count. Reading 1% of an object differs from downloading the whole file; for Archive Direct Read, you must also check how the service meters byte **Ranges** when the connection opens.
 
-### 9.2. Dùng dữ liệu thực để tìm điểm hòa vốn
+### 9.2. Using Real Telemetry to Find the Break-Even Point
 
-1. Lấy số GB lưu trung bình, **phân bố kích thước object** và độ tuổi của dữ liệu.
-2. Phân nhóm theo prefix, owner và use case; tìm GET/GET-range, số byte thực sự được trả.
-3. Ghi các yêu cầu RTO, truy xuất khẩn, SLO khách hàng và số lần diễn tập DR.
-4. Lấy bảng giá **cùng region, cùng redundancy, cùng kỳ billing** và các request/retrieval tiers.
-5. Tính chi phí dự kiến theo từng class, cả trường hợp bình thường và một sự kiện đọc hàng loạt.
-6. Trừ/đối chiếu lợi ích với chi phí chuyển tier, temporary replica, request, backup, replication và giám sát.
-7. Chọn class, triển khai thử, theo dõi hóa đơn thực tế và sửa giả định khi tải khác dự kiến.
+1. Gather average stored GB, **object size distribution**, and data age.
+2. Group by prefix, owner, and use case; measure GETs/Range-GETs and actual bytes returned.
+3. Document RTOs, emergency retrieval needs, customer SLOs, and DR drill frequency.
+4. Pull pricing for the **exact Region, redundancy, billing period**, and request/retrieval tiers.
+5. Model expected cost per class under both normal load and a bulk-read event.
+6. Offset savings against transition costs, temporary replicas, requests, backups, replication, and monitoring.
+7. Pick a class, pilot it, monitor actual bills, and revise assumptions if traffic diverges.
 
-### 9.3. Điều gì xảy ra khi phục hồi 100 TB dữ liệu rất lạnh?
+### 9.3. What Happens When Restoring 100 TB of Very Cold Data?
 
-Một sự kiện DR có thể bất ngờ đọc khối lượng Cold/Deep Cold rất lớn. Chi phí không chỉ là phí restore theo GB: còn có quota/phân bổ tốc độ restore, chờ đợi 1–48 giờ, dữ liệu tạm thời, egress, ECS để xử lý và thời gian vận hành. Nếu RTO chỉ 2 giờ, **Deep Cold Archive không thể là bản duy nhất của dữ liệu cần dùng ngay**; cần lớp nóng/backup thứ hai hoặc thiết kế DR khác.
+A DR event can suddenly demand massive reads from Cold/Deep Cold storage. Cost is not only the per-GB restore fee: there are restore throughput quotas/allocations, 1–48 hour waits, temporary replica storage, egress, ECS compute for processing, and operational time. If RTO is just 2 hours, **Deep Cold Archive cannot hold the sole copy of urgently needed data**; you need a hot tier/secondary backup or a different DR design.
 
-## 10. Archive Direct Read và cơ chế restore phải được phân biệt
+## 10. Distinguishing Archive Direct Read from Restore Mechanics
 
-**Archive Direct Read** là tính năng ở cấp bucket cho phép đọc các object ở class **Archive** chưa khôi phục, không cần gọi `RestoreObject` trước. Đặc điểm quan trọng:
+**Archive Direct Read** is a bucket-level feature allowing reads of unrestored **Archive** objects without calling `RestoreObject` first. Key characteristics:
 
-- Chỉ áp dụng **Archive**, không áp dụng **Cold Archive/Deep Cold Archive**.
-- Cần bật cấu hình **Real-time Access of Archive Objects** cho bucket theo sản phẩm.
-- Có **phí Archive Direct Read retrieval capacity** riêng, thường cao hơn lối restore-then-read cho một lần đọc dữ liệu lớn.
-- Tài liệu cho phép các thao tác như `GetObject`, `CopyObject` và một số hình thức xử lý ảnh khi tính năng bật.
-- Giá trị `archive_direct_read_size` trong OSS access log có thể giúp theo dõi dung lượng truy cập theo direct read.
+- Applies **only to Archive**, not **Cold Archive or Deep Cold Archive**.
+- Requires enabling **Real-time Access of Archive Objects** on the bucket per product documentation.
+- Carries a dedicated **Archive Direct Read retrieval capacity fee**, typically higher than restore-then-read for large single reads.
+- Documentation allows operations such as `GetObject`, `CopyObject`, and certain image processing when enabled.
+- The `archive_direct_read_size` field in OSS access logs helps track direct-read retrieved volume.
 
-Ví dụ: khách hàng tải lại một video cũ thuộc Archive mà trang web cần đáp ứng ngay. Có thể đánh giá Archive Direct Read, nhưng nếu nhiều lượt tải liên tục, chi phí retrieval có thể vượt lợi ích từ đơn giá storage thấp. Cách khác là copy/promote nội dung về Standard hoặc đặt bản phục vụ public ở tier nóng, giữ bản lưu trữ ở Archive.
+Example: a customer replays an old archived video that the site needs immediately. Archive Direct Read can be evaluated, yet if repeated downloads occur, retrieval charges may outweigh lower storage rates. An alternative is copying/promoting hot content back to Standard or keeping public delivery copies in a hot tier while retaining archival masters in Archive.
 
-### 10.1. Đọc theo Range cũng có tác động hóa đơn
+### 10.1. Range Reads Also Affect Billing
 
-Theo tài liệu Archive Direct Read, dung lượng tính phí được xác định theo byte range yêu cầu ở thời điểm kết nối HTTP được thiết lập. Client chủ động ngắt kết nối sớm **không nhất thiết giảm** lượng được tính phí cho range đó. Ví dụ yêu cầu 100 MB nhưng chỉ dùng 1 KB không biến hóa đơn retrieval thành 1 KB. Với xử lý ảnh, dung lượng được tính có thể dựa trên object ảnh gốc chứ không chỉ ảnh output nhỏ.
+Per Archive Direct Read documentation, billable retrieval size is determined by the byte range requested when the HTTP connection is established. A client closing the connection early **does not necessarily reduce** the metered size for that range. Requesting 100 MB while consuming only 1 KB does not turn the retrieval charge into 1 KB. For image processing, metering may be based on the source image object rather than the smaller output thumbnail.
 
-Do đó phải đo request patterns, Range, cách player media hoạt động và response được cache tại CDN trước khi dùng Archive Direct Read cho người dùng cuối.
+Always measure request patterns, Ranges, media player behavior, and CDN caching before exposing Archive Direct Read to end users.
 
-## 11. RestoreObject: trạng thái, thời gian chờ và phí
+## 11. RestoreObject: States, Wait Times, and Charges
 
-Với các object đóng băng, **restore không chuyển storage class**. Nó tạo **bản sao có thể đọc trong một khoảng thời gian**, rồi bản sao hết hạn và object quay về trạng thái chưa restore.
+For frozen objects, **restoring does not change the storage class**. It creates a **readable temporary copy for a defined period**, after which the copy expires and the object returns to its unrestored state.
 
 ```mermaid
 stateDiagram-v2
     [*] --> Frozen
     Frozen --> Restoring: RestoreObject
-    Restoring --> Restored: Bản sao tạm đã sẵn sàng
-    Restored --> Frozen: Hết thời hạn bản sao
-    Frozen --> [*]: Object bị xóa theo chính sách
+    Restoring --> Restored: Temporary copy ready
+    Restored --> Frozen: Copy validity expired
+    Frozen --> [*]: Object deleted per policy
 ```
 
-| Class | Restore priority | Thời gian thường gặp | Thời gian bản tạm có thể đọc |
+| Class | Restore Priority | Typical Duration | Temporary Readable Window |
 |---|---|---|---|
-Archive | Mặc định | Khoảng 1 phút | **1–7 ngày** |
-Cold Archive | Expedited | Trong khoảng 1 giờ | **1–365 ngày** |
-Cold Archive | Standard | Khoảng 2–5 giờ | **1–365 ngày** |
-Cold Archive | Bulk | Khoảng 5–12 giờ | **1–365 ngày** |
-Deep Cold Archive | Expedited | Khoảng 12 giờ | **1–365 ngày** |
-Deep Cold Archive | Standard | Khoảng 48 giờ | **1–365 ngày** |
+Archive | Default | ~1 minute | **1–7 days** |
+Cold Archive | Expedited | Within ~1 hour | **1–365 days** |
+Cold Archive | Standard | ~2–5 hours | **1–365 days** |
+Cold Archive | Bulk | ~5–12 hours | **1–365 days** |
+Deep Cold Archive | Expedited | ~12 hours | **1–365 days** |
+Deep Cold Archive | Standard | ~48 hours | **1–365 days** |
 
-### 11.1. Giao thức bất đồng bộ
+### 11.1. Asynchronous Protocol
 
-1. Đọc metadata của object để biết **storage class** và trạng thái restore.
-2. Nếu dữ liệu đang frozen, yêu cầu `RestoreObject` với thời gian duy trì bản tạm và priority phù hợp.
-3. Lần đầu có thể nhận **HTTP 202 Accepted**: nghĩa là đã nhận yêu cầu, **không có nghĩa object đã đọc được ngay**.
-4. Trong thời gian restoring, kiểm tra trạng thái định kỳ với backoff; yêu cầu trùng cùng priority có thể nhận **409 Conflict**, cần xử lý như trạng thái nghiệp vụ thay vì tạo vô hạn job.
-5. Khi restored, đọc object bằng `GetObject` theo permission hợp lệ.
-6. Khi bản sao tạm hết hạn, object lại frozen; một lượt đọc mới có thể cần restore lại.
+1. Read object metadata to inspect its **storage class** and restore status.
+2. If frozen, call `RestoreObject` with an appropriate temporary retention window and priority.
+3. The initial response may be **HTTP 202 Accepted**: meaning the request was queued, **not that the object is readable yet**.
+4. While restoring, poll status periodically with backoff; duplicate requests with the same priority may return **409 Conflict**, which should be handled as a business state rather than spawning infinite jobs.
+5. Once restored, read the object via `GetObject` with valid permissions.
+6. When the temporary copy expires, the object becomes frozen again; subsequent reads may require another restore.
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant U as Người dùng
+    participant U as User
     participant API as Spring Boot API
     participant OSS as Alibaba Cloud OSS
-    participant JOB as Worker kiểm tra restore
+    participant JOB as Restore-polling worker
     U->>API: GET /documents/old-42
     API->>OSS: HEAD/GetObjectMetadata
-    OSS-->>API: Cold Archive, chưa restored
+    OSS-->>API: Cold Archive, not restored
     API->>OSS: RestoreObject (priority, days)
     OSS-->>API: 202 Accepted
-    API-->>U: 202 + trạng thái PENDING và URL kiểm tra
-    JOB->>OSS: Poll restore status theo backoff
+    API-->>U: 202 + PENDING status and polling URL
+    JOB->>OSS: Poll restore status with backoff
     OSS-->>JOB: Restoring
-    JOB->>OSS: Poll lần tiếp
+    JOB->>OSS: Next poll
     OSS-->>JOB: Restored
-    U->>API: GET /documents/old-42 (sau khi sẵn sàng)
+    U->>API: GET /documents/old-42 (once ready)
     API->>OSS: GetObject
     OSS-->>API: Content
-    API-->>U: Download hoặc signed URL có kiểm soát
+    API-->>U: Download or controlled signed URL
 ```
 
-Sơ đồ là thiết kế ứng dụng; `/documents/old-42` là route ví dụ, không phải OSS API. Nếu triển khai workflow thực tế, cần queue/job idempotent, timeout, khả năng resume, bảo mật quyền đọc, audit và thông báo người dùng.
+This sequence illustrates an application design; `/documents/old-42` is an example route, not an OSS API. Production workflows require idempotent queues/jobs, timeouts, resumability, read authorization enforcement, auditing, and user notifications.
 
-### 11.2. Thời gian restore không phải là thời gian download
+### 11.2. Restore Time Is Not Download Time
 
-Một object Cold Archive được restored sau 3 giờ vẫn phải **truyền dữ liệu** từ OSS tới nơi xử lý. Với file 100 GB, đường truyền từ OSS, băng thông mạng, chi phí egress và tốc độ ứng dụng tiếp tục quyết định tổng thời gian “người dùng nhận được file”. Khi lập **RTO**, cộng cả restore queue + data transfer + verify checksum + khởi chạy hệ thống.
+A Cold Archive object restored after 3 hours still has to **transfer bytes** from OSS to the consumer. For a 100 GB file, OSS throughput, network bandwidth, egress fees, and application processing speed further determine total time until the user receives the file. When budgeting **RTO**, sum restore queue + data transfer + checksum verification + system startup.
 
-### 11.3. Phí temporary replica
+### 11.3. Temporary Replica Fees
 
-Với **Cold Archive/Deep Cold Archive**, bản sao restored thường bị tính **phí dung lượng tạm thời** song song với bản gốc trong lớp lạnh. Đặt replica validity 365 ngày cho một lượt đọc duy nhất có thể lãng phí đáng kể. Chọn thời gian phù hợp, ví dụ 1–3 ngày cho lần tải một lần hoặc dài hơn nếu người dùng cần nhiều lượt đọc trong cùng chiến dịch.
+For **Cold Archive/Deep Cold Archive**, restored copies generally incur **temporary storage fees** alongside the cold-tier original. Setting replica validity to 365 days for a one-off read wastes substantial money. Choose a fitting window—such as 1–3 days for a single download, or longer if multiple reads are planned during a campaign.
 
-Ngược lại, đặt hiệu lực quá ngắn khiến object bị frozen rồi phải restore lại nhiều lần, tạo độ trễ và phí bổ sung. Cần chọn thời gian theo kiểu truy xuất dự đoán được.
+Conversely, setting validity too short causes the object to refreeze and require repeated restores, adding delay and extra fees. Size the window to predictable retrieval patterns.
 
-## 12. Lifecycle rules: chuyển lớp theo tuổi object
+## 12. Lifecycle Rules: Tiering by Object Age
 
-**Lifecycle** cho phép chuyển object sang class lạnh hoặc xóa object tự động theo rule. Các bộ phận chính của rule:
+**Lifecycle** automates transitioning objects to colder classes or expiring them by rule. Core rule components:
 
-| Thành phần | Chức năng | Ví dụ |
+| Component | Function | Example |
 |---|---|---|
-**Filter** | Chọn object theo prefix, tag hoặc kích thước | `logs/app/`, tag `retention=long`, size ≥ 64 KB |
-**Clock** | Mốc last-modified hoặc last-access | Sau 30 ngày kể từ sửa lần cuối |
-**Transition** | Chuyển object sang class khác | Standard → IA |
-**Expiration** | Xóa sau thời gian lưu được cho phép | Xóa log test sau 30 ngày |
-**AbortMultipartUpload** | Thu hồi part upload chưa hoàn tất | Dọn part rác sau 7 ngày |
-**Status** | Enable/disable rule | Dừng trong quá trình thay đổi |
+**Filter** | Select objects by prefix, tag, or size | `logs/app/`, tag `retention=long`, size ≥ 64 KB |
+**Clock** | Last-modified or last-access baseline | 30 days after last modification |
+**Transition** | Move object to another class | Standard → IA |
+**Expiration** | Delete after permitted retention window | Expire test logs after 30 days |
+**AbortMultipartUpload** | Reclaim incomplete upload parts | Clean stale parts after 7 days |
+**Status** | Enable/disable rule | Pause during edits |
 
-**Prefix là chuỗi bắt đầu object key**, không phải đường dẫn thư mục thật. Lifecycle theo tài liệu không hỗ trợ wildcard, suffix match hay regex. Prefix `logs/` không đồng nghĩa `*.log`, và prefix `prod` có thể match cả `production/...` lẫn `products/...` nếu đặt tên thiếu rõ ràng.
+**Prefixes match the start of object keys**, not real directory paths. Documented lifecycle rules do not support wildcards, suffix matching, or regex. A prefix `logs/` does not mean `*.log`, and a prefix `prod` can match both `production/...` and `products/...` if naming is sloppy.
 
-### 12.1. Ví dụ chuyển tầng hợp lệ theo minimum duration
+### 12.1. Valid Tiering Example Respecting Minimum Durations
 
-Một tập backup đã nén lớn, không cần phục vụ real-time, với kế hoạch **giữ 900 ngày** (giả định đã được nghiệp vụ duyệt):
+A large compressed backup set needing no real-time access, with a **900-day retention plan** (assumed business-approved):
 
-| Tuổi tính từ last-modified | Action | Thời gian tối thiểu ở class trước có thỏa? |
+| Age from Last-Modified | Action | Previous Class Minimum Duration Met? |
 |---|---|---|
-Ngày 0 | Upload Standard | Bắt đầu |
-Ngày 30 | Chuyển IA | Standard không có minimum duration |
-Ngày 120 | Chuyển Archive | IA đã ở 90 ngày ≥ 30 |
-Ngày 240 | Chuyển Cold Archive | Archive đã ở 120 ngày ≥ 60 |
-Ngày 450 | Chuyển Deep Cold Archive | Cold Archive đã ở 210 ngày ≥ 180 |
-Ngày 900 | Xóa **chỉ nếu retention cho phép** | Deep Cold Archive đã ở 450 ngày ≥ 180 |
+Day 0 | Upload Standard | Start |
+Day 30 | Transition IA | Standard has no minimum duration |
+Day 120 | Transition Archive | IA held for 90 days ≥ 30 |
+Day 240 | Transition Cold Archive | Archive held for 120 days ≥ 60 |
+Day 450 | Transition Deep Cold Archive | Cold Archive held for 210 days ≥ 180 |
+Day 900 | Expire **only if retention permits** | Deep Cold Archive held for 450 days ≥ 180 |
 
 ```mermaid
 flowchart LR
@@ -443,104 +443,104 @@ flowchart LR
     A["Day 120: Archive"]
     C["Day 240: Cold Archive"]
     D["Day 450: Deep Cold"]
-    X["Day 900: Expiration nếu được phép"]
+    X["Day 900: Expiration if allowed"]
     S --> IA --> A --> C --> D --> X
 ```
 
-**Đây là timeline mô hình**, không phải mã YAML của Alibaba Cloud có thể nhập trực tiếp. Trước khi áp dụng, phải kiểm tra đường chuyển được hỗ trợ cho redundancy type/region của bucket, mốc tính tuổi object, quy tắc xử lý versions và tính khả thi của restore theo RTO. Nếu pháp luật yêu cầu giữ dữ liệu 5 năm, **không** đặt rule xóa ở ngày 900.
+**This is a conceptual timeline**, not directly importable Alibaba Cloud YAML. Before applying, verify supported transition paths for your bucket's redundancy type/Region, object age calculation, version handling, and restore feasibility against RTO. If regulations mandate 5-year retention, **do not** set expiration at day 900.
 
-### 12.2. Vòng thực thi là bất đồng bộ
+### 12.2. Execution Loop Is Asynchronous
 
-OSS thường tải rule mới trong vòng **24 giờ**; sau đó job lifecycle chạy theo lịch hàng ngày, thường sau **00:00 UTC (08:00 UTC+8)**. Thời điểm object chuyển class không phải transaction đồng bộ ngay khi đồng hồ chạm đúng ngày. Với bucket cực lớn hoặc nhiều version, quá trình có thể kéo dài; không dùng lifecycle như bộ lập lịch cần chính xác tới giây.
+OSS typically loads new rules within **24 hours**; lifecycle jobs then run on a daily schedule, usually after **00:00 UTC (08:00 UTC+8)**. Transitions do not happen as synchronous transactions the instant the clock strikes a day boundary. On huge buckets or objects with many versions, processing can take longer; never treat lifecycle as a second-accurate scheduler.
 
-Đặt rule expiration cần chú ý: **xóa có độ ưu tiên cao hơn transition** nếu nhiều rule cùng match. Ví dụ cả “ngày 365 chuyển IA” và “ngày 365 xóa” cùng đúng thì object có thể bị **xóa**. Đây là lỗi cấu hình có thể gây mất dữ liệu, không chỉ mất hiệu quả chi phí.
+Watch out when setting expiration rules: **deletion takes precedence over transition** if multiple rules match the same point. For instance, if both "transition to IA on day 365" and "expire on day 365" apply, the object can be **deleted**. That is a data-loss misconfiguration, not just a cost mistake.
 
-### 12.3. Thay đổi lifecycle qua API có thể ghi đè mọi rule
+### 12.3. Updating Lifecycle via API Can Overwrite All Rules
 
-Theo tài liệu, thao tác `PutBucketLifecycle` từ SDK/API/ossutil **ghi đè toàn bộ cấu hình lifecycle hiện có**. Nếu muốn thêm một rule, trước tiên phải lấy toàn bộ rules hiện có, hợp nhất cấu hình mới, review rồi gửi toàn bộ lại. Không coi đây là API append một rule.
+Per documentation, `PutBucketLifecycle` via SDK/API/ossutil **overwrites the entire existing lifecycle configuration**. To add one rule, you must first retrieve all existing rules, merge the new rule, review, and submit the complete set. Do not treat this as an append-single-rule API.
 
-Quy trình thay đổi:
+Change workflow:
 
-1. Query và lưu bản cấu hình hiện có dưới hệ thống IaC/version control được kiểm soát.
-2. Kiểm tra prefix/tag/object-size filter, thứ tự ưu tiên, delete rule, minimum duration.
-3. Review tác động tới current/noncurrent versions, Object Lock, retention và archive restore.
-4. Apply trên bucket test, quan sát kết quả sau chu kỳ xử lý lifecycle.
-5. Đưa lên production bằng change request; kiểm tra lại full rule set và hóa đơn.
+1. Query and back up existing configuration in controlled IaC/version control.
+2. Verify prefix/tag/object-size filters, precedence, delete rules, and minimum durations.
+3. Review effects on current/noncurrent versions, Object Lock, retention, and archive restores.
+4. Apply on a test bucket and observe behavior after a lifecycle run cycle.
+5. Deploy to production via change request; re-verify the full rule set and billing.
 
-Không tự sửa rule trong production chỉ để tiết kiệm vài phần trăm nếu chưa có **restore test** cho dữ liệu đích.
+Never tweak production lifecycle rules just to shave a few percent off costs without first running a **restore test** on the target data.
 
-## 13. Last-modified vs last-access: chọn đúng đồng hồ
+## 13. Last-Modified vs. Last-Access: Choosing the Right Clock
 
-| Đặc điểm | Last-modified time | Last-access time |
+| Feature | Last-Modified Time | Last-Access Time |
 |---|---|---|
-Logic | Tuổi kể từ khi object được ghi/sửa | Bao lâu không được truy cập |
-Đặc điểm dữ liệu phù hợp | Log, backup, báo cáo có vòng đời dễ dự đoán | Hình ảnh/tài liệu có độ phổ biến thất thường |
-Cần access tracking | Không | Có |
-Tự động chuyển IA về Standard sau truy cập | Không qua rule dạng này | Có tùy lựa chọn và điều kiện sản phẩm |
-Expiration rule | Hỗ trợ | **Không** theo tài liệu lifecycle access-based |
-Khả năng đi class lạnh sâu | Theo transition LRS/ZRS phù hợp | Có thêm điều kiện/quyền khi chuyển từ Standard/IA tới Archive/Cold/Deep |
-Nguy cơ | Object cũ nhưng vẫn được xem thường xuyên bị chuyển lạnh | Tracker không chính xác tức thì; phí và rule phụ thuộc access |
+Logic | Age since object was written/modified | Time elapsed since last accessed |
+Suitable data | Logs, backups, reports with predictable lifespans | Images/documents with erratic popularity |
+Needs access tracking | No | Yes |
+Auto-promote IA back to Standard on read | No via this rule type | Optional depending on settings and product conditions |
+Expiration rule | Supported | **Not supported** per access-based lifecycle docs |
+Deep cold tiering | Per suitable LRS/ZRS transitions | Additional conditions/permissions may apply from Standard/IA to Archive/Cold/Deep |
+Risk | Old objects still viewed often get cooled down | Tracker not instantaneously exact; fees and rules depend on access |
 
-**Last-modified:** hữu ích cho log “sau 30 ngày ít dùng, sau 180 ngày chỉ lưu để audit”, nhưng không phù hợp ảnh sản phẩm cũ bỗng nổi tiếng. Đừng để cách đặt tên file khiến “mọi object cũ” bị chuyển sâu bất kể traffic.
+**Last-modified:** great for logs ("rarely used after 30 days, audit-only after 180 days"), but risky for older product images that suddenly regain popularity. Avoid naming schemes that cool "all old objects" indiscriminately regardless of traffic.
 
-**Last-access:** cần bật tracking; OSS khởi tạo last-access của các object theo thời điểm kích hoạt tracking và thường cập nhật **bất đồng bộ trong 24 giờ**. Nếu cùng một object được truy cập nhiều lần trong ngày, hệ thống có thể ghi nhận lượt truy cập đầu trong chu kỳ, không phải mọi GET. Không dùng last-access này làm nhật ký chứng minh mỗi lần ai đọc dữ liệu.
+**Last-access:** requires enabling tracking; OSS initializes last-access timestamps when tracking is enabled and generally updates them **asynchronously within 24 hours**. If the same object is read multiple times in a day, the system may record only the first access in the cycle rather than every GET. Do not use last-access tracking as a per-read audit log.
 
-Tài liệu cho phép khi last-access rule chuyển **Standard → IA**, có thể chọn tự đưa IA về Standard khi object được đọc lại. Nhưng không đồng nghĩa Archive/Cold/Deep sẽ tự trở lại Standard ngay khi người dùng GET; các tier đó cần restore hoặc chuyển class theo quy trình khác. Với chuyển last-access từ Standard/IA sang Archive/Cold/Deep, có tình huống cần **yêu cầu quyền qua support ticket** trước khi bật.
+Documentation permits last-access rules transitioning **Standard → IA** to optionally auto-promote IA back to Standard upon read. This does not mean Archive/Cold/Deep will instantly revert to Standard on a user GET; those tiers require restores or separate conversion workflows. Last-access transitions from Standard/IA into Archive/Cold/Deep may require **requesting feature permission via a support ticket** first.
 
-### 13.1. “Intelligent tiering” là một chính sách lifecycle, không phải mặc định class thứ sáu
+### 13.1. "Intelligent Tiering" Is a Lifecycle Policy, Not a Sixth Default Class
 
-Trong tài liệu hiện hành, OSS mô tả **Intelligent Tiering** thông qua **last-access-based lifecycle rules**. Đây không phải lý do để tự thêm “Intelligent” vào danh sách năm class Standard, IA, Archive, Cold Archive, Deep Cold Archive. Cần phân biệt **tính năng theo dõi/chuyển class** với **storage class của mỗi object**.
+In current documentation, OSS provides **Intelligent Tiering** through **last-access-based lifecycle rules**. Do not invent a sixth class alongside Standard, IA, Archive, Cold Archive, and Deep Cold Archive. Distinguish the **tracking/tiering automation feature** from the **per-object storage class**.
 
-Nếu không có dữ liệu access đầy đủ, hãy bắt đầu với prefix rõ ràng và age-based rule đơn giản. Chỉ dùng last-access khi đã xác minh cách track, chi phí, promotion và tương tác với versioning.
+When access data is lacking, start with clear prefixes and simple age-based rules. Adopt last-access only after validating tracking behavior, fees, promotion rules, and interactions with versioning.
 
-## 14. Quyền, encryption, compliance và chống xóa nhầm
+## 14. Permissions, Encryption, Compliance, and Accidental Deletion Protection
 
-Đưa dữ liệu xuống tier lạnh không tự làm nó an toàn hơn. Bảo vệ OSS cần giữ **RAM policy, bucket policy, encryption, versioning, retention và audit** nhất quán.
+Moving data to colder tiers does not automatically make it more secure. OSS protection requires consistent **RAM policies, bucket policies, encryption, versioning, retention, and auditing**.
 
-| Lớp kiểm soát | Vai trò | Tác động tới storage class |
+| Control Layer | Role | Impact on Storage Classes |
 |---|---|---|
-RAM least privilege | Giới hạn ai có quyền đọc, ghi, đổi class, restore và xóa | Tách quyền vận hành lifecycle khỏi quyền đọc dữ liệu |
-Bucket policy/ACL | Kiểm soát truy cập object và bucket | Object IA/Archive vẫn có thể bị lộ nếu policy sai |
-Encryption | SSE-OSS/SSE-KMS theo tính năng và yêu cầu | Mã hóa không thay thế quyền bucket/KMS |
-Versioning | Giữ version trước khi overwrite/delete | Các version cũ vẫn chiếm dung lượng và có lifecycle riêng |
-Object Lock / WORM | Giữ dữ liệu không bị sửa/xóa trong thời hạn bắt buộc | Không cho lifecycle expiration vượt quyền retention |
-Access logs/ActionTrail | Quan sát request dữ liệu và thay đổi cấu hình | Phát hiện read/purge/copy/restore bất thường |
-Cross-region replication/backup | Bản sao ở region khác nếu cần DR | Đọc/ghi, class/redundancy và chi phí bản sao phải được thiết kế riêng |
+RAM least privilege | Restricts who can read, write, change class, restore, and delete | Separates lifecycle admin from data-read permissions |
+Bucket policy/ACL | Governs object and bucket access | Misconfigured policies still expose IA/Archive objects |
+Encryption | SSE-OSS/SSE-KMS per features and requirements | Encryption does not replace bucket/KMS permissions |
+Versioning | Keeps prior versions on overwrite/delete | Old versions still occupy space and have their own lifecycle |
+Object Lock / WORM | Prevents modification/deletion for mandatory retention period | Prevents lifecycle expiration from overriding retention |
+Access logs/ActionTrail | Observes data requests and config changes | Detects abnormal reads/purges/copies/restores |
+Cross-region replication/backups | Off-region copies if needed for DR | Reads/writes, target class/redundancy, and replica costs need separate design |
 
-**Durability không phải backup:** một bucket ZRS có thể chống lỗi zone nhưng không tự khôi phục mọi object bị xóa bởi người có quyền hoặc thay đổi sai lifecycle. Với hóa đơn/tuân thủ, xác định yêu cầu lưu tối thiểu theo pháp lý trước khi cho phép `DeleteObject` hoặc expiration.
+**Durability is not backup:** a ZRS bucket survives a zone failure but will not recover objects deleted by an authorized principal or a bad lifecycle rule. For invoices/compliance records, establish legal minimum retention requirements before permitting `DeleteObject` or expiration.
 
-### 14.1. IAM cho workflow restore
+### 14.1. IAM for Restore Workflows
 
-Một worker chỉ phục hồi file đã được khách hàng ủy quyền cần những quyền tương ứng (ví dụ `oss:GetObject`, `oss:RestoreObject` và metadata permission liên quan) trên **prefix cụ thể**, không nên có `oss:*` toàn bucket. API/listing hoặc batch restore có thể cần `oss:ListObjects` với phạm vi phù hợp. Quyền đổi lifecycle của bucket là quyền quản trị riêng, nên tách khỏi role của ứng dụng.
+A worker restoring customer-authorized files needs only the necessary permissions (e.g., `oss:GetObject`, `oss:RestoreObject`, and related metadata permissions) scoped to a **specific prefix**—never `oss:*` on the entire bucket. Listing or batch-restore APIs may need scoped `oss:ListObjects`. Bucket lifecycle modification rights are administrative and should be separated from application runtime roles.
 
-Đặc biệt, request có quyền restore không đồng nghĩa có quyền xem mọi dữ liệu chứa trong object. Tầng ứng dụng vẫn phải kiểm tra **user nào được phép tải hóa đơn nào**, không dựa chỉ vào việc có signed URL hoặc biết object key.
+Importantly, permission to restore does not equal permission to view every object's contents. The application layer must still enforce **which user may download which invoice**, rather than relying solely on having a signed URL or knowing an object key.
 
-### 14.2. Quyền và vòng đời khi object đã đóng băng
+### 14.2. Permissions and Lifecycle While Frozen
 
-Một object Cold/Deep Cold bị frozen vẫn có metadata và có thể bị xóa nếu policy cho phép; việc “không đọc được ngay” **không bảo vệ object khỏi thao tác xóa**. Với dữ liệu pháp lý, dùng cơ chế WORM/retention được sản phẩm hỗ trợ, tách quyền ghi và quyền thay đổi retention, audit mọi lần điều chỉnh.
+A frozen Cold/Deep Cold object still has metadata and can be deleted if policies allow; "cannot be read immediately" **does not protect an object from deletion**. For legal data, use product-supported WORM/retention mechanisms, separate write permissions from retention-change permissions, and audit every change.
 
-## 15. Quy trình triển khai trên OSS console theo phạm vi an toàn
+## 15. Controlled Rollout Procedure in the OSS Console
 
-Đây là **hướng dẫn thao tác theo thứ tự phụ thuộc**; tên menu và quota có thể thay đổi. Trước khi dùng production, kiểm tra account, region, bucket và quyền RAM cụ thể. Không dùng bucket chứa dữ liệu khách hàng thật làm môi trường thử chuyển tier hoặc xóa object.
+This is a **dependency-ordered guide**; menu labels and quotas may evolve. Before production, verify account, Region, bucket, and exact RAM permissions. Never use a bucket containing real customer data as a testbed for tier transitions or deletions.
 
-### Bước 1 — Kiểm kê dữ liệu
+### Step 1 — Data Inventory
 
-Lập catalog các nhóm object gồm:
+Catalog object groups including:
 
-- Tên bucket/region và prefix/tag ứng dụng.
-- Owner, loại dữ liệu, quyền truy cập, thời gian cần lưu và yêu cầu WORM.
-- Số lượng object, kích thước trung vị/p95, tỷ lệ object nhỏ hơn **64 KB**.
-- Dung lượng lưu, số lần đọc và byte tải/tháng, peak theo mùa.
-- RTO truy xuất và nhu cầu restore hàng loạt trong sự cố.
-- Yêu cầu LRS/ZRS, cross-region replication, backup và ngân sách.
+- Bucket/Region name and application prefixes/tags.
+- Owner, data type, access permissions, required retention, and WORM needs.
+- Object count, median/p95 sizes, percentage of objects smaller than **64 KB**.
+- Stored capacity, monthly read counts and retrieved bytes, seasonal peaks.
+- Retrieval RTO and bulk restore requirements during incidents.
+- LRS/ZRS, cross-region replication, backup, and budget constraints.
 
-Ví dụ đừng gom chung ảnh mới, avatar hiện tại, file log và backup vào một rule chỉ vì cùng bucket. Nếu có thể, chuẩn hóa prefix theo data domain ngay từ đầu để scope lifecycle và quyền IAM rõ ràng.
+Do not lump new images, current avatars, logs, and backups into one rule merely because they share a bucket. Where possible, standardize prefixes by data domain early so lifecycle rules and IAM permissions scope cleanly.
 
-### Bước 2 — Tạo bucket test và chọn redundancy
+### Step 2 — Create a Test Bucket and Select Redundancy
 
-Trong OSS console, chọn đúng region, tên bucket hợp lệ, **private ACL theo mặc định khi phù hợp**, storage class bucket mặc định và LRS/ZRS theo khả năng hỗ trợ. Bật encryption, versioning hoặc Object Lock/WORM nếu bài toán yêu cầu. Không suy ra bucket dùng ZRS thì object Cold Archive tự chuyển thành ZRS.
+In the OSS Console, pick the right Region, a valid bucket name, **private ACL by default where suitable**, default bucket storage class, and supported LRS/ZRS. Enable encryption, versioning, or Object Lock/WORM if required. Never assume Cold Archive objects inherit ZRS just because the bucket uses ZRS.
 
-Khi test, nên chọn **Standard bucket** cho dữ liệu mới, sau đó upload object test theo prefix:
+For testing, pick a **Standard bucket** for fresh data, then upload test objects under test prefixes:
 
 ```text
 demo/hot/image-v1.webp
@@ -550,17 +550,17 @@ demo/cold/backup-2026-06.tar.gz
 demo/deep/retention-2024.tar.gz
 ```
 
-Mỗi file mẫu phải là dữ liệu giả, không chứa thông tin khách hàng hay secret. Ghi lại class, kích thước, last-modified, checksum và nguồn tải của từng object.
+Every sample file must be synthetic data with no customer info or secrets. Record each object's class, size, last-modified timestamp, checksum, and upload source.
 
-### Bước 3 — Thiết lập lifecycle với phạm vi hẹp
+### Step 3 — Configure Narrowly Scoped Lifecycle Rules
 
-Trên OSS console, vào bucket → **Data Management → Lifecycle → Create Rule** theo giao diện hiện hành. Chọn **prefix cụ thể**, không chọn toàn bucket nếu chỉ thử một nhóm.
+In the OSS Console, open the bucket → **Data Management → Lifecycle → Create Rule** per current UI. Target a **specific prefix** rather than the whole bucket when testing one group.
 
-Ví dụ cấu hình mô tả dành cho **backup dài hạn**:
+Illustrative descriptive configuration for **long-term backups**:
 
 ```yaml
-# Desired state để review thiết kế.
-# KHÔNG phải định dạng trực tiếp của Alibaba Cloud PutBucketLifecycle API.
+# Desired state for design review.
+# NOT the direct format of Alibaba Cloud PutBucketLifecycle API.
 rule_name: backup-long-retention-example
 enabled: true
 filter:
@@ -581,127 +581,127 @@ expiration:
   only_if_retention_policy_allows: true
 ```
 
-Chính sách này cố ý dùng thời gian giữa các tier vượt mức tối thiểu. **Không copy YAML trên vào console/API**; cần cấu hình theo biểu mẫu hoặc schema API thực tế. Với dữ liệu bắt buộc giữ nhiều năm, bỏ expiration hoặc đặt đủ thời hạn hợp pháp; prefix `demo/backups/` là ví dụ và có thể chưa tồn tại nếu chưa upload.
+This policy intentionally spaces tier intervals above minimum durations. **Do not copy this YAML into the Console/API**; configure via the Console form or actual API schema. For data legally required for many years, omit expiration or set it to the full compliant period; `demo/backups/` is an example and will not exist unless uploaded.
 
-### Bước 4 — Kiểm tra kế hoạch thực thi
+### Step 4 — Review the Execution Plan
 
-Trước khi bật:
+Before enabling:
 
-1. Kiểm tra object nào match prefix/tag/size; có object production nằm ngoài ý muốn không?
-2. Xem các rule khác có cùng match và có action **Delete** ưu tiên cao hơn không.
-3. Kiểm tra mọi khoảng thời gian IA ≥ 30, Archive ≥ 60, Cold/Deep ≥ 180 ngày trước khi chuyển/xóa.
-4. Kiểm tra khả năng đổi LRS/ZRS, RTO khi object sang tier lạnh và yêu cầu WORM.
-5. Đối chiếu với versioning và các noncurrent versions; bảo đảm lifecycle không làm mất version cần phục hồi.
-6. Ước tính fees: transition requests, storage size floor, retrieval, temporary replica và deletion phí sớm.
+1. Check which objects match the prefix/tag/size; could any production objects be hit unintentionally?
+2. Check overlapping rules that might trigger higher-priority **Delete** actions.
+3. Verify every interval satisfies IA ≥ 30, Archive ≥ 60, Cold/Deep ≥ 180 days before transitioning/deleting.
+4. Check LRS/ZRS shifts, cold-tier RTOs, and WORM constraints.
+5. Cross-check against versioning and noncurrent versions; ensure lifecycle will not wipe recoverable versions.
+6. Estimate fees: transition requests, minimum size floors, retrievals, temporary replicas, and early deletions.
 
-### Bước 5 — Kiểm thử trước khi mở rộng
+### Step 5 — Test Before Scaling Out
 
-Vì lifecycle thực thi theo ngày, không yêu cầu ngay lập tức sau Save. Dùng dữ liệu có tuổi phù hợp hoặc kiểm tra sau chu kỳ được dịch vụ chạy, đọc metadata/storage class của object và billing metrics. Không sửa timestamp giả để “ép” rule ở production nếu hành vi chưa được sản phẩm hỗ trợ.
+Because lifecycle runs daily, do not expect immediate results after clicking Save. Use suitably aged test data or check after a service run cycle, inspecting object metadata/storage class and billing metrics. Do not attempt to spoof timestamps to "force" production rules if unsupported by the product.
 
-### Bước 6 — Vận hành định kỳ
+### Step 6 — Ongoing Operations
 
-Theo dõi số object/GB theo class, tỷ lệ restore, chi phí truy xuất, bản sao temporary, lỗi lifecycle và mức độ phù hợp với access patterns mới. Đặt owner rõ ràng cho rule và phải có quy trình approval khi đổi từ IA/Archive sang Cold/Deep.
+Monitor object counts/GB per class, restore rates, retrieval fees, temporary replica usage, lifecycle errors, and drift against changing access patterns. Assign clear rule owners and require approval before shifting from IA/Archive down to Cold/Deep.
 
-## 16. Ví dụ ossutil để kiểm tra và phục hồi object
+## 16. ossutil Examples for Inspecting and Restoring Objects
 
-Alibaba Cloud cung cấp **ossutil** để xem metadata và gọi các OSS API. Các lệnh dưới đây dùng **bucket/object giả định**, cần cấu hình quyền truy cập bằng phương thức credential được phê duyệt; không chèn AccessKey dài hạn vào lịch sử terminal.
+Alibaba Cloud provides **ossutil** to inspect metadata and invoke OSS APIs. The commands below use **hypothetical buckets/objects**; authenticate via approved credential methods and never put long-lived AccessKeys into terminal history.
 
-### 16.1. Lệnh chỉ đọc thông tin
+### 16.1. Read-Only Inspection Commands
 
 ```bash
-# Xem class bucket / metadata object qua ossutil.
+# View bucket class / object metadata via ossutil.
 ossutil stat oss://example-bucket
 ossutil stat oss://example-bucket/demo/hot/image-v1.webp
 
-# Xem lifecycle rules đang áp dụng (cần quyền oss:GetBucketLifecycle).
+# View active lifecycle rules (requires oss:GetBucketLifecycle).
 ossutil api get-bucket-lifecycle --bucket example-bucket
 
-# Kiểm tra Archive Direct Read trên bucket.
+# Check Archive Direct Read status on bucket.
 ossutil api get-bucket-archive-direct-read --bucket example-bucket
 ```
 
-Kết quả metadata của object thường thể hiện header `X-Oss-Storage-Class` hoặc trường storage class tương đương. Nếu object được versioning, kiểm tra đúng `version ID`; nhìn class của current version không đủ mô tả mọi version cũ.
+Object metadata output normally shows `X-Oss-Storage-Class` or an equivalent storage-class field. For versioned objects, check the specific `version ID`; inspecting only the current version's class does not describe older versions.
 
-Nếu CLI báo AccessDenied, xác minh **RAM quyền đọc metadata/bucket policy**; không vội gắn quyền quản trị toàn account.
+If the CLI returns AccessDenied, check **RAM metadata-read / bucket policy permissions**; do not hastily attach account-wide admin rights.
 
-### 16.2. Lệnh restore có khả năng phát sinh phí
+### 16.2. Restore Command That May Incur Charges
 
-Chỉ thực hiện trên object đã được phê duyệt và có quyền `oss:RestoreObject`:
+Run only on approved objects with `oss:RestoreObject` permission:
 
 ```bash
-# Ví dụ: phục hồi một object Cold Archive trong lab.
-# Lệnh tạo tác vụ và có thể phát sinh phí retrieval/request/temporary replica.
-# --tier Standard là mức ưu tiên restore, KHÔNG phải chuyển storage class sang Standard.
+# Example: restore a Cold Archive object in a lab.
+# Creates a job and may incur retrieval/request/temporary replica fees.
+# --tier Standard is the restore priority, NOT converting the class to Standard.
 ossutil restore oss://example-bucket/demo/cold/backup-2026-06.tar.gz \
   --days 3 \
   --tier Standard
 
-# Kiểm tra trạng thái object sau khi restore.
+# Check object status after restore.
 ossutil stat oss://example-bucket/demo/cold/backup-2026-06.tar.gz
 ```
 
-**Phải xác minh version ossutil và cú pháp phù hợp trước khi chạy.** Lệnh `restore` không thay đổi class vĩnh viễn; `--days 3` xác định thời gian giữ bản tạm có thể đọc khi restoration hoàn tất. Khi làm batch hàng nghìn object, cần kiểm soát số task song song, quota theo region và ngân sách, không mở restore hàng loạt chỉ để “test nhanh”.
+**Verify your ossutil version and exact syntax before running.** `restore` does not permanently change the storage class; `--days 3` sets how long the readable temporary copy persists once restored. When batch-restoring thousands of objects, throttle concurrency, respect regional quotas, and check budgets—never kick off bulk restores just for a "quick test."
 
-### 16.3. Phân biệt restore và copy đổi class
+### 16.3. Distinguish Restore from Copy-Based Class Conversion
 
-| Thao tác | Kết quả | Ảnh hưởng |
+| Operation | Result | Impact |
 |---|---|---|
-`RestoreObject` | Bản tạm đọc được, class gốc giữ nguyên | Restore latency, retrieval fee, temporary storage theo class |
-`CopyObject` với class đích | Một object/bản dữ liệu với storage class mới theo điều kiện sản phẩm | Request/đọc/ghi và phí chuyển class; có thể cần restore nguồn lạnh |
-Lifecycle transition | OSS tự đổi class khi rule đúng | Chạy theo lịch, request/billing và minimum duration |
-Delete object | Xóa object/version theo chính sách | Mất dữ liệu nếu không có versioning/backup; có thể còn minimum duration charges |
+`RestoreObject` | Readable temporary copy; original class unchanged | Restore latency, retrieval fee, temporary storage per class |
+`CopyObject` with target class | Object/copy written in new storage class per product rules | Request/read/write and conversion fees; may require restoring cold source first |
+Lifecycle transition | OSS changes class automatically when rule matches | Scheduled execution, request/billing rules, and minimum duration |
+Delete object | Deletes object/version per policy | Data loss without versioning/backups; minimum-duration charges may still apply |
 
-Không coi việc `CopyObject` tạo class mới là “mở khóa tạm” giống restore. Nó có thể tác động metadata, ETag, encryption/ACL, versioning hoặc quyền tùy cách copy. Xác minh kết quả bằng metadata, checksum và bài test đọc sau chuyển.
+Do not view `CopyObject` into a new class as a "temporary unlock" like restore. It can affect metadata, ETag, encryption/ACL, versioning, or permissions depending on how the copy runs. Verify outcomes via metadata, checksums, and read tests afterward.
 
-## 17. Spring Boot: phối hợp tải object nóng và yêu cầu restore lạnh
+## 17. Spring Boot: Coordinating Hot Object Downloads and Cold Restore Requests
 
-Giả sử ứng dụng thương mại điện tử lưu:
+Suppose an e-commerce app stores:
 
-- `products/public/`: ảnh sản phẩm ở Standard, phục vụ qua OSS/CDN.
-- `invoices/customer/`: hóa đơn theo user, truy cập ít nhưng phải kiểm tra quyền nghiêm ngặt.
-- `reports/history/`: báo cáo lịch sử có thể Archive.
-- `backups/`: bản sao phục hồi theo giờ hoặc ngày; không phục vụ trực tiếp cho khách hàng.
+- `products/public/`: product images in Standard, served via OSS/CDN.
+- `invoices/customer/`: per-user invoices, rarely accessed but strictly authorized.
+- `reports/history/`: historical reports eligible for Archive.
+- `backups/`: hourly/daily recovery snapshots; never served directly to customers.
 
-### 17.1. Không tạo signed URL trước khi kiểm tra authorization
+### 17.1. Never Generate Signed URLs Before Authorization
 
-Một thiết kế API nên đi qua các bước:
+An API flow should follow these steps:
 
-1. Client gửi document ID, **không** tự quyết định OSS object key tuyệt đối.
-2. Backend xác thực người dùng và kiểm tra quyền với document ID trong database.
-3. Backend tìm bucket/key từ bản ghi nội bộ đáng tin cậy.
-4. Backend hỏi metadata/storage class và trạng thái restore khi cần.
-5. Nếu object hot/IA/restored: trả dữ liệu hoặc signed URL ngắn hạn đúng prefix/permission.
-6. Nếu frozen: tạo job restore, trả `202 Accepted` cùng trạng thái, không giả vờ file có thể tải ngay.
-7. Sau khi restore xong, client được phép yêu cầu lại; backend kiểm tra authorization **lần nữa** trước khi cấp đường tải.
+1. Client sends a document ID—**never** letting the client dictate an arbitrary OSS object key.
+2. Backend authenticates the user and verifies permissions against the document ID in the database.
+3. Backend resolves bucket/key from the trusted internal record.
+4. Backend inspects metadata/storage class and restore state when needed.
+5. If hot/IA/restored: return bytes or a short-lived signed URL scoped to the right prefix/permission.
+6. If frozen: start a restore job, return `202 Accepted` with status, and do not pretend the file is immediately downloadable.
+7. Once restored, the client retries; the backend re-verifies authorization **again** before issuing the download path.
 
 ```mermaid
 flowchart TD
     REQ["GET /api/documents/{id}/download"]
-    AUTH{"Đã đăng nhập và sở hữu tài liệu?"}
-    META["Đọc OSS object metadata"]
-    READY{"Object đọc được ngay?"}
-    URL["Cấp signed URL ngắn hạn / stream"]
-    RESTORE["Tạo restore job idempotent"]
-    PEND["Trả 202 PENDING + polling URL"]
-    DENY["Trả 403/404 theo chính sách"]
+    AUTH{"Authenticated and owns document?"}
+    META["Read OSS object metadata"]
+    READY{"Object immediately readable?"}
+    URL["Issue short-lived signed URL / stream"]
+    RESTORE["Create idempotent restore job"]
+    PEND["Return 202 PENDING + polling URL"]
+    DENY["Return 403/404 per policy"]
     REQ --> AUTH
-    AUTH -- "Không" --> DENY
-    AUTH -- "Có" --> META --> READY
-    READY -- "Có" --> URL
-    READY -- "Chưa" --> RESTORE --> PEND
+    AUTH -- "No" --> DENY
+    AUTH -- "Yes" --> META --> READY
+    READY -- "Yes" --> URL
+    READY -- "No" --> RESTORE --> PEND
 ```
 
-### 17.2. Ví dụ pseudocode Java
+### 17.2. Java Pseudocode Example
 
-Pseudocode dưới đây là **thiết kế nghiệp vụ**, không phải một file Java có thể biên dịch trực tiếp. Tên phương thức phải thay bằng API thực của OSS SDK/version đang dùng:
+This pseudocode illustrates **business logic**, not a directly compilable Java file. Method names must be replaced with the real APIs of your OSS SDK version:
 
 ```java
-// PSEUDOCODE — không phải chương trình chạy trực tiếp.
+// PSEUDOCODE — not a directly runnable program.
 DownloadResult requestDownload(String userId, String documentId) {
     Document doc = repository.findById(documentId);
     authorization.requireReadableBy(doc, userId);
 
-    // bucket/key phải lấy từ record tin cậy, không lấy nguyên từ client.
+    // bucket/key must come from a trusted record, never raw from client.
     ObjectMeta meta = ossClient.headObject(doc.bucket(), doc.key());
 
     if (meta.canReadImmediately()) {
@@ -709,186 +709,186 @@ DownloadResult requestDownload(String userId, String documentId) {
             signedUrlService.createShortLivedGetUrl(doc));
     }
 
-    // Chỉ một restore job active cho mỗi object/version/priority khi phù hợp.
+    // At most one active restore job per object/version/priority where appropriate.
     RestoreJob job = restoreJobs.getOrStartIdempotently(
         doc.bucket(), doc.key(), doc.versionId());
 
-    // Worker riêng gọi OSS RestoreObject và theo dõi completion.
+    // Separate worker calls OSS RestoreObject and tracks completion.
     return DownloadResult.pending(job.id(), "RESTORING");
 }
 ```
 
-Trong Spring Boot production, có thể thiết kế `POST /api/documents/{id}/restore` tách `GET /download` để tránh một GET ngầm tạo job tốn phí. Với API quản trị, route phải có authentication, audit, rate limiting và quota restore. Ngăn người dùng không đủ quyền tạo nhiều restore request tới object dữ liệu nhạy cảm hoặc gây chi phí lớn.
+In production Spring Boot apps, consider separating `POST /api/documents/{id}/restore` from `GET /download` so a GET never silently triggers a costly restore job. Admin/user restore endpoints need authentication, auditing, rate limiting, and restore quotas to stop unauthorized or runaway restore costs.
 
-### 17.3. Quy trình retry và thông báo
+### 17.3. Retry and Notification Flow
 
-- Trả `202 Accepted` khi restore đang chạy, kèm job ID và trạng thái để client polling.
-- Không polling OSS với tần suất mỗi 50 ms; dùng exponential backoff hoặc queue event được hỗ trợ.
-- Xử lý các trạng thái `FROZEN`, `RESTORING`, `READY`, `FAILED`, `EXPIRED`, và idempotency khi client bấm tải liên tục.
-- Thông báo người dùng về thời gian **ước lượng** và điều kiện chịu phí; không cam kết một giờ cứng cho Cold/Deep Cold.
-- Giới hạn số lần thử, giám sát retry và cung cấp đường liên hệ khi dữ liệu cần phục hồi khẩn.
+- Return `202 Accepted` while restoring, with a job ID and status for client polling.
+- Do not poll OSS every 50 ms; use exponential backoff or supported event queues.
+- Handle states `FROZEN`, `RESTORING`, `READY`, `FAILED`, `EXPIRED`, and idempotency if users click download repeatedly.
+- Communicate **estimated** wait times and fee implications to users; never promise a rigid 1-hour SLA for Cold/Deep Cold.
+- Cap retries, monitor failures, and provide an escalation path for urgent recoveries.
 
-### 17.4. Tích hợp RAM role và tránh secret cố định
+### 17.4. RAM Role Integration and Avoiding Static Secrets
 
-Spring Boot trên ECS nên dùng **instance RAM role** và SDK Credentials tool (hoặc cơ chế workload identity phù hợp ở ACK/SAE) để ký yêu cầu OSS. Không nhúng AccessKey vào source code, Java properties hoặc file user-data. Tách role của app chỉ đọc object khỏi role quản trị lifecycle và role phục hồi backup; ghi audit mọi yêu cầu restore và copy class.
+Spring Boot on ECS should use an **instance RAM role** and the SDK's Credentials provider (or suitable workload identity on ACK/SAE) to sign OSS requests. Never embed AccessKeys in source code, Java properties, or user-data scripts. Separate the app's read-only role from lifecycle-admin and backup-restore roles; audit every restore and class-conversion request.
 
-## 18. Quan sát tần suất truy cập và chi phí thực tế
+## 18. Observing Access Frequency and Actual Costs
 
-Nếu thiếu telemetry, việc chọn class chỉ là phỏng đoán. Thu thập từ OSS metrics, access logging/SLS, billing và ứng dụng theo **prefix/object family** thay vì chỉ tổng bucket.
+Without telemetry, choosing storage classes is guesswork. Collect OSS metrics, access logs/SLS, billing data, and application metrics by **prefix/object family** rather than bucket totals alone.
 
-| Tín hiệu | Nguồn/quan sát | Quyết định hỗ trợ |
+| Signal | Source / Observation | Decision Supported |
 |---|---|---|
-Storage bytes per class | OSS/Billing/CloudMonitor khi có metric | Theo dõi dịch chuyển dữ liệu nóng/lạnh |
-Object count và size histogram | Inventory/batch reporting | Phát hiện chi phí minimum 64 KB/object |
-GET count và retrieved bytes | OSS access log/SLS hoặc metrics | Xác định Standard vs IA break-even |
-Archive Direct Read bytes | `archive_direct_read_size` trong access log khi bật | Tìm direct read phí cao |
-Restore requests và restore priority | OSS API/job logs, ứng dụng | Chi phí, p95 thời gian chờ, quota |
-Temporary replica capacity | Billing của Cold/Deep Cold restore | Tìm bản tạm giữ quá lâu |
-Lifecycle transitions, rule changes | OSS lifecycle, ActionTrail theo hỗ trợ | Phát hiện rule không chạy hoặc bị ghi đè |
-Early deletion charges | Billing item chi tiết | Tìm rule chuyển/xóa trước minimum duration |
-Network egress | OSS network/billing/CDN | Phân biệt retrieval fee và truyền dữ liệu |
-Versioning/noncurrent capacity | Inventory/version list/billing | Dọn versions theo retention hợp lệ |
-Incomplete multipart parts | OSS bucket/multipart reports | Dọn storage rác bằng lifecycle |
-Errors/403/404 và restore failures | OSS logs + ứng dụng | Phân biệt quyền, class frozen và object không tồn tại |
+Storage bytes per class | OSS/Billing/CloudMonitor where available | Track hot/cold data distribution |
+Object count and size histogram | Inventory/batch reports | Spot 64 KB/object minimum fee inflation |
+GET count and retrieved bytes | OSS access logs/SLS or metrics | Determine Standard vs. IA break-even |
+Archive Direct Read bytes | `archive_direct_read_size` in access logs when enabled | Identify costly direct reads |
+Restore requests and priority | OSS API/job logs, app telemetry | Costs, p95 wait times, quotas |
+Temporary replica capacity | Billing for Cold/Deep Cold restores | Catch replicas kept too long |
+Lifecycle transitions, rule edits | OSS lifecycle, ActionTrail if supported | Detect stalled or overwritten rules |
+Early deletion charges | Detailed billing line items | Catch rules violating minimum duration |
+Network egress | OSS network/billing/CDN | Separate retrieval fees from transfer fees |
+Versioning/noncurrent capacity | Inventory/version listing/billing | Prune versions within legal retention |
+Incomplete multipart parts | OSS bucket/multipart reports | Clean orphan parts via lifecycle |
+403/404 errors and restore failures | OSS logs + application logs | Distinguish permissions, frozen class, and missing objects |
 
-### 18.1. Cảnh báo gợi ý
+### 18.1. Suggested Alerts
 
-- **Phí retrieval vượt ngân sách** cho prefix IA hoặc Archive Direct Read: kiểm tra liệu dữ liệu đã nóng trở lại.
-- **Nhiều restore object Cold/Deep trong một ngày**: có thể là job sai, sự cố hoặc data access pattern đã đổi.
-- **Early-deletion fee tăng**: lifecycle chưa đáp ứng minimum duration hoặc dữ liệu bị xóa sớm.
-- **Object count tăng nhanh hơn storage bytes**: khả năng có quá nhiều object nhỏ.
-- **Dữ liệu đã chuyển sang tier lạnh nhưng hệ thống vẫn cần ngay**: phải đánh giá RTO, đưa bản hot về hoặc sửa rule.
-- **Lifecycle rule bị thay đổi ngoài change window**: đối chiếu IAM và lịch sử IaC.
-- **Khôi phục DR thử nghiệm không đạt RTO**: nâng tier phục hồi hoặc bổ sung replication/hot backup.
+- **Retrieval fees over budget** on an IA prefix or Archive Direct Read: check if data has turned hot again.
+- **Spike in Cold/Deep Cold restores in one day**: could indicate a buggy job, incident, or shifted access pattern.
+- **Rising early-deletion charges**: lifecycle violating minimum durations or premature deletions.
+- **Object count growing much faster than storage bytes**: likely an explosion of tiny objects.
+- **Data transitioned cold yet still needed immediately**: re-evaluate RTO, promote hot copies, or fix rules.
+- **Lifecycle rule changed outside maintenance window**: cross-check IAM and IaC history.
+- **DR restore drill misses RTO**: upgrade recovery tier or add replication/hot backups.
 
-Không đưa tên tài liệu nhạy cảm, signed URL, AccessKey, token hoặc dữ liệu khách hàng vào alert payload hoặc log tổng hợp. Với thống kê chi phí, dùng bucket/prefix alias và nhóm nghiệp vụ được phép.
+Never put sensitive document names, signed URLs, AccessKeys, tokens, or customer data into alert payloads or shared logs. For cost reporting, use bucket/prefix aliases and authorized business groups.
 
-## 19. Case study: thiết kế OSS cho nền tảng học tập và bán hàng
+## 19. Case Study: Designing OSS for a Learning and Commerce Platform
 
-### 19.1. Dữ liệu và yêu cầu
+### 19.1. Data Profiles and Requirements
 
-Một doanh nghiệp có các nhóm:
+An enterprise manages these datasets:
 
-| Data domain | Dung lượng giả định | Hành vi | RTO yêu cầu |
+| Data Domain | Hypothetical Size | Behavior | Required RTO |
 |---|---|---|---|
-Ảnh/video preview sản phẩm | 3 TB | Hàng trăm nghìn GET/ngày | Ngay |
-Hóa đơn PDF của 12 tháng gần đây | 500 GB | Ít GET nhưng khách có thể yêu cầu bất kỳ lúc nào | Ngay |
-Log cũ theo tháng | 10 TB | Chủ yếu phục vụ audit/điều tra | Vài phút đến vài giờ |
-Backup DB hằng tháng | 6 TB | Phục hồi thử mỗi quý; khi sự cố cần càng sớm càng tốt | Dưới 6 giờ |
-Media gốc cần lưu 7 năm | 40 TB | Rất ít truy xuất, theo quy trình có kế hoạch | 48–72 giờ |
-Tệp import tạm | 100 GB/tháng | Tạo/xóa trong 1–3 ngày | Ngay khi còn job |
+Product preview images/videos | 3 TB | Hundreds of thousands of GETs/day | Immediate |
+Last 12 months of invoice PDFs | 500 GB | Low GETs, customers may request anytime | Immediate |
+Historical monthly logs | 10 TB | Mostly for audits/investigations | Minutes to hours |
+Monthly DB backups | 6 TB | Quarterly restore drills; urgent during outages | Under 6 hours |
+Raw master media kept 7 years | 40 TB | Very rare, scheduled retrieval | 48–72 hours |
+Temporary import files | 100 GB/month | Created and deleted within 1–3 days | Immediate while job runs |
 
-### 19.2. Phân tầng khởi đầu
+### 19.2. Initial Tiering Plan
 
-- **Ảnh/video preview:** Standard, đặt CDN ở phía client để giảm truy vấn origin. Không chuyển tier lạnh theo tuổi file nếu sản phẩm cũ vẫn có thể bán chạy.
-- **Hóa đơn:** có thể IA nếu kích thước và tần suất phù hợp, nhưng vẫn real-time. Phân quyền theo từng khách hàng, không dùng public ACL chỉ để tăng tốc.
-- **Log:** Standard trong giai đoạn điều tra nóng, chuyển IA/Archive theo last-modified khi có lịch giữ và RTO rõ. Không chuyển log bảo mật đang cần SIEM tra cứu tức thời sang tier frozen.
-- **Backup:** chọn Archive hoặc Cold Archive **sau** khi diễn tập restore và đo tổng thời gian tải/khởi chạy. Nếu bắt buộc dưới 6 giờ với sự cố diện rộng, Cold Archive standard restore 2–5 giờ **có thể chưa đủ headroom**; cân nhắc bản nóng bổ sung.
-- **Media gốc 7 năm:** ứng viên Deep Cold Archive; bảo vệ WORM/retention, xác nhận restore 12–48 giờ theo workflow và LRS risk.
-- **Tệp import tạm:** Standard, auto-expire khi nghiệp vụ cho phép; không dùng IA/Cold vì lifetime quá ngắn.
+- **Product preview images/videos:** Standard, fronted by CDN to cut origin hits. Do not cool by file age if older products can still sell well.
+- **Invoices:** IA candidate if size and frequency fit, still delivering real-time reads. Enforce per-customer authorization; never use public ACLs for speed.
+- **Logs:** Standard during hot investigation window, transitioning to IA/Archive by last-modified with explicit retention and RTO. Never move security logs actively queried by SIEM to frozen tiers.
+- **Backups:** Archive or Cold Archive **only after** running restore drills and measuring total download/startup time. If a <6-hour RTO is mandatory during wide outages, Cold Archive standard restore (2–5 hours) **may leave insufficient headroom**; consider keeping a hot backup tier.
+- **7-year raw media:** Deep Cold Archive candidate; protect with WORM/retention, confirm 12–48 hour restore workflows and LRS risk.
+- **Temporary import files:** Standard with auto-expiration when allowed; never use IA/Cold because lifetimes are too brief.
 
-### 19.3. Một phép kiểm tra trước khi chọn IA cho hóa đơn
+### 19.3. Pre-Check Before Putting Invoices in IA
 
-Hóa đơn thường là file nhỏ. Nếu 500 GB được tạo từ hàng triệu PDF kích thước rất nhỏ, minimum billable 64 KB có thể khiến IA kém hiệu quả. Trước quyết định, phải lấy **object count và size histogram**. Đồng thời, khách truy cập hóa đơn cần ngay nên Archive chưa bật Direct Read hoặc Cold/Deep là rủi ro trải nghiệm.
+Invoices are often small files. If 500 GB consists of millions of tiny PDFs, the 64 KB minimum billable size can make IA counterproductive. Gather **object count and size histograms** first. Also, because customers expect instant invoice downloads, Archive without Direct Read or Cold/Deep Cold poses a UX risk.
 
-### 19.4. Kiểm tra RTO của backup
+### 19.4. Verifying Backup RTO
 
-Một bản backup 2 TB Cold Archive ở priority Standard có thể tốn vài giờ restore, rồi còn phải tải dữ liệu tới compute, kiểm tra checksum, import DB và replay log. Nếu **RTO tổng** yêu cầu 4 giờ, chỉ nhìn con số “restore trong 2–5 giờ” đã cho thấy rủi ro không đạt. Giải pháp cần thêm backup nóng/replica hoặc chọn storage class có restore ngắn hơn; đừng coi việc hạ priority là miễn phí hiệu năng.
+A 2 TB Cold Archive backup at Standard priority may take hours to restore, followed by downloading to compute, checksum verification, DB import, and log replay. If **total RTO** is 4 hours, relying on a "2–5 hour restore" figure already signals SLA risk. Either maintain a hot backup/replica or choose a faster-restoring tier—never treat lower priority as a free performance trade-off.
 
-## 20. Bài thực hành: lifecycle và truy xuất dữ liệu lịch sử
+## 20. Lab: Lifecycle and Historical Data Retrieval
 
-### 20.1. Mục tiêu
+### 20.1. Objective
 
-Trong **account test**, tạo dữ liệu giả với Standard/IA/Archive và mô phỏng quyết định Cold/Deep Cold. Đọc metadata, so sánh tính phí tối thiểu, thiết kế lifecycle, thử một RestoreObject hợp lệ và xác minh rằng Spring Boot phải xử lý bất đồng bộ khi object bị frozen.
+In a **test account**, create synthetic datasets across Standard/IA/Archive and model Cold/Deep Cold decisions. Inspect metadata, compare minimum billable sizes, design lifecycle rules, execute a valid `RestoreObject`, and verify that Spring Boot handles frozen objects asynchronously.
 
-### 20.2. Điều kiện và giới hạn
+### 20.2. Conditions and Guardrails
 
-- Dùng bucket test với **dữ liệu không nhạy cảm**, không chạm bucket production.
-- Có RAM role/user được cấp đúng quyền quản lý object test, lifecycle test, restore test; không gắn quyền admin toàn account.
-- Đặt budget và cảnh báo; hiểu rằng **đưa file vào IA/Archive rồi xóa sau vài phút vẫn có thể bị tính minimum duration**.
-- Trước khi tạo object Cold/Deep Cold, cân nhắc chi phí và thời gian restore; có thể chỉ mô phỏng bằng bảng thay vì phát sinh phí thật.
-- Đọc hạn mức/ràng buộc region và phiên bản ossutil/SDK.
+- Use a test bucket with **non-sensitive data**; never touch production buckets.
+- Use a RAM role/user scoped to test object management, lifecycle tests, and restore tests; never attach account-wide admin rights.
+- Set budgets and alerts; remember that **moving files to IA/Archive and deleting them minutes later can still incur minimum-duration charges**.
+- Before creating Cold/Deep Cold objects, weigh restore fees and wait times; model them in a table rather than incurring real charges if preferred.
+- Review regional quotas/constraints and ossutil/SDK versions.
 
-### 20.3. Các bước
+### 20.3. Steps
 
-1. Tạo bucket test (Standard), chọn LRS/ZRS có chủ đích, gắn tag owner/environment.
-2. Upload file giả kích thước **4 KiB, 100 KiB, 10 MiB**, theo các prefix test.
-3. Dùng `ossutil stat` để ghi `X-Oss-Storage-Class`, `Content-Length`, last-modified và ID/version nếu có.
-4. Tính dung lượng tính phí khi chuyển 1 triệu file 4 KiB sang IA so với Standard.
-5. Xây bảng class selection từ tần suất GET giả định: 1 lần/ngày, 1 lần/tháng, 1 lần/quý, gần như không bao giờ.
-6. Thiết kế rule last-modified với các mốc 30/120/240/450/900 ngày; giải thích tại sao từng khoảng thỏa minimum duration.
-7. Trên bucket test, cấu hình rule với **prefix rất hẹp** hoặc review ở trạng thái disabled; đối chiếu toàn bộ rule set trước khi save.
-8. Tạo object Archive test theo cách được phép, gọi restore, quan sát trạng thái từ frozen → restoring → restored; thử đọc sau khi sẵn sàng.
-9. Kiểm tra Archive Direct Read ở bucket và **không bật** nếu bài tập chưa có mục tiêu/chi phí được duyệt.
-10. Mô phỏng endpoint Spring Boot trả `202 PENDING` cho object chưa restored và `200/redirect signed URL` sau khi sẵn sàng và qua auth.
-11. Truy vấn chi phí/usage theo class, vẽ bảng tổng storage + request + retrieval + temporary replica giả định.
-12. Dọn đúng tài nguyên lab, kiểm tra remaining storage duration charges và multipart parts; lưu kết quả bài tập.
+1. Create a test bucket (Standard), deliberately pick LRS/ZRS, and attach owner/environment tags.
+2. Upload synthetic files of **4 KiB, 100 KiB, and 10 MiB** under test prefixes.
+3. Run `ossutil stat` to record `X-Oss-Storage-Class`, `Content-Length`, last-modified, and ID/version if present.
+4. Calculate billable capacity when moving 1 million 4 KiB files to IA versus Standard.
+5. Build a class-selection table for hypothetical GET frequencies: 1/day, 1/month, 1/quarter, almost never.
+6. Design a last-modified rule at 30/120/240/450/900 days; justify how each gap meets minimum durations.
+7. On the test bucket, configure a rule with a **very narrow prefix** or review it while disabled; verify the full rule set before saving.
+8. Create a test Archive object via an authorized path, invoke restore, watch status move frozen → restoring → restored, and read it once ready.
+9. Inspect Archive Direct Read on the bucket and **leave it disabled** unless your exercise specifically approves its goal and cost.
+10. Simulate a Spring Boot endpoint returning `202 PENDING` for unrestored objects and `200/signed URL redirect` once ready and authorized.
+11. Check usage/cost by class and draft a hypothetical total across storage + requests + retrieval + temporary replicas.
+12. Clean up lab resources properly, checking for remaining duration charges and incomplete multipart parts; save lab notes.
 
-### 20.4. Mẫu bảng nộp bài
+### 20.4. Submission Summary Template
 
-| Nhóm | Kết quả phải có |
+| Section | Required Output |
 |---|---|
-Phân loại | Bảng 5 class và lý do lựa chọn |
-Chi phí | So sánh Standard vs IA cho 1 triệu object nhỏ |
-Minimum duration | Xác nhận 30/60/180 ngày và rule tránh phí sớm |
-Restore | Trạng thái 202/READY và chi phí phát sinh có ghi nhận |
-Lifecycle | Scope prefix/tag, đầy đủ rule set, thứ tự transition/delete |
-RTO | Tính cả restore + transfer + verify + application startup |
-Bảo mật | Role ít quyền, bucket private, không rò signed URL hoặc STS |
-Quan sát | Các metric và alarm cần theo dõi trong production |
+Classification | Table of all 5 classes and selection rationale |
+Cost | Standard vs. IA comparison for 1 million tiny objects |
+Minimum duration | Verification of 30/60/180-day rules avoiding early-deletion fees |
+Restore | Recorded `202/READY` states and incurred costs |
+Lifecycle | Prefix/tag scope, full rule set, transition/expiration order |
+RTO | Sum of restore + transfer + verification + app startup |
+Security | Least-privilege role, private bucket, no leaked signed URLs or STS |
+Observability | Metrics and alarms to watch in production |
 
-## 21. Các sai lầm phổ biến
+## 21. Common Misconceptions
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Reality |
 |---|---|
-“Storage class chỉ ảnh hưởng đơn giá/GB.” | Nó còn ảnh hưởng retrieval, minimum duration, availability và thời gian restore. |
-“Cold Archive đọc ngay như Standard.” | Cold/Deep Cold phải restore trước khi đọc. |
-“Archive không bao giờ đọc trực tiếp được.” | Archive có Direct Read nếu tính năng bật và chấp nhận phí riêng. |
-“Archive Direct Read dùng được cho Deep Cold.” | Chỉ áp dụng cho Archive, không cho Cold/Deep Cold. |
-“IA là lý tưởng cho file tồn tại 3 ngày.” | IA có minimum duration 30 ngày, xóa/chuyển sớm vẫn chịu phí. |
-“Mọi class tính đúng byte thực tế.” | IA/Archive/Cold/Deep có minimum 64 KB/object. |
-“Một triệu JSON nhỏ chuyển sang IA chắc rẻ hơn.” | Minimum billable size có thể phình 16 lần hoặc hơn. |
-“RestoreObject sẽ biến object thành Standard.” | Restore tạo **bản tạm**; storage class gốc không đổi. |
-“HTTP 202 nghĩa là đã tải được object.” | 202 là nhận yêu cầu restore, job còn bất đồng bộ. |
-“Replica tạm phục hồi Cold không có phí.” | Cold/Deep Cold có temporary replica storage fee theo thời gian giữ. |
-“Giá thấp nhất luôn là Deep Cold.” | TCO có cả request, retrieval, restore, egress, RTO và khả năng phục hồi. |
-“Lifecycle rule chạy ngay sau Save.” | Nạp và chạy bất đồng bộ theo lịch, thường cần thời gian. |
-“Prefix hỗ trợ glob như `*.pdf`.” | Lifecycle filter không hỗ trợ wildcard/suffix/regex theo tài liệu. |
-“PutBucketLifecycle chỉ thêm rule mới.” | Gọi API có thể ghi đè toàn bộ rule hiện có. |
-“Nhiều rule cùng match thì chuyển class trước khi xóa.” | Delete có độ ưu tiên cao hơn transition khi cùng thời điểm. |
-“Last-access update ngay lập tức sau mọi GET.” | Tracking được cập nhật bất đồng bộ, không phải log per-request. |
-“Intelligent Tiering là class OSS thứ sáu.” | Tài liệu mô tả tiering thông qua lifecycle dựa trên last-access. |
-“Archive ZRS chuyển sang Cold vẫn là ZRS.” | Cold/Deep hiện theo LRS; chuyển tier có thể đổi redundancy. |
-“ZRS là backup và chống xóa nhầm.” | ZRS là redundancy trong region; cần versioning, retention và backup riêng. |
-“Có object key là đủ quyền đọc hóa đơn.” | Ứng dụng phải xác thực/ủy quyền trước khi cấp signed URL. |
-“Xóa object là hết mọi phí.” | Minimum-duration charge và lưu versions/snapshots có thể tiếp tục. |
+"Storage class only changes the $/GB price." | It also affects retrieval fees, minimum duration, availability, and restore times. |
+"Cold Archive reads immediately like Standard." | Cold/Deep Cold must be restored before reading. |
+"Archive can never be read directly." | Archive offers Direct Read if enabled and you accept its separate fees. |
+"Archive Direct Read works on Deep Cold." | Applies only to Archive, never Cold/Deep Cold. |
+"IA is ideal for files kept 3 days." | IA has a 30-day minimum duration; early deletion/transition still incurs fees. |
+"Every class bills exact byte size." | IA/Archive/Cold/Deep enforce a 64 KB/object minimum. |
+"Moving a million tiny JSONs to IA is definitely cheaper." | Minimum billable size can inflate billed capacity by 16x or more. |
+"RestoreObject turns the object into Standard." | Restore creates a **temporary copy**; the original storage class stays unchanged. |
+"HTTP 202 means the object can be downloaded now." | 202 means the restore request was accepted; the job is asynchronous. |
+"Cold temporary restored replicas are free." | Cold/Deep Cold incur temporary replica storage charges for the retention window. |
+"Deep Cold is always the cheapest." | TCO includes requests, retrieval, restore, egress, RTO, and recoverability. |
+"Lifecycle rules execute right after clicking Save." | Rules load and run asynchronously on a schedule, taking time. |
+"Prefixes support globs like `*.pdf`." | Documented lifecycle filters do not support wildcards/suffixes/regex. |
+"PutBucketLifecycle just appends a new rule." | Calling the API can overwrite all existing rules. |
+"When multiple rules match, transition runs before delete." | Delete takes higher precedence than transition at the same age. |
+"Last-access updates instantly after every GET." | Tracking updates asynchronously, not as a per-request log. |
+"Intelligent Tiering is a sixth OSS storage class." | Documentation implements tiering via last-access lifecycle rules. |
+"Archive ZRS transitions to Cold still keeping ZRS." | Cold/Deep currently use LRS; transitioning may alter redundancy. |
+"ZRS acts as backup against accidental deletion." | ZRS is intra-region redundancy; you still need versioning, retention, and backups. |
+"Having the object key gives permission to read an invoice." | The app must authenticate/authorize before issuing a signed URL. |
+"Deleting an object stops all charges." | Minimum-duration charges and retained versions/snapshots may persist. |
 
-## 22. Câu hỏi ôn tập
+## 22. Review Questions
 
-1. Nêu năm OSS storage class và kiểu truy cập phù hợp của từng loại.
-2. Vì sao Standard thường là lựa chọn an toàn khi chưa biết access pattern của object mới?
-3. IA có ưu điểm gì và tại sao vẫn có thể đắt hơn Standard nếu dữ liệu được đọc nhiều?
-4. Dung lượng tính phí của một triệu object 4 KiB khi chuyển sang IA thay đổi thế nào?
-5. Phân biệt yêu cầu giữ tối thiểu 30/60/180 ngày giữa IA, Archive, Cold và Deep Cold.
-6. Archive Direct Read khác RestoreObject về độ trễ, chi phí và kết quả cuối cùng như thế nào?
-7. Vì sao Cold Archive và Deep Cold Archive cần một API phục hồi bất đồng bộ trước khi tải?
-8. Sau khi RestoreObject thành công, storage class của object có tự trở thành Standard không?
-9. Một file cần khôi phục trong 2 giờ có nên là bản duy nhất ở Deep Cold Archive không? Vì sao?
-10. Vì sao phải đo số byte đọc thực tế, không chỉ tổng số GET, khi dự báo retrieval fees?
-11. Lifecycle rule match theo prefix/tag/object-size khác gì so với regex tên file?
-12. Last-modified và last-access rule khác nhau về trigger, khả năng tự trở về Standard và tính cập nhật?
-13. Nếu object IA được chuyển sang Archive chỉ sau 5 ngày trong IA, hệ quả billing là gì?
-14. Vì sao xóa và chuyển class cùng mốc thời gian có thể khiến object bị xóa ngay?
-15. Tại sao `PutBucketLifecycle` có thể gây mất rule cũ nếu không đọc toàn bộ config trước?
-16. Khác biệt giữa LRS/ZRS là gì, và chuyển Archive ZRS sang Cold có rủi ro nào?
-17. Vì sao dữ liệu compliance cần Object Lock/WORM hoặc backup độc lập dù đang ở tier lạnh?
-18. Một API Spring Boot phục vụ hóa đơn archived nên xử lý trạng thái 202/restore/polling ra sao?
-19. Khi chi phí OSS tăng, những dấu hiệu nào cho biết nguyên nhân là object quá nhỏ, retrieval hoặc temporary replica?
-20. Hãy xây lifecycle cho dữ liệu giữ ba năm có đủ thời gian lưu tối thiểu và kế hoạch kiểm thử restore.
+1. Name the five OSS storage classes and the suitable access pattern for each.
+2. Why is Standard usually the safe default when an object's access pattern is unknown?
+3. What are IA's benefits, and why can it cost more than Standard when read frequently?
+4. How does billable capacity change when moving one million 4 KiB objects to IA?
+5. Contrast the 30/60/180-day minimum storage durations across IA, Archive, Cold, and Deep Cold.
+6. How does Archive Direct Read differ from RestoreObject in latency, cost, and end state?
+7. Why do Cold Archive and Deep Cold Archive require an asynchronous restore API before downloading?
+8. After RestoreObject succeeds, does the object's storage class automatically become Standard?
+9. Should a file requiring 2-hour recovery have its sole copy in Deep Cold Archive? Why or why not?
+10. Why must you measure actual bytes retrieved rather than total GET count when forecasting retrieval fees?
+11. How do lifecycle prefix/tag/object-size filters differ from filename regexes?
+12. How do last-modified and last-access rules differ in triggers, auto-promotion back to Standard, and update latency?
+13. If an IA object transitions to Archive after just 5 days in IA, what is the billing consequence?
+14. Why can setting expiration and transition at the same age delete an object immediately?
+15. Why can `PutBucketLifecycle` wipe out existing rules if you do not fetch the full configuration first?
+16. What distinguishes LRS from ZRS, and what risk arises when moving Archive ZRS to Cold?
+17. Why does compliance data still need Object Lock/WORM or independent backups even in a cold tier?
+18. How should a Spring Boot API serving archived invoices handle `202`/restore/polling states?
+19. When OSS bills spike, what clues indicate tiny objects, retrieval fees, or temporary replicas?
+20. Design a lifecycle for 3-year retention data that satisfies all minimum durations and includes a restore test plan.
 
-## 23. Tài liệu tham khảo chính thức
+## 23. Official References
 
-Các tài liệu Alibaba Cloud được đối chiếu cho bài học này, với mốc cập nhật chủ yếu trong **tháng 9–10/2026**:
+The following Alibaba Cloud documents were referenced for this lesson, primarily updated around **September–October 2026**:
 
 - [OSS — Storage classes](https://www.alibabacloud.com/help/en/oss/user-guide/overview-53/)
 - [OSS — Storage solution selection](https://www.alibabacloud.com/help/en/oss/user-guide/selection-guidance-selection-guidance)
@@ -908,6 +908,6 @@ Các tài liệu Alibaba Cloud được đối chiếu cho bài học này, vớ
 - [OSS — ossutil get-bucket-lifecycle](https://www.alibabacloud.com/help/en/oss/developer-reference/get-bucket-lifecycle)
 - [OSS — ossutil restore](https://www.alibabacloud.com/help/en/oss/developer-reference/restore-unfrozen-file)
 
-**Giới hạn áp dụng:** Những con số như 30/60/180 ngày, 64 KB, khoảng thời gian restore và đường transition dựa trên tài liệu nêu trên; giá tiền tuyệt đối chỉ là ví dụ giả định. Các quy tắc lifecycle, hỗ trợ region, mức phí, redundancy, khả năng khôi phục và quota phải được kiểm tra lại trước khi triển khai production.
+**Applicability limits:** Figures such as 30/60/180 days, 64 KB, restore windows, and transition paths come from the documents cited above; absolute dollar amounts are hypothetical examples. Lifecycle rules, regional availability, pricing, redundancy, recoverability, and quotas must be re-verified prior to production deployment.
 
-**Kết luận:** Lựa chọn storage class đúng phải bắt đầu từ **tần suất truy cập, thời hạn lưu, kích thước object và RTO khôi phục**, sau đó mới so đơn giá lưu trữ. Standard phù hợp dữ liệu nóng, IA phù hợp dữ liệu ít đọc nhưng cần ngay, còn Archive/Cold/Deep Cold giảm phí lưu khi doanh nghiệp chấp nhận workflow restore và chi phí retrieval. Lifecycle giúp tự động hóa, nhưng phải được thiết kế với quyền truy cập, minimum duration, versioning, khả năng chịu lỗi và thử nghiệm phục hồi để tiết kiệm mà không làm hỏng yêu cầu nghiệp vụ.
+**Conclusion:** Selecting the right storage class must begin with **access frequency, retention duration, object size, and recovery RTO**, before comparing storage unit prices. Standard fits hot data, IA fits rarely read data needing immediate access, and Archive/Cold/Deep Cold cut storage costs when the business accepts restore workflows and retrieval fees. Lifecycle automates tiering, yet must be designed alongside permissions, minimum durations, versioning, fault tolerance, and restore drills to save money without breaking business requirements.

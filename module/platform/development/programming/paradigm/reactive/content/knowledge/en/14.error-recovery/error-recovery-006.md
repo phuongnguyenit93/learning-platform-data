@@ -1,25 +1,25 @@
-# Thử lại nguồn và phân biệt retry với repeat
+# Retrying a Source and Distinguishing `retry` from `repeat`
 
-Trong **REACTIVE_PROGRAMMING**, `Mono` và `Flux` mô tả các nguồn dữ liệu bất đồng bộ theo hợp đồng `Publisher–Subscriber`. Một subscription có thể kết thúc bình thường bằng `onComplete` hoặc thất bại bằng `onError`. Reactor cung cấp hai nhóm toán tử có vẻ giống nhau vì đều có thể đăng ký lại nguồn: **`retry` đăng ký lại khi nguồn phát lỗi**, còn **`repeat` đăng ký lại khi nguồn hoàn tất bình thường**.
+In **REACTIVE_PROGRAMMING**, `Mono` and `Flux` describe asynchronous data sources under the `Publisher–Subscriber` contract. A subscription can finish normally with `onComplete` or fail with `onError`. Reactor offers two groups of operators that look similar because both can resubscribe to a source: **`retry` resubscribes when the source emits an error**, whereas **`repeat` resubscribes when the source completes normally**.
 
-Chọn nhầm hai toán tử này có thể khiến một tác vụ chạy lặp vô hạn, một lỗi không được thử lại hoặc một thao tác nghiệp vụ bị thực hiện nhiều lần. Cần hiểu tín hiệu nào kích hoạt đăng ký lại, số lần chạy thực tế, cách nguồn được tạo lại và ảnh hưởng đến dữ liệu đã phát trước khi dùng chúng trong pipeline.
+Confusing these two operators can make a task loop infinitely, prevent errors from being retried, or execute a business operation multiple times. Before using them in a pipeline, you need to understand which signal triggers resubscription, the actual execution count, how the source is recreated, and the impact on already-emitted data.
 
-## 1. Vòng đời subscription quyết định khi nào đăng ký lại
+## 1. Subscription Lifecycle Determines When Resubscription Happens
 
-Một Publisher có thể phát không hoặc nhiều phần tử `onNext`, sau đó kết thúc bằng một trong hai tín hiệu đầu cuối:
+A Publisher can emit zero or more `onNext` items, then finish with one of two terminal signals:
 
-- `onComplete`: nguồn hoàn tất bình thường.
-- `onError`: nguồn kết thúc do lỗi.
+- `onComplete`: the source finished normally.
+- `onError`: the source terminated due to an error.
 
-`retry` và `repeat` phản ứng với hai tín hiệu khác nhau:
+`retry` and `repeat` react to different signals:
 
 ```text
                          subscribe
                              |
                              v
-                        Publisher
+                         Publisher
                              |
-                    onNext (0..n lần)
+                    onNext (0..n times)
                              |
                   +----------+----------+
                   |                     |
@@ -27,34 +27,34 @@ Một Publisher có thể phát không hoặc nhiều phần tử `onNext`, sau 
                   |                     |
                 retry                 repeat
                   |                     |
-          subscribe lại          subscribe lại
+            resubscribe           resubscribe
 ```
 
-`retry` chỉ đăng ký lại khi upstream phát `onError`. Nếu nguồn hoàn tất thành công, `retry` chuyển tín hiệu hoàn tất xuống downstream và dừng. `repeat` chỉ đăng ký lại khi upstream phát `onComplete`. Nếu nguồn phát lỗi, `repeat` chuyển lỗi xuống downstream và dừng; nó không tự biến lỗi thành một lần chạy mới.
+`retry` resubscribes only when upstream emits `onError`. If the source completes successfully, `retry` forwards the completion signal downstream and stops. `repeat` resubscribes only when upstream emits `onComplete`. If the source emits an error, `repeat` forwards the error downstream and stops; it does not turn a failure into a fresh run.
 
-## 2. Retry: đăng ký lại sau lỗi
+## 2. `retry`: Resubscribing After an Error
 
-`retry` phù hợp khi lỗi có khả năng tạm thời, chẳng hạn kết nối mạng chập chờn hoặc dịch vụ từ xa trả lỗi có thể phục hồi. Khi nhận lỗi, Reactor hủy subscription hiện tại và đăng ký lại upstream theo chính sách retry.
+`retry` fits when failures are likely transient, such as flaky network connectivity or a remote service returning a recoverable error. Upon receiving an error, Reactor cancels the current subscription and resubscribes to upstream according to the retry policy.
 
 ```java
 Mono<String> response = Mono.fromCallable(() -> remoteClient.fetch())
     .retry(2);
 ```
 
-`retry(2)` cho phép tối đa hai lần thử lại sau lần đăng ký ban đầu. Nếu lần đầu và lần thử lại thứ nhất thất bại, Reactor thử thêm lần thứ hai. Tổng số lần thực thi tối đa là ba. Nếu cả ba lần đều lỗi, lỗi cuối cùng được chuyển xuống downstream.
+`retry(2)` allows up to two retry attempts after the initial subscription. If the initial attempt and first retry fail, Reactor tries a second time. Maximum total executions are three. If all three fail, the final error is forwarded downstream.
 
-| Cấu hình | Số lần đăng ký tối đa |
+| Configuration | Maximum Subscriptions |
 |---|---:|
-| `retry(0)` | 1 lần ban đầu, không thử lại |
-| `retry(1)` | 1 lần ban đầu + 1 lần thử lại = 2 |
-| `retry(2)` | 1 lần ban đầu + 2 lần thử lại = 3 |
-| `retry(3)` | 1 lần ban đầu + 3 lần thử lại = 4 |
+| `retry(0)` | 1 initial attempt, no retries |
+| `retry(1)` | 1 initial + 1 retry = 2 |
+| `retry(2)` | 1 initial + 2 retries = 3 |
+| `retry(3)` | 1 initial + 3 retries = 4 |
 
-Không tham số, `retry()` tiếp tục đăng ký lại vô hạn khi nguồn liên tục lỗi. Cách này thường không phù hợp với request nghiệp vụ vì subscription có thể không bao giờ kết thúc và giữ tài nguyên lâu dài.
+With no arguments, `retry()` keeps resubscribing indefinitely whenever the source errors. This is generally unsuitable for business requests because the subscription may never finish and can hold resources indefinitely.
 
-## 3. Nguồn cần được tạo lại ở mỗi lần retry
+## 3. The Source Must Be Recreated on Each Retry
 
-Retry hoạt động bằng cách subscribe lại Publisher upstream. Để mỗi lần đăng ký thực sự gọi lại thao tác, hãy dùng nguồn lazy như `Mono.defer` hoặc `Mono.fromCallable`:
+Retry works by resubscribing to the upstream Publisher. So that each subscription actually re-invokes the operation, use a lazy source like `Mono.defer` or `Mono.fromCallable`:
 
 ```java
 AtomicInteger attempts = new AtomicInteger();
@@ -68,28 +68,28 @@ Mono<String> request = Mono.defer(() -> {
 }).retry(2);
 ```
 
-`Mono.defer` gọi factory mỗi lần có subscription. Trong ví dụ, hai lần đầu phát lỗi; lần thứ ba trả về `OK`. `retry(2)` đăng ký lại đủ hai lần và downstream nhận một kết quả thành công.
+`Mono.defer` invokes the factory on every subscription. Here, the first two attempts emit an error; the third returns `OK`. `retry(2)` resubscribes enough times (twice) and downstream receives a successful result.
 
-Nếu tính toán giá trị hoặc gọi hàm ngay khi lắp ráp bằng `Mono.just`, retry có thể chỉ phát lại giá trị đã tạo sẵn thay vì thực hiện lại công việc:
+If you compute a value or invoke a method eagerly during assembly using `Mono.just`, retrying may merely replay the pre-computed value instead of re-executing the work:
 
 ```java
-// fetch() được gọi ngay khi lắp ráp; Mono giữ lại kết quả đó.
+// fetch() is invoked immediately at assembly time; Mono holds that result.
 Mono<Response> eager = Mono.just(remoteClient.fetch())
     .retry(2);
 ```
 
-Trong trường hợp này, `retry` vẫn subscribe lại Publisher, nhưng lời gọi `fetch()` đã xảy ra trước đó. Để trì hoãn lời gọi đến subscription, dùng `fromCallable` hoặc `defer`:
+In this case, `retry` still resubscribes to the Publisher, but the `fetch()` call already occurred beforehand. To defer the call until subscription time, use `fromCallable` or `defer`:
 
 ```java
 Mono<Response> lazy = Mono.fromCallable(remoteClient::fetch)
     .retry(2);
 ```
 
-Đăng ký lại cũng không có nghĩa mọi loại nguồn đều phát lại cùng dữ liệu. Với nguồn lạnh, mỗi subscription thường tạo một lần đọc hoặc tính toán mới. Với nguồn nóng, dữ liệu đã phát trước khi subscription mới bắt đầu có thể không được phát lại, trừ khi nguồn có cơ chế replay hoặc lưu trữ riêng.
+Resubscribing also does not mean every kind of source replays the same data. With cold sources, each subscription typically triggers a fresh read or computation. With hot sources, items emitted before a new subscription starts may not be replayed unless the source has its own replay or storage mechanism.
 
-## 4. Repeat: đăng ký lại sau khi hoàn tất
+## 4. `repeat`: Resubscribing After Completion
 
-`repeat` dùng khi muốn thực hiện lại một Publisher sau mỗi lần hoàn tất bình thường. Ví dụ, một tác vụ kiểm tra trạng thái trả về kết quả rồi cần được chạy lại một số lần:
+`repeat` is used when you want to re-run a Publisher after each normal completion. For example, a status-polling task returns a result and needs to run again several times:
 
 ```java
 AtomicInteger runs = new AtomicInteger();
@@ -99,37 +99,37 @@ Mono<Integer> pollOnce = Mono.fromSupplier(runs::incrementAndGet);
 Flux<Integer> polls = pollOnce.repeat(2);
 ```
 
-`repeat(2)` đăng ký lại sau hai lần hoàn tất, ngoài lần chạy đầu tiên. Vì vậy, `polls` phát `1`, `2`, `3` rồi hoàn tất. Số `2` là số lần lặp thêm, không phải tổng số lần chạy.
+`repeat(2)` resubscribes after two completions, in addition to the initial run. Thus, `polls` emits `1`, `2`, `3` and completes. The `2` is the number of additional repetitions, not the total run count.
 
-Với `Flux`, các phần tử từ mỗi lần đăng ký được nối tiếp theo thứ tự subscription:
+With `Flux`, elements from each subscription are emitted sequentially in subscription order:
 
 ```java
 Flux<Integer> cycles = Flux.just(1, 2)
     .repeat(1);
 ```
 
-Kết quả là `1, 2, 1, 2`. Nguồn hoàn tất sau hai phần tử, nên `repeat(1)` đăng ký lại một lần.
+The output is `1, 2, 1, 2`. The source completes after two elements, so `repeat(1)` resubscribes once.
 
-`repeat()` không giới hạn số lần lặp. Nếu nguồn hoàn tất rất nhanh hoặc rỗng, repeat vô hạn có thể tạo vòng lặp đồng bộ liên tục và tiêu thụ CPU. Với polling hoặc tác vụ định kỳ, nên có khoảng nghỉ hoặc điều kiện dừng rõ ràng.
+Unbounded `repeat()` does not cap the number of iterations. If the source completes very quickly or is empty, unbounded repeat can create a tight synchronous loop consuming CPU. For polling or periodic jobs, always include a delay or an explicit stopping condition.
 
-## 5. So sánh retry và repeat
+## 5. Comparing `retry` and `repeat`
 
-| Đặc điểm | `retry` | `repeat` |
+| Aspect | `retry` | `repeat` |
 |---|---|---|
-| Tín hiệu kích hoạt | `onError` | `onComplete` |
-| Mục tiêu | Thử lại sau thất bại | Chạy lại sau khi hoàn tất thành công |
-| Nguồn phát lỗi | Đăng ký lại theo giới hạn retry | Chuyển lỗi xuống downstream |
-| Nguồn hoàn tất | Hoàn tất downstream | Đăng ký lại theo giới hạn repeat |
-| Tham số `n` | Số lần thử lại thêm | Số lần lặp thêm |
-| Rủi ro khi không giới hạn | Lặp vô hạn khi liên tục lỗi | Lặp vô hạn khi liên tục hoàn tất |
+| Trigger signal | `onError` | `onComplete` |
+| Purpose | Try again after failure | Run again after normal completion |
+| Source emits error | Resubscribes up to retry limit | Forwards error downstream |
+| Source completes | Completes downstream | Resubscribes up to repeat limit |
+| Parameter `n` | Number of additional retry attempts | Number of additional repetitions |
+| Risk when unbounded | Infinite loop on continuous errors | Infinite loop on continuous completions |
 
-Một cách kiểm tra nhanh là hỏi: “Tôi muốn chạy lại vì lần trước thất bại, hay vì lần trước đã hoàn tất và tôi muốn bắt đầu chu kỳ mới?” Nếu thất bại, dùng retry. Nếu hoàn tất và cần chu kỳ tiếp theo, dùng repeat.
+A quick sanity check is to ask: "Do I want to run again because the last attempt failed, or because the last attempt finished and I want a new cycle?" If it failed, use `retry`. If it finished and a new cycle is needed, use `repeat`.
 
-## 6. Chọn lỗi nào được phép retry
+## 6. Choosing Which Errors May Be Retried
 
-Không phải lỗi nào cũng có thể phục hồi bằng cách thực hiện lại cùng một thao tác. Lỗi xác thực, dữ liệu đầu vào không hợp lệ hoặc lỗi nghiệp vụ thường không biến mất khi thử lại. Ngược lại, lỗi kết nối tạm thời, timeout hoặc một số lỗi dịch vụ có thể phục hồi sau một khoảng thời gian.
+Not every error can be fixed by repeating the same operation. Authentication errors, invalid input data, or business rule violations generally will not disappear on retry. Conversely, transient connection failures, timeouts, or certain service errors may recover after a pause.
 
-Với Reactor, `retryWhen` kết hợp `Retry` cho phép đặt chính sách cụ thể:
+In Reactor, `retryWhen` paired with `Retry` lets you specify a concrete policy:
 
 ```java
 Mono<Profile> profile = Mono.defer(() -> profileClient.load(userId))
@@ -148,15 +148,15 @@ Mono<Profile> profile = Mono.defer(() -> profileClient.load(userId))
     );
 ```
 
-Chính sách trên có tối đa ba lần thử lại, bắt đầu với khoảng chờ 200 ms, tăng dần theo backoff và giới hạn tối đa hai giây. `jitter` thêm độ ngẫu nhiên vào khoảng chờ để nhiều client không đồng loạt retry tại cùng một thời điểm. `filter` chỉ cho phép thử lại với loại lỗi mà `isTransient` xác định là tạm thời.
+This policy allows up to three retries, starting at a 200 ms wait, growing via backoff, capped at two seconds. `jitter` adds randomness to wait durations so many clients do not retry at the exact same instant. `filter` permits retries only for errors `isTransient` classifies as temporary.
 
-Backoff giúp tránh tạo một đợt request dồn dập khi dịch vụ đang gặp sự cố. Jitter giảm nguy cơ nhiều client đồng bộ hóa các lần thử lại (thundering herd). Cần đặt giới hạn retry và tổng thời gian chờ phù hợp với timeout của request cấp cao hơn.
+Backoff helps avoid slamming a struggling service with bursts of requests. Jitter reduces the risk of clients synchronizing retries (thundering herd). Align retry limits and total wait time with higher-level request timeouts.
 
-Nếu lỗi không thỏa điều kiện `filter`, chính sách retry không tiếp tục thử lại lỗi đó; lỗi được chuyển xuống downstream. Khi hết số lần thử, Reactor cũng kết thúc bằng lỗi. Có thể tùy chỉnh cách phát lỗi khi cạn retry bằng API của `Retry`, nhưng cần giữ thông tin nguyên nhân để chẩn đoán.
+If an error fails `filter`, the retry policy stops retrying it and forwards the error downstream. When attempts are exhausted, Reactor also terminates with an error. You can customize the exhausted error via the `Retry` API, while preserving cause details for diagnostics.
 
-## 7. Retry có thể phát lại các phần tử đã phát trước lỗi
+## 7. Retry Can Replay Elements Already Emitted Before the Error
 
-Với `Mono`, thường chỉ có một giá trị nên vấn đề phát lại prefix ít rõ ràng. Với `Flux`, nguồn có thể phát nhiều phần tử rồi mới lỗi. Khi retry, Reactor subscribe lại upstream; các phần tử đầu luồng có thể được phát lại.
+With `Mono`, there is at most one value, so prefix replay is less noticeable. With `Flux`, a source may emit many items before failing. On retry, Reactor resubscribes to upstream; earlier elements in the stream can be emitted again.
 
 ```java
 Flux<Integer> retried = Flux.just(1, 2)
@@ -164,20 +164,20 @@ Flux<Integer> retried = Flux.just(1, 2)
     .retry(1);
 ```
 
-Mỗi lần đăng ký vào nguồn lạnh này phát `1`, `2`, rồi lỗi. `retry(1)` đăng ký lại một lần, nên downstream thấy chuỗi `1, 2, 1, 2` rồi nhận lỗi. Hai phần tử đầu đã được downstream xử lý ở lần đầu vẫn xuất hiện lần nữa.
+Each subscription to this cold source emits `1`, `2`, then fails. `retry(1)` resubscribes once, so downstream sees the sequence `1, 2, 1, 2` before receiving the error. The first two items already processed downstream in the initial run appear again.
 
-Đây là hành vi quan trọng khi xử lý luồng sự kiện, ghi dữ liệu hoặc thực hiện tác dụng phụ. Nếu downstream đã ghi một bản ghi trước khi nguồn lỗi, retry toàn pipeline có thể khiến bản ghi đó được ghi lần thứ hai. Hãy xem xét:
+This behavior matters when handling event streams, writing data, or executing side effects. If downstream already wrote a record before the source failed, retrying the whole pipeline may write that record a second time. Consider:
 
-- Đặt retry gần thao tác có thể thử lại an toàn thay vì bao trùm cả pipeline đã thực hiện nhiều tác dụng phụ.
-- Dùng khóa idempotency hoặc cơ chế deduplication ở ranh giới nghiệp vụ khi một request có thể được gửi lại.
-- Lưu checkpoint hoặc offset nếu đọc lại luồng sự kiện từ một vị trí xác định.
-- Kiểm tra xem thao tác đã thành công ở phía server nhưng response bị mất hay chưa; timeout không chứng minh thao tác chưa được thực hiện.
+- Placing retry close to the safely retryable operation instead of wrapping a whole pipeline that already ran side effects.
+- Using an idempotency key or deduplication mechanism at business boundaries when a request may be resent.
+- Saving a checkpoint or offset when re-reading an event stream from a known position.
+- Checking whether the operation succeeded server-side while the response was lost; a timeout does not prove the operation never ran.
 
-Retry là cơ chế đăng ký lại, không tự bảo đảm exactly-once. Tính idempotent và khả năng khử trùng lặp phải được thiết kế ở tầng nghiệp vụ hoặc lưu trữ.
+Retry is a resubscription mechanism; it does not automatically guarantee exactly-once execution. Idempotency and deduplication must be designed at the business or storage layer.
 
-## 8. Thứ tự retry, repeat và phục hồi lỗi
+## 8. Ordering `retry`, `repeat`, and Error Recovery
 
-Vị trí đặt toán tử quyết định phạm vi được đăng ký lại. Ví dụ:
+Operator placement decides what gets resubscribed. For example:
 
 ```java
 Mono<Result> result = callRemote()
@@ -185,9 +185,9 @@ Mono<Result> result = callRemote()
     .onErrorResume(error -> loadFallback());
 ```
 
-Pipeline thử lại `callRemote` tối đa hai lần. Nếu vẫn lỗi, `onErrorResume` chuyển sang Publisher dự phòng. Đây thường là ý định: thử phục hồi nguồn chính trước, sau đó mới fallback.
+The pipeline retries `callRemote` up to twice. If it still fails, `onErrorResume` switches to the fallback Publisher. This is usually the intent: try recovering the primary source first, then fall back.
 
-Nếu đổi thứ tự:
+Reversing the order changes the semantics:
 
 ```java
 Mono<Result> result = callRemote()
@@ -195,9 +195,9 @@ Mono<Result> result = callRemote()
     .retry(2);
 ```
 
-Lỗi từ `callRemote` được chuyển thành kết quả từ `loadFallback` nếu fallback thành công. Khi đó, `retry` phía sau không thấy lỗi ban đầu để thử lại nguồn chính. Nó chỉ retry nếu Publisher fallback hoặc phần pipeline sau đó phát lỗi.
+Errors from `callRemote` are turned into results from `loadFallback` if the fallback succeeds. In that case, the trailing `retry` sees no error to retry the primary source. It only retries if the fallback Publisher or a subsequent step errors.
 
-Có thể kết hợp retry và repeat, nhưng cần xác định tín hiệu nào được xử lý ở từng tầng. Ví dụ:
+`retry` and `repeat` can be combined, provided you define which signal each layer handles. Example:
 
 ```java
 Mono<Status> onePoll = Mono.defer(statusClient::readStatus)
@@ -206,11 +206,11 @@ Mono<Status> onePoll = Mono.defer(statusClient::readStatus)
 Flux<Status> polling = onePoll.repeat(4);
 ```
 
-Mỗi chu kỳ polling sẽ thử lại lỗi tạm thời tối đa hai lần. Khi một chu kỳ hoàn tất thành công, `repeat(4)` tạo thêm bốn chu kỳ. Nếu một chu kỳ vẫn lỗi sau retry, lỗi kết thúc toàn bộ pipeline và `repeat` không được kích hoạt cho lỗi đó.
+Each polling cycle retries transient errors up to twice. When a cycle completes successfully, `repeat(4)` triggers four more cycles. If a cycle still fails after retries, the error terminates the entire pipeline and `repeat` is not triggered for that failure.
 
-## 9. Repeat có khoảng nghỉ và điều kiện dừng
+## 9. `repeat` with Delays and Stopping Conditions
 
-Polling thường cần chờ giữa các lần chạy để tránh gọi dịch vụ liên tục. Có thể dùng `repeatWhen` để quyết định thời điểm lặp dựa trên tín hiệu hoàn tất:
+Polling usually needs a pause between runs to avoid hammering services continuously. Use `repeatWhen` to decide when to repeat based on completion signals:
 
 ```java
 Flux<Status> polling = Mono.defer(statusClient::readStatus)
@@ -221,9 +221,9 @@ Flux<Status> polling = Mono.defer(statusClient::readStatus)
     );
 ```
 
-Ví dụ này chờ một giây sau mỗi lần hoàn tất rồi phát tín hiệu cho phép lặp, tối đa bốn lần lặp thêm. Nguồn ban đầu chạy một lần, nên có tối đa năm chu kỳ nếu tất cả đều hoàn tất bình thường.
+This example waits one second after each completion and then emits a signal allowing a repetition, up to four extra repeats. The original source runs once, giving at most five cycles if all complete normally.
 
-Nếu cần dừng khi đạt trạng thái nghiệp vụ, có thể dùng toán tử điều kiện như `takeUntil` hoặc kiểm tra trạng thái trong từng chu kỳ:
+To stop when a business condition is met, use conditional operators such as `takeUntil` or inspect status per cycle:
 
 ```java
 Flux<Status> untilReady = Mono.defer(statusClient::readStatus)
@@ -233,13 +233,13 @@ Flux<Status> untilReady = Mono.defer(statusClient::readStatus)
     .takeUntil(Status::isReady);
 ```
 
-Ở đây, luồng lặp cho đến khi downstream nhận trạng thái `isReady() == true`. Cần thêm timeout tổng thể nếu trạng thái có thể không bao giờ đạt, để subscription không tồn tại vô hạn.
+Here, the stream repeats until downstream receives a status with `isReady() == true`. Add an overall timeout if the condition might never become true, so the subscription does not live indefinitely.
 
-## 10. Kiểm thử số lần đăng ký và tín hiệu kích hoạt
+## 10. Testing Subscription Counts and Trigger Signals
 
-Không nên chỉ kiểm tra giá trị cuối. Hãy xác minh số lần nguồn được đăng ký để bảo đảm retry hoặc repeat chạy đúng số lần dự kiến.
+Do not assert only final values. Verify how many times the source is subscribed to ensure `retry` or `repeat` executes the expected number of times.
 
-### Kiểm thử retry
+### Testing `retry`
 
 ```java
 AtomicInteger attempts = new AtomicInteger();
@@ -259,9 +259,9 @@ StepVerifier.create(retried)
 assertEquals(3, attempts.get());
 ```
 
-Hai lần đăng ký đầu lỗi, lần thứ ba thành công. Assertion xác nhận tổng số lần chạy là ba, tương ứng một lần ban đầu và hai lần thử lại.
+The first two subscriptions fail and the third succeeds. The assertion verifies three total runs, matching one initial run plus two retries.
 
-### Kiểm thử repeat
+### Testing `repeat`
 
 ```java
 AtomicInteger runs = new AtomicInteger();
@@ -276,9 +276,9 @@ StepVerifier.create(repeated)
 assertEquals(3, runs.get());
 ```
 
-Nguồn hoàn tất thành công sau mỗi giá trị, vì vậy `repeat(2)` tạo hai lần đăng ký thêm. Tổng số lần chạy là ba.
+The source completes normally after each value, so `repeat(2)` adds two extra subscriptions. Total executions are three.
 
-### Xác nhận repeat không xử lý lỗi
+### Verifying `repeat` Does Not Handle Errors
 
 ```java
 AtomicInteger runs = new AtomicInteger();
@@ -295,35 +295,35 @@ StepVerifier.create(failing)
 assertEquals(1, runs.get());
 ```
 
-Nguồn phát `onError` ngay lần đầu, nên `repeat(3)` không đăng ký lại. Đây là cách kiểm tra rõ sự khác biệt giữa tín hiệu lỗi và tín hiệu hoàn tất.
+The source emits `onError` on the first run, so `repeat(3)` does not resubscribe. This clearly tests the distinction between error and completion signals.
 
-Với `Retry.backoff` hoặc `repeatWhen` có delay, hãy dùng `StepVerifier.withVirtualTime` để kiểm tra thời điểm thử lại mà không chờ đồng hồ thật. Tạo pipeline bên trong supplier truyền cho `withVirtualTime` để các toán tử delay sử dụng virtual scheduler.
+With `Retry.backoff` or delayed `repeatWhen`, use `StepVerifier.withVirtualTime` to test timing without waiting on wall-clock time. Build the pipeline inside the supplier passed to `withVirtualTime` so delay operators use the virtual scheduler.
 
-## 11. Những lỗi thường gặp khi dùng retry và repeat
+## 11. Common Mistakes with `retry` and `repeat`
 
-| Cách dùng sai | Hậu quả | Cách xử lý |
+| Misuse | Consequence | Fix |
 |---|---|---|
-| Dùng `repeat` để xử lý lỗi | Nguồn lỗi không được đăng ký lại | Dùng `retry` hoặc `retryWhen` |
-| Dùng `retry` cho polling sau khi hoàn tất | Nguồn hoàn tất bình thường nên không chạy lại | Dùng `repeat` hoặc `repeatWhen` |
-| Dùng `retry()` không giới hạn cho request | Request có thể giữ subscription vô hạn | Đặt số lần thử, backoff và timeout |
-| Retry mọi loại lỗi | Lặp lại cả lỗi nghiệp vụ không thể phục hồi | Lọc lỗi bằng `Retry.filter` |
-| Retry một thao tác ghi không idempotent | Có thể tạo bản ghi hoặc giao dịch trùng | Dùng idempotency key, deduplication hoặc thiết kế lại ranh giới retry |
-| Dùng `Mono.just(call())` rồi mong retry gọi lại `call()` | Lời gọi đã chạy ở assembly, giá trị chỉ được phát lại | Dùng `fromCallable` hoặc `defer` |
-| Bỏ qua phần tử đã phát trước lỗi trong `Flux` | Downstream có thể nhận trùng prefix sau retry | Thiết kế checkpoint, deduplication hoặc đặt retry đúng phạm vi |
-| Repeat nguồn hoàn tất tức thì vô hạn | Có thể tạo vòng lặp nóng và tiêu thụ CPU | Thêm delay, điều kiện dừng hoặc giới hạn số lần lặp |
+| Using `repeat` to handle errors | Failed source is never resubscribed | Use `retry` or `retryWhen` |
+| Using `retry` for polling after completion | Normal completion does not trigger re-runs | Use `repeat` or `repeatWhen` |
+| Using unbounded `retry()` on requests | Request may hold subscriptions forever | Set max attempts, backoff, and timeout |
+| Retrying all error types | Repeats non-recoverable business failures | Filter errors with `Retry.filter` |
+| Retrying a non-idempotent write | Can create duplicate records or transactions | Use idempotency keys, deduplication, or re-scope retry boundaries |
+| Using `Mono.just(call())` expecting retry to re-invoke `call()` | Call already ran at assembly time; value is only replayed | Use `fromCallable` or `defer` |
+| Ignoring elements emitted before an error in `Flux` | Downstream may receive duplicate prefixes after retry | Design checkpoints, deduplication, or tighter retry boundaries |
+| Repeating an instant-completing source infinitely | Can create a hot loop burning CPU | Add delays, stopping conditions, or iteration caps |
 
-## 12. Checklist trước khi đăng ký lại nguồn
+## 12. Pre-Resubscription Checklist
 
-Trước khi thêm `retry` hoặc `repeat`, hãy trả lời:
+Before adding `retry` or `repeat`, answer:
 
-1. Nguồn được đăng ký lại vì `onError` hay `onComplete`?
-2. Số lần chạy tối đa gồm lần đầu và bao nhiêu lần đăng ký thêm?
-3. Publisher có lazy và tạo lại thao tác ở mỗi subscription không?
-4. Loại lỗi nào có thể phục hồi, loại lỗi nào phải chuyển xuống downstream ngay?
-5. Có cần backoff, jitter, timeout hoặc giới hạn thời gian tổng thể không?
-6. Nguồn có phát dữ liệu trước lỗi khiến retry phát lại phần tử cũ không?
-7. Tác dụng phụ có idempotent hoặc có khóa chống trùng không?
-8. Nếu dùng repeat, điều kiện dừng và khoảng nghỉ giữa các chu kỳ là gì?
-9. Kiểm thử có xác nhận số lần đăng ký, tín hiệu kết thúc và hành vi cancellation không?
+1. Is the source resubscribed due to `onError` or `onComplete`?
+2. What is the maximum total executions: initial run plus how many additional subscriptions?
+3. Is the Publisher lazy and does it recreate the operation on every subscription?
+4. Which errors are recoverable and which must propagate downstream immediately?
+5. Are backoff, jitter, timeout, or overall time limits needed?
+6. Can the source emit data before failing, causing retries to replay earlier elements?
+7. Are side effects idempotent or protected by deduplication keys?
+8. If using `repeat`, what are the stopping condition and delay between cycles?
+9. Do tests verify subscription counts, terminal signals, and cancellation behavior?
 
-`retry` phục hồi từ lỗi bằng cách đăng ký lại upstream; `repeat` bắt đầu chu kỳ mới sau khi upstream hoàn tất bình thường. Khi kết hợp với nguồn lazy, giới hạn số lần, lọc lỗi, backoff và kiểm thử số lần đăng ký, ta có thể xây dựng pipeline Reactor có hành vi phục hồi và lặp lại dễ dự đoán. Đặc biệt với `Flux`, cần tính đến các phần tử đã phát trước lỗi và bảo đảm tác dụng phụ có thể chịu được việc thực hiện lại.
+`retry` recovers from errors by resubscribing upstream; `repeat` starts a new cycle after upstream completes normally. Combined with lazy sources, attempt limits, error filtering, backoff, and subscription-count testing, you can build Reactor pipelines with predictable recovery and repetition behavior. Especially with `Flux`, account for elements emitted before an error and make sure side effects tolerate re-execution.

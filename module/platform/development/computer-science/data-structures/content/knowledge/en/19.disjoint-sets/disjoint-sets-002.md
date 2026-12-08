@@ -1,80 +1,80 @@
-# Các phép make-set, find và union
+# The make-set, find, and union Operations
 
-> **Học phần:** COMPUTER_SCIENCE_DATA_STRUCTURES  
-> **Phạm vi:** Xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị. Học bất biến, thao tác và độ phức tạp về thời gian, bộ nhớ để lựa chọn cấu trúc phù hợp với từng bài toán.  
-> **Chương:** Tập hợp rời nhau
+> **Module:** COMPUTER_SCIENCE_DATA_STRUCTURES  
+> **Scope:** Building data structure foundations through arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs. Learning invariants, operations, and time and space complexity to choose the right structure for each problem.  
+> **Chapter:** Disjoint Sets
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Mô hình hóa các nhóm phần tử không giao nhau bằng cấu trúc **Disjoint Set Union (DSU)**, còn gọi là Union-Find.
-2. Phát biểu ý nghĩa và hợp đồng của ba thao tác **make_set**, **find** và **union**.
-3. Giải thích vai trò của đại diện (representative) và vì sao đại diện không nhất thiết là phần tử nhỏ nhất.
-4. So sánh hai cách cài đặt cơ bản: quick-find và quick-union.
-5. Dùng **union by size/rank** để giữ cây DSU nông.
-6. Dùng **path compression** hoặc path halving để rút ngắn đường đi trong find.
-7. Phân tích chi phí khấu hao gần hằng số O(α(n)) của DSU được tối ưu.
-8. Cài đặt DSU bằng Python và áp dụng vào kiểm tra kết nối, phát hiện chu trình, đếm thành phần liên thông.
+1. Model disjoint groups of elements using the **Disjoint Set Union (DSU)** structure, also called Union-Find.
+2. State the meaning and contract of the three operations **make_set**, **find**, and **union**.
+3. Explain the role of the representative and why the representative is not necessarily the smallest element.
+4. Compare two basic implementations: quick-find and quick-union.
+5. Use **union by size/rank** to keep DSU trees shallow.
+6. Use **path compression** or path halving to shorten paths during find.
+7. Analyze the nearly constant amortized cost O(α(n)) of optimized DSU.
+8. Implement DSU in Python and apply it to connectivity checking, cycle detection, and counting connected components.
 
-## 1. Bài toán: các nhóm hợp nhất theo thời gian
+## 1. The Problem: Groups Merging Over Time
 
-Một ứng dụng quản lý các thiết bị. Ban đầu mỗi thiết bị thuộc một nhóm riêng. Khi có thông tin hai thiết bị cùng thuộc một mạng, ta cần hợp nhất hai nhóm. Sau nhiều lần hợp nhất, ứng dụng cần trả lời nhanh:
+An application manages devices. Initially each device belongs to its own group. When the system learns that two devices belong to the same network, we need to merge the two groups. After many merges, the application needs to answer quickly:
 
-- Hai thiết bị có thuộc cùng một nhóm không?
-- Nhóm chứa một thiết bị có đại diện là ai?
-- Nếu nối hai nhóm lại, có thực sự tạo ra một nhóm mới không?
+- Do two devices belong to the same group?
+- Who is the representative of the group containing a device?
+- If two groups are connected, does that actually create a new merged group?
 
-Ta có thể lưu danh sách thành viên của từng nhóm, nhưng mỗi lần hợp nhất có thể phải cập nhật nhiều phần tử. DSU tổ chức dữ liệu để hai thao tác quan trọng:
+We could store member lists for each group, but each merge might have to update many elements. DSU organizes data around two key operations:
 
-- **find(x):** tìm đại diện của nhóm chứa x.
-- **union(a, b):** hợp nhất hai nhóm chứa a và b.
+- **find(x):** find the representative of the group containing x.
+- **union(a, b):** merge the two groups containing a and b.
 
-DSU đặc biệt hiệu quả khi các nhóm chỉ **gộp lại**, không thường xuyên tách ra.
+DSU is especially effective when groups only **merge together** and do not frequently split apart.
 
-Ví dụ, ban đầu:
+For example, initially:
 
 ~~~text
 {A}  {B}  {C}  {D}  {E}  {F}
 ~~~
 
-Sau **union(A, B)** và **union(C, D)**:
+After **union(A, B)** and **union(C, D)**:
 
 ~~~text
 {A, B}  {C, D}  {E}  {F}
 ~~~
 
-Sau **union(B, C)**:
+After **union(B, C)**:
 
 ~~~text
 {A, B, C, D}  {E}  {F}
 ~~~
 
-Các nhóm luôn tạo thành một **phân hoạch**: mỗi phần tử thuộc đúng một tập, các tập đôi một không giao nhau và hợp của chúng bằng toàn bộ phần tử đang quản lý.
+The groups always form a **partition**: every element belongs to exactly one set, the sets are pairwise disjoint, and their union equals all managed elements.
 
-## 2. Mô hình phân hoạch và đại diện
+## 2. Partition Model and Representatives
 
-Giả sử tập phần tử là:
+Suppose the set of elements is:
 
 ~~~text
 U = {0, 1, 2, 3, 4, 5}
 ~~~
 
-Một phân hoạch có thể là:
+One possible partition is:
 
 ~~~text
 P = {{0, 2, 5}, {1, 4}, {3}}
 ~~~
 
-Ba tập con này:
+These three subsets:
 
-- Không rỗng.
-- Không giao nhau từng đôi một.
-- Hợp lại thành U.
+- Are non-empty.
+- Are pairwise disjoint.
+- Union together to form U.
 
-DSU biểu diễn mỗi tập con bằng một **cây có gốc**. Gốc của cây là đại diện (representative) của tập. Mỗi nút lưu liên kết tới cha; gốc tự làm cha của chính nó.
+DSU represents each subset as a **rooted tree**. The root of the tree is the set's representative. Each node stores a link to its parent; the root serves as its own parent.
 
-Ví dụ:
+Example:
 
 ~~~text
        0             1          3
@@ -82,35 +82,35 @@ Ví dụ:
      2   5          4
 ~~~
 
-Ở đây:
+Here:
 
 - **find(2) = 0**, **find(5) = 0**.
 - **find(4) = 1**.
 - **find(3) = 3**.
 
-Đại diện chỉ là một định danh dùng để nhận biết các phần tử cùng tập. Nó **không nhất thiết là phần tử nhỏ nhất**, phần tử được tạo đầu tiên hoặc phần tử có ý nghĩa nghiệp vụ đặc biệt.
+The representative is just an identifier used to recognize elements in the same set. It is **not necessarily the smallest element**, the first element created, or an element with special business meaning.
 
-### 2.1. Bất biến của DSU
+### 2.1. DSU Invariants
 
-Với biểu diễn bằng parent array:
+With a parent array representation:
 
-1. Mỗi phần tử có đúng một parent.
-2. Nếu x là root thì **parent[x] = x**.
-3. Lặp theo parent từ một phần tử bất kỳ cuối cùng phải đến một root.
-4. Các cây khác nhau không có nút chung.
-5. Hai phần tử thuộc cùng tập khi và chỉ khi chúng có cùng root.
+1. Every element has exactly one parent.
+2. If x is a root then **parent[x] = x**.
+3. Repeatedly following parent from any element must eventually reach a root.
+4. Different trees share no nodes.
+5. Two elements belong to the same set if and only if they share the same root.
 
-Các liên kết parent tạo thành một rừng cây (forest). Không có chu trình parent ngoài self-loop của root.
+Parent links form a forest of trees. There are no parent cycles other than the root's self-loop.
 
-### 2.2. Vì sao không dùng cây nhị phân tìm kiếm?
+### 2.2. Why Not Use a Binary Search Tree?
 
-DSU không cần sắp xếp phần tử theo khóa. Câu hỏi chính là **có cùng thành phần hay không**, và thao tác chính là gộp hai thành phần. Vì thế một cây cha-con đơn giản là đủ; không cần thứ tự trái/phải như BST.
+DSU does not need to order elements by key. The main question is **whether two elements are in the same component**, and the main operation is merging two components. Therefore, a simple parent-child tree is sufficient; left/right ordering like a BST is unnecessary.
 
-## 3. Ba phép toán cốt lõi
+## 3. Three Core Operations
 
 ### 3.1. make_set(x)
 
-Tạo một tập chỉ chứa x:
+Create a set containing only x:
 
 ~~~text
 make_set(x):
@@ -118,7 +118,7 @@ make_set(x):
     size[x] = 1
 ~~~
 
-Sau khi tạo:
+After creation:
 
 ~~~text
 {x}
@@ -126,19 +126,19 @@ Sau khi tạo:
  root = x
 ~~~
 
-Nếu x đã được khởi tạo, API phải quy định rõ: từ chối, trả trạng thái không thay đổi, hay bỏ qua. Không nên âm thầm reset parent của x vì điều đó có thể tách x khỏi nhóm cũ và phá phân hoạch.
+If x has already been initialized, the API must specify clearly whether to reject it, return unchanged state, or ignore it. Do not silently reset x's parent because doing so can detach x from its existing group and break the partition.
 
 ### 3.2. find(x)
 
-Trả về đại diện của tập chứa x:
+Return the representative of the set containing x:
 
 ~~~text
 find(x):
-    đi theo parent từ x đến root
+    follow parent from x to root
     return root
 ~~~
 
-Nếu:
+If:
 
 ~~~text
       A
@@ -148,9 +148,9 @@ Nếu:
   C
 ~~~
 
-thì **find(C) = A**.
+then **find(C) = A**.
 
-Hai phần tử a và b thuộc cùng tập khi:
+Two elements a and b belong to the same set when:
 
 ~~~text
 find(a) == find(b)
@@ -158,32 +158,32 @@ find(a) == find(b)
 
 ### 3.3. union(a, b)
 
-Hợp nhất hai tập chứa a và b:
+Merge the two sets containing a and b:
 
 ~~~text
 union(a, b):
     ra = find(a)
     rb = find(b)
 
-    nếu ra == rb:
-        không có gì để gộp
-    ngược lại:
-        nối một root vào root còn lại
+    if ra == rb:
+        nothing to merge
+    else:
+        attach one root to the other root
 ~~~
 
-Chỉ được nối **root với root**. Nếu gắn một phần tử bất kỳ làm con của phần tử khác mà không xét đại diện, có thể phá cấu trúc hoặc tạo chu trình.
+Only **root to root** connections are allowed. Attaching an arbitrary element as a child of another without checking representatives can corrupt the structure or create cycles.
 
-Ví dụ:
+Example:
 
 ~~~text
-Trước:
+Before:
    A       C
   /       /
  B       D
 
 union(B, D)
 
-Sau (một khả năng):
+After (one possibility):
      A
     / \
    B   C
@@ -191,37 +191,37 @@ Sau (một khả năng):
      D
 ~~~
 
-Kết quả là một tập gồm A, B, C, D. Đại diện mới trong ví dụ là A.
+The result is one set containing A, B, C, D. The new representative in the example is A.
 
-### 3.4. Kiểm tra kết nối
+### 3.4. Checking Connectivity
 
-Ta thường viết thêm hàm tiện ích:
+We often write a helper function:
 
 ~~~python
 def connected(a, b):
     return find(a) == find(b)
 ~~~
 
-**connected** không cần lưu trạng thái mới; nó chỉ so sánh hai đại diện.
+**connected** needs no extra state; it simply compares two representatives.
 
-## 4. Cách cài đặt đơn giản thứ nhất: quick-find
+## 4. First Simple Implementation: quick-find
 
-Quick-find lưu **component[x]** là mã nhóm của phần tử x. Hai phần tử cùng tập khi mã nhóm bằng nhau.
+Quick-find stores **component[x]** as the group ID of element x. Two elements are in the same set when their group IDs are equal.
 
-Ví dụ:
+Example:
 
 ~~~text
 index:      0  1  2  3  4  5
 component: [0, 1, 0, 3, 1, 5]
 ~~~
 
-Phân hoạch tương ứng:
+Corresponding partition:
 
 ~~~text
 {0, 2}  {1, 4}  {3}  {5}
 ~~~
 
-### 4.1. Mã Python
+### 4.1. Python Code
 
 ~~~python
 class QuickFind:
@@ -248,26 +248,26 @@ class QuickFind:
         return self.find(a) == self.find(b)
 ~~~
 
-### 4.2. Độ phức tạp quick-find
+### 4.2. Quick-find Complexity
 
-| Thao tác | Chi phí |
+| Operation | Cost |
 | --- | --- |
-| Khởi tạo n phần tử | O(n) |
+| Initialize n elements | O(n) |
 | find | O(1) |
 | connected | O(1) |
 | union | O(n) |
 
-Find rất nhanh vì chỉ đọc một ô mảng. Nhưng union phải quét toàn bộ mảng để đổi mã của một nhóm. Nếu có nhiều lần hợp nhất, tổng chi phí có thể lớn.
+Find is very fast because it only reads one array slot. However, union must scan the entire array to relabel one group. If there are many merges, total cost can be large.
 
-## 5. Cách cài đặt đơn giản thứ hai: quick-union
+## 5. Second Simple Implementation: quick-union
 
-Quick-union lưu **parent[x]**. Root là phần tử có parent trỏ về chính nó. Find đi theo chuỗi parent đến root.
+Quick-union stores **parent[x]**. A root is an element whose parent points to itself. Find follows the parent chain to the root.
 
 ~~~text
 parent: [0, 0, 1, 3, 3, 4]
 
-0 là root của 0, 1, 2
-3 là root của 3, 4, 5
+0 is the root of 0, 1, 2
+3 is the root of 3, 4, 5
 ~~~
 
 ~~~text
@@ -278,7 +278,7 @@ parent: [0, 0, 1, 3, 3, 4]
     2             5
 ~~~
 
-### 5.1. Mã Python
+### 5.1. Python Code
 
 ~~~python
 class QuickUnion:
@@ -304,9 +304,9 @@ class QuickUnion:
         return self.find(a) == self.find(b)
 ~~~
 
-### 5.2. Vấn đề: cây có thể bị lệch
+### 5.2. Problem: Trees Can Become Skewed
 
-Nếu lần lượt gọi:
+If we sequentially call:
 
 ~~~python
 union(1, 0)
@@ -315,7 +315,7 @@ union(3, 2)
 union(4, 3)
 ~~~
 
-với quy tắc luôn nối root thứ hai vào root thứ nhất, một số thứ tự hợp nhất có thể tạo đường dài:
+under the rule of always attaching the second root to the first root, certain merge orders can produce a long chain:
 
 ~~~text
 0
@@ -329,28 +329,28 @@ với quy tắc luôn nối root thứ hai vào root thứ nhất, một số th
 4
 ~~~
 
-Khi đó **find(0)** phải đi qua O(n) parent để đến root 4. Quick-union không tự bảo đảm cây nông.
+Then **find(0)** must traverse O(n) parents to reach root 4. Quick-union does not automatically keep trees shallow.
 
-## 6. Union by size: gắn cây nhỏ vào cây lớn
+## 6. Union by Size: Attaching the Smaller Tree to the Larger Tree
 
-Để tránh tạo cây cao không cần thiết, ta lưu kích thước của mỗi tập tại root:
+To avoid creating unnecessarily tall trees, we store the size of each set at its root:
 
 ~~~text
-size[root] = số phần tử trong cây có root đó
+size[root] = number of elements in the tree with that root
 ~~~
 
-Khi hợp nhất hai tập:
+When merging two sets:
 
-1. Tìm root của a và b.
-2. Nếu cùng root, trả về không thay đổi.
-3. So sánh size của hai root.
-4. Gắn root của cây nhỏ hơn vào root của cây lớn hơn.
-5. Cộng kích thước vào root mới.
+1. Find the roots of a and b.
+2. If they share the same root, return unchanged.
+3. Compare the sizes of the two roots.
+4. Attach the root of the smaller tree to the root of the larger tree.
+5. Add the sizes at the new root.
 
-Ví dụ:
+Example:
 
 ~~~text
-Cây A có 2 nút:       Cây B có 4 nút:
+Tree A has 2 nodes:       Tree B has 4 nodes:
 
     A                     D
    /                     / \
@@ -359,9 +359,9 @@ Cây A có 2 nút:       Cây B có 4 nút:
                        G
 ~~~
 
-Gắn root A vào root D. Chiều cao mới có thể tăng một mức trong lần gộp này, nhưng quy tắc gắn cây nhỏ vào cây lớn bảo đảm mỗi lần độ sâu của một nút tăng thì kích thước thành phần chứa nó ít nhất gấp đôi.
+Attach root A to root D. The new height might increase by one level in this merge, but the rule of attaching the smaller tree to the larger tree ensures that every time a node's depth increases, the size of its component at least doubles.
 
-### 6.1. Mã Python
+### 6.1. Python Code
 
 ~~~python
 class DisjointSet:
@@ -397,49 +397,49 @@ class DisjointSet:
         return self.size[self.find(x)]
 ~~~
 
-### 6.2. Vì sao union by size giới hạn chiều cao O(log n)?
+### 6.2. Why Does Union by Size Bound Height to O(log n)?
 
-Xét một nút x. Độ sâu của x chỉ tăng khi **root của cây chứa x** bị gắn xuống dưới một root khác.
+Consider a node x. The depth of x increases only when **the root of the tree containing x** is attached under another root.
 
-Khi đó cây mới được gắn vào có kích thước ít nhất bằng cây cũ, vì ta luôn gắn cây nhỏ vào cây lớn. Kích thước thành phần chứa x sau lần tăng độ sâu vì thế ít nhất gấp đôi:
+At that moment, the tree it gets attached to has size at least as large as the old tree, because we always attach the smaller tree to the larger tree. The size of the component containing x after the depth increase therefore at least doubles:
 
 ~~~text
-size_mới >= 2 * size_cũ
+new_size >= 2 * old_size
 ~~~
 
-Ban đầu mỗi cây có ít nhất 1 nút. Sau k lần tăng độ sâu:
+Initially each tree has at least 1 node. After k depth increases:
 
 ~~~text
 2^k <= n
 ~~~
 
-Suy ra:
+Which implies:
 
 ~~~text
 k <= log2(n)
 ~~~
 
-Vậy chiều cao của mọi cây DSU được duy trì bằng union by size là O(log n), kể cả khi chưa dùng path compression.
+Thus the height of every DSU tree maintained by union by size is O(log n), even without path compression.
 
-### 6.3. Chỉ size ở root có ý nghĩa
+### 6.3. Only Size at the Root Is Meaningful
 
-Sau khi root của cây nhỏ bị gắn vào cây lớn:
+After the smaller tree's root is attached to the larger tree:
 
-- **size[root_lớn]** được cập nhật.
-- **size[root_nhỏ]** không còn được dùng để quyết định union.
-- Khi cần kích thước tập của x, phải lấy **size[find(x)]**.
+- **size[larger_root]** is updated.
+- **size[smaller_root]** is no longer used to decide unions.
+- When needing the size of x's set, you must look up **size[find(x)]**.
 
-Không đọc **size[x]** trực tiếp nếu x không phải root.
+Do not read **size[x]** directly if x is not a root.
 
-## 7. Union by rank: gắn cây có rank thấp vào cây có rank cao
+## 7. Union by Rank: Attaching the Lower-Rank Tree to the Higher-Rank Tree
 
-Một cách cân bằng khác là lưu **rank** thay vì kích thước.
+Another balancing approach stores **rank** instead of size.
 
-Rank là một cận trên của chiều cao cây được duy trì bởi quy tắc union by rank. Khi có path compression, chiều cao thực tế có thể giảm nhưng rank không cần giảm theo:
+Rank is an upper bound on tree height maintained by the union by rank rule. With path compression, actual height may decrease while rank does not need to decrease:
 
-- Mỗi nút mới là root có rank 0.
-- Khi hai root có rank khác nhau, gắn root rank thấp vào root rank cao.
-- Khi hai root có rank bằng nhau, chọn một root làm cha và tăng rank của root đó thêm 1.
+- Each new node is a root with rank 0.
+- When two roots have different ranks, attach the lower-rank root to the higher-rank root.
+- When two roots have equal ranks, choose one root as the parent and increment that root's rank by 1.
 
 ~~~python
 class DisjointSetByRank:
@@ -472,28 +472,28 @@ class DisjointSetByRank:
         return True
 ~~~
 
-### 7.1. Vì sao rank chỉ tăng khi hai rank bằng nhau?
+### 7.1. Why Does Rank Only Increase When Two Ranks Are Equal?
 
-Nếu cây rank 2 được gắn vào cây rank 5, chiều cao của cây lớn không tăng: nó vốn đã có một đường dài hơn. Cận rank 5 vẫn đủ.
+If a rank-2 tree is attached to a rank-5 tree, the larger tree's height does not increase: it already has a longer path. The bound rank 5 remains sufficient.
 
-Nếu hai cây đều rank 3, khi gắn một cây vào cây kia, đường dài nhất có thể tăng thêm một tầng. Ta tăng rank root mới lên 4 để tiếp tục giữ cận.
+If two rank-3 trees are attached, the longest path can increase by one level. We increment the new root's rank to 4 to maintain the bound.
 
-### 7.2. Kích thước thành phần và rank khác nhau
+### 7.2. Component Size and Rank Differ
 
-| Thuộc tính | Size | Rank |
+| Property | Size | Rank |
 | --- | --- | --- |
-| Ý nghĩa | Số nút trong thành phần | Cận cấu trúc được xây từ các lần gộp cây cùng rank |
-| Cập nhật | Cộng size khi union thành công | Chỉ tăng 1 khi hai root có rank bằng nhau |
-| Có cần lưu ở nút không phải root? | Giá trị không còn dùng để gộp | Giá trị không còn dùng để gộp |
-| Mục đích | Gắn cây nhỏ vào cây lớn | Gắn cây rank thấp vào cây rank cao |
+| Meaning | Number of nodes in the component | Structural bound built from merging equal-rank trees |
+| Update | Add sizes on successful union | Increment by 1 only when two roots have equal rank |
+| Needed at non-roots? | Value is no longer used for merging | Value is no longer used for merging |
+| Purpose | Attach smaller tree to larger tree | Attach lower-rank tree to higher-rank tree |
 
-Cả union by size và union by rank đều bảo đảm chiều cao O(log n) khi dùng mà không cần path compression.
+Both union by size and union by rank guarantee O(log n) height when used without path compression.
 
-## 8. Path compression: nén đường đi trong find
+## 8. Path Compression: Compressing Paths in find
 
-Union by size/rank giữ cây không quá cao, nhưng mỗi find vẫn phải đi từ x lên root. **Path compression** rút ngắn đường đi bằng cách cho các nút trên đường trỏ thẳng tới root.
+Union by size/rank prevents trees from getting too tall, yet each find still walks from x up to the root. **Path compression** shortens paths by making nodes along the path point directly to the root.
 
-Trước find(C):
+Before find(C):
 
 ~~~text
     A  (root)
@@ -505,7 +505,7 @@ Trước find(C):
     D
 ~~~
 
-Sau find(D) có path compression:
+After find(D) with path compression:
 
 ~~~text
       A  (root)
@@ -513,9 +513,9 @@ Sau find(D) có path compression:
    B  C  D
 ~~~
 
-Kết quả find không đổi; chỉ cấu trúc parent được làm phẳng. Những lần find sau trên các nút đó sẽ nhanh hơn.
+The result of find does not change; only the parent structure is flattened. Subsequent finds on those nodes will be faster.
 
-### 8.1. Cài đặt đệ quy
+### 8.1. Recursive Implementation
 
 ~~~python
 def find(self, x):
@@ -524,11 +524,11 @@ def find(self, x):
     return self.parent[x]
 ~~~
 
-Nếu x không phải root, gọi find cha của x rồi cập nhật parent[x] thành root trả về. Khi đệ quy quay lại, mọi nút trên đường đi được nối trực tiếp tới root.
+If x is not the root, call find on x's parent and update parent[x] to the returned root. As the recursion unwinds, every node on the path is linked directly to the root.
 
-### 8.2. Cài đặt lặp với path halving
+### 8.2. Iterative Implementation with Path Halving
 
-Path halving cập nhật mỗi nút để trỏ tới **ông** của nó, rút ngắn đường đi khoảng một nửa sau mỗi lượt:
+Path halving updates each node to point to its **grandparent**, cutting the path roughly in half on each pass:
 
 ~~~python
 def find(self, x):
@@ -538,10 +538,10 @@ def find(self, x):
     return x
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
-Trước:
+Before:
   A
   |
   B
@@ -552,7 +552,7 @@ Trước:
   |
   E
 
-Path halving trong quá trình find(E):
+Path halving during find(E):
   A
  / \
 B   C
@@ -560,11 +560,11 @@ B   C
   D   E
 ~~~
 
-Sau đường đi E → D → C → B → A, path halving cho E trỏ tới C, D trỏ tới C và C trỏ tới A; B vẫn trỏ tới A. Hình minh họa thể hiện đúng các liên kết sau lần find này.
+Following the path E → D → C → B → A, path halving makes E point to C, D point to C, and C point to A; B still points to A. The illustration accurately reflects the links after this find call.
 
-### 8.3. Path splitting
+### 8.3. Path Splitting
 
-Một biến thể gần giống là path splitting: tại mỗi nút, gán parent của nút đó thành ông hiện tại, rồi tiếp tục đi theo parent cũ:
+A closely related variant is path splitting: at each node, set that node's parent to its current grandparent, then continue along the old parent:
 
 ~~~python
 def find(self, x):
@@ -575,21 +575,21 @@ def find(self, x):
     return x
 ~~~
 
-Path compression toàn phần, path halving và path splitting đều là kỹ thuật làm phẳng đường đi. Khi kết hợp với union by size/rank, chúng đạt cùng cận khấu hao tiệm cận \(O(\alpha(n))\).
+Full path compression, path halving, and path splitting are all path-flattening techniques. Combined with union by size/rank, they achieve the same asymptotic amortized bound \(O(\alpha(n))\).
 
-### 8.4. Path compression toàn phần và path halving
+### 8.4. Full Path Compression and Path Halving
 
-| Biến thể | Cách cập nhật | Đặc điểm |
+| Variant | Update strategy | Characteristics |
 | --- | --- | --- |
-| Path compression | Khi đệ quy quay lui, mọi nút trên đường trỏ thẳng root | Làm phẳng đường đi đã truy cập |
-| Path halving | Mỗi nút được xét trỏ tới ông của nó | Cập nhật tại chỗ, thường dùng vòng lặp |
-| Path splitting | Mỗi nút được xét trỏ tới ông, rồi tiếp tục theo parent cũ | Cũng rút ngắn đường đi trong lúc duyệt |
+| Path compression | During recursive unwinding, every node on the path points straight to the root | Flattens the visited path |
+| Path halving | Each visited node points to its grandparent | In-place update, typically iterative |
+| Path splitting | Each visited node points to its grandparent, then continues via old parent | Also shortens the path during traversal |
 
-Không cần lưu chiều cao mới sau path compression. Metadata size/rank dùng để quyết định union vẫn được quản lý ở root theo quy tắc riêng.
+There is no need to store a new height after path compression. The size/rank metadata used for union decisions continues to be managed at roots under its own rules.
 
-## 9. DSU hoàn chỉnh: union by size và path compression
+## 9. Complete DSU: Union by Size and Path Compression
 
-Đây là phiên bản thường dùng trong thực tế:
+This is the version commonly used in practice:
 
 ~~~python
 class DSU:
@@ -606,7 +606,7 @@ class DSU:
             raise IndexError("element out of range")
 
     def make_set(self):
-        """Thêm một phần tử mới và trả về ID của nó."""
+        """Add a new element and return its ID."""
         x = len(self.parent)
         self.parent.append(x)
         self.size.append(1)
@@ -644,24 +644,24 @@ class DSU:
         return self.components
 ~~~
 
-Trong phiên bản này:
+In this version:
 
-- Constructor tạo n singleton sets.
-- **make_set()** thêm một phần tử mới với ID tiếp theo.
-- **find(x)** dùng path compression.
-- **union(a, b)** dùng union by size.
-- **components** theo dõi số tập hiện tại.
-- **component_size(x)** đọc size tại root của x.
+- The constructor creates n singleton sets.
+- **make_set()** adds a new element with the next ID.
+- **find(x)** uses path compression.
+- **union(a, b)** uses union by size.
+- **components** tracks the current number of sets.
+- **component_size(x)** reads size at x's root.
 
-### 9.1. Vì sao make_set không nhận x?
+### 9.1. Why Doesn't make_set Take x?
 
-Khi DSU dùng mảng đánh chỉ số từ 0 đến n−1, cách an toàn là để cấu trúc tự cấp ID mới bằng độ dài hiện tại. Như vậy không thể vô tình tạo hai lần cùng một ID.
+When DSU uses arrays indexed from 0 to n−1, the safe approach is to let the structure allocate the next ID as the current length. That way it is impossible to accidentally create the same ID twice.
 
-Nếu ứng dụng dùng khóa tùy ý như tên người hoặc UUID, có thể thêm một lớp map từ khóa sang ID số nguyên; phần DSU lõi vẫn giữ mảng parent/size.
+If the application uses arbitrary keys like person names or UUIDs, a mapping layer from key to integer ID can be added; the core DSU keeps the parent/size arrays.
 
-### 9.2. Phiên bản iterative find
+### 9.2. Iterative find Version
 
-Nếu muốn tránh đệ quy, thay find trong lớp bằng path halving:
+To avoid recursion, replace find in the class with path halving:
 
 ~~~python
 def find(self, x):
@@ -672,17 +672,17 @@ def find(self, x):
     return x
 ~~~
 
-Với union by size, cây có chiều cao O(log n), nên bản đệ quy ở trên cũng có độ sâu lời gọi bị chặn O(log n). Bản lặp vẫn hữu ích khi muốn không phụ thuộc call stack hoặc dùng trong môi trường có giới hạn đệ quy thấp.
+With union by size, the tree has height O(log n), so the recursive version above also has call depth bounded by O(log n). The iterative version remains useful when you want no call-stack dependency or run in an environment with low recursion limits.
 
-## 10. Theo dõi một chuỗi make-set, find và union
+## 10. Tracing a Sequence of make-set, find, and union
 
-Khởi tạo sáu phần tử:
+Initialize six elements:
 
 ~~~python
 dsu = DSU(6)
 ~~~
 
-Ban đầu:
+Initially:
 
 ~~~text
 parent = [0, 1, 2, 3, 4, 5]
@@ -690,16 +690,16 @@ size   = [1, 1, 1, 1, 1, 1]
 components = 6
 ~~~
 
-Mỗi phần tử là root của một tập riêng.
+Each element is the root of its own set.
 
-### 10.1. Hợp nhất hai cặp
+### 10.1. Merge Two Pairs
 
 ~~~python
 dsu.union(0, 1)
 dsu.union(2, 3)
 ~~~
 
-Một trạng thái có thể có:
+One possible state:
 
 ~~~text
 parent = [0, 0, 2, 2, 4, 5]
@@ -707,29 +707,29 @@ size   = [2, 1, 2, 1, 1, 1]
 components = 4
 ~~~
 
-Các tập:
+The sets:
 
 ~~~text
 {0, 1}  {2, 3}  {4}  {5}
 ~~~
 
-### 10.2. Hợp nhất qua phần tử không phải root
+### 10.2. Merging via Non-Root Elements
 
 ~~~python
 dsu.union(1, 3)
 ~~~
 
-Hàm union không nối trực tiếp 1 với 3. Nó gọi find để tìm root của mỗi phần tử, rồi gắn một root vào root kia.
+The union function does not link 1 directly to 3. It calls find to obtain the root of each element, then attaches one root to the other.
 
-Kết quả phân hoạch:
+Resulting partition:
 
 ~~~text
 {0, 1, 2, 3}  {4}  {5}
 ~~~
 
-Đại diện cụ thể phụ thuộc thứ tự và chính sách tie-break trong union by size. Cả hai lựa chọn root đều biểu diễn cùng một phân hoạch.
+The specific representative depends on argument order and tie-breaking policy in union by size. Either root choice represents the same partition.
 
-### 10.3. Truy vấn
+### 10.3. Queries
 
 ~~~python
 assert dsu.connected(0, 3)
@@ -739,9 +739,9 @@ assert dsu.component_size(3) == 4
 assert dsu.count_components() == 3
 ~~~
 
-Các lệnh find có thể làm thay đổi parent do path compression, nhưng không thay đổi phân hoạch hoặc số thành phần.
+The find calls may change parent links due to path compression, but they do not alter the partition or the component count.
 
-### 10.4. Thêm phần tử mới
+### 10.4. Adding a New Element
 
 ~~~python
 new_id = dsu.make_set()
@@ -750,73 +750,73 @@ assert dsu.count_components() == 4
 assert dsu.component_size(new_id) == 1
 ~~~
 
-Phần tử mới là singleton set. Nó chưa thuộc nhóm nào khác cho đến khi được union.
+The new element is a singleton set. It belongs to no other group until unioned.
 
-## 11. Độ phức tạp: từ quick-union đến DSU tối ưu
+## 11. Complexity: From quick-union to Optimized DSU
 
-Gọi:
+Let:
 
-- n là số phần tử được quản lý.
-- m là tổng số thao tác sau khi khởi tạo.
-- h là chiều cao cây parent.
+- n be the number of managed elements.
+- m be the total number of operations after initialization.
+- h be the height of a parent tree.
 
-| Cách cài đặt | find | union | Ghi chú |
+| Implementation | find | union | Notes |
 | --- | --- | --- | --- |
-| Quick-find | O(1) | O(n) | Union quét và đổi mã nhóm |
-| Quick-union | O(h), xấu nhất O(n) | O(h) | Có thể tạo cây lệch |
-| Union by size/rank | O(log n) worst-case | O(log n) worst-case | Chiều cao được chặn O(log n) |
-| Union by size/rank + path compression | O(α(n)) amortized | O(α(n)) amortized | Cấu hình DSU thực tế phổ biến |
+| Quick-find | O(1) | O(n) | Union scans and relabels group IDs |
+| Quick-union | O(h), worst-case O(n) | O(h) | Can create skewed trees |
+| Union by size/rank | O(log n) worst-case | O(log n) worst-case | Height is bounded by O(log n) |
+| Union by size/rank + path compression | O(α(n)) amortized | O(α(n)) amortized | Common practical DSU configuration |
 
-**make_set** cho một phần tử mới tốn O(1) (khấu hao nếu mảng phải tăng dung lượng). **connected(a, b)** cần hai lần find nên có O(α(n)) khấu hao; **component_size(x)** cần một find rồi đọc size ở root, cũng O(α(n)) khấu hao. Khởi tạo n phần tử bằng mảng parent/size tốn O(n) thời gian và O(n) bộ nhớ.
+**make_set** for a new element takes O(1) (amortized if the array must resize). **connected(a, b)** requires two finds so it is O(α(n)) amortized; **component_size(x)** requires one find and reading size at the root, also O(α(n)) amortized. Initializing n elements with parent/size arrays takes O(n) time and O(n) space.
 
-### 11.1. Hàm inverse Ackermann α(n)
+### 11.1. The Inverse Ackermann Function α(n)
 
-Hàm Ackermann tăng cực nhanh. Hàm nghịch đảo của nó, thường ký hiệu **α(n)**, tăng cực kỳ chậm. Với mọi kích thước dữ liệu có thể gặp trong thực tế, α(n) chỉ là một số nguyên rất nhỏ.
+The Ackermann function grows extraordinarily fast. Its inverse, commonly denoted **α(n)**, grows extraordinarily slowly. For all data sizes encountered in practice, α(n) is just a very small integer.
 
-Do đó, ta thường nói find/union của DSU tối ưu có chi phí **gần như hằng số khấu hao**. Tuy nhiên, về mặt toán học, không nên thay α(n) bằng O(1) tuyệt đối cho mọi n.
+Hence we often say find/union in optimized DSU have **nearly constant amortized cost**. Mathematically, however, α(n) should not be replaced by an absolute O(1) for all n.
 
-### 11.2. Cận cho cả chuỗi thao tác
+### 11.2. Bound for an Entire Sequence of Operations
 
-Với n phần tử ban đầu và m thao tác find/union, DSU dùng union by size/rank cùng path compression có tổng thời gian:
+With n initial elements and m find/union operations, DSU using union by size/rank with path compression has total time:
 
 ~~~text
 O(n + m α(n))
 ~~~
 
-Trong đó:
+Where:
 
-- O(n) là chi phí khởi tạo.
-- O(m α(n)) là tổng chi phí khấu hao của chuỗi thao tác.
+- O(n) is the initialization cost.
+- O(m α(n)) is the total amortized cost of the operation sequence.
 
-Nếu tính thêm k thao tác make_set để thêm phần tử, có thể cộng O(k) cho các lần tạo mới và dùng N là tổng số phần tử tối đa trong giai đoạn xét.
+If k make_set operations are included to add elements, we can add O(k) for those creations and use N as the maximum total number of elements during the period under consideration.
 
-### 11.3. Worst-case một thao tác và amortized
+### 11.3. Single-Operation Worst-Case vs. Amortized
 
-O(α(n)) là **cận khấu hao**, không có nghĩa mọi lần find độc lập đều mất đúng một lượng công việc gần hằng số.
+O(α(n)) is an **amortized bound**, which does not mean every individual find takes nearly constant work in isolation.
 
-Ngay cả khi union by size bảo đảm chiều cao O(log n), một find đầu tiên trên đường sâu vẫn có thể đi qua O(log n) parent. Path compression làm những lần sau trên đường đó rẻ hơn.
+Even when union by size guarantees O(log n) height, the first find along a deep path may still traverse O(log n) parents. Path compression makes subsequent calls along that path cheaper.
 
-Vì thế cần phân biệt:
+Therefore we must distinguish:
 
-- **Worst-case trước một trạng thái:** find có thể O(log n) với union by size/rank.
-- **Amortized trên cả chuỗi:** find/union có cận O(α(n)) mỗi thao tác.
+- **Worst-case from a given state:** find can take O(log n) under union by size/rank.
+- **Amortized over the whole sequence:** find/union has an O(α(n)) bound per operation.
 
-## 12. Vì sao path compression và union by size bổ trợ nhau?
+## 12. Why Do Path Compression and Union by Size Complement Each Other?
 
-Hai kỹ thuật giải quyết hai vấn đề khác nhau:
+The two techniques solve two different problems:
 
-- **Union by size/rank** hạn chế việc cây cao lên khi gộp.
-- **Path compression** tận dụng mỗi lần find để rút ngắn các đường đi đã truy cập.
+- **Union by size/rank** limits how tall trees grow during merges.
+- **Path compression** takes advantage of every find to shorten visited paths.
 
-Nếu chỉ dùng union by size, chiều cao vẫn O(log n), nhưng các đường đi không tự ngắn thêm sau truy vấn.
+If only union by size is used, height stays O(log n), but paths do not automatically get shorter after queries.
 
-Nếu chỉ dùng path compression mà không có quy tắc gộp cân bằng, một số chuỗi thao tác vẫn có thể tạo cây rất sâu trước khi đường đi được nén.
+If only path compression is used without a balanced merge rule, certain sequences of operations can still produce very deep trees before paths are compressed.
 
-Kết hợp cả hai cho cận khấu hao O(α(n)).
+Combining both gives the O(α(n)) amortized bound.
 
-### 12.1. Hình dung trước và sau nhiều truy vấn
+### 12.1. Visualizing Before and After Queries
 
-Trước khi nén:
+Before compression:
 
 ~~~text
        R
@@ -830,7 +830,7 @@ Trước khi nén:
        D
 ~~~
 
-Sau khi find(D) với path compression toàn phần:
+After find(D) with full path compression:
 
 ~~~text
        R
@@ -838,36 +838,36 @@ Sau khi find(D) với path compression toàn phần:
    A B   C D
 ~~~
 
-Lần find tiếp theo của A, B, C hoặc D chỉ cần rất ít bước để đến R.
+The next find on A, B, C, or D takes very few steps to reach R.
 
-## 13. Một số hợp đồng và trường hợp biên
+## 13. Contracts and Edge Cases
 
-### 13.1. Union hai phần tử đã cùng tập
+### 13.1. Unioning Elements Already in the Same Set
 
-Nếu:
+If:
 
 ~~~python
 dsu.union(0, 1)
 dsu.union(0, 1)
 ~~~
 
-Lần thứ hai phải nhận ra hai root giống nhau và không thay đổi cấu trúc:
+The second call must recognize that the two roots are identical and leave the structure unchanged:
 
-- Không giảm components lần nữa.
-- Không cộng size hai lần.
-- Không tạo self-loop sai.
+- Do not decrement components again.
+- Do not add size twice.
+- Do not create invalid self-loops.
 
-Trong lớp DSU ở phần 9, union trả **False** khi hai phần tử đã cùng tập, và True khi thực sự gộp hai tập.
+In the DSU class from section 9, union returns **False** when two elements are already in the same set, and True when two sets are actually merged.
 
-### 13.2. Find phần tử không hợp lệ
+### 13.2. Finding an Invalid Element
 
-Lớp DSU ở phần 9 dùng ID nguyên từ 0 đến n−1 (và các ID được make_set tạo thêm). Phần tử âm hoặc lớn hơn miền hiện tại phát sinh IndexError.
+The DSU class in section 9 uses integer IDs from 0 to n−1 (plus IDs added by make_set). Negative elements or elements outside the current range raise IndexError.
 
-Nếu dùng nhãn tùy ý, cần kiểm tra nhãn tồn tại trong map trước khi chuyển sang ID nội bộ.
+If using arbitrary labels, verify the label exists in the map before translating to an internal ID.
 
-### 13.3. Tập rỗng
+### 13.3. Empty Set
 
-DSU có thể khởi tạo với n = 0:
+DSU can be initialized with n = 0:
 
 ~~~python
 empty = DSU(0)
@@ -875,40 +875,40 @@ assert empty.count_components() == 0
 assert empty.parent == []
 ~~~
 
-Không có phần tử hợp lệ để gọi find hoặc union. Các lời gọi đó phải phát sinh lỗi theo hợp đồng.
+There are no valid elements to call find or union on. Such calls must raise an error according to the contract.
 
-### 13.4. Đại diện có thể thay đổi
+### 13.4. Representatives Can Change
 
-Sau khi union hai tập, root mới có thể là một trong hai root cũ tùy size/rank. Nếu ứng dụng lưu root làm ID nghiệp vụ lâu dài, nó có thể trở nên lỗi thời sau lần union tiếp theo.
+After unioning two sets, the new root can be either of the two old roots depending on size/rank. If an application stores a root as a long-lived business ID, it can become stale after the next union.
 
-Hãy gọi find khi cần biết đại diện hiện tại. Nếu cần một nhãn ổn định như ID nhóm nhỏ nhất, hãy lưu nhãn đó như metadata tại root và cập nhật metadata khi union; không ép DSU phải chọn root nhỏ nhất vì điều đó có thể làm mất lợi ích cân bằng.
+Call find whenever you need the current representative. If you need a stable label such as the minimum group ID, store that label as metadata at the root and update it during union; do not force DSU to pick the smallest root because that can forfeit balancing benefits.
 
-### 13.5. Không hỗ trợ tách tập trực tiếp
+### 13.5. No Direct Support for Splitting Sets
 
-Union chỉ hợp nhất hai tập. DSU chuẩn không có thao tác split để đưa một phần tử hoặc nhóm con ra khỏi tập hiện tại.
+Union only merges two sets. Standard DSU has no split operation to remove an element or subgroup from an existing set.
 
-Nếu bài toán cần chia nhóm thường xuyên, cần cấu trúc khác hoặc thiết kế offline theo thời gian. Không thể chỉ đổi một parent pointer tùy ý để tách tập vì nhiều hậu duệ có thể đang phụ thuộc vào nút đó.
-## 14. Ứng dụng: kiểm tra kết nối trong đồ thị vô hướng
+If the problem requires frequent group splitting, you need another data structure or an offline time-based design. You cannot arbitrarily alter one parent pointer to split a set because many descendants may depend on that node.
+## 14. Application: Connectivity Checking in Undirected Graphs
 
-Cho đồ thị vô hướng có n đỉnh và các cạnh được thêm lần lượt. Ta muốn trả lời hai đỉnh u, v có nằm trong cùng thành phần liên thông không.
+Given an undirected graph with n vertices and edges added one by one, we want to answer whether two vertices u and v lie in the same connected component.
 
-Khởi tạo DSU với n đỉnh. Với mỗi cạnh (u, v), gọi union(u, v). Sau khi xử lý các cạnh, u và v liên thông khi:
+Initialize DSU with n vertices. For each edge (u, v), call union(u, v). After processing the edges, u and v are connected when:
 
 ~~~python
 dsu.connected(u, v)
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
-Đỉnh: 0, 1, 2, 3, 4, 5
-Cạnh: (0,1), (1,2), (3,4)
+Vertices: 0, 1, 2, 3, 4, 5
+Edges: (0,1), (1,2), (3,4)
 
-Thành phần:
+Components:
 {0,1,2}  {3,4}  {5}
 ~~~
 
-Kết quả:
+Result:
 
 ~~~python
 graph_dsu = DSU(6)
@@ -921,14 +921,14 @@ assert not graph_dsu.connected(0, 4)
 assert graph_dsu.count_components() == 3
 ~~~
 
-DSU phù hợp vì cạnh mới chỉ hợp nhất các thành phần; ta không cần truy vết đường đi cụ thể giữa hai đỉnh.
+DSU fits because new edges only merge components; we do not need to trace concrete paths between two vertices.
 
-## 15. Ứng dụng: phát hiện chu trình trong đồ thị vô hướng
+## 15. Application: Cycle Detection in Undirected Graphs
 
-Khi xét một cạnh (u, v):
+When processing an edge (u, v):
 
-- Nếu find(u) khác find(v), cạnh nối hai thành phần trước đó tách biệt; ta union chúng.
-- Nếu find(u) bằng find(v), u và v đã có đường nối trong các cạnh đã xét. Thêm cạnh (u, v) sẽ tạo chu trình trong đồ thị vô hướng.
+- If find(u) != find(v), the edge connects two previously separate components; union them.
+- If find(u) == find(v), u and v already have a connecting path among the processed edges. Adding edge (u, v) creates a cycle in the undirected graph.
 
 ~~~python
 def has_undirected_cycle(n, edges):
@@ -942,7 +942,7 @@ def has_undirected_cycle(n, edges):
     return False
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~python
 assert not has_undirected_cycle(
@@ -954,24 +954,24 @@ assert has_undirected_cycle(
 )
 ~~~
 
-**Phạm vi:** cách kiểm tra này dành cho đồ thị vô hướng và quy ước cạnh được xét như các cạnh riêng. Với đồ thị có hướng, điều kiện hai đỉnh cùng DSU không tương đương phát hiện chu trình có hướng.
+**Scope:** this check is for undirected graphs where edges are treated as distinct connections. For directed graphs, having two vertices in the same DSU set is not equivalent to detecting a directed cycle.
 
-Nếu đồ thị cho phép cạnh song song, cạnh thứ hai nối cùng hai đỉnh sẽ tạo chu trình độ dài 2 theo mô hình đa đồ thị; nếu ứng dụng không xem cạnh song song là chu trình, phải loại trùng cạnh theo hợp đồng riêng.
+If the graph allows parallel edges, a second edge connecting the same two vertices forms a length-2 cycle under a multigraph model; if the application does not treat parallel edges as cycles, duplicate edges must be deduplicated under a separate contract.
 
-## 16. Ứng dụng: Kruskal tìm cây khung nhỏ nhất
+## 16. Application: Kruskal's Minimum Spanning Tree Algorithm
 
-Thuật toán Kruskal xây dựng minimum spanning tree (MST) bằng cách xét cạnh theo trọng số tăng dần:
+Kruskal's algorithm builds a minimum spanning tree (MST) by processing edges in non-decreasing weight order:
 
-1. Sắp xếp cạnh theo trọng số.
-2. Khởi tạo mỗi đỉnh là một thành phần riêng.
-3. Với mỗi cạnh (u, v) theo thứ tự:
-   - Nếu u và v đã cùng thành phần, bỏ cạnh để tránh chu trình.
-   - Nếu khác thành phần, thêm cạnh vào MST và union hai thành phần.
-4. Dừng khi đã chọn n−1 cạnh hoặc đã xét hết cạnh.
+1. Sort edges by weight.
+2. Initialize each vertex as its own component.
+3. For each edge (u, v) in order:
+   - If u and v are already in the same component, skip the edge to avoid a cycle.
+   - If in different components, add the edge to the MST and union the two components.
+4. Stop when n−1 edges have been selected or all edges have been examined.
 
 ~~~python
 def kruskal(n, edges):
-    # edges gồm các tuple (weight, u, v)
+    # edges consists of tuples (weight, u, v)
     ordered = sorted(edges)
     dsu = DSU(n)
     mst = []
@@ -987,7 +987,7 @@ def kruskal(n, edges):
     return mst, total_weight
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~python
 edges = [
@@ -1003,44 +1003,44 @@ assert len(mst) == 3
 assert weight == 6
 ~~~
 
-Trong ví dụ, các cạnh trọng số 1, 2 và 3 tạo thành cây khung có tổng trọng số 6. Nếu đồ thị không liên thông, thuật toán trả về một **minimum spanning forest** (rừng khung nhỏ nhất), không thể tạo một cây khung duy nhất bao phủ mọi đỉnh.
+In the example, the edges of weight 1, 2, and 3 form a spanning tree of total weight 6. If the graph is disconnected, the algorithm returns a **minimum spanning forest**, as no single spanning tree can cover all vertices.
 
-### 16.1. Độ phức tạp Kruskal
+### 16.1. Kruskal Complexity
 
-Với V đỉnh và E cạnh:
+With V vertices and E edges:
 
-- Sắp xếp cạnh: O(E log E).
-- Các phép find/union: O(E α(V)) khấu hao.
+- Sorting edges: O(E log E).
+- find/union operations: O(E α(V)) amortized.
 
-Tổng thời gian:
+Total time:
 
 ~~~text
 O(E log E + E α(V))
     = O(E log E)
 ~~~
 
-Trong Kruskal, chi phí sắp xếp cạnh thường chi phối; DSU giúp kiểm tra và hợp nhất thành phần rất nhanh.
+In Kruskal's algorithm, sorting edges usually dominates; DSU makes checking and merging components very fast.
 
-## 17. Những điều DSU không làm
+## 17. What DSU Does Not Do
 
-DSU trả lời câu hỏi **có cùng thành phần hay không**. Nó không lưu đầy đủ cấu trúc kết nối gốc của đồ thị.
+DSU answers **whether elements are in the same component**. It does not store the full original connectivity structure of the graph.
 
-Không thể chỉ từ parent array của DSU để:
+From DSU's parent array alone, you cannot:
 
-- Tìm đường đi ngắn nhất giữa hai đỉnh.
-- Liệt kê các cạnh trong đường đi ban đầu.
-- Khôi phục cây khung gốc của đồ thị.
-- Tách một thành phần sau khi xóa cạnh tùy ý.
+- Find the shortest path between two vertices.
+- List the edges along an original path.
+- Reconstruct the original spanning tree of the graph.
+- Split a component after deleting an arbitrary edge.
 
-Các parent link của DSU là liên kết phục vụ đại diện nhóm, không nhất thiết là cạnh thật trong đồ thị.
+DSU's parent links exist to serve group representatives, not necessarily as real edges in the graph.
 
-Nếu cần đường đi, dùng BFS/DFS hoặc thuật toán đường đi phù hợp. Nếu cần cập nhật kết nối động có cả xóa cạnh, DSU thông thường không đủ; cần cấu trúc dynamic connectivity phức tạp hơn hoặc xử lý offline theo thời gian.
+If paths are needed, use BFS/DFS or an appropriate path-finding algorithm. If dynamic connectivity updates include edge deletions, standard DSU is not enough; you need more complex dynamic connectivity structures or offline time-based processing.
 
-## 18. Kiểm tra bất biến và kiểm thử DSU
+## 18. Invariant Checking and Testing DSU
 
-### 18.1. Kiểm tra parent hợp lệ
+### 18.1. Checking Valid Parents
 
-Một kiểm tra cơ bản:
+A basic check:
 
 ~~~python
 def assert_dsu_parent_forest(dsu):
@@ -1057,9 +1057,9 @@ def assert_dsu_parent_forest(dsu):
     assert roots == dsu.components
 ~~~
 
-Hàm này kiểm tra miền parent và số root. Trong cấu trúc DSU được tạo qua API hợp lệ, không có chu trình nhiều nút. Nếu kiểm tra một parent array không đáng tin cậy được nhập từ ngoài, cần thêm phát hiện chu trình để tránh vòng lặp vô hạn khi find.
+This function verifies the parent range and root count. In a DSU constructed through a valid API, there are no multi-node cycles. When validating an untrusted parent array imported externally, add cycle detection to avoid infinite loops during find.
 
-### 18.2. Kiểm tra size tại root
+### 18.2. Checking Size at Roots
 
 ~~~python
 def assert_root_sizes(dsu):
@@ -1073,9 +1073,9 @@ def assert_root_sizes(dsu):
             assert dsu.size[root] == count
 ~~~
 
-Gọi find trong quá trình kiểm tra có thể nén đường đi; điều đó không đổi phân hoạch.
+Calling find during validation may compress paths; that does not change the partition.
 
-### 18.3. Kiểm tra chuỗi thao tác
+### 18.3. Testing Operation Sequences
 
 ~~~python
 dsu = DSU(5)
@@ -1098,93 +1098,93 @@ assert_dsu_parent_forest(dsu)
 assert_root_sizes(dsu)
 ~~~
 
-### 18.4. Những trường hợp nên có trong test
+### 18.4. Cases That Should Be Included in Tests
 
-- Khởi tạo 0 phần tử, 1 phần tử và nhiều phần tử.
-- Union một phần tử với chính nó.
-- Union hai phần tử đã cùng tập nhiều lần.
-- Gộp các thành phần có size bằng nhau.
-- Gộp cây nhỏ vào cây lớn và ngược lại.
-- Find nhiều lần trên cùng một đường để quan sát path compression.
-- Gọi find/union với ID ngoài phạm vi.
-- Kiểm tra components giảm đúng một sau mỗi union thành công.
-- Kiểm tra component_size trả đúng số thành viên.
+- Initializing 0 elements, 1 element, and multiple elements.
+- Unioning an element with itself.
+- Unioning two elements already in the same set multiple times.
+- Merging components of equal size.
+- Merging a smaller tree into a larger tree and vice versa.
+- Calling find repeatedly along the same path to observe path compression.
+- Calling find/union with out-of-range IDs.
+- Verifying components decreases by exactly one after each successful union.
+- Verifying component_size returns the exact member count.
 
-## 19. Các lỗi thường gặp
+## 19. Common Mistakes
 
-1. **Nối phần tử thay vì nối root:** union phải tìm đại diện trước khi thay parent.
-2. **Không kiểm tra root đã bằng nhau:** có thể đếm giảm components hoặc cộng size nhiều lần.
-3. **Gắn cây lớn vào cây nhỏ:** làm tăng chiều cao không cần thiết, phá bảo đảm O(log n) của union by size.
-4. **Cập nhật size ở nút không phải root:** chỉ metadata tại root đang đại diện cho thành phần mới có ý nghĩa.
-5. **Nhầm rank với size:** rank không phải số phần tử; chỉ tăng khi hai root có rank bằng nhau.
-6. **Cho rằng path compression tự cân bằng mọi thứ:** cần kết hợp với union by size/rank để có cận inverse Ackermann chuẩn.
-7. **Quên gán parent của root mới:** nếu không, hai cây vẫn tách rời.
-8. **Coi đại diện là ID ổn định:** root có thể thay đổi sau union tiếp theo.
-9. **Đọc size[x] khi x không phải root:** phải dùng size[find(x)].
-10. **Dùng DSU để tìm đường đi:** parent link của DSU không phải cạnh gốc trong đồ thị.
-11. **Dùng DSU chuẩn cho thao tác split/xóa cạnh:** cấu trúc không hỗ trợ tách tập hiệu quả.
-12. **Áp dụng kiểm tra chu trình DSU cho đồ thị có hướng:** điều kiện liên thông vô hướng không phát hiện đúng chu trình có hướng.
-13. **Nói mỗi find luôn O(1):** cận O(α(n)) là khấu hao, không phải O(1) worst-case tuyệt đối.
-14. **Không xác định hợp đồng phần tử chưa tồn tại:** cần kiểm tra ID/nhãn trước khi truy cập parent array.
+1. **Linking elements instead of linking roots:** union must find representatives before modifying parent.
+2. **Not checking if roots are already equal:** can decrement components or add size multiple times.
+3. **Attaching the larger tree to the smaller tree:** unnecessarily increases height, breaking union by size's O(log n) guarantee.
+4. **Updating size at a non-root node:** only metadata at the root representing the component is meaningful.
+5. **Confusing rank with size:** rank is not the element count; it only increments when two roots have equal rank.
+6. **Assuming path compression balances everything on its own:** combine with union by size/rank to achieve the standard inverse Ackermann bound.
+7. **Forgetting to assign the new root's parent:** otherwise the two trees remain separate.
+8. **Treating the representative as a stable ID:** the root can change after subsequent unions.
+9. **Reading size[x] when x is not a root:** must use size[find(x)].
+10. **Using DSU to find paths:** DSU parent links are not original graph edges.
+11. **Using standard DSU for split/edge-deletion operations:** the structure does not support efficient set splitting.
+12. **Applying DSU cycle checks to directed graphs:** undirected connectivity does not accurately detect directed cycles.
+13. **Saying every find is always O(1):** the O(α(n)) bound is amortized, not an absolute O(1) worst-case.
+14. **Not defining a contract for nonexistent elements:** validate IDs/labels before accessing the parent array.
 
-## 20. Tự kiểm tra
+## 20. Self-Check
 
-**Câu 1.** DSU biểu diễn loại quan hệ nào giữa các phần tử?
+**Question 1.** What kind of relationship between elements does DSU represent?
 
-**Câu 2.** Ba thao tác make_set, find và union có ý nghĩa gì?
+**Question 2.** What do the three operations make_set, find, and union mean?
 
-**Câu 3.** Vì sao đại diện của một tập không nhất thiết là phần tử nhỏ nhất?
+**Question 3.** Why is a set's representative not necessarily the smallest element?
 
-**Câu 4.** Quick-find có ưu và nhược điểm độ phức tạp nào?
+**Question 4.** What are the complexity advantages and disadvantages of quick-find?
 
-**Câu 5.** Quick-union có thể trở thành O(n) cho find trong trường hợp nào?
+**Question 5.** In what situation can quick-union become O(n) for find?
 
-**Câu 6.** Union by size chọn root nào làm cha?
+**Question 6.** Which root does union by size choose as the parent?
 
-**Câu 7.** Vì sao union by size giới hạn chiều cao O(log n)?
+**Question 7.** Why does union by size bound height to O(log n)?
 
-**Câu 8.** Rank khác size ở điểm nào?
+**Question 8.** How does rank differ from size?
 
-**Câu 9.** Path compression thay đổi những parent link nào?
+**Question 9.** Which parent links does path compression modify?
 
-**Câu 10.** Path halving khác path compression toàn phần ra sao?
+**Question 10.** How does path halving differ from full path compression?
 
-**Câu 11.** Vì sao cần kết hợp union by size/rank với path compression?
+**Question 11.** Why must union by size/rank be combined with path compression?
 
-**Câu 12.** Phát biểu cận tổng cho n phần tử và m thao tác find/union.
+**Question 12.** State the total bound for n elements and m find/union operations.
 
-**Câu 13.** O(α(n)) có nghĩa mọi find riêng lẻ worst-case O(1) không?
+**Question 13.** Does O(α(n)) mean every individual find is worst-case O(1)?
 
-**Câu 14.** Khi union hai phần tử đã cùng tập, components và size thay đổi thế nào?
+**Question 14.** When unioning two elements already in the same set, how do components and size change?
 
-**Câu 15.** Vì sao DSU dùng trong Kruskal để bỏ cạnh tạo chu trình?
+**Question 15.** Why is DSU used in Kruskal's algorithm to skip cycle-forming edges?
 
-**Câu 16.** Vì sao parent array của DSU không thể dùng để khôi phục đường đi gốc của đồ thị?
+**Question 16.** Why can't DSU's parent array be used to reconstruct original graph paths?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested Answers</summary>
 
-1. Quan hệ phân hoạch thành các tập đôi một rời nhau; mỗi phần tử thuộc đúng một tập.
-2. make_set tạo singleton; find trả đại diện; union hợp nhất hai tập chứa hai phần tử.
-3. Đại diện là root do chính sách gộp quyết định; ưu tiên là cân bằng size/rank chứ không phải thứ tự khóa.
-4. Quick-find: find O(1), union O(n); hợp khi truy vấn find áp đảo và ít union.
-5. Khi các lần union tạo thành cây parent lệch dài, một find ở cuối đường phải đi O(n) nút.
-6. Root của cây có size nhỏ hơn được gắn làm con của root cây lớn hơn.
-7. Mỗi lần độ sâu một nút tăng, kích thước thành phần chứa nó ít nhất gấp đôi; điều này chỉ xảy ra tối đa log2(n) lần.
-8. Size là số phần tử; rank là cận cấu trúc tăng khi hợp nhất hai root cùng rank.
-9. Các nút trên đường từ x đến root được nối trực tiếp tới root khi đệ quy quay lui.
-10. Path halving cho nút được xét trỏ tới ông trong lúc duyệt; path compression toàn phần nối mọi nút trên đường thẳng tới root.
-11. Union by size/rank ngăn cây cao; path compression làm ngắn đường đi đã truy cập. Kết hợp cho cận khấu hao O(α(n)).
-12. O(n + m α(n)), gồm khởi tạo n phần tử và m thao tác.
-13. Không. Đây là cận khấu hao cho chuỗi; một find riêng lẻ có thể O(log n) dưới union by size/rank.
-14. Không thay đổi gì; union trả về trạng thái không gộp, không giảm components và không cộng size lần nữa.
-15. Nếu hai đầu cạnh đã cùng thành phần, đã có đường nối giữa chúng; thêm cạnh vô hướng sẽ tạo chu trình.
-16. Parent link được tạo để đại diện nhóm và có thể thay đổi do union/path compression; nó không phải cạnh gốc trong đồ thị.
+1. A partition relation into pairwise disjoint sets; each element belongs to exactly one set.
+2. make_set creates a singleton; find returns the representative; union merges the two sets containing two elements.
+3. The representative is a root chosen by the merge policy; balancing size/rank is prioritized over key order.
+4. Quick-find: find O(1), union O(n); suitable when find queries dominate and unions are rare.
+5. When unions create a long skewed parent tree, a find at the end of the path must traverse O(n) nodes.
+6. The root of the tree with smaller size is attached as a child of the larger tree's root.
+7. Each time a node's depth increases, the size of its component at least doubles; this can happen at most log2(n) times.
+8. Size is the number of elements; rank is a structural bound incremented when merging two roots of equal rank.
+9. Nodes on the path from x to the root are linked directly to the root as recursion unwinds.
+10. Path halving points visited nodes to their grandparent during traversal; full path compression links every node on the path straight to the root.
+11. Union by size/rank prevents tall trees; path compression shortens visited paths. Together they yield the O(α(n)) amortized bound.
+12. O(n + m α(n)), comprising initialization of n elements and m operations.
+13. No. It is an amortized bound for a sequence; an individual find can take O(log n) under union by size/rank.
+14. Nothing changes; union returns a non-merged status, does not decrement components, and does not add size again.
+15. If both endpoints of an edge are already in the same component, a connecting path already exists; adding the undirected edge forms a cycle.
+16. Parent links are created to represent groups and can change due to union/path compression; they are not original edges in the graph.
 
 </details>
 
-## Ghi nhớ
+## Key Takeaways
 
-**DSU (Union-Find)** duy trì một phân hoạch thành các tập rời nhau. **make_set** tạo singleton, **find** trả đại diện của tập và **union** hợp nhất hai tập bằng cách nối hai root. Với parent array, root tự làm cha của nó; hai phần tử cùng tập khi có cùng root.
+**DSU (Union-Find)** maintains a partition into disjoint sets. **make_set** creates a singleton, **find** returns the set's representative, and **union** merges two sets by linking two roots. With a parent array, a root serves as its own parent; two elements are in the same set when they share the same root.
 
-Quick-find có find O(1) nhưng union O(n); quick-union có thể tạo cây cao O(n). **Union by size/rank** giữ chiều cao O(log n), còn **path compression/path halving** rút ngắn đường đi trong find. Kết hợp hai kỹ thuật cho tổng chi phí **O(n + m α(n))** với n phần tử và m thao tác. DSU rất phù hợp cho kết nối động chỉ có gộp nhóm, phát hiện chu trình vô hướng và Kruskal; nó không hỗ trợ tách tập hoặc khôi phục đường đi gốc.
+Quick-find has O(1) find but O(n) union; quick-union can create O(n)-tall trees. **Union by size/rank** keeps height O(log n), while **path compression/path halving** shortens paths during find. Combining both techniques yields total cost **O(n + m α(n))** for n elements and m operations. DSU is well suited for merge-only dynamic connectivity, undirected cycle detection, and Kruskal's algorithm; it does not support splitting sets or reconstructing original paths.

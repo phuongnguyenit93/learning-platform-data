@@ -1,13 +1,13 @@
-# Lưu báo cáo Surefire, Failsafe, chất lượng và log chẩn đoán trong Maven IDE/CI
+# Retaining Surefire, Failsafe, Quality Reports, and Diagnostic Logs in Maven IDE/CI
 
-## 1. Mục tiêu: build đỏ vẫn phải còn bằng chứng để sửa lỗi
+## 1. Goal: A Red Build Must Still Preserve Evidence to Fix the Failure
 
-Trong nhóm **IDE và CI**, một Maven pipeline đáng tin cần làm hai việc cùng lúc:
+In the **IDE and CI** group, a reliable Maven pipeline must accomplish two things simultaneously:
 
-1. **Đánh giá đúng kết quả**: nếu unit test, integration test hoặc quality gate không đạt thì CI phải báo thất bại, không đổi trạng thái thành xanh vì một lệnh upload/reporting.
-2. **Giữ lại bằng chứng chẩn đoán**: báo cáo XML/TXT, coverage, static analysis, stack trace và log đủ thông tin cần thiết phải còn xem được **ngay cả khi bước `mvn verify` thất bại**.
+1. **Evaluate results accurately**: if a unit test, integration test, or quality gate fails, CI must report failure rather than turning green because an upload or reporting command succeeded.
+2. **Retain diagnostic evidence**: XML/TXT reports, coverage, static analysis, stack traces, and sufficiently informative logs must remain accessible **even when `mvn verify` fails**.
 
-Báo cáo giúp trả lời “test nào fail, vì sao, ở commit nào?”, còn **exit code của Maven** quyết định có nên tiếp tục merge/deploy không. Hai tín hiệu không thay thế nhau.
+Reports answer "which test failed, why, and on which commit?", while **Maven's exit code** decides whether merging or deploying may proceed. The two signals do not substitute for one another.
 
 ```text
 Source + POM + Java 17
@@ -15,51 +15,51 @@ Source + POM + Java 17
         v
     mvn clean verify
         |
-        +-- Surefire ở test
+        +-- Surefire at test
         |      target/surefire-reports/
         |      TEST-*.xml, *.txt
         |
-        +-- Failsafe ở integration-test
+        +-- Failsafe at integration-test
         |      target/failsafe-reports/
         |      TEST-*.xml, *.txt, failsafe-summary.xml
         |
         +-- Quality plugins
         |      Checkstyle XML, JaCoCo XML/HTML
-        |      PMD/SpotBugs reports nếu đã bật
+        |      PMD/SpotBugs reports if enabled
         |
         +-- Maven console / diagnostics
-        |      CI job log hoặc file ghi có kiểm soát
+        |      CI job log or controlled log file
         |
         +-- Failsafe verify / quality gates
-               SUCCESS hoặc FAILURE
+               SUCCESS or FAILURE
                     |
                     v
-          CI lưu reports (always)
-          Không che Maven exit code
-          Không publish secrets
+          CI saves reports (always)
+          Does not mask Maven exit code
+          Does not publish secrets
 ```
 
-**Không phải cứ thấy `target/surefire-reports` là integration tests đã chạy.** Surefire và Failsafe là hai plugin có mục đích và báo cáo mặc định riêng. Chúng cũng khác JaCoCo (coverage) và Checkstyle/PMD/SpotBugs (static analysis).
+**Seeing `target/surefire-reports` does not mean integration tests ran.** Surefire and Failsafe are two distinct plugins with separate default goals and report paths. They also differ from JaCoCo (coverage) and Checkstyle/PMD/SpotBugs (static analysis).
 
-Bài học tập trung Maven **3.9.x**, Java **17**, Maven Surefire/Failsafe **3.5.2**, JUnit Jupiter **5.11.4**, JaCoCo **0.8.13** và Checkstyle Plugin **3.6.0**. Những versions được ghim để minh họa, không có nghĩa chúng mới nhất ở mọi thời điểm.
+This lesson focuses on Maven **3.9.x**, Java **17**, Maven Surefire/Failsafe **3.5.2**, JUnit Jupiter **5.11.4**, JaCoCo **0.8.13**, and Checkstyle Plugin **3.6.0**. Versions are pinned for illustration, not claimed to be the latest at all times.
 
-## 2. Surefire, Failsafe, coverage và static analysis khác nhau
+## 2. Surefire, Failsafe, Coverage, and Static Analysis Are Distinct
 
-| Thành phần | Công dụng | Goal liên quan | Loại kết quả |
+| Component | Purpose | Related goals | Output type |
 | --- | --- | --- | --- |
-| Maven Surefire Plugin | Chạy **unit tests** | `surefire:test`, thường ở phase `test` | JUnit-style XML/TXT, test failures |
-| Maven Failsafe Plugin | Chạy **integration tests**, rồi kiểm tra chúng | `failsafe:integration-test` và `failsafe:verify` | XML/TXT và summary XML |
-| JaCoCo Maven Plugin | Thu thập test coverage và báo cáo | `jacoco:prepare-agent`, `jacoco:report`, tùy chọn `jacoco:check` | XML/HTML/CSV coverage, exec data |
-| Maven Checkstyle Plugin | Kiểm tra coding style | `checkstyle:checkstyle` report; `checkstyle:check` gate | XML/site report và violations |
-| Maven PMD Plugin | Source/AST checks, code duplication | `pmd:pmd`/`pmd:check`, CPD goals | XML/HTML/text tùy goal |
-| SpotBugs Maven Plugin | Tìm bug patterns trên compiled bytecode | `spotbugs:spotbugs`/`spotbugs:check` | XML/HTML tùy config |
-| Maven Surefire Report Plugin | Render HTML từ test XML | `surefire-report:report-only`, `failsafe-report-only` | HTML human-readable |
+| Maven Surefire Plugin | Runs **unit tests** | `surefire:test`, usually at phase `test` | JUnit-style XML/TXT, test failures |
+| Maven Failsafe Plugin | Runs **integration tests**, then checks them | `failsafe:integration-test` and `failsafe:verify` | XML/TXT and summary XML |
+| JaCoCo Maven Plugin | Collects test coverage and reports | `jacoco:prepare-agent`, `jacoco:report`, optional `jacoco:check` | XML/HTML/CSV coverage, exec data |
+| Maven Checkstyle Plugin | Checks coding style | `checkstyle:checkstyle` report; `checkstyle:check` gate | XML/site report and violations |
+| Maven PMD Plugin | Source/AST checks, code duplication | `pmd:pmd`/`pmd:check`, CPD goals | XML/HTML/text depending on goal |
+| SpotBugs Maven Plugin | Finds bug patterns in compiled bytecode | `spotbugs:spotbugs`/`spotbugs:check` | XML/HTML depending on config |
+| Maven Surefire Report Plugin | Renders HTML from test XML | `surefire-report:report-only`, `failsafe-report-only` | Human-readable HTML |
 
-**Có report ≠ đã bật gate.** Một Checkstyle/PMD report có violations vẫn có thể được tạo thành công. Để chặn build cần goal/check policy đúng. Tương tự JaCoCo `report` chỉ tạo kết quả coverage; muốn chặn coverage thấp cần `jacoco:check` với rules/ngưỡng.
+**Having a report ≠ enabling a gate.** A Checkstyle/PMD report containing violations can still be generated cleanly. To block builds, you need the proper check goal and policy. Likewise, JaCoCo `report` only produces coverage output; blocking low coverage requires `jacoco:check` with rules/thresholds.
 
-### 2.1. Nên chạy Maven tới phase nào?
+### 2.1. Which Phase Should Maven Run Up To?
 
-Rút gọn default lifecycle:
+Abbreviated default lifecycle:
 
 ```text
 validate -> compile -> test -> package
@@ -67,43 +67,43 @@ validate -> compile -> test -> package
          -> install -> deploy
 ```
 
-Có nhiều phase khác giữa các mốc trên. Với các plugin được cấu hình trong bài:
+Additional phases exist between these milestones. With the plugins configured in this lesson:
 
-- `mvn test`: chạy Surefire; **chưa chạy Failsafe integration tests**.
-- `mvn package`: chạy unit tests và đóng JAR; **chưa chạy Failsafe integration tests**.
-- `mvn integration-test`: Failsafe có thể chạy tests, nhưng **chưa thực hiện Failsafe verify** và chưa chạy post-integration-test/verify trọn vẹn theo cách khuyến nghị.
-- **`mvn verify`**: chạy đủ unit tests, integration tests và bước Failsafe kiểm tra summary; đó là lệnh khuyến nghị.
-- `mvn install` hoặc `mvn deploy`: đi qua verify trước khi ghi artifact; phải để required gates thực sự chạy.
+- `mvn test`: runs Surefire; **does not run Failsafe integration tests**.
+- `mvn package`: runs unit tests and builds the JAR; **does not run Failsafe integration tests**.
+- `mvn integration-test`: Failsafe may execute tests, yet **does not run Failsafe `verify`** or the recommended full `post-integration-test`/verify cycle.
+- **`mvn verify`**: runs unit tests, integration tests, and Failsafe's summary verification; this is the recommended command.
+- `mvn install` or `mvn deploy`: passes through `verify` before storing/publishing artifacts; ensure required gates actually execute.
 
-**Không dùng `mvn integration-test` làm cổng CI cuối cùng.** Theo tài liệu Apache Failsafe, plugin cố ý trì hoãn build failure của integration tests tới `failsafe:verify` để bước cleanup `post-integration-test` có cơ hội chạy.
+**Do not use `mvn integration-test` as the final CI gate.** Per Apache Failsafe docs, the plugin intentionally defers failing the build on integration test failures until `failsafe:verify` so `post-integration-test` cleanup can execute.
 
-## 3. Những tệp báo cáo mặc định phải biết
+## 3. Default Report Files You Must Know
 
-Các đường dẫn bên dưới tính từ **thư mục module đang build**, khi plugin chưa tùy chỉnh `reportsDirectory` hoặc `outputDirectory`.
+Paths below are relative to the **module directory being built**, assuming `reportsDirectory` or `outputDirectory` has not been customized.
 
-| Công cụ | Đường dẫn thường gặp | Điều cần lưu |
+| Tool | Typical path | What to watch |
 | --- | --- | --- |
 | Surefire | `target/surefire-reports/TEST-*.xml` | Test suites/cases, failures/errors, timings |
-| Surefire | `target/surefire-reports/*.txt` | Tóm tắt lỗi, stack trace |
+| Surefire | `target/surefire-reports/*.txt` | Failure summaries, stack traces |
 | Failsafe | `target/failsafe-reports/TEST-*.xml` | Integration test results |
-| Failsafe | `target/failsafe-reports/*.txt` | Logs/tóm tắt kết quả integration test |
-| Failsafe | `target/failsafe-reports/failsafe-summary.xml` | Summary mà `failsafe:verify` sử dụng |
-| Checkstyle | `target/checkstyle-result.xml` | Violations, files/lines/rules khi goal/config tạo XML |
-| PMD | `target/pmd.xml` | Violations nếu PMD reporting goal được gọi với XML output |
-| SpotBugs | `target/spotbugsXml.xml` | Bug patterns khi cấu hình XML output |
-| JaCoCo | `target/jacoco.exec` | Binary coverage execution data, **không phải XML** |
+| Failsafe | `target/failsafe-reports/*.txt` | Integration test logs/summaries |
+| Failsafe | `target/failsafe-reports/failsafe-summary.xml` | Summary read by `failsafe:verify` |
+| Checkstyle | `target/checkstyle-result.xml` | Violations, files/lines/rules when goal/config outputs XML |
+| PMD | `target/pmd.xml` | Violations if PMD reporting goal runs with XML output |
+| SpotBugs | `target/spotbugsXml.xml` | Bug patterns when XML output is enabled |
+| JaCoCo | `target/jacoco.exec` | Binary coverage execution data, **not XML** |
 | JaCoCo | `target/site/jacoco/jacoco.xml` | Machine-readable coverage |
 | JaCoCo | `target/site/jacoco/index.html` | Human-readable coverage |
-| Maven Site | `target/site/` | Site/report HTML, có thể chứa nhiều tệp phụ |
-| CI diagnostic log | Chẳng hạn `.ci-diagnostics/maven-verify.log` | Nội dung console được lưu có kiểm soát, không phải default Maven file |
+| Maven Site | `target/site/` | HTML site/reports, may contain many supporting files |
+| CI diagnostic log | e.g., `.ci-diagnostics/maven-verify.log` | Controlled console output capture, not a Maven default |
 
-**Điểm cần nhớ:** những paths của PMD, SpotBugs, Checkstyle và JaCoCo là **đường dẫn thông dụng khi plugin/goal đó thực sự chạy và output config tương ứng**. Không giả định một POM chỉ có Surefire/Failsafe sẽ tự có mọi file báo cáo chất lượng.
+**Key reminder:** the paths for PMD, SpotBugs, Checkstyle, and JaCoCo are **common paths only when the corresponding plugin/goal runs with matching output configuration**. Never assume a POM with only Surefire/Failsafe automatically generates every quality report.
 
-HTML test report cũng **không được Surefire/Failsafe tạo mặc định chỉ nhờ chạy tests**. Surefire/Failsafe chủ yếu sinh XML/TXT; muốn HTML site có thể dùng Surefire Report Plugin hoặc một CI report renderer.
+HTML test reports are also **not generated by Surefire/Failsafe by default just from running tests**. Surefire/Failsafe primarily output XML/TXT; for HTML reports, use the Surefire Report Plugin or a CI report renderer.
 
-### 3.1. Tên tệp báo cáo không phải ngẫu nhiên
+### 3.1. Report Filenames Are Not Arbitrary
 
-Ví dụ class:
+Example classes:
 
 ```java
 package dev.course;
@@ -111,7 +111,7 @@ class CalculatorTest { /* unit tests */ }
 class CalculatorIT { /* integration tests */ }
 ```
 
-Tên report mặc định thường tương ứng:
+Default report names typically follow:
 
 ```text
 target/surefire-reports/TEST-dev.course.CalculatorTest.xml
@@ -122,11 +122,11 @@ target/failsafe-reports/dev.course.CalculatorIT.txt
 target/failsafe-reports/failsafe-summary.xml
 ```
 
-Nếu thay `reportNameSuffix`, suite name hoặc `reportsDirectory`, tên/path có thể thay đổi. Report của một test class **không nhất thiết có mặt** nếu test bị skip, fail trước khi test engine khởi tạo, JVM crash hoặc plugin không thực thi.
+Changing `reportNameSuffix`, suite names, or `reportsDirectory` alters paths and names. A test class's report **will not exist** if tests were skipped, failed before test engine startup, crashed the JVM, or the plugin never executed.
 
-### 3.2. Trong multi-module reactor
+### 3.2. In a Multi-Module Reactor
 
-Với root parent và hai modules:
+With a root parent and two modules:
 
 ```text
 project/
@@ -137,37 +137,37 @@ project/
 └── app/target/failsafe-reports/
 ```
 
-Không mặc định mọi reports nằm dưới một `root/target` duy nhất. CI phải lưu các đường dẫn tương ứng với **từng module** hoặc sử dụng glob rõ ràng như `**/target/surefire-reports/`.
+Do not assume all reports land under a single `root/target`. CI must collect paths from **each module** or use explicit globs like `**/target/surefire-reports/`.
 
-Khi gom reports của nhiều modules, giữ đủ **tên module tương ứng**, tránh vô tình ghi đè hai file có cùng tên class ở hai modules khác nhau.
+When aggregating reports across modules, preserve **module names/directories** to prevent two files sharing a class name from overwriting each other.
 
-## 4. Thế nào là báo cáo đầy đủ và có thể điều tra?
+## 4. What Makes a Report Complete and Investigable?
 
-Một report có ích khi người đọc trả lời được:
+A report is useful when a reader can answer:
 
-- Maven build thuộc **commit/tag, branch, build ID** nào?
-- Maven/JDK/plugins versions nào thực sự chạy?
-- Module và test class nào được thực thi?
-- Tổng tests, failures, errors, skipped bao nhiêu?
-- Lỗi là assertion failure, exception, timeout, JVM crash hay plugin/config/repository error?
-- Integration test đã chạy tới **`failsafe:verify`** chưa?
-- Có đủ Surefire/Failsafe XML và text files để xem không?
-- Quality reports có xuất hiện vì plugin đã chạy không, hay không tạo vì build dừng sớm?
-- File report thuộc **cùng lần CI run** hay là leftover từ build trước?
-- Có secrets/PII/private URLs trong stdout, reports hoặc logs không?
+- Which **commit/tag, branch, and build ID** produced the Maven build?
+- Which exact Maven, JDK, and plugin versions ran?
+- Which modules and test classes executed?
+- What were the total tests, failures, errors, and skipped counts?
+- Was the error an assertion failure, exception, timeout, JVM crash, or plugin/config/repository failure?
+- Did integration tests reach **`failsafe:verify`**?
+- Are both Surefire/Failsafe XML and text files available to inspect?
+- Did quality reports appear because plugins ran, or are they absent because the build halted earlier?
+- Do the report files belong to the **current CI run**, or are they leftovers from a prior build?
+- Are there any secrets, PII, or private URLs inside stdout, reports, or logs?
 
-Khi build đỏ do một test, **bằng chứng tồn tại không đồng nghĩa chính sách PASS**. CI cần giữ cả status **FAIL** lẫn reports để sửa lỗi; không “đổi xanh” vì đã upload được một archive.
+When a build goes red due to a test, **having evidence does not turn policy into PASS**. CI must keep the **FAIL** status alongside the reports for debugging—never "turn green" just because an archive uploaded.
 
-## 5. Bài thực hành: Java 17, Surefire, Failsafe, JaCoCo và Checkstyle
+## 5. Practice Lab: Java 17, Surefire, Failsafe, JaCoCo, and Checkstyle
 
-Ví dụ bên dưới là **một dự án Maven độc lập**, có 2 unit tests và 2 integration tests. Chúng ta thiết kế hai cờ thử nghiệm an toàn để chủ động làm hỏng một unit test hoặc một integration test mà không sửa source:
+The example below is a **standalone Maven project** with 2 unit tests and 2 integration tests. We include two safe test flags to intentionally break either a unit test or an integration test without editing source files:
 
-- `-Dlab.failUT=true`: một unit test cố ý FAIL, Surefire dừng build ở phase `test`.
-- `-Dlab.failIT=true`: unit tests PASS, integration test ghi lỗi; Failsafe `verify` trả BUILD FAILURE, vẫn giữ XML/TXT/summary.
+- `-Dlab.failUT=true`: one unit test intentionally FAILS, causing Surefire to halt the build at `test`.
+- `-Dlab.failIT=true`: unit tests PASS, the integration test records a failure; Failsafe `verify` returns `BUILD FAILURE` while retaining XML/TXT/summary files.
 
-Mặc định cả hai cờ `false`. Không sử dụng network, database thật, private tokens hoặc external services cho ví dụ này.
+Both flags default to `false`. No network calls, real databases, private tokens, or external services are used.
 
-### 5.1. Cây thư mục
+### 5.1. Directory Tree
 
 ```text
 maven-ci-reports-lab/
@@ -185,11 +185,11 @@ maven-ci-reports-lab/
             └── CalculatorIT.java
 ```
 
-Điều kiện: Java 17+, Maven 3.9.x tương thích, quyền tải plugins/JUnit nếu cache chưa có. Mọi file dùng UTF-8.
+Prerequisites: Java 17+, compatible Maven 3.9.x, and access to download plugins/JUnit if not yet cached. All files use UTF-8.
 
-### 5.2. pom.xml hoàn chỉnh
+### 5.2. Complete `pom.xml`
 
-Tạo `maven-ci-reports-lab/pom.xml`:
+Create `maven-ci-reports-lab/pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -315,23 +315,23 @@ Tạo `maven-ci-reports-lab/pom.xml`:
 </project>
 ```
 
-**Giải thích các lựa chọn kỹ thuật quan trọng:**
+**Explanation of key technical choices:**
 
-1. Surefire mặc định được bound vào `test` cho `packaging=jar`. Test class `*Test.java` được nhận diện theo convention.
-2. Failsafe cần **cả hai goals** `integration-test` và `verify`. Failsafe nhận class `*IT.java` theo convention.
-3. `lab.failUT` và `lab.failIT` là **cờ giả lập không nhạy cảm**, không phải secrets. POM truyền chúng vào forked JVM để unit tests có thể đọc chính xác.
-4. `failIfNoTests=true` giúp phát hiện cấu hình sai khiến không có test nào chạy, thay vì báo xanh giả.
-5. JaCoCo `prepare-agent` chạy sớm để thu thập coverage; `report` chạy ở `verify` sau tests.
-6. Checkstyle có ruleset tối giản để minh họa quality report/gate mà không ép các convention phức tạp lên mã lab.
-7. Trong POM, JaCoCo và Checkstyle đứng **trước** Failsafe. Khi các goals đều bind `verify` và integration test FAIL, chúng có thể tạo báo cáo trước khi `failsafe:verify` báo thất bại. Thứ tự thực tế vẫn phải xác nhận trong Maven log/effective build plan của version đang dùng.
-8. Mỗi plugin ghi báo cáo dưới `target/` theo default của nó; không cấu hình đường dẫn lạ để CI dễ thu thập.
-9. Version được ghim để tránh bản plugin mới thay đổi output/report semantics ngoài ý muốn.
+1. Surefire binds by default to `test` for `packaging=jar`. Test classes matching `*Test.java` are discovered by convention.
+2. Failsafe needs **both goals** `integration-test` and `verify`. Failsafe discovers `*IT.java` classes by convention.
+3. `lab.failUT` and `lab.failIT` are **non-sensitive simulation flags**, not secrets. The POM passes them into forked JVMs so tests can read them accurately.
+4. `failIfNoTests=true` catches misconfigurations where zero tests run instead of falsely reporting green.
+5. JaCoCo `prepare-agent` runs early to collect coverage; `report` runs in `verify` after tests.
+6. Checkstyle uses a minimal ruleset to demonstrate quality reporting/gating without imposing complex conventions on lab code.
+7. In the POM, JaCoCo and Checkstyle appear **before** Failsafe. When goals share the `verify` phase and an integration test FAILS, they can generate reports before `failsafe:verify` fails the build. Always confirm exact execution ordering in the Maven log/effective build plan for your Maven version.
+8. Each plugin writes reports under `target/` at its default path rather than exotic locations, making CI collection straightforward.
+9. Versions are pinned so newer plugin releases do not unexpectedly alter output/report semantics.
 
-**Giới hạn:** POM lab mới chỉ bật JaCoCo + Checkstyle, không tự tạo PMD/SpotBugs reports. Mục riêng bên dưới giải thích cách lưu các reports đó khi dự án thật đã cài plugin tương ứng.
+**Limitation:** the lab POM enables only JaCoCo + Checkstyle and does not generate PMD/SpotBugs reports automatically. A dedicated section below explains retaining those reports when real projects configure those plugins.
 
-### 5.3. checkstyle.xml tối giản
+### 5.3. Minimal `checkstyle.xml`
 
-Tạo `maven-ci-reports-lab/checkstyle.xml`:
+Create `maven-ci-reports-lab/checkstyle.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -343,11 +343,11 @@ Tạo `maven-ci-reports-lab/checkstyle.xml`:
 </module>
 ```
 
-Rule `FileTabCharacter` phát hiện tab trong Java source; các file Java của lab dùng spaces, nên Checkstyle `check` dự kiến PASS. Đây là **ruleset minh họa**, không phải quality policy đầy đủ cho một codebase sản xuất.
+The `FileTabCharacter` rule detects tabs in Java sources; the lab's Java files use spaces, so `checkstyle:check` is expected to PASS. This is an **illustrative ruleset**, not a complete production quality policy.
 
-### 5.4. Calculator.java
+### 5.4. `Calculator.java`
 
-Tạo `src/main/java/dev/course/Calculator.java`:
+Create `src/main/java/dev/course/Calculator.java`:
 
 ```java
 package dev.course;
@@ -366,9 +366,9 @@ public final class Calculator {
 }
 ```
 
-### 5.5. App.java
+### 5.5. `App.java`
 
-Tạo `src/main/java/dev/course/App.java`:
+Create `src/main/java/dev/course/App.java`:
 
 ```java
 package dev.course;
@@ -387,15 +387,15 @@ public final class App {
 }
 ```
 
-**Dòng stdout chính xác** của chương trình:
+**Exact stdout line** of the program:
 
 ```text
 APP: Giá trị: 7
 ```
 
-### 5.6. CalculatorTest.java — unit tests
+### 5.6. `CalculatorTest.java` — Unit Tests
 
-Tạo `src/test/java/dev/course/CalculatorTest.java`:
+Create `src/test/java/dev/course/CalculatorTest.java`:
 
 ```java
 package dev.course;
@@ -419,11 +419,11 @@ class CalculatorTest {
 }
 ```
 
-Surefire sẽ chạy hai tests; mặc định `lab.failUT=false` nên cả hai PASS.
+Surefire runs two tests; by default `lab.failUT=false`, so both PASS.
 
-### 5.7. CalculatorIT.java — integration tests
+### 5.7. `CalculatorIT.java` — Integration Tests
 
-Tạo `src/test/java/dev/course/CalculatorIT.java`:
+Create `src/test/java/dev/course/CalculatorIT.java`:
 
 ```java
 package dev.course;
@@ -448,11 +448,11 @@ class CalculatorIT {
 }
 ```
 
-Failsafe nhận diện tên class kết thúc `IT`. Trong ví dụ, test tích hợp nhiều class nội bộ, **không truy cập mạng hay database**; một dự án thật có thể cần Docker/database lifecycle ở pre/post-integration-test, nhưng những phụ thuộc đó không cần thiết để học cách lưu báo cáo.
+Failsafe detects classes ending in `IT`. Here the test integrates internal classes **without accessing a network or database**; a real project might manage Docker/database lifecycles in `pre/post-integration-test`, which aren't required to learn report retention.
 
-### 5.8. .gitignore
+### 5.8. `.gitignore`
 
-Tạo `.gitignore`:
+Create `.gitignore`:
 
 ```gitignore
 target/
@@ -460,11 +460,11 @@ target/
 *.log
 ```
 
-Reports có thể được giữ trong **CI artifact storage với retention**, nhưng không nên commit `target/` vào Git. `*.log` là gợi ý cho lab; dự án thật cần rà lại patterns để không bỏ sót tệp log fixtures được quản lý trong source.
+Reports can be stored in **CI artifact storage with retention**, while `target/` must never be committed to Git. `*.log` is a lab suggestion; real projects should review patterns to avoid ignoring tracked log fixtures.
 
-## 6. Chạy happy path và xác nhận từng loại báo cáo
+## 6. Running the Happy Path and Verifying Each Report Type
 
-Trong thư mục `maven-ci-reports-lab`:
+Inside `maven-ci-reports-lab`:
 
 ```bash
 mvn -version
@@ -472,7 +472,7 @@ mvn -B -ntp clean verify
 java -cp target/classes dev.course.App
 ```
 
-Nếu Maven/JDK/dependencies hợp lệ, các dấu hiệu cần thấy:
+When Maven/JDK/dependencies are valid, signs to verify include:
 
 ```text
 maven-surefire-plugin:3.5.2:test
@@ -485,15 +485,15 @@ maven-failsafe-plugin:3.5.2:verify
 BUILD SUCCESS
 ```
 
-**Đây là các dòng đại diện để đối chiếu**, không phải log chính xác toàn bộ (prefix, execution IDs, thứ tự các đoạn log có thể thay đổi). Test count của lab là **2 unit + 2 integration = 4**.
+**These are representative lines for comparison**, not an exact full log (prefixes, execution IDs, and log ordering vary). The lab's test count is **2 unit + 2 integration = 4**.
 
-Ứng dụng in chính xác:
+The application prints exactly:
 
 ```text
 APP: Giá trị: 7
 ```
 
-Trong `target/`, khi các goals đã chạy, cần có:
+Inside `target/`, once the goals complete, you should see:
 
 ```text
 target/
@@ -513,16 +513,16 @@ target/
 └── maven-ci-reports-lab-1.0.0-SNAPSHOT.jar
 ```
 
-Danh sách trên **rút gọn**, vì plugin còn tạo nhiều files khác. Các paths này phụ thuộc cấu hình/plugin versions; xác nhận bằng lệnh liệt kê filesystem thực.
+This listing is **abbreviated**, as plugins produce additional files. Exact paths depend on plugin configs/versions; verify with actual filesystem listings.
 
-Trên Bash/zsh:
+On Bash/zsh:
 
 ```bash
 find target/surefire-reports target/failsafe-reports -type f
 find target/site/jacoco -type f
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 Get-ChildItem target\surefire-reports -File
@@ -530,25 +530,25 @@ Get-ChildItem target\failsafe-reports -File
 Get-ChildItem target\site\jacoco -Recurse -File
 ```
 
-Không dùng `java -jar target/maven-ci-reports-lab-1.0.0-SNAPSHOT.jar` nếu chưa cấu hình manifest `Main-Class`. POM lab tạo ordinary JAR; chạy `java -cp target/classes dev.course.App` như hướng dẫn.
+Do not run `java -jar target/maven-ci-reports-lab-1.0.0-SNAPSHOT.jar` unless a `Main-Class` manifest entry is configured. The lab POM produces a plain JAR; run `java -cp target/classes dev.course.App` as shown.
 
-## 7. Điều gì xảy ra khi unit test thất bại?
+## 7. What Happens When a Unit Test Fails?
 
-Chạy **chỉ trong project lab**:
+Run **only in the lab project**:
 
 ```bash
 mvn -B -ntp -Dlab.failUT=true clean verify
 ```
 
-Cờ này cố tình làm test `exposesIntentionalUnitFailureOnlyWhenRequested` FAIL. Dự kiến:
+This flag intentionally makes `exposesIntentionalUnitFailureOnlyWhenRequested` FAIL. Expected behavior:
 
-1. Java source/test compile thành công.
-2. Surefire chạy 2 unit tests, một PASS và một FAIL.
-3. XML/TXT dưới `target/surefire-reports/` được tạo.
-4. Maven **BUILD FAILURE** ở test phase (Surefire), chưa đến integration-test/verify.
-5. Do đó **Failsafe/JaCoCo report ở verify có thể chưa có** trong lần chạy này.
+1. Java main and test sources compile cleanly.
+2. Surefire runs 2 unit tests: one PASSES, one FAILS.
+3. XML/TXT files under `target/surefire-reports/` are generated.
+4. Maven returns **`BUILD FAILURE`** at `test` (Surefire) before reaching `integration-test`/`verify`.
+5. Consequently, **Failsafe/JaCoCo reports at `verify` do not exist** for this run.
 
-Dấu hiệu rút gọn:
+Abbreviated signs:
 
 ```text
 Tests run: 2, Failures: 1, Errors: 0, Skipped: 0
@@ -556,39 +556,39 @@ maven-surefire-plugin:3.5.2:test
 BUILD FAILURE
 ```
 
-**Không báo “integration tests PASS” khi Failsafe chưa chạy.** Đó là trạng thái NOT RUN, không phải zero errors. Cũng không dùng một file Failsafe XML từ lần build cũ làm bằng chứng; `clean` đã xóa `target/` trước chạy lại.
+**Never report "integration tests PASSED" when Failsafe didn't run.** That state is `NOT RUN`, not zero errors. Nor should you cite a leftover Failsafe XML from an earlier build; `clean` wiped `target/` before running.
 
-Xem:
+Inspect:
 
 ```bash
 cat target/surefire-reports/dev.course.CalculatorTest.txt
 ```
 
-Hoặc trên PowerShell:
+Or in PowerShell:
 
 ```powershell
 Get-Content target\surefire-reports\dev.course.CalculatorTest.txt
 ```
 
-Đọc trong môi trường riêng nếu report có dữ liệu nội bộ. Không copy nguyên report từ production khi chưa rà secrets.
+Inspect in a private environment if reports contain internal data. Never copy raw production reports without reviewing for secrets.
 
-## 8. Điều gì xảy ra khi integration test thất bại?
+## 8. What Happens When an Integration Test Fails?
 
-Chạy:
+Run:
 
 ```bash
 mvn -B -ntp -Dlab.failIT=true clean verify
 ```
 
-Kỳ vọng:
+Expected behavior:
 
-1. Surefire chạy 2 unit tests và PASS.
-2. Maven đóng JAR tại package.
-3. Failsafe `integration-test` chạy 2 integration tests, trong đó một FAIL; plugin tạo `TEST-*.xml`/`*.txt` và `failsafe-summary.xml`.
-4. Maven tiến tiếp qua các phases tới verify; theo cấu hình và thứ tự plugins, JaCoCo report và Checkstyle check có cơ hội chạy tại verify.
-5. Failsafe `verify` đọc summary và trả **BUILD FAILURE** vì integration test lỗi.
+1. Surefire runs 2 unit tests and PASSES.
+2. Maven packages the JAR during `package`.
+3. Failsafe `integration-test` runs 2 integration tests, one FAILS; the plugin writes `TEST-*.xml`/`*.txt` and `failsafe-summary.xml`.
+4. Maven proceeds through subsequent phases to `verify`; depending on configuration and plugin order, JaCoCo `report` and Checkstyle `check` have a chance to run at `verify`.
+5. Failsafe `verify` reads the summary and returns **`BUILD FAILURE`** due to the IT failure.
 
-Dấu hiệu rút gọn:
+Abbreviated signs:
 
 ```text
 Surefire: Tests run: 2, Failures: 0
@@ -597,7 +597,7 @@ maven-failsafe-plugin:3.5.2:verify
 BUILD FAILURE
 ```
 
-Cần đặc biệt đọc:
+Pay close attention to:
 
 ```text
 target/failsafe-reports/TEST-dev.course.CalculatorIT.xml
@@ -605,31 +605,31 @@ target/failsafe-reports/dev.course.CalculatorIT.txt
 target/failsafe-reports/failsafe-summary.xml
 ```
 
-**Khác với Surefire:** Failsafe được thiết kế để không fail build ngay ở `integration-test`, nhằm cho `post-integration-test`/cleanup được chạy khi cần. Lỗi được đánh giá tại `failsafe:verify`. Nếu CI gọi `mvn integration-test` và dừng ở đó, pipeline có thể xanh giả dù integration test đã FAIL.
+**Unlike Surefire:** Failsafe is designed not to fail the build immediately during `integration-test` so `post-integration-test`/cleanup can run. The failure is evaluated at `failsafe:verify`. If CI runs `mvn integration-test` and stops there, the pipeline can go falsely green despite a FAILING integration test.
 
-### 8.1. Không tắt lỗi bằng maven.test.failure.ignore
+### 8.1. Do Not Suppress Failures with `maven.test.failure.ignore`
 
-Tham số như `-Dmaven.test.failure.ignore=true` có thể làm build không fail theo test result, nhưng **không sửa test**. Một CI bắt buộc tests PASS không nên bật flag này chỉ để tạo đầy đủ reports.
+Flags like `-Dmaven.test.failure.ignore=true` keep the build from failing on test failures, yet **do not fix tests**. A CI gate requiring tests to PASS must never enable this flag just to force later reports to generate.
 
-Nếu muốn thu báo cáo khi build thất bại, sử dụng **CI conditional upload**, không làm Maven bỏ qua lỗi. Phân biệt:
-- `-DskipTests`: bỏ qua chạy tests, có thể không tạo reports mới.
-- `-Dmaven.test.skip=true`: có thể bỏ qua cả compile/testCompile theo plugin behavior.
-- `-DskipITs=true`: skip Failsafe integration tests.
-- `maven.test.failure.ignore`: không phải giải pháp lưu evidence; là thay đổi ngữ nghĩa build outcome.
+To retain reports on build failure, use **CI conditional upload**, not Maven failure-ignoring flags. Distinguish:
+- `-DskipTests`: skips running tests; may leave reports uncreated.
+- `-Dmaven.test.skip=true`: may skip both test compilation and execution depending on plugin behavior.
+- `-DskipITs=true`: skips Failsafe integration tests.
+- `maven.test.failure.ignore`: not a retention mechanism; alters the build outcome's meaning.
 
-### 8.2. Khôi phục happy path
+### 8.2. Restoring the Happy Path
 
-Sau khi thử negative test, chạy lại:
+After running negative tests, re-run:
 
 ```bash
 mvn -B -ntp clean verify
 ```
 
-POM property mặc định `lab.failUT=false` và `lab.failIT=false` nên 4 tests lại PASS. Không cần sửa source hoặc commit changes.
+The default POM properties `lab.failUT=false` and `lab.failIT=false` let all 4 tests PASS again. No source edits or commits are needed.
 
-## 9. XML report chứa thông tin gì?
+## 9. What Information Does an XML Report Contain?
 
-JUnit-style XML có cấu trúc khái niệm như sau (ví dụ **minh họa**, không phải output nguyên văn Surefire):
+JUnit-style XML follows this conceptual structure (**illustrative**, not verbatim Surefire output):
 
 ```xml
 <testsuite name="dev.course.CalculatorTest"
@@ -637,46 +637,46 @@ JUnit-style XML có cấu trúc khái niệm như sau (ví dụ **minh họa**, 
     <testcase classname="dev.course.CalculatorTest"
               name="exposesIntentionalUnitFailureOnlyWhenRequested">
         <failure message="Unit-test failure requested for CI lab">
-            ... stack trace được tool ghi ...
+            ... stack trace recorded by tool ...
         </failure>
     </testcase>
 </testsuite>
 ```
 
-Trong XML thực tế còn có attributes, durations, properties, system-out/system-err và các fields khác tùy phiên bản/plugin. **Không coi XML minh họa là schema đầy đủ**.
+Real XML files also include attributes, durations, properties, `system-out`/`system-err`, and other fields depending on plugin/provider version. **Do not treat this illustrative XML as a full schema.**
 
-Thông tin quan trọng khi làm CI parser:
+Key fields for CI parsers:
 
-- `tests`: số tests đã được đếm.
+- `tests`: total tests counted.
 - `failures`: assertion failures.
-- `errors`: errors/exceptions hoặc sự cố test tùy provider.
-- `skipped`: tests không chạy.
-- `testcase`: tên test method/class và duration.
-- `failure`/`error`: message/stack trace để chẩn đoán.
-- `system-out`/`system-err`: output capture, có thể nhạy cảm.
+- `errors`: unhandled exceptions or test harness errors per provider.
+- `skipped`: tests not executed.
+- `testcase`: test method/class name and duration.
+- `failure`/`error`: message and stack trace for diagnosis.
+- `system-out`/`system-err`: captured output, potentially sensitive.
 
-**Đừng chỉ đếm số file XML.** Một suite có thể chứa nhiều testcases; một class có thể chạy parameterized tests. Parsers nên đọc cấu trúc test suite/test case, không suy luận 1 XML = 1 test.
+**Do not merely count XML files.** One suite can hold multiple test cases, and a single class can run parameterized tests. Parsers must read testsuite/testcase structures rather than assuming 1 XML = 1 test.
 
-### 9.1. Failsafe summary có vai trò riêng
+### 9.1. `failsafe-summary.xml` Has Its Own Role
 
-`failsafe-summary.xml` là trạng thái tổng hợp mà plugin `failsafe:verify` sử dụng. Nó không thay thế các file `TEST-*.xml` chi tiết, và cũng không phải format JUnit XML chuẩn cho mọi CI test-report adapter.
+`failsafe-summary.xml` stores the aggregated status read by `failsafe:verify`. It neither replaces detailed `TEST-*.xml` files nor follows the standard JUnit XML schema expected by most CI test-report adapters.
 
-Muốn hiển thị testcases trên CI, ưu tiên nạp `TEST-*.xml`; giữ summary để chẩn đoán và xác nhận cơ chế Failsafe.
+To display test cases in CI, feed `TEST-*.xml`; keep `failsafe-summary.xml` for diagnostics and verifying Failsafe execution.
 
-## 10. Lưu log Maven mà vẫn giữ exit code thất bại
+## 10. Saving Maven Logs While Preserving Failure Exit Codes
 
-Một lỗi rất phổ biến trên Bash/CI:
+A very common Bash/CI bug:
 
 ```bash
-# Chưa đủ an toàn: pipeline shell có thể trả exit code của tee
+# Unsafe: shell pipeline may return tee's exit code
 mvn clean verify 2>&1 | tee maven.log
 ```
 
-Nếu không có xử lý pipeline status phù hợp, `tee` chạy thành công có thể khiến shell/CI báo success mặc dù Maven trả non-zero.
+Without proper pipeline status handling, `tee` succeeding can make the shell/CI report success even when Maven exited non-zero.
 
-### 10.1. Bash/zsh trên Linux/macOS
+### 10.1. Bash/zsh on Linux/macOS
 
-Trong project lab, lưu log **ngoài `target/`** vì `mvn clean` xóa thư mục target:
+In the lab project, save logs **outside `target/`** because `mvn clean` wipes `target/`:
 
 ```bash
 mkdir -p .ci-diagnostics
@@ -684,21 +684,21 @@ set -o pipefail
 mvn -B -ntp clean verify 2>&1 | tee .ci-diagnostics/maven-verify.log
 ```
 
-`set -o pipefail` khiến pipeline trả trạng thái thất bại nếu Maven thất bại, thay vì chỉ trả status của `tee`. Trên một script CI nghiêm ngặt có thể thêm `set -e`; cần kiểm tra cách shell điều khiển execution để bước upload reports vẫn chạy thông qua CI condition độc lập.
+`set -o pipefail` makes the pipeline return Maven's failing status rather than `tee`'s zero status. Strict CI scripts may add `set -e`; verify how the shell handles control flow so the report-upload step still runs via an independent CI condition.
 
-**Không ghi log vào `target/maven.log` trước khi gọi `mvn clean`**: Maven Clean Plugin có thể xóa chính file/thư mục khi pipeline đang chạy, gây mất hoặc không lưu được log.
+**Never write logs to `target/maven.log` before calling `mvn clean`**: the Maven Clean Plugin can delete that directory/file mid-run, losing the log.
 
-Khi chỉ cần lưu log để debug local:
+To save logs locally without terminal output:
 
 ```bash
 mvn -B -ntp clean verify > .ci-diagnostics/maven-verify.log 2>&1
 ```
 
-Lệnh này chỉ chuyển output sang file, không in ra terminal. Phải tạo `.ci-diagnostics` trước. Với CI, lệnh `tee` có pipefail dễ theo dõi hơn vì vừa nhìn thấy console vừa giữ file.
+This redirects output strictly to the file. Create `.ci-diagnostics` beforehand. In CI, `tee` with `pipefail` is easier to follow since you get both live console output and the retained file.
 
 ### 10.2. Windows PowerShell
 
-Trong PowerShell, một cách trực tiếp là:
+In PowerShell, a direct approach is:
 
 ```powershell
 New-Item -ItemType Directory -Force .ci-diagnostics |
@@ -713,15 +713,15 @@ if ($mavenExitCode -ne 0) {
 }
 ```
 
-Ví dụ này dùng PowerShell redirection để giữ output và **bảo toàn Maven exit code**. Hành vi của native process streams và redirection có thể khác giữa Windows PowerShell 5.1 và PowerShell 7; kiểm tra trong môi trường CI cụ thể.
+This uses PowerShell redirection to capture output while **preserving Maven's exit code**. Native process stream and redirection behavior can vary between Windows PowerShell 5.1 and PowerShell 7; verify in your target CI environment.
 
-**Lưu ý bảo mật:** file log vừa tạo có thể chứa internal URLs, system properties, stack traces hoặc thông tin nhạy cảm. Đừng tự động upload file raw này ra kho công khai, nhất là khi Maven được chạy với credentials.
+**Security note:** generated logs can contain internal URLs, system properties, stack traces, or sensitive details. Never automatically publish raw logs to public artifacts, especially when Maven ran with credentials.
 
-## 11. CI: upload báo cáo ngay cả khi Maven FAIL
+## 11. CI: Uploading Reports Even When Maven FAILS
 
-Ví dụ **GitHub Actions** dùng project lab không có secrets hoặc private repositories. Artifact action được ghim major version để dễ đọc; trên production nên pin commit SHA của action theo chính sách supply-chain.
+**GitHub Actions** example using the secret-free, private-repo-free lab project. Artifact action majors are pinned for readability; in production, pin actions to commit SHAs per supply-chain policy.
 
-Tạo `.github/workflows/maven-reports.yml`:
+Create `.github/workflows/maven-reports.yml`:
 
 ```yaml
 name: Maven test and quality reports
@@ -767,7 +767,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-      # Chỉ dùng raw log artifact trong lab KHÔNG có secret.
+      # Only use raw log artifact in a lab WITHOUT secrets.
       - name: Upload lab-only diagnostic log
         if: ${{ always() }}
         uses: actions/upload-artifact@v7
@@ -778,55 +778,55 @@ jobs:
           retention-days: 3
 ```
 
-**Bốn chi tiết trọng tâm:**
+**Four key details:**
 
-1. **`if: ${{ always() }}`**: bước upload được xét chạy kể cả khi Maven step thất bại; nếu workflow chưa đến bước tạo reports, `if-no-files-found: warn` chỉ cảnh báo thiếu file.
-2. **`set -o pipefail`**: Maven failure vẫn làm job FAIL, dù `tee` và các upload steps chạy thành công.
-3. **`path` chỉ định thư mục/file report cần thiết**, không upload toàn bộ `target/` (có thể có binaries, dumps, secrets) hoặc toàn workspace.
-4. **`retention-days`** giới hạn thời gian giữ artifact; giá trị thực phải nằm trong policy và mức tối đa mà GitHub organization/repository cho phép.
+1. **`if: ${{ always() }}`**: the upload step is evaluated even when the Maven step fails; if the workflow failed before generating reports, `if-no-files-found: warn` warns gracefully.
+2. **`set -o pipefail`**: Maven failure still fails the job, even though `tee` and upload steps succeed.
+3. **`path` lists only needed report directories/files**, never uploading all of `target/` (which may contain binaries, dumps, or secrets) or the whole workspace.
+4. **`retention-days`** bounds how long artifacts are kept; actual values must comply with GitHub organization/repository limits and policies.
 
-Đây là **template học tập**, không có release secrets. Trong **production**, **xóa bước `Upload lab-only diagnostic log`** hoặc thay bằng một quy trình rà soát/redaction có chính sách và phân quyền trước khi archive. Đừng cho raw `-X` logs hoặc private credentials vào artifacts.
+This is a **learning template** with no release secrets. In **production**, **remove the `Upload lab-only diagnostic log` step** or replace it with a policy-approved redaction and access-controlled archival flow. Never upload raw `-X` logs or private credentials into artifacts.
 
-### 11.1. Vì sao if-no-files-found không nên làm mất nguyên nhân lỗi?
+### 11.1. Why Shouldn't `if-no-files-found` Mask the Root Failure?
 
-Khi compiler fail trước Surefire, có thể **không có bất kỳ XML test nào**. `if-no-files-found: warn` cho biết thiếu report; lỗi Maven gốc vẫn nằm ở CI build step, với exit code nonzero.
+When compilation fails before Surefire, **zero test XMLs may exist**. `if-no-files-found: warn` signals the missing reports, while the original Maven error stays visible in the CI build step with a non-zero exit code.
 
-Nếu policy của tổ chức bắt buộc có report sau khi test goal đã chạy, nên kiểm tra sự hiện diện **đúng giai đoạn** bằng một bước kiểm định riêng. Không tự buộc mọi build phải có Failsafe reports khi lỗi đã xảy ra ở `compile` trước đó.
+If organizational policy requires reports once test goals run, enforce presence **at the right stage** via a separate verification step. Never require Failsafe reports on every run when a build already aborted at `compile`.
 
-### 11.2. Không làm Maven “xanh giả” chỉ để lưu artifact
+### 11.2. Never Make Maven "Falsely Green" Just to Save Artifacts
 
-Đoạn sai:
+Wrong snippet:
 
 ```bash
-# PHẢN VÍ DỤ: che thất bại test/quality
+# ANTI-PATTERN: masking test/quality failures
 mvn clean verify || true
 ```
 
-Đoạn khác cũng có thể sai:
+Also potentially wrong:
 
 ```bash
-# PHẢN VÍ DỤ nếu không bật pipefail trên Bash
+# ANTI-PATTERN without pipefail in Bash
 mvn clean verify | tee maven.log
 ```
 
-Vì các đoạn này có thể khiến CI không thấy Maven failure.
+Both can hide Maven failures from CI.
 
-**Mục tiêu:** build step vẫn FAILED, bước thu thập evidence vẫn chạy. Đây là hai trạng thái hoàn toàn tương thích.
+**Goal:** the build step stays FAILED while the evidence-collection step still executes. Those two states are completely compatible.
 
-### 11.3. Upload artifact không bằng hiển thị JUnit ngay trên CI
+### 11.3. Uploading an Artifact Is Not Rendering JUnit Results in CI
 
-`actions/upload-artifact` lưu các file thành artifact archive để người có quyền tải về. Nó **không tự phân tích JUnit XML thành danh sách testcases/annotations trong giao diện Checks**.
+`actions/upload-artifact` saves files into a downloadable archive for authorized users. It **does not automatically parse JUnit XML into test-case annotations in the Checks UI**.
 
-Nếu muốn dashboard test results, cần một CI-native test publisher hoặc JUnit XML adapter/action thích hợp. Khi thêm adapter:
+For a test-result dashboard, use a CI-native test publisher or an appropriate JUnit XML adapter/action. When adding an adapter:
 
-- Chỉ feed `TEST-*.xml` tương thích, không đưa `failsafe-summary.xml` như thể JUnit testcase report.
-- Giữ nguyên build/test exit status.
-- Phân quyền truy cập reports.
-- Trong multi-module, giữ các file paths phân biệt module để tránh collision.
+- Feed only compatible `TEST-*.xml` files—never pass `failsafe-summary.xml` as a JUnit testcase report.
+- Preserve the build/test exit status.
+- Control access to published reports.
+- In multi-module builds, preserve module-differentiated paths to avoid collisions.
 
-## 12. Multi-module CI: chọn glob và không ghi đè file
+## 12. Multi-Module CI: Choosing Globs Without Overwriting Files
 
-Ví dụ Maven reactor:
+Maven reactor example:
 
 ```text
 parent/
@@ -839,7 +839,7 @@ parent/
     └── target/failsafe-reports/
 ```
 
-Ở root CI job, có thể dùng:
+In the root CI job, you can use:
 
 ```yaml
 - name: Upload reports from all modules
@@ -856,59 +856,59 @@ parent/
     retention-days: 7
 ```
 
-**Cẩn thận:** glob, relative paths và cách action xây cấu trúc thư mục archive phụ thuộc version action; hãy kiểm tra artifact thực. Nếu aggregator/CI framework làm phẳng filenames, hai modules đều có `TEST-dev.course.CommonTest.xml` có thể va chạm. Cần giữ per-module directories hoặc đặt artifact name riêng cho từng module.
+**Caution:** globs, relative paths, and archive folder structures depend on the action version; verify the produced archive. If an aggregator/CI framework flattens filenames, two modules both having `TEST-dev.course.CommonTest.xml` can collide. Preserve per-module directories or assign distinct artifact names per module.
 
-Với `mvn -pl :app -am verify`, chỉ các modules được chọn tham gia reactor. Report của module ngoài selection không có. Nếu chính sách yêu cầu toàn bộ project, chạy full reactor hoặc các jobs có coverage rõ.
+With `mvn -pl :app -am verify`, only selected modules join the reactor. Reports for unselected modules will not exist. If policy requires the whole project, run the full reactor or jobs covering the full scope.
 
-### 12.1. Phân biệt test failures và skipped modules
+### 12.1. Distinguishing Test Failures from Skipped Modules
 
-Một reactor có thể dừng ở module A do test failure khiến module B ở trạng thái SKIPPED, nhưng thư mục reports của B không được tạo. Khi tổng hợp CI status:
+A reactor may halt on module A due to a test failure, leaving module B `SKIPPED` with no report directories generated. When summarizing CI status:
 
-- Module A: FAIL, có Surefire XML.
-- Module B: NOT RUN, không có reports.
-- Không đánh giá B là PASS vì không có failure report.
+- Module A: FAIL, has Surefire XML.
+- Module B: NOT RUN, no reports.
+- Never grade B as PASS merely because it has no failure report.
 
-Nếu muốn tiếp tục modules không phụ thuộc để thu nhiều failures, có thể cân nhắc reactor options như `-fae` (fail at end), nhưng cần hiểu dependency graph và vẫn giữ final nonzero outcome. Không thay thế fail-fast policy một cách ngẫu nhiên khi có side effects deployment.
+If you want unaffected modules to continue and collect more failures, consider reactor options like `-fae` (fail at end), while understanding the dependency graph and preserving a non-zero final exit status. Never switch casually away from fail-fast when side-effecting deployment goals exist.
 
-## 13. Báo cáo Checkstyle và PMD: findings khác gate result
+## 13. Checkstyle and PMD Reports: Findings vs. Gate Results
 
-Static analysis reports trả lời “vấn đề nào ở file/line nào?”, còn gate quyết định có chặn build không.
+Static analysis reports answer "which issue is in which file/line?", while gates decide whether to block the build.
 
 ### 13.1. Checkstyle
 
-Với POM lab, `checkstyle:check` chạy trong `verify` và thường tạo:
+With the lab POM, `checkstyle:check` runs in `verify` and typically creates:
 
 ```text
 target/checkstyle-result.xml
 ```
 
-Nếu coding style không đạt, gate có thể FAIL và XML vẫn hữu ích để chẩn đoán. Kết quả report nên được upload khi phù hợp, nhưng không coi report hiện hữu là gate đã PASS.
+If coding style fails, the gate FAILS and the XML helps diagnose violations. Upload the report when helpful, without treating the report's presence as a passing gate.
 
-Muốn tạo HTML report độc lập, có thể chạy reporting goal:
+To generate a standalone HTML report, run the reporting goal:
 
 ```bash
 mvn org.apache.maven.plugins:maven-checkstyle-plugin:3.6.0:checkstyle
 ```
 
-Plugin có thể tạo HTML/site output theo configuration; **không suy luận chính xác HTML path từ tên goal** khi chưa xem outputDirectory/site settings. Các dự án thật thường dùng Maven Site Plugin cho các report pages.
+The plugin can produce HTML/site output per configuration; **do not guess the exact HTML path from the goal name** without checking `outputDirectory`/site settings. Production projects typically use Maven Site Plugin for report pages.
 
 ### 13.2. PMD
 
-PMD Plugin có `pmd:pmd` để tạo report và `pmd:check` để kiểm tra policy. Một ví dụ report goal:
+The PMD Plugin provides `pmd:pmd` for reporting and `pmd:check` for policy gating. Example reporting goal:
 
 ```bash
 mvn org.apache.maven.plugins:maven-pmd-plugin:3.28.0:pmd
 ```
 
-Nếu output dạng XML theo cấu hình thông dụng, file:
+With common XML configuration, the file:
 
 ```text
 target/pmd.xml
 ```
 
-có thể được tạo. Nhưng **POM lab không cấu hình PMD**, nên file này chỉ có sau khi chủ động gọi goal hoặc thêm plugin; không coi path của PMD là report được tạo tự động mỗi lần `mvn verify`.
+may be produced. However, **the lab POM does not configure PMD**, so this file only exists if you explicitly invoke the goal or add the plugin; never treat PMD's path as created automatically on every `mvn verify`.
 
-CI upload path có thể mở rộng:
+CI upload paths can be extended:
 
 ```yaml
 path: |
@@ -918,28 +918,28 @@ path: |
   target/pmd.xml
 ```
 
-Chỉ thêm `target/pmd.xml` nếu job thật sự chạy PMD, và kiểm tra plugin output version/config.
+Only add `target/pmd.xml` if the job actually runs PMD, and verify the plugin output version/config.
 
-### 13.3. Tránh báo cáo XML có secrets
+### 13.3. Keep Secrets Out of XML Reports
 
-Static reports có thể chứa source paths, snippets, internal repository names hoặc configuration data; tùy plugin và ruleset. Không tự động đăng công khai toàn bộ reports để “tăng minh bạch”. Áp dụng cùng policy bảo vệ reports như với logs/test XML.
+Static reports can contain source paths, code snippets, internal repository names, or configuration data depending on plugins and rulesets. Never automatically publish all reports publicly "for transparency." Apply the same protection policy as for logs and test XMLs.
 
-## 14. SpotBugs: cần compiled classes và output config phù hợp
+## 14. SpotBugs: Requires Compiled Classes and Matching Output Config
 
-SpotBugs phân tích Java bytecode và có thể chạy tại giai đoạn sau compile. Các goal thông dụng:
+SpotBugs analyzes Java bytecode and runs after compilation. Common goals:
 
-- `spotbugs:spotbugs`: phân tích và tạo output, thường XML khi cấu hình tương ứng.
-- `spotbugs:check`: đánh giá bug instances và có thể fail build theo policy.
+- `spotbugs:spotbugs`: analyzes and emits output, usually XML when configured.
+- `spotbugs:check`: evaluates bug instances and can fail builds per policy.
 
-Một vị trí report thường gặp:
+Common report path:
 
 ```text
 target/spotbugsXml.xml
 ```
 
-Tuy nhiên phải xác nhận **plugin version, `xmlOutput`, `xmlOutputFilename`, `outputDirectory`**. Không assume SpotBugs luôn tạo file đó nếu chỉ chạy `mvn test` hoặc plugin chưa được cấu hình.
+However, verify **plugin version, `xmlOutput`, `xmlOutputFilename`, and `outputDirectory`**. Never assume SpotBugs always produces that file if you only ran `mvn test` or the plugin isn't configured.
 
-Ví dụ snippet SpotBugs để chạy sau compile, chỉ là **tham khảo** (không thêm vào POM lab khi chưa kiểm tra phù hợp với codebase):
+**Reference-only** SpotBugs snippet running after compile (do not add to the lab POM without checking codebase compatibility):
 
 ```xml
 <plugin>
@@ -961,224 +961,224 @@ Ví dụ snippet SpotBugs để chạy sau compile, chỉ là **tham khảo** (k
 </plugin>
 ```
 
-Goal `spotbugs` phân tích và báo cáo; **chưa tự bảo đảm gate**. Nếu cần chặn build, thêm `spotbugs:check` và policy thích hợp trong một configuration review riêng.
+The `spotbugs` goal analyzes and reports; **it does not enforce a gate**. To fail builds, add `spotbugs:check` and an appropriate policy in a separate configuration review.
 
-## 15. JaCoCo: coverage report khác execution data và coverage gate
+## 15. JaCoCo: Coverage Reports vs. Execution Data vs. Coverage Gates
 
-JaCoCo có những output dễ nhầm:
+JaCoCo outputs that are easy to confuse:
 
-| File/goal | Vai trò |
+| File/goal | Role |
 | --- | --- |
-| `target/jacoco.exec` | **Binary data** ghi coverage khi JVM tests chạy; không phải XML hay HTML |
-| `jacoco:report` | Sinh HTML/XML/CSV từ data + classes/source |
-| `target/site/jacoco/index.html` | Trang HTML dành cho người đọc |
-| `target/site/jacoco/jacoco.xml` | XML dành cho CI/coverage adapters |
-| `jacoco:check` | Gate kiểm tra ngưỡng coverage, không chỉ tạo report |
+| `target/jacoco.exec` | **Binary data** recording coverage during test JVM execution; not XML or HTML |
+| `jacoco:report` | Generates HTML/XML/CSV from exec data + classes/sources |
+| `target/site/jacoco/index.html` | Human-readable HTML page |
+| `target/site/jacoco/jacoco.xml` | XML for CI/coverage adapters |
+| `jacoco:check` | Threshold gate failing builds, not merely generating a report |
 
-Trong POM lab, JaCoCo `prepare-agent` thiết lập Java agent trước tests; Surefire và Failsafe sử dụng agent configuration nếu không bị override. JaCoCo `report` chạy ở verify, sau khi tests đã diễn ra.
+In the lab POM, JaCoCo `prepare-agent` configures the Java agent before tests; Surefire and Failsafe inherit the agent configuration unless overridden. JaCoCo `report` runs in `verify` after tests finish.
 
-**Không gán `jacoco:report` là “coverage gate”**: nó có thể tạo báo cáo với coverage thấp mà vẫn thành công. Nếu policy yêu cầu tối thiểu 80%, phải cấu hình `jacoco:check` với rule/limit thực và kiểm chứng negative case.
+**Never call `jacoco:report` a "coverage gate"**: it succeeds even with very low coverage. If policy requires ≥80%, configure `jacoco:check` with real rules/limits and test a negative case.
 
-### 15.1. Khi coverage file không xuất hiện
+### 15.1. When Coverage Files Are Missing
 
-Các nguyên nhân phổ biến:
+Common causes:
 
-- Tests đã skip nên không có dữ liệu agent.
-- `argLine` của Surefire/Failsafe bị override, làm mất JaCoCo `-javaagent`.
-- Java fork/debug mode khiến agent không attach như kỳ vọng.
-- Maven dừng ở phase test do Surefire FAIL trước khi đến JaCoCo report ở verify.
-- Plugin execution không bind đúng lifecycle phase.
-- Multi-module project chỉ build một số modules.
+- Tests were skipped, yielding no agent data.
+- Surefire/Failsafe `argLine` was overridden, dropping JaCoCo's `-javaagent`.
+- Fork/debug settings prevented the agent from attaching as expected.
+- Maven stopped at `test` due to a Surefire failure before reaching JaCoCo `report` in `verify`.
+- The plugin execution wasn't bound to the right lifecycle phase.
+- A multi-module project built only a subset of modules.
 
-**Không lấp chỗ trống bằng coverage 0% hoặc 100% tự đoán.** Cần báo NOT GENERATED cùng nguyên nhân/phase.
+**Never fill gaps by guessing 0% or 100% coverage.** Report `NOT GENERATED` along with the reason and phase.
 
-## 16. Giữ các reports nhưng kiểm soát bảo mật
+## 16. Retaining Reports While Maintaining Security Controls
 
-**Reports và logs có thể chứa bí mật**, dù mục tiêu ban đầu chỉ là chẩn đoán lỗi:
+**Reports and logs can expose secrets**, even when intended purely for debugging:
 
-- Surefire/Failsafe có thể capture `system-out`/`system-err`, assertion expected/actual và exception stack traces.
-- HTTP integration tests có thể in authorization headers, query tokens, cookies hoặc private URLs.
-- Maven `-X` có thể để lộ plugin config/system properties và hạ tầng.
-- Static analyzers/SBOM có thể chứa internal artifact coordinates và source paths.
-- Screenshots, Java heap dumps và test attachments có thể chứa dữ liệu cá nhân.
-- Một `.ci-diagnostics/maven-verify.log` được archive có thể tồn tại nhiều ngày và nhiều người có quyền tải.
+- Surefire/Failsafe can capture `system-out`/`system-err`, assertion expected/actual values, and exception stack traces.
+- HTTP integration tests can print authorization headers, query tokens, cookies, or private URLs.
+- Maven `-X` can reveal plugin configs, system properties, and infrastructure details.
+- Static analyzers and SBOMs can expose internal artifact coordinates and source paths.
+- Screenshots, Java heap dumps, and test attachments can contain personal data.
+- An archived `.ci-diagnostics/maven-verify.log` can persist for days and be downloadable by many users.
 
-**Áp dụng các biện pháp tối thiểu:**
+**Apply minimum safeguards:**
 
-1. Test và plugin **không in credentials ngay từ nguồn**.
-2. Không truyền token qua `-Dpassword=...` hoặc POM/plain text.
-3. Maven servers đọc credentials từ user/CI settings và trusted secret store; không cấp cho untrusted PR.
-4. Dùng retention tối thiểu cần thiết và access controls ở CI artifact storage.
-5. Tránh upload toàn bộ workspace, `~/.m2/settings.xml`, `.env`, `target/` hoặc raw `-X` logs.
-6. Khi cần chia sẻ report, rà token, private URLs, stack traces, test payloads và quyền xem.
-7. CI masking không bảo đảm che token đã bị Base64/URL-encoded hoặc chia nhỏ.
-8. Nếu secret đã lộ, **revoke/rotate trước**, rồi kiểm tra phạm vi logs/artifacts/CI downloads, xóa hoặc hạn chế truy cập theo incident policy.
+1. Keep tests and plugins from **printing credentials at the source**.
+2. Never pass tokens via `-Dpassword=...`, POMs, or plaintext.
+3. Have Maven servers read credentials from user/CI settings and trusted secret stores; never supply them to untrusted PRs.
+4. Use minimal retention periods and strict access controls on CI artifact storage.
+5. Never upload entire workspaces, `~/.m2/settings.xml`, `.env`, `target/`, or raw `-X` logs.
+6. Before sharing reports, review for tokens, private URLs, stack traces, test payloads, and viewer permissions.
+7. CI log masking is not guaranteed to hide Base64-encoded, URL-encoded, or split tokens.
+8. If a secret leaks, **revoke/rotate it first**, then audit logs/artifacts/CI downloads and delete or restrict access per incident policy.
 
-**Báo cáo test từ một build FAIL vẫn cần được giữ, nhưng không vì vậy mà được công khai mặc định.**
+**Test reports from a FAILED build must still be retained, without becoming public by default.**
 
-## 17. Khi nào cần HTML test report?
+## 17. When Do You Need an HTML Test Report?
 
-Surefire và Failsafe tạo machine-readable XML/TXT; một số người muốn HTML để duyệt trong trình duyệt.
+Surefire and Failsafe emit machine-readable XML/TXT; sometimes people want HTML to browse locally.
 
-Maven Surefire Report Plugin cung cấp:
-- `surefire-report:report-only`: tạo báo cáo từ Surefire XML mà **không chạy lại tests**.
-- `surefire-report:failsafe-report-only`: tạo HTML từ Failsafe XML theo plugin hỗ trợ.
-- `surefire-report:report`: goal tạo report với lifecycle/reporting behavior riêng.
+Maven Surefire Report Plugin provides:
+- `surefire-report:report-only`: generates HTML from Surefire XML **without re-running tests**.
+- `surefire-report:failsafe-report-only`: generates HTML from Failsafe XML where supported.
+- `surefire-report:report`: generates reports with its own lifecycle/reporting behavior.
 
-Sau khi đã chạy tests, muốn render chỉ từ XML hiện có, ví dụ:
+After tests have run, to render solely from existing XMLs:
 
 ```bash
 mvn org.apache.maven.plugins:maven-surefire-report-plugin:3.5.2:report-only
 mvn org.apache.maven.plugins:maven-surefire-report-plugin:3.5.2:failsafe-report-only
 ```
 
-Những lệnh trên có thể cần Maven Site/Doxia dependencies và môi trường plugins phù hợp. **Không chạy `mvn clean` trước khi render** nếu reports dưới `target/` chưa được archive, vì nó sẽ xóa chính XML đầu vào.
+These commands may require Maven Site/Doxia dependencies and compatible plugin environments. **Do not run `mvn clean` before rendering** unless reports under `target/` were archived elsewhere, as it deletes the input XMLs.
 
-HTML site output path còn phụ thuộc reporting/site configuration. Khi CI cần test annotations, thông thường **JUnit XML adapter** trực tiếp tiện hơn HTML.
+The HTML site output path also depends on reporting/site settings. When CI needs PR test annotations, a direct **JUnit XML adapter** is usually better than HTML.
 
-## 18. Một chiến lược giữ lại báo cáo theo mức độ giá trị
+## 18. A Retention Strategy Tiered by Value and Sensitivity
 
-| Loại artifact | Nên giữ lúc nào | Thời hạn/phân quyền gợi ý |
+| Artifact type | When to keep | Suggested retention / access |
 | --- | --- | --- |
-| Surefire XML | Mọi build chạy unit tests, đặc biệt FAILED | Ngắn-vừa; quyền team/CI |
-| Failsafe XML + summary | Mọi build chạy integration tests, đặc biệt FAILED | Ngắn-vừa; hạn chế test payload |
-| JaCoCo XML/HTML | Build có coverage analysis | Theo policy chất lượng và dashboard |
-| Checkstyle/PMD/SpotBugs XML | Build có analysis | Theo policy quality/security |
-| Raw Maven console log | Khi cần điều tra, đã đánh giá dữ liệu nhạy cảm | Retention ngắn, quyền hạn chế |
-| Maven -X debug log | Chỉ khi thật sự cần và môi trường riêng | **Rất ngắn, không public** |
-| Test screenshots/videos | UI/e2e failures, đủ bằng chứng | Giới hạn quyền và dung lượng |
-| Heap/core dumps | Chỉ với sự cố đặc biệt có phê duyệt | Nhạy cảm cao; không đưa vào artifact mặc định |
-| Maven settings/credentials | **Không upload làm report** | Luôn ở secret store, không trong CI artifact |
+| Surefire XML | Every build running unit tests, especially FAILED | Short-to-medium; team/CI access |
+| Failsafe XML + summary | Every build running integration tests, especially FAILED | Short-to-medium; restrict test payloads |
+| JaCoCo XML/HTML | Builds with coverage analysis | Per quality and dashboard policy |
+| Checkstyle/PMD/SpotBugs XML | Builds with static analysis | Per quality/security policy |
+| Raw Maven console log | When debugging, reviewed for sensitive data | Short retention, restricted access |
+| Maven `-X` debug log | Only when truly needed in private environments | **Very short, never public** |
+| Test screenshots/videos | UI/e2e failures, sufficient evidence | Restricted access and size limits |
+| Heap/core dumps | Only for approved special incidents | High sensitivity; never in default artifacts |
+| Maven settings/credentials | **Never upload as reports** | Always in secret store, never in CI artifacts |
 
-Không có một số ngày retention phù hợp cho mọi tổ chức. Ví dụ workflow sử dụng `7` ngày cho reports và `3` ngày cho lab log; những giá trị này phải điều chỉnh theo policy, độ nhạy cảm, compliance và giới hạn nền tảng.
+No single retention day count fits every organization. The example workflow uses `7` days for reports and `3` days for lab logs; adjust these per policy, sensitivity, compliance, and platform limits.
 
-**Đừng xóa sạch reports quá sớm nếu pipeline cần điều tra lỗi, nhưng cũng đừng lưu vô hạn raw logs chứa dữ liệu riêng.**
+**Never purge reports too early when pipelines need failure diagnostics, nor retain raw logs with private data indefinitely.**
 
-## 19. Chẩn đoán các tình huống thường gặp
+## 19. Troubleshooting Common Scenarios
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| `mvn test` PASS nhưng không có Failsafe reports | Chưa tới integration-test/verify | Chạy `mvn verify` |
-| Failsafe XML có test FAIL nhưng command xanh | Chỉ chạy `integration-test`, bỏ `verify` | Chạy đầy đủ verify |
-| Surefire XML có failure, CI không còn thấy log | Upload step chỉ chạy khi success | Dùng `if: always()` |
-| CI báo PASS dù Maven test FAIL | Dùng `|| true` hoặc `tee` thiếu pipefail | Giữ Maven exit code |
-| Không có XML khi compile FAIL | Test phase chưa tới | Không coi là tests PASS |
-| JUnit XML không có testcase khi test skip | `skipTests` hoặc naming config | Kiểm tra skips và plugin logs |
-| Report ở local IDE nhưng CI không thấy | IDE runner khác Maven CLI | Chạy Maven goals trong IDE/CI |
-| Surefire chạy luôn integration test | Class naming/includes cấu hình sai | Tách `*Test` và `*IT`, xem includes |
-| Failsafe không nhận `CalculatorIT` | Plugin không có execution hoặc test discovery sai | Bind integration-test + verify |
-| Failsafe verify không phát hiện lỗi | Summary không được tạo/verify bị skip | Xem `failsafe-summary.xml` và log |
-| XML có nhưng không có HTML | HTML cần reporting plugin/CI renderer | Dùng Surefire Report Plugin |
-| Coverage XML trống hoặc vắng | JaCoCo agent/report chưa chạy | Xem execution, argLine, skip |
-| Checkstyle report không có | Plugin goal không chạy hoặc output path đổi | Kiểm tra effective POM và log |
-| PMD/SpotBugs report path không đúng | Plugin version/config output khác | Kiểm tra outputFile/outputDirectory |
-| Reports bị ghi đè ở reactor | Flatten paths hoặc trùng class names | Giữ tên module/directory |
-| CI archive không có file | Glob sai, working directory khác, phase dừng sớm | Kiểm tra paths và if-no-files-found |
-| Report chỉ còn số tổng, không còn stack trace | Chỉ lưu summary, bỏ XML/TXT | Lưu cả files cần thiết |
-| Artifact upload thành công nhưng job đỏ | **Hành vi đúng** nếu Maven FAIL | Sửa failure gốc, không ép xanh |
-| Test failure report chứa token | Test/HTTP log in secret | Revoke/rotate, hạn chế report |
-| `mvn clean` xóa log/report | Đặt log trong target hoặc chạy clean sau test | Giữ log ngoài target, archive sớm |
-| `mvn -pl` chỉ có reports vài module | Các modules khác không được build | Đọc reactor selection |
-| XML parse fail ở CI dashboard | Parser không tương thích report/summary hoặc file hỏng | Feed đúng TEST-*.xml, kiểm tra schema |
-| HTML artifact quá nặng | Upload toàn bộ target/site hoặc binary | Chọn thư mục cần thiết, retention ngắn |
-| Không biết build run nào tạo XML | Artifact naming thiếu run ID/attempt | Gắn metadata build ID/commit |
+| `mvn test` PASSES yet no Failsafe reports | Never reached `integration-test`/`verify` | Run `mvn verify` |
+| Failsafe XML shows test FAIL yet command green | Ran `integration-test`, skipped `verify` | Run full `verify` |
+| Surefire XML has failure, CI lacks logs | Upload step ran only on success | Use `if: always()` |
+| CI reports PASS despite Maven test FAIL | Used `|| true` or `tee` without `pipefail` | Preserve Maven exit code |
+| No XML when compilation FAILS | Never reached test phase | Never mark tests as PASS |
+| JUnit XML lacks test cases when skipped | `skipTests` or naming config | Check skips and plugin logs |
+| Reports exist in local IDE, missing on CI | IDE runner differs from Maven CLI | Run Maven goals in IDE and CI |
+| Surefire also runs integration tests | Naming/includes misconfigured | Separate `*Test` and `*IT`, inspect includes |
+| Failsafe ignores `CalculatorIT` | Missing plugin execution or bad discovery | Bind `integration-test` + `verify` |
+| Failsafe `verify` misses failure | Summary missing or `verify` skipped | Check `failsafe-summary.xml` and logs |
+| XML exists yet no HTML | HTML needs reporting plugin/CI renderer | Use Surefire Report Plugin |
+| Coverage XML empty or missing | JaCoCo agent/report never ran | Check execution, `argLine`, skips |
+| Checkstyle report missing | Plugin goal didn't run or output path changed | Inspect effective POM and logs |
+| PMD/SpotBugs report path mismatch | Different plugin version/output config | Check `outputFile`/`outputDirectory` |
+| Reports overwritten in reactor | Flattened paths or duplicate class names | Preserve module/directory names |
+| CI archive empty | Wrong glob, different CWD, early abort | Inspect paths and `if-no-files-found` |
+| Only totals remain, no stack traces | Saved summary only, omitted XML/TXT | Keep all necessary report files |
+| Artifact upload succeeds yet job is red | **Correct behavior** when Maven FAILS | Fix root failure, never force green |
+| Test failure report contains token | Test/HTTP logging printed secret | Revoke/rotate, restrict report access |
+| `mvn clean` wiped log/reports | Wrote log inside `target` or cleaned after test | Keep logs outside `target`, archive early |
+| `mvn -pl` produced only partial module reports | Unselected modules were not built | Check reactor selection |
+| XML parsing fails in CI dashboard | Incompatible summary vs. report or corrupt file | Feed `TEST-*.xml` only, validate schema |
+| HTML artifact too large | Uploaded all of `target/site` or binaries | Select only needed folders, short retention |
+| Cannot tell which build run produced XML | Artifact name lacks run ID/attempt | Attach build ID/commit metadata |
 
-Khi debug, nên kiểm tra **goal thực sự được thực thi**, rồi **thời điểm failure**, rồi **file path**, sau đó mới **CI upload condition**. Đừng bắt đầu bằng xóa cache hoặc tăng quyền cho cả pipeline.
+When debugging, inspect **which goal actually ran**, then **when the failure occurred**, then **the file path**, and only then **the CI upload condition**. Never start by wiping caches or escalating permissions for the entire pipeline.
 
-## 20. IDE và Maven: báo cáo được tạo ở đâu?
+## 20. IDE and Maven: Where Are Reports Created?
 
-IntelliJ IDEA, Eclipse/Buildship và các IDE khác có thể chạy JUnit bằng **IDE test runner riêng**. Lúc đó IDE có kết quả test trong UI, nhưng **Surefire/Failsafe XML có thể không tồn tại** vì Maven plugins không được gọi.
+IntelliJ IDEA, Eclipse/Buildship, and other IDEs can execute JUnit via their **own IDE test runner**. The IDE shows test results in its UI, yet **Surefire/Failsafe XMLs may not exist** because Maven plugins were never invoked.
 
-Nếu muốn đồng bộ cách chạy local/CI:
+To align local runs with CI:
 
-1. Chọn JDK tương ứng với CI (Java 17 trong lab).
-2. Chạy Maven goal `clean verify` qua Maven tool window hoặc terminal.
-3. Kiểm tra Maven profiles/system properties giống CI.
-4. Đọc `target/surefire-reports`, `target/failsafe-reports` và quality paths.
-5. Khi dùng IDE test runner, chỉ coi kết quả đó là **IDE runner result**, không chứng minh Failsafe verify đã chạy.
-6. Không bật `-DskipTests` ở local/CI profile mà không nhận ra.
+1. Select the same JDK as CI (Java 17 in the lab).
+2. Run the Maven `clean verify` goal from the Maven tool window or terminal.
+3. Verify Maven profiles and system properties match CI.
+4. Inspect `target/surefire-reports`, `target/failsafe-reports`, and quality report paths.
+5. When using the IDE test runner, treat its results strictly as **IDE runner results**, not proof that Failsafe `verify` passed.
+6. Avoid accidentally leaving `-DskipTests` enabled in a local/CI profile.
 
-**Maven Wrapper** (`./mvnw` hoặc `mvnw.cmd` khi project đã cấu hình) giúp chuẩn hóa Maven distribution version. Nó không tự ghim JDK/compiler/plugin outputs, nhưng là một thành phần hữu ích của reproducible CI.
+**Maven Wrapper** (`./mvnw` or `mvnw.cmd` when configured) standardizes the Maven distribution version. While it doesn't automatically pin JDK/compiler/plugin outputs, it is a key pillar of reproducible CI.
 
-## 21. Checklist cho người quản trị CI
+## 21. Checklist for CI Administrators
 
-- [ ] Maven/JDK/plugins versions đã được xác nhận.
-- [ ] Surefire chạy unit tests, tạo XML/TXT trong `target/surefire-reports`.
-- [ ] Failsafe được bind cả `integration-test` và `verify`.
-- [ ] Integration tests có naming/selection đúng và không bị skip.
-- [ ] Surefire/Failsafe không báo xanh giả khi không tìm thấy tests (nếu policy yêu cầu test hiện hữu).
-- [ ] Checkstyle/PMD/SpotBugs reports chỉ được kỳ vọng khi plugin tương ứng chạy.
-- [ ] JaCoCo agent/report và optional coverage gate được cấu hình đúng.
-- [ ] Maven CI chạy tới `verify`, không dừng ở `integration-test`.
-- [ ] Negative test cho Surefire và Failsafe thực sự tạo nonzero Maven exit code.
-- [ ] Log qua `tee` vẫn giữ failure bằng `pipefail`.
-- [ ] Diagnostic log không nằm trong `target` trước `clean`.
-- [ ] Upload reports bằng condition xử lý failure, không ép Maven exit code thành 0.
-- [ ] Paths/globs giữ đúng modules, không overwrite hoặc flatten mất thông tin.
-- [ ] Artifact names chứa run ID/attempt khi hữu ích.
-- [ ] Artifact retention, compression, quyền tải được review.
-- [ ] Surefire/Failsafe XML được dùng bởi test-report adapter, không đưa summary XML nhầm schema.
-- [ ] HTML reports chỉ render khi cần, không xóa XML đầu vào trước render.
-- [ ] Không upload toàn bộ source/workspace/target vì tiện.
-- [ ] Secret scan/review áp dụng cho test stdout/stderr, reports và diagnostic logs.
-- [ ] Không tự động upload raw `-X` logs từ build có credentials.
-- [ ] Không chạy `install/deploy` sau khi verify FAIL.
-- [ ] Đã kiểm tra báo cáo của một pipeline FAILED còn xem được sau khi job kết thúc.
+- [ ] Maven, JDK, and plugin versions are verified.
+- [ ] Surefire runs unit tests and writes XML/TXT to `target/surefire-reports`.
+- [ ] Failsafe binds both `integration-test` and `verify`.
+- [ ] Integration tests use proper naming/selection and aren't skipped.
+- [ ] Surefire/Failsafe fail rather than going green if zero tests are found (where tests are required).
+- [ ] Checkstyle/PMD/SpotBugs reports are only expected when those plugins actually execute.
+- [ ] JaCoCo agent/report and optional coverage gates are properly configured.
+- [ ] Maven CI runs through `verify`, never stopping at `integration-test`.
+- [ ] Negative tests for Surefire and Failsafe genuinely produce non-zero Maven exit codes.
+- [ ] Logs piped through `tee` preserve failures via `pipefail`.
+- [ ] Diagnostic logs are kept outside `target` before `clean`.
+- [ ] Report uploads handle failures gracefully without forcing Maven's exit code to 0.
+- [ ] Paths/globs preserve module hierarchy rather than overwriting or flattening.
+- [ ] Artifact names include run ID/attempt where helpful.
+- [ ] Artifact retention, compression, and download permissions are reviewed.
+- [ ] Test-report adapters consume Surefire/Failsafe `TEST-*.xml`, never confusing summary XMLs.
+- [ ] HTML reports are rendered only when needed, without deleting input XMLs beforehand.
+- [ ] Entire workspaces, sources, or `target/` are never uploaded blindly out of convenience.
+- [ ] Secret scanning/review covers test stdout/stderr, reports, and diagnostic logs.
+- [ ] Raw `-X` logs from credentialed builds are never automatically uploaded.
+- [ ] `install`/`deploy` never run after `verify` FAILS.
+- [ ] Verified that a FAILED pipeline's reports remain accessible after the job ends.
 
-## 22. Bài tập kiểm tra hiểu biết
+## 22. Comprehension Exercises
 
-1. So sánh trách nhiệm Surefire và Failsafe, kể tên default report directories.
-2. Giải thích vì sao `mvn integration-test` không phù hợp làm required CI gate cuối.
-3. Một class `CalculatorTest` được Surefire nhận diện như thế nào?
-4. Một class `CalculatorIT` được Failsafe nhận diện như thế nào?
-5. Viết đường dẫn XML và TXT của `CalculatorIT` trong lab.
-6. `failsafe-summary.xml` phục vụ bước nào và vì sao không thay các TEST-*.xml?
-7. Xây project Java 17 hoàn chỉnh từ POM và các source files, chạy `mvn clean verify`.
-8. Xác nhận 2 unit tests + 2 integration tests PASS và stdout `APP: Giá trị: 7`.
-9. Chạy `-Dlab.failUT=true`; nêu vì sao Failsafe reports có thể chưa được tạo.
-10. Chạy `-Dlab.failIT=true`; phân biệt test result ở integration-test và failure tại verify.
-11. Vì sao `maven.test.failure.ignore` không phải giải pháp cho việc lưu reports?
-12. Trong Bash, `mvn ... | tee file.log` có nguy cơ nào nếu thiếu `pipefail`?
-13. Vì sao không nên ghi diagnostic log vào `target/` trước lệnh `mvn clean`?
-14. Sửa một workflow CI để upload reports cả khi `mvn verify` thất bại.
-15. Tại sao `actions/upload-artifact` không tự tạo dashboard JUnit test annotations?
-16. Phân biệt Checkstyle `checkstyle:check` và `checkstyle:checkstyle`.
-17. Vì sao JaCoCo `jacoco.exec` không phải file XML coverage?
-18. Khi `jacoco:report` có coverage 20%, build có tự fail do coverage thấp không?
-19. Multi-module reporter cần bảo toàn thông tin module như thế nào?
-20. Vì sao một module bị SKIPPED trong reactor không thể được ghi là PASS?
-21. Nếu Surefire XML chứa Authorization header, bạn làm gì trước khi chia sẻ?
-22. Tại sao report retention phải theo sensitivity và policy thay vì lưu mãi?
-23. Khi chạy tests qua IDE runner, có chắc Surefire reports được tạo không?
-24. Nếu SpotBugs được cấu hình output JSON/HTML thay vì XML, CI upload path có cần đổi không?
-25. Thiết kế pipeline vừa giữ đầy đủ bằng chứng failures, vừa không biến job đỏ thành xanh.
-26. Khi job fail trước `test` vì dependency resolution, nên báo thế nào về các tests?
-27. Một report-only goal có thể có violations nhưng BUILD SUCCESS không?
-28. Phân biệt artifact upload success với artifact compilation/test success.
-29. Nêu các trường dữ liệu quan trọng nên đọc trong JUnit XML.
-30. Vì sao không được tự bật `mvn -X` và archive raw log có token thật?
+1. Compare the responsibilities of Surefire and Failsafe, naming their default report directories.
+2. Explain why `mvn integration-test` is unsuitable as a final required CI gate.
+3. How does Surefire discover a class named `CalculatorTest`?
+4. How does Failsafe discover a class named `CalculatorIT`?
+5. Write the XML and TXT report paths for `CalculatorIT` in the lab.
+6. Which step uses `failsafe-summary.xml`, and why doesn't it replace `TEST-*.xml`?
+7. Build the complete Java 17 project from the POM and source files and run `mvn clean verify`.
+8. Confirm 2 unit tests + 2 integration tests PASS and stdout is `APP: Giá trị: 7`.
+9. Run `-Dlab.failUT=true`; explain why Failsafe reports may not exist yet.
+10. Run `-Dlab.failIT=true`; distinguish the test result at `integration-test` from the failure at `verify`.
+11. Why is `maven.test.failure.ignore` not a proper solution for retaining reports?
+12. In Bash, what risk does `mvn ... | tee file.log` pose without `pipefail`?
+13. Why shouldn't diagnostic logs be written to `target/` before `mvn clean`?
+14. Fix a CI workflow to upload reports even when `mvn verify` fails.
+15. Why doesn't `actions/upload-artifact` automatically create a JUnit test annotations dashboard?
+16. Distinguish Checkstyle `checkstyle:check` from `checkstyle:checkstyle`.
+17. Why isn't JaCoCo `jacoco.exec` a coverage XML file?
+18. When `jacoco:report` reports 20% coverage, does the build fail automatically on low coverage?
+19. How must a multi-module reporter preserve module identity?
+20. Why can't a module marked `SKIPPED` in a reactor be recorded as PASS?
+21. If Surefire XML contains an `Authorization` header, what must you do before sharing?
+22. Why should report retention align with sensitivity and policy rather than infinite storage?
+23. When running tests via the IDE runner, are Surefire reports guaranteed to be created?
+24. If SpotBugs outputs JSON/HTML instead of XML, must CI upload paths change?
+25. Design a pipeline that both retains full failure evidence and keeps failing jobs red.
+26. When a job fails before `test` on dependency resolution, how should test status be reported?
+27. Can a report-only goal find violations yet still finish with `BUILD SUCCESS`?
+28. Distinguish artifact upload success from artifact compilation/test success.
+29. List the key fields to parse from JUnit XML.
+30. Why should `mvn -X` never be enabled by default to archive raw logs containing real tokens?
 
-## 23. Tổng kết
+## 23. Summary
 
-**Surefire**, **Failsafe**, **quality plugins** và **Maven diagnostics** tạo ra những bằng chứng khác nhau trong cùng một build:
+**Surefire**, **Failsafe**, **quality plugins**, and **Maven diagnostics** produce distinct pieces of evidence within a single build:
 
-- `target/surefire-reports/` ghi **unit tests**.
-- `target/failsafe-reports/` ghi **integration tests** và `failsafe-summary.xml` phục vụ bước **verify**.
-- Checkstyle/PMD/SpotBugs ghi vấn đề source/bytecode nếu đã bật; JaCoCo ghi coverage khi tests có agent.
-- Log Maven giúp tìm lỗi compile/plugin/dependency/repository khi chưa kịp tạo XML test.
-- CI phải **giữ đúng Maven exit code**, lưu reports ngay cả khi build FAIL và quản lý retention/security.
+- `target/surefire-reports/` records **unit tests**.
+- `target/failsafe-reports/` records **integration tests** and `failsafe-summary.xml` for **`verify`**.
+- Checkstyle/PMD/SpotBugs record source/bytecode findings when enabled; JaCoCo records coverage when the agent runs during tests.
+- Maven logs pinpoint compile/plugin/dependency/repository errors before test XMLs exist.
+- CI must **preserve Maven's exact exit code**, retain reports even when builds FAIL, and manage retention and security.
 
-Ví dụ Java 17 của bài có **4 tests (2 Surefire + 2 Failsafe)**, chương trình in đúng:
+The Java 17 lab project runs **4 tests (2 Surefire + 2 Failsafe)** and prints:
 
 ```text
 APP: Giá trị: 7
 ```
 
-Cùng POM có thể minh họa Surefire failure (`-Dlab.failUT=true`) và Failsafe verification failure (`-Dlab.failIT=true`). Đây là cách kiểm tra **báo cáo thật sự tồn tại và CI không che thất bại**, thay vì chỉ đọc tên plugin trong POM.
+The same POM demonstrates Surefire failure (`-Dlab.failUT=true`) and Failsafe verification failure (`-Dlab.failIT=true`). This tests that **reports genuinely exist and CI does not mask failures**, rather than merely reading plugin names in a POM.
 
-**Một pipeline tốt có thể FAILED về chất lượng nhưng SUCCESS trong việc giữ bằng chứng chẩn đoán. Không được vì bước lưu báo cáo thành công mà đổi kết quả build thất bại thành thành công.**
+**A good pipeline can be FAILED on quality while SUCCEEDING at preserving diagnostic evidence. Never turn a failed build into a success simply because the report upload step succeeded.**
 
-## 24. Tài liệu chính thức
+## 24. Official References
 
 - [Apache Maven Surefire Plugin — Introduction](https://maven.apache.org/surefire/maven-surefire-plugin/)
 - [Apache Maven Surefire Plugin — surefire:test](https://maven.apache.org/surefire/maven-surefire-plugin/test-mojo.html)

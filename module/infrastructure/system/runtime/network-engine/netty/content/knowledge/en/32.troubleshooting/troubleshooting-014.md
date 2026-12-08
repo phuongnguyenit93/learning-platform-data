@@ -1,46 +1,46 @@
-# Lỗi native library do nền tảng, kiến trúc hoặc phụ thuộc
+# Native Library Errors Due to Platform, Architecture, or Dependencies
 
-Netty có thể dùng mã native để cung cấp transport tối ưu theo hệ điều hành hoặc TLS dựa trên OpenSSL/BoringSSL. Khi thư viện native không tương thích với máy chạy ứng dụng, JVM có thể không nạp được thư viện, khởi tạo transport thất bại hoặc báo lỗi khi tạo `Channel`. Những lỗi này thường xuất hiện khi chuyển ứng dụng giữa máy phát triển, máy chủ, container hoặc khi thay đổi JDK và phiên bản dependency.
+Netty can use native code to provide OS-optimized transports or TLS powered by OpenSSL/BoringSSL. When a native library is incompatible with the host running the application, the JVM may fail to load the library, fail to initialize the transport, or throw errors when creating a `Channel`. These errors commonly appear when moving an application across dev machines, servers, or containers, or when changing JDK and dependency versions.
 
-Bài này tập trung vào cách nhận diện đúng lớp lỗi, kiểm tra artifact native được đóng gói, đối chiếu kiến trúc và thư viện hệ thống, sau đó chọn cách khắc phục phù hợp. Với Netty, NIO là transport Java thuần có tính di động cao; epoll, kqueue và OpenSSL là các lựa chọn native cần được kiểm tra theo môi trường triển khai.
+This article focuses on identifying the exact error class, inspecting packaged native artifacts, comparing architectures and system libraries, and choosing the right fix. In Netty, NIO is the highly portable pure-Java transport; epoll, kqueue, and OpenSSL are native options that must be verified against the deployment environment.
 
-## 1. Native library tham gia vào Netty ở đâu?
+## 1. Where Do Native Libraries Fit into Netty?
 
-Netty có một số thành phần native thường gặp:
+Netty has several common native components:
 
-| Thành phần | Mục đích | Điều kiện môi trường |
+| Component | Purpose | Environment requirements |
 |---|---|---|
-| Epoll transport | Dùng API epoll trên Linux cho socket và event loop | Linux, kiến trúc CPU và ABI phù hợp với binary được đóng gói |
-| KQueue transport | Dùng kqueue trên macOS và một số hệ BSD | Hệ điều hành và kiến trúc được artifact hỗ trợ |
-| OpenSSL/BoringSSL provider | Cung cấp TLS qua native provider thay cho provider JDK | Native tcnative và các thư viện phụ thuộc tương thích |
-| NIO transport | Dùng API mạng chuẩn của Java | JVM và hệ điều hành có hỗ trợ NIO; không cần Netty native transport |
+| Epoll transport | Uses Linux epoll APIs for sockets and event loops | Linux, CPU architecture, and ABI matching the packaged binary |
+| KQueue transport | Uses kqueue on macOS and certain BSD systems | OS and architecture supported by the artifact |
+| OpenSSL/BoringSSL provider | Provides TLS via native provider instead of JDK provider | Compatible native tcnative and required system dependencies |
+| NIO transport | Uses standard Java networking APIs | JVM and OS with NIO support; requires no Netty native transport |
 
-Một ứng dụng có thể chạy Netty mà không cần epoll, kqueue hay OpenSSL. Native transport chỉ cần khi ứng dụng chủ động chọn transport đó hoặc chọn provider TLS native. Vì vậy, trước khi xử lý lỗi, hãy xác định chính xác thành phần nào đang được nạp: native transport, native TLS hay một thư viện native khác được ứng dụng sử dụng.
+An application can run Netty without epoll, kqueue, or OpenSSL. Native components are needed only when the application explicitly selects those transports or native TLS providers. Therefore, before fixing an error, pinpoint which component is being loaded: native transport, native TLS, or another native library used by the application.
 
-Các lớp như `Epoll`, `EpollEventLoopGroup`, `EpollSocketChannel` và `EpollServerSocketChannel` thuộc phần epoll transport. `KQueue` và các lớp `KQueue...` thuộc transport kqueue. Với TLS, `OpenSsl` cho biết khả năng sử dụng native provider. Những lớp kiểm tra khả dụng này giúp ứng dụng ghi lại nguyên nhân native không dùng được trước khi quyết định transport hoặc provider thay thế.
+Classes like `Epoll`, `EpollEventLoopGroup`, `EpollSocketChannel`, and `EpollServerSocketChannel` belong to epoll transport. `KQueue` and `KQueue...` classes belong to kqueue transport. For TLS, `OpenSsl` reports native provider availability. These availability checkers let the application log why native support is unavailable before deciding on a fallback transport or provider.
 
-## 2. Nhận diện nhóm lỗi qua thông báo
+## 2. Recognizing Error Categories from Messages
 
-Không nên kết luận mọi `UnsatisfiedLinkError` đều có cùng nguyên nhân. Hãy đọc toàn bộ stack trace, đặc biệt là phần `Caused by` đầu tiên và thông báo do `NativeLibraryLoader` phát ra.
+Do not assume every `UnsatisfiedLinkError` shares the same cause. Read the entire stack trace, especially the first `Caused by` and messages emitted by `NativeLibraryLoader`.
 
-| Dấu hiệu | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common cause | Direction to check |
 |---|---|---|
-| `NoClassDefFoundError` hoặc `ClassNotFoundException` với lớp `io.netty.channel.epoll...` | Thiếu artifact Java chứa lớp epoll trong runtime classpath | Kiểm tra dependency runtime và dependency bị loại trừ |
-| `UnsatisfiedLinkError` khi nạp `netty_transport_native_epoll` hoặc `netty_tcnative` | Thiếu binary native, sai classifier, không giải nén được hoặc loader không tìm thấy thư viện | Kiểm tra JAR, log loader, thư mục tạm và classifier |
-| `wrong ELF class` hoặc thông báo sai định dạng binary | Binary 32-bit/64-bit hoặc định dạng không khớp tiến trình | So sánh `os.arch`, kiến trúc JVM và kiến trúc file native |
-| `GLIBC_2.xx not found` | Binary cần phiên bản glibc mới hơn phiên bản có trong runtime | Kiểm tra glibc của image hoặc máy đích và nguồn build binary |
-| `libc.so.6 not found`, `Error loading shared library` | Thiếu libc hoặc thư viện động phụ thuộc; thường gặp khi dùng image tối giản hoặc Alpine/musl | Kiểm tra libc, thư viện phụ thuộc và biến thể artifact phù hợp |
-| `failed to map segment` hoặc lỗi nạp file trong thư mục tạm | Quyền truy cập, mount `noexec`, chính sách bảo mật hoặc filesystem tạm không phù hợp | Kiểm tra `java.io.tmpdir`, quyền ghi và quyền thực thi/nạp thư viện |
-| `NoSuchMethodError` giữa các lớp `io.netty...` | Các module Netty khác phiên bản hoặc dependency bị kéo lệch | Kiểm tra dependency tree và căn chỉnh phiên bản |
-| Lỗi tạo `Channel` do event loop không tương thích | Ghép `EventLoopGroup` của một transport với lớp `Channel` của transport khác | Đảm bảo group và channel cùng họ NIO, epoll hoặc kqueue |
+| `NoClassDefFoundError` or `ClassNotFoundException` for `io.netty.channel.epoll...` | Missing Java artifact containing epoll classes on runtime classpath | Check runtime dependencies and excluded transitive dependencies |
+| `UnsatisfiedLinkError` loading `netty_transport_native_epoll` or `netty_tcnative` | Missing native binary, wrong classifier, extraction failure, or loader cannot find library | Inspect JAR, loader logs, temp directory, and classifier |
+| `wrong ELF class` or binary format mismatch error | 32-bit/64-bit binary or format does not match the process | Compare `os.arch`, JVM architecture, and native file architecture |
+| `GLIBC_2.xx not found` | Binary requires a newer glibc version than available in runtime | Check glibc on image or target machine and binary build origin |
+| `libc.so.6 not found`, `Error loading shared library` | Missing libc or dependent shared libraries; common on minimal or Alpine/musl images | Check libc, dependent libraries, and matching artifact variants |
+| `failed to map segment` or error loading file in temp directory | Permissions, `noexec` mount, security policy, or unsuitable temp filesystem | Check `java.io.tmpdir`, write permissions, and execute/load permissions |
+| `NoSuchMethodError` across `io.netty...` classes | Netty modules at mismatched versions or skewed transitive dependencies | Inspect dependency tree and align versions |
+| `Channel` creation error due to incompatible event loop | Mixing an `EventLoopGroup` of one transport with a `Channel` class of another | Ensure group and channel belong to the same NIO, epoll, or kqueue family |
 
-Thông báo lỗi của JVM có thể chỉ ra nơi thất bại cuối cùng, không nhất thiết chỉ ra nguyên nhân gốc. Ví dụ, `UnsatisfiedLinkError` có thể xuất hiện vì file `.so` đã được tìm thấy nhưng một thư viện hệ thống mà file đó phụ thuộc lại bị thiếu. Cần kiểm tra cả thông báo loader lẫn dependency động của binary.
+The JVM error message may report only the final point of failure rather than the root cause. For instance, `UnsatisfiedLinkError` can appear even when the `.so` file was found, because a system library that file depends on is missing. Inspect both loader logs and the binary's dynamic dependencies.
 
-## 3. Kiểm tra nền tảng và kiến trúc thực tế
+## 3. Checking the Actual Platform and Architecture
 
-Thông tin quan trọng là môi trường của tiến trình JVM đang chạy, không chỉ là máy dùng để biên dịch. Một ứng dụng được đóng gói trên máy x86-64 có thể được triển khai trên ARM64; một JDK trong container có thể khác kiến trúc với host; một image Linux có thể dùng glibc hoặc musl.
+What matters is the environment of the running JVM process, not merely the build machine. An application packaged on an x86-64 machine might deploy onto ARM64; a JDK inside a container might differ in architecture from the host; a Linux image might use glibc or musl.
 
-Trên Linux, có thể thu thập thông tin bằng các lệnh sau:
+On Linux, gather details using:
 
 ```bash
 uname -s
@@ -49,9 +49,9 @@ ldd --version
 java -XshowSettings:properties -version 2>&1 | grep -E 'os.name|os.arch|java.version|java.home'
 ```
 
-`uname -m` mô tả kiến trúc kernel/host, còn `os.arch` mô tả kiến trúc mà JVM báo cáo. Khi chạy container, hãy chạy lệnh kiểm tra bên trong đúng container và đúng image production. Nếu có nhiều lớp runtime hoặc image đa kiến trúc, hãy kiểm tra cả image thực tế được kéo về cho node triển khai.
+`uname -m` describes the kernel/host architecture, while `os.arch` describes the architecture reported by the JVM. When running containers, execute checks inside the exact container and production image. With multi-layer runtimes or multi-arch images, verify the exact image pulled onto the deployment node.
 
-Sau khi xác định được JAR native, kiểm tra nội dung và định dạng file:
+Once you locate the native JAR, inspect its contents and binary format:
 
 ```bash
 jar tf netty-transport-native-epoll.jar | grep -E 'META-INF/native|\.so$'
@@ -59,23 +59,23 @@ file /path/to/libnetty_transport_native_epoll_x86_64.so
 ldd /path/to/libnetty_transport_native_epoll_x86_64.so
 ```
 
-Tên file trong ví dụ chỉ mang tính minh họa; tên resource và binary thay đổi theo module, phiên bản và kiến trúc. `ldd` giúp phát hiện các thư viện động không được tìm thấy. Nếu cần điều tra sâu hơn, `readelf -d` có thể cho biết các mục `NEEDED` mà binary yêu cầu.
+Filenames above are illustrative; resource and binary names vary by module, version, and architecture. `ldd` reveals missing dynamic libraries. For deeper inspection, `readelf -d` shows the `NEEDED` entries required by the binary.
 
-Trên macOS, dùng `uname -m` và `file` để phân biệt binary Intel với Apple Silicon. Trên Windows, kiểm tra kiến trúc JVM và kiến trúc DLL bằng công cụ phù hợp với môi trường build. Không lấy tên hệ điều hành hoặc kiến trúc từ máy phát triển làm bằng chứng cho runtime production.
+On macOS, use `uname -m` and `file` to distinguish Intel from Apple Silicon binaries. On Windows, inspect JVM and DLL architectures using tools suited to your build environment. Never treat OS name or architecture from a dev workstation as proof for production runtime.
 
-## 4. Kiểm tra dependency và classifier native
+## 4. Checking Dependencies and Native Classifiers
 
-Các module Netty nên được căn chỉnh về cùng một phiên bản. Khi một dependency kéo `netty-transport` ở phiên bản khác với `netty-handler` hoặc `netty-transport-native-epoll`, ứng dụng có thể gặp lỗi liên kết lớp, thiếu phương thức hoặc hành vi không nhất quán.
+All Netty modules should align on the exact same version. When a transitive dependency pulls `netty-transport` at a different version from `netty-handler` or `netty-transport-native-epoll`, the application can suffer linkage errors, missing methods, or inconsistent behavior.
 
-Với Maven, xem dependency tree thực tế:
+With Maven, inspect the actual dependency tree:
 
 ```bash
 mvn dependency:tree -Dincludes=io.netty
 ```
 
-Kiểm tra cả scope runtime, dependency bị loại trừ và dependency bắc cầu. Dependency có trong compile classpath chưa chắc đã có trong runtime image hoặc gói triển khai cuối cùng.
+Check runtime scope, exclusions, and transitive dependencies. A dependency present on the compile classpath is not guaranteed to exist in the runtime image or final deployment package.
 
-Có thể dùng Netty BOM để quản lý phiên bản tập trung:
+Use the Netty BOM to manage versions centrally:
 
 ```xml
 <dependencyManagement>
@@ -91,7 +91,7 @@ Có thể dùng Netty BOM để quản lý phiên bản tập trung:
 </dependencyManagement>
 ```
 
-Sau đó khai báo các module Netty cần dùng mà không tự gán nhiều phiên bản khác nhau. Với native transport, artifact phải chứa binary phù hợp với hệ điều hành và kiến trúc runtime. Ví dụ cấu hình epoll cho một target Linux x86-64 có dạng:
+Then declare the required Netty modules without manually pinning conflicting versions. For native transports, the artifact must carry binaries matching the runtime OS and architecture. For example, an epoll dependency for a Linux x86-64 target looks like:
 
 ```xml
 <dependency>
@@ -101,15 +101,15 @@ Sau đó khai báo các module Netty cần dùng mà không tự gán nhiều ph
 </dependency>
 ```
 
-Classifier trên chỉ là ví dụ cho target cụ thể. Hãy tra artifact được phát hành cho đúng phiên bản Netty đang dùng và đúng target triển khai; không sao chép classifier của máy phát triển sang mọi môi trường. Với kqueue, tcnative hoặc các kiến trúc khác, tên artifact/classifier và phạm vi hỗ trợ có thể khác nhau theo phiên bản.
+This classifier is an example for one specific target. Look up the published artifacts for your exact Netty version and deployment target; do not copy a dev machine's classifier across all environments. For kqueue, tcnative, or other architectures, artifact/classifier names and support scopes can differ across versions.
 
-Khi build một gói chạy trên nhiều nền tảng, cần quyết định cách phân phối native binary: đóng gói các biến thể cần thiết, tạo artifact riêng cho từng target, hoặc dùng NIO/JDK TLS để giữ một gói portable. Nếu gói chứa nhiều biến thể native, hãy xác minh cơ chế chọn resource và không để bước đóng gói ghi đè các file cùng tên.
+When building a multi-platform distribution, decide how to ship native binaries: bundle required variants, produce target-specific artifacts, or use NIO/JDK TLS to maintain one portable package. If bundling multiple native variants, verify resource selection and ensure packaging steps do not overwrite identically named files.
 
-## 5. Kiểm tra Netty có nạp được native transport hay không
+## 5. Checking Whether Netty Can Load the Native Transport
 
-Netty cung cấp API kiểm tra khả dụng và nguyên nhân không khả dụng. Ghi lại nguyên nhân này ở lúc khởi động giúp phân biệt lỗi native với lỗi cấu hình server ở các bước sau.
+Netty provides APIs to check availability and retrieve the unavailability cause. Logging this cause at startup separates native loading failures from downstream server configuration bugs.
 
-Ví dụ chọn epoll khi có thể sử dụng, nếu không thì dùng NIO:
+Example choosing epoll when available, otherwise falling back to NIO:
 
 ```java
 EventLoopGroup bossGroup;
@@ -122,7 +122,7 @@ if (Epoll.isAvailable()) {
     serverChannelClass = EpollServerSocketChannel.class;
 } else {
     Throwable cause = Epoll.unavailabilityCause();
-    logger.warn("Epoll không khả dụng; chuyển sang NIO", cause);
+    logger.warn("Epoll unavailable; falling back to NIO", cause);
     bossGroup = new NioEventLoopGroup(1);
     workerGroup = new NioEventLoopGroup();
     serverChannelClass = NioServerSocketChannel.class;
@@ -133,25 +133,25 @@ ServerBootstrap bootstrap = new ServerBootstrap()
     .channel(serverChannelClass);
 ```
 
-Đây là phần chọn transport; ứng dụng vẫn cần cấu hình handler, bind, shutdown và giải phóng `EventLoopGroup` theo vòng đời server. Nếu dùng client, hãy chọn lớp `SocketChannel` tương ứng. Nếu ứng dụng bắt buộc dùng epoll vì yêu cầu vận hành, hãy coi trường hợp `Epoll.isAvailable()` trả về `false` là lỗi khởi động có chủ đích thay vì âm thầm chuyển sang NIO.
+This covers transport selection; the application still needs handler setup, bind, shutdown, and lifecycle cleanup of `EventLoopGroup`. For clients, choose matching `SocketChannel` classes. If operations policy mandates epoll, treat `Epoll.isAvailable()` returning `false` as an intentional startup failure rather than silently falling back to NIO.
 
-Khi dùng kqueue, áp dụng cùng nguyên tắc với `KQueue.isAvailable()`, `KQueue.unavailabilityCause()`, `KQueueEventLoopGroup` và các lớp `KQueue...Channel`. Không trộn `EpollEventLoopGroup` với `NioServerSocketChannel`, hoặc `NioEventLoopGroup` với `EpollSocketChannel`. Event loop và channel phải thuộc cùng họ transport.
+For kqueue, apply the same pattern with `KQueue.isAvailable()`, `KQueue.unavailabilityCause()`, `KQueueEventLoopGroup`, and `KQueue...Channel` classes. Never mix `EpollEventLoopGroup` with `NioServerSocketChannel`, or `NioEventLoopGroup` with `EpollSocketChannel`. Event loop and channel must belong to the same transport family.
 
-## 6. Kiểm tra native TLS và OpenSSL
+## 6. Checking Native TLS and OpenSSL
 
-Netty có thể dùng provider JDK hoặc provider OpenSSL thông qua tcnative. Nếu lỗi chỉ xuất hiện khi tạo `SslContext`, hãy xác định provider TLS đang được chọn trước khi điều tra transport TCP.
+Netty can use the JDK provider or the OpenSSL provider via tcnative. If errors appear only when building `SslContext`, identify which TLS provider is selected before investigating TCP transport.
 
-Có thể kiểm tra native OpenSSL như sau:
+You can check native OpenSSL availability as follows:
 
 ```java
 if (OpenSsl.isAvailable()) {
-    logger.info("Netty native OpenSSL khả dụng: {}", OpenSsl.versionString());
+    logger.info("Netty native OpenSSL available: {}", OpenSsl.versionString());
 } else {
-    logger.warn("Netty native OpenSSL không khả dụng", OpenSsl.unavailabilityCause());
+    logger.warn("Netty native OpenSSL unavailable", OpenSsl.unavailabilityCause());
 }
 ```
 
-Nếu không có yêu cầu bắt buộc về native provider, có thể chọn provider JDK rõ ràng:
+If there is no strict requirement for a native provider, explicitly choose the JDK provider:
 
 ```java
 SslContext context = SslContextBuilder.forClient()
@@ -159,58 +159,58 @@ SslContext context = SslContextBuilder.forClient()
     .build();
 ```
 
-Khi cần OpenSSL, kiểm tra đúng artifact `netty-tcnative` và classifier, kiến trúc, libc cùng các thư viện động mà binary yêu cầu. Đừng chỉ kiểm tra sự hiện diện của JAR: một JAR có thể nằm trong classpath nhưng binary bên trong không chạy được trên image đích. Cũng cần phân biệt lỗi native provider với lỗi chứng chỉ, hostname verification, trust store hoặc cấu hình TLS; các lỗi sau có thể xảy ra ngay cả khi provider đã nạp thành công.
+When OpenSSL is required, verify the exact `netty-tcnative` artifact, classifier, architecture, libc, and required dynamic libraries. Do not check merely for the JAR's presence: a JAR can sit on the classpath while the binary inside cannot execute on the target image. Also distinguish native provider errors from certificate, hostname verification, trust store, or TLS setting errors; those can occur even after the provider loads successfully.
 
-## 7. Kiểm tra thư mục giải nén và cách đóng gói ứng dụng
+## 7. Checking the Extraction Directory and Packaging
 
-Netty thường tải native library từ resource trong JAR và giải nén ra filesystem trước khi gọi JVM nạp thư viện. Vì vậy, môi trường có thể tìm thấy JAR nhưng vẫn thất bại nếu thư mục tạm không ghi được, filesystem bị mount `noexec`, hoặc chính sách bảo mật chặn thao tác nạp thư viện.
+Netty often reads native libraries from JAR resources and extracts them to the filesystem before asking the JVM to load them. Consequently, the environment may find the JAR yet still fail if the temp directory is not writable, the filesystem is mounted `noexec`, or security policies block library loading.
 
-Kiểm tra các điểm sau trong đúng user và container chạy JVM:
+Verify the following under the exact user and container running the JVM:
 
-- Giá trị `java.io.tmpdir`, dung lượng filesystem và quyền ghi của tiến trình.
-- Log của `io.netty.util.internal.NativeLibraryLoader` để biết resource nào được tìm và lỗi ở bước giải nén/nạp nào.
-- Nếu cần chỉ định vị trí giải nén, xem xét system property `io.netty.native.workdir` và bảo đảm thư mục đó tồn tại, có quyền truy cập phù hợp.
-- Các thư viện phụ thuộc của file `.so`/`.dylib`/`.dll` có được cài đặt và nằm trong đường tìm kiếm của loader hệ điều hành hay không.
-- Image production có giữ lại native JAR và các file resource trong `META-INF/native` sau bước đóng gói hay không.
+- Value of `java.io.tmpdir`, available disk space, and process write permissions.
+- Logs from `io.netty.util.internal.NativeLibraryLoader` showing which resource was located and which extraction/load step failed.
+- If a dedicated extraction path is needed, evaluate the `io.netty.native.workdir` system property and ensure that directory exists with proper permissions.
+- Whether dynamic dependencies of `.so`/`.dylib`/`.dll` files are installed and on the OS loader search path.
+- Whether the production image preserves native JARs and `META-INF/native` resources after packaging.
 
-Nếu ứng dụng dùng Maven Shade Plugin hoặc công cụ đóng gói fat JAR, kiểm tra resource native không bị loại bỏ hoặc ghi đè. Việc relocate package Netty cũng cần được kiểm thử cùng cơ chế nạp native của đúng phiên bản. Không tự đổi tên hoặc chép thủ công file `.so` vào một vị trí tùy ý để che lỗi classifier; cách đó dễ tạo ra gói chạy được trên một máy nhưng không thể tái lập ở môi trường khác.
+If using the Maven Shade Plugin or fat-JAR tools, verify native resources are not stripped or overwritten. Relocating Netty packages must also be tested against the native loader of that exact Netty version. Never manually rename or copy `.so` files into arbitrary paths to mask classifier mismatches; that produces brittle setups that work on one machine yet cannot be reproduced elsewhere.
 
-## 8. Quy trình xử lý có thứ tự
+## 8. Ordered Troubleshooting Procedure
 
-Khi gặp lỗi native trên một môi trường cụ thể, thực hiện lần lượt:
+When hitting a native error in a specific environment, proceed step by step:
 
-1. **Ghi lại môi trường:** phiên bản Netty, JDK, hệ điều hành, `os.arch`, kiến trúc container, libc và image tag. Ghi lại lệnh khởi động cùng stack trace đầy đủ.
-2. **Xác định thành phần lỗi:** epoll, kqueue, OpenSSL/tcnative hay thư viện native khác. Dùng lớp kiểm tra khả dụng và nguyên nhân mà Netty cung cấp.
-3. **Phân loại lỗi:** thiếu lớp Java, thiếu binary, sai kiến trúc/ABI, thiếu thư viện động, lỗi giải nén, xung đột phiên bản hay ghép sai channel với event loop.
-4. **Kiểm tra runtime dependency:** xem dependency tree và nội dung gói triển khai. Xác nhận module native và classifier thực sự có mặt ở runtime.
-5. **Đối chiếu binary với runtime:** kiểm tra định dạng, kiến trúc, libc và thư viện `NEEDED`. Thực hiện trong cùng image và user chạy ứng dụng.
-6. **Sửa nguồn gốc:** căn chỉnh phiên bản Netty, chọn classifier đúng, bổ sung thư viện hệ thống cần thiết, sửa quyền thư mục tạm hoặc điều chỉnh cấu hình đóng gói.
-7. **Chọn phương án dự phòng:** dùng NIO cho transport hoặc JDK provider cho TLS nếu yêu cầu ứng dụng cho phép. Ghi log rõ transport/provider thực tế được chọn.
-8. **Kiểm thử lại trên target:** khởi động server/client, mở kết nối, trao đổi dữ liệu, đóng kết nối và xác nhận không còn lỗi nạp native. Kiểm thử trên từng kiến trúc/image được hỗ trợ.
+1. **Record the environment:** Netty version, JDK, OS, `os.arch`, container architecture, libc, and image tag. Save the startup command and full stack trace.
+2. **Identify the failing component:** epoll, kqueue, OpenSSL/tcnative, or another native library. Use Netty's availability and unavailability-cause APIs.
+3. **Classify the failure:** missing Java classes, missing binary, architecture/ABI mismatch, missing shared library, extraction error, version conflict, or mismatched channel/event-loop pairing.
+4. **Check runtime dependencies:** inspect the dependency tree and packaged artifact contents. Confirm native modules and classifiers are genuinely present at runtime.
+5. **Compare binary against runtime:** verify binary format, architecture, libc, and `NEEDED` libraries inside the exact image and user running the app.
+6. **Fix the root cause:** align Netty versions, choose the right classifier, install required system libraries, fix temp directory permissions, or adjust packaging config.
+7. **Select a fallback if appropriate:** use NIO for transport or the JDK provider for TLS if application requirements permit. Log the actually selected transport/provider clearly.
+8. **Retest on the target:** start the server/client, open connections, exchange data, close connections, and confirm native loading succeeds without errors. Test on every supported architecture/image.
 
-Không nên xử lý bằng cách tải một file `.so` bất kỳ từ máy khác rồi chép vào container. Binary phải được build/phát hành cho đúng ABI, kiến trúc, libc và phiên bản phụ thuộc. Hãy ưu tiên artifact chính thức, dependency lock/version management và image có thể tái tạo.
+Do not patch the issue by copying an arbitrary `.so` file from another machine into the container. Binaries must be built/published for the exact ABI, architecture, libc, and dependency versions. Prefer official artifacts, version-locked dependencies, and reproducible images.
 
-## 9. Ví dụ điều tra một lỗi chỉ xảy ra trong container
+## 9. Investigation Example: Failure Occurring Only Inside Containers
 
-Giả sử server chạy tốt trên máy phát triển Linux x86-64 nhưng khi triển khai vào image Alpine thì báo lỗi nạp epoll native. Một quy trình điều tra hợp lý là:
+Suppose a server runs fine on an x86-64 Linux dev workstation yet fails to load native epoll when deployed into an Alpine image. A sound investigation workflow is:
 
-1. Xác nhận JVM trong container thực sự báo `os.arch` là kiến trúc mong đợi; không suy ra điều đó từ máy host.
-2. Kiểm tra `mvn dependency:tree -Dincludes=io.netty` và JAR cuối cùng để xác nhận `netty-transport-native-epoll` cùng classifier đã được đóng gói.
-3. Đọc nguyên nhân từ `Epoll.unavailabilityCause()` và log `NativeLibraryLoader`; tìm thông báo về libc hoặc thư viện động bị thiếu.
-4. Dùng `file` và `ldd` trên binary native được giải nén để xác định định dạng và dependency không được tìm thấy.
-5. Nếu binary yêu cầu glibc nhưng image cung cấp musl, chọn artifact/runtime tương thích đã được hỗ trợ, dùng base image phù hợp, hoặc chuyển sang NIO nếu không bắt buộc epoll.
-6. Chạy lại kiểm thử trong image cuối cùng, không chỉ trong stage build của Dockerfile.
+1. Verify what `os.arch` the JVM inside the container actually reports; do not assume it from the host machine.
+2. Inspect `mvn dependency:tree -Dincludes=io.netty` and the final JAR to confirm `netty-transport-native-epoll` and its classifier were packaged.
+3. Read `Epoll.unavailabilityCause()` and `NativeLibraryLoader` logs; look for messages about libc or missing shared libraries.
+4. Run `file` and `ldd` on the extracted native binary to determine its format and missing dependencies.
+5. If the binary requires glibc while the image provides musl, pick a supported compatible artifact/runtime, switch to a matching base image, or switch to NIO if epoll is not mandatory.
+6. Re-run tests inside the final runtime image, not only inside the Dockerfile build stage.
 
-Điểm quan trọng là build stage và runtime stage có thể dùng image khác nhau. Việc build thành công không chứng minh native library có thể nạp trong image cuối cùng.
+A crucial point is that build stages and runtime stages often use different base images. Build success does not guarantee the native library loads in the final runtime image.
 
-## 10. Phòng ngừa tái diễn
+## 10. Preventing Recurrence
 
-- Quản lý tất cả module Netty bằng một phiên bản thống nhất và xem lại dependency tree khi nâng cấp framework hoặc thư viện bên thứ ba.
-- Xác định ma trận target được hỗ trợ: hệ điều hành, CPU, JDK, libc và transport/provider được bật.
-- Với gói đa nền tảng, kiểm tra nội dung native resource sau khi shade, repackage hoặc tạo container image.
-- Thêm kiểm tra khởi động cho transport/provider bắt buộc; log phiên bản provider và nguyên nhân không khả dụng khi chọn fallback.
-- Chạy smoke test trên từng image/kiến trúc production. Kiểm thử cả đường kết nối, TLS handshake và shutdown.
-- Theo dõi cập nhật bảo mật của Netty, tcnative, OpenSSL/BoringSSL và thư viện hệ thống; cập nhật đồng bộ rồi kiểm thử lại trên target.
-- Giữ lại thông tin build, classifier và image digest để có thể tái hiện lỗi của một bản triển khai.
+- Manage all Netty modules under one unified version and review the dependency tree whenever upgrading frameworks or third-party libraries.
+- Define a supported target matrix: OS, CPU, JDK, libc, and enabled transports/providers.
+- For multi-platform packages, inspect native resources after shading, repackaging, or building container images.
+- Add startup checks for mandatory transports/providers; log provider versions and unavailability causes when falling back.
+- Run smoke tests on every production image/architecture, covering connect paths, TLS handshakes, and shutdown.
+- Track security updates for Netty, tcnative, OpenSSL/BoringSSL, and system libraries; update synchronously and retest on target platforms.
+- Preserve build metadata, classifiers, and image digests so failures from any deployment remain reproducible.
 
-Một cấu hình native tốt phải được xác minh ở runtime đích. Khi không thể bảo đảm binary native phù hợp cho mọi target, NIO và JDK TLS là lựa chọn rõ ràng, dễ triển khai và vẫn cho phép ứng dụng sử dụng các thành phần cốt lõi của Netty.
+A healthy native setup must be verified on the exact target runtime. When native binaries cannot be guaranteed across all targets, NIO and JDK TLS provide a clean, portable baseline while still letting the application use Netty's core components.

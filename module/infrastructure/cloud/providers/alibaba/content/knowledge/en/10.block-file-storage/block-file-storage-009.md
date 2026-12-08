@@ -1,20 +1,20 @@
-# Phân quyền tệp, truy cập đồng thời và khóa tệp trên Alibaba Cloud NAS
+# File Permissions, Concurrent Access, and File Locking on Alibaba Cloud NAS
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi hoàn thành bài học, người học có thể:
+After completing this lesson, learners can:
 
-1. Mô tả các lớp kiểm soát quyền truy cập một tệp trên **Apsara File Storage NAS**: VPC, mount target, permission group, danh tính Linux/Windows, mode bits và ACL.
-2. Phân biệt **NFSv3**, **NFSv4.0** và **SMB**; chọn giao thức theo loại client và yêu cầu nhiều máy truy cập đồng thời.
-3. Cấu hình quyền trên Linux bằng **UID/GID, chmod/chown, POSIX ACL** và **NFSv4 ACL**, tránh sai lệch danh tính giữa ECS và pod ACK.
-4. Giải thích việc xác thực SMB qua **Active Directory (AD)**, quyền kiểu Windows ACL và giới hạn của truy cập anonymous/Everyone.
-5. Phân biệt **chia sẻ không gian tệp**, **tính nhất quán dữ liệu**, **khóa tệp** và **giao dịch**; biết trường hợp cần khóa và trường hợp nên tách tệp.
-6. Áp dụng quy trình đọc/ghi có điều phối bằng lock, file tạm và rename, xử lý retry, cache client, mất mạng và lỗi lock.
-7. Thiết kế thư mục chung cho ứng dụng ECS/ACK có bảo mật, giám sát, backup, tối ưu hiệu năng và kiểm soát chi phí.
+1. Describe the access control layers for a file on **Apsara File Storage NAS**: VPC, mount target, permission group, Linux/Windows identities, mode bits, and ACLs.
+2. Distinguish **NFSv3**, **NFSv4.0**, and **SMB**; choose protocols based on client types and multi-machine concurrent access needs.
+3. Configure Linux permissions using **UID/GID, `chmod`/`chown`, POSIX ACLs**, and **NFSv4 ACLs**, avoiding identity mismatches between ECS and ACK pods.
+4. Explain SMB authentication via **Active Directory (AD)**, Windows-style ACL permissions, and limitations of anonymous/Everyone access.
+5. Distinguish **shared file namespaces**, **data consistency**, **file locking**, and **transactions**; know when locking is needed vs. when files should be separated.
+6. Apply coordinated read/write patterns using locks, temp files, and renames, handling retries, client caching, network drops, and lock errors.
+7. Design shared directories for ECS/ACK apps with security, monitoring, backups, performance optimization, and cost control.
 
-## 1. NAS dùng chung khác với ổ đĩa riêng của ECS
+## 1. Shared NAS Differs From an ECS's Own Disk
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, ứng dụng có thể chạy trên ECS, ACK hoặc Function Compute; dữ liệu quan hệ ở ApsaraDB RDS, đối tượng tĩnh ở OSS, còn **File Storage NAS** cung cấp một **hệ thống tệp được mount** và truy cập bằng những API file quen thuộc. Ví dụ hai ECS cùng phục vụ ứng dụng Spring Boot cần dùng chung các tài liệu đầu vào do khách hàng tải lên, hoặc nhiều worker xử lý cùng một kho file.
+In the **CLOUD_PROVIDERS_ALIBABA** module, applications can run on ECS, ACK, or Function Compute; relational data resides in ApsaraDB RDS, static objects in OSS, while **File Storage NAS** provides a **mounted file system** accessed via familiar file APIs. For example, two ECS instances serving a Spring Boot app need to share customer-uploaded input documents, or multiple workers process a shared file repository.
 
 ~~~mermaid
 flowchart TB
@@ -28,94 +28,94 @@ flowchart TB
       K -- "NAS PVC / NFS" --> MT
     end
     MT --> NAS["NAS file system\n/shared/orders, /shared/assets"]
-    IAM["Mount permission group + POSIX/NFSv4 ACL"] -. "Kiểm soát truy cập" .-> NAS
+    IAM["Mount permission group + POSIX/NFSv4 ACL"] -. "Access control" .-> NAS
 ~~~
 
-Khác biệt quan trọng:
+Key differences:
 
-| Tiêu chí | **ECS cloud disk** | **NAS** | **OSS** |
+| Criterion | **ECS cloud disk** | **NAS** | **OSS** |
 | --- | --- | --- | --- |
-| Kiểu dữ liệu | Block device, tạo filesystem trên OS | File và thư mục qua NFS/SMB | Object qua API HTTP/SDK |
-| Cách truy cập | Gắn disk vào ECS theo khả năng hỗ trợ | Mount cùng filesystem trên nhiều client | Get/Put/List object |
-| Truy cập đồng thời | Phụ thuộc loại disk và multi-attach, không tự bảo đảm filesystem an toàn | Nhiều ECS/pod có thể mount đồng thời | Nhiều client dùng object API |
-| Phân quyền | OS filesystem, disk controls | Permission group + POSIX/NFSv4 ACL hoặc SMB ACL | Bucket policy, RAM, STS, signed URLs |
-| Phối hợp ghi | Do ứng dụng/filesystem quyết định | File lock, rename và quy tắc NFS/SMB | Versioning, conditional requests và logic ứng dụng |
-| Phù hợp | Boot disk, dữ liệu riêng của một VM | Home directory, shared artifacts, pipelines, dữ liệu chung dạng file | Media, backup object, nội dung tĩnh lớn |
+| Data model | Block device; OS creates filesystem | Files and directories via NFS/SMB | Objects via HTTP/SDK APIs |
+| Access method | Attach disk to ECS per supported capabilities | Mount the same filesystem on multiple clients | Get/Put/List objects |
+| Concurrent access | Depends on disk category and multi-attach; does not auto-ensure safe filesystem sharing | Multiple ECS/pods can mount concurrently | Many clients call object APIs |
+| Permissions | OS filesystem, disk controls | Permission groups + POSIX/NFSv4 ACLs or SMB ACLs | Bucket policies, RAM, STS, signed URLs |
+| Write coordination | Decided by application/filesystem | File locks, rename, and NFS/SMB rules | Versioning, conditional requests, and app logic |
+| Best suited for | Boot disks, single-VM private data | Home directories, shared artifacts, pipelines, shared file data | Media, backup objects, large static content |
 
-**Một NAS mount thành công không chứng minh mọi user đều được phép đọc file.** Ngược lại, file có chmod 777 vẫn không thể truy cập từ ECS bị NAS permission group chặn. Cần xem toàn bộ đường đi.
+**A successful NAS mount does not prove every user can read files.** Conversely, a file with `chmod 777` remains unreachable from an ECS blocked by a NAS permission group. Inspect the entire path.
 
-## 2. Giao thức NAS: chọn trước khi thiết kế quyền và khóa
+## 2. NAS Protocols: Choose Before Designing Permissions and Locks
 
-Alibaba Cloud NAS hỗ trợ các protocol phổ biến nhưng phạm vi phụ thuộc loại filesystem:
+Alibaba Cloud NAS supports common protocols whose availability depends on filesystem type:
 
-| Loại NAS / giao thức | Trường hợp nên dùng | Truy cập và khóa cần lưu ý |
+| NAS Type / Protocol | When to Use | Access and Locking Notes |
 | --- | --- | --- |
-| **General-purpose NAS – NFSv3** | Linux ECS/ACK, đọc nhiều, ghi độc lập từng file | Theo hướng dẫn NAS, tốt khi các ECS **không cần cùng sửa một file đồng thời**; đặc tính khóa hạn chế |
-| **General-purpose NAS – NFSv4.0** | Nhiều Linux client cần sửa cùng file và dùng lock | NFSv4.0 **stateful** và có hỗ trợ file locking |
-| **Extreme NAS – NFSv3** | Workload tương thích dịch vụ Extreme NAS | Không áp dụng hướng dẫn NFSv4.0 cho Extreme NAS |
-| **General-purpose NAS – SMB** | Windows ECS, file share, nhóm AD | SMB ACL, share modes, opportunistic locking theo client |
+| **General-purpose NAS – NFSv3** | Linux ECS/ACK, read-heavy, independent per-file writes | Per NAS guides, best when ECS instances **do not need to edit the same file concurrently**; limited locking features |
+| **General-purpose NAS – NFSv4.0** | Multiple Linux clients editing the same file using locks | NFSv4.0 is **stateful** and supports file locking |
+| **Extreme NAS – NFSv3** | Workloads matching Extreme NAS | Do not apply NFSv4.0 guides to Extreme NAS |
+| **General-purpose NAS – SMB** | Windows ECS, file shares, AD groups | SMB ACLs, share modes, client opportunistic locking |
 
-Theo tài liệu NAS cập nhật tháng 11/2026, **General-purpose NAS hỗ trợ NFSv3 và NFSv4.0**, còn **Extreme NAS hỗ trợ NFSv3**; không giả định NAS đã hỗ trợ NFSv4.1/4.2 chỉ vì Linux client có tùy chọn đó. SMB hỗ trợ các phiên bản tương thích như SMB 2.1 và 3.0 theo tài liệu sản phẩm. NFS thường phù hợp cho Linux và container, còn SMB phù hợp Windows.
+According to NAS docs updated November 2026, **General-purpose NAS supports NFSv3 and NFSv4.0**, whereas **Extreme NAS supports NFSv3**; never assume NAS supports NFSv4.1/4.2 just because the Linux client has those flags. SMB supports compatible versions such as SMB 2.1 and 3.0 per product specs. NFS typically fits Linux and containers; SMB fits Windows.
 
-**Nguyên tắc thiết kế:** Nếu nhiều instance **cùng ghi hoặc khóa cùng file**, ưu tiên xem xét **NFSv4.0** và kiểm chứng hành vi lock trên client. Không mount cùng một filesystem bằng NFSv3 và NFSv4.0 rồi mong hai giao thức luôn nhận biết chung trạng thái khóa. Không giả định hai filesystem NAS có protocol khác nhau sẽ tự chia sẻ cùng nội dung.
+**Design principle:** If multiple instances **concurrently write or lock the same file**, prefer evaluating **NFSv4.0** and test lock behavior across clients. Never mount the same filesystem via both NFSv3 and NFSv4.0 expecting the two protocols to share lock state awareness. Never assume two NAS filesystems using different protocols automatically share content.
 
-### 2.1. Ba vấn đề độc lập thường bị nhầm
+### 2.1. Three independent concerns frequently confused
 
-1. **Khả năng nhìn thấy cùng đường dẫn:** ECS-A và ECS-B mount cùng NAS nên đều có thể tìm thấy một file.
-2. **Quyền truy cập:** Client IP, UID/GID, ACL hoặc AD identity có được phép mở/đọc/ghi/xóa file không?
-3. **Điều phối cập nhật:** Nếu hai tiến trình cùng sửa file, ai được ghi trước và bên còn lại đọc phiên bản nào?
+1. **Path visibility:** ECS-A and ECS-B mount the same NAS so both can locate a file.
+2. **Access permissions:** Is the client IP, UID/GID, ACL, or AD identity allowed to open/read/write/delete the file?
+3. **Update coordination:** If two processes modify a file concurrently, who writes first and which version does the other read?
 
-Một mô hình quyền hoàn hảo **không tự giải quyết race condition**. Một lock hợp lệ cũng **không cấp quyền** cho tiến trình chưa có quyền ghi; chúng là hai lớp chức năng khác nhau.
+A spotless permission model **does not solve race conditions**. Nor does a valid lock **grant permissions** to a process lacking write rights; they are separate layers.
 
-## 3. Bốn lớp kiểm soát quyền truy cập trên NAS
+## 3. Four Layers of Access Control on NAS
 
 ~~~mermaid
 flowchart TD
-    REQ["Client cần mở /shared/report.csv"] --> NET{"VPC, route, SG, firewall cho phép?"}
-    NET -- "Không" --> BLOCK1["Timeout / mount failure"]
-    NET -- "Có" --> GROUP{"NAS mount target permission group cho phép?"}
-    GROUP -- "Không" --> BLOCK2["Mount/access denied"]
-    GROUP -- "Có" --> ID["Xác định UID/GID hoặc AD identity"]
-    ID --> FILE{"Mode / ACL trên tệp, thư mục cho phép?"}
-    FILE -- "Không" --> BLOCK3["Permission denied / Access denied"]
-    FILE -- "Có" --> OPEN["Thực hiện file operation"]
-    OPEN --> LOCK["Nếu cần: lock và đồng bộ dữ liệu"]
+    REQ["Client needs to open /shared/report.csv"] --> NET{"VPC, route, SG, firewall allow?"}
+    NET -- "No" --> BLOCK1["Timeout / mount failure"]
+    NET -- "Yes" --> GROUP{"NAS mount target permission group allows?"}
+    GROUP -- "No" --> BLOCK2["Mount/access denied"]
+    GROUP -- "Yes" --> ID["Resolve UID/GID or AD identity"]
+    ID --> FILE{"File/directory mode / ACL allows?"}
+    FILE -- "No" --> BLOCK3["Permission denied / Access denied"]
+    FILE -- "Yes" --> OPEN["Perform file operation"]
+    OPEN --> LOCK["If needed: lock and synchronize data"]
 ~~~
 
-### 3.1. Lớp 1 – Network và mount target
+### 3.1. Layer 1 – Network and mount target
 
-NAS cung cấp **mount target** trong VPC để máy tính truy cập filesystem. Phải xác nhận Region, mount target address, reachability và permission group. Kịch bản thông thường mount NAS từ ECS **cùng VPC với mount target**; một số kiến trúc liên VPC/Region qua CEN, VPN hoặc Express Connect được hỗ trợ theo cấu hình/giới hạn tương ứng, nhưng **không mặc định thông mạng khi có route**.
+NAS exposes a **mount target** inside a VPC for compute access. Confirm Region, mount target address, reachability, and permission group. The standard scenario mounts NAS from ECS in the **same VPC as the mount target**; cross-VPC/Region architectures over CEN, VPN, or Express Connect are supported under specific configs/limits, yet **routes alone do not imply connectivity works by default**.
 
-Các cổng mạng cần kiểm tra tùy protocol: NFSv4 thường dùng **TCP 2049**, NFSv3 có thể liên quan **2049/111** và RPC dịch vụ bổ sung theo mount, SMB dùng **TCP 445**. Kiểm tra security group outbound, network ACL, OS firewall và cấu hình mount target. Không mở rộng 0.0.0.0/0 nếu chỉ vài ECS cần truy cập.
+Network ports to check depend on protocol: NFSv4 commonly uses **TCP 2049**, NFSv3 may involve **2049/111** and auxiliary RPC services per mount setup, and SMB uses **TCP 445**. Check security group outbound rules, network ACLs, OS firewalls, and mount target settings. Never open `0.0.0.0/0` when only a handful of ECS instances need access.
 
-### 3.2. Lớp 2 – Permission group của NAS
+### 3.2. Layer 2 – NAS permission group
 
-**Permission group** trên Alibaba Cloud NAS là whitelist mạng gắn với mount target, xác định **source CIDR/IP**, quyền **Read-only hoặc Read/Write**, quy tắc mapping người dùng NFS và **priority**. Theo tài liệu 08/10/2026, default permission group trong VPC cấp quyền đọc/ghi cho mọi IP nội bộ trong phạm vi truy cập, không giới hạn Linux user. Nó **không phải một chính sách production an toàn theo mặc định** nếu VPC có nhiều nhóm workload.
+A **permission group** on Alibaba Cloud NAS is a network whitelist attached to a mount target, defining **source CIDR/IP**, **Read-only or Read/Write**, NFS user-mapping rules, and **priority**. Per docs dated 08/10/2026, the default VPC permission group grants read/write access to all internal VPC IPs within scope without restricting Linux users. It is **not a secure production default** when a VPC hosts multiple workload groups.
 
-Nên tạo **custom permission group** chỉ cấp mạng/vSwitch hoặc IP của các node hợp lệ.
+Create a **custom permission group** permitting only valid node IPs or application vSwitches.
 
-| Field | Ví dụ | Lý do |
+| Field | Example | Rationale |
 | --- | --- | --- |
-| Authorized IP/CIDR | 10.64.16.0/24 | Chỉ ECS của app AZ A |
-| Authorized IP/CIDR | 10.64.17.0/24 | ECS app AZ B |
-| Read/write | RDWR | Ứng dụng upload và cập nhật tệp |
-| Read-only | RDONLY | Worker chỉ đọc hoặc service phân tích |
-| User permissions | root_squash | Không để client root có quyền root trên NAS |
-| Priority | 1–100, số nhỏ ưu tiên cao | Xử lý khi nhiều CIDR match |
+| Authorized IP/CIDR | `10.64.16.0/24` | Only app ECS in AZ A |
+| Authorized IP/CIDR | `10.64.17.0/24` | App ECS in AZ B |
+| Read/write | `RDWR` | Upload and file-updating apps |
+| Read-only | `RDONLY` | Read-only workers or analytics services |
+| User permissions | `root_squash` | Prevent client root from acting as root on NAS |
+| Priority | `1–100`, smaller number = higher priority | Precedence when multiple CIDRs match |
 
-**UserAccessType** của NFS:
+NFS **`UserAccessType`**:
 
-- **no_squash (No Anonymity):** client UID 0/root vẫn mang quyền root ở phía NAS; chỉ áp dụng khi cần và đã tin tưởng nguồn.
-- **root_squash (Root User Anonymity):** map client root thành danh tính **nobody**, giảm nguy cơ root từ một máy thay mọi file.
-- **all_squash (General Anonymity):** map **mọi** user client thành nobody, không phù hợp nếu cần phân biệt UID/GID per-user trên NAS.
+- **`no_squash` (No Anonymity):** client UID 0/root retains root privileges on NAS; apply only when necessary and sources are trusted.
+- **`root_squash` (Root User Anonymity):** maps client root to **`nobody`**, reducing the risk of root on one host altering all files.
+- **`all_squash` (General Anonymity):** maps **all** client users to `nobody`; unsuitable when distinguishing per-user UID/GID permissions on NAS.
 
-Tùy protocol, các trường mapping user này **không có tác dụng với SMB**. Một mount target gắn **một permission group**, còn một permission group có thể áp dụng cho nhiều mount target. Khi có các rule CIDR chồng nhau, rule ưu tiên cao hơn (số nhỏ hơn) thắng; nên tránh rule trùng mức ưu tiên để hành vi rõ ràng.
+Depending on protocol, these user-mapping fields **have no effect on SMB**. Each mount target binds **one permission group**, while a permission group can bind multiple mount targets. When CIDR rules overlap, higher priority (smaller number) wins; avoid duplicate priorities for predictable behavior.
 
-**Không nhầm root_squash với chmod.** root_squash quyết định danh tính NFS server thấy khi client root truy cập; chmod hoặc ACL vẫn xác định file nào danh tính đó có thể mở.
+**Never confuse `root_squash` with `chmod`.** `root_squash` determines which identity the NFS server sees when client root connects; `chmod` or ACLs still decide which files that identity may open.
 
-### 3.3. Lớp 3 – UID/GID, quyền file và directory trên Linux
+### 3.3. Layer 3 – UID/GID, file, and directory permissions on Linux
 
-NFS không tự đồng bộ username giữa các Linux ECS. Quyền được quyết định bằng **UID/GID dạng số**, còn hiển thị username phụ thuộc cơ sở user local như /etc/passwd. Hai máy có thể có cùng tên **appuser** nhưng:
+NFS does not automatically synchronize usernames across Linux ECS instances. Permissions are evaluated by **numeric UID/GID**, while displayed usernames depend on local user databases like `/etc/passwd`. Two hosts may both have an **`appuser`** account yet differ:
 
 ~~~text
 ECS-A: appuser  UID=1001  GID=2001
@@ -123,13 +123,13 @@ ECS-B: appuser  UID=1007  GID=2001
 
 NAS file: owner UID=1001, group GID=2001, mode=0640
 
-ECS-A appuser: là owner, có thể đọc và ghi.
-ECS-B appuser: không phải owner; chỉ có quyền group đọc.
+ECS-A appuser: is owner, can read and write.
+ECS-B appuser: is not owner; only has group read access.
 ~~~
 
-Vì vậy trước khi mount NAS dùng chung phải đồng bộ **numeric UID/GID** của service account và group trên mọi ECS và các container liên quan. Có thể dùng một hệ thống identity provisioning hoặc cấu hình image cố định; **không** chỉ so sánh chuỗi tên account.
+Therefore, before mounting shared NAS, standardize **numeric UID/GID** for service accounts and groups across all ECS instances and containers. Use an identity provisioning tool or baked image definitions; **never** compare only account name strings.
 
-Lệnh xác minh:
+Verification commands:
 
 ~~~bash
 id appuser
@@ -139,20 +139,20 @@ ls -ldn /mnt/nas/shared
 namei -l /mnt/nas/shared/report.csv
 ~~~
 
-**r/w/x** với directory khác file:
+**`r/w/x`** behaves differently for directories vs. files:
 
-| Quyền | File | Directory |
+| Permission | File | Directory |
 | --- | --- | --- |
-| **r** | Đọc nội dung file | Liệt kê tên file trong directory |
-| **w** | Sửa nội dung file | Tạo/xóa/đổi tên entry khi có quyền đi vào |
-| **x** | Chạy file nếu phù hợp | Đi xuyên directory để truy cập entry |
+| **`r`** | Read file contents | List filenames inside the directory |
+| **`w`** | Modify file contents | Create/delete/rename entries when traverse permission exists |
+| **`x`** | Execute file if applicable | Traverse into the directory to access entries |
 
-Muốn mở /shared/project/report.csv, user phải có quyền **x trên tất cả thư mục cha**. Quyền xóa/rename thường phụ thuộc **thư mục chứa file**, không chỉ bit w của chính file. NAS NFS có các đặc tính/giới hạn POSIX riêng, nên không mặc định mọi bit đặc biệt hoạt động giống filesystem cục bộ.
+To open `/shared/project/report.csv`, a user needs **`x` on every parent directory**. Delete/rename rights generally depend on the **containing directory**, not just the `w` bit on the file itself. NAS NFS has specific POSIX nuances/limits, so never assume all special mode bits match local filesystems.
 
-Ví dụ permission theo nhóm trong một lab:
+Lab example of group-based permissions:
 
 ~~~bash
-# Chỉ chạy trên thư mục LAB do bạn sở hữu; cần quyền được phê duyệt.
+# Run only on a LAB directory you own with approved permissions.
 sudo groupadd -g 2001 shopfiles
 sudo useradd -u 1001 -g 2001 -M -s /usr/sbin/nologin shopapp
 
@@ -163,19 +163,19 @@ sudo chmod 0770 /mnt/nas/lab-shop
 stat -c '%n %u:%g %a' /mnt/nas/lab-shop
 ~~~
 
-**Lưu ý:** UID/GID 1001/2001 là số **minh họa**; phải kiểm tra chưa được dùng và chuẩn hóa trên toàn bộ client. Khi root_squash bật, thao tác chown của root client có thể trả **Operation not permitted**; cần dùng owner, identity hoặc chính sách mount phù hợp thay vì mặc định tắt bảo vệ.
+**Note:** UID/GID `1001`/`2001` are **illustrative numbers**; verify they are unused and standardized across all clients. When `root_squash` is enabled, running `chown` as client root may return **`Operation not permitted`**; use proper owners, identities, or mount rules rather than disabling safeguards by default.
 
-### 3.4. Lớp 4 – ACL trên từng file/directory
+### 3.4. Layer 4 – Per-file/directory ACLs
 
-**Access Control List (ACL)** cho phép cấp quyền chi tiết hơn owner/group/other. NAS hiện hỗ trợ **POSIX ACL cho NFSv3** và **NFSv4 ACL cho NFSv4.0** khi bật tính năng NFS ACL ở file system. Hai mô hình có cách kế thừa/quyền khác nhau, không nên trộn.
+An **Access Control List (ACL)** enables finer-grained permissions beyond owner/group/other. NAS currently supports **POSIX ACLs for NFSv3** and **NFSv4 ACLs for NFSv4.0** when NFS ACL is enabled on the file system. Both models handle inheritance and permissions differently and must not be mixed.
 
-Để bật: **NAS console → File System List → chọn file system → Access Control → Enable NFS ACL**; hoặc dùng API quản trị phù hợp. Nếu tắt NFS ACL sau khi đã dùng, các ACE mở rộng sẽ bị xóa theo hành vi sản phẩm, có thể thay đổi quyền nhiều file. Hãy sao lưu bảng quyền và đánh giá tác động.
+To enable: **NAS console → File System List → select file system → Access Control → Enable NFS ACL**, or use the corresponding admin API. Turning off NFS ACLs after using them deletes extended ACEs per product behavior, potentially altering permissions across many files. Back up ACL listings and assess impact first.
 
-## 4. POSIX mode và POSIX ACL trên NFSv3
+## 4. POSIX Modes and POSIX ACLs on NFSv3
 
-### 4.1. Cấu trúc quyền cơ bản
+### 4.1. Basic permission structure
 
-Một file có mode **0640**:
+A file with mode **`0640`**:
 
 ~~~text
  -rw-r-----
@@ -184,21 +184,21 @@ Một file có mode **0640**:
   rw-  r--  ---
 ~~~
 
-Với NFS, owner/group là **UID/GID dạng số**; hiển thị bằng tên có thể khác trên từng ECS. Mode thường được kiểm tra bằng **ls -ln** và **stat**; không dùng chmod 777 để chữa lỗi permission vì sẽ cấp quá rộng.
+Over NFS, owner/group are **numeric UID/GID**; displayed names can differ across ECS instances. Inspect modes with **`ls -ln`** and **`stat`**; never use `chmod 777` to silence permission errors as it over-exposes data.
 
-### 4.2. POSIX ACL cho nhóm bổ sung
+### 4.2. POSIX ACLs for additional groups
 
-Giả sử nhóm **shopapp** cần đọc/ghi, nhóm **audit** chỉ đọc file báo cáo. Với **General-purpose NAS mount NFSv3** và **NFS ACL đã bật**, một quản trị viên được phép có thể đặt ACL như sau:
+Suppose group **`shopapp`** needs read/write while group **`audit`** only reads reports. With **General-purpose NAS mounted via NFSv3** and **NFS ACL enabled**, an authorized admin can set ACLs:
 
 ~~~bash
-# Ví dụ giả định đã tồn tại các group này trên mọi client.
+# Example assumes these groups already exist across all clients.
 getfacl /mnt/nas/lab-shop
 
 sudo setfacl -m g:shopapp:rwx /mnt/nas/lab-shop
 sudo setfacl -m g:audit:r-x /mnt/nas/lab-shop
 sudo setfacl -m o::--- /mnt/nas/lab-shop
 
-# Quyền kế thừa cho file/subdir tạo mới bên dưới.
+# Default inherited permissions for new files/subdirs created inside.
 sudo setfacl -d -m g:shopapp:rwx /mnt/nas/lab-shop
 sudo setfacl -d -m g:audit:r-x /mnt/nas/lab-shop
 sudo setfacl -d -m o::--- /mnt/nas/lab-shop
@@ -206,109 +206,109 @@ sudo setfacl -d -m o::--- /mnt/nas/lab-shop
 getfacl /mnt/nas/lab-shop
 ~~~
 
-**Điểm tinh tế về directory:** Group có **r-x trên directory** có thể liệt kê và đi vào, nhưng quyền đọc **nội dung file mới** còn phụ thuộc ACL được kế thừa và mode của file khi tạo. Hãy kiểm thử trên một file mới thật bằng user không có sudo, thay vì chỉ nhìn default ACL.
+**Directory subtlety:** A group with **`r-x` on a directory** can list and enter it, yet read access to **newly created file contents** still depends on inherited ACLs and file creation mode. Always test on a real newly created file as an unprivileged user rather than looking only at default ACLs.
 
-Lệnh quản lý:
+Management commands:
 
-| Lệnh | Mục đích |
+| Command | Purpose |
 | --- | --- |
-| **getfacl file** | Xem POSIX ACL và default ACL |
-| **setfacl -m g:team:rwx path** | Thêm/sửa quyền nhóm |
-| **setfacl -d -m ... directory** | Đặt ACL kế thừa |
-| **setfacl -x g:team path** | Xóa ACE của nhóm |
-| **setfacl -b path** | Xóa các extended ACE; cần cực kỳ cẩn trọng |
+| **`getfacl file`** | Inspect POSIX ACLs and default ACLs |
+| **`setfacl -m g:team:rwx path`** | Add/modify group permissions |
+| **`setfacl -d -m ... directory`** | Set inherited default ACLs |
+| **`setfacl -x g:team path`** | Remove a group's ACE |
+| **`setfacl -b path`** | Strip extended ACEs; use extreme caution |
 
-Theo tài liệu NAS 2026, **mask** của POSIX ACL có hành vi được tính tự động dựa trên các quyền áp dụng; không nên giả định có thể sửa mask bằng mọi lệnh như filesystem cục bộ. NAS có khác biệt về quan hệ giữa **other** và **everyone**, cũng như cách chmod ảnh hưởng ACL. Với thư mục chứa dữ liệu nhạy cảm, luôn giảm quyền **other** tối đa và dùng một mô hình quyền nhất quán.
+Per 2026 NAS docs, POSIX ACL **`mask`** is automatically computed from applied permissions; do not assume `mask` can be edited identically to local filesystems. NAS also differs regarding **other** vs. **everyone** and how `chmod` interacts with ACLs. For folders with sensitive data, restrict **other** tightly and stick to a single consistent permission model.
 
-### 4.3. Vì sao không nên áp dụng ACL đệ quy mù quáng?
+### 4.3. Why should recursive ACLs not be applied blindly?
 
-**setfacl -R** chạy trên hàng triệu file tạo khối lượng thao tác metadata lớn, gây latency và tăng thời gian chạy. Thường tốt hơn khi:
+Running **`setfacl -R`** across millions of files triggers massive metadata operations, hurting latency and taking a long time. It is usually better to:
 
-1. Quy hoạch group/UID trước.
-2. Gán ACL cho directory gốc có kiểm soát.
-3. Đặt default ACL cho file tạo mới.
-4. Chỉ migrate ACL của file cũ theo batch đã kiểm kê.
+1. Plan groups/UIDs up front.
+2. Apply ACLs cleanly on top-level directories.
+3. Set default ACLs for newly created files.
+4. Migrate ACLs on legacy files only in inventoried batches.
 
-Sau thay đổi, test **allow/deny** bằng danh tính thật, ghi lại ACL để phục hồi nếu xảy ra lỗi.
+After changes, test both **allow and deny** using real identities, and record ACL baselines to roll back if errors occur.
 
-## 5. NFSv4 ACL: quyền chi tiết và những giới hạn Alibaba Cloud
+## 5. NFSv4 ACLs: Fine-Grained Rights and Alibaba Cloud Limits
 
-NFSv4.0 là giao thức stateful, hỗ trợ khóa file và mô hình **NFSv4 ACL** khác POSIX ACL. Một ACE có dạng **type:flags:principal:permissions**. NAS hiện chỉ hỗ trợ **Allow ACE** cho NFSv4 ACL; **Deny, Audit, Alarm** không có hiệu lực như một số triển khai NFS khác.
+NFSv4.0 is a stateful protocol supporting file locking and **NFSv4 ACLs**, which differ from POSIX ACLs. An ACE takes the form **`type:flags:principal:permissions`**. NAS currently supports only **Allow ACEs** for NFSv4 ACLs; **Deny, Audit, and Alarm** have no effect unlike some other NFS implementations.
 
-| Thành phần | Ví dụ | Chú ý |
+| Component | Example | Notes |
 | --- | --- | --- |
-| Principal | OWNER@, GROUP@, EVERYONE@, numeric UID/GID | Đồng bộ UID/GID giữa các ECS |
-| Type | A = Allow | Không giả định Deny ACE hoạt động |
-| Flags | Kế thừa file/directory, group flag | Khác với POSIX default ACL |
-| Permissions | Read, write, append, delete children... | Một số quyền cần kết hợp bit mới có tác dụng |
+| Principal | `OWNER@`, `GROUP@`, `EVERYONE@`, numeric UID/GID | Standardize UID/GID across ECS instances |
+| Type | `A` = Allow | Do not assume Deny ACEs work |
+| Flags | File/directory inheritance, group flag | Differs from POSIX default ACLs |
+| Permissions | Read, write, append, delete children... | Some rights require combining bits to take effect |
 
-Xem quyền trên **NFSv4.0** với công cụ phù hợp:
+Inspect permissions on **NFSv4.0** using appropriate tools:
 
 ~~~bash
 nfs4_getfacl /mnt/nas/lab-shop
 stat /mnt/nas/lab-shop
 ~~~
 
-Một thao tác minh họa với numeric UID (chỉ thực hiện trong lab và sau khi kiểm tra công cụ nfs4-acl-tools):
+Illustrative numeric UID command (run only in a lab after confirming `nfs4-acl-tools`):
 
 ~~~bash
-# Cấp nhóm hoặc UID sau khi đã hiểu flags và policy; ví dụ UID 1001.
-# Trước khi thay đổi, đọc nfs4_getfacl và lưu bản ACL gốc.
+# Grant group or UID after understanding flags and policies; e.g. UID 1001.
+# Read and save original nfs4_getfacl output before changing.
 sudo nfs4_setfacl -a A::1001:RWX /mnt/nas/lab-shop
 nfs4_getfacl /mnt/nas/lab-shop
 ~~~
 
-Các shorthand **R/W/X** được Alibaba Cloud NAS mô tả để quy đổi sang tập quyền NFSv4 tương ứng. **Không sao chép ACL của Linux ext4 rồi áp dụng máy móc lên NFSv4**; riêng quyền write/append có quan hệ phụ thuộc, quyền delete child thuộc directory và inheritance khác POSIX ACL.
+Shorthands **`R/W/X`** are documented by Alibaba Cloud NAS to map to corresponding NFSv4 permission sets. **Never copy Linux ext4 ACL habits mechanically onto NFSv4**; write/append rights have dependencies, `delete_child` sits on the directory, and inheritance works differently from POSIX ACLs.
 
-**Tránh trộn:** Khi đã quyết định dùng NFSv4 ACL, đừng quản lý chéo bằng NFSv3 POSIX ACL và chmod hàng loạt. Hai hệ thống ACE có khả năng chuyển đổi giới hạn, mất ngữ nghĩa và ảnh hưởng kế thừa. Chọn **một NFS protocol/ACL model chính** cho filesystem và ghi vào tài liệu kiến trúc.
+**Avoid mixing:** once choosing NFSv4 ACLs, never manage permissions simultaneously via NFSv3 POSIX ACLs and bulk `chmod`. Conversion between the two ACE models is limited, loses semantics, and disrupts inheritance. Pick **one primary NFS protocol/ACL model** per filesystem and document it in architecture records.
 
-## 6. SMB ACL cho Windows: AD identity và quyền chia sẻ
+## 6. SMB ACLs for Windows: AD Identity and Share Permissions
 
-Với Windows ECS, Alibaba Cloud NAS SMB hỗ trợ chia sẻ file theo giao thức SMB. **SMB ACL** có thể tích hợp với **Active Directory (AD)** để dùng danh tính user/group và các quyền kiểu Windows/NTFS (Security tab, inheritance). Nếu **không kết nối AD**, ACL không thể chỉnh đầy đủ theo danh tính, truy cập mang ý nghĩa anonymous/Everyone theo mô hình sản phẩm.
+For Windows ECS, Alibaba Cloud NAS SMB supports file sharing over SMB. **SMB ACLs** integrate with **Active Directory (AD)** to use domain user/group identities and Windows/NTFS-style rights (Security tab, inheritance). If **not joined to AD**, ACLs cannot enforce granular domain identities; access behaves as anonymous/Everyone under the product model.
 
-### 6.1. Hai chế độ sử dụng
+### 6.1. Two usage modes
 
-| Chế độ | Nhận diện user | Quyền và lưu ý |
+| Mode | User Identity | Permissions and Notes |
 | --- | --- | --- |
-| **Không nối AD** | Anonymous/Everyone | Không có phân quyền chi tiết theo người dùng AD; tránh cho dữ liệu cần bảo vệ |
-| **SMB với AD và ACL** | AD user/group (SID) | Có thể đặt ACL theo nhóm như finance-ro, finance-rw |
-| **SMB super admin** | Principal được cấu hình qua console | Phục hồi quyền khi file bị khóa ACL sai; phải kiểm soát chặt |
+| **Not AD-joined** | Anonymous/Everyone | No per-AD-user authorization; avoid for protected data |
+| **SMB with AD and ACLs** | AD user/group (SID) | Set ACLs by groups such as `finance-ro`, `finance-rw` |
+| **SMB super admin** | Principal configured via console | Recovers files locked by bad ACLs; control strictly |
 
-Theo tài liệu Alibaba Cloud SMB ACL cập nhật tháng 10/2026, root directory mặc định của SMB ACL có các ACE như **SYSTEM, Administrators, Everyone (chỉ thư mục gốc), CREATOR OWNER** với phạm vi kế thừa cụ thể. Không coi **Everyone** mặc định là policy dữ liệu an toàn. Có thể cấu hình tắt **Allow Anonymous Access** và chỉ cho danh tính domain hợp lệ.
+Per Alibaba Cloud SMB ACL docs updated October 2026, the default SMB ACL root directory contains ACEs such as **SYSTEM, Administrators, Everyone (root directory only), and CREATOR OWNER** with specific inheritance scopes. Never treat default **Everyone** as a secure data policy. You can disable **Allow Anonymous Access** and permit only valid domain identities.
 
-### 6.2. Mount Windows qua SMB
+### 6.2. Mounting Windows over SMB
 
-Địa chỉ ví dụ dưới đây là placeholder; mount target thực lấy trong NAS console. Trong Command Prompt Windows ECS cùng mạng được phép:
+The address below is a placeholder; copy the real mount target from the NAS console. In Windows ECS Command Prompt within an authorized network:
 
 ~~~bat
 net use Z: \\file-system-id.region.nas.aliyuncs.com\myshare
 net use
 ~~~
 
-Với Windows Server 2019 trở lên, có thể cân nhắc **New-SmbGlobalMapping** khi cần share xuất hiện cho nhiều session theo tài liệu. Với AD, sử dụng identity được cấp quyền và cơ chế quản lý credential an toàn. **Không nhúng password plaintext vào batch script** hoặc log command.
+On Windows Server 2019+, consider **`New-SmbGlobalMapping`** when shares must appear across multiple sessions per documentation. With AD, use authorized identities and secure credential handling. **Never embed plaintext passwords in batch scripts** or command logs.
 
-### 6.3. Thiết kế quyền thư mục SMB theo nhóm AD
+### 6.3. Designing SMB folder permissions by AD group
 
-Giả sử thư mục **Z:\finance** chứa báo cáo:
+Suppose folder **`Z:\finance`** stores reports:
 
-- Nhóm **FinanceWriters**: Modify/Write theo nhu cầu.
-- Nhóm **FinanceReaders**: Read & Execute.
-- Nhóm khác: không được cấp quyền; hạn chế quyền Everyone và inheritance không mong muốn.
-- Nhóm quản trị được kiểm soát: có đường khôi phục ACL trong trường hợp cấu hình sai.
+- Group **`FinanceWriters`**: Modify/Write as needed.
+- Group **`FinanceReaders`**: Read & Execute.
+- Other groups: no permissions granted; restrict Everyone and unwanted inheritance.
+- Controlled admin group: recovery path for ACLs in case of misconfiguration.
 
-Chỉnh bằng Windows **Properties → Security**, PowerShell ACL hoặc công cụ được Alibaba Cloud hỗ trợ. Với SMB AD của NAS, tài liệu có lưu ý việc quản lý ACL bằng File Explorer trên đường UNC trực tiếp có thể gặp lỗi xác minh AD; trong trường hợp đó, dùng **local symbolic link** theo hướng dẫn sản phẩm và đường dẫn quản trị phù hợp, không tự mở rộng quyền Everyone.
+Edit via Windows **Properties → Security**, PowerShell ACLs, or Alibaba Cloud-supported tools. For NAS SMB with AD, docs note editing ACLs via File Explorer directly on UNC paths can encounter AD verification issues; in that case, use a **local symbolic link** per product guidance and proper admin paths instead of widening Everyone permissions.
 
-**Tại một thời điểm trong cùng một Windows session**, NAS SMB có giới hạn không dùng đồng thời hai danh tính khác nhau trên cùng share. Nếu gặp lỗi mapping bằng credential khác, cần ngắt mapping cũ trước khi kết nối lại bằng đúng identity.
+**Within a single Windows session**, NAS SMB restricts mounting the same share simultaneously with two different identities. If re-mapping with another credential fails, disconnect the old mapping before reconnecting with the right identity.
 
-### 6.4. SMB không phải POSIX ACL
+### 6.4. SMB is not POSIX ACL
 
-Các ACL trên SMB dùng **Windows SID/AD** và cách kế thừa tương ứng, không tương đương trực tiếp UID/GID/umask trên NFS. Linux có thể mount SMB qua CIFS nhưng có các giới hạn tương thích, chmod/chown và cache/locking; Alibaba Cloud khuyến nghị **Linux → NFS**, **Windows → SMB**. Không xây dựng hệ thống hỗn hợp NFS/SMB cùng sửa dữ liệu mà không có một thử nghiệm và thiết kế quyền/lock được xác nhận.
+SMB ACLs use **Windows SID/AD** identities and NTFS-style inheritance, which do not map 1:1 to NFS UID/GID/umask. Linux can mount SMB via CIFS, yet faces compatibility limits around `chmod`/`chown`, caching, and locking; Alibaba Cloud recommends **Linux → NFS**, **Windows → SMB**. Never build mixed NFS/SMB setups modifying the same data without explicit verified locking and permission testing.
 
-## 7. Truy cập đồng thời: cùng thấy file không có nghĩa ghi đồng thời an toàn
+## 7. Concurrent Access: Seeing the Same File Does Not Mean Concurrent Writes Are Safe
 
-### 7.1. Phân biệt hai kiểu concurrency
+### 7.1. Distinguishing two concurrency patterns
 
-**Nhiều reader cùng đọc một file ít thay đổi** thường đơn giản: nhiều ECS mở cùng ảnh/template/báo cáo, không thay đổi nội dung. **Nhiều writer cùng chỉnh một file** phức tạp hơn vì mỗi process có bộ đệm, file descriptor, offset và thời điểm đồng bộ khác nhau.
+**Multiple readers reading a rarely changing file** is straightforward: multiple ECS instances open shared images/templates/reports without changing contents. **Multiple writers editing the same file** is much harder because each process holds separate buffers, file descriptors, offsets, and flush timings.
 
 ~~~mermaid
 sequenceDiagram
@@ -324,25 +324,25 @@ sequenceDiagram
     Note over NAS: File content can be overwritten / interleaved
 ~~~
 
-**NFS không cung cấp atomic append tương đương một hệ thống log transaction.** Một vài process cùng mở file theo chế độ append vẫn có thể ghi chồng hoặc chen xen nhau; Alibaba Cloud NAS có tài liệu riêng cảnh báo lỗi này.
+**NFS does not guarantee atomic appends equivalent to a transactional logging system.** Multiple processes opening a file in append mode can still overwrite or interleave writes; Alibaba Cloud NAS publishes dedicated guidance warning of this pitfall.
 
-| Mô hình truy cập | Rủi ro | Thiết kế ưu tiên |
+| Access Pattern | Risk | Preferred Design |
 | --- | --- | --- |
-| Nhiều ECS đọc file bất biến | Client cache và file bị đổi sau khi mở | Versioned filenames, reopen khi cần |
-| Một producer ghi, nhiều consumer đọc | Consumer có thể nhìn thấy file chưa hoàn chỉnh | Ghi file tạm, close/flush rồi publish |
-| Nhiều producer ghi các file **khác nhau** | Metadata contention khi quá nhiều file | Mỗi job/file một đường dẫn riêng |
-| Nhiều producer append **cùng một file** | Lost update, interleaving, offset race | Một writer hoặc lock + seek có kiểm thử |
-| Nhiều worker xử lý cùng một job | Duplicate processing, double write | Queue/DB job lease và idempotency |
-| Nhiều người sửa một tài liệu Windows | Save conflict, share mode và oplock | SMB/ứng dụng xử lý file lock, revision/conflict |
+| Many ECS reading immutable files | Client caching and files altered mid-read | Versioned filenames, reopen as needed |
+| One producer writes, many consumers read | Consumers may see incomplete files | Write temp file, close/flush, then publish |
+| Many producers writing **different** files | Metadata contention if file count explodes | Dedicated path per job/file |
+| Many producers appending **the same file** | Lost updates, interleaving, offset races | Single writer, or tested lock + seek |
+| Many workers picking up the same job | Duplicate processing, double writes | Queue/DB job leases and idempotency |
+| Multiple users editing a Windows doc | Save conflicts, share modes, oplocks | SMB/app file locking, revisions/conflicts |
 
-**Phương án Alibaba Cloud khuyến nghị:** Nếu nhiều process cần ghi log, cho **mỗi máy/process ghi một file riêng** rồi gom bằng Log Service, một collector hoặc bước tổng hợp sau. Tránh buộc NAS chịu contention trên một inode duy nhất.
+**Alibaba Cloud recommended pattern:** When multiple processes log output, have **each host/process write to its own separate file**, then collect via Log Service, a collector, or a downstream aggregation step. Avoid forcing NAS to handle contention on a single inode.
 
-### 7.2. Tính nhất quán của NFS và cache trên client
+### 7.2. NFS consistency and client-side caching
 
-NFS chia sẻ một namespace, nhưng **client cache** ảnh hưởng thời điểm thấy thay đổi của ECS khác. Tài liệu Alibaba Cloud NAS phân biệt:
+NFS shares one namespace, yet **client caches** affect when other ECS instances see changes. Alibaba Cloud NAS docs distinguish:
 
-- **Timeout-based eventual consistency:** Client có thể cache metadata, nội dung và danh sách thư mục trong một khoảng thời gian. Mặc định thời gian kiểm tra lại metadata thường thích ứng khoảng **1–60 giây** tùy NFS/Linux.
-- **Close-to-open (CTO) consistency:** Producer **open → write → close**, sau đó consumer **open mới** file sẽ đọc được phiên bản đã publish theo quy tắc NFS. Consumer giữ file descriptor mở từ trước có thể tiếp tục thấy dữ liệu cũ hoặc chưa đồng bộ.
+- **Timeout-based eventual consistency:** Clients can cache metadata, content, and directory listings for a window. Default metadata revalidation intervals typically adapt around **1–60 seconds** depending on NFS/Linux settings.
+- **Close-to-open (CTO) consistency:** Producer executes **open → write → close**, after which a consumer performing a **fresh open** reads the published version per NFS rules. A consumer holding an already-open file descriptor may continue seeing stale or unsynchronized data.
 
 ~~~mermaid
 sequenceDiagram
@@ -352,102 +352,102 @@ sequenceDiagram
     P->>NAS: Open file
     P->>NAS: Write updated content
     P->>NAS: Close file
-    P-->>C: Publish message FileReady
-    C->>NAS: Open file mới
-    NAS-->>C: Đọc nội dung đã publish
+    P-->>C: Publish FileReady message
+    C->>NAS: Open fresh file handle
+    NAS-->>C: Read published content
 ~~~
 
-Với hệ thống xử lý file:
+For file-processing pipelines:
 
-1. Producer hoàn tất ghi, flush/close file và bảo đảm dữ liệu cần thiết được commit theo semantics ứng dụng.
-2. Producer phát event (Message Queue/EventBridge hoặc record DB) **sau** khi file sẵn sàng.
-3. Consumer **mở file mới** sau event, không tái sử dụng handle đã mở trước.
-4. Dùng **version/file name duy nhất** để tránh consumer còn cache bản cũ.
-5. Nếu consumer không thấy file mới ngay trong directory listing, xử lý retry/backoff có giới hạn, không suy ra file chưa được tạo chỉ từ lần liệt kê đầu.
+1. Producer finishes writing, flushes/closes the file, and ensures data commits per app semantics.
+2. Producer emits an event (Message Queue/EventBridge or DB record) **after** the file is ready.
+3. Consumer **opens a fresh handle** upon receiving the event instead of reusing an old open descriptor.
+4. Use **unique versioned filenames** to prevent consumers from serving cached older versions.
+5. If a consumer does not immediately see the new file in directory listings, apply bounded retry/backoff rather than assuming creation failed on the first listing.
 
-Không coi điều này là **transaction đa file**. Atomicity của rename một path, lock file và tính nhất quán của database là những bảo đảm khác nhau.
+Do not treat this as a **multi-file transaction**. Single-path rename atomicity, file locks, and database transactions provide different guarantees.
 
-### 7.3. Cache metadata tạo ra hiện tượng lạ
+### 7.3. Metadata caching creates surprising symptoms
 
-Một worker trên ECS-A vừa tạo /jobs/output/abc.json, nhưng ECS-B gọi **ls** vẫn chưa thấy tên file. Hoặc ECS-A cập nhật nội dung còn ECS-B đang giữ handle đọc cũ. Đây có thể là **caching**, không nhất thiết là mất dữ liệu.
+A worker on ECS-A creates `/jobs/output/abc.json`, yet ECS-B running **`ls`** does not see the filename immediately. Or ECS-A updates content while ECS-B holds an old read handle. This is often **caching**, not necessarily data loss.
 
-Để xác minh:
+To inspect:
 
 ~~~bash
-# Chỉ dùng trên đường dẫn NAS đã mount, theo quyền của máy lab.
+# Run only on mounted NAS paths authorized on your lab host.
 findmnt -T /mnt/nas
 mount | grep -F /mnt/nas
 stat /mnt/nas/jobs/output/abc.json
 date -u
 ~~~
 
-Không tùy ý tắt mọi cache mount vì có thể tăng đáng kể metadata RPC, latency và tải NAS. Nếu workload cần consistency chặt, ưu tiên workflow đóng/mở file, publish theo version và kiểm tra thực tế; điều chỉnh mount cache options theo tài liệu sản phẩm và benchmark riêng.
+Never blindly disable all mount caching, as that sharply increases metadata RPCs, latency, and NAS load. When strict consistency is required, prefer close-then-open workflows, versioned publishing, and real tests; adjust mount cache options only with product documentation and dedicated benchmarks.
 
-## 8. Khóa tệp: advisory lock, NFSv3 và NFSv4.0
+## 8. File Locking: Advisory Locks, NFSv3, and NFSv4.0
 
-### 8.1. Khóa dùng để giải quyết vấn đề nào?
+### 8.1. What problem do locks solve?
 
-**File lock** cho phép các process phối hợp để không thực hiện các thay đổi xung đột trong một khoảng thời gian:
+**File locks** allow cooperating processes to avoid conflicting edits over a window:
 
-- **Shared/read lock:** Nhiều reader cùng giữ khóa theo cơ chế hỗ trợ, writer phải chờ hoặc báo bận.
-- **Exclusive/write lock:** Một writer giữ khóa, các writer/reader có phối hợp chờ lượt.
-- **Blocking:** Đợi đến khi lấy được lock.
-- **Non-blocking:** Trả về lỗi **EAGAIN/EWOULDBLOCK** nếu có lock xung đột, để ứng dụng retry/backoff.
+- **Shared/read lock:** Multiple readers can hold locks together per supported semantics; writers wait or receive busy status.
+- **Exclusive/write lock:** One writer holds the lock; cooperating writers/readers wait their turn.
+- **Blocking:** Waits until the lock is acquired.
+- **Non-blocking:** Immediately returns **`EAGAIN`/`EWOULDBLOCK`** on conflict so the app can retry/backoff.
 
-**Lock trên NFS thường mang tính advisory đối với các tiến trình tuân thủ giao thức lock.** Nó không bảo vệ trước process cố ý ghi trực tiếp mà bỏ qua cơ chế khóa, hoặc ứng dụng dùng giao thức/client không hỗ trợ tương thích. Hãy kiểm thử trên các OS/kernel và mount option thực.
+**Locks over NFS are typically advisory for processes obeying the lock protocol.** They do not stop an uncooperative process writing directly without locking, or an app using an incompatible client/protocol. Test on your exact OS/kernel and mount options.
 
-### 8.2. Khác biệt giữa NFSv3 và NFSv4.0
+### 8.2. Differences between NFSv3 and NFSv4.0
 
-| Tiêu chí | **NFSv3** | **NFSv4.0** |
+| Criterion | **NFSv3** | **NFSv4.0** |
 | --- | --- | --- |
-| Stateful? | NFS core chủ yếu stateless | Stateful cho open/lock |
-| File lock | Không tích hợp vào core NFSv3; về chuẩn cần **NLM/lockd** bổ trợ | Lock là phần của NFSv4 |
-| Hướng dẫn Alibaba Cloud NAS | Ưu tiên khi các máy không cùng sửa một file | Ưu tiên khi nhiều ECS cần sửa cùng file |
-| ACL mở rộng | POSIX ACL khi bật tính năng NFS ACL | NFSv4 ACL |
-| Rủi ro | Client mount có **nolock**, NLM không đồng nhất hoặc không hỗ trợ | Lock state có thể bị gián đoạn/mất khi client/server recovery |
-| Tính năng giới hạn | Theo NAS NFSv3 | NAS chỉ hỗ trợ **NFSv4.0**, không mặc định 4.1/4.2 |
+| Stateful? | Core NFS is mostly stateless | Stateful for open/lock |
+| File locking | Not built into core NFSv3; standard requires external **NLM/`lockd`** | Locking is built into NFSv4 |
+| Alibaba Cloud NAS guidance | Prefer when machines do not edit the same file concurrently | Prefer when multiple ECS edit the same file concurrently |
+| Extended ACLs | POSIX ACL when NFS ACL enabled | NFSv4 ACL |
+| Risks | Clients mounted with **`nolock`**, inconsistent or unsupported NLM | Lock state can be disrupted/lost during client/server recovery |
+| Feature limits | Per NAS NFSv3 | NAS supports **NFSv4.0** only, not 4.1/4.2 by default |
 
-**Rất quan trọng:** Trong Alibaba Cloud NAS, tài liệu lưu ý **NFSv3 không nhận diện trạng thái khóa NFSv4**. Nếu cùng một file system bị mount lẫn NFSv3 và NFSv4.0, writer NFSv3 có thể ghi đè thay đổi do writer NFSv4 đã khóa. Vì vậy **không thiết kế hai nhóm process khóa cùng file nếu nhóm này dùng v3, nhóm kia dùng v4**.
+**Crucial:** In Alibaba Cloud NAS, documentation warns **NFSv3 does not recognize NFSv4 lock state**. If the same file system is mounted via both NFSv3 and NFSv4.0, an NFSv3 writer can overwrite edits locked by an NFSv4 writer. Therefore **never design two process groups locking the same file if one mounts v3 and the other v4**.
 
-Nhiều lệnh mount NFSv3 ví dụ của Alibaba Cloud có tùy chọn **nolock**. Điều này thuận tiện cho workload không dùng lock nhưng **không phù hợp** làm nền tảng cho ghi đồng thời có điều phối. Trên NFSv4.0, **không thêm nolock** để xử lý lỗi khóa khi ứng dụng cần file locking.
+Many Alibaba Cloud NFSv3 sample mount commands include **`nolock`**. This suits lock-free workloads yet is **unsuitable** for coordinated concurrent writes. On NFSv4.0, **never add `nolock`** to work around lock errors when the app needs file locking.
 
-### 8.3. Khóa không tương đương một giao dịch
+### 8.3. A lock is not a transaction
 
 ~~~mermaid
 flowchart TD
-    START["Process muốn cập nhật file"] --> LOCK{"Lấy exclusive lock được?"}
-    LOCK -- "Không" --> WAIT["Retry/backoff hoặc trả Busy"]
+    START["Process wants to update file"] --> LOCK{"Acquire exclusive lock?"}
+    LOCK -- "No" --> WAIT["Retry/backoff or return Busy"]
     WAIT --> LOCK
-    LOCK -- "Có" --> READ["Đọc state hiện tại"]
-    READ --> WRITE["Ghi thay đổi"]
-    WRITE --> SYNC["Flush/fsync theo nhu cầu"]
+    LOCK -- "Yes" --> READ["Read current state"]
+    READ --> WRITE["Write changes"]
+    WRITE --> SYNC["Flush/fsync as needed"]
     SYNC --> UNLOCK["Release lock"]
-    UNLOCK --> DONE["Hoàn tất"]
+    UNLOCK --> DONE["Complete"]
 ~~~
 
-Nếu process chết giữa write và fsync, có lock không bảo đảm file chứa phiên bản hợp lệ. Nếu một process giữ lock quá lâu, các process khác có thể bị chặn. Một thiết kế ổn định cần **timeout**, **retry có backoff**, **idempotency**, kiểm tra lock state sau network failure và chiến lược phục hồi file hỏng.
+If a process crashes between `write` and `fsync`, holding a lock does not ensure the file contains a valid version. If one process holds a lock too long, peers stall. Robust designs need **timeouts**, **backoff retries**, **idempotency**, post-network-fault lock re-verification, and corrupt-file recovery.
 
-### 8.4. Ví dụ khóa bằng flock trên NFSv4.0
+### 8.4. Locking example with `flock` on NFSv4.0
 
-Giả sử General-purpose NAS đã mount **NFSv4.0** trên cả hai ECS, mỗi process đều tuân thủ cùng một quy tắc khóa:
+Assume General-purpose NAS is mounted via **NFSv4.0** on both ECS instances and every process obeys the same locking discipline:
 
 ~~~bash
-# Thử trên cả ECS-A/ECS-B trong lab.
+# Test across both ECS-A/ECS-B in lab.
 findmnt -T /mnt/nas -o SOURCE,FSTYPE,OPTIONS
 
-# Chỉ một process được chạy critical section tại một thời điểm
-# nếu lock thực sự được quản lý chung qua NAS.
+# Only one process may execute the critical section at a time
+# if locking truly coordinates across NAS.
 flock -x /mnt/nas/lab-shop/job.lock \
   -c 'echo "critical section on $(hostname)"; sleep 5'
 ~~~
 
-**Kiểm chứng bắt buộc:** Mở hai terminal trên **hai ECS khác nhau**, chạy lệnh gần đồng thời và quan sát terminal thứ hai có đợi khóa không. Nếu cả hai tiến trình đều chạy đồng thời, **dừng dùng lock đó để bảo vệ dữ liệu** và kiểm tra NFS protocol/mount options, công cụ flock, đường dẫn lock cùng filesystem và hành vi client.
+**Mandatory verification:** Open two terminals on **two different ECS instances**, run the command nearly simultaneously, and observe whether the second terminal blocks waiting for the lock. If both run concurrently, **stop relying on that lock for data protection** and inspect NFS protocol/mount options, `flock` tooling, lock path filesystem match, and client behavior.
 
-Đừng dùng **flock trên file lock nằm ở ổ local /tmp** rồi mong nó điều phối các ECS khác. Lock file phải nằm trong **cùng hệ thống lock được chia sẻ**; chỉ trùng tên file local là không đủ.
+Never place **`flock` lock files on local `/tmp`** expecting it to coordinate separate ECS instances. The lock file must sit on the **shared lock-capable filesystem**; matching local filenames alone coordinates nothing.
 
-### 8.5. Ví dụ Python minh họa cách append có lock
+### 8.5. Python example illustrating locked append
 
-Đây là ví dụ **dạy cơ chế**, không phải thư viện production hay cam kết atomic append trong mọi NFS/kernel. Tất cả writer cần cùng NFSv4.0, cùng đường dẫn và cùng cơ chế khóa:
+This example **teaches the mechanics**, not a production library or guarantee of atomic append across all NFS/kernel setups. All writers must share NFSv4.0, the exact path, and the same lock mechanism:
 
 ~~~python
 import fcntl
@@ -470,27 +470,27 @@ def append_with_lock(message: str) -> None:
 append_with_lock("writer-A completed")
 ~~~
 
-**Hạn chế rất quan trọng:** Với NFS, **O_APPEND không được bảo đảm atomic giữa các client**. Tài liệu Alibaba Cloud hướng dẫn mô hình **O_APPEND + O_DIRECT + flock + lseek(SEEK_END) + write** để giảm nguy cơ overwrite khi buộc phải append một file; O_DIRECT có yêu cầu về alignment/buffer và phải được triển khai, thử nghiệm ở mức hệ điều hành. Mẫu Python ở trên chưa sử dụng O_DIRECT và **không nên xem là bảo đảm atomic append trên NFS khi chịu tải thật**. Nếu có thể, nên để mỗi worker ghi file riêng hoặc đưa log vào **SLS**.
+**Critical limitation:** Over NFS, **`O_APPEND` is not guaranteed atomic across clients**. Alibaba Cloud docs describe **`O_APPEND + O_DIRECT + flock + lseek(SEEK_END) + write`** to reduce overwrite risk when forced to append a shared file; `O_DIRECT` imposes alignment/buffer constraints that must be implemented and tested at the OS layer. The Python sample above does not use `O_DIRECT` and **should not be treated as guaranteeing atomic NFS appends under real load**. Whenever possible, let each worker write its own file or send logs to **SLS**.
 
-### 8.6. Khóa khi process chết hoặc mạng bị ngắt
+### 8.6. Locks when a process crashes or networking drops
 
-NFSv4 giữ trạng thái khóa ở server và client theo giao thức. Khi client mất mạng, reboot hoặc session bị gián đoạn, một process có thể tưởng còn lock dù server đã phục hồi trạng thái khác. Ứng dụng phải:
+NFSv4 maintains lock state on both server and client per protocol. When a client loses networking, reboots, or interrupts its session, a process might believe it still holds a lock even after server recovery resets state. Applications must:
 
-1. Xử lý lỗi **EAGAIN, EIO, ETIMEDOUT, ESTALE** đúng ngữ nghĩa.
-2. Không tự lặp lại thao tác ghi **không idempotent** khi chưa biết lần trước thành công hay thất bại.
-3. Dùng timeout và cảnh báo nếu khóa bị giữ lâu; có runbook phục hồi.
-4. Kiểm tra lại state sau reconnect trước khi ghi tiếp.
-5. Với tính đúng đắn cao, dùng **lease/fencing token** từ hệ thống điều phối đáng tin cậy hoặc một DB/queue phù hợp, không trông chờ độc nhất vào file lock.
+1. Handle **`EAGAIN`, `EIO`, `ETIMEDOUT`, `ESTALE`** according to their semantics.
+2. Never blindly retry **non-idempotent** writes when previous outcome is unknown.
+3. Enforce timeouts and alert on long-held locks; maintain a recovery runbook.
+4. Re-verify state after reconnecting before resuming writes.
+5. For strict correctness, use **leases/fencing tokens** from a reliable coordinator or DB/queue rather than relying solely on file locks.
 
-**Không xóa file .lock để phá khóa đang giữ** mà không hiểu loại khóa. Với flock/fcntl, khóa gắn với trạng thái file/open trên hệ điều hành và giao thức; xóa một tên file có thể khiến process mới khóa inode **khác**, làm cả hai đi vào critical section.
+**Never delete a `.lock` file to break a held lock** without understanding the lock type. With `flock`/`fcntl`, locks bind to open file/inode state in the OS and protocol; unlinking a filename lets a new process lock a **different inode**, allowing two writers into the critical section simultaneously.
 
-## 9. Ghi file tạm, publish bằng rename và tránh đọc file dở dang
+## 9. Writing Temp Files, Publishing via Rename, and Avoiding Partial Reads
 
-Khi producer tạo một báo cáo hoặc hình ảnh:
+When a producer generates a report or image:
 
-**Không tốt:** mở file đích và ghi dần trong khi consumer có thể đọc ngay từ file đó.
+**Poor approach:** open the target file and write incrementally while consumers might already read it.
 
-**Tốt hơn:** tạo một file tạm **duy nhất** trong cùng NAS directory, ghi xong, flush/fsync/close theo yêu cầu, rồi **rename** thành tên đích; consumer chỉ nhận event sau khi publish hoàn tất.
+**Better approach:** create a **unique** temporary file in the same NAS directory, finish writing, flush/`fsync`/close as needed, and then **rename** to the target name; consumers receive events only after publishing completes.
 
 ~~~mermaid
 sequenceDiagram
@@ -503,11 +503,11 @@ sequenceDiagram
     P->>NAS: Rename temp -> report-v23.json
     P->>Q: Publish report-v23.json ready
     Q-->>C: Receive event
-    C->>NAS: Open report-v23.json mới
+    C->>NAS: Freshly open report-v23.json
     NAS-->>C: Read complete published file
 ~~~
 
-### 9.1. Python: publish file bằng tên duy nhất
+### 9.1. Python: publishing files with unique names
 
 ~~~python
 from pathlib import Path
@@ -526,50 +526,50 @@ with open(tmp_path, "xb") as stream:
     stream.flush()
     os.fsync(stream.fileno())
 
-# Chỉ rename trong CÙNG filesystem; đây là ví dụ lab.
+# Rename only within the SAME filesystem; this is a lab example.
 os.replace(tmp_path, final_path)
 print(final_path)
 ~~~
 
-Trong môi trường thật, nên:
+In real environments, make sure to:
 
-- Tạo temp và final trên **cùng NAS filesystem**, không rename từ local disk sang NAS (không atomic qua hai filesystem).
-- Phát hành **versioned filename** như report-v23.json nếu có nhiều producer; không ghi đè report.json khi có reader cũ giữ handle.
-- Có chính sách dọn file temp bị bỏ lại sau crash, **không xóa file của job đang chạy**.
-- Khi cần durability mạnh, xét thêm việc fsync directory theo khả năng hệ điều hành/protocol và thử khôi phục.
-- Kiểm soát việc hai producer chọn cùng final name bằng job ID, compare-and-swap ở DB hoặc cơ chế lock.
+- Create temp and final files on the **same NAS filesystem**; never rename across local disk and NAS (not atomic across two filesystems).
+- Publish **versioned filenames** like `report-v23.json` when multiple producers exist; avoid overwriting `report.json` while legacy readers hold open handles.
+- Implement cleanup for abandoned temp files left after crashes **without deleting files of active jobs**.
+- Where high durability is needed, consider directory `fsync` per OS/protocol support and test recovery.
+- Prevent two producers from picking the same final filename via job IDs, DB compare-and-swap, or locks.
 
-Rename trên cùng filesystem cho phép xuất bản một tên file hoàn chỉnh theo thao tác tên trong các điều kiện hỗ trợ, nhưng **không tạo transaction đa file** và không bắt client đã mở file cũ thấy phiên bản mới ngay. NFS cache và close-to-open vẫn ảnh hưởng trải nghiệm đọc.
+Same-filesystem rename publishes a complete file under supported semantics, yet **does not create a multi-file transaction** and does not force clients holding old open handles to immediately see the new version. NFS caching and close-to-open rules still apply.
 
-### 9.2. Khi nào nên đưa metadata vào RDS hoặc job queue?
+### 9.2. When should metadata live in RDS or a job queue?
 
-Giả sử 50 worker cùng muốn nhận job **JOB-42**. Dùng file **job-42.lock** trên NAS làm hàng đợi có thể dẫn tới duplicate processing khi client crash/mất mạng. Cách đáng tin cậy hơn:
+Suppose 50 workers try to claim job **JOB-42**. Using a **`job-42.lock`** file on NAS as a queue can cause duplicate execution during client crashes or network blips. A far more reliable architecture:
 
-- **RDS** giữ job status, version, owner, transition và transaction/unique constraint.
-- **Message Queue** phân phối công việc, consumer thực hiện idempotency.
-- **NAS** giữ input/output file hoặc dữ liệu làm việc đã được cấp quyền.
-- Một record **output ready** chỉ được công bố sau khi file được publish thành công.
+- **RDS** stores job status, version, owner, state transitions, and transactional/unique constraints.
+- **Message Queue** distributes work; consumers implement idempotency.
+- **NAS** holds authorized input/output payload files.
+- An **output ready** record is published only after the file publish finishes.
 
-Điều này tách **điều phối nghiệp vụ** khỏi **lưu trữ file**, giảm lock contention và giúp quan sát/audit tốt hơn.
+This separates **business coordination** from **file storage**, reducing lock contention and improving observability/auditing.
 
-## 10. Mount NAS cho ECS và ACK mà không phá cơ chế khóa
+## 10. Mounting NAS for ECS and ACK Without Breaking Locking
 
-### 10.1. Chuẩn bị trước khi mount
+### 10.1. Pre-mount checklist
 
-1. Tạo **General-purpose NAS file system** trong Region phù hợp.
-2. Chọn **NFS** nếu là Linux ECS/ACK, **SMB** nếu là Windows.
-3. Tạo mount target trong VPC được phép; ghi lại **mount target address** từ NAS console.
-4. Tạo **custom permission group** và các rule phù hợp cho nguồn private IP/vSwitch.
-5. Kiểm tra ECS/ACK node có network route/DNS đến mount target; security group/firewall cho phép cổng dịch vụ.
-6. Chuẩn hóa UID/GID và group permissions trước khi ứng dụng bắt đầu ghi dữ liệu.
-7. Xác định NFS version **trước khi dùng ACL và locks**; không trộn NFSv3/NFSv4.0 tùy tiện.
+1. Create a **General-purpose NAS file system** in the target Region.
+2. Choose **NFS** for Linux ECS/ACK, **SMB** for Windows.
+3. Create a mount target in an authorized VPC; record the **mount target address** from the NAS console.
+4. Create a **custom permission group** with rules scoped to source private IPs/vSwitches.
+5. Verify ECS/ACK nodes have network routes/DNS to the mount target and security groups/firewalls allow required ports.
+6. Standardize UID/GID and group permissions before apps begin writing.
+7. Decide the NFS version **before relying on ACLs and locks**; never casually mix NFSv3 and NFSv4.0.
 
-### 10.2. Ví dụ mount NFSv4.0 trên Linux
+### 10.2. Example NFSv4.0 mount on Linux
 
-Lệnh minh họa, thay mount target address bằng địa chỉ thật trong console; chỉ chạy trên ECS lab được phép:
+Illustrative command—replace mount target address with the live console address and run only on an authorized lab ECS:
 
 ~~~bash
-# Một số distro cần cài nfs-utils hoặc nfs-common từ repo.
+# Some distros require installing nfs-utils or nfs-common from repo.
 sudo mkdir -p /mnt/nas
 
 sudo mount -t nfs \
@@ -581,43 +581,43 @@ mount | grep /mnt/nas
 df -hT /mnt/nas
 ~~~
 
-**Giải thích các mount option quan trọng:**
+**Explanation of key mount options:**
 
-| Tham số | Mục đích / tác động |
+| Parameter | Purpose / Effect |
 | --- | --- |
-| **vers=4.0** | Dùng NFSv4.0 thay vì dựa vào auto-negotiation |
-| **hard** | Khi NAS tạm không phản hồi, NFS client tiếp tục retry; giúp tránh một số lỗi dữ liệu do soft timeout |
-| **proto=tcp** | Giao thức vận chuyển TCP |
-| **rsize/wsize** | Kích thước khối đọc/ghi; ví dụ 1 MiB theo khuyến nghị thường gặp |
-| **timeo/retrans** | Cấu hình thời gian và lần retry theo client |
-| **noresvport** | Cho phép dùng source port không bắt buộc privileged port, phù hợp hướng dẫn Alibaba Cloud |
+| **`vers=4.0`** | Pin NFSv4.0 rather than relying on auto-negotiation |
+| **`hard`** | When NAS temporarily stops responding, the NFS client keeps retrying; prevents certain silent data errors from soft timeouts |
+| **`proto=tcp`** | TCP transport protocol |
+| **`rsize`/`wsize`** | Read/write block size; e.g., 1 MiB per common recommendations |
+| **`timeo`/`retrans`** | Client timeout and retry count settings |
+| **`noresvport`** | Permits non-privileged source ports, aligning with Alibaba Cloud guidance |
 
-**Không dùng soft mount cho dữ liệu cần nhất quán** chỉ vì muốn ứng dụng thoát nhanh khi NAS chậm. Tài liệu Alibaba Cloud nhấn mạnh **hard**; soft có thể làm thao tác I/O thất bại ngoài kỳ vọng hoặc làm dữ liệu không nhất quán. Khi NAS unavailable, hard mount có thể khiến lệnh chờ lâu; phải thiết kế application timeout, thread pool và monitoring phù hợp.
+**Never use `soft` mounts for data needing consistency** just to make apps fail fast when NAS slows. Alibaba Cloud docs emphasize **`hard`**; `soft` can cause unexpected I/O failures or inconsistent files. Because `hard` mounts wait when NAS is unreachable, build proper application timeouts, thread pools, and monitoring.
 
-Nếu dùng NFSv3 cho kịch bản đọc file/ghi độc lập, phải mount theo tài liệu của loại NAS; nhiều ví dụ mặc định có **vers=3,nolock**. **Không dùng cấu hình NFSv3 có nolock** rồi đưa vào workload yêu cầu lock giữa nhiều máy.
+If using NFSv3 for lock-free read/independent-write scenarios, mount per that NAS type's docs; many default examples specify **`vers=3,nolock`**. **Never mount with `vers=3,nolock`** for workloads requiring multi-machine locking.
 
-### 10.3. Mount tự động và kiểm tra sau reboot
+### 10.3. Automatic mounts and post-reboot checks
 
-Sau khi mount thủ công thành công mới cấu hình **/etc/fstab** hoặc systemd mount/automount unit. Tránh viết credential vào fstab. Khi dùng fstab, cần xử lý **network-online dependency**, boot order và NFS unavailable; ví dụ option **_netdev** có thể hữu ích.
+Configure **`/etc/fstab`** or systemd mount/automount units only after verifying manual mounts work. Avoid putting credentials in `fstab`. With `fstab`, address **`network-online` dependencies**, boot ordering, and unavailable NAS behavior; options like **`_netdev`** help.
 
-Một sơ đồ nội dung fstab minh họa (không dùng nguyên xi trước khi kiểm tra môi trường):
+Illustrative `fstab` layout (do not apply verbatim before testing your environment):
 
 ~~~text
 file-system-id.region.nas.aliyuncs.com:/ /mnt/nas nfs4 vers=4.0,hard,noresvport,_netdev 0 0
 ~~~
 
-Kiểm tra kỹ cú pháp và khả năng mount trên lab trước reboot. Mount sai có thể làm dịch vụ đợi network hoặc boot timeout. Không xóa mount target khi ECS đang sử dụng; unmount theo quy trình trước khi thu hồi.
+Verify syntax and test mounting in a lab before rebooting. Bad entries can stall boot waiting on networking or hang startup. Never delete a mount target while ECS instances are still using it; unmount properly first.
 
-### 10.4. ACK: PersistentVolume và ReadWriteMany
+### 10.4. ACK: PersistentVolume and ReadWriteMany
 
-Trong Container Service for Kubernetes (ACK), NAS có thể được dùng qua **CSI driver**, PersistentVolume/PersistentVolumeClaim và StorageClass theo tài liệu ACK. NAS thường phù hợp trường hợp nhiều pod cần truy cập cùng dữ liệu qua **ReadWriteMany (RWX)**, nhưng RWX chỉ xác định **quyền mount nhiều node**, không tự đảm bảo:
+In Container Service for Kubernetes (ACK), NAS can be consumed via a **CSI driver**, PersistentVolume/PersistentVolumeClaim, and StorageClass per ACK docs. NAS often fits multi-pod shared access via **ReadWriteMany (RWX)**, yet RWX only grants **multi-node mountability**—it does not guarantee:
 
-- Mọi pod dùng cùng numeric UID/GID.
-- Mọi process được phép ghi/chown.
-- Nhiều pod cùng append một file sẽ atomic.
-- File locking hoạt động khi NFS mount dùng tùy chọn không phù hợp.
+- Every pod runs with matching numeric UID/GID.
+- Every process can write/`chown`.
+- Multiple pods appending to one file will be atomic.
+- File locking works if the NFS mount uses incompatible options.
 
-Ví dụ một Pod cần chạy non-root:
+Example Pod running non-root:
 
 ~~~yaml
 apiVersion: v1
@@ -642,171 +642,171 @@ spec:
         claimName: nas-pvc-lab
 ~~~
 
-**Điều kiện:** Đây là **manifest minh họa**, yêu cầu PVC đã tồn tại và thực sự trỏ vào NAS. **fsGroup** không bảo đảm sửa được ownership nếu NAS bị **root_squash** hoặc CSI driver/volume không thực hiện thay đổi quyền như mong muốn. Nếu pod báo **chown: Operation not permitted**, hãy kiểm tra runAsUser, fsGroup, ACL, UID/GID, mount permission group và UserAccessType trước khi bỏ root_squash.
+**Conditions:** This is an **illustrative manifest** requiring an existing PVC backed by NAS. **`fsGroup`** is not guaranteed to rewrite ownership if NAS enforces **`root_squash`** or the CSI driver/volume skips permission changes. If pods fail with **`chown: Operation not permitted`**, inspect `runAsUser`, `fsGroup`, ACLs, UID/GID, mount permission groups, and `UserAccessType` before disabling `root_squash`.
 
-Với PVC động, cần kiểm tra **reclaimPolicy** và các option **archiveOnDelete**: xóa PVC/PV có thể tác động tới thư mục/dữ liệu backend theo cấu hình. Với dữ liệu cần bảo toàn, cân nhắc **Retain** và backup trước khi xóa.
+For dynamic PVCs, inspect **`reclaimPolicy`** and **`archiveOnDelete`** options: deleting a PVC/PV can impact backend folders/data depending on config. For data to preserve, prefer **`Retain`** and back up before deletion.
 
-### 10.5. NFS access point và bảo mật bổ sung
+### 10.5. NFS access points and extra security
 
-Alibaba Cloud có **NAS access points** cho những General-purpose NFS file systems hỗ trợ để tách quyền truy cập theo ứng dụng/user, sử dụng root directory/danh tính trong phạm vi feature. NAS access point yêu cầu **encryption in transit** khi mount ECS theo tài liệu, không hỗ trợ truy cập access point bằng mount NFS không mã hóa.
+Alibaba Cloud offers **NAS access points** on supported General-purpose NFS file systems to isolate access per application/user using scoped root directories and identities. Per docs, NAS access points require **encryption in transit** when mounted from ECS and do not permit unencrypted NFS mounts.
 
-Access point, mount permission group và ACL giải quyết các lớp khác nhau; đừng cho rằng tạo access point là có thể bỏ quản lý UID/GID hoặc ứng dụng authorization. Xem khả năng hỗ trợ tại Region/loại filesystem trước khi áp dụng.
+Access points, mount permission groups, and ACLs govern separate layers; never assume creating an access point removes the need to manage UID/GID or app-level authorization. Check availability by Region and filesystem type before adopting.
 
-## 11. Bảo mật dữ liệu và quản trị quyền
+## 11. Data Security and Permission Governance
 
-### 11.1. Quyền RAM khác quyền đọc file qua NFS
+### 11.1. RAM permissions differ from reading files over NFS
 
-**Resource Access Management (RAM)** kiểm soát ai được gọi NAS API: tạo/xóa filesystem, mount target, permission group, snapshot/backup configuration theo khả năng. RAM role được gán cho ECS **không tự tương đương** Linux UID/GID có quyền mở file NFS.
+**Resource Access Management (RAM)** controls who calls NAS APIs: creating/deleting filesystems, mount targets, permission groups, snapshot/backup configurations. A RAM role attached to ECS **does not equal** a Linux UID/GID permitted to open NFS files.
 
-| Lớp | Ví dụ điều khiển | Chặn điều gì? |
+| Layer | Control Example | What It Blocks |
 | --- | --- | --- |
-| **RAM/Console/API** | Chỉ team platform có nas:ModifyAccessRule | Người dùng cloud sửa permission group tùy tiện |
-| **VPC/mount target** | Private network, route, SG và NACL | Host ngoài mạng không thể tới mount |
-| **NAS permission group** | Source CIDR, RW/RO, squash | Host không được phép mount hoặc ghi qua protocol |
-| **NFS POSIX/NFSv4 ACL** | UID/GID, quyền thư mục/file | User/process thiếu quyền mở/sửa |
-| **SMB ACL/AD** | Domain group, NTFS-like ACL | User Windows không được quyền thao tác |
-| **Application authentication** | User đăng nhập/đã thanh toán | Người dùng cuối không có quyền tải file |
+| **RAM/Console/API** | Only platform team holds `nas:ModifyAccessRule` | Cloud users arbitrarily altering permission groups |
+| **VPC/mount target** | Private network, routes, SGs, NACLs | Unauthorized network hosts reaching the mount target |
+| **NAS permission group** | Source CIDRs, RW/RO, squash | Unauthorized hosts mounting or writing via protocol |
+| **NFS POSIX/NFSv4 ACLs** | UID/GID, directory/file rights | Unauthorized OS users/processes opening/editing files |
+| **SMB ACLs/AD** | Domain groups, NTFS-like ACLs | Unauthorized Windows users acting on files |
+| **Application authorization** | Logged-in/paying user checks | End users downloading someone else's files |
 
-Ví dụ một API Spring Boot có quyền OS đọc **/mnt/nas/invoices/** không có nghĩa mọi người dùng gọi API được đọc mọi hóa đơn. **Authorization nghiệp vụ** phải xác minh chủ sở hữu invoice/trạng thái account trước khi đọc file tương ứng. Không lấy quyền NAS group làm thay thế quyền người dùng cuối.
+For example, a Spring Boot API holding OS rights to read **`/mnt/nas/invoices/`** does not mean any API caller should read every invoice. **Business authorization** must verify invoice ownership/account status before serving files. Never substitute NAS group permissions for end-user authorization.
 
-### 11.2. Hạn chế root và quyền anonymous
+### 11.2. Restricting root and anonymous access
 
-- Với NFS, ưu tiên **root_squash** khi workload không cần root trên NAS; dùng no_squash chỉ có phê duyệt và lý do.
-- Đồng bộ numeric UID/GID cho service account để ứng dụng chạy non-root.
-- Giảm quyền other/everyone và dùng nhóm theo vai trò.
-- Với SMB, ưu tiên **AD + SMB ACL**, tắt anonymous access nếu tài liệu có tính năng và yêu cầu nghiệp vụ cần phân quyền.
-- Đừng mở permission group cho **0.0.0.0/0** chỉ để sửa lỗi; đó là dấu hiệu cấp quá rộng trong VPC.
+- On NFS, prefer **`root_squash`** when workloads do not need NAS root; use `no_squash` only with explicit justification and approval.
+- Standardize numeric UID/GID for service accounts so apps run non-root.
+- Minimize `other`/`everyone` rights and grant access via role-based groups.
+- On SMB, prefer **AD + SMB ACLs**, disabling anonymous access where supported and required by data sensitivity.
+- Never open a permission group to **`0.0.0.0/0`** just to bypass errors; that exposes the share across the VPC.
 
-### 11.3. Mã hóa và backup
+### 11.3. Encryption and backups
 
-NAS có tùy chọn mã hóa dữ liệu **at rest** và **in transit** theo filesystem/protocol, Region và khả năng sản phẩm. **VPC private không tự đồng nghĩa traffic NFS/SMB được mã hóa đầu cuối.** Với workload yêu cầu bảo mật khi truyền, thiết kế NFS encryption-in-transit, SMB encryption hoặc access point theo hướng dẫn và kiểm tra tương thích client.
+NAS supports **at-rest** and **in-transit** encryption depending on filesystem/protocol, Region, and product features. **A private VPC does not automatically encrypt NFS/SMB traffic end-to-end.** When transport confidentiality is required, configure NFS encryption in transit, SMB encryption, or access points per guides and test client compatibility.
 
-Về dữ liệu:
+For data protection:
 
-- Dùng **Cloud Backup** hoặc cơ chế backup NAS phù hợp để phục hồi file bị xóa/sửa sai hoặc sự cố logic.
-- Ghi nhận **RPO/RTO** dựa trên lịch backup, thời gian restore và số lượng file.
-- Phân biệt cơ chế **replica/HA nội bộ** của NAS với **backup độc lập** có thể quay về thời điểm trước.
-- Bảo vệ backup bằng RAM, retention và kiểm thử khôi phục trên dữ liệu lab.
-- Nếu lưu thông tin khách hàng, dùng data classification, audit và chính sách truy cập tối thiểu.
+- Use **Cloud Backup** or suitable NAS backups to recover deleted/corrupted files or logical errors.
+- Track **RPO/RTO** based on backup schedules, restore speed, and file counts.
+- Distinguish NAS's internal **replication/HA** from **independent point-in-time backups**.
+- Protect backups with RAM scoping, retention, and restore drills on lab data.
+- If storing customer data, apply data classification, auditing, and least-privilege controls.
 
-## 12. Vận hành hệ thống NAS dùng chung: hiệu năng, giám sát và chi phí
+## 12. Operating Shared NAS: Performance, Monitoring, and Cost
 
-### 12.1. Tránh nghẽn metadata và lock contention
+### 12.1. Avoiding metadata bottlenecks and lock contention
 
-Các workload nhiều file nhỏ hoặc liên tục scan/readdir/stat có thể tạo tải metadata lớn dù tổng dung lượng nhỏ. Dùng NFS liên tục mở/đóng file có thêm network overhead so với local disk. Tài liệu NAS nêu các request có thể chịu overhead mạng khoảng **100 microsecond đến 1 millisecond** trong những điều kiện mô tả; số đo thực tế phụ thuộc mạng, client, file size và NAS tier.
+Workloads with many small files or frequent `scan`/`readdir`/`stat` calls generate heavy metadata load despite small total capacity. Opening/closing files repeatedly over NFS incurs network overhead compared to local disks. NAS docs note requests can add roughly **100 microseconds to 1 millisecond** of network overhead under documented conditions; actual measurements depend on networking, clients, file sizes, and NAS tier.
 
-Các cách giảm contention:
+Ways to reduce contention:
 
-1. Tách output theo **job ID, ngày, tenant**, thay vì mọi worker cùng append một file.
-2. Dùng **versioned immutable files** để giảm tranh chấp và cache invalidation.
-3. Dùng DB/queue cho job state, NAS cho payload file.
-4. Hạn chế recursive chmod/chown/setfacl trên cây hàng triệu entry.
-5. Không polling directory listing ở tần suất rất cao; dùng event hoặc manifest khi phù hợp.
-6. Theo dõi throughput, IOPS, latency, network retransmission và số lock/connection.
+1. Separate outputs by **job ID, date, tenant** instead of having all workers append one file.
+2. Use **versioned immutable files** to minimize contention and cache invalidation.
+3. Use a DB/queue for job state and NAS for payload files.
+4. Avoid recursive `chmod`/`chown`/`setfacl` over trees with millions of entries.
+5. Avoid high-frequency directory polling; use events or manifests where practical.
+6. Monitor throughput, IOPS, latency, network retransmissions, and lock/connection counts.
 
-**Giới hạn cần chú ý:** Tài liệu NAS nêu mỗi NFS client của General-purpose NAS có các giới hạn như **128 concurrent requests**, **32.768 file open** và giới hạn số lock theo mount (**8.192 lock trên tối đa 256 file hoặc process** trong mô hình được mô tả). Đây là giới hạn tại thời điểm tài liệu, không phải thông số cố định của mọi loại NAS; hãy kiểm tra sản phẩm và cấu hình thực trước khi thiết kế workload khối lượng lớn.
+**Limits to watch:** NAS docs note per-NFS-client limits on General-purpose NAS such as **128 concurrent requests**, **32,768 open files**, and per-mount lock limits (**8,192 locks across up to 256 files or processes** in the documented model). These are point-in-time documented limits rather than universal constants across all NAS types; check current product specs before designing massive workloads.
 
-### 12.2. Health và log cần quan sát
+### 12.2. Health and logs to monitor
 
-| Tín hiệu | Nơi lấy | Ý nghĩa |
+| Signal | Where to Check | Meaning |
 | --- | --- | --- |
-| NAS mount status | findmnt, mount, df, client logs | Đang dùng đúng filesystem/version? |
-| Mount errors và timeouts | dmesg, journalctl, NAS troubleshooting | NFS không reachable, DNS/network sai |
-| Permission denied | App log, getfacl/stat, permission group | Network hay file ACL từ chối? |
-| Lock wait/latency | Application metrics, tracing | Contention hoặc stale lock |
-| NFS client cache hit/close-open behavior | NFS stats, test nhiều client | Dữ liệu mới có nhìn thấy kịp không? |
-| File open count | OS process/lsof, NAS limits | Nguy cơ hết handle |
-| NAS read/write throughput | CloudMonitor và NAS metrics | Capacity planning và chi phí |
-| Backup status | Cloud Backup | Phục hồi file bị xóa |
-| Access changes | ActionTrail/console/audit | Ai sửa permission group? |
-| 5xx/timeouts của app | ALB/SLS/APM | Lỗi NAS có ảnh hưởng business request không? |
+| NAS mount status | `findmnt`, `mount`, `df`, client logs | Mounted to right filesystem/version? |
+| Mount errors and timeouts | `dmesg`, `journalctl`, NAS troubleshooting | Unreachable NFS, wrong DNS/network |
+| Permission denied | App logs, `getfacl`/`stat`, permission group | Blocked at network or file ACL layer? |
+| Lock waits/latency | App metrics, tracing | Contention or stale locks |
+| NFS client cache / close-open behavior | NFS stats, multi-client tests | Are fresh writes visible promptly? |
+| Open file count | OS processes/`lsof`, NAS limits | Risk of hitting handle limits |
+| NAS read/write throughput | CloudMonitor and NAS metrics | Capacity planning and cost |
+| Backup status | Cloud Backup | Recoverability from accidental deletion |
+| Access changes | ActionTrail/console/audits | Who modified permission groups? |
+| App 5xx/timeouts | ALB/SLS/APM | Are NAS faults breaking business requests? |
 
-Các trường hợp NAS ngắt quãng có thể làm thread của ứng dụng chờ I/O lâu; nên có thread pool, timeout nghiệp vụ, retry có giới hạn và circuit breaker ở tầng thích hợp. Không dùng retry vô hạn cho thao tác ghi không idempotent.
+NAS hiccups can block app threads in I/O wait; design bounded thread pools, business timeouts, capped retries, and circuit breakers. Never infinitely retry non-idempotent writes.
 
-### 12.3. Chi phí cần dự toán
+### 12.3. Costs to budget
 
-NAS có các mô hình General-purpose/Extreme, Performance/Capacity, lớp lưu trữ, lifecycle và cách tính phí khác nhau theo Region/loại/tier. Kịch bản thực tế cần xem:
+NAS spans General-purpose/Extreme, Performance/Capacity tiers, storage classes, lifecycles, and pricing varying by Region/type/tier. Realistic budgeting considers:
 
-- Dung lượng GB/tháng, tốc độ tăng dữ liệu và thời gian giữ file.
-- Hiệu năng/throughput đã mua hoặc mô hình sử dụng tương ứng.
-- Lifecycle Infrequent Access/Archive nếu phù hợp; chi phí restore/đọc lại.
-- Sao lưu NAS, retention, số file và thời gian restore.
-- Kết nối cross-VPC/Region qua CEN/VPN nếu phát sinh phí truyền dữ liệu.
-- CloudMonitor/SLS log retention và tài nguyên ECS/ACK xử lý file.
+- GB/month stored, growth rate, and file retention duration.
+- Purchased performance/throughput or usage-based billing model.
+- Infrequent Access/Archive lifecycle transitions if enabled; retrieval/restore fees.
+- NAS backups, retention, file counts, and restore times.
+- Cross-VPC/Region traffic over CEN/VPN if data transfer applies.
+- CloudMonitor/SLS log retention and ECS/ACK compute processing files.
 
-Không chọn NAS chỉ vì mount path quen thuộc. Nếu file chỉ là object lớn công khai và chủ yếu download, **OSS + CDN** có thể phù hợp hơn. Nếu cần giao dịch và đồng bộ record, **RDS** phù hợp hơn dùng file lock trên NAS.
+Never choose NAS solely for a familiar mount path. If files are large public objects mostly downloaded, **OSS + CDN** may fit better. If transactional record synchronization is required, **RDS** beats file locks on NAS.
 
-## 13. Chẩn đoán lỗi phổ biến
+## 13. Common Error Diagnostics
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra đúng |
+| Symptom | Possible Cause | Proper Verification |
 | --- | --- | --- |
-| ECS mount NAS timeout | Mount target khác VPC, DNS/route/SG bị chặn | Endpoint, port 2049/111 hoặc 445, permission group |
-| NAS mount được nhưng không ghi | Permission group RDONLY hoặc file ACL | So sánh RDWR/RO, UID/GID, chmod/getfacl |
-| chmod/chown trả Operation not permitted | root_squash/all_squash, thiếu quyền | Kiểm tra user mapping, owner và permission group |
-| ECS-A tạo file, ECS-B không thấy ngay | NFS metadata/directory cache | Close/reopen, CTO, retry/backoff |
-| Hai worker append log bị mất dòng | NFS không atomic append | Tách file log hoặc NFSv4 lock có kiểm chứng |
-| flock không khóa được giữa hai ECS | v3/nolock, lock file local, client incompatibility | Kiểm tra mount protocol và thử đồng thời |
-| Lock chờ mãi | Process không release, client/network fault | Trace PID/lock, retry timeout và runbook |
-| NFS trả EAGAIN hoặc EBUSY | Resource tạm bận | Retry có backoff, không loop CPU vô hạn |
-| NFS trả ETIMEDOUT hoặc EIO | Network/server/I/O lỗi | Kiểm tra route, NAS metrics, client logs |
-| NFS trả ESTALE sau xóa/rename | Stale file handle hoặc thay object | Reopen đúng path; không retry mù nếu file bị xóa |
-| ls directory trả Unknown error 523 | Concurrent rename trên NFS directory | Retry có giới hạn; ticket nếu kéo dài |
-| Windows SMB báo Access denied | AD identity/ACL hoặc mapping session sai | Security tab, current user, permission group |
-| Windows SMB mapping bị trùng account | Một session không mount cùng share bằng nhiều identity | Ngắt mapping cũ rồi kết nối bằng identity mới |
-| Linux SMB mount treo ~35 giây khi concurrent | Lỗi CIFS client/oplock trên một số SMB versions | Đối chiếu kernel/driver và tài liệu workaround |
-| Pod ACK không chown NAS được | fsGroup/UID mismatch, root_squash | Pod securityContext, PV mount options và NAS rules |
-| Xóa PVC rồi mất dữ liệu | reclaimPolicy và archiveOnDelete không phù hợp | Backup, Retain policy và CSI configuration |
+| ECS NAS mount times out | Mount target in wrong VPC, blocked DNS/route/SG | Endpoint, TCP 2049/111 or 445, permission group |
+| NAS mounts yet writes fail | `RDONLY` permission group or file ACLs | Check `RDWR`/`RO`, UID/GID, `chmod`/`getfacl` |
+| `chmod`/`chown` returns Operation not permitted | `root_squash`/`all_squash`, lacking perms | Check user mapping, owner, and permission group |
+| ECS-A creates file, ECS-B doesn't see it immediately | NFS metadata/directory cache | Close/reopen, CTO, retry/backoff |
+| Two workers appending log lose lines | NFS lacks atomic appends | Split log files or use tested NFSv4 locks |
+| `flock` fails to lock across two ECS | `v3/nolock`, local lock file, incompatible client | Check mount protocol and run simultaneous test |
+| Lock hangs forever | Process crashed without releasing, network fault | Trace PID/lock, retry timeouts, recovery runbook |
+| NFS returns `EAGAIN` or `EBUSY` | Resource temporarily locked/busy | Backoff retry; avoid busy-wait CPU loops |
+| NFS returns `ETIMEDOUT` or `EIO` | Network/server/I/O failure | Check routes, NAS metrics, client logs |
+| NFS returns `ESTALE` after delete/rename | Stale file handle or replaced object | Reopen exact path; avoid blind retries on deleted files |
+| `ls` on directory returns Unknown error 523 | Concurrent renames on NFS directory | Bounded retries; open ticket if persistent |
+| Windows SMB reports Access denied | AD identity/ACL or wrong mapped session | Security tab, current user, permission group |
+| Windows SMB mapping conflicts across accounts | One session cannot mount same share with multiple identities | Disconnect old mapping, reconnect with new identity |
+| Linux SMB mount hangs ~35s under concurrency | CIFS client/oplock bug on certain SMB versions | Check kernel/driver and documented workaround |
+| ACK Pod cannot `chown` NAS | `fsGroup`/UID mismatch, `root_squash` | Pod `securityContext`, PV mount options, NAS rules |
+| Deleting PVC loses data | Wrong `reclaimPolicy` and `archiveOnDelete` | Backups, `Retain` policy, CSI settings |
 
-### 13.1. Lỗi đặc thù Linux SMB và oplock
+### 13.1. Linux SMB and oplock quirk
 
-Alibaba Cloud cảnh báo một số **Linux SMB/CIFS kernel drivers** dùng SMB 2.1 hoặc 3.0 có thể không gửi **BreakAck** đúng khi nhiều client truy cập đồng thời, khiến server chờ khoảng **35 giây**. Tài liệu có các phương án như kiểm tra SMB version và tắt oplocks trên client được xác định bị lỗi.
+Alibaba Cloud warns that some **Linux SMB/CIFS kernel drivers** using SMB 2.1 or 3.0 can fail to send **`BreakAck`** properly under concurrent multi-client access, stalling the server for roughly **35 seconds**. Docs cover checking SMB versions and disabling oplocks on affected clients.
 
-**Không tự động tắt oplocks trên mọi hệ thống SMB production.** Oplocks giúp cache và hiệu năng; việc vô hiệu hóa có thể tăng latency. Chỉ thay khi đã tái hiện lỗi cụ thể, xem phiên bản kernel/driver, kiểm thử trong lab và xác minh dữ liệu không hỏng.
+**Never blindly disable oplocks across all production SMB systems.** Oplocks aid caching and performance; disabling them can raise latency. Only apply after reproducing the exact bug, checking kernel/driver versions, lab testing, and confirming data integrity.
 
-### 13.2. Phân biệt lỗi quyền, khóa và cache
+### 13.2. Separating permission, lock, and cache errors
 
-Khi ứng dụng không đọc được file:
+When an app cannot read a file:
 
-1. **Lỗi mount/network:** findmnt, DNS, port, permission group.
-2. **Lỗi danh tính/quyền:** id, numeric UID/GID, stat, POSIX/NFSv4 ACL hoặc AD ACL.
-3. **Lỗi khóa:** process khác giữ lock, NFS protocol, EAGAIN/timeout.
-4. **Lỗi consistency:** client giữ handle cũ hoặc metadata cache; producer chưa close.
-5. **Lỗi dữ liệu:** file bị ghi dở, overwrite, truncate hoặc đã xóa.
+1. **Mount/network layer:** `findmnt`, DNS, ports, permission group.
+2. **Identity/permission layer:** `id`, numeric UID/GID, `stat`, POSIX/NFSv4 ACLs, or AD ACLs.
+3. **Lock layer:** another process holding lock, NFS protocol, `EAGAIN`/timeouts.
+4. **Consistency layer:** client holding old handle or metadata cache; producer hasn't closed.
+5. **Data layer:** partial write, overwrite, truncation, or deletion.
 
-Đừng chạy ngay **chmod -R 777** hay **chown -R root** trên toàn NAS vì có thể gây lộ dữ liệu và tạo lượng lớn metadata operations. Thu thập bằng chứng, thử trên một file lab và chỉ sửa đúng lớp gây lỗi.
+Never immediately run **`chmod -R 777`** or **`chown -R root`** across an entire NAS—doing so exposes data and floods metadata operations. Collect evidence, test on one lab file, and fix only the failing layer.
 
-## 14. Thực hành: hai ECS dùng chung NAS, kiểm tra quyền và khóa
+## 14. Lab: Two ECS Instances Sharing NAS, Checking Permissions and Locks
 
-**Bối cảnh:** Nhóm phát triển cửa hàng trực tuyến có:
+**Context:** An e-commerce dev team has:
 
-- Một **General-purpose NFS NAS** trong VPC **10.64.0.0/16**, mount target có quyền truy cập riêng.
-- **ECS-A 10.64.16.10** làm API upload, **ECS-B 10.64.17.10** làm worker xử lý tài liệu.
-- Hai máy dùng Linux và **cùng mount một NAS qua NFSv4.0** tại **/mnt/nas**.
-- Tài khoản ứng dụng Linux **shopapp UID=1001, GID=2001** trên cả hai máy.
-- Yêu cầu: chỉ ứng dụng được ghi /lab-shop/input; worker được đọc file đã hoàn chỉnh; không được ghi đè log hoặc kết quả của job khác.
+- One **General-purpose NFS NAS** in VPC **`10.64.0.0/16`** with a scoped mount target.
+- **ECS-A `10.64.16.10`** as upload API, **ECS-B `10.64.17.10`** as document worker.
+- Both run Linux and **mount the same NAS via NFSv4.0** at **`/mnt/nas`**.
+- Linux app account **`shopapp` `UID=1001`, `GID=2001`** on both hosts.
+- Requirement: only the app writes `/lab-shop/input`; worker reads completed files and never overwrites another job's logs or outputs.
 
-Thực hành có thể làm bằng bảng/sơ đồ nếu không có tài khoản cloud lab. **Không cần tạo NAS có phí thật** để hoàn thành phần lý thuyết. Nếu có lab, mọi lệnh thay đổi quyền phải giới hạn trong thư mục do người học sở hữu và đã được cho phép.
+This exercise can be completed on paper/diagrams if no cloud lab account is available. **No paid NAS needs to be provisioned** for the design portion. In a live lab, restrict all permission edits strictly to authorized directories you own.
 
-### Nhiệm vụ A – Thiết kế ma trận quyền
+### Task A – Design the permission matrix
 
-Điền hoặc kiểm chứng bảng:
+Fill in or verify the table:
 
-| Tài nguyên | Chủ thể | Quyền mong muốn | Lớp thực hiện |
+| Resource | Principal | Desired Permission | Enforcement Layer |
 | --- | --- | --- | --- |
-| Mount target NAS | ECS-A 10.64.16.10 | RW | Permission group |
-| Mount target NAS | ECS-B 10.64.17.10 | RW hoặc RO tùy nhiệm vụ | Permission group |
-| Mount target NAS | ECS khác trong VPC | Deny | Không có CIDR match |
-| /lab-shop/input | Group shopapp | Create/read/update theo role | UID/GID và NFSv4 ACL |
-| /lab-shop/output | Worker | Create một file per job | Directory permission/ACL |
-| /lab-shop/output | API | Read | ACL hoặc group |
-| job.lock | Process A/B | Chỉ một exclusive lock | NFSv4 lock |
-| API download hóa đơn | User cuối đã đăng nhập | Chỉ hóa đơn của mình | Application authorization |
+| NAS mount target | ECS-A `10.64.16.10` | RW | Permission group |
+| NAS mount target | ECS-B `10.64.17.10` | RW or RO per role | Permission group |
+| NAS mount target | Other ECS in VPC | Deny | No matching CIDR rule |
+| `/lab-shop/input` | Group `shopapp` | Create/read/update per role | UID/GID and NFSv4 ACL |
+| `/lab-shop/output` | Worker | Create one file per job | Directory permission/ACL |
+| `/lab-shop/output` | API | Read | ACL or group |
+| `job.lock` | Process A/B | Single exclusive lock | NFSv4 lock |
+| Invoice download API | Authenticated end user | Own invoices only | Application authorization |
 
-**Câu hỏi:** Nếu permission group đặt ECS-B là **RDONLY** nhưng ACL cấp quyền **rwx**, ECS-B có ghi file được không? **Không**, vì phải vượt qua **tất cả** lớp quyền. Nếu ECS-A có RDWR ở permission group nhưng UID không đủ ACL, thao tác ghi cũng bị từ chối.
+**Question:** If the permission group sets ECS-B to **`RDONLY`** while file ACLs grant **`rwx`**, can ECS-B write a file? **No**, because access must pass **every** layer. If ECS-A has `RDWR` in the permission group yet its UID lacks ACL rights, writes are still denied.
 
-### Nhiệm vụ B – Mount và kiểm tra danh tính
+### Task B – Mount and verify identity
 
-Trên cả hai máy:
+On both hosts:
 
 ~~~bash
 findmnt -T /mnt/nas -o TARGET,SOURCE,FSTYPE,OPTIONS
@@ -815,201 +815,201 @@ id
 stat -c '%n %u:%g %a' /mnt/nas
 ~~~
 
-So sánh ba yếu tố:
+Compare three items:
 
-1. **FSTYPE và vers=4.0** đã đúng theo phương án cần lock chưa?
-2. Mount target address có trỏ **cùng filesystem** không?
-3. UID/GID của **shopapp** giữa hai ECS có giống nhau không?
+1. Are **`FSTYPE` and `vers=4.0`** set for locking?
+2. Does the mount target address point to the **exact same filesystem**?
+3. Do **`shopapp` UID/GID** values match across both ECS instances?
 
-Tạo một file thử trên ECS-A bằng account có quyền, đọc trên ECS-B sau khi producer **đóng file**. Nếu người học dùng NFSv3 trong lab để đánh giá cache, phải thay đổi phương án khóa tương ứng; không coi một test mount v3 là bằng chứng locking v4.
+Create a test file on ECS-A using an authorized account and read it on ECS-B after the producer **closes the file**. If testing cache under NFSv3 in the lab, adjust the locking approach accordingly; never treat an NFSv3 mount test as proof of NFSv4 locking.
 
-### Nhiệm vụ C – Tạo ACL và kiểm thử allow/deny
+### Task C – Create ACLs and test allow/deny
 
-Trong thư mục **/mnt/nas/lab-shop** đã được owner/phê duyệt:
+Inside an approved directory **`/mnt/nas/lab-shop`** that you own:
 
-1. Đọc **nfs4_getfacl** ban đầu, lưu lại bản sao chính sách.
-2. Cấp quyền phù hợp cho numeric UID/GID bằng NFSv4 ACL.
-3. Kiểm thử với service user **shopapp** có thể tạo/đọc file theo policy.
-4. Kiểm thử user khác không được cấp quyền thì bị từ chối.
-5. Kiểm tra hành vi file mới tạo có ACL/inheritance như kỳ vọng.
-6. Đổi user trên một ECS sang UID khác **trong dữ liệu mô phỏng**, giải thích tại sao tên user giống nhau chưa đủ.
+1. Read initial **`nfs4_getfacl`** and save a backup of the policy.
+2. Grant appropriate rights to numeric UID/GID via NFSv4 ACLs.
+3. Verify service user **`shopapp`** can create/read files per policy.
+4. Verify an unauthorized user is denied.
+5. Verify newly created files inherit expected ACLs.
+6. Simulate a mismatched UID for the same username on one host and explain why matching usernames alone is insufficient.
 
-**Cảnh báo:** Với NAS, setuid/setgid/sticky-bit POSIX có giới hạn hỗ trợ theo tài liệu sản phẩm, do đó không dùng mẹo **chmod g+s** hoặc sticky directory làm nền tảng bắt buộc cho quyền kế thừa/chống xóa như local ext4. Dùng default ACL/NFSv4 inheritance được hỗ trợ và kiểm thử lại bằng UID/GID thật.
+**Warning:** On NAS, POSIX setuid/setgid/sticky bits have limited support per docs, so do not rely on **`chmod g+s`** or sticky directories as a mandatory foundation for inheritance/anti-delete like local ext4. Use supported default ACLs / NFSv4 inheritance and test with real UIDs/GIDs.
 
-### Nhiệm vụ D – Thử khóa đồng thời
+### Task D – Test concurrent locking
 
-Giả sử ECS-A chạy:
+Run on ECS-A:
 
 ~~~bash
 flock -x /mnt/nas/lab-shop/job.lock -c 'echo "A locked"; sleep 15'
 ~~~
 
-Trong lúc đó ECS-B chạy:
+Meanwhile on ECS-B:
 
 ~~~bash
 flock -x -w 3 /mnt/nas/lab-shop/job.lock -c 'echo "B got lock"'
 echo "ECS-B command exit status: $?"
 ~~~
 
-Kết quả kỳ vọng nếu cơ chế khóa mạng hoạt động:
+Expected result if network locking works:
 
-- A giữ exclusive lock trong khoảng thời gian ngắn.
-- B không thể lấy lock trong giới hạn **3 giây**, nên command báo lỗi timeout/non-zero theo util-linux flock.
-- Khi A release, chạy lại ở B thì có thể lấy lock.
-- Nếu cùng lúc cả A và B đều “lấy được” lock, thử nghiệm **thất bại**, không được dùng phương án này bảo vệ dữ liệu production.
+- A holds the exclusive lock for the duration.
+- B cannot acquire the lock within **3 seconds**, so `util-linux` `flock` exits with a timeout/non-zero status.
+- Once A releases, re-running on B acquires the lock.
+- If both A and B "acquire" the lock simultaneously, the test **failed**—never use this setup to protect production data.
 
-Lưu lại mount options, NFS version, thời điểm, exit code và log. **Không kết luận lock hợp lệ chỉ bằng việc flock trên cùng một máy**, vì mục tiêu là phối hợp **giữa hai ECS**.
+Record mount options, NFS version, timestamps, exit codes, and logs. **Never conclude locks work across hosts by testing `flock` on a single machine**, since the goal is **cross-ECS coordination**.
 
-### Nhiệm vụ E – Kiểm tra publish một file hoàn chỉnh
+### Task E – Verify complete file publishing
 
-1. Trên ECS-A tạo **report-v1.json.tmp.unique**, ghi đủ nội dung và đóng file.
-2. Rename tới **report-v1.json** trong cùng NAS filesystem.
-3. Sau khi rename, phát một event hoặc ghi log “ready”.
-4. Trên ECS-B **open mới** report-v1.json và đọc nội dung; không giữ handle cũ.
-5. Giả lập producer bị dừng trước rename trong lab: consumer không được xem file temp là báo cáo hoàn chỉnh.
-6. Nếu có nhiều producer, tạo **tên file riêng theo job ID** thay vì ghi đè một final path duy nhất.
+1. On ECS-A create **`report-v1.json.tmp.unique`**, write full payload, and close.
+2. Rename to **`report-v1.json`** within the same NAS filesystem.
+3. After renaming, emit an event or log "ready".
+4. On ECS-B **freshly open** `report-v1.json` and read contents; never reuse an old handle.
+5. Simulate the producer stopping before rename in the lab: consumers must never treat temp files as finished reports.
+6. With multiple producers, generate **unique filenames per job ID** rather than overwriting one fixed final path.
 
-Phân tích vì sao quy trình này an toàn hơn nhiều worker append trực tiếp vào một file log, và giới hạn của nó khi cần atomicity cho **nhiều file hoặc nhiều record database**.
+Analyze why this is safer than multiple workers appending directly to one log file, and explain its limitations when atomicity across **multiple files or database records** is required.
 
-### Nhiệm vụ F – Xử lý lỗi và dự toán vận hành
+### Task F – Error handling and operational sizing
 
-Giả định ECS-B xuất hiện lỗi:
+Suppose ECS-B encounters:
 
 ~~~text
 touch: cannot touch '/mnt/nas/lab-shop/output/new.json': Permission denied
 ~~~
 
-Hãy điều tra theo thứ tự:
+Investigate in order:
 
-1. Mount target/permission group có cho IP ECS-B ghi không?
-2. ECS-B có mount **Read-only** không?
-3. UID/GID process nào đang chạy và đối chiếu owner/ACL?
-4. Directory **output** có quyền create/execute không?
-5. Có root_squash/all_squash hoặc pod securityContext làm đổi identity không?
-6. Đây có thật là permission denied, hay lỗi NFS I/O/lock/network khác?
+1. Does the mount target/permission group allow writes from ECS-B's IP?
+2. Did ECS-B mount **Read-only**?
+3. What UID/GID is the process running as compared against owner/ACLs?
+4. Does directory **`output`** have create/execute permissions?
+5. Is `root_squash`/`all_squash` or a pod `securityContext` altering identity?
+6. Is this genuinely permission denied, or an underlying NFS I/O, lock, or network error?
 
-Đưa ra kế hoạch giám sát throughput, p95 I/O latency, lỗi timeout, số file, backup, tăng trưởng dữ liệu và chi phí NAS. Chọn cách dọn các file tạm cũ mà không xóa file của job đang chạy.
+Propose monitoring for throughput, p95 I/O latency, timeouts, file count, backups, data growth, and NAS costs. Pick a cleanup method for stale temp files that avoids deleting files of active jobs.
 
-### Tiêu chí hoàn thành
+### Completion criteria
 
-Một bài lab đạt khi có sơ đồ NAS/mount target; bảng IP/permission group; bảng quyền UID/GID và ACL; test **được phép/bị từ chối**; bằng chứng hai ECS thực sự chia sẻ file; test lock cross-client; thử nghiệm file temp→rename; runbook cho lỗi permission/cache/lock và danh sách metric/chi phí.
+A lab passes when it includes a NAS/mount target diagram; IP/permission group table; UID/GID and ACL tables; **allow/deny** test evidence; proof two ECS instances share files; cross-client lock test; temp→rename publish test; runbooks for permission/cache/lock issues; and a metrics/cost checklist.
 
-## 15. Tổng hợp các quyết định kiến trúc
+## 15. Summary of Architectural Decisions
 
-| Câu hỏi | Phương án gợi ý | Điều cần tránh |
+| Question | Recommended Approach | What to Avoid |
 | --- | --- | --- |
-| Nhiều Linux ECS chỉ đọc file chung? | General-purpose NAS NFS, version theo yêu cầu; ACL phù hợp | Tưởng mount là tự có quyền |
-| Nhiều Linux ECS cùng sửa một file? | Xem NFSv4.0, lock và test trên nhiều client | Dùng NFSv3 nolock hoặc trộn v3/v4 |
-| Nhiều process ghi log? | Mỗi worker/file riêng rồi gom bằng SLS | Cùng append một file không có điều phối |
-| File cần publish nguyên vẹn? | Write temp + flush/close + rename + event | Consumer mở file khi đang ghi |
-| Windows users có AD? | SMB file system + AD ACL theo nhóm | Dùng anonymous Everyone cho dữ liệu riêng |
-| Linux user cùng tên khác UID? | Chuẩn hóa numeric UID/GID | Tin rằng username hiển thị là danh tính NAS |
-| Đã root_squash nhưng cần chown? | Thiết kế ownership/ACL và nhóm từ đầu | Tắt bảo vệ no_squash đại trà |
-| Nhiều ACK Pods mount NAS RWX? | CSI/PV/PVC, UID/GID, mount options nhất quán | Nghĩ RWX bảo đảm atomic write |
-| Cần giao dịch chuyển trạng thái job? | DB/queue + idempotency; NAS chứa file | Dùng file lock làm transaction DB |
-| Chỉ lưu ảnh/video cho download? | Cân nhắc OSS/CDN | Dùng NAS khi object API phù hợp hơn |
+| Multiple Linux ECS only read shared files? | General-purpose NAS NFS, matching version; proper ACLs | Assuming mount automatically grants file access |
+| Multiple Linux ECS edit the same file? | Evaluate NFSv4.0, locking, and multi-client tests | Using NFSv3 `nolock` or mixing v3/v4 |
+| Multiple processes write logs? | Separate file per worker/process, aggregate via SLS | Concurrent uncoordinated appends to one file |
+| File must be published whole? | Write temp + flush/close + rename + event | Consumers opening files mid-write |
+| Windows users with AD? | SMB file system + group-based AD ACLs | Leaving anonymous Everyone on private data |
+| Linux users share names but differ in UID? | Standardize numeric UID/GID | Assuming username strings represent NAS identity |
+| `root_squash` enabled yet `chown` needed? | Design ownership/ACLs and groups properly from the start | Broadly disabling protection with `no_squash` |
+| Multiple ACK Pods mount NAS RWX? | Consistent CSI/PV/PVC, UID/GID, mount options | Assuming RWX guarantees atomic writes |
+| Need transactional job state transitions? | DB/queue + idempotency; NAS holds files | Using file locks as a DB transaction |
+| Only storing images/videos for download? | Consider OSS/CDN | Using NAS when object APIs fit better |
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**1. Permission group của NAS và file ACL khác nhau thế nào?**
+**1. How do a NAS permission group and a file ACL differ?**
 
-Permission group kiểm soát **client IP/CIDR, RW/RO và user mapping** ở mount target; ACL kiểm soát quyền **user/group đối với từng file và thư mục**. Muốn truy cập phải đạt cả hai.
+A permission group controls **client IP/CIDR, RW/RO, and user mapping** at the mount target; an ACL controls **user/group permissions on individual files and directories**. Both must permit access.
 
-**2. Hai ECS có user tên appuser nhưng UID=1001 và UID=1007, file owner UID=1001. Chúng có cùng quyền không?**
+**2. Two ECS instances both have user `appuser` with UID=1001 and UID=1007, and a file is owned by UID=1001. Do they share the same permissions?**
 
-Không. NAS NFS dùng numeric UID/GID để quyết định quyền; tên user chỉ phục vụ hiển thị theo dữ liệu local.
+No. NAS NFS evaluates permissions using numeric UID/GID; usernames are only local display strings.
 
-**3. NFSv3 và NFSv4.0 khác nhau thế nào về file locking?**
+**3. How do NFSv3 and NFSv4.0 differ regarding file locking?**
 
-NFSv3 không tích hợp file lock trong core và theo chuẩn cần NLM bên ngoài; Alibaba Cloud NAS khuyến nghị NFSv4.0 khi nhiều máy cùng sửa file vì NFSv4.0 quản lý state/lock. Không trộn hai version nếu muốn khóa bảo vệ các writer.
+Core NFSv3 lacks built-in locks and relies on external NLM; Alibaba Cloud NAS recommends NFSv4.0 when multiple machines edit the same file because NFSv4.0 manages stateful locks. Never mix both versions across cooperating writers.
 
-**4. Khi mount với vers=3,nolock, có nên dùng flock làm khóa chia sẻ giữa các ECS?**
+**4. When mounting with `vers=3,nolock`, should `flock` be used as a shared lock across ECS instances?**
 
-Không. Tùy chọn nolock không phù hợp cơ chế đồng bộ giữa các client; phải chọn protocol/hành vi lock được hỗ trợ và kiểm chứng trên nhiều máy.
+No. `nolock` disables cross-client lock synchronization; choose a supported locking protocol/behavior and test across multiple hosts.
 
-**5. NFS close-to-open consistency nghĩa là gì?**
+**5. What does NFS close-to-open consistency mean?**
 
-Một writer **open → write → close**, reader mở mới sau đó sẽ thấy dữ liệu đã publish theo cơ chế NFS. Reader giữ file descriptor trước khi writer close có thể chưa thấy cập nhật tức thì.
+A writer performs **open → write → close**, after which a reader opening the file fresh observes the published data per NFS rules. A reader holding an existing file descriptor open from before the writer closed may not see updates right away.
 
-**6. Tại sao nhiều process dùng O_APPEND vào cùng file NAS vẫn có thể mất dữ liệu?**
+**6. Why can multiple processes using `O_APPEND` on the same NAS file still lose data?**
 
-NFS không bảo đảm atomic append tương đương local append trong tình huống nhiều client; mỗi process có thể dùng offset và cache khác nhau. Nên tách file hoặc dùng locking/seek được kiểm thử.
+NFS does not guarantee atomic appends identical to local filesystems across multiple clients; each process tracks independent offsets and caches. Split files or use tested locking/seek patterns.
 
-**7. File lock có thể thay một database transaction không?**
+**7. Can a file lock replace a database transaction?**
 
-Không. File lock không bảo đảm transaction nhiều file/DB, rollback, exactly-once job execution hoặc xử lý mọi lỗi mạng. Với state nghiệp vụ, dùng DB/queue thích hợp.
+No. File locks do not provide multi-file/DB transactions, rollbacks, exactly-once job execution, or protection against all network faults. Use a DB/queue for business state.
 
-**8. Vì sao NFSv4 ACL không nên trộn với POSIX ACL?**
+**8. Why should NFSv4 ACLs not be mixed with POSIX ACLs?**
 
-Hai mô hình có khác biệt về ACE, kế thừa và chmod/mode, nên chuyển đổi có thể làm thay đổi quyền ngoài ý muốn. Chọn một protocol/ACL model và duy trì nhất quán.
+The two models differ in ACEs, inheritance, and `chmod`/mode interactions, so mixing/converting can unintentionally alter permissions. Pick one protocol/ACL model and stick to it.
 
-**9. SMB NAS không nối AD có thể phân quyền chi tiết theo từng user như domain SMB ACL không?**
+**9. Can an SMB NAS not joined to AD enforce granular per-user permissions like domain SMB ACLs?**
 
-Không. Theo tài liệu NAS, SMB chưa tích hợp AD chủ yếu dùng anonymous/Everyone; muốn quyền theo user/group AD cần tích hợp AD và cấu hình ACL phù hợp.
+No. Per NAS docs, non-AD SMB primarily uses anonymous/Everyone; per-user/group AD ACLs require AD integration and proper ACL config.
 
-**10. Pod ACK báo chown Operation not permitted, vì sao?**
+**10. An ACK Pod reports `chown: Operation not permitted`; why?**
 
-Có thể pod không có quyền, UID/GID không phù hợp, fsGroup không được hỗ trợ cho hành vi mong muốn hoặc NAS permission group đang root_squash/all_squash. Kiểm tra trước khi đổi chính sách.
+The pod may lack rights, have mismatched UID/GID, `fsGroup` may not work as expected, or the NAS permission group enforces `root_squash`/`all_squash`. Diagnose before relaxing policies.
 
-**11. Nếu permission group RDONLY còn file ACL cấp write, thao tác ghi có thành công không?**
+**11. If a permission group is `RDONLY` while the file ACL grants write, will writes succeed?**
 
-Không. Quyền tại mount target chặn ghi bất kể ACL cho phép.
+No. Restrictions at the mount target block writes regardless of file ACLs.
 
-**12. Đổi tên file temp trên NAS có làm tất cả client đang giữ handle cũ thấy nội dung mới tức thì không?**
+**12. Does renaming a temp file on NAS make all clients holding old handles see the new content instantly?**
 
-Không. Rename giúp publish tên file theo điều kiện filesystem nhưng NFS cache/CTO và handle đã mở vẫn cần được xử lý. Reader nên mở lại file mới sau event.
+No. Rename atomically updates the filename entry under filesystem rules, yet NFS caching/CTO and already-open handles must still be handled. Readers should open the new file fresh after an event.
 
-**13. Root_squash làm gì?**
+**13. What does `root_squash` do?**
 
-Chuyển client root thành danh tính anonymous/nobody khi truy cập NAS, giúp hạn chế một host có root tự ý sửa mọi dữ liệu của filesystem.
+Maps client root to an anonymous/`nobody` identity when accessing NAS, limiting the ability of a root user on one host to alter every file on the filesystem.
 
-**14. Vì sao không nên chạy chmod -R 777 trên NAS nhiều người dùng?**
+**14. Why should you never run `chmod -R 777` on a multi-user NAS?**
 
-Nó mở quyền quá rộng và phát sinh khối lượng thao tác metadata lớn; gây rủi ro bảo mật, tác động hiệu năng và phá vỡ nguyên tắc least privilege.
+It grants overly broad access and triggers huge metadata operation storms, creating security risks, performance degradation, and violating least privilege.
 
-**15. Vì sao NAS replication/HA không thể thay backup?**
+**15. Why can NAS replication/HA not replace backups?**
 
-Replication bảo đảm dịch vụ hoặc bản sao dữ liệu theo thiết kế, nhưng có thể phản ánh cả thao tác xóa/sửa nhầm. Backup độc lập giúp khôi phục trạng thái cũ.
+Replication maintains service availability or data copies by design, yet also replicates accidental deletions or bad writes. Independent backups are needed to restore earlier states.
 
-## 17. Thuật ngữ cần nhớ
+## 17. Key Terminology
 
-| Thuật ngữ | Diễn giải |
+| Term | Explanation |
 | --- | --- |
-| **NAS** | Network Attached Storage, filesystem dùng chung qua network |
-| **NFSv3** | Phiên bản Network File System chủ yếu stateless, khóa cần cơ chế khác |
-| **NFSv4.0** | NFS stateful, hỗ trợ file locking và ACL phong phú |
-| **SMB** | Server Message Block, protocol chia sẻ file phổ biến trên Windows |
-| **Mount target** | Endpoint mạng để ECS/ACK truy cập NAS |
-| **Permission group** | Whitelist IP/CIDR, RO/RW và user mapping ở NAS |
-| **UID/GID** | User ID/Group ID dạng số dùng cho NFS permissions |
-| **POSIX mode** | Owner/group/other và các bit r/w/x |
-| **POSIX ACL** | Danh sách quyền mở rộng cho user/group trên NFSv3 |
-| **NFSv4 ACL** | Mô hình ACE/permission của NFSv4 |
-| **AD / SID** | Active Directory / Security Identifier của Windows |
-| **root_squash** | Ánh xạ client root thành nobody |
-| **all_squash** | Ánh xạ mọi client user thành nobody |
-| **no_squash** | Giữ root privilege từ client theo rule |
-| **RWX / Read-only** | Quyền đọc/ghi/thực thi hoặc chỉ đọc |
-| **ReadWriteMany (RWX)** | Access mode của Kubernetes cho phép nhiều node mount volume |
-| **Advisory lock** | Khóa có hiệu lực khi các process phối hợp tôn trọng |
-| **Shared/exclusive lock** | Khóa đọc chia sẻ / khóa ghi độc quyền |
-| **flock/fcntl** | API thường dùng trên Linux để quản lý file locks |
-| **NLM** | Network Lock Manager, cơ chế khóa phụ trợ cho NFSv3 theo chuẩn |
-| **O_APPEND** | Chế độ append khi mở file; không tự đảm bảo atomic trên NFS |
-| **Close-to-open (CTO)** | Mô hình hiển thị dữ liệu sau khi writer đóng và reader mở mới |
-| **Opportunistic lock (oplock)** | Cơ chế SMB giúp client cache với phối hợp từ server |
-| **ESTALE** | Stale file handle; path/file cũ đã đổi/xóa |
-| **Atomic rename** | Thao tác thay tên file trong cùng filesystem theo ngữ nghĩa hỗ trợ |
-| **CSI / PV / PVC** | Cơ chế và đối tượng gắn storage Kubernetes |
-| **Cloud Backup** | Dịch vụ backup dữ liệu theo chính sách |
+| **NAS** | Network Attached Storage; shared filesystem over the network |
+| **NFSv3** | Mostly stateless Network File System version; locking needs external mechanisms |
+| **NFSv4.0** | Stateful NFS supporting integrated file locking and richer ACLs |
+| **SMB** | Server Message Block, common Windows file sharing protocol |
+| **Mount target** | Network endpoint for ECS/ACK to access NAS |
+| **Permission group** | IP/CIDR, RO/RW, and user-mapping whitelist on NAS |
+| **UID/GID** | Numeric User ID / Group ID used for NFS permissions |
+| **POSIX mode** | Owner/group/other and `r/w/x` permission bits |
+| **POSIX ACL** | Extended user/group permissions on NFSv3 |
+| **NFSv4 ACL** | ACE/permission model of NFSv4 |
+| **AD / SID** | Windows Active Directory / Security Identifier |
+| **`root_squash`** | Maps client root to `nobody` |
+| **`all_squash`** | Maps all client users to `nobody` |
+| **`no_squash`** | Preserves client root privileges per rule |
+| **RWX / Read-only** | Read/write/execute vs. read-only access |
+| **ReadWriteMany (RWX)** | Kubernetes access mode allowing multi-node volume mounting |
+| **Advisory lock** | Lock effective only among cooperating processes honoring the protocol |
+| **Shared/exclusive lock** | Shared read lock vs. exclusive write lock |
+| **`flock`/`fcntl`** | Common Linux APIs for managing file locks |
+| **NLM** | Network Lock Manager, standard auxiliary locking mechanism for NFSv3 |
+| **`O_APPEND`** | Append open flag; not guaranteed atomic over NFS |
+| **Close-to-open (CTO)** | Consistency model showing updates after writer closes and reader opens fresh |
+| **Opportunistic lock (oplock)** | SMB mechanism allowing client caching with server coordination |
+| **`ESTALE`** | Stale file handle; underlying path/file was moved or deleted |
+| **Atomic rename** | Filename replacement within the same filesystem per supported semantics |
+| **CSI / PV / PVC** | Kubernetes storage attachment interface and volume objects |
+| **Cloud Backup** | Managed data backup service per retention policy |
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-Các tài liệu Alibaba Cloud sau được tham khảo để soạn nội dung, nhiều trang có cập nhật **từ tháng 8 đến tháng 11/2026**. Khi vận hành thực tế, đối chiếu loại NAS, Region, NFS/SMB version, kernel/driver và quota hiện hành:
+The Alibaba Cloud documents below were referenced for this lesson, many updated **between August and November 2026**. In live operations, always check current NAS type, Region, NFS/SMB version, kernel/driver, and quotas:
 
-1. [File Storage NAS – Concepts, mount targets và permission groups](https://www.alibabacloud.com/help/en/nas/product-overview/terms).
-2. [File Storage NAS – Features và shared access](https://www.alibabacloud.com/help/en/nas/product-overview/features).
-3. [NAS – NFS protocol versions và consistency models](https://www.alibabacloud.com/help/en/nas/product-overview/nfs).
+1. [File Storage NAS – Concepts, mount targets and permission groups](https://www.alibabacloud.com/help/en/nas/product-overview/terms).
+2. [File Storage NAS – Features and shared access](https://www.alibabacloud.com/help/en/nas/product-overview/features).
+3. [NAS – NFS protocol versions and consistency models](https://www.alibabacloud.com/help/en/nas/product-overview/nfs).
 4. [NAS – Mount scenarios and decision](https://www.alibabacloud.com/help/en/nas/user-guide/usage-notes).
 5. [NAS – Mount NFS on ECS by using the console](https://www.alibabacloud.com/help/en/nas/user-guide/mount-a-file-system-on-an-ecs-instance-by-using-the-nas-console).
 6. [NAS – Manage permission groups](https://www.alibabacloud.com/help/en/nas/security-and-compliance/manage-a-permission-group).
@@ -1026,4 +1026,4 @@ Các tài liệu Alibaba Cloud sau được tham khảo để soạn nội dung,
 17. [ACK – Dynamically provisioned NAS volumes](https://www.alibabacloud.com/help/en/nas/user-guide/mount-a-dynamically-provisioned-nas-volume-by-using-nfs).
 18. [Alibaba Cloud – NFS file lock consistency design](https://www.alibabacloud.com/blog/597359).
 
-**Ghi nhớ:** An toàn khi chia sẻ NAS cần **đúng quyền mạng ở mount target**, **đúng danh tính và ACL ở từng file**, **đúng cơ chế đọc/ghi đồng thời** và **đúng giao thức khóa**. Ưu tiên **mỗi producer ghi file riêng**, dùng **file tạm + publish sau close** khi trao đổi dữ liệu, kiểm thử lock trên **nhiều client NFSv4.0**, đồng thời chuẩn bị logging, backup và cơ chế phục hồi trước khi đưa lên production.
+**Remember:** safe NAS sharing requires **proper network permissions at the mount target**, **consistent identities and ACLs per file**, **safe concurrent read/write patterns**, and the **right locking protocol**. Prefer **separate files per producer**, use **temp file + publish after close** when exchanging data, verify locks across **multiple NFSv4.0 clients**, and set up logging, backups, and recovery before going to production.

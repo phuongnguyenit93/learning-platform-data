@@ -1,34 +1,34 @@
 # Project Reactor
 
-## Tạo, ghép và trả về chuỗi Reactor trong mã Java
+## Creating, Composing, and Returning Reactor Chains in Java Code
 
-Trong mô-đun **REACTIVE_PROGRAMMING**, ta học cách tổ chức ứng dụng quanh các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams. Ta thực hành `Mono`, `Flux`, kết hợp toán tử, điều khiển scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Project Reactor cung cấp các kiểu Publisher và toán tử để mô tả một quy trình xử lý ngay trong mã Java. Kỹ năng cốt lõi là tạo nguồn phù hợp, ghép các bước đồng bộ và bất đồng bộ thành một chuỗi, rồi trả chuỗi đó về nơi chịu trách nhiệm tiêu thụ dữ liệu.
+In the **REACTIVE_PROGRAMMING** module, we learn how to structure applications around asynchronous event streams, the Publisher–Subscriber contract, and the backpressure mechanism of Reactive Streams. We practice `Mono`, `Flux`, operator composition, scheduler control, error handling, and pipeline testing in the Java ecosystem. Project Reactor provides Publisher types and operators to describe a processing workflow directly in Java code. The core skill is creating the right source, composing synchronous and asynchronous steps into a chain, and returning that chain to the component responsible for consuming the data.
 
-Một chuỗi Reactor không phải là tập hợp các lệnh đã chạy ngay khi ta gọi phương thức. Phần lớn pipeline chỉ mô tả các bước cần thực hiện. Khi một Subscriber đăng ký, nguồn bắt đầu phát tín hiệu theo hợp đồng Reactive Streams. Vì vậy, thiết kế một phương thức service trả về `Mono<T>` hoặc `Flux<T>` giúp caller ghép thêm xử lý, quản lý lỗi và cancellation trong cùng một luồng.
+A Reactor chain is not a set of instructions that have already executed when we call a method. Most pipelines merely describe the steps to perform. When a Subscriber subscribes, the source begins emitting signals according to the Reactive Streams contract. Therefore, designing a service method to return `Mono<T>` or `Flux<T>` lets callers compose additional processing, error management, and cancellation within the same flow.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Chọn `Mono` hoặc `Flux` theo số lượng phần tử của kết quả.
-- Tạo nguồn bằng các factory method phù hợp với dữ liệu có sẵn, phép tính trì hoãn hoặc nguồn bất đồng bộ.
-- Ghép các bước biến đổi bằng `map`, `filter`, `flatMap` và `concatMap`.
-- Kết hợp các nguồn độc lập bằng `zip`, `merge` hoặc `concat`.
-- Biểu diễn thứ tự phụ thuộc giữa các bước bằng `then` và `thenReturn`.
-- Viết phương thức Java trả về Publisher để tầng gọi tiếp tục kết hợp.
-- Xác định ranh giới subscribe phù hợp và tránh nested subscription.
-- Kiểm thử tín hiệu của chuỗi Reactor bằng `StepVerifier`.
+- Choose `Mono` or `Flux` based on the element count of the result.
+- Create sources using factory methods suited for available data, deferred computations, or asynchronous sources.
+- Compose transformation steps using `map`, `filter`, `flatMap`, and `concatMap`.
+- Combine independent sources using `zip`, `merge`, or `concat`.
+- Express sequential dependencies between steps using `then` and `thenReturn`.
+- Write Java methods that return a Publisher so calling layers can continue composing.
+- Identify appropriate subscription boundaries and avoid nested subscriptions.
+- Test the signals of a Reactor chain using `StepVerifier`.
 
-## 1. Chuỗi Reactor là một Publisher được ghép từ nhiều bước
+## 1. A Reactor Chain Is a Publisher Composed from Multiple Steps
 
-Project Reactor có hai kiểu Publisher thường dùng:
+Project Reactor has two commonly used Publisher types:
 
-- `Mono<T>` phát tối đa một phần tử rồi hoàn tất, hoàn tất rỗng hoặc phát lỗi.
-- `Flux<T>` phát từ không đến nhiều phần tử, rồi hoàn tất hoặc phát lỗi.
+- `Mono<T>` emits at most one element and then completes, completes empty, or emits an error.
+- `Flux<T>` emits from zero to many elements, and then completes or emits an error.
 
-Chọn kiểu theo hợp đồng kết quả, không theo việc thao tác có bất đồng bộ hay không. Một truy vấn database trả về một bản ghi thường là `Mono<Customer>`; một truy vấn trả về nhiều bản ghi thường là `Flux<Order>`. Một lời gọi HTTP vẫn có thể trả `Mono` nếu response chỉ có một giá trị.
+Choose the type according to the result contract, not whether the operation is asynchronous. A database query returning one record is usually `Mono<Customer>`; a query returning multiple records is usually `Flux<Order>`. An HTTP call can still return `Mono` if the response has only a single value.
 
-Ví dụ một chuỗi đơn giản:
+Example of a simple chain:
 
 ~~~java
 Mono<String> greeting =
@@ -37,9 +37,9 @@ Mono<String> greeting =
         .map(value -> "Hello, " + value);
 ~~~
 
-Biểu thức tạo một Publisher mới sau mỗi toán tử. `map` biến đổi giá trị đồng bộ; nó không tự subscribe nguồn. Khi có Subscriber, giá trị `"reactor"` đi qua hai phép biến đổi và kết quả cuối là `"Hello, REACTOR"`.
+Each operator creates a new Publisher. `map` transforms the value synchronously; it does not subscribe to the source itself. When a Subscriber is present, the value `"reactor"` passes through the two transformations and the final result is `"Hello, REACTOR"`.
 
-Một chuỗi nhiều phần tử:
+A multi-element chain:
 
 ~~~java
 Flux<Integer> evenNumbers =
@@ -48,25 +48,25 @@ Flux<Integer> evenNumbers =
         .map(number -> number * 10);
 ~~~
 
-Nguồn phát các số từ 1 đến 10. `filter` chỉ giữ số chẵn, còn `map` nhân mỗi số với 10. Kết quả là một Flux phát 20, 40, 60, 80 và 100.
+The source emits numbers from 1 to 10. `filter` retains only even numbers, and `map` multiplies each number by 10. The result is a Flux emitting 20, 40, 60, 80, and 100.
 
 ~~~mermaid
 flowchart LR
     A[Source] --> B[filter]
     B --> C[map]
-    C --> D[Publisher kết quả]
+    C --> D[Result Publisher]
     E[Subscriber] -. subscribe / request .-> D
 ~~~
 
-Các toán tử trả về Publisher nên ta có thể nối tiếp chúng thành một biểu thức. Việc ghép chuỗi giúp thể hiện quan hệ giữa các bước và giữ tín hiệu dữ liệu, lỗi, hoàn tất, demand và cancellation trong cùng một quy trình.
+Operators return a Publisher so we can chain them into a single expression. Chaining expresses relationships between steps and keeps data signals, errors, completion, demand, and cancellation within one unified flow.
 
-## 2. Tạo nguồn với factory method
+## 2. Creating Sources with Factory Methods
 
-Reactor cung cấp nhiều cách tạo nguồn. Mỗi factory thể hiện một thời điểm và cách tạo dữ liệu khác nhau.
+Reactor provides multiple ways to create sources. Each factory expresses a different timing and mechanism for producing data.
 
-### Giá trị đã có sẵn: just và justOrEmpty
+### Available Values: just and justOrEmpty
 
-Dùng `Mono.just(value)` khi giá trị đã tồn tại:
+Use `Mono.just(value)` when the value already exists:
 
 ~~~java
 Customer customer = new Customer("c-101", "An");
@@ -74,76 +74,76 @@ Customer customer = new Customer("c-101", "An");
 Mono<Customer> source = Mono.just(customer);
 ~~~
 
-Đối số của `Mono.just` được Java đánh giá ngay khi gọi phương thức. Nếu viết `Mono.just(loadCustomer())`, lời gọi `loadCustomer()` xảy ra trong lúc lắp ráp pipeline. Ngoài ra, `Mono.just` không chấp nhận `null`.
+The argument to `Mono.just` is evaluated by Java immediately when the method is called. If you write `Mono.just(loadCustomer())`, the `loadCustomer()` call happens during pipeline assembly. In addition, `Mono.just` does not accept `null`.
 
-Nếu giá trị có thể null và muốn biểu diễn null thành Mono rỗng, dùng `Mono.justOrEmpty`:
+If the value may be null and you want to represent null as an empty Mono, use `Mono.justOrEmpty`:
 
 ~~~java
 Mono<Customer> source = Mono.justOrEmpty(customerOrNull);
 ~~~
 
-Không dùng null như một phần tử của `Mono` hoặc `Flux`. Reactive Streams không cho phép phát null.
+Do not use null as an element of `Mono` or `Flux`. Reactive Streams forbids emitting null.
 
-### Phép tính cần trì hoãn: fromCallable và fromSupplier
+### Computations to Defer: fromCallable and fromSupplier
 
-Dùng `fromCallable` khi muốn gọi một phép tính đồng bộ lúc Publisher được subscribe:
+Use `fromCallable` when you want to invoke a synchronous computation when the Publisher is subscribed to:
 
 ~~~java
 Mono<Customer> customer =
     Mono.fromCallable(() -> legacyDao.loadCustomer(customerId));
 ~~~
 
-Callable chỉ được gọi khi có subscription. Nếu nó trả về null, Reactor biểu diễn kết quả thành Mono rỗng; nếu nó ném exception, exception trở thành tín hiệu `onError`.
+The Callable is only invoked when a subscription exists. If it returns null, Reactor represents the result as an empty Mono; if it throws an exception, the exception becomes an `onError` signal.
 
-`fromSupplier` phù hợp với phép tính đồng bộ trả về giá trị:
+`fromSupplier` fits a synchronous computation returning a value:
 
 ~~~java
 Mono<Instant> now =
     Mono.fromSupplier(Instant::now);
 ~~~
 
-Mỗi subscription vào nguồn cold này có thể gọi supplier và nhận giá trị được tạo tại thời điểm đó.
+Each subscription to this cold source can invoke the supplier and receive the value generated at that time.
 
-Việc trì hoãn không tự biến lời gọi blocking thành non-blocking. Nếu `legacyDao.loadCustomer` dùng JDBC đồng bộ, hãy kết hợp với `subscribeOn(Schedulers.boundedElastic())` để cô lập thread blocking.
+Deferring does not automatically turn a blocking call into a non-blocking one. If `legacyDao.loadCustomer` uses synchronous JDBC, combine it with `subscribeOn(Schedulers.boundedElastic())` to isolate the blocking thread.
 
-### Tạo nguồn mới cho từng subscription: defer
+### Creating a New Source per Subscription: defer
 
-Dùng `defer` khi cần tạo Publisher bên trong mỗi subscription:
+Use `defer` when you need to create a Publisher inside each subscription:
 
 ~~~java
 Mono<Customer> customer =
     Mono.defer(() -> customerRepository.findById(customerId));
 ~~~
 
-Supplier của `defer` được gọi khi có subscription. Điều này hữu ích khi việc chọn hoặc tạo Publisher phụ thuộc trạng thái tại thời điểm subscribe, hoặc khi mỗi Subscriber cần một nguồn mới.
+The supplier of `defer` is invoked when a subscription occurs. This is useful when choosing or creating the Publisher depends on state at subscription time, or when each Subscriber needs a fresh source.
 
-So sánh:
+Comparison:
 
-| Factory | Điều gì được cung cấp? | Thời điểm đánh giá |
+| Factory | What Is Provided? | Evaluation Timing |
 |---|---|---|
-| `Mono.just(value)` | Giá trị đã có | Đối số được đánh giá trong assembly |
-| `Mono.justOrEmpty(value)` | Giá trị có thể null | Đối số được đánh giá trong assembly |
-| `Mono.fromCallable(callable)` | Phép tính có thể ném lỗi | Khi nguồn được thực thi theo subscription |
-| `Mono.fromSupplier(supplier)` | Phép tính trả giá trị | Khi nguồn được thực thi theo subscription |
-| `Mono.defer(supplier)` | Một Publisher khác | Supplier tạo Publisher khi subscribe |
+| `Mono.just(value)` | Already available value | Argument evaluated during assembly |
+| `Mono.justOrEmpty(value)` | Nullable value | Argument evaluated during assembly |
+| `Mono.fromCallable(callable)` | Computation that may throw | When the source executes upon subscription |
+| `Mono.fromSupplier(supplier)` | Computation returning a value | When the source executes upon subscription |
+| `Mono.defer(supplier)` | Another Publisher | Supplier creates the Publisher upon subscribe |
 
-### Nguồn nhiều phần tử
+### Multi-Element Sources
 
-Dùng `Flux.fromIterable` để phát các phần tử của collection:
+Use `Flux.fromIterable` to emit elements of a collection:
 
 ~~~java
 Flux<Order> orders =
     Flux.fromIterable(orderList);
 ~~~
 
-Dùng `Flux.range` để tạo một dãy số nguyên:
+Use `Flux.range` to generate a sequence of integers:
 
 ~~~java
 Flux<Integer> pages =
     Flux.range(0, 4);
 ~~~
 
-Dùng `Flux.empty()` khi nguồn không có phần tử nhưng hoàn tất bình thường; dùng `Flux.error(error)` khi nguồn thất bại:
+Use `Flux.empty()` when the source has no elements but completes normally; use `Flux.error(error)` when the source fails:
 
 ~~~java
 Mono<Customer> missing =
@@ -153,11 +153,11 @@ Mono<Customer> failed =
     Mono.error(new IllegalStateException("Customer lookup failed"));
 ~~~
 
-Các factory này giúp biểu diễn rõ ba kết quả khác nhau: có giá trị, không có giá trị và lỗi. Đừng dùng một giá trị null hoặc một chuỗi rỗng để thay thế cả ba trạng thái.
+These factories clearly represent three distinct outcomes: having a value, having no value, and an error. Do not use a null value or an empty string to stand in for all three states.
 
-## 3. Biến đổi phần tử với map và filter
+## 3. Transforming Elements with map and filter
 
-`map` nhận một giá trị và trả về một giá trị mới. Dùng nó cho phép biến đổi đồng bộ, ngắn và không cần Publisher con:
+`map` takes a value and returns a new value. Use it for synchronous, short transformations that do not need an inner Publisher:
 
 ~~~java
 Mono<CustomerView> view =
@@ -167,9 +167,9 @@ Mono<CustomerView> view =
         );
 ~~~
 
-Nếu hàm ánh xạ ném exception, Reactor chuyển exception đó thành tín hiệu lỗi của chuỗi. Không cần tự bọc exception bằng `try/catch` rồi gọi `subscribe`.
+If the mapping function throws an exception, Reactor converts that exception into an error signal in the chain. There is no need to wrap exceptions in `try/catch` and then call `subscribe`.
 
-`filter` giữ lại phần tử đáp ứng điều kiện:
+`filter` retains elements that satisfy a predicate:
 
 ~~~java
 Flux<Order> payableOrders =
@@ -177,7 +177,7 @@ Flux<Order> payableOrders =
         .filter(Order::isPaymentPending);
 ~~~
 
-Với `Mono`, nếu giá trị không vượt qua điều kiện, kết quả trở thành Mono rỗng. Có thể bổ sung `switchIfEmpty` nếu nghiệp vụ cần xử lý trường hợp không có kết quả:
+With `Mono`, if the value does not pass the predicate, the result becomes an empty Mono. You can add `switchIfEmpty` if the business logic needs to handle the absent case:
 
 ~~~java
 Mono<Order> order =
@@ -188,11 +188,11 @@ Mono<Order> order =
         ));
 ~~~
 
-`switchIfEmpty` chỉ chạy Publisher thay thế khi nguồn hoàn tất mà không phát phần tử. Nó không xử lý lỗi; lỗi cần được xử lý bằng các toán tử error tương ứng.
+`switchIfEmpty` only runs the fallback Publisher when the source completes without emitting an element. It does not handle errors; errors must be handled with the corresponding error operators.
 
-## 4. Ghép Publisher con với flatMap
+## 4. Composing Inner Publishers with flatMap
 
-Khi một phần tử cần kích hoạt một thao tác bất đồng bộ trả về Publisher, dùng `flatMap`. Đây là toán tử thường dùng để kết hợp các bước I/O trong Reactor.
+When an element needs to trigger an asynchronous operation returning a Publisher, use `flatMap`. This is the standard operator for composing I/O steps in Reactor.
 
 ~~~java
 Mono<OrderView> orderView =
@@ -203,9 +203,9 @@ Mono<OrderView> orderView =
         );
 ~~~
 
-`customerRepository.findById` trả về `Mono<Customer>`. `flatMap` đăng ký Publisher con và ghép kết quả vào chuỗi ngoài. Nếu dùng `map` thay thế, kiểu kết quả sẽ là `Mono<Mono<OrderView>>`, tức Publisher lồng nhau.
+`customerRepository.findById` returns `Mono<Customer>`. `flatMap` subscribes to the inner Publisher and flattens its result into the outer chain. If you used `map` instead, the return type would be `Mono<Mono<OrderView>>`, i.e., nested Publishers.
 
-Với nhiều phần tử, `flatMap` có thể xử lý nhiều Publisher con đồng thời:
+With multiple elements, `flatMap` can process multiple inner Publishers concurrently:
 
 ~~~java
 Flux<OrderView> views =
@@ -217,9 +217,9 @@ Flux<OrderView> views =
         );
 ~~~
 
-Tham số `16` giới hạn số Publisher con đang hoạt động đồng thời. Kết quả có thể được phát theo thứ tự hoàn tất của các Publisher con, không nhất thiết theo thứ tự nguồn.
+The parameter `16` bounds the number of concurrently active inner Publishers. Results may be emitted in the completion order of the inner Publishers, not necessarily the source order.
 
-Nếu thứ tự đầu ra phải theo thứ tự nguồn nhưng vẫn muốn các inner chạy đồng thời, dùng `flatMapSequential`. Nếu bản thân các thao tác phải được thực hiện lần lượt, dùng `concatMap`:
+If output order must follow the source order while still running inner Publishers concurrently, use `flatMapSequential`. If the operations themselves must be executed one after another, use `concatMap`:
 
 ~~~java
 Flux<OrderResult> sequential =
@@ -227,17 +227,17 @@ Flux<OrderResult> sequential =
         .concatMap(order -> orderService.process(order));
 ~~~
 
-| Toán tử | Cách xử lý Publisher con | Thứ tự đầu ra |
+| Operator | Inner Publisher Handling | Output Order |
 |---|---|---|
-| `flatMap` | Có thể chạy đồng thời | Có thể xen kẽ theo thời điểm hoàn tất |
-| `flatMapSequential` | Chạy đồng thời | Theo thứ tự nguồn |
-| `concatMap` | Subscribe lần lượt, chờ inner hoàn tất | Theo thứ tự nguồn |
+| `flatMap` | Can run concurrently | May interleave by completion time |
+| `flatMapSequential` | Runs concurrently | Preserves source order |
+| `concatMap` | Subscribes one by one, waits for inner completion | Preserves source order |
 
-Chọn theo yêu cầu nghiệp vụ và năng lực dịch vụ phụ thuộc. Tăng concurrency không phải lúc nào cũng tăng thông lượng; nó có thể làm cạn connection pool hoặc tạo quá nhiều request đang chờ.
+Choose based on business requirements and the capacity of downstream services. Increasing concurrency does not always increase throughput; it can exhaust connection pools or create too many in-flight requests.
 
-## 5. Biểu diễn thứ tự phụ thuộc bằng then
+## 5. Expressing Sequential Dependency with then
 
-Đôi khi bước sau chỉ cần bắt đầu khi bước trước hoàn tất, nhưng không cần giá trị của bước trước. Dùng `then` để biểu diễn quan hệ đó:
+Sometimes the next step only needs to start after the previous step completes, without needing the previous step's value. Use `then` to express that relationship:
 
 ~~~java
 Mono<Receipt> receipt =
@@ -245,9 +245,9 @@ Mono<Receipt> receipt =
         .then(paymentService.authorize(order));
 ~~~
 
-Nếu `reserve` trả về `Mono<Reservation>`, `then` bỏ giá trị Reservation và chờ Publisher đó hoàn tất trước khi subscribe vào Publisher thanh toán. Kết quả của chuỗi là `Mono<Receipt>`.
+If `reserve` returns `Mono<Reservation>`, `then` discards the Reservation value and waits for that Publisher to complete before subscribing to the payment Publisher. The result of the chain is `Mono<Receipt>`.
 
-Nếu cần giữ lại giá trị của bước trước, dùng `flatMap`:
+If you need to keep the previous step's value, use `flatMap`:
 
 ~~~java
 Mono<OrderReceipt> receipt =
@@ -260,7 +260,7 @@ Mono<OrderReceipt> receipt =
         );
 ~~~
 
-`thenReturn(value)` chờ nguồn hoàn tất rồi phát một giá trị cố định:
+`thenReturn(value)` waits for the source to complete and then emits a fixed value:
 
 ~~~java
 Mono<Order> reservedOrder =
@@ -268,11 +268,11 @@ Mono<Order> reservedOrder =
         .thenReturn(order);
 ~~~
 
-Các toán tử này thể hiện rõ liệu kết quả của bước trước có được sử dụng hay chỉ cần chờ nó hoàn tất. Không dùng `doOnNext` để gọi một Publisher con rồi bỏ qua nó; hãy ghép Publisher con vào chuỗi.
+These operators clearly express whether the previous step's result is used or only its completion is awaited. Do not use `doOnNext` to invoke an inner Publisher and discard it; compose the inner Publisher into the chain.
 
-## 6. Kết hợp các nguồn độc lập
+## 6. Combining Independent Sources
 
-Nếu hai nguồn độc lập và cần cả hai kết quả, dùng `Mono.zip`:
+If two sources are independent and both results are needed, use `Mono.zip`:
 
 ~~~java
 Mono<CustomerDashboard> dashboard =
@@ -285,9 +285,9 @@ Mono<CustomerDashboard> dashboard =
     );
 ~~~
 
-Hai nguồn có thể được subscribe và tiến hành độc lập. Khi cả hai phát giá trị, `zip` kết hợp chúng thành một tuple. Nếu một nguồn hoàn tất rỗng, `zip` có thể hoàn tất rỗng mà không gọi mapper; nếu cần giá trị mặc định cho nguồn tùy chọn, hãy dùng `defaultIfEmpty` hoặc `switchIfEmpty` trước khi zip.
+Both sources can be subscribed to and progress independently. Once both emit values, `zip` combines them into a tuple. If either source completes empty, `zip` can complete empty without invoking the mapper; if a default value is needed for an optional source, use `defaultIfEmpty` or `switchIfEmpty` before zipping.
 
-Khi chỉ cần chờ nhiều tác vụ hoàn tất mà không cần giá trị, dùng `Mono.when`:
+When you only need to wait for multiple tasks to complete without needing values, use `Mono.when`:
 
 ~~~java
 Mono<Void> sideEffects =
@@ -297,9 +297,9 @@ Mono<Void> sideEffects =
     );
 ~~~
 
-`Mono.when` hoàn tất khi các Publisher đầu vào hoàn tất. Nếu một Publisher phát lỗi, kết quả cũng lỗi và các Publisher còn lại do toán tử quản lý có thể bị hủy theo hành vi của toán tử. Nếu nghiệp vụ cần thu thập nhiều lỗi thay vì dừng ngay, hãy xem xét biến thể delay-error phù hợp.
+`Mono.when` completes when all input Publishers complete. If one Publisher emits an error, the result also errors and remaining Publishers managed by the operator may be canceled according to operator behavior. If business logic requires collecting multiple errors instead of stopping immediately, consider the appropriate delay-error variant.
 
-Với nhiều Flux, phân biệt `merge` và `concat`:
+For multiple Flux streams, distinguish `merge` and `concat`:
 
 ~~~java
 Flux<Event> merged =
@@ -309,11 +309,11 @@ Flux<Event> concatenated =
     Flux.concat(firstBatch, secondBatch);
 ~~~
 
-`merge` cho phép các nguồn phát xen kẽ theo thời điểm có tín hiệu. `concat` subscribe nguồn sau khi nguồn trước hoàn tất, vì vậy giữ thứ tự theo từng nguồn. Chọn merge khi các luồng độc lập và có thể xen kẽ; chọn concat khi cần tiêu thụ trọn nguồn trước rồi mới đến nguồn sau.
+`merge` allows sources to interleave signals as they arrive. `concat` subscribes to the next source only after the previous source completes, thereby preserving per-source order. Choose `merge` when streams are independent and can interleave; choose `concat` when you need to consume the preceding source completely before moving to the next.
 
-## 7. Ghép pipeline trong phương thức Java
+## 7. Composing Pipelines in Java Methods
 
-Một service nên mô tả quy trình và trả về Publisher. Ví dụ sau ghép tìm đơn hàng, đặt chỗ tồn kho và thanh toán:
+A service should describe a workflow and return a Publisher. The following example composes looking up an order, reserving inventory, and authorizing payment:
 
 ~~~java
 @Service
@@ -357,13 +357,13 @@ class OrderService {
 }
 ~~~
 
-Phương thức `process` không tự subscribe. Nó trả về `Mono<OrderReceipt>` mô tả toàn bộ workflow. Caller có thể ghép thêm timeout, tracing, recovery hoặc chuyển đổi kết quả. Lỗi từ repository, inventory hoặc payment đi theo cùng một kênh lỗi, trừ khi được xử lý ở một bước cụ thể.
+The `process` method does not subscribe on its own. It returns `Mono<OrderReceipt>` describing the entire workflow. Callers can compose additional timeout, tracing, recovery, or result transformations. Errors from the repository, inventory, or payment travel along the same error channel unless handled at a specific step.
 
-Nếu cần kiểm tra đầu vào trước khi gọi service phụ thuộc, có thể đặt `filter`, `flatMap` hoặc một hàm validation trả về Mono ngay trong chuỗi. Mục tiêu là để các bước có quan hệ nghiệp vụ được biểu diễn thành một Publisher kết quả duy nhất.
+If input validation is needed before calling dependent services, you can place `filter`, `flatMap`, or a validation function returning a Mono directly in the chain. The goal is for business-related steps to be represented as a single resulting Publisher.
 
-### Trả Publisher từ controller
+### Returning a Publisher from a Controller
 
-Trong ứng dụng Spring WebFlux, controller có thể trả trực tiếp Publisher:
+In a Spring WebFlux application, a controller can return a Publisher directly:
 
 ~~~java
 @RestController
@@ -381,13 +381,13 @@ class OrderController {
 }
 ~~~
 
-Framework quản lý subscription và vòng đời response. Controller không cần gọi `subscribe()` rồi tự chuyển kết quả sang một biến khác. Khi client hủy request, framework có thể hủy subscription tương ứng và cancellation truyền qua pipeline theo hợp đồng của các thành phần tham gia.
+The framework manages the subscription and response lifecycle. The controller does not need to call `subscribe()` and manually assign the result to another variable. When the client cancels the request, the framework can cancel the corresponding subscription and cancellation propagates through the pipeline according to the participating components' contracts.
 
-Cách tổ chức này giúp tầng web tập trung vào HTTP, service tập trung vào workflow nghiệp vụ, còn repository/client chịu trách nhiệm giao tiếp với nguồn dữ liệu.
+This organization keeps the web layer focused on HTTP, the service layer focused on business workflows, and repositories/clients responsible for communicating with data sources.
 
-## 8. Trả Flux từ phương thức xử lý nhiều phần tử
+## 8. Returning a Flux from Multi-Element Methods
 
-Một phương thức có thể trả `Flux<T>` khi kết quả là một chuỗi phần tử:
+A method can return `Flux<T>` when the result is a sequence of elements:
 
 ~~~java
 @Service
@@ -408,7 +408,7 @@ class CatalogService {
 }
 ~~~
 
-Caller có thể tiếp tục ghép pipeline:
+Callers can continue composing the pipeline:
 
 ~~~java
 Flux<ProductView> discounted =
@@ -417,9 +417,9 @@ Flux<ProductView> discounted =
         .take(20);
 ~~~
 
-`take(20)` giới hạn số phần tử phát xuống downstream. Khi đủ số lượng, cancellation có thể truyền upstream để nguồn ngừng công việc còn có thể dừng.
+`take(20)` limits the number of elements emitted downstream. Once enough elements are received, cancellation can propagate upstream so the source stops any stoppable work.
 
-Nếu cần xử lý từng sản phẩm bằng một Publisher con:
+If each product needs to be processed with an inner Publisher:
 
 ~~~java
 Flux<ProductAvailability> availability =
@@ -431,11 +431,11 @@ Flux<ProductAvailability> availability =
         );
 ~~~
 
-Giới hạn concurrency là 8 trong ví dụ. Nếu cần giữ thứ tự sản phẩm từ kết quả tìm kiếm, dùng `flatMapSequential` hoặc `concatMap` theo yêu cầu.
+Concurrency is bounded to 8 in this example. If product order from search results must be preserved, use `flatMapSequential` or `concatMap` as needed.
 
-## 9. Đưa xử lý lỗi vào đúng vị trí
+## 9. Placing Error Handling in the Right Position
 
-Lỗi là một tín hiệu kết thúc của chuỗi nếu không được phục hồi. Dùng `onErrorMap` để chuẩn hóa exception, `onErrorResume` để chuyển sang Publisher thay thế và `doOnError` để quan sát:
+An error is a terminal signal of the chain unless recovered from. Use `onErrorMap` to normalize exceptions, `onErrorResume` to switch to a fallback Publisher, and `doOnError` to observe:
 
 ~~~java
 Mono<Product> product =
@@ -452,9 +452,9 @@ Mono<Product> product =
         );
 ~~~
 
-Vị trí toán tử quyết định lỗi nào được quan sát và phục hồi. Ở ví dụ trên, `doOnError` nhìn thấy lỗi trước khi DataAccessException được chuyển đổi. Nếu cần quan sát loại lỗi đã chuẩn hóa, đặt callback sau `onErrorMap`.
+Operator placement determines which error is observed and recovered. In the example above, `doOnError` sees the error before `DataAccessException` is mapped. If you want to observe the normalized error type, place the callback after `onErrorMap`.
 
-Với Flux, một lỗi có thể kết thúc cả luồng. Nếu mỗi phần tử độc lập và lỗi của một phần tử không được làm dừng phần tử còn lại, đặt recovery bên trong mapper:
+With Flux, one error can terminate the entire stream. If each element is independent and one element's failure should not stop the remaining elements, place recovery inside the mapper:
 
 ~~~java
 Flux<ImportResult> results =
@@ -468,13 +468,13 @@ Flux<ImportResult> results =
     );
 ~~~
 
-Trong ứng dụng thực tế, `ImportResult.failure` nên chỉ chứa mã lỗi và thông tin an toàn, không trả nguyên stack trace cho caller. Nếu cần xử lý tuần tự, có thể dùng cùng cách recovery bên trong `concatMap`.
+In real applications, `ImportResult.failure` should contain only an error code and safe details, not return a full stack trace to the caller. If sequential processing is needed, the same recovery pattern can be used inside `concatMap`.
 
-Không nên bắt mọi lỗi rồi trả giá trị mặc định nếu điều đó che giấu lỗi dữ liệu hoặc vi phạm nghiệp vụ. Chọn recovery theo ngữ nghĩa và khả năng phục hồi thực tế.
+Do not catch every error and return a default value if doing so hides data errors or business rule violations. Choose recovery based on semantics and genuine recoverability.
 
-## 10. Quan sát pipeline mà không tách luồng
+## 10. Observing a Pipeline Without Splitting the Flow
 
-Các toán tử `doOn...` phù hợp cho tác dụng phụ quan sát như log, metric và tracing:
+The `doOn...` operators are suitable for observational side effects such as logging, metrics, and tracing:
 
 ~~~java
 Mono<OrderReceipt> result =
@@ -485,18 +485,18 @@ Mono<OrderReceipt> result =
         .doFinally(signal -> metrics.recordTerminated(signal));
 ~~~
 
-Các callback này quan sát vòng đời và tín hiệu, không thay thế kết quả của Publisher. Với `Mono`, `doOnSuccess` cũng được gọi khi Mono hoàn tất rỗng; tham số có thể là null. Nếu chỉ muốn quan sát phần tử thực sự được phát, dùng `doOnNext`.
+These callbacks observe the lifecycle and signals; they do not replace the Publisher's result. For `Mono`, `doOnSuccess` is also invoked when the Mono completes empty; the argument can be null. If you only want to observe actually emitted elements, use `doOnNext`.
 
-Tránh gọi `subscribe()` trong `doOnNext` để chạy tác vụ nghiệp vụ phụ:
+Avoid calling `subscribe()` inside `doOnNext` to trigger secondary business tasks:
 
 ~~~java
-// Không nên: tạo một subscription độc lập.
+// Avoid: creates an independent subscription.
 orders.doOnNext(order ->
     notificationService.sendCreated(order).subscribe()
 );
 ~~~
 
-Pipeline ngoài không chờ notification, không nhận lỗi từ Publisher con và không tự hủy subscription con khi bị cancel. Hãy ghép tác vụ bằng `flatMap` hoặc `then`:
+The outer pipeline does not wait for the notification, does not receive errors from the inner Publisher, and does not cancel the inner subscription when canceled. Compose the task using `flatMap` or `then`:
 
 ~~~java
 Flux<Order> notified =
@@ -507,11 +507,11 @@ Flux<Order> notified =
     );
 ~~~
 
-Khi đó, notification là một phần của workflow kết quả. Nếu notification là tác vụ nền tách rời theo chủ đích, cần một thành phần sở hữu vòng đời, retry, giới hạn tải và lưu trữ phù hợp thay vì subscribe tùy tiện trong callback.
+Here, the notification is part of the resulting workflow. If the notification is intentionally a decoupled background task, a dedicated component should own its lifecycle, retries, load limits, and persistence rather than subscribing arbitrarily inside a callback.
 
-## 11. Subscription ở ranh giới tiêu thụ
+## 11. Subscribing at the Consumption Boundary
 
-Một pipeline có thể được trả qua nhiều tầng mà chưa thực thi. Ứng dụng cần một điểm tiêu thụ cuối cùng. Với framework như Spring WebFlux, framework subscribe thay caller. Với một tác vụ độc lập ở entry point, mã ứng dụng có thể subscribe:
+A pipeline can be returned through multiple layers without executing yet. The application needs a final consumption point. With a framework like Spring WebFlux, the framework subscribes on behalf of the caller. For a standalone task at an entry point, application code can subscribe:
 
 ~~~java
 Disposable task =
@@ -523,24 +523,24 @@ Disposable task =
         );
 ~~~
 
-`subscribe` bắt đầu một subscription. Với overload trả về `Disposable`, mã gọi có thể giữ handle để hủy tác vụ khi chủ sở hữu kết thúc. Cần xử lý callback lỗi rõ ràng, đặc biệt với công việc nền.
+`subscribe` starts a subscription. With overloads returning `Disposable`, calling code can hold a handle to cancel the task when its owner shuts down. Error callbacks must be handled explicitly, especially for background work.
 
-Không nên gọi `subscribe()` ở mỗi tầng service. Nếu service tự subscribe, nó không còn trả về Publisher đại diện cho toàn bộ công việc. Caller mất khả năng ghép lỗi, timeout, retry và cancellation vào cùng workflow.
+Do not call `subscribe()` in every service layer. If a service subscribes on its own, it no longer returns a Publisher representing the full unit of work. The caller loses the ability to compose errors, timeouts, retries, and cancellation into the same workflow.
 
-### Khi nào dùng block?
+### When to Use block?
 
-`block()` chờ đồng bộ để lấy kết quả từ Publisher. Nó có thể cần thiết ở một ranh giới tích hợp với mã imperative, nhưng không nên dùng trong event loop hoặc giữa pipeline reactive:
+`block()` waits synchronously to obtain a result from a Publisher. It may be necessary at an integration boundary with imperative code, but should not be used on an event loop or in the middle of a reactive pipeline:
 
 ~~~java
-// Không nên trong service/controller reactive:
+// Avoid in reactive services/controllers:
 Customer customer = customerRepository.findById(customerId).block();
 ~~~
 
-Lời gọi này chặn thread hiện tại và phá vỡ lợi ích của xử lý bất đồng bộ. Hãy trả về `Mono<Customer>` để caller ghép tiếp. Nếu buộc phải tích hợp với một API đồng bộ, cô lập ranh giới blocking và kiểm soát timeout, thread cùng vòng đời.
+This call blocks the current thread and defeats the benefits of asynchronous processing. Return `Mono<Customer>` so the caller can continue composing. If you must integrate with a synchronous API, isolate the blocking boundary and control timeouts, threads, and lifecycle.
 
-## 12. Kiểm thử chuỗi Reactor
+## 12. Testing Reactor Chains
 
-Dùng `StepVerifier` để xác minh các tín hiệu mà Publisher phát ra:
+Use `StepVerifier` to verify the signals emitted by a Publisher:
 
 ~~~java
 Mono<String> greeting =
@@ -553,14 +553,14 @@ StepVerifier.create(greeting)
     .verifyComplete();
 ~~~
 
-Test xác minh một phần tử được phát rồi luồng hoàn tất. Với Mono rỗng:
+The test verifies that one element is emitted and then the stream completes. For an empty Mono:
 
 ~~~java
 StepVerifier.create(Mono.<String>empty())
     .verifyComplete();
 ~~~
 
-Với lỗi:
+For an error:
 
 ~~~java
 StepVerifier.create(
@@ -570,7 +570,7 @@ StepVerifier.create(
     .verify();
 ~~~
 
-Với một chuỗi bất đồng bộ có Publisher con:
+For an asynchronous chain with an inner Publisher:
 
 ~~~java
 Mono<String> composed =
@@ -582,51 +582,51 @@ StepVerifier.create(composed)
     .verifyComplete();
 ~~~
 
-Các bài kiểm thử hữu ích khác:
+Other useful tests:
 
-- Nguồn chỉ được thực thi khi có subscription.
-- Nhiều subscription có tạo số lần gọi nguồn như dự kiến không?
-- `flatMap` có giới hạn concurrency và thứ tự phù hợp không?
-- `concatMap` có chờ inner hoàn tất không?
-- `zip` xử lý nguồn rỗng như thế nào?
-- Lỗi từ Publisher con có đi tới đúng recovery không?
-- Cancellation có được truyền tới nguồn và cleanup tài nguyên không?
+- The source executes only when subscribed to.
+- Multiple subscriptions produce the expected number of source invocations.
+- Does `flatMap` apply appropriate concurrency limits and ordering?
+- Does `concatMap` wait for the inner Publisher to complete?
+- How does `zip` handle an empty source?
+- Do errors from inner Publishers reach the intended recovery?
+- Does cancellation propagate to the source and clean up resources?
 
-Kiểm thử nên xác minh hợp đồng quan sát được: giá trị, thứ tự, lỗi, hoàn tất, demand và cancellation. Không cần phụ thuộc vào chi tiết thread nội bộ nếu đó không phải yêu cầu của bài.
+Tests should verify the observable contract: values, ordering, errors, completion, demand, and cancellation. Avoid relying on internal thread details unless that is explicitly part of the requirement.
 
-## 13. Những nhầm lẫn thường gặp
+## 13. Common Misconceptions
 
-- **Tạo Mono nghĩa là công việc đã chạy:** phần lớn Publisher chỉ mô tả công việc; subscription mới khởi động nguồn theo đặc tính của nó.
-- **`Mono.just(methodCall())` trì hoãn lời gọi:** Java đánh giá đối số trước khi gọi `just`; dùng `fromCallable` hoặc `defer` nếu cần trì hoãn.
-- **`map` tự kết hợp Publisher con:** `map` tạo Publisher lồng nhau; dùng `flatMap` để ghép Publisher con.
-- **`flatMap` luôn giữ thứ tự nguồn:** inner có thể hoàn tất theo thứ tự khác; chọn `flatMapSequential` hoặc `concatMap` khi cần thứ tự.
-- **`then` giữ giá trị của bước trước:** `then` bỏ giá trị trước và chờ hoàn tất; dùng `flatMap` nếu cần giá trị đó.
-- **`zip` luôn phát kết quả khi một nguồn có giá trị:** `zip` cần mỗi nguồn phát một giá trị; nguồn rỗng có thể khiến kết quả rỗng.
-- **`doOnNext` là nơi ghép tác vụ bất đồng bộ:** callback quan sát không tự kết hợp Publisher trả về; dùng toán tử ghép.
-- **Service nên tự subscribe để bảo đảm chạy:** service nên trả Publisher; caller hoặc framework sở hữu subscription ở biên tiêu thụ.
-- **`block()` là cách đơn giản để nối các tầng:** block chặn thread và làm đứt chuỗi reactive.
-- **Fallback nên áp dụng cho mọi lỗi:** recovery cần phân biệt lỗi dữ liệu, nghiệp vụ và hạ tầng, tránh che giấu nguyên nhân.
+- **Creating a Mono means the work has already started:** most Publishers only describe work; subscription starts the source according to its characteristics.
+- **`Mono.just(methodCall())` defers the call:** Java evaluates arguments before calling `just`; use `fromCallable` or `defer` when deferral is needed.
+- **`map` automatically flattens inner Publishers:** `map` produces nested Publishers; use `flatMap` to compose inner Publishers.
+- **`flatMap` always preserves source order:** inner Publishers can complete in a different order; choose `flatMapSequential` or `concatMap` when ordering is required.
+- **`then` keeps the previous step's value:** `then` discards the prior value and waits for completion; use `flatMap` if you need that value.
+- **`zip` always emits when one source has a value:** `zip` requires each source to emit a value; an empty source can cause an empty result.
+- **`doOnNext` is the place to compose async tasks:** observational callbacks do not compose returned Publishers; use composition operators.
+- **Services should subscribe themselves to guarantee execution:** services should return Publishers; the caller or framework owns the subscription at the consumption boundary.
+- **`block()` is a simple way to connect layers:** blocking stalls threads and breaks the reactive chain.
+- **Fallbacks should be applied to all errors:** recovery should distinguish data, business, and infrastructure errors to avoid masking root causes.
 
-## 14. Bài tập vận dụng
+## 14. Practice Exercise
 
-Một ứng dụng cần tạo trang chi tiết đơn hàng. Để dựng trang, service phải:
+An application needs to build an order detail page. To assemble the page, the service must:
 
-1. Đọc đơn hàng theo ID.
-2. Đọc thông tin khách hàng tương ứng.
-3. Đọc danh sách dòng hàng.
-4. Kết hợp ba kết quả thành `OrderDetailView`.
+1. Read the order by ID.
+2. Read the corresponding customer information.
+3. Read the list of order line items.
+4. Combine all three results into `OrderDetailView`.
 
-Hãy thiết kế chuỗi Reactor:
+Design the Reactor chain:
 
-- Phương thức service nên trả về `Mono<OrderDetailView>` hay `Flux<OrderDetailView>`? Vì sao?
-- Nếu đơn hàng không tồn tại, nên biểu diễn kết quả thế nào?
-- Hai truy vấn khách hàng và dòng hàng có độc lập sau khi đã có đơn hàng không? Dùng toán tử nào để kết hợp?
-- Nếu một nguồn phụ hoàn tất rỗng, `zip` sẽ có hành vi gì? Có cần giá trị mặc định không?
-- Controller WebFlux nên trả Publisher hay gọi `block()`?
-- Viết một kiểm thử `StepVerifier` xác nhận view được phát và luồng hoàn tất.
+- Should the service method return `Mono<OrderDetailView>` or `Flux<OrderDetailView>`? Why?
+- If the order does not exist, how should the result be represented?
+- Are the customer and line-item queries independent once the order has been retrieved? Which operator should combine them?
+- If a secondary source completes empty, how will `zip` behave? Is a default value needed?
+- Should the WebFlux controller return the Publisher or call `block()`?
+- Write a `StepVerifier` test verifying that the view is emitted and the stream completes.
 
-**Gợi ý:** dùng `findById` để lấy `Mono<Order>`, `switchIfEmpty` cho trường hợp không tìm thấy, sau đó `flatMap` để bắt đầu hai truy vấn độc lập. Dùng `Mono.zip(customerMono, linesMono.collectList())` để kết hợp kết quả và `map` để tạo view. Trả Mono từ controller để framework quản lý subscription.
+**Hint:** use `findById` to get `Mono<Order>`, `switchIfEmpty` for the not-found case, and then `flatMap` to start the two independent queries. Use `Mono.zip(customerMono, linesMono.collectList())` to combine the results and `map` to build the view. Return the Mono from the controller so the framework manages the subscription.
 
-## Kết luận
+## Conclusion
 
-Tạo và ghép chuỗi Reactor trong Java là việc chọn đúng nguồn `Mono` hoặc `Flux`, nối các phép biến đổi đồng bộ và Publisher con bất đồng bộ, rồi trả Publisher về tầng gọi. Dùng `map` và `filter` cho biến đổi, `flatMap` cho công việc bất đồng bộ, `concatMap` khi cần tuần tự, `zip` cho nguồn độc lập và `then` cho thứ tự phụ thuộc không cần giữ giá trị trước. Giữ lỗi, demand và cancellation trong cùng chuỗi bằng cách tránh nested subscription; để caller hoặc framework subscribe ở ranh giới tiêu thụ. Khi kết hợp thiết kế này với `StepVerifier`, ta có thể xây dựng các phương thức service dễ ghép, dễ kiểm thử và phù hợp với mô hình reactive.
+Creating and composing Reactor chains in Java means choosing the right `Mono` or `Flux` source, connecting synchronous transformations and asynchronous inner Publishers, and returning the Publisher to the calling layer. Use `map` and `filter` for transformations, `flatMap` for asynchronous work, `concatMap` when sequential execution is needed, `zip` for independent sources, and `then` for sequential dependencies that do not need the prior value. Keep errors, demand, and cancellation in the same chain by avoiding nested subscriptions; let the caller or framework subscribe at the consumption boundary. Combining this design with `StepVerifier` lets you build service methods that are composable, testable, and well suited to the reactive model.

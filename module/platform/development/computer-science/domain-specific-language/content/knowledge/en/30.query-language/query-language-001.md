@@ -1,10 +1,10 @@
-# Mục tiêu của DSL truy vấn
+# Goals of a Query DSL
 
-## 1. DSL truy vấn là gì?
+## 1. What is a Query DSL?
 
-DSL truy vấn (query Domain-Specific Language) là ngôn ngữ được thiết kế để mô tả việc tìm kiếm, lọc, kết hợp, nhóm, sắp xếp và biến đổi dữ liệu trong một miền cụ thể. Thay vì phải diễn đạt mọi thao tác bằng API tổng quát hoặc câu lệnh của một hệ quản trị dữ liệu, người dùng có thể dùng các cấu trúc gần với cách họ hiểu dữ liệu và câu hỏi nghiệp vụ.
+A query DSL (query Domain-Specific Language) is a language designed to describe searching, filtering, combining, grouping, sorting, and transforming data within a specific domain. Instead of expressing every operation with a general-purpose API or the statements of a database management system, users can use constructs close to how they understand the data and business questions.
 
-Ví dụ, một DSL dành cho dữ liệu bán hàng có thể viết:
+For example, a DSL for sales data might be written as:
 
 ~~~text
 from Orders
@@ -15,34 +15,34 @@ order by total descending
 limit 20
 ~~~
 
-Truy vấn mô tả tập đơn hàng đã được duyệt có tổng tiền lớn hơn một ngưỡng, chỉ lấy một số trường và sắp xếp theo tổng tiền. Query engine có thể chuyển biểu thức này thành SQL, truy vấn document database, truy vấn dịch vụ hoặc một execution plan khác.
+The query describes the set of approved orders whose total exceeds a threshold, selecting only certain fields and sorting by total. A query engine can translate this expression into SQL, a document database query, a service query, or another execution plan.
 
-Một DSL truy vấn không nhất thiết phải là một ngôn ngữ hoàn chỉnh như SQL. Nó có thể chỉ cung cấp một tập phép toán giới hạn cho một loại dữ liệu hoặc một use case, chẳng hạn lọc log, tìm kiếm sản phẩm, truy vấn graph, phân tích sự kiện hoặc đọc dữ liệu từ một API.
+A query DSL does not necessarily have to be a complete language like SQL. It may provide only a limited set of operations for one kind of data or one use case, such as filtering logs, searching products, querying a graph, analyzing events, or reading data from an API.
 
-## 2. Mục tiêu cốt lõi của DSL truy vấn
+## 2. Core Goals of a Query DSL
 
-Mục tiêu trung tâm là cho phép người dùng diễn đạt **dữ liệu họ cần và cách họ muốn biến đổi dữ liệu** bằng một mô hình rõ ràng, dễ kiểm tra và có thể thực thi hiệu quả.
+The central goal is to allow users to express **the data they need and how they want to transform it** using a clear, verifiable, and efficiently executable model.
 
-Một query DSL được thiết kế tốt thường hướng tới các mục tiêu:
+A well-designed query DSL typically aims for the following goals:
 
-1. Diễn đạt câu hỏi dữ liệu bằng thuật ngữ của miền.
-2. Tách ý định truy vấn khỏi chi tiết lưu trữ hoặc backend.
-3. Cung cấp cú pháp nhất quán cho filter, projection, join, grouping và ordering.
-4. Phát hiện lỗi tên trường, kiểu dữ liệu và phép toán trước khi chạy nếu có thể.
-5. Cho phép engine tối ưu kế hoạch thực thi.
-6. Kiểm soát quyền truy cập, dữ liệu nhạy cảm và chi phí truy vấn.
-7. Kết hợp truy vấn nhỏ thành pipeline có thể đọc và tái sử dụng.
-8. Hỗ trợ nhiều công cụ như editor, completion, diagnostics và documentation.
-9. Duy trì ngữ nghĩa ổn định khi backend hoặc schema thay đổi.
-10. Tạo kết quả có thể giải thích, theo dõi và kiểm thử.
+1. Expressing data questions in domain terms.
+2. Separating query intent from storage or backend details.
+3. Providing consistent syntax for filtering, projection, joining, grouping, and ordering.
+4. Detecting errors in field names, data types, and operations before execution when possible.
+5. Allowing the engine to optimize the execution plan.
+6. Controlling access permissions, sensitive data, and query cost.
+7. Composing small queries into readable and reusable pipelines.
+8. Supporting tooling such as editors, completion, diagnostics, and documentation.
+9. Maintaining stable semantics when backends or schemas change.
+10. Producing results that can be explained, traced, and tested.
 
-Các mục tiêu này có thể xung đột. Một cú pháp rất ngắn có thể khó mở rộng; một DSL hỗ trợ quá nhiều backend có thể phải giới hạn tính năng; một truy vấn linh hoạt có thể khó kiểm soát chi phí. Thiết kế cần xác định ưu tiên theo miền sử dụng.
+These goals can conflict. A very concise syntax can be hard to extend; a DSL supporting too many backends may have to restrict features; a flexible query can be difficult to cost-control. The design needs to establish priorities based on the target domain.
 
-## 3. Diễn đạt câu hỏi bằng ngôn ngữ miền
+## 3. Expressing Questions in the Domain Language
 
-Người dùng thường suy nghĩ theo khái niệm nghiệp vụ hơn là bảng, cột, index hoặc tên collection. Query DSL có thể đưa các khái niệm đó vào cú pháp.
+Users typically think in business concepts rather than tables, columns, indexes, or collection names. A query DSL can bring those concepts directly into its syntax.
 
-Ví dụ trong miền thương mại:
+For example, in a commerce domain:
 
 ~~~text
 from Orders
@@ -51,9 +51,9 @@ where customer.isActive
 select customer, total
 ~~~
 
-Người viết tập trung vào Orders, customer, orderDate và total. Schema hoặc mapping layer chịu trách nhiệm xác định chúng tương ứng với bảng, cột, quan hệ hoặc API nào.
+The author focuses on Orders, customer, orderDate, and total. The schema or mapping layer is responsible for determining which tables, columns, relationships, or APIs they correspond to.
 
-Trong miền quan sát hệ thống, một query DSL có thể dùng:
+In an observability domain, a query DSL might use:
 
 ~~~text
 from Logs
@@ -63,29 +63,29 @@ group by service
 count
 ~~~
 
-Người vận hành mô tả loại log cần xem và cách tổng hợp mà không cần biết dữ liệu được lưu trong partition nào.
+Operators describe the type of logs they want to inspect and how to aggregate them without needing to know which partition stores the data.
 
-### 3.1. Thuật ngữ có ý nghĩa nghiệp vụ
+### 3.1. Business-Meaningful Terminology
 
-Tên trong DSL nên phản ánh vocabulary mà người dùng miền hiểu. Nếu người dùng nói "đơn hàng quá hạn", query DSL có thể cung cấp thuộc tính hoặc predicate overdue thay vì bắt họ tự viết điều kiện phức tạp trên nhiều cột thời gian.
+Names in a DSL should reflect the vocabulary that domain users understand. If users talk about an "overdue order", the query DSL can provide an `overdue` property or predicate instead of forcing them to write complex conditions across multiple timestamp columns.
 
-Tuy nhiên, abstraction này phải có định nghĩa chính xác. overdue cần xác định mốc thời gian, timezone, trạng thái đơn hàng và cách xử lý dữ liệu thiếu. Tên gần với nghiệp vụ nhưng không có semantics rõ sẽ tạo cảm giác dễ dùng mà kết quả khó dự đoán.
+However, this abstraction must have a precise definition. `overdue` needs to define the reference timestamp, timezone, order statuses, and how missing data is handled. A business-friendly name without clear semantics feels easy to use while producing unpredictable results.
 
-### 3.2. Một miền có thể có nhiều góc nhìn
+### 3.2. One Domain Can Have Multiple Views
 
-Người phân tích dữ liệu, developer và operator có thể dùng cùng dữ liệu nhưng đặt câu hỏi khác nhau. DSL có thể cung cấp các view hoặc entity theo vai trò:
+Data analysts, developers, and operators may use the same underlying data while asking different questions. A DSL can provide role-based views or entities:
 
-- Analyst truy vấn metric và dimension.
-- Developer truy vấn entity và quan hệ.
-- Operator lọc log, event và trạng thái workflow.
+- Analysts query metrics and dimensions.
+- Developers query entities and relationships.
+- Operators filter logs, events, and workflow states.
 
-Các view này có thể dùng chung query engine nhưng cung cấp vocabulary và quyền truy cập khác nhau.
+These views can share the same query engine while exposing different vocabularies and access permissions.
 
-## 4. Tách ý định truy vấn khỏi cách lưu trữ
+## 4. Separating Query Intent from Storage Implementation
 
-Một mục tiêu quan trọng là không buộc người dùng biết mọi chi tiết của backend. Query DSL có thể định nghĩa một mô hình dữ liệu logic và ánh xạ mô hình đó tới các nguồn dữ liệu vật lý.
+An important goal is avoiding forcing users to know every backend detail. A query DSL can define a logical data model and map that model to physical data sources.
 
-Ví dụ:
+For example:
 
 ~~~text
 from CustomerOrders
@@ -93,22 +93,22 @@ where customerId == "C-1024"
 select orderId, total, status
 ~~~
 
-Trong backend quan hệ, CustomerOrders có thể được triển khai bằng JOIN giữa bảng customer và orders. Trong backend document, nó có thể là một collection hoặc một aggregation pipeline. Trong service API, engine có thể gọi endpoint rồi lọc phần dữ liệu được phép.
+In a relational backend, `CustomerOrders` might be implemented as a JOIN between the `customer` and `orders` tables. In a document backend, it might be a collection or an aggregation pipeline. In a service API, the engine might call an endpoint and filter the permitted subset of data.
 
-Tách biệt này đem lại:
+This separation provides:
 
-- Cùng một query có thể chạy trên nhiều backend nếu chúng hỗ trợ cùng semantics.
-- Schema vật lý có thể thay đổi mà query source không cần đổi.
-- Người dùng tập trung vào logic dữ liệu thay vì cấu trúc lưu trữ.
-- Engine có thể chọn cách thực thi phù hợp với backend.
+- The same query can run across multiple backends if they support the same semantics.
+- Physical schemas can change without changing query sources.
+- Users focus on data logic rather than storage layout.
+- The engine can choose an execution strategy suited to the backend.
 
-Tuy nhiên, tính độc lập backend không phải miễn phí. Một số backend không hỗ trợ cùng phép toán, kiểu dữ liệu hoặc transaction. DSL cần công bố capability và giới hạn thay vì giả vờ mọi query đều chạy giống nhau ở mọi nơi.
+However, backend independence is not free. Some backends do not support the same operations, data types, or transactions. A DSL must declare capabilities and limitations rather than pretending every query runs identically everywhere.
 
-## 5. Khai báo điều cần lấy thay vì mô tả từng bước
+## 5. Declaring What to Retrieve Instead of Step-by-Step Instructions
 
-Nhiều query DSL sử dụng phong cách khai báo (declarative). Người viết mô tả kết quả mong muốn, còn engine quyết định cách thực hiện.
+Many query DSLs use a declarative style. The author describes the desired result, while the engine decides how to execute it.
 
-Ví dụ:
+For example:
 
 ~~~sql
 SELECT customer_id, SUM(total)
@@ -117,9 +117,9 @@ WHERE status = 'APPROVED'
 GROUP BY customer_id;
 ~~~
 
-Truy vấn nói cần tổng tiền theo khách hàng cho các đơn đã duyệt. Nó không chỉ định phải đọc file nào trước, dùng index nào, chia partition ra sao hoặc thực hiện phép tổng hợp ở node nào.
+The query states that it wants the total amount per customer for approved orders. It does not specify which file to read first, which index to use, how to partition data, or on which node to run the aggregation.
 
-Một query DSL riêng có thể biểu diễn cùng ý định:
+A dedicated query DSL can express the same intent:
 
 ~~~text
 from Orders
@@ -129,77 +129,77 @@ aggregate totalAmount = sum(total)
 select customerId, totalAmount
 ~~~
 
-Query optimizer có thể thay đổi thứ tự filter, chọn index hoặc đẩy phép toán xuống database miễn là kết quả quan sát được vẫn theo semantics của DSL.
+The query optimizer can reorder filters, select indexes, or push operations down to the database as long as the observable result conforms to the DSL's semantics.
 
-### 5.1. Declarative và imperative
+### 5.1. Declarative vs. Imperative
 
-| Khía cạnh | Declarative query | Imperative procedure |
+| Aspect | Declarative query | Imperative procedure |
 |---|---|---|
-| Người viết mô tả | Kết quả hoặc quan hệ cần có | Các bước phải thực hiện |
-| Quyền tối ưu | Engine có nhiều quyền chọn execution plan | Trình tự thường do người viết chỉ định |
-| Độ dễ đọc | Thường gần với câu hỏi dữ liệu | Có thể chi tiết hơn |
-| Kiểm soát bước chạy | Thấp hơn ở cấp cú pháp | Cao hơn |
-| Ví dụ | Lọc đơn hàng theo trạng thái | Mở cursor, đọc từng dòng, kiểm tra và thêm vào list |
+| Author describes | Desired result or relationship | Steps to execute |
+| Optimization freedom | Engine has broad freedom to choose an execution plan | Sequence is usually specified by the author |
+| Readability | Usually closer to the data question | Can be more verbose |
+| Step-by-step control | Lower at the syntax level | Higher |
+| Example | Filter orders by status | Open a cursor, read row by row, check condition, append to list |
 
-Query DSL có thể kết hợp cả hai phong cách. Một số use case cần pipeline từng bước hoặc xử lý streaming; khi đó cần phân biệt các bước biến đổi logic với các chỉ thị điều khiển runtime.
+A query DSL can combine both styles. Some use cases require step-by-step pipelines or streaming processing; in those cases, logical transformation steps should be distinguished from runtime control directives.
 
-## 6. Biểu đạt các phép toán truy vấn cơ bản
+## 6. Expressing Fundamental Query Operations
 
-Một query DSL cần chọn tập phép toán cốt lõi theo miền. Với dữ liệu dạng quan hệ hoặc collection, các phép toán thường gặp:
+A query DSL needs to choose a core set of operations suited to its domain. For relational or collection-oriented data, common operations include:
 
-### 6.1. Source hoặc FROM
+### 6.1. Source or FROM
 
-Chỉ định tập dữ liệu đầu vào:
+Specifies the input dataset:
 
 ~~~text
 from Orders
 ~~~
 
-Source có thể là bảng, collection, view, event stream, file, API endpoint hoặc một query con.
+A source can be a table, collection, view, event stream, file, API endpoint, or subquery.
 
-### 6.2. Filter hoặc WHERE
+### 6.2. Filter or WHERE
 
-Chọn phần tử thỏa điều kiện:
+Selects elements satisfying a condition:
 
 ~~~text
 where status == APPROVED and total > threshold
 ~~~
 
-Predicate nên có quy tắc kiểu và null rõ ràng. Không nên để giá trị thiếu tự động được coi là false hoặc true mà không có semantics được công bố.
+Predicates should have clear type and null rules. Missing values should not silently evaluate to false or true without documented semantics.
 
-### 6.3. Projection hoặc SELECT
+### 6.3. Projection or SELECT
 
-Chỉ chọn các trường cần thiết:
+Selects only the required fields:
 
 ~~~text
 select orderId, customerId, total
 ~~~
 
-Projection giảm dữ liệu phải truyền và làm rõ đầu ra của query. Nó cũng có thể giới hạn dữ liệu nhạy cảm nếu schema và policy hỗ trợ.
+Projection reduces the data that must be transferred and clarifies the query output. It can also restrict sensitive data if the schema and policies support it.
 
 ### 6.4. Ordering
 
-Sắp xếp kết quả:
+Sorts the results:
 
 ~~~text
 order by createdAt descending, orderId ascending
 ~~~
 
-Nếu nhiều phần tử có cùng giá trị sort key, kết quả có thể không ổn định trừ khi có tie-breaker. DSL nên cho phép chỉ định thứ tự phụ khi tính xác định quan trọng.
+If multiple elements have the same sort key value, results may be unstable unless there is a tie-breaker. A DSL should allow specifying secondary ordering when determinism matters.
 
-### 6.5. Limit và pagination
+### 6.5. Limit and Pagination
 
-Giới hạn số kết quả:
+Limits the number of results:
 
 ~~~text
 limit 50
 ~~~
 
-Pagination có thể dùng offset hoặc cursor. Cursor pagination thường ổn định hơn trên tập dữ liệu lớn đang thay đổi, nhưng cần quy tắc ordering ổn định và cursor không thể bị sửa tùy ý.
+Pagination can use offset or cursor. Cursor pagination is generally more stable on large, changing datasets, but requires stable ordering rules and a cursor that cannot be arbitrarily tampered with.
 
-### 6.6. Grouping và aggregation
+### 6.6. Grouping and Aggregation
 
-Nhóm dữ liệu và tính toán trên từng nhóm:
+Groups data and computes values per group:
 
 ~~~text
 from Orders
@@ -209,11 +209,11 @@ aggregate orderCount = count(),
           totalValue = sum(total)
 ~~~
 
-Các hàm aggregate thường gồm count, sum, average, min và max. DSL cần định nghĩa kiểu trả về, hành vi với null và cách xử lý collection rỗng.
+Common aggregate functions include `count`, `sum`, `average`, `min`, and `max`. A DSL needs to define return types, null behavior, and handling of empty collections.
 
-## 7. Kết hợp dữ liệu từ nhiều nguồn
+## 7. Combining Data from Multiple Sources
 
-Một query DSL có thể cần biểu diễn quan hệ giữa các tập dữ liệu:
+A query DSL may need to express relationships across datasets:
 
 ~~~text
 from Orders as o
@@ -222,94 +222,94 @@ where c.region == "NORTH"
 select o.orderId, c.name, o.total
 ~~~
 
-Join cho phép kết hợp thông tin từ nhiều nguồn. Tuy nhiên, join có thể làm tăng số dòng, tạo duplicate hoặc tốn tài nguyên lớn. DSL cần phân biệt inner join, left join, semi join hoặc các phép kết hợp tương ứng nếu miền yêu cầu.
+Joins allow combining information from multiple sources. However, joins can multiply row counts, introduce duplicates, or consume substantial resources. A DSL should distinguish inner join, left join, semi-join, or equivalent combination operations if the domain requires them.
 
-### 7.1. Quan hệ và cardinality
+### 7.1. Relationships and Cardinality
 
-Nếu một khách hàng có nhiều đơn hàng, join Customer với Orders tạo nhiều kết quả cho cùng customer. Tài liệu DSL nên giải thích quan hệ một-một, một-nhiều và nhiều-nhiều.
+If one customer has multiple orders, joining Customer with Orders produces multiple rows for the same customer. DSL documentation should explain one-to-one, one-to-many, and many-to-many relationships.
 
-### 7.2. Cross-source query
+### 7.2. Cross-Source Queries
 
-Một query có thể kết hợp database, search index và service API. Query engine cần xác định phép toán nào có thể push down tới từng nguồn, phép toán nào phải thực hiện ở tầng trung gian và giới hạn dữ liệu truyền giữa các nguồn.
+A query may combine a database, a search index, and a service API. The query engine needs to determine which operations can be pushed down to each source, which must execute in an intermediate layer, and how to limit data transferred between sources.
 
-Không phải backend nào cũng hỗ trợ transaction hoặc snapshot nhất quán. Query DSL cần mô tả consistency semantics nếu một query đọc nhiều nguồn thay đổi độc lập.
+Not every backend supports transactions or consistent snapshots. A query DSL needs to describe consistency semantics when a query reads multiple independently changing sources.
 
-## 8. Type safety và kiểm tra trước khi thực thi
+## 8. Type Safety and Pre-Execution Checks
 
-Một query DSL nên phát hiện sớm các lỗi có thể xác định từ schema:
+A query DSL should detect errors derivable from the schema early:
 
-- Tên source không tồn tại.
-- Field không có trong type.
-- So sánh hai kiểu không tương thích.
-- Gọi hàm không tồn tại.
-- Dùng aggregation trên kiểu không phù hợp.
-- Kết quả projection không khớp schema đầu ra.
-- Dùng phép toán không được backend hỗ trợ.
+- Non-existent source name.
+- Field missing from a type.
+- Comparing two incompatible types.
+- Calling a non-existent function.
+- Using aggregation on an inappropriate type.
+- Projection output not matching the output schema.
+- Using an operation unsupported by the backend.
 
-Ví dụ:
+For example:
 
 ~~~text
 from Orders
 where total > "one million"
 ~~~
 
-Nếu total có kiểu Money và chuỗi không thể so sánh với Money, compiler hoặc validator nên báo lỗi trước khi gửi query tới backend.
+If `total` has type `Money` and a string cannot be compared with `Money`, the compiler or validator should report an error before sending the query to the backend.
 
-### 8.1. Type inference
+### 8.1. Type Inference
 
-DSL có thể suy luận kiểu của biểu thức từ schema:
+A DSL can infer expression types from the schema:
 
 ~~~text
 from Orders
 select total * 0.1 as estimatedTax
 ~~~
 
-Nếu total là Money, hệ thống cần biết phép nhân với scalar tạo ra kiểu gì, scale và rounding ra sao. Type inference không nên chỉ dựa trên kiểu số tổng quát nếu miền có kiểu chuyên biệt.
+If `total` is `Money`, the system needs to know what type multiplying by a scalar produces, as well as scale and rounding rules. Type inference should not rely solely on generic numeric types if the domain defines specialized types.
 
 ### 8.2. Nullability
 
-Field có thể nullable hoặc optional. Ví dụ:
+Fields may be nullable or optional. For example:
 
 ~~~text
 where shippingAddress.city == "Hanoi"
 ~~~
 
-Nếu shippingAddress có thể null, DSL cần quy định phép truy cập có trả null, tạo unknown predicate hay báo lỗi. Một lựa chọn khác là yêu cầu optional access hoặc kiểm tra tồn tại rõ ràng.
+If `shippingAddress` can be null, the DSL must specify whether member access returns null, produces an unknown predicate, or raises an error. Another option is requiring optional access syntax or explicit existence checks.
 
-## 9. Kiểu dữ liệu miền và semantics
+## 9. Domain Data Types and Semantics
 
-Query DSL thường cần hỗ trợ kiểu dữ liệu mang ý nghĩa miền:
+Query DSLs often need to support domain-meaningful data types:
 
-- Money và Currency.
-- Date, Time, Instant và Duration.
-- Identifier như CustomerId hoặc OrderId.
-- GeoPoint và Distance.
-- Percentage và Quantity có đơn vị.
-- Enum và trạng thái nghiệp vụ.
+- `Money` and `Currency`.
+- `Date`, `Time`, `Instant`, and `Duration`.
+- Identifiers such as `CustomerId` or `OrderId`.
+- `GeoPoint` and `Distance`.
+- `Percentage` and unit-aware `Quantity`.
+- Enums and business states.
 
-Ví dụ:
+For example:
 
 ~~~text
 where total > money(500, USD)
   and distance(customer.location, store.location) < kilometers(10)
 ~~~
 
-Kiểu miền giúp tránh so sánh sai đơn vị hoặc nhầm lẫn giá trị. DSL cần định nghĩa:
+Domain types prevent unit mismatches or misinterpreting raw values. The DSL needs to define:
 
-- Quy tắc so sánh.
-- Phép cộng, trừ, nhân, chia.
-- Chuyển đổi đơn vị.
-- Precision và rounding.
-- Timezone và calendar semantics.
-- Cách serialize literal.
+- Comparison rules.
+- Addition, subtraction, multiplication, and division.
+- Unit conversions.
+- Precision and rounding.
+- Timezone and calendar semantics.
+- Literal serialization.
 
-Một query DSL dành cho dữ liệu tài chính không nên âm thầm so sánh tiền ở hai currency khác nhau. Nó có thể yêu cầu chuyển đổi tường minh hoặc dùng currency context đã được xác định.
+A query DSL for financial data should not silently compare money values in two different currencies. It may require explicit conversion or use an established currency context.
 
-## 10. Composability và tái sử dụng truy vấn
+## 10. Composability and Query Reuse
 
-Composability là khả năng kết hợp các truy vấn hoặc phép biến đổi nhỏ thành query lớn mà vẫn giữ được cấu trúc dễ hiểu.
+Composability is the ability to combine smaller queries or transformations into larger queries while maintaining an understandable structure.
 
-Ví dụ:
+For example:
 
 ~~~text
 let activeOrders =
@@ -325,17 +325,17 @@ highValueOrders
     order by total descending
 ~~~
 
-Tách query thành các phần giúp:
+Splitting a query into parts helps:
 
-- Tái sử dụng logic filter.
-- Đặt tên cho tập dữ liệu trung gian.
-- Kiểm thử từng bước.
-- Giảm lặp biểu thức.
-- Tổ chức query lớn theo module.
+- Reuse filter logic.
+- Name intermediate datasets.
+- Test step by step.
+- Reduce expression duplication.
+- Organize large queries into modules.
 
-### 10.1. Query pipeline
+### 10.1. Query Pipelines
 
-Một DSL có thể biểu diễn các phép biến đổi theo pipeline:
+A DSL can express transformations as a pipeline:
 
 ~~~text
 Orders
@@ -346,11 +346,11 @@ Orders
     |> sortBy(totalValue descending)
 ~~~
 
-Pipeline cho thấy dữ liệu đi qua các phép biến đổi theo thứ tự. Tuy vậy, nếu DSL mang tính declarative, thứ tự viết có thể không phải thứ tự thực thi vật lý. Engine vẫn có thể tối ưu khi bảo toàn semantics.
+A pipeline shows data flowing through transformations in order. However, if the DSL is declarative, the written order may not be the physical execution order. The engine can still optimize while preserving semantics.
 
-### 10.2. Named query và module
+### 10.2. Named Queries and Modules
 
-Query thường dùng có thể được đặt tên và export:
+Commonly used queries can be named and exported:
 
 ~~~text
 query approvedOrders(minimum: Money) {
@@ -359,13 +359,13 @@ query approvedOrders(minimum: Money) {
 }
 ~~~
 
-Named query có thể được gọi lại ở nhiều nơi, được tài liệu hóa và kiểm tra kiểu như một function. Cần định nghĩa parameter binding và cách tránh ghép chuỗi nguồn vào query.
+Named queries can be invoked in multiple places, documented, and type-checked like functions. Parameter binding and mechanisms to prevent string concatenation into queries must be defined.
 
-## 11. Abstraction và tái sử dụng logic miền
+## 11. Abstraction and Reusing Domain Logic
 
-Một mục tiêu của query DSL là đóng gói logic lặp lại thành abstraction có tên và hợp đồng rõ ràng.
+A goal of a query DSL is encapsulating repeated logic into named abstractions with clear contracts.
 
-Ví dụ:
+For example:
 
 ~~~text
 predicate isOverdue(invoice: Invoice, at: Instant) {
@@ -377,36 +377,36 @@ where isOverdue(invoice, now())
 select invoice.id, invoice.dueDate
 ~~~
 
-Predicate isOverdue gom quy tắc nghiệp vụ vào một nơi. Khi định nghĩa overdue thay đổi, các truy vấn sử dụng predicate có thể được cập nhật đồng bộ.
+The `isOverdue` predicate centralizes the business rule in one place. When the definition of overdue changes, queries using the predicate can be updated consistently.
 
-Abstraction có thể là:
+Abstractions can include:
 
-- Named query.
-- Reusable predicate.
-- View hoặc derived dataset.
-- Function có kiểu.
-- Macro hoặc template có giới hạn.
-- Schema view theo vai trò.
+- Named queries.
+- Reusable predicates.
+- Views or derived datasets.
+- Typed functions.
+- Bounded macros or templates.
+- Role-based schema views.
 
-Mỗi abstraction cần quy định parameter, scope, visibility, dependency và semantics. Tránh tạo abstraction quá tổng quát khiến người dùng khó hiểu hoặc optimizer không thể phân tích.
+Each abstraction must define parameters, scope, visibility, dependencies, and semantics. Avoid overly generic abstractions that are hard for users to understand or impossible for the optimizer to analyze.
 
-## 12. Query optimization là mục tiêu của ngôn ngữ khai báo
+## 12. Query Optimization as a Goal of Declarative Languages
 
-Một query DSL có cấu trúc cho phép engine tối ưu truy vấn dựa trên ý định thay vì phải chạy đúng từng bước do người dùng viết.
+A structured query DSL enables the engine to optimize queries based on intent rather than executing the exact steps written by the user.
 
-Các tối ưu hóa thường gặp:
+Common optimizations include:
 
-- Predicate pushdown: đẩy filter xuống gần nguồn dữ liệu.
-- Projection pushdown: chỉ đọc các field cần thiết.
-- Join reordering: thay đổi thứ tự join.
-- Index selection: chọn index phù hợp.
-- Constant folding: tính trước biểu thức hằng.
-- Common subexpression elimination: dùng lại biểu thức giống nhau khi an toàn.
-- Partition pruning: bỏ qua partition không liên quan.
-- Aggregation pushdown: thực hiện tổng hợp ở backend.
-- Limit pushdown: giới hạn dữ liệu sớm khi semantics cho phép.
+- Predicate pushdown: pushing filters closer to the data source.
+- Projection pushdown: reading only required fields.
+- Join reordering: changing the order of joins.
+- Index selection: choosing suitable indexes.
+- Constant folding: precomputing constant expressions.
+- Common subexpression elimination: reusing identical expressions when safe.
+- Partition pruning: skipping irrelevant partitions.
+- Aggregation pushdown: performing aggregation at the backend.
+- Limit pushdown: limiting data early when semantics allow.
 
-Ví dụ:
+For example:
 
 ~~~text
 from Orders
@@ -415,24 +415,24 @@ where region == "NORTH"
 select orderId, total
 ~~~
 
-Engine có thể chọn index theo region/status và chỉ đọc orderId, total. Người viết query không cần biết index cụ thể.
+The engine can select an index on `region`/`status` and read only `orderId` and `total`. The query author does not need to know the specific index.
 
-### 12.1. Bảo toàn semantics khi tối ưu
+### 12.1. Preserving Semantics During Optimization
 
-Không phải phép toán nào cũng có thể đổi thứ tự. Ví dụ, limit trước sort thường khác sort trước limit:
+Not every operation can be reordered. For example, limit before sort usually differs from sort before limit:
 
 ~~~text
 sortBy(total descending)
 limit 10
 ~~~
 
-không tương đương với limit 10 trước rồi mới sort nếu nguồn có nhiều hơn 10 phần tử.
+is not equivalent to taking `limit 10` first and then sorting if the source has more than 10 elements.
 
-Các hàm có side effect, random, thời gian hiện tại hoặc kết quả không xác định cũng giới hạn khả năng tối ưu. Query DSL nên ưu tiên biểu thức thuần và khai báo rõ những phép toán không thuần.
+Functions with side effects, randomness, current time, or non-deterministic results also restrict optimization. A query DSL should favor pure expressions and explicitly declare impure operations.
 
-### 12.2. Explain plan
+### 12.2. Explain Plans
 
-Một query DSL hữu ích có thể cung cấp lệnh hoặc API explain để xem execution plan:
+A useful query DSL can provide an `explain` command or API to inspect the execution plan:
 
 ~~~text
 explain {
@@ -443,24 +443,24 @@ explain {
 }
 ~~~
 
-Plan có thể cho biết source, index, filter, projection, join và chi phí ước lượng. Đây là công cụ giúp developer hiểu vì sao query chậm và engine dự định thực thi ra sao.
+The plan can report sources, indexes, filters, projections, joins, and estimated costs. This helps developers understand why a query is slow and how the engine intends to run it.
 
-## 13. Hiệu năng và khả năng dự đoán chi phí
+## 13. Performance and Cost Predictability
 
-Query DSL nên giúp người dùng nhận biết hoặc giới hạn chi phí truy vấn. Một câu lệnh ngắn vẫn có thể quét hàng tỷ bản ghi hoặc tạo một join rất lớn.
+A query DSL should help users understand or bound query cost. Even a short statement can scan billions of records or produce a massive join.
 
-Các cơ chế có thể cung cấp:
+Mechanisms that can be provided include:
 
-- Limit mặc định hoặc giới hạn tối đa.
-- Query timeout.
-- Scan budget hoặc cost budget.
-- Giới hạn số join hoặc độ sâu query lồng.
-- Giới hạn kích thước kết quả.
-- Giới hạn concurrency.
-- Explain plan và estimated cost.
-- Cảnh báo full scan hoặc thiếu filter.
+- Default or maximum limits.
+- Query timeouts.
+- Scan budgets or cost budgets.
+- Limits on join count or subquery nesting depth.
+- Result size limits.
+- Concurrency limits.
+- Explain plans and estimated costs.
+- Warnings for full scans or missing filters.
 
-Ví dụ:
+For example:
 
 ~~~text
 from Events
@@ -473,106 +473,106 @@ options {
 }
 ~~~
 
-Các option minh họa cần được hỗ trợ bởi runtime. Không nên hiển thị cấu hình giới hạn nhưng engine không thực sự áp dụng.
+Illustrative options must be enforced by the runtime. Configuration limits should not be exposed if the engine does not actually apply them.
 
 ### 13.1. Pagination
 
-Offset pagination đơn giản:
+Offset pagination is simple:
 
 ~~~text
 limit 50
 offset 100
 ~~~
 
-Nhưng khi dữ liệu thay đổi giữa các trang, record có thể bị lặp hoặc bỏ sót. Cursor pagination dùng khóa thứ tự để tiếp tục sau phần tử cuối:
+However, when data changes between pages, records can be duplicated or skipped. Cursor pagination uses an ordering key to continue after the last element:
 
 ~~~text
 pageSize 50
 after cursor
 ~~~
 
-Cursor nên được tạo và xác thực bởi engine, không nên cho client tự sửa thành một vị trí tùy ý nếu nó chứa trạng thái nội bộ.
+Cursors should be generated and validated by the engine; clients should not be allowed to arbitrarily modify them to arbitrary positions if they encode internal state.
 
-## 14. Bảo mật và kiểm soát quyền truy cập dữ liệu
+## 14. Security and Data Access Control
 
-Query DSL thường là ranh giới giữa người dùng và dữ liệu. Một thiết kế tốt cần kiểm soát:
+A query DSL is often the boundary between users and data. A sound design needs to control:
 
-- Người dùng được truy vấn source nào.
-- Field nào được đọc.
-- Record nào được nhìn thấy.
-- Function hoặc operator nào được gọi.
-- Query có được truy cập dữ liệu nhạy cảm không.
-- Query tiêu tốn bao nhiêu tài nguyên.
+- Which sources a user may query.
+- Which fields may be read.
+- Which records are visible.
+- Which functions or operators may be called.
+- Whether a query may access sensitive data.
+- How many resources a query may consume.
 
 ### 14.1. Authorization
 
-Quyền cần được kiểm tra ở phía server hoặc data service đáng tin cậy. Việc một field xuất hiện trong schema DSL không có nghĩa mọi người dùng đều được đọc field đó.
+Permissions must be checked on the server or a trusted data service. Having a field appear in the DSL schema does not mean every user is allowed to read it.
 
-Có thể áp dụng:
+Controls can include:
 
 - Row-level security.
 - Column-level security.
 - Tenant isolation.
 - Role-based access control.
 - Attribute-based access control.
-- Capability theo nguồn dữ liệu.
+- Per-data-source capabilities.
 
-Ví dụ, hai người dùng chạy cùng query nhưng nhận tập record khác nhau do policy theo tenant. Đây phải là semantics được quản lý ở backend, không phụ thuộc vào việc client tự thêm filter.
+For example, two users running the same query may receive different sets of records due to tenant policies. This must be backend-enforced semantics, not dependent on clients adding their own filters.
 
-### 14.2. Parameter binding và injection
+### 14.2. Parameter Binding and Injection
 
-Không nên tạo query bằng cách nối chuỗi dữ liệu người dùng:
+Queries should never be built by concatenating user data strings:
 
 ~~~text
 query = "from Users where name == '" + input + "'"
 ~~~
 
-Thay vào đó, dùng parameter:
+Instead, use parameters:
 
 ~~~text
 from Users
 where name == :name
 ~~~
 
-Runtime truyền giá trị name qua parameter binding. Điều này tách cấu trúc query khỏi dữ liệu đầu vào và giúp backend sử dụng prepared statement hoặc cơ chế tương đương.
+The runtime passes the `name` value via parameter binding. This separates query structure from input data and enables backends to use prepared statements or equivalent mechanisms.
 
-### 14.3. Allowlist và capability
+### 14.3. Allowlists and Capabilities
 
-Nếu DSL cho phép function call, registry nên chỉ công bố function được phê duyệt. Không nên cho query gọi tùy ý API hoặc method nội bộ của ứng dụng chủ.
+If the DSL allows function calls, the registry should expose only approved functions. Queries should not be able to call arbitrary host application APIs or internal methods.
 
-## 15. Bảo vệ dữ liệu nhạy cảm và quyền riêng tư
+## 15. Protecting Sensitive Data and Privacy
 
-Query DSL có thể truy cập email, số điện thoại, địa chỉ, thông tin tài chính hoặc dữ liệu sức khỏe. Cần xác định:
+A query DSL may access emails, phone numbers, addresses, financial records, or health data. The design must determine:
 
-- Field nhạy cảm nào được phép truy vấn.
-- Ai có quyền truy cập.
-- Dữ liệu nào được mask hoặc tokenize.
-- Kết quả có thể được export hay không.
-- Log query có lưu literal hoặc parameter nhạy cảm không.
-- Kết quả có cần audit không.
+- Which sensitive fields may be queried.
+- Who has access rights.
+- Which data must be masked or tokenized.
+- Whether results may be exported.
+- Whether query logs record literals or sensitive parameters.
+- Whether results require auditing.
 
-Một query log nên có thể ghi query template, identity, source, duration và số dòng trả về mà không nhất thiết ghi toàn bộ parameter hoặc kết quả nhạy cảm.
+A query log should be able to record the query template, identity, source, duration, and returned row count without necessarily logging all parameters or sensitive results.
 
-Masking nên được thực hiện tại ranh giới dữ liệu đáng tin cậy. Không nên chỉ ẩn field ở UI nhưng vẫn trả toàn bộ dữ liệu nhạy cảm xuống client.
+Masking should be applied at a trusted data boundary. Fields should not merely be hidden in the UI while all sensitive data is still returned to the client.
 
-## 16. Tính di động và backend portability
+## 16. Portability and Backend Portability
 
-Một query DSL có thể hướng tới nhiều backend, nhưng portability cần có phạm vi cụ thể.
+A query DSL may target multiple backends, but portability needs a defined scope.
 
-Các khác biệt giữa backend:
+Differences between backends include:
 
-- Kiểu dữ liệu và phép toán.
+- Data types and operations.
 - Null semantics.
-- Collation và so sánh chuỗi.
-- Timezone và date arithmetic.
-- Join và nested data.
-- Transaction và consistency.
+- Collation and string comparison.
+- Timezone and date arithmetic.
+- Joins and nested data.
+- Transactions and consistency.
 - Full-text search.
-- Geospatial operation.
-- Window function và aggregation.
-- Giới hạn query hoặc API rate.
+- Geospatial operations.
+- Window functions and aggregations.
+- Query limits or API rate limits.
 
-Có thể phân loại capability:
+Capabilities can be categorized:
 
 ~~~text
 Core query features:
@@ -585,39 +585,39 @@ Optional capabilities:
   recursiveQuery
 ~~~
 
-Query validator có thể kiểm tra backend mục tiêu hỗ trợ capability cần thiết trước khi thực thi.
+The query validator can verify that the target backend supports the required capabilities before execution.
 
-### 16.1. Portable subset
+### 16.1. Portable Subset
 
-Một DSL có thể định nghĩa một tập tính năng lõi có semantics nhất quán trên mọi backend được hỗ trợ. Các tính năng mở rộng được gắn capability hoặc dialect cụ thể.
+A DSL can define a core set of features with consistent semantics across all supported backends. Extended features are attached to specific capabilities or dialects.
 
-Điều này tốt hơn việc âm thầm dịch một phép toán sang hành vi gần giống nhưng không tương đương.
+This is better than silently translating an operation into a roughly similar but non-equivalent behavior.
 
-### 16.2. Dialect
+### 16.2. Dialects
 
-Dialect cho phép một backend có cú pháp hoặc tính năng riêng:
+Dialects allow a backend to expose specific syntax or features:
 
 ~~~text
 using backend "warehouse"
   supports windowFunctions
 ~~~
 
-Dialect cần được version hóa và tài liệu hóa. Nếu source phụ thuộc tính năng riêng, khả năng chuyển backend sẽ bị giới hạn và nên được thể hiện rõ.
+Dialects must be versioned and documented. If a query depends on backend-specific features, portability across backends is restricted and should be made explicit.
 
-## 17. Tính xác định và consistency
+## 17. Determinism and Consistency
 
-Một query có thể trả kết quả khác nhau ở hai lần chạy nếu dữ liệu thay đổi, thứ tự không được xác định hoặc query dùng hàm thời gian hiện tại.
+A query can return different results across two runs if data changes, ordering is unspecified, or the query uses current-time functions.
 
-DSL nên làm rõ:
+A DSL should clarify:
 
-- Có snapshot consistency hay không.
-- Có đảm bảo thứ tự nếu không có order by không.
-- now() được cố định theo thời điểm bắt đầu query hay gọi lại mỗi lần.
-- Null và missing value được xử lý thế nào.
-- Query đọc nhiều nguồn có cùng snapshot hay không.
-- Kết quả có thể cache trong bao lâu.
+- Whether snapshot consistency is provided.
+- Whether ordering is guaranteed without `order by`.
+- Whether `now()` is fixed at query start time or re-evaluated per call.
+- How null and missing values are handled.
+- Whether multi-source queries share the same snapshot.
+- How long results can be cached.
 
-Ví dụ:
+For example:
 
 ~~~text
 let evaluationTime = now();
@@ -626,13 +626,13 @@ from Invoices
 where dueDate < evaluationTime
 ~~~
 
-Gán thời điểm một lần giúp các phần của query dùng cùng mốc thời gian nếu semantics của DSL quy định biến này bất biến trong execution.
+Capturing the timestamp once ensures all parts of the query use the same point in time if DSL semantics define this binding as immutable within execution.
 
-Không nên giả định database luôn trả kết quả theo cùng thứ tự nếu không có ordering rõ ràng.
+Never assume a database always returns rows in the same order without explicit ordering.
 
-## 18. Streaming query và truy vấn dữ liệu thời gian thực
+## 18. Streaming Queries and Real-Time Data Querying
 
-Một số DSL truy vấn không làm việc trên tập dữ liệu tĩnh mà trên event stream:
+Some query DSLs operate not on static datasets, but on event streams:
 
 ~~~text
 from PaymentEvents
@@ -643,25 +643,25 @@ where failedPayments > 20
 emit alert
 ~~~
 
-Streaming query cần các khái niệm:
+Streaming queries require concepts such as:
 
-- Event time và processing time.
-- Window: tumbling, sliding hoặc session.
-- Watermark và late event.
+- Event time and processing time.
+- Windows: tumbling, sliding, or session.
+- Watermarks and late events.
 - State retention.
-- Delivery guarantee.
-- Checkpoint và recovery.
-- Ordering và partition.
+- Delivery guarantees.
+- Checkpointing and recovery.
+- Ordering and partitioning.
 
-Đây là các semantics đặc thù, không thể suy ra từ query trên bảng tĩnh. DSL cần định nghĩa rõ window đóng khi nào và cách xử lý event đến muộn.
+These are specialized semantics that cannot be derived from queries over static tables. The DSL must clearly define when windows close and how late-arriving events are handled.
 
-## 19. Query DSL cho các mô hình dữ liệu khác nhau
+## 19. Query DSLs for Different Data Models
 
-Không phải mọi truy vấn đều là quan hệ bảng-hàng.
+Not every query is table-and-row relational.
 
-### 19.1. Document query
+### 19.1. Document Queries
 
-Document database thường chứa object lồng nhau:
+Document databases typically contain nested objects:
 
 ~~~text
 from Customers
@@ -669,11 +669,11 @@ where address.city == "Da Nang"
 select id, name, address.postalCode
 ~~~
 
-DSL cần định nghĩa truy cập field lồng, array predicate và missing field.
+The DSL needs to define nested field access, array predicates, and missing fields.
 
-### 19.2. Graph query
+### 19.2. Graph Queries
 
-Graph query tìm đường đi hoặc quan hệ:
+Graph queries find paths or relationships:
 
 ~~~text
 from Person
@@ -682,11 +682,11 @@ where product.category == "BOOK"
 return person, product
 ~~~
 
-Graph DSL cần định nghĩa node, edge, direction, path length và giới hạn traversal.
+A graph DSL needs to define nodes, edges, direction, path length, and traversal bounds.
 
-### 19.3. Search query
+### 19.3. Search Queries
 
-Search DSL có thể ưu tiên full-text, relevance và filter:
+Search DSLs may prioritize full-text search, relevance, and filtering:
 
 ~~~text
 search Products
@@ -696,54 +696,54 @@ sort by relevance
 limit 20
 ~~~
 
-Relevance score có thể phụ thuộc analyzer, ranking model và index version. Cần làm rõ những phần có thể tái lập và những phần phụ thuộc backend.
+Relevance scores can depend on analyzers, ranking models, and index versions. It should be clear which parts are reproducible and which depend on the backend.
 
-### 19.4. Event query
+### 19.4. Event Queries
 
-Event query có thể lọc theo thời gian, correlation ID và sequence. Cần định nghĩa ordering, window và event lateness.
+Event queries may filter by time, correlation ID, and sequence. Ordering, windows, and event lateness must be defined.
 
-## 20. Khả năng mở rộng và tích hợp
+## 20. Extensibility and Integration
 
-Query DSL có thể được nhúng trong nhiều môi trường:
+A query DSL may be embedded in many environments:
 
-- IDE hoặc workbench.
-- API backend.
-- Dashboard và reporting tool.
-- Rule engine.
-- Data pipeline.
-- CLI.
-- Notebook hoặc analytics environment.
+- IDEs or workbenches.
+- Backend APIs.
+- Dashboards and reporting tools.
+- Rule engines.
+- Data pipelines.
+- CLIs.
+- Notebooks or analytics environments.
 
-Để hỗ trợ các môi trường đó, DSL nên có:
+To support these environments, a DSL should provide:
 
-- API parse và validate.
-- Query model hoặc AST có thể inspect.
+- Parse and validate APIs.
+- An inspectable query model or AST.
 - Parameter binding.
-- Execution API.
-- Explain plan.
+- Execution APIs.
+- Explain plans.
 - Structured diagnostics.
-- Cancellation và timeout.
-- Serialization nếu query được lưu hoặc truyền.
+- Cancellation and timeouts.
+- Serialization if queries are stored or transmitted.
 
-Không nên buộc mọi client tự viết parser riêng. Một compiler hoặc service dùng chung giúp giữ semantics nhất quán.
+Every client should not be forced to write its own parser. A shared compiler or service helps maintain consistent semantics.
 
-## 21. Developer experience và khả năng giải thích
+## 21. Developer Experience and Explainability
 
-Query DSL không chỉ cần tạo kết quả đúng; người dùng còn cần hiểu query đã làm gì và vì sao.
+A query DSL must not only produce accurate results; users also need to understand what the query did and why.
 
-Các công cụ hỗ trợ:
+Supporting tools include:
 
 - Syntax highlighting.
-- Completion cho source, field và function.
-- Hover mô tả kiểu.
-- Diagnostics cho tên và kiểu không hợp lệ.
+- Completion for sources, fields, and functions.
+- Hover tooltips describing types.
+- Diagnostics for invalid names and types.
 - Query formatting.
-- Explain plan.
-- Query profile.
-- Preview sample result.
-- Link tới schema và documentation.
+- Explain plans.
+- Query profiles.
+- Sample result previews.
+- Links to schemas and documentation.
 
-Một diagnostic hữu ích:
+A helpful diagnostic:
 
 ~~~text
 QUERY-012: Unknown field 'totla' on type Order.
@@ -751,123 +751,123 @@ QUERY-012: Unknown field 'totla' on type Order.
   at sales/report.query:8:14
 ~~~
 
-Một explain output có thể cho biết filter nào được push down, index nào được chọn và bước nào chiếm nhiều thời gian. Điều này giúp người dùng không phải đoán hiệu năng từ cú pháp.
+Explain output can show which filters were pushed down, which indexes were selected, and which steps took the most time. This saves users from guessing performance from syntax alone.
 
-## 22. Testability và khả năng tái lập
+## 22. Testability and Reproducibility
 
-Query DSL nên dễ kiểm thử ở nhiều lớp:
+A query DSL should be straightforward to test at multiple layers:
 
-### 22.1. Parse test
+### 22.1. Parse Tests
 
-Kiểm tra source hợp lệ tạo AST đúng và source lỗi tạo diagnostic phù hợp.
+Verify that valid source produces the right AST and invalid source produces appropriate diagnostics.
 
-### 22.2. Type-check test
+### 22.2. Type-Check Tests
 
-Kiểm tra field, operator, function và aggregate có kiểu hợp lệ.
+Verify that fields, operators, functions, and aggregates have valid types.
 
-### 22.3. Semantic test
+### 22.3. Semantic Tests
 
-Với fixture dữ liệu cố định, chạy query và so sánh kết quả mong đợi.
+Against fixed data fixtures, execute queries and compare against expected results.
 
-### 22.4. Backend conformance test
+### 22.4. Backend Conformance Tests
 
-Chạy cùng bộ query trên các backend được công bố tương thích và so sánh semantics theo contract.
+Run the same query suite against backends declared compatible and compare semantics against the contract.
 
-### 22.5. Optimization equivalence test
+### 22.5. Optimization Equivalence Tests
 
-So sánh kết quả trước và sau tối ưu để bảo đảm optimizer không đổi semantics.
+Compare results before and after optimization to ensure the optimizer does not alter semantics.
 
-### 22.6. Security test
+### 22.6. Security Tests
 
-Kiểm tra parameter binding, authorization, tenant isolation, field masking và resource limits.
+Verify parameter binding, authorization, tenant isolation, field masking, and resource limits.
 
-### 22.7. Performance test
+### 22.7. Performance Tests
 
-Đo latency, throughput, scan size, memory và query cost trên dữ liệu đại diện.
+Measure latency, throughput, scan size, memory, and query cost on representative data.
 
-Với query phụ thuộc thời gian hoặc dữ liệu ngoài, nên inject clock hoặc fixture để test có thể tái lập.
+For queries depending on time or external data, inject clocks or fixtures so tests remain reproducible.
 
-## 23. Tiêu chí đánh giá một query DSL
+## 23. Criteria for Evaluating a Query DSL
 
-Khi lựa chọn hoặc thiết kế query DSL, có thể đánh giá theo các nhóm:
+When choosing or designing a query DSL, it can be evaluated across these dimensions:
 
-| Tiêu chí | Câu hỏi cần trả lời |
+| Criterion | Questions to answer |
 |---|---|
-| Domain fit | Cú pháp có phản ánh đúng vocabulary và câu hỏi của miền không? |
-| Expressiveness | Có biểu đạt được các truy vấn cần thiết không? |
-| Simplicity | Người dùng có thể học và đọc query dễ không? |
-| Type safety | Lỗi field, kiểu và operator có được phát hiện sớm không? |
-| Composability | Có thể tái sử dụng và kết hợp query không? |
-| Optimization | Engine có thể tối ưu mà vẫn giữ semantics không? |
-| Portability | Backend nào được hỗ trợ và giới hạn khác biệt ra sao? |
-| Security | Quyền truy cập và chi phí truy vấn có được kiểm soát không? |
-| Observability | Có explain, profile và diagnostic đủ tốt không? |
-| Evolvability | Có thể mở rộng grammar và schema mà giữ tương thích không? |
-| Tooling | Có editor, completion, formatter và documentation không? |
-| Testability | Query có dễ kiểm thử và tái lập không? |
+| Domain fit | Does the syntax accurately reflect the domain's vocabulary and questions? |
+| Expressiveness | Can it express the required queries? |
+| Simplicity | Can users learn and read queries easily? |
+| Type safety | Are field, type, and operator errors caught early? |
+| Composability | Can queries be reused and composed? |
+| Optimization | Can the engine optimize while preserving semantics? |
+| Portability | Which backends are supported and what are the capability boundaries? |
+| Security | Are access permissions and query costs controlled? |
+| Observability | Are explain, profiling, and diagnostics adequate? |
+| Evolvability | Can grammar and schemas evolve while preserving compatibility? |
+| Tooling | Are editors, completion, formatters, and documentation available? |
+| Testability | Are queries easy to test and reproduce? |
 
-Không có một query DSL tối ưu cho mọi miền. Một DSL cho dashboard có thể ưu tiên khả năng khám phá và aggregation; một DSL cho policy engine có thể ưu tiên type safety, giới hạn side effect và khả năng giải thích; một DSL cho streaming cần semantics về event time và window.
+No single query DSL is optimal for every domain. A DSL for dashboards may prioritize exploration and aggregation; a DSL for a policy engine may prioritize type safety, side-effect restrictions, and explainability; a DSL for streaming needs event-time and windowing semantics.
 
-## 24. Những lỗi thiết kế thường gặp
+## 24. Common Design Pitfalls
 
-### Chỉ tạo cú pháp đẹp cho SQL
+### Merely Putting Pretty Syntax on SQL
 
-Nếu DSL chỉ đổi từ khóa SQL mà không cung cấp abstraction, validation hoặc tooling theo miền, chi phí duy trì một ngôn ngữ riêng có thể không đáng. Cần có giá trị rõ như type model, policy, portability hoặc domain vocabulary.
+If a DSL only renames SQL keywords without providing domain-specific abstractions, validation, or tooling, the cost of maintaining a custom language may not be worthwhile. It must provide clear value such as a type model, policies, portability, or domain vocabulary.
 
-### Che giấu semantics backend
+### Hiding Backend Semantics
 
-Một cú pháp giống nhau nhưng mỗi backend xử lý null, timezone hoặc string comparison khác nhau có thể tạo kết quả khác. Định nghĩa semantics lõi và công bố capability.
+Identical syntax where each backend handles null, timezones, or string comparisons differently can yield divergent results. Define core semantics and expose capabilities explicitly.
 
-### Cho phép query không giới hạn
+### Allowing Unbounded Queries
 
-Một query đơn giản có thể gây full scan hoặc join khổng lồ. Áp dụng timeout, cost budget, result limit và explain plan.
+A simple query can trigger a full scan or a massive join. Enforce timeouts, cost budgets, result limits, and explain plans.
 
-### Ghép chuỗi để tạo query
+### Building Queries by String Concatenation
 
-Nối input vào query source tạo nguy cơ injection và lỗi escaping. Dùng parameter binding và AST construction.
+Interpolating input into query source creates injection risks and escaping bugs. Use parameter binding and AST construction.
 
-### Không định nghĩa null và missing
+### Leaving Null and Missing Undefined
 
-Filter có thể trả kết quả khác nhau giữa backend. Xác định truth semantics và optional access.
+Filters can return different results across backends. Define truth semantics and optional access explicitly.
 
-### Trộn query với side effect tùy ý
+### Mixing Queries with Arbitrary Side Effects
 
-Optimizer có thể đổi thứ tự đánh giá, khiến hành động phát sinh nhiều lần hoặc sai thứ tự. Giữ query expression thuần và tách action khỏi truy vấn nếu cần.
+The optimizer may reorder evaluation, causing actions to fire multiple times or out of order. Keep query expressions pure and separate actions from queries when needed.
 
-### Abstraction quá rộng
+### Overly Broad Abstractions
 
-Một DSL cố hỗ trợ mọi backend và mọi mô hình dữ liệu có thể trở nên phức tạp, khó kiểm tra. Chọn portable core và extension theo capability.
+A DSL trying to support every backend and every data model can become complex and hard to verify. Choose a portable core and capability-gated extensions.
 
-### Không có explain hoặc diagnostics
+### Lacking Explain or Diagnostics
 
-Người dùng không biết query được hiểu và thực thi thế nào. Cung cấp AST view, explain plan, type information và lỗi có source location.
+Users have no visibility into how a query is interpreted and executed. Provide AST views, explain plans, type information, and errors with source locations.
 
-### Không kiểm soát schema evolution
+### Ignoring Schema Evolution
 
-Field đổi tên hoặc kiểu có thể làm query cũ hỏng. Kết hợp schema version, migration và diagnostics.
+Renamed or retyped fields can break existing queries. Combine schema versioning, migrations, and diagnostics.
 
-## 25. Quy trình xác định mục tiêu cho một DSL truy vấn
+## 25. Process for Defining Goals of a Query DSL
 
-Trước khi thiết kế grammar, nhóm phát triển nên xác định:
+Before designing a grammar, the development team should determine:
 
-1. **Người dùng chính.** Developer, analyst, operator hay người dùng nghiệp vụ?
-2. **Câu hỏi dữ liệu.** Tìm kiếm, lọc, join, aggregation, graph traversal hay stream processing?
-3. **Mô hình dữ liệu.** Quan hệ, document, graph, event hay kết hợp?
-4. **Vocabulary miền.** Entity, field và predicate nào cần được biểu diễn bằng thuật ngữ nghiệp vụ?
-5. **Phạm vi abstraction.** Phần nào che giấu backend, phần nào cần cho người dùng kiểm soát?
-6. **Type system.** Kiểu nào được hỗ trợ và kiểm tra ra sao?
-7. **Execution semantics.** Null, ordering, consistency, time và side effect hoạt động thế nào?
-8. **Optimization.** Engine được phép biến đổi query đến mức nào?
-9. **Security và cost.** Quyền, tenant, giới hạn và audit được áp dụng ở đâu?
-10. **Portability.** Tập tính năng lõi và backend capability là gì?
-11. **Tooling.** Editor, validation, explain, formatter và documentation cần có gì?
-12. **Evolution.** Language version, schema version và migration được quản lý ra sao?
+1. **Primary users.** Developers, analysts, operators, or business users?
+2. **Data questions.** Search, filtering, joins, aggregation, graph traversal, or stream processing?
+3. **Data model.** Relational, document, graph, event, or hybrid?
+4. **Domain vocabulary.** Which entities, fields, and predicates should be expressed in business terms?
+5. **Abstraction scope.** What hides the backend, and what should users control?
+6. **Type system.** Which types are supported and how are they checked?
+7. **Execution semantics.** How do null, ordering, consistency, time, and side effects behave?
+8. **Optimization.** How far is the engine permitted to transform queries?
+9. **Security and cost.** Where are permissions, tenants, limits, and auditing enforced?
+10. **Portability.** What are the core features and backend capabilities?
+11. **Tooling.** What editor support, validation, explain, formatting, and documentation are needed?
+12. **Evolution.** How are language versions, schema versions, and migrations managed?
 
-Kết quả của bước này nên là một tập use case đại diện, semantics được mô tả và tiêu chí đánh giá. Sau đó mới chọn cú pháp và triển khai parser, compiler hoặc query engine.
+The output of this step should be a representative set of use cases, documented semantics, and evaluation criteria. Only then should syntax be chosen and the parser, compiler, or query engine implemented.
 
-## 26. Ví dụ end-to-end: truy vấn đơn hàng giá trị cao
+## 26. End-to-End Example: Querying High-Value Orders
 
-Giả sử người dùng muốn tìm 20 đơn hàng đã duyệt có tổng tiền cao nhất trong tháng hiện tại.
+Suppose a user wants to find the 20 approved orders with the highest total amount in the current month.
 
 Query DSL:
 
@@ -881,20 +881,20 @@ order by total descending, orderId ascending
 limit 20
 ~~~
 
-Một query engine có thể xử lý:
+A query engine may process this as follows:
 
-1. Parse source thành query AST.
-2. Resolve Orders và field theo schema.
-3. Kiểm tra kiểu của status, createdAt và total.
-4. Resolve currentMonth và Money literal.
-5. Kiểm tra caller có quyền đọc các field.
-6. Tạo logical plan gồm filter, projection, sort và limit.
-7. Chọn backend và physical plan.
-8. Push filter/projection xuống backend nếu có thể.
-9. Thực thi với timeout và resource budget.
-10. Trả kết quả cùng metadata hoặc query profile nếu được yêu cầu.
+1. Parse the source into a query AST.
+2. Resolve `Orders` and its fields against the schema.
+3. Type-check `status`, `createdAt`, and `total`.
+4. Resolve `currentMonth` and the `Money` literal.
+5. Verify the caller has permission to read the fields.
+6. Build a logical plan comprising filter, projection, sort, and limit.
+7. Select a backend and physical plan.
+8. Push filter/projection down to the backend if possible.
+9. Execute with timeout and resource budget.
+10. Return results along with metadata or query profile if requested.
 
-Một SQL backend có thể nhận truy vấn tương đương:
+A SQL backend might receive the equivalent query:
 
 ~~~sql
 SELECT order_id, customer_id, created_at, total
@@ -907,12 +907,12 @@ ORDER BY total DESC, order_id ASC
 LIMIT 20;
 ~~~
 
-Parameter được bind riêng thay vì nối chuỗi. Backend khác có thể dùng document aggregation hoặc API, nhưng phải giữ semantics đã định nghĩa cho khoảng thời gian, tiền tệ, ordering và limit.
+Parameters are bound separately rather than concatenated as strings. Another backend might use document aggregation or an API, while preserving the defined semantics for time ranges, currency, ordering, and limit.
 
-## 27. Kết luận
+## 27. Conclusion
 
-Mục tiêu của DSL truy vấn là cung cấp một cách diễn đạt rõ ràng, an toàn và có ý nghĩa miền cho việc lấy và biến đổi dữ liệu. Một DSL tốt giúp người dùng tập trung vào câu hỏi cần trả lời, trong khi query engine xử lý phân tích, kiểm tra kiểu, tối ưu và thực thi trên backend phù hợp.
+The goal of a query DSL is to provide a clear, safe, and domain-meaningful way to retrieve and transform data. A good DSL lets users focus on the questions to answer, while the query engine handles parsing, type checking, optimization, and execution on an appropriate backend.
 
-Các mục tiêu quan trọng gồm vocabulary gần với miền, semantics nhất quán, composability, type safety, portability có giới hạn rõ, tối ưu hiệu quả, kiểm soát bảo mật và chi phí, cùng tooling hỗ trợ giải thích và kiểm thử. Cú pháp dễ đọc chỉ là một phần; giá trị của DSL đến từ hợp đồng ngữ nghĩa và hệ thống thực thi đứng phía sau.
+Key goals include domain-close vocabulary, consistent semantics, composability, type safety, clearly scoped portability, effective optimization, security and cost controls, and tooling for explainability and testing. Readable syntax is only one part; a DSL's value comes from the semantic contract and execution system behind it.
 
-Khi thiết kế, hãy bắt đầu từ use case và mô hình dữ liệu thực tế, xác định rõ null, ordering, time, consistency và quyền truy cập, rồi mới chọn grammar. Một query DSL có phạm vi tập trung, semantics minh bạch và khả năng phát triển có kiểm soát sẽ hữu ích hơn một ngôn ngữ cố gắng biểu đạt mọi loại truy vấn mà không có ranh giới rõ ràng.
+When designing, start from real use cases and data models, clarify null, ordering, time, consistency, and access permissions, and only then choose a grammar. A query DSL with a focused scope, transparent semantics, and controlled evolution is far more useful than a language trying to express every kind of query without clear boundaries.

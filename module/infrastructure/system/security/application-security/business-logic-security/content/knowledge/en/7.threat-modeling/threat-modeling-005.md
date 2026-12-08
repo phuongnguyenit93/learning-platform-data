@@ -1,134 +1,134 @@
-# Lựa chọn biện pháp kiểm soát — Control selection
+# Control Selection
 
-## 1. Chọn kiểm soát từ kết quả cần ngăn
+## 1. Selecting Controls from the Outcome to Prevent
 
-Trong chương **Threat Modeling** của học phần **Business Logic Security**, lựa chọn kiểm soát là bước chuyển một mô hình đe dọa thành cơ chế có thể triển khai và kiểm chứng.
+In the **Threat Modeling** chapter of the **Business Logic Security** module, control selection is the step that turns a threat model into implementable and verifiable mechanisms.
 
-Một danh sách như “thêm xác thực, validation, rate limit và log” chưa cho biết hệ thống sẽ ngăn được điều gì. Mỗi biện pháp cần nối được với actor, đường lạm dụng, tài sản và business invariant cụ thể.
+A list such as "add authentication, validation, rate limiting, and logging" does not say what the system will actually prevent. Each control must connect to a specific actor, abuse path, asset, and business invariant.
 
-Ví dụ, nếu hai yêu cầu hoàn tiền cùng vượt ngân sách, xác thực tốt hơn không tự giải quyết cạnh tranh. Nếu khách hàng có thể chọn đơn của người khác, một transaction nguyên tử cũng không tự tạo quyền truy cập đúng. Nếu worker gửi lại lệnh tài chính, ẩn nút trên giao diện không ngăn tác động trùng.
+For example, if two refund requests jointly exceed the budget, stronger authentication does not resolve concurrency. If a customer can select another person's order, an atomic transaction does not establish proper authorization. If a worker resends a financial command, hiding a UI button does not prevent duplicate effects.
 
-**Một kiểm soát phù hợp phải chặn, giới hạn, phát hiện hoặc hỗ trợ phục hồi một phần xác định của chuỗi lạm dụng, tại nơi có đủ thẩm quyền và dữ kiện.**
+**An appropriate control must block, bound, detect, or support recovery for a defined segment of an abuse chain, placed where sufficient authority and data exist.**
 
-Sau bài này, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Chuyển threat và invariant thành yêu cầu kiểm soát có thể kiểm chứng.
-- Phân biệt kiểm soát phòng ngừa, phát hiện, giới hạn tác động và phục hồi.
-- So sánh các phương án thay vì chọn theo tên công nghệ.
-- Đặt kiểm soát đúng ranh giới dữ liệu, quyền và transaction.
-- Xác định bằng chứng hiệu lực, hành vi khi lỗi và phần rủi ro còn lại.
+- Translate threats and invariants into verifiable control requirements.
+- Distinguish preventive, detective, impact-limiting, and recovery controls.
+- Compare alternatives instead of choosing by technology name.
+- Place controls at the right data, authorization, and transaction boundaries.
+- Define effectiveness evidence, failure behavior, and residual risk.
 
-## 2. Đầu vào cần có trước khi chọn giải pháp
+## 2. Inputs Needed Before Choosing a Solution
 
-Không cần hoàn thành một tài liệu rất lớn trước khi bắt đầu. Tuy nhiên, phải biết ít nhất những dữ kiện sau.
+You do not need a massive document before starting. However, you must know at least the following facts.
 
-| Đầu vào | Câu hỏi cần trả lời | Ví dụ |
+| Input | Question to Answer | Example |
 | --- | --- | --- |
-| Tài sản | Điều gì có thể bị mất, tạo sai hoặc sử dụng ngoài quyền? | Tiền, tồn kho, dữ liệu, thẩm quyền phê duyệt |
-| Actor | Ai bắt đầu với quyền và khả năng nào? | Khách đã đăng nhập, nhân viên, service account |
-| Luồng hợp lệ | Các bước và quyết định cần có là gì? | Gửi hồ sơ, duyệt, giữ ngân sách, hoàn tiền |
-| Đường lạm dụng | Actor thay đổi gì trong giá trị, đối tượng, thứ tự hoặc số lần? | Đổi payment, bỏ duyệt, gửi song song, retry |
-| Invariant | Điều kiện nào phải luôn đúng tại các mốc được chấp nhận? | Tổng đã hoàn và đang giữ không vượt ngân sách |
-| Ranh giới tin cậy | Dữ kiện đi từ đâu tới đâu và ai có thẩm quyền quyết định? | Browser vào API, worker vào nhà cung cấp |
-| Kiểm soát hiện hữu | Cái gì đã thực sự chặn hoặc giới hạn? | Khóa duy nhất, kiểm tra quan hệ, ngân sách cứng |
-| Ràng buộc triển khai | Kiến trúc và điều kiện vận hành là gì? | Nhiều instance, queue, cơ sở dữ liệu chung, dịch vụ ngoài |
+| Asset | What can be lost, wrongly created, or used beyond privilege? | Money, inventory, data, approval authority |
+| Actor | Who initiates with what privileges and capabilities? | Logged-in customer, staff, service account |
+| Valid flow | What are the required steps and decisions? | Submit case, approve, reserve budget, refund |
+| Abuse path | What does the actor alter in values, targets, ordering, or count? | Swap payment, skip approval, send concurrently, retry |
+| Invariant | Which condition must always hold at accepted checkpoints? | Total refunded and reserved never exceeds budget |
+| Trust boundary | Where do facts flow and who holds decision authority? | Browser into API, worker into provider |
+| Existing controls | What actually blocks or limits today? | Unique keys, relationship checks, hard budget caps |
+| Deployment constraints | What are the architecture and operational conditions? | Multiple instances, queues, shared database, external services |
 
-Một đề xuất “dùng khóa” chưa đủ nếu không biết cần khóa hồ sơ nào, có đường ghi nào không dùng khóa và liệu tài nguyên bị tranh chấp có nằm trong cùng cơ sở dữ liệu hay không.
+A proposal to "use a lock" is insufficient without knowing which record to lock, whether any write paths skip locking, and whether contended resources reside in the same database.
 
-Một đề xuất “dùng idempotency” cũng chưa đủ nếu chưa biết ý định nghiệp vụ được định danh bằng gì và khóa mới có tạo lại cùng quyền lợi hay không.
+A proposal to "use idempotency" is likewise insufficient without knowing how business intent is identified and whether a new key can still claim the same benefit again.
 
-### 2.1. Viết yêu cầu kiểm soát trước tên công nghệ
+### 2.1. Write Control Requirements Before Technology Names
 
-Thay vì bắt đầu bằng:
-
-~~~text
-Dùng Redis.
-Thêm annotation transaction.
-Dùng CAPTCHA.
-~~~
-
-Hãy viết:
+Instead of starting with:
 
 ~~~text
-Hai request không được cùng tiêu thụ phần ngân sách còn lại.
-Một quyết định hoàn chỉ được tạo một lệnh tài chính.
-Actor không có quan hệ hợp lệ không được tác động lên hồ sơ.
-Quyết định duyệt phải khớp nội dung được thực thi.
+Use Redis.
+Add transaction annotations.
+Use CAPTCHA.
 ~~~
 
-Sau đó mới chọn primitive phù hợp. Một yêu cầu có thể có nhiều cách hiện thực; một công nghệ có thể không đáp ứng đủ yêu cầu nếu đặt sai chỗ.
+Write:
 
-### 2.2. Phân biệt điều chưa biết về nghiệp vụ và điều chưa biết về kỹ thuật
+~~~text
+Two requests must not jointly consume remaining budget.
+One refund decision must produce at most one financial command.
+An actor lacking a valid relationship must not act on the case.
+The approval decision must match the executed payload.
+~~~
 
-Nếu chưa rõ người mua có được hoàn phí giao hàng hay không, cần làm rõ chính sách. Không thể chọn một phép tính đúng khi chưa biết quyền lợi được phép.
+Only then select appropriate primitives. One requirement can have multiple implementations; one technology can fail the requirement if placed incorrectly.
 
-Nếu chính sách đã rõ nhưng chưa biết mức cô lập hiện tại có giữ invariant dưới cạnh tranh hay không, cần kiểm chứng kỹ thuật. Không tự đổi chính sách để né một hạn chế triển khai mà chưa có quyết định của người sở hữu nghiệp vụ.
+### 2.2. Distinguishing Business Unknowns from Technical Unknowns
 
-## 3. Bốn vai trò của kiểm soát
+If it is unclear whether a buyer gets shipping fees refunded, clarify policy. You cannot pick the right calculation before knowing the entitled benefit.
 
-| Vai trò | Mục tiêu | Ví dụ |
+If policy is clear but it is unclear whether the current isolation level upholds the invariant under contention, run technical verification. Do not silently alter business policy to dodge an implementation constraint without the business owner's decision.
+
+## 3. Four Roles of Controls
+
+| Role | Objective | Example |
 | --- | --- | --- |
-| Phòng ngừa | Chặn đường tạo kết quả bị cấm | Quyền theo đối tượng, chuyển trạng thái có điều kiện, giữ ngân sách nguyên tử |
-| Giới hạn tác động | Giảm phạm vi hoặc mức tổn thất khi một phần bị vượt qua | Hạn mức giá trị, phạm vi tenant, ngân sách chiến dịch |
-| Phát hiện | Nhận biết dấu hiệu hoặc sai lệch | Cảnh báo số dư không khớp sổ, tác vụ dùng quyết định hết hiệu lực |
-| Phục hồi | Đưa dữ liệu và quy trình về trạng thái được giải thích và xử lý đúng | Đối soát, giao dịch điều chỉnh, xử lý lệnh chưa rõ kết quả |
+| Preventive | Block paths producing prohibited outcomes | Object-level auth, conditional state transitions, atomic budget reservation |
+| Impact-limiting | Reduce scope or loss scale when a part is bypassed | Value caps, tenant scoping, campaign budgets |
+| Detective | Recognize signals or discrepancies | Alerts on ledger-balance mismatch, tasks using expired decisions |
+| Recovery | Return data and workflows to an explained, properly handled state | Reconciliation, adjusting entries, resolving unknown commands |
 
-Một kiểm soát có thể có nhiều vai trò. Cần nói rõ phần hiệu lực được kỳ vọng, không coi mọi lợi ích là chặn hoàn toàn.
+One control can serve multiple roles. State the expected effectiveness explicitly rather than assuming every benefit equates to total prevention.
 
-Ví dụ:
+For example:
 
-- Log có thể chứng minh ai đã thay đổi số tiền, nhưng không tự ngăn tiền rời hệ thống.
-- Rate limit có thể làm chậm việc tạo hồ sơ, nhưng không bảo đảm tổng tiền đúng.
-- Phê duyệt thủ công có thể đánh giá điều kiện kinh doanh, nhưng không tự ngăn hai worker thực thi cùng quyết định.
-- Đối soát có thể tìm sai lệch tiền, nhưng không thu hồi được mọi dữ liệu đã tiết lộ.
+- Logs can prove who changed an amount, yet they do not stop money from leaving the system.
+- Rate limits can slow case creation, yet they do not guarantee monetary totals are correct.
+- Manual approval can evaluate business eligibility, yet it does not stop two workers from executing the same decision.
+- Reconciliation can detect monetary discrepancies, yet it cannot recall all disclosed data.
 
-### 3.1. Một bộ kiểm soát cần đóng được chuỗi lạm dụng
+### 3.1. A Control Set Must Close the Abuse Chain
 
-Có thể biểu diễn chuỗi như sau:
-
-~~~text
-actor có khả năng gọi
-  -> chọn đối tượng hoặc dữ kiện
-  -> vượt một điều kiện
-  -> hệ thống tạo quyết định sai
-  -> quyết định tạo tác động
-~~~
-
-Một kiểm soát có thể cắt chuỗi ở nhiều điểm. Tuy nhiên, phải kiểm tra các đường thay thế: API cũ, batch, job nền, công cụ quản trị và cập nhật trực tiếp.
-
-Nếu chỉ một controller kiểm tra ngân sách nhưng worker khác ghi trực tiếp, chuỗi vẫn có đường đi. Tạo một hàm dùng chung không chứng minh mọi caller đã sử dụng nó.
-
-### 3.2. Nhiều lớp chỉ có giá trị khi có mục tiêu rõ
-
-Không cần thêm mọi kiểm soát có thể nghĩ ra. Mỗi lớp nên giảm một đường bỏ qua, giới hạn một tác động hoặc cung cấp bằng chứng cần thiết.
-
-Hai hàm cùng đọc một cờ sai từ cache không tạo hai lớp độc lập. Một kiểm tra ở API và một ràng buộc tại dữ liệu có thể bổ sung cho nhau nếu ràng buộc thật sự giữ được thuộc tính quan trọng.
-
-Sự độc lập cần xét theo nguồn dữ liệu, quyền sửa và kiểu lỗi. Nếu cùng một tham số `force` có thể tắt cả hai lớp, lợi ích chống bỏ qua sẽ thấp hơn dự kiến.
-
-## 4. Tình huống xuyên suốt: lựa chọn kiểm soát cho hoàn tiền
-
-Xét một hệ thống giả định:
-
-- Khách hàng thuộc tenant T1 tạo hồ sơ đề nghị hoàn.
-- Một bước phê duyệt xác nhận hồ sơ đủ điều kiện theo chính sách.
-- Phê duyệt chưa tự giữ ngân sách tài chính; khi tiếp nhận thực thi vẫn phải kiểm tra ngân sách hiện tại.
-- Có nhiều instance ứng dụng và nhiều worker.
-- Hồ sơ, ngân sách, lệnh hoàn và outbox nằm trong cùng cơ sở dữ liệu hỗ trợ transaction.
-- Lệnh hoàn được gửi tới một nhà cung cấp bên ngoài.
-
-Giả sử một khoản thanh toán có:
+The chain can be represented as follows:
 
 ~~~text
-Ngân sách được hoàn C:       1.000.000 VND
-Đã hoàn thành công S:          200.000 VND
-Đang giữ cho lệnh chờ P:       300.000 VND
-Còn có thể giữ mới:            500.000 VND
+actor can invoke
+  -> selects target or facts
+  -> bypasses a condition
+  -> system makes wrong decision
+  -> decision produces effect
 ~~~
 
-Hai hồ sơ đã qua bước đánh giá điều kiện, mỗi hồ sơ đề nghị thực thi 450.000 VND. Chúng không được mặc nhiên cùng thắng: việc đủ điều kiện riêng không cấp quyền vượt ngân sách chung.
+A control set can cut the chain at multiple points. Still, check alternate paths: legacy APIs, batches, background jobs, admin tools, and direct updates.
 
-Với khoản mới R:
+If only one controller checks the budget while a worker writes directly, the path still exists. Creating a shared helper function does not prove every caller uses it.
+
+### 3.2. Multiple Layers Add Value Only with Clear Purpose
+
+Do not pile on every conceivable control. Each layer should close a bypass path, bound an impact, or provide needed evidence.
+
+Two functions reading the same stale flag from cache do not form two independent layers. An API check and a data-layer constraint can complement each other if the constraint genuinely upholds a critical property.
+
+Independence must be evaluated by data source, write privileges, and failure modes. If the same `force` parameter disables both layers, bypass resistance is lower than expected.
+
+## 4. Running Scenario: Selecting Controls for Refunds
+
+Consider a hypothetical system:
+
+- A customer in tenant T1 creates a refund return case.
+- An approval step confirms the case is eligible under policy.
+- Approval does not automatically reserve financial budget; at execution intake, current budget must still be checked.
+- Multiple application instances and multiple workers run concurrently.
+- Cases, budgets, refund commands, and outbox live in the same transactional database.
+- Refund commands are sent to an external provider.
+
+Suppose a payment has:
+
+~~~text
+Refundable budget C:          1,000,000 VND
+Already succeeded S:            200,000 VND
+Reserved for pending P:         300,000 VND
+Available for new holds:        500,000 VND
+~~~
+
+Two cases passed eligibility evaluation, each requesting execution of 450,000 VND. They must not automatically both win: individual eligibility does not grant authority to exceed the shared budget.
+
+For a new amount R:
 
 ~~~text
 R > 0
@@ -137,84 +137,84 @@ P >= 0
 S + P + R <= C
 ~~~
 
-Đây là invariant cấp thanh toán, chưa thay thế giới hạn theo dòng hàng, số lượng, phân bổ giảm giá hoặc người nhận.
+This is a payment-level invariant; it does not replace limits per line item, quantity, discount allocation, or recipient.
 
-### 4.1. Các threat cần được phân biệt
+### 4.1. Threats to Distinguish
 
-| ID | Threat | Kết quả bị cấm |
+| ID | Threat | Prohibited Outcome |
 | --- | --- | --- |
-| T1 | Caller thay hồ sơ hoặc khoản thanh toán | Tác động lên đối tượng ngoài quyền hoặc sai quan hệ |
-| T2 | Caller tự đặt số tiền hoặc sửa nội dung sau duyệt | Thực thi quyền lợi chưa được cho phép |
-| T3 | Gọi bước thực thi khi chưa đủ phê duyệt | Bỏ qua quy trình có thẩm quyền |
-| T4 | Hai request cùng thấy còn 500.000 và cùng giữ 450.000 | Tổng quyền hoàn vượt ngân sách |
-| T5 | Retry hoặc worker xử lý lại tạo lệnh mới | Một ý định hoặc quyết định tạo nhiều tác động tài chính |
-| T6 | Timeout bị coi là thất bại chắc chắn | Giải phóng tiền trong khi nhà cung cấp có thể đã hoàn |
-| T7 | Đường quản trị hoặc job bỏ qua cơ chế chính | Kiểm soát chỉ có hiệu lực trên một đường vào |
+| T1 | Caller swaps return case or payment | Acting on an out-of-scope target or mismatched relation |
+| T2 | Caller sets amount or edits content post-approval | Executing an unauthorized benefit |
+| T3 | Invoking execution before sufficient approval | Bypassing authorized workflow |
+| T4 | Two requests both see 500,000 left and reserve 450,000 | Total refund rights exceed budget |
+| T5 | Retries or worker reprocessing creates a new command | One intent or decision creates multiple financial effects |
+| T6 | Timeout treated as definitive failure | Releasing funds while provider may have already refunded |
+| T7 | Admin path or job bypasses primary mechanism | Control effective on only one entry path |
 
-Một biện pháp đơn lẻ thường không bao phủ cả bảy threat. Mục tiêu là chọn một tập đủ để giữ các invariant, cùng cơ chế phát hiện và phục hồi cần thiết.
+A single control rarely covers all seven threats. The goal is to choose a set sufficient to uphold invariants, alongside needed detection and recovery mechanisms.
 
-### 4.2. Xác định nguồn có thẩm quyền
+### 4.2. Identifying Authoritative Sources
 
-| Dữ kiện | Nguồn cần dùng |
+| Fact | Source to Use |
 | --- | --- |
-| Actor và tenant hiệu lực | Ngữ cảnh xác thực và quan hệ đã kiểm chứng |
-| Hồ sơ, dòng hàng, payment liên quan | Dữ liệu máy chủ với kiểm tra quan hệ |
-| Số tiền đủ điều kiện | Giao dịch đã chốt, phân bổ và chính sách tương ứng |
-| Nội dung đã được duyệt | Quyết định hoặc snapshot có binding rõ ràng |
-| Ngân sách còn lại | Sổ và khoản giữ tại nguồn ghi có thẩm quyền |
-| Kết quả hoàn bên ngoài | Phản hồi đã xác minh hoặc đối soát theo hợp đồng |
-| Thời gian xét hiệu lực | Thời gian máy chủ và quy tắc đã xác định |
+| Effective actor and tenant | Authenticated context and verified relationships |
+| Case, line items, related payment | Server-side data with relationship checks |
+| Eligible amount | Settled transactions, allocations, and applicable policy |
+| Approved content | Decision or snapshot with explicit binding |
+| Remaining budget | Ledger and holds at the authoritative write store |
+| External refund outcome | Verified response or reconciliation per contract |
+| Evaluation timestamp | Server clock and defined rules |
 
-Không chọn kiểm soát chỉ kiểm tra dữ kiện mà caller tự khai rồi coi đó là một rào cản. Ví dụ, so sánh `amount` với `refundableAmount` khi cả hai đều đến từ client không giữ được ngân sách.
+Never pick a control that checks only caller-supplied facts and treat it as a barrier. For instance, comparing `amount` against `refundableAmount` when both come from the client fails to protect the budget.
 
-## 5. Chọn nơi thực thi trước khi so sánh chi tiết phương án
+## 5. Choosing Enforcement Points Before Comparing Options in Detail
 
 ~~~mermaid
 flowchart LR
-    A[Client hoặc công cụ quản trị] --> B[Biên xác thực]
-    B --> C[Dịch vụ nghiệp vụ]
-    C --> D[Dữ liệu và ràng buộc nhất quán]
-    D --> E[Outbox và worker]
-    E --> F[Nhà cung cấp bên ngoài]
+    A[Client or admin tool] --> B[Authentication boundary]
+    B --> C[Business service]
+    C --> D[Data and consistency constraints]
+    D --> E[Outbox and worker]
+    E --> F[External provider]
 ~~~
 
-Ở mỗi điểm, câu hỏi kiểm soát khác nhau:
+At each point, the control question differs:
 
-- Biên xác thực xác định caller và context.
-- Dịch vụ nghiệp vụ kiểm tra hành động, quan hệ, chính sách và binding.
-- Nơi ghi giữ invariant dưới cạnh tranh và lưu tính duy nhất.
-- Worker giữ ý nghĩa lệnh khi nhận trùng hoặc lỗi.
-- Tích hợp bên ngoài có hợp đồng idempotency, truy vấn và đối soát riêng.
+- Authentication boundary establishes caller and context.
+- Business service checks actions, relationships, policy, and binding.
+- Write store upholds invariants under contention and preserves uniqueness.
+- Worker preserves command semantics under duplicates or failures.
+- External integration has its own idempotency, query, and reconciliation contracts.
 
-Validation trên giao diện có ích cho trải nghiệm nhưng không thay thế các điểm thực thi này.
+UI validation helps user experience but never replaces these enforcement points.
 
-Nếu invariant liên quan nhiều bản ghi, kiểm soát phải bao phủ các bản ghi đó. Khóa một hồ sơ hoàn không tự khóa hồ sơ khác cùng dùng ngân sách payment. Nếu invariant đi qua nhiều dịch vụ, một transaction cục bộ không tự tạo tính nguyên tử cho toàn chuỗi.
+If an invariant spans multiple records, the control must cover all of them. Locking one return case does not lock another case sharing the same payment budget. If an invariant spans multiple services, a local transaction does not provide end-to-end atomicity.
 
-## 6. So sánh các phương án theo yêu cầu bắt buộc
+## 6. Comparing Options Against Mandatory Requirements
 
-Trước khi so chi phí hoặc độ tiện, cần loại phương án không đáp ứng điều kiện bắt buộc. Một phương án dễ triển khai nhưng không giữ invariant không trở thành phù hợp chỉ vì có tổng điểm thuận lợi ở các tiêu chí khác.
+Before comparing cost or convenience, eliminate options that fail mandatory requirements. An easy-to-implement option that fails to uphold the invariant does not become acceptable simply because it scores well on other criteria.
 
-### 6.1. Ví dụ với threat cạnh tranh ngân sách T4
+### 6.1. Example with Budget Contention Threat T4
 
-| Phương án | Có thể giữ ngân sách khi nào? | Giới hạn hoặc chi phí cần xét |
+| Option | When Can It Uphold the Budget? | Limits or Costs to Examine |
 | --- | --- | --- |
-| Vô hiệu hóa nút và chống double click | Không đủ để bảo vệ trước nhiều caller | Chỉ hỗ trợ trải nghiệm |
-| Đọc số dư rồi ghi trong transaction thông thường | Chỉ đủ nếu cơ chế cô lập và tranh chấp thực sự bảo vệ điều kiện | Không thể suy ra chỉ từ việc có transaction |
-| Khóa trong bộ nhớ một tiến trình | Chỉ phối hợp các luồng dùng đúng khóa trong tiến trình đó | Không đủ cho nhiều instance và đường ghi khác |
-| Khóa hàng ngân sách trong transaction | Khi mọi luồng liên quan khóa đúng bản ghi, kiểm tra dưới khóa và ghi nhất quán | Chờ khóa, deadlock, thứ tự khóa và transaction dài |
-| Cập nhật có điều kiện | Khi điều kiện và thay đổi ngân sách được thực hiện nguyên tử tại dữ liệu có thẩm quyền | Phải kiểm tra số hàng cập nhật và bảo vệ các bước liên quan |
-| Optimistic locking theo phiên bản | Khi cập nhật phát hiện thay đổi cạnh tranh và caller đánh giá lại dữ kiện | Xung đột, retry có giới hạn, không dùng lại kết luận cũ |
-| Transaction mức serializable phù hợp | Khi toàn bộ thao tác liên quan tham gia mô hình đó và xử lý lỗi cần retry | Chi phí và hành vi phụ thuộc hệ quản trị, workload |
-| Idempotency key | Chặn gửi lại cùng khóa theo hợp đồng | Hai khóa hoặc hai hồ sơ khác nhau vẫn có thể cạnh tranh |
-| Rate limiting | Giảm một phần tần suất | Hai request vẫn có thể đủ để phá invariant |
+| Disable button and prevent double-click | Insufficient against multiple callers | UX aid only |
+| Read balance then write in default transaction | Sufficient only if isolation level and contention handling actually guard the condition | Cannot be inferred merely from having a transaction |
+| In-memory lock within one process | Coordinates only threads using the exact lock in that process | Insufficient across multiple instances and other write paths |
+| Row lock on budget inside transaction | When all relevant flows lock the exact record, check under lock, and write consistently | Lock waits, deadlocks, lock ordering, and long transactions |
+| Conditional update | When condition and budget change execute atomically at authoritative store | Must check updated row count and protect related steps |
+| Optimistic locking via version | When update detects concurrent change and caller re-evaluates facts | Conflicts, bounded retries, never reuse stale conclusions |
+| Appropriate serializable transaction | When all related operations participate in that model and failures retry properly | Cost and behavior depend on DBMS and workload |
+| Idempotency key | Blocks resubmitting the same key per contract | Two different keys or two different cases can still race |
+| Rate limiting | Reduces request frequency partially | Two requests can still suffice to break the invariant |
 
-Khóa phân tán cũng cần được đánh giá bằng cùng yêu cầu: điều gì xảy ra khi mất quyền giữ khóa, tiến trình dừng hoặc một đường ghi không dùng khóa? Chỉ có một dịch vụ khóa không tự chứng minh dữ liệu không bị ghi sai.
+Distributed locks must be evaluated with the same rigor: what happens when lock leases expire, processes pause, or a write path bypasses the lock? Having a lock service does not prove data cannot be corrupted.
 
-### 6.2. Một lựa chọn cho kiến trúc minh họa
+### 6.2. One Choice for the Illustrative Architecture
 
-Giả sử ngân sách được biểu diễn bằng một bản ghi cho mỗi tenant, payment và tiền tệ. Nhóm chọn **cập nhật có điều kiện** để giữ tiền, vì điều kiện nằm trên một bản ghi và có thể kiểm tra số hàng cập nhật.
+Suppose the budget is represented by one record per tenant, payment, and currency. The team selects a **conditional update** to reserve funds, because the condition resides on one row and updated row counts can be checked.
 
-Ví dụ SQL trong PostgreSQL:
+PostgreSQL SQL example:
 
 ~~~sql
 UPDATE refund_budget
@@ -226,77 +226,77 @@ WHERE tenant_id = :tenant_id
   AND :amount_minor <= refundable_minor - refunded_minor - pending_minor;
 ~~~
 
-Chỉ tiếp tục khi số hàng cập nhật bằng 1. Các placeholder biểu diễn tham số bind, không phải nội suy chuỗi SQL.
+Proceed only when the updated row count equals 1. Placeholders represent bound parameters, not SQL string interpolation.
 
-Với dữ kiện ví dụ:
+With the example numbers:
 
 ~~~text
-C = 1.000.000
-S =   200.000
-P =   300.000
-R =   450.000
+C = 1,000,000
+S =   200,000
+P =   300,000
+R =   450,000
 ~~~
 
-Một request giữ thành công làm P thành 750.000, còn 50.000 cho khoản mới. Request cạnh tranh 450.000 phải không được chấp nhận từ cùng phần ngân sách đó.
+One successful reservation updates P to 750,000, leaving 50,000 for new claims. The competing 450,000 request must be rejected against that same budget.
 
-Để kết luận phương án phù hợp, cần cả các điều kiện:
+To conclude this option fits, all of the following are also required:
 
-- Khóa duy nhất xác định đúng bản ghi ngân sách theo tenant, payment và tiền tệ.
-- Miền giá trị, giới hạn kiểu số và các ràng buộc phù hợp được giữ.
-- Mọi đường tăng, giảm hoặc sử dụng ngân sách tuân thủ cùng mô hình.
-- Bản ghi khoản giữ, lệnh hoàn và thay đổi bộ đếm nằm trong cùng transaction.
-- Thất bại ở bước sau rollback được thay đổi cục bộ.
-- Các ngân sách khác, như quyền theo dòng hàng, được bảo vệ tương ứng.
+- Unique key accurately identifies the budget row by tenant, payment, and currency.
+- Value domains, numeric bounds, and appropriate constraints are upheld.
+- Every path increasing, decreasing, or using budget follows the same model.
+- Hold record, refund command, and counter change reside in the same transaction.
+- Failure in a subsequent step rolls back local changes.
+- Other budgets, such as line-item entitlements, are protected correspondingly.
 
-Nếu invariant nằm trên nhiều bản ghi hoặc điều kiện phức tạp hơn, khóa hàng hoặc một thiết kế transaction khác có thể phù hợp hơn. Không cố áp một câu UPDATE vào mọi trường hợp.
+If the invariant spans multiple records or more complex conditions, row locking or a different transaction design may fit better. Do not force one UPDATE statement onto every case.
 
-### 6.3. Vì sao không thêm mọi cơ chế cạnh tranh cùng lúc?
+### 6.3. Why Not Add Every Concurrency Mechanism at Once?
 
-Khóa hàng, phiên bản và cập nhật có điều kiện có thể phối hợp khi mỗi cơ chế có mục tiêu rõ. Nhưng thêm tất cả mà không xác định hợp đồng có thể tạo nhiều đường lỗi, thứ tự khóa phức tạp và retry khó hiểu.
+Row locks, versioning, and conditional updates can work together when each has a clear goal. Yet adding all of them without defining contracts can create multiple error paths, complex lock ordering, and confusing retries.
 
-Nên chọn một cơ chế chính giữ invariant tại nơi có thẩm quyền, sau đó bổ sung ràng buộc hoặc kiểm tra có giá trị riêng. Ví dụ, unique constraint cho một quyết định một lệnh giải quyết tính duy nhất; nó không trùng chức năng với điều kiện ngân sách tổng.
+Pick one primary mechanism to uphold the invariant at the authoritative store, then add constraints or checks offering distinct value. For example, a unique constraint enforcing one command per decision solves uniqueness; it does not duplicate the aggregate budget condition.
 
-## 7. Chọn một tổ hợp bao phủ các threat còn lại
+## 7. Choosing a Combination Covering Remaining Threats
 
-Trong kiến trúc minh họa, cập nhật ngân sách giải quyết một phần trọng yếu của T4. Các threat khác cần kiểm soát tương ứng.
+In the illustrative architecture, the budget update addresses a core part of T4. The other threats require corresponding controls.
 
-| Threat | Kiểm soát được chọn | Điểm thực thi |
+| Threat | Selected Control | Enforcement Point |
 | --- | --- | --- |
-| T1: sai đối tượng | Kiểm tra actor, tenant và quan hệ hồ sơ–payment–giao dịch | Dịch vụ nghiệp vụ và truy vấn có phạm vi |
-| T2: sai số tiền hoặc nội dung | Số tiền do máy chủ xác định; phê duyệt gắn snapshot hoặc revision | Nơi tạo quyết định và trước thực thi |
-| T3: bỏ quy trình | Chuyển trạng thái có điều kiện, kiểm tra quyết định còn hiệu lực | Thao tác giành quyền thực thi |
-| T4: vượt ngân sách | Giữ nguyên tử trên ngân sách dùng chung | Cơ sở dữ liệu có thẩm quyền |
-| T5: tác động trùng | Idempotency request, unique theo quyết định, mã lệnh ngoài ổn định | API, dữ liệu, worker và tích hợp |
-| T6: kết quả chưa rõ | Trạng thái chờ, bảo toàn khoản giữ, truy vấn và đối soát | Điều phối lệnh bên ngoài |
-| T7: đường bỏ qua | Hạn chế quyền ghi, dùng cùng primitive và kiểm thử các đường | API, job, batch và công cụ quản trị |
+| T1: wrong target | Verify actor, tenant, and case–payment–transaction relations | Business service and scoped queries |
+| T2: wrong amount or content | Server-derived amounts; approval bound to snapshot or revision | Decision creation and pre-execution |
+| T3: skipped workflow | Conditional state transitions, check decision still valid | Execution-claiming operation |
+| T4: exceeded budget | Atomic reservation on shared budget | Authoritative database |
+| T5: duplicate effects | Request idempotency, unique per decision, stable external command ID | API, data layer, worker, and integration |
+| T6: unknown outcome | Pending state, preserve hold, query and reconcile | External command orchestration |
+| T7: bypass paths | Restrict write privileges, share primitives, test all paths | APIs, jobs, batches, and admin tools |
 
-Đây là một tổ hợp cho các giả định đã nêu. Không phải mọi hệ thống đều cần cấu trúc thành phần giống nhau, nhưng phải giải thích được thuộc tính nào được giữ ở đâu.
+This is one combination for the stated assumptions. Not every system needs the identical component layout, but you must be able to explain which property is upheld where.
 
-### 7.1. Quyền theo đối tượng và state machine giải quyết các câu hỏi khác nhau
+### 7.1. Object Authorization and State Machines Answer Different Questions
 
-Quyền theo đối tượng trả lời actor có được thao tác trên hồ sơ đó không. State machine trả lời hành động có hợp lệ ở thời điểm và trạng thái đó không.
+Object-level authorization answers whether the actor may operate on that case. A state machine answers whether the action is valid at that point and status.
 
-Một chủ hồ sơ hợp lệ vẫn không được thực thi khi chưa duyệt. Một hồ sơ đã duyệt vẫn không được caller bất kỳ thực thi hoặc đọc kết quả nếu không có quyền tương ứng.
+A legitimate case owner still cannot execute before approval. An approved case still cannot be executed or viewed by an arbitrary caller lacking corresponding privileges.
 
-Nếu có quy tắc tách biệt người đề nghị và người duyệt, cần kiểm tra danh tính và quan hệ theo chính sách. Không chỉ kiểm tra một vai trò chung.
+If separation between requester and approver applies, verify identities and relationships per policy—not just a generic role check.
 
-### 7.2. Binding giữ nguyên ý nghĩa quyết định
+### 7.2. Binding Preserves Decision Meaning
 
-Quyết định duyệt nên bao phủ tenant, đối tượng, nội dung tiền tệ và phiên bản có ảnh hưởng. Khi thay số tiền, payment, người nhận hoặc dòng hàng, phải xác định cần duyệt lại hay không theo chính sách.
+An approval decision should cover tenant, target object, monetary content, and relevant versions. When changing amount, payment, recipient, or line items, define whether re-approval is required under policy.
 
-Một cờ `approved=true` không đủ nếu nội dung có thể đổi sau đó. Hash chỉ hữu ích khi tham chiếu được bảo vệ và schema bao phủ đúng dữ kiện; nó không tự tạo thẩm quyền phê duyệt.
+An `approved=true` flag is insufficient if content can change afterward. Hashing helps only when references are protected and schemas cover the right facts; it does not create approval authority by itself.
 
-### 7.3. Idempotency và tính duy nhất cùng cần hợp đồng rõ
+### 7.3. Idempotency and Uniqueness Both Need Clear Contracts
 
-Khóa idempotency cần phạm vi actor hoặc bên gọi, tenant, loại thao tác và fingerprint nội dung. Cùng khóa khác nội dung phải được xử lý như xung đột.
+An idempotency key requires scoping to actor or caller, tenant, operation type, and payload fingerprint. Same key with different payload must be handled as a conflict.
 
-Unique constraint theo quyết định bảo vệ trước khóa mới. Nếu nghiệp vụ cho một quyết định dùng nhiều lần trong hạn mức, cần mô hình phần đã dùng và đang giữ thay vì áp đặt một lần duy nhất.
+A unique constraint per decision guards against new request keys. If business rules allow one decision to be used multiple times within a limit, model used and reserved amounts rather than forcing single-use uniqueness.
 
-Thời gian lưu khóa request không nên là giới hạn duy nhất của tác động tài chính. Quyền lợi tồn tại lâu hơn cache vẫn cần ràng buộc nghiệp vụ tồn tại tương ứng.
+Request-key retention duration must not be the sole limit on financial effects. Entitlements outliving caches still need corresponding persistent business constraints.
 
-## 8. Minh họa Java: đặt các kiểm soát ở ranh giới nghiệp vụ
+## 8. Java Illustration: Placing Controls at Business Boundaries
 
-Đoạn mã sau là **mã khung**, chưa phải ứng dụng chạy độc lập. Các repository, transaction và primitive giữ ngân sách phải được hiện thực theo hợp đồng đã chọn.
+The snippet below is **skeleton code**, not a standalone runnable application. Repositories, transactions, and budget primitives must be implemented according to the chosen contracts.
 
 ~~~java
 record ExecuteRefundCommand(
@@ -355,314 +355,314 @@ public RefundReceipt executeRefund(
 }
 ~~~
 
-Các điểm cần chứng minh trong triển khai:
+Points to prove in implementation:
 
-1. Actor được xác thực và có quan hệ phù hợp với đối tượng; client không tự truyền context đáng tin cậy.
-2. Khoản tiền được lấy từ dữ kiện máy chủ và quyền lợi đã chốt, không nhận như một quyết định cuối cùng từ request.
-3. Khóa hồ sơ giữ việc kiểm tra binding và đổi trạng thái nhất quán. Nó không thay thế primitive ngân sách chung cho các hồ sơ khác.
-4. Giữ quyền theo dòng hoặc số lượng và giữ tiền đều nguyên tử theo thiết kế. Mọi thay đổi liên quan rollback khi bước sau thất bại.
-5. Unique theo quyết định và state machine ngăn tạo thêm lệnh bằng khóa request mới.
-6. Idempotency dùng lưu trữ có ràng buộc duy nhất, xử lý cùng khóa khác nội dung và request đang cạnh tranh.
-7. Nếu xung đột làm transaction bị hủy, tầng ngoài phải kết thúc transaction đó trước khi đọc lại hoặc retry.
-8. Kiểm tra quyền trước replay không bị trộn với điều kiện trạng thái chỉ dành cho tạo tác động mới; lần gửi lại hợp lệ không bị từ chối chỉ vì lần đầu đã đổi trạng thái.
-9. Outbox, lệnh hoàn, khoản giữ và kết quả cục bộ cùng commit.
-10. Kết quả `REFUND_PENDING` phản ánh trạng thái chờ, không khẳng định nhà cung cấp đã hoàn thành.
+1. Actor is authenticated and has an appropriate relation to the target; client cannot pass trusted context directly.
+2. Amounts come from server facts and finalized entitlements, never accepted as final decisions from the request.
+3. Locking the return case keeps binding checks and status transitions consistent. It does not replace the shared budget primitive across other cases.
+4. Line/quantity entitlement holds and monetary holds are atomic by design. All related changes roll back if a later step fails.
+5. Decision uniqueness and state machine prevent creating extra commands using a new request key.
+6. Idempotency uses storage with unique constraints, handling same-key/different-payload conflicts and concurrent requests.
+7. If contention aborts the transaction, the outer layer terminates that transaction before re-reading or retrying.
+8. Pre-replay permission checks are not conflated with state conditions meant only for creating new effects; valid retries are not rejected just because the first attempt transitioned state.
+9. Outbox, refund command, budget hold, and local result commit together.
+10. The `REFUND_PENDING` result reflects pending status, without claiming the provider completed the refund.
 
-Tên các phương thức không phải bằng chứng hiệu lực. Cần kiểm thử và kiểm tra hợp đồng của phần lưu trữ, đặc biệt dưới nhiều instance và đường ghi khác nhau.
+Method names are not proof of effectiveness. Tests and storage-contract verification are required, especially across multiple instances and write paths.
 
-## 9. Chọn hành vi khi lỗi cũng là chọn kiểm soát
+## 9. Choosing Failure Behavior Is Also Selecting Controls
 
-“Fail closed” cần được cụ thể hóa theo từng hành động, không chỉ là ném lỗi cho mọi tình huống.
+"Fail closed" must be specified per action, not just throwing errors everywhere.
 
-| Tình huống lỗi | Hành vi cần xác định |
+| Failure Scenario | Behavior to Specify |
 | --- | --- |
-| Không kiểm chứng được quyền bắt buộc | Không tạo tác động mới dựa trên mặc định cho phép |
-| Không tải được phê duyệt | Chờ hoặc từ chối theo hợp đồng, không coi như đã duyệt |
-| Giữ ngân sách không thành công | Không tạo lệnh hoàn và không để lại khoản giữ dở dang |
-| Worker nhận lại message | Tiếp tục cùng lệnh theo trạng thái, không tạo lệnh mới |
-| Gọi ngoài timeout | Giữ kết quả chưa rõ và đối soát, không tự giải phóng tiền |
-| Consumer cập nhật chậm | Áp dụng quy tắc phiên bản hoặc chờ theo yêu cầu hiệu lực |
-| Transaction bị xung đột | Retry có giới hạn với dữ kiện được đánh giá lại |
+| Cannot verify required privilege | Do not create new effects by defaulting to allow |
+| Cannot load approval | Wait or reject per contract, never treat as approved |
+| Budget reservation fails | Create no refund command and leave no partial holds |
+| Worker redelivers message | Continue the same command by state, never create a new command |
+| External call times out | Keep outcome unknown and reconcile, never auto-release money |
+| Consumer updates arrive late | Apply versioning rules or wait per validity requirements |
+| Transaction conflicts | Retry within bounds using re-evaluated facts |
 
-Từ chối mọi tác vụ khi có lỗi cũng có thể gây hại. Ví dụ, hệ thống có thể ngừng tạo lệnh mới nhưng vẫn cần đọc trạng thái và đối soát các lệnh đã gửi.
+Rejecting every operation on error can also cause harm. For example, the system may stop creating new commands while still needing to read statuses and reconcile already dispatched commands.
 
-Một đường xử lý thủ công chỉ là phương án hợp lệ nếu có thẩm quyền, dữ kiện, lịch sử và giới hạn riêng. Không dùng nó làm nhánh mặc định bỏ mọi kiểm tra khi hệ thống chính lỗi.
+A manual handling path is valid only with its own authority, facts, history, and bounds. Do not use it as a fallback that skips all checks whenever the primary system fails.
 
-## 10. Bên ngoài transaction cần một bộ kiểm soát khác
+## 10. Outside Transactions Requires a Different Set of Controls
 
-Nhà cung cấp thanh toán không tham gia transaction cục bộ trong ví dụ. Do đó, cần bảo vệ khoảng cách giữa ý định đã lưu và tác động bên ngoài.
+The payment provider does not participate in the local transaction in this example. Therefore, you must guard the gap between stored intent and external effect.
 
-Một luồng minh họa:
+An illustrative flow:
 
-1. Transaction tạo lệnh và giữ ngân sách, sau đó ghi outbox.
-2. Worker đọc lệnh có thẩm quyền và dùng mã ngoài ổn định.
-3. Nếu nhà cung cấp có hỗ trợ idempotency phù hợp, mọi lần gửi lại cùng lệnh dùng cùng khóa theo hợp đồng đó.
-4. Thành công được xác nhận chuyển khoản giữ sang đã hoàn, đúng một lần trong sổ nội bộ.
-5. Thất bại cuối cùng được xác nhận mới giải phóng khoản giữ theo chính sách.
-6. Kết quả chưa rõ tiếp tục được truy vấn hoặc đối soát.
+1. Transaction creates the command, reserves budget, and writes the outbox.
+2. Worker reads the authoritative command and uses a stable external ID.
+3. If the provider supports suitable idempotency, every resend of the same command uses the same key per that contract.
+4. Confirmed success transitions the hold to refunded, exactly once in the internal ledger.
+5. Confirmed final failure releases the hold per policy.
+6. Unknown outcomes continue to be queried or reconciled.
 
-Outbox không tự tạo ngữ nghĩa tác động đúng một lần. Nếu nhà cung cấp không hỗ trợ một khả năng cần thiết, phải điều chỉnh cơ chế điều phối, xác minh hoặc xử lý ngoại lệ; không coi retry luôn an toàn.
+Outbox alone does not create exactly-once effect semantics. If the provider lacks a needed capability, adjust orchestration, verification, or exception handling; do not assume retries are always safe.
 
-Khi thành công với số tiền R:
+Upon success for amount R:
 
 ~~~text
 P' = P - R
 S' = S + R
 ~~~
 
-Tổng ngân sách đã sử dụng và đang giữ không đổi tại bước này. Khi thất bại cuối cùng được xác nhận, giảm khoản giữ đúng một lần. Webhook trùng hoặc đến lệch thứ tự không được làm giảm, cộng hoặc giải phóng lại cùng khoản tiền.
+Total used and reserved budget remains unchanged at this step. Upon confirmed final failure, reduce the hold exactly once. Duplicate or out-of-order webhooks must not deduct, add, or release the same amount again.
 
-## 11. So sánh các phương án đã đáp ứng invariant
+## 11. Comparing Options That Satisfy Invariants
 
-Sau khi loại phương án không đáp ứng yêu cầu bắt buộc, mới so các phương án còn lại theo bối cảnh.
+Only after eliminating options failing mandatory requirements do you compare the remaining ones in context.
 
-| Tiêu chí | Câu hỏi thực tế |
+| Criterion | Practical Question |
 | --- | --- |
-| Phạm vi bảo vệ | Có bao phủ mọi đường tạo cùng tác động không? |
-| Giả định | Cần những dữ kiện, quyền ghi hoặc điều kiện kiến trúc nào luôn đúng? |
-| Nhất quán | Giữ được thuộc tính khi đồng thời, retry và lỗi từng phần không? |
-| Hiệu năng | Có gây tranh chấp trên bản ghi nóng, transaction dài hoặc nhiều retry không? |
-| Trải nghiệm | Có chặn nhầm, buộc duyệt không cần thiết hoặc làm người dùng không hiểu trạng thái không? |
-| Vận hành | Ai quan sát, xử lý cảnh báo, đối soát và giải quyết ngoại lệ? |
-| Triển khai | Có tương thích dữ liệu cũ và giai đoạn chuyển tiếp không? |
-| Khả năng kiểm chứng | Có ca kiểm thử hoặc bằng chứng đủ mạnh cho thuộc tính cần giữ không? |
+| Protection scope | Does it cover every path producing the same effect? |
+| Assumptions | Which facts, write privileges, or architectural conditions must always hold? |
+| Consistency | Does the property hold under concurrency, retries, and partial failures? |
+| Performance | Does it cause hot-row contention, long transactions, or excessive retries? |
+| UX | Does it block falsely, force unnecessary approvals, or confuse users about status? |
+| Operations | Who monitors, handles alerts, reconciles, and resolves exceptions? |
+| Rollout | Is it compatible with legacy data and transition phases? |
+| Verifiability | Are there tests or strong enough evidence for the property to uphold? |
 
-Không nên dùng một tổng điểm thuận tiện để bù trừ một điều kiện bảo mật bắt buộc. Một phương án rẻ và nhanh nhưng vẫn cho chi vượt ngân sách không tương đương một phương án đáp ứng invariant.
+Do not use a convenient weighted total to trade away a mandatory security condition. A fast, cheap option that still permits over-refunding is not equivalent to one that upholds the invariant.
 
-### 11.1. Ví dụ so khóa hàng với cập nhật có điều kiện
+### 11.1. Comparing Row Locks vs. Conditional Updates
 
-Nếu mọi điều kiện ngân sách nằm trên một hàng, cập nhật có điều kiện thường tạo một hợp đồng dễ kiểm tra: cập nhật đúng một hàng hoặc không giữ tiền.
+If all budget conditions live on one row, conditional updates often yield an easy-to-test contract: update exactly one row or reserve nothing.
 
-Nếu quyết định cần đọc và thay đổi nhiều đối tượng liên quan, khóa theo một thứ tự rõ có thể giúp diễn đạt thao tác dễ hơn. Đổi lại, phải kiểm soát thời gian transaction và xử lý deadlock.
+If a decision requires reading and mutating multiple related objects, locking in a deterministic order may express the operation more clearly. In exchange, you must control transaction duration and handle deadlocks.
 
-Optimistic locking có thể phù hợp khi xung đột đủ thấp và caller đánh giá lại an toàn. Khi có nhiều xung đột, retry có thể tạo tải hoặc trải nghiệm kém; cần đo trong workload đại diện.
+Optimistic locking can fit when contention is low enough and callers re-evaluate safely. Under heavy contention, retries can create load or poor UX; measure under representative workloads.
 
-Không có một lựa chọn mặc định cho mọi hệ thống. Điều bắt buộc là chứng minh phương án đáp ứng cùng thuộc tính, rồi chọn theo chi phí và điều kiện vận hành thực tế.
+There is no default choice for every system. What is mandatory is proving the option upholds the same property, then choosing based on cost and real operational constraints.
 
-### 11.2. Kiểm soát làm tăng ma sát cần có lý do
+### 11.2. Controls Adding Friction Need Justification
 
-Một bước xác nhận hoặc phê duyệt bổ sung có thể phù hợp với quyền lợi lớn, thay người nhận tiền hoặc thay chính sách. Áp dụng cho mọi thao tác không có căn cứ có thể tăng tải hỗ trợ mà không chặn lỗi cạnh tranh.
+An extra confirmation or approval step may fit high-value benefits, changing payout recipients, or policy edits. Applying it indiscriminately to every action increases support burden without blocking concurrency bugs.
 
-Tương tự, rate limit có ích nếu threat bao gồm tiêu thụ tài nguyên hoặc tăng tốc tổn thất. Nó không nên được thêm như cách thay thế primitive ngân sách.
+Similarly, rate limiting helps when threats include resource consumption or loss velocity. It must not be added as a substitute for a budget primitive.
 
-Nếu phải chọn một ngưỡng, cần biết mục tiêu bảo vệ và dữ liệu hiệu chỉnh. Ngưỡng tùy ý dễ chặn người dùng hợp lệ mà vẫn cho một lần tác động sai nghiêm trọng.
+If a threshold must be set, know the protection goal and calibration data. Arbitrary thresholds easily block legitimate users while still allowing a single severe erroneous effect.
 
-## 12. Ghi một quyết định kiểm soát có thể kiểm chứng
+## 12. Recording a Verifiable Control Decision
 
-Một mẫu ngắn giúp tránh quyết định chỉ tồn tại trong trao đổi miệng.
+A short template avoids decisions existing only in verbal discussions.
 
-### 12.1. Ví dụ thẻ kiểm soát ngân sách
+### 12.1. Budget Control Card Example
 
 ~~~text
 ID:
   C-BUDGET-01
 
 Threat:
-  Nhiều yêu cầu hợp lệ khi đứng riêng cùng vượt ngân sách hoàn.
+  Multiple individually valid requests jointly exceed refund budget.
 
-Thuộc tính:
-  Không chấp nhận khoản giữ mới R nếu S + P + R > C.
+Property:
+  Never accept a new hold R if S + P + R > C.
 
-Phạm vi:
-  Mọi đường thực thi hoàn dùng cùng payment, tenant và tiền tệ.
+Scope:
+  All refund execution paths sharing the same payment, tenant, and currency.
 
-Điểm thực thi:
-  Bản ghi ngân sách có thẩm quyền trong transaction cục bộ.
+Enforcement point:
+  Authoritative budget record inside local transaction.
 
-Cơ chế được chọn:
-  Cập nhật có điều kiện, kiểm tra số hàng cập nhật,
-  cùng transaction với khoản giữ và lệnh hoàn.
+Chosen mechanism:
+  Conditional update, checking updated row count,
+  in the same transaction as hold and refund command.
 
-Khi thất bại:
-  Không tạo lệnh mới; rollback thay đổi cục bộ liên quan.
+On failure:
+  Create no new command; roll back related local changes.
 
-Phụ thuộc:
-  Khóa duy nhất đúng, miền số hợp lệ, mọi đường ghi tuân thủ mô hình.
+Dependencies:
+  Proper unique key, valid numeric domains, all write paths follow model.
 
-Bằng chứng:
-  Kiểm thử cạnh tranh, rollback, retry và kiểm tra sổ sau commit.
+Evidence:
+  Concurrency, rollback, retry, and post-commit ledger tests.
 
-Không bao phủ:
-  Quyền theo đối tượng, sự đúng đắn của nguồn tiền,
-  phê duyệt và tác động ngoài transaction.
+Not covered:
+  Object-level authorization, correctness of funding source,
+  approvals, and out-of-transaction effects.
 
-Phần bổ sung:
-  Các kiểm soát riêng cho quyền, binding, tính duy nhất và đối soát.
+Complements:
+  Dedicated controls for authorization, binding, uniqueness, and reconciliation.
 ~~~
 
-Một thẻ như vậy giúp reviewer hỏi đúng câu: nếu một job quản trị có thể sửa `pending` trực tiếp mà không giữ mô hình, giả định của C-BUDGET-01 không còn đúng.
+Such a card lets reviewers ask the right question: if an admin job can edit `pending` directly outside the model, C-BUDGET-01's assumptions no longer hold.
 
-### 12.2. Lưu cả phương án không được chọn khi có giá trị giải thích
+### 12.2. Record Rejected Options When Helpful for Explanation
 
-Không cần kể toàn bộ lịch sử thảo luận. Chỉ ghi các lựa chọn khác giải thích một tradeoff quan trọng.
+No need to recount entire meeting transcripts. Record only alternatives that clarify an important tradeoff.
 
-Ví dụ:
+Example:
 
 ~~~text
-Không chọn khóa trong một tiến trình:
-  Có nhiều instance và worker cùng ghi.
+Did not choose single-process lock:
+  Multiple instances and workers write concurrently.
 
-Không dùng idempotency làm kiểm soát ngân sách duy nhất:
-  Hai hồ sơ khác nhau vẫn dùng chung ngân sách.
+Did not use idempotency as sole budget control:
+  Two distinct cases still share the same budget.
 
-Chọn cập nhật có điều kiện:
-  Invariant chính nằm trên một hàng có thẩm quyền.
+Chose conditional update:
+  Primary invariant resides on one authoritative row.
 
-Điều kiện cần xem lại:
-  Ngân sách chuyển sang nhiều dịch vụ hoặc thêm điều kiện đa bản ghi.
+Re-evaluation triggers:
+  Budget splits across services or gains multi-row conditions.
 ~~~
 
-Việc ghi điều kiện xem lại giúp quyết định không trở thành một quy tắc tồn tại mãi sau khi kiến trúc đã thay đổi.
+Recording re-evaluation triggers prevents a decision from living on forever after architecture has changed.
 
-## 13. Bằng chứng hiệu lực cần gắn với từng threat
+## 13. Effectiveness Evidence Must Map to Each Threat
 
-| Threat | Kiểm thử hoặc bằng chứng cần có | Kết quả cần quan sát |
+| Threat | Tests or Evidence Required | Observed Outcome Required |
 | --- | --- | --- |
-| T1: sai đối tượng | Actor khác khách hàng, tenant hoặc quan hệ; ghép sai các ID | Không ghi dữ liệu và không trả dữ liệu trái quyền |
-| T2: nội dung thay đổi | Sửa số tiền, payment hoặc trường có ảnh hưởng sau duyệt | Không thực thi bằng phê duyệt cũ |
-| T3: bỏ bước | Gọi thẳng từ trạng thái chưa đủ điều kiện | Không có lệnh tài chính hoặc khoản giữ mới |
-| T4: cạnh tranh | Đồng bộ hai request tại điểm giữ cùng ngân sách | Tổng quyền được chấp nhận không vượt giới hạn |
-| T5: gửi lại | Cùng khóa, khác khóa, message trùng và hai worker | Đúng số lệnh và tác động nghiệp vụ được phép |
-| T6: chưa rõ kết quả | Nhà cung cấp thực hiện nhưng phản hồi bị mất | Khoản giữ còn đúng và không có lệnh mới ngoài ý định |
-| T7: đường bỏ qua | Gọi API cũ, batch, job và công cụ quản trị liên quan | Cùng invariant hoặc một quy trình ngoại lệ có kiểm soát |
+| T1: wrong target | Different customer, tenant, or relation; mismatched IDs | Neither writes data nor returns unauthorized data |
+| T2: altered content | Modify amount, payment, or affecting fields post-approval | Cannot execute using old approval |
+| T3: skipped step | Invoke directly from ineligible status | No new financial command or hold |
+| T4: concurrency | Synchronize two requests at shared budget reservation | Total accepted claims stay within limit |
+| T5: resubmission | Same key, different key, duplicate messages, and two workers | Exact permitted number of commands and business effects |
+| T6: unknown outcome | Provider executes but response is lost | Hold remains intact and no unintended new command |
+| T7: bypass paths | Call legacy APIs, batches, jobs, and relevant admin tools | Same invariant or a controlled exception workflow |
 
-Các kiểm thử bổ sung thường cần:
+Additional tests often needed:
 
-- Gây lỗi sau giữ ngân sách nhưng trước tạo lệnh để kiểm tra rollback.
-- Gây lỗi sau commit nhưng trước gửi outbox để kiểm tra không mất ý định.
-- Nhận webhook trùng hoặc lệch thứ tự để kiểm tra chuyển trạng thái.
-- Cho hai hồ sơ khác nhau dùng cùng payment, thay vì chỉ retry cùng hồ sơ.
-- Kiểm tra giới hạn số, tiền tệ, số lượng và phần làm tròn.
-- Kiểm tra quyền bị thu hồi hoặc quyết định hết hiệu lực theo chính sách.
+- Inject failure after reserving budget but before creating command to verify rollback.
+- Inject failure after commit but before sending outbox to verify intent is not lost.
+- Deliver duplicate or out-of-order webhooks to verify state transitions.
+- Have two distinct cases reference the same payment, rather than retrying only the same case.
+- Test numeric boundaries, currencies, quantities, and rounding.
+- Test revoked privileges or expired decisions per policy.
 
-Đối với Java, unit test với mock có thể xác minh một số nhánh gọi. Nó không chứng minh cơ sở dữ liệu khóa đúng hoặc unique constraint hoạt động khi tranh chấp. Những thuộc tính đó cần kiểm thử tích hợp với ngữ nghĩa lưu trữ đại diện.
+For Java, unit tests with mocks can verify certain call branches. They do not prove database locking works or unique constraints hold under contention. Those properties require integration tests against representative storage semantics.
 
-Không chỉ xem response. Cần xem số lệnh, khoản giữ, trạng thái, mục sổ, outbox và số tác động tại nhà cung cấp mô phỏng.
+Do not inspect only the response. Inspect commands, holds, statuses, ledger entries, outbox, and effect counts at a simulated provider.
 
-### 13.1. Tiêu chí hoàn tất nên được viết trước
+### 13.1. Completion Criteria Should Be Written Upfront
 
-Một phát biểu như “đã thêm validation” không phải tiêu chí hoàn tất cho threat chi trùng.
+A statement like "added validation" is not a completion criterion for duplicate-spend threats.
 
-Có thể viết:
-
-~~~text
-Với ngân sách còn 500.000 và hai khoản 450.000 cạnh tranh,
-không thể commit hai khoản giữ thành công.
-
-Nếu một bước cục bộ sau giữ thất bại,
-không còn khoản giữ hoặc lệnh dở dang đã commit.
-
-Nếu cùng quyết định được gửi lại bằng khóa request mới,
-không tạo thêm lệnh tài chính.
-
-Nếu tác động ngoài chưa rõ kết quả,
-không giải phóng ngân sách để tạo một lệnh khác trái chính sách.
-~~~
-
-Các tiêu chí này chỉ rõ điều cần chứng minh mà không buộc kiểm thử phải sao chép cấu trúc triển khai.
-
-## 14. Triển khai, quan sát và xem lại lựa chọn
-
-Một kiểm soát đã được chọn chưa làm rủi ro giảm. Cần phân biệt:
+You can write:
 
 ~~~text
-được chọn
-  -> được hiện thực
-  -> được triển khai
-  -> được xác minh trong phạm vi
-  -> được quan sát và duy trì
+With 500,000 remaining budget and two competing 450,000 requests,
+two holds cannot both commit successfully.
+
+If a local step after reservation fails,
+no orphaned hold or partial command remains committed.
+
+If the same decision is resent with a new request key,
+no additional financial command is created.
+
+If external effect outcome is unknown,
+budget is not released to create another command against policy.
 ~~~
 
-### 14.1. Dữ liệu cũ và giai đoạn chuyển tiếp
+These criteria specify what must be proven without forcing tests to mirror implementation structure.
 
-Trước khi thêm unique constraint hoặc chuyển mô hình ngân sách, có thể đã tồn tại:
+## 14. Implementing, Observing, and Revisiting Selections
 
-- Lệnh trùng.
-- Khoản giữ không khớp tổng.
-- Trạng thái chưa rõ từ nhà cung cấp.
-- Dữ liệu không có revision hoặc binding.
-- Đường ghi cũ vẫn hoạt động trong giai đoạn rollout.
+A selected control has not yet reduced risk. Distinguish:
 
-Cần một kế hoạch xử lý và chuyển tiếp giữ được ý nghĩa dữ liệu. Không xóa lịch sử tài chính hoặc bỏ constraint chỉ để migration chạy qua mà chưa giải thích sai lệch.
+~~~text
+selected
+  -> implemented
+  -> deployed
+  -> verified in scope
+  -> observed and maintained
+~~~
 
-Nếu cả đường cũ và mới cùng hoạt động, phải biết invariant được giữ ở đâu trong khoảng chuyển tiếp. Một kiểm soát chỉ có hiệu lực sau khi mọi instance cập nhật chưa đủ bảo vệ giai đoạn triển khai từng phần.
+### 14.1. Legacy Data and Transition Phases
 
-Rollback cũng cần được đánh giá: quay về mã cũ có thể làm mất rào cản ngân sách hoặc không hiểu dữ liệu mới.
+Before adding unique constraints or changing budget models, there may already exist:
 
-### 14.2. Quan sát đúng thuộc tính
+- Duplicate commands.
+- Holds mismatching totals.
+- Unknown statuses from providers.
+- Records lacking revisions or bindings.
+- Legacy write paths still active during rollout.
 
-Các tín hiệu có ích cho ví dụ:
+You need a cleanup and migration plan preserving data meaning. Do not delete financial history or drop constraints just to make a migration pass without explaining discrepancies.
 
-- Số lần giữ ngân sách bị từ chối và nguyên nhân.
-- Xung đột phiên bản, chờ khóa, deadlock và số lần retry.
-- Lệnh chưa rõ kết quả quá lâu.
-- Khoản giữ không khớp lệnh đang chờ.
-- Một quyết định gắn với nhiều lệnh ngoài chính sách.
-- Tác động không nối được tới phê duyệt hợp lệ.
-- Đường quản trị tạo thay đổi không qua primitive được chọn.
+If both old and new paths run together, know where the invariant is upheld during transition. A control active only after every instance updates does not protect partial rollout.
 
-Không ghi credential, token đầy đủ hoặc dữ liệu nhạy cảm không cần thiết vào log. Dùng định danh và tham chiếu có kiểm soát để truy nguyên.
+Rollback must also be evaluated: reverting to old code may remove budget guards or fail to understand new data.
 
-Một lượng lớn từ chối có thể là lạm dụng, retry lỗi hoặc thiết kế gây chặn nhầm. Cần điều tra ngữ cảnh trước khi kết luận.
+### 14.2. Observing the Right Properties
 
-### 14.3. Khi nào phải chọn lại hoặc điều chỉnh?
+Useful signals for the example:
 
-- Tài sản, quyền lợi hoặc actor mới xuất hiện.
-- Hạn mức hoặc giá trị giao dịch tăng.
-- Chuyển từ một instance sang nhiều instance.
-- Tách dữ liệu sang dịch vụ khác.
-- Thêm batch, job hoặc công cụ quản trị.
-- Nhà cung cấp đổi khả năng idempotency hoặc truy vấn theo hợp đồng.
-- Có bằng chứng kiểm soát bị bỏ qua hoặc gây lỗi vận hành.
-- Giả định trong thẻ kiểm soát không còn đúng.
+- Budget reservation rejection counts and reasons.
+- Version conflicts, lock waits, deadlocks, and retry counts.
+- Commands stuck in unknown outcome too long.
+- Holds mismatching pending commands.
+- One decision linked to multiple commands outside policy.
+- Effects untraceable to a valid approval.
+- Admin paths making changes outside chosen primitives.
 
-Không giữ một giải pháp chỉ vì trước đây nó từng phù hợp. Cũng không thay toàn bộ cơ chế khi dữ kiện mới chỉ ảnh hưởng một phần nhỏ; cập nhật đúng phạm vi và kiểm chứng lại các thuộc tính bị tác động.
+Never log credentials, full tokens, or unnecessary sensitive data. Use controlled identifiers and references for traceability.
 
-## 15. Những lựa chọn dễ tạo cảm giác được bảo vệ
+A spike in rejections could indicate abuse, buggy retries, or design causing false positives. Investigate context before concluding.
 
-| Lựa chọn | Vì sao chưa đủ? | Câu hỏi cần bổ sung |
+### 14.3. When Must Controls Be Reselected or Adjusted?
+
+- New assets, benefits, or actors appear.
+- Limits or transaction values increase.
+- Moving from single instance to multiple instances.
+- Splitting data into another service.
+- Adding batches, jobs, or admin tools.
+- Provider changes idempotency or query capabilities under contract.
+- Evidence shows controls are bypassed or causing operational failures.
+- Assumptions on the control card no longer hold.
+
+Do not keep a solution merely because it once fit. Nor replace the whole mechanism when new facts affect only a small piece; update the exact scope and re-verify affected properties.
+
+## 15. Choices That Easily Create a False Sense of Protection
+
+| Choice | Why Is It Insufficient? | Follow-up Questions |
 | --- | --- | --- |
-| Thêm xác thực cho mọi endpoint | Actor hợp lệ vẫn có thể lạm dụng | Quyền theo đối tượng và invariant nào được giữ? |
-| Chỉ kiểm tra dữ liệu không âm | Giá trị dương vẫn có thể sai chính sách | Ai quyết định giá trị có thẩm quyền? |
-| Thêm annotation transaction | Không tự xác định cơ chế tranh chấp | Điều kiện được kiểm tra và cập nhật nguyên tử thế nào? |
-| Dùng idempotency key | Chỉ bao phủ cùng khóa theo hợp đồng | Khóa mới hoặc hồ sơ khác dùng cùng quyền lợi ra sao? |
-| Thêm rate limit | Không chứng minh đúng tiền hoặc trạng thái | Có một ngân sách hoặc ràng buộc cứng không? |
-| Bắt duyệt thủ công mọi trường hợp | Không ngăn worker thực thi trùng | Quyết định được ràng buộc và tiêu thụ thế nào? |
-| Thêm log và cảnh báo | Có thể chỉ phát hiện sau tác động | Điều gì ngăn hoặc giới hạn trước đó? |
-| Khóa trong JVM | Không bao phủ nhiều instance | Nguồn dữ liệu dùng chung được bảo vệ ở đâu? |
-| Tin hệ thống nội bộ | Job và quản trị có thể có đường ghi khác | Mọi đường tạo tác động có cùng hợp đồng không? |
-| Thêm nhiều lớp giống nhau | Có thể cùng hỏng vì một dữ kiện hoặc cờ bỏ qua | Mỗi lớp giảm thêm đường lạm dụng nào? |
+| Add auth to every endpoint | Valid actors can still abuse | Which object authorization and invariants are upheld? |
+| Check only non-negative numbers | Positive values can still break policy | Who determines authoritative values? |
+| Add transaction annotation | Does not define contention handling | How are conditions checked and updated atomically? |
+| Use idempotency keys | Covers only the same key per contract | What if a new key or another case uses the same benefit? |
+| Add rate limits | Does not prove money or state correctness | Is there a hard budget or constraint? |
+| Require manual approval everywhere | Does not stop workers executing duplicates | How are decisions bound and consumed? |
+| Add logs and alerts | May only detect after the effect | What prevents or limits before then? |
+| Lock in JVM | Does not cover multiple instances | Where is shared data protected? |
+| Trust internal systems | Jobs and admin tools may use different write paths | Do all effect-producing paths share the same contract? |
+| Stack identical layers | May fail together on one fact or bypass flag | Which additional abuse path does each layer cut? |
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-### Bài 1: một threat, nhiều phương án
+### Exercise 1: One Threat, Multiple Options
 
-Ngân sách của mỗi payment nằm trên một hàng. Hai request khác hồ sơ có thể cùng giữ vượt phần còn lại. Nhóm đề nghị thêm CAPTCHA hoặc idempotency key.
+Each payment's budget resides on one row. Two requests for different cases can jointly reserve beyond remaining funds. The team suggests adding CAPTCHA or idempotency keys.
 
-**Gợi ý trả lời:** hai biện pháp đó không trực tiếp giữ invariant tổng. Cần primitive nguyên tử tại ngân sách dùng chung. Idempotency vẫn có giá trị cho retry nhưng là một phần bổ sung, không phải kiểm soát ngân sách duy nhất.
+**Suggested answer:** those two measures do not directly uphold the aggregate invariant. An atomic primitive on the shared budget is required. Idempotency remains valuable for retries as a complement, not as the sole budget control.
 
-### Bài 2: khóa hồ sơ đã đủ chưa?
+### Exercise 2: Is Locking the Case Enough?
 
-Dịch vụ khóa từng hồ sơ hoàn trước khi xử lý. Hai hồ sơ khác nhau cùng tham chiếu một payment.
+The service locks each return case before processing. Two different cases reference the same payment.
 
-**Gợi ý trả lời:** khóa hai hồ sơ khác nhau không tạo tranh chấp trên ngân sách chung. Cần giữ hoặc khóa đúng payment budget, đồng thời giữ các giới hạn theo dòng và quyết định nếu có.
+**Suggested answer:** locking two different cases creates no mutual contention on the shared budget. You must reserve or lock the exact payment budget, while maintaining line-item and decision limits if applicable.
 
-### Bài 3: phê duyệt thủ công có ngăn hoàn hai lần không?
+### Exercise 3: Does Manual Approval Prevent Double Refunds?
 
-Một quản lý duyệt đúng hồ sơ. Do mất phản hồi, hai worker cùng gửi lệnh tới nhà cung cấp bằng hai mã mới.
+A manager properly approves a case. Due to a lost response, two workers both send commands to the provider using two new IDs.
 
-**Gợi ý trả lời:** phê duyệt giải quyết điều kiện cho phép, không tự giải quyết tính duy nhất thực thi. Cần một lệnh nghiệp vụ ổn định, unique theo quyết định, điều kiện trạng thái và khả năng chống trùng hoặc đối soát theo hợp đồng bên ngoài.
+**Suggested answer:** approval addresses eligibility permission, not execution uniqueness. You need a stable business command, per-decision uniqueness, state preconditions, and deduplication or reconciliation under the external contract.
 
-### Bài 4: giải pháp cũ sau khi tách dịch vụ
+### Exercise 4: Old Solution After Service Split
 
-Trước đây ngân sách và lệnh cùng một cơ sở dữ liệu. Sau khi tách dịch vụ, nhóm giữ nguyên mô tả “mọi thứ được bảo vệ bởi transaction”.
+Previously budget and commands shared one database. After splitting services, the team kept the description "everything is protected by transactions."
 
-**Gợi ý trả lời:** giả định ranh giới transaction đã đổi. Cần chọn lại cơ chế giữ, xác nhận, message, xử lý lỗi từng phần và đối soát. Transaction cục bộ vẫn có giá trị trong từng phạm vi nhưng không tự bảo vệ toàn chuỗi.
+**Suggested answer:** the transaction boundary assumption changed. You must reselect mechanisms for reservation, confirmation, messaging, partial-failure handling, and reconciliation. Local transactions still carry value inside each boundary but do not protect the full chain automatically.
 
-## 17. Các điểm cần ghi nhớ
+## 17. Key Takeaways
 
-Lựa chọn kiểm soát bắt đầu từ một kết quả bị cấm và invariant cần giữ, rồi xác định actor, dữ kiện có thẩm quyền và nơi thực thi. Tên công nghệ hoặc số lớp kiểm tra không tự chứng minh hiệu quả.
+Control selection starts from a prohibited outcome and an invariant to uphold, then identifies actors, authoritative facts, and enforcement points. Technology names or check counts do not prove effectiveness.
 
-Một tập kiểm soát đủ cần bao phủ quyền, nội dung quyết định, trạng thái, cạnh tranh, tác động trùng và lỗi ngoài transaction trong phạm vi threat model. Mỗi phần phải có hợp đồng khi lỗi và bằng chứng kiểm thử tương ứng.
+A sufficient control set must cover authorization, decision content, state, contention, duplicate effects, and out-of-transaction failures within threat model scope. Each piece must have a failure contract and corresponding test evidence.
 
-Câu hỏi cốt lõi là: **Kiểm soát này giữ thuộc tính nào, tại đâu, dưới những giả định gì, và bằng chứng nào cho thấy đường lạm dụng thật sự đã bị chặn hoặc giảm tác động?**
+The core question is: **Which property does this control uphold, where, under what assumptions, and what evidence proves the abuse path was genuinely blocked or its impact reduced?**

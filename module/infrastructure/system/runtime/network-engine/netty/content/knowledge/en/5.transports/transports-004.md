@@ -1,81 +1,81 @@
-# Kiểm tra native transport thực sự khả dụng
+# Verifying Native Transport Is Actually Available
 
-> **Chương: Transport**  
-> **Ngữ cảnh:** Module `RUNTIME_NETWORK_ENGINE_NETTY` hướng đến xây client/server mạng bất đồng bộ với Netty. Khi chọn transport cho `EventLoopGroup` và `Channel`, cần kiểm tra khả năng dùng epoll/kqueue ngay trong môi trường chạy, đồng thời giữ khả năng dùng Java NIO. Các kiến thức về pipeline, codec, `ByteBuf`, backpressure, TLS và tránh chặn event loop vẫn áp dụng cho mọi transport.
+> **Chapter: Transport**  
+> **Context:** The `RUNTIME_NETWORK_ENGINE_NETTY` module focuses on building asynchronous network clients/servers with Netty. When choosing a transport for `EventLoopGroup` and `Channel`, you must verify epoll/kqueue usability in the actual runtime environment while retaining Java NIO capability. Knowledge of pipelines, codecs, `ByteBuf`, backpressure, TLS, and avoiding blocking the event loop applies to every transport.
 
-## 1. “Hỗ trợ native transport” và “đang dùng native transport” là hai điều khác nhau
+## 1. "Native Transport Supported" and "Using Native Transport" Are Two Different Things
 
-Netty có nhiều transport thực hiện cùng các giao diện mức cao như `EventLoopGroup` và `Channel`. Những lựa chọn thường gặp cho ứng dụng TCP/UDP là:
+Netty has multiple transports implementing the same high-level interfaces such as `EventLoopGroup` and `Channel`. Common choices for TCP/UDP applications are:
 
-| Transport | Nơi thường dùng | EventLoopGroup | TCP server Channel |
+| Transport | Typical platform | EventLoopGroup | TCP server Channel |
 |---|---|---|---|
-| Java NIO | Java trên nhiều hệ điều hành | `NioEventLoopGroup` | `NioServerSocketChannel` |
-| Native epoll | Linux được hỗ trợ | `EpollEventLoopGroup` | `EpollServerSocketChannel` |
-| Native kqueue | macOS và một số hệ BSD được hỗ trợ | `KQueueEventLoopGroup` | `KQueueServerSocketChannel` |
+| Java NIO | Java across many OSes | `NioEventLoopGroup` | `NioServerSocketChannel` |
+| Native epoll | Supported Linux | `EpollEventLoopGroup` | `EpollServerSocketChannel` |
+| Native kqueue | Supported macOS and some BSDs | `KQueueEventLoopGroup` | `KQueueServerSocketChannel` |
 
-Đối với TCP client, các Channel tương ứng là `NioSocketChannel`, `EpollSocketChannel` và `KQueueSocketChannel`. Đối với UDP là `NioDatagramChannel`, `EpollDatagramChannel` và `KQueueDatagramChannel` nếu transport/phiên bản cụ thể cung cấp và hỗ trợ loại Channel ấy.
+For TCP clients, the corresponding Channels are `NioSocketChannel`, `EpollSocketChannel`, and `KQueueSocketChannel`. For UDP they are `NioDatagramChannel`, `EpollDatagramChannel`, and `KQueueDatagramChannel` if the specific transport/version provides and supports those Channel types.
 
-Native epoll/kqueue cho phép Netty dùng cơ chế I/O của hệ điều hành thông qua thư viện native. Nhưng **chỉ chạy Linux/macOS, hoặc chỉ thấy dependency trong file build, chưa chứng minh native transport khả dụng**.
+Native epoll/kqueue lets Netty use OS I/O mechanisms through a native library. However, **merely running on Linux/macOS or seeing the dependency in a build file does not prove the native transport is available**.
 
-Cần phân biệt bốn mức:
+Four levels must be distinguished:
 
-1. **Có class trên classpath:** ứng dụng tải được `io.netty.channel.epoll.Epoll` hoặc `io.netty.channel.kqueue.KQueue` và các class transport liên quan.
-2. **Native library có thể tải và khởi tạo:** `Epoll.isAvailable()` hoặc `KQueue.isAvailable()` trả về `true` ngay trong JVM/container đang chạy.
-3. **Ứng dụng thực sự chọn và khởi tạo transport đó:** bootstrap dùng đúng cặp `EventLoopGroup` và `Channel`; listener/client đăng ký và bind/connect thành công.
-4. **Transport đáp ứng yêu cầu vận hành:** kiểm thử lưu lượng, TLS, reconnect, ByteBuf, backpressure và các giới hạn tài nguyên trên đúng môi trường triển khai.
+1. **Classes on classpath:** the app can load `io.netty.channel.epoll.Epoll` or `io.netty.channel.kqueue.KQueue` and related transport classes.
+2. **Native library can load and initialize:** `Epoll.isAvailable()` or `KQueue.isAvailable()` returns `true` inside the running JVM/container.
+3. **The app actually selects and initializes that transport:** bootstrap uses the matching `EventLoopGroup` and `Channel` pair; listener/client registers and binds/connects successfully.
+4. **The transport meets operational requirements:** testing traffic, TLS, reconnects, ByteBuf, backpressure, and resource limits on the actual deployment environment.
 
-Một hệ thống ở mức (2) chưa chắc đạt (3): epoll có thể khả dụng nhưng mã khởi động vẫn tạo `NioEventLoopGroup` và `NioServerSocketChannel`. Mức (3) cũng chưa nói transport nào nhanh hơn: điều đó phải xác minh bằng số liệu trên workload cụ thể.
+A system at level (2) has not necessarily reached level (3): epoll may be available while startup code still instantiates `NioEventLoopGroup` and `NioServerSocketChannel`. Level (3) also does not say which transport is faster: that must be verified with metrics on the specific workload.
 
-## 2. Những điều kiện quyết định khả năng dùng native transport
+## 2. Conditions Determining Native Transport Usability
 
-Netty dùng thư viện native được đóng gói theo nền tảng. Những điều kiện sau **đều** có thể ảnh hưởng:
+Netty uses platform-packaged native libraries. **All** of the following conditions can affect usability:
 
-| Điều kiện | Ví dụ | Hậu quả nếu không đúng |
+| Condition | Example | Consequence if wrong |
 |---|---|---|
-| Hệ điều hành và kernel | epoll trên Linux; kqueue trên macOS/FreeBSD được hỗ trợ | Không có API native phù hợp |
-| Kiến trúc CPU | `x86_64`, `aarch_64` tùy bản phát hành | Không nạp được thư viện đúng kiến trúc |
-| Artifact và classifier | `linux-x86_64` khác `linux-aarch_64` | Thiếu hoặc nạp sai thư viện JNI |
-| Phiên bản Netty | Các module `netty-common`, `netty-buffer`, transport, native | Xung đột class/native ABI hoặc API |
-| Phân phối JVM và môi trường thực tế | JDK, image Docker, libc, quyền hệ thống | Native load/initialization thất bại |
-| Cách đóng gói | Thin JAR, fat JAR, shaded JAR, container image | File native resource có thể bị bỏ sót |
-| Vòng đời ứng dụng | Dùng đúng group/channel và cleanup | Có native nhưng code vẫn dùng NIO hoặc khởi động lỗi |
+| OS and kernel | epoll on Linux; kqueue on supported macOS/FreeBSD | No matching native API |
+| CPU architecture | `x86_64`, `aarch_64` depending on release | Cannot load library for the wrong architecture |
+| Artifact and classifier | `linux-x86_64` vs. `linux-aarch_64` | Missing or loading the wrong JNI library |
+| Netty version | `netty-common`, `netty-buffer`, transport, native modules | Class/native ABI or API conflicts |
+| JVM distribution and runtime env | JDK, Docker image, libc, system permissions | Native load/initialization fails |
+| Packaging method | Thin JAR, fat JAR, shaded JAR, container image | Native resource files may be omitted |
+| Application lifecycle | Using matching group/channel and cleanup | Native present but code still uses NIO or fails startup |
 
-**Kiểm tra tại nơi sẽ chạy ứng dụng.** Kết quả trên laptop không thay thế cho kết quả trong Docker image, Kubernetes pod, server ARM64 hoặc một môi trường CI khác. Container chia sẻ kernel với host nhưng có filesystem, thư viện hệ thống, kiến trúc image và quyền chạy riêng.
+**Verify where the application will actually run.** Results on a laptop do not substitute for results inside a Docker image, Kubernetes pod, ARM64 server, or another CI environment. Containers share the kernel with the host but have their own filesystem, system libraries, image architecture, and execution permissions.
 
-Một số cặp artifact/classifier hay gặp trong hệ sinh thái Netty 4.1.x:
+Some common artifact/classifier pairs in the Netty 4.1.x ecosystem:
 
-| Hệ nền minh họa | Transport | Classifier thường gặp |
+| Illustrative platform | Transport | Common classifier |
 |---|---|---|
 | Linux x86-64 | epoll | `linux-x86_64` |
 | Linux ARM64 | epoll | `linux-aarch_64` |
 | macOS Intel | kqueue | `osx-x86_64` |
 | macOS Apple Silicon | kqueue | `osx-aarch_64` |
-| Windows | Java NIO | Không có epoll/kqueue tương ứng |
+| Windows | Java NIO | No equivalent epoll/kqueue |
 
-Tên classifier, cách chia module và phạm vi hệ điều hành hỗ trợ cần đối chiếu **đúng phiên bản Netty đang dùng**. Bảng minh họa không thay thế kiểm tra artifact có thật và kiểm tra `isAvailable()` khi khởi động.
+Classifier names, module splits, and supported OS scope must be checked against **the exact Netty version in use**. This illustrative table does not replace verifying real artifacts and calling `isAvailable()` at startup.
 
-Không gộp io_uring vào giả định “Netty native luôn có”: io_uring tùy dòng phiên bản, module và mức hỗ trợ riêng. Bài này tập trung vào hai lựa chọn epoll và kqueue đã quen thuộc với Netty 4.1.x.
+Do not lump `io_uring` into an assumption that "Netty native is always there": `io_uring` depends on the specific version line, module, and support level. This lesson focuses on the two familiar choices for Netty 4.1.x: epoll and kqueue.
 
-## 3. API chính thức để kiểm tra epoll và kqueue
+## 3. Official APIs to Check epoll and kqueue
 
-Các điểm kiểm tra có ý nghĩa trực tiếp là:
+The directly meaningful check points are:
 
-- `Epoll.isAvailable()`: Netty báo epoll có thể sử dụng trong JVM hiện tại.
-- `Epoll.unavailabilityCause()`: nguyên nhân khi epoll không sẵn sàng, hữu ích để chẩn đoán.
-- `KQueue.isAvailable()` và `KQueue.unavailabilityCause()`: tương tự cho kqueue.
+- `Epoll.isAvailable()`: Netty reports whether epoll can be used in the current JVM.
+- `Epoll.unavailabilityCause()`: cause when epoll is not ready, useful for diagnostics.
+- `KQueue.isAvailable()` and `KQueue.unavailabilityCause()`: equivalent for kqueue.
 
-Đừng chỉ viết:
+Do not simply write:
 
 ~~~java
 boolean nativeEnabled =
     System.getProperty("os.name").toLowerCase().contains("linux");
 ~~~
 
-Cách này chỉ suy đoán hệ điều hành, bỏ qua kiến trúc CPU, dependency, thư viện JNI và giới hạn của môi trường chạy.
+This approach only guesses the operating system, ignoring CPU architecture, dependencies, JNI libraries, and runtime restrictions.
 
-### 3.1. Chương trình kiểm tra đơn giản
+### 3.1. A simple probe program
 
-Ví dụ dùng API Netty 4.1.x, khi project đã có các class `Epoll` và `KQueue` trong classpath:
+Example using Netty 4.1.x APIs when the project has `Epoll` and `KQueue` classes on the classpath:
 
 ~~~java
 import io.netty.channel.epoll.Epoll;
@@ -113,45 +113,45 @@ public final class NativeTransportProbe {
 }
 ~~~
 
-Ví dụ kết quả **giả định** trên một máy Linux có native epoll load thành công:
+**Hypothetical** output on a Linux machine where native epoll loads successfully:
 
 ~~~text
 OS=Linux; arch=amd64; Java=17.x
 epoll available=true
 kqueue available=false
-kqueue reason=<lý do không được hỗ trợ hoặc nạp thư viện thất bại>
+kqueue reason=<unsupported or library load failure reason>
 ~~~
 
-Kết quả giả định khi thiếu native library có thể có dạng:
+Hypothetical output when the native library is missing might look like:
 
 ~~~text
 epoll available=false
 epoll reason=java.lang.UnsatisfiedLinkError: ...
 ~~~
 
-Không suy diễn nguyên nhân chỉ từ kiểu ngoại lệ; **xem thông điệp và chuỗi cause thực tế**. Cũng không nên coi một kết quả `false` trên Windows/macOS đối với epoll là lỗi triển khai: đó thường là kết quả bình thường nếu ứng dụng có fallback NIO.
+Do not infer the cause solely from the exception type; **inspect the message and actual cause chain**. Nor should a `false` result for epoll on Windows/macOS be treated as a deployment error: that is normal when the app has NIO fallback.
 
-**Điều kiện để đoạn code compile/run:** những class `Epoll` và `KQueue` phải có trên classpath. Nếu chỉ đưa JAR NIO vào project và không có class native transport, việc tham chiếu trực tiếp có thể dẫn đến lỗi biên dịch hoặc `NoClassDefFoundError`. Trong cấu hình native là tùy chọn hoàn toàn, cần bảo đảm class transport được đóng gói để probe, hoặc cách ly việc probe/khởi tạo trong module tích hợp tùy chọn rồi chọn NIO khi module ấy không có.
+**Requirement to compile/run this code:** `Epoll` and `KQueue` classes must be on the classpath. If you only include the NIO JAR without native transport classes, direct references can cause compile errors or `NoClassDefFoundError`. In setups where native is completely optional, ensure transport classes are packaged for probing, or isolate probing/initialization into an optional integration module and choose NIO when that module is absent.
 
-### 3.2. Khi `isAvailable() == false`, làm gì tiếp?
+### 3.2. When `isAvailable() == false`, what next?
 
-Không ném lỗi rồi dừng mọi JVM chỉ vì một native transport không hỗ trợ nền tảng hiện tại. Hãy xác định **chính sách triển khai**:
+Do not throw an exception and halt every JVM just because one native transport is unsupported on the current platform. Define a **deployment policy**:
 
-- **Chế độ tự động (`auto`):** ghi nhận nguyên nhân, chọn native nếu có và hợp lệ; nếu không thì chọn NIO.
-- **Chế độ bắt buộc (`epoll` hoặc `kqueue`):** nếu chưa khả dụng, dừng startup với lỗi có ngữ cảnh. Tránh âm thầm chạy NIO khi SLA hoặc hành vi đặc thù phụ thuộc native.
-- **Chế độ NIO (`nio`):** chọn NIO chủ động để kiểm thử/fallback hoặc đảm bảo khả năng chạy trên nhiều hệ điều hành.
+- **Automatic mode (`auto`):** log the reason, pick native if available and valid; otherwise pick NIO.
+- **Required mode (`epoll` or `kqueue`):** if unavailable, abort startup with a contextual error. Avoid silently running NIO when SLAs or specific behaviors depend on native.
+- **NIO mode (`nio`):** actively select NIO for testing/fallback or to ensure multi-OS portability.
 
-Điều quan trọng là log **transport được chọn**, chứ không chỉ log kết quả probe.
+Crucially, log **the selected transport**, not just the probe result.
 
-## 4. Kiểm tra dependency và native classifier
+## 4. Checking Dependencies and Native Classifiers
 
-Ứng dụng có thể dùng `NioEventLoopGroup` chỉ với các module Netty phổ thông; epoll/kqueue cần các module transport tương ứng và thư viện native đúng nền tảng.
+Applications can use `NioEventLoopGroup` with just standard Netty modules; epoll/kqueue require the corresponding transport modules and platform-specific native libraries.
 
-### 4.1. Phân biệt class Java và file thư viện native
+### 4.1. Distinguishing Java classes from native library files
 
-Một artifact chứa Java class giúp project **biên dịch** lời gọi `Epoll.isAvailable()`, nhưng chưa chắc chứa file JNI để hệ điều hành tải. Ngược lại, một native classifier JAR cần tương thích với các Java class/Netty modules đang dùng.
+An artifact containing Java classes helps the project **compile** calls to `Epoll.isAvailable()`, but may not contain the JNI file for the OS to load. Conversely, a native classifier JAR must be compatible with the Java classes/Netty modules in use.
 
-Ví dụ về các artifact cần nhận diện (tùy phiên bản):
+Examples of artifacts to recognize (version-dependent):
 
 ~~~text
 io.netty:netty-transport-native-epoll
@@ -162,9 +162,9 @@ io.netty:netty-transport
 io.netty:netty-common
 ~~~
 
-Với một số phiên bản Netty 4.1, Java class được chia thành các artifact `netty-transport-classes-*`, còn thư viện JNI đi cùng artifact native có classifier. Vì vậy, hãy xem **dependency tree thực tế**, không phỏng đoán từ một tên artifact. Dùng cùng Netty BOM/phiên bản thống nhất cho các module để tránh xung đột.
+In some Netty 4.1 versions, Java classes are split into `netty-transport-classes-*` artifacts, while JNI libraries ship in native artifacts with classifiers. Therefore, inspect the **actual dependency tree** rather than guessing from one artifact name. Use a unified Netty BOM/version across modules to avoid conflicts.
 
-Ví dụ một khai báo Maven với native library cho Linux x86-64, minh họa cấu trúc (thay `YOUR_NETTY_VERSION` bằng phiên bản đang dùng):
+Example Maven declaration with the native library for Linux x86-64, illustrating the structure (replace `YOUR_NETTY_VERSION` with the version in use):
 
 ~~~xml
 <dependency>
@@ -175,61 +175,61 @@ Ví dụ một khai báo Maven với native library cho Linux x86-64, minh họa
 </dependency>
 ~~~
 
-Tương tự, với kqueue trên macOS ARM64, dùng artifact `netty-transport-native-kqueue` và classifier `osx-aarch_64` **nếu** phiên bản đã chọn phát hành artifact đó. Các artifact class và dependency chung vẫn cần được giải quyết đúng bởi hệ thống build.
+Similarly, for kqueue on macOS ARM64, use artifact `netty-transport-native-kqueue` and classifier `osx-aarch_64` **if** the chosen release publishes that artifact. Class artifacts and common dependencies still need to be resolved properly by the build system.
 
-Đừng cứng mã một classifier cho mọi máy. Một ứng dụng chạy cả Linux x86-64 và ARM64 cần chiến lược đóng gói/triển khai tương ứng: build image theo kiến trúc, khai báo các classifier được hỗ trợ hoặc dùng profile/runtime packaging phù hợp.
+Do not hardcode one classifier for every machine. An application running on both Linux x86-64 and ARM64 needs an appropriate packaging/deployment strategy: build images per architecture, declare supported classifiers, or use suitable profiles/runtime packaging.
 
-### 4.2. Cách xác minh trên dự án có build system
+### 4.2. How to verify in a project with a build system
 
-Trên Maven, có thể kiểm tra dependency sau khi ứng dụng đã được cấu hình:
+With Maven, you can inspect dependencies after configuring the app:
 
 ~~~bash
 mvn dependency:tree -Dincludes=io.netty
 ~~~
 
-Trên Gradle, có thể xem runtime classpath:
+With Gradle, you can inspect the runtime classpath:
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath
 ~~~
 
-Các lệnh chỉ mang tính hướng dẫn khi tự thực hành trong dự án, **không phải bằng chứng** đã chạy thành công trong bài học này. Điều cần kiểm tra là artifact native/classifier thật sự nằm trong **runtime classpath**, không chỉ test classpath hoặc compile classpath.
+These commands are guidelines for hands-on use in a project, **not proof** of having run successfully in this lesson. What needs checking is that the native/classifier artifact actually sits on the **runtime classpath**, not merely test or compile classpath.
 
-Với JAR có sẵn, có thể liệt kê nội dung để xem resource JNI:
+Given a JAR file, you can list its contents to check for JNI resources:
 
 ~~~bash
 jar tf path/to/netty-transport-native-epoll-PLATFORM.jar
 ~~~
 
-Tên resource và cấu trúc JAR thay đổi theo bản phát hành. Không nên dựa vào một đường dẫn duy nhất được đoán trước; nếu nghi thiếu native library, đối chiếu nội dung classifier JAR với log `unavailabilityCause()`.
+Resource names and JAR structures vary by release. Do not rely on a single guessed path; if a missing native library is suspected, cross-reference the classifier JAR contents with the `unavailabilityCause()` log.
 
-### 4.3. Fat JAR, shaded JAR và container image
+### 4.3. Fat JARs, shaded JARs, and container images
 
-Khi đóng gói tất cả dependency vào một JAR lớn, build plugin có thể xử lý sai hoặc bỏ qua tài nguyên native. Một ứng dụng chạy tốt qua IDE nhưng thất bại từ artifact deploy thường cần kiểm tra:
+When packaging all dependencies into one large JAR, build plugins can mishandle or drop native resources. An application that runs fine in an IDE but fails from the deployed artifact needs checks on:
 
-1. Thư viện native có còn trong artifact sau đóng gói không?
-2. Có nhiều phiên bản Netty cạnh tranh trên runtime classpath không?
-3. Plugin shade/relocation có đổi package hoặc phá cơ chế tìm JNI resource không?
-4. Image thực tế có đúng kiến trúc CPU/libc mà native artifact yêu cầu không?
-5. Log tại startup có cho biết lý do native load thất bại không?
+1. Are native libraries still present in the artifact after packaging?
+2. Are multiple Netty versions competing on the runtime classpath?
+3. Did a shade/relocation plugin rename packages or break JNI resource lookup?
+4. Does the actual image have the CPU architecture/libc required by the native artifact?
+5. Do startup logs reveal why native loading failed?
 
-Nên xác minh bằng cách **khởi động chính image/release artifact** đã định triển khai, thay vì chỉ dựa vào bài test trong IDE.
+Verify by **starting the actual release image/artifact** intended for deployment, instead of relying solely on IDE tests.
 
-## 5. Chọn transport và fallback NIO có thể quan sát được
+## 5. Selecting Transport and Observable NIO Fallback
 
-Một lựa chọn đúng phải ghép **đúng EventLoopGroup với đúng Channel class**. Không được cấu hình `EpollEventLoopGroup` với `NioServerSocketChannel` hoặc ngược lại tùy tiện; quá trình đăng ký channel có thể bị từ chối do không tương thích transport.
+A valid selection must pair the **right EventLoopGroup with the right Channel class**. Never configure `EpollEventLoopGroup` with `NioServerSocketChannel` or vice versa arbitrarily; channel registration can be rejected due to transport incompatibility.
 
-| Lựa chọn | Group | Server Channel | Child TCP Channel |
+| Choice | Group | Server Channel | Child TCP Channel |
 |---|---|---|---|
 | NIO | `NioEventLoopGroup` | `NioServerSocketChannel` | `NioSocketChannel` |
 | epoll | `EpollEventLoopGroup` | `EpollServerSocketChannel` | `EpollSocketChannel` |
 | kqueue | `KQueueEventLoopGroup` | `KQueueServerSocketChannel` | `KQueueSocketChannel` |
 
-### 5.1. Ví dụ TCP server chọn auto/epoll/kqueue/nio
+### 5.1. TCP server example selecting auto/epoll/kqueue/nio
 
-Ví dụ tự chứa dưới đây dùng Java 11+ và các API Netty 4.1.x. Project cần có Java class của cả ba transport và thư viện native/classifier cho các nền tảng mà bạn muốn bật. Nếu một class native hoàn toàn vắng mặt, phải tách cách nạp class trước khi dùng chương trình này làm fallback đa nền tảng.
+The self-contained example below uses Java 11+ and Netty 4.1.x APIs. The project needs Java classes for all three transports and native libraries/classifiers for the platforms you want to enable. If a native class is completely absent, loading must be decoupled before using this program for cross-platform fallback.
 
-Lưu thành `TransportAwareEchoServer.java`:
+Save as `TransportAwareEchoServer.java`:
 
 ~~~java
 import io.netty.bootstrap.ServerBootstrap;
@@ -404,7 +404,7 @@ public final class TransportAwareEchoServer {
             Channel listener = bootstrap.bind("127.0.0.1", PORT)
                 .sync().channel();
 
-            // In một lần ở luồng main cho mục đích kiểm chứng.
+            // Print once on the main thread for verification purposes.
             System.out.println(
                 "selectedTransport=" + choice.name
                 + ", listenerChannel=" + listener.getClass().getName()
@@ -414,7 +414,7 @@ public final class TransportAwareEchoServer {
 
             listener.closeFuture().sync();
         } finally {
-            // Dọn cả group đã tạo nếu bước sau bị lỗi.
+            // Clean up any created groups if a later step fails.
             if (boss != null) {
                 boss.shutdownGracefully().syncUninterruptibly();
             }
@@ -426,34 +426,34 @@ public final class TransportAwareEchoServer {
 }
 ~~~
 
-#### Cách đọc ví dụ
+#### How to read the example
 
-- `app.transport=auto`: ưu tiên epoll nếu khả dụng, tiếp đến kqueue, cuối cùng NIO. Đây là **chính sách lựa chọn của ví dụ**, không phải thuật toán Netty tự áp dụng cho mọi ứng dụng.
-- `app.transport=epoll` hoặc `kqueue`: yêu cầu bắt buộc; không sẵn sàng thì startup báo lỗi kèm `unavailabilityCause()`.
-- `app.transport=nio`: luôn chọn các class NIO, hữu ích để đối chiếu hoặc làm cấu hình cứu hộ.
-- `Choice` gắn chặt **cùng loại transport** cho boss/worker groups và server channel class, tránh vô tình trộn các cặp không tương thích.
-- Sau `bind(...).sync()`, log `selectedTransport` và **class thực tế của listener**. Điều này cung cấp thêm bằng chứng ứng dụng đang dùng đúng Channel.
-- `sync()` ở luồng `main` là để đợi startup/shutdown; không đặt lời gọi chặn vào `channelRead0` chạy trên event loop.
-- Pipeline dùng `LineBasedFrameDecoder`, `StringDecoder` và `StringEncoder`, nên phản hồi theo dòng khi client gửi newline. Transport không thay thế framing, codec hoặc quản lý thông điệp.
-- Đây là server phục vụ minh họa; production cần quản lý child connections, quota, authentication/TLS khi cần, idle timeout, metrics, chống quá tải và chính sách shutdown.
+- `app.transport=auto`: prefers epoll if available, then kqueue, then NIO. This is **the example's selection policy**, not an algorithm Netty automatically applies to every app.
+- `app.transport=epoll` or `kqueue`: mandatory requirement; if not ready, startup throws an error with `unavailabilityCause()`.
+- `app.transport=nio`: always picks NIO classes, useful for baseline comparison or as a rescue config.
+- `Choice` tightly binds **the same transport type** to boss/worker groups and server channel class, preventing accidental mixing of incompatible pairs.
+- After `bind(...).sync()`, it logs `selectedTransport` and **the actual listener class**. This provides additional evidence that the app is using the right Channel.
+- `sync()` on the `main` thread waits for startup/shutdown; do not put blocking calls inside `channelRead0` running on the event loop.
+- The pipeline uses `LineBasedFrameDecoder`, `StringDecoder`, and `StringEncoder`, so responses are line-delimited when the client sends a newline. Transport does not replace framing, codecs, or message management.
+- This is a server for demonstration; production requires managing child connections, quotas, authentication/TLS as needed, idle timeouts, metrics, overload protection, and shutdown policies.
 
-Ví dụ không “fallback sau mọi lỗi bind”. Nếu port 9000 đã bị chiếm, credentials TLS sai, cấu hình socket lỗi hoặc gặp bug khi khởi động, việc âm thầm retry bằng NIO có thể che giấu vấn đề. Nên **fail fast và giữ nguyên chẩn đoán** cho những lỗi không phải "native transport không khả dụng".
+The example does not "fall back after every bind error." If port 9000 is already taken, TLS credentials are wrong, socket config is invalid, or a startup bug occurs, silently retrying with NIO would hide the problem. You should **fail fast and preserve diagnostics** for errors other than "native transport unavailable."
 
-#### Vì sao phải có cả probe và kiểm tra listener class?
+#### Why include both the probe and a listener class check?
 
-Một ứng dụng có thể in `epollAvailable=true` nhưng vẫn chọn cấu hình NIO vì biến môi trường hoặc nhánh khởi tạo. Log `selectedTransport=...` cùng `listenerChannel=...` giúp nhận biết cấu hình **được dùng thực tế**. Muốn xác nhận sâu hơn, có thể quan sát class của accepted child channel một lần trên môi trường thử nghiệm và kiểm tra server/client có truyền dữ liệu thành công.
+An application might print `epollAvailable=true` yet still pick an NIO config due to an environment variable or initialization branch. Logging `selectedTransport=...` along with `listenerChannel=...` helps verify the configuration **actually used**. For deeper verification, you can observe the accepted child channel class once in a test environment and check that server/client exchange data successfully.
 
-## 6. Smoke test xác minh transport hoạt động thật
+## 6. Smoke Test to Verify the Transport Really Works
 
-Probe chỉ là bước đầu. Sau khi native được báo available, cần chạy một **smoke test trên đúng image và môi trường triển khai**:
+Probing is only the first step. After native is reported available, run a **smoke test on the exact deployment image and environment**:
 
-1. Khởi động ứng dụng với `-Dapp.transport=epoll` (Linux), hoặc `kqueue` trên hệ được hỗ trợ. Chế độ bắt buộc khiến chương trình báo lỗi rõ nếu native không dùng được.
-2. Ghi log hệ điều hành, kiến trúc CPU, phiên bản Java/Netty, transport được chọn, class listener và event loop.
-3. Bind listener lên một cổng thử nghiệm; mở kết nối TCP từ client và gửi ít nhất một frame hợp lệ.
-4. Đọc phản hồi, gửi frame dài quá ngưỡng, đóng kết nối bất ngờ và thử connect/disconnect nhiều lần.
-5. Chạy lại bằng `-Dapp.transport=nio` trên cùng workload để đảm bảo fallback vẫn hoạt động.
+1. Start the app with `-Dapp.transport=epoll` (Linux), or `kqueue` on supported OSes. Mandatory mode ensures the program fails clearly if native cannot be used.
+2. Log OS, CPU architecture, Java/Netty versions, selected transport, listener class, and event loop class.
+3. Bind the listener to a test port; open a TCP connection from a client and send at least one valid frame.
+4. Read the response, send an oversized frame, close the connection abruptly, and test connect/disconnect multiple times.
+5. Re-run with `-Dapp.transport=nio` on the same workload to ensure fallback still works.
 
-Một client Java tối giản (dùng blocking socket trong **chương trình kiểm thử**, không ảnh hưởng non-blocking server):
+A minimal Java client (using blocking sockets inside a **test program**, without affecting the non-blocking server):
 
 ~~~java
 import java.net.Socket;
@@ -467,7 +467,7 @@ public final class EchoSmokeClient {
             socket.getOutputStream().write(request);
             socket.getOutputStream().flush();
 
-            // Server phản hồi lại đúng "ping\n" = 5 byte.
+            // Server echoes back exact "ping\n" = 5 bytes.
             byte[] reply = socket.getInputStream().readNBytes(5);
             String text = new String(reply, StandardCharsets.UTF_8);
             if (!"ping\n".equals(text)) {
@@ -479,85 +479,85 @@ public final class EchoSmokeClient {
 }
 ~~~
 
-Kết quả `Smoke test OK: ping` chứng minh **đường kết nối và pipeline của bản demo** hoạt động. Chỉ khi kết hợp cùng startup log về group/channel và chế độ yêu cầu native, mới có bằng chứng rõ ứng dụng thực sự sử dụng native transport trong lần chạy đó.
+`Smoke test OK: ping` proves that **the demo's connection path and pipeline** work. Only when combined with startup logs of the group/channel and mandatory native mode do you have clear proof that the application actually used the native transport in that run.
 
-Chạy `-Dapp.transport=nio` giúp kiểm tra cùng giao thức theo đường fallback. Không được coi test echo nhỏ là bằng chứng native nhanh hơn hoặc production-ready.
+Running `-Dapp.transport=nio` verifies the same protocol along the fallback path. Do not treat a tiny echo test as proof that native is faster or production-ready.
 
-### 6.1. Kiểm tra UDP nếu ứng dụng dùng UDP
+### 6.1. Checking UDP if the application uses UDP
 
-Với UDP, cần chọn đồng bộ transport group và `DatagramChannel`: ví dụ `EpollEventLoopGroup` đi cùng `EpollDatagramChannel` nếu hỗ trợ; tương tự kqueue và NIO. Smoke test phải gửi/nhận **datagram** thật, không chỉ bind TCP listener.
+For UDP, match the transport group and `DatagramChannel` consistently: e.g., `EpollEventLoopGroup` with `EpollDatagramChannel` when supported; similarly for kqueue and NIO. Smoke tests must send/receive real **datagrams**, not just bind a TCP listener.
 
-UDP không bảo đảm độ tin cậy hay thứ tự, và datagram có thể bị mất. Kiểm tra native availability không thay thế kiểm tra giới hạn MTU, kích thước datagram, codec, thông lượng, drop rate và chính sách xử lý message.
+UDP does not guarantee reliability or ordering, and datagrams can be lost. Checking native availability does not replace testing MTU limits, datagram sizes, codecs, throughput, drop rates, and message-handling policies.
 
-### 6.2. TLS và ByteBuf không thay đổi bản chất khi đổi transport
+### 6.2. TLS and ByteBuf do not change their nature when switching transports
 
-Netty pipeline vẫn có thể dùng `SslHandler`, codec và handler nghiệp vụ với các transport phù hợp. Tuy nhiên, khi có TLS phải thử handshake/certificate, timeout, đóng kết nối và hiệu năng mã hóa trên **cấu hình thực tế**. Sự khả dụng của epoll/kqueue không tự làm TLS an toàn hoặc nhanh hơn.
+Netty pipelines can still use `SslHandler`, codecs, and business handlers across compatible transports. However, when TLS is enabled, you must test handshakes/certificates, timeouts, connection closes, and encryption performance on **real configurations**. Epoll/kqueue availability does not automatically make TLS secure or faster.
 
-Với `ByteBuf`, vẫn phải tuân thủ quy tắc `retain()`/`release()`, ownership, giới hạn buffer và backpressure. Native transport không miễn trách nhiệm này; direct-memory pressure và client đọc chậm vẫn có thể là nút thắt.
+With `ByteBuf`, you must still follow `retain()`/`release()`, ownership, buffer limits, and backpressure rules. Native transports do not exempt you from this responsibility; direct-memory pressure and slow-reading clients can still be bottlenecks.
 
-## 7. Xác minh trong CI/CD, Docker và Kubernetes
+## 7. Verification in CI/CD, Docker, and Kubernetes
 
-Điểm yếu thường gặp là kiểm tra native trên **máy build** rồi đưa artifact sang **máy chạy** khác môi trường.
+A common weak spot is checking native on the **build machine** and then shipping the artifact to a **runtime machine** with a different environment.
 
-Ví dụ ma trận xác minh:
+Example verification matrix:
 
-| Nơi chạy | Mục tiêu kỳ vọng | Điều cần xác minh |
+| Runtime environment | Expected target | What to verify |
 |---|---|---|
-| Linux x86-64 container | epoll hoặc NIO nếu không có native | Image x86-64, JAR có classifier tương ứng, probe + bind |
-| Linux ARM64 container | epoll hoặc NIO | JAR ARM64, ABI/libc phù hợp, runtime classpath |
-| macOS Intel/ARM64 | kqueue hoặc NIO | Đúng classifier, probe + bind |
-| Windows | NIO cho epoll/kqueue | `auto` fallback NIO và không lỗi startup |
-| Kubernetes nhiều loại node | Chính sách có thể khác nhau theo node | Log transport per-pod, smoke test đúng pod/arch |
+| Linux x86-64 container | epoll or NIO if native absent | x86-64 image, JAR with matching classifier, probe + bind |
+| Linux ARM64 container | epoll or NIO | ARM64 JAR, matching ABI/libc, runtime classpath |
+| macOS Intel/ARM64 | kqueue or NIO | Matching classifier, probe + bind |
+| Windows | NIO for epoll/kqueue | `auto` falls back to NIO without startup errors |
+| Kubernetes multi-arch nodes | Policy may differ per node | Per-pod transport logs, smoke test on exact pod/arch |
 
-**Các bước triển khai nên lặp lại:**
+**Repeatable deployment steps:**
 
-- Build cùng bộ phiên bản Netty, kiểm tra dependency resolution, tránh hai phiên bản Netty cạnh tranh.
-- Đóng gói native classifier đúng kiến trúc; nếu dùng multi-arch images, kiểm thử từng biến thể.
-- Trong startup, công bố transport đã chọn như một metadata/metric có giá trị thấp về cardinality (ví dụ `transport=epoll`, `transport=nio`).
-- Với workload yêu cầu epoll, dùng chế độ bắt buộc và readiness/startup fail rõ ràng khi native không khả dụng.
-- Với workload chấp nhận NIO, cho phép auto fallback nhưng phát log cảnh báo/thống kê để biết hiệu năng có thể khác.
-- Sau khi rollout, kiểm tra pod logs, tỷ lệ lỗi kết nối, p95/p99 latency, CPU, memory, số lượng connection và timeout.
+- Build with a unified Netty version set, check dependency resolution, and avoid two competing Netty versions.
+- Package the native classifier matching the architecture; if using multi-arch images, test every variant.
+- At startup, publish the chosen transport as low-cardinality metadata/metric (e.g., `transport=epoll`, `transport=nio`).
+- For workloads requiring epoll, use mandatory mode and ensure clear readiness/startup failure when native is unavailable.
+- For workloads accepting NIO, allow auto fallback but emit warning logs/stats so operators know performance may differ.
+- After rollout, inspect pod logs, connection error rates, p95/p99 latency, CPU, memory, connection counts, and timeouts.
 
-Không dùng `os.name` hoặc `os.arch` như bằng chứng độc lập cuối cùng. Hai thuộc tính này mô tả nền tảng theo JVM, không xác minh thành công việc tải native library.
+Do not use `os.name` or `os.arch` as the final standalone proof. These two properties describe the platform according to the JVM and do not verify successful native library loading.
 
-## 8. Phân tích nguyên nhân native không khả dụng
+## 8. Analyzing Why Native Is Unavailable
 
-Khi `isAvailable()` trả false, xem `unavailabilityCause()` trước. Sau đó thu thập tối thiểu: nền tảng JVM, runtime classpath, Netty version, artifact có classifier và đường đi đóng gói/deploy.
+When `isAvailable()` returns false, inspect `unavailabilityCause()` first. Then collect at minimum: JVM platform, runtime classpath, Netty version, artifacts with classifiers, and the packaging/deployment path.
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Cause to inspect | Handling approach |
 |---|---|---|
-| `NoClassDefFoundError` với `Epoll`/`KQueue` | Thiếu module Java classes khi compile/runtime hoặc bị loại khỏi artifact | Kiểm tra dependency tree, nội dung artifact; thêm class module phù hợp |
-| `UnsatisfiedLinkError` về thư viện JNI | Sai classifier, thiếu native resource, ABI/libc không tương thích, đóng gói sai | Kiểm tra OS/arch thực, classifier, build image và resource |
-| `isAvailable() == false` trên nền tảng khác | Native transport không hỗ trợ hệ điều hành đó | Chọn NIO; coi là expected fallback nếu đã thiết kế |
-| `isAvailable() == true` nhưng listener là NIO | Logic bootstrap chọn NIO, cờ cấu hình bị override | Log mode, selected choice, group và channel class thực tế |
-| Bind/registration thất bại | Trộn loại group/channel, cổng bị chiếm, quyền bind, giới hạn tài nguyên | Kiểm tra pairing, cause và môi trường; không tự động che bằng fallback |
-| Chỉ lỗi khi chạy fat JAR | Native resource bị bỏ sót hoặc relocation làm sai cách nạp | So sánh classpath IDE và artifact phát hành; kiểm tra shade config |
-| Chỉ lỗi trên ARM64 | Artifact classifier sai kiến trúc hoặc image không đúng CPU | Chọn artifact ARM64 đúng version, xây multi-arch image |
-| Native chạy nhưng p99 tệ hơn NIO | Tải khác kỳ vọng, event loop bị chặn, queue/TLS/GC | Benchmark cùng workload; profile, đo event-loop latency |
-| Native chỉ hoạt động trên host, không trong container | Thư viện/permission/libc/image khác host | Probe và smoke test trong container; đọc nguyên nhân load thực tế |
+| `NoClassDefFoundError` for `Epoll`/`KQueue` | Java classes module missing at compile/runtime or stripped from artifact | Check dependency tree and artifact contents; add matching classes module |
+| `UnsatisfiedLinkError` on JNI library | Wrong classifier, missing native resource, incompatible ABI/libc, bad packaging | Check real OS/arch, classifier, image build, and resources |
+| `isAvailable() == false` on another platform | Native transport does not support that OS | Choose NIO; treat as expected fallback if designed for it |
+| `isAvailable() == true` but listener is NIO | Bootstrap logic picks NIO, config flag overridden | Log mode, selected choice, actual group, and channel class |
+| Bind/registration failure | Mismatched group/channel types, port taken, bind permissions, resource limits | Check pairing, cause, and environment; do not silently mask with fallback |
+| Fails only when running fat JAR | Native resources omitted or relocation broke loading | Compare IDE classpath vs. release artifact; check shade config |
+| Fails only on ARM64 | Wrong-architecture classifier artifact or wrong CPU image | Select ARM64 artifact with matching version, build multi-arch images |
+| Native runs but p99 is worse than NIO | Workload differs from expectation, event loop blocked, queue/TLS/GC | Benchmark identical workload; profile, measure event-loop latency |
+| Native works on host, not in container | Libraries/permissions/libc/image differ from host | Probe and smoke-test inside container; read actual load cause |
 
-### 8.1. Nguyên nhân cần được log theo chuỗi cause
+### 8.1. Causes should be logged with their cause chain
 
-Một lỗi loader có thể được bọc trong exception khác. Ở môi trường kiểm thử, ngoài một dòng tóm tắt, nên giữ **exception chain/stack trace** có giới hạn và không tiết lộ thông tin nhạy cảm. Chỉ in:
+A loader error may be wrapped inside another exception. In test environments, besides a summary line, preserve a bounded **exception chain/stack trace** without leaking sensitive information. Simply printing:
 
 ~~~text
 native epoll: false
 ~~~
 
-là chưa đủ để quyết định cần đổi classifier, sửa dependency hay dùng NIO.
+is not enough to decide whether to change classifiers, fix dependencies, or use NIO.
 
-Không nên tự sửa bằng cách bắt `Throwable` rồi bỏ qua mọi thứ. Lỗi nghiêm trọng của JVM, bug lập trình hoặc lỗi bootstrap không liên quan transport cần được phát hiện và xử lý theo chính sách riêng.
+Do not "fix" this by catching `Throwable` and ignoring everything. Serious JVM errors, programming bugs, or non-transport bootstrap failures must be surfaced and handled according to their own policies.
 
-### 8.2. Đừng tự kích hoạt native khi chưa biết transport có mặt
+### 8.2. Do not blindly instantiate native before knowing transport availability
 
-Một cách viết rủi ro:
+A risky pattern:
 
 ~~~java
-// Sai: có thể thất bại ngay trên máy không hỗ trợ epoll.
+// Wrong: may fail immediately on machines without epoll support.
 EventLoopGroup group = new EpollEventLoopGroup();
 ~~~
 
-Cách viết an toàn hơn (giả định các Java class native có trong runtime classpath):
+Safer pattern (assuming native Java classes are on the runtime classpath):
 
 ~~~java
 EventLoopGroup group = Epoll.isAvailable()
@@ -565,96 +565,96 @@ EventLoopGroup group = Epoll.isAvailable()
     : new NioEventLoopGroup();
 ~~~
 
-Đoạn rút gọn này chỉ minh họa **chọn group**. Ứng dụng vẫn phải chọn Channel cùng transport và gọi `shutdownGracefully()` khi dừng. Ví dụ đầy đủ ở mục 5 thực hiện cả ba việc.
+This condensed snippet only illustrates **selecting the group**. The app must still select a Channel from the same transport and call `shutdownGracefully()` on shutdown. The full example in section 5 does all three.
 
-## 9. Native transport có chắc nhanh hơn NIO?
+## 9. Is Native Transport Guaranteed to Be Faster Than NIO?
 
-Không. Native transport có thể cung cấp những tùy chọn socket/notification đặc thù và mang lại cải thiện trên workload phù hợp. Nhưng tốc độ cuối cùng phụ thuộc vào:
+No. Native transports can offer specialized socket/notification options and bring improvements on suitable workloads. However, final speed depends on:
 
-- Kiểu lưu lượng: nhiều kết nối nhàn rỗi, số message nhỏ, frame lớn hoặc client đọc chậm;
-- Codec và chi phí copy/parse dữ liệu;
-- TLS handshake, CPU, memory và lựa chọn direct/heap buffer;
-- Mức sử dụng event loop, task queue và các handler blocking;
-- Network stack, kernel, container quotas, tài nguyên downstream;
-- Hành vi backpressure và cách ứng dụng xử lý connection churn.
+- Traffic patterns: many idle connections, many small messages, large frames, or slow-reading clients;
+- Codecs and data copying/parsing overhead;
+- TLS handshakes, CPU, memory, and direct/heap buffer choices;
+- Event loop utilization, task queues, and blocking handlers;
+- Network stack, kernel, container quotas, downstream resources;
+- Backpressure behavior and how the app handles connection churn.
 
-Một phép đo công bằng nên giữ nguyên protocol, codec, TLS mode, kích thước frame, số lượng client, CPU/memory limit, cấu hình JVM và điều kiện downstream. Chỉ thay transport và thu thập:
+A fair benchmark should hold constant the protocol, codecs, TLS mode, frame size, client count, CPU/memory limits, JVM flags, and downstream conditions. Change only the transport and collect:
 
-| Nhóm chỉ số | Cần theo dõi |
+| Metric Group | What to track |
 |---|---|
-| Tính đúng | Thành công bind/connect, echo/response, lỗi đọc/ghi, reconnect |
-| Latency | p50/p95/p99 và timeout ở tải thường/cao |
-| Thông lượng | Request/s, messages/s, bytes/s, kết nối mới/s |
+| Correctness | Bind/connect success, echo/response, read/write errors, reconnects |
+| Latency | p50/p95/p99 and timeouts at normal/high load |
+| Throughput | Requests/s, messages/s, bytes/s, new connections/s |
 | CPU | Process CPU, thread/event-loop CPU, system CPU |
-| Bộ nhớ | Heap, direct memory, pending outbound bytes, GC |
-| Điều tiết tải | `Channel.isWritable()`, queue backlog, client đọc chậm |
-| Bảo mật | TLS handshake error, certificate validation, timeout |
+| Memory | Heap, direct memory, pending outbound bytes, GC |
+| Load throttling | `Channel.isWritable()`, queue backlog, slow-reading clients |
+| Security | TLS handshake errors, certificate validation, timeouts |
 
-Nếu `auto` chọn NIO trên môi trường mới, đó không nhất thiết là sự cố. Nhưng nếu phiên bản production đòi native để đáp ứng SLA đã đo, việc fallback cần hiển thị rõ, có cảnh báo hoặc đặt `transport=epoll`/`kqueue` bắt buộc.
+If `auto` selects NIO in a new environment, that is not necessarily an incident. However, if production requires native to meet measured SLAs, fallback must be clearly visible, trigger alerts, or be locked down with mandatory `transport=epoll`/`kqueue`.
 
-## 10. Các ngộ nhận và lựa chọn sai thường gặp
+## 10. Common Misconceptions and Bad Choices
 
-- **“Linux thì chắc chắn dùng epoll.”** Không đủ. Cần classifier/library, API probe và kiểm tra group/channel thực tế.
-- **“Đã thêm dependency native thì Netty tự chuyển mọi channel sang native.”** Không mặc định. Code phải chọn đúng `EventLoopGroup` và `Channel`, hoặc dùng framework có cơ chế chọn đã được kiểm chứng.
-- **“`isAvailable() == true` chứng minh server đang dùng epoll.”** Nó mới xác minh native loader; phải kiểm tra bootstrap và listener/child channel thực tế.
-- **“Probe thành công trên laptop thì Docker/Kubernetes cũng vậy.”** Runtime classpath, OS/CPU/libc và filesystem có thể khác.
-- **“Native transport sửa được lỗi nghẽn EventLoop.”** Handler blocking vẫn gây nghẽn các channel cùng event loop.
-- **“Native transport tự quản lý TLS và backpressure.”** Ứng dụng vẫn phải cấu hình TLS, kiểm soát `ByteBuf`, quota và queue.
-- **“Fallback sau mọi exception là an toàn.”** Có thể che lỗi bind, misconfiguration hoặc bug; chỉ fallback có chủ đích theo chính sách.
-- **“Native chạy nhanh hơn theo mọi benchmark.”** Không có kết luận hợp lệ nếu chưa đo cùng workload và tiêu chí.
+- **"Linux means epoll will definitely work."** Insufficient. You need the classifier/library, API probe, and actual group/channel verification.
+- **"Adding the native dependency makes Netty automatically switch all channels to native."** Not by default. Code must select matching `EventLoopGroup` and `Channel`, or use a framework with a verified selection mechanism.
+- **"`isAvailable() == true` proves the server is using epoll."** That only verifies the native loader; you must inspect the bootstrap and actual listener/child channels.
+- **"Probe passed on my laptop so Docker/Kubernetes will too."** Runtime classpath, OS/CPU/libc, and filesystem may differ.
+- **"Native transport fixes EventLoop stalls."** Blocking handlers still stall other channels sharing the event loop.
+- **"Native transport automatically manages TLS and backpressure."** The app must still configure TLS, control `ByteBuf`, quotas, and queues.
+- **"Falling back after any exception is safe."** It can hide bind errors, misconfigurations, or bugs; fall back only intentionally according to policy.
+- **"Native runs faster in every benchmark."** No valid conclusion can be made without measuring the same workload and criteria.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercises
 
-### Bài tập 1 — Phân loại kết quả probe
+### Exercise 1 — Classify probe results
 
-Với mỗi tình huống dưới đây, hãy chọn startup behavior và giải thích:
+For each situation below, choose the startup behavior and explain:
 
-1. Windows: `Epoll.isAvailable() == false`; ứng dụng chạy ở chế độ `auto`.
-2. Linux x86-64: `Epoll.isAvailable() == false`; `unavailabilityCause()` báo không nạp được native library; ứng dụng bắt buộc epoll.
-3. Linux x86-64: `Epoll.isAvailable() == true` nhưng startup log `listenerChannel=...NioServerSocketChannel`.
-4. macOS ARM64: `KQueue.isAvailable() == true`; `KQueueServerSocketChannel` bind thành công.
-5. Linux ARM64: native artifact đóng gói classifier dành cho x86-64; chương trình yêu cầu epoll.
+1. Windows: `Epoll.isAvailable() == false`; application runs in `auto` mode.
+2. Linux x86-64: `Epoll.isAvailable() == false`; `unavailabilityCause()` reports native library load failure; application requires epoll.
+3. Linux x86-64: `Epoll.isAvailable() == true` but startup logs `listenerChannel=...NioServerSocketChannel`.
+4. macOS ARM64: `KQueue.isAvailable() == true`; `KQueueServerSocketChannel` binds successfully.
+5. Linux ARM64: native artifact packages the x86-64 classifier; program requires epoll.
 
-**Gợi ý:** phân biệt không hỗ trợ, thiếu dependency, native load thành công, native được chọn thật và chế độ bắt buộc/fallback.
+**Hint:** distinguish unsupported platform, missing dependency, native loaded successfully, native actually selected, and mandatory/fallback modes.
 
-### Bài tập 2 — Kiểm tra cùng ứng dụng ở ba chế độ
+### Exercise 2 — Test the same app in three modes
 
-Triển khai ví dụ `TransportAwareEchoServer` với dependency/classifier phù hợp. Chạy với:
+Deploy the `TransportAwareEchoServer` example with matching dependencies/classifiers. Run with:
 
 ~~~text
 -Dapp.transport=nio
 -Dapp.transport=auto
--Dapp.transport=epoll     (chỉ trên Linux có epoll khả dụng)
+-Dapp.transport=epoll     (only on Linux with epoll available)
 ~~~
 
-Ghi lại cho mỗi lần: `os.name`, `os.arch`, kết quả `Epoll.isAvailable`/`KQueue.isAvailable`, transport được chọn, class listener, kết quả smoke test và thông báo thất bại (nếu có). Nếu thử trên macOS được hỗ trợ, thay epoll bằng kqueue cho chế độ bắt buộc.
+Record for each run: `os.name`, `os.arch`, `Epoll.isAvailable`/`KQueue.isAvailable` results, selected transport, listener class, smoke test result, and failure message (if any). If testing on supported macOS, replace epoll with kqueue for mandatory mode.
 
-### Bài tập 3 — Chẩn đoán native thất bại trong container
+### Exercise 3 — Diagnose native failure in a container
 
-Một dịch vụ chạy thành công trong IDE nhưng trong container in `epoll available=false`. Viết quy trình điều tra tối đa tám bước, bao gồm kiểm tra image architecture, native classifier, runtime classpath, log `unavailabilityCause()`, cách đóng gói JAR và smoke test trong đúng container.
+A service runs fine in an IDE but prints `epoll available=false` inside a container. Write an investigation procedure of at most eight steps, covering image architecture, native classifier, runtime classpath, `unavailabilityCause()` logs, JAR packaging, and a smoke test inside the actual container.
 
-**Yêu cầu:** không đề xuất “ép dùng EpollEventLoopGroup rồi xem có chạy được không” khi `isAvailable()` đang false.
+**Requirement:** do not suggest "force `EpollEventLoopGroup` and see if it runs" when `isAvailable()` is false.
 
-### Bài tập 4 — Quy tắc vận hành
+### Exercise 4 — Operational policies
 
-Thiết kế hai policy:
+Design two policies:
 
-- Dịch vụ A ưu tiên ổn định và hỗ trợ đa nền tảng; native chỉ là lựa chọn tăng tốc tùy chọn.
-- Dịch vụ B đã đo tải và chứng minh cấu hình epoll là điều kiện bắt buộc để đạt SLA production.
+- Service A prioritizes stability and cross-platform support; native is only an optional acceleration choice.
+- Service B has been load-tested and proven that epoll configuration is mandatory to meet production SLAs.
 
-Nêu rõ chế độ `auto`/`epoll`, cách ghi log, metric, điều kiện fail startup, test phát hành và giải pháp khi một pod ARM64 không có native library phù hợp.
+Specify `auto`/`epoll` modes, logging, metrics, startup fail conditions, release tests, and the resolution when an ARM64 pod lacks a matching native library.
 
-## 12. Checklist đưa native transport vào vận hành
+## 12. Checklist Before Deploying Native Transport to Production
 
-- [ ] Có class và artifact native transport đúng phiên bản Netty, đúng classifier cho target OS/CPU.
-- [ ] Đã kiểm tra dependency tree và artifact deploy thực tế, không chỉ môi trường IDE.
-- [ ] Đã gọi `Epoll.isAvailable()` / `KQueue.isAvailable()` trên chính môi trường runtime.
-- [ ] Khi không khả dụng, đã đọc `unavailabilityCause()` và áp dụng chính sách fallback/fail fast rõ ràng.
-- [ ] Boss/worker `EventLoopGroup` và `Channel` cùng loại transport.
-- [ ] Đã log transport **được chọn** và class listener (và khi cần, child channel) sau khi bind thành công.
-- [ ] Đã smoke test kết nối, đọc/ghi, EOF/lỗi, timeout, frame sai và NIO fallback.
-- [ ] Có chính sách TLS, quản lý `ByteBuf`, backpressure, giới hạn kết nối/queue, không blocking trên event loop.
-- [ ] Đã so sánh native với NIO trên cùng workload trước khi tuyên bố lợi ích hiệu năng.
-- [ ] Đã có quan sát vận hành và quy trình shutdown/cleanup cho mọi group/channel.
+- [ ] Native transport classes and artifact match the Netty version and have the right classifier for target OS/CPU.
+- [ ] Checked dependency tree and actual deployed artifact, not just the IDE environment.
+- [ ] Called `Epoll.isAvailable()` / `KQueue.isAvailable()` in the actual runtime environment.
+- [ ] When unavailable, inspected `unavailabilityCause()` and applied a clear fallback/fail-fast policy.
+- [ ] Boss/worker `EventLoopGroup` and `Channel` belong to the same transport type.
+- [ ] Logged the **selected** transport and listener class (and child channel if needed) after successful bind.
+- [ ] Smoke-tested connect, read/write, EOF/errors, timeouts, malformed frames, and NIO fallback.
+- [ ] Configured TLS policies, `ByteBuf` management, backpressure, connection/queue limits, and zero blocking on the event loop.
+- [ ] Compared native against NIO on the same workload before claiming performance gains.
+- [ ] Put operational observability and shutdown/cleanup procedures in place for all groups/channels.
 
-**Kết luận:** kiểm tra native transport “thực sự khả dụng” phải kết hợp **runtime probe**, **đúng artifact/classifier**, **khởi tạo group/channel tương thích** và **smoke test trên môi trường deploy**. `Epoll.isAvailable()` hoặc `KQueue.isAvailable()` là điểm xuất phát quan trọng, còn bằng chứng ứng dụng *đang dùng* native nằm ở cấu hình bootstrap và các Channel/EventLoop được tạo thực tế. NIO fallback giúp giữ khả năng chạy đa nền tảng khi được chọn có chủ đích và được giám sát.
+**Conclusion:** verifying that a native transport is "actually available" must combine a **runtime probe**, **correct artifact/classifier**, **compatible group/channel initialization**, and a **smoke test on the deployment environment**. `Epoll.isAvailable()` or `KQueue.isAvailable()` is an important starting point, while proof that the app is *using* native lies in bootstrap configuration and the actual Channel/EventLoop instances created. NIO fallback preserves cross-platform capability when chosen deliberately and monitored.

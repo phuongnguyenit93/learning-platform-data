@@ -1,176 +1,176 @@
-# Quét dependency, image và kiểm soát nguồn gốc artifact trong CI/CD và GitOps
+# Dependency Scanning, Image Scanning, and Artifact Provenance in CI/CD and GitOps
 
-## 1. Bối cảnh: artifact an toàn không chỉ là một image chạy được
+## 1. Context: A Secure Artifact Is More Than a Working Image
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, người học xây dựng và vận hành ứng dụng trên Alibaba Cloud, từ phân quyền, VPC, ECS, OSS, cơ sở dữ liệu đến container, serverless và giám sát. Khi ứng dụng chuyển sang triển khai tự động trên **Container Service for Kubernetes (ACK)**, pipeline không chỉ cần chạy test và tạo image. Nhóm còn cần trả lời:
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners build and operate applications on Alibaba Cloud, spanning access control, VPC, ECS, OSS, databases, containers, serverless, and monitoring. As applications move to automated deployment on **Container Service for Kubernetes (ACK)**, pipelines must do more than run tests and produce an image. Teams must answer:
 
-- Ứng dụng đang dùng **thư viện trực tiếp và bắc cầu** nào? Những phiên bản nào có lỗ hổng đã biết?
-- Image đưa lên registry chứa **OS package**, runtime hoặc binary có lỗ hổng không?
-- Artifact được tạo từ **commit, workflow, builder** nào và có bị thay thế sau khi kiểm thử không?
-- Image mà GitOps chuẩn bị triển khai có đúng image đã qua kiểm tra và phê duyệt không?
-- Ai có quyền thay đổi workflow, ký artifact, cập nhật image trong môi trường production?
+- Which **direct and transitive libraries** does the application use? Which versions have known vulnerabilities?
+- Do images pushed to the registry contain vulnerable **OS packages**, runtimes, or binaries?
+- Which **commit, workflow, and builder** produced the artifact, and could it have been swapped after testing?
+- Is the image GitOps is about to deploy the exact image that passed checks and approvals?
+- Who has permission to modify workflows, sign artifacts, or update images in production?
 
-**Software supply chain security** là bảo vệ chuỗi từ mã nguồn, dependency, bước build, artifact, container registry đến triển khai. Ba trụ cột của bài học:
+**Software supply chain security** protects the chain from source code, dependencies, build steps, artifacts, and container registries to deployment. Three pillars of this lesson:
 
-1. **Software Composition Analysis (SCA):** quét dependency, đối chiếu lỗ hổng và xác định bản cập nhật phù hợp.
-2. **Image scanning và hardening:** quét image đã đóng gói, giảm bề mặt tấn công, đưa artifact vào registry theo định danh bất biến.
-3. **Provenance và integrity:** lưu bằng chứng artifact được tạo từ nguồn nào, ký/kiểm tra image và chỉ cho phép triển khai đúng artifact đã được chấp nhận.
+1. **Software Composition Analysis (SCA):** scanning dependencies, matching vulnerabilities, and identifying safe upgrades.
+2. **Image scanning and hardening:** scanning packaged images, shrinking the attack surface, and pushing artifacts to registries by immutable identifiers.
+3. **Provenance and integrity:** recording evidence of what source built the artifact, signing/verifying images, and permitting deployment only for vetted artifacts.
 
-Nội dung thuộc chương **CI/CD và GitOps**, sử dụng bối cảnh: ứng dụng Java Spring Boot đóng gói thành OCI image, đẩy lên **Alibaba Cloud Container Registry (ACR)**, triển khai trên ACK qua Argo CD hoặc bộ điều khiển GitOps tương đương. Các tính năng quét image, ký artifact, provenance, admission và log của sản phẩm Alibaba Cloud phụ thuộc phiên bản/gói/region; không mặc định được bật chỉ vì đã tạo registry hoặc cluster.
+This content belongs to the **CI/CD and GitOps** chapter, using the context of a Java Spring Boot application packaged as an OCI image, pushed to **Alibaba Cloud Container Registry (ACR)**, and deployed to ACK via Argo CD or an equivalent GitOps controller. Image scanning, artifact signing, provenance, admission, and logging features in Alibaba Cloud products depend on edition/plan/region; do not assume they are enabled automatically just because a registry or cluster exists.
 
-## 2. Sơ đồ chuỗi cung ứng phần mềm cần kiểm soát
+## 2. Software Supply Chain Diagram Requiring Control
 
 ~~~mermaid
 flowchart LR
     A["Git repository\nsource + lockfile"] --> B["CI trusted runner\nlint + test + SCA"]
     B --> C["Build OCI image"]
-    C --> D["Quét image + tạo SBOM"]
+    C --> D["Scan image + generate SBOM"]
     D --> E{"Quality/security gate"}
-    E -->|Pass| F["Push image vào ACR"]
-    E -->|Fail| X["Dừng / xử lý ngoại lệ"]
-    F --> G["Image digest + chữ ký\n+ provenance/attestation"]
-    G --> H["PR cập nhật GitOps\nimage@sha256:..."]
-    H --> I["Review và chính sách"]
+    E -->|Pass| F["Push image to ACR"]
+    E -->|Fail| X["Stop / handle exception"]
+    F --> G["Image digest + signature\n+ provenance/attestation"]
+    G --> H["PR updating GitOps\nimage@sha256:..."]
+    H --> I["Review and policy"]
     I --> J["GitOps controller"]
     J --> K{"Admission\nverify policy"}
     K -->|Pass| L["ACK workload"]
-    K -->|Fail| Z["Từ chối triển khai"]
-    L -.-> O["Audit, metric, log và cảnh báo"]
+    K -->|Fail| Z["Deny deployment"]
+    L -.-> O["Audit, metrics, logs and alerts"]
 ~~~
 
-Sơ đồ mô tả **luồng chính sách mục tiêu**. Trong thực tế, vị trí tạo SBOM/ký artifact có thể khác: ví dụ scanner được tích hợp trong ACR hoặc dịch vụ chuyên biệt của tổ chức. Điều không được thay đổi là mối liên hệ có thể kiểm chứng giữa **source revision → kết quả build/scan → image digest → quyết định deploy**.
+The diagram depicts the **target policy flow**. In practice, where SBOM generation/artifact signing occurs can vary: for instance, scanners integrated into ACR or dedicated organizational services. What must never break is the verifiable link across **source revision → build/scan results → image digest → deploy decision**.
 
-### 2.1. Nhận diện các rủi ro theo giai đoạn
+### 2.1. Identifying Risks by Stage
 
-| Giai đoạn | Rủi ro | Biện pháp |
+| Stage | Risk | Mitigation |
 | --- | --- | --- |
-| Source | Commit không được review, workflow CI bị sửa độc hại | Branch protection, review, CODEOWNERS, phân quyền |
-| Dependencies | Gói bị chiếm quyền, typosquatting, lỗ hổng transitives | Lockfile, SCA, pin version, nguồn package tin cậy |
-| Build | Runner bị chiếm quyền, secret bị lộ, tải script không kiểm soát | Runner isolation, danh tính tạm thời, hạn chế network/secret |
-| Artifact | Image có lỗ hổng hoặc bị thay nội dung sau scan | Quét image cuối, digest bất biến, ký/chứng thực |
-| Registry | Tag bị ghi đè, quyền push/delete quá rộng | ACL/RAM tối thiểu, retention, audit, digest |
-| GitOps | Manifest tham chiếu tag mới trôi theo thời gian | Deploy theo digest, review PR, kiểm tra provenance |
-| Cluster | Người khác deploy thẳng image chưa được duyệt | Admission policy, RBAC, audit và kiểm soát ngoại lệ |
+| Source | Unreviewed commits, malicious CI workflow edits | Branch protection, review, CODEOWNERS, access control |
+| Dependencies | Hijacked packages, typosquatting, transitive vulnerabilities | Lockfiles, SCA, version pinning, trusted package sources |
+| Build | Compromised runners, leaked secrets, uncontrolled script downloads | Runner isolation, temporary identities, restricted network/secrets |
+| Artifact | Vulnerable images or content altered after scanning | Final image scan, immutable digests, signing/attestation |
+| Registry | Overwritten tags, overly broad push/delete rights | Least-privilege ACL/RAM, retention, auditing, digests |
+| GitOps | Manifests referencing mutable tags drifting over time | Deploy by digest, PR review, provenance checks |
+| Cluster | Someone deploys unapproved images directly | Admission policies, RBAC, auditing, exception controls |
 
-**Không một scanner nào phát hiện hết**: SCA thường so khớp các lỗ hổng đã được ghi nhận; quét image cũng không bảo đảm ứng dụng an toàn về authentication, authorization, xử lý dữ liệu hoặc logic nghiệp vụ. Cần phối hợp review mã, kiểm thử bảo mật và runtime controls.
+**No scanner catches everything**: SCA mainly matches previously recorded vulnerabilities; image scanning does not guarantee application security in authentication, authorization, data handling, or business logic. Combine code reviews, security testing, and runtime controls.
 
-## 3. Chuẩn hóa đầu vào để kết quả quét có ý nghĩa
+## 3. Standardizing Inputs for Meaningful Scan Results
 
-Một pipeline không thể tái lập nếu hai lần build cùng commit nhưng lấy dependency khác nhau. Trước khi cấu hình scanner:
+A pipeline is non-reproducible if two builds of the same commit pull different dependencies. Before configuring scanners:
 
-1. **Xác định phiên bản nguồn:** commit SHA và branch/tag đã review.
-2. **Cố định dependency hợp lý:** dùng lockfile hoặc cơ chế dependency management có thể truy xuất phiên bản. Với Maven/Gradle, kiểm soát BOM, plugin, repository và lock khi phù hợp; với npm dùng package-lock.json cùng npm ci; với Python dùng tệp lock do công cụ quản lý sinh ra.
-3. **Cố định builder:** version JDK, Maven/Gradle, Node, scanner, Dockerfile, runner image và các action/plugin CI.
-4. **Cố định base image:** ưu tiên digest thay vì chỉ dựa vào tag; thực hiện vòng cập nhật digest có kiểm thử.
-5. **Tách môi trường build khỏi production:** runner dùng danh tính riêng; deployment có quyền giới hạn, có cổng phê duyệt.
-6. **Lưu metadata:** repository, commit, build ID, builder identity, thời điểm, artifact digest, nguồn SBOM, phiên bản scanner và kết quả gate.
+1. **Pin source revision:** reviewed commit SHA and branch/tag.
+2. **Lock dependencies appropriately:** use lockfiles or traceable dependency management. For Maven/Gradle, govern BOMs, plugins, repositories, and locks where applicable; for npm use package-lock.json with npm ci; for Python use tool-generated lockfiles.
+3. **Pin builders:** JDK, Maven/Gradle, Node, scanner versions, Dockerfiles, runner images, and CI actions/plugins.
+4. **Pin base images:** prefer digests over tags alone; run a tested digest update cycle.
+5. **Separate build from production:** runners use dedicated identities; deployment has restricted permissions and approval gates.
+6. **Store metadata:** repository, commit, build ID, builder identity, timestamp, artifact digest, SBOM source, scanner version, and gate results.
 
-### 3.1. Direct và transitive dependencies
+### 3.1. Direct and Transitive Dependencies
 
-Ví dụ ứng dụng khai báo dependency A, nhưng A kéo B và B kéo C. Nếu C có CVE, chỉ xem các package khai báo trực tiếp sẽ bỏ sót nguy cơ. SCA cần phân tích **dependency graph** và độ sâu có thể nhận diện, đồng thời xem khác biệt giữa dependency dùng lúc **build/test** và dependency nằm trong runtime artifact.
+Suppose an app declares dependency A, which pulls B, which pulls C. If C has a CVE, checking only directly declared packages misses the risk. SCA must analyze the **dependency graph** to its detectable depth while distinguishing **build/test** dependencies from those shipped in the runtime artifact.
 
-Trong Java, plugin build, annotation processor và package manager cũng là thành phần của chuỗi cung ứng. SCA có thể kiểm tra dependency ứng dụng tốt nhưng không hiểu mọi binary được tải ngoài hệ quản lý gói hoặc mọi script custom; cần inventory các bước tải bổ sung.
+In Java, build plugins, annotation processors, and package managers are also part of the supply chain. SCA handles standard application dependencies well, yet may miss binaries fetched outside package managers or custom scripts; inventory extra download steps separately.
 
-### 3.2. Kiểm soát nguồn package và checksum
+### 3.2. Controlling Package Sources and Checksums
 
-- Chỉ dùng repository/mirror được phê duyệt, tránh cấu hình proxy nhầm dẫn tới **dependency confusion** giữa package nội bộ và công khai.
-- Không chạy script tải qua mạng rồi thực thi ngay nếu chưa kiểm soát nguồn và integrity.
-- Kiểm tra checksum/signature của toolchain theo quy trình tổ chức; ký release không thay thế việc tin cậy người ký.
-- Dùng cache CI có phạm vi và khóa phù hợp. Cache bị nhiễm độc có thể làm kết quả build khác giữa các runner.
-- Khóa phiên bản các action CI bên thứ ba bằng commit SHA hoặc cơ chế pin được nền tảng hỗ trợ; review quyền và nguồn gốc trước khi nâng cấp.
+- Use only approved repositories/mirrors, avoiding misconfigured proxies that cause **dependency confusion** between internal and public packages.
+- Never pipe downloaded network scripts directly into execution without verifying source and integrity.
+- Verify toolchain checksums/signatures per organizational procedures; release signing does not substitute for trusting the signer.
+- Scope and key CI caches properly. Poisoned caches can cause differing build outputs across runners.
+- Pin third-party CI actions by commit SHA or platform-supported pinning mechanisms; review permissions and provenance before upgrading.
 
-## 4. Quét dependency bằng SCA
+## 4. Dependency Scanning with SCA
 
-### 4.1. SCA cung cấp thông tin gì?
+### 4.1. What Information Does SCA Provide?
 
-SCA thường đối chiếu tên/version package với cơ sở dữ liệu lỗ hổng. Một phát hiện hữu ích cần ít nhất:
+SCA typically matches package names/versions against vulnerability databases. A useful finding needs at least:
 
-| Trường | Vai trò |
+| Field | Role |
 | --- | --- |
-| Package và version | Xác định thành phần |
-| Nguồn dependency | Direct hay transitive, nằm trong runtime hay chỉ build |
-| CVE/GHSA/OSV identifier | Liên kết bản ghi lỗ hổng |
-| Severity/CVSS và nguồn đánh giá | Sàng lọc ưu tiên, không tự thay thế phân tích rủi ro |
-| Version đã được sửa nếu có | Lập kế hoạch nâng cấp |
-| Nơi sử dụng và khả năng khai thác | Đánh giá ảnh hưởng thực tế |
-| Bằng chứng ngoại lệ | Ai phê duyệt, hạn dùng và biện pháp giảm thiểu |
+| Package and version | Identifies the component |
+| Dependency origin | Direct vs. transitive, runtime vs. build-only |
+| CVE/GHSA/OSV identifier | Links the vulnerability record |
+| Severity/CVSS and scoring source | Prioritization triage; does not replace risk analysis |
+| Fixed version if available | Guides upgrade planning |
+| Usage context and exploitability | Assesses real-world impact |
+| Exception evidence | Approver, expiration, and compensating controls |
 
-**CVSS cao không đồng nghĩa mọi ứng dụng đều có thể bị khai thác.** Cần xét package có nằm trong runtime, đường gọi tới chức năng lỗi, bối cảnh cấu hình, phơi nhiễm Internet, dữ liệu xử lý và các tín hiệu ưu tiên khác như thông tin khai thác thực tế. Ngược lại, không được tự đánh dấu “không ảnh hưởng” chỉ vì scanner không chứng minh được reachability.
+**High CVSS does not mean every application is exploitable.** Evaluate whether the package ships at runtime, whether code paths reach the vulnerable function, configuration context, Internet exposure, handled data, and priority signals like active exploitation. Conversely, do not mark something "unaffected" merely because a scanner failed to prove reachability.
 
-### 4.2. Ví dụ quy trình quét source repository
+### 4.2. Example Source Repository Scan Flow
 
-Ví dụ giả định với dự án Spring Boot Maven:
+Hypothetical example for a Spring Boot Maven project:
 
 ~~~bash
-# Chạy trong repository, ở môi trường CI đã pin toolchain.
+# Run in the repository on a CI environment with pinned toolchains.
 mvn -B -DskipTests package
 
-# Trivy có thể rà lỗ hổng từ các manifest/lockfile mà nó hỗ trợ.
+# Trivy can scan vulnerabilities from supported manifests/lockfiles.
 trivy fs --scanners vuln --severity HIGH,CRITICAL --exit-code 1 .
 ~~~
 
-Đây là **lớp kiểm tra ban đầu**. Quét từ file hệ thống phụ thuộc khả năng nhận diện format và phiên bản Trivy; không bảo đảm phát hiện toàn bộ dependency trong JAR bị làm mờ hoặc được đóng gói đặc thù. Để nâng độ tin cậy, kết hợp SCA của hệ sinh thái Java, chẳng hạn OWASP Dependency-Check hoặc các công cụ khác được tổ chức chuẩn hóa.
+This is an **initial check layer**. Filesystem scanning depends on Trivy's format detection and version; it does not guarantee discovering all dependencies inside obfuscated or uniquely packaged JARs. For higher confidence, combine Java-ecosystem SCA such as OWASP Dependency-Check or other organization-standardized tools.
 
-Ví dụ lệnh Maven plugin khi đã thiết lập plugin/version tương thích trong dự án:
+Example Maven plugin invocation when a compatible plugin/version is configured in the project:
 
 ~~~bash
 mvn -B org.owasp:dependency-check-maven:check
 ~~~
 
-Plugin và cơ sở dữ liệu CVE có thể cần cấu hình API key/cache và ngưỡng fail riêng; trong CI nên pin version plugin, kiểm soát việc cập nhật feed và giữ báo cáo. Không xem bản ghi advisory mới xuất hiện là bằng chứng bản build đã thay đổi: **dữ liệu lỗ hổng có thể thay đổi theo thời gian**.
+Plugins and CVE databases may need API key/cache configs and custom failure thresholds; in CI, pin the plugin version, control feed updates, and archive reports. Do not treat a newly published advisory as evidence the build itself changed: **vulnerability data evolves over time**.
 
-### 4.3. Chính sách gate cho SCA
+### 4.3. SCA Gate Policy
 
-Một mẫu chính sách minh họa:
+An illustrative policy template:
 
-| Phát hiện | Hành động |
+| Finding | Action |
 | --- | --- |
-| Critical trên dependency runtime, có fix và có khả năng ảnh hưởng | Block release; nâng version hoặc dùng ngoại lệ được phê duyệt đặc biệt |
-| High trên dependency runtime | Yêu cầu đánh giá, fix theo SLA; block khi chính sách áp dụng |
-| CVE trên dependency chỉ dùng trong test | Ghi nhận, xét đường rủi ro của runner, ưu tiên khác runtime |
-| Advisory không khớp version/package thực tế | Đối chiếu package URL, CPE, upstream; ghi rõ false positive |
-| Không có version sửa | Xem khả năng giảm thiểu, thay package, cô lập chức năng; exception có hạn |
-| Database scanner lỗi/thất bại tải dữ liệu | Báo trạng thái scan không đáng tin, không xuất bản như đã pass |
+| Critical in runtime dependency, fix exists, potentially reachable | Block release; upgrade version or obtain specially approved exception |
+| High in runtime dependency | Require triage and fix within SLA; block when policy applies |
+| CVE in test-only dependency | Record, evaluate CI runner risk path, prioritize separately from runtime |
+| Advisory mismatched with actual version/package | Verify package URL, CPE, upstream; document false positive |
+| No fixed version available | Evaluate mitigations, swap packages, isolate functionality; time-bound exception |
+| Scanner DB error/failed feed download | Report unreliable scan status; never publish as passed |
 
-Ngưỡng này là **ví dụ vận hành**, cần định nghĩa riêng theo rủi ro của sản phẩm. Đừng tự động bỏ qua toàn bộ High/Critical để pipeline màu xanh.
+These thresholds are **operational examples** that must be tailored to product risk. Never automatically ignore all High/Critical findings just to turn pipelines green.
 
-### 4.4. Quy trình xử lý CVE
+### 4.4. CVE Remediation Workflow
 
-1. Xác định package thực tế và chuỗi phụ thuộc đưa nó vào.
-2. Kiểm tra có fix và cách nâng tương thích với code.
-3. Đánh giá khả năng ảnh hưởng môi trường runtime và dữ liệu.
-4. Chạy unit/integration/regression tests với phiên bản cập nhật.
-5. Tạo artifact mới, quét lại SCA và image, không tái sử dụng chữ ký của image cũ.
-6. Nếu cần ngoại lệ, lưu ticket, owner, lý do, biện pháp bù trừ, ngày hết hạn.
+1. Identify the exact package and the dependency chain introducing it.
+2. Check for a fix and assess code compatibility for an upgrade.
+3. Assess runtime environment and data exposure impact.
+4. Run unit/integration/regression tests with the updated version.
+5. Produce a new artifact, re-run SCA and image scans, and never reuse signatures from the old image.
+6. If an exception is needed, log ticket, owner, justification, compensating controls, and expiration date.
 
-## 5. SBOM: bảng thành phần phần mềm cho artifact
+## 5. SBOM: Software Bill of Materials for Artifacts
 
-**Software Bill of Materials (SBOM)** mô tả các thành phần cấu thành phần mềm và quan hệ của chúng. Hai định dạng phổ biến là **CycloneDX** và **SPDX**. SBOM hỗ trợ trả lời “có dùng package X phiên bản Y không?” sau khi một CVE mới được công bố, kể cả khi bản build đã phát hành nhiều tháng.
+A **Software Bill of Materials (SBOM)** describes the components making up software and their relationships. Two common formats are **CycloneDX** and **SPDX**. SBOMs help answer "do we use package X version Y?" when a new CVE drops, even months after release.
 
-SBOM hữu ích khi chứa:
+An SBOM is useful when it includes:
 
-- Tên package, version, package URL/purl hoặc định danh tương đương.
-- Quan hệ direct/transitive, package của OS, ứng dụng và runtime nếu được công cụ phát hiện.
-- Định danh artifact (đặc biệt **OCI digest**) và phiên bản công cụ tạo.
-- Metadata của tổ chức/hệ thống tạo SBOM và thời điểm.
-- Chữ ký hoặc cơ chế integrity khi SBOM được lưu và truyền qua các hệ thống.
+- Package name, version, package URL (purl), or equivalent identifier.
+- Direct/transitive relationships, covering OS, application, and runtime packages detectable by the tool.
+- Artifact identifier (especially **OCI digest**) and generator tool version.
+- Generating organization/system metadata and timestamp.
+- Signatures or integrity mechanisms when stored and transmitted across systems.
 
-### 5.1. Tạo SBOM từ image
+### 5.1. Generating an SBOM from an Image
 
-Ví dụ dùng **Syft**:
+Example using **Syft**:
 
 ~~~bash
 IMAGE="registry.example.invalid/team/shop-api:dev-test"
 syft "$IMAGE" -o cyclonedx-json=sbom.cdx.json
 ~~~
 
-Ví dụ **registry.example.invalid** chỉ là placeholder; thay bằng đường dẫn registry ACR thật và image đã build. File **sbom.cdx.json** là artifact CI cần lưu đúng phạm vi quyền, có retention và gắn với digest image tương ứng.
+**registry.example.invalid** is a placeholder; replace it with the real ACR path and built image. **sbom.cdx.json** is a CI artifact to store with proper access control, retention, and association with the image digest.
 
-Quét **source SBOM** và **image SBOM** có thể cho kết quả khác: image cuối có thể bỏ dependency build nhưng thêm OS packages và JRE; cả hai cách nhìn đều có giá trị. SBOM là **danh sách thành phần**, không phải bằng chứng code không có lỗ hổng hoặc bằng chứng image được tạo từ commit hợp lệ.
+**Source SBOMs** and **image SBOMs** can differ: the final image omits build dependencies while adding OS packages and the JRE; both views add value. An SBOM is a **component inventory**, not proof that code is vulnerability-free or built from an authorized commit.
 
-### 5.2. Gắn SBOM vào digest, không chỉ tag
+### 5.2. Binding SBOMs to Digests, Not Just Tags
 
-Một tag như **shop-api:latest** có thể trỏ đến image khác ở thời điểm sau. Khi xuất SBOM, cần ghi:
+A tag like **shop-api:latest** can later point to a different image. When outputting an SBOM, record:
 
 ~~~text
 repository: registry.example.invalid/team/shop-api
@@ -181,33 +181,33 @@ scanner_version: <pinned-version>
 build_id: <trusted-ci-run-id>
 ~~~
 
-Metadata này là **mẫu**; placeholder phải được thay trước khi sử dụng. Để bảo đảm tính toàn vẹn, lưu SBOM vào artifact store có kiểm soát và/hoặc tạo attestation gắn với image digest, rồi xác minh chữ ký của attestation. Không coi JSON tự khai báo là provenance đáng tin nếu builder hoặc kênh ghi file có thể bị chỉnh sửa.
+This metadata is a **template**; replace placeholders before use. To guarantee integrity, save SBOMs in a controlled artifact store and/or generate an attestation bound to the image digest, then verify the attestation signature. Do not treat self-asserted JSON as trustworthy provenance if the builder or file-writing channel can be tampered with.
 
-### 5.3. SBOM khác báo cáo lỗ hổng
+### 5.3. SBOM vs. Vulnerability Report
 
-| SBOM | Báo cáo scanner |
+| SBOM | Scanner Report |
 | --- | --- |
-| Thành phần và phiên bản hiện diện | Thành phần bị khớp với advisory đã biết |
-| Có thể lưu để đối chiếu CVE sau này | Kết quả phụ thuộc database tại thời điểm quét |
-| Phục vụ inventory, truy vết release | Phục vụ xử lý CVE và release gate |
-| Không tự đánh giá khai thác | Có severity nhưng cần thêm phân tích reachability |
+| Present components and versions | Components matched against known advisories |
+| Stored for future CVE lookups | Results depend on database state at scan time |
+| Supports inventory and release traceability | Supports CVE remediation and release gates |
+| Does not assess exploitability itself | Includes severity, but requires reachability analysis |
 
-Nên lưu cả SBOM và báo cáo scan cùng **artifact digest**, commit và build ID để tránh việc báo cáo của phiên bản này bị dùng cho phiên bản khác.
+Store both SBOMs and scan reports alongside the **artifact digest**, commit, and build ID so reports from one version are never misapplied to another.
 
-## 6. Build và quét container image
+## 6. Building and Scanning Container Images
 
-### 6.1. Hai tầng rủi ro trong image
+### 6.1. Two Risk Layers in an Image
 
-Một image Java thường gồm:
+A Java image typically comprises:
 
-1. **Base image:** Linux packages, TLS libraries, JRE/JDK và cấu hình runtime.
-2. **Application layer:** JAR, dependency, cấu hình, thư viện native và các file do Dockerfile thêm vào.
+1. **Base image:** Linux packages, TLS libraries, JRE/JDK, and runtime config.
+2. **Application layer:** JARs, dependencies, configurations, native libraries, and files added by the Dockerfile.
 
-Quét dependency trước build giúp phát hiện vấn đề trong source graph; **quét image cuối** mới phản ánh nhiều thành phần thực sự được đóng gói. Trivy, Grype hoặc scanner tương đương có thể phát hiện OS packages và dependencies được hỗ trợ, nhưng mỗi công cụ có giới hạn nhận diện và nguồn advisory riêng.
+Scanning dependencies pre-build catches issues in the source graph; **scanning the final image** captures what is actually packaged. Trivy, Grype, or equivalent scanners detect supported OS packages and dependencies, though each tool has detection limits and its own advisory feeds.
 
-### 6.2. Dockerfile tối giản cho Spring Boot
+### 6.2. Minimal Dockerfile for Spring Boot
 
-Ví dụ một build Java đã tạo file **target/shop-api.jar**:
+Assuming a Java build already produced **target/shop-api.jar**:
 
 ~~~dockerfile
 FROM eclipse-temurin:21-jre
@@ -220,67 +220,67 @@ EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Những ý cần kiểm tra:
+Checklist items:
 
-- Dùng **JRE** thay JDK khi ứng dụng runtime không cần công cụ build.
-- Chạy với **UID không phải root**. Ứng dụng cần ghi file vào thư mục nào thì cấp quyền đúng thư mục đó; tránh cấp quyền ghi toàn filesystem.
-- Chọn base image từ nguồn đáng tin và **pin theo digest thật** trong pipeline production, ví dụ cú pháp **FROM repository:tag@sha256:...** sau khi xác minh digest.
-- Tạo **.dockerignore** để tránh copy file bí mật hoặc output thừa vào build context.
-- Không đưa AccessKey, token hoặc password vào Dockerfile **ARG/ENV** hay layer; nếu build cần secret, dùng cơ chế secret mount của builder theo hướng dẫn được phê duyệt.
-- Có thể bật read-only root filesystem, drop capabilities, seccomp và liveness/readiness probes ở Kubernetes sau khi xác minh ứng dụng hỗ trợ.
+- Use a **JRE** instead of a JDK when the runtime does not need build tools.
+- Run with a **non-root UID**. Grant write permissions only to specific directories the app needs; avoid making the entire filesystem writable.
+- Choose base images from trusted sources and **pin by real digest** in production pipelines—e.g., **FROM repository:tag@sha256:...** after verifying the digest.
+- Create **.dockerignore** to keep secrets and extraneous outputs out of the build context.
+- Never pass AccessKeys, tokens, or passwords via Dockerfile **ARG/ENV** or layers; if builds need secrets, use approved builder secret mounts.
+- Enable read-only root filesystems, drop capabilities, seccomp, and Kubernetes liveness/readiness probes once application compatibility is verified.
 
-Image tối giản và non-root làm giảm bề mặt tấn công, nhưng không chứng minh không có CVE. Mỗi lần cập nhật base image phải chạy lại test và scan.
+Minimal, non-root images reduce attack surface but do not prove zero CVEs. Re-run tests and scans every time the base image updates.
 
-### 6.3. Quét image trước khi đẩy lên ACR
+### 6.3. Scanning Images Before Pushing to ACR
 
-Ví dụ pipeline shell, giả sử Docker và Trivy đã được cài với phiên bản được pin:
+Pipeline shell example, assuming Docker and Trivy are installed at pinned versions:
 
 ~~~bash
 IMAGE="registry.example.invalid/team/shop-api:commit-abcdef"
 
 docker build --pull -t "$IMAGE" .
 
-# Lưu báo cáo để review; lệnh này chỉ sinh JSON.
+# Save report for review; this command only generates JSON.
 trivy image --format json --output image-scan.json "$IMAGE"
 
-# Gate minh họa theo mức độ nghiêm trọng.
+# Illustrative severity-based gate.
 trivy image --severity HIGH,CRITICAL --exit-code 1 "$IMAGE"
 ~~~
 
-Trivy có thể lấy dữ liệu CVE từ database được cập nhật; cần cấu hình cache và nguồn dữ liệu đáng tin. Exit code **1** ở lệnh gate nghĩa là công cụ tìm thấy phát hiện phù hợp chính sách (hoặc xử lý lỗi tùy công cụ và tình huống); pipeline cần phân biệt **quét thành công nhưng phát hiện CVE** với **quét không chạy được**.
+Trivy pulls CVE data from an updated database; configure caches and trusted data sources. Exit code **1** on the gate command indicates findings matching policy (or tool error depending on scenario); pipelines must distinguish **scan succeeded and found CVEs** from **scanner failed to execute**.
 
-Không đưa chính sách như **--ignore-unfixed** vào mặc định chỉ để pass: thiếu bản sửa không đồng nghĩa không có rủi ro. Nếu tổ chức chọn bỏ qua một nhóm phát hiện theo điều kiện, cần có danh mục ngoại lệ và ngày xem xét lại.
+Do not enable flags like **--ignore-unfixed** by default just to pass: lacking a patch does not eliminate risk. If an organization accepts ignoring certain findings conditionally, track an exception list with review dates.
 
-### 6.4. Kiểm tra image sai cấu hình và secret
+### 6.4. Checking Misconfigurations and Secrets in Images
 
-Ngoài CVE, nên kiểm tra:
+Beyond CVEs, check for:
 
-- Container chạy root, filesystem writable không cần thiết.
-- Expose cổng hoặc package/tool phát sinh rủi ro không cần thiết.
-- Secret, khóa truy cập, file cấu hình production bị copy vào image.
-- Dockerfile tải binary không rõ checksum, dùng tag trôi hoặc chạy script từ URL không kiểm chứng.
-- Package và runtime đã EOL.
+- Containers running as root, unnecessary writable filesystems.
+- Exposed ports or packages/tools introducing unnecessary risk.
+- Secrets, access keys, or production config files copied into images.
+- Dockerfiles downloading unchecksummed binaries, using drifting tags, or executing scripts from unverified URLs.
+- EOL packages and runtimes.
 
-Scanner có chức năng misconfiguration và secret scanning tùy công cụ. Phải phân biệt kết quả quét với kiểm thử runtime và phân quyền cluster; image sạch CVE vẫn có thể bị khai thác nếu ứng dụng có lỗi logic.
+Scanners offer misconfiguration and secret scanning depending on the tool. Distinguish scan results from runtime testing and cluster RBAC; a CVE-free image can still be exploited via application logic flaws.
 
-## 7. Alibaba Cloud Container Registry (ACR) trong chuỗi bảo vệ
+## 7. Alibaba Cloud Container Registry (ACR) in the Defense Chain
 
-**ACR** là nơi lưu và phân phối container images/artifacts phù hợp cho workload Alibaba Cloud. Với các edition/tính năng được hỗ trợ, hệ sinh thái Alibaba Cloud còn cung cấp khả năng quét lỗ hổng, quản lý image và tích hợp bảo mật thông qua các sản phẩm như **Security Center**. Kiểm tra chính xác edition, region, quyền RAM, quota, chính sách image scanning và cách hiển thị kết quả trước khi dựa vào tính năng này.
+**ACR** stores and distributes container images/artifacts for Alibaba Cloud workloads. On supported editions/features, the Alibaba Cloud ecosystem also offers vulnerability scanning, image governance, and security integration via products like **Security Center**. Verify exact edition, region, RAM permissions, quotas, image scanning policies, and reporting behavior before relying on built-in features.
 
-### 7.1. Thiết lập registry theo nguyên tắc tối thiểu
+### 7.1. Configuring the Registry with Least Privilege
 
-- Tạo namespace/repository rõ ràng cho từng nhóm ứng dụng và môi trường.
-- Phân quyền **push** cho danh tính CI đã tin cậy; workload ACK thường chỉ cần **pull**.
-- Dùng kết nối nội bộ/VPC endpoint khi được hỗ trợ và phù hợp mạng, giảm phụ thuộc traffic Internet.
-- Bảo vệ các phiên bản release, kiểm soát overwrite/delete tag và retention theo khả năng registry.
-- Bật audit, cảnh báo hành vi bất thường và đối chiếu ai đã push/delete artifact.
-- Cấu hình image scanning theo khả năng gói; nếu service scanner không bao phủ artifact, dùng scanner trong CI như bước bắt buộc.
+- Create clear namespaces/repositories per application group and environment.
+- Grant **push** permissions to trusted CI identities; ACK workloads usually need **pull** only.
+- Use private/VPC endpoints when supported and network-appropriate to reduce Internet exposure.
+- Protect release versions, restricting tag overwrite/deletion and configuring retention per registry capabilities.
+- Enable auditing, alert on anomalous activity, and correlate who pushed/deleted artifacts.
+- Configure image scanning per plan capabilities; if service scanning does not cover an artifact, enforce CI scanning as a mandatory step.
 
-Một registry có thể chứa tag và digest của cùng một image. **Tag là nhãn dễ đổi**, còn **digest SHA-256** định danh nội dung của manifest/artifact trong OCI registry theo ngữ nghĩa phân phối. Để triển khai tái lập, GitOps manifest nên dùng digest đã qua gate.
+A registry can hold tags and digests for the same image. **Tags are mutable labels**, whereas **SHA-256 digests** identify manifest/artifact content in an OCI registry under distribution semantics. For reproducible deployments, GitOps manifests should use gated digests.
 
-### 7.2. Quy trình push và lấy digest
+### 7.2. Push and Digest Retrieval Flow
 
-Trong CI, sau khi scanner đạt và đã xác thực ACR qua cơ chế được phê duyệt:
+In CI, after scanners pass and ACR authentication succeeds via an approved mechanism:
 
 ~~~bash
 IMAGE="registry.example.invalid/team/shop-api:commit-abcdef"
@@ -288,33 +288,33 @@ REPOSITORY="registry.example.invalid/team/shop-api"
 
 docker push "$IMAGE"
 
-# Ví dụ dùng crane để lấy digest từ registry sau khi push.
+# Example using crane to retrieve the digest from the registry after pushing.
 DIGEST=$(crane digest "$IMAGE")
 IMAGE_REF="$REPOSITORY@$DIGEST"
 printf 'Image release: %s\n' "$IMAGE_REF"
 ~~~
 
-Tag **commit-abcdef** trong ví dụ chỉ minh họa; thực tế dùng commit đầy đủ hoặc build ID đảm bảo không xung đột, kiểm soát quyền overwrite tag. **crane** là tiện ích bên ngoài, cần cài/pin version trong runner. Sau khi lấy digest, mọi thao tác ký, attest và cập nhật GitOps cần dùng đúng **IMAGE_REF** này để tránh tình trạng tag bị dịch chuyển giữa các bước.
+Tag **commit-abcdef** is illustrative; in practice use full commits or conflict-free build IDs and control tag overwrites. **crane** is an external utility that must be installed/pinned in the runner. Once the digest is captured, all signing, attesting, and GitOps updates must use this exact **IMAGE_REF** so tag drift between steps cannot occur.
 
-Nếu image là **multi-architecture manifest list/index**, digest của manifest index khác digest của image theo từng platform. Quy trình scan/sign/verify phải ghi rõ đối tượng cần kiểm tra và chính sách cho các kiến trúc chạy trong ACK.
+For **multi-architecture manifest lists/indexes**, the index digest differs from per-platform image digests. Scan/sign/verify workflows must specify which target is checked and define policies for architectures running in ACK.
 
-## 8. Artifact provenance: chứng minh nguồn gốc bản build
+## 8. Artifact Provenance: Proving Build Origin
 
-**Provenance** là thông tin về **artifact nào đã được build, bởi builder nào, từ nguồn nào, với tham số và quy trình nào**. Một attestation tiêu chuẩn có thể dùng mô hình **in-toto** và schema provenance **SLSA**; mục đích là cung cấp bằng chứng máy có thể kiểm tra để hỗ trợ chính sách.
+**Provenance** records **which artifact was built, by which builder, from which source, with which parameters and process**. Standard attestations often follow the **in-toto** model and **SLSA** provenance schema to supply machine-verifiable policy evidence.
 
-### 8.1. Những trường nguồn gốc quan trọng
+### 8.1. Key Provenance Fields
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| Subject artifact digest | Artifact được chứng thực chính xác |
-| Source repository + commit | Code nguồn của build |
-| Build definition | Workflow và bước build được dùng |
-| Builder identity | Hệ thống/danh tính đã tạo build |
-| Build invocation | Build ID, thời điểm, tham số được phép công khai |
-| Materials/dependencies | Đầu vào hoặc bản tham chiếu của build khi schema hỗ trợ |
-| Signature / trust root | Khả năng kiểm tra ai phát hành attestation và dữ liệu có bị sửa |
+| Subject artifact digest | Exact artifact being attested |
+| Source repository + commit | Source code of the build |
+| Build definition | Workflow and build steps used |
+| Builder identity | System/identity that executed the build |
+| Build invocation | Build ID, timestamp, public-safe parameters |
+| Materials/dependencies | Build inputs or references when schema supports |
+| Signature / trust root | Verifies who issued the attestation and detects tampering |
 
-Ví dụ một dòng metadata **không phải attestation có chữ ký**:
+Example metadata snippet **that is not a signed attestation**:
 
 ~~~json
 {
@@ -326,55 +326,55 @@ Ví dụ một dòng metadata **không phải attestation có chữ ký**:
 }
 ~~~
 
-Một JSON do bất cứ ai viết ra không đủ chứng minh nguồn gốc. Để sử dụng làm release gate, metadata phải được tạo bằng quy trình build **được tin cậy**, có subject digest đúng, được ký/chứng thực theo trust model của tổ chức và được verifier kiểm tra **danh tính người/builder phát hành**, không chỉ kiểm tra chữ ký về mặt toán học.
+Arbitrary JSON written by anyone does not prove origin. To serve as a release gate, metadata must be emitted by a **trusted** build process, specify the right subject digest, be signed/attested under the organization's trust model, and have the verifier validate the **issuing builder's identity**—not merely mathematical signature validity.
 
-### 8.2. Khác nhau giữa chữ ký, SBOM và provenance
+### 8.2. Differences Between Signatures, SBOM, and Provenance
 
-| Bằng chứng | Trả lời câu hỏi | Điều không chứng minh |
+| Evidence | Question Answered | What It Does Not Prove |
 | --- | --- | --- |
-| Image digest | Có đúng byte/manifest artifact được tham chiếu? | Ai đã build hoặc có an toàn không |
-| Chữ ký image | Danh tính/khóa được tin có ký digest này không? | Image không có CVE |
-| SBOM | Image gồm những package nào theo công cụ phát hiện? | Mỗi package an toàn hoặc build đáng tin |
-| Scan result | Công cụ phát hiện gì với database và chính sách tại thời điểm scan? | Toàn bộ rủi ro đã được loại bỏ |
-| Build provenance | Artifact được build từ nguồn/workflow/builder nào theo attestation | Builder có an toàn nếu trust model sai |
-| Admission decision | Image đáp ứng rule hiện hành trước khi vào cluster? | Runtime không bao giờ bị khai thác |
+| Image digest | Are these the exact referenced manifest/artifact bytes? | Who built it or whether it is secure |
+| Image signature | Did a trusted identity/key sign this digest? | That the image has zero CVEs |
+| SBOM | Which packages are in the image per the tool? | That each package is safe or the build is trustworthy |
+| Scan result | What did the scanner find against its DB/policy at scan time? | That all risk is eliminated |
+| Build provenance | Which source/workflow/builder created the artifact per attestation | That the builder is safe if the trust model is flawed |
+| Admission decision | Did the image meet active rules before entering the cluster? | That runtime can never be exploited |
 
-Chữ ký và provenance có giá trị khi gắn chặt với **artifact digest**. Nếu image được build lại dù cùng source commit, digest có thể đổi; cần tạo chứng cứ mới cho artifact mới.
+Signatures and provenance only hold value when bound to an **artifact digest**. Rebuilding the same source commit can change the digest, requiring fresh evidence for the new artifact.
 
-### 8.3. SLSA và mức độ tin cậy
+### 8.3. SLSA and Trust Levels
 
-**SLSA (Supply-chain Levels for Software Artifacts)** là một khung nâng độ tin cậy của chuỗi build. Các yêu cầu và cấp độ phụ thuộc phiên bản đặc tả; khi áp dụng cần đọc đúng phiên bản. Trong thực hành:
+**SLSA (Supply-chain Levels for Software Artifacts)** is a framework for raising build chain assurance. Requirements and levels depend on the specification version; read the exact target version when adopting. In practice:
 
-1. Giảm khả năng thay đổi workflow trái phép.
-2. Tách quyền build khỏi quyền deploy và quyền phát hành chứng cứ.
-3. Thu provenance **tự động từ builder có danh tính xác minh được**.
-4. Chứng thực subject digest và source revision.
-5. Verifier chỉ chấp nhận builder/source/workflow được allowlist.
-6. Tránh dựa trên trường dữ liệu tự khai từ runner bị chiếm quyền.
+1. Reduce the ability to modify workflows without authorization.
+2. Separate build permissions from deploy permissions and evidence issuance.
+3. Capture provenance **automatically from a builder with verifiable identity**.
+4. Attest both subject digest and source revision.
+5. Verifiers accept only allowlisted builders/sources/workflows.
+6. Avoid relying on self-reported data from a potentially compromised runner.
 
-Provenance có thể chứng minh quy trình tạo artifact đạt những điều kiện nhất định, nhưng **không thay thế SCA, image scan và kiểm thử ứng dụng**.
+Provenance can verify that artifact creation met specific criteria, yet **never replaces SCA, image scanning, and application testing**.
 
-## 9. Ký image và xác minh với Sigstore Cosign
+## 9. Image Signing and Verification with Sigstore Cosign
 
-**Cosign** là một công cụ của hệ sinh thái Sigstore hỗ trợ ký và xác minh OCI images, cũng như một số dạng attestation. Hai hướng phổ biến:
+**Cosign** is a Sigstore ecosystem tool supporting signing and verifying OCI images and attestations. Two common approaches:
 
-- **Key-managed signing:** dùng khóa được quản lý an toàn, có thể tích hợp giải pháp KMS nếu tool và môi trường hỗ trợ. Cần quy định quyền ký, vòng đời/rotation và xử lý khóa bị lộ.
-- **Keyless signing:** dùng danh tính từ OIDC của CI và chứng thư ngắn hạn theo quy trình Sigstore; verifier phải kiểm tra **OIDC issuer và certificate identity** mong đợi, không chỉ việc chữ ký hợp lệ.
+- **Key-managed signing:** uses securely managed keys, optionally integrated with KMS if supported by tooling and environment. Requires signing permissions, rotation lifecycle, and key-compromise procedures.
+- **Keyless signing:** uses CI OIDC identity and short-lived certificates under Sigstore workflows; verifiers must assert expected **OIDC issuer and certificate identity**, not just signature validity.
 
-### 9.1. Ví dụ ký theo digest
+### 9.1. Digest Signing Example
 
-Giả sử image đã được push lên ACR và biến **IMAGE_REF** chứa đúng repository@sha256:digest:
+Assuming the image was pushed to ACR and **IMAGE_REF** holds the exact repository@sha256:digest:
 
 ~~~bash
-# Chỉ chạy trên CI có quyền phát hành và danh tính OIDC hợp lệ.
+# Run only on CI with release authority and valid OIDC identity.
 cosign sign --yes "$IMAGE_REF"
 ~~~
 
-Đây là ví dụ **keyless** trong môi trường có cấu hình danh tính hỗ trợ. Nếu runner không có OIDC hoặc môi trường không cho truy cập hệ thống xác minh/nhật ký cần thiết, lệnh có thể thất bại; tổ chức có thể dùng khóa trong KMS hoặc phương án chữ ký khác đã phê duyệt. Không đưa private key vào repository hoặc biến CI không được bảo vệ.
+This is a **keyless** example in an environment configured for identity support. If the runner lacks OIDC or cannot reach required verification/transparency services, it may fail; organizations can use KMS keys or other approved signing schemes. Never put private keys in repositories or unprotected CI variables.
 
-### 9.2. Ví dụ xác minh keyless có ràng buộc danh tính
+### 9.2. Identity-Bound Keyless Verification Example
 
-Ví dụ giả định pipeline phát hành nằm ở GitHub Actions, repository và workflow được phép xác định rõ:
+Assuming the release pipeline lives in GitHub Actions with an explicitly permitted repository and workflow:
 
 ~~~bash
 cosign verify \
@@ -385,25 +385,25 @@ cosign verify \
   "$IMAGE_REF"
 ~~~
 
-**example-org/shop** là giá trị giả; phải thay bằng danh tính CI thực tế. Nếu tổ chức dùng CI khác, OIDC issuer/certificate identity cũng khác. Không sao chép lệnh này nguyên xi rồi kỳ vọng xác minh chữ ký từ Codeup, Jenkins hoặc các runner không dùng cùng identity. Với key-based signing, dùng cách xác minh tương ứng và tin cậy public key đúng nguồn.
+**example-org/shop** is a dummy value; substitute your real CI identity. Other CI systems have different OIDC issuers/certificate identities—never copy this command verbatim expecting to verify signatures from Codeup, Jenkins, or runners using different identities. For key-based signing, use the corresponding verification method trusting the right public key.
 
-**Quan trọng:** cosign verify chữ ký image chưa xác nhận provenance có source commit/workflow được phép, và chưa xác nhận scan gate pass. Khi dùng attestation, cần **verify attestation + predicate + signer identity + subject digest + nội dung chính sách**.
+**Important:** cosign verifying an image signature does not verify provenance's allowed source commit/workflow, nor that the scan gate passed. When using attestations, **verify attestation + predicate + signer identity + subject digest + policy contents**.
 
-### 9.3. Tránh các lỗi phổ biến
+### 9.3. Avoiding Common Mistakes
 
-- Ký **tag trôi** thay vì digest, rồi deploy tag đã đổi nội dung.
-- Chấp nhận “chữ ký hợp lệ từ bất kỳ ai” thay vì giới hạn danh tính release.
-- Gắn chữ ký cho image chưa đạt scan hoặc không cùng digest đã kiểm tra.
-- Tạo provenance bằng file tự khai trong chính job không được bảo vệ.
-- Cho phép cùng một tài khoản có thể sửa main, sửa workflow, ký image và tự deploy production mà không có review.
-- Lưu private key trong secret dùng chung rộng hoặc in dữ liệu khóa ra log.
-- Không có quy trình thu hồi lòng tin khi signer hoặc runner bị lộ.
+- Signing a **mutable tag** instead of a digest, then deploying after the tag changes.
+- Accepting "a valid signature from anyone" rather than pinning the release identity.
+- Signing an image that failed scans or differs from the tested digest.
+- Generating provenance via a self-written file inside an unprotected job.
+- Allowing the same account to edit main, edit workflows, sign images, and deploy to production without review.
+- Storing private keys in broadly shared secrets or printing key data to logs.
+- Lacking a trust-revocation process when a signer or runner is compromised.
 
-## 10. GitOps: chuyển artifact đã kiểm tra thành triển khai được phép
+## 10. GitOps: Turning Vetted Artifacts into Authorized Deployments
 
-Trong GitOps, cluster được đồng bộ từ trạng thái mong muốn trong Git. Bộ điều khiển như **Argo CD** có thể theo dõi repository manifest/Kustomize/Helm và áp dụng thay đổi vào ACK. Để chống việc tag đổi nội dung sau review, manifest cần tham chiếu **image theo digest**.
+In GitOps, the cluster syncs from desired state in Git. Controllers like **Argo CD** watch manifest/Kustomize/Helm repositories and apply changes to ACK. To stop tags from drifting after review, manifests must reference **images by digest**.
 
-### 10.1. Ví dụ manifest Kubernetes
+### 10.1. Kubernetes Manifest Example
 
 ~~~yaml
 apiVersion: apps/v1
@@ -428,47 +428,47 @@ spec:
             - containerPort: 8080
 ~~~
 
-Giá trị **<digest-64-hex>** phải thay bằng digest thật trước khi apply. Kể cả khi dùng tag trong workflow build, **GitOps manifest production** nên được cập nhật bằng digest đã được scan và ký.
+Replace **<digest-64-hex>** with the real digest before applying. Even if tags are used during build workflows, **production GitOps manifests** should be updated with scanned and signed digests.
 
-### 10.2. Quy trình promotion an toàn
+### 10.2. Secure Promotion Workflow
 
-1. CI chạy test và SCA trên commit đã review.
-2. CI build image, quét image cuối và tạo SBOM.
-3. Nếu gate đạt, CI push lên ACR, lấy digest và sinh/sign bằng chứng với identity được phép.
-4. Bot hoặc người vận hành tạo **PR tới repository GitOps** để đổi image digest của một môi trường cụ thể.
-5. PR hiển thị digest cũ/mới, source commit, link kết quả scan, SBOM/provenance và danh tính release.
-6. Reviewer xác minh chính sách, phê duyệt PR; controller GitOps đồng bộ theo quyền của môi trường.
-7. **Admission policy** ở ACK kiểm tra image trước khi Pod được nhận, theo khả năng giải pháp triển khai.
-8. Sau rollout, theo dõi health, error rate, latency, số replica và khả năng rollback về digest đã biết tốt.
+1. CI runs tests and SCA on reviewed commits.
+2. CI builds the image, scans the final image, and generates an SBOM.
+3. If gates pass, CI pushes to ACR, retrieves the digest, and generates/signs evidence using an authorized identity.
+4. A bot or operator opens a **PR against the GitOps repository** changing the target environment's image digest.
+5. The PR displays old/new digests, source commit, links to scan results, SBOM/provenance, and release identity.
+6. Reviewers verify policy and approve the PR; the GitOps controller syncs using environment-scoped permissions.
+7. An **admission policy** in ACK validates the image before accepting Pods, per your deployed solution.
+8. Post-rollout, monitor health, error rates, latency, replica counts, and ability to roll back to a known-good digest.
 
-Argo CD là **bộ điều khiển trạng thái**, không tự động là bộ kiểm tra chữ ký hay CVE. Nếu cần enforce, tích hợp thêm admission policy (ví dụ Kyverno, OPA Gatekeeper kết hợp image verification, hoặc giải pháp hỗ trợ khác) và quản lý policy như code. Các CRD/field/cấu hình cụ thể thay đổi theo phiên bản admission controller nên cần đối chiếu trước khi áp dụng.
+Argo CD is a **state reconciliation controller**, not an automatic signature or CVE verifier. To enforce policies, integrate admission controllers (e.g., Kyverno, OPA Gatekeeper with image verification, or another supported solution) and manage policies as code. Specific CRDs/fields/configs vary by admission controller version, so check docs before applying.
 
-### 10.3. Những điều kiện một admission policy nên kiểm tra
+### 10.3. What an Admission Policy Should Check
 
-| Điều kiện | Mục tiêu |
+| Condition | Objective |
 | --- | --- |
-| Image đến từ registry/repository được phép | Hạn chế nguồn tải artifact không được quản lý |
-| Image được pin bằng digest | Tránh tag trôi |
-| Signature hợp lệ với signer được tin | Kiểm tra integrity và danh tính phát hành |
-| Provenance subject khớp image digest | Ngăn dùng bằng chứng của artifact khác |
-| Source repo/branch/workflow/builder nằm trong allowlist | Ngăn nguồn build không được phê duyệt |
-| SBOM/scan attestation đáp ứng policy nếu được sử dụng | Gắn kiểm tra bảo mật với release |
-| Ngoại lệ giới hạn namespace/image/thời gian | Có xử lý tình huống khẩn cấp nhưng giảm phạm vi rủi ro |
+| Image comes from an allowed registry/repository | Block unmanaged artifact sources |
+| Image is pinned by digest | Prevent tag drift |
+| Valid signature from a trusted signer | Verify integrity and release identity |
+| Provenance subject matches image digest | Prevent substituting evidence from another artifact |
+| Source repo/branch/workflow/builder in allowlist | Block unapproved build sources |
+| SBOM/scan attestation meets policy if used | Bind security checks to releases |
+| Namespace/image/time-bound exceptions | Allow emergency handling with minimized blast radius |
 
-Policy engine phải được cấu hình để **từ chối hoặc kiểm soát đúng** các trường hợp thiếu chứng cứ. Đồng thời cần thiết kế tính sẵn sàng của webhook/policy engine và đường khôi phục có quyền để tránh chặn toàn bộ cluster khi dịch vụ xác minh sự cố.
+Policy engines must be configured to **deny or properly govern** missing evidence. Also design webhook/policy engine high availability and authorized break-glass recovery paths so verification outages do not lock down the entire cluster.
 
-## 11. Ví dụ pipeline CI theo từng cổng kiểm tra
+## 11. Sample CI Pipeline Across Verification Gates
 
-Đoạn shell sau minh họa **logic pipeline** trên runner đã được cấp quyền, có các công cụ Maven, Docker, Trivy, Syft, crane và cosign. Các lệnh không phải workflow hoàn chỉnh: việc đăng nhập ACR, cài/pin tool, quyền OIDC/KMS, chuẩn bị source và tạo PR GitOps do hệ thống CI triển khai riêng.
+The shell snippet below illustrates **pipeline logic** on an authorized runner with Maven, Docker, Trivy, Syft, crane, and cosign installed. These commands are not a complete workflow: ACR login, tool pinning, OIDC/KMS permissions, source checkout, and opening GitOps PRs are implemented by your CI platform.
 
 ~~~bash
 set -euo pipefail
 
-# A. Kiểm tra mã nguồn, dependency và tests
+# A. Check source code, dependencies, and tests
 mvn -B clean verify
 trivy fs --scanners vuln --severity HIGH,CRITICAL --exit-code 1 .
 
-# B. Build image và quét artifact cuối
+# B. Build image and scan final artifact
 IMAGE="registry.example.invalid/team/shop-api:commit-abcdef"
 REPOSITORY="registry.example.invalid/team/shop-api"
 docker build --pull -t "$IMAGE" .
@@ -476,222 +476,222 @@ trivy image --format json --output image-scan.json "$IMAGE"
 trivy image --severity HIGH,CRITICAL --exit-code 1 "$IMAGE"
 syft "$IMAGE" -o cyclonedx-json=sbom.cdx.json
 
-# C. Publish chỉ sau khi gate ở trên đạt
+# C. Publish only after gates above pass
 docker push "$IMAGE"
 DIGEST=$(crane digest "$IMAGE")
 IMAGE_REF="$REPOSITORY@$DIGEST"
 
-# D. Ký digest trong CI có OIDC/key policy phù hợp
+# D. Sign digest in CI with appropriate OIDC/key policy
 cosign sign --yes "$IMAGE_REF"
 
-# E. Phần tiếp theo của pipeline:
-# - Tạo/lưu provenance từ trusted builder gắn với IMAGE_REF
-# - Xác minh scan, SBOM, attestation và identity theo policy
-# - Tạo PR GitOps để cập nhật IMAGE_REF
+# E. Subsequent pipeline steps:
+# - Generate/store provenance from trusted builder bound to IMAGE_REF
+# - Verify scan, SBOM, attestation, and identity per policy
+# - Open GitOps PR to update IMAGE_REF
 printf 'Approved candidate image: %s\n' "$IMAGE_REF"
 ~~~
 
-**Điều kiện quan trọng trước khi copy:** phần image name, build input, certificate identity, registry authentication và các lệnh tạo provenance phải do đội dự án điền. Lệnh **mvn clean verify** có thể tạo JAR với tên khác **target/shop-api.jar** trong Dockerfile của bài học; build script cần thống nhất tên artifact. Đoạn shell cố ý dừng ở **release candidate** và không tự tạo PR/áp dụng production nếu chưa có cơ chế review.
+**Important prerequisites before copying:** image names, build inputs, certificate identities, registry auth, and provenance generation commands must be filled in by your project team. **mvn clean verify** may produce a JAR named differently from **target/shop-api.jar** in this lesson's Dockerfile; align artifact names in the build script. The shell snippet intentionally stops at **release candidate** without auto-creating PRs or applying to production without review.
 
-### 11.1. Định nghĩa trạng thái từng gate
+### 11.1. Defining Each Gate's Status
 
 | Gate | PASS | FAIL |
 | --- | --- | --- |
-| Unit/integration tests | Đạt ngưỡng test | Lỗi hoặc không chạy được |
-| Dependency SCA | Không có phát hiện vượt policy hoặc có exception hợp lệ | CVE vượt policy, scanner thiếu dữ liệu cần thiết |
-| Image scan | Final image đạt policy | CVE/secret/misconfig vượt policy |
-| SBOM | Sinh được SBOM đúng image/version | Thiếu SBOM hoặc metadata không khớp digest |
-| Provenance | Trusted builder, source, workflow và subject digest xác minh được | Không có bằng chứng hoặc signer/builder không được phép |
-| Image signature | Xác minh đúng digest và identity | Chữ ký thiếu/sai/không nằm trong allowlist |
-| GitOps review | PR có phê duyệt, manifest pin digest | Thay tag trôi, thiếu review hoặc chứng cứ |
-| Admission | Image thỏa chính sách namespace/cluster | Image từ nguồn lạ, digest hoặc chứng thực sai |
+| Unit/integration tests | Meets test thresholds | Failures or unable to run |
+| Dependency SCA | No policy-violating findings, or valid exception | Policy-violating CVEs, scanner missing required data |
+| Image scan | Final image passes policy | CVEs/secrets/misconfigs violate policy |
+| SBOM | SBOM generated matching image/version | Missing SBOM or metadata mismatches digest |
+| Provenance | Trusted builder, source, workflow, and subject digest verified | Missing evidence or unauthorized signer/builder |
+| Image signature | Matches digest and identity | Missing/invalid/unallowlisted signature |
+| GitOps review | PR approved, manifest pins digest | Mutable tag used, missing review or evidence |
+| Admission | Image satisfies namespace/cluster policy | Untrusted source, wrong digest, or invalid attestation |
 
-Nên phân biệt rõ **scanner failed** với **scanner passed, no findings**. Nếu CVE database không tải được nhưng pipeline vẫn coi là pass, chất lượng gate suy giảm âm thầm.
+Clearly distinguish **scanner failed** from **scanner passed, no findings**. If the CVE database fails to download yet the pipeline marks it green, gate quality silently degrades.
 
-### 11.2. Tránh quyền CI quá rộng
+### 11.2. Avoiding Over-Privileged CI
 
-Pipeline nên tách quyền:
+Pipelines should separate permissions:
 
-- **Job kiểm thử/scan:** không cần quyền push registry hoặc deploy cluster.
-- **Job publish:** chỉ được push repository ACR cần thiết, trong nhánh/tag release được phê duyệt.
-- **Job ký/attest:** chỉ có quyền ký từ môi trường và workflow đáng tin; chứng thực đúng image digest.
-- **Job cập nhật GitOps:** quyền tạo PR vào repo cấu hình, không được tự bypass branch protection.
-- **GitOps controller:** quyền deploy giới hạn theo namespace/resource; không cấp cluster-admin cho mọi workload.
+- **Test/scan job:** needs no registry push or cluster deploy rights.
+- **Publish job:** pushes only to the required ACR repository on approved release branches/tags.
+- **Sign/attest job:** holds signing rights only from trusted environments and workflows; attests the exact image digest.
+- **GitOps update job:** opens PRs on the config repo without bypassing branch protection.
+- **GitOps controller:** namespace/resource-scoped deploy rights; never grant cluster-admin for every workload.
 
-Ứng dụng đang chạy trên ACK chỉ cần quyền **pull image** phù hợp. Không truyền tài khoản push ACR vào Pod ở production.
+Applications running on ACK only need appropriate **image pull** permissions. Never inject ACR push accounts into production Pods.
 
-## 12. Vận hành rủi ro lỗ hổng, ngoại lệ và sự cố chuỗi cung ứng
+## 12. Operating Vulnerability Risk, Exceptions, and Supply Chain Incidents
 
-### 12.1. Từ phát hiện CVE đến bản vá
+### 12.1. From CVE Detection to Patching
 
-Mỗi finding cần có **owner, mức ưu tiên, deadline, trạng thái khắc phục và bằng chứng scan lại**. Không dựa duy nhất vào số lượng CVE; ví dụ một High đang bị khai thác trên service public có thể quan trọng hơn nhiều Medium không thể truy cập từ runtime.
+Every finding needs an **owner, priority, deadline, remediation status, and re-scan evidence**. Do not rely solely on CVE counts; an actively exploited High on a public service may matter far more than dozens of Mediums unreachable at runtime.
 
-Một backlog có thể phân loại:
+A triage backlog can classify findings as:
 
-| Mức độ | Quyết định mẫu |
+| Severity | Sample Decision |
 | --- | --- |
-| Khai thác thực tế trên endpoint public | Ưu tiên khẩn cấp, cân nhắc cách cô lập/chặn tạm thời |
-| Critical/High có fix, runtime bị ảnh hưởng | Nâng dependency/base image, test và build lại |
-| Không có fix nhưng có cách giảm thiểu | Ghi compensating controls, owner, review sớm |
-| False positive đã xác minh | Lưu nguồn đối chiếu và ngoại lệ có thời hạn |
-| Chỉ ảnh hưởng công cụ build | Xem rủi ro CI runner, nguồn quyền và secret; vẫn cần xử lý |
+| Active exploitation on public endpoint | Emergency priority; consider temporary isolation/blocking |
+| Critical/High with fix, runtime affected | Upgrade dependency/base image, test, and rebuild |
+| No fix available, mitigations exist | Record compensating controls, owner, early review |
+| Confirmed false positive | Document upstream reference and time-bound exception |
+| Affects build tooling only | Assess CI runner, permission, and secret risks; still remediate |
 
-**VEX (Vulnerability Exploitability eXchange)** là cách trao đổi đánh giá khả năng ảnh hưởng của lỗ hổng đến sản phẩm, không phải nhãn “bỏ qua CVE” tùy ý. Cần căn cứ kỹ thuật và người chịu trách nhiệm.
+**VEX (Vulnerability Exploitability eXchange)** communicates technical impact assessments for vulnerabilities rather than serving as an arbitrary "ignore CVE" label. It requires technical justification and accountable ownership.
 
-### 12.2. Quy trình exception có kiểm soát
+### 12.2. Controlled Exception Process
 
-Chỉ chấp nhận ngoại lệ khi có:
+Approve exceptions only when containing:
 
-1. **Artifact/package/CVE hoặc policy cụ thể**, không bỏ qua cả nhóm severity.
-2. **Lý do kỹ thuật và mức rủi ro** có bằng chứng.
-3. **Owner và người phê duyệt độc lập** khi rủi ro cao.
-4. **Biện pháp bù trừ** như giảm quyền, hạn chế mạng, tắt chức năng rủi ro.
-5. **Hạn hết hiệu lực**, cảnh báo trước hạn và yêu cầu quét lại.
-6. **Phạm vi môi trường**: dev không có quyền tự mở exception cho prod.
+1. **Specific artifact/package/CVE or policy**, never blanketing an entire severity level.
+2. **Technical rationale and risk level** backed by evidence.
+3. **Owner and independent approver** for high risks.
+4. **Compensating controls** such as reduced privileges, network restrictions, or disabling risky features.
+5. **Expiration date**, pre-expiry warnings, and mandatory re-scans.
+6. **Environment scope**: dev cannot self-approve exceptions for prod.
 
-Không nhúng ngoại lệ vĩnh viễn vào scanner CLI như một tùy chọn bỏ qua tất cả findings. Nếu một chính sách quá nhiều ngoại lệ, cần xem lại cách định nghĩa ngưỡng và chiến lược nâng dependency.
+Do not hardcode permanent exceptions into scanner CLIs as flags ignoring all findings. If a policy accumulates too many exceptions, revisit threshold definitions and dependency upgrade strategies.
 
-### 12.3. Khi phát hiện image bị giả mạo hoặc signer bị lộ
+### 12.3. Responding to Tampered Images or Compromised Signers
 
-1. Tạm dừng phát hành từ workflow/danh tính nghi vấn; tránh xóa bằng chứng.
-2. Xác định image digest, registry repository, các cluster/namespace đang chạy digest đó.
-3. Thu hồi quyền push/sign bị lộ, sửa workflow/runner/secret theo phạm vi thực tế.
-4. Xác minh lại chain of custody cho các image đang triển khai.
-5. Rollback có kiểm soát sang digest đã biết tốt **và đã được xác minh**.
-6. Tạo artifact mới từ builder sạch, quét, ký lại, cập nhật GitOps và admission policy khi cần.
-7. Lưu timeline từ Git audit, CI logs, ACR audit, ACK events và các hệ thống quan sát đã bật.
+1. Halt releases from suspect workflows/identities; preserve forensic evidence.
+2. Identify image digests, registry repositories, and clusters/namespaces running those digests.
+3. Revoke compromised push/sign rights and remediate workflows/runners/secrets per actual scope.
+4. Re-verify the chain of custody for deployed images.
+5. Perform controlled rollback to a known-good **and verified** digest.
+6. Rebuild from a clean builder, scan, re-sign, update GitOps, and tighten admission policies as needed.
+7. Preserve a timeline from Git audits, CI logs, ACR audits, ACK events, and enabled observability systems.
 
-Rollback về image có chữ ký nhưng chứa lỗ hổng đã biết không phải quyết định tự động an toàn. Phải cân nhắc song song rủi ro khai thác và độ sẵn sàng của hệ thống.
+Rolling back to a signed image containing known vulnerabilities is not automatically safe. Weigh exploitation risk alongside system availability.
 
-## 13. Quan sát pipeline, tuân thủ và kiểm soát chi phí
+## 13. Pipeline Observability, Compliance, and Cost Control
 
-Trên Alibaba Cloud, có thể sử dụng thông tin từ **ACR**, các tính năng bảo mật/scan được kích hoạt, log CI, Kubernetes audit log, và dịch vụ quan sát như **Simple Log Service (SLS)**, **CloudMonitor** hoặc sản phẩm phù hợp khác. Khả năng tích hợp cụ thể cần xác nhận trên tài khoản.
+On Alibaba Cloud, leverage signals from **ACR**, enabled security/scan features, CI logs, Kubernetes audit logs, and observability services like **Simple Log Service (SLS)**, **CloudMonitor**, or other suitable products. Verify specific integration capabilities on your account.
 
-### 13.1. Chỉ số vận hành nên theo dõi
+### 13.1. Operational Metrics to Track
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Tỷ lệ artifact có SBOM | Độ bao phủ inventory |
-| Tỷ lệ image được scan và ký | Mức thực thi release gate |
-| Thời gian từ CVE công bố đến vá | Tốc độ giảm rủi ro |
-| Số Critical/High còn mở theo SLA | Backlog thực tế |
-| Tỷ lệ scan thất bại vì tool/DB | Độ tin cậy pipeline |
-| Số exception quá hạn | Nợ rủi ro không được review |
-| Tỷ lệ workload chạy image pin digest | Tính tái lập triển khai |
-| Admission denials theo lý do | Phát hiện image/manifest không hợp lệ |
-| Thời gian build + scan + verify | Tác động lên tốc độ delivery |
+| Percentage of artifacts with SBOM | Inventory coverage |
+| Percentage of images scanned and signed | Release gate enforcement |
+| Time from CVE disclosure to patch | Risk-reduction velocity |
+| Open Critical/High findings vs. SLA | Real security backlog |
+| Scan failure rate from tool/DB issues | Pipeline reliability |
+| Overdue exceptions count | Unreviewed risk debt |
+| Workload percentage pinned by digest | Deployment reproducibility |
+| Admission denials by reason | Detection of invalid images/manifests |
+| Build + scan + verify duration | Impact on delivery speed |
 
-Không tối ưu pipeline bằng cách tắt scanner khi build chậm. Thay vào đó, phân lớp kiểm tra: quét nhanh cho PR, quét image cuối cho release, và **re-scan định kỳ** các digest đã triển khai khi database CVE có bản cập nhật mới.
+Do not speed up slow builds by turning off scanners. Instead, layer checks: fast scans on PRs, final image scans on releases, and **periodic re-scans** of deployed digests whenever CVE databases update.
 
-### 13.2. Lập ngân sách
+### 13.2. Budgeting
 
-Các thành phần có thể phát sinh chi phí:
+Cost drivers include:
 
-- Runner CI, CPU/memory/disk cho build và quét.
-- Kết nối tới advisory DB và registry, lưu cache.
-- Dung lượng và request lưu image/SBOM/attestation tại ACR/OSS hoặc artifact store.
-- Tính năng image security scanning, vulnerability management tùy edition/gói.
-- Lưu log CI, registry audit, ACK audit và retention.
-- Chi phí xây dựng vận hành policy, xử lý false positive và nâng dependency.
+- CI runners, CPU/memory/disk for building and scanning.
+- Network traffic to advisory DBs and registries, cache storage.
+- Storage and requests for images/SBOMs/attestations in ACR/OSS or artifact stores.
+- Image security scanning and vulnerability management features per edition/plan.
+- Retaining CI logs, registry audits, and ACK audit logs.
+- Operational overhead for policy engineering, false-positive triage, and dependency upgrades.
 
-Khi đưa vào vận hành, tham khảo bảng giá **tại region, edition và ngày áp dụng** của Alibaba Cloud. Một lần scan image 2 GB và một image 200 MB có overhead khác nhau; không thể suy giá chỉ từ số pipeline.
+When deploying operationally, check Alibaba Cloud pricing **for your exact region, edition, and effective date**. Scanning a 2 GB image versus a 200 MB image carries different overhead; costs cannot be extrapolated solely from pipeline counts.
 
-### 13.3. Tách trách nhiệm để tránh lỗ hổng quản trị
+### 13.3. Separating Responsibilities to Prevent Governance Gaps
 
-- Developer chịu trách nhiệm dependency/source fixes.
-- Platform team chịu trách nhiệm template CI, runner, registry IAM, image policy và GitOps controller.
-- Security team xác định ngưỡng rủi ro, policy, ngoại lệ và giám sát.
-- Release owner phê duyệt promotion và chịu trách nhiệm rollback.
+- Developers are responsible for dependency/source fixes.
+- Platform teams own CI templates, runners, registry IAM, image policies, and GitOps controllers.
+- Security teams define risk thresholds, policies, exceptions, and monitoring.
+- Release owners approve promotions and bear rollback accountability.
 
-Mỗi nhóm cần có dữ liệu đủ để kiểm chứng quyết định, nhưng không cần chia sẻ credential hay cấp quyền ghi cho mọi người.
+Each group needs sufficient data to verify decisions without sharing credentials or granting everyone write permissions.
 
-## 14. Bài thực hành: triển khai chuỗi kiểm chứng artifact
+## 14. Lab Exercise: Implementing an Artifact Verification Chain
 
-**Đề bài:** Dùng ứng dụng Spring Boot mẫu triển khai trên ACK, tạo pipeline sinh image OCI lưu ở ACR, có SCA, image scan, SBOM, signature và bước promotion GitOps theo digest. Không cần triển khai sản phẩm live; có thể chạy trong tài khoản và namespace lab được phê duyệt.
+**Assignment:** Using a sample Spring Boot application deployed on ACK, build a pipeline producing an OCI image in ACR with SCA, image scanning, SBOM, signing, and digest-based GitOps promotion. Live production deployment is unnecessary; run in an approved lab account and namespace.
 
-### Bước 1 — Chuẩn bị
+### Step 1 — Preparation
 
-Tạo repository source và repository GitOps; tạo namespace/repository ACR phù hợp, cấu hình danh tính CI chỉ có quyền cần thiết. Chọn runner có Maven/Docker/Trivy/Syft/Cosign/Crane đã pin version; kiểm tra quy định image tag/retention.
+Create source and GitOps repositories; create appropriate ACR namespaces/repositories and configure a CI identity with minimal required permissions. Pick a runner with pinned Maven/Docker/Trivy/Syft/Cosign/Crane versions; review image tag/retention rules.
 
-### Bước 2 — Chạy SCA
+### Step 2 — Run SCA
 
-Dùng dự án Maven với BOM/dependency được khóa hoặc quản lý version rõ. Chạy SCA, lưu báo cáo JSON/HTML được tổ chức chấp nhận. Đưa một dependency test có advisory đã biết vào nhánh lab để kiểm tra gate **mà không đưa bản lỗi lên môi trường dùng thật**. Đối chiếu report và xem lý do phát hiện.
+Use a Maven project with locked or clearly versioned BOMs/dependencies. Run SCA and save an organization-accepted JSON/HTML report. Introduce a test dependency with a known advisory on a lab branch to test the gate **without promoting the vulnerable build to real environments**. Inspect the report to understand why it triggered.
 
-### Bước 3 — Build, scan và tạo SBOM
+### Step 3 — Build, Scan, and Generate SBOM
 
-Build image trên runner kiểm soát, quét image cuối, xuất CycloneDX SBOM. Ghi **commit SHA**, **build ID**, tên image, image digest và phiên bản scanner. Nếu gate thất bại, pipeline không được push image vào repository release.
+Build the image on a controlled runner, scan the final image, and export a CycloneDX SBOM. Record **commit SHA**, **build ID**, image name, image digest, and scanner version. If the gate fails, the pipeline must not push the image to the release repository.
 
-### Bước 4 — Push và ký
+### Step 4 — Push and Sign
 
-Push vào ACR, lấy digest từ registry, ký theo đúng digest qua OIDC hoặc KMS policy phù hợp. Xác minh chữ ký với issuer/certificate identity hoặc public key đúng. Nếu tổ chức có trusted builder sinh SLSA provenance/attestation, xác minh subject digest cùng builder/source/workflow allowlist.
+Push to ACR, capture the digest from the registry, and sign that exact digest via OIDC or an appropriate KMS policy. Verify the signature against the right issuer/certificate identity or public key. If your organization uses a trusted builder generating SLSA provenance/attestations, verify the subject digest alongside the builder/source/workflow allowlist.
 
-### Bước 5 — Cập nhật GitOps
+### Step 5 — Update GitOps
 
-Tạo PR thay digest trong manifest của môi trường lab. Reviewer xem link scan/SBOM/commit/provenance. Sau merge, bộ điều khiển GitOps đồng bộ vào ACK; admission policy từ chối image có chữ ký/nguồn không hợp lệ nếu đã bật.
+Open a PR replacing the digest in the lab environment manifest. Reviewers inspect links to scan/SBOM/commit/provenance. After merging, the GitOps controller syncs to ACK; admission policies reject invalid signatures/sources if enabled.
 
-### Bước 6 — Mô phỏng trường hợp bị từ chối
+### Step 6 — Simulate Rejection Cases
 
-Thử **trong môi trường lab có quyền**:
+Test **in an authorized lab environment**:
 
-1. Image được tham chiếu bằng tag trôi thay vì digest.
-2. Image digest khác với digest đã được ký.
-3. Image từ registry không nằm trong allowlist.
-4. Image có CVE vượt ngưỡng chính sách hoặc scanner không chạy được.
-5. Attestation có signer/source không được phép.
+1. Image referenced by a mutable tag instead of a digest.
+2. Image digest differing from the signed digest.
+3. Image from an unallowlisted registry.
+4. Image with CVEs exceeding policy thresholds or a failed scanner execution.
+5. Attestation with an unauthorized signer/source.
 
-Ghi nguyên nhân từ chối, không sửa rule để “thử cho qua” production. Khôi phục lại manifest và xác nhận workload ổn định.
+Record rejection reasons; never relax rules just to "let production pass." Restore the manifest and confirm workload stability.
 
-### Bước 7 — Bàn giao
+### Step 7 — Handover
 
-| Hạng mục | Bằng chứng cần có |
+| Item | Required Evidence |
 | --- | --- |
-| SCA | Báo cáo dependency direct/transitive, findings và cách xử lý |
-| Image scan | Báo cáo image cuối theo digest, kết quả gate |
-| SBOM | CycloneDX hoặc SPDX, gắn với release digest |
-| Registry | Image lưu tại ACR, quyền push/pull đúng |
-| Integrity | Signature verification theo signer identity được phép |
-| Provenance | Trusted builder, source revision và subject digest đã xác minh |
-| GitOps | PR thay image digest, review, sync status |
-| Admission | Bằng chứng cho phép và từ chối với các trường hợp thử |
-| Vận hành | Alert, log, owner, ngoại lệ có hạn và kế hoạch rollback |
+| SCA | Direct/transitive dependency report, findings, and remediation |
+| Image scan | Final image report by digest, gate outcome |
+| SBOM | CycloneDX or SPDX bound to release digest |
+| Registry | Image stored in ACR with proper push/pull permissions |
+| Integrity | Signature verification against authorized signer identity |
+| Provenance | Verified trusted builder, source revision, and subject digest |
+| GitOps | PR changing image digest, review, sync status |
+| Admission | Evidence of both allowed and denied test cases |
+| Operations | Alerts, logs, owner, time-bound exceptions, and rollback plan |
 
-## 15. Những sai lầm thường gặp
+## 15. Common Mistakes
 
-1. **Chỉ quét manifest dependency:** bỏ sót base image, JRE/OS package và binary phát sinh khi build.
-2. **Chỉ quét image theo tag:** tag bị ghi đè, khiến kết quả quét không còn gắn với bản được triển khai.
-3. **Tin vào CVSS tuyệt đối:** không xem runtime exposure, reachability, exploit thực tế và bản sửa.
-4. **Không lưu SBOM:** không biết những bản release cũ có dùng thư viện bị công bố CVE mới.
-5. **Đánh dấu scan pass khi scanner lỗi:** khiến pipeline tiếp tục mà thiếu bằng chứng bảo mật.
-6. **Ký artifact trước khi kiểm tra:** chữ ký chứng minh người ký, không chứng minh artifact sạch.
-7. **Verify signature không ràng buộc danh tính:** chấp nhận artifact được ký từ signer không thuộc tổ chức.
-8. **Tự tạo JSON provenance rồi gọi là trusted:** không đảm bảo metadata xuất phát từ builder đáng tin.
-9. **Dùng quyền CI có thể tự deploy production:** rủi ro khi workflow hoặc secret bị chiếm quyền.
-10. **Không enforce tại cluster:** người có quyền Kubernetes có thể deploy thẳng image ngoài GitOps nếu admission/RBAC cho phép.
-11. **Dùng exception không hạn dùng:** điểm yếu bị giữ vĩnh viễn.
-12. **Không re-scan image đang chạy:** CVE mới có thể được công bố sau release.
+1. **Scanning only dependency manifests:** misses base images, JRE/OS packages, and build-time binaries.
+2. **Scanning images only by tag:** tags get overwritten, severing the scan result from what actually deploys.
+3. **Trusting CVSS blindly:** ignores runtime exposure, reachability, real exploits, and available fixes.
+4. **Not saving SBOMs:** leaves teams unable to identify which past releases contain newly disclosed CVEs.
+5. **Marking scans passed when the scanner errors:** lets pipelines proceed without security evidence.
+6. **Signing artifacts before checking them:** signatures prove who signed, not that the artifact is clean.
+7. **Verifying signatures without identity constraints:** accepts artifacts signed by outsiders.
+8. **Self-generating provenance JSON and calling it trusted:** fails to guarantee metadata originated from a trusted builder.
+9. **Giving CI permissions to deploy directly to production:** creates high risk if workflows or secrets are compromised.
+10. **Not enforcing at the cluster:** users with Kubernetes access can bypass GitOps if admission/RBAC allows it.
+11. **Granting unexpired exceptions:** weaknesses persist indefinitely.
+12. **Never re-scanning running images:** new CVEs can be published after release.
 
-## 16. Checklist trước khi đưa pipeline vào production
+## 16. Pre-Production Pipeline Checklist
 
-- [ ] Có branch protection, review và kiểm soát quyền sửa workflow/source.
-- [ ] Dependency được quản lý phiên bản và kiểm tra nguồn gốc, direct/transitive đều được xem xét.
-- [ ] SCA có policy rõ ràng, giữ báo cáo, phân biệt scanner error và finding.
-- [ ] Final OCI image được build từ toolchain đáng tin, giảm đặc quyền và quét theo chính sách.
-- [ ] SBOM được tạo từ artifact cuối, lưu theo digest và có cách truy xuất lại.
-- [ ] Release image trên ACR có digest rõ ràng, quyền push/pull tối thiểu và audit.
-- [ ] Chữ ký/attestation được tạo bởi danh tính release đáng tin, verifier kiểm tra identity và issuer/khóa.
-- [ ] Provenance bao gồm source, workflow, builder và subject digest; được xác minh theo policy.
-- [ ] GitOps PR dùng image@sha256:digest, có review và liên kết đến kết quả gate.
-- [ ] ACK có RBAC/admission policy phù hợp để giảm khả năng deploy vòng qua quy trình.
-- [ ] Có quy trình exception có hạn, SLA sửa CVE, thu hồi signer và rollback có kiểm chứng.
-- [ ] Theo dõi scan coverage, image đã deploy, CVE mới, admission denials và chi phí.
+- [ ] Branch protection, reviews, and workflow/source edit controls are enabled.
+- [ ] Dependencies are version-managed and source-verified, covering both direct and transitive packages.
+- [ ] SCA has explicit policies, archives reports, and separates scanner errors from findings.
+- [ ] Final OCI images build on trusted toolchains with minimal privileges and pass policy scans.
+- [ ] SBOMs are generated from final artifacts, stored by digest, and retrievable later.
+- [ ] Release images in ACR have clear digests, least-privilege push/pull rights, and auditing.
+- [ ] Signatures/attestations are created by trusted release identities; verifiers check identity and issuer/keys.
+- [ ] Provenance captures source, workflow, builder, and subject digest; verified against policy.
+- [ ] GitOps PRs use image@sha256:digest, undergo review, and link to gate results.
+- [ ] ACK enforces appropriate RBAC/admission policies to curb out-of-band deployments.
+- [ ] Time-bound exception processes, CVE remediation SLAs, signer revocation, and tested rollbacks exist.
+- [ ] Scan coverage, deployed images, new CVEs, admission denials, and costs are monitored.
 
-**Kết luận:** Bảo vệ chuỗi cung ứng CI/CD trên Alibaba Cloud đòi hỏi kết nối **dependency scan → image scan → SBOM → digest → chữ ký/provenance → GitOps review → admission** thành một chuỗi bằng chứng liên tục. Một artifact chỉ nên được đưa tới ACK khi nhóm có thể chứng minh **nó là bản nào, đến từ nguồn nào, đã vượt qua kiểm soát gì và được ai phê duyệt**.
+**Conclusion:** Securing CI/CD supply chains on Alibaba Cloud requires linking **dependency scan → image scan → SBOM → digest → signature/provenance → GitOps review → admission** into a continuous chain of evidence. An artifact should reach ACK only when the team can prove **which exact build it is, where it came from, which controls it passed, and who approved it**.
 
-## Tài liệu đối chiếu
+## Reference Material
 
 - [Alibaba Cloud Container Registry](https://www.alibabacloud.com/help/en/acr/)
 - [Alibaba Cloud Security Center](https://www.alibabacloud.com/help/en/security-center/)
-- [Terraform / Infrastructure as Code không thay thế kiểm soát supply chain](https://developer.hashicorp.com/terraform)
+- [Terraform / Infrastructure as Code does not replace supply chain controls](https://developer.hashicorp.com/terraform)
 - [SLSA: Supply-chain Levels for Software Artifacts](https://slsa.dev/)
 - [Sigstore Cosign](https://docs.sigstore.dev/)
 - [CycloneDX](https://cyclonedx.org/)
@@ -700,4 +700,4 @@ Ghi nguyên nhân từ chối, không sửa rule để “thử cho qua” produ
 - [Trivy documentation](https://trivy.dev/latest/docs/)
 - [Syft](https://github.com/anchore/syft)
 
-Các hướng dẫn trên cần được kiểm tra với phiên bản tool và khả năng Alibaba Cloud đang được sử dụng trước khi đưa vào hệ thống thật.
+Verify the guidance above against the exact tool versions and Alibaba Cloud capabilities in use before deploying to live systems.

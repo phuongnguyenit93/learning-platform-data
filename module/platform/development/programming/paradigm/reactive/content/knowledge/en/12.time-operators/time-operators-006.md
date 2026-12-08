@@ -1,59 +1,59 @@
-# Thời gian
+# Time
 
-## `timeout`: giới hạn thời gian chờ và lựa chọn hành vi thay thế
+## `timeout`: Limiting Wait Time and Choosing Fallback Behavior
 
-Trong mô-đun **REACTIVE_PROGRAMMING**, ta học tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams. Ta thực hành `Mono`, `Flux`, kết hợp toán tử, kiểm soát scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Khi một bước xử lý phụ thuộc vào mạng, cơ sở dữ liệu hoặc một luồng sự kiện, nó có thể chờ lâu hơn thời gian nghiệp vụ cho phép. Reactor cung cấp toán tử **`timeout`** để đặt giới hạn thời gian chờ và quyết định hệ thống phải làm gì khi nguồn không phát tín hiệu kịp thời.
+In the **REACTIVE_PROGRAMMING** module, we learn reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure. We practice `Mono`, `Flux`, operator composition, scheduler control, error handling, and pipeline testing in the Java ecosystem. When a processing step depends on a network call, database, or event stream, it may wait longer than the business allows. Reactor provides the **`timeout`** operator to set a wait-time limit and decide what the system should do when the source fails to emit a signal in time.
 
-`timeout` có thể biến một thao tác chậm thành lỗi `TimeoutException`, hoặc chuyển sang một Publisher thay thế như cache, dịch vụ dự phòng hay một giá trị mặc định. Với `Mono`, giới hạn thường áp dụng từ lúc subscribe cho tới tín hiệu đầu tiên hoặc tín hiệu kết thúc. Với `Flux`, timeout theo `Duration` thường áp dụng cho khoảng chờ tín hiệu đầu tiên và khoảng thời gian im lặng giữa hai phần tử. Sự khác biệt này rất quan trọng: một luồng phát đều đặn có thể chạy vô hạn mà không timeout, dù tổng thời gian chạy đã rất dài.
+`timeout` can turn a slow operation into a `TimeoutException` error, or switch to an alternative Publisher such as a cache, a fallback service, or a default value. For `Mono`, the limit typically applies from subscription until the first signal or terminal signal. For `Flux`, a `Duration`-based timeout typically applies to the wait for the first signal and the silence interval between two consecutive elements. This distinction is critical: a stream emitting steadily can run indefinitely without timing out, even if total elapsed runtime has grown very long.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích thời điểm bộ đếm timeout bắt đầu và được làm mới trong `Mono` và `Flux`.
-- Phân biệt giới hạn thời gian cho một lần chờ tín hiệu, từng lời gọi con và toàn bộ workflow.
-- Dùng `timeout(Duration)` để phát lỗi và `timeout(Duration, fallback)` để chuyển sang nguồn thay thế.
-- Kết hợp `timeout` với `onErrorResume`, retry và các Publisher dự phòng.
-- Chọn scheduler cho bộ định thời và hiểu giới hạn của cancellation.
-- Kiểm thử timeout và fallback bằng `StepVerifier` cùng thời gian ảo.
-- Tránh những lỗi thường gặp khi đặt timeout ở sai vị trí trong pipeline.
+- Explain when the timeout timer starts and resets in `Mono` and `Flux`.
+- Distinguish time limits for a single signal wait, individual sub-calls, and an entire workflow.
+- Use `timeout(Duration)` to emit an error and `timeout(Duration, fallback)` to switch to an alternative source.
+- Combine `timeout` with `onErrorResume`, retries, and fallback Publishers.
+- Choose a scheduler for the timer and understand the limits of cancellation.
+- Test timeouts and fallbacks using `StepVerifier` with virtual time.
+- Avoid common mistakes from placing `timeout` at the wrong position in a pipeline.
 
-## 1. Vì sao cần giới hạn thời gian chờ?
+## 1. Why Limit Wait Time?
 
-Một Publisher bất đồng bộ có thể không phát tín hiệu trong thời gian dài. Nguyên nhân có thể là:
+An asynchronous Publisher may fail to emit any signal for a long time. Possible causes include:
 
-- Dịch vụ từ xa phản hồi chậm hoặc mất kết nối.
-- Truy vấn cơ sở dữ liệu đang chờ khóa hoặc cạn connection pool.
-- Một API callback không gọi success/error do lỗi ở thư viện tích hợp.
-- Một luồng sự kiện không phát dữ liệu trong thời gian dài.
-- Một Publisher con không hoàn tất, khiến các bước sau phải chờ.
+- A remote service responds slowly or loses connectivity.
+- A database query is waiting on a lock or has exhausted the connection pool.
+- A callback API fails to invoke success or error due to a bug in an integration library.
+- An event stream emits no data for an extended period.
+- An inner Publisher does not complete, forcing subsequent steps to wait.
 
-Nếu không có giới hạn, request có thể giữ tài nguyên như kết nối, bộ nhớ, slot xử lý và trạng thái chờ lâu hơn mức nghiệp vụ cho phép. Một request bị treo cũng có thể giữ các phần tử phía sau trong pipeline tuần tự như `concatMap`.
+Without a limit, a request can hold resources such as connections, memory, processing slots, and pending state longer than business requirements permit. A hung request can also block subsequent elements in a sequential pipeline like `concatMap`.
 
-Timeout tạo một ranh giới thời gian rõ ràng. Khi nguồn không đáp ứng điều kiện tín hiệu trước hạn, toán tử hủy subscription upstream và thực hiện hành vi timeout đã cấu hình.
+`timeout` establishes a clear time boundary. When the source fails to satisfy the signal condition before the deadline, the operator cancels the upstream subscription and executes the configured timeout behavior.
 
 ~~~mermaid
 sequenceDiagram
     participant C as Caller
     participant T as timeout
-    participant P as Publisher nguồn
+    participant P as Source Publisher
     C->>T: subscribe
     T->>P: subscribe upstream
-    Note over T,P: Bắt đầu đếm thời gian
-    alt Nguồn phát kịp hạn
+    Note over T,P: Start timer
+    alt Source emits within limit
         P-->>T: onNext / onComplete
-        T-->>C: chuyển tín hiệu nguồn
-    else Quá thời hạn
+        T-->>C: forward source signal
+    else Deadline exceeded
         T-xP: cancel upstream
-        T-->>C: TimeoutException hoặc subscribe fallback
+        T-->>C: TimeoutException or subscribe fallback
     end
 ~~~
 
-Timeout là một tín hiệu điều khiển ở phía ứng dụng. Nó không chứng minh rằng hệ thống từ xa chưa thực hiện thao tác. Ví dụ, server có thể đã ghi dữ liệu thành công nhưng phản hồi bị trễ; client timeout rồi retry có thể tạo thao tác trùng. Với các lệnh ghi, thanh toán hoặc gửi thông báo, cần idempotency key và cơ chế đối soát trạng thái.
+`timeout` is an application-side control signal. It does not prove that the remote system has not performed the operation. For example, a server may have already committed data successfully while the response was delayed; if the client times out and retries, it could create a duplicate operation. For writes, payments, or notifications, idempotency keys and state reconciliation mechanisms are required.
 
-## 2. Timeout cơ bản với Mono
+## 2. Basic Timeout with Mono
 
-`Mono<T>` phát tối đa một phần tử rồi kết thúc, hoặc hoàn tất rỗng, hoặc phát lỗi. Với `timeout(Duration)`, Reactor bắt đầu tính thời gian khi có subscription. Nếu Mono không phát tín hiệu thích hợp trước hạn, downstream nhận lỗi timeout.
+A `Mono<T>` emits at most one element and then finishes, completes empty, or emits an error. With `timeout(Duration)`, Reactor starts timing when a subscription occurs. If the `Mono` does not emit an appropriate signal before the deadline, downstream receives a timeout error.
 
 ~~~java
 Mono<Customer> customer =
@@ -61,28 +61,28 @@ Mono<Customer> customer =
         .timeout(Duration.ofSeconds(2));
 ~~~
 
-Trong ví dụ, nếu nguồn không phát tín hiệu đầu tiên trong hai giây, Mono kết quả phát lỗi `java.util.concurrent.TimeoutException`.
+In this example, if the source does not emit its first signal within two seconds, the resulting `Mono` emits a `java.util.concurrent.TimeoutException`.
 
-Một số trường hợp cần phân biệt:
+Several cases should be distinguished:
 
-- Nếu nguồn phát một Customer trong thời hạn, giá trị được chuyển xuống và Mono kết thúc bình thường.
-- Nếu nguồn hoàn tất rỗng trước hạn, kết quả vẫn là Mono rỗng; không có timeout.
-- Nếu nguồn phát lỗi trước hạn, lỗi gốc được chuyển xuống.
-- Nếu nguồn không phát bất kỳ tín hiệu nào, chẳng hạn `Mono.never()`, timeout sẽ xảy ra.
-- Nếu nguồn phát giá trị trước hạn, timeout chờ tín hiệu đầu tiên đã được hủy và giá trị được chuyển xuống. `timeout(Duration)` trên Mono không tạo thêm một deadline riêng cho khoảng chờ `onComplete` sau giá trị đó.
+- If the source emits a `Customer` within the limit, the value is forwarded and the `Mono` completes normally.
+- If the source completes empty before the limit, the result remains an empty `Mono`; no timeout occurs.
+- If the source emits an error before the limit, the original error is propagated downstream.
+- If the source emits no signal at all, such as `Mono.never()`, a timeout occurs.
+- If the source emits a value before the limit, the timeout waiting for the first signal has already been cancelled and the value is forwarded. `timeout(Duration)` on a `Mono` does not create a separate additional deadline for waiting on `onComplete` after that value.
 
-Ví dụ một Publisher không bao giờ phát:
+Example of a Publisher that never emits:
 
 ~~~java
 Mono<String> never = Mono.<String>never()
     .timeout(Duration.ofMillis(500));
 ~~~
 
-Khi được subscribe, Publisher kết quả sẽ phát lỗi timeout sau khoảng thời gian cấu hình. Thời điểm thực tế có thể lệch đôi chút do scheduler, tải CPU và độ phân giải của bộ định thời; không nên xem timeout như một đồng hồ thời gian thực chính xác tới từng mili giây.
+When subscribed to, the resulting Publisher emits a timeout error after the configured duration. The actual firing time may drift slightly due to the scheduler, CPU load, and timer resolution; do not treat `timeout` as a real-time clock accurate to the exact millisecond.
 
-## 3. Timeout với Flux: khoảng im lặng giữa các phần tử
+## 3. Timeout with Flux: Idle Intervals Between Elements
 
-Với `Flux<T>`, một luồng có thể phát nhiều phần tử. Khi dùng `timeout(Duration)`, thời hạn được áp dụng cho việc chờ phần tử đầu tiên và được đặt lại sau mỗi `onNext`. Vì thế, toán tử này thường được hiểu là **idle timeout**: luồng bị timeout nếu không có phần tử mới trong khoảng thời gian quy định.
+With `Flux<T>`, a stream can emit many elements. When using `timeout(Duration)`, the deadline applies to waiting for the first element and is reset after every `onNext`. Because of this, the operator is commonly understood as an **idle timeout**: the stream times out if no new element arrives within the specified duration.
 
 ~~~java
 Flux<Price> prices =
@@ -90,9 +90,9 @@ Flux<Price> prices =
         .timeout(Duration.ofSeconds(5));
 ~~~
 
-Nếu phần tử đầu tiên đến sau hơn năm giây, hoặc khoảng cách giữa hai phần tử liên tiếp vượt quá năm giây, luồng phát lỗi timeout. Nếu mỗi phần tử đến cách nhau dưới năm giây, luồng có thể tiếp tục vô hạn mà không timeout.
+If the first element arrives after more than five seconds, or if the gap between two consecutive elements exceeds five seconds, the stream emits a timeout error. If each element arrives less than five seconds apart, the stream can continue indefinitely without timing out.
 
-Ví dụ nguồn phát ba phần tử với khoảng cách khác nhau:
+Example of a source emitting three elements with different spacing:
 
 ~~~java
 Flux<String> events =
@@ -101,15 +101,15 @@ Flux<String> events =
         .timeout(Duration.ofSeconds(3));
 ~~~
 
-Khoảng cách giữa các phần tử là hai giây, nhỏ hơn timeout ba giây, nên luồng hoàn tất bình thường.
+The gap between elements is two seconds, which is shorter than the three-second timeout, so the stream completes normally.
 
-Nếu đổi timeout thành một giây, khoảng chờ giữa các phần tử vượt hạn và luồng sẽ lỗi trước khi nhận đủ dữ liệu.
+If the timeout is changed to one second, the wait between elements exceeds the limit and the stream errors before receiving all data.
 
-**Timeout của Flux không phải giới hạn tổng thời gian sống của luồng.** Một luồng có thể phát mỗi giây một sự kiện và tiếp tục hàng giờ mà không timeout nếu idle timeout là năm giây.
+**A `Flux` timeout is not a limit on the stream's total lifetime.** A stream can emit one event per second and keep running for hours without timing out when the idle timeout is five seconds.
 
-## 4. Chuyển sang Publisher thay thế
+## 4. Switching to an Alternative Publisher
 
-Nhiều tình huống không muốn trả lỗi ngay khi nguồn chính chậm. Có thể cung cấp một Publisher dự phòng:
+In many situations, you do not want to return an error immediately when the primary source is slow. You can provide a fallback Publisher:
 
 ~~~java
 Mono<Customer> customer =
@@ -120,17 +120,17 @@ Mono<Customer> customer =
         );
 ~~~
 
-Nếu nguồn chính không phát kịp trong hai giây, Reactor hủy subscription nguồn chính và subscribe vào Publisher fallback. Kết quả của fallback trở thành kết quả của pipeline.
+If the primary source fails to emit within two seconds, Reactor cancels the primary source subscription and subscribes to the fallback Publisher. The fallback's result becomes the pipeline's result.
 
-Fallback có thể là:
+A fallback can be:
 
-- Giá trị mặc định bằng `Mono.just(...)`.
-- Kết quả cache hoặc bản sao đọc.
-- Một dịch vụ dự phòng.
-- Một Publisher báo lỗi nghiệp vụ khác.
-- Một Publisher rỗng nếu nghiệp vụ cho phép không có kết quả.
+- A default value via `Mono.just(...)`.
+- A cached result or read replica.
+- A backup service.
+- Another Publisher emitting a domain-specific error.
+- An empty Publisher if the business allows no result.
 
-Ví dụ dùng giá trị mặc định:
+Example using a default value:
 
 ~~~java
 Mono<FeatureFlags> flags =
@@ -141,11 +141,11 @@ Mono<FeatureFlags> flags =
         );
 ~~~
 
-Cách này hữu ích nếu cấu hình mặc định an toàn và nghiệp vụ chấp nhận chạy với cấu hình đó. Không nên dùng fallback mặc định để che giấu một lỗi quan trọng nếu điều đó khiến ứng dụng âm thầm vận hành sai.
+This works well when the default configuration is safe and the business accepts running with it. Do not use a default fallback to hide a critical failure if doing so causes the application to silently operate incorrectly.
 
-### Fallback nên được tạo khi cần
+### Fallbacks Should Be Created Lazily When Needed
 
-Nếu tạo fallback có tác dụng phụ ngay lúc lắp ráp pipeline, biểu thức Java vẫn được đánh giá theo quy tắc thông thường. Dùng `Mono.defer` hoặc `Flux.defer` khi muốn chỉ tạo Publisher dự phòng vào thời điểm timeout:
+If creating the fallback has side effects at pipeline assembly time, the Java expression is still evaluated according to normal evaluation rules. Use `Mono.defer` or `Flux.defer` when you want to construct the fallback Publisher only at the moment timeout occurs:
 
 ~~~java
 Mono<Customer> customer =
@@ -156,9 +156,9 @@ Mono<Customer> customer =
         );
 ~~~
 
-Supplier của `defer` chỉ được gọi khi fallback được subscribe. Điều này tránh gọi cache hoặc dịch vụ dự phòng khi nguồn chính đã trả kết quả đúng hạn.
+The `defer` supplier is invoked only when the fallback is subscribed to. This avoids calling the cache or backup service when the primary source returns on time.
 
-Nếu fallback cũng cần giới hạn thời gian, hãy đặt timeout riêng cho fallback:
+If the fallback itself also needs a time limit, put a separate timeout on the fallback:
 
 ~~~java
 Mono<Customer> customer =
@@ -172,28 +172,28 @@ Mono<Customer> customer =
         );
 ~~~
 
-Giới hạn hai giây ở đây áp dụng cho nguồn chính; fallback có giới hạn riêng 500 ms. Nếu cache cũng không phản hồi, lỗi timeout của fallback sẽ đi xuống downstream.
+Here the two-second limit applies to the primary source; the fallback has its own 500 ms limit. If the cache also fails to respond, the fallback's timeout error propagates downstream.
 
-## 5. Phân loại timeout và chọn hành vi thay thế
+## 5. Classifying Timeouts and Choosing Fallback Behavior
 
-Không phải timeout nào cũng nên được xử lý giống nhau. Hành vi cần chọn dựa trên loại công việc và hậu quả khi dữ liệu không đến đúng hạn.
+Not every timeout should be handled the same way. Behavior should be chosen based on the type of work and the consequences when data does not arrive on time.
 
-| Tình huống | Hành vi thường cân nhắc | Lý do |
+| Scenario | Commonly Considered Behavior | Reason |
 |---|---|---|
-| Đọc dữ liệu có cache hợp lệ | Chuyển sang cache | Giữ trải nghiệm đọc khi nguồn chính chậm |
-| Tính năng tùy chọn | Trả giá trị mặc định an toàn | Không để tính năng phụ làm chậm luồng chính |
-| Lệnh ghi quan trọng | Báo lỗi và đối soát trạng thái | Không giả định thao tác từ xa chưa xảy ra |
-| Luồng heartbeat | Báo mất kết nối hoặc tái kết nối | Khoảng im lặng có thể biểu thị kết nối bị gián đoạn |
-| Gọi dịch vụ dự phòng | Chuyển sang replica/fallback | Duy trì dịch vụ trong giới hạn cho phép |
-| Workflow vượt ngân sách thời gian | Hủy và trả lỗi phù hợp | Giải phóng tài nguyên và tuân thủ SLO |
+| Reading data with a valid cache | Switch to cache | Preserves read experience when primary source is slow |
+| Optional feature | Return a safe default value | Prevents secondary features from slowing the main flow |
+| Critical write command | Report error and reconcile state | Do not assume the remote operation has not happened |
+| Heartbeat stream | Report connection loss or reconnect | A silent period may indicate a disrupted connection |
+| Calling a redundant service | Switch to replica/fallback | Maintains service within acceptable limits |
+| Workflow exceeding time budget | Cancel and return appropriate error | Frees resources and meets SLOs |
 
-Fallback không nhất thiết là thành công. Nếu Publisher thay thế cũng phát lỗi, lỗi đó được truyền xuống. Nếu fallback hoàn tất rỗng, kết quả sẽ rỗng. Nếu fallback phát giá trị, downstream nhận giá trị đó như kết quả của pipeline.
+A fallback does not necessarily succeed. If the alternative Publisher also emits an error, that error propagates downstream. If the fallback completes empty, the result will be empty. If the fallback emits a value, downstream receives that value as the pipeline's result.
 
-Cần ghi nhận timeout bằng metric riêng, phân biệt với lỗi kết nối, lỗi nghiệp vụ và phản hồi rỗng. Nếu tất cả đều bị chuyển thành một giá trị mặc định mà không có log hoặc metric, hệ thống có thể che khuất sự suy giảm của dịch vụ chính.
+Record timeouts with dedicated metrics, distinguishing them from connection errors, business errors, and empty responses. If all of them are converted into a default value without logging or metrics, the system can mask degradation of the primary service.
 
-## 6. Xử lý TimeoutException bằng onErrorResume
+## 6. Handling TimeoutException with onErrorResume
 
-Thay vì truyền fallback trực tiếp vào `timeout`, có thể để timeout phát lỗi rồi xử lý ở bước sau:
+Instead of passing a fallback directly into `timeout`, you can let `timeout` emit an error and handle it at a later step:
 
 ~~~java
 Mono<Customer> customer =
@@ -205,9 +205,9 @@ Mono<Customer> customer =
         );
 ~~~
 
-Cách này hữu ích khi cần phân biệt timeout với các lỗi khác. Chỉ `TimeoutException` mới chuyển sang cache; lỗi xác thực, lỗi dữ liệu hoặc lỗi kết nối khác vẫn được truyền xuống.
+This is useful when you need to distinguish timeouts from other errors. Only `TimeoutException` switches to the cache; authentication errors, data errors, or other connection errors still propagate downstream.
 
-Nếu muốn log và giữ nguyên lỗi:
+If you want to log while preserving the error:
 
 ~~~java
 Mono<Customer> customer =
@@ -218,15 +218,15 @@ Mono<Customer> customer =
         );
 ~~~
 
-`doOnError` chỉ quan sát lỗi, không thay thế hoặc phục hồi nó. Dùng `onErrorResume` khi muốn chuyển sang Publisher khác; dùng `doOnError` khi muốn ghi nhận hoặc quan sát.
+`doOnError` only observes the error; it does not replace or recover from it. Use `onErrorResume` when you want to switch to another Publisher; use `doOnError` when you want to record or observe it.
 
-Tránh bắt mọi lỗi rồi trả fallback nếu nghiệp vụ chỉ cho phép fallback khi timeout. Một lỗi 401 hoặc lỗi dữ liệu không hợp lệ không nên bị hiểu thành "dịch vụ chậm".
+Avoid catching every error and returning a fallback if the business only permits falling back on timeout. A 401 error or invalid-data error should not be treated as "the service is slow".
 
-## 7. Timeout theo từng lần gọi và timeout toàn workflow
+## 7. Per-Call Timeouts and Whole-Workflow Timeouts
 
-Vị trí đặt toán tử quyết định phần công việc nào bị giới hạn.
+Where the operator is placed determines which part of the work is bounded.
 
-### Giới hạn từng lời gọi con
+### Bounding Individual Sub-Calls
 
 ~~~java
 Flux<Result> results =
@@ -237,9 +237,9 @@ Flux<Result> results =
     );
 ~~~
 
-Mỗi Publisher con có giới hạn chờ hai giây riêng. Một lời gọi chậm có thể timeout trong khi các lời gọi khác vẫn hoàn tất. `flatMap` vẫn có thể tiếp tục xử lý các phần tử khác theo chính sách lỗi và recovery đã cấu hình.
+Each inner Publisher has its own two-second wait limit. A slow call can time out while other calls still complete. `flatMap` can continue processing other elements depending on the configured error and recovery policy.
 
-Nếu dùng `concatMap`, timeout cho từng inner giúp một lời gọi không giữ lượt tuần tự mãi mãi:
+When using `concatMap`, a per-inner timeout prevents a single call from holding the sequential turn forever:
 
 ~~~java
 Flux<Result> results =
@@ -249,9 +249,9 @@ Flux<Result> results =
     );
 ~~~
 
-Khi một inner timeout, theo mặc định lỗi có thể kết thúc cả luồng. Nếu cần tiếp tục các request sau, xử lý timeout bên trong mapper và chuyển thành kết quả lỗi hoặc fallback phù hợp.
+When an inner Publisher times out, by default the error can terminate the entire stream. If subsequent requests must continue, handle the timeout inside the mapper and convert it into an error result or appropriate fallback.
 
-### Giới hạn toàn bộ một Mono workflow
+### Bounding an Entire Mono Workflow
 
 ~~~java
 Mono<OrderReceipt> receipt =
@@ -261,13 +261,13 @@ Mono<OrderReceipt> receipt =
         .timeout(Duration.ofSeconds(5));
 ~~~
 
-Toán tử timeout ở cuối chuỗi áp dụng từ khi subscription bắt đầu tới khi workflow Mono phát tín hiệu kết thúc. Nếu tổng thời gian đọc đơn, đặt chỗ và thanh toán vượt năm giây, workflow bị timeout.
+A `timeout` at the end of the chain applies from when subscription starts until the `Mono` workflow emits a terminal signal. If the combined time to load the order, reserve inventory, and authorize payment exceeds five seconds, the workflow times out.
 
-Đặt timeout ở từng bước sẽ tạo ngân sách riêng cho mỗi bước. Ví dụ, đọc đơn tối đa một giây, đặt chỗ tối đa hai giây, thanh toán tối đa ba giây; tổng thời gian có thể lớn hơn ba giây. Đặt timeout ở cuối giúp giới hạn tổng thời gian của cả chuỗi Mono.
+Placing a timeout on each individual step gives each step its own budget. For example, reading the order takes at most one second, reserving inventory at most two seconds, and authorizing payment at most three seconds; total time can exceed three seconds. Placing `timeout` at the end limits the total duration of the entire `Mono` chain.
 
-### Giới hạn tổng thời gian của Flux
+### Bounding Total Duration of a Flux
 
-Với Flux, `timeout(Duration)` là idle timeout chứ không phải deadline tổng. Nếu cần đợi toàn bộ luồng hoàn tất trong một khoảng thời gian, có thể thu thập nó thành Mono rồi đặt timeout:
+For `Flux`, `timeout(Duration)` is an idle timeout, not an overall deadline. If you need to wait for the whole stream to complete within a duration, you can collect it into a `Mono` and apply a timeout:
 
 ~~~java
 Mono<List<Event>> allEvents =
@@ -276,9 +276,9 @@ Mono<List<Event>> allEvents =
         .timeout(Duration.ofSeconds(10));
 ~~~
 
-Ở đây, Mono chỉ phát danh sách khi Flux hoàn tất. Nếu toàn bộ quá trình chưa kết thúc trong mười giây, Mono timeout.
+Here, the `Mono` emits the list only when the `Flux` completes. If the entire process has not finished within ten seconds, the `Mono` times out.
 
-Nếu mục tiêu là dừng một luồng đang chạy sau một khoảng thời gian và hoàn tất bình thường, có thể dùng `take(Duration)`:
+If the goal is to stop a running stream after a period of time and complete normally, you can use `take(Duration)`:
 
 ~~~java
 Flux<Event> firstThirtySeconds =
@@ -286,11 +286,11 @@ Flux<Event> firstThirtySeconds =
         .take(Duration.ofSeconds(30));
 ~~~
 
-`take(Duration)` giới hạn thời gian thu thập rồi hoàn tất luồng; nó không phát `TimeoutException`. Chọn `timeout` khi quá thời hạn là một điều kiện lỗi hoặc cần fallback; chọn `take` khi muốn kết thúc luồng theo thời gian một cách bình thường.
+`take(Duration)` bounds the collection period and completes the stream; it does not emit `TimeoutException`. Choose `timeout` when exceeding the limit is an error condition or requires a fallback; choose `take` when you want the stream to end normally after a duration.
 
-## 8. Timeout theo tín hiệu tùy chỉnh
+## 8. Timeout with Custom Signals
 
-Ngoài overload nhận `Duration`, Reactor cho phép chỉ định Publisher đóng vai trò bộ định thời. Điều này hữu ích khi khoảng chờ đầu tiên khác với khoảng chờ giữa các phần tử.
+Beyond overloads taking a `Duration`, Reactor allows specifying Publishers that act as timers. This is useful when the initial wait time differs from the interval between subsequent elements.
 
 ~~~java
 Flux<Event> events =
@@ -301,20 +301,20 @@ Flux<Event> events =
         );
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Subscriber chờ tối đa năm giây để nhận tín hiệu đầu tiên.
-- Sau mỗi phần tử, Reactor tạo một Publisher timeout mới với thời hạn hai giây.
-- Nếu Publisher timeout tương ứng phát tín hiệu trước khi nguồn phát phần tử kế tiếp, luồng bị timeout.
-- Nếu nguồn phát kịp, bộ định thời cũ được thay bằng bộ định thời cho phần tử tiếp theo.
+- The subscriber waits up to five seconds for the first signal.
+- After each element, Reactor creates a new timeout Publisher with a two-second deadline.
+- If the corresponding timeout Publisher signals before the source emits the next element, the stream times out.
+- If the source emits in time, the old timer is replaced by the timer for the next element.
 
-Cách này cho phép mô tả giao thức có thời gian khởi động và heartbeat khác nhau. Ví dụ, kết nối WebSocket có thể mất vài giây để phát sự kiện đầu tiên, nhưng sau khi đã kết nối thì heartbeat phải xuất hiện thường xuyên hơn.
+This makes it possible to model protocols whose startup time and heartbeat cadence differ. For example, a WebSocket connection might take a few seconds to emit its first event, but once connected, heartbeats must appear more frequently.
 
-Có thể cung cấp fallback cho dạng timeout tùy chỉnh nếu muốn chuyển sang nguồn khác khi bộ định thời phát tín hiệu. Hãy bảo đảm Publisher timeout thực sự chỉ phát khi hết hạn; nếu nó hoàn tất hoặc phát ngay, nguồn chính có thể timeout ngay lập tức.
+You can provide a fallback for this custom timeout form if you want to switch to another source when a timer Publisher signals. Make sure the timeout Publisher truly signals only upon expiration; if it completes or emits immediately, the primary source may time out right away.
 
-## 9. Scheduler của bộ định thời
+## 9. Timer Scheduler
 
-Timeout cần một bộ định thời để phát hiện thời hạn đã hết. Các overload thông dụng dùng scheduler mặc định của Reactor. Khi cần kiểm soát rõ scheduler, có thể truyền scheduler tường minh:
+`timeout` requires a timer to detect when the deadline expires. Common overloads use Reactor's default scheduler. When explicit scheduler control is needed, a scheduler can be passed explicitly:
 
 ~~~java
 Mono<Response> response =
@@ -325,15 +325,15 @@ Mono<Response> response =
         );
 ~~~
 
-Scheduler được truyền vào đây phục vụ việc lên lịch kiểm tra timeout. Nó không tự chuyển toàn bộ thao tác upstream sang scheduler đó. Nếu cần điều khiển nơi thực thi nguồn hoặc downstream, hãy dùng `subscribeOn` hoặc `publishOn` theo đúng mục đích.
+The scheduler passed here handles scheduling the timeout check. It does not automatically move all upstream work onto that scheduler. If you need to control where the source or downstream executes, use `subscribeOn` or `publishOn` for their intended purpose.
 
-Trong kiểm thử, thời gian ảo giúp kiểm tra timeout mà không phải chờ thật. Khi dùng `StepVerifier.withVirtualTime`, hãy tạo Publisher bên trong supplier để Reactor có thể áp dụng scheduler ảo trước khi pipeline được lắp ráp.
+In tests, virtual time lets you verify timeouts without real waiting. When using `StepVerifier.withVirtualTime`, create the Publisher inside the supplier so Reactor can apply the virtual scheduler before the pipeline is assembled.
 
-Không nên dùng scheduler blocking cho bộ định thời. Một scheduler bị chặn bởi tác vụ lâu có thể làm callback timeout chạy trễ. Với tác vụ blocking, cô lập phần blocking trên `boundedElastic`; giữ bộ định thời ở scheduler thích hợp và quan sát độ trễ thực tế của timer trong môi trường tải.
+Do not use a blocking scheduler for timers. A scheduler blocked by long-running tasks can delay timeout callbacks. For blocking tasks, isolate the blocking portion on `boundedElastic`; keep timers on an appropriate scheduler and monitor actual timer latency under load.
 
-## 10. Kết hợp timeout với retry
+## 10. Combining Timeout with Retry
 
-Timeout có thể được xem là lỗi tạm thời và retry, nhưng phải cân nhắc hậu quả của việc thực hiện lại thao tác.
+A timeout can be treated as a transient failure and retried, but you must weigh the consequences of re-executing the operation.
 
 ~~~java
 Mono<Quote> quote =
@@ -345,17 +345,17 @@ Mono<Quote> quote =
         );
 ~~~
 
-Trong ví dụ, mỗi lần subscribe lại tạo một Publisher request mới nhờ `defer`. Mỗi lần gọi có giới hạn một giây. `Retry.backoff(2, ...)` cho phép tối đa hai lần retry sau lần thử ban đầu, với khoảng nghỉ tăng dần. Bộ lọc chỉ retry lỗi timeout.
+In this example, each resubscription creates a new request Publisher thanks to `defer`. Each call has a one-second limit. `Retry.backoff(2, ...)` allows at most two retries after the initial attempt, with increasing wait intervals. The filter retries only timeout errors.
 
-Cần lưu ý:
+Keep in mind:
 
-- Retry làm tăng tổng thời gian chờ vì mỗi lần thử có timeout và khoảng backoff.
-- Nếu timeout xảy ra sau khi server đã thực hiện thao tác, retry có thể lặp tác dụng phụ.
-- Retry không giới hạn có thể tạo thêm tải khi dịch vụ đang quá tải.
-- Chỉ retry lỗi có khả năng khắc phục và đặt ngân sách thời gian tổng.
-- Với thao tác ghi, dùng idempotency key hoặc kiểm tra trạng thái trước khi gửi lại.
+- Retrying increases total wait time because each attempt has a timeout and a backoff delay.
+- If a timeout occurs after the server has already executed the operation, retrying can duplicate side effects.
+- Unbounded retries can amplify load when a service is already overloaded.
+- Only retry recoverable failures and enforce a total time budget.
+- For write operations, use idempotency keys or check state before resending.
 
-Thứ tự toán tử ảnh hưởng đến ý nghĩa timeout. Trong ví dụ trên, timeout nằm trước retry nên mỗi lần thử có deadline riêng; tổng thời gian của toàn bộ chuỗi có thể dài hơn một giây. Nếu cần deadline tổng, đặt một timeout ngoài cùng sau retry:
+Operator order changes what timeout means. In the example above, `timeout` sits before `retryWhen`, so each attempt has its own deadline; total duration across the entire chain can exceed one second. If an overall deadline is required, place an outer `timeout` after retry:
 
 ~~~java
 Mono<Quote> quote =
@@ -368,27 +368,27 @@ Mono<Quote> quote =
         .timeout(Duration.ofSeconds(3));
 ~~~
 
-Timeout ngoài cùng giới hạn tổng thời gian của Mono workflow, bao gồm cả các lần retry và thời gian backoff. Với Flux, hãy nhớ timeout theo Duration ở cấp Flux vẫn là idle timeout; để giới hạn tổng thời gian một luồng phải hoàn tất, hãy áp dụng deadline lên Mono đại diện cho việc hoàn tất như `collectList()`, hoặc dùng cơ chế deadline phù hợp với yêu cầu.
+The outer timeout bounds the total duration of the `Mono` workflow, including retries and backoff delays. For `Flux`, remember that a `Duration` timeout at the `Flux` level is still an idle timeout; to bound total completion time of a stream, apply the deadline to a `Mono` representing completion such as `collectList()`, or use a deadline mechanism suited to the requirement.
 
-## 11. Cancellation khi timeout xảy ra
+## 11. Cancellation When Timeout Occurs
 
-Khi timeout kích hoạt, toán tử gửi cancellation upstream rồi phát lỗi hoặc subscribe fallback. Điều này giúp giải phóng tài nguyên nếu nguồn tôn trọng cancellation.
+When a timeout triggers, the operator sends cancellation upstream and then emits an error or subscribes to the fallback. This helps release resources if the source honors cancellation.
 
-Tuy nhiên, cancellation chỉ là tín hiệu. Có ba tình huống thường gặp:
+However, cancellation is only a signal. Three situations commonly arise:
 
-1. **Nguồn hỗ trợ hủy thực sự:** client HTTP hoặc driver có thể hủy request đang chờ và giải phóng kết nối.
-2. **Nguồn chỉ ngừng phát cho Subscriber:** công việc nền vẫn chạy, nhưng kết quả không còn được tiêu thụ.
-3. **Tác dụng phụ đã được xác nhận:** thao tác đã commit ở phía server; cancellation không thể rollback.
+1. **The source genuinely supports cancellation:** an HTTP client or driver can abort an in-flight request and release the connection.
+2. **The source merely stops emitting to the Subscriber:** background work keeps running, though its results are no longer consumed.
+3. **Side effects have already been committed:** the operation already committed on the server; cancellation cannot roll it back.
 
-Vì vậy, timeout không nên được hiểu là "server chắc chắn chưa làm gì". Với lệnh ghi, hãy dùng request ID hoặc idempotency key ổn định qua các lần retry. Khi client timeout và không biết kết quả, có thể cần truy vấn trạng thái giao dịch trước khi gửi lại.
+Therefore, a timeout must not be interpreted as "the server definitely hasn't done anything". For write commands, use a stable request ID or idempotency key across retries. When a client times out and the outcome is unknown, querying transaction status before resending may be necessary.
 
-Nếu fallback được subscribe sau timeout, fallback có vòng đời riêng trong pipeline kết quả. Cancellation của Subscriber cuối vẫn truyền tới fallback đang chạy. Nếu fallback cũng là một request từ xa, cần đặt timeout riêng và có chính sách retry phù hợp.
+If a fallback is subscribed to after a timeout, the fallback has its own lifecycle within the resulting pipeline. Cancellation from the final Subscriber still propagates to the running fallback. If the fallback is also a remote request, give it its own timeout and an appropriate retry policy.
 
-## 12. Kiểm thử timeout bằng StepVerifier
+## 12. Testing Timeouts with StepVerifier
 
-Không nên dùng `Thread.sleep` để kiểm thử timeout vì test chậm và phụ thuộc lịch chạy của máy. Reactor Test hỗ trợ thời gian ảo.
+Do not use `Thread.sleep` to test timeouts because tests become slow and dependent on machine scheduling. Reactor Test supports virtual time.
 
-### Kiểm thử timeout phát lỗi
+### Testing Error-Emitting Timeout
 
 ~~~java
 StepVerifier.withVirtualTime(() ->
@@ -401,9 +401,9 @@ StepVerifier.withVirtualTime(() ->
     .verify();
 ~~~
 
-Publisher được tạo bên trong supplier. Sau khi tiến thời gian ảo năm giây, test xác minh lỗi timeout.
+The Publisher is created inside the supplier. After advancing virtual time by five seconds, the test verifies the timeout error.
 
-### Kiểm thử fallback
+### Testing Fallback
 
 ~~~java
 StepVerifier.withVirtualTime(() ->
@@ -419,9 +419,9 @@ StepVerifier.withVirtualTime(() ->
     .verifyComplete();
 ~~~
 
-Khi nguồn chính không phát trong ba giây, fallback phát giá trị `cached` và hoàn tất.
+When the primary source fails to emit within three seconds, the fallback emits `"cached"` and completes.
 
-### Kiểm thử Flux idle timeout
+### Testing Flux Idle Timeout
 
 ~~~java
 StepVerifier.withVirtualTime(() ->
@@ -439,50 +439,50 @@ StepVerifier.withVirtualTime(() ->
     .verify();
 ~~~
 
-Sau khi A được phát, Publisher tiếp theo cần bốn giây mới phát B. Idle timeout hai giây xảy ra trước khi B đến. Test minh họa timeout được đặt lại sau mỗi phần tử.
+After A is emitted, the next Publisher takes four seconds to emit B. The two-second idle timeout fires before B arrives. The test demonstrates that the timeout resets after each element.
 
-Các kiểm thử quan trọng khác:
+Other important test cases:
 
-- Nguồn hoàn tất rỗng trước hạn; xác minh kết quả vẫn rỗng.
-- Nguồn phát lỗi trước hạn; xác minh lỗi gốc được giữ.
-- Fallback cũng timeout hoặc phát lỗi; xác minh lỗi fallback được truyền xuống.
-- Cancellation upstream được gọi khi timeout; dùng nguồn giả có thể quan sát hook cleanup.
-- Retry thực hiện đúng số lần và chỉ retry loại lỗi được phép.
-- Deadline tổng vẫn được tuân thủ khi có nhiều lần retry và backoff.
+- Source completes empty before the deadline; verify the result remains empty.
+- Source emits an error before the deadline; verify the original error is preserved.
+- Fallback also times out or emits an error; verify the fallback's error propagates downstream.
+- Upstream cancellation is invoked on timeout; use a fake source that observes cleanup hooks.
+- Retries execute the exact expected count and only retry permitted error types.
+- Overall deadline is still enforced across multiple retries and backoffs.
 
-## 13. Những nhầm lẫn thường gặp
+## 13. Common Misconceptions
 
-- **Timeout của Flux là giới hạn tổng thời gian:** `timeout(Duration)` trên Flux thường đo khoảng chờ tín hiệu đầu tiên và khoảng im lặng giữa các phần tử.
-- **Nguồn hoàn tất rỗng là timeout:** `onComplete` trước hạn là hoàn tất bình thường, dù không có phần tử nào.
-- **Fallback luôn thành công:** Publisher fallback có thể rỗng hoặc lỗi; kết quả của nó được truyền xuống như mọi Publisher khác.
-- **Timeout chứng minh server chưa xử lý request:** server có thể đã commit nhưng phản hồi bị trễ hoặc mất.
-- **Timeout tự chuyển tác vụ sang scheduler khác:** bộ định thời chỉ điều khiển thời điểm timeout; dùng `subscribeOn`/`publishOn` riêng nếu cần chuyển nơi thực thi.
-- **Retry hai lần nghĩa là tổng thời gian tối đa bằng timeout:** mỗi lần thử có thể tiêu thụ toàn bộ timeout cộng backoff; cần deadline tổng riêng.
-- **`take(Duration)` giống `timeout(Duration)`:** take kết thúc luồng bình thường sau thời gian; timeout phát lỗi hoặc chuyển fallback khi thiếu tín hiệu.
-- **Đặt timeout ở cuối Flux luôn giới hạn toàn bộ luồng:** nó vẫn đo khoảng im lặng giữa các phần tử; hãy chuyển thành Mono hoàn tất hoặc dùng toán tử giới hạn thời gian phù hợp.
-- **Cancellation chắc chắn dừng tác dụng phụ:** thư viện hoặc hệ thống từ xa phải hỗ trợ hủy; thao tác đã commit không tự rollback.
+- **`Flux` timeout is a total duration limit:** `timeout(Duration)` on a `Flux` normally measures the wait for the first signal and the idle gap between elements.
+- **Empty completion counts as a timeout:** `onComplete` before the deadline is normal completion, even with zero elements.
+- **A fallback always succeeds:** a fallback Publisher may complete empty or error; its outcome propagates downstream like any Publisher.
+- **A timeout proves the server never processed the request:** the server may have committed while the response was delayed or lost.
+- **`timeout` automatically switches tasks to another scheduler:** the timer only controls when the timeout fires; use `subscribeOn`/`publishOn` separately if execution placement must change.
+- **Two retries mean max total time equals one timeout:** each attempt can consume an entire timeout plus backoff; a separate overall deadline is needed.
+- **`take(Duration)` is the same as `timeout(Duration)`:** `take` ends the stream normally after a duration; `timeout` emits an error or switches to a fallback when a signal is missing.
+- **Placing `timeout` at the end of a `Flux` always bounds the entire stream:** it still measures idle gaps between elements; convert to a completion `Mono` or use an appropriate time-bounding operator.
+- **Cancellation definitely halts side effects:** the library or remote system must support cancellation; already-committed operations do not roll back automatically.
 
-## 14. Bài tập vận dụng
+## 14. Practice Exercise
 
-Một API lấy trạng thái thanh toán trả về `Mono<PaymentStatus>`. Dịch vụ yêu cầu:
+An API for fetching payment status returns `Mono<PaymentStatus>`. The service requires:
 
-- Chờ tối đa 800 ms cho lần gọi chính.
-- Nếu timeout, thử đọc trạng thái từ cache.
-- Nếu cache cũng không phản hồi trong 300 ms, trả lỗi timeout để tầng API chuyển thành HTTP 503.
-- Không retry thao tác ghi thanh toán vì không biết server đã commit hay chưa.
+- Wait at most 800 ms for the primary call.
+- On timeout, attempt to read the status from cache.
+- If the cache also fails to respond within 300 ms, return a timeout error so the API layer maps it to HTTP 503.
+- Do not retry payment write operations because it is unknown whether the server already committed.
 
-Hãy thiết kế pipeline và giải thích:
+Design the pipeline and explain:
 
-1. Viết `Mono<PaymentStatus>` dùng `timeout` để giới hạn nguồn chính.
-2. Làm thế nào để chỉ gọi cache khi nguồn chính timeout?
-3. Đặt timeout riêng cho cache ở đâu?
-4. Nếu nguồn chính trả lỗi 401 hoặc 404 trước 800 ms, cache có được gọi không? Vì sao?
-5. Vì sao không nên retry lệnh ghi thanh toán chỉ vì client timeout?
-6. Nếu API cần giới hạn tổng thời gian phản hồi, bạn sẽ đặt thêm deadline ở đâu?
-7. Hãy viết kiểm thử `StepVerifier.withVirtualTime` cho trường hợp nguồn chính timeout rồi cache trả kết quả.
+1. Write the `Mono<PaymentStatus>` using `timeout` to bound the primary source.
+2. How do you ensure the cache is called only when the primary source times out?
+3. Where do you place the separate timeout for the cache?
+4. If the primary source returns a 401 or 404 error before 800 ms, is the cache called? Why?
+5. Why should you not retry a payment write command merely because the client timed out?
+6. If the API needs an overall response-time limit, where would you add an outer deadline?
+7. Write a `StepVerifier.withVirtualTime` test for the case where the primary source times out and the cache returns a result.
 
-**Gợi ý:** dùng `timeout(Duration, Mono.defer(...))` để tạo fallback khi cần; bên trong fallback đặt `timeout(Duration)` riêng. Nếu muốn ánh xạ timeout sang HTTP 503, thực hiện ở tầng biên API. Chỉ chuyển sang cache khi lỗi đúng loại timeout; không nuốt lỗi xác thực hoặc lỗi nghiệp vụ khác.
+**Hint:** use `timeout(Duration, Mono.defer(...))` to create the fallback lazily; inside the fallback, attach a separate `timeout(Duration)`. If you want to map timeouts to HTTP 503, do so at the API boundary layer. Switch to cache only when the error is specifically a timeout; do not swallow authentication or other business errors.
 
-## Kết luận
+## Conclusion
 
-`timeout` đặt giới hạn cho việc chờ tín hiệu và cho phép chọn giữa phát `TimeoutException` hoặc chuyển sang Publisher thay thế. Với `Mono`, timeout theo Duration thường giới hạn thời gian từ subscription tới tín hiệu đầu tiên; với `Flux`, nó thường giới hạn khoảng chờ tín hiệu đầu tiên và khoảng im lặng giữa các phần tử. Vị trí toán tử quyết định giới hạn áp dụng cho từng lời gọi hay toàn workflow. Khi kết hợp fallback, retry và cancellation, hãy xem xét idempotency, deadline tổng và khả năng hủy thực sự của nguồn. Kiểm thử bằng thời gian ảo giúp xác nhận hành vi timeout mà không phụ thuộc vào thời gian chờ thực tế.
+`timeout` enforces a limit on waiting for signals and lets you choose between emitting `TimeoutException` or switching to an alternative Publisher. For `Mono`, a `Duration` timeout typically bounds the time from subscription to the first signal; for `Flux`, it typically bounds the wait for the first signal and the idle gap between elements. Operator placement determines whether the limit applies per call or to an entire workflow. When combining fallbacks, retries, and cancellation, consider idempotency, total deadlines, and whether sources truly support cancellation. Testing with virtual time verifies timeout behavior without relying on real-world waiting.

@@ -1,63 +1,63 @@
-# Tham số cấu hình bị đổi, bỏ hoặc thay ngữ nghĩa
+# Configuration Parameters Changed, Removed, or Altered in Semantics
 
-Khi nâng cấp Apache Tomcat, một cấu hình `server.xml` vẫn có thể đọc được nhưng không còn tạo ra hành vi giống phiên bản trước. Nguyên nhân thường nằm ở bốn nhóm: thuộc tính được đổi tên, giá trị mặc định thay đổi, ý nghĩa của thuộc tính được mở rộng hoặc thu hẹp, và tính năng hay thành phần cấu hình bị loại bỏ. Nếu chỉ kiểm tra Tomcat có khởi động hay không, các khác biệt này rất dễ lọt qua và xuất hiện thành lỗi đăng nhập, lỗi upload, HTTP 400/403, thay đổi cache hoặc lỗi kết nối từ reverse proxy.
+When upgrading Apache Tomcat, a `server.xml` configuration may still parse cleanly yet no longer produce the same behavior as the previous version. The causes usually fall into four categories: renamed attributes, changed default values, expanded or narrowed attribute semantics, and removed features or configuration components. If you only check whether Tomcat starts, these differences easily slip through and surface as login failures, upload errors, HTTP 400/403 responses, caching changes, or reverse proxy connection failures.
 
-Bài học này hướng dẫn cách tìm và xử lý các khác biệt đó khi vận hành Tomcat. Các mốc phiên bản dưới đây là những ví dụ cụ thể được ghi trong tài liệu phát hành của Apache Tomcat. Khi thực hiện một lần nâng cấp thật, luôn đối chiếu đúng phiên bản nguồn và phiên bản đích vì thay đổi có thể được bổ sung trong một bản vá nhỏ.
+This lesson explains how to identify and handle those differences when operating Tomcat. The version milestones below are concrete examples documented in Apache Tomcat release documentation. When performing a real upgrade, always compare your exact source and target versions because changes can be introduced in minor patch releases.
 
-## Vì sao cấu hình cũ có thể đổi hành vi
+## Why Old Configurations Can Change Behavior
 
-Tomcat lưu cấu hình ở nhiều nơi. `conf/server.xml` điều khiển Server, Service, Engine, Host và Connector; `conf/context.xml` cung cấp cấu hình Context mặc định; các file Context riêng điều khiển từng ứng dụng; `conf/web.xml` chứa mặc định cho web application; còn `conf/catalina.properties` và tham số JVM cung cấp classloader, property và thiết lập runtime. Một lần nâng cấp có thể tác động đến nhiều lớp trong số đó.
+Tomcat stores configuration in several places. `conf/server.xml` controls Server, Service, Engine, Host, and Connectors; `conf/context.xml` provides default Context configuration; individual Context files control specific applications; `conf/web.xml` holds web application defaults; and `conf/catalina.properties` along with JVM arguments supply classloader, property, and runtime settings. An upgrade can affect multiple layers at once.
 
-Một thuộc tính không xuất hiện trong XML thường có nghĩa là Tomcat sử dụng giá trị mặc định của phiên bản đang chạy. Vì vậy, nếu bản mới đổi mặc định từ `10000` xuống `1000`, một file cấu hình không ghi thuộc tính đó sẽ tự động nhận hành vi mới. Ngược lại, nếu file cũ ghi rõ `10000`, giá trị tường minh này thường tiếp tục được áp dụng và có thể che khuất mặc định an toàn mới. Cả hai trường hợp đều cần được kiểm tra có chủ đích.
+An attribute omitted from XML usually means Tomcat uses the default value of the running version. Thus, if a new release lowers a default from `10000` to `1000`, a configuration file without that attribute automatically adopts the new behavior. Conversely, if the old file explicitly specifies `10000`, that explicit value usually remains in effect and may mask a safer new default. Both cases require deliberate inspection.
 
-Hãy phân biệt bốn dạng thay đổi sau:
+Distinguish these four types of changes:
 
-| Dạng thay đổi | Biểu hiện | Việc cần làm |
+| Change Type | Symptom | Action Required |
 |---|---|---|
-| Đổi tên hoặc alias | Tên cũ được đánh dấu deprecated, tên mới thay thế | Chuyển sang tên mới, xác định bản cuối cùng còn hỗ trợ tên cũ |
-| Đổi mặc định | XML không đổi nhưng hành vi thay đổi | So sánh giá trị mặc định ở cả hai phiên bản và kiểm thử hành vi phụ thuộc |
-| Đổi ngữ nghĩa | Thuộc tính vẫn tồn tại nhưng tác động rộng hơn hoặc khác trước | Đọc mô tả của phiên bản đích, kiểm tra các trường hợp biên |
-| Loại bỏ | Thành phần hoặc thuộc tính không còn được hỗ trợ | Xóa cấu hình cũ và chuyển sang cơ chế được hỗ trợ |
+| Rename or alias | Old name is marked deprecated, new name replaces it | Switch to the new name, identify the last release supporting the old name |
+| Default change | XML is unchanged but behavior changes | Compare default values in both versions and test dependent behavior |
+| Semantic change | Attribute still exists but scope is broader or different | Read the target version description, test edge cases |
+| Removal | Component or attribute is no longer supported | Remove old configuration and move to a supported mechanism |
 
-## Quy trình đối chiếu trước khi nâng cấp
+## Pre-Upgrade Comparison Process
 
-### 1. Chốt phiên bản nguồn, phiên bản đích và Java
+### 1. Lock Down Source Version, Target Version, and Java
 
-Ghi lại phiên bản Tomcat đầy đủ, phiên bản Java, connector đang sử dụng, các thư viện native và cách triển khai ứng dụng. Không chỉ ghi `Tomcat 9` hay `Tomcat 10`; cần lưu cả số bản vá, ví dụ `9.0.x` cụ thể, vì thay đổi về mặc định có thể xuất hiện giữa hai bản vá cùng nhánh.
+Record the full Tomcat version, Java version, connectors in use, native libraries, and application deployment layout. Do not write only `Tomcat 9` or `Tomcat 10`; record the patch number as well, such as a specific `9.0.x`, because default changes can appear between two patches in the same branch.
 
-Kiểm tra yêu cầu Java trước khi so sánh cấu hình. Tomcat 10.1 yêu cầu Java 11 trở lên; Tomcat 11 yêu cầu Java 17 trở lên. Nếu `CATALINA_HOME` và `CATALINA_BASE` được tách riêng, hãy ghi nhận cả hai: bản phân phối mới có thể thay đổi các file mẫu trong `CATALINA_HOME`, trong khi cấu hình thực tế vẫn nằm ở `CATALINA_BASE`.
+Check Java requirements before comparing configuration. Tomcat 10.1 requires Java 11 or later; Tomcat 11 requires Java 17 or later. If `CATALINA_HOME` and `CATALINA_BASE` are separated, record both: a new distribution may change sample files in `CATALINA_HOME`, while active configuration still resides in `CATALINA_BASE`.
 
-### 2. So sánh cấu hình theo đúng phiên bản
+### 2. Compare Configuration Across the Exact Versions
 
-Với nâng cấp trong cùng nhánh lớn, có thể giữ cấu hình hiện tại làm điểm xuất phát, nhưng phải đối chiếu các file cấu hình mẫu và migration guide. Với chuyển sang nhánh lớn khác, hãy bắt đầu từ cấu hình mặc định của phiên bản mới rồi áp dụng lại từng tùy chỉnh đã được kiểm chứng. Apache Tomcat khuyến nghị cách làm này thay vì sao chép nguyên bộ cấu hình cũ sang nhánh lớn mới.
+For upgrades within the same major branch, you can keep the current configuration as a starting point, but you must cross-reference the sample configuration files and migration guide. When moving to another major branch, start from the default configuration of the new version and selectively reapply each verified customization. Apache Tomcat recommends this approach instead of copying the entire old configuration set into a new major branch.
 
-Nếu có bản source của Tomcat, có thể so sánh thư mục `conf` giữa hai tag:
+If you have Tomcat's source repository, you can diff the `conf` directory between two tags:
 
 ```bash
 git diff <old-tag> <new-tag> -- conf/
 ```
 
-Nếu không dùng Git, so sánh các file mẫu của hai bản phân phối và migration guide tương ứng. Tập trung vào `server.xml`, `context.xml`, `web.xml`, `catalina.properties`, các file Context riêng và cấu hình logging. Không kết luận rằng cấu hình tương thích chỉ vì XML vẫn parse thành công.
+If not using Git, compare the sample files from both distributions and the corresponding migration guides. Focus on `server.xml`, `context.xml`, `web.xml`, `catalina.properties`, individual Context files, and logging configuration. Do not conclude that a configuration is compatible merely because XML parsing succeeds.
 
-### 3. Lập bảng kiểm kê thuộc tính
+### 3. Build an Attribute Inventory Table
 
-Với mỗi thuộc tính quan trọng, ghi lại vị trí cấu hình, giá trị hiện tại, giá trị mặc định của phiên bản nguồn, giá trị mặc định của phiên bản đích, tình trạng hỗ trợ và phép kiểm thử liên quan. Đánh dấu rõ giá trị nào được khai báo tường minh và giá trị nào đang được kế thừa từ mặc định.
+For each critical attribute, record its configuration location, current value, source version default, target version default, support status, and related test case. Clearly distinguish explicitly declared values from values inherited from defaults.
 
-Ưu tiên các cấu hình ảnh hưởng đến ranh giới bảo mật và giao thức: AJP, địa chỉ bind, header HTTP, URI, số lượng tham số, kích thước request, TLS, cookie, session và proxy. Sau đó kiểm tra các cấu hình ảnh hưởng đến hiệu năng như thread pool, connection limit, executor và cache.
+Prioritize settings that affect security and protocol boundaries: AJP, bind addresses, HTTP headers, URIs, parameter counts, request sizes, TLS, cookies, sessions, and proxies. Then review settings affecting performance such as thread pools, connection limits, executors, and caches.
 
-### 4. Kiểm tra log khởi động và hành vi thực tế
+### 4. Check Startup Logs and Actual Behavior
 
-Khởi động phiên bản đích trong môi trường thử nghiệm với cấu hình đã chuyển đổi. Đọc toàn bộ log khởi động để tìm thuộc tính không còn được nhận diện, cảnh báo deprecated, connector không khởi tạo và lỗi đọc chứng thư. Sau đó kiểm tra hành vi qua HTTP request và ứng dụng thực tế. Một tiến trình ở trạng thái running không chứng minh rằng mọi thuộc tính đều còn hiệu lực.
+Start the target version in a test environment with the migrated configuration. Read all startup logs for unrecognized attributes, deprecation warnings, connectors that fail to initialize, and certificate read errors. Then verify behavior using HTTP requests and the real application. A running process does not prove that every attribute is still taking effect.
 
-## Những thay đổi cấu hình cần biết
+## Configuration Changes You Need to Know
 
-### 1. `URIEncoding`: mặc định UTF-8 thay cho ISO-8859-1
+### 1. `URIEncoding`: Default UTF-8 Instead of ISO-8859-1
 
-Khi chuyển từ Tomcat 7 sang Tomcat 8.0, mặc định `URIEncoding` của HTTP và AJP Connector đổi từ `ISO-8859-1` sang `UTF-8` nếu chế độ strict servlet compliance không được bật. Khi `org.apache.catalina.STRICT_SERVLET_COMPLIANCE=true`, mặc định vẫn là `ISO-8859-1` để giữ hành vi tương thích.
+When moving from Tomcat 7 to Tomcat 8.0, the default `URIEncoding` of HTTP and AJP Connectors changed from `ISO-8859-1` to `UTF-8` when strict servlet compliance is disabled. When `org.apache.catalina.STRICT_SERVLET_COMPLIANCE=true`, the default remains `ISO-8859-1` to preserve compatibility behavior.
 
-Thuộc tính này điều khiển cách Tomcat giải mã các byte `%xx` trong path và query của URI. Nó không phải thiết lập encoding cho phần thân form POST. Vì thế, một URL chứa tên tiếng Việt hoặc ký tự ngoài ASCII có thể được giải mã khác sau nâng cấp, trong khi dữ liệu form POST lại chịu ảnh hưởng bởi cơ chế encoding của request body.
+This attribute controls how Tomcat decodes `%xx` bytes in the URI path and query. It is not the encoding setting for POST form bodies. Consequently, a URL containing Vietnamese diacritics or non-ASCII characters may be decoded differently after an upgrade, whereas POST form data is governed by request body encoding mechanisms.
 
-Nếu ứng dụng cần hành vi ổn định, cấu hình rõ ràng trên Connector:
+If the application requires stable behavior, configure it explicitly on the Connector:
 
 ```xml
 <Connector
@@ -66,19 +66,19 @@ Nếu ứng dụng cần hành vi ổn định, cấu hình rõ ràng trên Conn
     URIEncoding="UTF-8" />
 ```
 
-Kiểm thử các URL có dấu, ký tự `%2F` hoặc ký tự được percent-encode, cả query string lẫn path. Đồng thời kiểm tra ứng dụng đặt encoding cho request body đúng thời điểm trước khi đọc tham số. Không dùng `URIEncoding` để thay thế việc cấu hình encoding của form.
+Test URLs with accented characters, `%2F`, or percent-encoded characters in both the query string and path. Also verify that the application sets request body encoding at the right time before reading parameters. Do not use `URIEncoding` as a substitute for configuring form encoding.
 
-### 2. AJP: `requiredSecret` đổi thành `secret` và mặc định bảo mật chặt hơn
+### 2. AJP: `requiredSecret` Changed to `secret` with Stricter Security Defaults
 
-Từ Tomcat 8.5.51 và 9.0.31, AJP Connector có một số thay đổi bảo mật quan trọng:
+Starting in Tomcat 8.5.51 and 9.0.31, the AJP Connector introduced several important security changes:
 
-- `requiredSecret` được deprecated và thay bằng `secret`.
-- Thuộc tính `secretRequired` được bổ sung, mặc định là `true`. Connector sẽ không khởi động nếu không có `secret` hợp lệ.
-- Địa chỉ bind mặc định chuyển sang loopback thay vì lắng nghe trên mọi interface.
-- Cấu hình AJP mặc định trong `server.xml` được comment để tránh bật AJP ngoài ý muốn.
-- `allowedRequestAttributesPattern` được bổ sung; request mang thuộc tính không được cho phép có thể bị trả về HTTP 403.
+- `requiredSecret` was deprecated and replaced by `secret`.
+- The `secretRequired` attribute was added, defaulting to `true`. The Connector will not start without a valid `secret`.
+- The default bind address changed to loopback instead of listening on all interfaces.
+- The default AJP configuration in `server.xml` is commented out to prevent unintended AJP exposure.
+- `allowedRequestAttributesPattern` was added; requests carrying disallowed attributes may return HTTP 403.
 
-Cấu hình cũ có thể trông như sau:
+An old configuration might look like this:
 
 ```xml
 <Connector
@@ -87,7 +87,7 @@ Cấu hình cũ có thể trông như sau:
     requiredSecret="${ajp.secret}" />
 ```
 
-Chuyển sang thuộc tính mới và khai báo rõ địa chỉ lắng nghe:
+Switch to the new attribute and explicitly declare the listening address:
 
 ```xml
 <Connector
@@ -98,23 +98,23 @@ Chuyển sang thuộc tính mới và khai báo rõ địa chỉ lắng nghe:
     secretRequired="true" />
 ```
 
-`secretRequired="false"` chỉ cho phép Connector khởi động khi không khai báo `secret`; nó không vô hiệu hóa việc đối chiếu secret nếu `secret` đã được cấu hình. Khi có secret, worker phía web server vẫn phải gửi đúng giá trị. Chỉ cân nhắc bỏ secret trên mạng được kiểm soát chặt và không thể truy cập từ vùng không tin cậy. AJP cho phép thao tác sâu hơn HTTP Connector nên cần giới hạn địa chỉ bind, firewall và quyền truy cập mạng.
+`secretRequired="false"` only allows the Connector to start when `secret` is not declared; it does not disable secret validation if `secret` is already configured. When a secret is present, the web server worker must still send the matching value. Only consider omitting a secret on strictly controlled networks inaccessible from untrusted zones. AJP allows deeper access than the HTTP Connector, so bind addresses, firewalls, and network access must be restricted.
 
-Nếu reverse proxy gửi các request attribute tùy chỉnh, hãy kiểm kê chính xác tên thuộc tính cần dùng và cấu hình `allowedRequestAttributesPattern` chỉ cho phép các giá trị đó. Không mở pattern rộng chỉ để làm hết lỗi 403; trước hết xác định request attribute nào đang được gửi và thành phần nào tạo ra nó.
+If a reverse proxy sends custom request attributes, inventory the exact attribute names needed and configure `allowedRequestAttributesPattern` to allow only those values. Do not open a broad pattern just to clear 403 errors; first identify which request attributes are being sent and what component generates them.
 
-### 3. `maxParameterCount`: mặc định giảm từ 10.000 xuống 1.000
+### 3. `maxParameterCount`: Default Reduced from 10,000 to 1,000
 
-Tomcat giảm mặc định `maxParameterCount` từ `10000` xuống `1000` trong các mốc sau:
+Tomcat reduced the default `maxParameterCount` from `10000` to `1000` at the following milestones:
 
-| Nhánh | Bản phát hành áp dụng mặc định mới |
-|---|---:|
-| Tomcat 9.0.x | 9.0.74 trở đi |
-| Tomcat 10.1.x | 10.1.8 trở đi |
-| Tomcat 11.0.x | 11.0.0-M5 trở đi |
+| Branch | Release Introducing New Default |
+|---|---|
+| Tomcat 9.0.x | 9.0.74 onward |
+| Tomcat 10.1.x | 10.1.8 onward |
+| Tomcat 11.0.x | 11.0.0-M5 onward |
 
-Thuộc tính này giới hạn số lượng tham số mà container tự động phân tích từ request. Ứng dụng có form lớn, query string dài hoặc gửi nhiều trường động có thể không còn nhận đủ tham số sau khi nâng cấp. Biểu hiện thường gặp là một số giá trị biến mất, dữ liệu cuối danh sách không được xử lý hoặc luồng xử lý tham số báo lỗi tùy phiên bản và API.
+This attribute limits the number of parameters the container automatically parses from a request. Applications with large forms, long query strings, or many dynamic fields may no longer receive all parameters after upgrading. Common symptoms are missing values, trailing list data not being processed, or parameter-handling errors depending on the version and API.
 
-Nếu nghiệp vụ thực sự cần nhiều hơn 1.000 tham số, hãy đặt giới hạn tường minh sau khi đo dữ liệu hợp lệ:
+If the business logic genuinely requires more than 1,000 parameters, set an explicit limit after measuring legitimate requests:
 
 ```xml
 <Connector
@@ -123,15 +123,15 @@ Nếu nghiệp vụ thực sự cần nhiều hơn 1.000 tham số, hãy đặt 
     maxParameterCount="3000" />
 ```
 
-Con số `3000` chỉ là ví dụ; hãy chọn giới hạn theo request thực tế và khả năng tài nguyên. Không đặt giới hạn vô hạn để né lỗi vì giới hạn tham số là một phần của bảo vệ tài nguyên trước request bất thường. Kiểm thử cả request hợp lệ ở sát ngưỡng và request vượt ngưỡng.
+The number `3000` is only an example; choose a limit based on real requests and resource capacity. Do not set an unlimited value to bypass errors because parameter limits are part of protecting resources against abnormal requests. Test valid requests right at the threshold as well as requests exceeding it.
 
-Khi chuyển lên Tomcat 11, cần chú ý thêm thay đổi của Jakarta Servlet 6.1: các phương thức đọc tham số có thể ném runtime exception nếu việc phân tích tham số gặp lỗi. `FailedRequestFilter` đã bị loại bỏ vì API mới cho phép báo lỗi theo cách đó. Nếu ứng dụng đang dựa vào filter này, hãy cập nhật luồng xử lý lỗi tại nơi đọc tham số và trả phản hồi phù hợp cho client.
+When moving to Tomcat 11, also note a Jakarta Servlet 6.1 change: parameter-reading methods may throw a runtime exception if parameter parsing fails. `FailedRequestFilter` was removed because the new API allows reporting errors that way. If the application relies on this filter, update error handling at the parameter-reading call sites and return an appropriate response to the client.
 
-### 4. Kích thước HTTP header: tách giới hạn request và response
+### 4. HTTP Header Size: Separate Limits for Request and Response
 
-Các bản Tomcat mới bổ sung `maxHttpRequestHeaderSize` và `maxHttpResponseHeaderSize` để đặt giới hạn riêng cho header request và response. `maxHttpHeaderSize` vẫn cung cấp giá trị mặc định chung cho hai thuộc tính này; nếu thuộc tính riêng không được khai báo, nó kế thừa giá trị chung. Mặc định chung là 8 KiB.
+Newer Tomcat releases add `maxHttpRequestHeaderSize` and `maxHttpResponseHeaderSize` to set separate limits for request and response headers. `maxHttpHeaderSize` still provides the shared default for both; if an individual attribute is omitted, it inherits the shared value. The shared default is 8 KiB.
 
-Ví dụ, nếu hệ thống cần request header lớn hơn do cookie hoặc token, nhưng response header vẫn giữ giới hạn nhỏ:
+For example, if the system needs larger request headers due to cookies or tokens, while keeping response headers tightly bounded:
 
 ```xml
 <Connector
@@ -141,17 +141,17 @@ Ví dụ, nếu hệ thống cần request header lớn hơn do cookie hoặc to
     maxHttpResponseHeaderSize="8192" />
 ```
 
-Giới hạn request được tính theo byte nhận vào, gồm request line, tên header, giá trị header, khoảng trắng và ký tự xuống dòng. Tăng giới hạn có thể làm tăng bộ nhớ dành cho mỗi request processor; vùng đệm được tái sử dụng nên mức tiêu thụ cần được đánh giá theo số request đồng thời. Trước khi tăng giới hạn, hãy kiểm tra cookie có bị phình to, proxy có thêm header lặp hoặc ứng dụng có tạo token bất thường hay không.
+The request limit is counted in incoming bytes, including the request line, header names, header values, whitespace, and line endings. Increasing the limit can increase memory allocated per request processor; buffers are reused, so consumption must be evaluated against concurrent requests. Before raising the limit, check whether cookies have bloated, proxies are adding duplicate headers, or the application is generating abnormally large tokens.
 
-Kiểm thử request có header sát ngưỡng, response có nhiều `Set-Cookie`, và request đi qua đúng chuỗi load balancer/reverse proxy của production. Hai phía có thể có giới hạn khác nhau; tăng giới hạn ở Tomcat không giúp nếu proxy từ chối request trước khi chuyển tiếp.
+Test requests with headers near the threshold, responses with many `Set-Cookie` headers, and requests passing through the exact production load balancer/reverse proxy chain. Both sides can have different limits; raising Tomcat's limit will not help if the proxy rejects the request before forwarding.
 
-### 5. Kiểm tra HTTP header: đổi tên, đổi mặc định và loại bỏ tùy chọn
+### 5. HTTP Header Validation: Renamed, Default Changed, and Options Removed
 
-`rejectIllegalHeaderName` được thay bằng `rejectIllegalHeader`. Trong Tomcat 9, tên cũ là alias deprecated; tên cũ đã bị loại bỏ từ Tomcat 10. Thuộc tính mới kiểm soát việc từ chối request có tên hoặc giá trị header không hợp lệ bằng HTTP 400 hay bỏ qua header đó.
+`rejectIllegalHeaderName` was replaced by `rejectIllegalHeader`. In Tomcat 9, the old name is a deprecated alias; the old name was removed starting in Tomcat 10. The new attribute controls whether requests with invalid header names or values are rejected with HTTP 400 or have that header ignored.
 
-Hai thuộc tính `rejectIllegalHeader` và `allowHostHeaderMismatch` cũng có thay đổi về mặc định. Từ Tomcat 8.5.100, mặc định được siết chặt: `rejectIllegalHeader=true` và `allowHostHeaderMismatch=false`. Đến Tomcat 11, cả hai tùy chọn cấu hình này bị loại bỏ; hành vi được cố định theo các giá trị đó. Vì vậy, cấu hình từng cho phép header không hợp lệ hoặc Host header không khớp sẽ không thể tiếp tục dựa vào các thuộc tính này.
+Both `rejectIllegalHeader` and `allowHostHeaderMismatch` also underwent default changes. Starting in Tomcat 8.5.100, defaults were tightened: `rejectIllegalHeader=true` and `allowHostHeaderMismatch=false`. By Tomcat 11, both configuration options were removed; behavior is fixed to those values. Therefore, configurations that previously allowed invalid headers or Host header mismatches can no longer rely on these attributes.
 
-Trong các nhánh còn hỗ trợ thuộc tính, cấu hình tương thích có thể viết rõ:
+In branches that still support these attributes, compatible configuration can be written explicitly:
 
 ```xml
 <Connector
@@ -161,13 +161,13 @@ Trong các nhánh còn hỗ trợ thuộc tính, cấu hình tương thích có 
     allowHostHeaderMismatch="false" />
 ```
 
-Khi nâng lên Tomcat 11, xóa hai thuộc tính đã bị loại bỏ. Nếu request bị từ chối, kiểm tra header do client, load balancer hoặc reverse proxy tạo ra. Sửa nguồn phát sinh header sai định dạng và bảo đảm Host header nhất quán giữa request line, proxy và Tomcat. Không dựa vào việc nới lỏng parser để bù cho cấu hình proxy sai.
+When upgrading to Tomcat 11, remove both removed attributes. If requests are rejected, inspect headers generated by clients, load balancers, or reverse proxies. Fix the source of malformed headers and ensure the Host header is consistent across the request line, proxy, and Tomcat. Do not rely on relaxing the parser to compensate for misconfigured proxies.
 
-### 6. APR Connector: thành phần cũ bị loại bỏ trong Tomcat 10.1
+### 6. APR Connector: Legacy Component Removed in Tomcat 10.1
 
-APR Connector đã bị đánh dấu deprecated trong Tomcat 10.0 và bị loại bỏ từ Tomcat 10.1.0-M5. Nếu `server.xml` vẫn khai báo protocol handler APR, cấu hình đó cần được chuyển đổi. Tomcat 10.1 sử dụng các connector Java như NIO hoặc NIO2; khả năng dùng OpenSSL qua Tomcat Native cần được cấu hình và kiểm tra theo cơ chế SSL hiện hành.
+The APR Connector was deprecated in Tomcat 10.0 and removed starting in Tomcat 10.1.0-M5. If `server.xml` still declares an APR protocol handler, that configuration must be converted. Tomcat 10.1 uses Java connectors such as NIO or NIO2; using OpenSSL via Tomcat Native must be configured and verified under the current SSL mechanism.
 
-Ví dụ khai báo rõ HTTP NIO Connector:
+Example explicit HTTP NIO Connector declaration:
 
 ```xml
 <Connector
@@ -176,66 +176,66 @@ Ví dụ khai báo rõ HTTP NIO Connector:
     connectionTimeout="20000" />
 ```
 
-Đây chỉ là ví dụ cho HTTP Connector; khi chuyển TLS, phải đối chiếu cấu hình `SSLHostConfig`, certificate, protocol/cipher và SSL implementation với tài liệu của phiên bản đích. Đừng giả định rằng đổi tên protocol handler sẽ giữ nguyên mọi hành vi TLS, hiệu năng hoặc cách nạp thư viện native. Từ Tomcat 10.1.51, Tomcat Native 1.3.x cần tối thiểu 1.3.4 và nhánh 2.0.x cần tối thiểu 2.0.12.
+This is only an example for an HTTP Connector; when migrating TLS, compare `SSLHostConfig`, certificates, protocols/ciphers, and SSL implementation against the target version documentation. Do not assume that changing the protocol handler name preserves all TLS behavior, performance, or native library loading. Starting in Tomcat 10.1.51, Tomcat Native 1.3.x requires at least 1.3.4 and the 2.0.x branch requires at least 2.0.12.
 
-### 7. Cache header: `Expires` không còn được tự thêm trong một trường hợp
+### 7. Cache Header: `Expires` No Longer Added Automatically in One Case
 
-Từ Tomcat 9.0.51 và Tomcat 10.1.0-M3, khi Tomcat thêm `Cache-Control: private` do cấu hình transport guarantee `CONFIDENTIAL`, Tomcat không còn tự thêm header `Expires` như trước. Ứng dụng từng dựa vào header `Expires` cũ để kiểm soát cache có thể thấy hành vi trình duyệt hoặc proxy thay đổi sau nâng cấp.
+Starting in Tomcat 9.0.51 and Tomcat 10.1.0-M3, when Tomcat adds `Cache-Control: private` due to a `CONFIDENTIAL` transport guarantee, Tomcat no longer automatically adds the `Expires` header as before. Applications that relied on the old `Expires` header to control caching may see browser or proxy behavior change after an upgrade.
 
-Nếu chính sách của ứng dụng yêu cầu cấm lưu cache, hãy cấu hình header rõ ràng tại ứng dụng hoặc filter:
+If application policy requires disabling caching, set the headers explicitly in the application or a filter:
 
 ```java
 response.setHeader("Cache-Control", "private, no-store");
 response.setDateHeader("Expires", 0);
 ```
 
-Chọn chính sách `no-store`, `no-cache` hoặc `private` theo yêu cầu bảo mật và khả năng cache của hệ thống. Kiểm tra response thực tế qua cả HTTP và HTTPS, đặc biệt khi TLS kết thúc tại reverse proxy và Tomcat nhận request nội bộ qua HTTP.
+Choose `no-store`, `no-cache`, or `private` according to the system's security and caching requirements. Verify actual responses over both HTTP and HTTPS, especially when TLS terminates at a reverse proxy and Tomcat receives internal requests over HTTP.
 
-## Những thay đổi ở ranh giới phiên bản lớn
+## Changes Across Major Version Boundaries
 
-Một số khác biệt không phải là đổi tên thuộc tính trong `server.xml`, nhưng thường xuất hiện cùng đợt nâng cấp và có thể khiến cấu hình cũ không còn phù hợp:
+Some differences are not attribute renames in `server.xml`, yet often appear during the same upgrade and can render old configurations unsuitable:
 
-- **Tomcat 9 lên Tomcat 10:** API chính chuyển từ package `javax.*` sang `jakarta.*`. Đây là thay đổi tương thích của ứng dụng và thư viện, không thể khắc phục chỉ bằng cách sửa thuộc tính Connector. Cần biên dịch hoặc chuyển đổi ứng dụng và kiểm tra toàn bộ dependency.
-- **Tomcat 10.0 lên 10.1:** yêu cầu Java tăng lên 11. Các tùy chọn của `JreMemoryLeakPreventionListener` liên quan đến những memory leak không còn tồn tại trên Java 11 trở lên đã bị loại bỏ. APR Connector cũng không còn trong 10.1.
-- **Tomcat 10.1 lên Tomcat 11:** yêu cầu Java tăng lên 17; hỗ trợ chạy dưới Java SecurityManager bị loại bỏ. Các API và thành phần đã deprecated trong 10.1 có thể bị xóa ở 11, do đó cần tìm các cấu hình listener, filter và component tùy chỉnh đang dùng API cũ.
+- **Tomcat 9 to Tomcat 10:** primary APIs move from `javax.*` packages to `jakarta.*`. This is an application and library compatibility change that cannot be fixed merely by editing Connector attributes. The application must be recompiled or converted and all dependencies checked.
+- **Tomcat 10.0 to 10.1:** Java requirement increases to 11. `JreMemoryLeakPreventionListener` options related to memory leaks that no longer exist on Java 11+ were removed. The APR Connector is also gone in 10.1.
+- **Tomcat 10.1 to Tomcat 11:** Java requirement increases to 17; support for running under Java SecurityManager was removed. APIs and components deprecated in 10.1 may be deleted in 11, so audit listener, filter, and custom component configurations using old APIs.
 
-Đừng gộp các khác biệt này vào một thay đổi cấu hình duy nhất. Tách việc nâng Java, chuyển API Jakarta, thay connector và cập nhật tham số thành các mục kiểm thử riêng để khi có lỗi có thể xác định nguyên nhân.
+Do not bundle these differences into a single configuration change. Separate upgrading Java, switching to Jakarta APIs, replacing connectors, and updating parameters into distinct test items so the root cause can be isolated when failures occur.
 
-## Kịch bản thực hành: nâng một instance Tomcat 9 lên bản vá mới
+## Practical Scenario: Upgrading a Tomcat 9 Instance to a New Patch
 
-Giả sử instance hiện tại chạy Tomcat 9.0.73, có `CATALINA_BASE` riêng, dùng HTTP Connector, AJP kết nối với web server nội bộ và một ứng dụng nhận form chứa nhiều trường động.
+Suppose an existing instance runs Tomcat 9.0.73 with a separate `CATALINA_BASE`, uses an HTTP Connector, AJP connected to an internal web server, and an application accepting forms with many dynamic fields.
 
-**Bước 1: thu thập cấu hình đang chạy.** Lưu bản sao `server.xml`, `context.xml`, các file Context riêng, `web.xml` và tham số JVM. Ghi lại các Connector, địa chỉ bind, port, giới hạn request, AJP secret, TLS certificate và các header do proxy gửi. Ghi nhận giá trị thực tế của `maxParameterCount`, kể cả khi thuộc tính đang bị bỏ trống.
+**Step 1: Collect running configuration.** Save copies of `server.xml`, `context.xml`, individual Context files, `web.xml`, and JVM options. Record Connectors, bind addresses, ports, request limits, AJP secrets, TLS certificates, and headers sent by the proxy. Record the effective `maxParameterCount`, even if the attribute is currently omitted.
 
-**Bước 2: đối chiếu release notes.** Với đích từ Tomcat 9.0.74 trở đi, kiểm tra việc giảm mặc định `maxParameterCount` xuống 1.000. Với AJP từ 9.0.31, kiểm tra `requiredSecret`, `secret`, `secretRequired`, địa chỉ bind và request attribute. Đọc diff của `conf` giữa đúng hai phiên bản đang dùng.
+**Step 2: Cross-reference release notes.** For targets from Tomcat 9.0.74 onward, check the reduction of default `maxParameterCount` to 1,000. For AJP from 9.0.31, check `requiredSecret`, `secret`, `secretRequired`, bind address, and request attributes. Read the `conf` diff between the exact two versions in use.
 
-**Bước 3: chỉnh cấu hình có căn cứ.** Đổi `requiredSecret` thành `secret`, đặt rõ `address` cho AJP, xác định pattern cho request attribute nếu cần. Đặt `maxParameterCount` theo số trường tối đa hợp lệ đã đo. Giữ giới hạn header ở mức cần thiết và tách request/response khi có lý do vận hành cụ thể.
+**Step 3: Adjust configuration with justification.** Change `requiredSecret` to `secret`, explicitly set `address` for AJP, and define the request attribute pattern if needed. Set `maxParameterCount` according to the measured maximum valid fields. Keep header limits at needed levels and separate request/response limits when operationally justified.
 
-**Bước 4: kiểm thử chức năng và bảo mật.** Gửi request AJP qua đúng web server, xác nhận secret khớp và request attribute được cho phép. Gửi form có số lượng tham số dưới ngưỡng, đúng ngưỡng và vượt ngưỡng. Kiểm tra URL có ký tự UTF-8, header lớn, cookie, upload bị hủy, redirect và response cache-control. Xác nhận request không hợp lệ bị từ chối đúng như chính sách.
+**Step 4: Run functional and security tests.** Send AJP requests through the actual web server, confirming the secret matches and request attributes are allowed. Submit forms with parameter counts below, at, and above the threshold. Test URLs with UTF-8 characters, large headers, cookies, aborted uploads, redirects, and response `Cache-Control`. Confirm invalid requests are rejected according to policy.
 
-**Bước 5: triển khai canary và theo dõi.** Đưa một instance vào phục vụ trước, theo dõi HTTP 400/403, lỗi parse tham số, số request bị từ chối, heap, thread pool và log Connector. So sánh với baseline trước nâng cấp. Chỉ mở rộng rollout khi các chỉ số và luồng nghiệp vụ quan trọng ổn định.
+**Step 5: Deploy canary and monitor.** Bring one instance into service first, monitoring HTTP 400/403, parameter parse errors, rejected requests, heap, thread pool, and Connector logs. Compare against pre-upgrade baselines. Only expand rollout once metrics and critical business flows are stable.
 
-**Bước 6: chuẩn bị rollback.** Giữ nguyên gói Tomcat cũ, Java tương ứng, cấu hình cũ và cách khôi phục artifact ứng dụng. Không lấy cấu hình đã chuyển đổi ngược sang phiên bản cũ nếu có thuộc tính mà phiên bản cũ không hiểu. Rollback phải khôi phục đồng bộ runtime, cấu hình và ứng dụng về một tổ hợp đã biết là hoạt động.
+**Step 6: Prepare rollback.** Keep the old Tomcat package, matching Java, old configuration, and application artifact recovery steps. Do not apply a converted configuration backward to the old version if it contains attributes the old version does not understand. Rollback must restore runtime, configuration, and application together to a known-working combination.
 
-## Checklist nghiệm thu
+## Acceptance Checklist
 
-- [ ] Đã ghi lại phiên bản Tomcat, Java, native library và protocol handler ở nguồn và đích.
-- [ ] Đã so sánh cấu hình mẫu của hai bản phát hành và đọc migration guide của từng nhánh liên quan.
-- [ ] Đã nhận diện thuộc tính deprecated, alias, đổi mặc định, đổi ngữ nghĩa và bị loại bỏ.
-- [ ] Đã phân biệt giá trị khai báo tường minh với giá trị mặc định được kế thừa.
-- [ ] Đã kiểm tra địa chỉ bind, secret, request attribute và firewall cho AJP.
-- [ ] Đã kiểm thử số lượng tham số, kích thước header, URI encoding và request vượt giới hạn.
-- [ ] Đã kiểm tra TLS, certificate, cookie, session và cache header qua đúng proxy path.
-- [ ] Đã đọc log khởi động và xác nhận không còn cảnh báo cấu hình không được nhận diện hoặc component không khởi tạo.
-- [ ] Đã chạy canary, so sánh metric và chuẩn bị rollback runtime/configuration đồng bộ.
+- [ ] Recorded source and target Tomcat, Java, native library, and protocol handler versions.
+- [ ] Compared sample configurations of both releases and read the migration guide for each relevant branch.
+- [ ] Identified deprecated attributes, aliases, changed defaults, changed semantics, and removed items.
+- [ ] Distinguished explicitly declared values from inherited default values.
+- [ ] Verified bind address, secret, request attributes, and firewall for AJP.
+- [ ] Tested parameter counts, header sizes, URI encoding, and over-limit requests.
+- [ ] Verified TLS, certificates, cookies, sessions, and cache headers through the exact proxy path.
+- [ ] Read startup logs and confirmed no unrecognized configuration warnings or uninitialized components remain.
+- [ ] Executed canary, compared metrics, and prepared synchronized runtime/configuration rollback.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Tomcat Migration Guide](https://tomcat.apache.org/migration) — nguyên tắc nâng cấp giữa nhánh lớn và danh sách migration guide theo phiên bản.
-- [Tomcat 8.0 Migration Guide](https://tomcat.apache.org/migration-8.html) — thay đổi mặc định `URIEncoding` và connector BIO/NIO.
-- [Tomcat 9.0 Migration Guide](https://tomcat.apache.org/migration-9) — thay đổi AJP và `maxParameterCount` trong nhánh 9.0.x.
-- [Tomcat 10.1 Migration Guide](https://tomcat.apache.org/migration-10.1.html) — yêu cầu Java 11, APR Connector, `maxParameterCount` và thay đổi trong nhánh 10.1.x.
-- [Tomcat 11.0 Migration Guide](https://tomcat.apache.org/migration-11.0.html) — yêu cầu Java 17, loại bỏ `FailedRequestFilter` và thay đổi tương thích của Servlet API.
-- [HTTP Connector Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/http.html) — giới hạn header và các thuộc tính HTTP Connector.
-- [AJP Connector Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/ajp.html) — `secret`, `secretRequired` và `allowedRequestAttributesPattern`.
-- [Tomcat 9 Changelog](https://tomcat.apache.org/tomcat-9.0-doc/changelog.html) và [Tomcat 11 Changelog](https://tomcat.apache.org/tomcat-11.0-doc/changelog.html) — thay đổi cụ thể theo từng bản phát hành.
+- [Apache Tomcat Migration Guide](https://tomcat.apache.org/migration) — principles for upgrading across major branches and list of version migration guides.
+- [Tomcat 8.0 Migration Guide](https://tomcat.apache.org/migration-8.html) — `URIEncoding` default changes and BIO/NIO connectors.
+- [Tomcat 9.0 Migration Guide](https://tomcat.apache.org/migration-9) — AJP and `maxParameterCount` changes in the 9.0.x branch.
+- [Tomcat 10.1 Migration Guide](https://tomcat.apache.org/migration-10.1.html) — Java 11 requirement, APR Connector, `maxParameterCount`, and changes in the 10.1.x branch.
+- [Tomcat 11.0 Migration Guide](https://tomcat.apache.org/migration-11.0.html) — Java 17 requirement, removal of `FailedRequestFilter`, and Servlet API compatibility changes.
+- [HTTP Connector Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/http.html) — header limits and HTTP Connector attributes.
+- [AJP Connector Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/ajp.html) — `secret`, `secretRequired`, and `allowedRequestAttributesPattern`.
+- [Tomcat 9 Changelog](https://tomcat.apache.org/tomcat-9.0-doc/changelog.html) and [Tomcat 11 Changelog](https://tomcat.apache.org/tomcat-11.0-doc/changelog.html) — specific changes per release.

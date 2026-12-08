@@ -1,48 +1,48 @@
-# Máy tự động hậu tố (suffix automaton) và biểu diễn các chuỗi con
+# Suffix Automaton and Representing Substrings
 
-**Suffix Automaton** (thường viết **SAM**, còn gọi là *suffix automaton* hay *directed acyclic word graph* trong ngữ cảnh tìm chuỗi con) là cấu trúc dữ liệu gọn dùng để biểu diễn **toàn bộ các chuỗi con liên tiếp** (*substrings*) của **một chuỗi cố định**. Với chuỗi s dài n, có thể có tới `n(n+1)/2` chuỗi con **khác nhau theo vị trí bắt đầu/kết thúc**; nếu liệt kê trực tiếp từng chuỗi con thì chi phí rất lớn. SAM gom nhiều chuỗi con vào cùng **trạng thái tương đương**, vì chúng có cùng tập vị trí kết thúc trong s, và dùng các cạnh có nhãn ký tự để nhận diện một chuỗi con bằng đường đi từ gốc.
+A **Suffix Automaton** (commonly written **SAM**, also known as a *suffix automaton* or *directed acyclic word graph* in substring-matching contexts) is a compact data structure for representing **all contiguous substrings** of **a fixed string**. A string s of length n can have up to `n(n+1)/2` substrings **differing by start/end position**; enumerating them directly would be prohibitively expensive. SAM groups multiple substrings into the same **equivalence state** because they share the same set of ending positions in s, and uses character-labeled edges to recognize any substring via a path from the root.
 
-SAM đặc biệt hữu ích cho các bài toán **Xử lý chuỗi nâng cao** như: kiểm tra một chuỗi có phải substring của s, đếm số substring phân biệt, đếm số lần xuất hiện của một substring (kể cả chồng lấp), tìm substring xuất hiện lặp lại dài nhất, tìm **longest common substring** với chuỗi thứ hai, hoặc chọn substring thứ k theo thứ tự từ điển.
+SAM is particularly useful for **Advanced String Processing** problems such as checking whether a string is a substring of s, counting distinct substrings, counting occurrences of a substring (including overlaps), finding the longest repeated substring, finding the **longest common substring** with a second string, or selecting the k-th lexicographically smallest substring.
 
-Bài học cung cấp **định nghĩa endpos**, ba trường hợp mở rộng SAM, lý do cần **clone state**, bảng ví dụ chính xác, công thức đếm chuỗi con, xử lý tần suất và thứ tự từ điển, chứng minh và độ phức tạp. Phần Java 17+ xây SAM theo **Unicode code point** và có bộ kiểm thử độc lập trên **500 trường hợp Unicode ngẫu nhiên**.
+This lesson provides the **endpos definition**, the three SAM extension cases, why a **clone state** is needed, exact worked tables, substring counting formulas, frequency and lexicographic handling, proofs, and complexity analysis. The Java 17+ section builds SAM over **Unicode code points** and includes an independent test suite across **500 random Unicode cases**.
 
-**Mục tiêu quan trọng nhất:** Một **trạng thái SAM không đồng nghĩa với một substring duy nhất**. Một trạng thái đại diện cho **nhiều substring có độ dài khác nhau nhưng chung tập vị trí kết thúc**. Một substring cụ thể được nhận diện bằng **đường đi có nhãn từ root**; đường đó có thể kết thúc tại trạng thái chia sẻ với các substring khác.
+**Most important takeaway:** A **SAM state is not synonymous with a single substring**. One state represents **multiple substrings of different lengths sharing the same set of ending positions**. A specific substring is identified by a **labeled path from the root**; that path may end at a state shared with other substrings.
 
-## 1. Thuật ngữ: substring, suffix, subsequence
+## 1. Terminology: Substring, Suffix, Subsequence
 
-Cho chuỗi `s="banana"`:
+Given `s="banana"`:
 
-- **Substring (chuỗi con liên tiếp)** là một đoạn các ký tự liền nhau: "ana", "ban", "nan", "banana" là substring.
-- **Suffix (hậu tố)** là substring kết thúc tại cuối chuỗi: "a", "na", "ana", "nana", "anana", "banana" và chuỗi rỗng.
-- **Prefix (tiền tố)** là substring bắt đầu ở đầu chuỗi: "b", "ba", "ban", "bana", "banan", "banana" và chuỗi rỗng.
-- **Subsequence (dãy con không nhất thiết liên tiếp)** được phép bỏ qua ký tự giữa. Ví dụ "bnn" có thể là subsequence của "banana", nhưng không phải substring.
+- **Substring (contiguous slice):** a contiguous segment of characters: `"ana"`, `"ban"`, `"nan"`, `"banana"` are substrings.
+- **Suffix:** a substring ending at the end of the string: `"a"`, `"na"`, `"ana"`, `"nana"`, `"anana"`, `"banana"`, and the empty string.
+- **Prefix:** a substring starting at the beginning of the string: `"b"`, `"ba"`, `"ban"`, `"bana"`, `"banan"`, `"banana"`, and the empty string.
+- **Subsequence (not necessarily contiguous):** allowed to skip intermediate characters. For example, `"bnn"` can be a subsequence of `"banana"`, but is not a substring.
 
-SAM trong bài này nhận diện **substring liên tiếp**, không giải trực tiếp bài longest common subsequence.
+SAM in this lesson recognizes **contiguous substrings** and does not directly solve longest common subsequence.
 
-Nếu đánh chỉ số từ 0 và dùng khoảng nửa mở `[l,r)`, substring s[l..r) gồm các ký tự ở vị trí l,l+1,...,r−1. Với 0≤l<r≤n, có `n(n+1)/2` cặp (l,r) không rỗng, nhưng **nhiều cặp có thể cho cùng một nội dung substring**. Ví dụ chuỗi "aaaa" có 10 đoạn không rỗng theo vị trí, nhưng chỉ 4 chuỗi con **phân biệt theo nội dung**: "a","aa","aaa","aaaa".
+With 0-based indexing and half-open intervals `[l,r)`, substring `s[l..r)` consists of characters at positions `l,l+1,...,r−1`. For `0≤l<r≤n`, there are `n(n+1)/2` nonempty pairs `(l,r)`, yet **many pairs can yield the same substring content**. For instance, `"aaaa"` has 10 nonempty positional slices, but only 4 **distinct substrings by content**: `"a"`, `"aa"`, `"aaa"`, `"aaaa"`.
 
-**Hai mục tiêu cần tách:** Đếm **số substring phân biệt** là đếm nội dung; đếm **số lần xuất hiện** là đếm vị trí của một nội dung. SAM hỗ trợ cả hai, với hai loại thông tin khác nhau.
+**Two goals to separate:** Counting **distinct substrings** counts unique contents; counting **occurrences** counts positions of a given content. SAM supports both, using two different pieces of information.
 
-## 2. endpos: quan hệ tương đương cốt lõi
+## 2. endpos: The Core Equivalence Relation
 
-Với substring không rỗng x của s, định nghĩa:
+For a nonempty substring x of s, define:
 
 ```text
 endpos(x) =
-  tập tất cả chỉ số i sao cho
+  set of all indices i such that
   s[i-|x|+1 ... i] = x
 ```
 
-Chỉ số ở đây là **vị trí kết thúc inclusive** (từ 0). Cùng một x có thể có nhiều vị trí kết thúc nếu x xuất hiện nhiều lần.
+Indices here are **inclusive ending positions** (0-based). A single x can have multiple ending positions if x occurs multiple times.
 
-Ví dụ s="ababa", vị trí:
+Example `s="ababa"`, positions:
 
 ```text
 0 1 2 3 4
 a b a b a
 ```
 
-Ta có:
+We have:
 
 ```text
 endpos("a")   = {0,2,4}
@@ -53,25 +53,25 @@ endpos("aba") = {2,4}
 endpos("bab") = {3}
 ```
 
-Hai substring không rỗng được coi là **tương đương endpos** khi có cùng tập vị trí kết thúc:
+Two nonempty substrings are considered **endpos-equivalent** when they share the same set of ending positions:
 
 ```text
 x ~ y  <=>  endpos(x) = endpos(y)
 ```
 
-Trong ví dụ:
+In the example:
 
-- "b" và "ab" cùng endpos={1,3}; chúng nằm trong **một lớp**.
-- "ba" và "aba" cùng endpos={2,4}; chúng nằm trong **một lớp khác**.
-- "a" có endpos={0,2,4}; lớp của nó khác hai lớp trên.
+- `"b"` and `"ab"` share `endpos={1,3}`; they lie in **one class**.
+- `"ba"` and `"aba"` share `endpos={2,4}`; they lie in **another class**.
+- `"a"` has `endpos={0,2,4}`; its class differs from the two above.
 
-**SAM có một trạng thái cho mỗi lớp tương đương endpos của các substring không rỗng, cộng với root cho chuỗi rỗng.** Nhờ vậy số trạng thái chỉ O(n), dù số substring phân biệt có thể Θ(n²).
+**SAM has one state per endpos equivalence class of nonempty substrings, plus the root for the empty string.** Hence the number of states is only O(n), even though distinct substrings can be Θ(n²).
 
-### 2.1. Vì sao các substring cùng lớp endpos có độ dài tạo một khoảng liên tục?
+### 2.1. Why Do Substrings in the Same endpos Class Form a Contiguous Range of Lengths?
 
-Xét hai substring x,y cùng endpos và `|x|<|y|`. Vì chúng cùng kết thúc ở cùng các vị trí, x phải là một **hậu tố** của y. Mọi hậu tố z của y có độ dài nằm giữa |x| và |y| cũng có cùng endpos: mọi lần xuất hiện của y cho một lần xuất hiện của z, và mọi lần xuất hiện của z kết thúc ở vị trí thuộc endpos(x) sẽ có cùng ngữ cảnh dài hơn trong lớp.
+Consider two substrings x,y with the same `endpos` and `|x|<|y|`. Because they end at the exact same positions, x must be a **suffix** of y. Every suffix z of y whose length lies between `|x|` and `|y|` also has the same `endpos`: every occurrence of y gives an occurrence of z, and every occurrence of z ending at a position in `endpos(x)` must have the same longer context in the class.
 
-Kết quả: Các substring do một trạng thái v đại diện có độ dài là **mọi số nguyên trong một khoảng liên tục**:
+Result: The substrings represented by a state v have lengths covering **every integer in a contiguous interval**:
 
 ```text
 minLen(v) = len(link(v)) + 1
@@ -81,123 +81,123 @@ Lengths(v) =
   {minLen(v), minLen(v)+1, ..., len(v)}
 ```
 
-Trong đó `len(v)` là độ dài substring **dài nhất** trong lớp, và `link(v)` là trạng thái của lớp chứa hậu tố thích hợp dài nhất **nằm ngoài** lớp v.
+Here `len(v)` is the length of the **longest** substring in the class, and `link(v)` is the state of the class containing the longest proper suffix **outside** class v.
 
-Đây là lý do công thức đếm substring phân biệt trở nên đơn giản: một trạng thái v≠root đóng góp đúng `len(v)-len(link(v))` nội dung substring.
+This is why the distinct-substring counting formula becomes simple: each state `v≠root` contributes exactly `len(v)-len(link(v))` substring contents.
 
-### 2.2. Bất biến của suffix link
+### 2.2. Suffix Link Invariant
 
-Với mọi v≠root:
+For every `v≠root`:
 
 ```text
 0 <= len(link(v)) < len(v)
 ```
 
-Đi theo suffix links luôn **giảm độ dài**, nên cấu trúc suffix links tạo thành một cây có gốc tại root (nếu xem mỗi trạng thái có một cạnh nối tới link). Các cạnh suffix link **khác** cạnh transition theo ký tự: loại thứ nhất phục vụ hậu tố/lớp endpos, loại thứ hai phục vụ nhận diện substring bằng cách đọc ký tự.
+Following suffix links always **decreases length**, so the suffix-link structure forms a tree rooted at `root` (viewing each state as having an edge to its link). Suffix link edges are **distinct** from character transition edges: the former govern suffix/endpos-class relationships, while the latter recognize substrings by reading characters.
 
-## 3. Mỗi trạng thái và các cạnh lưu gì?
+## 3. What Do States and Edges Store?
 
-Một cài đặt SAM thông dụng dùng các trường:
+A common SAM implementation uses the fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `next[c]` | Trạng thái tiếp theo nếu nối thêm ký tự/code point c |
-| `len` | Độ dài lớn nhất của substring trong lớp |
-| `link` | Trạng thái chứa hậu tố thích hợp dài nhất ngoài lớp |
-| `firstPos` | Một vị trí kết thúc của substring dài nhất thuộc trạng thái |
-| `occ` | Số lần xuất hiện, sau khi lan truyền qua suffix links |
-| `clone` | Đánh dấu trạng thái sao chép khi phải tách lớp |
+| `next[c]` | Next state when appending character/code point c |
+| `len` | Maximum length of a substring in the class |
+| `link` | State of the longest proper suffix outside the class |
+| `firstPos` | One ending position of the longest substring belonging to the state |
+| `occ` | Occurrence count, after propagating through suffix links |
+| `clone` | Marks a cloned state created when splitting a class |
 
-Root có ID0, `len=0` và `link=-1`. Với mã mẫu, vị trí lưu theo Unicode code point, không phải byte hay UTF-16 char.
+Root has ID 0, `len=0`, and `link=-1`. In the sample code, positions are measured in Unicode code points, not bytes or UTF-16 `char`s.
 
-### 3.1. Transition có nghĩa gì?
+### 3.1. What Does a Transition Mean?
 
-Nếu từ root đi theo dãy ký tự x và tất cả transition tồn tại, x là một substring của s. Đường đi được xác định duy nhất bởi các ký tự vì mỗi trạng thái có **tối đa một transition cho một ký tự cụ thể**.
+If walking a sequence of characters x from the root succeeds for all transitions, x is a substring of s. The path is uniquely determined by the characters because each state has **at most one transition per specific character**.
 
-Ví dụ trên SAM("ababa"):
+For example, in `SAM("ababa")`:
 
 ```text
 root --a--> ... --b--> ... --a--> ...
 ```
 
-đường đọc "aba" tồn tại vì "aba" là substring. Nhưng "aa" không xuất hiện trong "ababa", nên một trong các transition khi đọc "aa" không tồn tại.
+a path reading `"aba"` exists because `"aba"` is a substring. However, `"aa"` does not occur in `"ababa"`, so a transition is missing when reading `"aa"`.
 
-**Không phải mọi đường đi từ root đều tương ứng một trạng thái khác nhau.** Hai chuỗi nhãn khác nhau có thể kết thúc ở **cùng state** và có cùng endpos, ví dụ "b" và "ab" trong "ababa". Vì vậy không được lấy **số trạng thái trừ 1** làm số substring phân biệt.
+**Not every path from the root maps to a distinct state.** Two paths with different labels can end at the **same state** and share the same `endpos`, such as `"b"` and `"ab"` in `"ababa"`. Therefore, you must not treat **number of states minus 1** as the number of distinct substrings.
 
-### 3.2. Transition graph không có chu trình
+### 3.2. The Transition Graph Is Acyclic
 
-Khi đi một cạnh có nhãn ký tự từ trạng thái u sang v, ta nối thêm một ký tự vào substring đã đọc. Trong SAM chuẩn, `len(v)>len(u)` cho transition như vậy. Do đó transition graph là **đồ thị có hướng không chu trình (DAG)** theo thứ tự độ dài, dù nó không nhất thiết là một cây.
+Traversing a character-labeled edge from state u to v appends a character to the substring read so far. In a standard SAM, `len(v)>len(u)` for every such transition. Hence the transition graph is a **directed acyclic graph (DAG)** ordered by length, though not necessarily a tree.
 
-Hệ quả:
+Consequences:
 
-- Có thể đếm các đường đi bằng quy hoạch động trên DAG.
-- Có thể tìm substring thứ k theo thứ tự từ điển bằng số lượng đường đi tiếp sau mỗi cạnh.
-- Có thể xử lý trạng thái theo `len` tăng hoặc giảm bằng counting sort.
+- Path counts can be computed via dynamic programming on the DAG.
+- The k-th lexicographic substring can be found using path counts after each edge.
+- States can be processed in increasing or decreasing order of `len` via counting sort.
 
-### 3.3. firstPos khác “vị trí xuất hiện đầu tiên theo thời gian”
+### 3.3. firstPos Differs from “Chronologically Earliest Occurrence”
 
-Một trạng thái v có thể lưu `firstPos` của một lần kết thúc mà ta đã có khi xây automaton. Đó là **một đại diện hợp lệ**, không bắt buộc là **vị trí sớm nhất trong text**.
+A state v may store `firstPos` as an ending position available when constructing the automaton. It is **a valid representative**, not necessarily the **earliest position in the text**.
 
-Muốn khôi phục substring dài nhất của v từ s:
+To recover the longest substring of v from s:
 
 ```text
 start = firstPos[v] - len[v] + 1
 endExclusive = firstPos[v] + 1
 ```
 
-với các chỉ số tính cùng đơn vị code point. Khi clone q, sao chép `firstPos` của q vẫn cho một đoạn đại diện của độ dài mới, vì clone đại diện hậu tố ngắn hơn của chuỗi dài thuộc q.
+with indices measured in the same code point units. When cloning q, copying `firstPos` of q still yields a valid representative slice of the new length, since the clone represents shorter suffixes of q's long string.
 
-## 4. Xây SAM trực tuyến bằng cách thêm từng ký tự
+## 4. Building SAM Online by Appending One Character at a Time
 
-SAM có thể được xây bằng cách đọc s từ trái sang phải, mỗi lần thêm một ký tự mới ở cuối prefix đã xử lý. Gọi `last` là trạng thái tương ứng **toàn bộ tiền tố hiện tại**.
+SAM can be built by scanning s left to right, appending one new character to the end of the processed prefix at each step. Let `last` be the state representing **the entire current prefix**.
 
-Khi thêm ký tự c ở vị trí i:
+When appending character c at position i:
 
-1. Tạo state `cur` mới với `len[cur]=len[last]+1`, `firstPos=i` và `occ[cur]=1` (tiền tố mới kết thúc ở i).
-2. Từ p=last, đi ngược suffix links. Với các state p chưa có cạnh c, thêm transition `p --c--> cur`.
-3. Nếu đi đến p=−1 (vượt root) thì đặt `link[cur]=root`.
-4. Nếu gặp một transition sẵn có `p --c--> q`, xét độ dài.
-5. Nếu `len[p]+1=len[q]`, gắn `link[cur]=q`.
-6. Nếu `len[p]+1<len[q]`, phải tạo **clone** để tách một lớp tương đương.
-7. Cuối cùng `last=cur`.
+1. Create a new state `cur` with `len[cur]=len[last]+1`, `firstPos=i`, and `occ[cur]=1` (a new prefix ends at i).
+2. From `p=last`, follow suffix links backward. For states p lacking a transition on c, add `p --c--> cur`.
+3. If `p=−1` (past root) is reached, set `link[cur]=root`.
+4. If an existing transition `p --c--> q` is encountered, check lengths.
+5. If `len[p]+1=len[q]`, set `link[cur]=q`.
+6. If `len[p]+1<len[q]`, create a **clone** to split an equivalence class.
+7. Finally, `last=cur`.
 
-### 4.1. Trường hợp A: đi hết suffix links mà không thấy cạnh c
+### 4.1. Case A: Traversing All Suffix Links Without Seeing Edge c
 
-Nếu mọi state trên chuỗi suffix links của last đều thiếu cạnh c, những hậu tố kết thúc bằng c thích hợp trước đây chưa tồn tại. Các transition được thêm tới cur; hậu tố proper dài nhất ngoài lớp mới là chuỗi rỗng. Ta đặt:
+If every state along `last`'s suffix-link chain lacks edge c, no proper suffix ending in c existed previously. Transitions are added to `cur`; the longest proper suffix outside the new class is the empty string. Set:
 
 ```text
 link[cur] = root
 ```
 
-Đây là tình huống đơn giản, ví dụ ký tự c chưa từng xuất hiện phù hợp trong một tiền tố nào trước đó.
+This is the simple case, e.g., when character c has never appeared appropriately in any prior prefix.
 
-### 4.2. Trường hợp B: đã có cạnh p --c--> q và độ dài liền kề
+### 4.2. Case B: Edge p --c--> q Exists and Lengths Are Adjacent
 
-Nếu:
+If:
 
 ```text
 len[p] + 1 == len[q]
 ```
 
-thì q đã có độ dài dài nhất đúng bằng độ dài substring vừa tạo khi nối ký tự c từ lớp p. Không cần tách lớp endpos. Chỉ đặt:
+then q already has its maximum length equal to the substring length created by appending c from class p. No `endpos` class split is needed. Simply set:
 
 ```text
 link[cur] = q
 ```
 
-Các transition mới thêm ở các trạng thái thiếu c vẫn trỏ tới cur; link[cur] trỏ đến q để thể hiện hậu tố phù hợp.
+Newly added transitions from states lacking c still point to `cur`; `link[cur]` points to q to represent the proper suffix.
 
-### 4.3. Trường hợp C: phải tạo clone
+### 4.3. Case C: Creating a Clone
 
-Nếu đã có cạnh `p --c--> q` nhưng:
+If edge `p --c--> q` already exists, yet:
 
 ```text
 len[p] + 1 < len[q]
 ```
 
-q đang gộp những substring mà sau khi thêm ký tự mới **không còn cùng quan hệ endpos** như trước. Không thể gắn link[cur]=q trực tiếp, vì q có len lớn hơn độ dài hậu tố thích hợp cần tìm.
+then q groups substrings that, after appending the new character, **no longer share the same `endpos` relation** as before. We cannot point `link[cur]=q` directly, because `len[q]` exceeds the target proper suffix length.
 
-Tạo state `clone`:
+Create state `clone`:
 
 ```text
 len[clone]      = len[p] + 1
@@ -207,31 +207,31 @@ firstPos[clone] = firstPos[q]
 occ[clone]      = 0
 ```
 
-**Clone không biểu diễn một tiền tố mới kết thúc tại thời điểm chèn**, nên ban đầu occ=0. Đây là điểm rất hay bị sai khi triển khai đếm số lần xuất hiện.
+**A clone does not represent a new prefix ending at insertion time**, so initially `occ=0`. This is a very common bug when implementing occurrence counting.
 
-Tiếp theo:
+Next:
 
-- Đi ngược suffix links từ p.
-- Trong khi transition c đang trỏ tới q, đổi nó sang clone.
-- Đặt `link[q]=clone` và `link[cur]=clone`.
+- Follow suffix links backward from p.
+- While transition c points to q, redirect it to `clone`.
+- Set `link[q]=clone` and `link[cur]=clone`.
 
-Lúc này clone đại diện cho phần lớp ngắn hơn, còn q đại diện cho phần dài hơn. Việc giữ nguyên những transition khác của q và sao chép sang clone bảo toàn các substring đã có.
+Now `clone` represents the shorter part of the class, while q represents the longer part. Copying q's other transitions to `clone` preserves existing substrings.
 
-**Không phải lúc nào cũng clone.** Clone chỉ cần khi một transition sẵn có có `len[q]>len[p]+1`. Nếu tự clone vô điều kiện, số trạng thái/links có thể bị sai hoặc phình không cần thiết.
+**Cloning is not always needed.** Cloning is required only when an existing transition satisfies `len[q]>len[p]+1`. Cloning unconditionally can corrupt state counts/links or cause unnecessary bloat.
 
-### 4.4. Một hình dung trực quan
+### 4.4. An Intuitive Picture
 
-Trước khi clone, state q có thể đại diện cho nhiều substring cùng endpos trong tiền tố đã xây. Khi thêm một ký tự, những substring ngắn hơn trong lớp q bắt đầu có thể xuất hiện thêm ở vị trí mới, trong khi substring dài hơn không xuất hiện thêm. **Tập endpos tách làm hai nhóm**.
+Before cloning, state q may represent several substrings sharing `endpos` in the prefix built so far. Upon appending a character, the shorter substrings in class q gain a new ending position, whereas the longer ones do not. **The `endpos` set splits into two groups.**
 
-Clone tạo một lớp riêng cho nhóm ngắn hơn; q giữ nhóm dài hơn. Các suffix links trỏ đến clone để thể hiện chính xác quan hệ hậu tố mới. Bất biến endpos được duy trì sau mỗi ký tự.
+Cloning creates a separate class for the shorter group; q keeps the longer group. Suffix links point to `clone` to reflect the updated suffix relation accurately. The `endpos` invariant is preserved after every character.
 
-## 5. Ví dụ bắt buộc: vì sao "abb" cần clone?
+## 5. Essential Example: Why Does "abb" Require a Clone?
 
-Xây SAM lần lượt cho s="a", rồi "ab", rồi "abb".
+Build SAM incrementally for `s="a"`, then `"ab"`, then `"abb"`.
 
-Sau "ab", đã có một state q biểu diễn chuỗi "ab" và đường root→"b" cũng có thể đi tới q: ở thời điểm đó "ab" và "b" cùng có endpos={1}, nên cùng một lớp.
+After `"ab"`, there is a state q representing `"ab"`, and the path `root→"b"` also leads to q: at that point `"ab"` and `"b"` share `endpos={1}`, so they belong to the same class.
 
-Khi thêm ký tự 'b' cuối:
+When appending the final `'b'`:
 
 ```text
 text = "abb"
@@ -240,21 +240,21 @@ endpos("ab") = {1}
 endpos("b")  = {1,2}
 ```
 
-Hai substring không còn tương đương! Cần **clone q** để đưa "b" ra lớp riêng.
+The two substrings are no longer equivalent! We must **clone q** to give `"b"` its own class.
 
-Trong cài đặt chuẩn, các trạng thái cuối cùng:
+In the standard implementation, the final states are:
 
-| ID | len | link | Khoảng độ dài [min,max] | occ | Clone? |
+| ID | len | link | Length range [min,max] | occ | Clone? |
 | ---: | ---: | ---: | --- | ---: | --- |
-| 0 | 0 | −1 | root (chuỗi rỗng) | 3* | Không |
-| 1 | 1 | 0 | [1,1] | 1 | Không |
-| 2 | 2 | 4 | [2,2] | 1 | Không |
-| 3 | 3 | 4 | [2,3] | 1 | Không |
-| 4 | 1 | 0 | [1,1] | 2 | **Có** |
+| 0 | 0 | −1 | root (empty string) | 3* | No |
+| 1 | 1 | 0 | [1,1] | 1 | No |
+| 2 | 2 | 4 | [2,2] | 1 | No |
+| 3 | 3 | 4 | [2,3] | 1 | No |
+| 4 | 1 | 0 | [1,1] | 2 | **Yes** |
 
-(*occ của root trong cách lan truyền mã là số vị trí kết thúc tiền tố không rỗng, bằng n; không dùng nó làm số lần xuất hiện của substring rỗng.*)
+(*`occ` of root in the code's propagation equals the number of nonempty prefix endings, equal to n; do not use it as the occurrence count of the empty substring.*)
 
-Những substring được chia theo state:
+Substrings partitioned by state:
 
 ```text
 State 1: "a"
@@ -262,20 +262,20 @@ State 2: "ab"
 State 3: "bb", "abb"
 State 4: "b"
 
-Tổng 1+1+2+1 = 5 substring phân biệt.
+Total 1+1+2+1 = 5 distinct substrings.
 ```
 
-Đúng bằng tập:
+Which matches the set:
 
 ```text
 {"a", "b", "ab", "bb", "abb"}
 ```
 
-Một điểm quan trọng: **state 3** mang hai substring "bb" và "abb", vì chúng cùng kết thúc tại vị trí2 nên có endpos={2}. Không phải mọi state đều là một chuỗi nhãn duy nhất.
+An important observation: **state 3** holds both `"bb"` and `"abb"`, because both end at position 2 and share `endpos={2}`. Not every state corresponds to a single label string.
 
-### 5.1. Các transition sau khi clone
+### 5.1. Transitions After Cloning
 
-Với quy trình thêm ký tự như trong mã Java:
+Following the insertion procedure in the Java code:
 
 ```text
 root --a--> state 1
@@ -290,57 +290,57 @@ link[state 3] = state 4
 link[state 4] = root
 ```
 
-Cạnh root --b--> clone giúp nhận diện substring "b" tại cả hai vị trí. "ab" vẫn đi root --a-->1 --b-->2, không bị mất. Các đường "bb" và "abb" đều tới state3, minh họa trực tiếp việc **nhiều substring tới một state**.
+Edge `root --b--> clone` recognizes substring `"b"` at both positions. `"ab"` still follows `root --a-->1 --b-->2` intact. Both `"bb"` and `"abb"` lead to state 3, directly illustrating **multiple substrings landing on one state**.
 
-### 5.2. Chứng minh clone không được occ=1
+### 5.2. Why a Clone Cannot Start with occ=1
 
-Khi thêm 'b' ở vị trí2, ta chỉ tạo **một tiền tố mới**: "abb" kết thúc ở2. State `cur=3` nhận occ=1. Clone state4 chỉ là nút được tạo để chia lại lớp tương đương, không phải một tiền tố mới thêm theo thời điểm; nếu đặt occ[clone]=1 ngay, sau khi cộng dồn qua suffix link nó sẽ **đếm thêm một lần không tồn tại**.
+When appending `'b'` at position 2, we create **only one new prefix**: `"abb"` ending at 2. State `cur=3` receives `occ=1`. Clone state 4 is merely a node created to split the equivalence class, not a newly added prefix; setting `occ[clone]=1` immediately would, after suffix-link accumulation, **count a non-existent extra occurrence**.
 
-Cách đúng: **cur=1, clone=0**, sau đó lan truyền các đóng góp từ các prefix states qua suffix link. Kết quả "b" có occ=2 đúng như thực tế.
+Correct rule: **`cur=1, clone=0`**, then propagate contributions from prefix states along suffix links. Consequently `"b"` gets `occ=2`, matching reality.
 
-## 6. Đếm số chuỗi con phân biệt
+## 6. Counting Distinct Substrings
 
-Với mỗi trạng thái v≠root, các độ dài substring trong lớp v là:
+For each state `v≠root`, substring lengths in class v are:
 
 ```text
 len(link[v])+1, len(link[v])+2, ..., len[v]
 ```
 
-Số độ dài là:
+The count of lengths is:
 
 ```text
 contribution(v) = len[v] - len[link[v]]
 ```
 
-Vì mỗi độ dài thuộc một lớp cho đúng một substring, và mọi substring không rỗng thuộc một lớp, ta được:
+Because each length in a class yields exactly one substring, and every nonempty substring belongs to one class, we obtain:
 
 ```text
 DISTINCT(s) =
     SUM_{v != root} (len[v] - len[link[v]])
 ```
 
-Chỉ cần duyệt các state một lần sau khi xây xong SAM, O(numberOfStates)=O(n).
+Simply iterate once over all states after building SAM, in O(numberOfStates)=O(n).
 
-### 6.1. Ví dụ "ababa"
+### 6.1. Example "ababa"
 
-Trạng thái của SAM("ababa") không cần clone; theo một thứ tự xây chuẩn:
+The states of `SAM("ababa")` require no clones; in a standard construction order:
 
-| State | len | link | Dải độ dài | Số substring đóng góp | Các substring thuộc lớp |
+| State | len | link | Length range | Substrings contributed | Substrings in class |
 | ---: | ---: | ---: | --- | ---: | --- |
-| 0 | 0 | −1 | root | 0 | Chuỗi rỗng |
+| 0 | 0 | −1 | root | 0 | Empty string |
 | 1 | 1 | 0 | [1,1] | 1 | a |
 | 2 | 2 | 0 | [1,2] | 2 | b, ab |
 | 3 | 3 | 1 | [2,3] | 2 | ba, aba |
 | 4 | 4 | 2 | [3,4] | 2 | bab, abab |
 | 5 | 5 | 3 | [4,5] | 2 | baba, ababa |
 
-Tổng:
+Total:
 
 ```text
 1 + 2 + 2 + 2 + 2 = 9
 ```
 
-Tập substring phân biệt, theo thứ tự từ điển dựa trên code point:
+Distinct substring set, in lexicographic order by code points:
 
 ```text
 a
@@ -354,11 +354,11 @@ bab
 baba
 ```
 
-Có **9 substring phân biệt**, dù số đoạn vị trí là `5×6/2=15`.
+There are **9 distinct substrings**, even though positional slices total `5×6/2=15`.
 
-### 6.2. Ví dụ "banana"
+### 6.2. Example "banana"
 
-Với s="banana" (6 code points):
+For `s="banana"` (6 code points):
 
 ```text
 number of SAM states = 10
@@ -366,32 +366,32 @@ number of distinct nonempty substrings = 15
 occ("ana") = 2
 ```
 
-15 substring phân biệt có thể phân nhóm theo ký tự bắt đầu:
+The 15 distinct substrings grouped by starting character:
 
 ```text
-Bắt đầu bằng b:
+Starting with b:
     b, ba, ban, bana, banan, banana         (6)
 
-Bắt đầu bằng a:
+Starting with a:
     a, an, ana, anan, anana                  (5)
 
-Bắt đầu bằng n:
+Starting with n:
     n, na, nan, nana                         (4)
 
-Tổng = 6+5+4 = 15
+Total = 6+5+4 = 15
 ```
 
-Lưu ý các substring đếm **theo nội dung**, không nhân theo số vị trí lặp. "ana" xuất hiện ở khoảng [1,4) và [3,6) nhưng chỉ góp **một** substring phân biệt.
+Note that substrings are counted **by content**, not multiplied by repeated positions. `"ana"` occurs at `[1,4)` and `[3,6)`, yet contributes **one** distinct substring.
 
-### 6.3. Dùng long, không dùng int cho số lượng
+### 6.3. Use long, Not int, for Counts
 
-Tối đa có `n(n+1)/2` substring phân biệt. Với chuỗi đủ dài, giá trị có thể vượt miền int; trong Java nên dùng long. Nếu chuỗi thực tế quá lớn để tổng còn vừa long, cần BigInteger, nhưng vì độ dài String/array còn bị chặn bởi int và bộ nhớ, long thường đủ cho bài lập trình thông thường.
+There are at most `n(n+1)/2` distinct substrings. For sufficiently long strings, this exceeds `int`; in Java, use `long`. If strings were ever massive enough to exceed `long`, `BigInteger` would be needed, though `String`/array length limits and RAM already cap n within `int`.
 
-Với s rỗng, SAM chỉ có root và số substring **không rỗng** bằng 0.
+For empty `s`, SAM has only the root and the **nonempty** substring count is 0.
 
-## 7. Kiểm tra substring có tồn tại hay không
+## 7. Checking Substring Existence
 
-Một phép kiểm tra membership đơn giản:
+A simple membership check:
 
 ```text
 contains(pattern):
@@ -403,38 +403,38 @@ contains(pattern):
     return true
 ```
 
-Lý do: Mọi đường từ root biểu diễn một substring của s, và mọi substring có đường tương ứng. Không cần đi suffix links khi tra một pattern **đã có sẵn**: chỉ cần lần lượt đi transition từ root.
+Reason: every path from the root represents a substring of s, and every substring has a corresponding path. You do not follow suffix links when querying a **given pattern**: simply follow transitions from the root.
 
-Thời gian:
+Time:
 
 ```text
 O(|pattern|)
 ```
 
-tính theo số ký tự/code points và giả thiết lookup Map O(1) trung bình.
+measured in characters/code points, assuming O(1) average Map lookup.
 
-**Ví dụ s="ababa":**
+**Example `s="ababa"`:**
 
 ```text
 contains("aba")   = true
 contains("bab")   = true
 contains("aa")    = false
 contains("abc")   = false
-contains("")      = true   (quy ước empty substring)
+contains("")      = true   (empty substring convention)
 ```
 
-Bản Java cố ý chọn `contains("")=true` theo quy ước toán học: chuỗi rỗng là substring của mọi chuỗi, kể cả chuỗi rỗng.
+The Java code intentionally defines `contains("")=true` by mathematical convention: the empty string is a substring of every string, including the empty string.
 
-**Không được hiểu end state là vị trí kết thúc duy nhất trong text.** SAM gom nhiều lần xuất hiện; membership chỉ trả yes/no, chưa trả mọi vị trí.
+**Do not interpret the ending state as a single text position.** SAM merges multiple occurrences; membership only answers yes/no, not all positions.
 
-## 8. Đếm số lần xuất hiện của substring
+## 8. Counting Substring Occurrences
 
-Cần phân biệt hai thứ:
+Distinguish two things:
 
-- Trong lúc xây SAM, một state mới `cur` được tạo cho **mỗi tiền tố** của s, có thể đặt `occ[cur]=1`.
-- Clone state `clone` không gắn với một tiền tố mới, đặt `occ[clone]=0`.
+- During SAM construction, a new state `cur` is created for **each prefix** of s, so initialize `occ[cur]=1`.
+- Clone state `clone` does not correspond to a new prefix, so initialize `occ[clone]=0`.
 
-Sau khi xây xong, để biết `|endpos(v)|`, truyền số đếm từ các state có độ dài lớn xuống suffix link:
+After construction completes, to obtain `|endpos(v)|`, propagate counts from longer states down suffix links:
 
 ```text
 order states by len increasing
@@ -442,28 +442,28 @@ for each v in order REVERSED (except root):
     occ[link[v]] += occ[v]
 ```
 
-Phải duyệt theo **len giảm dần**, vì `len[link[v]]<len[v]`. Nếu cộng theo thứ tự ngẫu nhiên, một state có thể chưa nhận đủ đóng góp từ các con suffix-link trước khi truyền tiếp lên cha.
+You must iterate in **decreasing order of `len`**, because `len[link[v]]<len[v]`. Adding in arbitrary order risks propagating from a state before it receives all contributions from its suffix-link children.
 
-### 8.1. Vì sao công thức đúng?
+### 8.1. Why Does This Formula Work?
 
-Mỗi vị trí kết thúc i trong s tạo một tiền tố s[0..i] với state `cur_i`. Đặt một dấu đếm ở state ấy. Mọi hậu tố của tiền tố này tương ứng các lớp có thể tìm bằng cách đi suffix links từ cur_i. Vì vậy khi cộng dồn tất cả dấu đếm theo cây suffix links, state v nhận đúng một dấu cho mỗi vị trí i sao cho một substring thuộc lớp v kết thúc ở i.
+Every ending position i in s produces a prefix `s[0..i]` with state `cur_i`. Place one count mark on that state. Every suffix of that prefix corresponds to classes reachable by following suffix links from `cur_i`. Thus, summing all count marks up the suffix-link tree gives state v exactly one mark per position i where a substring in class v ends at i.
 
-Do đó sau propagation:
+Hence after propagation:
 
 ```text
 occ[v] = |endpos(v)|
 ```
 
-Với một truy vấn không rỗng q, đi transition từ root theo q; nếu tới state v, số lần xuất hiện của q bằng `occ[v]`. Mọi substring thuộc cùng lớp v có **cùng endpos**, nên dùng chung số đếm là chính xác.
+For a nonempty query q, follow transitions from root along q; if it reaches state v, the occurrence count of q equals `occ[v]`. Every substring in class v shares the **same `endpos`**, so sharing the count is exact.
 
-### 8.2. Các ví dụ
+### 8.2. Examples
 
 ```text
 s = "ababa"
-occ("a")   = 3      // kết thúc ở 0,2,4
+occ("a")   = 3      // ends at 0,2,4
 occ("aba") = 2      // [0,3), [2,5)
 occ("bab") = 1      // [1,4)
-occ("aa")  = 0      // không có transition
+occ("aa")  = 0      // no transition
 ```
 
 ```text
@@ -474,41 +474,41 @@ occ("aaa") = 2
 occ("aaaa")= 1
 ```
 
-**Đếm chồng lấp là bắt buộc** trong định nghĩa này: "aa" xuất hiện 3 lần trong "aaaa" ở start0,1,2.
+**Overlapping counts are required** under this definition: `"aa"` occurs 3 times in `"aaaa"` starting at 0, 1, 2.
 
-### 8.3. Chuỗi rỗng cần chính sách riêng
+### 8.3. The Empty String Needs a Separate Policy
 
-Về mặt quy ước substring, chuỗi rỗng có **n+1 ranh giới** trong chuỗi dài n. Nhưng `occ[root]` trong quy trình cộng dồn prefix-state của mã là n, vì chỉ có n tiền tố **không rỗng** được chèn.
+By substring convention, the empty string has **n+1 boundaries** in a string of length n. However, `occ[root]` in the code's prefix-state accumulation equals n, because only n **nonempty** prefixes were inserted.
 
-Vì vậy không được trả `occ[root]` như “số lần xuất hiện của chuỗi rỗng”. Trong chương trình:
+Therefore, never return `occ[root]` as “the occurrence count of the empty string”. In the program:
 
-- `contains("")` trả true.
-- `occurrences("")` **ném IllegalArgumentException** để tránh quy ước mơ hồ.
-- Nếu ứng dụng cần `n+1` cho empty pattern, hãy xử lý riêng ở API, không dựa trên occ[root].
+- `contains("")` returns `true`.
+- `occurrences("")` **throws `IllegalArgumentException`** to avoid an ambiguous convention.
+- If an application wants `n+1` for the empty pattern, handle it explicitly in the API rather than reading `occ[root]`.
 
-### 8.4. Khi cần vị trí của từng lần xuất hiện
+### 8.4. When Individual Occurrence Positions Are Needed
 
-occ[v] chỉ là **số lượng**, không lưu trực tiếp mọi vị trí. Để liệt kê các vị trí kết thúc của một substring, có thể lưu các vị trí của prefix states rồi thu thập theo **cây suffix links**, hoặc dùng cấu trúc phụ để hỗ trợ truy vấn vị trí hiệu quả. Việc lưu/đưa ra K vị trí vẫn cần Ω(K) thời gian đầu ra.
+`occ[v]` is only a **count**; it does not store all positions directly. To list ending positions of a substring, you can record positions at prefix states and collect them over the **suffix-link tree**, or add auxiliary structures for efficient position queries. Outputting K positions still requires Ω(K) output time.
 
-Không nên suy ra “vì firstPos có một vị trí nên occ lần xuất hiện đều ở vị trí ấy”. firstPos chỉ là một đại diện, không phải tập endpos.
+Do not conclude “since `firstPos` holds one position, all `occ` occurrences are at that position.” `firstPos` is merely one representative, not the `endpos` set.
 
-## 9. Cách thứ hai đếm substring: đếm đường đi trên transition DAG
+## 9. Second Method to Count Substrings: Path Counting on the Transition DAG
 
-Do transition graph là DAG và mỗi đường từ root có nhãn duy nhất, số substring phân biệt bằng **số đường không rỗng bắt đầu từ root**, mỗi đường dừng ở một vị trí bất kỳ.
+Because the transition graph is a DAG and every path from root has a unique label sequence, the number of distinct substrings equals the **number of nonempty paths starting from root**, stopping at any state.
 
-Đặt:
+Let:
 
 ```text
 ways[v] =
-    số đường đi KHÔNG RỖNG bắt đầu từ state v
+    number of NONEMPTY paths starting from state v
 ```
 
-Với mỗi cạnh từ v sang u mang ký tự c, ta có:
+For each edge from v to u labeled c, we have:
 
-1. Đường chỉ gồm riêng c: **1** cách.
-2. Đường bắt đầu bằng c rồi đi tiếp một đường không rỗng từ u: **ways[u]** cách.
+1. The path consisting of just c: **1** way.
+2. Paths starting with c followed by a nonempty path from u: **`ways[u]`** ways.
 
-Nên:
+Thus:
 
 ```text
 ways[v] = SUM_{(v --c--> u)} (1 + ways[u])
@@ -516,32 +516,32 @@ ways[v] = SUM_{(v --c--> u)} (1 + ways[u])
 distinctSubstrings = ways[root]
 ```
 
-Công thức này tính **đường đi**, không tính số state. Cạnh khác nhãn đại diện substring bắt đầu bằng ký tự khác, nên không đếm trùng; với cùng nhãn, transition của một state là đơn trị, nên không có hai đường khác nhau cùng chuỗi nhãn.
+This formula counts **paths**, not states. Differently labeled edges represent substrings starting with different characters, avoiding double counting; for the same label, a state's transition is deterministic, so no two distinct paths share the same label sequence.
 
-### 9.1. Thứ tự tính DP
+### 9.1. DP Evaluation Order
 
-Mỗi transition v→u đi tới state có len lớn hơn. Vì vậy có thể tính `ways` theo **len giảm dần** (đầu tiên các state dài, sau đó các state ngắn), hoặc DFS memoization trên transition DAG. Mã Java dùng counting sort theo len để có thứ tự O(n), rồi duyệt ngược.
+Every transition `v→u` leads to a state with larger `len`. Thus `ways` can be computed in **decreasing order of `len`** (longer states first, shorter states later), or via memoized DFS on the transition DAG. The Java code uses counting sort by `len` for O(n) ordering, then iterates backward.
 
-**Độc lập với công thức suffix link:** Có thể dùng `sum(len−len(link))` và `ways[root]` để cross-check hai cách đếm. Với "ababa", cả hai trả 9; với "banana", cả hai trả 15.
+**Independent of the suffix-link formula:** Both `sum(len−len(link))` and `ways[root]` can cross-check each other. For `"ababa"`, both return 9; for `"banana"`, both return 15.
 
-### 9.2. Không nhầm “đường từ root” và “đường bất kỳ”
+### 9.2. Do Not Confuse “Paths from Root” with “Arbitrary Paths”
 
-Một đường bắt đầu từ một state không phải root có thể mang một chuỗi nhãn, nhưng để biểu diễn **substrings của s với nhãn đầy đủ**, ta đếm đường từ **root**. Công thức ways[v] chỉ là bộ đếm số **phần nối thêm** phục vụ tổng từ root và chọn thứ k; nó không tự động là số substring của mọi chuỗi phụ có ngữ cảnh bất kỳ.
+A path starting from a non-root state carries a label sequence, yet to represent **substrings of s with complete context labels**, we count paths from **root**. `ways[v]` is solely the count of **suffix extensions** supporting the root total and k-th selection; it is not automatically the substring count of any arbitrary sub-context.
 
-## 10. Chuỗi con phân biệt thứ k theo thứ tự từ điển
+## 10. k-th Lexicographically Distinct Substring
 
-Nếu cần substring **không rỗng** thứ k, đánh số từ 1, theo thứ tự từ điển trên **Unicode code point**, có thể dùng ways[] để bỏ qua nguyên nhánh.
+To find the k-th **nonempty** substring (1-based) in lexicographic order over **Unicode code points**, we can use `ways[]` to skip entire branches.
 
-Tại một state v:
+At state v:
 
-1. Lấy các ký tự c của outgoing transitions theo thứ tự tăng dần.
-2. Với cạnh c→u, số substring bắt đầu với ký tự c tại vị trí này là `1+ways[u]`.
-3. Nếu k lớn hơn số đó, trừ k và bỏ toàn bộ nhánh.
-4. Nếu k nằm trong nhánh, thêm c vào kết quả.
-5. Substring chỉ gồm phần hiện tại là mục đầu tiên của nhánh; nếu k=1, trả ngay.
-6. Nếu k>1, trừ 1 rồi chuyển v=u và xét phần mở rộng tiếp.
+1. Retrieve characters c of outgoing transitions in ascending order.
+2. For edge `c→u`, the number of substrings starting with character c from here is `1+ways[u]`.
+3. If k exceeds that count, subtract it from k and skip the entire branch.
+4. If k falls inside the branch, append c to the answer.
+5. The substring ending right at the current prefix is the first item in the branch; if `k=1`, return immediately.
+6. If `k>1`, decrement k by 1, set `v=u`, and continue extending.
 
-Giả mã:
+Pseudocode:
 
 ```text
 kthDistinct(k):
@@ -569,7 +569,7 @@ kthDistinct(k):
             break
 ```
 
-Với s="ababa", danh sách đã sắp:
+For `s="ababa"`, the sorted list is:
 
 ```text
 1  a
@@ -583,7 +583,7 @@ Với s="ababa", danh sách đã sắp:
 9  baba
 ```
 
-Nên:
+So:
 
 ```text
 kthDistinct(1) = "a"
@@ -592,28 +592,28 @@ kthDistinct(6) = "b"
 kthDistinct(9) = "baba"
 ```
 
-Nếu k=0 hoặc k>9, chương trình **ném lỗi rõ ràng**, không truy cập transition sai hoặc trả chuỗi ngẫu nhiên.
+If `k=0` or `k>9`, the program **throws an explicit error** instead of accessing invalid transitions or returning an arbitrary string.
 
-### 10.1. Thứ tự Unicode code point khác thứ tự ngôn ngữ tự nhiên
+### 10.1. Unicode Code Point Order vs. Natural-Language Order
 
-Mã sắp các mã số **code point** bằng Integer ascending. Đây là một thứ tự xác định và phù hợp cho bài thuật toán, nhưng không tương đương mọi quy tắc sắp từ điển theo ngôn ngữ hay java.text.Collator. Nếu đề yêu cầu thứ tự có dấu/không dấu, không phân biệt hoa/thường hoặc chuẩn locale, cần định nghĩa lại comparator và đảm bảo cấu trúc hoạt động theo tiêu chí ấy.
+The code sorts **code point** integers in ascending `Integer` order. This is a deterministic order suited to algorithmic tasks, though not equivalent to every language-specific dictionary order or `java.text.Collator`. If a problem requires diacritic/case-insensitive or locale-based ordering, redefine the comparator and ensure the structure operates consistently under that criterion.
 
-### 10.2. Chi phí của kth trong bản Java
+### 10.2. Cost of kth in the Java Code
 
-Mã tính ways[] một lần cho mỗi lần gọi kth: O(states+transitions). Sau đó khi đi theo đường kết quả, mỗi state được ghé có nhãn outgoing được sắp xếp. Cận trên thô cho một truy vấn là O(E log σ_max + độ dài kết quả) trên các state có thể ghé, với E là số transition và σ_max là bậc ra tối đa; với alphabet nhỏ, thường nhanh.
+The code computes `ways[]` once per `kth` call: `O(states+transitions)`. Then, along the answer path, each visited state sorts its outgoing labels. A coarse upper bound for one query is `O(E log σ_max + result length)` across visited states, where E is total transitions and `σ_max` is maximum out-degree; for small alphabets, this is typically fast.
 
-Nếu có rất nhiều truy vấn kth, có thể **cache ways[] và danh sách cạnh đã sort** sau khi xây automaton để tránh tính lại. Mã mẫu ưu tiên minh bạch và ít trạng thái mutable hơn.
+If many `kth` queries are expected, **`ways[]` and sorted edge lists can be cached** after building the automaton to avoid recomputation. The sample code prioritizes clarity and minimal mutable state.
 
-## 11. Substring xuất hiện lặp lại dài nhất
+## 11. Longest Repeated Substring
 
-Muốn tìm một substring xuất hiện **ít nhất hai lần**, kể cả hai lần chồng lấp, có thể:
+To find a substring occurring **at least twice**, including overlapping occurrences:
 
-1. Xây SAM và propagate occ[].
-2. Duyệt các state v≠root có `occ[v]≥2`.
-3. Chọn v có `len[v]` lớn nhất.
-4. Dùng `firstPos[v]` để khôi phục đại diện dài `len[v]` từ s.
+1. Build SAM and propagate `occ[]`.
+2. Scan states `v≠root` having `occ[v]≥2`.
+3. Pick v maximizing `len[v]`.
+4. Use `firstPos[v]` to reconstruct the representative of length `len[v]` from s.
 
-Vì mọi substring trong lớp v có cùng occ, chọn substring dài nhất của lớp là tối ưu trong số các substring do lớp ấy đại diện.
+Because all substrings in class v share the same `occ`, picking the longest substring in the class is optimal among substrings represented by that class.
 
 ```text
 bestState = argmax len[v]
@@ -622,9 +622,9 @@ bestState = argmax len[v]
 result = s[firstPos[v]-len[v]+1 .. firstPos[v]+1)
 ```
 
-Nếu không có state nào có `occ≥2` và len>0, kết quả là chuỗi rỗng.
+If no state has `occ≥2` and `len>0`, return the empty string.
 
-Ví dụ:
+Examples:
 
 ```text
 s = "ababa"
@@ -634,16 +634,16 @@ s = "aaaa"
 longestRepeated = "aaa"  (length=3, occurs=2)
 
 s = "abc"
-longestRepeated = ""     (không có substring không rỗng lặp lại)
+longestRepeated = ""     (no nonempty repeated substring)
 ```
 
-**Chú ý về “không chồng lấp”:** Điều kiện occ≥2 ở đây **cho phép chồng lấp**. Nếu đề yêu cầu hai lần xuất hiện **không chồng lấp**, chỉ biết số lần occ không đủ; cần thông tin vị trí bắt đầu/kết thúc cực trị hoặc phương án khác để kiểm tra khoảng cách tối thiểu giữa hai lần.
+**Note on “non-overlapping”:** The condition `occ≥2` here **permits overlaps**. If a problem requires two **non-overlapping** occurrences, knowing `occ` alone is insufficient; extreme start/end positions or another method is needed to verify minimum separation between occurrences.
 
-## 12. Longest Common Substring (LCS) của hai chuỗi
+## 12. Longest Common Substring (LCS) of Two Strings
 
-**Longest Common Substring** là chuỗi con **liên tiếp dài nhất** xuất hiện trong cả A và B. Nó **khác Longest Common Subsequence**, vốn cho phép bỏ ký tự.
+**Longest Common Substring** is the longest **contiguous** substring appearing in both A and B. It **differs from Longest Common Subsequence**, which allows skipping characters.
 
-Cho:
+Given:
 
 ```text
 A = "banana"
@@ -653,17 +653,17 @@ Longest common substring = "anana"
 Length = 5 code points
 ```
 
-Giải bằng SAM:
+Solving with SAM:
 
-1. Xây SAM của A.
-2. Quét B từ trái sang phải.
-3. Giữ state u và biến `matched` là độ dài **hậu tố của B đã quét vẫn nhận diện được trong SAM(A)**.
-4. Nếu u có transition bằng ký tự c mới, chuyển state và tăng matched.
-5. Nếu không có cạnh c, đi theo suffix links để rút hậu tố đang khớp; mỗi lần đặt matched=len[state mới].
-6. Nếu đến root vẫn không có cạnh c, matched=0, state=root.
-7. Theo dõi giá trị matched lớn nhất và vị trí kết thúc tương ứng trong B.
+1. Build SAM of A.
+2. Scan B from left to right.
+3. Maintain state u and variable `matched`, the length of the **longest suffix of the scanned prefix of B recognized in SAM(A)**.
+4. If u has a transition on the next character c, advance state and increment `matched`.
+5. If edge c is missing, follow suffix links to shorten the matched suffix; each step sets `matched=len[new state]`.
+6. If even root lacks edge c, set `matched=0`, `state=root`.
+7. Track the maximum `matched` and its ending position in B.
 
-Giả mã:
+Pseudocode:
 
 ```text
 u = root
@@ -692,41 +692,41 @@ for i = 0..|B|-1:
 answer = B[bestEnd-best .. bestEnd)
 ```
 
-### 12.1. Tại sao matched không đơn giản bằng len[u] ở mọi bước?
+### 12.1. Why Is matched Not Simply len[u] at Every Step?
 
-Một state đại diện nhiều substring có độ dài khác nhau. Khi quét B, phần đang khớp có thể chỉ là **một substring ngắn hơn len[u]** dù kết thúc tại u. Ta cần lưu biến `matched` riêng. Khi đi suffix link vì thiếu transition, mới đặt matched về `len[u]` của lớp hậu tố vừa chọn.
+One state represents multiple substrings of varying lengths. While scanning B, the currently matched segment may be **shorter than `len[u]`** even though it lands on u. We must track `matched` separately. Only when falling back along a suffix link due to a missing transition do we reset `matched` to `len[u]` of the newly chosen suffix class.
 
-Nếu luôn đặt matched=len[u] sau mọi transition, có thể **phóng đại độ dài khớp** khi đường từ B chưa có đủ số ký tự tương ứng.
+Always setting `matched=len[u]` after every transition could **overstate the matched length** when the path from B has not accumulated that many matching characters.
 
-### 12.2. Phân tích thời gian
+### 12.2. Time Analysis
 
-Mỗi ký tự B được xử lý một lần; các bước đi suffix links giảm độ dài matched, các bước chuyển thành công tăng nó một đơn vị. Do matched≥0, tổng số bước đi suffix link được khống chế amortized O(|B|). Với tra Map trung bình O(1), quét B tốn **O(|B|)** sau khi đã xây SAM của A.
+Each character of B is processed once; suffix-link steps decrease `matched`, while successful transitions increase it by one. Since `matched≥0`, total suffix-link traversals are amortized `O(|B|)`. With `O(1)` average Map lookup, scanning B takes **`O(|B|)`** after building SAM of A.
 
-Nếu hai chuỗi rỗng hoặc không có substring chung không rỗng, trả chuỗi rỗng và độ dài0.
+If either string is empty or they share no nonempty common substring, return the empty string and length 0.
 
-## 13. Unicode code point và chỉ số trong Java
+## 13. Unicode Code Points and Indexing in Java
 
-Một `char` Java là UTF-16 **code unit**, không nhất thiết là một Unicode code point hoàn chỉnh. Ký tự 🙂 nằm ngoài BMP nên chiếm **hai char** nhưng chỉ **một code point**.
+A Java `char` is a UTF-16 **code unit**, not necessarily a complete Unicode code point. The character 🙂 lies outside the BMP, occupying **two `char`s** yet only **one code point**.
 
-Mã dùng:
+The code uses:
 
 ```java
 int[] cps = input.codePoints().toArray();
 ```
 
-Mỗi cạnh next của SAM mang một int code point. Các biến `len, firstPos, matched` đều đo theo **code point index**, không phải offset UTF-16.
+Each `next` edge in SAM carries an `int` code point. Variables `len`, `firstPos`, and `matched` all measure in **code point indices**, not UTF-16 offsets.
 
-Khi khôi phục substring từ mảng codepoints:
+When reconstructing a substring from the code point array:
 
 ```java
 new String(codePoints, startCp, lengthCp)
 ```
 
-Java xây chuỗi đúng từ các code points, không cắt giữa hai nửa surrogate pair.
+Java constructs the string cleanly from code points without splitting a surrogate pair.
 
-### 13.1. Ví dụ Unicode
+### 13.1. Unicode Example
 
-Cho:
+Given:
 
 ```text
 s = "a🙂a🙂"
@@ -736,7 +736,7 @@ N = 4
 UTF-16 code units = 6
 ```
 
-Những substring phân biệt:
+Distinct substrings:
 
 ```text
 a
@@ -748,36 +748,36 @@ a🙂a
 a🙂a🙂
 ```
 
-Tổng = **7**. "🙂" xuất hiện hai lần; "a🙂" cũng xuất hiện hai lần. SAM xây trên code point có 5 state với chuỗi mẫu này.
+Total = **7**. `"🙂"` occurs twice; `"a🙂"` also occurs twice. SAM built over code points has 5 states on this sample string.
 
-Nếu chỉ báo vị trí code point, cần chuyển đổi sang UTF-16 offset trước khi cắt String bằng substring(int,int). Không được dùng chỉ số code point như chỉ số char một cách mù quáng. Mã này trả chuỗi kết quả bằng new String(int[],...), tránh lỗi.
+If reporting code point positions, convert them to UTF-16 offsets before slicing a `String` with `substring(int,int)`. Never use code point indices blindly as `char` indices. This code returns result strings via `new String(int[],...)`, avoiding that bug.
 
-### 13.2. Chuẩn hóa Unicode và so sánh chữ
+### 13.2. Unicode Normalization and Character Comparison
 
-SAM thực hiện **so khớp chính xác** các codepoints đã được đưa vào. Nếu một chữ có thể được biểu diễn dưới dạng ký tự dựng sẵn hoặc base+combining mark, hai chuỗi nhìn giống nhau có thể có codepoint sequence khác nhau. Nếu ứng dụng muốn coi chúng tương đương, hãy chuẩn hóa **cả chuỗi gốc và truy vấn** theo cùng quy tắc như NFC.
+SAM performs **exact matching** on the supplied code points. If a letter can be represented either as a precomposed character or as base+combining mark, visually identical strings may have different code point sequences. If the application wants them treated as equivalent, normalize **both source string and query** under the same policy such as NFC.
 
-Nếu muốn case-insensitive, phải định nghĩa chính sách lowercase/case folding nhất quán. Các biến đổi này có thể thay đổi số codepoints và offset, nên nếu cần vị trí trong text gốc phải giữ bảng ánh xạ ngược.
+If case-insensitivity is desired, define a consistent lowercase/case-folding policy. Such transformations can alter code point counts and offsets, so if positions in the original text are needed, maintain an inverse offset map.
 
-Mã giả định input là chuỗi Unicode hợp lệ; với surrogate code unit đơn lẻ không ghép cặp, cần chính sách kiểm tra/làm sạch đầu vào ở tầng ứng dụng.
+The code assumes valid Unicode strings; for malformed inputs with unpaired surrogate code units, enforce validation/sanitization at the application boundary.
 
-## 14. Cài đặt Java 17+ hoàn chỉnh
+## 14. Complete Java 17+ Implementation
 
-Tên tệp: **`SuffixAutomatonDemo.java`**. Mã chạy độc lập, không dùng thư viện ngoài JDK.
+File name: **`SuffixAutomatonDemo.java`**. Runs standalone with no libraries beyond the JDK.
 
-Chức năng:
+Features:
 
-- Xây SAM trực tuyến từ một String theo code point, gồm trường hợp clone.
-- Counting sort các state theo len, rồi propagate occ[] theo suffix links.
-- `contains(query)`: có substring không; query rỗng được chấp nhận.
-- `occurrences(query)`: số lần xuất hiện chồng lấp của query **không rỗng**; query rỗng bị từ chối theo hợp đồng API.
-- `distinctByLinks()`: công thức tổng len−len(link).
-- `distinctByPaths()`: đếm số đường đi không rỗng từ root trên transition DAG; dùng làm kiểm tra độc lập.
-- `kthDistinct(k)`: substring phân biệt thứ k, k bắt đầu từ 1, theo thứ tự codepoint.
-- `longestRepeatedSubstring()`: substring lặp lại dài nhất với ít nhất hai lần xuất hiện, chấp nhận chồng lấp.
-- `longestCommonSubstring(other)`: quét chuỗi thứ hai bằng suffix links và trả substring, độ dài codepoint, vị trí bắt đầu codepoint trong other.
-- `randomCrossCheck()`: 500 phép thử nhỏ với alphabet gồm ASCII và emoji, đối chiếu với brute force cho **tập substring, tần suất, kth, LCS và longest repeated length**.
+- Online SAM construction from a `String` by code points, including clone handling.
+- Counting sort of states by `len`, followed by `occ[]` propagation along suffix links.
+- `contains(query)`: substring membership; empty query accepted.
+- `occurrences(query)`: overlapping occurrence count for **nonempty** queries; empty query rejected by API contract.
+- `distinctByLinks()`: sum of `len−len(link)` formula.
+- `distinctByPaths()`: counts nonempty paths from root on the transition DAG; used as an independent cross-check.
+- `kthDistinct(k)`: 1-based k-th distinct substring in code-point lexicographic order.
+- `longestRepeatedSubstring()`: longest substring occurring at least twice, permitting overlaps.
+- `longestCommonSubstring(other)`: scans a second string via suffix links and returns the substring, code point length, and code point start index in `other`.
+- `randomCrossCheck()`: 500 small tests over an alphabet with ASCII and emoji, comparing against brute force for **substring set, frequencies, kth, LCS, and longest repeated length**.
 
-### 14.1. Toàn bộ mã
+### 14.1. Full Code
 
 ```java
 import java.util.*;
@@ -1242,16 +1242,16 @@ public class SuffixAutomatonDemo {
 }
 ```
 
-### 14.2. Biên dịch và chạy
+### 14.2. Compile and Run
 
-Lưu mã vào tệp **SuffixAutomatonDemo.java**. Dùng JDK 17 trở lên:
+Save the code to **`SuffixAutomatonDemo.java`**. Use JDK 17 or newer:
 
 ```bash
 javac SuffixAutomatonDemo.java
 java SuffixAutomatonDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 ababa: states=6, transitions=6, distinct=9, dp=9
@@ -1269,327 +1269,327 @@ Empty count: occurrences of empty query not supported
 Random exhaustive: PASS (500 Unicode cases)
 ```
 
-### 14.3. Giải thích từng nhóm output
+### 14.3. Explanation of Each Output Group
 
-**ababa states/transitions:** Có 6 trạng thái (root + năm prefix states) và 6 transition. Số substring phân biệt bằng công thức suffix link là 9, đồng thời DP trên transition DAG trả 9. Hai cách đếm độc lập khớp.
+**ababa states/transitions:** There are 6 states (root + five prefix states) and 6 transitions. Distinct substrings via suffix links is 9, and DP on the transition DAG also returns 9. Two independent counting methods agree.
 
-**ababa membership:** "aba" xuất hiện, còn "aa" không có trong s. Kiểm tra bằng transition từ root, không cần so từng vị trí.
+**ababa membership:** `"aba"` occurs, while `"aa"` does not occur in s. Checked by following transitions from root without scanning every position.
 
-**ababa occurrences:** "a" xuất hiện 3 lần, "aba" 2 lần và "bab" một lần; các lần xuất hiện chồng lấp vẫn được tính.
+**ababa occurrences:** `"a"` occurs 3 times, `"aba"` twice, and `"bab"` once; overlapping occurrences are counted.
 
-**ababa kth:** Bốn truy vấn theo thứ tự từ điển code point trả "a","ababa","b","baba", đúng danh sách ở phần 10.
+**ababa kth:** Four queries in code-point lexicographic order return `"a"`, `"ababa"`, `"b"`, `"baba"`, matching the list in Section 10.
 
-**ababa repeated:** Substring lặp dài nhất là "aba" độ dài3 và xuất hiện hai lần ở [0,3),[2,5).
+**ababa repeated:** Longest repeated substring is `"aba"` of length 3, occurring twice at `[0,3)` and `[2,5)`.
 
-**banana:** Có 10 states, 15 substring phân biệt, và "ana" xuất hiện hai lần. Clone states cần thiết để tách các lớp endpos khác nhau.
+**banana:** Has 10 states, 15 distinct substrings, and `"ana"` occurs twice. Clone states are needed to split differing `endpos` classes.
 
-**LCS banana/ananas:** Chuỗi chung liên tiếp dài nhất là "anana" dài5 code points, bắt đầu ở index0 trong "ananas".
+**LCS banana/ananas:** Longest contiguous common substring is `"anana"` of length 5 code points, starting at index 0 in `"ananas"`.
 
-**aaaa:** Có bốn substring phân biệt, "aa" xuất hiện 3 lần, "aaa" lặp lại dài nhất và substring thứ4 là "aaaa".
+**aaaa:** Four distinct substrings, `"aa"` occurs 3 times, `"aaa"` is the longest repeated substring, and the 4th substring is `"aaaa"`.
 
-**empty:** Với chuỗi gốc rỗng, chỉ có root, không có substring không rỗng; theo quy ước `contains("")=true`, `contains("a")=false`.
+**empty:** With an empty source string, only the root exists, with no nonempty substrings; by convention `contains("")=true`, `contains("a")=false`.
 
-**unicode:** "a🙂a🙂" có 4 codepoints, 5 states, 7 substring phân biệt. Emoji "🙂" và "a🙂" đều xuất hiện hai lần. Mã khôi phục substring theo codepoint nên không cắt surrogate pair.
+**unicode:** `"a🙂a🙂"` has 4 code points, 5 states, 7 distinct substrings. Emoji `"🙂"` and `"a🙂"` both occur twice. The code reconstructs substrings by code points without splitting surrogate pairs.
 
-**Invalid k / Empty count:** API cố ý từ chối k ngoài [1,distinct] và truy vấn tần suất của chuỗi rỗng, giúp tránh kết quả mơ hồ.
+**Invalid k / Empty count:** The API intentionally rejects k outside `[1,distinct]` and frequency queries for the empty string, preventing ambiguous results.
 
-**Random exhaustive:** 500 cặp chuỗi nhỏ ngẫu nhiên gồm 'a','b','c' và emoji 🙂, mỗi chuỗi có độ dài codepoint dưới10. Bộ kiểm thử tự liệt kê substring bằng brute force, rồi đối chiếu: countDistinct bằng cả hai công thức, occurrences cho mọi substring, mọi kth theo Unicode codepoint, độ dài repeated tối ưu và độ dài longest common substring. Chỉ in PASS nếu **mọi kiểm tra đều khớp**, nếu sai ném AssertionError.
+**Random exhaustive:** 500 random pairs of small strings over `'a'`, `'b'`, `'c'`, and emoji 🙂, each under 10 code points long. The test harness enumerates all substrings by brute force, then cross-checks `countDistinct` via both formulas, `occurrences` for every substring, every `kth` in Unicode code-point order, optimal repeated length, and longest common substring length. It prints `PASS` only if **every check matches**; otherwise it throws `AssertionError`.
 
-## 15. Phân tích độ phức tạp và giới hạn bộ nhớ
+## 15. Complexity Analysis and Memory Limits
 
-Gọi n là số Unicode codepoints của chuỗi nguồn; m là độ dài truy vấn/chuỗi thứ hai.
+Let n be the number of Unicode code points in the source string, and m be the length of the query or second string.
 
-### 15.1. Số trạng thái và transition
+### 15.1. Number of States and Transitions
 
-Với SAM của **một chuỗi**:
+For the SAM of **a single string**:
 
-- n=0: chỉ root, 1 state.
-- n=1: root và một state cho ký tự, 2 states.
-- n≥2: số state tối đa **2n−1**.
-- Số transition cũng O(n); một cận thường dùng cho n≥3 là **3n−4**.
+- `n=0`: root only, 1 state.
+- `n=1`: root and one character state, 2 states.
+- `n≥2`: at most **2n−1** states.
+- Transitions are also O(n); a standard upper bound for `n≥3` is **3n−4**.
 
-Do đó dù có Θ(n²) substring phân biệt, cấu trúc SAM giữ **O(n)** state và transition.
+Thus, despite Θ(n²) distinct substrings, SAM keeps **O(n)** states and transitions.
 
-Mã Java dùng HashMap cho transition và một state mới cho mỗi ký tự nguồn; có thể tạo thêm một clone cho một số lần mở rộng. Vì chỉ có O(n) clone, tổng số state vẫn O(n).
+The Java code uses `HashMap` for transitions and creates one new state per source character; some extensions also create one clone. Because there are only O(n) clones, total states remain O(n).
 
-### 15.2. Xây và propagate
+### 15.2. Construction and Propagation
 
-Trong triển khai chuẩn, với tra cứu Map trung bình O(1), việc dựng SAM có độ phức tạp **O(n) kỳ vọng** theo lập luận amortized cho các vòng đi suffix links và đổi hướng transition. Với alphabet cố định và mảng transition, thường trình bày O(n) thời gian.
+In a standard implementation with O(1) average Map lookup, SAM construction runs in **expected O(n)** time via an amortized argument for suffix-link walks and transition redirections. With a fixed alphabet and array transitions, it is stated as O(n) time.
 
-Counting sort theo len mất O(n + numberOfStates)=O(n). Propagate occ theo suffix links mất O(numberOfStates)=O(n).
+Counting sort by `len` takes `O(n + numberOfStates)=O(n)`. Propagating `occ` along suffix links takes `O(numberOfStates)=O(n)`.
 
-Bộ nhớ của source codepoints, state, suffix link và transitions là O(n) kỳ vọng theo số phần tử, với chi phí hằng số HashMap tương đối lớn.
+Memory for source code points, states, suffix links, and transitions is expected O(n) in elements, though `HashMap` adds a relatively large constant factor.
 
-**Cảnh báo triển khai:** Bản Java dùng HashMap linh hoạt cho Unicode nhưng có nhiều object và Map; với n cực lớn, chi phí bộ nhớ thực có thể cao dù ký hiệu Big-O là O(n). Có thể tối ưu bằng cấu trúc lưu transition gọn, nén alphabet hoặc dùng mảng cho alphabet nhỏ, cân nhắc thời gian/bộ nhớ thực tế.
+**Implementation warning:** The Java code uses `HashMap` for Unicode flexibility at the cost of many objects and Maps; for very large n, real memory usage can be high despite O(n) Big-O complexity. You can optimize using compact transition storage, alphabet compression, or arrays for small alphabets, balancing actual runtime and memory.
 
-### 15.3. Các thao tác truy vấn
+### 15.3. Query Operations
 
-| Truy vấn | Thời gian thường gặp | Bộ nhớ phụ |
+| Query | Typical time | Extra space |
 | --- | --- | --- |
-| contains(query) | O(m) trung bình | O(m) do tạo codepoint array |
-| occurrences(query) | O(m) trung bình | O(m) do tạo codepoint array |
-| distinctByLinks() | O(n) | O(1) ngoài state đã có |
-| distinctByPaths() | O(n) | O(n) mảng order/ways |
-| kthDistinct(k) | O(n) DP + chi phí sort outgoing trên đường truy vết | O(n) |
-| longestRepeatedSubstring() | O(n) + độ dài kết quả | O(độ dài kết quả) |
-| longestCommonSubstring(other) | O(m) trung bình sau build | O(m) do codepoint array |
+| `contains(query)` | O(m) average | O(m) for codepoint array allocation |
+| `occurrences(query)` | O(m) average | O(m) for codepoint array allocation |
+| `distinctByLinks()` | O(n) | O(1) beyond existing states |
+| `distinctByPaths()` | O(n) | O(n) for order/ways arrays |
+| `kthDistinct(k)` | O(n) DP + outgoing sort cost along trace path | O(n) |
+| `longestRepeatedSubstring()` | O(n) + result length | O(result length) |
+| `longestCommonSubstring(other)` | O(m) average after build | O(m) for codepoint array |
 
-Đối với kthDistinct, vì mã sắp outgoing labels **mỗi lần truy vấn**, cận thô cho phần sort trên đường là O(E log σ_max) với E là tổng số transition và σ_max là bậc ra lớn nhất. Muốn nhiều truy vấn kth, nên cache order và ways. Không được gọi kth liên tục hàng triệu lần rồi xem chi phí tiền xử lý như O(1) cho mỗi truy vấn.
+For `kthDistinct`, because the code sorts outgoing labels **on each query**, a coarse bound on path sorting is `O(E log σ_max)`, where E is total transitions and `σ_max` is maximum out-degree. For many `kth` queries, cache `order` and `ways`. Never call `kth` millions of times in a loop and assume preprocessing is O(1) per query.
 
-### 15.4. Khi chỉ cần kiểm tra một substring, SAM có phải luôn tốt nhất?
+### 15.4. When Checking Only One Substring, Is SAM Always Best?
 
-Không. Nếu chỉ có một query m trên một text n, KMP hoặc phép tìm đơn mẫu phù hợp có thể đơn giản hơn. SAM hữu ích khi **một chuỗi nguồn cố định**, có rất nhiều truy vấn substring, hoặc khi cần **các thống kê toàn cục** như distinct count, repeated substring, LCS với nhiều chuỗi khác.
+No. If there is only a single query m on a single text n, KMP or an appropriate single-pattern matcher is simpler. SAM shines when **one source string is fixed**, many substring queries arrive, or **global statistics** are needed—such as distinct count, repeated substrings, or LCS against multiple other strings.
 
-Nếu có nhiều mẫu cần tìm đồng thời **trên một text mới mỗi lần**, Aho–Corasick xây theo **tập mẫu** là hướng khác. Cả hai dùng automaton nhưng đối tượng tiền xử lý và câu hỏi truy vấn khác nhau.
+If multiple patterns must be searched simultaneously **against a new text each time**, Aho–Corasick built over the **pattern set** is the alternative direction. Both use automata, yet the preprocessed target and query questions differ.
 
-## 16. SAM so với suffix tree, suffix array và các cấu trúc khác
+## 16. SAM Compared with Suffix Tree, Suffix Array, and Other Structures
 
-| Cấu trúc | Tiền xử lý gì? | Mạnh ở đâu? |
+| Structure | What is preprocessed? | Where it excels |
 | --- | --- | --- |
-| **Suffix Automaton** | Một chuỗi s | Membership substring, số substring phân biệt, occurrences, LCS, repeated, kth |
-| **Suffix Array** | Một chuỗi s, sắp các hậu tố | Tìm mẫu bằng binary search/LCP, sắp thứ tự hậu tố, truy vấn theo thứ tự |
-| **Suffix Tree** | Một chuỗi s, trie hậu tố nén cạnh | Biểu diễn suffix và substring trong cây nén |
-| **Suffix Trie** | Tất cả hậu tố không nén | Trực quan nhưng có thể Θ(n²) nút |
-| **KMP / Z-function** | Mẫu hoặc một chuỗi | Khớp một mẫu, biên/chu kỳ/tiền tố |
-| **Aho–Corasick** | Tập nhiều mẫu | Quét văn bản để tìm đồng thời nhiều mẫu |
-| **Suffix automaton generalized** | Nhiều chuỗi với cách xử lý ranh giới | Một số bài nhiều chuỗi, cần thiết kế bổ sung |
+| **Suffix Automaton** | One string s | Substring membership, distinct count, occurrences, LCS, repeated, kth |
+| **Suffix Array** | One string s, sorting suffixes | Binary search/LCP pattern matching, suffix ordering, order-based queries |
+| **Suffix Tree** | One string s, path-compressed suffix trie | Representing suffixes and substrings in a compressed tree |
+| **Suffix Trie** | All uncompressed suffixes | Intuitive, though potentially Θ(n²) nodes |
+| **KMP / Z-function** | Pattern or single string | Single-pattern matching, borders/periods/prefixes |
+| **Aho–Corasick** | Set of multiple patterns | Scanning text to find multiple patterns simultaneously |
+| **Generalized suffix automaton** | Multiple strings with boundary handling | Multi-string problems, requiring extra design |
 
-SAM **không phải** suffix trie: chuyển trạng thái của nó là DAG có các đường khác nhãn có thể hội tụ vào cùng state do endpos tương đương. SAM cũng không phải suffix tree: suffix tree nén các cạnh chứa nhiều ký tự, còn SAM dùng transition theo một code point và suffix links; hai cấu trúc có những quan hệ toán học sâu sắc nhưng triển khai khác nhau.
+SAM is **not** a suffix trie: its transitions form a DAG where differently labeled paths can converge into the same state via `endpos` equivalence. Nor is SAM a suffix tree: a suffix tree compresses multi-character edges, whereas SAM uses single-code-point transitions and suffix links; the two structures have deep mathematical connections yet distinct implementations.
 
-### 16.1. Nếu chuỗi gốc thay đổi?
+### 16.1. What If the Source String Changes?
 
-SAM online chuẩn hỗ trợ **thêm ký tự vào cuối** bằng extend và cập nhật links/transitions. Nhưng bản Java này **chốt occurrence propagation trong constructor** sau khi xây xong và không cung cấp API chỉnh sửa về sau. Nếu muốn thêm ký tự sau khi đã propagate, phải tổ chức lại base occ/propagation hoặc xây lại, không tăng occ trực tiếp rồi mặc định mọi thống kê cũ còn đúng.
+Standard online SAM supports **appending characters at the end** via `extend`, updating links and transitions. However, this Java code **finalizes occurrence propagation in the constructor** after construction and provides no subsequent mutation API. To append after propagation, you must restructure base `occ`/propagation or rebuild—never mutate `occ` directly and assume old statistics remain valid.
 
-Xóa ký tự, chèn ở giữa, sửa ký tự tùy vị trí là bài toán khác; không được xem SAM tĩnh như một cấu trúc edit hỗ trợ tùy ý.
+Deleting characters, inserting in the middle, or editing arbitrary positions is a different problem; do not treat static SAM as supporting arbitrary edits.
 
-### 16.2. Kết hợp nhiều chuỗi và ký tự phân cách
+### 16.2. Combining Multiple Strings with a Separator
 
-Nếu ghép nhiều chuỗi bằng một ký tự phân cách không xuất hiện trong input, SAM của chuỗi ghép có thể nhận diện những substring **băng qua ranh giới**, không tồn tại trong bất kỳ chuỗi gốc nào. Để giải bài nhiều chuỗi, phải đánh dấu ranh giới và thiết kế cách loại những substring băng qua, hoặc dùng phương pháp generalized SAM thích hợp.
+If you concatenate multiple strings using a separator absent from inputs, the combined SAM can recognize substrings **crossing the boundary**, which do not exist in any original string. For multi-string tasks, mark boundaries and filter out cross-boundary substrings, or use an appropriate generalized SAM design.
 
-Ví dụ ghép "ab#cd": chuỗi "b#c" là substring của chuỗi ghép, nhưng không phải substring của "ab" hay "cd". Không được trực tiếp dùng distinctCount của chuỗi ghép như tổng số substring phân biệt của các chuỗi nguồn.
+For example, concatenating `"ab#cd"`: `"b#c"` is a substring of the combined string, yet not of `"ab"` or `"cd"`. Never take `distinctCount` of the concatenated string directly as the total distinct substrings of the source strings.
 
-## 17. Những lỗi thường gặp
+## 17. Common Pitfalls
 
-1. **Coi mỗi state là một substring duy nhất.** Một state có thể đại diện cho nhiều độ dài trong khoảng len(link)+1..len.
-2. **Đếm substring phân biệt bằng số state−1.** Công thức đúng là tổng len[v]−len[link[v]].
-3. **Nhầm substring với subsequence.** SAM biểu diễn các đoạn **liên tiếp**.
-4. **Nhầm suffix link với transition theo ký tự.** Link thể hiện quan hệ hậu tố lớp endpos, transition dùng để đọc substring.
-5. **Gán link của root bằng 0 rồi không có điều kiện dừng.** Có thể lặp vô tận trên suffix links; mã dùng −1 cho root.
-6. **Quên cập nhật last=cur khi thêm ký tự.** Prefix sau đó xây sai.
-7. **Không tạo transition ở tất cả state p thiếu ký tự trên suffix-link chain.** Bỏ đường đọc một số substring mới.
-8. **Gắn link[cur]=q khi len[p]+1<len[q].** Không tách lớp cần clone; len/link không còn đúng.
-9. **Clone cả khi len[p]+1==len[q].** Thêm state không cần thiết, dễ sai cấu trúc.
-10. **Quên copy next của q sang clone.** Đường substring trước đó có thể mất.
-11. **Quên copy old link[q] sang clone.** Suffix-link tree có thể mất tính đúng.
-12. **Quên đổi link[q] và link[cur] sang clone.** Hai lớp mới không được nối đúng.
-13. **Không redirect các transition c trỏ tới q trên chuỗi suffix links.** Các đường ngắn vẫn đi q dài.
-14. **Redirect mọi transition c không kiểm tra đích là q.** Phá các đường vốn cần giữ nguyên.
-15. **Đặt occ[clone]=1.** Đếm thừa một tiền tố không tồn tại.
-16. **Chỉ cộng occ của các state không clone rồi bỏ lan truyền qua clone.** Bỏ số lần xuất hiện của các substring ngắn.
-17. **Propagate occ theo len tăng.** State cha có thể chưa nhận đủ số đếm từ con.
-18. **Dùng occ[root] để đếm chuỗi rỗng n+1.** Trong code, root occ=n, không phải n+1.
-19. **Đếm số lần substring bằng số transition tới state.** Không liên quan trực tiếp đến endpos.
-20. **Không tính trường hợp match chồng lấp.** "aa" trong "aaaa" xuất hiện 3 lần, không phải2.
-21. **Dùng int để chứa distinct count khi n đủ lớn.** Giá trị có thể vượt 2³¹−1.
-22. **Tính dải độ dài của state là [len(link),len].** Biên trái đúng là **len(link)+1**.
-23. **Quên loại root khỏi tổng distinct.** Root biểu diễn chuỗi rỗng, không đóng góp substring không rỗng.
-24. **Duyệt transition DAG để DP theo thứ tự len tăng.** ways[u] cần ways[v] của các state có len lớn hơn; phải xử lý ngược.
-25. **Đếm số đường bất kỳ trong DAG thay vì đường từ root.** Có thể đếm những nhãn không có ngữ cảnh khởi đầu đúng.
-26. **Sai thứ tự từ điển khi kthDistinct.** Cần sort labels ở mỗi state theo comparator đúng.
-27. **Dùng k bắt đầu từ0 trong công thức dành cho k từ1.** Dễ sai đúng một vị trí.
-28. **Không trừ một đơn vị cho đường kết thúc ngay tại ký tự cạnh trong kth.** Bỏ qua substring tiền tố ngắn hơn.
-29. **Đặt matched=len[u] sau mọi chuyển khi tìm LCS.** State có thể đại diện nhiều độ dài; matched riêng mới đúng.
-30. **Đi suffix link khi tìm LCS mà không giảm matched.** Phóng đại chiều dài đường đang khớp.
-31. **Nhầm LCS substring với longest common subsequence.** Subsequence cho phép bỏ ký tự.
-32. **Chỉ dùng occ≥2 để kết luận hai lần xuất hiện không chồng lấp.** Cần kiểm tra vị trí nếu cấm chồng lấp.
-33. **Dùng firstPos như vị trí xuất hiện sớm nhất.** Nó chỉ là một đại diện, không nhất thiết min endpos.
-34. **Dùng String.length() như số codepoints của emoji.** Ngoài BMP gồm hai UTF-16 units.
-35. **Cắt String bằng substring với codepoint offsets.** Có thể cắt giữa surrogate pair; dùng new String(int[],...).
-36. **Chuẩn hóa query nhưng không chuẩn hóa source.** So khớp Unicode có thể bỏ kết quả đáng lẽ tương đương.
-37. **Coi thứ tự Unicode codepoint là thứ tự từ điển của mọi ngôn ngữ.** Collation theo locale là tiêu chí khác.
-38. **Cho rằng clone làm số state lên O(n²).** Có O(n) clones theo xây SAM chuẩn.
-39. **Coi số đường từ root bị chặn bởi số state.** DAG có thể có Θ(n²) đường nhãn riêng dù chỉ O(n) nodes.
-40. **Sử dụng một transition map chung cho q và clone thay vì copy.** Khi sửa map này, cả hai state bị thay đổi sai.
-41. **Giữ occ đã propagate rồi tiếp tục extend mà không tái tổ chức.** Số đếm trạng thái có thể bị cộng nhiều lần.
-42. **Kết hợp các chuỗi bằng separator rồi quên loại substring băng qua separator.** Báo những chuỗi con không thuộc chuỗi gốc nào.
-43. **Không thử chuỗi rỗng và chuỗi dài1.** Biên n=0,1 có công thức số state riêng.
-44. **Không thử các chuỗi lặp kiểu aaaa và chuỗi có clone kiểu abb/banana.** Nhiều lỗi chỉ lộ ở clone/occ.
-45. **Không kiểm thử với oracle độc lập.** Distinct/formula và LCS dễ sai âm thầm nếu thiếu brute-force test nhỏ.
+1. **Treating each state as a single unique substring.** A state can represent multiple lengths in `len(link)+1..len`.
+2. **Counting distinct substrings as `states − 1`.** The true formula is `sum(len[v]−len[link[v]])`.
+3. **Confusing substring with subsequence.** SAM represents **contiguous** slices.
+4. **Confusing suffix links with character transitions.** Links encode `endpos` suffix hierarchy; transitions read substrings.
+5. **Setting root's link to 0 without a termination check.** Can loop infinitely along suffix links; the code uses −1 for root.
+6. **Forgetting to update `last=cur` when adding a character.** Subsequent prefixes build incorrectly.
+7. **Failing to add transitions at all states p lacking the character along the suffix-link chain.** Misses paths for some new substrings.
+8. **Setting `link[cur]=q` when `len[p]+1<len[q]`.** Fails to split the class with a clone; `len`/`link` break.
+9. **Cloning even when `len[p]+1==len[q]`.** Adds unnecessary states and corrupts the structure.
+10. **Forgetting to copy q's `next` map into `clone`.** Existing substring paths vanish.
+11. **Forgetting to copy old `link[q]` into `clone`.** Breaks the suffix-link tree.
+12. **Forgetting to redirect `link[q]` and `link[cur]` to `clone`.** The two new classes are mislinked.
+13. **Not redirecting transitions on c pointing to q along the suffix-link chain.** Shorter paths still route to the long state q.
+14. **Redirecting every transition on c without checking its target is q.** Corrupts unrelated transitions that must stay intact.
+15. **Setting `occ[clone]=1`.** Overcounts a non-existent prefix.
+16. **Summing `occ` only over non-clone states without propagating through clones.** Misses occurrences of shorter substrings.
+17. **Propagating `occ` in increasing `len` order.** Parent states may not have received counts from descendants yet.
+18. **Using `occ[root]` as the empty-string count `n+1`.** In the code, `occ[root]=n`, not `n+1`.
+19. **Counting substring occurrences as the number of incoming transitions to a state.** Unrelated to `endpos`.
+20. **Ignoring overlapping matches.** `"aa"` in `"aaaa"` occurs 3 times, not 2.
+21. **Using `int` for distinct count when n is large.** Can overflow `2³¹−1`.
+22. **Using `[len(link),len]` as a state's length range.** The correct left endpoint is **`len(link)+1`**.
+23. **Forgetting to exclude root from the distinct sum.** Root represents the empty string and contributes no nonempty substring.
+24. **Running transition-DAG DP in increasing `len` order.** `ways[u]` depends on `ways[v]` of longer states; process in reverse.
+25. **Counting arbitrary paths in the DAG instead of paths from root.** Counts label sequences lacking valid starting context.
+26. **Wrong lexicographic order in `kthDistinct`.** Outgoing labels at each state must be sorted with the right comparator.
+27. **Passing 0-based k into a 1-based `kth` formula.** Off-by-one error.
+28. **Not subtracting one for the substring ending right at the edge character in `kth`.** Skips shorter prefix substrings.
+29. **Setting `matched=len[u]` after every transition in LCS.** A state spans multiple lengths; tracking `matched` separately is essential.
+30. **Following a suffix link in LCS without updating `matched`.** Overstates the matched path length.
+31. **Confusing LCS substring with longest common subsequence.** Subsequences may skip characters.
+32. **Using `occ≥2` alone to conclude two occurrences are non-overlapping.** Check positions if overlaps are forbidden.
+33. **Treating `firstPos` as the earliest occurrence.** It is merely a representative, not necessarily `min(endpos)`.
+34. **Using `String.length()` as the code point count for emoji.** Non-BMP characters use two UTF-16 units.
+35. **Slicing `String` via `substring` with code-point offsets.** Can split a surrogate pair; use `new String(int[],...)`.
+36. **Normalizing the query without normalizing the source.** Unicode matching misses equivalent forms.
+37. **Assuming Unicode code-point order is every language's dictionary order.** Locale collation is a separate criterion.
+38. **Thinking clones raise state count to O(n²).** Standard SAM produces O(n) clones.
+39. **Thinking paths from root are bounded by state count.** The DAG can have Θ(n²) distinct labeled paths with only O(n) nodes.
+40. **Sharing one transition map reference between q and `clone` instead of copying.** Mutating one wrongly alters the other.
+41. **Extending further after `occ` propagation without reorganizing.** State counts get added multiple times.
+42. **Joining strings with a separator and forgetting to filter cross-separator substrings.** Reports substrings belonging to no source string.
+43. **Skipping empty strings and length-1 strings in tests.** `n=0,1` have edge-case state count bounds.
+44. **Skipping repetitive strings like `"aaaa"` and clone-heavy strings like `"abb"`/`"banana"`.** Many bugs surface only in clones/`occ`.
+45. **Skipping independent oracle testing.** Distinct counts, formulas, and LCS can silently fail without small brute-force tests.
 
-## 18. Bài tập tự luyện có đáp án
+## 18. Self-Practice Exercises with Answers
 
-**Bài 1.** SAM được dùng để biểu diễn loại chuỗi con nào?
+**Exercise 1.** What kind of substrings does SAM represent?
 
-**Đáp án:** Các **substring liên tiếp** của một chuỗi nguồn, không phải subsequence rời rạc.
+**Answer:** **Contiguous substrings** of a source string, not non-contiguous subsequences.
 
-**Bài 2.** endpos(x) là gì?
+**Exercise 2.** What is `endpos(x)`?
 
-**Đáp án:** Tập các chỉ số kết thúc (inclusive) của mọi lần xuất hiện substring x trong chuỗi nguồn.
+**Answer:** The set of (inclusive) ending indices of all occurrences of substring x in the source string.
 
-**Bài 3.** Khi nào hai substring nằm trong cùng state SAM?
+**Exercise 3.** When do two substrings belong to the same SAM state?
 
-**Đáp án:** Khi chúng có **cùng tập endpos**; chúng là một lớp tương đương endpos.
+**Answer:** When they share the **same `endpos` set**; they form an `endpos` equivalence class.
 
-**Bài 4.** Trong "ababa", endpos("b") và endpos("ab") là gì?
+**Exercise 4.** In `"ababa"`, what are `endpos("b")` and `endpos("ab")`?
 
-**Đáp án:** Cả hai bằng {1,3}, nên cùng lớp endpos.
+**Answer:** Both equal `{1,3}`, so they belong to the same `endpos` class.
 
-**Bài 5.** Trong "ababa", endpos("ba") và endpos("aba") là gì?
+**Exercise 5.** In `"ababa"`, what are `endpos("ba")` and `endpos("aba")`?
 
-**Đáp án:** Cả hai bằng {2,4}, nên có thể cùng một state.
+**Answer:** Both equal `{2,4}`, so they share one state.
 
-**Bài 6.** Một state v≠root đại diện những độ dài nào?
+**Exercise 6.** What lengths does a state `v≠root` represent?
 
-**Đáp án:** Tất cả độ dài nguyên từ `len(link[v])+1` đến `len[v]`.
+**Answer:** All integer lengths from `len(link[v])+1` to `len[v]`.
 
-**Bài 7.** Vì sao cần clone khi `len[p]+1<len[q]`?
+**Exercise 7.** Why is cloning needed when `len[p]+1<len[q]`?
 
-**Đáp án:** Một lớp endpos đang cần tách thành phần ngắn hơn và dài hơn để giữ bất biến suffix-link/transition sau khi thêm ký tự.
+**Answer:** An `endpos` class must split into shorter and longer halves to preserve suffix-link and transition invariants after appending a character.
 
-**Bài 8.** Clone sao chép trường nào từ q và thay đổi trường nào?
+**Exercise 8.** Which fields does `clone` copy from q and which does it modify?
 
-**Đáp án:** Sao chép transitions, old link và firstPos; đặt `len[clone]=len[p]+1`, `occ[clone]=0`; redirect các transition c trỏ q và sửa link[q],link[cur] sang clone.
+**Answer:** Copies transitions, old `link`, and `firstPos`; sets `len[clone]=len[p]+1`, `occ[clone]=0`; redirects c-transitions pointing to q and sets `link[q]` and `link[cur]` to `clone`.
 
-**Bài 9.** Vì sao occ[clone]=0?
+**Exercise 9.** Why is `occ[clone]=0`?
 
-**Đáp án:** Clone chỉ tách một lớp endpos, không tương ứng một tiền tố mới được thêm; đặt1 sẽ đếm thừa.
+**Answer:** A clone merely splits an `endpos` class and does not represent a newly appended prefix; setting 1 would overcount.
 
-**Bài 10.** Trong chuỗi "abb", có bao nhiêu substring phân biệt?
+**Exercise 10.** In `"abb"`, how many distinct substrings are there?
 
-**Đáp án:** 5: "a","b","ab","bb","abb".
+**Answer:** 5: `"a"`, `"b"`, `"ab"`, `"bb"`, `"abb"`.
 
-**Bài 11.** Với state có len=7 và len(link)=3, đóng góp bao nhiêu substring phân biệt?
+**Exercise 11.** A state has `len=7` and `len(link)=3`. How many distinct substrings does it contribute?
 
-**Đáp án:** `7−3=4`, tương ứng bốn độ dài 4,5,6,7.
+**Answer:** `7−3=4`, corresponding to lengths 4, 5, 6, 7.
 
-**Bài 12.** Công thức đếm tổng substring phân biệt bằng suffix links?
+**Exercise 12.** What is the distinct-substring formula using suffix links?
 
-**Đáp án:** `Σ_{v≠root}(len[v]−len[link[v]])`.
+**Answer:** `Σ_{v≠root}(len[v]−len[link[v]])`.
 
-**Bài 13.** "ababa" có bao nhiêu substring phân biệt?
+**Exercise 13.** How many distinct substrings does `"ababa"` have?
 
-**Đáp án:** 9.
+**Answer:** 9.
 
-**Bài 14.** "banana" có bao nhiêu substring phân biệt?
+**Exercise 14.** How many distinct substrings does `"banana"` have?
 
-**Đáp án:** 15.
+**Answer:** 15.
 
-**Bài 15.** Kiểm tra "aba" có phải substring của "ababa" bằng SAM thế nào?
+**Exercise 15.** How does SAM check whether `"aba"` is a substring of `"ababa"`?
 
-**Đáp án:** Bắt đầu tại root, lần lượt đi transition 'a','b','a'; nếu đủ ba transition tồn tại, trả true.
+**Answer:** Start at root and follow transitions `'a'`, `'b'`, `'a'`; if all three exist, return `true`.
 
-**Bài 16.** Mất bao lâu để kiểm tra một query dài m trên SAM đã xây?
+**Exercise 16.** How long does it take to check a query of length m on a built SAM?
 
-**Đáp án:** O(m) trung bình với Map lookup O(1) trung bình.
+**Answer:** O(m) on average with O(1) average Map lookups.
 
-**Bài 17.** Vì sao phải lan truyền occ theo len giảm dần?
+**Exercise 17.** Why must `occ` propagate in decreasing order of `len`?
 
-**Đáp án:** Suffix link đi tới state có len nhỏ hơn; cần cộng đủ số đếm của state dài vào state ngắn trước khi state ngắn truyền lên tiếp.
+**Answer:** Suffix links lead to states with smaller `len`; longer states must pass all counts to shorter states before those shorter states pass counts further up.
 
-**Bài 18.** Trong "aaaa", "aa" xuất hiện mấy lần?
+**Exercise 18.** In `"aaaa"`, how many times does `"aa"` occur?
 
-**Đáp án:** 3 lần, ở [0,2),[1,3),[2,4), có chồng lấp.
+**Answer:** 3 times, at `[0,2)`, `[1,3)`, `[2,4)`, with overlaps.
 
-**Bài 19.** Trong "ababa", "aba" và "bab" xuất hiện mấy lần?
+**Exercise 19.** In `"ababa"`, how many times do `"aba"` and `"bab"` occur?
 
-**Đáp án:** "aba" xuất hiện2, "bab" xuất hiện1.
+**Answer:** `"aba"` occurs 2 times, `"bab"` occurs 1 time.
 
-**Bài 20.** Bài toán contains("") và occurrences("") trong mã được định nghĩa thế nào?
+**Exercise 20.** How are `contains("")` and `occurrences("")` defined in the code?
 
-**Đáp án:** contains("")=true theo quy ước empty substring; occurrences("") ném lỗi để không nhầm với occ[root].
+**Answer:** `contains("")=true` by empty-substring convention; `occurrences("")` throws an exception to avoid confusion with `occ[root]`.
 
-**Bài 21.** Công thức ways[v] đếm các đường không rỗng?
+**Exercise 21.** What is the `ways[v]` formula counting nonempty paths?
 
-**Đáp án:** `ways[v]=Σ_{v--c→u}(1+ways[u])`; distinct count=ways[root].
+**Answer:** `ways[v]=Σ_{v--c→u}(1+ways[u])`; `distinct count=ways[root]`.
 
-**Bài 22.** Vì sao có thể tính ways theo len giảm dần?
+**Exercise 22.** Why can `ways` be computed in decreasing `len` order?
 
-**Đáp án:** Mọi transition đi tới state có len lớn hơn, nên các giá trị phía sau đã được tính trước.
+**Answer:** Every transition goes to a state with larger `len`, so downstream values are already computed.
 
-**Bài 23.** Trong "ababa", substring phân biệt thứ 5 và thứ 9 theo codepoint lexicographic là gì?
+**Exercise 23.** In `"ababa"`, what are the 5th and 9th distinct substrings in code-point lexicographic order?
 
-**Đáp án:** Thứ5 là "ababa", thứ9 là "baba".
+**Answer:** 5th is `"ababa"`, 9th is `"baba"`.
 
-**Bài 24.** Trong kth, vì sao mỗi nhánh c→u có `1+ways[u]` lựa chọn?
+**Exercise 24.** In `kth`, why does each branch `c→u` have `1+ways[u]` choices?
 
-**Đáp án:** Có một substring dừng ngay sau c, cộng mọi chuỗi nối thêm một đường không rỗng từ u.
+**Answer:** One substring stops right after c, plus every string formed by appending a nonempty path starting at u.
 
-**Bài 25.** Substring xuất hiện lặp lại dài nhất trong "ababa" là gì?
+**Exercise 25.** What is the longest repeated substring in `"ababa"`?
 
-**Đáp án:** "aba" dài3, xuất hiện hai lần (chồng lấp).
+**Answer:** `"aba"` of length 3, occurring twice (overlapping).
 
-**Bài 26.** Substring lặp lại dài nhất của "aaaa" là gì?
+**Exercise 26.** What is the longest repeated substring of `"aaaa"`?
 
-**Đáp án:** "aaa" dài3, xuất hiện hai lần ở start0 và1.
+**Answer:** `"aaa"` of length 3, occurring twice starting at 0 and 1.
 
-**Bài 27.** Chuỗi con chung liên tiếp dài nhất của "banana" và "ananas" là gì?
+**Exercise 27.** What is the longest common contiguous substring of `"banana"` and `"ananas"`?
 
-**Đáp án:** "anana" dài5.
+**Answer:** `"anana"` of length 5.
 
-**Bài 28.** Khi LCS scan B mất transition, phải làm gì?
+**Exercise 28.** When LCS scanning B misses a transition, what must it do?
 
-**Đáp án:** Theo suffix links cho đến khi có transition hoặc về root; mỗi bước fallback đặt matched=len[state mới], rồi thử lại ký tự đang đọc.
+**Answer:** Follow suffix links until a transition exists or root is reached; at each fallback step set `matched=len[new state]`, then retry the current character.
 
-**Bài 29.** Vì sao không luôn đặt matched=len[state] trong LCS?
+**Exercise 29.** Why shouldn't `matched=len[state]` always be set in LCS?
 
-**Đáp án:** Một state có thể chứa nhiều substring khác độ dài; hậu tố thực sự đang khớp với B có thể ngắn hơn len[state].
+**Answer:** A state may hold multiple substrings of different lengths; the actual suffix of B currently matched can be shorter than `len[state]`.
 
-**Bài 30.** Với "a🙂a🙂", có bao nhiêu codepoints, UTF-16 code units và substring phân biệt?
+**Exercise 30.** For `"a🙂a🙂"`, how many code points, UTF-16 code units, and distinct substrings are there?
 
-**Đáp án:** 4 codepoints, 6 UTF-16 code units, 7 substring phân biệt.
+**Answer:** 4 code points, 6 UTF-16 code units, 7 distinct substrings.
 
-**Bài 31.** Số state SAM tối đa của một chuỗi dài n≥2?
+**Exercise 31.** Maximum SAM states for a string of length `n≥2`?
 
-**Đáp án:** Không quá `2n−1`.
+**Answer:** At most `2n−1`.
 
-**Bài 32.** Vì sao SAM có O(n) state mà có thể biểu diễn Θ(n²) substring phân biệt?
+**Exercise 32.** Why can SAM have O(n) states yet represent Θ(n²) distinct substrings?
 
-**Đáp án:** Một state đại diện cho nhiều substring của các độ dài khác nhau, và transition DAG có thể có nhiều đường nhãn khác nhau hội tụ vào một state.
+**Answer:** Each state represents multiple substrings of different lengths, and the transition DAG can have many differently labeled paths converging at the same state.
 
-**Bài 33.** Nếu chỉ cần tìm một mẫu trong một văn bản, SAM có luôn là lựa chọn tốt nhất không?
+**Exercise 33.** If you only need to search one pattern in one text, is SAM always the best choice?
 
-**Đáp án:** Không. KMP hoặc tìm đơn mẫu có thể đơn giản hơn; SAM phù hợp khi một chuỗi nguồn có nhiều truy vấn hoặc cần các thống kê substring toàn cục.
+**Answer:** No. KMP or single-pattern search can be simpler; SAM excels when one source string receives many queries or needs global substring statistics.
 
-**Bài 34.** Khi ghép "ab#cd", substring "b#c" có thuộc một trong hai chuỗi nguồn không?
+**Exercise 34.** When concatenating `"ab#cd"`, does substring `"b#c"` belong to either source string?
 
-**Đáp án:** Không. Nó chỉ tồn tại trong chuỗi ghép; giải nhiều chuỗi phải xử lý ranh giới đúng.
+**Answer:** No. It exists only in the concatenated string; multi-string tasks must handle boundaries properly.
 
-**Bài 35.** Hãy nêu bộ kiểm thử nhỏ để phát hiện lỗi clone/occ.
+**Exercise 35.** Describe a small test suite to catch clone/`occ` bugs.
 
-**Đáp án:** Dùng "abb", "banana", "aaaa", "ababa", chuỗi rỗng và Unicode; liệt kê brute force tất cả substring, so distinct count, frequency của từng nội dung, kth và LCS với chuỗi thứ hai.
+**Answer:** Use `"abb"`, `"banana"`, `"aaaa"`, `"ababa"`, empty string, and Unicode; enumerate all substrings by brute force, comparing distinct counts, per-substring frequencies, `kth`, and LCS against a second string.
 
-## 19. Checklist ghi nhớ
+## 19. Memorization Checklist
 
-- [ ] Xác định rõ bài hỏi substring liên tiếp, không phải subsequence.
-- [ ] Hiểu state là lớp **endpos-equivalence**, không là một substring.
-- [ ] Root len=0, link=−1; last là state của toàn bộ prefix hiện tại.
-- [ ] Khi extend, tạo cur với len=oldLen+1 và occ ban đầu 1.
-- [ ] Đi suffix links để thêm transition thiếu ký tự.
-- [ ] Nếu gặp q có len[p]+1==len[q], nối link[cur]=q.
-- [ ] Nếu len[p]+1<len[q], tạo clone, sao chép next/link/firstPos và occ=0.
-- [ ] Redirect transition c trỏ q đúng chuỗi suffix links, sửa link của q và cur sang clone.
-- [ ] Đếm distinct bằng tổng len[v]−len[link[v]], không bằng số state.
-- [ ] Đếm occurrences sau khi propagate state counts theo len giảm.
-- [ ] Dùng transition từ root để kiểm tra substring và lấy end-state.
-- [ ] Đếm đường đi trên DAG: ways[v]=Σ(1+ways[to]).
-- [ ] Muốn kth, sắp cạnh theo codepoint, bỏ qua cả nhánh bằng ways.
-- [ ] Muốn repeated substring, chọn state có occ≥2 và len lớn nhất.
-- [ ] Muốn LCS, quét chuỗi B và giữ matched riêng, fallback suffix links.
-- [ ] Với Unicode, thống nhất mọi len/firstPos theo codepoint hoặc đơn vị khác đã chọn.
-- [ ] Phân biệt chuỗi rỗng trong membership và occurrence count.
-- [ ] Test chuỗi rỗng, dài1, lặp, có clone, emoji và kiểm thử brute force.
-- [ ] Chỉ công bố kết quả tối ưu hay độ phức tạp tương ứng với API/cài đặt thực sự dùng.
+- [ ] Verify the problem asks for contiguous substrings, not subsequences.
+- [ ] Understand a state is an **endpos-equivalence class**, not one substring.
+- [ ] Root has `len=0, link=−1`; `last` is the state of the full current prefix.
+- [ ] On extend, create `cur` with `len=oldLen+1` and initial `occ=1`.
+- [ ] Walk suffix links to add missing transitions for the character.
+- [ ] If `q` has `len[p]+1==len[q]`, set `link[cur]=q`.
+- [ ] If `len[p]+1<len[q]`, create `clone`, copy `next`/`link`/`firstPos`, and set `occ=0`.
+- [ ] Redirect c-transitions pointing to q along the suffix-link chain, and update `link` of q and `cur` to `clone`.
+- [ ] Count distinct substrings via sum of `len[v]−len[link[v]]`, not state count.
+- [ ] Count occurrences after propagating state counts in decreasing `len` order.
+- [ ] Follow transitions from root to check substring membership and locate the end state.
+- [ ] Count DAG paths via `ways[v]=Σ(1+ways[to])`.
+- [ ] For `kth`, sort edges by code point and skip whole branches via `ways`.
+- [ ] For repeated substring, select the state with `occ≥2` and largest `len`.
+- [ ] For LCS, scan string B while tracking `matched` separately, falling back via suffix links.
+- [ ] For Unicode, unify all `len`/`firstPos` in code points or your chosen unit.
+- [ ] Distinguish the empty string in membership vs. occurrence counts.
+- [ ] Test empty strings, length 1, repetitions, clone cases, emoji, and brute-force cross-checks.
+- [ ] Claim only the optimality or complexity matching the actual API/implementation used.
 
-## Kết luận
+## Conclusion
 
-**Máy tự động hậu tố** biểu diễn toàn bộ substring của một chuỗi cố định bằng số state và transition chỉ **O(n)**. Ý tưởng cốt lõi không phải lưu mỗi substring thành một node, mà **gom các substring có cùng tập vị trí kết thúc (endpos)** thành một state, với dải độ dài `len(link)+1..len`, dùng **suffix link** để nối các lớp và **clone** khi một lớp phải bị tách sau khi thêm ký tự.
+A **Suffix Automaton** represents all substrings of a fixed string using only **O(n)** states and transitions. Its core insight is not storing each substring in a separate node, but **grouping substrings with identical ending-position sets (`endpos`)** into one state spanning lengths `len(link)+1..len`, connecting classes via **suffix links**, and **cloning** whenever an existing class must split upon adding a character.
 
-Từ các bất biến đó phát sinh các công thức và thao tác mạnh:
+From those invariants follow powerful formulas and operations:
 
-- **Số substring phân biệt:** `Σ(len[v]−len[link[v]])`.
-- **Số lần xuất hiện:** propagate occ theo suffix links, rồi tra state kết thúc của query.
-- **Thứ k theo thứ tự từ điển:** DP số đường đi trên transition DAG.
-- **Substring lặp dài nhất:** chọn state có occ≥2 và len lớn nhất.
-- **Longest common substring:** quét chuỗi thứ hai, fallback theo suffix links khi thiếu transition.
+- **Distinct substring count:** `Σ(len[v]−len[link[v]])`.
+- **Occurrence count:** propagate `occ` along suffix links, then look up the query's ending state.
+- **k-th lexicographic substring:** DP path counts on the transition DAG.
+- **Longest repeated substring:** pick a state with `occ≥2` and maximum `len`.
+- **Longest common substring:** scan the second string, falling back via suffix links when a transition is missing.
 
-Khi học và cài đặt SAM, hãy tập trung hiểu **clone** qua ví dụ "abb" và phân biệt **state / lớp endpos / đường đi từ root**. Đây là chìa khóa để không nhầm số trạng thái với số chuỗi con, và để xử lý đúng frequency, lexicographic ranking và LCS trong các bài **Xử lý chuỗi nâng cao**.
+When studying and implementing SAM, focus on mastering **cloning** through the `"abb"` example and distinguishing **state / endpos class / path from root**. That is the key to never confusing state count with substring count, and to handling frequencies, lexicographic ranking, and LCS correctly in **Advanced String Processing**.

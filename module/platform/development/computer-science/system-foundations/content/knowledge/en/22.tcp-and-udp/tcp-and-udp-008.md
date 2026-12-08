@@ -1,132 +1,132 @@
-# RTT, thời gian chờ truyền lại và bộ định thời
+# RTT, Retransmission Timeout, and Timers
 
-Khi gửi dữ liệu qua mạng, bên gửi không thể giả định mọi gói tin sẽ tới nơi ngay lập tức. Gói tin có thể bị trễ do hàng đợi, mất trên đường truyền hoặc bị ACK quay về chậm. TCP cần quyết định khi nào nên gửi lại dữ liệu chưa được xác nhận. Nếu chờ quá lâu, kết nối phục hồi chậm; nếu chờ quá ngắn, TCP có thể truyền lại một segment vốn vẫn đang trên đường tới đích, làm tăng tải mạng.
+When transmitting data over a network, the sender cannot assume every packet will arrive immediately. Packets can be delayed in queues, lost in transit, or have their returning ACKs delayed. TCP must decide when to resend unacknowledged data. If it waits too long, the connection recovers slowly; if it waits too briefly, TCP may retransmit a segment still on its way to the destination, increasing network load.
 
-Ba khái niệm liên quan chặt chẽ là **RTT (Round-Trip Time)**, **RTO (Retransmission Timeout)** và **timer (bộ định thời)**. RTT là thời gian đo được từ lúc gửi một segment tới lúc nhận ACK tương ứng. RTO là khoảng thời gian TCP ước lượng nên chờ trước khi coi segment chưa được xác nhận có khả năng đã mất và truyền lại. Timer là cơ chế theo dõi khoảng chờ đó trong ngăn xếp TCP.
+Three closely related concepts are **RTT (Round-Trip Time)**, **RTO (Retransmission Timeout)**, and **timers**. RTT is the measured duration from sending a segment until receiving its corresponding ACK. RTO is the duration TCP estimates it should wait before treating an unacknowledged segment as likely lost and retransmitting it. A timer is the mechanism tracking that wait period inside the TCP stack.
 
-TCP không đơn giản lấy RTT gần nhất làm RTO. Theo cách ước lượng trong RFC 6298, TCP duy trì RTT trung bình làm mượt (SRTT) và độ biến thiên RTT (RTTVAR), rồi tính RTO từ cả hai. Khi timeout xảy ra, TCP tăng gấp đôi RTO (exponential backoff) để giảm tốc độ retransmission trong điều kiện mạng có thể đang tắc nghẽn.
+TCP does not simply use the most recent RTT as the RTO. Following the estimation method in RFC 6298, TCP maintains a smoothed average RTT (SRTT) and RTT variation (RTTVAR), then calculates RTO from both. When a timeout occurs, TCP doubles RTO (exponential backoff) to reduce retransmission rate under potentially congested network conditions.
 
-Bài này thuộc chương **TCP và UDP** trong lộ trình nền tảng hệ thống máy tính. Người học sẽ đo RTT, tính SRTT/RTTVAR/RTO, theo dõi vòng đời retransmission timer, hiểu Karn's algorithm và exponential backoff, phân biệt RTO với fast retransmit và các timer TCP khác, rồi quan sát trạng thái kết nối bằng công cụ Linux.
+This lesson belongs to the **TCP and UDP** chapter in the computer science system foundations track. Learners will measure RTT, compute SRTT/RTTVAR/RTO, follow the retransmission timer lifecycle, understand Karn's algorithm and exponential backoff, distinguish RTO from fast retransmit and other TCP timers, and observe connection states with Linux tools.
 
-## 1. RTT, RTO và timer khác nhau thế nào?
+## 1. How Do RTT, RTO, and Timers Differ?
 
-| Khái niệm | Ý nghĩa | Trả lời câu hỏi |
+| Concept | Meaning | Question Answered |
 |---|---|---|
-| RTT | Thời gian khứ hồi đo từ sender tới ACK quay lại | Một lần gửi và xác nhận mất bao lâu? |
-| SRTT | Ước lượng RTT trung bình có làm mượt | RTT gần đây thường ở mức nào? |
-| RTTVAR | Ước lượng độ dao động của RTT | RTT thay đổi nhiều hay ít? |
-| RTO | Khoảng chờ trước khi retransmit | Chờ bao lâu mà chưa có ACK thì xử lý như mất gói? |
-| Retransmission timer | Timer theo dõi dữ liệu TCP chưa được ACK | Khi nào timer hết hạn? |
+| RTT | Round-trip time measured from sender until ACK returns | How long did one send and acknowledgment take? |
+| SRTT | Smoothed average RTT estimate | What is the typical recent RTT level? |
+| RTTVAR | Estimated RTT fluctuation | How much does RTT vary? |
+| RTO | Wait interval before retransmitting | How long without an ACK before treating as packet loss? |
+| Retransmission timer | Timer tracking unACKed TCP data | When does the timer expire? |
 
-RTT là số đo; RTO là quyết định timeout dựa trên số đo và độ biến thiên. RTO thường lớn hơn RTT vì phải chừa khoảng an toàn cho dao động và độ trễ bất thường.
+RTT is a measurement; RTO is a timeout decision based on that measurement and its variance. RTO is usually larger than RTT because it must leave a safety margin for jitter and abnormal delays.
 
-Ví dụ, nếu RTT đo được gần 100 ms, RTO không nhất thiết bằng 100 ms. Nếu RTT dao động mạnh hoặc timer có độ phân giải thô, RTO có thể lớn hơn đáng kể. Mục tiêu là cân bằng giữa phục hồi mất gói và tránh retransmit quá sớm.
+For example, if measured RTT is around 100 ms, RTO does not necessarily equal 100 ms. If RTT fluctuates heavily or the timer has coarse granularity, RTO can be considerably larger. The goal is to balance loss recovery speed against avoiding premature retransmissions.
 
-## 2. Một lần đo RTT diễn ra như thế nào?
+## 2. How Does an RTT Measurement Happen?
 
-TCP sender gửi segment chứa dữ liệu mới và ghi nhận thời điểm gửi. Khi nhận ACK xác nhận byte tương ứng, sender có thể tính một RTT sample từ chênh lệch thời gian.
+The TCP sender transmits a segment containing new data and records the send timestamp. Upon receiving the ACK confirming the corresponding bytes, the sender can compute one RTT sample from the time difference.
 
 ~~~mermaid
 sequenceDiagram
     participant A as TCP sender
-    participant N as Mạng
+    participant N as Network
     participant B as TCP receiver
-    A->>N: Segment chứa dữ liệu
-    N->>B: Chuyển segment
-    B->>N: ACK xác nhận byte
-    N->>A: Chuyển ACK
-    Note over A: RTT sample = thời điểm nhận ACK - thời điểm gửi
+    A->>N: Segment containing data
+    N->>B: Deliver segment
+    B->>N: ACK confirming bytes
+    N->>A: Deliver ACK
+    Note over A: RTT sample = ACK receipt time - send time
 ~~~
 
-RTT sample được đo ở sender. Nó bao gồm nhiều thành phần: thời gian truyền trên đường đi, thời gian xếp hàng ở router/switch, thời gian xử lý ở receiver, thời gian ACK quay về và các yếu tố khác. RTT không nhất thiết bằng hai lần one-way delay vì đường đi và tải hai chiều có thể không đối xứng.
+The RTT sample is measured at the sender. It includes multiple components: transmission time on links, queuing time at routers/switches, processing time at the receiver, ACK return time, and other factors. RTT does not necessarily equal twice the one-way delay because paths and loads in the two directions can be asymmetric.
 
-## 3. Điều gì làm RTT thay đổi?
+## 3. What Causes RTT to Change?
 
-RTT không phải hằng số. Các nguyên nhân phổ biến:
+RTT is not a constant. Common causes include:
 
-- Khoảng cách địa lý và số hop trên đường truyền.
-- Tốc độ truyền và kích thước segment.
-- Queueing delay tại router, switch, modem hoặc thiết bị đầu cuối.
-- Mức tải của đường truyền và các luồng cạnh tranh.
-- Scheduling delay trong hệ điều hành và thời gian xử lý ở endpoint.
-- Delayed ACK ở TCP receiver.
-- Wi-Fi retransmission hoặc các tầng liên kết phải truyền lại frame.
-- Route thay đổi hoặc đường đi bất đối xứng.
+- Geographic distance and hop count along the path.
+- Link transmission speed and segment size.
+- Queuing delay at routers, switches, modems, or end hosts.
+- Link utilization and competing traffic flows.
+- Operating system scheduling delay and endpoint processing time.
+- Delayed ACK at the TCP receiver.
+- Wi-Fi retransmissions or link-layer frame retries.
+- Route changes or asymmetric paths.
 
-Một kết nối LAN nhàn rỗi có thể có RTT ổn định thấp. Khi đường truyền bận, queueing delay có thể làm RTT tăng và dao động. TCP phải thích nghi với thay đổi đó thay vì dùng một timeout cố định cho mọi mạng.
+An idle LAN connection may have a low, stable RTT. When the path gets busy, queuing delay can raise and fluctuate RTT. TCP must adapt to those changes instead of applying one fixed timeout for every network.
 
-## 4. Vì sao không dùng RTT sample gần nhất làm RTO?
+## 4. Why Not Use the Latest RTT Sample Directly as RTO?
 
-Giả sử RTT gần đây lần lượt là 40 ms, 45 ms, 42 ms, 180 ms rồi 43 ms. Nếu RTO luôn bằng sample mới nhất, sau sample 180 ms timeout có thể bị đặt quá dài; sau sample 43 ms timeout có thể lại quá ngắn nếu đường truyền vẫn còn biến động.
+Suppose recent RTT samples are 40 ms, 45 ms, 42 ms, 180 ms, and then 43 ms. If RTO always equaled the latest sample, after the 180 ms sample the timeout could be set too long; after the 43 ms sample the timeout could become too short if the path is still fluctuating.
 
-Một RTT sample đơn lẻ cũng có thể bị ảnh hưởng bởi:
+A single RTT sample can also be skewed by:
 
-- Một hàng đợi mạng tạm thời.
-- ACK bị trì hoãn.
-- CPU receiver bị bận.
-- Route vừa thay đổi.
-- Nhiễu đo hoặc độ phân giải timer.
+- A transient network queue.
+- A delayed ACK.
+- Busy receiver CPU.
+- A recent route change.
+- Measurement noise or timer resolution.
 
-TCP dùng bộ lọc làm mượt để phản ánh xu hướng RTT, đồng thời theo dõi độ biến thiên. RTO vì vậy không phản ứng quá mạnh với một sample đơn lẻ nhưng vẫn tăng khi RTT biến động.
+TCP uses a smoothing filter to capture the RTT trend while simultaneously tracking variation. Consequently, RTO does not overreact to a single sample yet still grows when RTT fluctuates.
 
-## 5. SRTT — RTT trung bình có làm mượt
+## 5. SRTT — Smoothed Round-Trip Time
 
-**SRTT (Smoothed Round-Trip Time)** là ước lượng RTT được cập nhật từ các sample mới. Nó dùng trung bình mũ có trọng số (exponential weighted moving average), trong đó sample mới có ảnh hưởng nhưng lịch sử vẫn được giữ lại.
+**SRTT (Smoothed Round-Trip Time)** is an RTT estimate updated from new samples. It uses an exponentially weighted moving average (EWMA), where newer samples have influence while history is retained.
 
-Khi đã có một SRTT trước đó:
+When a prior SRTT already exists:
 
 \[
 SRTT_{\text{new}}=(1-\alpha)\times SRTT_{\text{old}}+\alpha\times R
 \]
 
-Trong đó:
+Where:
 
-- \(R\) là RTT sample mới.
-- \(\alpha\) là hệ số làm mượt; RFC 6298 dùng \(\alpha=1/8\).
-- SRTT cũ có trọng số \(7/8\), sample mới có trọng số \(1/8\).
+- \(R\) is the new RTT sample.
+- \(\alpha\) is the smoothing factor; RFC 6298 uses \(\alpha=1/8\).
+- Old SRTT carries weight \(7/8\), and the new sample carries weight \(1/8\).
 
-Do đó SRTT không nhảy ngay tới sample mới. Nếu RTT tăng đột ngột, SRTT tăng dần; nếu RTT giảm, SRTT cũng giảm dần.
+Thus SRTT does not jump immediately to the new sample. If RTT spikes suddenly, SRTT rises gradually; if RTT drops, SRTT also decreases gradually.
 
-## 6. RTTVAR — độ biến thiên RTT
+## 6. RTTVAR — RTT Variation
 
-**RTTVAR (RTT Variation)** ước lượng mức khác biệt giữa RTT sample mới và SRTT. Giá trị càng lớn thì RTT càng dao động và RTO cần có thêm khoảng dự phòng.
+**RTTVAR (RTT Variation)** estimates the difference between a new RTT sample and SRTT. The larger the value, the more RTT fluctuates and the larger the safety margin RTO needs.
 
-Với sample mới \(R\), công thức cập nhật:
+Given a new sample \(R\), the update formula is:
 
 \[
 RTTVAR_{\text{new}}=(1-\beta)\times RTTVAR_{\text{old}}+
 \beta\times |SRTT_{\text{old}}-R|
 \]
 
-RFC 6298 dùng \(\beta=1/4\). Lưu ý RTTVAR được cập nhật bằng **SRTT cũ**, trước khi cập nhật SRTT với sample mới. Nếu dùng SRTT mới trong trị tuyệt đối, kết quả sẽ khác.
+RFC 6298 uses \(\beta=1/4\). Note that RTTVAR is updated using the **old SRTT**, before updating SRTT with the new sample. Using the new SRTT inside the absolute value produces a different result.
 
-RTTVAR không phải phương sai thống kê theo định nghĩa chia cho số mẫu; đây là bộ ước lượng độ biến thiên dùng trong thuật toán RTO.
+RTTVAR is not statistical variance in the sense of dividing by sample count; it is a variation estimator used inside the RTO algorithm.
 
-## 7. Công thức tính RTO theo RFC 6298
+## 7. RTO Calculation Formula per RFC 6298
 
-Sau khi có SRTT và RTTVAR:
+Once SRTT and RTTVAR are obtained:
 
 \[
 \boxed{RTO=SRTT+\max(G,4\times RTTVAR)}
 \]
 
-Trong đó \(G\) là độ phân giải của clock/timer được dùng để đo và kích hoạt timeout. Thành phần \(4\times RTTVAR\) tạo khoảng dự phòng theo độ dao động; \(\max(G,\ldots)\) bảo đảm phần dự phòng không nhỏ hơn độ phân giải timer.
+Where \(G\) is the granularity of the clock/timer used to measure and trigger timeouts. The \(4\times RTTVAR\) term adds a margin proportional to fluctuation; \(\max(G,\ldots)\) ensures the margin is not smaller than timer granularity.
 
-Nếu RTT rất ổn định, RTTVAR nhỏ và phần dự phòng có thể do G chi phối. Nếu RTT dao động mạnh, RTTVAR lớn làm RTO tăng.
+If RTT is very stable, RTTVAR is small and the margin may be dominated by G. If RTT fluctuates widely, a large RTTVAR increases RTO.
 
 ~~~mermaid
 flowchart TD
-    SAMPLE["RTT sample mới"] --> SR["Cập nhật SRTT"]
-    SAMPLE --> VAR["Cập nhật RTTVAR bằng SRTT cũ"]
+    SAMPLE["New RTT sample"] --> SR["Update SRTT"]
+    SAMPLE --> VAR["Update RTTVAR using old SRTT"]
     SR --> RTO["RTO = SRTT + max(G, 4 × RTTVAR)"]
     VAR --> RTO
-    RTO --> FLOOR["Áp dụng giới hạn tối thiểu theo RFC"]
-    FLOOR --> TIMER["Khởi động / đặt lại retransmission timer"]
+    RTO --> FLOOR["Apply minimum bound per RFC"]
+    FLOOR --> TIMER["Start / reset retransmission timer"]
 ~~~
 
-## 8. Khởi tạo bộ ước lượng với RTT sample đầu tiên
+## 8. Initializing Estimators with the First RTT Sample
 
-Khi chưa có RTT sample trước đó, TCP khởi tạo:
+When no previous RTT sample exists, TCP initializes:
 
 \[
 SRTT=R
@@ -136,31 +136,31 @@ SRTT=R
 RTTVAR=R/2
 \]
 
-Sau đó:
+Then:
 
 \[
 RTO=SRTT+\max(G,4\times RTTVAR)
 \]
 
-Ví dụ sample đầu tiên là 600 ms:
+For example, if the first sample is 600 ms:
 
 \[
 SRTT=600\text{ ms},\quad RTTVAR=300\text{ ms}
 \]
 
-Nếu \(G=1\) ms:
+If \(G=1\) ms:
 
 \[
 RTO=600+\max(1,1200)=1800\text{ ms}
 \]
 
-RTO ban đầu của một kết nối trước khi có RTT sample được RFC 6298 khuyến nghị đặt là 1 giây. Sau khi có sample, RTO được tính từ bộ ước lượng và các giới hạn áp dụng.
+A connection's initial RTO before any RTT sample is recommended by RFC 6298 to be set to 1 second. Once a sample is available, RTO is computed from the estimators and applicable bounds.
 
-## 9. Ví dụ cập nhật SRTT, RTTVAR và RTO
+## 9. Example Updating SRTT, RTTVAR, and RTO
 
-Giả sử RTT sample đầu tiên là 600 ms, sample thứ hai là 700 ms. Dùng \(\alpha=1/8\), \(\beta=1/4\), \(G=1\) ms.
+Suppose the first RTT sample is 600 ms and the second sample is 700 ms. Use \(\alpha=1/8\), \(\beta=1/4\), \(G=1\) ms.
 
-**Sau sample thứ nhất:**
+**After the first sample:**
 
 \[
 SRTT_1=600\text{ ms}
@@ -174,101 +174,101 @@ RTTVAR_1=600/2=300\text{ ms}
 RTO_1=600+\max(1,4\times300)=1800\text{ ms}
 \]
 
-**Sau sample thứ hai \(R=700\) ms:**
+**After the second sample \(R=700\) ms:**
 
-Trước tiên cập nhật RTTVAR bằng SRTT cũ:
+First update RTTVAR using the old SRTT:
 
 \[
 RTTVAR_2=0.75\times300+0.25\times|600-700|
 =250\text{ ms}
 \]
 
-Sau đó cập nhật SRTT:
+Then update SRTT:
 
 \[
 SRTT_2=0.875\times600+0.125\times700
 =612.5\text{ ms}
 \]
 
-RTO mới:
+New RTO:
 
 \[
 RTO_2=612.5+\max(1,4\times250)
 =1612.5\text{ ms}
 \]
 
-RTT sample tăng từ 600 lên 700 ms, nhưng SRTT chỉ tăng lên 612.5 ms. RTTVAR giảm từ 300 xuống 250 ms vì sample mới không cách SRTT cũ quá xa. RTO phản ánh cả mức RTT lẫn độ biến thiên.
+The RTT sample rose from 600 to 700 ms, yet SRTT increased only to 612.5 ms. RTTVAR fell from 300 to 250 ms because the new sample was not excessively far from the old SRTT. RTO reflects both the RTT level and its variability.
 
-## 10. Giới hạn tối thiểu và tối đa của RTO
+## 10. Minimum and Maximum Bounds for RTO
 
-RFC 6298 đưa ra các khuyến nghị để tránh RTO quá nhỏ hoặc quá lớn:
+RFC 6298 provides recommendations to prevent RTO from being too small or too large:
 
-- Trước khi có RTT sample, initial RTO được khuyến nghị đặt ở 1 giây.
-- Khi tính RTO, nếu kết quả nhỏ hơn 1 giây thì SHOULD làm tròn lên 1 giây.
-- TCP có thể áp dụng giới hạn trên; RFC khuyến nghị giá trị tối đa không nên lớn hơn 60 giây.
+- Before obtaining an RTT sample, the initial RTO is recommended to be 1 second.
+- When calculating RTO, if the result is less than 1 second, it SHOULD be rounded up to 1 second.
+- TCP may apply an upper bound; the RFC recommends the maximum value should not exceed 60 seconds.
 
-Các giới hạn này là hướng dẫn cho TCP RTO theo RFC 6298; hệ điều hành và phiên bản TCP có thể có chi tiết triển khai hoặc cơ chế bổ sung. Không nên suy ra RTO của mọi socket luôn chính xác bằng 1 giây: RTO có thể lớn hơn 1 giây khi RTT và RTTVAR đủ lớn, hoặc đã được backoff sau timeout.
+These bounds are guidelines for TCP RTO per RFC 6298; operating systems and TCP versions may have specific implementation details or additional mechanisms. Do not assume every socket's RTO is always exactly 1 second: RTO can exceed 1 second when RTT and RTTVAR are large enough, or after backoff following timeouts.
 
-## 11. Retransmission timer theo dõi dữ liệu nào?
+## 11. Which Data Does the Retransmission Timer Track?
 
-TCP cung cấp luồng byte tin cậy. Sender lưu dữ liệu đã gửi nhưng chưa được ACK trong vùng lưu trữ retransmission. Timer TCP thường theo dõi phần dữ liệu cũ nhất còn outstanding, tức byte/segment đầu tiên chưa được xác nhận.
+TCP provides a reliable byte stream. The sender keeps data sent but not yet ACKed in a retransmission buffer. TCP's timer normally tracks the oldest outstanding data, i.e., the first unacknowledged byte/segment.
 
 ~~~mermaid
 flowchart LR
-    APP["Ứng dụng gửi byte"] --> SEND["TCP gửi segment"]
-    SEND --> FLIGHT["Dữ liệu đang outstanding"]
-    FLIGHT --> ACK{"ACK mới xác nhận dữ liệu?"}
-    ACK -->|"Có, còn dữ liệu chưa ACK"| RESTART["Đặt lại timer cho dữ liệu cũ nhất còn lại"]
-    ACK -->|"Đã ACK hết"| STOP["Dừng retransmission timer"]
-    ACK -->|"Không có ACK trước hạn"| EXPIRE["RTO hết hạn"]
-    EXPIRE --> RETX["Truyền lại segment cũ nhất chưa ACK"]
+    APP["App writes bytes"] --> SEND["TCP sends segments"]
+    SEND --> FLIGHT["Outstanding data"]
+    FLIGHT --> ACK{"New ACK confirms data?"}
+    ACK -->|"Yes, unACKed data remains"| RESTART["Reset timer for oldest remaining unACKed data"]
+    ACK -->|"All data ACKed"| STOP["Stop retransmission timer"]
+    ACK -->|"No ACK before deadline"| EXPIRE["RTO expires"]
+    EXPIRE --> RETX["Retransmit oldest unACKed segment"]
 ~~~
 
-TCP dùng ACK tích lũy (cumulative ACK): ACK number thường chỉ byte kế tiếp mà receiver mong đợi. Khi ACK tiến lên, một dải byte đã được xác nhận và không cần retransmit nữa. Nếu vẫn còn dữ liệu outstanding, timer tiếp tục theo dõi phần chưa được ACK.
+TCP uses cumulative ACKs: the ACK number typically indicates the next byte the receiver expects. As the ACK advances, a range of bytes is confirmed and no longer needs retransmission. If outstanding data remains, the timer continues tracking the unacknowledged portion.
 
-## 12. Vòng đời retransmission timer
+## 12. Retransmission Timer Lifecycle
 
-Theo mô hình timer trong RFC 6298, có thể tóm tắt:
+According to the timer model in RFC 6298, this can be summarized as:
 
-1. Khi sender gửi dữ liệu mới và retransmission timer chưa chạy, khởi động timer cho dữ liệu outstanding.
-2. Khi nhận ACK xác nhận dữ liệu mới, nếu không còn dữ liệu outstanding thì dừng timer.
-3. Nếu vẫn còn dữ liệu outstanding, đặt lại timer để theo dõi phần dữ liệu cũ nhất chưa được xác nhận.
-4. Nếu timer hết hạn, truyền lại segment cũ nhất chưa được ACK.
-5. Sau timeout, tăng RTO theo exponential backoff và khởi động lại timer.
+1. When the sender transmits new data and the retransmission timer is not running, start the timer for the outstanding data.
+2. When an ACK confirms new data and no outstanding data remains, stop the timer.
+3. If outstanding data remains, restart the timer to track the oldest unacknowledged data.
+4. If the timer expires, retransmit the oldest unACKed segment.
+5. After timeout, double RTO via exponential backoff and restart the timer.
 
-ACK trùng lặp không xác nhận byte mới nên không được xem giống ACK tiến lên. Các cơ chế fast retransmit có thể xử lý mất gói trước khi RTO hết hạn.
+Duplicate ACKs do not confirm new bytes and are not treated like advancing ACKs. Mechanisms such as fast retransmit can handle packet loss before RTO expires.
 
-## 13. Khi RTO hết hạn, TCP làm gì?
+## 13. What Does TCP Do When RTO Expires?
 
-Khi retransmission timer hết hạn:
+When the retransmission timer expires:
 
-- Sender coi segment cũ nhất chưa được xác nhận có khả năng đã mất.
-- Sender truyền lại dữ liệu tương ứng.
-- RTO được nhân đôi để lần chờ tiếp theo dài hơn.
-- Timer được khởi động lại cho dữ liệu outstanding.
-- TCP áp dụng phản ứng congestion control phù hợp với timeout.
+- The sender assumes the oldest unacknowledged segment may have been lost.
+- The sender retransmits the corresponding data.
+- RTO is doubled so the next wait interval is longer.
+- The timer is restarted for the outstanding data.
+- TCP applies a congestion control response appropriate for a timeout.
 
-Timeout không chứng minh chắc chắn segment đã mất. ACK có thể chỉ bị trễ hoặc bị mất trên đường về. TCP chọn retransmit vì đã chờ lâu hơn mức dự kiến có thể chấp nhận.
+A timeout does not prove with certainty that the segment was lost. The ACK may merely be delayed or lost on the return path. TCP chooses to retransmit because it has waited longer than an acceptable expected bound.
 
-## 14. Exponential backoff
+## 14. Exponential Backoff
 
-Nếu retransmit mà vẫn không nhận ACK, việc retransmit liên tục với cùng một khoảng chờ có thể làm mạng đang tắc nghẽn nặng hơn. TCP vì vậy tăng gấp đôi RTO sau mỗi lần timeout:
+If retransmitting still yields no ACK, repeatedly retransmitting at the same short interval can worsen a congested network. TCP therefore doubles RTO after each consecutive timeout:
 
 \[
 RTO_{\text{next}}=\min(2\times RTO_{\text{current}},RTO_{\max})
 \]
 
-Ví dụ với RTO ban đầu 1 giây và giả sử giới hạn trên 60 giây:
+Example with an initial RTO of 1 second and assuming a 60-second ceiling:
 
-| Lần chờ | RTO |
+| Wait Attempt | RTO |
 |---|---:|
-| Lần đầu | 1 giây |
-| Timeout thứ nhất | 2 giây |
-| Timeout thứ hai | 4 giây |
-| Timeout thứ ba | 8 giây |
-| Timeout thứ tư | 16 giây |
-| Timeout thứ năm | 32 giây |
-| Lần tiếp theo | 60 giây nếu áp dụng trần 60 giây |
+| Initial | 1 second |
+| First timeout | 2 seconds |
+| Second timeout | 4 seconds |
+| Third timeout | 8 seconds |
+| Fourth timeout | 16 seconds |
+| Fifth timeout | 32 seconds |
+| Subsequent | 60 seconds if 60s ceiling applies |
 
 ~~~mermaid
 flowchart TD
@@ -276,186 +276,186 @@ flowchart TD
     T2 -->|"Timeout"| T3["RTO = 4 s"]
     T3 -->|"Timeout"| T4["RTO = 8 s"]
     T4 -->|"Timeout"| T5["RTO = 16 s"]
-    T5 -->|"Timeout"| T6["RTO tiếp tục tăng tới giới hạn"]
+    T5 -->|"Timeout"| T6["RTO keeps growing up to limit"]
 ~~~
 
-Exponential backoff làm giảm tần suất gửi lại khi đường truyền không phản hồi. Khi có RTT sample mới hợp lệ, TCP có thể tính lại RTO từ SRTT và RTTVAR; không nên lập tức xóa tác động backoff chỉ vì nhận một ACK không thể dùng làm RTT sample.
+Exponential backoff reduces retransmission frequency when the path is unresponsive. When a valid new RTT sample becomes available, TCP can recompute RTO from SRTT and RTTVAR; it should not immediately clear backoff effects upon receiving an ACK that cannot serve as a valid RTT sample.
 
-## 15. Karn's algorithm và RTT sample mơ hồ
+## 15. Karn's Algorithm and Ambiguous RTT Samples
 
-Giả sử sender gửi segment X, không nhận ACK trước RTO và truyền lại X. Sau đó ACK cho X tới. ACK này có thể là phản hồi của:
+Suppose the sender transmits segment X, receives no ACK before RTO, and retransmits X. Then an ACK for X arrives. This ACK could be a response to:
 
-- Bản gửi đầu tiên bị trễ.
-- Bản retransmission vừa tới nơi.
+- The delayed first transmission.
+- The newly arrived retransmission.
 
-Sender không biết ACK thuộc lần gửi nào. Nếu lấy thời gian từ lần gửi đầu hoặc lần gửi lại làm RTT sample, phép đo có thể sai.
+The sender does not know which transmission the ACK corresponds to. Taking the elapsed time from either the first send or the retransmission as an RTT sample can distort the measurement.
 
-**Karn's algorithm** quy định không lấy RTT sample từ segment đã retransmit khi không thể xác định ACK thuộc bản gửi nào. Điều này tránh làm sai SRTT và RTO.
+**Karn's algorithm** specifies not taking RTT samples from retransmitted segments when it is ambiguous which transmission the ACK acknowledges. This prevents corrupting SRTT and RTO.
 
 ~~~mermaid
 sequenceDiagram
     participant S as Sender
     participant R as Receiver
-    S->>R: Segment X lần 1
-    Note over S: Không nhận ACK trước RTO
-    S->>R: Retransmit X lần 2
-    R-->>S: ACK cho X
-    Note over S: Không biết ACK xác nhận lần 1 hay lần 2
-    Note over S: Bỏ qua RTT sample mơ hồ theo Karn
+    S->>R: Segment X (attempt 1)
+    Note over S: No ACK before RTO
+    S->>R: Retransmit X (attempt 2)
+    R-->>S: ACK for X
+    Note over S: Unclear if ACK confirms attempt 1 or attempt 2
+    Note over S: Discard ambiguous RTT sample per Karn
 ~~~
 
-Karn's algorithm đặc biệt quan trọng sau retransmission timeout. Nếu sample mơ hồ được đưa vào bộ ước lượng, RTO có thể bị tính sai và tạo thêm retransmission không cần thiết.
+Karn's algorithm is especially critical after a retransmission timeout. If ambiguous samples enter the estimator, RTO can be miscalculated and trigger unnecessary retransmissions.
 
-## 16. TCP timestamps và đo RTT sau retransmission
+## 16. TCP Timestamps and Measuring RTT After Retransmission
 
-TCP Timestamp option (được mô tả trong RFC 7323) có thể giúp xác định ACK tương ứng với lần truyền nào thông qua timestamp được echo lại. Khi thông tin timestamp đủ để loại bỏ sự mơ hồ, sender có thể lấy RTT sample ngay cả khi segment đã được retransmit.
+The TCP Timestamp option (described in RFC 7323) can help identify which transmission an ACK corresponds to via the echoed timestamp. When timestamp information eliminates the ambiguity, the sender can take RTT samples even for retransmitted segments.
 
-Không phải mọi kết nối TCP đều bật timestamps. Nếu không có thông tin phân biệt lần truyền, vẫn phải tuân theo nguyên tắc Karn và bỏ sample mơ hồ.
+Not all TCP connections enable timestamps. Without information distinguishing transmissions, Karn's rule must still be followed and ambiguous samples discarded.
 
-Timestamp TCP còn có mục đích hỗ trợ PAWS (Protection Against Wrapped Sequence numbers); việc đo RTT là một ứng dụng khác của timestamp option.
+TCP timestamps also serve to support PAWS (Protection Against Wrapped Sequence numbers); measuring RTT is another use of the timestamp option.
 
-## 17. RTO và fast retransmit khác nhau
+## 17. RTO and Fast Retransmit Differ
 
-TCP có thể phát hiện mất segment trước khi retransmission timer hết hạn:
+TCP can detect a lost segment before the retransmission timer expires:
 
-- **Fast retransmit:** sender nhận đủ duplicate ACK cho thấy receiver đang thiếu một đoạn byte nhưng vẫn nhận được dữ liệu phía sau. Cách triển khai truyền thống thường dùng ngưỡng ba duplicate ACK.
-- **RTO retransmission:** timer hết hạn vì không nhận được ACK tiến lên trong khoảng chờ.
+- **Fast retransmit:** the sender receives enough duplicate ACKs indicating the receiver is missing a byte range while still receiving subsequent data. Traditional implementations typically use a three-duplicate-ACK threshold.
+- **RTO retransmission:** the timer expires because no advancing ACK arrived within the wait interval.
 
-| Tiêu chí | Fast retransmit | RTO |
+| Criterion | Fast Retransmit | RTO |
 |---|---|---|
-| Tín hiệu | Duplicate ACK hoặc thông tin SACK/loss detection | Timer hết hạn |
-| Thời điểm | Có thể sớm hơn RTO | Sau khi hết khoảng chờ |
-| Phản ứng | Retransmit segment bị nghi mất và xử lý congestion recovery | Retransmit dữ liệu cũ nhất chưa ACK và backoff RTO |
-| Điểm yếu | Có thể bị ảnh hưởng bởi packet reordering | Phục hồi chậm nếu RTO dài |
+| Signal | Duplicate ACKs or SACK/loss detection info | Timer expiration |
+| Timing | Can be earlier than RTO | After wait interval expires |
+| Reaction | Retransmits suspected lost segment and enters congestion recovery | Retransmits oldest unACKed data and backs off RTO |
+| Weakness | Can be affected by packet reordering | Slow recovery if RTO is long |
 
 ~~~mermaid
 flowchart TD
-    LOSS["Có segment bị mất"] --> DUP["Các segment sau tới receiver"]
-    DUP --> ACKS["Receiver gửi duplicate ACK / SACK"]
-    ACKS --> FAST{"Đủ tín hiệu phát hiện sớm?"}
-    FAST -->|"Có"| FR["Fast retransmit"]
-    FAST -->|"Không"| TIMER["Chờ retransmission timer"]
-    TIMER --> RTO["RTO hết hạn và retransmit"]
+    LOSS["Segment lost"] --> DUP["Later segments reach receiver"]
+    DUP --> ACKS["Receiver sends duplicate ACK / SACK"]
+    ACKS --> FAST{"Sufficient early detection signal?"}
+    FAST -->|"Yes"| FR["Fast retransmit"]
+    FAST -->|"No"| TIMER["Wait on retransmission timer"]
+    TIMER --> RTO["RTO expires and retransmits"]
 ~~~
 
-Fast retransmit và RTO bổ sung cho nhau. Nếu mất nhiều segment hoặc không có đủ dữ liệu phía sau để tạo duplicate ACK, RTO vẫn là cơ chế phục hồi dự phòng.
+Fast retransmit and RTO complement each other. If multiple segments are lost or insufficient subsequent data exists to trigger duplicate ACKs, RTO remains the fallback recovery mechanism.
 
-## 18. Packet reordering có thể gây retransmission giả
+## 18. Packet Reordering Can Cause Spurious Retransmissions
 
-Mạng có thể làm các segment tới receiver không đúng thứ tự gửi. Receiver nhận segment phía sau nhưng vẫn chờ byte bị thiếu nên gửi duplicate ACK. Sender có thể nhầm reordering với loss và retransmit sớm.
+The network may deliver segments to the receiver out of send order. The receiver gets later segments while still waiting for missing bytes, so it sends duplicate ACKs. The sender may mistake reordering for loss and retransmit prematurely.
 
-Các cơ chế như SACK (Selective Acknowledgment) giúp receiver báo rõ các block dữ liệu đã nhận ngoài thứ tự. TCP loss recovery có thể dùng SACK để quyết định segment nào cần retransmit. Tuy vậy, reordering vẫn là thách thức cho việc phát hiện loss.
+Mechanisms such as SACK (Selective Acknowledgment) let the receiver clearly report blocks of data received out of order. TCP loss recovery can use SACK to decide which segments need retransmission. Even so, reordering remains a challenge for loss detection.
 
-RTO được tính đủ thận trọng để tránh quá nhạy với một khoảng trễ ngắn, nhưng RTO quá dài sẽ làm phục hồi chậm khi thực sự mất gói.
+RTO is computed conservatively enough to avoid overreacting to brief delays, yet an overly long RTO slows recovery when packets are genuinely lost.
 
-## 19. Delayed ACK ảnh hưởng RTT như thế nào?
+## 19. How Do Delayed ACKs Affect RTT?
 
-TCP receiver có thể trì hoãn ACK trong một khoảng ngắn để giảm số lượng ACK hoặc kết hợp ACK với dữ liệu gửi ngược chiều. Delayed ACK làm RTT sample ở sender bao gồm cả thời gian receiver chờ trước khi gửi ACK.
+A TCP receiver may delay an ACK briefly to reduce ACK count or piggyback ACKs onto reverse-direction data. Delayed ACKs cause the sender's RTT sample to include the time the receiver waited before sending the ACK.
 
-Delayed ACK không đồng nghĩa ACK bị mất. Sender phải tính đến hành vi này trong bộ ước lượng RTT. Một số tương tác giữa delayed ACK và thuật toán gửi dữ liệu có thể làm tăng latency, đặc biệt với workload gửi ít dữ liệu hoặc request/response nhỏ.
+A delayed ACK does not mean the ACK was lost. The sender must account for this behavior in its RTT estimator. Certain interactions between delayed ACKs and sending algorithms can increase latency, especially with low-volume or small request/response workloads.
 
-## 20. RTO và congestion control
+## 20. RTO and Congestion Control
 
-Timeout là tín hiệu mạnh cho thấy mạng có thể đang tắc nghẽn hoặc mất kết nối. Nếu sender cứ retransmit với tốc độ cũ, nó có thể làm queue và loss tăng thêm.
+A timeout is a strong signal that the network may be congested or disconnected. If the sender kept retransmitting at its previous rate, queues and losses could escalate.
 
-Vì vậy TCP kết hợp RTO với congestion control:
+TCP therefore pairs RTO with congestion control:
 
-- Giảm tốc độ gửi hoặc cửa sổ tắc nghẽn theo thuật toán đang dùng.
-- Retransmit dữ liệu chưa được xác nhận.
-- Dùng exponential backoff cho timer.
-- Tăng tốc trở lại thận trọng khi ACK mới cho thấy dữ liệu đã đi qua mạng.
+- Reduces sending rate or congestion window per the active algorithm.
+- Retransmits unacknowledged data.
+- Applies exponential backoff to the timer.
+- Ramps rate back up cautiously when new ACKs indicate data is getting through.
 
-RTO không chỉ là “đồng hồ để thử lại”. Nó là một phần của cơ chế tin cậy và kiểm soát tải mạng. Cách cập nhật congestion window cụ thể phụ thuộc thuật toán TCP và phiên bản hệ điều hành; không nên áp dụng một con số cố định cho mọi triển khai hiện đại.
+RTO is not just a "retry clock." It is part of reliability and network load control. The exact congestion window update depends on the TCP algorithm and OS version; do not apply one fixed number to all modern implementations.
 
-## 21. Phân biệt retransmission timer với các TCP timer khác
+## 21. Distinguishing the Retransmission Timer from Other TCP Timers
 
-TCP có nhiều timer phục vụ mục đích khác nhau:
+TCP has multiple timers serving different purposes:
 
-| Timer | Mục đích |
+| Timer | Purpose |
 |---|---|
-| Retransmission timer (RTO) | Phát hiện dữ liệu đã gửi nhưng chưa được ACK |
-| Persist timer / zero-window probing | Thăm dò khi receiver quảng bá receive window bằng 0 |
-| Keepalive timer | Kiểm tra peer trên kết nối idle nếu ứng dụng bật keepalive |
-| TIME-WAIT timer | Giữ trạng thái TIME-WAIT để xử lý segment cũ và đóng kết nối an toàn |
-| Delayed ACK timer | Giới hạn thời gian receiver trì hoãn ACK |
+| Retransmission timer (RTO) | Detects sent data that has not yet been ACKed |
+| Persist timer / zero-window probing | Probes when the receiver advertises a receive window of 0 |
+| Keepalive timer | Checks peer on an idle connection if application enables keepalive |
+| TIME-WAIT timer | Holds TIME-WAIT state to handle old segments and close cleanly |
+| Delayed ACK timer | Caps how long the receiver delays an ACK |
 
-Không dùng RTO để giải thích mọi lần socket chờ. Ví dụ receiver quảng bá cửa sổ bằng 0 thì sender không thể gửi thêm dữ liệu mới dù mạng vẫn hoạt động; persist mechanism thăm dò việc cửa sổ mở lại. Đây không phải mất ACK của segment đang outstanding.
+Do not use RTO to explain every socket wait. For instance, if the receiver advertises window 0, the sender cannot send new data even though the network is working; the persist mechanism probes for the window reopening. This is not a lost ACK for outstanding segments.
 
-## 22. Socket timeout và application deadline không phải TCP RTO
+## 22. Socket Timeouts and Application Deadlines Are Not TCP RTO
 
-Ứng dụng có thể đặt timeout cho thao tác đọc/ghi socket hoặc đặt deadline cho toàn bộ request. Những giá trị này có mục đích khác RTO:
+Applications can set timeouts on socket read/write operations or set deadlines for an entire request. These serve different purposes from RTO:
 
-- TCP RTO điều khiển thời điểm retransmit dữ liệu ở tầng TCP.
-- SO_RCVTIMEO/SO_SNDTIMEO có thể giới hạn thời gian một số lời gọi socket blocking chờ I/O.
-- poll/select/epoll timeout giới hạn thời gian chờ sự kiện.
-- Application deadline giới hạn tổng thời gian ứng dụng cho phép một request hoàn tất.
+- TCP RTO controls when data is retransmitted at the TCP layer.
+- SO_RCVTIMEO/SO_SNDTIMEO can limit how long certain blocking socket calls wait for I/O.
+- poll/select/epoll timeouts limit how long to wait for readiness events.
+- Application deadlines limit total time the application allows for a request to complete.
 
-Một request có thể hết deadline ứng dụng dù TCP chưa retransmit lần nào. Ngược lại, TCP có thể retransmit vài lần trong khi ứng dụng vẫn đang chờ. Ứng dụng nên truyền deadline xuyên suốt các tầng và tránh để mỗi lần retry tự đặt lại timeout toàn phần.
+A request can hit an application deadline even if TCP has not retransmitted once. Conversely, TCP can retransmit several times while the application is still waiting. Applications should propagate deadlines across layers and avoid letting each retry reset a full timeout from scratch.
 
-## 23. Bộ định thời trong hệ điều hành
+## 23. Timers in the Operating System
 
-Timer là cơ chế yêu cầu kernel đánh thức hoặc chạy một hành động khi một khoảng thời gian hoặc deadline tới hạn. Trong thực tế, timer thường không bảo đảm callback chạy đúng tuyệt đối tại thời điểm đặt:
+A timer is a mechanism asking the kernel to wake up or run an action when an interval or deadline arrives. In practice, timers usually do not guarantee a callback runs at the exact requested instant:
 
-- Clock có độ phân giải hữu hạn.
-- Kernel có thể gom timer để tiết kiệm năng lượng.
-- CPU có thể đang bận hoặc hệ thống chịu tải cao.
-- Scheduler có thể chỉ chạy thread sau thời điểm timer hết hạn.
-- Timer interrupt và xử lý softirq có thể bị trễ.
+- Clocks have finite resolution.
+- The kernel may coalesce timers to save power.
+- The CPU may be busy or under heavy load.
+- The scheduler may run the thread only after the timer expires.
+- Timer interrupts and softirq processing may be delayed.
 
-Do đó, timeout là ngưỡng thời gian để xử lý, không phải cam kết thời gian thực cứng. Một timer đặt 100 ms có thể được xử lý muộn hơn 100 ms nếu hệ thống bận.
+Thus, a timeout is a threshold for action, not a hard real-time guarantee. A timer set for 100 ms may be processed later than 100 ms under system load.
 
-## 24. Monotonic clock và wall clock
+## 24. Monotonic Clock vs. Wall Clock
 
-Khi đo thời gian trôi qua hoặc tính deadline, nên dùng clock monotonic. Wall clock có thể thay đổi do đồng bộ NTP, người dùng chỉnh giờ hoặc điều chỉnh timezone.
+When measuring elapsed time or computing deadlines, use a monotonic clock. The wall clock can jump due to NTP synchronization, manual time changes, or timezone adjustments.
 
-| Loại clock | Đặc điểm | Dùng khi |
+| Clock Type | Characteristics | When to Use |
 |---|---|---|
-| Wall clock / realtime | Biểu diễn ngày giờ lịch; có thể nhảy | Ghi timestamp sự kiện |
-| Monotonic clock | Tăng đơn điệu, không lùi do chỉnh giờ lịch | Đo duration, timeout và deadline |
-| CPU time clock | Đo thời gian CPU của process/thread | Phân tích thời gian CPU tiêu thụ |
+| Wall clock / realtime | Represents calendar date and time; can jump | Logging event timestamps |
+| Monotonic clock | Increases monotonically, unaffected by calendar adjustments | Measuring durations, timeouts, and deadlines |
+| CPU time clock | Measures CPU time consumed by process/thread | Analyzing CPU time usage |
 
-Với timeout 5 giây, hãy tính deadline tuyệt đối bằng monotonic clock rồi mỗi lần thức dậy tính thời gian còn lại. Cách này tránh việc mỗi lần EINTR hoặc event loop wakeup lại bắt đầu một timeout 5 giây mới, khiến tổng thời gian chờ vượt dự kiến.
+For a 5-second timeout, compute an absolute deadline using the monotonic clock and on each wakeup compute remaining time. This avoids restarting a fresh 5-second timeout on every EINTR or event loop wakeup, which would cause total wait time to exceed expectations.
 
-## 25. Timer granularity và scheduling jitter
+## 25. Timer Granularity and Scheduling Jitter
 
-Timer granularity là độ phân giải thời gian mà hệ thống dùng để quản lý timeout. Một hệ thống có high-resolution timer có thể quản lý deadline nhỏ hơn một tick truyền thống, nhưng thời điểm thực thi vẫn chịu scheduling jitter.
+Timer granularity is the time resolution the system uses to manage timeouts. A system with high-resolution timers can manage deadlines finer than a traditional tick, yet actual execution time still experiences scheduling jitter.
 
-Các yếu tố:
+Factors include:
 
-- Kernel configuration và timer implementation.
-- Tần suất timer interrupt hoặc cách dùng high-resolution timer.
-- CPU idle state và thời gian đánh thức CPU.
-- Tải hệ thống, interrupt và softirq.
-- Cách runtime hoặc event loop gom nhiều timer.
+- Kernel configuration and timer implementation.
+- Timer interrupt frequency or high-resolution timer usage.
+- CPU idle states and wakeup latency.
+- System load, interrupts, and softirqs.
+- How runtimes or event loops coalesce multiple timers.
 
-Độ phân giải cao không đồng nghĩa callback luôn chạy đúng hạn. Trong đo lường mạng, cần phân biệt RTT thực tế, độ trễ xử lý ACK và sai số do clock/timer ở endpoint.
+High resolution does not guarantee callbacks always run right on schedule. In network measurement, separate actual RTT, ACK processing delay, and endpoint clock/timer inaccuracies.
 
-## 26. Timer bị hủy và race giữa ACK với timeout
+## 26. Timer Cancellation and Races Between ACKs and Timeouts
 
-Có thể ACK tới gần như cùng lúc retransmission timer hết hạn. Kernel phải phối hợp xử lý ACK và timer sao cho không retransmit dữ liệu đã được xác nhận hoặc làm hỏng trạng thái retransmission.
+An ACK can arrive almost simultaneously with retransmission timer expiration. The kernel must coordinate ACK handling and timers so it neither retransmits already-acknowledged data nor corrupts retransmission state.
 
-Ở mức khái niệm:
+Conceptually:
 
-1. ACK tiến lên và xác nhận dữ liệu outstanding.
-2. Kernel cập nhật send state và điều chỉnh/hủy timer tương ứng.
-3. Nếu timeout callback cũng đang được xử lý, kernel phải kiểm tra lại trạng thái dữ liệu outstanding trước khi retransmit.
+1. The ACK advances and confirms outstanding data.
+2. The kernel updates send state and adjusts/cancels the corresponding timer.
+3. If the timeout callback is already running, the kernel must recheck outstanding data state before retransmitting.
 
-Timer không nên được hiểu là một thread độc lập tự gửi lại dữ liệu mà không kiểm tra trạng thái kết nối. Việc xử lý timer và ACK được đồng bộ trong TCP stack.
+A timer should not be imagined as an independent thread blindly resending data without checking connection state. Timer handling and ACK processing are synchronized inside the TCP stack.
 
-## 27. UDP không có retransmission timer tích hợp
+## 27. UDP Has No Built-In Retransmission Timer
 
-UDP cung cấp datagram không kết nối, không đảm bảo giao nhận, thứ tự hoặc loại bỏ trùng lặp. UDP không có ACK và RTO ở tầng giao thức cơ bản.
+UDP provides connectionless datagrams with no delivery, ordering, or deduplication guarantees. Basic UDP has no protocol-layer ACKs or RTO.
 
-Nếu ứng dụng cần độ tin cậy trên UDP, ứng dụng hoặc giao thức tầng trên phải thiết kế:
+If an application needs reliability over UDP, the application or an upper-layer protocol must design:
 
-- Sequence number hoặc request ID.
-- ACK hoặc phản hồi xác nhận.
-- Timeout chờ phản hồi.
-- Quy tắc retransmission.
-- Exponential backoff và jitter.
-- Giới hạn số lần thử và deadline tổng.
-- Phát hiện duplicate để không thực hiện side effect hai lần.
-- Congestion control phù hợp với đường truyền.
+- Sequence numbers or request IDs.
+- ACKs or confirmation responses.
+- Timeouts waiting for responses.
+- Retransmission rules.
+- Exponential backoff and jitter.
+- Maximum retry counts and overall deadlines.
+- Duplicate detection to avoid executing side effects twice.
+- Congestion control suited to the path.
 
 ~~~mermaid
 sequenceDiagram
@@ -465,29 +465,29 @@ sequenceDiagram
     A->>N: Datagram + request ID
     N->>B: Datagram
     B->>N: ACK / response
-    N--xA: ACK bị mất
-    Note over A: Timeout ở tầng ứng dụng
-    A->>N: Retransmit cùng request ID
-    N->>B: Datagram lặp
-    Note over B: Kiểm tra request ID để tránh xử lý side effect lần hai
-    B->>N: Gửi lại response
+    N--xA: ACK lost
+    Note over A: Application-layer timeout
+    A->>N: Retransmit with same request ID
+    N->>B: Duplicate datagram
+    Note over B: Check request ID to avoid second side effect
+    B->>N: Resend response
 ~~~
 
-Nếu ứng dụng chỉ gửi UDP một chiều và không có phản hồi, nó không có RTT sample kiểu ACK để tính RTO. Khi đó timeout chỉ có ý nghĩa nếu giao thức ứng dụng định nghĩa sự kiện phản hồi cần chờ.
+If an application sends one-way UDP without replies, it has no ACK-style RTT samples to compute RTO. Timeouts only have meaning if the application protocol defines the response event being awaited.
 
-## 28. Thiết kế retry trên UDP và ở tầng ứng dụng
+## 28. Designing Retries Over UDP and at the Application Layer
 
-Một chiến lược retry cần xác định:
+A retry strategy should specify:
 
-1. Timeout ban đầu.
-2. Hệ số backoff, thường tăng theo lũy thừa.
-3. Jitter ngẫu nhiên để nhiều client không retry đồng loạt.
-4. Số lần retry tối đa hoặc deadline tổng.
-5. Request ID ổn định để server nhận biết bản gửi lặp.
-6. Cách xử lý response đến muộn sau khi client đã timeout.
-7. Congestion control và giới hạn tốc độ gửi.
+1. Initial timeout.
+2. Backoff factor, typically exponential.
+3. Random jitter so many clients do not retry in lockstep.
+4. Maximum retry count or total deadline.
+5. Stable request ID so the server recognizes retried duplicates.
+6. Handling late responses arriving after the client timed out.
+7. Congestion control and send rate limits.
 
-Ví dụ một chính sách minh họa:
+Illustrative policy example:
 
 ~~~text
 timeout = 500 ms
@@ -501,146 +501,146 @@ for attempt in 1..4:
 return timeout_error
 ~~~
 
-Không sao chép nguyên xi RTO TCP cho mọi ứng dụng UDP. Ứng dụng cần chọn timeout phù hợp với SLA, RTT dự kiến, mức biến thiên, tải server và tính chất thao tác.
+Do not copy TCP RTO verbatim for every UDP application. Applications should pick timeouts aligned with SLAs, expected RTT, variance, server load, and operation semantics.
 
-## 29. Idempotency và duplicate request
+## 29. Idempotency and Duplicate Requests
 
-Khi client timeout, nó không biết server chưa nhận request, đã nhận nhưng chưa xử lý, hay đã xử lý xong nhưng response bị mất. Gửi lại request có thể tạo side effect trùng lặp.
+When a client times out, it does not know whether the server never received the request, received it but has not processed it, or finished processing while the response was lost. Resending the request can trigger duplicate side effects.
 
-Các cách giảm rủi ro:
+Ways to mitigate the risk:
 
-- Dùng request ID duy nhất và lưu kết quả xử lý theo ID.
-- Thiết kế thao tác idempotent nếu có thể.
-- Server kiểm tra ID trùng trước khi thực hiện side effect.
-- Có thời hạn lưu deduplication record phù hợp.
-- Xác định rõ client xử lý response đến muộn như thế nào.
+- Use unique request IDs and store processing results keyed by ID.
+- Design operations to be idempotent when possible.
+- Have the server check for duplicate IDs before performing side effects.
+- Keep deduplication records for an appropriate retention period.
+- Define clearly how clients handle late responses.
 
-Timeout không đồng nghĩa thao tác phía server đã thất bại. Đây là điểm quan trọng trong thanh toán, tạo đơn hàng, gửi email hoặc cập nhật dữ liệu.
+A timeout does not mean the server-side operation failed. This is vital in payments, order creation, email sending, and data updates.
 
-## 30. QUIC và PTO không phải TCP RTO
+## 30. QUIC and PTO Are Not TCP RTO
 
-QUIC chạy trên UDP nhưng tự cung cấp ACK, loss detection và congestion control ở tầng giao thức. QUIC dùng các khái niệm như RTT estimator và Probe Timeout (PTO). PTO được dùng để gửi probe khi chưa nhận ACK trong thời gian dự kiến; nó có quy tắc riêng, không nên gọi đơn giản là TCP RTO.
+QUIC runs over UDP yet provides ACKs, loss detection, and congestion control at the protocol layer. QUIC uses concepts like an RTT estimator and Probe Timeout (PTO). PTO is used to send probes when ACKs have not arrived within expected time; it follows its own rules and should not simply be called TCP RTO.
 
-Ví dụ này cho thấy UDP không có reliability tích hợp, nhưng giao thức chạy trên UDP có thể tự xây dựng reliability. Cần phân biệt:
+This illustrates that UDP has no built-in reliability, yet protocols running on UDP can build reliability themselves. Distinguish:
 
-- UDP datagram cơ bản: không có ACK/retransmission.
-- TCP: ACK, retransmission timer và RTO theo TCP.
-- QUIC: ACK, loss detection và PTO theo QUIC.
-- Ứng dụng tự xây trên UDP: timeout/retry do ứng dụng định nghĩa.
+- Basic UDP datagrams: no ACKs or retransmission.
+- TCP: ACKs, retransmission timer, and RTO per TCP.
+- QUIC: ACKs, loss detection, and PTO per QUIC.
+- Custom application over UDP: timeout/retry defined by the application.
 
-## 31. Quan sát RTT và RTO trên Linux
+## 31. Observing RTT and RTO on Linux
 
-Trên Linux, lệnh ss có thể hiển thị thông tin TCP nội bộ cho kết nối đang hoạt động:
+On Linux, the ss command can display internal TCP info for active connections:
 
 ~~~bash
 ss -ti
 ss -tin dst 192.0.2.10
 ~~~
 
-Tùy phiên bản kernel và iproute2, phần thông tin TCP có thể hiển thị:
+Depending on the kernel and iproute2 version, the TCP info section may display:
 
-- rtt: RTT ước lượng hiện tại và độ biến thiên.
-- rto: retransmission timeout hiện tại.
-- retrans: số lần retransmission hoặc trạng thái retransmission được báo.
+- rtt: current estimated RTT and variance.
+- rto: current retransmission timeout.
+- retrans: retransmission counts or reported retransmission state.
 - cwnd: congestion window.
-- pacing_rate hoặc delivery_rate trên các kernel hỗ trợ.
+- pacing_rate or delivery_rate on supporting kernels.
 
-Địa chỉ 192.0.2.10 là địa chỉ tài liệu minh họa; thay bằng peer thực tế. Một số trường chỉ xuất hiện khi có kết nối phù hợp hoặc khi kernel cung cấp thông tin đó.
+192.0.2.10 is a documentation address; replace with the actual peer. Some fields appear only when matching connections exist or when the kernel exposes that info.
 
-Có thể quan sát gói tin:
+Packets can be observed with:
 
 ~~~bash
 sudo tcpdump -i any -nn 'tcp port 443'
 ~~~
 
-Trong capture, xem sequence number, ACK number, thời điểm gửi lại cùng segment và khoảng thời gian giữa các lần gửi. Capture packet cho thấy hành vi trên đường truyền; nó không nhất thiết giải thích đầy đủ nội bộ SRTT/RTTVAR của kernel.
+In the capture, examine sequence numbers, ACK numbers, when the same segment is resent, and the intervals between transmissions. Packet captures show on-the-wire behavior; they do not necessarily expose the kernel's internal SRTT/RTTVAR values directly.
 
-Các bộ đếm hệ thống có thể xem bằng:
+System-wide counters can be checked with:
 
 ~~~bash
 nstat -az | grep -i retrans
 ~~~
 
-Đây là bộ đếm tổng hợp ở mức hệ thống và tên trường phụ thuộc kernel. Không dùng một counter tổng để kết luận một kết nối cụ thể đang retransmit.
+These are aggregated system-level counters, and field names depend on the kernel. Do not use a global counter alone to conclude a specific connection is retransmitting.
 
-## 32. Bài thực hành quan sát retransmission
+## 32. Lab Exercise: Observing Retransmissions
 
-Trên một máy Linux trong môi trường lab:
+On a Linux machine in a lab environment:
 
-1. Tạo một TCP transfer đủ dài giữa hai tiến trình hoặc hai máy.
-2. Dùng ss -ti để quan sát RTT, RTO và retransmission state khi kết nối đang hoạt động.
-3. Dùng tcpdump để xem sequence/ACK và thời điểm retransmit.
-4. So sánh khi mạng nhàn rỗi và khi tạo tải nền có kiểm soát.
-5. Ghi nhận RTT sample quan sát được, RTO hiển thị và số retransmission.
-6. Giải thích vì sao RTO không nhất thiết bằng RTT và vì sao một timeout có thể làm RTO tăng.
+1. Start a sufficiently long TCP transfer between two processes or two machines.
+2. Use ss -ti to observe RTT, RTO, and retransmission state while the connection is active.
+3. Use tcpdump to inspect sequence/ACK numbers and retransmit timing.
+4. Compare an idle network against controlled background load.
+5. Record observed RTT samples, displayed RTO, and retransmission counts.
+6. Explain why RTO does not necessarily equal RTT and why a timeout can cause RTO to grow.
 
-Nếu muốn mô phỏng delay/loss bằng netem, hãy dùng network namespace và interface ảo dành riêng cho bài lab. Không áp dụng qdisc lên interface mạng đang dùng để làm việc hoặc truy cập từ xa; thay đổi trên interface thật có thể làm mất kết nối.
+If simulating delay/loss with netem, use dedicated network namespaces and virtual interfaces for the lab. Do not apply qdisc changes to an active network interface used for work or remote access; changes on a live interface can drop your connection.
 
-### Câu hỏi phân tích
+### Analysis Questions
 
-1. Vì sao một RTT sample không đủ để chọn RTO ổn định?
-2. Vì sao RTTVAR được cập nhật bằng SRTT cũ trước khi cập nhật SRTT?
-3. Khi retransmission xảy ra, vì sao Karn's algorithm bỏ RTT sample?
-4. Vì sao exponential backoff giúp mạng phục hồi khi tắc nghẽn?
-5. Fast retransmit khác RTO retransmission ở tín hiệu phát hiện như thế nào?
-6. Vì sao delayed ACK có thể làm RTT sample lớn hơn?
-7. Vì sao application deadline có thể hết trước TCP RTO?
-8. UDP cần thành phần nào nếu ứng dụng muốn retry tin cậy?
+1. Why is a single RTT sample insufficient to pick a stable RTO?
+2. Why is RTTVAR updated with the old SRTT before updating SRTT?
+3. When retransmission occurs, why does Karn's algorithm discard the RTT sample?
+4. Why does exponential backoff help a network recover during congestion?
+5. How does fast retransmit differ from RTO retransmission in detection signal?
+6. Why can delayed ACKs make RTT samples larger?
+7. Why can an application deadline expire before TCP RTO?
+8. What components does UDP need if the application wants reliable retries?
 
-## 33. Những nhầm lẫn thường gặp
+## 33. Common Misconceptions
 
-1. **RTT bằng one-way delay nhân hai:** đường đi và tải hai chiều có thể không đối xứng.
-2. **RTO bằng RTT gần nhất:** RTO còn phụ thuộc SRTT, RTTVAR, độ phân giải timer và giới hạn.
-3. **RTTVAR là phương sai thống kê chuẩn:** đây là bộ ước lượng độ biến thiên dùng trong thuật toán RTO.
-4. **RTTVAR dùng SRTT mới:** công thức cập nhật dùng SRTT cũ trước khi cập nhật SRTT.
-5. **RTO luôn bằng 1 giây:** 1 giây là initial/minimum được RFC khuyến nghị; RTO thực tế có thể lớn hơn.
-6. **ACK tới sau retransmission luôn cho RTT sample hợp lệ:** ACK có thể thuộc bản gửi đầu hoặc bản retransmission.
-7. **Mọi retransmission đều do RTO:** fast retransmit và các cơ chế loss detection có thể retransmit trước timeout.
-8. **Timeout chứng minh gói đã mất:** ACK có thể chỉ bị trễ hoặc bị mất.
-9. **RTO chỉ điều khiển độ tin cậy:** timeout còn kích hoạt phản ứng congestion control.
-10. **Persist timer giống RTO:** persist xử lý zero receive window, không phải dữ liệu outstanding thiếu ACK.
-11. **Socket timeout là TCP RTO:** timeout ở API socket và deadline ứng dụng là lớp khác.
-12. **UDP tự retransmit khi mất datagram:** UDP cơ bản không có ACK hay retransmission.
-13. **Retry request luôn an toàn:** server có thể đã thực hiện side effect dù response bị mất.
-14. **Timer hết hạn nghĩa callback chạy đúng tức thì:** scheduler và tải hệ thống có thể làm xử lý trễ.
+1. **RTT equals twice the one-way delay:** forward and return paths and loads may be asymmetric.
+2. **RTO equals the latest RTT:** RTO also depends on SRTT, RTTVAR, timer resolution, and bounds.
+3. **RTTVAR is standard statistical variance:** it is a variation estimator defined for the RTO algorithm.
+4. **RTTVAR uses the new SRTT:** the update formula uses the old SRTT before updating SRTT.
+5. **RTO is always 1 second:** 1 second is the RFC-recommended initial/minimum value; actual RTO can be higher.
+6. **ACKs arriving after retransmission always yield valid RTT samples:** the ACK might confirm either the first send or the retransmission.
+7. **All retransmissions are triggered by RTO:** fast retransmit and other loss detection mechanisms can retransmit before timeout.
+8. **Timeouts prove a packet was lost:** the ACK may simply be delayed or lost.
+9. **RTO only handles reliability:** timeouts also trigger congestion control responses.
+10. **Persist timer is the same as RTO:** persist handles zero receive windows, not outstanding data missing an ACK.
+11. **Socket timeout is TCP RTO:** socket API timeouts and application deadlines belong to a different layer.
+12. **UDP automatically retransmits lost datagrams:** basic UDP has no ACKs or retransmission.
+13. **Retrying a request is always safe:** the server may have already executed side effects even if the response was lost.
+14. **Timer expiration means the callback runs instantaneously:** scheduler and system load can delay execution.
 
-## 34. Bài tập tự kiểm tra
+## 34. Self-Check Exercises
 
-**Bài 1.** RTT sample đầu tiên là 200 ms. Tính SRTT và RTTVAR khởi tạo.
+**Exercise 1.** The first RTT sample is 200 ms. Calculate initial SRTT and RTTVAR.
 
-**Bài 2.** Với SRTT cũ 200 ms, RTTVAR cũ 100 ms và sample mới 300 ms, tính RTTVAR mới, SRTT mới và RTO thô. Dùng \(\alpha=1/8\), \(\beta=1/4\), \(G=1\) ms.
+**Exercise 2.** Given old SRTT = 200 ms, old RTTVAR = 100 ms, and new sample = 300 ms, calculate new RTTVAR, new SRTT, and raw RTO. Use \(\alpha=1/8\), \(\beta=1/4\), \(G=1\) ms.
 
-**Bài 3.** Một kết nối có RTO hiện tại 1 giây. Nếu xảy ra ba lần timeout liên tiếp và giới hạn trên chưa chạm, các RTO tiếp theo là bao nhiêu?
+**Exercise 3.** A connection has a current RTO of 1 second. If three consecutive timeouts occur without hitting the upper ceiling, what are the subsequent RTO values?
 
-**Bài 4.** Sender gửi một segment, retransmit sau timeout, rồi nhận ACK. Vì sao không thể mặc định lấy thời gian từ lần retransmit tới ACK làm RTT sample?
+**Exercise 4.** A sender transmits a segment, retransmits after timeout, and then receives an ACK. Why cannot it simply take the time from retransmission to ACK as an RTT sample?
 
-**Bài 5.** Ứng dụng UDP gửi lệnh tạo đơn hàng nhưng response bị mất. Vì sao retry có thể tạo đơn trùng và cần thiết kế gì để tránh?
+**Exercise 5.** A UDP application sends an order-creation command, but the response is lost. Why can a retry create a duplicate order, and what design avoids this?
 
-### Đáp án gợi ý
+### Suggested Answers
 
 1. \(SRTT=200\) ms; \(RTTVAR=100\) ms.
-2. \(RTTVAR=0.75\times100+0.25\times|200-300|=100\) ms. \(SRTT=0.875\times200+0.125\times300=212.5\) ms. RTO thô \(=212.5+\max(1,400)=612.5\) ms; theo khuyến nghị minimum 1 giây của RFC 6298, RTO được làm tròn lên 1 giây.
-3. 2 giây, 4 giây, 8 giây.
-4. ACK có thể xác nhận bản gửi đầu tiên hoặc bản retransmission; nếu không phân biệt được, sample mơ hồ và vi phạm Karn's algorithm.
-5. Server có thể đã tạo đơn nhưng response bị mất. Dùng request ID ổn định, deduplication và thao tác idempotent để retry không lặp side effect.
+2. \(RTTVAR=0.75\times100+0.25\times|200-300|=100\) ms. \(SRTT=0.875\times200+0.125\times300=212.5\) ms. Raw RTO \(=212.5+\max(1,400)=612.5\) ms; per RFC 6298's 1-second minimum recommendation, RTO is rounded up to 1 second.
+3. 2 seconds, 4 seconds, 8 seconds.
+4. The ACK may acknowledge the first transmission or the retransmission; without distinguishing them, the sample is ambiguous and violates Karn's algorithm.
+5. The server may have created the order while the response was lost. Use stable request IDs, deduplication, and idempotent operations so retries do not repeat side effects.
 
-### Tài liệu chuẩn để đọc thêm
+### Standard References for Further Reading
 
-- RFC 6298 — Computing TCP's Retransmission Timer: quy tắc ước lượng SRTT, RTTVAR, RTO, timer và backoff.
-- RFC 5681 — TCP Congestion Control: phản ứng congestion control khi phát hiện mất dữ liệu.
-- RFC 7323 — TCP Extensions for High Performance: TCP timestamps, window scaling và PAWS.
-- RFC 9002 — QUIC Loss Detection and Congestion Control: RTT estimator và Probe Timeout của QUIC.
+- RFC 6298 — Computing TCP's Retransmission Timer: rules for estimating SRTT, RTTVAR, RTO, timers, and backoff.
+- RFC 5681 — TCP Congestion Control: congestion control reactions upon detecting data loss.
+- RFC 7323 — TCP Extensions for High Performance: TCP timestamps, window scaling, and PAWS.
+- RFC 9002 — QUIC Loss Detection and Congestion Control: QUIC's RTT estimator and Probe Timeout.
 
-## 35. Ghi nhớ
+## 35. Key Takeaways
 
-RTT là thời gian từ lúc sender gửi segment tới khi nhận ACK tương ứng. TCP dùng SRTT để làm mượt RTT và RTTVAR để ước lượng độ biến thiên. Theo RFC 6298:
+RTT is the time from when a sender transmits a segment until it receives the corresponding ACK. TCP uses SRTT to smooth RTT and RTTVAR to estimate variation. Per RFC 6298:
 
 \[
 RTO=SRTT+\max(G,4\times RTTVAR)
 \]
 
-Với sample đầu tiên, \(SRTT=R\) và \(RTTVAR=R/2\). Các sample tiếp theo cập nhật RTTVAR bằng SRTT cũ rồi cập nhật SRTT. RTO có mức initial/minimum được RFC khuyến nghị, và tăng gấp đôi sau mỗi retransmission timeout. Karn's algorithm bỏ RTT sample mơ hồ sau retransmission; TCP timestamps có thể giúp phân biệt lần gửi.
+On the first sample, \(SRTT=R\) and \(RTTVAR=R/2\). Subsequent samples update RTTVAR using the old SRTT, then update SRTT. RTO has an RFC-recommended initial/minimum level and doubles after each retransmission timeout. Karn's algorithm discards ambiguous RTT samples after retransmissions; TCP timestamps can help disambiguate transmissions.
 
-RTO là một cơ chế phục hồi khi không có ACK đúng hạn; fast retransmit có thể phát hiện loss sớm hơn. Timeout còn kích hoạt congestion response. Persist, keepalive, TIME-WAIT, socket timeout và application deadline là các cơ chế thời gian khác. UDP cơ bản không có RTO; ứng dụng hoặc giao thức tầng trên phải tự thiết kế ACK, timeout, retry, backoff, deduplication và congestion control.
+RTO is a recovery mechanism when no timely ACK arrives; fast retransmit can detect loss earlier. Timeouts also trigger a congestion response. Persist, keepalive, TIME-WAIT, socket timeouts, and application deadlines are distinct timing mechanisms. Basic UDP has no RTO; applications or upper-layer protocols must design their own ACKs, timeouts, retries, backoff, deduplication, and congestion control.
 
-**Hãy phân biệt số đo RTT với quyết định RTO, hiểu cách timer thay đổi sau ACK và timeout, rồi quan sát cả trạng thái TCP lẫn deadline ứng dụng khi phân tích sự cố mạng.**
+**Distinguish the RTT measurement from the RTO decision, understand how timers evolve across ACKs and timeouts, and inspect both TCP state and application deadlines when analyzing network incidents.**

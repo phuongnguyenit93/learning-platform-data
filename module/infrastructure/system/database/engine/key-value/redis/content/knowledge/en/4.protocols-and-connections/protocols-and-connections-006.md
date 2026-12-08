@@ -1,115 +1,115 @@
-# Kết nối lâu dài, ghép nhiều yêu cầu và quản lý tài nguyên trong Redis
+# Persistent Connections, Pipelining, and Resource Management in Redis
 
-> **Chương:** Giao thức và kết nối  
-> **Phạm vi:** Redis Open Source, giao thức RESP trên TCP/TLS, cách ứng dụng Java quản lý kết nối với Redis bằng Jedis hoặc Lettuce, kỹ thuật pipelining và các giới hạn tài nguyên của client/server.
+> **Chapter:** Protocols and Connections  
+> **Scope:** Redis Open Source, the RESP protocol over TCP/TLS, how Java applications manage Redis connections using Jedis or Lettuce, pipelining techniques, and client/server resource limits.
 
-Redis thường xuất hiện trong đường xử lý có tần suất rất cao: đọc cache theo key, tra cứu Hash, cập nhật Sorted Set, lấy phần tử từ List/Streams hoặc thao tác với TTL. Khi một lệnh chỉ mất rất ít thời gian xử lý ở Redis, việc **tạo kết nối mới liên tục**, **chờ từng lượt mạng**, **dồn quá nhiều lệnh vào hàng đợi**, hay **giữ connection không đúng mục đích** có thể trở thành nguyên nhân làm tăng độ trễ. Thiết kế kết nối vì thế là một phần của thiết kế hiệu năng và độ tin cậy, bên cạnh lựa chọn cấu trúc dữ liệu hoặc độ phức tạp lệnh.
+Redis frequently sits on high-frequency hot paths: reading cache keys, looking up Hashes, updating Sorted Sets, popping from Lists/Streams, or handling TTLs. When a command takes very little processing time in Redis itself, **repeatedly creating new connections**, **waiting per network round trip**, **piling too many commands into queues**, or **holding connections improperly** can become the primary driver of higher latency. Connection design is therefore part of performance and reliability engineering alongside data structure selection and command complexity.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao ứng dụng nên tái sử dụng kết nối TCP/TLS tới Redis và khi nào cần kết nối chuyên dụng.
-- Phân biệt **persistent connection**, **pipelining**, **multiplexing**, **batch command**, **transaction** và **pooling**.
-- Dùng hàng đợi yêu cầu và kích thước phản hồi để giải thích vì sao pipeline lớn có thể gây quá tải.
-- Chọn cách sử dụng Jedis hoặc Lettuce phù hợp với đồng thời cao, lệnh chặn và các thao tác gắn với trạng thái phiên.
-- Xác định các chỉ số Redis/client cần quan sát và cách xử lý sự cố timeout, quá nhiều connection hoặc nghẽn buffer.
+- Explain why applications should reuse TCP/TLS connections to Redis and when dedicated connections are required.
+- Distinguish **persistent connections**, **pipelining**, **multiplexing**, **batch commands**, **transactions**, and **pooling**.
+- Use request queues and reply sizes to explain why oversized pipelines can cause overload.
+- Choose Jedis or Lettuce usage patterns appropriate for high concurrency, blocking commands, and session-stateful operations.
+- Identify Redis/client metrics to monitor and troubleshoot timeouts, excessive connections, or buffer congestion.
 
-## 1. Mô hình một yêu cầu Redis đi qua mạng
+## 1. Model of a Redis request traveling across the network
 
-Với kết nối TCP thông thường, client mã hóa lệnh thành khung **RESP** (Redis Serialization Protocol), gửi tới Redis, rồi đọc khung phản hồi. Có thể hình dung một lần truy vấn:
+Over a standard TCP connection, the client encodes a command into a **RESP** (Redis Serialization Protocol) frame, sends it to Redis, and reads the reply frame. A single query can be visualized as:
 
 ```mermaid
 sequenceDiagram
-    participant App as Ứng dụng Java
+    participant App as Java Application
     participant Net as TCP/TLS
     participant Redis as Redis server
-    App->>Net: Gửi yêu cầu RESP (GET key)
-    Net->>Redis: Bytes của lệnh
-    Redis->>Redis: Xử lý GET
-    Redis-->>Net: Phản hồi RESP
-    Net-->>App: Giải mã giá trị / lỗi
+    App->>Net: Send RESP request (GET key)
+    Net->>Redis: Command bytes
+    Redis->>Redis: Process GET
+    Redis-->>Net: RESP reply
+    Net-->>App: Decode value / error
 ```
 
-Trong đường truyền này có ít nhất ba chi phí:
+Along this path there are at least three costs:
 
-1. **Kết nối và khởi tạo phiên:** thiết lập TCP, bắt tay TLS nếu bật, khởi tạo codec và cơ chế xác thực/thiết lập client (`AUTH`, `HELLO`, `SELECT` nếu cần). Chi phí phát sinh khi mở kết nối, nên không phù hợp nếu lặp lại cho từng lệnh.
-2. **Round-trip của yêu cầu:** thời gian lệnh đi đến server rồi phản hồi trở lại, gồm cả xếp hàng và xử lý trên hai phía.
-3. **Khối lượng dữ liệu và công việc:** số lệnh, độ phức tạp của chúng, kích thước payload và tốc độ client đọc/giải mã phản hồi.
+1. **Connection and session initialization:** establishing TCP, TLS handshake if enabled, initializing codecs, and running authentication/client setup (`AUTH`, `HELLO`, `SELECT` if needed). These costs occur when opening a connection, making them unsuitable to repeat per command.
+2. **Request round trip:** the time for a command to travel to the server and the reply to return, including queuing and handling on both sides.
+3. **Data volume and work:** command count, command complexity, payload size, and how quickly the client reads/decodes replies.
 
-Một mô hình định tính:
+A qualitative model:
 
 ```text
-T_toàn_bộ ≈ T_kết_nối
-          + T_chờ_mạng
-          + T_xếp_hàng_và_thực_thi
-          + T_truyền_và_giải_mã_phản_hồi
+T_total ≈ T_connect
+        + T_network_wait
+        + T_queue_and_execution
+        + T_transfer_and_reply_decode
 ```
 
-Đây không phải công thức dự báo chính xác, vì các giai đoạn có thể chồng lấp khi pipeline và I/O bất đồng bộ hoạt động. Tuy nhiên, nó cho thấy tối ưu `GET` từ vài chục microsecond xuống ít hơn nữa có thể không cải thiện một endpoint đang mất hàng trăm millisecond vì mở kết nối hoặc chờ hàng trăm round-trip tuần tự.
+This is not a strict predictive formula, because phases can overlap when pipelining and asynchronous I/O are active. Still, it shows that optimizing `GET` down from tens of microseconds may barely improve an endpoint spending hundreds of milliseconds opening connections or waiting on hundreds of sequential round trips.
 
-Redis xử lý logic của đa số lệnh trên luồng xử lý chính, mặc dù I/O và một số công việc nền có thể dùng các luồng khác tùy phiên bản. Do đó, **nhiều kết nối hay pipeline không biến Redis thành một bộ thực thi lệnh song song vô hạn**; chúng chủ yếu giúp sử dụng mạng hiệu quả và điều phối công việc.
+Redis executes the logic of most commands on a main processing thread, although I/O and certain background tasks can use additional threads depending on version. Therefore, **more connections or pipelining do not turn Redis into an infinitely parallel command executor**; they mainly help utilize the network efficiently and coordinate work.
 
-## 2. Persistent connection: mở một lần, dùng cho nhiều lệnh
+## 2. Persistent connection: open once, reuse across many commands
 
-**Persistent connection** là kết nối được giữ lại sau khi nhận phản hồi để tái sử dụng cho các lệnh tiếp theo. Một TCP socket có thể mang hàng nghìn hay hàng triệu lệnh trong suốt vòng đời của ứng dụng nếu các bên và hạ tầng mạng vẫn duy trì kết nối.
+A **persistent connection** is a connection kept open after receiving a reply so it can be reused for subsequent commands. A single TCP socket can carry thousands or millions of commands over an application's lifetime as long as both sides and network infrastructure keep the connection alive.
 
-So sánh hai cách dùng:
+Comparing the two approaches:
 
-| Mỗi thao tác tự mở/đóng TCP | Tái sử dụng kết nối |
+| Opening/closing TCP per operation | Reusing a connection |
 | --- | --- |
-| `connect → AUTH → GET → close`, lặp lại mỗi lần | `connect → AUTH → GET → SET → HGET → ... → close` |
-| Tốn bắt tay TCP/TLS và xác thực mỗi lần | Trả chi phí khởi tạo ít lần hơn |
-| Dễ tăng số kết nối ngắn hạn, socket ở hệ điều hành | Ít churn hơn; cần giám sát trạng thái và vòng đời |
-| Dễ che giấu lỗi thiết kế khi tải thử thấp | Có thể đạt thông lượng tốt hơn nếu dùng đúng cơ chế đồng thời |
+| `connect → AUTH → GET → close`, repeated every time | `connect → AUTH → GET → SET → HGET → ... → close` |
+| Pays TCP/TLS handshakes and auth every time | Pays initialization cost far less frequently |
+| Increases short-lived connections and OS socket churn | Less churn; requires monitoring health and lifecycle |
+| Easily hides design flaws under light load testing | Can achieve better throughput with proper concurrency handling |
 
-Giữ kết nối không có nghĩa phải sử dụng cùng một socket cho **mọi** loại thao tác. Một số hoạt động cần connection riêng: lệnh chặn (`BLPOP`, `XREAD BLOCK`), Pub/Sub, transaction hoặc `WATCH` đang có trạng thái phiên, một số cơ chế client tracking; cách tổ chức cụ thể phụ thuộc thư viện Redis client.
+Keeping a connection alive does not mean forcing **every** kind of operation onto the same socket. Some operations need dedicated connections: blocking commands (`BLPOP`, `XREAD BLOCK`), Pub/Sub, transactions or `WATCH` carrying session state, and certain client-tracking mechanisms; exact organization depends on the Redis client library.
 
-### 2.1. Vì sao không tạo kết nối Redis trong mỗi request HTTP?
+### 2.1. Why not create a Redis connection on every HTTP request?
 
-Giả sử một API nhận 1.000 request/giây và mỗi request tạo một Redis connection. Ngoài số lệnh Redis, bạn còn tạo 1.000 lượt thiết lập TCP/TLS, xác thực, cấp phát resource và đóng socket trong mỗi giây. Việc tăng số connection cũng đẩy gánh nặng quản lý file descriptor và bộ nhớ sang Redis và hệ điều hành.
+Suppose an API serves 1,000 requests/second and each request creates a Redis connection. Beyond the Redis commands themselves, you generate 1,000 TCP/TLS setups, authentications, resource allocations, and socket teardowns every second. Increasing connection count also shifts file-descriptor and memory management burdens onto Redis and the OS.
 
-Với Java service, nên **khởi tạo client khi ứng dụng khởi động**, sau đó tái sử dụng thread-safe connection hoặc dùng connection pool tùy driver và chức năng. Đóng tài nguyên có trật tự khi ứng dụng dừng, không đóng connection đang dùng sau từng lệnh một cách máy móc.
+In a Java service, **initialize the client at application startup**, then reuse thread-safe connections or use a connection pool depending on the driver and feature. Close resources cleanly on application shutdown rather than mechanically closing active connections after each command.
 
-### 2.2. Connection sống lâu không đồng nghĩa luôn sẵn sàng
+### 2.2. Long-lived connections are not guaranteed to stay healthy forever
 
-Một TCP connection có thể bị ngắt do Redis restart, failover, firewall/NAT xóa trạng thái, mạng lỗi, idle timeout, proxy hoặc load balancer. Socket cũ được giữ trong pool chưa chắc còn sử dụng được.
+A TCP connection can drop due to a Redis restart, failover, firewall/NAT state expiration, network glitches, idle timeout, proxies, or load balancers. An old socket sitting in a pool is not guaranteed to remain usable.
 
-Các tham số và biện pháp liên quan:
+Related parameters and safeguards:
 
-| Cơ chế | Tác dụng | Điểm cần hiểu |
+| Mechanism | Effect | What to understand |
 | --- | --- | --- |
-| TCP keepalive (`tcp-keepalive`) | Dùng gói keepalive của hệ điều hành để phát hiện peer mất kết nối và hỗ trợ duy trì đường mạng | Khác thời gian chờ một lệnh Redis |
-| Redis idle timeout (`timeout`) | Có thể đóng client thông thường nhàn rỗi quá thời gian cấu hình; `0` thường là tắt chính sách timeout này | Không phải timeout của một command chậm |
-| Connect timeout | Giới hạn thời gian mở socket ở phía client | Không kiểm soát được thời gian thực thi lệnh sau khi kết nối |
-| Command timeout | Giới hạn thời gian ứng dụng chờ phản hồi | Timeout không khẳng định lệnh chưa được Redis thực thi |
-| Auto-reconnect | Thiết lập kết nối mới sau gián đoạn | Không tự giải quyết chính xác-ngữ-nghĩa của các lệnh đã gửi |
-| Pool validation / idle eviction | Loại bỏ connection hỏng hoặc quá hạn trong pool | Có chi phí kiểm tra; cần cấu hình dựa vào tải thực tế |
+| TCP keepalive (`tcp-keepalive`) | Uses OS keepalive probes to detect dead peers and help keep network paths alive | Differs from a Redis command timeout |
+| Redis idle timeout (`timeout`) | May close idle normal clients exceeding the configured duration; `0` typically disables this timeout policy | Not a timeout for a slow command |
+| Connect timeout | Caps socket establishment time on the client side | Does not govern command execution time after connecting |
+| Command timeout | Caps how long the application waits for a reply | Timeout does not prove Redis did not execute the command |
+| Auto-reconnect | Establishes a new connection after disruption | Does not automatically resolve exact-execution semantics of in-flight commands |
+| Pool validation / idle eviction | Discards broken or stale connections from the pool | Incurs validation overhead; tune based on real workload |
 
-Đối với cache có TTL, **TTL của key** (`EXPIRE`, `SET ... EX`) hoàn toàn độc lập với thời gian tồn tại của TCP connection. Một kết nối sống lâu không kéo dài TTL dữ liệu; TTL hết hạn cũng không đóng connection.
+For cached keys with TTL, **key TTL** (`EXPIRE`, `SET ... EX`) is completely independent of TCP connection lifetime. Keeping a connection open does not extend data TTL; key expiration does not close the connection either.
 
-## 3. Pipelining: gửi nhiều lệnh mà không đợi từng phản hồi
+## 3. Pipelining: sending multiple commands without waiting for each reply
 
-Trong mô hình request–response tuần tự, client thực hiện:
+In sequential request–response mode, a client does:
 
 ```text
-SET user:17:name An  ── gửi → chờ OK
-GET user:17:name     ── gửi → chờ An
-TTL user:17:name     ── gửi → chờ số TTL
+SET user:17:name An  ── send → wait for OK
+GET user:17:name     ── send → wait for An
+TTL user:17:name     ── send → wait for TTL value
 ```
 
-Mỗi lần đợi có thể làm mất gần một round-trip mạng. Với **pipelining**, client gửi nhiều yêu cầu liền nhau trên một connection mà không phải chờ phản hồi của yêu cầu trước:
+Each wait can cost nearly one full network round trip. With **pipelining**, the client sends multiple requests back-to-back on a connection without waiting for the previous request's reply:
 
 ```mermaid
 sequenceDiagram
     participant App as Client
     participant Redis as Redis
-    Note over App,Redis: Gửi tuần tự theo phản hồi
+    Note over App,Redis: Sequential send-and-wait
     App->>Redis: SET a 1
     Redis-->>App: OK
     App->>Redis: GET a
     Redis-->>App: "1"
     App->>Redis: INCR count
     Redis-->>App: 1
-    Note over App,Redis: Pipelining trên một connection
+    Note over App,Redis: Pipelining on a single connection
     App->>Redis: SET a 1
     App->>Redis: GET a
     App->>Redis: INCR count
@@ -118,95 +118,95 @@ sequenceDiagram
     Redis-->>App: 2
 ```
 
-Trong pipeline ví dụ, Redis vẫn thực hiện từng lệnh và trả **một phản hồi tương ứng cho từng lệnh**. Với các lệnh yêu cầu–phản hồi bình thường, phản hồi xuất hiện theo thứ tự lệnh được gửi trên connection đó. Client phải giữ đúng phép ghép giữa lệnh và phản hồi; Redis client library thường quản lý việc này.
+In the pipeline example, Redis still executes each command and returns **one corresponding reply per command**. For normal request–response commands, replies appear in the exact order commands were sent on that connection. The client must preserve command-to-reply matching; Redis client libraries normally handle this.
 
-### 3.1. Vì sao pipeline có lợi?
+### 3.1. Why is pipelining beneficial?
 
-Giả sử có `100` thao tác độc lập, network round-trip trung bình `2 ms`. Khi client tuần tự chờ từng phản hồi, **riêng phần chờ mạng** có thể tới khoảng `100 × 2 = 200 ms` trong một mô hình đơn giản. Nếu gửi theo `10` lô, mỗi lô `10` lệnh rồi đợi phản hồi, số lượt chờ mạng còn khoảng `10`, cho phần chờ tương ứng khoảng `20 ms`.
+Suppose you have `100` independent operations with an average network round trip of `2 ms`. Waiting sequentially for each reply costs **in network waiting alone** roughly `100 × 2 = 200 ms` in a simplified model. If sent in `10` batches of `10` commands each before waiting for replies, the number of network wait cycles drops to around `10`, giving roughly `20 ms` of wait time.
 
-Đây là **ví dụ lý tưởng hóa**, không phải benchmark: thời gian xử lý 100 lệnh, tốc độ gửi/nhận, tải trên server, TCP/TLS, kích thước phản hồi, cách driver flush và concurrency đều thay đổi kết quả. Pipeline giảm chi phí round-trip của nhiều lệnh, **không đổi Big-O hay làm lệnh chậm trở nên nhanh**.
+This is an **idealized illustration**, not a benchmark: execution time for 100 commands, send/receive speeds, server load, TCP/TLS, reply sizes, driver flush behavior, and concurrency all change actual numbers. Pipelining reduces round-trip overhead across multiple commands; it **does not change Big-O complexity or make an individual slow command fast**.
 
-### 3.2. Pipeline không phải transaction
+### 3.2. A pipeline is not a transaction
 
-Các khác biệt rất quan trọng:
+Very important distinctions:
 
-| Cách gọi | Mục tiêu chính | Tính chất cần nhớ |
+| Invocation style | Primary goal | Properties to remember |
 | --- | --- | --- |
-| Gửi tuần tự | Dễ lập trình, phụ thuộc kết quả từng lệnh | Có thể cần một round-trip cho mỗi lệnh |
-| **Pipeline** | Giảm thời gian chờ và overhead giao thức | Không tự bảo đảm tính nguyên tử, lệnh giữa các client có thể xen vào |
-| `MGET`, `MSET`, nhiều tham số cho một lệnh | Gom công việc bằng lệnh Redis chuyên biệt | Một lệnh, nhưng có giới hạn về kiểu dữ liệu và trường hợp sử dụng |
-| `MULTI` / `EXEC` | Thực thi một nhóm lệnh trong transaction Redis | Các lệnh được thực thi tuần tự không có lệnh từ client khác chen giữa khi `EXEC`; Redis không cung cấp rollback tổng quát khi lỗi runtime |
-| Lua script / Redis Function | Thực hiện logic server-side gắn kết | Có thể cần giữ thời gian thực thi ngắn để tránh chặn các client khác |
+| Sequential | Simple programming, step-by-step data dependencies | May pay one round trip per command |
+| **Pipeline** | Reduce wait time and protocol overhead | Does not guarantee atomicity; commands from other clients can interleave |
+| `MGET`, `MSET`, multi-argument single commands | Group work via specialized Redis commands | Single command, though limited by data type and use case |
+| `MULTI` / `EXEC` | Execute a group of commands inside a Redis transaction | Commands execute sequentially without interleaving from other clients at `EXEC`; Redis does not provide general rollback on runtime errors |
+| Lua script / Redis Function | Execute cohesive server-side logic | Must generally be kept short to avoid blocking other clients |
 
-Ví dụ `HSET cache:17 value x` rồi `EXPIRE cache:17 60` gửi trong pipeline vẫn có khoảng rủi ro khi một lệnh thành công mà phần còn lại chưa được thực thi vì lỗi mạng hoặc tiến trình. Nếu bài toán chỉ cần set TTL cho String, lệnh đơn `SET cache:17 x EX 60` thể hiện ý định rõ ràng và tránh cặp thao tác tách rời. Với nhiều thao tác cần ràng buộc, xét transaction hoặc script và mô hình lỗi cụ thể.
+For example, `HSET cache:17 value x` followed by `EXPIRE cache:17 60` sent in a pipeline still carries a window of risk where one command succeeds while the rest fail due to a network or process crash. If the goal is merely setting TTL on a String, the single command `SET cache:17 x EX 60` expresses the intent clearly and avoids split operations. When multiple operations require atomicity, evaluate transactions or scripts along with their failure models.
 
-### 3.3. Pipeline càng lớn càng tốt?
+### 3.3. Is a bigger pipeline always better?
 
-Không. Redis nhận và tạo các phản hồi cho lệnh đã đọc; trong lúc client chưa kịp đọc, phản hồi có thể tồn đọng ở **output buffer** của client trên server. Đồng thời ứng dụng giữ hàng đợi lệnh, callback, future và dữ liệu phản hồi chưa xử lý. Một lô chứa hàng trăm nghìn `HGETALL` hoặc `LRANGE` lấy collection lớn có thể tạo lượng dữ liệu rất cao dù giảm được số round-trip.
+No. Redis reads commands and generates replies; while the client has not yet consumed them, replies accumulate in the client's **output buffer** on the server. Meanwhile, the application holds command queues, callbacks, futures, and unprocessed reply data. A batch containing hundreds of thousands of `HGETALL` or `LRANGE` calls on large collections can generate massive data volume even though it reduces round trips.
 
-Hãy thiết kế **batch có giới hạn**, ví dụ vài chục đến vài trăm lệnh rồi đo; con số thích hợp phụ thuộc payload, p99, CPU, mạng và bộ nhớ. Với một lô có phản hồi lớn, cần giảm batch hoặc dùng phân trang/lệnh lấy dữ liệu có giới hạn. Nếu phải xử lý hàng triệu key, kết hợp `SCAN`/`HSCAN`/`SSCAN`/`ZSCAN` có kiểm soát và xử lý streaming theo từng lô; `COUNT` của các lệnh scan là gợi ý, không phải kích thước phản hồi được bảo đảm.
+Design **bounded batches**, such as tens to hundreds of commands, and measure; suitable numbers depend on payload size, p99, CPU, network, and memory. For batches with large replies, shrink batch sizes or use pagination/bounded read commands. If processing millions of keys, combine controlled `SCAN`/`HSCAN`/`SSCAN`/`ZSCAN` iterations with streaming batch processing; `COUNT` on scan commands is a hint, not a guaranteed reply size.
 
-## 4. Multiplexing và đồng thời trên cùng một connection
+## 4. Multiplexing and concurrency on a single connection
 
-**Multiplexing** trong ngữ cảnh Redis client bất đồng bộ thường là cách **nhiều thao tác logic đang chờ kết quả cùng chia sẻ một TCP connection**, thay vì mở một socket riêng cho mỗi thao tác. Client ghi yêu cầu vào cùng connection và ghép các phản hồi trở lại đúng `Future`/callback.
+**Multiplexing** in asynchronous Redis clients usually means **multiple concurrent logical operations share a single TCP connection**, rather than opening a separate socket per operation. The client writes requests onto the shared connection and matches replies back to the right `Future`/callback.
 
 ```text
 Thread A: GET user:17 ─┐
-Thread B: HGET cart:9 ─┼─► một connection TCP ─► Redis
+Thread B: HGET cart:9 ─┼─► single TCP connection ─► Redis
 Thread C: INCR hits  ─┘           │
-                                 └─► Ghép response → Future A/B/C
+                                  └─► Match responses → Future A/B/C
 ```
 
-Trên một connection, thứ tự các lệnh được ghi ra wire là thứ tự Redis nhìn thấy. Client thread A gọi trước ở mã nguồn **không tự đảm bảo** lệnh A đứng trước B nếu hai thread gửi đồng thời: thứ tự thực tế phụ thuộc cơ chế điều phối/ghi của thư viện.
+On one connection, the order in which commands are written onto the wire is the order Redis observes. Calling thread A before thread B in source code **does not guarantee** command A precedes B if two threads submit concurrently: actual order depends on library scheduling/writing mechanics.
 
-### 4.1. RESP, thứ tự phản hồi và các ngoại lệ
+### 4.1. RESP, reply ordering, and exceptions to the rule
 
-- RESP2 là giao thức request–response được dùng rộng rãi; Redis client có thể gửi nhiều khung lệnh liên tiếp và ghép các phản hồi theo thứ tự.
-- RESP3 mở rộng kiểu dữ liệu và có **push messages** cho một số tính năng. Các thông báo đẩy không nên bị nhầm với phản hồi thường; client RESP3 tương thích phải xử lý đúng loại frame này.
-- Pub/Sub là mô hình server đẩy thông báo đến subscriber. Cách sử dụng connection ở chế độ subscribed và những lệnh được phép phụ thuộc RESP version và thư viện; **nên dùng connection dành riêng cho Pub/Sub** trừ khi đã kiểm chứng rõ cơ chế multiplex của driver.
-- Khi gửi lệnh bất đồng bộ, kết quả riêng của từng request có thể được hoàn tất vào các thời điểm khác nhau ở phía ứng dụng do scheduling và callback, dù phản hồi Redis trên cùng connection vẫn được phát theo thứ tự đối với lệnh bình thường.
+- RESP2 is a widely used request–response protocol; Redis clients can send multiple command frames back-to-back and match replies in order.
+- RESP3 expands data types and adds **push messages** for certain features. Push notifications must not be confused with normal replies; compliant RESP3 clients must handle this frame type properly.
+- Pub/Sub is a server-push model delivering messages to subscribers. How subscribed connections behave and which commands are permitted depend on the RESP version and library; **use a dedicated connection for Pub/Sub** unless you have verified the driver's multiplexing behavior.
+- When issuing asynchronous commands, individual request futures may complete at different times on the application side due to scheduling and callbacks, even though Redis replies on the same connection arrive in order for regular commands.
 
-**Head-of-line blocking (HOL)** xảy ra khi một thao tác chậm hoặc phản hồi quá lớn đứng trước các thao tác khác trên cùng đường xử lý, buộc những thao tác sau phải chờ. Pipeline và multiplexing không xóa bỏ vấn đề này. Redis cũng có thể chặn phục vụ các kết nối khác khi thực thi một lệnh đồng bộ chạy lâu trên luồng lệnh chính. Vì vậy **độ trễ p95/p99** quan trọng hơn chỉ nhìn throughput trung bình.
+**Head-of-line blocking (HOL)** occurs when a slow operation or huge reply sits ahead of other operations on the same channel, forcing subsequent operations to wait. Pipelining and multiplexing do not eliminate this. Redis can also stall other connections while executing a long synchronous command on its main command thread. Hence **p95/p99 latency** matters more than average throughput alone.
 
-### 4.2. Async connection có thay thế pool hoàn toàn không?
+### 4.2. Does an async connection completely replace pooling?
 
-Không có đáp án áp dụng cho mọi Redis client:
+There is no single answer for every Redis client:
 
-- **Lettuce** cung cấp kết nối có thể chia sẻ để gửi lệnh thông thường một cách thread-safe trong nhiều trường hợp; thư viện xử lý I/O bất đồng bộ và cho phép nhiều request đồng thời trên cùng connection.
-- **Jedis** truyền thống thường dùng một `Jedis` instance độc quyền cho một luồng xử lý tại một thời điểm; ứng dụng đa luồng thường mượn instance từ **`JedisPool`**. Không chia sẻ tùy tiện một instance `Jedis` không có cam kết thread-safe giữa nhiều thread.
-- Các tính năng như blocking operation, transaction, `WATCH`, Pub/Sub và thay đổi trạng thái phiên thường cần **connection riêng hoặc cơ chế chuyên dụng do driver cung cấp**, kể cả khi driver hỗ trợ multiplexing cho lệnh thường.
-- Khi dùng Redis Cluster, một thư viện cluster-aware thường phải quản lý kết nối tới **nhiều node**, định tuyến dựa trên hash slot và phản hồi `MOVED`/`ASK`.
+- **Lettuce** provides shareable connections capable of thread-safe execution for normal commands in many cases; the library uses async I/O and allows multiple concurrent requests over one connection.
+- **Jedis** traditionally uses a single `Jedis` instance exclusively by one thread at a time; multithreaded applications borrow instances from **`JedisPool`**. Do not arbitrarily share a non-thread-safe `Jedis` instance across threads.
+- Features like blocking operations, transactions, `WATCH`, Pub/Sub, and session-state changes often require **dedicated connections or specialized driver mechanisms**, even when the driver supports multiplexing for normal commands.
+- When using Redis Cluster, a cluster-aware library must manage connections to **multiple nodes**, routing via hash slots and `MOVED`/`ASK` replies.
 
-Hãy đọc phiên bản API của driver trong dự án. Không giả định mọi đối tượng mang tên `Connection`, `Pool` hoặc `ClusterClient` đều có cùng tính chất chia sẻ hoặc hỗ trợ pipelining.
+Check the exact API version of your project's driver. Do not assume every class named `Connection`, `Pool`, or `ClusterClient` shares identical sharing or pipelining behavior.
 
-## 5. Connection pool: giới hạn và tái sử dụng tài nguyên
+## 5. Connection pool: bounding and reusing resources
 
-**Connection pool** quản lý một tập kết nối Redis có thể cho mượn và trả lại, thay vì để mỗi request tự tạo và đóng TCP. Pool hữu ích nhất khi API cần connection độc quyền trong thời gian thực hiện một tác vụ.
+A **connection pool** manages a set of Redis connections that can be borrowed and returned instead of letting every request create and tear down TCP connections. Pools are most useful when APIs require exclusive ownership of a connection for the duration of an operation.
 
 ```mermaid
 flowchart LR
-    A[Request A] --> P[Pool: tối đa K connection]
+    A[Request A] --> P[Pool: max K connections]
     B[Request B] --> P
-    C[Request C] --> Q[Chờ connection rảnh]
+    C[Request C] --> Q[Wait for free connection]
     Q --> P
     P --> S[(Redis)]
 ```
 
-Các tham số điển hình của pool (tên chính xác tùy thư viện):
+Typical pool parameters (exact names depend on the library):
 
-| Tham số | Ý nghĩa | Nguy cơ nếu thiết lập sai |
+| Parameter | Meaning | Risk if misconfigured |
 | --- | --- | --- |
-| `maxTotal` / pool size | Số connection tối đa pool cấp phát | Quá cao: nhiều socket, CPU, memory; quá thấp: chờ pool |
-| `minIdle` / `maxIdle` | Số connection rảnh duy trì | Quá nhiều connection nhàn rỗi; quá ít có thể tạo churn khi tải tăng |
-| Max wait / acquire timeout | Thời gian một request được phép chờ mượn connection | Thiếu giới hạn có thể làm request treo; quá ngắn gây từ chối không cần thiết |
-| Validation | Kiểm tra connection trước khi mượn / lúc trả hoặc theo lịch | Kiểm tra mọi lượt có thể thêm round-trip; không kiểm tra có thể mượn socket chết |
-| Idle eviction | Dọn connection không được dùng | Tạo lại quá nhiều khi hạ tầng ngắt connection nhàn rỗi |
+| `maxTotal` / pool size | Maximum connections the pool allocates | Too high: excess sockets, CPU, memory; too low: pool waits |
+| `minIdle` / `maxIdle` | Idle connections retained | Too many idle connections; too few can cause churn on traffic spikes |
+| Max wait / acquire timeout | How long a request may wait to borrow a connection | Unbounded wait hangs requests; too short causes needless rejections |
+| Validation | Checks connections on borrow/return or periodically | Checking every call adds round trips; skipping checks risks borrowing dead sockets |
+| Idle eviction | Cleans up unused connections | Excess reconnects if infrastructure drops idle connections |
 
-Giả sử service có 50 worker threads, mỗi worker chỉ giữ Redis connection trong 2–5 ms mỗi request. Không thể suy ra “phải có đúng 50 connection” chỉ từ số threads. Cần đo **thời gian giữ connection**, mức đồng thời thực tế, tốc độ mượn/trả và phần trăm yêu cầu chờ. Nếu toàn bộ request giữ kết nối trong thời gian gọi API khác hoặc chờ xử lý dữ liệu ngoài Redis, pool sẽ cạn dù Redis xử lý lệnh rất nhanh.
+Suppose a service has 50 worker threads, each holding a Redis connection for 2–5 ms per request. You cannot deduce "we must have 50 connections" purely from thread count. Measure **connection hold time**, actual concurrency, borrow/return rates, and wait percentages. If requests hold connections while calling external APIs or doing non-Redis processing, the pool can exhaust even while Redis executes commands rapidly.
 
-### 5.1. Mượn nhanh, trả sớm và đóng đúng cách
+### 5.1. Borrow quickly, return early, and close properly
 
-Với Jedis, một mẫu có thể viết như sau (giả sử pool đã được khởi tạo một lần tại lúc start ứng dụng):
+With Jedis, a pattern may look like this (assuming the pool was initialized once at application startup):
 
 ```java
 import redis.clients.jedis.Jedis;
@@ -222,24 +222,24 @@ public class UserCacheReader {
     public String readDisplayName(long userId) {
         try (Jedis jedis = pool.getResource()) {
             return jedis.hget("user:" + userId, "displayName");
-        } // Đóng resource ở đây là trả connection về pool.
+        } // Closing the resource here returns the connection to the pool.
     }
 }
 ```
 
-`JedisPool` thường được dùng chung giữa các request, còn `Jedis` mượn ra chỉ dùng trong phạm vi thao tác rồi được trả lại bằng `close()`. Pool cần được đóng khi application shutdown. Ví dụ tập trung vào vòng đời connection, chưa thể hiện khởi tạo ACL/TLS, timeout và cấu hình pool của bản Jedis cụ thể.
+`JedisPool` is typically shared across requests, while each borrowed `Jedis` instance is used only within the operation scope and returned via `close()`. The pool must be closed on application shutdown. This example focuses on connection lifecycle and omits ACL/TLS setup, timeouts, and version-specific pool configuration.
 
-### 5.2. Một connection async chia sẻ được không phải pool vô hạn
+### 5.2. A shared async connection is not an infinite pool
 
-Với Lettuce, connection dùng chung có thể giảm số socket cần thiết cho các lệnh thông thường, nhưng vẫn phải giới hạn **số command in-flight**, số request được ghi đồng thời và thời gian xử lý của Redis. Nếu 20.000 request cùng xếp vào một connection, chúng không thể hoàn tất cùng một thời điểm. Khi client async cho phép xếp hàng không giới hạn, một đợt tải tăng nhanh có thể tích tụ `Future`, callback và dữ liệu chờ, dẫn tới áp lực heap hoặc timeout hàng loạt.
+With Lettuce, a shared connection reduces the number of sockets needed for normal commands, yet you must still bound **in-flight commands**, concurrent writes, and Redis processing capacity. If 20,000 requests pile onto one connection simultaneously, they cannot all complete at once. When an async client allows unbounded queuing, a traffic burst can accumulate `Future`s, callbacks, and pending payloads, causing heap pressure or widespread timeouts.
 
-Áp dụng giới hạn đồng thời ở tầng ứng dụng bằng semaphore, bounded queue hoặc khả năng backpressure của hệ reactive. Trả kết quả quá tải rõ ràng khi không còn sức chứa, thay vì âm thầm tăng hàng đợi tới mức cạn RAM.
+Enforce concurrency limits at the application layer using semaphores, bounded queues, or reactive backpressure. Reject overload explicitly when capacity is full rather than silently growing queues until RAM runs out.
 
-## 6. Ví dụ Java: pipelining bằng Lettuce
+## 6. Java example: pipelining with Lettuce
 
-Lettuce cung cấp API bất đồng bộ; một connection có thể gửi nhiều lệnh trước khi đợi phản hồi. Ví dụ dưới dùng **connection chuyên dụng** để chủ động tắt auto-flush, ghi một nhóm lệnh, flush một lần rồi chờ các `RedisFuture`.
+Lettuce provides an asynchronous API; one connection can dispatch multiple commands before waiting for replies. The example below uses a **dedicated connection** to explicitly disable auto-flush, enqueue a batch of commands, flush once, and wait on the `RedisFuture`s.
 
-Bạn cần dependency `io.lettuce:lettuce-core` với phiên bản được quản lý phù hợp dự án. Redis thử nghiệm lắng nghe tại `127.0.0.1:6379` và không yêu cầu ACL/TLS trong ví dụ local này.
+You need the `io.lettuce:lettuce-core` dependency at a version managed for your project. The test Redis listens at `127.0.0.1:6379` with no ACL/TLS required in this local example.
 
 ```java
 import io.lettuce.core.RedisClient;
@@ -257,15 +257,15 @@ public class RedisPipelineExample {
             connection = client.connect();
             RedisAsyncCommands<String, String> redis = connection.async();
 
-            // Chỉ làm trên connection độc quyền: thay đổi auto-flush
-            // khi nhiều thread dùng chung có thể gây lỗi điều phối lệnh.
+            // Do this only on an exclusive connection: changing auto-flush
+            // while multiple threads share a connection can disrupt command dispatch.
             connection.setAutoFlushCommands(false);
 
             RedisFuture<String> write = redis.set("lab:pipeline:flag", "ready");
             RedisFuture<String> read = redis.get("lab:pipeline:flag");
             RedisFuture<Long> cleanup = redis.del("lab:pipeline:flag");
 
-            // Gửi nhóm lệnh đã xếp hàng qua connection.
+            // Flush the queued batch of commands across the connection.
             connection.flushCommands();
 
             System.out.println("SET  = " + write.get(2, TimeUnit.SECONDS));
@@ -282,7 +282,7 @@ public class RedisPipelineExample {
 }
 ```
 
-Kết quả mong đợi trong Redis đang hoạt động bình thường:
+Expected output against a healthy Redis instance:
 
 ```text
 SET  = OK
@@ -290,106 +290,106 @@ GET  = ready
 DEL  = 1
 ```
 
-Ví dụ sử dụng **thứ tự lệnh trên cùng connection**: `SET` được Redis xử lý trước `GET`, rồi mới `DEL`. Pipeline không đảm bảo ba thao tác là transaction; một client khác vẫn có thể thay đổi key trong thời gian thích hợp. Không dùng `setAutoFlushCommands(false)` trên một connection đang chia sẻ tự do giữa nhiều luồng; việc điều khiển flush có thể ảnh hưởng đến lệnh của thread khác. Trong ứng dụng thực tế, một connection async bình thường thường để auto-flush bật, hoặc dùng cơ chế batch theo đúng tài liệu của driver.
+The example relies on **command ordering over a single connection**: `SET` is processed by Redis before `GET`, and then `DEL`. Pipelining does not guarantee the three operations form a transaction; another client could still modify the key in between. Never call `setAutoFlushCommands(false)` on a connection freely shared across multiple threads; toggling flush affects other threads' commands. In real applications, normal async connections typically keep auto-flush enabled or use batching mechanisms as documented by the driver.
 
-Nếu `get()` của một future timeout, việc tăng thời gian chờ hay retry không tự đảm bảo trạng thái ở Redis: phải xét trạng thái kết nối, lệnh đã được gửi/nhận hay chưa, và tính idempotent của thao tác. Timeout có thể xảy ra sau khi Redis đã xử lý lệnh.
+If `get()` on a future times out, raising the timeout or retrying does not guarantee Redis state: inspect connection state, whether commands were sent/received, and operation idempotency. Timeouts can happen after Redis has already processed the command.
 
-## 7. Chọn mô hình kết nối theo loại công việc
+## 7. Choosing a connection model by workload type
 
-| Công việc | Hướng tiếp cận | Lưu ý |
+| Workload | Approach | Notes |
 | --- | --- | --- |
-| Nhiều `GET`, `HGET`, `SET` nhỏ, không chặn | Persistent connection bất đồng bộ, multiplexing hoặc pipeline có giới hạn | Giám sát in-flight và độ trễ p99 |
-| Java đồng bộ bằng Jedis | `JedisPool`, mượn connection theo thao tác | Trả connection trong `finally`/try-with-resources |
-| `BLPOP`, `BRPOP`, `XREAD BLOCK` | Connection dành riêng cho thời gian chờ | Nếu dùng connection chia sẻ, lệnh chặn có thể giữ đường lệnh khác |
-| Pub/Sub (`SUBSCRIBE`) | Connection/subscription chuyên dụng theo API client | Lifecycle, reconnect và resubscribe; chú ý RESP2/RESP3 |
-| Transaction (`MULTI`, `EXEC`, `WATCH`) | Cùng connection cho toàn bộ chuỗi liên quan | Trạng thái transaction/WATCH gắn với phiên; không trộn với request khác |
-| Lua script / Function chạy dài | Rà soát độ phức tạp và giới hạn tải | Pipelining không giúp giải phóng luồng server lúc script chạy |
-| Redis Cluster | Client cluster-aware, connection theo node và slot | `MOVED`/`ASK`, multi-key cross-slot, topology refresh |
-| Service sử dụng TLS | Persistent TLS connection với timeout phù hợp | Tránh bắt tay TLS liên tục; quản lý chứng chỉ và vòng đời secret |
+| Many small, non-blocking `GET`, `HGET`, `SET` | Persistent async connection, multiplexing, or bounded pipeline | Monitor in-flight count and p99 latency |
+| Synchronous Java with Jedis | `JedisPool`, borrow connection per operation | Return connection in `finally`/try-with-resources |
+| `BLPOP`, `BRPOP`, `XREAD BLOCK` | Dedicated connection for the wait duration | On a shared connection, blocking commands can stall other requests |
+| Pub/Sub (`SUBSCRIBE`) | Dedicated connection/subscription per client API | Lifecycle, reconnect, and resubscribe; note RESP2/RESP3 |
+| Transactions (`MULTI`, `EXEC`, `WATCH`) | Same connection for the entire sequence | Transaction/WATCH state is connection-bound; never mix with other requests |
+| Long-running Lua scripts / Functions | Review complexity and cap load | Pipelining does not free the server thread while a script runs |
+| Redis Cluster | Cluster-aware client, connections per node and slot | `MOVED`/`ASK`, cross-slot multi-key limits, topology refresh |
+| TLS-enabled services | Persistent TLS connections with appropriate timeouts | Avoid repeated TLS handshakes; manage certificates and secret lifecycles |
 
-### 7.1. Transaction và `WATCH`: trạng thái thuộc về connection
+### 7.1. Transactions and `WATCH`: state belongs to the connection
 
-`WATCH key` theo dõi thay đổi của key trong **connection đang thực thi**; `MULTI` bắt đầu transaction trên connection đó, `EXEC` quyết định việc thực thi. Nếu bạn mượn connection từ pool, gửi `WATCH`, trả connection về pool rồi mượn một connection khác để gọi `EXEC`, logic có thể sai hoàn toàn. Cần giữ cùng connection từ lúc bắt đầu cho tới khi kết thúc/huỷ và giải phóng trạng thái sạch trước khi trả pool.
+`WATCH key` monitors changes to a key on **the executing connection**; `MULTI` starts a transaction on that connection, and `EXEC` runs it. If you borrow a connection from a pool, send `WATCH`, return it to the pool, and borrow another connection to call `EXEC`, the logic breaks completely. Hold the same connection from start until completion/discard and clear state cleanly before returning it to the pool.
 
-Ngoài ra, một request bị hủy hoặc exception giữa chừng có thể để connection ở trạng thái transaction/subscription không như dự kiến nếu thư viện hoặc ứng dụng không cleanup đúng. Pool và driver cần cơ chế tránh trả các connection bị ô nhiễm trạng thái cho request khác.
+Furthermore, a cancelled request or mid-flight exception can leave a connection in an unexpected transaction or subscription state if the library or application fails to clean up properly. Pools and drivers need safeguards against handing state-polluted connections to other requests.
 
-### 7.2. Blocking command và starvation
+### 7.2. Blocking commands and starvation
 
-`BLPOP queue 0` có thể chờ cho đến khi có phần tử. Trong thời gian chờ, nếu driver dùng cùng connection một cách không phù hợp để gửi lệnh khác, các yêu cầu sau có thể bị đợi theo. Với stream consumer đọc bằng `XREADGROUP ... BLOCK ...`, nên thiết kế connection/lifecycle riêng cho consumer, và giới hạn số consumer đồng thời theo nhu cầu, thay vì mở một connection cho mỗi item.
+`BLPOP queue 0` can wait indefinitely until an item arrives. During that wait, if the driver improperly uses the same connection to send other commands, those subsequent requests can stall behind it. For stream consumers calling `XREADGROUP ... BLOCK ...`, design dedicated connections/lifecycles for consumers and cap concurrent consumers as needed rather than opening a connection per item.
 
-Đừng suy diễn rằng mở càng nhiều connection càng làm Redis xử lý hàng đợi nhanh hơn. Tốc độ phụ thuộc cách phân phối dữ liệu, số consumer thực sự cần thiết, khối lượng xử lý downstream và loại lệnh.
+Do not assume that opening ever more connections makes Redis drain queues faster. Speed depends on data distribution, actual necessary consumer count, downstream processing load, and command types.
 
-## 8. Backpressure: bảo vệ client, server và đường mạng
+## 8. Backpressure: protecting client, server, and network
 
-Khi hệ thống nhận lệnh Redis nhanh hơn khả năng xử lý/đọc phản hồi, backlog tích tụ ở nhiều lớp:
+When the system submits Redis commands faster than responses can be processed/read, backlog builds across multiple layers:
 
 ```mermaid
 flowchart TD
-    A[HTTP / Message consumers] --> B[Hàng đợi ứng dụng]
+    A[HTTP / Message consumers] --> B[Application queue]
     B --> C[Redis driver queue / futures]
     C --> D[TCP send buffer]
-    D --> E[Redis xử lý lệnh]
+    D --> E[Redis command processing]
     E --> F[Redis client output buffer]
     F --> G[TCP receive buffer]
     G --> H[Decode + callbacks]
 ```
 
-Ví dụ: mỗi request sinh 50 lệnh Redis, hệ thống nhận 2.000 request/giây, nghĩa là tốc độ đưa vào có thể tới **100.000 lệnh/giây**. Nếu Redis và mạng hiện chỉ xử lý ổn định 60.000 lệnh/giây cho workload đó, số yêu cầu tồn đọng có xu hướng tăng. Dù mỗi lệnh có Big-O tốt, cấu trúc pipeline cũng không làm biến mất chênh lệch cung–cầu.
+For example: each request generates 50 Redis commands, and the system receives 2,000 requests/second, yielding an input rate up to **100,000 commands/second**. If Redis and the network only sustain 60,000 commands/second for that workload, pending requests will grow. Even when each command has good Big-O complexity, pipelining cannot eliminate a supply–demand mismatch.
 
-Các cách kiểm soát:
+Control measures:
 
-1. **Giới hạn in-flight commands** theo service/connection và từ chối hoặc chờ có deadline khi đạt ngưỡng.
-2. **Giới hạn batch size và số byte phản hồi**, không chỉ giới hạn số câu lệnh: 100 `GET` giá trị 100 byte khác 100 `GET` giá trị 5 MB.
-3. **Tách loại workload**: thao tác cache nhanh nên tránh chia sẻ đường xử lý với lệnh blocking hay trả payload rất lớn.
-4. **Dùng request timeout, connect timeout và pool acquisition timeout riêng biệt** để biết đang tắc ở lớp nào.
-5. **Quan sát hàng đợi, lỗi timeout và p95/p99** trước khi tăng số kết nối; nếu bottleneck là Redis/server, tăng concurrency có thể làm tải xấu thêm.
-6. **Giảm lượng công việc**: `MGET`/`HMGET` khi hợp lý, tránh `HGETALL`/`SMEMBERS` trên collection lớn, giới hạn `LRANGE`/`ZRANGE`, cache hoặc batch theo nghiệp vụ.
+1. **Cap in-flight commands** per service/connection and reject or wait with a deadline when thresholds are reached.
+2. **Bound batch size and reply bytes**, not only command count: 100 `GET`s of 100-byte values differ vastly from 100 `GET`s of 5 MB values.
+3. **Isolate workload types**: fast cache operations should not share paths with blocking commands or huge-payload reads.
+4. **Separate request timeout, connect timeout, and pool acquisition timeout** so you can tell which layer is congested.
+5. **Inspect queues, timeout errors, and p95/p99** before adding connections; if the bottleneck is Redis/server-side, higher concurrency can worsen overload.
+6. **Reduce work**: use `MGET`/`HMGET` where appropriate, avoid `HGETALL`/`SMEMBERS` on huge collections, bound `LRANGE`/`ZRANGE`, and cache or batch based on business needs.
 
-### 8.1. Bộ nhớ kết nối ở Redis
+### 8.1. Connection memory on Redis
 
-Mỗi client connection cần socket, cấu trúc trạng thái, bộ nhớ cho query/input buffer, output buffer và metadata. Trên Redis, output buffer có thể tăng khi:
+Every client connection consumes a socket, state structs, query/input buffer memory, output buffer memory, and metadata. On Redis, output buffers grow when:
 
-- Client gửi pipeline quá lớn hoặc liên tục nhưng không đọc phản hồi kịp.
-- Một lệnh trả khối lượng dữ liệu quá lớn.
-- Subscriber Pub/Sub nhận thông báo nhanh hơn tốc độ tiêu thụ.
+- A client sends huge or continuous pipelines without reading replies fast enough.
+- A single command returns an oversized volume of data.
+- A Pub/Sub subscriber receives messages faster than it consumes them.
 
-Redis có cấu hình **`client-output-buffer-limit`** theo các lớp client, với giới hạn hard/soft và thời gian áp dụng soft limit. Giá trị mặc định và phân loại có thể khác theo phiên bản, hãy kiểm tra cấu hình đang dùng thay vì đoán. Nếu client quá chậm và vượt ngưỡng, Redis có thể ngắt kết nối để bảo vệ server.
+Redis provides **`client-output-buffer-limit`** per client class, with hard/soft limits and soft-limit durations. Defaults and client classes can vary by version; check your running configuration instead of guessing. If a slow client exceeds thresholds, Redis can disconnect it to protect the server.
 
-Khi số lượng connection tăng, server còn chịu giới hạn **`maxclients`** cùng giới hạn file descriptor của hệ điều hành. Chạm ngưỡng có thể khiến kết nối mới bị từ chối trong khi các kết nối đang tồn tại vẫn chiếm tài nguyên. Đây là lý do không dùng connection vô hạn để giải quyết mọi dạng nghẽn.
+As connection counts grow, the server is also bounded by **`maxclients`** and OS file-descriptor limits. Hitting the ceiling rejects new connections while existing connections continue consuming resources. That is why infinite connections cannot solve all bottlenecks.
 
-## 9. Timeout, retry và tính đúng đắn của lệnh
+## 9. Timeouts, retries, and command correctness
 
-Một lỗi phổ biến là thấy `command timed out` rồi tự động gửi lại mọi lệnh. Nhưng timeout phía Java chỉ nói rằng ứng dụng **chưa nhận được phản hồi trong thời gian chờ**. Có thể xảy ra những trường hợp:
+A common mistake is seeing `command timed out` and automatically resending every command. Yet a Java-side timeout only tells the application **no reply arrived within its wait window**. Any of these could have occurred:
 
-| Tình huống | Điều đã xảy ra ở Redis? | Hệ quả |
+| Scenario | What happened on Redis? | Consequence |
 | --- | --- | --- |
-| Không kết nối TCP được | Thông thường lệnh chưa gửi | Có thể retry theo chính sách connect/backoff |
-| Mạng lỗi trước khi lệnh tới Redis | Có thể chưa thực thi | Client thường không thể chứng minh chắc trạng thái chỉ từ timeout |
-| Redis đã thực thi nhưng phản hồi bị mất | Lệnh có hiệu lực, client vẫn timeout | Retry có thể tạo tác động hai lần |
-| Lệnh nằm trong pipeline, socket đứt giữa chừng | Một phần lệnh có thể đã được thực thi | Không thể coi cả pipeline thành công hoặc thất bại nguyên khối |
-| Client bị giới hạn output buffer rồi ngắt | Một số lệnh có thể đã hoàn thành | Cần kiểm tra backlog và tải trước khi retry |
+| TCP connection failed | Command was normally never sent | Safe to retry per connect/backoff policy |
+| Network failed before command reached Redis | May not have executed | Client usually cannot prove state from timeout alone |
+| Redis executed, reply lost in transit | Command took effect, yet client timed out | Retrying can produce double side effects |
+| Pipelined commands, socket dropped mid-batch | A subset of commands may have executed | Cannot treat the whole pipeline as atomically succeeded or failed |
+| Client hit output buffer limit and got dropped | Some commands may have finished | Inspect backlog and load before retrying |
 
-Ví dụ `INCR stock:reserved` không idempotent: retry cùng một thao tác có thể tăng hai lần. `SET key fixedValue` thường có hiệu ứng cuối giống nhau nếu không có thay đổi xen vào, nhưng retry vẫn có thể làm sai ngữ nghĩa khi có TTL, phiên bản dữ liệu hoặc thao tác song song. Chọn chính sách retry theo **loại lệnh và yêu cầu nghiệp vụ**, sử dụng idempotency key, phiên bản hoặc cơ chế giao dịch phù hợp khi cần.
+For example, `INCR stock:reserved` is not idempotent: retrying the same operation can increment twice. `SET key fixedValue` typically yields the same final state if no concurrent writes intervened, yet retrying can still corrupt semantics when TTLs, data versions, or concurrent updates are involved. Choose retry policies by **command type and business requirements**, using idempotency keys, versions, or appropriate transaction mechanisms when needed.
 
-Khi connection tự reconnect, application nên xác định có cần khôi phục `SUBSCRIBE`, trạng thái stream consumer, logic `WATCH`, lựa chọn database hay metadata khác hay không. Không giả định reconnect khôi phục mọi trạng thái gắn với socket cũ.
+When a connection auto-reconnects, the application should verify whether it needs to restore `SUBSCRIBE`s, stream consumer state, `WATCH` logic, database selection, or other metadata. Never assume reconnect restores all state bound to the old socket.
 
-## 10. Quan sát và chẩn đoán tài nguyên trên Redis
+## 10. Observability and resource diagnostics on Redis
 
-Các công cụ sau hỗ trợ kiểm tra mà không cần tải toàn bộ dữ liệu nghiệp vụ:
+The following tools aid inspection without dumping all business data:
 
-| Chỉ số/công cụ | Quan sát | Giới hạn diễn giải |
+| Metric / tool | Observation | Interpretation limits |
 | --- | --- | --- |
-| `INFO clients` | Số client kết nối, blocked clients và chỉ số buffer | Snapshot trên một Redis node, không tự tổng hợp Cluster |
-| `CLIENT LIST` | Các client đang kết nối, idle/age, lệnh gần đây và buffer (tùy phiên bản) | Có thể chứa địa chỉ hoặc thông tin vận hành; dùng với quyền phù hợp |
-| `CONFIG GET maxclients` | Giới hạn connection cấu hình | Còn phụ thuộc giới hạn file descriptor thực tế |
-| `CONFIG GET timeout` | Idle timeout ở server | Không phản ánh command timeout của driver |
-| `CONFIG GET tcp-keepalive` | TCP keepalive | Không bảo đảm phát hiện mọi lỗi mạng ngay lập tức |
-| `CONFIG GET client-output-buffer-limit` | Chính sách ngắt client khi output buffer vượt ngưỡng | Phải xét loại client và phiên bản |
-| `INFO commandstats` | Số lần gọi và thời gian xử lý lệnh theo nhóm | Không gồm độ trễ mạng của từng request Java |
-| `SLOWLOG GET 10` | Những lệnh thực thi lâu trên Redis | Không gồm thời gian gửi/nhận trên mạng |
-| `LATENCY DOCTOR` | Phân tích các sự kiện latency được theo dõi | Phụ thuộc cấu hình latency monitor |
+| `INFO clients` | Connected clients, blocked clients, buffer metrics | Snapshot of a single Redis node; does not aggregate a Cluster |
+| `CLIENT LIST` | Connected clients, idle/age, recent command, buffers (version-dependent) | May expose addresses or operational metadata; use proper permissions |
+| `CONFIG GET maxclients` | Configured connection cap | Still bounded by actual OS file descriptor limits |
+| `CONFIG GET timeout` | Server-side idle timeout | Does not reflect driver command timeout |
+| `CONFIG GET tcp-keepalive` | TCP keepalive | Does not guarantee immediate detection of all network drops |
+| `CONFIG GET client-output-buffer-limit` | Policy for dropping clients exceeding output buffers | Depends on client class and version |
+| `INFO commandstats` | Call counts and execution times per command group | Excludes network latency of Java requests |
+| `SLOWLOG GET 10` | Slow-executing commands on Redis | Excludes network send/receive time |
+| `LATENCY DOCTOR` | Analysis of tracked latency events | Depends on latency monitor configuration |
 
-Ví dụ với Redis local và tài khoản có quyền vận hành:
+Example on local Redis with an authorized operational account:
 
 ```bash
 redis-cli -h 127.0.0.1 -p 6379 INFO clients
@@ -399,43 +399,43 @@ redis-cli -h 127.0.0.1 -p 6379 CONFIG GET client-output-buffer-limit
 redis-cli -h 127.0.0.1 -p 6379 SLOWLOG GET 10
 ```
 
-Các trường của `CLIENT LIST` như `addr`, `age`, `idle`, `cmd`, `qbuf`, `obl`, `oll`, `omem`, `flags` thường hữu ích khi tìm client bị chậm hoặc giữ output buffer lớn; tên và ý nghĩa của trường có thể thay đổi giữa các phiên bản. Khi lệnh quản trị bị ACL chặn, không nới quyền của tài khoản ứng dụng chỉ để đọc chỉ số: dùng một tài khoản quan sát/vận hành có phân quyền phù hợp.
+`CLIENT LIST` fields such as `addr`, `age`, `idle`, `cmd`, `qbuf`, `obl`, `oll`, `omem`, and `flags` are often helpful when hunting slow clients or large output buffers; exact field names and semantics can vary across versions. When admin commands are restricted by ACL, do not widen the application account's permissions just to read metrics: use a properly scoped observability/operations account.
 
-### 10.1. Metric phía Java cần thu thập
+### 10.1. Client-side Java metrics to collect
 
-- **Pool:** active/idle/waiting connections, thời gian mượn, số lần hết chỗ, lỗi validation/reconnect.
-- **Command:** tỷ lệ timeout, tần suất retry, độ trễ p50/p95/p99 theo lệnh, số lệnh in-flight hoặc queue length.
-- **Payload:** số byte gửi/nhận, kích thước batch, số phần tử trong kết quả lớn.
-- **JVM:** heap usage, GC pause, event-loop saturation, thread-blocking, callback backlog.
-- **Mạng:** RTT, số lần disconnect, TLS handshake/reconnect, packet loss hoặc giới hạn băng thông nếu có.
+- **Pool:** active/idle/waiting connections, borrow time, exhaustion counts, validation/reconnect errors.
+- **Command:** timeout rate, retry frequency, per-command p50/p95/p99 latency, in-flight command count or queue depth.
+- **Payload:** bytes sent/received, batch size, element counts in large results.
+- **JVM:** heap usage, GC pauses, event-loop saturation, thread blocking, callback backlog.
+- **Network:** RTT, disconnect counts, TLS handshakes/reconnects, packet loss, or bandwidth throttling if present.
 
-Đừng đồng nhất hai chỉ số: `SLOWLOG` cho biết thời gian lệnh thực thi ở Redis, còn timer ở Java thường gồm xếp hàng, round-trip và giải mã. Nếu Redis báo lệnh nhanh nhưng Java p99 cao, cần kiểm tra mạng, pool, hàng đợi driver, event loop, GC hoặc payload. Nếu cả `SLOWLOG` và Java đều cao, hãy xem lại lệnh, dữ liệu, contention và tải server.
+Never conflate two metrics: `SLOWLOG` reports server-side command execution duration, while Java timers usually encompass queuing, round-trip time, and decoding. If Redis reports fast commands while Java p99 spikes, inspect the network, pool, driver queues, event loop, GC, or payload sizes. If both `SLOWLOG` and Java are high, investigate commands, data shapes, contention, and server load.
 
-## 11. Tình huống thực tế: cache và leaderboard trong một API
+## 11. Real-world scenario: cache and leaderboard in one API
 
-Một API xây trang chủ cần:
+A homepage API needs to:
 
-1. `GET cache:home:17` để lấy giao diện cache.
-2. `HGET profile:17 displayName` và `HGET profile:17 avatar` khi cache miss.
-3. `ZRANGE leaderboard:week 0 19 REV WITHSCORES` để hiển thị top 20.
+1. `GET cache:home:17` to fetch the cached view.
+2. `HGET profile:17 displayName` and `HGET profile:17 avatar` on cache miss.
+3. `ZRANGE leaderboard:week 0 19 REV WITHSCORES` to display the top 20.
 
-Nếu tuần tự đợi từng lệnh, đường miss có thể tốn nhiều round-trip. Một kết nối bất đồng bộ hoặc pipeline có thể gửi `HGET` và `ZRANGE` gần nhau và xử lý kết quả khi hoàn tất; `HMGET profile:17 displayName avatar` có thể gom hai truy vấn Hash thành một lệnh phù hợp hơn trong trường hợp này.
+Waiting sequentially for every command on the miss path costs multiple round trips. An asynchronous connection or pipeline can dispatch `HGET` and `ZRANGE` close together and handle results once complete; `HMGET profile:17 displayName avatar` can combine the two Hash lookups into a single command more cleanly here.
 
-Tuy nhiên, không nên lúc nào cũng gửi tất cả lệnh trước khi biết cache hit/miss. Khi `GET cache:home:17` hit và đã chứa dữ liệu cần thiết, các lệnh truy vấn bổ sung sẽ làm tăng công việc vô ích. Thiết kế tốt tính cả **phụ thuộc dữ liệu và xác suất cache hit**, không chỉ tìm mọi cơ hội để pipeline.
+However, do not blindly fire all commands before knowing whether the cache hit or missed. When `GET cache:home:17` hits and already holds the needed data, extra speculative queries create wasted work. Good design accounts for **data dependencies and cache-hit probability**, not merely chasing every pipelining opportunity.
 
-Nếu nhiều request cùng cập nhật số lượt xem bằng `INCR stats:views`, thao tác tăng trên Redis là đơn lệnh nguyên tử, nhưng retry sau timeout không bảo đảm “một request tăng đúng một lần”. Cần cơ chế dedup/idempotency nếu đó là yêu cầu nghiệp vụ, hoặc chấp nhận số đếm gần đúng nếu phù hợp.
+If concurrent requests increment view counts with `INCR stats:views`, the increment in Redis is single-command atomic, yet retrying after a timeout does not guarantee "one request increments exactly once." Add deduplication/idempotency if required by business rules, or accept approximate counts where suitable.
 
-### 11.1. Vì sao không trộn consumer blocking vào connection phục vụ GET?
+### 11.1. Why not mix blocking consumers onto the connection serving GETs?
 
-API cache cần đáp ứng nhanh, trong khi consumer có thể gọi `XREADGROUP ... BLOCK 5000` để chờ sự kiện. Một blocking request chiếm connection có thể làm các lệnh phía sau trên chính connection đó phải đợi. Dành connection/đường xử lý riêng cho consumer và đo giới hạn đồng thời giúp bảo vệ p99 của API cache.
+A cache API needs low-latency responses, whereas a consumer might call `XREADGROUP ... BLOCK 5000` to await events. One blocking request occupying a connection can force subsequent commands on that connection to wait behind it. Dedicating separate connections/paths to consumers and bounding concurrency protects cache API p99.
 
-## 12. Thực hành có kiểm soát
+## 12. Controlled practice
 
-**Điều kiện:** một Redis thử nghiệm hoặc instance riêng, cổng đúng cấu hình, không dùng máy production. Các key thực hành có prefix `lab:conn:`.
+**Prerequisites:** a test Redis or dedicated instance on the proper port; never use a production host. Practice keys use the `lab:conn:` prefix.
 
-### 12.1. Tạo dữ liệu nhỏ và kiểm tra kết nối
+### 12.1. Creating small data and inspecting connections
 
-Trong terminal với `redis-cli`:
+In a terminal with `redis-cli`:
 
 ```bash
 redis-cli -h 127.0.0.1 -p 6379 PING
@@ -444,94 +444,94 @@ redis-cli -h 127.0.0.1 -p 6379 GET lab:conn:user:17
 redis-cli -h 127.0.0.1 -p 6379 TTL lab:conn:user:17
 ```
 
-Với mỗi dòng `redis-cli` như trên, tiến trình CLI mới tạo connection riêng. Đây là **ví dụ để quan sát chi phí mở/đóng**; không phải ví dụ về kết nối lâu dài. Muốn giữ một connection để gõ nhiều lệnh, mở phiên tương tác `redis-cli -h 127.0.0.1 -p 6379`, rồi nhập từng lệnh và dùng `QUIT` khi xong.
+Each `redis-cli` invocation above spawns a CLI process with its own connection. This is an **illustration to observe open/close overhead**, not an example of persistent connections. To keep one connection open for multiple commands, open an interactive session `redis-cli -h 127.0.0.1 -p 6379`, enter commands one by one, and type `QUIT` when finished.
 
-### 12.2. Quan sát client trong lúc ứng dụng giữ kết nối
+### 12.2. Observing clients while an application holds a connection
 
-Mở hai terminal:
+Open two terminals:
 
-1. Terminal A: mở `redis-cli` tương tác và giữ cửa sổ đang kết nối.
-2. Terminal B: dùng `INFO clients` và `CLIENT LIST` để xem các client và giá trị `idle`/`age`; lưu ý chính lệnh quan sát cũng tạo thêm kết nối tạm thời.
+1. Terminal A: open interactive `redis-cli` and leave the window connected.
+2. Terminal B: run `INFO clients` and `CLIENT LIST` to observe connected clients and `idle`/`age` values; note that the inspection command itself temporarily creates another connection.
 
-Sau đó đóng terminal A và kiểm tra lại. Quan sát số lượng client có thể thay đổi do chính thao tác quan sát, Redis process khác hoặc chương trình khác. Không kỳ vọng `connected_clients` cố định bằng một con số cứng.
+Then close Terminal A and recheck. Observed client counts may fluctuate due to the inspection itself, other Redis processes, or background tools. Do not expect `connected_clients` to remain fixed at a rigid number.
 
-### 12.3. So sánh tuần tự với pipeline trên môi trường thử nghiệm
+### 12.3. Comparing sequential vs. pipelined execution in a test environment
 
-Chạy ví dụ Java Lettuce ở mục 6 trên Redis riêng và kiểm tra ba lệnh có kết quả theo thứ tự. Sau đó thử một phiên bản gửi lệnh async với **auto-flush mặc định** và chờ kết quả theo các future; so sánh bằng số liệu khi tăng số lệnh vừa phải, chẳng hạn 10, 50, 100 lệnh trên tập key nhỏ.
+Run the Lettuce Java example from Section 6 against a dedicated Redis instance and verify all three commands return results in order. Next, test an async version using **default auto-flush** and wait via futures; compare measured timings as you modestly scale command count—such as 10, 50, and 100 commands over a small keyset.
 
-Ghi lại:
+Record:
 
-| Phép đo | Tuần tự chờ kết quả | Gửi nhiều lệnh trước khi chờ |
+| Measurement | Wait sequentially per result | Send multiple commands before waiting |
 | --- | --- | --- |
-| Số round-trip phải chờ theo luồng nghiệp vụ | Nhiều | Ít hơn |
-| Thời gian hoàn tất lô trên máy thử nghiệm | Đo thực tế | Đo thực tế |
-| Số lệnh Redis thực thi | Như nhau nếu các lệnh tương đương | Như nhau |
-| Lượng dữ liệu phản hồi | Theo loại lệnh | Theo loại lệnh, không tự giảm |
-| Bộ nhớ/future đang chờ | Ít hơn khi thực thi tuần tự | Có thể tăng theo số request in-flight |
+| Network round trips waited along business flow | More | Fewer |
+| Batch completion time on test machine | Measure empirically | Measure empirically |
+| Redis commands executed | Same for equivalent commands | Same |
+| Reply data volume | Depends on command types | Depends on command types; does not shrink automatically |
+| Memory / pending futures | Lower when strictly sequential | Grows with in-flight request count |
 
-Nếu muốn đo latency mạng cơ sở mà không sinh dữ liệu, có thể dùng `redis-cli --latency -h 127.0.0.1 -p 6379` trên Redis thử nghiệm rồi ngắt bằng `Ctrl+C`. Lệnh này chủ yếu đo độ trễ round-trip của các lần kiểm tra `PING`, không phải benchmark cho một pipeline `HGETALL` hoặc một truy vấn Sorted Set lớn. Để kiểm tra throughput và p99, dùng workload đại diện, ít nhất vài lượt chạy và các kết quả có thể đối chiếu.
+To measure baseline network latency without generating data, you can run `redis-cli --latency -h 127.0.0.1 -p 6379` against a test Redis and interrupt with `Ctrl+C`. This primarily measures round-trip latency of `PING` probes, not a benchmark for a large `HGETALL` pipeline or heavy Sorted Set query. To test throughput and p99, use a representative workload across multiple runs and comparable baselines.
 
-Kết thúc thực hành, chỉ xóa key thử nghiệm do bạn tạo:
+When done practicing, delete only the test keys you created:
 
 ```bash
 redis-cli -h 127.0.0.1 -p 6379 DEL lab:conn:user:17
 ```
 
-Không sử dụng `FLUSHALL` hoặc dọn dữ liệu không thuộc phạm vi bài thực hành.
+Do not use `FLUSHALL` or touch data outside this exercise's scope.
 
-## 13. Những lỗi thiết kế thường gặp
+## 13. Common design pitfalls
 
-| Triệu chứng | Nguyên nhân cần xem xét | Hướng xử lý |
+| Symptom | Cause to investigate | Remediation |
 | --- | --- | --- |
-| CPU/TLS handshake tăng theo request | Mở connection mới cho mỗi lệnh hoặc mỗi HTTP request | Giữ client lâu dài và tái sử dụng connection |
-| Redis có ít lệnh chậm nhưng Java timeout | Nhiều round-trip, pool wait, queue, event loop bị chặn, mạng | Đo riêng acquire/connect/command/response và p99 |
-| Pool thường xuyên hết chỗ | Giữ connection quá lâu hoặc pool quá nhỏ so với đồng thời hữu ích | Thu hẹp phạm vi mượn và đo lại pool size |
-| `maxclients` hoặc `Too many open files` | Quá nhiều socket, file descriptor không đủ | Giảm churn, kiểm soát pool và giới hạn OS |
-| Memory Redis tăng khi pipeline lớn | Client chậm đọc phản hồi; output buffer lớn | Giảm lô và byte phản hồi, backpressure, kiểm tra `CLIENT LIST` |
-| Redis từ chối subscriber chậm | Pub/Sub output buffer vượt giới hạn | Kiểm soát tốc độ publish, scale subscriber và thiết kế xử lý |
-| Request cache bị kẹt sau lệnh blocking | Dùng chung connection không phù hợp | Tách connection blocking/consumer khỏi đường cache |
-| Sau reconnect có dữ liệu ghi hai lần | Retry lệnh đã thực thi nhưng mất phản hồi | Thiết kế idempotency và xử lý kết quả mơ hồ |
-| Pipeline qua Redis Cluster trả lỗi slot | Nhiều key ở slot khác hoặc client không cluster-aware | Định tuyến theo node/slot, chọn lệnh/key phù hợp |
+| CPU/TLS handshakes scale with request rate | Opening a new connection per command or HTTP request | Maintain a long-lived client and reuse connections |
+| Few slow Redis commands yet Java times out | Excessive round trips, pool waits, queues, blocked event loops, network | Measure acquire/connect/command/response separately and p99 |
+| Pool frequently exhausts | Holding connections too long or pool too small for useful concurrency | Narrow borrow scope and re-tune pool size |
+| `maxclients` or `Too many open files` | Too many sockets or insufficient file descriptors | Cut churn, bound pools and OS limits |
+| Redis memory climbs during big pipelines | Client reads replies slowly; large output buffers | Shrink batches and reply bytes, apply backpressure, check `CLIENT LIST` |
+| Redis disconnects slow subscribers | Pub/Sub output buffer exceeded limit | Control publish rate, scale subscribers, optimize processing |
+| Cache requests stall behind blocking commands | Improper connection sharing | Separate blocking/consumer connections from cache paths |
+| Duplicate writes after reconnect | Retrying commands that succeeded before reply was lost | Design idempotency and handle ambiguous outcomes |
+| Pipeline against Redis Cluster returns slot errors | Keys span different slots or client is not cluster-aware | Route per node/slot, adjust command/key design |
 
-## 14. Quy tắc quyết định khi thiết kế hệ thống
+## 14. Decision rules for system design
 
-1. **Giữ client Redis theo vòng đời ứng dụng.** Tránh chi phí khởi tạo socket/TLS/ACL lặp lại ở mỗi request.
-2. **Chọn abstraction đúng driver.** Dùng pool cho `Jedis` đồng bộ; tận dụng connection async thread-safe của Lettuce cho lệnh thông thường nhưng vẫn giới hạn in-flight.
-3. **Gộp những lệnh không phụ thuộc kết quả nhau.** Dùng `MGET`/`HMGET` hoặc pipelining hợp lý để giảm round-trip; không pipeline các lệnh mà logic cần kết quả trước để quyết định lệnh sau.
-4. **Giới hạn byte và số lệnh trong mỗi batch.** Đặc biệt cẩn thận với lệnh trả collection lớn; theo dõi bộ nhớ ở client và output buffer ở server.
-5. **Tách các phiên có trạng thái hoặc lệnh chặn.** Pub/Sub, blocking reads, `WATCH`/`MULTI`/`EXEC` cần đúng một lifecycle connection rõ ràng.
-6. **Đặt timeout theo lớp, backpressure và retry có ngữ nghĩa.** Timeout không có nghĩa lệnh chưa chạy; tăng số connection không sửa được server quá tải.
-7. **Quan sát từ cả hai phía.** Kết hợp `INFO clients`, `CLIENT LIST`, `SLOWLOG` với metric Java pool/queue/latency để tìm đúng điểm nghẽn.
-8. **Tính đến triển khai thực tế.** Redis Cluster, Sentinel, TLS, firewall, container/Kubernetes và sự cố failover đều ảnh hưởng địa chỉ kết nối, tốc độ reconnect và quản lý resource.
+1. **Keep the Redis client tied to application lifecycle.** Avoid repeated socket/TLS/ACL initialization on every request.
+2. **Pick the right driver abstraction.** Use pooling for synchronous `Jedis`; leverage Lettuce's thread-safe async connection for normal commands while still capping in-flight work.
+3. **Group independent commands.** Use `MGET`/`HMGET` or sensible pipelining to cut round trips; do not pipeline commands whose subsequent logic depends on earlier results.
+4. **Bound bytes and command counts per batch.** Be especially careful with commands returning large collections; watch client memory and server output buffers.
+5. **Isolate stateful or blocking sessions.** Pub/Sub, blocking reads, and `WATCH`/`MULTI`/`EXEC` each need a clear, dedicated connection lifecycle.
+6. **Set layered timeouts, backpressure, and semantic retries.** A timeout does not mean a command did not run; adding connections does not cure an overloaded server.
+7. **Observe from both sides.** Combine `INFO clients`, `CLIENT LIST`, and `SLOWLOG` with Java pool/queue/latency metrics to pinpoint the real bottleneck.
+8. **Account for real deployment topology.** Redis Cluster, Sentinel, TLS, firewalls, containers/Kubernetes, and failovers all affect endpoints, reconnect speed, and resource management.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-**Câu 1.** Vì sao tạo `RedisClient` và TCP connection trong mỗi HTTP request thường có chi phí lớn hơn việc tái sử dụng connection? Khi nào việc đóng connection là bắt buộc?
+**Question 1.** Why does creating a `RedisClient` and TCP connection inside every HTTP request usually cost far more than reusing connections? When is closing a connection mandatory?
 
-**Câu 2.** Với 200 lệnh nhỏ, mạng RTT 2 ms, điều gì xảy ra khi client chờ tuần tự 200 phản hồi? Pipelining có thay đổi độ phức tạp của lệnh `HGETALL` hoặc `ZRANGE` không?
+**Question 2.** With 200 small commands and a 2 ms network RTT, what happens when the client waits sequentially for 200 replies? Does pipelining change the Big-O complexity of `HGETALL` or `ZRANGE`?
 
-**Câu 3.** Pipeline `HSET key f v` và `EXPIRE key 60` có đảm bảo cả hai đều thực thi hoặc đều không thực thi không? Phải dùng kỹ thuật nào nếu cần ràng buộc giữa nhiều lệnh?
+**Question 3.** Does pipelining `HSET key f v` and `EXPIRE key 60` guarantee both execute or neither executes? Which technique must be used when multiple commands must be coupled?
 
-**Câu 4.** Vì sao Lettuce có thể chia sẻ connection async cho các lệnh thường, còn Jedis sync thường cần mượn một instance trong pool? Đâu là giới hạn tài nguyên chung của cả hai cách?
+**Question 4.** Why can Lettuce share an async connection for normal commands while synchronous Jedis generally borrows an instance from a pool? What common resource limits apply to both approaches?
 
-**Câu 5.** Tại sao không nên chạy `BLPOP ... 0` trên connection đang phục vụ GET độ trễ thấp? `WATCH`/`MULTI`/`EXEC` cần được giữ trên cùng connection vì sao?
+**Question 5.** Why should you avoid running `BLPOP ... 0` on a connection serving low-latency GETs? Why must `WATCH`/`MULTI`/`EXEC` stay on the exact same connection?
 
-**Câu 6.** Ứng dụng timeout khi `INCR` và tự gửi lại. Có chắc giá trị chỉ tăng một lần không? Nếu yêu cầu nghiệp vụ là đúng một lần, bạn phải thiết kế gì thêm?
+**Question 6.** An application times out during `INCR` and automatically resends it. Is the value guaranteed to increment only once? If business rules demand once-only semantics, what else must you design?
 
-**Câu 7.** Redis `SLOWLOG` cho thấy các lệnh đều nhanh nhưng Java p99 cao. Những metric nào của pool, driver, JVM và network cần kiểm tra?
+**Question 7.** Redis `SLOWLOG` shows fast commands yet Java p99 is high. Which pool, driver, JVM, and network metrics should you inspect?
 
-**Gợi ý đáp án:** (1) Tái sử dụng tránh handshake và cấp phát lặp lại, đóng khi ứng dụng dừng hoặc phiên bị lỗi/không dùng nữa. (2) Tuần tự tốn khoảng 400 ms chỉ cho RTT trong mô hình lý tưởng, pipeline giảm chờ nhưng không giảm Big-O. (3) Không, dùng transaction/script hoặc một lệnh nguyên tử chuyên biệt khi hợp lý. (4) Khác cam kết thread-safe và API đồng thời; cả hai phải giới hạn socket, in-flight, bộ nhớ và thời gian chờ. (5) Lệnh chặn có thể giữ đường yêu cầu; transaction/WATCH có trạng thái theo phiên. (6) Không, cần idempotency/dedup và chính sách retry theo ngữ nghĩa. (7) Pool wait, in-flight queue, byte phản hồi, RTT, GC, event loop, reconnect, command timeout và tải server.
+**Answer hints:** (1) Reusing avoids repeated handshakes and allocations; close on shutdown or when a session is broken/no longer needed. (2) Sequential waiting spends roughly 400 ms on RTT alone in an idealized model; pipelining cuts wait cycles without reducing Big-O. (3) No; use transactions/scripts or an appropriate atomic single command. (4) Different thread-safety guarantees and concurrency APIs; both must bound sockets, in-flight requests, memory, and wait time. (5) Blocking commands can stall the command path; transactions/WATCH carry session-scoped state. (6) No; requires idempotency/dedup and semantic retry policy. (7) Pool wait, in-flight queue, reply bytes, RTT, GC, event loop, reconnects, command timeout, and server load.
 
-## Tài liệu tham khảo
+## References
 
-- [Redis pipelining — cơ chế gửi nhiều lệnh và giới hạn batch](https://redis.io/docs/latest/develop/using-commands/pipelining/)
-- [Redis client handling — vòng đời connection và buffer](https://redis.io/docs/latest/develop/reference/clients/)
-- [Redis `CLIENT LIST` — trạng thái và bộ nhớ từng connection](https://redis.io/docs/latest/commands/client-list/)
-- [Redis `INFO` — các chỉ số `clients`, `commandstats`](https://redis.io/docs/latest/commands/info/)
+- [Redis pipelining — sending multiple commands and batch limits](https://redis.io/docs/latest/develop/using-commands/pipelining/)
+- [Redis client handling — connection lifecycle and buffers](https://redis.io/docs/latest/develop/reference/clients/)
+- [Redis `CLIENT LIST` — per-connection state and memory](https://redis.io/docs/latest/commands/client-list/)
+- [Redis `INFO` — `clients` and `commandstats` metrics](https://redis.io/docs/latest/commands/info/)
 - [Redis transactions — `MULTI`, `EXEC`, `WATCH`](https://redis.io/docs/latest/develop/using-commands/transactions/)
-- [Redis Pub/Sub và RESP](https://redis.io/docs/latest/develop/pubsub/)
-- [Redis Streams — consumer groups và đọc block](https://redis.io/docs/latest/develop/data-types/streams/)
-- [Lettuce — advanced usage, pipelining và connection sharing](https://redis.github.io/lettuce/advanced-usage/)
-- [Jedis — tài liệu client Java](https://redis.io/docs/latest/develop/clients/jedis/)
+- [Redis Pub/Sub and RESP](https://redis.io/docs/latest/develop/pubsub/)
+- [Redis Streams — consumer groups and blocking reads](https://redis.io/docs/latest/develop/data-types/streams/)
+- [Lettuce — advanced usage, pipelining, and connection sharing](https://redis.github.io/lettuce/advanced-usage/)
+- [Jedis — Java client documentation](https://redis.io/docs/latest/develop/clients/jedis/)
 
-**Lưu ý phiên bản:** các thuộc tính kết nối, mặc định timeout/output buffer, kiểu RESP, API Jedis/Lettuce và hành vi khi reconnect có thể thay đổi giữa các bản Redis và driver. Hãy đối chiếu tài liệu đúng phiên bản đang dùng và đo tải bằng workload đại diện trước khi chọn giới hạn pool, batch hoặc in-flight cho production.
+**Version note:** connection properties, default timeout/output buffer limits, RESP types, Jedis/Lettuce APIs, and reconnect behavior can change across Redis and driver releases. Consult the documentation for your exact versions and load-test with a representative workload before choosing pool, batch, or in-flight limits for production.

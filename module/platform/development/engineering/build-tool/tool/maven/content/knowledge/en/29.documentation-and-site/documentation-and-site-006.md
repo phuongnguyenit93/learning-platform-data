@@ -1,22 +1,22 @@
-# Tổng hợp tài liệu cho dự án nhiều mô-đun bằng Maven Site
+# Aggregating Documentation for Multi-Module Projects with Maven Site
 
-Trong một dự án Java nhiều Maven modules, tài liệu không còn nằm trong một chỗ: mỗi module có source code, API Javadoc, báo cáo dependency, kết quả kiểm thử và hướng dẫn sử dụng riêng. Ở cấp root, nhóm phát triển thường muốn có **một bộ tài liệu thống nhất**: trang giới thiệu, sơ đồ kiến trúc, menu chuyển giữa modules, các báo cáo Maven và **Javadoc tổng hợp** của các public API.
+In a multi-module Java Maven project, documentation no longer lives in one place: each module has its own source code, API Javadoc, dependency report, test results, and usage guides. At the root level, a development team usually wants **one unified documentation bundle**: an introduction page, architecture diagrams, a menu to switch between modules, Maven reports, and **aggregated Javadoc** for the public APIs.
 
-Maven hỗ trợ nhu cầu này thông qua **Maven Site Plugin**, **Doxia/Site Renderer**, **Maven Javadoc Plugin** và các **reporting plugins**. Nhưng một "Maven reactor nhiều mô-đun" không tự đồng nghĩa "một website đã tổng hợp xong".
+Maven supports this requirement through **Maven Site Plugin**, **Doxia/Site Renderer**, **Maven Javadoc Plugin**, and **reporting plugins**. However, a "multi-module Maven reactor" does not automatically mean "an aggregated website is ready".
 
-Ba thao tác cần phân biệt:
+Three operations must be distinguished:
 
-1. **Aggregate Maven projects:** root `pom.xml` dùng `<modules>` để thu thập và build nhiều projects trong một reactor. Đây là mô hình build, chưa phải báo cáo HTML.
-2. **Sinh sites cho từng module:** chạy `mvn site` tại root, Maven tạo site ở `target/site` của root và từng child project. Các thư mục output **vẫn tách biệt**.
-3. **Ghép site để preview và tạo reports tổng hợp:** `site:stage` đưa các module sites vào một cây local có cấu trúc tương tự khi publish; những goal như `javadoc:aggregate` tạo **một báo cáo Javadoc từ nhiều Java modules**.
+1. **Aggregating Maven projects:** the root `pom.xml` uses `<modules>` to collect and build multiple projects in one reactor. This is a build model, not HTML reports.
+2. **Generating sites per module:** running `mvn site` at the root causes Maven to generate sites in `target/site` of the root and each child project. The output directories **remain separate**.
+3. **Assembling the site for preview and generating aggregate reports:** `site:stage` puts module sites into a local tree structured like a published site; goals like `javadoc:aggregate` create **one Javadoc report from multiple Java modules**.
 
-**Điểm dễ sai nhất:** sau `mvn site`, liên kết tương đối từ root site sang child site có thể hỏng khi mở trực tiếp các file `target/site/index.html`. Apache Maven giải thích rằng cấu trúc build output khác cấu trúc deployed site; **`site:stage` là bước phù hợp để kiểm tra navigation của toàn dự án**.
+**Most common mistake:** after `mvn site`, relative links from the root site to child sites may break when opening `target/site/index.html` files directly. Apache Maven explains that the build output structure differs from the deployed site structure; **`site:stage` is the appropriate step to verify navigation across the entire project**.
 
-Bài học này trình bày đầy đủ từ khái niệm, cấu hình POM/reporting/site descriptor, Java 17 lab hai modules, Javadoc aggregate, staging/deployment, đến vấn đề CI/CD, tài liệu sinh tự động, kiểm tra liên kết và các lỗi thực tế.
+This lesson covers everything from concepts, POM/reporting/site descriptor configuration, a two-module Java 17 lab, aggregate Javadoc, and staging/deployment, to CI/CD issues, auto-generated documentation, link checking, and real-world errors.
 
-## 1. Bức tranh tổng thể: build, report, site, stage
+## 1. The Big Picture: Build, Report, Site, Stage
 
-Giả sử repository:
+Suppose a repository:
 
 ```text
 multi-site-lab/
@@ -29,7 +29,7 @@ multi-site-lab/
     └── src/main/java/...
 ```
 
-Reactor giải quyết thứ tự build theo quan hệ `greeting-app -> greeting-api`. Site Plugin được chạy trên những modules trong invocation sẽ sinh HTML của từng project. Javadoc aggregate có thể đọc source/API của nhiều modules để tạo một tập Javadoc chung.
+The reactor resolves build order via the relationship `greeting-app -> greeting-api`. Site Plugin executed on the modules in the invocation generates HTML for each project. Aggregate Javadoc can read sources/APIs from multiple modules to build one shared Javadoc bundle.
 
 ```text
 Maven Reactor
@@ -38,13 +38,13 @@ Maven Reactor
   |
   +-- greeting-api jar        -- site --> greeting-api/target/site/
   |                                \
-  |                                 \  Javadoc của api
+  |                                 \  API Javadoc
   |
   +-- greeting-app jar        -- site --> greeting-app/target/site/
                                    \
-                                    \ Javadoc của app
+                                    \ App Javadoc
 
-Sau đó: site:stage
+Then: site:stage
     root site + module sites + report outputs
           |
           v
@@ -56,53 +56,53 @@ Sau đó: site:stage
           +-- ... Javadoc/report pages ...
 ```
 
-Sơ đồ mô tả nguyên lý. Tên đường dẫn sau stage phụ thuộc `distributionManagement.site`, inheritance và `topSiteURL`; hãy đọc log thực tế thay vì mặc định mọi dự án có cùng path.
+The diagram illustrates the principle. Exact paths after staging depend on `distributionManagement.site`, inheritance, and `topSiteURL`; read actual logs rather than assuming every project has the exact same paths.
 
-### 1.1. Site Plugin không thay default build lifecycle
+### 1.1. Site Plugin Does Not Replace the Default Build Lifecycle
 
-Các phase `compile`, `test`, `package`, `verify`, `install` và `deploy` thuộc **default lifecycle**. Site Plugin được gọi qua site lifecycle hoặc goals riêng.
+The `compile`, `test`, `package`, `verify`, `install`, and `deploy` phases belong to the **default lifecycle**. Site Plugin is invoked via the site lifecycle or dedicated goals.
 
-| Lệnh | Ý nghĩa chính | Có tạo site HTML không? |
+| Command | Primary meaning | Generates HTML site? |
 | --- | --- | --- |
-| `mvn clean verify` | Xóa output cũ, compile, chạy tests, kiểm tra đến verify | Không mặc định |
-| `mvn install` | Build và cài binary/POM vào local repository | Không mặc định |
-| `mvn deploy` | Deploy binary/POM qua Maven default lifecycle | Không mặc định |
-| `mvn site` | Sinh site và reports của modules | Có |
-| `mvn site:stage` | Dựng cây site xem thử từ output đã có | Không tự sinh lại tất cả input site |
-| `mvn site:deploy` | Công bố tài liệu theo `distributionManagement.site` | Có side effect publication |
-| `mvn site:stage-deploy` | Công bố site đến staging location được cấu hình | Có thể là remote staging |
-| `mvn javadoc:aggregate` | Sinh báo cáo API tổng hợp | Chỉ Javadoc, không toàn bộ site |
+| `mvn clean verify` | Deletes old output, compiles, runs tests, checks up to `verify` | Not by default |
+| `mvn install` | Builds and installs binary/POM into local repository | Not by default |
+| `mvn deploy` | Deploys binary/POM via Maven default lifecycle | Not by default |
+| `mvn site` | Generates site and reports for modules | Yes |
+| `mvn site:stage` | Builds preview site tree from existing outputs | Does not regenerate all site inputs |
+| `mvn site:deploy` | Publishes documentation per `distributionManagement.site` | Has publication side effect |
+| `mvn site:stage-deploy` | Publishes site to configured staging location | May be remote staging |
+| `mvn javadoc:aggregate` | Generates aggregated API report | Only Javadoc, not the full site |
 
-**Không nhầm `mvn deploy` và `mvn site:deploy`.** Một lệnh nhắm đến Maven artifact repository, lệnh kia nhắm đến site hosting/URL. Chúng có thể yêu cầu credentials và quy trình release khác nhau.
+**Do not confuse `mvn deploy` and `mvn site:deploy`.** One targets a Maven artifact repository, while the other targets site hosting/URL. They may require different credentials and release workflows.
 
-### 1.2. Aggregator khác parent
+### 1.2. Aggregator Differs from Parent
 
-- **Aggregator:** `<modules>` điều phối những projects thuộc build.
-- **Parent POM:** `<parent>` trong child cho phép kế thừa properties, pluginManagement, reporting và metadata.
-- **Project dependency:** `<dependencies>` diễn đạt app thực sự sử dụng JAR của api; `<modules>` **không tự đưa classes lên classpath**.
+- **Aggregator:** `<modules>` orchestrates which projects belong to the build.
+- **Parent POM:** `<parent>` in a child enables inheriting properties, `pluginManagement`, reporting, and metadata.
+- **Project dependency:** `<dependencies>` expresses that `app` actually uses `api`'s JAR; `<modules>` **does not automatically place classes onto the classpath**.
 
-Một root có thể vừa là parent vừa là aggregator, như lab. Nhưng trong workspace thực, parent và aggregator có thể là hai POM khác nhau. Khi reports/plugin config không xuất hiện ở child, hãy xem `effective-pom` và parent reference thay vì chỉ nhìn modules list.
+A root can be both parent and aggregator, as in this lab. However, in real workspaces, parent and aggregator may be two separate POMs. When reports/plugin configs do not appear in a child, inspect `effective-pom` and `<parent>` references instead of looking only at `<modules>`.
 
-## 2. Những thành phần tạo nên site
+## 2. Components That Make Up a Site
 
-Maven Site dùng các nguồn dữ liệu khác nhau:
+Maven Site uses different data sources:
 
-| Nguồn | Vị trí ví dụ | Kết quả |
+| Source | Example location | Result |
 | --- | --- | --- |
-| Metadata project | `pom.xml`: `name`, `description`, modules | Tên site, Project Info pages |
-| Tài liệu Markdown | `src/site/markdown/*.md` | HTML pages tùy chỉnh |
-| Tài liệu APT/FML/XDoc | `src/site/apt`, `fml`, `xdoc` | HTML theo Doxia markup |
+| Project metadata | `pom.xml`: `name`, `description`, `modules` | Site name, Project Info pages |
+| Markdown documentation | `src/site/markdown/*.md` | Custom HTML pages |
+| APT/FML/XDoc documentation | `src/site/apt`, `fml`, `xdoc` | HTML via Doxia markup |
 | Site descriptor | `src/site/site.xml` | Skin, menus, navigation |
 | Static assets | `src/site/resources/images`/`css` | Images, CSS |
 | Reporting plugins | `<reporting><plugins>` | Dependency/Javadoc/other reports |
-| Build outputs | `target/classes`, generated sources | Input cho một số Javadoc reports |
-| Site staging | `site:stage` | Cây thư mục HTML xem thử |
+| Build outputs | `target/classes`, generated sources | Inputs for certain Javadoc reports |
+| Site staging | `site:stage` | Preview HTML directory tree |
 
-**Doxia** thực hiện rendering markup vào HTML theo Site Plugin. Một Markdown extension riêng của GitHub không chắc được Doxia hỗ trợ giống hệt. Cần preview đúng generated HTML, đặc biệt bảng, heading anchors, code blocks, Unicode và links.
+**Doxia** renders markup into HTML via Site Plugin. A GitHub-specific Markdown extension is not guaranteed to be supported identically by Doxia. Preview the actual generated HTML, especially tables, heading anchors, code blocks, Unicode, and links.
 
-### 2.1. Mapping source files sang HTML
+### 2.1. Mapping Source Files to HTML
 
-Với Maven Site Plugin 3.22.0, một số mappings thông thường:
+With Maven Site Plugin 3.22.0, common mappings:
 
 ```text
 src/site/markdown/index.md             -> target/site/index.html
@@ -112,45 +112,45 @@ src/site/fml/faq.fml                    -> target/site/faq.html
 src/site/resources/images/logo.png     -> target/site/images/logo.png
 ```
 
-Những directories `src/site/markdown`, `apt`, `fml`, `xdoc` và `resources` là conventions của Site Plugin. Không cần tạo tất cả nếu dự án chỉ dùng Markdown.
+Directories `src/site/markdown`, `apt`, `fml`, `xdoc`, and `resources` are Site Plugin conventions. You do not need to create all of them if the project only uses Markdown.
 
-### 2.2. Reporting khác build/plugins
+### 2.2. Reporting Differs from `build/plugins`
 
 ```xml
 <build>
     <plugins>
-        <!-- plugins phục vụ compile, test, package, goals -->
+        <!-- plugins for compile, test, package, goals -->
     </plugins>
 </build>
 
 <reporting>
     <plugins>
-        <!-- plugins sinh báo cáo phục vụ Maven Site -->
+        <!-- plugins generating reports for Maven Site -->
     </plugins>
 </reporting>
 ```
 
-Đây là snippet minh họa. Một Maven Javadoc Plugin trong `build/plugins` có thể hỗ trợ goals gọi trực tiếp, nhưng **muốn chọn các reports hiển thị trong site**, cần cấu hình reporting/`reportSets` đúng. `pluginManagement` chỉ quản lý version/config của plugin khi được sử dụng, không tự buộc site aggregate mọi report.
+This is an illustrative snippet. A Maven Javadoc Plugin in `build/plugins` can support directly invoked goals, but **to select reports displayed on the site**, proper reporting/`reportSets` configuration is needed. `pluginManagement` only manages a plugin's version/config when used; it does not force the site to aggregate every report.
 
-### 2.3. Site menu chỉ trỏ tới content thật
+### 2.3. Site Menus Only Point to Real Content
 
-Site descriptor có các menu đặc biệt:
-- `<menu ref="modules"/>`: links đến các child module sites.
-- `<menu ref="parent"/>`: link đến parent site khi có parent phù hợp.
-- `<menu ref="reports"/>`: links đến reports đã được sinh.
-- `<menu name="...">`: những links do bạn tự định nghĩa.
+The site descriptor has special menus:
+- `<menu ref="modules"/>`: links to child module sites.
+- `<menu ref="parent"/>`: link to the parent site when a suitable parent exists.
+- `<menu ref="reports"/>`: links to reports that have been generated.
+- `<menu name="...">`: links you define manually.
 
-**Menu được tạo không đồng nghĩa target đã tồn tại.** Nếu bạn thêm `<item href="architecture.html">` ở descriptor root rồi cho child kế thừa descriptor mà child không có `architecture.md`, link trên child có thể hỏng. Nên phân biệt navigation chung và navigation riêng từng module.
+**A generated menu does not mean the target already exists.** If you add `<item href="architecture.html">` in the root descriptor and let children inherit that descriptor when a child lacks `architecture.md`, the link on the child site may break. Separate shared navigation from module-specific navigation.
 
-## 3. Site riêng từng module và staging tree
+## 3. Per-Module Sites and Staging Tree
 
-Khi chạy:
+When running:
 
 ```bash
 mvn -B -ntp site
 ```
 
-ở root, sites thường nằm tại:
+at the root, sites typically reside at:
 
 ```text
 target/site/                         # root
@@ -158,31 +158,31 @@ greeting-api/target/site/            # API module
 greeting-app/target/site/            # app module
 ```
 
-Đây là output paths **tính từ root hiện tại**. Vì mỗi site ở một thư mục `target/site` riêng, relative links giữa chúng có thể chưa phù hợp.
+These are output paths **relative to the current root**. Because each site sits in its own `target/site` folder, relative links between them may not resolve yet.
 
-Sau khi hoàn tất generation:
+After generation completes:
 
 ```bash
 mvn -B -ntp site:stage
 ```
 
-Site Plugin dựng local staging tree, mặc định thường ở `target/staging` của aggregator hoặc directory được cấu hình. Staging giúp bạn bấm links như khi sites được publish. Goal **không upload** HTML đến remote theo nghĩa của `site:deploy`.
+Site Plugin builds a local staging tree, typically under `target/staging` of the aggregator or a configured directory. Staging lets you click links as if the sites were deployed. The goal **does not upload** HTML to a remote host in the sense of `site:deploy`.
 
-### 3.1. `site:stage` khác `site:stage-deploy`
+### 3.1. `site:stage` Differs from `site:stage-deploy`
 
-`site:stage` là local preview; `site:stage-deploy` triển khai tới một **staging URL**, có thể remote. Đừng chạy stage-deploy để "xem thử" khi chưa biết nó sẽ ghi vào host/repository nào.
+`site:stage` is a local preview; `site:stage-deploy` deploys to a **staging URL**, which may be remote. Do not run `stage-deploy` to "preview" without knowing which host/repository it will write to.
 
-Site Plugin `site:stage` có các options:
-- `stagingDirectory`: đường dẫn local absolute khi muốn đặt ở vị trí khác.
-- `topSiteURL`: điều chỉnh top distribution-management site URL dùng để tính đường dẫn module nếu auto calculation không phù hợp.
-- `inputDirectory`: site/report output directory; mặc định dựa trên `project.reporting.outputDirectory`.
-- `skip`/`skipDeploy`: các cờ bỏ qua khi thật sự cần theo policy.
+Site Plugin `site:stage` has options:
+- `stagingDirectory`: absolute local path when placing it in a different location.
+- `topSiteURL`: adjusts the top `distributionManagement` site URL used to compute module paths if auto-calculation is unsuitable.
+- `inputDirectory`: site/report output directory; defaults based on `project.reporting.outputDirectory`.
+- `skip`/`skipDeploy`: skip flags when genuinely needed by policy.
 
-**Không đổi `stagingDirectory` lung tung trong reactor** khiến nhiều modules ghi vào cùng một shared path từ các goals không có ý định chạy aggregate. Dùng cấu hình được document và kiểm tra log.
+**Do not randomly alter `stagingDirectory` inside a reactor** causing multiple modules to overwrite a shared path from goals not intended to run as aggregates. Use documented configuration and inspect logs.
 
-### 3.2. Site publish và binary publish là hai release streams
+### 3.2. Site Publishing and Binary Publishing Are Two Release Streams
 
-`distributionManagement.repository` và `distributionManagement.site` là hai trường khác nhau:
+`distributionManagement.repository` and `distributionManagement.site` are two distinct elements:
 
 ```xml
 <distributionManagement>
@@ -197,23 +197,23 @@ Site Plugin `site:stage` có các options:
 </distributionManagement>
 ```
 
-Đây là **ví dụ để giải thích**, không phải endpoints thật. Domain `example.invalid` có chủ đích không hoạt động; **không chạy deploy tới các URLs minh họa**. Binary repository nhận JAR/POM, site hosting nhận HTML, images, CSS và report pages. Từng stream cần quyền, kiểm thử và rollback thích hợp.
+This is an **explanatory example**, not real endpoints. The `example.invalid` domain intentionally does not resolve; **do not run deploy against illustrative URLs**. Binary repositories receive JAR/POM files, whereas site hosting receives HTML, images, CSS, and report pages. Each stream needs appropriate permissions, verification, and rollback.
 
-## 4. Javadoc riêng và Javadoc tổng hợp
+## 4. Per-Module Javadoc and Aggregate Javadoc
 
-Một module Java có thể sinh Javadoc riêng qua `javadoc:javadoc` hoặc report `javadoc-no-fork`. Aggregator cần Javadoc chứa public API của nhiều modules.
+A Java module can generate its own Javadoc via `javadoc:javadoc` or the `javadoc-no-fork` report. An aggregator needs Javadoc covering the public API of multiple modules.
 
-| Goal | Input/mục đích | Cần lưu ý |
+| Goal | Input/purpose | Notes |
 | --- | --- | --- |
-| `javadoc:javadoc` | Source của một project | Có thể fork generate-sources khi dùng report |
-| `javadoc:javadoc-no-fork` | Javadoc của một project | Cần source/generated inputs đã có |
-| `javadoc:aggregate` | API Javadoc cho nhiều modules | Có thể kích hoạt compile lifecycle bổ sung |
-| `javadoc:aggregate-no-fork` | Aggregate Javadoc không fork compile | Chạy compile/install trước |
-| `javadoc:test-javadoc` | Test source Javadoc của module | Khác public main API |
-| `javadoc:test-aggregate` | Javadoc tổng hợp test sources | Cần test source roots |
-| `javadoc:aggregate-jar` | Gói tài liệu tổng hợp thành JAR | Không phải site:stage |
+| `javadoc:javadoc` | Sources of a single project | May fork `generate-sources` when used as a report |
+| `javadoc:javadoc-no-fork` | Javadoc of a single project | Requires sources/generated inputs already present |
+| `javadoc:aggregate` | API Javadoc for multiple modules | May trigger an additional compile lifecycle |
+| `javadoc:aggregate-no-fork` | Aggregate Javadoc without forking compile | Run compile/install beforehand |
+| `javadoc:test-javadoc` | Test source Javadoc for a module | Distinct from main public API |
+| `javadoc:test-aggregate` | Aggregated Javadoc of test sources | Requires test source roots |
+| `javadoc:aggregate-jar` | Packages aggregated docs into a JAR | Not `site:stage` |
 
-Theo Apache Maven Javadoc Plugin, từ version **3.1.0**, aggregate reports có thể được tạo ở **nhiều cấp trong reactor**. Nếu muốn chỉ một aggregate report ở root, tạo report set với `<inherited>false</inherited>`.
+According to Apache Maven Javadoc Plugin, since version **3.1.0**, aggregate reports can be created at **multiple levels in a reactor**. If you want only one aggregate report at the root, create a report set with `<inherited>false</inherited>`.
 
 ```xml
 <reportSet>
@@ -225,32 +225,32 @@ Theo Apache Maven Javadoc Plugin, từ version **3.1.0**, aggregate reports có 
 </reportSet>
 ```
 
-Đây là trích đoạn reportSet. Nó không phải lệnh executable đơn lẻ.
+This is a `reportSet` excerpt. It is not a standalone executable command.
 
-### 4.1. Vì sao chọn aggregate-no-fork?
+### 4.1. Why Choose `aggregate-no-fork`?
 
-Nếu chạy build và site trong CI, goal aggregate tiêu chuẩn có thể yêu cầu chạy `compile` lại, kích hoạt code generation/Enforcer/những executions khác lần nữa. `aggregate-no-fork` tránh vòng compile bổ sung nhưng **chỉ hoạt động đúng khi sources/classes cần thiết đã được tạo trước**.
+When running build and site in CI, the standard `aggregate` goal may ask to re-run `compile`, re-triggering code generation/Enforcer/other executions. `aggregate-no-fork` avoids the extra compile loop, **but only works properly when required sources/classes have already been generated**.
 
-Workflow hợp lý:
+A sensible workflow:
 
 ```bash
 mvn -B -ntp clean install
 mvn -B -ntp site site:stage
 ```
 
-`install` trong lab chỉ cài artifacts vào local Maven repository; không publish ra remote. Nó giúp các Maven report goals cần internal dependencies resolve đúng version.
+In this lab, `install` only installs artifacts into the local Maven repository; it does not publish to a remote. It lets Maven report goals that need internal dependencies resolve the right version.
 
-### 4.2. Maven module không đồng nghĩa JPMS named module
+### 4.2. A Maven Module Is Not a JPMS Named Module
 
-`<modules>` trong POM là Maven reactor structure. `module-info.java` của Java 9+ là JPMS descriptor. Nếu sử dụng named modules, aggregate Javadoc có các hạn chế module path, package export/readability và Automatic-Module-Name. Lab dùng Java 17 **không có `module-info.java`**, tập trung Maven multi-module và plain Java packages.
+`<modules>` in the POM is a Maven reactor structure. Java 9+'s `module-info.java` is a JPMS descriptor. If named modules are used, aggregate Javadoc has constraints regarding module path, package export/readability, and `Automatic-Module-Name`. This lab uses Java 17 **without `module-info.java`**, focusing on Maven multi-module builds and plain Java packages.
 
-### 4.3. API documentation khác binary compatibility test
+### 4.3. API Documentation Differs from Binary Compatibility Testing
 
-Javadoc build thành công chứng minh khả năng tạo tài liệu từ source, **không chứng minh public API tương thích với version trước**. Khi một library được xuất bản cho consumer khác, có thể cần Revapi/japicmp, contract tests và release notes. Reports không thay thế các quality gates đó.
+A successful Javadoc build proves docs can be generated from sources, **not that the public API is compatible with the previous version**. When a library is published for other consumers, you may need Revapi/japicmp, contract tests, and release notes. Reports do not replace those quality gates.
 
-## 5. Lab Java 17: hai Maven modules, một tài liệu tổng hợp
+## 5. Java 17 Lab: Two Maven Modules, One Aggregated Documentation Site
 
-Cấu trúc file cần tạo:
+File structure to create:
 
 ```text
 multi-site-lab/
@@ -274,11 +274,11 @@ multi-site-lab/
         └── site/markdown/index.md
 ```
 
-**Lab chạy với** JDK 17+, Maven 3.9.x, Maven Site Plugin 3.22.0, Maven Javadoc Plugin 3.12.0, Maven Project Info Reports Plugin 3.9.0, Maven Fluido Skin 2.1.0, Compiler 3.14.1, Surefire 3.6.1 và JUnit Jupiter 5.11.4.
+**The lab runs with** JDK 17+, Maven 3.9.x, Maven Site Plugin 3.22.0, Maven Javadoc Plugin 3.12.0, Maven Project Info Reports Plugin 3.9.0, Maven Fluido Skin 2.1.0, Compiler 3.14.1, Surefire 3.6.1, and JUnit Jupiter 5.11.4.
 
-Bộ phiên bản này là **baseline được ghim cho ví dụ**, không phải khẳng định tất cả đều mới nhất vào thời điểm hiện tại. Cần Maven Central hoặc mirror được phép nếu những artifacts đó chưa nằm trong local cache.
+This set of versions is a **pinned baseline for the example**, not a claim that all are the latest today. You need Maven Central or an authorized mirror if these artifacts are not already in the local cache.
 
-### 5.1. Tạo thư mục
+### 5.1. Create Directories
 
 Linux/macOS:
 
@@ -306,9 +306,9 @@ New-Item -ItemType Directory -Force -Path "multi-site-lab/greeting-app/src/site/
 Set-Location multi-site-lab
 ```
 
-Các lệnh sau giả định working directory là `multi-site-lab`. Tạo đủ từng file dưới đây rồi mới chạy Maven.
+Subsequent commands assume the working directory is `multi-site-lab`. Create all files below before running Maven.
 
-## 6. Root POM đầy đủ: `multi-site-lab/pom.xml`
+## 6. Complete Root POM: `multi-site-lab/pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -421,19 +421,19 @@ Các lệnh sau giả định working directory là `multi-site-lab`. Tạo đ�
 </project>
 ```
 
-**Các điểm thiết kế cần hiểu:**
-- Root có `packaging=pom`, vừa aggregator vừa là parent của children.
-- `<modules>` thu thập hai projects; dependency giữa chúng phải được khai báo riêng trong app POM.
-- `project.reporting.outputEncoding` bảo vệ tiếng Việt trong docs HTML; source files cần được lưu UTF-8 thật.
-- Compiler, Surefire, JAR Plugin versions được ghim trong `pluginManagement`.
-- Site Plugin cũng được khai báo ở `build/plugins` để gọi site goals với version ổn định.
-- `reporting` chọn project reports và Javadoc. `excludeDefaults=true` giảm các default reports không có chủ đích.
-- Report set aggregate có `inherited=false`; child site không tự chạy aggregate tương tự.
-- Site URL `example.invalid` chỉ dùng làm **địa chỉ logic cho stage**. **Không thực hiện `site:deploy` đến URL này.**
+**Design points to understand:**
+- The root has `packaging=pom`, acting as both aggregator and parent of the children.
+- `<modules>` collects the two projects; the dependency between them must be declared separately in the app POM.
+- `project.reporting.outputEncoding` preserves Unicode/Vietnamese characters in HTML docs; source files must actually be saved as UTF-8.
+- Compiler, Surefire, and JAR Plugin versions are pinned in `pluginManagement`.
+- Site Plugin is also declared in `build/plugins` to invoke site goals with a stable version.
+- `reporting` selects project reports and Javadoc. `excludeDefaults=true` trims unintended default reports.
+- The `aggregate` report set has `inherited=false`; child sites will not re-run a similar aggregate.
+- The `example.invalid` site URL is only used as a **logical address for staging**. **Do not run `site:deploy` to this URL.**
 
-**Quan trọng:** root POM là một project packaging `pom`, nên nó không sinh JAR từ Java source. Child `greeting-api` và `greeting-app` mới là `jar` projects.
+**Important:** the root POM is a `pom`-packaged project, so it does not generate a JAR from Java sources. The children `greeting-api` and `greeting-app` are the `jar` projects.
 
-## 7. Site descriptor đầy đủ: `src/site/site.xml`
+## 7. Complete Site Descriptor: `src/site/site.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -450,8 +450,8 @@ Các lệnh sau giả định working directory là `multi-site-lab`. Tạo đ�
     </skin>
 
     <body>
-        <menu name="Tài liệu">
-            <item name="Giới thiệu" href="index.html"/>
+        <menu name="Documentation">
+            <item name="Introduction" href="index.html"/>
         </menu>
         <menu ref="modules"/>
         <menu ref="parent"/>
@@ -460,13 +460,13 @@ Các lệnh sau giả định working directory là `multi-site-lab`. Tạo đ�
 </site>
 ```
 
-Đây là **site descriptor v2**: `<site>` là root, namespace `SITE/2.1.0`. Cấu trúc legacy `<project xmlns="...DECORATION/1.x">` dùng trong một số tutorials cũ có thể được hỗ trợ với deprecation warning, nhưng không nên trộn hai schemas.
+This is **site descriptor v2**: `<site>` is the root, namespace `SITE/2.1.0`. Legacy `<project xmlns="...DECORATION/1.x">` structures used in older tutorials may work with deprecation warnings, but the two schemas should not be mixed.
 
-**Skin có version tường minh.** Maven Site Guide hiện đại yêu cầu một skin trong descriptor hoặc thừa kế từ parent. Ghim `maven-fluido-skin:2.1.0` giúp output không âm thầm thay đổi theme theo repository metadata.
+**Skin has an explicit version.** The modern Maven Site Guide requires a skin in the descriptor or inherited from a parent. Pinning `maven-fluido-skin:2.1.0` prevents output from silently changing themes via repository metadata.
 
-Site descriptor kế thừa sang child phải cẩn thận với relative href. Trong lab menu chung chỉ có `index.html` — root và hai children đều có index tương ứng — nên link chung không trỏ tới một trang chỉ có ở root. `<menu ref="modules"/>` dành cho root có children; `<menu ref="parent"/>` hữu ích ở child; `reports` link những reports thực tế đã sinh.
+A site descriptor inherited by children must be careful with relative `href`s. In the lab, the shared menu only has `index.html`—root and both children have a matching index—so the shared link never points to a page existing only at the root. `<menu ref="modules"/>` is for a root with children; `<menu ref="parent"/>` is useful in children; `reports` links to actually generated reports.
 
-### 7.1. Cú pháp menu hiện hành
+### 7.1. Current Menu Syntax
 
 ```xml
 <menu ref="modules"/>
@@ -474,115 +474,115 @@ Site descriptor kế thừa sang child phải cẩn thận với relative href. 
 <menu ref="reports"/>
 ```
 
-Apache Maven khuyến nghị `ref` thay cho cú pháp cũ dùng `${modules}`/`${parent}`/`${reports}` như macro trong descriptor. Các ref entries không tự nhập nội dung tài liệu; renderer chỉ tạo links tới targets có thể có.
+Apache Maven recommends `ref` instead of the older syntax using `${modules}`/`${parent}`/`${reports}` as macros in the descriptor. These `ref` entries do not import documentation content themselves; the renderer only generates links to available targets.
 
-### 7.2. Lỗi inherited navigation
+### 7.2. Inherited Navigation Error
 
-Đừng thêm vào site descriptor dùng chung:
+Do not add the following to a shared site descriptor:
 
 ```xml
-<menu name="Tài liệu">
-    <item name="Kiến trúc" href="architecture.html"/>
+<menu name="Documentation">
+    <item name="Architecture" href="architecture.html"/>
 </menu>
 ```
 
-nếu chỉ root có `architecture.md`. Khi child kế thừa menu, URL `architecture.html` trỏ vào site child có thể không tồn tại. Tạo child-specific menu, điều chỉnh inheritance, hoặc đặt link tới kiến trúc **trong root index** như lab.
+if only the root has `architecture.md`. When children inherit the menu, `architecture.html` inside the child site may not exist. Create child-specific menus, adjust inheritance, or place the link to architecture **inside the root index** as done in the lab.
 
-## 8. Các tệp Markdown site của lab
+## 8. Markdown Site Files of the Lab
 
-Tệp **`src/site/markdown/index.md`**:
+File **`src/site/markdown/index.md`**:
 
 ```markdown
 # Multi-Module Documentation Lab
 
-Đây là tài liệu tổng hợp cho hai Maven modules.
+This is the aggregated documentation for two Maven modules.
 
 ## Modules
 
-- **greeting-api**: public API định dạng lời chào.
-- **greeting-app**: ứng dụng sử dụng greeting-api.
+- **greeting-api**: public API for formatting greetings.
+- **greeting-app**: application using greeting-api.
 
-Dùng menu **Modules** để chuyển giữa các module,
-và **Project Reports** để xem báo cáo Maven.
+Use the **Modules** menu to switch between modules,
+and **Project Reports** to view Maven reports.
 
-Xem [kiến trúc dự án](architecture.html).
+See [project architecture](architecture.html).
 
-## Build và tài liệu
+## Build and Documentation
 
-Lệnh từ root:
+Commands from the root:
 
 - `mvn clean install`
 - `mvn site site:stage`
 
-Sau đó kiểm tra Javadoc của `Greeter` và `Main`.
+Then inspect the Javadoc for `Greeter` and `Main`.
 ```
 
-Tệp **`src/site/markdown/architecture.md`**:
+File **`src/site/markdown/architecture.md`**:
 
 ```markdown
-# Kiến trúc
+# Architecture
 
-Root `multi-site-lab` là parent/aggregator packaging `pom`.
+The `multi-site-lab` root is a parent/aggregator with `pom` packaging.
 
-`greeting-api` đóng gói thư viện public class `Greeter`.
-`greeting-app` khai báo Maven dependency tới `greeting-api`.
+`greeting-api` packages the library with public class `Greeter`.
+`greeting-app` declares a Maven dependency on `greeting-api`.
 
-Maven Site Plugin sinh site cho root và từng module.
-Project Info Reports Plugin tạo báo cáo từ metadata của POM.
-Maven Javadoc Plugin tạo Javadoc của từng module và báo cáo aggregate.
+Maven Site Plugin generates the site for the root and each module.
+Project Info Reports Plugin generates reports from POM metadata.
+Maven Javadoc Plugin generates per-module Javadoc and an aggregate report.
 
-Dùng `site:stage` để kiểm tra liên kết giữa module sites.
-Tài liệu sau deploy phải tương ứng cùng source commit và release version.
+Use `site:stage` to verify links between module sites.
+Deployed documentation must correspond to the same source commit and release version.
 ```
 
-Tệp **`greeting-api/src/site/markdown/index.md`**:
+File **`greeting-api/src/site/markdown/index.md`**:
 
 ```markdown
 # Greeting API
 
-Public Java API của module: `dev.training.site.api.Greeter`.
+Public Java API of the module: `dev.training.site.api.Greeter`.
 
-Method `Greeter.format(String)` nhận tên người dùng,
-loại khoảng trắng ở hai đầu và tạo câu chào.
+Method `Greeter.format(String)` accepts a user name,
+trims leading and trailing whitespace, and produces a greeting.
 
-Ví dụ:
+Example:
 
 - Input: `"  Maven  "`
 - Output: `"Hello, Maven!"`
 
-Truy cập menu Project Reports để xem Javadoc/API của module.
+Open the Project Reports menu to view the module's Javadoc/API.
 ```
 
-Tệp **`greeting-app/src/site/markdown/index.md`**:
+File **`greeting-app/src/site/markdown/index.md`**:
 
 ```markdown
 # Greeting App
 
-Ứng dụng CLI phụ thuộc `greeting-api:1.0.0`.
+CLI application depending on `greeting-api:1.0.0`.
 
 Java main class: `dev.training.site.app.Main`.
 
-Từ root sau khi `mvn clean install` thành công,
-chạy với cả hai thư mục class:
+From the root after `mvn clean install` succeeds,
+run with both class directories:
 
 `java -cp "greeting-app/target/classes:greeting-api/target/classes" dev.training.site.app.Main`
 
-Trên Windows, dùng dấu `;` giữa các classpath entries.
+On Windows, use `;` between classpath entries.
 
 Stdout:
 
 `Hello, Site!`
 
-Trang Project Reports cung cấp các thông tin Maven của module này.
+The Project Reports page provides Maven information for this module.
 ```
 
-Đây là **nội dung đầy đủ của bốn tệp Markdown**, không phải bash scripts. Khi tạo file thật, tên file/đường dẫn khớp cấu trúc; những dấu inline code trong bài được biểu diễn bằng Markdown backticks.
+These are the **complete contents of all four Markdown files**, not bash scripts. When creating actual files, filenames/paths match the layout; inline code markers here are represented using Markdown backticks.
 
-### 8.1. Không trỏ vào `target/site` từ nội dung publish
+### 8.1. Do Not Point to `target/site` in Published Content
 
-`target/site` là **đường dẫn trên máy build**, không phải một URL được người xem website sử dụng sau deployment. Viết link `../../greeting-api/target/site/index.html` trong tài liệu là sai mô hình. Các links cross-module phải theo **staged/deployed structure** và nên được kiểm tra với `site:stage`.
+`target/site` is a **build-machine path**, not a URL used by website readers after deployment. Writing a link like `../../greeting-api/target/site/index.html` in documentation breaks the model. Cross-module links must follow the **staged/deployed structure** and should be verified with `site:stage`.
 
-## 9. API module: POM và Java code
+## 9. API Module: POM and Java Code
 
 ### 9.1. `greeting-api/pom.xml`
 
@@ -617,19 +617,19 @@ Trang Project Reports cung cấp các thông tin Maven của module này.
 </project>
 ```
 
-Child nhận version/compiler/reporting/site plugin configuration từ root parent. `greeting-api` không phụ thuộc `greeting-app`; graph không vòng.
+The child inherits version/compiler/reporting/site plugin configuration from the root parent. `greeting-api` does not depend on `greeting-app`; the graph is acyclic.
 
-### 9.2. `Greeter.java` — có Javadoc public API
+### 9.2. `Greeter.java` — With Public API Javadoc
 
-Tệp **`greeting-api/src/main/java/dev/training/site/api/Greeter.java`**:
+File **`greeting-api/src/main/java/dev/training/site/api/Greeter.java`**:
 
 ```java
 package dev.training.site.api;
 
 /**
- * Tạo lời chào chuẩn hóa cho một tên người dùng.
+ * Generates normalized greetings for a user name.
  *
- * <p>Lớp là public API của module greeting-api.</p>
+ * <p>This class is the public API of the greeting-api module.</p>
  */
 public final class Greeter {
 
@@ -637,11 +637,11 @@ public final class Greeter {
     }
 
     /**
-     * Trả về câu chào cho tên đã bỏ khoảng trắng hai đầu.
+     * Returns a greeting for the name with leading and trailing whitespace removed.
      *
-     * @param name tên hợp lệ, không null và không chỉ có khoảng trắng
-     * @return chuỗi theo mẫu "Hello, NAME!"
-     * @throws IllegalArgumentException nếu name rỗng hoặc null
+     * @param name valid name, non-null and not blank
+     * @return string formatted as "Hello, NAME!"
+     * @throws IllegalArgumentException if name is blank or null
      */
     public static String format(String name) {
         if (name == null || name.isBlank()) {
@@ -652,11 +652,11 @@ public final class Greeter {
 }
 ```
 
-Class và method đều `public`, vì vậy Javadoc Plugin có public API để đưa vào per-module/aggregated report, với `@param`, `@return` và `@throws` rõ ràng.
+Both class and method are `public`, so Javadoc Plugin has a public API to include in per-module/aggregated reports, with clear `@param`, `@return`, and `@throws`.
 
-### 9.3. `GreeterTest.java` — 2 unit tests
+### 9.3. `GreeterTest.java` — 2 Unit Tests
 
-Tệp **`greeting-api/src/test/java/dev/training/site/api/GreeterTest.java`**:
+File **`greeting-api/src/test/java/dev/training/site/api/GreeterTest.java`**:
 
 ```java
 package dev.training.site.api;
@@ -681,9 +681,9 @@ class GreeterTest {
 }
 ```
 
-Surefire chạy hai JUnit tests trong lifecycle `test`. Chúng xác minh behavior trước khi build documentation; **site generation không thay unit test execution**.
+Surefire runs these two JUnit tests in the `test` lifecycle phase. They verify behavior prior to building documentation; **site generation does not replace unit test execution**.
 
-## 10. Application module: phụ thuộc nội bộ thật
+## 10. Application Module: Real Internal Dependency
 
 ### 10.1. `greeting-app/pom.xml`
 
@@ -723,11 +723,11 @@ Surefire chạy hai JUnit tests trong lifecycle `test`. Chúng xác minh behavio
 </project>
 ```
 
-**Quan trọng:** có `greeting-api` trong root `<modules>` chưa khiến app import được `Greeter`. Chính `<dependency>` ở đây tạo classpath và reactor sorting relationship. `greeting-app` build sau `greeting-api`.
+**Important:** listing `greeting-api` in root `<modules>` does not let `app` import `Greeter`. The `<dependency>` here creates the classpath and reactor sorting relationship. `greeting-app` builds after `greeting-api`.
 
 ### 10.2. `Main.java`
 
-Tệp **`greeting-app/src/main/java/dev/training/site/app/Main.java`**:
+File **`greeting-app/src/main/java/dev/training/site/app/Main.java`**:
 
 ```java
 package dev.training.site.app;
@@ -735,7 +735,7 @@ package dev.training.site.app;
 import dev.training.site.api.Greeter;
 
 /**
- * Chương trình ví dụ sử dụng module greeting-api.
+ * Sample program using the greeting-api module.
  */
 public final class Main {
 
@@ -743,9 +743,9 @@ public final class Main {
     }
 
     /**
-     * In lời chào ra standard output.
+     * Prints a greeting to standard output.
      *
-     * @param args tham số CLI, không được sử dụng trong demo
+     * @param args CLI arguments, unused in the demo
      */
     public static void main(String[] args) {
         System.out.println(Greeter.format("Site"));
@@ -753,11 +753,11 @@ public final class Main {
 }
 ```
 
-Ứng dụng chỉ dùng `Greeter` từ API module. Dù build qua Maven reactor, JAR output của greeting-app **không tự gộp** greeting-api JAR như Shade/Assembly; Java launcher cần runtime classpath phù hợp.
+The application uses only `Greeter` from the API module. Although built through the Maven reactor, `greeting-app`'s JAR output **does not automatically bundle** the `greeting-api` JAR like Shade/Assembly; the Java launcher requires an appropriate runtime classpath.
 
-### 10.3. `MainTest.java` — 1 unit test
+### 10.3. `MainTest.java` — 1 Unit Test
 
-Tệp **`greeting-app/src/test/java/dev/training/site/app/MainTest.java`**:
+File **`greeting-app/src/test/java/dev/training/site/app/MainTest.java`**:
 
 ```java
 package dev.training.site.app;
@@ -776,25 +776,25 @@ class MainTest {
 }
 ```
 
-Lab có **3 unit tests tổng cộng**: 2 API tests và 1 application test, JUnit Jupiter 5.11.4. Các class names khớp Surefire naming convention.
+The lab has **3 unit tests in total**: 2 API tests and 1 application test, with JUnit Jupiter 5.11.4. Class names match Surefire naming conventions.
 
-## 11. Build trước, sinh site sau
+## 11. Build First, Generate Site Afterward
 
-Từ root `multi-site-lab`:
+From the `multi-site-lab` root:
 
 ```bash
 mvn -version
 mvn -B -ntp clean install
 ```
 
-Khi build thành công:
-1. Maven xử lý root POM project.
-2. Biên dịch `greeting-api`, chạy 2 tests, tạo JAR, install local.
-3. Biên dịch `greeting-app` với dependency API, chạy 1 test, tạo JAR, install local.
-4. Reactor Summary báo thành công các projects.
-5. Generated class outputs và internal artifacts sẵn sàng cho reporting goals.
+When the build succeeds:
+1. Maven processes the root POM project.
+2. Compiles `greeting-api`, runs 2 tests, builds JAR, installs locally.
+3. Compiles `greeting-app` with the API dependency, runs 1 test, builds JAR, installs locally.
+4. Reactor Summary reports success for all projects.
+5. Generated class outputs and internal artifacts are ready for reporting goals.
 
-**Thứ tự build mong đợi:**
+**Expected build order:**
 
 ```text
 multi-site-lab
@@ -802,18 +802,18 @@ greeting-api
 greeting-app
 ```
 
-Tên hiển thị có thể lấy từ `<name>` của POM. Đây là thứ tự logic, không phải toàn bộ Maven console output.
+Display names may come from POM `<name>`. This is the logical order, not the full Maven console output.
 
-**Thống kê unit test dự kiến:**
+**Expected unit test statistics:**
 
 ```text
 greeting-api: Tests run: 2, Failures: 0, Errors: 0, Skipped: 0
 greeting-app: Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
 ```
 
-Đây là diễn giải số tests mong đợi, không phải nguyên văn dòng log của một build cụ thể. Nếu plugin/repository tải lỗi thì không thể coi tests đã chạy.
+This is an interpretation of expected test counts, not verbatim log lines of a specific build. If plugin/repository downloads fail, tests cannot be treated as having run.
 
-### 11.1. Chạy Java application để kiểm chứng
+### 11.1. Running the Java Application to Verify
 
 Linux/macOS:
 
@@ -827,34 +827,34 @@ Windows PowerShell:
 java -cp "greeting-app\target\classes;greeting-api\target\classes" dev.training.site.app.Main
 ```
 
-**Stdout chính xác của Java main:**
+**Exact stdout of Java `main`:**
 
 ```text
 Hello, Site!
 ```
 
-Không cần JUnit trên runtime classpath, vì nó nằm ở test scope. Không chạy `java -jar greeting-app/target/greeting-app-1.0.0.jar` rồi kết luận Maven Site hỏng: JAR chưa có `Main-Class` manifest và chưa gộp dependency greeting-api.
+JUnit is not needed on the runtime classpath because it is in `test` scope. Do not run `java -jar greeting-app/target/greeting-app-1.0.0.jar` and conclude Maven Site is broken: the JAR has no `Main-Class` manifest and does not bundle the `greeting-api` dependency.
 
-## 12. Generate và stage trang tài liệu
+## 12. Generating and Staging the Documentation Pages
 
-Sau khi `mvn clean install` thành công:
+After `mvn clean install` succeeds:
 
 ```bash
 mvn -B -ntp site
 mvn -B -ntp site:stage
 ```
 
-Hoặc gộp một invocation:
+Or combined in a single invocation:
 
 ```bash
 mvn -B -ntp site site:stage
 ```
 
-Không thêm `-N` ở root nếu cần site của children, vì `-N` (non-recursive) bỏ qua những child modules. Không dùng `-pl :greeting-app` rồi báo "tài liệu toàn reactor đã được tổng hợp", vì subset selection có thể loại site của API hoặc root.
+Do not add `-N` at the root if child sites are needed, because `-N` (non-recursive) skips child modules. Do not use `-pl :greeting-app` and report "full reactor documentation aggregated", because subset selection may omit the API or root site.
 
-### 12.1. Sau `mvn site`
+### 12.1. After `mvn site`
 
-Các đường dẫn thường có:
+Typical paths produced:
 
 ```text
 target/site/index.html
@@ -864,13 +864,13 @@ greeting-api/target/site/index.html
 greeting-app/target/site/index.html
 ```
 
-Ngoài ra, báo cáo Project Info và Javadoc do `<reporting>` sinh có thể có các HTML pages/dirs khác theo phiên bản plugin và reportSets.
+In addition, Project Info and Javadoc reports generated by `<reporting>` may have other HTML pages/dirs depending on plugin versions and `reportSets`.
 
-**Chưa nên coi isolated root `target/site/index.html` là preview chính thức của cross-module navigation.** Mỗi child vẫn nằm dưới directory riêng.
+**Do not treat the isolated root `target/site/index.html` as the official preview of cross-module navigation.** Each child still lives under its own directory.
 
-### 12.2. Sau `site:stage`
+### 12.2. After `site:stage`
 
-Với cấu hình site URLs của lab, staging tree thường có hình thức gần như:
+With the lab's site URL configuration, the staging tree typically resembles:
 
 ```text
 target/staging/
@@ -883,29 +883,29 @@ target/staging/
     ... generated reports, Javadoc, CSS/images ...
 ```
 
-Đây là **sơ đồ minh họa**: output location và module subdirectories cuối cùng phải đối chiếu với `site:stage` logs. Khi site URL/`topSiteURL` khác convention, cấu trúc có thể thay đổi.
+This is an **illustrative diagram**: final output location and module subdirectories must be checked against `site:stage` logs. When site URL/`topSiteURL` differs from conventions, the structure may change.
 
-Mở trang `index.html` trong staging và kiểm tra:
-- Root giới thiệu dự án và link `architecture.html`.
-- Menu Modules có Greeting API/Greeting App.
-- Trang child có link Parent nếu được renderer tạo.
-- Project Reports liên kết tới reports thực sự tồn tại.
-- Javadoc của `Greeter.format` có phần parameter/return/throws đúng.
-- CSS/images của skin được tải.
-- Các links nội bộ không báo 404.
-- Site không chứa secrets, private URLs hoặc tài liệu không được phép công khai.
+Open `index.html` in staging and check:
+- Root introduces the project and links to `architecture.html`.
+- Modules menu lists Greeting API/Greeting App.
+- Child pages have a Parent link if generated by the renderer.
+- Project Reports link to reports that actually exist.
+- Javadoc for `Greeter.format` has accurate parameter/return/throws sections.
+- Skin CSS/images load.
+- Internal links do not return 404.
+- Site contains no secrets, private URLs, or unpublished documentation.
 
-**Chỉ kiểm tra file tồn tại là chưa đủ**. Staging có thể sinh index thành công nhưng JavaDoc report lỗi/rỗng, menu trỏ sai hoặc Unicode bị sai.
+**Checking file existence alone is insufficient**. Staging may generate `index.html` successfully while Javadoc reports fail/are empty, menus point to wrong targets, or Unicode is corrupted.
 
-### 12.3. Đường dẫn cross-module cần kiểm tra sau stage
+### 12.3. Cross-Module Paths to Check After Staging
 
-Một link giữa hai module thường dựa trên URL site sau publication, không phải filesystem `target/site`. Nếu dùng URL absolute bắt đầu bằng `/`, phải lưu ý path prefix của website, ví dụ khi docs host ở `/project/v1.0.0/`. Nếu URL root thay đổi, relative paths có thể cần regenerate để đúng.
+Links between two modules typically rely on the post-publication site URL rather than filesystem `target/site`. If using absolute URLs starting with `/`, pay attention to the website's path prefix, such as when docs are hosted under `/project/v1.0.0/`. If the root URL changes, relative paths may require regeneration to stay valid.
 
-**Không sửa broken links bằng cách thêm `target/site` vào Markdown** — đó là path build local, không phải web route.
+**Do not fix broken links by adding `target/site` into Markdown** — that is a local build path, not a web route.
 
-## 13. Javadoc aggregate report và inheritance
+## 13. Javadoc Aggregate Report and Inheritance
 
-POM root của lab đã chứa:
+The lab's root POM already contains:
 
 ```xml
 <plugin>
@@ -930,41 +930,41 @@ POM root của lab đã chứa:
 </plugin>
 ```
 
-Đây là **trích đoạn của root POM hoàn chỉnh**, không copy lại như plugin thứ hai. Ý nghĩa:
+This is an **excerpt from the complete root POM**; do not copy it again as a second plugin entry. Meaning:
 
-- `javadoc-no-fork`: khi được inherit vào children, tạo API docs từng project.
-- `aggregate-no-fork` ở root: tổng hợp public Java API của reactor modules, với `inherited=false` tránh chạy lại aggregate report tại mỗi child.
-- `reportSets`: chọn rõ báo cáo cần tạo, không dùng mặc định tất cả goals của Javadoc Plugin.
+- `javadoc-no-fork`: when inherited by children, generates API docs per project.
+- `aggregate-no-fork` at root: aggregates public Java APIs of reactor modules, with `inherited=false` preventing the aggregate report from running again in each child.
+- `reportSets`: explicitly selects reports to generate instead of defaulting to all goals of Javadoc Plugin.
 
-### 13.1. Tại sao tổng hợp Javadoc có thể chậm?
+### 13.1. Why Can Javadoc Aggregation Be Slow?
 
-Javadoc Plugin goal `aggregate` thường có khả năng fork compile lifecycle; nếu code generation hoặc Enforcer/plugin executions chạy trong compile phase, site build có thể kéo theo nhiều hành động nữa. Với CI đã hoàn thành `mvn clean install` trước, `aggregate-no-fork` tránh lặp compile. **Nhưng nếu workspace sạch không có compiled/generated inputs, no-fork có thể thiếu thông tin để báo cáo**.
+Javadoc Plugin's `aggregate` goal often forks the compile lifecycle; if code generation or Enforcer/plugin executions run in the compile phase, the site build can trigger all of that work again. When CI has already completed `mvn clean install` beforehand, `aggregate-no-fork` avoids repeated compilation. **However, on a clean workspace lacking compiled/generated inputs, `no-fork` may miss info to report.**
 
-### 13.2. Public API và test docs
+### 13.2. Public API and Test Docs
 
-`Greeter.java` có Javadoc `@param`/`@return`/`@throws` cho public method. `GreeterTest.java` nằm trong test source và thường không nằm trong main Javadoc report. Muốn test docs, dùng goals `test-javadoc`, `test-aggregate` hoặc `test-aggregate-no-fork` trong workflow phù hợp.
+`Greeter.java` has `@param`/`@return`/`@throws` Javadoc for the public method. `GreeterTest.java` resides in test sources and is normally excluded from the main Javadoc report. To generate test docs, use `test-javadoc`, `test-aggregate`, or `test-aggregate-no-fork` in an appropriate workflow.
 
-Đừng publish test docs chứa private fixture data, token, hostnames hoặc chi tiết implementation không được phép công khai.
+Do not publish test docs containing private fixture data, tokens, hostnames, or internal implementation details not approved for public release.
 
-### 13.3. Javadoc aggregate và JPMS
+### 13.3. Aggregate Javadoc and JPMS
 
-Nếu dự án Java 17 có `module-info.java`, Javadoc có thể sử dụng JPMS module path, và aggregate reports chịu ràng buộc named/unnamed modules. Khi đó cần xem hướng dẫn Maven Javadoc Plugin về modularized projects; có thể cần `Automatic-Module-Name` hoặc packaged JAR theo tình huống. Lab không có `module-info.java`, nên minh họa Maven reactor multi-module chứ không phải module system của Java.
+If a Java 17 project has `module-info.java`, Javadoc may use the JPMS module path, and aggregate reports are subject to named/unnamed module constraints. In that case, consult Maven Javadoc Plugin documentation on modularized projects; `Automatic-Module-Name` or packaged JARs may be needed depending on the situation. The lab has no `module-info.java`, illustrating Maven multi-module reactors rather than Java's module system.
 
-## 14. Project Info Reports trong nhiều mô-đun
+## 14. Project Info Reports Across Multiple Modules
 
-Maven Project Info Reports Plugin có goals như:
-- `summary`: tổng quan project.
-- `modules`: child modules của aggregator.
-- `dependencies`: dependencies của project được báo cáo.
-- `dependency-management`: thông tin dependencyManagement.
+Maven Project Info Reports Plugin has goals such as:
+- `summary`: project overview.
+- `modules`: aggregator's child modules.
+- `dependencies`: dependencies of the project being reported.
+- `dependency-management`: `dependencyManagement` information.
 - `plugins`/`plugin-management`: build plugin metadata.
-- `scm`/`team`/`licenses`/`ci-management`: metadata bổ sung nếu POM khai báo.
+- `scm`/`team`/`licenses`/`ci-management`: additional metadata if declared in the POM.
 
-**Không hiểu `dependencies` report ở root là "toàn bộ transitive dependencies của mọi module".** Root `packaging=pom` có thể không có project dependencies runtime; report ở root phản ánh root model. Muốn xem dependency của `greeting-app`, vào **site/report của greeting-app**.
+**Do not misunderstand the root `dependencies` report as "all transitive dependencies of every module".** A `packaging=pom` root may have no runtime project dependencies; the root report reflects the root model. To see `greeting-app`'s dependencies, check **`greeting-app`'s site/report**.
 
-Chỉ bật reports có mục đích. Lab chọn `summary`, `modules` và `dependencies` bằng reportSet tường minh, tránh tạo hàng loạt trang rỗng khi không có SCM/team/issue tracker metadata.
+Enable only purposeful reports. The lab selects `summary`, `modules`, and `dependencies` via an explicit `reportSet`, avoiding a bunch of empty pages when SCM/team/issue tracker metadata is absent.
 
-### 14.1. ReportSet không phải build execution
+### 14.1. `ReportSet` Is Not a Build Execution
 
 ```xml
 <reportSet>
@@ -977,235 +977,235 @@ Chỉ bật reports có mục đích. Lab chọn `summary`, `modules` và `depen
 </reportSet>
 ```
 
-ReportSet cho Site Plugin biết các report goals cần render. Nó **không phải** execution bind vào `compile` hoặc `verify`. `mvn verify` không tự tạo HTML site chỉ bởi phần `reporting`.
+`ReportSet` tells Site Plugin which report goals to render. It is **not** an execution bound to `compile` or `verify`. `mvn verify` does not automatically generate an HTML site just because `<reporting>` is present.
 
-### 14.2. Những báo cáo "aggregate" khác
+### 14.2. Other "Aggregate" Reports
 
-Có những use cases yêu cầu:
-- **JaCoCo aggregate coverage**: cần `report-aggregate` và data/class roots theo modules; report không tự chặn build khi thiếu coverage threshold.
-- **Surefire Report**: dùng test XML từ modules; phải xem goals/aggregate semantics của đúng plugin version.
-- **Dependency convergence**: có report của Project Info Reports Plugin; khác Maven Enforcer rule có thể fail build.
-- **Maven JXR**: source code cross-reference pages; không tự hiện lên nếu không cấu hình reporting.
-- **API compatibility**: tool Revapi/japicmp, không phải mục đích của Javadoc aggregate.
+Some use cases require:
+- **JaCoCo aggregate coverage**: needs `report-aggregate` and data/class roots per module; the report does not block the build on coverage threshold misses.
+- **Surefire Report**: uses test XML from modules; check goals/aggregate semantics of the exact plugin version.
+- **Dependency convergence**: has a Project Info Reports Plugin report; differs from the Maven Enforcer rule that can fail the build.
+- **Maven JXR**: source code cross-reference pages; does not appear automatically unless configured in reporting.
+- **API compatibility**: Revapi/japicmp tools, not the purpose of aggregate Javadoc.
 
-**Không có một toggle chung khiến tất cả reports tự gộp dữ liệu của toàn reactor**. Mỗi plugin có mục tiêu, inputs và options riêng. Phải kiểm tra nơi goal chạy và cách nó tổng hợp.
+**There is no single global toggle that causes all reports to automatically aggregate the entire reactor's data**. Each plugin has its own goal, inputs, and options. Verify where the goal runs and how it aggregates.
 
-## 15. CI/CD: tạo tài liệu đáng tin cậy
+## 15. CI/CD: Generating Reliable Documentation
 
-Đề xuất pipeline nhiều giai đoạn:
+Recommended multi-stage pipeline:
 
-1. **Build/test source chính xác:** trên cùng commit/tag, chạy `mvn -B -ntp clean install` hoặc các phases thích hợp.
-2. **Sinh tài liệu:** chạy `mvn -B -ntp site` trên toàn reactor.
-3. **Stage và QA:** chạy `mvn -B -ntp site:stage` và kiểm tra link/HTML/assets.
-4. **Lưu artifact preview:** upload local staged tree như CI artifact có retention hợp lý.
-5. **Review:** đảm bảo nội dung không lộ bí mật, docs version khớp binary release và các quality gates cần thiết đều pass.
-6. **Publish có ủy quyền:** dùng `site:deploy`/SCM Publish/static-hosting workflow được quản lý; không dùng demo URL.
-7. **Post-deploy smoke test:** xác minh HTTP links/permissions/CDN cache ở website thực.
-8. **Archive/rollback:** lưu versioned docs nếu nhiều API releases cần truy cập.
+1. **Accurately build/test sources:** on the same commit/tag, run `mvn -B -ntp clean install` or appropriate phases.
+2. **Generate documentation:** run `mvn -B -ntp site` across the entire reactor.
+3. **Stage and QA:** run `mvn -B -ntp site:stage` and check links/HTML/assets.
+4. **Archive preview artifact:** upload the local staged tree as a CI artifact with suitable retention.
+5. **Review:** ensure content leaks no secrets, docs version matches the binary release, and required quality gates pass.
+6. **Authorized publish:** use a managed `site:deploy`/SCM Publish/static-hosting workflow; never use a demo URL.
+7. **Post-deploy smoke test:** verify HTTP links/permissions/CDN cache on the live website.
+8. **Archive/rollback:** retain versioned docs if multiple API releases need access.
 
-**Đừng chạy site:deploy trên pull request không tin cậy** nếu job đang sở hữu credentials publication. Không đưa token/password vào `pom.xml`, Markdown hoặc generated HTML.
+**Do not run `site:deploy` on untrusted pull requests** if the job holds publication credentials. Never put tokens/passwords into `pom.xml`, Markdown, or generated HTML.
 
-### 15.1. Vì sao docs build không được coi là release gate mặc định?
+### 15.1. Why Is Docs Build Not a Default Release Gate?
 
-`mvn verify` và `mvn site` thuộc các lifecycles khác nhau. Một pipeline chỉ có `mvn verify` **chưa chứng minh site có thể render**. Nếu tài liệu là điều kiện phát hành, hãy đặt job docs như **required CI check** và chỉ chạy release job khi đạt.
+`mvn verify` and `mvn site` belong to different lifecycles. A pipeline running only `mvn verify` **does not prove the site can render**. If documentation is a release prerequisite, configure the docs job as a **required CI check** and run the release job only when it passes.
 
-### 15.2. Generated sources và Javadoc no-fork
+### 15.2. Generated Sources and `no-fork` Javadoc
 
-OpenAPI/protobuf/JAXB/annotation processing có thể tạo source ở `target/generated-sources` hoặc phase cụ thể. `aggregate-no-fork` không tạo lại sources; chạy site quá sớm có thể thiếu class hoặc links. Với build docs phải:
-- Activate đúng profiles.
-- Chạy phase đủ để tạo source roots/class files.
-- Xác nhận Javadoc plugin thấy source roots mong đợi.
-- Tránh công khai generated code nội bộ ngoài phạm vi cho phép.
+OpenAPI/protobuf/JAXB/annotation processing may generate sources in `target/generated-sources` or a specific phase. `aggregate-no-fork` does not regenerate sources; running `site` too early can miss classes or links. When building docs:
+- Activate the right profiles.
+- Run enough phases to produce source roots/class files.
+- Confirm Javadoc plugin sees the expected source roots.
+- Avoid exposing internal generated code beyond permitted boundaries.
 
-### 15.3. Hiệu năng và `-T`
+### 15.3. Performance and `-T`
 
-Aggregator reporting goals có thể không thread-safe. Tránh mặc định chạy `mvn -T 4 site` khi chưa xác minh rằng Javadoc/report plugins, generated sources và staging output có thể hoạt động song song an toàn. Khi điều tra lỗi, bắt đầu bằng build site **tuần tự**.
+Aggregator reporting goals may not be thread-safe. Avoid running `mvn -T 4 site` by default without verifying that Javadoc/report plugins, generated sources, and staging outputs can operate concurrently safely. When troubleshooting errors, start with a **sequential** site build.
 
-### 15.4. Site versioning và artifact provenance
+### 15.4. Site Versioning and Artifact Provenance
 
-Nếu code release là `1.0.0` nhưng site được tạo từ branch main thay đổi sau đó, người dùng có thể đọc Javadoc không còn khớp artifact đã publish. Nên gắn docs với **đúng source commit/tag, Maven/JDK/plugin versions và binary artifact GAV**. Khi có nhiều major releases, website có thể có versioned paths như `/docs/1.0.0/` và `/docs/2.0.0/` theo hosting policy.
+If release code is `1.0.0` while the site was built from a `main` branch modified afterward, users may read Javadoc that no longer matches the published artifact. Tie docs to the **exact source commit/tag, Maven/JDK/plugin versions, and binary artifact GAV**. When multiple major releases exist, the website may use versioned paths like `/docs/1.0.0/` and `/docs/2.0.0/` per hosting policy.
 
-## 16. Những lỗi phổ biến
+## 16. Common Errors
 
-| Triệu chứng | Nguyên nhân hay gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| Menu Modules hỏng trong root `target/site` | Modules có output sites riêng, chưa stage | Dùng `site:stage` và kiểm tra staging tree |
-| `site:stage` lỗi input không tồn tại | Chưa chạy `mvn site` hoặc đã clean output | Chạy site trước stage |
-| Stage đặt child sai thư mục | Parent/child site URL hoặc `topSiteURL` chưa đúng | Kiểm tra `distributionManagement.site` và logs |
-| Không có Javadoc aggregate | ReportSet/goal sai hoặc không ở root | Kiểm tra reporting và Site Plugin logs |
-| Javadoc aggregate chạy lặp ở children | ReportSet bị inherit | Đặt `inherited=false` cho aggregate report set |
-| no-fork Javadoc lỗi source/class | Chưa compile/generated sources hoặc dependency resolution lỗi | Build trước, kiểm tra module paths |
-| Site bị lỗi UTF-8 | Source/report encoding sai | Dùng UTF-8, kiểm tra generated HTML |
-| Project Reports trống | Reporting không có reports thực, reportSet cấu hình sai | Xem goal logs và output files |
-| Root dependency report trống | Root không có dependency runtime | Xem child dependency report |
-| `site.xml` không parse được | Mix v1/v2 hoặc XML sai | Dùng schema v2 đúng và valid XML |
-| Skin không tải được | Maven repo mirror/SSL/version artifact lỗi | Kiểm tra Maven settings và skin version |
-| `mvn -N site` không tạo child sites | `-N` non-recursive | Bỏ `-N` |
-| `mvn deploy` không cập nhật docs | Deploy artifacts khác site deploy | Dùng đúng site publication |
-| Website sau deploy bị 404 | Path prefix/CDN/cache/URL calculation khác stage | Test remote links/site base URL |
-| CI site rất chậm | Javadoc goal fork compile, nhiều reports, generator lặp | Dùng no-fork sau build, chọn reports |
-| Website lộ internal info | Docs/resources/reports chứa secrets | Review, scan và access control |
-| Javadoc không nhận JPMS modules | Named/unnamed module setup không nhất quán | Xem hướng dẫn modularized Javadoc |
-| Site khác local và CI | Toolchain/plugins/profiles/repository/cache khác | Pin versions và ghi build provenance |
+| Modules menu broken in root `target/site` | Modules have separate output sites, not staged yet | Run `site:stage` and inspect staging tree |
+| `site:stage` fails with missing input | `mvn site` not run or output was cleaned | Run `site` before `stage` |
+| Staging puts child in wrong directory | Wrong parent/child site URL or `topSiteURL` | Check `distributionManagement.site` and logs |
+| No aggregate Javadoc | Wrong `reportSet`/goal or not at root | Check reporting and Site Plugin logs |
+| Aggregate Javadoc runs repeatedly in children | `ReportSet` was inherited | Set `inherited=false` on the aggregate report set |
+| `no-fork` Javadoc errors on source/class | Missing compile/generated sources or failed dependency resolution | Build first, check module paths |
+| Site has garbled UTF-8 | Wrong source/report encoding | Use UTF-8, inspect generated HTML |
+| Project Reports empty | Reporting has no real reports, misconfigured `reportSet` | Check goal logs and output files |
+| Root dependency report empty | Root has no runtime dependencies | Check child dependency reports |
+| `site.xml` fails to parse | Mixed v1/v2 or invalid XML | Use proper v2 schema and valid XML |
+| Skin fails to download | Maven repo mirror/SSL/artifact version error | Check Maven settings and skin version |
+| `mvn -N site` does not generate child sites | `-N` is non-recursive | Remove `-N` |
+| `mvn deploy` does not update docs | Artifact deploy differs from site deploy | Use proper site publication |
+| Website returns 404 after deploy | Path prefix/CDN/cache/URL calculation differs from stage | Test remote links/site base URL |
+| CI site is very slow | Javadoc goal forks compile, too many reports, repeated generators | Use `no-fork` after build, select specific reports |
+| Website leaks internal info | Docs/resources/reports contain secrets | Review, scan, and enforce access control |
+| Javadoc misses JPMS modules | Inconsistent named/unnamed module setup | Consult modularized Javadoc guide |
+| Site differs between local and CI | Different toolchain/plugins/profiles/repository/cache | Pin versions and record build provenance |
 
-### 16.1. Lỗi site:stage hiển thị links nhưng không mở được
+### 16.1. `site:stage` Shows Links That Fail to Open
 
-Có thể site staging path thật không giống giả định:
-- `distributionManagement.site.url` parent có prefix, nhưng child override sai.
-- StagingDirectory được cấu hình ở một child thay vì aggregator.
-- Menu tự định nghĩa hard-code `target/site` hoặc URL bắt đầu bằng `/` không phù hợp base path.
-- Doxygen/Asciidoc/custom generated pages không nằm trong standard source paths.
-- Markdown link dùng `index.md` thay vì generated `index.html`.
+The real staging path may differ from assumptions:
+- Parent's `distributionManagement.site.url` has a prefix, but a child overrides it incorrectly.
+- `stagingDirectory` was configured in a child instead of the aggregator.
+- Custom menus hardcode `target/site` or URLs starting with `/` that mismatch the base path.
+- Doxygen/Asciidoc/custom generated pages are outside standard source paths.
+- Markdown links use `index.md` instead of generated `index.html`.
 
-Hãy xem **HTML href được sinh**, site stage logs và file thực trong staging. Sửa **source Markdown/site.xml/POM** rồi build lại; đừng sửa HTML output trong `target` bằng tay.
+Inspect the **generated HTML `href`**, site stage logs, and actual files in staging. Fix **source Markdown/`site.xml`/POM** and rebuild; do not manually edit HTML outputs under `target`.
 
-### 16.2. Lỗi site generation nhưng build Java vẫn pass
+### 16.2. Site Generation Fails While Java Build Passes
 
-Site Plugin còn cần skin/report plugin dependencies, Doxia parser và Javadoc tool. Java compile có thể pass dù Maven Site không lấy được skin, một report plugin chưa tương thích, Javadoc tags sai hoặc site descriptor XML invalid. Đây là lý do docs nên có job kiểm thử riêng khi là deliverable quan trọng.
+Site Plugin also needs skin/report plugin dependencies, Doxia parsers, and the Javadoc tool. Java compilation can pass even if Maven Site cannot download a skin, a report plugin is incompatible, Javadoc tags are malformed, or the site descriptor XML is invalid. That is why docs should have their own verification job when they are a key deliverable.
 
-### 16.3. Lỗi Javadoc do package/JPMS
+### 16.3. Javadoc Errors Due to Packages/JPMS
 
-Nếu Java Javadoc fail với "package is not visible" hoặc duplicate module/package messages, kiểm tra JPMS module descriptors, module path, compiler/Javadoc versions, exported packages và additional Javadoc options. Không tắt toàn bộ `failOnError` chỉ để tạo HTML thiếu API documentation; giải quyết nguyên nhân thực, trừ khi có waiver được ghi rõ.
+If Java Javadoc fails with "package is not visible" or duplicate module/package messages, check JPMS module descriptors, module path, compiler/Javadoc versions, exported packages, and additional Javadoc options. Do not disable `failOnError` completely just to generate HTML missing API documentation; fix the root cause unless a documented waiver exists.
 
-## 17. Checklist hoàn thành
+## 17. Completion Checklist
 
-- [ ] Root POM có `<modules>` đúng, children tham chiếu parent phù hợp.
-- [ ] Dependencies nội bộ được khai báo thực tế, không chỉ liệt kê modules.
-- [ ] JDK/Maven/Compiler/Site/Javadoc/reporting/skin versions được ghim.
-- [ ] `src/site/markdown` có trang index root và các trang cần cho children.
-- [ ] Site descriptor v2 `src/site/site.xml` hợp lệ.
-- [ ] Menu `modules`, `parent`, `reports` được cấu hình có chủ đích.
-- [ ] Không có inherited link trỏ đến trang không tồn tại trong child.
-- [ ] `<reporting>` chọn reportSets đúng.
-- [ ] Aggregate Javadoc reportSet dùng `inherited=false` nếu chỉ muốn ở root.
-- [ ] Generated sources/classes được chuẩn bị trước no-fork Javadoc.
-- [ ] `mvn clean install` thành công trên cùng commit/tag.
-- [ ] Java stdout/unit tests của lab hoặc dự án thật đạt yêu cầu.
-- [ ] `mvn site` sinh HTML cho root và từng module.
-- [ ] `site:stage` tạo cây local preview.
-- [ ] Các liên kết nội bộ/Javadoc/report pages hoạt động ở staging.
-- [ ] CSS/assets/locale/UTF-8 không bị lỗi.
-- [ ] Site không chứa thông tin nhạy cảm.
-- [ ] Không nhầm `mvn deploy` với `site:deploy`.
-- [ ] Chỉ người/job được phép mới publish site.
-- [ ] Site URL thực và version prefix đúng release policy.
-- [ ] CI giữ reports/preview đủ để đối chiếu sau build.
-- [ ] Sau deploy có smoke test HTTP links và rollback/retention.
+- [ ] Root POM has accurate `<modules>`, and children reference the appropriate parent.
+- [ ] Internal dependencies are declared explicitly, not just listed in `<modules>`.
+- [ ] JDK/Maven/Compiler/Site/Javadoc/reporting/skin versions are pinned.
+- [ ] `src/site/markdown` has the root index page and required child pages.
+- [ ] Site descriptor v2 `src/site/site.xml` is valid.
+- [ ] `modules`, `parent`, and `reports` menus are configured intentionally.
+- [ ] No inherited link points to a page missing in a child.
+- [ ] `<reporting>` selects the right `reportSets`.
+- [ ] Aggregate Javadoc `reportSet` uses `inherited=false` if desired only at root.
+- [ ] Generated sources/classes are prepared before `no-fork` Javadoc.
+- [ ] `mvn clean install` succeeds on the same commit/tag.
+- [ ] Java stdout/unit tests for the lab or real project meet expectations.
+- [ ] `mvn site` generates HTML for root and each module.
+- [ ] `site:stage` builds the local preview tree.
+- [ ] Internal/Javadoc/report links work in staging.
+- [ ] CSS/assets/locale/UTF-8 have no errors.
+- [ ] Site contains no sensitive information.
+- [ ] `mvn deploy` is not confused with `site:deploy`.
+- [ ] Only authorized users/jobs publish the site.
+- [ ] Real site URL and version prefix follow release policy.
+- [ ] CI retains sufficient reports/previews for post-build verification.
+- [ ] Post-deploy includes HTTP link smoke tests and rollback/retention.
 
-## 18. Câu hỏi ôn tập và đáp án
+## 18. Review Questions and Answers
 
-**Câu 1.** Root có `<modules>` thì Maven đã tạo một website hợp nhất chưa?
+**Question 1.** If the root has `<modules>`, has Maven already created a unified website?
 
-**Đáp án:** Chưa. Root aggregator điều phối build; phải chạy Site Plugin và staging riêng.
+**Answer:** No. The root aggregator orchestrates the build; Site Plugin and staging must be run separately.
 
-**Câu 2.** `mvn site` tạo output của child ở đâu?
+**Question 2.** Where does `mvn site` put a child's output?
 
-**Đáp án:** Mỗi child thường có `target/site` riêng, ví dụ `greeting-api/target/site`.
+**Answer:** Each child typically gets its own `target/site`, such as `greeting-api/target/site`.
 
-**Câu 3.** Vì sao link Modules có thể hỏng khi mở trực tiếp root `target/site`?
+**Question 3.** Why can Modules links break when opening root `target/site` directly?
 
-**Đáp án:** Vì output directories chưa theo bố cục deployment; dùng `site:stage` để dựng cây preview.
+**Answer:** Because output directories are not yet in the deployment layout; use `site:stage` to build the preview tree.
 
-**Câu 4.** `site:stage` có publish tới website thật không?
+**Question 4.** Does `site:stage` publish to the live website?
 
-**Đáp án:** Không. Goal dựng local staging; `site:deploy` mới publish theo cấu hình site URL.
+**Answer:** No. The goal builds local staging; `site:deploy` publishes per the site URL configuration.
 
-**Câu 5.** `mvn deploy` và `mvn site:deploy` khác nhau thế nào?
+**Question 5.** How do `mvn deploy` and `mvn site:deploy` differ?
 
-**Đáp án:** Một lệnh deploy Maven artifacts, lệnh kia deploy trang tài liệu HTML.
+**Answer:** One deploys Maven artifacts, while the other deploys HTML documentation pages.
 
-**Câu 6.** Nơi ghi Markdown cho Site Plugin là đâu?
+**Question 6.** Where do you write Markdown for Site Plugin?
 
-**Đáp án:** `src/site/markdown/*.md`, ví dụ `index.md`.
+**Answer:** `src/site/markdown/*.md`, such as `index.md`.
 
-**Câu 7.** File điều khiển menu/skin là gì?
+**Question 7.** Which file controls menus/skin?
 
-**Đáp án:** `src/site/site.xml`.
+**Answer:** `src/site/site.xml`.
 
-**Câu 8.** Menu liên kết module sites là cú pháp nào?
+**Question 8.** What syntax creates the menu linking to module sites?
 
-**Đáp án:** `<menu ref="modules"/>`.
+**Answer:** `<menu ref="modules"/>`.
 
-**Câu 9.** Menu Project Reports được sinh theo cú pháp nào?
+**Question 9.** How is the Project Reports menu generated?
 
-**Đáp án:** `<menu ref="reports"/>` khi báo cáo thực sự có output.
+**Answer:** `<menu ref="reports"/>` when reports actually have output.
 
-**Câu 10.** Javadoc aggregate khác Javadoc từng module ở đâu?
+**Question 10.** How does aggregate Javadoc differ from per-module Javadoc?
 
-**Đáp án:** Aggregate thu API sources từ nhiều modules; per-module Javadoc chỉ của project hiện tại.
+**Answer:** Aggregate collects API sources from multiple modules; per-module Javadoc covers only the current project.
 
-**Câu 11.** Vì sao dùng `aggregate-no-fork` sau build?
+**Question 11.** Why use `aggregate-no-fork` after a build?
 
-**Đáp án:** Để không tự chạy lại compile lifecycle, tránh thừa công việc; cần generated classes đã sẵn.
+**Answer:** To avoid re-running the compile lifecycle and prevent redundant work; requires generated classes to already exist.
 
-**Câu 12.** `inherited=false` trong aggregate reportSet giải quyết điều gì?
+**Question 12.** What does `inherited=false` in the aggregate `reportSet` solve?
 
-**Đáp án:** Tránh aggregate report chạy lại ở các child theo inheritance behavior của plugin.
+**Answer:** Prevents the aggregate report from running again in children due to plugin inheritance behavior.
 
-**Câu 13.** Lab gồm những modules nào?
+**Question 13.** Which modules are in the lab?
 
-**Đáp án:** `greeting-api` và `greeting-app`; root `multi-site-lab` là parent/aggregator.
+**Answer:** `greeting-api` and `greeting-app`; root `multi-site-lab` is the parent/aggregator.
 
-**Câu 14.** Java app in chính xác gì?
+**Question 14.** What does the Java app print verbatim?
 
-**Đáp án:** `Hello, Site!`.
+**Answer:** `Hello, Site!`.
 
-**Câu 15.** Lab có bao nhiêu unit tests?
+**Question 15.** How many unit tests does the lab have?
 
-**Đáp án:** Ba: 2 API tests, 1 app test.
+**Answer:** Three: 2 API tests, 1 app test.
 
-**Câu 16.** Site descriptor v2 có namespace nào?
+**Question 16.** What namespace does site descriptor v2 use?
 
-**Đáp án:** `http://maven.apache.org/SITE/2.1.0` trong lab.
+**Answer:** `http://maven.apache.org/SITE/2.1.0` in the lab.
 
-**Câu 17.** `Project Info Reports:dependencies` ở root có tự gom mọi dependency của children không?
+**Question 17.** Does `Project Info Reports:dependencies` at root automatically aggregate every child dependency?
 
-**Đáp án:** Không. Nó báo thông tin của project đó; xem báo cáo mỗi child khi cần.
+**Answer:** No. It reports info for that project; check each child's report when needed.
 
-**Câu 18.** Chỉ có Javadoc build success đã chứng minh binary compatibility chưa?
+**Question 18.** Does Javadoc build success alone prove binary compatibility?
 
-**Đáp án:** Chưa; cần tool/API contract tests riêng.
+**Answer:** Not yet; dedicated tools/API contract tests are needed.
 
-**Câu 19.** Vì sao không chạy `mvn -N site` để tổng hợp toàn reactor?
+**Question 19.** Why not run `mvn -N site` to aggregate the whole reactor?
 
-**Đáp án:** `-N` chỉ chạy current project, bỏ children.
+**Answer:** `-N` runs only on the current project, skipping children.
 
-**Câu 20.** Có nên chạy `site:deploy` tới URL ví dụ trong lab không?
+**Question 20.** Should you run `site:deploy` to the example URL in the lab?
 
-**Đáp án:** Không. `example.invalid` là domain không hoạt động, chỉ phục vụ mô hình staging.
+**Answer:** No. `example.invalid` is a non-functional domain solely for modeling staging.
 
-**Câu 21.** Maven multi-module có đồng nghĩa JPMS modules không?
+**Question 21.** Is Maven multi-module synonymous with JPMS modules?
 
-**Đáp án:** Không. `<modules>` là reactor structure; `module-info.java` là JPMS.
+**Answer:** No. `<modules>` is a reactor structure; `module-info.java` is JPMS.
 
-**Câu 22.** Vì sao báo cáo JaCoCo aggregate không tự là coverage gate?
+**Question 22.** Why is an aggregate JaCoCo report not automatically a coverage gate?
 
-**Đáp án:** Nó tạo report; cần threshold/check/CI policy được thực thi riêng để chặn release.
+**Answer:** It generates a report; a separate threshold/check/CI policy must be enforced to block a release.
 
-**Câu 23.** Nên kiểm tra cross-module links ở đâu?
+**Question 23.** Where should cross-module links be checked?
 
-**Đáp án:** Trên cây site sau `site:stage` và thêm smoke test sau deploy nếu phát hành remote.
+**Answer:** On the site tree after `site:stage`, plus a smoke test after deploy if publishing remotely.
 
-**Câu 24.** `mvn verify` có tự tạo site mặc định không?
+**Question 24.** Does `mvn verify` create a site by default?
 
-**Đáp án:** Không. Cần `mvn site` hoặc báo cáo được cấu hình vào CI job riêng.
+**Answer:** No. You need `mvn site` or a report configured in a separate CI job.
 
-**Câu 25.** Nếu site phải tương ứng release v1.0.0, cần kiểm tra gì?
+**Question 25.** If the site must match release v1.0.0, what needs checking?
 
-**Đáp án:** Docs và Javadoc được sinh từ đúng commit/tag, Maven/JDK/plugin versions và artifact contract của v1.0.0.
+**Answer:** Docs and Javadoc were generated from the exact commit/tag, Maven/JDK/plugin versions, and artifact contract of v1.0.0.
 
-## 19. Tài liệu chính thức
+## 19. Official Documentation
 
-- [Apache Maven – Building Multi-module Sites](https://maven.apache.org/guides/mini/guide-multimodule-site.html): vì sao modules có site riêng và cần `site:stage` để preview links.
-- [Maven Site Plugin – Introduction](https://maven.apache.org/plugins/maven-site-plugin/): `site:site`, `site:stage`, `site:deploy` và `site:stage-deploy`.
-- [Maven Site Plugin – Building Multi-module Sites](https://maven.apache.org/plugins/maven-site-plugin/examples/multimodule.html): cách stage/deploy đa module.
+- [Apache Maven – Building Multi-module Sites](https://maven.apache.org/guides/mini/guide-multimodule-site.html): why modules have separate sites and need `site:stage` to preview links.
+- [Maven Site Plugin – Introduction](https://maven.apache.org/plugins/maven-site-plugin/): `site:site`, `site:stage`, `site:deploy`, and `site:stage-deploy`.
+- [Maven Site Plugin – Building Multi-module Sites](https://maven.apache.org/plugins/maven-site-plugin/examples/multimodule.html): how to stage/deploy multi-module sites.
 - [Maven Site Plugin – Creating Content](https://maven.apache.org/plugins/maven-site-plugin/examples/creating-content.html): Markdown, APT, XDoc, FML, resources.
 - [Apache Maven – Guide to Creating a Site](https://maven.apache.org/guides/mini/guide-site.html): site descriptor v2, skin, menu/report configuration.
-- [Maven Site Plugin – Site Descriptor](https://maven.apache.org/plugins/maven-site-plugin/examples/sitedescriptor.html): menu `modules`, `parent`, `reports` và links.
-- [Maven Site Plugin – Configuring Reports](https://maven.apache.org/plugins/maven-site-plugin/examples/configuring-reports.html): `<reporting>` và reportSets.
-- [Maven Site Plugin – site:stage](https://maven.apache.org/plugins/maven-site-plugin/stage-mojo.html): `stagingDirectory` và `topSiteURL`.
-- [Maven Javadoc Plugin – Aggregating Javadocs for Multi-Projects](https://maven.apache.org/plugins/maven-javadoc-plugin/examples/aggregate.html): `aggregate` goal và `inherited=false`.
-- [Maven Javadoc Plugin – aggregate-no-fork](https://maven.apache.org/plugins/maven-javadoc-plugin/examples/aggregate-nofork.html): tránh compile lifecycle lặp.
-- [Maven Project Info Reports Plugin](https://maven.apache.org/plugins/maven-project-info-reports-plugin/): `summary`, `modules` và `dependencies`.
+- [Maven Site Plugin – Site Descriptor](https://maven.apache.org/plugins/maven-site-plugin/examples/sitedescriptor.html): `modules`, `parent`, `reports` menus, and links.
+- [Maven Site Plugin – Configuring Reports](https://maven.apache.org/plugins/maven-site-plugin/examples/configuring-reports.html): `<reporting>` and `reportSets`.
+- [Maven Site Plugin – site:stage](https://maven.apache.org/plugins/maven-site-plugin/stage-mojo.html): `stagingDirectory` and `topSiteURL`.
+- [Maven Javadoc Plugin – Aggregating Javadocs for Multi-Projects](https://maven.apache.org/plugins/maven-javadoc-plugin/examples/aggregate.html): `aggregate` goal and `inherited=false`.
+- [Maven Javadoc Plugin – aggregate-no-fork](https://maven.apache.org/plugins/maven-javadoc-plugin/examples/aggregate-nofork.html): avoiding repeated compile lifecycles.
+- [Maven Project Info Reports Plugin](https://maven.apache.org/plugins/maven-project-info-reports-plugin/): `summary`, `modules`, and `dependencies`.
 - [Apache Maven – Guide to Working with Multiple Modules](https://maven.apache.org/guides/mini/guide-multiple-modules.html): reactor sorting/selection.
-- [Apache Maven POM Reference](https://maven.apache.org/pom.html): modules/parent/reporting/distributionManagement.
+- [Apache Maven POM Reference](https://maven.apache.org/pom.html): `modules`/`parent`/`reporting`/`distributionManagement`.

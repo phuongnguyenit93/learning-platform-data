@@ -1,163 +1,163 @@
-# Giới hạn độ phức tạp và ngăn truy vấn tốn tài nguyên từ đầu vào
+# Limiting query complexity and preventing resource-intensive queries from user input
 
-Một API tìm kiếm thường nhận dữ liệu do người dùng nhập: từ khóa, danh sách bộ lọc, khoảng giá, ngày tháng, sắp xếp và số kết quả cần trả. Nếu ứng dụng chuyển nguyên đầu vào đó thành Query DSL mà không giới hạn, một request có thể tạo ra hàng nghìn mệnh đề, mở rộng wildcard trên nhiều term, chạy script trên tập document lớn hoặc sinh hàng chục nghìn aggregation bucket. Một truy vấn hợp lệ về cú pháp vẫn có thể làm tăng CPU, heap, I/O và độ trễ của cả cluster.
+A search API typically receives user-supplied inputs: keywords, filter lists, price ranges, dates, sorting options, and requested result counts. If the application translates those inputs verbatim into Query DSL without limits, a single request can generate thousands of clauses, expand wildcards across many terms, run scripts over large document sets, or produce tens of thousands of aggregation buckets. A syntactically valid query can still spike CPU, heap, I/O, and latency across the entire cluster.
 
-Bài học thuộc chương **Truy vấn kết hợp** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Mục tiêu là thiết kế một **ngân sách truy vấn (query budget)**, kiểm soát cấu trúc và giá trị đầu vào, giới hạn các thao tác tốn tài nguyên, đồng thời quan sát và xử lý request quá tải. Các ví dụ áp dụng cho Query DSL, full-text search, relevance scoring, aggregation, vector search và ứng dụng Java/Spring Data Elasticsearch.
+This lesson belongs to the **Compound Queries** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. Its goal is designing a **query budget**, validating query structure and input values, restricting resource-intensive operations, and observing and handling overloaded requests. Examples apply to Query DSL, full-text search, relevance scoring, aggregations, vector search, and Java/Spring Data Elasticsearch applications.
 
-Nguyên tắc xuyên suốt: **ứng dụng quyết định người dùng được phép tìm theo những trường và thao tác nào**. Không nên cho client gửi tùy ý toàn bộ Query DSL hoặc Query String rồi chuyển thẳng xuống Elasticsearch. Việc xác thực đầu vào, giới hạn phạm vi truy vấn và giới hạn tài nguyên phải được thực hiện ở cả tầng ứng dụng lẫn Elasticsearch.
+Core principle throughout: **the application decides which fields and operations users are permitted to search**. Never let clients submit arbitrary full Query DSL or Query Strings and forward them straight to Elasticsearch. Input validation, query scope restrictions, and resource limits must be enforced at both the application tier and Elasticsearch.
 
-## 1. Vì sao đầu vào tìm kiếm có thể gây quá tải?
+## 1. Why can search inputs cause overload?
 
-Một request tìm kiếm có thể tốn tài nguyên theo nhiều cách khác nhau:
+A search request can consume heavy resources in several ways:
 
-| Dạng đầu vào | Truy vấn có thể được tạo | Rủi ro |
+| Input pattern | Possible query generated | Risk |
 | --- | --- | --- |
-| Chuỗi rất dài | `match`, `query_string`, synonym expansion | Nhiều token, nhiều clause, tốn CPU phân tích và tìm kiếm |
-| Danh sách ID rất lớn | `terms` query với hàng chục nghìn giá trị | Request lớn, rewrite và lookup tốn tài nguyên |
-| Wildcard mở đầu bằng `*` | `*phone`, `*abc*` | Phải xét rất nhiều term, có thể tốn CPU |
-| Regex phức tạp | `regexp` query với pattern rộng | Determinization/rewrite và term expansion đắt |
-| Fuzzy search quá rộng | `fuzziness` cao, prefix dài hoặc expansion lớn | Sinh nhiều term ứng viên |
-| Tìm trên mọi field | `multi_match` với `fields: ["*"]` hoặc field expansion | Nhiều field cùng tham gia query |
-| Nhiều nested/join | `nested`, `has_child`, `has_parent` | Tốn công xử lý quan hệ và join |
-| Script trên nhiều document | `script_score`, script query | CPU tăng theo số document ứng viên |
-| Aggregation nhiều tầng | Nhiều `terms` bucket lồng nhau | Số bucket và bộ nhớ tăng theo tổ hợp |
-| Deep pagination | `from` lớn cùng `size` lớn | Mỗi shard phải giữ nhiều hit trung gian |
-| Sort/highlight trên nhiều field | Nhiều sort key, highlight field dài | Tăng công việc đọc, tính toán và response |
+| Very long strings | `match`, `query_string`, synonym expansion | Many tokens, many clauses, heavy analysis and search CPU |
+| Huge ID lists | `terms` query with tens of thousands of values | Large request, costly rewrite and lookups |
+| Wildcards starting with `*` | `*phone`, `*abc*` | Must inspect vast numbers of terms, potentially CPU-heavy |
+| Complex regex | `regexp` query with broad patterns | Expensive determinization/rewrite and term expansion |
+| Overly broad fuzzy search | High `fuzziness`, long prefix or large expansions | Generates many candidate terms |
+| Searching all fields | `multi_match` with `fields: ["*"]` or field expansion | Pulls many fields into the query |
+| Heavy nested/join usage | `nested`, `has_child`, `has_parent` | Expensive relationship and join processing |
+| Scripts over many documents | `script_score`, script queries | CPU scales with candidate document count |
+| Deeply nested aggregations | Multiple nested `terms` buckets | Bucket counts and memory grow combinatorially |
+| Deep pagination | Large `from` with large `size` | Each shard must buffer many intermediate hits |
+| Multi-field sort/highlight | Many sort keys, highlighting long fields | Increases reading, computation, and response cost |
 
-Không phải mọi truy vấn trong danh sách đều nguy hiểm trong mọi trường hợp. Chi phí phụ thuộc mapping, số document, số shard, cardinality, cache, phần cứng và cách query được thực thi. Mục tiêu là **nhận diện những cấu trúc có khả năng tăng chi phí nhanh**, sau đó giới hạn chúng theo nghiệp vụ.
+Not every query in this table is dangerous in every situation. Actual cost depends on mappings, document count, shard count, cardinality, caching, hardware, and execution plan. The goal is to **recognize structures whose cost scales rapidly**, then constrain them according to business needs.
 
-### 1.1. Một query có thể khuếch đại chi phí qua nhiều lớp
+### 1.1. A single query can amplify cost across multiple layers
 
 ~~~mermaid
 flowchart TD
-    A["Đầu vào người dùng"] --> B["API validation"]
+    A["User input"] --> B["API validation"]
     B --> C["Query builder"]
     C --> D["Query DSL"]
     D --> E["Parse / rewrite / expand"]
     E --> F["Shard execution"]
-    F --> G["Merge hits và aggregation"]
+    F --> G["Merge hits and aggregations"]
     G --> H["Serialize response"]
     H --> I["Client"]
-    E --> J["Wildcard / fuzzy / nhiều clause"]
+    E --> J["Wildcards / fuzzy / many clauses"]
     F --> K["CPU / heap / I/O / queue"]
     G --> L["Buckets / deep pagination"]
-    H --> M["Payload quá lớn"]
+    H --> M["Oversized payload"]
 ~~~
 
-Giới hạn chỉ ở một tầng không đủ. Ví dụ, API giới hạn body còn 20 KB nhưng vẫn cho phép người dùng gửi một wildcard rộng; body nhỏ vẫn có thể tạo truy vấn đắt. Ngược lại, một query rẻ nhưng trả hàng chục nghìn hit và field lớn vẫn có thể gây áp lực mạng và bộ nhớ.
+Limiting only a single layer is insufficient. For example, an API capping request body size at 20 KB while still allowing broad wildcards can let a tiny body trigger an expensive query. Conversely, an inexpensive query returning tens of thousands of hits and large fields still strains network and memory.
 
-## 2. Thiết kế query budget trước khi xây Query DSL
+## 2. Designing a query budget before building Query DSL
 
-**Query budget** là tập giới hạn mà một request phải tuân thủ trước khi được gửi đến Elasticsearch. Ngân sách cần dựa trên trải nghiệm sản phẩm và tải hệ thống, không nên chọn số tùy tiện.
+A **query budget** is the set of limits a request must obey before being sent to Elasticsearch. The budget should be grounded in product UX and system capacity rather than arbitrary numbers.
 
-Một ngân sách tìm kiếm có thể gồm:
+A search budget can include:
 
-| Hạng mục | Giới hạn cần định nghĩa | Ví dụ cách áp dụng |
+| Item | Limit to define | Example enforcement |
 | --- | --- | --- |
-| Độ dài từ khóa | Số ký tự và số token tối đa | Tối đa 200 ký tự và 20 token sau chuẩn hóa |
-| Field được tìm | Danh sách field cho phép | Chỉ `name`, `description`, `brand` |
-| Filter | Số lượng và loại filter | Tối đa 10 filter, field phải thuộc allowlist |
-| Terms list | Số phần tử trong một danh sách | Tối đa 500 ID hoặc category |
-| Kết quả | `size` tối đa | Tối đa 100 hit cho API tương tác |
-| Pagination | Độ sâu tối đa | Dùng `search_after` cho danh sách dài |
-| Sort | Field và hướng sort được phép | `price`, `created_at`, `_score` |
-| Aggregations | Số aggregation, bucket và độ sâu | Chỉ cho facet đã định nghĩa |
-| Fuzzy/wildcard/regex | Có cho phép không, và giới hạn tham số | Tắt mặc định hoặc chỉ cho một số field |
-| Thời gian | Deadline của API và Elasticsearch | Timeout theo SLA endpoint |
-| Đồng thời | Request đang chạy trên mỗi user/tenant | Semaphore hoặc rate limit |
-| Response | Dung lượng và field được trả | Source filtering, giới hạn highlight |
+| Keyword length | Maximum characters and tokens | Max 200 characters and 20 tokens after normalization |
+| Searchable fields | Permitted field list | Only `name`, `description`, `brand` |
+| Filters | Count and types of filters | Max 10 filters; fields must be on an allowlist |
+| Terms list | Number of elements in a list | Max 500 IDs or categories |
+| Results | Maximum `size` | Max 100 hits for interactive APIs |
+| Pagination | Maximum depth | Use `search_after` for long lists |
+| Sort | Allowed fields and directions | `price`, `created_at`, `_score` |
+| Aggregations | Aggregation count, buckets, and depth | Only pre-defined facets |
+| Fuzzy/wildcard/regex | Whether allowed, plus parameter caps | Disabled by default or limited to specific fields |
+| Time | API and Elasticsearch deadlines | Timeout aligned with endpoint SLA |
+| Concurrency | Active requests per user/tenant | Semaphore or rate limit |
+| Response | Payload size and returned fields | Source filtering, highlight caps |
 
-### 2.1. Giới hạn theo use case, không theo một con số toàn cục
+### 2.1. Budget per use case, not one global number
 
-Một trang autocomplete có thể cần:
+An autocomplete endpoint may need:
 
-- Query ngắn, debounce ở UI.
-- Một hoặc hai field tìm kiếm.
-- Kết quả tối đa 10–20 mục.
-- Không aggregation hoặc chỉ một aggregation nhỏ.
-- Timeout ngắn.
+- Short queries, debounced in the UI.
+- One or two searched fields.
+- At most 10–20 results.
+- No aggregations or only a tiny aggregation.
+- Short timeout.
 
-Một trang báo cáo quản trị có thể cần:
+An admin reporting page may need:
 
-- Khoảng thời gian rộng hơn.
-- Aggregation theo ngày và category.
-- Không trả hàng nghìn document.
-- Timeout dài hơn nhưng concurrency thấp hơn.
+- Wider date ranges.
+- Aggregations by date and category.
+- No need to return thousands of documents.
+- Longer timeout but lower concurrency.
 
-Hai use case không nên dùng chung một query budget. Hãy phân loại endpoint theo **mức độ tương tác, độ ưu tiên, kích thước dữ liệu và deadline**.
+Two use cases should not share the same query budget. Classify endpoints by **interactivity, priority, data size, and deadline**.
 
-### 2.2. Từ chối đầu vào sai trước khi gửi request
+### 2.2. Reject invalid input before sending requests
 
-Ví dụ:
+Examples:
 
-- Từ khóa rỗng hoặc chỉ có dấu phân cách: yêu cầu nhập lại.
-- `size = -1` hoặc `size = 1000000`: từ chối hoặc chuẩn hóa về giới hạn đã công bố.
-- `price_min > price_max`: lỗi validation nghiệp vụ.
-- Sort field không nằm trong allowlist: từ chối.
-- Wildcard/regex vượt chính sách: từ chối hoặc yêu cầu một chế độ tìm kiếm khác.
-- Danh sách ID vượt giới hạn: chia batch có kiểm soát hoặc yêu cầu thu hẹp.
+- Empty keyword or punctuation only: prompt user to re-enter.
+- `size = -1` or `size = 1000000`: reject or clamp to documented limits.
+- `price_min > price_max`: business validation error.
+- Sort field not on allowlist: reject.
+- Wildcard/regex violating policy: reject or require a different search mode.
+- ID list exceeding cap: split into controlled batches or ask user to narrow selection.
 
-Không nên âm thầm sửa mọi đầu vào sai theo cách làm thay đổi ý nghĩa tìm kiếm. Với giới hạn có thể chuẩn hóa an toàn như `size`, API có thể clamp và trả metadata cho client biết giới hạn áp dụng; với điều kiện nghiệp vụ sai, nên trả lỗi validation rõ ràng.
+Do not silently alter invalid inputs in ways that distort search intent. For safely clampable bounds like `size`, the API may clamp and return metadata informing the client of the applied limit; for invalid business conditions, return a clear validation error.
 
-## 3. Không chuyển nguyên Query DSL do client gửi
+## 3. Never forward client-submitted Query DSL verbatim
 
-Một thiết kế dễ gặp nhưng rủi ro:
+A common but risky design:
 
 ~~~text
-Client gửi JSON query bất kỳ
+Client sends arbitrary JSON query
        |
        v
-API nhận body
+API receives body
        |
        v
-Chuyển thẳng body thành Elasticsearch request
+Forwards body straight into Elasticsearch request
 ~~~
 
-Nếu client được quyền tự khai báo:
+If clients can freely specify:
 
-- Query type (`wildcard`, `regexp`, `script_score`, `nested`, ...).
-- Tên field bất kỳ.
-- Số lượng clause không giới hạn.
-- `size`, `from`, `aggs`, `highlight`, `sort` không giới hạn.
-- Script hoặc truy vấn query-string có cú pháp tùy ý.
+- Query types (`wildcard`, `regexp`, `script_score`, `nested`, ...).
+- Arbitrary field names.
+- Unbounded clause counts.
+- Unbounded `size`, `from`, `aggs`, `highlight`, `sort`.
+- Scripts or arbitrary query-string syntax.
 
-thì API đã trao gần như toàn bộ quyền quyết định chi phí truy vấn cho client.
+then the API has handed nearly total control over query cost to the client.
 
-Thiết kế tốt hơn:
+A better design:
 
 ~~~mermaid
 flowchart TD
-    A["Request DTO có cấu trúc"] --> B["Xác thực kiểu và giá trị"]
-    B --> C["Kiểm tra allowlist field / operator"]
-    C --> D["Áp query budget"]
+    A["Structured Request DTO"] --> B["Validate types and values"]
+    B --> C["Check field / operator allowlist"]
+    C --> D["Apply query budget"]
     D --> E["Server-side query builder"]
-    E --> F["Query DSL đã kiểm soát"]
+    E --> F["Controlled Query DSL"]
     F --> G["Elasticsearch"]
-    B -->|Không hợp lệ| H["400 Validation Error"]
-    C -->|Không được phép| H
-    D -->|Vượt ngân sách| I["413 / 422 / 429 theo chính sách API"]
+    B -->|Invalid| H["400 Validation Error"]
+    C -->|Not allowed| H
+    D -->|Exceeds budget| I["413 / 422 / 429 per API policy"]
 ~~~
 
-Client chỉ gửi các giá trị nghiệp vụ như `keyword`, `category`, `priceRange`, `sort`, `pageToken`; server tự xây dựng cấu trúc DSL. Tên field và operator được lấy từ danh sách cho phép trong mã ứng dụng.
+The client only sends business parameters like `keyword`, `category`, `priceRange`, `sort`, and `pageToken`; the server constructs the DSL structure. Field names and operators come exclusively from application allowlists.
 
-### 3.1. Allowlist quan trọng hơn blacklist
+### 3.1. Allowlists matter more than blacklists
 
-Blacklist kiểu “cấm `script` và `regexp`” dễ bỏ sót query type mới hoặc một đường vòng tương đương. Allowlist xác định rõ API hỗ trợ:
+A blacklist like "ban `script` and `regexp`" easily misses new query types or equivalent workarounds. An allowlist explicitly defines what the API supports:
 
-| Thành phần | Ví dụ allowlist |
+| Component | Example allowlist |
 | --- | --- |
 | Search fields | `name`, `description`, `brand` |
 | Filter fields | `category`, `status`, `price`, `created_at`, `in_stock` |
-| Operators | `match`, `term`, `terms`, `range` theo từng field |
+| Operators | `match`, `term`, `terms`, `range` per field |
 | Sort | `price asc/desc`, `created_at desc`, `_score desc` |
-| Aggregations | `categories`, `brands`, `price_ranges` đã định nghĩa |
-| Page size | 10, 20, 50, tối đa 100 |
+| Aggregations | Predefined `categories`, `brands`, `price_ranges` |
+| Page size | 10, 20, 50, max 100 |
 
-Không phải field nào cũng được dùng với mọi operator. Ví dụ `match` phù hợp với `text`; `term` phù hợp với `keyword`, boolean hoặc numeric khi cần exact value; `range` chỉ dùng trên kiểu hỗ trợ range và đúng ngữ nghĩa.
+Not every field should accept every operator. For instance, `match` suits `text`; `term` suits `keyword`, boolean, or numeric exact matching; `range` applies only to range-capable types with matching semantics.
 
-### 3.2. Tên field không phải giá trị thông thường
+### 3.2. Field names are not ordinary values
 
-Không thể bảo vệ field bằng cách chỉ escape giá trị. Field name, sort direction, aggregation type và query operator là **cấu trúc DSL**. Hãy ánh xạ chúng từ enum/allowlist:
+You cannot protect field names merely by escaping values. Field names, sort directions, aggregation types, and query operators are **DSL structure**. Map them from enums or allowlists:
 
 ~~~java
 enum ProductSort {
@@ -168,17 +168,17 @@ enum ProductSort {
 }
 ~~~
 
-Sau đó server chuyển enum sang field/hướng sort cố định. Không nối chuỗi tên field lấy từ request vào query JSON.
+The server then translates the enum into fixed field names and sort orders. Never interpolate request-supplied field names into query JSON.
 
-## 4. Giới hạn các query có khả năng tốn tài nguyên
+## 4. Restricting potentially resource-intensive queries
 
-Elasticsearch có cluster setting:
+Elasticsearch provides a cluster setting:
 
 ~~~http
 GET /_cluster/settings?include_defaults=true&filter_path=*.search.allow_expensive_queries
 ~~~
 
-`search.allow_expensive_queries` kiểm soát việc có cho thực thi những query được Elasticsearch phân loại là expensive hay không. Có thể đặt setting trong môi trường thử nghiệm:
+`search.allow_expensive_queries` controls whether queries classified by Elasticsearch as expensive are allowed to run. In a test environment, you can configure:
 
 ~~~http
 PUT /_cluster/settings
@@ -191,7 +191,7 @@ Content-Type: application/json
 }
 ~~~
 
-Đây là setting ở phạm vi cluster và có thể ảnh hưởng nhiều ứng dụng đang dùng cluster. **Chỉ thử trong môi trường lab hoặc sau khi đánh giá toàn bộ workload**, vì một số truy vấn hiện có có thể bị từ chối. Khôi phục theo chính sách vận hành sau thử nghiệm:
+This is a cluster-wide setting and can affect multiple applications sharing the cluster. **Test only in a lab environment or after evaluating all workloads**, since existing queries may be rejected. Reset according to operational policy after testing:
 
 ~~~http
 PUT /_cluster/settings
@@ -204,11 +204,11 @@ Content-Type: application/json
 }
 ~~~
 
-Setting này không thay thế validation ở API và cũng không chặn mọi truy vấn tốn tài nguyên. Danh sách query bị ảnh hưởng phụ thuộc kiểu query, mapping và phiên bản Elasticsearch; cần kiểm tra tài liệu của phiên bản đang triển khai.
+This setting does not replace API validation, nor does it block every expensive query. Which queries are affected depends on query type, mapping, and Elasticsearch version; check documentation for your deployed release.
 
-### 4.1. Wildcard và regexp
+### 4.1. Wildcards and regexp
 
-Wildcard query cho phép pattern:
+Wildcard queries accept patterns:
 
 ~~~json
 {
@@ -222,7 +222,7 @@ Wildcard query cho phép pattern:
 }
 ~~~
 
-Pattern bắt đầu bằng `*` hoặc `?` có thể cần xét lượng term lớn. Regex có thể còn phức tạp hơn:
+Patterns starting with `*` or `?` can require scanning vast numbers of terms. Regex can be even heavier:
 
 ~~~json
 {
@@ -236,18 +236,18 @@ Pattern bắt đầu bằng `*` hoặc `?` có thể cần xét lượng term l�
 }
 ~~~
 
-Khuyến nghị:
+Recommendations:
 
-- Không cho phép wildcard/regexp tùy ý trên endpoint tìm kiếm thông thường.
-- Không cho phép leading wildcard nếu use case không thực sự cần.
-- Giới hạn độ dài pattern và số lần gọi.
-- Chỉ cho phép trên field đã thiết kế phù hợp; benchmark với dữ liệu có cardinality thực tế.
-- Cân nhắc `prefix`, `index_prefixes`, `search_as_you_type` hoặc field `wildcard` tùy use case.
-- Dùng `search.allow_expensive_queries` như hàng rào bổ sung, không làm lớp bảo vệ duy nhất.
+- Disallow arbitrary wildcards/regex on standard search endpoints.
+- Disallow leading wildcards unless genuinely required by the use case.
+- Cap pattern length and call frequency.
+- Permit only on appropriately designed fields; benchmark with realistic cardinality data.
+- Consider `prefix`, `index_prefixes`, `search_as_you_type`, or the `wildcard` field type depending on use case.
+- Use `search.allow_expensive_queries` as an extra guardrail, never as the sole defense.
 
-`wildcard` field type được thiết kế cho một số workload tìm pattern trên chuỗi máy sinh dài; nó không làm mọi pattern trở thành miễn phí. Cần thử đúng query, mapping và phiên bản.
+The `wildcard` field type is optimized for certain pattern-matching workloads over long machine-generated strings; it does not make every pattern free. Test with exact queries, mappings, and versions.
 
-### 4.2. Prefix query và autocomplete
+### 4.2. Prefix queries and autocomplete
 
 Prefix query:
 
@@ -263,18 +263,18 @@ Prefix query:
 }
 ~~~
 
-Prefix trên một field `text`/`keyword` có thể phải mở rộng qua nhiều term. Nếu nghiệp vụ là autocomplete, hãy cân nhắc:
+Prefix on a `text`/`keyword` field may need to expand across many terms. If the feature is autocomplete, consider:
 
-- Mapping `search_as_you_type`.
-- Edge n-gram với `min_gram`/`max_gram` được kiểm soát.
-- `index_prefixes` cho field text khi phù hợp.
-- Completion suggester cho danh sách gợi ý đã chuẩn bị.
+- `search_as_you_type` mapping.
+- Edge n-grams with bounded `min_gram`/`max_gram`.
+- `index_prefixes` on `text` fields where suitable.
+- Completion suggester for curated suggestion lists.
 
-Không gửi prefix query cho chuỗi rỗng. Prefix rỗng có thể tương đương việc khớp gần như mọi term và tạo tải rất lớn.
+Never send a prefix query for an empty string. An empty prefix can equate to matching nearly every term and generate heavy load.
 
-### 4.3. Fuzzy query
+### 4.3. Fuzzy queries
 
-Fuzzy search hữu ích để chịu lỗi chính tả:
+Fuzzy search helps tolerate typos:
 
 ~~~json
 {
@@ -291,19 +291,19 @@ Fuzzy search hữu ích để chịu lỗi chính tả:
 }
 ~~~
 
-Chi phí có thể tăng theo số term ứng viên và cấu hình expansion. Hãy:
+Cost scales with candidate terms and expansion settings. Follow these practices:
 
-- Chỉ bật trên field text phù hợp.
-- Dùng `AUTO` hoặc khoảng edit distance thấp theo ngôn ngữ và UX.
-- Đặt `prefix_length` và `max_expansions` có giới hạn.
-- Không bật fuzzy đồng loạt trên hàng chục field trong mỗi request.
-- Không chạy fuzzy khi từ khóa quá ngắn.
+- Enable only on appropriate `text` fields.
+- Use `AUTO` or low edit distances aligned with language and UX.
+- Set bounded `prefix_length` and `max_expansions`.
+- Do not enable fuzziness simultaneously across dozens of fields on every request.
+- Do not run fuzzy matching when keywords are too short.
 
-Fuzzy query không phải công cụ semantic search; nó xử lý sai khác ký tự theo edit distance. Đừng dùng nó để thay synonym hoặc vector search.
+Fuzzy queries are not semantic search; they handle character edit distance. Never use them as a substitute for synonyms or vector search.
 
-### 4.4. Query string và simple query string
+### 4.4. Query string and simple query string
 
-`query_string` hỗ trợ cú pháp phong phú như AND/OR, ngoặc, wildcard, field scope và các toán tử khác. Điều này hữu ích cho công cụ tìm kiếm nâng cao nhưng tạo thêm bề mặt đầu vào cần kiểm soát.
+`query_string` supports rich syntax such as AND/OR, parentheses, wildcards, field scoping, and other operators. This suits advanced search tools but exposes a broad input surface requiring control.
 
 ~~~json
 {
@@ -316,7 +316,7 @@ Fuzzy query không phải công cụ semantic search; nó xử lý sai khác ký
 }
 ~~~
 
-`simple_query_string` có cú pháp dễ chịu hơn và bỏ qua một số lỗi cú pháp thay vì ném lỗi như `query_string`:
+`simple_query_string` has a more forgiving syntax and ignores certain syntax errors instead of throwing exceptions like `query_string`:
 
 ~~~json
 {
@@ -330,11 +330,11 @@ Fuzzy query không phải công cụ semantic search; nó xử lý sai khác ký
 }
 ~~~
 
-Dù tên là “simple”, query vẫn có thể tạo nhiều term/clause và mở rộng trên nhiều field. Nếu sản phẩm chỉ cần ô tìm kiếm đơn giản, `match`/`multi_match` do server xây dựng thường dễ giới hạn hơn. Nếu cung cấp cú pháp nâng cao, cần giới hạn độ dài, field, operator, số token và timeout; không cho phép người dùng chỉ định field tùy ý.
+Despite its name, `simple_query_string` can still produce many terms/clauses and expand across many fields. If a product only needs a standard search box, server-constructed `match`/`multi_match` is much easier to bound. If advanced syntax is exposed, limit string length, fields, operators, token counts, and timeouts; never let users specify arbitrary fields.
 
-### 4.5. Multi-match trên nhiều field
+### 4.5. Multi-match across many fields
 
-`multi_match` tiện để tìm một chuỗi trên nhiều field, nhưng số field càng lớn thì query càng phức tạp:
+`multi_match` conveniently searches one string across multiple fields, yet query complexity grows with field count:
 
 ~~~json
 {
@@ -347,15 +347,15 @@ Dù tên là “simple”, query vẫn có thể tạo nhiều term/clause và m
 }
 ~~~
 
-Tránh `fields: ["*"]` cho endpoint công khai. Mapping thay đổi có thể làm số field tham gia truy vấn tăng mà không cần thay đổi code client. Hãy dùng danh sách field tường minh và kiểm thử khi thêm multi-field.
+Avoid `fields: ["*"]` on public endpoints. Mapping changes can expand the number of queried fields without any client code change. Use an explicit field list and re-test whenever adding multi-fields.
 
-## 5. Giới hạn số lượng clause và danh sách terms
+## 5. Limiting clause counts and terms lists
 
-Query DSL cho phép kết hợp nhiều clause qua `bool`, `terms`, `multi_match`, synonym và query rewrite. Nếu số clause tăng lớn, chi phí parse, rewrite và thực thi cũng tăng.
+Query DSL allows combining many clauses via `bool`, `terms`, `multi_match`, synonyms, and query rewrites. As clause count climbs, parsing, rewrite, and execution costs rise.
 
-### 5.1. Bool clause
+### 5.1. Bool clauses
 
-Ví dụ một query do client tạo có hàng nghìn `should`:
+Example of a client-driven query with thousands of `should` clauses:
 
 ~~~json
 {
@@ -372,13 +372,13 @@ Ví dụ một query do client tạo có hàng nghìn `should`:
 }
 ~~~
 
-Với vài giá trị, cấu trúc này có thể hợp lý; với hàng nghìn hoặc hàng chục nghìn giá trị, nên cân nhắc `terms` query hoặc thiết kế lại API. Dù vậy, `terms` cũng có giới hạn riêng và không phải cách để bỏ qua query budget.
+For a handful of values, this structure is reasonable; for thousands or tens of thousands of values, consider a `terms` query or redesigning the API. Even so, `terms` has its own limits and is not a loophole to bypass the query budget.
 
-Trong các phiên bản Elasticsearch hiện đại, giới hạn Boolean clause được xác định động dựa trên tài nguyên node và số search thread; setting cũ `indices.query.bool.max_clause_count` đã thay đổi/deprecated hoặc không còn tác dụng theo phiên bản. **Không dựa vào việc tăng một setting cũ để chấp nhận hàng nghìn clause.** Kiểm tra tài liệu đúng phiên bản và giữ số clause ở mức ứng dụng có thể dự đoán.
+In modern Elasticsearch versions, Boolean clause limits are calculated dynamically based on node resources and search thread counts; the legacy `indices.query.bool.max_clause_count` setting has changed/been deprecated or no longer applies depending on version. **Do not rely on raising a legacy setting to accept thousands of clauses.** Check version-specific documentation and keep clause counts within predictable application limits.
 
-### 5.2. Terms query và index.max_terms_count
+### 5.2. Terms query and index.max_terms_count
 
-Khi cần so khớp một trong nhiều giá trị, dùng `terms`:
+When matching any of multiple values, use `terms`:
 
 ~~~json
 {
@@ -390,33 +390,33 @@ Khi cần so khớp một trong nhiều giá trị, dùng `terms`:
 }
 ~~~
 
-Số lượng giá trị trong một `terms` query có giới hạn bởi setting `index.max_terms_count` của index. Mặc định thường gặp là 65.536 giá trị, nhưng hãy xác minh trên phiên bản và cấu hình đang dùng:
+The number of values in a `terms` query is bounded by the index setting `index.max_terms_count`. A common default is 65,536 values, though you should verify on your exact version and configuration:
 
 ~~~http
 GET /products/_settings?include_defaults=true&filter_path=*.settings.index.max_terms_count,*.defaults.index.max_terms_count
 ~~~
 
-Không nên nâng giới hạn lên rất cao chỉ để nhận mọi danh sách từ client. Hãy đặt giới hạn API thấp hơn theo use case; nếu cần truy vấn tập ID lớn, cân nhắc chia batch hoặc dùng thiết kế dữ liệu khác. `terms lookup` có thể lấy danh sách terms từ một document nhưng vẫn cần kiểm soát kích thước danh sách và chi phí.
+Do not raise the limit very high just to accept arbitrary client lists. Enforce a much lower API cap per use case; if querying large ID sets is genuinely needed, split into batches or rethink the data design. `terms lookup` can pull term lists from another document, though list size and cost still need control.
 
-### 5.3. Synonym và expansion
+### 5.3. Synonyms and expansion
 
-Một từ khóa có thể được mở rộng thành nhiều lựa chọn qua synonym, multi-term query hoặc fuzzy expansion. Nếu một query có 20 token và mỗi token được mở rộng thành nhiều biến thể, số đường truy vấn có thể tăng đáng kể.
+A single keyword can expand into many alternatives via synonyms, multi-term queries, or fuzzy expansion. If a query has 20 tokens and each expands into multiple variants, the number of query paths multiplies rapidly.
 
-Để kiểm soát:
+To keep it under control:
 
-- Quản lý synonym dictionary và review rule trước khi phát hành.
-- Tránh synonym quá rộng hoặc chuỗi synonym đệ quy khó kiểm soát.
-- Dùng Analyze API để quan sát token graph.
-- Đo query sau khi cập nhật synonym.
-- Giới hạn số field và loại query được kết hợp với synonym.
+- Curate synonym dictionaries and review rules before release.
+- Avoid overly broad synonyms or hard-to-trace recursive synonym chains.
+- Use the Analyze API to inspect token graphs.
+- Benchmark queries after updating synonyms.
+- Limit which fields and query types combine with synonyms.
 
-## 6. Giới hạn kết quả, pagination và response
+## 6. Limiting results, pagination, and responses
 
-Ngay cả khi query execution không quá đắt, trả quá nhiều kết quả cũng có thể làm request chậm và tốn bộ nhớ.
+Even when query execution is cheap, returning too many results slows down requests and consumes memory.
 
-### 6.1. Giới hạn size và max_result_window
+### 6.1. Limiting size and max_result_window
 
-Một truy vấn như:
+A query like:
 
 ~~~json
 {
@@ -425,23 +425,23 @@ Một truy vấn như:
 }
 ~~~
 
-có thể bị từ chối do giới hạn `index.max_result_window`. Giá trị mặc định thường gặp của `max_result_window` là 10.000, nhưng cần kiểm tra setting của index:
+can be rejected by `index.max_result_window`. A common default for `max_result_window` is 10,000, though check your index settings:
 
 ~~~http
 GET /products/_settings?include_defaults=true&filter_path=*.settings.index.max_result_window
 ~~~
 
-Không tăng `max_result_window` chỉ để hỗ trợ deep pagination. Với `from` lớn, mỗi shard cần giữ các hit trung gian cho các trang trước và trang hiện tại, rồi coordinating node phải merge kết quả.
+Do not increase `max_result_window` merely to support deep pagination. With large `from`, every shard must collect intermediate hits for all preceding pages plus the current page, and the coordinating node must merge them.
 
-### 6.2. Dùng search_after cho pagination sâu
+### 6.2. Use search_after for deep pagination
 
-Với trang dữ liệu lớn, cân nhắc `search_after` cùng sort ổn định và **Point in Time (PIT)**:
+For large result sets, consider `search_after` with deterministic sorting and **Point in Time (PIT)**:
 
 ~~~http
 POST /products/_pit?keep_alive=1m
 ~~~
 
-Sau khi nhận PIT ID:
+After receiving the PIT ID:
 
 ~~~http
 POST /_search
@@ -465,7 +465,7 @@ Content-Type: application/json
 }
 ~~~
 
-Lấy `sort` values của hit cuối trang hiện tại và gửi vào `search_after` ở request tiếp theo:
+Take the `sort` values of the last hit on the current page and pass them into `search_after` on the next request:
 
 ~~~json
 {
@@ -476,7 +476,7 @@ Lấy `sort` values của hit cuối trang hiện tại và gửi vào `search_a
 }
 ~~~
 
-Đây là ví dụ khung; giá trị sort thực tế phải lấy nguyên từ hit cuối cùng. PIT giữ một view dữ liệu ổn định trong thời gian mở; cần đóng PIT khi hoàn tất:
+This is a structural example; actual sort values must come verbatim from the last hit. PIT holds a consistent data view while open; close the PIT when finished:
 
 ~~~http
 DELETE /_pit
@@ -487,11 +487,11 @@ Content-Type: application/json
 }
 ~~~
 
-PIT có chi phí giữ context/segment; đặt `keep_alive` vừa đủ và không mở PIT không giới hạn. Với endpoint tương tác, giới hạn số trang hoặc thời gian tồn tại token phân trang.
+PIT carries context/segment retention costs; set a short, sufficient `keep_alive` and do not leave PITs open indefinitely. For interactive endpoints, cap page counts or pagination token lifetimes.
 
-### 6.3. Giới hạn total hits
+### 6.3. Limiting total hits
 
-Nếu giao diện chỉ cần biết “có hơn 10.000 kết quả hay không”, không nhất thiết phải đếm chính xác toàn bộ hit:
+If the UI only needs to know "whether there are more than 10,000 results", exact total counting is unnecessary:
 
 ~~~json
 {
@@ -505,11 +505,11 @@ Nếu giao diện chỉ cần biết “có hơn 10.000 kết quả hay không�
 }
 ~~~
 
-`track_total_hits` có thể dùng `false` hoặc một ngưỡng số để giới hạn công việc đếm chính xác. Response có thể biểu thị total là quan hệ `eq` hoặc `gte`. Giao diện cần diễn giải đúng rằng số lượng là chính xác hay chỉ là cận dưới.
+`track_total_hits` accepts `false` or a numeric threshold to cap exact hit-counting work. The response indicates total relation as `eq` or `gte`. The UI must interpret accurately whether the count is exact or a lower bound.
 
-### 6.4. Giới hạn _source và highlight
+### 6.4. Limiting `_source` and highlighting
 
-Không trả toàn bộ document nếu UI chỉ cần vài field:
+Do not return the entire document if the UI only needs a few fields:
 
 ~~~json
 {
@@ -523,7 +523,7 @@ Không trả toàn bộ document nếu UI chỉ cần vài field:
 }
 ~~~
 
-Highlight cũng cần giới hạn field, fragment và số fragment:
+Highlighting also needs limits on fields, fragment size, and fragment counts:
 
 ~~~json
 {
@@ -538,13 +538,13 @@ Highlight cũng cần giới hạn field, fragment và số fragment:
 }
 ~~~
 
-Không cho client yêu cầu highlight mọi field hoặc trả fragment rất dài. Highlight trên field lớn hoặc nhiều hit có thể tăng chi phí xử lý và response.
+Do not let clients request highlighting on all fields or return huge fragments. Highlighting large fields or many hits increases processing and response overhead.
 
-## 7. Giới hạn aggregation và bucket
+## 7. Limiting aggregations and buckets
 
-Aggregation có thể tạo ra lượng kết quả rất lớn, đặc biệt khi lồng nhiều `terms` aggregation có cardinality cao.
+Aggregations can produce massive outputs, particularly when nesting multiple high-cardinality `terms` aggregations.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -568,21 +568,21 @@ Ví dụ:
 }
 ~~~
 
-Với 100 brand và tối đa 100 category mỗi brand, số bucket có thể tăng theo tích số lượng ở từng tầng (cộng các bucket cha và bucket khác). Thêm nhiều tầng có thể làm tăng mạnh bộ nhớ và thời gian reduce.
+With 100 brands and up to 100 categories per brand, bucket counts can grow with the product of sizes across levels (plus parent and other buckets). Adding more levels sharply increases memory usage and reduction time.
 
 ### 7.1. search.max_buckets
 
-`search.max_buckets` giới hạn tổng số bucket aggregation trong một response. Giá trị mặc định thường gặp là 65.536, nhưng phải kiểm tra theo phiên bản:
+`search.max_buckets` caps the total number of aggregation buckets in a response. A common default is 65,536, though verify for your version:
 
 ~~~http
 GET /_cluster/settings?include_defaults=true&filter_path=*.search.max_buckets
 ~~~
 
-Không nâng giới hạn chỉ để query lồng sâu chạy được. Hãy giảm `size` từng aggregation, chọn field cardinality phù hợp, dùng composite aggregation cho việc duyệt bucket lớn theo trang, hoặc tạo báo cáo tổng hợp trước.
+Do not raise this limit simply to let deeply nested queries run. Instead, lower `size` per aggregation, select fields with appropriate cardinality, use `composite` aggregations to paginate large bucket sets, or pre-compute summary reports.
 
-### 7.2. Composite aggregation cho bucket lớn
+### 7.2. Composite aggregation for large bucket sets
 
-Nếu cần duyệt qua nhiều nhóm, composite aggregation cho phép phân trang bucket bằng `after` key:
+If you need to iterate over many groups, `composite` aggregations support bucket pagination via an `after` key:
 
 ~~~http
 GET /products/_search
@@ -604,36 +604,36 @@ Content-Type: application/json
 }
 ~~~
 
-Nếu response có `after_key`, truyền nó vào `after` của request tiếp theo. Composite aggregation hữu ích để duyệt nhiều bucket theo trang, nhưng vẫn cần giới hạn kích thước mỗi trang và số request.
+If the response returns `after_key`, pass it into `after` on the subsequent request. `composite` aggregations help paginate large bucket sets, though page sizes and request counts still require limits.
 
-### 7.3. Không cho phép aggregation tùy ý
+### 7.3. Disallow arbitrary aggregations
 
-Với API tìm kiếm sản phẩm, thường chỉ cần một số facet như category, brand, price range. Server nên xây aggregation cố định hoặc lấy cấu hình từ allowlist. Tránh để client tự chọn hàng trăm field hoặc tạo cây aggregation lồng nhau tùy ý.
+For a product search API, usually only a few facets like category, brand, and price range are needed. The server should construct fixed aggregations or pull definitions from an allowlist. Avoid letting clients pick hundreds of fields or build arbitrary nested aggregation trees.
 
-## 8. Nested, join, script và vector search
+## 8. Nested, join, script, and vector search
 
-Một số query type có chi phí phụ thuộc cấu trúc dữ liệu và số document ứng viên.
+Certain query types have costs tied directly to data structure and candidate document counts.
 
-### 8.1. Nested query
+### 8.1. Nested queries
 
-`nested` query tìm trên nested documents và cần kết hợp kết quả nested với parent document. Nếu một document có nhiều nested object, mỗi object đều góp thêm công việc lập chỉ mục và truy vấn.
+A `nested` query searches nested documents and joins nested matches back to parent documents. When documents hold many nested objects, each object adds indexing and query work.
 
-Giới hạn:
+Limits:
 
-- Chỉ dùng nested khi cần bảo toàn quan hệ giữa các phần tử trong mảng object.
-- Hạn chế độ sâu nested và số nested object trên mỗi document theo mapping settings.
-- Filter candidate set trước khi chạy các nested query phức tạp.
-- Không cho client tự tạo nested path tùy ý.
+- Use `nested` only when element-level correlation across object arrays is required.
+- Cap nesting depth and nested objects per document via mapping settings.
+- Filter the candidate set before running complex nested queries.
+- Never allow clients to specify arbitrary nested paths.
 
-### 8.2. Join field và has_child/has_parent
+### 8.2. Join fields and has_child/has_parent
 
-Quan hệ parent/child trong Elasticsearch có thể yêu cầu join qua các document liên quan trong cùng index. Các query như `has_child` và `has_parent` có thể đắt, đặc biệt khi số child lớn hoặc dữ liệu phân bố rộng.
+Parent-child relationships in Elasticsearch require joining across related documents in the same index. Queries like `has_child` and `has_parent` can be expensive, especially with many children or wide data distribution.
 
-Nếu use case chủ yếu là đọc cùng nhau, cân nhắc denormalize dữ liệu vào document hoặc cập nhật bản sao có kiểm soát. Không dùng join chỉ vì dữ liệu nguồn vốn là quan hệ SQL.
+If data is mostly read together, consider denormalizing into documents or maintaining controlled copies. Do not use joins merely because the source database is relational SQL.
 
-### 8.3. Script query và script_score
+### 8.3. Script queries and script_score
 
-Script cho phép tính toán linh hoạt nhưng có thể chạy trên nhiều document:
+Scripts offer flexible calculations, yet they can execute across many documents:
 
 ~~~json
 {
@@ -655,25 +655,25 @@ Script cho phép tính toán linh hoạt nhưng có thể chạy trên nhiều d
 }
 ~~~
 
-Hãy thu hẹp tập ứng viên bằng query/filter trước khi tính script. Dùng script đã lưu hoặc script source được kiểm soát, truyền giá trị qua `params`, không cho client gửi mã script. Kiểm tra field có tồn tại và xử lý missing value để tránh lỗi runtime.
+Narrow down the candidate set using queries/filters before running scripts. Use stored scripts or tightly controlled script sources, pass inputs through `params`, and never allow clients to supply script code. Check field presence and handle missing values to avoid runtime exceptions.
 
-### 8.4. Vector search và hybrid search
+### 8.4. Vector search and hybrid search
 
-Vector search có thể tốn tài nguyên theo số vector, số chiều, cấu trúc ANN và số candidate. Với `knn`, kiểm soát:
+Vector search resource cost depends on vector count, dimensions, ANN structure, and candidate counts. For `knn`, control:
 
-- `k` và `num_candidates` theo use case.
-- Số vector và kích thước dimension.
-- Filter trước/trong kNN theo khả năng của phiên bản.
-- Số shard, replica và concurrency.
-- Kích thước embedding và thời gian inference nếu ứng dụng gọi model.
+- `k` and `num_candidates` per use case.
+- Vector counts and embedding dimensions.
+- Pre-/in-kNN filters as supported by your version.
+- Shard counts, replicas, and concurrency.
+- Embedding size and model inference latency if the application calls an embedding model.
 
-Không cho client đặt `k` hoặc `num_candidates` tùy ý với giá trị rất lớn. Với hybrid search, giới hạn cả phần lexical query lẫn vector query; nếu dùng reranker/script score, giới hạn số candidate đưa vào bước rerank.
+Do not let clients pass arbitrarily large `k` or `num_candidates` values. In hybrid search, budget both lexical and vector queries; if using rerankers or `script_score`, cap the number of candidates entering the reranking phase.
 
-## 9. Timeout, partial results và giới hạn tải đồng thời
+## 9. Timeouts, partial results, and concurrency limits
 
 ### 9.1. Search timeout
 
-Search API hỗ trợ tham số `timeout`:
+The Search API supports a `timeout` parameter:
 
 ~~~http
 GET /products/_search?timeout=2s
@@ -689,44 +689,44 @@ Content-Type: application/json
 }
 ~~~
 
-Timeout giúp giới hạn thời gian chờ ở tầng search, nhưng cần hiểu:
+Timeouts help bound waiting time at the search layer, with important caveats:
 
-- Nó không phải một hard real-time guarantee chính xác đến từng millisecond.
-- Elasticsearch có thể trả kết quả partial và đánh dấu `timed_out: true` tùy `allow_partial_search_results`.
-- Client cần kiểm tra cờ `timed_out`, `_shards.failed` và trạng thái response.
-- Timeout không thay thế rate limiting, concurrency control hoặc query budget.
+- It is not a hard real-time guarantee down to the exact millisecond.
+- Elasticsearch may return partial results and set `timed_out: true` depending on `allow_partial_search_results`.
+- Clients must inspect `timed_out`, `_shards.failed`, and response status.
+- Timeouts do not replace rate limiting, concurrency control, or query budgets.
 
-Nếu API cần kết quả đầy đủ, hãy quyết định rõ cách xử lý partial result: trả lỗi retryable, trả trạng thái không đầy đủ, hay chấp nhận theo use case. Không hiển thị partial aggregation như số liệu chính xác nếu không cảnh báo.
+If an API requires complete results, explicitly define how to handle partial responses: return a retryable error, flag incomplete status, or accept partial data per use case. Never display partial aggregations as exact numbers without warning.
 
-### 9.2. Rate limit và concurrency ở tầng ứng dụng
+### 9.2. Rate limiting and concurrency at the application layer
 
-Giới hạn tốc độ theo:
+Enforce rate limits by:
 
-- Người dùng hoặc API key.
+- User or API key.
 - Tenant.
 - Endpoint/search profile.
-- Mức độ đắt của query.
-- Tổng concurrency của service.
+- Query expense tier.
+- Overall service concurrency.
 
-Một request nhẹ có thể được phép chạy nhiều hơn một request aggregation lớn. Có thể dùng token bucket, leaky bucket hoặc semaphore theo nhóm endpoint. Khi vượt ngưỡng, trả HTTP 429 từ API gateway/service với thông tin retry phù hợp.
+A lightweight request may be allowed higher concurrency than a heavy aggregation request. Use token buckets, leaky buckets, or semaphores per endpoint group. When limits are exceeded, return HTTP 429 from the API gateway/service with appropriate retry guidance.
 
-Không để một tenant gửi số lượng request không giới hạn chỉ vì từng request riêng lẻ hợp lệ.
+Do not allow a single tenant to send unlimited requests simply because each individual request is valid.
 
-### 9.3. Circuit breaker và backpressure
+### 9.3. Circuit breakers and backpressure
 
-Khi Elasticsearch quá tải hoặc queue tăng, service nên giảm tốc độ nhận việc:
+When Elasticsearch is overloaded or queues grow, the service should shed or slow incoming work:
 
-1. Đặt giới hạn số request search đồng thời.
-2. Dùng timeout và cancellation ở client.
-3. Khi nhận 429/503, áp dụng backoff và jitter; không retry nóng.
-4. Ưu tiên endpoint tương tác quan trọng hơn batch/reporting khi hệ thống cần bảo vệ.
-5. Dùng circuit breaker để tạm ngừng gọi dependency khi lỗi liên tục, sau đó thử phục hồi có kiểm soát.
+1. Cap concurrent search requests.
+2. Enforce client-side timeouts and cancellation.
+3. On HTTP 429/503, apply backoff with jitter; avoid tight retry loops.
+4. Prioritize critical interactive endpoints over batch/reporting jobs during protection mode.
+5. Use circuit breakers to temporarily stop calling a failing dependency after repeated errors, then recover gradually.
 
-Circuit breaker không phải cách bỏ qua kết quả lỗi. API phải trả trạng thái rõ ràng để caller biết tìm kiếm tạm thời không khả dụng.
+A circuit breaker is not a reason to silently ignore failed results. The API must return a clear status letting callers know search is temporarily unavailable.
 
-## 10. Lab: xây API tìm kiếm có query budget
+## 10. Lab: building a search API with a query budget
 
-Ta tạo index lab cho sản phẩm:
+Let's create a lab index for products:
 
 ~~~http
 PUT /products-query-guard-lab
@@ -748,7 +748,7 @@ Content-Type: application/json
 }
 ~~~
 
-Thêm dữ liệu:
+Add sample data:
 
 ~~~http
 POST /products-query-guard-lab/_bulk?refresh=wait_for
@@ -762,9 +762,9 @@ Content-Type: application/x-ndjson
 {"product_id":"p-3","name":"Loa Bluetooth mini","brand":"acme","category":"audio","price":590000,"status":"active","created_at":"2026-11-27T09:00:00Z","in_stock":false}
 ~~~
 
-### Bước 1. Định nghĩa request DTO ở tầng ứng dụng
+### Step 1. Define an application-layer request DTO
 
-Ví dụ JSON mà API cho phép nhận:
+Example JSON accepted by the API:
 
 ~~~json
 {
@@ -778,18 +778,18 @@ Ví dụ JSON mà API cho phép nhận:
 }
 ~~~
 
-API **không nhận** một object `query` tùy ý. Server sẽ kiểm tra:
+The API **does not accept** an arbitrary `query` object. The server validates:
 
 | Field | Validation |
 | --- | --- |
-| `keyword` | Không quá 200 ký tự; tối đa 20 token sau chuẩn hóa; không rỗng |
-| `categories` | Tối đa 20 phần tử; mỗi phần tử thuộc category hợp lệ |
-| `minPrice`, `maxPrice` | Không âm; min không lớn hơn max |
+| `keyword` | Max 200 characters; max 20 tokens after normalization; non-empty |
+| `categories` | Max 20 items; each item belongs to valid categories |
+| `minPrice`, `maxPrice` | Non-negative; min does not exceed max |
 | `inStock` | Boolean |
 | `sort` | Enum `PRICE_ASC`, `PRICE_DESC`, `NEWEST`, `RELEVANCE` |
-| `pageSize` | Mặc định 20, tối đa 100 |
+| `pageSize` | Default 20, max 100 |
 
-### Bước 2. Server tạo Query DSL đã kiểm soát
+### Step 2. Server builds controlled Query DSL
 
 ~~~http
 GET /products-query-guard-lab/_search
@@ -834,35 +834,35 @@ Content-Type: application/json
 }
 ~~~
 
-Query chỉ dùng field và operator đã được server cho phép. `size`, `track_total_hits`, source fields và sort cũng do server kiểm soát. Trong ứng dụng thật, không hardcode một giá trị filter như `audio`; server lấy giá trị đã validate từ request và serialize an toàn.
+The query uses only server-permitted fields and operators. `size`, `track_total_hits`, source fields, and sort are likewise server-controlled. In real applications, do not hardcode a filter value like `audio`; the server pulls validated values from the request and serializes safely.
 
-### Bước 3. Thử các đầu vào cần bị từ chối
+### Step 3. Test inputs that must be rejected
 
-| Đầu vào | Lý do từ chối hoặc chuẩn hóa |
+| Input | Reason for rejection or normalization |
 | --- | --- |
-| `pageSize = 100000` | Vượt giới hạn kết quả |
-| `sort = "_script"` | Sort field không nằm trong allowlist |
-| `categories` có 50.000 giá trị | Vượt terms-list budget |
-| `keyword` dài 50.000 ký tự | Vượt giới hạn độ dài |
-| Client gửi `script_score` | Query type không được API cho phép |
-| Client gửi `query: {"wildcard": ...}` | API không nhận Query DSL tùy ý |
-| `minPrice = 2000000`, `maxPrice = 500000` | Khoảng giá không hợp lệ |
+| `pageSize = 100000` | Exceeds result size limit |
+| `sort = "_script"` | Sort field not on allowlist |
+| `categories` with 50,000 values | Exceeds terms-list budget |
+| `keyword` 50,000 characters long | Exceeds length limit |
+| Client sends `script_score` | Query type disallowed by API |
+| Client sends `query: {"wildcard": ...}` | API rejects arbitrary Query DSL |
+| `minPrice = 2000000`, `maxPrice = 500000` | Invalid price range |
 
-### Bước 4. Thử expensive query control trong lab
+### Step 4. Test expensive query control in the lab
 
-Kiểm tra setting:
+Check the setting:
 
 ~~~http
 GET /_cluster/settings?include_defaults=true&filter_path=*.search.allow_expensive_queries
 ~~~
 
-Trong cluster lab riêng, có thể tạm đặt `search.allow_expensive_queries` thành `false` rồi thử các loại query được phiên bản hiện tại xem là expensive. Ghi nhận lỗi và kiểm tra query nào vẫn chạy. Sau bài thực hành, khôi phục setting về giá trị kế thừa bằng `null` nếu trước đó setting persistent chưa được cấu hình riêng.
+In a dedicated lab cluster, you can temporarily set `search.allow_expensive_queries` to `false` and test query types classified as expensive by your current version. Note the errors and check which queries still run. After the exercise, reset the setting to its inherited value using `null` if no persistent setting was previously configured.
 
-Không thực hiện thay đổi cluster-wide trên môi trường production chỉ để thử nghiệm bài học.
+Never make cluster-wide changes in production solely to run lesson experiments.
 
-### Bước 5. Kiểm tra bucket và pagination budget
+### Step 5. Test bucket and pagination budgets
 
-Thử aggregation facet có giới hạn:
+Try bounded facet aggregations:
 
 ~~~http
 GET /products-query-guard-lab/_search
@@ -892,13 +892,13 @@ Content-Type: application/json
 }
 ~~~
 
-Đây là hai aggregation độc lập có số bucket bị giới hạn. Nếu lồng `terms` theo nhiều field, hãy tính tổng số bucket dự kiến và kiểm tra `search.max_buckets`.
+These are two independent aggregations with capped bucket counts. When nesting `terms` across multiple fields, calculate expected total buckets and check `search.max_buckets`.
 
-Thử deep pagination bằng `from` lớn để thấy giới hạn `max_result_window`; sau đó thiết kế `search_after` với sort ổn định và PIT cho luồng phân trang dài.
+Test deep pagination with a large `from` to observe `max_result_window` limits; then design `search_after` with deterministic sorting and PIT for long pagination flows.
 
-## 11. Ví dụ Java: validate request và xây query bằng allowlist
+## 11. Java example: validating requests and building queries via allowlists
 
-Một DTO request có thể được xác thực trước khi gọi Elasticsearch:
+A request DTO can be validated before calling Elasticsearch:
 
 ~~~java
 public record ProductSearchRequest(
@@ -919,7 +919,7 @@ public enum ProductSort {
 }
 ~~~
 
-Ví dụ validation ở tầng service:
+Example service-layer validation:
 
 ~~~java
 void validate(ProductSearchRequest request) {
@@ -949,9 +949,9 @@ void validate(ProductSearchRequest request) {
 }
 ~~~
 
-Trong mã production, nên dùng Bean Validation hoặc validator riêng để chuẩn hóa lỗi trả về. Cần giới hạn **số token** sau khi phân tích keyword, không chỉ số ký tự; một chuỗi ngắn vẫn có thể tạo nhiều token qua tokenizer/synonym.
+In production code, use Bean Validation or a dedicated validator to standardize error responses. Also cap the **token count** after normalizing/tokenizing the keyword, not just character length; a short string can still yield many tokens via tokenizers or synonyms.
 
-Chuyển enum sort thành DSL cố định:
+Map sort enums to fixed DSL:
 
 ~~~java
 switch (request.sort()) {
@@ -962,35 +962,35 @@ switch (request.sort()) {
 }
 ~~~
 
-`sortBy` ở đây là hàm minh họa của lớp query builder ứng dụng. Ý nghĩa quan trọng là **client không thể chọn tùy ý tên field hoặc script sort**.
+`sortBy` here is an illustrative method on the application's query builder layer. The key takeaway is that **clients cannot supply arbitrary field names or script sorts**.
 
-Với Java API Client hoặc Spring Data Elasticsearch:
+With Java API Client or Spring Data Elasticsearch:
 
-- Xây Query DSL từ DTO đã validate.
-- Dùng typed builder và truyền giá trị qua API, không nối JSON bằng chuỗi.
-- Chỉ dùng field names trong allowlist.
-- Giới hạn `size`, `track_total_hits`, aggregation và highlight.
-- Đặt timeout ở client và Search API phù hợp với deadline endpoint.
-- Ghi metric về query profile, lỗi và độ trễ mà không log dữ liệu nhạy cảm.
+- Build Query DSL from validated DTOs.
+- Use typed builders and pass values via API methods, never string concatenation of JSON.
+- Only reference field names on allowlists.
+- Cap `size`, `track_total_hits`, aggregations, and highlighting.
+- Set client and Search API timeouts matching endpoint deadlines.
+- Emit metrics on query profiles, errors, and latency without logging sensitive data.
 
-## 12. Quan sát query tốn tài nguyên
+## 12. Observing resource-intensive queries
 
-Không thể kiểm soát tốt nếu không biết request nào đang gây tải.
+You cannot control load effectively without knowing which requests cause it.
 
-### 12.1. Slow log
+### 12.1. Slow logs
 
-Elasticsearch hỗ trợ search slow log theo shard. Có thể cấu hình ngưỡng theo query phase/fetch phase trên index settings phù hợp phiên bản. Slow log giúp tìm:
+Elasticsearch supports shard-level search slow logs. Thresholds can be configured for query phase and fetch phase in index settings per your version. Slow logs help surface:
 
-- Query chạy lâu.
-- Index/shard có độ trễ bất thường.
-- Endpoint hoặc kiểu query lặp lại gây tải.
-- Query có aggregation hoặc sort tốn thời gian.
+- Long-running queries.
+- Indices/shards with abnormal latency.
+- Repeated endpoints or query patterns causing load.
+- Queries with expensive aggregations or sorts.
 
-Không đặt ngưỡng quá thấp trong production vì log volume có thể tăng mạnh. Kết hợp log với request ID, tenant ID đã pseudonymize và tên endpoint; không ghi raw query chứa PII/secret.
+Do not set thresholds too low in production, as log volume can spike sharply. Correlate logs with request IDs, pseudonymized tenant IDs, and endpoint names; never log raw queries containing PII or secrets.
 
 ### 12.2. Profile API
 
-Profile API cho thấy thời gian thực thi các thành phần query:
+The Profile API reveals execution time across query components:
 
 ~~~http
 GET /products-query-guard-lab/_search
@@ -1012,11 +1012,11 @@ Content-Type: application/json
 }
 ~~~
 
-Profile có overhead và response chi tiết lớn; dùng cho chẩn đoán có chọn lọc, không bật mặc định cho mọi request.
+Profile adds overhead and produces large detailed output; use it selectively for diagnostics rather than enabling it on every request.
 
-### 12.3. Cluster và thread pool
+### 12.3. Cluster and thread pools
 
-Một số API:
+Useful APIs:
 
 ~~~http
 GET /_cluster/health
@@ -1026,109 +1026,109 @@ GET /_nodes/stats/jvm,thread_pool,indices,breaker
 GET /_cat/indices?v
 ~~~
 
-Quan sát:
+Monitor:
 
-- Search thread pool queue/rejected.
-- CPU, heap, garbage collection và memory pressure.
+- Search thread pool queue and rejections.
+- CPU, heap, garbage collection, and memory pressure.
 - Circuit breaker trips.
-- Search latency, indexing/merge và disk I/O.
-- Shard count, shard size và phân bố tải.
+- Search latency, indexing/merge activity, and disk I/O.
+- Shard counts, shard sizes, and load distribution.
 
-Một request đắt có thể làm tăng queue trên nhiều node; cần tìm tương quan giữa endpoint, query class và thời điểm tải tăng.
+A single expensive request pattern can back up queues across multiple nodes; correlate endpoints, query classes, and load spikes.
 
-### 12.4. Log ở tầng ứng dụng
+### 12.4. Application-layer logging
 
-Mỗi request nên có metadata quan sát:
+Each request should record observability metadata:
 
 - Request ID/correlation ID.
-- Endpoint và search profile.
-- Số ký tự/số token của keyword.
-- Số filter, số terms, page size và số aggregation.
-- Thời gian build query, thời gian Elasticsearch xử lý và thời gian serialize response.
-- Số hit/bucket trả về, timeout và lỗi.
+- Endpoint and search profile.
+- Keyword character count/token count.
+- Filter count, terms count, page size, and aggregation count.
+- Time spent building the query, Elasticsearch execution time, and response serialization time.
+- Returned hit/bucket counts, timeouts, and errors.
 
-Không cần log toàn bộ raw query hoặc `_source`. Hãy bảo vệ log như dữ liệu production và chỉ giữ thông tin đủ để phân tích chi phí.
+You do not need to log entire raw queries or `_source`. Protect logs like production data and keep only the metadata needed for cost analysis.
 
-## 13. Các giới hạn Elasticsearch cần phân biệt
+## 13. Distinguishing Elasticsearch limits
 
-Không có một setting duy nhất giới hạn mọi dạng truy vấn. Các giới hạn sau bảo vệ những tài nguyên khác nhau:
+No single setting guards against every form of expensive query. The following limits protect different resources:
 
-| Setting/tham số | Phạm vi | Bảo vệ điều gì | Lưu ý |
+| Setting/parameter | Scope | Protects what | Notes |
 | --- | --- | --- | --- |
-| `search.allow_expensive_queries` | Cluster | Ngăn một số loại query được phân loại expensive | Không chặn mọi query đắt; phụ thuộc query/mapping/version |
-| `index.max_terms_count` | Index | Số term trong một `terms` query | API nên đặt budget thấp hơn theo use case |
-| `search.max_buckets` | Cluster | Tổng bucket aggregation trong response | Giảm bucket/depth trước khi tăng limit |
-| `index.max_result_window` | Index | Kết hợp `from` + `size` cho search window | Dùng `search_after` cho deep pagination |
-| `index.max_inner_result_window` | Index | Window cho inner hits và một số result window lồng | Kiểm tra khi dùng nested/inner hits |
-| `index.max_regex_length` | Index | Độ dài pattern regexp | Không thay thế giới hạn complexity của pattern |
-| `max_determinized_states` | Query parameter | Giới hạn state khi chuyển regex thành automaton | Có thể có trong regexp query; không tăng tùy tiện |
-| `timeout` | Search request | Giới hạn thời gian chờ ở tầng search | Có thể trả partial result; không phải hard deadline |
-| `track_total_hits` | Search request | Giới hạn chi phí đếm hit chính xác | Client phải hiểu `gte`/`eq` |
-| `size` | Search request | Số hit yêu cầu trả về | Đặt max ở API, không chỉ dựa cluster setting |
-| Query clause limit | Query execution | Số clause được phép sau rewrite | Cách tính/setting thay đổi theo phiên bản |
+| `search.allow_expensive_queries` | Cluster | Blocks certain query types classified as expensive | Does not block every expensive query; depends on query/mapping/version |
+| `index.max_terms_count` | Index | Number of terms in a `terms` query | APIs should enforce lower budgets per use case |
+| `search.max_buckets` | Cluster | Total aggregation buckets in a response | Reduce buckets/depth before raising the limit |
+| `index.max_result_window` | Index | Combined `from` + `size` search window | Use `search_after` for deep pagination |
+| `index.max_inner_result_window` | Index | Window for inner hits and nested result windows | Check when using nested/inner hits |
+| `index.max_regex_length` | Index | Regexp pattern length | Does not replace pattern complexity limits |
+| `max_determinized_states` | Query parameter | State limit when compiling regex to an automaton | Available in regexp queries; do not raise arbitrarily |
+| `timeout` | Search request | Wait time cap at the search layer | May return partial results; not a hard deadline |
+| `track_total_hits` | Search request | Cost of exact total hit counting | Clients must distinguish `gte` vs. `eq` |
+| `size` | Search request | Number of hits requested | Enforce API max rather than relying solely on cluster settings |
+| Query clause limit | Query execution | Number of clauses allowed after rewrite | Calculation/settings vary by version |
 
-Các giá trị mặc định có thể thay đổi giữa các phiên bản Elasticsearch. Trước khi sửa setting, kiểm tra `include_defaults`, tài liệu phiên bản triển khai và workload đang chạy. **Không tăng mọi giới hạn cùng lúc** để giải quyết một request bị từ chối.
+Default values can change across Elasticsearch releases. Before altering any setting, check `include_defaults`, documentation for your deployed version, and current workloads. **Do not raise all limits at once** just to make a rejected request pass.
 
-## 14. Lỗi thường gặp khi bảo vệ search endpoint
+## 14. Common mistakes when protecting search endpoints
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Cho client gửi Query DSL tùy ý | Client kiểm soát cấu trúc và chi phí query | Dùng request DTO và server-side query builder |
-| Chỉ giới hạn body bytes | Query nhỏ vẫn có thể mở rộng thành rất nhiều term/clause | Giới hạn token, field, operator và query class |
-| Dùng blacklist query type | Dễ bỏ sót cách viết/loại query khác | Allowlist field và operator |
-| Cho phép `fields: ["*"]` | Mapping thêm field có thể làm query mở rộng | Danh sách field tường minh |
-| Cho phép wildcard `*term*` mọi lúc | Có thể phải xét rất nhiều term | Tắt mặc định, giới hạn field/pattern |
-| Nâng `max_result_window` để phân trang | Tốn bộ nhớ và CPU khi `from` sâu | `search_after` + PIT |
-| Nâng `search.max_buckets` cho dashboard | Aggregation có thể tiêu thụ nhiều heap hơn | Giảm cardinality, dùng composite và trang bucket |
-| Timeout nhưng không kiểm tra `timed_out` | Hiển thị partial result như kết quả đầy đủ | Kiểm tra cờ timeout và shard failures |
-| Retry 429 ngay lập tức | Tạo vòng lặp quá tải | Backoff, jitter và giảm concurrency |
-| Chỉ dựa `search.allow_expensive_queries` | Query rẻ theo phân loại vẫn có thể quá tải do volume | Kết hợp query budget, rate limit, timeout |
-| Bật Profile API trên mọi request | Tăng overhead và payload | Dùng profiling có chọn lọc |
-| Dùng score để bảo vệ quyền truy cập | Document không được phép vẫn có thể xuất hiện | Authorization/filter bảo mật riêng |
+| Letting clients send arbitrary Query DSL | Clients control query structure and cost | Use request DTOs and server-side query builders |
+| Only capping HTTP body bytes | Small payloads can still expand into many terms/clauses | Limit tokens, fields, operators, and query classes |
+| Blacklisting query types | Easy to miss alternate syntax or query types | Allowlist fields and operators |
+| Allowing `fields: ["*"]` | Adding fields to mapping silently expands queries | Maintain explicit field lists |
+| Allowing `*term*` wildcards everywhere | Forces scanning vast numbers of terms | Disable by default; restrict fields/patterns |
+| Raising `max_result_window` for pagination | High memory and CPU cost at deep `from` | `search_after` + PIT |
+| Raising `search.max_buckets` for dashboards | Aggregations can consume excessive heap | Lower cardinality, use `composite` and bucket pagination |
+| Setting timeout without checking `timed_out` | Displays partial results as complete results | Inspect timeout flags and shard failures |
+| Retrying 429 immediately | Triggers overload feedback loops | Use backoff, jitter, and reduce concurrency |
+| Relying solely on `search.allow_expensive_queries` | Cheap individual queries can still overload via volume | Combine query budgets, rate limits, and timeouts |
+| Enabling Profile API on every request | Adds overhead and bloats payloads | Profile selectively |
+| Using scores to protect access rights | Unauthorized documents can still appear | Separate authorization/security filters |
 
-## 15. Checklist thiết kế một search endpoint
+## 15. Search endpoint design checklist
 
-Trước khi đưa endpoint vào production, xác nhận:
+Before deploying an endpoint to production, verify:
 
-- [ ] Client chỉ gửi request DTO có schema, không gửi Query DSL tùy ý.
-- [ ] Search fields, filter fields, sort fields và aggregation đã có allowlist.
-- [ ] Độ dài keyword, số token và danh sách terms được giới hạn.
-- [ ] Không cho wildcard/regexp/script/fuzzy rộng nếu nghiệp vụ không cần.
-- [ ] `size`, pagination, highlight và `_source` có giới hạn.
-- [ ] Deep pagination dùng `search_after` và PIT khi phù hợp.
-- [ ] Aggregation có giới hạn bucket và độ sâu.
-- [ ] Timeout và chính sách partial result được định nghĩa.
-- [ ] Rate limit/concurrency có phân biệt tenant và mức độ đắt.
-- [ ] 429/503 được xử lý với backoff, không retry nóng.
-- [ ] Mapping và query được benchmark với dữ liệu gần production.
-- [ ] Có slow log, metric và correlation ID để điều tra.
-- [ ] Không log PII, credential hoặc toàn bộ `_source`.
-- [ ] Query budget được kiểm thử hồi quy khi thêm field, synonym hoặc aggregation mới.
+- [ ] Clients send only schema-bound request DTOs, never arbitrary Query DSL.
+- [ ] Search fields, filter fields, sort fields, and aggregations use allowlists.
+- [ ] Keyword length, token count, and terms lists are bounded.
+- [ ] Broad wildcard/regexp/script/fuzzy queries are disallowed unless required by business logic.
+- [ ] `size`, pagination, highlighting, and `_source` are bounded.
+- [ ] Deep pagination uses `search_after` and PIT where appropriate.
+- [ ] Aggregations cap bucket counts and nesting depth.
+- [ ] Timeouts and partial-result handling policies are defined.
+- [ ] Rate limits/concurrency distinguish tenants and query expense tiers.
+- [ ] HTTP 429/503 responses are handled with backoff, never tight retries.
+- [ ] Mappings and queries are benchmarked against near-production data.
+- [ ] Slow logs, metrics, and correlation IDs are in place for investigation.
+- [ ] PII, credentials, and full `_source` are never logged.
+- [ ] Query budgets are regression-tested whenever new fields, synonyms, or aggregations are added.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-check questions
 
-1. Vì sao giới hạn HTTP body ở 20 KB không bảo đảm query luôn rẻ? Nêu ba ví dụ về query nhỏ nhưng có thể tốn tài nguyên.
-2. Thiết kế allowlist cho API tìm kiếm sản phẩm: field nào được match, filter, sort và aggregate? Vì sao không nên dùng `fields: ["*"]`?
-3. Một client gửi `terms` với 40.000 ID. Bạn sẽ kiểm tra giới hạn nào ở Elasticsearch và giới hạn nào ở tầng API?
-4. Khi nào `search.allow_expensive_queries=false` có thể làm một truy vấn hiện tại bị từ chối? Vì sao setting này không thay thế rate limit?
-5. Một trang báo cáo có hai tầng `terms` aggregation, mỗi tầng size 1.000. Ước lượng số bucket có thể sinh và đề xuất cách giảm tải.
-6. Vì sao tăng `index.max_result_window` không phải cách tốt để hỗ trợ người dùng đi tới trang thứ 500?
-7. Thiết kế pagination dùng PIT + `search_after`. Vì sao cần sort ổn định và đóng PIT sau khi dùng?
-8. Một query `script_score` chạy trên 5 triệu document. Bạn sẽ thu hẹp candidate set và giới hạn input như thế nào?
-9. Nếu Search API trả `timed_out: true` nhưng có hits, ứng dụng nên xử lý thế nào để không hiển thị dữ liệu partial như kết quả hoàn chỉnh?
-10. Khi nhận 429 từ Elasticsearch, vì sao retry ngay trong vòng lặp có thể làm tình hình tệ hơn? Thiết kế backoff và concurrency control.
-11. Phân biệt query validation, query timeout, `search.allow_expensive_queries` và circuit breaker. Mỗi cơ chế bảo vệ lớp tài nguyên nào?
-12. Viết request DTO và pseudocode query builder cho API nhận keyword, category, price range, sort và page size; nêu các đầu vào phải từ chối.
+1. Why doesn't capping HTTP body size at 20 KB guarantee a cheap query? Give three examples of small queries that can be resource-intensive.
+2. Design an allowlist for a product search API: which fields may be matched, filtered, sorted, and aggregated? Why avoid `fields: ["*"]`?
+3. A client sends a `terms` filter with 40,000 IDs. Which Elasticsearch limit and which API-tier limit would you check?
+4. When can `search.allow_expensive_queries=false` cause an existing query to fail? Why doesn't this setting replace rate limiting?
+5. A reporting page nests two levels of `terms` aggregations, each with `size: 1000`. Estimate potential bucket counts and propose ways to reduce load.
+6. Why is raising `index.max_result_window` a poor way to let users jump to page 500?
+7. Design pagination using PIT + `search_after`. Why are deterministic sorting and closing the PIT necessary?
+8. A `script_score` query runs across 5 million documents. How do you narrow the candidate set and constrain inputs?
+9. If the Search API returns `timed_out: true` with partial hits, how should the application avoid displaying partial data as complete?
+10. When receiving HTTP 429 from Elasticsearch, why can immediate loop retries worsen the outage? Design backoff and concurrency controls.
+11. Distinguish query validation, query timeouts, `search.allow_expensive_queries`, and circuit breakers. What resource layer does each protect?
+12. Write a request DTO and query builder pseudocode for an API accepting keyword, category, price range, sort, and page size; list which inputs must be rejected.
 
-## 17. Tổng kết
+## 17. Summary
 
-Truy vấn tốn tài nguyên thường xuất phát từ **cấu trúc query mở rộng quá lớn, field không được giới hạn, pagination sâu, aggregation nhiều bucket, script hoặc concurrency vượt khả năng cluster**. Một query đúng cú pháp chưa chắc phù hợp để cho phép trên API công khai.
+Resource-intensive queries typically stem from **unbounded query expansion, unrestricted fields, deep pagination, high-bucket aggregations, scripts, or concurrency exceeding cluster capacity**. A syntactically valid query is not automatically safe to expose on a public API.
 
-Hãy định nghĩa **query budget** theo từng use case; dùng request DTO, validation và allowlist để server xây Query DSL; giới hạn wildcard, regexp, fuzzy, terms, clause, result window, bucket, highlight và script; dùng `search_after`/PIT cho phân trang sâu; đặt timeout, rate limit, concurrency và backpressure. Ở Elasticsearch, kết hợp `search.allow_expensive_queries`, các giới hạn index/cluster và giám sát slow log, Profile API, thread pool, heap và circuit breaker.
+Define a **query budget** per use case; use request DTOs, validation, and allowlists so the server builds Query DSL; restrict wildcards, regex, fuzzy, `terms`, clause counts, result windows, buckets, highlighting, and scripts; use `search_after`/PIT for deep pagination; and enforce timeouts, rate limits, concurrency caps, and backpressure. On the Elasticsearch side, combine `search.allow_expensive_queries` and index/cluster limits with monitoring of slow logs, the Profile API, thread pools, heap, and circuit breakers.
 
-Khi các giới hạn được thiết kế đồng bộ giữa ứng dụng và cluster, hệ thống vẫn đáp ứng nhu cầu tìm kiếm linh hoạt mà giảm nguy cơ một đầu vào bất thường làm ảnh hưởng các request khác. Đây là phần quan trọng trong vận hành Elasticsearch an toàn, ổn định và có thể mở rộng.
+When limits are designed coherently across both the application and the cluster, the system delivers flexible search while minimizing the risk that an abnormal input degrades requests for everyone else. This is essential for running Elasticsearch safely, reliably, and at scale.
 
-### Tài liệu tham khảo
+### References
 
 - [Elasticsearch – Search settings](https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/search-settings)
 - [Elasticsearch – Search API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-search)

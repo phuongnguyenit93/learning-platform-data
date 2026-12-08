@@ -1,115 +1,115 @@
-# Browser download: tải tệp an toàn trong trình duyệt
+# Browser download: downloading files safely in the browser
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt tải tệp bằng liên kết, thuộc tính download, Content-Disposition, Fetch/Blob và object URL.
-2. Giải thích vai trò của browser, server, origin và CORS trong một luồng download.
-3. Bảo vệ endpoint tải tệp bằng authentication, authorization và kiểm tra quyền trên từng tài nguyên.
-4. Thiết kế Content-Type, Content-Disposition và X-Content-Type-Options phù hợp.
-5. Tạo filename an toàn, tránh path traversal, header injection và giả mạo phần mở rộng.
-6. Xử lý file HTML, SVG, PDF và các định dạng có nội dung chủ động.
-7. Quản lý Blob URL, bộ nhớ và tải tệp lớn.
-8. Hiểu giới hạn của download attribute, user activation và automatic download.
-9. Bảo vệ signed URL, cache, referrer, redirect và log.
-10. Kiểm thử luồng download bằng Chrome DevTools và ma trận kiểm thử.
+1. Distinguish downloading files using links, the `download` attribute, `Content-Disposition`, Fetch/Blob, and object URLs.
+2. Explain the roles of the browser, server, origin, and CORS in a download flow.
+3. Protect file download endpoints with authentication, authorization, and per-resource permission checks.
+4. Design appropriate `Content-Type`, `Content-Disposition`, and `X-Content-Type-Options`.
+5. Generate safe filenames, avoiding path traversal, header injection, and extension spoofing.
+6. Handle HTML, SVG, PDF, and formats with active content.
+7. Manage Blob URLs, memory, and large file downloads.
+8. Understand the limits of the `download` attribute, user activation, and automatic downloads.
+9. Protect signed URLs, caches, referrers, redirects, and logs.
+10. Test download flows using Chrome DevTools and a test matrix.
 
-> **Bối cảnh:** Module Browser Security phân tích ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web để hiểu Same-Origin Policy, CORS và các cơ chế cách ly; đồng thời thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types và security headers. Browser download là điểm giao giữa ứng dụng, server, browser và hệ điều hành. Cần xác thực quyền tải, phân phối đúng loại nội dung, kiểm soát tên file và tránh để dữ liệu nhạy cảm rò rỉ qua URL hoặc cache.
+> **Context:** The Browser Security module analyzes the security boundaries between the browser, origins, cookies, and web applications to understand the Same-Origin Policy, CORS, and isolation mechanisms; it also practices defending against XSS, CSRF, and clickjacking with CSP, Trusted Types, and security headers. Browser download is the intersection between the application, server, browser, and operating system. It requires authenticating download permissions, serving the right content type, controlling filenames, and preventing sensitive data from leaking through URLs or caches.
 
-## 1. Browser download là gì?
+## 1. What is a browser download?
 
-Browser download là quá trình browser nhận dữ liệu từ URL hoặc từ một object trong trang rồi lưu thành tệp theo lựa chọn và chính sách của browser. Tùy response header, loại nội dung, thao tác người dùng và cài đặt, browser có thể:
+A browser download is the process in which a browser receives data from a URL or from an object in a page and saves it as a file according to the user's choice and browser policy. Depending on response headers, content type, user actions, and settings, the browser may:
 
-- Hiển thị nội dung trực tiếp trong tab.
-- Tải tệp về thiết bị.
-- Hỏi người dùng nơi lưu hoặc cách mở tệp.
-- Chặn download do policy, sandbox, mixed content hoặc cơ chế bảo vệ.
-- Hiển thị cảnh báo bảo mật với tệp hoặc nguồn đáng ngờ.
+- Display the content directly in a tab.
+- Download the file to the device.
+- Ask the user where to save or how to open the file.
+- Block the download due to policy, sandbox, mixed content, or protection mechanisms.
+- Show a security warning for suspicious files or sources.
 
-Một luồng download có nhiều thành phần:
+A download flow involves multiple components:
 
     User action
         |
         v
-    Browser tạo navigation hoặc Fetch request
+    Browser creates navigation or Fetch request
         |
         v
-    Server xác thực và kiểm tra quyền
+    Server authenticates and checks permissions
         |
         v
-    Server trả bytes và response headers
+    Server returns bytes and response headers
         |
         v
-    Browser quyết định render, download hoặc block
+    Browser decides to render, download, or block
         |
         v
-    Người dùng lưu hoặc mở file bằng ứng dụng phù hợp
+    User saves or opens file with an appropriate application
 
-Download thành công không chứng minh file an toàn. Browser nhận được bytes không có nghĩa nội dung đã được kiểm tra malware, cấu trúc file hoặc hành vi khi mở.
+A successful download does not prove the file is safe. The fact that the browser received bytes does not mean the content has been checked for malware, file structure, or behavior when opened.
 
-### Ba câu hỏi bảo mật
+### Three security questions
 
-Với mọi chức năng download, cần trả lời:
+For every download feature, you must answer:
 
-1. **Ai được tải?** Server xác thực người dùng và authorization trên tài nguyên cụ thể.
-2. **Browser nhận nội dung gì?** Server gửi đúng Content-Type, Content-Disposition và policy liên quan.
-3. **File sẽ được xử lý thế nào?** Không giả định file an toàn chỉ vì browser đã tải xong; định dạng có nội dung chủ động cần được cô lập và kiểm soát.
+1. **Who is allowed to download?** The server authenticates the user and enforces authorization on the specific resource.
+2. **What content does the browser receive?** The server sends the proper `Content-Type`, `Content-Disposition`, and related policies.
+3. **How will the file be handled?** Do not assume a file is safe just because the browser finished downloading it; formats with active content must be isolated and controlled.
 
-## 2. Các cách tải file trong browser
+## 2. Ways to download files in the browser
 
-### Liên kết điều hướng trực tiếp
+### Direct navigation links
 
-Cách đơn giản nhất là liên kết tới endpoint:
+The simplest method is linking to an endpoint:
 
     <a href="/downloads/reports/monthly.pdf">
-      Tải báo cáo
+      Download report
     </a>
 
-Server trả response phù hợp, thường có Content-Disposition: attachment. Browser tự xử lý luồng download.
+The server returns an appropriate response, usually with `Content-Disposition: attachment`. The browser handles the download flow itself.
 
-Ưu điểm:
+Advantages:
 
-- Không cần giữ toàn bộ file trong JavaScript memory.
-- Phù hợp với file lớn.
-- Browser quản lý tiến độ, resume hoặc giao diện download theo khả năng.
-- Dùng được với cookie session same-origin mà không phải đưa token vào URL.
+- No need to hold the entire file in JavaScript memory.
+- Suitable for large files.
+- The browser manages progress, resume, or download UI according to its capabilities.
+- Works with same-origin session cookies without putting tokens into the URL.
 
-Đây thường là lựa chọn tốt cho file do server cung cấp.
+This is usually the best choice for server-provided files.
 
-### Thuộc tính download của anchor
+### The anchor download attribute
 
-Thuộc tính download gợi ý browser tải URL thay vì điều hướng hiển thị:
+The `download` attribute hints to the browser to download the URL instead of navigating to display it:
 
     <a
       href="/downloads/report.pdf"
       download="monthly-report.pdf">
-      Tải báo cáo
+      Download report
     </a>
 
-Tên trong download là tên gợi ý. Browser có quyền điều chỉnh hoặc bỏ qua theo policy, loại URL và cài đặt người dùng.
+The name in `download` is a suggested filename. The browser has the right to adjust or ignore it according to policy, URL type, and user settings.
 
-Thuộc tính này chủ yếu áp dụng cho same-origin URL, blob URL và data URL. Với URL cross-origin, browser thường không cho trang ép tải chỉ bằng thuộc tính download; server đích có thể cần trả Content-Disposition: attachment.
+This attribute mainly applies to same-origin URLs, blob URLs, and data URLs. For cross-origin URLs, browsers typically do not allow a page to force a download solely via the `download` attribute; the destination server may need to return `Content-Disposition: attachment`.
 
-Không dựa vào download attribute để bảo vệ file. Server vẫn phải xác thực, kiểm tra quyền và trả response an toàn.
+Do not rely on the `download` attribute to protect files. The server must still authenticate, check permissions, and return a safe response.
 
 ### Content-Disposition
 
-Server có thể yêu cầu browser tải tệp bằng header:
+The server can instruct the browser to download a file using the header:
 
     Content-Disposition: attachment; filename="report.pdf"
 
-Hoặc yêu cầu hiển thị inline nếu browser hỗ trợ loại nội dung:
+Or instruct it to display inline if the browser supports the content type:
 
     Content-Disposition: inline
 
-attachment thường khiến browser tải thay vì render trực tiếp. inline cho phép browser xử lý nội dung theo Content-Type. Với nội dung không tin cậy, việc render inline có thể tạo rủi ro script hoặc nội dung chủ động.
+`attachment` typically causes the browser to download instead of rendering directly. `inline` allows the browser to handle the content according to `Content-Type`. With untrusted content, rendering inline can create script or active content risks.
 
-Content-Disposition là chỉ dẫn cho browser, không phải cơ chế authorization hay antivirus. Người dùng vẫn có thể mở file đã tải bằng ứng dụng khác.
+`Content-Disposition` is an instruction to the browser, not an authorization mechanism or antivirus. Users can still open the downloaded file with other applications.
 
-### Fetch rồi tạo Blob
+### Fetch then create a Blob
 
-Ứng dụng có thể dùng Fetch để lấy dữ liệu, kiểm tra response rồi tạo Blob URL:
+An application can use Fetch to retrieve data, inspect the response, and then create a Blob URL:
 
     async function downloadReport() {
       const response = await fetch("/api/reports/monthly", {
@@ -133,13 +133,13 @@ Content-Disposition là chỉ dẫn cho browser, không phải cơ chế authori
       }, 1000);
     }
 
-Luồng này hữu ích khi ứng dụng cần thêm Authorization header, kiểm tra status hoặc xử lý response trước khi tải. Tuy nhiên, response.blob() thường phải giữ toàn bộ nội dung trong bộ nhớ; không phù hợp với file rất lớn.
+This flow is useful when the application needs to add an `Authorization` header, check status, or process the response before downloading. However, `response.blob()` typically must hold the entire content in memory; it is not suitable for very large files.
 
-Lưu ý về user activation: một số browser giới hạn download được kích hoạt bằng script nếu thao tác click ban đầu đã quá lâu hoặc activation hết hạn trong lúc chờ mạng. Nếu download tự động sau await bị chặn, hãy hiển thị nút hoặc liên kết tải khi Blob đã sẵn sàng để người dùng click lần nữa. Không tạo click ẩn hoặc lặp lại click để né giới hạn của browser.
+Note on user activation: some browsers restrict script-triggered downloads if the initial click happened too long ago or activation expired while waiting on the network. If an automatic download after `await` is blocked, display a button or download link once the Blob is ready so the user can click again. Do not create hidden clicks or repeat clicks to bypass browser restrictions.
 
 ### Blob URL
 
-URL.createObjectURL(blob) tạo URL tạm để browser truy cập Blob:
+`URL.createObjectURL(blob)` creates a temporary URL for the browser to access a Blob:
 
     const blob = new Blob(["Report content"], {
       type: "text/plain"
@@ -150,17 +150,17 @@ URL.createObjectURL(blob) tạo URL tạm để browser truy cập Blob:
     downloadLink.href = objectUrl;
     downloadLink.download = "report.txt";
 
-Blob URL không phải URL public trên server. Nó gắn với môi trường tạo và có vòng đời cần được quản lý. Khi không còn cần, gọi URL.revokeObjectURL().
+A Blob URL is not a public URL on a server. It is tied to the environment that created it and has a lifecycle that must be managed. When no longer needed, call `URL.revokeObjectURL()`.
 
-Không tạo hàng loạt Blob URL rồi bỏ quên. Object URL còn sống có thể giữ tài nguyên và dữ liệu trong memory.
+Do not create large numbers of Blob URLs and abandon them. Living object URLs can keep resources and data in memory.
 
-## 3. download attribute và user activation
+## 3. The download attribute and user activation
 
-Browser giới hạn download tự động để giảm drive-by download và hành vi ép người dùng tải file.
+Browsers restrict automatic downloads to reduce drive-by downloads and behaviors that force users to download files.
 
-### Gắn download vào thao tác người dùng
+### Tie downloads to user actions
 
-Ví dụ:
+Example:
 
     downloadButton.addEventListener("click", async () => {
       const response = await fetch("/api/export");
@@ -177,60 +177,60 @@ Ví dụ:
       setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
     });
 
-Nên khởi tạo luồng từ hành động rõ ràng của người dùng. Một số browser có thể giới hạn click tổng hợp, nhiều download liên tiếp hoặc download không có user activation.
+Initiate the flow from an explicit user action. Some browsers may restrict synthetic clicks, multiple consecutive downloads, or downloads without user activation.
 
-### Không tìm cách vượt cơ chế bảo vệ download
+### Do not try to bypass download protections
 
-Không tự động mở hàng loạt download, tạo chuỗi click ẩn hoặc dùng redirect để ép tải nhiều file. Nếu chức năng cần tải nhiều tệp, hãy hiển thị danh sách và yêu cầu người dùng xác nhận hoặc tạo archive rõ ràng.
+Do not automatically trigger bulk downloads, create chains of hidden clicks, or use redirects to force downloading multiple files. If a feature needs to download multiple files, display a list and ask the user to confirm, or create an explicit archive.
 
-### Browser quyết định vị trí lưu
+### The browser decides the save location
 
-Trang web không được tùy ý ghi file vào đường dẫn bất kỳ trên máy người dùng bằng anchor download. Browser quản lý vị trí lưu, prompt và quyền truy cập file system.
+A web page cannot arbitrarily write a file to any path on the user's machine using an anchor `download`. The browser manages the save location, prompts, and file system access permissions.
 
-Tên file do trang gợi ý không cho phép trang chọn thư mục tùy ý hoặc ghi đè file của người dùng mà không qua cơ chế browser.
+A filename suggested by a page does not allow the page to pick arbitrary directories or overwrite user files outside browser mechanisms.
 
-## 4. Content-Disposition và filename an toàn
+## 4. Content-Disposition and safe filenames
 
-### filename và filename*
+### filename and filename*
 
-Header Content-Disposition có thể mang filename:
+The `Content-Disposition` header can carry a filename:
 
     Content-Disposition: attachment; filename="report.pdf"
 
-Với tên Unicode, có thể cung cấp filename* theo RFC 6266 và encoding UTF-8:
+For Unicode names, you can provide `filename*` per RFC 6266 and UTF-8 encoding:
 
     Content-Disposition: attachment; filename="report.pdf"; filename*=UTF-8''b%C3%A1o-c%C3%A1o.pdf
 
-Client/browser có thể ưu tiên filename* khi hỗ trợ. Server nên dùng thư viện/framework xử lý header thay vì tự nối chuỗi tùy ý.
+Clients/browsers may prefer `filename*` when supported. The server should use a library/framework to handle the header rather than concatenating strings arbitrarily.
 
-### Filename là input không tin cậy
+### Filenames are untrusted input
 
-Nếu filename xuất phát từ người dùng hoặc metadata file, phải xử lý trước khi đưa vào header.
+If a filename comes from a user or file metadata, it must be sanitized before being placed into a header.
 
-Rủi ro:
+Risks:
 
-- Path separator như slash hoặc backslash.
-- Ký tự điều khiển và CR/LF gây header injection.
-- Tên file quá dài.
-- Tên đặc biệt hoặc reserved name của hệ điều hành.
-- Dấu chấm hoặc dấu cách ở cuối tên.
-- Unicode normalization khác nhau.
-- Ký tự bidi điều khiển hướng chữ làm giả phần mở rộng hiển thị.
-- Tên nhiều phần mở rộng như invoice.pdf.exe.
-- Ký tự gây nhầm lẫn giữa extension và MIME type.
+- Path separators such as slash or backslash.
+- Control characters and CR/LF causing header injection.
+- Excessively long filenames.
+- Special names or OS-reserved names.
+- Trailing dots or spaces in the name.
+- Different Unicode normalization forms.
+- Bidi characters controlling text direction to spoof the displayed extension.
+- Multiple extensions such as `invoice.pdf.exe`.
+- Characters causing confusion between extension and MIME type.
 
-### Quy tắc tạo filename
+### Rules for generating filenames
 
-- Chỉ cho phép một tập ký tự hợp lý theo nghiệp vụ.
-- Loại bỏ slash, backslash, control characters và CR/LF.
-- Không cho phép path từ client quyết định vị trí lưu.
-- Giới hạn độ dài.
-- Chuẩn hóa Unicode theo quy tắc của hệ thống.
-- Chặn hoặc thay thế tên reserved theo hệ điều hành mục tiêu nếu cần.
-- Tạo extension từ loại nội dung đã xác minh ở server.
-- Có thể tạo tên file mới phía server thay vì giữ nguyên tên upload.
+- Allow only a reasonable character set according to business needs.
+- Strip slashes, backslashes, control characters, and CR/LF.
+- Never allow a client-supplied path to determine the save location.
+- Limit length.
+- Normalize Unicode according to system rules.
+- Block or replace reserved names for the target operating system if needed.
+- Derive the extension from the content type verified on the server.
+- Consider generating a new filename server-side rather than keeping the uploaded name.
 
-Ví dụ pseudo-code:
+Pseudo-code example:
 
     function safeDownloadName(inputName, extension) {
       const base = removePathAndControlCharacters(inputName);
@@ -244,23 +244,23 @@ Ví dụ pseudo-code:
       );
     }
 
-Các hàm minh họa cần được triển khai bằng thư viện đã kiểm thử cho nền tảng server. Không tự viết một regex đơn giản rồi coi filename đã an toàn trên mọi hệ điều hành.
+The illustrative functions must be implemented using a battle-tested library for the server platform. Do not write a simple regex yourself and assume the filename is safe across every operating system.
 
-### Không tin extension do client gửi
+### Do not trust client-sent extensions
 
-Tên file .pdf không chứng minh nội dung là PDF. Người dùng có thể đổi tên file executable thành .pdf hoặc gửi nội dung không đúng định dạng.
+A filename `.pdf` does not prove the content is a PDF. Users can rename an executable file to `.pdf` or send malformed content.
 
-Server cần xác định loại nội dung bằng quy trình phù hợp: allowlist định dạng, kiểm tra signature/magic bytes, parser chuyên dụng và scan nếu threat model yêu cầu. Extension chỉ là một phần của tên hiển thị.
+The server must determine the content type using an appropriate process: format allowlist, signature/magic byte checks, specialized parsers, and scanning if required by the threat model. The extension is only part of the display name.
 
-## 5. Content-Type và MIME sniffing
+## 5. Content-Type and MIME sniffing
 
-Content-Type mô tả loại media của response:
+`Content-Type` describes the media type of the response:
 
     Content-Type: application/pdf
 
-Ví dụ khác:
+Other examples:
 
-| Loại dữ liệu | MIME type thường gặp |
+| Data type | Common MIME type |
 | --- | --- |
 | PDF | application/pdf |
 | CSV | text/csv |
@@ -269,159 +269,159 @@ Ví dụ khác:
 | PNG | image/png |
 | JPEG | image/jpeg |
 | Plain text | text/plain |
-| Dữ liệu không xác định | application/octet-stream |
+| Unknown data | application/octet-stream |
 
-Server phải gửi Content-Type phù hợp với nội dung thực tế và cách browser dự kiến xử lý.
+The server must send a `Content-Type` that matches the actual content and how the browser is expected to handle it.
 
 ### X-Content-Type-Options: nosniff
 
-Có thể gửi:
+You can send:
 
     X-Content-Type-Options: nosniff
 
-Header này yêu cầu browser không tự suy đoán MIME type trong một số ngữ cảnh được đặc tả, đặc biệt với script/style. Nó giúp giảm một số kiểu MIME confusion, nhưng không phải bộ quét malware và không bảo đảm mọi loại file sẽ không bị xử lý chủ động.
+This header tells the browser not to sniff MIME types in certain specified contexts, particularly for scripts/styles. It helps reduce certain types of MIME confusion, but it is not a malware scanner and does not guarantee that every file type will not be processed actively.
 
-Kết hợp:
+Combine:
 
     Content-Type: application/octet-stream
     Content-Disposition: attachment; filename="download.bin"
     X-Content-Type-Options: nosniff
 
-cho file không tin cậy hoặc không có MIME type đáng tin cậy, tùy thiết kế sản phẩm. Với file có định dạng rõ, gửi đúng Content-Type và quyết định inline/attachment theo rủi ro.
+for untrusted files or files without a reliable MIME type, depending on product design. For files with a known format, send the accurate `Content-Type` and choose `inline`/`attachment` based on risk.
 
-### Không dùng nosniff thay kiểm tra nội dung
+### Do not use nosniff in place of content inspection
 
-Nếu server khai báo application/pdf nhưng bytes thực tế là HTML hoặc file executable, header không biến nội dung thành PDF an toàn. Phải xác minh nội dung trước khi phân phối.
+If a server declares `application/pdf` while the actual bytes are HTML or an executable, the header does not turn the content into a safe PDF. You must verify the content before serving it.
 
-### HTML, SVG và các định dạng có nội dung chủ động
+### HTML, SVG, and formats with active content
 
-Một số định dạng có thể chứa script, liên kết, form hoặc nội dung tương tác:
+Some formats can contain scripts, links, forms, or interactive content:
 
 - HTML.
 - SVG.
-- XML có thể tham chiếu tài nguyên ngoài tùy parser.
-- PDF có thể có action hoặc nội dung tương tác theo viewer.
-- Một số định dạng office có macro hoặc external link.
+- XML, which may reference external resources depending on the parser.
+- PDF, which may have actions or interactive content depending on the viewer.
+- Certain office formats that contain macros or external links.
 
-Nếu file không tin cậy, tránh render inline trên origin chính chứa session cookie và dữ liệu ứng dụng.
+If a file is untrusted, avoid rendering it inline on the main origin that holds session cookies and application data.
 
-## 6. Tách origin khi phân phối file không tin cậy
+## 6. Origin isolation when serving untrusted files
 
-Phục vụ HTML/SVG do người dùng tải lên từ cùng origin với ứng dụng có thể tạo nguy cơ nếu file được mở inline hoặc browser xử lý theo origin đó.
+Serving user-uploaded HTML/SVG from the same origin as the application can create risks if the file is opened inline or handled by the browser under that origin.
 
-Ví dụ:
+Example:
 
     https://app.example.test
     https://files.example.test
 
-Subdomain riêng có thể giảm một số rủi ro, nhưng cần kiểm tra cookie Domain. Nếu cookie session đặt Domain=.example.test, subdomain files có thể vẫn nhận cookie đó theo quy tắc cookie.
+A separate subdomain can reduce some risks, but you must check cookie `Domain`. If a session cookie sets `Domain=.example.test`, the `files` subdomain may still receive that cookie under cookie rules.
 
-Với nội dung chủ động không tin cậy, cân nhắc dùng một site/domain riêng biệt không chia sẻ cookie với ứng dụng chính, cùng response header và sandbox phù hợp. Không dựa vào subdomain tách biệt nếu cookie hoặc trust boundary vẫn được chia sẻ.
+For untrusted active content, consider using a separate site/domain that shares no cookies with the main application, along with appropriate response headers and sandboxing. Do not rely on a separate subdomain if cookies or trust boundaries are still shared.
 
-### Download attachment thay vì inline
+### Download attachment instead of inline
 
-Với file không cần preview:
+For files that do not need preview:
 
     Content-Disposition: attachment
 
-Điều này yêu cầu browser tải file thay vì render trực tiếp trong tab ở các trường hợp hỗ trợ. Khi người dùng mở file đã tải, ứng dụng bên ngoài vẫn có thể xử lý nội dung chủ động. Attachment không phải sanitizer.
+This asks the browser to download the file rather than rendering it directly in the tab where supported. When the user opens the downloaded file, an external application can still execute active content. `attachment` is not a sanitizer.
 
-### Preview trong sandbox
+### Preview in a sandbox
 
-Nếu sản phẩm cần preview HTML hoặc tài liệu không tin cậy, dùng origin cô lập và sandbox chặt. Ví dụ iframe sandbox có thể hạn chế script, form, navigation và download; chỉ cấp token sandbox cần thiết.
+If the product needs to preview untrusted HTML or documents, use an isolated origin and strict sandboxing. For example, a sandboxed iframe can restrict scripts, forms, navigation, and downloads; grant only the sandbox tokens needed.
 
-Không thêm allow-scripts, allow-same-origin hoặc allow-downloads chỉ để làm preview hoạt động nếu chưa đánh giá tác động. Với nội dung không tin cậy, ưu tiên không cấp script và không chia sẻ origin/cookie với ứng dụng chính.
+Do not add `allow-scripts`, `allow-same-origin`, or `allow-downloads` just to make a preview work without evaluating the impact. For untrusted content, prefer disallowing scripts and never sharing origin/cookies with the main application.
 
-## 7. Bảo vệ endpoint download
+## 7. Protecting download endpoints
 
-Ẩn URL hoặc dùng tên file khó đoán không phải authorization. Mọi request tải file phải được server xác thực và kiểm tra quyền.
+Hiding URLs or using hard-to-guess filenames is not authorization. Every file download request must be authenticated and authorized by the server.
 
-### Kiểm tra quyền trên từng tài nguyên
+### Per-resource permission checks
 
-Ví dụ endpoint:
+Example endpoint:
 
     GET /api/documents/123/download
 
-Server phải:
+The server must:
 
-1. Xác thực session hoặc access token.
-2. Tìm document 123.
-3. Kiểm tra user có quyền đọc/tải document đó.
-4. Kiểm tra tenant, trạng thái, retention và policy nghiệp vụ.
-5. Ghi audit event phù hợp.
-6. Trả file với header đúng.
+1. Authenticate the session or access token.
+2. Look up document 123.
+3. Verify the user has permission to read/download that document.
+4. Check tenant, status, retention, and business policies.
+5. Record an appropriate audit event.
+6. Return the file with proper headers.
 
-Không chỉ kiểm tra user có role "member". Cần kiểm tra user có quyền với đúng document, tenant hoặc project.
+Do not merely check whether the user has the "member" role. You must check that the user has permission for that exact document, tenant, or project.
 
-### IDOR trong download
+### IDOR in downloads
 
-Nếu người dùng thay:
+If a user changes:
 
     /documents/123/download
 
-thành:
+to:
 
     /documents/124/download
 
-server phải kiểm tra quyền với document 124. UUID hoặc ID dài không thay thế authorization.
+the server must check permission for document 124. UUIDs or long IDs do not replace authorization.
 
-### Download URL không được thay đổi trạng thái
+### Download URLs must not mutate state
 
-GET download nên chỉ đọc dữ liệu. Không thực hiện xóa, thanh toán, xác nhận hoặc chuyển quyền chỉ vì người dùng mở một download URL.
+A `GET` download should only read data. Do not delete, charge, confirm, or transfer permissions simply because a user opens a download URL.
 
-Nếu có hành động nghiệp vụ trước khi tải, thực hiện bằng request có method phù hợp, CSRF defense khi dùng cookie và xác nhận người dùng. Sau đó mới trả URL/file.
+If a business action occurs before downloading, execute it with an appropriate request method, CSRF defenses when using cookies, and user confirmation. Only then return the URL/file.
 
-### Không để lộ file qua static public path
+### Do not expose files via a static public path
 
-Nếu file riêng tư được đặt trong thư mục public mà không có authorization, attacker có thể truy cập trực tiếp bỏ qua API. Dùng storage private và endpoint kiểm tra quyền hoặc signed URL có giới hạn.
+If private files are placed in a public directory without authorization, an attacker can access them directly bypassing the API. Use private storage and an authorized endpoint or scoped signed URLs.
 
-## 8. Signed URL và bearer capability
+## 8. Signed URLs and bearer capabilities
 
-Object storage hoặc CDN có thể cấp signed URL để tải trực tiếp mà không phải proxy toàn bộ bytes qua ứng dụng.
+Object storage or a CDN can issue signed URLs for direct downloading without proxying all bytes through the application.
 
-Ví dụ minh họa:
+Illustrative example:
 
     https://storage.example.test/object/report.pdf?signature=...&expires=...
 
-Signed URL thường hoạt động như bearer capability: ai có URL trong thời hạn hợp lệ có thể thực hiện hành động được ký.
+A signed URL typically acts as a bearer capability: anyone holding the URL within its validity period can perform the signed action.
 
-### Giới hạn signed URL
+### Restricting signed URLs
 
-- TTL ngắn theo nhu cầu.
-- Chỉ cho phép một object hoặc prefix rất hẹp.
-- Ràng buộc method GET nếu chỉ cho download.
-- Không cho phép ghi/xóa qua URL tải.
-- Có thể giới hạn content disposition hoặc response override.
-- Hỗ trợ revoke/rotate signing key hoặc thu hồi quyền qua policy khi cần.
-- Không log query chứa signature.
-- Không gửi URL qua analytics hoặc error reporting.
-- Không đặt URL vào Referer của trang bên ngoài.
+- Short TTL according to need.
+- Allow only a single object or a very narrow prefix.
+- Bind the `GET` method if only for downloading.
+- Disallow write/delete via the download URL.
+- Restrict `Content-Disposition` or response overrides if supported.
+- Support revoking/rotating signing keys or revoking access via policy when needed.
+- Do not log query strings containing signatures.
+- Do not send the URL through analytics or error reporting.
+- Do not leak the URL in `Referer` to external pages.
 
-### Signed URL có thể bị chia sẻ
+### Signed URLs can be shared
 
-Người nhận có thể sao chép URL và gửi cho người khác. Kiểm tra authorization ở thời điểm phát hành URL không tự bảo đảm người tải cuối cùng vẫn là người được cấp quyền.
+A recipient can copy the URL and send it to someone else. Checking authorization when issuing the URL does not by itself guarantee the final downloader is still an authorized user.
 
-Nếu dữ liệu rất nhạy cảm, cân nhắc proxy download qua backend, thời hạn rất ngắn, kiểm soát session ở mỗi request hoặc cơ chế cấp quyền theo người dùng.
+If the data is highly sensitive, consider proxying downloads through the backend, very short lifetimes, per-request session checks, or per-user authorization mechanisms.
 
-### Referrer-Policy cho signed URL
+### Referrer-Policy for signed URLs
 
-Nếu trang điều hướng tới signed URL, cấu hình referrer policy chặt cho trang hoặc link:
+If a page navigates to a signed URL, configure a strict referrer policy for the page or link:
 
     Referrer-Policy: no-referrer
 
-Hoặc:
+Or:
 
     <a href="SIGNED_URL" referrerpolicy="no-referrer">
-      Tải file
+      Download file
     </a>
 
-Không đưa signed URL vào trang có third-party script không cần thiết. Referrer-Policy giảm một đường rò rỉ; nó không ngăn browser history, proxy log hoặc người dùng sao chép URL.
+Do not place signed URLs on pages with unnecessary third-party scripts. `Referrer-Policy` reduces one leak path; it does not prevent browser history, proxy logs, or users copying the URL.
 
-## 9. Download bằng Fetch, CORS và credential
+## 9. Downloads with Fetch, CORS, and credentials
 
 ### Same-origin Fetch
 
-Ví dụ:
+Example:
 
     const response = await fetch("/api/files/123/download", {
       credentials: "same-origin"
@@ -433,35 +433,35 @@ Ví dụ:
 
     const blob = await response.blob();
 
-Cookie same-origin được gửi theo policy của browser. Server vẫn phải xác thực session và kiểm tra quyền file.
+Same-origin cookies are sent according to browser policy. The server must still authenticate the session and check file permissions.
 
 ### Cross-origin Fetch
 
-Nếu JavaScript dùng Fetch để đọc file từ origin khác, browser áp dụng CORS. Server cần trả CORS policy phù hợp.
+If JavaScript uses Fetch to read a file from another origin, the browser applies CORS. The server must return an appropriate CORS policy.
 
-Với credentialed cross-origin Fetch:
+For credentialed cross-origin Fetch:
 
-- Client dùng credentials: "include".
-- Server trả Access-Control-Allow-Origin là origin cụ thể.
-- Server trả Access-Control-Allow-Credentials: true.
-- Cookie vẫn chịu SameSite, Secure và third-party cookie policy.
-- Không dùng Access-Control-Allow-Origin: * cùng credential.
+- The client uses `credentials: "include"`.
+- The server returns `Access-Control-Allow-Origin` set to a specific origin.
+- The server returns `Access-Control-Allow-Credentials: true`.
+- Cookies remain subject to `SameSite`, `Secure`, and third-party cookie policies.
+- Never use `Access-Control-Allow-Origin: *` with credentials.
 
-Ví dụ:
+Example:
 
     fetch("https://files.example.test/download/123", {
       credentials: "include"
     });
 
-### Navigation download khác Fetch
+### Navigation downloads differ from Fetch
 
-Một liên kết điều hướng tới file cross-origin không phải cùng cơ chế với JavaScript Fetch đọc response. CORS chủ yếu kiểm soát việc script đọc response qua Fetch/XHR; nó không phải authorization và không thay thế server policy.
+A navigation link to a cross-origin file is not the same mechanism as JavaScript Fetch reading a response. CORS primarily governs whether scripts can read responses via Fetch/XHR; it is not authorization and does not replace server policy.
 
-Với cross-origin anchor, download attribute có thể bị browser bỏ qua. Server đích nên trả Content-Disposition: attachment nếu muốn browser xử lý như download.
+With cross-origin anchors, the `download` attribute may be ignored by the browser. The destination server should return `Content-Disposition: attachment` if it wants the browser to handle it as a download.
 
 ### Authorization header
 
-Fetch có thể đặt Authorization header:
+Fetch can set an `Authorization` header:
 
     fetch("/api/files/123/download", {
       headers: {
@@ -469,133 +469,133 @@ Fetch có thể đặt Authorization header:
       }
     });
 
-Anchor thông thường không cho JavaScript tùy ý gắn Authorization header. Nếu cần tải bằng bearer token, có thể dùng Fetch rồi Blob cho file vừa phải, hoặc thiết kế BFF/session/signed URL ngắn hạn cho file lớn.
+Normal anchors do not let JavaScript arbitrarily attach an `Authorization` header. If downloading with a bearer token is needed, you can use Fetch then Blob for moderately sized files, or design a BFF/session/short-lived signed URL for large files.
 
-Không đưa bearer token dài hạn vào query string chỉ để làm anchor download hoạt động.
+Do not put long-lived bearer tokens into query strings just to make an anchor download work.
 
-### Expose Content-Disposition
+### Exposing Content-Disposition
 
-Nếu Fetch cross-origin cần đọc tên file từ Content-Disposition, server phải expose header:
+If a cross-origin Fetch needs to read the filename from `Content-Disposition`, the server must expose the header:
 
     Access-Control-Expose-Headers: Content-Disposition
 
-Nếu không expose, JavaScript có thể không đọc được header đó dù browser đã nhận response. Cần xử lý CORS cho request thực tế và preflight nếu có custom header.
+Without exposing it, JavaScript may not be able to read that header even though the browser received the response. Handle CORS for the actual request and preflight if custom headers are present.
 
-## 10. Tải file lớn, Range request và bộ nhớ
+## 10. Large file downloads, Range requests, and memory
 
-### Tránh Blob cho file rất lớn nếu không cần xử lý ở JavaScript
+### Avoid Blob for very large files if JavaScript processing is unnecessary
 
-response.blob() thường tạo Blob từ toàn bộ response. Với file lớn, browser có thể phải giữ lượng dữ liệu đáng kể trong memory hoặc storage tạm.
+`response.blob()` typically builds a Blob from the entire response. For large files, the browser may have to hold substantial data in memory or temporary storage.
 
-Ưu tiên native navigation/download endpoint khi:
+Prefer native navigation/download endpoints when:
 
-- File lớn.
-- Không cần biến đổi nội dung ở client.
-- Server có thể xác thực qua cookie/session hoặc signed URL.
-- Muốn browser quản lý download UI và khả năng tiếp tục theo hỗ trợ.
+- The file is large.
+- Client-side transformation of the content is not needed.
+- The server can authenticate via cookies/session or signed URLs.
+- You want the browser to manage download UI and resume capabilities where supported.
 
-### Range request
+### Range requests
 
-Browser hoặc download manager có thể gửi Range request để lấy từng phần:
+Browsers or download managers can send `Range` requests to retrieve portions of a file:
 
     Range: bytes=0-1048575
 
-Server có thể trả:
+The server may respond with:
 
     HTTP/1.1 206 Partial Content
     Accept-Ranges: bytes
     Content-Range: bytes 0-1048575/5000000
 
-Nếu endpoint yêu cầu authentication, mọi request Range phải áp dụng cùng authentication và authorization. Không để request phần tiếp theo bỏ qua quyền chỉ vì request đầu đã được xác thực.
+If the endpoint requires authentication, every `Range` request must enforce the same authentication and authorization. Do not let subsequent part requests bypass permission checks simply because the first request was authenticated.
 
-### Kiểm soát cache và validator
+### Cache control and validators
 
-ETag, Last-Modified và If-Range hỗ trợ cache/partial download. Với file riêng tư:
+`ETag`, `Last-Modified`, and `If-Range` support caching/partial downloads. For private files:
 
     Cache-Control: private, no-store
 
-Chính sách thực tế cần cân nhắc khả năng resume, hiệu năng và độ nhạy cảm. Không để shared cache trả file của user A cho user B do cache key thiếu session/authorization context.
+Practical policy must balance resume capability, performance, and sensitivity. Never let a shared cache serve user A's file to user B because the cache key lacks session/authorization context.
 
-### Content-Length và giới hạn
+### Content-Length and limits
 
-Content-Length có thể giúp hiển thị kích thước dự kiến nhưng không phải lúc nào cũng có hoặc đáng tin cậy trong mọi luồng. Server phải giới hạn kích thước file theo policy và không chỉ dựa vào client-side check.
+`Content-Length` can help display expected file size, but it is not always present or trustworthy in every flow. The server must enforce file size limits by policy rather than relying solely on client-side checks.
 
-## 11. Tên file và loại nội dung từ server
+## 11. Server-side filenames and content types
 
-Server nên giữ metadata đã xác minh cho file:
+The server should maintain verified metadata for files:
 
-- Storage key nội bộ.
-- MIME type đã xác định.
-- Extension được phép.
-- Kích thước.
-- Hash hoặc checksum nếu cần.
-- Chủ sở hữu/tenant.
-- Trạng thái scan.
-- Quyền truy cập và retention.
+- Internal storage key.
+- Determined MIME type.
+- Allowed extension.
+- Size.
+- Hash or checksum if needed.
+- Owner/tenant.
+- Scan status.
+- Access permissions and retention.
 
-Không dùng filename từ request làm storage path. Tên hiển thị và storage key nên tách biệt.
+Never use a filename from a request as a storage path. Display names and storage keys should be kept separate.
 
 ### MIME detection
 
-Quy trình xác định file có thể gồm:
+A file identification workflow may include:
 
-1. Kiểm tra extension theo allowlist.
-2. Kiểm tra magic bytes/file signature.
-3. Parse bằng thư viện phù hợp nếu định dạng phức tạp.
-4. Kiểm tra kích thước và cấu trúc.
-5. Quét malware hoặc sandbox nếu cần.
-6. Lưu metadata đã xác minh.
+1. Checking the extension against an allowlist.
+2. Checking magic bytes/file signatures.
+3. Parsing with an appropriate library for complex formats.
+4. Checking size and structure.
+5. Scanning for malware or sandboxing if needed.
+6. Saving the verified metadata.
 
-Magic bytes cũng không đủ để chứng minh file hoàn toàn an toàn; một số định dạng có thể chứa payload chủ động hoặc khai thác parser.
+Magic bytes alone are also insufficient to prove a file is completely safe; some formats can contain active payloads or parser exploits.
 
-### File nén
+### Compressed files
 
-Archive ZIP/TAR có thể chứa:
+ZIP/TAR archives can contain:
 
-- Path traversal khi giải nén.
-- File rất lớn sau giải nén.
-- Nhiều entry nhỏ gây cạn tài nguyên.
-- Nested archive.
-- Symlink hoặc metadata đặc biệt.
+- Path traversal upon extraction.
+- Very large files after decompression.
+- Many small entries causing resource exhaustion.
+- Nested archives.
+- Symlinks or special metadata.
 
-Browser download không tự giải quyết rủi ro khi người dùng hoặc ứng dụng giải nén. Nếu backend xử lý archive, giới hạn số entry, tổng kích thước sau giải nén, độ sâu lồng nhau và path sau canonicalization.
+Browser downloads do not automatically resolve risks when users or applications extract archives. If the backend processes archives, limit entry count, total decompressed size, nesting depth, and post-canonicalization paths.
 
-## 12. HTML, SVG, PDF và nội dung chủ động
+## 12. HTML, SVG, PDF, and active content
 
-### HTML và SVG
+### HTML and SVG
 
-HTML/SVG có thể chứa script, event handler, external resource và navigation. Nếu phục vụ file không tin cậy inline trên origin ứng dụng, nội dung đó có thể tương tác với browser theo quyền của origin tùy cách phân phối.
+HTML/SVG can contain scripts, event handlers, external resources, and navigation. If an untrusted file is served inline on the application origin, that content may interact with the browser under the origin's privileges depending on how it is served.
 
-Biện pháp:
+Countermeasures:
 
-- Dùng Content-Disposition: attachment nếu chỉ cần tải.
-- Không inline HTML/SVG không tin cậy trên origin chứa session cookie.
-- Nếu cần preview, dùng origin/site cô lập và sandbox.
-- Đặt Content-Type chính xác.
-- Dùng CSP phù hợp cho preview origin.
-- Không chèn nội dung file vào DOM của ứng dụng chính bằng innerHTML.
+- Use `Content-Disposition: attachment` if only downloading is required.
+- Do not serve untrusted HTML/SVG inline on an origin containing session cookies.
+- If preview is required, use an isolated origin/site and sandboxing.
+- Set the exact `Content-Type`.
+- Use an appropriate CSP for the preview origin.
+- Never insert file contents into the main application's DOM using `innerHTML`.
 
 ### PDF
 
-PDF viewer của browser có sandbox và hành vi riêng theo browser. Không giả định mọi PDF đều vô hại; PDF có thể chứa link, form, action hoặc khai thác parser/viewer.
+Browser PDF viewers have their own sandboxes and behaviors depending on the browser. Never assume every PDF is harmless; PDFs can contain links, forms, actions, or parser/viewer exploits.
 
-Với PDF không tin cậy:
+For untrusted PDFs:
 
-- Kiểm tra nguồn và quyền tải.
-- Cân nhắc scan.
-- Không tự động render inline nếu threat model không cho phép.
-- Cập nhật browser/viewer.
-- Không dựa vào extension .pdf.
+- Verify the source and download permissions.
+- Consider scanning.
+- Do not automatically render inline if the threat model disallows it.
+- Keep browsers/viewers updated.
+- Do not rely on the `.pdf` extension.
 
-### Office và executable
+### Office files and executables
 
-Macro-enabled office document, script file, installer và executable có rủi ro cao hơn. Không tự động tải hoặc mở chúng chỉ vì server trả status 200.
+Macro-enabled office documents, script files, installers, and executables carry higher risk. Never automatically download or open them merely because the server returned status 200.
 
-Hiển thị loại file và nguồn rõ ràng. Tôn trọng cảnh báo của browser và hệ điều hành. Không cố vượt SmartScreen/Safe Browsing hoặc policy quản trị thiết bị.
+Display the file type and source clearly. Respect browser and OS warnings. Do not try to bypass SmartScreen/Safe Browsing or device management policies.
 
-## 13. Download trong iframe và sandbox
+## 13. Downloads in iframes and sandboxes
 
-Iframe sandbox có thể giới hạn việc download được khởi tạo từ frame. Ví dụ:
+An iframe `sandbox` can restrict downloads initiated from within the frame. Example:
 
     <iframe
       src="https://preview.example.test/"
@@ -603,45 +603,45 @@ Iframe sandbox có thể giới hạn việc download được khởi tạo từ
       title="File preview">
     </iframe>
 
-Không có allow-downloads thì download từ sandboxed frame có thể bị chặn theo sandbox flags. Chỉ thêm allow-downloads nếu frame thực sự cần tải file và nội dung/nguồn đã được đánh giá.
+Without `allow-downloads`, downloads from a sandboxed frame may be blocked under sandbox flags. Only add `allow-downloads` if the frame genuinely needs to download files and the content/source has been evaluated.
 
-Không cấp allow-scripts và allow-same-origin cùng lúc một cách máy móc cho nội dung không tin cậy. Tổ hợp đó có thể làm suy yếu đáng kể sandbox khi frame cùng origin với parent.
+Do not mechanically grant `allow-scripts` and `allow-same-origin` together for untrusted content. That combination can substantially weaken the sandbox when the frame shares the parent's origin.
 
 ### CSP sandbox
 
-CSP sandbox có thể áp dụng sandbox restrictions cho document. Nếu cần cho phép download, phải cân nhắc token allow-downloads theo policy và browser hỗ trợ. Không dùng sandbox như một lớp thay authorization hoặc malware scanning.
+CSP `sandbox` can apply sandbox restrictions to a document. If downloads must be allowed, consider the `allow-downloads` token per policy and browser support. Do not use a sandbox as a substitute for authorization or malware scanning.
 
-## 14. Automatic download và drive-by download
+## 14. Automatic downloads and drive-by downloads
 
-Drive-by download là tình huống trang cố tải file ngoài mong đợi hoặc gây áp lực để người dùng mở file.
+A drive-by download is a scenario where a page attempts to download unexpected files or pressures the user into opening a file.
 
-Browser hiện đại có thể:
+Modern browsers may:
 
-- Yêu cầu user activation.
-- Giới hạn nhiều download tự động.
-- Hiển thị prompt hoặc cảnh báo.
-- Chặn download từ iframe sandbox.
-- Cảnh báo nguồn hoặc file đáng ngờ.
-- Áp dụng chính sách riêng do doanh nghiệp quản lý.
+- Require user activation.
+- Limit multiple automatic downloads.
+- Display prompts or warnings.
+- Block downloads from sandboxed iframes.
+- Warn on suspicious sources or files.
+- Apply enterprise-managed policies.
 
-Ứng dụng nên:
+Applications should:
 
-- Chỉ bắt đầu download sau thao tác người dùng rõ ràng.
-- Hiển thị tên và loại file trước khi tải nếu cần.
-- Không tự tải hàng loạt file khi page load.
-- Không dùng popup/redirect để né cảnh báo.
-- Không ép người dùng mở file.
-- Cung cấp cách hủy hoặc quay lại.
+- Initiate downloads only after an explicit user action.
+- Display the filename and file type before downloading when appropriate.
+- Not automatically download multiple files on page load.
+- Not use popups/redirects to bypass warnings.
+- Not pressure users into opening files.
+- Provide a way to cancel or go back.
 
-Không dựa vào browser warning làm lớp bảo vệ duy nhất. Server vẫn phải kiểm tra quyền và file.
+Do not rely on browser warnings as the sole layer of defense. The server must still validate permissions and files.
 
-## 15. Redirect, Referrer và URL leakage trong download
+## 15. Redirects, Referrer, and URL leakage in downloads
 
-Download URL có thể chứa signed token hoặc mã tạm. URL này có thể xuất hiện trong log, history và referrer.
+Download URLs may contain signed tokens or temporary codes. These URLs can appear in logs, history, and referrers.
 
-### Redirect chain
+### Redirect chains
 
-Ví dụ:
+Example:
 
     /download/123
          |
@@ -651,51 +651,51 @@ Ví dụ:
          v
     File response
 
-Kiểm tra:
+Checks:
 
-- Redirect chỉ tới host đã cấu hình.
-- Không nhận URL đích tùy ý từ query.
-- Không chuyển Authorization header hoặc token sang origin không tin cậy.
-- Signed URL có TTL ngắn và scope hẹp.
-- Query chứa signature được redact khỏi log.
-- Referrer-Policy ngăn gửi URL nhạy cảm sang tài nguyên khác.
+- Redirect only to configured hosts.
+- Do not accept arbitrary destination URLs from query parameters.
+- Do not forward `Authorization` headers or tokens to untrusted origins.
+- Signed URLs must have short TTLs and narrow scopes.
+- Query strings containing signatures must be redacted from logs.
+- `Referrer-Policy` must prevent sending sensitive URLs to other resources.
 
 ### Referrer-Policy
 
-Với trang tải file có signed URL:
+For pages downloading files with signed URLs:
 
     Referrer-Policy: no-referrer
 
-Policy này giảm việc browser gửi URL trang nguồn trong Referer. Nó không xóa URL khỏi history, access log, proxy hoặc clipboard.
+This policy reduces the browser sending the source page URL in `Referer`. It does not remove the URL from history, access logs, proxies, or the clipboard.
 
-### Không dùng open redirect
+### Do not allow open redirects
 
-Không cho phép parameter next/url/redirect tùy ý điều khiển Location tới domain bất kỳ. Dùng route key hoặc allowlist origin chính xác. Điều này đặc biệt quan trọng nếu URL download chứa capability.
+Do not let arbitrary `next`/`url`/`redirect` parameters control `Location` to any domain. Use route keys or an exact origin allowlist. This is especially important if download URLs contain capabilities.
 
-## 16. Cache và dữ liệu riêng tư
+## 16. Caching and private data
 
-File cá nhân, báo cáo tài chính hoặc dữ liệu hồ sơ cần cache policy rõ ràng.
+Personal files, financial reports, or profile records need clear cache policies.
 
-Ví dụ response riêng tư:
+Example private response:
 
     Cache-Control: private, no-store
     Pragma: no-cache
 
-no-store yêu cầu cache HTTP không lưu response theo semantics HTTP caching. Nó không xóa file đã tải khỏi thiết bị người dùng và không xóa log.
+`no-store` instructs HTTP caches not to store the response per HTTP caching semantics. It does not delete already-downloaded files from the user's device and does not clear logs.
 
-Nếu cho phép cache private để hỗ trợ resume hoặc hiệu năng, xác định rõ:
+If allowing private caching to support resume or performance, clearly determine:
 
-- Ai có thể dùng lại cache.
-- Cache key có phụ thuộc identity/authorization không.
-- File có chứa dữ liệu nhạy cảm không.
-- Khi quyền bị revoke, cache cũ có thể tiếp tục truy cập không.
-- Browser và intermediary có tuân thủ policy mong muốn không.
+- Who can reuse the cache.
+- Whether the cache key depends on identity/authorization.
+- Whether the file contains sensitive data.
+- Whether old caches remain accessible after permissions are revoked.
+- Whether browsers and intermediaries honor the intended policy.
 
-Không dùng public shared cache cho file cá nhân hóa nếu chưa bảo đảm phân tách user và tenant.
+Do not use a public shared cache for personalized files unless user and tenant isolation is guaranteed.
 
-## 17. Bộ header tham khảo cho download
+## 17. Reference header set for downloads
 
-Ví dụ file PDF đã xác minh, cần tải về:
+Example of a verified PDF file meant to be downloaded:
 
     Content-Type: application/pdf
     Content-Disposition: attachment; filename="report.pdf"
@@ -703,7 +703,7 @@ Ví dụ file PDF đã xác minh, cần tải về:
     Cache-Control: private, no-store
     Referrer-Policy: no-referrer
 
-Ví dụ file không rõ MIME hoặc không tin cậy:
+Example of an unknown MIME or untrusted file:
 
     Content-Type: application/octet-stream
     Content-Disposition: attachment; filename="download.bin"
@@ -711,177 +711,177 @@ Ví dụ file không rõ MIME hoặc không tin cậy:
     Cache-Control: private, no-store
     Referrer-Policy: no-referrer
 
-Đây là mẫu tham khảo. Chọn Content-Type đúng với file đã xác minh; application/octet-stream không thay thế scan hoặc validation.
+These are reference templates. Choose the `Content-Type` matching the verified file; `application/octet-stream` does not replace scanning or validation.
 
-Nếu endpoint cross-origin cần JavaScript đọc Content-Disposition:
+If a cross-origin endpoint needs JavaScript to read `Content-Disposition`:
 
     Access-Control-Expose-Headers: Content-Disposition
 
-Nếu endpoint cần credentialed CORS, cấu hình origin cụ thể và Access-Control-Allow-Credentials phù hợp. CORS không thay authorization.
+If the endpoint needs credentialed CORS, configure the specific origin and `Access-Control-Allow-Credentials` appropriately. CORS does not replace authorization.
 
-## 18. Kiểm thử Browser download bằng DevTools
+## 18. Testing browser downloads with DevTools
 
-Thực hiện trên local/staging với file giả và tài khoản test. Không tải executable hoặc tài liệu độc hại lên thiết bị làm việc.
+Test in local/staging with dummy files and test accounts. Do not download real executables or malicious documents onto work devices.
 
-### Bước 1 — Kiểm tra response
+### Step 1 — Inspect the response
 
-1. Mở DevTools → Network.
-2. Bấm nút tải file.
-3. Chọn request download.
-4. Kiểm tra URL, method, status và redirect chain.
-5. Kiểm tra Content-Type, Content-Disposition, Content-Length và Cache-Control.
-6. Xác nhận không có token hoặc PII trong URL ngoài thiết kế có kiểm soát.
+1. Open DevTools → Network.
+2. Click the file download button.
+3. Select the download request.
+4. Inspect URL, method, status, and redirect chain.
+5. Inspect `Content-Type`, `Content-Disposition`, `Content-Length`, and `Cache-Control`.
+6. Confirm no tokens or PII are in the URL outside a controlled design.
 
-### Bước 2 — Kiểm tra authorization
+### Step 2 — Check authorization
 
-1. Tải file bằng user A có quyền.
-2. Thử cùng URL bằng user B không có quyền.
-3. Thử đổi document ID.
-4. Thử request không có session/token.
-5. Xác nhận server từ chối các trường hợp không hợp lệ.
+1. Download the file as authorized user A.
+2. Try the same URL as unauthorized user B.
+3. Try changing the document ID.
+4. Try the request without a session/token.
+5. Confirm the server rejects invalid cases.
 
-### Bước 3 — Kiểm tra filename
+### Step 3 — Test filenames
 
-Dùng tên file test chứa:
+Use test filenames containing:
 
-- Slash/backslash.
-- CR/LF hoặc control characters.
-- Unicode và ký tự bidi.
-- Tên rất dài.
-- Nhiều extension.
-- Tên reserved của hệ điều hành.
+- Slashes/backslashes.
+- CR/LF or control characters.
+- Unicode and bidi characters.
+- Very long names.
+- Multiple extensions.
+- OS-reserved names.
 
-Xác nhận server tạo filename an toàn và không cho phép header injection hoặc path traversal.
+Confirm the server generates a safe filename and prevents header injection or path traversal.
 
-### Bước 4 — Kiểm tra Fetch và Blob URL
+### Step 4 — Test Fetch and Blob URLs
 
-1. Tải file nhỏ qua Fetch.
-2. Kiểm tra response.ok trước khi đọc Blob.
-3. Tạo object URL và trigger download từ thao tác người dùng.
-4. Kiểm tra Blob URL được revoke sau khi browser bắt đầu xử lý.
-5. Chạy lặp lại và quan sát memory để phát hiện object URL bị bỏ quên.
+1. Download a small file via Fetch.
+2. Check `response.ok` before reading the Blob.
+3. Create an object URL and trigger the download from a user action.
+4. Verify the Blob URL is revoked after the browser begins handling it.
+5. Run repeatedly and observe memory to detect leaked object URLs.
 
-### Bước 5 — Kiểm tra CORS
+### Step 5 — Test CORS
 
-1. Gọi download bằng Fetch từ origin khác trong staging.
-2. Kiểm tra preflight nếu có Authorization/custom header.
-3. Xác nhận ACAO khớp origin được phép.
-4. Kiểm tra credentials nếu dùng cookie.
-5. Xác nhận Content-Disposition được expose nếu JavaScript cần đọc.
-6. Thử native link navigation riêng để phân biệt với Fetch.
+1. Call the download via Fetch from another origin in staging.
+2. Check preflight if `Authorization`/custom headers are present.
+3. Confirm ACAO matches the allowed origin.
+4. Check credentials if using cookies.
+5. Confirm `Content-Disposition` is exposed if JavaScript needs to read it.
+6. Test native link navigation separately to distinguish it from Fetch.
 
-### Bước 6 — Kiểm tra sandbox và active content
+### Step 6 — Test sandboxes and active content
 
-1. Nhúng preview test trong iframe sandbox.
-2. Thử download khi không có allow-downloads.
-3. Chỉ bật allow-downloads trong test nếu use case yêu cầu.
-4. Xác nhận file HTML/SVG không tin cậy không chạy trong origin ứng dụng chính.
-5. Kiểm tra browser xử lý attachment và inline khác nhau ra sao.
+1. Embed a test preview in a sandboxed iframe.
+2. Try downloading without `allow-downloads`.
+3. Enable `allow-downloads` in tests only if the use case requires it.
+4. Confirm untrusted HTML/SVG files do not execute in the main application origin.
+5. Check how the browser handles `attachment` versus `inline` differently.
 
-### Ma trận kiểm thử
+### Test matrix
 
-| Ca kiểm thử | Điều kiện | Kết quả mong đợi |
+| Test case | Condition | Expected result |
 | --- | --- | --- |
-| Same-origin link | Endpoint trả attachment | Browser tải theo policy |
-| Download attribute | Same-origin URL | Browser có thể dùng filename gợi ý |
-| Cross-origin link | Server không có attachment | download attribute có thể bị bỏ qua |
-| Cross-origin attachment | Server trả Content-Disposition attachment | Browser xử lý theo header |
-| Unauthorized | Không có session/token | Server từ chối |
-| IDOR | Đổi document ID sang file user khác | Server từ chối |
-| Filename traversal | Tên có ../ hoặc slash | Filename được sanitize, storage path không đổi |
-| Header injection | Filename chứa CR/LF | Server/framework từ chối hoặc loại ký tự |
-| MIME mismatch | Extension và bytes không khớp | Server phát hiện hoặc xử lý theo policy |
-| nosniff | Response có header | Browser áp dụng các quy tắc nosniff được hỗ trợ |
-| HTML/SVG không tin cậy | Yêu cầu preview | Không render trên origin chứa session |
-| Blob URL | Tải Blob test | Object URL được revoke sau khi dùng |
-| File lớn | Download qua native navigation | Không cần giữ toàn bộ file trong JS memory |
-| Range request | Tải từng byte range | Mỗi request vẫn được authorization |
-| Signed URL hết hạn | Dùng URL sau TTL | Storage/CDN từ chối |
-| Signed URL sai object | Thay object key | Chữ ký không hợp lệ |
-| Referrer | Tải từ trang có no-referrer | Không gửi Referer |
-| Private cache | File user-specific | Không được lưu vào shared cache |
-| Sandbox download | Frame không có allow-downloads | Browser chặn theo sandbox policy |
-| Automatic download | Trigger khi page load | Browser có thể chặn; app yêu cầu user action |
+| Same-origin link | Endpoint returns attachment | Browser downloads per policy |
+| Download attribute | Same-origin URL | Browser may use suggested filename |
+| Cross-origin link | Server lacks attachment | `download` attribute may be ignored |
+| Cross-origin attachment | Server returns `Content-Disposition: attachment` | Browser handles per header |
+| Unauthorized | No session/token | Server rejects |
+| IDOR | Change document ID to another user's file | Server rejects |
+| Filename traversal | Name contains `../` or slash | Filename sanitized, storage path unchanged |
+| Header injection | Filename contains CR/LF | Server/framework rejects or strips characters |
+| MIME mismatch | Extension and bytes do not match | Server detects or handles per policy |
+| nosniff | Response includes header | Browser applies supported nosniff rules |
+| Untrusted HTML/SVG | Preview requested | Not rendered on origin holding session |
+| Blob URL | Download test Blob | Object URL revoked after use |
+| Large file | Download via native navigation | No need to hold entire file in JS memory |
+| Range request | Download per byte range | Each request remains authorized |
+| Expired signed URL | Use URL after TTL | Storage/CDN rejects |
+| Wrong object signed URL | Change object key | Signature invalid |
+| Referrer | Download from page with `no-referrer` | `Referer` not sent |
+| Private cache | User-specific file | Not stored in shared cache |
+| Sandbox download | Frame lacks `allow-downloads` | Browser blocks per sandbox policy |
+| Automatic download | Triggered on page load | Browser may block; app requires user action |
 
-## 19. Sai lầm thường gặp
+## 19. Common mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Nghĩ download attribute luôn được tuân thủ | Browser có thể bỏ qua theo origin/policy | Dùng Content-Disposition ở server |
-| Nghĩ attachment làm file an toàn | File có thể nguy hiểm khi người dùng mở | Validate, scan và cô lập active content |
-| Tin extension do client gửi | File giả dạng loại khác | Kiểm tra bytes và parse theo allowlist |
-| Dùng filename trực tiếp trong header | Header injection hoặc tên gây nhầm lẫn | Sanitize và dùng API header an toàn |
-| Chỉ kiểm tra quyền ở trang hiển thị nút | Endpoint có thể bị gọi trực tiếp | Authorization ở mọi download request |
-| Dùng UUID thay authorization | IDOR vẫn tồn tại | Kiểm tra quyền trên object |
-| Đưa bearer token vào query cho anchor | Token rò rỉ qua log/history/referrer | Session/BFF hoặc signed URL ngắn hạn |
-| Dùng Blob cho file nhiều GB | Tốn bộ nhớ và có thể crash tab | Native download endpoint |
-| Không revoke Blob URL | Giữ tài nguyên không cần thiết | Gọi URL.revokeObjectURL() |
-| Coi CORS là authorization | Client ngoài browser vẫn có thể gọi API | Xác thực và kiểm tra quyền ở server |
-| Dùng wildcard credentialed CORS | Browser từ chối response và policy quá rộng | Origin cụ thể và ACAC đúng |
-| Phục vụ HTML upload inline cùng origin | XSS hoặc truy cập dữ liệu ứng dụng | Attachment hoặc origin/site cô lập |
-| Dựa vào nosniff để quét malware | File độc hại vẫn có thể tải/mở | Scan và validation riêng |
-| Chỉ xác thực request đầu của Range | Request tiếp theo có thể lộ bytes | Authorization mọi request/range |
-| Log signed URL | URL capability bị lộ | Redact query tại CDN/proxy/APM |
-| Cho iframe tải tự do | Nội dung nhúng có thể ép download | Sandbox và chỉ cấp allow-downloads khi cần |
-| Tự động tải nhiều file khi mở trang | Drive-by download và bị browser chặn | User action và xác nhận rõ |
+| Thinking `download` attribute is always obeyed | Browser may ignore by origin/policy | Use `Content-Disposition` on server |
+| Thinking `attachment` makes a file safe | File can still be dangerous when opened | Validate, scan, and isolate active content |
+| Trusting client-sent extensions | File masquerades as another type | Check bytes and parse against allowlist |
+| Putting raw filenames in headers | Header injection or misleading names | Sanitize and use safe header APIs |
+| Checking permissions only on the button page | Endpoint can be called directly | Enforce authorization on every download request |
+| Using UUIDs instead of authorization | IDOR still exists | Check object-level permissions |
+| Putting bearer tokens in query strings for anchors | Token leaks via logs/history/referrer | Session/BFF or short-lived signed URLs |
+| Using Blob for multi-GB files | Consumes memory and may crash tabs | Native download endpoint |
+| Not revoking Blob URLs | Retains unnecessary resources | Call `URL.revokeObjectURL()` |
+| Treating CORS as authorization | Non-browser clients can still call API | Authenticate and authorize on server |
+| Using wildcard credentialed CORS | Browser rejects response and policy is overly broad | Specific origin and proper ACAC |
+| Serving uploaded HTML inline on same origin | XSS or access to application data | `attachment` or isolated origin/site |
+| Relying on `nosniff` to scan malware | Malicious file can still be downloaded/opened | Separate scanning and validation |
+| Authorizing only the first Range request | Subsequent requests may leak bytes | Authorize every request/range |
+| Logging signed URLs | Capability URL exposed | Redact query strings at CDN/proxy/APM |
+| Letting iframes download freely | Embedded content can force downloads | Sandbox and grant `allow-downloads` only when needed |
+| Auto-downloading multiple files on page load | Drive-by download and blocked by browser | User action and explicit confirmation |
 
-## 20. Câu hỏi củng cố
+## 20. Reinforcement questions
 
-**Câu 1.** Content-Disposition: attachment có tác dụng gì?
+**Question 1.** What does `Content-Disposition: attachment` do?
 
-**Giải đáp:** Yêu cầu browser xử lý response như tệp đính kèm để tải xuống thay vì hiển thị inline khi phù hợp. Nó không xác thực quyền và không làm sạch file.
+**Answer:** Instructs the browser to treat the response as an attachment to download rather than displaying inline where applicable. It does not authenticate permissions and does not sanitize the file.
 
-**Câu 2.** download attribute có hoạt động với mọi URL cross-origin không?
+**Question 2.** Does the `download` attribute work with all cross-origin URLs?
 
-**Giải đáp:** Không. Browser giới hạn thuộc tính này; với cross-origin, server thường cần trả Content-Disposition: attachment.
+**Answer:** No. Browsers restrict this attribute; for cross-origin URLs, the server typically needs to return `Content-Disposition: attachment`.
 
-**Câu 3.** Vì sao không tin filename do người dùng cung cấp?
+**Question 3.** Why should user-supplied filenames not be trusted?
 
-**Giải đáp:** Filename có thể chứa path separator, CR/LF, ký tự điều khiển, Unicode bidi hoặc extension giả. Server phải tạo tên an toàn.
+**Answer:** Filenames can contain path separators, CR/LF, control characters, Unicode bidi, or spoofed extensions. The server must generate a safe name.
 
-**Câu 4.** X-Content-Type-Options: nosniff có thay antivirus không?
+**Question 4.** Does `X-Content-Type-Options: nosniff` replace antivirus?
 
-**Giải đáp:** Không. Nó giảm một số hành vi MIME sniffing, không quét nội dung và không bảo đảm file an toàn.
+**Answer:** No. It reduces certain MIME sniffing behaviors, does not scan content, and does not guarantee a file is safe.
 
-**Câu 5.** Khi nào nên dùng Fetch rồi Blob?
+**Question 5.** When should Fetch then Blob be used?
 
-**Giải đáp:** Khi cần custom Authorization header hoặc xử lý response ở client và file có kích thước phù hợp. Với file lớn, native download thường tiết kiệm memory hơn.
+**Answer:** When a custom `Authorization` header or client-side response processing is needed and the file size is appropriate. For large files, native downloads are usually more memory-efficient.
 
-**Câu 6.** Vì sao signed URL cần TTL ngắn?
+**Question 6.** Why do signed URLs need a short TTL?
 
-**Giải đáp:** URL hoạt động như bearer capability; ai có URL có thể dùng trong phạm vi và thời gian được ký. TTL ngắn giảm thời gian lạm dụng nếu URL bị lộ.
+**Answer:** The URL acts as a bearer capability; anyone holding the URL can use it within the signed scope and window. A short TTL limits abuse duration if the URL leaks.
 
-**Câu 7.** CORS có bảo vệ endpoint download không?
+**Question 7.** Does CORS protect download endpoints?
 
-**Giải đáp:** Không. CORS kiểm soát việc JavaScript đọc response cross-origin; endpoint vẫn phải xác thực và authorization.
+**Answer:** No. CORS governs whether JavaScript can read cross-origin responses; the endpoint must still perform authentication and authorization.
 
-**Câu 8.** Tại sao phải authorization mỗi Range request?
+**Question 8.** Why must every Range request be authorized?
 
-**Giải đáp:** Mỗi Range là một request có thể lấy bytes. Không được để request sau bỏ qua quyền chỉ vì request đầu đã được xác thực.
+**Answer:** Each `Range` is a request that can retrieve bytes. Subsequent requests must not bypass permissions just because the initial request was authenticated.
 
-**Câu 9.** Attachment có bảo vệ file HTML khỏi XSS không?
+**Question 9.** Does `attachment` protect HTML files from XSS?
 
-**Giải đáp:** Nó yêu cầu download thay vì inline, nhưng file có thể được mở sau đó. Với active content không tin cậy, cần cô lập origin và kiểm soát nội dung.
+**Answer:** It requests a download instead of inline rendering, though the file can be opened later. For untrusted active content, isolate origins and validate content.
 
-**Câu 10.** Blob URL cần được xử lý thế nào?
+**Question 10.** How should Blob URLs be handled?
 
-**Giải đáp:** Tạo khi cần, dùng cho download và revoke sau khi browser bắt đầu xử lý để giải phóng tài nguyên.
+**Answer:** Create when needed, use for the download, and revoke after the browser begins handling it to free resources.
 
-## 21. Tổng kết
+## 21. Summary
 
-Browser download có thể bắt đầu từ anchor, Content-Disposition, Fetch/Blob hoặc object URL. Với phần lớn file do server cung cấp, native download endpoint thường đơn giản và tiết kiệm bộ nhớ. download attribute chỉ là gợi ý, đặc biệt bị giới hạn với cross-origin; Content-Disposition là chỉ dẫn phía server để browser xử lý attachment hoặc inline.
+Browser downloads can start from an anchor, `Content-Disposition`, Fetch/Blob, or an object URL. For most server-provided files, native download endpoints are simpler and save memory. The `download` attribute is only a hint, especially restricted cross-origin; `Content-Disposition` is the server-side instruction for browsers to handle `attachment` or `inline`.
 
-Server phải xác thực và authorization cho từng file, không dựa vào URL khó đoán. Filename, extension và MIME type đều cần được kiểm tra; dùng Content-Disposition an toàn, Content-Type chính xác và X-Content-Type-Options: nosniff như một lớp hỗ trợ. HTML, SVG và các định dạng chủ động không tin cậy cần được tải dưới dạng attachment hoặc phục vụ từ origin/site cô lập.
+The server must authenticate and authorize every file, never relying on hard-to-guess URLs. Filenames, extensions, and MIME types all need verification; use safe `Content-Disposition`, accurate `Content-Type`, and `X-Content-Type-Options: nosniff` as a supporting layer. Untrusted HTML, SVG, and active formats should be downloaded as `attachment` or served from an isolated origin/site.
 
-Với Fetch/Blob, kiểm tra response.ok, xử lý CORS và credential đúng, rồi revoke Blob URL. Với file lớn, ưu tiên native download và bảo vệ mọi Range request. Signed URL là bearer capability nên cần TTL ngắn, scope hẹp và redaction. Kết hợp Referrer-Policy, Cache-Control, sandbox, giới hạn automatic download và kiểm thử authorization để bảo vệ toàn bộ luồng.
+With Fetch/Blob, check `response.ok`, handle CORS and credentials properly, and revoke Blob URLs. For large files, prefer native downloads and protect every `Range` request. Signed URLs are bearer capabilities so they need short TTLs, narrow scopes, and redaction. Combine `Referrer-Policy`, `Cache-Control`, sandboxing, automatic download restrictions, and authorization testing to secure the entire flow.
 
-## Tài liệu tham khảo
+## References
 
-1. [WHATWG — HTML Standard: Links and downloads](https://html.spec.whatwg.org/multipage/links.html): download attribute và thuật toán download.
-2. [RFC 6266 — Content-Disposition in HTTP](https://www.rfc-editor.org/rfc/rfc6266): attachment, inline, filename và filename*.
-3. [MDN — Content-Disposition](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Disposition): cách browser xử lý response disposition.
-4. [MDN — HTMLAnchorElement.download](https://developer.mozilla.org/en-US/docs/Web/API/HTMLAnchorElement/download): giới hạn và hành vi download attribute.
-5. [MDN — URL.createObjectURL()](https://developer.mozilla.org/en-US/docs/Web/API/URL/createObjectURL_static): tạo object URL từ Blob.
-6. [MDN — URL.revokeObjectURL()](https://developer.mozilla.org/en-US/docs/Web/API/URL/revokeObjectURL_static): giải phóng object URL.
-7. [MDN — X-Content-Type-Options](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/X-Content-Type-Options): giảm MIME sniffing trong các ngữ cảnh được hỗ trợ.
-8. [OWASP — File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html): kiểm tra loại file, lưu trữ và xử lý nội dung không tin cậy.
+1. [WHATWG — HTML Standard: Links and downloads](https://html.spec.whatwg.org/multipage/links.html): `download` attribute and download algorithm.
+2. [RFC 6266 — Content-Disposition in HTTP](https://www.rfc-editor.org/rfc/rfc6266): `attachment`, `inline`, `filename`, and `filename*`.
+3. [MDN — Content-Disposition](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Disposition): how browsers handle response disposition.
+4. [MDN — HTMLAnchorElement.download](https://developer.mozilla.org/en-US/docs/Web/API/HTMLAnchorElement/download): limitations and behavior of the `download` attribute.
+5. [MDN — URL.createObjectURL()](https://developer.mozilla.org/en-US/docs/Web/API/URL/createObjectURL_static): creating an object URL from a Blob.
+6. [MDN — URL.revokeObjectURL()](https://developer.mozilla.org/en-US/docs/Web/API/URL/revokeObjectURL_static): releasing an object URL.
+7. [MDN — X-Content-Type-Options](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/X-Content-Type-Options): reducing MIME sniffing in supported contexts.
+8. [OWASP — File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html): checking file types, storage, and handling untrusted content.

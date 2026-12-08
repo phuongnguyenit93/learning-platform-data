@@ -1,35 +1,35 @@
-# ACK có Pod Pending, CrashLoopBackOff hoặc lỗi kéo image
+# ACK Pods Pending, CrashLoopBackOff, or Image Pull Failures
 
-> **Chương:** Khắc phục sự cố  
+> **Chapter:** Troubleshooting  
 > **Module:** CLOUD_PROVIDERS_ALIBABA  
-> **Ngữ cảnh:** Vận hành ứng dụng Java/Spring Boot trên Alibaba Cloud Container Service for Kubernetes (ACK), kết hợp VPC, ECS node pools, ALB, ApsaraDB RDS, OSS, Container Registry (ACR), RAM/KMS và hệ thống quan sát SLS/ARMS. Bài tập trung phân tích và xử lý ba nhóm lỗi khởi chạy Pod thường gặp mà không làm gián đoạn production ngoài ý muốn.
+> **Context:** Operating Java/Spring Boot applications on Alibaba Cloud Container Service for Kubernetes (ACK), integrating VPC, ECS node pools, ALB, ApsaraDB RDS, OSS, Container Registry (ACR), RAM/KMS, and SLS/ARMS observability. This lesson focuses on diagnosing and fixing three common Pod startup failures without causing unintended production disruption.
 >
-> **Quy tắc an toàn:** Ưu tiên kiểm tra đọc-only, ghi lại bằng chứng trước khi sửa. Những lệnh thay đổi Deployment, Node, Secret, registry hoặc quota trong tài liệu chỉ dành cho môi trường lab được cấp quyền hoặc quy trình thay đổi chính thức.
+> **Safety rule:** Prioritize read-only inspection and preserve evidence before editing. Commands that modify Deployments, Nodes, Secrets, registries, or quotas here apply strictly to authorized lab environments or formal change workflows.
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Trong ACK, một Deployment có thể báo ba replicas mong muốn nhưng Pod không đạt **Ready** vì những lý do rất khác nhau:
+In ACK, a Deployment may specify three desired replicas yet Pods fail to reach **Ready** for very different reasons:
 
-- Pod **Pending**: scheduler chưa chọn được node, hoặc Pod đã được gán node nhưng còn chờ tạo sandbox, mount volume hoặc tài nguyên khác.
-- **CrashLoopBackOff**: tiến trình container đã chạy nhưng thoát nhiều lần; kubelet áp thời gian chờ tăng dần trước khi thử lại.
-- **ErrImagePull / ImagePullBackOff**: node không tải được image cần chạy, có thể vì sai repository/tag/digest, credential, DNS, đường mạng hoặc registry bị từ chối.
+- Pod **Pending**: the scheduler has not assigned a node yet, or the Pod was assigned a node yet waits on sandbox creation, volume mounts, or other resources.
+- **CrashLoopBackOff**: the container process started then exited repeatedly; kubelet applies an exponential backoff wait before restarting.
+- **ErrImagePull / ImagePullBackOff**: the node cannot download the target image due to wrong repository/tag/digest, credentials, DNS, networking, or registry denials.
 
-Ba nhãn này xuất hiện trong cột **STATUS của kubectl get pods** nhưng không nhất thiết là ba giá trị **Pod phase** trong Kubernetes API. Ví dụ ImagePullBackOff thường là lý do container đang Waiting trong một Pod có phase Pending; CrashLoopBackOff thường hiển thị khi container đang được khởi động lại.
+These three labels appear in the **STATUS column of `kubectl get pods`**, not necessarily as three **Pod phase** values in the Kubernetes API. For example, `ImagePullBackOff` is typically a container `Waiting` reason inside a Pod whose phase is `Pending`; `CrashLoopBackOff` appears while a container awaits restart.
 
-Kết quả cần đạt:
+Expected outcomes:
 
-1. Có quy trình phân loại lỗi dựa trên trạng thái, Events và logs.
-2. Giải thích scheduler sử dụng **resource requests**, labels, taints, affinity, topology và storage.
-3. Chẩn đoán vòng restart từ exit code, Last State, previous logs và probes.
-4. Tìm đúng nguyên nhân kéo image từ ACR, kể cả khác biệt edition, account, region và credential helper.
-5. Phân biệt lỗi infrastructure, lỗi image, lỗi cấu hình và lỗi ứng dụng Spring Boot.
-6. Khắc phục tối thiểu, tránh xóa Pod/Node hoặc mở quyền rộng khi chưa rõ lỗi.
-7. Xác nhận sửa thành công bằng rollout, business SLI và bằng chứng.
-8. Thực hành ba tình huống trên cluster lab và viết báo cáo incident.
+1. Apply a diagnostic workflow driven by status, Events, and logs.
+2. Explain how the scheduler evaluates **resource requests**, labels, taints, affinity, topology, and storage.
+3. Diagnose restart loops using exit codes, Last State, previous logs, and probes.
+4. Pinpoint ACR image-pull failures, including edition, account, region, and credential-helper differences.
+5. Separate infrastructure, image, configuration, and Spring Boot application bugs.
+6. Apply minimal fixes rather than deleting Pods/Nodes or loosening permissions blindly.
+7. Verify recovery via rollouts, business SLIs, and evidence.
+8. Rehearse all three scenarios in a lab cluster and write an incident report.
 
-## 2. Bối cảnh ứng dụng minh họa
+## 2. Illustrative Application Context
 
-Một dịch vụ checkout-api Java/Spring Boot chạy trên ACK Managed Cluster:
+A Java/Spring Boot `checkout-api` service running on an ACK Managed Cluster:
 
 ~~~mermaid
 flowchart LR
@@ -37,8 +37,8 @@ flowchart LR
     DNS --> ALB["Alibaba Cloud ALB"]
     ALB --> SVC["Kubernetes Service"]
     SVC --> DEP["Deployment checkout-api"]
-    DEP --> POD1["Pod trên ECS node A"]
-    DEP --> POD2["Pod trên ECS node B"]
+    DEP --> POD1["Pod on ECS node A"]
+    DEP --> POD2["Pod on ECS node B"]
     POD1 --> RDS[("RDS orders")]
     POD2 --> RDS
     POD1 --> OSS[("OSS invoices")]
@@ -49,49 +49,49 @@ flowchart LR
     VPC["VPC / Terway / vSwitch"] -. "Pod IP, network" .-> POD2
 ~~~
 
-Khi Pod không lên, nguồn lỗi có thể ở nhiều lớp:
+When Pods fail to start, faults can sit in many layers:
 
-- **Kubernetes control:** scheduler, Admission Webhook, ResourceQuota, LimitRange, owner ReplicaSet.
-- **ACK node layer:** ECS instance, kubelet, container runtime, image cache, taints, allocatable resource.
-- **ACK network:** Terway/Flannel tùy cluster, Pod IP, ENI, vSwitch, VPC routes, NAT.
-- **Storage:** PVC, CSI, cloud disk/NAS/OSS volume.
-- **Registry:** ACR Personal/Enterprise, image manifest, digest và credential.
-- **Application:** JAR, JVM memory, Spring profiles, DB credentials, liveness probe, migration script.
-- **External dependency:** RDS, OSS, KMS, DNS, ACR endpoint, external API.
+- **Kubernetes control plane:** scheduler, Admission Webhooks, ResourceQuota, LimitRange, owner ReplicaSet.
+- **ACK node layer:** ECS instance, kubelet, container runtime, image cache, taints, allocatable capacity.
+- **ACK network:** Terway/Flannel depending on cluster, Pod IPs, ENIs, vSwitches, VPC routes, NAT.
+- **Storage:** PVCs, CSI, cloud disks/NAS/OSS volumes.
+- **Registry:** ACR Personal/Enterprise, image manifests, digests, credentials.
+- **Application:** JAR packaging, JVM memory, Spring profiles, DB credentials, liveness probes, migration scripts.
+- **External dependencies:** RDS, OSS, KMS, DNS, ACR endpoints, external APIs.
 
-Không nên suy diễn “ACK lỗi” chỉ từ việc Pod không Ready. Mỗi tầng cần một loại bằng chứng.
+Never blame "ACK is down" just because a Pod is NotReady. Every layer demands specific evidence.
 
-## 3. Quy tắc xử lý incident trước khi chạy lệnh
+## 3. Incident Handling Rules Before Running Commands
 
-### 3.1. Khoanh vùng ảnh hưởng
+### 3.1. Scope the Impact
 
-Trước hết xác định:
+First determine:
 
-- Chỉ một Pod, một Deployment hay toàn cluster bị lỗi?
-- Lỗi xuất hiện sau image release, node upgrade, policy change hay autoscaling?
-- Số Pods Ready còn lại có đủ phục vụ traffic không?
-- Business checkout success, 5xx, p95 latency và queue backlog có bị ảnh hưởng?
-- Tác động xảy ra ở một AZ, node pool, namespace hay nhiều account/regions?
-- Sự cố có liên quan thông tin bí mật, xóa dữ liệu hoặc quyền truy cập không?
+- Is one Pod, one Deployment, or the entire cluster failing?
+- Did failures begin after an image release, node upgrade, policy change, or autoscaling event?
+- Do remaining Ready Pods have enough capacity to serve traffic?
+- Are checkout success, 5xx, p95 latency, and queue backlogs affected?
+- Is impact isolated to one AZ, node pool, namespace, or across accounts/regions?
+- Does the incident touch secrets, data deletion, or unauthorized access?
 
-Nếu mất hoàn toàn chức năng đặt hàng, ưu tiên khôi phục service và điều phối incident; không tự làm các thử nghiệm kéo dài ngoài change window.
+If ordering is completely down, prioritize restoring service and coordinating the incident; avoid protracted experiments outside change windows.
 
-### 3.2. Bảo vệ bằng chứng
+### 3.2. Preserve Evidence
 
-Ghi lại ở nơi được cấp quyền:
+Record in an authorized place:
 
-- Thời gian UTC, cluster context và namespace.
+- UTC time, cluster context, and namespace.
 - Deployment/ReplicaSet/Pod UID, Node, image digest/tag.
 - Pod phase, container Waiting/Terminated reason, restart count.
-- Events với timestamps, message và số lần lặp.
-- Logs hiện tại và **--previous** (nếu container từng chạy).
-- Bản thay đổi GitOps/Helm/Deployment gần nhất.
-- RAM/ACR/network/storage configuration liên quan, đã che thông tin nhạy cảm.
-- Business SLI, alert timeline và quyết định rollback.
+- Events with timestamps, messages, and repetition counts.
+- Current and **`--previous`** logs (if the container ever ran).
+- Latest GitOps/Helm/Deployment diff.
+- Related RAM/ACR/network/storage configs with sensitive details redacted.
+- Business SLIs, alert timeline, and rollback decisions.
 
-**Không copy toàn bộ Kubernetes Secret, Docker config JSON, AccessKey, JWT, dữ liệu khách hàng hoặc environment chứa mật khẩu** vào chat, ticket hoặc báo cáo công khai. Logs có thể chứa PII: chỉ lưu phần cần thiết và redact.
+**Never paste full Kubernetes Secrets, Docker config JSON, AccessKeys, JWTs, customer data, or password-bearing environments** into chats, tickets, or public reports. Logs may contain PII: save only necessary excerpts and redact them.
 
-### 3.3. Kiểm tra đúng cluster trước mọi thao tác
+### 3.3. Verify the Target Cluster Before Any Action
 
 ~~~bash
 kubectl config current-context
@@ -100,22 +100,22 @@ kubectl get namespaces
 kubectl get nodes -o wide
 ~~~
 
-Những lệnh trên chủ yếu đọc-only; một số tài khoản không có quyền xem nodes hoặc namespaces toàn cluster. Thiếu quyền RBAC không có nghĩa cluster đang hỏng.
+These commands are largely read-only; some accounts lack cluster-wide permissions to list nodes or namespaces. Lack of RBAC access does not mean the cluster is broken.
 
-Trước các thao tác sửa sau này, luôn xác nhận context, namespace, resource name và quyền đã được cấp. **Không chạy kubectl delete, force delete, cordon/drain hoặc thay cluster-wide permissions như phản xạ đầu tiên.**
+Before making edits later, confirm context, namespace, resource name, and granted permissions. **Never run `kubectl delete`, force-delete, cordon/drain, or alter cluster-wide permissions as a knee-jerk reaction.**
 
-## 4. Triage nhanh: trạng thái nào, hỏi câu gì?
+## 4. Fast Triage: Which Status Prompts Which Question?
 
 ~~~mermaid
 flowchart TD
-    A["Pod không Ready"] --> B["kubectl get pods / describe pod"]
-    B --> C{"Lý do container hoặc Pod?"}
-    C -- "FailedScheduling / Pending" --> P["Node, requests, affinity, taints, PVC, quota"]
+    A["Pod not Ready"] --> B["kubectl get pods / describe pod"]
+    B --> C{"Container or Pod reason?"}
+    C -- "FailedScheduling / Pending" --> P["Nodes, requests, affinity, taints, PVC, quota"]
     C -- "ErrImagePull / ImagePullBackOff" --> I["Image ref, auth, registry, DNS/TLS/network"]
     C -- "CrashLoopBackOff" --> X["--previous logs, exit code, OOM, config, probes"]
-    C -- "ContainerCreating" --> V["Volume, sandbox, CNI, runtime"]
-    C -- "Running nhưng 0/1 Ready" --> H["Readiness probe, service dependency"]
-    P --> Z["Sửa nguyên nhân + xác nhận Pod Ready"]
+    C -- "ContainerCreating" --> V["Volumes, sandbox, CNI, runtime"]
+    C -- "Running yet 0/1 Ready" --> H["Readiness probe, service dependencies"]
+    P --> Z["Fix root cause + confirm Pod Ready"]
     I --> Z
     X --> Z
     V --> Z
@@ -123,26 +123,26 @@ flowchart TD
     Z --> S["Rollout + business smoke test + SLI"]
 ~~~
 
-| STATUS kubectl | Điều thường diễn ra | Kiểm tra đầu tiên |
+| `kubectl` STATUS | Typical Situation | First Check |
 |---|---|---|
-| Pending | Chưa schedule hoặc còn chờ bước khởi tạo | Events: FailedScheduling, PVC, quota |
-| ContainerCreating | Node tạo sandbox, mount volume, thiết lập network | describe Events, CSI/CNI |
-| Init:Error / Init:CrashLoopBackOff | Init container không hoàn tất | Logs init container |
-| ErrImagePull | Lần tải image thất bại | Events, image và registry |
-| ImagePullBackOff | Kubelet chờ trước khi thử tải lại | Error nguyên thủy trong Events |
-| CrashLoopBackOff | Container chạy rồi thoát lặp lại | Last State, Exit Code, --previous logs |
-| CreateContainerConfigError | Thiếu Secret/ConfigMap key hoặc cấu hình | describe Events, refs trong spec |
-| OOMKilled | Container bị kill do giới hạn bộ nhớ | Last State, limit và memory metrics |
-| Running 0/1 Ready | Container chạy nhưng readiness chưa thành công | Readiness probe, app logs |
-| Completed | Tiến trình hoàn tất với exit 0 | Job hợp lệ hay Deployment chạy sai command |
-| Evicted | Pod bị đẩy khỏi node, thường do resource pressure | Pod reason, Node Conditions |
-| Terminating lâu | Graceful shutdown, finalizer, volume/unmount | describe, owner, Node status |
+| `Pending` | Unscheduled or awaiting initialization steps | Events: `FailedScheduling`, PVC, quota |
+| `ContainerCreating` | Node building sandbox, mounting volumes, setting up network | `describe` Events, CSI/CNI |
+| `Init:Error` / `Init:CrashLoopBackOff` | Init container did not finish | Init container logs |
+| `ErrImagePull` | Image pull attempt failed | Events, image reference, and registry |
+| `ImagePullBackOff` | Kubelet backing off before retrying pull | Original failure reason in Events |
+| `CrashLoopBackOff` | Container keeps starting and exiting | Last State, Exit Code, `--previous` logs |
+| `CreateContainerConfigError` | Missing Secret/ConfigMap key or bad mount ref | `describe` Events, spec references |
+| `OOMKilled` | Container killed for exceeding memory limit | Last State, limits, and memory metrics |
+| `Running 0/1 Ready` | Container running yet readiness failing | Readiness probe, app logs |
+| `Completed` | Process exited 0 | Intended Job or Deployment running wrong command? |
+| `Evicted` | Pod evicted from node, usually resource pressure | Pod reason, Node Conditions |
+| `Terminating` stuck | Graceful shutdown, finalizers, volume unmount | `describe`, owner, Node status |
 
-**Đừng đánh đồng reason với phase.** Có thể gặp Pod phase Pending nhưng cột STATUS là ImagePullBackOff; việc chọn đúng nhánh chẩn đoán dựa trên **Conditions, Events và containerStatuses**.
+**Do not equate reason with phase.** A Pod can be in phase `Pending` while showing STATUS `ImagePullBackOff`; choose the diagnostic branch from **Conditions, Events, and `containerStatuses`**.
 
-## 5. Bộ lệnh đọc-only đầu tiên
+## 5. Initial Read-Only Command Set
 
-Ví dụ namespace **checkout** và Deployment **checkout-api**:
+Example namespace **`checkout`** and Deployment **`checkout-api`**:
 
 ~~~bash
 kubectl -n checkout get deployment checkout-api
@@ -151,7 +151,7 @@ kubectl -n checkout get replicasets
 kubectl -n checkout get events --sort-by=.metadata.creationTimestamp
 ~~~
 
-Sau khi xác định Pod bị lỗi:
+Once the failing Pod is identified:
 
 ~~~bash
 kubectl -n checkout describe pod <pod-name>
@@ -160,23 +160,23 @@ kubectl -n checkout logs <pod-name> -c checkout-api --tail=200 --timestamps
 kubectl -n checkout logs <pod-name> -c checkout-api --previous --tail=200 --timestamps
 ~~~
 
-**Placeholder** trong dấu ngoặc nhọn phải thay bằng Pod thực. Lệnh logs chỉ có nội dung khi container đã từng khởi chạy và runtime còn giữ log. Nếu image chưa kéo được thì không có app logs; hãy đọc Events thay vì lặp lệnh logs.
+Replace **`<placeholder>`** with the real Pod name. Logs exist only if the container actually started and the runtime retains them. When an image fails to pull, no app logs exist—read Events instead of retrying `logs`.
 
-### 5.1. Những trường quan trọng trong describe
+### 5.1. Key Fields in `describe`
 
-- **Node:** Pod đã được scheduler gán node chưa?
-- **Conditions:** PodScheduled, Initialized, ContainersReady, Ready.
-- **Containers > State:** Running, Waiting hoặc Terminated; Waiting reason.
-- **Last State:** trạng thái lần chạy trước và exit code.
-- **Restart Count:** đã khởi động lại bao nhiêu lần.
-- **Image/Image ID:** tên tag/digest, image thực tế sau pull.
-- **Mounts/Volumes:** Secret, ConfigMap, PVC.
+- **Node:** Has the scheduler assigned the Pod to a node yet?
+- **Conditions:** `PodScheduled`, `Initialized`, `ContainersReady`, `Ready`.
+- **Containers > State:** Running, Waiting, or Terminated; Waiting reason.
+- **Last State:** previous run termination state and exit code.
+- **Restart Count:** how many times it restarted.
+- **Image/Image ID:** tag/digest reference and resolved image post-pull.
+- **Mounts/Volumes:** Secrets, ConfigMaps, PVCs.
 - **Requests/Limits:** CPU, memory, ephemeral-storage.
-- **Events:** FailedScheduling, FailedMount, Pulling, Failed, BackOff, Unhealthy.
+- **Events:** `FailedScheduling`, `FailedMount`, `Pulling`, `Failed`, `BackOff`, `Unhealthy`.
 
-### 5.2. Kiểm tra log nhiều containers
+### 5.2. Checking Logs with Multiple Containers
 
-Với Pod gồm sidecar hoặc init container, phải chọn đúng tên:
+When Pods have sidecars or init containers, specify the exact container name:
 
 ~~~bash
 kubectl -n checkout get pod <pod-name> \
@@ -186,24 +186,24 @@ kubectl -n checkout get pod <pod-name> \
   -o jsonpath='{.spec.initContainers[*].name}'
 ~~~
 
-Nếu lỗi ở init container, log của checkout-api có thể hoàn toàn trống; hãy xem logs của init container có tên được khai báo.
+If an init container fails, `checkout-api` logs remain completely empty; inspect logs of the named init container.
 
-### 5.3. Khi Events không còn
+### 5.3. When Events Have Expired
 
-Kubernetes Events có thời hạn lưu và không phải nguồn audit vĩnh viễn. Nếu Pod đã biến mất hoặc Events hết hạn:
+Kubernetes Events expire after a retention window and are not permanent audit logs. If a Pod vanished or Events aged out:
 
-- Xem logs/metrics tập trung trong SLS, ARMS hoặc hệ thống observability đã cấu hình.
-- Xem lịch sử ReplicaSet/Deployment và GitOps rollout.
-- Xem node diagnostics hoặc ACK event center theo quyền được cấp.
-- Bật lưu trữ logs/events phù hợp cho lần sau.
+- Query centralized logs/metrics in SLS, ARMS, or your observability stack.
+- Check ReplicaSet/Deployment history and GitOps rollout logs.
+- Check node diagnostics or ACK event center per granted permissions.
+- Configure persistent Event/log shipping for future incidents.
 
-Không tự suy nguyên nhân nếu chỉ còn “Pod restart count tăng” mà không có logs hoặc event gốc.
+Never guess a cause from "Pod restart count climbed" without original logs or events.
 
-## 6. Pending: scheduler chưa gán node
+## 6. Pending: Scheduler Has Not Assigned a Node
 
-### 6.1. Đọc FailedScheduling thay vì tăng replicas
+### 6.1. Read `FailedScheduling` Instead of Bumping Replicas
 
-Ví dụ Event:
+Example Event:
 
 ~~~text
 Warning FailedScheduling
@@ -211,9 +211,9 @@ Warning FailedScheduling
 2 Insufficient cpu, 1 node(s) had untolerated taint.
 ~~~
 
-Ý nghĩa: scheduler không tìm được **bất kỳ node đơn lẻ nào** thỏa điều kiện của Pod. Thêm replicas hoặc xóa Pod không giải quyết nguyên nhân.
+Meaning: the scheduler found **zero single nodes** satisfying all Pod constraints. Adding replicas or deleting Pods does not solve this.
 
-Bước xác minh:
+Verification steps:
 
 ~~~bash
 kubectl -n checkout describe pod <pod-name>
@@ -222,42 +222,42 @@ kubectl describe node <node-name>
 kubectl -n checkout get deploy checkout-api -o yaml
 ~~~
 
-Xem Events, Requested CPU/memory, nodeSelector, nodeAffinity, podAffinity/antiAffinity, taints/tolerations, topology spread và Node Conditions.
+Inspect Events, requested CPU/memory, `nodeSelector`, `nodeAffinity`, `podAffinity`/`antiAffinity`, taints/tolerations, topology spread, and Node Conditions.
 
-### 6.2. Requests và Limits khác nhau
+### 6.2. Requests and Limits Differ
 
-Kubernetes scheduler đánh giá **resource requests**, không chỉ CPU/memory thực đang dùng.
+The Kubernetes scheduler evaluates **resource requests**, not live CPU/memory utilization.
 
-Một node có allocatable CPU 4 cores, hiện tổng requests là 3,8 cores. Một Pod mới request 0,5 core không thể schedule lên node đó, dù CPU sử dụng thực chỉ 20%.
+Suppose a node has 4 allocatable CPU cores with 3.8 cores already requested. A new Pod requesting 0.5 core cannot schedule there even if actual CPU usage is only 20%.
 
 \[
 \mathrm{Available\ request\ headroom} =
 \mathrm{NodeAllocatable} - \mathrm{Sum(AllocatedRequests)}
 \]
 
-Với ví dụ:
+In the example:
 
 \[
 4 - 3{,}8 = 0{,}2\text{ cores} < 0{,}5
 \]
 
-Không thể coi 80% CPU utilization còn trống là 80% scheduling capacity trống.
+Never equate 80% idle CPU utilization with 80% available scheduling headroom.
 
-Các hướng giải quyết cần đo lường:
+Measured solutions:
 
-- Right-size CPU/memory requests theo p95/p99 usage, tránh giảm bừa.
-- Tối ưu workload hoặc dọn resource không còn dùng có approval.
-- Scale-out node pool hoặc điều chỉnh instance type/quota.
-- Phân phối workloads qua nhiều AZ/nodes.
-- Kiểm tra ResourceQuota/LimitRange có làm Pod bị reject khi tạo.
+- Right-size CPU/memory requests from p95/p99 usage; never slash them blindly.
+- Optimize workloads or prune unused resources with approval.
+- Scale out the node pool or adjust instance types/quotas.
+- Distribute workloads across AZs/nodes.
+- Check whether `ResourceQuota` or `LimitRange` rejects the Pod at admission.
 
-**Không đặt requests bằng 0 tùy tiện** để ép Pod schedule: có thể làm node quá tải, eviction/OOM hoặc gây nhiễu nguồn lỗi.
+**Never set requests to 0 carelessly** just to force scheduling: that overcommits nodes, risks evictions/OOM, and blurs fault isolation.
 
-## 7. Pending: node labels, taints và affinity
+## 7. Pending: Node Labels, Taints, and Affinity
 
-### 7.1. Node selector không khớp
+### 7.1. Mismatched `nodeSelector`
 
-Ví dụ Deployment yêu cầu:
+Example Deployment constraint:
 
 ~~~yaml
 spec:
@@ -267,39 +267,39 @@ spec:
         workload-tier: high-memory
 ~~~
 
-Nếu không có node nào mang label **workload-tier=high-memory**, Pod sẽ Pending với message kiểu **didn't match Pod's node affinity/selector**.
+If no node carries label **`workload-tier=high-memory`**, the Pod stays Pending with **`didn't match Pod's node affinity/selector`**.
 
-Kiểm tra:
+Inspect:
 
 ~~~bash
 kubectl get nodes --show-labels
 kubectl -n checkout get deploy checkout-api -o yaml
 ~~~
 
-Chọn phương án sửa: gán label đúng cho node pool đã thiết kế, hoặc sửa selector nếu nó sai. **Không gán label lên node bất kỳ** chỉ để dập lỗi nếu node thiếu CPU, storage, architecture hoặc security isolation cần thiết.
+Fix properly: label the intended node pool, or fix the selector if wrong. **Never slap labels onto arbitrary nodes** just to clear Pending if those nodes lack required CPU, storage, CPU architecture, or security isolation.
 
-### 7.2. Taints và tolerations
+### 7.2. Taints and Tolerations
 
-Node có taint:
+Node taint:
 
 ~~~text
 dedicated=payments:NoSchedule
 ~~~
 
-Pod không có toleration tương ứng sẽ không schedule. Lệnh đọc:
+Pods without a matching toleration cannot schedule there. Read-only check:
 
 ~~~bash
 kubectl describe node <node-name>
 kubectl -n checkout describe pod <pod-name>
 ~~~
 
-Toleration chỉ cho phép Pod vào node bị taint; **không bảo đảm Pod sẽ được chọn node đó**. Đừng thêm toleration cho taint control-plane hoặc node maintenance khi workload không được phép chạy ở đó.
+A toleration only permits scheduling onto a tainted node; **it does not force the Pod onto that node**. Never add tolerations for control-plane or maintenance taints when workloads do not belong there.
 
-### 7.3. Pod anti-affinity và topology spread
+### 7.3. Pod Anti-Affinity and Topology Spread
 
-Một workload có hard anti-affinity không cho hai replicas cùng node, nhưng cluster chỉ có một eligible node. Replica thứ hai sẽ Pending.
+If a workload sets hard anti-affinity barring two replicas on the same node while the cluster has only one eligible node, the second replica stays Pending.
 
-Một ví dụ topology spread:
+Example topology spread:
 
 ~~~yaml
 topologySpreadConstraints:
@@ -311,21 +311,21 @@ topologySpreadConstraints:
         app: checkout-api
 ~~~
 
-Nếu chỉ một AZ đủ điều kiện hoặc quota IP thiếu ở AZ thứ hai, hard constraints có thể khiến replicas Pending. Kiểm tra node labels, taints, available zones và nhu cầu HA trước khi chuyển sang **ScheduleAnyway**.
+If only one AZ is eligible or a second AZ lacks IP quota, hard constraints leave replicas Pending. Review node labels, taints, available zones, and HA goals before relaxing to **`ScheduleAnyway`**.
 
-**Trade-off:** nới constraint giúp Pod lên nhanh nhưng có thể đưa toàn bộ replicas về cùng failure domain, làm mất mục tiêu HA. Cần cân bằng RTO/SLO và topology.
+**Trade-off:** relaxing constraints schedules Pods faster yet can pack all replicas into one failure domain, breaking HA. Balance RTO/SLOs against topology guarantees.
 
-## 8. Pending: Node NotReady, cordon và capacity autoscaling
+## 8. Pending: Node NotReady, Cordon, and Cluster Autoscaling
 
-### 8.1. Node conditions
+### 8.1. Node Conditions
 
-Các Node Conditions quan trọng:
+Key Node Conditions:
 
-- **Ready=False/Unknown:** kubelet hoặc node không sẵn sàng.
-- **MemoryPressure:** node thiếu bộ nhớ.
-- **DiskPressure:** disk/container runtime/ephemeral-storage bị áp lực.
-- **PIDPressure:** thiếu process identifiers.
-- **NetworkUnavailable** tùy plugin/cluster.
+- **`Ready=False/Unknown`:** kubelet or node unhealthy.
+- **`MemoryPressure`:** node low on memory.
+- **`DiskPressure`:** disk/container runtime/ephemeral-storage under pressure.
+- **`PIDPressure`:** low on process IDs.
+- **`NetworkUnavailable`** depending on plugin/cluster.
 
 ~~~bash
 kubectl get nodes
@@ -333,33 +333,33 @@ kubectl describe node <node-name>
 kubectl get nodes -L topology.kubernetes.io/zone
 ~~~
 
-Nếu nhiều nodes cùng NotReady, cần điều tra ACK node pool/ECS/network/runtime, không xóa Pods hàng loạt.
+If multiple nodes go `NotReady`, investigate ACK node pools/ECS/networking/runtime rather than mass-deleting Pods.
 
-### 8.2. Unschedulable node
+### 8.2. Unschedulable Nodes
 
-Node bị **cordon** có trường spec.unschedulable. Scheduler không thêm Pod thường mới vào node đó, dù node có nhiều tài nguyên.
+A **cordoned** node shows `spec.unschedulable: true`. The scheduler skips it for new regular Pods even when capacity looks free.
 
-Nguyên nhân hợp lệ có thể là bảo trì/upgrade. Chỉ **uncordon** sau khi xác nhận không còn change window hay lỗi underlying. Không đảo thao tác của đội platform đang drain node.
+Maintenance/upgrades are legitimate reasons. Only **uncordon** after confirming no maintenance window or underlying fault remains—never undo an active node drain started by the platform team.
 
-### 8.3. Cluster Autoscaler không tăng node như kỳ vọng
+### 8.3. Cluster Autoscaler Fails to Add Nodes as Expected
 
-Kiểm tra:
+Check:
 
-- Node pool có bật autoscaling và thỏa selector/toleration của Pod không?
-- Min/max node count và quota ECS/vCPU/ENI còn đủ không?
-- AZ đang chọn có instance type/capacity hay không?
-- vSwitch còn địa chỉ IP cho node/Pod hay không?
-- Pod request quá lớn so với instance types autoscaler được dùng?
-- Có hard affinity và PV zone affinity không thể thay đổi?
-- Autoscaler logs/events đã có chứng cứ chưa?
+- Is autoscaling enabled on the node pool, and does the pool satisfy Pod selectors/tolerations?
+- Do min/max node counts and ECS/vCPU/ENI quotas allow scaling?
+- Does the target AZ have instance-type capacity?
+- Does the vSwitch still have free IPs for nodes/Pods?
+- Are Pod requests larger than every instance type in the autoscaler pool?
+- Do hard affinities or PV zone affinities prevent scaling in other zones?
+- Do autoscaler logs/events show explicit reasons?
 
-Không kết luận “autoscaler hỏng” chỉ vì Pod Pending: rất có thể Pod **không thể chạy trên bất cứ loại node nào** do selector, PVC topology hoặc quota.
+Never conclude "autoscaler is broken" solely because a Pod is Pending: often the Pod is **unschedulable on any node type** due to selectors, PV topology, or quotas.
 
-## 9. Pending: PVC, disk, NAS, OSS volumes và CSI
+## 9. Pending: PVCs, Disks, NAS, OSS Volumes, and CSI
 
-Một Pod có thể chưa chạy vì persistent storage không được bind/attach/mount.
+A Pod can stall when persistent storage fails to bind, attach, or mount.
 
-Các thông báo điển hình:
+Typical messages:
 
 ~~~text
 pod has unbound immediate PersistentVolumeClaims
@@ -369,7 +369,7 @@ MountVolume.SetUp failed
 volume node affinity conflict
 ~~~
 
-Các kiểm tra đọc-only:
+Read-only checks:
 
 ~~~bash
 kubectl -n checkout get pvc
@@ -379,32 +379,32 @@ kubectl -n checkout describe pod <pod-name>
 kubectl -n kube-system get pods
 ~~~
 
-Xem:
+Inspect:
 
-- PVC có status **Bound** hay Pending?
-- StorageClass có tồn tại, hỗ trợ provisioning ở zone cần thiết không?
-- Cloud disk ở AZ nào, Pod có bị schedule sang AZ khác?
-- Còn quota/capacity cloud disks, ENI và permissions CSI không?
-- NAS endpoint, mount target, security group và mạng có đúng?
-- Nếu dùng OSS CSI/OSSFS, credentials, bucket path và plugin version có tương thích?
+- Is the PVC **`Bound`** or `Pending`?
+- Does the StorageClass exist and support provisioning in the needed zone?
+- Which AZ holds the cloud disk, and was the Pod scheduled in a different AZ?
+- Are cloud disk, ENI, and CSI permissions/quotas available?
+- Are NAS endpoints, mount targets, security groups, and networks valid?
+- For OSS CSI/OSSFS, are credentials, bucket paths, and plugin versions compatible?
 
-**Không xóa PVC/PV để “thử lại” trên workload có dữ liệu thật.** Chính sách reclaim có thể gây mất dữ liệu. Với lỗi Cloud Disk AZ mismatch, ưu tiên sửa placement hoặc phương án di chuyển volume có backup.
+**Never delete PVCs/PVs to "retry" workloads holding real data.** Reclaim policies can wipe data permanently. For cloud disk AZ mismatches, fix Pod placement or migrate volumes safely with backups.
 
-ACK có tài liệu chuyên biệt về disk, NAS, OSS volumes và CSI: [ACK storage troubleshooting](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/storage-troubleshooting-1).
+ACK maintains dedicated guidance on disks, NAS, OSS volumes, and CSI: [ACK storage troubleshooting](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/storage-troubleshooting-1).
 
-## 10. Pending: network sandbox và Terway/vSwitch IP
+## 10. Pending: Network Sandboxes and Terway/vSwitch IPs
 
-Trên ACK sử dụng **Terway**, Pod networking có thể cần ENI/IP từ vSwitch của cluster. Khi thiếu IP hoặc ENI quota, một Pod đã được schedule có thể vẫn kẹt ở **ContainerCreating**, với Event **FailedCreatePodSandBox** hoặc lỗi IP allocation.
+In ACK clusters using **Terway**, Pod networking allocates ENIs/IPs from cluster vSwitches. When IPs or ENI quotas run out, a scheduled Pod stalls in **`ContainerCreating`** with **`FailedCreatePodSandBox`** or IP allocation errors.
 
-Các dấu hiệu:
+Symptoms:
 
-- **vSwitch have insufficient IP**.
-- Không cấp được Pod IP.
-- CNI plugin không phản hồi.
-- ENI quota của ECS/node pool đạt giới hạn.
-- Tạo sandbox thất bại do network attachment.
+- **`vSwitch have insufficient IP`**.
+- Unable to allocate Pod IP.
+- Unresponsive CNI plugin.
+- Node pool/ECS ENI quota exhausted.
+- Sandbox creation fails during network attachment.
 
-Điều tra:
+Investigate:
 
 ~~~bash
 kubectl -n checkout describe pod <pod-name>
@@ -413,24 +413,24 @@ kubectl -n kube-system get pods
 kubectl -n kube-system get daemonsets
 ~~~
 
-Đối chiếu node/Pod IP và vSwitch CIDR trong ACK/ECS/VPC console. Nếu CNI daemonset bị lỗi, phải theo runbook của plugin đang cài; không tùy ý uninstall CNI trên production.
+Cross-check node/Pod IPs and vSwitch CIDRs in ACK/ECS/VPC consoles. If CNI daemonsets fail, follow that plugin's runbook—never uninstall CNI casually in production.
 
-Các hướng khắc phục có thể gồm mở rộng vSwitch CIDR bằng **thêm vSwitch Pod phù hợp**, chọn node pool/AZ có IP còn trống, điều chỉnh cấu hình Terway theo sản phẩm hoặc tăng quota khi được duyệt.
+Fixes may include expanding Pod IP capacity by **adding suitable Pod vSwitches**, choosing node pools/AZs with free IPs, tuning Terway settings per docs, or raising quotas with approval.
 
-Lưu ý: **không thể đơn giản sửa CIDR của một vSwitch hiện hữu tùy ý**; giải pháp phụ thuộc cấu trúc VPC và khả năng ACK. [Tài liệu ACK component troubleshooting](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/support/component-troubleshooting).
+Note: **you cannot simply edit the CIDR of an existing vSwitch arbitrarily**; options depend on VPC layout and ACK capabilities. [ACK component troubleshooting docs](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/support/component-troubleshooting).
 
-## 11. Pending: quota, admission và workload controller
+## 11. Pending: Quotas, Admission, and Workload Controllers
 
-Khi Deployment mong muốn 5 Pods nhưng không tạo đủ Pod objects, có thể lỗi ở **admission** chứ không phải scheduler:
+When a Deployment wants 5 Pods yet fails to create Pod objects at all, the blocker is at **admission**, not the scheduler:
 
-- Namespace ResourceQuota hết Pod count, CPU requests, memory limits hoặc PVC count.
-- LimitRange áp defaults quá cao hoặc reject spec.
-- Admission webhook timeout/deny.
-- PodSecurity admission/policy từ chối cấu hình đặc quyền.
-- Không đủ quyền service account hoặc thiếu ServiceAccount lúc tạo.
-- ReplicaSet có sự kiện FailedCreate, nhưng Pod chưa từng tồn tại.
+- Namespace `ResourceQuota` out of Pod count, CPU requests, memory limits, or PVC count.
+- `LimitRange` injecting oversized defaults or rejecting the spec.
+- Admission webhook timing out or denying.
+- PodSecurity admission/policies rejecting privileged settings.
+- Insufficient ServiceAccount permissions or missing ServiceAccount at creation.
+- ReplicaSet shows `FailedCreate` events while no Pod object exists.
 
-Kiểm tra:
+Inspect:
 
 ~~~bash
 kubectl -n checkout describe deployment checkout-api
@@ -441,26 +441,26 @@ kubectl -n checkout get limitrange
 kubectl -n checkout get events --sort-by=.metadata.creationTimestamp
 ~~~
 
-**Phân biệt:** có Pod object với PodScheduled=False → chủ yếu scheduling. Không có Pod object và ReplicaSet báo Forbidden/FailedCreate → admission/quota/RBAC. Không dùng lệnh delete Pod để sửa admission policy.
+**Distinction:** Pod object exists with `PodScheduled=False` → primarily scheduling. No Pod object and ReplicaSet reports `Forbidden`/`FailedCreate` → admission/quota/RBAC. Never delete Pods trying to bypass admission policies.
 
-## 12. CrashLoopBackOff: hiểu vòng khởi động lại
+## 12. CrashLoopBackOff: Understanding the Restart Loop
 
-**CrashLoopBackOff** xuất hiện khi kubelet thử chạy lại container nhưng nó liên tục thoát; khoảng chờ tăng dần nhằm tránh restart vô hạn với tần suất cao.
+**CrashLoopBackOff** occurs when kubelet starts a container and it exits repeatedly; backoff intervals lengthen to avoid tight crash loops.
 
 ~~~mermaid
 flowchart TD
-    A["Container start"] --> B{"Process còn chạy?"}
-    B -- "Có" --> P{"Liveness/startup probe?"}
-    P -- "PASS" --> OK["Running / kiểm Readiness"]
-    P -- "FAIL lặp lại" --> K["Kubelet kill/restart"]
-    B -- "Không, process exited" --> K
-    K --> W["BackOff chờ trước restart"]
+    A["Container start"] --> B{"Process running?"}
+    B -- "Yes" --> P{"Liveness/startup probe?"}
+    P -- "PASS" --> OK["Running / check Readiness"]
+    P -- "Repeated FAIL" --> K["Kubelet kills/restarts"]
+    B -- "No, process exited" --> K
+    K --> W["BackOff wait before restart"]
     W --> A
 ~~~
 
-Không thể suy ra root cause từ chữ CrashLoopBackOff. Root cause có thể nằm trong application logs, exit code, OOM event, probe failure, config hoặc storage.
+You cannot deduce root cause from the label `CrashLoopBackOff` alone. The cause may sit in application logs, exit codes, OOM events, probe failures, configs, or storage.
 
-### 12.1. Bộ lệnh quan trọng nhất
+### 12.1. Essential Commands
 
 ~~~bash
 kubectl -n checkout describe pod <pod-name>
@@ -469,28 +469,28 @@ kubectl -n checkout logs <pod-name> -c checkout-api --tail=200 --timestamps
 kubectl -n checkout get pod <pod-name> -o yaml
 ~~~
 
-**--previous** lấy logs của instance container đã kết thúc trước đó nếu còn được runtime lưu. Trong CrashLoopBackOff, đây thường là log cần xem nhất; log hiện tại có thể trống vì container chưa chạy lại.
+**`--previous`** fetches logs from the prior terminated container instance if retained by runtime. For `CrashLoopBackOff`, this is usually the key log; current logs may be empty while waiting to restart.
 
-### 12.2. Last State và Exit Code
+### 12.2. Last State and Exit Codes
 
-| Exit/Reason | Cách hiểu ban đầu | Cần kiểm thêm |
+| Exit / Reason | Initial Reading | Check Further |
 |---|---|---|
-| ExitCode 0, Completed | Process kết thúc bình thường nhưng Deployment cần process chạy liên tục | Entrypoint/command sai hay thực ra là Job? |
-| ExitCode 1 | Lỗi ứng dụng hoặc launcher | Stack trace, config, JAR, DB |
-| ExitCode 126 | Command không thể thực thi theo convention shell | Permission, executable bits, runtime |
-| ExitCode 127 | Command không tìm thấy theo convention shell | ENTRYPOINT/PATH/image content |
-| ExitCode 137 | SIGKILL có thể do OOM hoặc bị kill bởi runtime/node | **Reason OOMKilled**, events, memory metrics |
-| ExitCode 143 | SIGTERM; đôi khi bình thường khi rollout/drain | Graceful shutdown, probe, last event |
-| Reason OOMKilled | Container vượt giới hạn bộ nhớ hoặc bị OOM theo cgroup | JVM heap, native memory, limits |
-| Reason Error | Process dừng với lỗi | Logs, exit code, command, dependencies |
+| ExitCode `0`, `Completed` | Process exited cleanly yet Deployment expects long-running process | Wrong entrypoint/command, or should this be a Job? |
+| ExitCode `1` | Application or launcher error | Stack trace, config, JAR, DB |
+| ExitCode `126` | Command cannot execute per shell conventions | Permissions, executable bits, runtime |
+| ExitCode `127` | Command not found per shell conventions | `ENTRYPOINT`/PATH/image contents |
+| ExitCode `137` | `SIGKILL`, potentially OOM or killed by runtime/node | **`Reason OOMKilled`**, events, memory metrics |
+| ExitCode `143` | `SIGTERM`; sometimes normal during rollouts/drains | Graceful shutdown, probes, last event |
+| Reason `OOMKilled` | Container exceeded memory limit or hit cgroup OOM | JVM heap, native memory, limits |
+| Reason `Error` | Process exited with non-zero status | Logs, exit code, command, dependencies |
 
-**ExitCode 137 tự nó không chứng minh OOM.** Phải xác nhận Reason, events, cgroup/node diagnostics; một tiến trình cũng có thể nhận SIGKILL vì nguyên nhân khác. Tương tự ExitCode 143 không tự chứng minh app hỏng.
+**`ExitCode 137` alone does not prove OOM.** Confirm `Reason`, events, and cgroup/node diagnostics; a process can receive `SIGKILL` for other reasons. Likewise, `ExitCode 143` does not automatically mean the app crashed.
 
-## 13. CrashLoopBackOff với ứng dụng Java/Spring Boot
+## 13. CrashLoopBackOff in Java/Spring Boot Applications
 
-### 13.1. Không tìm thấy hoặc không chạy được JAR
+### 13.1. Missing or Unrunnable JAR
 
-Các triệu chứng:
+Symptoms:
 
 ~~~text
 Error: Unable to access jarfile /app/app.jar
@@ -500,21 +500,21 @@ exec /entrypoint.sh: no such file or directory
 Permission denied
 ~~~
 
-Cần đối chiếu:
+Check:
 
-- Dockerfile **COPY** đúng executable JAR hay nhầm plain/original JAR?
-- Maven/Gradle đã tạo đúng artifact?
-- Build bằng Java 21 nhưng runtime đang Java 17?
-- ENTRYPOINT là đường dẫn tồn tại, có permission, đúng line endings và interpreter?
-- Image architecture là linux/amd64 hay arm64, có phù hợp node?
-- Chạy non-root có đọc JAR/cert/config được không?
-- CMD/args trong Deployment có ghi đè ENTRYPOINT sai không?
+- Did Dockerfile **`COPY`** the executable fat JAR rather than the plain/original JAR?
+- Did Maven/Gradle package the right artifact?
+- Compiled with Java 21 while runtime image is Java 17?
+- Does `ENTRYPOINT` path exist with execute bits, LF line endings, and a valid interpreter?
+- Does image architecture (`linux/amd64` vs `arm64`) match the node?
+- Can a non-root user read the JAR/certs/configs?
+- Do Deployment `CMD`/`args` accidentally override `ENTRYPOINT`?
 
-Không vội tăng memory limit cho lỗi JAR không tồn tại.
+Never bump memory limits to fix a missing JAR.
 
-### 13.2. Thiếu configuration hoặc secret
+### 13.2. Missing Configuration or Secrets
 
-Các ví dụ Spring Boot:
+Spring Boot examples:
 
 ~~~text
 Could not resolve placeholder 'DB_JDBC_URL'
@@ -525,52 +525,52 @@ Cannot load keystore
 Invalid ConfigMap property
 ~~~
 
-Đường xử lý:
+Resolution path:
 
-1. Xác định env/config source được deployment tham chiếu.
-2. Kiểm tra **tên** Secret/ConfigMap và namespace (không in giá trị).
-3. Kiểm tra key có tồn tại và quyền mount/read phù hợp.
-4. Kiểm tra app profile, JDBC URL, DNS của RDS, Security Group và DB role.
-5. Kiểm tra KMS/Secrets Manager integration và credential refresh.
-6. Test từ Pod debug được cấp quyền nếu cần và theo quy trình bảo mật.
+1. Identify env/config sources referenced by the Deployment.
+2. Verify Secret/ConfigMap **names** and namespace (without printing values).
+3. Verify keys exist and mount/read permissions work.
+4. Check active Spring profile, JDBC URL, RDS DNS, Security Groups, and DB roles.
+5. Check KMS/Secrets Manager integration and credential refreshes.
+6. Test from an authorized debug Pod if necessary under security policy.
 
-Nếu Secret bắt buộc không tồn tại, kubelet có thể trả **CreateContainerConfigError** trước khi app chạy, không nhất thiết CrashLoopBackOff.
+If a required Secret is missing, kubelet often reports **`CreateContainerConfigError`** before starting the app rather than `CrashLoopBackOff`.
 
-### 13.3. Schema migration thất bại
+### 13.3. Failed Schema Migrations
 
-Flyway/Liquibase hoặc application startup có thể bị lỗi khi:
+Flyway/Liquibase or startup hooks can fail when:
 
-- Chạy migration nhiều lần đồng thời trên nhiều Pods.
-- DB account không có quyền DDL cần thiết.
-- Schema đã ở version không tương thích image.
-- Migration lock giữ quá lâu.
-- DB transaction/index operation vượt timeout.
-- Kết nối RDS thất bại giữa quá trình migrate.
+- Multiple Pods execute migrations concurrently.
+- DB account lacks needed DDL privileges.
+- Schema version is incompatible with the image.
+- Migration lock held too long.
+- DB transaction/index operation times out.
+- RDS connectivity drops mid-migration.
 
-Cần đọc logs, kiểm tra trạng thái migration và lịch release. **Không xóa Flyway schema history hoặc sửa DB trực tiếp để dập CrashLoop**. Đối chiếu quy trình migration được duyệt và khả năng rollback schema/data.
+Read logs, migration table state, and release history. **Never wipe Flyway schema history or manually hack production tables just to silence CrashLoop.** Follow approved migration procedures and schema/data rollback checks.
 
-### 13.4. Application chỉ chạy task rồi thoát
+### 13.4. Application Runs a One-Off Task and Exits
 
-Một image chạy lệnh Java batch một lần có thể thoát code 0 liên tục nếu dùng Deployment với restartPolicy Always. Khi mục tiêu là **tác vụ chạy một lần**, Kubernetes **Job/CronJob** phù hợp hơn Deployment.
+An image running a one-shot Java batch exits 0 repeatedly under a Deployment (`restartPolicy: Always`). For **one-off or scheduled tasks**, use Kubernetes **`Job`/`CronJob`** instead of a Deployment.
 
-Nếu đây là API server, phải đảm bảo process web server vẫn chạy sau startup và port phù hợp.
+If it is supposed to be an API server, ensure the web server process stays running in the foreground on the expected port.
 
-## 14. CrashLoopBackOff vì OOMKilled và memory tuning
+## 14. CrashLoopBackOff from `OOMKilled` and Memory Tuning
 
-### 14.1. Giới hạn container và JVM
+### 14.1. Container Limits and JVM Accounting
 
-Ứng dụng Java có:
+Java applications consume:
 
 - Java heap.
-- Metaspace, code cache và JIT.
+- Metaspace, code cache, and JIT.
 - Thread stacks.
-- Direct buffers/native allocations.
-- TLS/network libraries và agents.
-- mmap, memory của sidecar hoặc file cache theo accounting.
+- Direct buffers / native allocations.
+- TLS/network libraries and agents.
+- mmap, sidecars, or filesystem page caches per cgroup accounting.
 
-Do đó chỉ đặt **-Xmx** bằng toàn bộ container memory limit dễ gây OOM vì vẫn cần native memory/headroom.
+Setting **`-Xmx`** equal to the entire container memory limit easily triggers OOM once native memory is added.
 
-Ví dụ Pod:
+Example Pod spec:
 
 ~~~yaml
 resources:
@@ -582,16 +582,16 @@ resources:
     memory: "1Gi"
 ~~~
 
-Và Java runtime options mẫu:
+And sample JVM flags:
 
 ~~~text
 -XX:MaxRAMPercentage=65.0
 -XX:+ExitOnOutOfMemoryError
 ~~~
 
-Các tỷ lệ là **ví dụ**, cần đo với JVM/version/traffic thực và để đủ headroom cho native memory. Không tăng limit đến mức node có thể bị MemoryPressure mà không đánh giá capacity.
+Percentages are **examples**—benchmark with your actual JVM version and traffic to preserve native headroom. Never raise limits so high that nodes suffer `MemoryPressure` without reviewing node capacity.
 
-### 14.2. Chẩn đoán
+### 14.2. Diagnosis
 
 ~~~bash
 kubectl -n checkout describe pod <pod-name>
@@ -599,25 +599,25 @@ kubectl -n checkout top pod <pod-name> --containers
 kubectl top nodes
 ~~~
 
-**kubectl top** cần Metrics Server hoặc pipeline metrics phù hợp và container phải đủ sống để đo. Với process chết trong vài giây, top có thể không có dữ liệu; phải dùng metrics lịch sử, kubelet/container events hoặc profiling có quyền.
+**`kubectl top`** requires Metrics Server or an equivalent metrics API, and containers must live long enough to be sampled. For processes dying within seconds, use historical metrics, kubelet/container events, or authorized profiling.
 
-### 14.3. Kế hoạch sửa
+### 14.3. Remediation Plan
 
-- Kiểm tra có memory leak/large allocation khi startup không.
-- Tối ưu cache, threads, batch size, memory profile.
-- Cân nhắc giới hạn heap/percentage phù hợp.
-- Right-size requests/limits theo metrics.
-- Cập nhật resource requests để scheduler chọn nodes đủ RAM.
-- Test load và quan sát node headroom.
-- Với node-wide OOM, xử lý **node pressure**, không chỉ một Pod.
+- Check for memory leaks or huge startup allocations.
+- Tune caches, thread counts, batch sizes, and memory profiles.
+- Set appropriate heap limits/percentages.
+- Right-size requests/limits from metrics.
+- Keep resource requests high enough for the scheduler to place Pods on nodes with adequate RAM.
+- Load test and watch node headroom.
+- For node-wide OOMs, fix **node pressure**, not just one Pod.
 
-## 15. CrashLoopBackOff do liveness/startup probe sai
+## 15. CrashLoopBackOff from Misconfigured Liveness/Startup Probes
 
-### 15.1. Khi liveness làm app restart
+### 15.1. When Liveness Kills Slow Startups
 
-Một Spring Boot service khởi động cần 90 giây, nhưng liveness probe bắt đầu sau 10 giây, timeout quá ngắn và liên tục fail. Kubelet có thể kill container trước khi startup hoàn tất, rồi lặp lại.
+Suppose Spring Boot takes 90 seconds to boot, while a liveness probe begins at 10 seconds with short thresholds and fails repeatedly. Kubelet kills and restarts the container before startup ever finishes.
 
-Các Events:
+Events:
 
 ~~~text
 Warning Unhealthy Liveness probe failed
@@ -625,16 +625,16 @@ Normal Killing Container failed liveness probe, will be restarted
 Warning BackOff Back-off restarting failed container
 ~~~
 
-Không vội vô hiệu hóa probes vĩnh viễn. Cần:
+Never disable probes permanently. Instead:
 
-- Dùng **startupProbe** cho giai đoạn khởi động lâu.
-- Dùng **readinessProbe** để kiểm khả năng nhận traffic.
-- Dùng **livenessProbe** để xác định tiến trình cần restart.
-- Đặt timeoutSeconds, periodSeconds, failureThreshold có căn cứ.
-- Kiểm tra endpoint, port và bind address (0.0.0.0 nếu cần truy cập nội bộ Pod).
-- Kiểm tra Actuator readiness/liveness thực đã bật.
+- Use **`startupProbe`** to cover slow initialization.
+- Use **`readinessProbe`** to gate traffic readiness.
+- Use **`livenessProbe`** strictly to restart wedged processes.
+- Base `timeoutSeconds`, `periodSeconds`, and `failureThreshold` on real measurements.
+- Verify endpoint, port, and bind address (`0.0.0.0` for Pod-network probe access).
+- Confirm Actuator readiness/liveness endpoints are enabled.
 
-### 15.2. Cấu hình gợi ý để thử trên lab
+### 15.2. Suggested Lab Probe Configuration
 
 ~~~yaml
 containers:
@@ -664,19 +664,19 @@ containers:
       failureThreshold: 3
 ~~~
 
-**Giải thích:** startupProbe cho app tối đa khoảng 150 giây (30 × 5s) để khởi động trước khi liveness/readiness được đánh giá bình thường. Đây không phải SLA hoặc con số khuyến nghị chung; hãy đo startup distribution thực tế, nhất là ứng dụng Java có classpath lớn.
+**Explanation:** `startupProbe` gives the app up to ~150 seconds (`30 × 5s`) to boot before liveness/readiness take over. These numbers are not SLAs or universal recommendations; measure actual startup distributions, especially for large Java classpaths.
 
-Đừng làm liveness phụ thuộc trực tiếp RDS/OSS. Khi DB chậm, restart mọi Pods có thể gây **restart storm** và làm sự cố trầm trọng. Readiness có thể phản ánh phụ thuộc thiết yếu nhưng phải tránh probe quá nặng và fail-open giả tạo.
+Never make liveness depend directly on RDS/OSS. If DB slows down, restarting every Pod triggers a **restart storm** worsening the outage. Readiness may reflect critical dependencies, provided probes stay lightweight and avoid fake fail-open responses.
 
-## 16. Running nhưng không Ready: đừng nhầm CrashLoopBackOff
+## 16. Running Yet Not Ready: Do Not Confuse with `CrashLoopBackOff`
 
-Một Pod có status Running nhưng **READY 0/1**:
+A Pod showing `Running` yet **`READY 0/1`**:
 
-- Process còn chạy.
-- Liveness có thể PASS.
-- Readiness probe đang FAIL hoặc container chưa Ready.
+- Process is alive.
+- Liveness may pass.
+- Readiness probe is failing or container isn't ready yet.
 
-Đây không nhất thiết là CrashLoopBackOff. Các hướng kiểm tra:
+This is not `CrashLoopBackOff`. Inspect:
 
 ~~~bash
 kubectl -n checkout describe pod <pod-name>
@@ -685,15 +685,15 @@ kubectl -n checkout get service checkout-api
 kubectl -n checkout logs <pod-name> -c checkout-api --tail=100
 ~~~
 
-Nếu readiness sai port/path hoặc service chỉ bind localhost, Pod có thể không Ready dù logs báo “Started checkout-api”. Kiểm tra config Spring server.port, actuator endpoint, readiness, TLS và health logic.
+If readiness targets the wrong port/path or the app binds localhost, the Pod stays `0/1 Ready` even though logs say `Started checkout-api`. Verify Spring `server.port`, actuator endpoints, readiness config, TLS, and health logic.
 
-Cẩn thận: **ContainerPort metadata không tự mở port hoặc thay đổi server.port** của Spring Boot.
+Watch out: **`containerPort` metadata does not open ports or change Spring Boot's `server.port`**.
 
-## 17. Lỗi kéo image: ErrImagePull và ImagePullBackOff
+## 17. Image Pull Failures: `ErrImagePull` and `ImagePullBackOff`
 
-### 17.1. Phân loại đúng từ Events
+### 17.1. Classify Accurately from Events
 
-Các lỗi mẫu:
+Sample messages:
 
 ~~~text
 Failed to pull image "...": not found
@@ -708,9 +708,9 @@ toomanyrequests: rate limit exceeded
 no matching manifest for linux/arm64
 ~~~
 
-**ErrImagePull** thường là lần pull thất bại; **ImagePullBackOff** là cơ chế đợi trước lần thử tiếp theo. Đừng chỉ xóa Pod để nó pull lại liên tục: sẽ tạo lỗi lặp và có thể tăng rate-limit/traffic.
+**`ErrImagePull`** is the initial pull failure; **`ImagePullBackOff`** is kubelet waiting before the next attempt. Never delete Pods in a loop to force faster retries—that repeats errors and risks registry rate limits.
 
-### 17.2. Kiểm tra image reference
+### 17.2. Verify the Image Reference
 
 ~~~bash
 kubectl -n checkout get deployment checkout-api \
@@ -719,60 +719,60 @@ kubectl -n checkout get deployment checkout-api \
 kubectl -n checkout describe pod <pod-name>
 ~~~
 
-Đối chiếu:
+Cross-check:
 
-- Domain registry đúng edition và instance.
-- Namespace/repository đúng.
-- Tag đã push hay digest tồn tại.
-- Dùng **@sha256** đúng manifest/index digest.
-- Image có architecture phù hợp ECS nodes.
-- Registry permissions và retention không xóa image đang deploy.
+- Registry domain matches edition and instance.
+- Namespace/repository spelling.
+- Tag pushed or digest exists.
+- Exact **`@sha256`** manifest/index digest.
+- Image CPU architecture matches ECS nodes.
+- Registry permissions and retention rules didn't purge the deployed image.
 
-Ví dụ format:
+Format examples:
 
 ~~~text
 <actual-registry-domain>/learning/checkout-api:1.4.2-gabcdef123456
 <actual-registry-domain>/learning/checkout-api@sha256:<real-digest>
 ~~~
 
-Các placeholder trên **không phải URL thật**; lấy địa chỉ từ ACR console của chính instance.
+These placeholders **are not live URLs**; copy exact domains from your ACR console.
 
-## 18. ACR: Personal/Enterprise, địa chỉ và đường truy cập
+## 18. ACR: Personal/Enterprise, Domains, and Access Paths
 
-### 18.1. Không đoán registry domain
+### 18.1. Never Guess Registry Domains
 
-| Loại ACR | Dạng địa chỉ ví dụ | Điều cần xác nhận |
+| ACR Edition | Example Domain Pattern | Verify |
 |---|---|---|
-| Enterprise Edition | my-registry.cn-hangzhou.cr.aliyuncs.com | Instance domain và endpoint access |
-| Personal Edition đời mới | crpi-xxxx.cn-hangzhou.personal.cr.aliyuncs.com | Domain hiển thị tại console |
-| Personal Edition đời cũ | registry.cn-hangzhou.aliyuncs.com | Domain thực tế của instance |
-| Custom domain | Theo cấu hình của đơn vị | DNS, TLS và route |
+| Enterprise Edition | `my-registry.cn-hangzhou.cr.aliyuncs.com` | Instance domain and endpoint access |
+| Newer Personal Edition | `crpi-xxxx.cn-hangzhou.personal.cr.aliyuncs.com` | Exact domain shown in console |
+| Legacy Personal Edition | `registry.cn-hangzhou.aliyuncs.com` | Exact instance domain |
+| Custom domain | Per organization config | DNS, TLS, and routes |
 
-Những ví dụ trên dùng region China (Hangzhou) để minh họa. Registry domain, region và cách truy cập thực tế phải lấy từ trang **ACR Instance/Repository Access Credentials**.
+Examples use China (Hangzhou) for illustration. Always pull real registry domains, regions, and access endpoints from **ACR Instance/Repository Access Credentials**.
 
-Một Pod dùng sai domain có thể nhận **no such host** hoặc kết nối vào registry không chứa repository, gây **404/denied**.
+A Pod using the wrong domain gets **`no such host`** or connects to an unrelated registry, returning **`404`/`denied`**.
 
-### 18.2. Public endpoint vs VPC endpoint
+### 18.2. Public Endpoints vs VPC Endpoints
 
-Trong cùng region/VPC, một số cơ chế ACR cho phép dùng đường private/VPC; với runner hoặc node ở network khác phải xem hỗ trợ public Internet/cross-region/cross-account theo edition và cấu hình thực.
+Within the same region/VPC, ACR supports private/VPC endpoints per edition; runners or nodes in separate networks must check public Internet, cross-region, or cross-account rules against live configs.
 
-Trước khi sửa:
+Before modifying:
 
-- Node ECS có DNS resolve được registry?
-- Security Group, Network ACL, VPC route và NAT cho phép đường đi?
-- Registry instance có network ACL/allowlist hạn chế?
-- Có Private DNS record hoặc proxy thay đường sai?
-- Egress có bị firewall chặn 443/TLS không?
-- Nếu cross-region, đường private/cross-region có được hỗ trợ và cấp quyền?
-- Có dùng IP hardcoded của registry thay vì domain không?
+- Can ECS nodes resolve the registry DNS?
+- Do Security Groups, NACLs, VPC routes, and NAT permit the path?
+- Does the registry instance enforce network ACLs/allowlists?
+- Do Private DNS records or proxies hijack routing?
+- Does an egress firewall block 443/TLS?
+- If cross-region, are private/cross-region channels supported and authorized?
+- Is a hardcoded registry IP used instead of a domain?
 
-**Không bật public/anonymous repository hoặc nới 0.0.0.0/0** để “thử cho dễ”. Sửa đúng route và quyền.
+**Never switch repositories to public/anonymous or open `0.0.0.0/0`** to "make testing easy." Fix routing and scoped permissions.
 
-## 19. ACR authentication: imagePullSecret và credential helper
+## 19. ACR Authentication: `imagePullSecret` and Credential Helpers
 
-### 19.1. Trường hợp dùng Kubernetes imagePullSecrets
+### 19.1. Using Kubernetes `imagePullSecrets`
 
-Với repository private, node cần thông tin xác thực hợp lệ. Pod spec có thể tham chiếu:
+Private repositories require valid pull credentials. Pod specs may reference:
 
 ~~~yaml
 spec:
@@ -783,7 +783,7 @@ spec:
       image: my-registry.cn-hangzhou.cr.aliyuncs.com/learning/checkout-api:1.4.2
 ~~~
 
-Kiểm tra **chỉ metadata**:
+Inspect **metadata only**:
 
 ~~~bash
 kubectl -n checkout get secret acr-pull
@@ -791,121 +791,121 @@ kubectl -n checkout get serviceaccount default -o yaml
 kubectl -n checkout describe pod <pod-name>
 ~~~
 
-Lưu ý:
+Notes:
 
-- Secret phải có trong **cùng namespace của Pod**.
-- Secret kiểu **kubernetes.io/dockerconfigjson** là phổ biến cho private registry.
-- Domain trong auth config phải phù hợp domain registry.
-- Credential không hết hạn và có quyền pull repository.
-- Pod dùng ServiceAccount nào, và ServiceAccount có imagePullSecrets liên quan không?
-- Token push mạnh hơn pull không nên cấp cho runtime.
+- The Secret must live in the **exact same namespace as the Pod**.
+- **`kubernetes.io/dockerconfigjson`** is standard for private registries.
+- Registry domain inside the auth config must match the pull domain.
+- Credentials must be unexpired with pull rights to the repository.
+- Check which `ServiceAccount` the Pod uses and whether `imagePullSecrets` are bound there.
+- Push-capable tokens should not be granted to runtime Pods.
 
-**Không dùng kubectl get secret -o yaml để chia sẻ với team**: data trong Secret mã hóa Base64 chỉ là encoding, không phải bảo mật nếu bị lộ. Dùng control-plane RBAC và secret management đúng tiêu chuẩn.
+**Never run `kubectl get secret -o yaml` to paste secrets into team chats**: Base64 in Secrets is encoding, not encryption. Follow control-plane RBAC and secret management standards.
 
-### 19.2. Credential-free pull add-on trên ACK
+### 19.2. Credential-Free Pull Add-On on ACK
 
-Alibaba Cloud có add-on **aliyun-acr-credential-helper** cho những mô hình ACR được hỗ trợ. Add-on có thể lấy **temporary credentials**, tạo/cập nhật Kubernetes Secret và gắn nó với ServiceAccount để giảm thao tác lưu registry password thủ công.
+Alibaba Cloud provides **`aliyun-acr-credential-helper`** for supported ACR setups. It retrieves **temporary credentials**, manages Kubernetes Secrets, and binds them to ServiceAccounts so operators avoid static registry passwords.
 
-**Giới hạn quan trọng theo tài liệu 2026:**
+**Critical limits per 2026 documentation:**
 
-- Hỗ trợ **ACR Enterprise Edition** trong các điều kiện được công bố.
-- Với **Personal Edition**, cơ chế credential-free chỉ hỗ trợ **instances tạo vào hoặc trước ngày 8 tháng 9 năm 2024**; instance mới cần phương án authentication khác theo tài liệu hiện hành.
-- Cross-account/cross-region cần cấu hình riêng về RAM roles, network và add-on.
-- Tên add-on, managed/self-managed mode và version ACK phải phù hợp tài liệu.
+- Supports **ACR Enterprise Edition** under documented conditions.
+- For **Personal Edition**, credential-free pulling supports only **instances created on or before September 8, 2024**; newer Personal instances require alternative auth per current docs.
+- Cross-account/cross-region pulls need dedicated RAM role, network, and add-on configuration.
+- Add-on name, managed/self-managed mode, and ACK version must match docs.
 
-Vì thế **không khuyên cài credential helper như giải pháp mặc định cho mọi Personal Edition**. Trước khi xử lý pull error, xác minh ACR edition, ngày tạo instance, ACK version và cấu hình add-on.
+Therefore, **never recommend installing the credential helper as a universal fix for every Personal Edition**. Verify ACR edition, instance creation date, ACK version, and add-on settings first.
 
-[Tài liệu ACK aliyun-acr-credential-helper](https://www.alibabacloud.com/help/en/ack/product-overview/aliyun-acr-credential-helper) và [Pull image cùng account bằng credential-free add-on](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/non-secret-pulling-container-image).
+[ACK `aliyun-acr-credential-helper` docs](https://www.alibabacloud.com/help/en/ack/product-overview/aliyun-acr-credential-helper) and [Same-account credential-free pulling](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/non-secret-pulling-container-image).
 
-### 19.3. Phân biệt lỗi authentication và authorization
+### 19.3. Separating Authentication from Authorization Errors
 
-- **401 Unauthorized:** credential thiếu, sai hoặc không được chấp nhận.
-- **403 Forbidden/denied:** credential có thể hợp lệ nhưng không được phép truy cập repository, hoặc registry/network policy từ chối.
-- **404 Manifest unknown:** image/tag/digest không tồn tại hoặc bị giới hạn quyền nên không thấy.
-- **TLS handshake/x509:** kết nối bảo mật hoặc CA/certificate chưa hợp lệ.
-- **DNS timeout:** node không tới được registry, chưa chắc do credential.
+- **401 Unauthorized:** missing, wrong, or rejected credentials.
+- **403 Forbidden/denied:** credentials may be valid yet lack repository permission, or registry/network policy denied access.
+- **404 Manifest unknown:** image/tag/digest missing, or hidden by permission boundaries on private repos.
+- **TLS handshake/x509:** broken TLS trust or CA/certificate mismatch.
+- **DNS timeout:** node cannot reach registry—not necessarily a credential bug.
 
-Mã HTTP chỉ là tín hiệu ban đầu; thực tế registry có thể dùng thông điệp khác để che thông tin repository riêng tư.
+HTTP codes are initial clues; private registries sometimes normalize error messages to avoid leaking private repo existence.
 
-## 20. Kiểm tra network và DNS khi pull image
+## 20. Checking Network and DNS for Image Pulls
 
-### 20.1. Từ đâu phải kiểm?
+### 20.1. Where Must You Test From?
 
-Image thường được container runtime trên **node ECS** hoặc runtime backend kéo về, không phải từ pod checkout-api đã crash. Vì vậy test DNS/curl trong một Pod ứng dụng khác chỉ **tham khảo**, không đủ chứng minh node kéo được image.
+Images are pulled by the container runtime on the **ECS node** (or runtime backend), not from inside the crashed `checkout-api` Pod. Running DNS/`curl` inside another app Pod is **indirect only** and does not prove the node can pull.
 
-Đối với ACK managed cluster:
+On ACK managed clusters:
 
-- Xác định node nơi Pod được schedule.
-- Kiểm tra VPC/vSwitch/AZ và egress.
-- Xem lỗi pull trong Pod Events/kubelet/container runtime diagnostics.
-- Nếu cần truy cập node, dùng quy trình có audit/quyền được cấp.
-- Đối với ECI/serverless workloads, network và image pull identity có khác biệt, tham khảo tài liệu ECI thay vì áp máy móc quy trình ECS node.
+- Identify the node where the Pod is scheduled.
+- Check VPC/vSwitch/AZ and egress paths.
+- Read pull errors from Pod Events and kubelet/container runtime diagnostics.
+- Use audited, authorized procedures if node access is needed.
+- For ECI/serverless workloads, networking and image pull identities differ—follow ECI docs rather than applying ECS node steps mechanically.
 
-### 20.2. Các nhánh lỗi
+### 20.2. Failure Branches
 
-| Event | Điều cần xác minh | Tránh hành động |
+| Event | Verify | Avoid Doing |
 |---|---|---|
-| lookup registry: no such host | Domain, DNS resolver, VPC DNS | Sửa credential mù |
-| i/o timeout | Route, NAT, registry ACL, SG, proxy | Bật Internet toàn cluster |
-| x509 unknown authority | Trust chain, proxy intercept, TLS cert | Tắt TLS verify |
-| connection refused | Endpoint/port/proxy/route | Xóa Pod hàng loạt |
-| no matching manifest | CPU architecture và multi-arch index | Mở quyền ACR |
-| rate limit exceeded | Docker Hub/registry rate quota | Infinite retries |
-| failed to unpack/ENOSPC | Node disk/imageFS đầy | Nới RAM credential |
-| permission denied | ACR repository policy và principal | Gán AdministratorAccess |
+| `lookup registry: no such host` | Domain, DNS resolver, VPC DNS | Blindly swapping credentials |
+| `i/o timeout` | Routes, NAT, registry ACL, SG, proxies | Opening Internet access cluster-wide |
+| `x509 unknown authority` | Trust chain, proxy inspection, TLS certs | Disabling TLS verification |
+| `connection refused` | Endpoint/port/proxy/route | Mass-deleting Pods |
+| `no matching manifest` | CPU architecture and multi-arch index | Widening ACR permissions |
+| `rate limit exceeded` | Docker Hub/registry rate quotas | Infinite retries |
+| `failed to unpack/ENOSPC` | Node disk/`imageFS` full | Tweaking RAM credentials |
+| `permission denied` | ACR repository policy and principal | Granting `AdministratorAccess` |
 
-### 20.3. Nếu node image cache/disk đầy
+### 20.3. When Node Image Cache/Disk Fills Up
 
-Một số lỗi pull là lỗi **unpack image** hoặc ghi image layers, không phải HTTP download:
+Some pull errors occur during **image unpacking** or layer writes rather than HTTP downloads:
 
-- DiskPressure.
-- ImageFS còn ít không gian.
-- Container runtime gặp filesystem error.
-- Không còn inode/ephemeral storage.
+- `DiskPressure`.
+- Low space on `ImageFS`.
+- Container runtime filesystem errors.
+- Exhausted inodes or ephemeral storage.
 
-Cần xem Node Conditions và runtime diagnostics. **Không xóa toàn bộ container images trên node production** vì có thể gây pull storm, ngắt workload và làm tình trạng nặng hơn.
+Inspect Node Conditions and runtime diagnostics. **Never wipe all container images on production nodes**, which triggers a pull storm, disrupts running workloads, and worsens outages.
 
-## 21. Image tag/digest, architecture và chính sách pull
+## 21. Image Tags/Digests, Architecture, and Pull Policies
 
-### 21.1. ImagePullPolicy
+### 21.1. `ImagePullPolicy`
 
-| Giá trị | Hành vi khái quát | Rủi ro |
+| Value | General Behavior | Risk |
 |---|---|---|
-| Always | Kubelet kiểm tra image reference/registry khi start theo semantics runtime | Tăng phụ thuộc registry khi restart |
-| IfNotPresent | Chỉ pull nếu image chưa có local | Tag mutable có thể giữ image cũ |
-| Never | Không pull từ registry | Pod fail nếu image không có local |
+| `Always` | Kubelet contacts registry per runtime semantics on start | Increases registry dependency on restarts |
+| `IfNotPresent` | Pulls only if image is missing locally | Mutable tags may retain stale cached images |
+| `Never` | Never pulls from registry | Pod fails if image absent locally |
 
-Kubernetes gán default imagePullPolicy tùy image tag/digest khi object **được tạo**, và giá trị này không nhất thiết tự đổi khi sửa image tag sau đó. Nên **khai báo rõ** để tránh hiểu nhầm.
+Kubernetes assigns default `imagePullPolicy` from the tag/digest when an object is **created**, and does not always update it automatically if you later edit the tag. **Declare it explicitly** to avoid surprises.
 
-**Pin image bằng digest** giúp kiểm soát nội dung artifact và giảm rủi ro tag bị ghi đè. Nếu image digest đã bị retention xóa hoặc không có permission, Pod mới vẫn không pull được.
+**Pinning images by digest** locks exact artifact contents and protects against overwritten mutable tags. Still, if retention deletes the digest or permissions break, new Pods fail to pull.
 
-### 21.2. Multi-platform image
+### 21.2. Multi-Platform Images
 
-Một image build từ laptop ARM64 có thể không chạy trên node ACK AMD64. Ngược lại, một manifest chỉ có amd64 sẽ không tự chạy được trên arm64.
+An image built on an ARM64 laptop will not run on AMD64 ACK nodes; conversely, an `amd64`-only manifest will not run on `arm64`.
 
-Kiểm tra từ môi trường được phép có Docker Buildx:
+Check from an authorized build machine using Docker Buildx:
 
 ~~~bash
 docker buildx imagetools inspect <full-image-reference>
 ~~~
 
-Đây là lệnh trên máy kiểm tra, không phải kubectl. Với multi-arch, có thể cần OCI index digest và từng platform manifest; đừng lấy một digest tùy ý thay cho index.
+This runs on a local/CI tool host, not via `kubectl`. Multi-arch images involve an OCI index digest plus per-platform digests; never grab an arbitrary platform digest instead of the index without checking.
 
-### 21.3. Khi tag tồn tại nhưng pod pull fail
+### 21.3. Tag Exists Yet Pod Pull Fails
 
-Kiểm tra:
+Check:
 
-1. Tag đúng ở đúng ACR **instance**, region, namespace/repo.
-2. Node có quyền đọc private repository.
-3. Registry endpoint không bị chặn mạng.
-4. Manifest phù hợp architecture.
-5. Image chưa bị lifecycle/retention xóa.
-6. Image signature/admission policy (nếu dùng) không chặn sau khi pull.
-7. Container runtime có đủ disk để unpack.
+1. Exact tag in the right ACR **instance**, region, namespace/repo.
+2. Node permission to read the private repository.
+3. Network reachability to the registry endpoint.
+4. Manifest matches node CPU architecture.
+5. Image wasn't purged by lifecycle/retention rules.
+6. Image signing/admission policy (if enabled) didn't block post-pull.
+7. Container runtime has enough disk to unpack.
 
-## 22. Lỗi CrashLoop và ImagePull sau rolling update
+## 22. CrashLoop and ImagePull After Rolling Updates
 
-Một Deployment sau release có thể hiện một số Pod cũ Ready, một số Pod mới ImagePullBackOff hoặc CrashLoopBackOff. Bước đầu nên so sánh **old ReplicaSet vs new ReplicaSet**.
+A Deployment post-release may show healthy old Pods alongside failing `ImagePullBackOff` or `CrashLoopBackOff` new Pods. First compare the **old ReplicaSet vs new ReplicaSet**.
 
 ~~~bash
 kubectl -n checkout get replicasets -o wide
@@ -914,71 +914,71 @@ kubectl -n checkout rollout status deployment/checkout-api
 kubectl -n checkout rollout history deployment/checkout-api
 ~~~
 
-Các câu hỏi:
+Questions:
 
-- Image mới có đúng digest đã build/test không?
-- Resource requests/limits mới có vượt capacity không?
-- New Helm values có đổi DB URL, secrets, probes hay command?
-- Có schema migration không tương thích Pod cũ?
-- Số **maxUnavailable/maxSurge** có làm thiếu capacity khi rollout?
-- Pod mới có đang bị hard topology spread constraints chặn?
-- Có giữ được đủ Pods cũ để phục vụ SLO không?
+- Does the new image carry the exact tested digest?
+- Do new resource requests/limits exceed capacity?
+- Did new Helm values alter DB URLs, secrets, probes, or commands?
+- Did an incompatible schema migration affect old Pods?
+- Do **`maxUnavailable`/`maxSurge`** starve serving capacity during rollout?
+- Are hard topology spread constraints blocking new Pods?
+- Are enough old Pods still healthy to hold SLOs?
 
-### 22.1. Rollback không được làm mù
+### 22.1. Never Roll Back Blindly
 
-Trong môi trường được phép, một thao tác có thể là:
+In an authorized environment, one command is:
 
 ~~~bash
-# THAY ĐỔI TRẠNG THÁI - chỉ khi đã được phê duyệt
+# MUTATING ACTION - only after explicit approval
 kubectl -n checkout rollout undo deployment/checkout-api
 ~~~
 
-Nhưng nếu deployment được quản lý bằng **GitOps/Helm**, thay đổi thủ công có thể bị controller ghi đè. Ưu tiên revert commit/Helm release theo quy trình. Rollback image không tự rollback RDS schema hoặc dữ liệu đã ghi; cần kiểm tra compatibility.
+However, under **GitOps/Helm**, manual `kubectl` changes get reverted by controllers. Prefer reverting the Git commit/Helm release per process. Rolling back an image does not roll back RDS schemas or committed data—check compatibility first.
 
-## 23. Bảng triệu chứng → nguyên nhân → kiểm chứng
+## 23. Symptom → Cause → Verification Table
 
-| Triệu chứng / Event | Nguyên nhân hay gặp | Kiểm chứng đầu tiên | Hướng sửa có kiểm soát |
+| Symptom / Event | Common Cause | First Verification | Controlled Fix |
 |---|---|---|---|
-| 0/x Insufficient cpu | Requests vượt allocatable | describe Pod/Node | Rightsize hoặc scale node pool |
-| 0/x Insufficient memory | Không có node đủ requested RAM | Allocated resources | Rightsize/add memory/nodes |
-| Untolerated taint | Pod thiếu toleration phù hợp | Node taints, Pod spec | Chỉnh đúng workload scheduling |
-| Node affinity mismatch | Selector sai hoặc node labels thiếu | get nodes --show-labels | Sửa labels/affinity có approval |
-| Pod anti-affinity conflict | Hard anti-affinity không đáp ứng | Pod spec, eligible nodes | Thêm nodes hoặc review policy |
-| Node NotReady | Kubelet/ECS/network hỏng | Node Conditions | Theo node runbook |
-| PVC unbound | StorageClass/quota/topology | describe PVC | Sửa storage provisioning, không xóa dữ liệu |
-| FailedMount | CSI, permissions, mount target | Pod Events, CSI | Sửa volume/network/role |
-| FailedCreatePodSandBox | CNI/Pod IP/vSwitch | Events, Terway diagnostics | Thêm IP/quota hoặc sửa plugin |
-| CreateContainerConfigError | Secret/ConfigMap thiếu | Events, referenced names | Khôi phục cấu hình đúng |
-| CrashLoop exit 1 | App/JAR/config/DB lỗi | --previous logs | Sửa root cause |
-| CrashLoop OOMKilled | Memory limit/pressure | Last State/metrics | Heap/headroom/resource tuning |
-| Liveness probe failed | Probe khởi động quá sớm/path sai | Events, probe config | Startup probe, chỉnh ngưỡng |
-| Running NotReady | Readiness/API dependency lỗi | describe, app health | Sửa readiness/dependency |
-| ErrImagePull: not found | Sai repo/tag/digest | ACR Image Versions | Publish đúng artifact |
-| ErrImagePull: denied | Sai auth/permission | imagePullSecrets/helper/RAM | Scoped pull access |
-| Pull DNS timeout | Node không tới registry | VPC/DNS/routes | Khắc phục đường mạng |
-| Pull x509 | CA/cert/proxy sai | TLS diagnostics | Sửa trust chain |
-| No matching manifest | Sai CPU architecture | Buildx platform inspect | Build image đúng platform |
-| Unpack image ENOSPC | Node disk/imageFS đầy | Node DiskPressure | Phục hồi disk capacity |
-| Pod Evicted | Node resource pressure | describe reason | Capacity/resource controls |
+| `0/x Insufficient cpu` | Requests exceed allocatable | `describe` Pod/Node | Right-size or scale node pool |
+| `0/x Insufficient memory` | No node has enough requested RAM | Allocated resources | Right-size / add memory/nodes |
+| `Untolerated taint` | Pod lacks matching toleration | Node taints, Pod spec | Fix workload scheduling rules |
+| `Node affinity mismatch` | Wrong selector or missing node labels | `get nodes --show-labels` | Fix labels/affinity with approval |
+| `Pod anti-affinity conflict` | Unsatisfiable hard anti-affinity | Pod spec, eligible nodes | Add nodes or review policy |
+| `Node NotReady` | Kubelet/ECS/network down | Node Conditions | Follow node runbook |
+| `PVC unbound` | StorageClass/quota/topology | `describe` PVC | Fix storage provisioning; never wipe data |
+| `FailedMount` | CSI, permissions, mount target | Pod Events, CSI | Fix volume/network/roles |
+| `FailedCreatePodSandBox` | CNI/Pod IP/vSwitch | Events, Terway diagnostics | Add IPs/quotas or fix plugin |
+| `CreateContainerConfigError` | Missing Secret/ConfigMap | Events, referenced names | Restore exact configuration |
+| `CrashLoop` exit 1 | App/JAR/config/DB failure | `--previous` logs | Fix root cause |
+| `CrashLoop OOMKilled` | Memory limit/pressure | Last State/metrics | Heap/headroom/resource tuning |
+| `Liveness probe failed` | Probe starts too early or wrong path | Events, probe config | Add startup probe, tune thresholds |
+| `Running` NotReady | Readiness/API dependency fails | `describe`, app health | Fix readiness/dependencies |
+| `ErrImagePull: not found` | Wrong repo/tag/digest | ACR Image Versions | Push/reference valid artifact |
+| `ErrImagePull: denied` | Auth/permission issue | `imagePullSecrets`/helper/RAM | Scoped pull access |
+| Pull DNS timeout | Node cannot reach registry | VPC/DNS/routes | Fix network path |
+| Pull `x509` | CA/cert/proxy mismatch | TLS diagnostics | Fix trust chain |
+| `No matching manifest` | CPU architecture mismatch | Buildx platform inspect | Build image for matching platform |
+| Unpack image `ENOSPC` | Node disk/`imageFS` full | Node `DiskPressure` | Reclaim/expand disk capacity |
+| `Pod Evicted` | Node resource pressure | `describe` reason | Capacity/resource controls |
 
-Đọc cột Event như **giả thuyết khởi đầu**, không phải lời kết luận. Ví dụ 403 có thể từ registry IAM, IP allowlist hoặc proxy chính sách; cần kiểm tra dữ liệu thật.
+Treat Event text as an **initial hypothesis**, not a final verdict. For instance, a 403 can originate from registry IAM, IP allowlists, or proxy policies—confirm with data.
 
-## 24. Quy trình xử lý theo từng lớp (SOP)
+## 24. Layered Standard Operating Procedure (SOP)
 
-### Pha 1 — Quan sát
+### Phase 1 — Observe
 
-1. Xác nhận cluster context, namespace và ảnh hưởng người dùng.
-2. Xác định owner Deployment/ReplicaSet/StatefulSet/Job.
-3. Ghi Pod status, node name, image, UID và timestamps.
-4. Đọc Pod Events, Conditions và resource requests/limits.
-5. Nếu container từng chạy, lấy current/previous logs.
-6. So sánh thay đổi GitOps/Helm, secrets, node pools gần đây.
+1. Confirm cluster context, namespace, and user impact.
+2. Identify owner Deployment/ReplicaSet/StatefulSet/Job.
+3. Record Pod status, node name, image, UID, and timestamps.
+4. Read Pod Events, Conditions, and resource requests/limits.
+5. If container ever started, capture current/previous logs.
+6. Diff recent GitOps/Helm, secret, and node pool changes.
 
-### Pha 2 — Phân loại
+### Phase 2 — Classify
 
 ~~~mermaid
 flowchart LR
-    A["Events + Pod state"] --> P{"Nhóm lỗi"}
+    A["Events + Pod state"] --> P{"Failure group"}
     P --> S["Scheduler / capacity"]
     P --> C["CNI / CSI / volume"]
     P --> I["Registry / image pull"]
@@ -989,22 +989,22 @@ flowchart LR
     R --> T
 ~~~
 
-Đánh dấu confidence: CONFIRMED, LIKELY, UNKNOWN. Nếu chưa có bằng chứng, đừng ghi "Confirmed: thiếu RAM" chỉ vì Pod Pending.
+Tag confidence: `CONFIRMED`, `LIKELY`, `UNKNOWN`. Without evidence, never mark "Confirmed: out of RAM" merely because a Pod is Pending.
 
-### Pha 3 — Thay đổi nhỏ nhất
+### Phase 3 — Minimal Change
 
-Chỉ sau khi có nguyên nhân:
+Only after confirming the cause:
 
-- Điều chỉnh Pod spec hoặc node pool qua GitOps/IaC được review.
-- Sửa image tag/digest và credential theo quyền tối thiểu.
-- Sửa secret reference hoặc permission, không in nội dung.
-- Sửa probes/Java memory theo phép đo.
-- Sửa storage/network theo runbook và quota.
-- Nếu release mới gây lỗi, cân nhắc rollback có điều kiện.
+- Update Pod spec or node pool via reviewed GitOps/IaC.
+- Fix image tag/digest and least-privilege credentials.
+- Fix Secret references or permissions without printing contents.
+- Tune probes/Java memory based on measurements.
+- Fix storage/networking per runbook and quotas.
+- If triggered by a new release, evaluate conditional rollback.
 
-**Không dùng node reboot hoặc delete namespace** làm cách xử lý phổ thông.
+**Never use node reboots or deleting namespaces** as routine troubleshooting steps.
 
-### Pha 4 — Xác minh
+### Phase 4 — Verify
 
 ~~~bash
 kubectl -n checkout rollout status deployment/checkout-api
@@ -1013,82 +1013,82 @@ kubectl -n checkout get deployment checkout-api
 kubectl -n checkout get events --sort-by=.metadata.creationTimestamp
 ~~~
 
-Sau đó kiểm:
+Then confirm:
 
-- Tất cả Pods mong muốn đã Ready và restart count ngừng tăng.
-- New Pods có image digest/architecture đúng.
-- ALB/Service có backend Ready.
-- E2E checkout API thành công với idempotency key test.
-- RDS/OSS/queue connections hoạt động.
-- HTTP 5xx, latency và business SLI phục hồi.
-- Không còn lỗi của cùng release trong AZ/namespace khác.
-- Không tạo lỗ hổng security mới và chi phí vượt dự kiến.
+- All desired Pods are Ready and restart counts stopped climbing.
+- New Pods run the expected image digest and architecture.
+- ALB/Service reports Ready backends.
+- E2E checkout test succeeds with a test idempotency key.
+- RDS/OSS/queue connections work.
+- HTTP 5xx, latency, and business SLIs recovered.
+- No sibling errors across other AZs/namespaces from the same release.
+- No new security gaps or unexpected cost spikes introduced.
 
-## 25. Quan sát trên ACK console, SLS và ARMS
+## 25. Observing in ACK Console, SLS, and ARMS
 
-### 25.1. ACK console
+### 25.1. ACK Console
 
-Trên ACK Console:
+In ACK Console:
 
-1. Chọn đúng **cluster/region**.
-2. Đi tới Workloads → Pods, chọn namespace và Pod.
-3. Xem trạng thái, container, Events, Logs.
-4. Với Pending, kiểm Nodes/Node pools, scheduling.
-5. Với CrashLoop, xem **last container logs** nếu console hỗ trợ.
-6. Với ImagePullBackOff, đọc nguyên bản error trong Events.
-7. Với CSI/CNI, xem component diagnostics ở kube-system theo quyền.
+1. Select exact **cluster/region**.
+2. Go to Workloads → Pods, choose namespace and Pod.
+3. Check status, containers, Events, and Logs.
+4. For Pending, inspect Nodes/Node pools and scheduling.
+5. For CrashLoop, check **last container logs** where supported.
+6. For ImagePullBackOff, read the verbatim Event error.
+7. For CSI/CNI, inspect `kube-system` component diagnostics per permissions.
 
-Alibaba Cloud có **Pod troubleshooting SOP** và **Pod diagnostics** cho một số phiên bản/loại cluster. Công cụ tự động có thể tổng hợp bằng chứng nhanh hơn, nhưng kết quả vẫn cần xác minh trước khi mutate production.
+Alibaba Cloud offers **Pod troubleshooting SOPs** and **Pod diagnostics** for certain cluster editions/versions. Automated summaries speed up triage, yet always verify before mutating production.
 
-### 25.2. SLS và logs tập trung
+### 25.2. SLS and Centralized Logs
 
-SLS/log store hỗ trợ giữ logs lâu hơn container runtime, phục vụ điều tra Pod đã bị recreate. Khi cấu hình:
+SLS/log stores retain logs past container recreation, critical for investigating vanished Pods. Configure:
 
-- Gắn workload, namespace, Pod UID, node và image version.
-- Dùng correlation ID/trace ID cho request.
-- Có retention phù hợp và quyền truy cập theo team.
-- Không đưa secret, token, credit card hoặc PII không cần thiết vào log.
-- Alert khi restart rate, FailedScheduling, ImagePull errors tăng.
+- Workload, namespace, Pod UID, node, and image version metadata.
+- Request correlation IDs / trace IDs.
+- Appropriate retention and team-scoped access controls.
+- Zero secrets, tokens, credit cards, or unneeded PII in logs.
+- Alerts on spikes in restarts, `FailedScheduling`, and `ImagePull` errors.
 
 ### 25.3. ARMS / Prometheus / Event Center
 
-Các metric nên theo dõi:
+Key metrics to watch:
 
-| Metric | Lý do |
+| Metric | Reason |
 |---|---|
-| kube_pod_status_phase | Tỷ lệ Pod Pending theo namespace |
-| kube_pod_container_status_waiting_reason | ImagePullBackOff/CrashLoop reason |
-| kube_pod_container_status_restarts_total | Restart rate |
-| kube_node_status_condition | Node Ready/pressure |
-| kube_pod_container_resource_requests | Scheduling demand |
-| container_memory_working_set_bytes | Memory trend |
-| kube_deployment_status_replicas_available | Capacity còn lại |
-| kube_pod_status_unschedulable | Pod không được scheduler đặt |
+| `kube_pod_status_phase` | Pending Pod ratio per namespace |
+| `kube_pod_container_status_waiting_reason` | ImagePullBackOff / CrashLoop reasons |
+| `kube_pod_container_status_restarts_total` | Restart rate |
+| `kube_node_status_condition` | Node Ready / pressures |
+| `kube_pod_container_resource_requests` | Scheduling demand |
+| `container_memory_working_set_bytes` | Memory trends |
+| `kube_deployment_status_replicas_available` | Remaining serving capacity |
+| `kube_pod_status_unschedulable` | Unschedulable Pods |
 | Image pull duration/errors | Registry reliability |
-| Synthetic checkout success | Ảnh hưởng thật tới người dùng |
+| Synthetic checkout success | Real user impact |
 
-Tên metric cụ thể phụ thuộc Prometheus exporter, versions và labels; không mặc định mọi cluster có đủ số đo. **No data** từ metrics pipeline bị lỗi không được hiểu là **Healthy**.
+Exact metric names depend on exporter versions and labels; never assume every cluster exposes all of them. **`No data`** from a broken metrics pipeline must never be treated as **Healthy**.
 
-## 26. Java/Spring Boot readiness và image checklist
+## 26. Java/Spring Boot Readiness and Image Checklist
 
-### 26.1. Checklist image trước release
+### 26.1. Pre-Release Image Checklist
 
-- [ ] Java runtime phù hợp bytecode.
-- [ ] Executable JAR đúng path/entrypoint.
-- [ ] Image được build bằng CI từ Git commit được duyệt.
-- [ ] Image tag duy nhất hoặc digest pinning, có policy giữ image rollback.
-- [ ] CPU architecture khớp node pool.
-- [ ] User runtime không phải root nếu khả thi.
-- [ ] No secret embedded in Dockerfile ARG/ENV/layer.
-- [ ] Container stdout/stderr đủ logs, không ghi vào file mất dấu.
-- [ ] Startup, readiness, liveness probe đã test.
-- [ ] Resource requests/limits có benchmark.
-- [ ] Network policy và DB/OSS permissions đã kiểm.
-- [ ] ACR pull identity/region/VPC access đã test từ ACK.
+- [ ] Java runtime matches compiled bytecode.
+- [ ] Executable JAR at expected path/entrypoint.
+- [ ] Image built by CI from an approved Git commit.
+- [ ] Unique image tag or digest pinning, with retention for rollbacks.
+- [ ] CPU architecture matches node pools.
+- [ ] Non-root runtime user where feasible.
+- [ ] No secrets baked into Dockerfile `ARG`/`ENV`/layers.
+- [ ] Logs go to container stdout/stderr rather than disappearing into local files.
+- [ ] Startup, readiness, and liveness probes tested.
+- [ ] Resource requests/limits benchmarked.
+- [ ] Network policies and DB/OSS permissions checked.
+- [ ] ACR pull identity/region/VPC access tested from ACK.
 
-### 26.2. Spring Boot health probes
+### 26.2. Spring Boot Health Probes
 
-Ứng dụng có Spring Boot Actuator và health probes phù hợp có thể hỗ trợ:
+Apps with Spring Boot Actuator and probes enabled support:
 
 ~~~yaml
 management:
@@ -1107,46 +1107,46 @@ spring:
     timeout-per-shutdown-phase: 30s
 ~~~
 
-Không coi việc bật endpoint là đủ: cần xác nhận health groups, status mapping, network endpoint, application ports và security. Không công khai mọi Actuator endpoints nhạy cảm.
+Enabling endpoints is only step one: verify health groups, status mappings, network ports, and security rules. Never expose sensitive Actuator endpoints publicly.
 
-### 26.3. Tránh restart storm khi RDS hỏng
+### 26.3. Preventing Restart Storms When RDS Fails
 
-Nếu liveness phụ thuộc RDS và RDS failover 20 giây:
+If liveness depends on RDS and RDS experiences a 20-second failover:
 
-1. Mọi Pod liveness fail.
-2. Kubelet restart các Pods.
-3. Đồng thời mọi Pod mới mở lại Hikari connections.
-4. RDS phục hồi bị connection storm và thời gian outage kéo dài.
+1. Every Pod's liveness fails.
+2. Kubelet restarts all Pods.
+3. Every restarting Pod opens fresh Hikari pools simultaneously.
+4. Recovering RDS gets hit by a connection storm, extending the outage.
 
-Thiết kế tốt hơn: liveness xác định process còn khỏe; readiness điều khiển traffic khi dependency thiết yếu lỗi; retry có giới hạn, connection pool và backoff tránh làm DB quá tải.
+Better design: liveness tracks process health; readiness gates traffic on essential dependencies; bounded retries, pools, and backoff protect the DB.
 
-## 27. Lưu ý về chỉnh sửa live và GitOps
+## 27. Notes on Live Edits and GitOps
 
-Khi Deployment được quản lý bằng Argo CD/Flux/Helm:
+When Argo CD, Flux, or Helm manages a Deployment:
 
-- Sửa **live spec** bằng kubectl có thể bị controller reconcile về giá trị trong Git.
-- Điều tra diffs giữa live, rendered manifest và Git commit.
-- Đặt image/tag, resources, secrets references, probes, topology constraints trong source of truth.
-- Phê duyệt PR, dùng gradual rollout/canary khi cần.
-- Sau sửa, kiểm rollout và business metrics.
+- Live `kubectl` edits get reconciled back to Git state.
+- Diff live objects, rendered manifests, and Git commits.
+- Keep image/tag, resources, secret refs, probes, and topology rules in the source of truth.
+- Approve PRs and use gradual/canary rollouts where appropriate.
+- Monitor rollout and business metrics post-fix.
 
-**Không sửa ConfigMap/Secret live** khi chưa rõ owner và cơ chế rotation; controller có thể ghi đè, hoặc làm các Pods lỗi đồng loạt.
+**Never hand-edit live ConfigMaps/Secrets** without knowing ownership and rotation mechanics; controllers may overwrite them or crash Pods simultaneously.
 
-### 27.1. Không xóa Pod đang lỗi để “reset”
+### 27.1. Do Not Delete Failing Pods to "Reset" Them
 
-Trong Deployment, xóa Pod thường làm ReplicaSet tạo Pod mới với **cùng cấu hình lỗi**:
+In a Deployment, deleting a Pod makes the ReplicaSet recreate a Pod with the **exact same broken spec**:
 
-- Pending vì affinity vẫn Pending.
-- ImagePullBackOff vì secret vẫn không pull được.
-- CrashLoop vì JAR sai vẫn crash.
+- Pending from affinity stays Pending.
+- ImagePullBackOff from bad secrets still fails to pull.
+- CrashLoop from bad JAR still crashes.
 
-Xóa Pod có thể làm mất last logs/events cần điều tra. Chỉ recreate sau khi đã sửa nguyên nhân hoặc cần kiểm hành vi theo runbook.
+Deleting Pods also wipes `--previous` logs/events needed for triage. Recreate only after fixing the root cause or following a runbook test.
 
-## 28. Bài thực hành A — Pod Pending do nodeSelector
+## 28. Hands-On Lab A — Pod Pending from `nodeSelector`
 
-**Môi trường:** namespace lab riêng trong ACK test cluster. Không sử dụng production. Tài khoản có quyền tạo Deployment lab; phải kiểm tra resource quota.
+**Environment:** dedicated lab namespace in a test ACK cluster. Never use production. Account needs Deployment creation rights in the lab; verify quotas first.
 
-### 28.1. Manifest gây Pending có chủ đích
+### 28.1. Manifest Intentionally Inducing Pending
 
 ~~~yaml
 apiVersion: apps/v1
@@ -1175,9 +1175,9 @@ spec:
               memory: "128Mi"
 ~~~
 
-Đảm bảo không có node nào vô tình mang label này. Khi tạo lab, Pod có thể Pending với FailedScheduling selector mismatch.
+Ensure no node accidentally carries this label. Once applied, the Pod enters Pending with a `FailedScheduling` selector mismatch.
 
-**Lệnh chỉ đọc sau khi đã tạo bằng quy trình được phê duyệt:**
+**Read-only commands after approved creation:**
 
 ~~~bash
 kubectl -n troubleshooting-lab get pods -o wide
@@ -1185,17 +1185,17 @@ kubectl -n troubleshooting-lab describe pod <lab-pod-name>
 kubectl get nodes --show-labels
 ~~~
 
-### 28.2. Bài sửa
+### 28.2. Fix
 
-Sửa Deployment lab để nodeSelector phù hợp với node pool được cấp quyền, hoặc bỏ nodeSelector nếu bài tập cho phép. **Không gán label giả lên node production**. Xác minh Pod được schedule, Running/Ready, và không xâm phạm node isolation.
+Update the lab Deployment so `nodeSelector` matches an authorized node pool, or remove `nodeSelector` if the lab allows. **Never attach fake labels to production nodes.** Verify the Pod schedules, reaches Running/Ready, and respects node isolation.
 
-### 28.3. Báo cáo
+### 28.3. Report
 
-Ghi event trước sửa, node labels, bản diff, thời gian Pod chuyển Pending → Ready và lý do chọn phương án.
+Capture pre-fix events, node labels, manifest diff, time from Pending → Ready, and rationale for the chosen fix.
 
-## 29. Bài thực hành B — CrashLoopBackOff do tiến trình thoát
+## 29. Hands-On Lab B — CrashLoopBackOff from Process Exit
 
-### 29.1. Manifest lab
+### 29.1. Lab Manifest
 
 ~~~yaml
 apiVersion: apps/v1
@@ -1227,9 +1227,9 @@ spec:
               memory: "64Mi"
 ~~~
 
-Với image/command hợp lệ và registry truy cập được, container sẽ thoát code 1 và restart nhiều lần, dẫn tới CrashLoopBackOff. Nếu bị ImagePullBackOff do registry trước, đó là **nhánh lỗi khác**; không coi lab CrashLoop đã chạy thành công.
+With a valid image/command and reachable registry, the container exits with code 1 and enters `CrashLoopBackOff`. If `ImagePullBackOff` occurs first due to registry access, that is a **different branch**—do not mark the CrashLoop lab done yet.
 
-### 29.2. Chẩn đoán
+### 29.2. Diagnosis
 
 ~~~bash
 kubectl -n troubleshooting-lab get pods
@@ -1238,17 +1238,17 @@ kubectl -n troubleshooting-lab logs <lab-crash-pod> \
   -c crash-demo --previous --tail=50
 ~~~
 
-Ghi Last State Terminated, Exit Code, Restart Count, message **simulated startup failure**.
+Record Last State Terminated, Exit Code, Restart Count, and the `simulated startup failure` log line.
 
-### 29.3. Sửa và xác nhận
+### 29.3. Fix and Verify
 
-Trong Deployment lab, sửa command sang một server/process chạy liên tục, ví dụ HTTP server mẫu có health check. Sau sửa kiểm rollout Ready. Không xóa Pods chỉ để “quên” logs.
+Update the lab Deployment command to a long-running server/process, such as a sample HTTP server with health checks. Verify rollout reaches Ready. Never delete Pods just to "wipe" logs.
 
-**Mở rộng:** thay command lỗi bằng Spring Boot app thiếu DB secret trên lab để phân biệt exit 1 với CreateContainerConfigError và xác định rõ nguồn lỗi.
+**Extension:** swap in a Spring Boot app missing its DB Secret in lab to contrast exit code 1 against `CreateContainerConfigError` and pinpoint error sources.
 
-## 30. Bài thực hành C — ImagePullBackOff do sai tag
+## 30. Hands-On Lab C — ImagePullBackOff from Bad Tag
 
-### 30.1. Manifest lab
+### 30.1. Lab Manifest
 
 ~~~yaml
 apiVersion: apps/v1
@@ -1275,9 +1275,9 @@ spec:
               memory: "64Mi"
 ~~~
 
-Domain **example.invalid** là domain được dành cho ví dụ, cố ý không tồn tại; vì vậy lỗi thực có thể là DNS lookup chứ **không nhất thiết** manifest unknown. Để tập trung vào tag không tồn tại, dùng **repository ACR lab thực có quyền** và tag chưa được publish; không dùng repository production.
+`example.invalid` is reserved for documentation and intentionally nonexistent, so the actual error will be DNS failure rather than strictly `manifest unknown`. To isolate a missing tag specifically, use an **authorized lab ACR repository** with an unpublished tag—never a production repo.
 
-### 30.2. Chẩn đoán
+### 30.2. Diagnosis
 
 ~~~bash
 kubectl -n troubleshooting-lab get pods
@@ -1286,37 +1286,37 @@ kubectl -n troubleshooting-lab get deploy lab-imagepull \
   -o jsonpath='{.spec.template.spec.containers[*].image}'
 ~~~
 
-Ghi lỗi gốc **Failed to pull image** từ Events, phân loại DNS/auth/authorization/tag.
+Capture the original `Failed to pull image` Event and classify DNS/auth/authorization/tag.
 
-### 30.3. Sửa
+### 30.3. Fix
 
-Thay image bằng reference đã được kiểm tra từ ACR lab hoặc public registry được tổ chức cho phép. Nếu private, cấu hình pull permission tối thiểu và kiểm helper/Secret theo edition. Kiểm Pod Ready và digest image thực.
+Switch to a verified image reference from the lab ACR or org-approved public registry. For private repos, configure least-privilege pull permissions and check helper/Secret per edition. Confirm Pod Ready and actual image digest.
 
-**Tuyệt đối không mở public repository chỉ để pass bài lab.**
+**Never make a repository public just to pass the lab.**
 
-## 31. Bài thực hành D — Resource requests và OOM
+## 31. Hands-On Lab D — Resource Requests and OOM
 
-### 31.1. Scheduler vs runtime
+### 31.1. Scheduler vs Runtime
 
-Hai tình huống cần phân biệt:
+Separate two scenarios:
 
-**Tình huống 1: Insufficient memory.** Pod request 8 GiB trong cluster có node allocatable nhỏ hơn 8 GiB; scheduler không thể đặt Pod lên node.
+**Scenario 1: Insufficient memory.** Pod requests 8 GiB while every cluster node has < 8 GiB allocatable; the scheduler cannot place the Pod.
 
-**Tình huống 2: OOMKilled.** Pod request 512 MiB, limit 1 GiB; ứng dụng dùng quá 1 GiB theo cgroup và bị terminate; Pod có thể CrashLoopBackOff.
+**Scenario 2: `OOMKilled`.** Pod requests 512 MiB with limit 1 GiB; app exceeds 1 GiB per cgroup and gets terminated, entering `CrashLoopBackOff`.
 
-Đây là **hai vị trí lỗi khác nhau**: một trước khi chạy, một sau khi container đã chạy.
+These fail at **different lifecycle stages**: one pre-schedule, one post-start.
 
-### 31.2. Phân tích
+### 31.2. Analysis
 
-- Tính allocatable minus allocated requests.
-- Đọc Node Conditions và Pod resource settings.
-- Xác định Last State và Reason OOMKilled khi có.
-- So sánh memory history và JVM heap/native allocations.
-- Đề xuất right-sizing hoặc cải thiện app, không tăng limits vô hạn.
+- Compute allocatable minus allocated requests.
+- Read Node Conditions and Pod resource specs.
+- Confirm Last State and `OOMKilled` reason where applicable.
+- Compare memory history against JVM heap/native allocations.
+- Recommend right-sizing or app optimizations rather than raising limits infinitely.
 
-Với Java, thử MaxRAMPercentage phù hợp và kiểm sao cho **heap + native memory < container limit** dưới tải giả lập. Ghi kết quả và ảnh hưởng chi phí ECS nodes.
+For Java, tune `MaxRAMPercentage` so **`heap + native memory < container limit`** under simulated load. Record findings and ECS node cost implications.
 
-## 32. Mẫu runbook incident
+## 32. Incident Runbook Template
 
 ~~~yaml
 incident:
@@ -1352,149 +1352,149 @@ incident:
   notes: "Synthetic template only; redact any private values"
 ~~~
 
-Trong incident thực, cập nhật điều kiện, timestamps và chứng cứ theo từng bước. Không điền **rootCause: CONFIRMED** nếu mới chỉ quan sát một Event chung.
+In real incidents, update conditions, timestamps, and evidence step by step. Never set **`rootCause: CONFIRMED`** based solely on one generic Event.
 
-### 32.1. Mẫu báo cáo nguyên nhân
+### 32.1. Postmortem Template
 
-1. **Impact:** user journeys và thời gian ảnh hưởng.
-2. **Detection:** alert/probe/incident bắt đầu.
-3. **Timeline:** Pod/Node events, release, sửa đổi.
-4. **Evidence:** status/reason, previous logs, configuration diff.
-5. **Root cause:** nguyên nhân được chứng minh, không đoán.
-6. **Contributing factors:** thiếu alert, quyền rộng, thiếu capacity...
-7. **Mitigation:** đã làm và vì sao an toàn.
-8. **Validation:** Pods Ready, business tests, SLI.
-9. **Prevention:** CI gates, quotas, probes, registry credential policy.
-10. **Owner và due date** cho từng action.
+1. **Impact:** affected user journeys and duration.
+2. **Detection:** how alerts/probes spotted it.
+3. **Timeline:** Pod/Node events, releases, edits.
+4. **Evidence:** status/reasons, previous logs, config diffs.
+5. **Root cause:** proven mechanism, no guesses.
+6. **Contributing factors:** missing alerts, overly broad permissions, tight capacity, etc.
+7. **Mitigation:** actions taken and why they were safe.
+8. **Validation:** Ready Pods, business tests, SLIs.
+9. **Prevention:** CI gates, quotas, probes, registry credential policies.
+10. **Owners and due dates** per action item.
 
-## 33. Guardrails và các hành động cần tránh
+## 33. Guardrails and Actions to Avoid
 
-| Hành động dễ làm khi hoảng | Vì sao nguy hiểm | Thay bằng |
+| Panic Action | Why It Is Dangerous | Better Alternative |
 |---|---|---|
-| Xóa tất cả Pods đang lỗi | Mất logs và recreate cùng lỗi | Read Events/logs, sửa spec |
-| Restart tất cả ECS nodes | Gián đoạn workloads lành | Diagnose node theo AZ/role |
-| Nới Security Group ra 0.0.0.0/0 | Mở bề mặt tấn công | Sửa đúng route/port/principal |
-| Cho ACR repository thành public | Lộ artifact private | Pull credential tối thiểu |
-| Dán dockerconfigjson lên ticket | Base64 có thể giải mã | Chỉ metadata đã redact |
-| Gán AdministratorAccess cho pull | Quyền quá mức | Read-only repository permission |
-| Tắt TLS verify cho registry | Bỏ bảo vệ kết nối | Sửa CA/trust/endpoint |
-| Giảm requests xuống cực thấp | Node overcommit và eviction | Rightsize theo metrics |
-| Tăng memory limits vô hạn | Node MemoryPressure và chi phí | JVM profiling, sizing |
-| Xóa PVC khi mount lỗi | Mất dữ liệu | CSI/PV/StorageClass diagnosis |
-| Force delete Pod/Node | Có thể mất dữ liệu hoặc split-brain | Theo owner/runbook |
-| Tắt liveness vĩnh viễn | Không phát hiện process chết | Sửa startup/probes đúng |
-| Rollback image không xét DB | Schema incompatibility | App/data compatibility review |
-| Dọn container images trên mọi node | Pull storm, gián đoạn cache | Sửa storage pressure đúng scope |
-| Không kiểm business SLI sau Ready | User vẫn có thể lỗi | Synthetic E2E, ALB metrics |
+| Deleting all failing Pods | Destroys logs and recreates identical failures | Read Events/logs, fix spec |
+| Rebooting all ECS nodes | Disrupts healthy workloads | Diagnose specific nodes by AZ/role |
+| Opening Security Groups to `0.0.0.0/0` | Expands attack surface | Fix exact route/port/principal |
+| Making ACR repositories public | Exposes private artifacts | Least-privilege pull credentials |
+| Pasting `dockerconfigjson` into tickets | Base64 is trivially decoded | Share redacted metadata only |
+| Granting `AdministratorAccess` for pulls | Excessive privileges | Read-only repository pull permissions |
+| Disabling TLS verification for registry | Drops transport security | Fix CA/trust/endpoint |
+| Slashing requests near zero | Triggers node overcommit and evictions | Right-size from metrics |
+| Raising memory limits endlessly | Risks node `MemoryPressure` and high cost | JVM profiling, right-sizing |
+| Deleting PVCs on mount failures | Risks permanent data loss | Diagnose CSI/PV/StorageClass |
+| Force-deleting Pods/Nodes | Risks data corruption or split-brain | Follow owner/runbook |
+| Permanently disabling liveness | Hides wedged processes | Fix startup/probe thresholds |
+| Rolling back image ignoring DB | Breaks schema compatibility | App/data compatibility review |
+| Pruning images across all nodes | Causes pull storms and cache misses | Fix storage pressure locally |
+| Skipping business SLI checks after Ready | Users can still fail | Synthetic E2E, ALB metrics |
 
-## 34. Kiểm soát phòng ngừa trước production
+## 34. Pre-Production Preventive Controls
 
-### 34.1. Build và registry
+### 34.1. Builds and Registries
 
-- CI test Java/JAR, chọn đúng CPU architecture.
-- Image scan, SBOM, immutable tag/digest theo policy.
-- Preflight ACR pull từ cluster/namespace tương đương.
-- Credential helper hoặc pull Secret được quản lý đúng edition và rotation.
-- Image retention đủ cho rollback.
-- Không dùng **latest** làm nguồn truth cho production.
-- Registry DNS/network/TLS có monitoring và runbook.
+- CI tests Java/JAR and targets exact CPU architectures.
+- Image scanning, SBOM, and immutable tags/digests per policy.
+- Preflight ACR pull test from equivalent cluster/namespace.
+- Credential helpers or pull Secrets managed per edition with rotation.
+- Image retention keeps rollback versions available.
+- Never rely on **`latest`** in production.
+- Monitor registry DNS/network/TLS with an escalation runbook.
 
-### 34.2. Scheduling và capacity
+### 34.2. Scheduling and Capacity
 
-- Resource requests/limits qua benchmark.
-- Node pools multi-AZ, topology spread và headroom.
-- Kiểm taints/labels khi thay node pool.
-- Theo dõi ECS quota, vSwitch IP/ENI, autoscaler.
-- PVC/StorageClass phù hợp zone và restore policy.
-- ResourceQuota/LimitRange đã test với chart thật.
-- Phased rollout với maxSurge/maxUnavailable không vượt capacity.
+- Resource requests/limits backed by benchmarks.
+- Multi-AZ node pools, topology spread, and headroom.
+- Audit taints/labels whenever changing node pools.
+- Monitor ECS quotas, vSwitch IPs/ENIs, and autoscalers.
+- Match PVCs/StorageClasses to zones and restore policies.
+- Validate `ResourceQuota`/`LimitRange` against real Helm charts.
+- Phased rollouts with `maxSurge`/`maxUnavailable` fitting capacity.
 
-### 34.3. Ứng dụng và quan sát
+### 34.3. Application and Observability
 
-- Spring Boot startup/liveness/readiness đã load test.
-- DB connection retries/timeout và idempotency.
-- Secrets/ConfigMaps được validate trước rollout.
-- Logs tập trung cho container đã chết.
-- Alerts cho FailedScheduling, CrashLoopBackOff, ImagePullBackOff, OOMKilled.
-- Synthetic checkout/API tests và business SLI theo AZ.
-- Có runbook rollback GitOps và database migration.
+- Load-test Spring Boot startup, liveness, and readiness.
+- DB connection retries/timeouts and idempotency.
+- Validate Secrets/ConfigMaps pre-rollout.
+- Centralize logs so dead container output survives.
+- Alert on `FailedScheduling`, `CrashLoopBackOff`, `ImagePullBackOff`, `OOMKilled`.
+- Synthetic checkout/API checks and per-AZ business SLIs.
+- Documented GitOps and DB migration rollback runbooks.
 
-## 35. Bảng quyết định ngắn dùng khi trực on-call
+## 35. Short On-Call Decision Table
 
-| Quan sát | Bước kế tiếp |
+| Observation | Next Step |
 |---|---|
-| PodScheduled=False, FailedScheduling | Xem requests, affinity/taints, quota/node capacity |
-| Pod Pending nhưng đã có Node, FailedMount | Xem PVC/CSI/mount/network |
-| Pod đã schedule, sandbox fail | Xem Terway/CNI/vSwitch IP/ENI |
-| Pod không có object, ReplicaSet FailedCreate | Xem ResourceQuota/admission |
-| Container chưa từng chạy, pull failed | Xem Events + ACR ref/auth/network |
-| Container từng chạy, CrashLoopBackOff | Xem --previous logs + Last State |
-| ExitCode 137 + OOMKilled | Xem cgroup/node memory và JVM sizing |
-| Liveness failed, startup lâu | Xem startupProbe và thresholds |
-| Container Running, 0/1 Ready | Xem readiness, port, dependency |
-| Pod Ready nhưng checkout lỗi | Xem ALB/Service, RDS, auth và business SLI |
-| Chỉ new ReplicaSet lỗi sau deploy | Diff image/config/probe/resources và rollback option |
+| `PodScheduled=False`, `FailedScheduling` | Check requests, affinity/taints, quotas/node capacity |
+| Pod Pending yet assigned a Node, `FailedMount` | Check PVC/CSI/mounts/network |
+| Pod scheduled, sandbox failed | Check Terway/CNI/vSwitch IPs/ENIs |
+| No Pod object, ReplicaSet `FailedCreate` | Check `ResourceQuota`/admission |
+| Container never ran, pull failed | Check Events + ACR ref/auth/network |
+| Container ran, `CrashLoopBackOff` | Check `--previous` logs + Last State |
+| ExitCode 137 + `OOMKilled` | Check cgroup/node memory and JVM sizing |
+| Liveness failed, slow startup | Check `startupProbe` and thresholds |
+| Container Running, `0/1 Ready` | Check readiness, port, dependencies |
+| Pod Ready yet checkout fails | Check ALB/Service, RDS, auth, and business SLIs |
+| Only new ReplicaSet fails post-deploy | Diff image/config/probes/resources and check rollback |
 
-## 36. Câu hỏi tự kiểm tra
+## 36. Self-Check Questions
 
-1. Pod phase Pending khác lý do container ImagePullBackOff như thế nào?
-2. Vì sao Pod Pending không nhất thiết liên quan tới thiếu CPU?
-3. Scheduler dựa trên actual CPU usage hay resource requests?
-4. Nếu requests CPU một Pod lớn hơn allocatable của mọi node thì có nên giảm request về 0 không?
-5. NodeSelector mismatch và untolerated taint khác nhau ra sao?
-6. Hard pod anti-affinity có thể làm Pod Pending khi nào?
-7. PodDisruptionBudget có làm một Pod đang Pending được schedule không?
-8. Vì sao một Pod Pending có thể do PVC chưa Bound?
-9. FailedCreatePodSandBox khác FailedScheduling ở giai đoạn nào?
-10. Trên Terway, hết vSwitch IP có thể gây triệu chứng gì?
-11. Vì sao phải xem Events của ReplicaSet khi không có Pod object?
-12. Cần dùng kubectl logs --previous khi nào?
-13. ExitCode 137 có luôn nghĩa là OOMKilled không?
-14. Trong Spring Boot, dấu hiệu nào cho thấy executable JAR/path sai?
-15. Một Secret bị thiếu có thể hiện CreateContainerConfigError hay CrashLoopBackOff?
-16. Vì sao liveness gọi RDS trực tiếp có thể gây restart storm?
-17. StartupProbe khác readinessProbe và livenessProbe thế nào?
-18. Running 0/1 Ready có phải CrashLoopBackOff không?
-19. ErrImagePull và ImagePullBackOff có ý nghĩa gì khác nhau?
-20. Vì sao phải xác nhận ACR edition, instance và registry domain trước khi sửa credential?
-21. ACR Personal Edition mới có dùng credential-free helper cùng cơ chế Personal cũ không?
-22. Kubernetes Secret mã hóa Base64 có thể được chia sẻ an toàn công khai không?
-23. Lỗi x509 có nên khắc phục bằng tắt TLS verify không?
-24. Vì sao test DNS từ Pod khác không đủ chứng minh node pull image được?
-25. ImagePullPolicy IfNotPresent và Always ảnh hưởng gì khi dùng tag mutable?
-26. Vì sao Pod mới pull fail sau rollout trong khi Pod cũ còn chạy?
-27. Khi dùng GitOps, kubectl set image thủ công có thể bị controller xử lý thế nào?
-28. Vì sao xóa Pod lặp lại không sửa được sai image tag?
-29. Khi sửa CrashLoop, vì sao phải kiểm business SLI sau khi Pods Ready?
-30. Những thông tin nào cần redact trong incident report?
+1. How does Pod phase `Pending` differ from container reason `ImagePullBackOff`?
+2. Why does Pod `Pending` not always mean out of CPU?
+3. Does the scheduler evaluate live CPU usage or resource requests?
+4. If a Pod's CPU request exceeds every node's allocatable CPU, should you set request to 0?
+5. How do `nodeSelector` mismatch and untolerated taint differ?
+6. When can hard pod anti-affinity leave a Pod Pending?
+7. Does a `PodDisruptionBudget` get a Pending Pod scheduled?
+8. Why can an unbound PVC leave a Pod Pending?
+9. At what stage does `FailedCreatePodSandBox` differ from `FailedScheduling`?
+10. On Terway, what symptom occurs when vSwitch IPs run out?
+11. Why check ReplicaSet Events when no Pod object exists?
+12. When should you run `kubectl logs --previous`?
+13. Does ExitCode 137 always mean `OOMKilled`?
+14. In Spring Boot, which errors point to a wrong executable JAR/path?
+15. Does a missing Secret produce `CreateContainerConfigError` or `CrashLoopBackOff`?
+16. Why can a liveness probe hitting RDS directly trigger a restart storm?
+17. How do `startupProbe`, `readinessProbe`, and `livenessProbe` differ?
+18. Is `Running 0/1 Ready` the same as `CrashLoopBackOff`?
+19. How do `ErrImagePull` and `ImagePullBackOff` differ?
+20. Why must you confirm ACR edition, instance, and domain before fixing credentials?
+21. Do newly created ACR Personal Edition instances use the same credential-free helper mechanism as older ones?
+22. Is a Base64-encoded Kubernetes Secret safe to share publicly?
+23. Should `x509` pull errors be fixed by disabling TLS verification?
+24. Why doesn't a DNS test inside another Pod prove nodes can pull images?
+25. How do `ImagePullPolicy` `IfNotPresent` vs `Always` interact with mutable tags?
+26. Why can new Pods fail to pull post-rollout while old Pods keep running?
+27. Under GitOps, what happens to manual `kubectl set image` edits?
+28. Why doesn't deleting Pods repeatedly fix a bad image tag?
+29. After fixing a CrashLoop, why still verify business SLIs once Pods are Ready?
+30. Which fields must be redacted in incident reports?
 
-## 37. Kết luận
+## 37. Conclusion
 
-Đối với ứng dụng Java/Spring Boot trên Alibaba Cloud ACK, ba triệu chứng **Pending**, **CrashLoopBackOff** và **ImagePullBackOff** thường yêu cầu **ba nhánh phân tích khác nhau**:
+For Java/Spring Boot apps on Alibaba Cloud ACK, the three symptoms **`Pending`**, **`CrashLoopBackOff`**, and **`ImagePullBackOff`** demand **three distinct analytical branches**:
 
-- **Pending:** bắt đầu từ scheduling, resource requests, node readiness, affinity/taints, PVC và network sandbox.
-- **CrashLoopBackOff:** bắt đầu từ container Last State, exit code, previous logs, JVM/config/DB và probes.
-- **ImagePullBackOff:** bắt đầu từ Events, image reference, ACR edition/permission, registry DNS/TLS/network và architecture.
+- **`Pending`:** start with scheduling, resource requests, node readiness, affinity/taints, PVCs, and network sandboxes.
+- **`CrashLoopBackOff`:** start with container Last State, exit codes, `--previous` logs, JVM/configs/DB, and probes.
+- **`ImagePullBackOff`:** start with Events, image references, ACR edition/permissions, registry DNS/TLS/networking, and CPU architecture.
 
-Cách xử lý đáng tin cậy không phải restart mọi thứ mà là **quan sát → phân loại → chứng minh nguyên nhân → thay đổi nhỏ nhất → xác minh rollout và trải nghiệm người dùng**. Khi chỉ một lớp được sửa mà SLI vẫn xấu, incident chưa thể coi là giải quyết xong.
+Reliable operations never mean blindly restarting things; they follow **observe → classify → prove root cause → minimal change → verify rollout and user experience**. If one layer is fixed while SLIs stay degraded, the incident is not yet resolved.
 
-## Tài liệu tham khảo
+## References
 
-1. [Alibaba Cloud ACK — Pod troubleshooting SOP](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/support/pod-troubleshooting): tổng hợp FailedScheduling, image pull, runtime và network.
-2. [Alibaba Cloud ACK — Pod troubleshooting (user guide)](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/pod-troubleshooting-1): Events và cách phân loại nguyên nhân.
-3. [Alibaba Cloud ACK — Pod diagnostics](https://www.alibabacloud.com/help/en/ack/serverless-kubernetes/user-guide/pod-diagnostics-1): chẩn đoán tự động và giới hạn.
-4. [Alibaba Cloud ACK — Node troubleshooting](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/support/node-troubleshooting): NotReady, pressure và resource allocation.
-5. [Alibaba Cloud ACK — Storage troubleshooting](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/storage-troubleshooting-1): PVC/CSI, disk/NAS/OSS volumes.
-6. [Alibaba Cloud ACK — Component troubleshooting](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/support/component-troubleshooting): scheduling/CNI/Terway vSwitch IP.
-7. [Alibaba Cloud ACK — aliyun-acr-credential-helper](https://www.alibabacloud.com/help/en/ack/product-overview/aliyun-acr-credential-helper): hỗ trợ ACR theo edition/ngày tạo.
+1. [Alibaba Cloud ACK — Pod troubleshooting SOP](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/support/pod-troubleshooting): `FailedScheduling`, image pulls, runtime, and networking.
+2. [Alibaba Cloud ACK — Pod troubleshooting (user guide)](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/pod-troubleshooting-1): Events and root-cause branching.
+3. [Alibaba Cloud ACK — Pod diagnostics](https://www.alibabacloud.com/help/en/ack/serverless-kubernetes/user-guide/pod-diagnostics-1): automated diagnostics and limits.
+4. [Alibaba Cloud ACK — Node troubleshooting](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/support/node-troubleshooting): NotReady, pressures, and resource allocation.
+5. [Alibaba Cloud ACK — Storage troubleshooting](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/storage-troubleshooting-1): PVCs/CSI, disk/NAS/OSS volumes.
+6. [Alibaba Cloud ACK — Component troubleshooting](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/support/component-troubleshooting): scheduling/CNI/Terway vSwitch IPs.
+7. [Alibaba Cloud ACK — aliyun-acr-credential-helper](https://www.alibabacloud.com/help/en/ack/product-overview/aliyun-acr-credential-helper): ACR support by edition and creation date.
 8. [Alibaba Cloud ACK — Pull ACR Enterprise images with credential-free add-on](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/non-secret-pulling-container-image): managed credential flow.
-9. [Alibaba Cloud ACR — Cross-account credential helper](https://www.alibabacloud.com/help/en/acr/user-guide/use-secret-free-components-to-pull-images-across-accounts): network và quyền cross-account.
+9. [Alibaba Cloud ACR — Cross-account credential helper](https://www.alibabacloud.com/help/en/acr/user-guide/use-secret-free-components-to-pull-images-across-accounts): cross-account networking and permissions.
 10. [Alibaba Cloud ACK — Schedule by node pool labels](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/schedule-an-application-pod-to-a-specific-node-pool): labels/affinity.
-11. [Kubernetes — Debug Pods](https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/): Pod/Events/phase.
-12. [Kubernetes — Debug Running Pods](https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/): logs, exec, debug.
-13. [Kubernetes — Pod lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/): phases, container states và restart.
-14. [Kubernetes — Assign Pods to Nodes](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/): nodeSelector, affinity, taints.
+11. [Kubernetes — Debug Pods](https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/): Pods/Events/phases.
+12. [Kubernetes — Debug Running Pods](https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/): logs, exec, debugging.
+13. [Kubernetes — Pod lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/): phases, container states, and restarts.
+14. [Kubernetes — Assign Pods to Nodes](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/): `nodeSelector`, affinity, taints.
 15. [Kubernetes — Resource Management for Pods and Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/): requests/limits.
-16. [Kubernetes — Images](https://kubernetes.io/docs/concepts/containers/images/): imagePullPolicy, imagePullSecrets và manifest.
-17. [Kubernetes — Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/): semantics probes.
-18. [Spring Boot — Kubernetes probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes): readiness và liveness.
+16. [Kubernetes — Images](https://kubernetes.io/docs/concepts/containers/images/): `imagePullPolicy`, `imagePullSecrets`, and manifests.
+17. [Kubernetes — Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/): probe semantics.
+18. [Spring Boot — Kubernetes probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes): readiness and liveness.

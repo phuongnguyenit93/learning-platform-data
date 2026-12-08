@@ -1,38 +1,38 @@
-# Retry sau timeout khi chưa biết yêu cầu đã thành công hay chưa trong Elasticsearch
+# Retrying After Timeouts with Unknown Outcomes in Elasticsearch
 
-Ứng dụng gửi một lệnh ghi document tới Elasticsearch. Request bị timeout trước khi client nhận được response. Điều đó **không chứng minh document chưa được ghi**: node có thể đã xử lý và lưu dữ liệu, nhưng response bị mất trên đường về. Nếu ứng dụng gửi lại một thao tác không an toàn, document có thể bị nhân đôi hoặc phép cập nhật có thể được áp dụng hai lần.
+An application sends a document write request to Elasticsearch. The request times out before the client receives a response. That **does not prove the document was not written**: the node may have processed and stored the data, with the response lost on the return path. If the application resends an unsafe operation, the document can be duplicated or an update can be applied twice.
 
-Đây là tình huống **ambiguous outcome** — client không biết thao tác đã thành công hay chưa. Cách xử lý đúng bắt đầu bằng việc thiết kế thao tác có thể retry an toàn, dùng định danh ổn định, đối chiếu trạng thái sau timeout và giới hạn retry. Elasticsearch cung cấp các cơ chế như document ID, create semantics, optimistic concurrency control và thông tin sequence number; ứng dụng cần kết hợp chúng với idempotency key và chính sách retry phù hợp.
+This is an **ambiguous outcome** scenario—the client does not know whether the operation succeeded. Handling it properly begins with designing safely retryable operations, using stable identifiers, reconciling state after timeouts, and bounding retries. Elasticsearch provides mechanisms such as document IDs, create semantics, optimistic concurrency control, and sequence number metadata; the application must pair them with idempotency keys and a sound retry policy.
 
-Bài học thuộc chương **Tính đúng đắn** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng tới lập chỉ mục, tìm kiếm toàn văn và phân tích document, từ mapping, analyzer, Query DSL, relevance scoring đến aggregation và vector search; đồng thời thực hành quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và kết nối Java/Spring Data Elasticsearch. Nội dung tập trung vào bảo toàn tính đúng đắn khi ghi dữ liệu qua mạng không ổn định và khi client phải retry một thao tác có kết quả chưa rõ.
+This lesson belongs to the **Correctness** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module covers indexing, full-text search, and document analysis—from mappings, analyzers, Query DSL, and relevance scoring to aggregations and vector search—alongside hands-on shard administration, query optimization, security, backups, and Java/Spring Data Elasticsearch integration. This lesson focuses on preserving correctness when writing over unreliable networks and retrying operations with unknown outcomes.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Giải thích vì sao timeout không đồng nghĩa với write thất bại.
-2. Phân biệt timeout ở client với tham số timeout của Elasticsearch API.
-3. Nhận diện thao tác ghi idempotent và non-idempotent.
-4. Dùng document ID ổn định để tránh tạo document trùng khi retry.
-5. Phân biệt Index API, Create API, Update API và Delete API trong tình huống retry.
-6. Hiểu giới hạn của retry_on_conflict và optimistic concurrency control.
-7. Xử lý timeout của Bulk API và lỗi từng item.
-8. Dùng GET để đối chiếu kết quả sau một lần ghi không rõ trạng thái.
-9. Thiết kế exponential backoff, jitter, retry budget và dead-letter handling.
-10. Tích hợp retry an toàn bằng Java API Client hoặc Spring Data Elasticsearch.
+1. Explain why a timeout does not mean a write failed.
+2. Distinguish client timeouts from Elasticsearch API `timeout` parameters.
+3. Identify idempotent vs. non-idempotent write operations.
+4. Use stable document IDs to prevent duplicate documents on retry.
+5. Distinguish Index API, Create API, Update API, and Delete API behavior during retries.
+6. Understand the limits of `retry_on_conflict` and optimistic concurrency control.
+7. Handle Bulk API timeouts and per-item failures.
+8. Use GET to reconcile state after an ambiguous write.
+9. Design exponential backoff, jitter, retry budgets, and dead-letter handling.
+10. Implement safe retries with the Java API Client or Spring Data Elasticsearch.
 
-## 2. Vì sao timeout tạo ra kết quả không rõ?
+## 2. Why Timeouts Create Unknown Outcomes
 
-Một write request đi qua nhiều bước:
+A write request passes through multiple steps:
 
-1. Client gửi request qua mạng.
-2. Elasticsearch nhận request và chọn shard primary.
-3. Primary thực hiện thao tác ghi.
-4. Thay đổi được chuyển tới replica theo cơ chế replication.
-5. Elasticsearch tạo response.
-6. Response đi qua mạng về client.
+1. The client sends the request over the network.
+2. Elasticsearch receives the request and selects the primary shard.
+3. The primary executes the write operation.
+4. The change is sent to replicas per the replication mechanism.
+5. Elasticsearch builds the response.
+6. The response travels back over the network to the client.
 
-Timeout có thể xảy ra ở nhiều thời điểm. Ví dụ, primary đã ghi document nhưng kết nối bị ngắt trước khi response về client. Client chỉ nhìn thấy timeout, không biết primary đã xử lý tới đâu.
+A timeout can occur at many points. For example, the primary may have written the document, but the connection drops before the response reaches the client. The client observes only a timeout and cannot tell how far the primary got.
 
 ~~~mermaid
 sequenceDiagram
@@ -44,31 +44,31 @@ sequenceDiagram
     P->>R: Replicate operation
     R-->>P: Acknowledge
     P--xC: Response lost / client timeout
-    Note over C: Client không biết write đã hoàn tất
+    Note over C: Client does not know if write completed
     C->>P: Retry request
 ~~~
 
-Có hai khả năng sau timeout:
+There are two possibilities after a timeout:
 
-- Request chưa tới Elasticsearch hoặc chưa được thực hiện.
-- Request đã được thực hiện, nhưng client không nhận được response.
+- The request never reached Elasticsearch or was not executed.
+- The request was executed, but the client did not receive the response.
 
-Vì client không phân biệt được hai trường hợp chỉ từ timeout, retry phải được thiết kế sao cho không làm sai trạng thái dữ liệu nếu thao tác trước đã thành công.
+Because the client cannot tell these two cases apart from the timeout alone, retries must be designed so they do not corrupt data state if the prior attempt already succeeded.
 
-## 3. Phân biệt các loại timeout
+## 3. Distinguishing Types of Timeouts
 
-Không phải mọi tham số mang tên timeout đều có cùng ý nghĩa.
+Not every parameter named `timeout` means the same thing.
 
-| Loại | Nơi phát sinh | Ý nghĩa |
+| Type | Origin | Meaning |
 |---|---|---|
-| Client/network timeout | HTTP client, proxy, load balancer | Client ngừng chờ response sau thời hạn |
-| Elasticsearch API timeout | Tham số API cụ thể | Giới hạn thời gian chờ cho một điều kiện hoặc hoạt động được API quy định |
-| Search timeout | Search request | Giới hạn thời gian xử lý tìm kiếm; response có thể đánh dấu timed_out |
-| wait_for_active_shards | Index/create request | Số shard copies cần active trước khi thao tác ghi tiếp tục |
+| Client/network timeout | HTTP client, proxy, load balancer | Client stops waiting for a response after a deadline |
+| Elasticsearch API timeout | Specific API parameter | Caps how long to wait for a condition or operation defined by the API |
+| Search timeout | Search request | Caps search execution time; response may mark `timed_out` |
+| `wait_for_active_shards` | Index/create request | Number of shard copies that must be active before the write proceeds |
 
-Với Index API, tham số timeout liên quan đến việc chờ shard copies cần thiết hoạt động theo wait_for_active_shards. Nó không phải bằng chứng rằng client đã nhận được kết quả ghi. Client có thể hết thời gian chờ ở tầng HTTP trong khi Elasticsearch vẫn đang xử lý.
+For the Index API, the `timeout` parameter applies to waiting for required shard copies to become active per `wait_for_active_shards`. It is not proof that the client received the write result. The client can time out at the HTTP layer while Elasticsearch is still processing.
 
-Ví dụ:
+Example:
 
 ~~~http
 PUT /orders/_doc/order-100?wait_for_active_shards=all&timeout=5s
@@ -79,35 +79,35 @@ PUT /orders/_doc/order-100?wait_for_active_shards=all&timeout=5s
 }
 ~~~
 
-Request yêu cầu các shard copies cần thiết active trước khi tiến hành ghi và chờ tối đa theo tham số timeout cho điều kiện đó. Cấu hình này không thay thế timeout của HTTP client và không biến write thành thao tác exactly-once.
+The request requires the necessary shard copies to be active before proceeding with the write and waits up to `timeout` for that condition. This setting does not replace the HTTP client timeout and does not turn writes into exactly-once operations.
 
-### 3.1. Refresh không phải cơ chế xác nhận retry
+### 3.1. Refresh Is Not a Retry Confirmation Mechanism
 
-Index API có thể dùng refresh=wait_for để đợi document có thể tìm thấy qua search sau refresh. Điều đó liên quan đến search visibility, không giải quyết việc response bị mất.
+The Index API can use `refresh=wait_for` to wait until the document is searchable after a refresh. That relates to search visibility, not lost responses.
 
-GET document theo ID là realtime mặc định và thường phù hợp để đối chiếu trạng thái sau timeout. Nếu cần xác minh bằng search query, hãy hiểu refresh behavior và tránh ép refresh sau mỗi document vì có thể làm giảm hiệu năng.
+GET by document ID is real-time by default and is usually the right way to reconcile state after a timeout. If you must verify via a search query, account for refresh behavior and avoid forcing refreshes after every document, which degrades performance.
 
-## 4. Idempotency: nền tảng của retry an toàn
+## 4. Idempotency: The Foundation of Safe Retries
 
-Một thao tác idempotent có cùng kết quả trạng thái cuối khi thực hiện một hoặc nhiều lần với cùng đầu vào. Ví dụ đặt status thành accepted nhiều lần vẫn cho trạng thái accepted.
+An idempotent operation produces the same final state whether executed once or multiple times with the same input. For instance, setting `status` to `accepted` multiple times still leaves `status` as `accepted`.
 
-Một thao tác non-idempotent có thể thay đổi kết quả mỗi lần chạy. Ví dụ tăng counter thêm 1; nếu request đầu đã thành công nhưng client retry, counter sẽ tăng hai lần.
+A non-idempotent operation can change the outcome on each execution. For example, incrementing a counter by 1: if the first request succeeded and the client retries, the counter increments twice.
 
-| Thao tác | Có thể retry an toàn? | Điều kiện |
+| Operation | Safely retryable? | Condition |
 |---|---|---|
-| Index document bằng ID cố định và cùng nội dung | Thường có, về trạng thái document | Nội dung và pipeline phải ổn định, không tạo side effect |
-| POST document với ID tự sinh | Không mặc định | Mỗi lần retry có thể tạo ID mới |
-| Create với ID cố định | Cần đối chiếu khi nhận conflict | Lần đầu có thể đã tạo thành công |
-| Update gán một giá trị cố định | Thường có | Cùng giá trị và cùng logic |
-| Script tăng counter | Không | Retry có thể tăng hai lần |
-| Delete cùng ID | Trạng thái cuối thường idempotent | Xem xét side effect và ý nghĩa response |
-| Bulk chứa thao tác hỗn hợp | Phụ thuộc từng item | Phải giữ ID và phân loại từng operation |
+| Index document with fixed ID and identical content | Usually yes, for document state | Content and pipeline must be deterministic with no side effects |
+| POST document with auto-generated ID | Not by default | Each retry can generate a new ID |
+| Create with fixed ID | Requires reconciliation on conflict | First attempt may have already created it |
+| Update assigning fixed values | Usually yes | Same values and same logic |
+| Script incrementing a counter | No | Retry can double-increment |
+| Delete with same ID | Final state is usually idempotent | Consider side effects and response semantics |
+| Bulk containing mixed operations | Depends on each item | Must preserve IDs and classify each operation |
 
-Idempotency cần được xét ở cả tầng Elasticsearch và tầng nghiệp vụ. Một request có thể ghi document cùng ID nhưng vẫn tạo side effect ngoài Elasticsearch như gửi email, tính tiền hoặc phát event. Các side effect đó cần cơ chế idempotency riêng.
+Idempotency must be evaluated at both the Elasticsearch layer and the business layer. A request might write to the same document ID yet still trigger side effects outside Elasticsearch, such as sending emails, charging payments, or emitting events. Those side effects require their own idempotency controls.
 
-## 5. Dùng ID ổn định thay cho ID tự sinh
+## 5. Use Stable IDs Instead of Auto-Generated IDs
 
-Với Index API, ứng dụng có thể cung cấp document ID:
+With the Index API, the application can supply the document ID:
 
 ~~~http
 PUT /orders/_doc/order-100
@@ -119,9 +119,9 @@ PUT /orders/_doc/order-100
 }
 ~~~
 
-Nếu client timeout và gửi lại đúng request với cùng ID và cùng nội dung, Elasticsearch ghi vào cùng document ID. Trạng thái cuối của document vẫn là nội dung đó thay vì tạo thêm một document mới.
+If the client times out and resends the exact request with the same ID and content, Elasticsearch writes to the same document ID. The document's final state remains that payload rather than creating a second document.
 
-So sánh với ID tự sinh:
+Compare with auto-generated IDs:
 
 ~~~http
 POST /orders/_doc
@@ -133,31 +133,31 @@ POST /orders/_doc
 }
 ~~~
 
-Nếu retry POST này, Elasticsearch có thể sinh một ID mới cho lần gửi lại và tạo document thứ hai. Vì vậy, với event cần deduplicate, hãy tạo ID ổn định từ khóa nghiệp vụ hoặc event ID trước khi gửi.
+If this POST is retried, Elasticsearch can generate a new ID for the retry and create a duplicate document. Therefore, for events requiring deduplication, derive a stable ID from the business key or event ID before sending.
 
-### 5.1. ID ổn định phải đại diện cho một sự kiện
+### 5.1. A Stable ID Must Represent a Single Event
 
-Không dùng một ID cố định cho nhiều sự kiện khác nhau của cùng một entity nếu mỗi sự kiện cần được lưu riêng. Ví dụ:
+Do not use one fixed ID for multiple distinct events of the same entity if each event must be stored separately. For example:
 
-- Order document đại diện trạng thái hiện tại có thể dùng order ID.
-- Event ledger có thể dùng event ID duy nhất.
-- Lịch sử thay đổi có thể dùng ID kết hợp entity ID và sequence nghiệp vụ.
+- An order document representing current state can use the order ID.
+- An event ledger can use the unique event ID.
+- A change history can use a composite ID of entity ID plus business sequence.
 
-Chọn khóa theo semantics dữ liệu, không chỉ để tránh duplicate.
+Choose the key based on data semantics, not merely to avoid duplicates.
 
-### 5.2. Pipeline cũng phải được xem xét
+### 5.2. Pipelines Must Also Be Considered
 
-Retry cùng ID và cùng source thường cho cùng trạng thái document nếu pipeline có tính xác định. Nếu ingest pipeline tạo timestamp mới, random value hoặc tính field phụ thuộc thời điểm chạy, lần retry có thể ghi nội dung khác.
+Retrying the same ID and source generally produces the same document state if the pipeline is deterministic. If an ingest pipeline generates a new timestamp, random value, or execution-time field, a retry can write different content.
 
-Với thao tác cần idempotency chặt, hãy tạo các giá trị như event_time, event_id và request timestamp ở phía ứng dụng trước lần gửi đầu tiên; giữ nguyên chúng trong mọi lần retry. Tránh dùng ingest timestamp hiện tại làm dữ liệu nghiệp vụ cần ổn định.
+For operations needing strict idempotency, generate values such as `event_time`, `event_id`, and request timestamps in the application before the first attempt and keep them unchanged across all retries. Avoid using current ingest timestamps as stable business fields.
 
-## 6. Index API và Create API khi retry
+## 6. Index API vs. Create API During Retries
 
-Hai thao tác này có semantics khác nhau.
+These two operations have different semantics.
 
-### 6.1. Index với ID cố định
+### 6.1. Indexing with a Fixed ID
 
-Index API tạo document nếu chưa có hoặc thay thế nội dung document cùng ID nếu đã có. Ví dụ:
+The Index API creates a document if it does not exist or replaces the content of the document with that ID if it already exists. Example:
 
 ~~~http
 PUT /orders/_doc/order-100
@@ -169,15 +169,15 @@ PUT /orders/_doc/order-100
 }
 ~~~
 
-Gửi lại cùng request có thể ghi lại cùng trạng thái source. Đây là lựa chọn đơn giản cho kiểu dữ liệu biểu diễn trạng thái hiện tại, khi ứng dụng có thể gửi toàn bộ nội dung mong muốn.
+Resending the same request writes the same source state. This is a straightforward option for state-representation documents when the application can send the full desired document.
 
-Không dùng Index API retry mù nếu payload được tạo lại khác nhau ở mỗi lần gửi hoặc nếu document chứa field được tính theo thời điểm hiện tại.
+Do not blindly retry an Index API request if the payload is regenerated differently on each attempt or contains fields computed at the current timestamp.
 
-ID cố định không tự bảo vệ trước writer khác. Nếu một writer khác cập nhật document sau lần ghi đầu, retry PUT cũ có thể ghi đè trạng thái mới hơn. Khi có nhiều writer đồng thời, kết hợp ID ổn định với if_seq_no/if_primary_term hoặc external versioning để ngăn thao tác cũ ghi đè dữ liệu mới.
+A fixed ID does not by itself protect against other writers. If another writer updates the document after the first write, retrying an old PUT can overwrite the newer state. When multiple concurrent writers exist, combine stable IDs with `if_seq_no`/`if_primary_term` or external versioning to prevent stale operations from overwriting newer data.
 
-### 6.2. Create chỉ tạo nếu ID chưa tồn tại
+### 6.2. Create Only Creates If the ID Does Not Exist
 
-Create API từ chối nếu document ID đã tồn tại:
+The Create API rejects the request if the document ID already exists:
 
 ~~~http
 PUT /orders/_create/order-100
@@ -189,27 +189,27 @@ PUT /orders/_create/order-100
 }
 ~~~
 
-Nếu lần đầu đã thành công nhưng response bị mất, lần retry có thể trả HTTP 409 vì ID đã tồn tại. Không nên coi 409 này là thất bại nghiệp vụ ngay lập tức. Hãy GET document và xác minh event_id hoặc nội dung có đúng sự kiện đang retry hay không.
+If the first attempt succeeded but the response was lost, a retry returns HTTP 409 because the ID already exists. Do not immediately treat this 409 as a business failure. GET the document and verify whether `event_id` or the content matches the event being retried.
 
-Nếu ID đã tồn tại nhưng thuộc một event khác, đây là xung đột thực sự cần xử lý, không được ghi đè một cách tự động.
+If the ID already exists for a different event, that is a genuine conflict that must be handled rather than overwritten automatically.
 
-### 6.3. Quy trình reconcile sau Create timeout
+### 6.3. Reconciliation Workflow After a Create Timeout
 
-1. Gửi Create với ID ổn định.
-2. Nếu nhận response thành công, hoàn tất.
-3. Nếu timeout, đánh dấu kết quả chưa rõ.
-4. GET document theo ID.
-5. Nếu document tồn tại và event_id/payload hash khớp, coi thao tác đã hoàn tất.
-6. Nếu document không tồn tại, retry Create theo retry policy.
-7. Nếu ID tồn tại nhưng nội dung khác, đưa vào luồng conflict/manual review.
+1. Send Create with a stable ID.
+2. If a success response arrives, mark complete.
+3. On timeout, mark the outcome as unknown.
+4. GET the document by ID.
+5. If the document exists and `event_id`/payload hash matches, treat the operation as completed.
+6. If the document does not exist, retry Create per the retry policy.
+7. If the ID exists with different content, route to a conflict/manual review flow.
 
-GET có thể trả chưa tìm thấy nếu request đầu chưa được thực hiện hoặc vẫn chưa hoàn tất. Có thể retry Create với cùng ID; nếu request đầu hoàn tất trong lúc đó, lần Create tiếp theo sẽ trả conflict và ứng dụng phải GET/đối chiếu lại. Nếu GET gặp lỗi tạm thời, tiếp tục retry reconciliation với giới hạn thay vì vội gửi một thao tác ghi mới.
+GET may return not found if the first request was never executed or has not finished yet. You can retry Create with the same ID; if the first request finishes in the meantime, the next Create will return a conflict and the application must GET and reconcile again. If GET encounters transient errors, continue retrying reconciliation within bounds rather than rushing to send a new write.
 
-## 7. Update API: retry_on_conflict không giải quyết timeout
+## 7. Update API: `retry_on_conflict` Does Not Solve Timeouts
 
-Update API hỗ trợ retry_on_conflict để Elasticsearch thử lại thao tác update khi gặp xung đột phiên bản nội bộ giữa lúc đọc và ghi. Tham số này không phải cơ chế deduplication cho một request bị timeout ở client.
+The Update API supports `retry_on_conflict` so Elasticsearch retries an update when an internal version conflict occurs between read and write. This parameter is not a deduplication mechanism for a client-timed-out request.
 
-### 7.1. Update gán giá trị cố định
+### 7.1. Update Assigning Fixed Values
 
 ~~~http
 POST /orders/_update/order-100
@@ -220,9 +220,9 @@ POST /orders/_update/order-100
 }
 ~~~
 
-Nếu gửi lại cùng update, status vẫn là paid. Với phép gán cố định, trạng thái cuối có tính idempotent nếu không có side effect khác.
+Resending the same update keeps `status` as `paid`. With fixed-value assignments, the final state is idempotent provided there are no other side effects.
 
-### 7.2. Script tăng giá trị
+### 7.2. Incrementing Script
 
 ~~~http
 POST /orders/_update/order-100
@@ -236,9 +236,9 @@ POST /orders/_update/order-100
 }
 ~~~
 
-Nếu request đầu đã tăng retry_count nhưng response bị mất, gửi lại script có thể tăng thêm lần nữa. Đây là thao tác non-idempotent.
+If the first request incremented `retry_count` but the response was lost, resending the script can increment it again. This is a non-idempotent operation.
 
-### 7.3. retry_on_conflict
+### 7.3. `retry_on_conflict`
 
 ~~~http
 POST /orders/_update/order-100?retry_on_conflict=3
@@ -252,21 +252,21 @@ POST /orders/_update/order-100?retry_on_conflict=3
 }
 ~~~
 
-retry_on_conflict xử lý xung đột khi Elasticsearch thực thi update trên document bị thay đổi đồng thời. Nó không biết client đã nhận response hay chưa, không nhận diện hai request là cùng một nghiệp vụ và không ngăn script tăng counter chạy lại do client retry.
+`retry_on_conflict` handles conflicts while Elasticsearch executes an update on a concurrently modified document. It does not know whether the client received a response, does not recognize two requests as the same business operation, and does not prevent an incrementing script from re-running due to a client retry.
 
-Chỉ dùng retry_on_conflict khi logic update có thể chạy lại an toàn trước xung đột. Với script không idempotent, cần thiết kế deduplication theo event ID hoặc thay đổi mô hình dữ liệu.
+Use `retry_on_conflict` only when the update logic can safely re-run on conflicts. For non-idempotent scripts, design event-ID deduplication or change the data model.
 
-## 8. Optimistic concurrency control
+## 8. Optimistic Concurrency Control
 
-Elasticsearch cung cấp _seq_no và _primary_term để kiểm soát cập nhật dựa trên phiên bản document. Khi đọc document, client có thể lưu hai giá trị này rồi gửi write với điều kiện tương ứng.
+Elasticsearch provides `_seq_no` and `_primary_term` to guard updates based on the document version. When reading a document, the client can store these two values and pass them as conditions on write.
 
-### 8.1. Đọc document và lấy token phiên bản
+### 8.1. Reading the Document and Getting the Version Token
 
 ~~~http
 GET /orders/_doc/order-100
 ~~~
 
-Response chứa metadata như _seq_no và _primary_term. Ví dụ giả định:
+The response includes metadata such as `_seq_no` and `_primary_term`. Hypothetical example:
 
 ~~~json
 {
@@ -280,7 +280,7 @@ Response chứa metadata như _seq_no và _primary_term. Ví dụ giả định:
 }
 ~~~
 
-### 8.2. Ghi với điều kiện phiên bản
+### 8.2. Conditional Write
 
 ~~~http
 PUT /orders/_doc/order-100?if_seq_no=12&if_primary_term=3
@@ -290,23 +290,23 @@ PUT /orders/_doc/order-100?if_seq_no=12&if_primary_term=3
 }
 ~~~
 
-Nếu document đã bị thay đổi sau lần đọc, Elasticsearch trả conflict thay vì ghi đè thay đổi mới hơn.
+If the document was modified after the read, Elasticsearch returns a conflict rather than overwriting newer changes.
 
-### 8.3. Retry sau timeout với điều kiện phiên bản
+### 8.3. Retrying After a Timeout with Version Conditions
 
-Nếu client timeout sau request trên, không nên lấy token mới rồi gửi lại cùng thay đổi một cách mù quáng. Hãy GET document:
+If the client times out after the request above, do not blindly fetch the new token and resend the same change. First GET the document:
 
-- Nếu source đã thể hiện thay đổi mong muốn, thao tác trước có thể đã thành công.
-- Nếu source vẫn ở trạng thái cũ và token chưa thay đổi, có thể retry với token cũ.
-- Nếu token đã thay đổi nhưng source không đúng trạng thái mong muốn, một writer khác có thể đã cập nhật; cần đọc lại, hợp nhất nghiệp vụ và tạo thao tác mới.
+- If `_source` already reflects the desired change, the prior operation may have succeeded.
+- If `_source` still has the old state and the token is unchanged, you can retry with the old token.
+- If the token changed but `_source` does not match the intended state, another writer likely updated it; re-read, merge business logic, and issue a new operation.
 
-Optimistic concurrency control bảo vệ trước lost update. Nó không tự biến một thao tác nghiệp vụ thành exactly-once.
+Optimistic concurrency control protects against lost updates. It does not automatically make a business operation exactly-once.
 
-## 9. External versioning và event sequence
+## 9. External Versioning and Event Sequences
 
-Khi dữ liệu có version do hệ thống nguồn quản lý, có thể dùng external versioning để Elasticsearch chỉ nhận phiên bản mới hơn.
+When data has versions managed by a source system, you can use external versioning so Elasticsearch accepts only newer versions.
 
-Ví dụ:
+Example:
 
 ~~~http
 PUT /orders/_doc/order-200?version=42&version_type=external
@@ -317,19 +317,19 @@ PUT /orders/_doc/order-200?version=42&version_type=external
 }
 ~~~
 
-Với version_type=external, version mới phải lớn hơn version hiện tại. Nếu retry cùng version sau khi lần đầu đã thành công, request có thể bị conflict. Hãy GET document và xác minh source_version.
+With `version_type=external`, the new version must be strictly greater than the current version. If you retry the same version after the first attempt succeeded, the request will conflict. GET the document and verify `source_version`.
 
-Elasticsearch cũng hỗ trợ external_gte, cho phép version bằng hoặc lớn hơn version đang lưu. Cơ chế này có thể giúp retry cùng version, nhưng chỉ an toàn khi cùng một version luôn đại diện cho cùng một payload. Nếu hai payload khác nhau dùng cùng version, request đến sau có thể ghi đè dữ liệu cùng version.
+Elasticsearch also supports `external_gte`, allowing a version equal to or greater than the stored version. This can help when retrying the same version, but it is safe only when the same version always represents the exact same payload. If two different payloads share the same version, the later request can overwrite data at that version.
 
-Không dùng timestamp có độ phân giải thấp làm version nếu nhiều event có thể phát sinh trong cùng khoảng thời gian. Dùng sequence đơn điệu hoặc version do hệ thống nguồn quản lý.
+Do not use low-resolution timestamps as versions if multiple events can occur within the same time unit. Use a monotonic sequence or a version managed by the source system.
 
-## 10. Bulk API và timeout không rõ kết quả
+## 10. Bulk API and Ambiguous Timeouts
 
-Bulk API xử lý nhiều thao tác trong một request. Nếu response nhận được, từng item có trạng thái riêng. Nếu toàn request timeout và không có response, client có thể không biết item nào đã được ghi.
+The Bulk API processes multiple operations in a single request. When a response arrives, each item has its own status. If the entire request times out with no response, the client may not know which items were written.
 
-### 10.1. Bulk có response
+### 10.1. Bulk with a Response
 
-Ví dụ:
+Example:
 
 ~~~http
 POST /_bulk
@@ -341,85 +341,85 @@ POST /_bulk
 {"doc":{"status":"paid"}}
 ~~~
 
-Khi nhận response, kiểm tra:
+When a response is received, check:
 
-- errors ở cấp bulk response.
-- items theo đúng thứ tự request.
-- status của từng item.
-- result và error của từng item.
+- `errors` at the bulk response level.
+- `items` in the exact request order.
+- `status` of each item.
+- `result` and `error` of each item.
 
-Chỉ retry item thất bại có thể retry an toàn. Không gửi lại toàn bộ bulk nếu một số item đã thành công, trừ khi mọi operation trong bulk được thiết kế idempotent.
+Retry only failed items that are safe to retry. Do not resend the entire bulk request if some items succeeded, unless every operation in the bulk request is designed to be idempotent.
 
-### 10.2. Bulk timeout và mất response
+### 10.2. Bulk Timeout and Lost Response
 
-Nếu client timeout trước khi nhận bulk response:
+If the client times out before receiving a bulk response:
 
-1. Lưu lại danh sách operation cùng ID, event ID và payload gốc.
-2. Đánh dấu toàn batch là trạng thái chưa rõ, không đánh dấu tất cả là thất bại.
-3. Reconcile theo ID hoặc operation key nếu có thể.
-4. Với operation có ID ổn định và semantics idempotent, retry các operation chưa xác minh.
-5. Với update script không idempotent, không replay mù; cần kiểm tra trạng thái hoặc dùng deduplication.
-6. Ghi lại kết quả từng operation để không mất dấu batch.
+1. Retain the list of operations along with IDs, event IDs, and original payloads.
+2. Mark the entire batch as unknown outcome—do not mark all items as failed.
+3. Reconcile by ID or operation key where possible.
+4. For operations with stable IDs and idempotent semantics, retry unverified operations.
+5. For non-idempotent update scripts, do not replay blindly; inspect state or use deduplication.
+6. Record each operation's result so the batch is never lost track of.
 
-### 10.3. Không suy luận từ HTTP status của bulk một cách đơn giản
+### 10.3. Do Not Rely Simply on Bulk HTTP Status
 
-Bulk response có thể có HTTP status thành công trong khi errors=true và một số item thất bại. Ngược lại, nếu client không nhận được response, không có dữ liệu để phân loại item theo status.
+A bulk response can have a successful HTTP status while `errors=true` and some items failed. Conversely, if the client receives no response, there is no body from which to classify item statuses.
 
-Ứng dụng phải đọc body bulk response và lưu trạng thái item. Đừng chỉ kiểm tra exception hoặc HTTP status ở cấp request.
+The application must parse the bulk response body and persist item statuses. Do not check only exceptions or request-level HTTP status codes.
 
-## 11. Phân loại lỗi trước khi retry
+## 11. Classifying Errors Before Retrying
 
-Không phải lỗi nào cũng nên retry.
+Not every error should be retried.
 
-| Tình huống | Hướng xử lý |
+| Scenario | Recommended action |
 |---|---|
-| Client timeout, connection reset, response bị mất | Kết quả ghi chưa rõ; reconcile hoặc retry idempotent |
-| HTTP 429 / rejection do quá tải | Retry có backoff và jitter; giảm concurrency nếu kéo dài |
-| Lỗi tạm thời 502/503/504 từ proxy hoặc hạ tầng | Xác minh trạng thái nếu write có thể đã tới server; retry theo policy |
-| HTTP 400 do mapping/validation/parse | Không retry cùng payload; sửa dữ liệu hoặc mapping |
-| HTTP 401/403 | Sửa authentication/authorization; không retry liên tục |
-| HTTP 409 do create/version conflict | Đọc lại và xử lý theo semantics nghiệp vụ |
-| Lỗi script hoặc pipeline xác định | Sửa script/dữ liệu; không retry mù |
-| Cluster unavailable | Retry có giới hạn sau khi dịch vụ hồi phục; giữ operation key |
+| Client timeout, connection reset, lost response | Write outcome is unknown; reconcile or retry idempotently |
+| HTTP 429 / overload rejection | Retry with backoff and jitter; reduce concurrency if sustained |
+| Transient 502/503/504 from proxy or infrastructure | Verify state if the write may have reached the server; retry per policy |
+| HTTP 400 from mapping/validation/parsing | Do not retry the same payload; fix data or mapping |
+| HTTP 401/403 | Fix authentication/authorization; do not retry continuously |
+| HTTP 409 from create/version conflict | Re-read and handle per business semantics |
+| Deterministic script or pipeline error | Fix script/data; do not retry blindly |
+| Cluster unavailable | Bounded retries after service recovery; preserve operation keys |
 
-Một response lỗi cụ thể thường cung cấp thêm thông tin hơn timeout ở tầng transport. Tuy nhiên, với write quan trọng và response 5xx từ proxy/hạ tầng, hãy cân nhắc khả năng request đã được chuyển tiếp và được xử lý một phần; reconciliation vẫn là lựa chọn an toàn.
+A concrete error response usually gives more information than a transport-level timeout. Still, for critical writes receiving 5xx from a proxy or gateway, consider that the request may have been forwarded and partially processed; reconciliation remains the safest choice.
 
-## 12. Exponential backoff, jitter và retry budget
+## 12. Exponential Backoff, Jitter, and Retry Budgets
 
-Retry liên tục ngay sau lỗi có thể làm cluster quá tải hơn. Dùng exponential backoff với jitter:
+Retrying immediately on failure can overload the cluster further. Use exponential backoff with jitter:
 
 \[
 delay_n = random(0, \min(cap,\ base \times 2^n))
 \]
 
-Ví dụ base 100 ms, cap 5 giây:
+Example with base 100 ms, cap 5 seconds:
 
-| Lần retry | Khoảng delay tối đa trước jitter |
+| Retry attempt | Max delay before jitter |
 |---:|---:|
 | 1 | 200 ms |
 | 2 | 400 ms |
 | 3 | 800 ms |
-| 4 | 1.600 ms |
-| 5 | 3.200 ms |
-| 6 trở đi | Tối đa 5.000 ms |
+| 4 | 1,600 ms |
+| 5 | 3,200 ms |
+| 6 onward | Max 5,000 ms |
 
-Jitter giúp nhiều client không cùng retry tại một thời điểm. Chính sách thực tế nên có:
+Jitter prevents multiple clients from retrying in lockstep. A practical policy should include:
 
-- Số lần retry tối đa.
-- Tổng thời gian retry tối đa.
-- Backoff tăng dần và cap.
-- Jitter ngẫu nhiên.
-- Retry budget theo service hoặc queue.
-- Circuit breaker khi lỗi kéo dài.
-- Giảm concurrency khi nhận nhiều rejection.
+- Maximum retry count.
+- Maximum total retry duration.
+- Increasing backoff with a cap.
+- Random jitter.
+- Retry budget per service or queue.
+- Circuit breaker on sustained failures.
+- Concurrency reduction when rejections occur.
 
-Tránh retry ở nhiều tầng cùng lúc. Nếu HTTP client, repository và service đều retry ba lần, một thao tác có thể tạo nhiều request hơn dự kiến. Chọn một tầng điều phối retry chính và truyền deadline còn lại qua các tầng.
+Avoid retrying at multiple layers simultaneously. If the HTTP client, repository, and service each retry three times, one operation can trigger far more requests than intended. Designate one primary layer to coordinate retries and propagate remaining deadlines across layers.
 
-## 13. Idempotency key và deduplication ở tầng ứng dụng
+## 13. Idempotency Keys and Application-Layer Deduplication
 
-Với thao tác nghiệp vụ không thể biểu diễn an toàn bằng ghi đè cùng ID, ứng dụng nên có idempotency key hoặc event ID ổn định.
+For business operations that cannot be safely expressed by overwriting the same ID, the application should maintain an idempotency key or stable event ID.
 
-Ví dụ một payment event:
+Example payment event:
 
 ~~~json
 {
@@ -431,48 +431,48 @@ Ví dụ một payment event:
 }
 ~~~
 
-Thiết kế:
+Design:
 
-1. Tạo event_id một lần trước lần gửi đầu.
-2. Lưu operation trong outbox hoặc durable queue.
-3. Mọi lần retry dùng lại event_id và payload bất biến.
-4. Dùng event_id làm document ID hoặc khóa deduplication phù hợp.
-5. Khi nhận duplicate/conflict, đọc lại trạng thái và xác minh event_id.
-6. Chỉ đánh dấu outbox/queue hoàn tất sau khi đã xác minh kết quả.
+1. Generate `event_id` once before the first send.
+2. Persist the operation in an outbox or durable queue.
+3. Every retry reuses the exact `event_id` and immutable payload.
+4. Use `event_id` as the document ID or an appropriate deduplication key.
+5. On duplicate/conflict, re-read state and verify `event_id`.
+6. Mark the outbox/queue entry complete only after verifying the result.
 
-Nếu nghiệp vụ cần cộng dồn nhiều event, lưu event ledger theo ID riêng rồi xây trạng thái tổng hợp bằng consumer idempotent. Không chỉ dùng một script increment trên document tổng hợp nếu client có thể retry sau timeout.
+If business logic needs to aggregate multiple events, store an event ledger with per-event IDs and build aggregated state via an idempotent consumer. Do not rely solely on an incrementing script on a summary document if clients can retry after timeouts.
 
-Exactly-once processing không được bảo đảm chỉ bằng retry của HTTP request. Thực tế thường dùng at-least-once delivery kết hợp idempotent consumer, deduplication và durable operation state.
+Exactly-once processing is not guaranteed by HTTP request retries alone. In practice, systems combine at-least-once delivery with idempotent consumers, deduplication, and durable operation state.
 
-## 14. Read-after-timeout: cách đối chiếu trạng thái
+## 14. Read-After-Timeout: Reconciling State
 
-Sau một lần ghi timeout, GET theo ID là cách đơn giản để kiểm tra trạng thái document:
+After a write timeout, GET by ID is a simple way to inspect the document state:
 
 ~~~http
 GET /orders/_doc/order-100
 ~~~
 
-So sánh:
+Compare:
 
-- _id có đúng operation đang retry không?
-- event_id hoặc idempotency key có khớp không?
-- source có chứa trạng thái nghiệp vụ mong muốn không?
-- source_version có bằng version sự kiện không?
-- Payload hash có khớp nếu ứng dụng lưu hash không?
+- Does `_id` match the operation being retried?
+- Does `event_id` or the idempotency key match?
+- Does `_source` contain the expected business state?
+- Does `source_version` equal the event's version?
+- Does the payload hash match, if the application stores a hash?
 
-Không chỉ kiểm tra document có tồn tại. Một ID có thể đã được dùng cho thao tác khác hoặc một writer khác đã cập nhật document sau request đầu.
+Do not check only whether the document exists. The same ID might have been used by another operation, or another writer might have updated the document after the first request.
 
-Nếu document không tồn tại:
+If the document does not exist:
 
-- Có thể request chưa được thực hiện.
-- Có thể request vẫn đang xử lý hoặc chưa tới primary.
-- GET có thể thất bại do cluster đang không ổn định.
+- The request may not have executed.
+- The request may still be in progress or may not have reached the primary.
+- GET itself may fail due to cluster instability.
 
-Vì vậy hãy dùng retry budget cho reconciliation và ghi lại trạng thái chưa rõ nếu không thể kết luận trong deadline. Không biến một lần GET 404 đơn lẻ thành bằng chứng tuyệt đối rằng không có write nào đang diễn ra.
+Therefore, apply a retry budget to reconciliation and record an unknown state if it cannot be resolved before the deadline. Do not treat a single GET 404 as absolute proof that no write is in flight.
 
-## 15. Java API Client: xử lý timeout có đối chiếu
+## 15. Java API Client: Timeout Handling with Reconciliation
 
-Với Java API Client, một lỗi IOException ở tầng transport có thể xảy ra khi client không nhận được response. Khi đó không được mặc định request thất bại. Ví dụ dưới đây minh họa ghi với ID ổn định, sau đó GET để đối chiếu.
+With the Java API Client, a transport-layer `IOException` can occur when the client receives no response. In that case, never assume the request failed. The example below demonstrates writing with a stable ID and then using GET to reconcile.
 
 ~~~java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -518,172 +518,172 @@ public class OrderWriteService {
 }
 ~~~
 
-Đây là khung xử lý để minh họa nguyên tắc, không phải retry framework hoàn chỉnh. Trong production, cần phân biệt lỗi transport với Elasticsearch error response, xử lý IOException cả ở lần GET reconciliation, dùng backoff/jitter và lưu trạng thái operation bền vững.
+This is an illustrative skeleton showing the principle, not a full retry framework. In production, separate transport errors from Elasticsearch error responses, handle `IOException` during the reconciliation GET as well, apply backoff/jitter, and persist operation state durably.
 
-Không catch mọi exception rồi retry. Lỗi mapping, validation, authorization hoặc conflict nghiệp vụ cần được phân loại theo response cụ thể.
+Do not catch every exception and retry. Mapping, validation, authorization, or business conflicts must be classified from their specific responses.
 
 ## 16. Spring Data Elasticsearch
 
-Spring Data Elasticsearch cung cấp repository và ElasticsearchOperations để lưu document. Retry thường được tổ chức ở service/application layer để service kiểm soát:
+Spring Data Elasticsearch provides repositories and `ElasticsearchOperations` for saving documents. Retries are typically placed in the service/application layer so the service controls:
 
-- Document ID ổn định.
-- Event ID/idempotency key.
-- Payload bất biến giữa các lần retry.
-- Loại exception và trạng thái chưa rõ.
-- Đối chiếu document sau timeout.
-- Retry budget và logging.
+- Stable document IDs.
+- Event IDs / idempotency keys.
+- Immutable payloads across retries.
+- Exception types and unknown states.
+- Document reconciliation after timeouts.
+- Retry budgets and logging.
 
-Không đặt retry vô điều kiện quanh mọi lời gọi repository. Nếu repository gọi Index API với ID tự sinh, retry có thể tạo duplicate. Nếu repository chạy update script tăng giá trị, retry có thể áp dụng phép tăng hai lần.
+Do not wrap every repository call in unconditional retries. If a repository invokes the Index API with an auto-generated ID, retries can create duplicates. If it runs an incrementing update script, retries can apply the increment twice.
 
-Với thao tác quan trọng, có thể dùng Elasticsearch Java API Client trực tiếp khi cần kiểm soát rõ Index/Create/Update request, sequence number, primary term hoặc response metadata; vẫn có thể dùng Spring Data cho mapping và các thao tác CRUD thông thường.
+For critical operations, you can use the Elasticsearch Java API Client directly whenever explicit control over Index/Create/Update requests, sequence numbers, primary terms, or response metadata is required, while still using Spring Data for mappings and standard CRUD.
 
-## 17. Quan sát và ghi log retry
+## 17. Observing and Logging Retries
 
-Mỗi operation nên có thông tin để truy vết:
+Every operation should carry enough metadata for tracing:
 
-- operation_id hoặc event_id.
-- document ID và index/data stream đích.
-- attempt number.
-- thời điểm gửi và deadline.
-- loại lỗi/exception.
-- HTTP status nếu có response.
-- trạng thái reconciliation.
-- kết quả cuối: completed, retrying, conflict hoặc dead-letter.
+- `operation_id` or `event_id`.
+- Document ID and target index/data stream.
+- Attempt number.
+- Send timestamp and deadline.
+- Error/exception type.
+- HTTP status, if a response arrived.
+- Reconciliation status.
+- Final outcome: `completed`, `retrying`, `conflict`, or `dead-letter`.
 
-Không log toàn bộ document nếu có dữ liệu nhạy cảm. Log đủ metadata để xác định cùng một operation qua nhiều lần retry.
+Avoid logging entire documents if they contain sensitive data. Log sufficient metadata to trace a single operation across retries.
 
-Các metric nên theo dõi:
+Metrics to monitor:
 
-- Tỷ lệ timeout write.
-- Tỷ lệ retry thành công.
-- Số attempt trung bình và percentile.
-- Tỷ lệ 429/rejected execution.
-- Số operation ở trạng thái outcome unknown.
-- Số duplicate/conflict được reconciliation.
-- Độ dài queue và số operation dead-letter.
+- Write timeout rate.
+- Retry success rate.
+- Average and percentile attempt counts.
+- 429 / rejected execution rate.
+- Number of operations in `outcome unknown` state.
+- Duplicates/conflicts resolved by reconciliation.
+- Queue depth and dead-lettered operation count.
 
-Nếu retry tăng cùng lúc với CPU, thread pool rejection hoặc indexing pressure, giảm concurrency và kiểm tra sức khỏe cluster thay vì chỉ tăng số lần retry.
+If retries climb alongside CPU, thread pool rejections, or indexing pressure, reduce concurrency and inspect cluster health instead of merely raising retry counts.
 
-## 18. Quy trình kiểm thử tình huống timeout
+## 18. Testing Timeout Scenarios
 
-Tạo test có thể tái hiện các trạng thái:
+Create tests that reproduce these states:
 
-1. Gửi index request với ID cố định và xác nhận document tồn tại.
-2. Giả lập client mất response sau khi server đã xử lý write.
-3. Retry cùng request và kiểm tra chỉ có một document ID.
-4. Gửi POST với ID tự sinh, giả lập timeout sau xử lý và quan sát nguy cơ duplicate.
-5. Thử Create cùng ID: retry nhận conflict rồi GET xác minh event ID.
-6. Thử update script increment: chứng minh retry mù có thể áp dụng hai lần.
-7. Thử update gán giá trị cố định và so sánh.
-8. Thử if_seq_no/if_primary_term với một writer đồng thời.
-9. Gửi Bulk request có nhiều item, giả lập mất response và reconcile từng item.
-10. Gây 429 trong môi trường kiểm thử tải và quan sát backoff/jitter.
-11. Kiểm tra deadline và retry budget không bị vượt quá.
-12. Xác minh trạng thái operation được lưu bền vững sau khi ứng dụng restart.
+1. Send an index request with a fixed ID and confirm the document exists.
+2. Simulate the client losing the response after the server processes the write.
+3. Retry the same request and verify only one document ID exists.
+4. Send a POST with an auto-generated ID, simulate a post-write timeout, and observe the duplicate risk.
+5. Test Create with the same ID: retry receives a conflict, then GET verifies the event ID.
+6. Test an incrementing update script: demonstrate that blind retry can apply twice.
+7. Test a fixed-value assignment update and compare.
+8. Test `if_seq_no`/`if_primary_term` with a concurrent writer.
+9. Send a multi-item Bulk request, simulate a lost response, and reconcile each item.
+10. Trigger 429 in a load test environment and observe backoff/jitter.
+11. Verify deadlines and retry budgets are not exceeded.
+12. Confirm operation state persists across application restarts.
 
-Không dùng môi trường production để cố ý làm mất response hoặc gây overload. Thực hiện fault injection trên cluster thử nghiệm với dữ liệu có thể xóa.
+Do not use production environments to deliberately drop responses or induce overload. Perform fault injection on a test cluster with disposable data.
 
-## 19. Những lỗi thường gặp
+## 19. Common Mistakes
 
-**Lỗi 1 — Coi timeout là write thất bại.** Request có thể đã được primary xử lý; phải coi kết quả là chưa rõ.
+**Mistake 1 — Treating a timeout as a failed write.** The request may have been processed by the primary; treat the outcome as unknown.
 
-**Lỗi 2 — Retry POST dùng ID tự sinh.** Mỗi lần gửi có thể tạo document mới.
+**Mistake 2 — Retrying a POST with an auto-generated ID.** Each attempt can create a new document.
 
-**Lỗi 3 — Dùng timestamp mới ở mỗi lần retry.** Cùng operation có thể ghi source khác nhau; tạo timestamp/event ID trước lần gửi đầu.
+**Mistake 3 — Generating a new timestamp on every retry.** The same operation can write a different source; generate timestamps/event IDs before the first send.
 
-**Lỗi 4 — Retry script increment mù.** Một lần ghi đã thành công có thể bị áp dụng lần thứ hai.
+**Mistake 4 — Blindly retrying incrementing scripts.** An already succeeded write can be applied a second time.
 
-**Lỗi 5 — Nghĩ retry_on_conflict xử lý timeout.** Tham số này xử lý xung đột nội bộ của Update API, không phải deduplication.
+**Mistake 5 — Assuming `retry_on_conflict` handles timeouts.** That parameter handles internal Update API conflicts, not client deduplication.
 
-**Lỗi 6 — Retry mọi HTTP 4xx.** Mapping, validation và authorization cần sửa nguyên nhân, không retry cùng payload.
+**Mistake 6 — Retrying every HTTP 4xx.** Mapping, validation, and authorization errors require fixing the root cause, not resending the same payload.
 
-**Lỗi 7 — Chỉ kiểm tra HTTP status của Bulk API.** Phải đọc errors và kết quả từng item.
+**Mistake 7 — Checking only the HTTP status of the Bulk API.** You must inspect `errors` and each individual item's result.
 
-**Lỗi 8 — Retry toàn bộ bulk khi đã nhận response một phần.** Chỉ retry item thất bại có thể retry an toàn.
+**Mistake 8 — Retrying the entire bulk batch after a partial response.** Retry only failed items that are safe to retry.
 
-**Lỗi 9 — Coi GET 404 đơn lẻ là kết luận cuối cùng.** Request có thể chưa hoàn tất hoặc cluster vẫn đang không ổn định.
+**Mistake 9 — Treating a single GET 404 as final proof.** The request may still be in flight or the cluster may be unstable.
 
-**Lỗi 10 — Retry ở nhiều tầng.** Retry lồng nhau có thể nhân số request và làm quá tải cluster.
+**Mistake 10 — Retrying at multiple layers.** Nested retries multiply request volume and can overload the cluster.
 
-**Lỗi 11 — Không giới hạn retry.** Retry vô hạn giữ tài nguyên, tạo backlog và làm lỗi kéo dài.
+**Mistake 11 — Unbounded retries.** Infinite retries hold resources, build backlogs, and prolong outages.
 
-**Lỗi 12 — Chỉ dùng document ID mà bỏ qua nghiệp vụ.** Cùng ID không bảo đảm các side effect bên ngoài Elasticsearch chỉ xảy ra một lần.
+**Mistake 12 — Relying only on document IDs while ignoring business semantics.** The same ID does not guarantee side effects outside Elasticsearch happen only once.
 
-## 20. Bài tập thực hành
+## 20. Practice Exercises
 
-### Bài 1 — Index với ID cố định
+### Exercise 1 — Indexing with a Fixed ID
 
-Index cùng một document hai lần với cùng ID và payload. Đọc lại document.
+Index the same document twice with the same ID and payload. Read the document back.
 
-**Kết quả mong đợi:** trạng thái cuối vẫn nằm ở một document ID.
+**Expected result:** the final state remains under a single document ID.
 
-### Bài 2 — ID tự sinh
+### Exercise 2 — Auto-Generated IDs
 
-Gửi hai POST request cùng nội dung nhưng không chỉ định ID. So sánh số document.
+Send two POST requests with identical content without specifying an ID. Compare document counts.
 
-**Kết quả mong đợi:** nhận biết rủi ro duplicate khi retry request dùng ID tự sinh.
+**Expected result:** observe the duplicate risk when retrying requests with auto-generated IDs.
 
-### Bài 3 — Create và reconciliation
+### Exercise 3 — Create and Reconciliation
 
-Create document với ID cố định, sau đó gửi lại. Khi nhận conflict, GET document và kiểm tra event_id.
+Create a document with a fixed ID, then resend it. On conflict, GET the document and check `event_id`.
 
-**Kết quả mong đợi:** phân biệt duplicate cùng event với xung đột ID thật.
+**Expected result:** distinguish same-event duplicates from genuine ID collisions.
 
-### Bài 4 — Update idempotent và non-idempotent
+### Exercise 4 — Idempotent vs. Non-Idempotent Updates
 
-So sánh update gán status với script tăng counter. Gửi lặp mỗi request.
+Compare an update assigning `status` with a counter-incrementing script. Resend each request.
 
-**Kết quả mong đợi:** thấy phép gán cố định có thể retry an toàn hơn phép tăng.
+**Expected result:** see that fixed assignment can be retried safely compared to increments.
 
-### Bài 5 — Optimistic concurrency
+### Exercise 5 — Optimistic Concurrency
 
-GET document, lấy _seq_no/_primary_term, cập nhật với hai giá trị đó. Thay đổi document ở writer khác rồi thử lại.
+GET a document, capture `_seq_no`/`_primary_term`, and update with those values. Modify the document from another writer and retry.
 
-**Kết quả mong đợi:** nhận conflict và biết cần đọc lại/hợp nhất.
+**Expected result:** receive a conflict and recognize the need to re-read and merge.
 
-### Bài 6 — Bulk item failures
+### Exercise 6 — Bulk Item Failures
 
-Gửi bulk gồm nhiều item hợp lệ và một item sai mapping. Đọc errors và từng item response.
+Send a bulk request with valid items and one item with invalid mapping. Inspect `errors` and per-item responses.
 
-**Kết quả mong đợi:** chỉ xử lý lại item thất bại phù hợp.
+**Expected result:** reprocess only the appropriate failed items.
 
-### Bài 7 — Backoff và jitter
+### Exercise 7 — Backoff and Jitter
 
-Mô phỏng lỗi 429 ở môi trường test. Ghi lại thời gian retry và giới hạn số lần thử.
+Simulate 429 errors in a test environment. Log retry timestamps and cap attempts.
 
-**Kết quả mong đợi:** retry có khoảng nghỉ, không tạo vòng lặp request dồn dập.
+**Expected result:** retries space out rather than creating tight request bursts.
 
-### Bài 8 — Java reconciliation
+### Exercise 8 — Java Reconciliation
 
-Viết service lưu order với ID và event ID ổn định. Giả lập IOException sau write, sau đó GET để đối chiếu.
+Write a service that saves orders with stable IDs and event IDs. Simulate an `IOException` after writing, then GET to reconcile.
 
-**Kết quả mong đợi:** service không đánh dấu thất bại hoặc gửi lại mù khi outcome chưa rõ.
+**Expected result:** the service neither marks failure prematurely nor resends blindly while the outcome is unknown.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-1. Vì sao client timeout không chứng minh Elasticsearch chưa ghi document?
-2. Ambiguous outcome là gì?
-3. Client timeout khác tham số timeout của Index API thế nào?
-4. wait_for_active_shards có vai trò gì?
-5. refresh=wait_for giải quyết vấn đề nào?
-6. Idempotent operation là gì?
-7. Vì sao POST với ID tự sinh nguy hiểm khi retry?
-8. Index cùng ID và cùng payload có semantics gì?
-9. Create retry có thể trả 409 trong trường hợp nào?
-10. Sau Create timeout nên xác minh field nào?
-11. Vì sao script increment không an toàn khi retry mù?
-12. retry_on_conflict xử lý loại conflict nào?
-13. if_seq_no và if_primary_term giúp bảo vệ điều gì?
-14. External versioning giúp xử lý event theo thứ tự ra sao?
-15. Vì sao external_gte cần payload ổn định theo version?
-16. Bulk response cần kiểm tra những field nào?
-17. Khi bulk timeout và không có response, trạng thái item là gì?
-18. Exponential backoff và jitter có tác dụng gì?
-19. Retry budget giúp tránh vấn đề nào?
-20. Vì sao exactly-once không thể chỉ dựa vào HTTP retry?
+1. Why does a client timeout not prove Elasticsearch failed to write the document?
+2. What is an ambiguous outcome?
+3. How does a client timeout differ from the Index API `timeout` parameter?
+4. What role does `wait_for_active_shards` play?
+5. What problem does `refresh=wait_for` solve?
+6. What is an idempotent operation?
+7. Why is POST with an auto-generated ID dangerous on retry?
+8. What are the semantics of indexing with the same ID and same payload?
+9. Under what circumstances can a Create retry return 409?
+10. Which fields should be verified after a Create timeout?
+11. Why is an incrementing script unsafe for blind retries?
+12. What kind of conflict does `retry_on_conflict` handle?
+13. What do `if_seq_no` and `if_primary_term` protect against?
+14. How does external versioning enforce event ordering?
+15. Why does `external_gte` require deterministic payloads per version?
+16. Which fields in a Bulk response must be inspected?
+17. When a bulk request times out with no response, what is the status of its items?
+18. What do exponential backoff and jitter accomplish?
+19. What problem does a retry budget prevent?
+20. Why can exactly-once not rely solely on HTTP retries?
 
-## 22. Ghi nhớ
+## 22. Key Takeaways
 
-Timeout ở client chỉ nói rằng client không nhận được response đúng hạn; thao tác ghi có thể đã thành công. Hãy coi write timeout là **outcome chưa rõ**, dùng ID/event ID ổn định, payload bất biến và reconciliation trước khi quyết định retry. Index với ID cố định thường phù hợp cho trạng thái document; Create cần xử lý conflict bằng cách đối chiếu; update script tăng giá trị không được retry mù.
+A client timeout only tells you the client did not receive a response in time; the write operation may have succeeded. Treat write timeouts as **unknown outcomes**, using stable IDs/event IDs, immutable payloads, and reconciliation before deciding to retry. Indexing with a fixed ID generally fits document state; Create requires handling conflicts through reconciliation; incrementing update scripts must not be blindly retried.
 
-retry_on_conflict xử lý xung đột nội bộ của Update API, còn if_seq_no/if_primary_term bảo vệ optimistic concurrency. Với Bulk API, đọc trạng thái từng item nếu có response; nếu mất toàn response, reconcile từng operation. Dùng exponential backoff, jitter, retry budget và durable operation state. Thiết kế idempotency ở tầng nghiệp vụ để retry không tạo duplicate hoặc áp dụng side effect nhiều lần.
+`retry_on_conflict` handles internal Update API conflicts, while `if_seq_no`/`if_primary_term` enforces optimistic concurrency. For the Bulk API, read per-item statuses when a response arrives; if the entire response is lost, reconcile each operation. Use exponential backoff, jitter, retry budgets, and durable operation state. Design idempotency at the business layer so retries never create duplicates or apply side effects multiple times.

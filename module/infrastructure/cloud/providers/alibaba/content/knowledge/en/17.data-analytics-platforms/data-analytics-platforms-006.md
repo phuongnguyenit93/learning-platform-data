@@ -1,74 +1,74 @@
-# Hologres cho phân tích tương tác trên Alibaba Cloud
+# Hologres for Interactive Analytics on Alibaba Cloud
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Trong chương **Nền tảng dữ liệu và phân tích** của module **CLOUD_PROVIDERS_ALIBABA**, hệ thống ứng dụng có thể sử dụng ECS/ACK để chạy dịch vụ, ApsaraDB RDS/PolarDB/OceanBase làm nguồn giao dịch, OSS để giữ dữ liệu thô và MaxCompute để xử lý dữ liệu quy mô lớn. Khi bộ phận kinh doanh muốn lọc doanh thu theo giờ, khu vực, kênh bán và nhóm sản phẩm với phản hồi nhanh, chạy lại các batch SQL nhiều phút trên data warehouse có thể không phù hợp.
+Within the **Data and Analytics Platforms** chapter of the **CLOUD_PROVIDERS_ALIBABA** module, applications can run on ECS/ACK, store transactions in ApsaraDB RDS/PolarDB/OceanBase, retain raw data in OSS, and process massive batches in MaxCompute. When the business wants to slice revenue by hour, region, sales channel, and product category with sub-second interactivity, re-running multi-minute batch SQL jobs on an offline data warehouse is often unsuitable.
 
-**Hologres** là dịch vụ **real-time data warehouse / interactive analytics** của Alibaba Cloud, tương thích nhiều phần của giao thức và cú pháp **PostgreSQL**, dùng để tiếp nhận dữ liệu cập nhật liên tục, phân tích SQL với độ trễ thấp và phục vụ nhiều truy vấn đồng thời. Nó tích hợp với **Realtime Compute for Apache Flink, MaxCompute, DataWorks, OSS/DLF và các công cụ BI**. Tuy nhiên, tính tương thích PostgreSQL không đồng nghĩa mọi extension và ngữ nghĩa giao dịch đều giống PostgreSQL thuần.
+**Hologres** is Alibaba Cloud's **real-time data warehouse / interactive analytics** service, largely compatible with the **PostgreSQL** wire protocol and SQL dialect, designed to ingest continuously updating data, serve low-latency analytical SQL, and handle high query concurrency. It integrates with **Realtime Compute for Apache Flink, MaxCompute, DataWorks, OSS/DLF, and BI tools**. However, PostgreSQL compatibility does not mean every PostgreSQL extension or transaction rollback behavior matches standard OLTP PostgreSQL.
 
-Bài **“Hologres cho phân tích tương tác”** hướng tới các năng lực:
+This lesson on **"Hologres for Interactive Analytics"** targets the following competencies:
 
-1. Hiểu interactive analytics, dữ liệu mới đến liên tục và SLO của dashboard.
-2. Biết vị trí Hologres giữa nguồn giao dịch, Flink streaming, MaxCompute batch, data lake và BI.
-3. Chọn **column-oriented, row-oriented hoặc hybrid** theo truy vấn và chi phí.
-4. Thiết kế bảng fact/dimension, primary key, **distribution key, clustering key, event-time/segment key, bitmap index** và partition.
-5. Thực hành SQL PostgreSQL-compatible để lọc, group, join, top-N và point lookup.
-6. Phân tích **targeted shard**, data skew, distributed shuffle và execution plan.
-7. Phân biệt Flink CDC, batch ingestion, MaxCompute foreign tables và khả năng dữ liệu bị trễ/trùng.
-8. Kết nối **JDBC/psql/Quick BI** từ ứng dụng và công cụ phân tích qua VPC.
-9. Nhận diện điểm cực kỳ quan trọng: **Hologres không cung cấp rollback cho DML đã ghi theo cách PostgreSQL OLTP thường làm**.
-10. Thiết kế truy vấn nhanh với EXPLAIN, Fixed Plan, materialized views/dynamic tables khi được hỗ trợ.
-11. Ước tính CU, storage, ingestion load, concurrency, bảo mật và khả năng phục hồi.
-12. Xây dựng sandbox lab, kế hoạch đo p95/p99, xử lý lỗi và checklist production.
+1. Understand interactive analytics, continuously arriving data, and dashboard SLOs.
+2. Position Hologres among transactional sources, Flink streaming, MaxCompute batch, data lakes, and BI.
+3. Choose **column-oriented, row-oriented, or hybrid** storage based on query patterns and cost.
+4. Design fact/dimension tables with primary keys, **distribution keys, clustering keys, event-time/segment keys, bitmap indexes**, and partitions.
+5. Write PostgreSQL-compatible SQL for filtering, grouping, joining, top-N, and point lookups.
+6. Analyze **targeted shards**, data skew, distributed shuffles, and execution plans.
+7. Distinguish Flink CDC, batch ingestion, MaxCompute foreign tables, and late/duplicate data behavior.
+8. Connect via **JDBC/psql/Quick BI** from applications and BI tools over a VPC.
+9. Recognize a critical distinction: **Hologres does not roll back committed DML writes the way standard OLTP PostgreSQL does**.
+10. Tune queries with EXPLAIN, Fixed Plans, materialized views, and dynamic tables where supported.
+11. Estimate CUs, storage, ingestion loads, concurrency, security, and recoverability.
+12. Build a sandbox lab, p95/p99 measurement plan, troubleshooting guide, and production checklist.
 
-**Phạm vi phiên bản:** Thời điểm biên soạn **29/11/2026**, tài liệu chính thức mô tả nhiều tính năng ở Hologres **V2.1+, V3.0+ và V3.1+**. Ví dụ DDL dùng dạng **WITH (property = 'value')** được tài liệu hỗ trợ từ **V2.1**; nếu instance cũ hơn phải dùng **CALL set_table_property** trong transaction tạo bảng. Các đoạn SQL, endpoint, số CU, latency và chi phí đều là ví dụ cho môi trường **sandbox**; kiểm tra version/SKU/region trước khi triển khai.
+**Version Scope:** As of **November 29, 2026**, official docs cover Hologres **V2.1+, V3.0+, and V3.1+**. DDL examples using **`WITH (property = 'value')`** are supported starting in **V2.1**; older instances must use **`CALL set_table_property`** inside the table-creation transaction. SQL snippets, endpoints, CU counts, latencies, and costs are **sandbox** examples; verify exact version, SKU, and Region before deployment.
 
-## 2. Phân tích tương tác là gì?
+## 2. What Is Interactive Analytics?
 
-**Interactive analytics** là khả năng người dùng thay bộ lọc, sắp xếp, drill-down hoặc khám phá một lát cắt dữ liệu và nhận kết quả đủ nhanh để tương tác liên tục. Đây không chỉ là tổng hợp báo cáo một lần mỗi đêm.
+**Interactive analytics** enables users to switch filters, sort, drill down, or slice data and receive responses fast enough for continuous exploration—not merely generating a nightly batch report.
 
-Ví dụ dashboard thương mại điện tử:
-- Chọn hôm nay so với hôm qua.
-- Lọc merchant, tỉnh/thành, nhóm sản phẩm, trạng thái đơn.
-- Từ doanh thu theo giờ drill-down xuống SKU.
-- Thay biểu đồ tương tác trong thời gian ngắn.
-- Có nhiều người dùng cùng mở báo cáo hoặc API dashboard.
+E-commerce dashboard example:
+- Compare today against yesterday.
+- Filter by merchant, province/city, product category, and order status.
+- Drill down from hourly revenue to individual SKUs.
+- Update charts interactively within tight response windows.
+- Support many concurrent users opening reports or dashboard APIs.
 
-### 2.1. Ba độ trễ khác nhau
+### 2.1. Three Distinct Latencies
 
-Một dashboard “thời gian thực” cần xét ít nhất ba khái niệm:
+A "real-time" dashboard must consider at least three latency dimensions:
 
-| Độ trễ | Câu hỏi | Nguồn cần quan sát |
-| --- | --- | --- |
-| **Data freshness / ingest lag** | Sự kiện mới mất bao lâu để xuất hiện trong Hologres? | Source offset, Flink watermark/checkpoint, sink visibility |
-| **Query latency** | Sau khi chạy SQL, máy chủ trả kết quả mất bao lâu? | Query execution p50/p95/p99 |
-| **End-to-end dashboard latency** | Người dùng thay filter đến khi nhìn thấy biểu đồ mất bao lâu? | BI query queue, transfer, rendering và network |
+| Latency | Question | What to Observe |
+|---|---|---|
+| **Data freshness / ingest lag** | How long until a new event appears in Hologres? | Source offsets, Flink watermarks/checkpoints, sink visibility |
+| **Query latency** | Once SQL runs, how fast does the server respond? | Query execution p50/p95/p99 |
+| **End-to-end dashboard latency** | How long from changing a filter to chart rendering? | BI query queues, transfer, rendering, and network |
 
-Có thể có SQL trả trong 100 ms nhưng dữ liệu đã chậm 20 phút; hệ thống đó **không đáp ứng yêu cầu dữ liệu mới**. Ngược lại, stream cập nhật từng giây nhưng dashboard 10 giây mới render thì trải nghiệm tương tác vẫn kém.
+SQL can finish in 100 ms while underlying data is 20 minutes stale; that system **fails freshness**. Conversely, sub-second streaming updates paired with a 10-second dashboard render still deliver poor interactivity.
 
-### 2.2. Một bộ SLO minh họa
+### 2.2. An Illustrative SLO Set
 
-Cho một dashboard kinh doanh (không phải SLA Alibaba Cloud):
+For a business dashboard (not an Alibaba Cloud SLA):
 
-| Thành phần | Mục tiêu thiết kế giả định |
-| --- | --- |
-| 95% sự kiện được nhìn thấy sau khi phát sinh | Dưới 15 giây |
-| API truy vấn drill-down p95 | Dưới 500 ms |
-| Dashboard filter-to-render p95 | Dưới 2 giây |
-| SQL error rate | Dưới 0,2% |
-| Peak đồng thời | 200 phiên BI/API |
-| Tính đúng đắn | Doanh thu không double-count, định nghĩa metric nhất quán |
+| Component | Hypothetical Design Target |
+|---|---|
+| 95% of events visible after occurrence | Under 15 seconds |
+| Drill-down API query p95 | Under 500 ms |
+| Dashboard filter-to-render p95 | Under 2 seconds |
+| SQL error rate | Under 0.2% |
+| Peak concurrency | 200 BI/API sessions |
+| Correctness | Zero double-counted revenue, consistent metric definitions |
 
-**Không suy ra Hologres mặc định đạt tất cả mục tiêu trên.** Phải đo theo dataset, join patterns, concurrency, CU, network và BI client thực tế.
+**Do not assume Hologres hits every target automatically.** Measure with your real datasets, join patterns, concurrency, CUs, network, and BI clients.
 
-## 3. Hologres nằm ở đâu trong kiến trúc dữ liệu?
+## 3. Where Does Hologres Sit in the Data Architecture?
 
 ~~~mermaid
 flowchart TD
-    subgraph SOURCES["Nguồn dữ liệu"]
-      RDS["RDS / PolarDB: giao dịch"]
-      APP["ECS / ACK apps: sự kiện"]
-      OSS["OSS: dữ liệu thô và file"]
+    subgraph SOURCES["Data Sources"]
+      RDS["RDS / PolarDB: transactions"]
+      APP["ECS / ACK apps: events"]
+      OSS["OSS: raw data and files"]
     end
     RDS --> CDC["CDC / stream ingestion"]
     APP --> BUS["Message/Event stream"]
@@ -79,49 +79,49 @@ flowchart TD
     BATCH --> HOLO
     BATCH -. "Foreign table / federated query" .-> HOLO
     HOLO --> BI["Quick BI / Grafana / Tableau"]
-    HOLO --> API["Interactive API qua JDBC"]
+    HOLO --> API["Interactive API via JDBC"]
     API --> WEB["Dashboard / app"]
 ~~~
 
-Trong thiết kế này:
-- **Nguồn giao dịch** chịu trách nhiệm tính đúng đắn của giao dịch nghiệp vụ.
-- **CDC / Flink** lọc, chuẩn hóa và cập nhật các bảng phục vụ phân tích.
-- **MaxCompute** xử lý dữ liệu lớn, lịch sử, batch ETL, feature pipelines.
-- **Hologres** cung cấp các internal tables có thể truy vấn tương tác; có thể liên kết dữ liệu MaxCompute/OSS khi tính năng hỗ trợ.
-- **BI/API** thực hiện các câu SELECT có kiểm soát, theo quyền truy cập.
+In this design:
+- **Transactional sources** guarantee operational business correctness.
+- **CDC / Flink** filter, standardize, and update analytical tables.
+- **MaxCompute** handles massive datasets, history, batch ETL, and feature pipelines.
+- **Hologres** hosts internal tables for interactive querying and can federate MaxCompute/OSS data when features support it.
+- **BI/APIs** run controlled `SELECT` queries scoped by access permissions.
 
-### 3.1. Đừng biến Hologres thành payment database mặc định
+### 3.1. Do Not Turn Hologres into a Default Payment Database
 
-Hologres hỗ trợ các truy vấn point lookup và cập nhật dữ liệu, nhưng **nó không thay thế trực tiếp PostgreSQL OLTP có giao dịch rollback chuẩn**. Nếu nghiệp vụ chuyển tiền cần một transaction gồm nhiều câu INSERT/UPDATE/DELETE có thể hủy toàn bộ khi lỗi, phải chọn database giao dịch thích hợp và đẩy bản sao/mô hình phân tích sang Hologres.
+Hologres excels at point lookups and updates, yet **it does not replace OLTP PostgreSQL with full multi-statement rollback transactions**. If money transfers require atomic multi-statement `INSERT`/`UPDATE`/`DELETE` with rollback on errors, use an appropriate OLTP database and sync analytical copies/models to Hologres.
 
-### 3.2. Mô hình luồng và mô hình đích
+### 3.2. Stream Models vs. Serving Models
 
-Dữ liệu trên source không nhất thiết tương ứng một-một với bảng Hologres:
-- OLTP orders và payments có thể tạo fact events.
-- Flink chuẩn hóa, enrich và gộp theo window.
-- Hologres có bảng fact raw chi tiết, dimension lookup và bảng aggregate.
-- Quick BI chỉ đọc những view/tables đã review và cấp quyền.
+Source tables do not always map 1:1 to Hologres tables:
+- OLTP `orders` and `payments` may feed fact events.
+- Flink standardizes, enriches, and aggregates by windows.
+- Hologres holds detailed raw facts, dimension lookup tables, and aggregate marts.
+- Quick BI reads only vetted, permissioned views and tables.
 
-Bằng cách tách **operational schema** và **analytical serving schema**, đội ứng dụng có thể thay hệ thống giao dịch mà không buộc mọi BI SQL phụ thuộc trực tiếp vào schema nguồn.
+Separating **operational schemas** from **analytical serving schemas** lets application teams evolve OLTP databases without breaking every BI SQL query.
 
-## 4. So sánh Hologres với các lựa chọn khác
+## 4. Comparing Hologres with Other Options
 
-| Công cụ | Vai trò nổi bật | Khi phù hợp | Điều không nên nhầm |
-| --- | --- | --- | --- |
-| **Hologres** | Interactive SQL analytics, real-time serving, hybrid row/column | BI nhiều chiều, dữ liệu mới, query concurrency | Không mặc định hỗ trợ PostgreSQL OLTP rollback |
-| **MaxCompute** | Batch/large-scale SQL processing và warehouse | ETL nặng, lịch sử lớn, scans theo lô | Không đặt mọi dashboard high-QPS trực tiếp vào batch engine |
-| **Flink** | Stateful streaming, CDC processing, window aggregation | Chuyển đổi và tính toán stream liên tục | Không phải kho SQL serving cuối mặc định |
-| **OSS + DLF/data lake** | Lưu file/thô, quản trị lake metadata | Chi phí lưu trữ, open formats, historical datasets | Không thay hoàn toàn cơ chế low-latency serving |
-| **RDS/PolarDB/OceanBase** | Giao dịch và tính nhất quán database nghiệp vụ | CRUD/ACID transactional source of truth | OLAP joins/scans có thể làm ảnh hưởng OLTP |
-| **Tair/Redis** | Cache key-value/in-memory | Hot keys/session/rate limiting | Không thay hệ thống aggregate SQL phức tạp |
-| **OpenSearch/Elasticsearch** | Search/index/document exploration | Full-text/search relevance | Không mặc định là OLAP warehouse với SQL semantics tương đương |
-| **Quick BI** | Trình bày, lọc, chia sẻ dashboard | Người dùng tự phân tích | BI không làm source data sạch hoặc SQL đúng tự động |
+| Tool | Prominent Role | When Suitable | Do Not Confuse |
+|---|---|---|---|
+| **Hologres** | Interactive SQL analytics, real-time serving, hybrid row/column | Multi-dimensional BI, fresh data, high query concurrency | Does not provide OLTP PostgreSQL DML rollbacks |
+| **MaxCompute** | Large-scale batch SQL processing and warehousing | Heavy ETL, massive history, batch scans | Do not route high-QPS dashboards straight to batch engines |
+| **Flink** | Stateful streaming, CDC processing, window aggregations | Continuous stream computation and transforms | Not a default final SQL serving store |
+| **OSS + DLF/data lake** | Raw/file storage, lake metadata governance | Cheap storage, open formats, historical datasets | Does not replace low-latency interactive serving |
+| **RDS/PolarDB/OceanBase** | Business transactions and ACID consistency | CRUD/ACID transactional source of truth | Heavy OLAP joins/scans degrade OLTP |
+| **Tair/Redis** | In-memory key-value cache | Hot keys/sessions/rate limiting | Not a replacement for complex analytical SQL aggregations |
+| **OpenSearch/Elasticsearch** | Search/indexing/document exploration | Full-text and relevance search | Not an OLAP warehouse with equivalent SQL semantics |
+| **Quick BI** | Visualization, filtering, dashboard sharing | Self-service analytics | BI does not automatically clean data or fix SQL |
 
-**Quy tắc:** Một nền tảng dữ liệu thường gồm nhiều lớp; không cần ép một sản phẩm xử lý mọi kiểu workload. Hologres đặc biệt hữu ích ở lớp **serving SQL tương tác**, nơi truy vấn cần vừa nhanh vừa linh hoạt.
+**Rule of thumb:** A data platform spans multiple layers; avoid forcing one engine to handle every workload. Hologres shines at the **interactive SQL serving** layer where queries must be both fast and flexible.
 
-## 5. Đặc điểm kiến trúc Hologres cần hiểu
+## 5. Hologres Architecture Concepts to Understand
 
-Hologres là dịch vụ cloud-native với **compute và storage quản lý riêng ở cấp dịch vụ**, sử dụng các thành phần phân tán cho SQL processing và dữ liệu. Người học thường thao tác qua **instance, database, schema, table và SQL endpoint**.
+Hologres is a cloud-native service with **service-managed compute and storage separation**, employing distributed components for SQL execution and data persistence. Users interact through **instances, databases, schemas, tables, and SQL endpoints**.
 
 ~~~mermaid
 flowchart TD
@@ -133,69 +133,69 @@ flowchart TD
     S1 --> STORE["Managed storage row / column"]
     S2 --> STORE
     S3 --> STORE
-    EXT["MaxCompute / lake external data"] -. "Foreign read theo quyền/capability" .-> QE
+    EXT["MaxCompute / lake external data"] -. "Foreign read per permissions/capability" .-> QE
 ~~~
 
-Sơ đồ **khái niệm**, không phải sơ đồ đầy đủ của FE/QE/storage physical architecture. Không suy từ hình vẽ rằng mỗi instance có đúng ba shards hay ba computing nodes.
+This diagram is **conceptual**, not an exhaustive physical FE/QE/storage diagram. Do not infer that every instance has exactly three shards or three compute nodes.
 
-### 5.1. Instance, database và schema
+### 5.1. Instance, Database, and Schema
 
-- **Instance** gắn tài nguyên compute, storage billing, network và quyền quản trị.
-- **Database** chứa schemas, tables, views và các quyền SQL phù hợp.
-- **Schema** tổ chức nhiều nhóm bảng như raw, dimension, marts.
-- **Internal table** lưu dữ liệu do Hologres quản lý.
-- **Foreign table / external database** cho phép truy vấn data source ngoài mà không nhất thiết nhập toàn bộ vào internal storage.
-- **HoloWeb** hỗ trợ SQL development và query diagnostics theo quyền.
-- **Quick BI** kết nối vào data warehouse để trình bày dữ liệu.
+- **Instance** binds compute resources, storage billing, networking, and admin permissions.
+- **Database** holds schemas, tables, views, and SQL permissions.
+- **Schema** organizes table groups such as raw, dimensions, and marts.
+- **Internal table** stores data managed directly by Hologres.
+- **Foreign table / external database** queries external sources without importing everything into internal storage.
+- **HoloWeb** provides SQL development and query diagnostics per permissions.
+- **Quick BI** connects to the warehouse to visualize metrics.
 
-### 5.2. Interactive không có nghĩa mỗi câu SQL là O(1)
+### 5.2. Interactive Does Not Mean Every Query Is O(1)
 
-Một câu SQL có thể quét hàng tỷ rows, join sai khóa hoặc đụng dữ liệu cold/lake; Hologres không thể trả 20 ms trong mọi trường hợp. Tối ưu dựa vào **storage orientation, shard distribution, filter pruning, indexes, SQL plan, preaggregation và đủ CU**.
+A query can scan billions of rows, join on uncollocated keys, or hit cold lake storage; Hologres cannot return in 20 ms unconditionally. Performance relies on **storage orientation, shard distribution, filter pruning, indexes, SQL plans, pre-aggregation, and sufficient CUs**.
 
-## 6. Ba chế độ lưu trữ: row, column, hybrid
+## 6. Three Storage Models: Row, Column, Hybrid
 
-Theo tài liệu Hologres cập nhật **26/03/2026**, bảng có ba lựa chọn **row-oriented**, **column-oriented** và **row-column hybrid**. Mặc định là **column-oriented**.
+Per Hologres documentation updated **March 26, 2026**, tables offer **row-oriented**, **column-oriented**, and **row-column hybrid** storage. The default is **column-oriented**.
 
-| Thuộc tính | Column | Row | Hybrid |
-| --- | --- | --- | --- |
-| Giá trị orientation | 'column' | 'row' | 'row,column' |
-| Thích hợp | Scan/aggregate/join OLAP | Primary-key point lookup high QPS | Cùng bảng vừa point lookup vừa OLAP |
-| Cách sắp dữ liệu | Theo cột | Theo bản ghi | Giữ hai dạng |
-| Lợi thế | Chỉ đọc cột cần, nén tốt | Lấy cả row theo PK nhanh | Cân bằng hai kiểu truy vấn |
-| Chi phí lưu trữ | Thường hiệu quả | Tối ưu key-value | **Cao hơn** vì hai bản biểu diễn |
-| Chi phí ghi | Phụ thuộc indexes | Phù hợp nhiều updates/PK | Ghi/cập nhật nhiều cấu trúc |
-| Thay sau khi tạo? | Cần recreate/migrate table theo docs | Tương tự | Tương tự |
+| Property | Column | Row | Hybrid |
+|---|---|---|---|
+| `orientation` value | `'column'` | `'row'` | `'row,column'` |
+| Best suited for | OLAP scans/aggregations/joins | High-QPS primary-key point lookups | Tables needing both point lookups and OLAP |
+| Data layout | By column | By record | Dual representation |
+| Advantage | Reads only needed columns, compresses well | Fast single-row lookup by PK | Balances both access patterns |
+| Storage cost | Generally efficient | Key-value optimized | **Higher** due to dual storage |
+| Write cost | Depends on indexes | Suits frequent PK updates | Writes/updates multiple structures |
+| Change after creation? | Requires recreating/migrating table per docs | Same | Same |
 
-### 6.1. Column-oriented: warehouse fact table
+### 6.1. Column-Oriented: Warehouse Fact Table
 
-Ví dụ:
-- 200 triệu order lines.
-- Dashboard chỉ đọc **region, category, amount_minor, created_at**.
-- Bảng gốc có 40 cột.
+Example:
+- 200 million order lines.
+- Dashboard reads only **`region, category, amount_minor, created_at`**.
+- Source table has 40 columns.
 
-Column store không phải đọc mọi cột nếu query chỉ dùng bốn cột, giúp giảm I/O. Cơ chế nén/index và execution plan làm tổng chi phí thấp hơn trong nhiều OLAP workloads.
+Columnar storage skips the other 36 columns, cutting I/O. Compression, indexes, and execution plans lower total cost across most OLAP workloads.
 
-### 6.2. Row-oriented: dimension lookup
+### 6.2. Row-Oriented: Dimension Lookup
 
-Ví dụ:
-- Tra thông tin merchant theo merchant_id.
-- 100.000 lookups/s trong phép enrich/serving (đây chỉ là tình huống giả định, không phải benchmark).
-- Lấy name, tier, segment, timezone của một merchant.
+Example:
+- Looking up merchant details by `merchant_id`.
+- 100,000 lookups/s in enrichment/serving (hypothetical scenario, not a benchmark).
+- Fetching name, tier, segment, and timezone for one merchant.
 
-Row store với primary/distribution/clustering key phù hợp có thể route tới đúng shard rồi đọc một row. Nó không phù hợp bằng column store cho mọi GROUP BY toàn bảng.
+Row storage with aligned primary/distribution/clustering keys routes straight to one shard and fetches the row cleanly. It is less efficient than column storage for full-table `GROUP BY` scans.
 
-### 6.3. Hybrid: hai kiểu truy vấn cùng quan trọng
+### 6.3. Hybrid: When Both Access Patterns Matter Equally
 
-Bảng shipment có thể phải:
-- Lookup status từng orderId cực nhanh.
-- Aggregate shipment delays theo region/time window.
+A `shipment` table might need:
+- Ultra-fast single-row status lookup by `orderId`.
+- Aggregating shipment delays by region and time window.
 
-Hybrid giữ row + column representations và tự chọn đường truy vấn phù hợp; đổi lại có **storage/write overhead**. Đừng chọn hybrid cho toàn bộ data warehouse chỉ vì “có cả hai”.
+Hybrid keeps both row and column representations and routes queries appropriately, at the expense of **extra storage and write overhead**. Do not enable hybrid across the entire warehouse just to "have both."
 
-### 6.4. Ví dụ DDL Hologres V2.1+
+### 6.4. Hologres V2.1+ DDL Example
 
 ~~~sql
--- Sandbox đã có schema public và quyền CREATE.
+-- Sandbox with public schema and CREATE permission.
 CREATE TABLE public.dim_merchant (
     merchant_id BIGINT NOT NULL PRIMARY KEY,
     merchant_name TEXT NOT NULL,
@@ -225,11 +225,11 @@ CREATE TABLE public.fact_order_line (
 );
 ~~~
 
-Các giá trị property cần xác minh trên **Hologres version thực**. Chọn **order_id** làm distribution key giúp các dòng của cùng order ở cùng shard và đồng nhất với primary-key prefix theo DDL; nếu truy vấn thực tế chủ yếu group/join theo merchant_id, có thể chọn schema/distribution khác để tránh shuffle. Không khẳng định DDL này là tối ưu cho mọi workload.
+Verify property names on your **actual Hologres version**. Picking **`order_id`** as the distribution key keeps lines of an order on the same shard and aligns with the primary-key prefix per DDL; if queries predominantly group/join by `merchant_id`, choose a schema/distribution avoiding shuffles. Never assume one DDL fits all workloads.
 
-### 6.5. Compatibility trước V2.1
+### 6.5. Pre-V2.1 Compatibility
 
-Hologres phiên bản trước V2.1 thường cấu hình properties bằng **CALL set_table_property** trong cùng transaction CREATE TABLE:
+Hologres versions prior to V2.1 typically configure properties with **`CALL set_table_property`** inside the `CREATE TABLE` transaction:
 
 ~~~sql
 BEGIN;
@@ -241,30 +241,30 @@ CALL set_table_property('public.dim_simple', 'orientation', 'row');
 COMMIT;
 ~~~
 
-**Đây là transaction DDL**, không phải minh họa rằng mọi transaction DML trong Hologres đều rollback được. Không trộn INSERT/UPDATE/DELETE với DDL trong transaction như PostgreSQL thường dùng.
+**This is a DDL transaction**, not evidence that DML transactions in Hologres roll back. Never mix `INSERT`/`UPDATE`/`DELETE` with DDL in a transaction as in regular PostgreSQL.
 
-## 7. Những thuộc tính quyết định tốc độ truy vấn
+## 7. Table Properties That Determine Query Speed
 
-Hologres không chỉ dựa vào việc “đã có index”. Một số **table properties phải chọn khi tạo bảng** và thay đổi sau này có thể đòi tạo bảng mới/migrate dữ liệu.
+Hologres does not rely solely on "adding indexes." Several **table properties must be chosen at creation time** and changing them later often requires creating a new table and migrating data.
 
-| Thuộc tính | Vai trò | Pattern phù hợp |
-| --- | --- | --- |
-| **primary key** | Định danh row cho update/upsert và lookup | Event ID, order ID, merchant ID |
-| **distribution_key** | Quyết định shard placement; cùng key cùng shard | Local GROUP BY/JOIN và point lookup |
-| **clustering_key** | Sắp xếp dữ liệu trong storage shard/file | Equality/range scans |
-| **event_time_column / segment key** | Bố trí dữ liệu vào segments theo thời gian | Time-window filtering và time-correlated writes |
-| **bitmap_columns** | Index giá trị của các cột phù hợp | Low-/medium-cardinality filters |
-| **dictionary_encoding_columns** | Mã hóa dictionary/compress columnar data | TEXT có nhiều giá trị lặp |
-| **orientation** | Chọn row/column/hybrid | Phụ thuộc query mix |
-| **partitioning** | Bỏ qua các partitions không liên quan | Time-based retention, large fact tables |
-| **TTL / storage tier** | Retention và hot/cold lifecycle | Cost và dữ liệu lịch sử |
+| Property | Role | Suitable Pattern |
+|---|---|---|
+| **`primary key`** | Row identity for updates/upserts and lookups | Event ID, order ID, merchant ID |
+| **`distribution_key`** | Controls shard placement; identical keys share a shard | Local GROUP BY/JOIN and point lookups |
+| **`clustering_key`** | Sorts data inside storage shards/files | Equality/range scans |
+| **`event_time_column` / segment key** | Organizes data into time-ordered segments | Time-window filtering and time-correlated writes |
+| **`bitmap_columns`** | Value index on low/medium-cardinality columns | Status, category, region filters |
+| **`dictionary_encoding_columns`** | Dictionary-encodes/compresses columnar strings | Repeated TEXT values |
+| **`orientation`** | Chooses row/column/hybrid | Matches query mix |
+| **`partitioning`** | Skips irrelevant partitions | Time-based retention, large fact tables |
+| **`TTL` / storage tier** | Retention and hot/cold lifecycle | Cost control and historical data |
 
-### 7.1. Distribution key
+### 7.1. Distribution Key
 
-Nếu hai bảng lớn thường JOIN theo **merchant_id**, chọn cùng distribution key có thể giảm distributed shuffle vì cùng key value được đặt cùng shard **khi điều kiện table group/shard layout/collocation phù hợp**. Một key quá lệch, chẳng hạn merchant VIP có 60% đơn, tạo **hot shard**.
+If two large tables frequently `JOIN` on **`merchant_id`**, sharing the same distribution key minimizes distributed shuffles by co-locating matching keys on the same shard **when table group, shard layout, and collocation conditions match**. A heavily skewed key—such as a VIP merchant driving 60% of orders—creates a **hot shard**.
 
 ~~~sql
--- Ví dụ đọc dữ liệu; business predicate là merchant_id.
+-- Example analytical query; business predicate is merchant_id.
 SELECT m.merchant_tier,
        COUNT(*) AS line_count,
        SUM(f.amount_minor) AS total_minor
@@ -275,55 +275,56 @@ WHERE f.event_time >= TIMESTAMPTZ '2026-11-01 00:00:00+00'
 GROUP BY m.merchant_tier;
 ~~~
 
-Nếu fact phân phối theo order_id còn dimension theo merchant_id, JOIN có thể cần data exchange. Nhiều câu JOIN trên cùng dimension đôi khi đáng để chọn merchant_id làm distribution key ở fact, nhưng phải cân nhắc skew và primary key constraints. Đừng chỉ đổi một property mà bỏ qua query workload khác.
+If the fact table distributes by `order_id` while the dimension distributes by `merchant_id`, the `JOIN` may trigger data exchange. Frequent joins against the same dimension sometimes justify distributing the fact table by `merchant_id`, weighed against skew and primary-key rules. Evaluate the whole workload rather than optimizing a single property in isolation.
 
-### 7.2. Clustering key
+### 7.2. Clustering Key
 
-Clustering key giúp lọc dữ liệu theo khóa phù hợp nhanh hơn. Với bảng fact, nếu phần lớn truy vấn lọc merchant_id, key đó có thể hỗ trợ; nhưng nếu phần lớn lọc category/time, cần đánh giá thay đổi. Row store dùng PK làm clustering key thường tối ưu hơn cho nhiều writes; đặt clustering khác PK có thể tăng số lần index lookup.
+Clustering keys accelerate filtering along matching predicates. On a fact table where most queries filter by `merchant_id`, clustering on it helps; if most queries filter by category or time, reconsider. In row stores, using the PK as the clustering key generally optimizes writes; choosing a clustering key different from PK can add index lookups.
 
-### 7.3. Event-time / segment key
+### 7.3. Event-Time / Segment Key
 
-Nếu sự kiện thường đến theo thời gian, **event_time_column** phù hợp có thể hạn chế file scans cho các truy vấn theo ngày/giờ. Nhưng sự kiện late/out-of-order quá nhiều hoặc key không liên quan thời gian ghi có thể tăng write amplification. **Event time** trong Flink và **ingest time** tại sink có thể khác nhau; cần giữ cả hai nếu business freshness/late events quan trọng.
+When events arrive chronologically, setting **`event_time_column`** restricts file scans for date/hour queries. Excessive late/out-of-order events or keys uncorrelated with write time can increase write amplification. **Event time** from Flink and **ingest time** at the sink can differ; retain both if business freshness or late-event tracking matters.
 
-### 7.4. Bitmap index và dictionary encoding
+### 7.4. Bitmap Indexes and Dictionary Encoding
 
-Bitmap phù hợp filter giá trị có cardinality tương đối thấp như status, category hoặc region. Với một cột UUID rất nhiều giá trị khác nhau, xây bitmap có thể làm tăng storage và overhead mà ít ích lợi. Dictionary encoding thường hiệu quả khi TEXT có nhiều chuỗi lặp. Hãy đo compression ratio, write throughput và p95 thực tế.
+Bitmaps suit low-to-medium-cardinality filters like status, category, or region. Building a bitmap index on a high-cardinality UUID column wastes storage and write overhead for little benefit. Dictionary encoding helps when `TEXT` columns repeat values heavily. Measure compression ratios, write throughput, and p95 latency directly.
 
-### 7.5. Bảng tạo sai properties khó sửa trực tiếp
+### 7.5. Misconfigured Table Properties Are Hard to Alter In-Place
 
-Một số properties như orientation, distribution/clustering strategy gắn với physical organization và **không thay bằng ALTER đơn giản**. Trước khi áp dụng lên bảng production:
-1. Tạo bảng mới với cấu hình đúng.
-2. Backfill từ source/foreign/internal table.
-3. Dual-write/CDC nếu cần.
-4. So counts/aggregates/checksums và query plans.
-5. Cutover views/BI datasource sau gate.
-6. Giữ rollback path và dọn bảng cũ theo retention.
+Properties like orientation, distribution, and clustering are tied to physical layout and **cannot be changed with a simple `ALTER`**. To change them in production:
 
-## 8. Thiết kế fact và dimension cho dashboard
+1. Create a new table with the corrected properties.
+2. Backfill from source, foreign, or internal table.
+3. Dual-write or stream CDC if live updates continue.
+4. Reconcile counts, aggregates, checksums, and query plans.
+5. Cut over views/BI datasources after passing quality gates.
+6. Retain a rollback path and retire the old table per retention policy.
 
-Xét các nguồn:
-- **orders:** order_id, merchant_id, placed_at, order_status.
-- **order_items:** order_id, line_no, sku_id, quantity, price_minor.
-- **merchants:** merchant_id, region, merchant_tier.
-- **payments:** order_id, paid_at, amount_minor, status.
+## 8. Designing Facts and Dimensions for Dashboards
 
-Một dashboard cần:
-- Doanh thu **đã thanh toán** theo ngày/merchant/region.
-- Số đơn hoàn thành.
+Consider these sources:
+- **`orders`:** `order_id, merchant_id, placed_at, order_status`.
+- **`order_items`:** `order_id, line_no, sku_id, quantity, price_minor`.
+- **`merchants`:** `merchant_id, region, merchant_tier`.
+- **`payments`:** `order_id, paid_at, amount_minor, status`.
+
+Dashboard requirements:
+- **Paid** revenue by day, merchant, and region.
+- Completed order counts.
 - Average order value.
-- Top SKUs và tỷ lệ hoàn hàng.
+- Top SKUs and return rates.
 
-### 8.1. Grain quan trọng hơn SQL đẹp
+### 8.1. Grain Matters More Than Pretty SQL
 
-**Grain** là ý nghĩa của **một dòng** trong fact table. Chọn:
-- Một dòng cho mỗi order.
-- Một dòng cho mỗi order line.
-- Một dòng cho mỗi payment event.
-- Một dòng cho mỗi aggregate merchant×hour.
+**Grain** defines what **one row** in a fact table represents:
+- One row per order.
+- One row per order line.
+- One row per payment event.
+- One row per `merchant × hour` aggregate.
 
-Nếu join fact order lines trực tiếp với multiple payment records và refunds, SUM amount có thể **bị nhân bản**. Trước khi thiết kế query Hologres phải chuẩn hóa grain và chống double counting.
+Joining `order_lines` directly with multiple `payments` and `refunds` multiplies rows and **inflates `SUM(amount)`**. Standardize grain and guard against double-counting before writing Hologres SQL.
 
-### 8.2. Mẫu lược đồ
+### 8.2. Schema Pattern
 
 ~~~mermaid
 flowchart LR
@@ -334,24 +335,24 @@ flowchart LR
     MER --> MART
 ~~~
 
-Nếu một payment có nhiều attempts/captures/refunds, không nên lấy một row payment event bất kỳ để coi là doanh thu cuối. Tốt hơn tạo một **payment status canonical** hoặc aggregate theo quy tắc nghiệp vụ trước khi phục vụ dashboard.
+If a payment involves multiple attempts, captures, or refunds, never pick an arbitrary payment event row as final revenue. Build a **canonical payment status** or pre-aggregate per business rules before serving dashboards.
 
-### 8.3. Primary key và upsert từ CDC
+### 8.3. Primary Keys and CDC Upserts
 
-Fact có thể giữ primary key nguồn **(order_id, line_no)** để cho phép sửa trạng thái/giá tiền qua upsert. Nhưng khi có hai nguồn cùng update row, phải xác định:
-- Event ordering và latest version timestamp.
+A fact table can carry the source primary key **`(order_id, line_no)`** to update status or prices via upsert. When multiple streams or retries update the same row, specify:
+- Event ordering and latest version timestamp.
 - Delete/tombstone semantics.
-- Retry có idempotent không?
-- Out-of-order events có làm bản ghi cũ ghi đè bản mới?
-- Cột nào là current state và cột nào là audit history?
+- Retry idempotency.
+- Guarding against out-of-order events overwriting newer states.
+- Which columns represent current state vs. audit history.
 
-Không coi một upsert syntax là đủ để giải quyết mọi vấn đề event ordering.
+Upsert syntax alone does not solve out-of-order event ordering.
 
-## 9. Viết SQL phân tích tương tác
+## 9. Writing Interactive Analytical SQL
 
-Ví dụ bảng **fact_order_line** có amount_minor ở đơn vị nhỏ nhất của tiền, không dùng FLOAT cho số tiền. Các query bên dưới minh họa ý tưởng OLAP trên Hologres.
+Suppose `fact_order_line` stores `amount_minor` in minor currency units (never FLOAT for money). The queries below illustrate OLAP patterns in Hologres.
 
-### 9.1. Tổng doanh thu theo ngày và nhóm
+### 9.1. Daily Revenue by Category
 
 ~~~sql
 SELECT date_trunc('day', event_time) AS order_day,
@@ -366,9 +367,9 @@ GROUP BY 1, 2
 ORDER BY 1, 2;
 ~~~
 
-Hãy xác nhận **PAID ở dòng order line** có đúng nghĩa doanh thu đã thanh toán không. Một payment có thể hoàn/partially paid, vì vậy metric thực nên dựa vào grain và business model đã chấp thuận.
+Verify that **`PAID` on an order line** genuinely equals recognized revenue—payments can be partially paid or refunded, so metrics must follow the approved grain and business model.
 
-### 9.2. Top merchants theo revenue
+### 9.2. Top Merchants by Revenue
 
 ~~~sql
 SELECT merchant_id,
@@ -381,7 +382,7 @@ ORDER BY gross_revenue_minor DESC
 LIMIT 20;
 ~~~
 
-### 9.3. Drill-down theo merchant và giờ
+### 9.3. Hourly Drill-Down by Merchant
 
 ~~~sql
 SELECT date_trunc('hour', event_time) AS hour_bucket,
@@ -395,62 +396,62 @@ GROUP BY 1
 ORDER BY 1;
 ~~~
 
-COUNT DISTINCT và large GROUP BY có thể tiêu tốn memory/shuffle; không hứa mọi query trả dưới 100 ms ở dataset nhiều tỷ dòng. Cân nhắc preaggregation hoặc dynamic tables nếu dashboard gửi câu này hàng nghìn lần/giây.
+`COUNT DISTINCT` and wide `GROUP BY` queries consume substantial memory/shuffles; never promise sub-100 ms responses across billions of rows. Use pre-aggregation or dynamic tables if dashboards fire this query thousands of times per second.
 
-### 9.4. Tránh SELECT * cho dashboard
+### 9.4. Avoid `SELECT *` for Dashboards
 
-Một dashboard thường chỉ cần vài trường. SELECT * trên bảng rộng có thể tăng:
-- Bytes đọc và transfer.
-- CPU serialization và network.
-- Số cột kéo vào BI memory.
-- Rủi ro lộ dữ liệu không cần xem.
+Dashboards rarely need all columns. Running `SELECT *` on wide tables inflates:
+- Bytes read and transferred.
+- Serialization CPU and network load.
+- Columns pulled into BI memory.
+- Risk of exposing unnecessary fields.
 
-Nên SELECT đúng các field đã định nghĩa trong semantic model.
+`SELECT` only the exact fields defined in the semantic model.
 
-## 10. Query locality và data skew
+## 10. Query Locality and Data Skew
 
-Phân tán dữ liệu cho phép song song, nhưng nếu distribution key lệch tải:
-- Một worker/shard bận 100%, các shard khác nhàn.
-- Join phải shuffle dữ liệu lớn.
-- p99 tăng dù CPU toàn instance trung bình thấp.
-- Một dimension nhỏ bị broadcast lặp lại không tối ưu.
-- Update nhiều rows cùng key gây hot-shard contention.
+Distributed storage enables parallelism, yet a skewed distribution key creates trouble:
+- One worker/shard runs at 100% while peers stay idle.
+- Joins incur massive network shuffles.
+- p99 climbs even while average instance CPU looks low.
+- Small dimensions broadcast repeatedly suboptimally.
+- Concurrent updates on the same key cause hot-shard contention.
 
-### 10.1. Ví dụ key phân phối
+### 10.1. Distribution Key Examples
 
-| Distribution key | Lợi thế | Rủi ro |
-| --- | --- | --- |
-| order_id | Trải đều nếu ID đa dạng | JOIN theo merchant_id có thể shuffle |
-| merchant_id | Group/JOIN merchant locality | Merchant VIP hot |
-| region | Query region có thể cục bộ | Cardinality rất thấp, skew |
-| tenant_id + order_id | Cân nhắc tenant-scoped operations | Quy tắc key, collocation/optimizer cần đo |
-| event_time | Giúp một số window patterns | Monotonic writes tạo hotspots nếu dùng không đúng |
+| Distribution Key | Advantage | Risk |
+|---|---|---|
+| `order_id` | Evenly spread if IDs vary well | `JOIN` on `merchant_id` may shuffle |
+| `merchant_id` | Local `GROUP`/`JOIN` per merchant | Hot VIP merchants |
+| `region` | Region-local queries | Very low cardinality, skew |
+| `tenant_id + order_id` | Suits tenant-scoped patterns | Key rules, collocation/optimizer need measurement |
+| `event_time` | Helps some window patterns | Monotonic writes can cause hotspots if misused |
 
-### 10.2. Hình minh họa độ lệch
+### 10.2. Visualizing Skew
 
-Giả sử 4 shards có lần lượt **10%, 12%, 18%, 60%** lưu lượng ghi. Một phép tính chỉ để nhìn skew:
+Suppose 4 shards absorb **10%, 12%, 18%, and 60%** of writes. A simple skew measure:
 
 \[
 SkewRatio = \frac{\text{max shard load}}{\text{average shard load}}
-=\frac{60}{(10+12+18+60)/4}=2,4
+=\frac{60}{(10+12+18+60)/4}=2.4
 \]
 
-Dù tổng compute còn headroom, một shard chịu 60% writes có thể trở thành bottleneck. Không giải quyết bằng cách tăng kích thước cluster mà không xem lại distribution key và keys hot.
+Even with spare cluster capacity, one shard taking 60% of writes becomes the bottleneck. Never blindly scale up the instance without revisiting the distribution key and hot keys.
 
-### 10.3. Tối ưu local joins
+### 10.3. Optimizing Local Joins
 
-Khi hai bảng lớn thường join theo **merchant_id**, muốn giảm cross-shard data exchange cần xem:
-1. Key distribution của hai bảng.
-2. Cùng table group/shard topology và có thực sự collocated không.
-3. Join predicate có chứa khóa đó không.
-4. Số lượng rows/bytes sau filter.
-5. Query plan có exchange/broadcast/shuffle hay không.
+When two large tables frequently join on **`merchant_id`**, minimizing cross-shard data exchange depends on:
+1. Both tables' distribution keys.
+2. Whether they share the same table group/shard topology and physical collocation.
+3. Whether the join predicate includes that key.
+4. Post-filter row/byte counts.
+5. Inspecting the query plan for exchange/broadcast/shuffle nodes.
 
-Đặt tên cột giống nhau không tự bảo đảm physical collocation; phải quan sát plan.
+Identically named columns do not automatically guarantee physical collocation; verify via `EXPLAIN`.
 
-## 11. Point lookup và online serving
+## 11. Point Lookups and Online Serving
 
-Hologres cũng hỗ trợ high-QPS point queries bằng **row store** và kế hoạch thực thi tối ưu. Một bảng mapping ID nhỏ:
+Hologres also serves high-QPS point queries via **row storage** and optimized execution plans. A small ID-mapping table:
 
 ~~~sql
 CREATE TABLE public.dim_identity_map (
@@ -467,20 +468,20 @@ FROM public.dim_identity_map
 WHERE external_id = 'user-sandbox-01';
 ~~~
 
-Row-oriented table có PK để route/index theo đúng key. Khi dùng Spring Boot/ACK làm interactive API:
-- Giữ connection pool hợp lý và reuse JDBC connections.
-- Dùng parameterized SQL.
-- Không dùng Hologres làm kho session/token nhạy cảm chỉ vì point queries nhanh.
-- Đo p95 **bao gồm network/application layer**, không chỉ server-side SQL.
-- Dữ liệu Hologres có thể đến từ Flink/CDC chậm vài giây, không đảm bảo read-your-write của DB nguồn.
+The row-oriented table uses its PK to route directly to one shard and look up the row. When serving interactive APIs from Spring Boot/ACK:
+- Right-size connection pools and reuse JDBC connections.
+- Use parameterized SQL.
+- Do not turn Hologres into a sensitive session/token store merely because point reads are fast.
+- Measure p95 **including network and application layers**, not server-side SQL alone.
+- Hologres data arrives from Flink/CDC with seconds of lag, without OLTP read-your-own-writes guarantees.
 
-### 11.1. Ưu tiên thiết kế read model thay vì truy vấn OLTP schema tùy ý
+### 11.1. Prefer Read Models Over Arbitrary OLTP-Style Joins
 
-Một BI widget chỉ cần **merchant_id, hour, revenue** có thể dùng bảng aggregate. Một client dùng Hologres trực tiếp hỏi 20 joins động sẽ khó kiểm soát SLO hơn. Tạo semantic marts/views chuẩn và giới hạn query concurrency để tránh dashboard của một team làm ảnh hưởng toàn instance.
+A BI widget needing **`merchant_id, hour, revenue`** should read an aggregate table. Letting clients fire ad-hoc 20-way joins makes SLOs impossible to govern. Publish curated semantic marts/views and cap query concurrency so one team's dashboard cannot starve the instance.
 
-## 12. Ghi và cập nhật dữ liệu: hiểu UPSERT và semantics
+## 12. Writing and Updating Data: Understanding UPSERT and Semantics
 
-Hologres hỗ trợ INSERT và **INSERT ... ON CONFLICT** dựa trên primary key, phù hợp việc đồng bộ bản ghi từ stream hoặc phục vụ điểm đọc. Ví dụ:
+Hologres supports `INSERT` and **`INSERT ... ON CONFLICT`** by primary key, ideal for stream ingestion or serving lookups. Example:
 
 ~~~sql
 INSERT INTO public.dim_identity_map (
@@ -494,57 +495,57 @@ DO UPDATE SET
     updated_at = EXCLUDED.updated_at;
 ~~~
 
-### 12.1. Ba chế độ conflict handling
+### 12.1. Three Conflict-Handling Modes
 
-| Chế độ | Hành vi | Rủi ro |
-| --- | --- | --- |
-| **DO NOTHING** | Giữ row cũ khi PK trùng | Update mới có thể bị bỏ qua |
-| **DO UPDATE** | Chỉ update fields chọn | Event cũ đến muộn có thể ghi đè mới |
-| **Replace all fields** theo connector/policy | Thay nhiều fields, có thể đặt thiếu thành NULL | Dễ làm mất dữ liệu không gửi trong event |
+| Mode | Behavior | Risk |
+|---|---|---|
+| **`DO NOTHING`** | Retains old row on PK conflict | Newer updates may be ignored |
+| **`DO UPDATE`** | Updates only selected fields | Late older events can overwrite newer states |
+| **Replace all fields** per connector/policy | Replaces fields; missing fields may become NULL | Can wipe attributes omitted from partial events |
 
-Không áp dụng một write conflict policy cho mọi dataset; event fact append-only và dimension current-state thường cần chính sách khác nhau.
+Never apply one conflict policy blindly across every dataset; append-only event facts and current-state dimensions need distinct rules.
 
-### 12.2. Khi dữ liệu đến sai thứ tự
+### 12.2. When Data Arrives Out of Order
 
-Ví dụ:
-- Lúc 12:01 đến event status DELIVERED version 12.
-- Lúc 12:02 replay event cũ status SHIPPED version 11.
-- UPSERT last-arrival-wins có thể làm trạng thái **thoái lui**.
+Example:
+- At 12:01, event `status=DELIVERED`, `version=12` arrives.
+- At 12:02, a replayed event `status=SHIPPED`, `version=11` arrives.
+- Last-arrival-wins UPSERT causes the status to **regress**.
 
-Muốn chống, mang **source version / sequence number / event timestamp** và dùng điều kiện cập nhật hoặc dedup trong Flink theo semantics được hỗ trợ. Không đồng nhất *ingest timestamp* với *business event version*.
+To prevent regression, carry **`source_version` / sequence number / event timestamp** and enforce conditional updates or Flink deduplication per supported semantics. Never equate *ingest timestamp* with *business event version*.
 
-### 12.3. Hologres không phải PostgreSQL OLTP transaction engine
+### 12.3. Hologres Is Not a PostgreSQL OLTP Transaction Engine
 
-Theo **Hologres JDBC documentation** (cập nhật tháng 8/2026):
-- Tránh trộn **DDL và write DML** trong cùng transaction.
-- **Ghi DML không thể rollback** như nhiều người mong đợi từ PostgreSQL.
-- DML đã thực thi có hiệu lực ngay và có thể được connection khác nhìn thấy trước commit.
-- JDBC sample khuyến nghị **autoCommit=true**.
-- **Connection.rollback() hoặc SQL ROLLBACK không đảo một INSERT/UPDATE/DELETE đã chạy**.
+Per **Hologres JDBC documentation** (updated August 2026):
+- Avoid mixing **DDL and write DML** in the same transaction.
+- **Executed DML writes cannot be rolled back** as expected in OLTP PostgreSQL.
+- Executed DML takes effect immediately and may become visible to other connections before `COMMIT`.
+- JDBC samples recommend **`autoCommit=true`**.
+- **`Connection.rollback()` or SQL `ROLLBACK` does not undo an already executed `INSERT`/`UPDATE`/`DELETE`.**
 
-**Hệ quả quan trọng:** Không triển khai nghiệp vụ cần atomic multi-statement rollback trên Hologres bằng cách sao chép nguyên đoạn Spring @Transactional dành cho PostgreSQL RDS. Hãy giữ transaction nguồn ở OLTP DB, rồi làm dữ liệu phân tích **idempotent, versioned và reconcilable** khi đồng bộ.
+**Critical consequence:** Never implement business workflows requiring atomic multi-statement rollbacks on Hologres by copying Spring `@Transactional` patterns built for PostgreSQL RDS. Keep source transactions in an OLTP DB, and make analytical pipelines **idempotent, versioned, and reconcilable**.
 
-### 12.4. Ví dụ sai và cách thay
+### 12.4. Wrong Assumption vs. Proper Pattern
 
-Không đúng giả định:
+Wrong assumption:
 
 ~~~text
 BEGIN;
 INSERT fact A;
 UPDATE balance B;
-ROLLBACK;  -- KHÔNG giả định A/B được hoàn tác trên Hologres
+ROLLBACK;  -- DO NOT assume A/B are rolled back on Hologres
 ~~~
 
-Thay vào đó:
-1. Commit giao dịch nghiệp vụ trên database OLTP có ngữ nghĩa phù hợp.
-2. Phát CDC/outbox với business transaction ID.
-3. Flink chuyển đổi và sink vào Hologres theo PK/version.
-4. Dedup/reconcile và tạo bảng phục vụ BI.
-5. Nếu sink sai, sửa qua compensation/backfill hoặc rebuild derived data có kiểm chứng.
+Instead:
+1. Commit business transactions inside an OLTP database with proper ACID semantics.
+2. Emit CDC/outbox events carrying a business transaction ID.
+3. Flink transforms and sinks to Hologres keyed by PK/version.
+4. Deduplicate, reconcile, and build BI serving tables.
+5. If a sink receives bad writes, fix via compensation/backfill or verified rebuilds.
 
-## 13. Kết nối dòng dữ liệu thời gian thực qua Flink
+## 13. Connecting Real-Time Streams via Flink
 
-Một pipeline phổ biến:
+Common pipeline:
 
 ~~~mermaid
 flowchart LR
@@ -556,73 +557,73 @@ flowchart LR
     TABLE --> BI["Quick BI / interactive API"]
 ~~~
 
-Theo tài liệu Realtime Compute for Apache Flink cập nhật 09/2026, Hologres connector hỗ trợ các vai trò **source, dimension, sink**, batch/stream, một số cơ chế CDC/binlog và partial updates. Tính năng cụ thể phụ thuộc **Flink runtime/VVR, connector version và Hologres version**.
+Per Realtime Compute for Apache Flink docs updated September 2026, the Hologres connector supports **source, dimension, and sink** roles, batch/stream modes, CDC/binlog mechanisms, and partial updates. Exact capabilities depend on **Flink/VVR runtime, connector version, and Hologres version**.
 
-### 13.1. CDC khác việc gửi SQL thô sang warehouse
+### 13.1. CDC vs. Raw SQL Writes to a Warehouse
 
-1. Chụp snapshot dữ liệu nguồn khi cần.
-2. Đọc incremental changes qua CDC/binlog.
-3. Chuẩn hóa dữ liệu, timezone, kiểu số và schema.
-4. Gắn business ID, source transaction sequence và version.
-5. Dedup, kiểm tra thứ tự thay đổi, xử lý event đến muộn.
-6. Ghi Hologres qua append hoặc primary-key upsert phù hợp.
-7. Theo dõi source lag, checkpoints, sink retries và data freshness.
+1. Take an initial source snapshot when needed.
+2. Consume incremental changes via CDC/binlog.
+3. Standardize data types, timezones, numeric scales, and schemas.
+4. Attach business IDs, source transaction sequences, and versions.
+5. Deduplicate, enforce change ordering, and handle late arrivals.
+6. Write to Hologres via append or primary-key upsert as appropriate.
+7. Monitor source lag, checkpoints, sink retries, and data freshness.
 
-### 13.2. Chọn sink đúng mục tiêu
+### 13.2. Picking the Right Sink Table Design
 
-| Data stream | Bảng Hologres | Cách ghi |
-| --- | --- | --- |
-| Merchant master records | Row-oriented dimension có PK | UPSERT theo merchant_id |
-| Latest order state | Column/hybrid có PK | UPSERT, giữ source_version |
-| Order event history | Column append-only | Chống duplicate event ID |
+| Data Stream | Hologres Table | Write Strategy |
+|---|---|---|
+| Merchant master records | Row-oriented dimension with PK | UPSERT by `merchant_id` |
+| Latest order state | Column/hybrid with PK | UPSERT preserving `source_version` |
+| Order event history | Column append-only | Deduplicate by `event_id` |
 | Hourly sales | Serving aggregate | Flink window/refresh process |
-| Enrichment dimension | Row store | High-QPS point lookup |
+| Enrichment dimension | Row store | High-QPS point lookups |
 
 ~~~sql
--- PSEUDO FLINK SQL MÔ TẢ TRANSFORM, KHÔNG PHẢI JOB CHẠY NGAY.
--- Job thật cần CREATE TABLE source/sink với connector options,
--- credentials, types, PK, checkpoint, parallelism và error handling.
+-- PSEUDO FLINK SQL ILLUSTRATING TRANSFORM, NOT A RUNNABLE JOB.
+-- Real jobs need CREATE TABLE source/sink with connector options,
+-- credentials, types, PK, checkpoints, parallelism, and error handling.
 INSERT INTO hologres_order_current
 SELECT order_id, merchant_id, event_time,
        status, amount_minor, source_version
 FROM normalized_order_changes;
 ~~~
 
-### 13.3. Exactly-once và out-of-order không tự được giải quyết
+### 13.3. Exactly-Once and Out-of-Order Are Not Solved Automatically
 
-Nếu source version 12 ghi DELIVERED rồi event version 11 được replay báo SHIPPED, UPSERT last-arrival-wins có thể làm dữ liệu thụt lùi. Phải dùng **source version/sequence**, Flink state/dedup hoặc conditional update được engine hỗ trợ.
+If source version 12 writes `DELIVERED` and later a replay of version 11 writes `SHIPPED`, last-arrival-wins UPSERT regresses state. Use **`source_version`/sequence**, Flink state dedup, or engine-supported conditional updates.
 
-Dù connector cung cấp một delivery guarantee nào đó:
-- Source có thể phát duplicate business events.
-- Flink restart có thể replay.
-- Nhiều bảng Hologres không trở thành một OLTP transaction rollback.
-- Sink policy Ignore/Update/Replace mang semantics khác nhau.
+Even when a connector provides a delivery guarantee:
+- Sources can emit duplicate business events.
+- Flink restarts can trigger replays.
+- Multi-table Hologres writes do not become one rollbackable OLTP transaction.
+- Sink Ignore/Update/Replace modes have different semantics.
 
-**Tính đúng đắn cần kiểm chứng bằng idempotency, business invariants và reconciliation**, không chỉ bằng chữ exactly-once trên dashboard.
+**Correctness must be verified via idempotency, business invariants, and reconciliation**, not by trusting an "exactly-once" checkbox.
 
-### 13.4. Giới hạn runtime
+### 13.4. Runtime Limits
 
-Connector docs 2026 nêu các giới hạn theo VVR, kiểu timestamp (đặc biệt TIMESTAMPTZ cho một số luồng real-time), binlog consumption và foreign tables. Trước khi copy cấu hình:
-- Kiểm tra chính xác runtime, Hologres version và connector version.
-- Tính parallelism theo shards và throughput.
-- Kiểm tra source/sink lag và retries.
-- Không hard-code AccessKey trong Flink SQL/logs.
+2026 connector docs list constraints tied to VVR, timestamp types (especially `TIMESTAMPTZ` in some real-time flows), binlog consumption, and foreign tables. Before copying configs:
+- Verify exact runtime, Hologres version, and connector version.
+- Size parallelism to shards and throughput.
+- Monitor source/sink lag and retries.
+- Never hardcode AccessKeys in Flink SQL or logs.
 
-## 14. Tích hợp MaxCompute cho dữ liệu lịch sử
+## 14. Integrating MaxCompute for Historical Data
 
-MaxCompute phù hợp batch ETL và historical warehouse; Hologres internal tables thích hợp phục vụ tương tác. Không nhất thiết nhập mọi dữ liệu MaxCompute vào Hologres.
+MaxCompute fits batch ETL and historical warehousing; Hologres internal tables suit interactive serving. Not all MaxCompute data needs importing into Hologres.
 
-| Phương án | Khi nên dùng | Điểm phải cân nhắc |
-| --- | --- | --- |
-| Import subset vào internal table | BI thường truy vấn, cần latency thấp | Thêm storage và đồng bộ |
-| Foreign table đọc MaxCompute | Historical ad hoc và dữ liệu ít được xem | External scan, network và quyền nguồn |
-| External database V3.0+ | Federated queries / metadata chung | Version, DLF/MaxCompute permissions |
-| Preaggregate trước khi nhập | Widget dashboard đọc lặp | Tốn compute khi tạo và quản lý refresh |
+| Option | When to Use | Considerations |
+|---|---|---|
+| Import subset into internal table | Frequently queried by BI needing low latency | Extra storage and sync |
+| Foreign table reading MaxCompute | Ad-hoc historical queries and infrequently accessed data | External scan overhead, network, and source permissions |
+| External database V3.0+ | Federated queries / shared metadata | Version, DLF/MaxCompute permissions |
+| Pre-aggregate before import | Repeated dashboard widgets | Refresh compute and schedule management |
 
-### 14.1. Foreign table tới MaxCompute
+### 14.1. Foreign Table to MaxCompute
 
 ~~~sql
--- Mẫu cần thay project/table bằng tài nguyên sandbox thật và cấp quyền.
+-- Template: replace project/table with real sandbox resources and permissions.
 CREATE FOREIGN TABLE public.ext_mc_orders (
     order_id BIGINT,
     merchant_id BIGINT,
@@ -641,22 +642,22 @@ WHERE dt BETWEEN '20261101' AND '20261107'
 GROUP BY merchant_id;
 ~~~
 
-Theo tài liệu Hologres, foreign server **odps_server** được cấu hình sẵn cho MaxCompute. Không tự giả định query này đọc được nếu chưa cấp MaxCompute project privileges, type mapping và network phù hợp.
+Per Hologres docs, foreign server **`odps_server`** is preconfigured for MaxCompute. Never assume this query succeeds without MaxCompute project privileges, valid type mappings, and proper networking.
 
-### 14.2. Import và backfill an toàn
+### 14.2. Safe Import and Backfill
 
-1. Tạo batch snapshot ở MaxCompute/DataWorks.
-2. Dùng staging/versioned table trong Hologres.
-3. Import tập dữ liệu cần thiết.
-4. So counts, totals, keys và schema.
-5. Chỉ chuyển BI/view sang bảng mới sau data quality gate.
-6. Giữ rollback path và xử lý bảng cũ theo retention.
+1. Generate a batch snapshot in MaxCompute/DataWorks.
+2. Use a staging/versioned table in Hologres.
+3. Import the required data subset.
+4. Reconcile counts, totals, keys, and schemas.
+5. Switch BI/views to the new table only after passing quality gates.
+6. Retain a rollback path and retire the old table per retention policy.
 
-Vì Hologres có giới hạn rollback DML, tránh xóa bảng đang phục vụ trước khi xác minh staging.
+Because Hologres lacks DML rollback, never drop an active serving table before verifying staging.
 
-## 15. External databases, DLF và OSS lake
+## 15. External Databases, DLF, and OSS Lakes
 
-Từ **Hologres V3.0**, external databases cho phép truy vấn MaxCompute/DLF sources, có thể tham chiếu bảng dạng **external_db.external_schema.external_table** mà không copy data vào internal Hologres storage.
+Starting in **Hologres V3.0**, external databases let you query MaxCompute/DLF sources via **`external_db.external_schema.external_table`** without copying data into internal Hologres storage.
 
 ~~~mermaid
 flowchart LR
@@ -665,61 +666,61 @@ flowchart LR
     H --> EXT["External database metadata"]
     EXT --> MC["MaxCompute"]
     EXT --> DLF["Data Lake Formation"]
-    DLF --> OSS["OSS lake files theo format được hỗ trợ"]
+    DLF --> OSS["OSS lake files in supported formats"]
 ~~~
 
-Điều cần hiểu:
-- Dữ liệu vẫn nằm ở source; Hologres lưu/đọc metadata theo tính năng.
-- Query cost/latency phụ thuộc nguồn và plan pushdown.
-- Quyền truy cập nằm ở **source project/catalog** cộng danh tính được Hologres chuyển tiếp.
-- Một người được SELECT internal Hologres table **không tự có** quyền xem toàn bộ MaxCompute/OSS.
-- Với query lặp high-QPS, nhập subset vào internal table thường phù hợp hơn.
+Key points:
+- Data stays at the source; Hologres reads/stores metadata per feature support.
+- Query cost/latency depends on the source and pushdown plans.
+- Permissions live on the **source project/catalog** combined with the identity forwarded by Hologres.
+- Permission to `SELECT` internal Hologres tables **does not automatically grant** reads across MaxCompute/OSS.
+- For high-QPS repeated queries, importing a hot subset into an internal table is usually better.
 
-## 16. DataWorks và các tầng dữ liệu
+## 16. DataWorks and Data Layers
 
-Một cách tổ chức schemas/bảng:
+One way to organize schemas/tables:
 
-| Tầng | Tên ví dụ | Mục đích |
-| --- | --- | --- |
-| ODS | ods_order_changes | Dữ liệu gần nguồn và metadata |
-| DWD | dwd_order_current | Trạng thái hiện tại chuẩn hóa |
-| DWS | dws_merchant_hourly | Aggregate theo merchant×hour |
-| ADS | ads_sales_dashboard | Bảng phục vụ BI/API |
+| Layer | Example Name | Purpose |
+|---|---|---|
+| ODS | `ods_order_changes` | Near-source records and metadata |
+| DWD | `dwd_order_current` | Standardized current state |
+| DWS | `dws_merchant_hourly` | `merchant × hour` aggregates |
+| ADS | `ads_sales_dashboard` | Tables serving BI/APIs |
 
-Đây là **quy ước kiến trúc**, không phải yêu cầu cứng của Hologres. Mỗi bảng cần owner, grain, PK, source, retention, schema version và kiểm tra chất lượng.
+This is an **architectural convention**, not a rigid Hologres requirement. Every table needs an owner, grain, PK, source, retention, schema version, and quality checks.
 
-### 16.1. Backfill không được ghi đè dữ liệu mới
+### 16.1. Backfills Must Not Overwrite Newer Data
 
-Nếu Flink sink đang ghi order version 12, một job batch nạp lại version 8 không được làm trạng thái thụt lùi. Cần đối chiếu source version, chọn upsert đúng policy và staging, không dựa vào thời điểm job chạy để quyết định dữ liệu nào mới hơn.
+If a Flink sink has already written order version 12, a batch backfill replaying version 8 must not regress state. Enforce source version comparisons, proper upsert conflict rules, and staging rather than letting job execution time decide which record wins.
 
-## 17. Quick BI và dashboard tương tác
+## 17. Quick BI and Interactive Dashboards
 
-Hologres có kết nối PostgreSQL/JDBC/ODBC và được hỗ trợ bởi **Quick BI, Tableau, Superset, Grafana, Metabase** cùng các công cụ khác theo phiên bản. Quick BI native Hologres connector có điều kiện edition và network.
+Hologres supports PostgreSQL/JDBC/ODBC connections across **Quick BI, Tableau, Superset, Grafana, Metabase**, and others depending on version. Quick BI's native Hologres connector depends on edition and networking.
 
-### 17.1. Quy trình cấu hình
+### 17.1. Setup Workflow
 
-1. Xác minh Hologres instance, region, database, schema, VPC endpoint/port.
-2. Cấp danh tính BI chỉ có SELECT trên các serving tables/views đã review.
-3. Thêm datasource Hologres hoặc PostgreSQL trong Quick BI theo edition được hỗ trợ.
-4. Cấu hình network, authentication và TLS đúng môi trường.
-5. Test connection và sample SQL.
-6. Tạo semantic dataset với định nghĩa metrics rõ.
-7. Tạo dashboard/filter/drill-down.
-8. Chạy load test thực tế và đo filter-to-render p95/p99.
-9. Quản lý cache, refresh rate, access control và export.
-10. Thiết lập cảnh báo data freshness và SQL failures.
+1. Verify Hologres instance, Region, database, schema, and VPC endpoint/port.
+2. Grant the BI identity `SELECT`-only access on vetted serving tables/views.
+3. Add a Hologres or PostgreSQL datasource in Quick BI per supported edition.
+4. Configure networking, authentication, and TLS for the environment.
+5. Test connectivity and sample SQL.
+6. Build semantic datasets with explicit metric definitions.
+7. Build dashboards, filters, and drill-downs.
+8. Load-test realistically and measure filter-to-render p95/p99.
+9. Configure caching, refresh cadences, access control, and export limits.
+10. Set alerts on data freshness and SQL failures.
 
-### 17.2. Tránh query storm
+### 17.2. Preventing Query Storms
 
-Nếu một dashboard có 12 widgets và 100 người dùng mở cùng lúc, có thể phát sinh 1.200 queries trong một burst. Auto-refresh quá nhanh làm BI và Hologres đều chịu tải lớn. Dùng preaggregation, cache, giới hạn concurrency, refresh interval và quyền chỉ đọc.
+A dashboard with 12 widgets opened simultaneously by 100 users triggers a burst of 1,200 queries. Aggressive auto-refresh hammers both BI and Hologres. Use pre-aggregations, caching, concurrency caps, reasonable refresh intervals, and read-only privileges.
 
-### 17.3. Metric phải đúng trước khi nhanh
+### 17.3. Metrics Must Be Accurate Before Being Fast
 
-Doanh thu có thể được định nghĩa là gross order, amount paid hoặc net after refund; các định nghĩa khác nhau dẫn tới kết quả khác dù SQL chạy trong 100 ms. Ghi rõ **grain, timezone, currency, refund, dedup và late events**.
+Revenue could mean gross order value, paid amount, or net after refunds; differing definitions produce conflicting reports even when queries finish in 100 ms. Explicitly document **grain, timezone, currency, refunds, dedup, and late events**.
 
-## 18. Kết nối Java/Spring Boot qua JDBC
+## 18. Connecting from Java/Spring Boot via JDBC
 
-Hologres tương thích PostgreSQL wire protocol, dùng PostgreSQL JDBC driver. Tài liệu Alibaba Cloud 2026 khuyên **JDBC 42.3.2+**, tránh bản cũ có lỗ hổng đã được sửa.
+Hologres supports the PostgreSQL wire protocol and PostgreSQL JDBC driver. 2026 Alibaba Cloud docs recommend **JDBC 42.3.2+**, avoiding older versions with patched vulnerabilities.
 
 ### 18.1. URI
 
@@ -727,12 +728,12 @@ Hologres tương thích PostgreSQL wire protocol, dùng PostgreSQL JDBC driver. 
 jdbc:postgresql://<hologres-vpc-endpoint>:<port>/<database>?sslmode=verify-full
 ~~~
 
-Lấy endpoint/port từ **Console → Instance Details → Network Information**. sslmode verify-full cần CA/certificate/hostname được cấu hình phù hợp; xác minh dịch vụ hỗ trợ đúng chế độ TLS trước khi đặt trên production. Không ghi AccessKey Secret trong URL được commit hoặc logs.
+Obtain endpoint/port from **Console → Instance Details → Network Information**. `sslmode=verify-full` requires valid CA/certificates/hostnames; verify TLS mode support before production deployment. Never commit AccessKey Secrets in URLs or print them in logs.
 
 ### 18.2. Spring Boot DataSource
 
 ~~~yaml
-# Cấu hình minh họa, không chứa credentials thật.
+# Illustrative configuration, containing no real credentials.
 spring:
   datasource:
     url: "JDBC_URL_FROM_APPROVED_SECRET_SOURCE"
@@ -744,12 +745,12 @@ spring:
       validation-timeout: 2000
 ~~~
 
-Với deployment thật, cung cấp **SPRING_DATASOURCE_URL**, username/password qua Kubernetes Secret/Secret Manager, không lưu trong manifest public. Pool size phải tính theo số Pods và Hologres connection/concurrency limits.
+In real deployments, inject **`SPRING_DATASOURCE_URL`**, username, and password via Kubernetes Secrets or Secrets Manager rather than public manifests. Size connection pools based on Pod count and Hologres connection/concurrency limits.
 
-### 18.3. JDBC prepared SQL
+### 18.3. Prepared JDBC SQL
 
 ~~~java
-// Java 15+; DataSource đã cấu hình trước. Chỉ đọc dữ liệu đã cấp quyền.
+// Java 15+; DataSource preconfigured. Read only authorized data.
 String sql = """
     SELECT merchant_id, SUM(amount_minor) AS total_minor
     FROM public.fact_order_line
@@ -765,21 +766,21 @@ try (var conn = dataSource.getConnection();
     try (var rs = ps.executeQuery()) {
         while (rs.next()) {
             long total = rs.getLong("total_minor");
-            // Đưa vào DTO, không log PII.
+            // Map to DTO; do not log PII.
         }
     }
 }
 ~~~
 
-Dùng parameter binding để tránh SQL injection cho values. Nếu tên bảng/cột do client chọn, phải dùng **allowlist** chứ không ghép string SQL tùy ý.
+Use parameter binding to prevent SQL injection on values. If table or column names come from client selections, enforce an **allowlist** instead of raw string concatenation.
 
-### 18.4. Không dùng @Transactional như với RDS
+### 18.4. Do Not Use `@Transactional` as with RDS
 
-Theo Hologres JDBC docs, các DML đã thực thi không được rollback như PostgreSQL OLTP. Business transaction vẫn ở RDS/OceanBase/transactional DB phù hợp; Hologres nhận dữ liệu đồng bộ/CDC với idempotent upsert và reconciliation.
+Per Hologres JDBC docs, executed DML writes cannot roll back like OLTP PostgreSQL. Keep business transactions on RDS/OceanBase/an appropriate OLTP DB; Hologres receives CDC/synced data via idempotent upserts and reconciliation.
 
-## 19. Tối ưu truy vấn bằng EXPLAIN và EXPLAIN ANALYZE
+## 19. Query Tuning with EXPLAIN and EXPLAIN ANALYZE
 
-Hologres hỗ trợ **EXPLAIN** và **EXPLAIN ANALYZE** theo cú pháp PostgreSQL-like. Công cụ đầu tiên cho biết query plan; công cụ thứ hai **thực thi truy vấn**, có chi phí CPU/I/O thật.
+Hologres supports PostgreSQL-like **`EXPLAIN`** and **`EXPLAIN ANALYZE`**. The first inspects the query plan; the second **executes the query**, consuming real CPU and I/O.
 
 ~~~sql
 EXPLAIN
@@ -788,7 +789,7 @@ FROM public.fact_order_line
 WHERE event_time >= TIMESTAMPTZ '2026-11-28 00:00:00+00'
 GROUP BY merchant_id;
 
--- Chỉ trên dữ liệu sandbox/đã duyệt, vì ANALYZE thực thi SELECT:
+-- Sandbox/authorized data only, since ANALYZE executes the SELECT:
 EXPLAIN ANALYZE
 SELECT merchant_id, COUNT(*)
 FROM public.fact_order_line
@@ -796,65 +797,65 @@ WHERE status = 'PAID'
 GROUP BY merchant_id;
 ~~~
 
-### 19.1. Nhận diện lỗi từ kế hoạch
+### 19.1. Spotting Issues in the Plan
 
-| Hiện tượng | Nguyên nhân hay gặp | Hành động |
-| --- | --- | --- |
-| Full scan nhiều bytes | Thiếu pruning/index/segment key | Sửa query/filter và table properties |
-| Shuffle dữ liệu lớn giữa shards | JOIN/GROUP BY không đồng vị trí | Distribution key, preaggregation |
-| Một worker quá tải | Data skew/hot key | Đo shard distribution |
-| Aggregation tốn memory | Cardinality rất cao | Rollup/mart hoặc thêm CU |
-| Dùng nhiều columns không cần | SELECT * | SELECT đúng fields |
-| Foreign scan chậm | MaxCompute/OSS read overhead | Import dữ liệu hot |
-| p99 tăng cùng lúc BI peak | Concurrency/queueing | Limit refresh, isolate workloads |
+| Observation | Common Cause | Action |
+|---|---|---|
+| High bytes full-scanned | Missing pruning/indexes/segment key | Fix query/filters and table properties |
+| Large inter-shard shuffles | Uncollocated `JOIN`/`GROUP BY` | Align distribution keys, pre-aggregate |
+| Single overloaded worker | Data skew / hot key | Inspect shard distribution |
+| Memory-heavy aggregation | Very high cardinality | Rollup/mart or add CUs |
+| Unused columns scanned | `SELECT *` | `SELECT` exact fields |
+| Slow foreign scans | MaxCompute/OSS remote read overhead | Import hot data |
+| p99 spikes at BI peak | Concurrency/queueing | Limit refreshes, isolate workloads |
 
-### 19.2. Phân biệt server latency và dashboard latency
+### 19.2. Server Latency vs. Dashboard Latency
 
 \[
 T_{\text{dashboard}}\approx T_{\text{queue}}+T_{\text{query}}+
 T_{\text{transfer}}+T_{\text{render}}
 \]
 
-Một SQL hoàn tất trong 200 ms nhưng trả hàng triệu rows vẫn khiến BI render chậm. Tài liệu slow-query logs của Hologres cũng phân biệt thời gian thực thi SQL phía server với quá trình fetching phía client. Cần đo cả hai.
+SQL finishing in 200 ms yet returning millions of rows still stalls BI rendering. Hologres slow-query logs distinguish server-side SQL execution from client-side fetching. Measure both.
 
-## 20. Fixed Plan và tối ưu thao tác theo PK
+## 20. Fixed Plans and Optimizing PK Operations
 
-**Fixed Plan** là đường thực thi tối ưu của Hologres cho các dạng point query và INSERT/UPSERT/UPDATE phù hợp, giảm overhead. Nhưng không phải mọi SQL có PK đều dùng Fixed Plan.
+**Fixed Plan** is Hologres's optimized execution path for point queries and eligible `INSERT`/`UPSERT`/`UPDATE` operations, bypassing general QE overhead. However, not every SQL query touching a PK qualifies for Fixed Plan.
 
-### 20.1. Trường hợp thường được hưởng lợi
+### 20.1. Operations Typically Benefiting
 
-- SELECT một row theo PK/distribution key.
-- INSERT hoặc ON CONFLICT theo biểu thức được hỗ trợ.
-- UPDATE theo PK.
-- Một số conditional/partial updates theo phiên bản.
-- Dimension lookup cao QPS.
+- Single-row `SELECT` by PK/distribution key.
+- `INSERT` or `ON CONFLICT` using supported expressions.
+- `UPDATE` by PK.
+- Certain conditional/partial updates depending on version.
+- High-QPS dimension lookups.
 
-### 20.2. Giới hạn của SQL
+### 20.2. SQL Constraints
 
-Tài liệu Fixed Plan 2026 cho biết cú pháp ON CONFLICT, cách SET từ EXCLUDED, multi-row form và WHERE conditions có thể quyết định query đi vào Fixed Plan hay đi qua Query Engine thường. **Không suy rằng statement đã chạy thành công thì Fixed Plan đã được sử dụng.** Dùng metrics **FixedQE DML RPS** so với **QE DML RPS**, query logs và plan để kiểm tra.
+2026 Fixed Plan docs show that `ON CONFLICT` syntax, `EXCLUDED` assignments, multi-row forms, and `WHERE` clauses determine whether a query uses Fixed Plan or falls back to the general Query Engine. **Never assume a statement used Fixed Plan merely because it succeeded.** Verify via **`FixedQE DML RPS`** vs. **`QE DML RPS`** metrics, query logs, and plans.
 
-Nếu source events đến sai thứ tự, cần source_version/idempotency; Fixed Plan chỉ là tối ưu kỹ thuật, không thay logic bảo đảm dữ liệu đúng.
+If source events arrive out of order, you still need `source_version`/idempotency; Fixed Plan is an execution optimization, not a data-correctness guarantee.
 
-## 21. Materialized view, Dynamic Table và preaggregation
+## 21. Materialized Views, Dynamic Tables, and Pre-Aggregation
 
-Nếu một dashboard mỗi vài giây tính SUM trên 500 triệu rows, nên xem xét bảng tổng hợp trước:
+When a dashboard repeatedly computes `SUM` over 500 million rows every few seconds, consider pre-aggregation:
 
-| Công nghệ | Cách cập nhật | Trade-off |
-| --- | --- | --- |
-| Flink aggregation | Stream/window sang serving table | Quản lý checkpoint/late events |
-| Hologres materialized view | Tính sẵn kết quả theo loại MV hỗ trợ | Giới hạn query forms và base table updates |
-| Hologres Dynamic Table | Refresh tự động theo freshness policy | Refresh lag, compute/storage cost |
+| Technology | Update Mechanism | Trade-Offs |
+|---|---|---|
+| Flink aggregation | Stream/window writes to serving table | Manage checkpoints and late events |
+| Hologres materialized view | Precomputes supported MV definitions | Restricts query forms and base-table mutations |
+| Hologres Dynamic Table | Auto-refreshes per freshness policy | Refresh lag, compute/storage costs |
 
-### 21.1. Materialized view không nhận mọi SQL
+### 21.1. Materialized Views Have SQL Restrictions
 
-Một số real-time MV của Hologres chỉ hỗ trợ **một base table**, một tập aggregate và GROUP BY đơn giản, có yêu cầu base table append-only và hạn chế UPDATE/DELETE. Phải kiểm tra theo version; không giả định mọi JOIN phức tạp đều auto-maintained.
+Some Hologres real-time MVs support only a **single base table**, limited aggregates, and simple `GROUP BY`s, requiring append-only base tables and restricting `UPDATE`/`DELETE`. Check your version; never assume complex multi-table joins auto-maintain.
 
-### 21.2. Dynamic Table ở V3.1+
+### 21.2. Dynamic Tables in V3.1+
 
-Tài liệu tháng 10/2026 nêu Dynamic Table V3.1+ dùng cú pháp mới, có **freshness**, **auto_refresh_mode**, loại compute resource và các giới hạn incremental/full refresh. Ví dụ khái niệm dưới đây phải kiểm tra điều kiện hỗ trợ của query ở instance thực:
+October 2026 documentation introduces V3.1+ Dynamic Tables with **`freshness`**, **`auto_refresh_mode`**, compute resource choices, and incremental/full refresh limits. Verify support for the exact query on your instance before using this conceptual snippet:
 
 ~~~sql
--- Chỉ chạy trên sandbox Hologres V3.1+ nếu query được hỗ trợ.
+-- Run only on sandbox Hologres V3.1+ if the query form is supported.
 CREATE DYNAMIC TABLE public.ads_merchant_total
 WITH (
     freshness = '5 minutes',
@@ -868,343 +869,343 @@ WHERE status = 'PAID'
 GROUP BY merchant_id;
 ~~~
 
-**Freshness 5 phút là mục tiêu refresh**, không chứng minh mỗi event mới sẽ xuất hiện sau 5 giây. Dynamic Table có thể tiêu thụ compute serverless/local tùy policy.
+**5-minute freshness is a refresh target**, not a guarantee that every new event appears within 5 seconds. Dynamic Tables consume serverless or local compute depending on configuration.
 
-### 21.3. Lợi ích và giới hạn của aggregate
+### 21.3. Benefits and Limits of Pre-Aggregation
 
-Giả sử fact có 50 triệu rows/ngày, aggregate theo 2.000 merchants×24 giờ chỉ có khoảng **48.000 rows/ngày**. Dashboard có thể scan ít hơn nhiều nhưng cần tính toán refresh, backfill, late events và bảo đảm không double-count. Preaggregation **chuyển chi phí từ read time sang write/refresh time**.
+A fact table with 50 million rows/day aggregates down to ~**48,000 rows/day** across `2,000 merchants × 24 hours`. Dashboards scan vastly less data, yet you must account for refresh schedules, backfills, late events, and avoiding double-counts. Pre-aggregation **shifts compute cost from read time to write/refresh time**.
 
-## 22. Concurrency, nguồn lực và workload isolation
+## 22. Concurrency, Resources, and Workload Isolation
 
-Interactive analytics có thể vừa chịu queries từ BI, vừa tiếp nhận Flink data, vừa chạy backfill từ MaxCompute.
+An interactive analytics instance can face BI queries, Flink streaming writes, and MaxCompute backfills simultaneously.
 
-### 22.1. Ước lượng concurrent queries
+### 22.1. Estimating Concurrent Queries
 
-Với 400 queries/s và thời gian query trung bình 0,25 giây:
+At 400 queries/s with 0.25 s average duration:
 
 \[
-Concurrency_{\text{avg}}\approx400\times0,25=100
+Concurrency_{\text{avg}}\approx400\times0.25=100
 \]
 
-Đây là concurrency trung bình trong điều kiện ổn định, không phải maximum hay phép tính CU chuẩn. Query có nhiều JOIN, tail latency dài và bursts có thể tạo queue lớn.
+This represents steady-state average concurrency—not peak burst concurrency or an exact CU formula. Multi-join queries, long tail latencies, and traffic bursts build queues quickly.
 
-### 22.2. Cách hạn chế tác động lẫn nhau
+### 22.2. Mitigating Contention
 
-- Dùng marts/views và dashboard cache.
-- Hạn chế refresh cadence, trả các tập kết quả vừa đủ.
-- Giới hạn statement timeout và concurrency của clients.
-- Định danh nguồn query bằng application_name khi kết nối JDBC.
-- Đo Query Engine memory/CPU, queue, p95/p99 và Flink sink lag.
-- Chạy backfill ngoài giờ cao điểm hoặc cô lập compute khi SKU hỗ trợ.
-- Chỉ cấp quyền SELECT cho BI users.
+- Use semantic marts/views and dashboard caching.
+- Cap refresh cadences and return bounded result sets.
+- Configure statement timeouts and client concurrency limits.
+- Tag JDBC connections with `application_name` to identify callers.
+- Monitor Query Engine memory/CPU, queue wait, p95/p99, and Flink sink lag.
+- Run backfills off-peak or isolate compute where SKU supports it.
+- Grant BI users `SELECT`-only rights.
 
-### 22.3. Compute models cần xác minh
+### 22.3. Compute Models to Verify
 
-Tài liệu billing 2026 có các khái niệm **general-purpose instances, read replicas, virtual warehouse/compute group, reserved/elastic CU và serverless resources**. Không phải mọi SKU/region hỗ trợ toàn bộ. Mỗi cách cô lập query có thể phát sinh phí gateway, reserved hoặc elastic compute.
+2026 billing docs list **general-purpose instances, read replicas, virtual warehouses/compute groups, reserved/elastic CUs, and serverless resources**. Not all SKUs or Regions support every model. Query isolation options can incur extra gateway, reserved, or elastic compute fees.
 
-## 23. Bảo mật Hologres: RAM, SQL permissions và network
+## 23. Hologres Security: RAM, SQL Permissions, and Networking
 
-### 23.1. Nhiều lớp quyền
+### 23.1. Multiple Permission Layers
 
-| Lớp | Mục đích |
-| --- | --- |
-| **RAM** | Quản lý instance, billing, cloud resource actions |
-| **Hologres instance membership** | Danh tính phát triển và truy cập instance |
-| **SQL privileges** | SELECT/INSERT/UPDATE/CREATE trong DB/schema/table |
-| **MaxCompute/DLF permissions** | Quyền nguồn external data |
-| **Quick BI** | Workspace/dataset/view/export |
-| **VPC/whitelist/TLS** | Điều kiện mạng và bảo vệ đường truyền |
-| **Secrets/STS** | Credential và rotation |
+| Layer | Purpose |
+|---|---|
+| **RAM** | Instance lifecycle, billing, cloud resource actions |
+| **Hologres instance membership** | Developer and instance access identities |
+| **SQL privileges** | `SELECT`/`INSERT`/`UPDATE`/`CREATE` on DBs/schemas/tables |
+| **MaxCompute/DLF permissions** | Authorization on external data sources |
+| **Quick BI** | Workspace/dataset/view/export controls |
+| **VPC/whitelist/TLS** | Network boundaries and transport encryption |
+| **Secrets/STS** | Credentials and rotation |
 
-Có quyền Hologres Console không tự có quyền đọc mọi table; có SELECT internal table không đồng nghĩa được đọc external MaxCompute data.
+Having Hologres Console access does not automatically grant reads on every table; holding `SELECT` on an internal table does not grant reads on external MaxCompute data.
 
-### 23.2. BI role chỉ đọc
+### 23.2. Read-Only BI Role
 
 ~~~sql
--- Chỉ áp dụng nếu bi_reader tồn tại và principal có GRANT permission.
+-- Apply only if bi_reader exists and principal holds GRANT authority.
 GRANT USAGE ON SCHEMA public TO bi_reader;
 GRANT SELECT ON public.dim_merchant TO bi_reader;
 GRANT SELECT ON public.fact_order_line TO bi_reader;
 ~~~
 
-Hologres có simple permission và expert PostgreSQL-like authorization model; cách quản lý role có thể khác nhau. Không chạy GRANT trên production khi chưa review. Không dùng superuser cho mọi dashboard.
+Hologres offers simple permission models and expert PostgreSQL-like authorization models; role management differs accordingly. Never execute `GRANT` in production without review, and never share a superuser account across dashboards.
 
-### 23.3. Quản lý AccessKey và STS
+### 23.3. Managing AccessKeys and STS
 
-Tài liệu Hologres 2026 hỗ trợ đăng nhập theo cloud account/RAM user và các trường hợp RAM role/STS temporary credentials. Dùng credentials tạm để giảm rủi ro nhưng phải kiểm tra JWT/STS expiry và JDBC/BI connector refresh behavior. Không đưa AccessKey secret vào SQL logs, Git hoặc cấu hình public.
+2026 Hologres docs support cloud account/RAM user logins and RAM role/STS temporary credentials. Temporary credentials reduce risk, provided you verify JWT/STS expiration and JDBC/BI connector token refresh behavior. Never leak AccessKey secrets in SQL logs, Git, or public configs.
 
-### 23.4. VPC và TLS
+### 23.4. VPC and TLS
 
-1. Lấy endpoint/port từ Hologres Console.
-2. Dùng VPC endpoint cho ứng dụng ECS/ACK cùng mạng khi có thể.
-3. Kiểm tra DNS, SG/route, IP whitelist và source IP thật.
-4. Bật TLS với CA/hostname validation theo hướng dẫn sản phẩm.
-5. Tách production/sandbox roles và credentials.
-6. Không mở public CIDR vô hạn chỉ để sửa connection timeout.
+1. Retrieve endpoints/ports from the Hologres Console.
+2. Connect via VPC endpoints for ECS/ACK apps inside the same network.
+3. Verify DNS, SGs/routes, IP whitelists, and real egress source IPs.
+4. Enable TLS with CA/hostname verification per product instructions.
+5. Separate production and sandbox roles and credentials.
+6. Never open `0.0.0.0/0` public access just to troubleshoot timeouts.
 
-**Network và authorization là hai ranh giới khác nhau.** Mở port không cấp SELECT, cấp superuser không sửa lỗi route.
+**Network and authorization are separate boundaries.** Opening a port does not grant `SELECT`, and granting superuser does not fix routing.
 
-### 23.5. Dữ liệu nhạy cảm và tenants
+### 23.5. Sensitive Data and Multi-Tenancy
 
-- Không mở raw PII cho toàn BI.
-- Dùng safe views/row-level policies nếu tính năng hỗ trợ.
-- Áp dụng merchant/tenant authorization tại API.
-- Mask fields cần che, hạn chế export và audit người truy cập.
-- Không log password/signed URL/payment payload đầy đủ.
-- Với foreign database, quyền nguồn cần được cấu hình riêng.
+- Never expose raw PII across general BI datasets.
+- Use safe views or row-level policies where supported.
+- Enforce merchant/tenant authorization in APIs.
+- Mask sensitive fields, restrict exports, and audit access.
+- Never log passwords, signed URLs, or full payment payloads.
+- Configure source permissions independently for foreign databases.
 
-## 24. Data freshness và chất lượng dữ liệu
+## 24. Data Freshness and Data Quality
 
-Một câu SQL nhanh nhưng số liệu cũ hoặc sai vẫn là thất bại.
+Fast SQL returning stale or wrong numbers is still a failure.
 
-### 24.1. Các timestamp cần phân biệt
+### 24.1. Timestamps to Distinguish
 
-| Cột | Ý nghĩa |
-| --- | --- |
-| event_time | Thời điểm nghiệp vụ xảy ra |
-| source_version/commit_time | Thứ tự và thời điểm nguồn ghi |
-| ingest_time | Thời điểm data tới Hologres |
-| aggregate_refreshed_at | Khi mart phục vụ được cập nhật |
+| Column | Meaning |
+|---|---|
+| `event_time` | When the business action occurred |
+| `source_version`/`commit_time` | Source write sequence and commit timestamp |
+| `ingest_time` | When data arrived in Hologres |
+| `aggregate_refreshed_at` | When serving marts were last refreshed |
 
 \[
 FreshnessLag=T_{\text{visible at serving}}-T_{\text{source commit}}
 \]
 
-Cần đo p50/p95/p99 và kiểm tra skew theo source partitions/tenants. Một average lag 5 giây có thể che một merchant bị trễ 30 phút.
+Measure p50/p95/p99 and check skew across source partitions or tenants. A 5-second average lag can hide one merchant lagging 30 minutes behind.
 
-### 24.2. Late arrivals
+### 24.2. Late Arrivals
 
-Một order event 10:00 tới Flink lúc 10:12 có thể đến sau khi window 10:00 đóng. Phải thiết kế late update/retraction/correction hoặc hiển thị incomplete. Không silent drop event quan trọng.
+An order event from 10:00 arriving at Flink at 10:12 lands after the 10:00 window closed. Design late updates, retractions, corrections, or incomplete indicators—never silently drop critical events.
 
-### 24.3. Data quality gates
+### 24.3. Data Quality Gates
 
-- Counts và key uniqueness giữa source/sink.
-- SUM revenue đối chiếu theo timezone/currency/refund.
-- Null/invalid field và schema drift.
-- CDC lag, duplicate events, missing partitions.
+- Row counts and key uniqueness between source and sink.
+- Revenue `SUM` reconciled by timezone, currency, and refunds.
+- Null/invalid field detection and schema drift checks.
+- CDC lag, duplicate events, and missing partitions.
 - Source version monotonicity.
-- Orphan dimension keys sau JOIN.
-- Bảng aggregate so với raw facts trên sampled windows.
-- Security/PII masking và export policy.
+- Orphaned dimension keys after joins.
+- Sampled window comparisons between aggregates and raw facts.
+- Security/PII masking and export policy audits.
 
-### 24.4. Minh bạch với người xem
+### 24.4. Transparency with End Users
 
-Dashboard quan trọng nên hiển thị timestamp cập nhật gần nhất hoặc tình trạng “data delayed”. Đây là thiết kế dựa trên telemetry thật; không trình bày một biểu đồ thiếu 20 phút sự kiện như thể đó là giá trị hiện tại.
+Important dashboards should surface the latest refresh timestamp or a "data delayed" indicator grounded in real telemetry—never display numbers missing 20 minutes of events as if they were live totals.
 
-## 25. Sizing và chi phí Hologres
+## 25. Hologres Sizing and Cost
 
-Tài liệu Hologres billing cập nhật **23/07/2026** mô tả **Compute Units (CU)** và các mục tính phí compute, storage, backup snapshot, resource elasticity theo instance type. Trong cách định nghĩa của tài liệu, **1 CU tương đương 1 CPU core và 4 GB RAM** đối với mô hình được nêu. Đơn giá thay đổi theo **region, billing method, storage class, SKU và thời điểm**.
+Hologres billing docs updated **July 23, 2026** detail **Compute Units (CUs)** and billable items including compute, storage, backup snapshots, and elastic resources by instance type. In that model, **1 CU equals 1 CPU core and 4 GB RAM**. Unit prices vary by **Region, billing method, storage class, SKU, and date**.
 
-### 25.1. Các hạng mục cần dự toán
+### 25.1. Cost Items to Budget
 
-| Hạng mục | Yếu tố chi phí | Khi tăng |
-| --- | --- | --- |
-| Reserved/instance compute | CU-hours hoặc subscription | Chạy warehouse liên tục, tăng instance size |
-| Elastic compute | CU-hours theo tính năng | Scale khi peak hoặc job nặng |
-| Serverless compute | CU-hours cho tác vụ hỗ trợ | Dynamic Table refresh/batch theo policy |
-| Standard storage | Dung lượng dữ liệu/metadata được lưu | Tăng rows, indexes, retention |
-| Infrequent Access storage | Dữ liệu lạnh | Lịch sử cần giữ ít truy cập |
-| Backup snapshot storage | Dung lượng và retention | Sao lưu nhiều phiên bản |
-| Read replica/compute groups | Theo mô hình SKU | Workload isolation và HA/serving |
-| Query clients, Flink và nguồn ngoài | Phí của sản phẩm liên quan | Flink slots, MaxCompute jobs, OSS, networking |
+| Item | Cost Driver | Increases When |
+|---|---|---|
+| Reserved/instance compute | CU-hours or subscription | Always-on warehouses, larger instance sizes |
+| Elastic compute | Elastic CU-hours per feature | Peak scaling or heavy jobs |
+| Serverless compute | CU-hours for supported tasks | Dynamic Table refreshes/batches per policy |
+| Standard storage | Stored data/metadata bytes | More rows, indexes, longer retention |
+| Infrequent Access storage | Cold data | Retained history queried rarely |
+| Backup snapshot storage | Snapshot size and retention | Frequent/long-lived backups |
+| Read replicas/compute groups | Per SKU model | Workload isolation and HA/serving |
+| Query clients, Flink, external sources | Related service fees | Flink slots, MaxCompute jobs, OSS, networking |
 
-**Đừng tự mặc định Hologres ngừng tính phí mọi thứ khi pause instance.** Tài liệu pay-as-you-go nêu compute có thể dừng tính phí theo điều kiện pause, nhưng storage vẫn có thể tiếp tục được tính.
+**Do not assume pausing a Hologres instance stops all charges.** Pay-as-you-go docs note compute charges may pause under defined conditions while storage continues billing.
 
-### 25.2. Công thức compute đơn giản
+### 25.2. Simple Compute Formula
 
-Giả sử một instance được cấp **64 CU** và chạy **24 giờ/ngày trong 30 ngày**:
+Suppose an instance provisions **64 CUs** running **24 hours/day for 30 days**:
 
 \[
-ComputeHours=64\times24\times30=46.080\ \text{CU-hours}
+ComputeHours=64\times24\times30=46,080\ \text{CU-hours}
 \]
 
-Ước lượng chi phí:
+Estimated compute cost:
 
 \[
 Cost_{\text{compute}} =
 ComputeHours\times Rate_{\text{region/SKU}}
 \]
 
-**Chưa tính** storage, backup, elastic/serverless CU, gateway, discounts hoặc cross-product data transfer. Không đưa đơn giá USD cố định trong bài như thể mọi region có giá giống nhau.
+This **excludes** storage, backups, elastic/serverless CUs, gateways, discounts, and cross-service data transfer. Never quote a single fixed USD rate as universal across Regions.
 
-### 25.3. Giảm chi phí mà không phá SLO
+### 25.3. Cutting Cost Without Breaking SLOs
 
-1. Xác định top queries tiêu tốn nhiều CPU/scan bytes.
-2. Tối ưu distribution/clustering/event-time/bitmap đúng pattern.
-3. Giảm SELECT *, query fan-out và transfer kết quả lớn.
-4. Dùng preaggregation hoặc import subset của foreign data được truy vấn nhiều.
-5. Tách cold archive sang MaxCompute/OSS khi lợi ích vượt chi phí query chậm.
-6. Điều chỉnh BI cache/refresh interval và hạn chế query storms.
-7. Scale theo quan sát p95/p99, không theo một số CU “chuẩn”.
-8. Kiểm tra tiering, backup retention và snapshot usage theo chính sách.
-9. Giám sát Flink retries/late-data backfills gây compute tăng.
-10. Đo cost per correct dashboard query hoặc cost per million successful analytical requests.
+1. Identify top CPU- and scan-intensive queries.
+2. Align distribution, clustering, event-time, and bitmap properties to real patterns.
+3. Eliminate `SELECT *`, query fan-out, and large result transfers.
+4. Pre-aggregate or import hot subsets of heavily queried foreign data.
+5. Offload cold archives to MaxCompute/OSS when savings outweigh slower scans.
+6. Tune BI caching/refresh intervals to eliminate query storms.
+7. Size CUs from observed p95/p99 rather than arbitrary rules of thumb.
+8. Audit storage tiering, backup retention, and snapshot usage.
+9. Monitor Flink retries and late-data backfills that multiply write compute.
+10. Track cost per accurate dashboard query or per million successful analytical requests.
 
-### 25.4. Khi nào không nên thêm CU ngay?
+### 25.4. When Adding CUs Will Not Help Immediately
 
-Nếu một query luôn scatter vì distribution key sai, thêm CU có thể không làm mất chi phí shuffle. Nếu warehouse chậm vì Flink source lag thì thêm query CU không sửa freshness. **Xác định đúng bottleneck trước khi scale.**
+If a query scatters across shards due to a mismatched distribution key, adding CUs will not eliminate shuffle overhead. If freshness lags because Flink is backlogged, adding Hologres query CUs will not speed up ingestion. **Diagnose the real bottleneck before scaling.**
 
-## 26. Monitoring, alerting và runbook vận hành
+## 26. Monitoring, Alerting, and Operations Runbooks
 
-### 26.1. Bốn dashboard cần có
+### 26.1. Four Essential Dashboards
 
 **Query serving:**
 - QPS, active/queued queries, p50/p95/p99 SQL duration.
 - Failed/timeout/canceled queries.
-- Top SQL fingerprints và ứng dụng gửi query.
-- Query bytes scanned, shuffle, cache/index efficiency.
+- Top SQL fingerprints and calling applications.
+- Bytes scanned, shuffles, cache/index hit rates.
 - BI filter-to-render latency.
 
 **Ingestion:**
-- Flink source offset/lag, checkpoint failures, retries.
-- Sink records/s, batch flush delay, rejected/invalid rows.
-- Source event version/order và duplicate events.
+- Flink source offsets/lag, checkpoint failures, retries.
+- Sink records/s, batch flush delays, rejected/invalid rows.
+- Source event versions/ordering and duplicate rates.
 - End-to-end freshness p95/p99.
 
 **Compute/storage:**
 - CPU, memory, worker/shard skew, I/O.
-- CU/elastic resources consumption.
-- Table/partition storage, TTL, bitmap/index overhead.
-- Cold/IA accesses và snapshot storage.
+- CU and elastic resource consumption.
+- Table/partition storage, TTLs, bitmap/index overhead.
+- Cold/IA reads and snapshot storage.
 - Billing anomalies.
 
 **Security/correctness:**
-- Unauthorized SQL access, privileges/role changes.
-- Cross-tenant query attempts và data exports.
+- Unauthorized SQL access, privilege/role mutations.
+- Cross-tenant query attempts and data exports.
 - Data quality reconciliation failures.
-- Schema drift và external source permission failures.
-- Secret/token expiry và network changes.
+- Schema drift and external source permission failures.
+- Secret/token expiration and network changes.
 
-### 26.2. SQL diagnosis và query logs
+### 26.2. SQL Diagnosis and Query Logs
 
-Tài liệu Hologres năm 2026 mô tả **SQL Diagnosis**, **Query Insight** và bảng **hologres.hg_query_log** với các ngưỡng và retention **khác nhau theo version/config**. Không kết luận “không có slow query” chỉ vì một view logs trống: có thể các câu SQL không vượt ngưỡng ghi log hoặc user không đủ quyền.
+2026 Hologres documentation covers **SQL Diagnosis**, **Query Insight**, and **`hologres.hg_query_log`**, whose thresholds and retention **vary by version and config**. Never conclude "there are no slow queries" simply because a log view is empty—queries may fall below logging thresholds or your user may lack log read permissions.
 
-Dùng SQL diagnosis/HoloWeb để:
-- Xác định những queries tiêu tốn resources.
-- So trước/sau một bản release.
-- Xem failed statements, planning và execution.
-- Phân biệt query engine vs client fetching.
-- Theo dõi SQL fingerprints thay vì lưu toàn bộ values có PII.
+Use SQL Diagnosis/HoloWeb to:
+- Spot resource-heavy queries.
+- Compare performance before and after releases.
+- Inspect failed statements, planning, and execution.
+- Separate server execution from client fetching.
+- Track SQL fingerprints without storing raw PII literals.
 
-### 26.3. Một ngưỡng cảnh báo minh họa
+### 26.3. Illustrative Alert Thresholds
 
-| Cảnh báo | Điều kiện giả định | Phản ứng |
-| --- | --- | --- |
-| Dashboard p95 tăng | Trên 2 s liên tục 10 phút | Kiểm tra queue, SQL plan, CU |
-| Freshness vượt SLO | p95 ingest lag trên 30 s | Xem Flink source/checkpoints/sink |
-| Flink sink errors | Error tăng đột biến | Xem auth, schema, upsert policy |
-| BI query storm | Concurrency trên ngưỡng đã đo | Throttle, cache, limit widgets |
-| Data quality mismatch | Revenue totals lệch ngưỡng | Dừng publish numbers, reconcile |
-| Storage tăng bất thường | Daily GB growth cao | Indexes, TTL, snapshots, backfill |
-| External read lỗi | MaxCompute/DLF denied/timeout | IAM/role, source health, region |
+| Alert | Hypothetical Condition | Action |
+|---|---|---|
+| Dashboard p95 spike | Above 2 s for 10 min | Check queues, SQL plans, CUs |
+| Freshness SLA breach | p95 ingest lag over 30 s | Check Flink source/checkpoints/sink |
+| Flink sink errors | Sharp error spike | Check auth, schemas, upsert policy |
+| BI query storm | Concurrency above baseline limit | Throttle, cache, trim widgets |
+| Data quality mismatch | Revenue totals deviate beyond threshold | Halt publication, reconcile |
+| Abnormal storage growth | High daily GB growth | Inspect indexes, TTL, snapshots, backfills |
+| External read failure | MaxCompute/DLF denied/timeout | Check IAM/roles, source health, Region |
 
-Các ngưỡng đều **ví dụ**. Một dashboard thanh toán có SLO nghiêm ngặt hơn một dashboard internal marketing.
+Thresholds are **examples**. A payments dashboard carries stricter SLOs than an internal marketing dashboard.
 
-## 27. Backup, phục hồi và tính sẵn sàng
+## 27. Backup, Recovery, and Availability
 
-Hologres là dịch vụ managed, nhưng việc có multiple replicas/managed storage không bảo vệ khỏi mọi lỗi nghiệp vụ hoặc sự cố xóa dữ liệu.
+Hologres is a managed service, yet built-in replicas and managed storage do not protect against application logic bugs or accidental deletions.
 
-### 27.1. Phân biệt các mục tiêu
+### 27.1. Distinguishing Objectives
 
-- **Availability:** query service còn nhận request không?
-- **Durability:** dữ liệu đã ghi có được giữ theo semantics sản phẩm không?
-- **Backup:** có bản sao lịch sử phục hồi khi xóa nhầm không?
-- **DR:** mất AZ/region có đường phục hồi hay không?
-- **Rebuild:** các derived tables có thể tái tạo từ source data/CDC không?
-- **Data correctness:** aggregate sau rebuild có tương đương nguồn không?
+- **Availability:** can the query engine accept requests?
+- **Durability:** are committed writes retained per product guarantees?
+- **Backup:** do historical copies exist to restore accidental deletes?
+- **DR:** is there a recovery path if an AZ or Region fails?
+- **Rebuild:** can derived tables be reconstructed from raw sources/CDC?
+- **Data correctness:** do rebuilt aggregates reconcile accurately with the source?
 
-### 27.2. Một chiến lược recovery phù hợp warehouse
+### 27.2. Warehouse Recovery Strategy
 
-1. OLTP source giữ transaction history/backup theo chính sách.
-2. Stream có retention/checkpoint và khả năng replay.
-3. MaxCompute/OSS lưu dữ liệu raw/lịch sử đủ để backfill.
-4. Hologres managed snapshots/backup theo SKU và retention được xác minh.
-5. Có scripts/queries kiểm chứng row counts, totals, source versions.
-6. Có staged restore/rebuild sang dataset mới trước khi cutover dashboard.
-7. Có runbook cho lỗi VPC, region, RAM permissions và BI datasource.
+1. OLTP sources keep transaction history/backups per policy.
+2. Streams maintain retention, checkpoints, and replayability.
+3. MaxCompute/OSS keep historical raw data for backfills.
+4. Hologres managed snapshots/backups are verified for your SKU and retention.
+5. Validation scripts verify row counts, totals, and source versions.
+6. Stage restores/rebuilds into new datasets before cutting over dashboards.
+7. Maintain runbooks covering VPC, Region, RAM permissions, and BI datasources.
 
-**Replication không thay backup, và backup không thay khả năng tái tạo dữ liệu đúng từ source.**
+**Replication does not replace backups, and backups do not replace reproducible rebuilds from authoritative sources.**
 
-### 27.3. RPO/RTO và freshness không giống nhau
+### 27.3. RPO/RTO vs. Freshness
 
-| Chỉ số | Câu hỏi |
-| --- | --- |
-| RPO | Mất tối đa bao nhiêu dữ liệu sau recovery? |
-| RTO | Sau bao lâu dashboard/API phục vụ lại? |
-| Freshness SLO | Dữ liệu nguồn mới mất bao lâu để hiện trong hệ thống đang khỏe? |
-| Recovery correctness | Dữ liệu sau restore có đối chiếu khớp business invariants? |
+| Metric | Question |
+|---|---|
+| RPO | Maximum acceptable data loss on recovery? |
+| RTO | Maximum downtime before dashboards/APIs recover? |
+| Freshness SLO | Normal source-to-serving delay when healthy? |
+| Recovery correctness | Do restored datasets satisfy business invariants? |
 
-Một Hologres instance được restore nhanh nhưng chỉ có dữ liệu hôm trước có thể vi phạm freshness ngay sau recovery. Cần replay CDC/backfill trong recovery plan.
+A fast instance restore holding only yesterday's snapshot still breaks freshness immediately after recovery unless CDC replay and backfills catch up.
 
-### 27.4. Không thử xóa production để diễn tập
+### 27.4. Never Practice Deletion Drills in Production
 
-Restore drill nên:
-- Chọn sandbox hoặc data snapshot không nhạy cảm.
-- Phục hồi vào instance/database/schema test khác.
-- Đo thời gian và chi phí thật.
-- Kiểm tra network, BI connection, SQL permissions.
-- Đối chiếu aggregates và source versions.
-- Cleanup tài nguyên thử đúng quy trình.
+Restore drills should:
+- Target a sandbox or non-sensitive snapshot.
+- Restore into a separate test instance/database/schema.
+- Measure real elapsed time and cost.
+- Verify networking, BI connectivity, and SQL permissions.
+- Reconcile aggregates and source versions.
+- Clean up test resources cleanly afterward.
 
-## 28. Troubleshooting theo lớp
+## 28. Layer-by-Layer Troubleshooting
 
-| Triệu chứng | Nguyên nhân hay gặp | Cách kiểm tra |
-| --- | --- | --- |
-| JDBC connection timeout | VPC/DNS/SG/whitelist/port | Endpoint đúng, test TCP/TLS |
-| Authentication failed | AccessKey/STS/role sai hoặc hết hạn | Credential lifecycle, instance membership |
-| Permission denied | Thiếu database/schema/table GRANT | SQL privileges và RAM role source |
-| CREATE TABLE property error | Version thấp hoặc property không hợp lệ | Hologres engine version, DDL docs |
-| BI query rất chậm | SELECT *, shuffle, fan-out, query storm | EXPLAIN, SQL diagnosis, BI concurrency |
-| Point lookup chậm | Column store hoặc PK/distribution key không phù hợp | Orientation, row store và Fixed Plan |
-| Flink sink không ghi | Connector/version/schema/credential | Sink logs, retries, error code |
-| Data mới chưa hiển thị | CDC lag, checkpoint hoặc refresh lag | Source offset, sink visibility, mart refresh |
-| Dashboard sum bị gấp đôi | Join fact khác grain hoặc duplicate CDC | Business keys, dedup, source checks |
-| Source status mới bị lùi | Event out-of-order | Version-aware upsert |
-| SQL rollback không hoàn tác | Hologres DML semantics | Reconcile/rebuild, không dùng OLTP transaction |
-| Foreign table denied | MaxCompute/DLF source quyền thiếu | Source grants, role mapping |
-| Hologres storage tăng quá nhanh | Hybrid copies, indexes, TTL, snapshots | Table storage and lifecycle |
-| CU tăng nhưng p99 không giảm | Hot shard, query shape, network, BI rendering | Plan, skew, load test |
-| Dynamic Table stale | Refresh job lỗi, compute hoặc unsupported query | Refresh status, resource/limits |
-| MaxCompute external query chậm | Remote scan, pushdown/partition pruning | Query plan, import hot data |
-| Billing cao khi ít queries | Instance CU-hours, storage vẫn tính | Billing breakdown, pause/scale rules |
+| Symptom | Common Cause | How to Check |
+|---|---|---|
+| JDBC connection timeout | VPC/DNS/SG/whitelist/port | Verify endpoint, test TCP/TLS |
+| Authentication failed | Wrong or expired AccessKey/STS/role | Credential lifecycle, instance membership |
+| Permission denied | Missing DB/schema/table `GRANT` | SQL privileges and source RAM roles |
+| `CREATE TABLE` property error | Older version or invalid property syntax | Hologres engine version, DDL docs |
+| BI query very slow | `SELECT *`, shuffles, fan-out, query storms | `EXPLAIN`, SQL diagnosis, BI concurrency |
+| Point lookups slow | Column store or wrong PK/distribution key | Orientation, row store, Fixed Plan |
+| Flink sink not writing | Connector/version/schema/credentials | Sink logs, retries, error codes |
+| New data missing | CDC lag, checkpoints, or refresh lag | Source offsets, sink visibility, mart refresh |
+| Dashboard sum doubled | Joining facts at different grains or duplicate CDC | Business keys, dedup, source checks |
+| Order status regressed | Out-of-order events | Version-aware upserts |
+| SQL `ROLLBACK` did not undo writes | Hologres DML semantics | Reconcile/rebuild; avoid OLTP transaction patterns |
+| Foreign table denied | Missing MaxCompute/DLF source permissions | Source grants, role mappings |
+| Hologres storage growing fast | Hybrid duplicates, indexes, TTL, snapshots | Table storage and lifecycle |
+| Adding CUs doesn't lower p99 | Hot shard, query shape, network, BI render | Plans, skew, load testing |
+| Dynamic Table stale | Refresh job errors, compute, unsupported SQL | Refresh status, resources/limits |
+| MaxCompute external query slow | Remote scan, missing pushdown/pruning | Query plan, import hot subsets |
+| High bill with low query rate | Instance CU-hours and persistent storage | Billing breakdown, pause/scale rules |
 
-### 28.1. Sơ đồ xử lý
+### 28.1. Diagnostic Flowchart
 
 ~~~mermaid
 flowchart TD
-    A["Dashboard sai hoặc chậm"] --> B{"Số liệu sai/cũ?"}
-    B -->|Có| C["CDC lag, dedup, schema, semantic definitions"]
-    B -->|Không| D{"SQL server chậm?"}
-    D -->|Có| E["EXPLAIN, skew, storage layout, concurrency"]
-    D -->|Không| F["BI render, network, client fetching"]
-    C --> G["Source reconcile và sửa pipeline"]
-    E --> H["Tối ưu query/table hoặc scale đúng tài nguyên"]
-    F --> I["Giảm transfer, cache, widget cadence"]
-    G --> J["Đo lại accuracy, freshness và SLO"]
+    A["Dashboard wrong or slow"] --> B{"Wrong or stale numbers?"}
+    B -->|Yes| C["CDC lag, dedup, schema, semantic definitions"]
+    B -->|No| D{"SQL server slow?"}
+    D -->|Yes| E["EXPLAIN, skew, storage layout, concurrency"]
+    D -->|No| F["BI render, network, client fetching"]
+    C --> G["Source reconcile and fix pipeline"]
+    E --> H["Tune query/table or scale right resource"]
+    F --> I["Cut transfer, add cache, tune widget cadence"]
+    G --> J["Re-measure accuracy, freshness, and SLOs"]
     H --> J
     I --> J
 ~~~
 
-Không chỉnh nhiều yếu tố cùng lúc. Nếu bạn vừa tăng CU, đổi key distribution, đổi Flink sink và tắt cache, khó xác định nguyên nhân nào thật sự cải thiện hệ thống.
+Never change multiple variables simultaneously. Increasing CUs, changing distribution keys, altering Flink sinks, and disabling caches all at once makes it impossible to tell which change actually fixed the problem.
 
-## 29. Bài thực hành A: tạo bảng, nhập dữ liệu và so SQL
+## 29. Lab A: Creating Tables, Loading Data, and Comparing SQL
 
-**Môi trường:** Hologres instance **sandbox** đã được cấp quyền, ở region/VPC phù hợp. Nếu chưa có instance, thực hiện phần thiết kế/giải thích SQL và ghi rõ chưa đo thật.
+**Environment:** an authorized **sandbox** Hologres instance in a matching Region/VPC. If no instance is available, complete the SQL design and explanations while clearly noting no live benchmarks were run.
 
-### 29.1. Chuẩn bị
+### 29.1. Setup
 
-1. Xác minh engine version (V2.1+ cho dạng WITH).
-2. Tạo database/schema/test role được phép.
-3. Xác minh endpoint VPC, SSL/TLS và SQL client HoloWeb hoặc psql.
-4. Giới hạn CU, thời gian test và ngân sách.
-5. Tạo bảng **dim_merchant** (row) và **fact_order_line** (column) từ các ví dụ.
-6. Tạo data giả, không dùng PII/real orders.
-7. Không dùng production SQL identity hoặc database root.
+1. Verify engine version (V2.1+ for `WITH` syntax).
+2. Create an authorized database/schema/test role.
+3. Verify VPC endpoint, SSL/TLS, and HoloWeb or `psql` access.
+4. Cap CUs, test duration, and budget.
+5. Create `dim_merchant` (row) and `fact_order_line` (column) from earlier examples.
+6. Generate synthetic data with zero PII or real orders.
+7. Never use production SQL identities or database root accounts.
 
-### 29.2. Dữ liệu mẫu
+### 29.2. Sample Data
 
 ~~~sql
--- Chỉ dành cho sandbox, insert vào bảng đã tạo.
+-- Sandbox only; insert into pre-created tables.
 INSERT INTO public.dim_merchant
     (merchant_id, merchant_name, merchant_tier, region_code, updated_at)
 VALUES
@@ -1223,91 +1224,91 @@ VALUES
      99000, 'PAID');
 ~~~
 
-### 29.3. Các câu cần thực hiện
+### 29.3. Queries to Execute
 
-- SELECT theo PK merchant_id ở row table.
-- GROUP BY merchant_id, status theo column fact.
-- JOIN fact và dimension theo merchant_id.
-- Chạy EXPLAIN các câu đó.
-- So plan giữa một query có time predicate và không có.
-- Đánh giá distribution key đang là order_id có gây shuffle ở JOIN merchant_id không.
-- Đề xuất bản thiết kế table thứ hai (không tự sửa bảng đang dùng).
-- Ghi time-to-first-row và end-to-end p95 với data test đủ lớn theo ngân sách.
+- `SELECT` by PK `merchant_id` on the row table.
+- `GROUP BY merchant_id, status` on the column fact table.
+- `JOIN` fact and dimension on `merchant_id`.
+- Run `EXPLAIN` on each query.
+- Compare plans with vs. without a time predicate.
+- Evaluate whether distributing the fact table by `order_id` forces a shuffle when joining on `merchant_id`.
+- Propose a second table design (without altering the live table in-place).
+- Record time-to-first-row and end-to-end p95 on a budget-approved test dataset.
 
-### 29.4. Bảng báo cáo
+### 29.4. Report Table
 
-| Test | Orientation | Filter/JOIN | Scan/shuffle | p95 thực đo | Nhận xét |
-| --- | --- | --- | --- | --- | --- |
+| Test | Orientation | Filter/JOIN | Scan/Shuffle | Measured p95 | Notes |
+|---|---|---|---|---|---|
 | Merchant lookup | row | PK | ... | ... | ... |
 | Revenue group | column | time/status | ... | ... | ... |
-| Merchant join | column + row | merchant_id | ... | ... | ... |
+| Merchant join | column + row | `merchant_id` | ... | ... | ... |
 
-**Không bịa số đo.** Dataset ba dòng chỉ kiểm tra cú pháp/logic, không có ý nghĩa để kết luận hiệu năng.
+**Never fabricate measurements.** A three-row dataset validates syntax and logic only—never performance.
 
-## 30. Bài thực hành B: pipeline và độ mới dữ liệu
+## 30. Lab B: Pipeline and Data Freshness
 
-### 30.1. Mục tiêu
+### 30.1. Objective
 
-Mô phỏng nguồn order changes và Hologres current-state/analytics, sau đó đo:
+Simulate an order-change stream into Hologres current-state/analytics tables and measure:
 - Source-to-sink lag.
 - Duplicate rate.
 - Out-of-order handling.
 - Dashboard/query latency.
-- Khả năng hồi phục sau Flink restart.
+- Recovery after a Flink restart.
 
-### 30.2. Quy trình
+### 30.2. Procedure
 
-1. Tạo source events giả trong môi trường sandbox.
-2. Dùng Flink CDC hoặc stream source/connector được hỗ trợ.
-3. Khai báo sink Hologres với PK/order version.
-4. Insert event status CREATED version 1.
-5. Update status PAID version 2.
-6. Replay version 1 sau version 2.
-7. Kiểm chứng current state không bị lùi; nếu có, sửa logic hợp nhất.
-8. Tạm dừng job và khởi chạy lại để quan sát checkpoint/replay.
-9. Đo freshness p50/p95/p99 qua event timestamps.
-10. Đối chiếu tổng doanh thu trong Hologres với source truth.
+1. Generate synthetic source events in the sandbox.
+2. Connect a supported Flink CDC or streaming source connector.
+3. Configure the Hologres sink with PK and order version.
+4. Insert event `status=CREATED`, `version=1`.
+5. Update `status=PAID`, `version=2`.
+6. Replay `version=1` after `version=2`.
+7. Verify current state does not regress; if it does, fix the merge logic.
+8. Pause and restart the Flink job to observe checkpoints/replays.
+9. Measure p50/p95/p99 freshness using event timestamps.
+10. Reconcile total Hologres revenue against the source truth.
 
-### 30.3. Các câu hỏi đánh giá
+### 30.3. Evaluation Questions
 
-- Vì sao write mới trong RDS chưa xuất hiện ngay ở Hologres?
-- Connector có bảo đảm semantics gì khi retry?
-- Khi event không có source version, có thể dedup chính xác không?
-- Nếu dashboard refresh mỗi 2 giây nhưng data lag 30 giây, tăng CU có giải quyết không?
-- Nếu một batch backfill cũ chạy, làm sao bảo vệ current state?
+- Why doesn't a new write in RDS appear instantaneously in Hologres?
+- What semantics does the connector guarantee on retries?
+- Without a source version, can out-of-order events be deduplicated reliably?
+- If a dashboard refreshes every 2 seconds while data lags by 30 seconds, does adding CUs help?
+- How do you protect current state when an older batch backfill runs?
 
-## 31. Bài thực hành C: MaxCompute foreign table và Quick BI
+## 31. Lab C: MaxCompute Foreign Tables and Quick BI
 
-**Điều kiện:** Có MaxCompute sandbox project/table và Hologres/Quick BI account được phép; nếu không, vẽ kiến trúc và ghi các bước thiết kế chứ không tự tạo tài nguyên thanh toán.
+**Prerequisites:** an authorized MaxCompute sandbox project/table and Hologres/Quick BI accounts; otherwise, produce the architectural diagrams and step-by-step designs without spinning up paid resources.
 
-1. Tạo bảng lịch sử không nhạy cảm trong MaxCompute.
-2. Cấp quyền nguồn đúng account/role.
-3. Tạo foreign table trong Hologres.
-4. Query lịch sử bằng SQL, đo remote query latency.
-5. Import một subset nhỏ vào internal table để so kết quả/plan.
-6. Tạo serving aggregate table cho 7 ngày gần nhất.
-7. Kết nối Quick BI vào schema chỉ đọc.
-8. Tạo dashboard có filter merchant, time window và category.
-9. Đo khi một người dùng so với nhiều người dùng đồng thời.
-10. Kiểm tra metric accuracy, external table permissions, BI export controls.
-11. Lập dự toán CU/storage/refresh cost.
-12. Dọn sandbox resources đúng quyền/chi phí.
+1. Create a non-sensitive historical table in MaxCompute.
+2. Grant source permissions to the appropriate account/role.
+3. Create a foreign table in Hologres.
+4. Query history via SQL and measure remote query latency.
+5. Import a small subset into an internal table to compare results and plans.
+6. Build a serving aggregate table for the last 7 days.
+7. Connect Quick BI to a read-only schema.
+8. Build a dashboard with merchant, time window, and category filters.
+9. Compare single-user vs. concurrent-user query behavior.
+10. Verify metric accuracy, external table permissions, and BI export controls.
+11. Estimate CU, storage, and refresh costs.
+12. Clean up sandbox resources per permissions and budget.
 
-## 32. Case study: dashboard bán hàng thời gian thực
+## 32. Case Study: Real-Time Sales Dashboard
 
-### 32.1. Bối cảnh giả định
+### 32.1. Hypothetical Context
 
-Một nền tảng bán hàng trên Alibaba Cloud:
-- Spring Boot APIs trên ACK, dữ liệu giao dịch ở RDS.
-- 5 triệu order events/ngày; peak 10.000 events/giây.
-- Historical orders trên MaxCompute/OSS.
-- 400 nhân viên quản trị và đối tác xem dashboards theo merchant/region.
-- Cần drill-down p95 dưới 800 ms, freshness p95 dưới 20 giây.
-- Có refunds, duplicate CDC events và late events.
+An e-commerce platform on Alibaba Cloud:
+- Spring Boot APIs on ACK, transactions in RDS.
+- 5 million order events/day; 10,000 events/s peak.
+- Historical orders in MaxCompute/OSS.
+- 400 internal admins and merchant partners viewing dashboards by merchant/region.
+- Target drill-down p95 under 800 ms; freshness p95 under 20 seconds.
+- Must tolerate refunds, duplicate CDC events, and late arrivals.
 
-Các thông số trên là **đầu bài** cần kiểm thử, không phải benchmark đã đo.
+These specs are **design inputs** to test, not measured benchmarks.
 
-### 32.2. Kiến trúc đề xuất
+### 32.2. Recommended Architecture
 
 ~~~mermaid
 flowchart TD
@@ -1324,97 +1325,97 @@ flowchart TD
     BATCH --> OSS["OSS historical lake"]
 ~~~
 
-### 32.3. Quyết định thiết kế
+### 32.3. Design Decisions
 
-1. Giao dịch thanh toán **commit tại RDS**, không tại Hologres.
-2. Flink CDC giữ PK và source_version để xử lý replay.
-3. Dùng column fact cho doanh thu và row dimension merchant lookup.
-4. Tách bảng append-only event history khỏi current-state upsert.
-5. Chọn distribution key theo query thực tế; tránh merchant VIP tạo hot shard.
-6. Tạo aggregate merchant×hour để giảm BI scans.
-7. Giữ dữ liệu raw lịch sử ở MaxCompute/OSS, import hot subset.
-8. Cấp BI SELECT trên views/marts, không truy cập PII.
-9. Dashboard hiển thị data freshness và source-time watermark.
-10. Chạy workload test với BI concurrency, Flink peak và batch backfill cùng lúc.
+1. Payment transactions **commit in RDS**, never in Hologres.
+2. Flink CDC preserves PK and `source_version` to handle replays safely.
+3. Use column facts for revenue and row dimensions for merchant lookups.
+4. Separate append-only event history from current-state upsert tables.
+5. Pick distribution keys per actual queries while guarding against VIP merchant hot shards.
+6. Materialize `merchant × hour` aggregates to minimize BI scans.
+7. Keep raw history in MaxCompute/OSS and import only the hot subset.
+8. Grant BI `SELECT` on views/marts without PII exposure.
+9. Display data freshness and source-time watermarks on dashboards.
+10. Load-test BI concurrency, peak Flink ingestion, and batch backfills simultaneously.
 
-### 32.4. Cách xử lý lỗi
+### 32.4. Handling Failures
 
-- Nếu Flink lag: kiểm tra CDC source, checkpoint, backpressure, sink; không chỉ tăng Hologres CU.
-- Nếu revenue bị nhân đôi: kiểm tra grain của fact, CDC replay và payment/refund semantics.
-- Nếu dashboard p99 tăng: xem query storm, scan/shuffle, distribution và BI rendering.
-- Nếu role bị thu hồi: kiểm tra SQL privilege, RAM/STS và MaxCompute external source separately.
-- Nếu mất serving table: restore/rebuild từ raw/CDC và xác minh business totals trước cutover.
+- If Flink lags: inspect CDC source, checkpoints, backpressure, and sink—do not just add Hologres CUs.
+- If revenue doubles: inspect fact grain, CDC replay, and payment/refund semantics.
+- If dashboard p99 spikes: check query storms, scans/shuffles, distribution, and BI rendering.
+- If a role fails: check SQL privileges, RAM/STS, and MaxCompute external source permissions independently.
+- If a serving table is lost: restore/rebuild from raw/CDC and verify business totals prior to cutover.
 
-## 33. Các ngộ nhận thường gặp
+## 33. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
-| --- | --- |
-| “Hologres là PostgreSQL managed đầy đủ” | Tương thích protocol/SQL ở mức được hỗ trợ; DML rollback khác OLTP |
-| “Có SQL thì query nào cũng nhanh” | Cần storage layout, pruning, distribution, CU và plan |
-| “Data đến warehouse tức thời” | CDC/Flink/checkpoint/sink có lag |
-| “Column store tốt cho mọi query” | Row store phù hợp PK lookups, hybrid có trade-off |
-| “Hybrid miễn phí vì vừa row vừa column” | Tăng storage/write overhead |
-| “Dùng cùng distribution key chắc chắn local JOIN” | Cần shard layout/table group và plan |
-| “UPSERT tự chống dữ liệu đến sai thứ tự” | Cần source version và merge policy |
-| “Flink exactly-once nghĩa không double-count” | Cần end-to-end idempotency/business validation |
-| “Foreign table đã copy dữ liệu vào Hologres” | Foreign đọc từ MaxCompute/DLF theo quyền nguồn |
-| “Quick BI là nguồn dữ liệu” | BI chỉ query/present; semantics nằm ở data model |
-| “Dynamic Table freshness là từng event realtime” | Refresh policy có lag và eligibility |
-| “Thêm CU tự giải quyết lỗi doanh thu” | Lỗi correctness cần reconciliation |
-| “Dùng @Transactional có thể rollback Hologres INSERT” | Không như PostgreSQL OLTP theo JDBC docs |
-| “RAM Console permission là đủ đọc mọi bảng” | Cần instance/SQL permissions |
-| “Tắt compute không còn storage fees” | Storage có thể tiếp tục tính phí |
-| “Backup là đủ, không cần replay” | Warehouse derived data cần kiểm tra completeness/late events |
+| Misconception | Accurate Understanding |
+|---|---|
+| "Hologres is fully managed OLTP PostgreSQL" | Protocol/SQL compatible within supported scope; DML rollback differs from OLTP |
+| "Having SQL makes every query fast" | Speed requires proper storage layout, pruning, distribution, CUs, and plans |
+| "Data enters the warehouse instantaneously" | CDC/Flink/checkpoints/sinks introduce lag |
+| "Column stores win for all queries" | Row stores excel at PK lookups; hybrid trades storage/write overhead |
+| "Hybrid is free because it has both row and column" | Increases storage and write overhead |
+| "Matching distribution keys always guarantees local JOINs" | Depends on shard layout, table groups, and query plans |
+| "UPSERT automatically prevents out-of-order regressions" | Requires `source_version` and conditional merge policies |
+| "Flink exactly-once guarantees no double-counting" | Still requires end-to-end idempotency and business validation |
+| "A foreign table copies data into Hologres" | Foreign tables read from MaxCompute/DLF using source permissions |
+| "Quick BI is the source of truth" | BI only queries/visualizes; semantics live in the data model |
+| "Dynamic Table freshness means per-event real-time" | Refresh policies carry lag and query eligibility limits |
+| "Adding CUs fixes wrong revenue totals" | Correctness issues require reconciliation |
+| "`@Transactional` rolls back Hologres `INSERT`s" | Not like OLTP PostgreSQL per JDBC docs |
+| "RAM Console access allows reading any table" | Requires instance and SQL permissions |
+| "Stopping compute stops storage fees" | Storage fees continue accruing |
+| "Backups alone suffice without replay" | Derived warehouse data needs completeness and late-event verification |
 
-## 34. Checklist production và tài liệu tham khảo
+## 34. Production Checklist and Official References
 
-### 34.1. Checklist triển khai
+### 34.1. Deployment Checklist
 
-- [ ] Đã phân biệt Hologres interactive serving với OLTP transaction source.
-- [ ] Có mục tiêu query latency, freshness, concurrency và correctness rõ ràng.
-- [ ] Đã xác minh instance version, SKU, region, VPC endpoint và CU.
-- [ ] Có kiến trúc Flink/CDC/MaxCompute và dữ liệu lịch sử OSS phù hợp.
-- [ ] Bảng có grain/primary key/partition strategy được phê duyệt.
-- [ ] Row/column/hybrid được chọn theo query pattern và cost.
-- [ ] Distribution, clustering, event-time, bitmap và dictionary properties đã review.
-- [ ] Đã chạy EXPLAIN cho hot queries và kiểm tra skew/shuffle.
-- [ ] Có source_version/idempotent upsert/reconciliation cho streaming.
-- [ ] Không dùng DML Hologres với kỳ vọng multi-statement rollback.
-- [ ] Đã tách append-only event history và current state khi cần.
-- [ ] Bảng aggregate/MV/Dynamic Table có refresh semantics và test late events.
-- [ ] MaxCompute foreign tables/external databases có source permissions chính xác.
-- [ ] Quick BI users chỉ có quyền được phép đọc views/datasets.
-- [ ] VPC/whitelist/TLS/SQL roles/STS credentials có rotation và audit.
-- [ ] Có monitoring riêng query latency, ingest lag, BI render, SQL failures.
-- [ ] Đã tính concurrency/query storm, batch backfill và isolation.
-- [ ] Có backup/rebuild/replay và data quality checks theo RPO/RTO.
-- [ ] Đã kiểm tra billing compute CU, storage, IA, snapshots, elastic/serverless.
-- [ ] Có benchmark sandbox, không copy benchmark marketing làm SLA.
-- [ ] Có owner/runbook, bảng điều khiển freshness và quy trình incident.
+- [ ] Clearly separated Hologres interactive serving from OLTP transactional sources.
+- [ ] Defined explicit query latency, freshness, concurrency, and correctness targets.
+- [ ] Verified instance version, SKU, Region, VPC endpoint, and CU allocation.
+- [ ] Aligned Flink/CDC/MaxCompute pipelines with OSS historical storage.
+- [ ] Approved table grain, primary keys, and partition strategies.
+- [ ] Selected row/column/hybrid orientations based on query mix and cost.
+- [ ] Reviewed distribution, clustering, event-time, bitmap, and dictionary properties.
+- [ ] Verified hot queries with `EXPLAIN` and checked for skew/shuffles.
+- [ ] Enforced `source_version`, idempotent upserts, and streaming reconciliation.
+- [ ] Ensured no code assumes multi-statement DML rollback in Hologres.
+- [ ] Separated append-only event history from current-state tables where needed.
+- [ ] Tested aggregate/MV/Dynamic Table refresh semantics with late events.
+- [ ] Configured accurate source permissions for MaxCompute foreign tables/external DBs.
+- [ ] Restricted Quick BI users strictly to approved read-only views/datasets.
+- [ ] Implemented VPC, whitelists, TLS, SQL roles, and STS credential rotation/auditing.
+- [ ] Monitored query latency, ingest lag, BI render times, and SQL errors separately.
+- [ ] Sized for concurrency/query storms, batch backfills, and workload isolation.
+- [ ] Tested backups/rebuilds/replays and DQ checks against RPO/RTO.
+- [ ] Audited compute CU, storage, IA, snapshot, elastic, and serverless billing.
+- [ ] Built sandbox benchmarks rather than copying marketing numbers as SLAs.
+- [ ] Assigned owners, runbooks, freshness indicators, and incident workflows.
 
-### 34.2. Tài liệu chính thức Alibaba Cloud (đối chiếu 2026)
+### 34.2. Official Alibaba Cloud Documentation (2026 Reference)
 
-1. [What is Hologres?](https://www.alibabacloud.com/help/en/hologres/product-overview/what-is-hologres) — mục đích interactive analytics và integrations.
-2. [Set up data orientation](https://www.alibabacloud.com/help/en/hologres/user-guide/storage-models-of-tables) — row/column/hybrid, giới hạn và chi phí.
-3. [CREATE TABLE](https://www.alibabacloud.com/help/en/hologres/developer-reference/create-tables) — syntax/properties V2.1+.
-4. [Table property best practices](https://www.alibabacloud.com/help/en/hologres/user-guide/guide-on-scenario-specific-table-creation-and-tuning) — distribution, clustering, pruning và query patterns.
-5. [Distribution key](https://www.alibabacloud.com/help/en/hologres/user-guide/distribution-key) — sharding, join và skew.
-6. [Primary key](https://www.alibabacloud.com/help/en/hologres/user-guide/primary-key) — key và table properties.
+1. [What is Hologres?](https://www.alibabacloud.com/help/en/hologres/product-overview/what-is-hologres) — purpose of interactive analytics and integrations.
+2. [Set up data orientation](https://www.alibabacloud.com/help/en/hologres/user-guide/storage-models-of-tables) — row/column/hybrid, limits, and costs.
+3. [CREATE TABLE](https://www.alibabacloud.com/help/en/hologres/developer-reference/create-tables) — syntax and properties in V2.1+.
+4. [Table property best practices](https://www.alibabacloud.com/help/en/hologres/user-guide/guide-on-scenario-specific-table-creation-and-tuning) — distribution, clustering, pruning, and query patterns.
+5. [Distribution key](https://www.alibabacloud.com/help/en/hologres/user-guide/distribution-key) — sharding, joins, and skew.
+6. [Primary key](https://www.alibabacloud.com/help/en/hologres/user-guide/primary-key) — keys and table properties.
 7. [INSERT ON CONFLICT](https://www.alibabacloud.com/help/en/hologres/developer-reference/insert-on-conflict) — upsert semantics.
-8. [JDBC](https://www.alibabacloud.com/help/en/hologres/user-guide/use-jdbc-to-connect-to-hologres) — PostgreSQL driver, DML rollback caveat.
-9. [Hologres SQL connector for Flink](https://www.alibabacloud.com/help/en/flink/realtime-flink/developer-reference/hologres-connector/) — sink/source, CDC, limitations.
+8. [JDBC](https://www.alibabacloud.com/help/en/hologres/user-guide/use-jdbc-to-connect-to-hologres) — PostgreSQL driver and DML rollback caveats.
+9. [Hologres SQL connector for Flink](https://www.alibabacloud.com/help/en/flink/realtime-flink/developer-reference/hologres-connector/) — sink/source, CDC, and limitations.
 10. [CREATE FOREIGN TABLE](https://www.alibabacloud.com/help/en/hologres/developer-reference/create-foreign-table) — MaxCompute foreign tables.
 11. [External databases](https://www.alibabacloud.com/help/en/hologres/user-guide/accelerate-queries-on-maxcompute-data-by-using-external-databases) — V3.0+ MaxCompute/DLF.
-12. [Accelerate MaxCompute queries](https://www.alibabacloud.com/help/en/hologres/user-guide/optimize-the-performance-of-querying-maxcompute-tables-in-hologres) — import vs foreign.
-13. [Quick BI](https://www.alibabacloud.com/help/en/hologres/user-guide/quick-bi) — BI connection theo edition.
+12. [Accelerate MaxCompute queries](https://www.alibabacloud.com/help/en/hologres/user-guide/optimize-the-performance-of-querying-maxcompute-tables-in-hologres) — import vs. foreign tables.
+13. [Quick BI](https://www.alibabacloud.com/help/en/hologres/user-guide/quick-bi) — edition-dependent BI connectivity.
 14. [EXPLAIN ANALYZE](https://www.alibabacloud.com/help/en/hologres/developer-reference/explain-and-explain-analyze) — query plans.
 15. [SQL diagnosis](https://www.alibabacloud.com/help/en/hologres/user-guide/sql-diagnosis) — slow/failed query diagnostics.
 16. [Fixed Plan](https://www.alibabacloud.com/help/en/hologres/developer-reference/accelerate-the-execution-of-sql-statements-by-using-fixed-plans) — optimized point/write patterns.
 17. [Materialized view](https://www.alibabacloud.com/help/en/hologres/developer-reference/materialized-view) — precomputation.
-18. [Dynamic Table](https://www.alibabacloud.com/help/en/hologres/user-guide/create-dynamic-table) — freshness/refresh V3.1+.
-19. [Permission management](https://www.alibabacloud.com/help/en/hologres/security-and-compliance/permission-management-overview) — RAM và SQL permissions.
-20. [Hologres billing](https://www.alibabacloud.com/help/en/hologres/product-overview/billing-overview) — CU, compute/storage/snapshots.
+18. [Dynamic Table](https://www.alibabacloud.com/help/en/hologres/user-guide/create-dynamic-table) — V3.1+ freshness/refresh.
+19. [Permission management](https://www.alibabacloud.com/help/en/hologres/security-and-compliance/permission-management-overview) — RAM and SQL permissions.
+20. [Hologres billing](https://www.alibabacloud.com/help/en/hologres/product-overview/billing-overview) — CUs, compute/storage/snapshots.
 
-**Lưu ý phiên bản:** Không đồng nhất tính năng V2.1, V3.0, V3.1 và V4/V5. Hình thức CREATE TABLE WITH, foreign databases và Dynamic Tables có giới hạn khác nhau; kiểm tra engine version và docs hiện hành trước khi chạy SQL. Các URI, tên dự án, tài khoản và SLO trong bài là ví dụ, không phải tài nguyên có thật.
+**Version Note:** Do not conflate V2.1, V3.0, V3.1, and V4/V5 features. `CREATE TABLE ... WITH`, external databases, and Dynamic Tables each carry version-specific limits; verify your engine version and current docs before running SQL. URIs, project names, accounts, and SLOs here are illustrative examples, not live resources.
 
-**Kết luận:** **Hologres** phù hợp cho lớp phân tích tương tác và phục vụ SQL trên dữ liệu cập nhật thường xuyên, khi được kết hợp đúng với **Flink cho streaming**, **MaxCompute/OSS cho dữ liệu lịch sử** và **Quick BI cho báo cáo**. Giá trị thực đến từ lựa chọn **row/column/hybrid**, distribution/clustering keys, semantic models, query plans, data quality và kiểm soát concurrency. Người vận hành phải đặc biệt nhớ **Hologres không có DML rollback như PostgreSQL OLTP**, vì vậy nghiệp vụ giao dịch vẫn cần cơ sở dữ liệu nguồn phù hợp và pipeline phân tích có idempotency/reconciliation. Khi đo đồng thời **freshness, latency, correctness, availability và cost**, Hologres mới trở thành một nền tảng phân tích đáng tin cậy trên Alibaba Cloud.
+**Conclusion:** **Hologres** fits interactive analytics and SQL serving over frequently updated data when paired cleanly with **Flink for streaming**, **MaxCompute/OSS for historical storage**, and **Quick BI for reporting**. Real value comes from choosing **row/column/hybrid** storage, distribution/clustering keys, semantic models, query plans, data quality, and concurrency controls. Operators must especially remember that **Hologres lacks OLTP PostgreSQL DML rollbacks**, so operational transactions belong in an OLTP database while analytical pipelines enforce idempotency and reconciliation. Measuring **freshness, latency, correctness, availability, and cost** together makes Hologres a reliable analytical platform on Alibaba Cloud.

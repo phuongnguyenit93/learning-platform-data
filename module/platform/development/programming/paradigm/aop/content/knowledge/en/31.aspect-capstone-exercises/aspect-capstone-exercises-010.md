@@ -1,67 +1,67 @@
-# Đo chi phí, kiểm thử hồi quy và giải thích khi nên bỏ AOP
+# Measuring Overhead, Regression Testing, and Explaining When to Drop AOP
 
-Áp dụng *aspect-oriented programming* (AOP) giúp tập trung những mối quan tâm xuyên suốt (*cross-cutting concerns*) như tracing, audit, kiểm soát quyền hoặc đo hiệu năng. Nhưng AOP cũng thêm một tầng vận hành: xác định *join point*, chọn *pointcut*, chuyển tiếp qua proxy/interceptor hoặc chạy bytecode đã *weave*, đóng gói ngữ cảnh và thực hiện *advice*. Khi một hệ thống chậm, không đủ căn cứ để kết luận “AOP gây chậm” chỉ vì thấy khung proxy trong stack trace. Cũng không đủ căn cứ để bỏ AOP chỉ vì thử nghiệm nhỏ cho thấy lời gọi trực tiếp nhanh hơn.
+Applying *aspect-oriented programming* (AOP) centralizes *cross-cutting concerns* such as tracing, auditing, access control, or performance measurement. Yet AOP also adds an operational layer: identifying *join points*, evaluating *pointcuts*, forwarding through proxies/interceptors or executing *woven* bytecode, packaging context, and running *advice*. When a system slows down, seeing proxy frames in a stack trace is insufficient evidence to blame “AOP overhead”. Nor is a micro-test showing direct calls are faster sufficient grounds to drop AOP.
 
-**Mục tiêu của bài tập tổng hợp** là xây dựng được một lập luận có bằng chứng: đo đúng phần chi phí cần quan tâm, kiểm chứng không thay đổi kết quả và side effect, sau đó quyết định **giữ, thu hẹp, thay cách triển khai hay bỏ AOP** đối với một concern cụ thể. Quyết định phải xét cả hiệu năng, độ bao phủ chính sách, tính dễ hiểu, khả năng bảo trì và các đường chạy khác nhau.
+**The goal of this capstone exercise** is to build an evidence-based argument: measure the relevant cost components accurately, verify return values and side effects stay intact, and then decide whether to **keep, narrow, change implementation, or drop AOP** for a specific concern. The decision must weigh performance, policy coverage, understandability, maintainability, and all execution paths.
 
-Bài học tập trung vào AOP tổng quát, không gắn vào một bộ thư viện AOP cụ thể. Ví dụ chạy được với Java 17+ dùng JDK dynamic proxy để minh họa một cơ chế. Khi ứng dụng thực dùng weaving hoặc interceptor bytecode, cần thực hiện lại phép đo và kiểm thử trên cơ chế đó.
+This lesson focuses on general AOP without tying to a specific library. The runnable Java 17+ example uses JDK dynamic proxies to illustrate one mechanism. When real applications use bytecode weaving or other interceptors, repeat measurements and tests on that exact mechanism.
 
-## 1. Hiểu “chi phí AOP” trước khi đo
+## 1. Understanding “AOP cost” before measuring
 
-Một lời gọi đi qua AOP thường có các nhóm công việc:
+An AOP-intercepted call typically involves several work groups:
 
-1. **Dispatch:** lời gọi đi qua proxy, handler hoặc điểm bytecode đã chèn.
-2. **Matching:** kiểm tra pointcut tĩnh hoặc động; có hệ thống giải quyết một phần khi khởi tạo.
-3. **Context:** chuẩn bị metadata, đối số, trạng thái chuỗi advice, thông tin correlation.
-4. **Interception:** chạy lần lượt các advice, `proceed()` và các đoạn `finally`/xử lý ngoại lệ.
-5. **Nội dung advice:** ghi log, lưu audit, tra cứu quyền, đo thời gian, gửi telemetry hoặc truy vấn dữ liệu.
-6. **Chi phí gián tiếp:** allocation, GC, cache locality, tranh chấp lock, blocking I/O và khả năng JIT inline đường gọi.
+1. **Dispatch:** traversing a proxy, handler, or woven bytecode hook.
+2. **Matching:** evaluating static or dynamic pointcuts; some frameworks resolve part of this at startup.
+3. **Context:** preparing metadata, arguments, advice-chain state, and correlation info.
+4. **Interception:** running advice layers, `proceed()`, and `finally`/exception blocks.
+5. **Advice body:** writing logs, storing audits, checking permissions, timing, emitting telemetry, or querying data.
+6. **Indirect costs:** allocations, GC, cache locality, lock contention, blocking I/O, and JIT inlining impact.
 
-Nhóm 1–4 thường được gọi là *overhead cơ chế*. Nhóm 5 là công việc chức năng thực sự của concern. Hai nhóm phải được tách khi diễn giải kết quả, bởi một lời gọi chậm sau khi bật audit có thể đang thực hiện I/O cần thiết, chứ không phải proxy chậm.
+Groups 1–4 are often called *mechanism overhead*. Group 5 is the concern's actual functional work. Both must be separated when interpreting results, because a call that slows down after enabling auditing may simply be doing required I/O rather than suffering from slow proxies.
 
-| Câu hỏi | Phép so sánh hợp lệ | Điều không thể kết luận |
+| Question | Valid comparison | Invalid conclusion |
 |---|---|---|
-| Proxy/interceptor thêm bao nhiêu chi phí? | Direct + công việc tương đương so với đường AOP + cùng công việc | Không so direct không audit với AOP có audit rồi gán chênh lệch cho proxy |
-| Chức năng audit tốn bao nhiêu tổng chi phí? | Cùng nghiệp vụ, tắt/bật audit có chủ đích và đo cả side effect | Không gọi đây là “overhead thuần của AOP” |
-| Pointcut quá rộng gây bao nhiêu lượt thừa? | Đếm join point ứng viên, số matcher chạy và số advice thực sự chạy | Không suy từ phần trăm được chọn thành phần trăm tiết kiệm CPU |
-| Đổi cơ chế proxy sang weaving có lợi không? | Giữ tập join point, kết quả và các advice giống nhau | Không so hai đường chặn khác chức năng hoặc khác số lần chạy target |
-| Bỏ AOP có làm giảm rủi ro không? | Test bao phủ chức năng + vận hành + hiệu năng của phương án thay thế | Không chỉ xét ns/op, bỏ qua audit/quyền/tracing bị mất |
+| How much cost does the proxy/interceptor add? | Direct + equivalent work vs. AOP path + same work | Do not compare direct without audit against AOP with audit and blame the difference on proxies |
+| How much total cost does auditing add? | Same business logic, intentionally toggling audit and measuring side effects | Do not label this “pure AOP overhead” |
+| How much waste does an overbroad pointcut cause? | Count candidate join points, matcher runs, and actual advice executions | Do not equate % filtered with % CPU saved |
+| Does switching from proxy to weaving help? | Keep join point set, results, and advice identical | Do not compare paths with different functionality or target run counts |
+| Does dropping AOP reduce risk? | Test functional + operational + performance behavior of the replacement | Never look solely at ns/op while ignoring lost audits/security/tracing |
 
-### Chi phí tuyệt đối, tương đối và chi phí toàn hệ thống
+### Absolute, relative, and system-wide costs
 
-Giả sử một benchmark đáng tin cho cùng lượng công việc cho ra:
+Suppose a reliable benchmark performing equal work reports:
 
 ```text
 direct  = 80 ns/op
 via AOP = 112 ns/op
 
-chênh lệch tuyệt đối = 32 ns/op
-chênh lệch tương đối = (112 - 80) / 80 × 100% = 40%
+absolute difference = 32 ns/op
+relative difference = (112 - 80) / 80 × 100% = 40%
 ```
 
-**Đây chỉ là số minh họa phép tính, không phải thông số hiệu năng của Java hay một công cụ AOP.** 40% có thể rất đáng chú ý với một hot path gọi hàng triệu lần/giây; nhưng sẽ không có ý nghĩa tương tự với nghiệp vụ dành nhiều mili giây cho I/O. Ngược lại, một advice ghi sự kiện đồng bộ có thể chi phối p99 latency dù số lần proxy dispatch rất nhỏ.
+**These are purely illustrative arithmetic numbers, not real performance figures for Java or any AOP tool.** A 40% increase may matter greatly on a hot path called millions of times per second, yet be negligible inside a business operation spending milliseconds on I/O. Conversely, synchronous event-logging advice can dominate p99 latency even when proxy dispatch is tiny.
 
-Khi lập kế hoạch, xem **tần suất gọi × chi phí mỗi lượt**, rồi kiểm tra thông lượng và tail latency dưới tải. Nếu advice chạy 500.000 lần/giây và tạo thêm 200 byte/lượt, riêng dữ liệu tạm giả định đã tương đương khoảng 100 MB cấp phát/giây (100.000.000 byte/s, xấp xỉ 95,37 MiB/s). Đây là tốc độ cấp phát, không phải kết luận heap tăng liên tục; phần lớn object tạm có thể được GC thu hồi.
+When planning, multiply **call frequency × per-call cost**, then inspect throughput and tail latency under load. If advice runs 500,000 times/second allocating 200 extra bytes/call, temporary allocations alone equal roughly 100 MB/s (100,000,000 bytes/s, approximately 95.37 MiB/s). That is an allocation rate, not proof of continuous heap growth; GC reclaims most short-lived objects.
 
-## 2. Bài tập tình huống: giữ audit, tracing và quy tắc nghiệp vụ
+## 2. Case study: preserving audits, tracing, and business rules
 
-Một hệ thống có chức năng tính tiền mua hàng. Khi mua thành công, phải ghi dấu nghiệp vụ; khi lỗi, không được tăng số lượt mua thành công. Một chính sách tracing/audit được bổ sung tại ranh giới `buy()`. Phương thức `quote()` chỉ xem giá, không cần audit giao dịch mua hàng.
+A system prices and processes purchases. On a successful purchase, a business marker must be recorded; on error, the successful-purchase counter must not increment. A tracing/auditing policy is added at the `buy()` boundary. `quote()` merely checks prices and needs no purchase audit.
 
-Các bất biến dùng làm tiêu chí kiểm chứng:
+Invariants serving as verification criteria:
 
-- `quote(3)` trả về 75.
-- `buy(2)` trả về 50; tăng bộ đếm giao dịch thành công đúng một lần.
-- `buy(-1)` ném `IllegalArgumentException` với thông điệp `units must be positive`; không tăng bộ đếm thành công.
-- Khi có advice, `buy(2)` có tracing vào/ra và audit success đúng một lần.
-- Với `buy(-1)`, tracing vào/ra vẫn xuất hiện, ghi audit failure theo chính sách minh họa.
-- `quote()` không phát tracing/audit giao dịch mua.
-- Biến thể có AOP không được làm đổi kết quả nghiệp vụ so với biến thể trực tiếp.
+- `quote(3)` returns 75.
+- `buy(2)` returns 50 and increments the successful-purchase counter exactly once.
+- `buy(-1)` throws `IllegalArgumentException` with message `units must be positive` without incrementing the success counter.
+- With advice active, `buy(2)` logs entry/exit trace and exactly one success audit.
+- For `buy(-1)`, entry/exit traces still appear, plus a failure audit per the demo policy.
+- `quote()` emits no purchase tracing or auditing.
+- The AOP variant must not alter business outcomes relative to the direct variant.
 
-Đối với hệ thống thật, yêu cầu “audit success” có thể đòi hỏi sự kiện chỉ được xác nhận sau commit bền vững. Bài tập này đơn giản hóa thành **thành công khi phương thức đích trả về bình thường**; không suy rộng điều đó sang giao dịch phân tán hoặc I/O bất đồng bộ.
+In real systems, “audit success” may require confirmation only after durable commit. This exercise simplifies **success to normal return of the target method**; never extrapolate that simplification to distributed transactions or async I/O.
 
-### 2.1. Chương trình Java 17+ kiểm thử hồi quy trực tiếp và qua proxy
+### 2.1. Java 17+ regression test program: direct vs. proxy
 
-Tạo tệp `AopRegressionDemo.java`:
+Create `AopRegressionDemo.java`:
 
 ```java
 import java.lang.reflect.InvocationTargetException;
@@ -135,7 +135,7 @@ public class AopRegressionDemo {
             Pricing.class.getClassLoader(),
             new Class<?>[] { Pricing.class },
             (proxy, method, args) -> {
-                // Pointcut minh họa: chỉ method buy().
+                // Illustrative pointcut: only method buy().
                 if (!method.getName().equals("buy")) {
                     return invokeTarget(target, method, args);
                 }
@@ -223,14 +223,14 @@ public class AopRegressionDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac AopRegressionDemo.java
 java AopRegressionDemo
 ```
 
-Stdout khi chương trình vượt qua mọi assertion:
+Stdout when all assertions pass:
 
 ```text
 Same business outcome: true
@@ -243,131 +243,131 @@ AOP events: 7
 Regression: PASS
 ```
 
-**Giải thích:** Hai biến thể có cùng `quote`, `paid`, thông điệp lỗi và số lượt mua thành công. Số sự kiện khác nhau **có chủ đích**: direct core chỉ ghi một sự kiện nghiệp vụ; proxy ghi thêm tracing và audit trên hai lần gọi `buy`. Assertion kiểm tra chính xác thứ tự sự kiện, bao gồm cả đường thất bại.
+**Explanation:** both variants yield identical `quote`, `paid`, failure message, and successful purchase count. Event count differs **by design**: direct core emits only one business event, while the proxy adds tracing and auditing across the two `buy` calls. Assertions verify exact event order, including the failure path.
 
-Bài này dùng reflection trong handler. `Method.invoke` bọc ngoại lệ từ phương thức đích trong `InvocationTargetException`; hàm `invokeTarget` mở wrapper để caller nhận nguyên nhân thực. Handler bắt `Throwable` chỉ để ghi nhận failure trước khi ném lại; đây là mẫu minh họa về luồng advice, không có nghĩa mọi hệ thống audit đều nên coi mọi throwable là một “giao dịch thất bại” cùng ngữ nghĩa.
+The handler uses reflection. `Method.invoke` wraps exceptions thrown by the target inside `InvocationTargetException`; `invokeTarget` unwraps it so callers receive the real cause. The handler catches `Throwable` solely to record failure before rethrowing; this illustrates advice flow and does not imply every audit system treats every throwable identically as a “failed transaction”.
 
-**Giới hạn của demo:**
+**Demo limitations:**
 
-- Handler chọn method bằng tên `buy`; đây là pointcut đủ đơn giản cho interface chỉ có hai method. Trong hệ thống lớn, cần xét chữ ký, overload và kiểu khai báo.
-- `Object` methods như `equals`, `hashCode` và `toString` chưa được định nghĩa chính sách proxy production.
-- `PricingCore` và `ArrayList` dùng một luồng; ví dụ không chứng minh thread safety.
-- Unit test bảo vệ những ca cụ thể; chưa chứng minh các giá trị biên hoặc đường concurrency và transaction production.
-- **Số lượng sự kiện không phải benchmark hiệu năng.** Không đọc “7 lớn hơn 1” thành hệ số chi phí CPU hoặc kết luận phải bỏ AOP.
+- The handler matches methods by name `buy`; simple enough for a two-method interface, whereas real systems must handle signatures, overloads, and declaring types.
+- `Object` methods (`equals`, `hashCode`, `toString`) lack a production proxy policy here.
+- `PricingCore` and `ArrayList` are single-threaded; the demo does not prove thread safety.
+- Unit assertions protect specific cases without covering boundary inputs, concurrency, or production transactions.
+- **Event count is not a performance benchmark.** Do not interpret “7 is greater than 1” as a CPU cost multiplier or a reason to drop AOP.
 
-## 3. Bài tập A: lập ma trận kiểm thử hồi quy
+## 3. Exercise A: building a regression test matrix
 
-Hãy tự thiết kế ma trận trước khi đọc bảng gợi ý. Với mỗi trường hợp, ghi ít nhất: *đầu vào, kết quả/ngoại lệ, side effect nghiệp vụ, advice mong đợi, điểm không được advice can thiệp*.
+Design your own matrix before reading the suggested table. For each case, record at least: *input, return/exception, business side effects, expected advice, and excluded points*.
 
-| Kịch bản | Kết quả nghiệp vụ | Side effect domain | Advice mong đợi |
+| Scenario | Business result | Domain side effect | Expected advice |
 |---|---|---|---|
-| `quote(3)` | 75 | Không tăng mua hàng | Không audit mua, không tracing mua |
-| `buy(2)` | 50 | Thành công +1 | Enter, success, exit |
-| `buy(-1)` | `IllegalArgumentException` | Không tăng mua hàng | Enter, failure, exit |
-| `quote(-1)` | `IllegalArgumentException` | Không tăng mua hàng | Không tạo audit giao dịch mua |
-| Gọi `PricingCore.buy(2)` trực tiếp | 50 | Thành công +1 | Proxy advice không chạy |
-| Gọi `Pricing` qua proxy nhiều lần | Kết quả đúng từng lượt | Số thành công chính xác | Advice đúng mỗi invocation |
-| Ném lỗi do chính advice | Phụ thuộc hợp đồng lỗi | Không được giả định rollback tự động | Test riêng precedence và cleanup |
-| Lời gọi lồng nhau/retry | Tùy điểm chặn và số lần chạy target | Không đếm nhầm business operation | Xác minh advice hit và target calls riêng |
+| `quote(3)` | 75 | Purchase count unchanged | No purchase audit, no purchase trace |
+| `buy(2)` | 50 | Successes +1 | Enter, success, exit |
+| `buy(-1)` | `IllegalArgumentException` | Purchase count unchanged | Enter, failure, exit |
+| `quote(-1)` | `IllegalArgumentException` | Purchase count unchanged | No purchase transaction audit |
+| Direct `PricingCore.buy(2)` | 50 | Successes +1 | Proxy advice does not run |
+| Repeated `Pricing` proxy calls | Accurate results per call | Exact success count | Accurate advice per invocation |
+| Advice itself throws error | Depends on error contract | Never assume auto-rollback | Dedicated precedence and cleanup tests |
+| Nested calls / retries | Depends on interception point and target run count | Never miscount business operations | Verify advice hits and target calls separately |
 
-### Những assertion cần thiết
+### Required assertions
 
-1. **Giữ kết quả:** cùng input, cùng kết quả hoặc loại lỗi/thông điệp theo contract.
-2. **Giữ side effect:** cùng số lần thay đổi domain và dữ liệu cuối.
-3. **Chứng minh pointcut:** advice chạy ở `buy` nhưng không ở `quote`.
-4. **Chứng minh thứ tự:** `TRACE enter` trước target; success/failure sau outcome; `TRACE exit` luôn chạy.
-5. **Chứng minh failure path:** khi target ném lỗi, audit success không được phát.
-6. **Chứng minh đường thực:** test qua chính đối tượng đã instrument; gọi thẳng target không đại diện cho đường qua proxy.
-7. **Kiểm tra concurrency:** nếu đổi bộ đếm thành shared state, cần thiết kế đồng bộ hoặc thu sự kiện cách ly.
-8. **Kiểm tra self-invocation và class loading:** khả năng can thiệp khác nhau giữa proxy và weaving; không suy diễn từ một demo.
+1. **Preserve outputs:** identical inputs produce identical results or contract-matching exception types/messages.
+2. **Preserve side effects:** identical domain mutation counts and final state.
+3. **Prove pointcut:** advice runs on `buy` and never on `quote`.
+4. **Prove ordering:** `TRACE enter` before target; success/failure after outcome; `TRACE exit` always runs.
+5. **Prove failure path:** when target throws, no success audit is emitted.
+6. **Prove real call path:** test through the actual instrumented object; direct target calls do not represent proxied paths.
+7. **Check concurrency:** if counters become shared state, synchronize or isolate event collectors properly.
+8. **Check self-invocation and class loading:** interception differs between proxies and weaving; never extrapolate from one demo.
 
-**Tại sao cần negative test?** Nếu pointcut rộng ra và audit nhầm `quote`, mọi test chỉ gọi `buy` vẫn qua. Negative test khẳng định tính chọn lọc, giảm cả lỗi ngữ nghĩa lẫn overhead do chặn thừa.
+**Why negative tests matter:** if a pointcut widens and audits `quote` by mistake, tests calling only `buy` still pass. Negative tests prove selectivity, preventing both semantic bugs and wasted interception overhead.
 
-## 4. Kiểm thử hồi quy khi thay AOP bằng thiết kế khác
+## 4. Regression testing when replacing AOP with another design
 
-Một lỗi thường gặp: so sánh **bản có AOP và có auditing** với **bản gọi trực tiếp nhưng bỏ auditing**, rồi tuyên bố “bỏ AOP không gây hồi quy vì kết quả số học như nhau”. Thực tế yêu cầu audit đã mất.
+A classic mistake: comparing **AOP with auditing** against **direct calls without auditing**, then declaring “dropping AOP caused zero regression because the math results match”. In reality, the auditing requirement vanished.
 
-Phải tách hai dạng so sánh:
+Separate two comparison modes:
 
-### 4.1. So sánh chức năng tương đương
+### 4.1. Functional equivalence comparison
 
-| Biến thể | Bảo toàn policy audit/tracing? | Dùng để so sánh |
+| Variant | Preserves audit/trace policy? | Comparison purpose |
 |---|---|---|
-| A — target trực tiếp, không advice | Không nếu policy bắt buộc | Baseline logic domain, không phải phương án production tương đương |
-| B — qua AOP, có audit/tracing | Có, nếu pointcut bao phủ | Hành vi hiện tại |
-| C — explicit decorator/wrapper có cùng audit/tracing | Có nếu mọi caller qua wrapper | So sánh kiến trúc và chi phí cơ chế |
-| D — viết thủ công audit/tracing ở các call site | Có nếu không bỏ sót | Chi phí bảo trì và rủi ro scattering/tangling |
-| E — AOP với pointcut thu hẹp | Có nếu không bỏ sót điểm bắt buộc | Đo lợi ích giảm can thiệp thừa |
+| A — direct target, no advice | No, if policy is mandatory | Domain-logic baseline, not a production-equivalent option |
+| B — via AOP, with audit/tracing | Yes, if pointcut covers targets | Current behavior |
+| C — explicit decorator/wrapper with same audit/tracing | Yes, if all callers use wrapper | Architectural and mechanism-cost comparison |
+| D — manual audit/tracing at call sites | Yes, if none missed | Maintenance cost and scattering/tangling risk |
+| E — AOP with narrowed pointcut | Yes, if no mandatory point missed | Measuring savings from cutting excess interception |
 
-Nếu audit là bắt buộc, **B so với C** là so sánh công bằng hơn để quyết định cơ chế triển khai: cùng logic nghiệp vụ và cùng chức năng quan sát được. So B với A cho thấy chi phí tổng để có chính sách, nhưng không thể quy toàn bộ chênh lệch cho proxy.
+When auditing is mandatory, **B vs. C** is a far fairer comparison for choosing an implementation mechanism: identical business logic and identical observable functions. Comparing B vs. A shows the total cost of having the policy, yet never attributes the whole difference to proxies.
 
-### 4.2. Những thứ cần khớp để gọi là tương đương
+### 4.2. What must match to claim equivalence
 
-- Tập đối tượng và phương thức chịu chính sách.
-- Thứ tự kiểm tra quyền, audit và thực thi target.
-- Ngữ nghĩa thành công/thất bại, ngoại lệ và cleanup.
-- Tần suất sự kiện: mỗi attempt, mỗi invocation hay mỗi business transaction.
-- Nội dung sự kiện audit, dữ liệu nhạy cảm và nơi xuất dữ liệu.
-- Hành vi khi fail: audit không ghi được thì nghiệp vụ có được phép thành công?
-- Vòng đời đồng bộ/bất đồng bộ, timeout và propagation context.
-- Khả năng chặn self-invocation, callback, retry và các đường gọi không qua proxy.
+- Exact set of objects and methods governed by the policy.
+- Order of permission checks, auditing, and target execution.
+- Success/failure semantics, exceptions, and cleanup.
+- Event frequency: per attempt, per invocation, or per business transaction.
+- Audit event payloads, sensitive-data handling, and output sinks.
+- Failure behavior: if audit writing fails, may the business operation succeed?
+- Sync/async lifecycles, timeouts, and context propagation.
+- Handling of self-invocation, callbacks, retries, and unproxied call paths.
 
-Nếu một phương án ghi audit sau mỗi lần `Method.invoke` còn phương án khác đợi commit bền vững, đó là **hai hợp đồng khác nhau**, không nên đặt cạnh nhau như một benchmark cùng điều kiện.
+If one design audits after every `Method.invoke` while another waits for durable commit, those are **two different contracts** and should not be benchmarked side by side as equals.
 
-## 5. Đo overhead: kế hoạch benchmark đúng
+## 5. Measuring overhead: a sound benchmarking plan
 
-Một chương trình tự lấy `System.nanoTime()` quanh vài nghìn lời gọi thường chưa phải microbenchmark đáng tin. JVM cần warm-up, JIT có thể inline hoặc loại công việc không được dùng; thời gian đo còn chịu ảnh hưởng GC, scheduler, CPU frequency và load từ hệ thống.
+Ad-hoc loops timing `System.nanoTime()` over a few thousand calls are rarely reliable microbenchmarks. The JVM needs warmup, JIT can inline or eliminate unused work, and timings suffer from GC, OS scheduling, CPU frequency scaling, and background load.
 
-Trong Java, sử dụng **JMH (Java Microbenchmark Harness)** cho thí nghiệm vi mô và kết hợp **kiểm thử tải ứng dụng** cho câu hỏi về trải nghiệm thực tế. JMH hỗ trợ warm-up, measurement iterations, forks, tiêu thụ kết quả và plugin profiler. Không lấy output minh họa của bài tập làm số benchmark.
+In Java, use **JMH (Java Microbenchmark Harness)** for micro-experiments combined with **application load tests** for end-to-end questions. JMH manages warmup, measurement iterations, forks, result consumption, and profilers. Never treat exercise demo output as benchmark numbers.
 
-### 5.1. Những đường cần đo
+### 5.1. Paths to measure
 
-| Biến thể | Mục đích đo | Điều phải giữ giống |
+| Variant | Measurement purpose | What must stay constant |
 |---|---|---|
-| Direct core | Baseline đường nghiệp vụ | Input, thuật toán, output |
-| Proxy với handler chuyển tiếp không có advice | Ước lượng dispatch overhead | Cùng phương thức đích |
-| Proxy với pointcut không khớp | Đo chi phí matching/skip | Cùng input và đường target |
-| Proxy với một advice no-op | Ước lượng chi phí chain | Không thêm side effect chức năng |
-| Proxy với nhiều advice no-op | Quan sát ảnh hưởng chiều sâu | Cùng số lần gọi target |
-| AOP + audit/tracing thật | Tổng chi phí phương án có chức năng | Cùng định dạng và sink khi so với phương án thay thế |
-| Explicit decorator + cùng audit/tracing | So sánh cơ chế tổ chức | Same policy và side effect |
-| AOP + pointcut hẹp | Đo khoản tiết kiệm từ phạm vi chọn | Giữ mọi join point bắt buộc |
-| Weaving tương đương, nếu triển khai thực hỗ trợ | So sánh lựa chọn instrument | Cùng phạm vi join point và advice |
+| Direct core | Business-path baseline | Input, algorithm, output |
+| Proxy with pass-through handler, no advice | Estimate dispatch overhead | Same target methods |
+| Proxy with non-matching pointcut | Measure matching/skip cost | Same inputs and target path |
+| Proxy with one no-op advice | Estimate chain overhead | No extra functional side effects |
+| Proxy with multiple no-op advice | Observe chain-depth impact | Same target call count |
+| AOP + real audit/tracing | Total cost of functional solution | Same format and sink as alternative |
+| Explicit decorator + same audit/tracing | Compare organization mechanisms | Same policy and side effects |
+| AOP + narrowed pointcut | Measure savings from tight scope | All mandatory join points preserved |
+| Equivalent weaving, if supported in deployment | Compare instrumentation options | Same join point scope and advice |
 
-Không cần đo mọi biến thể nếu quyết định đơn giản. Nhưng để tuyên bố “proxy là nút thắt”, ít nhất cần tách **proxy rỗng** khỏi **advice có công việc thật**.
+Simple decisions do not require measuring every row. Yet before claiming “proxies are the bottleneck”, at least separate an **empty proxy** from **advice doing real work**.
 
-### 5.2. Đơn vị đo và điều kiện đo
+### 5.2. Metrics and measurement conditions
 
-Theo dõi đồng thời:
+Track simultaneously:
 
-- **Latency/op:** thời gian một lời gọi; phân biệt mean với percentile trên workload rộng.
-- **Throughput:** số thao tác hoàn tất mỗi đơn vị thời gian ở độ đồng thời cụ thể.
-- **CPU:** thời gian CPU cho xử lý ứng dụng và overhead.
-- **Allocated bytes/op:** lượng cấp phát mỗi lượt, nếu profiler hỗ trợ.
-- **Allocation rate và GC:** áp lực tạo object và thời gian collection.
-- **p95/p99 dưới tải:** độ trễ đuôi, nơi log đồng bộ, lock hoặc queue thường bộc lộ.
-- **Advice invocations và matcher evaluations:** số lần xử lý hoặc đánh giá điều kiện thật.
-- **Correctness:** exception, events và outcome; số liệu “nhanh” không có giá trị nếu chức năng bị mất.
+- **Latency/op:** single-call duration; distinguish mean from percentiles across broad workloads.
+- **Throughput:** operations completed per unit time at a given concurrency level.
+- **CPU:** CPU time spent in application logic vs. overhead.
+- **Allocated bytes/op:** allocations per call, when supported by the profiler.
+- **Allocation rate and GC:** object creation pressure and collection pauses.
+- **p95/p99 under load:** tail latency, where synchronous logging, locks, or queues show up.
+- **Advice invocations and matcher evaluations:** actual counts of advice runs and condition checks.
+- **Correctness:** exceptions, events, and outcomes; “fast” numbers are worthless if functionality breaks.
 
-Quy trình đo:
+Measurement workflow:
 
-1. Cố định JDK, runtime flags, commit, máy test và tập input; ghi rõ cấu hình.
-2. Tạo baseline với dữ liệu tránh dead-code elimination; trong JMH, trả về kết quả hoặc tiêu thụ bằng `Blackhole`.
-3. Chạy warm-up đủ, measurement iterations và nhiều fork phù hợp với độ nhiễu.
-4. Tránh in console, I/O filesystem và logging thay đổi giữa các biến thể thuần cơ chế.
-5. Khi đo chức năng audit/tracing, dùng **cùng sink** hoặc mô hình sink tương đương. Nếu I/O là trọng tâm, đo riêng dưới tải có backpressure.
-6. Sử dụng JMH GC profiler (chẳng hạn `-prof gc` khi công cụ/phiên bản hỗ trợ) để quan sát cấp phát; dùng JFR, profiler CPU/allocation hoặc heap dump khi cần tìm nút thắt.
-7. Chạy load test thực tế ở ít nhất vài mức concurrency đại diện; ghi p50/p95/p99, CPU, throughput và GC.
-8. Kiểm tra các assertion hồi quy sau mọi thay đổi instrument, pointcut hay tối ưu context.
-9. Lặp phép đo khi thay compiler/JDK, cấu hình JVM, cơ chế weaving hoặc phân phối tải.
+1. Pin JDK, runtime flags, commit, test hardware, and input dataset; document the config.
+2. Build a baseline avoiding dead-code elimination; in JMH, return results or pass them to `Blackhole`.
+3. Run adequate warmup, measurement iterations, and multiple forks suited to noise levels.
+4. Keep console printing, filesystem I/O, and logging constant (or off) across mechanism-only variants.
+5. When measuring audit/tracing functionality, use **the exact same sink** or equivalent sink model. If I/O dominates, test separately under backpressure.
+6. Use JMH's GC profiler (e.g., `-prof gc` where supported) to inspect allocations; use JFR, CPU/allocation profilers, or heap dumps to locate bottlenecks.
+7. Run realistic load tests across several representative concurrency levels; record p50/p95/p99, CPU, throughput, and GC.
+8. Re-run regression assertions after every instrumentation, pointcut, or context optimization.
+9. Re-measure whenever changing compiler/JDK, JVM flags, weaving mode, or load distribution.
 
-### 5.3. Phác thảo JMH — phụ thuộc thư viện, không phải chương trình độc lập
+### 5.3. JMH sketch — library-dependent, not standalone
 
-Một benchmark có thể đặt state của mỗi luồng chứa đối tượng đã chuẩn bị và đo hai đường có **cùng tính toán**:
+A benchmark can hold prepared objects in per-thread state and measure two paths doing **identical computation**:
 
 ```java
-// MINH HỌA cấu trúc JMH, cần JMH dependency và annotation processor.
-// Các tên State/Benchmark/Scope/Setup/Level là annotation/API của JMH.
+// ILLUSTRATIVE JMH structure; requires JMH dependencies and annotation processor.
+// State/Benchmark/Scope/Setup/Level are JMH annotations/APIs.
 @State(Scope.Thread)
 public class PricingBenchmark {
     Pricing direct;
@@ -391,134 +391,134 @@ public class PricingBenchmark {
 }
 ```
 
-Đoạn trên là **pseudocode gần Java để thiết kế benchmark**: hai hàm `create...` chưa được định nghĩa, imports/dependencies không kèm theo, nên không thể chạy độc lập. Đừng gán một con số ns/op giả định cho nó. Benchmark thực tế phải bảo đảm `direct` và `proxiedNoOp` chạy cùng logic, không lẫn side effect hoặc class layout khác ngoài yếu tố đang đo.
+This is **Java-like pseudocode for benchmark design**: `create...` helpers, imports, and dependencies are omitted, so it does not run standalone. Never attach hypothetical ns/op numbers to it. Real benchmarks must ensure `direct` and `proxiedNoOp` execute identical business logic with no unrelated side effects or class-layout skew.
 
-Cũng không được mặc định benchmark đo một call site monomorphic liên tục sẽ giống production khi proxy có nhiều kiểu, nhiều target và concurrency khác nhau.
+Likewise, never assume a benchmark hammering one monomorphic call site mirrors production where proxies span many types, targets, and concurrent callers.
 
-### 5.4. Ví dụ cách đọc dữ liệu giả định
+### 5.4. Example of reading hypothetical data
 
-| Biến thể giả định | Mean | Allocated bytes/op | Ý nghĩa sơ bộ |
+| Hypothetical variant | Mean | Allocated bytes/op | Preliminary interpretation |
 |---|---:|---:|---|
-| Direct | 60 ns | 0 B | Baseline nghiệp vụ nhỏ |
-| Proxy no-op | 95 ns | 32 B | Có thể có chi phí dispatch/context |
-| Proxy + 3 interceptor no-op | 125 ns | 48 B | Chuỗi dài hơn có chi phí khác |
-| Proxy + audit dùng I/O | 25 µs | 400 B | I/O chi phối, không nên quy hết cho dispatch |
-| Decorator + cùng I/O audit | 24,8 µs | 370 B | Chênh lệch nhỏ hơn rất nhiều so với tổng I/O |
+| Direct | 60 ns | 0 B | Small business baseline |
+| No-op proxy | 95 ns | 32 B | Possible dispatch/context cost |
+| Proxy + 3 no-op interceptors | 125 ns | 48 B | Deeper chain adds cost |
+| Proxy + I/O audit | 25 µs | 400 B | I/O dominates; do not blame dispatch |
+| Decorator + same I/O audit | 24.8 µs | 370 B | Difference is tiny relative to total I/O |
 
-**Toàn bộ số trong bảng đều do bài học đặt ra để minh họa, không phải kết quả đo từ JVM hay thư viện thật.** Từ bảng giả định không thể suy ra decorator luôn nhanh hơn hay AOP luôn chậm. Hãy xem độ phân tán và sai số của phép đo: chênh lệch 0,2 µs trong workload có I/O có thể nằm trong nhiễu hoặc biến thiên do sink.
+**All numbers in this table are invented by the lesson for illustration, not measurements from a real JVM or library.** Never infer from an illustrative table that decorators are always faster or AOP is always slower. Inspect variance and error margins: a 0.2 µs gap inside an I/O-bound workload likely sits inside measurement noise or sink variance.
 
-## 6. Bài tập B: tính chi phí và chọn nơi tối ưu
+## 6. Exercise B: calculating costs and picking where to optimize
 
-Cho dữ liệu **giả định có chủ đích** của hai loại phương thức:
+Given **deliberately hypothetical** numbers for two methods:
 
 ```text
 read() hot path:
-  2.000.000 calls/second
-  20 ns overhead cơ chế mỗi call, không có advice hữu ích
+  2,000,000 calls/second
+  20 ns mechanism overhead per call, no useful advice
 
 checkout() critical path:
-  1.000 calls/second
-  100 µs audit + 20 ns overhead cơ chế mỗi call
+  1,000 calls/second
+  100 µs audit + 20 ns mechanism overhead per call
 ```
 
-**Câu hỏi:**
+**Questions:**
 
-1. Chi phí CPU cộng dồn được mô hình hóa cho overhead cơ chế ở `read()` là bao nhiêu mỗi giây?
-2. Nếu thu hẹp phạm vi để `read()` không đi qua interception nữa, tối đa khoản tiết kiệm theo mô hình là bao nhiêu?
-3. Trong `checkout()`, tỷ lệ 20 ns so với 100 µs khoảng bao nhiêu?
-4. Nếu audit là bắt buộc, có được xóa audit để tăng tốc không?
-5. Nếu audit chậm vì sink đồng bộ, nên điều tra chi phí nào trước khi đổi loại proxy?
+1. What is the modeled cumulative CPU time spent on mechanism overhead for `read()` per second?
+2. If scope narrows so `read()` no longer enters interception, what is the maximum modeled savings?
+3. In `checkout()`, roughly what ratio is 20 ns compared to 100 µs?
+4. If auditing is mandatory, may it be deleted to speed things up?
+5. If auditing is slow due to a synchronous sink, which costs should be investigated before switching proxy types?
 
-**Lời giải:**
+**Answers:**
 
-- `2.000.000 × 20 ns = 40.000.000 ns`, tương đương **40 ms thời gian cộng dồn mỗi giây**, tức khoảng **0,04 CPU-second/second** trong mô hình giản lược. Kết quả này **không bằng** giảm 40 ms latency cho từng lời gọi hay một bảo đảm CPU thực tế.
-- Nếu có thể đưa `read()` ra khỏi interception hoàn toàn và chi phí bỏ đi thực sự là 20 ns/lượt, đó là trần tiết kiệm theo mô hình. Nếu chỉ lọc advice nhưng vẫn đi qua proxy, chi phí dispatch có thể còn.
-- `100 µs = 100.000 ns`; `20/100.000 = 0,0002`, tức **0,02%** so với riêng khoản audit 100 µs. Đây là so sánh các hạng mục giả định, không phải tỷ lệ tổng request.
-- Không được bỏ audit bắt buộc. Có thể sửa policy hoặc cơ chế xuất audit nếu vẫn bảo toàn đầy đủ semantics, độ bền và chính sách lỗi.
-- Trước hết đo thời gian chờ I/O, serialization, queue, contention, retry và độ trễ sink. Tối ưu vài nanosecond của proxy gần như không giải quyết nguồn chậm 100 µs trong ví dụ.
+- `2,000,000 × 20 ns = 40,000,000 ns`, equal to **40 ms cumulative time per second**, or roughly **0.04 CPU-seconds/second** in this simplified model. This figure **does not mean** cutting 40 ms off individual call latency nor a guaranteed real-world CPU savings.
+- If `read()` leaves interception completely and the eliminated cost truly was 20 ns/call, that is the modeled savings ceiling. If advice is merely skipped inside a handler while calls still pass through the proxy, dispatch cost can remain.
+- `100 µs = 100,000 ns`; `20 / 100,000 = 0.0002`, i.e., **0.02%** relative to the 100 µs audit item alone. This compares hypothetical cost components, not total request share.
+- Mandatory audits cannot be dropped. Policies or emission mechanisms may be redesigned only if semantics, durability, and failure rules stay intact.
+- First measure I/O wait, serialization, queuing, lock contention, retries, and sink latency. Shaving a few nanoseconds off proxy dispatch hardly addresses a 100 µs bottleneck here.
 
-### Tại sao cùng một tối ưu có giá trị khác nhau?
+### Why does the same optimization carry different value?
 
-Ở phương thức hot path rất nhỏ, chi phí dispatch/matching dù thấp tuyệt đối vẫn có thể đáng xét do tần suất cực lớn. Với một nghiệp vụ nặng, I/O hoặc giao dịch đắt có thể chi phối. Vì vậy **tối ưu phạm vi trước** khi micro-optimize là một lựa chọn có lý: loại những join point không cần can thiệp có thể giảm nhiều invocation hơn việc thay vài lệnh trong advice.
+On tiny, ultra-hot methods, even tiny dispatch/matching overhead can matter due to extreme call rates. On heavy operations, I/O or expensive transactions dominate. Thus **narrowing scope before micro-optimizing** is sound: excluding unnecessary join points cuts far more invocations than tweaking a few instructions inside advice.
 
-Tuy nhiên, không thu hẹp một pointcut đến mức bỏ qua quyền truy cập hoặc audit bắt buộc; performance improvement chỉ hợp lệ khi kiểm thử hồi quy chức năng vẫn đạt.
+However, never narrow a pointcut so far that it skips access checks or mandatory audits; a performance improvement is valid only while functional regression tests still pass.
 
-## 7. Khi nào nên giữ AOP?
+## 7. When should you keep AOP?
 
-AOP thường phù hợp hơn khi:
+AOP is usually a good fit when:
 
-1. **Concern thực sự xuyên suốt.** Cùng chính sách phải chạy ở nhiều biên nghiệp vụ; viết tay tạo scattering/tangling đáng kể.
-2. **Tập join point định nghĩa rõ và có thể kiểm chứng.** Có ma trận nơi phải chặn và không được chặn; đội dự án có thể duy trì nó.
-3. **Thứ tự advice và xử lý lỗi có hợp đồng ổn định.** Cách xếp before/around/after/finally minh bạch và test được.
-4. **Cơ chế instrument đáng tin trong triển khai.** Proxy/weaving được kích hoạt đúng trên mọi đường gọi cần thiết; không có điểm bypass không kiểm soát.
-5. **Chi phí đo được phù hợp mục tiêu.** CPU, latency, memory, GC và throughput nằm trong ngân sách hiệu năng.
-6. **Giảm chi phí bảo trì đáng kể.** Thay policy ở một nơi thay vì sửa hàng chục vị trí; người bảo trì vẫn hiểu đường chạy.
-7. **Khả năng quan sát đủ tốt.** Có log/trace/breakpoint để theo dõi advice khi có lỗi và người phát triển biết cách debug.
-8. **Không có yêu cầu đặc biệt xung đột.** Ví dụ một số native image/AOT, security boundary hoặc class loader động có thể đặt ràng buộc; cần kiểm tra implementation thực.
+1. **The concern is genuinely cross-cutting.** The same policy spans many business boundaries where manual code creates major scattering/tangling.
+2. **Join points are well-defined and verifiable.** An explicit matrix of included and excluded sites exists and the team can maintain it.
+3. **Advice order and error handling follow stable contracts.** Before/around/after/finally composition is transparent and well-tested.
+4. **Instrumentation is reliable in deployment.** Proxies/weaving engage on every required call path with no uncontrolled bypasses.
+5. **Measured costs fit budgets.** CPU, latency, memory, GC, and throughput remain within performance targets.
+6. **Maintenance cost drops significantly.** Changing policy happens in one place instead of dozens while maintainers still understand control flow.
+7. **Observability is adequate.** Logs, traces, and debugger breakpoints let developers diagnose advice failures easily.
+8. **No conflicting platform constraints exist.** Native images/AOT, security boundaries, or dynamic class loaders can impose constraints; verify on actual implementations.
 
-Không cần mọi điều kiện có mức độ như nhau. Một hệ thống nhỏ có thể chỉ cần vài concern xuyên suốt và AOP vẫn rõ ràng; một hệ thống lớn cũng có thể không phù hợp nếu tập join point khó chứng minh hoặc việc instrument phá vỡ môi trường triển khai.
+Every condition need not hold equally. A small system with a few clear cross-cutting policies can keep AOP clean; a huge system might reject it if join point sets prove unverifiable or instrumentation breaks deployment tooling.
 
-## 8. Khi nào nên thu hẹp hoặc thay đổi AOP trước khi bỏ?
+## 8. When should you narrow or adjust AOP before dropping it?
 
-**A. Pointcut rộng bất hợp lý**
+**A. Unreasonably broad pointcuts**
 
-Nếu log/tracing được chèn vào mọi getter, helper và phép tính nhỏ, trước hết xác định những điểm có giá trị. Chọn chỉ các thao tác quan trọng hoặc sampling telemetry khi được phép, dùng điều kiện tĩnh sớm và hạn chế matcher động đắt.
+If logging/tracing wraps every getter, helper, and tiny computation, first identify where it actually adds value. Select only key operations or sample telemetry when allowed, push static filters early, and avoid expensive dynamic matchers.
 
-**B. Chuỗi advice quá sâu**
+**B. Overly deep advice chains**
 
-Đo từng interceptor, kiểm tra logic trùng lặp, việc clone `Object[]`, tạo metadata, map, stack trace và stringify. Có thể đơn giản hóa chain hoặc dùng một context hợp lý, nhưng phải giữ đúng thứ tự policy, retry và cleanup.
+Profile individual interceptors and check for duplicate work, `Object[]` cloning, metadata building, map allocations, stack-trace capture, and stringification. Simplify chains or share a lean context while preserving policy ordering, retries, and cleanup.
 
-**C. Chi phí chính nằm trong nội dung advice**
+**C. Primary cost lies inside the advice body**
 
-Nếu profiler thấy phần lớn thời gian ở I/O, serialization, lock hoặc xuất metric, sửa đường đó có khả năng tác động hơn đổi từ reflection sang method handle. Không vội thay cơ chế intercept khi bottleneck nằm ở sink.
+If profiling shows time going to I/O, serialization, locks, or metric export, fixing that path helps far more than replacing reflection with method handles. Never rush to swap interception mechanics when the sink is the bottleneck.
 
-**D. Chỉ một số loại đối tượng cần instrument**
+**D. Only a subset of objects needs instrumentation**
 
-Một vài cơ chế proxy bọc toàn bộ interface; phương thức không khớp pointcut vẫn đi vào handler. Nếu công cụ cho phép, giảm tập đối tượng được bọc hoặc chuyển pointcut thành danh sách được xác định trước. Khi cân nhắc weaving, phải kiểm tra lại toàn bộ tập join point và hoạt động class loader.
+Some proxy setups wrap whole interfaces so non-matching methods still enter the handler. Where supported, wrap fewer objects or restrict pointcuts to an explicit allowlist. When considering weaving, verify the full join point set and class-loader behavior.
 
-**E. Chi phí startup hoặc footprint là vấn đề**
+**E. Startup or footprint dominates**
 
-Với công cụ chạy ngắn, tạo proxy class, phân tích metadata hoặc biến đổi bytecode lúc nạp class có thể quan trọng hơn throughput ổn định. Cân nhắc caching hợp lý, giảm tập lớp cần instrument hoặc đường wrapper đơn giản cho một biên cụ thể.
+For short-lived tools, generating proxy classes, scanning metadata, or transforming bytecode at load time can matter more than steady-state throughput. Consider sensible caching, reducing instrumented classes, or plain wrappers at a single boundary.
 
-**F. Khó gỡ lỗi do lớp trung gian**
+**F. Debugging feels hard due to indirection**
 
-Nếu vấn đề chính là khó quan sát, đầu tiên có thể cải thiện tài liệu sơ đồ luồng advice, naming, trace IDs, stack trace và test hợp đồng. Chỉ thay kiến trúc khi chi phí nhận thức/vận hành vẫn vượt lợi ích.
+If visibility is the main pain point, start by documenting advice-flow diagrams, clear naming, trace IDs, stack-trace conventions, and contract tests. Re-architect only when cognitive/operational cost still outweighs benefits.
 
-## 9. Khi nào nên bỏ AOP ở một phạm vi cụ thể?
+## 9. When should you drop AOP for a specific scope?
 
-“Bỏ AOP” ở đây nghĩa là **không còn sử dụng cơ chế can thiệp AOP cho một concern hoặc một tập join point**, rồi chuyển trách nhiệm còn cần thiết sang cách thực hiện rõ ràng khác. Đó không đồng nghĩa xóa luôn audit hoặc kiểm soát quyền.
+“Dropping AOP” here means **no longer using AOP interception for a concern or join point set**, moving any still-required responsibilities to another explicit structure. It never means deleting auditing or security controls.
 
-### 9.1. Các dấu hiệu có cơ sở để bỏ
+### 9.1. Valid indicators for dropping AOP
 
-| Dấu hiệu | Vì sao AOP có thể không hợp | Phương án thay thế có thể xem xét |
+| Indicator | Why AOP may be a poor fit | Alternative to consider |
 |---|---|---|
-| Chỉ một hoặc hai điểm gọi rõ ràng | Chi phí thiết lập/đọc cấu hình cao hơn giá trị tập trung hóa | Gọi helper tường minh hoặc decorator nhỏ |
-| Concern chỉ là một bước nghiệp vụ cụ thể | Giấu luồng chính trong advice gây khó hiểu | Giữ trong service/domain workflow |
-| Pointcut rất khó định nghĩa ổn định | Dễ bỏ sót hoặc chặn nhầm khi refactor tên lớp/phương thức | API tường minh và contract rõ |
-| Cơ chế proxy có đường bypass quan trọng | Chính sách bắt buộc không được bảo đảm | Đặt policy ở trusted boundary hoặc giá trị/domain invariant |
-| Nhiều advice thay đổi kết quả khó dự đoán | Thứ tự và propagation khó review | Composition/decorator rõ thứ tự hoặc orchestration tường minh |
-| Đường hot path có overhead vượt ngân sách | Đo thực xác nhận dispatch/context là nút thắt | Wrapper chuyên biệt, direct call, weaving phù hợp hoặc bỏ intercept nơi không cần |
-| Build/runtime không hỗ trợ ổn định | Instrumentation, class loader, agent hoặc môi trường đích xung đột | Mã tường minh/khả năng instrument tương thích |
-| Không cần dynamic interception | Một concern cố định có thể đơn giản hơn khi truyền dependency rõ | Explicit interface/decorator/helper |
+| Only one or two explicit call sites | Setup/indirection cost exceeds centralization benefit | Explicit helper call or small decorator |
+| Concern is just a specific business step | Hiding main workflow in advice hurts readability | Keep inside service/domain workflow |
+| Pointcut is hard to keep stable | Easy to drop or overmatch when renaming classes/methods | Explicit API and clear contract |
+| Proxy mechanism has critical bypasses | Mandatory policy cannot be guaranteed | Place policy at trusted boundary or domain invariant |
+| Multiple advice mutate results unpredictably | Order and error propagation hard to review | Ordered composition/decorator or explicit orchestration |
+| Hot-path overhead exceeds budget | Profiling proves dispatch/context is the bottleneck | Specialized wrapper, direct calls, tailored weaving, or skip interception where unneeded |
+| Build/runtime lacks stable support | Instrumentation, class loaders, agents, or target runtime conflict | Explicit code / compatible instrumentation |
+| Dynamic interception unnecessary | Static concern is clearer via explicit dependencies | Explicit interface, decorator, or helper |
 
-**Không được xem các dấu hiệu trên là quy tắc máy móc.** Nếu AOP đang bảo vệ một chính sách bắt buộc ở nhiều biên quan trọng, quyết định bỏ có thể tạo rủi ro lớn hơn chênh lệch benchmark.
+**Never treat these indicators as mechanical rules.** If AOP protects a mandatory policy across many critical boundaries, dropping it can create far greater risk than any microbenchmark difference.
 
-### 9.2. Các phương án không dùng AOP
+### 9.2. Non-AOP alternatives
 
-**Helper tường minh:**
+**Explicit helper:**
 
 ```java
-// Minh họa, không phải chương trình độc lập.
+// Illustrative, not a standalone program.
 auditSink.record(event);
 int result = checkoutService.checkout(order);
 ```
 
-Cách này đơn giản nhưng phải đặt audit ở đúng thời điểm và đảm bảo mọi caller hợp lệ không bỏ qua. Nếu audit yêu cầu thành công sau commit, thứ tự mẫu trên còn chưa đáp ứng; dùng nó như ví dụ cú pháp về explicit call, không như policy hoàn chỉnh.
+Simple, yet you must place auditing at the exact right moment and ensure no valid caller skips it. If auditing requires post-commit success, the order shown above does not satisfy it; treat it as syntax for an explicit call, not a complete policy.
 
-**Decorator quanh interface:**
+**Interface decorator:**
 
 ```java
-// Minh họa, không phải chương trình độc lập.
+// Illustrative, not a standalone program.
 final class AuditedOperation implements Operation {
     private final Operation delegate;
     private final AuditSink audit;
@@ -537,149 +537,149 @@ final class AuditedOperation implements Operation {
 }
 ```
 
-Đây là **đoạn minh họa** vì `Operation`, `AuditSink`, `Result` và `Command` chưa được định nghĩa. Decorator cũng là một lớp trung gian và vẫn có overhead; điểm khác là quan hệ phụ thuộc và đường gọi dễ nhìn hơn. Chưa có `finally`/failure policy trong snippet, nên không tự dùng nó để thay advice có yêu cầu audit failure/cleanup.
+This is an **illustrative snippet** because `Operation`, `AuditSink`, `Result`, and `Command` are undefined. A decorator is also an intermediary layer with its own dispatch cost; the difference is that dependencies and call paths are explicit in source. Because `finally`/failure policies are absent here, never drop it in blindly for advice requiring failure audits or cleanup.
 
-**Hàm domain hoặc policy object:** phù hợp với bất biến nghiệp vụ, kiểm tra trạng thái và luật tính toán. Chúng không nhất thiết là aspect chỉ vì cùng được nhiều service dùng.
+**Domain functions or policy objects:** suited to business invariants, state checks, and calculation rules. Shared use by multiple services does not automatically make them aspects.
 
-**Explicit instrumentation tại biên:** phù hợp với một số ít request handler, job entry hoặc public API boundary, nơi mọi caller bắt buộc đi qua điểm đó và việc giữ biểu thức xử lý hiển thị trong code giúp review dễ hơn.
+**Explicit boundary instrumentation:** suited to a small number of request handlers, job entry points, or public API boundaries where every caller must enter through that point and keeping behavior visible aids code review.
 
-Điều quan trọng là mỗi lựa chọn phải được xem xét cả **khả năng bị bỏ qua**, **tính dễ hiểu** và **bằng chứng hồi quy**.
+Every alternative must still be judged on **bypass resistance**, **readability**, and **regression evidence**.
 
-## 10. Bài tập C: quyết định có bỏ AOP hay không
+## 10. Exercise C: deciding whether to drop AOP
 
-Đánh giá bốn tình huống:
+Evaluate four scenarios:
 
-**Tình huống 1 — tracing trên hàng triệu hàm thuần**
+**Scenario 1 — tracing across millions of pure functions**
 
-Điều kiện: pointcut chọn tất cả getter và phép tính nhỏ; tracing chủ yếu để chẩn đoán, không phải nghĩa vụ kiểm toán. Kết quả profiling xác nhận tỷ lệ lớn sự kiện không hữu ích và tạo nhiều allocation. Giải pháp hợp lý có thể là **thu hẹp phạm vi hoặc tắt tracing ở hot path**, không nhất thiết bỏ toàn bộ AOP khỏi ứng dụng. Kiểm tra tập điểm chẩn đoán còn cần giữ.
+Conditions: pointcut selects all getters and small calculations; tracing is diagnostic rather than compliance-mandated. Profiling confirms most events are useless noise causing heavy allocations. A sensible fix is **narrowing scope or disabling tracing on hot paths**, without necessarily stripping AOP from the whole application. Verify remaining diagnostic points stay covered.
 
-**Tình huống 2 — audit bắt buộc cho nhiều thao tác thay đổi trạng thái**
+**Scenario 2 — mandatory auditing on many state-changing operations**
 
-Điều kiện: audit được triển khai tập trung, test bao phủ đủ join point, overhead trong ngân sách. Bỏ AOP khiến phải sao chép policy ở nhiều nơi và tăng rủi ro bỏ sót. Có lý do **giữ AOP**, nhưng vẫn cần kiểm thử đường bypass, đường lỗi và tính bền vững của audit.
+Conditions: auditing is centralized, tests cover all join points, and overhead fits the budget. Dropping AOP forces duplicating policy across many sites and risks omissions. There is good reason to **keep AOP**, while still testing bypass paths, error paths, and audit durability.
 
-**Tình huống 3 — một thao tác đơn giản cần log thủ công**
+**Scenario 3 — one simple operation needing manual logging**
 
-Điều kiện: chỉ một biên được instrument, nhiều lớp proxy khó debug, có helper rõ và đội dự án không cần mở rộng policy. Nếu kiểm thử tương đương và đo cho thấy giải pháp tường minh ít phức tạp hơn, **bỏ AOP trong phạm vi này** có thể hợp lý.
+Conditions: only a single boundary is instrumented, proxy layers hinder debugging, a clear helper exists, and the team expects no policy expansion. If equivalence tests and measurements show the explicit solution is simpler, **dropping AOP in this scope** is reasonable.
 
-**Tình huống 4 — proxy can thiệp sai khi self-invocation**
+**Scenario 4 — proxy misses self-invocation enforcement**
 
-Điều kiện: chính sách quyền bắt buộc phải áp trên một lời gọi nội bộ nhưng cơ chế proxy hiện dùng chỉ nhìn thấy lời gọi qua proxy bên ngoài. Không thể “tối ưu” bằng cách bỏ hẳn kiểm tra. Phải **đặt policy tại biên đáng tin**, thay tổ chức đường gọi hoặc chọn cơ chế instrument đáp ứng join point bắt buộc, rồi kiểm thử không thể bypass.
+Conditions: a mandatory permission policy must apply to an internal call, yet the current proxy intercepts only external proxy calls. You cannot “optimize” by dropping the check. You must **enforce the policy at a trusted boundary**, restructure call paths, or adopt an instrumentation mechanism covering the required join point—and test against bypasses.
 
-### Đáp án tóm tắt theo tiêu chí
+### Criteria-based answer summary
 
-| Tình huống | Hướng quyết định | Bằng chứng buộc phải có |
+| Scenario | Decision direction | Required evidence |
 |---|---|---|
-| Tracing quá rộng | Thu hẹp, sampling có điều kiện hoặc tắt tại điểm thừa | Tần suất, hiệu năng, không mất telemetry bắt buộc |
-| Audit xuyên suốt, đúng và rẻ | Giữ | Coverage join point, audit behavior, SLO |
-| Một điểm gọi, nhiều phức tạp | Cân nhắc decorator/helper tường minh | Cùng chức năng, chi phí và độ rõ ràng |
-| Proxy bỏ sót chính sách quyền | Sửa ranh giới/cơ chế; không bỏ policy | Test đường bypass và xử lý lỗi |
+| Overbroad tracing | Narrow scope, conditional sampling, or disable on waste points | Frequency, performance, no loss of required telemetry |
+| Cross-cutting, accurate, cheap audit | Keep | Join point coverage, audit behavior, SLOs |
+| Single call site, high indirection | Consider explicit decorator/helper | Equivalent function, cost, and clarity |
+| Proxy misses permission check | Fix boundary/mechanism; never drop policy | Bypass-path and error-handling tests |
 
-## 11. Ma trận quyết định đủ bằng chứng
+## 11. Evidence-backed decision matrix
 
-Khi cần đưa ra quyết định kỹ thuật, dùng bảng so sánh trên cùng các tiêu chí:
+When making an engineering decision, compare options across the same criteria:
 
-| Tiêu chí | Giữ AOP | Thu hẹp/đổi cơ chế AOP | Bỏ AOP tại phạm vi đang xét |
+| Criterion | Keep AOP | Narrow / change AOP mechanism | Drop AOP in evaluated scope |
 |---|---|---|---|
-| Chức năng bắt buộc | Giữ nguyên | Phải giữ nguyên | Chuyển sang nơi thực thi khác và test |
-| Độ bao phủ chính sách | Phụ thuộc pointcut hiện tại | Phải có ma trận mới | Phải chứng minh mọi caller qua biên thay thế |
-| Hiệu năng | Theo baseline thực tế | Lợi ích đo được sau thay đổi | So với phương án cùng semantics |
-| Khả năng debug | Có thể khó do chain/proxy | Có thể đơn giản hơn | Thường đường gọi rõ hơn, tùy thiết kế |
-| Bảo trì | Tốt khi concern xuyên suốt | Tốt khi giảm interception thừa | Tốt khi phạm vi nhỏ, kém nếu code lại phân tán |
-| Tính di động triển khai | Phụ thuộc runtime instrument | Thay cơ chế có rủi ro mới | Có thể giảm lệ thuộc vào agent/weaving |
-| Rủi ro hồi quy | Có baseline hiện tại | Pointcut/ordering thay đổi | Khả năng bỏ sót side effect và thứ tự |
-| Kiểm chứng | Test nghiệp vụ + advice coverage | Test lại tập join point | Test policy tại mọi đường gọi thay thế |
+| Mandatory functionality | Unchanged | Must stay unchanged | Move to explicit site and re-test |
+| Policy coverage | Depends on current pointcut | Needs updated matrix | Must prove every caller hits replacement boundary |
+| Performance | Per actual baseline | Measured gain after change | Compared against semantically equal alternative |
+| Debuggability | Can be harder due to chains/proxies | Often simpler | Usually clearer call stack, design-dependent |
+| Maintainability | Strong for cross-cutting concerns | Strong once excess interception trimmed | Strong for small scope, poor if scattering returns |
+| Deployment portability | Depends on runtime instrumentation | Changing mechanics brings new risks | Can reduce agent/weaving dependencies |
+| Regression risk | Existing baseline | Pointcut/ordering shifts | Risk of missing side effects or wrong order |
+| Verification | Business tests + advice coverage | Re-test full join point set | Test policy across all alternative call paths |
 
-Không bắt buộc dùng thang điểm số giả tạo. Viết rõ tiêu chí nào là **ràng buộc không được vi phạm** (ví dụ bảo mật, audit hoặc độ tin cậy giao dịch), tiêu chí nào là **mục tiêu tối ưu** (latency, bộ nhớ, startup) và tiêu chí nào là **chi phí bảo trì**.
+Fake numeric scoring is unnecessary. Explicitly separate **hard constraints** (security, compliance, transaction integrity) from **optimization goals** (latency, memory, startup) and **maintenance cost**.
 
-## 12. Chiến lược chuyển đổi an toàn khi quyết định bỏ AOP
+## 12. Safe migration strategy when deciding to drop AOP
 
-1. **Định nghĩa phạm vi:** concern nào và những join point nào sẽ thay thế, còn những aspect nào giữ lại.
-2. **Chụp baseline chức năng:** tập input quan trọng, kết quả, lỗi, side effects, số lượt advice và thứ tự sự kiện.
-3. **Tạo phương án tường minh:** decorator, helper, policy object hoặc workflow được chọn; code review thấy rõ nơi thực thi policy.
-4. **Kiểm tra mọi caller:** lời gọi bên ngoài, nội bộ, callback, async, retry, chạy song song và đường lỗi theo đúng hợp đồng.
-5. **Xác minh không còn hai cơ chế cùng xử lý:** nếu AOP vẫn bật trên wrapper mới, có thể audit/tracing lặp hai lần. Cần kế hoạch gỡ bỏ theo đúng phạm vi.
-6. **So sánh chức năng tương đương:** kết quả, loại ngoại lệ, audit payload, thời điểm, transactional outcome, cleanup và bảo vệ dữ liệu.
-7. **Đo lại:** CPU, throughput, allocation, p95/p99, GC, startup và số sự kiện. Không kết luận từ một mẫu chạy đơn lẻ.
-8. **Có tiêu chí dừng và hoàn tác:** nếu mất policy bắt buộc, lỗi concurrency hoặc SLO xấu đi, chưa được coi thay đổi thành công.
+1. **Define scope:** specify which concerns and join points are migrating, and which aspects stay.
+2. **Capture functional baseline:** key inputs, outputs, errors, side effects, advice counts, and event sequences.
+3. **Build explicit replacement:** decorator, helper, policy object, or explicit workflow where code review clearly sees policy execution.
+4. **Audit all callers:** external calls, internal calls, callbacks, async tasks, retries, concurrent paths, and error paths per contract.
+5. **Prevent double execution:** if AOP stays active over the new wrapper, auditing or tracing could fire twice. Plan scoped removal cleanly.
+6. **Verify functional equivalence:** return values, exception types, audit payloads, timing, transactional outcomes, cleanup, and data protection.
+7. **Re-measure:** CPU, throughput, allocations, p95/p99, GC, startup, and event counts. Never conclude from a single sample run.
+8. **Define stop and rollback criteria:** if mandatory policy is lost, concurrency breaks, or SLOs regress, the migration is not complete.
 
-Một số nơi có thể chuyển đổi dần theo từng loại operation để giảm phạm vi thử nghiệm, nhưng phải đặc biệt chú ý **đường chạy đồng thời của cơ chế cũ và mới**. Audit trùng hai lần cũng có thể là lỗi nghiệp vụ nghiêm trọng giống như thiếu một lần.
+Incremental per-operation migration reduces blast radius, provided you watch carefully for **old and new mechanisms running simultaneously**. Double-auditing can be just as severe a business bug as missing an audit.
 
-## 13. Những lỗi thường gặp khi đo và quyết định
+## 13. Common mistakes when measuring and deciding
 
-1. **So direct không làm audit với AOP có audit:** đang so khác chức năng, không cô lập proxy overhead.
-2. **Đếm số log rồi suy ra CPU:** số sự kiện không quy đổi trực tiếp sang ns/op hoặc allocation.
-3. **Chỉ đo trung bình:** tail latency, GC pauses và contention có thể quyết định chất lượng hệ thống.
-4. **Chạy benchmark không warm-up:** đo startup/JIT compilation lẫn với steady-state nếu mục tiêu là throughput nóng.
-5. **Dead-code elimination hoặc constant folding:** benchmark có thể đo đường tối ưu khác thực tế nếu kết quả bị bỏ.
-6. **Tắt logger trong một biến thể:** so khác công việc; cần so cùng cơ chế đầu ra khi muốn cô lập overhead.
-7. **Không báo sai số:** chênh lệch nhỏ trong nhiễu đo không đủ căn cứ thay kiến trúc.
-8. **Dùng benchmark trên một call site để kết luận mọi đường:** JVM JIT xử lý call site đa hình khác nhau.
-9. **Tin rằng mọi AOP dùng reflection:** proxy gọi trực tiếp hoặc weaving có đặc điểm khác, phải đo đúng implementation.
-10. **Coi pointcut match là đảm bảo mọi đường cần chặn:** lời gọi có thể đi vòng proxy hoặc không thuộc join point được hỗ trợ.
-11. **Xóa audit để có kết quả nhanh:** gây mất chức năng nếu audit bắt buộc; cần phương án tương đương.
-12. **Bỏ advice mà không tính thứ tự:** after/finally, error precedence và transaction semantics có thể đổi.
-13. **Thay bằng helper copy ở nhiều nơi:** có thể tái tạo scattering/tangling và nguy cơ bỏ sót khi thêm method.
-14. **Chỉ kiểm tra happy path:** không phát hiện audit success nhầm khi lỗi, thiếu cleanup hoặc retry nhiều lần.
-15. **Bỏ qua chi phí di trú và bảo trì:** một tiết kiệm nhỏ có thể không bù rủi ro triển khai và khó review.
-16. **Tối ưu khi chưa xác định nút thắt:** nếu bottleneck nằm ở I/O hay lock trong advice, đổi dispatch hiếm khi là giải pháp chính.
-17. **Giữ AOP bất kể mức độ phức tạp:** khi chỉ còn một policy nhỏ ở một ranh giới rõ, code tường minh có thể tốt hơn.
-18. **Giả định decorator luôn không có overhead:** decorator cũng thêm dispatch và logic; lợi ích phải dựa trên độ rõ ràng, semantics và số đo.
+1. **Comparing direct without audit against AOP with audit:** compares different functionality rather than isolating proxy overhead.
+2. **Counting logs to infer CPU cost:** event counts do not translate directly to ns/op or allocations.
+3. **Measuring averages only:** tail latency, GC pauses, and contention often determine system quality.
+4. **Benchmarking without warmup:** mixes startup/JIT compilation into steady-state throughput figures.
+5. **Dead-code elimination or constant folding:** benchmarks measure unrealistic optimized-away paths when results go unused.
+6. **Turning off logging in one variant:** measures unequal work; keep output mechanisms equivalent when isolating overhead.
+7. **Omitting error bars/variance:** tiny gaps inside measurement noise do not justify re-architecting.
+8. **Generalizing from a single call-site microbenchmark:** JVM JIT optimizes monomorphic vs. polymorphic call sites differently.
+9. **Assuming all AOP uses reflection:** direct proxies and bytecode weaving behave differently; measure the real implementation.
+10. **Treating a pointcut match as covering every call:** calls may bypass proxies or fall outside supported join points.
+11. **Deleting audits for speed:** drops mandatory functionality; preserve behavior via equivalent design.
+12. **Removing advice without checking ordering:** `after`/`finally`, error precedence, and transaction boundaries may break.
+13. **Replacing with copied helpers everywhere:** reintroduces scattering/tangling and risks omissions on new methods.
+14. **Testing only the happy path:** misses bogus success audits on error, missing cleanup, or duplicate retries.
+15. **Ignoring migration and maintenance costs:** tiny runtime savings may not justify deployment risk and review friction.
+16. **Optimizing before finding the bottleneck:** if I/O or locks inside advice dominate, changing dispatch rarely helps.
+17. **Keeping AOP regardless of complexity:** when only one small policy remains at one clear boundary, explicit code may be better.
+18. **Assuming decorators have zero overhead:** decorators also add dispatch and logic; judge on clarity, semantics, and measurements.
 
-## 14. Bài tập cuối: báo cáo quyết định kiến trúc
+## 14. Final exercise: architecture decision record
 
-Hãy viết một báo cáo ngắn về một concern đang dùng AOP theo mẫu sau, điền **số liệu đo thật của hệ thống**, không thay số giả định của bài học bằng “kết quả đo”:
+Write a concise report for a concern currently using AOP using this template, filling in **actual measured data from your system** rather than substituting the lesson's illustrative numbers as “measurements”:
 
 ```text
 Concern:
-Mục tiêu nghiệp vụ và chính sách bắt buộc:
-Join point phải chặn:
-Join point phải loại trừ:
-Cơ chế AOP hiện dùng:
-Test hồi quy đã chạy:
-Trạng thái outcome / side effects / exception:
+Business objective and mandatory policy:
+Join points that must be intercepted:
+Join points that must be excluded:
+Current AOP mechanism:
+Regression tests executed:
+Outcome / side effects / exception status:
 Benchmark (JDK, flags, workload, iterations, forks):
-Baseline direct + same behavior:
+Direct baseline + same behavior:
 AOP + same behavior:
-Phần chênh lệch CPU/latency/allocated bytes:
-p95/p99 dưới tải:
-Bottleneck được profiler xác nhận:
-Giải pháp thay thế được so sánh:
-Rủi ro bỏ sót policy:
-Quyết định: giữ / thu hẹp / đổi cơ chế / bỏ ở phạm vi này
-Lý do và giới hạn của bằng chứng:
-Kế hoạch triển khai, theo dõi và rollback:
+Delta in CPU / latency / allocated bytes:
+p95/p99 under load:
+Profiler-confirmed bottleneck:
+Alternative design compared:
+Risk of policy bypass:
+Decision: keep / narrow / change mechanism / drop in this scope
+Rationale and bounds of evidence:
+Rollout, monitoring, and rollback plan:
 ```
 
-**Tiêu chí đạt bài:**
+**Passing criteria:**
 
-- Có phép đo đúng đơn vị và có cách tái hiện.
-- Tách chi phí interception khỏi chi phí công việc của advice.
-- Có cả test tích cực, test phủ định và failure path.
-- Có bằng chứng giữ hoặc chuyển giao đủ các chức năng bắt buộc.
-- So sánh phương án thay thế bằng cùng tập chức năng.
-- Quyết định được giải thích dựa trên workload và ràng buộc thật, không dựa vào cảm tính “AOP là tốt/xấu”.
-- Không tự đưa kết quả số học minh họa thành kết luận về Java/JIT ở mọi môi trường.
+- Measurements use valid units and reproducible setups.
+- Interception cost is separated from advice work cost.
+- Includes positive tests, negative tests, and failure paths.
+- Proves all mandatory functions are preserved or transferred.
+- Compares alternatives with identical functionality.
+- Decision rests on real workload and constraints rather than dogma that “AOP is good/bad”.
+- Does not generalize illustrative arithmetic into claims about Java/JIT across all environments.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-**1. Khi AOP có audit còn direct không có audit, chênh lệch thời gian có phải là chi phí proxy không?** Không. Nó bao gồm cả chi phí chức năng audit. Muốn cô lập cơ chế phải so với phương án không AOP nhưng vẫn thực hiện audit tương đương.
+**1. When AOP includes auditing and direct omits auditing, is the time gap proxy overhead?** No. It includes auditing work. To isolate mechanism overhead, compare against a non-AOP alternative performing equivalent auditing.
 
-**2. Giảm 95% số lượt advice có đồng nghĩa giảm 95% latency không?** Không. Có thể vẫn phải kiểm tra pointcut và đi qua proxy; logic nghiệp vụ và I/O còn chi phối tổng latency.
+**2. Does cutting advice invocations by 95% cut latency by 95%?** No. Calls may still traverse proxies and pointcut checks; business logic and I/O also contribute to total latency.
 
-**3. Khi nào nên giữ AOP dù có overhead?** Khi concern thực sự xuyên suốt, độ bao phủ đúng, chi phí trong ngân sách và việc tập trung hóa policy mang lại giá trị bảo trì/độ tin cậy.
+**3. When should you keep AOP despite overhead?** When the concern is genuinely cross-cutting, coverage is accurate, cost fits budgets, and centralizing policy delivers clear maintainability and reliability value.
 
-**4. Khi nào nên thay bằng decorator hoặc helper?** Khi phạm vi nhỏ, đường gọi rõ, cách tường minh dễ bảo trì hơn và test chứng minh cùng chức năng mà chi phí phù hợp.
+**4. When should you replace AOP with a decorator or helper?** When scope is small, call paths are clear, explicit code is easier to maintain, and tests prove equal functionality at suitable cost.
 
-**5. Tại sao phép thử hồi quy phải kiểm tra exception và số event?** Vì advice có thể vô tình nuốt lỗi, ghi audit success sai, nhân đôi event hoặc bỏ cleanup dù giá trị trả về ở happy path vẫn đúng.
+**5. Why must regression tests verify exceptions and event counts?** Because advice can accidentally swallow errors, emit false success audits, duplicate events, or skip cleanup even when happy-path return values look fine.
 
-**6. AOP trên hot path gây tăng allocation thì chắc chắn phải bỏ?** Không. Đầu tiên đo bằng profiler, thu hẹp pointcut, giảm cấp phát không cần thiết hoặc chọn cơ chế phù hợp; quyết định cuối còn phụ thuộc correctness và lợi ích bảo trì.
+**6. If AOP on a hot path increases allocations, must it be dropped immediately?** No. Profile first, narrow pointcuts, cut unnecessary allocations, or switch mechanisms; final choice still depends on correctness and maintenance benefits.
 
-**7. Nếu handler không áp advice cho `quote()`, proxy có còn overhead không?** Có thể còn vì lời gọi vẫn đi qua handler/matcher. Muốn biết khoản thực phải đo đúng triển khai.
+**7. If the handler skips advice for `quote()`, does the proxy still add overhead?** Potentially yes, because calls still enter the handler/matcher. Measure the real implementation to know actual cost.
 
-**8. Vì sao test qua chính đối tượng đã instrument quan trọng?** Test chỉ gọi trực tiếp target có thể không đi qua advice; khi đó code nghiệp vụ được phủ nhưng chính sách cross-cutting chưa được kiểm chứng.
+**8. Why is testing through the instrumented object itself essential?** Tests calling the raw target directly skip advice, covering business code while leaving cross-cutting policy unverified.
 
-**9. Có nên bỏ audit bắt buộc nếu nó gây tăng p99?** Không được bỏ chỉ để giảm latency. Cần tối ưu sink, đường ghi, cấu hình chính sách hoặc thiết kế khác vẫn bảo đảm yêu cầu audit và failure handling.
+**9. Should mandatory auditing be removed if it increases p99 latency?** Never drop it merely to lower latency. Optimize the sink, emission path, policy configuration, or architecture while preserving audit and failure guarantees.
 
-**10. Báo cáo quyết định nên dẫn chứng gì?** Tập join point mong đợi, kết quả test regression, benchmark có điều kiện tái hiện, profile CPU/allocation, p95/p99, so sánh phương án cùng semantics và các rủi ro triển khai.
+**10. What evidence belongs in a decision report?** Expected join point sets, regression test results, reproducible benchmarks, CPU/allocation profiles, p95/p99 figures, semantically equivalent alternative comparisons, and rollout risks.
 
-**Kết luận thực hành:** AOP là một công cụ tổ chức chính sách xuyên suốt. Đánh giá nó bằng **độ đúng đắn, độ bao phủ và số liệu đo thật**. Nếu AOP giải quyết scattering/tangling mà chi phí chấp nhận được, nên giữ; nếu pointcut quá rộng, ưu tiên thu hẹp; nếu một concern đơn giản, không cần can thiệp động và phương án tường minh dễ kiểm chứng hơn, có thể bỏ AOP **tại phạm vi đó**. Mọi quyết định đều phải bảo toàn những hành vi mà người dùng và hệ thống phụ thuộc vào.
+**Practical takeaway:** AOP is a tool for organizing cross-cutting policies. Evaluate it by **correctness, coverage, and real measurements**. If AOP eliminates scattering/tangling within acceptable cost, keep it; if pointcuts are too broad, narrow them first; if a concern is simple, needs no dynamic interception, and explicit code is easier to verify, drop AOP **in that specific scope**. Every choice must preserve the behaviors users and systems rely on.

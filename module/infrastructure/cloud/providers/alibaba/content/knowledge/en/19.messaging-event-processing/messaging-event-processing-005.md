@@ -1,60 +1,60 @@
-# Producer acknowledgement và độ bền của thông điệp trên Alibaba Cloud
+# Producer Acknowledgement and Message Durability on Alibaba Cloud
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, người học xây dựng và vận hành ứng dụng trên Alibaba Cloud: từ tài khoản/RAM, VPC, ECS, OSS, cơ sở dữ liệu, container và serverless tới dịch vụ nhắn tin, xử lý sự kiện, bảo mật, quan sát hệ thống và quản lý chi phí. Bài thuộc chương **Nhắn tin và xử lý sự kiện** này tập trung vào **producer acknowledgement (ACK)** và **message durability** — cách xác định khi nào một sự kiện đã được hệ thống messaging tiếp nhận, dữ liệu còn an toàn đến đâu sau lỗi, và ứng dụng cần làm gì nếu **không nhận được phản hồi rõ ràng**.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners build and operate applications on Alibaba Cloud: from accounts/RAM, VPC, ECS, OSS, databases, containers, and serverless to messaging, event processing, security, observability, and cost management. This lesson in the **Messaging and Event Processing** chapter focuses on **producer acknowledgement (ACK)** and **message durability** — how to determine when a messaging system has accepted an event, how durable the data remains after failures, and what an application must do when it **receives no clear response**.
 
-Bối cảnh: ứng dụng **Spring Boot trên ECS/ACK** ghi nhận một lượt học viên thanh toán khóa học vào **ApsaraDB RDS MySQL**, rồi phát sự kiện `PaymentSucceeded` lên **ApsaraMQ for Kafka** hoặc **ApsaraMQ for RocketMQ** để gửi email, cấp quyền học và cập nhật báo cáo. Nếu API trả “Thanh toán thành công” nhưng sự kiện bị mất, học viên có thể bị thu tiền mà chưa được cấp khóa học. Ngược lại, nếu sự kiện được gửi hai lần sau timeout/retry, downstream có thể cấp quyền hoặc gửi email hai lần.
+Context: a **Spring Boot application on ECS/ACK** records a learner's course payment in **ApsaraDB RDS MySQL**, then emits a `PaymentSucceeded` event to **ApsaraMQ for Kafka** or **ApsaraMQ for RocketMQ** to send confirmation emails, grant course access, and update reports. If the API returns "Payment succeeded" while the event is lost, the learner may be charged without receiving course access. Conversely, if the event is emitted twice after a timeout and retry, downstream services may grant access or send duplicate emails.
 
-**Nội dung cốt lõi:** ACK của producer là **bằng chứng ở một ranh giới kỹ thuật**, **không đồng nghĩa** consumer đã xử lý thành công, dữ liệu đã được lưu vĩnh viễn, tất cả replica/Region đã nhận, hoặc nghiệp vụ đã đạt exactly-once. Độ bền thực tế phải xét **cơ chế broker lưu và nhân bản, số replica đạt điều kiện, sự cố mạng/leader, retention, timeout/retry, tính nguyên tử với RDS và khả năng idempotency/reconciliation**.
+**Core principle:** a producer ACK is **proof at a single technical boundary**, **not proof** that consumers succeeded, that data is stored forever, that every replica or Region has received it, or that business processing achieved exactly-once semantics. Real durability requires examining **broker persistence and replication mechanics, replica quorum conditions, network/leader failures, retention, timeouts/retries, atomicity with RDS, and idempotency/reconciliation**.
 
-> **Phạm vi:** Bài dùng **ApsaraMQ for Kafka** và **ApsaraMQ for RocketMQ 5.x** làm hai ví dụ chính; có bảng so sánh **Simple Message Queue (SMQ, trước đây MNS)**. Tên tham số, chế độ ACK và khả năng tính năng phụ thuộc **loại storage/topic, instance edition, phiên bản SDK/server, Region và protocol**. Nội dung dựa trên tài liệu Alibaba Cloud cập nhật đến **29/11/2026**; luôn kiểm tra Console/tài liệu product thực tại khi triển khai.
+> **Scope:** This lesson uses **ApsaraMQ for Kafka** and **ApsaraMQ for RocketMQ 5.x** as primary examples, plus a comparison with **Simple Message Queue (SMQ, formerly MNS)**. Parameter names, ACK modes, and capabilities depend on **storage/topic type, instance edition, SDK/server version, Region, and protocol**. Content reflects Alibaba Cloud documentation through **2026-11-29**; always verify against the Console and current product docs at deployment time.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt **producer send, broker ACK, replication ACK, consumer ACK/offset commit và business commit**.
-2. Vẽ các mốc trạng thái của sự kiện từ request đến lưu trên broker, tiêu thụ và side effect.
-3. Giải thích vì sao **timeout ≠ không gửi thành công** và vì sao retry có thể tạo bản sao.
-4. So sánh **Kafka `acks=0`, `acks=1`, `acks=all/-1`**, **leader/ISR**, `min.insync.replicas` và replication factor dưới góc nhìn durability.
-5. Biết sự khác nhau giữa **ApsaraMQ for Kafka cloud storage và local storage**; không mặc định `enable.idempotence=true` dùng được với mọi topic.
-6. Cấu hình **Kafka Java producer** chờ ACK bằng `Future<RecordMetadata>` hoặc callback và xử lý mọi lỗi theo business key.
-7. Phân biệt **RocketMQ 5.x synchronous, asynchronous và one-way send**, `SendReceipt`, retries và unknown outcome.
-8. Hiểu retention, replication cross-AZ, DR cross-Region và vì sao ACK không biến broker thành backup vô hạn.
-9. Xây **transactional outbox** để liên kết RDS commit với sự kiện cần gửi, cùng **idempotent consumer** bảo vệ side effects.
-10. Thiết kế timeouts, retry budget, backoff/jitter, buffering, graceful shutdown và circuit breaker không mất events.
-11. Quan sát **send success/failed/unknown, latency, retries, in-flight requests, broker throttling, replica health và consumer lag**.
-12. Thực hành gửi message bằng Kafka/RocketMQ SDK, mô phỏng mất ACK và lập kế hoạch kiểm chứng durability trên môi trường lab.
-13. Phân biệt “ACK đã nhận” với **business-completion SLO**, thực hiện runbook khi message có nguy cơ bị mất/nhân đôi.
-14. Đề xuất cấu hình và bằng chứng nghiệm thu khác nhau cho telemetry, notification và payment/enrollment.
+1. Distinguish **producer send, broker ACK, replication ACK, consumer ACK/offset commit, and business commit**.
+2. Map event state milestones from request submission to broker storage, consumption, and side effects.
+3. Explain why **timeout ≠ send failed** and why retries can introduce duplicates.
+4. Compare **Kafka `acks=0`, `acks=1`, `acks=all/-1`**, **leader/ISR**, `min.insync.replicas`, and replication factor from a durability perspective.
+5. Know the differences between **ApsaraMQ for Kafka cloud storage and local storage**; avoid assuming `enable.idempotence=true` works on every topic.
+6. Configure a **Kafka Java producer** to await ACKs via `Future<RecordMetadata>` or callbacks and handle errors using stable business keys.
+7. Distinguish **RocketMQ 5.x synchronous, asynchronous, and one-way sends**, `SendReceipt`, retries, and unknown outcomes.
+8. Understand retention, cross-AZ replication, cross-Region DR, and why ACKs do not turn a broker into an infinite backup.
+9. Implement a **transactional outbox** linking RDS commits with pending events alongside **idempotent consumers** protecting side effects.
+10. Design timeouts, retry budgets, backoff/jitter, buffering, graceful shutdown, and circuit breakers without dropping events.
+11. Observe **send success/failed/unknown rates, latency, retries, in-flight requests, broker throttling, replica health, and consumer lag**.
+12. Practice sending messages with Kafka/RocketMQ SDKs, simulate lost ACKs, and plan durability verification in a lab environment.
+13. Distinguish "ACK received" from **business-completion SLOs** and follow runbooks when messages risk loss or duplication.
+14. Propose distinct configurations and acceptance evidence for telemetry, notifications, and payment/enrollment events.
 
-## 2. ACK của producer khác ACK của consumer và commit giao dịch
+## 2. Producer ACK Differs from Consumer ACK and Transaction Commit
 
-### 2.1. Năm mốc không được gộp thành một
+### 2.1. Five Milestones That Must Never Be Collapsed into One
 
-| Mốc | Chủ thể phản hồi | Điều nó xác nhận | **Không** chứng minh |
+| Milestone | Responding party | What it confirms | What it **does not** prove |
 | --- | --- | --- | --- |
-| **A. Accepted locally** | Producer SDK nhận vào buffer khi gọi `send()` | Request đã được nhận trong client/process | Broker đã nhận hoặc lưu |
-| **B. Producer ACK** | Broker trả response/`SendReceipt`/Kafka metadata | Broker công nhận send theo policy của product/acks | Consumer đã đọc hay nghiệp vụ thành công |
-| **C. Replica/storage condition** | Broker/ISR/distributed storage | Các bản sao đáp ứng tiêu chí durability cụ thể | Cross-Region DR hoặc retention vô hạn |
-| **D. Consumer ACK/offset commit** | Consumer báo hoàn tất/commit progress | Broker biết mốc consume theo API | Side effect trong RDS/OSS/email thật sự hoàn tất nếu ACK sai thời điểm |
-| **E. Business commit** | DB và hệ thống nghiệp vụ | Giao dịch/cấp quyền/thanh toán được commit | Có sự kiện downstream nếu không có outbox/transaction protocol |
+| **A. Accepted locally** | Producer SDK enqueues into local buffer on `send()` | Request accepted inside the client process | That the broker received or stored it |
+| **B. Producer ACK** | Broker returns response / `SendReceipt` / Kafka metadata | Broker accepted the send under product/`acks` policy | That consumers read it or business logic succeeded |
+| **C. Replica/storage condition** | Broker/ISR/distributed storage | Replicas met the specific durability criteria | Cross-Region DR or infinite retention |
+| **D. Consumer ACK/offset commit** | Consumer reports completion or commits progress | Broker knows consumption progress per API | That RDS/OSS/email side effects succeeded if ACKed prematurely |
+| **E. Business commit** | DB and business systems | Order/enrollment/payment committed | That downstream events exist without an outbox or transaction protocol |
 
-**Ví dụ sai:** trong Spring Boot gọi `kafkaProducer.send(record); return 200;`. `send()` **thường trả ngay** với một `Future`; API response có thể hoàn thành khi message còn trong buffer ứng dụng, chưa được broker ACK.
+**Bad example:** in Spring Boot, calling `kafkaProducer.send(record); return 200;`. `send()` **typically returns immediately** with a `Future`; the HTTP response can finish while the record still sits in the application buffer unacknowledged by the broker.
 
-**Ví dụ sai khác:** consumer đọc event, gửi ACK hoặc commit offset **trước** khi ghi quyền học viên vào RDS. Nếu JVM crash sau ACK nhưng trước SQL commit, broker có thể không giao lại sự kiện, dẫn tới mất side effect.
+**Another bad example:** a consumer reads an event, sends an ACK or commits the offset **before** writing learner enrollment to RDS. If the JVM crashes after ACK but before the SQL commit, the broker may not redeliver the event, losing the side effect.
 
-### 2.2. Producer ACK không phải HTTP status của API
+### 2.2. Producer ACK Is Not the HTTP Status of Your API
 
-Một API có thể trả:
+An API may return:
 
-- **`201 Created`** sau khi order RDS được commit — nghĩa là order được ghi, chưa khẳng định event đã đến broker.
-- **`202 Accepted`** sau khi order + outbox event được commit trong RDS — hệ thống cam kết **xử lý sự kiện bất đồng bộ**, không hứa downstream hoàn tất.
-- **`200 OK`** sau khi đã có business side effect ở consumer — chỉ hợp lệ nếu API thật sự chờ được trạng thái và kiểm chứng.
-- **`5xx`** do timeout publish — **không chứng minh broker chưa ghi**; client retry ngay có thể nhân đôi event.
+- **`201 Created`** after the RDS order commits — means the order is saved, not that the event reached the broker.
+- **`202 Accepted`** after the order + outbox event commit atomically in RDS — promises **asynchronous event processing**, not downstream completion.
+- **`200 OK`** after downstream consumer business side effects occur — valid only when the API genuinely waits for and verifies that state.
+- **`5xx`** on publish timeout — **does not prove the broker failed to write**; immediate client retries may duplicate events.
 
-Do đó cần một **contract** rõ: ứng dụng hứa với caller điều gì khi response, phần nào sẽ được xử lý eventual, và người dùng kiểm tra trạng thái ở đâu.
+Define a clear **contract** stating what the API guarantees upon response, what executes eventually, and where callers inspect final status.
 
-### 2.3. Message lifecycle tham chiếu
+### 2.3. Reference Message Lifecycle
 
 ~~~mermaid
 sequenceDiagram
@@ -78,34 +78,34 @@ sequenceDiagram
   U-->>B: Consumer ACK / offset progress
 ~~~
 
-**Chú ý:** sơ đồ mô tả quan hệ logic, không khẳng định mọi product có 2 bước sync replication hoặc callback network giống nhau. Với Kafka `acks=0/1`, broker có thể không đợi Replica; với RocketMQ cloud-native storage, ý nghĩa ACK tuân theo cơ chế managed service/edition.
+**Note:** this diagram shows logical relationships, not a claim that every product shares identical two-step sync replication or network callbacks. With Kafka `acks=0/1`, the broker may not wait for followers; with RocketMQ cloud-native storage, ACK semantics follow the managed service/edition mechanism.
 
-## 3. Tư duy durability: dữ liệu được bảo vệ ở tầng nào?
+## 3. Durability Thinking: At Which Layer Is Data Protected?
 
-### 3.1. Các lớp rủi ro và bảo vệ
+### 3.1. Risk and Protection Layers
 
-| Lớp | Mất dữ liệu có thể xảy ra khi | Biện pháp |
+| Layer | When data loss can occur | Mitigation |
 | --- | --- | --- |
-| **Client memory** | JVM crash sau khi record được enqueue nhưng chưa gửi | Chờ ACK/callback, graceful flush; sự kiện critical phải có outbox bền vững |
-| **Network/response** | Broker đã ghi nhưng ACK bị mất | Unknown outcome + business dedupe, retry có kiểm soát |
-| **Broker leader** | Leader lỗi trước khi followers có record | `acks=all`/ISR và replica/HA policy phù hợp |
-| **Storage** | Chỉ tồn tại ở page cache/log chưa đáp ứng persistence expectation; disk/node gặp lỗi | Hiểu cơ chế fsync/replicas/cloud disks; không đánh đồng ACK với sync-to-disk ở mọi platform |
-| **Availability Zone** | AZ lỗi và bản sao không sẵn tại AZ khác | Kiểm tra multi-AZ **data** replication mode, không chỉ service routing |
-| **Region** | Mất toàn Region, cross-region async lag | DR replication + reconciliation; không có zero-RPO tự động |
-| **Retention** | Message cũ bị xóa do chính sách hoặc storage áp lực | Thiết lập thời gian lưu phù hợp với backlog/RTO; archive/replay source |
-| **Application** | DB commit nhưng event chưa publish hoặc consumer xử lý trùng | Transactional outbox + idempotent consumer + reconciliation |
+| **Client memory** | JVM crashes after enqueuing record before sending | Wait for ACK/callback, graceful flush; critical events need a durable outbox |
+| **Network/response** | Broker wrote record, ACK packet dropped | Unknown outcome + business dedupe, controlled retries |
+| **Broker leader** | Leader fails before followers replicate the record | `acks=all`/ISR and proper replica/HA policy |
+| **Storage** | Exists only in page cache/log not yet meeting persistence guarantees; disk/node failure | Understand fsync/replicas/cloud disks; never equate ACK with sync-to-disk on every platform |
+| **Availability Zone** | AZ outage occurs while replicas are unavailable in another AZ | Verify multi-AZ **data** replication mode, not just service routing |
+| **Region** | Full Region loss, cross-region async replication lag | DR replication + reconciliation; no automatic zero-RPO |
+| **Retention** | Old messages purged due to policy or storage pressure | Size retention for backlog/RTO; keep archive/replay sources |
+| **Application** | DB commits without publishing event, or consumer double-processes | Transactional outbox + idempotent consumer + reconciliation |
 
-### 3.2. Durability ≠ availability ≠ exactly-once
+### 3.2. Durability ≠ Availability ≠ Exactly-Once
 
-- **Durability:** record được giữ theo cam kết lưu/replication/retention khi có failure trong fault model.
-- **Availability:** producer/consumer có thể kết nối và tiếp tục xử lý dù một số nodes/AZ bị lỗi.
-- **At-most-once:** có thể mất message, thông thường tránh trùng vì không retry hoặc commit trước.
-- **At-least-once:** ưu tiên không mất trong phạm vi điều kiện, nhưng **có thể duplicate** khi retry/ACK lost.
-- **Exactly-once:** trong một **phạm vi cụ thể** (ví dụ Kafka transaction qua các topic tương thích), không phải mọi external side effect trong RDS/email/payment cũng được giao dịch nguyên tử.
+- **Durability:** records survive failures within the stated storage/replication/retention fault model.
+- **Availability:** producers and consumers can keep connecting and processing despite node or AZ failures.
+- **At-most-once:** messages may be lost, usually avoiding duplicates by not retrying or by committing early.
+- **At-least-once:** avoids loss under covered failures, but **can duplicate** on retries or lost ACKs.
+- **Exactly-once:** valid within a **bounded scope** (for instance, Kafka transactions across compatible topics), never automatically covering external side effects in RDS, email, or payment APIs atomically.
 
-Không có một chữ `ACK` hay `exactly-once` trong UI thay thế cho việc xác định **phạm vi end-to-end và fault assumptions**.
+No single `ACK` or `exactly-once` checkbox in a UI substitutes for specifying **end-to-end scope and fault assumptions**.
 
-### 3.3. Kịch bản ACK lost nhưng message đã được ghi
+### 3.3. Scenario: ACK Lost After Broker Already Persisted the Message
 
 ~~~mermaid
 sequenceDiagram
@@ -114,18 +114,18 @@ sequenceDiagram
   participant C as Consumer
   P->>B: Send event E(key=order-42/paid)
   B->>B: Persist/replicate E
-  B--xP: ACK bị mất do đứt mạng
-  Note over P: Timeout: kết quả không xác định
-  P->>B: Retry E với cùng business key
-  B->>B: Có thể ghi E lần hai
-  B->>C: Deliver E bản gốc
-  B->>C: Deliver E bản retry
-  Note over C: Dedupe bằng business key trong DB transaction
+  B--xP: ACK lost due to network drop
+  Note over P: Timeout: outcome is unknown
+  P->>B: Retry E with same business key
+  B->>B: May append E a second time
+  B->>C: Deliver original E
+  B->>C: Deliver retried E
+  Note over C: Dedupe by business key inside DB transaction
 ~~~
 
-**Đừng xử lý timeout bằng “tạo một event ID mới và retry mãi”**. Điều đó có thể biến một sự kiện nghiệp vụ thành nhiều sự kiện độc lập. Hãy giữ **event_id/business key ổn định**, điều tra kết quả nếu product có query/trace, và dùng idempotent receiver.
+**Never handle a timeout by "generating a new event ID and retrying indefinitely."** That turns one business event into distinct events. Keep a **stable `event_id`/business key**, inspect outcomes via product query/trace tools where available, and enforce idempotency on receivers.
 
-### 3.4. Không có ACK có hai nguyên nhân trái ngược
+### 3.4. Missing ACK Has Two Opposite Causes
 
 ~~~text
 Case A — Message never reached broker
@@ -142,107 +142,107 @@ Client sees same timeout in both cases.
 => Outcome is UNKNOWN, not FAILED_WITH_CERTAINTY.
 ~~~
 
-Cách xử lý đúng cho business-critical event là **retry theo budget, lưu lại ý định gửi bền vững, và bảo đảm consumer idempotent**; không tự tin vào phân biệt mà mạng không cung cấp.
+The correct pattern for business-critical events is **bounded retries, durable persistence of publish intent, and idempotent consumers**—do not pretend to distinguish two network cases that look identical to the client.
 
-## 4. ApsaraMQ for Kafka: `acks=0`, `acks=1` và `acks=all`
+## 4. ApsaraMQ for Kafka: `acks=0`, `acks=1`, and `acks=all`
 
-### 4.1. Bảng so sánh producer acknowledgement
+### 4.1. Producer Acknowledgement Comparison
 
-Theo **ApsaraMQ for Kafka Client parameter configuration** và **Best practices for producers** cập nhật tháng 3/2026:
+Per **ApsaraMQ for Kafka Client parameter configuration** and **Best practices for producers** updated March 2026:
 
-| `acks` | Khi client coi send thành công | Khả năng mất message | Phù hợp |
+| `acks` | When client treats send as succeeded | Message-loss exposure | Suitable for |
 | --- | --- | --- | --- |
-| **`0`** | Không đợi broker response; record có thể mới ở local socket buffer | **Cao**: client không biết broker có nhận không | Telemetry không critical, chấp nhận loss |
-| **`1`** | Leader đã ghi vào log của nó, không đợi tất cả follower ISR | Leader crash trước replication có thể mất acknowledged record | Workload ưu tiên throughput, RPO chấp nhận mất một phần |
-| **`all` / `-1`** | Broker đợi **tất cả in-sync replicas (ISR)** đáp ứng điều kiện ghi | Bền hơn trong ISR fault model; vẫn tùy actual ISR size/quorum, storage và configuration | Events nghiệp vụ cần durability cao |
+| **`0`** | Does not wait for broker response; record may still sit in local socket buffer | **High**: client never knows if broker received it | Non-critical telemetry where loss is acceptable |
+| **`1`** | Leader appended to its log without waiting for all ISR followers | Leader crash before replication can drop acknowledged records | Throughput-focused workloads accepting partial RPO loss |
+| **`all` / `-1`** | Broker waits for **all in-sync replicas (ISR)** to satisfy write conditions | More durable within the ISR fault model; still depends on actual ISR size/quorum, storage, and config | Business events requiring high durability |
 
-Tài liệu Kafka Alibaba Cloud gợi ý `acks=1` cho một số workload muốn throughput. **Đây là đánh đổi hiệu năng**, không phải khuyến nghị mặc định cho tiền/đơn hàng. Với payment/enrollment, ưu tiên **`acks=all` khi storage engine hỗ trợ đúng semantics**, thêm outbox và kiểm soát durability end-to-end.
+Alibaba Cloud Kafka docs mention `acks=1` for throughput-oriented workloads. **That is a performance trade-off**, not the default recommendation for money or orders. For payments and enrollments, prefer **`acks=all` where the storage engine supports those semantics**, combined with an outbox and end-to-end durability controls.
 
-**`acks=all` không có nghĩa “đợi mọi replica đã từng được cấu hình”**: nó đợi những replicas **đang ở ISR**, với điều kiện server kiểm soát độ lớn ISR. Nếu ISR chỉ còn 1 replica và cấu hình tối thiểu cho phép, một ACK `all` có thể vẫn không cung cấp hai bản sao độc lập.
+**`acks=all` does not mean "wait for every replica ever configured"**: it waits for replicas **currently in the ISR**, subject to server-enforced minimum ISR size. If ISR shrinks to 1 replica and the minimum allows it, an `all` ACK may still represent only one live copy.
 
-### 4.2. Replica factor, ISR và `min.insync.replicas`
+### 4.2. Replication Factor, ISR, and `min.insync.replicas`
 
-Trong **Apache Kafka dùng native ISR**:
+In **Apache Kafka using native ISR**:
 
-- **Replication factor (RF)**: số replicas mong muốn của một partition (ví dụ RF=3).
-- **Leader**: replica nhận writes và phân phối đến followers.
-- **ISR**: tập replicas theo kịp leader theo tiêu chuẩn broker.
-- **`acks=all`**: đợi các replicas còn trong ISR phản hồi.
-- **`min.insync.replicas`**: số ISR tối thiểu để accept write với `acks=all`; thiếu ISR dẫn tới lỗi như `NotEnoughReplicasException` hoặc `NotEnoughReplicasAfterAppendException`.
+- **Replication factor (RF)**: target number of replicas per partition (e.g., RF=3).
+- **Leader**: the replica accepting writes and replicating to followers.
+- **ISR**: replicas caught up with the leader within broker thresholds.
+- **`acks=all`**: waits for active ISR members to acknowledge.
+- **`min.insync.replicas`**: minimum ISR count required to accept writes under `acks=all`; falling below it yields errors such as `NotEnoughReplicasException` or `NotEnoughReplicasAfterAppendException`.
 
-Ví dụ RF=3, `min.insync.replicas=2` và `acks=all`: nếu chỉ còn một ISR, hệ thống **từ chối writes** để tránh phá durability objective. Đổi lại, **availability của write giảm** trong sự cố thiếu replica.
+With RF=3, `min.insync.replicas=2`, and `acks=all`: if only one ISR remains, the broker **rejects writes** rather than violating the durability target. In exchange, **write availability drops** during replica shortages.
 
-**Quan trọng với managed service:** `min.insync.replicas` là khái niệm Kafka chuẩn; quyền kiểm soát thực tế có thể bị **Alibaba Cloud quản lý/giới hạn theo engine/topic/instance edition**. Không hứa mọi user có thể tự đổi broker config; kiểm tra Kafka topic/storage settings được Console hoặc API hỗ trợ.
+**Important for managed services:** `min.insync.replicas` is a standard Kafka concept; actual configurability may be **managed or constrained by Alibaba Cloud based on engine, topic, or instance edition**. Never assume every user can alter broker parameters freely; verify supported topic/storage settings in the Console or API.
 
-### 4.3. Ví dụ fault matrix của Kafka native-ISR
+### 4.3. Kafka Native-ISR Fault Matrix Example
 
-| Tình huống | `acks=1` | `acks=all` với min ISR phù hợp |
+| Scenario | `acks=1` | `acks=all` with suitable min ISR |
 | --- | --- | --- |
-| Leader ghi rồi ACK, follower chưa kịp replicate; leader mất | Có nguy cơ message biến mất | ACK chưa hoàn thành nếu chưa đạt ISR condition |
-| Leader và follower đồng bộ, sau đó leader mất | Có thể sống sót nếu follower có record | Có khả năng giữ record trong ISR |
-| ISR giảm thấp hơn min ISR | Leader có thể tiếp nhận tùy policy | Broker từ chối write; producer nhận lỗi/retry |
-| Network partition khiến producer timeout | Không biết broker có ghi chưa | Vẫn unknown outcome, có thể duplicate khi retry |
-| Consumer commit offset trước DB commit | Mất business side effect có thể xảy ra | **Không được `acks=all` giải quyết** |
-| Message vượt retention, consumer chưa đọc | Có thể mất quyền replay | **Không được `acks=all` giải quyết** |
+| Leader appends and ACKs, follower lags; leader fails | Acknowledged message may be lost | ACK does not complete unless ISR condition holds |
+| Leader and follower are in sync, then leader fails | Survives if follower already has the record | Record preserved within ISR |
+| ISR drops below min ISR | Leader may still accept writes per policy | Broker rejects write; producer errors/retries |
+| Network partition causes producer timeout | Unknown whether broker persisted | Still unknown outcome; retries may duplicate |
+| Consumer commits offset before DB commit | Business side effect can be lost | **Not solved by `acks=all`** |
+| Message expires past retention before consumption | Replay ability may be lost | **Not solved by `acks=all`** |
 
-### 4.4. ACK và disk flush/fsync không phải một
+### 4.4. ACK and Disk Flush (`fsync`) Are Not Identical
 
-Trong Apache Kafka, ACK thường phản ánh **append tới broker log và ISR replication**, không tự khẳng định mọi bytes đã được `fsync` đồng thời trên disk trước phản hồi. Kafka/managed storage dựa vào nhiều replicas, storage subsystem và cơ chế recover; **không suy từ một ACK rằng đã có bản backup bất biến**.
+In Apache Kafka, an ACK normally reflects **appending to the broker log and ISR replication**, not guaranteed synchronous `fsync` of every byte to physical disk before replying. Kafka and managed storage rely on multiple replicas, storage subsystems, and recovery protocols; **never infer an immutable disk backup from an ACK alone**.
 
-Trong Alibaba Cloud, topics có thể dùng **cloud storage hoặc local storage**, với kiến trúc lưu/replication khác nhau. Không dùng mô hình ISR thuần của local storage để giải thích **mọi chi tiết lưu của cloud storage**; đọc đúng product/storage engine guide.
+In Alibaba Cloud, topics may use **cloud storage or local storage**, which have distinct persistence and replication architectures. Do not use local-storage ISR mechanics to explain **every storage detail of cloud storage**; always consult the exact product/storage engine guide.
 
-## 5. ApsaraMQ for Kafka: cloud storage và local storage là hai trường hợp khác nhau
+## 5. ApsaraMQ for Kafka: Cloud Storage vs. Local Storage Differ Fundamentally
 
-### 5.1. Đây là điểm phải kiểm chứng trước khi cấu hình
+### 5.1. Check This Before Configuring Producers
 
-Theo tài liệu **Comparison between storage engines** và FAQ của Alibaba Cloud:
+Per Alibaba Cloud's **Comparison between storage engines** and FAQ documentation:
 
-| Thuộc tính | Cloud storage | Local storage |
+| Attribute | Cloud storage | Local storage |
 | --- | --- | --- |
-| Nền tảng | Thuật toán phân tán trên cloud disks Alibaba | Cơ chế Kafka native ISR |
-| Phổ biến/edition | Mặc định hoặc duy nhất ở một số edition, phù hợp nhiều workloads | Có ở tổ hợp edition/topic hỗ trợ, thường Professional Edition non-serverless |
-| Copies dữ liệu | Distributed storage replica model theo product | Kafka partition replicas, ISR |
-| `enable.idempotence` | **Không hỗ trợ** ở tài liệu Alibaba Cloud 2026 | **Có hỗ trợ**, cần quyền ACL khi bật |
-| Kafka transactions/compaction | Không hỗ trợ theo comparison guide | Có hỗ trợ theo điều kiện |
-| Message ordering | Có giới hạn khi failover theo tài liệu | Partition-order semantics của native Kafka/ISR |
-| Chọn engine | Không phải mọi SKU cho tự chọn | Kiểm tra Console khi tạo topic |
+| Foundation | Distributed algorithm on Alibaba cloud disks | Native Kafka ISR replication |
+| Availability/edition | Default or sole option on several editions, suited for general workloads | Available on supported edition/topic combinations, commonly non-serverless Professional Edition |
+| Data copies | Product distributed storage replica model | Kafka partition replicas, ISR |
+| `enable.idempotence` | **Unsupported** per 2026 Alibaba Cloud docs | **Supported**; requires ACL grant when ACLs are active |
+| Kafka transactions/compaction | Unsupported per comparison guide | Supported under applicable conditions |
+| Message ordering | Has failover caveats per documentation | Native Kafka/ISR partition-order semantics |
+| Engine selection | Not selectable on all SKUs | Verify in Console during topic creation |
 
-**Rủi ro đặc biệt:** Kafka Java client **3.0+** thường bật `enable.idempotence=true` mặc định; nếu topic là **cloud storage** trên ApsaraMQ, producer có thể gặp `CORRUPT_MESSAGE` hoặc `Cluster authorization failed`. Theo hướng dẫn Alibaba Cloud tháng 6/2026, cần đặt `enable.idempotence=false` trên cloud storage. Với **local storage** và ACL, producer phải có quyền `IDEMPOTENT_WRITE` trên cluster.
+**Critical pitfall:** Kafka Java clients **3.0+** enable `enable.idempotence=true` by default; on an ApsaraMQ **cloud storage** topic, producers can hit `CORRUPT_MESSAGE` or `Cluster authorization failed`. Per Alibaba Cloud's June 2026 guidance, set `enable.idempotence=false` for cloud storage. With **local storage** and ACLs enabled, producers require `IDEMPOTENT_WRITE` on the cluster.
 
-Vì vậy **không copy cấu hình** `acks=all, enable.idempotence=true` từ một blog Kafka tự quản lý sang mọi ApsaraMQ for Kafka. Dùng **business key/outbox/consumer dedupe** dù producer idempotence bật hay tắt.
+Therefore, **never copy** `acks=all, enable.idempotence=true` blindly from a self-managed Kafka blog onto every ApsaraMQ for Kafka instance. Rely on **business keys, outbox tables, and consumer deduplication** regardless of whether producer idempotence is enabled.
 
-### 5.2. `acks=all` không tự giải quyết duplicate ở cloud storage
+### 5.2. `acks=all` Does Not Prevent Duplicates on Cloud Storage
 
-Với cloud storage, mặc dù có nhiều lớp lưu bền, client Kafka **không hỗ trợ broker-side idempotent producer** theo tài liệu sản phẩm. Một retry sau lost ACK có thể tạo duplicate. Với local storage có idempotent producer, broker dùng producer sequence để giảm duplicates **trong phạm vi phiên producer và partition theo tính năng**; **không** thay cho idempotency key ở RDS hoặc đảm bảo external exactly-once.
+Even though cloud storage maintains multiple durable copies, Kafka clients **do not get broker-side idempotent producer deduplication** there per product docs. Retrying after a dropped ACK can still write duplicates. Even on local storage with idempotent producers enabled, broker sequence numbers only deduplicate **within a single producer session and partition scope**; they **never** replace RDS idempotency keys or create end-to-end exactly-once execution.
 
-### 5.3. Những thứ phải xác nhận trên Console trước lab
+### 5.3. What to Confirm in the Console Before Running a Lab
 
-1. Instance edition/type và Kafka protocol/server version.
-2. **Topic storage engine = Cloud Storage hay Local Storage** (nếu có tùy chọn).
-3. Replication/partition topology và khả năng điều khiển `min.insync.replicas`.
-4. Network: VPC endpoint/bootstrap servers, SASL/TLS/ACL, Region.
-5. Topic retention, partition count/quota, max message bytes.
-6. SDK version và defaults `acks`, `enable.idempotence`, retries, delivery timeout.
-7. Billing cho traffic, partitions, storage, replication và CloudMonitor/logs.
+1. Instance edition/type and Kafka protocol/server version.
+2. **Topic storage engine = Cloud Storage vs. Local Storage** (if configurable).
+3. Replication/partition topology and control over `min.insync.replicas`.
+4. Network: VPC endpoint/bootstrap servers, SASL/TLS/ACL settings, and Region.
+5. Topic retention, partition limits/quotas, and max message bytes.
+6. SDK version and default `acks`, `enable.idempotence`, retries, and delivery timeouts.
+7. Billing across traffic, partitions, storage, replication, and CloudMonitor/logs.
 
-## 6. Producer Kafka Java: đợi ACK đúng cách, tránh báo thành công quá sớm
+## 6. Kafka Java Producer: Await ACKs Properly Without Premature Success
 
-### 6.1. API `send()` thường không đợi broker ACK
+### 6.1. `send()` Alone Does Not Wait for Broker ACK
 
 ~~~java
-// Kafka Producer API minh họa: dòng này CHƯA chứng minh broker ACK.
+// Illustrative Kafka Producer API: this line does NOT prove broker ACK.
 Future<RecordMetadata> future =
     producer.send(new ProducerRecord<>(topic, businessKey, payloadJson));
 
-// Chờ kết quả theo timeout mới có thể biết broker đã ACK ở mức acks cấu hình.
+// Only awaiting the result within a timeout reveals whether the broker ACKed per config.
 RecordMetadata metadata = future.get(15, TimeUnit.SECONDS);
 ~~~
 
-Kafka `producer.send()` có thể đưa record vào **local memory buffer** và trả `Future`. Nếu gửi async, **completion callback** là nơi xác định success/failure; không log “publish success” ngay sau `send()`. Nếu xử lý business response đồng bộ, cần cân nhắc không làm API thread treo dài trong lúc broker tạm lỗi — **transactional outbox** thường tốt hơn cho business-critical events.
+Kafka's `producer.send()` puts the record into a **local memory buffer** and returns a `Future`. In async mode, the **completion callback** is where success or failure is observed; never log "publish succeeded" right after calling `send()`. For synchronous API handlers, avoid stalling request threads during temporary broker outages — a **transactional outbox** is usually better for business-critical events.
 
-### 6.2. Cấu hình Kafka producer trên local-storage topic
+### 6.2. Kafka Producer Configuration on a Local-Storage Topic
 
-Ví dụ chỉ dùng khi **ApsaraMQ for Kafka topic thật sự hỗ trợ local storage + idempotence**. Không hardcode SASL password/bootstrap URL; các biến môi trường phải được cấp bởi cơ chế secrets. Tài liệu SDK là Java Kafka client (không phải RocketMQ Java SDK).
+Use this sample only when **the ApsaraMQ for Kafka topic actually supports local storage + idempotence**. Never hard-code SASL passwords or bootstrap URLs; load environment variables via a secret manager. This example uses the Java Kafka client (not the RocketMQ Java SDK).
 
 ~~~java
 import java.time.Duration;
@@ -269,22 +269,22 @@ public class KafkaAckLab {
         p.put("key.serializer", StringSerializer.class.getName());
         p.put("value.serializer", StringSerializer.class.getName());
 
-        // CHỈ CHO LOCAL-STORAGE TOPIC CÓ IDEMPOTENCE / ACL PHÙ HỢP.
+        // ONLY FOR LOCAL-STORAGE TOPICS WITH SUPPORTED IDEMPOTENCE / ACLS.
         p.put("acks", "all");
         p.put("enable.idempotence", "true");
         p.put("retries", "10");
         p.put("max.in.flight.requests.per.connection", "5");
 
-        // Các timeout này là ví dụ lab, cần tune theo SLA + broker RTT.
+        // Lab example timeouts; tune to SLA + broker RTT.
         p.put("request.timeout.ms", "30000");
         p.put("delivery.timeout.ms", "120000");
         p.put("retry.backoff.ms", "1000");
         p.put("linger.ms", "5");
         p.put("batch.size", "16384");
 
-        // THÊM security.protocol, SASL mechanism/JAAS, SSL truststore theo
-        // đúng ApsaraMQ endpoint và secret injection trong môi trường lab.
-        // Không bỏ qua TLS verification hoặc commit password vào repository.
+        // ADD security.protocol, SASL mechanism/JAAS, and SSL truststore matching
+        // your ApsaraMQ endpoint and secret injection in the lab environment.
+        // Never skip TLS verification or commit passwords to the repository.
 
         String eventId = "order-lab-1001/payment-succeeded/v1";
         String json = "{\"event_id\":\"" + eventId +
@@ -302,17 +302,17 @@ public class KafkaAckLab {
                 System.out.printf("ACK: topic=%s partition=%d offset=%d%n",
                     m.topic(), m.partition(), m.offset());
             } catch (TimeoutException e) {
-                // UNKNOWN: broker có thể đã ghi; không sinh event_id mới.
+                // UNKNOWN: broker may have persisted; do not generate a new event_id.
                 System.err.println("UNKNOWN delivery outcome: " + eventId);
                 throw e;
             } catch (ExecutionException e) {
-                // Kiểm tra cause để phân loại lỗi retryable/permanent.
+                // Inspect cause to classify retryable vs. permanent failures.
                 System.err.println("Send failed/uncertain: " + eventId +
                     ", cause=" + e.getCause().getClass().getSimpleName());
                 throw e;
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
-                // Giữ outbox event pending nếu có; KHÔNG tuyên bố đã bị mất.
+                // Keep outbox event pending if present; NEVER declare it lost.
                 throw e;
             }
         }
@@ -320,87 +320,87 @@ public class KafkaAckLab {
 }
 ~~~
 
-**Cảnh báo:** đây là mẫu cấu hình để học ACK và xử lý lỗi, **không phải chương trình production hoàn chỉnh**. Cần thêm dependency Kafka client tương thích với instance, SASL_SSL/ACL/TLS, connection health, request quotas và giao thức lấy secrets. Đặc biệt `future.get(15s)` timeout **không tự hủy message đang được gửi**: producer có thể hoàn thành send sau khi caller bỏ đợi; dùng `delivery.timeout.ms`, retry budget và persisted outbox để điều phối.
+**Warning:** this sample demonstrates ACK handling and error classification, **not a complete production program**. Production code needs compatible client versions, `SASL_SSL`/ACL/TLS settings, connection health monitoring, quota handling, and secret retrieval. Specifically, a `future.get(15s)` timeout **does not cancel an in-flight send**: the producer may complete the write after the caller gives up; coordinate via `delivery.timeout.ms`, retry budgets, and a persisted outbox.
 
-### 6.3. Nếu topic dùng cloud storage
+### 6.3. When Topics Use Cloud Storage
 
-Thay riêng cấu hình tương thích:
+Swap in the compatible settings:
 
 ~~~java
-// Khi topic ApsaraMQ for Kafka dùng CLOUD STORAGE:
+// When an ApsaraMQ for Kafka topic uses CLOUD STORAGE:
 p.put("acks", "all");
-p.put("enable.idempotence", "false"); // Bắt buộc theo product support
+p.put("enable.idempotence", "false"); // Required per product support
 p.put("retries", "10");
-// Vẫn cần event ID ổn định + outbox + consumer idempotent.
+// Stable event ID + outbox + idempotent consumer remain mandatory.
 ~~~
 
-**Không coi việc tắt idempotence là “tắt ACK”.** `acks=all` vẫn yêu cầu xác nhận của broker theo cơ chế Kafka/managed storage có hỗ trợ; tắt producer idempotence chỉ làm mất khả năng broker khử trùng ở phạm vi producer sequence, nên application cần chủ động chống duplicate. Kafka transactional API (`initTransactions/commitTransaction`) cũng **không khả dụng** trên cloud storage theo comparison guide; kiểm tra product matrix trước khi dùng.
+**Never confuse disabling idempotence with "turning off ACKs."** `acks=all` still requires broker confirmation under supported managed storage semantics; disabling producer idempotence only removes broker-side sequence deduplication, making application-level deduplication essential. Kafka's transactional API (`initTransactions`/`commitTransaction`) is also **unavailable** on cloud storage per the comparison guide; verify the product matrix first.
 
-### 6.4. Async callback và lifecycle của producer
+### 6.4. Async Callbacks and Producer Lifecycle
 
 ~~~java
-// Giả định producer, record được khởi tạo như mẫu trên.
+// Assumes producer and record are initialized as shown above.
 producer.send(record, (metadata, exception) -> {
     if (exception == null) {
-        // Broker ACK theo acks config, KHÔNG phải consumer đã xử lý.
+        // Broker ACK per acks config, NOT consumer completion.
         markSendAckedInMetrics(eventId, metadata.topic(), metadata.partition());
     } else {
-        // Giữ event pending để background dispatcher retry/cảnh báo.
+        // Keep event pending for background dispatcher retry/alerting.
         markSendUnknownOrFailed(eventId, exception);
     }
 });
 ~~~
 
-Hai hàm `markSendAckedInMetrics` và `markSendUnknownOrFailed` là **placeholder nghiệp vụ**, không phải Kafka SDK API; cần tự triển khai một outbox state machine **idempotent**. Callback chạy trên thread client/IO: **không chặn hàng giây, không gọi SQL nặng**, và không được đánh dấu outbox DONE nếu việc ghi trạng thái DONE chưa bền vững.
+`markSendAckedInMetrics` and `markSendUnknownOrFailed` are **business placeholders**, not Kafka SDK methods; implement an **idempotent** outbox state machine. Callbacks run on the client I/O thread: **never block for seconds or run heavy SQL directly inside them**, and never mark an outbox record `DONE` unless that state transition is durably persisted.
 
-Nếu service shutdown trước callback, có thể mất records trong memory; gọi `flush()`/`close(Duration)` theo shutdown lifecycle, hạn chế request mới, và để outbox re-drive những sends chưa được xác nhận. **`flush` không biến dữ liệu thành durable nếu broker không phản hồi hoặc cấu hình `acks` yếu**.
+If the service shuts down before callbacks execute, buffered records can be lost; call `flush()`/`close(Duration)` during graceful shutdown, stop admitting new work, and rely on the outbox to re-drive unconfirmed sends. **`flush` does not make data durable if the broker fails to respond or `acks` is weak.**
 
-### 6.5. Ý nghĩa của metadata
+### 6.5. What Metadata Means
 
-Một Kafka `RecordMetadata` trả về `topic, partition, offset` sau khi request được broker hoàn tất theo cấu hình:
+Kafka `RecordMetadata` returns `topic, partition, offset` once the broker completes the configured write:
 
-- **Offset** chứng tỏ một vị trí log đã được cấp/ack ở partition; không thay content integrity check.
-- Với `acks=0`, thông tin offset có thể không xác định (`-1` theo client behavior), vì broker không xác nhận.
-- Một offset mới **không bảo đảm tất cả consumers đã commit tới offset đó**.
-- Partition count/keys ảnh hưởng ordering; khi retry với producer settings không phù hợp hoặc đổi số partitions, thứ tự các events cùng entity có thể bị ảnh hưởng.
+- **Offset** confirms a log position allocated/acknowledged on that partition; it does not replace payload integrity checks.
+- Under `acks=0`, the offset may be undefined (`-1` per client behavior) since the broker never confirms writes.
+- A new offset **does not mean all consumers have committed up to that offset**.
+- Partition counts and keys affect ordering; unsuitable retry settings or partition expansion can reorder events for the same entity.
 
-Không dùng Kafka offset hoặc RocketMQ MessageId làm **duy nhất business dedupe key**. Chọn `event_id` do ứng dụng tạo ổn định qua retries.
+Never rely solely on Kafka offsets or RocketMQ MessageIds as your **only business deduplication key**. Use a stable application-generated `event_id` preserved across retries.
 
-## 7. Kafka retries, idempotence, ordering và transactional scope
+## 7. Kafka Retries, Idempotence, Ordering, and Transaction Scope
 
-### 7.1. Retry là điều kiện cần, nhưng không đủ
+### 7.1. Retries Are Necessary, Not Sufficient
 
-Các tham số Kafka producer thường cần kiểm:
+Key Kafka producer parameters to check:
 
-| Tham số | Vai trò | Rủi ro cấu hình |
+| Parameter | Role | Configuration risk |
 | --- | --- | --- |
-| `retries` | Thử lại khi lỗi có thể retry | Không xử lý permanent auth/schema failures; số lần quá lớn che incident |
-| `retry.backoff.ms` | Khoảng đợi giữa retries | Backoff nhỏ gây retry storm |
-| `request.timeout.ms` | Thời gian chờ một request đến broker | Quá thấp tạo timeouts giả khi replica/queue bận |
-| `delivery.timeout.ms` | Budget tổng cho send bao gồm queue/batching/retries | Hết budget dẫn đến error/unknown outcome cần outbox |
-| `max.block.ms` | Giới hạn chờ metadata/buffer trong `send()` | Buffer đầy có thể block API thread |
-| `buffer.memory` | Bộ nhớ cho records chưa gửi | RAM pressure, crash mất buffer |
-| `linger.ms`, `batch.size` | Trade-off batching throughput/latency | Batch quá lâu làm tail latency tăng |
-| `max.in.flight.requests.per.connection` | Số request đang chờ ACK trên connection | Với retries/no idempotence có thể reorder |
-| `enable.idempotence` | Giảm duplicate producer retries khi hỗ trợ | **Cloud-storage topic ApsaraMQ không hỗ trợ** |
-| `compression.type` | Giảm bytes truyền và lưu | CPU encode/decode, compatibility |
-| `acks` | Mức xác nhận broker | `0/1` có thể không đáp ứng durability SLO |
+| `retries` | Retries transient failures | Cannot fix permanent auth/schema errors; excessive counts mask incidents |
+| `retry.backoff.ms` | Wait interval between retries | Tiny backoff fuels retry storms |
+| `request.timeout.ms` | Per-request broker timeout | Too low causes false timeouts when replicas/queues are busy |
+| `delivery.timeout.ms` | Total send budget across queuing, batching, retries | Exhaustion yields an error/unknown outcome needing an outbox |
+| `max.block.ms` | Wait cap for metadata/buffer in `send()` | Full buffer stalls API threads |
+| `buffer.memory` | Memory for unsent buffered records | RAM pressure; crash drops buffer |
+| `linger.ms`, `batch.size` | Batching throughput vs. latency trade-off | Over-batching inflates tail latency |
+| `max.in.flight.requests.per.connection` | Unacknowledged in-flight requests per connection | With retries and no idempotence, can reorder records |
+| `enable.idempotence` | Prevents some retry duplicates when supported | **Unsupported on ApsaraMQ cloud-storage topics** |
+| `compression.type` | Shrinks wire and storage bytes | Encode/decode CPU overhead, compatibility |
+| `acks` | Broker acknowledgment level | `0` or `1` may violate durability SLOs |
 
-**Khi `acks=0`**, producer không thể biết failure broker ở tầng ACK; retries không thể thay xác nhận. **Khi `acks=all`**, việc retry vẫn cần giải quyết timeout, broker leader election và throttling. End-to-end reliability thường cần **persistent intent + broker ACK + idempotent consumer**.
+**With `acks=0`**, the producer never sees broker-side failures; retries cannot compensate for missing ACKs. **With `acks=all`**, retries remain essential across timeouts, leader elections, and throttling. End-to-end reliability still demands **persisted intent + broker ACK + idempotent consumers**.
 
-### 7.2. Kafka idempotent producer bảo vệ phạm vi nào?
+### 7.2. What Scope Does a Kafka Idempotent Producer Protect?
 
-Trên **native Kafka / ApsaraMQ local-storage topic khi hỗ trợ**, idempotent producer sử dụng producer ID/sequence để ngăn **một số duplicate sinh ra do client retries** trên cùng partition/producer session. Nhưng:
+On **native Kafka / supported ApsaraMQ local-storage topics**, an idempotent producer uses producer IDs and sequence numbers to suppress **duplicates caused by client retries** within the same partition and producer session. However:
 
-- Không khử một business event được một **instance mới** gửi lại bằng business key khác.
-- Không ngăn hai microservices cùng publish cùng event nghiệp vụ.
-- Không tự giao dịch với **RDS, OSS, email hoặc payment gateway**.
-- Không chứng minh consumer nhận một lần tuyệt đối; consumer rebalancing/commit failure có thể xử lý trùng.
-- Nếu topic là **cloud storage**, không được giả định tính năng này hiện diện.
+- It does not deduplicate a business event resent by a **new instance** with a different business key.
+- It does not stop two microservices from emitting the same business event.
+- It does not wrap **RDS, OSS, email, or payment gateways** into an atomic transaction.
+- It does not prove consumers run exactly once; consumer rebalances or commit failures still cause redeliveries.
+- On **cloud storage** topics, do not assume this capability exists at all.
 
-Nếu cần Kafka transactions để đọc một topic và ghi sang topic khác atomically theo Kafka protocol, kiểm tra **storage engine local, edition, broker/client version, ACL và `read_committed`**. Ngay cả khi Kafka transaction hợp lệ, **giao dịch RDS khác không tham gia atomic** trừ khi được thiết kế riêng.
+If you need Kafka transactions to consume from one topic and write atomically to another within Kafka's protocol, verify **local storage engine, edition, broker/client versions, ACLs, and `read_committed` isolation**. Even with valid Kafka transactions, **RDS transactions do not join atomically** without explicit design.
 
-### 7.3. Retry có thể đổi thứ tự nếu không có idempotence
+### 7.3. Retries Can Reorder Events Without Idempotence
 
 ~~~text
 Producer sends E1 and E2 on same partition.
@@ -416,46 +416,46 @@ Mitigation:
   - consumer uses business revision/sequence and rejects stale transitions.
 ~~~
 
-**Có cùng Kafka record key chưa đủ chứng minh absolute order** nếu producer retries/partition count changes hoặc nhiều producers phát theo một entity không có sequencing. Với nghiệp vụ đơn hàng, lưu **`order_version`** trong RDS và event, consumer áp dụng state transition có version guard.
+**Sharing a Kafka record key alone does not prove strict global ordering** across producer retries, partition resizes, or multiple uncoordinated producers. For order state changes, store `order_version` in RDS and events, and enforce a version guard in consumers.
 
-### 7.4. Min ISR: ví dụ trade-off durability vs write availability
+### 7.4. Min ISR: Durability vs. Write Availability Trade-Off Example
 
-Giả sử native Kafka topic có **RF=3** và admin có thể cấu hình **`min.insync.replicas=2`**:
+Suppose a native Kafka topic has **RF=3** and the admin can set **`min.insync.replicas=2`**:
 
-| ISR hiện tại | Producer `acks=all` | Kết quả kỳ vọng |
+| Active ISR | Producer `acks=all` | Expected outcome |
 | --- | --- | --- |
-| 3 replicas | Đợi các replicas trong ISR | Write có thể thành công sau đồng bộ |
-| 2 replicas | Đợi cả 2 ISR | Write có thể thành công, reduced redundancy |
-| 1 replica | Không đủ min ISR | Write bị từ chối; producer retry/throttle/alert |
-| 0 available leader | Không route được | Không có broker ACK |
+| 3 replicas | Waits for ISR replicas | Write succeeds once replicated |
+| 2 replicas | Waits for both ISRs | Write succeeds with reduced redundancy |
+| 1 replica | Below min ISR | Write rejected; producer retries/throttles/alerts |
+| 0 available leaders | Cannot route | No broker ACK |
 
-Đó là **ví dụ về native ISR**, không phải thông số mặc định của Alibaba Cloud mọi loại instance. Khi managed service từ chối write trong lúc ISR thiếu, **đây là cơ chế bảo vệ dữ liệu**, không nên sửa min ISR xuống 1 chỉ để dashboard xanh mà không có quyết định RPO và phê duyệt.
+This is an **example of native ISR behavior**, not a default guarantee across every Alibaba Cloud SKU. When a managed service rejects writes due to insufficient ISRs, **that is data protection working as intended**—never drop min ISR to 1 merely to turn a dashboard green without an approved RPO decision.
 
-### 7.5. Không xử lý failure bằng “trả thành công giả”
+### 7.5. Never Mask Failures with Fake Success
 
-Nếu API đã commit RDS order nhưng Kafka send lỗi:
+If the API commits an RDS order and the Kafka send fails:
 
-- Nếu **không có outbox**, app không thể rollback RDS commit chỉ bằng exception từ Kafka. Có khả năng missing event.
-- Nếu outbox được insert **cùng transaction với order**, commit DB đảm bảo **đã lưu ý định phát**; publisher retry độc lập, có backoff/DLQ/reconciliation.
-- API có thể trả `202 Accepted` và cung cấp endpoint trạng thái xử lý sau.
-- Không gửi lại thanh toán bên ngoài chỉ vì publish timeout; phải **dedupe theo order/payment ID**.
-- Nếu broker outage dài, backlog outbox tăng: cần metric/alert và capacity policy, không bỏ event pending.
+- **Without an outbox**, the app cannot roll back the committed RDS transaction using a Kafka exception. The event risks being lost.
+- When the outbox row is inserted **in the same transaction as the order**, DB commit guarantees **the publish intent survived**; a separate dispatcher retries with backoff, DLQ, and reconciliation.
+- The API can return `202 Accepted` and expose a status endpoint.
+- Never re-charge an external payment provider because of a publish timeout; **dedupe by order/payment ID**.
+- During extended broker outages, outbox backlog grows: build metrics, alerts, and capacity plans rather than dropping pending rows.
 
-## 8. ApsaraMQ for RocketMQ 5.x: synchronous, asynchronous và one-way
+## 8. ApsaraMQ for RocketMQ 5.x: Synchronous, Asynchronous, and One-Way
 
-### 8.1. Tên “ACK” trong RocketMQ không phải Kafka `acks`
+### 8.1. RocketMQ "ACK" Is Not Kafka `acks`
 
-RocketMQ Java SDK 5.x có producer API và **`SendReceipt`**. Không nên tìm tham số Kafka `acks=0/1/all` trong RocketMQ 5 client; phải phân biệt **chế độ gửi** và cơ chế lưu/nhân bản **của instance edition**.
+The RocketMQ 5.x Java SDK exposes producer APIs and **`SendReceipt`**. Do not look for Kafka parameters like `acks=0/1/all` in a RocketMQ 5 client; distinguish **send modes** alongside the **instance edition's persistence/replication design**.
 
-| RocketMQ send mode | Producer quan sát | Đánh đổi | Khi dùng |
+| RocketMQ send mode | What the producer observes | Trade-off | When to use |
 | --- | --- | --- | --- |
-| **Synchronous** | Chờ kết quả hoặc nhận exception; `SendReceipt` nếu thành công | Calling thread có thể block khi broker chậm/retry | Events quan trọng cần xác nhận trước bước kế tiếp |
-| **Asynchronous** | Nhận result/failure trong future/callback | Không block caller, nhưng phải giữ lifecycle, theo dõi future | Throughput cao, pipeline event-driven có outbox |
-| **One-way** (theo SDK/phiên bản hỗ trợ) | Không chờ response broker | Không thể khẳng định broker tiếp nhận, có thể mất | Logs/telemetry chấp nhận loss |
+| **Synchronous** | Blocks until result or exception; yields `SendReceipt` on success | Calling thread blocks during broker slowdowns/retries | Critical events requiring confirmation before proceeding |
+| **Asynchronous** | Receives result/failure in a future/callback | Non-blocking for caller, but requires managing futures and lifecycle | High throughput and outbox-backed event pipelines |
+| **One-way** (where SDK/version supports it) | Does not await broker response | Cannot verify broker acceptance; loss risk | Loss-tolerant logs and telemetry |
 
-Tài liệu **RocketMQ 4.x** trình bày 3 chế độ `send/send with callback/sendOneway`. **RocketMQ 5.x dùng API khác**; đừng sao chép nguyên mã 4.x vào 5.x. Với 5.x, kiểm **Normal Messages/SDK** và các phương thức `send()`, `sendAsync()` của bản Java client thực tế. Với message loại **ordered, delayed, transactional**, kiểm topic type và các semantics khác nhau.
+**RocketMQ 4.x** docs describe `send`, `send with callback`, and `sendOneway`. **RocketMQ 5.x uses different APIs**; do not paste 4.x code unchanged into 5.x. For 5.x, check **Normal Messages/SDK** for `send()` and `sendAsync()` on your Java client version. For **ordered, delayed, and transactional** messages, verify the topic type and respective semantics.
 
-### 8.2. Ví dụ RocketMQ 5.x Java gửi normal message và nhận `SendReceipt`
+### 8.2. RocketMQ 5.x Java Normal Message Send and `SendReceipt` Example
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -478,8 +478,8 @@ public class RocketMq5AckLab {
         ClientServiceProvider provider = ClientServiceProvider.loadService();
         ClientConfiguration configuration = ClientConfiguration.newBuilder()
             .setEndpoints(endpoint)
-            // Thêm credential provider khi phương thức truy cập yêu cầu.
-            // Không hardcode password/AccessKey; VPC auth tùy instance.
+            // Add a credential provider when required by your access method.
+            // Never hard-code passwords/AccessKeys; VPC auth varies by instance.
             .build();
 
         Producer producer = provider.newProducerBuilder()
@@ -498,167 +498,167 @@ public class RocketMq5AckLab {
 
         try {
             SendReceipt receipt = producer.send(message);
-            // Broker accepted theo RocketMQ 5.x send contract.
+            // Broker accepted per RocketMQ 5.x send contract.
             System.out.println("ACK messageId=" + receipt.getMessageId());
         } catch (ClientException e) {
-            // Failure/timeout có thể là UNKNOWN. Giữ businessKey ổn định
-            // và outbox pending để đối soát/retry, tránh phát trùng side effect.
+            // Failure/timeout may be UNKNOWN. Keep businessKey stable
+            // and keep outbox pending for reconciliation/retry without duplicate side effects.
             System.err.println("Send failed or uncertain: " + businessKey);
             throw e;
         } finally {
-            producer.close(); // Đóng theo lifecycle SDK hiện hành.
+            producer.close(); // Close per active SDK lifecycle.
         }
     }
 }
 ~~~
 
-**Đây là lab minh họa.** Cần dependency `rocketmq-client-java` đúng phiên bản, endpoint của instance, topic **MessageType=Normal**, quyền data-plane theo RocketMQ 5.x và client network/TLS phù hợp. `SendReceipt` chứa MessageId để tra trace, **không** chứng minh consumer đã cập nhật RDS hoặc tất cả Regions nhận event. Trong ApsaraMQ RocketMQ 5.x, **HTTP protocol SDK 4.x không tương thích 1:1 với 5.x**; chọn SDK đúng phiên bản.
+**This is a lab illustration.** You need the matching `rocketmq-client-java` version, instance endpoint, a `MessageType=Normal` topic, RocketMQ 5.x data-plane credentials, and proper network/TLS configuration. `SendReceipt` carries a `MessageId` for tracing, **not** proof that consumers updated RDS or that every Region received the event. In ApsaraMQ RocketMQ 5.x, **4.x HTTP SDKs are not 1:1 compatible with 5.x**; pick the right SDK generation.
 
-### 8.3. Async result vẫn cần được quan sát
+### 8.3. Async Results Still Must Be Tracked
 
 ~~~java
-// Đoạn minh họa sau giả định producer và message từ mẫu RocketMQ 5.x.
+// Illustrative snippet assuming producer and message from the RocketMQ 5.x sample.
 producer.sendAsync(message).whenComplete((receipt, error) -> {
     if (error == null) {
-        // ACK broker được trả qua future, không đồng nghĩa business done.
+        // Broker ACK returned via future; NOT business completion.
         recordSendConfirmation(businessKey, receipt.getMessageId());
     } else {
-        // Tùy lỗi, outcome có thể UNKNOWN sau timeout/network loss.
+        // Depending on error, outcome may be UNKNOWN after timeout/network loss.
         markPendingForReconciliation(businessKey, error);
     }
 });
 ~~~
 
-`recordSendConfirmation` và `markPendingForReconciliation` là **business placeholders**. Nếu publisher process chết trước callback, không được mất ý định gửi: **transactional outbox** hoặc durable job store phải nắm giữ trách nhiệm. Bảo đảm producer không bị đóng trước khi future hoàn thành hoặc outbox publisher đã xử lý shutdown.
+`recordSendConfirmation` and `markPendingForReconciliation` are **business placeholders**. If the publisher dies before the callback executes, send intent must survive via a **transactional outbox** or durable job store. Ensure the producer is not closed while futures remain pending unless the outbox publisher owns shutdown recovery.
 
-### 8.4. RocketMQ send retries và flow control
+### 8.4. RocketMQ Send Retries and Flow Control
 
-Theo **RocketMQ 5.x Sending retry and throttling** (03/2026):
+According to **RocketMQ 5.x Sending retry and throttling** (2026-03):
 
-- SDK có retries built-in cho send lỗi, **sync throw exception** sau hết retry, **async future/callback báo lỗi**.
-- Retry có thể khởi động do network exception, timeout, broker restart hoặc broker throttling.
-- Với throttling, SDK dùng exponential backoff + jitter theo policy; **không viết vòng while(true) retry không giới hạn** ngoài SDK.
-- **Timeout outcome không chắc chắn**: broker đã lưu rồi response bị mất, retry có thể duplicate.
-- Retry budget cần phối hợp per-request timeout + max retries; sync mode có thể block business thread lâu.
-- **Transactional messages** trong 5.x có policy retry riêng; tài liệu ghi SDK chỉ hỗ trợ transparent retry, **không retry trên network exceptions/timeouts** như normal messages. Không tái sử dụng policy normal một cách máy móc.
+- The SDK performs built-in retries for send failures, **throwing an exception synchronously** after retries are exhausted or **failing the async future/callback**.
+- Retries can trigger on network exceptions, timeouts, broker restarts, or throttling.
+- For throttling, the SDK uses exponential backoff + jitter; **never wrap the SDK in an unbounded `while(true)` retry loop**.
+- **Timeout outcomes remain uncertain**: if the broker persisted the message and the response dropped, retrying can duplicate it.
+- Coordinate the retry budget across per-request timeouts and max retries; synchronous sends can block business threads for a long time.
+- **Transactional messages** in 5.x follow a distinct retry policy; documentation notes the SDK only performs transparent retries and **does not retry on network exceptions/timeouts** the way normal messages do. Never assume identical retry behavior.
 
-Ví dụ lập kế hoạch (số minh họa, không mặc định của mọi SDK):
+Planning example (illustrative numbers, not universal SDK defaults):
 
 \[
 T_{\text{sync retry budget}}\approx N_{\text{attempts}}\times T_{\text{request}}+
 \sum T_{\text{backoff}}.
 \]
 
-Nếu dự kiến 5 attempts mỗi request timeout 3 giây, chưa kể backoff tổng có thể ~15 giây hoặc hơn; API p95 budget 200 ms **không thể chờ đồng bộ mãi**. Dùng outbox/background publisher hoặc thiết kế response eventual.
+With 5 attempts at 3 seconds per request timeout plus backoff, total delay can reach ~15 seconds or more; an API with a 200 ms p95 budget **cannot wait synchronously indefinitely**. Use an outbox/background publisher or return an eventual-processing status.
 
-### 8.5. RocketMQ producer ACK và consumer ACK
+### 8.5. RocketMQ Producer ACK vs. Consumer ACK
 
-RocketMQ 5.x normal message lifecycle: **Initialized → Ready → Inflight → Acked → Deleted**. “Acked” trong danh sách lifecycle này thường nói tới **consumer result**, không phải ACK của producer. Cần phân biệt:
+The RocketMQ 5.x normal message lifecycle runs: **Initialized → Ready → Inflight → Acked → Deleted**. Here, "Acked" refers to **consumer acknowledgment**, not producer ACK:
 
-- **Producer `SendReceipt`**: broker chấp nhận gửi theo product contract.
-- **Ready**: message có thể được consumer nhìn thấy.
-- **Inflight**: consumer đang xử lý; timeout/failed consumption có thể retry.
-- **Consumer ACK**: consumer báo đã xử lý; broker ghi nhận progress, nhưng **message chưa bị xóa ngay**.
-- **Retention cleanup**: xóa theo thời gian lưu, không phải ngay khi consumer ACK.
+- **Producer `SendReceipt`**: broker accepts the send under its product contract.
+- **Ready**: message becomes visible to consumers.
+- **Inflight**: consumer is processing; timeouts or failures trigger redelivery.
+- **Consumer ACK**: consumer reports processing finished; broker records progress, yet **the message is not immediately deleted**.
+- **Retention cleanup**: deletion happens according to retention duration, not immediately upon consumer ACK.
 
-Với **Simple Consumer** của RocketMQ 5.x, consumer chỉ gọi `ack(message)` **sau khi transaction nghiệp vụ thành công**. Nếu ACK mất sau khi DB commit, message có thể redeliver; phải idempotent.
+With RocketMQ 5.x **SimpleConsumer**, call `ack(message)` **only after the business transaction commits**. If the ACK drops after DB commit, redelivery occurs, so consumers must be idempotent.
 
-## 9. RocketMQ 5.x: durability, retention, Multi-Zone và DR
+## 9. RocketMQ 5.x: Durability, Retention, Multi-Zone, and DR
 
-### 9.1. Broker persistence không đồng nghĩa lưu vô hạn
+### 9.1. Broker Persistence Is Not Infinite Storage
 
-Tài liệu RocketMQ 5.x **Messages** (10/2026) mô tả messages được lưu bền vào file/storage của broker theo cơ chế mặc định, message content immutable. Tài liệu **Message storage and cleanup** nêu:
+RocketMQ 5.x **Messages** (2026-10) describes messages persisted by default to broker storage with immutable message content. **Message storage and cleanup** states:
 
-- Messages được giữ **theo thời gian retention** được cấu hình; **consumed hay chưa** đều có thể bị xóa khi hết thời gian.
-- ApsaraMQ for RocketMQ dùng cloud-native storage, tài liệu 5.x cam kết giữ đủ configured retention, thay vì xóa sớm do thiếu local disk như một số open-source deployments.
-- Mặc định/maximum retention phụ thuộc **instance edition/SKU**, có product spec mô tả **mặc định 3 ngày, tối đa 30 ngày** cho các loại 5.x; không suy ra mọi SKU có cùng chính sách.
-- Retention bắt đầu từ timestamp lưu theo broker (chi tiết cho scheduled/transactional khác); không tính bằng `Date.now()` từ laptop rồi bảo đảm consumer sẽ đọc đủ.
-- Nếu consumer backlog vượt retention window, event có thể **không còn để replay** dù producer từng nhận ACK.
+- Messages are retained **for the configured retention period**; whether **consumed or unconsumed**, they may be deleted upon expiration.
+- Because ApsaraMQ for RocketMQ uses cloud-native storage, 5.x documentation commits to honoring the configured retention window rather than dropping data early due to full local disks as in some open-source setups.
+- Default/maximum retention depends on **instance edition/SKU**, with some 5.x specs specifying **3 days default, up to 30 days max**; never extrapolate one SKU's policy to all editions.
+- Retention starts from the broker storage timestamp (details differ for scheduled and transactional messages); never estimate expiry from a client laptop clock.
+- If consumer backlog outlasts the retention window, events may **no longer exist to replay** even though the producer received ACKs.
 
-**Cần tính retention từ worst-case outage + thời gian sửa sự cố + backlog drain + audit/replay budget**, không chỉ vì 3 ngày là default.
+**Size retention from worst-case outage + incident repair + backlog drain + audit/replay budget**, not merely the 3-day default.
 
-### 9.2. Multi-AZ service HA khác multi-AZ data replication
+### 9.2. Multi-AZ Service HA Differs from Multi-AZ Data Replication
 
-Theo tài liệu **RocketMQ 5.x Instance disaster recovery / Instance specifications** (2026):
+Per **RocketMQ 5.x Instance disaster recovery / Instance specifications** (2026):
 
-- Phần lớn instance không phải legacy single-node có **multi-AZ service availability** mặc định.
-- **Multi-AZ data durability/replication mode** phụ thuộc edition/instance series: Standard/Professional có thể dùng **asynchronous cross-AZ replication**, còn một số **Dedicated Serverless/Platinum** hỗ trợ **synchronous cross-AZ** theo product matrix.
-- Một endpoint failover sang healthy AZ **không tự chứng minh mọi message cuối đã đến AZ đích** khi data replication là asynchronous.
-- Message storage thường có **three-replica data model** theo SKU, nhưng phải phân biệt **3 copies trong storage layer** với **zero-RPO khi cả AZ/Region lỗi**.
-- Nếu business yêu cầu RPO=0 cho một AZ failure, cần kiểm product edition và cross-AZ **sync** capability/contract, không chỉ chọn “HA”.
+- Most instances beyond legacy single-node setups provide **multi-AZ service availability** by default.
+- **Multi-AZ data durability/replication mode** depends on edition/series: Standard and Professional may use **asynchronous cross-AZ replication**, while certain **Dedicated Serverless/Platinum** series support **synchronous cross-AZ** per the product matrix.
+- Endpoint failover to a healthy AZ **does not automatically mean every last acknowledged message reached that AZ** under asynchronous replication.
+- Message storage often uses a **three-replica data model** depending on SKU, but distinguish **3 replicas in the storage layer** from **zero-RPO across a full AZ or Region failure**.
+- If business requires RPO=0 for a single-AZ failure, verify the edition and cross-AZ **synchronous** replication contract rather than merely checking "HA."
 
-### 9.3. Cross-Region DR không nằm trong producer SendReceipt
+### 9.3. Cross-Region DR Is Not Included in Producer `SendReceipt`
 
-**Global Message Replication / Global Replicator** của RocketMQ 5.x hỗ trợ đồng bộ messages và consumer progress giữa instances theo product scope. Nhưng cross-region replication thường **asynchronous**:
+RocketMQ 5.x **Global Message Replication / Global Replicator** synchronizes messages and consumer progress across instances within supported scope, typically **asynchronously**:
 
 ~~~mermaid
 flowchart LR
-  P["Producer ở Region A"] --> A["RocketMQ instance A"]
+  P["Producer in Region A"] --> A["RocketMQ instance A"]
   A -->|"SendReceipt: ACK A"| CLIENT["Producer sees success"]
   A -.->|"Global Replicator async"| B["RocketMQ instance B"]
-  B --> CB["Consumers standby Region B"]
+  B --> CB["Standby consumers Region B"]
   F["Region A outage before sync"] -.->|"RPO gap possible"| B
   AUDIT["Reconciliation/outbox ledger"] --> B
 ~~~
 
-**ACK A không phải ACK B.** Khi Region A gặp sự cố trước khi event được replicate, Region B có thể thiếu một phần events. Sau failover cần:
+**ACK A is not ACK B.** If Region A fails before an event replicates, Region B can miss recent events. After failover:
 
-1. Xác định sync checkpoint và messages chưa nhận ở B.
-2. Replay từ nguồn sự thật bền vững (outbox/RDS ledger) khi có thể.
-3. Dedupe message trùng do retry/failover.
-4. Đồng bộ consumer progress với cảnh báo rằng progress có thể trễ.
-5. Kiểm side effects trước khi mở user traffic chính thức.
-6. Lập quy trình failback và kiểm tra tính đúng sau phục hồi.
+1. Identify the sync checkpoint and messages missing in B.
+2. Replay from a durable source of truth (outbox/RDS ledger) when feasible.
+3. Deduplicate messages repeated by retries or failover.
+4. Sync consumer progress while noting that progress checkpoints may lag.
+5. Verify side effects before reopening production user traffic.
+6. Establish a failback procedure and validate data integrity after recovery.
 
-**Không hứa zero data loss cross-Region** chỉ vì đã bật Global Replicator. RPO/RTO phải được diễn tập và đo theo hoạt động business.
+**Never promise zero data loss cross-Region** merely because Global Replicator is enabled. RPO and RTO must be drilled and measured against business reality.
 
-### 9.4. RocketMQ transactional messages và outbox là hai cơ chế khác nhau
+### 9.4. RocketMQ Transactional Messages and Outbox Are Two Different Patterns
 
-RocketMQ 5.x **transactional message** dùng **half message** được lưu nhưng chưa visible, tiếp đến chạy local transaction, rồi commit/rollback state của message. Transaction checker có thể dùng **business key/DB state** để quyết định khi callback không rõ. Đây là cơ chế hỗ trợ eventual consistency, **không phải một giao dịch XA tự động trải dài qua mọi side effect**.
+RocketMQ 5.x **transactional messages** send a **half message** (stored but not yet visible), execute the local transaction, and commit or roll back the message state. A transaction checker inspects **business keys/DB state** when callbacks are uncertain. This supports eventual consistency, **not an automatic XA transaction spanning arbitrary external side effects**.
 
-- Topic phải có `MessageType=Transaction`; normal topic không nhận transactional message tương ứng.
-- Producer cần transaction checker và thiết kế idempotent.
-- Half message ACK **chỉ chứng minh broker nhận half message**, chưa phải event đã committed for consumption.
-- Transaction checker phải đọc **trạng thái giao dịch thật** từ RDS; tránh trả commit dựa trên memory cục bộ.
-- Tài liệu RocketMQ có transaction timeout/check interval và eventual rollback policy; phải xem phiên bản/edition thực.
+- The topic must be `MessageType=Transaction`; normal topics reject transactional sends.
+- Producers need a transaction checker and idempotent design.
+- Half-message ACK **only confirms broker receipt of the half message**, not that the event is visible for consumption.
+- Transaction checkers must query **real transaction state** in RDS rather than trusting local memory.
+- RocketMQ defines transaction timeouts, check intervals, and rollback thresholds; consult your exact version/edition docs.
 
-**Transactional outbox** phù hợp cả Kafka và RocketMQ khi ứng dụng đã có RDS transaction. RocketMQ transactional messages có thể là lựa chọn khác nếu team sẵn sàng quản lý checker và semantics; không dùng cả hai thiếu chủ đích làm hệ thống phức tạp không cần thiết.
+A **transactional outbox** works across both Kafka and RocketMQ whenever the app already uses RDS transactions. RocketMQ transactional messages are an alternative if the team owns the checker lifecycle; avoid combining both needlessly.
 
-### 9.5. SMQ/MNS so với Kafka/RocketMQ
+### 9.5. SMQ/MNS Compared to Kafka and RocketMQ
 
-**Simple Message Queue (SMQ, trước đây MNS)** dùng API `SendMessage` vào queue:
+**Simple Message Queue (SMQ, formerly MNS)** sends messages via the `SendMessage` queue API:
 
-- Request thành công trả `MessageId`, `MessageBodyMD5`, có `ReceiptHandle` trong trường hợp delayed message theo response.
-- `MessageBody` cần Base64 encode theo REST API chuẩn; SDK có thể xử lý serialization.
-- `MessageId` là bằng chứng service nhận request ở tầng SMQ; **không có Kafka `acks=0/1/all`**.
-- `MessageBodyMD5` có thể hỗ trợ kiểm tra content integrity tại API, **không phải bằng chứng chống sửa toàn bộ business event lifecycle**.
-- Consumer có receive/visibility timeout/delete semantics riêng; sau producer success chưa có business completion.
-- Timeouts/network loss vẫn có thể tạo unknown outcome; dùng event ID, dedupe/retry.
+- Successful calls return `MessageId`, `MessageBodyMD5`, and `ReceiptHandle` for delayed messages per response docs.
+- `MessageBody` requires Base64 encoding in the raw REST API; SDKs may abstract serialization.
+- `MessageId` confirms SMQ accepted the request; **Kafka `acks=0/1/all` parameters do not exist**.
+- `MessageBodyMD5` checks API-level content integrity, **not tampering protection across the entire business lifecycle**.
+- Consumers use receive, visibility timeout, and delete semantics; producer success never implies consumer business completion.
+- Network drops and timeouts still leave unknown outcomes requiring stable event IDs, deduplication, and retries.
 
-SMQ thích hợp hàng đợi tác vụ đơn giản, RocketMQ phù hợp event/messaging với loại message và group semantics, Kafka phù hợp append-log/streaming partitions. **Chọn theo nhu cầu và SLO**, không gán tham số ACK Kafka cho cả ba.
+SMQ suits simple task queues, RocketMQ fits rich message types and group messaging, and Kafka fits append-log partitioned streaming. **Choose based on workload and SLOs** instead of mapping Kafka `acks` semantics onto all three.
 
-## 10. RDS transactional outbox: chống mất sự kiện giữa commit và gửi
+## 10. RDS Transactional Outbox: Closing the Gap Between Commit and Publish
 
-### 10.1. Vấn đề dual-write
+### 10.1. The Dual-Write Problem
 
-Ứng dụng cần hai hành động:
+An application needs two actions:
 
-1. `COMMIT order/payments` vào RDS.
-2. `SEND PaymentSucceeded` vào Kafka/RocketMQ.
+1. `COMMIT order/payments` to RDS.
+2. `SEND PaymentSucceeded` to Kafka/RocketMQ.
 
-Hai hành động này **không nằm trong cùng một ACID transaction** chỉ vì được viết trong cùng service method. Những thứ tự phổ biến đều có rủi ro:
+Calling both inside one Java service method **does not put them into one ACID transaction**. Every naive ordering has failure windows:
 
-| Thứ tự | Cửa sổ lỗi | Hậu quả |
+| Order | Failure window | Consequence |
 | --- | --- | --- |
-| **DB commit → send** | JVM crash ngay sau commit | Order tồn tại nhưng event chưa phát |
-| **Send → DB commit** | DB commit thất bại | Event đến downstream dù order không tồn tại |
-| **Send async → HTTP 200** | Process crash khi event còn ở buffer | Client tin rằng workflow đã được bắt đầu nhưng broker chưa nhận |
-| **Send sync rồi commit** | Broker ACK thành công, DB rollback | Consumer nhận event cho giao dịch không có thật |
-| **DB commit + event intent cùng transaction** | Chỉ còn lỗi send sau commit | Outbox giữ event pending để retry; có thể duplicate nhưng không mất ý định |
+| **DB commit → send** | JVM crashes right after DB commit | Order exists, event is never sent |
+| **Send → DB commit** | DB commit fails | Downstream acts on an order that never existed |
+| **Send async → HTTP 200** | Process crashes while record is buffered | Caller thinks workflow started, broker never received it |
+| **Send sync then commit** | Broker ACKs, DB rolls back | Consumers process a nonexistent payment |
+| **DB commit + event intent in one TX** | Only post-commit send errors remain | Outbox keeps intent `PENDING` for retries; may duplicate, never loses intent |
 
-**Transactional outbox** dùng transaction trong **một RDS database** để ghi đồng thời **business row + pending event row**. Sau commit, một dispatcher độc lập publish và mark done khi có broker ACK; lỗi/restart không đánh mất ý định cần phát.
+A **transactional outbox** uses **one RDS database transaction** to insert both the **business row and the pending event row**. Afterward, an independent dispatcher publishes the event and marks it sent upon broker ACK; crashes or restarts never erase the intent.
 
-### 10.2. Sơ đồ outbox
+### 10.2. Outbox Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -685,10 +685,10 @@ sequenceDiagram
   U-->>MQ: Consumer ACK / commit offset
 ~~~
 
-### 10.3. Schema outbox tham chiếu MySQL 8.0
+### 10.3. MySQL 8.0 Reference Outbox Schema
 
 ~~~sql
--- Chỉ dùng trong RDS lab đã được phê duyệt.
+-- Use ONLY in an approved lab RDS instance.
 CREATE TABLE orders (
   order_id VARCHAR(64) NOT NULL PRIMARY KEY,
   learner_id VARCHAR(64) NOT NULL,
@@ -716,12 +716,12 @@ CREATE TABLE event_outbox (
 ) ENGINE=InnoDB;
 ~~~
 
-**`event_id` phải được tạo ổn định** khi business transaction tạo event; nếu retry API business request, có business idempotency key để **không tạo order/payment/event mới** cùng ý nghĩa. `state` và `attempt_count` phục vụ vận hành; nên có constraint hoặc code validation cho trạng thái hợp lệ. `claimed_until` là gợi ý lease để worker khác recover khi dispatcher chết, không phải locking protocol hoàn chỉnh.
+**Generate `event_id` deterministically** when the business transaction creates the event; API retries with a business idempotency key must **avoid creating duplicate orders, payments, or events** for the same intent. `state` and `attempt_count` aid operations and should be constrained/validated. `claimed_until` suggests a lease so another worker can recover if a dispatcher dies, rather than being a full locking protocol on its own.
 
-### 10.4. Insert business row và event trong một transaction
+### 10.4. Inserting Business Row and Event in One Transaction
 
 ~~~sql
--- Một transaction trên CÙNG MySQL instance/schema.
+-- Single transaction on the SAME MySQL instance and schema.
 START TRANSACTION;
 
 INSERT INTO orders (
@@ -748,13 +748,13 @@ INSERT INTO event_outbox (
 COMMIT;
 ~~~
 
-Nếu transaction rollback, **cả hai INSERT rollback**. Nếu commit thành công, event intent tồn tại trên RDS dù messaging tạm unavailable. Event payload nên là **fact** về trạng thái đã commit, không ghi dữ liệu chưa xác thực hoặc PII không cần thiết.
+If the transaction rolls back, **both INSERTs roll back**. If it commits, the publish intent survives in RDS even while the messaging layer is temporarily unreachable. Event payloads should represent **committed facts** rather than unverified state or unnecessary PII.
 
-### 10.5. Dispatcher state machine
+### 10.5. Dispatcher State Machine
 
 ~~~mermaid
 flowchart TD
-  P["PENDING: outbox đã commit"] --> CLAIM["Claim với lease/worker ID"]
+  P["PENDING: outbox committed"] --> CLAIM["Claim with lease/worker ID"]
   CLAIM --> SEND["SENDING to broker"]
   SEND --> R{"Producer result"}
   R -->|"ACK"| M["Mark SENT / published_at"]
@@ -766,46 +766,46 @@ flowchart TD
   FIX --> CLAIM
 ~~~
 
-**State machine là mô hình**, không phải implement đầy đủ. Triển khai thực phải bảo đảm:
+This **state machine is a conceptual model**, not a full implementation. Production code must enforce:
 
-- Worker claim rows **atomically** (DB row locks/lease/CAS) để nhiều dispatcher không cùng gửi quá mức.
-- Với MySQL 8, có thể dùng `SELECT ... FOR UPDATE SKIP LOCKED` trong transaction ngắn rồi cập nhật lease; tránh giữ DB transaction mở suốt thời gian network send.
-- **Không đánh dấu SENT trước broker ACK.**
-- Nếu broker ACK nhưng crash trước `UPDATE outbox SET state='SENT'`, event sẽ được phát lại: consumer phải idempotent.
-- Nếu `UPDATE state='SENT'` thất bại, **không xóa event** và không hứa đã exactly-once.
-- Không xóa pending events khi hết `N` retries; chuyển sang **quarantine/error state + operator alert** cho critical events.
-- Có **checkpoint/reconciliation** theo order/transaction để phát hiện outbox row tồn nhưng chưa phát quá lâu.
-- Không lưu unbounded payload PII trong outbox; dùng ID và tối thiểu metadata, có retention sau sent.
+- Workers claim rows **atomically** (DB row locks/leases/CAS) so concurrent dispatchers do not flood duplicates.
+- In MySQL 8, use `SELECT ... FOR UPDATE SKIP LOCKED` in a brief transaction to stamp a lease; never hold a DB transaction open across network sends.
+- **Never mark `SENT` before receiving the broker ACK.**
+- If the broker ACKs and the dispatcher crashes before `UPDATE outbox SET state='SENT'`, the row will resend: consumers must be idempotent.
+- If `UPDATE state='SENT'` fails, **do not delete the row** and never claim exactly-once delivery.
+- Never silently delete critical pending events after `N` retries; move them to a **quarantine/error state + operator alert**.
+- Run **checkpoints/reconciliation** against orders/transactions to catch outbox rows stuck unpublished too long.
+- Avoid storing unbounded PII payloads in the outbox; store minimal IDs/metadata and enforce post-send retention cleanup.
 
-### 10.6. Outbox không phải message queue thay thế vĩnh viễn
+### 10.6. Outbox Is Not a Permanent Message Queue Replacement
 
-Outbox là **bộ đệm bền vững và log ý định nghiệp vụ**, không dùng làm queue vô hạn:
+An outbox is a **durable buffer and business-intent log**, not an unbounded queue:
 
-- Cleanup những events `SENT` sau audit retention và đáp ứng compliance.
-- Index theo `state/next_attempt_at/created_at`, tránh quét bảng lớn mỗi giây.
-- Giám sát pending count/age, send lag, attempts, permanent failures.
-- Scale dispatcher theo capacity, **không tạo retry storm khi MQ outage**.
-- Cần kiểm tra order/version nếu nhiều events cùng aggregate và strict ordering quan trọng.
-- Khi RDS failover, dispatcher reconnect và resume lease, event ID giữ nguyên.
+- Prune `SENT` events once audit retention and compliance policies allow.
+- Index by `(state, next_attempt_at, created_at)` to avoid full table scans every second.
+- Monitor pending count, oldest age, send lag, retry attempts, and permanent failures.
+- Scale dispatchers carefully without triggering **retry storms during MQ outages**.
+- Preserve ordering/versioning when strict per-aggregate order matters.
+- On RDS failover, dispatchers reconnect and resume leases while preserving original `event_id`s.
 
-## 11. Consumer idempotency: chống side effects trùng
+## 11. Consumer Idempotency: Preventing Duplicate Side Effects
 
-### 11.1. Producer ACK mạnh vẫn có thể sinh duplicate downstream
+### 11.1. Strong Producer ACKs Can Still Cause Downstream Duplicates
 
-Với at-least-once delivery, một consumer có thể:
+Under at-least-once delivery, a consumer can:
 
-1. Đọc `PaymentSucceeded(order-1001)`.
-2. Commit ghi danh `enrollment` vào RDS.
-3. Crash trước consumer ACK/commit offset.
-4. Broker redeliver same business event.
-5. Nếu consumer đơn giản `INSERT enrollment` mà không kiểm key, có thể tạo **đăng ký trùng** hoặc gửi email hai lần.
+1. Read `PaymentSucceeded(order-1001)`.
+2. Commit the `enrollment` grant to RDS.
+3. Crash before sending the consumer ACK or committing the offset.
+4. Receive a redelivered copy of the same event from the broker.
+5. Without key checks, a naive `INSERT enrollment` creates **duplicate enrollments** or triggers a second email.
 
-**Producer `acks=all`/`SendReceipt` không khắc phục lỗi ở phía consumer**.
+**Strong producer `acks=all`/`SendReceipt` does not fix consumer-side failure windows.**
 
-### 11.2. Inbox/processed-events table
+### 11.2. Inbox / Processed-Events Table
 
 ~~~sql
--- Trong database của downstream consumer, không nhất thiết cùng DB của producer.
+-- In the downstream consumer's database, not necessarily the producer's DB.
 CREATE TABLE processed_events (
   consumer_name VARCHAR(64) NOT NULL,
   event_id VARCHAR(100) NOT NULL,
@@ -823,39 +823,39 @@ CREATE TABLE learner_enrollments (
 ) ENGINE=InnoDB;
 ~~~
 
-Chỉ cần message key ổn định **trên phạm vi business**, không phụ thuộc vào Kafka offset/RocketMQ MessageId, vì retries/application republish có thể tạo nhiều broker message IDs cho cùng event.
+Keys must remain stable **across business retries**, independent of Kafka offsets or RocketMQ `MessageId`s, because retries or application republishes assign new broker positions/IDs to the same business event.
 
-### 11.3. Một consumer transaction idempotent
+### 11.3. An Idempotent Consumer Transaction
 
 ~~~sql
--- Worker lấy event_id và nội dung đã validate từ broker.
+-- Worker extracts validated event_id and payload from broker message.
 START TRANSACTION;
 
--- Chèn marker; duplicate trả affected rows = 0 ở MySQL.
+-- Insert marker; duplicate yields affected rows = 0 in MySQL.
 INSERT IGNORE INTO processed_events (consumer_name, event_id)
 VALUES ('grant-course-consumer', 'order-lab-1001/payment-succeeded/v1');
 
--- APPLICATION phải kiểm affectedRows:
--- Nếu = 0: event đã xử lý, COMMIT và ACK.
--- Nếu = 1: tiếp tục grant dưới đây; nếu lỗi, ROLLBACK cả marker.
+-- APPLICATION MUST CHECK affectedRows:
+-- If = 0: event already processed; COMMIT and ACK.
+-- If = 1: proceed with grant below; on error, ROLLBACK marker as well.
 
 INSERT INTO learner_enrollments (
   learner_id, course_id, source_order_id
 ) VALUES ('learner-lab-7', 'course-java', 'order-lab-1001');
 
 COMMIT;
--- Chỉ sau COMMIT thành công mới gửi consumer ACK / commit offset.
+-- Send consumer ACK / commit offset ONLY after COMMIT succeeds.
 ~~~
 
-**Cảnh báo thực thi:** đoạn SQL trên có **nhánh điều kiện ở application** (affectedRows). **Không chạy tất cả statements bất kể affectedRows**, vì khi duplicate event, `INSERT enrollment` có thể bị lỗi unique. Nếu business cho phép đổi quyền/thu hồi quyền, phải dùng state/version guard thay vì cứ bỏ mọi event có order ID cũ.
+**Execution warning:** the SQL above requires **application branching** on `affectedRows`. **Never run all statements unconditionally regardless of `affectedRows`**, as duplicate events could fail unique constraints on `learner_enrollments`. If business rules allow subsequent grants or revocations, add state/version guards instead of dropping all events referencing an earlier order ID.
 
-Một transaction đảm bảo **marker + business DB effect** cùng commit/rollback; nếu SQL fail, rollback rồi **không consumer ACK** để broker retry. Với email/OSS/payment API ngoài DB, không thể atomic cùng RDS transaction; dùng **outbox tiếp theo** hoặc idempotency key của external service.
+Wrapping both inside one transaction keeps the **marker and DB effect** atomic: if SQL fails, roll back and **withhold consumer ACK** so the broker retries. External email, OSS, or payment APIs cannot join the RDS transaction; handle them via **downstream outbox** or provider idempotency keys.
 
-### 11.4. Spring Boot giao diện handler tham chiếu
+### 11.4. Reference Spring Boot Handler Structure
 
 ~~~java
-// PSEUDOCODE: Repository và Event là abstraction của ứng dụng.
-// @Transactional chỉ hoạt động qua Spring proxy và DB datasource tương ứng.
+// PSEUDOCODE: Repository and Event are application abstractions.
+// @Transactional works only via Spring proxy and matching DB datasource.
 @Service
 public class GrantCourseHandler {
     private final ProcessedEventRepository processed;
@@ -871,7 +871,7 @@ public class GrantCourseHandler {
 
     @Transactional
     public void apply(PaymentSucceeded event) {
-        // SQL INSERT IGNORE; return 1 nếu chưa xử lý, 0 nếu đã có.
+        // SQL INSERT IGNORE; returns 1 if absent, 0 if already present.
         int inserted = processed.insertIfAbsent(
             "grant-course-consumer", event.eventId()
         );
@@ -883,149 +883,149 @@ public class GrantCourseHandler {
         enrollments.grantOnce(
             event.learnerId(), event.courseId(), event.orderId()
         );
-        // TX commit xảy ra khi method @Transactional kết thúc thành công.
+        // TX commits upon successful completion of @Transactional method.
     }
 }
 
-// Adapter consumer Kafka/RocketMQ phải gọi:
-// handler.apply(event) rồi mới commit offset / ack message.
-// Nếu apply ném exception: KHÔNG ACK, để retry/DLQ theo policy.
+// Kafka/RocketMQ consumer adapter must invoke:
+// handler.apply(event) and ONLY THEN commit offset / ack message.
+// If apply throws an exception: DO NOT ACK, allowing retry/DLQ per policy.
 ~~~
 
-Không có class `ProcessedEventRepository`, `PaymentSucceeded` hay `EnrollmentRepository` sẵn trong SDK; đây là skeleton để diễn giải transaction boundary. **Không bao hết exceptions rồi ACK**; chỉ ACK khi đã chắc chắn event duplicate là cùng semantics hoặc transaction business commit thành công.
+`ProcessedEventRepository`, `PaymentSucceeded`, and `EnrollmentRepository` do not ship with the SDK; this skeleton demonstrates transaction boundaries. **Never swallow all exceptions and ACK anyway**; only ACK when a duplicate carries identical semantics or the business transaction actually committed.
 
-### 11.5. Exactly-once trong business được xây bằng invariant
+### 11.5. Business Exactly-Once Is Built from Invariants
 
-“Không cấp khóa học hai lần” có thể đạt bằng **unique(learner_id, course_id)**, processed-event PK và transaction, ngay cả khi broker giao message 2–3 lần. Nhưng điều này **không** có nghĩa Kafka/RocketMQ đã giao exactly-once physically; nó là **effectively-once business effect** trên phạm vi action được khóa duy nhất.
+"Never enroll a learner twice" can be enforced using **unique(`learner_id`, `course_id`)**, a processed-events primary key, and a transaction—even when the broker delivers the message 2–3 times. This does **not** mean Kafka or RocketMQ delivered the message exactly once physically; it creates **effectively-once business effects** scoped to the unique invariant.
 
-Mức cần thiết tùy side effect:
+Anchors vary by side effect:
 
 | Side effect | Idempotency anchor |
 | --- | --- |
-| Tạo enrollment | Unique `learner_id+course_id` hoặc business enrollment ID |
-| Thu tiền | Provider idempotency key `payment_attempt_id`, ledger uniqueness |
-| Gửi email | Notification outbox ID và dedupe theo channel/campaign |
-| Upload OSS object | Stable object key + preconditions/version/ETag check |
-| Tăng counters | Event ID ledger hoặc state transition version guard |
-| Thay đổi trạng thái đơn | `order_id+version`, chỉ nhận version mới hơn |
-| Tạo invoice | `order_id+invoice_type` unique, audit/fiscal rules |
+| Create enrollment | Unique `learner_id+course_id` or business enrollment ID |
+| Charge payment | Provider idempotency key `payment_attempt_id`, ledger uniqueness |
+| Send email | Notification outbox ID and channel/campaign deduplication |
+| Upload OSS object | Stable object key + preconditions/version/ETag checks |
+| Increment counters | Event ID ledger or state-transition version guard |
+| Update order status | `order_id+version`, accepting only newer versions |
+| Issue invoice | Unique `order_id+invoice_type`, audit/fiscal rules |
 
-Không dùng chỉ `SETNX key TTL 5 phút` trên cache khi business cần dedupe suốt nhiều tháng: duplicate sau TTL vẫn có thể tái thực thi. DB unique constraints hoặc durable dedupe ledger phù hợp dữ liệu nhạy cảm.
+Never rely solely on a short cache lock like `SETNX key TTL 5 minutes` when deduplication spans months: duplicates arriving after TTL expiry will re-execute. Prefer DB unique constraints or durable dedupe ledgers for critical data.
 
-## 12. Failure matrix: điều gì có thể xảy ra sau mỗi ACK?
+## 12. Failure Matrix: What Can Happen After Each ACK?
 
-### 12.1. Các trường hợp producer-side
+### 12.1. Producer-Side Scenarios
 
-| Failure window | Producer quan sát | Broker reality | Cách xử lý |
+| Failure window | Producer observes | Broker reality | Mitigation |
 | --- | --- | --- | --- |
-| Crash trước `send` | Không có ACK | Chưa gửi | Outbox pending, restart dispatcher |
-| Crash sau enqueue trước network send | Không có ACK | Có thể chưa nhận | Retry outbox, giữ event ID |
-| Network drop trước broker receive | Timeout/exception | Không có record | Retry với backoff |
-| Network drop sau broker persist | Timeout/exception | **Có record** | Unknown; retry có thể duplicate, consumer dedupe |
-| `acks=1` ACK, leader chết trước follower copy | Success ở client | Có thể mất record | Dùng durability policy mạnh hơn nếu business cần |
-| `acks=all` ACK, broker failover | Success theo ISR/storage condition | Tùy fault model; thường survive replica failure | Kiểm tra replica health và min ISR, DR |
-| ISR dưới min requirement | Error/retry | Không được chấp nhận theo policy | Alert/retry, không giảm min ISR mù quáng |
-| Queue quota/throttling | Retryable error hoặc timeout | Có thể chưa lưu | Bounded retries, scale/quota, outbox |
-| Auth/topic invalid | Permanent failure | Không nhận message | Dừng retry vòng lặp, sửa config/permission |
-| Broker ACK rồi dispatcher crash trước outbox SENT | ACK trong callback bị mất theo process | Record đã tồn tại | Re-send same event_id, idempotent consumer |
-| App reports success before async callback | HTTP 200 | Chưa biết broker state | Fix API contract, outbox/202 |
-| Lost Region trước DR replicate | Có ACK từ Region nguồn | Region đích có thể thiếu record | DR reconciliation/replay |
-| Message quá hạn retention trước consumption | Send ACK trước đây | Event đã bị cleanup | Chọn retention/monitor backlog/replay |
+| Crash before `send` | No ACK | Not sent | Outbox stays pending; dispatcher restarts |
+| Crash after enqueue before network send | No ACK | Possibly unreceived | Retry from outbox with same event ID |
+| Network drop before broker receives | Timeout/exception | No record | Retry with backoff |
+| Network drop after broker persists | Timeout/exception | **Record exists** | Unknown; retry may duplicate, consumer dedupes |
+| `acks=1` ACK, leader dies before replication | Client sees success | Record may be lost | Choose stronger durability policy if business requires |
+| `acks=all` ACK, broker failover | Success per ISR/storage policy | Fault-model dependent; typically survives replica loss | Monitor replica health, min ISR, DR |
+| ISR below minimum requirement | Error/retry | Rejected by policy | Alert/retry; never drop min ISR blindly |
+| Queue quota/throttling | Retryable error or timeout | Possibly unstored | Bounded retries, scaling/quotas, outbox |
+| Invalid auth/topic | Permanent failure | Message rejected | Stop retry loop, fix config/permissions |
+| Broker ACK then dispatcher crashes before outbox `SENT` | In-memory callback ACK lost | Record already exists | Resend same `event_id`; consumer dedupes |
+| App returns success before async callback | HTTP 200 | Broker state unknown | Fix API contract, use outbox / `202` |
+| Region lost prior to DR replication | Source Region ACKed | Target Region may lack record | DR reconciliation and replay |
+| Message expires past retention before consumption | Earlier producer ACK | Event purged | Size retention, monitor backlog, replay source |
 
-### 12.2. Các trường hợp consumer-side
+### 12.2. Consumer-Side Scenarios
 
-| Failure window | Consumer ACK | Business effect | Kết quả/biện pháp |
+| Failure window | Consumer ACK | Business effect | Outcome / mitigation |
 | --- | --- | --- | --- |
-| Crash trước xử lý | Chưa ACK | Chưa | Broker retry |
-| DB commit thành công, ACK bị mất | Broker chưa biết | Đã | Redelivery, cần processed-event dedupe |
-| ACK/offset commit **trước** DB commit | Đã ACK | Chưa | Có thể mất side effect; **không nên làm** |
-| Handler ném exception | Chưa ACK | Rollback | Retry với giới hạn/DLQ |
-| External email gửi xong nhưng DB marker chưa commit | Chưa ACK | Email đã gửi | Có thể gửi lặp; outbound idempotency |
-| Duplicate event đến sau 1 giờ | Đã/đang ACK | Từng xử lý | Durable business key chống duplicate |
-| Message bị retry quá số lần | DLQ/expiry tùy product | Chưa | Alert + manual replay sau sửa nguyên nhân |
-| Consumer chậm quá retention | Không kịp đọc | Chưa | Retention/window/RTO sai; rebuild từ source |
+| Crash before processing | Not ACKed | Not applied | Broker redelivers |
+| DB commits, consumer ACK lost | Broker unaware | Applied | Redelivery; requires processed-event dedupe |
+| ACK/offset commit **before** DB commit | ACKed | Not applied | Side effect can be lost; **never do this** |
+| Handler throws exception | Not ACKed | Rolled back | Bounded retries / DLQ |
+| External email sent before DB marker commits | Not ACKed | Email sent | Risk of duplicate email; outbound idempotency |
+| Duplicate event arrives 1 hour later | ACKed previously | Already handled | Durable business key rejects repeat |
+| Message exceeds retry limit | DLQ / expired per product | Not applied | Alert + manual replay after root-cause fix |
+| Consumer falls behind past retention | Never read in time | Not applied | Bad retention/RTO sizing; rebuild from authoritative source |
 
-### 12.3. Vì sao không dùng broker console “message count tăng” làm bằng chứng E2E?
+### 12.3. Why "Rising Broker Message Count" Is Not End-to-End Proof
 
-Kafka topic message-count/partition-offset tăng xác nhận **broker đã nhận traffic**, nhưng không chứng minh:
+Increasing Kafka topic message counts or partition offsets confirms **the broker received traffic**, not that:
 
-- Event ID ứng với transaction đã được tạo đúng.
-- Tất cả messages được producer nhận ACK.
-- Có duplicate/đổi thứ tự hay không.
-- Consumer nào đã xử lý, ghi DB và side effects thành công.
-- Message có nằm ở Region DR khi disaster xảy ra.
-- Event có hết retention trước khi consumer catch up không.
+- The right event ID matching the transaction was created.
+- Every message received a producer ACK.
+- No duplicates or reorderings occurred.
+- Consumers processed events, committed DB records, and completed side effects.
+- Events reached the DR Region ahead of a disaster.
+- Events will remain within retention until slow consumers catch up.
 
-RocketMQ message trace với `Sent/Failed` và MessageId hữu ích điều tra một send, nhưng **business completion** vẫn cần giao dịch/consumer result/ledger và reconciliation.
+RocketMQ message traces (`Sent`/`Failed` + `MessageId`) are valuable for investigating individual sends, but **business completion** still requires transaction records, consumer ledgers, and reconciliation.
 
-## 13. Thiết kế reliability theo mức độ quan trọng của sự kiện
+## 13. Designing Reliability by Event Criticality
 
-| Loại event | Độ quan trọng | Cấu hình và chiến lược gợi ý |
+| Event class | Criticality | Recommended configuration and strategy |
 | --- | --- | --- |
-| Clickstream/metrics tần suất cao | Chấp nhận một phần loss | Có thể chọn Kafka `acks=0/1` hoặc one-way nếu loss được chấp thuận, đo loss rate |
-| Email marketing | Có thể retry, duplicate email không mong muốn | Broker ACK, stable event ID, notification outbox và dedupe theo campaign |
-| Video transcoding task | Task có thể chạy lâu; cần retry | Broker ACK, visibility/consumer ACK sau ghi kết quả, idempotent object key |
-| Course enrollment | Phải gắn với paid order | RDS outbox + ACK mạnh + unique enrollment key |
-| PaymentSucceeded | Không được phát sai hoặc mất ý định gửi | Payment ledger authoritative, RDS outbox, ID ổn định, consumer idempotent, đối soát |
-| Inventory/seat reservation | Có thể contention/ordering | Aggregate version, partition/message group theo key, stale event guard |
-| Critical audit evidence | Cần retention độc lập MQ | RDS/OSS immutable archive và compliance retention, MQ chỉ vận chuyển |
-| Cross-Region active/standby | RPO/RTO theo sự cố Region | Global Replicator nếu hỗ trợ + outbox/reconciliation, không hứa zero-RPO khi async |
+| High-frequency clickstream/metrics | Tolerates partial loss | Kafka `acks=0/1` or one-way sends if loss is approved; measure loss rate |
+| Marketing email | Retryable; duplicate emails unwanted | Broker ACK, stable event ID, notification outbox, campaign dedupe |
+| Video transcoding task | Long-running task; retryable | Broker ACK, visibility/consumer ACK after saving output, idempotent object key |
+| Course enrollment | Must match paid orders | RDS outbox + strong ACK + unique enrollment key |
+| `PaymentSucceeded` | Must neither fabricate nor lose send intent | Authoritative payment ledger, RDS outbox, stable ID, idempotent consumer, reconciliation |
+| Inventory/seat reservation | Contention and ordering sensitive | Aggregate version, partition/message group by key, stale-event guard |
+| Critical audit evidence | Needs retention independent of MQ | Immutable RDS/OSS archive for compliance retention; MQ is transport only |
+| Cross-Region active/standby | Regional failure RPO/RTO | Global Replicator where supported + outbox/reconciliation; never promise async zero-RPO |
 
-**Khuyến nghị ưu tiên theo kiến trúc:** với payment/enrollment, đừng chỉ tranh luận `acks=all` hay `SendReceipt`. Hãy chứng minh **DB transaction atomic với outbox, retry idempotent, quorum/storage phù hợp, consumer commit đúng thứ tự và khả năng replay sau sự cố**.
+**Architecture priority:** for payments and enrollments, do not stop at debating `acks=all` vs. `SendReceipt`. Prove **atomic DB + outbox transactions, idempotent retries, appropriate storage/quorum, post-commit consumer ACKs, and post-incident replayability**.
 
-### 13.1. RPO/RTO và mức durability được công bố
+### 13.1. RPO/RTO vs. Published Durability
 
-- **RPO**: lượng thay đổi business tối đa chấp nhận mất trong fault scenario.
-- **RTO**: thời gian tối đa cần khôi phục khả năng xử lý.
-- **Availability SLA của messaging instance** không phải business RPO/RTO.
-- **Durability SLA của storage** là chỉ tiêu trong phạm vi sản phẩm/edition, không thay cho kiểm nghiệm đường mạng và RDS/outbox.
-- **Retention duration** quyết định thời gian có thể tiêu thụ lại; không phải RPO của source business data.
+- **RPO**: maximum acceptable business data loss during a fault scenario.
+- **RTO**: maximum time allowed to restore processing capability.
+- **Messaging instance availability SLA** is not your business RPO/RTO.
+- **Storage durability SLA** applies within product/edition bounds and never substitutes for network checks or RDS/outbox design.
+- **Retention duration** bounds replayability from the broker, not source business RPO.
 
-Nếu mục tiêu RPO=0 khi **một AZ lỗi**, phải xác nhận cross-AZ data synchronization theo đúng RocketMQ edition/SKU hoặc Kafka storage replication, chứ không chỉ service HA. Nếu mục tiêu chịu **toàn Region mất**, cần DR architecture và đối soát cụ thể.
+If RPO=0 across a **single-AZ failure** is required, verify synchronous cross-AZ data replication in your RocketMQ edition/SKU or Kafka storage configuration rather than merely choosing "HA." Surviving a **full Region loss** demands an explicit DR design and reconciliation.
 
-### 13.2. Lập SLO end-to-end, không chỉ broker latency
+### 13.2. Define End-to-End SLOs, Not Merely Broker Latency
 
-Ví dụ giả định cho hệ thống học tập:
+Hypothetical targets for a learning platform:
 
-| SLO/KPI | Mục tiêu lab minh họa | Đo ở đâu |
+| SLO / KPI | Illustrative lab target | Where to measure |
 | --- | --- | --- |
-| Producer ACK rate | 99.9% successful sends trong healthy window | Client metrics + broker logs |
-| Producer ACK p95 | Dưới 100 ms khi tải đại diện | SDK timers |
-| Unknown send outcome | Dưới ngưỡng alert 0.1% | Timeout/network exceptions |
-| Outbox oldest pending age | Dưới 30 s bình thường | SQL/CloudMonitor/SLS |
-| Consumer end-to-end lag | Dưới 10 s | Event created_at và effect commit_at |
-| Unprocessed critical events | 0 quá 5 phút | Outbox + processed-event reconciliation |
+| Producer ACK rate | 99.9% successful sends in healthy windows | Client metrics + broker logs |
+| Producer ACK p95 | Under 100 ms under representative load | SDK timers |
+| Unknown send outcomes | Below 0.1% alert threshold | Timeouts / network exceptions |
+| Outbox oldest pending age | Under 30 s normally | SQL / CloudMonitor / SLS |
+| Consumer end-to-end lag | Under 10 s | Event `created_at` vs. effect `commit_at` |
+| Unprocessed critical events | 0 older than 5 minutes | Outbox + processed-event reconciliation |
 | Duplicate business effects | **0** | Unique constraints + audit |
-| Consumer DLQ critical count | 0 unresolved | MQ metrics + runbook |
-| Cross-Region lag | Theo RPO đã công bố | Replicator/checkpoint metrics |
-| Retention headroom | Lớn hơn worst-case outage + catch-up | Topic/instance config + backlog |
+| Unresolved critical consumer DLQ | 0 | MQ metrics + runbook |
+| Cross-Region lag | Within documented RPO | Replicator / checkpoint metrics |
+| Retention headroom | Larger than worst-case outage + catch-up | Topic/instance config + backlog |
 
-**Mọi số 100 ms/30 s/10 s/0.1% là ví dụ học tập**, không phải SLA chuẩn của Alibaba Cloud. Các SLO phải phản ánh workload và business (thanh toán khác clickstream). Chính việc “unknown outcome được đo và giải quyết” quan trọng hơn chỉ số send success được hiển thị.
+**All figures above (100 ms / 30 s / 10 s / 0.1%) are illustrative study targets**, not official Alibaba Cloud SLAs. Real SLOs must match workload and business risk (payments differ from clickstreams). Measuring and resolving **unknown outcomes** matters more than displaying a vanity send-success chart.
 
-## 14. Quan sát producer ACK và hệ thống lưu bền trên Alibaba Cloud
+## 14. Observing Producer ACKs and Durable Persistence on Alibaba Cloud
 
-### 14.1. Metrics cần gom từ nhiều tầng
+### 14.1. Metrics Across Layers
 
-| Tầng | Chỉ số | Điều cần suy ra |
+| Layer | Metrics | What to diagnose |
 | --- | --- | --- |
-| **Producer SDK** | `send_total`, `send_ack_success_total`, `send_error_total`, `send_timeout_total` | Tỉ lệ kết quả send đã xác định |
-| **Producer latency** | enqueue/buffer wait, request latency, ACK p50/p95/p99 | Network/broker bị chậm, batch có quá dài? |
-| **Retries** | retry rate, backoff time, exhausted retries | Broker throttling hoặc network instability |
-| **Producer buffer** | buffer available bytes, blocked send calls, in-flight count | API có nguy cơ bị block/OOM? |
-| **Kafka topic** | message count/partition offsets, inbound/outbound traffic, ISR/under-replicated partitions khi hỗ trợ | Broker nhận dữ liệu, khả năng HA/replication |
-| **RocketMQ instance** | send TPS, failed sends, throttling, queue backlog, message trace | Service nhận/send, quota capacity |
-| **Outbox** | pending count, oldest age, attempts histogram, stuck claimed rows | Ý định gửi nào bị kẹt chưa ACK? |
-| **Consumer** | lag, retry/DLQ count, commit failures | Consumer có theo kịp retention? |
-| **Business** | ungranted paid orders, duplicate enrollment, payment reconciliation | E2E đã hoàn tất chưa? |
-| **Cross-Region DR** | replication lag, checkpoint, failed sync tasks | Standby có theo kịp không? |
-| **Security** | auth failures, ACL changes, abnormal network activity | Publish bị từ chối hay có truy cập trái phép? |
-| **Cost** | messages/TPS, throughput, partitions, storage, DR traffic, logs | Durability choice có ảnh hưởng chi phí thế nào? |
+| **Producer SDK** | `send_total`, `send_ack_success_total`, `send_error_total`, `send_timeout_total` | Share of sends with confirmed outcomes |
+| **Producer latency** | enqueue/buffer wait, request latency, ACK p50/p95/p99 | Broker/network slowness or excessive batching wait |
+| **Retries** | retry rate, backoff duration, exhausted retries | Broker throttling or network instability |
+| **Producer buffer** | available buffer bytes, blocked send calls, in-flight count | Risk of stalled API threads or OOM |
+| **Kafka topic** | message count/partition offsets, inbound/outbound bytes, ISR/under-replicated partitions where supported | Broker ingest and HA/replication health |
+| **RocketMQ instance** | send TPS, failed sends, throttling, queue backlog, message traces | Ingest/delivery and quota headroom |
+| **Outbox** | pending count, oldest age, attempts histogram, stuck claimed rows | Publish intents stalled awaiting ACK |
+| **Consumer** | lag, retry/DLQ counts, commit failures | Whether consumers stay safely ahead of retention |
+| **Business** | ungranted paid orders, duplicate enrollments, payment reconciliation | Whether end-to-end work actually finished |
+| **Cross-Region DR** | replication lag, checkpoints, failed sync tasks | Whether standby keeps pace |
+| **Security** | auth failures, ACL changes, anomalous network traffic | Denied publishes or unauthorized access |
+| **Cost** | messages/TPS, throughput, partitions, storage, DR traffic, logs | Cost impact of durability choices |
 
-**Quy tắc:** metric `producer_success_total` được cập nhật **chỉ sau callback/`Future.get`/`SendReceipt` thành công** theo policy, không sau `send()`. Với `acks=0`, tách hẳn metric “queued locally” khỏi “broker acknowledged”, vì không có ACK thực để đếm.
+**Rule:** increment `producer_success_total` **only inside the successful callback / `Future.get` / `SendReceipt` path**, never right after calling `send()`. Under `acks=0`, track "locally queued" separately from "broker acknowledged," since no real ACK exists.
 
-### 14.2. Một event ID xuyên suốt logs/traces
+### 14.2. Propagate One Stable Event ID Through Logs and Traces
 
-Gắn các trường nhất quán:
+Include consistent structured fields:
 
 ~~~json
 {
@@ -1042,32 +1042,32 @@ Gắn các trường nhất quán:
 }
 ~~~
 
-**Không log raw payment data, bearer token, SASL password, AccessKey hoặc toàn bộ PII.** Với Kafka, `topic/partition/offset` là broker position; với RocketMQ, `MessageId` là trace identifier. **`event_id` do ứng dụng tạo mới là business dedupe anchor**.
+**Never log raw payment details, bearer tokens, SASL passwords, AccessKeys, or full PII.** In Kafka, `topic/partition/offset` marks broker position; in RocketMQ, `MessageId` is the trace identifier. **The application-generated `event_id` remains the business deduplication anchor.**
 
-### 14.3. CloudMonitor, SLS và message traces
+### 14.3. CloudMonitor, SLS, and Message Traces
 
-- **ApsaraMQ for Kafka Console → topic/partition status/CloudMonitor** có thể hiển thị messages và traffic. Dùng kết hợp client callback và consumer lag để chẩn đoán.
-- **ApsaraMQ for RocketMQ → Message Trace** ghi thời điểm producer send, broker stored arrival, Sent/Failed result, Message ID/key, consumer attempts theo tính năng/billing.
-- **CloudMonitor alarms** cho TPS/errors/backlog và instance thresholds; kiểm khả năng alarm/subscription của Region/edition, không mặc định mọi metric tự gửi thông báo.
-- **Simple Log Service (SLS)** hoặc APM giúp nối trace từ API → RDS/outbox → MQ → consumer → RDS effect. Bật log retention và data masking theo policy, cân nhắc phí ingest/search/retention.
-- **ActionTrail/RAM/ACL audit** cho control-plane thay đổi topic, quyền, instance/endpoint. Data-plane auth và network permissions cần audit riêng theo sản phẩm.
+- **ApsaraMQ for Kafka Console → topic/partition status / CloudMonitor** shows message counts and traffic; pair with client callbacks and consumer lag for diagnostics.
+- **ApsaraMQ for RocketMQ → Message Trace** records producer send timestamps, broker arrival, `Sent`/`Failed` results, MessageId/keys, and consumer attempts subject to feature and billing settings.
+- **CloudMonitor alarms** monitor TPS, errors, backlog, and instance limits; check Region/edition metric availability rather than assuming every metric auto-alerts.
+- **Simple Log Service (SLS)** or APM stitches traces across API → RDS/outbox → MQ → consumer → RDS effects; apply log retention, data masking, and watch ingest/search/storage costs.
+- **ActionTrail/RAM/ACL audits** track control-plane modifications to topics, permissions, and instances/endpoints; audit data-plane authentication and network rules separately.
 
-### 14.4. Message trace giúp điều tra gì, và điều gì chưa chắc?
+### 14.4. What Message Traces Reveal — and What They Do Not
 
-Với RocketMQ, nếu producer timeout nhưng Console có thể tìm theo `business message key`:
+In RocketMQ, after a producer timeout, you can look up the `business message key` in the Console:
 
-1. Tìm theo instance/topic và khoảng thời gian đủ rộng.
-2. Tra những message IDs có cùng business key.
-3. Kiểm send result và arrival time, phân biệt message đã nhận hay không.
-4. Kiểm consumer trace và processing result (nếu trace/feature khả dụng).
-5. Đối chiếu RDS processed-events/business ledger trước khi replay.
-6. Ghi kết luận `ACKED/UNKNOWN/RECONCILED` theo **business event**, không theo một network attempt.
+1. Filter by instance, topic, and an adequately wide time window.
+2. Locate MessageIds matching the business key.
+3. Inspect send outcome and arrival timestamp to see if the broker received the message.
+4. Check consumer trace status and delivery outcomes (if available).
+5. Cross-check RDS `processed_events` and the business ledger before triggering any replay.
+6. Record the final verdict (`ACKED`/`UNKNOWN`/`RECONCILED`) per **business event**, not per network attempt.
 
-Không phải message trace là nguồn sự thật vĩnh viễn; retention/feature/edition và sampling có thể giới hạn. **Không thấy trace không được suy ra chắc chắn “broker chưa nhận”** khi telemetry có độ trễ hoặc dữ liệu đã hết retention.
+Message traces are not a permanent ledger; retention, edition support, and sampling impose bounds. **Absence of a trace never proves "the broker did not receive it"** if telemetry lags or has already expired.
 
-## 15. Performance và chi phí của durability
+## 15. Performance and Cost Trade-Offs of Durability
 
-### 15.1. Đánh đổi latency/throughput
+### 15.1. Latency vs. Throughput Trade-Offs
 
 ~~~mermaid
 flowchart LR
@@ -1081,18 +1081,18 @@ flowchart LR
   TOTAL --> AP["Outbox + idempotent consumer + recovery plan"]
 ~~~
 
-Với Kafka `acks=all` trên native ISR, p95 có thể tăng khi replica chậm hoặc leader election; với `acks=1`, producer sớm hơn nhưng data-loss window lớn hơn. Với RocketMQ edition dùng **synchronous cross-AZ replication**, độ trễ/chi phí có thể khác asynchronous mode. Tối ưu phải đo **end-to-end event lag**, không chỉ `send` latency.
+With Kafka `acks=all` on native ISR, p95 rises when followers lag or leaders elect; `acks=1` finishes faster with a wider data-loss window. With RocketMQ editions using **synchronous cross-AZ replication**, latency and cost differ from async mode. Optimize against **end-to-end event lag**, not merely producer `send` latency.
 
-Các công cụ tuning:
+Tuning levers:
 
-- **Batching:** tăng `batch.size` và `linger.ms` để giảm network/CPU per event, nhưng tăng enqueue wait cho traffic thấp.
-- **Compression:** giảm throughput bytes và storage/network, đổi lại CPU encode/decode.
-- **Producer concurrency:** dùng producer thread-safe, hạn chế số clients/connections; tránh tạo producer mỗi event.
-- **Retry policy:** retry có delay, jitter, bounded budget; tránh nhân đôi traffic trong lúc broker lỗi.
-- **Partition/queue count:** đủ scale nhưng không quá nhiều làm tăng overhead, cost và thay ordering.
-- **Quota/throttling:** nếu broker từ chối vì vượt TPS/bandwidth, tune capacity hoặc circuit-break producer chứ không tăng retries vô hạn.
+- **Batching:** raising `batch.size` and `linger.ms` lowers per-event network/CPU cost at the expense of queuing wait under low traffic.
+- **Compression:** cuts network and storage bytes while adding encode/decode CPU cost and compatibility constraints.
+- **Producer concurrency:** share thread-safe producer instances; avoid creating a new producer per event.
+- **Retry policy:** use delay, jitter, and bounded retry budgets so broker incidents do not double load via retry storms.
+- **Partition/queue count:** size high enough for parallelism without inflating overhead, cost, or fragmentation of ordering.
+- **Quota/throttling:** when throttled on TPS/bandwidth, adjust capacity or circuit-break producers rather than spinning retries forever.
 
-### 15.2. Mô hình chi phí tổng thể
+### 15.2. Overall Cost Model
 
 \[
 C_{\text{monthly}}\approx
@@ -1105,68 +1105,68 @@ C_{\text{monitoring/logs}}+
 C_{\text{operations}}.
 \]
 
-Đây là **mô hình hoạch định**, không phải công thức billing chính thức mọi SKU. Mỗi sản phẩm/edition/Region có cách tính riêng (resource reservations, message TPS, throughput, storage, traffic, v.v.); xem **Pricing/Billing** tại thời điểm mua.
+This is a **planning model**, not an official SKU billing formula. Every product, edition, and Region bills differently (resource reservations, message TPS, throughput, storage, traffic, etc.); review **Pricing/Billing** at purchase time.
 
-Ví dụ giả định tải **500 events/giây**, payload **2 KiB**:
+Illustrative load at **500 events/sec**, **2 KiB** average payload:
 
 \[
 500\times 2\ \mathrm{KiB/s}=1000\ \mathrm{KiB/s}\approx 0.977\ \mathrm{MiB/s}
 \]
 
-Lượng payload logic trong 24 giờ khoảng:
+Daily logical payload over 24 hours:
 
 \[
 1000\ \mathrm{KiB/s}\times 86400 / (1024^2)
 \approx 82.4\ \mathrm{GiB/day}.
 \]
 
-**Đây không phải billable storage chính xác**: chưa tính serialization headers, compression, broker indexes, replication copies, log cleanup, overhead, traffic chiều đọc, các loại message/SKU. Nếu cần giữ 3 ngày với 1 replica hay 3 copies, capacity/billing tăng theo storage implementation và chính sách của Alibaba Cloud. **Không đơn giản nhân ba đơn giá nếu SKU đã bao gồm replicas**.
+**This is not exact billable storage**: it excludes serialization headers, compression, broker indexes, replication copies, compaction/cleanup overhead, read egress, message types, and SKU rules. Retaining 3 days with 1 vs. 3 copies changes billing according to Alibaba Cloud's storage implementation and SKU pricing. **Never blindly multiply unit cost by 3 when the SKU already bundles replicas.**
 
-### 15.3. Bài học retention và backlog
+### 15.3. Retention and Backlog Lessons
 
-Giả sử consumer offline 5 ngày, còn queue/topic retention 3 ngày: **đã ACK từ producer không giúp đọc lại message hết hạn**. Nâng `acks=all` không giải quyết việc tồn đọng lâu hơn retention. Cần:
+Suppose consumers go offline for 5 days while topic retention is 3 days: **having received producer ACKs earlier does not let consumers read expired messages**. Raising `acks=all` never solves retention expiry under backlog. Instead:
 
-1. Dự trù retention lớn hơn **worst-case outage + thời gian recover/drain**.
-2. Bật alert backlog **theo tuổi message cũ nhất**, không chỉ count.
-3. Khi có outage kéo dài, ưu tiên nâng capacity consumer, không bỏ qua idempotency.
-4. Lưu source-of-truth/outbox/OSS archive nếu cần replay vượt retention.
-5. Đặt retention của outbox/audit đủ để reconciliation và DR.
-6. Kiểm chi phí storage/replication khi kéo retention dài.
+1. Set retention greater than **worst-case outage + recovery/drain time**.
+2. Alert on backlog by **oldest unconsumed message age**, not message count alone.
+3. During extended outages, scale consumer capacity safely without bypassing idempotency.
+4. Preserve authoritative outbox/OSS archives when replay beyond MQ retention may be needed.
+5. Size outbox/audit retention for reconciliation and DR.
+6. Model storage/replication costs before lengthening retention windows.
 
-### 15.4. Khi nào không cần ACK mạnh?
+### 15.4. When Strong ACKs Are Unnecessary
 
-Nếu loại message chỉ là **sample telemetry** và loss 0.1% đã được product owner chấp nhận, có thể chọn `acks=0` hoặc one-way mode theo product/SDK hỗ trợ để giảm latency/cost. Nhưng phải đo **actual loss** và không cho telemetry lẫn với events cần accounting. Với course enrollment/payment, loss event có tác động thực, nên **ưu tiên broker acknowledgment và durable source event intent**.
+For **sampled telemetry** where a 0.1% loss rate is approved by the product owner, `acks=0` or one-way mode (where supported) lowers latency and cost. Still measure **actual loss rates** and never mix telemetry with accounting-critical events. For course enrollments and payments, event loss has direct customer impact, so **prioritize broker ACKs and durable source-of-truth intent**.
 
-## 16. Lab A — Kafka producer ACK và unknown outcome
+## 16. Lab A — Kafka Producer ACK and Unknown Outcomes
 
 ### 16.1. Prerequisites
 
-- Có **ApsaraMQ for Kafka instance/topic dành riêng cho lab**, được phép tạo/xem traffic.
-- Đọc storage engine topic: **cloud** hay **local**. Chỉ bật producer idempotence trên local storage có hỗ trợ.
-- Có ECS/ACK lab trong **VPC phù hợp**; SASL_SSL/ACL/TLS theo endpoint/edition; không hardcode secrets.
-- Có Kafka Java client tương thích (ví dụ Kafka client 3.x theo server matrix), JDK và quyền publish topic.
-- Có một consumer lab đọc records và in **event_id + key + partition + offset** để đối chiếu.
-- Đặt budget/quota, không tạo load lớn, không gây fault injection trên production.
+- A **dedicated lab ApsaraMQ for Kafka instance/topic** authorized for traffic tests.
+- Confirm the topic storage engine: **cloud** vs. **local**. Enable producer idempotence only on supported local storage.
+- A lab ECS/ACK host inside the **matching VPC** with `SASL_SSL`/ACL/TLS per endpoint/edition; never hard-code secrets.
+- A compatible Kafka Java client (e.g., Kafka 3.x matching server support), JDK, and topic publish permission.
+- A lab consumer printing **event_id + key + partition + offset** for verification.
+- Cap budgets and quotas; avoid high load or production fault injection.
 
-Các giá trị cấu hình dùng **placeholder** và cần kiểm tra tài liệu **Client parameter configuration** cho phiên bản cụ thể. Không chạy trên topic thanh toán thật.
+Configuration values are **placeholders**; verify against the **Client parameter configuration** doc for your exact version. Never run against live billing topics.
 
-### 16.2. Bước 1 — Tạo event và producer
+### 16.2. Step 1 — Create Event and Producer
 
-Dùng mã `KafkaAckLab` ở Mục 6.2. Thay `KAFKA_BOOTSTRAP_SERVERS`, `KAFKA_TOPIC` bằng môi trường lab, bổ sung authentication. Với cloud storage sửa `enable.idempotence=false` như Mục 6.3.
+Adapt `KafkaAckLab` from Section 6.2. Supply `KAFKA_BOOTSTRAP_SERVERS`, `KAFKA_TOPIC`, and authentication settings for the lab. On cloud storage, set `enable.idempotence=false` per Section 6.3.
 
-Ghi một bảng kết quả:
+Record a comparison table:
 
-| Thử nghiệm | `acks` | `idempotence` | Kết quả đo |
+| Run | `acks` | `idempotence` | Measured result |
 | --- | --- | --- | --- |
-| A | 0 | false | Callback/Future **không phải broker ACK** |
-| B | 1 | false hoặc theo hỗ trợ | Leader ACK; latency thực |
-| C | all | false trên cloud, true trên local khi hỗ trợ | ACK theo product storage/ISR; latency thực |
+| A | 0 | false | Callback/Future **is not a broker ACK** |
+| B | 1 | false or per support | Leader ACK; measured latency |
+| C | all | false on cloud, true on local if supported | ACK per product storage/ISR; measured latency |
 
-**Đo** ACK latency qua histogram 100–1.000 messages nhỏ với tốc độ được cho phép; không ghi sẵn kết quả giả định “all chậm hơn đúng 2 lần”. Có thể có batching/network noise và topology khác nhau. Khi thay `acks` cho test, tạo producer mới với cấu hình tương ứng; **không thay giữa một phiên production và so vô điều kiện**.
+**Measure** ACK latency histograms across 100–1,000 small messages at an authorized rate; never fabricate preconceived numbers such as "all is exactly 2x slower." Network noise, batching, and topologies vary. Instantiate a fresh producer when switching `acks`; **never extrapolate across mismatched workloads**.
 
-### 16.3. Bước 2 — Ghi lại broker metadata
+### 16.3. Step 2 — Record Broker Metadata
 
-Với `acks=1/all` và result thành công:
+For `acks=1/all` successes:
 
 ~~~text
 event_id: order-lab-1001/payment-succeeded/v1
@@ -1177,11 +1177,11 @@ ack_latency_ms: <measured p50/p95>
 producer_config: acks=<...>, idempotence=<...>, storage=<...>
 ~~~
 
-**Không hardcode partition/offset mong đợi**: phụ thuộc key hashing, partition count và records khác trong topic.
+**Do not hard-code expected partitions or offsets**: they depend on key hashing, partition count, and prior topic data.
 
-### 16.4. Bước 3 — Mô phỏng unknown ACK mà không phá broker
+### 16.4. Step 3 — Simulate Unknown ACK Without Breaking the Broker
 
-Thay vì cố tình tắt broker production, dùng một **test-double/fake publisher** trong ứng dụng để tạo hai trường hợp:
+Instead of taking down a broker, use an in-app **test-double / mock publisher** to exercise both cases:
 
 ~~~text
 Test case A: broker mock "not stored" then throws TimeoutException
@@ -1200,56 +1200,56 @@ Assertions:
   processed-event marker + side effect commit atomically.
 ~~~
 
-**Cái cần kiểm ở lab là xử lý hậu quả đúng, không nhất thiết gây mất dữ liệu broker thật**. Nếu team có môi trường chaos/staging và được phê duyệt, có thể thử network timeout/leader failover trên resources lab, nhưng thao tác đó không thuộc STEP 4; không giả định sẽ tạo được loss theo một lần thử.
+**The lab objective is verifying application recovery semantics, not forcing physical broker data loss.** If your team has an approved staging chaos environment, you may test network timeouts or leader failovers on lab resources, while recognizing a single chaos run is not guaranteed to trigger data loss.
 
-### 16.5. Bước 4 — Quan sát consumer offset và retention
+### 16.5. Step 4 — Inspect Consumer Offsets and Retention
 
-- Tạo consumer group **lab** riêng, bắt đầu ở offset theo policy đã thống nhất.
-- Dùng Console/CloudMonitor xem partition traffic/consumer lag, không suy từ message count tăng rằng consumer đã commit business.
-- Ghi các event IDs đã đọc, đối chiếu bản sao và sequence theo key.
-- Test consumer duplicate handler bằng fake duplicate input trên DB lab trước khi thử redelivery thật.
-- Xem retention topic đủ lâu cho backfill/incident; không điều chỉnh retention topic dùng chung.
+- Create an isolated **lab** consumer group starting at an agreed offset policy.
+- Inspect partition traffic and consumer lag in Console/CloudMonitor; never infer business DB commits from topic counts.
+- Log consumed event IDs to check duplicates and per-key ordering.
+- Test the consumer deduplication handler with synthetic duplicates against the lab DB before testing real redelivery.
+- Verify topic retention covers incident backfill without altering shared topics.
 
-### 16.6. Bước 5 — Cleanup và chi phí
+### 16.6. Step 5 — Cleanup and Cost Review
 
-Đóng producers/consumers đúng lifecycle, xóa **chỉ các resources lab** nếu được duyệt; không xóa topic dùng chung hoặc reset offset của consumer group production. Kiểm tra paid Kafka instance, partitions/storage, CloudMonitor/SLS và network resources còn phát sinh phí. Lưu event IDs/metrics không nhạy cảm làm bằng chứng.
+Close producers/consumers cleanly, delete **only approved lab resources**, and never delete shared topics or reset production consumer offsets. Check active paid Kafka instances, partitions/storage, CloudMonitor/SLS usage, and network resources for lingering charges. Save non-sensitive event IDs and metrics as evidence.
 
-## 17. Lab B — RocketMQ 5.x SendReceipt và retries
+## 17. Lab B — RocketMQ 5.x `SendReceipt` and Retries
 
 ### 17.1. Prerequisites
 
-- ApsaraMQ for RocketMQ **5.x** instance lab, topic **MessageType=Normal**, endpoint/VPC/access đúng.
-- Java SDK gRPC `rocketmq-client-java` phiên bản hỗ trợ, JDK và producer quyền publish.
-- Có RocketMQ console access đủ xem **message trace**, không trao admin credentials cho code.
-- Có consumer lab hoặc dùng trace tools để xác nhận message đã được chấp nhận theo điều kiện; **consumer ACK** thử độc lập.
-- Không dùng message loại Transaction/Ordered/Scheduled vào topic Normal.
+- A lab ApsaraMQ for RocketMQ **5.x** instance, a **`MessageType=Normal`** topic, and valid endpoint/VPC access.
+- Supported `rocketmq-client-java` gRPC SDK, JDK, and producer publish permissions.
+- RocketMQ Console access to view **message traces** without embedding admin credentials in code.
+- A lab consumer or trace view to verify broker acceptance independently of **consumer ACK**.
+- Do not send Transaction/Ordered/Scheduled messages to a Normal topic.
 
-### 17.2. Bước 1 — Gửi sync và ghi `SendReceipt`
+### 17.2. Step 1 — Synchronous Send and `SendReceipt` Logging
 
-Dùng `RocketMq5AckLab` ở Mục 8.2. Mã ví dụ gửi `event_id=order-lab-1001/payment-succeeded/v1`, in MessageId khi có `SendReceipt`. **Expected semantics:** sync `send()` chỉ hoàn tất thành công khi SDK nhận kết quả broker; **không suy consumer đã hoàn tất**.
+Run `RocketMq5AckLab` from Section 8.2, emitting `event_id=order-lab-1001/payment-succeeded/v1` and printing the `MessageId` from `SendReceipt`. **Expected semantics:** synchronous `send()` returns only once the SDK receives the broker response; **never infer consumer completion**.
 
-| Trường | Nơi lấy |
+| Field | Source |
 | --- | --- |
-| Topic và instance ID | RocketMQ Console |
-| Business event key | Code `setKeys` |
-| MessageId | `SendReceipt.getMessageId()` |
-| Producer send timestamp | Ứng dụng/trace |
-| Broker arrival timestamp | Message trace nếu bật |
-| Send result | `Sent/Failed` trong trace/SDK |
+| Topic and instance ID | RocketMQ Console |
+| Business event key | `setKeys` in code |
+| `MessageId` | `SendReceipt.getMessageId()` |
+| Producer send timestamp | App logs / trace |
+| Broker arrival timestamp | Message trace (if enabled) |
+| Send result | `Sent`/`Failed` in trace/SDK |
 | Consumer processing | Consumer logs + business DB |
-| Retry count | SDK metrics/traces khi hỗ trợ |
+| Retry count | SDK metrics/traces where supported |
 
-### 17.3. Bước 2 — Async ACK và process shutdown
+### 17.3. Step 2 — Async ACK and Process Shutdown
 
-- Gửi một message qua `sendAsync`, chờ future/callback trong lab để xác định success/failure.
-- Dùng **shutdown hook** để không đóng producer khi còn sends đang pending.
-- Thực nghiệm **mock timeout** như Lab A: callback timeout dù broker mock đã lưu.
-- Không tạo producer mới trong mỗi retry loop; tái sử dụng client như SDK khuyến nghị.
-- Với normal messages, SDK có transparent retries; đừng chồng thêm application retry vô hạn.
+- Publish a message with `sendAsync`, awaiting the future/callback in the lab to inspect success/failure.
+- Register a **shutdown hook** so the producer does not close while sends remain pending.
+- Run a **mock timeout** experiment like Lab A: callback times out even though the mock broker persisted the message.
+- Never allocate a new producer inside a retry loop; reuse the client as recommended.
+- Normal messages already use transparent SDK retries; do not stack unbounded application retry loops on top.
 
-### 17.4. Bước 3 — So sánh producer và consumer acknowledgments
+### 17.4. Step 3 — Compare Producer and Consumer Acknowledgements
 
-Một consumer Simple Consumer của RocketMQ có thể:
+A RocketMQ `SimpleConsumer` workflow looks like:
 
 ~~~text
 receive(message)
@@ -1263,272 +1263,272 @@ If DB fails: ROLLBACK and DO NOT ack(message)
 If ack fails after DB commit: message can redeliver -> dedupe.
 ~~~
 
-Dùng `AckMessage`/`ack` đúng với **5.x SimpleConsumer** nếu mode được chọn; PushConsumer trả processing result qua callback nên **khác API ACK**. Không gọi RocketMQ consumer ACK trong producer callback và không đánh dấu “E2E done” từ `SendReceipt`.
+Use `AckMessage`/`ack` appropriately for **5.x `SimpleConsumer`**; `PushConsumer` returns processing results via callback, which has **different ACK semantics**. Never call consumer ACK inside a producer callback, and never mark end-to-end completion upon `SendReceipt`.
 
-### 17.5. Bước 4 — Kiểm retention, Multi-Zone và DR theo edition
+### 17.5. Step 4 — Inspect Retention, Multi-Zone, and DR by Edition
 
-- Mở **Instance specifications** xác định retention mặc định/max, data replicas và **cross-AZ replication mode (sync/async)**.
-- Đọc các metrics/trace và hiểu producer ACK của instance nguồn không phải cross-Region ACK.
-- Nếu có Global Replicator lab, quan sát replication lag và kiểm logic duplicate/reconciliation. Không phá AZ/Region production để “chứng minh”.
-- Ghi product edition/Region/instance type như một phần report, không gán một mô hình độ bền cho mọi RocketMQ SKU.
+- Open **Instance specifications** to check default/max retention, replica count, and **cross-AZ replication mode (sync/async)**.
+- Review trace/metrics and confirm a source-instance producer ACK is not a cross-Region ACK.
+- If a Global Replicator lab is available, inspect replication lag and test duplicate/reconciliation handling without disrupting production AZs or Regions.
+- Include product edition, Region, and instance type in your report rather than generalizing one durability profile across every RocketMQ SKU.
 
-### 17.6. Bước 5 — Cleanup
+### 17.6. Step 5 — Cleanup
 
-Xóa **chỉ topic/group/instance lab** theo approval; kiểm tra retention/DR replication tasks, trace billing và CloudMonitor/SLS. Không dùng thông số lab để khẳng định production SLA hoặc zero-RPO. Lưu các thông tin phi nhạy cảm và run ID để đối chiếu.
+Delete **only approved lab topics/groups/instances**; check lingering DR replication tasks, trace billing, and CloudMonitor/SLS charges. Never treat lab measurements as proof of production SLA or zero-RPO guarantees. Archive non-sensitive run IDs and evidence.
 
-## 18. Troubleshooting khi producer không nhận ACK hoặc message không còn
+## 18. Troubleshooting Missing ACKs or Missing Messages
 
-| Triệu chứng | Nguyên nhân khả dĩ | Bước chẩn đoán an toàn |
+| Symptom | Possible cause | Safe diagnostic step |
 | --- | --- | --- |
-| `send()` trả Future nhưng broker không có message | Buffer chưa flush, process crash, auth/network | Chờ callback/Future, outbox và client logs |
-| Kafka `acks=0` “success” nhưng không có offset đúng | Không có broker ACK | Đổi policy nếu business cần xác nhận |
-| `acks=1` rồi mất record khi leader fail | Chưa kịp replicate | Chọn `acks=all` với ISR/replica policy hợp lý |
-| Kafka `acks=all` timeout | ISR/replica lag, leader election, network | Check ISR/under-replicated, client timeout |
-| `NotEnoughReplicas` | ISR dưới `min.insync.replicas` | Kiểm replica health, không hạ min ISR tùy tiện |
-| `NotEnoughReplicasAfterAppend` | Append rồi không đủ replica response | Outcome có thể cần reconciliation; retry idempotent |
-| `TimeoutException` nhưng consumer thấy message | ACK response thất lạc hoặc callback trễ | Dedupe event_id, không kết luận send failed chắc chắn |
-| Kafka `CORRUPT_MESSAGE` trên cloud storage | Bật idempotence unsupported | `enable.idempotence=false` theo engine/topic |
-| Kafka `Cluster authorization failed` khi idempotence | Thiếu `IDEMPOTENT_WRITE` hoặc cloud storage | Local ACL permission/cloud compatibility |
-| `SaslAuthenticationException` | Sai credentials/ACL/TLS/endpoint | Kiểm VPC/SASL_SSL/secret rotation |
-| Kafka producer blocked ở `send` | `buffer.memory` full, metadata unavailable | `max.block.ms`, in-flight, throughput/throttle |
-| Duplicate Kafka messages sau retry | Lost ACK, idempotence không có hoặc ngoài scope | Business key/outbox/inbox |
-| Message key cùng order nhưng xử lý sai thứ tự | Multiple producers, retries, partition topology đổi | Order version guard, partition/SDK configuration |
-| RocketMQ `ClientException` khi send | Topic type/ACL/quota/timeout/endpoint | Check 5.x topic type + SDK, send traces |
-| RocketMQ normal topic nhận transactional send | Type mismatch | Tạo đúng MessageType, không sửa topic production tùy tiện |
-| RocketMQ sync send làm API chậm | SDK retries và broker throttle | Timeout/retry budget, outbox async |
-| RocketMQ async request không có callback | Process shutdown, future không được quan sát | Tracked futures, graceful shutdown |
-| RocketMQ message trace báo Sent nhưng chưa có enrollment | Consumer lag/DB lỗi/idempotent handler | Kiểm consumer/retry/DLQ/business ledger |
-| Consumer ACK thành công rồi DB fail | ACK quá sớm | Chuyển DB commit trước consumer ACK |
-| Consumer DB commit nhưng ACK fail | Lost consumer ACK | Idempotent consume, broker retry |
-| Event bị xóa khi consumer offline | Retention hết | Retention planning, outbox/archival replay |
-| Source Region ACK nhưng DR thiếu message | Cross-Region async replication lag | Global Replicator checkpoint, reconciliation |
-| Service HA nhưng AZ data loss window | Cross-AZ async data mode theo edition | Kiểm SKU; sync mode nếu RPO cần |
-| ACK success nhưng DB order không tồn tại | Send trước DB commit hoặc dual-write | Transactional outbox/transaction checker |
-| Outbox pending mãi | Dispatcher fail/lease stuck/auth | Claim lease timeout, retry/DLQ, alert |
-| Outbox bị xoá sau exhausted retries | Implementation sai durability | Không xóa pending critical events; quarantine |
-| Dedupe marker có nhưng enrollment thiếu | Marker commit riêng với side effect | Gộp trong một DB transaction |
-| Too many duplicate emails | External side effect thiếu idempotency | Notification outbox/provider idempotency |
-| Billing tăng sau bật DR/retention | Thêm replicas/storage/traffic/trace | Cost Center, budget, RPO trade-off |
+| `send()` returned a `Future`, message absent on broker | Unflushed buffer, process crash, auth/network issue | Await callback/`Future`, check outbox and client logs |
+| Kafka `acks=0` "succeeds" with invalid offset | No broker ACK requested | Change policy if business requires confirmation |
+| `acks=1` loses record on leader failure | Unreplicated before failure | Switch to `acks=all` with appropriate ISR/replica policy |
+| Kafka `acks=all` times out | ISR/replica lag, leader election, network | Inspect ISR/under-replicated partitions and timeouts |
+| `NotEnoughReplicas` | Active ISR below `min.insync.replicas` | Check replica health; do not lower min ISR recklessly |
+| `NotEnoughReplicasAfterAppend` | Appended but insufficient replica responses | Outcome requires reconciliation; retry idempotently |
+| `TimeoutException` yet consumer sees the message | Lost ACK packet or delayed callback | Deduplicate via `event_id`; do not declare definitive send failure |
+| Kafka `CORRUPT_MESSAGE` on cloud storage | Unsupported idempotence enabled | Set `enable.idempotence=false` per topic engine |
+| Kafka `Cluster authorization failed` with idempotence | Missing `IDEMPOTENT_WRITE` or cloud storage mismatch | Check local ACL grants or cloud-storage compatibility |
+| `SaslAuthenticationException` | Wrong credentials/ACL/TLS/endpoint | Verify VPC, `SASL_SSL`, and secret rotation state |
+| Kafka producer blocks inside `send()` | `buffer.memory` full or metadata unavailable | Check `max.block.ms`, in-flight count, throughput/throttling |
+| Duplicate Kafka messages after retries | Lost ACK; idempotence disabled or out of scope | Enforce stable business key / outbox / inbox |
+| Same order key processed out of order | Multiple producers, retries, partition changes | Add `order_version` guard, partition/SDK ordering config |
+| RocketMQ `ClientException` on send | Wrong topic type, ACL, quota, timeout, endpoint | Check 5.x topic type + SDK and send traces |
+| Transactional send to Normal RocketMQ topic | MessageType mismatch | Create proper `MessageType`; never mutate production topics casually |
+| RocketMQ sync send slows API | SDK retries and broker throttling | Adjust timeout/retry budget; move to async outbox |
+| RocketMQ async request misses callback | Process exited early or future dropped | Track futures and hook graceful shutdown |
+| RocketMQ trace says `Sent` but enrollment missing | Consumer lag, DB error, or idempotent skip | Inspect consumer lag, retries, DLQ, and business ledger |
+| Consumer ACKed, DB transaction failed | Premature consumer ACK | Move DB commit ahead of consumer ACK |
+| Consumer DB committed, ACK failed | Lost consumer ACK | Rely on idempotent handler across broker redelivery |
+| Events deleted while consumer offline | Retention expired | Increase retention; replay from outbox/archive |
+| Source Region ACKed, DR lacks message | Cross-Region async replication lag | Check Global Replicator checkpoints and reconcile |
+| Multi-AZ HA active yet AZ data loss occurred | Edition uses async cross-AZ data mode | Check SKU; use sync mode if RPO requires it |
+| ACK succeeded yet DB order missing | Sent before DB commit / broken dual-write | Adopt transactional outbox or transaction checker |
+| Outbox stuck `PENDING` | Dispatcher failed, stuck lease, auth error | Check claim lease expiry, retries/DLQ, alerts |
+| Outbox deleted after exhausted retries | Flawed durability logic | Stop deleting failed critical events; quarantine instead |
+| Dedupe marker saved without enrollment | Committed in separate transactions | Combine marker and side effect into one DB transaction |
+| Duplicate notification emails sent | External API lacks idempotency | Use outbound notification outbox + provider idempotency |
+| Bill spikes after enabling DR/retention | Added replicas, storage, traffic, traces | Audit Cost Center, budget, and RPO trade-offs |
 
-### 18.1. Runbook 12 bước khi xuất hiện tỉ lệ send timeout cao
+### 18.1. 12-Step Runbook When Send Timeout Rates Spike
 
-1. **Khoanh vùng** product/Region/instance/topic, Kafka storage engine hoặc RocketMQ version/edition, thời gian sự cố.
-2. Xác định **business impact**: payment/enrollment events hay chỉ telemetry; số pending và old age.
-3. Dùng client metrics phân biệt **enqueue, ACK success, timeout, permanent error**; không xóa events outcome unknown.
-4. Kiểm VPC/DNS/bootstrap endpoint, security groups/allowlists, SASL/ACL/TLS và secret rotation.
-5. Kiểm broker health/quota/throttle, Kafka ISR/replicas hoặc RocketMQ instance limits.
-6. So timestamps network RTT, request timeout, delivery timeout, retries và backoff.
-7. Kiểm topic storage engine: nếu Kafka cloud storage, client có bật idempotence không?
-8. Đối chiếu **message trace/partition status** với stable event IDs — thiếu trace không chứng minh không nhận.
-9. Đóng băng thay đổi cấu hình nguy hiểm, **không** giảm min ISR/bật `acks=0` để chạy tiếp payment traffic.
-10. Dùng outbox dispatcher replay events pending với bounded backoff và consumer idempotency.
-11. Kiểm **processed_events / business ledger**, DLQ, retention window và cross-Region lag.
-12. Xác minh E2E SLO đã phục hồi, ghi postmortem, số events reconciled, duplicate side effects (phải 0), chi phí và corrective actions.
+1. **Scope** product, Region, instance, topic, Kafka storage engine or RocketMQ version/edition, and start timestamp.
+2. Quantify **business impact**: payments/enrollments vs. telemetry; pending count and oldest age.
+3. Separate **queued, ACKed, timed-out, and permanent failures** via client metrics; never purge unknown-outcome events.
+4. Check VPC/DNS/bootstrap endpoints, SGs/allowlists, SASL/ACL/TLS, and recent secret rotations.
+5. Check broker health, quotas/throttling, Kafka ISR/replicas, or RocketMQ instance ceilings.
+6. Compare network RTT, request timeouts, delivery timeouts, retries, and backoffs.
+7. Verify topic storage engine: on Kafka cloud storage, confirm idempotence is not accidentally enabled.
+8. Cross-check **message traces / partition status** by stable event ID — missing trace does not prove unreceived.
+9. Freeze risky overrides; **never** lower min ISR or drop to `acks=0` just to force payment traffic through.
+10. Use the outbox dispatcher to replay pending events with bounded backoff and consumer idempotency.
+11. Audit `processed_events`/business ledgers, DLQs, retention margins, and cross-Region lag.
+12. Confirm end-to-end SLO recovery and document postmortem findings, reconciled counts, duplicate side effects (must be 0), cost impact, and corrective actions.
 
-### 18.2. Những thao tác không nên làm
+### 18.2. Actions Never to Take
 
-- Không cho `Future` returned đồng nghĩa broker ACK.
-- Không xem producer ACK là consumer business commit.
-- Không bắt `TimeoutException` rồi tạo event ID mới để retry thanh toán.
-- Không dùng Kafka `enable.idempotence=true` khi topic ApsaraMQ cloud storage không hỗ trợ.
-- Không đặt `acks=0` cho payment/enrollment chỉ vì throughput tăng.
-- Không tự sửa `min.insync.replicas` hay giảm replicas để “fix” timeout mà chưa đánh giá RPO.
-- Không ACK consumer trước khi DB transaction commit.
-- Không chạy retry vòng lặp vô hạn và log mọi payload PII.
-- Không xóa outbox pending/failed critical events hoặc DLQ chưa được xử lý.
-- Không coi retention hoặc multi-AZ service HA là backup/zero-RPO cross-region.
+- Never assume a returned `Future` equals a broker ACK.
+- Never equate a producer ACK with a consumer business commit.
+- Never catch `TimeoutException` and mint a new `event_id` to retry payments.
+- Never leave Kafka `enable.idempotence=true` enabled on unsupported ApsaraMQ cloud-storage topics.
+- Never switch payment/enrollment events to `acks=0` solely for throughput.
+- Never lower `min.insync.replicas` or replica counts to "fix" timeouts without an approved RPO review.
+- Never ACK a consumer message before the DB transaction commits.
+- Never run infinite retry loops or log raw PII payloads.
+- Never purge pending/failed critical outbox rows or unhandled DLQ messages.
+- Never mistake retention or multi-AZ service HA for backups or cross-region zero-RPO.
 
-## 19. Case study tổng hợp: PaymentSucceeded và rủi ro lost ACK
+## 19. End-to-End Case Study: `PaymentSucceeded` and Lost-ACK Risk
 
-### 19.1. Bối cảnh
+### 19.1. Scenario
 
-Nền tảng học trực tuyến **Spring Boot trên ACK** có 8 API replicas, dùng **RDS MySQL** lưu `orders`/`payments`, gửi `PaymentSucceeded` lên **ApsaraMQ for Kafka** để một consumer cấp quyền học viên và một consumer gửi email. Khi mở bán, có **1.200 messages/giây** peak, payload trung bình **2 KiB**. Đội backend hiện viết:
+An online learning platform running **Spring Boot on ACK** with 8 API replicas stores `orders`/`payments` in **RDS MySQL** and emits `PaymentSucceeded` to **ApsaraMQ for Kafka** for an enrollment consumer and an email consumer. Peak launch traffic reaches **1,200 messages/second** at **2 KiB** average payload. The backend currently runs:
 
 ~~~java
-// CODE SAI cho business event critical — KHÔNG đưa vào production.
-orderRepository.save(order);  // Một transaction riêng có thể commit.
+// BROKEN CODE for critical business events — DO NOT deploy to production.
+orderRepository.save(order);  // Separate transaction that commits independently.
 kafkaProducer.send(new ProducerRecord<>(topic, orderId, payload));
 return ResponseEntity.ok("Payment succeeded");
 ~~~
 
-Triệu chứng:
+Observed symptoms:
 
-- Trong sự cố broker leader election, API vẫn trả 200 nhưng một số học viên chưa thấy khóa học.
-- Producer đôi khi có `TimeoutException`, đội triển khai retry bằng cách tạo **event UUID mới**.
-- Consumer gửi email trước khi ghi `processed_events`, do đó có **email trùng**.
-- Kafka topic dùng **cloud storage** nhưng client Kafka 3.x có `enable.idempotence=true` và báo `CORRUPT_MESSAGE`.
-- Có DR cross-Region, song đội ngũ cho rằng source producer nhận ACK là **Region B đã có bản sao**, chưa theo dõi replication lag.
+- During a broker leader election, the API returned HTTP 200, yet some learners never got course access.
+- Producers occasionally hit `TimeoutException`, and the team retried by generating a **new event UUID**.
+- The consumer sent emails before writing `processed_events`, causing **duplicate emails**.
+- The Kafka topic uses **cloud storage**, yet Kafka 3.x clients defaulted to `enable.idempotence=true` and threw `CORRUPT_MESSAGE`.
+- Cross-Region DR is enabled, and the team assumed source producer ACKs meant **Region B already had copies**, without monitoring replication lag.
 
-### 19.2. Nhiệm vụ thiết kế
+### 19.2. Design Tasks
 
-1. Chỉ ra tại sao code `send()` trên chưa có broker ACK và vì sao HTTP 200 không phản ánh completion.
-2. So sánh `acks=0/1/all` cho ba mức importance: telemetry, email marketing, payment.
-3. Xác nhận **storage engine** Kafka đang dùng; giải thích vì sao cloud storage yêu cầu tắt idempotence trong docs Alibaba Cloud 2026.
-4. Nếu cần Kafka native idempotent producer/transactions, cần loại storage/edition/ACL nào? Nêu giới hạn.
-5. Giải thích RF=3, ISR=2, `min.insync.replicas=2` và vì sao broker có thể từ chối write khi ISR còn 1.
-6. Phân biệt **ACK bị mất** và **message chưa bao giờ tới broker** khi cùng xuất hiện timeout.
-7. Thiết kế **stable event ID** theo order/payment attempt và giữ ID khi retries.
-8. Viết schema `event_outbox`, cho order + outbox commit atomically trong RDS.
-9. Đề xuất dispatcher claim lease, publish, ACK confirmation, retry và error quarantine.
-10. Thiết kế consumer inbox/processed table và unique enrollment, ACK **sau** DB transaction.
-11. Giải thích vì sao email external side effect cũng cần notification outbox/idempotency key.
-12. Phân biệt broker consumer offsets với business completion trong RDS.
-13. Lập kế hoạch test **lost ACK** bằng mock broker stored-but-response-lost và chứng minh 1 business effect.
-14. Thiết kế retention sao cho consumer offline 4 ngày vẫn có thể replay; đánh giá chi phí.
-15. Lập kế hoạch DR Region B với replication lag, outbox reconciliation và không hứa zero-RPO.
-16. Đề xuất dashboard producer ACK p95, retries, outbox oldest age, consumer lag, critical unresolved events, duplicate effects.
-17. Thiết lập fault-injection acceptance tests **chỉ trên staging**; không thao tác broker production.
-18. Mô tả cách giải quyết `CORRUPT_MESSAGE` sau upgrade client mà không tắt TLS hoặc hạ ACK.
-19. So sánh có cần chuyển sang RocketMQ 5.x hay không; phân biệt `SendReceipt` với Kafka `acks`.
-20. Lập cost model gồm MQ instance/throughput/storage/replicas, RDS outbox, DR sync, logs và runbook.
+1. Explain why `send()` above lacks a broker ACK and why HTTP 200 misleads callers about completion.
+2. Compare `acks=0/1/all` across three criticality tiers: telemetry, marketing email, and payment.
+3. Verify Kafka's **storage engine**; explain why cloud storage requires disabling producer idempotence per 2026 Alibaba Cloud docs.
+4. If native Kafka idempotent producers or transactions are needed, identify the required storage engine, edition, ACLs, and limits.
+5. Explain RF=3, ISR=2, `min.insync.replicas=2`, and why writes reject when ISR drops to 1.
+6. Contrast a **lost ACK** with a **message that never reached the broker** when both trigger client timeouts.
+7. Design a **stable event ID** derived from the order/payment attempt and preserve it across retries.
+8. Write the `event_outbox` schema and commit orders + outbox atomically in RDS.
+9. Design dispatcher lease claims, publishing, ACK confirmation, retries, and error quarantine.
+10. Design the consumer inbox/processed table and unique enrollment constraint, committing ACKs **after** the DB transaction.
+11. Explain why external email delivery also needs a notification outbox / idempotency key.
+12. Contrast broker consumer offsets with RDS business completion state.
+13. Plan a **lost-ACK test** simulating "broker persisted, response dropped" and verify only 1 business effect.
+14. Size retention so a 4-day consumer outage remains replayable, and evaluate cost.
+15. Design Region B DR failover accounting for replication lag, outbox reconciliation, and no async zero-RPO promise.
+16. Propose dashboard metrics for producer ACK p95, retries, oldest outbox age, consumer lag, unresolved critical events, and duplicate effects.
+17. Define staging-only fault-injection acceptance tests without touching production brokers.
+18. Explain how to fix `CORRUPT_MESSAGE` after a client upgrade without disabling TLS or downgrading ACKs.
+19. Evaluate whether switching to RocketMQ 5.x helps, contrasting `SendReceipt` with Kafka `acks`.
+20. Build a cost model spanning MQ instance/throughput/storage/replicas, RDS outbox, DR sync, logs, and runbooks.
 
-### 19.3. Ma trận quyết định
+### 19.3. Decision Matrix
 
-| Tiêu chí | Cấu hình/giải pháp cần chứng minh | Bằng chứng |
+| Criterion | Solution to prove | Evidence |
 | --- | --- | --- |
-| Producer ACK | `acks=all` theo storage engine nếu yêu cầu durability cao | Callback/RecordMetadata và broker metrics |
-| Persistence | Broker storage replication/ISR đáp ứng target failure model | Topology/instance edition/replica health |
-| Event intent | RDS order và outbox cùng transaction | SQL integration test với rollback |
-| Unknown outcome | Timeout không bị coi chắc chắn là fail | Test lost ACK và outbox pending |
-| Retry | Giữ cùng event ID, backoff/jitter/timeout budget | Retry metrics và event IDs |
-| Dedup | Consumer DB transaction + unique business key | 2 deliveries → 1 business effect |
-| Ordering | Order version và partition/message group theo key | Test stale update không ghi đè new state |
-| Retention | Lớn hơn outage + catch-up + safety margin | Backlog oldest age và configured retention |
-| DR | Replication checkpoint và replay/reconciliation | Regional failover drill, measured RPO |
-| Security | VPC, ACL/SASL/TLS, secrets, RAM least privilege | Config/audit review |
-| Operations | Error alerts, DLQ/outbox age, runbook | On-call drill |
-| Cost | Bills và capacity plan theo traffic/replica/retention | Cost Center cùng workload |
+| Producer ACK | `acks=all` matching storage engine for high-durability events | Callbacks/`RecordMetadata` and broker metrics |
+| Persistence | Broker storage replication/ISR matches fault model | Topology, instance edition, replica health |
+| Event intent | RDS order and outbox commit in one transaction | SQL integration test including rollback |
+| Unknown outcome | Timeouts never assumed definitively failed | Lost-ACK test and pending outbox inspection |
+| Retry | Stable event ID preserved; backoff/jitter/timeout budget | Retry metrics and consistent event IDs |
+| Deduplication | Consumer DB transaction + unique business key | 2 deliveries → 1 business effect |
+| Ordering | Order version + partition/message group key | Test confirming stale updates do not overwrite newer state |
+| Retention | Exceeds outage + catch-up + safety margin | Backlog oldest age and configured retention |
+| DR | Replication checkpoint + replay/reconciliation | Regional failover drill, measured RPO |
+| Security | VPC, ACL/SASL/TLS, secrets, RAM least privilege | Config and audit review |
+| Operations | Error alerts, DLQ/outbox age alerts, runbook | On-call drill |
+| Cost | Bills and capacity plan across traffic/replicas/retention | Cost Center estimates for matching load |
 
-### 19.4. Giải thích kết quả mong đợi
+### 19.4. Expected Solution Summary
 
-**Giải pháp không phải đơn thuần “bật `acks=all`”.** Cần:
+**The fix is never simply "turn on `acks=all`."** It requires:
 
-- Bước 1: RDS **commit order + outbox event** như một transaction.
-- Bước 2: Outbox dispatcher publish **cùng business event ID** đến Kafka topic tương thích, quan sát **broker ACK** rồi mới mark event SENT.
-- Bước 3: Khi broker ACK lost, dispatcher có thể retry; **consumer dedupe** đảm bảo side effects không lặp.
-- Bước 4: Consumer ghi marker và cấp quyền trong **một DB transaction**, ACK/commit offset **sau** commit.
-- Bước 5: Email gửi bằng outbound notification outbox + provider idempotency theo khả năng.
-- Bước 6: Theo dõi RDS payment vs enrollments, kiểm tra pending/DLQ và đối soát cả khi DR chuyển Region.
-- Bước 7: Ưu tiên khả năng **replay/compensate** từ authoritative DB hơn là tin rằng broker retention bất biến.
+- Step 1: RDS **commits order + outbox event** in one atomic transaction.
+- Step 2: Outbox dispatcher publishes the **same business event ID** to a compatible Kafka topic, awaits **broker ACK**, and only then marks the row `SENT`.
+- Step 3: If the broker ACK is lost, retries safely resend; **consumer deduplication** prevents duplicate side effects.
+- Step 4: The consumer records the processed marker and grants access inside **one DB transaction**, sending consumer ACK/offset commit **after** commit.
+- Step 5: Emails dispatch via an outbound notification outbox + provider idempotency where supported.
+- Step 6: Reconcile RDS payments against enrollments continuously, monitor pending/DLQ counts, and reconcile after DR Regional failovers.
+- Step 7: Rely on **replay/compensation** from the authoritative DB rather than assuming infinite broker retention.
 
-Nếu thêm RocketMQ 5.x: dùng `SendReceipt`, message keys/trace, SDK retries và phù hợp instance HA/data replication; **đừng sử dụng Kafka `acks=all` như tham số RocketMQ**. Nếu cần transactional messages, nghiên cứu riêng half-message/transaction checker/timeout; chúng không tự thay xử lý consumer idempotent và business reconciliation.
+If RocketMQ 5.x is added or chosen: use `SendReceipt`, message keys/traces, SDK retries, and appropriate instance HA/data replication; **never search for Kafka `acks=all` in RocketMQ**. If using RocketMQ transactional messages, carefully implement half-message states, transaction checkers, and timeouts—remembering they still do not replace idempotent consumers or business reconciliation.
 
-## 20. Câu hỏi tự kiểm tra và tiêu chí hoàn thành
+## 20. Self-Check Questions and Completion Criteria
 
-### 20.1. Câu hỏi
+### 20.1. Questions
 
-1. `producer.send()` trả `Future` có chứng minh broker nhận event không?
-2. Producer ACK và consumer ACK xác nhận hai điều gì khác nhau?
-3. Có thể kết luận “event chưa được lưu” khi producer nhận `TimeoutException` không?
-4. Tại sao retry sau lost ACK có thể tạo duplicate?
-5. `acks=0`, `acks=1` và `acks=all` khác nhau thế nào?
-6. “All replicas” trong `acks=all` có phải mọi replica được cấu hình từ đầu không?
-7. RF=3 nhưng ISR=1; `acks=all` có chắc chắn có 3 copies không?
-8. `min.insync.replicas=2` có trade-off availability nào khi ISR thấp?
-9. Producer `enable.idempotence=true` có dùng được với ApsaraMQ Kafka cloud-storage topic theo docs 2026 không?
-10. Kafka local-storage idempotence có cần quyền ACL nào nếu ACL được bật?
-11. Kafka producer idempotence có làm transaction RDS atomic với Kafka send không?
-12. Kafka native transactions có được hỗ trợ trên mọi storage engine Alibaba Cloud không?
-13. `Future.get(timeout)` timeout có nhất thiết hủy network send không?
-14. Tại sao callback async phải được giám sát và xử lý graceful shutdown?
-15. RocketMQ 5.x `SendReceipt` cho biết điều gì?
-16. Vì sao không lấy code `sendOneway` của RocketMQ 4.x ghép nguyên sang 5.x?
-17. RocketMQ 5.x có message storage retention độc lập với consumer ACK không?
-18. Multi-AZ service HA có tự bảo đảm synchronous cross-AZ data replication không?
-19. Producer ACK từ Region A có chứng minh Global Replicator đã ghi Region B không?
-20. Transactional message half ACK có nghĩa consumer được phép đọc event ngay không?
-21. Vì sao DB commit rồi `send` mà không có outbox có thể mất sự kiện?
-22. Outbox dispatcher crash sau broker ACK nhưng trước mark SENT dẫn tới chuyện gì?
-23. Consumer nhận duplicate xử lý bằng cách nào để chỉ cấp quyền học một lần?
-24. Vì sao `processed_events` marker phải commit cùng business side effect?
-25. Với email external API, một transaction RDS có tự rollback email gửi rồi không?
-26. Nếu consumer offline lâu hơn retention, producer ACK có bảo vệ quyền replay không?
-27. SMQ `SendMessage` trả `MessageId` có đồng nghĩa đã có consumer business commit không?
-28. Metric nào giúp phát hiện những payment events bị kẹt trong outbox?
-29. Vì sao “send success rate 100%” không tự chứng minh “business effects 100%”?
-30. Khi tăng `linger.ms`, trade-off latency/throughput là gì?
-31. Bị `CORRUPT_MESSAGE` trên ApsaraMQ Kafka sau nâng cấp client phải kiểm tra gì?
-32. Khi chọn `acks=1` để giảm latency, phải có quyết định business nào?
-33. Độ bền message khác thời gian retention và DR RPO thế nào?
-34. Có nên retry mọi lỗi publish vĩnh viễn, kể cả `TopicNotFound/AccessDenied`?
-35. Lab lost ACK cần chứng minh chỉ một broker message hay chỉ một business side effect?
-36. Khi consumer offset đã commit nhưng RDS side effect chưa có, lỗi thiết kế ở đâu?
+1. Does `producer.send()` returning a `Future` prove the broker received the event?
+2. What distinct facts do producer ACK and consumer ACK confirm?
+3. Can you conclude "the event was not saved" when a producer hits `TimeoutException`?
+4. Why can retrying after a lost ACK introduce duplicates?
+5. How do `acks=0`, `acks=1`, and `acks=all` differ?
+6. Does "all replicas" in `acks=all` mean every replica configured initially?
+7. With RF=3 and ISR=1, does `acks=all` guarantee 3 copies exist?
+8. What availability trade-off does `min.insync.replicas=2` introduce when ISR drops?
+9. Does `enable.idempotence=true` work on ApsaraMQ Kafka cloud-storage topics per 2026 docs?
+10. What ACL permission does Kafka local-storage idempotence require when ACLs are enabled?
+11. Does Kafka producer idempotence make an RDS transaction atomic with a Kafka send?
+12. Are native Kafka transactions supported on all Alibaba Cloud storage engines?
+13. Does a `Future.get(timeout)` timeout necessarily cancel the underlying network send?
+14. Why must async callbacks be monitored and handled with graceful shutdown?
+15. What does RocketMQ 5.x `SendReceipt` indicate?
+16. Why can't RocketMQ 4.x `sendOneway` code be pasted straight into 5.x?
+17. Is RocketMQ 5.x message retention independent of consumer ACKs?
+18. Does multi-AZ service HA guarantee synchronous cross-AZ data replication?
+19. Does a producer ACK in Region A prove Global Replicator already wrote to Region B?
+20. Does a transactional half-message ACK allow consumers to read the event immediately?
+21. Why can DB-commit followed by `send` without an outbox lose events?
+22. What happens if the outbox dispatcher crashes after broker ACK but before marking `SENT`?
+23. How does a consumer handling duplicates guarantee course enrollment happens only once?
+24. Why must the `processed_events` marker commit in the same transaction as the business side effect?
+25. For an external email API, can an RDS rollback undo an already-sent email?
+26. If consumers are offline longer than retention, does an earlier producer ACK preserve replay?
+27. Does SMQ `SendMessage` returning `MessageId` imply a consumer business commit succeeded?
+28. Which metric detects payment events stuck in the outbox?
+29. Why doesn't "100% send success rate" prove "100% business completion"?
+30. What is the latency/throughput trade-off when increasing `linger.ms`?
+31. What should you inspect if `CORRUPT_MESSAGE` occurs on ApsaraMQ Kafka after a client upgrade?
+32. What business sign-off is required before choosing `acks=1` to reduce latency?
+33. How do message durability, retention period, and DR RPO differ?
+34. Should producers retry permanent errors like `TopicNotFound` or `AccessDenied`?
+35. In a lost-ACK lab test, should you verify "only one broker message" or "only one business side effect"?
+36. When a consumer offset committed yet the RDS side effect is missing, where is the design bug?
 
-### 20.2. Gợi ý đáp án ngắn
+### 20.2. Short Answer Key
 
-| Câu | Trọng tâm đáp án |
+| Question | Core focus |
 | --- | --- |
-| 1–4 | `send()` chưa phải ACK; timeout unknown; retry trùng |
-| 5–8 | ACK level và ISR/min ISR/quorum write trade-off |
-| 9–12 | ApsaraMQ cloud storage không idempotent producer; local storage/ACL/transaction scope |
-| 13–14 | Timeout không cancel chắc chắn; async callback/shutdown |
-| 15–20 | RocketMQ 5 SendReceipt, mode, retention, multi-AZ, half message và async cross-region |
-| 21–25 | Transactional outbox, duplicate replay, inbox DB transaction, external side effects |
-| 26–29 | Retention không vô hạn; broker ACK khác business completion |
+| 1–4 | `send()` is not an ACK; timeouts leave unknown outcomes; retries duplicate |
+| 5–8 | ACK levels, ISR, min ISR, and write availability trade-offs |
+| 9–12 | ApsaraMQ cloud storage lacks idempotent producer; local storage/ACL/transaction scopes |
+| 13–14 | Timeout does not reliably cancel send; async callbacks and graceful shutdown |
+| 15–20 | RocketMQ 5 `SendReceipt`, modes, retention, multi-AZ, half-messages, and async cross-region DR |
+| 21–25 | Transactional outbox, duplicate replay, inbox DB transaction, and external side effects |
+| 26–29 | Retention is bounded; broker ACKs differ from business completion |
 | 30–33 | Batch latency, storage compatibility, business RPO, retention/DR |
-| 34–36 | Permanent vs transient errors; business exactly-once effect; consumer ACK chỉ sau DB commit |
+| 34–36 | Permanent vs. transient errors; effectively-once business effects; consumer ACK only after DB commit |
 
-### 20.3. Tiêu chí nghiệm thu thực hành
+### 20.3. Practical Acceptance Criteria
 
-| Tiêu chí | Bằng chứng |
+| Criterion | Evidence |
 | --- | --- |
-| Hiểu semantics | Phân biệt enqueue/broker ACK/consumer ACK/business commit |
-| Kafka policy | So `acks=0/1/all` và cảnh báo cloud vs local storage |
-| Client code | Có callback/`Future.get`/exception và secret injection |
-| RocketMQ 5 | `SendReceipt` và normal topic/SDK đúng |
-| Failure testing | Mock lost ACK và retry không đổi business event ID |
-| Durable intent | Order+outbox same RDS transaction |
-| Idempotency | Marker+side effect same DB transaction |
+| Semantics | Clear distinction across enqueue / broker ACK / consumer ACK / business commit |
+| Kafka policy | Compares `acks=0/1/all` and flags cloud vs. local storage constraints |
+| Client code | Uses callbacks/`Future.get`, proper exception handling, and secret injection |
+| RocketMQ 5 | Correct `SendReceipt`, Normal topic type, and 5.x SDK |
+| Failure testing | Mocked lost ACK with retries keeping the same business event ID |
+| Durable intent | Order + outbox committed in the same RDS transaction |
+| Idempotency | Marker + side effect committed in one DB transaction |
 | Ordering | Per-aggregate sequence/revision guard |
-| Disaster recovery | Không hứa zero-RPO với async cross-region |
-| Retention | Có kế hoạch backlog/replay sau consumer outage |
+| Disaster recovery | No promise of zero-RPO over async cross-region replication |
+| Retention | Backlog/replay recovery plan covering consumer outages |
 | Monitoring | ACK latency, timeouts, outbox pending/age, DLQ, consumer lag |
-| Security | Private VPC/ACL/TLS/secret handling |
-| Cost | MQ, storage/retention/DR, logs, RDS outbox |
-| Safety | Không fault-inject hoặc xóa resources production |
+| Security | Private VPC, ACL/SASL/TLS, proper secret handling |
+| Cost | Estimates for MQ, storage/retention/DR, logs, RDS outbox |
+| Safety | No fault injection or resource deletion in production |
 
-## 21. Tổng kết và tài liệu chính thức
+## 21. Summary and Official Documentation
 
-### 21.1. Những nguyên tắc cần ghi nhớ
+### 21.1. Principles to Remember
 
-**Producer ACK là một mắt xích trong chuỗi bảo đảm dữ liệu**. Trên Alibaba Cloud:
+**Producer ACK is one link in the end-to-end durability chain.** On Alibaba Cloud:
 
-1. Với Kafka, `acks=0` không chờ broker; `acks=1` đợi leader; `acks=all` đợi ISR/storage condition mạnh hơn nhưng phải hiểu replica health/min ISR.
-2. **Kafka cloud-storage topic không hỗ trợ producer idempotence** theo tài liệu Alibaba Cloud; khi dùng Kafka 3.x cần cấu hình tương thích và chống duplicate ở business layer.
-3. Với RocketMQ 5.x, `SendReceipt` của normal message chứng minh broker accept theo send contract; **không đồng nghĩa consumer đã xử lý** và cũng không nói gì về cross-Region async replica.
-4. **Timeout không định nghĩa kết quả chắc chắn**. Broker có thể đã lưu message trong khi phản hồi ACK mất; retry phải giữ event ID ổn định.
-5. **Transactional outbox** bảo đảm ý định gửi cùng commit RDS; consumer **idempotent transaction** bảo vệ side effects khỏi duplicate.
-6. **Retention, Multi-AZ data replication, DR lag và RPO/RTO** phải được thiết kế riêng; không tồn tại “message không thể mất trong mọi tình huống” chỉ vì ACK.
-7. Vận hành cần giám sát **send ACK/unknown, outbox backlog, consumer progress, DLQ, replication lag, security và chi phí**.
-8. **Bằng chứng tốt nhất** là integration tests và fault-injection an toàn trên staging, cộng reconciliation với business ledger — không chỉ đọc một dashboard “sent successfully”.
+1. In Kafka, `acks=0` skips broker waits, `acks=1` waits for the leader, and `acks=all` enforces stronger ISR/storage conditions—requiring attention to replica health and min ISR.
+2. **Kafka cloud-storage topics do not support producer idempotence** per Alibaba Cloud docs; configure Kafka 3.x clients appropriately and deduplicate at the business layer.
+3. In RocketMQ 5.x, `SendReceipt` on a normal message confirms broker acceptance under its send contract; **it never confirms consumer completion** or cross-Region async replication.
+4. **Timeouts never prove definitive failure.** Brokers may persist messages whose ACKs were dropped; preserve a stable event ID across retries.
+5. A **transactional outbox** binds publish intent to RDS commits, while **idempotent consumer transactions** shield side effects from duplicates.
+6. Design **retention, multi-AZ data replication, DR lag, and RPO/RTO** explicitly; no ACK turns a broker into loss-proof infinite storage.
+7. Monitor **send ACKs/unknowns, outbox backlog, consumer progress, DLQs, replication lag, security, and costs**.
+8. **Strongest proof** comes from staging integration tests, safe fault injection, and business-ledger reconciliation — never a single "sent successfully" counter.
 
-### 21.2. Tài liệu Alibaba Cloud — ApsaraMQ for Kafka
+### 21.2. Alibaba Cloud Documentation — ApsaraMQ for Kafka
 
-- [ApsaraMQ for Kafka — Configure client parameters (11/03/2026)](https://www.alibabacloud.com/help/en/apsaramq-for-kafka/cloud-message-queue-for-kafka/support/rules-for-configuring-client-parameters)
-- [ApsaraMQ for Kafka — Best practices for producers (11/03/2026)](https://www.alibabacloud.com/help/en/apsaramq-for-kafka/cloud-message-queue-for-kafka/use-cases/best-practices-for-producers)
+- [ApsaraMQ for Kafka — Configure client parameters (2026-03-11)](https://www.alibabacloud.com/help/en/apsaramq-for-kafka/cloud-message-queue-for-kafka/support/rules-for-configuring-client-parameters)
+- [ApsaraMQ for Kafka — Best practices for producers (2026-03-11)](https://www.alibabacloud.com/help/en/apsaramq-for-kafka/cloud-message-queue-for-kafka/use-cases/best-practices-for-producers)
 - [ApsaraMQ for Kafka — Confirm sends through callbacks and CloudMonitor (2026)](https://www.alibabacloud.com/help/en/apsaramq-for-kafka/cloud-message-queue-for-kafka/support/how-can-i-determine-whether-a-message-is-sent-on-the-client)
 - [ApsaraMQ for Kafka — Comparison between storage engines](https://www.alibabacloud.com/help/en/apsaramq-for-kafka/cloud-message-queue-for-kafka/product-overview/comparison-between-storage-engines)
-- [ApsaraMQ for Kafka — Kafka cloud storage idempotence unsupported / authorization error (21/06/2026)](https://www.alibabacloud.com/help/en/apsaramq-for-kafka/cloud-message-queue-for-kafka/support/cluster-authorization-failed)
+- [ApsaraMQ for Kafka — Kafka cloud storage idempotence unsupported / authorization error (2026-06-21)](https://www.alibabacloud.com/help/en/apsaramq-for-kafka/cloud-message-queue-for-kafka/support/cluster-authorization-failed)
 - [ApsaraMQ for Kafka — FAQ and producer acks](https://www.alibabacloud.com/help/en/apsaramq-for-kafka/cloud-message-queue-for-kafka/support/other-questions)
 - [ApsaraMQ for Kafka — Storage engine terms](https://www.alibabacloud.com/help/en/apsaramq-for-kafka/cloud-message-queue-for-kafka/product-overview/terms)
 - [ApsaraMQ for Kafka — Resolve Kafka client connection/authentication errors](https://www.alibabacloud.com/help/en/apsaramq-for-kafka/cloud-message-queue-for-kafka/support/what-do-i-do-if-an-error-is-reported-when-i-use-the-apsaramq-for-kafka-client)
 
-### 21.3. Tài liệu Alibaba Cloud — ApsaraMQ for RocketMQ 5.x
+### 21.3. Alibaba Cloud Documentation — ApsaraMQ for RocketMQ 5.x
 
 - [RocketMQ 5.x — Normal message lifecycle and Java SDK sample](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/normal-messages)
-- [RocketMQ 5.x — Message sending retries and throttling (11/03/2026)](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/sending-retry-and-throttling)
-- [RocketMQ 5.x — Message definition, persistence and usage (08/10/2026)](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/messages)
+- [RocketMQ 5.x — Message sending retries and throttling (2026-03-11)](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/sending-retry-and-throttling)
+- [RocketMQ 5.x — Message definition, persistence and usage (2026-10-08)](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/messages)
 - [RocketMQ 5.x — Message storage and cleanup](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/message-storage-and-cleanup)
 - [RocketMQ 5.x — Instance specifications and cross-AZ data replication](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/product-overview/instance-specifications)
 - [RocketMQ 5.x — Instance multi-AZ and cross-region disaster recovery](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/security-and-compliance/instance-disaster-recovery)
-- [RocketMQ 5.x — Best practices based on SLA (16/09/2026)](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/use-cases/best-practices-for-cloud-message-queue-rocketmq-5-x-based-on-sla)
+- [RocketMQ 5.x — Best practices based on SLA (2026-09-16)](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/use-cases/best-practices-for-cloud-message-queue-rocketmq-5-x-based-on-sla)
 - [RocketMQ 5.x — Transactional messages and half-message commit](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/transactional-messages)
 - [RocketMQ 5.x — Consumer types and ACK semantics](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/consumer-types)
 - [RocketMQ 5.x — Global Message Replication / Replicator](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/user-guide/instructions-for-use)
 - [RocketMQ 5.x — Message trace parameters and costs](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/user-guide/message-traces)
 - [RocketMQ 4.x — Three normal sending modes (for version comparison)](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-4-x-series/developer-reference/three-modes-used-to-send-normal-messages)
 
-### 21.4. SMQ và Apache Kafka tham khảo bổ sung
+### 21.4. SMQ and Apache Kafka Additional References
 
 - [Simple Message Queue (formerly MNS) — SendMessage API](https://www.alibabacloud.com/help/en/mns/developer-reference/sendmessage)
 - [Apache Kafka — Producer Configs (acks, retries, idempotence, timeouts)](https://kafka.apache.org/documentation/#producerconfigs)

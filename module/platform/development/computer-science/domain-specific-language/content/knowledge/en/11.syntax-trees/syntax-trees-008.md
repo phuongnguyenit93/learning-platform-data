@@ -1,38 +1,38 @@
-# Visitor và listener
+# Visitors and Listeners
 
-## 1. Vì sao cần Visitor và Listener khi xử lý cây cú pháp?
+## 1. Why Are Visitors and Listeners Needed When Processing Syntax Trees?
 
-Khi một ngôn ngữ chuyên biệt miền (Domain-Specific Language — DSL) được phân tích, parser thường tạo ra một cấu trúc cây để biểu diễn nội dung nguồn. Cấu trúc đó có thể là **parse tree** phản ánh các production của grammar hoặc **Abstract Syntax Tree (AST)** tập trung vào ý nghĩa của chương trình.
+When a Domain-Specific Language (DSL) is parsed, the parser usually generates a tree structure to represent source content. That structure can be a **parse tree** reflecting grammar productions or an **Abstract Syntax Tree (AST)** focusing on program meaning.
 
-Sau khi cây được tạo, hệ thống cần thực hiện nhiều công việc:
+Once the tree is built, the system needs to perform many tasks:
 
-- Tính giá trị của biểu thức.
-- Kiểm tra kiểu và quy tắc nghiệp vụ.
-- Thu thập tên biến, hàm, kiểu hoặc khai báo.
-- Xây dựng bảng ký hiệu và kiểm tra phạm vi.
-- Chuyển đổi cây thành một biểu diễn trung gian.
-- Sinh mã nguồn, SQL hoặc cấu hình.
-- In lại DSL theo một định dạng thống nhất.
-- Tìm vị trí và giải thích lỗi.
+- Evaluate expression values.
+- Check types and business rules.
+- Collect variable, function, type, or declaration names.
+- Build symbol tables and check scopes.
+- Transform the tree into an intermediate representation.
+- Generate source code, SQL, or configuration.
+- Pretty-print the DSL in a uniform format.
+- Locate and explain errors.
 
-Nếu mỗi công việc tự duyệt cây theo cách riêng, mã nguồn dễ lặp lại, khó bảo trì và có thể xử lý các loại node không nhất quán. **Visitor** và **Listener** là hai mẫu tổ chức việc duyệt cây, giúp tách cấu trúc cây khỏi các thao tác cần thực hiện trên cây.
+If each task traverses the tree in its own ad-hoc way, code easily duplicates, becomes hard to maintain, and may handle node kinds inconsistently. **Visitor** and **Listener** are two patterns for organizing tree traversal, separating tree structure from the operations performed on the tree.
 
-Hai mẫu có mục tiêu gần nhau nhưng cách điều khiển khác nhau:
+The two patterns have similar goals yet differ in control flow:
 
-- Visitor thường để thao tác chủ động gọi hàm tương ứng cho từng node và nhận kết quả trả về.
-- Listener thường nhận các callback khi bộ duyệt đi vào hoặc đi ra khỏi node; một walker điều khiển thứ tự duyệt.
+- A Visitor usually lets the operation explicitly call the corresponding method for each node and receive a return value.
+- A Listener usually receives callbacks when a walker enters or exits a node; a walker controls traversal order.
 
-Trong hệ sinh thái ANTLR, hai cách này được cung cấp phổ biến cho parse tree. Trong AST tự xây dựng bằng Java, Visitor cũng là một mẫu thiết kế hướng đối tượng thường gặp.
+In the ANTLR ecosystem, both approaches are commonly provided for parse trees. In hand-built Java ASTs, Visitor is also a frequent object-oriented design pattern.
 
-## 2. Parse tree và AST trước khi chọn cách duyệt
+## 2. Parse Trees and ASTs Before Choosing a Traversal Approach
 
-Visitor hoặc Listener không thay thế parser. Chúng hoạt động sau khi parser đã tạo ra cấu trúc cây.
+Visitors or Listeners do not replace parsers. They operate after the parser has produced the tree structure.
 
-### 2.1 Parse tree
+### 2.1 Parse Tree
 
-Parse tree thể hiện cách chuỗi token khớp với grammar. Các node thường tương ứng với rule hoặc thành phần cú pháp.
+A parse tree shows how a token sequence matches the grammar. Nodes typically correspond to rules or syntactic constructs.
 
-Ví dụ grammar:
+Grammar example:
 
 ~~~text
 expression
@@ -45,17 +45,17 @@ term
     ;
 ~~~
 
-Với đầu vào:
+With input:
 
 ~~~text
 1 + 2
 ~~~
 
-Parse tree có thể giữ các node cho rule expression, term, token cộng và token số. Cấu trúc này hữu ích khi cần biết chính xác người dùng đã viết gì và cú pháp nào đã được áp dụng.
+The parse tree may hold nodes for the expression rule, term rule, plus token, and number tokens. This structure is useful when needing to know exactly what the user wrote and which syntax was applied.
 
 ### 2.2 Abstract Syntax Tree
 
-AST loại bỏ nhiều chi tiết cú pháp không cần cho các bước xử lý ngữ nghĩa. Cùng biểu thức trên có thể được biểu diễn:
+An AST removes many syntactic details unnecessary for semantic processing steps. The same expression above can be represented as:
 
 ~~~text
 Add
@@ -63,33 +63,33 @@ Add
 └── Number(2)
 ~~~
 
-AST tập trung vào phép cộng và hai toán hạng. Nó không nhất thiết giữ dấu ngoặc, dấu phân cách hoặc mọi node trung gian của grammar.
+The AST focuses on addition and the two operands. It does not necessarily keep parentheses, delimiters, or every intermediate grammar node.
 
-### 2.3 Nên duyệt cây nào?
+### 2.3 Which Tree Should Be Traversed?
 
-| Nhu cầu | Cấu trúc thường phù hợp |
+| Need | Typically suitable structure |
 |---|---|
-| Báo lỗi cú pháp theo đúng rule và token | Parse tree |
-| Thu thập thông tin từ các callback parser | Parse tree |
-| Tính toán hoặc kiểm tra biểu thức đã chuẩn hóa | AST |
-| Sinh mã theo khái niệm miền | AST hoặc IR |
-| In lại đúng hình thức nguồn | Parse tree có token và vị trí nguồn |
-| Phân tích ngữ nghĩa độc lập grammar | AST hoặc IR |
+| Reporting syntax errors by exact rule and token | Parse tree |
+| Collecting info from parser callbacks | Parse tree |
+| Evaluating or checking normalized expressions | AST |
+| Generating code by domain concepts | AST or IR |
+| Reprinting exact source form | Parse tree with tokens and source locations |
+| Grammar-independent semantic analysis | AST or IR |
 
-Một pipeline thường dùng parse tree để xây AST, rồi dùng Visitor trên AST cho các bước semantic analysis, tối ưu hóa hoặc code generation. Tuy nhiên, DSL nhỏ có thể thao tác trực tiếp trên parse tree nếu cấu trúc grammar phù hợp.
+A pipeline often uses the parse tree to build an AST, then uses Visitors on the AST for semantic analysis, optimization, or code generation. However, small DSLs can operate directly on the parse tree if the grammar structure is suitable.
 
-## 3. Mẫu Visitor là gì?
+## 3. What Is the Visitor Pattern?
 
-Visitor là mẫu thiết kế cho phép định nghĩa các thao tác trên một cấu trúc node mà không đặt toàn bộ logic của từng thao tác vào các lớp node đó.
+Visitor is a design pattern allowing operations on a node structure to be defined without placing all logic for each operation inside the node classes themselves.
 
-Một Visitor thường có:
+A Visitor usually has:
 
-1. Một interface hoặc abstract class khai báo phương thức xử lý cho từng loại node.
-2. Các node cung cấp phương thức accept để gọi đúng phương thức Visitor.
-3. Một lớp Visitor cụ thể cài đặt thao tác cần thực hiện.
-4. Kết quả trả về có thể là giá trị tính toán, mô hình mới, chuỗi mã hoặc một đối tượng phân tích.
+1. An interface or abstract class declaring a processing method for each node kind.
+2. Nodes providing an accept method to invoke the right Visitor method.
+3. A concrete Visitor class implementing the desired operation.
+4. A return value that can be a computed result, new model, code string, or analysis object.
 
-Ý tưởng dispatch:
+Dispatch flow:
 
 ~~~text
 node.accept(visitor)
@@ -97,19 +97,19 @@ node.accept(visitor)
        v
 visitor.visitAdd(node)
        |
-       +--> duyệt toán hạng trái
+       +--> traverse left operand
        |
-       +--> duyệt toán hạng phải
+       +--> traverse right operand
        |
        v
-    trả kết quả
+    return result
 ~~~
 
-Visitor thường phù hợp khi có một tập node tương đối ổn định nhưng cần nhiều thao tác khác nhau trên chúng.
+Visitor is typically suitable when there is a relatively stable set of nodes yet many different operations needed over them.
 
-## 4. Cài đặt Visitor đơn giản bằng Java
+## 4. Simple Visitor Implementation in Java
 
-Giả sử AST của DSL có biểu thức số:
+Suppose the DSL's AST has numeric expressions:
 
 ~~~java
 interface Expression {
@@ -123,7 +123,7 @@ interface ExpressionVisitor<R> {
 }
 ~~~
 
-Các node:
+The nodes:
 
 ~~~java
 final class NumberExpression implements Expression {
@@ -190,11 +190,11 @@ final class MultiplyExpression implements Expression {
 }
 ~~~
 
-Điểm quan trọng là mỗi node tự chuyển quyền điều khiển đến phương thức Visitor phù hợp với loại node. Visitor không cần kiểm tra thủ công kiểu của từng node bằng chuỗi if hoặc instanceof.
+The key point is that each node delegates control to the Visitor method matching its node type. The Visitor does not need to manually check the type of each node with chains of if or instanceof.
 
-### 4.1 Visitor tính giá trị
+### 4.1 Evaluation Visitor
 
-Ta có thể cài đặt một Visitor trả về Integer:
+We can implement a Visitor returning an Integer:
 
 ~~~java
 final class EvaluationVisitor implements ExpressionVisitor<Integer> {
@@ -219,7 +219,7 @@ final class EvaluationVisitor implements ExpressionVisitor<Integer> {
 }
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~java
 Expression expression = new MultiplyExpression(
@@ -234,11 +234,11 @@ int result = expression.accept(new EvaluationVisitor());
 // result = 9
 ~~~
 
-Visitor điều khiển cách kết hợp kết quả của các node con. Với node cộng, nó duyệt trái và phải rồi cộng hai kết quả. Với node nhân, nó nhân hai kết quả.
+The Visitor controls how child node results are combined. For an addition node, it traverses left and right and adds the two results. For a multiplication node, it multiplies the two results.
 
-### 4.2 Visitor sinh chuỗi
+### 4.2 String-Generating Visitor
 
-Một thao tác khác trên cùng AST có thể sinh biểu thức dạng văn bản:
+Another operation on the same AST can produce a textual expression:
 
 ~~~java
 final class PrintVisitor implements ExpressionVisitor<String> {
@@ -263,11 +263,11 @@ final class PrintVisitor implements ExpressionVisitor<String> {
 }
 ~~~
 
-Với cùng một cây, EvaluationVisitor trả về kết quả số, còn PrintVisitor trả về chuỗi. Cấu trúc AST không cần biết phép tính hoặc cách in.
+With the exact same tree, EvaluationVisitor returns a numeric result, while PrintVisitor returns a string. The AST structure does not need to know about calculations or formatting.
 
-### 4.3 Visitor thu thập thông tin
+### 4.3 Information-Collecting Visitor
 
-Không phải Visitor nào cũng trả về một giá trị đơn giản. Một Visitor có thể cập nhật một tập hợp hoặc một đối tượng kết quả:
+Not every Visitor returns a simple value. A Visitor can update a collection or a result object:
 
 ~~~java
 final class NodeCountVisitor implements ExpressionVisitor<Integer> {
@@ -292,11 +292,11 @@ final class NodeCountVisitor implements ExpressionVisitor<Integer> {
 }
 ~~~
 
-Visitor này đếm số node trong cây. Các thao tác khác có thể thu thập identifier, số lượng literal, loại phép toán hoặc metadata.
+This Visitor counts nodes in the tree. Other operations can collect identifiers, literal counts, operator kinds, or metadata.
 
-## 5. Visitor có kiểu kết quả và Visitor không trả về giá trị
+## 5. Visitors with Result Types and Void Visitors
 
-Trong Java, generic Visitor cho phép quy định kiểu kết quả:
+In Java, generic Visitors allow specifying the result type:
 
 ~~~java
 interface AstVisitor<R> {
@@ -305,14 +305,14 @@ interface AstVisitor<R> {
 }
 ~~~
 
-Ví dụ:
+For example:
 
-- Evaluator dùng AstVisitor<Integer> hoặc một kiểu kết quả miền.
-- Printer dùng AstVisitor<String>.
-- Validator có thể dùng AstVisitor<List<Diagnostic>>.
-- Code generator có thể dùng AstVisitor<GeneratedCode>.
+- An evaluator uses AstVisitor<Integer> or a domain result type.
+- A printer uses AstVisitor<String>.
+- A validator can use AstVisitor<List<Diagnostic>>.
+- A code generator can use AstVisitor<GeneratedCode>.
 
-Nếu thao tác cần nhiều kết quả, có thể dùng một lớp kết quả riêng thay vì tuple hoặc biến mutable rải rác:
+If an operation needs multiple results, a dedicated result class can be used instead of tuples or scattered mutable variables:
 
 ~~~java
 record AnalysisResult(
@@ -321,17 +321,17 @@ record AnalysisResult(
 ) {}
 ~~~
 
-Visitor không trả về giá trị cũng có thể được biểu diễn bằng Void hoặc interface có phương thức void. Khi dùng Void, mỗi phương thức thường trả về null; trong Java, interface chuyên biệt có thể dễ đọc hơn nếu thao tác không có kết quả.
+A Visitor returning no value can also be represented with Void or an interface with void methods. When using Void, each method usually returns null; in Java, a dedicated interface can be easier to read if the operation has no return value.
 
-Nên chọn kiểu kết quả phản ánh rõ trách nhiệm của Visitor. Không nên dùng Object cho mọi thao tác nếu có thể dùng generic để compiler kiểm tra kiểu.
+Choose a result type that clearly reflects the Visitor's responsibility. Avoid using Object for every operation when generics let the compiler check types.
 
-## 6. Thứ tự duyệt và quyền điều khiển trong Visitor
+## 6. Traversal Order and Control in Visitors
 
-Visitor thường quyết định rõ cách duyệt các node con. Đây là điểm khác với Listener dựa trên walker.
+Visitors usually explicitly decide how child nodes are traversed. This differs from walker-based Listeners.
 
 ### 6.1 Pre-order
 
-Pre-order xử lý node cha trước, sau đó mới đến node con:
+Pre-order processes the parent node first, then child nodes:
 
 ~~~java
 Result visitAdd(AddExpression node) {
@@ -342,11 +342,11 @@ Result visitAdd(AddExpression node) {
 }
 ~~~
 
-Thứ tự này hữu ích khi cần kiểm tra hoặc thiết lập trạng thái trước khi đi xuống cây.
+This order is useful when needing to check or set up state before descending down the tree.
 
 ### 6.2 Post-order
 
-Post-order xử lý node con trước rồi mới tổng hợp tại node cha. Ví dụ evaluator thường cần giá trị của hai toán hạng trước khi thực hiện phép cộng.
+Post-order processes child nodes first and then aggregates at the parent node. For example, an evaluator usually needs values of both operands before performing addition.
 
 ~~~java
 Result visitAdd(AddExpression node) {
@@ -356,30 +356,30 @@ Result visitAdd(AddExpression node) {
 }
 ~~~
 
-### 6.3 Dừng hoặc bỏ qua một nhánh
+### 6.3 Stopping or Skipping a Branch
 
-Visitor chủ động gọi node con nên có thể:
+Because the Visitor actively calls child nodes, it can:
 
-- Không duyệt một nhánh khi không cần.
-- Chỉ duyệt một nhánh theo điều kiện.
-- Dừng bằng cách trả kết quả sớm hoặc ném một exception điều khiển đã được thiết kế.
-- Duyệt theo thứ tự khác với thứ tự lưu trong node nếu ngữ nghĩa cho phép.
+- Skip traversing a branch when unnecessary.
+- Traverse only one branch conditionally.
+- Stop by returning an early result or throwing a designed control exception.
+- Traverse in an order different from the order stored in the node if semantics allow.
 
-Ví dụ, evaluator có thể short-circuit biểu thức AND: nếu vế trái false thì không cần đánh giá vế phải. Đây là một lý do quan trọng để Visitor tự điều khiển việc duyệt thay vì luôn đi qua mọi node.
+For example, an evaluator can short-circuit an AND expression: if the left side is false, evaluating the right side is unnecessary. This is a major reason to let a Visitor control traversal rather than always visiting every node.
 
-## 7. Visitor trong AST có nhiều loại node
+## 7. Visitors in ASTs with Many Node Kinds
 
-AST của DSL thực tế thường có nhiều nhóm node:
+Real-world DSL ASTs usually have many node groups:
 
-- Expression: literal, identifier, call, binary operation.
-- Statement: assignment, conditional, loop hoặc action.
-- Declaration: variable, function, policy, rule.
-- Type: primitive, collection, domain-specific type.
-- Metadata: annotation, comment hoặc source location.
+- Expression: literals, identifiers, calls, binary operations.
+- Statement: assignments, conditionals, loops, or actions.
+- Declaration: variables, functions, policies, rules.
+- Type: primitives, collections, domain-specific types.
+- Metadata: annotations, comments, or source locations.
 
-Khi số node tăng, interface Visitor cần có phương thức tương ứng hoặc một chiến lược fallback.
+As node count grows, the Visitor interface needs corresponding methods or a fallback strategy.
 
-Ví dụ:
+For example:
 
 ~~~java
 interface DslVisitor<R> {
@@ -392,11 +392,11 @@ interface DslVisitor<R> {
 }
 ~~~
 
-Một node mới thường yêu cầu cập nhật interface và các Visitor cụ thể. Điều này có thể tạo nhiều công việc khi AST thay đổi, nhưng cũng giúp compiler phát hiện thao tác nào chưa xử lý node mới nếu không có implementation mặc định.
+A new node usually requires updating the interface and concrete Visitors. This can create extra work when the AST changes, yet also helps the compiler catch which operations have not handled the new node if there is no default implementation.
 
-### 7.1 Default method và fallback
+### 7.1 Default Methods and Fallbacks
 
-Có thể cung cấp phương thức mặc định:
+Default methods can be provided:
 
 ~~~java
 interface DslVisitor<R> {
@@ -411,27 +411,27 @@ interface DslVisitor<R> {
 }
 ~~~
 
-Fallback giảm công việc ban đầu nhưng có thể che giấu việc quên xử lý node mới. Với các bước quan trọng như semantic analysis hoặc code generation, nên để hành vi chưa hỗ trợ được phát hiện rõ ràng.
+Fallbacks reduce initial boilerplate yet can hide forgotten handling of new nodes. For critical steps like semantic analysis or code generation, unsupported behavior should be surfaced explicitly.
 
-### 7.2 Visitor tổng quát và visitor theo nhóm
+### 7.2 General Visitors vs. Grouped Visitors
 
-Với AST lớn, có thể chia visitor theo trách nhiệm:
+For large ASTs, visitors can be split by responsibility:
 
-- ExpressionVisitor xử lý biểu thức.
-- StatementVisitor xử lý câu lệnh.
-- DeclarationVisitor xử lý khai báo.
-- TypeVisitor xử lý kiểu.
+- ExpressionVisitor handles expressions.
+- StatementVisitor handles statements.
+- DeclarationVisitor handles declarations.
+- TypeVisitor handles types.
 
-Việc chia nhỏ giúp interface dễ đọc và hạn chế một lớp phải biết mọi thành phần. Tuy nhiên, tránh tạo quá nhiều interface nhỏ khiến việc phối hợp và truyền kết quả trở nên phức tạp.
+Splitting keeps interfaces readable and prevents a single class from having to know every construct. However, avoid creating too many tiny interfaces that complicate coordination and passing results.
 
-## 8. Mẫu Listener là gì?
+## 8. What Is the Listener Pattern?
 
-Listener là cách xử lý cây bằng các callback được gọi khi walker đi qua node. Listener thường cung cấp hai sự kiện:
+Listener is a way to process a tree via callbacks invoked as a walker passes through nodes. A Listener typically provides two events:
 
-- **Enter:** walker vừa đi vào một node hoặc context.
-- **Exit:** walker đã xử lý xong các node con và chuẩn bị rời node.
+- **Enter:** the walker just entered a node or context.
+- **Exit:** the walker finished processing child nodes and is about to leave the node.
 
-Với một cây:
+With a tree:
 
 ~~~text
 Add
@@ -441,7 +441,7 @@ Add
     └── Number(3)
 ~~~
 
-Thứ tự callback dạng depth-first có thể là:
+A depth-first callback order might be:
 
 ~~~text
 enter Add
@@ -456,13 +456,13 @@ enter Add
 exit Add
 ~~~
 
-Listener thường không tự gọi đệ quy sang node con. Walker chịu trách nhiệm đi qua cây và gọi callback đúng thứ tự. Listener phản ứng với sự kiện bằng cách cập nhật trạng thái, thu thập dữ liệu hoặc tạo cấu trúc khác.
+Listeners usually do not recursively invoke child nodes themselves. The walker is responsible for traversing the tree and firing callbacks in order. The Listener reacts to events by updating state, collecting data, or building another structure.
 
-## 9. Listener trong ANTLR
+## 9. Listeners in ANTLR
 
-ANTLR có thể sinh Listener interface và BaseListener từ grammar. Mỗi parser rule thường có các callback enterRule và exitRule tương ứng.
+ANTLR can generate a Listener interface and BaseListener from a grammar. Each parser rule usually has corresponding enterRule and exitRule callbacks.
 
-Ví dụ grammar:
+Grammar example:
 
 ~~~text
 grammar Calc;
@@ -486,9 +486,9 @@ WS
     ;
 ~~~
 
-Đây là grammar minh họa cho parser có hỗ trợ đệ quy trái trực tiếp và precedence. Với grammar thực tế, cần kiểm tra cách công cụ xử lý thứ tự toán tử và phiên bản ANTLR đang dùng.
+This is an illustrative grammar for a parser supporting direct left recursion and precedence. For real grammars, check how the tool handles operator order and the ANTLR version in use.
 
-Sau khi sinh mã, có thể mở rộng BaseListener:
+After code generation, BaseListener can be extended:
 
 ~~~java
 final class TraceListener extends CalcBaseListener {
@@ -504,7 +504,7 @@ final class TraceListener extends CalcBaseListener {
 }
 ~~~
 
-Walker điều khiển quá trình:
+The walker drives the process:
 
 ~~~java
 CalcLexer lexer = new CalcLexer(CharStreams.fromString("1 + 2 * 3"));
@@ -517,26 +517,26 @@ TraceListener listener = new TraceListener();
 ParseTreeWalker.DEFAULT.walk(listener, tree);
 ~~~
 
-Các lớp CalcLexer, CalcParser và CalcBaseListener là mã được ANTLR sinh từ grammar. Ví dụ giả định project đã cấu hình plugin và runtime ANTLR tương ứng.
+CalcLexer, CalcParser, and CalcBaseListener are generated by ANTLR from the grammar. The example assumes the project is configured with the corresponding ANTLR plugin and runtime.
 
-## 10. Dùng Listener để xây dựng AST
+## 10. Using Listeners to Build an AST
 
-Một ứng dụng phổ biến của Listener là chuyển parse tree thành AST. Vì walker đi theo thứ tự depth-first, listener có thể lưu kết quả của node con rồi ghép chúng khi nhận callback exit của node cha.
+A common application of Listeners is converting a parse tree into an AST. Because the walker traverses depth-first, the listener can store results of child nodes and combine them when receiving the exit callback of the parent node.
 
-### 10.1 Ý tưởng dùng stack
+### 10.1 Idea Using a Stack
 
-Giả sử grammar có biểu thức gồm số và phép cộng. Khi đi vào hoặc đi ra các node:
+Suppose the grammar has expressions with numbers and addition. When entering or exiting nodes:
 
-1. Khi gặp literal số, tạo NumberExpression.
-2. Đẩy node biểu thức tương ứng lên stack.
-3. Khi hoàn tất một phép toán, lấy các node con theo đúng thứ tự và tạo node cha.
-4. Đẩy node cha trở lại stack.
+1. On encountering a numeric literal, create a NumberExpression.
+2. Push the corresponding expression node onto the stack.
+3. Upon completing an operation, pop child nodes in the right order and create the parent node.
+4. Push the parent node back onto the stack.
 
-Với biểu thức phức tạp, phải dựa vào cấu trúc context và số toán hạng của production để lấy đúng node. Không nên giả định mọi rule đều có đúng hai node con.
+For complex expressions, rely on context structure and the production's operand count to retrieve the exact nodes. Do not assume every rule has exactly two child nodes.
 
-### 10.2 Ví dụ Listener xây AST theo callback exit
+### 10.2 Example Listener Building an AST on Exit Callbacks
 
-Một ví dụ đơn giản với grammar chỉ có phép cộng:
+A simple example with a grammar having only addition:
 
 ~~~text
 grammar SimpleCalc;
@@ -559,7 +559,7 @@ WS
     ;
 ~~~
 
-Listener có thể lưu kết quả theo từng context:
+The Listener can store results per context:
 
 ~~~java
 final class AstBuilder extends SimpleCalcBaseListener {
@@ -589,13 +589,13 @@ final class AstBuilder extends SimpleCalcBaseListener {
 }
 ~~~
 
-Với grammar có đệ quy trái, ANTLR có thể tạo cấu trúc context lồng nhau theo từng phép mở rộng. Callback exit của context con xảy ra trước callback exit của context cha, vì vậy giá trị con đã có thể được tra cứu.
+With left-recursive grammars, ANTLR can generate nested context structures per expansion. The child context's exit callback fires before the parent context's exit callback, so child values are already available for lookup.
 
-Đây là ví dụ minh họa cho một grammar rất nhỏ. Trong ứng dụng thực tế, có thể dùng context stack, map theo context hoặc visitor để lấy kết quả con. Cần xử lý rõ trường hợp lỗi parse, context thiếu node và token không hợp lệ.
+This is an illustrative example for a tiny grammar. In real applications, a context stack, context-keyed map, or visitor can be used to fetch child results. Parse errors, contexts missing nodes, and invalid tokens must be handled explicitly.
 
-### 10.3 Dùng Listener để thu thập khai báo
+### 10.3 Using Listeners to Collect Declarations
 
-Listener cũng thuận tiện khi cần quét một lượt để thu thập thông tin:
+Listeners are also convenient for a single pass collecting information:
 
 ~~~java
 final class DeclarationCollector extends MyDslBaseListener {
@@ -614,23 +614,23 @@ final class DeclarationCollector extends MyDslBaseListener {
 }
 ~~~
 
-Sau khi walker hoàn tất, tập hợp names chứa các tên biến đã khai báo. Với phạm vi lồng nhau, một Set duy nhất có thể không đủ; cần dùng stack các scope hoặc một symbol table có cấu trúc.
+Once the walker finishes, the names set holds all declared variable names. With nested scopes, a single Set may not suffice; a stack of scopes or a structured symbol table is needed.
 
-## 11. Listener và quản lý trạng thái
+## 11. Listeners and State Management
 
-Vì Listener phản ứng với sự kiện, trạng thái thường được lưu trong object Listener.
+Because Listeners react to events, state is typically stored inside the Listener object.
 
-Các ví dụ:
+Examples:
 
-- Stack biểu diễn phạm vi hiện tại.
-- Map lưu kết quả của context.
-- List lưu diagnostics.
-- Bộ đếm theo dõi số node hoặc độ sâu.
-- Bộ tích lũy tạo AST hoặc IR.
+- A stack representing the current scope.
+- A map storing context results.
+- A list storing diagnostics.
+- Counters tracking node count or depth.
+- Accumulators building an AST or IR.
 
-### 11.1 Stack cho phạm vi lồng nhau
+### 11.1 Stack for Nested Scopes
 
-Giả sử DSL có block:
+Suppose a DSL has blocks:
 
 ~~~text
 scope "outer" {
@@ -641,7 +641,7 @@ scope "outer" {
 }
 ~~~
 
-Listener có thể đẩy scope khi enter và lấy scope ra khi exit:
+The Listener can push a scope on enter and pop it on exit:
 
 ~~~java
 final class ScopeListener extends MyDslBaseListener {
@@ -663,53 +663,53 @@ final class ScopeListener extends MyDslBaseListener {
 }
 ~~~
 
-Đây là khung ý tưởng. Cần tạo root scope trước khi walk, xử lý khai báo trùng và báo lỗi khi tham chiếu tên không tồn tại. Nếu scope được đẩy ở enter thì mọi khai báo bên trong block phải được thêm vào scope hiện tại.
+This is a conceptual skeleton. A root scope must be created before walking, duplicate declarations handled, and errors reported when referencing nonexistent names. If a scope is pushed on enter, every declaration inside the block must be added to the current scope.
 
-### 11.2 Cẩn thận với trạng thái dùng lại
+### 11.2 Be Careful with Reused State
 
-Một Listener thường giữ mutable state. Nếu dùng lại cùng instance cho nhiều lần walk mà không reset, dữ liệu của lần trước có thể ảnh hưởng lần sau.
+A Listener typically holds mutable state. If the same instance is reused across multiple walks without resetting, data from a previous run can corrupt the next run.
 
-Có thể chọn:
+Options include:
 
-- Tạo Listener mới cho mỗi lần phân tích.
-- Có phương thức reset được kiểm soát.
-- Truyền một context kết quả riêng cho mỗi lần walk.
+- Creating a new Listener for each analysis run.
+- Providing a controlled reset method.
+- Passing a separate result context for each walk.
 
-Không nên dùng cùng một Listener đồng thời từ nhiều thread trừ khi mọi trạng thái và thao tác được thiết kế thread-safe. Thông thường, tạo instance riêng cho mỗi lần parse dễ hiểu và an toàn hơn.
+Do not use the same Listener concurrently from multiple threads unless all state and operations are designed thread-safe. Usually, creating a fresh instance per parse is clearer and safer.
 
-## 12. So sánh Visitor và Listener
+## 12. Comparing Visitor and Listener
 
-| Tiêu chí | Visitor | Listener |
+| Criterion | Visitor | Listener |
 |---|---|---|
-| Điều khiển duyệt | Visitor hoặc node chủ động gọi node con | Walker điều khiển thứ tự callback |
-| Cách xử lý | Phương thức visit cho từng loại node | Callback enter/exit cho từng rule hoặc node |
-| Kết quả trả về | Thường có kiểu kết quả rõ | Thường tích lũy qua trạng thái hoặc context |
-| Bỏ qua nhánh | Chủ động không gọi node con | Phụ thuộc khả năng điều khiển walker hoặc cơ chế riêng |
-| Short-circuit | Tự nhiên khi Visitor kiểm soát traversal | Cần cơ chế trạng thái hoặc walker tùy biến |
-| Trạng thái | Có thể truyền qua tham số hoặc lưu trong Visitor | Thường lưu trong Listener và stack |
-| Phù hợp | Tính toán, transform, in, sinh mã | Theo dõi sự kiện, thu thập, xử lý theo enter/exit |
-| Cấu trúc được duyệt | AST hoặc parse tree | Thường parse tree trong parser generator |
-| Độ phụ thuộc grammar | Tùy thiết kế AST; ANTLR visitor phụ thuộc rule context | Listener sinh từ grammar thường gắn trực tiếp với rule |
+| Traversal control | Visitor or node explicitly calls child nodes | Walker controls callback ordering |
+| Processing style | Visit method for each node kind | Enter/exit callbacks for each rule or node |
+| Return values | Usually has an explicit result type | Usually accumulated via state or context |
+| Skipping branches | Actively avoids calling child nodes | Depends on walker control capabilities or custom mechanisms |
+| Short-circuiting | Natural when Visitor controls traversal | Needs state flags or a custom walker |
+| State | Can be passed via parameters or stored in Visitor | Usually stored in Listener and stacks |
+| Best suited for | Evaluating, transforming, printing, code generation | Observing events, collecting, enter/exit processing |
+| Traversed structure | AST or parse tree | Usually parse tree in parser generators |
+| Grammar dependency | Depends on AST design; ANTLR visitors depend on rule contexts | Listeners generated from grammar tie directly to rules |
 
-Không có quy tắc rằng Visitor luôn tốt hơn Listener hoặc ngược lại. Hãy chọn dựa trên kiểu kết quả, mức kiểm soát traversal, cách quản lý trạng thái và loại cây cần xử lý.
+There is no rule that Visitor is always better than Listener or vice versa. Choose based on result types, level of traversal control, state management, and the tree type to process.
 
-## 13. Visitor và Listener trong ANTLR
+## 13. Visitors and Listeners in ANTLR
 
-ANTLR có thể sinh cả hai dạng API từ cùng grammar nếu cấu hình sinh visitor được bật.
+ANTLR can generate both API forms from the same grammar if visitor generation is enabled.
 
 ### 13.1 Listener
 
-Listener có các callback enter và exit. Một ParseTreeWalker duyệt cây và gọi callback:
+Listeners have enter and exit callbacks. A ParseTreeWalker traverses the tree and invokes callbacks:
 
 ~~~java
 ParseTreeWalker.DEFAULT.walk(listener, tree);
 ~~~
 
-Listener không cần tự gọi hàm duyệt con. Nếu cần tính kết quả từ con lên cha, có thể lưu kết quả của context con trong map hoặc stack rồi tổng hợp tại callback exit.
+Listeners do not need to call child-traversal methods themselves. If computing a result bottom-up from children to parents, results of child contexts can be stored in a map or stack and aggregated in the exit callback.
 
 ### 13.2 Visitor
 
-Visitor của ANTLR thường có các phương thức visit tương ứng với parser rule. Một visitor cụ thể có thể trả về kiểu kết quả R:
+ANTLR Visitors typically have visit methods corresponding to parser rules. A concrete visitor can return result type R:
 
 ~~~java
 final class EvalVisitor extends CalcBaseVisitor<Integer> {
@@ -732,13 +732,13 @@ final class EvalVisitor extends CalcBaseVisitor<Integer> {
 }
 ~~~
 
-Tên context và trường như NumberContext, AddContext, left hoặc right phụ thuộc grammar và mã ANTLR sinh ra. Ví dụ này chỉ minh họa cách dùng visitor có kiểu kết quả.
+Context and field names such as NumberContext, AddContext, left, or right depend on the grammar and ANTLR-generated code. This example only illustrates using a typed visitor.
 
-Trong ANTLR, một số lớp BaseVisitor mặc định có thể gọi visitChildren. Nếu override một rule mà cần kết quả cụ thể, hãy kiểm tra cách aggregate kết quả con; không nên giả định giá trị trả về mặc định luôn là điều mong muốn.
+In ANTLR, some default BaseVisitor classes call visitChildren. When overriding a rule that needs a specific result, check how child results are aggregated; do not assume the default return value is always what you want.
 
-### 13.3 Khác biệt khi đi qua cây
+### 13.3 Differences When Walking the Tree
 
-Với Visitor, người viết thường gọi visit trên node con:
+With a Visitor, the author typically calls visit on child nodes:
 
 ~~~java
 Integer left = visit(ctx.left);
@@ -746,73 +746,73 @@ Integer right = visit(ctx.right);
 return left + right;
 ~~~
 
-Với Listener, walker tự đi xuống các node con và gọi callback:
+With a Listener, the walker automatically descends into child nodes and invokes callbacks:
 
 ~~~java
 @Override
 public void enterAdd(CalcParser.AddContext ctx) {
-    // Xử lý khi bắt đầu vào rule.
+    // Handle upon entering the rule.
 }
 
 @Override
 public void exitAdd(CalcParser.AddContext ctx) {
-    // Xử lý sau khi các rule con đã được duyệt.
+    // Handle after child rules have been traversed.
 }
 ~~~
 
-Visitor thuận tiện khi cần trả kết quả từ một nhánh. Listener thuận tiện khi cần quan sát toàn bộ sự kiện vào/ra mà không muốn tự điều khiển đệ quy.
+Visitors are convenient when needing to return a result from a branch. Listeners are convenient when observing all enter/exit events without managing recursion manually.
 
-## 14. Khi nào nên dùng Visitor?
+## 14. When Should Visitor Be Used?
 
-Visitor thường là lựa chọn phù hợp khi:
+Visitor is usually the right choice when:
 
-### 14.1 Cần tính kết quả từ cây
+### 14.1 Computing Results from the Tree
 
-Evaluator cần lấy kết quả của node con rồi tổng hợp tại node cha. Visitor có kiểu trả về giúp thể hiện trực tiếp quan hệ đó.
+An evaluator needs child node results and combines them at the parent node. Typed Visitors express that relationship directly.
 
-### 14.2 Cần nhiều phép xử lý trên cùng AST
+### 14.2 Multiple Operations Are Needed on the Same AST
 
-Một AST có thể được dùng cho type checking, pretty printing, code generation và optimization. Mỗi thao tác có thể là một Visitor riêng, giúp giữ logic theo trách nhiệm.
+One AST may be used for type checking, pretty printing, code generation, and optimization. Each operation can be a separate Visitor, keeping logic organized by responsibility.
 
-### 14.3 Cần kiểm soát thứ tự duyệt
+### 14.3 Controlling Traversal Order Is Needed
 
-Visitor có thể duyệt có điều kiện, short-circuit hoặc bỏ qua nhánh. Điều này quan trọng khi một nhánh không cần đánh giá hoặc có thể gây tác dụng phụ.
+A Visitor can traverse conditionally, short-circuit, or skip branches. This matters when a branch does not need evaluation or could cause side effects.
 
-### 14.4 Cần chuyển đổi cây
+### 14.4 Transforming Trees Is Needed
 
-Visitor có thể tạo AST mới hoặc IR mới từ AST cũ. Ví dụ, constant folding thay biểu thức cộng hai literal bằng một literal kết quả.
+A Visitor can build a new AST or a new IR from an old AST. For example, constant folding replaces an addition of two literals with a single result literal.
 
-### 14.5 Muốn dùng kiểu kết quả rõ ràng
+### 14.5 Explicit Result Types Are Desired
 
-Generic Visitor cho phép compiler kiểm tra loại kết quả của từng thao tác. Điều này hữu ích trong Java khi các bước xử lý tạo ra nhiều loại dữ liệu khác nhau.
+Generic Visitors let the compiler verify the return type of each operation. This is helpful in Java when processing steps yield different data types.
 
-## 15. Khi nào nên dùng Listener?
+## 15. When Should Listener Be Used?
 
-Listener thường phù hợp khi:
+Listener is usually suitable when:
 
-### 15.1 Cần phản ứng theo sự kiện enter/exit
+### 15.1 Reacting to Enter/Exit Events Is Needed
 
-Một số phân tích tự nhiên được mô tả bằng việc đi vào và rời khỏi block, rule hoặc declaration. Listener cung cấp callback theo thứ tự đó.
+Some analyses naturally describe entering and leaving blocks, rules, or declarations. Listeners provide callbacks in that exact order.
 
-### 15.2 Cần quét cây để thu thập dữ liệu
+### 15.2 Scanning the Tree to Collect Data Is Needed
 
-Thu thập tên khai báo, import, annotation hoặc thống kê có thể thực hiện trong một lượt duyệt. Listener giúp tập trung việc thu thập vào các callback tương ứng.
+Collecting declaration names, imports, annotations, or statistics can happen in a single pass. Listeners centralize collection in the corresponding callbacks.
 
-### 15.3 Cần theo dõi phạm vi lồng nhau
+### 15.3 Tracking Nested Scopes Is Needed
 
-Enter block có thể push scope; exit block có thể pop scope. Cấu trúc callback này tự nhiên với stack.
+Entering a block can push a scope; exiting a block can pop a scope. This callback structure pairs naturally with a stack.
 
-### 15.4 Muốn walker quản lý traversal
+### 15.4 Letting the Walker Manage Traversal Is Preferred
 
-Khi không cần bỏ qua hoặc thay đổi thứ tự duyệt, để ParseTreeWalker điều khiển có thể làm code ngắn hơn và dễ hiểu.
+When skipping or altering traversal order is unnecessary, letting ParseTreeWalker drive can make code shorter and easier to read.
 
-### 15.5 Làm việc trực tiếp với parse tree do ANTLR sinh
+### 15.5 Working Directly with ANTLR-Generated Parse Trees
 
-Listener gắn với parser rule và context. Nếu nhiệm vụ là quan sát cấu trúc cú pháp hoặc thu thập dữ liệu theo grammar, đây là một lựa chọn thuận tiện.
+Listeners tie to parser rules and contexts. If the task is observing syntactic structure or collecting data per the grammar, this is a convenient option.
 
-## 16. Có thể kết hợp Visitor và Listener không?
+## 16. Can Visitors and Listeners Be Combined?
 
-Có. Một pipeline DSL có thể dùng Listener ở giai đoạn parse tree và Visitor ở giai đoạn AST:
+Yes. A DSL pipeline can use a Listener at the parse tree stage and Visitors at the AST stage:
 
 ~~~text
 DSL source
@@ -838,30 +838,30 @@ AST
     +--> Code-generation Visitor
 ~~~
 
-Ví dụ:
+For example:
 
-- Listener thu thập declaration và xây cấu trúc AST từ parse tree.
-- Visitor kiểm tra kiểu và trả về Type hoặc danh sách diagnostic.
-- Visitor khác đánh giá biểu thức.
-- Visitor khác sinh mã Java hoặc SQL.
+- A Listener collects declarations and builds the AST structure from the parse tree.
+- A Visitor type-checks and returns a Type or list of diagnostics.
+- Another Visitor evaluates expressions.
+- Another Visitor generates Java or SQL code.
 
-Cách kết hợp này phân tách trách nhiệm: Listener làm việc gần grammar; Visitor làm việc với mô hình ngữ nghĩa ổn định hơn. Nhưng không cần thêm cả hai chỉ vì có thể. Với DSL nhỏ, một Visitor trên parse tree có thể đủ; với AST tự xây, một Listener có thể không cần thiết.
+This combination separates responsibilities: the Listener works close to the grammar; Visitors work with a more stable semantic model. However, do not add both just because you can. For small DSLs, one Visitor on the parse tree may suffice; for hand-built ASTs, a Listener may be unnecessary.
 
-## 17. Xử lý lỗi trong Visitor và Listener
+## 17. Error Handling in Visitors and Listeners
 
-Lỗi có thể phát sinh ở nhiều giai đoạn:
+Errors can occur at multiple stages:
 
-- Parser không thể tạo parse tree hợp lệ.
-- Listener gặp context thiếu token hoặc node do parser recovery.
-- Visitor nhận AST có kiểu hoặc cấu trúc không hợp lệ.
-- Evaluator gặp dữ liệu thiếu hoặc phép toán không xác định.
-- Code generator gặp node chưa hỗ trợ.
+- The parser fails to create a valid parse tree.
+- The Listener encounters contexts missing tokens or nodes due to parser recovery.
+- The Visitor receives an AST with invalid types or structure.
+- The evaluator encounters missing data or undefined operations.
+- The code generator encounters an unsupported node.
 
-### 17.1 Giữ vị trí nguồn
+### 17.1 Retaining Source Locations
 
-Node hoặc context nên giữ source span: file, dòng, cột, vị trí bắt đầu và kết thúc. Visitor hoặc Listener có thể dùng thông tin này để tạo diagnostic.
+Nodes or contexts should keep source spans: file, line, column, start and end positions. Visitors or Listeners can use this info to produce diagnostics.
 
-Ví dụ:
+For example:
 
 ~~~java
 record Diagnostic(
@@ -871,45 +871,45 @@ record Diagnostic(
 ) {}
 ~~~
 
-Không nên chỉ ném một exception chung mà không cho biết node hoặc vị trí nguồn liên quan.
+Do not merely throw a generic exception without indicating the relevant node or source location.
 
-### 17.2 Tích lũy nhiều lỗi hay dừng ngay?
+### 17.2 Accumulate Multiple Errors or Stop Immediately?
 
-Validator thường có thể thu thập nhiều diagnostic trong một lượt để người dùng sửa nhiều lỗi cùng lúc. Evaluator hoặc code generator có thể cần dừng ngay khi gặp cấu trúc không thể xử lý an toàn.
+Validators can usually collect multiple diagnostics in a single pass so users can fix multiple errors at once. Evaluators or code generators may need to stop immediately when encountering a construct that cannot be handled safely.
 
-Hãy chọn chính sách theo từng bước:
+Choose the policy per stage:
 
-- Validation: thường tích lũy lỗi và cảnh báo.
-- Evaluation: có thể trả kết quả lỗi có cấu trúc.
-- Code generation: dừng nếu IR không hợp lệ hoặc target không hỗ trợ.
+- Validation: usually accumulates errors and warnings.
+- Evaluation: can return structured error results.
+- Code generation: stops if IR is invalid or target is unsupported.
 
-### 17.3 Parse tree sau error recovery
+### 17.3 Parse Trees After Error Recovery
 
-Parser có thể cố gắng phục hồi và tạo context chứa token tổng hợp hoặc node thiếu. Listener và Visitor phải biết liệu parser có lỗi hay không trước khi giả định mọi context đều đầy đủ.
+Parsers may attempt recovery and create contexts containing synthetic tokens or missing nodes. Listeners and Visitors must check whether the parser had errors before assuming every context is complete.
 
-Một cách an toàn là không chạy bước semantic processing nếu parse diagnostics chứa lỗi nghiêm trọng, hoặc chỉ xử lý những phần đã được xác định là hợp lệ.
+A safe approach is skipping semantic processing if parse diagnostics contain fatal errors, or processing only parts known to be valid.
 
-## 18. Hiệu năng và giới hạn đệ quy
+## 18. Performance and Recursion Limits
 
-Visitor và Listener thường duyệt cây theo depth-first. Với cây thông thường, chi phí duyệt tỷ lệ với số node. Tuy nhiên, cần chú ý:
+Visitors and Listeners usually traverse trees depth-first. For typical trees, traversal cost is proportional to node count. However, keep in mind:
 
-- Độ sâu cây rất lớn có thể làm tràn call stack khi dùng đệ quy.
-- Listener lưu mọi context hoặc node trong map có thể tiêu tốn bộ nhớ.
-- Visitor tạo nhiều object trung gian có thể tăng allocation.
-- Một node có thể bị duyệt nhiều lần bởi nhiều Visitor khác nhau.
-- Việc giữ parse tree sau khi tạo AST có thể làm tăng bộ nhớ nếu không còn cần thiết.
+- Very deep trees can overflow the call stack when using recursion.
+- Listeners storing every context or node in maps can consume significant memory.
+- Visitors allocating many intermediate objects can increase allocation overhead.
+- A single node may be visited multiple times by different Visitors.
+- Keeping the parse tree after creating an AST can increase memory if no longer needed.
 
-Nếu DSL cho phép biểu thức hoặc cấu trúc lồng rất sâu, hãy giới hạn độ sâu đầu vào hoặc dùng traversal iterative với stack tường minh.
+If the DSL allows deeply nested expressions or constructs, limit input depth or use iterative traversal with an explicit stack.
 
-Không nên tối ưu trước khi đo. Với cây vừa phải, code đệ quy rõ ràng thường dễ bảo trì hơn. Khi cần xử lý file lớn, hãy benchmark trên dữ liệu đại diện và đo cả thời gian lẫn bộ nhớ.
+Do not optimize prematurely before measuring. For moderate trees, clear recursive code is usually easier to maintain. When handling large files, benchmark on representative data and measure both time and memory.
 
-## 19. Kiểm thử Visitor và Listener
+## 19. Testing Visitors and Listeners
 
-Kiểm thử cần xác nhận cả việc callback hoặc phương thức được gọi đúng lẫn kết quả ngữ nghĩa.
+Testing should verify both that callbacks or methods are called properly and that semantic results are right.
 
-### 19.1 Kiểm thử Visitor
+### 19.1 Testing Visitors
 
-Với evaluator:
+For an evaluator:
 
 ~~~java
 @Test
@@ -928,17 +928,17 @@ void evaluatesNestedExpression() {
 }
 ~~~
 
-Nên bổ sung:
+Additionally include:
 
-- Mỗi loại node có test tương ứng.
-- Cây lồng nhiều tầng.
-- Trường hợp biên và lỗi.
-- Thứ tự đánh giá nếu có short-circuit.
-- Node mới được xử lý hoặc bị từ chối rõ ràng.
+- A test for every node kind.
+- Multi-level nested trees.
+- Edge cases and error cases.
+- Evaluation order when short-circuiting applies.
+- New nodes being handled or explicitly rejected.
 
-### 19.2 Kiểm thử Listener
+### 19.2 Testing Listeners
 
-Có thể dùng một Listener ghi lại chuỗi sự kiện:
+A Listener recording an event sequence can be used:
 
 ~~~java
 final class EventLogListener extends MyDslBaseListener {
@@ -960,83 +960,83 @@ final class EventLogListener extends MyDslBaseListener {
 }
 ~~~
 
-Test có thể xác nhận thứ tự enter/exit với input lồng nhau. Với Listener xây AST, hãy so sánh AST hoặc kết quả đánh giá cuối cùng thay vì chỉ kiểm tra số callback.
+Tests can verify enter/exit ordering on nested inputs. For AST-building Listeners, compare the resulting AST or final evaluation result rather than merely counting callbacks.
 
-### 19.3 Kiểm thử parse tree và AST
+### 19.3 Testing Parse Trees and ASTs
 
-Nên có test cho:
+Tests should cover:
 
-- Input hợp lệ tạo cấu trúc mong đợi.
-- Input lỗi không làm Listener hoặc Visitor crash ngoài dự kiến.
-- Vị trí nguồn được giữ đúng.
-- AST tạo từ Listener có cùng ý nghĩa với AST tham chiếu.
-- Visitor xử lý đầy đủ các loại node.
-- Thứ tự duyệt và thứ tự tổng hợp kết quả đúng.
+- Valid inputs producing expected structures.
+- Invalid inputs not crashing Listeners or Visitors unexpectedly.
+- Source locations preserved accurately.
+- ASTs produced by a Listener having the same meaning as reference ASTs.
+- Visitors handling all node kinds completely.
+- Correct traversal order and result aggregation order.
 
-Nếu grammar thay đổi, các test này giúp phát hiện Listener phụ thuộc vào tên rule hoặc cấu trúc context đã bị thay đổi.
+When the grammar changes, these tests help catch Listeners whose rule names or context structures were altered.
 
-## 20. Những sai lầm thường gặp
+## 20. Common Mistakes
 
-### Dùng Visitor nhưng quên duyệt node con
+### Using a Visitor Yet Forgetting to Traverse Child Nodes
 
-Một phương thức visit có thể chỉ xử lý node hiện tại và bỏ sót các node con, khiến một phần cây không được phân tích.
+A visit method might process only the current node and omit child nodes, leaving part of the tree unanalyzed.
 
-**Cách khắc phục:** quy định rõ phương thức nào tự duyệt con, phương thức nào dùng helper visitChildren; viết test cho cây lồng nhau.
+**Remedy:** clearly define which methods traverse children directly and which use a visitChildren helper; write tests for nested trees.
 
-### Dùng Listener để trả kết quả nhưng không quản lý trạng thái
+### Using a Listener to Return Results Without Managing State
 
-Listener không có kiểu trả kết quả tự nhiên như Visitor. Nếu dùng biến dùng chung mà không phân biệt context, kết quả con có thể bị ghi đè hoặc gắn nhầm node cha.
+Listeners lack a natural return type like Visitors. Using shared variables without distinguishing contexts can overwrite child results or attach them to the wrong parent node.
 
-**Cách khắc phục:** dùng stack, map theo context hoặc object kết quả có cấu trúc; xác định rõ thời điểm push, pop và tổng hợp.
+**Remedy:** use a stack, context-keyed map, or structured result object; clearly define when to push, pop, and aggregate.
 
-### Giả định callback enter và exit tương đương
+### Assuming Enter and Exit Callbacks Are Equivalent
 
-Enter xảy ra trước khi đi qua node con; exit xảy ra sau khi node con đã được duyệt. Đặt logic tổng hợp ở sai callback có thể khiến dữ liệu con chưa sẵn sàng.
+Enter occurs before visiting child nodes; exit occurs after child nodes have been traversed. Placing aggregation logic in the wrong callback can find child data unready.
 
-**Cách khắc phục:** dùng enter cho thiết lập trạng thái, exit cho tổng hợp từ con khi phù hợp.
+**Remedy:** use enter for state setup, and exit for aggregating from children when appropriate.
 
-### Để Listener giữ state giữa nhiều lần parse
+### Letting a Listener Retain State Across Multiple Parses
 
-Dữ liệu cũ có thể làm sai kết quả lần sau.
+Stale data can corrupt results of subsequent runs.
 
-**Cách khắc phục:** tạo instance mới cho mỗi lần walk hoặc reset state có kiểm soát.
+**Remedy:** create a new instance per walk or reset state in a controlled manner.
 
-### Gắn logic nghiệp vụ vào parse tree quá chặt
+### Coupling Business Logic Too Tightly to the Parse Tree
 
-Đổi grammar có thể làm thay đổi context và callback, khiến logic nghiệp vụ phải sửa theo.
+Changing the grammar can alter contexts and callbacks, forcing business logic changes.
 
-**Cách khắc phục:** cân nhắc chuyển parse tree thành AST hoặc mô hình miền ổn định trước khi thực hiện nhiều bước phân tích.
+**Remedy:** consider converting the parse tree into an AST or a more stable domain model before running multiple analysis steps.
 
-### Tạo quá nhiều Visitor nhỏ
+### Creating Too Many Tiny Visitors
 
-Mỗi thao tác một lớp có thể hợp lý, nhưng chia quá nhỏ khiến truyền context và phối hợp phức tạp.
+One class per operation can make sense, yet splitting too finely complicates context passing and coordination.
 
-**Cách khắc phục:** nhóm theo trách nhiệm có ý nghĩa và dùng kết quả có cấu trúc.
+**Remedy:** group by meaningful responsibilities and use structured result objects.
 
-### Coi Listener luôn chậm hơn Visitor
+### Assuming Listeners Are Always Slower Than Visitors
 
-Hiệu năng phụ thuộc số node, số lần duyệt, object được tạo và cách quản lý trạng thái. Tên mẫu thiết kế không đủ để kết luận hiệu năng.
+Performance depends on node count, traversal passes, allocated objects, and state management. Pattern names alone do not determine performance.
 
-**Cách khắc phục:** đo bằng benchmark phù hợp trên workload thực tế.
+**Remedy:** measure with appropriate benchmarks on realistic workloads.
 
-## 21. Quy trình lựa chọn và triển khai
+## 21. Selection and Implementation Workflow
 
-Khi xây dựng bước xử lý cây cú pháp cho DSL, có thể thực hiện:
+When building a syntax tree processing step for a DSL, you can follow:
 
-1. **Xác định cấu trúc đầu vào:** parse tree do parser generator tạo hay AST tự xây.
-2. **Xác định kết quả cần có:** giá trị, diagnostic, symbol table, AST mới, IR hay mã nguồn.
-3. **Xác định quyền điều khiển:** cần short-circuit hoặc bỏ qua nhánh hay chỉ cần duyệt toàn bộ cây.
-4. **Chọn mẫu:** Visitor cho thao tác chủ động và kết quả có kiểu; Listener cho callback theo sự kiện và walker điều khiển.
-5. **Thiết kế trạng thái:** quyết định dữ liệu truyền qua tham số, return value, stack hay context.
-6. **Tách trách nhiệm:** tránh trộn parse, validation, evaluation và code generation trong một lớp.
-7. **Giữ source location:** bảo đảm diagnostic có thể trỏ về file DSL.
-8. **Kiểm thử:** kiểm tra node đơn, cây lồng, lỗi, thứ tự duyệt và kết quả.
-9. **Đo hiệu năng khi cần:** kiểm tra độ sâu và kích thước đầu vào đại diện.
-10. **Tài liệu hóa:** mô tả ai sở hữu traversal và cách thêm node mới.
+1. **Identify input structure:** parser-generator parse tree or hand-built AST.
+2. **Identify required output:** values, diagnostics, symbol table, new AST, IR, or source code.
+3. **Determine control needs:** whether short-circuiting or skipping branches is needed, or just full tree traversal.
+4. **Pick the pattern:** Visitor for explicit control and typed results; Listener for event-based callbacks and walker-driven traversal.
+5. **Design state:** decide whether data passes via parameters, return values, stacks, or contexts.
+6. **Separate responsibilities:** avoid mixing parsing, validation, evaluation, and code generation in one class.
+7. **Keep source locations:** ensure diagnostics can point back to the DSL file.
+8. **Test:** check single nodes, nested trees, errors, traversal order, and results.
+9. **Measure performance when needed:** check depth and representative input sizes.
+10. **Document:** describe who owns traversal and how to add new nodes.
 
-## 22. Ví dụ kiến trúc tổng hợp cho DSL
+## 22. Integrated Architecture Example for a DSL
 
-Một hệ thống DSL có thể tổ chức các thành phần:
+A DSL system might organize components as:
 
 ~~~text
 Source file
@@ -1066,31 +1066,31 @@ AST
     +--> Code-generation visitor
 ~~~
 
-Mỗi bước có một trách nhiệm:
+Each step has one responsibility:
 
-- Error listener thu thập lỗi từ lexer/parser.
-- AST builder listener chuyển cấu trúc cú pháp sang mô hình gọn hơn.
-- Name-resolution visitor giải quyết identifier và phạm vi.
-- Type-check visitor xác định kiểu và tạo diagnostic.
-- Evaluation visitor tính kết quả trong context.
-- Pretty-print visitor tạo văn bản chuẩn hóa.
-- Code-generation visitor chuyển AST hoặc IR sang target.
+- Error listener collects errors from the lexer/parser.
+- AST builder listener converts syntactic structure into a leaner model.
+- Name-resolution visitor resolves identifiers and scopes.
+- Type-check visitor determines types and emits diagnostics.
+- Evaluation visitor computes results in context.
+- Pretty-print visitor produces formatted text.
+- Code-generation visitor translates AST or IR to target.
 
-Đây là một cách tổ chức tham khảo. Một DSL nhỏ có thể bỏ bớt bước; một hệ thống lớn có thể thêm IR, optimizer hoặc nhiều backend. Không cần ép mọi dự án dùng đủ tất cả thành phần.
+This is a reference organization. A small DSL can drop steps; a large system can add IR, an optimizer, or multiple backends. There is no need to force every project to use every component.
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-1. Phân biệt parse tree và AST.
-2. Visitor tách thao tác khỏi cấu trúc node bằng cơ chế nào?
-3. Vì sao generic Visitor hữu ích trong Java?
-4. Phân biệt pre-order và post-order traversal.
-5. Listener nhận callback enter và exit theo thứ tự nào?
-6. Vì sao Listener thường dùng stack hoặc map để tổng hợp kết quả?
-7. Nêu ưu điểm của Visitor khi cần short-circuit.
-8. Khi nào Listener phù hợp để thu thập khai báo và quản lý scope?
-9. Có thể kết hợp Listener và Visitor trong cùng pipeline DSL như thế nào?
-10. Vì sao cần giữ source location trong AST hoặc parse context?
-11. Cần kiểm thử những gì khi grammar thay đổi?
-12. Làm thế nào để tránh lỗi state khi tái sử dụng Listener?
+1. Distinguish a parse tree from an AST.
+2. By what mechanism does Visitor separate operations from node structure?
+3. Why are generic Visitors useful in Java?
+4. Distinguish pre-order and post-order traversal.
+5. In what order do Listeners receive enter and exit callbacks?
+6. Why do Listeners typically use a stack or map to aggregate results?
+7. State the advantage of Visitor when short-circuiting is needed.
+8. When is a Listener suitable for collecting declarations and managing scopes?
+9. How can Listeners and Visitors be combined in the same DSL pipeline?
+10. Why is it necessary to keep source locations in the AST or parse context?
+11. What must be tested when the grammar changes?
+12. How can state bugs be avoided when reusing a Listener?
 
-Khi lựa chọn Visitor hoặc Listener, hãy bắt đầu từ công việc cần thực hiện trên cây. Nếu cần kết quả có kiểu và quyền điều khiển traversal, Visitor thường thuận tiện. Nếu cần phản ứng theo sự kiện enter/exit trong một lượt duyệt do walker điều khiển, Listener thường tự nhiên hơn. Điều quan trọng là giữ rõ trách nhiệm, trạng thái và ngữ nghĩa của từng bước xử lý.
+When choosing Visitor or Listener, start from the work to be performed on the tree. If typed results and traversal control are needed, Visitor is usually convenient. If reacting to enter/exit events in a walker-controlled pass is needed, Listener is often more natural. What matters is keeping the responsibility, state, and semantics of each processing step clear.

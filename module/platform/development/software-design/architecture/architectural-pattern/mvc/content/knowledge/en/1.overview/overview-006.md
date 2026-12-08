@@ -1,89 +1,89 @@
-# Phân biệt mẫu kiến trúc giao diện và kiến trúc toàn hệ thống
+# Distinguishing UI Architectural Patterns from System-Wide Architecture
 
-## Mục tiêu
+## Goal
 
-MVC (Model–View–Controller) tổ chức cách một ứng dụng tiếp nhận tương tác, xử lý dữ liệu liên quan và tạo phản hồi cho người dùng. Nó giúp tách trạng thái và nghiệp vụ, phần trình bày, cùng phần điều phối đầu vào thành những trách nhiệm dễ hiểu và dễ kiểm thử.
+MVC (Model–View–Controller) organizes how an application receives interactions, processes related data, and produces responses for users. It helps separate state and business logic, presentation, and input coordination into understandable and testable responsibilities.
 
-Tuy nhiên, MVC chỉ giải quyết một phạm vi kiến trúc nhất định. Kiến trúc toàn hệ thống còn phải xác định các thành phần lớn của sản phẩm, ranh giới giữa chúng, cách chúng giao tiếp, cách dữ liệu được lưu trữ, cách hệ thống được triển khai và cách hệ thống đáp ứng những yêu cầu như bảo mật, khả năng mở rộng và độ tin cậy.
+However, MVC addresses only a specific architectural scope. System-wide architecture must also define the major components of a product, boundaries between them, how they communicate, how data is stored, how the system is deployed, and how the system satisfies requirements such as security, scalability, and reliability.
 
-Hiểu rõ hai phạm vi này giúp chọn đúng công cụ cho đúng quyết định: dùng MVC để tổ chức luồng tương tác của một ứng dụng web, đồng thời đặt ứng dụng đó vào một kiến trúc tổng thể phù hợp với sản phẩm.
+Understanding these two scopes helps choose the right tool for the right decision: using MVC to organize the interaction flow of a web application while placing that application inside an overall architecture suited to the product.
 
-## 1. Hai khái niệm ở hai phạm vi khác nhau
+## 1. Two Concepts at Two Different Scopes
 
-### Mẫu kiến trúc giao diện
+### UI Architectural Pattern
 
-Mẫu kiến trúc giao diện mô tả cách tổ chức phần mềm trực tiếp phục vụ tương tác với người dùng hoặc với một giao diện lập trình. Nó trả lời những câu hỏi như:
+A UI architectural pattern describes how to organize software that directly serves interactions with users or with a programming interface. It answers questions such as:
 
-- Thành phần nào tiếp nhận yêu cầu từ trình duyệt?
-- Dữ liệu nào được đưa vào xử lý và dữ liệu nào được dùng để hiển thị?
-- Quy tắc nghiệp vụ được gọi ở đâu?
-- Ai quyết định nội dung phản hồi và cách trình bày lỗi?
-- Làm thế nào để kiểm thử riêng việc xử lý yêu cầu và việc hiển thị?
+- Which component receives requests from the browser?
+- Which data is passed into processing and which data is used for display?
+- Where are business rules invoked?
+- Who decides response content and how errors are presented?
+- How can request handling and display be tested separately?
 
-MVC là một mẫu kiến trúc thường được dùng ở phạm vi này. Nó phân chia trách nhiệm thành Model, View và Controller. Mỗi thành phần có vai trò riêng, nhưng phối hợp để hoàn tất một tương tác.
+MVC is an architectural pattern commonly used at this scope. It divides responsibilities into Model, View, and Controller. Each component has its own role, yet they collaborate to complete an interaction.
 
-Trong ứng dụng web, MVC thường được hiện thực theo luồng request–response: Controller nhận HTTP request, gọi phần xử lý phù hợp, chuẩn bị dữ liệu và trả về View hoặc một biểu diễn phản hồi như JSON. Cách hiện thực này có thể khác một số mô tả MVC cổ điển, nơi View quan sát thay đổi của Model và cập nhật khi trạng thái thay đổi.
+In web applications, MVC is typically implemented along a request–response flow: the Controller receives an HTTP request, invokes appropriate processing, prepares data, and returns a View or a response representation such as JSON. This implementation can differ from some classic MVC descriptions where the View observes Model changes and updates when state changes.
 
-### Kiến trúc toàn hệ thống
+### System-Wide Architecture
 
-Kiến trúc toàn hệ thống mô tả cấu trúc và những quyết định kỹ thuật chi phối toàn bộ sản phẩm. Nó trả lời các câu hỏi ở phạm vi rộng hơn:
+System-wide architecture describes the structure and technical decisions governing the entire product. It answers broader questions:
 
-- Hệ thống gồm những ứng dụng, dịch vụ, tiến trình hoặc mô-đun nào?
-- Ranh giới trách nhiệm và quyền sở hữu dữ liệu nằm ở đâu?
-- Các thành phần giao tiếp qua HTTP, RPC, hàng đợi hay sự kiện?
-- Hệ thống triển khai thành một ứng dụng, nhiều dịch vụ hay nhiều tiến trình?
-- Cần đáp ứng yêu cầu về tải, độ trễ, tính sẵn sàng, khả năng phục hồi và bảo mật như thế nào?
-- Các thành phần phụ thuộc vào nhau ra sao và thay đổi được phát hành như thế nào?
+- Which applications, services, processes, or modules make up the system?
+- Where do responsibility boundaries and data ownership lie?
+- Do components communicate over HTTP, RPC, queues, or events?
+- Is the system deployed as one application, multiple services, or multiple processes?
+- How must load, latency, availability, resilience, and security requirements be met?
+- How do components depend on each other and how are changes released?
 
-Ví dụ, một sản phẩm có thể được xây dựng theo kiến trúc layered monolith, modular monolith hoặc microservices. Mỗi lựa chọn quyết định cách chia hệ thống và cách triển khai. Bên trong một mô-đun hoặc một dịch vụ, nhóm phát triển vẫn có thể dùng MVC để tổ chức phần tiếp nhận và phản hồi yêu cầu.
+For example, a product might be built using a layered monolith, modular monolith, or microservices architecture. Each choice determines how the system is partitioned and deployed. Inside a module or a service, the development team can still use MVC to organize request reception and response handling.
 
-### So sánh nhanh
+### Quick Comparison
 
-| Khía cạnh | Mẫu kiến trúc giao diện như MVC | Kiến trúc toàn hệ thống |
+| Aspect | UI Architectural Pattern such as MVC | System-Wide Architecture |
 |---|---|---|
-| Phạm vi | Một luồng tương tác, một ứng dụng giao diện hoặc một lớp tiếp nhận yêu cầu | Toàn bộ sản phẩm và các thành phần vận hành của nó |
-| Câu hỏi chính | Ai nhận đầu vào, điều phối xử lý và trình bày kết quả? | Hệ thống gồm những phần nào và chúng phối hợp ra sao? |
-| Đơn vị tổ chức | Model, View, Controller và các thành phần hỗ trợ | Ứng dụng, dịch vụ, mô-đun, kho dữ liệu, cổng tích hợp, hàng đợi và hạ tầng |
-| Quyết định tiêu biểu | Cấu trúc controller, hợp đồng form, view model, cách trả lỗi | Ranh giới dịch vụ, giao thức, quyền sở hữu dữ liệu, triển khai và mở rộng |
-| Chất lượng được quan tâm trực tiếp | Khả năng bảo trì, kiểm thử và thay đổi luồng tương tác | Hiệu năng tổng thể, độ tin cậy, bảo mật, khả năng mở rộng và vận hành |
-| Ví dụ | Spring MVC xử lý yêu cầu đăng ký khóa học | Một nền tảng học tập gồm web app, dịch vụ thanh toán, dịch vụ thông báo và cơ sở dữ liệu |
+| Scope | An interaction flow, a UI application, or a request-handling layer | The entire product and its operational components |
+| Key Question | Who receives input, coordinates processing, and presents results? | What parts make up the system and how do they collaborate? |
+| Organizational Units | Model, View, Controller, and supporting components | Applications, services, modules, data stores, integration gateways, queues, and infrastructure |
+| Typical Decisions | Controller structure, form contracts, view models, error responses | Service boundaries, protocols, data ownership, deployment, and scaling |
+| Directly Targeted Qualities | Maintainability, testability, and changeability of interaction flows | Overall performance, reliability, security, scalability, and operations |
+| Example | Spring MVC handling a course registration request | A learning platform comprising a web app, payment service, notification service, and databases |
 
-Hai phạm vi có liên hệ nhưng không thay thế nhau. Một quyết định MVC không tự quyết định hệ thống phải dùng microservices, cơ sở dữ liệu nào hoặc triển khai ở đâu.
+The two scopes are related but do not replace each other. An MVC decision does not itself decide whether the system must use microservices, which database to use, or where to deploy.
 
-## 2. MVC tổ chức một tương tác như thế nào?
+## 2. How Does MVC Organize an Interaction?
 
-Ba thành phần của MVC có thể được hiểu qua trách nhiệm và ranh giới của chúng.
+The three components of MVC can be understood through their responsibilities and boundaries.
 
-### Model — trạng thái và quy tắc liên quan đến dữ liệu
+### Model — State and Data-Related Rules
 
-Model đại diện cho dữ liệu mà ứng dụng làm việc cùng và các quy tắc nghiệp vụ gắn với dữ liệu đó. Trong một ứng dụng đăng ký khóa học, những khái niệm như Khóa học, Học viên, Đăng ký và Sức chứa lớp thuộc miền nghiệp vụ.
+The Model represents data the application works with and business rules tied to that data. In a course registration application, concepts such as Course, Student, Registration, and Class Capacity belong to the business domain.
 
-Model không nên bị hiểu đơn giản là một lớp ánh xạ trực tiếp tới một bảng cơ sở dữ liệu. Tùy framework và cách tổ chức ứng dụng, từ “model” có thể được dùng cho nhiều loại đối tượng:
+The Model should not be understood simply as a class mapped directly to a database table. Depending on the framework and application organization, the word "model" can be used for several kinds of objects:
 
-- Domain model biểu diễn khái niệm và quy tắc nghiệp vụ.
-- Persistence entity biểu diễn dữ liệu được lưu trữ.
-- Request DTO hoặc form object nhận dữ liệu người dùng gửi lên.
-- View model chứa đúng dữ liệu mà màn hình cần trình bày.
+- Domain model representing business concepts and rules.
+- Persistence entity representing stored data.
+- Request DTO or form object receiving user-submitted data.
+- View model containing just the data a screen needs to present.
 
-Những đối tượng này có thể liên hệ với nhau, nhưng không nhất thiết phải là cùng một lớp. Dùng một đối tượng duy nhất cho mọi mục đích dễ làm rò rỉ cấu trúc lưu trữ ra giao diện và khiến hợp đồng HTTP phụ thuộc vào chi tiết nội bộ.
+These objects may relate to one another, but they do not have to be the same class. Using a single object for every purpose easily leaks storage structure to the UI and makes HTTP contracts depend on internal details.
 
-### View — trình bày kết quả
+### View — Presenting Results
 
-View chịu trách nhiệm biểu diễn dữ liệu cho người dùng hoặc bên gọi. Với ứng dụng web kết xuất phía máy chủ, View có thể là template HTML. Với API, phần biểu diễn phản hồi có thể là JSON. Với giao diện ứng dụng đơn trang, phần View thường nằm trong frontend và có thể gọi API từ một backend riêng.
+The View is responsible for representing data to the user or caller. For server-rendered web applications, the View may be an HTML template. For APIs, the response representation may be JSON. For single-page application UIs, the View portion usually resides in the frontend and may call APIs from a separate backend.
 
-View nên tập trung vào trình bày. Nó không nên tự truy vấn cơ sở dữ liệu hoặc tự thực thi quy tắc như kiểm tra một lớp học còn chỗ hay không. Khi cần hiển thị thông báo lỗi, View nhận thông tin lỗi đã được chuẩn bị và trình bày theo ngữ cảnh.
+The View should focus on presentation. It should not query the database itself or enforce rules such as checking whether a class still has open seats. When needing to show error messages, the View receives prepared error information and renders it in context.
 
-### Controller — tiếp nhận và điều phối
+### Controller — Receiving and Coordinating
 
-Controller tiếp nhận tương tác, chuyển đầu vào thành dữ liệu có cấu trúc, gọi ca sử dụng hoặc dịch vụ phù hợp, rồi chọn phản hồi cần trả về. Trong web MVC, controller thường gắn với route hoặc HTTP endpoint.
+The Controller receives interactions, turns input into structured data, invokes the appropriate use case or service, and chooses the response to return. In web MVC, a controller is typically bound to routes or HTTP endpoints.
 
-Controller có thể thực hiện kiểm tra đầu vào ở ranh giới, nhưng không nên trở thành nơi chứa toàn bộ nghiệp vụ. Các quy tắc như giới hạn số học viên, điều kiện đăng ký hoặc tính phí nên được xử lý ở lớp nghiệp vụ/domain hoặc application service để có thể tái sử dụng từ nhiều loại giao diện.
+The Controller can perform boundary input validation, but should not become the place holding all business logic. Rules such as student limits, enrollment prerequisites, or fee calculations should be handled in the business/domain layer or an application service so they can be reused across multiple interface types.
 
-### Luồng request–response điển hình
+### Typical Request–Response Flow
 
-Một yêu cầu đăng ký khóa học có thể đi qua các bước sau:
+A course registration request may pass through the following steps:
 
-    Trình duyệt
+    Browser
         |
         | POST /registrations
         v
@@ -92,38 +92,38 @@ Một yêu cầu đăng ký khóa học có thể đi qua các bước sau:
         v
     RegistrationController
         |
-        | kiểm tra cấu trúc đầu vào, gọi ca sử dụng
+        | validate input structure, call use case
         v
     RegistrationService
         |
-        | áp dụng quy tắc nghiệp vụ
+        | apply business rules
         v
     Domain Model / Repository
         |
-        | kết quả xử lý
+        | processing result
         v
     RegistrationController
         |
-        | chuẩn bị View Model hoặc response DTO
+        | prepare View Model or response DTO
         v
     View / JSON Serializer
         |
         v
     HTTP Response
 
-Luồng này cho thấy MVC điều phối một tương tác. Nó không mô tả toàn bộ cách cơ sở dữ liệu được triển khai, dịch vụ thanh toán giao tiếp ra sao hay hệ thống được phân vùng khi tải tăng.
+This flow shows MVC coordinating a single interaction. It does not describe how the database is deployed, how the payment service communicates, or how the system is partitioned when load increases.
 
-## 3. Đặt MVC bên trong kiến trúc lớn hơn
+## 3. Placing MVC Inside a Larger Architecture
 
-Hãy xét một nền tảng học tập có các khả năng xem khóa học, đăng ký, thanh toán và gửi thông báo. Có nhiều cách tổ chức toàn hệ thống:
+Consider a learning platform with capabilities to browse courses, register, pay, and send notifications. There are several ways to organize the whole system:
 
-- Với layered monolith, các chức năng có thể cùng nằm trong một ứng dụng, được phân lớp giao diện, nghiệp vụ và truy cập dữ liệu.
-- Với modular monolith, các chức năng được chia thành mô-đun có ranh giới rõ ràng nhưng vẫn được triển khai cùng một đơn vị.
-- Với microservices, đăng ký, thanh toán và thông báo có thể là các dịch vụ triển khai độc lập, mỗi dịch vụ sở hữu dữ liệu và giao tiếp qua API hoặc sự kiện.
+- With a layered monolith, features can live together in one application, separated into presentation, business, and data access layers.
+- With a modular monolith, features are divided into modules with clear boundaries while still deployed as a single unit.
+- With microservices, registration, payment, and notification can be independently deployed services, each owning its data and communicating via APIs or events.
 
-Trong cả ba phương án, phần web tiếp nhận yêu cầu vẫn có thể dùng MVC. Ví dụ, RegistrationController nhận yêu cầu đăng ký và gọi RegistrationService. Service này có thể là một lớp trong cùng ứng dụng hoặc một thành phần giao tiếp với dịch vụ đăng ký từ xa. Lựa chọn đó thuộc kiến trúc toàn hệ thống.
+In all three options, the web portion receiving requests can still use MVC. For instance, `RegistrationController` receives a registration request and calls `RegistrationService`. That Service may be a class in the same application or a component communicating with a remote registration service. That choice belongs to system-wide architecture.
 
-    Người dùng
+    User
         |
         v
     Web Application
@@ -140,23 +140,23 @@ Trong cả ba phương án, phần web tiếp nhận yêu cầu vẫn có thể 
         |
         +------> Notification Service -> Message Queue
 
-Sơ đồ chỉ minh họa một khả năng tổ chức. Trong một hệ thống monolith, các mô-đun và kho dữ liệu có thể nằm trong cùng một tiến trình hoặc cơ sở dữ liệu. Trong hệ thống phân tán, chúng có thể được triển khai và vận hành độc lập. MVC không áp đặt phương án nào trong số đó.
+The diagram illustrates only one possible organization. In a monolith, modules and data stores may live in the same process or database. In a distributed system, they may be deployed and operated independently. MVC imposes neither option.
 
-Cũng cần phân biệt MVC với kiến trúc frontend/backend. Một frontend đơn trang có thể dùng một mẫu tổ chức giao diện riêng ở phía trình duyệt, trong khi backend cung cấp REST API. Backend có thể dùng MVC để tổ chức controller và phần phản hồi, hoặc dùng một cách tổ chức khác. Tên MVC trong một framework không có nghĩa toàn bộ frontend, backend và hạ tầng đều đang tuân theo cùng một cấu trúc MVC.
+MVC must also be distinguished from frontend/backend architecture. A single-page frontend may use its own UI organization pattern in the browser while the backend provides a REST API. The backend may use MVC to organize controllers and response parts, or use another organization. The name MVC in a framework does not mean the entire frontend, backend, and infrastructure follow the exact same MVC structure.
 
-## 4. Ví dụ: xử lý biểu mẫu đăng ký khóa học
+## 4. Example: Processing a Course Registration Form
 
-Giả sử người học gửi biểu mẫu đăng ký gồm mã khóa học và mã học viên.
+Suppose a learner submits a registration form containing a course ID and a student ID.
 
-**Ở phạm vi MVC**, nhóm phát triển cần xác định:
+**At the MVC scope**, the development team needs to decide:
 
-1. Controller nào nhận yêu cầu POST và ràng buộc dữ liệu biểu mẫu?
-2. Hợp đồng đầu vào có những trường nào, kiểu dữ liệu nào và giới hạn nào?
-3. Thành phần nghiệp vụ nào xác nhận khóa học còn chỗ và học viên đủ điều kiện?
-4. Khi thành công, ứng dụng chuyển hướng hay trả JSON?
-5. Khi thất bại, lỗi trường dữ liệu và lỗi nghiệp vụ được hiển thị thế nào?
+1. Which Controller receives the POST request and binds form data?
+2. What fields, data types, and constraints does the input contract have?
+3. Which business component confirms the course has space and the student is eligible?
+4. On success, does the application redirect or return JSON?
+5. On failure, how are field errors and business errors displayed?
 
-Một controller Spring MVC giản lược có thể trông như sau:
+A simplified Spring MVC controller might look like this:
 
     @Controller
     @RequestMapping("/registrations")
@@ -182,70 +182,70 @@ Một controller Spring MVC giản lược có thể trông như sau:
         }
     }
 
-Đây là ví dụ rút gọn để minh họa ranh giới trách nhiệm. RegistrationForm là hợp đồng nhận dữ liệu từ biểu mẫu. Controller nhận và kiểm tra lỗi đầu vào, sau đó gọi RegistrationService. Service và domain model chịu trách nhiệm áp dụng quy tắc đăng ký. View hiển thị biểu mẫu hoặc kết quả.
+This is an abbreviated example illustrating responsibility boundaries. `RegistrationForm` is the contract receiving data from the form. The Controller receives and checks input errors, then calls `RegistrationService`. The Service and domain model are responsible for applying registration rules. The View displays the form or result.
 
-**Ở phạm vi kiến trúc toàn hệ thống**, những câu hỏi khác xuất hiện:
+**At the system-wide architecture scope**, different questions emerge:
 
-- RegistrationService chạy trong cùng ứng dụng web hay là dịch vụ độc lập?
-- Thông tin chỗ trống được quản lý ở dịch vụ khóa học hay dịch vụ đăng ký?
-- Thanh toán được gọi đồng bộ hay phát sự kiện để xử lý sau?
-- Nếu thanh toán thành công nhưng phản hồi bị mất, hệ thống tránh ghi nhận đăng ký hai lần như thế nào?
-- Dữ liệu đăng ký được sao lưu, giám sát và triển khai ra sao?
+- Does `RegistrationService` run inside the same web application or as an independent service?
+- Is seat availability managed in the course service or the registration service?
+- Is payment called synchronously or emitted as an event for later processing?
+- If payment succeeds but the response is lost, how does the system avoid recording duplicate registrations?
+- How is registration data backed up, monitored, and deployed?
 
-Controller không nên tự giải quyết các quyết định phân tán này. Nó gọi một ca sử dụng thông qua hợp đồng rõ ràng; kiến trúc tổng thể quyết định thành phần nào cung cấp hợp đồng và cách lời gọi được thực hiện.
+The Controller should not resolve these distributed decisions itself. It calls a use case through a clear contract; the overall architecture decides which component provides the contract and how the call is executed.
 
-## 5. Hợp đồng dữ liệu, lỗi, bảo mật và kiểm thử ở đúng lớp
+## 5. Data Contracts, Errors, Security, and Testing at the Right Layer
 
-Phân biệt phạm vi kiến trúc giúp đặt từng trách nhiệm vào nơi phù hợp.
+Distinguishing architectural scopes helps put each responsibility in the right place.
 
-| Mối quan tâm | Trong luồng MVC | Ở phạm vi toàn hệ thống |
+| Concern | Inside the MVC Flow | At the System-Wide Scope |
 |---|---|---|
-| Hợp đồng dữ liệu | Form/request DTO, view model, response DTO và quy tắc ràng buộc | Hợp đồng API giữa dịch vụ, schema sự kiện và chính sách tương thích phiên bản |
-| Xử lý lỗi | Lỗi nhập liệu, lỗi nghiệp vụ cần phản hồi cho người dùng, ánh xạ lỗi HTTP | Retry, timeout, circuit breaker, xử lý sự cố liên dịch vụ và quan sát lỗi |
-| Bảo mật | Xác thực đầu vào, kiểm tra quyền trên thao tác, CSRF, escape dữ liệu đầu ra | Danh tính dịch vụ, quản lý bí mật, phân vùng mạng, chính sách truy cập và kiểm toán |
-| Kiểm thử | Unit test cho controller/service, kiểm thử validation và render view | Contract test giữa dịch vụ, integration test, kiểm thử tải và kiểm thử khả năng phục hồi |
+| Data contracts | Form/request DTOs, view models, response DTOs, and validation rules | API contracts between services, event schemas, and version compatibility policies |
+| Error handling | Input errors, business errors to report to users, HTTP error mapping | Retries, timeouts, circuit breakers, cross-service failure handling, and error observability |
+| Security | Input validation, action permission checks, CSRF, output escaping | Service identities, secret management, network segmentation, access policies, and auditing |
+| Testing | Unit tests for controller/service, validation and view rendering tests | Contract tests between services, integration tests, load tests, and resilience tests |
 
-Các lớp cần phối hợp. Ví dụ, controller có thể xác nhận người dùng đã đăng nhập và có quyền gọi thao tác; application service vẫn cần bảo đảm quy tắc nghiệp vụ được thực thi dù thao tác được gọi từ giao diện khác. View phải escape dữ liệu khi hiển thị để tránh chèn mã độc. Ở cấp hệ thống, thông tin xác thực giữa các dịch vụ và quản lý bí mật cần được thiết kế đồng bộ.
+The layers need to work together. For example, the controller can verify the user is logged in and allowed to invoke the action; the application service still needs to ensure business rules are enforced even if the action is called from another interface. The View must escape data when displaying to avoid code injection. At the system level, credentials between services and secret management must be designed coherently.
 
-Một cách phân lớp thường gặp là:
+A common layering approach is:
 
-- Controller xử lý giao thức và đầu vào của giao diện.
-- Application service điều phối ca sử dụng.
-- Domain model thực thi các quy tắc nghiệp vụ cốt lõi.
-- Repository hoặc adapter đảm nhiệm việc truy cập hệ thống lưu trữ hay dịch vụ bên ngoài.
-- View hoặc serializer tạo biểu diễn phản hồi.
+- Controller handles protocol and UI input.
+- Application service coordinates the use case.
+- Domain model enforces core business rules.
+- Repository or adapter handles access to storage systems or external services.
+- View or serializer builds the response representation.
 
-Cấu trúc cụ thể có thể thay đổi theo framework. Điều quan trọng là hợp đồng và trách nhiệm rõ ràng, không phải số lượng lớp hay tên package.
+Specific structure can vary by framework. What matters is clear contracts and responsibilities, not class count or package names.
 
-## 6. Những nhầm lẫn thường gặp
+## 6. Common Misconceptions
 
-**“Dùng MVC nghĩa là hệ thống đã có kiến trúc hoàn chỉnh.”**  
-Không đúng. MVC giúp tổ chức một phần luồng tương tác. Hệ thống vẫn cần quyết định về phân lớp, mô-đun, dữ liệu, tích hợp, triển khai và vận hành.
+**"Using MVC means the system already has a complete architecture."**  
+Incorrect. MVC helps organize part of the interaction flow. The system still needs decisions on layering, modules, data, integration, deployment, and operations.
 
-**“Model chính là cơ sở dữ liệu.”**  
-Không chính xác. Model là khái niệm về trạng thái và quy tắc của ứng dụng. Entity lưu trữ chỉ là một cách biểu diễn dữ liệu; request DTO và view model có mục đích khác.
+**"The Model is the database."**  
+Inaccurate. The Model is a concept of application state and rules. Persistence entities are only one representation of data; request DTOs and view models serve different purposes.
 
-**“Controller nên chứa toàn bộ nghiệp vụ vì nó nhận request.”**  
-Cách làm này khiến controller phình to, khó tái sử dụng và khó kiểm thử. Controller nên điều phối; quy tắc nghiệp vụ thuộc domain hoặc application service phù hợp.
+**"The Controller should contain all business logic because it receives the request."**  
+This approach bloats controllers, making them hard to reuse and hard to test. Controllers should coordinate; business rules belong in appropriate domain or application services.
 
-**“Có ba thành phần MVC thì phải có đúng ba package hoặc ba lớp.”**  
-MVC là cách phân chia trách nhiệm, không phải quy định cứng về cấu trúc thư mục. Một hệ thống có thể có nhiều controller, nhiều view, nhiều model và các lớp hỗ trợ.
+**"Having three MVC components means having exactly three packages or three classes."**  
+MVC is a way of dividing responsibilities, not a rigid rule about directory structure. A system can have many controllers, many views, many models, and supporting classes.
 
-**“MVC quyết định ứng dụng là monolith hay microservices.”**  
-Không. Đây là quyết định ở cấp kiến trúc toàn hệ thống. Một ứng dụng monolith hoặc một dịch vụ trong hệ microservices đều có thể tổ chức phần giao diện bằng MVC.
+**"MVC decides whether the application is a monolith or microservices."**  
+No. That is a system-wide architectural decision. Either a monolith or a service inside a microservices system can organize its interface portion using MVC.
 
-## 7. Cách xác định một quyết định thuộc phạm vi nào
+## 7. How to Determine Which Scope a Decision Belongs To
 
-Khi xem xét một thay đổi, hãy xác định câu hỏi mà thay đổi đó cần trả lời:
+When reviewing a change, identify the question that the change needs to answer:
 
-- Nếu câu hỏi là “form nhận dữ liệu gì?”, “controller nào xử lý route này?”, “màn hình hiển thị lỗi ra sao?” hoặc “view cần dữ liệu nào?”, đó thường là quyết định trong phạm vi MVC.
-- Nếu câu hỏi là “dịch vụ nào sở hữu dữ liệu đăng ký?”, “thanh toán giao tiếp qua API hay sự kiện?”, “dịch vụ được triển khai độc lập thế nào?” hoặc “hệ thống chịu lỗi khi một dịch vụ ngừng hoạt động ra sao?”, đó là quyết định ở cấp kiến trúc toàn hệ thống.
-- Nếu một quyết định chạm cả hai phạm vi, hãy mô tả rõ hợp đồng giữa chúng. Chẳng hạn, MVC có thể trả trạng thái “đang xử lý” cho người dùng, còn kiến trúc hệ thống quyết định việc xử lý đăng ký được thực hiện bất đồng bộ qua hàng đợi.
+- If the question is "what data does the form accept?", "which controller handles this route?", "how does the screen show errors?", or "what data does the view need?", that is usually a decision within the MVC scope.
+- If the question is "which service owns registration data?", "does payment communicate via API or events?", "how is a service deployed independently?", or "how does the system tolerate faults when a service goes down?", that is a decision at the system-wide architecture scope.
+- If a decision touches both scopes, clearly describe the contract between them. For example, MVC may return a "processing" status to the user while the system architecture decides registration processing runs asynchronously via a queue.
 
-Cách phân biệt này giúp tránh đưa chi tiết hạ tầng vào controller hoặc để giao diện tự quyết định các quy tắc thuộc nghiệp vụ và hệ thống.
+This distinction helps avoid putting infrastructure details into controllers or letting the UI decide rules belonging to business logic and the system.
 
-## Kết luận
+## Conclusion
 
-MVC là mẫu kiến trúc tổ chức trách nhiệm trong luồng tương tác: Controller tiếp nhận và điều phối, Model đại diện trạng thái cùng quy tắc liên quan, còn View trình bày kết quả. Kiến trúc toàn hệ thống xác định cấu trúc rộng hơn của sản phẩm, ranh giới thành phần, giao tiếp, dữ liệu, triển khai và các thuộc tính vận hành.
+MVC is an architectural pattern that organizes responsibilities in an interaction flow: the Controller receives and coordinates, the Model represents state along with related rules, and the View presents results. System-wide architecture defines the broader structure of the product, component boundaries, communication, data, deployment, and operational qualities.
 
-MVC có thể là một phần của kiến trúc layered monolith, modular monolith hoặc microservices. Khi thiết kế ứng dụng web, hãy dùng MVC để làm rõ đường đi của request và response; đồng thời đưa ra các quyết định về dịch vụ, dữ liệu và vận hành ở đúng phạm vi kiến trúc toàn hệ thống.
+MVC can be part of a layered monolith, modular monolith, or microservices architecture. When designing web applications, use MVC to clarify the path of requests and responses while making decisions about services, data, and operations at the proper system-wide architecture scope.

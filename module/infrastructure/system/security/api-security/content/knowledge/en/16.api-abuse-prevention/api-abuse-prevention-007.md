@@ -1,399 +1,399 @@
-# Runbook containment mà không làm sập toàn dịch vụ
+# Containment Runbook Without Taking Down the Entire Service
 
-Khi một API bị lạm dụng, phản ứng đầu tiên thường là muốn chặn ngay mọi request đáng ngờ. Nhưng một lệnh chặn quá rộng có thể làm gián đoạn khách hàng hợp lệ, ảnh hưởng nhiều tenant hoặc khiến toàn bộ hệ thống ngừng phục vụ. Ngược lại, chờ xác minh quá lâu có thể để hành vi lạm dụng tiếp tục tiêu tốn tài nguyên, làm lộ dữ liệu hoặc gây thiệt hại nghiệp vụ.
+When an API is abused, the first instinct is often to immediately block every suspicious request. Yet an overly broad block can disrupt legitimate customers, impact multiple tenants, or bring down the entire system. Conversely, waiting too long to verify allows abuse to continue exhausting resources, leaking data, or causing business damage.
 
-Runbook containment cần giúp đội vận hành **giảm tác động của hành vi lạm dụng theo phạm vi nhỏ nhất có thể, theo dõi hiệu quả và mở rộng biện pháp chỉ khi cần**. Mục tiêu là bảo vệ tính bí mật, toàn vẹn và khả dụng của API trong khi duy trì các luồng hợp lệ quan trọng.
+A containment runbook must help operations teams **reduce the impact of abuse within the narrowest effective scope, monitor effectiveness, and broaden measures only when necessary**. The goal is to protect API confidentiality, integrity, and availability while preserving critical legitimate flows.
 
-Ví dụ, một endpoint tìm kiếm bị gọi với tốc độ cao từ một API key. Nếu tắt toàn bộ `search-api`, người dùng của mọi tenant đều mất chức năng tìm kiếm. Nếu chỉ giới hạn key có hành vi bất thường, giảm page size, đặt quota riêng cho endpoint tốn tài nguyên và chuyển các truy vấn nặng sang hàng đợi, hệ thống có thể giảm tải mà vẫn phục vụ phần lớn người dùng.
+For example, a search endpoint is called at high speed by an API key. Turning off the entire `search-api` deprives users of every tenant of search functionality. Limiting only the misbehaving key, reducing page size, setting dedicated quotas for expensive endpoints, and routing heavy queries to a queue reduces load while continuing to serve most users.
 
-Runbook này tập trung vào containment khi có dấu hiệu abuse như brute force, credential stuffing, enumeration, scraping, resource exhaustion, spam, lạm dụng luồng nghiệp vụ hoặc traffic bất thường. Nó cần phối hợp với quy trình incident response chung của tổ chức.
+This runbook focuses on containment during signs of abuse such as brute force, credential stuffing, enumeration, scraping, resource exhaustion, spam, business-flow abuse, or anomalous traffic. It should integrate with the organization's general incident response process.
 
-## 1. Mục tiêu và nguyên tắc containment
+## 1. Containment Goals and Principles
 
-Containment là tập hợp biện pháp tạm thời nhằm ngăn sự cố lan rộng hoặc giảm thiệt hại trong lúc nhóm điều tra nguyên nhân và chuẩn bị khắc phục lâu dài. Containment không nhất thiết là chặn toàn bộ dịch vụ. Một biện pháp tốt phải xác định rõ đối tượng, phạm vi, thời hạn, người chịu trách nhiệm và cách gỡ bỏ.
+Containment is a set of temporary measures intended to stop an incident from spreading or minimize damage while the team investigates the root cause and prepares long-term remediation. Containment does not necessarily mean shutting down the entire service. A sound measure must clearly specify target, scope, duration, owner, and removal criteria.
 
-Các nguyên tắc vận hành:
+Operational principles:
 
-1. **Giới hạn theo phạm vi nhỏ nhất:** ưu tiên một credential, client, principal, tenant, route, action hoặc loại request có dấu hiệu abuse thay vì chặn cả service.
-2. **Bảo vệ luồng quan trọng:** duy trì các endpoint cần thiết cho đăng nhập, thanh toán, hoàn tất giao dịch, health check và các chức năng khôi phục theo thứ tự ưu tiên đã thống nhất.
-3. **Thay đổi có thể quan sát:** mỗi biện pháp phải có metric/log để biết nó đã giảm abuse hay chỉ chuyển traffic sang đường khác.
-4. **Ưu tiên biện pháp có thể đảo ngược:** bắt đầu bằng throttle, quota, challenge hoặc giới hạn tính năng; chỉ dùng block hoặc disable rộng khi mức độ đe dọa đòi hỏi.
-5. **Fail safe theo từng chức năng:** khi hệ thống chống abuse gặp lỗi, endpoint nhạy cảm không được tự động bỏ qua xác thực hoặc authorization; endpoint đọc công khai có thể có chính sách fallback khác.
-6. **Giữ bằng chứng cần thiết:** lưu request ID, principal/client, thời gian, route và reason code; không lưu secret hoặc payload nhạy cảm không cần thiết.
-7. **Đặt thời hạn và điều kiện kết thúc:** containment tạm thời phải có owner, expiry/review time và tiêu chí rollback.
+1. **Minimize scope:** target the specific credential, client, principal, tenant, route, action, or request type exhibiting abuse rather than blocking the entire service.
+2. **Protect critical flows:** keep essential endpoints available for login, payments, transaction completion, health checks, and recovery in agreed priority order.
+3. **Observable changes:** every measure must have metrics/logs showing whether it reduced abuse or simply shifted traffic to another path.
+4. **Prefer reversible measures:** start with throttling, quotas, challenges, or feature restrictions; resort to broad blocks or disabling only when threat severity demands it.
+5. **Fail safe per function:** when anti-abuse systems fail, sensitive endpoints must never bypass authentication or authorization; public read endpoints may use different fallback policies.
+6. **Preserve necessary evidence:** retain request IDs, principal/client, timestamps, routes, and reason codes; avoid storing unnecessary secrets or sensitive payloads.
+7. **Set duration and exit criteria:** temporary containment must have an owner, expiry/review time, and rollback criteria.
 
-Không có một hành động containment an toàn cho mọi tình huống. Chặn IP có thể hữu ích khi nguồn tấn công rõ ràng, nhưng có thể ảnh hưởng người dùng sau NAT, mạng di động hoặc proxy dùng chung. Rate limit theo IP có thể bổ sung cho limit theo user/client/tenant, không nên là chiều duy nhất.
+No single containment action is safe for every scenario. Blocking an IP can help when the attack origin is unambiguous, yet can harm users behind NAT, mobile networks, or shared proxies. IP-based rate limiting should supplement user/client/tenant limits, not serve as the sole dimension.
 
-## 2. Phân biệt sự cố abuse với lưu lượng hợp lệ tăng cao
+## 2. Distinguishing Abuse Incidents from Legitimate Traffic Surges
 
-Traffic tăng không tự động có nghĩa là tấn công. Một chiến dịch marketing, đợt mở bán, lịch đồng bộ, client retry sau outage hoặc một bản phát hành mới có thể làm request tăng đột biến.
+Increased traffic does not automatically mean an attack. Marketing campaigns, flash sales, scheduled syncs, client retries after an outage, or new releases can cause sharp request spikes.
 
-Trước khi containment, hãy đối chiếu nhiều tín hiệu:
+Before containment, cross-check multiple signals:
 
-- **Nguồn gọi:** principal, API key, client ID, tenant, IP/ASN, user-agent và vùng địa lý nếu được phép thu thập.
-- **Mẫu request:** route, method, query pattern, kích thước body, page size, tần suất lặp, số object ID khác nhau và tỷ lệ request thành công.
-- **Tác động:** CPU, memory, database connections, queue depth, latency p95/p99, tỷ lệ timeout, chi phí dịch vụ ngoài và lỗi 4xx/5xx.
-- **Ngữ cảnh thay đổi:** release gần nhất, thay đổi quota, chiến dịch sản phẩm, lịch batch, outage dependency hoặc thay đổi client.
-- **Kết quả bảo mật:** xác thực thất bại, authorization denied, credential bị thu hồi vẫn được dùng, truy cập chéo tenant hoặc hành vi bất thường trong luồng nghiệp vụ.
+- **Caller origin:** principal, API key, client ID, tenant, IP/ASN, user-agent, and geographic region if authorized for collection.
+- **Request patterns:** route, method, query patterns, body size, page size, repetition cadence, distinct object IDs, and success rate.
+- **System impact:** CPU, memory, database connections, queue depth, p95/p99 latency, timeout rate, external service costs, and 4xx/5xx errors.
+- **Change context:** recent releases, quota adjustments, product campaigns, batch schedules, dependency outages, or client updates.
+- **Security outcomes:** authentication failures, authorization denials, continued use of revoked credentials, cross-tenant access, or anomalous business-flow actions.
 
-Một số dấu hiệu thường gặp:
+Common indicators:
 
-| Dấu hiệu | Có thể chỉ ra | Cần xác minh |
+| Indicator | May Point To | What to Verify |
 |---|---|---|
-| Nhiều lần đăng nhập sai trên nhiều tài khoản | Credential stuffing hoặc brute force | Phân bố theo account, client, IP và user-agent; có phải lỗi cấu hình client không |
-| Một principal thử nhiều ID liên tiếp | Enumeration hoặc BOLA probing | ID có tuần tự không, tỷ lệ 403/404, object có thuộc nhiều tenant không |
-| Một API key tạo traffic tăng mạnh trên một route | Key bị lộ hoặc client lỗi | Owner của key, release/client version, nguồn gọi và scope của key |
-| Request hợp lệ nhưng page size/batch rất lớn | Resource exhaustion | CPU/DB time, kích thước response và giới hạn hợp đồng |
-| Nhiều thao tác OTP, đăng ký hoặc hoàn tiền | Lạm dụng business flow | Số tài khoản, recipient, transaction, chi phí và kết quả cuối cùng |
-| Tăng retry đồng loạt sau timeout | Retry storm | Dependency nào lỗi trước, retry policy và backoff của client |
+| Multiple failed logins across many accounts | Credential stuffing or brute force | Distribution by account, client, IP, and user-agent; check if a buggy client is misconfigured |
+| One principal probing consecutive IDs | Enumeration or BOLA probing | Whether IDs are sequential, 403/404 ratios, whether objects span multiple tenants |
+| One API key spiking traffic on a route | Leaked key or buggy client | Key owner, client release/version, calling origin, and key scopes |
+| Valid requests with huge page sizes/batches | Resource exhaustion | CPU/DB time, response sizes, and contractual limits |
+| Surges in OTP, signup, or refund operations | Business-flow abuse | Account counts, recipients, transactions, costs, and final outcomes |
+| Synchronized retry surge after timeouts | Retry storm | Which dependency failed first, client retry policy and backoff |
 
-Nếu bằng chứng còn yếu, có thể bật giám sát tăng cường, giảm giới hạn ở một endpoint nặng hoặc áp dụng challenge có chọn lọc. Tránh chặn diện rộng chỉ dựa trên một IP hoặc một biểu đồ traffic.
+If evidence remains weak, enable heightened monitoring, tighten limits on a single heavy endpoint, or apply selective challenges. Avoid broad blocks based solely on a single IP or traffic graph.
 
-## 3. Mức độ sự cố và mức phản ứng
+## 3. Incident Severity and Response Tiers
 
-Tổ chức nên định nghĩa severity dựa trên tác động thực tế và xu hướng, không chỉ số request. Ví dụ một lượng nhỏ request có thể gây rò rỉ dữ liệu nhạy cảm; ngược lại, một đợt traffic lớn có thể chỉ là client retry và chưa gây ảnh hưởng.
+Organizations should define severity based on real impact and trajectory, not merely request counts. For example, a small number of requests can leak sensitive data; conversely, a large traffic burst might just be client retries causing no real harm yet.
 
-| Mức | Tác động điển hình | Phản ứng ban đầu |
+| Level | Typical Impact | Initial Response |
 |---|---|---|
-| SEV-3 / thấp | Tăng traffic hoặc lỗi giới hạn ở một client; chưa có ảnh hưởng đáng kể | Theo dõi, xác minh nguồn, điều chỉnh quota có phạm vi hẹp |
-| SEV-2 / trung bình | Một endpoint hoặc tenant bị suy giảm; có dấu hiệu abuse lặp lại | Chỉ định incident lead, áp dụng containment theo client/route/tenant, cập nhật thường xuyên |
-| SEV-1 / cao | Nhiều tenant bị ảnh hưởng, nguy cơ lộ dữ liệu, giao dịch trái phép hoặc cạn tài nguyên diện rộng | Incident command, containment khẩn cấp, bảo vệ luồng quan trọng, phối hợp security/ops/product |
+| SEV-3 / Low | Elevated traffic or limit errors on one client; no notable service impact | Monitor, verify origin, apply narrowly scoped quota adjustments |
+| SEV-2 / Medium | One endpoint or tenant degraded; signs of repeated abuse | Assign incident lead, apply containment by client/route/tenant, post regular updates |
+| SEV-1 / High | Multiple tenants affected, data exposure risk, unauthorized transactions, or widespread resource exhaustion | Incident command, urgent containment, protect critical flows, coordinate security/ops/product |
 
-Đây là ví dụ phân loại; dùng định nghĩa severity hiện có của tổ chức nếu đã có. Nếu có nguy cơ mất dữ liệu, truy cập trái phép hoặc thiệt hại tài chính, hãy xử lý như incident bảo mật ngay cả khi availability vẫn bình thường.
+These are example classifications; use your organization's existing severity definitions if available. Whenever there is risk of data loss, unauthorized access, or financial harm, treat it as a security incident even if availability appears normal.
 
-## 4. Vai trò và quyền quyết định
+## 4. Roles and Decision Authority
 
-Một runbook cần nêu rõ ai có quyền thay đổi traffic policy, ai xác minh security impact và ai quyết định rollback. Trong incident lớn, tránh để nhiều người cùng sửa gateway, WAF, application config hoặc quota mà không có một đầu mối điều phối.
+A runbook must state who has authority to modify traffic policies, verify security impact, and decide on rollbacks. During major incidents, avoid having multiple people concurrently editing gateway, WAF, application config, or quotas without a single coordinator.
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 |---|---|
-| Incident lead | Xác định ưu tiên, phân công, duyệt thay đổi phạm vi rộng và điều phối cập nhật |
-| Service owner | Hiểu endpoint, dependency, SLO và tác động tới người dùng |
-| Security responder | Đánh giá dấu hiệu tấn công, credential, authorization và dữ liệu bị ảnh hưởng |
-| SRE/Platform | Thực hiện rate limit, traffic shaping, scaling, circuit breaker và rollback hạ tầng |
-| Product/Customer operations | Xác định luồng quan trọng, khách hàng/tenant bị ảnh hưởng và thông điệp phù hợp |
-| Scribe | Ghi timeline, quyết định, người thực hiện, thay đổi và kết quả |
+| Incident lead | Sets priorities, assigns tasks, approves broad changes, and coordinates updates |
+| Service owner | Understands endpoints, dependencies, SLOs, and user impact |
+| Security responder | Evaluates attack indicators, credentials, authorization, and affected data |
+| SRE/Platform | Implements rate limits, traffic shaping, scaling, circuit breakers, and infrastructure rollbacks |
+| Product/Customer operations | Identifies critical flows, affected customers/tenants, and appropriate messaging |
+| Scribe | Records timeline, decisions, actors, changes, and outcomes |
 
-Với sự cố nhỏ, một người có thể kiêm nhiều vai trò. Tuy nhiên, quyết định block tenant, tắt chức năng thanh toán hoặc thay đổi policy toàn cục cần có người chịu trách nhiệm rõ ràng và ghi lại lý do.
+For minor incidents, one person may wear multiple hats. However, decisions to block a tenant, disable payments, or alter global policies require clear accountability and documented rationale.
 
-## 5. Trình tự containment
+## 5. Containment Sequence
 
-Trình tự dưới đây giúp nhóm phản ứng có hệ thống. Trong sự cố nghiêm trọng, một số bước có thể diễn ra song song, nhưng cần giữ một đầu mối điều phối và ghi nhận mọi thay đổi.
+The sequence below helps teams respond systematically. In severe incidents, steps may run in parallel while maintaining a single coordinator and logging every change.
 
 ```mermaid
 flowchart TD
-    A[Alert hoặc báo cáo abuse] --> B[Phân loại và xác nhận tác động]
-    B --> C[Xác định principal, route, tenant và dependency]
-    C --> D[Chọn biện pháp hẹp, có thể đảo ngược]
-    D --> E[Áp dụng theo canary hoặc phạm vi nhỏ]
-    E --> F{Abuse giảm và SLO còn ổn?}
-    F -->|Có| G[Giữ biện pháp, theo dõi và điều tra]
-    F -->|Không| H[Điều chỉnh phạm vi hoặc biện pháp]
+    A[Abuse alert or report] --> B[Triage and confirm impact]
+    B --> C[Identify principal, route, tenant, and dependencies]
+    C --> D[Choose narrow, reversible measure]
+    D --> E[Apply via canary or small scope]
+    E --> F{Abuse drops and SLOs stable?}
+    F -->|Yes| G[Maintain measure, monitor, and investigate]
+    F -->|No| H[Adjust scope or measure]
     H --> E
-    G --> I[Khắc phục nguyên nhân và xác minh]
-    I --> J[Rollback containment theo tiêu chí]
+    G --> I[Remediate root cause and verify]
+    I --> J[Roll back containment per criteria]
     J --> K[Post-incident review]
 ```
 
-### Bước 1: Ghi nhận và xác định phạm vi
+### Step 1: Record and Scope the Incident
 
-Ghi thời điểm phát hiện, alert/source, service, environment, route, API version và các chỉ số đang bị ảnh hưởng. Xác định request đến từ user, client app, API key, workload hay partner integration.
+Record detection timestamp, alert/source, service, environment, routes, API versions, and affected metrics. Identify whether requests originate from users, client apps, API keys, workloads, or partner integrations.
 
-Tạo incident record và gắn request/trace ID có liên quan. Chụp lại baseline trước containment nếu có thể: traffic, latency, error rate, resource utilization và số lượng request bị chặn. Việc này giúp đánh giá biện pháp sau đó có hiệu quả hay không.
+Create an incident record and attach relevant request/trace IDs. Capture a pre-containment baseline if possible: traffic, latency, error rate, resource utilization, and blocked request count. This helps evaluate whether subsequent measures work.
 
-### Bước 2: Xác định blast radius
+### Step 2: Determine Blast Radius
 
-Trả lời các câu hỏi:
+Answer these questions:
 
-- Chỉ một route hay nhiều endpoint bị ảnh hưởng?
-- Chỉ một client/API key, một user, một tenant hay nhiều tenant?
-- Traffic tập trung ở một vùng, một gateway hay toàn hệ thống?
-- Có dependency dùng chung như database, cache, queue hoặc dịch vụ bên ngoài đang quá tải không?
-- Có dấu hiệu truy cập dữ liệu trái phép, thay đổi dữ liệu hoặc chỉ gây suy giảm availability?
-- Các luồng nào cần được bảo vệ để người dùng vẫn đăng nhập, hoàn tất giao dịch hoặc khôi phục tài khoản?
+- Is only one route or multiple endpoints affected?
+- Is one client/API key, one user, one tenant, or multiple tenants affected?
+- Is traffic concentrated in one region, one gateway, or system-wide?
+- Are shared dependencies like databases, caches, queues, or external services overloaded?
+- Are there signs of unauthorized data access, data modification, or solely availability degradation?
+- Which flows must stay protected so users can still log in, complete transactions, or recover accounts?
 
-Phân biệt nơi phát sinh traffic với nơi chịu tác động. Một endpoint search có thể làm quá tải database dùng chung và ảnh hưởng cả API hồ sơ. Khi đó, containment nên giới hạn truy vấn gây tải ở nguồn hoặc route cụ thể, đồng thời bảo vệ connection pool và dependency dùng chung.
+Distinguish where traffic originates from where impact lands. A search endpoint can overload a shared database and degrade the profiles API too. Containment should limit load-generating queries at the source or specific route while protecting shared connection pools and dependencies.
 
-### Bước 3: Chọn hành động nhỏ nhất có tác dụng
+### Step 3: Pick the Smallest Effective Action
 
-Ưu tiên các biện pháp theo thứ tự gợi ý:
+Prioritize measures in this suggested order:
 
-1. Giảm chi phí mỗi request: page size, batch size, payload size, query depth, timeout hoặc độ đồng thời.
-2. Giới hạn theo principal/client/API key/tenant và action cụ thể.
-3. Làm chậm hoặc xếp hàng request tốn tài nguyên; trả `429` hoặc `503` có `Retry-After` phù hợp.
-4. Challenge hoặc yêu cầu xác thực bổ sung cho nhóm request có rủi ro.
-5. Tạm khóa credential/client cụ thể khi có bằng chứng bị lộ hoặc bị chiếm quyền.
-6. Tắt tạm chức năng hoặc route riêng khi các biện pháp hẹp không đủ.
-7. Chặn vùng traffic rộng hoặc tắt toàn service chỉ khi có nguy cơ nghiêm trọng và không còn biện pháp hẹp đủ hiệu quả.
+1. Reduce per-request cost: page size, batch size, payload size, query depth, timeout, or concurrency.
+2. Limit by specific principal/client/API key/tenant and action.
+3. Slow down or queue resource-intensive requests; return `429` or `503` with appropriate `Retry-After`.
+4. Challenge or require additional verification for risky request groups.
+5. Temporarily lock a specific credential/client when compromise or hijacking is evidenced.
+6. Temporarily disable a specific feature or route when narrower measures prove insufficient.
+7. Block broad traffic ranges or shut down an entire service only when severe risk leaves no effective narrow alternative.
 
-Đây không phải thứ tự cứng. Nếu đang có rò rỉ dữ liệu hoặc giao dịch trái phép, thu hồi credential hay vô hiệu hóa action có thể cần thực hiện ngay. Điều quan trọng là lựa chọn phải gắn với bằng chứng và tác động đã đánh giá.
+This is not a rigid order. If active data exfiltration or unauthorized transactions are occurring, revoking credentials or disabling actions may need to happen immediately. Choices must tie directly to verified evidence and assessed impact.
 
-### Bước 4: Thực hiện có kiểm soát
+### Step 4: Execute with Controls
 
-Khi hệ thống hỗ trợ, áp dụng policy cho một client/tenant nhỏ trước, sau đó mở rộng theo tín hiệu. Kiểm tra cấu hình trước khi publish; xác minh route/method/identity match chính xác; ghi lại thời gian bắt đầu và thời hạn review.
+Where supported, apply policies to one small client/tenant first, then expand based on signals. Validate configurations before publishing; confirm exact route/method/identity matching; log start time and review deadline.
 
-Với thay đổi gateway hoặc WAF, cần kiểm tra thứ tự rule và tránh rule rộng hơn dự kiến. Một deny rule trên `/api/*` có thể vô tình chặn login, webhook, health check hoặc API phục vụ các luồng thiết yếu.
+With gateway or WAF changes, check rule ordering and avoid rules broader than intended. A deny rule on `/api/*` can accidentally block login, webhooks, health checks, or essential APIs.
 
-### Bước 5: Đo hiệu quả và tác dụng phụ
+### Step 5: Measure Effectiveness and Side Effects
 
-Theo dõi đồng thời:
+Monitor concurrently:
 
-- Traffic và tỷ lệ request bị throttle/block theo principal, tenant, route.
-- Latency p95/p99, error rate, timeout và queue depth.
-- Database connections, CPU, memory và saturation của dependency.
-- Tỷ lệ request hợp lệ bị từ chối hoặc bị chậm.
-- Các luồng kinh doanh quan trọng như login, checkout, payment status và account recovery.
-- Dấu hiệu attacker chuyển sang IP, credential, route hoặc API version khác.
+- Traffic and throttle/block rates by principal, tenant, and route.
+- p95/p99 latency, error rates, timeouts, and queue depth.
+- Database connections, CPU, memory, and dependency saturation.
+- Rate of legitimate requests rejected or delayed.
+- Critical business flows such as login, checkout, payment status, and account recovery.
+- Signs of attackers shifting to other IPs, credentials, routes, or API versions.
 
-Một biện pháp chỉ được coi là hiệu quả khi giảm tác động abuse mà không tạo ra mức suy giảm dịch vụ lớn hơn. Nếu số request bị chặn tăng nhưng database vẫn quá tải, cần xem lại liệu nguồn tải có chuyển sang route khác hoặc công việc đã nằm trong queue hay chưa.
+A measure is effective only if it reduces abuse impact without causing greater service degradation. If blocked requests rise yet database load stays high, check whether load shifted to another route or tasks are already queued.
 
-### Bước 6: Khắc phục và gỡ containment
+### Step 6: Remediate and Lift Containment
 
-Khi đã sửa nguyên nhân, kiểm thử bằng traffic mô phỏng hoặc canary, xác minh policy mới và mở lại theo từng phần. Gỡ các rule tạm thời có owner/expiry rõ ràng; giữ lại những kiểm soát đã được chuyển thành policy vận hành lâu dài.
+Once the root cause is fixed, test with simulated or canary traffic, verify updated policies, and reopen incrementally. Remove temporary rules carrying explicit owners/expirations; retain controls promoted into permanent operational policies.
 
-Không xóa log, audit hoặc incident record khi gỡ rule. Ghi lại ai gỡ, lúc nào, lý do và kết quả sau rollback.
+Never delete logs, audits, or incident records when lifting rules. Record who lifted them, when, why, and post-rollback results.
 
-## 6. Các biện pháp containment theo lớp
+## 6. Containment Measures by Layer
 
-### 6.1. Rate limit theo nhiều chiều
+### 6.1. Multi-Dimensional Rate Limiting
 
-Rate limit giới hạn số request trong một khoảng thời gian. Thay vì chỉ giới hạn theo IP, có thể kết hợp nhiều dimension:
+Rate limiting caps requests over a time interval. Instead of limiting solely by IP, combine multiple dimensions:
 
-- Principal/user đã xác thực.
-- Client ID hoặc API key.
-- Tenant hoặc organization.
-- Endpoint/action và HTTP method.
-- IP/subnet/ASN như tín hiệu bổ sung.
-- Loại tài nguyên hoặc chi phí ước tính của request.
+- Authenticated principal/user.
+- Client ID or API key.
+- Tenant or organization.
+- Endpoint/action and HTTP method.
+- IP/subnet/ASN as supplementary signals.
+- Resource type or estimated request cost.
 
-Ví dụ, một user có thể gọi API đọc profile 60 lần/phút nhưng chỉ được tạo 3 yêu cầu gửi OTP trong một khoảng thời gian. Một tenant có thể có quota riêng cho export; một API key đối tác có quota theo hợp đồng. Giới hạn cần phản ánh chi phí và rủi ro của từng action.
+For example, a user may call a profile-read API 60 times/minute yet initiate only 3 OTP requests within a given interval. A tenant can have a dedicated export quota; a partner API key can have a contractual quota. Limits should reflect the cost and risk of each action.
 
-Rate limit theo IP đơn thuần có thể chặn nhiều người dùng hợp lệ sau NAT hoặc bỏ lọt botnet phân tán. Rate limit theo account đơn thuần cũng có thể bị dùng để khóa tài khoản nạn nhân bằng cách cố tình gửi nhiều request. Hãy kết hợp limit, detection và response phù hợp.
+IP-only rate limits can block legitimate users behind NAT or miss distributed botnets. Account-only rate limits can be exploited to lock out victim accounts via deliberate request floods. Combine limits, detection, and appropriate responses.
 
-### 6.2. Quota và ngân sách tài nguyên
+### 6.2. Quotas and Resource Budgets
 
-Rate limit thường đo số request; quota có thể đo lượng tài nguyên hoặc quyền sử dụng trong một kỳ. Ví dụ:
+Rate limits typically measure request counts; quotas can measure resource consumption or usage rights over a period. Examples:
 
-- Số bản ghi được export mỗi ngày.
-- Số SMS/OTP được gửi theo user, tenant hoặc client.
-- Tổng số trang hoặc kích thước dữ liệu trả về.
-- Số tác vụ báo cáo đang chạy đồng thời.
-- Số lần gọi dịch vụ bên ngoài hoặc chi phí ước tính.
+- Number of records exported per day.
+- Number of SMS/OTPs sent per user, tenant, or client.
+- Total pages or bytes returned.
+- Number of concurrently running report jobs.
+- External service calls or estimated cost.
 
-Với endpoint tốn tài nguyên, hãy giới hạn cả kích thước đầu vào lẫn chi phí thực thi. Một request/giây vẫn có thể gây cạn tài nguyên nếu mỗi request chạy truy vấn nặng hoặc tải file rất lớn.
+For resource-heavy endpoints, bound both input sizes and execution costs. Even 1 request/second can exhaust resources if each request runs an expensive query or downloads massive files.
 
-### 6.3. Traffic shaping và queue
+### 6.3. Traffic Shaping and Queues
 
-Traffic shaping điều tiết tốc độ request; queue hấp thụ burst và cho phép xử lý theo năng lực thực tế. Có thể chuyển tác vụ export, báo cáo hoặc xử lý media sang hàng đợi thay vì thực hiện đồng bộ trên request thread.
+Traffic shaping regulates request arrival rates; queues absorb bursts and pace processing to actual capacity. Move exports, reports, or media processing onto queues instead of running synchronously on request threads.
 
-Các điểm cần kiểm soát:
+Control points:
 
-- Giới hạn độ dài queue và số worker đồng thời.
-- Đặt deadline/TTL cho job; loại bỏ job đã lỗi thời.
-- Có quota theo principal/tenant để một khách hàng không chiếm hết worker.
-- Thiết kế idempotency để retry không tạo side effect trùng.
-- Ưu tiên job theo business priority đã định nghĩa.
-- Trả trạng thái job và cho phép client polling với giới hạn phù hợp.
+- Bound queue depth and concurrent workers.
+- Set job deadlines/TTLs; drop stale jobs.
+- Enforce per-principal/tenant quotas so one customer cannot monopolize workers.
+- Design idempotency so retries do not create duplicate side effects.
+- Prioritize jobs according to defined business priorities.
+- Return job status and allow bounded client polling.
 
-Queue không làm biến mất tải; nó chỉ điều tiết thời điểm xử lý. Nếu queue không có giới hạn, attacker có thể chuyển resource exhaustion từ API sang queue storage hoặc worker.
+Queues do not eliminate load; they merely shift when processing occurs. Unbounded queues allow attackers to shift resource exhaustion from API threads onto queue storage or workers.
 
-### 6.4. Challenge và xác thực tăng cường
+### 6.4. Challenges and Step-Up Verification
 
-Với login, đăng ký, gửi OTP hoặc các hành động dễ bị automation, có thể yêu cầu CAPTCHA, proof-of-work, device/risk check hoặc step-up authentication cho nhóm có dấu hiệu bất thường. Challenge cần được áp dụng có chọn lọc để không làm khó toàn bộ người dùng hợp lệ.
+For login, registration, OTP sending, or automation-prone actions, require CAPTCHA, proof-of-work, device/risk checks, or step-up authentication for anomalous groups. Apply challenges selectively so legitimate users are not unduly burdened.
 
-Challenge không thay thế authentication hoặc authorization. Nếu một request đã xác thực nhưng không có quyền truy cập object, CAPTCHA không làm request đó trở nên hợp lệ. Với giao dịch nhạy cảm, step-up cần gắn với action/transaction intent theo policy.
+Challenges do not replace authentication or authorization. If an authenticated request lacks object access permissions, solving a CAPTCHA does not authorize it. For sensitive transactions, step-up must bind to action/transaction intent per policy.
 
-### 6.5. Credential containment
+### 6.5. Credential Containment
 
-Nếu một API key, token hoặc service credential có dấu hiệu bị lộ:
+If an API key, token, or service credential shows signs of compromise:
 
-1. Xác định credential ID/client owner và scope hiện tại.
-2. Đánh giá request đã được chấp nhận và tài nguyên có thể bị truy cập.
-3. Thu hồi hoặc tạm vô hiệu hóa credential cụ thể; không xóa secret khỏi log/repository rồi coi như đã xử lý.
-4. Cấp credential mới qua kênh an toàn nếu client hợp lệ cần tiếp tục hoạt động.
-5. Giảm scope/quota và đặt thời hạn phù hợp cho credential thay thế.
-6. Xác minh request dùng credential cũ bị từ chối ở gateway và service.
+1. Identify credential ID/client owner and current scopes.
+2. Assess accepted requests and potentially accessed resources.
+3. Revoke or temporarily disable the specific credential; never merely remove a secret from logs/repositories and consider the issue resolved.
+4. Issue replacement credentials via secure channels if legitimate clients must continue operating.
+5. Reduce scopes/quotas and set appropriate expirations on replacement credentials.
+6. Verify requests using the old credential are rejected at both gateway and service layers.
 
-Nếu credential dùng chung cho nhiều client, cần xác định tác động trước khi thu hồi. Sau incident, tách credential để lần sau có thể cô lập một client mà không làm gián đoạn toàn bộ tích hợp.
+If a credential is shared across multiple clients, evaluate impact before revoking. Post-incident, separate credentials so future compromises can be isolated per client without disrupting entire integrations.
 
-### 6.6. Tenant/client isolation
+### 6.6. Tenant/Client Isolation
 
-Nếu abuse tập trung ở một tenant, có thể giảm quota, tạm khóa action cụ thể hoặc cách ly job của tenant đó. Tuy nhiên, cần xác minh tenant không bị chiếm tài khoản quản trị và có luồng hỗ trợ để khôi phục.
+If abuse is concentrated in a single tenant, reduce quotas, temporarily lock specific actions, or isolate that tenant's jobs. Verify administrative credentials were not hijacked and maintain support paths for recovery.
 
-Không nên chặn toàn bộ tenant chỉ vì một user có hành vi bất thường nếu có thể vô hiệu hóa principal hoặc API key cụ thể. Ngược lại, nếu credential quản trị tenant bị chiếm quyền và nhiều user bị ảnh hưởng, việc giới hạn một phần tenant có thể cần thiết.
+Avoid blocking an entire tenant because of one misbehaving user if disabling that specific principal or API key suffices. Conversely, if tenant admin credentials are compromised and multiple users are affected, partial tenant restriction may be necessary.
 
-### 6.7. Circuit breaker và bảo vệ dependency
+### 6.7. Circuit Breakers and Dependency Protection
 
-Circuit breaker ngăn service tiếp tục gọi dependency đang lỗi hoặc quá tải. Khi tỷ lệ lỗi/timeout vượt ngưỡng, circuit có thể mở để fail fast, sau đó thử lại có giới hạn ở trạng thái half-open.
+Circuit breakers stop services from calling failing or overloaded dependencies. When error/timeout rates exceed thresholds, the circuit opens to fail fast, then probes via half-open state.
 
-Circuit breaker bảo vệ dependency và thread/connection pool, nhưng có thể khiến chức năng phụ thuộc tạm thời không khả dụng. Nên áp dụng theo dependency/operation cụ thể, định nghĩa fallback phù hợp và không trả dữ liệu giả như thể giao dịch đã thành công.
+Circuit breakers protect dependencies and thread/connection pools, though dependent features become temporarily unavailable. Apply per specific dependency/operation, define proper fallbacks, and never return fake success data as if a transaction succeeded.
 
-Với request retry, dùng exponential backoff có jitter và giới hạn số lần retry. Retry storm có thể khiến một outage nhỏ biến thành sự cố toàn hệ thống.
+For retries, use exponential backoff with jitter and cap retry counts. Retry storms can turn a minor outage into a system-wide failure.
 
-### 6.8. Tạm vô hiệu hóa chức năng riêng
+### 6.8. Temporarily Disabling Specific Features
 
-Nếu một tính năng gây tải lớn hoặc bị khai thác, có thể tắt riêng action đó qua feature flag hoặc gateway policy. Ví dụ, tạm dừng export CSV nhưng vẫn cho xem báo cáo theo trang; tạm dừng gửi OTP qua SMS nhưng giữ kênh xác minh khác nếu policy cho phép.
+If a feature causes heavy load or is actively exploited, disable that specific action via feature flag or gateway policy. For example, pause CSV exports while keeping paginated report viewing active; pause SMS OTP sending while preserving alternate verification channels if policy permits.
 
-Feature flag khẩn cấp cần:
+Emergency feature flags require:
 
-- Phạm vi rõ ràng: route/action/tenant/client/environment.
-- Owner và thời điểm hết hạn/review.
-- Kiểm tra ảnh hưởng đến dependency và business flow.
-- Audit khi bật/tắt và metric cho số request bị ảnh hưởng.
-- Cách khôi phục đã thử trước đó.
+- Clear scope: route/action/tenant/client/environment.
+- Owner and expiration/review timestamp.
+- Dependency and business-flow impact assessment.
+- Auditing on toggle and metrics tracking affected requests.
+- Pre-tested recovery path.
 
-Không dùng một cờ tắt chung cho cả service nếu có thể cô lập chức năng đang bị lạm dụng.
+Never use one global kill switch for an entire service when the abused feature can be isolated.
 
-## 7. Bảo vệ availability khi containment
+## 7. Protecting Availability During Containment
 
-Containment có thể gây tác dụng phụ nếu policy quá rộng hoặc không hiểu dependency. Cần xác định rõ luồng ưu tiên và mức degraded mode có thể chấp nhận.
+Containment can create side effects if policies are overly broad or overlook dependencies. Clearly define priority flows and acceptable degraded modes.
 
-### 7.1. Phân loại endpoint theo mức quan trọng
+### 7.1. Classifying Endpoints by Criticality
 
-Một bảng ví dụ:
+Example table:
 
-| Nhóm endpoint | Ưu tiên vận hành | Biện pháp khi quá tải |
+| Endpoint Group | Operational Priority | Measures Under Overload |
 |---|---|---|
-| Authentication/session refresh | Cao | Giới hạn theo account/client, chống brute force có chọn lọc, giữ đường đăng nhập hợp lệ |
-| Payment/transaction status | Cao | Giữ truy vấn trạng thái; hạn chế tạo giao dịch mới nếu cần và bảo đảm idempotency |
-| Account recovery | Cao nhưng nhạy cảm | Rate limit chặt, chống enumeration, giữ luồng khôi phục an toàn |
-| Search/list | Trung bình | Giảm page size, cache hợp lệ, giới hạn query cost và concurrency |
-| Bulk export/report | Có thể trì hoãn | Queue, quota theo tenant, tạm dừng job mới hoặc giảm worker |
-| Analytics/telemetry phụ trợ | Thấp hơn | Sampling, batch hoặc tạm giảm độ chi tiết |
+| Authentication/session refresh | High | Limit by account/client, selective brute-force protection, keep valid login paths open |
+| Payment/transaction status | High | Keep status queries open; throttle new transaction creation if needed and ensure idempotency |
+| Account recovery | High but sensitive | Strict rate limits, anti-enumeration, keep safe recovery flow available |
+| Search/list | Medium | Reduce page size, serve valid caches, bound query cost and concurrency |
+| Bulk export/report | Deferrable | Queue, tenant quotas, pause new jobs or reduce workers |
+| Auxiliary analytics/telemetry | Lower | Sample, batch, or temporarily reduce granularity |
 
-Ưu tiên phải phù hợp với sản phẩm. Ví dụ, trong hệ thống thanh toán, trạng thái giao dịch có thể cần tiếp tục phục vụ để người dùng không gửi lại giao dịch đã thành công. Trong hệ thống khác, luồng ưu tiên có thể là khôi phục tài khoản hoặc truy cập dữ liệu y tế.
+Priorities must match the product. For instance, in a payment system, transaction status must stay available so users do not resubmit completed transactions. In other systems, priority flows might be account recovery or medical data access.
 
-### 7.2. Degraded mode có chủ đích
+### 7.2. Intentional Degraded Mode
 
-Degraded mode cho phép hệ thống tiếp tục cung cấp phần chức năng cốt lõi khi một số thành phần bị giới hạn. Ví dụ:
+Degraded mode lets the system continue delivering core functionality while limiting secondary components. Examples:
 
-- Tắt export lớn nhưng vẫn cho xem dữ liệu theo trang.
-- Giảm page size và concurrency thay vì chặn mọi request đọc.
-- Trả dữ liệu cache chỉ khi freshness và quyền truy cập cho phép; không phục vụ dữ liệu riêng tư từ cache sai tenant.
-- Tạm dừng tác vụ không khẩn cấp nhưng giữ job đã cam kết hoặc có thể gây mất trạng thái nếu hủy.
-- Giảm tần suất cập nhật dashboard nhưng vẫn giữ luồng giao dịch chính.
+- Disable large exports while allowing paginated data viewing.
+- Reduce page size and concurrency instead of blocking all read requests.
+- Serve cached data only when freshness and authorization permit; never serve private data from cache across tenants.
+- Pause non-urgent tasks while preserving committed jobs or tasks whose cancellation would corrupt state.
+- Reduce dashboard refresh frequency while preserving primary transaction flows.
 
-Degraded mode cần được thiết kế và kiểm thử trước incident. Không nên lần đầu thử chế độ này khi production đang quá tải.
+Degraded modes must be designed and tested before incidents occur. Never test degraded modes for the first time while production is overloaded.
 
-### 7.3. Không để biện pháp chống abuse trở thành DoS nội bộ
+### 7.3. Preventing Anti-Abuse Controls from Becoming an Internal DoS
 
-Các kiểm soát cũng tiêu tốn tài nguyên. Ví dụ, gọi một dịch vụ risk scoring đồng bộ cho mọi request có thể làm risk service thành bottleneck; tạo CAPTCHA challenge cho mọi user có thể làm tăng tải hoặc làm giảm conversion; ghi toàn bộ request body vào log có thể làm đầy storage.
+Controls also consume resources. For example, calling a synchronous risk-scoring service on every request can turn the risk service into a bottleneck; issuing CAPTCHA challenges to every user increases load and hurts conversion; logging full request bodies can fill storage.
 
-Hãy giới hạn chi phí của chính cơ chế chống abuse:
+Cap the cost of anti-abuse mechanisms themselves:
 
-- Cache kết quả policy/risk trong thời gian ngắn khi phù hợp và có invalidation.
-- Giới hạn kích thước log, dùng sampling cho traffic bình thường và giữ audit đầy đủ cho sự kiện quan trọng.
-- Có timeout và circuit breaker cho dependency chống abuse.
-- Tránh gọi nhiều dịch vụ ngoài trong đường xử lý đồng bộ.
-- Đặt quota cho queue, challenge generation và các tác vụ điều tra tự động.
+- Short-lived caching of policy/risk decisions where appropriate with invalidation.
+- Bound log sizes, sample normal traffic, and preserve full audits for critical events.
+- Enforce timeouts and circuit breakers on anti-abuse dependencies.
+- Avoid multiple external service calls in synchronous request paths.
+- Set quotas on queues, challenge generation, and automated investigative jobs.
 
-## 8. Runbook theo tình huống
+## 8. Scenario-Specific Runbooks
 
-Các kịch bản sau là mẫu để điều chỉnh theo kiến trúc và chính sách của tổ chức.
+The following scenarios are templates to adapt to your organization's architecture and policies.
 
-### 8.1. Credential stuffing hoặc brute force đăng nhập
+### 8.1. Login Credential Stuffing or Brute Force
 
-**Dấu hiệu:** nhiều lần đăng nhập thất bại trên nhiều account, request tập trung vào endpoint login, nguồn gọi phân tán hoặc user-agent tự động.
-
-**Containment:**
-
-1. Xác định account/client/IP pattern và phân biệt lỗi đăng nhập hàng loạt do client lỗi.
-2. Áp rate limit theo account và nguồn gọi với ngưỡng được hiệu chỉnh; tránh khóa tài khoản vĩnh viễn chỉ vì có nhiều lần thử sai.
-3. Áp challenge/risk check cho traffic nghi ngờ; yêu cầu MFA hoặc step-up khi policy chỉ ra rủi ro.
-4. Bảo vệ endpoint recovery để attacker không chuyển sang dò hoặc spam kênh khôi phục.
-5. Theo dõi tỷ lệ đăng nhập hợp lệ bị từ chối, số account bị ảnh hưởng và request chuyển sang endpoint khác.
-6. Nếu credential cụ thể bị xác nhận lộ, thực hiện reset/revoke theo quy trình và thông báo phù hợp.
-
-**Tránh:** chặn toàn bộ dải IP lớn khi nhiều khách hàng hợp lệ dùng chung mạng; khóa hàng loạt account chỉ dựa trên request thất bại.
-
-### 8.2. Enumeration hoặc scraping dữ liệu
-
-**Dấu hiệu:** một principal duyệt nhiều ID, page liên tục, truy vấn với pattern lặp hoặc export lượng lớn dữ liệu.
+**Indicators:** numerous failed logins across multiple accounts, traffic concentrated on login endpoints, distributed sources or automated user-agents.
 
 **Containment:**
 
-1. Kiểm tra authorization log, object/tenant scope và response size.
-2. Giới hạn page size, số trang, tốc độ truy vấn và export theo principal/tenant.
-3. Chặn hoặc thu hẹp credential/client có dấu hiệu bị lạm dụng; giữ endpoint đọc cần thiết cho client hợp lệ.
-4. Kiểm tra dữ liệu có bị truy cập trái phép hay chỉ được đọc trong scope hợp lệ.
-5. Bổ sung detection cho ID enumeration và response pattern; rà soát cache/CDN để không làm lộ dữ liệu riêng tư.
+1. Identify account/client/IP patterns and rule out mass login failures from a buggy client.
+2. Apply calibrated per-account and per-source rate limits; avoid permanently locking accounts solely from failed attempts.
+3. Apply challenges/risk checks to suspicious traffic; require MFA or step-up where policy indicates risk.
+4. Protect recovery endpoints so attackers do not pivot to probing or spamming recovery channels.
+5. Monitor legitimate login rejection rates, impacted account counts, and traffic shifting to other endpoints.
+6. If specific credentials are confirmed leaked, reset/revoke per procedures and notify appropriately.
 
-**Tránh:** chỉ đổi ID sang UUID hoặc chặn URL công khai mà không sửa object authorization.
+**Avoid:** blocking large IP ranges shared by legitimate customers; mass-locking accounts solely from failed requests.
 
-### 8.3. Resource exhaustion từ request hợp lệ
+### 8.2. Data Enumeration or Scraping
 
-**Dấu hiệu:** endpoint trả 200 nhưng latency và DB time tăng, page size lớn, truy vấn sâu, payload nặng hoặc tác vụ CPU-intensive.
-
-**Containment:**
-
-1. Xác định chi phí theo route và tham số; dùng trace để tìm truy vấn hoặc dependency tốn thời gian.
-2. Giới hạn payload, page size, query depth, batch size, timeout và concurrency.
-3. Chuyển công việc nặng sang queue có giới hạn; giảm worker hoặc tạm dừng job không ưu tiên.
-4. Bật cache chỉ khi dữ liệu và authorization scope cho phép.
-5. Theo dõi database pool, queue depth, latency và tỷ lệ request hợp lệ bị từ chối.
-
-**Tránh:** chỉ scale ngang vô hạn khi mỗi request vẫn tạo tải không giới hạn lên database hoặc dịch vụ tính phí.
-
-### 8.4. API key hoặc token bị lộ
-
-**Dấu hiệu:** credential dùng từ client/nguồn lạ, traffic tăng, endpoint nhạy cảm được gọi hoặc key xuất hiện trong repository/log.
+**Indicators:** a principal iterating many IDs, continuous pagination, repetitive query patterns, or large data exports.
 
 **Containment:**
 
-1. Xác định key ID, owner, scope, tenant và các request đã được chấp nhận.
-2. Thu hồi credential bị lộ; xác minh gateway và service từ chối request mới.
-3. Cấp key mới qua secret manager hoặc kênh provisioning an toàn nếu client hợp lệ cần tiếp tục hoạt động.
-4. Giảm scope/quota, tách credential nếu trước đây dùng chung.
-5. Rà soát dữ liệu hoặc action đã bị truy cập, lưu bằng chứng và thông báo theo quy trình.
+1. Inspect authorization logs, object/tenant scopes, and response sizes.
+2. Restrict page sizes, page counts, query rates, and exports per principal/tenant.
+3. Block or constrain abused credentials/clients; keep essential read endpoints running for legitimate clients.
+4. Verify whether unauthorized data was accessed or reads stayed within valid scope.
+5. Add detection for ID enumeration and response patterns; audit caches/CDNs to prevent private data leaks.
 
-**Tránh:** chỉ xóa key khỏi source code hoặc chặn IP hiện tại trong khi credential vẫn còn hiệu lực.
+**Avoid:** merely switching IDs to UUIDs or blocking public URLs without fixing object authorization.
 
-### 8.5. Abuse trên một tenant hoặc partner
+### 8.3. Resource Exhaustion from Valid Requests
 
-**Dấu hiệu:** traffic, export, OTP hoặc transaction bất thường tập trung vào một tenant/client.
-
-**Containment:**
-
-1. Xác minh tenant/client owner và xem credential quản trị có bị chiếm quyền không.
-2. Giới hạn action hoặc quota cụ thể trước khi khóa toàn tenant.
-3. Nếu cần cách ly, giữ các endpoint hỗ trợ, trạng thái giao dịch và recovery theo policy.
-4. Thông báo đầu mối vận hành/partner qua kênh được phê duyệt; không gửi thông tin nhạy cảm qua kênh không an toàn.
-5. Chỉ mở lại khi owner xác nhận nguyên nhân đã được xử lý và policy mới được kiểm chứng.
-
-### 8.6. Retry storm hoặc dependency outage
-
-**Dấu hiệu:** nhiều service retry cùng lúc, queue tăng, timeout lan truyền và circuit breaker mở.
+**Indicators:** endpoints returning 200 while latency and DB time climb, large page sizes, deep queries, heavy payloads, or CPU-intensive tasks.
 
 **Containment:**
 
-1. Xác định dependency lỗi đầu tiên và tạm giảm retry/concurrency ở caller.
-2. Bật exponential backoff có jitter, giới hạn retry và deadline toàn request.
-3. Mở circuit breaker cho operation bị lỗi; trả lỗi có thể retry với `Retry-After` khi phù hợp.
-4. Giữ endpoint không phụ thuộc vào dependency đó nếu có thể.
-5. Không replay các giao dịch không idempotent; kiểm tra idempotency key và trạng thái trước khi retry.
+1. Profile cost per route and parameter; trace expensive queries or dependencies.
+2. Bound payload, page size, query depth, batch size, timeouts, and concurrency.
+3. Offload heavy work to bounded queues; scale down workers or pause low-priority jobs.
+4. Enable caching only where data and authorization scopes permit.
+5. Monitor database pools, queue depth, latency, and legitimate request rejection rates.
 
-**Tránh:** tăng retry hoặc restart hàng loạt service mà không giảm áp lực lên dependency đang lỗi.
+**Avoid:** blindly scaling horizontally indefinitely when each request still imposes unbounded load on databases or metered services.
 
-## 9. Ví dụ quyết định containment theo từng lớp
+### 8.4. Compromised API Key or Token
 
-Giả sử `POST /api/reports/export` tăng từ 20 lên 1.500 request/phút. Database CPU tăng, queue export đầy và người dùng vẫn cần xem báo cáo cơ bản.
+**Indicators:** credentials used from unfamiliar clients/origins, traffic spikes, sensitive endpoint calls, or keys exposed in repositories/logs.
 
-Một kế hoạch containment có thể là:
+**Containment:**
 
-| Phạm vi | Hành động | Lý do |
+1. Identify key ID, owner, scopes, tenant, and accepted requests.
+2. Revoke compromised credentials; confirm both gateway and services reject subsequent requests.
+3. Provision new keys via secret manager or secure channels if legitimate clients need continuity.
+4. Narrow scopes/quotas and separate credentials if previously shared.
+5. Audit accessed data or actions, preserve evidence, and notify per procedures.
+
+**Avoid:** merely deleting keys from source code or blocking current IPs while the credential remains active.
+
+### 8.5. Abuse Within a Single Tenant or Partner
+
+**Indicators:** anomalous traffic, exports, OTPs, or transactions concentrated on one tenant/client.
+
+**Containment:**
+
+1. Verify tenant/client owner and check whether admin credentials were hijacked.
+2. Limit specific actions or quotas before locking the entire tenant.
+3. If isolation is needed, preserve support, transaction status, and recovery endpoints per policy.
+4. Notify operations/partner contacts via approved channels; never send sensitive info over insecure channels.
+5. Reopen only after the owner confirms remediation and updated policies are verified.
+
+### 8.6. Retry Storm or Dependency Outage
+
+**Indicators:** multiple services retrying simultaneously, growing queues, cascading timeouts, and open circuit breakers.
+
+**Containment:**
+
+1. Identify the first failing dependency and temporarily curb caller retries/concurrency.
+2. Enable exponential backoff with jitter, retry caps, and end-to-end request deadlines.
+3. Open circuit breakers on failing operations; return retryable errors with `Retry-After` where appropriate.
+4. Keep endpoints independent of the failing dependency operational where possible.
+5. Never replay non-idempotent transactions; verify idempotency keys and state before retrying.
+
+**Avoid:** increasing retries or mass-restarting services without relieving pressure on the failing dependency.
+
+## 9. Example Layered Containment Decisions
+
+Suppose `POST /api/reports/export` jumps from 20 to 1,500 requests/minute. Database CPU spikes, the export queue fills up, and users still need to view basic reports.
+
+A containment plan might look like:
+
+| Scope | Action | Rationale |
 |---|---|---|
-| Endpoint export | Giảm concurrency và giới hạn số bản ghi mỗi job | Giảm chi phí mỗi request |
-| Client/API key bất thường | Hạ quota tạm thời hoặc revoke nếu key bị lộ | Cô lập nguồn traffic đã xác định |
-| Tenant | Áp quota export riêng theo hợp đồng và baseline | Tránh một tenant chiếm worker của tenant khác |
-| Queue | Giới hạn depth, ưu tiên job đã được chấp nhận và loại job hết hạn | Ngăn queue tăng vô hạn |
-| Reports read API | Giữ read-only với page size thấp hơn | Duy trì chức năng cơ bản |
-| Database | Giới hạn connection/concurrency cho export worker | Bảo vệ dependency dùng chung |
+| Export endpoint | Lower concurrency and cap records per job | Reduce per-request cost |
+| Abnormal client/API key | Temporarily lower quota or revoke if compromised | Isolate identified traffic source |
+| Tenant | Enforce per-tenant export quota aligned with contract and baseline | Prevent one tenant from starving other tenants' workers |
+| Queue | Cap depth, prioritize accepted jobs, drop expired jobs | Prevent unbounded queue growth |
+| Reports read API | Keep read-only active with smaller page size | Maintain core functionality |
+| Database | Limit connections/concurrency for export workers | Protect shared dependency |
 
-Sau khi áp dụng, nhóm theo dõi queue depth, database CPU, latency của read API, tỷ lệ export thành công và số request bị throttle. Nếu export traffic vẫn cao từ nhiều client nhưng không có dấu hiệu chiếm quyền, có thể đó là nhu cầu hợp lệ tăng cao; khi đó cần mở rộng năng lực hoặc điều chỉnh quota theo kế hoạch thay vì tiếp tục block.
+After applying, the team monitors queue depth, database CPU, read API latency, export success rates, and throttled request counts. If export traffic remains high across multiple clients with no signs of compromise, it may reflect genuine increased demand; scale capacity or adjust quotas as planned rather than continuing to block.
 
-## 10. Cách thiết kế rule containment an toàn
+## 10. Designing Safe Containment Rules
 
-Một rule vận hành nên mô tả rõ điều kiện match và phạm vi ảnh hưởng. Ví dụ cấu hình minh họa:
+An operational rule should clearly specify match conditions and impact scope. Illustrative configuration example:
 
 ```yaml
 ruleId: temporary-export-throttle-2026-11
@@ -413,47 +413,47 @@ expiresAt: 2026-11-18T14:00:00Z
 reviewAt: 2026-11-18T13:30:00Z
 ```
 
-Đây là ví dụ minh họa, không phải schema của gateway cụ thể. Trong thực tế cần xác định rõ:
+This is an illustrative example, not a specific gateway's schema. In practice, clearly define:
 
-- Rule match theo route đã chuẩn hóa, method và identity nào.
-- Giới hạn có dùng token bucket, fixed window, sliding window hay thuật toán khác.
-- Limit được chia sẻ giữa instance hay mỗi instance có bucket riêng.
-- Hành vi khi rate-limit store hoặc policy service không khả dụng.
-- Response có `Retry-After` và mã lỗi ổn định để client xử lý hay không.
-- Thời hạn, người sở hữu, lý do và cách rollback.
+- Exact normalized route, method, and identity matched by the rule.
+- Whether limits use token bucket, fixed window, sliding window, or another algorithm.
+- Whether limits are shared across instances or per-instance buckets.
+- Behavior when the rate-limit store or policy service is unavailable.
+- Whether responses include `Retry-After` and stable error codes for client handling.
+- Expiration, owner, reason, and rollback procedure.
 
-Nếu mỗi gateway instance giữ counter riêng, tổng quota thực tế có thể cao hơn dự kiến khi scale ngang. Nếu dùng distributed counter, store có thể trở thành dependency mới; cần timeout, fallback và bảo vệ nó khỏi quá tải.
+If each gateway instance maintains local counters, total effective quota can exceed expectations during horizontal scaling. If using distributed counters, the store becomes a new dependency requiring timeouts, fallbacks, and overload protection.
 
-## 11. Gỡ bỏ containment và phục hồi dịch vụ
+## 11. Lifting Containment and Restoring Service
 
-Không nên giữ rule khẩn cấp vô thời hạn. Khi nguyên nhân đã được sửa hoặc rủi ro giảm, thực hiện rollback theo từng bước:
+Emergency rules must not remain indefinitely. Once root cause is fixed or risk subsides, roll back incrementally:
 
-1. Xác nhận bản sửa đã được triển khai và kiểm thử trên canary hoặc phạm vi nhỏ.
-2. Xác minh credential, permission, validation, quota hoặc dependency liên quan đã hoạt động đúng.
-3. Nới một giới hạn tại một thời điểm; quan sát traffic và SLO trước khi nới tiếp.
-4. Gỡ block/throttle tạm thời đã hết mục đích; giữ lại policy lâu dài đã được review.
-5. Kiểm tra job tồn đọng, request retry, giao dịch pending và dữ liệu có thể cần đối soát.
-6. Thông báo cho service owner/tenant/partner nếu có thay đổi ảnh hưởng họ.
-7. Đóng incident khi đã đáp ứng tiêu chí phục hồi và các action item có owner.
+1. Confirm fixes are deployed and verified on canary or narrow scope.
+2. Verify related credentials, permissions, validation, quotas, or dependencies work properly.
+3. Relax one limit at a time; observe traffic and SLOs before relaxing further.
+4. Remove expired temporary blocks/throttles; retain reviewed long-term policies.
+5. Check queued jobs, retried requests, pending transactions, and data needing reconciliation.
+6. Notify service owners/tenants/partners if changes affect them.
+7. Close the incident once recovery criteria are met and action items have owners.
 
-Nếu mở lại gây tái phát abuse, quay lại trạng thái containment trước đó và cập nhật giả thuyết. Không nên xóa rule hoặc thay đổi hàng loạt chỉ để đưa dashboard về màu xanh.
+If reopening triggers recurring abuse, revert to the prior containment state and update hypotheses. Never delete rules or make bulk changes solely to turn dashboards green.
 
-## 12. Ghi nhận bằng chứng và bảo vệ dữ liệu
+## 12. Preserving Evidence and Protecting Data
 
-Trong quá trình containment, cần giữ đủ thông tin để xác định nguyên nhân và phạm vi ảnh hưởng:
+During containment, retain enough information to determine root cause and impact scope:
 
-- Timestamp đồng bộ, request ID/trace ID và service/version.
-- Principal/client/API key ID đã được định danh; không ghi secret.
-- Route template, method, status, latency, kích thước và reason code.
-- Kết quả authentication/authorization và quota decision.
-- Rule đã bật/tắt, người thực hiện, thời điểm, lý do và kết quả.
-- Dữ liệu về resource utilization và dependency saturation.
+- Synchronized timestamps, request IDs/trace IDs, and service/version.
+- Identified principal/client/API key IDs; never log secrets.
+- Route template, method, status, latency, size, and reason code.
+- Authentication/authorization outcomes and quota decisions.
+- Enabled/disabled rules, executor, timestamp, reason, and outcome.
+- Resource utilization and dependency saturation metrics.
 
-Không ghi password, access/refresh token, API key, session cookie, private key hoặc toàn bộ payload nhạy cảm. Nếu cần lưu mẫu request để điều tra, hãy mask dữ liệu cá nhân và secret, giới hạn quyền truy cập, mã hóa và đặt thời hạn lưu. Bằng chứng cần được bảo vệ khỏi sửa đổi và chỉ chia sẻ qua kênh được phép.
+Never log passwords, access/refresh tokens, API keys, session cookies, private keys, or full sensitive payloads. If sample requests must be retained for investigation, mask personal data and secrets, restrict access, encrypt, and set retention periods. Evidence must be protected against tampering and shared only through authorized channels.
 
-## 13. Mẫu nhật ký quyết định containment
+## 13. Containment Decision Log Template
 
-Mỗi hành động nên có bản ghi ngắn, đủ để người trực sau hiểu tại sao rule được bật và cách khôi phục:
+Every action should have a concise record so the next on-call engineer understands why the rule exists and how to restore normal state:
 
 ```text
 Incident: INC-2026-041
@@ -471,71 +471,71 @@ Success criteria: queue depth falling; read API p95 back within SLO
 Rollback: remove temporary rule after client fix and canary validation
 ```
 
-Không đưa token, key hoặc dữ liệu cá nhân vào incident note. Mẫu trên chỉ minh họa cách ghi; dùng hệ thống incident management và múi giờ chuẩn của tổ chức.
+Never put tokens, keys, or personal data into incident notes. This template is illustrative; use your organization's incident management system and standard timezone.
 
-## 14. Chỉ số đánh giá containment
+## 14. Metrics for Evaluating Containment
 
-Containment cần được đánh giá bằng cả hiệu quả giảm abuse và mức độ giữ dịch vụ:
+Containment must be evaluated by both abuse reduction and service preservation:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Abuse request rate | Tốc độ request được xác định là abuse trước và sau containment |
-| Block/throttle rate theo scope | Số request bị giới hạn theo principal, client, tenant hoặc route |
-| False-positive rate | Tỷ lệ request hợp lệ bị chặn hoặc throttle |
-| p95/p99 latency | Trải nghiệm của request còn được phục vụ |
-| Error rate theo endpoint | Tác động tới chức năng và client hợp lệ |
-| Dependency saturation | CPU, DB connections, queue depth, memory và external API usage |
-| Critical-flow success rate | Tỷ lệ thành công của login, payment status, recovery hoặc flow ưu tiên |
-| Time to contain | Thời gian từ xác nhận incident đến khi tác động được giới hạn |
-| Time to recover | Thời gian khôi phục dịch vụ về mức chấp nhận được |
+| Abuse request rate | Rate of requests identified as abusive before and after containment |
+| Block/throttle rate by scope | Requests limited per principal, client, tenant, or route |
+| False-positive rate | Proportion of legitimate requests blocked or throttled |
+| p95/p99 latency | Experience of requests still being served |
+| Error rate by endpoint | Impact on features and legitimate clients |
+| Dependency saturation | CPU, DB connections, queue depth, memory, and external API usage |
+| Critical-flow success rate | Success rate of login, payment status, recovery, or priority flows |
+| Time to contain | Elapsed time from incident confirmation to impact containment |
+| Time to recover | Elapsed time to restore service to acceptable levels |
 
-Không tối ưu một chỉ số riêng lẻ. Ví dụ, block rate cao có thể cho thấy rule đang chặn được abuse, nhưng cũng có thể là false positive. Latency giảm trong khi payment success rate giảm mạnh không phải một kết quả containment tốt.
+Never optimize a single metric in isolation. For instance, a high block rate may mean the rule stops abuse, or it may indicate massive false positives. Lower latency while payment success rate plunges is not a successful containment outcome.
 
-## 15. Checklist vận hành khi có API abuse
+## 15. Operational Checklist During API Abuse
 
-- [ ] Ghi nhận incident, thời điểm, service, route, version và người điều phối.
-- [ ] Xác định abuse pattern bằng nhiều tín hiệu; phân biệt với traffic hợp lệ hoặc retry storm.
-- [ ] Xác định principal/client/API key, tenant, IP và dependency chịu ảnh hưởng.
-- [ ] Đánh giá nguy cơ dữ liệu, toàn vẹn giao dịch và availability.
-- [ ] Liệt kê critical flows cần duy trì và các endpoint có thể degraded.
-- [ ] Chọn containment có phạm vi nhỏ nhất và có thể đảo ngược.
-- [ ] Rate limit/quota theo nhiều chiều; không chỉ dựa vào IP.
-- [ ] Giới hạn request cost, payload, page size, batch, concurrency và queue.
-- [ ] Thu hồi credential cụ thể nếu bị lộ; xác minh credential cũ thực sự bị từ chối.
-- [ ] Áp dụng rule qua canary hoặc scope nhỏ khi mức độ incident cho phép.
-- [ ] Theo dõi abuse rate, false positives, SLO, critical-flow success và dependency saturation.
-- [ ] Ghi owner, reason, thời điểm review, expiry và rollback cho mỗi rule tạm thời.
-- [ ] Giữ bằng chứng nhưng mask secret và dữ liệu nhạy cảm.
-- [ ] Sửa nguyên nhân gốc, kiểm thử và mở lại từng bước.
-- [ ] Rà soát job/giao dịch pending và thực hiện post-incident review.
+- [ ] Record incident, timestamp, service, route, version, and coordinator.
+- [ ] Identify abuse pattern using multiple signals; distinguish from legitimate traffic or retry storms.
+- [ ] Identify affected principals/clients/API keys, tenants, IPs, and dependencies.
+- [ ] Assess risks to data, transaction integrity, and availability.
+- [ ] List critical flows to preserve and endpoints suitable for degradation.
+- [ ] Select narrowest effective and reversible containment measures.
+- [ ] Rate limit/quota across multiple dimensions; do not rely solely on IP.
+- [ ] Bound request cost, payload, page size, batch, concurrency, and queues.
+- [ ] Revoke specific compromised credentials; verify old credentials are actively rejected.
+- [ ] Roll out rules via canary or narrow scope where incident severity permits.
+- [ ] Monitor abuse rate, false positives, SLOs, critical-flow success, and dependency saturation.
+- [ ] Record owner, reason, review time, expiry, and rollback for every temporary rule.
+- [ ] Preserve evidence while masking secrets and sensitive data.
+- [ ] Fix root cause, test, and reopen incrementally.
+- [ ] Audit pending jobs/transactions and conduct a post-incident review.
 
-## 16. Diễn tập runbook trước khi cần dùng
+## 16. Practicing the Runbook Before You Need It
 
-Runbook chỉ hữu ích nếu đội vận hành biết cách thực hiện và hệ thống hỗ trợ các hành động được mô tả. Nên diễn tập định kỳ trong staging hoặc môi trường thử nghiệm có kiểm soát:
+A runbook is only useful if operations teams know how to execute it and the system supports the documented actions. Conduct periodic drills in staging or controlled test environments:
 
-- Mô phỏng một API key bị lộ và xác minh chỉ key đó bị thu hồi.
-- Tạo burst traffic trên một route nặng và thử giảm page size/concurrency mà vẫn giữ endpoint đọc.
-- Mô phỏng credential stuffing và đo false-positive với người dùng sau NAT.
-- Làm queue đầy để kiểm tra giới hạn queue, backpressure và ưu tiên job.
-- Làm dependency timeout để xác minh circuit breaker, retry backoff và idempotency.
-- Bật rồi gỡ feature flag khẩn cấp; xác minh không còn rule tạm thời bị quên.
-- Diễn tập khôi phục credential/client/tenant sau khi xác minh nguyên nhân đã được xử lý.
+- Simulate a leaked API key and verify only that key is revoked.
+- Generate burst traffic on a heavy route and test reducing page size/concurrency while keeping read endpoints up.
+- Simulate credential stuffing and measure false positives for users behind NAT.
+- Saturate queues to verify queue bounds, backpressure, and job prioritization.
+- Inject dependency timeouts to verify circuit breakers, retry backoff, and idempotency.
+- Toggle emergency feature flags on and off; confirm no forgotten temporary rules linger.
+- Drill restoring credentials/clients/tenants after verifying root-cause remediation.
 
-Sau diễn tập, cập nhật runbook với command/config thực tế, owner, quyền cần thiết, thời gian lan truyền policy và các phụ thuộc. Không đưa secret hoặc token production vào tài liệu diễn tập.
+After drills, update the runbook with actual commands/configs, owners, required permissions, policy propagation delays, and dependencies. Never put production secrets or tokens into drill documentation.
 
-## 17. Nguyên tắc cần ghi nhớ
+## 17. Key Principles to Remember
 
-Containment tốt làm giảm tác động abuse mà vẫn duy trì những luồng hợp lệ quan trọng. Trước khi chặn, hãy hiểu nguồn traffic, route, tenant, dependency và mức độ thiệt hại. Ưu tiên giới hạn theo principal/client/tenant/action, giảm chi phí mỗi request, điều tiết queue và thu hồi credential cụ thể. Chỉ mở rộng tới route hoặc service lớn hơn khi bằng chứng và tác động yêu cầu.
+Effective containment reduces abuse impact while preserving critical legitimate flows. Before blocking, understand traffic origin, routes, tenants, dependencies, and damage scope. Prioritize limits by principal/client/tenant/action, lower per-request costs, pace queues, and revoke specific credentials. Broaden to larger routes or services only when evidence and impact demand it.
 
-Mỗi rule tạm thời cần phạm vi, owner, reason, metric theo dõi, thời điểm review và cách rollback. Theo dõi cả abuse bị chặn lẫn false positive, latency và tỷ lệ thành công của critical flow. Một biện pháp làm traffic giảm nhưng khiến toàn bộ khách hàng hợp lệ không thể sử dụng dịch vụ có thể tạo ra sự cố mới.
+Every temporary rule requires scope, owner, reason, tracked metrics, review time, and rollback steps. Watch both blocked abuse and false positives, latency, and critical-flow success rates. A measure that drops traffic yet locks out all legitimate customers creates a new outage.
 
-Sau khi khắc phục nguyên nhân, hãy gỡ containment theo từng bước, đối soát request/job/giao dịch đang chờ và chuyển những kiểm soát cần thiết thành policy lâu dài. Runbook cần được diễn tập để đội ngũ có thể hành động nhanh mà không phải thử nghiệm cấu hình rộng trên production trong lúc hệ thống đang bị áp lực.
+After fixing the root cause, lift containment incrementally, reconcile pending requests/jobs/transactions, and promote necessary controls into lasting policies. Runbooks must be rehearsed so teams can act swiftly without experimenting with broad production configurations under pressure.
 
-## Tài liệu tham khảo
+## References
 
 - OWASP API Security Top 10 (2023) — API4:2023 Unrestricted Resource Consumption.
-- OWASP Automated Threats to Web Applications — các dạng automation và abuse pattern.
-- OWASP REST Security Cheat Sheet — giới hạn request, validation và kiểm soát truy cập.
-- Google SRE Workbook — Incident Response, mitigating overload và graceful degradation.
-- RFC 6585 — Additional HTTP Status Codes, bao gồm `429 Too Many Requests`.
-- RFC 9110 — HTTP Semantics, gồm `Retry-After` và các status code liên quan.
+- OWASP Automated Threats to Web Applications — automation types and abuse patterns.
+- OWASP REST Security Cheat Sheet — request limits, validation, and access control.
+- Google SRE Workbook — Incident Response, mitigating overload, and graceful degradation.
+- RFC 6585 — Additional HTTP Status Codes, including `429 Too Many Requests`.
+- RFC 9110 — HTTP Semantics, including `Retry-After` and related status codes.

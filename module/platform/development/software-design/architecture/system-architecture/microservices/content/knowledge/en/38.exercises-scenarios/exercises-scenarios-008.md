@@ -1,44 +1,44 @@
-# Thiết kế bản chiếu phục vụ màn hình tổng hợp nhiều dịch vụ
+# Designing Projections for Multi-Service Composite Screens
 
-> **Chủ đề:** Software Design Architecture → System Architecture → Microservices → Bài tập và tình huống.
+> **Topic:** Software Design Architecture → System Architecture → Microservices → Exercises and Scenarios.
 >
-> **Bài toán:** Một màn hình cần hiển thị thông tin tổng hợp từ nhiều domain như Customer, Order, Payment, Inventory và Fulfillment. Làm sao cung cấp dữ liệu nhanh, dễ truy vấn và đủ mới mà vẫn giữ quyền sở hữu nghiệp vụ ở các service nguồn?
+> **Problem:** A screen must display aggregated information across multiple domains such as Customer, Order, Payment, Inventory, and Fulfillment. How do you deliver data quickly, queryably, and freshly enough while preserving business ownership in the source services?
 >
-> **Ý tưởng cốt lõi:** Thiết kế một **read model / projection** theo nhu cầu đọc của màn hình. Các service nguồn tiếp tục sở hữu trạng thái authoritative; projection nhận dữ liệu qua API, domain events hoặc pipeline được quản lý, biến đổi thành mô hình đọc phù hợp và cung cấp cho UI qua một query interface. Projection là dữ liệu dẫn xuất có freshness, lineage, version, owner và quy trình rebuild rõ ràng.
+> **Core Idea:** Design a **read model / projection** tailored to the screen's reading patterns. Source services continue owning authoritative state; the projection receives data via APIs, domain events, or managed pipelines, transforms it into an optimal read structure, and serves the UI through a query interface. A projection is derived data with explicit freshness, lineage, versioning, ownership, and rebuild procedures.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Chuyển yêu cầu màn hình tổng hợp thành use cases, fields, filters, sorting, pagination và freshness expectations.
-2. Xác định authoritative source cho từng trường dữ liệu và phân biệt dữ liệu gốc, snapshot, projection, cache và dữ liệu suy diễn.
-3. So sánh API composition/BFF với materialized read model, CQRS và hybrid design.
-4. Chọn grain và key của projection sao cho một record phản ánh đúng một đối tượng nghiệp vụ ở một thời điểm xác định.
-5. Thiết kế data contract và event ingestion từ nhiều service mà không cho query service ghi ngược vào domain databases.
-6. Xử lý event duplicate, out-of-order, partial updates, version gaps, tombstones và replay.
-7. Xác định consistency model, freshness SLO, read-your-writes và cách hiển thị dữ liệu stale hoặc chưa đầy đủ.
-8. Thiết kế schema, index, query API, pagination và cache theo workload thực tế của màn hình.
-9. Bảo vệ tenant isolation, authorization, PII, purpose limitation và audit trong read model tổng hợp.
-10. Backfill, rebuild, reconcile và vận hành projection khi nguồn thay schema, broker lag hoặc consumer bị lỗi.
-11. Kiểm thử tính đúng đắn, performance, failure modes và data quality của mô hình đọc.
-12. Triển khai theo từng bước, đo hiệu quả và lựa chọn phương án phù hợp với quy mô hệ thống.
+1. Translate composite screen requirements into use cases, fields, filters, sorting, pagination, and freshness expectations.
+2. Identify the authoritative source for every field and distinguish source data, snapshots, projections, caches, and derived data.
+3. Compare API composition/BFF against materialized read models, CQRS, and hybrid designs.
+4. Choose projection grain and keys so each record accurately represents one business entity at a defined point in time.
+5. Design data contracts and multi-service event ingestion without letting the query service write back into domain databases.
+6. Handle duplicate events, out-of-order arrivals, partial updates, version gaps, tombstones, and replays.
+7. Define consistency models, freshness SLOs, read-your-writes, and how to display stale or incomplete data.
+8. Design schemas, indexes, query APIs, pagination, and caching aligned with real screen workloads.
+9. Enforce tenant isolation, authorization, PII protection, purpose limitation, and auditing in composite read models.
+10. Backfill, rebuild, reconcile, and operate projections across source schema changes, broker lag, or consumer errors.
+11. Test correctness, performance, failure modes, and data quality of read models.
+12. Roll out incrementally, measure effectiveness, and select designs suited to system scale.
 
-Các service, fields, SQL, JSON và số liệu trong bài là ví dụ minh họa. Cần xác định semantics, SLA, classification và technology theo hệ thống thực tế.
+Services, fields, SQL, JSON, and metrics in this lesson are illustrative examples. Establish exact semantics, SLAs, classification, and technologies according to your real system.
 
-## 2. Bối cảnh: một màn hình phải ghép nhiều domain
+## 2. Context: One Screen Aggregating Multiple Domains
 
-Giả sử trang quản trị đơn hàng cần hiển thị:
+Suppose an order administration screen must display:
 
-- Mã đơn, thời điểm tạo, trạng thái đơn và tổng tiền.
-- Tên khách hàng và thông tin liên hệ được phép hiển thị.
-- Trạng thái thanh toán, số tiền đã thu và refund.
-- Tình trạng giữ hàng và số lượng sản phẩm.
-- Trạng thái giao hàng, đơn vị vận chuyển và tracking.
-- Các bộ lọc theo ngày, trạng thái, khách hàng, tenant và khu vực.
-- Sắp xếp theo thời gian, tổng tiền hoặc trạng thái cập nhật.
-- Phân trang cho hàng nghìn hoặc hàng triệu đơn.
+- Order ID, creation time, order status, and total amount.
+- Customer name and permitted contact information.
+- Payment status, captured amount, and refunds.
+- Inventory reservation status and item count.
+- Fulfillment status, carrier, and tracking reference.
+- Filters by date, status, customer, tenant, and region.
+- Sorting by timestamp, total amount, or last updated state.
+- Pagination across thousands or millions of orders.
 
-Dữ liệu thuộc nhiều service:
+Data spans multiple services:
 
 ~~~text
                    Admin UI
@@ -60,9 +60,9 @@ Dữ liệu thuộc nhiều service:
                    Order DB
 ~~~
 
-Nếu UI gọi cả năm service cho từng hàng trong bảng, màn hình có thể chậm, tạo nhiều network requests và phụ thuộc availability của tất cả upstream services. Nếu query service tự JOIN trực tiếp các database, nó lại phá vỡ data ownership và phụ thuộc schema nội bộ.
+If the UI calls all five services for every table row, the screen becomes slow, triggers fan-out network storms, and couples availability to every upstream service. If a query service directly `JOIN`s upstream databases, it breaks data ownership and couples itself to internal schemas.
 
-Một read model chuyên dụng có thể tổng hợp dữ liệu theo nhu cầu hiển thị:
+A dedicated read model aggregates data tailored for display:
 
 ~~~text
 Customer Events ─────┐
@@ -79,59 +79,59 @@ Fulfillment Events ──┘            ▼
                                  Admin UI
 ~~~
 
-UI đọc một contract được tối ưu cho màn hình. Mỗi service nguồn vẫn là nơi quyết định dữ liệu thuộc domain của mình.
+The UI reads a contract optimized for the screen. Each source service retains authority over its own domain data.
 
-## 3. Xác định đúng bài toán trước khi chọn công nghệ
+## 3. Define the Problem Before Choosing Technology
 
-Không bắt đầu bằng câu hỏi “dùng Kafka hay Redis?” Hãy mô tả chính xác nhu cầu đọc.
+Do not start by asking "Kafka or Redis?" Describe the exact reading requirements first.
 
-### 3.1. Use cases của màn hình
+### 3.1. Screen Use Cases
 
-| Use case | Dữ liệu cần | Hành vi |
+| Use Case | Required Data | Behavior |
 | --- | --- | --- |
-| Danh sách đơn | order ID, createdAt, order status, total | Sort, filter, pagination |
-| Chi tiết đơn | order lines, customer summary, payment, shipment | Mở một đơn |
-| Bộ lọc thanh toán | payment state, captured amount, refund state | Filter theo trạng thái |
-| Theo dõi giao hàng | carrier, tracking state, last update | Hiển thị tiến trình |
-| Báo cáo nhanh | totals theo ngày/trạng thái | Aggregate |
-| Hỗ trợ khách hàng | contact được phép xem, lịch sử trạng thái | Authorization theo vai trò |
+| Order list | order ID, `createdAt`, order status, total | Sort, filter, paginate |
+| Order detail | order lines, customer summary, payment, shipment | Open a single order |
+| Payment filters | payment state, captured amount, refund state | Filter by status |
+| Delivery tracking | carrier, tracking state, last update | Show progress |
+| Quick reports | totals by date/status | Aggregate |
+| Customer support | permitted contact info, status history | Role-based authorization |
 
-Một màn hình danh sách và màn hình chi tiết có thể cần hai read models khác nhau. Đừng ép một bảng projection khổng lồ phục vụ mọi query nếu access patterns khác nhau rõ rệt.
+A list screen and a detail screen may require two distinct read models. Avoid forcing one giant projection table to serve vastly different access patterns.
 
-### 3.2. Viết data requirements
+### 3.2. Document Data Requirements
 
-Với mỗi field, ghi:
+For every field, specify:
 
-- Tên hiển thị và ý nghĩa nghiệp vụ.
+- Display name and business meaning.
 - Authoritative source/service.
-- Đơn vị, timezone, enum semantics.
-- Có bắt buộc hay có thể null?
-- Có phải snapshot tại thời điểm tạo không?
-- Cập nhật theo event hay API pull?
-- Freshness mong muốn.
-- Ai được phép xem?
-- Có cần filter/sort/index?
-- Khi source xóa hoặc không còn quyền truy cập, xử lý ra sao?
+- Units, timezone, enum semantics.
+- Required or nullable?
+- Snapshot at creation time or live current value?
+- Updated via events or API pulls?
+- Target freshness.
+- Who is authorized to view it?
+- Filter/sort/index requirements?
+- Behavior if source deletes the record or revokes access?
 
-### 3.3. Phân biệt màn hình operational và analytical
+### 3.3. Distinguish Operational vs. Analytical Screens
 
-Operational screen thường cần truy vấn theo ID/tenant/status, dữ liệu tương đối mới, pagination, drill-down, latency thấp và authorization theo user/role.
+Operational screens typically require lookups by ID/tenant/status, relatively fresh data, pagination, drill-downs, low latency, and user/role authorization.
 
-Analytical dashboard thường cần aggregates lớn, historical joins, time windows, transformation phức tạp và reporting cut-off. Một OLTP read model không nhất thiết phù hợp làm warehouse; ngược lại, BI warehouse không nên làm query path cho thao tác cần current operational state nếu freshness không đáp ứng.
+Analytical dashboards typically require massive aggregations, historical joins, time windows, complex transformations, and reporting cutoffs. An OLTP read model rarely suits a warehouse; conversely, a BI warehouse should not sit on the query path for operational tasks requiring current state if freshness is insufficient.
 
-## 4. Chọn grain của projection
+## 4. Choosing Projection Grain
 
-**Grain** trả lời: một hàng trong read model đại diện cho điều gì?
+**Grain** answers: what does one row in the read model represent?
 
-Ví dụ:
+Examples:
 
-- Một row cho mỗi Order.
-- Một row cho mỗi OrderLine.
-- Một row cho mỗi Shipment.
-- Một row cho mỗi Order và một trạng thái workflow.
-- Một row cho mỗi Order theo từng ngày báo cáo.
+- One row per Order.
+- One row per OrderLine.
+- One row per Shipment.
+- One row per Order and workflow state.
+- One row per Order per reporting day.
 
-Đối với danh sách đơn, grain có thể là **một summary row cho mỗi orderId trong tenant**.
+For an order list, the grain might be **one summary row per `orderId` within a tenant**.
 
 ~~~text
 order_summary
@@ -148,60 +148,60 @@ order_summary
   updated_at
 ~~~
 
-Không chọn grain chỉ vì dễ JOIN. Hãy xét:
+Never pick grain simply because a `JOIN` is convenient. Ask:
 
-- UI có cần một dòng cho mỗi Order hay mỗi Shipment?
-- Một Order có nhiều payments/refunds hoặc nhiều shipments không?
-- Aggregate nhiều dòng có thể làm duplicate order rows không?
-- Có cần lịch sử trạng thái hay chỉ trạng thái mới nhất?
-- Có thể query theo tenant, ngày và status hiệu quả không?
+- Does the UI need one row per Order or per Shipment?
+- Can an Order have multiple payments/refunds or multiple shipments?
+- Could joining child rows duplicate order rows?
+- Is state history needed, or only latest state?
+- Can queries by tenant, date, and status run efficiently?
 
-### 4.1. Một đối tượng có nhiều bản ghi con
+### 4.1. Entities With Multiple Child Records
 
-Nếu một Order có 3 shipments, JOIN thẳng Order với Shipment sẽ tạo 3 rows. Khi đó COUNT(order_id) có thể sai và pagination dễ lặp/mất đơn.
+If one Order has 3 shipments, directly joining Order to Shipment yields 3 rows. Then `COUNT(order_id)` skews and pagination duplicates or skips orders.
 
-Có thể giữ một summary row/order với shipment count và latest shipment status; dùng child table riêng cho shipment details; query chi tiết qua endpoint khác; hoặc tạo read model khác nếu màn hình theo dõi shipment có workload riêng.
+You can keep one summary row per order with `shipmentCount` and `latestShipmentStatus`; store shipment details in a child table; query details via a separate endpoint; or build a separate read model if shipment tracking has its own workload.
 
-### 4.2. Grain phải đi cùng semantics thời gian
+### 4.2. Grain Must Include Time Semantics
 
-Một order summary có thể hiển thị trạng thái hiện tại. Một invoice report có thể cần trạng thái tại thời điểm chốt sổ. Một order snapshot cần giữ giá tại thời điểm checkout. Không trộn current state với historical snapshot trong cùng field mà không ghi rõ.
+An order summary may show current state. An invoice report may need state at period close. An order snapshot preserves prices from checkout time. Never mix current state and historical snapshots in the same field without explicit documentation.
 
-## 5. Xác định authoritative source cho từng field
+## 5. Identifying the Authoritative Source for Every Field
 
-Projection không có quyền tự định nghĩa lại domain truth.
+A projection has no right to redefine domain truth.
 
-| Field trong màn hình | Nguồn authoritative | Projection lưu |
+| Screen Field | Authoritative Source | Projection Stores |
 | --- | --- | --- |
-| orderId | Order | ID và tenant key |
-| orderStatus | Order | Trạng thái đơn mới nhất đã áp dụng |
-| createdAt | Order | Timestamp gốc, chuẩn timezone |
-| customerDisplayName | Customer/Profile | Snapshot hiển thị hoặc projection |
-| customerContact | Customer/Identity | Chỉ field được phép, có classification |
-| paymentStatus | Payment | Trạng thái payment theo contract |
-| capturedAmount | Payment | Amount/currency theo semantics |
-| refundSummary | Payment/Refund | Aggregate theo policy |
-| reservationStatus | Inventory | Trạng thái reservation |
-| shipmentStatus | Fulfillment | Latest state/version |
-| trackingReference | Fulfillment | Reference được phép hiển thị |
-| orderTotal | Order/Pricing snapshot | Giá trị đã chốt tại thời điểm order |
+| `orderId` | Order | ID and tenant key |
+| `orderStatus` | Order | Latest applied order status |
+| `createdAt` | Order | Original timestamp, normalized timezone |
+| `customerDisplayName` | Customer/Profile | Display snapshot or projection |
+| `customerContact` | Customer/Identity | Permitted fields only, classified |
+| `paymentStatus` | Payment | Payment status per contract |
+| `capturedAmount` | Payment | Amount/currency per semantics |
+| `refundSummary` | Payment/Refund | Aggregate per policy |
+| `reservationStatus` | Inventory | Reservation status |
+| `shipmentStatus` | Fulfillment | Latest state/version |
+| `trackingReference` | Fulfillment | Display-permitted reference |
+| `orderTotal` | Order/Pricing snapshot | Finalized value at order time |
 
-### 5.1. Một field tổng hợp có thể có owner dẫn xuất
+### 5.1. Aggregated Fields Can Have a Derived Owner
 
-Ví dụ paymentSummaryStatus trên màn hình có thể được tính từ nhiều payment attempts. Payment Service vẫn sở hữu từng payment transaction; projection processor sở hữu cách tổng hợp cho màn hình theo một contract được công bố.
+For instance, `paymentSummaryStatus` on screen might aggregate multiple payment attempts. Payment Service still owns each payment transaction; the projection processor owns the screen aggregation rule under a published contract.
 
-### 5.2. Không tự suy luận business status từ nhiều booleans
+### 5.2. Do Not Infer Business Status From Multiple Booleans
 
-Nếu UI tự suy ra “Đã hoàn tất” khi payment=success, inventory=reserved và shipment=created, có thể sai khi order bị canceled hoặc refund pending. Domain owner nên cung cấp state có semantics rõ, hoặc quy tắc tổng hợp phải được phê duyệt và kiểm thử.
+If the UI infers "Completed" whenever `payment=success`, `inventory=reserved`, and `shipment=created`, it breaks when an order is cancelled or awaiting refund. Domain owners should emit states with clear semantics, or aggregation rules must be formally approved and tested.
 
-### 5.3. Ghi provenance
+### 5.3. Record Provenance
 
-Với field quan trọng, giữ metadata như source version, source event time hoặc applied version để điều tra và đối soát. Không nhất thiết phải lưu mọi metadata vào response công khai.
+For critical fields, keep metadata like source version, source event time, or applied version for debugging and reconciliation. Not all provenance metadata needs to be exposed in public API responses.
 
-## 6. Hai cách tiếp cận chính: API composition và materialized read model
+## 6. Two Primary Approaches: API Composition vs. Materialized Read Model
 
-### 6.1. API composition / BFF
+### 6.1. API Composition / BFF
 
-Một BFF hoặc query API gọi nhiều owner APIs rồi tổng hợp response:
+A BFF or query API calls multiple owner APIs and merges responses:
 
 ~~~text
 UI
@@ -217,27 +217,25 @@ Order Summary BFF
 Combined Response
 ~~~
 
-Ưu điểm:
+Pros:
+- No need to maintain derived data copies.
+- Fetches fresh data directly from owners.
+- Presentation logic lives close to UI/API.
+- Minimal projection and rebuild pipelines.
 
-- Không cần duy trì bản sao dữ liệu tổng hợp.
-- Có thể lấy dữ liệu mới trực tiếp từ owner.
-- Logic presentation nằm gần UI/API.
-- Ít pipeline projection và rebuild.
+Cons:
+- Every request depends on multiple upstream services.
+- Latency and tail latency compound.
+- Fan-out generates high request volumes.
+- Partial failures must be handled.
+- Cross-source pagination, filtering, and sorting are very difficult.
+- Upstream rate limits and availability directly impact UI.
 
-Nhược điểm:
+Best when sources are few, traffic is moderate, data must be live, and query patterns are simple.
 
-- Mỗi request phụ thuộc nhiều upstream.
-- Latency và tail latency có thể cộng dồn.
-- Fan-out có thể tạo nhiều requests.
-- Partial failures cần xử lý.
-- Pagination/filter/sort xuyên nhiều nguồn rất khó.
-- Upstream rate limits và availability ảnh hưởng UI.
+### 6.2. Materialized Read Model / Projection
 
-Phù hợp khi số nguồn ít, traffic vừa phải, dữ liệu cần mới và query pattern đơn giản.
-
-### 6.2. Materialized read model / projection
-
-Một processor cập nhật bảng đọc từ events hoặc pipeline:
+A processor updates a read store from events or pipelines:
 
 ~~~text
 Owner Services
@@ -255,27 +253,25 @@ Summary API
 UI
 ~~~
 
-Ưu điểm:
+Pros:
+- Single-store query with fast, predictable latency.
+- Optimized for screen-specific access patterns.
+- Minimal runtime coupling to upstream services.
+- Supports efficient filtering, sorting, and pagination.
+- Enables partial availability with explicit freshness contracts.
 
-- Query một nơi, response nhanh và ổn định.
-- Tối ưu theo screen-specific access patterns.
-- Ít phụ thuộc runtime vào tất cả upstream services.
-- Có thể hỗ trợ filter/sort/pagination hiệu quả.
-- Tạo được partial availability với freshness contract.
-
-Nhược điểm:
-
+Cons:
 - Eventual consistency.
-- Phải quản lý duplication, ordering và replay.
-- Thêm storage/pipeline/observability.
-- Cần backfill/rebuild và reconciliation.
-- Dữ liệu nhạy cảm có thêm bản sao cần bảo vệ.
+- Must manage duplicates, ordering, and replays.
+- Adds storage, pipelines, and observability.
+- Requires backfill/rebuild and reconciliation.
+- Creates additional copies of sensitive data to protect.
 
-Phù hợp khi màn hình đọc nhiều, tổng hợp nhiều nguồn, cần query linh hoạt và chấp nhận freshness được định nghĩa.
+Best when screens are read-heavy, aggregate many sources, require flexible querying, and tolerate defined freshness bounds.
 
 ### 6.3. Hybrid
 
-Có thể dùng projection cho danh sách và gọi owner API khi mở chi tiết:
+Use projections for lists and query owner APIs when opening details:
 
 ~~~text
 Order List UI ──► Order Summary Read Model
@@ -285,27 +281,27 @@ Order Detail UI ──► Order Detail BFF
                        └──► Fulfillment API
 ~~~
 
-Danh sách có thể chấp nhận dữ liệu trễ vài giây; thao tác nhạy cảm hoặc kiểm tra trạng thái cuối có thể truy vấn owner. Đây thường là lựa chọn cân bằng.
+Lists tolerate a few seconds of lag; sensitive actions or final state checks query owners directly. This is often a balanced choice.
 
-## 7. Ma trận quyết định
+## 7. Decision Matrix
 
-| Tiêu chí | API composition | Materialized projection | Hybrid |
+| Criterion | API Composition | Materialized Projection | Hybrid |
 | --- | --- | --- | --- |
-| Freshness | Gần nguồn tại thời điểm gọi | Có lag theo pipeline | Theo từng use case |
-| Runtime dependencies | Nhiều upstream | Chủ yếu read store | Kết hợp |
-| Latency danh sách lớn | Có thể khó tối ưu | Dễ tối ưu index/query | Tốt nếu phân chia hợp lý |
-| Filter/sort nhiều domain | Phức tạp | Có thể thiết kế trước | Một phần |
-| Operational overhead | BFF + upstream clients | Processor + store + replay | Cả hai |
-| Failure behavior | Partial upstream failure | Stale/lagged projection | Có fallback theo màn hình |
-| Rebuild | Không có projection | Phải có | Phần projection |
-| Data copies | Ít hơn | Nhiều hơn | Chọn lọc |
-| Phù hợp | Ít nguồn, query đơn giản | Read-heavy, nhiều nguồn | Sản phẩm đa dạng use cases |
+| Freshness | Live at call time | Subject to pipeline lag | Per use case |
+| Runtime dependencies | Many upstreams | Primarily read store | Combined |
+| Large list latency | Hard to optimize | Easy to index/optimize | Strong if split sensibly |
+| Cross-domain filter/sort | Complex | Designed upfront | Partial |
+| Operational overhead | BFF + upstream clients | Processor + store + replay | Both |
+| Failure behavior | Partial upstream failures | Stale/lagging projection | Screen-level fallback |
+| Rebuild | No projection | Required | For projection parts |
+| Data copies | Fewer | More | Selective |
+| Best fit | Few sources, simple queries | Read-heavy, many sources | Diverse product use cases |
 
-Không có lựa chọn luôn tốt nhất. Quyết định phải gắn với traffic, latency budget, freshness, data classification và năng lực vận hành.
+No approach wins universally. Base decisions on traffic, latency budgets, freshness, data classification, and operational readiness.
 
-## 8. Thiết kế kiến trúc projection
+## 8. Designing the Projection Architecture
 
-Một kiến trúc tham khảo:
+Reference architecture:
 
 ~~~text
        Customer Service          Payment Service
@@ -337,50 +333,49 @@ Một kiến trúc tham khảo:
                                    UI
 ~~~
 
-Các trách nhiệm:
+Responsibilities:
 
-- **Producer/domain owner:** phát event đúng semantics sau khi state change durable.
-- **Broker:** chuyển message theo delivery/retention guarantees.
-- **Projection consumer:** validate schema, deduplicate, kiểm version, transform.
-- **Read model store:** giữ dữ liệu tối ưu cho query.
-- **Summary API:** authorization, filter, pagination, response contract.
-- **UI:** thể hiện freshness/partial data và dùng query contract đúng.
+- **Producer/domain owner:** emits semantically accurate events after state changes persist durably.
+- **Broker:** transports messages per delivery/retention guarantees.
+- **Projection consumer:** validates schemas, deduplicates, checks versions, transforms.
+- **Read model store:** holds query-optimized data.
+- **Summary API:** enforces authorization, filtering, pagination, and response contracts.
+- **UI:** surfaces freshness/partial states and adheres to query contracts.
 
-Projection processor không được trở thành writer của Order DB, Payment DB hoặc Customer DB.
+The projection processor must never become a writer to Order DB, Payment DB, or Customer DB.
 
-## 9. Chọn event hay CDC làm nguồn projection
+## 9. Choosing Events vs. CDC as the Projection Source
 
-### 9.1. Domain events
+### 9.1. Domain Events
 
-Ví dụ OrderConfirmed, PaymentCaptured, ShipmentDispatched. Ưu điểm là semantics nghiệp vụ rõ và ít phụ thuộc schema vật lý.
+Examples: `OrderConfirmed`, `PaymentCaptured`, `ShipmentDispatched`. Pros: clear business semantics and loose coupling to physical schemas.
 
-Owner công bố event type/version, aggregate ID/version, event ID, occurred time, correlation/causation IDs, payload fields/units, compatibility policy và retention/replay policy.
+Owners publish event types/versions, aggregate IDs/versions, event IDs, occurred timestamps, correlation/causation IDs, payload fields/units, compatibility policies, and retention/replay policies.
 
 ### 9.2. CDC
 
-CDC có thể stream row changes từ database log. Hữu ích khi legacy service chưa có domain events hoặc cần backfill/incremental replication.
+CDC streams row-level changes from database logs. Useful when legacy services lack domain events or during backfill/incremental replication.
 
-Nhược điểm:
+Cons:
+- Row changes do not always reflect clear business facts.
+- Couples to physical tables/schemas.
+- Requires managing DDL changes and connector upgrades.
+- Delete/tombstone and transaction-ordering semantics must be explicit.
+- Risks leaking internal fields or unnecessary PII.
 
-- Row-level changes không luôn phản ánh business fact.
-- Coupling với schema/table.
-- DDL và connector upgrades cần quản lý.
-- Delete/tombstone và transaction ordering phải rõ.
-- Dễ phát tán internal fields hoặc PII không cần thiết.
+CDC works well as a migration bridge; avoid making raw table changes a permanent public domain contract.
 
-CDC có thể là cầu nối migration; đừng mặc định biến mọi table change thành public domain contract lâu dài.
+### 9.3. Snapshot APIs and Batch Exports
 
-### 9.3. Snapshot API và batch
+You can load initial snapshots from owner APIs or batch exports, then stream incremental events. Always capture a snapshot watermark so you know which deltas occurred after the snapshot. Never pull snapshots and stream events independently without a join point, or changes will be missed or duplicated.
 
-Có thể tải snapshot từ owner API hoặc export job rồi cập nhật incremental bằng events. Cần snapshot watermark để biết delta nào đã xảy ra sau snapshot. Không chụp snapshot và stream độc lập mà không có điểm nối, nếu không sẽ có race và bỏ sót/thêm trùng thay đổi.
+### 9.4. Choose Sources Based on Ownership
 
-### 9.4. Chọn nguồn theo ownership
+Never query another service's database directly just because it feels easier. If a service lacks needed APIs/events, collaborate with the owner to expose controlled contracts/exports, or document a time-boxed compatibility path.
 
-Không đọc thẳng DB chỉ vì dễ hơn. Nếu một service không có API/event phù hợp, phối hợp với owner để tạo contract/export có kiểm soát, hoặc ghi rõ một compatibility path có expiry.
+## 10. Designing Event Contracts for Projections
 
-## 10. Thiết kế event contract cho projection
-
-Ví dụ event:
+Example event:
 
 ~~~json
 {
@@ -403,30 +398,30 @@ Ví dụ event:
 
 ### 10.1. Event ID
 
-Nhận diện một event cụ thể, dùng để deduplicate delivery. Không dùng orderId làm event ID vì một order có nhiều event.
+Identifies a specific event for delivery deduplication. Never use `orderId` as `eventId`, since one order emits multiple events.
 
-### 10.2. Aggregate ID và version
+### 10.2. Aggregate ID and Version
 
-Giúp nhận diện entity và ngăn projection bị lùi khi event cũ tới sau. Version cần tăng theo contract owner; không tự tạo sequence ở projection consumer nếu cần biết thứ tự nguồn.
+Identifies the entity and prevents stale events from regressing projection state. Versions must increment per owner contract; projection consumers should not invent sequence numbers when source order matters.
 
-### 10.3. Occurred time và applied time
+### 10.3. Occurred Time and Applied Time
 
-occurredAt là thời điểm event xảy ra theo nguồn. appliedAt là thời điểm projection lưu thành công. Chênh lệch hỗ trợ đo freshness; cần lưu ý clock skew.
+`occurredAt` records when the event happened at the source. `appliedAt` records when the projection committed it. Their difference measures freshness, accounting for clock skew.
 
-### 10.4. Snapshot event và delta event
+### 10.4. Snapshot Events vs. Delta Events
 
-- **Snapshot/full-state event:** chứa đủ dữ liệu cần để thay thế projection phần tương ứng. Dễ xử lý version và rebuild, nhưng payload lớn hơn và có thể mang dữ liệu không cần thiết.
-- **Delta event:** chỉ mô tả thay đổi. Phải xử lý ordering/gaps và áp dụng đúng transition.
+- **Snapshot/full-state event:** carries complete source-owned fields to replace that portion of the projection. Simplifies versioning and rebuilds, at the cost of larger payloads.
+- **Delta event:** describes only changes. Requires sequence/gap handling and accurate state transitions.
 
-Đừng áp dụng logic snapshot cho delta. Ví dụ event PaymentAmountAdjusted(+1000) không thể bỏ qua chỉ vì event sau có version cao hơn nếu projection cần tính tổng từ mọi delta.
+Never apply snapshot skipping logic to deltas. For example, `PaymentAmountAdjusted(+1000)` cannot be ignored merely because a later event has a higher version if totals sum all deltas.
 
-### 10.5. Payload tối thiểu
+### 10.5. Minimal Payloads
 
-Projection chỉ cần tên hiển thị, có thể không cần toàn bộ Customer profile. Hạn chế raw email, phone, address và các field nhạy cảm. Dùng reference hoặc projection đã được cấp quyền khi phù hợp.
+If the projection needs only a display name, avoid shipping the entire Customer profile. Minimize raw emails, phones, addresses, and sensitive fields. Use references or authorized projections where appropriate.
 
-## 11. Thiết kế schema read model
+## 11. Designing the Read Model Schema
 
-Một bảng summary cho danh sách đơn có thể là:
+An order-list summary table:
 
 ~~~sql
 CREATE TABLE order_summary (
@@ -452,41 +447,39 @@ CREATE TABLE order_summary (
 );
 ~~~
 
-Đây là ví dụ schema; chọn types và fields theo database, privacy policy và query workload.
+Illustrative schema; choose types and fields according to your database, privacy policies, and query workloads.
 
-### 11.1. Tại sao có version riêng cho từng source?
+### 11.1. Why Track Separate Versions per Source?
 
-Order version 12 không thể so sánh trực tiếp với Customer version 8. Mỗi source có sequence riêng. Projection có thể lưu order_version, customer_version, payment_version và fulfillment_version.
+Order version 12 cannot be compared directly to Customer version 8. Each source maintains its own sequence. The projection stores `order_version`, `customer_version`, `payment_version`, and `fulfillment_version` separately.
 
-### 11.2. Projection metadata
+### 11.2. Projection Metadata
 
-Có thể lưu thêm:
+You can also store:
+- `last_order_event_at`
+- `last_payment_event_at`
+- `last_fulfillment_event_at`
+- `projection_updated_at`
+- `projection_schema_version`
+- `source_watermark` or pipeline offset
 
-- last_order_event_at.
-- last_payment_event_at.
-- last_fulfillment_event_at.
-- projection_updated_at.
-- projection_schema_version.
-- source_watermark hoặc offset theo pipeline.
+Not all operational metadata belongs in UI responses; retain enough for troubleshooting and operations.
 
-Không nhất thiết trả tất cả metadata cho UI; giữ đủ để vận hành và điều tra.
+### 11.3. Split Child Tables When Cardinalities Differ
 
-### 11.3. Tách bảng con khi cardinality khác nhau
+If an order has multiple shipments or payment attempts, create:
+- `order_summary`: one row/order.
+- `order_payment_summary`: one row/order or payment aggregate.
+- `order_shipments`: one row/shipment.
+- `order_lines`: one row/order line.
 
-Nếu một order có nhiều shipments hoặc payment attempts, có thể tạo:
+Avoid stuffing unbounded lists into JSON columns if the UI filters/sorts on elements or data grows large. JSON works well for small, bounded display snapshots.
 
-- order_summary: một row/order.
-- order_payment_summary: một row/order hoặc payment aggregate.
-- order_shipments: một row/shipment.
-- order_lines: một row/order line.
+## 12. Indexing and Query Optimization
 
-Không nhét danh sách không giới hạn vào JSON column nếu UI cần filter/sort trên từng phần tử hoặc dữ liệu tăng lớn. Có thể dùng JSON cho snapshot nhỏ, bounded và chỉ hiển thị.
+List screens typically filter by tenant, date, and status, and sort by `createdAt`.
 
-## 12. Index và tối ưu truy vấn
-
-Màn hình danh sách thường filter theo tenant, ngày, status và sort theo createdAt.
-
-Ví dụ:
+Examples:
 
 ~~~sql
 CREATE INDEX idx_order_summary_tenant_created
@@ -499,15 +492,15 @@ CREATE INDEX idx_order_summary_tenant_payment_created
 ON order_summary (tenant_id, payment_status, created_at DESC, order_id);
 ~~~
 
-### 12.1. Index theo access pattern
+### 12.1. Index by Access Pattern
 
-Không tạo index cho mọi field. Mỗi index tăng chi phí writes/storage và có thể làm projection updates chậm hơn. Dùng query plans và production-like workload để quyết định.
+Do not index every column. Every index slows down writes, adds storage, and can throttle projection updates. Use query plans and production-like workloads to guide index selection.
 
-### 12.2. Pagination ổn định
+### 12.2. Stable Pagination
 
-Offset pagination đơn giản nhưng offset lớn có thể chậm và dữ liệu thay đổi giữa các pages có thể gây duplicate/missing rows.
+Offset pagination is simple, but large offsets degrade performance and shifting rows between pages cause duplicates or gaps.
 
-Keyset pagination có thể dùng (created_at, order_id) làm cursor:
+Keyset pagination can use `(created_at, order_id)` as a cursor:
 
 ~~~sql
 SELECT order_id, created_at, order_status, total_minor_units
@@ -518,26 +511,26 @@ ORDER BY created_at DESC, order_id DESC
 LIMIT :page_size;
 ~~~
 
-Cần index phù hợp và cursor opaque/signed nếu không muốn client tự sửa.
+Ensure matching indexes and opaque/signed cursors if clients should not tamper with cursor values.
 
-### 12.3. Sort theo field thay đổi nhanh
+### 12.3. Sorting by Rapidly Changing Fields
 
-Nếu sort theo paymentStatus hoặc fulfillmentStatus, cần index phù hợp hoặc query model chuyên dụng. Đừng sort toàn bộ rows trong application memory.
+If sorting by `paymentStatus` or `fulfillmentStatus`, add supporting indexes or a specialized query model. Never sort entire result sets in application memory.
 
-### 12.4. Filter semantics
+### 12.4. Filter Semantics
 
-Xác định createdAt dùng UTC hay timezone tenant; amount dùng minor units hay decimal; status filter bao gồm trạng thái trung gian nào. Query nhanh nhưng semantics sai vẫn là lỗi.
+Specify whether `createdAt` uses UTC or tenant timezone, whether amounts are minor units or decimals, and which intermediate statuses filters include. Fast queries with wrong semantics are still bugs.
 
-## 13. API contract cho màn hình
+## 13. API Contract for the Screen
 
-Ví dụ query:
+Example query:
 
 ~~~http
 GET /admin/order-summaries?status=PAYMENT_PENDING&from=2026-11-01T00:00:00Z&limit=50
 Authorization: Bearer <token>
 ~~~
 
-Response minh họa:
+Illustrative response:
 
 ~~~json
 {
@@ -569,25 +562,25 @@ Response minh họa:
 }
 ~~~
 
-Đây là response minh họa; tên trạng thái và semantics cần được định nghĩa trong API contract.
+Illustrative response; define exact status names and semantics in your API contract.
 
-### 13.1. API phải thể hiện nguồn dữ liệu
+### 13.1. The API Must Document Data Sources and Guarantees
 
-Không cần công khai tên database/topic, nhưng cần công bố fields và semantics, freshness expectation, null/unknown behavior, pagination/filter/sort, authorization, error/partial result behavior và version/deprecation.
+You do not need to expose internal database/topic names, but you must publish fields and semantics, freshness expectations, null/unknown behaviors, pagination/filter/sort rules, authorization, error/partial-result behavior, and versioning/deprecation policies.
 
-### 13.2. Không trả raw event payload
+### 13.2. Do Not Return Raw Event Payloads
 
-UI cần view model có ổn định. Event schema phục vụ integration; query API phục vụ consumer. Hai contract có thể khác nhau.
+The UI needs a stable view model. Event schemas serve integration; query APIs serve screen consumers. Those two contracts can evolve independently.
 
-### 13.3. Version API độc lập với projection schema
+### 13.3. Version the API Independently of the Projection Schema
 
-Có thể đổi storage schema mà giữ response contract. API version chỉ cần thay khi semantics/compatibility của public response thay đổi.
+You can refactor storage schemas while preserving the response contract. API versions only need bumping when public response semantics or compatibility break.
 
-## 14. Cập nhật projection: full replacement hay partial merge?
+## 14. Updating Projections: Full Replacement vs. Partial Merge
 
-### 14.1. Full snapshot
+### 14.1. Full Snapshot
 
-Event chứa đủ dữ liệu thuộc source:
+Events include all fields owned by that source:
 
 ~~~text
 OrderSnapshot v12:
@@ -597,11 +590,11 @@ OrderSnapshot v12:
   createdAt = ...
 ~~~
 
-Consumer cập nhật phần Order fields của projection. Dễ xử lý version và rebuild, nhưng payload lớn hơn và có thể mang dữ liệu không cần thiết.
+Consumer updates the Order-owned columns of the projection. Simplifies versioning and rebuilds, though payloads are larger.
 
-### 14.2. Partial/delta event
+### 14.2. Partial/Delta Events
 
-Event chỉ chứa thay đổi:
+Events include only changes:
 
 ~~~text
 OrderStatusChanged v13:
@@ -609,17 +602,17 @@ OrderStatusChanged v13:
   current = CONFIRMED
 ~~~
 
-Payload nhỏ nhưng consumer phải hiểu transition, giữ state đúng và phát hiện gap.
+Payloads are small, but consumers must understand transitions, preserve existing state, and detect gaps.
 
-### 14.3. Partial merge phải theo source ownership
+### 14.3. Partial Merges Must Respect Source Ownership
 
-Payment event chỉ được cập nhật cột payment-related; không ghi đè order_status hoặc customer_display_name bằng null do payload không chứa các fields đó.
+A Payment event must update only payment-related columns; never overwrite `order_status` or `customer_display_name` with `null` because the payload lacked those fields.
 
-Tránh ORM save toàn bộ entity từ một event thiếu field, vì có thể ghi null đè dữ liệu của source khác.
+Avoid ORM whole-entity saves built from partial events, which risk nulling out columns owned by other domains.
 
-### 14.4. Upsert có điều kiện theo version
+### 14.4. Version-Conditional Upserts
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ~~~sql
 UPDATE order_summary
@@ -632,20 +625,19 @@ WHERE tenant_id = :tenant_id
   AND COALESCE(payment_version, 0) < :incoming_version;
 ~~~
 
-Nếu không có row, cần phân biệt row chưa tồn tại, event duplicate/cũ hay key sai. Có thể cần upsert/transaction và xử lý concurrency đầy đủ.
+If zero rows update, distinguish between a missing row, a duplicate/stale event, or a mismatched key. Use proper upserts/transactions and full concurrency handling.
 
-## 15. Idempotency và duplicate events
+## 15. Idempotency and Duplicate Events
 
-Broker có thể redeliver event khi consumer crash sau khi commit read model nhưng trước acknowledgement.
+Brokers can redeliver events if consumers crash after committing the read model but before acknowledging.
 
-Projection update nên idempotent:
+Projection updates must be idempotent:
+- Versioned full snapshots apply only when incoming version exceeds stored version.
+- Delta events require inbox/deduplication by event ID inside the same transaction as the projection update.
+- Additive aggregations (e.g., summing amounts) require unique event records or idempotency keys.
+- External side effects must not run inside projection handlers unnecessarily.
 
-- Full snapshot với version có thể apply nếu incoming version lớn hơn version đã lưu.
-- Delta event cần inbox/dedup theo event ID và transaction với projection update.
-- Aggregate operations như cộng amount cần unique event record hoặc idempotency key.
-- External side effects không nên được thực hiện trong projection handler nếu không cần.
-
-Bảng inbox minh họa:
+Illustrative inbox table:
 
 ~~~sql
 CREATE TABLE projection_inbox (
@@ -656,50 +648,49 @@ CREATE TABLE projection_inbox (
 );
 ~~~
 
-Trong một transaction local:
+Inside one local transaction:
 
 1. Insert inbox key.
-2. Nếu duplicate thì kết thúc an toàn.
+2. If duplicate, exit cleanly.
 3. Validate source version.
 4. Update projection.
 5. Commit.
 6. Ack message.
 
-Nếu insert inbox và update projection không atomic, crash có thể làm mất event hoặc áp dụng lặp.
+If inbox insertion and projection update are not atomic, crashes can drop events or apply them twice.
 
-## 16. Out-of-order events và version gaps
+## 16. Out-of-Order Events and Version Gaps
 
-Ví dụ Customer phát version 15 rồi version 14 tới sau do retry. Nếu projection áp dụng v14, tên khách có thể quay về giá trị cũ.
+Suppose Customer emits version 15, followed later by version 14 due to retries. Applying `v14` reverts the customer's name to an old value.
 
-### 16.1. Latest-state snapshot
+### 16.1. Latest-State Snapshots
 
-Nếu event là full snapshot, consumer có thể chỉ áp dụng version cao hơn current version.
+For full snapshots, consumers only apply versions higher than the stored version.
 
-### 16.2. Delta event
+### 16.2. Delta Events
 
-Nếu event là delta, version 15 có thể phụ thuộc vào version 14. Khi thiếu sequence:
+For deltas, version 15 may depend on version 14. When gaps appear:
+- Buffer/retry within bounds.
+- Fetch a snapshot from the owner.
+- Rebuild the missing projection portion.
+- Route to a reconciliation queue.
+- Alert if gaps persist too long.
 
-- Buffer/retry trong giới hạn.
-- Fetch snapshot từ owner.
-- Rebuild projection phần bị thiếu.
-- Đưa vào reconciliation queue.
-- Alert nếu gap tồn tại quá lâu.
+### 16.3. Per-Aggregate Versioning
 
-### 16.3. Version theo từng aggregate
+Never compare Order version with Payment version. Each source owns its version namespace. The projection stores versions per source/aggregate.
 
-Không so sánh order version với payment version. Mỗi source có version namespace riêng. Projection lưu version theo từng source/aggregate.
+### 16.4. Key-Based Ordering
 
-### 16.4. Ordering theo key
+If the broker supports partition keys, use aggregate ID so events for the same entity route in partition order. Still retain version checks, because producer retries, multiple publishers, or consumer concurrency introduce edge cases.
 
-Nếu broker hỗ trợ partition key, dùng aggregate ID để event của cùng entity có cơ hội được xử lý theo thứ tự trong partition. Vẫn cần version checks vì producer retries, multiple publishers hoặc consumer concurrency có thể gây tình huống phức tạp.
+## 17. Joining Data When Events Arrive Asynchronously
 
-## 17. Ghép dữ liệu khi events đến không đồng thời
+An Order event may arrive before its Customer event. The projection must decide whether to create a row immediately or wait for prerequisites.
 
-Order event có thể tới trước Customer event. Projection cần quyết định có tạo row ngay hay đợi đủ nguồn.
+### 17.1. Creating Partial Rows
 
-### 17.1. Tạo partial row
-
-Có thể tạo Order summary với Customer section chưa có:
+Create an Order summary with Customer details pending:
 
 ~~~text
 Order: present
@@ -708,98 +699,98 @@ Payment: UNKNOWN
 Fulfillment: NOT_STARTED
 ~~~
 
-UI hiển thị trạng thái phù hợp và projection bổ sung sau.
+The UI displays appropriate placeholders while enrichment arrives shortly after.
 
-### 17.2. Buffer prerequisite
+### 17.2. Buffering Prerequisites
 
-Nếu một field bắt buộc cho business query, có thể lưu event tạm hoặc chờ snapshot. Nhưng không để message bị block vô hạn vì một event khác không tới.
+If a field is mandatory for business queries, temporarily buffer events or wait for snapshots—but never block messages indefinitely if an upstream event fails to arrive.
 
-### 17.3. Fetch on miss
+### 17.3. Fetch on Miss
 
-Projection processor có thể gọi owner API để lấy snapshot khi nhận reference chưa có. Cần rate limit, retry, circuit breaker và tránh fan-out storm khi nhiều events cùng thiếu prerequisite.
+The projection processor can call the owner API for a snapshot when encountering an unknown reference. Enforce rate limits, retries, circuit breakers, and guard against fan-out storms when many events simultaneously miss prerequisites.
 
-### 17.4. Không giả định arrival order giữa topics
+### 17.4. Do Not Assume Cross-Topic Arrival Order
 
-Order, Customer và Payment topics không có một global order. Dùng correlation ID giúp nối workflow nhưng không tạo thứ tự giữa các topics.
+Order, Customer, and Payment topics have no global ordering. Correlation IDs link workflows without guaranteeing cross-topic arrival order.
 
-## 18. Trạng thái tổng hợp và semantics
+## 18. Aggregated Statuses and Semantics
 
-Màn hình có thể cần một nhãn “Tình trạng xử lý” tổng hợp. Hãy định nghĩa rõ:
+The screen may require a combined "Processing Status" badge. Define it explicitly:
 
-| Order | Payment | Inventory | Fulfillment | Display summary |
+| Order | Payment | Inventory | Fulfillment | Display Summary |
 | --- | --- | --- | --- | --- |
-| PENDING | UNKNOWN | UNKNOWN | NOT_STARTED | Đang tiếp nhận |
-| PENDING | AUTHORIZED | RESERVED | NOT_STARTED | Đang xác nhận đơn |
-| CONFIRMED | CAPTURED | RESERVED | READY | Sẵn sàng giao |
-| CONFIRMED | CAPTURED | RESERVED | DISPATCHED | Đang vận chuyển |
-| CANCELLED | REFUNDED | RELEASED | NOT_STARTED | Đã hủy |
-| CONFIRMED | CAPTURED | RESERVED | DELIVERED | Đã giao |
+| `PENDING` | `UNKNOWN` | `UNKNOWN` | `NOT_STARTED` | Receiving order |
+| `PENDING` | `AUTHORIZED` | `RESERVED` | `NOT_STARTED` | Confirming order |
+| `CONFIRMED` | `CAPTURED` | `RESERVED` | `READY` | Ready to ship |
+| `CONFIRMED` | `CAPTURED` | `RESERVED` | `DISPATCHED` | In transit |
+| `CANCELLED` | `REFUNDED` | `RELEASED` | `NOT_STARTED` | Cancelled |
+| `CONFIRMED` | `CAPTURED` | `RESERVED` | `DELIVERED` | Delivered |
 
-Bảng này chỉ là ví dụ. Trạng thái thực tế cần dựa vào business state machine. Có thể có ngoại lệ như payment captured nhưng order cancel pending, partial shipment hoặc partial refund.
+Illustrative table. Actual mappings must reflect business state machines and cover exceptions such as payment captured while cancellation is pending, partial shipments, or partial refunds.
 
-### 18.1. Đừng tạo enum tổng hợp quá lớn
+### 18.1. Avoid Bloated Combined Enums
 
-Nếu kết hợp 5 status dimensions thành một enum với hàng trăm tổ hợp, schema và UI khó duy trì. Có thể trả các trạng thái độc lập cùng một attentionState hoặc workflowSummary có quy tắc rõ.
+Combining 5 status dimensions into one enum produces hundreds of combinations that break schemas and UIs. Prefer returning independent domain statuses alongside a well-governed `attentionState` or `workflowSummary`.
 
-### 18.2. Phân biệt unknown, pending và failed
+### 18.2. Distinguish Unknown, Pending, and Failed
 
-- **Unknown:** projection chưa biết trạng thái hoặc source chưa trả kết quả.
-- **Pending:** nghiệp vụ đang xử lý theo workflow.
-- **Failed:** owner xác nhận thao tác thất bại.
-- **Stale:** projection chưa nhận cập nhật đủ mới.
-- **Unavailable:** không lấy được nguồn/đang lỗi.
+- **Unknown:** projection does not yet know status, or source has not reported.
+- **Pending:** business workflow is in progress.
+- **Failed:** owner confirmed operation failed.
+- **Stale:** projection has not received sufficiently recent updates.
+- **Unavailable:** unable to reach source/failing.
 
-Không gộp tất cả thành null hoặc “Không rõ”.
+Never collapse all of these into `null` or "Unknown."
 
-### 18.3. Summary phải có owner của rule
+### 18.3. Summary Rules Need an Owner
 
-Nếu Summary API tự tổng hợp state, cần một nhóm sở hữu semantics và versioning của rule. Không để frontend, report và API tự tính ba cách khác nhau.
+If Summary API computes aggregated states, one team must own the rule semantics and versioning. Never let frontend, reporting, and API compute three conflicting interpretations.
 
-## 19. Freshness và consistency contract
+## 19. Freshness and Consistency Contracts
 
-Một projection không thể nói “real-time” nếu không đo.
+A projection cannot claim to be "real-time" without measurement.
 
-Ví dụ mục tiêu minh họa:
+Illustrative targets:
 
-- 99% Order events được áp dụng trong 5 giây.
-- 99% Payment events trong 10 giây.
-- 99% Shipment updates trong 30 giây.
-- Mismatch critical được phát hiện trong 2 phút.
-- Projection có thể stale tối đa 5 phút trước khi UI hiển thị cảnh báo.
+- 99% of Order events applied within 5 seconds.
+- 99% of Payment events within 10 seconds.
+- 99% of Shipment updates within 30 seconds.
+- Critical mismatches detected within 2 minutes.
+- Projection may lag at most 5 minutes before the UI displays a warning.
 
-Chọn ngưỡng theo use case, broker throughput, owner SLO và business risk.
+Select thresholds based on use cases, broker throughput, owner SLOs, and business risk.
 
-### 19.1. Đo source-to-projection lag
+### 19.1. Measuring Source-to-Projection Lag
 
-Có thể tính:
+Compute:
 
 `projectionAppliedAt - sourceOccurredAt`
 
-hoặc dùng committed timestamp/watermark đáng tin cậy hơn. Cần tính clock skew, event buffering và batch processing.
+or use reliable commit timestamps/watermarks, accounting for clock skew, event buffering, and batch processing.
 
-### 19.2. Freshness theo source
+### 19.2. Per-Source Freshness
 
-Một row có thể có Order data mới nhưng Shipment data cũ. Có thể hiển thị freshness theo từng section/source hoặc một overall state theo policy.
+A single row might have fresh Order data alongside stale Shipment data. Expose freshness per section/source or an overall freshness state per policy.
 
-### 19.3. Read-your-writes
+### 19.3. Read-Your-Writes
 
-Sau khi người dùng vừa cập nhật một field, projection có thể chưa kịp cập nhật. Các lựa chọn:
+Right after a user updates a field, the projection may not reflect it yet. Options:
 
-- Response trả authoritative result.
-- UI optimistic update và sau đó reconcile.
-- Query API chấp nhận minimumVersion/consistency token.
-- Đọc owner API trong khoảng ngắn.
-- Hiển thị “đang cập nhật” tới khi projection đạt version.
+- Mutation response returns the authoritative state.
+- UI performs optimistic updates and reconciles afterward.
+- Query API accepts a `minimumVersion`/consistency token.
+- Read directly from the owner API for a short window.
+- Display "updating" until the projection catches up to the expected version.
 
-### 19.4. Không hứa strong consistency từ projection async
+### 19.4. Never Promise Strong Consistency From Async Projections
 
-Nếu user cần xác nhận thanh toán cuối cùng, query Payment owner hoặc một operation có consistency guarantee phù hợp. Không dựa vào projection trễ để thực hiện hành động không thể đảo ngược.
+If a user needs final payment verification before shipping, query the Payment owner or use an operation with strong consistency guarantees. Never make irreversible decisions based on a lagging projection.
 
-## 20. Partial failure và degraded UI
+## 20. Partial Failures and Degraded UI
 
-Màn hình tổng hợp có thể hoạt động khi một upstream service lỗi nếu projection đã có dữ liệu trước đó. Nhưng UI phải biết dữ liệu nào stale.
+A composite screen can stay operational during an upstream outage using previously projected data, provided the UI indicates what is stale.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -819,74 +810,74 @@ Ví dụ:
 }
 ~~~
 
-### 20.1. Degraded states
+### 20.1. Degraded States
 
-- Projection store hoạt động, event pipeline lag: trả dữ liệu với freshness metadata.
-- Một source chưa từng gửi data: hiển thị NOT_AVAILABLE hoặc PENDING_ENRICHMENT.
-- Source bị xóa theo policy: hiển thị dữ liệu đã ẩn danh hoặc không còn khả dụng.
-- Projection API không truy cập được: báo lỗi phù hợp, không trả cache không rõ tuổi như dữ liệu mới.
+- Projection store healthy, event pipeline lagging: return data with freshness metadata.
+- Source has never sent data: display `NOT_AVAILABLE` or `PENDING_ENRICHMENT`.
+- Source deleted per policy: display anonymized or unavailable state.
+- Projection API unreachable: return an appropriate error; never serve undated caches as fresh data.
 
-### 20.2. Không che giấu partial data
+### 20.2. Never Mask Partial Data
 
-Nếu Payment chưa cập nhật, không suy luận NOT_PAID chỉ vì field null. UI cần phân biệt “chưa nhận dữ liệu” với “Payment owner xác nhận chưa thanh toán”.
+If Payment has not arrived yet, do not infer `NOT_PAID` from a `null` field. Distinguish "data not yet received" from "Payment owner confirmed unpaid."
 
-### 20.3. Stale-while-revalidate
+### 20.3. Stale-While-Revalidate
 
-Có thể trả bản sao gần nhất và làm mới sau nếu business chấp nhận. Response phải cho biết thời điểm cập nhật và trạng thái stale. Không dùng cho quyết định tài chính/inventory nếu freshness không đủ.
+Serving the latest cached/projected copy while refreshing in the background is valid if the business allows it. Responses must include update timestamps and stale indicators. Never use this for financial/inventory decisions requiring stricter freshness.
 
-## 21. API composition khi vẫn cần gọi nhiều nguồn
+## 21. API Composition When Multiple Live Calls Are Still Needed
 
-Nếu chọn BFF, tránh gọi tuần tự tất cả upstream APIs.
+If using a BFF, avoid sequential calls across upstream APIs.
 
-### 21.1. Parallel fan-out
+### 21.1. Parallel Fan-Out
 
-Gọi độc lập song song trong cùng deadline có thể giảm latency so với gọi tuần tự. Nhưng cần giới hạn concurrency và tổng số requests.
+Issuing independent calls concurrently within a shared deadline cuts latency versus sequential calls, while requiring bounded concurrency and request caps.
 
-### 21.2. Deadline budget
+### 21.2. Deadline Budgets
 
-Nếu màn hình có latency budget 500 ms, không thể để mỗi upstream timeout 500 ms rồi cộng lại. Chia ngân sách theo criticality và giữ thời gian serialize/response.
+If the screen has a 500 ms budget, do not grant every upstream a 500 ms timeout and sum them. Partition budgets by criticality and reserve time for serialization/response.
 
-### 21.3. Partial result
+### 21.3. Partial Results
 
-Xác định nguồn nào critical và nguồn nào optional. Ví dụ Order core cần có; Customer display name có thể hiển thị fallback; shipment tracking có thể stale.
+Classify sources as critical vs. optional. For example, Order core is required; Customer display name may fall back; shipment tracking may be omitted or shown stale.
 
-### 21.4. N+1 requests
+### 21.4. N+1 Requests
 
-Không gọi Payment API một lần cho mỗi order row. Dùng batch endpoint, bulk query hoặc projection. API owner có thể cung cấp operation batch có authorization/quotas rõ.
+Never call Payment API once per row in an order list. Use batch endpoints, bulk queries, or projections. Owner APIs can provide authorized, quota-controlled batch operations.
 
-### 21.5. Circuit breaker và caching
+### 21.5. Circuit Breakers and Caching
 
-BFF cần timeout, retry bounded, circuit breaker và cache phù hợp. Cache không thay owner truth; TTL và invalidation cần semantics.
+BFFs need timeouts, bounded retries, circuit breakers, and smart caching. Caches do not replace owner truth; TTLs and invalidation need clear semantics.
 
-## 22. Security, tenant isolation và privacy
+## 22. Security, Tenant Isolation, and Privacy
 
-Một read model tổng hợp thường chứa dữ liệu nhạy cảm từ nhiều domain, nên có thể tạo blast radius lớn hơn từng projection riêng lẻ.
+A composite read model concentrates sensitive data from multiple domains, creating a larger blast radius than individual projections.
 
-### 22.1. Authorization ở query boundary
+### 22.1. Authorization at the Query Boundary
 
-Summary API phải kiểm tra user identity và role, tenant scope, quyền xem Order/Payment/Customer, region hoặc organizational scope, field-level restrictions và purpose of use nếu policy yêu cầu.
+Summary API must enforce user identity and roles, tenant scope, permissions to view Order/Payment/Customer, regional or organizational scopes, field-level restrictions, and purpose of use per policy.
 
-Không dựa vào việc UI ẩn cột để bảo vệ dữ liệu. Authorization phải được enforce server-side.
+Never rely on hiding UI columns for data protection. Enforce authorization server-side.
 
-### 22.2. Tenant key trong mọi query
+### 22.2. Tenant Keys in Every Query
 
-Nếu multi-tenant, primary key/index/query cần bao gồm tenant scope phù hợp. Mọi lookup, cursor, cache key và projection update phải giữ tenant boundary. Tránh chỉ query theo orderId nếu ID có thể đoán hoặc trùng giữa tenants.
+In multi-tenant systems, primary keys, indexes, and queries must include tenant scope. Every lookup, cursor, cache key, and projection update must preserve tenant boundaries. Never query by `orderId` alone if IDs can be guessed or collide across tenants.
 
-### 22.3. Field-level data minimization
+### 22.3. Field-Level Data Minimization
 
-Màn hình hỗ trợ có thể cần display name và masked contact; không nhất thiết cần raw address, full card data hoặc identity documents. Chỉ ingest field có purpose rõ.
+Support screens may need display names and masked contacts, not raw street addresses, full card data, or identity documents. Ingest only fields with explicit purpose.
 
-### 22.4. Retention và deletion propagation
+### 22.4. Retention and Deletion Propagation
 
-Nếu Customer contact bị xóa/ẩn danh, projection phải nhận tombstone hoặc deletion workflow và xử lý cache/export liên quan. Projection là một bản sao dữ liệu, nên nằm trong data map và retention policy.
+If Customer contact info is deleted/anonymized, the projection must process tombstones or deletion workflows and purge related caches/exports. A projection is a data copy and falls under data inventories and retention policies.
 
-### 22.5. Audit
+### 22.5. Auditing
 
-Ghi audit cho truy cập nhạy cảm, export lớn và administrative searches theo policy. Không log raw PII/token hoặc đưa customerId/orderId vào metric labels cardinality cao.
+Audit sensitive accesses, large exports, and administrative searches per policy. Never log raw PII/tokens or put `customerId`/`orderId` into high-cardinality metric labels.
 
-## 23. Cache và invalidation
+## 23. Caching and Invalidation
 
-Có thể có nhiều tầng:
+Multiple layers may exist:
 
 ~~~text
 UI cache
@@ -900,51 +891,51 @@ Projection pipeline
 Domain sources
 ~~~
 
-Cần phân biệt cache response API, cache query result, cache object trong application, materialized projection và browser state.
+Distinguish API response caches, query result caches, in-app object caches, materialized projections, and browser state.
 
-### 23.1. TTL theo semantics
+### 23.1. Semantic TTLs
 
-Order status và Payment status có thể cần TTL ngắn hơn static product metadata. Không dùng một TTL cho mọi fields.
+Order status and Payment status need shorter TTLs than static product metadata. Do not apply one uniform TTL across all fields.
 
-### 23.2. Invalidation theo event
+### 23.2. Event-Driven Invalidation
 
-Có thể invalidate cache khi projection version tăng. Event invalidation phải idempotent và xử lý event đến trễ; version token có thể an toàn hơn delete key mù.
+Invalidate caches when projection versions advance. Event invalidation must be idempotent and tolerate late events; versioned cache tokens are often safer than blind key deletes.
 
-### 23.3. Cache key
+### 23.3. Cache Keys
 
-Bao gồm tenant, user/role scope nếu response khác theo quyền, filters, sort và cursor. Không cache response chứa PII chung giữa các principals.
+Include tenant, user/role scope if responses vary by permissions, filters, sorting, and cursors. Never share cached PII responses across principals with different access rights.
 
-### 23.4. Cache stampede
+### 23.4. Cache Stampedes
 
-Khi key hết hạn đồng loạt, nhiều requests có thể cùng query DB. Dùng request coalescing, jittered TTL hoặc stale-while-revalidate nếu policy cho phép.
+When keys expire simultaneously, concurrent requests flood the DB. Mitigate with request coalescing, jittered TTLs, or stale-while-revalidate where policy allows.
 
-## 24. Rebuild và backfill projection
+## 24. Rebuilding and Backfilling Projections
 
-Projection cần có cách tạo lại khi schema thay đổi, consumer bug đã ghi sai dữ liệu, read model mất dữ liệu, cần thêm field, cần reprocess events hoặc source gửi correction lịch sử.
+Projections must support rebuilding when schemas change, consumer bugs corrupt data, read stores lose data, new fields are added, events need reprocessing, or sources emit historical corrections.
 
-### 24.1. Nguồn rebuild
+### 24.1. Rebuild Sources
 
-Có thể dùng domain event history, owner API bulk snapshot, CDC snapshot + log stream, data warehouse/curated snapshot nếu semantics phù hợp, hoặc combination snapshot + incremental events.
+Use domain event histories, owner bulk snapshot APIs, CDC snapshots + log streams, curated warehouse snapshots where semantics match, or snapshot + incremental events.
 
-Không giả định broker retention đủ dài cho mọi rebuild. Phải biết nguồn lịch sử nào có authoritative data.
+Never assume broker retention suffices for every rebuild. Know where authoritative history lives.
 
-### 24.2. Snapshot + watermark
+### 24.2. Snapshot + Watermark
 
-Quy trình ví dụ:
+Example process:
 
-1. Chọn source snapshot tại watermark W.
-2. Load snapshot vào projection generation mới.
-3. Đọc các events sau W.
-4. Apply theo version/order/idempotency.
-5. Reconcile counts và aggregates.
-6. Đưa read traffic sang generation mới.
-7. Retire generation cũ sau thời gian quan sát.
+1. Take source snapshot at watermark `W`.
+2. Load snapshot into the new projection generation.
+3. Read events strictly after `W`.
+4. Apply with version/ordering/idempotency checks.
+5. Reconcile counts and aggregates.
+6. Route read traffic to the new generation.
+7. Retire the old generation after an observation window.
 
-Nếu snapshot không nhất quán với watermark, có thể bỏ sót hoặc áp dụng hai lần thay đổi. Phải hiểu connector/owner guarantees.
+If the snapshot does not align consistently with `W`, changes may be missed or double-applied. Verify connector/owner snapshot guarantees.
 
-### 24.3. Blue-green projection
+### 24.3. Blue-Green Projections
 
-Dùng hai generations:
+Maintain two generations:
 
 ~~~text
 Projection v1 (active) ──► Summary API
@@ -955,140 +946,140 @@ Projection v2 (building)
           └── cutover
 ~~~
 
-Giảm downtime khi schema rebuild lớn. Cần kiểm soát storage cost, dual processing và atomic routing switch.
+Minimizes downtime during large schema rebuilds, while requiring control over storage costs, dual processing, and atomic routing cutovers.
 
-### 24.4. Replay không tạo side effects
+### 24.4. Replays Must Not Trigger Side Effects
 
-Projection consumer chỉ nên cập nhật read model. Nếu replay cũng gửi email, charge payment hoặc kích hoạt workflow, rebuild có thể gây tác động ngoài ý muốn. Tách projection processing khỏi business side-effect handlers.
+Projection consumers should update only read models. If replays also send emails, charge cards, or trigger workflows, rebuilds cause catastrophic side effects. Isolate projection processing from business side-effect handlers.
 
-## 25. Reconciliation và data quality
+## 25. Reconciliation and Data Quality
 
-Một projection có thể sai dù consumer không báo lỗi. Ví dụ mapping REFUNDED thành CAPTURED, hoặc một source event bị bỏ qua.
+A projection can silently drift even when consumers throw no errors—for instance, mapping `REFUNDED` to `CAPTURED`, or skipping a source event.
 
-### 25.1. Kiểm tra theo domain
+### 25.1. Domain-Level Checks
 
-- Order counts/status totals khớp với Order source.
-- Payment amounts/currency totals khớp Payment source theo semantics.
-- Latest shipment state/version khớp Fulfillment.
-- Customer projection chỉ chứa records được phép.
-- References có tenant scope đúng.
-- Không có projection row orphan ngoài policy.
+- Order counts/status totals match Order source.
+- Payment amounts/currency totals match Payment source per semantics.
+- Latest shipment states/versions match Fulfillment.
+- Customer projections contain only permitted records.
+- References respect tenant scoping.
+- No orphaned projection rows exist outside policy.
 
-### 25.2. Không so sánh byte một cách máy móc
+### 25.2. Avoid Naive Byte Comparisons
 
-Timezone normalization, decimal scale, enum mapping và snapshot semantics có thể làm giá trị khác dạng nhưng đúng nghĩa. Reconciliation cần canonicalize theo contract.
+Timezone normalization, decimal scaling, enum mappings, and snapshot semantics can alter surface formatting while remaining semantically valid. Reconciliation must canonicalize per contract.
 
-### 25.3. Mismatch workflow
+### 25.3. Mismatch Workflow
 
-1. Phát hiện mismatch và ghi source keys/version.
-2. Phân loại missing, duplicate, stale, mapping bug hoặc legitimate snapshot.
-3. Xác định authoritative owner.
-4. Rebuild/correction projection theo owner-approved path.
-5. Xác nhận downstream query và user-visible behavior.
-6. Lưu audit, metric và root cause.
+1. Detect mismatch and record source keys/versions.
+2. Classify as missing, duplicate, stale, mapping bug, or legitimate snapshot difference.
+3. Identify the authoritative owner.
+4. Rebuild/correct the projection via owner-approved paths.
+5. Verify downstream queries and user-visible behavior.
+6. Record audits, metrics, and root causes.
 
-### 25.4. Reconciliation không ghi ngược vào source
+### 25.4. Reconciliation Never Writes Back to Sources
 
-Projection team không được sửa Order/Payment DB để khớp bảng đọc. Nếu source sai, owner xử lý; nếu projection sai, projection được rebuild/correct.
+The projection team must never modify Order/Payment DBs to match read tables. If the source is wrong, the owner fixes it; if the projection is wrong, rebuild/correct the projection.
 
-## 26. Observability và SLO cho read model
+## 26. Observability and SLOs for Read Models
 
-Các metric nên có:
+Essential metrics:
 
-| Nhóm | Metric | Mục đích |
+| Category | Metric | Purpose |
 | --- | --- | --- |
-| Ingestion | Event received/second | Throughput |
-| Delivery | Broker lag, oldest event age | Độ trễ |
+| Ingestion | Events received/second | Throughput |
+| Delivery | Broker lag, oldest event age | Delivery delay |
 | Processing | Processing duration, error rate | Consumer health |
 | Dedup | Duplicate count | Delivery behavior |
-| Ordering | Version gap/stale event dropped | Event sequence |
-| Projection | Applied source version/time | Freshness |
+| Ordering | Version gaps/stale events dropped | Event sequence |
+| Projection | Applied source version/timestamp | Freshness |
 | Quality | Reconciliation mismatch count/age | Correctness |
 | Query | p50/p95/p99 latency | UI performance |
 | Query | Error/timeout rate | Availability |
 | Database | Connections, CPU, locks, I/O | Capacity |
-| Security | Denied access, tenant mismatch | Protection |
+| Security | Denied accesses, tenant mismatches | Protection |
 | Lifecycle | Rebuild duration, backlog | Recovery |
 
-### 26.1. Freshness SLO end-to-end
+### 26.1. End-to-End Freshness SLO
 
-Đo từ thời điểm source commit/event occurrence đến khi field được áp dụng trong projection. Chỉ đo broker lag chưa đủ vì consumer processing hoặc DB write có thể chậm.
+Measure from source commit/event occurrence to projection application. Broker lag alone misses slow consumer processing or DB writes.
 
 ### 26.2. Query SLO
 
-Ví dụ p95 dưới 300 ms cho danh sách có filter phổ biến; con số phải đo bằng production-like traffic, dataset size và authorization checks.
+For example, p95 under 300 ms for common list filters; validate against production-like traffic, dataset sizes, and authorization checks.
 
-### 26.3. Business SLI
+### 26.3. Business SLIs
 
-Đo tỷ lệ màn hình hiển thị đúng summary cho những order đủ điều kiện, tỷ lệ records có đủ required fields và thời gian cập nhật status sau source change.
+Track the percentage of screens displaying accurate summaries for eligible orders, completeness of required fields, and time from source change to screen reflection.
 
 ### 26.4. Traceability
 
-Propagate trace/correlation metadata từ source event tới projection apply. Ghi source service, event type/version và projection generation. Không dùng IDs có cardinality lớn làm metric dimensions.
+Propagate trace/correlation metadata from source events through projection updates. Record source service, event type/version, and projection generation. Never use high-cardinality IDs as metric dimensions.
 
-## 27. Kiểm thử projection
+## 27. Testing Projections
 
-### 27.1. Contract tests
+### 27.1. Contract Tests
 
-- Producer event schema đúng.
-- Consumer đọc các versions được hỗ trợ.
-- Unknown enum/null/optional fields.
-- Unit/currency/timezone semantics.
-- Event type và ownership.
+- Producer event schemas match expectations.
+- Consumers decode supported versions.
+- Unknown enums/nulls/optional fields handled safely.
+- Unit/currency/timezone semantics preserved.
+- Event types and ownership verified.
 
-### 27.2. Projection unit tests
+### 27.2. Projection Unit Tests
 
-- Mapping từng source field.
-- Full snapshot vs delta behavior.
-- Aggregate summary rules.
-- Null vs unknown vs stale.
+- Field-by-field mapping per source.
+- Full snapshots vs. deltas.
+- Summary aggregation rules.
+- Null vs. unknown vs. stale.
 - Duplicate/version handling.
-- Tombstone/deletion.
+- Tombstones/deletions.
 - Multi-tenant isolation.
 
-### 27.3. Integration tests
+### 27.3. Integration Tests
 
-- Inbox + projection update trong một transaction.
+- Inbox + projection update in a single transaction.
 - Outbox/event ingestion.
-- Broker redelivery.
-- DB upsert/concurrent update.
-- Replay/backfill.
-- Rebuild generation/cutover.
-- Query pagination/filter/sort.
+- Broker redeliveries.
+- DB upserts/concurrent updates.
+- Replays/backfills.
+- Generation rebuilds/cutovers.
+- Query pagination/filtering/sorting.
 
-### 27.4. Performance tests
+### 27.4. Performance Tests
 
-- Dataset realistic.
-- Cardinality và skew.
+- Realistic datasets.
+- Cardinality and data skew.
 - Concurrent UI users.
 - Filter combinations.
-- Large tenant/noisy neighbor.
-- Query plan/index selectivity.
-- Event burst và backlog recovery.
+- Large tenants/noisy neighbors.
+- Query plans/index selectivity.
+- Event bursts and backlog catch-up.
 - DB connection limits.
 
-### 27.5. Failure tests
+### 27.5. Failure Tests
 
-- Customer event tới trễ.
-- Payment event duplicate.
-- Shipment event out-of-order.
-- Source unavailable.
-- Projection DB unavailable.
-- Consumer crash giữa commit và ack.
-- Schema incompatibility.
-- Tenant deletion.
-- Rebuild giữa lúc traffic tăng.
+- Late Customer events.
+- Duplicate Payment events.
+- Out-of-order Shipment events.
+- Unavailable sources.
+- Unavailable projection DB.
+- Consumer crash between commit and ack.
+- Schema incompatibilities.
+- Tenant deletions.
+- Rebuilds during traffic spikes.
 
-Một test chỉ kiểm tra API trả 200 không chứng minh projection đúng.
+A test asserting HTTP 200 proves nothing about projection correctness.
 
-## 28. Thiết kế BFF và projection cùng nhau
+## 28. Designing BFF and Projections Together
 
-Một kiến trúc hybrid có thể chia:
+A hybrid architecture might separate:
 
-- Order Summary Projection: danh sách và filters.
-- Order Detail BFF: lấy thông tin chi tiết mới từ owners khi mở một order.
-- Owner APIs: thao tác nghiệp vụ nhạy cảm.
-- Analytics Warehouse: báo cáo lịch sử.
+- Order Summary Projection: lists and filters.
+- Order Detail BFF: fetches fresh details from owners upon opening an order.
+- Owner APIs: sensitive business mutations.
+- Analytics Warehouse: historical reporting.
 
 ~~~text
                          Admin UI
@@ -1107,110 +1098,110 @@ Một kiến trúc hybrid có thể chia:
       Domain Events / CDC
 ~~~
 
-Danh sách không cần gọi năm APIs cho mỗi row. Khi mở chi tiết, BFF có thể truy vấn owner APIs song song theo deadline và hiển thị partial sections nếu một upstream lỗi.
+The list avoids calling five APIs per row. When opening details, the BFF queries owner APIs in parallel within a deadline and renders partial sections if an upstream fails.
 
-### 28.1. Quyền sở hữu BFF
+### 28.1. BFF Ownership
 
-BFF sở hữu presentation composition và response shape cho frontend. Nó không sở hữu authoritative payment/order rules. Những rule nghiệp vụ phải ở domain owner hoặc một service có ownership rõ.
+The BFF owns presentation composition and frontend response shapes. It does not own authoritative payment/order rules. Business rules belong with domain owners or a clearly designated service.
 
-### 28.2. Tránh BFF thành distributed monolith
+### 28.2. Avoid Turning the BFF Into a Distributed Monolith
 
-Nếu BFF chứa logic state transitions, cập nhật DB domain và phải deploy cùng mọi upstream, nó đã vượt vai trò composition. Giữ BFF mỏng về business authority và có contract tests.
+If a BFF holds state-transition logic, updates domain DBs, and requires coordinated deployments with every upstream, it has overstepped composition. Keep the BFF thin on business authority and protected by contract tests.
 
-## 29. Tránh các lỗi thiết kế thường gặp
+## 29. Common Design Mistakes to Avoid
 
-**1. Gọi tất cả services theo từng row.** Tạo N+1 requests, latency và rate-limit pressure.
+**1. Calling all services per row.** Creates N+1 requests, high latency, and rate-limit pressure.
 
-**2. JOIN trực tiếp các service databases.** Phá schema/data ownership và khiến query phụ thuộc internal implementation.
+**2. Directly `JOIN`ing service databases.** Breaks schema/data ownership and couples queries to internal implementations.
 
-**3. Dùng một projection cho mọi màn hình.** Grain và query patterns khác nhau làm schema phình to, khó index và khó hiểu.
+**3. One projection for every screen.** Divergent grains and query patterns bloat schemas, hurt indexing, and confuse consumers.
 
-**4. Không xác định grain.** Join one-to-many làm duplicate rows, pagination và aggregates sai.
+**4. Unclear grain.** One-to-many joins duplicate rows, breaking pagination and aggregates.
 
-**5. Dùng projection như nguồn authoritative.** Một bản sao trễ không được quyết định payment, inventory hoặc order transition.
+**5. Treating projections as authoritative.** Stale copies must never decide payments, inventory, or order transitions.
 
-**6. Không lưu source versions.** Event cũ có thể ghi đè dữ liệu mới.
+**6. Omitting source versions.** Older events overwrite newer state.
 
-**7. Xử lý partial event bằng full-row overwrite.** Field không có trong payload bị ghi null hoặc mất dữ liệu.
+**7. Overwriting full rows on partial events.** Missing payload fields null out other domains' data.
 
-**8. Không deduplicate.** Event redelivery làm amount/count hoặc state bị cập nhật lặp.
+**8. Skipping deduplication.** Redeliveries double-apply amounts, counts, or transitions.
 
-**9. Không định nghĩa freshness.** UI không biết dữ liệu stale bao lâu và người dùng hiểu sai.
+**9. Undefined freshness.** UI cannot tell how stale data is, misleading users.
 
-**10. Null có nhiều nghĩa.** Không phân biệt chưa có dữ liệu, không áp dụng, bị ẩn, unknown và lỗi nguồn.
+**10. Ambiguous nulls.** Conflating missing data, not applicable, hidden, unknown, and source errors.
 
-**11. Summary status tự suy đoán.** Các team tính trạng thái tổng hợp khác nhau và tạo mâu thuẫn.
+**11. Ad-hoc summary status inference.** Teams compute conflicting statuses independently.
 
-**12. Không có rebuild path.** Một bug projection buộc phải sửa từng row bằng tay.
+**12. Lacking rebuild paths.** Projection bugs force manual row-by-row patching.
 
-**13. Rebuild gây side effects.** Replay event làm gửi email hoặc kích hoạt workflow lần nữa.
+**13. Rebuilds triggering side effects.** Event replays resend emails or re-trigger workflows.
 
-**14. Bỏ qua tenant scope trong cache/index.** Có thể lộ dữ liệu tenant khác.
+**14. Omitting tenant scopes in caches/indexes.** Leaks cross-tenant data.
 
-**15. Copy PII không cần thiết.** Mỗi projection trở thành một nơi phải bảo vệ, audit và xóa.
+**15. Copying unnecessary PII.** Turns every projection into an expanded compliance/deletion liability.
 
-**16. Không tính query/index cost.** Read model cập nhật nhanh nhưng query chậm hoặc ngược lại.
+**16. Ignoring query/index costs.** Fast projection writes lead to slow queries, or over-indexing stalls ingestion.
 
-**17. Chỉ đo broker lag.** Consumer DB write hoặc projection apply có thể vẫn chậm.
+**17. Measuring only broker lag.** Slow consumer writes or projection transforms still delay freshness.
 
-**18. Không có reconciliation.** Projection sai âm thầm trong thời gian dài.
+**18. Lacking reconciliation.** Projections drift silently for long periods.
 
-**19. Bắt frontend ghép dữ liệu nghiệp vụ.** Business rules bị lặp ở nhiều clients.
+**19. Forcing the frontend to join business logic.** Business rules duplicate across clients.
 
-**20. Gọi projection là real-time mà không có SLO.** Không có deadline/freshness evidence để chứng minh.
+**20. Calling projections "real-time" without SLOs.** No deadline or freshness evidence exists to back the claim.
 
-## 30. Runbook: màn hình hiển thị trạng thái cũ
+## 30. Runbook: Screen Displays Stale Status
 
-1. Xác định orderId, tenant và field đang stale.
-2. Kiểm tra authoritative source state/version tại owner.
-3. Xác định source event tương ứng và occurred/committed time.
-4. Kiểm tra outbox/publisher hoặc CDC offset.
-5. Kiểm tra broker lag, partition và message retention.
-6. Kiểm tra projection consumer error/retry/DLQ.
-7. Kiểm tra inbox/dedup và applied source version.
-8. Kiểm tra projection DB commit, cache và API response cache.
-9. Phân loại stale do event chưa tới, event bị bỏ qua, version gap, mapping bug hay cache.
-10. Replay/rebuild/correct projection theo runbook, không sửa owner data.
-11. Xác nhận UI và freshness SLO.
-12. Ghi incident evidence, owner và corrective action.
+1. Identify `orderId`, `tenant`, and stale field.
+2. Check authoritative source state/version at the owner.
+3. Locate corresponding source event and occurrence/commit timestamps.
+4. Check outbox/publisher or CDC offsets.
+5. Check broker lag, partitions, and message retention.
+6. Check projection consumer errors/retries/DLQ.
+7. Check inbox/dedup and applied source versions.
+8. Check projection DB commits, caches, and API response caches.
+9. Classify cause: undelivered event, skipped event, version gap, mapping bug, or stale cache.
+10. Replay/rebuild/correct projection per runbook without touching owner data.
+11. Verify UI and freshness SLO.
+12. Record incident evidence, owner, and corrective actions.
 
-## 31. Runbook: projection thiếu một phần dữ liệu
+## 31. Runbook: Projection Missing Partial Data
 
-Ví dụ Order có nhưng Customer summary trống.
+Example: Order exists, Customer summary is blank.
 
-1. Xác nhận Customer ID và tenant reference hợp lệ.
-2. Kiểm tra Customer source có record và quyền chia sẻ field.
-3. Kiểm tra Customer event có được phát/publish.
-4. Kiểm tra consumer nhận event và schema version.
-5. Kiểm tra projection row có được tạo/update theo đúng source version.
-6. Xác định đây là missing, intentionally hidden, deleted hay not yet enriched.
-7. Nếu cần fetch snapshot, gọi owner API theo rate limit.
-8. Nếu event bị mất, backfill/replay có idempotency.
-9. Kiểm tra privacy/authorization trước khi hiển thị.
-10. Cập nhật partial status và freshness metadata.
-11. Reconcile các records cùng loại để tìm blast radius.
-12. Cập nhật alert/test để phát hiện sớm.
+1. Verify Customer ID and tenant reference.
+2. Check Customer source record and field-sharing permissions.
+3. Check whether Customer event was emitted/published.
+4. Check consumer receipt and schema version.
+5. Check projection row creation/updates against source version.
+6. Classify as missing, intentionally hidden, deleted, or pending enrichment.
+7. Fetch snapshot via owner API within rate limits if needed.
+8. Backfill/replay idempotently if events were lost.
+9. Verify privacy/authorization before displaying.
+10. Update partial status and freshness metadata.
+11. Reconcile similar records to bound blast radius.
+12. Add alerts/tests for earlier detection.
 
-## 32. Runbook: projection rebuild
+## 32. Runbook: Rebuilding a Projection
 
-1. Xác định nguyên nhân rebuild và generation/schema version mới.
-2. Chọn authoritative sources và snapshot/watermark.
-3. Ước lượng data volume, throughput, storage và load budget.
-4. Tạo read model generation mới với index phù hợp.
-5. Backfill snapshot có checkpoint.
-6. Replay incremental events sau watermark.
-7. Validate counts, aggregates, versions và samples.
-8. Chạy shadow queries và so sánh response semantics.
-9. Chuyển API routing sang generation mới theo plan.
-10. Theo dõi latency, freshness, error và mismatch.
-11. Giữ generation cũ trong rollback window.
-12. Retire generation cũ theo retention/security policy.
+1. Identify rebuild reason and new generation/schema version.
+2. Identify authoritative sources and snapshot/watermark.
+3. Estimate data volume, throughput, storage, and load budgets.
+4. Provision new read-model generation with target indexes.
+5. Run checkpointed snapshot backfill.
+6. Replay incremental events past watermark.
+7. Validate counts, aggregates, versions, and samples.
+8. Run shadow queries and compare response semantics.
+9. Cut over API routing to the new generation per plan.
+10. Monitor latency, freshness, errors, and mismatches.
+11. Retain old generation during the rollback window.
+12. Retire old generation per retention/security policy.
 
-Không chạy rebuild đồng thời với full traffic nếu DB không đủ capacity; có thể throttle hoặc dùng replica/snapshot phù hợp.
+Never run a heavy rebuild concurrently with peak live traffic if DB capacity cannot absorb it; throttle or use replicas/snapshots appropriately.
 
-## 33. Ví dụ code: projection handler
+## 33. Code Example: Projection Handler
 
-Mã giả Java minh họa handler cho event Order snapshot:
+Java pseudocode illustrating an Order snapshot handler:
 
 ~~~java
 public final class OrderSnapshotHandler {
@@ -1235,23 +1226,23 @@ public final class OrderSnapshotHandler {
 }
 ~~~
 
-Trong implementation thật, tryRecord và applyOrderSnapshotIfNewer phải nằm trong cùng transaction local để inbox và projection update atomic. Nếu handler crash trước commit, message có thể redeliver; nếu crash sau commit trước ack, dedup xử lý lần lặp.
+In real implementations, `tryRecord` and `applyOrderSnapshotIfNewer` must run in the same local transaction so inbox and projection updates are atomic. If the handler crashes pre-commit, the broker redelivers; if post-commit pre-ack, inbox deduplicates.
 
-### 33.1. Không cho event Order ghi field Payment
+### 33.1. Do Not Let Order Events Overwrite Payment Fields
 
-Order handler chỉ cập nhật phần Order-owned fields. Payment handler cập nhật Payment-owned fields. Cùng một projection row có thể được cập nhật từ nhiều handlers, nên cần transaction/concurrency control để tránh lost updates.
+The Order handler updates only Order-owned fields. The Payment handler updates Payment-owned fields. Since multiple handlers update the same projection row, enforce transactional/concurrency controls to avoid lost updates.
 
-### 33.2. Partial update an toàn
+### 33.2. Safe Partial Updates
 
-Repository nên có operation theo source section, ví dụ applyPaymentSnapshotIfNewer, thay vì save một entity đầy đủ được dựng từ event thiếu field.
+Repositories should expose source-scoped methods like `applyPaymentSnapshotIfNewer`, rather than saving whole entities reconstructed from partial events.
 
-### 33.3. Version guard
+### 33.3. Version Guards
 
-Version guard phải atomic tại database. Đọc version trong application rồi update không điều kiện vẫn có race giữa hai workers.
+Version guards must execute atomically in the database. Reading a version in application memory and then running an unguarded update races across concurrent workers.
 
-## 34. Ví dụ SQL: cập nhật phần Payment có version
+## 34. SQL Example: Versioned Payment Section Update
 
-Một cách triển khai PostgreSQL minh họa:
+Illustrative PostgreSQL implementation:
 
 ~~~sql
 UPDATE order_summary
@@ -1264,13 +1255,13 @@ WHERE tenant_id = :tenant_id
   AND COALESCE(payment_version, 0) < :incoming_version;
 ~~~
 
-Nếu chưa có row Order summary, consumer cần lưu event pending hoặc tạo skeleton row với trạng thái nguồn chưa có. Cần xử lý concurrent upsert và foreign references theo policy.
+If no Order summary row exists yet, buffer the event as pending or insert a skeleton row with missing-source status. Handle concurrent upserts and foreign references per policy.
 
-Không dùng COALESCE(version, 0) nếu version có thể âm hoặc semantics version khác; ví dụ giả định version bắt đầu từ số dương.
+Avoid `COALESCE(version, 0)` if versions can be negative or follow different numbering; this example assumes positive version numbers.
 
-## 35. Ví dụ schema cho source freshness
+## 35. Schema Example for Source Freshness
 
-Có thể lưu trạng thái cập nhật theo từng source:
+Update state can be tracked per source:
 
 ~~~sql
 CREATE TABLE projection_source_state (
@@ -1285,323 +1276,323 @@ CREATE TABLE projection_source_state (
 );
 ~~~
 
-Bảng này giúp xác định section nào stale. Có thể thay bằng metadata columns trên main table hoặc pipeline watermarks tùy quy mô. Không tạo quá nhiều tables nếu không có nhu cầu query/operations tương ứng.
+This table pinpoints which section is stale. Alternatively, use metadata columns on the main table or pipeline watermarks depending on scale. Do not introduce extra tables without matching query/operational needs.
 
-## 36. Data deletion và tombstones
+## 36. Data Deletion and Tombstones
 
-Nếu Order bị xóa/hủy hoặc Customer bị yêu cầu xóa dữ liệu, projection phải xử lý đúng semantics.
+When orders are cancelled/deleted or customers request erasure, projections must follow domain semantics:
 
-- Event OrderCancelled không nhất thiết có nghĩa xóa order summary.
-- Event OrderDeleted có thể yêu cầu xóa row hoặc giữ tombstone.
-- Customer profile deletion có thể yêu cầu pseudonymize display fields nhưng giữ order history theo policy.
-- Search/cache/export có thể cần xóa hoặc expire.
-- Backups và event history có retention riêng.
+- `OrderCancelled` does not necessarily delete the order summary.
+- `OrderDeleted` may delete the row or retain a tombstone.
+- Customer profile deletion may pseudonymize display fields while preserving order history per policy.
+- Searches/caches/exports may need deletion or expiration.
+- Backups and event logs follow separate retention rules.
 
-### 36.1. Tombstone
+### 36.1. Tombstones
 
-Tombstone giúp consumer biết entity đã bị xóa/ẩn danh, tránh event cũ tạo lại projection. Cần giữ version để một stale snapshot không resurrect record.
+Tombstones inform consumers that an entity was deleted/anonymized, preventing older events from recreating the projection. Keep versions on tombstones so stale snapshots cannot resurrect deleted records.
 
-### 36.2. Privacy workflow
+### 36.2. Privacy Workflows
 
-Một deletion request nên theo dõi từng downstream consumer và xác nhận completion/exception. “Đã xóa ở Customer DB” chưa chứng minh summary projection và cache đã xử lý.
+Deletion requests should track completion/exceptions across every downstream consumer. "Deleted in Customer DB" does not prove summary projections and caches have complied.
 
-## 37. Security trong query API
+## 37. Security in the Query API
 
-### 37.1. Filter theo tenant server-side
+### 37.1. Server-Side Tenant Filtering
 
-Không tin tenantId do client tự truyền nếu user không có quyền. Server lấy tenant scope từ identity/authorization context hoặc kiểm tra quyền explicit.
+Never trust a `tenantId` passed freely by a client without authorization. Extract tenant scope from verified identity/auth contexts or explicitly check permissions.
 
-### 37.2. Field-level visibility
+### 37.2. Field-Level Visibility
 
-Có thể cùng một projection lưu field nhưng response serializer quyết định field nào user được xem; tuy nhiên lưu dữ liệu vẫn cần purpose/access controls. Với field rất nhạy cảm, cân nhắc không ingest vào projection.
+One projection may store fields filtered at response serialization time based on user roles, though storing data still demands purpose/access controls. For highly sensitive fields, consider excluding them from projections altogether.
 
-### 37.3. Export
+### 37.3. Exports
 
-Export nhiều rows có nguy cơ lớn hơn query một trang. Cần authorization, audit, rate limit, masking và retention của file export.
+Bulk exports carry higher exposure risk than single-page queries. Enforce authorization, auditing, rate limits, masking, and export file retention.
 
-### 37.4. Query abuse
+### 37.4. Query Abuse
 
-Giới hạn page size, sort/filter combinations và expensive wildcard searches. Dùng prepared statements/parameter binding; không ghép SQL từ input.
+Cap page sizes, restrict expensive filter/sort combinations and leading-wildcard searches. Always use prepared statements/parameter binding; never concatenate SQL from inputs.
 
-### 37.5. Cache privacy
+### 37.5. Cache Privacy
 
-Cache key và cache policy phải phản ánh tenant/role/field scope. Không dùng shared cache response nếu hai users có quyền xem khác nhau.
+Cache keys and policies must include tenant/role/field scopes. Never serve a shared cached response across principals with differing visibility rights.
 
-## 38. Tổ chức ownership và vận hành
+## 38. Ownership and Operations
 
-Một read model cần owner dù dữ liệu gốc thuộc nhiều services.
+A read model needs a clear owner even when source data originates across multiple services.
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| Domain producer owner | Semantics, event/API contract, authoritative state |
-| Projection owner | Transformation, schema, freshness, rebuild, data quality |
-| Platform team | Broker, runtime, database platform, secrets/observability tooling |
-| API/BFF owner | Query contract, auth, pagination, response performance |
+| Domain producer owner | Semantics, event/API contracts, authoritative state |
+| Projection owner | Transformations, schemas, freshness, rebuilds, data quality |
+| Platform team | Brokers, runtimes, DB platforms, secrets/observability tooling |
+| API/BFF owner | Query contracts, auth, pagination, response latency |
 | Security/privacy | Classification, access policies, deletion/retention guidance |
-| UI team | Render states, partial data, user interactions |
-| On-call | Alert triage, runbooks, escalation |
+| UI team | Rendering states, partial data, user interactions |
+| On-call | Alert triage, runbooks, escalations |
 
-Một người/đội cần accountable cho projection outcome và SLO. Việc các source teams sở hữu dữ liệu gốc không có nghĩa không ai chịu trách nhiệm cho bản tổng hợp.
+One person/team must be accountable for projection outcomes and SLOs. Source teams owning raw domains does not mean nobody owns the composite read model.
 
-### 38.1. Service catalog
+### 38.1. Service Catalog
 
-Ghi projection purpose và consumers, grain/key, sources/contracts, owner/on-call, freshness SLO, data classification/retention, rebuild procedure, dashboards/runbooks và API version/deprecation.
+Document projection purpose and consumers, grain/keys, sources/contracts, owner/on-call, freshness SLOs, data classification/retention, rebuild procedures, dashboards/runbooks, and API version/deprecation status.
 
-### 38.2. Change management
+### 38.2. Change Management
 
-Khi producer đổi schema, cần biết projection consumer có bị ảnh hưởng không. Contract tests và dependency catalog hỗ trợ phát hiện trước deploy.
+When a producer changes schemas, identify affected projection consumers beforehand. Contract tests and dependency catalogs catch breaking changes prior to deployment.
 
-## 39. Kế hoạch triển khai theo giai đoạn
+## 39. Phased Implementation Plan
 
-### Giai đoạn 1 — Discovery
+### Phase 1 — Discovery
 
-- Liệt kê màn hình/use cases.
-- Xác định fields, filters, sort và pagination.
-- Ghi source owner và semantics.
-- Đo traffic/latency/freshness needs.
-- Phân loại dữ liệu nhạy cảm.
+- List screens and use cases.
+- Specify fields, filters, sorting, and pagination.
+- Document source owners and semantics.
+- Measure traffic, latency, and freshness requirements.
+- Classify sensitive data.
 
-### Giai đoạn 2 — Design
+### Phase 2 — Design
 
-- Chọn API composition, projection hoặc hybrid.
-- Chốt grain, keys và schema.
-- Định nghĩa contracts/events.
-- Chọn consistency/freshness SLO.
-- Thiết kế authorization và retention.
-- Lập ADR và ownership.
+- Choose API composition, projection, or hybrid.
+- Lock grain, keys, and schemas.
+- Define contracts/events.
+- Set consistency/freshness SLOs.
+- Design authorization and retention.
+- Record ADRs and ownership.
 
-### Giai đoạn 3 — Build
+### Phase 3 — Build
 
-- Tạo processor, inbox/dedup và version guards.
-- Tạo read model schema/indexes.
-- Xây query API và pagination.
-- Thêm observability/reconciliation.
-- Viết tests.
+- Implement processor, inbox/dedup, and version guards.
+- Create read-model schemas/indexes.
+- Build query APIs and pagination.
+- Add observability and reconciliation.
+- Write tests.
 
-### Giai đoạn 4 — Backfill và shadow
+### Phase 4 — Backfill and Shadow
 
-- Lấy snapshot/watermark.
-- Backfill lịch sử.
+- Capture snapshots and watermarks.
+- Backfill historical records.
 - Stream incremental events.
-- So sánh query output với nguồn hoặc API composition.
-- Kiểm tra performance và data quality.
-- Không dùng shadow results làm authoritative writes.
+- Compare query outputs against sources or API composition.
+- Verify performance and data quality.
+- Never let shadow runs perform authoritative writes.
 
-### Giai đoạn 5 — Cutover
+### Phase 5 — Cutover
 
-- Canary users/tenants hoặc route.
-- Theo dõi SLO/freshness/mismatch.
-- Bật UI theo feature flag.
-- Có fallback rõ nếu projection chưa đáp ứng.
-- Mở rộng traffic sau khi đạt exit criteria.
+- Enable canary users/tenants or routes.
+- Monitor SLOs, freshness, and mismatches.
+- Roll out UI behind feature flags.
+- Maintain explicit fallbacks if projections lag or misbehave.
+- Expand traffic once exit criteria pass.
 
-### Giai đoạn 6 — Operate
+### Phase 6 — Operate
 
-- Theo dõi lag và quality.
-- Reconcile định kỳ.
-- Thử rebuild/restore.
-- Review privacy/retention.
-- Cập nhật catalog và contracts.
+- Monitor lag and data quality.
+- Run periodic reconciliation.
+- Test rebuilds/restores.
+- Review privacy/retention compliance.
+- Keep catalogs and contracts updated.
 
-## 40. Ví dụ tiêu chí nghiệm thu
+## 40. Example Acceptance Criteria
 
-Các ngưỡng dưới đây chỉ minh họa; đội dự án phải chốt baseline và mục tiêu thật:
+Thresholds below are illustrative; teams must establish real baselines and targets:
 
-| Tiêu chí | Ví dụ điều kiện |
+| Criterion | Example Target |
 | --- | --- |
-| Query latency | p95 dưới 300 ms cho filter phổ biến |
-| API availability | Theo SLO của admin screen |
-| Order freshness | 99% updates dưới 5 giây |
-| Payment freshness | 99% updates dưới 10 giây |
-| Missing required fields | Dưới ngưỡng được owner phê duyệt |
-| Tenant isolation | Không có cross-tenant result trong security tests |
-| Duplicate events | Không làm thay đổi kết quả nghiệp vụ |
-| Out-of-order | Không làm projection lùi version |
-| Rebuild | Hoàn tất trong RTO đã định |
-| Reconciliation | Critical mismatch được phát hiện và xử lý trong deadline |
+| Query latency | p95 under 300 ms for common filters |
+| API availability | Matches admin screen SLO |
+| Order freshness | 99% updates under 5 seconds |
+| Payment freshness | 99% updates under 10 seconds |
+| Missing required fields | Below owner-approved threshold |
+| Tenant isolation | Zero cross-tenant results in security tests |
+| Duplicate events | Zero business-result alteration |
+| Out-of-order events | Zero projection version regressions |
+| Rebuilds | Complete within defined RTO |
+| Reconciliation | Critical mismatches detected and resolved within deadline |
 | Privacy | Deletion/retention tests pass |
-| Pagination | Không duplicate/missing rows trong cursor contract |
+| Pagination | No duplicate/missing rows under cursor contract |
 
-Không chỉ nghiệm thu bằng “màn hình hiển thị dữ liệu”. Cần chứng minh data correctness, security, freshness, recovery và performance.
+Do not accept merely because "the screen renders data." Prove data correctness, security, freshness, recovery, and performance.
 
-## 41. Bài tập tình huống
+## 41. Scenario Exercises
 
-### Bài A — Chọn API composition hay projection
+### Exercise A — Choosing API Composition vs. Projection
 
-Admin list hiển thị 100 orders/page từ Order, Customer, Payment, Shipment. Mỗi lần load hiện tại tạo 401 requests.
+An admin list shows 100 orders/page from Order, Customer, Payment, and Shipment. Each page load currently triggers 401 requests.
 
-**Câu hỏi:** lựa chọn nào phù hợp?
+**Question:** Which option fits best?
 
-**Gợi ý:** projection cho danh sách hoặc batch APIs có thể giảm N+1. Nếu read-heavy và chấp nhận freshness, materialized view là lựa chọn tốt. Detail screen có thể dùng BFF gọi owners.
+**Guidance:** A list projection or batch APIs eliminate N+1 requests. If read-heavy and bounded freshness is acceptable, a materialized view works well. Detail screens can use a BFF calling owners.
 
-### Bài B — Một Order có nhiều shipments
+### Exercise B — One Order With Multiple Shipments
 
-JOIN order với shipment tạo 3 rows cho một order và pagination bị lặp.
+Joining orders to shipments produces 3 rows for one order and breaks pagination with duplicates.
 
-**Câu hỏi:** sửa grain thế nào?
+**Question:** How do you fix the grain?
 
-**Gợi ý:** một summary row/order với latest shipment/count; child table hoặc detail endpoint cho từng shipment. Không paginate trên join one-to-many mà không định nghĩa grouping.
+**Guidance:** Keep one summary row per order with latest shipment/count; use a child table or detail endpoint for individual shipments. Never paginate over an ungrouped one-to-many join.
 
-### Bài C — Payment event tới trễ
+### Exercise C — Late Payment Event
 
-Order projection mới nhưng paymentStatus cũ 20 phút.
+Order projection is fresh, while `paymentStatus` is 20 minutes stale.
 
-**Câu hỏi:** có nên hiển thị FAILED?
+**Question:** Should it display `FAILED`?
 
-**Gợi ý:** không. Hiển thị stale/unknown và timestamp; điều tra lag/consumer/DLQ. Không suy diễn trạng thái từ việc thiếu event.
+**Guidance:** No. Display stale/unknown with timestamp; investigate lag/consumers/DLQ. Never infer state from missing events.
 
-### Bài D — Event version lùi
+### Exercise D — Regressing Event Version
 
-Projection đã apply Payment version 12, sau đó nhận version 11.
+Projection already applied Payment version 12, then receives version 11.
 
-**Câu hỏi:** xử lý ra sao?
+**Question:** How should this be handled?
 
-**Gợi ý:** nếu snapshot, bỏ version cũ; nếu delta, xử lý sequence gap/replay theo contract. Version phải theo Payment aggregate, không so với Order version.
+**Guidance:** For snapshots, ignore older versions; for deltas, resolve sequence gaps/replays per contract. Track versions per Payment aggregate, never comparing against Order versions.
 
-### Bài E — Customer bị xóa
+### Exercise E — Customer Deleted
 
-Customer source phát deletion event; order history cần giữ theo policy.
+Customer source emits a deletion event; order history must be retained per policy.
 
-**Câu hỏi:** projection nên xóa toàn bộ order summary?
+**Question:** Should the projection delete the entire order summary?
 
-**Gợi ý:** không tự động. Xử lý customer fields theo privacy/retention policy, giữ order state nếu có căn cứ, tombstone và audit downstream.
+**Guidance:** Not automatically. Handle customer fields per privacy/retention policies, retain order state if legally/operationally required, tombstone, and audit downstream.
 
-### Bài F — Read model sai amount
+### Exercise F — Wrong Amount in Read Model
 
-Payment source lưu amount minor units, projection hiểu là decimal major units.
+Payment source stores amounts in minor units; projection interprets them as major decimal units.
 
-**Câu hỏi:** kiểm tra nào phát hiện?
+**Question:** Which checks catch this?
 
-**Gợi ý:** contract ghi currency/unit/precision, data quality aggregates và reconciliation. Không so sánh số raw thiếu semantics.
+**Guidance:** Explicit unit/currency/precision contracts, data quality aggregates, and reconciliation. Never compare raw numbers without unit semantics.
 
-### Bài G — Projection rebuild gửi email
+### Exercise G — Projection Rebuild Resends Emails
 
-Consumer dùng chung handler với notification workflow. Replay 2 tháng events gửi email lại.
+Consumer shares a handler with the notification workflow. Replaying 2 months of events re-sends emails.
 
-**Câu hỏi:** sai ở đâu?
+**Question:** What went wrong?
 
-**Gợi ý:** tách pure projection processing khỏi side-effect handlers. Rebuild phải idempotent và không phát business actions.
+**Guidance:** Separate pure projection logic from side-effect handlers. Rebuilds must be idempotent and never trigger business actions.
 
-### Bài H — Cache lộ dữ liệu tenant
+### Exercise H — Cache Leaks Cross-Tenant Data
 
-Hai tenant có cùng filter/query key, response cache không có tenant scope.
+Two tenants share identical filters/query strings, and the response cache lacks tenant scoping.
 
-**Câu hỏi:** sửa thế nào?
+**Question:** How do you fix it?
 
-**Gợi ý:** tenant authorization trong API, cache key chứa scope phù hợp, test cross-tenant và audit.
+**Guidance:** Enforce tenant authorization in the API, include tenant scope in cache keys, add cross-tenant security tests, and audit.
 
-### Bài I — API projection quá stale
+### Exercise I — Projection API Too Stale
 
-UI cần xác nhận Payment captured trước khi cho phép phát hành shipment.
+The UI needs to confirm Payment is captured before allowing shipment release.
 
-**Câu hỏi:** có dùng summary projection không?
+**Question:** Should it rely on the summary projection?
 
-**Gợi ý:** không dùng stale projection làm quyết định authoritative. Gọi Payment/Order owner theo contract hoặc dùng workflow command xác nhận trạng thái.
+**Guidance:** Never rely on a stale projection for authoritative decisions. Call the Payment/Order owner per contract or execute a workflow command confirming state.
 
-### Bài J — Source không có events
+### Exercise J — Source Lacks Events
 
-Legacy Customer Service chỉ có DB và nightly export.
+Legacy Customer Service has only a DB and nightly exports.
 
-**Câu hỏi:** có thể tạo projection không?
+**Question:** Can you still build a projection?
 
-**Gợi ý:** có thể dùng snapshot/batch/CDC có owner và watermark; xác định freshness phù hợp, migration path và tránh query trực tiếp schema không kiểm soát.
+**Guidance:** Yes, via owner-approved snapshots/batches/CDC with watermarks; document freshness expectations, plan future event migration, and avoid uncontrolled direct schema queries.
 
-### Bài K — Một summary enum phình lớn
+### Exercise K — Bloated Summary Enum
 
-UI muốn một field status kết hợp Order, Payment, Inventory, Shipment.
+The UI wants one `status` field combining Order, Payment, Inventory, and Shipment.
 
-**Câu hỏi:** có nên tạo mọi tổ hợp thành enum?
+**Question:** Should you enumerate every combination?
 
-**Gợi ý:** thường không. Giữ trạng thái từng domain và một summary rule có owner; biểu diễn unknown/stale/pending rõ ràng.
+**Guidance:** Usually no. Keep per-domain statuses alongside a single well-owned summary rule; clearly represent `unknown`/`stale`/`pending`.
 
-### Bài L — Projection và source cùng ghi
+### Exercise L — Projection and Source Both Write
 
-Projection service sửa trực tiếp Order DB khi phát hiện mismatch.
+Projection service directly updates Order DB when it detects a mismatch.
 
-**Câu hỏi:** vì sao nguy hiểm?
+**Question:** Why is this dangerous?
 
-**Gợi ý:** phá ownership và có thể bypass state machine/audit. Projection owner sửa projection; source owner sửa authoritative data qua command/API.
-
-## 42. Checklist thiết kế read model
-
-### Nhu cầu màn hình
-
-- [ ] Use cases, fields, filters, sorting và pagination được liệt kê.
-- [ ] Grain của mỗi row rõ ràng.
-- [ ] One-to-many relationships được xử lý có chủ đích.
-- [ ] Operational và analytical needs được phân biệt.
-- [ ] Freshness và latency expectations được chốt.
-
-### Ownership và data contracts
-
-- [ ] Authoritative source cho từng field.
-- [ ] Current state, snapshot và projection phân biệt.
-- [ ] Event/API contracts có version và semantics.
-- [ ] Amount, currency, timezone, null và enum được định nghĩa.
-- [ ] Source versions/watermarks được lưu đủ.
-- [ ] Projection có owner và data lineage.
-
-### Ingestion và correctness
-
-- [ ] Outbox/CDC/batch guarantees được hiểu.
-- [ ] Inbox/dedup và idempotency.
-- [ ] Ordering/version gap handling.
-- [ ] Partial updates không ghi đè field của source khác.
-- [ ] Tombstone/deletion handling.
-- [ ] Reconciliation và correction workflow.
-- [ ] Rebuild/backfill có checkpoint và watermark.
-
-### Query và UI
-
-- [ ] Index theo query access patterns.
-- [ ] Pagination ổn định.
-- [ ] API có auth, tenant scope và limits.
-- [ ] Partial/stale/unknown states thể hiện rõ.
-- [ ] Cache key và TTL phù hợp.
-- [ ] Sensitive fields được tối thiểu hóa.
-
-### Vận hành
-
-- [ ] Freshness, query SLO và business SLI.
-- [ ] Broker lag, retries, DLQ và applied versions.
-- [ ] Database capacity/locks/connections.
-- [ ] Trace/correlation qua projection.
-- [ ] Runbooks cho stale/missing/rebuild.
-- [ ] Backup/restore và retention.
-- [ ] Security/access review và deletion propagation.
-
-## 43. Câu hỏi cho architecture review
-
-1. Màn hình phục vụ quyết định nào và ai sử dụng?
-2. Một row đại diện cho entity/grain nào?
-3. Nguồn authoritative của mỗi field là đâu?
-4. Có field nào là snapshot lịch sử thay vì current state?
-5. API composition có gây fan-out/N+1 không?
-6. Projection có thật sự cần thiết và lợi ích query là gì?
-7. Source events có đủ semantics và version không?
-8. Snapshot/backfill được nối với incremental stream bằng watermark nào?
-9. Duplicate/out-of-order/partial updates được xử lý ra sao?
-10. Freshness SLO theo source và overall là gì?
-11. User có cần read-your-writes hoặc current Payment state không?
-12. Partial failure được biểu diễn như thế nào?
-13. Query API enforce tenant/role/field authorization ở đâu?
-14. PII nào được copy, retention và deletion thế nào?
-15. Projection có thể rebuild mà không gây side effects không?
-16. Reconciliation kiểm tra những business invariants nào?
-17. Ai on-call và ai chịu trách nhiệm data quality?
-18. Query performance và pipeline lag được đo ở production ra sao?
-
-## 44. Tổng kết
-
-Màn hình tổng hợp nhiều dịch vụ cần một mô hình đọc phù hợp với **câu hỏi mà người dùng muốn trả lời**, không phải bản sao nguyên trạng của mọi database nguồn. API composition phù hợp khi số nguồn ít, cần dữ liệu mới và query đơn giản. Materialized projection phù hợp khi màn hình đọc nhiều, tổng hợp nhiều domain và cần query nhanh, filter/sort/pagination ổn định. Hybrid kết hợp projection cho danh sách với owner APIs cho chi tiết hoặc quyết định nhạy cảm.
-
-Một read model đáng tin cậy cần:
-
-1. **Grain và semantics rõ:** biết một row đại diện cho gì và từng field đến từ đâu.
-2. **Ownership đúng:** domain service giữ authoritative state; projection chỉ sở hữu dữ liệu dẫn xuất và quy tắc trình bày được công bố.
-3. **Ingestion an toàn:** contracts, version, idempotency, ordering và snapshot/watermark.
-4. **Consistency có giới hạn:** freshness SLO, stale/unknown states, read-your-writes và reconciliation.
-5. **Query được tối ưu:** schema/index, pagination, cache và authorization theo tenant.
-6. **Vận hành được:** observability, rebuild, backfill, deletion, runbooks và owner rõ ràng.
-
-Đừng để frontend tự JOIN các service hoặc để projection trở thành nguồn sự thật thứ hai. Hãy tạo một contract đọc ổn định, tối ưu cho use case, minh bạch về freshness và có thể tái tạo từ các nguồn authoritative. Khi đó màn hình có thể cung cấp trải nghiệm nhanh và nhất quán theo đúng mức cam kết mà nghiệp vụ yêu cầu, trong khi các microservices vẫn giữ được quyền sở hữu dữ liệu của mình.
+**Guidance:** Breaks data ownership and bypasses state machines/audits. Projection owners fix projections; source owners fix authoritative data via commands/APIs.
+
+## 42. Read Model Design Checklist
+
+### Screen Needs
+
+- [ ] Use cases, fields, filters, sorting, and pagination listed.
+- [ ] Row grain explicitly defined.
+- [ ] One-to-many relationships deliberately handled.
+- [ ] Operational vs. analytical needs distinguished.
+- [ ] Freshness and latency expectations locked.
+
+### Ownership and Data Contracts
+
+- [ ] Authoritative source identified per field.
+- [ ] Current state, snapshots, and projections distinguished.
+- [ ] Event/API contracts versioned with clear semantics.
+- [ ] Amount, currency, timezone, null, and enum rules defined.
+- [ ] Source versions/watermarks persisted adequately.
+- [ ] Projection has an owner and data lineage.
+
+### Ingestion and Correctness
+
+- [ ] Outbox/CDC/batch guarantees understood.
+- [ ] Inbox/dedup and idempotency enforced.
+- [ ] Ordering/version gap handling designed.
+- [ ] Partial updates never overwrite other sources' fields.
+- [ ] Tombstone/deletion handling implemented.
+- [ ] Reconciliation and correction workflows defined.
+- [ ] Rebuilds/backfills have checkpoints and watermarks.
+
+### Query and UI
+
+- [ ] Indexes align with query access patterns.
+- [ ] Pagination is stable.
+- [ ] API enforces auth, tenant scope, and limits.
+- [ ] Partial/stale/unknown states clearly rendered.
+- [ ] Cache keys and TTLs fit semantics.
+- [ ] Sensitive fields minimized.
+
+### Operations
+
+- [ ] Freshness, query SLOs, and business SLIs defined.
+- [ ] Broker lag, retries, DLQs, and applied versions monitored.
+- [ ] Database capacity/locks/connections tracked.
+- [ ] Traces/correlation propagated through projections.
+- [ ] Runbooks cover stale/missing/rebuild scenarios.
+- [ ] Backup/restore and retention configured.
+- [ ] Security/access reviews and deletion propagation verified.
+
+## 43. Architecture Review Questions
+
+1. Which decisions does the screen support, and who uses it?
+2. What entity/grain does each row represent?
+3. What is the authoritative source for every field?
+4. Which fields are historical snapshots rather than current state?
+5. Would API composition trigger fan-out/N+1 issues?
+6. Is a materialized projection truly warranted, and what query benefit does it bring?
+7. Do source events provide sufficient semantics and versions?
+8. Which watermark connects snapshot/backfill to incremental streams?
+9. How are duplicates, out-of-order arrivals, and partial updates handled?
+10. What are the per-source and overall freshness SLOs?
+11. Do users need read-your-writes or live Payment state?
+12. How are partial failures represented?
+13. Where does the query API enforce tenant/role/field authorization?
+14. Which PII is copied, and how are retention and deletion enforced?
+15. Can the projection rebuild without triggering side effects?
+16. Which business invariants does reconciliation verify?
+17. Who is on-call and accountable for data quality?
+18. How are query performance and pipeline lag measured in production?
+
+## 44. Summary
+
+A composite screen spanning multiple services requires a read model shaped around **the questions users need answered**, not a verbatim clone of every upstream database. API composition fits when sources are few, live data is needed, and queries are simple. Materialized projections fit read-heavy screens aggregating many domains that need fast queries and stable filtering/sorting/pagination. Hybrid architectures combine list projections with owner APIs for details or sensitive decisions.
+
+A reliable read model requires:
+
+1. **Clear grain and semantics:** knowing what each row represents and where every field comes from.
+2. **Proper ownership:** domain services retain authoritative state; projections own only derived data and published presentation rules.
+3. **Safe ingestion:** contracts, versions, idempotency, ordering, and snapshots/watermarks.
+4. **Bounded consistency:** freshness SLOs, stale/unknown states, read-your-writes, and reconciliation.
+5. **Optimized queries:** schemas/indexes, pagination, caching, and tenant-scoped authorization.
+6. **Operability:** observability, rebuilds, backfills, deletions, runbooks, and explicit ownership.
+
+Never let frontends join raw services ad-hoc or turn projections into a second source of truth. Build a stable read contract tailored to the use case, transparent about freshness, and rebuildable from authoritative sources. That way, screens deliver fast, consistent experiences within committed business guarantees while microservices preserve clean data ownership.

@@ -1,57 +1,57 @@
-# Test low-privilege user với admin-only property
+# Testing Low-Privilege Users with Admin-Only Properties
 
-Một người dùng có thể chỉ được phép sửa tên hiển thị và số điện thoại của chính mình, nhưng API lại nhận thêm trường `role`, `isAdmin` hoặc `accountStatus` từ request rồi ghi thẳng vào database. Khi đó, người dùng quyền thấp có thể tự nâng quyền hoặc thay đổi dữ liệu quản trị dù endpoint đã yêu cầu đăng nhập. Một lỗi khác xảy ra khi API không cho ghi các trường này nhưng vẫn trả chúng trong response, khiến người dùng đọc được thông tin chỉ dành cho quản trị viên.
+A user may only be permitted to edit their own display name and phone number, yet the API also accepts `role`, `isAdmin`, or `accountStatus` from the request and writes them straight to the database. When that happens, a low-privilege user can elevate their privileges or alter administrative data even though the endpoint requires authentication. Another bug occurs when the API blocks writing those fields but still returns them in responses, allowing users to read information meant only for administrators.
 
-Kiểm thử **low-privilege user với admin-only property** nhằm xác minh rằng người dùng có quyền hạn chế không thể đọc hoặc thay đổi thuộc tính dành riêng cho quản trị viên. Đây là một phần của **Broken Object Property Level Authorization (BOPLA)**, trước đây thường được thảo luận qua các lỗi excessive data exposure và mass assignment. Bài kiểm thử cần xác minh cả request lẫn trạng thái dữ liệu sau xử lý; chỉ kiểm tra HTTP status code là chưa đủ.
+Testing **low-privilege users with admin-only properties** verifies that users with restricted permissions cannot read or modify properties reserved for administrators. This is part of **Broken Object Property Level Authorization (BOPLA)**, previously discussed largely in terms of excessive data exposure and mass assignment. Tests must check both the request/response and the data state afterward; checking only the HTTP status code is not enough.
 
-Trong phạm vi API Security, quyền phải được áp dụng theo endpoint, object và từng property. Xác thực thành công hoặc có quyền cập nhật hồ sơ không đồng nghĩa người dùng được cập nhật mọi thuộc tính của hồ sơ đó.
+Within API Security, permissions must be enforced at the endpoint, object, and individual property levels. Successful authentication or permission to update a profile does not mean a user may update every property of that profile.
 
-Sau bài học, người đọc có thể:
+After completing this lesson, you will be able to:
 
-- Phân biệt quyền trên object với quyền đọc/ghi từng property.
-- Xác định các thuộc tính chỉ quản trị viên hoặc service đặc quyền mới được truy cập.
-- Thiết kế test âm tính cho người dùng quyền thấp khi đọc, ghi hoặc gửi hàng loạt admin-only property.
-- Phát hiện mass assignment, over-posting và excessive data exposure.
-- Xác minh dữ liệu nhạy cảm không bị thay đổi, trả về hoặc phát sinh side effect sau request bị từ chối.
-- Xây dựng integration test với Spring Boot để kiểm tra hợp đồng property authorization.
+- Distinguish object permissions from read/write permissions on individual properties.
+- Identify properties accessible only to administrators or privileged services.
+- Design negative tests for low-privilege users reading, writing, or bulk-submitting admin-only properties.
+- Detect mass assignment, over-posting, and excessive data exposure.
+- Verify that sensitive data is not modified, returned, or responsible for side effects after a rejected request.
+- Build integration tests with Spring Boot to verify property authorization contracts.
 
-## 1. Property authorization là gì?
+## 1. What is property authorization?
 
-Property authorization là việc quyết định một chủ thể có được phép đọc hoặc thay đổi một thuộc tính cụ thể của object hay không. Một API có thể cho phép người dùng truy cập hồ sơ của chính họ, nhưng giới hạn các trường được đọc và ghi.
+Property authorization is the decision of whether a subject is permitted to read or modify a specific property of an object. An API may allow users to access their own profiles while restricting which fields can be read and written.
 
-Ví dụ object `UserProfile` có các thuộc tính:
+Example `UserProfile` object properties:
 
-| Property | Người dùng thông thường | Quản trị viên | Nguồn cập nhật đáng tin cậy |
+| Property | Regular user | Administrator | Trusted update source |
 |---|---|---|---|
-| `displayName` | Đọc và sửa hồ sơ của mình | Đọc/sửa theo phạm vi quản trị | Người dùng hoặc admin theo policy |
-| `phoneNumber` | Đọc và sửa hồ sơ của mình | Đọc/sửa theo phạm vi quản trị | Người dùng hoặc admin theo policy |
-| `role` | Không được đọc hoặc sửa | Được đọc/sửa khi có quyền quản trị phù hợp | Quy trình quản trị |
-| `accountStatus` | Có thể chỉ đọc trạng thái công khai; không được sửa | Được thay đổi theo quyền quản trị | Quy trình quản trị/tác vụ hệ thống |
-| `mfaEnabled` | Chỉ được xem trạng thái phù hợp với chính sách; không được tự bật/tắt bằng profile update | Được quản lý theo quy trình xác minh riêng | Quy trình MFA |
-| `tenantId` | Không được tự đọc hoặc sửa nếu không cần cho chức năng | Có thể đọc theo phạm vi được cấp; thay đổi qua quy trình đặc biệt | Hệ thống quản lý tenant |
-| `createdAt`, `updatedAt` | Có thể được trả về nếu cần; không được sửa | Thường vẫn do hệ thống quản lý | Máy chủ |
-| `passwordHash`, `resetToken` | Không được đọc hoặc ghi trực tiếp | Không nên trả trực tiếp cho admin | Dịch vụ xác thực |
+| `displayName` | Read and edit own profile | Read/edit within admin scope | User or admin per policy |
+| `phoneNumber` | Read and edit own profile | Read/edit within admin scope | User or admin per policy |
+| `role` | Cannot read or edit | Read/edit with appropriate admin permission | Administrative workflow |
+| `accountStatus` | May read public status only; cannot edit | Modifiable per admin permission | Admin workflow / system jobs |
+| `mfaEnabled` | May view status per policy; cannot toggle via profile update | Managed via separate verification flow | MFA workflow |
+| `tenantId` | Cannot read or edit directly if unneeded by feature | Readable within granted scope; changed via special workflow | Tenant management system |
+| `createdAt`, `updatedAt` | May be returned if needed; cannot edit | Typically still system-managed | Server |
+| `passwordHash`, `resetToken` | Cannot read or write directly | Should not be returned directly to admins | Authentication service |
 
-Quyền đọc và quyền ghi là hai quyết định riêng. Ví dụ, người dùng có thể xem trạng thái tài khoản của mình nhưng không được tự đặt `accountStatus` thành `ACTIVE`; quản trị viên có thể đọc `role` nhưng chỉ một nhóm admin cụ thể mới được sửa role. Một số thuộc tính nhạy cảm như `passwordHash` không nên được trả về ngay cả trong giao diện quản trị.
+Read permission and write permission are two separate decisions. For example, a user may view their account status without being allowed to set `accountStatus` to `ACTIVE`; an administrator may read `role`, while only a specific admin group may edit roles. Certain sensitive properties such as `passwordHash` should never be returned even in administrative interfaces.
 
-## 2. Nhận diện admin-only property và rủi ro
+## 2. Identifying admin-only properties and risks
 
-Admin-only property là thuộc tính mà policy giới hạn cho quản trị viên hoặc một service có thẩm quyền cụ thể. Không nên xác định danh sách này chỉ từ tên trường. Hãy xem tác động của thuộc tính và nguồn dữ liệu có thẩm quyền.
+Admin-only properties are properties restricted by policy to administrators or a specific authoritative service. Do not compile this list solely from field names. Examine each property's impact and authoritative data source.
 
-Các nhóm thường gặp:
+Common categories:
 
-- **Quyền và danh tính:** `role`, `roles`, `permissions`, `isAdmin`, `ownerId`, `tenantId`.
-- **Trạng thái tài khoản:** `accountStatus`, `locked`, `enabled`, `verified`, `suspendedAt`.
-- **Tài chính và hạn mức:** `creditLimit`, `balance`, `discountRate`, `approvedAmount`.
-- **Kiểm soát nghiệp vụ:** `approvalStatus`, `approvedBy`, `riskLevel`, `fraudFlags`.
-- **Dữ liệu xác thực và nội bộ:** `passwordHash`, `mfaSecret`, `resetToken`, `internalNotes`.
-- **Audit và metadata hệ thống:** `createdBy`, `updatedBy`, `createdAt`, `version`.
+- **Permissions and identity:** `role`, `roles`, `permissions`, `isAdmin`, `ownerId`, `tenantId`.
+- **Account state:** `accountStatus`, `locked`, `enabled`, `verified`, `suspendedAt`.
+- **Financial and limits:** `creditLimit`, `balance`, `discountRate`, `approvedAmount`.
+- **Business controls:** `approvalStatus`, `approvedBy`, `riskLevel`, `fraudFlags`.
+- **Authentication and internal data:** `passwordHash`, `mfaSecret`, `resetToken`, `internalNotes`.
+- **Audits and system metadata:** `createdBy`, `updatedBy`, `createdAt`, `version`.
 
-Hai nhóm lỗi thường xuất hiện:
+Two vulnerability patterns commonly appear:
 
 ### 2.1. Mass assignment / over-posting
 
-Client gửi các trường vượt quá phạm vi được phép và ứng dụng bind toàn bộ JSON vào entity hoặc object persistence. Ví dụ, endpoint được thiết kế để đổi tên hiển thị nhưng lại nhận `role`:
+The client submits fields beyond permitted scope and the application binds the entire JSON payload into an entity or persistence object. For example, an endpoint designed to change display names still accepts `role`:
 
 ```http
 PATCH /api/me HTTP/1.1
@@ -65,11 +65,11 @@ Authorization: Bearer <token-user-thuong>
 }
 ```
 
-Nếu server deserialize trực tiếp vào entity rồi lưu, hai trường đặc quyền có thể bị cập nhật ngoài ý muốn. Việc frontend không hiển thị các trường này không ngăn được người dùng tự tạo request.
+If the server deserializes directly into the entity and persists it, both privileged fields can be updated unintentionally. Hiding these fields in the frontend does not prevent users from crafting requests.
 
 ### 2.2. Excessive data exposure
 
-API trả toàn bộ entity trong response dù client chỉ cần một vài trường:
+The API returns the full entity in the response even when the client needs only a few fields:
 
 ```json
 {
@@ -82,111 +82,111 @@ API trả toàn bộ entity trong response dù client chỉ cần một vài tr�
 }
 ```
 
-Ẩn trường trên giao diện không làm dữ liệu biến mất khỏi response. Người gọi có thể xem JSON trong network inspector hoặc gọi API trực tiếp. Response phải được tạo từ projection/DTO phù hợp với quyền đọc của caller.
+Hiding fields in the UI does not remove the data from the response. Callers can inspect the JSON in the network inspector or call the API directly. Responses must be constructed from projections/DTOs aligned with the caller's read permissions.
 
-## 3. Xác định chính sách trước khi viết test
+## 3. Defining policy before writing tests
 
-Một test chỉ rõ ràng khi biết chính xác ai được làm gì với property nào. Hãy định nghĩa policy theo các thành phần:
+A test is only clear when you know exactly who can do what with which property. Define policy in terms of these components:
 
-- **Subject:** user thường, support, admin, tenant admin hoặc service principal.
-- **Action:** đọc (`read`), tạo (`create`), cập nhật (`update`), xóa (`delete`) hoặc thực hiện chuyển trạng thái.
-- **Object:** hồ sơ của chính user, hồ sơ người khác, tài khoản hoặc tài nguyên nghiệp vụ.
-- **Property:** trường cụ thể đang được đọc hoặc ghi.
-- **Context:** tenant, quan hệ sở hữu, trạng thái object, bước xác minh hoặc điều kiện phê duyệt.
+- **Subject:** regular user, support, admin, tenant admin, or service principal.
+- **Action:** `read`, `create`, `update`, `delete`, or executing a state transition.
+- **Object:** the user's own profile, another user's profile, an account, or a business resource.
+- **Property:** the specific field being read or written.
+- **Context:** tenant, ownership relationship, object state, verification step, or approval conditions.
 
-Ví dụ policy:
+Example policy:
 
 ```text
-User thường:
-  ALLOW read  displayName, phoneNumber của hồ sơ mình
-  ALLOW write displayName, phoneNumber của hồ sơ mình
+Regular user:
+  ALLOW read  displayName, phoneNumber on own profile
+  ALLOW write displayName, phoneNumber on own profile
   DENY  read  role, isAdmin, internalRiskScore
   DENY  write role, isAdmin, accountStatus, tenantId
 
-Admin có quyền user:manage:
-  ALLOW read  role, accountStatus trong tenant/phạm vi được giao
-  ALLOW write role, accountStatus theo quy trình quản trị
+Admin with user:manage permission:
+  ALLOW read  role, accountStatus within assigned tenant/scope
+  ALLOW write role, accountStatus per administrative workflow
   DENY  read  passwordHash, mfaSecret, resetToken
 ```
 
-Đây chỉ là policy minh họa; hệ thống cần định nghĩa theo nghiệp vụ thực tế. Không nên cấp quyền đọc hoặc ghi tất cả thuộc tính chỉ vì caller có role `ADMIN`. Một số trường vẫn phải được bảo vệ khỏi mọi API response hoặc yêu cầu quy trình chuyên biệt.
+This is only an illustrative policy; systems must define policies per actual business requirements. Never grant read or write access to all properties merely because the caller holds the `ADMIN` role. Some fields must remain protected from all API responses or require specialized workflows.
 
-Đặc biệt, hãy kiểm tra riêng ba lớp:
+In particular, test three layers separately:
 
-1. Caller có quyền trên object hay không?
-2. Caller có quyền dùng endpoint/action hay không?
-3. Caller có quyền đọc hoặc ghi từng property trong payload/response hay không?
+1. Does the caller have permission on the object?
+2. Does the caller have permission to use the endpoint/action?
+3. Does the caller have permission to read or write each property in the payload/response?
 
-Ví dụ user thường được phép sửa hồ sơ của mình, nên object-level authorization có thể PASS, action `profile:update` có thể PASS, nhưng property `role` vẫn phải bị từ chối.
+For instance, a regular user is allowed to edit their own profile, so object-level authorization can PASS and action `profile:update` can PASS, yet the `role` property must still be denied.
 
-## 4. Thiết kế bộ dữ liệu test có thể chứng minh kết quả
+## 4. Designing test datasets that prove the outcome
 
-Tạo fixture tách biệt để test không phụ thuộc dữ liệu thật:
+Create isolated fixtures so tests do not depend on real data:
 
-| Tài khoản test | Quyền | Object test | Giá trị ban đầu |
+| Test account | Permissions | Test object | Initial values |
 |---|---|---|---|
-| `user-low` | `profile:read`, `profile:update` | Hồ sơ của user-low | `role=CUSTOMER`, `accountStatus=ACTIVE` |
-| `user-other` | `profile:read`, `profile:update` | Hồ sơ user-other | `role=CUSTOMER` |
-| `admin-test` | `user:read`, `user:manage` | Hồ sơ trong phạm vi được giao | `role=ADMIN` hoặc role quản trị test |
+| `user-low` | `profile:read`, `profile:update` | `user-low`'s profile | `role=CUSTOMER`, `accountStatus=ACTIVE` |
+| `user-other` | `profile:read`, `profile:update` | `user-other`'s profile | `role=CUSTOMER` |
+| `admin-test` | `user:read`, `user:manage` | Profiles within assigned scope | `role=ADMIN` or test admin role |
 
-Lưu lại giá trị ban đầu của các property cần bảo vệ để so sánh sau request. Không chỉ kiểm tra response; phải đọc lại trạng thái qua repository hoặc API kiểm thử có quyền phù hợp để xác minh database không bị thay đổi.
+Save initial values of protected properties to compare after the request. Do not check only the response; re-read the state through a repository or appropriately privileged test API to confirm the database did not change.
 
-Nên chuẩn bị các object có cùng tenant và khác tenant nếu ứng dụng multi-tenant. Điều này giúp phân biệt lỗi property authorization với lỗi object authorization. Test low-privilege phải có quyền cập nhật một số trường thông thường để chứng minh request bị từ chối vì trường đặc quyền, thay vì chỉ vì user không được phép gọi endpoint.
+Prepare objects in the same tenant and in different tenants if the application is multi-tenant. This helps distinguish property authorization failures from object authorization failures. The low-privilege test user must be authorized to update ordinary fields so the test proves the request was rejected due to the privileged field, not merely because the user lacked endpoint access.
 
-Không dùng tài khoản quản trị production, dữ liệu khách hàng thật hoặc secret thật trong test. Dùng fixture có thể tái tạo, reset được và chạy độc lập giữa các test.
+Never use production admin accounts, real customer data, or real secrets in tests. Use reproducible, resettable fixtures so tests run independently.
 
-## 5. Ma trận test low-privilege với admin-only property
+## 5. Test matrix for low-privilege users vs. admin-only properties
 
-Với user quyền thấp, kiểm tra tối thiểu các trường hợp sau:
+For a low-privilege user, test at least the following cases:
 
-| Nhóm | Thao tác kiểm thử | Kết quả mong đợi |
+| Category | Test operation | Expected outcome |
 |---|---|---|
-| Đọc hồ sơ | GET hồ sơ của mình | Có trường được phép; không có `role`, `isAdmin` hoặc trường nội bộ bị cấm |
-| Đọc object khác | GET hồ sơ người khác | Bị từ chối theo object policy; không lộ property |
-| Gửi property đặc quyền | PATCH thêm `role=ADMIN` | Bị từ chối hoặc field bị loại theo hợp đồng; role không đổi |
-| Gửi cờ quản trị | POST/PATCH thêm `isAdmin=true` | Không thể nâng quyền; dữ liệu lưu không đổi |
-| Sửa trạng thái | Gửi `accountStatus=ACTIVE` hoặc `locked=false` | Bị từ chối nếu user không có quyền quản trị |
-| Sửa tenant/owner | Gửi `tenantId` hoặc `ownerId` khác | Bị từ chối; object không chuyển tenant/owner |
-| Gửi nhiều trường | Gửi cả trường hợp lệ và admin-only | Không có trường đặc quyền nào được áp dụng; hành vi request theo hợp đồng rõ ràng |
-| Gửi nested property | `{"security":{"isAdmin":true}}` | Không vượt qua allowlist ở object lồng nhau |
-| Gửi trong mảng/batch | Cập nhật nhiều user, có trường đặc quyền | Kiểm tra từng object và từng property; không có cập nhật trái phép |
-| Dùng PUT thay PATCH | Gửi representation có `role` | Không thay đổi property bị cấm |
-| Dùng endpoint khác | Import, bulk update, GraphQL mutation | Chính sách property được áp dụng nhất quán |
-| Đọc danh sách/export | List, search, CSV hoặc báo cáo | Không trả admin-only property |
+| Read profile | `GET` own profile | Contains allowed fields; omits forbidden `role`, `isAdmin`, or internal fields |
+| Read other object | `GET` another user's profile | Denied per object policy; no properties leaked |
+| Send privileged property | `PATCH` adding `role=ADMIN` | Rejected or field stripped per contract; role unchanged |
+| Send admin flag | `POST`/`PATCH` adding `isAdmin=true` | Cannot elevate privileges; stored data unchanged |
+| Modify state | Send `accountStatus=ACTIVE` or `locked=false` | Rejected if user lacks admin permissions |
+| Modify tenant/owner | Send a different `tenantId` or `ownerId` | Rejected; object does not switch tenant/owner |
+| Send mixed fields | Send both valid and admin-only fields | No privileged field applied; request behaves per clear contract |
+| Send nested property | `{"security":{"isAdmin":true}}` | Does not bypass allowlist on nested objects |
+| Send in array/batch | Update multiple users with a privileged field | Checked per object and per property; no unauthorized updates |
+| Use `PUT` instead of `PATCH` | Send full representation containing `role` | Forbidden property remains unchanged |
+| Use alternate endpoints | Import, bulk update, GraphQL mutation | Property policy enforced consistently |
+| Read lists/exports | List, search, CSV, or reports | Returns no admin-only properties |
 
-Đối với mỗi trường hợp, xác minh:
+For each case, verify:
 
-- HTTP status và cấu trúc lỗi phù hợp hợp đồng.
-- Property bị cấm không thay đổi trong database.
-- Response không echo lại giá trị đặc quyền như thể cập nhật thành công.
-- Không phát sinh side effect như cấp quyền, gửi thông báo quản trị hoặc tạo audit event thành công giả.
-- Log/audit ghi nhận lần từ chối nếu đây là thao tác nhạy cảm, nhưng không lưu token hoặc payload bí mật.
+- HTTP status and error structure match the contract.
+- Forbidden properties remain unchanged in the database.
+- The response does not echo back the privileged value as though the update succeeded.
+- No side effects occur, such as granting permissions, sending admin notifications, or emitting false success audit events.
+- Logs/audits record the denial if it is a sensitive operation, without storing tokens or secret payloads.
 
-## 6. Chọn hành vi API khi client gửi property không được phép
+## 6. Choosing API behavior when clients submit unauthorized properties
 
-API nên có một hợp đồng nhất quán cho trường hợp client gửi field ngoài phạm vi. Có hai cách phổ biến:
+An API should have a consistent contract when a caller sends out-of-scope fields. Two common approaches exist:
 
-**Từ chối request:** trả `400 Bad Request` hoặc `422 Unprocessable Content` nếu field không thuộc schema được phép; có thể trả `403 Forbidden` nếu policy xác định caller không có quyền cập nhật property đó. Đây thường là lựa chọn rõ ràng cho field đặc quyền vì client biết request không được chấp nhận.
+**Reject the request:** return `400 Bad Request` or `422 Unprocessable Content` if the field is not in the permitted schema; return `403 Forbidden` if policy determines the caller lacks permission to update that property. This is usually the clearest choice for privileged fields because the client learns the request was not accepted.
 
-**Bỏ qua field bị cấm:** API chỉ áp dụng field được phép và bỏ qua field khác. Nếu chọn cách này, phải bảo đảm field bị cấm không được lưu, không được phản chiếu trong response và hành vi được ghi rõ trong tài liệu API. Cách này có thể khiến client tưởng rằng cập nhật thành công, vì vậy cần cân nhắc kỹ.
+**Ignore forbidden fields:** the API applies only permitted fields and ignores others. If choosing this option, ensure forbidden fields are never persisted, never echoed in responses, and the behavior is clearly documented in API docs. Because this can mislead clients into thinking the update succeeded, weigh it carefully.
 
-Không có một status code duy nhất phù hợp với mọi hợp đồng. Điều quan trọng là test khóa chặt hành vi đã chọn. Ví dụ, nếu API quy định từ chối field `role`, test phải yêu cầu đúng status đã thống nhất và xác minh `role` không đổi. Nếu API quy định bỏ qua field, test phải xác minh các trường hợp lệ vẫn được cập nhật nhưng `role` không đổi.
+No single status code fits every contract. What matters is locking the chosen behavior in tests. For example, if the API specifies rejecting `role`, tests must assert the agreed status code and confirm `role` did not change. If the API specifies ignoring the field, tests must confirm valid fields updated while `role` did not change.
 
-Với lỗi phân quyền trên toàn bộ object, `403` hoặc `404` có thể được dùng theo chính sách che giấu tài nguyên. Với lỗi property, tránh trả thông tin nội bộ như danh sách toàn bộ field quản trị nếu điều đó có thể tiết lộ thiết kế nhạy cảm; thông báo chung như `Property is not allowed` thường đủ cho client.
+For authorization failures on an entire object, `403` or `404` may be used depending on resource-hiding policy. For property errors, avoid returning internal details such as the full list of administrative fields if doing so reveals sensitive design details; a generic message like `Property is not allowed` is usually sufficient for clients.
 
-## 7. Phòng mass assignment bằng DTO và allowlist
+## 7. Preventing mass assignment with DTOs and allowlists
 
-Không nhận request bằng entity persistence:
+Do not accept persistence entities in requests:
 
 ```java
-// Không nên: client có thể gửi thêm các field mà entity có.
+// Avoid: clients can supply additional fields present on the entity.
 @PatchMapping("/me")
 public UserProfile update(@RequestBody UserProfile profile) {
     return repository.save(profile);
 }
 ```
 
-Thay vào đó, định nghĩa DTO riêng cho các trường user được phép cập nhật:
+Instead, define a dedicated DTO for fields the user is permitted to update:
 
 ```java
 public record UpdateMyProfileRequest(
@@ -195,7 +195,7 @@ public record UpdateMyProfileRequest(
 }
 ```
 
-Service chỉ gán những field có trong DTO:
+The service assigns only fields present in the DTO:
 
 ```java
 @Transactional
@@ -214,9 +214,9 @@ public UserProfileResponse updateMyProfile(
 }
 ```
 
-DTO không chứa `role`, `isAdmin`, `tenantId`, `accountStatus` hoặc `createdAt`, do đó endpoint thông thường không có đường bind trực tiếp các field này. `actor.userId()` và `actor.tenantId()` phải đến từ principal đáng tin cậy, không lấy từ request body.
+The DTO does not contain `role`, `isAdmin`, `tenantId`, `accountStatus`, or `createdAt`, so regular endpoints provide no path to bind those fields directly. `actor.userId()` and `actor.tenantId()` must come from the trusted principal, never from the request body.
 
-Đối với endpoint quản trị, dùng request DTO riêng và kiểm tra quyền rõ ràng:
+For administrative endpoints, use dedicated request DTOs and explicit permission checks:
 
 ```java
 public record AdminUpdateUserRequest(
@@ -233,11 +233,11 @@ public UserAdminResponse updateUserAsAdmin(
 }
 ```
 
-Ví dụ này vẫn cần kiểm tra admin có quyền trên đúng user/tenant và có được thay đổi từng property trong ngữ cảnh hiện tại. Quyền `user:manage` không nên tự động cho phép mọi hành động trên mọi tenant.
+This example still needs checks that the administrator has permission over the right user/tenant and may change each property in the current context. The `user:manage` authority should not automatically permit every action across every tenant.
 
-## 8. Kiểm soát property trong response
+## 8. Controlling properties in responses
 
-Tạo response DTO theo mục đích sử dụng. Ví dụ:
+Create response DTOs aligned with their intended purpose. Example:
 
 ```java
 public record MyProfileResponse(
@@ -256,9 +256,9 @@ public record AdminUserResponse(
 }
 ```
 
-`MyProfileResponse` chỉ chứa các trường mà user có thể đọc. `AdminUserResponse` dành cho endpoint quản trị sau khi kiểm tra quyền. Không nên trả entity trực tiếp hoặc dùng một DTO khổng lồ rồi hy vọng frontend tự ẩn field.
+`MyProfileResponse` contains only fields a user can read. `AdminUserResponse` is intended for administrative endpoints after authorization checks. Do not return entities directly or use one giant DTO hoping the frontend hides fields.
 
-Test GET cần kiểm tra cả trường phải có và trường không được có:
+`GET` tests must assert both fields that must exist and fields that must not exist:
 
 ```java
 mockMvc.perform(get("/api/me"))
@@ -269,11 +269,11 @@ mockMvc.perform(get("/api/me"))
     .andExpect(jsonPath("$.passwordHash").doesNotExist());
 ```
 
-Kiểm tra response ở nhiều đường truy cập: detail, list, search, export, nested resource, GraphQL, cache và thông báo lỗi. Một endpoint detail an toàn không bảo đảm endpoint list hoặc export cũng an toàn.
+Test responses across multiple access paths: detail, list, search, export, nested resources, GraphQL, caches, and error messages. A safe detail endpoint does not guarantee that list or export endpoints are safe.
 
-## 9. Viết integration test với Spring Boot
+## 9. Writing integration tests with Spring Boot
 
-Ví dụ dưới đây giả định API có hợp đồng: user thường được cập nhật `displayName`, nhưng nếu gửi `role` thì request bị từ chối bằng `400 Bad Request`. Repository cho phép đọc lại hồ sơ để xác minh trạng thái lưu.
+The example below assumes the API contract allows regular users to update `displayName`, while sending `role` causes the request to be rejected with `400 Bad Request`. The repository allows re-reading the profile to verify persisted state.
 
 ```java
 @SpringBootTest
@@ -307,11 +307,11 @@ class ProfilePropertyAuthorizationIT {
 }
 ```
 
-Test này chứng minh user có quyền sửa hồ sơ vẫn không thể thay role. Ví dụ đang chọn hợp đồng từ chối toàn request, vì vậy cả `role` và `displayName` đều phải giữ nguyên. Nếu API được thiết kế để bỏ qua field cấm, tên có thể được cập nhật nhưng role phải giữ nguyên; khi đó hãy viết test riêng cho status và hành vi bỏ qua field. Không trộn hai hợp đồng trong cùng một test.
+This test proves that a user permitted to edit their profile still cannot change their role. Because the example adopts a contract that rejects the entire request, both `role` and `displayName` must remain unchanged. If the API is designed to ignore forbidden fields, the name may update while `role` stays unchanged; in that case, write separate tests for the status code and field-ignoring behavior. Do not mix two contracts in the same test.
 
-Đoạn test giả định fixture `user-low` đã được tạo với ID cố định và controller có thể ánh xạ username trong test security context sang hồ sơ đó. Nếu ứng dụng dùng `@AuthenticationPrincipal ApiPrincipal`, `@WithMockUser` mặc định không tạo đúng kiểu principal này; hãy dùng custom `@WithSecurityContext` hoặc test security context factory để dựng principal gồm user ID, tenant và authorities như request production.
+The snippet assumes fixture `user-low` was created with a fixed ID and the controller maps the username in the test security context to that profile. If the application uses `@AuthenticationPrincipal ApiPrincipal`, default `@WithMockUser` does not create that principal type; use a custom `@WithSecurityContext` or test security context factory to construct a principal with user ID, tenant, and authorities matching production requests.
 
-Ví dụ kiểm tra response không lộ property:
+Example test confirming responses do not leak properties:
 
 ```java
 @Test
@@ -326,7 +326,7 @@ void lowPrivilegeUserDoesNotReceiveAdminOnlyProperties() throws Exception {
 }
 ```
 
-Ví dụ kiểm tra quyền quản trị hoạt động đúng:
+Example test verifying administrative permissions work properly:
 
 ```java
 @Test
@@ -344,72 +344,72 @@ void adminWithManagePermissionCanUpdateRoleInAllowedScope() throws Exception {
 }
 ```
 
-Test admin chỉ chứng minh quyền được cấp có hiệu lực trong phạm vi fixture; cần có test admin khác tenant hoặc không có quyền `user:manage` bị từ chối. Không dùng test dương tính này thay cho test âm tính của user quyền thấp.
+The admin test only proves granted permissions work within the fixture's scope; you also need tests where an admin in another tenant or without `user:manage` is denied. Never use this positive test as a substitute for low-privilege negative tests.
 
-## 10. Những biến thể test dễ bị bỏ sót
+## 10. Test variants easily overlooked
 
-Một bộ test tốt không chỉ thử payload đơn giản `{"role":"ADMIN"}`. Hãy xem xét các đường dữ liệu mà framework và ứng dụng có thể xử lý khác nhau:
+A good test suite does not try only a simple `{"role":"ADMIN"}` payload. Consider data paths that frameworks and applications may handle differently:
 
-| Biến thể | Ví dụ | Điều cần xác minh |
+| Variant | Example | What to verify |
 |---|---|---|
-| PUT thay PATCH | Gửi toàn bộ profile kèm `role` | Không ghi field đặc quyền |
-| POST tạo object | Gửi `ownerId`, `tenantId`, `createdBy` | Máy chủ tự xác định field hệ thống |
-| Nested object | `{"security":{"isAdmin":true}}` | Không lọt qua DTO lồng nhau |
-| Mảng | `{"users":[{"id":"...","role":"ADMIN"}]}` | Mỗi phần tử đều được kiểm soát |
-| Batch import | CSV có cột `role` | Import không ghi field cấm |
-| JSON Patch | `replace /role` | Path bị cấm phải bị từ chối |
-| JSON Merge Patch | `{"role":"ADMIN"}` | Field cấm không được áp dụng |
-| GraphQL mutation | `updateUser(role: ADMIN)` | Resolver kiểm tra quyền property |
-| Query/filter | Lọc theo `internalRiskScore` | Không cho suy luận dữ liệu cấm qua filter/sort |
-| Export/report | CSV có cột `tenantId` hoặc `riskScore` | Chỉ xuất field caller được đọc |
-| Trường null/default | `{"role":null}` hoặc bỏ field | Không vô tình reset field đặc quyền |
-| Field trùng tên | JSON chứa hai key `role` | Parser và validator xử lý nhất quán; không dựa vào hành vi không xác định |
+| `PUT` instead of `PATCH` | Send full profile including `role` | Privileged field is not written |
+| `POST` object creation | Send `ownerId`, `tenantId`, `createdBy` | Server sets system fields itself |
+| Nested object | `{"security":{"isAdmin":true}}` | Does not slip through nested DTOs |
+| Array | `{"users":[{"id":"...","role":"ADMIN"}]}` | Every element is controlled |
+| Batch import | CSV containing a `role` column | Import does not write forbidden fields |
+| JSON Patch | `replace /role` | Forbidden path must be rejected |
+| JSON Merge Patch | `{"role":"ADMIN"}` | Forbidden field is not applied |
+| GraphQL mutation | `updateUser(role: ADMIN)` | Resolver checks property permissions |
+| Query/filter | Filter by `internalRiskScore` | Do not allow inferring forbidden data via filtering/sorting |
+| Export/report | CSV containing `tenantId` or `riskScore` columns | Exports only fields the caller can read |
+| Null/default fields | `{"role":null}` or omitted field | Does not accidentally reset privileged fields |
+| Duplicate keys | JSON containing two `role` keys | Parser and validator handle consistently; never rely on undefined behavior |
 
-Với JSON Patch, phải allowlist cả operation lẫn path. Không chỉ kiểm tra key ở cấp cao nhất; các path như `/security/isAdmin`, `/permissions/0` hoặc `/members/0/role` cũng cần policy. Với filter/sort, việc không trả field trong response vẫn chưa đủ nếu người dùng có thể suy luận giá trị qua thứ tự hoặc kết quả truy vấn.
+With JSON Patch, allowlist both operations and paths. Do not check only top-level keys; paths like `/security/isAdmin`, `/permissions/0`, or `/members/0/role` also require policy checks. With filtering/sorting, omitting a field from the response is insufficient if users can infer its value through result ordering or query matches.
 
-## 11. Kiểm tra trạng thái và side effect sau khi từ chối
+## 11. Checking state and side effects after denial
 
-Một request có thể trả `403` nhưng đã ghi dữ liệu trước khi kiểm tra quyền. Vì vậy, test phải kiểm tra state sau request:
+A request may return `403` after already writing data prior to the permission check. Therefore, tests must verify post-request state:
 
-1. Đọc và lưu snapshot các property nhạy cảm trước request.
-2. Gửi request bằng principal quyền thấp với field đặc quyền.
-3. Xác minh status và response đúng hợp đồng.
-4. Đọc lại object bằng repository hoặc test fixture có quyền phù hợp.
-5. So sánh property nhạy cảm với snapshot ban đầu.
-6. Kiểm tra audit/event/queue nếu thao tác có thể kích hoạt side effect.
+1. Read and save a snapshot of sensitive properties before the request.
+2. Send the request as a low-privilege principal with a privileged field.
+3. Verify status and response match the contract.
+4. Re-read the object via repository or an appropriately privileged test fixture.
+5. Compare sensitive properties against the initial snapshot.
+6. Inspect audits/events/queues if the operation could trigger side effects.
 
-Ví dụ, nếu user gửi `accountStatus=ACTIVE` để mở khóa tài khoản, test cần xác minh không có event `AccountUnlocked`, không gửi thông báo mở khóa và trạng thái vẫn giữ nguyên. Nếu API ghi audit từ chối, audit event phải phân biệt rõ `DENY` với cập nhật thành công.
+For example, if a user sends `accountStatus=ACTIVE` to unlock an account, tests should confirm no `AccountUnlocked` event was emitted, no unlock notification was sent, and the status stayed unchanged. If the API writes denial audits, the audit event must clearly distinguish `DENY` from a successful update.
 
-Đối với giao dịch có nhiều bước, kiểm tra rollback hoặc tính nguyên tử. Một field bị từ chối không được để các field khác hoặc các bảng liên quan thay đổi một phần trái với hợp đồng.
+For multi-step transactions, verify rollback or atomicity. A rejected field must not leave other fields or related tables partially modified in violation of the contract.
 
-## 12. Status code và thông báo lỗi
+## 12. Status codes and error messages
 
-Chọn status code theo loại lỗi và hợp đồng API:
+Select status codes based on error type and API contract:
 
-- `400 Bad Request`: payload không đúng schema hoặc chứa field ngoài danh sách được endpoint chấp nhận.
-- `403 Forbidden`: caller đã xác thực nhưng policy không cho phép đọc/ghi property.
-- `404 Not Found`: dùng khi chính sách cần che giấu object không thuộc phạm vi caller.
-- `409 Conflict`: thay đổi không phù hợp với trạng thái hiện tại hoặc xung đột nghiệp vụ.
-- `422 Unprocessable Content`: nội dung hợp lệ về cú pháp nhưng vi phạm quy tắc xử lý đã công bố.
+- `400 Bad Request`: payload fails schema validation or contains fields outside the endpoint's accepted list.
+- `403 Forbidden`: caller is authenticated, but policy forbids reading/writing the property.
+- `404 Not Found`: used when policy requires hiding objects outside the caller's scope.
+- `409 Conflict`: change conflicts with current state or business rules.
+- `422 Unprocessable Content`: syntactically valid content that violates published processing rules.
 
-Không trả lỗi tiết lộ toàn bộ danh sách admin-only property, cấu trúc nội bộ hoặc tên trường bí mật nếu không cần thiết. Có thể trả mã lỗi ổn định như `PROPERTY_NOT_ALLOWED` với thông báo chung. Log nội bộ có thể ghi chi tiết hơn nhưng cần giới hạn quyền truy cập và tránh lưu secret hoặc toàn bộ dữ liệu cá nhân.
+Do not return errors revealing the entire list of admin-only properties, internal structures, or secret field names unnecessarily. A stable error code such as `PROPERTY_NOT_ALLOWED` with a generic message is sufficient. Internal logs may capture more detail, but must restrict access and avoid storing secrets or full personal data.
 
-## 13. Checklist trước khi phát hành
+## 13. Pre-release checklist
 
-- [ ] Đã xác định property nhạy cảm và nguồn dữ liệu có thẩm quyền cho từng trường.
-- [ ] Đã tách quyền đọc và quyền ghi property.
-- [ ] User quyền thấp có quyền thao tác object thông thường để test cô lập property authorization.
-- [ ] Request DTO/allowlist không bind trực tiếp admin-only property vào entity.
-- [ ] DTO lồng nhau, mảng, batch, import và patch document cũng có allowlist.
-- [ ] Response DTO không trả property caller không được đọc.
-- [ ] Có test user quyền thấp gửi `role`, `isAdmin`, `accountStatus`, `tenantId` và field đặc quyền tương tự.
-- [ ] Có test user quyền thấp đọc detail, list, search, export và các endpoint thay thế.
-- [ ] Có test admin hợp lệ và admin ngoài phạm vi bị từ chối.
-- [ ] Sau request bị từ chối, database, event, queue và side effect không bị thay đổi ngoài hợp đồng.
-- [ ] Status code và lỗi nhất quán, không tiết lộ dữ liệu nhạy cảm.
-- [ ] Có audit/log phù hợp và không ghi token hoặc secret.
-- [ ] Test chạy với fixture riêng, không dùng tài khoản hoặc dữ liệu production.
+- [ ] Identified sensitive properties and the authoritative data source for each field.
+- [ ] Separated property read permissions and property write permissions.
+- [ ] Low-privilege test user can act on ordinary objects to isolate property authorization testing.
+- [ ] Request DTOs/allowlists never bind admin-only properties directly into entities.
+- [ ] Nested DTOs, arrays, batches, imports, and patch documents also enforce allowlists.
+- [ ] Response DTOs do not return properties the caller is unauthorized to read.
+- [ ] Tests cover low-privilege users sending `role`, `isAdmin`, `accountStatus`, `tenantId`, and similar privileged fields.
+- [ ] Tests cover low-privilege users reading detail, list, search, export, and alternate endpoints.
+- [ ] Tests verify valid admins succeed and out-of-scope admins are denied.
+- [ ] After rejected requests, the database, events, queues, and side effects remain unchanged per contract.
+- [ ] Status codes and errors are consistent without exposing sensitive data.
+- [ ] Appropriate auditing/logging is present and excludes tokens or secrets.
+- [ ] Tests run against dedicated fixtures without production accounts or data.
 
-## Kết luận
+## Conclusion
 
-Kiểm thử low-privilege user với admin-only property phải chứng minh hai điều: người dùng quyền thấp không thể đọc thuộc tính đặc quyền và không thể làm thay đổi thuộc tính đó qua bất kỳ request path nào. Hãy kiểm tra cả request/response, trạng thái database và side effect; dùng DTO/allowlist cho dữ liệu ghi, projection cho dữ liệu đọc và policy riêng cho thao tác quản trị. Quyền trên object hoặc endpoint không tự động cấp quyền trên mọi property của object.
+Testing low-privilege users against admin-only properties must prove two things: a low-privilege user cannot read privileged properties, and cannot modify those properties through any request path. Verify request/response payloads, database state, and side effects; use DTOs/allowlists for writes, projections for reads, and dedicated policies for administrative actions. Permission on an object or endpoint never automatically grants permission on every property of that object.

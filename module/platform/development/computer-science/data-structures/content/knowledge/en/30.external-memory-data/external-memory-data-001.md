@@ -1,93 +1,93 @@
-# Dữ liệu ngoài bộ nhớ
+# External-Memory Data
 
-## Phân cấp thanh ghi, bộ nhớ đệm, RAM và thiết bị lưu trữ
+## Hierarchy of Registers, Cache, RAM, and Storage Devices
 
-Trong module **COMPUTER_SCIENCE_DATA_STRUCTURES (Cấu trúc dữ liệu)**, ta học cách tổ chức dữ liệu bằng mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị. Mỗi cấu trúc có bất biến, thao tác và độ phức tạp riêng. Khi kích thước dữ liệu tăng, chi phí thực tế còn phụ thuộc vào nơi dữ liệu nằm: trong thanh ghi của CPU, bộ nhớ đệm, RAM hay thiết bị lưu trữ.
+In the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, we learn how to organize data using arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs. Each structure has its own invariants, operations, and complexity. As data size grows, actual cost also depends on where the data resides: in CPU registers, CPU cache, RAM, or storage devices.
 
-Một phép truy cập phần tử trong mảng có thể rất nhanh nếu phần tử đang nằm trong cache của CPU, chậm hơn nếu phải lấy từ RAM, và chậm hơn nhiều nếu hệ điều hành phải đọc dữ liệu từ SSD hoặc HDD. Vì vậy, hai thuật toán có cùng độ phức tạp tiệm cận vẫn có thể có thời gian chạy rất khác nhau. Hiểu phân cấp bộ nhớ giúp ta chọn cấu trúc dữ liệu, tổ chức truy cập và phân tích chi phí phù hợp với quy mô thực tế.
+Accessing an element in an array can be very fast if the element is currently in CPU cache, slower if it must be fetched from RAM, and much slower if the operating system has to read data from an SSD or HDD. Therefore, two algorithms with the same asymptotic complexity can still have very different running times. Understanding the memory hierarchy helps us choose data structures, organize access patterns, and analyze costs appropriate to real-world scale.
 
-## 1. Vì sao máy tính cần phân cấp bộ nhớ?
+## 1. Why Do Computers Need a Memory Hierarchy?
 
-Không có một loại bộ nhớ nào đồng thời có dung lượng rất lớn, tốc độ rất cao và giá thành thấp. Bộ nhớ càng gần CPU thường càng nhanh, nhưng dung lượng nhỏ và chi phí trên mỗi bit cao. Bộ nhớ dung lượng lớn như SSD hoặc HDD rẻ hơn trên mỗi bit, nhưng có độ trễ truy cập cao hơn nhiều.
+No single type of memory simultaneously has very large capacity, very high speed, and low cost. Memory closer to the CPU is generally faster, but has smaller capacity and higher cost per bit. High-capacity storage such as SSDs or HDDs is cheaper per bit, but has much higher access latency.
 
-Máy tính kết hợp nhiều tầng để phần dữ liệu CPU cần thường xuyên có cơ hội nằm ở tầng nhanh hơn. Hệ thống dựa vào hai dạng **tính cục bộ** (locality):
+Computers combine multiple tiers so that the data the CPU needs frequently has a chance to reside in a faster tier. Systems rely on two forms of **locality**:
 
-- **Cục bộ theo thời gian (temporal locality):** nếu vừa truy cập một dữ liệu, có khả năng chương trình sẽ truy cập lại dữ liệu đó trong thời gian gần. Ví dụ: biến đếm trong vòng lặp, nút gốc của cây hoặc một bảng tra cứu được dùng lặp lại.
-- **Cục bộ theo không gian (spatial locality):** nếu vừa truy cập một địa chỉ, có khả năng chương trình sẽ truy cập các địa chỉ lân cận. Ví dụ: duyệt các phần tử liên tiếp trong mảng hoặc đọc tuần tự một tệp.
+- **Temporal locality:** if a piece of data was just accessed, the program is likely to access that same data again in the near future. Examples: a loop counter variable, the root node of a tree, or a lookup table used repeatedly.
+- **Spatial locality:** if an address was just accessed, the program is likely to access nearby addresses. Examples: traversing consecutive elements in an array or reading a file sequentially.
 
-Phần cứng và hệ điều hành tận dụng các đặc tính này để đưa dữ liệu theo khối vào tầng nhanh hơn. Chương trình có thể chạy nhanh hơn nhiều nếu truy cập dữ liệu có trật tự và tái sử dụng dữ liệu đã được nạp.
+Hardware and the operating system exploit these properties to bring data in blocks into faster tiers. A program can run much faster if it accesses data in an orderly way and reuses data that has already been loaded.
 
 ```mermaid
 flowchart TD
-    A[Thanh ghi CPU] --> B[Cache L1]
-    B --> C[Cache L2]
-    C --> D[Cache L3 / LLC]
+    A[CPU Registers] --> B[L1 Cache]
+    B --> C[L2 Cache]
+    C --> D[L3 Cache / LLC]
     D --> E[RAM - DRAM]
     E --> F[SSD / HDD]
-    A --- G[Ít dung lượng, rất nhanh]
-    F --- H[Nhiều dung lượng, độ trễ cao]
+    A --- G[Small capacity, very fast]
+    F --- H[Large capacity, high latency]
 ```
 
-Sơ đồ là mô hình khái quát. Một số CPU không có L3, có nhiều cụm cache hoặc tổ chức cache khác nhau. RAM cũng được hệ điều hành dùng làm bộ đệm tệp (page cache), nhưng page cache là cách sử dụng RAM chứ không phải một loại chip bộ nhớ riêng.
+The diagram is a high-level conceptual model. Some CPUs have no L3, have multiple cache clusters, or use different cache organizations. RAM is also used by the operating system as a file buffer (page cache), but the page cache is a way of using RAM rather than a separate type of memory chip.
 
-## 2. Các tầng trong phân cấp bộ nhớ
+## 2. Tiers in the Memory Hierarchy
 
-| Tầng | Vai trò và đặc điểm | Đơn vị truy cập thường gặp |
+| Tier | Role and characteristics | Common access unit |
 |---|---|---|
-| Thanh ghi CPU | Nằm trong lõi xử lý, chứa toán hạng và kết quả mà lệnh CPU đang thao tác; dung lượng rất nhỏ và tốc độ rất cao | Một hoặc vài thanh ghi theo lệnh máy |
-| Cache L1 | Cache nhỏ, rất nhanh, thường tách cache lệnh và cache dữ liệu | Cache line, thường 64 byte trên nhiều CPU hiện đại |
-| Cache L2 | Lớn hơn L1 và chậm hơn; thường riêng cho từng lõi hoặc cụm lõi | Cache line |
-| Cache L3 / LLC | Tầng cache cuối, thường lớn hơn và có thể được nhiều lõi chia sẻ | Cache line |
-| RAM (DRAM) | Bộ nhớ làm việc chính của chương trình; dung lượng lớn hơn cache và có độ trễ cao hơn | Địa chỉ byte, nhưng phần cứng truyền dữ liệu theo burst và hàng bộ nhớ |
-| SSD | Lưu trữ không mất dữ liệu khi tắt nguồn; truy cập theo khối, không có bộ phận cơ khí chuyển động | Trang flash và khối xóa ở bên trong; hệ điều hành thường đọc/ghi theo khối hoặc vùng dữ liệu |
-| HDD | Lưu trữ từ tính, dung lượng lớn; truy cập ngẫu nhiên chịu chi phí định vị cơ học | Sector và vùng liên tiếp trên đĩa |
+| CPU registers | Located inside the processing core, holding operands and results operated on by CPU instructions; very small capacity and very high speed | One or a few registers per machine instruction |
+| L1 cache | Small, very fast cache, typically split into instruction cache and data cache | Cache line, commonly 64 bytes on many modern CPUs |
+| L2 cache | Larger and slower than L1; typically private per core or core cluster | Cache line |
+| L3 cache / LLC | Last-level cache, typically larger and potentially shared across multiple cores | Cache line |
+| RAM (DRAM) | Primary working memory of programs; larger capacity than cache with higher latency | Byte-addressable, though hardware transfers data in bursts and memory rows |
+| SSD | Non-volatile storage when powered off; block-accessed, with no moving mechanical parts | Flash pages and internal erase blocks; the OS typically reads/writes in blocks or data extents |
+| HDD | Magnetic storage, large capacity; random access incurs mechanical positioning overhead | Sectors and contiguous regions on disk |
 
-Các con số về độ trễ thay đổi theo CPU, bộ nhớ, thiết bị, tải hệ thống và kiểu truy cập. Bảng sau chỉ mô tả bậc độ lớn thường gặp để hình dung khoảng cách giữa các tầng, không phải cam kết hiệu năng cho một máy cụ thể.
+Latency numbers vary by CPU, memory, device, system load, and access pattern. The following table only shows typical orders of magnitude to illustrate the gap between tiers, not a performance guarantee for any specific machine.
 
-| Tầng | Độ trễ tham khảo, rất gần đúng |
+| Tier | Approximate reference latency |
 |---|---:|
-| L1 cache | Vài chu kỳ CPU, thường khoảng 1 ns |
-| L2 cache | Vài đến hơn chục chu kỳ, thường vài ns |
-| L3 / LLC | Hàng chục chu kỳ, thường khoảng 10–40 ns |
-| Truy cập DRAM | Thường khoảng 50–120 ns |
-| SSD | Thường từ vài đến hàng chục hoặc hơn 100 µs tùy loại và tải |
-| HDD | Thường vài ms đến hơn 10 ms cho truy cập ngẫu nhiên |
+| L1 cache | A few CPU cycles, typically around 1 ns |
+| L2 cache | A few to over a dozen cycles, typically a few ns |
+| L3 / LLC | Tens of cycles, typically around 10–40 ns |
+| DRAM access | Typically around 50–120 ns |
+| SSD | Typically a few to tens or over 100 µs depending on device type and load |
+| HDD | Typically a few ms to over 10 ms for random access |
 
-Độ trễ là thời gian chờ một yêu cầu cụ thể; **băng thông** là lượng dữ liệu truyền được trong một đơn vị thời gian. Một thiết bị có thể có độ trễ cao nhưng băng thông tuần tự tốt khi truyền các khối lớn. Phân tích hiệu năng cần xem cả hai đại lượng.
+Latency is the wait time for a specific request; **bandwidth** is the amount of data transferred per unit of time. A device can have high latency yet good sequential bandwidth when transferring large blocks. Performance analysis needs to consider both metrics.
 
-## 3. Thanh ghi CPU
+## 3. CPU Registers
 
-Thanh ghi là vùng lưu trữ nhỏ nằm ngay trong bộ xử lý. Lệnh máy thường đọc toán hạng từ thanh ghi, thực hiện phép toán rồi ghi kết quả trở lại thanh ghi. CPU có các nhóm thanh ghi như thanh ghi đa dụng, thanh ghi chỉ số, bộ đếm chương trình, thanh ghi trạng thái và thanh ghi vector dùng cho các phép toán trên nhiều giá trị cùng lúc.
+Registers are small storage locations right inside the processor. Machine instructions typically read operands from registers, perform an operation, and write the result back to a register. A CPU has groups of registers such as general-purpose registers, index registers, program counter, status registers, and vector registers used for operations on multiple values at once.
 
-Trình biên dịch cố gắng giữ các biến được dùng thường xuyên trong thanh ghi. Nếu một hàm cần nhiều biến sống cùng lúc hơn số thanh ghi có thể cấp phát, một số giá trị phải được đưa ra bộ nhớ trong quá trình gọi là **register spilling**. Vì vậy, cách viết chương trình ảnh hưởng đến khả năng tối ưu, nhưng không nên giả định mỗi biến trong mã nguồn tương ứng với một thanh ghi cố định.
+Compilers try to keep frequently used variables in registers. If a function needs more live variables at the same time than the number of registers that can be allocated, some values must be moved to memory in a process called **register spilling**. Thus, how a program is written affects optimization opportunities, though one should not assume each source-code variable corresponds to a fixed register.
 
-Thanh ghi cũng không đồng nghĩa với stack của chương trình. Stack là một vùng bộ nhớ được dùng cho lời gọi hàm, biến cục bộ và dữ liệu tạm; một số giá trị trên stack có thể được tối ưu vào thanh ghi, còn nhiều giá trị khác vẫn nằm trong RAM hoặc cache.
+Registers are also not synonymous with the program stack. The stack is a region of memory used for function calls, local variables, and temporary data; some values on the stack may be optimized into registers, while many others remain in RAM or cache.
 
-## 4. Bộ nhớ đệm của CPU
+## 4. CPU Cache
 
-### 4.1. Cache line, cache hit và cache miss
+### 4.1. Cache Line, Cache Hit, and Cache Miss
 
-CPU thường không nạp một byte riêng lẻ từ RAM vào cache. Phần cứng chuyển một **cache line** chứa một vùng địa chỉ liên tiếp. Kích thước 64 byte phổ biến trên nhiều kiến trúc hiện đại, nhưng chương trình nên dựa vào đặc tính nền tảng thay vì coi đây là quy tắc phổ quát.
+The CPU usually does not load a single individual byte from RAM into cache. Hardware transfers a **cache line** containing a contiguous range of addresses. A 64-byte size is common on many modern architectures, though programs should rely on platform characteristics rather than treating this as a universal rule.
 
-- **Cache hit:** dữ liệu cần dùng đã có trong tầng cache đang được kiểm tra, nên CPU lấy được dữ liệu mà không phải chờ tầng thấp hơn.
-- **Cache miss:** dữ liệu chưa có ở tầng đó; hệ thống phải tìm ở tầng thấp hơn và có thể phải nạp cả cache line.
-- **Miss penalty:** thời gian bổ sung do phải lấy dữ liệu từ tầng thấp hơn.
+- **Cache hit:** the needed data is already present in the cache level being checked, so the CPU retrieves the data without waiting on a lower level.
+- **Cache miss:** the data is not present at that level; the system must look in lower levels and may need to load the entire cache line.
+- **Miss penalty:** the extra time required to fetch data from a lower level.
 
-Một lần miss ở L1 chưa chắc phải đi đến RAM: dữ liệu có thể có trong L2 hoặc L3. Chỉ khi không tìm thấy ở các tầng cache thích hợp, yêu cầu mới phải đến DRAM. Tương tự, một cache miss không đồng nghĩa với một lần đọc SSD; thiết bị lưu trữ chỉ tham gia khi dữ liệu chưa có trong bộ nhớ chính và hệ điều hành cần nạp dữ liệu vào RAM.
+A miss at L1 does not necessarily have to go to RAM: the data may be in L2 or L3. Only when it is not found in the appropriate cache levels does the request need to go to DRAM. Similarly, a cache miss does not mean an SSD read; storage devices are involved only when the data is not yet in main memory and the OS must load it into RAM.
 
-### 4.2. Tổ chức và chính sách cache
+### 4.2. Cache Organization and Policies
 
-Cache được chia thành các tập (set), mỗi tập có một số dòng (way). Một địa chỉ bộ nhớ ánh xạ đến một tập nhất định; nếu nhiều địa chỉ cạnh tranh cùng tập, cache phải chọn dòng để thay thế. Cache có thể dùng ánh xạ trực tiếp, liên kết tập hợp hoặc liên kết đầy đủ. Các CPU hiện đại thường sử dụng tổ chức liên kết tập hợp ở nhiều tầng.
+A cache is divided into sets, with each set containing a number of lines (ways). A memory address maps to a particular set; if multiple addresses compete for the same set, the cache must choose a line to replace. A cache can be direct-mapped, set-associative, or fully associative. Modern CPUs typically use set-associative organization across multiple levels.
 
-Khi cần chỗ cho dòng mới, cache áp dụng chính sách thay thế. LRU (least recently used) là ý tưởng phổ biến, nhưng phần cứng thường dùng các biến thể hoặc xấp xỉ để giảm chi phí. Chương trình không nên dựa vào một chính sách thay thế cụ thể nếu kiến trúc không bảo đảm điều đó.
+When space is needed for a new line, the cache applies a replacement policy. LRU (least recently used) is a common idea, though hardware typically uses variants or approximations to reduce cost. Programs should not rely on a specific replacement policy if the architecture does not guarantee it.
 
-Cache cũng phải xử lý ghi dữ liệu. Với **write-through**, dữ liệu ghi được chuyển tiếp xuống tầng dưới theo chính sách của hệ thống. Với **write-back**, cache có thể giữ dòng đã sửa và chỉ ghi xuống tầng dưới khi dòng bị thay thế hoặc cần đồng bộ. Cơ chế write-back giảm lưu lượng ghi nhưng đòi hỏi theo dõi dòng bẩn (dirty line).
+Caches also have to handle data writes. With **write-through**, written data is forwarded down to lower levels according to system policy. With **write-back**, the cache can hold modified lines and only write them down to lower levels when the line is evicted or synchronization is required. Write-back reduces write traffic but requires tracking dirty lines.
 
-Trong hệ thống đa lõi, nhiều lõi có thể giữ bản sao cùng một dòng cache. Cơ chế **cache coherence** phối hợp các bản sao để các lõi quan sát được thứ tự ghi phù hợp với mô hình nhất quán của kiến trúc. Lập trình đồng thời vẫn cần đồng bộ đúng; cache coherence không thay thế mutex, atomic hay các quy tắc bộ nhớ của ngôn ngữ.
+In multi-core systems, multiple cores may hold copies of the same cache line. **Cache coherence** mechanisms coordinate these copies so cores observe a write order consistent with the architecture's memory consistency model. Concurrent programming still requires proper synchronization; cache coherence does not replace mutexes, atomics, or language memory rules.
 
-### 4.3. Ví dụ về tính cục bộ
+### 4.3. Examples of Locality
 
-Mảng thường có tính cục bộ không gian tốt vì các phần tử liên tiếp nằm gần nhau. Khi CPU nạp một cache line, nhiều phần tử kế tiếp có thể đã sẵn sàng cho vòng lặp.
+Arrays usually have good spatial locality because consecutive elements lie near one another. When the CPU loads a cache line, several subsequent elements may already be ready for the loop.
 
 ```cpp
 #include <cstdint>
@@ -102,166 +102,166 @@ std::uint64_t sum(const std::vector<std::uint64_t>& values) {
 }
 ```
 
-Vòng lặp đọc các phần tử theo thứ tự liên tiếp. Ngược lại, danh sách liên kết thường lưu mỗi nút ở một vị trí riêng; muốn đến nút kế tiếp phải đọc con trỏ trong nút hiện tại. Các lần truy cập này có thể nằm ở những cache line khác nhau, khiến CPU phải chờ nhiều cache miss và khó dự đoán trước địa chỉ tiếp theo.
+The loop reads elements sequentially. Conversely, a linked list typically stores each node at a separate location; reaching the next node requires reading the pointer in the current node. These accesses can fall in different cache lines, causing the CPU to stall on many cache misses and making the next address hard to predict.
 
-Điều đó không làm cho danh sách liên kết luôn kém hơn mảng. Danh sách có thể phù hợp khi cần chèn hoặc xóa nút đã có con trỏ tới nó và không cần truy cập theo chỉ số. Tuy nhiên, khi duyệt toàn bộ dữ liệu lớn, chi phí cấp phát nút, con trỏ và cache miss có thể lấn át lợi thế thao tác O(1) tại vị trí đã biết.
+That does not make linked lists always inferior to arrays. A list can be appropriate when inserting or deleting a node to which you already hold a pointer and indexed access is not needed. However, when traversing all of a large dataset, the cost of node allocations, pointers, and cache misses can outweigh the advantage of O(1) operations at a known position.
 
-## 5. RAM: bộ nhớ chính
+## 5. RAM: Main Memory
 
-RAM (Random Access Memory) là vùng làm việc chính của chương trình. RAM phổ biến trong máy tính hiện nay dùng DRAM, lưu bit bằng trạng thái điện tích cần được làm tươi định kỳ. RAM có tính khả biến: khi mất nguồn, nội dung thông thường không được giữ lại.
+RAM (Random Access Memory) is the main working area for programs. Common RAM in modern computers uses DRAM, storing bits as electrical charges that need periodic refreshing. RAM is volatile: when power is lost, its contents are normally not retained.
 
-CPU và bộ điều khiển bộ nhớ truy cập DRAM qua các kênh, rank và bank. DRAM tổ chức dữ liệu thành hàng và cột; nếu các lần truy cập khai thác tốt hàng đang mở, hệ thống có thể giảm một phần chi phí truy cập. Truy cập rải rác giữa nhiều vùng có thể làm tăng độ trễ. Do đó, cùng một lượng dữ liệu, cách bố trí và thứ tự truy cập vẫn ảnh hưởng đến hiệu năng.
+The CPU and memory controller access DRAM across channels, ranks, and banks. DRAM organizes data into rows and columns; if accesses make good use of an already-open row, the system can reduce part of the access cost. Scattered accesses across many regions can increase latency. Consequently, for the same amount of data, layout and access order still affect performance.
 
-RAM có băng thông lớn hơn nhiều so với thiết bị lưu trữ, nhưng độ trễ vẫn cao hơn cache CPU. Dung lượng RAM giới hạn lượng dữ liệu có thể được giữ thường trực trong bộ nhớ chính. Nếu tập dữ liệu đang hoạt động lớn hơn RAM khả dụng, hệ điều hành có thể phải di chuyển các trang bộ nhớ giữa RAM và thiết bị lưu trữ; khi đó độ trễ có thể tăng đột biến.
+RAM has much higher bandwidth than storage devices, but its latency is still higher than CPU cache. RAM capacity limits how much data can be kept resident in main memory. If the active working dataset is larger than available RAM, the OS may have to move memory pages between RAM and storage; when that happens, latency can spike sharply.
 
-Ở máy nhiều socket hoặc hệ thống NUMA, thời gian truy cập RAM có thể phụ thuộc vào nút chứa bộ nhớ. Một lõi truy cập RAM gắn với socket khác có thể tốn thời gian hơn truy cập bộ nhớ cục bộ. Chương trình hiệu năng cao cần xem xét vị trí luồng và vị trí cấp phát bộ nhớ, nhưng ứng dụng thông thường có thể để hệ điều hành và runtime quản lý.
+On multi-socket machines or NUMA systems, RAM access time can depend on which node holds the memory. A core accessing RAM attached to another socket may take longer than accessing local memory. High-performance programs need to consider thread placement and memory allocation placement, whereas ordinary applications can leave management to the OS and runtime.
 
-## 6. SSD, HDD và lưu trữ bền vững
+## 6. SSDs, HDDs, and Persistent Storage
 
 ### 6.1. SSD
 
-SSD thường dùng bộ nhớ flash NAND. Dữ liệu được đọc và ghi theo trang, nhưng việc xóa diễn ra theo khối gồm nhiều trang. Bộ điều khiển SSD và lớp dịch địa chỉ flash (FTL) ánh xạ địa chỉ logic mà hệ điều hành nhìn thấy sang vị trí vật lý. Thiết bị còn quản lý cân bằng hao mòn, thu gom rác và sửa lỗi.
+SSDs typically use NAND flash memory. Data is read and written in pages, while erasure happens in blocks consisting of many pages. The SSD controller and flash translation layer (FTL) map logical addresses seen by the OS to physical locations. The device also manages wear leveling, garbage collection, and error correction.
 
-Vì trang flash không thể ghi đè tùy ý như một ô RAM, cập nhật nhỏ có thể kéo theo việc ghi dữ liệu mới và thu gom các khối cũ. Điều này tạo ra **write amplification**: lượng dữ liệu thực tế ghi vào flash có thể lớn hơn lượng ứng dụng yêu cầu. SSD có độ trễ truy cập ngẫu nhiên thấp hơn HDD rất nhiều, nhưng RAM vẫn nhanh hơn đáng kể.
+Because flash pages cannot be overwritten arbitrarily like a RAM cell, small updates can trigger writing new data and garbage-collecting old blocks. This causes **write amplification**: the actual amount of data written to flash can be larger than what the application requested. SSDs have much lower random-access latency than HDDs, yet RAM is still substantially faster.
 
 ### 6.2. HDD
 
-HDD lưu dữ liệu trên đĩa từ quay. Đầu đọc/ghi phải di chuyển đến đúng track và chờ sector đi qua. Truy cập ngẫu nhiên chịu cả thời gian định vị (seek time) và độ trễ quay; vì vậy một chuỗi yêu cầu nhỏ rải rác có thể chậm hơn nhiều so với đọc tuần tự một vùng liên tiếp.
+HDDs store data on spinning magnetic platters. The read/write head must move to the right track and wait for the sector to pass beneath it. Random access incurs both seek time and rotational latency; thus, a sequence of small scattered requests can be much slower than sequentially reading a contiguous region.
 
-Đọc tuần tự khối lớn giúp HDD duy trì băng thông tốt hơn vì đầu đọc có thể tiếp tục qua các sector gần nhau. Với HDD, gom các thao tác nhỏ thành thao tác lớn và sắp xếp yêu cầu theo vị trí có thể cải thiện hiệu năng đáng kể.
+Sequential reads of large blocks help an HDD sustain better bandwidth because the head can continue across nearby sectors. With HDDs, batching small operations into large ones and ordering requests by location can improve performance significantly.
 
-### 6.3. Bộ nhớ bền vững và bộ đệm
+### 6.3. Persistent Storage and Buffering
 
-SSD và HDD giữ dữ liệu sau khi tắt nguồn, nhưng dữ liệu ứng dụng có thể vẫn đang nằm trong cache của hệ điều hành hoặc cache ghi của thiết bị. Một lệnh ghi trả về thành công không phải lúc nào cũng có nghĩa dữ liệu đã được ghi bền vững xuống phương tiện lưu trữ. Khi yêu cầu độ bền sau sự cố, ứng dụng cần dùng API đồng bộ phù hợp như `fsync` hoặc cơ chế tương đương trên nền tảng, đồng thời tuân theo giao thức ghi của hệ thống tệp và thiết bị.
+SSDs and HDDs retain data after power-off, but application data may still be sitting in the OS cache or the device write cache. A write call returning success does not always mean the data has been durably written to the storage medium. When crash durability is required, applications must use an appropriate synchronization API such as `fsync` or the platform equivalent, while following the write protocol of the filesystem and device.
 
-## 7. Bộ nhớ ảo, phân trang và page cache
+## 7. Virtual Memory, Paging, and Page Cache
 
-### 7.1. Địa chỉ ảo và trang bộ nhớ
+### 7.1. Virtual Addresses and Memory Pages
 
-Tiến trình thường làm việc với **địa chỉ ảo**. Phần cứng quản lý bộ nhớ (MMU) và bảng trang ánh xạ địa chỉ ảo sang địa chỉ vật lý. Bộ nhớ được chia thành các trang; kích thước 4 KiB phổ biến trên nhiều hệ thống, nhưng có thể có trang lớn hơn và kích thước khác tùy kiến trúc hoặc cấu hình.
+Processes usually work with **virtual addresses**. Memory management hardware (MMU) and page tables map virtual addresses to physical addresses. Memory is divided into pages; a 4 KiB page size is common on many systems, though larger pages and other sizes can exist depending on architecture or configuration.
 
-Khi tiến trình truy cập một trang chưa được ánh xạ hợp lệ hoặc chưa có trong RAM theo trạng thái hiện tại, CPU có thể phát sinh **page fault** để hệ điều hành xử lý. Page fault không nhất thiết đồng nghĩa với đọc đĩa: có trường hợp hệ điều hành chỉ cần cập nhật ánh xạ hoặc cấp phát trang mới. Nếu dữ liệu phải được nạp từ thiết bị lưu trữ, đó là page fault cần I/O và thường đắt hơn nhiều.
+When a process accesses a page that is not validly mapped or not present in RAM under its current state, the CPU may raise a **page fault** for the OS to handle. A page fault does not necessarily mean a disk read: in some cases the OS only needs to update a mapping or allocate a new page. If the data must be loaded from a storage device, that is a major (I/O-bound) page fault and is typically much more expensive.
 
-Nếu hệ thống thiếu RAM, các trang ít được dùng có thể bị đẩy ra vùng swap hoặc được giải phóng nếu có thể nạp lại từ tệp. Khi chương trình liên tục truy cập các trang bị đẩy ra rồi lại cần chúng, hệ thống có thể rơi vào **thrashing**: phần lớn thời gian dành cho việc chuyển trang thay vì thực hiện công việc hữu ích.
+If the system runs low on RAM, infrequently used pages may be pushed out to swap space or evicted if they can be reloaded from a file. When a program repeatedly accesses pages that were evicted and then needs them again, the system can enter **thrashing**: most of the time is spent moving pages rather than doing useful work.
 
-### 7.2. Page cache và I/O tệp
+### 7.2. Page Cache and File I/O
 
-Hệ điều hành thường dùng một phần RAM làm **page cache** để giữ các trang nội dung tệp đã đọc hoặc ghi. Khi ứng dụng đọc lại cùng vùng tệp, hệ điều hành có thể phục vụ từ RAM mà không cần đọc SSD/HDD lần nữa. Việc ghi tệp cũng có thể được đệm trong RAM trước khi ghi xuống thiết bị.
+The operating system typically uses part of RAM as a **page cache** to hold pages of file contents that have been read or written. When an application reads the same file region again, the OS can serve it from RAM without reading the SSD/HDD again. File writes can also be buffered in RAM before being flushed to the device.
 
-Có hai cách phổ biến để làm việc với tệp:
+There are two common ways to work with files:
 
-- **Buffered I/O:** ứng dụng gọi API đọc/ghi; thư viện hoặc hệ điều hành có thể dùng bộ đệm để gom thao tác nhỏ thành thao tác lớn.
-- **Memory-mapped I/O (`mmap` trên hệ Unix-like):** ánh xạ một vùng tệp vào không gian địa chỉ ảo. Ứng dụng đọc/ghi như thao tác trên bộ nhớ; hệ điều hành nạp trang khi cần và quản lý việc ghi lại theo quy tắc của nền tảng.
+- **Buffered I/O:** the application calls read/write APIs; libraries or the OS may use buffers to batch small operations into larger ones.
+- **Memory-mapped I/O (`mmap` on Unix-like systems):** maps a region of a file into the virtual address space. The application reads/writes as if operating on memory; the OS loads pages on demand and manages writeback according to platform rules.
 
-Memory mapping thuận tiện cho việc truy cập vùng dữ liệu và chia sẻ dữ liệu giữa tiến trình, nhưng không loại bỏ chi phí page fault, I/O, đồng bộ hoặc xử lý tệp bị cắt ngắn. Với dữ liệu lớn, chương trình vẫn phải kiểm soát cách duyệt, kích thước vùng làm việc và tính bền vững khi ghi.
+Memory mapping is convenient for accessing data regions and sharing data between processes, but it does not eliminate the cost of page faults, I/O, synchronization, or handling truncated files. For large datasets, programs still must control traversal order, working set size, and write durability.
 
-## 8. Mô hình I/O ngoài bộ nhớ
+## 8. The External-Memory I/O Model
 
-Khi dữ liệu lớn hơn RAM, chỉ phân tích số phép so sánh hoặc phép tính CPU là chưa đủ. Ta cần tính số lần chuyển các khối dữ liệu giữa bộ nhớ chính và thiết bị lưu trữ. Mô hình I/O (còn gọi là external-memory model hoặc mô hình DAM) dùng hai tham số:
+When data is larger than RAM, analyzing only the number of CPU comparisons or arithmetic operations is not enough. We must count the number of data block transfers between main memory and storage devices. The I/O model (also called the external-memory model or DAM model) uses these parameters:
 
-- `N`: số phần tử của tập dữ liệu.
-- `M`: số phần tử có thể chứa trong RAM dành cho thuật toán.
-- `B`: số phần tử được chuyển trong một khối I/O.
+- `N`: number of elements in the dataset.
+- `M`: number of elements that fit in the RAM allocated to the algorithm.
+- `B`: number of elements transferred in one I/O block.
 
-Một lần I/O đọc hoặc ghi một khối `B` phần tử. Giả định mô hình đơn giản hóa nhiều đặc điểm của thiết bị thật, nhưng hữu ích để so sánh thuật toán khi chi phí truyền khối lớn hơn nhiều chi phí tính toán trong RAM.
+One I/O reads or writes a block of `B` elements. The model's assumptions simplify many characteristics of real devices, but are useful for comparing algorithms when block transfer costs far exceed in-RAM computation costs.
 
-### 8.1. Quét tuần tự
+### 8.1. Sequential Scan
 
-Đọc toàn bộ `N` phần tử theo thứ tự cần khoảng:
+Reading all `N` elements in order takes approximately:
 
 \[
 \Theta\left(\frac{N}{B}\right)
 \]
 
-lần I/O, bỏ qua chi phí làm tròn ở khối cuối. Đọc tuần tự khai thác tính cục bộ không gian và giúp thiết bị lưu trữ truyền dữ liệu theo khối lớn. Nếu mỗi phần tử được yêu cầu bằng một lần đọc ngẫu nhiên riêng, số I/O có thể tăng lên gần `N`.
+I/Os, ignoring rounding at the last block. Sequential reading exploits spatial locality and enables the storage device to transfer data in large blocks. If each element is requested with a separate random read, the number of I/Os can rise toward `N`.
 
-### 8.2. Sắp xếp ngoài bộ nhớ
+### 8.2. External Sorting
 
-Nếu `N` phần tử không vừa RAM, thuật toán sắp xếp có thể chia dữ liệu thành các đoạn vừa bộ nhớ, sắp xếp từng đoạn rồi ghi ra tệp tạm. Sau đó, thuật toán trộn nhiều đoạn đã sắp xếp theo từng khối. Trong mô hình I/O chuẩn, số lần I/O của sắp xếp ngoài bộ nhớ có bậc:
+If `N` elements do not fit in RAM, a sorting algorithm can split the data into memory-sized runs, sort each run, and write it to temporary files. Then, the algorithm merges multiple sorted runs block by block. In the standard I/O model, the I/O count of external sorting is of order:
 
 \[
 \Theta\left(\frac{N}{B}\log_{M/B}\frac{N}{B}\right)
 \]
 
-với giả định `M` và `B` đủ lớn để thực hiện các lượt trộn. Cách làm này giảm số lần truy cập ngẫu nhiên bằng cách tận dụng RAM làm bộ đệm cho các luồng đọc và ghi tuần tự.
+assuming `M` and `B` are large enough to perform the merge passes. This approach reduces random accesses by using RAM as buffers for sequential read and write streams.
 
-### 8.3. Tìm kiếm và cây B
+### 8.3. Searching and B-trees
 
-Một cây tìm kiếm nhị phân thông thường có thể có chiều cao `O(log N)`, nhưng nếu mỗi nút nằm ở một vị trí tách biệt trên đĩa, mỗi bước đi xuống có thể gây một I/O ngẫu nhiên. Cây B và cây B+ tăng số nhánh của mỗi nút để một nút chứa nhiều khóa và con trỏ, thường được bố trí vừa một khối trang hoặc một số khối.
+An ordinary binary search tree may have height `O(log N)`, but if each node sits at a separate location on disk, each step down can cause a random I/O. B-trees and B+-trees increase each node's branching factor so that a node holds many keys and pointers, usually sized to fit one page block or a few blocks.
 
-Với hệ số nhánh xấp xỉ `B`, chiều cao cây có thể vào khoảng `O(log_B N)`, vì vậy tìm kiếm cần số lần đọc khối nhỏ hơn đáng kể so với cây nhị phân lưu rời rạc. Cây B+ thường giữ bản ghi hoặc con trỏ bản ghi ở lá và nối các nút lá theo thứ tự, hỗ trợ truy vấn khoảng hiệu quả.
+With a branching factor roughly proportional to `B`, tree height can be around `O(log_B N)`, so searching requires substantially fewer block reads than a scattered binary tree. B+-trees typically keep records or record pointers at the leaves and link leaf nodes in order, supporting efficient range queries.
 
-## 9. Hệ quả đối với việc chọn cấu trúc dữ liệu
+## 9. Implications for Choosing Data Structures
 
-Không có cấu trúc nào tối ưu cho mọi tầng bộ nhớ. Cần xét dữ liệu có vừa RAM không, thao tác nào xuất hiện thường xuyên, có cần truy cập ngẫu nhiên không và dữ liệu được lưu theo khối như thế nào.
+No single structure is optimal for every memory tier. You must consider whether data fits in RAM, which operations occur frequently, whether random access is needed, and how data is stored in blocks.
 
-| Cấu trúc / cách bố trí | Khi làm việc chủ yếu trong RAM | Khi dữ liệu vượt RAM hoặc nằm trên đĩa |
+| Structure / layout | When working primarily in RAM | When data exceeds RAM or resides on disk |
 |---|---|---|
-| Mảng liên tục | Truy cập theo chỉ số O(1), duyệt tuần tự có locality tốt | Quét tuần tự hiệu quả; tìm kiếm nhị phân có thể gây nhiều lần đọc khối nếu không tổ chức chỉ mục phù hợp |
-| Danh sách liên kết | Chèn/xóa O(1) khi đã có nút, nhưng duyệt có pointer chasing và locality kém | Mỗi bước có thể cần I/O riêng; thường không phù hợp làm cấu trúc chỉ mục chính trên đĩa |
-| Bảng băm | Tra cứu trung bình O(1) theo mô hình RAM; truy cập có thể rải rác | Băm ngoài bộ nhớ cần gom bản ghi theo bucket hoặc dùng kỹ thuật phân vùng để giảm I/O ngẫu nhiên |
-| Cây nhị phân tìm kiếm | Có thể hiệu quả nếu cân bằng và dữ liệu nằm trong RAM | Nút nhỏ, nhiều mức; có thể tốn nhiều I/O khi mỗi nút ở một trang riêng |
-| Cây B / B+ | Có thể dùng cho chỉ mục lớn; nút có nhiều khóa | Phù hợp với trang lưu trữ, giảm chiều cao và số lần đọc khối; hỗ trợ truy vấn khoảng |
-| Heap lưu bằng mảng | Duy trì hàng đợi ưu tiên với bố trí liên tục và locality tương đối tốt | Heap ngoài bộ nhớ cần bộ đệm hoặc cấu trúc chuyên dụng để giảm số lần đọc/ghi khối |
-| Đồ thị dạng CSR | Danh sách kề được lưu liên tục, thuận lợi cho duyệt cạnh | Có thể quét theo vùng và nén ID kề; truy cập đỉnh rải rác vẫn cần tổ chức phân vùng hoặc chỉ mục |
+| Contiguous array | O(1) indexed access, sequential traversal has good locality | Sequential scans are efficient; binary search can cause many block reads without suitable index organization |
+| Linked list | O(1) insert/delete given the node, but traversal involves pointer chasing and poor locality | Each step may require a separate I/O; generally unsuitable as a primary on-disk index structure |
+| Hash table | O(1) average lookup in the RAM model; accesses can be scattered | External-memory hashing needs to group records into buckets or use partitioning to reduce random I/O |
+| Binary search tree | Can be efficient if balanced and data fits in RAM | Small nodes, many levels; can incur many I/Os when each node sits on a separate page |
+| B-tree / B+-tree | Can be used for large indexes; nodes hold many keys | Matches storage pages, reduces height and block reads; supports range queries |
+| Array-backed heap | Maintains a priority queue with contiguous layout and relatively good locality | External-memory heaps require buffers or specialized structures to reduce block reads/writes |
+| CSR-format graph | Adjacency lists stored contiguously, favorable for edge traversal | Can scan by region and compress neighbor IDs; scattered vertex accesses still need partitioning or indexing |
 
-Một số ví dụ cụ thể:
+Some concrete examples:
 
-- **Tập dữ liệu vừa RAM:** mảng động hoặc vector thường là lựa chọn tốt cho dữ liệu tuần tự vì tiết kiệm bộ nhớ phụ và tận dụng cache. Hash table phù hợp nếu cần tra cứu khóa nhanh và chấp nhận bộ nhớ phụ.
-- **Chỉ mục cơ sở dữ liệu:** cây B+ thường phù hợp vì mỗi nút chứa nhiều khóa, giảm số trang phải đọc; các lá liên tiếp giúp truy vấn khoảng.
-- **Danh sách bài viết theo từ khóa:** ID bài viết có thể được sắp xếp và mã hóa chênh lệch để giảm dung lượng; các khối độc lập và điểm khôi phục giúp truy cập một đoạn mà không giải mã từ đầu.
-- **Đồ thị lớn:** biểu diễn CSR gom các cạnh của một đỉnh thành vùng liên tiếp. Nếu cần duyệt toàn bộ cạnh, cách bố trí này thường tận dụng I/O tốt hơn danh sách liên kết gồm các nút rời rạc.
-- **Dữ liệu lớn hơn RAM:** sắp xếp ngoài bộ nhớ hoặc xử lý theo luồng có thể tốt hơn việc nạp toàn bộ dữ liệu vào một cấu trúc trong RAM rồi để hệ điều hành phân trang liên tục.
+- **Dataset fitting in RAM:** dynamic arrays or vectors are often a good choice for sequential data because they save auxiliary memory and utilize cache well. Hash tables are suitable when fast key lookup is needed and extra memory is acceptable.
+- **Database indexes:** B+-trees are often suitable because each node holds many keys, reducing the number of pages that must be read; linked leaves aid range queries.
+- **Posting lists by keyword:** document IDs can be sorted and delta-encoded to reduce size; independent blocks and restart points allow accessing a slice without decoding from the beginning.
+- **Large graphs:** CSR representation groups a vertex's edges into a contiguous region. When all edges need to be traversed, this layout generally utilizes I/O better than a linked list of scattered nodes.
+- **Data larger than RAM:** external sorting or streaming processing can be better than loading the entire dataset into an in-RAM structure and letting the OS page continuously.
 
-## 10. Tối ưu truy cập theo khối
+## 10. Optimizing Block-Based Access
 
-### 10.1. Xử lý theo lô
+### 10.1. Batch Processing
 
-Nếu chương trình phải đọc nhiều bản ghi, hãy cân nhắc đọc một khối vào bộ đệm rồi xử lý trước khi lấy khối tiếp theo. Cách này giảm số lần gọi I/O nhỏ và tận dụng băng thông tuần tự. Kích thước khối cần cân bằng giữa dung lượng RAM, chi phí bộ đệm, kích thước trang và đặc điểm thiết bị.
+If a program must read many records, consider reading a block into a buffer and processing it before fetching the next block. This reduces the number of small I/O calls and utilizes sequential bandwidth. Block size should balance RAM capacity, buffer overhead, page size, and device characteristics.
 
-### 10.2. Chia khối (blocking / tiling)
+### 10.2. Blocking / Tiling
 
-Với phép tính trên ma trận hoặc mảng nhiều chiều, duyệt toàn bộ một vùng lớn có thể khiến dữ liệu bị đẩy khỏi cache trước khi được dùng lại. Chia dữ liệu thành các khối vừa cache giúp tái sử dụng dữ liệu gần nhau nhiều lần trước khi chuyển sang khối khác.
+For computations on matrices or multidimensional arrays, traversing an entire large region can evict data from cache before it is reused. Splitting data into cache-sized blocks allows nearby data to be reused many times before moving to another block.
 
-Ví dụ, nhân ma trận theo từng tile có thể giữ một phần các hàng và cột trong cache để thực hiện nhiều phép nhân-cộng trước khi nạp dữ liệu mới. Kích thước tile tối ưu phụ thuộc vào kích thước cache, kiểu dữ liệu, số luồng và cách trình biên dịch vector hóa; không có một kích thước đúng cho mọi máy.
+For example, matrix multiplication by tiles can keep portions of rows and columns in cache to perform many multiply-add operations before loading new data. Optimal tile size depends on cache size, data types, thread count, and compiler vectorization; there is no single size that is right for every machine.
 
-### 10.3. Tiền nạp và song song
+### 10.3. Prefetching and Concurrency
 
-CPU có thể dự đoán truy cập tiếp theo và tiền nạp cache line. Đọc tuần tự giúp phần cứng dự đoán tốt hơn; truy cập qua con trỏ phụ thuộc vào dữ liệu vừa đọc khiến việc tiền nạp khó hơn. Với I/O lưu trữ, hệ điều hành và thiết bị cũng có thể sắp xếp hoặc gom yêu cầu, nhưng song song quá nhiều yêu cầu ngẫu nhiên có thể làm tăng tranh chấp và tiêu thụ bộ nhớ.
+CPUs can predict subsequent accesses and prefetch cache lines. Sequential reads help hardware predict better; pointer chasing dependent on recently read data makes prefetching harder. For storage I/O, the OS and device can also reorder or coalesce requests, though issuing too many concurrent random requests can increase contention and memory consumption.
 
-## 11. Đo lường hiệu năng đúng cách
+## 11. Measuring Performance Properly
 
-Khi so sánh hai cấu trúc dữ liệu, hãy đo đúng kiểu tải mà ứng dụng thực sự gặp:
+When comparing two data structures, measure the exact workload pattern the application actually encounters:
 
-1. Xác định dữ liệu nằm trong L1/L2/L3, RAM, page cache hay phải đọc từ thiết bị lưu trữ. Kích thước dữ liệu và cách chạy thử có thể làm thay đổi tầng được sử dụng.
-2. Tách truy cập tuần tự và truy cập ngẫu nhiên. Hai mẫu truy cập có thể có băng thông và độ trễ rất khác nhau.
-3. Đo cả lần chạy đầu và lần chạy lặp lại. Lần đầu có thể phải nạp dữ liệu; các lần sau có thể được phục vụ từ cache hoặc page cache.
-4. Ghi nhận độ trễ, thông lượng, số cache miss, page fault và lượng I/O nếu công cụ trên nền tảng hỗ trợ.
-5. Dùng tập dữ liệu đại diện, chạy nhiều lần và tránh để tác vụ nền hoặc trạng thái cache không kiểm soát làm sai kết luận.
-6. Tính cả chi phí bộ nhớ phụ, cấp phát, phân mảnh và cập nhật; đừng chỉ đo thao tác tra cứu đơn lẻ.
+1. Identify whether data lives in L1/L2/L3, RAM, page cache, or must be read from storage. Dataset size and how the benchmark runs can change which tier is used.
+2. Separate sequential access from random access. The two access patterns can have vastly different bandwidth and latency.
+3. Measure both cold/first runs and repeated runs. The first run may have to load data; subsequent runs may be served from cache or page cache.
+4. Record latency, throughput, cache misses, page faults, and I/O volume if platform tools support them.
+5. Use representative datasets, run multiple iterations, and avoid letting background tasks or uncontrolled cache state skew conclusions.
+6. Account for auxiliary memory overhead, allocation, fragmentation, and updates; do not measure isolated lookups alone.
 
-Một benchmark chạy nhanh khi dữ liệu đã nằm trong RAM không chứng minh cấu trúc đó phù hợp với tập dữ liệu lớn hơn RAM. Ngược lại, một benchmark đọc đĩa lạnh không phản ánh trường hợp dữ liệu thường xuyên nằm trong page cache. Hãy mô phỏng đúng môi trường triển khai.
+A benchmark that runs fast when data is already in RAM does not prove that the structure suits a dataset larger than RAM. Conversely, a cold-disk benchmark does not reflect cases where hot data regularly sits in the page cache. Simulate the real deployment environment accurately.
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common Misconceptions
 
-- **Cho rằng O(1) luôn nhanh:** O(1) mô tả tốc độ tăng theo kích thước đầu vào trong mô hình phân tích, không bảo đảm số lần cache miss hoặc I/O thấp. Một phép tra cứu O(1) vào bảng băm có thể gây truy cập ngẫu nhiên tốn kém.
-- **Đồng nhất cache CPU với page cache:** cache CPU được phần cứng quản lý theo cache line; page cache do hệ điều hành quản lý trong RAM để đệm nội dung tệp.
-- **Cho rằng cache miss luôn đọc RAM:** miss ở L1 có thể được đáp ứng từ L2 hoặc L3.
-- **Cho rằng page fault luôn đọc đĩa:** nhiều page fault được xử lý mà không cần I/O lưu trữ.
-- **Nhầm độ trễ với băng thông:** đọc một khối nhỏ ngẫu nhiên và đọc một vùng lớn tuần tự có đặc tính hiệu năng khác nhau.
-- **Coi SSD nhanh như RAM:** SSD nhanh hơn HDD ở nhiều kiểu truy cập nhưng vẫn chậm hơn RAM nhiều bậc độ lớn và có quy tắc ghi riêng.
-- **Chỉ đếm số phép toán:** với dữ liệu lớn hơn RAM, số lần chuyển khối có thể chi phối thời gian chạy.
-- **Giả định mọi máy có cùng cache line hoặc thứ tự cache:** đặc điểm phần cứng thay đổi theo kiến trúc; hãy dùng thông tin nền tảng khi tối ưu chuyên sâu.
+- **Assuming O(1) is always fast:** O(1) describes growth rate with respect to input size in an analytical model, not low cache-miss or I/O counts. An O(1) lookup into a hash table can cause costly random accesses.
+- **Equating CPU cache with page cache:** CPU cache is managed by hardware in cache lines; the page cache is managed by the OS in RAM to buffer file contents.
+- **Assuming a cache miss always reads RAM:** an L1 miss can be satisfied from L2 or L3.
+- **Assuming a page fault always reads disk:** many page faults are resolved without storage I/O.
+- **Confusing latency with bandwidth:** reading a small random block and reading a large sequential region have different performance characteristics.
+- **Treating SSDs as fast as RAM:** SSDs are faster than HDDs for many access patterns, yet remain orders of magnitude slower than RAM and have their own write rules.
+- **Counting only arithmetic operations:** for datasets larger than RAM, the number of block transfers can dominate runtime.
+- **Assuming every machine has the same cache line or cache hierarchy:** hardware characteristics vary by architecture; use platform information when doing deep optimization.
 
-## 13. Quy trình lựa chọn cấu trúc và cách lưu
+## 13. Workflow for Choosing a Structure and Storage Layout
 
-Khi thiết kế một cấu trúc dữ liệu cho tập dữ liệu lớn, hãy lần lượt trả lời:
+When designing a data structure for a large dataset, answer these questions in order:
 
-1. Dữ liệu có vừa RAM khả dụng không? Nếu không, cần thiết kế xử lý ngoài bộ nhớ hoặc theo luồng.
-2. Thao tác chủ đạo là duyệt tuần tự, tra cứu khóa, tìm theo khoảng, chèn/xóa hay cập nhật tại chỗ?
-3. Dữ liệu có thể được đặt liên tục hoặc gom theo trang/khối để tận dụng locality không?
-4. Truy cập ngẫu nhiên có thường xuyên không? Nếu có, cần chỉ mục, checkpoint, cây B hoặc phân vùng phù hợp.
-5. Có cần dữ liệu bền vững sau khi tắt nguồn hoặc sự cố không? Nếu có, phải xác định rõ thời điểm đồng bộ xuống thiết bị.
-6. Chi phí bộ nhớ phụ, số lần I/O và độ trễ có đáp ứng mục tiêu không? Hãy xác nhận bằng benchmark đại diện.
+1. Does the dataset fit in available RAM? If not, design for external-memory or streaming processing.
+2. Is the dominant operation sequential traversal, key lookup, range search, insertion/deletion, or in-place update?
+3. Can data be laid out contiguously or grouped into pages/blocks to exploit locality?
+4. Are random accesses frequent? If so, suitable indexes, checkpoints, B-trees, or partitioning are needed.
+5. Does data need to persist across power loss or crashes? If so, define clearly when synchronization to the device occurs.
+6. Do auxiliary memory overhead, I/O counts, and latency meet goals? Verify with representative benchmarks.
 
-Phân cấp bộ nhớ giải thích vì sao cấu trúc dữ liệu không chỉ là tập hợp thao tác trừu tượng. Cách bố trí phần tử quyết định tính cục bộ; tính cục bộ ảnh hưởng đến cache hit và số lần I/O; còn số lần I/O có thể quyết định khả năng mở rộng khi dữ liệu vượt RAM. Một thiết kế tốt cần giữ bất biến của cấu trúc, đồng thời tổ chức truy cập phù hợp với tầng bộ nhớ mà dữ liệu thực sự sử dụng.
+The memory hierarchy explains why a data structure is not just an abstract set of operations. Element layout determines locality; locality affects cache hits and I/O counts; and I/O counts can determine scalability when data exceeds RAM. A good design preserves the structure's invariants while organizing access to match the memory tiers the data actually uses.

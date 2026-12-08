@@ -1,52 +1,52 @@
-# Vấn đề ABA và thu hồi nút khi vẫn còn người đọc
+# The ABA Problem and Reclaiming Nodes While Readers Remain
 
-Trong chương **Truy cập đồng thời** của module **COMPUTER_SCIENCE_DATA_STRUCTURES**, ta tìm hiểu cách nhiều luồng cùng thao tác trên cấu trúc dữ liệu mà vẫn giữ được bất biến. Module xây dựng nền tảng về mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; đồng thời rèn cách phân tích thao tác, độ phức tạp thời gian và bộ nhớ để chọn cấu trúc phù hợp.
+In the **Concurrent Access** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, we explore how multiple threads operate on data structures concurrently while preserving invariants. The module builds a foundation in arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, while training how to analyze operations and time and memory complexity to select suitable structures.
 
-Khi một cấu trúc dữ liệu được nhiều luồng truy cập, việc cập nhật một con trỏ nguyên tử chưa đủ để bảo đảm an toàn. Một luồng có thể đang giữ địa chỉ của một nút trong khi luồng khác gỡ nút ấy khỏi cấu trúc và giải phóng bộ nhớ. Ngoài ra, giá trị con trỏ có thể thay đổi rồi quay lại đúng giá trị ban đầu, khiến phép so sánh nguyên tử không nhận ra các thay đổi đã xảy ra. Hiện tượng thứ hai gọi là **ABA**.
+When a data structure is accessed by multiple threads, updating an atomic pointer is not enough to guarantee safety. One thread may hold the address of a node while another thread unlinks that node from the structure and frees its memory. In addition, a pointer's value can change and later return to the exact same initial value, causing an atomic comparison to miss the intermediate changes. The latter phenomenon is called **ABA**.
 
-Bài học này phân biệt hai vấn đề liên quan nhưng khác nhau: ABA làm một phép kiểm tra thay đổi bỏ sót lịch sử trung gian; thu hồi bộ nhớ không an toàn khiến một luồng tiếp tục đọc hoặc ghi vào vùng nhớ mà luồng khác đã giải phóng hoặc tái sử dụng. Các kỹ thuật như tagged pointer, hazard pointer, epoch-based reclamation và RCU giải quyết những phần khác nhau của bài toán.
+This lesson distinguishes two related yet distinct problems: ABA causes a change check to miss intermediate history; unsafe memory reclamation causes a thread to continue reading or writing memory that another thread has already freed or reused. Techniques such as tagged pointers, hazard pointers, epoch-based reclamation, and RCU address different parts of the problem.
 
-## 1. Vì sao cấu trúc dữ liệu đồng thời khó hơn cấu trúc tuần tự?
+## 1. Why Are Concurrent Data Structures Harder Than Sequential Ones?
 
-Trong chương trình tuần tự, ta thường suy luận theo thứ tự câu lệnh: một thao tác hoàn tất rồi thao tác tiếp theo mới bắt đầu. Trong chương trình đồng thời, các luồng có thể xen kẽ từng bước. Một đoạn mã ngắn có thể có nhiều lịch thực thi hợp lệ.
+In a sequential program, we typically reason in statement order: one operation finishes before the next begins. In a concurrent program, threads can interleave step by step. Even a short piece of code can admit many valid execution schedules.
 
-Ví dụ, stack dùng danh sách liên kết đơn có thể lưu con trỏ top đến nút đầu. Thao tác push thêm nút vào đầu danh sách; thao tác pop lấy nút đầu ra. Nếu chỉ có một luồng, ta có thể cập nhật top bằng phép gán thông thường. Nếu nhiều luồng cùng thao tác, cần cơ chế đồng bộ để tránh ghi đè cập nhật của nhau.
+For example, a singly linked stack can store a `top` pointer to the head node. `push` adds a node to the front of the list; `pop` removes the front node. With a single thread, we can update `top` using an ordinary assignment. With multiple concurrent threads, synchronization is needed to prevent overwriting each other's updates.
 
-Một cách triển khai có thể dùng **CAS** (*Compare-And-Swap*): đọc một giá trị nguyên tử, rồi chỉ cập nhật nó nếu giá trị hiện tại vẫn bằng giá trị mong đợi. CAS giúp một luồng phát hiện rằng con trỏ đã thay đổi kể từ lần đọc trước. Tuy nhiên, CAS so sánh giá trị tại thời điểm hiện tại; nó không tự ghi nhớ toàn bộ lịch sử của giá trị đó.
+One implementation might use **CAS** (*Compare-And-Swap*): read an atomic value, then update it only if the current value still equals the expected value. CAS lets a thread detect that a pointer changed since the previous read. However, CAS compares the value at the current moment; it does not automatically remember the full history of that value.
 
-Đồng thời, con trỏ chỉ là địa chỉ. Một luồng đọc được địa chỉ của nút không có nghĩa nút đó sẽ còn tồn tại khi luồng thực sự truy cập trường dữ liệu. Vì thế, thiết kế đồng thời phải trả lời cả hai câu hỏi:
+At the same time, a pointer is merely an address. Reading a node's address does not mean that node will still exist when the thread actually accesses its data fields. Thus, concurrent design must answer both questions:
 
-- **Tính đúng đắn của cập nhật:** phép CAS có phát hiện được thay đổi làm thao tác của luồng không còn hợp lệ không?
-- **Vòng đời bộ nhớ:** làm sao bảo đảm nút vẫn còn sống trong toàn bộ khoảng thời gian một luồng có thể truy cập nó?
+- **Update correctness:** does CAS detect changes that invalidate the thread's operation?
+- **Memory lifecycle:** how do we ensure a node remains alive for the entire period a thread might access it?
 
-## 2. CAS và hiện tượng ABA
+## 2. CAS and the ABA Phenomenon
 
-CAS thường được mô tả bằng ba giá trị: vị trí nguyên tử, giá trị mong đợi và giá trị mới. Về ý tưởng:
+CAS is typically described with three values: an atomic location, an expected value, and a desired new value. Conceptually:
 
 ~~~text
 CAS(address, expected, desired):
-    nếu *address == expected:
+    if *address == expected:
         *address = desired
-        trả về thành công
-    ngược lại:
-        trả về thất bại
+        return success
+    else:
+        return failure
 ~~~
 
-Phép toán thực tế phải là nguyên tử: không luồng nào có thể chen vào giữa bước so sánh và bước cập nhật. Với CAS trên con trỏ top, một luồng có thể đọc top, chuẩn bị con trỏ mới, rồi dùng CAS để công bố cập nhật nếu top vẫn giống giá trị đã đọc.
+The actual operation must be atomic: no thread can interleave between comparison and update. With CAS on the `top` pointer, a thread can read `top`, prepare the new pointer, and use CAS to publish the update if `top` still matches the value read.
 
-ABA xảy ra khi giá trị ở vị trí nguyên tử đi theo chuỗi:
+ABA happens when the value at the atomic location follows the sequence:
 
 ~~~text
 A  ->  B  ->  A
 ~~~
 
-Một luồng đọc A, tạm dừng, rồi quay lại thấy A. CAS so sánh con trỏ hiện tại với A và thành công, dù giữa hai lần quan sát đã có thay đổi. Luồng đó có thể dựa trên giả định cũ không còn đúng.
+A thread reads A, pauses, and later resumes to find A. CAS compares the current pointer against A and succeeds, even though changes occurred between the two observations. That thread may rely on old assumptions that no longer hold.
 
-Điều quan trọng là ABA không nhất thiết yêu cầu địa chỉ được giải phóng rồi cấp phát lại. Nó có thể xảy ra khi cùng một nút được gỡ ra rồi đưa trở lại cấu trúc. Tái sử dụng địa chỉ sau khi giải phóng bộ nhớ là một con đường khác làm giá trị con trỏ quay lại A.
+Crucially, ABA does not necessarily require an address to be freed and reallocated. It can happen when the exact same node is removed and reinserted into the structure. Reusing an address after freeing memory is another path by which a pointer returns to A.
 
-## 3. Ví dụ ABA trên stack không khóa
+## 3. ABA Example on a Lock-Free Stack
 
-Xét stack liên kết với các nút A, B, C. Ban đầu:
+Consider a linked stack with nodes A, B, and C. Initially:
 
 ~~~text
 top
@@ -55,19 +55,19 @@ top
  A -> B -> C -> null
 ~~~
 
-Luồng T1 bắt đầu thao tác pop:
+Thread T1 begins a `pop` operation:
 
-1. Đọc top và nhận được A.
-2. Đọc next của A và nhận được B.
-3. Tạm dừng trước khi CAS.
+1. Reads `top` and gets A.
+2. Reads `A.next` and gets B.
+3. Pauses right before CAS.
 
-Trong lúc đó, T2 thực hiện các thao tác:
+Meanwhile, T2 performs these operations:
 
-1. Pop A, làm top chuyển thành B.
-2. Pop B, làm top chuyển thành C.
-3. Push lại A, đặt A.next = C rồi làm top chuyển thành A.
+1. Pops A, changing `top` to B.
+2. Pops B, changing `top` to C.
+3. Pushes A back, setting `A.next = C` and changing `top` to A.
 
-Trạng thái hiện tại là:
+The current state is:
 
 ~~~text
 top
@@ -75,312 +75,311 @@ top
  v
  A -> C -> null
 
-B đã bị gỡ khỏi stack
+B has been removed from the stack
 ~~~
 
-T1 tiếp tục và thực hiện CAS với kỳ vọng top vẫn là A, giá trị mới là B. Vì top hiện tại lại bằng A, CAS thành công và đặt top = B.
+T1 resumes and executes CAS expecting `top` to still be A, with new value B. Because `top` currently equals A again, CAS succeeds and sets `top = B`.
 
-Nhưng B đã bị T2 gỡ khỏi stack. Stack lúc này trỏ đến một nút không còn thuộc cấu trúc. Nếu B đã bị giải phóng hoặc được tái sử dụng cho mục đích khác, việc truy cập qua top có thể gây lỗi nghiêm trọng.
+Yet B was already removed from the stack by T2. The stack now points to a node no longer belonging to the structure. If B has been freed or reused for another purpose, accessing through `top` can cause severe errors.
 
-Lịch xen kẽ có thể tóm tắt:
+The interleaved schedule can be summarized as:
 
-| Thời điểm | Luồng T1 | Luồng T2 | top |
+| Time | Thread T1 | Thread T2 | `top` |
 |---|---|---|---|
-| 0 | Đọc A, next = B | — | A |
-| 1 | Tạm dừng | Pop A | B |
-| 2 | Tạm dừng | Pop B | C |
-| 3 | Tạm dừng | Push lại A, A.next = C | A |
-| 4 | CAS(A, B) thành công | — | B |
+| 0 | Read A, `next = B` | — | A |
+| 1 | Paused | Pop A | B |
+| 2 | Paused | Pop B | C |
+| 3 | Paused | Re-push A, `A.next = C` | A |
+| 4 | `CAS(A, B)` succeeds | — | B |
 
-T1 chỉ kiểm tra rằng top đang bằng A. Nó không biết A đã bị gỡ ra và đưa trở lại, cũng không biết B đã bị lấy khỏi stack. Đây là lỗi logic do ABA.
+T1 checked only that `top` currently equaled A. It did not know A had been removed and reinserted, nor that B had already been popped from the stack. This is a logic bug caused by ABA.
 
-## 4. Thu hồi nút: vì sao gỡ khỏi cấu trúc chưa có nghĩa là được giải phóng?
+## 4. Reclaiming Nodes: Why Unlinking Does Not Mean Safe to Free
 
-Giả sử T1 đọc con trỏ đến nút A. Ngay sau đó, T2 gỡ A khỏi danh sách và gọi hàm giải phóng bộ nhớ. T1 vẫn giữ địa chỉ A và tiếp tục đọc A.next.
+Suppose T1 reads a pointer to node A. Immediately afterward, T2 unlinks A from the list and calls a memory deallocation function. T1 still holds address A and proceeds to read `A.next`.
 
-Tình huống này là **use-after-free**: chương trình truy cập một vùng nhớ sau khi vùng nhớ đó đã được giải phóng. Kết quả có thể là dữ liệu rác, lỗi truy cập bộ nhớ, hoặc hỏng cấu trúc dữ liệu. Nếu allocator đã dùng lại địa chỉ đó cho một đối tượng khác, T1 thậm chí có thể đọc dữ liệu hợp lệ về mặt địa chỉ nhưng sai về mặt ý nghĩa.
+This situation is **use-after-free**: the program accesses a memory region after it has been freed. The outcome can be garbage data, memory access faults, or data structure corruption. If the allocator has already reused that address for a different object, T1 may even read memory that is valid as an address yet wrong in meaning.
 
-Cần phân biệt hai thời điểm:
+Two moments must be distinguished:
 
-- **Unlink:** nút không còn được xem là thành viên của cấu trúc dữ liệu.
-- **Reclaim/free:** vùng nhớ của nút được phép trả về allocator hoặc tái sử dụng.
+- **Unlink:** the node is no longer considered a member of the data structure.
+- **Reclaim/free:** the node's memory is permitted to return to the allocator or be reused.
 
-Một nút đã unlink vẫn có thể đang được luồng khác giữ trong biến cục bộ. Vì vậy, thiết kế an toàn phải trì hoãn free cho đến khi chứng minh không còn luồng nào có thể truy cập nút đó.
+An unlinked node may still be held by another thread in a local variable. Therefore, a safe design must defer `free` until it is proven that no thread can still access that node.
 
-Bất biến quan trọng là:
+The crucial invariant is:
 
-> Chỉ thu hồi một nút khi không còn người đọc hợp lệ nào có thể giữ hoặc lấy được tham chiếu đến nút đó.
+> Reclaim a node only when no valid reader can hold or obtain a reference to that node.
 
-Việc chứng minh điều kiện này là trọng tâm của các kỹ thuật thu hồi bộ nhớ đồng thời.
+Proving this condition is the core of concurrent memory reclamation techniques.
 
-## 5. Tagged pointer: gắn phiên bản vào con trỏ
+## 5. Tagged Pointers: Attaching a Version to a Pointer
 
-Một cách xử lý ABA là so sánh cả địa chỉ và một bộ đếm phiên bản. Thay vì chỉ lưu A, vị trí nguyên tử lưu cặp:
+One way to handle ABA is comparing both the address and a version counter. Instead of storing just A, the atomic location stores a pair:
 
 ~~~text
 (pointer, version)
 ~~~
 
-Mỗi lần cập nhật con trỏ, phiên bản được tăng lên. Ví dụ:
+Each time the pointer is updated, the version is incremented. For example:
 
 ~~~text
 (A, 7) -> (B, 8) -> (A, 9)
 ~~~
 
-Dù địa chỉ quay lại A, cặp hiện tại (A, 9) khác cặp mà T1 đã đọc là (A, 7). CAS vì thế thất bại và T1 phải đọc lại trạng thái mới.
+Even though the address returns to A, the current pair `(A, 9)` differs from the pair T1 read, `(A, 7)`. CAS therefore fails and T1 must reload the new state.
 
-Kỹ thuật này thường gọi là **tagged pointer**, **versioned pointer** hoặc con trỏ có bộ đếm thế hệ. Nó có thể ngăn CAS chấp nhận một chu kỳ ABA trong phạm vi bộ đếm chưa quay vòng.
+This technique is often called a **tagged pointer**, **versioned pointer**, or generation-counted pointer. It can prevent CAS from accepting an ABA cycle as long as the counter does not wrap around.
 
-Tuy nhiên, tagged pointer có những giới hạn:
+However, tagged pointers have limitations:
 
-- Bộ đếm có số bit hữu hạn. Nếu tăng đủ nhiều và quay vòng về giá trị cũ trong khoảng một thao tác đang bị tạm dừng, ABA vẫn có thể xuất hiện.
-- Nền tảng phải hỗ trợ thao tác nguyên tử trên toàn bộ cặp con trỏ và phiên bản, hoặc cung cấp cơ chế tương đương.
-- Tagged pointer không tự giữ vùng nhớ sống. Luồng vẫn có thể dereference một nút đã bị giải phóng trước khi CAS diễn ra.
-- Việc thêm phiên bản vào con trỏ không thay thế quy tắc quản lý vòng đời nút.
+- The counter has a finite number of bits. If incremented enough times to wrap around to the old value while an operation is paused, ABA can still occur.
+- The platform must support atomic operations across the entire pointer-plus-version pair, or provide an equivalent mechanism.
+- Tagged pointers do not keep memory alive on their own. A thread can still dereference a freed node before CAS runs.
+- Adding a version to a pointer does not replace node lifecycle management rules.
 
-Do đó, tagged pointer xử lý vấn đề nhận biết thay đổi của trạng thái nguyên tử; nó không phải giải pháp thu hồi bộ nhớ hoàn chỉnh.
+Thus, tagged pointers handle detecting state changes in atomic slots; they are not a complete memory reclamation solution.
 
-## 6. Hazard pointers: công bố nút đang được bảo vệ
+## 6. Hazard Pointers: Publishing Protected Nodes
 
-**Hazard pointer** là một cơ chế cho phép mỗi luồng công bố những nút mà nó đang có khả năng truy cập. Bộ thu hồi chỉ giải phóng một nút đã unlink khi không có hazard pointer nào trỏ đến nút đó.
+A **hazard pointer** is a mechanism allowing each thread to publish the nodes it may currently access. The reclaimer frees an unlinked node only when no hazard pointer points to that node.
 
-Một luồng thường có một số ô hazard pointer đã đăng ký trước. Khi muốn đọc một nút từ con trỏ nguyên tử, luồng thực hiện quy trình khái niệm sau:
+A thread typically owns a number of pre-registered hazard pointer slots. When wanting to read a node from an atomic pointer, the thread follows this conceptual procedure:
 
-1. Đọc con trỏ ứng viên từ cấu trúc.
-2. Ghi địa chỉ ứng viên vào hazard pointer của chính luồng.
-3. Đọc lại con trỏ nguồn để xác nhận nó vẫn bằng ứng viên.
-4. Nếu con trỏ đã đổi, xóa hazard pointer và thử lại.
-5. Chỉ sau khi xác nhận thành công, mới dereference nút.
+1. Read the candidate pointer from the structure.
+2. Write the candidate address into the thread's own hazard pointer.
+3. Re-read the source pointer to confirm it still equals the candidate.
+4. If the pointer changed, clear the hazard pointer and retry.
+5. Only after confirmation succeeds, dereference the node.
 
-Bước xác nhận lại rất quan trọng. Nếu luồng công bố hazard sau khi nút đã bị gỡ và thu hồi, việc công bố muộn không thể làm nút sống lại. Đọc lại nguồn giúp phát hiện rằng ứng viên đã thay đổi trong khoảng thời gian công bố.
+The re-validation step is essential. If a thread publishes a hazard after the node was already unlinked and reclaimed, late publication cannot bring the node back to life. Re-reading the source detects that the candidate changed during the publication window.
 
-### Quy trình bảo vệ một con trỏ
+### Procedure for Protecting a Pointer
 
 ~~~text
 protect(source, my_hazard):
-    lặp:
+    repeat:
         p = atomic_load(source)
         atomic_store(my_hazard, p)
-    cho đến khi atomic_load(source) == p
+    until atomic_load(source) == p
 
-    trả về p
+    return p
 ~~~
 
-Đây là pseudocode giải thích ý tưởng, chưa phải triển khai dùng trực tiếp trong mọi ngôn ngữ hoặc kiến trúc CPU. Mã thực tế phải chọn memory ordering và hàng rào bộ nhớ đúng theo mô hình bộ nhớ của nền tảng. Nếu cấu trúc có thể bị thay đổi theo cách khiến cùng địa chỉ được tái sử dụng, thuật toán còn cần bảo đảm việc xác nhận và bảo vệ không tạo ra một cửa sổ ABA nguy hiểm.
+This pseudocode explains the concept, not a ready-to-paste implementation for every language or CPU architecture. Real code must select proper memory orderings and memory barriers according to the platform's memory model. If the structure can change in ways that allow the same address to be reused, the algorithm must also ensure validation and protection do not leave a dangerous ABA window.
 
-### Người xóa xử lý nút đã unlink như thế nào?
+### How Does a Remover Handle Unlinked Nodes?
 
-Luồng gỡ nút không free ngay. Nó đưa nút vào danh sách chờ thu hồi, thường gọi là **retired list**. Định kỳ, nó quét các hazard pointer của các luồng:
+A thread removing a node does not free it immediately. It places the node on a pending reclamation list, commonly called a **retired list**. Periodically, it scans the hazard pointers of all threads:
 
-- Nếu địa chỉ nút không xuất hiện trong hazard pointer nào, nút có thể được thu hồi theo quy tắc của thuật toán.
-- Nếu vẫn có hazard pointer trỏ đến nút, giữ nút trong retired list và thử lại ở lần quét sau.
+- If a node's address does not appear in any hazard pointer, the node can be reclaimed according to the algorithm's rules.
+- If a hazard pointer still points to the node, keep the node in the retired list and check again on a later scan.
 
-Ví dụ thao tác pop ở mức ý tưởng:
+Conceptual `pop` example:
 
 ~~~text
 p = protect(top, hazard_top)
 n = p.next
 
-nếu CAS(top, p, n) thành công:
-    retire(p)       // chưa free ngay
-    bỏ bảo vệ p khi không còn dùng p
-ngược lại:
-    thử lại
+if CAS(top, p, n) succeeds:
+    retire(p)       // do not free immediately
+    clear protection on p once p is no longer used
+else:
+    retry
 ~~~
 
-Nếu T1 đang bảo vệ A, T2 có thể unlink A nhưng không được giải phóng A trong khi hazard của T1 còn tồn tại. T1 được bảo đảm rằng vùng nhớ của A chưa bị thu hồi trong khoảng được bảo vệ. Hazard pointer không khóa các trường của nút: nếu luồng khác vẫn có thể sửa A.next đồng thời, thuật toán phải dùng truy cập nguyên tử hoặc một bất biến đồng bộ phù hợp để tránh data race và tránh đọc trạng thái không nhất quán. Khi T1 bỏ hazard, một lần quét sau có thể thu hồi A nếu không luồng nào khác bảo vệ nó.
+If T1 is protecting A, T2 can unlink A but must not free A while T1's hazard remains. T1 is guaranteed that A's memory will not be reclaimed during the protected window. Hazard pointers do not lock a node's fields: if another thread can still mutate `A.next` concurrently, the algorithm must use atomic accesses or an appropriate synchronization invariant to avoid data races and inconsistent reads. Once T1 clears its hazard, a later scan can reclaim A if no other thread protects it.
 
-Nếu thuật toán cần giữ đồng thời nhiều nút, chẳng hạn bảo vệ nút hiện tại và nút kế tiếp, mỗi nút cần được bảo vệ bằng một hazard pointer thích hợp trước khi dereference. Chỉ bảo vệ nút đầu không tự động bảo vệ mọi nút có thể đi tới từ nó.
+If an algorithm needs to hold multiple nodes simultaneously—such as protecting both the current node and the next node—each node must be protected with an appropriate hazard pointer before dereferencing. Protecting only the head node does not automatically protect every node reachable from it.
 
-### Hazard pointer giải quyết phần nào?
+### Which Part Do Hazard Pointers Solve?
 
-Hazard pointer chủ yếu giải quyết **an toàn vòng đời bộ nhớ**: một nút đang được luồng công bố bảo vệ sẽ không bị thu hồi. Nó cũng làm giảm nguy cơ ABA do allocator tái sử dụng địa chỉ của một nút đang được bảo vệ, vì địa chỉ đó chưa thể được cấp phát cho đối tượng khác.
+Hazard pointers primarily solve **memory lifecycle safety**: a node actively protected by a thread's published hazard will not be reclaimed. They also reduce ABA risk caused by the allocator reusing a protected node's address, because that address cannot yet be reallocated to another object.
 
-Tuy nhiên, hazard pointer không tự động loại bỏ mọi ABA logic. Nếu thuật toán cho phép cùng một nút còn sống được gỡ ra rồi đưa lại vào cấu trúc, địa chỉ vẫn có thể quay về giá trị cũ. Khi lịch sử thay đổi đó ảnh hưởng đến tính hợp lệ của CAS, cần thêm bộ đếm phiên bản hoặc một bất biến thuật toán ngăn chu kỳ đó.
+However, hazard pointers do not automatically eliminate every logical ABA. If an algorithm allows the exact same live node to be removed and reinserted into the structure, the address can still return to its old value. When such intermediate history affects CAS validity, a version counter or an algorithmic invariant preventing that cycle is still required.
 
-Chi phí của hazard pointer gồm việc công bố và xóa hazard, xác nhận lại con trỏ, quét các hazard record, và giữ các nút đã retire cho đến khi an toàn. Cơ chế này thường hữu ích khi cần thu hồi tương đối sớm và luồng đọc có thể tạm dừng lâu mà không muốn chặn toàn bộ việc thu hồi của hệ thống.
+Hazard pointer costs include publishing and clearing hazards, re-validating pointers, scanning hazard records, and retaining retired nodes until safe. This mechanism is often useful when relatively prompt reclamation is desired and reading threads may pause for long periods without wanting to stall reclamation across the whole system.
 
-## 7. Epoch-based reclamation: thu hồi theo thế hệ
+## 7. Epoch-Based Reclamation: Reclaiming by Generation
 
-**Epoch-based reclamation (EBR)** chia thời gian thực thi thành các epoch hoặc thế hệ. Luồng báo rằng nó đang hoạt động trong một epoch trước khi truy cập cấu trúc. Khi một nút bị unlink, nút được gắn với epoch hiện tại và đưa vào danh sách chờ.
+**Epoch-based reclamation (EBR)** divides execution time into epochs or generations. A thread announces it is active in an epoch before accessing the structure. When a node is unlinked, it is tagged with the current epoch and placed on a pending list.
 
-Hệ thống chỉ thu hồi nút khi đã chứng minh rằng mọi luồng có thể đã nhìn thấy nút đó đều rời khỏi epoch cũ. Ý tưởng thường gồm:
+The system reclaims nodes only once it has proven that every thread that could have seen those nodes has exited the old epoch. The typical flow is:
 
-1. Luồng vào vùng đọc và công bố epoch đang tham gia.
-2. Luồng đọc hoặc duyệt các nút trong cấu trúc.
-3. Khi hoàn tất, luồng rời vùng đọc hoặc báo quiescent.
-4. Nút đã retire ở epoch cũ chỉ được free sau khi mọi luồng liên quan đã đi qua một điểm an toàn.
+1. A thread enters a read region and announces the epoch it joins.
+2. The thread reads or traverses nodes in the structure.
+3. Upon finishing, the thread leaves the read region or reports a quiescent state.
+4. Nodes retired in an old epoch are freed only after all participating threads have passed a safe point.
 
-Một minh họa:
+Illustration:
 
 ~~~text
 Epoch 12:
-  T1 đang đọc nút A
-  T2 unlink A và đưa A vào retired list
+  T1 is reading node A
+  T2 unlinks A and puts A on the retired list
 
 Epoch 13:
-  T2 muốn thu hồi A
-  nhưng T1 vẫn còn hoạt động trong epoch cũ
-  => giữ A lại
+  T2 wants to reclaim A
+  but T1 is still active in the old epoch
+  => keep A
 
-Sau khi T1 rời vùng đọc:
-  mọi luồng liên quan đã qua điểm an toàn
-  => A có thể được thu hồi
+After T1 exits the read region:
+  all participating threads have passed a safe point
+  => A can be reclaimed
 ~~~
 
-EBR thường có chi phí thấp cho thao tác đọc: luồng chỉ cần đánh dấu vào/ra vùng đọc thay vì công bố từng con trỏ. Nhưng có một đánh đổi quan trọng. Nếu một luồng bị dừng rất lâu trong vùng đọc, nó có thể ngăn hệ thống tiến qua epoch cần thiết. Nhiều nút đã retire sẽ phải nằm chờ, làm bộ nhớ sử dụng tăng lên.
+EBR typically has low read-side overhead: threads only mark entry/exit of a read region instead of publishing every individual pointer. Yet there is an important trade-off. If a single thread stalls for a very long time inside a read region, it can prevent the system from advancing through the necessary epochs. Many retired nodes pile up waiting, increasing memory consumption.
 
-Một số biến thể như quiescent-state-based reclamation hoặc các cơ chế epoch có khả năng chịu luồng chậm điều chỉnh cách theo dõi điểm an toàn. Dù dùng biến thể nào, điều kiện cốt lõi vẫn là không free một nút cho đến khi không còn luồng nào có thể giữ tham chiếu hợp lệ đến nó.
+Variants such as quiescent-state-based reclamation or stall-tolerant epoch schemes adjust how safe points are tracked. Regardless of variant, the core condition remains: never free a node until no thread can hold a valid reference to it.
 
-## 8. RCU: đọc nhanh, thu hồi sau một grace period
+## 8. RCU: Fast Reads, Reclamation After a Grace Period
 
-**RCU** (*Read-Copy-Update*) là một họ kỹ thuật đồng bộ hóa thường phù hợp với workload có nhiều lượt đọc và ít cập nhật hơn. Ý tưởng là người ghi tạo phiên bản mới hoặc thay thế liên kết, công bố phiên bản mới, rồi trì hoãn việc thu hồi phiên bản cũ cho đến khi tất cả luồng đọc đã bắt đầu trước đó kết thúc vùng đọc.
+**RCU** (*Read-Copy-Update*) is a family of synchronization techniques generally suited to read-heavy, write-light workloads. The idea is that writers construct a new version or replacement link, publish the new version, and defer reclaiming the old version until all read operations that began earlier have finished their read regions.
 
-Khoảng thời gian chờ này gọi là **grace period**.
+This waiting interval is called a **grace period**.
 
-Một quy trình cập nhật khái quát:
+A general update workflow:
 
-1. Người ghi tạo hoặc chuẩn bị phiên bản mới.
-2. Công bố con trỏ đến phiên bản mới bằng thao tác đồng bộ thích hợp.
-3. Các lượt đọc mới bắt đầu sẽ quan sát phiên bản mới.
-4. Người ghi chờ grace period, tức chờ các lượt đọc cũ có thể giữ phiên bản trước đó hoàn tất.
-5. Sau grace period, phiên bản cũ có thể được thu hồi nếu không còn cơ chế giữ tham chiếu khác.
+1. The writer creates or prepares a new version.
+2. Publishes the pointer to the new version using an appropriate synchronization operation.
+3. New reads starting afterward observe the new version.
+4. The writer waits for a grace period—waiting for older reads that might hold the previous version to finish.
+5. After the grace period, the old version can be reclaimed if no other retention mechanism holds a reference.
 
-Minh họa:
+Illustration:
 
 ~~~text
-Trước cập nhật:
-    root ---> phiên_bản_cũ
+Before update:
+    root ---> old_version
 
-Người ghi công bố:
-    root ---> phiên_bản_mới
+Writer publishes:
+    root ---> new_version
 
-Trong grace period:
-    T1 (đã đọc trước đó) ---> phiên_bản_cũ
-    T2 (đọc sau cập nhật) ---> phiên_bản_mới
+During grace period:
+    T1 (read earlier) ---> old_version
+    T2 (read after update) ---> new_version
 
-Sau khi T1 và mọi reader cũ kết thúc:
-    phiên_bản_cũ có thể được thu hồi
+After T1 and all old readers finish:
+    old_version can be reclaimed
 ~~~
 
-RCU cho phép reader đi qua vùng đọc với chi phí rất thấp trong các triển khai phù hợp. Đổi lại, người ghi phải quản lý phiên bản và đợi grace period trước khi free dữ liệu cũ. Nếu reader không bao giờ rời vùng đọc hoặc hệ thống không ghi nhận được trạng thái quiescent, việc thu hồi có thể bị trì hoãn.
+RCU lets readers traverse read regions with very low overhead in suitable implementations. In exchange, writers must manage versions and wait for a grace period before freeing old data. If a reader never exits its read region or the system fails to observe quiescent states, reclamation can be delayed.
 
-RCU không phải một lệnh khóa duy nhất. Các API, quy tắc vùng đọc, cách công bố con trỏ và cách chờ grace period phụ thuộc hệ điều hành, thư viện hoặc runtime. Người đọc phải tuân theo giao thức RCU cụ thể; chỉ thay con trỏ rồi gọi free ngay sẽ không tạo thành RCU an toàn.
+RCU is not a single lock instruction. APIs, read-side region rules, pointer publication, and grace-period waiting depend on the operating system, library, or runtime. Readers must obey the specific RCU protocol; simply swapping a pointer and calling `free` immediately does not make safe RCU.
 
+## 9. Comparing the Techniques
 
-## 9. So sánh các kỹ thuật
+These techniques are often grouped under ABA and memory reclamation, yet they protect different properties.
 
-Các kỹ thuật trên thường được nhắc chung trong chủ đề ABA và thu hồi bộ nhớ, nhưng chúng bảo vệ những thuộc tính khác nhau.
-
-| Kỹ thuật | Ý tưởng | Bảo vệ chính | Đánh đổi thường gặp |
+| Technique | Idea | Main protection | Common trade-offs |
 |---|---|---|---|
-| Tagged pointer | So sánh địa chỉ cùng bộ đếm phiên bản | Phát hiện con trỏ đã đổi rồi quay lại cùng địa chỉ | Cần CAS trên cặp giá trị; bộ đếm hữu hạn có thể quay vòng |
-| Hazard pointer | Mỗi luồng công bố nút đang truy cập | Ngăn thu hồi nút đang được bảo vệ | Quản lý hazard record, xác nhận lại con trỏ và quét retired list |
-| Epoch-based reclamation | Chỉ thu hồi sau khi các luồng rời epoch cũ | Bảo đảm không còn reader thuộc thế hệ có thể thấy nút | Reader bị treo có thể trì hoãn thu hồi và làm bộ nhớ chờ tăng |
-| RCU | Chờ grace period sau khi công bố phiên bản mới | Giữ dữ liệu cũ sống cho reader cũ | Phù hợp với mẫu đọc nhiều; cần tuân thủ giao thức RCU |
+| Tagged pointer | Compare address alongside a version counter | Detects that a pointer changed and returned to the same address | Needs CAS on a paired value; finite counter can wrap around |
+| Hazard pointer | Each thread publishes nodes it is accessing | Prevents reclamation of protected nodes | Managing hazard records, re-validating pointers, scanning retired lists |
+| Epoch-based reclamation | Reclaim only after threads leave old epochs | Ensures no readers from the generation can see the node | A stalled reader can delay reclamation and grow pending memory |
+| RCU | Wait for a grace period after publishing a new version | Keeps old data alive for old readers | Suits read-heavy patterns; requires strict adherence to RCU protocol |
 
-Có thể phân loại thành hai câu hỏi độc lập:
+These can be sorted into two independent questions:
 
-1. **Làm sao biết trạng thái có bị thay đổi ở giữa không?** Tagged pointer hoặc một thiết kế thuật toán khác giúp phát hiện ABA.
-2. **Làm sao biết nút còn sống khi reader dùng nó?** Hazard pointer, epoch-based reclamation hoặc RCU trì hoãn việc thu hồi đến thời điểm an toàn.
+1. **How do we know whether state changed in between?** Tagged pointers or a different algorithmic design help detect ABA.
+2. **How do we know a node is still alive while a reader uses it?** Hazard pointers, epoch-based reclamation, or RCU defer reclamation until a safe point.
 
-Một hệ thống có thể cần kết hợp nhiều cơ chế. Ví dụ, tagged pointer giúp CAS nhận biết chu kỳ thay đổi, còn hazard pointer giữ các nút được reader sử dụng khỏi bị giải phóng. Không nên giả định chọn một kỹ thuật sẽ tự động giải quyết cả hai nhóm vấn đề.
+A system may need to combine multiple mechanisms. For example, tagged pointers help CAS recognize change cycles, while hazard pointers keep nodes used by readers from being freed. One should not assume picking one technique automatically solves both groups of problems.
 
-## 10. Lần theo vòng đời của một nút
+## 10. Tracing a Node's Lifecycle
 
-Khi thiết kế cấu trúc dữ liệu đồng thời, hãy theo dõi một nút từ lúc được tạo đến lúc bộ nhớ được tái sử dụng:
+When designing a concurrent data structure, trace a node from creation until its memory is reused:
 
 ~~~text
 ALLOCATED
     |
-    | công bố vào cấu trúc
+    | publish into structure
     v
 REACHABLE
     |
-    | bị gỡ khỏi liên kết công khai
+    | unlinked from public links
     v
 UNLINKED / RETIRED
     |
-    | chờ chứng minh không còn reader giữ tham chiếu
+    | wait to prove no reader holds a reference
     v
 RECLAIMABLE
     |
-    | trả về allocator hoặc tái sử dụng
+    | return to allocator or reuse
     v
 FREED / REUSED
 ~~~
 
-Mỗi trạng thái có ý nghĩa khác nhau:
+Each state carries a distinct meaning:
 
-- **ALLOCATED:** vùng nhớ đã được cấp phát nhưng chưa nhất thiết có reader nào biết đến nút.
-- **REACHABLE:** một reader mới có thể tìm thấy nút qua cấu trúc.
-- **UNLINKED / RETIRED:** cấu trúc đã bỏ liên kết đến nút, nhưng reader cũ vẫn có thể đang giữ địa chỉ.
-- **RECLAIMABLE:** giao thức thu hồi đã chứng minh không còn reader nào có thể truy cập nút.
-- **FREED / REUSED:** allocator được phép sử dụng lại vùng nhớ.
+- **ALLOCATED:** memory has been allocated, though no reader necessarily knows about the node yet.
+- **REACHABLE:** new readers can find the node through the structure.
+- **UNLINKED / RETIRED:** the structure has dropped links to the node, though older readers may still hold its address.
+- **RECLAIMABLE:** the reclamation protocol has proven no reader can access the node anymore.
+- **FREED / REUSED:** the allocator is allowed to reuse the memory region.
 
-Không được chuyển trực tiếp từ UNLINKED sang FREED chỉ vì CAS gỡ nút thành công. CAS chỉ xác nhận cập nhật liên kết; nó không chứng minh mọi reader khác đã ngừng sử dụng địa chỉ đó.
+Never transition directly from UNLINKED to FREED merely because a CAS unlinking the node succeeded. CAS confirms only the link update; it does not prove all other readers have stopped using that address.
 
-## 11. Một quy trình suy luận khi cài đặt
+## 11. A Reasoning Workflow for Implementation
 
-Trước khi viết mã, xác định rõ các bất biến và những thời điểm một luồng có thể bị tạm dừng.
+Before writing code, identify invariants and every point where a thread can be paused.
 
-### Bước 1: liệt kê các tham chiếu có thể tồn tại
+### Step 1: List Possible Live References
 
-Với mỗi thao tác, ghi lại các con trỏ mà luồng giữ: con trỏ đầu, nút kế tiếp, nút cha, hoặc con trỏ đến bucket. Hỏi mỗi con trỏ được đọc từ đâu và có thể bị luồng nào gỡ khỏi cấu trúc.
+For each operation, record the pointers a thread holds: head pointer, next node, parent node, or bucket pointer. Ask where each pointer is read from and which threads could unlink it from the structure.
 
-### Bước 2: xác định điểm công bố và điểm bảo vệ
+### Step 2: Identify Publication and Protection Points
 
-Nếu dùng hazard pointer, xác định lúc nào reader công bố địa chỉ và lúc nào xác nhận lại con trỏ nguồn. Không dereference trước khi vùng nhớ được bảo vệ. Nếu dùng epoch hoặc RCU, xác định chính xác ranh giới vào/ra vùng đọc.
+If using hazard pointers, determine when readers publish an address and when they re-validate the source pointer. Never dereference before the memory is protected. If using epochs or RCU, determine the exact entry/exit boundaries of the read region.
 
-### Bước 3: tách unlink khỏi reclaim
+### Step 3: Separate Unlink from Reclaim
 
-Khi một thao tác xóa thành công, đưa nút vào cơ chế trì hoãn thu hồi. Chỉ bộ thu hồi mới quyết định khi nào được free. Các nhánh lỗi hoặc retry cũng phải giải phóng hazard hoặc rời vùng đọc đúng cách.
+When a delete succeeds, hand the node to the deferred reclamation mechanism. Only the reclaimer decides when to free. Failure or retry branches must also properly release hazards or exit read regions.
 
-### Bước 4: xem xét ABA riêng
+### Step 4: Examine ABA Separately
 
-Hãy kiểm tra xem cùng một nút có thể bị gỡ rồi chèn lại hay không; địa chỉ có thể được allocator tái sử dụng hay không; và CAS dựa trên con trỏ có thể chấp nhận một trạng thái đã thay đổi rồi quay lại hay không. Nếu lịch sử trung gian ảnh hưởng đến kết quả, dùng phiên bản/tag hoặc thiết kế khác để phát hiện nó.
+Check whether the same node can be unlinked and reinserted; whether addresses can be reused by the allocator; and whether pointer-based CAS could accept a state that changed and reverted. If intermediate history affects outcomes, use versions/tags or another design to detect it.
 
-### Bước 5: xác định memory ordering
+### Step 5: Specify Memory Ordering
 
-Các luồng không chỉ cần tránh data race; chúng còn cần nhìn thấy dữ liệu nút đã được khởi tạo trước khi con trỏ được công bố. Thông thường, thao tác công bố dùng ngữ nghĩa release và thao tác đọc tương ứng dùng acquire; CAS có thể cần acquire, release hoặc cả hai tùy vai trò. Hazard pointer, epoch và RCU cũng có quy tắc memory ordering riêng.
+Threads must not only avoid data races; they must also see node data initialized before the pointer was published. Typically, publication uses release semantics and corresponding reads use acquire; CAS may require acquire, release, or both depending on its role. Hazard pointers, epochs, and RCU also carry their own memory ordering rules.
 
-Các ví dụ trong bài mô tả thứ tự logic. Khi triển khai thật, hãy dùng thư viện đã được kiểm chứng hoặc tuân theo tài liệu của ngôn ngữ và nền tảng. Chỉ thay mọi phép toán thành atomic hoặc thêm một hàng rào tùy ý không bảo đảm giao thức đúng.
+The examples in this lesson describe logical ordering. In production implementations, use well-tested libraries or follow the language and platform documentation. Blindly turning every operation into an atomic or adding arbitrary barriers does not guarantee a valid protocol.
 
-## 12. Lỗi thường gặp
+## 12. Common Mistakes
 
-- **Free ngay sau khi unlink:** bỏ qua reader có thể vẫn giữ con trỏ cũ, dẫn đến use-after-free.
-- **Nghĩ CAS đã giải quyết ABA:** CAS chỉ so sánh giá trị hiện tại; nó không tự phát hiện lịch sử A → B → A.
-- **Chỉ bảo vệ nút đầu:** thuật toán có thể còn dereference nút kế tiếp hoặc nút khác chưa được bảo vệ.
-- **Công bố hazard sau khi dereference:** reader đã có thể truy cập vùng nhớ hết hạn trước khi hazard được ghi nhận.
-- **Bỏ bước xác nhận lại nguồn:** nút có thể bị gỡ trước khi hazard được công bố.
-- **Nhầm tagged pointer với reclamation:** bộ đếm phiên bản không giữ vùng nhớ còn sống.
-- **Để reader ở trong epoch hoặc RCU read-side section quá lâu:** các nút cũ có thể phải chờ lâu mới được thu hồi.
-- **Quên dọn trạng thái khi retry hoặc thoát sớm:** hazard pointer còn sót hoặc vùng đọc chưa kết thúc có thể làm rò bộ nhớ.
-- **Giả định bộ đếm không bao giờ quay vòng:** tagged pointer có số bit hữu hạn; phải đánh giá tốc độ cập nhật và giới hạn thời gian một thao tác có thể bị đình lại.
+- **Freeing immediately after unlinking:** ignores readers that may still hold old pointers, causing use-after-free.
+- **Assuming CAS already solves ABA:** CAS compares only current values; it does not automatically detect `A → B → A` history.
+- **Protecting only the head node:** the algorithm may still dereference the next node or another unprotected node.
+- **Publishing a hazard after dereferencing:** the reader may have already accessed expired memory before the hazard was recorded.
+- **Skipping source re-validation:** the node may have been unlinked before the hazard was published.
+- **Confusing tagged pointers with reclamation:** version counters do not keep memory alive.
+- **Keeping readers inside epochs or RCU read-side sections too long:** old nodes can wait a long time to be reclaimed.
+- **Forgetting cleanup on retries or early exits:** leftover hazard pointers or unclosed read sections can leak memory.
+- **Assuming counters never wrap around:** tagged pointers have finite bit widths; evaluate update rates and how long an operation can stall.
 
-## 13. Chọn cơ chế nào?
+## 13. Which Mechanism Should You Choose?
 
-Lựa chọn phụ thuộc vào cấu trúc dữ liệu, tỷ lệ đọc/ghi, yêu cầu độ trễ và cách runtime quản lý bộ nhớ.
+The choice depends on the data structure, read/write ratio, latency requirements, and how the runtime manages memory.
 
-- Nếu cần thu hồi nút tương đối độc lập với thời gian một luồng khác bị dừng, hazard pointer là một lựa chọn đáng xem xét. Một reader bị treo thường chỉ giữ lại những nút mà nó đang bảo vệ, thay vì ngăn thu hồi toàn bộ nút đã retire.
-- Nếu reader vào/ra vùng đọc thường xuyên và ngắn, epoch-based reclamation có thể giảm chi phí theo từng con trỏ. Cần tính đến rủi ro reader bị treo làm chậm việc tiến epoch.
-- Nếu workload chủ yếu đọc và môi trường có hỗ trợ RCU phù hợp, RCU có thể cho đường đọc rất nhẹ. Cần thiết kế cập nhật và grace period theo đúng API.
-- Nếu một thuật toán CAS cần biết trạng thái đã thay đổi dù con trỏ quay lại cùng địa chỉ, tagged pointer hoặc bộ đếm phiên bản có thể bổ sung thông tin cần thiết.
-- Nếu dùng ngôn ngữ có garbage collector, bộ thu gom có thể giảm nguy cơ use-after-free do giải phóng thủ công, nhưng không tự loại bỏ mọi lỗi ABA logic hoặc mọi vấn đề về tính nhất quán của thuật toán.
+- If node reclamation must remain relatively independent of how long another thread stalls, hazard pointers are worth considering. A stalled reader generally pins only the nodes it actively protects rather than blocking reclamation of all retired nodes.
+- If readers enter and exit read regions frequently and briefly, epoch-based reclamation can lower per-pointer overhead. Account for the risk of a stalled reader delaying epoch advancement.
+- If the workload is read-mostly and the environment provides solid RCU support, RCU can yield a very lightweight read path. Design updates and grace periods strictly per the API.
+- If a CAS algorithm must detect state changes even when a pointer returns to the same address, tagged pointers or version counters can supply the extra information.
+- In garbage-collected languages, the collector can reduce manual-free use-after-free risks, yet it does not automatically eliminate logical ABA bugs or algorithmic consistency issues.
 
-Không có lựa chọn chung tốt nhất. Cần đo cả độ trễ thao tác, lượng bộ nhớ bị giữ chờ thu hồi, chi phí quét và tác động của luồng chậm. Với cấu trúc lock-free, cũng cần kiểm tra tính tiến triển: một thao tác có thể hoàn tất sau một số lần retry hay có thể bị một luồng khác làm chậm vô hạn?
+There is no universally best option. Measure operation latency, memory retained awaiting reclamation, scanning overhead, and the impact of slow threads. For lock-free structures, also check progress: can an operation finish after bounded retries, or can another thread delay it indefinitely?
 
-## 14. Tự kiểm tra
+## 14. Self-Check
 
-1. Vì sao CAS có thể thành công dù con trỏ đã thay đổi trong khoảng giữa hai lần đọc?
-2. Trong ví dụ stack, T1 giữ A và B. T2 pop A, pop B rồi push A. Vì sao CAS của T1 có thể làm top trỏ đến B đã bị gỡ?
-3. Khác nhau giữa unlink và reclaim là gì?
-4. Tagged pointer thay đổi phép so sánh như thế nào, và vì sao nó không tự ngăn use-after-free?
-5. Hazard pointer yêu cầu reader xác nhận lại con trỏ nguồn sau khi công bố để làm gì?
-6. Vì sao một reader bị treo có thể làm epoch-based reclamation giữ lại nhiều bộ nhớ?
-7. Grace period của RCU bảo đảm điều gì trước khi phiên bản cũ được thu hồi?
-8. Một thuật toán cần cả tagged pointer lẫn hazard pointer trong trường hợp nào?
-9. Nếu một reader có thể truy cập cả nút hiện tại và nút kế tiếp, cần bảo vệ những địa chỉ nào trước khi dereference?
-10. Những phép đo nào giúp so sánh hazard pointer, epoch-based reclamation và RCU trên workload thực tế?
+1. Why can CAS succeed even when a pointer changed between two reads?
+2. In the stack example, T1 holds A and B. T2 pops A, pops B, and pushes A. Why can T1's CAS make `top` point to the removed B?
+3. What is the difference between unlink and reclaim?
+4. How does a tagged pointer change the comparison, and why does it not by itself prevent use-after-free?
+5. Why do hazard pointers require readers to re-validate the source pointer after publishing?
+6. Why can a stalled reader cause epoch-based reclamation to retain a lot of memory?
+7. What does an RCU grace period guarantee before an old version is reclaimed?
+8. When does an algorithm need both tagged pointers and hazard pointers?
+9. If a reader can access both the current node and the next node, which addresses must be protected before dereferencing?
+10. Which measurements help compare hazard pointers, epoch-based reclamation, and RCU on a real workload?
 
-Khi trả lời, hãy phân biệt **nhận biết trạng thái đã đổi** với **bảo đảm vùng nhớ còn sống**. Đó là hai phần riêng của bài toán truy cập đồng thời; giữ đúng ranh giới này giúp tránh cả lỗi ABA lẫn use-after-free.
+When answering, separate **detecting changed state** from **guaranteeing memory stays alive**. Those are two distinct parts of concurrent access; keeping that boundary clear prevents both ABA bugs and use-after-free.

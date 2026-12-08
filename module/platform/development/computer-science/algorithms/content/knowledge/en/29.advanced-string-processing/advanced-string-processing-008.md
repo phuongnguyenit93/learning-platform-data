@@ -1,42 +1,42 @@
-# Cây hậu tố và ý tưởng lập chỉ mục chuỗi
+# Suffix Trees and String Indexing Concepts
 
-**Cây hậu tố** (*suffix tree*) là một cấu trúc dữ liệu lập chỉ mục **mọi hậu tố của một văn bản** trong một **cây tiền tố có nén đường đi** (*path-compressed trie*). Sau khi xây chỉ mục cho một chuỗi `T` cố định, ta có thể tìm một mẫu `P` mà không phải duyệt lại toàn bộ `T` ở mỗi truy vấn: đi theo nhãn cạnh của cây để kiểm tra `P`, rồi lấy những lá trong cây con để biết tất cả vị trí xuất hiện của `P`. Trên mô hình tra cứu cạnh thích hợp, việc **kiểm tra có tồn tại mẫu** mất `O(|P|)`, và việc **liệt kê k vị trí** mất `O(|P|+k)` trước khi sắp xếp các vị trí đầu ra. Cây còn giúp hiểu các câu hỏi như **chuỗi con lặp dài nhất**, **đoạn chung dài nhất giữa nhiều chuỗi**, thống kê tần suất mẫu và thiết kế các **chỉ mục chuỗi** dùng lại cho nhiều truy vấn.
+A **suffix tree** is a data structure that indexes **all suffixes of a text** inside a **path-compressed trie**. Once the index is built for a fixed string `T`, we can search for a pattern `P` without rescanning all of `T` on each query: follow edge labels in the tree to check `P`, then collect the leaves in its subtree to find all occurrence positions of `P`. Under an appropriate edge-lookup model, **testing pattern existence** takes `O(|P|)`, and **listing k positions** takes `O(|P|+k)` before sorting output positions. The tree also helps solve **longest repeated substring**, **longest common substring across multiple strings**, pattern frequency statistics, and reusable **string index** designs across many queries.
 
-Bài thuộc nhóm **Xử lý chuỗi nâng cao** trong Computer Science Algorithms, tập trung vào **Cây hậu tố và ý tưởng lập chỉ mục chuỗi**. Nội dung không chỉ nêu tên cấu trúc: ta xây lại cây từ **hậu tố**, giải thích vì sao phải thêm **ký hiệu kết thúc duy nhất**, cách nén cạnh thành đoạn tham chiếu `[start,end)` vào văn bản, tìm mẫu dừng **giữa một cạnh**, đếm/tìm vị trí xuất hiện ở các lá, suy ra chuỗi con lặp dài nhất từ nút phân nhánh, kiểm tra độ phức tạp và triển khai **Java 17+ chạy độc lập**. Cuối bài so sánh với **suffix array, LCP, suffix automaton, suffix trie và FM-index**, nêu các tình huống cần thuật toán xây dựng nhanh hơn như Ukkonen, vấn đề Unicode/offset và kiểm thử ngẫu nhiên độc lập.
+This lesson belongs to **Advanced String Processing** in Computer Science Algorithms, focusing on **Suffix Trees and String Indexing Concepts**. Rather than merely naming the structure, we construct the tree from **suffixes**, explain why a **unique terminator** is required, show how edges compress into `[start,end)` slice references into the text, handle patterns ending **mid-edge**, count/retrieve occurrences from leaves, derive the longest repeated substring from branching nodes, check complexity, and implement a **standalone Java 17+** version. Finally, we compare against **suffix array, LCP, suffix automaton, suffix trie, and FM-index**, discuss when faster construction algorithms like Ukkonen are needed, address Unicode/offset subtleties, and verify with independent random testing.
 
-**Điểm cần phân biệt ngay:** một **suffix tree nén đường** có **số nút/cạnh tuyến tính** theo độ dài chuỗi, nhưng **không phải bất kỳ cách xây nào cũng chạy tuyến tính**. Bản Java trong bài dùng cách **chèn từng hậu tố trực tiếp**, dễ kiểm chứng nhưng có thời gian xây **`O(n²)` trong trường hợp xấu**. Các thuật toán xây chuyên biệt như Ukkonen có thể đạt **`O(n)`** dưới những giả thiết phù hợp về bảng chữ cái, nhưng cần thêm active point, suffix links và các bất biến phức tạp.
+**Important distinction upfront:** a **path-compressed suffix tree** has a **linear number of nodes and edges** relative to string length, yet **not every construction algorithm runs in linear time**. The Java implementation here uses **direct suffix-by-suffix insertion**, which is easy to verify but takes **`O(n²)` worst-case** build time. Specialized builders like Ukkonen can achieve **`O(n)`** under suitable alphabet assumptions, at the cost of an active point, suffix links, and complex invariants.
 
-## 1. Bài toán: nhiều truy vấn trên cùng một văn bản
+## 1. The Problem: Many Queries on the Same Text
 
-Cho văn bản cố định `T` có n ký tự theo một hệ đơn vị đã chọn, và nhiều mẫu truy vấn `P₁,P₂,...`. Ta thường muốn biết:
+Given a fixed text `T` of n characters in a chosen unit system, and many query patterns `P₁,P₂,...`, we often want to know:
 
-- Mẫu P **có xuất hiện** trong T hay không?
-- Nếu có, **ở những vị trí bắt đầu nào**?
-- Có bao nhiêu lần xuất hiện, **có tính chồng lấn**?
-- Mẫu nào lặp nhiều nhất? **Chuỗi con lặp dài nhất** có độ dài bao nhiêu?
-- Hai vị trí bất kỳ có tiền tố chung dài đến đâu?
-- Trong một hệ thống có nhiều tài liệu, mẫu nào nằm ở những tài liệu nào?
+- Does pattern P **occur** in T?
+- If so, at **which starting positions**?
+- How many occurrences are there, **counting overlaps**?
+- Which pattern repeats most? How long is the **longest repeated substring**?
+- How long a common prefix do any two positions share?
+- In a multi-document system, which documents contain which patterns?
 
-Một lần tìm bằng KMP có thể chạy `O(n+m)` với m=|P|, và đây thường là lựa chọn tốt cho **một hoặc vài truy vấn**. Nhưng nếu phải hỏi **hàng chục nghìn mẫu khác nhau trên cùng văn bản**, duyệt lại n ký tự cho từng mẫu tốn kém. Từ đó xuất hiện ý tưởng:
+A single KMP search runs in `O(n+m)` where `m=|P|`, and is often the best choice for **one or a few queries**. However, when querying **tens of thousands of distinct patterns on the same text**, rescanning n characters per pattern is expensive. This leads to the core indexing idea:
 
-**Tiền xử lý T một lần để tạo chỉ mục; mỗi truy vấn chỉ đọc phần liên quan của chỉ mục.**
+**Preprocess T once to build an index; each query reads only the relevant part of the index.**
 
-Đây là sự đánh đổi rõ ràng giữa **thời gian và bộ nhớ xây trước** với **thời gian truy vấn về sau**.
+This is an explicit trade-off between **upfront build time and memory** versus **subsequent query time**.
 
-### Substring khác subsequence và suffix
+### Substring vs. Subsequence vs. Suffix
 
-- **Substring (chuỗi con liên tiếp)**: ký tự nằm liên tiếp trong T. Với T=`"banana"`, `"ana"` là substring tại 1 và 3.
-- **Subsequence (dãy con không nhất thiết liên tiếp)**: được phép bỏ qua vị trí. Ví dụ `"bna"` là subsequence của `"banana"` nhưng **không** phải substring.
-- **Suffix (hậu tố)**: đoạn liên tiếp từ vị trí i tới **cuối T**, ký hiệu `T[i..n−1]`.
-- **Prefix (tiền tố)**: đoạn liên tiếp từ đầu T đến một vị trí.
+- **Substring (contiguous slice):** consecutive characters in T. For `T="banana"`, `"ana"` is a substring at 1 and 3.
+- **Subsequence (not necessarily contiguous):** allowed to skip positions. For example, `"bna"` is a subsequence of `"banana"` but **not** a substring.
+- **Suffix:** contiguous slice from position i to the **end of T**, denoted `T[i..n−1]`.
+- **Prefix:** contiguous slice from the start of T to some position.
 
-Mọi substring `T[i..j]` đều là **prefix của hậu tố T[i..n−1]**. Đây là cầu nối lý thuyết khiến việc lập chỉ mục **mọi hậu tố** hỗ trợ truy vấn **mọi chuỗi con liên tiếp**.
+Every substring `T[i..j]` is a **prefix of the suffix `T[i..n−1]`**. This is the theoretical bridge allowing indexing **all suffixes** to answer queries about **all contiguous substrings**.
 
-## 2. Các hậu tố của “banana”
+## 2. Suffixes of “banana”
 
-Với T=`"banana"`, n=6 và chỉ số 0-based:
+For `T="banana"`, n=6, 0-indexed:
 
-| i | Hậu tố T[i..n−1] |
+| i | Suffix `T[i..n−1]` |
 |---:|---|
 | 0 | `banana` |
 | 1 | `anana` |
@@ -44,21 +44,21 @@ Với T=`"banana"`, n=6 và chỉ số 0-based:
 | 3 | `ana` |
 | 4 | `na` |
 | 5 | `a` |
-| 6 | `""` (hậu tố rỗng) |
+| 6 | `""` (empty suffix) |
 
-Nếu tạo một **trie** bằng cách chèn trực tiếp mọi hậu tố, mỗi cạnh mang một ký tự và các hậu tố chia sẻ tiền tố được gộp ở phần đầu đường đi. Tuy nhiên, trie chưa nén có thể có **`Θ(n²)` nút/cạnh** trong trường hợp xấu, vì tổng độ dài các hậu tố:
+If we build a **trie** by inserting every suffix directly, each edge carries one character and suffixes sharing prefixes merge at the start of their paths. However, an uncompressed trie can have **`Θ(n²)` nodes/edges** in the worst case, because the total length of all suffixes is:
 
 **`n+(n−1)+...+1=n(n+1)/2=Θ(n²)`.**
 
-Cây hậu tố đúng nghĩa dùng **nén chuỗi cạnh đơn nhánh** để chỉ giữ các **điểm phân nhánh** và các **lá**. Ví dụ một đoạn gồm 50 ký tự không có phân nhánh có thể được biểu diễn bằng **một cạnh có nhãn dài 50**, thay vì 50 nút trung gian.
+A true suffix tree uses **single-branch edge-chain compression** to keep only **branching points** and **leaves**. For example, a 50-character unbranched run can be represented by **one edge with a length-50 label**, instead of 50 intermediate nodes.
 
-### Vì sao cần ký hiệu kết thúc duy nhất?
+### Why Is a Unique Terminator Required?
 
-Ta thêm một **terminator** `⊥` không xuất hiện trong bất kỳ ký tự của T:
+Append a **terminator** `⊥` that does not occur anywhere in T:
 
 **`T' = T ⧺ ⊥`**.
 
-Với T=banana:
+For `T="banana"`:
 
 ~~~text
 0: banana⊥
@@ -70,28 +70,28 @@ Với T=banana:
 6: ⊥
 ~~~
 
-Mỗi hậu tố của T' kết thúc bằng **đúng một** terminator. Nhờ ký hiệu này, không có một hậu tố nào là **tiền tố đúng** của hậu tố khác: các hậu tố đều có thể được biểu diễn bằng **lá riêng**, kể cả hậu tố rỗng của T chỉ chứa ⊥.
+Every suffix of T' ends with **exactly one** terminator. Because of this symbol, no suffix is a **proper prefix** of another suffix: every suffix can be represented by its **own leaf**, including the empty suffix of T containing only `⊥`.
 
-Nếu bỏ terminator, hậu tố `"a"` đồng thời là tiền tố của `"ana"`; muốn gắn vị trí kết thúc tại một nút trong cây sẽ phải thiết kế thêm dấu kết thúc ở nút nội bộ. Dùng terminator duy nhất đơn giản hóa chứng minh và cài đặt.
+Without the terminator, suffix `"a"` would be a prefix of `"ana"`; tracking ending positions inside internal nodes would require extra terminal markers. Using a unique terminator simplifies both proofs and implementation.
 
-**Rất quan trọng:** ký hiệu ⊥ là ký hiệu trừu tượng. Nếu thật sự dùng một ký tự như `'$'` nhưng văn bản đã chứa `'$'`, nó không còn duy nhất, cấu trúc có thể sai. Bản Java dùng **giá trị số nguyên −1**, ngoài miền Unicode code point hợp lệ, để không đụng độ với bất kỳ ký tự hợp lệ nào.
+**Very important:** `⊥` is an abstract symbol. If you literally use a character like `'$'` when the text already contains `'$'`, it is no longer unique and the structure can break. The Java code uses **integer value −1**, outside the valid Unicode code point range, so it can never collide with any valid character.
 
-## 3. Nén đường: suffix trie và suffix tree khác nhau thế nào?
+## 3. Path Compression: How Do Suffix Trie and Suffix Tree Differ?
 
-Một **suffix trie chưa nén** lưu mỗi ký tự trên một cạnh và có thể dài bậc hai theo n. Một **suffix tree nén** chỉ giữ:
+An **uncompressed suffix trie** stores one character per edge and can grow quadratically in n. A **compressed suffix tree** keeps only:
 
-1. **Root (gốc)**: đại diện chuỗi rỗng.
-2. **Internal node**: nơi có ít nhất **hai cạnh đi ra** mang ký tự đầu khác nhau.
-3. **Leaf (lá)**: đại diện cho một hậu tố bắt đầu tại một vị trí cụ thể `suffixStart=i`.
-4. **Edge (cạnh)**: không nhất thiết một ký tự; nó đại diện cho **một đoạn liên tiếp** của T'.
+1. **Root:** represents the empty string.
+2. **Internal node:** a point with at least **two outgoing edges** starting with different characters.
+3. **Leaf:** represents a suffix starting at a specific position `suffixStart=i`.
+4. **Edge:** not necessarily one character; represents a **contiguous slice** of T'.
 
-Cây có thuộc tính: từ một nút, **hai cạnh con không bắt đầu bằng cùng ký tự**. Đây là điều kiện giúp đi tìm một mẫu có **một hướng lựa chọn duy nhất** ở mỗi nút.
+The tree satisfies: from any node, **no two child edges start with the same character**. This guarantees pattern search has a **unique choice** at each node.
 
-### Cách lưu nhãn cạnh không sao chép chuỗi
+### Storing Edge Labels Without Copying Strings
 
-Không lưu `String label` mới cho từng cạnh. Lưu:
+Never allocate a new `String label` for each edge. Store:
 
-**`edge.start` và `edge.end`**, với **`[start,end)`** là một khoảng nửa kín trong mảng T' chung:
+**`edge.start` and `edge.end`**, where **`[start,end)`** is a half-open interval into the shared T' array:
 
 ~~~text
 T' = b a n a n a ⊥
@@ -101,48 +101,48 @@ edge [1, 4)  = "ana"
 edge [4, 7)  = "na⊥"
 ~~~
 
-Một nhãn cạnh dài L vẫn chỉ cần hai chỉ số nguyên và con trỏ tới nút đích: **`O(1)` metadata cho cạnh**, không cần copy L ký tự.
+A label of length L still needs only two integers and a child pointer: **`O(1)` metadata per edge**, with no copying of L characters.
 
-**Không được** hiểu nhầm `edge.end` là chỉ số cuối **inclusive**. Trong mã này, `end` **exclusive** và độ dài nhãn là:
+**Never** misinterpret `edge.end` as an **inclusive** ending index. Here `end` is **exclusive**, and the label length is:
 
 **`edge.end−edge.start`**.
 
-Nếu có UTF-16 surrogate hay code point ngoài BMP, các chỉ số cạnh trong bài đo bằng **số Unicode code point trong mảng `int[]`**, không phải `String.charAt` index.
+With UTF-16 surrogates or non-BMP code points, edge indices here are measured in **Unicode code points in `int[]`**, not `String.charAt` indices.
 
-## 4. Cây có bao nhiêu nút và lá?
+## 4. How Many Nodes and Leaves Does the Tree Have?
 
-T'=T⊥ có `n+1` hậu tố, kể cả hậu tố bắt đầu tại vị trí terminator. Khi mỗi hậu tố được đại diện bởi một lá, cây có đúng **`L=n+1` lá**.
+`T'=T⊥` has `n+1` suffixes, including the suffix starting at the terminator position. When each suffix corresponds to a leaf, the tree has exactly **`L=n+1` leaves**.
 
-Trong cây đã nén, **mọi nút nội bộ khác lá có ít nhất hai con** (gốc cũng có thể chỉ có một con trong vài mô hình đặc biệt, nhưng bản chèn terminator ở đây có nhiều tình huống; cận tổng vẫn đúng khi xử lý gốc). Với một cây có L lá và các nút trong có bậc ít nhất 2, số nút trong nhiều nhất L−1, từ đó:
+In a compressed tree where **every non-leaf internal node has at least two children** (in some models root may have one child, though with a terminator here several cases arise; the total bound holds across root handling), a tree with L leaves and internal nodes of degree ≥2 has at most `L−1` internal nodes, so:
 
-**Số nút ≤ 2L−1 = 2n+1** trong trường hợp n≥1 với gốc phân nhánh.
+**Nodes ≤ 2L−1 = 2n+1** when `n≥1` with a branching root.
 
-Khi n=0, ta có gốc và một lá terminator, tức **2 nút**; nên dùng cận tổng quát an toàn **`≤2(n+1)`** cho cả trường hợp rỗng.
+When `n=0`, there is the root and one terminator leaf, i.e. **2 nodes**; thus the safe general bound **`≤2(n+1)`** covers the empty case too.
 
-Số cạnh = số nút−1 nên cũng **O(n)**. Nếu mỗi nút chứa một `HashMap<Integer,Edge>`, bộ nhớ lý thuyết vẫn O(n) cho các map entries/edges, nhưng **hằng số bộ nhớ Java có thể lớn** do object và HashMap overhead. Một suffix array thường tiết kiệm RAM thực tế hơn.
+Edges = nodes−1, so also **O(n)**. If each node holds a `HashMap<Integer,Edge>`, theoretical space remains O(n) for map entries/edges, yet **Java memory constants can be large** due to object and `HashMap` overhead. A suffix array typically uses less RAM in practice.
 
-**Không suy ra thời gian xây O(n) từ số nút O(n).** Cách chèn hậu tố ngây thơ vẫn có thể đọc/so khớp n ký tự cho nhiều hậu tố, tổng O(n²).
+**Do not infer O(n) build time from O(n) node count.** Naive suffix insertion may still scan/compare n characters per suffix, totaling O(n²).
 
-## 5. Chèn một hậu tố vào cây nén
+## 5. Inserting a Suffix into the Compressed Tree
 
-Ta duyệt các hậu tố T'[i..n], `i=0..n`, lần lượt. Để chèn hậu tố mới bắt đầu tại i:
+Iterate suffixes `T'[i..n]`, `i=0..n`, one by one. To insert the suffix starting at i:
 
-1. Bắt đầu ở root và vị trí đang đọc `j=i` trong T'.
-2. Từ nút hiện tại, tìm cạnh con có **ký tự đầu bằng T'[j]**.
-3. **Chưa có cạnh:** tạo một cạnh mang đoạn `[j,n+1)` tới một lá có `suffixStart=i`. Hoàn tất.
-4. **Có cạnh:** so sánh T'[j...] với các code point trên nhãn cạnh để tìm độ dài khớp k.
-5. Nếu khớp **hết nhãn cạnh**, đi xuống nút con, tăng j thêm k rồi xét tiếp.
-6. Nếu khác nhau **giữa nhãn cạnh**, phải **split edge**:
-   - Tạo nút `mid`.
-   - Cạnh cũ từ parent tới child được thay bằng cạnh parent→mid mang **phần khớp** `[oldStart,oldStart+k)`.
-   - Gắn lại cạnh mid→oldChild mang **phần còn lại** của nhãn cũ `[oldStart+k,oldEnd)`.
-   - Tạo cạnh mid→newLeaf mang phần hậu tố mới `[j+k,n+1)`.
-   - Đặt `newLeaf.suffixStart=i`.
-7. Không thêm hoặc xóa code point khỏi T'; chỉ **đổi các khoảng nhãn cạnh** và liên kết nút.
+1. Start at root with reading cursor `j=i` in T'.
+2. At the current node, find the child edge whose **first character equals `T'[j]`**.
+3. **No edge exists:** create an edge labeled `[j,n+1)` leading to a leaf with `suffixStart=i`. Done.
+4. **Edge exists:** compare `T'[j...]` against code points on the edge label to find common length k.
+5. If the **entire edge label** matches, descend to the child node, advance j by k, and continue.
+6. If they diverge **mid-edge**, **split the edge**:
+   - Create node `mid`.
+   - Replace the old edge from `parent` to `child` with `parent→mid` carrying the **matched prefix** `[oldStart,oldStart+k)`.
+   - Attach edge `mid→oldChild` carrying the **remainder** of the old label `[oldStart+k,oldEnd)`.
+   - Create edge `mid→newLeaf` carrying the new suffix tail `[j+k,n+1)`.
+   - Set `newLeaf.suffixStart=i`.
+7. Never add or remove code points in T'; only **adjust edge interval bounds** and node links.
 
-### Minh họa split
+### Split Illustration
 
-Giả sử root đã có một cạnh chứa nhãn `"banana⊥"`. Khi chèn hậu tố `"ana⊥"`, ký tự đầu khác b, tạo cạnh mới. Khi chèn `"nana⊥"` cũng tạo cạnh mới bắt đầu n. Đến hậu tố `"ana⊥"` trong cây đã có nhánh bắt đầu a với `"anana⊥"`, hai hậu tố này cùng tiền tố `"ana"` rồi khác:
+Suppose root already has an edge labeled `"banana⊥"`. Inserting `"ana⊥"` creates a new edge because `'a'≠'b'`. Inserting `"nana⊥"` creates another edge starting with `'n'`. Later, inserting `"ana⊥"` finds the existing `'a'` branch `"anana⊥"`; the two share prefix `"ana"` and diverge:
 
 ~~~text
                  "ana"
@@ -153,180 +153,180 @@ root -------> (mid)
          suffix 1  suffix 3
 ~~~
 
-Nút mid đại diện chuỗi `"ana"`. Nhánh từ mid đến suffixStart=1 mang phần `"na⊥"`; nhánh đến suffixStart=3 chỉ mang `"⊥"`. Đây cũng là lý do một điểm phân nhánh là dấu hiệu của **một chuỗi con xuất hiện ở nhiều vị trí**.
+Node `mid` represents `"ana"`. The branch from `mid` to `suffixStart=1` carries `"na⊥"`; the branch to `suffixStart=3` carries only `"⊥"`. This is also why a branching point signals **a substring occurring at multiple positions**.
 
-### Tại sao split không làm mất hậu tố cũ?
+### Why Splitting Does Not Lose Old Suffixes
 
-Trước split, đường root→oldChild đã chứa nhãn `oldLabel`. Sau split, nhãn đường mới là:
+Before splitting, path `root→oldChild` carried label `oldLabel`. After splitting, the new path label is:
 
 **`prefixOfOldLabel ⧺ suffixOfOldLabel = oldLabel`**.
 
-Do đó đường đi tới **mọi lá cũ** không đổi chuỗi biểu diễn. Đường mới qua mid→newLeaf biểu diễn chính xác phần còn lại của hậu tố được chèn. Bất biến mọi hậu tố trước đó vẫn có trong cây được bảo toàn.
+Thus paths to **all old leaves** preserve their represented strings. The new path through `mid→newLeaf` represents the exact remainder of the inserted suffix. The invariant that all previous suffixes remain in the tree is preserved.
 
-### Vì sao mã có thể giả định hậu tố mới cuối cùng sẽ tạo lá?
+### Why Can the Code Assume Each New Suffix Ends in a Leaf?
 
-Vì ký hiệu kết thúc ⊥ là duy nhất, **hai hậu tố khác vị trí không thể trùng nhau hoặc là tiền tố đúng của nhau**. Do đó, khi chèn hậu tố i chưa có, đến một thời điểm nó phải đi vào một nhánh mới hoặc khác giữa một cạnh; không xảy ra trường hợp một suffix i khác vị trí nhưng hết ký tự tại một lá cũ mà không thể thêm lá.
+Because terminator `⊥` is unique, **two suffixes at different positions cannot be equal or be proper prefixes of each other**. Hence when inserting a new suffix i, it must eventually enter a new branch or diverge mid-edge; it can never happen that a distinct suffix i runs out of characters at an existing leaf without creating a new leaf.
 
-Nếu bỏ terminator hoặc dùng terminator xuất hiện tự nhiên trong input, giả định này có thể bị phá vỡ.
+Omitting the terminator or using a terminator occurring naturally in the input breaks this assumption.
 
-## 6. Tìm một mẫu không cần quét toàn văn bản
+## 6. Searching a Pattern Without Scanning the Whole Text
 
-Giả sử đã có cây của T⊥. Để tìm mẫu `P` có m code point:
+Given the built tree of `T⊥`, to search pattern `P` of m code points:
 
-1. Bắt đầu ở root và i=0 của P.
-2. Chọn cạnh có ký tự đầu đúng bằng `P[i]`.
-3. So sánh lần lượt các code point của P với các code point trên nhãn cạnh.
-4. Nếu có ký tự khác, **không có lần xuất hiện nào** ⇒ trả rỗng.
-5. Nếu hết nhãn cạnh nhưng chưa hết P, đi xuống nút con và tiếp tục.
-6. Nếu đã tiêu thụ **hết P**, kể cả khi đang ở **giữa một nhãn cạnh**, đã tìm được đường biểu diễn P ⇒ P **tồn tại** trong T.
-7. Để lấy tất cả vị trí, duyệt **mọi lá nằm dưới nút đích của cạnh đang khớp**, thu các `suffixStart` và sắp theo vị trí tăng dần nếu API yêu cầu.
+1. Start at root with `i=0` in P.
+2. Pick the edge whose first character equals `P[i]`.
+3. Compare P's code points sequentially against the edge label's code points.
+4. On any mismatch, **zero occurrences** ⇒ return empty.
+5. If the edge label ends before P finishes, descend to the child node and continue.
+6. Once **all of P** is consumed—even **mid-edge**—a path representing P has been found ⇒ P **exists** in T.
+7. To retrieve all positions, traverse **all leaves under the target node of the matched edge**, collect their `suffixStart` values, and sort ascending if required by the API.
 
-**Không cần** ép P phải kết thúc chính xác ở một nút. Ví dụ một mẫu chỉ khớp **một phần nhãn của một cạnh dài** vẫn là một substring của T.
+There is **no need** to force P to end precisely at a node. A pattern matching **part of a long edge's label** is still a valid substring of T.
 
-### Vì sao mọi lá bên dưới là một lần xuất hiện?
+### Why Is Every Leaf Below a Valid Occurrence?
 
-Một đường root→leaf biểu diễn toàn bộ một hậu tố T'[i..]. Nếu trên đường ấy đã khớp P, nghĩa là P chính là **tiền tố của hậu tố ở i**. Do đó:
+A `root→leaf` path represents a full suffix `T'[i..]`. Having matched P along the path means P is a **prefix of the suffix at i**. Therefore:
 
 **`T[i..i+m−1]=P`**,
 
-tức P xuất hiện trong T ở vị trí i. Ngược lại, nếu P xuất hiện tại i thì P là tiền tố hậu tố i, nên đường từ root đến lá suffixStart=i bắt buộc đi qua đoạn nhãn biểu diễn P. Hai chiều cho biết các lá bên dưới đúng là **toàn bộ occurrences**, không thiếu và không thừa.
+meaning P occurs in T at position i. Conversely, if P occurs at i, then P is a prefix of suffix i, so the path from root to leaf `suffixStart=i` must traverse the segment representing P. Both directions prove the leaves below are **all occurrences**, missing none and adding no false positives.
 
-### Ví dụ trên “banana”
+### Examples on “banana”
 
-Với `T="banana"`:
+For `T="banana"`:
 
-| Pattern | Vị trí bắt đầu (0-based) |
+| Pattern | Starting positions (0-based) |
 |---|---|
-| `ana` | [1,3] |
-| `na` | [2,4] |
-| `ban` | [0] |
-| `a` | [1,3,5] |
-| `banana` | [0] |
-| `xyz` | [] |
-| `bananas` | [] |
+| `ana` | `[1,3]` |
+| `na` | `[2,4]` |
+| `ban` | `[0]` |
+| `a` | `[1,3,5]` |
+| `banana` | `[0]` |
+| `xyz` | `[]` |
+| `bananas` | `[]` |
 
-**Chồng lấn được tính.** `"ana"` ở 1..3 và ở 3..5 cùng dùng chữ a ở vị trí 3, nhưng vẫn là **hai lần xuất hiện khác vị trí bắt đầu**.
+**Overlaps are counted.** `"ana"` at `1..3` and `3..5` both use `'a'` at index 3, yet they are **two occurrences with different starting positions**.
 
-### Vậy truy vấn có thật sự O(m) không?
+### Is Searching Really O(m)?
 
-Nếu chỉ hỏi **`contains(P)`**, khi đã có cây, quá trình đi theo nhãn cạnh đọc tối đa m code point ⇒ kỳ vọng **O(m)** với tra cứu cạnh theo ký tự đầu gần O(1) bằng map. Nếu cần **liệt kê k vị trí**, phải phát k số ⇒ ít nhất **Ω(k)**; do đó có thể đạt **O(m+k)** trước sắp xếp. Nếu trả vị trí theo thứ tự số tăng dần bằng `Collections.sort`, thêm **`O(k log k)`**.
+If asking only **`contains(P)`**, once the tree is built, walking edge labels inspects at most m code points ⇒ **expected O(m)** assuming O(1) expected edge lookup by first character in a map. When **listing k positions**, outputting k numbers takes at least **Ω(k)**; thus **O(m+k)** is achievable before sorting. Returning positions sorted numerically via `Collections.sort` adds **`O(k log k)`**.
 
-Không được quảng cáo hàm trả **mọi** vị trí trong O(m) vì output tự nó có thể dài Θ(n), ví dụ pattern `"a"` trong `"aaaaa..."`.
+Never advertise a function returning **all** positions as O(m), because the output itself can have size Θ(n), such as pattern `"a"` in `"aaaaa..."`.
 
-## 7. Một điểm khó: mẫu kết thúc giữa cạnh
+## 7. A Tricky Case: Pattern Ending Mid-Edge
 
-Xét một cạnh có nhãn `"abcdef"`, pattern chỉ cần `"abc"`. Khi so khớp ba code point đầu, pattern đã hết nhưng cạnh còn `"def"`.
+Consider an edge labeled `"abcdef"`, while the pattern is `"abc"`. After matching the first three code points, the pattern ends while `"def"` remains on the edge.
 
-**Kết luận đúng:** P có trong văn bản, vì root→(điểm giữa cạnh) đã biểu diễn P. Mọi lá của nút ở **cuối cạnh** đều đại diện cho suffix có tiền tố `"abc"`.
+**Correct conclusion:** P exists in the text, because `root→(midpoint on edge)` represents P. Every leaf below the node at the **end of the edge** represents a suffix starting with `"abc"`.
 
-Nếu code chỉ báo match khi vừa tới **cuối edge**, nó sẽ bỏ sót nhiều substring hợp lệ, đặc biệt trên văn bản có ít ký tự lặp khi mỗi cạnh gốc rất dài.
+If code reports a match only upon reaching an **edge's end**, it will miss many valid substrings, particularly on texts with few repeats where root edges are very long.
 
-Mã dùng biến `i` cho vị trí trong pattern và `pos` cho vị trí trong mảng text tương ứng nhãn cạnh. Vòng lặp dừng khi **i==pattern.length**, cho dù `pos<edge.end`; lúc đó nó thu lá từ `edge.to`.
+The code uses `i` for the pattern index and `pos` for the text-array index along the edge label. The loop stops as soon as **`i==pattern.length`**, even when `pos<edge.end`; it then collects leaves under `edge.child`.
 
-### Mẫu dài hơn văn bản
+### Pattern Longer Than Text
 
-Nếu P dài hơn T, nó chắc chắn không thể là một substring của T. Trong cây có terminal −1 ở cuối hậu tố, việc so sánh P với nhãn bao gồm −1 sẽ thất bại, vì P chỉ gồm Unicode scalar hợp lệ (≥0) nên không thể chứa −1. Chương trình trả `[]`, không gây tràn chỉ số.
+If P is longer than T, it certainly cannot be a substring of T. Because the tree ends suffixes with terminator `−1`, comparing P against a label containing `−1` will fail, as P contains only valid Unicode scalars (`≥0`) and cannot contain `−1`. The program returns `[]` without out-of-bounds access.
 
-### Mẫu rỗng
+### Empty Pattern
 
-Bản Java chọn quy ước có ý nghĩa rõ:
+The Java code adopts a clear, meaningful convention:
 
-**Chuỗi rỗng xuất hiện ở mọi ranh giới code point, tổng cộng n+1 vị trí `[0,1,...,n]`.**
+**The empty string occurs at every code-point boundary, totaling `n+1` positions `[0,1,...,n]`.**
 
-Chẳng hạn T=banana có 7 ranh giới và `find("")=[0,1,2,3,4,5,6]`. Với T rỗng, `find("")=[0]`. Đây là **quy ước API**, không phải một tính chất bắt buộc của mọi thư viện tìm chuỗi; một hệ thống khác có thể chủ động từ chối pattern rỗng nếu đề yêu cầu.
+For instance, `T="banana"` has 7 boundaries and `find("")=[0,1,2,3,4,5,6]`. For empty T, `find("")=[0]`. This is an **API convention**, not a mandatory property of all string libraries; another system might reject empty patterns if specified.
 
-**Không** lẫn lá suffixStart=n (hậu tố chỉ gồm terminator) vào kết quả của **pattern không rỗng**. Nó chỉ tương ứng với ranh giới cuối khi pattern rỗng theo quy ước.
+**Do not** include leaf `suffixStart=n` (the terminator-only suffix) in results for **nonempty patterns**. It corresponds only to the final boundary for the empty pattern convention.
 
-## 8. Chuỗi con lặp dài nhất: nhìn vào internal node
+## 8. Longest Repeated Substring: Inspecting Internal Nodes
 
-Một **repeated substring** là chuỗi con xuất hiện ở **ít nhất hai vị trí bắt đầu khác nhau**. Theo định nghĩa này, **hai occurrences được phép chồng lấn**. Ví dụ `"aaaa"` xuất hiện trong `"aaaaa"` ở vị trí 0 và 1; đây là repeated substring độ dài 4 dù các khoảng overlap.
+A **repeated substring** is a substring occurring at **at least two distinct starting positions**. Under this definition, **occurrences are allowed to overlap**. For instance, `"aaaa"` occurs in `"aaaaa"` at positions 0 and 1; it is a repeated substring of length 4 despite overlapping intervals.
 
-Trong suffix tree có terminator:
+In a suffix tree with a terminator:
 
-- Mỗi **nút phân nhánh** có từ hai lá hậu tố bên dưới.
-- Nhãn đường từ root tới nút ấy là tiền tố chung của ít nhất hai hậu tố ⇒ substring xuất hiện ít nhất hai lần.
-- Độ dài substring đó bằng **tổng độ dài nhãn các cạnh** trên đường root→nút.
-- Ngược lại, substring lặp dài nhất luôn tương ứng với **một điểm phân nhánh**, vì nếu hai hậu tố cùng thêm được một ký tự thì điểm chung có thể kéo dài; độ dài lặp lớn nhất dừng tại chỗ hai hậu tố tách nhau (hoặc tương đương một điểm nội bộ đã được nén).
+- Every **branching node** has at least two suffix leaves beneath it.
+- The path label from root to that node is a common prefix of at least two suffixes ⇒ a substring occurring at least twice.
+- That substring's length equals the **sum of edge label lengths** along `root→node`.
+- Conversely, a longest repeated substring always corresponds to a **branching point**, because if two suffixes could still agree on one more character, their shared prefix could be extended; maximum repeat length stops where two suffixes diverge (equivalently, at a compressed internal node).
 
-Do đó có thể tìm **longest repeated substring (LRS)** bằng cách duyệt cây và chọn **internal node có path depth lớn nhất**. Một lá bên dưới cho ta vị trí bắt đầu của substring, còn truy vấn find cho substring ấy cho ta tất cả occurrences.
+Therefore, the **longest repeated substring (LRS)** can be found by traversing the tree and selecting the **internal node with maximum path depth**. Any leaf below it provides a starting position, and calling `find` on that substring yields all occurrences.
 
-### Ví dụ
+### Examples
 
-| Văn bản | Một LRS | Vị trí |
+| Text | An LRS | Positions |
 |---|---|---|
-| `banana` | `ana` | [1,3] |
-| `mississippi` | `issi` | [1,4] |
-| `aaaaa` | `aaaa` | [0,1] |
-| `🙂a🙂a` | `🙂a` | [0,2] theo code point |
-| `abcdef` | chuỗi rỗng (không có đoạn lặp không rỗng) | [] |
+| `banana` | `ana` | `[1,3]` |
+| `mississippi` | `issi` | `[1,4]` |
+| `aaaaa` | `aaaa` | `[0,1]` |
+| `🙂a🙂a` | `🙂a` | `[0,2]` in code points |
+| `abcdef` | empty string (no nonempty repeat) | `[]` |
 
-**LRS có thể không duy nhất:** nhiều substring cùng đạt độ dài lặp lớn nhất. Mã bên dưới chỉ trả **một** LRS; vì duyệt các cạnh trong `HashMap`, không cam kết tie-break từ điển nếu nhiều LRS đồng độ dài. Các ví dụ cố định ở đây có đáp án dài nhất duy nhất.
+**LRS need not be unique:** multiple substrings can tie for maximum repeat length. The code below returns **one** LRS; because edges are stored in `HashMap`, no lexicographic tie-breaking is guaranteed among equal-length repeats. The fixed examples here have unique longest answers.
 
-### Vì sao không dùng lá cho LRS?
+### Why Not Use Leaves for LRS?
 
-Một lá đại diện cho **một hậu tố đầy đủ**, có thể có đường root→lá rất dài nhưng chỉ có **một lần xuất hiện**. Chỉ những đường đến **internal node có từ hai nhánh hậu tố** mới bảo đảm đoạn được chia sẻ. Nếu chọn nút có độ sâu lớn nhất bất kể lá, ta có thể trả cả văn bản dù nó xuất hiện một lần — sai định nghĩa lặp.
+A leaf represents a **full suffix**, which may have a very long `root→leaf` path yet only **one occurrence**. Only paths reaching **internal nodes with at least two suffix branches** guarantee a shared substring. Choosing the deepest node regardless of leaf status could return the entire text even when it occurs only once—violating the definition of repetition.
 
-### Tại sao không cộng terminator vào LRS?
+### Why Is the Terminator Never Included in LRS?
 
-Terminator chỉ xuất hiện một lần ở cuối mảng T'. Không có hai hậu tố **khác nhau** nào có thể cùng chia sẻ ký hiệu ⊥ như phần còn lại của một tiền tố chung, nên nó **không thuộc đường dẫn đến một internal node** trong suffix tree hợp lệ. Vì vậy path depth của các internal node trong bản cài là độ dài substring **trong văn bản gốc**.
+The terminator occurs only once at the end of `T'`. No two **distinct** suffixes can share symbol `⊥` as part of a common prefix, so it **never appears on the path to an internal node** in a valid suffix tree. Thus path depth of internal nodes directly measures substring length **in the original text**.
 
-## 9. Cách cài đơn giản và cách xây tuyến tính khác nhau
+## 9. Simple Construction vs. Linear-Time Construction
 
-### Chèn từng suffix: dễ hiểu, chi phí xây O(n²)
+### Inserting Suffix by Suffix: Easy to Understand, O(n²) Build Cost
 
-Có n+1 hậu tố. Tổng số code point trên chúng là:
+There are `n+1` suffixes. Their total code-point length is:
 
 **`Σ_{i=0}^n(n−i+1)=Θ(n²)`.**
 
-Chèn trực tiếp một hậu tố có thể cần quét độ dài hậu tố ấy qua nhiều nhãn cạnh. Vì vậy tổng thời gian xây của bản đơn giản là **`O(n²)`**, dù số node/edge được tạo chỉ **`O(n)`**. Đây là lựa chọn tốt cho học thuật, dữ liệu vừa phải, bài cần quan sát split và tính đúng.
+Directly inserting one suffix may scan that suffix's length across multiple edge labels. Thus total build time of the simple version is **`O(n²)`**, even though only **`O(n)`** nodes/edges are created. This is a good choice for teaching, moderate data, and observing splits and correctness.
 
-**Không nên** dùng bản naive nếu xây index cho chuỗi dài hàng triệu code point hoặc cần cập nhật thời gian thực; công đoạn build có thể trở thành nút thắt.
+**Do not** use the naive builder when indexing strings of millions of code points or needing real-time updates; construction will become a bottleneck.
 
-### Ukkonen: ý tưởng tăng dần với suffix links
+### Ukkonen: Incremental Idea with Suffix Links
 
-Thuật toán **Ukkonen** xây suffix tree theo các **pha mở rộng từng ký tự mới của text**, dùng:
+**Ukkonen's algorithm** builds a suffix tree in **phases extending by one text character at a time**, using:
 
-- **Implicit/explicit suffix tree:** có thể tạm chưa có lá cho từng hậu tố trong các pha trung gian; terminator giúp kết thúc với cây tường minh.
-- **Active point (activeNode, activeEdge, activeLength):** vị trí hiện tại của phần hậu tố cần xử lý, có thể ở giữa một edge.
-- **Suffix links:** nối một internal node biểu diễn `xα` tới vị trí biểu diễn `α` (bỏ ký tự đầu thích hợp), giúp chuyển nhanh giữa các hậu tố liên quan mà không quay về root và quét lại toàn bộ.
-- **Remainder:** số hậu tố còn cần xử lý trong pha.
-- **Open-ended leaf edges:** các lá dùng một biến `leafEnd` chia sẻ để “mọc dài” cùng văn bản, tránh cập nhật từng lá sau mỗi ký tự.
+- **Implicit/explicit suffix trees:** intermediate phases need not have explicit leaves for every suffix; the final terminator yields an explicit tree.
+- **Active point (`activeNode`, `activeEdge`, `activeLength`):** current position of the remaining suffix to process, potentially mid-edge.
+- **Suffix links:** link an internal node representing `xα` to the location representing `α` (stripping the leading character), jumping quickly between related suffixes without returning to root and rescanning.
+- **Remainder:** count of suffixes still needing insertion in the current phase.
+- **Open-ended leaf edges:** leaves share a global `leafEnd` variable so they “grow” automatically with the text, avoiding per-leaf updates on every character.
 
-Với phép tìm cạnh theo ký tự hiệu quả và một alphabet được xử lý phù hợp, Ukkonen có thể đạt **O(n)** thời gian xây (kỳ vọng với một số cách dùng hashing; hoặc dùng cấu trúc tra cứu/chuyển bảng chữ cái có cận phù hợp), và O(n) bộ nhớ. Đây là thuật toán khó hơn nhiều so với chèn suffix trực tiếp; **bản mã Java trong bài không tự nhận là Ukkonen và không có cận O(n) build**.
+With efficient edge lookup and appropriate alphabet handling, Ukkonen can achieve **O(n)** build time (expected under hashing, or bounded via alphabet transition structures) and O(n) space. It is far more intricate than direct suffix insertion; **the Java code in this lesson does not claim to be Ukkonen and does not have an O(n) build bound**.
 
-Các thuật toán cổ điển khác gồm **Weiner** và **McCreight**. Chọn xây tuyến tính chỉ khi dữ liệu đủ lớn và chi phí cài đặt/kiểm chứng xứng đáng.
+Other classic linear algorithms include **Weiner** and **McCreight**. Choose linear-time construction only when data scale justifies the implementation and verification effort.
 
-### Tại sao cứ cần “online” là dùng ngay Ukkonen?
+### Does “Online” Always Require Ukkonen?
 
-Không hẳn. Nếu dữ liệu đến từng chunk và chỉ cần **tìm một mẫu đang biết** trên stream, **KMP streaming** có thể duy trì O(m) bộ nhớ mà không lập chỉ mục toàn bộ dữ liệu. Suffix tree hữu ích khi ta muốn **giữ kho văn bản lớn để hỗ trợ nhiều truy vấn hậu kỳ**, hoặc cần nhiều loại câu hỏi về substring. Một online suffix tree động sẽ phải quản lý **nội dung chỉ mục đang tăng**, chứ không phải cứ lấy cây static xây với terminator cũ rồi nối thêm ký tự là xong.
+Not necessarily. If data arrives in chunks and you only need to **find one known pattern** in a stream, **streaming KMP** maintains O(m) memory without indexing all data. A suffix tree makes sense when you want to **retain a large text corpus to serve many ad-hoc queries later**, or answer diverse substring questions. A dynamic online suffix tree must manage **growing index contents**, rather than taking a static tree built with an old terminator and casually appending characters.
 
-## 10. Java 17+ hoàn chỉnh: cây hậu tố nén, search và LRS
+## 10. Complete Java 17+: Compressed Suffix Tree, Search, and LRS
 
-Chương trình sau xây suffix tree nén cho **một văn bản cố định**. Cài đặt cố tình sử dụng cách **naive suffix insertion** để học và debug đơn giản. Nó vẫn có **O(n) node/edge storage** sau khi xây, không tạo suffix trie chưa nén O(n²) node.
+The following program builds a compressed suffix tree for **one fixed text**. It intentionally uses **naive suffix insertion** for clarity and easy debugging. It still maintains **O(n) node/edge storage** once built, never constructing an O(n²)-node uncompressed suffix trie.
 
-**Hợp đồng:**
+**Contract:**
 
-- Đầu vào là chuỗi Java `String` (không null), có thể rỗng.
-- So sánh **chính xác Unicode code point**; không chuẩn hóa NFC/NFD, không bỏ dấu/không đổi hoa–thường.
-- Nếu pattern/text có **unpaired UTF-16 surrogate**, API từ chối bằng `IllegalArgumentException` thay vì tự chèn mã Unicode không hợp lệ.
-- Terminator là số nguyên **−1** trong mảng code point, không xuất hiện trong dữ liệu người dùng.
-- Mỗi suffix i từ 0..n tạo một lá có `suffixStart=i`, kể cả terminator-only suffix ở i=n.
-- Pattern không rỗng trả các vị trí bắt đầu **trong T gốc** theo code point; kết quả được **sắp tăng**.
-- Pattern rỗng trả **tất cả n+1 ranh giới** code point.
-- Phương thức `longestRepeated` trả **một chuỗi con lặp dài nhất** (cho phép chồng lấn), kèm các vị trí xuất hiện.
-- Mã dùng stack duyệt cây **tường minh** khi gom lá và tìm LRS để tránh đệ quy duyệt cây sâu; xây cây bằng vòng lặp. Bộ nhớ bổ sung lúc duyệt O(n).
+- Input is a non-null Java `String`, possibly empty.
+- Compares **exact Unicode code points**; no NFC/NFD normalization, accent stripping, or case folding.
+- If text or pattern contains an **unpaired UTF-16 surrogate**, the API throws `IllegalArgumentException` instead of silently substituting invalid Unicode codes.
+- Terminator is integer **`−1`** in the code-point array, never appearing in user data.
+- Every suffix i from `0..n` yields a leaf with `suffixStart=i`, including the terminator-only suffix at `i=n`.
+- Nonempty patterns return **ascending** code-point starting positions **in original T**.
+- Empty pattern returns **all `n+1` code-point boundaries**.
+- `longestRepeated` returns **one longest repeated substring** (permitting overlaps) along with its occurrence positions.
+- Uses **explicit stacks** when collecting leaves and finding LRS to avoid deep recursion stack overflows; tree construction is iterative. Extra traversal space is O(n).
 
-### Các lớp dữ liệu
+### Data Classes
 
-- `Node.out`: map từ **code point đầu của cạnh** đến đối tượng Edge.
-- `Node.suffixStart`: vị trí bắt đầu suffix nếu là lá; −1 nếu là internal node.
-- `Edge.start` và `Edge.end`: khoảng nhãn **[start,end)** trong mảng text đã thêm terminator.
-- `Edge.child`: nút ở cuối cạnh.
-- `SuffixTreeIndex.index[]`: toàn bộ code point của văn bản cộng sentinel −1.
-- `nodeCount`: số nút được tạo (chỉ để dễ QA).
-- `Repeat(value,positions)`: giá trị một LRS và các vị trí xuất hiện.
+- `Node.out`: map from **edge's first code point** to `Edge` object.
+- `Node.suffixStart`: suffix start index if leaf; `−1` if internal node.
+- `Edge.start` and `Edge.end`: label slice **`[start,end)`** in the terminator-appended text array.
+- `Edge.child`: target node of the edge.
+- `SuffixTreeIndex.index[]`: all text code points plus sentinel `−1`.
+- `nodeCount`: count of created nodes (for easy QA).
+- `Repeat(value,positions)`: one LRS value and its occurrence positions.
 
-Lưu thành **`SuffixTreeIndexDemo.java`**:
+Save as **`SuffixTreeIndexDemo.java`**:
 
 ~~~java
 import java.util.ArrayDeque;
@@ -645,14 +645,14 @@ public final class SuffixTreeIndexDemo {
 }
 ~~~
 
-Biên dịch/chạy bằng **JDK 17+**, với mã hóa nguồn UTF-8 cho phần ví dụ chứa emoji:
+Compile/run with **JDK 17+**, specifying UTF-8 source encoding for the emoji example:
 
 ~~~bash
 javac -encoding UTF-8 SuffixTreeIndexDemo.java
 java SuffixTreeIndexDemo
 ~~~
 
-**Stdout chính xác cho các ví dụ này:**
+**Exact stdout for these examples:**
 
 ~~~text
 banana: codePoints=6, nodes=11, longestRepeat="ana" at [1, 3]
@@ -681,88 +681,88 @@ distinct: codePoints=6, nodes=8, longestRepeat="" at []
   find("z") = []
 ~~~
 
-### Đọc kết quả mẫu
+### Reading Sample Output
 
-**banana:** có 7 lá suffix vì n+1=7; cây được nén còn 11 node. `ana` có hai lần xuất hiện ở 1 và 3; LRS cũng là `ana`. Mẫu rỗng có 7 ranh giới.
+**banana:** has `n+1=7` suffix leaves; the compressed tree has 11 nodes. `"ana"` occurs twice at 1 and 3; LRS is also `"ana"`. Empty pattern has 7 boundaries.
 
-**mississippi:** `issi` xuất hiện tại 1 và 4, là một LRS dài 4; `ss` xuất hiện tại 2 và 5; `pi` bắt đầu ở 9.
+**mississippi:** `"issi"` occurs at 1 and 4, an LRS of length 4; `"ss"` occurs at 2 and 5; `"pi"` starts at 9.
 
-**repeated:** `aa` trong `aaaaa` xuất hiện tại 0,1,2,3, đều tính dù chồng lấn. `aaaa` lặp tại 0 và 1 nên là LRS dài 4.
+**repeated:** `"aa"` in `"aaaaa"` occurs at 0, 1, 2, 3, all counted despite overlapping. `"aaaa"` repeats at 0 and 1, giving an LRS of length 4.
 
-**unicode:** `🙂a🙂a` dài **4 Unicode code point** nhưng dài **6 UTF-16 code units** vì mỗi 🙂 chiếm hai `char`. Mẫu `🙂a` xuất hiện ở code-point positions 0,2. Trong chỉ số `String` UTF-16, vị trí thứ hai bắt đầu ở code-unit index 3, **khác** 2. Bản mã cố tình trả 2 theo hợp đồng code point.
+**unicode:** `"🙂a🙂a"` has length **4 Unicode code points** yet **6 UTF-16 code units** because each `🙂` takes two `char`s. Pattern `"🙂a"` occurs at code-point positions `0,2`. In UTF-16 `String` indexing, the second occurrence starts at code-unit index 3, **not** 2. The code intentionally returns 2 under its code-point contract.
 
-**empty:** văn bản rỗng vẫn có một ranh giới và một suffix terminator. `find("")=[0]` theo quy ước; không có repeated substring không rỗng.
+**empty:** empty text still has one boundary and one terminator suffix. `find("")=[0]` per convention; no nonempty repeated substring exists.
 
-**distinct:** không có substring không rỗng nào xuất hiện ở hai vị trí, nên trả Repeat với value rỗng và positions rỗng (khác với `find("")`, vốn trả các ranh giới). Các truy vấn substring bình thường vẫn hoạt động.
+**distinct:** no nonempty substring occurs at two positions, so `Repeat` returns empty value and empty positions (unlike `find("")`, which returns boundaries). Regular substring queries work normally.
 
-### Cách dùng `find` cho câu hỏi contains và count
+### Using `find` for contains and count Questions
 
-Nếu chỉ cần `contains(P)`, có thể đổi hàm tìm thành trả boolean khi **đã tiêu thụ hết P**, không cần duyệt lá hay sắp xếp. Nếu chỉ cần số occurrences, có thể tiền xử lý `leafCount` tại mỗi node; khi mẫu kết thúc giữa edge, số occurrences là số lá phía dưới edge.child (không tính sentinel-only leaf đối với mẫu không rỗng). Việc này tránh liệt kê k kết quả và cho thời gian truy vấn O(m).
+If only `contains(P)` is needed, `find` can be adapted to return boolean as soon as **P is fully consumed**, skipping leaf traversal and sorting. If only occurrence count is needed, precompute `leafCount` at each node; when the pattern ends mid-edge, occurrence count equals the leaf count under `edge.child` (excluding the sentinel-only leaf for nonempty patterns). This avoids enumerating k results and achieves O(m) query time.
 
-Mã minh họa luôn **tìm tất cả rồi sắp** để dễ quan sát và đối chiếu. Không được coi độ phức tạp của chính hàm `find` trong mã là O(m) khi k có thể lớn.
+The demo code always **finds all and sorts** for easy inspection and verification. Do not describe the `find` method itself as O(m) when k can be large.
 
-## 11. Chứng minh cài đặt biểu diễn đúng mọi suffix
+## 11. Proof That the Implementation Represents All Suffixes Correctly
 
-### Bất biến sau mỗi lần chèn
+### Invariant After Each Insertion
 
-Sau khi chèn các hậu tố bắt đầu tại 0,1,...,i, có đúng i+1 lá đã tạo, mỗi lá gắn một `suffixStart` khác nhau, và nhãn đường root→lá là chính xác hậu tố T'[suffixStart..n]. Mỗi nút có tối đa một cạnh bắt đầu bằng một code point cụ thể.
+After inserting suffixes starting at `0,1,...,i`, there are exactly `i+1` created leaves, each carrying a distinct `suffixStart`, and the `root→leaf` path label equals exact suffix `T'[suffixStart..n]`. Each node has at most one edge starting with any specific code point.
 
-**Khởi tạo:** trước chèn, root không có cạnh và chưa có lá, bất biến hiển nhiên.
+**Base case:** before insertion, root has no edges and no leaves; the invariant holds trivially.
 
-**Bước chèn i:**
+**Insertion step i:**
 
-- **Không có cạnh bắt đầu T'[cursor]:** thêm cạnh mang phần hậu tố còn lại tới lá mới; không ảnh hưởng nhãn đường tới lá cũ.
-- **Cạnh có cùng ký tự đầu và khớp trọn label:** đi xuống, không đổi cấu trúc cho tới chỗ cần thêm nhánh.
-- **Cạnh chỉ khớp một phần:** tách thành đoạn tiền tố chung và hai đoạn khác nhau từ mid. Nhãn đường tới các lá cũ không đổi; nhãn đường tới lá i là đúng hậu tố mới. Hai cạnh từ mid bắt đầu bằng **hai code point khác nhau** tại chỗ mismatch, nên tính duy nhất khóa child được bảo toàn.
+- **No edge starting with `T'[cursor]`:** adds an edge carrying the remaining suffix to a new leaf; paths to existing leaves remain untouched.
+- **Edge with matching first character and full label match:** descends without changing structure until reaching where a branch is needed.
+- **Edge matches only partially:** splits into a shared prefix and two diverging tails from `mid`. Path labels to old leaves remain unchanged; the path label to leaf i equals the exact new suffix. The two edges from `mid` begin with **two distinct code points** at the mismatch point, preserving child-key uniqueness.
 
-Nhờ terminator riêng, suffix i sẽ phát sinh **một lá mới**, không kết thúc hoàn toàn ở lá của một hậu tố khác. Vì vậy bất biến đúng sau mọi lần chèn.
+Thanks to the unique terminator, suffix i produces **one new leaf** rather than ending completely at another suffix's leaf. Thus the invariant holds after every insertion.
 
-Kết thúc `i=n` có n+1 lá, tương ứng đủ tất cả suffix của T'.
+Finishing `i=n` yields `n+1` leaves, covering all suffixes of `T'`.
 
-### Tính đúng của find
+### Correctness of find
 
-**Nếu báo một vị trí s:** thuật toán đã so toàn bộ P thành công trên nhãn đường từ root tới một cạnh; lá s nằm dưới cạnh đó nên nhãn đường tới lá s có tiền tố P. Vì nhãn lá s là T'[s..], P xuất hiện ở s trong T.
+**If a position s is reported:** the algorithm matched all of P along edge labels from root to an edge; leaf s lies beneath that edge, so the path label to leaf s has prefix P. Because leaf s's label is `T'[s..]`, P occurs at s in T.
 
-**Nếu P xuất hiện ở s:** P là prefix hậu tố T'[s..]; đường root→lá s là một trong các đường được index. Mọi ký tự P đều khớp dọc đường đó, nên thuật toán không thể rẽ sai ở một nút (cạnh có ký tự đầu duy nhất) hoặc báo mismatch trước khi đọc hết P. Lá s sẽ nằm trong cây con được gom ⇒ s được báo.
+**If P occurs at s:** P is a prefix of suffix `T'[s..]`; path `root→leaf s` is among the indexed paths. Every character of P matches along that path, so the algorithm cannot take a wrong branch at a node (unique starting code points per edge) or report a mismatch before reading all of P. Leaf s lies in the collected subtree ⇒ s is reported.
 
-**Không có vị trí lặp:** mỗi suffixStart là ID của đúng một lá; khi gom cây con, mỗi lá chỉ thăm một lần. Nếu P có nhiều occurrences overlap, chúng vẫn là các suffixStart **khác nhau** nên đều được báo.
+**No duplicate positions:** each `suffixStart` is the ID of exactly one leaf; subtree collection visits each leaf once. If P has multiple overlapping occurrences, they correspond to **distinct** `suffixStart`s and are all reported.
 
-### Tính đúng của longestRepeated
+### Correctness of longestRepeated
 
-Mỗi internal node có ít nhất hai lá dưới nó. Nhãn root→node là prefix chung của ít nhất hai suffix khác vị trí ⇒ substring lặp. Mọi substring lặp có ít nhất hai occurrences, tương ứng hai suffix chia sẻ một prefix. Prefix chung dài nhất của hai suffix đạt tới nút phân nhánh của chúng, và độ sâu nút ấy ≥ độ dài substring đang xét. Vì thế internal node sâu nhất có độ dài bằng **LRS optimum**. Chọn một lá bên dưới cung cấp một occurrence hợp lệ, và tìm lại substring bằng find cho đủ các occurrences.
+Every internal node has at least two leaves beneath it. Its `root→node` label is a common prefix of at least two differently positioned suffixes ⇒ a repeated substring. Conversely, any repeated substring has at least two occurrences, corresponding to two suffixes sharing a prefix. Their longest common prefix reaches their branching node, whose depth is ≥ the substring's length. Hence the deepest internal node equals the **optimal LRS length**. Selecting a leaf beneath provides a valid occurrence, and calling `find` retrieves all occurrences.
 
-## 12. Độ phức tạp: build, query, output, lưu trữ
+## 12. Complexity: Build, Query, Output, Storage
 
-Đặt n=|T| theo Unicode code point, m=|P|, k= số lần P xuất hiện.
+Let `n=|T|` in Unicode code points, `m=|P|`, and `k` = number of occurrences of P.
 
-| Thao tác | Cài naive trong bài | Ghi chú |
+| Operation | Naive implementation in lesson | Notes |
 |---|---|---|
-| Chuyển T thành code point | O(n) | Đếm theo code point, quét UTF-16 |
-| Xây index bằng chèn mọi suffix | **O(n²) worst-case** | Không phải Ukkonen |
-| Số nút/cạnh sau nén | **O(n)** | Có n+1 lá và O(n) internal nodes |
-| Bộ nhớ index | **O(n)** | Bỏ overhead HashMap/object constant factors |
-| Kiểm tra mẫu có tồn tại | **O(m)** expected | Đi cạnh theo ký tự đầu bằng HashMap |
-| Liệt kê k vị trí chưa cần thứ tự | **O(m+k)** expected | Output tự nó dài k |
-| `find` mã Java trả vị trí đã sắp | **O(m+k log k)** expected | `Collections.sort` |
-| Duyệt tìm LRS | **O(n)** trên cây đã xây | Chọn internal node sâu nhất |
-| LRS kèm mọi vị trí đã sắp | O(n + ℓ + k log k) | ℓ=độ dài LRS, gọi find |
-| Cây của text rỗng | 2 nodes | Root + lá terminator |
+| Convert T to code points | O(n) | Counts code points, scans UTF-16 |
+| Build index by inserting all suffixes | **O(n²) worst-case** | Not Ukkonen |
+| Nodes/edges after compression | **O(n)** | Has `n+1` leaves and O(n) internal nodes |
+| Index memory | **O(n)** | Excludes `HashMap`/object constant factors |
+| Check pattern existence | **O(m)** expected | Follows edges by first character via `HashMap` |
+| List k positions unsorted | **O(m+k)** expected | Output itself has size k |
+| Java `find` returning sorted positions | **O(m+k log k)** expected | `Collections.sort` |
+| Traverse for LRS | **O(n)** on built tree | Picks deepest internal node |
+| LRS with all sorted positions | `O(n + ℓ + k log k)` | `ℓ` = LRS length, calls `find` |
+| Tree for empty text | 2 nodes | Root + terminator leaf |
 
-Cận truy vấn O(m) dựa trên giả thiết lấy cạnh theo một code point trong map có chi phí trung bình O(1). Nếu dùng một cấu trúc cân bằng theo alphabet với O(log σ) mỗi lần lookup, phải tính thêm chi phí tra cứu đó theo số lần rẽ nhánh; nếu dùng mảng cạnh cỡ σ cố định ở mỗi node, overhead có thể thành O(nσ) thay vì O(n).
+The O(m) query bound assumes O(1) expected map lookup for a code point edge. Using a balanced alphabet structure with `O(log σ)` lookup adds that lookup factor at each branch; using fixed-size `σ` arrays per node raises space overhead to `O(nσ)` instead of O(n).
 
-### Chi phí thực tế và bộ nhớ
+### Practical Cost and Memory
 
-Trong Java, **mỗi Node có HashMap**, mỗi Edge là một object, và nhiều liên kết/entry gây overhead bộ nhớ. Dù số phần tử tuyến tính, cây có thể tiêu tốn RAM lớn hơn suffix array dựa trên mảng primitive. Với text lớn, nên đo **thời gian build, throughput truy vấn, peak heap, GC pressure và độ dài output**, thay vì chỉ nhìn ký hiệu Big-O.
+In Java, **each `Node` holds a `HashMap`**, each `Edge` is an object, and numerous references/entries incur memory overhead. Despite linear element counts, the tree can consume far more RAM than primitive-array suffix arrays. On large texts, measure **build time, query throughput, peak heap, GC pressure, and output size**, rather than relying solely on Big-O notation.
 
-Khi một pattern quá phổ biến như `"a"` trong cả triệu ký tự a, phần thời gian phát/sắp k≈n vị trí có thể chi phối hoàn toàn. Có thể chỉ giữ count nếu ứng dụng không cần positions.
+When a pattern is overly frequent—like `"a"` in a million `'a'`s—emitting and sorting `k≈n` positions dominates runtime. Store counts only if the application does not need positions.
 
-## 13. Suffix array và LCP: một cách chỉ mục khác
+## 13. Suffix Array and LCP: An Alternative Index
 
-**Suffix array (SA)** là mảng chứa **vị trí bắt đầu của mọi suffix**, sắp theo **thứ tự từ điển của suffix**. Không lưu cây, chỉ lưu một dãy số nguyên độ dài n+1 (nếu tính terminator-only suffix).
+A **suffix array (SA)** is an array storing **starting positions of all suffixes**, sorted in **suffix lexicographic order**. Instead of storing a tree, it stores a single integer sequence of length `n+1` (if counting the terminator-only suffix).
 
-Với `T'=banana⊥` và ký hiệu ⊥ được xem là nhỏ hơn mọi chữ:
+For `T'=banana⊥`, treating `⊥` as smaller than all letters:
 
-| i | SA[i] | Hậu tố | LCP với hậu tố trước |
+| i | SA[i] | Suffix | LCP with preceding suffix |
 |---:|---:|---|---:|
 | 0 | 6 | `⊥` | 0 |
 | 1 | 5 | `a⊥` | 0 |
@@ -774,100 +774,100 @@ Với `T'=banana⊥` và ký hiệu ⊥ được xem là nhỏ hơn mọi chữ:
 
 **`SA=[6,5,3,1,0,4,2]`**.
 
-**LCP (Longest Common Prefix)** của hai suffix là số code point giống nhau tính từ đầu hai suffix. Ví dụ `LCP(ana⊥,anana⊥)=3`. Mảng LCP của các suffix **liền kề trong SA** theo bảng trên là:
+The **LCP (Longest Common Prefix)** of two suffixes is the number of matching code points from the start of both suffixes. For instance, `LCP(ana⊥,anana⊥)=3`. The LCP array of **adjacent suffixes in SA** above is:
 
 **`LCP=[0,0,1,3,0,0,2]`**,
 
-trong đó phần tử đầu quy ước là 0.
+with the first element set to 0 by convention.
 
-### Tìm pattern bằng suffix array
+### Searching a Pattern with a Suffix Array
 
-Các suffix bắt đầu bằng cùng pattern P tạo thành **một đoạn liên tiếp** trong SA theo thứ tự từ điển. Ta dùng **hai lần binary search** để tìm đầu/cuối đoạn suffix có prefix P, rồi xuất các `SA[i]` tương ứng.
+All suffixes starting with the same pattern P form **one contiguous range** in SA under lexicographic order. Use **two binary searches** to find the start/end of the suffix range having prefix P, then emit the corresponding `SA[i]` entries.
 
-- Không cần lưu toàn bộ suffix string; so sánh bằng vị trí SA[i] và mảng text gốc.
-- Với cách so sánh nhiều nhất m ký tự cho mỗi bước binary search, thời gian query thường viết **O(m log n+k)** để liệt kê k vị trí **theo thứ tự suffix lexicographic**.
-- Nếu muốn trả vị trí theo **thứ tự xuất hiện trong văn bản**, phải **sort k chỉ số**, thêm O(k log k) trừ khi có chỉ mục bổ sung hỗ trợ thứ tự text.
-- Mảng SA có bộ nhớ cơ sở **O(n)** với hằng số thấp hơn tree node/object; thuật toán xây SA có nhiều biến thể với độ phức tạp khác nhau.
-- LCP giúp giải bài substring lặp; **giá trị LCP lớn nhất giữa hai suffix kề nhau** bằng **độ dài LRS**.
+- No full suffix strings are stored; comparisons read `SA[i]` against the original text array.
+- Comparing at most m characters per binary search step yields query time often written **O(m log n+k)** to list k positions in **suffix lexicographic order**.
+- To return positions in **text occurrence order**, **sort the k indices**, adding O(k log k) unless an auxiliary structure supports text order.
+- SA has **O(n)** base memory with lower constants than tree nodes/objects; SA construction algorithms vary in complexity.
+- LCP solves repeated substrings; the **maximum LCP between adjacent suffixes** equals the **LRS length**.
 
-### Chứng minh vì sao max LCP giữa các suffix kề là LRS
+### Proof That max Adjacent LCP Equals LRS
 
-Nếu hai suffix bất kỳ cùng chia sẻ prefix dài ℓ, tất cả suffix có prefix ấy xuất hiện trong một **khối liên tiếp** của SA. Trong khối có ít nhất hai suffix, tồn tại một cặp **kề nhau** có LCP≥ℓ. Ngược lại mọi LCP>0 giữa hai suffix là một repeated substring. Do vậy:
+If any two suffixes share a prefix of length `ℓ`, all suffixes sharing that prefix appear in one **contiguous block** of SA. Within a block of at least two suffixes, an **adjacent** pair must have `LCP≥ℓ`. Conversely, any `LCP>0` between two suffixes represents a repeated substring. Hence:
 
-**`max_i LCP[i]=độ dài longest repeated substring`**.
+**`max_i LCP[i] = length of longest repeated substring`**.
 
-Trong banana, max LCP=3 ⇒ LRS length3, phù hợp cây hậu tố.
+In `"banana"`, `max LCP=3` ⇒ LRS length 3, matching the suffix tree.
 
-### Dùng cái nào?
+### Which One to Use?
 
-| Đặc điểm | Suffix tree | Suffix array + LCP |
+| Feature | Suffix tree | Suffix array + LCP |
 |---|---|---|
-| Cấu trúc | Cây nén với labels theo đoạn | Các mảng chỉ số |
-| Truy vấn mẫu | Đi theo nhãn, O(m) expected cho existence | Binary search, thường O(m log n) |
-| Liệt kê occurrences | Duyệt lá của subtree | Lấy đoạn liên tiếp trong SA |
-| LRS | Internal node sâu nhất | Max LCP |
-| RAM thực tế | Nhiều node/map/object | Mảng primitive, locality tốt |
-| Xây đơn giản | Chèn suffix O(n²) | Sort suffix cơ bản có thể tốn kém |
-| Xây tối ưu | Ukkonen/Weiner/McCreight | Thuật toán suffix-array chuyên dụng |
-| Định dạng dễ lưu tệp | Cần serialize đồ thị | Mảng thường dễ serialize |
-| Bài học cốt lõi | Chia sẻ tiền tố của hậu tố bằng nén cây | Thứ tự từ điển và prefix-interval |
+| Structure | Compressed tree with slice labels | Index arrays |
+| Pattern query | Follow labels, O(m) expected for existence | Binary search, typically O(m log n) |
+| List occurrences | Traverse subtree leaves | Slice contiguous range in SA |
+| LRS | Deepest internal node | Max LCP |
+| Practical RAM | Many nodes/maps/objects | Primitive arrays, good locality |
+| Simple construction | Suffix insertion O(n²) | Basic suffix sorting can be expensive |
+| Optimal construction | Ukkonen/Weiner/McCreight | Specialized suffix-array algorithms |
+| Disk serialization | Must serialize graph | Arrays serialize easily |
+| Core lesson | Share suffix prefixes via tree compression | Lexicographic order and prefix intervals |
 
-**Không nhầm:** suffix array không phải mảng các chuỗi hậu tố được copy; nó là mảng **vị trí bắt đầu** trong văn bản chung.
+**Do not confuse:** a suffix array is not an array of copied suffix strings; it is an array of **starting positions** into the shared text.
 
-## 14. Suffix automaton, suffix trie, BWT/FM-index
+## 14. Suffix Automaton, Suffix Trie, BWT/FM-Index
 
-### Suffix automaton (SAM)
+### Suffix Automaton (SAM)
 
-**Suffix automaton** là một automaton hữu hạn tối thiểu cho **các substring** của một chuỗi. Nó có cấu trúc state, transition, suffix links và thuộc tính `maxLen`; có thể xây trực tuyến trong O(n) dưới giả thiết dữ liệu/transition phù hợp và có O(n) states/transitions. Với một mẫu P, đi theo transition để biết **P có xuất hiện hay không**.
+A **suffix automaton** is a minimal finite automaton for **all substrings** of a string. It stores states, transitions, suffix links, and `maxLen`; it can be built online in O(n) under suitable data/transition assumptions with O(n) states and transitions. Given a pattern P, follow transitions to determine **whether P occurs**.
 
-Nhưng SAM **không lưu sẵn mọi vị trí xuất hiện** giống lá suffix tree. Muốn đếm hoặc truy vết các vị trí, cần thêm thông tin `endpos`, propagating counts, hoặc cấu trúc phụ. Một SAM cài không đủ metadata không tự trả `[1,3]` cho pattern ana.
+However, SAM **does not directly store all occurrence positions** like suffix tree leaves. To count or trace positions, you must add `endpos` metadata, propagate counts, or attach auxiliary structures. A bare SAM without sufficient metadata cannot directly return `[1,3]` for `"ana"`.
 
-### Suffix trie chưa nén
+### Uncompressed Suffix Trie
 
-Chèn tất cả hậu tố vào trie ký tự thông thường rất dễ cài và dễ hình dung, nhưng có thể tốn **O(n²) bộ nhớ** và O(n²) thời gian. Cây hậu tố nén có thể giữ **O(n) node/edge** nhờ ghép các chuỗi một con thành một cạnh gắn interval; đó là khác biệt bản chất.
+Inserting all suffixes into a standard character trie is easy to code and visualize, yet can take **O(n²) space** and O(n²) time. A compressed suffix tree maintains **O(n) nodes/edges** by collapsing single-child chains into interval-labeled edges; that is the fundamental difference.
 
-### BWT và FM-index
+### BWT and FM-Index
 
-**Burrows–Wheeler Transform (BWT)** sắp xếp chuỗi một cách đặc biệt liên quan đến thứ tự suffix; **FM-index** là một chỉ mục nén thường xây quanh BWT, rank/select và mẫu đếm ký tự, cho phép **backward search** theo pattern. Nó có thể hỗ trợ truy vấn substring trong **không gian tiết kiệm hơn** so với một cây nhiều object, đặc biệt quan trọng trong dữ liệu sinh học và cơ sở dữ liệu văn bản lớn.
+The **Burrows–Wheeler Transform (BWT)** permutes a string in a way closely tied to suffix order; the **FM-index** is a compressed index built around BWT, rank/select primitives, and character counts, enabling **backward search** for patterns. It supports substring queries in **far less space** than an object-heavy tree, crucial in bioinformatics and massive text databases.
 
-Nhưng **FM-index không chỉ là “suffix tree đặt trong mảng”**: nó dựa trên các phép đếm/rank trong biểu diễn nén, và việc **locate occurrences** thường cần **sampling** hoặc bước giải mã bổ sung. Khi chọn cấu trúc, phân biệt **count, locate, extract, memory và update**.
+Yet an **FM-index is not merely “a suffix tree in an array”**: it relies on compressed rank/count queries, and **locating occurrences** typically requires **SA sampling** or extra decoding steps. When choosing a structure, distinguish **count, locate, extract, memory, and updates**.
 
-### Prefix trie thường để làm gì?
+### What Is a Regular Prefix Trie For?
 
-Trie chứa **từ khóa/pattern** hỗ trợ tìm một tiền tố trong từ điển. Suffix tree chứa **mọi hậu tố của một văn bản** để hỗ trợ tìm mọi substring của văn bản ấy. Cùng dùng cây có nhãn ký tự nhưng **đối tượng được index khác nhau**: một bên là tập từ độc lập, bên kia là toàn bộ suffix của một text.
+A prefix trie stores **dictionary words/patterns** to look up prefixes in a dictionary. A suffix tree stores **all suffixes of a single text** to query any substring of that text. Both use character-labeled trees, yet the **indexed objects differ**: one indexes a set of independent words, the other indexes all suffixes of one text.
 
-## 15. Các ứng dụng khác của ý tưởng lập chỉ mục suffix
+## 15. Other Applications of Suffix Indexing Concepts
 
-1. **Substring existence:** hỏi P có trong T trong O(m) expected sau build.
-2. **Occurrence count:** lưu số lá ở mỗi subtree, trả số lần P xuất hiện sau O(m) tìm cạnh (không cần enumerate).
-3. **Occurrence positions:** thu suffixStart của lá dưới đoạn khớp; sắp nếu cần thứ tự văn bản.
-4. **Longest repeated substring:** internal node có path depth lớn nhất.
-5. **Longest common substring giữa hai chuỗi:** dùng **generalized suffix tree** của hai chuỗi với terminator riêng, đánh dấu mỗi node có lá của cả hai tài liệu, tìm node sâu nhất được cả hai màu.
-6. **LCP của hai suffix:** dùng cây và bài toán **LCA** của hai lá suffixStart=i,j; độ sâu ký tự của LCA là LCP. Với tiền xử lý LCA thích hợp, truy vấn LCP có thể rất nhanh sau build.
-7. **Tìm substring chung giữa nhiều tài liệu:** gắn mã tài liệu cho mỗi lá; tại node thống kê các document IDs xuất hiện bên dưới.
-8. **Nghiên cứu dữ liệu sinh học:** tìm motif/đoạn lặp trong chuỗi DNA/protein; alphabet nhỏ giúp cấu trúc transition thuận tiện nhưng tổng text có thể rất lớn.
-9. **Phát hiện đoạn văn bản trùng:** dùng các chỉ mục suffix hoặc fingerprint để tìm các đoạn chung dài, rồi lọc theo ngữ nghĩa/chuẩn hóa.
-10. **Compression:** những đoạn lặp dài giúp gợi ý cách tái sử dụng thông tin; nhiều thuật toán nén thực tế dùng cấu trúc liên quan nhưng không nhất thiết dùng suffix tree đầy đủ.
+1. **Substring existence:** test if P is in T in O(m) expected time after build.
+2. **Occurrence count:** store `leafCount` per subtree and return occurrences of P in O(m) after locating the edge (without enumerating).
+3. **Occurrence positions:** collect `suffixStart` leaves under the matched segment; sort if text order is needed.
+4. **Longest repeated substring:** internal node with maximum path depth.
+5. **Longest common substring of two strings:** build a **generalized suffix tree** with distinct terminators, mark nodes having leaves from both documents, and find the deepest doubly-marked node.
+6. **LCP of two suffixes:** use the tree and **LCA** of leaves `suffixStart=i,j`; character depth of the LCA equals LCP. With proper LCA preprocessing, LCP queries run very fast after build.
+7. **Common substrings across many documents:** tag each leaf with a document ID and track distinct document IDs per node.
+8. **Bioinformatics:** find motifs/repeats in DNA/protein sequences; small alphabets simplify transitions while total text length can be huge.
+9. **Duplicate text detection:** use suffix indices or fingerprints to find long shared segments, then filter by semantics/normalization.
+10. **Compression:** long repeated segments guide data reuse; many real compressors use related structures without necessarily building a full suffix tree.
 
-### Generalized suffix tree cần terminal riêng cho từng văn bản
+### Generalized Suffix Trees Need Distinct Terminators per Document
 
-Nếu index hai chuỗi A và B cùng nhau, thường tạo:
+When indexing two strings A and B together, form:
 
 **`A ⊥₁ B ⊥₂`**,
 
-trong đó ⊥₁ và ⊥₂ **khác nhau** và không xuất hiện trong cả hai input. Gắn cho mỗi lá thông tin **document ID và offset nội bộ**. Nếu cho các văn bản dùng chung một ký hiệu kết thúc và không quản lý điểm phân cách đúng, một đường trong cây có thể đại diện cho substring **băng qua ranh giới tài liệu**, dẫn tới false positive.
+where `⊥₁` and `⊥₂` are **distinct** and absent from both inputs. Attach **document ID and local offset** to each leaf. Letting documents share one terminator without proper boundary handling allows tree paths to represent substrings **crossing document boundaries**, producing false positives.
 
-Bản Java hiện tại cố tình chỉ nhận **một text** và một terminator −1. Muốn dùng generalized tree, cần mở rộng mô hình source ID/offset và sentinel để không trả match bắt đầu ở tài liệu này nhưng kết thúc ở tài liệu khác.
+The current Java code intentionally accepts **one text** and one terminator `−1`. For a generalized tree, extend the model with source IDs/offsets and distinct sentinels so matches never start in one document and end in another.
 
-## 16. Unicode, chuẩn hóa và đơn vị offset
+## 16. Unicode, Normalization, and Offset Units
 
-Trong Java, `String` sử dụng **UTF-16**:
+In Java, `String` uses **UTF-16**:
 
-- Một code point BMP thông thường chiếm một `char`.
-- Một emoji ngoài BMP như 🙂 chiếm **hai `char`** (surrogate pair).
-- Có ký tự trông như một chữ nhưng gồm nhiều code point, ví dụ `e` + combining acute accent hoặc một chuỗi emoji ZWJ.
+- Standard BMP code points take one `char`.
+- Non-BMP emoji like `🙂` take **two `char`s** (a surrogate pair).
+- Some visually single characters span multiple code points, such as `e` + combining acute accent or ZWJ emoji sequences.
 
-Cây trong bài **giải mã text thành int[] Unicode scalar values**, rồi tất cả `edge.start/end`, `suffixStart` và kết quả `find` đều đo theo **code point offset**. Lấy T=`"🙂a🙂a"`:
+This tree **decodes text into `int[]` Unicode scalar values**, so all `edge.start/end`, `suffixStart`, and `find` outputs are measured in **code point offsets**. Consider `T="🙂a🙂a"`:
 
 ~~~text
 Code points:  🙂   a   🙂   a
@@ -877,210 +877,210 @@ UTF-16 units: [hi lo] a [hi lo] a
 Indices:       0  1   2  3  4   5
 ~~~
 
-Mẫu `"🙂a"` xuất hiện tại code-point offsets **[0,2]**, nhưng tại UTF-16 code-unit offsets **[0,3]**. Kết quả code-point offset không được dùng trực tiếp làm tham số `String.substring` vì phương thức ấy nhận **UTF-16 indices**, có thể cắt giữa một surrogate pair.
+Pattern `"🙂a"` occurs at code-point offsets **[0,2]**, yet at UTF-16 code-unit offsets **[0,3]**. Code-point offsets must never be passed directly to `String.substring`, which expects **UTF-16 indices** and could split a surrogate pair.
 
-### Tại sao dùng sentinel −1?
+### Why Use Sentinel −1?
 
-Giá trị của Unicode scalar nằm trong miền 0..0x10FFFF nhưng **loại bỏ surrogate code points**. Giá trị −1 **không hợp lệ như một Unicode code point**, nên không thể va chạm với bất kỳ ký tự text thật, kể cả ký tự '$', '#' hoặc '⊥'. Khi so pattern, chỉ các scalar không âm được đưa vào, nên query không thể match terminator.
+Unicode scalar values lie in `0..0x10FFFF` **excluding surrogate code points**. Value `−1` is **invalid as a Unicode code point**, so it can never collide with any real text character, even `'$'`, `'#'`, or `'⊥'`. When matching patterns, only nonnegative scalars are read, so queries can never match the terminator.
 
-### Tại sao strictCodePoints cần thiết?
+### Why Is strictCodePoints Needed?
 
-`String.codePoints()` có thể đẩy surrogate lẻ như một đơn vị không phải Unicode scalar trong một số trường hợp chuỗi lỗi. Chương trình minh họa chủ động kiểm tra cặp high/low và **từ chối** văn bản hoặc mẫu malformed. Điều này giúp bảo vệ hợp đồng “index trên Unicode scalar values” thay vì âm thầm biến dữ liệu hỏng thành một ký tự bất thường.
+`String.codePoints()` can emit an unpaired surrogate as a non-scalar code unit on malformed strings. The demo proactively validates high/low pairs and **rejects** malformed texts or patterns. This protects the “index over Unicode scalar values” contract instead of silently turning broken data into weird characters.
 
-### NFC, NFD và chữ trông giống nhau
+### NFC, NFD, and Visually Identical Characters
 
-Hai chuỗi có thể nhìn giống mà khác code point:
+Two strings can look identical while having different code points:
 
-- `é` (U+00E9) là một scalar.
-- `e` (U+0065) + U+0301 là hai scalar.
+- `é` (U+00E9) is one scalar.
+- `e` (U+0065) + U+0301 is two scalars.
 
-Bản tree so **chính xác code point**; nó **không tự normalize**. Nếu ứng dụng yêu cầu tương đương Unicode canonical, phải dùng **cùng chính sách normalize** cho cả text lúc xây và pattern lúc query. Quá trình chuẩn hóa có thể thay độ dài code point, nên offset trả về sẽ nằm trong **text đã chuẩn hóa**, không mặc định tương đương offset trong source gốc.
+This tree matches **exact code points**; it **does not auto-normalize**. If canonical Unicode equivalence is needed, apply the **same normalization policy** to both text at build time and pattern at query time. Normalization can change code-point lengths, so returned offsets apply to the **normalized text**, not automatically the original source.
 
-Muốn trả vị trí source gốc, cần xây **bảng ánh xạ offset** hoặc pipeline giữ metadata tương ứng. Tương tự khi chuyển chữ hoa–thường hoặc loại dấu: một số phép biến đổi có thể thay đổi độ dài/kết hợp ký tự.
+To return original source positions, build an **offset mapping table** or a pipeline preserving source metadata. Likewise for case folding or accent stripping: some transformations alter character counts/combinations.
 
-### Byte offset và grapheme index
+### Byte Offsets and Grapheme Indices
 
-Một index UTF-8 byte có thể được xây trực tiếp trên bytes nếu bài yêu cầu so khớp **mẫu byte**; lúc đó bản chất suffix tree không đổi nhưng alphabet là byte, kết quả là byte positions. Một **grapheme cluster** lại có thể gồm nhiều code points, nên code-point offset chưa phải vị trí “ký tự hiển thị” trong editor. Không tự suy bằng phép nhân cố định giữa các hệ offset.
+A UTF-8 byte index can be built directly on bytes if matching **byte patterns**; the suffix tree mechanics stay identical while the alphabet is bytes and outputs are byte positions. A **grapheme cluster** can combine multiple code points, so code-point offsets are still not visual “editor character” positions. Never convert across offset systems with fixed multipliers.
 
-## 17. Lập chỉ mục chuỗi động khác chuỗi tĩnh
+## 17. Dynamic vs. Static String Indexing
 
-Cây minh họa được xây trên **văn bản cố định** T và một terminator ở cuối. Nếu nối thêm ký tự x vào T thành Tx, terminator cần được **dời tới cuối mới**, nghĩa là các suffix của chuỗi mới khác suffix cũ. Không thể chỉ giữ cây đã xây rồi thêm một lá cho x và xem như đã có index mới.
+The demo tree is built for a **fixed text** T with a trailing terminator. Appending character x to T to form `Tx` requires **moving the terminator to the new end**, changing the suffixes of the new string relative to the old one. You cannot simply keep the old tree, add one leaf for x, and pretend you have the new index.
 
-Một hệ thống cập nhật liên tục cần chiến lược rõ:
+A continuously updated system needs an explicit strategy:
 
-- **Rebuild theo batch:** gom dữ liệu mới, định kỳ xây lại index; đơn giản nhưng tốn build.
-- **Online suffix tree/automaton:** dùng thuật toán hỗ trợ cập nhật từng ký tự, cài đặt phức tạp và phải quản lý trạng thái trung gian.
-- **Nhiều segment index:** xây index riêng cho từng segment rồi xử lý truy vấn đi qua ranh giới segment bằng cơ chế bổ sung; nếu chỉ search từng segment sẽ bỏ sót pattern xuyên ranh giới.
-- **Streaming matcher khi pattern cố định:** không cần xây index toàn stream; KMP streaming hoặc Aho–Corasick streaming có thể phù hợp hơn.
+- **Batch rebuild:** buffer new data and periodically rebuild the index; simple, though costly to rebuild.
+- **Online suffix tree/automaton:** use algorithms supporting character-by-character updates, with complex implementation and intermediate state management.
+- **Multi-segment indices:** index separate segments and handle cross-boundary queries specially; searching each segment in isolation misses boundary-spanning patterns.
+- **Streaming matcher for fixed patterns:** no full-stream index needed; streaming KMP or streaming Aho–Corasick works better.
 
-### Khi nào không nên dùng suffix tree?
+### When Not to Use a Suffix Tree
 
-- Văn bản nhỏ và chỉ có **một** query: `String.indexOf` hoặc KMP đủ đơn giản.
-- Chỉ kiểm nhiều pattern cố định trên **luồng đến liên tục**: Aho–Corasick streaming có thể tốt hơn index T.
-- RAM rất hạn chế: suffix array, SA+LCP hoặc FM-index thường đáng cân nhắc.
-- Dữ liệu đang thay đổi không ngừng: cây static cần xây lại hoặc online algorithm thực sự.
-- Cần **fuzzy matching/edit distance**: suffix tree literal không tự giải bài phép sửa, cần thuật toán bổ sung.
-- Cần regex/wildcard: không phải chỉ là đi theo một nhãn duy nhất trên tree.
-- Cần substring theo **từ/ngữ nghĩa** chứ không phải code point literal: phải định nghĩa tokenizer/normalization/semantics ngoài cấu trúc index.
+- Small text with only **one** query: `String.indexOf` or KMP is simpler.
+- Checking a fixed set of patterns on a **continuous stream**: streaming Aho–Corasick beats indexing T.
+- Tight RAM limits: suffix array, SA+LCP, or FM-index is preferable.
+- Rapidly mutating data: a static tree needs rebuilding or a true online algorithm.
+- **Fuzzy matching / edit distance:** literal suffix trees do not solve edit distance directly; additional algorithms are required.
+- Regex/wildcards: not just following a single labeled path on the tree.
+- Substrings by **words/semantics** rather than literal code points: define tokenization/normalization/semantics outside the index.
 
-## 18. Kiểm thử độc lập: tìm kiếm ngây thơ và brute-force LRS
+## 18. Independent Testing: Naive Search and Brute-Force LRS
 
-Một chỉ mục suffix có thể có **số nút hợp lý** nhưng vẫn sai ở một nhãn cạnh, một lá suffixStart hay chỗ split. Để tin kết quả, cần so với **oracle không dùng cây** trên text nhỏ.
+A suffix index can have a **plausible node count** yet still fail on an edge label, a `suffixStart` leaf, or a split. To trust results, compare against **tree-free oracles** on small texts.
 
-### Oracle truy vấn substring
+### Substring Query Oracle
 
-Cho văn bản code point `T[0..n−1]` và mẫu `P[0..m−1]`:
+Given code-point text `T[0..n−1]` and pattern `P[0..m−1]`:
 
-1. Nếu m=0, trả mọi vị trí `0..n` theo cùng hợp đồng.
-2. Với từng i từ 0 tới n−m, so `T[i+j]` với `P[j]` cho mọi j từ 0 tới m−1.
-3. Nếu tất cả bằng, thêm i.
-4. Đối chiếu danh sách với kết quả `find(P)` từ cây.
+1. If `m=0`, return all positions `0..n` under the same contract.
+2. For each i from 0 to `n−m`, compare `T[i+j]` with `P[j]` for all j from 0 to `m−1`.
+3. If all match, add i.
+4. Compare the resulting list against `find(P)` from the tree.
 
-Oracle này có chi phí **O(nm)**, nhưng không dùng nén cạnh hoặc pi, nên **độc lập** với lỗi thao tác cây.
+This oracle costs **O(nm)**, yet uses no edge compression or `pi` arrays, making it **independent** of tree-manipulation bugs.
 
-### Oracle LRS bằng so từng cặp suffix
+### Pairwise Suffix LRS Oracle
 
-Với mỗi cặp vị trí i<j:
+For every pair `i<j`:
 
-1. Đếm k lớn nhất sao cho `T[i..i+k−1]=T[j..j+k−1]`.
-2. Ghi nhận độ dài k lớn nhất toàn bộ cặp.
-3. Mọi prefix chung dài tối đa là một ứng viên LRS; kiểm giá trị trả về từ cây có độ dài đúng bằng k, xuất hiện ít nhất hai lần, và không gồm terminator.
+1. Count largest k such that `T[i..i+k−1]=T[j..j+k−1]`.
+2. Record the maximum length k across all pairs.
+3. Any maximal common prefix is an LRS candidate; check that the tree's returned string has length k, occurs at least twice, and excludes the terminator.
 
-Phương pháp này cố ý chậm, dùng cho n nhỏ; nó không dùng internal node, suffix links hoặc suffix array.
+This method is deliberately slow for small n; it uses no internal nodes, suffix links, or suffix arrays.
 
-### Kiểm tra cấu trúc cây
+### Tree Structure Checks
 
-Sau build T⊥:
+After building `T⊥`:
 
-- Đếm chính xác **n+1 lá**.
-- Kiểm mỗi suffixStart i∈[0,n] được ghi đúng một lần.
-- Mọi edge có `0≤start<end≤n+1`.
-- Ký tự đầu `index[start]` phải bằng **khóa** lưu trong map của parent.
-- Mọi nút internal khác root có ít nhất **hai nhánh**.
-- Nhãn root→leaf i phải bằng **T'[i..n]**.
-- Mỗi edge chỉ được lưu bằng **một interval**, không tạo chuỗi mới.
-- Với n≥1, tổng số nút không vượt `2(n+1)`.
-- Kết quả `find` phải có chỉ số tăng dần (vì API đã sort), không trùng, và không vượt n−m đối với m>0.
+- Count exactly **`n+1` leaves**.
+- Verify each `suffixStart` `i∈[0,n]` appears once.
+- Every edge has `0≤start<end≤n+1`.
+- First code point `index[start]` equals the **key** stored in the parent's map.
+- Every non-root internal node has at least **two branches**.
+- Path label `root→leaf i` equals **`T'[i..n]`**.
+- Each edge stores only **one interval**, never allocating substring copies.
+- For `n≥1`, total nodes never exceed `2(n+1)`.
+- `find` results are strictly increasing (since sorted by API), unique, and `≤n−m` for `m>0`.
 
-### Sinh dữ liệu ngẫu nhiên
+### Random Data Generation
 
-Với alphabet nhỏ như {a,b,c,🙂,ẫ,中} cùng chữ lặp, sinh text dài 0..21 code point. Sau đó:
+Over a small alphabet like `{a,b,c,🙂,ẫ,中}` with repeated characters, generate texts of length `0..21` code points. Then:
 
-1. Xây cây.
-2. Sinh pattern có độ dài 0..8; một phần pattern chọn từ substring thật để chắc chắn có match.
-3. So `find` với oracle naive.
-4. So độ dài LRS với brute force trên mọi cặp suffix.
-5. Thử text rỗng, một ký tự, toàn ký tự giống nhau, mọi ký tự khác nhau và văn bản có emoji.
-6. Thử sample banana, mississippi, aaaaa, ababa và mẫu dài hơn text.
-7. Đảo thứ tự các truy vấn: index là immutable sau build, nên đáp án không đổi.
-8. Với Unicode, so **code point positions**, không dùng UTF-16 String.indexOf làm oracle offset trực tiếp.
+1. Build the tree.
+2. Generate patterns of length `0..8`; sample some patterns from actual substrings to ensure hits.
+3. Compare `find` against the naive oracle.
+4. Compare LRS length against brute force over all suffix pairs.
+5. Test empty text, single character, all identical characters, all distinct characters, and emoji texts.
+6. Test `"banana"`, `"mississippi"`, `"aaaaa"`, `"ababa"`, and patterns longer than text.
+7. Shuffle query order: the index is immutable after build, so answers must never change.
+8. For Unicode, compare **code-point positions**, never using UTF-16 `String.indexOf` directly as an offset oracle.
 
-Nếu làm property-based tests đủ rộng, lỗi split ở cạnh giữa, sai end exclusive, bỏ terminator hoặc mất lá của suffix ngắn sẽ lộ rất nhanh.
+With thorough property-based tests, mid-edge split bugs, wrong exclusive `end`, missing terminators, or dropped short-suffix leaves surface quickly.
 
-### Một số ca quan trọng phải đúng
+### Essential Cases That Must Pass
 
-| Text | Pattern | Kỳ vọng |
+| Text | Pattern | Expected |
 |---|---|---|
-| `banana` | `ana` | [1,3] |
-| `banana` | `na` | [2,4] |
-| `banana` | `""` | [0,1,2,3,4,5,6] |
-| `mississippi` | `issi` | [1,4] |
-| `aaaaa` | `aa` | [0,1,2,3] |
-| `aaaaa` | `aaaa` | [0,1] |
-| `🙂a🙂a` | `🙂a` | [0,2] |
-| `abcdef` | `xyz` | [] |
-| `""` | `""` | [0] |
-| `""` | `a` | [] |
+| `banana` | `ana` | `[1,3]` |
+| `banana` | `na` | `[2,4]` |
+| `banana` | `""` | `[0,1,2,3,4,5,6]` |
+| `mississippi` | `issi` | `[1,4]` |
+| `aaaaa` | `aa` | `[0,1,2,3]` |
+| `aaaaa` | `aaaa` | `[0,1]` |
+| `🙂a🙂a` | `🙂a` | `[0,2]` |
+| `abcdef` | `xyz` | `[]` |
+| `""` | `""` | `[0]` |
+| `""` | `a` | `[]` |
 
-## 19. Các lỗi thường gặp
+## 19. Common Mistakes
 
-1. **Nhầm suffix tree với trie các từ độc lập:** suffix tree lập chỉ mục các hậu tố của **một văn bản**.
-2. **Nhầm substring và subsequence:** suffix tree literal giải chuỗi con **liên tiếp**, không giải dãy con bỏ qua ký tự.
-3. **Bỏ terminator:** suffix này có thể là tiền tố suffix khác, khiến lá và vị trí kết thúc khó xử lý hoặc mất.
-4. **Chọn '$' làm terminator dù text có '$':** không còn duy nhất, phá chứng minh cấu trúc.
-5. **Lưu cả chuỗi suffix trên mỗi cạnh:** copy nhiều dữ liệu, mất lợi ích `O(n)` space của path compression.
-6. **Nhầm cạnh [start,end) với [start,end]:** độ dài sai, đọc thừa hoặc thiếu ký tự.
-7. **Khi split chỉ sửa cạnh mới mà bỏ nhánh cũ:** mất các suffix đã index trước đó.
-8. **Không tạo internal node giữa edge khi cần:** hai suffix có tiền tố chung không được biểu diễn đúng.
-9. **Hai cạnh cùng nút bắt đầu bằng cùng code point:** truy vấn không còn một đường tra cứu duy nhất.
-10. **Quên tạo lá terminator-only tại n:** sai số suffix và quy ước mẫu rỗng.
-11. **Lưu suffixStart ở internal node theo một suffix cụ thể:** có thể nhầm node phân nhánh với lá.
-12. **Buộc mẫu phải kết thúc ở node:** bỏ sót pattern kết thúc **giữa edge**.
-13. **Thu lá toàn cây thay vì đúng cây con sau khi khớp P:** trả false positives.
-14. **Trả k occurrences trong O(m) mà không tính chi phí output:** không thực tế với k=Θ(n).
-15. **Sort vị trí nhưng không tính O(k log k):** phân tích phức tạp thiếu.
-16. **Nhầm số nút O(n) với thời gian build O(n):** naive insertion vẫn O(n²).
-17. **Gọi bản naive là Ukkonen:** thiếu active point/suffix links và cận tuyến tính.
-18. **Cho rằng suffix tree tìm substring khác nhau với hậu tố vì phải khớp tới lá:** mẫu chỉ cần là prefix **của một suffix**.
-19. **Không cho phép occurrences overlap:** sai khi tìm `aa` trong `aaaaa`.
-20. **LRS chọn lá sâu nhất:** đó có thể chỉ là toàn bộ văn bản xuất hiện một lần.
-21. **LRS gồm terminator:** không thuộc substring hợp lệ của T.
-22. **LRS tối ưu không nhất thiết duy nhất:** code có thể trả một trong nhiều đáp án.
-23. **Không định nghĩa mẫu rỗng:** mỗi thư viện có thể có chính sách khác nhau.
-24. **Không phân biệt code point với UTF-16 char:** sai offset từ emoji.
-25. **Dùng UTF-16 substring(index) với code-point offset:** có thể cắt giữa surrogate pair.
-26. **Cho text có surrogate lẻ mà không định nghĩa xử lý:** mẫu và index có thể không còn cùng alphabet.
-27. **Normalize text nhưng không normalize pattern:** kết quả không nhất quán.
-28. **Normalize xong nhưng báo vị trí nguồn gốc trực tiếp:** offset đã thay đổi.
-29. **Gộp nhiều tài liệu mà dùng terminator không phân biệt:** có thể tạo match băng qua boundary.
-30. **Thêm ký tự mới vào text nhưng không cập nhật cây đúng:** index static đã hết hiệu lực.
-31. **Áp suffix tree literal cho regex/fuzzy mà không mở rộng giải thuật:** đáp án không theo yêu cầu.
-32. **Bỏ dấu hiệu suffixStart riêng ở lá khi có nhiều suffix trùng prefix:** không tìm được mọi vị trí.
-33. **Dùng HashMap mà bỏ qua overhead RAM:** có thể hết heap trước khi n lý thuyết quá lớn.
-34. **Chỉ kiểm có match chứ không kiểm vị trí:** split sai có thể chỉ bộc lộ khi liệt kê.
-35. **Không test text toàn 'a':** đây là trường hợp suffix chia sẻ rất dài và dễ lộ bug terminator.
-36. **Không test pattern trống/longer-than-text:** biên thường lỗi index.
-37. **So Unicode với oracle String.indexOf mà quên hệ đơn vị khác:** đánh dấu false failure hoặc bỏ bug thật.
-38. **Không kiểm nhãn root→leaf chính là suffix được gắn:** số node đúng nhưng cấu trúc sai vẫn có thể xảy ra.
-39. **Tưởng suffix array là copy mọi chuỗi hậu tố:** thực ra nó là mảng chỉ số.
-40. **Tưởng suffix automaton tự có mọi occurrence positions:** cần metadata/truy vết bổ sung.
+1. **Confusing a suffix tree with a dictionary trie of independent words:** a suffix tree indexes the suffixes of **one text**.
+2. **Confusing substring and subsequence:** a literal suffix tree solves **contiguous** substrings, not character-skipping subsequences.
+3. **Omitting the terminator:** a suffix can be a prefix of another, making leaves and ending positions hard to track or missing.
+4. **Picking `'$'` as terminator when text contains `'$'`:** no longer unique, breaking structural proofs.
+5. **Storing whole suffix strings on edges:** copies excessive data and loses `O(n)` space compression.
+6. **Confusing `[start,end)` with `[start,end]`:** wrong lengths, reading one character too many or too few.
+7. **Overwriting only the new edge during a split and dropping the old branch:** loses previously indexed suffixes.
+8. **Failing to create an internal node mid-edge when needed:** two suffixes sharing a prefix are not represented accurately.
+9. **Two edges at the same node starting with the same code point:** searches lose deterministic single-path lookup.
+10. **Forgetting the terminator-only leaf at n:** breaks suffix count and empty-pattern rules.
+11. **Storing `suffixStart` on an internal node from one suffix:** confuses branching nodes with leaves.
+12. **Requiring patterns to end on a node:** misses patterns ending **mid-edge**.
+13. **Collecting leaves of the whole tree instead of the matched subtree:** returns false positives.
+14. **Claiming k occurrences are returned in O(m) ignoring output cost:** unrealistic when `k=Θ(n)`.
+15. **Sorting positions without counting `O(k log k)`:** incomplete complexity analysis.
+16. **Confusing O(n) node count with O(n) build time:** naive insertion is still O(n²).
+17. **Calling a naive builder Ukkonen:** lacks active point, suffix links, and linear bound.
+18. **Thinking suffix trees handle substrings differently from suffixes because paths reach leaves:** a pattern only needs to be a prefix **of some suffix**.
+19. **Disallowing overlapping occurrences:** fails when finding `"aa"` in `"aaaaa"`.
+20. **Picking the deepest leaf for LRS:** that can be the entire text occurring only once.
+21. **Including the terminator in LRS:** not a valid substring of T.
+22. **Assuming optimal LRS is unique:** code may return any one of several tied repeats.
+23. **Leaving the empty pattern undefined:** different libraries choose different policies.
+24. **Not distinguishing code points from UTF-16 `char`s:** wrong offsets with emoji.
+25. **Calling UTF-16 `substring(index)` with code-point offsets:** can split surrogate pairs.
+26. **Allowing unpaired surrogates without defining handling:** pattern and index diverge in alphabet semantics.
+27. **Normalizing text without normalizing patterns:** inconsistent matches.
+28. **Normalizing text then returning source offsets directly:** offsets have shifted.
+29. **Combining documents with non-distinct terminators:** allows cross-boundary matches.
+30. **Appending characters to text without updating the tree properly:** static index becomes stale.
+31. **Applying a literal suffix tree to regex/fuzzy queries without algorithmic extensions:** fails requirements.
+32. **Dropping distinct `suffixStart` per leaf when suffixes share prefixes:** fails to report all positions.
+33. **Ignoring `HashMap` RAM overhead:** can exhaust heap well before theoretical n limits.
+34. **Testing only existence without checking positions:** split bugs may appear only when listing leaves.
+35. **Skipping all-`'a'` texts:** long shared prefixes readily expose terminator bugs.
+36. **Skipping empty or longer-than-text patterns:** common boundary-index bugs.
+37. **Comparing Unicode against a `String.indexOf` oracle ignoring unit differences:** false failures or missed bugs.
+38. **Skipping verification that `root→leaf` labels match assigned suffixes:** node counts can look right while structure is broken.
+39. **Thinking a suffix array copies all suffix strings:** it is an array of indices.
+40. **Thinking a suffix automaton automatically stores all occurrence positions:** requires extra metadata or traversal.
 
-## 20. Bài tập thực hành
+## 20. Practice Exercises
 
-**Bài 1 — Vẽ suffix tree.** Cho T=`"aba"`, thêm terminator ⊥ rồi chèn các suffix `aba⊥,ba⊥,a⊥,⊥`. Vẽ cây nén với nhãn cạnh interval và gắn suffixStart cho từng lá. Kiểm số lá là n+1=4.
+**Exercise 1 — Drawing a suffix tree.** For `T="aba"`, append terminator `⊥` and insert suffixes `aba⊥,ba⊥,a⊥,⊥`. Draw the compressed tree with interval edge labels and tag `suffixStart` on every leaf. Verify leaf count is `n+1=4`.
 
-**Bài 2 — Đếm occurrences không enumerate.** Sau build, duyệt hậu tự và lưu `leafCount[node]`. Viết `count(P)` để khi pattern kết thúc giữa edge, trả số lá của edge.child mà không tạo List vị trí. Với P rỗng, theo quy ước của bài trả n+1.
+**Exercise 2 — Counting occurrences without enumerating.** After build, post-order traverse and store `leafCount[node]`. Implement `count(P)` returning the leaf count of `edge.child` when the pattern ends mid-edge, without building a position `List`. For empty P, return `n+1` per convention.
 
-**Bài 3 — Kiểm tra một hậu tố.** Viết `isSuffix(P)` (P có đúng ở cuối T hay không) và `isSubstring(P)`. Giải thích vì sao một substring tồn tại không nhất thiết là một suffix; cây phải kiểm kết thúc ở lá đúng vị trí n−m để trả isSuffix.
+**Exercise 3 — Checking if a string is a suffix.** Implement `isSuffix(P)` (whether P sits right at the end of T) and `isSubstring(P)`. Explain why an existing substring is not necessarily a suffix; the tree must verify ending at the leaf with position `n−m` to return `isSuffix`.
 
-**Bài 4 — LRS không overlap.** Yêu cầu hai occurrences của một substring **không giao nhau**. Chỉ chọn internal node sâu nhất chưa đủ: với mỗi node, cần xét suffixStart nhỏ nhất/lớn nhất bên dưới và điều kiện chênh lệch vị trí ≥ độ dài substring. Hãy thiết kế tìm kiếm có chứng minh, so với brute-force.
+**Exercise 4 — Non-overlapping LRS.** Require two occurrences of a substring to be **disjoint**. Picking the deepest internal node alone is insufficient: at each node, track minimum and maximum `suffixStart` beneath it and check separation ≥ substring length. Design and prove the search, and compare against brute force.
 
-**Bài 5 — Suffix array banana.** Lập SA và LCP cho `banana⊥`, kiểm SA=[6,5,3,1,0,4,2] và LCP=[0,0,1,3,0,0,2]. Tìm `ana` bằng khoảng suffix có prefix ấy.
+**Exercise 5 — Banana suffix array.** Build SA and LCP for `banana⊥`, verifying `SA=[6,5,3,1,0,4,2]` and `LCP=[0,0,1,3,0,0,2]`. Locate `"ana"` via the prefix-matching suffix interval.
 
-**Bài 6 — Hai tài liệu.** Cho A=`"abracadabra"` và B=`"cadab"`. Xây generalized suffix tree với hai terminal riêng, gắn màu tài liệu ở lá và tìm longest common substring. Kiểm không lấy substring đi xuyên điểm nối A/B.
+**Exercise 6 — Two documents.** Given `A="abracadabra"` and `B="cadab"`, build a generalized suffix tree with two distinct terminators, label leaves with document colors, and find the longest common substring. Ensure no substring crosses the A/B boundary.
 
-**Bài 7 — Unicode offsets.** Với `T="🙂a🙂a"`, giải thích vì sao code-point starts của `"🙂a"` là [0,2] nhưng UTF-16 code-unit starts là [0,3]. Viết hàm đổi code-point position sang UTF-16 char index bằng `offsetByCodePoints` khi thật sự cần trả substring Java.
+**Exercise 7 — Unicode offsets.** For `T="🙂a🙂a"`, explain why code-point starts of `"🙂a"` are `[0,2]` whereas UTF-16 code-unit starts are `[0,3]`. Write a converter from code-point positions to UTF-16 `char` indices via `offsetByCodePoints` when Java substrings are genuinely required.
 
-**Bài 8 — Ukkonen.** Nghiên cứu active point, remainder, suffix link và open-ended edges. So build time/memory của bản naive với bản chuyên dụng trên các chuỗi dài `aaaa...` và chuỗi ngẫu nhiên; kiểm hai bản trả cùng occurrences.
+**Exercise 8 — Ukkonen.** Study active point, remainder, suffix links, and open-ended edges. Compare build time/memory between naive insertion and a specialized builder on long `"aaaa..."` and random strings; verify both return identical occurrences.
 
-**Bài 9 — KMP hay suffix tree?** Một luồng dữ liệu rất lớn và chỉ có một pattern cố định cần phát match ngay khi đến. Đề xuất dùng KMP streaming với state O(m) và chứng minh vì sao không bắt buộc giữ toàn bộ data để xây suffix tree.
+**Exercise 9 — KMP or suffix tree?** A massive stream arrives continuously and a single fixed pattern must be reported as soon as it matches. Propose streaming KMP with O(m) state and explain why retaining all data for a suffix tree is unnecessary.
 
-**Bài 10 — Case folding.** Xây một chỉ mục không phân biệt hoa–thường cho dữ liệu đa ngôn ngữ. Phân tích cách biến đổi Unicode, tác động đến độ dài text, và cách trả offset về bản gốc mà không lẫn code point/code unit.
+**Exercise 10 — Case folding.** Design a case-insensitive index for multilingual data. Analyze Unicode case transformations, effects on text length, and mapping offsets back to the original without mixing code points and code units.
 
-## 21. Checklist trước khi sử dụng
+## 21. Pre-Use Checklist
 
-- Bài hỏi **substring liên tiếp**, một văn bản hay nhiều văn bản?
-- Có cần **nhiều pattern queries** để chi phí xây index xứng đáng?
-- Đã chọn rõ hệ đơn vị ký tự: UTF-8 bytes, UTF-16 units hay Unicode code points?
-- Text và pattern có cùng chính sách chuẩn hóa/case folding không?
-- Terminator có thật sự **không thể trùng** ký tự hợp lệ?
-- Có index đủ **n+1 hậu tố**, gồm terminator-only suffix?
-- Các nhãn cạnh dùng **[start,end)** trong một mảng text chung, không copy chuỗi dài?
-- Mỗi internal node có từ hai nhánh khác nhau và mỗi nhánh bắt đầu bằng code point riêng?
-- Khi split edge, đường tới lá cũ có giữ nguyên text suffix?
-- Mỗi lá có suffixStart riêng và đường root→lá bằng suffix thực?
-- Search cho phép pattern kết thúc **giữa cạnh**, không chỉ ở node?
-- Khi tìm occurrences, có duyệt **đúng subtree** và không tính terminator-only leaf cho P không rỗng?
-- Có ghi rõ chính sách **mẫu rỗng** và **match overlap**?
-- Đã tính `O(k)` chi phí trả k kết quả và `O(k log k)` nếu sort?
-- Đã phân biệt **O(n) storage** với **O(n²) naive build**?
-- Nếu cần build nhanh, có cân nhắc Ukkonen hoặc suffix array?
-- Với LRS, có chọn **internal node sâu nhất**, không chọn lá?
-- Có lưu ý LRS có thể không duy nhất, và cho phép overlap hay không?
-- Với generalized tree, có terminal riêng/document ID/offset nội bộ?
-- Nếu text thay đổi, có kế hoạch rebuild hoặc online index đúng?
-- Đã kiểm oracle naive cho query và brute-force LRS trên text ngẫu nhiên?
-- Đã thử banana, mississippi, toàn ký tự lặp, mọi ký tự khác, text rỗng, emoji?
-- Đã đo RAM thực tế của HashMap/Node khi n lớn?
+- Does the problem ask for **contiguous substrings**, one text or multiple texts?
+- Are there **many pattern queries** justifying index build cost?
+- Have character units been explicitly chosen: UTF-8 bytes, UTF-16 units, or Unicode code points?
+- Do text and patterns share the same normalization / case-folding policy?
+- Is the terminator guaranteed **unable to collide** with valid characters?
+- Are all **`n+1` suffixes** indexed, including the terminator-only suffix?
+- Do edge labels use **`[start,end)`** over one shared text array without copying long strings?
+- Does every internal node have at least two distinct branches starting with distinct code points?
+- On an edge split, do paths to existing leaves preserve their exact suffix text?
+- Does every leaf have its own `suffixStart` and does `root→leaf` spell the actual suffix?
+- Does search permit patterns to end **mid-edge**, not only at nodes?
+- When collecting occurrences, does traversal cover **only the matching subtree** and exclude the terminator-only leaf for nonempty P?
+- Are policies for **empty patterns** and **overlapping matches** documented?
+- Have `O(k)` output cost and `O(k log k)` sorting cost been accounted for?
+- Have **O(n) storage** and **O(n²) naive build** been clearly distinguished?
+- If fast build is needed, have Ukkonen or suffix arrays been considered?
+- For LRS, is the **deepest internal node** selected rather than a leaf?
+- Is it noted that LRS need not be unique, and whether overlaps are permitted?
+- For generalized trees, are distinct terminators / document IDs / local offsets used?
+- If text mutates, is there a rebuild plan or proper online index?
+- Have naive query oracles and brute-force LRS checks been run on random texts?
+- Have `"banana"`, `"mississippi"`, all-equal characters, all-distinct characters, empty text, and emoji been tested?
+- Has actual RAM usage of `HashMap`/`Node` been measured for large n?
 
-**Kết luận:** cây hậu tố thực hiện một ý tưởng lập chỉ mục mạnh: **mọi substring của text là một tiền tố của một suffix**, nên ta index mọi suffix trong một **cây trie nén đường**. Thêm terminator duy nhất tạo lá riêng cho mỗi hậu tố; lưu nhãn cạnh bằng interval trên mảng text chung giữ **O(n) số nút/cạnh**. Truy vấn đi theo nhãn cạnh và gom các lá dưới đoạn khớp, trả đúng những vị trí xuất hiện kể cả overlap; internal node sâu nhất cho một chuỗi con lặp dài nhất. Phải tách biệt **cấu trúc O(n) bộ nhớ** và **thuật toán xây**: bản chèn từng suffix O(n²), trong khi Ukkonen có thể tuyến tính với các giả thiết phù hợp. Khi làm hệ thống thật, lựa chọn giữa suffix tree, suffix array/LCP, suffix automaton và FM-index phụ thuộc vào loại truy vấn, số lần truy vấn, RAM, khả năng cập nhật, và việc xử lý nhất quán Unicode/offset.
+**Conclusion:** A suffix tree realizes a powerful indexing idea: **every substring of a text is a prefix of some suffix**, so indexing all suffixes in a **path-compressed trie** supports arbitrary substring queries. Appending a unique terminator creates a dedicated leaf per suffix; representing edge labels as intervals into a shared text array preserves **O(n) node and edge counts**. Queries follow edge labels and collect leaves beneath the matched point, returning all occurrence positions including overlaps; the deepest internal node identifies a longest repeated substring. Always separate **O(n) memory structure** from **construction algorithm**: suffix-by-suffix insertion is O(n²), whereas Ukkonen can run in linear time under appropriate assumptions. In real systems, choosing among suffix tree, suffix array/LCP, suffix automaton, and FM-index depends on query types, query volume, RAM, mutability, and consistent Unicode/offset handling.

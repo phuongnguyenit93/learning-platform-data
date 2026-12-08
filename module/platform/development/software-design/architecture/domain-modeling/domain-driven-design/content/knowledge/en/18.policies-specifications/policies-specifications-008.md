@@ -1,40 +1,40 @@
-# Giới hạn việc xây dựng bộ máy quy tắc khi nhu cầu còn đơn giản
+# Limiting Rule-Engine Complexity When Needs Are Still Simple
 
-Trong Domain-Driven Design (DDD), **Policy** và **Specification** giúp diễn đạt các quy tắc nghiệp vụ một cách rõ ràng, có thể kiểm thử và tái sử dụng. Tuy nhiên, không phải mọi điều kiện đều cần một lớp Policy, một Specification riêng, bộ kết hợp AND/OR, DSL hay một rule engine. Khi nhu cầu chỉ có vài điều kiện ổn định và chỉ được dùng ở một nơi, một phương thức với câu lệnh if hoặc switch thường là cách thiết kế dễ hiểu nhất.
+In Domain-Driven Design (DDD), **Policy** and **Specification** help express business rules cleanly, testably, and reusably. However, not every condition needs a Policy class, a dedicated Specification, AND/OR combinators, a DSL, or a rule engine. When requirements involve only a few stable conditions used in a single place, a method with an `if` or `switch` statement is often the clearest design.
 
-Điều quan trọng là chọn mức cấu trúc tương xứng với độ phức tạp thực tế. Bắt đầu bằng quy tắc trực tiếp không có nghĩa là xem nhẹ thiết kế. Đó là cách giữ cho mô hình đơn giản khi chưa có lý do để trừu tượng hóa. Khi quy tắc bắt đầu thay đổi thường xuyên, được dùng ở nhiều nơi, có nhiều biến thể hoặc cần cấu hình và giải thích độc lập, nhóm có thể tách dần thành Policy, Specification hoặc một cơ chế quản lý quy tắc chuyên biệt.
+What matters is matching structural complexity to actual problem complexity. Starting with direct rules does not mean neglecting design; it means keeping the model simple when abstraction has no real justification yet. When rules begin changing frequently, get reused in multiple places, branch into multiple variants, or require independent configuration and explanation, the team can gradually extract Policies, Specifications, or dedicated rule-management mechanisms.
 
-## 1. Vì sao cần giới hạn bộ máy quy tắc?
+## 1. Why Limit Rule Machinery?
 
-Một bộ máy quy tắc có thể bao gồm nhiều lớp Policy, Specification, interface, factory, registry, rule evaluator, cấu hình và cơ chế kết hợp điều kiện. Những thành phần này hữu ích khi miền nghiệp vụ thực sự có nhiều quy tắc và biến thể. Nhưng nếu nhu cầu còn nhỏ, chúng có thể tạo ra chi phí lớn hơn giá trị nhận được.
+Rule machinery can include numerous Policy classes, Specifications, interfaces, factories, registries, rule evaluators, configurations, and condition combinators. These components earn their keep when the domain truly has rich rules and variations. When needs are small, however, they impose more cost than value.
 
-Ví dụ, một ứng dụng hiện chỉ cho phép hủy đơn hàng khi đơn còn ở trạng thái DRAFT hoặc CONFIRMED. Nếu tạo riêng:
+For example, suppose an application currently allows cancelling an order only when its status is `DRAFT` or `CONFIRMED`. Creating:
 
-- CancellationPolicy interface.
-- DefaultCancellationPolicy.
-- OrderCanBeCancelledSpecification.
-- SpecificationEvaluator.
-- RuleRegistry.
-- RuleFactory.
+- A `CancellationPolicy` interface.
+- `DefaultCancellationPolicy`.
+- `OrderCanBeCancelledSpecification`.
+- `SpecificationEvaluator`.
+- `RuleRegistry`.
+- `RuleFactory`.
 
-chỉ để kiểm tra hai trạng thái, người đọc phải lần qua nhiều lớp mới hiểu được một điều kiện đơn giản. Việc thêm abstraction không làm quy tắc rõ hơn nếu tên và cấu trúc không đem lại ý nghĩa mới.
+just to check two statuses forces readers through half a dozen classes to understand a trivial condition. Adding abstractions adds no clarity if the names and structure introduce no new meaning.
 
-Giới hạn bộ máy quy tắc giúp:
+Limiting rule machinery helps:
 
-- **Giảm số khái niệm phải học:** nhóm tập trung vào quy tắc nghiệp vụ thay vì framework nội bộ.
-- **Giữ luồng xử lý dễ đọc:** người đọc nhìn thấy điều kiện và kết quả tại nơi quyết định.
-- **Tránh abstraction chưa có nhu cầu:** không phải duy trì interface, factory và cấu hình chỉ phục vụ một trường hợp.
-- **Giảm chi phí kiểm thử:** quy tắc đơn giản có thể được kiểm tra trực tiếp.
-- **Tránh tạo ngôn ngữ giả:** không biến một vài điều kiện thành DSL phức tạp mà chuyên gia nghiệp vụ không sử dụng.
-- **Giữ đường tiến hóa rõ ràng:** khi độ phức tạp tăng, có thể tách quy tắc theo từng bước thay vì thiết kế sẵn một nền tảng tổng quát.
+- **Reduce cognitive overhead:** the team focuses on business rules instead of internal framework plumbing.
+- **Keep flows readable:** readers see the condition and outcome right at the decision point.
+- **Avoid speculative abstractions:** no need to maintain interfaces, factories, and config serving a single case.
+- **Lower testing cost:** simple rules can be tested directly.
+- **Avoid inventing pseudo-languages:** avoid turning a couple of conditions into a complex DSL that domain experts never use.
+- **Preserve a clear evolution path:** as complexity grows, rules can be extracted incrementally rather than pre-building a generic platform.
 
-Mục tiêu không phải loại bỏ Policy hoặc Specification. Mục tiêu là chỉ dùng chúng khi chúng làm cho mô hình dễ hiểu, dễ thay đổi hoặc dễ kiểm chứng hơn.
+The goal is not to reject Policies or Specifications. The goal is to introduce them only when they make the model easier to understand, modify, or verify.
 
-## 2. Bắt đầu bằng quy tắc trực tiếp
+## 2. Start with Direct Rules
 
-Khi một quy tắc có ít điều kiện, ổn định, chỉ thuộc một đối tượng và chỉ được dùng tại một điểm, hãy đặt nó gần hành vi chịu trách nhiệm.
+When a rule has few conditions, is stable, belongs to a single object, and is used in one place, keep it close to the behavior responsible for it.
 
-Ví dụ, một đơn hàng chỉ được hủy khi chưa giao:
+For example, an order can only be cancelled before shipping:
 
 ~~~java
 public void cancel(CancellationReason reason) {
@@ -48,20 +48,20 @@ public void cancel(CancellationReason reason) {
 }
 ~~~
 
-Đây là cách thể hiện tốt nếu quy tắc hủy thuộc vòng đời của Order và không có nhiều biến thể. Aggregate Root bảo vệ trạng thái; caller không thể bỏ qua điều kiện bằng cách tự đặt status.
+This is a solid representation when cancellation rules belong to the `Order` lifecycle and have no variants. The Aggregate Root protects state; callers cannot bypass the condition by setting `status` directly.
 
-### 2.1. Điều kiện đơn giản không phải thiết kế kém
+### 2.1. Simple Conditionals Are Not Bad Design
 
-Một số dấu hiệu cho thấy điều kiện trực tiếp là đủ:
+Signs that direct conditionals are sufficient:
 
-- Quy tắc có một hoặc vài điều kiện dễ đọc.
-- Quy tắc chỉ thuộc một Entity, Aggregate hoặc Domain Service.
-- Chỉ có một cách áp dụng trong phạm vi hiện tại.
-- Quy tắc ít thay đổi và không cần người dùng nghiệp vụ cấu hình.
-- Không cần kết hợp động nhiều điều kiện.
-- Không cần giải thích chi tiết vì sao từng điều kiện đúng hoặc sai ngoài thông báo phù hợp.
+- The rule consists of one or a few easily readable conditions.
+- The rule belongs to a single Entity, Aggregate, or Domain Service.
+- Only one rule variation exists in the current scope.
+- The rule rarely changes and does not need business-user configuration.
+- Dynamic combination of multiple conditions is not needed.
+- Detailed per-condition explanations beyond an appropriate message are unnecessary.
 
-Ví dụ:
+Example:
 
 ~~~java
 public boolean canConfirm() {
@@ -69,69 +69,69 @@ public boolean canConfirm() {
 }
 ~~~
 
-Nếu đây là điều kiện duy nhất để xác nhận đơn và nó chỉ có ý nghĩa trong Order, một phương thức như trên có thể đủ. Không cần tạo Specification chỉ vì điều kiện có thể viết dưới dạng một biểu thức boolean.
+If this is the only confirmation condition and it has meaning only inside `Order`, such a method is enough. There is no reason to create a Specification merely because a condition can be written as a boolean expression.
 
-### 2.2. Giữ quy tắc ở đúng chủ sở hữu
+### 2.2. Keep Rules on Their True Owner
 
-Đơn giản không có nghĩa đặt mọi điều kiện vào controller hoặc Application Service. Nếu điều kiện bảo vệ bất biến của Aggregate, hãy giữ nó trong Aggregate Root. Nếu quy tắc thuộc một Value Object, đặt nó trong Value Object. Nếu là chính sách liên quan nhiều khái niệm mà không thuộc tự nhiên về một đối tượng, cân nhắc Domain Service.
+Simplicity does not mean dumping conditions into controllers or Application Services. If a condition protects an Aggregate invariant, keep it inside the Aggregate Root. If a rule belongs to a Value Object, place it in the Value Object. If a policy spans multiple concepts and does not naturally belong to one object, consider a Domain Service.
 
-Ví dụ, quy tắc đơn hàng phải có ít nhất một dòng trước khi xác nhận thuộc Order. Quy tắc tính phí giao hàng theo khu vực và phương thức vận chuyển có thể thuộc một ShippingCostPolicy hoặc Domain Service khi nó không thuộc riêng một đối tượng.
+For instance, the rule that an order needs at least one line item before confirmation belongs to `Order`. Calculating shipping fees by zone and delivery method may belong to `ShippingCostPolicy` or a Domain Service when it does not belong to any single object.
 
-## 3. Phân biệt Policy, Specification và Rule Engine
+## 3. Distinguishing Policy, Specification, and Rule Engine
 
-Ba khái niệm có liên quan đến quy tắc nhưng giải quyết các nhu cầu khác nhau. Hiểu rõ sự khác biệt giúp tránh tạo một bộ máy quá mức cần thiết.
+These three concepts relate to rules yet solve different problems. Understanding their differences prevents building oversized machinery.
 
-| Khái niệm | Câu hỏi nó trả lời | Hình thức thường gặp |
+| Concept | Question It Answers | Typical Form |
 | --- | --- | --- |
-| Policy | Theo chính sách nào thì hành động hoặc quyết định được thực hiện? | Một quy tắc hoặc chiến lược có tên, có thể trả về kết quả hoặc hành động. |
-| Specification | Đối tượng hoặc tình huống này có thỏa một điều kiện hay không? | Một predicate có thể kiểm tra, kết hợp hoặc tái sử dụng. |
-| Rule Engine | Làm thế nào để quản lý và đánh giá một tập quy tắc có thể thay đổi độc lập với mã ứng dụng? | Bộ đánh giá quy tắc, cấu hình, thứ tự ưu tiên, điều kiện và hành động. |
+| Policy | Under which policy is an action or decision carried out? | A named rule or strategy that may return an outcome or decision. |
+| Specification | Does this object or situation satisfy a condition? | A predicate that can be evaluated, composed, or reused. |
+| Rule Engine | How do we manage and evaluate a set of rules that evolve independently of application code? | Rule evaluator, configuration, priority ordering, conditions, and actions. |
 
-### 3.1. Policy diễn đạt cách ra quyết định
+### 3.1. Policy Expresses Decision-Making
 
-Policy thường mô tả một chính sách nghiệp vụ, chẳng hạn:
+A Policy typically describes a business policy, such as:
 
-- Chính sách hủy đơn.
-- Chính sách tính phí vận chuyển.
-- Chính sách phê duyệt tín dụng.
-- Chính sách phân bổ tồn kho.
-- Chính sách áp dụng chiết khấu.
+- Order cancellation policy.
+- Shipping fee policy.
+- Credit approval policy.
+- Inventory allocation policy.
+- Discount application policy.
 
-Một Policy có thể đơn giản là một phương thức trong Entity hoặc Domain Service. Chỉ khi chính sách cần có danh tính, biến thể, cấu hình hoặc được dùng độc lập thì mới cần một abstraction riêng.
+A Policy can be as simple as a method on an Entity or Domain Service. Only when a policy needs its own identity, variants, configuration, or independent reuse does it require a dedicated abstraction.
 
-### 3.2. Specification diễn đạt điều kiện
+### 3.2. Specification Expresses Conditions
 
-Specification thường trả lời câu hỏi một đối tượng có thỏa điều kiện hay không. Ví dụ:
+A Specification typically answers whether an object satisfies a condition. Examples:
 
-- Đơn có đủ điều kiện hủy không?
-- Khách hàng có đủ điều kiện nhận ưu đãi không?
-- Sản phẩm có thể được bán trong khu vực này không?
-- Yêu cầu có nằm trong hạn mức phê duyệt không?
+- Is the order eligible for cancellation?
+- Is the customer eligible for the promotion?
+- Can the product be sold in this region?
+- Is the request within approval limits?
 
-Specification hữu ích khi predicate có ý nghĩa độc lập, được tái sử dụng hoặc cần kết hợp với các predicate khác. Nếu điều kiện chỉ được kiểm tra một lần và rất ngắn, một if có thể rõ ràng hơn.
+A Specification is helpful when a predicate carries independent meaning, is reused, or needs composition with other predicates. If a condition is checked once and is very short, an `if` is clearer.
 
-### 3.3. Rule Engine dành cho tập quy tắc phức tạp
+### 3.3. Rule Engines Are for Complex Rule Sets
 
-Rule Engine phù hợp khi tổ chức cần quản lý nhiều quy tắc có thể thay đổi độc lập với chu kỳ phát hành phần mềm, ví dụ:
+A Rule Engine fits when an organization must manage many rules independently of software release cycles—for example:
 
-- Nhiều nhóm nghiệp vụ tự quản lý quy tắc trong phạm vi được kiểm soát.
-- Quy tắc có hiệu lực theo thời gian, vùng, sản phẩm hoặc nhóm khách hàng.
-- Có thứ tự ưu tiên, xung đột hoặc kết hợp nhiều điều kiện và hành động.
-- Cần lưu phiên bản, người thay đổi, lý do và lịch sử đánh giá.
-- Cần giải thích vì sao một quyết định được đưa ra.
-- Số lượng quy tắc và biến thể vượt quá khả năng quản lý bằng mã nguồn thông thường.
+- Multiple business teams manage rules within controlled boundaries.
+- Rules have effective dates, regions, products, or customer segments.
+- Rules involve precedence, conflicts, or combining many conditions and actions.
+- Versions, authors, reasons, and evaluation histories must be recorded.
+- Decisions require detailed explanations.
+- The volume of rules and variants exceeds what normal source code can reasonably manage.
 
-Rule Engine cũng có chi phí: ngôn ngữ cấu hình, xác thực, versioning, kiểm thử, quan sát, bảo mật và xử lý xung đột. Không nên đưa một rule engine vào hệ thống chỉ vì có vài câu if.
+Rule Engines carry significant costs: rule configuration languages, validation, versioning, testing, observability, security, and conflict resolution. Never introduce a rule engine simply for a handful of `if` statements.
 
-## 4. Ví dụ: kiểm tra điều kiện hủy đơn
+## 4. Example: Checking Order Cancellation Conditions
 
-Giả sử chính sách hiện tại rất đơn giản:
+Suppose the current policy is very simple:
 
-- Đơn DRAFT có thể hủy.
-- Đơn CONFIRMED có thể hủy nếu chưa bàn giao vận chuyển.
-- Đơn SHIPPED hoặc DELIVERED không thể hủy theo luồng này.
+- `DRAFT` orders can be cancelled.
+- `CONFIRMED` orders can be cancelled if not yet handed over to shipping.
+- `SHIPPED` or `DELIVERED` orders cannot be cancelled via this flow.
 
-### 4.1. Phiên bản đơn giản
+### 4.1. Simple Version
 
 ~~~java
 public final class Order {
@@ -152,19 +152,19 @@ public final class Order {
 }
 ~~~
 
-Đây là lựa chọn hợp lý nếu chính sách ổn định và chỉ Order sử dụng. Không cần thêm interface hoặc bộ đánh giá điều kiện.
+This is sensible when the policy is stable and used only by `Order`. No extra interface or condition evaluator is needed.
 
-### 4.2. Khi nào nên tách thành Policy?
+### 4.2. When Should It Be Extracted into a Policy?
 
-Giả sử quy tắc bắt đầu thay đổi:
+Suppose rules start evolving:
 
-- Hàng đặt trước có thời hạn hủy khác hàng có sẵn.
-- Đơn thanh toán bằng tiền mặt có thể hủy sau xác nhận trong một số điều kiện.
-- Đơn doanh nghiệp cần người quản lý phê duyệt.
-- Một số kênh bán có chính sách riêng.
-- Các chính sách được thay đổi theo hợp đồng hoặc khu vực.
+- Pre-order items have different cancellation deadlines than in-stock items.
+- Cash-on-delivery orders may be cancelled after confirmation under certain rules.
+- Enterprise orders require manager approval.
+- Certain sales channels apply custom rules.
+- Policies vary by contract or region.
 
-Nếu các biến thể này trở thành những chính sách nghiệp vụ có tên và được quản lý riêng, có thể tách:
+Once these variations become named, separately managed business policies, you can extract:
 
 ~~~java
 public interface OrderCancellationPolicy {
@@ -179,33 +179,33 @@ public record CancellationDecision(
 ) {}
 ~~~
 
-Application hoặc Domain Service có thể chọn policy phù hợp theo loại đơn và ngữ cảnh. Order vẫn phải kiểm soát các bất biến nội bộ khi thực hiện hành vi cancel.
+The Application or a Domain Service can select the appropriate policy by order type and context. `Order` still enforces its internal invariants when executing `cancel`.
 
-Không nên đưa việc chọn policy vào Order nếu nó buộc Aggregate phải biết cấu hình hệ thống, kênh bán hoặc cơ chế triển khai. Hãy xác định đâu là dữ liệu miền và đâu là quyết định điều phối.
+Avoid embedding policy selection inside `Order` if doing so forces the Aggregate to know about system configurations, sales channels, or deployment details. Distinguish domain facts from orchestration choices.
 
-### 4.3. Không chuyển hết trách nhiệm sang Policy
+### 4.3. Do Not Hand Over All Responsibility to the Policy
 
-Policy đánh giá điều kiện có thể hủy, nhưng Aggregate vẫn bảo vệ trạng thái và thay đổi của nó. Một thiết kế không tốt là để Policy tự đặt status hoặc sửa các thuộc tính private của Order thông qua các setter công khai.
+The Policy evaluates cancellation eligibility, while the Aggregate still protects its state and transitions. A poor design lets the Policy mutate `Order.status` or edit private fields through public setters.
 
-Luồng có thể là:
+A clean flow looks like:
 
-1. Application tải Order và dữ liệu cần thiết.
-2. Policy đánh giá điều kiện theo chính sách.
-3. Nếu được phép, Application gọi order.cancel(reason).
-4. Order kiểm tra bất biến của chính nó và chuyển trạng thái.
-5. Application lưu Aggregate.
+1. Application loads `Order` and required data.
+2. Policy evaluates eligibility per business policy.
+3. If allowed, Application invokes `order.cancel(reason)`.
+4. `Order` verifies its own invariants and transitions state.
+5. Application saves the Aggregate.
 
-Nếu điều kiện được đánh giá phụ thuộc trực tiếp vào trạng thái nội bộ của Order, có thể truyền một context bất biến được tạo từ Aggregate hoặc để Aggregate thực hiện phần kiểm tra thuộc quyền sở hữu của nó. Tránh duy trì hai nguồn sự thật có thể lệch nhau.
+If evaluated conditions depend directly on `Order`'s internal state, pass an immutable context produced by the Aggregate or let the Aggregate perform checks it owns. Avoid maintaining two sources of truth that can drift apart.
 
-## 5. Ví dụ: Specification chỉ khi predicate có giá trị độc lập
+## 5. Example: Specification Only When the Predicate Has Independent Value
 
-Giả sử một cửa hàng có điều kiện khách hàng được hưởng ưu đãi:
+Suppose a store defines customer loyalty eligibility:
 
-- Tài khoản đang hoạt động.
-- Khách đã xác minh email.
-- Tổng chi tiêu trong 12 tháng đạt ngưỡng.
+- Account is active.
+- Customer email is verified.
+- 12-month spend meets a threshold.
 
-Nếu điều kiện chỉ được dùng ở một nơi, có thể viết:
+If used in only one place, write:
 
 ~~~java
 public boolean isEligibleForLoyaltyBenefit(Customer customer) {
@@ -216,7 +216,7 @@ public boolean isEligibleForLoyaltyBenefit(Customer customer) {
 }
 ~~~
 
-Nếu điều kiện này được sử dụng ở nhiều use case, có thể có ý nghĩa độc lập và cần kết hợp với các điều kiện khác, một Specification sẽ hữu ích:
+If this condition appears across multiple use cases, carries independent meaning, and needs to be combined with other conditions, a Specification becomes useful:
 
 ~~~java
 public interface Specification<T> {
@@ -243,11 +243,11 @@ public final class EligibleForLoyaltyBenefit
 }
 ~~~
 
-Specification này có tên miền rõ ràng và có thể được kiểm thử độc lập. Tuy nhiên, việc tạo interface Specification tổng quát chỉ có ích khi có nhiều specification thực sự cần cùng một hợp đồng.
+This Specification has a clear domain name and can be unit-tested independently. Still, introducing a generic `Specification` interface pays off only when multiple specifications genuinely need the same contract.
 
-### 5.1. Kết hợp Specification
+### 5.1. Composing Specifications
 
-Khi nhiều điều kiện có thể được kết hợp theo nhu cầu, có thể bổ sung các phép AND, OR và NOT:
+When multiple conditions need to be combined dynamically, you can add AND, OR, and NOT combinators:
 
 ~~~java
 public final class AndSpecification<T> implements Specification<T> {
@@ -270,46 +270,46 @@ public final class AndSpecification<T> implements Specification<T> {
 }
 ~~~
 
-Đây là một ví dụ về Composite Specification. Chỉ nên thêm cơ chế kết hợp khi nhóm thực sự có các điều kiện độc lập cần tái sử dụng hoặc ghép theo nhiều cách. Nếu chỉ có một predicate ba điều kiện, lớp kết hợp sẽ làm tăng số lượng kiểu mà không tạo thêm giá trị.
+This is an example of Composite Specification. Add composition machinery only when the team genuinely has reusable independent conditions combined in multiple ways. For a single three-part predicate, wrapper classes inflate type counts without adding value.
 
-### 5.2. Specification dùng cho truy vấn và kiểm tra đối tượng
+### 5.2. Specifications for Querying vs. In-Memory Evaluation
 
-Một số cách triển khai Specification dùng cùng một khái niệm cho cả:
+Some Specification designs use the same concept for both:
 
-- Kiểm tra một đối tượng đã tải trong bộ nhớ.
-- Chuyển điều kiện thành truy vấn để tìm đối tượng trong cơ sở dữ liệu.
+- Evaluating an object already loaded in memory.
+- Translating conditions into database queries.
 
-Hai mục tiêu này có thể khác nhau đáng kể. Không nên giả định mọi Specification đều có thể chuyển thành SQL hoặc biểu thức ORM. Nếu cần truy vấn, có thể dùng query object hoặc query service riêng; nếu chỉ kiểm tra quy tắc miền, predicate trong bộ nhớ thường đủ.
+These two goals can diverge considerably. Never assume every Specification can translate into SQL or ORM expressions. For querying, a separate query object or query service often suffices; for domain rules, an in-memory predicate is usually enough.
 
-## 6. Dấu hiệu cho thấy abstraction đã đến lúc cần thiết
+## 6. Signs That Abstraction Is Finally Warranted
 
-Không có một con số cố định về số điều kiện hoặc số dòng code để quyết định khi nào phải tách Policy hay Specification. Hãy quan sát chi phí thay đổi và mức độ khó hiểu.
+There is no fixed threshold of conditions or lines of code dictating when to extract a Policy or Specification. Watch the cost of change and comprehension instead.
 
-| Tín hiệu | Có thể cần | Lý do |
+| Signal | What May Be Needed | Reason |
 | --- | --- | --- |
-| Cùng một quy tắc được sao chép ở nhiều nơi | Phương thức miền hoặc Policy dùng chung | Tránh các nơi diễn giải khác nhau. |
-| Quy tắc có nhiều biến thể được gọi tên trong nghiệp vụ | Policy hoặc Strategy | Mỗi biến thể có thể được hiểu và kiểm thử riêng. |
-| Predicate được tái sử dụng và kết hợp | Specification | Điều kiện có ý nghĩa độc lập. |
-| Quy tắc thay đổi thường xuyên theo thời gian hoặc khu vực | Policy có dữ liệu cấu hình hoặc phiên bản | Tách chính sách khỏi logic ổn định. |
-| Người không phát hành code cần chỉnh quy tắc | Cấu hình hoặc Rule Engine có kiểm soát | Thay đổi được quản trị theo quy trình riêng. |
-| Cần giải thích và lưu lịch sử quyết định | Decision result, audit hoặc Rule Engine | Có thể truy vết quy tắc và dữ liệu đầu vào. |
-| Có thứ tự ưu tiên và xung đột giữa nhiều quy tắc | Bộ đánh giá chuyên biệt | Cần định nghĩa rõ cách giải quyết xung đột. |
+| Same rule copied across multiple places | Shared domain method or Policy | Avoid divergent interpretations |
+| Rule has multiple named business variants | Policy or Strategy | Each variant can be understood and tested separately |
+| Predicate is reused and composed | Specification | Condition carries independent meaning |
+| Rule changes frequently by time or region | Config-backed or versioned Policy | Separate policy data from stable logic |
+| Non-developers need to edit rules | Controlled configuration or Rule Engine | Changes governed by an independent workflow |
+| Decisions require explanation and history | Decision result, audit, or Rule Engine | Trace applied rules and inputs |
+| Rules have precedence and conflicts | Dedicated rule evaluator | Conflict resolution must be explicit |
 
-Một dấu hiệu đơn lẻ chưa đủ để chọn Rule Engine. Ví dụ, một ngưỡng có thể thay đổi theo cấu hình không nhất thiết cần rule engine; một bảng cấu hình được xác thực và có ngày hiệu lực có thể đủ.
+A single signal does not automatically justify a Rule Engine. For example, a configurable threshold does not need a rule engine; a validated configuration table with effective dates is often enough.
 
-## 7. Tiến hóa từng bước thay vì xây bộ máy từ đầu
+## 7. Evolve Incrementally Instead of Building Machinery Upfront
 
-Một cách tiếp cận an toàn là bắt đầu với quy tắc trực tiếp và nâng cấp khi có bằng chứng về độ phức tạp.
+A safe approach starts with direct rules and upgrades only upon concrete evidence of complexity.
 
-### Giai đoạn 1: Quy tắc cục bộ
+### Stage 1: Local Rule
 
-Đặt điều kiện trong phương thức của Entity, Value Object hoặc Domain Service sở hữu nó. Dùng tên phương thức rõ và kiểm thử các trường hợp chính.
+Place the condition inside the owning Entity, Value Object, or Domain Service method. Use clear naming and test key cases.
 
-Ví dụ: Order kiểm tra trạng thái hiện tại trước khi cho phép hủy.
+Example: `Order` checks its current state before allowing cancellation.
 
-### Giai đoạn 2: Trích xuất phương thức có tên
+### Stage 2: Extract a Named Method
 
-Khi điều kiện dài hoặc khó đọc, tách thành phương thức private hoặc phương thức truy vấn có tên miền:
+When a condition grows long or hard to read, extract a private or domain-named query method:
 
 ~~~java
 private boolean canBeCancelledBeforeShipment() {
@@ -318,17 +318,17 @@ private boolean canBeCancelledBeforeShipment() {
 }
 ~~~
 
-Đây vẫn là cách đơn giản, không cần tạo một abstraction riêng.
+This stays simple without creating a separate abstraction.
 
-### Giai đoạn 3: Tách Policy hoặc Specification
+### Stage 3: Extract a Policy or Specification
 
-Khi quy tắc được tái sử dụng, có nhiều biến thể hoặc cần kiểm thử và quản lý độc lập, chuyển nó thành một Policy hoặc Specification có tên rõ ràng. Chỉ trích xuất phần quy tắc thực sự có ý nghĩa chung; không tạo framework tổng quát trước khi cần.
+When a rule is reused, gains variants, or needs independent testing and management, extract it into a clearly named Policy or Specification. Extract only the rule that carries shared meaning; avoid building a generic framework prematurely.
 
-### Giai đoạn 4: Đưa dữ liệu chính sách ra cấu hình
+### Stage 4: Externalize Policy Data to Configuration
 
-Nếu chỉ các tham số như ngưỡng, tỷ lệ hoặc thời hạn thay đổi, có thể lưu chúng trong cấu hình có kiểu, kiểm tra hợp lệ và có hiệu lực rõ ràng. Không cần chuyển toàn bộ logic sang một ngôn ngữ quy tắc.
+If only parameters such as thresholds, rates, or deadlines change, store them in typed, validated configuration with clear effective periods. There is no need to move entire logic into a rule language.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record LoyaltyPolicyConfig(
@@ -339,66 +339,66 @@ public record LoyaltyPolicyConfig(
 ) {}
 ~~~
 
-Cần xác định phiên bản cấu hình được dùng cho từng quyết định để tránh cùng một giao dịch bị tính lại theo chính sách mới ngoài ý muốn.
+Track which configuration version applied to each decision so existing transactions are not unexpectedly recalculated under newer policies.
 
-### Giai đoạn 5: Rule Engine khi quản trị quy tắc trở thành yêu cầu
+### Stage 5: Rule Engine When Rule Governance Becomes a Requirement
 
-Chỉ cân nhắc Rule Engine khi tổ chức thực sự cần:
+Consider a Rule Engine only when the organization genuinely requires:
 
-- Nhiều quy tắc do các vai trò nghiệp vụ quản lý.
-- Thay đổi quy tắc độc lập với chu kỳ triển khai.
-- Phiên bản, ngày hiệu lực và lịch sử thay đổi.
-- Thứ tự ưu tiên hoặc giải quyết xung đột.
-- Giải thích kết quả và truy vết quy tắc đã áp dụng.
-- Kiểm thử, phê duyệt và triển khai cấu hình an toàn.
+- Numerous rules managed by business roles.
+- Rule changes decoupled from deployment cycles.
+- Versioning, effective dates, and change histories.
+- Priority ordering or conflict resolution.
+- Decision explainability and rule traceability.
+- Safe testing, approval, and rollout of rule configurations.
 
-Đây là một năng lực sản phẩm và vận hành, không chỉ là thêm một thư viện.
+This is a product and operational capability, not merely adding a library.
 
 ~~~mermaid
 flowchart TD
-    A[Phát sinh quy tắc nghiệp vụ] --> B{Quy tắc đơn giản và cục bộ?}
-    B -->|Có| C[Giữ điều kiện trong Entity hoặc Domain Service]
-    B -->|Không| D{Có ý nghĩa độc lập hoặc được tái sử dụng?}
-    D -->|Có| E[Tách Policy hoặc Specification]
-    D -->|Không| F[Làm rõ lại trách nhiệm và dữ liệu]
-    E --> G{Chỉ tham số thay đổi?}
-    G -->|Có| H[Đưa tham số vào cấu hình có kiểm soát]
-    G -->|Không| I{Cần quản trị nhiều quy tắc độc lập?}
-    I -->|Không| J[Giữ Policy/Specification trong code]
-    I -->|Có| K[Đánh giá Rule Engine và quy trình quản trị]
+    A[New business rule arises] --> B{Simple and local rule?}
+    B -->|Yes| C[Keep condition in Entity or Domain Service]
+    B -->|No| D{Independent meaning or reused?}
+    D -->|Yes| E[Extract Policy or Specification]
+    D -->|No| F[Clarify responsibilities and data]
+    E --> G{Only parameters change?}
+    G -->|Yes| H[Put parameters in controlled configuration]
+    G -->|No| I{Need to govern many rules independently?}
+    I -->|No| J[Keep Policy/Specification in code]
+    I -->|Yes| K[Evaluate Rule Engine and governance workflow]
 ~~~
 
-## 8. Cấu hình không đồng nghĩa với Rule Engine
+## 8. Configuration Is Not Synonymous with a Rule Engine
 
-Một lỗi phổ biến là xem mọi quy tắc có thể thay đổi là cần một rule engine. Thực tế có nhiều mức giải pháp:
+A common mistake is assuming every changeable rule requires a rule engine. In reality, several tiers of solutions exist:
 
-| Nhu cầu | Giải pháp thường đủ |
+| Need | Usually Sufficient Solution |
 | --- | --- |
-| Một ngưỡng cố định trong chính sách | Hằng số có tên trong Domain. |
-| Ngưỡng thay đổi theo môi trường | Configuration có kiểu và validation. |
-| Tỷ lệ thay đổi theo thời gian | Bảng chính sách có effective date và version. |
-| Chọn một trong vài chiến lược đã biết | Strategy hoặc Policy implementation. |
-| Kết hợp nhiều predicate có ý nghĩa độc lập | Specification và composition vừa đủ. |
-| Người dùng nghiệp vụ tự tạo điều kiện và hành động phức tạp | Rule Engine có quản trị, kiểm thử và audit. |
+| Fixed threshold in a policy | Named constant in the Domain |
+| Threshold varying by environment | Typed, validated configuration |
+| Rate varying over time | Policy table with effective date and version |
+| Choosing among a few known strategies | Strategy or Policy implementations |
+| Combining multiple independently meaningful predicates | Specification with modest composition |
+| Business users authoring complex conditions and actions | Rule Engine with governance, testing, and auditing |
 
-Ví dụ, nếu tỷ lệ chiết khấu GOLD thay đổi từ 7% thành 8%, một cấu hình có phiên bản có thể đáp ứng. Nếu người dùng nghiệp vụ cần tự tạo các luật như “khách thuộc khu vực A, mua nhóm sản phẩm B, tổng tiền trong khoảng C, trừ D nếu điều kiện E đúng, trừ F nếu điều kiện G đúng”, với thứ tự và ngày hiệu lực khác nhau, nhu cầu đã tiến gần một rule engine.
+For example, if the GOLD discount changes from 7% to 8%, versioned configuration handles it. When business users must author rules like "customers in region A, buying product group B, with subtotal in range C, deduct D if E holds, deduct F if G holds" with varying precedence and effective dates, needs approach a rule engine.
 
-### 8.1. Cấu hình phải được xác thực
+### 8.1. Configuration Must Be Validated
 
-Ngay cả cấu hình đơn giản cũng cần kiểm tra:
+Even simple configuration requires checks:
 
-- Giá trị có nằm trong phạm vi hợp lệ không?
-- Ngày bắt đầu có trước ngày kết thúc không?
-- Có khoảng thời gian hiệu lực bị chồng lấn không?
-- Đơn vị tiền tệ hoặc đơn vị đo có nhất quán không?
-- Khi thiếu cấu hình thì hệ thống dùng giá trị mặc định hay từ chối?
-- Quyết định đang xử lý có dùng cùng một phiên bản chính sách không?
+- Are values within valid bounds?
+- Is the start date before the end date?
+- Are there overlapping effective periods?
+- Are currencies or measurement units consistent?
+- When configuration is missing, does the system fall back to a default or reject?
+- Does an in-flight decision use a single consistent policy version?
 
-Không nên đọc cấu hình tùy ý ở mọi nơi rồi để mỗi lớp tự hiểu ý nghĩa. Hãy chuyển cấu hình thành một đối tượng có kiểu và giao nó cho thành phần chịu trách nhiệm áp dụng chính sách.
+Avoid reading raw configuration ad hoc everywhere and letting each class interpret it differently. Parse configuration into a typed object and pass it to the component applying the policy.
 
-## 9. Quản lý nhiều biến thể mà không xây framework quá sớm
+## 9. Managing Multiple Variants Without Building a Premature Framework
 
-Khi có một vài biến thể rõ ràng, Strategy/Policy có thể đủ. Ví dụ:
+When there are a few clear variants, Strategy/Policy suffices. Example:
 
 ~~~java
 public interface ShippingCostPolicy {
@@ -436,65 +436,65 @@ public final class WeightBasedShippingPolicy implements ShippingCostPolicy {
 }
 ~~~
 
-Hai implementation được gọi tên theo chính sách cụ thể. Application hoặc một factory đơn giản có thể chọn implementation theo loại dịch vụ. Chưa cần registry động, rule parser hoặc DSL nếu số biến thể ít và được kiểm soát bởi code.
+Both implementations are named after specific policies. The application or a simple factory selects the implementation by service type. Dynamic registries, rule parsers, or DSLs are unnecessary while variants are few and code-controlled.
 
-Khi số biến thể tăng, trước tiên hãy tìm xem chúng thực sự khác nhau ở đâu. Có thể chúng chỉ khác tham số, có thể chúng là các chính sách độc lập, hoặc có thể nhiều điều kiện đang bị trộn trong cùng một chính sách. Chọn cấu trúc nhỏ nhất phản ánh được sự khác biệt đó.
+As variants grow, first examine where they truly differ. Perhaps they only differ by parameters, perhaps they are independent policies, or perhaps distinct conditions were tangled into one policy. Choose the smallest structure reflecting that difference.
 
-## 10. Tránh lạm dụng Specification
+## 10. Avoid Overusing Specifications
 
-Specification là một mẫu hữu ích nhưng có thể bị dùng quá mức:
+Specification is a useful pattern, yet easily over-applied:
 
-### 10.1. Một if đơn giản bị bọc qua nhiều lớp
+### 10.1. Wrapping a Simple `if` Through Many Layers
 
-Nếu cần đi qua một factory, interface, implementation và evaluator chỉ để kiểm tra một điều kiện, abstraction có thể không đáng giá. Hãy giữ biểu thức tại nơi có ý nghĩa.
+If checking a single condition requires traversing a factory, interface, implementation, and evaluator, the abstraction costs too much. Keep the expression where it naturally belongs.
 
-### 10.2. Mọi predicate đều trở thành Specification
+### 10.2. Turning Every Predicate into a Specification
 
-Không phải mọi phương thức boolean đều cần một lớp riêng. Một điều kiện nội bộ chỉ dùng một lần có thể là phương thức private hoặc getter có tên rõ.
+Not every boolean method needs its own class. A single-use internal check can be a private method or clearly named query method.
 
-### 10.3. Specification biết quá nhiều về hạ tầng
+### 10.3. Specifications Knowing Too Much About Infrastructure
 
-Một Specification miền không nên phụ thuộc EntityManager, SQL hoặc HTTP. Nếu cần kiểm tra dữ liệu bên ngoài, Application tải dữ liệu trước hoặc dùng một abstraction phù hợp; đừng biến Specification thành nơi thực hiện truy vấn tùy tiện.
+A domain Specification should not depend on `EntityManager`, SQL, or HTTP. If external data must be checked, the application loads it first or uses a clean abstraction; do not turn Specifications into ad-hoc query runners.
 
-### 10.4. Kết hợp điều kiện mà không rõ ý nghĩa
+### 10.4. Combining Conditions Without Clear Meaning
 
-Một biểu thức AND/OR phức tạp có thể hợp lệ về mặt kỹ thuật nhưng khó hiểu với nghiệp vụ. Hãy đặt tên cho nhóm điều kiện có ý nghĩa, chẳng hạn EligibleForPremiumShipping, thay vì để người đọc giải mã một cây boolean sâu.
+A complex AND/OR expression may be technically valid yet opaque to the business. Name meaningful condition groups—such as `EligibleForPremiumShipping`—rather than making readers decode a deep boolean tree.
 
-### 10.5. Trộn Specification dùng trong bộ nhớ với truy vấn database
+### 10.5. Mixing In-Memory Specifications with Database Queries
 
-Một predicate Java không nhất thiết chuyển được thành SQL. Nếu có nhu cầu truy vấn phức tạp, hãy thiết kế query model riêng thay vì hứa rằng mọi Specification đều có thể chạy ở mọi nơi.
+A Java predicate does not automatically translate to SQL. For complex querying needs, design a dedicated query model rather than promising every Specification runs everywhere.
 
-## 11. Kiểm thử quy tắc ở mức phù hợp
+## 11. Testing Rules at the Right Level
 
-Mức abstraction càng cao không tự động làm kiểm thử tốt hơn. Kiểm thử cần tập trung vào hành vi nghiệp vụ và các trường hợp biên.
+Higher abstraction does not automatically produce better tests. Tests should focus on business behavior and edge cases.
 
-Với điều kiện đơn giản:
+For direct conditions:
 
-- Kiểm tra trạng thái được phép.
-- Kiểm tra trạng thái bị từ chối.
-- Kiểm tra trạng thái không thay đổi khi hành động thất bại.
+- Verify allowed states.
+- Verify rejected states.
+- Verify state remains unchanged when an action fails.
 
-Với Policy:
+For Policies:
 
-- Kiểm tra từng biến thể chính sách.
-- Kiểm tra ngưỡng, ngoại lệ và kết quả.
-- Kiểm tra phiên bản hoặc thời điểm hiệu lực nếu có.
+- Test each policy variant.
+- Test thresholds, exceptions, and outcomes.
+- Test versions or effective timestamps if applicable.
 
-Với Specification:
+For Specifications:
 
-- Kiểm tra predicate đúng và sai.
-- Kiểm tra phép AND/OR/NOT nếu thực sự được dùng.
-- Kiểm tra các trường hợp biên và dữ liệu thiếu.
+- Test true and false predicates.
+- Test AND/OR/NOT operations if actually used.
+- Test edge cases and missing data.
 
-Với Rule Engine:
+For Rule Engines:
 
-- Kiểm tra từng rule và bộ quy tắc kết hợp.
-- Kiểm tra thứ tự ưu tiên, xung đột và trường hợp không có rule phù hợp.
-- Kiểm tra phiên bản, phê duyệt và rollback cấu hình.
-- Kiểm tra khả năng giải thích vì sao một kết quả được chọn.
-- Kiểm tra hiệu năng và giới hạn tài nguyên khi tập quy tắc lớn.
+- Test individual rules and combined rule sets.
+- Test priority ordering, conflicts, and no-match handling.
+- Test versioning, approvals, and configuration rollback.
+- Test decision explainability for why an outcome was chosen.
+- Test performance and resource limits under large rule sets.
 
-Ví dụ JUnit cho quy tắc hủy đơn trực tiếp:
+Example JUnit test for direct order cancellation rules:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -527,84 +527,84 @@ class OrderCancellationTest {
 }
 ~~~
 
-Các factory và kiểu dữ liệu trong ví dụ được giả định thuộc mô hình Order. Điều quan trọng là kiểm thử thể hiện được chính sách được xác nhận, không phụ thuộc việc quy tắc được viết trong if hay trong một lớp Specification.
+Factories and data types in the example are assumed to belong to the `Order` model. What matters is that tests validate the business policy regardless of whether the rule sits in an `if` statement or a Specification class.
 
-## 12. Những sai lầm thường gặp
+## 12. Common Mistakes
 
-### 12.1. Xây Rule Engine trước khi có nhu cầu
+### 12.1. Building a Rule Engine Before It Is Needed
 
-Một vài điều kiện ổn định không cần hệ thống quản lý rule, DSL hoặc giao diện cấu hình. Hãy bắt đầu từ mã miền đơn giản và quan sát chi phí thay đổi.
+A few stable conditions do not warrant a rule management system, DSL, or config UI. Start with simple domain code and observe the cost of change.
 
-### 12.2. Trừu tượng hóa chỉ để tránh if/else
+### 12.2. Abstracting Just to Avoid `if/else`
 
-If/else không phải vấn đề tự thân. Nếu điều kiện ngắn, có tên rõ và thuộc đúng nơi, nó có thể là biểu đạt tốt nhất của quy tắc.
+`if/else` is not inherently bad. When a condition is short, well-named, and placed in the right owner, it can be the clearest expression of a rule.
 
-### 12.3. Đưa quy tắc vào cấu hình mà không có quản trị
+### 12.3. Moving Rules to Configuration Without Governance
 
-Cho phép sửa ngưỡng hoặc điều kiện trực tiếp trong database mà không có validation, version, quyền và audit có thể tạo rủi ro lớn hơn việc giữ quy tắc trong code.
+Allowing direct database edits to thresholds or conditions without validation, versioning, permissions, and auditing introduces greater risk than keeping rules in code.
 
-### 12.4. Tạo một Policy chung cho nhiều quy tắc không liên quan
+### 12.4. Creating One Generic Policy for Unrelated Rules
 
-Một lớp BusinessPolicy với hàng chục phương thức không tạo ra mô hình rõ ràng. Hãy nhóm theo khái niệm nghiệp vụ có ý nghĩa.
+A `BusinessPolicy` class with dozens of unrelated methods yields no clarity. Group by meaningful domain concepts.
 
-### 12.5. Nhầm Policy với Specification
+### 12.5. Confusing Policy with Specification
 
-Policy thường diễn đạt cách ra quyết định hoặc hành vi theo chính sách; Specification thường diễn đạt một điều kiện. Có thể dùng cả hai cùng nhau, nhưng không cần ép mọi quy tắc vào một mẫu.
+A Policy typically expresses decision-making or policy-driven behavior; a Specification expresses a condition. They can work together, yet not every rule must be forced into one pattern.
 
-### 12.6. Để Application Service sở hữu mọi điều kiện miền
+### 12.6. Letting Application Services Own All Domain Conditions
 
-Khi điều kiện bảo vệ bất biến của Aggregate, nó cần được kiểm tra tại Aggregate. Application có thể phối hợp dữ liệu và chọn policy, nhưng không nên là nơi duy nhất bảo vệ trạng thái.
+When a condition protects an Aggregate invariant, enforce it in the Aggregate. The Application layer can gather data and select policies, yet should not be the sole guardian of valid state.
 
-### 12.7. Để Policy tự sửa Aggregate
+### 12.7. Letting Policies Mutate Aggregates Directly
 
-Policy nên trả về quyết định hoặc kết quả nghiệp vụ. Aggregate vẫn kiểm soát thay đổi trạng thái thông qua hành vi của chính nó.
+A Policy should return a decision or business outcome. The Aggregate retains control over state changes through its own behavior.
 
-### 12.8. Không xác định ai sở hữu chính sách
+### 12.8. Not Clarifying Who Owns the Policy
 
-Một quy tắc có thể liên quan đến nhiều Bounded Context. Cần xác định Context nào sở hữu ý nghĩa và quyết định; không tạo một thư viện quy tắc dùng chung làm mờ ranh giới ngôn ngữ.
+A rule may touch multiple Bounded Contexts. Identify which Context owns its meaning and decision; avoid shared rule libraries that blur language boundaries.
 
-## 13. Quy trình quyết định mức độ thiết kế
+## 13. Process for Deciding Design Complexity
 
-Khi gặp một quy tắc mới, nhóm có thể dùng các câu hỏi sau:
+When encountering a new rule, ask:
 
-1. Quy tắc này thuộc Aggregate hoặc Value Object nào?
-2. Có phải một điều kiện ngắn, ổn định và chỉ dùng ở một nơi không?
-3. Nếu điều kiện dài, có thể đặt tên cho một phương thức để làm rõ ý nghĩa không?
-4. Quy tắc có được tái sử dụng hoặc có nhiều biến thể nghiệp vụ được gọi tên không?
-5. Nó là một quyết định theo Policy hay một predicate phù hợp với Specification?
-6. Chỉ tham số thay đổi hay cả logic và cấu trúc quy tắc thay đổi?
-7. Ai cần thay đổi quy tắc: đội phát triển hay người dùng nghiệp vụ?
-8. Có cần version, ngày hiệu lực, audit, giải thích và phê duyệt không?
-9. Chi phí vận hành Rule Engine có nhỏ hơn lợi ích mà tổ chức nhận được không?
+1. Which Aggregate or Value Object owns this rule?
+2. Is it a short, stable condition used in only one place?
+3. If long, can extracting a named method clarify its meaning?
+4. Is the rule reused or split into named business variants?
+5. Is it a Policy-based decision or a predicate suited to a Specification?
+6. Do only parameters change, or do logic and rule structure also change?
+7. Who needs to change the rule: developers or business users?
+8. Are versioning, effective dates, auditing, explainability, and approvals required?
+9. Do the operational costs of a Rule Engine outweigh the value it provides?
 
-Kết quả có thể là:
+Possible outcomes include:
 
-- Giữ if/else hoặc switch trong mô hình.
-- Trích xuất một phương thức có tên rõ.
-- Tách một Policy hoặc Domain Service.
-- Tạo Specification khi predicate có ý nghĩa độc lập.
-- Dùng cấu hình có kiểu và version.
-- Chọn Rule Engine khi quản trị quy tắc đã trở thành một yêu cầu thực sự.
+- Keep `if/else` or `switch` inside the model.
+- Extract a clearly named method.
+- Extract a Policy or Domain Service.
+- Create a Specification when the predicate holds independent meaning.
+- Use typed, versioned configuration.
+- Adopt a Rule Engine when rule governance becomes an explicit requirement.
 
-Không cần đi qua tất cả các mức. Hãy chọn mức đơn giản nhất đáp ứng nhu cầu hiện tại mà vẫn giữ đường tiến hóa hợp lý.
+You do not need to climb every level. Pick the simplest level satisfying current needs while keeping a clean path to evolve.
 
-## 14. Checklist giới hạn bộ máy quy tắc
+## 14. Checklist for Limiting Rule Machinery
 
-- [ ] Quy tắc được đặt tại đúng chủ sở hữu nghiệp vụ.
-- [ ] Một điều kiện đơn giản không bị bọc qua nhiều lớp không cần thiết.
-- [ ] If/else hoặc switch được dùng khi chúng là biểu đạt dễ hiểu nhất.
-- [ ] Policy chỉ được tách khi có chính sách hoặc biến thể có ý nghĩa độc lập.
-- [ ] Specification chỉ được tách khi predicate có giá trị tái sử dụng hoặc kết hợp.
-- [ ] Rule Engine chỉ được cân nhắc khi có nhu cầu quản trị quy tắc độc lập.
-- [ ] Cấu hình có kiểu, validation, version và thời điểm hiệu lực khi cần.
-- [ ] Aggregate vẫn bảo vệ các bất biến của nó.
-- [ ] Quy tắc có kiểm thử cho trường hợp đúng, sai và biên.
-- [ ] Có thể giải thích vì sao một quyết định được đưa ra ở mức phù hợp.
-- [ ] Chi phí vận hành abstraction không vượt giá trị mà nó mang lại.
-- [ ] Có thể tách dần khi quy tắc thực sự trở nên phức tạp.
+- [ ] The rule resides on its true business owner.
+- [ ] Simple conditions are not wrapped in unnecessary layers.
+- [ ] `if/else` or `switch` is used when it is the clearest expression.
+- [ ] Policies are extracted only when independent policy semantics or variants exist.
+- [ ] Specifications are extracted only when predicates warrant reuse or composition.
+- [ ] Rule Engines are considered only when independent rule governance is needed.
+- [ ] Configuration is typed, validated, versioned, and time-bounded when applicable.
+- [ ] Aggregates continue protecting their invariants.
+- [ ] Rules are tested for satisfied, unsatisfied, and boundary cases.
+- [ ] Decisions are explainable at an appropriate level of detail.
+- [ ] Operational overhead of abstractions does not exceed their value.
+- [ ] Rules can be extracted incrementally if complexity grows.
 
-## 15. Kết luận
+## 15. Conclusion
 
-DDD cung cấp Policy và Specification để mô hình hóa quy tắc nghiệp vụ, nhưng không yêu cầu mọi điều kiện phải trở thành một đối tượng hoặc một phần của bộ máy quy tắc. Khi quy tắc còn ngắn, ổn định và thuộc một Aggregate, một phương thức trực tiếp thường là lựa chọn rõ ràng. Khi chính sách có biến thể, được tái sử dụng hoặc cần quản lý độc lập, có thể tách Policy hoặc Specification. Cấu hình có kiểu đủ cho nhiều trường hợp chỉ thay đổi tham số; Rule Engine chỉ phù hợp khi tổ chức cần quản trị một tập quy tắc phức tạp theo quy trình riêng.
+DDD provides Policy and Specification to model business rules, yet does not demand turning every condition into an object or part of a rule engine. When a rule is short, stable, and scoped to one Aggregate, a direct method is usually clearest. When policies gain variants, reuse, or independent governance needs, extracting Policies or Specifications makes sense. Typed configuration handles many parameter-only changes; a Rule Engine is warranted only when the organization must govern complex rule sets through a dedicated workflow.
 
-Hãy để độ phức tạp nghiệp vụ dẫn dắt mức độ trừu tượng. Bắt đầu đơn giản, đặt quy tắc đúng nơi, kiểm thử hành vi và chỉ nâng cấp cấu trúc khi có tín hiệu cụ thể. Cách tiếp cận này giữ cho mô hình dễ đọc hôm nay mà vẫn có khả năng tiến hóa khi nhu cầu thay đổi.
+Let domain complexity guide your level of abstraction. Start simple, place rules on the right owner, test behavior thoroughly, and introduce structure only upon concrete signals. That keeps the model readable today while remaining adaptable as business needs evolve.

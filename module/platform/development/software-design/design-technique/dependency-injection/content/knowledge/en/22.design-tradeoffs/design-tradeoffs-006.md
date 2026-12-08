@@ -1,85 +1,85 @@
-# Cân bằng khả năng mở rộng với tránh khái quát hóa sớm
+# Balancing Extensibility with Avoiding Premature Generalization
 
-## 1. Hai cực đoan thường gặp khi thiết kế DI
+## 1. Two common extremes when designing DI
 
-Một ứng dụng mới chỉ có một nơi gửi thông báo. Người viết có thể chọn một trong hai cực đoan:
+A new application currently sends notifications in only one way. The author might pick one of two extremes:
 
-- **Đóng cứng mọi thứ:** service tự `new SmtpClient()`, đọc cấu hình và mở kết nối. Khi cần đổi sang nhà cung cấp khác, phải sửa service, kéo theo nhiều test.
-- **Khái quát hóa mọi thứ từ ngày đầu:** tạo `NotificationProviderFactoryRegistry`, `AbstractNotificationStrategy`, plugin loader, nhiều lớp adapter, cấu hình scope phức tạp, dù chưa có một nhu cầu thay thế cụ thể.
+- **Hard-code everything:** The service calls `new SmtpClient()`, reads configuration, and opens connections itself. When switching to another provider later, the service must change, dragging many tests along with it.
+- **Generalize everything from day one:** Create `NotificationProviderFactoryRegistry`, `AbstractNotificationStrategy`, a plugin loader, multiple adapter layers, and intricate scope configurations, even before any concrete need to swap exists.
 
-Cả hai đều làm tăng chi phí thay đổi. Một bên làm tương lai khó mở rộng; bên kia bắt cả đội trả chi phí của một tương lai có thể không bao giờ đến.
+Both increase the cost of change. One makes future extension hard; the other forces the team to pay today for a future that may never arrive.
 
-Trong chương **Đánh đổi thiết kế** của module **Dependency Injection (DI)**, mục tiêu là chọn **mức trừu tượng hóa vừa đủ ở hiện tại** nhưng giữ những điểm thay đổi có xác suất hoặc tác động đáng kể. Ta dùng **constructor injection**, **composition root**, kiểm thử bằng **Java thuần**, rồi mới cân nhắc DI container. Những lựa chọn ấy phục vụ **Inversion of Control (IoC)**: tách việc *sử dụng dependency* khỏi việc *chọn, tạo và lắp ghép dependency*, chứ không phải tăng số lượng interface bằng mọi giá.
+In the **Design Tradeoffs** chapter of the **Dependency Injection (DI)** module, the goal is to pick **just enough abstraction for today** while keeping variation points that have significant probability or impact. We use **constructor injection**, a **composition root**, and **plain Java** testing before considering a DI container. These choices serve **Inversion of Control (IoC)**: separating *using dependencies* from *selecting, creating, and assembling dependencies*, rather than maximizing the number of interfaces at any cost.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **khả năng mở rộng thực sự** với **khái quát hóa dựa trên giả định**.
-2. Chọn đúng vị trí cần abstraction, constructor injection, factory, decorator hoặc container.
-3. Giữ composition root đủ đơn giản để đọc và kiểm thử, nhưng không trộn hạ tầng vào nghiệp vụ.
-4. Thiết kế theo hướng tiến hóa: bắt đầu đơn giản, thêm điểm mở rộng khi có bằng chứng.
-5. Xem xét scope, ownership, concurrency và chi phí vận hành khi thêm biến thể triển khai.
+1. Distinguish **real extensibility** from **speculative generalization**.
+2. Choose the right places for abstractions, constructor injection, factories, decorators, or containers.
+3. Keep the composition root simple enough to read and test without mixing infrastructure into business logic.
+4. Design evolutionarily: start simple, and add extension points when evidence warrants them.
+5. Account for scope, ownership, concurrency, and operational cost when adding implementation variants.
 
-## 2. “Mở rộng được” không đồng nghĩa “có nhiều lớp”
+## 2. "Extensible" does not mean "having many layers"
 
-**Khả năng mở rộng (extensibility)** là năng lực đáp ứng một thay đổi dự kiến mà không buộc sửa lan rộng những phần không liên quan. Một hệ thống mở rộng tốt thường có:
+**Extensibility** is the ability to accommodate anticipated changes without forcing widespread edits across unrelated code. A well-extensible system usually has:
 
-- Các **hợp đồng có ý nghĩa** ổn định cho nghiệp vụ.
-- Những **quyết định dễ thay đổi** được tập trung tại ranh giới thích hợp.
-- Test có thể thay cộng tác viên bên ngoài mà không cần dựng toàn bộ hạ tầng.
-- Rõ ràng về **scope, ownership và vòng đời** khi thay một hiện thực.
+- Stable, **meaningful contracts** for business logic.
+- **Volatile decisions** concentrated at appropriate boundaries.
+- Tests able to swap external collaborators without booting real infrastructure.
+- Clarity around **scope, ownership, and lifecycle** when swapping implementations.
 
-**Khái quát hóa sớm (premature generalization)** xảy ra khi ta tạo một cơ chế tổng quát trước khi hiểu đủ các biến thể thực tế. Dấu hiệu thường là rất nhiều interface chỉ có một implementation, factory chỉ trả về một class, cấu hình tùy chọn không ai dùng, hoặc một “framework nội bộ” phức tạp hơn bài toán ban đầu.
+**Premature generalization** occurs when you build a generic mechanism before understanding actual variations. Warning signs include many single-implementation interfaces, factories returning only one class, unused optional configs, or an "internal framework" more complex than the original problem.
 
-Đừng hiểu nguyên tắc **YAGNI — You Aren't Gonna Need It** là “không được tạo interface cho đến khi có hai implementation”. Có những ranh giới đáng tách ngay từ đầu, chẳng hạn **database, hệ thống thanh toán, email hoặc đồng hồ**: các cộng tác viên ấy có tác dụng bên ngoài, độc lập với luật nghiệp vụ, cần được thay bằng fake khi kiểm thử hoặc có vòng đời riêng.
+Do not misread **YAGNI — You Aren't Gonna Need It** as "never create an interface until you have two implementations." Some boundaries are worth separating upfront, such as **databases, payment gateways, email senders, or clocks**: those collaborators have external side effects, are independent of business rules, need fakes in tests, or have their own lifecycles.
 
-Ngược lại, không phải mọi lớp thuần tính toán đều cần một interface chỉ vì đang dùng DI.
+Conversely, not every pure computation class needs an interface merely because you are using DI.
 
-### 2.1. Phân biệt bốn loại chi phí
+### 2.1. Distinguishing four kinds of cost
 
-| Chi phí | Nếu thiết kế quá cứng | Nếu khái quát hóa quá sớm |
+| Cost | If design is too rigid | If prematurely generalized |
 | --- | --- | --- |
-| **Thay đổi nghiệp vụ** | Phải sửa nhiều lớp gắn với adapter cụ thể | Phải hiểu nhiều tầng ủy quyền để sửa một quy tắc |
-| **Đọc và debug** | Khó tách trách nhiệm, phụ thuộc bị giấu | Khó theo dõi đường gọi qua registry/factory/strategy không cần thiết |
-| **Kiểm thử** | Test chạm DB, mạng, thời gian thật | Test phải cấu hình graph lớn dù chỉ kiểm tra một phép tính |
-| **Vận hành và vòng đời** | Resource bị tạo/đóng ở nhiều chỗ | Nhiều scope, wrapper và binding khiến ownership khó kiểm soát |
+| **Business changes** | Must edit many classes coupled to concrete adapters | Must trace multiple delegation layers to change one rule |
+| **Reading and debugging** | Hard to separate concerns; dependencies are hidden | Hard to follow call paths through unnecessary registries/factories/strategies |
+| **Testing** | Tests touch DB, network, or real wall clock | Tests must assemble a large graph just to check one calculation |
+| **Operations and lifecycle** | Resources created/closed in scattered places | Multiple scopes, wrappers, and bindings obscure ownership |
 
-Vì vậy **số dòng code nhỏ nhất** cũng không phải thước đo duy nhất. Cần cân bằng chi phí hiện tại, chi phí thay đổi được dự báo hợp lý và mức độ rủi ro nếu chọn sai.
+Thus, **fewest lines of code** is not the sole metric either. Balance today's cost, reasonably foreseeable change costs, and the risk of getting the boundary wrong.
 
-## 3. Đặt câu hỏi trước khi thêm abstraction
+## 3. Questions to ask before adding an abstraction
 
-Một abstraction đáng tạo thường trả lời một nhu cầu đã quan sát được:
+A worthwhile abstraction usually answers an observed need:
 
-| Câu hỏi | Bằng chứng nên xem xét | Hướng thiết kế |
+| Question | Evidence to inspect | Design direction |
 | --- | --- | --- |
-| Chỗ này là **ranh giới hạ tầng** hay logic thuần? | Gọi DB, HTTP, file, đồng hồ, hệ thống ngoài | Cân nhắc port/interface hoặc API JDK có sẵn như `Clock` |
-| Có **ít nhất hai biến thể thực sự** cần thay nhau? | Yêu cầu chọn email/SMS, adapter local/production | Giữ contract chung; chọn hiện thực tại composition root |
-| Điểm thay đổi này có **lý do thay đổi độc lập**? | Một chính sách giá đổi không nên sửa vận chuyển | Tách class/cohesive collaborator có trách nhiệm riêng |
-| Test cần cô lập **tác dụng bên ngoài**? | Không gọi cổng thanh toán thật, không gửi email | Inject fake qua constructor; đừng tạo hạ tầng trong service |
-| Khởi tạo có **quy tắc phức tạp lặp lại**? | Nhiều resource liên quan, cấu hình, kiểm tra hợp lệ | Factory hoặc module composition có ý nghĩa |
-| Có yêu cầu chọn **theo từng request**? | Tenant, kênh gửi phụ thuộc dữ liệu runtime | Router/provider theo contract; không nhầm với chọn tại startup |
-| Có rủi ro vòng đời? | File stream, transaction, pool, background worker | Thiết kế ownership và scope **trước** khi thêm wrapper |
+| Is this an **infrastructure boundary** or pure logic? | Calls DB, HTTP, files, clock, external systems | Consider a port/interface or existing JDK API such as `Clock` |
+| Are there **at least two real variants** to swap? | Requirement to choose email/SMS or local/prod adapters | Keep a shared contract; pick implementation at composition root |
+| Does this variation have an **independent reason to change**? | Changing pricing should not touch shipping | Extract cohesive classes/collaborators with distinct responsibilities |
+| Do tests need to isolate **external side effects**? | Avoid calling real payment gateway or sending real emails | Inject fakes via constructor; avoid creating infra in services |
+| Does initialization have **repeated complex rules**? | Multiple linked resources, configs, validation | Meaningful factory or composition module |
+| Is **per-request** selection required? | Tenant or channel depends on runtime data | Contract-based router/provider; do not confuse with startup choice |
+| Are there lifecycle risks? | File streams, transactions, pools, background workers | Design ownership and scope **before** adding wrappers |
 
-**Nguyên tắc thực dụng:** abstraction nên mô tả **khả năng hoặc trách nhiệm**, không chỉ mô tả tên class dự kiến được thay. Ví dụ `ReceiptSender` diễn tả “gửi biên nhận”; `IConsoleReceiptSenderFactoryV2` mô tả chi tiết triển khai và có thể vô ích khi chỉ cần một đối tượng.
+**Pragmatic rule:** An abstraction should name a **capability or responsibility**, not merely mirror the class expected to be replaced. For example, `ReceiptSender` expresses "sending a receipt"; `IConsoleReceiptSenderFactoryV2` describes implementation details and is likely useless when only one object is needed.
 
-### 3.1. Tránh lấy “có thể thay trong tương lai” làm bằng chứng duy nhất
+### 3.1. Avoid using "might change someday" as the sole justification
 
-Bất kỳ class nào cũng *có thể* được thay một ngày nào đó. Nếu lấy khả năng đó làm lý do để tạo interface cho mọi class, hệ thống sẽ xuất hiện các cặp:
+Any class *might* be replaced someday. Using that possibility as justification to wrap every class produces pairs like:
 
 ```text
 IPriceCalculator -> PriceCalculator
 IOrderValidator -> OrderValidator
 IOrderMapper -> OrderMapper
 IOrderFormatter -> OrderFormatter
-... và hàng chục interface một-implementation không có vai trò riêng
+... and dozens of single-implementation interfaces with no distinct role
 ```
 
-Những interface này không sai về mặt cú pháp. Vấn đề là **chi phí nhận thức tăng** mà chưa có điểm thay thế, hợp đồng ổn định hoặc nhu cầu kiểm thử tương ứng. Một class thuần, bất biến và có trách nhiệm rõ có thể được inject qua **kiểu cụ thể** mà vẫn là DI.
+These interfaces are not syntactically wrong. The problem is **rising cognitive overhead** without real substitution points, stable contracts, or corresponding test needs. A pure, immutable class with a clear responsibility can be injected via its **concrete type** and still be DI.
 
-### 3.2. DIP không buộc mỗi class phải có interface tương ứng
+### 3.2. DIP does not force every class to have a matching interface
 
-**Dependency Inversion Principle (DIP)** nói về việc để chính sách cấp cao ít phụ thuộc chi tiết cấp thấp, để các bên phụ thuộc vào abstraction phù hợp. Một port cho hệ thống thanh toán là ví dụ điển hình. DIP **không** yêu cầu mọi object có một interface cùng tên chỉ để gắn nhãn “chuẩn SOLID”.
+The **Dependency Inversion Principle (DIP)** is about keeping high-level policy independent of low-level details so both depend on appropriate abstractions. A port for a payment system is a classic example. DIP **does not** demand that every object carry a same-named interface just to wear a "SOLID-compliant" badge.
 
-Ví dụ này vẫn sử dụng DI:
+This example still uses DI:
 
 ```java
 final class PriceCalculator {
@@ -101,11 +101,11 @@ final class OrderService {
 }
 ```
 
-`PriceCalculator` là class cụ thể nhưng được cấp từ ngoài. Nếu đây là chính sách tính giá duy nhất, thuần và ổn định, chưa nhất thiết cần `PriceCalculatorInterface`. Khi có **nhiều thuật toán tính giá hợp lệ** với contract thống nhất, ta có thêm căn cứ để trích xuất `PricingPolicy` hoặc Strategy theo nghiệp vụ.
+`PriceCalculator` is a concrete class, yet it is supplied from outside. If this is the sole, pure, stable pricing rule, `PriceCalculatorInterface` is unnecessary for now. Once **multiple valid pricing algorithms** exist under one contract, you have concrete grounds to extract `PricingPolicy` or a business Strategy.
 
-## 4. Nhận diện trừu tượng hóa sớm qua các anti-pattern
+## 4. Spotting premature abstraction through anti-patterns
 
-### 4.1. “Interface cho mọi class”
+### 4.1. "An interface for every class"
 
 ```java
 interface IOrderIdFormatter {
@@ -119,11 +119,11 @@ final class OrderIdFormatter implements IOrderIdFormatter {
 }
 ```
 
-Interface trên **chưa chắc có ích** nếu không có nhiều biến thể, không phải ranh giới hệ thống, không cần fake và cũng không có hợp đồng độc lập với implementation. Một class thuần, không trạng thái hoặc một hàm có tên rõ có thể đơn giản hơn.
+That interface is **probably unhelpful** if there are no variants, no system boundary, no fake needed, and no contract independent of the implementation. A pure stateless class or well-named function is simpler.
 
-Nhưng nếu cùng hành vi định dạng có nhiều luật theo thị trường, interface có thể trở thành một điểm mở rộng thật. **Bối cảnh quyết định, không phải số lượng interface.**
+Yet if the same formatting behavior must follow multiple market-specific rules, an interface becomes a real extension point. **Context decides, not interface count.**
 
-### 4.2. Factory chỉ để bọc một lệnh `new`
+### 4.2. A factory just to wrap one `new`
 
 ```java
 final class FormatterFactory {
@@ -133,12 +133,12 @@ final class FormatterFactory {
 }
 ```
 
-Đây là mã Java hợp lệ nhưng factory chưa mang lại lợi ích rõ khi một formatter thuần được tạo đơn giản tại root. Dùng factory có cơ sở hơn khi **cần chọn hiện thực theo dữ liệu hoặc cấu hình**, tạo resource ngắn hạn mỗi thao tác, hay phối hợp nhiều bước khởi tạo có invariant chung.
+This is valid Java, yet the factory adds no clear benefit when a pure formatter can simply be instantiated at the root. A factory is better justified when **selecting implementations from data or config**, creating short-lived resources per operation, or coordinating multi-step creation with shared invariants.
 
-### 4.3. Registry và service locator che giấu dependency
+### 4.3. Registries and service locators hiding dependencies
 
 ```java
-// Pseudocode minh họa kiểu truy cập cần tránh trong nghiệp vụ.
+// Pseudocode illustrating an access style to avoid in business logic.
 final class BadOrderService {
     void place(String orderId) {
         ReceiptSender sender = GlobalServices.get(ReceiptSender.class);
@@ -147,48 +147,48 @@ final class BadOrderService {
 }
 ```
 
-`GlobalServices` chưa được định nghĩa nên đoạn trên không biên dịch độc lập. Vấn đề của nó là dependency của `BadOrderService` không hiện trong constructor. Khi test, phải thiết lập trạng thái toàn cục; lỗi thiếu đăng ký có thể chỉ xuất hiện khi chạy một nhánh cụ thể. **Đưa DI container vào nghiệp vụ qua `getBean()` không tự biến thiết kế thành constructor injection.**
+`GlobalServices` is undefined, so this snippet does not compile standalone. Its flaw is that `BadOrderService`'s dependencies do not appear in its constructor. Tests must set up global state; missing registrations may fail only when a specific branch runs. **Bringing a DI container into business code via `getBean()` does not turn the design into constructor injection.**
 
-### 4.4. “God Dependencies” và builder che số lượng tham số
+### 4.4. "God Dependencies" and builders masking parameter counts
 
-Một class nhận `Dependencies deps` chứa DB, HTTP client, logger, cache và scheduler có thể trông ngắn gọn nhưng vẫn biết mọi thứ trong hệ thống. Một builder dài cũng không tự làm giảm số trách nhiệm của service. Chỉ dùng **parameter object** nếu các tham số tạo thành **một khái niệm có nghĩa** với invariant riêng, như `RetryOptions(maxAttempts, timeoutMillis)`.
+A class accepting `Dependencies deps` containing DB, HTTP client, logger, cache, and scheduler looks concise while still knowing everything in the system. A long builder does not reduce a service's responsibilities either. Only use a **parameter object** when parameters form **a meaningful concept** with its own invariants, such as `RetryOptions(maxAttempts, timeoutMillis)`.
 
-Đừng tối ưu chỉ để constructor có ít tham số. Hãy xem lại **sự gắn kết của hành vi và lý do thay đổi**. Một orchestrator nhận bốn collaborator rõ vai trò có thể hợp lý hơn “manager” nhận một registry có thể truy cập tất cả collaborator.
+Do not optimize purely for fewer constructor parameters. Re-examine **behavioral cohesion and reasons to change**. An orchestrator taking four well-defined collaborators can be far healthier than a "manager" taking a registry with access to every collaborator.
 
-## 5. Thiết kế vừa đủ: hai ranh giới thật, một class tính toán thuần
+## 5. Just-enough design: two real boundaries, one pure calculation class
 
-Ta xây một ứng dụng đặt hàng tối giản. Yêu cầu hiện tại:
+Let us build a minimal ordering application. Current requirements:
 
-- Tính tổng với một quy tắc thuế mẫu cố định; **chưa** có nhiều chính sách giá.
-- Lưu đơn qua một kho lưu (sau này có thể dùng database).
-- Gửi biên nhận qua một kênh (hiện tại console, sau đó mới có yêu cầu ghi file).
-- Có thể kiểm thử mà không chạm file, console hoặc thời gian thật.
+- Compute total with a fixed sample tax rule; **not** multiple pricing policies yet.
+- Save orders via a store (potentially a database later).
+- Send receipts via a channel (console today, file-writing requirement added afterward).
+- Testable without touching files, console, or real wall-clock time.
 
-Ta chọn:
+We choose:
 
-1. `PriceCalculator` là **class cụ thể** thuần tính toán. Chưa tạo `PricingStrategyFactory`.
-2. `OrderStore` là **port** vì việc lưu là tác dụng bên ngoài, phù hợp thay fake hoặc adapter thật.
-3. `ReceiptSender` là **port** vì việc gửi là tác dụng bên ngoài và có khả năng đổi kênh.
-4. `Clock` dùng abstraction **đã có trong JDK**, không cần tự thiết kế `TimeProvider`.
-5. `PlaceOrderService` chỉ nhận các dependency qua constructor. `orderId`, `subtotalCents` thuộc một thao tác, được truyền vào `place(...)`.
+1. `PriceCalculator` as a pure-computation **concrete class**. Do not create `PricingStrategyFactory` yet.
+2. `OrderStore` as a **port** because persistence is an external side effect, ideal for swapping fakes or real adapters.
+3. `ReceiptSender` as a **port** because sending has external side effects and channel swapping is plausible.
+4. `Clock` using the **built-in JDK** abstraction rather than inventing `TimeProvider`.
+5. `PlaceOrderService` receives dependencies solely through its constructor. `orderId` and `subtotalCents` belong to each operation and are passed to `place(...)`.
 
 ```mermaid
 flowchart TB
     Root["Composition root: App"]
-    Prices["PriceCalculator<br/>concrete, tính toán thuần"]
-    Store["OrderStore<br/>port lưu"]
-    Sender["ReceiptSender<br/>port gửi"]
+    Prices["PriceCalculator<br/>concrete, pure calculation"]
+    Store["OrderStore<br/>persistence port"]
+    Sender["ReceiptSender<br/>delivery port"]
     Clock["Clock<br/>JDK"]
     Service["PlaceOrderService"]
     ImplStore["InMemoryOrderStore"]
     Console["ConsoleReceiptSender"]
-    File["FileReceiptSender<br/>lựa chọn sau khi có yêu cầu"]
+    File["FileReceiptSender<br/>added once requested"]
 
-    Root -->|"tạo và cấu hình"| Prices
-    Root -->|"tạo"| ImplStore
-    Root -->|"chọn một kênh"| Console
-    Root -->|"hoặc lựa chọn khác"| File
-    Root -->|"cấp"| Clock
+    Root -->|"creates and configures"| Prices
+    Root -->|"creates"| ImplStore
+    Root -->|"picks one channel"| Console
+    Root -->|"or another option"| File
+    Root -->|"supplies"| Clock
     Root -->|"new + inject"| Service
     Service -.->|"PriceCalculator"| Prices
     Service -.->|"OrderStore"| Store
@@ -199,13 +199,13 @@ flowchart TB
     File -.->|"implements"| Sender
 ```
 
-Đồ thị này có **đúng những mối quan hệ phục vụ nhu cầu hiện tại**. Nếu mới chỉ có console, root tạo console. Khi xuất hiện yêu cầu ghi file, ta thêm adapter file và nhánh lựa chọn tại root; `PlaceOrderService` không đổi.
+This graph contains **exactly the relationships needed today**. When only console exists, the root creates console. When the file requirement arrives, we add the file adapter and a selection branch at the root; `PlaceOrderService` does not change.
 
-## 6. Ví dụ Java hoàn chỉnh theo hướng tiến hóa
+## 6. Complete evolutionary Java example
 
-Mã dưới đây minh họa **trạng thái sau khi có yêu cầu thứ hai** (console hoặc file), để nhìn rõ điểm mở rộng. Lúc bắt đầu chỉ có console, bạn có thể bỏ `FileReceiptSender` và nhánh `file` trong root mà không cần đổi business service.
+The code below shows **the state after the second requirement arrives** (console or file), making the extension point clear. Starting with console only, you can omit `FileReceiptSender` and the `file` branch in the root without touching the business service.
 
-Tạo file **`App.java`** với **JDK 11 trở lên**:
+Create **`App.java`** with **JDK 11 or later**:
 
 ```java
 import java.io.BufferedWriter;
@@ -220,7 +220,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 
-// Model dữ liệu; immutable ở mức các trường.
+// Data model; immutable at the field level.
 final class Order {
     private final String id;
     private final long subtotalCents;
@@ -240,19 +240,19 @@ final class Order {
     Instant createdAt() { return createdAt; }
 }
 
-// Không tạo interface cho một quy tắc thuần hiện chưa có biến thể.
+// No interface created for a pure rule that currently has no variants.
 final class PriceCalculator {
     long totalCents(long subtotalCents) {
         if (subtotalCents < 0) {
             throw new IllegalArgumentException("subtotal must be non-negative");
         }
-        // Thuế mô phỏng 5%, làm tròn xuống về đơn vị cent.
+        // Simulated 5% tax, rounded down to whole cents.
         long tax = Math.multiplyExact(subtotalCents, 5) / 100;
         return Math.addExact(subtotalCents, tax);
     }
 }
 
-// Hai port có tác dụng bên ngoài: lưu và gửi biên nhận.
+// Two ports with external side effects: saving and sending receipts.
 interface OrderStore {
     void save(Order order);
 }
@@ -261,7 +261,7 @@ interface ReceiptSender {
     void send(Order order) throws IOException;
 }
 
-// Adapter đơn giản phục vụ minh họa.
+// Simple adapter for demonstration.
 final class InMemoryOrderStore implements OrderStore {
     private final Map<String, Order> saved = new HashMap<>();
 
@@ -283,7 +283,7 @@ final class ConsoleReceiptSender implements ReceiptSender {
     }
 }
 
-// Chỉ xuất hiện khi thật sự có yêu cầu thêm kênh file.
+// Added only when the file-channel requirement genuinely arrives.
 final class FileReceiptSender implements ReceiptSender, AutoCloseable {
     private final BufferedWriter writer;
 
@@ -309,7 +309,7 @@ final class FileReceiptSender implements ReceiptSender, AutoCloseable {
     }
 }
 
-// Business service không biết adapter cụ thể và không tự đọc cấu hình.
+// Business service knows no concrete adapters and reads no config itself.
 final class PlaceOrderService {
     private final PriceCalculator prices;
     private final OrderStore orders;
@@ -342,7 +342,7 @@ final class PlaceOrderService {
 
 public final class App {
     public static void main(String[] args) throws IOException {
-        // Composition root: tạo graph, chọn adapter theo tham số startup.
+        // Composition root: build graph, select adapter from startup arg.
         PriceCalculator prices = new PriceCalculator();
         OrderStore store = new InMemoryOrderStore();
         Clock clock = Clock.systemUTC();
@@ -351,7 +351,7 @@ public final class App {
         if ("console".equals(mode)) {
             run(prices, store, new ConsoleReceiptSender(), clock);
         } else if ("file".equals(mode)) {
-            // Root sở hữu FileReceiptSender; service chỉ mượn ReceiptSender.
+            // Root owns FileReceiptSender; service only borrows ReceiptSender.
             try (FileReceiptSender sender =
                      new FileReceiptSender(Path.of("receipts.log"))) {
                 run(prices, store, sender, clock);
@@ -374,7 +374,7 @@ public final class App {
 }
 ```
 
-Chạy với Java 11+:
+Run with Java 11+:
 
 ```bash
 javac App.java
@@ -382,32 +382,32 @@ java App
 java App file
 ```
 
-Ở chế độ console, chương trình in một biên nhận **10.500 cents** (10.000 + thuế mẫu 5%) và thời gian tạo đơn. Ở chế độ file, nó ghi thêm biên nhận vào `receipts.log`, rồi in thời gian ra console. Thời gian thay đổi theo lúc chạy; file dùng chế độ **append**, vì vậy lần chạy sau không xóa dữ liệu cũ.
+In console mode, the program prints a receipt of **10,500 cents** (10,000 + 5% sample tax) and the creation timestamp. In file mode, it appends the receipt to `receipts.log` and prints the timestamp to console. The timestamp changes per run; the file uses **append** mode, so subsequent runs keep prior entries.
 
-**Lưu ý giới hạn:**
+**Limitations to note:**
 
-- `InMemoryOrderStore` dùng `HashMap` chỉ để demo tuần tự; không được mặc định chia sẻ an toàn giữa nhiều luồng.
-- Thuế làm tròn xuống ở ví dụ là quy tắc kỹ thuật minh họa, không phải quy định thuế thực tế.
-- Bước `save` rồi `send` **không có tính nguyên tử**. Nếu gửi biên nhận thất bại, đơn đã được lưu. Ứng dụng thật cần quyết định rõ retry, outbox, trạng thái gửi hoặc idempotency, không thể dựa vào DI để giải quyết.
-- `FileReceiptSender` không được thiết kế cho thao tác `send` và `close` đồng thời; root cần bảo đảm không còn consumer khi đóng.
+- `InMemoryOrderStore` uses a `HashMap` purely for sequential demonstration; do not share it across multiple threads without synchronization.
+- Rounding tax down in the example is an illustrative technical rule, not real tax law.
+- The `save` followed by `send` steps are **not atomic**. If sending the receipt fails, the order is already saved. Real apps must explicitly design retries, outbox, delivery state, or idempotency, rather than relying on DI to handle it.
+- `FileReceiptSender` is not designed for concurrent `send` and `close`; the root must ensure no consumer remains active before closing.
 
-### 6.1. Mức trừu tượng hóa trong ví dụ là có chủ ý
+### 6.1. The level of abstraction in the example is intentional
 
-| Thành phần | Được thiết kế như vậy vì… | Chưa thêm điều gì? |
+| Component | Designed this way because… | What was intentionally omitted? |
 | --- | --- | --- |
-| `PriceCalculator` cụ thể | Một phép tính thuần, không có biến thể hiện tại | `PriceCalculatorFactory` hoặc `TaxStrategyRegistry` |
-| `OrderStore` interface | Tách use case khỏi persistence có tác dụng bên ngoài | Query DSL tổng quát, repository base class phức tạp |
-| `ReceiptSender` interface | Tách kênh gửi, fake test dễ và xuất hiện biến thể thật | Plugin loader hoặc dynamic routing cho tenant |
-| `Clock` của JDK | Cho phép kiểm soát thời gian trong test | Interface `CustomTimeProvider` trùng chức năng |
-| `App` composition root | Lắp ghép rõ bằng vài dòng và quản lý file lifecycle | DI container chỉ để tạo bốn object |
+| Concrete `PriceCalculator` | Pure calculation with no current variants | `PriceCalculatorFactory` or `TaxStrategyRegistry` |
+| `OrderStore` interface | Decouples use case from persistence with external effects | Generic query DSL, complex repository base class |
+| `ReceiptSender` interface | Decouples delivery channel, easy fakes, real variant exists | Plugin loader or dynamic per-tenant routing |
+| JDK `Clock` | Enables deterministic time in tests | Redundant `CustomTimeProvider` interface |
+| `App` composition root | Clear wiring in a few lines and manages file lifecycle | DI container just to construct four objects |
 
-Điều đáng chú ý: thêm `FileReceiptSender` **không làm thay đổi chữ ký** `PlaceOrderService`. Chỉ composition root có nhánh lựa chọn mới. Đây là extensibility thực tế mà không cần khung plugin tổng quát.
+Notice that adding `FileReceiptSender` **did not change `PlaceOrderService`'s signature**. Only the composition root gained a new selection branch. That is practical extensibility without needing a generic plugin framework.
 
-## 7. Kiểm thử: điểm mở rộng được kiểm chứng bằng hành vi
+## 7. Testing: verifying extension points through behavior
 
-Một thiết kế “dễ mở rộng” cần được kiểm tra bằng việc **thay adapter mà không sửa use case**. Với constructor injection, ta có thể dùng fake thay vì file thật.
+An "extensible" design should be proven by **swapping adapters without editing the use case**. With constructor injection, fakes stand in for real files.
 
-Tạo file **`AppTest.java`** cùng thư mục với `App.java`:
+Create **`AppTest.java`** in the same directory as `App.java`:
 
 ```java
 import java.io.IOException;
@@ -466,13 +466,13 @@ public final class AppTest {
             service.place(" ", 1_000);
             throw new AssertionError("expected invalid id");
         } catch (IllegalArgumentException expected) {
-            // ID rỗng được từ chối trước mọi tác dụng bên ngoài.
+            // Blank ID is rejected before any external side effects.
         }
         try {
             service.place("O-2", -1);
             throw new AssertionError("expected invalid amount");
         } catch (IllegalArgumentException expected) {
-            // Giá trị âm được PriceCalculator từ chối.
+            // Negative value is rejected by PriceCalculator.
         }
         check(calls.isEmpty(), "side effects happened for invalid input");
     }
@@ -506,30 +506,30 @@ public final class AppTest {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac App.java AppTest.java
 java AppTest
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 PASS
 ```
 
-Các test không dùng mocking framework, file thật, DI container hoặc đồng hồ thật cho test thời gian. **Cùng một constructor** của `PlaceOrderService` được dùng ở runtime và unit test. Ta có test sự phối hợp nghiệp vụ, trong khi test adapter file thực sự có thể được viết riêng với file tạm và cleanup có kiểm soát.
+These tests use no mocking framework, real files, DI container, or real wall clock for time assertions. **The exact same constructor** of `PlaceOrderService` is used at runtime and in unit tests. We verify business coordination, while real file-adapter tests can be written separately using temporary files and controlled cleanup.
 
-**Đọc kỹ test lỗi:** khi `send` ném `IOException`, sự kiện `save` đã xảy ra trước. Test không coi đó là “thành công”, và cũng không khẳng định đã có rollback. Đây là điểm nhắc rằng khả năng thay implementation không thay thế thiết kế consistency của use case.
+**Read the failure test carefully:** when `send` throws `IOException`, `save` has already occurred. The test neither treats that as "success" nor claims any rollback occurred. This reminds us that swappable implementations do not replace use-case consistency design.
 
-## 8. Thiết kế tiến hóa qua ba mốc yêu cầu
+## 8. Evolving the design across three requirement milestones
 
-Một cách chống khái quát hóa sớm là **ghi nhận điều kiện sẽ kích hoạt việc mở rộng**, thay vì xây trước mọi khả năng.
+One way to guard against premature generalization is to **document the triggers that justify extending**, rather than prebuilding every possibility.
 
-### Mốc A — Chỉ có console
+### Milestone A — Console only
 
-Nếu ứng dụng còn ở giai đoạn học hoặc prototype nhỏ:
+While the application is in a learning phase or small prototype:
 
 ```java
 PriceCalculator prices = new PriceCalculator();
@@ -539,98 +539,98 @@ PlaceOrderService service =
     new PlaceOrderService(prices, store, sender, Clock.systemUTC());
 ```
 
-Đây là DI thủ công. Các port phản ánh ranh giới có tác dụng bên ngoài, nhưng chưa có factory, profile hay container.
+This is manual DI. Ports mark external side-effect boundaries, with no factories, profiles, or containers yet.
 
-### Mốc B — Có yêu cầu chạy với file ở một môi trường
+### Milestone B — File output needed in one environment
 
-Chỉ cần thêm `FileReceiptSender` và đưa quyết định chọn kênh vào root như phần 6. Cần xem xét **tạo/đóng file writer**, vì implementation mới mang tài nguyên mà console không có. Về mặt hành vi, `PlaceOrderService` không đổi.
+Simply add `FileReceiptSender` and move channel selection into the root as in Section 6. You must consider **creating/closing the file writer**, since the new implementation carries a resource that console did not. Behaviorally, `PlaceOrderService` stays untouched.
 
-**Điểm cần cảnh giác:** đừng đọc `mode` trong mỗi lần `place` rồi `new FileReceiptSender` cho từng đơn nếu yêu cầu thực là chọn kênh một lần lúc khởi động. Cách đó vừa giấu lựa chọn vừa làm mở/đóng file không cần thiết.
+**Watch out:** Do not read `mode` inside every `place` call and `new FileReceiptSender` per order when the real requirement is choosing a channel once at startup. Doing so both hides selection and needlessly opens/closes files.
 
-### Mốc C — Sản phẩm cần chọn kênh theo từng tenant
+### Milestone C — Product needs per-tenant channel selection
 
-Đến đây, chuỗi `if/else` tại startup **không còn đủ** vì lựa chọn thay đổi theo mỗi lần xử lý. Đây là bằng chứng thực tế để tạo một **router hoặc factory có contract rõ ràng**, chẳng hạn:
+At this point, a startup `if/else` is **no longer sufficient** because selection varies per operation. That is concrete evidence to create a **router or factory with a clear contract**, such as:
 
 ```java
-// Phác thảo API khi thật sự có nhu cầu multi-tenant.
+// API sketch when multi-tenant selection genuinely arrives.
 interface TenantReceiptRouter {
     ReceiptSender senderFor(String tenantId);
 }
 ```
 
-Phải quyết định ai sở hữu các sender trả về, chúng có được cache hay không, có cần đóng, và lúc nào tenant configuration có hiệu lực. Nếu một tenant bị thay provider trong lúc còn request đang gửi, cần cơ chế chuyển đổi an toàn. **Không xây những cơ chế ấy ở mốc A chỉ vì tưởng tượng về multi-tenant.**
+You must decide who owns returned senders, whether they are cached, whether they must be closed, and when tenant config updates take effect. If a tenant switches providers mid-flight while a request is sending, safe transition semantics are needed. **Do not build any of that at Milestone A just from imagining multi-tenancy.**
 
-Khi có nhiều triển khai phức tạp và việc lắp ghép bị lặp lại, có thể tiếp tục dùng **factory** hoặc chuyển sang **DI container**. Nhưng consumer vẫn nên khai báo dependency bằng constructor; không nhất thiết tự gọi registry hoặc bean context trong nghiệp vụ.
+Once many complex implementations exist and wiring turns repetitive, you can expand **factories** or adopt a **DI container**. Even then, consumers should declare dependencies via constructors rather than querying a registry or bean context inside business code.
 
-### 8.1. Bảng quyết định khi xuất hiện yêu cầu mới
+### 8.1. Decision table when new requirements arrive
 
-| Yêu cầu mới | Can thiệp tối thiểu trước | Chỉ mở rộng hơn khi… |
+| New requirement | Minimal first intervention | Expand further only when… |
 | --- | --- | --- |
-| Đổi đường dẫn file tại deploy | Cấu hình ở composition root | Cần reload mà không restart |
-| Thêm một sender thứ hai khi startup | Adapter mới + nhánh chọn ở root | Có nhiều adapter, khởi tạo lặp lại |
-| Cần hai thuật toán thuế theo thị trường | Xác định contract `TaxPolicy` theo nghiệp vụ | Logic chọn chính sách phức tạp/động |
-| Cần ghi metrics quanh sender | Decorator inject cùng `ReceiptSender` | Nhiều lớp bọc cần hệ thống config tự động |
-| Tạo một stream mỗi request | Inject factory mở stream, caller sở hữu resource | Có nhiều loại resource hoặc pooling phức tạp |
-| Cần hỗ trợ nhiều tenant đồng thời | Router/factory theo tenant | Cần hot reload, cache, lifecycle per tenant |
-| Object graph lớn khó lắp ghép | Tách composition root theo module | Framework DI thật sự giảm chi phí bảo trì |
+| Change file path on deploy | Configure at composition root | Live reload without restart is required |
+| Add a second sender at startup | New adapter + root selection branch | Many adapters exist with repetitive setup |
+| Need two market-specific tax algorithms | Define business `TaxPolicy` contract | Policy selection logic grows complex/dynamic |
+| Record metrics around sender | Decorator injecting same `ReceiptSender` | Many wrappers need automated config |
+| Open a stream per request | Inject stream-opening factory; caller owns resource | Many resource types or complex pooling needed |
+| Support multiple tenants concurrently | Per-tenant router/factory | Hot reload, caching, per-tenant lifecycles required |
+| Large object graph hard to wire | Split composition root by module | A DI framework genuinely cuts maintenance cost |
 
-## 9. So sánh lựa chọn thiết kế bằng chi phí thay đổi
+## 9. Comparing design options by cost of change
 
-Thay vì hỏi “có dùng pattern không?”, hãy hỏi: **Nếu thay đổi đã biết xuất hiện, những nơi nào cần sửa và kiểm thử lại?**
+Instead of asking "Should we use a pattern?", ask: **When a known change arrives, which places must be edited and re-tested?**
 
 ```text
-Thiết kế A (đóng cứng):
-  OrderService tự new ConsoleReceiptSender
-  -> muốn thêm file: sửa OrderService + test nghiệp vụ
+Design A (hard-coded):
+  OrderService calls new ConsoleReceiptSender itself
+  -> to add file: edit OrderService + business tests
 
-Thiết kế B (vừa đủ):
-  OrderService nhận ReceiptSender
-  -> muốn thêm file: thêm FileReceiptSender + đổi composition root
+Design B (just enough):
+  OrderService accepts ReceiptSender
+  -> to add file: add FileReceiptSender + edit composition root
 
-Thiết kế C (quá sớm):
+Design C (premature):
   Registry -> ProviderResolver -> Factory -> AbstractPlugin -> Sender
-  -> ngay cả console: cần cấu hình và hiểu nhiều tầng chưa có nhu cầu
+  -> even for console: must configure and understand unneeded layers
 ```
 
-**Thiết kế B** có thể tăng một interface và vài dòng wiring so với A, nhưng tạo ranh giới thay đổi quan trọng. C thường không mang lại lợi ích tương ứng khi chỉ có hai kênh cố định theo startup.
+**Design B** may add one interface and a few lines of wiring compared to A, yet creates a crucial change boundary. C rarely pays off when only two startup-selected channels exist.
 
-Một phép so sánh định tính:
+A qualitative comparison:
 
 ```text
-Tổng chi phí kỳ vọng ≈
-  chi phí triển khai hiện tại
-  + chi phí duy trì và học kiến trúc
-  + chi phí thay đổi có khả năng xảy ra
-  + rủi ro sai vòng đời/hành vi
+Expected total cost ≈
+  current implementation cost
+  + cost of maintaining and learning the architecture
+  + cost of likely changes
+  + lifecycle/behavioral bug risk
 ```
 
-Đây **không phải công thức định lượng**. Nó là cách nhắc đội ngũ đưa cả “phần phải trả từ hôm nay” lẫn “phần có thể phải trả sau này” vào quyết định. Việc dự báo không chắc chắn; hãy dựa trên yêu cầu cụ thể, lịch sử thay đổi và khả năng refactor có test bảo vệ.
+This is **not a quantitative formula**. It reminds the team to weigh both "what we pay today" and "what we may pay later." Forecasting is uncertain; rely on concrete requirements, change history, and test-backed refactoring capability.
 
-### 9.1. Đừng tối ưu cho mọi tương lai
+### 9.1. Do not optimize for every conceivable future
 
-Khi yêu cầu chưa rõ, thiết kế nên làm cho **refactor về sau rẻ**: tách I/O khỏi luật nghiệp vụ, giữ constructor tường minh, test hành vi quan trọng, tránh static mutable state và biến cấu hình rải rác. Việc đó khác với **triển khai sẵn framework plugin** cho kịch bản chưa được xác nhận.
+When requirements are unclear, design to make **later refactoring cheap**: separate I/O from business rules, keep constructors explicit, test key behavior, and avoid mutable static state or scattered config reads. That is very different from **pre-building a plugin framework** for unconfirmed scenarios.
 
-Một lớp thuần nhỏ có thể được trích xuất interface sau khi yêu cầu thứ hai xuất hiện; Java cho phép đổi kiểu dependency ở root và consumer với phạm vi khá hẹp nếu các trách nhiệm đã được phân chia tốt.
+A small pure class can have an interface extracted once a second requirement appears; Java lets you adjust dependency types at the root and consumer with fairly narrow impact when responsibilities are already well separated.
 
-## 10. Giới hạn thực tế: scope, ownership và concurrency
+## 10. Real constraints: scope, ownership, and concurrency
 
-Khả năng thay adapter chỉ bền vững khi **vòng đời dependency được giữ đúng**.
+Adapter swappability is only sustainable when **dependency lifecycles are respected**.
 
-### 10.1. Một implementation mới có thể mang tài nguyên mới
+### 10.1. A new implementation can bring new resources
 
-`ConsoleReceiptSender` không sở hữu file phải đóng. `FileReceiptSender` sở hữu `BufferedWriter` và triển khai `AutoCloseable`. Khi chọn file, **composition root** tạo và đóng resource trong `try-with-resources` sau khi service dùng xong.
+`ConsoleReceiptSender` owns no closable file. `FileReceiptSender` owns a `BufferedWriter` and implements `AutoCloseable`. When file mode is chosen, the **composition root** opens and closes the resource in `try-with-resources` after the service finishes.
 
-`PlaceOrderService` nhận `ReceiptSender` chỉ để sử dụng; interface này không có `close()` nên service không tự đóng dependency dùng chung. Nhưng nếu sau này root chọn một HTTP client có connection pool, phải xem hợp đồng đóng thật của client, không tự suy từ type chung.
+`PlaceOrderService` receives `ReceiptSender` solely for usage; that interface has no `close()`, so the service cannot accidentally close a shared dependency. Yet if the root later supplies an HTTP client backed by a connection pool, you must follow that client's true closing contract rather than guessing from a generic type.
 
-**Không nên xây một `ClosableEverything` interface chung** chỉ để mọi adapter trông giống nhau nếu consumer không cần quyền đóng. Quyền đóng thường là trách nhiệm của owner, không phải thao tác nghiệp vụ.
+**Do not create a generic `ClosableEverything` interface** just to make all adapters look uniform when consumers should not have closing authority. Closing belongs to the owner, not business operations.
 
-### 10.2. Scope của dependency phải bao trùm consumer
+### 10.2. Dependency scope must encompass the consumer
 
-Nếu service là singleton sống suốt ứng dụng, không inject trực tiếp một stream thuộc một lần request. Muốn mở stream mới cho từng thao tác, có thể inject một factory có hợp đồng:
+If a service is an application-wide singleton, do not inject a single-request stream directly into it. To open a fresh stream per operation, inject a factory with a clear contract:
 
 ```java
 interface InputFactory {
-    // Mỗi open() trả stream mới; bên gọi sở hữu và phải đóng.
+    // Each open() returns a fresh stream; caller owns and must close it.
     java.io.InputStream open() throws java.io.IOException;
 }
 
@@ -653,124 +653,124 @@ final class ImportService {
 }
 ```
 
-Ở đây **factory được inject** là dependency ổn định; **stream trả về** là tài nguyên sống ngắn do từng lời gọi sở hữu. Đây là một ví dụ factory có **lý do tồn tại rõ**, không phải factory chỉ để bọc `new` một đối tượng thuần.
+Here, the **injected factory** is a stable dependency; the **returned stream** is a short-lived resource owned by each call. That is a factory with a **clear reason to exist**, unlike one merely wrapping `new` on a pure object.
 
-### 10.3. Chia sẻ instance cần xét thread safety
+### 10.3. Sharing instances requires checking thread safety
 
-Root có thể inject cùng một sender cho nhiều service hoặc nhiều luồng. `final` ở trường constructor chỉ ngăn gán lại tham chiếu, không khiến adapter có mutable state tự thread-safe. `BufferedWriter` trong ví dụ không được thiết kế để ghi đồng thời từ nhiều luồng và đóng khi đang ghi. Nếu dùng chung ở server, cần serialization, queue hoặc implementation có hợp đồng concurrency phù hợp.
+The root may inject the same sender into multiple services or threads. `final` on a constructor field only prevents reassigning the reference; it does not make a stateful adapter thread-safe. `BufferedWriter` in the example is not designed for concurrent multi-threaded writes or closing mid-write. When shared on a server, you need serialization, queuing, or an implementation with proper concurrency contracts.
 
-**Yêu cầu concurrent throughput thực** là bằng chứng để đầu tư vào các cơ chế đó. Không cần tự xây một concurrent message bus tổng quát từ ngày đầu, nhưng cũng không được coi ví dụ tuần tự là production-ready.
+**Real concurrent throughput requirements** are the evidence that justifies investing in such mechanisms. You do not need to build a generic concurrent message bus on day one, nor should you treat a sequential demo as production-ready.
 
-## 11. Khi nào DI container là đánh đổi hợp lý?
+## 11. When is a DI container a reasonable tradeoff?
 
-DI container giúp đăng ký, tìm, tạo và quản lý object graph, đặc biệt khi có:
+A DI container helps register, locate, instantiate, and manage an object graph, especially when you have:
 
-- Nhiều module và hàng trăm component cần cấu hình nhất quán.
-- Profile, qualifier, conditional binding hoặc những biến thể đã xuất hiện thật.
-- Scope/lifecycle bean mà đội ngũ đã hiểu và có nhu cầu tự động hóa.
-- Các tích hợp framework (HTTP endpoints, transactions, security, messaging) được dự án sử dụng.
+- Many modules and hundreds of components needing consistent configuration.
+- Profiles, qualifiers, conditional bindings, or variants that genuinely exist.
+- Bean scopes/lifecycles that the team understands and needs automated.
+- Framework integrations (HTTP endpoints, transactions, security, messaging) used by the project.
 
-Tuy nhiên, container cũng thêm chi phí: convention/annotation, thứ tự khởi tạo, lỗi missing/ambiguous binding, lifecycle hook và chi phí test context. **Không dùng container chỉ để tránh viết vài dòng `new`** nếu Java thuần đã rõ ràng.
+However, containers also add costs: conventions/annotations, initialization order, missing/ambiguous binding errors, lifecycle hooks, and context test overhead. **Do not adopt a container merely to avoid writing a few `new` lines** when plain Java is already clear.
 
-| Lựa chọn | Lợi ích | Chi phí/giới hạn |
+| Option | Benefits | Costs/limitations |
 | --- | --- | --- |
-| **DI thủ công** | Tường minh, dễ debug, unit test nhanh, ít phụ thuộc thư viện | Root dài khi graph lớn; wiring lặp nếu không tổ chức |
-| **Factory chuyên dụng** | Gom quy trình tạo có nghĩa, quản lý resource ngắn hạn | Có thêm API và hợp đồng ownership phải duy trì |
-| **Module composition** | Chia wiring theo khu vực chức năng nhưng vẫn rõ root | Cần tránh biến thành service locator toàn cục |
-| **DI container** | Tự động phân giải graph, scope và nhiều hình thức cấu hình | Thêm lifecycle/annotation/configuration test và quy tắc framework |
+| **Manual DI** | Explicit, easy to debug, fast unit tests, minimal library dependencies | Long root in large graphs; repetitive wiring if unorganized |
+| **Dedicated factories** | Encapsulates meaningful creation, manages short-lived resources | Extra APIs and ownership contracts to maintain |
+| **Module composition** | Organizes wiring by feature area while keeping root clear | Must avoid devolving into a global service locator |
+| **DI container** | Automates graph resolution, scopes, and rich configuration modes | Adds lifecycle/annotation/config tests and framework rules |
 
-**Đừng để quyết định dùng container làm đảo ngược DIP.** Khi dùng Spring hoặc framework khác, một business service vẫn có thể chỉ nhận `OrderStore`, `ReceiptSender` và `Clock` qua constructor. Container nằm ở ranh giới cấu hình; không cần truyền `ApplicationContext` vào mọi service.
+**Do not let adopting a container invert DIP.** Even with Spring or another framework, a business service can still accept only `OrderStore`, `ReceiptSender`, and `Clock` via its constructor. The container lives at the configuration boundary; there is no need to pass `ApplicationContext` into every service.
 
-## 12. Quy trình thực dụng khi quyết định trừu tượng hóa
+## 12. Pragmatic workflow when deciding on abstractions
 
-Một quy trình review có thể thực hiện trong một buổi thảo luận ngắn:
+A review process that fits in a short design discussion:
 
-1. **Viết nhu cầu hiện tại bằng lời.** “Khi deploy ở môi trường B, ghi receipt ra file thay vì console”, không phải “chúng ta cần kiến trúc provider tương lai”.
-2. **Khoanh vùng chỗ biến đổi.** Kênh gửi thuộc adapter; luật tính thuế chưa thay.
-3. **Chọn hợp đồng nhỏ nhất vẫn có ý nghĩa.** `ReceiptSender.send(Order)` thay vì một API plugin đa năng.
-4. **Lắp ghép ở composition root.** Quyết định chọn bean/adapter phải hiện rõ và được kiểm tra khi khởi động.
-5. **Viết test bảo toàn hành vi.** Thay fake sender, xác minh save/send/thời gian mà không chạy hạ tầng thật.
-6. **Đánh giá scope và resource.** Adapter mới có `close()` không? Root có đóng đúng thời điểm không?
-7. **Ghi lại trigger mở rộng tiếp.** Chỉ tạo router khi có lựa chọn theo tenant, chỉ thêm container khi wiring có vấn đề thực.
-8. **Refactor khi xuất hiện bằng chứng.** Dọn API không còn dùng; đừng duy trì abstraction tưởng tượng để “phòng xa”.
+1. **State today's requirement in plain words.** "In environment B, write receipts to a file instead of console," not "we need a future provider architecture."
+2. **Isolate what actually varies.** The delivery channel is an adapter; the tax rule has not changed.
+3. **Pick the smallest contract that remains meaningful.** `ReceiptSender.send(Order)` instead of an all-purpose plugin API.
+4. **Wire at the composition root.** Bean/adapter choices must be explicit and verified at startup.
+5. **Write behavior-preserving tests.** Swap in a fake sender; verify save/send/time without real infrastructure.
+6. **Check scope and resources.** Does the new adapter have `close()`? Does the root close it at the right moment?
+7. **Record triggers for future expansion.** Add a router only when per-tenant selection arrives; add a container only when wiring pain is real.
+8. **Refactor when evidence appears.** Clean up unused APIs; do not keep speculative abstractions "just in case."
 
-### 12.1. Một quyết định kiến trúc ngắn có thể ghi thế nào?
+### 12.1. What can a brief architecture decision note look like?
 
 ```text
-Quyết định: ReceiptSender là port do OrderService nhận qua constructor.
-Hiện tại: root dùng ConsoleReceiptSender.
-Lý do: gửi receipt là I/O có thể thay và test phải cô lập được.
-Không làm lúc này: plugin registry, hot reload, routing theo tenant.
-Điều kiện xem xét lại: có yêu cầu nhiều kênh trong cùng một tiến trình.
-Rủi ro: nếu thêm adapter có tài nguyên, owner phải quản lý close/shutdown.
+Decision: ReceiptSender is a port injected into OrderService via constructor.
+Current state: root uses ConsoleReceiptSender.
+Reason: sending receipts is swappable I/O and tests must isolate it.
+Not doing now: plugin registry, hot reload, per-tenant routing.
+Revisit trigger: requirement for multiple channels within a single process.
+Risk: if an adapter holds resources, the owner must manage close/shutdown.
 ```
 
-Đây là ví dụ về tài liệu quyết định, không cần thêm tệp vào project cho bài học. Một ghi chú như vậy giúp đồng nghiệp hiểu **vì sao chưa tạo các cơ chế tổng quát**, thay vì nghĩ rằng đội ngũ đã bỏ sót khả năng mở rộng.
+This is an example decision note, not a file required in the lesson project. A brief note like this helps teammates understand **why generic mechanisms were intentionally omitted**, rather than thinking the team overlooked extensibility.
 
-## 13. Những sai lầm thường gặp
+## 13. Common mistakes
 
-| Dấu hiệu | Hệ quả | Hướng cân bằng |
+| Symptom | Consequence | Balanced direction |
 | --- | --- | --- |
-| “Mỗi class phải có một interface” | Tăng điều hướng và tên không mang thêm ý nghĩa | Đặt interface tại ranh giới thay đổi thật |
-| “Chưa có hai implementation thì cấm interface” | Gắn business vào database/network thật | Xét external boundary và nhu cầu kiểm thử |
-| Factory chỉ trả về một object thuần | Thêm tầng không cần thiết | `new` trực tiếp ở root khi đã đủ rõ |
-| Registry toàn cục được gọi từ service | Dependency ẩn, khó test, lỗi runtime muộn | Constructor injection và root tường minh |
-| Builder chứa tất cả service chỉ để giảm tham số | Che class đang làm quá nhiều việc | Tách trách nhiệm cohesive thay vì đổi cú pháp |
-| Thêm plugin loader vì “sẽ có nhiều provider” | Cần duy trì hệ thống config/version/lifecycle khi chưa có nhu cầu | Bắt đầu bằng interface nhỏ và wiring thủ công |
-| Hard-code adapter ngay trong use case | Mỗi lần thay kênh phải sửa nghiệp vụ | Inject port và chọn adapter ở root |
-| Dùng DI container như service locator | Business phụ thuộc trực tiếp framework | Để container tạo graph ở boundary |
-| Đổi implementation mà bỏ qua `close()` | Double close/use-after-close hoặc rò resource | Owner rõ, scope phù hợp |
-| Dự đoán tất cả biến thể nhưng không test hành vi | API nhiều tầng, logic thực vẫn dễ lỗi | Test một use case thực trước khi thêm extension point |
-| Thêm nhiều abstraction khi bug thực là consistency | Không giải quyết side effect đã xảy ra | Thiết kế transaction/idempotency riêng |
-| Chuyển điều kiện startup vào mỗi request | Khó tái lập hành vi, tài nguyên tạo liên tục | Phân biệt lựa chọn startup và runtime |
+| "Every class needs an interface" | Extra navigation and meaningless naming | Place interfaces at real change boundaries |
+| "No second implementation means no interface" | Couples business logic to real DB/network | Weigh external boundaries and test needs |
+| Factory merely returns a single pure object | Unnecessary layer | Call `new` directly at root when clear enough |
+| Global registry called from inside services | Hidden dependencies, hard tests, late runtime failures | Constructor injection and explicit root |
+| Builder holding all services just to shrink params | Hides a class doing too much | Split cohesive responsibilities instead of changing syntax |
+| Adding plugin loader because "there will be many providers" | Must maintain config/versioning/lifecycle without demand | Start with a small interface and manual wiring |
+| Hard-coding adapters directly in use cases | Every channel swap edits business logic | Inject ports and select adapters at root |
+| Using a DI container as a service locator | Business logic depends directly on framework | Let the container wire the graph at the boundary |
+| Swapping implementations while ignoring `close()` | Double-close, use-after-close, or resource leaks | Clear ownership and matching scopes |
+| Predicting all variants without testing behavior | Multi-layered APIs where core logic still breaks | Test a real use case before adding extension points |
+| Adding abstractions when the real bug is consistency | Leaves partial side effects unsolved | Design explicit transactions/idempotency |
+| Moving startup choices into every request | Hard to reproduce behavior; constant resource allocation | Distinguish startup selection from runtime selection |
 
-## 14. Bài tập thực hành
+## 14. Practice exercises
 
-**Bài 1 — Interface nào đáng giữ?** Một `UserService` có `EmailClient` gọi API thật, `NameNormalizer` chỉ trim/lowercase và `Clock`. Hãy chọn dependency nào cần abstraction riêng ngay lúc này.
+**Exercise 1 — Which interfaces are worth keeping?** A `UserService` has `EmailClient` calling a real API, `NameNormalizer` doing only trim/lowercase, and `Clock`. Choose which dependencies warrant their own abstraction right now.
 
-*Gợi ý:* API email là external boundary đáng tách; normalizer thuần có thể giữ class cụ thể. `Clock` đã là abstraction của JDK, không cần interface tự chế.
+*Hint:* The email API is an external boundary worth decoupling; the pure normalizer can stay a concrete class. `Clock` is already a JDK abstraction, so no custom interface is needed.
 
-**Bài 2 — Refactor tăng trưởng từng bước.** Từ `PlaceOrderService` ở mục 6, sản phẩm muốn thêm `SmsReceiptSender` được chọn lúc startup. Những file/lớp nào phải thay? Những phần nào không nên sửa?
+**Exercise 2 — Incremental refactoring.** Starting from `PlaceOrderService` in Section 6, the product adds `SmsReceiptSender` selected at startup. Which files/classes must change? Which parts should remain untouched?
 
-*Gợi ý:* thêm implementation của `ReceiptSender` và cấu hình ở root; contract của `PlaceOrderService` và phần tính giá không đổi.
+*Hint:* Add the `ReceiptSender` implementation and root configuration; `PlaceOrderService`'s contract and pricing stay untouched.
 
-**Bài 3 — Khi nào cần factory?** Một ứng dụng hiện tại luôn dùng một `PriceCalculator` bất biến. Đồng nghiệp đề nghị `PriceCalculatorFactory` có ba tầng kế thừa. Hãy xác định hai điều kiện cụ thể sẽ khiến factory trở nên đáng giá.
+**Exercise 3 — When is a factory needed?** An app currently always uses one immutable `PriceCalculator`. A teammate proposes a three-level `PriceCalculatorFactory` hierarchy. Identify two concrete conditions that would make a factory worthwhile.
 
-*Gợi ý:* tạo nhiều loại calculator theo thông tin runtime có contract rõ, hoặc việc khởi tạo thật sự phức tạp/lặp lại và có invariant. Chỉ “có thể đổi giá sau này” chưa đủ.
+*Hint:* Creating multiple calculator variants from runtime data under a clear contract, or genuinely complex/repetitive initialization with invariants. "Prices might change someday" alone is not enough.
 
-**Bài 4 — Builder hay tách class?** Một `AccountManager` cần repository, email sender, fraud gateway, invoice client, audit, scheduler và file writer. Đề xuất cách đánh giá liệu lớp có gánh quá nhiều trách nhiệm trước khi chuyển sang builder.
+**Exercise 4 — Builder or split the class?** An `AccountManager` needs a repository, email sender, fraud gateway, invoice client, audit log, scheduler, and file writer. Propose how to check whether the class holds too many responsibilities before introducing a builder.
 
-*Gợi ý:* vẽ ma trận dependency theo phương thức/use case, xác định lý do thay đổi độc lập và scope của resource. Builder có thể làm constructor ngắn mà không giảm coupling.
+*Hint:* Draw a dependency matrix per method/use case, checking independent reasons to change and resource scopes. A builder can shorten the constructor without reducing coupling.
 
-**Bài 5 — Hai loại thời gian sống.** `ImportService` sống toàn ứng dụng nhưng mỗi lần import cần một `InputStream` mới. Dùng singleton stream, factory hay truyền stream trực tiếp? Ai đóng?
+**Exercise 5 — Two lifetimes.** `ImportService` lives for the entire application, yet each import needs a fresh `InputStream`. Should you use a singleton stream, a factory, or pass the stream directly? Who closes it?
 
-*Gợi ý:* stream nên thuộc thao tác; có thể inject factory với hợp đồng mỗi `open()` trả stream mới do bên gọi sở hữu, hoặc nhận stream từ caller cùng hợp đồng ownership tường minh.
+*Hint:* The stream belongs to the operation; either inject a factory whose contract states each `open()` returns a caller-owned stream, or accept the stream from the caller under an explicit ownership contract.
 
-**Bài 6 — Phân tích test.** Dựa trên `AppTest`, một fake `ReceiptSender` ném `IOException` sau khi `OrderStore.save` thành công. Test này chứng minh điều gì và không chứng minh điều gì?
+**Exercise 6 — Test analysis.** Based on `AppTest`, a fake `ReceiptSender` throws `IOException` after `OrderStore.save` succeeds. What does this test prove, and what does it not prove?
 
-*Gợi ý:* chứng minh thứ tự và truyền lỗi; không chứng minh rollback. Xác định yêu cầu retry/outbox/idempotency trước khi gọi toàn bộ workflow lại.
+*Hint:* It proves ordering and error propagation; it does not prove rollback. Clarify retry/outbox/idempotency requirements before re-running the whole workflow.
 
-**Bài 7 — Chi phí thay đổi.** So sánh ba cách: service tự `new`, constructor injection + root, và plugin registry tổng quát. Khi có một kênh console và một yêu cầu file cố định, cách nào dễ giải thích, kiểm thử và vận hành nhất?
+**Exercise 7 — Cost of change.** Compare three approaches: service calling `new` itself, constructor injection + root, and a generic plugin registry. With one console channel and one fixed file requirement, which is easiest to explain, test, and operate?
 
-*Gợi ý:* cân bằng chi phí hiện tại với thay đổi đã có; tránh đánh giá bằng số class hoặc số dòng duy nhất.
+*Hint:* Balance today's cost with confirmed changes; avoid judging solely by class count or line count.
 
-## 15. Checklist khi code review
+## 15. Code review checklist
 
-1. **Chỗ biến đổi đã có bằng chứng chưa?** Yêu cầu sản phẩm, hai adapter thật, external boundary, hay chỉ giả định?
-2. **Abstraction có diễn tả một khả năng ổn định?** Hay chỉ sao chép tên của implementation?
-3. **Constructor có công khai dependency bắt buộc không?** Có service locator hoặc `new` hạ tầng trong nghiệp vụ?
-4. **Có class thuần nào đang bị ép thành interface không cần thiết?** Có thể inject class cụ thể thay vì tạo hệ phân cấp?
-5. **Cấu hình lựa chọn nằm đúng nơi chưa?** Composition root chọn tại startup, router/factory chỉ khi cần runtime?
-6. **Vòng đời có phù hợp không?** Adapter mới có file, socket, pool hoặc request scope cần quản lý khác?
-7. **Test có tập trung vào hành vi?** Dùng fake qua constructor và test lỗi thay vì dựa vào framework?
-8. **Có thể mô tả chi phí bảo trì của abstraction mới không?** Ai cấu hình, debug, version và dọn nó?
-9. **Thay đổi đã biết làm sửa bao nhiêu chỗ?** Tách được business service khỏi adapter mà không tăng graph vô ích?
-10. **Có điều kiện xem xét lại rõ ràng không?** Đội ngũ biết khi nào cần thêm factory, Strategy, decorator hoặc DI container?
+1. **Is there evidence for the variation point?** Product requirement, two real adapters, external boundary, or just speculation?
+2. **Does the abstraction express a stable capability?** Or merely copy an implementation's name?
+3. **Does the constructor expose required dependencies?** Any service locator or inline infrastructure `new` in business logic?
+4. **Is any pure class forced into an unnecessary interface?** Can the concrete class be injected instead of building hierarchies?
+5. **Is selection logic in the right place?** Composition root picks at startup; router/factory only when needed at runtime?
+6. **Are lifecycles sound?** Does a new adapter introduce files, sockets, pools, or request scopes needing different management?
+7. **Do tests focus on behavior?** Using fakes via constructor and testing failure paths instead of relying on a framework?
+8. **Can the maintenance cost of the new abstraction be articulated?** Who configures, debugs, versions, and cleans it up?
+9. **How many places does a known change touch?** Are business services decoupled from adapters without bloating the graph needlessly?
+10. **Are revisit conditions explicit?** Does the team know when to introduce a factory, Strategy, decorator, or DI container?
 
-## 16. Tổng kết
+## 16. Summary
 
-**Thiết kế DI tốt không cố dự đoán mọi biến thể tương lai.** Nó làm dependency bắt buộc hiện rõ, đặt việc tạo và lắp ghép tại **composition root**, và xây những abstraction **vừa đủ** quanh ranh giới thay đổi có ý nghĩa. Một interface cho cổng I/O có thể rất đáng giá; một interface cho mọi phép tính thuần thường chưa cần.
+**Good DI design does not try to predict every future variant.** It makes required dependencies visible, keeps instantiation and wiring at the **composition root**, and builds **just enough** abstraction around meaningful change boundaries. An interface for an I/O port can be highly valuable; an interface for every pure calculation is usually premature.
 
-Hãy bắt đầu bằng **constructor injection và Java thuần**, viết test để bảo vệ hành vi, rồi thêm adapter, factory, Strategy, decorator hoặc DI container **khi yêu cầu thật cung cấp lý do**. Khi mở rộng, luôn xem lại **scope, ownership, thread safety và failure semantics**: khả năng thay implementation không được đánh đổi lấy resource bị đóng sớm, side effect trùng lặp hoặc cấu hình khó kiểm soát.
+Start with **constructor injection and plain Java**, write tests to protect behavior, and add adapters, factories, Strategies, decorators, or a DI container **when real requirements justify them**. Whenever extending, re-check **scope, ownership, thread safety, and failure semantics**: swappable implementations must never come at the cost of prematurely closed resources, duplicated side effects, or opaque configuration.
 
-Mục tiêu không phải có nhiều tầng trừu tượng nhất, mà là **thay đổi đúng chỗ với chi phí và rủi ro hợp lý**—giữ hệ thống đủ đơn giản để hiểu hôm nay và đủ linh hoạt để phát triển khi nhu cầu được xác nhận.
+The goal is not having the most abstraction layers, but **changing the right places at reasonable cost and risk**—keeping the system simple enough to understand today and flexible enough to evolve once needs are confirmed.

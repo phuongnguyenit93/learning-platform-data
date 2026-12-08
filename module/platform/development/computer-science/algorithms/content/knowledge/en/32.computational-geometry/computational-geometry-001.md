@@ -1,127 +1,127 @@
-# Điểm, vectơ và các phép kiểm tra hình học cơ bản
+# Points, Vectors, and Basic Geometric Predicates
 
-> **Chủ đề:** Computer Science Algorithms → **Hình học tính toán**.  
-> **Mục tiêu:** Học cách biểu diễn điểm/vectơ trong mặt phẳng; tính hiệu tọa độ, tích vô hướng, tích có hướng, hướng quay, thẳng hàng, diện tích, giao đường/đoạn, khoảng cách, hình chiếu, diện tích đa giác, kiểm tra điểm trong đa giác và bao lồi. Đặc biệt phân biệt **tính toán chính xác** trên tọa độ nguyên với phép đo xấp xỉ trên số thực, xử lý đầu mút/biên/trường hợp suy biến và tránh overflow Java. Các ví dụ Java 17 độc lập đều kèm lệnh biên dịch và stdout dự kiến.
+> **Topic:** Computer Science Algorithms → **Computational Geometry**.  
+> **Goal:** Learn how to represent points/vectors in the plane; compute coordinate differences, dot product, cross product, turn orientation, collinearity, area, line/segment intersection, distance, projection, polygon area, point-in-polygon tests, and convex hull. In particular, distinguish **exact computation** on integer coordinates from approximate measurements on floating-point numbers, handle endpoints/boundaries/degenerate cases, and avoid Java overflow. All standalone Java 17 examples include compile commands and expected stdout.
 
-## 1. Điểm và vectơ khác nhau như thế nào?
+## 1. How Do Points and Vectors Differ?
 
-**Điểm** P=(x,y) là vị trí trong một hệ tọa độ. **Vectơ** u=(ux,uy) mô tả độ dời, không gắn cố định với một vị trí.
+A **point** P=(x,y) is a location in a coordinate system. A **vector** u=(ux,uy) describes a displacement and is not tied to a fixed position.
 
-Cho hai điểm A=(ax,ay), B=(bx,by):
+Given two points A=(ax,ay) and B=(bx,by):
 
 `AB = B−A = (bx−ax, by−ay)`.
 
-Ví dụ A=(1,2), B=(4,6) thì AB=(3,4). Có thể thực hiện:
+For example, if A=(1,2) and B=(4,6), then AB=(3,4). You can perform:
 
-- **Điểm + vectơ → điểm:** `(ax,ay)+(ux,uy)=(ax+ux,ay+uy)`.
-- **Điểm − điểm → vectơ:** `B−A`.
-- **Vectơ + vectơ → vectơ:** `(ux+vx,uy+vy)`.
-- **Nhân vectơ với hệ số:** `λu=(λux,λuy)`.
-- **Vectơ không:** `(0,0)`, độ dài0, không có hướng xác định.
+- **Point + vector → point:** `(ax,ay)+(ux,uy)=(ax+ux,ay+uy)`.
+- **Point − point → vector:** `B−A`.
+- **Vector + vector → vector:** `(ux+vx,uy+vy)`.
+- **Scalar multiplication of a vector:** `λu=(λux,λuy)`.
+- **Zero vector:** `(0,0)`, length 0, with no defined direction.
 
-Không được nhầm phép cộng hai **vị trí** với một phép toán vectơ có ý nghĩa trong mọi ngữ cảnh. Một trung điểm M=(A+B)/2 là một tổ hợp affine: M=A+(B−A)/2.
+Do not confuse adding two **positions** with a vector operation that is meaningful in every context. A midpoint M=(A+B)/2 is an affine combination: M=A+(B−A)/2.
 
-### 1.1. Quy ước hệ tọa độ
+### 1.1. Coordinate System Convention
 
-Mặc định: trục x sang phải, trục y **hướng lên**, tức hệ Descartes chuẩn. Trong hệ này:
+Default: x-axis points right, y-axis points **up**, i.e., the standard Cartesian system. In this system:
 
-- Từ vectơ nằm ngang hướng phải sang hướng lên là quay **ngược chiều kim đồng hồ** (*CCW*).
-- Từ vectơ hướng phải sang hướng xuống là quay **cùng chiều kim đồng hồ** (*CW*).
+- Turning from a vector pointing right to one pointing up is **counterclockwise** (*CCW*).
+- Turning from a vector pointing right to one pointing down is **clockwise** (*CW*).
 
-Trong nhiều hệ tọa độ màn hình, y **hướng xuống**, nên dấu CCW/CW theo trực giác hình vẽ sẽ **đảo**. Cần công bố quy ước trước khi viết hoặc kiểm thử `orientation`.
+In many screen coordinate systems, y points **down**, so the visual intuition for CCW/CW signs is **inverted**. Always state the convention before writing or testing `orientation`.
 
-### 1.2. Đường thẳng và đoạn thẳng
+### 1.2. Lines and Line Segments
 
-Với A≠B, đường thẳng đi qua A,B gồm các điểm:
+For A≠B, the line passing through A and B consists of the points:
 
-`P(t)=A+t·(B−A)`, t là số thực bất kỳ.
+`P(t)=A+t·(B−A)`, where t is any real number.
 
-**Đoạn thẳng đóng** AB gồm các P(t) với `0≤t≤1`. Nó **bao gồm hai đầu mút A và B**. Trong bài này, giao tại đầu mút được tính là giao.
+The **closed line segment** AB consists of all P(t) with `0≤t≤1`. It **includes both endpoints A and B**. In this lesson, intersections at endpoints count as intersections.
 
 - t=0 ⇒ P=A.
 - t=1 ⇒ P=B.
-- 0<t<1 ⇒ P trong lòng đoạn.
-- t<0 hoặc t>1 ⇒ P trên đường kéo dài nhưng không thuộc đoạn.
+- 0<t<1 ⇒ P is in the interior of the segment.
+- t<0 or t>1 ⇒ P is on the extended line but not on the segment.
 
-Nếu A=B, đoạn suy biến thành **một điểm**; không có một đường thẳng duy nhất được xác định bởi hai điểm trùng nhau.
+If A=B, the segment degenerates into **a single point**; no unique line is determined by two coincident points.
 
-### 1.3. Tịnh tiến bảo toàn phép kiểm hình học
+### 1.3. Translation Preserves Geometric Predicates
 
-Nếu cộng cùng vectơ t vào tất cả điểm, hiệu tọa độ không đổi:
+If you add the same vector t to all points, coordinate differences remain unchanged:
 
 `(B+t)−(A+t)=B−A`.
 
-Vì thế **hướng quay, giao đoạn, khoảng cách, diện tích** không thay đổi dưới phép tịnh tiến. Có thể dùng đây làm một kiểm thử bất biến (*metamorphic testing*) thay vì chỉ so với vài hình vẽ minh họa.
+Therefore, **turn orientation, segment intersection, distance, and area** are invariant under translation. You can use this as a *metamorphic testing* invariant instead of checking only against a few illustrative diagrams.
 
-## 2. Tích vô hướng (*dot product*)
+## 2. Dot Product
 
-Với u=(ux,uy), v=(vx,vy):
+For u=(ux,uy) and v=(vx,vy):
 
 `dot(u,v)=ux·vx+uy·vy`.
 
-Khi cả hai vectơ khác0:
+When both vectors are nonzero:
 
 `dot(u,v)=|u|·|v|·cosθ`.
 
-Do đó:
+Therefore:
 
-- dot>0: góc θ giữa hai vectơ **nhọn**.
-- dot=0: hai vectơ **vuông góc**.
-- dot<0: góc **tù**.
+- dot>0: the angle θ between the two vectors is **acute**.
+- dot=0: the two vectors are **perpendicular**.
+- dot<0: the angle is **obtuse**.
 
-Nếu một vectơ bằng0 thì dot=0 nhưng **góc giữa vectơ không và vectơ khác không không xác định**; đừng kết luận có góc 90°.
+If either vector is 0, then dot=0, but **the angle between the zero vector and a nonzero vector is undefined**; do not conclude there is a 90° angle.
 
-### 2.1. Ví dụ
+### 2.1. Example
 
 u=(3,4), v=(-4,3):
 
 `dot(u,v)=3·(-4)+4·3=−12+12=0`.
 
-Hai vectơ khác0 nên vuông góc.
+Both vectors are nonzero, so they are perpendicular.
 
-Độ dài bình phương:
+Squared length:
 
 `normSquared(u)=dot(u,u)=3²+4²=25`.
 
-Vậy |u|=5. Tương tự |v|=5.
+Thus |u|=5. Similarly, |v|=5.
 
-### 2.2. So độ dài mà không dùng căn
+### 2.2. Comparing Lengths Without Square Roots
 
-Nếu chỉ cần xem |u| nhỏ hơn |v| không, so sánh:
+If you only need to check whether |u| is smaller than |v|, compare:
 
-`dot(u,u)` với `dot(v,v)`.
+`dot(u,u)` with `dot(v,v)`.
 
-Vì căn bậc hai tăng trên các số không âm, hai cách cho thứ tự giống nhau. Không tính `sqrt` nếu không cần in độ dài thực.
+Because square root is increasing on non-negative numbers, both give the same ordering. Do not compute `sqrt` unless you need to output an actual floating-point length.
 
-### 2.3. Hình chiếu lên đường thẳng
+### 2.3. Projection onto a Line
 
-Cho A≠B, r=B−A và điểm P:
+Given A≠B, r=B−A, and a point P:
 
 `t=dot(P−A,r)/dot(r,r)`.
 
-Chân chiếu vuông góc lên **đường thẳng vô hạn** AB:
+The orthogonal projection foot onto the **infinite line** AB is:
 
 `H=A+t·r`.
 
-Để tìm điểm gần P nhất trên **đoạn đóng** AB, chặn tham số:
+To find the closest point to P on the **closed segment** AB, clamp the parameter:
 
 `t_segment = max(0,min(1,t))`.
 
-Sau đó dùng `A+t_segment·r`. Với đoạn suy biến A=B, điểm gần nhất trên đoạn đơn giản là A; tuyệt đối không chia cho `dot(r,r)=0`.
+Then use `A+t_segment·r`. For a degenerate segment A=B, the closest point on the segment is simply A; never divide by `dot(r,r)=0`.
 
-## 3. Tích có hướng 2D (*cross product*)
+## 3. 2D Cross Product
 
-Với u=(ux,uy), v=(vx,vy):
+For u=(ux,uy) and v=(vx,vy):
 
 `cross(u,v)=ux·vy−uy·vx`.
 
-Đây là định thức hai chiều. Nó cho **diện tích có dấu** của hình bình hành do u,v tạo thành.
+This is the 2×2 determinant. It gives the **signed area** of the parallelogram formed by u and v.
 
-- cross>0: v nằm về bên trái u theo hệ trục y hướng lên; quay từ u sang v là CCW.
-- cross<0: quay CW.
-- cross=0: hai vectơ song song/thẳng hàng, kể cả khi một vectơ bằng0.
+- cross>0: v lies to the left of u in a y-up coordinate system; rotating from u to v is CCW.
+- cross<0: rotating CW.
+- cross=0: the two vectors are parallel/collinear, including when one vector is 0.
 
-Tính chất:
+Properties:
 
 `cross(u,v)=−cross(v,u)`;
 
@@ -129,150 +129,150 @@ Tính chất:
 
 `|cross(u,v)|=|u|·|v|·|sinθ|`.
 
-### 3.1. Ví dụ u=(3,4), v=(-4,3)
+### 3.1. Example u=(3,4), v=(-4,3)
 
 `cross(u,v)=3·3−4·(-4)=9+16=25`.
 
-Kết hợp dot0 và cross dương, hai vectơ vuông góc, quay từ u sang v là CCW90°.
+Combining dot=0 and positive cross, the two vectors are perpendicular and rotating from u to v is 90° CCW.
 
-### 3.2. Tại sao dấu bị đảo dễ gây lỗi?
+### 3.2. Why Sign Flipping Causes Bugs Easily
 
-Nếu viết `cross(C−A,B−A)` thay vì `cross(B−A,C−A)`, kết quả sẽ **đổi dấu**, từ CCW thành CW. Mọi thuật toán như giao đoạn/bao lồi sử dụng dấu phải dùng **một thứ tự điểm nhất quán**.
+If you write `cross(C−A,B−A)` instead of `cross(B−A,C−A)`, the result **flips sign**, turning CCW into CW. Any algorithm such as segment intersection or convex hull that relies on signs must use **a consistent point ordering**.
 
-### 3.3. Khi nào lấy giá trị tuyệt đối?
+### 3.3. When to Take the Absolute Value?
 
-- Muốn kiểm hướng: **giữ dấu**.
-- Muốn diện tích không âm: lấy `abs(cross)`.
-- Muốn hai vectơ song song: kiểm `cross==0`, với số học chính xác nếu dữ liệu nguyên.
+- To check orientation: **keep the sign**.
+- To compute non-negative area: take `abs(cross)`.
+- To check if two vectors are parallel: test `cross==0`, using exact arithmetic for integer data.
 
-## 4. Phép kiểm hướng quay (*orientation*) của ba điểm
+## 4. Orientation Test of Three Points
 
-Cho A,B,C:
+Given A, B, C:
 
 `orient(A,B,C) = cross(B−A,C−A)`.
 
-| orient | Ý nghĩa với hệ trục y hướng lên |
+| orient | Meaning in a y-up coordinate system |
 |---|---|
-| >0 | C ở bên trái đường A→B; ba điểm tạo CCW |
-| <0 | C ở bên phải đường A→B; ba điểm tạo CW |
-| =0 | A,B,C thẳng hàng theo định thức |
+| >0 | C is to the left of line A→B; the three points form a CCW turn |
+| <0 | C is to the right of line A→B; the three points form a CW turn |
+| =0 | A, B, C are collinear according to the determinant |
 
-Ví dụ A=(0,0), B=(4,0), C=(2,3):
+Example A=(0,0), B=(4,0), C=(2,3):
 
 `orient = (4,0)×(2,3) = 12>0`.
 
-Kết luận: CCW; C bên trái hướng A→B.
+Conclusion: CCW; C is to the left of direction A→B.
 
-### 4.1. Diện tích tam giác
+### 4.1. Triangle Area
 
 `twiceArea(ABC)=abs(orient(A,B,C))`.
 
-Với A=(0,0),B=(4,0),C=(2,3), `twiceArea=12`, diện tích bằng6.
+With A=(0,0), B=(4,0), C=(2,3), `twiceArea=12`, so the area is 6.
 
-Với tọa độ nguyên, twiceArea là số nguyên, còn diện tích có thể là số nguyên hoặc một nửa số nguyên. **Giữ twiceArea dưới dạng nguyên** nếu không cần xuất diện tích thực.
+With integer coordinates, twiceArea is an integer, whereas the area can be an integer or a half-integer. **Keep twiceArea as an integer** if you do not need to output the real area.
 
-### 4.2. Thẳng hàng chưa chắc thuộc đoạn
+### 4.2. Collinear Does Not Imply On-Segment
 
-Nếu A=(0,0), B=(4,0), C=(5,0), orientation=0 nhưng C **ngoài đoạn AB**. Phải kiểm thêm phạm vi tọa độ.
+If A=(0,0), B=(4,0), C=(5,0), then orientation=0, yet C is **outside segment AB**. You must also check coordinate bounds.
 
-### 4.3. Công thức khai triển độc lập
+### 4.3. Independent Expanded Formula
 
-Có thể viết:
+You can write:
 
 `orient(A,B,C) = (bx−ax)(cy−ay) − (by−ay)(cx−ax)`,
 
-hoặc định thức mở rộng:
+or the expanded determinant:
 
 `ax(by−cy)+bx(cy−ay)+cx(ay−by)`.
 
-Hai biểu thức bằng nhau trong số học chính xác. Dùng chúng làm **oracle kiểm lại dấu** trong test.
+Both expressions are equal in exact arithmetic. Use them as an **oracle to cross-check signs** in tests.
 
-### 4.4. Tránh overflow: chuyển sang BigInteger trước khi trừ
+### 4.4. Avoiding Overflow: Convert to BigInteger Before Subtracting
 
-Không được tính hiệu `long` rồi mới chuyển sang BigInteger:
+Never compute a `long` difference and only then convert to BigInteger:
 
 ```java
-// SAI khi b.x() - a.x() overflow long:
+// WRONG when b.x() - a.x() overflows long:
 BigInteger dx = BigInteger.valueOf(b.x() - a.x());
 ```
 
-Cách đúng:
+Correct way:
 
 ```java
 BigInteger dx = BigInteger.valueOf(b.x())
         .subtract(BigInteger.valueOf(a.x()));
 ```
 
-Tọa độ A.x=Long.MIN_VALUE, B.x=Long.MAX_VALUE cho hiệu toán học `2^64−1`, vượt `long`. Tích có hướng hai hiệu còn có thể cần hơn 64 bit. Nếu cần quyết định hướng/giao **đúng tuyệt đối** trên toàn miền long, phải dùng BigInteger (hoặc kiểu rộng đủ kèm chứng minh giới hạn).
+Coordinates A.x=Long.MIN_VALUE and B.x=Long.MAX_VALUE yield a mathematical difference of `2^64−1`, exceeding `long`. The cross product of two differences can require even more than 64 bits. If you need **100% exact** orientation/intersection decisions over the entire `long` range, you must use BigInteger (or a sufficiently wide type with proven bounds).
 
-## 5. Điểm nằm trên đoạn thẳng đóng
+## 5. Point on a Closed Line Segment
 
-Với đoạn AB và điểm P, điều kiện cần và đủ:
+For segment AB and point P, the necessary and sufficient conditions are:
 
-1. `orient(A,B,P)=0`: P nằm trên đường thẳng AB (hoặc AB suy biến).
+1. `orient(A,B,P)=0`: P lies on line AB (or AB is degenerate).
 2. `min(ax,bx)≤px≤max(ax,bx)`.
 3. `min(ay,by)≤py≤max(ay,by)`.
 
-Hai điều kiện sau tạo **hộp bao** (*bounding box*) của đoạn.
+The latter two conditions form the **bounding box** of the segment.
 
-### 5.1. Ví dụ
+### 5.1. Example
 
 A=(0,0), B=(4,0):
 
-- P=(2,0) ⇒ **thuộc đoạn**.
-- P=(4,0) ⇒ **thuộc đoạn** vì đoạn đóng chứa đầu mút.
-- P=(5,0) ⇒ **không thuộc đoạn**, tuy thẳng hàng.
-- P=(2,1) ⇒ **không thuộc đoạn**, tuy x,y nằm trong bbox.
+- P=(2,0) ⇒ **on the segment**.
+- P=(4,0) ⇒ **on the segment** because a closed segment contains its endpoints.
+- P=(5,0) ⇒ **not on the segment**, although collinear.
+- P=(2,1) ⇒ **not on the segment**, although x and y lie within the bbox.
 
-Vì vậy chỉ kiểm orientation hoặc chỉ kiểm bbox đều **không đủ**.
+Thus, checking only orientation or only the bbox is **insufficient**.
 
-### 5.2. Đoạn suy biến A=B
+### 5.2. Degenerate Segment A=B
 
-Nếu A=B=(2,0), orient(A,A,P)=0 **với mọi P** vì vectơ AA=(0,0). Nhưng bbox thu thành một điểm duy nhất, nên công thức trên vẫn trả true **chỉ khi P=A**.
+If A=B=(2,0), orient(A,A,P)=0 **for every P** because vector AA=(0,0). However, the bbox collapses to a single point, so the formula above still returns true **only when P=A**.
 
-Không cần một nhánh đặc biệt trong onSegment nếu đã kết hợp **cả orientation và bbox** một cách chính xác.
+No special branch is needed in `onSegment` if **both orientation and bbox** are combined properly.
 
-## 6. Hai đoạn thẳng giao nhau — phân loại chính xác
+## 6. Segment–Segment Intersection — Exact Classification
 
-Cho hai đoạn đóng AB và CD. Ta trả một trong bốn trạng thái:
+Given two closed segments AB and CD, return one of four states:
 
-- `NONE`: không có điểm chung.
-- `PROPER`: cắt tại một điểm nằm **trong lòng cả hai đoạn**, không ở đầu mút.
-- `TOUCH`: giao tại đúng **một điểm** nhưng không phải PROPER (ví dụ chạm đầu mút hoặc một đoạn suy biến).
-- `OVERLAP`: hai đoạn cùng đường và có một đoạn chung **dài dương**.
+- `NONE`: no points in common.
+- `PROPER`: intersects at a point strictly **in the interior of both segments**, not at an endpoint.
+- `TOUCH`: intersects at exactly **one point**, but not PROPER (e.g., endpoint touch or a degenerate segment).
+- `OVERLAP`: both segments lie on the same line and share a segment of **positive length**.
 
-Phân loại bốn mức có ích hơn boolean trong nhiều bài toán va chạm và bao lồi.
+A four-level classification is more informative than a boolean in many collision and convex hull problems.
 
-### 6.1. Phép kiểm orientation bốn phía
+### 6.1. Four-Way Orientation Test
 
-Đặt:
+Let:
 
 `o1=orient(A,B,C)`,
 `o2=orient(A,B,D)`,
 `o3=orient(C,D,A)`,
 `o4=orient(C,D,B)`.
 
-Nếu o1,o2 **trái dấu nghiêm ngặt** và o3,o4 trái dấu nghiêm ngặt:
+If o1, o2 have **strictly opposite signs** and o3, o4 have strictly opposite signs:
 
-`o1·o2<0` và `o3·o4<0`,
+`o1·o2<0` and `o3·o4<0`,
 
-thì hai đoạn cắt **PROPER**.
+then the two segments have a **PROPER** intersection.
 
-Trên code, có thể lấy `signum()` trước rồi nhân các dấu -1/0/+1, hoặc dùng so sánh dấu; **không cần nhân hai định thức lớn** có thể overflow.
+In code, take `signum()` first and multiply the -1/0/+1 signs, or compare signs directly; **do not multiply two large determinants** that might overflow.
 
-### 6.2. Chạm biên hoặc đầu mút
+### 6.2. Boundary or Endpoint Touch
 
-Nếu một orientation=0 **và** điểm tương ứng `onSegment` của đoạn còn lại, có giao ở biên. Ví dụ:
+If one orientation is 0 **and** the corresponding point satisfies `onSegment` of the other segment, there is a boundary intersection. For example:
 
-AB=(0,0)–(4,0), CD=(4,0)–(4,5) ⇒ `TOUCH` tại (4,0).
+AB=(0,0)–(4,0), CD=(4,0)–(4,5) ⇒ `TOUCH` at (4,0).
 
-Nhớ rằng orientation=0 **không** đủ: điểm có thể nằm ngoài đoạn trên phần đường kéo dài.
+Remember that orientation=0 is **not** enough: the point may lie outside the segment on the extended line.
 
-### 6.3. Hai đoạn thẳng hàng
+### 6.3. Two Collinear Segments
 
-Nếu cả bốn orient=0, xét giao của **hai khoảng theo thứ tự từ điển tọa độ** `(x,y)`.
+If all four orientations are 0, examine the intersection of **two intervals in lexicographical coordinate order** `(x,y)`.
 
-Đặt:
+Let:
 
 `lowAB = minLex(A,B)`, `highAB=maxLex(A,B)`;
 
@@ -281,96 +281,96 @@ Nếu cả bốn orient=0, xét giao của **hai khoảng theo thứ tự từ �
 `lo=maxLex(lowAB,lowCD)`,
 `hi=minLex(highAB,highCD)`.
 
-Khi mọi điểm collinear, thứ tự từ điển đi dọc theo đường thẳng (nếu x không đổi thì dùng y):
+When all points are collinear, lexicographical order follows along the line (if x is constant, y is used):
 
 - lo>hi ⇒ `NONE`.
 - lo==hi ⇒ `TOUCH`.
 - lo<hi ⇒ `OVERLAP`.
 
-Cách này xử lý đoạn ngang, dọc, dốc âm và cả đoạn suy biến.
+This handles horizontal, vertical, negative-slope, and degenerate segments.
 
-### 6.4. Bảng ví dụ
+### 6.4. Example Table
 
-| AB | CD | Kết quả |
+| AB | CD | Result |
 |---|---|---|
-| (0,0)–(4,4) | (0,4)–(4,0) | `PROPER` tại (2,2) |
+| (0,0)–(4,4) | (0,4)–(4,0) | `PROPER` at (2,2) |
 | (0,0)–(4,0) | (4,0)–(4,5) | `TOUCH` |
 | (0,0)–(5,0) | (2,0)–(8,0) | `OVERLAP` |
 | (0,0)–(2,0) | (3,0)–(5,0) | `NONE` |
-| (0,0)–(4,0) | (0,2)–(4,2) | `NONE` song song khác đường |
-| (2,0)–(2,0) | (0,0)–(4,0) | `TOUCH` điểm–đoạn |
-| (2,1)–(2,1) | (0,0)–(4,0) | `NONE` điểm ngoài đoạn |
-| (2,1)–(2,1) | (2,1)–(2,1) | `TOUCH` hai đoạn điểm trùng |
+| (0,0)–(4,0) | (0,2)–(4,2) | `NONE` parallel on distinct lines |
+| (2,0)–(2,0) | (0,0)–(4,0) | `TOUCH` point–segment |
+| (2,1)–(2,1) | (0,0)–(4,0) | `NONE` point outside segment |
+| (2,1)–(2,1) | (2,1)–(2,1) | `TOUCH` two coincident point segments |
 
-### 6.5. Các bất biến mạnh
+### 6.5. Strong Invariants
 
-Kết quả **không phụ thuộc** thứ tự liệt kê đoạn:
+The result **does not depend** on the order in which the segments are listed:
 
 `classify(A,B,C,D)=classify(C,D,A,B)`.
 
-Đảo đầu mút cũng không thay đổi loại giao:
+Reversing endpoints also does not change the intersection kind:
 
 `classify(A,B,C,D)=classify(B,A,D,C)`.
 
-Tịnh tiến mọi điểm cùng vectơ cũng không làm thay đổi giao. Đây là những test nhanh và hữu ích để bắt lỗi dấu/biên.
+Translating all points by the same vector does not change the intersection either. These are quick, effective tests for catching sign/boundary bugs.
 
-## 7. Giao hai đường thẳng — phân số hữu tỉ chính xác
+## 7. Line–Line Intersection — Exact Rational Fractions
 
-Hai đường thẳng vô hạn AB và CD (A≠B,C≠D) có tham số:
+Two infinite lines AB and CD (A≠B, C≠D) have parametric equations:
 
-`L1=A+t·r`, với r=B−A;
+`L1=A+t·r`, with r=B−A;
 
-`L2=C+u·s`, với s=D−C.
+`L2=C+u·s`, with s=D−C.
 
-Đặt w=C−A. Từ A+t·r=C+u·s, lấy cross với s:
+Let w=C−A. From A+t·r=C+u·s, take the cross product with s:
 
 `t·cross(r,s)=cross(w,s)`.
 
-Nếu mẫu `den=cross(r,s)≠0`, suy ra:
+If the denominator `den=cross(r,s)≠0`, it follows that:
 
 `t=cross(w,s)/den`.
 
-Tương tự:
+Similarly:
 
 `u=cross(w,r)/den`.
 
-Nếu tọa độ đầu vào nguyên, t,u và tọa độ giao điểm là **hữu tỉ**; có thể dùng `BigInteger` cho tử/mẫu và **rút gọn** bằng gcd.
+If the input coordinates are integers, t, u, and the intersection coordinates are **rational numbers**; you can use `BigInteger` for numerator/denominator and **reduce** by gcd.
 
-### 7.1. Ví dụ giao 3/2
+### 7.1. Example Intersection at 3/2
 
-Đường qua (0,0),(3,3) có phương trình y=x. Đường qua (0,3),(3,0) có phương trình y=3−x.
+The line through (0,0), (3,3) has equation y=x. The line through (0,3), (3,0) has equation y=3−x.
 
-Giao:
+Intersection:
 
 `x=3−x` ⇒ `x=3/2`, `y=3/2`.
 
-Đây là giao **PROPER** của hai đoạn tương ứng.
+This is a **PROPER** intersection of the two corresponding segments.
 
-### 7.2. Giao đoạn khác giao đường
+### 7.2. Segment Intersection Differs from Line Intersection
 
-Hai **đường vô hạn** có thể cắt nhau ngoài một trong hai đoạn. Để giao nằm trên **hai đoạn đóng**, cần:
+Two **infinite lines** can intersect outside either segment. For the intersection to lie on **both closed segments**, we require:
 
-`0≤t≤1` và `0≤u≤1`.
+`0≤t≤1` and `0≤u≤1`.
 
-Nếu cả bốn bất đẳng thức nghiêm ngặt, giao PROPER. Nếu bằng0 hoặc1 tại một phía, thường là TOUCH.
+If all four inequalities are strict, the intersection is PROPER. If equality holds at 0 or 1 on one side, it is typically TOUCH.
 
-So t,u bằng **tử/mẫu nguyên** sau khi đưa mẫu dương, không nhất thiết chuyển double.
+Compare t and u using **integer numerators/denominators** after normalizing the denominator to be positive, without needing to convert to double.
 
-### 7.3. Khi mẫu bằng0
+### 7.3. When the Denominator Is 0
 
-Nếu `cross(r,s)=0`, hai phương song song:
+If `cross(r,s)=0`, the two directions are parallel:
 
-- Hai đường khác nhau ⇒ không giao.
-- Hai đường trùng nhau ⇒ vô số điểm chung.
-- Một đoạn suy biến ⇒ không xác định một đường thẳng duy nhất qua hai điểm khác nhau.
+- Two distinct lines ⇒ no intersection.
+- Two coincident lines ⇒ infinitely many common points.
+- A degenerate segment ⇒ does not define a unique line through two distinct points.
 
-Không được chia mẫu0. Nếu cần phân loại **giao hai đoạn** collinear, dùng giao khoảng như phần6.
+Never divide by a 0 denominator. If you need to classify the **intersection of two collinear segments**, use interval intersection as in Section 6.
 
-## 8. Java 17 — các predicate nguyên và giao hữu tỉ
+## 8. Java 17 — Integer Predicates and Rational Intersection
 
-Chương trình hoàn chỉnh dùng `record Point(long x,long y)` và `Vector(BigInteger x,y)`. **Mọi phép trừ và nhân của định thức được thực hiện trên BigInteger**, kể cả khi tọa độ đầu vào là Long.MIN/MAX.
+The complete program uses `record Point(long x,long y)` and `Vector(BigInteger x,y)`. **All subtractions and multiplications of the determinant are performed in BigInteger**, even when input coordinates are Long.MIN/MAX.
 
-Lưu **ExactGeometryPredicatesDemo.java**:
+Save **ExactGeometryPredicatesDemo.java**:
 
 ```java
 import java.math.BigInteger;
@@ -473,7 +473,7 @@ public class ExactGeometryPredicatesDemo {
         }
 
         if (o1 * o2 < 0 && o3 * o4 < 0) {
-            // o1...o4 chỉ là dấu -1/0/+1, nhân an toàn.
+            // o1...o4 are only -1/0/+1 signs, so multiplication is safe.
             return IntersectionKind.PROPER;
         }
 
@@ -564,7 +564,7 @@ public class ExactGeometryPredicatesDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 ExactGeometryPredicatesDemo.java
@@ -590,59 +590,59 @@ rational intersection = (3/2, 3/2)
 extreme cross bitLength = 127
 ```
 
-### 8.1. Không nhầm nhân dấu với nhân định thức
+### 8.1. Do Not Confuse Multiplying Signs with Multiplying Determinants
 
-`o1,o2,o3,o4` trong Java là **-1,0,+1** lấy bằng `signum()`. Do đó `o1*o2` không tràn. Nếu thay bằng tích của chính các số cross lớn dưới dạng int/long, có thể overflow và đảo kết quả.
+`o1,o2,o3,o4` in Java are **-1, 0, +1** obtained via `signum()`. Thus `o1*o2` does not overflow. Replacing them with the product of the raw cross values as int/long can overflow and flip the result.
 
-### 8.2. Đường vô hạn và đoạn hữu hạn khác nhau
+### 8.2. Infinite Lines Differ from Finite Segments
 
-`lineIntersection` chỉ trả một giao điểm khi hai đường không song song; nó có thể nằm ngoài hai đoạn. Để biết giao của **hai đoạn**, cần gọi `classify` hoặc so 0≤t,u≤1; nếu hai đoạn `OVERLAP`, kết quả là **một đoạn**, không phải một RationalPoint.
+`lineIntersection` returns a single intersection point whenever two lines are non-parallel; it may lie outside either segment. To find the intersection of **two segments**, call `classify` or check 0≤t,u≤1; if two segments `OVERLAP`, the result is **a segment**, not a RationalPoint.
 
-### 8.3. Ví dụ vượt miền long
+### 8.3. Long-Range Overflow Example
 
-Hiệu `Long.MAX_VALUE−Long.MIN_VALUE=2^64−1` đã vượt long. Ví dụ cuối có cross lớn dương và `bitLength=127`, minh họa vì sao chuyển `BigInteger` **sau** khi long bị tràn là không đủ.
+The difference `Long.MAX_VALUE−Long.MIN_VALUE=2^64−1` already overflows long. The final example produces a large positive cross with `bitLength=127`, illustrating why converting to `BigInteger` **after** long overflows is insufficient.
 
-## 9. Số thực và độ chính xác
+## 9. Floating-Point Numbers and Precision
 
-Đối với dữ liệu **nguyên**, ta có thể quyết định dấu định thức **chính xác** bằng BigInteger. Đối với tọa độ từ sensor, đồ họa, GIS hoặc mô phỏng có giá trị **double**, phép toán IEEE 754 sẽ có sai số làm tròn.
+For **integer** data, we can decide determinant signs **exactly** using BigInteger. For coordinates from sensors, graphics, GIS, or simulations stored as **double**, IEEE 754 operations introduce rounding error.
 
-Ví dụ:
+For example:
 
 `0.1+0.2 != 0.3`
 
-trong so sánh `==` thông thường, dù biểu diễn thập phân gợi ý hai vế bằng nhau.
+under standard `==` comparison, even though decimal notation suggests equality.
 
-### 9.1. EPS không phải quy tắc tổng quát
+### 9.1. EPS Is Not a Universal Rule
 
-Một phép so xấp xỉ hữu ích:
+A useful approximate comparison is:
 
 `|x−y| ≤ absTol + relTol·max(|x|,|y|)`,
 
-với tol phụ thuộc đơn vị và độ lớn. Nhưng `orient` là tích có hướng có **đơn vị diện tích**, nên dùng `abs(cross)<=1e-9` cho mọi thang đo không phải cách kiểm hướng hình học đáng tin cậy.
+where tolerances depend on units and magnitude. However, `orient` is a cross product with **units of area**, so using `abs(cross)<=1e-9` across all scales is not a reliable geometric orientation check.
 
-Với các quyết định tổ hợp như có giao/có thẳng hàng, dữ liệu nguyên nên dùng số học **exact**. Với dữ liệu double gần suy biến có thể cần **robust/adaptive predicates**, không đơn giản chọn EPS tuyệt đối tùy ý.
+For combinatorial decisions like intersection or collinearity, integer data should use **exact** arithmetic. For near-degenerate double data, **robust/adaptive predicates** may be needed rather than picking an arbitrary absolute EPS.
 
-### 9.2. Tính khoảng cách tốt hơn với hypot
+### 9.2. Better Distance Calculation with hypot
 
-Với double, `Math.sqrt(dx*dx+dy*dy)` có thể overflow hoặc underflow ở cực trị. `Math.hypot(dx,dy)` thường ổn định hơn. Dù vậy, nếu hiệu tọa độ đã bị làm tròn hoặc biến thành Infinity, không có công thức nào tự khôi phục thông tin đã mất.
+With double, `Math.sqrt(dx*dx+dy*dy)` can overflow or underflow at extremes. `Math.hypot(dx,dy)` is generally more stable. Even so, if coordinate differences have already been rounded or turned into Infinity, no formula can automatically recover lost information.
 
-### 9.3. Hình học Euclid và tọa độ địa lý
+### 9.3. Euclidean Geometry vs. Geographic Coordinates
 
-Khoảng cách trong hệ tọa độ kinh độ/vĩ độ không phải khoảng cách phẳng theo đơn vị mét. Cần lựa chọn mô hình địa lý/phép chiếu thích hợp. Các công thức trong bài giả định **mặt phẳng Descartes** và đơn vị thống nhất.
+Distances in longitude/latitude coordinates are not planar distances in meters. An appropriate geographic model or map projection must be chosen. Formulas in this lesson assume a **Cartesian plane** and consistent units.
 
-### 9.4. Dữ liệu không hữu hạn
+### 9.4. Non-Finite Data
 
-Nếu đầu vào `NaN` hoặc `Infinity`, các phép so và nhân double có thể ra kết quả vô nghĩa. Khi nhận dữ liệu từ bên ngoài, kiểm `Double.isFinite` và xử lý đầu vào không hợp lệ trước khi dùng hình học.
+If inputs contain `NaN` or `Infinity`, double comparisons and multiplications can produce meaningless results. When accepting external data, check `Double.isFinite` and handle invalid inputs before running geometry.
 
-## 10. Khoảng cách và hình chiếu
+## 10. Distance and Projection
 
-Cho A,B,P với A≠B, r=B−A.
+Given A, B, P with A≠B, r=B−A.
 
-**Khoảng cách P tới đường AB vô hạn**:
+**Distance from P to the infinite line AB**:
 
 `distanceLine = |cross(r,P−A)| / |r|`.
 
-**Chân gần nhất trên đoạn đóng AB**:
+**Closest foot on the closed segment AB**:
 
 `t = dot(P−A,r)/dot(r,r)`,
 
@@ -650,37 +650,37 @@ Cho A,B,P với A≠B, r=B−A.
 
 `H = A+t_segment·r`.
 
-**Khoảng cách P tới đoạn**:
+**Distance from P to the segment**:
 
 `distanceSegment = |P−H|`.
 
-Nếu A=B, đoạn chỉ chứa A và khoảng cách là |P−A|. Đường thẳng qua hai điểm trùng nhau không xác định duy nhất; API khoảng cách **tới đường** nên ném lỗi thay vì chia cho 0.
+If A=B, the segment contains only A and the distance is |P−A|. A line through two coincident points is not uniquely defined; a **line** distance API should throw an error rather than dividing by 0.
 
-### 10.1. Hai ví dụ
+### 10.1. Two Examples
 
 A=(0,0), B=(4,0), P=(2,3):
 
-`t=0.5`, H=(2,0), cả khoảng cách tới đoạn và tới đường đều là **3**.
+`t=0.5`, H=(2,0), both distance to segment and distance to line are **3**.
 
 Q=(6,3):
 
-`t=1.5`, chân chiếu trên đường là (6,0), **ngoài đoạn**. Chân gần nhất trên đoạn là B=(4,0):
+`t=1.5`, the projection foot on the line is (6,0), **outside the segment**. The closest point on the segment is B=(4,0):
 
-`distanceSegment(Q,AB)=√13≈3.605551`, nhưng `distanceLine(Q,AB)=3`.
+`distanceSegment(Q,AB)=√13≈3.605551`, whereas `distanceLine(Q,AB)=3`.
 
-Đây là lỗi thường gặp nhất khi tính khoảng cách tới đoạn: quên **clamp** tham số.
+This is the most common mistake when computing distance to a segment: forgetting to **clamp** the parameter.
 
-### 10.2. Đoạn suy biến
+### 10.2. Degenerate Segment
 
 A=B=(1,2), P=(4,6):
 
 `distanceSegment=√(3²+4²)=5`.
 
-Không tính t bằng mẫu `|AB|²=0`. Chân gần nhất luôn bằng A.
+Do not compute t using denominator `|AB|²=0`. The closest point is always A.
 
-## 11. Java 17 — khoảng cách, chân chiếu và số thực
+## 11. Java 17 — Distance, Projection Foot, and Floating Point
 
-Lưu **MetricGeometryDemo.java**:
+Save **MetricGeometryDemo.java**:
 
 ```java
 import java.util.Locale;
@@ -770,7 +770,7 @@ public class MetricGeometryDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 MetricGeometryDemo.java
@@ -788,160 +788,160 @@ Degenerate line rejected: true
 approximatelyEqual: true
 ```
 
-**Giới hạn:** Đây là ví dụ double dùng tọa độ vừa phải. `lengthSquared` có thể overflow/underflow với trị rất lớn/nhỏ; code sản xuất phải validate đầu vào hoặc dùng công thức có kiểm soát số học. **Đừng dùng** chính epsilon của metric demo làm quyết định chắc chắn cho orient/giao đoạn nguyên.
+**Limitations:** This is a double demo with moderate coordinates. `lengthSquared` can overflow/underflow for very large/small values; production code must validate inputs or use numerically controlled formulas. **Do not use** this metric demo's epsilon as a definitive predicate for integer orientation or segment intersection.
 
-## 12. Diện tích đa giác: công thức dây giày
+## 12. Polygon Area: The Shoelace Formula
 
-Cho đa giác đơn gồm các đỉnh tuần tự:
+Given a simple polygon with sequential vertices:
 
 `P0=(x0,y0),...,P(n−1)=(x(n−1),y(n−1))`.
 
-Tổng định thức:
+Sum of determinants:
 
 `S = Σ_i [xi·y(i+1) − yi·x(i+1)]`
 
-với chỉ số `i+1` lấy modulo n, tức có cả cạnh **cuối về đầu**.
+where index `i+1` is taken modulo n, thus including the **last-to-first closing edge**.
 
-Diện tích không âm:
+Non-negative area:
 
 `Area=|S|/2`.
 
-`S` chính là **hai lần diện tích có dấu**:
+`S` is **twice the signed area**:
 
-- Đỉnh CCW ⇒ S>0 khi đa giác không suy biến.
-- Đỉnh CW ⇒ S<0.
-- Đảo chiều vòng đỉnh ⇒ S đổi dấu nhưng |S|/2 giữ nguyên.
+- CCW vertices ⇒ S>0 when the polygon is non-degenerate.
+- CW vertices ⇒ S<0.
+- Reversing vertex order ⇒ S flips sign while |S|/2 stays the same.
 
-### 12.1. Ví dụ hình vuông
+### 12.1. Square Example
 
-`(0,0),(2,0),(2,2),(0,2)` cho:
+`(0,0),(2,0),(2,2),(0,2)` yields:
 
 `S=0+4+4+0=8`.
 
-Vậy diện tích bằng4. Nếu đảo thứ tự đỉnh, S=-8 và diện tích vẫn4.
+Thus the area is 4. If vertex order is reversed, S=-8 and the area is still 4.
 
-### 12.2. Ví dụ đa giác lõm
+### 12.2. Concave Polygon Example
 
-`(0,0),(6,0),(6,6),(3,3),(0,6)` cho S=54, diện tích **27**. Công thức shoelace vẫn đúng với **đa giác đơn lõm**.
+`(0,0),(6,0),(6,6),(3,3),(0,6)` yields S=54, area **27**. The shoelace formula still holds for **simple concave polygons**.
 
-Nếu đa giác **tự cắt**, công thức cho diện tích **đại số có dấu** theo đường biên, không nhất thiết là diện tích phần hợp hình mà người dùng tưởng tượng. Cần định nghĩa mô hình vùng riêng.
+If the polygon is **self-intersecting**, the formula produces the **signed algebraic area** along the boundary, not necessarily the geometric union area a user might expect. A region model must be defined separately.
 
-## 13. Điểm trong đa giác: INSIDE / OUTSIDE / BOUNDARY
+## 13. Point in Polygon: INSIDE / OUTSIDE / BOUNDARY
 
-Với **đa giác đơn không tự cắt**, điểm Q có ba trạng thái:
+For a **simple non-self-intersecting polygon**, a point Q has three states:
 
-- `BOUNDARY`: trùng đỉnh hoặc nằm trên cạnh.
-- `INSIDE`: trong miền được khép bởi đa giác.
-- `OUTSIDE`: ngoài.
+- `BOUNDARY`: coincides with a vertex or lies on an edge.
+- `INSIDE`: inside the region enclosed by the polygon.
+- `OUTSIDE`: outside.
 
-Một cách kiểm tra phổ biến là **ray casting / even–odd rule**: bắn tia ngang từ Q sang phải; nếu số lần cắt cạnh lẻ thì INSIDE, nếu chẵn thì OUTSIDE.
+A common test is **ray casting / even–odd rule**: shoot a horizontal ray from Q to the right; if the number of edge crossings is odd, it is INSIDE; if even, OUTSIDE.
 
-### 13.1. Kiểm BOUNDARY trước
+### 13.1. Check BOUNDARY First
 
-Trước khi đếm giao tia, duyệt các cạnh AB và dùng `onSegment(A,B,Q)`. Nếu đúng, trả BOUNDARY ngay.
+Before counting ray crossings, iterate over edges AB and call `onSegment(A,B,Q)`. If true, return BOUNDARY immediately.
 
-Nếu không làm bước này, trường hợp Q trùng đỉnh hoặc nằm ngang trên một cạnh có thể bị phân loại tùy chi tiết đếm giao của tia.
+Otherwise, cases where Q coincides with a vertex or lies on a horizontal edge may be classified differently depending on ray-crossing details.
 
-### 13.2. Quy tắc nửa mở ở y
+### 13.2. Half-Open y Rule
 
-Một cạnh AB cắt mức ngang `y=qy` khi:
+An edge AB crosses the horizontal line `y=qy` when:
 
 `(A.y>Q.y) != (B.y>Q.y)`.
 
-Đây là phép thử **nửa mở**, tránh đếm đôi một đỉnh chung giữa hai cạnh. Cạnh nằm ngang sẽ không được đếm như giao tia, vì trường hợp Q nằm trên cạnh đã được xử lý BOUNDARY.
+This is a **half-open** test, avoiding double-counting a vertex shared by two edges. Horizontal edges are never counted as ray crossings, since Q lying on the edge has already been handled by BOUNDARY.
 
-Để kiểm giao này có nằm **bên phải Q** không, không cần chia số thực:
+To check whether this crossing lies **to the right of Q**, no floating-point division is needed:
 
-- Cạnh đi lên (`B.y>A.y`) thì `orient(A,B,Q)>0` nghĩa giao tia nằm ở bên phải Q.
-- Cạnh đi xuống (`B.y<A.y`) thì `orient(A,B,Q)<0` nghĩa giao tia nằm bên phải Q.
+- Upward edge (`B.y>A.y`): `orient(A,B,Q)>0` means the ray crossing is to the right of Q.
+- Downward edge (`B.y<A.y`): `orient(A,B,Q)<0` means the ray crossing is to the right of Q.
 
-Vậy có thể chỉ dùng **dấu cross BigInteger** để toggle parity.
+Thus, only the **BigInteger cross sign** is needed to toggle parity.
 
-### 13.3. Ví dụ hình chữ nhật
+### 13.3. Rectangle Example
 
-Đa giác `(0,0),(6,0),(6,4),(0,4)`:
+Polygon `(0,0),(6,0),(6,4),(0,4)`:
 
-| Q | Kết quả |
+| Q | Result |
 |---|---|
 | (3,2) | INSIDE |
 | (6,2) | BOUNDARY |
 | (7,2) | OUTSIDE |
 | (0,0) | BOUNDARY |
 
-Đảo chiều danh sách đỉnh **không** đổi loại điểm.
+Reversing the vertex list **does not** change the point classification.
 
-### 13.4. Ví dụ đa giác lõm
+### 13.4. Concave Polygon Example
 
-Đa giác `(0,0),(6,0),(6,6),(3,3),(0,6)`:
+Polygon `(0,0),(6,0),(6,6),(3,3),(0,6)`:
 
 - Q=(3,2) ⇒ INSIDE.
-- Q=(3,5) ⇒ OUTSIDE (trong khe lõm, dù nằm trong bbox).
-- Q=(4,4) ⇒ BOUNDARY trên cạnh chéo.
+- Q=(3,5) ⇒ OUTSIDE (inside the concave notch, even though inside the bbox).
+- Q=(4,4) ⇒ BOUNDARY on the diagonal edge.
 
-Vì vậy **bbox không đủ** để kết luận điểm trong đa giác lõm.
+Therefore **bbox is insufficient** to conclude a point is inside a concave polygon.
 
-### 13.5. Giới hạn mô hình
+### 13.5. Model Limitations
 
-- Code giả định **đa giác đơn** có ít nhất ba đỉnh.
-- Đa giác tự cắt có nhiều định nghĩa tô vùng, như even–odd và nonzero winding; kết quả có thể khác.
-- Đa giác có **lỗ** cần mô tả nhiều vòng biên và quy tắc tương ứng.
-- Nếu input nhiều cạnh trùng hoặc polygon suy biến, cần validate trước thay vì mặc định đây là vùng đơn hợp lệ.
+- The code assumes a **simple polygon** with at least three vertices.
+- Self-intersecting polygons have multiple fill definitions, such as even–odd and nonzero winding; results may differ.
+- Polygons with **holes** require multi-ring representations and corresponding rules.
+- If inputs can have duplicate edges or degenerate polygons, validate first rather than assuming a valid simple region.
 
-## 14. Bao lồi (*convex hull*) bằng Andrew monotone chain
+## 14. Convex Hull via Andrew's Monotone Chain
 
-Bao lồi là tập lồi nhỏ nhất chứa mọi điểm. Với tập hữu hạn điểm 2D, có thể trả các đỉnh biên lồi theo thứ tự CCW.
+The convex hull is the smallest convex set containing all points. For a finite set of 2D points, we can return the convex boundary vertices in CCW order.
 
-**Andrew monotone chain**:
+**Andrew's monotone chain**:
 
-1. Sắp các điểm theo `(x,y)` tăng, loại điểm trùng.
-2. Duyệt trái sang phải xây **lower hull**.
-3. Duyệt phải sang trái xây **upper hull**.
-4. Khi thêm điểm mới, nếu ba đỉnh cuối không tạo **rẽ trái nghiêm ngặt** (`orient≤0`), bỏ đỉnh giữa rồi thử lại.
-5. Ghép hai nửa, không lặp các đầu mút.
+1. Sort points in ascending `(x,y)` order and remove duplicates.
+2. Scan left to right to build the **lower hull**.
+3. Scan right to left to build the **upper hull**.
+4. When adding a new point, if the last three vertices do not form a **strict left turn** (`orient≤0`), pop the middle vertex and retry.
+5. Concatenate both halves without duplicating endpoints.
 
-### 14.1. Vì sao dùng orient≤0?
+### 14.1. Why Use orient≤0?
 
-`orient<0` là quay phải khiến chuỗi đang xây không còn lồi đúng chiều. `orient=0` nghĩa ba điểm collinear: nếu chỉ muốn **đỉnh cực trị**, điểm giữa trên cùng cạnh không cần giữ.
+`orient<0` is a right turn that breaks convexity in the current orientation. `orient=0` means three points are collinear: if only **extreme vertices** are desired, the middle point on the same edge does not need to be kept.
 
-Với convention này:
+Under this convention:
 
-- Các điểm nằm trong một cạnh hull bị loại.
-- Nếu mọi điểm collinear, hull chứa **hai đầu mút**.
-- Nếu cần liệt kê **mọi điểm trên biên**, thuật toán và việc loại trùng phải điều chỉnh, không đổi dấu một cách tùy tiện.
+- Points lying in the interior of a hull edge are removed.
+- If all points are collinear, the hull contains **the two endpoints**.
+- If **all boundary points** must be listed, both the algorithm and deduplication must be adjusted deliberately, not by arbitrarily flipping a sign.
 
-### 14.2. Ví dụ có điểm trùng và điểm nội bộ
+### 14.2. Example with Duplicate and Interior Points
 
 Input:
 
 `(0,0),(2,0),(2,2),(0,2),(1,1),(2,0),(1,0),(1,2)`.
 
-Hull CCW:
+CCW Hull:
 
 `(0,0),(2,0),(2,2),(0,2)`.
 
-Điểm (1,1) nằm trong, (1,0)/(1,2) trên cạnh, (2,0) bị lặp: chúng không là đỉnh cực trị mới.
+Interior point (1,1), edge-interior points (1,0)/(1,2), and duplicate (2,0) are not extreme vertices.
 
-### 14.3. Trường hợp suy biến
+### 14.3. Degenerate Cases
 
-- n=0 ⇒ hull rỗng.
-- Chỉ một tọa độ phân biệt ⇒ hull một điểm.
-- Hai tọa độ phân biệt ⇒ hull hai điểm.
-- Tất cả collinear ⇒ hai đầu mút cực trị.
-- Duplicate points ⇒ loại trùng trước khi xây.
+- n=0 ⇒ empty hull.
+- Only one distinct coordinate ⇒ single-point hull.
+- Two distinct coordinates ⇒ two-point hull.
+- All collinear ⇒ two extreme endpoints.
+- Duplicate points ⇒ deduplicate before building.
 
-### 14.4. Độ phức tạp
+### 14.4. Complexity
 
-Sort n điểm: O(n log n).
+Sorting n points: O(n log n).
 
-Mỗi điểm được thêm và xóa khỏi mỗi chuỗi hull tối đa hằng số lần: O(n) sau sort.
+Each point is pushed and popped from each hull chain at most a constant number of times: O(n) after sorting.
 
-Tổng **O(n log n)** so sánh, O(n) bộ nhớ điểm/hull. Với tọa độ rất lớn, mỗi phép orientation BigInteger có thêm chi phí số học theo số bit.
+Total **O(n log n)** comparisons, O(n) memory for points/hull. For very large coordinates, each BigInteger orientation incurs additional bit-level arithmetic cost.
 
-## 15. Java 17 — bao lồi, shoelace và ray casting exact
+## 15. Java 17 — Exact Convex Hull, Shoelace, and Ray Casting
 
-Chương trình này sử dụng **một predicate orient BigInteger** nhất quán cho ba phép: dựng bao lồi, tính diện tích, kiểm điểm trong/ngoài/trên biên đa giác.
+This program uses **one consistent BigInteger orient predicate** for all three operations: building the convex hull, computing area, and checking point-in-polygon (inside/outside/boundary).
 
-Lưu **HullAndPolygonGeometryDemo.java**:
+Save **HullAndPolygonGeometryDemo.java**:
 
 ```java
 import java.math.BigInteger;
@@ -1116,7 +1116,7 @@ public class HullAndPolygonGeometryDemo {
 }
 ```
 
-Biên dịch/chạy:
+Compile/run:
 
 ```bash
 javac -encoding UTF-8 HullAndPolygonGeometryDemo.java
@@ -1143,63 +1143,63 @@ Collinear hull: (0,0) (2,2)
 Empty hull size: 0
 ```
 
-### 15.1. Vì sao hull có thứ tự CCW?
+### 15.1. Why Is the Hull in CCW Order?
 
-Sắp theo x rồi xây lower và upper bằng phép bỏ các lượt rẽ không trái. Nếu có ba đỉnh không collinear, output hull theo thứ tự CCW, nên `signedTwiceArea(hull)` dương.
+Sorting by x and building lower and upper hulls by removing non-left turns produces a CCW hull whenever there are three non-collinear vertices, so `signedTwiceArea(hull)` is positive.
 
-### 15.2. Vì sao PIP không cần tính tọa độ giao tia bằng double?
+### 15.2. Why Does PIP Not Need Double Ray-Intersection Coordinates?
 
-Chỉ cần biết một cạnh đang cắt ngang mức y của điểm, và giao cắt nằm bên phải điểm hay không. Với tọa độ nguyên, **dấu orientation BigInteger** đủ để quyết định, loại bỏ sai số từ phép chia x giao tia.
+We only need to know whether an edge crosses the point's y-level and whether the crossing lies to the right of the point. With integer coordinates, the **BigInteger orientation sign** suffices, eliminating division rounding errors on the ray crossing x-coordinate.
 
-### 15.3. Đa giác suy biến và tự cắt
+### 15.3. Degenerate and Self-Intersecting Polygons
 
-Nếu danh sách đỉnh không mô tả một đa giác đơn, kết quả INSIDE/OUTSIDE có thể phụ thuộc định nghĩa. Code demo kiểm `n>=3` nhưng không tự chứng minh biên là đơn; trong hệ thống sản xuất nên validate polygon trước.
+If the vertex list does not describe a simple polygon, INSIDE/OUTSIDE results can depend on the fill convention. The demo code checks `n>=3` without proving boundary simplicity; in production systems, validate the polygon first.
 
-## 16. Oracle độc lập cho giao đoạn bằng tham số hữu tỉ
+## 16. Independent Oracle for Segment Intersection Using Rational Parameters
 
-Để kiểm một hàm `classify` dựa vào bốn orientation, ta có thể so với một **cài đặt khác** dựa trên giao điểm hai đường.
+To test a `classify` function based on four orientations, you can compare it against an **independent implementation** based on line intersection.
 
-Cho r=B−A, s=D−C, w=C−A, `den=cross(r,s)`.
+Given r=B−A, s=D−C, w=C−A, `den=cross(r,s)`.
 
-### 16.1. Nếu den khác0
+### 16.1. If den Is Nonzero
 
-Đặt:
+Let:
 
 `tNum=cross(w,s)`, `uNum=cross(w,r)`.
 
-Chuẩn hóa nếu den âm thì đổi dấu cả den,tNum,uNum để den>0.
+Normalize by negating den, tNum, and uNum if den is negative so that den>0.
 
-- Nếu tNum<0, tNum>den, uNum<0 hoặc uNum>den ⇒ `NONE`.
-- Nếu `0<tNum<den` và `0<uNum<den` ⇒ `PROPER`.
-- Nếu trong hai khoảng đóng [0,den] nhưng có chạm biên ⇒ `TOUCH`.
+- If tNum<0, tNum>den, uNum<0, or uNum>den ⇒ `NONE`.
+- If `0<tNum<den` and `0<uNum<den` ⇒ `PROPER`.
+- If within both closed intervals [0,den] with a boundary equality ⇒ `TOUCH`.
 
-Không hề có `double` hoặc phép chia có sai số: chỉ so **BigInteger**.
+There are no `double` values or imprecise divisions: only **BigInteger** comparisons.
 
-### 16.2. Nếu den=0
+### 16.2. If den=0
 
-Hai vectơ hướng song song:
+The two direction vectors are parallel:
 
-- Nếu `cross(r,w)≠0`: hai đường khác nhau ⇒ `NONE`.
-- Nếu cùng đường: dùng giao khoảng đầu mút như phần6.
+- If `cross(r,w)≠0`: two distinct lines ⇒ `NONE`.
+- If on the same line: use endpoint interval intersection as in Section 6.
 
-Nếu một đoạn là **một điểm** (A=B hoặc C=D), phải xử lý bằng so điểm hoặc `onSegment` trước vì r=0 làm denominator0 cho mọi s.
+If either segment is **a single point** (A=B or C=D), handle it first using point equality or `onSegment` because r=0 makes denominator 0 for any s.
 
-### 16.3. Vì sao đây là oracle hữu ích?
+### 16.3. Why Is This a Useful Oracle?
 
-Hàm chính phân tích **dấu của bốn orient**. Oracle này dùng **giải tham số t,u của hai đường**. Hai suy luận khác nhau, nên có thể bắt lỗi ở điều kiện biên của nhau.
+The main function analyzes the **signs of four orientations**. This oracle solves for the **parameters t, u of the two lines**. The two formulations differ, making them effective at catching each other's boundary-condition bugs.
 
-Đừng chỉ so boolean “có giao” vì các kết quả `PROPER`, `TOUCH`, `OVERLAP` đều true nhưng mang ý nghĩa khác. So **chính xác từng enum**.
+Do not compare only boolean "intersects" because `PROPER`, `TOUCH`, and `OVERLAP` are all true yet carry distinct meanings. Compare **the exact enum values**.
 
-## 17. Java 17 — differential test 2.000 cặp đoạn
+## 17. Java 17 — Differential Test on 2,000 Segment Pairs
 
-Chương trình sau có hai cài đặt:
+The following program contains two implementations:
 
-- `byOrientation`: bốn orient, điểm trên đoạn, giao khoảng collinear.
-- `byRationalParameters`: giải tham số BigInteger; xử lý riêng đoạn điểm.
+- `byOrientation`: four orientations, point-on-segment, and collinear interval intersection.
+- `byRationalParameters`: BigInteger parametric solver; handles point segments separately.
 
-Nó đối chiếu **mọi loại giao**, kiểm đổi vai đoạn và đảo đầu mút, trên 7 case cố định và 2.000 case ngẫu nhiên tái lập.
+It cross-checks **all intersection types**, swaps segment order, and reverses endpoints across 7 fixed cases and 2,000 reproducible random cases.
 
-Lưu **SegmentIntersectionOracleDemo.java**:
+Save **SegmentIntersectionOracleDemo.java**:
 
 ```java
 import java.math.BigInteger;
@@ -1370,7 +1370,7 @@ public class SegmentIntersectionOracleDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 SegmentIntersectionOracleDemo.java
@@ -1385,488 +1385,488 @@ Random segment cases: 2000
 All exact classifications agree: true
 ```
 
-### 17.1. Vì sao riêng xử lý đoạn suy biến?
+### 17.1. Why Handle Degenerate Segments Separately?
 
-Nếu A=B thì r=0, làm `den=cross(r,s)=0` cho mọi s. Hai điểm trùng nhau không xác định một đường thẳng riêng; phải so điểm trực tiếp hoặc kiểm `onSegment` trên đoạn còn lại.
+If A=B, then r=0, making `den=cross(r,s)=0` for any s. Two coincident points do not define a distinct line; you must compare points directly or call `onSegment` on the other segment.
 
-### 17.2. Vì sao không thể chỉ vét các điểm lưới nguyên?
+### 17.2. Why Can't You Just Brute-Force Integer Grid Points?
 
-Giao hai đoạn với đầu mút nguyên có thể có tọa độ **phân số** như (3/2,3/2). Một oracle thử duy nhất các điểm có x,y nguyên có thể **bỏ sót giao thực sự**. Phương pháp tham số hữu tỉ tránh lỗi này.
+The intersection of two segments with integer endpoints can have **fractional** coordinates such as (3/2, 3/2). An oracle that tests only integer (x,y) points can **miss genuine intersections**. The rational parameter method avoids this flaw.
 
-### 17.3. Kiểm bất biến
+### 17.3. Checking Invariants
 
-Giao của AB và CD không phụ thuộc thứ tự hai đoạn hoặc chiều kê đầu mút. Nếu hai hàm trả khác nhau sau hoán đổi, thường đã sai dấu định thức hoặc xử lý endpoint.
+The intersection of AB and CD does not depend on the order of the two segments or the order of endpoints. If the two functions disagree after swapping, there is usually a bug in determinant signs or endpoint handling.
 
-## 18. Kiểm thử đa giác và hull bằng phương pháp khác
+## 18. Testing Polygons and Hulls with Alternative Methods
 
-Ngoài hai cách xác định giao đoạn, có những phép kiểm độc lập hữu ích:
+Besides segment intersection checks, several other independent checks are useful:
 
-### 18.1. Orient bằng định thức khai triển
+### 18.1. Orient via Expanded Determinant
 
-So:
+Compare:
 
 `(bx−ax)(cy−ay)−(by−ay)(cx−ax)`
 
-với:
+with:
 
 `ax(by−cy)+bx(cy−ay)+cx(ay−by)`.
 
-Thử cả tọa độ cực trị, và bất biến `orient(A,B,C)=−orient(A,C,B)`.
+Test extreme coordinates as well as the invariant `orient(A,B,C)=−orient(A,C,B)`.
 
-### 18.2. Hull bằng Jarvis march
+### 18.2. Hull via Jarvis March
 
-Với tập điểm nhỏ, dùng một thuật toán **gift wrapping/Jarvis march** độc lập để so đỉnh hull với Andrew monotone chain:
+For small point sets, use an independent **gift wrapping / Jarvis march** algorithm to compare hull vertices against Andrew's monotone chain:
 
-- Chọn điểm nhỏ nhất theo từ điển.
-- Chọn điểm tiếp theo để mọi điểm còn lại ở **cùng phía trái** của cạnh; nếu collinear, chọn điểm xa nhất.
-- Lặp đến khi về điểm đầu.
+- Pick the lexicographically smallest point.
+- Pick the next point so that all remaining points lie **to the left of or on** the edge; when collinear, pick the farthest point.
+- Repeat until returning to the starting point.
 
-Cần cùng convention **bỏ điểm collinear trung gian**. Hai thuật toán nên trả cùng đỉnh hull CCW (hoặc ít nhất cùng tập đỉnh sau chuẩn hóa).
+Use the same convention of **dropping intermediate collinear points**. Both algorithms should return the same CCW hull vertices (or at least the same vertex set after normalization).
 
-### 18.3. Point-in-polygon bằng winding number
+### 18.3. Point-in-Polygon via Winding Number
 
-Với đa giác **đơn**, phương pháp ray casting parity và **winding number** nên đồng ý về inside/outside nếu đã xử lý boundary riêng. Trên đa giác tự cắt, hai quy tắc có thể khác; không nên dùng test đó khi giả định đa giác đơn bị vi phạm.
+For a **simple** polygon, ray-casting parity and **winding number** should agree on inside/outside once boundary is handled separately. On self-intersecting polygons, the two rules can differ; do not apply that test when the simple-polygon assumption is violated.
 
-### 18.4. Đảo thứ tự đỉnh
+### 18.4. Reversing Vertex Order
 
-Đảo thứ tự đỉnh của một đa giác đơn:
+Reversing the vertex order of a simple polygon:
 
-- `signedTwiceArea` đổi dấu.
-- Diện tích không dấu giữ nguyên.
-- Point-in-polygon cho cùng INSIDE/OUTSIDE/BOUNDARY.
+- `signedTwiceArea` flips sign.
+- Unsigned area remains unchanged.
+- Point-in-polygon yields the same INSIDE/OUTSIDE/BOUNDARY result.
 
-### 18.5. Dịch chuyển đồng loạt
+### 18.5. Uniform Translation
 
-Thêm t vào tất cả điểm không đổi orientation, giao, diện tích và khoảng cách Euclid. Có thể sinh hàng nghìn test từ một hình bằng phép dịch chuyển.
+Adding t to all points does not change orientation, intersection, area, or Euclidean distance. Thousands of tests can be generated from a single figure by translation.
 
-## 19. Các lỗi triển khai thường gặp
+## 19. Common Implementation Mistakes
 
-### Lỗi 1 — Nhầm điểm và vectơ
+### Mistake 1 — Confusing Points and Vectors
 
-Điểm là vị trí, vectơ là độ dời. Phép B−A phải cho vectơ, không phải một điểm có gốc tùy ý.
+A point is a position; a vector is a displacement. B−A must yield a vector, not a point with an arbitrary origin.
 
-### Lỗi 2 — Dùng sai quy ước trục y
+### Mistake 2 — Using the Wrong y-Axis Convention
 
-Toán học chuẩn y hướng lên, màn hình thường y hướng xuống; CCW/CW có thể đảo so với hình vẽ.
+Standard math has y pointing up, whereas screens often have y pointing down; CCW/CW can appear inverted relative to drawings.
 
-### Lỗi 3 — Đảo toán hạng cross
+### Mistake 3 — Swapping Cross Product Operands
 
-`cross(B−A,C−A)` và `cross(C−A,B−A)` trái dấu.
+`cross(B−A,C−A)` and `cross(C−A,B−A)` have opposite signs.
 
-### Lỗi 4 — Lấy abs(cross) trước khi kiểm hướng
+### Mistake 4 — Taking abs(cross) Before Checking Orientation
 
-Abs làm mất dấu phân biệt bên trái/bên phải.
+Abs discards the sign that distinguishes left from right.
 
-### Lỗi 5 — Dùng long nhân định thức lớn
+### Mistake 5 — Using long to Multiply Large Determinants
 
-Sản phẩm hai hiệu tọa độ có thể overflow; BigInteger hoặc chặn miền an toàn.
+Products of two coordinate differences can overflow; use BigInteger or proven safe bounds.
 
-### Lỗi 6 — Chuyển BigInteger sau khi trừ long
+### Mistake 6 — Converting to BigInteger After long Subtraction
 
-Trừ đã overflow trước khi chuyển; chuyển từng tọa độ trước khi trừ.
+Subtraction overflows before conversion; convert each coordinate before subtracting.
 
-### Lỗi 7 — Nhân hai orientation lớn để tìm trái dấu
+### Mistake 7 — Multiplying Two Large Orientations to Check Opposite Signs
 
-Có thể overflow; dùng `signum()` trước.
+This can overflow; call `signum()` first.
 
-### Lỗi 8 — Kết luận dot0 luôn có góc90°
+### Mistake 8 — Concluding dot=0 Always Means a 90° Angle
 
-Vectơ không có dot0 với mọi vectơ nhưng góc không xác định.
+The zero vector has dot=0 with every vector, yet its angle is undefined.
 
-### Lỗi 9 — Dùng sqrt khi chỉ cần so độ dài
+### Mistake 9 — Using sqrt When Only Comparing Lengths
 
-So normSquared thay vì sqrt, miễn tính bình phương chính xác/đủ rộng.
+Compare normSquared instead of sqrt, provided squared lengths are computed accurately/without overflow.
 
-### Lỗi 10 — Kiểm onSegment chỉ bằng orient0
+### Mistake 10 — Checking onSegment Using Only orient=0
 
-Điểm có thể nằm ngoài đoạn trên đường kéo dài.
+The point may lie outside the segment on the extended line.
 
-### Lỗi 11 — Kiểm onSegment chỉ bằng bbox
+### Mistake 11 — Checking onSegment Using Only bbox
 
-Điểm có thể trong bbox nhưng không thẳng hàng.
+The point may lie inside the bbox without being collinear.
 
-### Lỗi 12 — Loại đầu mút đoạn đóng
+### Mistake 12 — Excluding Endpoints of a Closed Segment
 
-`TOUCH` tại đầu mút vẫn là giao.
+`TOUCH` at an endpoint still counts as an intersection.
 
-### Lỗi 13 — Chỉ kiểm giao PROPER
+### Mistake 13 — Checking Only PROPER Intersection
 
-Hai đoạn có thể TOUCH hoặc OVERLAP mà không có hai cặp dấu trái ngược nghiêm ngặt.
+Two segments can `TOUCH` or `OVERLAP` without having two pairs of strictly opposite signs.
 
-### Lỗi 14 — Coi mọi orient0 là giao
+### Mistake 14 — Treating Any orient=0 as an Intersection
 
-Phải kiểm bbox/khoảng. Thẳng hàng nhưng xa nhau là NONE.
+You must check the bbox/interval. Collinear and disjoint segments yield NONE.
 
-### Lỗi 15 — Không phân biệt OVERLAP và TOUCH
+### Mistake 15 — Failing to Distinguish OVERLAP and TOUCH
 
-OVERLAP có một đoạn chung dương; TOUCH chỉ một điểm.
+OVERLAP shares a positive-length segment; TOUCH shares only a single point.
 
-### Lỗi 16 — Dùng giao đường vô hạn làm giao đoạn
+### Mistake 16 — Using Infinite Line Intersection as Segment Intersection
 
-Giao điểm hai đường có thể ở ngoài đoạn. Phải kiểm tham số t,u thuộc [0,1].
+The intersection of two lines may lie outside the segments. Check parameters t,u in [0,1].
 
-### Lỗi 17 — Chia cho cross r×s bằng0
+### Mistake 17 — Dividing by Zero cross r×s
 
-Song song/trùng/đoạn suy biến không có một nghiệm giao đường duy nhất theo công thức phân số.
+Parallel, coincident, or degenerate segments do not have a unique line intersection given by the fraction formula.
 
-### Lỗi 18 — Ép giao phân số thành số nguyên
+### Mistake 18 — Truncating Fractional Intersections to Integers
 
-Giao có thể là 3/2; không dùng chia nguyên làm tròn nếu cần kết quả chính xác.
+An intersection can be 3/2; do not use integer division/rounding when exact coordinates are needed.
 
-### Lỗi 19 — Dùng một EPS cho mọi trường hợp double
+### Mistake 19 — Using One EPS for All double Cases
 
-Đơn vị, thang đo và tính điều kiện khác nhau. Quyết định topology gần biên cần robust predicate.
+Units, scales, and conditioning vary. Near-boundary topological decisions require robust predicates.
 
-### Lỗi 20 — So `double ==` cho kết quả đo
+### Mistake 20 — Comparing Measured double Values with `==`
 
-`0.1+0.2` và0.3 có thể không bằng đúng bit.
+`0.1+0.2` and `0.3` may not be bitwise equal.
 
-### Lỗi 21 — Quên kiểm NaN/Infinity
+### Mistake 21 — Forgetting to Check NaN/Infinity
 
-Phép so và đại số với các giá trị ấy có thể đánh lừa logic.
+Comparisons and arithmetic with such values can break logic.
 
-### Lỗi 22 — Trộn kinh độ/vĩ độ với tọa độ phẳng
+### Mistake 22 — Mixing Longitude/Latitude with Planar Coordinates
 
-Khoảng cách Euclid không trực tiếp cho mét trên địa cầu khi dùng kinh độ/vĩ độ thô.
+Euclidean distance on raw longitude/latitude does not directly give meters on the globe.
 
-### Lỗi 23 — Quên clamp hình chiếu khi tính khoảng cách tới đoạn
+### Mistake 23 — Forgetting to Clamp Projection When Computing Distance to a Segment
 
-Chân chiếu trên đường vô hạn có thể ngoài đoạn; phải clamp t.
+The foot on the infinite line may lie outside the segment; clamp t.
 
-### Lỗi 24 — Chia cho normSquared0 khi A=B
+### Mistake 24 — Dividing by normSquared=0 When A=B
 
-Đoạn suy biến là một điểm; xử lý riêng.
+A degenerate segment is a single point; handle it separately.
 
-### Lỗi 25 — Quên cạnh cuối→đầu trong shoelace
+### Mistake 25 — Forgetting the Last→First Edge in Shoelace
 
-Công thức dùng chỉ số `(i+1)%n`, kể cả cạnh khép vòng.
+The formula uses index `(i+1)%n`, including the closing edge.
 
-### Lỗi 26 — Nhầm hai lần diện tích với diện tích
+### Mistake 26 — Confusing Twice Area with Area
 
-`S=2*areaSigned`; diện tích không âm là `abs(S)/2`.
+`S=2*areaSigned`; non-negative area is `abs(S)/2`.
 
-### Lỗi 27 — Dùng bbox để kiểm điểm trong polygon lõm
+### Mistake 27 — Using bbox to Test Point-in-Concave-Polygon
 
-Bbox là điều kiện cần nhưng không đủ.
+Bbox is necessary but not sufficient.
 
-### Lỗi 28 — PIP không kiểm boundary trước
+### Mistake 28 — PIP Not Checking Boundary First
 
-Điểm nằm trên cạnh/đỉnh cần BOUNDARY, không phải inside/outside tùy giao tia.
+Points on an edge or vertex must return BOUNDARY, not inside/outside depending on ray-crossing details.
 
-### Lỗi 29 — Ray casting đếm đôi đỉnh
+### Mistake 29 — Ray Casting Double-Counting Vertices
 
-Dùng quy tắc nửa mở `(a.y>qy)!=(b.y>qy)`.
+Use the half-open rule `(a.y>qy)!=(b.y>qy)`.
 
-### Lỗi 30 — PIP đa giác tự cắt nhưng không quy định vùng
+### Mistake 30 — PIP on Self-Intersecting Polygons Without Specifying a Fill Rule
 
-Even–odd và winding number có thể khác; phải định nghĩa theo đề.
+Even–odd and winding number can differ; define according to the specification.
 
-### Lỗi 31 — Hull không loại trùng
+### Mistake 31 — Convex Hull Without Deduplication
 
-Điểm trùng tạo cạnh suy biến và đỉnh lặp.
+Duplicate points produce degenerate edges and repeated vertices.
 
-### Lỗi 32 — Hull collinear giữ sai quy ước
+### Mistake 32 — Convex Hull Using the Wrong Collinear Convention
 
-Nếu chỉ muốn các đỉnh cực trị, dùng `orient≤0`; nếu giữ mọi điểm trên biên, thay thuật toán có ý thức.
+If only extreme vertices are wanted, use `orient≤0`; if keeping all boundary points, adjust the algorithm intentionally.
 
-### Lỗi 33 — Hull n=0/1 bị truy cập sai chỉ số
+### Mistake 33 — Convex Hull n=0/1 Out-of-Bounds Access
 
-Xử lý riêng trước khi bỏ điểm cuối ở hai nửa.
+Handle small sizes before removing the last point from each chain.
 
-### Lỗi 34 — Quên all-collinear
+### Mistake 34 — Forgetting All-Collinear Inputs
 
-Hull với nhiều điểm thẳng hàng thường chỉ cần hai đầu mút.
+A hull of many collinear points typically needs only the two extreme endpoints.
 
-### Lỗi 35 — So boolean giao thay vì enum
+### Mistake 35 — Comparing Boolean Intersection Instead of Enum
 
-PROPER, TOUCH, OVERLAP đều true về “có giao” nhưng mang thông tin khác.
+PROPER, TOUCH, and OVERLAP are all true for "intersects" yet convey different information.
 
-### Lỗi 36 — Không kiểm đối xứng đoạn
+### Mistake 36 — Failing to Test Segment Symmetry
 
-Hoán đổi AB/CD hoặc đảo endpoints không được làm đổi loại giao.
+Swapping AB/CD or reversing endpoints must not change the intersection type.
 
-### Lỗi 37 — Không kiểm tọa độ Long.MIN/MAX
+### Mistake 37 — Not Testing Long.MIN/MAX Coordinates
 
-Hiệu tọa độ có thể vượt long dù cả hai tọa độ hợp lệ.
+Coordinate differences can overflow long even when both coordinates are valid.
 
-### Lỗi 38 — Dùng exact và approximate lẫn lộn
+### Mistake 38 — Mixing Exact and Approximate Approaches
 
-Dot/khoảng cách đo có thể dùng double; orient/giao nguyên yêu cầu dấu chính xác. Tách hai lớp chức năng.
+Metric dot/distance queries may use double; integer orientation/intersection requires exact signs. Separate the two layers.
 
-## 20. Bảng tình huống biên
+## 20. Edge-Case Summary Table
 
-| Đầu vào | Kết quả mong đợi |
+| Input | Expected Result |
 |---|---|
-| Ba điểm không thẳng hàng | orient dấu đúng |
-| Ba điểm thẳng hàng | orient=0 |
-| A=B | Đoạn điểm; onSegment chỉ đúng với P=A |
-| C cùng đường kéo dài ngoài AB | onSegment=false |
-| C trong bbox nhưng lệch đường AB | onSegment=false |
-| Hai đoạn cắt trong lòng | PROPER |
-| Hai đoạn gặp đầu mút | TOUCH |
-| Hai đoạn chồng collinear dài dương | OVERLAP |
-| Hai đoạn collinear tách nhau | NONE |
-| Hai đoạn song song khác đường | NONE |
-| Hai đoạn điểm ở cùng tọa độ | TOUCH |
-| Hai đoạn điểm khác nhau | NONE |
-| Giao hai đường tại (3/2,3/2) | Rational exact |
-| Hai đường song song | Không có giao duy nhất |
-| Long.MIN/MAX | BigInteger giữ dấu đúng |
-| A=B khi tính khoảng cách đoạn | Khoảng cách tới A |
-| Hình chiếu ngoài đoạn | Clamp t=0 hoặc1 |
-| Polygon đảo chiều | PIP không đổi; diện tích có dấu đổi |
-| Điểm trùng polygon vertex | BOUNDARY |
-| Điểm trong bbox polygon lõm nhưng ngoài miền | OUTSIDE |
-| Hull điểm trùng | Một đỉnh duy nhất |
-| Hull all-collinear | Hai đầu mút cực trị |
-| Hull có điểm nội bộ hoặc trên cạnh | Không thêm đỉnh thừa |
-| Tọa độ double NaN/Infinity | Validate trước |
+| Three non-collinear points | Correct orient sign |
+| Three collinear points | orient=0 |
+| A=B | Point segment; onSegment true only when P=A |
+| C on extended line outside AB | onSegment=false |
+| C inside bbox but off line AB | onSegment=false |
+| Two segments crossing in interiors | PROPER |
+| Two segments meeting at an endpoint | TOUCH |
+| Two collinear segments overlapping with positive length | OVERLAP |
+| Two disjoint collinear segments | NONE |
+| Two parallel segments on distinct lines | NONE |
+| Two point segments at the same coordinate | TOUCH |
+| Two distinct point segments | NONE |
+| Two lines intersecting at (3/2,3/2) | Exact Rational |
+| Two parallel lines | No unique intersection |
+| Long.MIN/MAX | BigInteger preserves exact sign |
+| A=B when computing segment distance | Distance to A |
+| Projection outside segment | Clamp t=0 or 1 |
+| Reversed polygon | PIP unchanged; signed area flips sign |
+| Point coinciding with polygon vertex | BOUNDARY |
+| Point in concave polygon bbox but outside region | OUTSIDE |
+| Hull of duplicate points | Single vertex |
+| All-collinear hull | Two extreme endpoints |
+| Hull with interior or edge-interior points | No redundant vertices added |
+| Double coordinates NaN/Infinity | Validate beforehand |
 
-## 21. Bài tập có đáp án
+## 21. Exercises with Answers
 
-### Bài 1 — Hiệu điểm
+### Exercise 1 — Point Difference
 
-A=(1,2),B=(4,6), tìm AB.
+A=(1,2), B=(4,6), find AB.
 
-**Đáp án:** (3,4).
+**Answer:** (3,4).
 
-### Bài 2 — Dot
+### Exercise 2 — Dot
 
-u=(3,4),v=(-4,3), tính dot.
+u=(3,4), v=(-4,3), compute dot.
 
-**Đáp án:** 0.
+**Answer:** 0.
 
-### Bài 3 — Cross
+### Exercise 3 — Cross
 
-Với cùng u,v, tính cross.
+With the same u, v, compute cross.
 
-**Đáp án:** 25, dương.
+**Answer:** 25, positive.
 
-### Bài 4 — Norm
+### Exercise 4 — Norm
 
-|u| với u=(3,4)?
+|u| for u=(3,4)?
 
-**Đáp án:** 5; normSquared25.
+**Answer:** 5; normSquared 25.
 
-### Bài 5 — Orientation
+### Exercise 5 — Orientation
 
-A=(0,0),B=(4,0),C=(2,3)?
+A=(0,0), B=(4,0), C=(2,3)?
 
-**Đáp án:** orient12>0, CCW.
+**Answer:** orient 12>0, CCW.
 
-### Bài 6 — Diện tích tam giác
+### Exercise 6 — Triangle Area
 
-Tam giác ở bài5 có diện tích?
+What is the area of the triangle in Exercise 5?
 
-**Đáp án:** 6.
+**Answer:** 6.
 
-### Bài 7 — Point ngoài đoạn
+### Exercise 7 — Point Outside Segment
 
-P=(5,0) thuộc đoạn (0,0)–(4,0)?
+Is P=(5,0) on segment (0,0)–(4,0)?
 
-**Đáp án:** không, dù thẳng hàng.
+**Answer:** No, even though collinear.
 
-### Bài 8 — Bbox không đủ
+### Exercise 8 — Bbox Insufficient
 
-P=(1,3) thuộc đoạn (0,0)–(4,4)?
+Is P=(1,3) on segment (0,0)–(4,4)?
 
-**Đáp án:** không, vì không thẳng hàng.
+**Answer:** No, because it is not collinear.
 
-### Bài 9 — Đầu mút đoạn đóng
+### Exercise 9 — Closed Segment Endpoint
 
-P=(4,0) thuộc đoạn (0,0)–(4,0)?
+Is P=(4,0) on segment (0,0)–(4,0)?
 
-**Đáp án:** có.
+**Answer:** Yes.
 
-### Bài 10 — Đoạn suy biến
+### Exercise 10 — Degenerate Segment
 
-[A,A] với A=(2,0) chứa P=(2,0)?
+Does [A,A] with A=(2,0) contain P=(2,0)?
 
-**Đáp án:** có; P khác A thì không.
+**Answer:** Yes; for P≠A, no.
 
-### Bài 11 — Proper intersection
+### Exercise 11 — Proper Intersection
 
-(0,0)–(4,4) và (0,4)–(4,0)?
+(0,0)–(4,4) and (0,4)–(4,0)?
 
-**Đáp án:** PROPER ở (2,2).
+**Answer:** PROPER at (2,2).
 
-### Bài 12 — Touch intersection
+### Exercise 12 — Touch Intersection
 
-(0,0)–(4,0) và (4,0)–(4,5)?
+(0,0)–(4,0) and (4,0)–(4,5)?
 
-**Đáp án:** TOUCH ở (4,0).
+**Answer:** TOUCH at (4,0).
 
-### Bài 13 — Overlap
+### Exercise 13 — Overlap
 
-(0,0)–(5,0) và (2,0)–(8,0)?
+(0,0)–(5,0) and (2,0)–(8,0)?
 
-**Đáp án:** OVERLAP trên (2,0)–(5,0).
+**Answer:** OVERLAP on (2,0)–(5,0).
 
-### Bài 14 — Disjoint collinear
+### Exercise 14 — Disjoint Collinear
 
-(0,0)–(2,0) và (3,0)–(5,0)?
+(0,0)–(2,0) and (3,0)–(5,0)?
 
-**Đáp án:** NONE.
+**Answer:** NONE.
 
-### Bài 15 — Giao hữu tỉ
+### Exercise 15 — Rational Intersection
 
-y=x và y=3−x?
+y=x and y=3−x?
 
-**Đáp án:** (3/2,3/2).
+**Answer:** (3/2,3/2).
 
-### Bài 16 — Mẫu cross0
+### Exercise 16 — Zero Cross Denominator
 
-Có thể dùng công thức chia để lấy một giao điểm đường duy nhất khi r×s=0?
+Can the division formula be used to get a unique line intersection when r×s=0?
 
-**Đáp án:** không.
+**Answer:** No.
 
-### Bài 17 — BigInteger
+### Exercise 17 — BigInteger
 
-Vì sao `BigInteger.valueOf(bx-ax)` có thể sai?
+Why can `BigInteger.valueOf(bx-ax)` be wrong?
 
-**Đáp án:** long trừ bị overflow trước khi chuyển.
+**Answer:** The long subtraction can overflow before conversion.
 
-### Bài 18 — Đổi thứ tự cross
+### Exercise 18 — Swapping Cross Order
 
-`cross(v,u)` bằng gì so với `cross(u,v)`?
+How does `cross(v,u)` compare to `cross(u,v)`?
 
-**Đáp án:** đối dấu.
+**Answer:** Opposite sign.
 
-### Bài 19 — Hình chiếu
+### Exercise 19 — Projection
 
-P=(2,3) tới đoạn (0,0)–(4,0) có chân?
+What is the foot from P=(2,3) to segment (0,0)–(4,0)?
 
-**Đáp án:** (2,0), khoảng cách3.
+**Answer:** (2,0), distance 3.
 
-### Bài 20 — Hình chiếu ngoài đoạn
+### Exercise 20 — Projection Outside Segment
 
-Q=(6,3) tới cùng đoạn có khoảng cách?
+What is the distance from Q=(6,3) to the same segment?
 
-**Đáp án:** √13≈3.605551, không phải3.
+**Answer:** √13≈3.605551, not 3.
 
-### Bài 21 — Degenerate distance
+### Exercise 21 — Degenerate Distance
 
-P=(4,6) tới đoạn [(1,2),(1,2)]?
+P=(4,6) to segment [(1,2),(1,2)]?
 
-**Đáp án:** 5.
+**Answer:** 5.
 
-### Bài 22 — Shoelace
+### Exercise 22 — Shoelace
 
-Hình vuông (0,0),(2,0),(2,2),(0,2) có S và diện tích?
+What are S and area for square (0,0),(2,0),(2,2),(0,2)?
 
-**Đáp án:** S=8, diện tích4.
+**Answer:** S=8, area 4.
 
-### Bài 23 — Đảo chiều polygon
+### Exercise 23 — Reversing a Polygon
 
-Đảo thứ tự đỉnh có đổi diện tích không dấu?
+Does reversing vertex order change the unsigned area?
 
-**Đáp án:** không; chỉ đảo dấu S.
+**Answer:** No; it only flips the sign of S.
 
-### Bài 24 — Polygon lõm
+### Exercise 24 — Concave Polygon
 
-Q=(3,5) trong bbox đa giác (0,0),(6,0),(6,6),(3,3),(0,6) có INSIDE không?
+Is Q=(3,5) inside the polygon (0,0),(6,0),(6,6),(3,3),(0,6) whose bbox contains it?
 
-**Đáp án:** OUTSIDE vì nằm trong khe lõm.
+**Answer:** OUTSIDE because it lies in the concave notch.
 
-### Bài 25 — Boundary
+### Exercise 25 — Boundary
 
-Q=(6,2) trên cạnh phải hình chữ nhật x∈[0,6], y∈[0,4]?
+Q=(6,2) on the right edge of rectangle x∈[0,6], y∈[0,4]?
 
-**Đáp án:** BOUNDARY.
+**Answer:** BOUNDARY.
 
-### Bài 26 — Half-open ray casting
+### Exercise 26 — Half-Open Ray Casting
 
-Vì sao dùng `(a.y>qy)!=(b.y>qy)`?
+Why use `(a.y>qy)!=(b.y>qy)`?
 
-**Đáp án:** để không đếm đôi một đỉnh chung khi tia đi qua đỉnh.
+**Answer:** To avoid double-counting a shared vertex when the ray passes through it.
 
-### Bài 27 — Hull có điểm nội bộ
+### Exercise 27 — Hull with Interior Point
 
-Các góc hình vuông và điểm giữa tạo bao lồi nào?
+What convex hull do the corners of a square and its center point form?
 
-**Đáp án:** chỉ bốn góc.
+**Answer:** Just the four corners.
 
-### Bài 28 — Hull collinear
+### Exercise 28 — Collinear Hull
 
-Bao lồi của (0,0),(1,1),(2,2) với convention bỏ điểm giữa?
+Convex hull of (0,0),(1,1),(2,2) under the drop-middle convention?
 
-**Đáp án:** (0,0),(2,2).
+**Answer:** (0,0),(2,2).
 
-### Bài 29 — Phức tạp hull
+### Exercise 29 — Hull Complexity
 
-Andrew monotone chain?
+Andrew's monotone chain?
 
-**Đáp án:** O(n log n) thời gian, O(n) bộ nhớ.
+**Answer:** O(n log n) time, O(n) space.
 
-### Bài 30 — Oracle lưới
+### Exercise 30 — Grid Oracle
 
-Vì sao duyệt điểm nguyên trên hai đoạn không đủ để tìm mọi giao?
+Why is checking integer points on two segments insufficient to find all intersections?
 
-**Đáp án:** giao có thể có tọa độ phân số như (3/2,3/2).
+**Answer:** Intersections can have fractional coordinates such as (3/2,3/2).
 
-### Bài 31 — EPS
+### Exercise 31 — EPS
 
-Có một EPS cố định đúng cho mọi bài hình học double?
+Is there a single fixed EPS valid for all double-precision geometry problems?
 
-**Đáp án:** không; cần cân nhắc thang đo và robust predicates.
+**Answer:** No; scale and robust predicates must be considered.
 
-### Bài 32 — Trùng điểm hull
+### Exercise 32 — Duplicate Points in Hull
 
-Nên làm gì trước khi dựng hull?
+What should be done before building the hull?
 
-**Đáp án:** sort/unique để loại điểm trùng.
+**Answer:** Sort/unique to remove duplicate points.
 
-### Bài 33 — Hệ tọa độ màn hình
+### Exercise 33 — Screen Coordinate System
 
-Nếu y hướng xuống, cảm nhận CCW/CW thay đổi thế nào?
+If y points down, how does visual CCW/CW perception change?
 
-**Đáp án:** dấu theo phép orient chuẩn có thể ngược với chiều quay nhìn trên màn hình.
+**Answer:** The sign from standard orient can be opposite to the visually perceived turn on screen.
 
-### Bài 34 — So độ dài
+### Exercise 34 — Comparing Lengths
 
-Khi không cần in độ dài, có nên tính sqrt?
+When you do not need to print the length, should you compute sqrt?
 
-**Đáp án:** không cần, so bình phương độ dài với số học đủ rộng.
+**Answer:** No; compare squared lengths with sufficiently wide arithmetic.
 
-## 22. Checklist triển khai
+## 22. Implementation Checklist
 
-1. Có phân biệt điểm và vectơ?
-2. Đã thống nhất hệ tọa độ và chiều trục y?
-3. Đoạn được hiểu là **đóng** hay mở?
-4. Có xử lý đoạn suy biến A=B?
-5. Với tọa độ nguyên, có chuyển sang BigInteger trước khi trừ/nhân?
-6. Có dùng đúng `dot(u,v)=ux·vx+uy·vy`?
-7. Có dùng đúng `cross(u,v)=ux·vy−uy·vx`?
-8. Orient có lấy `(B−A)×(C−A)`?
-9. Có giữ dấu cross cho hướng quay?
-10. Diện tích tam giác có lấy abs(orient)/2?
-11. Điểm trên đoạn có cả orient0 và bbox?
-12. Có kiểm đúng hai đầu mút thuộc đoạn đóng?
-13. Giao đoạn có phân loại PROPER/TOUCH/OVERLAP/NONE?
-14. Có xử lý hai đoạn collinear bằng giao khoảng?
-15. Có xử lý hai đoạn điểm?
-16. Có kiểm các đoạn song song khác đường?
-17. Có kiểm denominator0 ở giao đường?
-18. Có giữ tọa độ giao hữu tỉ khi cần chính xác?
-19. Có kiểm t,u thuộc [0,1] khi cần giao đoạn?
-20. Hình chiếu tới đoạn có clamp t?
-21. Có tránh chia normSquared0 khi A=B?
-22. Với double, có validate NaN/Infinity?
-23. Có hiểu EPS không thay thế predicate exact?
-24. Có dùng Math.hypot phù hợp khi đo khoảng cách?
-25. Shoelace có đóng cạnh cuối về đầu?
-26. Có phân biệt hai lần diện tích với diện tích?
-27. Point-in-polygon có kiểm BOUNDARY trước?
-28. Ray casting có xử lý half-open theo y?
-29. Đa giác có thỏa giả định đơn không tự cắt?
-30. Hull có sort/unique?
-31. Hull có quy tắc collinear rõ ràng?
-32. Hull có xử lý n=0/1/2?
-33. Có test tọa độ Long.MIN/MAX?
-34. Có đối chiếu giao đoạn bằng tham số hữu tỉ độc lập?
-35. Có kiểm giao đoạn đổi vai/đảo đầu mút?
-36. Có kiểm hull bằng Jarvis march và PIP bằng winding?
-37. Có kiểm invariant tịnh tiến và đảo chiều polygon?
-38. Có phân biệt quyết định topo **exact** và đo metric **approximate**?
+1. Are points and vectors clearly distinguished?
+2. Are the coordinate system and y-axis direction agreed upon?
+3. Are segments treated as **closed** or open?
+4. Is the degenerate segment A=B handled?
+5. For integer coordinates, are values converted to BigInteger before subtracting/multiplying?
+6. Is `dot(u,v)=ux·vx+uy·vy` implemented correctly?
+7. Is `cross(u,v)=ux·vy−uy·vx` implemented correctly?
+8. Does orient compute `(B−A)×(C−A)`?
+9. Is the cross sign preserved for turn direction?
+10. Does triangle area take abs(orient)/2?
+11. Does point-on-segment check both orient=0 and bbox?
+12. Are both endpoints verified to belong to a closed segment?
+13. Does segment intersection classify PROPER/TOUCH/OVERLAP/NONE?
+14. Are collinear segments handled by interval intersection?
+15. Are point segments handled?
+16. Are parallel segments on distinct lines checked?
+17. Is denominator=0 checked in line intersection?
+18. Are rational intersection coordinates kept when exactness is needed?
+19. Are t, u in [0,1] checked when segment intersection is needed?
+20. Is projection onto a segment clamped on t?
+21. Is dividing by normSquared=0 avoided when A=B?
+22. For double, are NaN/Infinity validated?
+23. Is it understood that EPS does not replace exact predicates?
+24. Is Math.hypot used appropriately for metric distance?
+25. Does shoelace close the last edge back to the first?
+26. Is twice area distinguished from area?
+27. Does point-in-polygon check BOUNDARY first?
+28. Does ray casting handle y half-openly?
+29. Does the polygon satisfy the simple, non-self-intersecting assumption?
+30. Does hull sort/deduplicate?
+31. Does hull have a clear collinearity policy?
+32. Does hull handle n=0/1/2?
+33. Are Long.MIN/MAX coordinates tested?
+34. Is segment intersection cross-checked with an independent rational parameter oracle?
+35. Are swapping segments and reversing endpoints tested?
+36. Are hull cross-checked with Jarvis march and PIP with winding number?
+37. Are translation and polygon reversal invariants tested?
+38. Are **exact** topological decisions separated from **approximate** metric measurements?
 
-**Tổng kết:** Điểm là vị trí, vectơ là độ dời. `dot` phục vụ góc/hình chiếu/khoảng cách; `cross` phục vụ hướng quay/diện tích. `orient(A,B,C)=cross(B−A,C−A)` là predicate trung tâm để kiểm thẳng hàng, điểm trên đoạn, giao đoạn, bao lồi và point-in-polygon. Với tọa độ nguyên, hãy tính đúng dấu bằng **BigInteger** (chuyển trước khi trừ) thay vì dùng EPS tùy ý; với số thực, kiểm ràng buộc, sai số, trường hợp suy biến và phân biệt đường vô hạn với đoạn đóng.
+**Summary:** A point is a position, and a vector is a displacement. `dot` serves angles/projections/distances; `cross` serves turn orientation/area. `orient(A,B,C)=cross(B−A,C−A)` is the central predicate for collinearity, point-on-segment, segment intersection, convex hull, and point-in-polygon. With integer coordinates, compute exact signs using **BigInteger** (converting before subtracting) instead of arbitrary EPS; with floating-point coordinates, check constraints, error bounds, degenerate cases, and distinguish infinite lines from closed segments.

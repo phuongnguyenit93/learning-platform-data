@@ -1,307 +1,307 @@
-# Lựa chọn khu vực triển khai theo người dùng và yêu cầu dữ liệu
+# Choosing a Deployment Region Based on Users and Data Requirements
 
-## 1. Vì sao chọn Region là quyết định kiến trúc?
+## 1. Why Is Choosing a Region an Architectural Decision?
 
-Khi xây dựng ứng dụng trên **Alibaba Cloud**, việc chọn khu vực triển khai (Region) ảnh hưởng đồng thời đến trải nghiệm người dùng, vị trí lưu trữ dữ liệu, dịch vụ có thể sử dụng, khả năng phục hồi và tổng chi phí vận hành. Một Region có thể phù hợp về độ trễ nhưng không đáp ứng điều kiện lưu trữ dữ liệu; một Region khác đáp ứng tuân thủ nhưng chưa có loại cơ sở dữ liệu hoặc cấu hình máy chủ cần dùng.
+When building applications on **Alibaba Cloud**, selecting a deployment Region simultaneously impacts user experience, data storage location, available services, resilience, and total operating cost. One Region may offer good latency but fail data residency requirements; another Region may meet compliance yet lack the required database engine or server configuration.
 
-Trong phạm vi module **CLOUD_PROVIDERS_ALIBABA**, người học sẽ triển khai ứng dụng từ VPC, ECS, OSS và cơ sở dữ liệu đến container, serverless, tích hợp sự kiện, giám sát và kiểm soát chi phí. Vì vậy, Region phải được chọn **trước khi** tạo các tài nguyên nền tảng, với bằng chứng cho các yêu cầu chính.
+Within the **CLOUD_PROVIDERS_ALIBABA** module, learners will deploy applications from VPC, ECS, OSS, and databases to containers, serverless, event integration, monitoring, and cost control. Therefore, the Region must be chosen **before** creating foundational resources, with evidence supporting the key requirements.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt Region và Availability Zone (AZ), hiểu phạm vi tài nguyên theo Region.
-- Xác định Region đủ điều kiện dựa trên nơi cư trú của dữ liệu và luồng dữ liệu thực tế.
-- Đánh giá vị trí người dùng bằng phép đo mạng thay vì chỉ nhìn khoảng cách địa lý.
-- Kiểm tra sự sẵn có của ECS, OSS, ApsaraDB RDS, ACK, Function Compute và dịch vụ liên quan theo Region/AZ.
-- Đề xuất mô hình một Region nhiều AZ hoặc nhiều Region cùng yêu cầu RPO/RTO.
-- Ghi lại quyết định kèm giả định, dữ liệu đo, chi phí và điều kiện đánh giá lại.
+- Distinguish Regions and Availability Zones (AZs) and understand Regional resource scope.
+- Identify eligible Regions based on data residency and actual data flows.
+- Evaluate user proximity using network measurements rather than geographic distance alone.
+- Verify the availability of ECS, OSS, ApsaraDB RDS, ACK, Function Compute, and related services by Region/AZ.
+- Propose a single-Region multi-AZ or multi-Region model alongside RPO/RTO requirements.
+- Document the decision with assumptions, measurement data, costs, and review triggers.
 
-## 2. Region, Zone và phạm vi triển khai
+## 2. Region, Zone, and Deployment Scope
 
-**Region** là một khu vực địa lý chứa hạ tầng trung tâm dữ liệu của Alibaba Cloud. **Zone (AZ)** là vùng triển khai có cơ sở hạ tầng nguồn điện và mạng được thiết kế cô lập trong một Region. Nhiều AZ trong cùng Region được kết nối bằng mạng nội bộ độ trễ thấp; giữa các Region, kết nối, phạm vi tài nguyên và chi phí truyền dữ liệu cần được xem xét riêng.
+A **Region** is a geographic area containing Alibaba Cloud data center infrastructure. A **Zone (AZ)** is a deployment area with isolated power and network infrastructure within a Region. Multiple AZs in the same Region are linked by a low-latency internal network; across Regions, connectivity, resource scope, and data transfer costs must be evaluated separately.
 
-| Khái niệm | Vai trò khi thiết kế | Điều cần kiểm tra |
+| Concept | Role in Design | What to Verify |
 | --- | --- | --- |
-| Region | Chọn vị trí ứng dụng và dữ liệu | Quy định dữ liệu, độ trễ người dùng, dịch vụ, giá |
-| Zone/AZ | Bố trí các thành phần để giảm tác động của sự cố theo AZ | Số AZ khả dụng, hỗ trợ đa AZ của từng dịch vụ |
-| VPC | Mạng riêng ảo trong một Region | CIDR, mạng con/vSwitch, kết nối tới các mạng khác |
-| ECS/ACK/Function Compute | Chạy ứng dụng, container hoặc hàm | Có hỗ trợ Region, loại tài nguyên và quota cần thiết không |
-| ApsaraDB RDS | Lưu dữ liệu giao dịch | Engine, phiên bản, topology đa AZ, kết nối nội bộ |
-| OSS bucket | Lưu tệp, đối tượng và bản sao | Region của bucket, cách dự phòng, chính sách sao chép |
-| CDN/điểm biên | Phân phối nội dung gần người dùng | Nội dung nào được cache, vị trí và chính sách xử lý dữ liệu |
+| Region | Choose location for applications and data | Data regulations, user latency, services, pricing |
+| Zone/AZ | Place components to reduce AZ-level failure impact | Number of available AZs, multi-AZ support of each service |
+| VPC | Virtual private network within a Region | CIDR, subnets/vSwitches, connectivity to other networks |
+| ECS/ACK/Function Compute | Run applications, containers, or functions | Whether the Region, resource types, and required quotas are supported |
+| ApsaraDB RDS | Store transactional data | Engine, version, multi-AZ topology, private connectivity |
+| OSS bucket | Store files, objects, and replicas | Bucket Region, redundancy options, replication policies |
+| CDN / edge points | Distribute content close to users | Which content is cached, edge locations, and data handling policies |
 
-Ví dụ một hệ thống trong một Region, phân tán ứng dụng giữa hai AZ:
+Example of a system in one Region, distributing the application across two AZs:
 
 ~~~mermaid
 flowchart TB
-    U[Người dùng] --> LB[Load balancer]
-    subgraph R["Region chính"]
-        LB --> A["AZ A: ECS / ứng dụng"]
-        LB --> B["AZ B: ECS / ứng dụng"]
-        A --> DB["RDS đa AZ"]
+    U[Users] --> LB[Load balancer]
+    subgraph R["Primary Region"]
+        LB --> A["AZ A: ECS / Application"]
+        LB --> B["AZ B: ECS / Application"]
+        A --> DB["Multi-AZ RDS"]
         B --> DB
-        A --> O["OSS trong Region"]
+        A --> O["OSS in Region"]
         B --> O
     end
-    R -. "Kịch bản DR được phê duyệt" .-> DR["Region dự phòng, nếu được phép"]
+    R -. "Approved DR scenario" .-> DR["Standby Region, if permitted"]
 ~~~
 
-Sơ đồ mang tính khái niệm: cấu hình load balancer, RDS, OSS, số AZ và cơ chế dự phòng thực tế phụ thuộc dịch vụ, Region và gói được chọn. Hai AZ giúp giảm rủi ro sự cố một AZ nhưng **không tự bảo vệ trước sự cố toàn Region**.
+This diagram is conceptual: the actual load balancer, RDS, OSS configurations, number of AZs, and redundancy mechanisms depend on the chosen services, Region, and tiers. Two AZs reduce the risk of a single-AZ failure, yet **do not automatically protect against a Region-wide outage**.
 
-Region được chỉ định khi tạo nhiều tài nguyên và thường không thể đổi trực tiếp sau đó. Chẳng hạn, Region của một OSS bucket không thể sửa tại chỗ; muốn đổi phải tạo bucket đích và di chuyển dữ liệu. Region của RDS cũng cố định, nên việc chuyển Region là một bài toán di trú và kiểm chứng dữ liệu. Vì vậy, không nên xem chọn Region như một tùy chọn cấu hình có thể đổi tùy ý.
+The Region is specified when creating many resources and generally cannot be changed directly afterward. For instance, an OSS bucket's Region cannot be modified in place; changing it requires creating a target bucket and migrating data. An RDS Region is also fixed, making Region changes a data migration and verification task. Consequently, Region selection should not be treated as a casually changeable configuration option.
 
-## 3. Thu thập yêu cầu trước khi xem bản đồ
+## 3. Gathering Requirements Before Looking at the Map
 
-Hãy tạo bảng yêu cầu tối thiểu cho từng ứng dụng hoặc nhóm dữ liệu, thay vì chọn một Region duy nhất cho mọi hệ thống:
+Create a minimal requirements table for each application or data group rather than picking a single Region for every system:
 
-| Nhóm thông tin | Câu hỏi khảo sát | Ví dụ đầu vào |
+| Information Group | Discovery Questions | Example Input |
 | --- | --- | --- |
-| Người dùng | Người dùng ở đâu? Tỷ lệ và giờ cao điểm mỗi nơi? | 80% Việt Nam, 15% Thái Lan, 5% nơi khác |
-| Tương tác | Tác vụ nào cần phản hồi nhanh? Gọi API bao nhiêu lần? | Thanh toán, tìm kiếm, tải ảnh |
-| Loại dữ liệu | Dữ liệu nào là cá nhân, tài chính, bí mật kinh doanh? | Hồ sơ khách hàng, đơn hàng, ảnh công khai |
-| Yêu cầu vị trí | Dữ liệu nào buộc ở quốc gia/khu vực nhất định? Có cho phép bản sao ở nơi khác? | Ràng buộc do pháp chế và hợp đồng xác nhận |
-| Hệ sinh thái | Ứng dụng cần dịch vụ và cấu hình nào? | ECS/ACK, RDS MySQL, OSS, EventBridge |
-| Độ sẵn sàng | Mất một AZ/Region ảnh hưởng ra sao? | Mục tiêu RTO 2 giờ, RPO 15 phút |
-| Chi phí | Ngân sách dự kiến và phần chi phí biến động? | Compute, storage, egress, DR |
-| Vận hành | Đội ngũ hỗ trợ múi giờ nào, dùng công cụ giám sát nào? | Trực vận hành theo giờ Việt Nam |
+| Users | Where are users located? Traffic share and peak hours per location? | 80% Vietnam, 15% Thailand, 5% elsewhere |
+| Interactions | Which operations need fast response? How many API calls? | Checkout, search, image uploads |
+| Data types | Which data is personal, financial, or business confidential? | Customer profiles, orders, public images |
+| Location constraints | Which data must remain in a specific country/region? Are replicas allowed elsewhere? | Constraints confirmed by legal and contracts |
+| Ecosystem | Which services and configurations does the application require? | ECS/ACK, RDS MySQL, OSS, EventBridge |
+| Availability | What is the impact of losing one AZ or Region? | Target RTO 2 hours, RPO 15 minutes |
+| Cost | Expected budget and variable cost components? | Compute, storage, egress, DR |
+| Operations | Which time zone does the team support, and what monitoring tools are used? | Operations on-call in Vietnam time |
 
-Các con số trong bảng chỉ là **tình huống minh họa**, không phải chỉ số của Alibaba Cloud.
+The numbers in the table are **illustrative scenarios**, not Alibaba Cloud metrics.
 
-Điểm quan trọng là xác định **luồng đi của dữ liệu** từ đầu đến cuối. Một cơ sở dữ liệu lưu tại Region phù hợp vẫn có thể phát sinh lưu trữ hoặc xử lý ngoài phạm vi được phép qua những nơi khác.
+The key point is mapping the **end-to-end data flow**. A database stored in a compliant Region can still cause storage or processing outside the permitted scope through other places.
 
 ~~~mermaid
 flowchart LR
-    P["Ứng dụng / API"] --> D["RDS: dữ liệu giao dịch"]
-    P --> O["OSS: file tải lên"]
-    P --> L["Log / tracing / monitoring"]
-    D --> BK["Backup / snapshot"]
-    O --> REP["Sao chép / bản dự phòng"]
-    P --> C["CDN / cache / tích hợp bên thứ ba"]
+    P["Application / API"] --> D["RDS: transactional data"]
+    P --> O["OSS: uploaded files"]
+    P --> L["Logs / tracing / monitoring"]
+    D --> BK["Backups / snapshots"]
+    O --> REP["Replication / standby copies"]
+    P --> C["CDN / cache / third-party integrations"]
 ~~~
 
-Với từng mũi tên, ghi rõ **dữ liệu nào**, **đích ở đâu**, **có chứa dữ liệu nhạy cảm không**, **thời gian lưu giữ**, **ai được truy cập** và **có truyền qua biên giới hay không**. Bao gồm cả môi trường phát triển, kiểm thử, kho lưu log, khóa mã hóa, quy trình hỗ trợ và các bản xuất dữ liệu thủ công nếu chúng xử lý dữ liệu trong phạm vi yêu cầu.
+For each arrow, document **which data**, **where the destination is**, **whether it contains sensitive data**, **retention period**, **who has access**, and **whether it crosses borders**. Include development and test environments, log stores, encryption keys, support workflows, and manual data exports if they process in-scope data.
 
-## 4. Lọc Region theo yêu cầu dữ liệu trước tiên
+## 4. Filter Regions by Data Requirements First
 
-Yêu cầu cư trú dữ liệu (data residency) là điều kiện xác định **vị trí lưu trữ hoặc xử lý dữ liệu**. Các yêu cầu về chủ quyền, quyền tiếp cận của cơ quan quản lý, chuyển dữ liệu xuyên biên giới và lưu giữ hồ sơ có thể khác nhau theo quốc gia, ngành, hợp đồng và loại dữ liệu. **Không suy ra tính hợp pháp chỉ từ tên Region hoặc từ việc nhà cung cấp có chứng nhận bảo mật.**
+Data residency requirements specify **where data may be stored or processed**. Requirements regarding sovereignty, regulatory access, cross-border data transfers, and record retention can vary by country, industry, contract, and data type. **Do not infer legal compliance merely from a Region name or from a provider holding security certifications.**
 
-Quy trình lọc:
+Filtering process:
 
-1. **Phân loại dữ liệu:** cá nhân/nhạy cảm, giao dịch, nội dung công khai, log, bản sao lưu và dữ liệu thử nghiệm.
-2. **Ghi nguồn yêu cầu:** văn bản áp dụng, điều khoản khách hàng, quy định nội bộ; nhờ bộ phận pháp chế hoặc tuân thủ xác nhận cách diễn giải.
-3. **Chỉ định vùng được phép:** danh sách Region được duyệt cho lưu trữ, xử lý, sao lưu, DR và truy cập hỗ trợ; ghi rõ điều gì còn cần phê duyệt.
-4. **Đối chiếu đường đi của dữ liệu:** OSS replication, đồng bộ database, truyền log, sao lưu, CDN, tích hợp bên thứ ba và truy cập quản trị.
-5. **Loại ứng viên không đạt:** Region vi phạm điều kiện bắt buộc bị loại; không dùng một điểm hiệu năng tốt để bù cho yêu cầu bắt buộc này.
+1. **Classify data:** personal/sensitive, transactional, public content, logs, backups, and test data.
+2. **Record requirement sources:** applicable laws, customer clauses, internal policies; have legal or compliance teams confirm interpretations.
+3. **Specify permitted zones/areas:** list of Regions approved for storage, processing, backups, DR, and support access; note what still requires approval.
+4. **Cross-check data paths:** OSS replication, database synchronization, log forwarding, backups, CDN, third-party integrations, and administrative access.
+5. **Eliminate non-compliant candidates:** any Region violating a mandatory requirement is disqualified; never trade off a mandatory requirement for better performance.
 
-**Ví dụ điều kiện bắt buộc:** một hợp đồng giả định yêu cầu toàn bộ hồ sơ khách hàng và mọi bản sao lưu ở trong một quốc gia cụ thể. Nếu không có Region Alibaba Cloud đáp ứng cả yêu cầu địa lý lẫn tính năng cần thiết, phương án phù hợp là xem lại kiến trúc hoặc nhà cung cấp với người có thẩm quyền, không triển khai ở nước lân cận rồi gọi đó là tuân thủ.
+**Example of a mandatory condition:** a hypothetical contract requires all customer records and all backups to stay inside a specific country. If no Alibaba Cloud Region satisfies both the geographic rule and required features, the right path is to revisit the architecture or provider with authorized stakeholders—not deploy in a neighboring country and call it compliant.
 
-Cần phân biệt:
+Distinguish:
 
-- **Data residency:** vị trí lưu trữ/xử lý hoặc chuyển dữ liệu theo phạm vi yêu cầu.
-- **Data security:** quyền truy cập, mã hóa, ghi nhật ký, bảo vệ dữ liệu.
-- **Data sovereignty/compliance:** những nghĩa vụ pháp lý và quyền tài phán có liên quan.
+- **Data residency:** the location where data is stored, processed, or transferred within required boundaries.
+- **Data security:** access permissions, encryption, logging, and data protection.
+- **Data sovereignty/compliance:** relevant legal obligations and jurisdiction rules.
 
-Đặt dữ liệu tại đúng Region là một phần của kiểm soát residency, không thay thế quyền truy cập tối thiểu bằng RAM, mã hóa, giám sát và nghĩa vụ pháp lý khác.
+Placing data in the right Region is one part of residency control; it does not replace least-privilege RAM permissions, encryption, monitoring, and other legal obligations.
 
-## 5. Đánh giá vị trí người dùng và độ trễ
+## 5. Evaluating User Locations and Latency
 
-Với ứng dụng tương tác, khoảng cách địa lý thường ảnh hưởng đến độ trễ nhưng không quyết định tất cả. Tuyến mạng của nhà cung cấp Internet, kết nối di động, tình trạng nghẽn và vị trí dịch vụ phụ trợ cũng tạo chênh lệch lớn.
+For interactive applications, geographic distance often affects latency, though it is not the sole factor. ISP routing, mobile networks, congestion, and the location of downstream services also create major differences.
 
-Đối với người dùng ở Việt Nam phục vụ thị trường Đông Nam Á, các Region như **Singapore (ap-southeast-1)**, **Thailand (Bangkok, ap-southeast-7)** hoặc **Indonesia (Jakarta, ap-southeast-5)** có thể là ứng viên để kiểm tra. Đây **không phải bảng xếp hạng hiệu năng**. Danh sách Region, dịch vụ và AZ phải được đối chiếu tại thời điểm triển khai.
+For users in Vietnam serving the Southeast Asian market, Regions such as **Singapore (ap-southeast-1)**, **Thailand (Bangkok, ap-southeast-7)**, or **Indonesia (Jakarta, ap-southeast-5)** may be candidates to test. This is **not a performance ranking**. The list of Regions, services, and AZs must be checked at deployment time.
 
-Phép đo nên thực hiện từ mạng đại diện cho người dùng thực:
+Measurements should be performed from networks representative of real users:
 
-- Từ nhiều tỉnh/thành, ISP, mạng di động và mạng cố định; vào giờ bình thường và cao điểm.
-- Trên cùng kích thước phản hồi, cấu hình TLS và tài nguyên tương đương ở mỗi Region.
-- Tách thời gian kết nối, TLS, thời gian chờ byte đầu tiên (TTFB), tổng thời gian và độ trễ từng API nghiệp vụ.
-- Theo dõi phân vị **p50/p95/p99**, tỷ lệ timeout và lỗi; không chỉ dùng trung bình của vài lần thử.
-- Đo cả đường từ ứng dụng đến database hoặc dịch vụ phụ trợ, không chỉ từ trình duyệt tới IP công khai.
+- Across multiple cities/provinces, ISPs, mobile and fixed networks; during normal and peak hours.
+- Using identical response sizes, TLS configurations, and comparable resources in each Region.
+- Separating connection time, TLS handshake, time to first byte (TTFB), total duration, and per-business-API latency.
+- Tracking **p50/p95/p99** percentiles, timeout rates, and errors; never rely solely on an average of a few attempts.
+- Measuring the path from application to database or backend services as well, not just from browser to public IP.
 
-Ví dụ kiểm tra HTTP từ một máy đo được kiểm soát:
+Example HTTP check from a controlled measurement host:
 
 ~~~bash
-# Thay bằng URL HTTPS thật của endpoint thử nghiệm đặt tại từng Region.
+# Replace with the real HTTPS URL of a test endpoint deployed in each Region.
 curl --silent --show-error --output /dev/null \
   --write-out 'dns=%{time_namelookup}s tcp=%{time_connect}s tls=%{time_appconnect}s ttfb=%{time_starttransfer}s total=%{time_total}s\n' \
   https://api-candidate.example/health
 ~~~
 
-Chạy nhiều lượt trên từng đường mạng, tổng hợp phân vị và ghi ngày/giờ đo. Endpoint minh họa ở trên không đại diện cho Region nào và kết quả một lượt curl không đủ để ra quyết định.
+Run multiple iterations over each network path, aggregate percentiles, and record measurement dates/times. The illustrative endpoint above does not represent any Region, and a single `curl` run is insufficient for a decision.
 
-Đối với ảnh, CSS, JavaScript hoặc nội dung tĩnh công khai, **Alibaba Cloud CDN** có thể cache tại điểm biên gần người dùng và giảm tải origin. Tuy nhiên, CDN **không tự thay thế Region xử lý API động hoặc lưu dữ liệu giao dịch**. Trước khi cache, phân loại nội dung và kiểm tra yêu cầu lưu trữ/xử lý vì bản sao tại điểm biên cũng có thể liên quan đến phạm vi dữ liệu được phép.
+For images, CSS, JavaScript, or public static content, **Alibaba Cloud CDN** can cache at edge nodes close to users and offload origin traffic. However, CDN **does not replace the Region processing dynamic APIs or storing transactional data**. Before caching, classify content and check storage/processing requirements because edge copies may also implicate permitted data boundaries.
 
-## 6. Kiểm tra dịch vụ, năng lực và kết nối nội bộ
+## 6. Checking Services, Capacity, and Internal Connectivity
 
-Sau khi có danh sách Region đáp ứng điều kiện dữ liệu, kiểm tra từng ứng viên trong tài liệu sản phẩm và console Alibaba Cloud:
+After obtaining a list of Regions meeting data requirements, verify each candidate in Alibaba Cloud product documentation and the console:
 
-| Thành phần | Kiểm tra khi chọn Region |
+| Component | What to Check When Selecting a Region |
 | --- | --- |
-| ECS | Loại instance, vCPU/RAM, kiến trúc CPU, quota, image và số AZ sử dụng được |
-| VPC/vSwitch | CIDR không trùng hệ thống liên kết, AZ chứa vSwitch, định tuyến và kết nối mạng |
-| OSS | Region của bucket, chính sách redundancy, lớp lưu trữ, endpoint và hỗ trợ replication |
-| ApsaraDB RDS | Engine/phiên bản, cấu hình đa AZ, dung lượng, backup, khả năng kết nối nội bộ |
-| ACK/container | Region, loại cluster, node pool, image registry, load balancer liên quan |
-| Function Compute/EventBridge | Có sẵn tại Region, giới hạn, kết nối VPC và tính năng ứng dụng cần |
-| Giám sát và bảo mật | Thu thập log/metric, mã hóa/KMS, RAM, audit và vùng lưu dữ liệu quan sát |
+| ECS | Instance types, vCPU/RAM, CPU architecture, quotas, images, and number of usable AZs |
+| VPC/vSwitch | Non-overlapping CIDRs with linked systems, AZs hosting vSwitches, routing, and network connections |
+| OSS | Bucket Region, redundancy policies, storage classes, endpoints, and replication support |
+| ApsaraDB RDS | Engine/version, multi-AZ configuration, capacity, backups, private connectivity support |
+| ACK/containers | Region, cluster types, node pools, image registry, associated load balancers |
+| Function Compute/EventBridge | Availability in Region, limits, VPC connectivity, and features required by the app |
+| Monitoring and security | Log/metric collection, encryption/KMS, RAM, auditing, and observability data storage location |
 
-**Không mặc định một dịch vụ có cùng chức năng và quota tại mọi Region.** Với tính năng mới hoặc cấu hình đặc biệt, cần kiểm tra Region **và** AZ tương ứng. Ghi lại cả những giới hạn chặn việc triển khai, ví dụ không có instance type hoặc engine version mà kiến trúc yêu cầu.
+**Do not assume a service has identical features and quotas in every Region.** For new features or specialized configurations, verify both Region **and** corresponding AZs. Record any deployment-blocking constraints, such as unavailable instance types or engine versions required by the architecture.
 
-ECS và RDS cần truyền dữ liệu thường xuyên thường nên nằm **cùng Region** để sử dụng kết nối nội bộ phù hợp, giảm phụ thuộc kết nối công cộng và tối ưu độ trễ. Các VPC thuộc Region khác nhau không mặc nhiên có đường kết nối riêng trực tiếp; nếu thiết kế đa Region, phải kiểm tra dịch vụ kết nối, định tuyến, quyền truy cập và chi phí đi kèm.
+ECS and RDS instances that exchange data frequently should generally reside in the **same Region** to leverage proper internal networking, reduce reliance on public connectivity, and optimize latency. VPCs in different Regions do not automatically have direct private links; for multi-region designs, check connectivity services, routing, access permissions, and associated costs.
 
-## 7. Đánh giá độ sẵn sàng, sao lưu và khôi phục thảm họa
+## 7. Evaluating Availability, Backups, and Disaster Recovery
 
-Khả năng chịu lỗi cần được thiết kế theo phạm vi sự cố:
+Fault tolerance should be designed according to failure scope:
 
-| Mô hình | Phù hợp khi | Giới hạn cần hiểu |
+| Model | Suitable When | Limitations to Understand |
 | --- | --- | --- |
-| Một AZ, một Region | Lab hoặc workload có thể dừng | Sự cố AZ có thể làm gián đoạn toàn bộ ứng dụng |
-| Nhiều AZ, một Region | Dịch vụ cần sẵn sàng cao khi một AZ gặp sự cố | Vẫn chịu rủi ro sự cố toàn Region |
-| Region chính + Region DR | Yêu cầu khôi phục khi Region chính không sẵn sàng | Tốn thêm chi phí, cần đồng bộ dữ liệu và diễn tập chuyển đổi |
-| Đa Region chủ động | Phân phối người dùng lớn, yêu cầu khả dụng cao và dữ liệu cho phép | Điều phối, nhất quán dữ liệu, định tuyến và vận hành phức tạp |
+| Single AZ, single Region | Labs or workloads that can tolerate downtime | An AZ outage can interrupt the entire application |
+| Multi-AZ, single Region | Services requiring high availability when one AZ fails | Still exposed to Region-wide failure risk |
+| Primary Region + DR Region | Recovery required when the primary Region is unavailable | Additional cost; requires data synchronization and failover drills |
+| Multi-Region active | Wide user distribution, high availability needs, and permitted by data rules | Orchestration, data consistency, routing, and operations are complex |
 
-**RPO (Recovery Point Objective)** là lượng dữ liệu tối đa có thể chấp nhận mất khi phục hồi, thường biểu diễn theo thời gian. **RTO (Recovery Time Objective)** là thời gian mục tiêu để dịch vụ hoạt động trở lại. RPO/RTO phải do yêu cầu kinh doanh dẫn dắt, rồi mới chọn công nghệ.
+**RPO (Recovery Point Objective)** is the maximum acceptable data loss upon recovery, usually expressed in time. **RTO (Recovery Time Objective)** is the target time to restore service operation. RPO/RTO must be driven by business requirements first, before selecting technologies.
 
-Ví dụ, **OSS Cross-Region Replication (CRR)** hỗ trợ sao chép bất đồng bộ giữa bucket ở các Region; có độ trễ sao chép và tính nhất quán cuối cùng, nên không được mặc định RPO bằng 0. Hơn nữa, bản sao ở Region khác có thể vi phạm điều kiện residency. **Same-Region Replication (SRR)** là lựa chọn cần xem xét khi bản sao phải nằm trong cùng Region, nhưng không thay thế DR cho mất toàn Region. Với database, cần thiết kế sao lưu, khôi phục và đồng bộ riêng theo khả năng dịch vụ.
+For example, **OSS Cross-Region Replication (CRR)** supports asynchronous replication between buckets in different Regions; it involves replication lag and eventual consistency, so an RPO of 0 must not be assumed. Moreover, copies in another Region may violate residency rules. **Same-Region Replication (SRR)** is an option to consider when copies must stay in the same Region, though it does not replace DR for a Region-wide loss. For databases, design backups, recovery, and synchronization separately according to service capabilities.
 
-Muốn kết luận một hệ thống đáp ứng RTO/RPO, phải đo trong diễn tập: thời điểm khôi phục thành công, độ mới dữ liệu được phục hồi, thao tác DNS/traffic, ứng dụng và secret có sẵn, cùng khả năng hoạt động của các phụ thuộc ngoài Region.
+To conclude that a system meets RTO/RPO, measure during drills: successful recovery timestamp, freshness of recovered data, DNS/traffic switching steps, availability of applications and secrets, and functionality of dependencies outside the Region.
 
-## 8. So sánh tổng chi phí thay vì chỉ giá máy chủ
+## 8. Comparing Total Cost Instead of Server Price Alone
 
-Chi phí khác nhau giữa Region và phụ thuộc loại tài nguyên, cấu hình và lưu lượng. So sánh **TCO (total cost of ownership)** cho cùng một thiết kế, cùng thời gian hoạt động và cùng khối lượng công việc:
+Costs differ across Regions and depend on resource types, configurations, and traffic. Compare **TCO (total cost of ownership)** for the same design, runtime duration, and workload volume:
 
-| Nhóm chi phí | Cần đưa vào dự toán |
+| Cost Group | What to Include in Estimates |
 | --- | --- |
-| Compute | ECS hoặc node ACK, autoscaling, serverless invocation và thời gian chạy |
-| Lưu trữ | OSS/RDS, snapshot, backup, storage class và lưu giữ log |
-| Mạng | Internet egress, NAT, load balancer, CDN, lưu lượng giữa các Region |
-| Dự phòng | Hạ tầng thêm ở AZ/Region dự phòng, đồng bộ dữ liệu và diễn tập |
-| Vận hành | Quan sát, cảnh báo, công cụ bảo mật, chi phí di trú và công sức đội ngũ |
+| Compute | ECS or ACK nodes, autoscaling, serverless invocations and execution duration |
+| Storage | OSS/RDS, snapshots, backups, storage classes, and log retention |
+| Network | Internet egress, NAT, load balancers, CDN, cross-Region transfer traffic |
+| Redundancy | Additional infrastructure in standby AZs/Regions, data sync, and drills |
+| Operations | Observability, alerting, security tools, migration costs, and team effort |
 
-Ví dụ tổng chi phí tháng theo mô hình quy ước:
+Illustrative monthly total cost formula by convention:
 
 ~~~text
-TCO_tháng = compute + database + storage + backup
-          + public_egress + cross_region_transfer + CDN
-          + monitoring + security + disaster_recovery
+Monthly_TCO = compute + database + storage + backup
+            + public_egress + cross_region_transfer + CDN
+            + monitoring + security + disaster_recovery
 ~~~
 
-Đây là công thức phân loại, không phải công thức hóa đơn chính thức. Các hạng mục có thể được tính theo nhiều đơn vị, chính sách miễn phí hoặc gói riêng. Nên lập ít nhất hai kịch bản tải **bình thường** và **cao điểm**, cập nhật giá thực tế tại trang giá/console của Region và theo dõi hóa đơn sau triển khai.
+This is a categorization formula, not an official billing formula. Line items may be billed across varying units, free-tier policies, or dedicated plans. Build at least two load scenarios—**normal** and **peak**—update actual pricing from the Region's pricing page/console, and monitor billing after deployment.
 
-## 9. Quy trình ra quyết định có thể kiểm chứng
+## 9. Verifiable Decision-Making Process
 
-1. **Xác định phạm vi workload:** lưu lượng, nhóm người dùng, loại dữ liệu, dịch vụ, RTO/RPO và ngân sách.
-2. **Lập danh sách Region ứng viên:** chọn theo vị trí người dùng và sự sẵn có của dịch vụ; tra danh sách Region/AZ hiện hành.
-3. **Áp dụng điều kiện bắt buộc:** dữ liệu, pháp lý, hợp đồng, tính năng tối thiểu và giới hạn dịch vụ; loại ứng viên không đạt.
-4. **Kiểm tra kỹ thuật:** triển khai môi trường đo tương đương, thu p95/p99, tỷ lệ lỗi, tương tác API và database.
-5. **Thiết kế HA/DR:** chọn AZ và sơ đồ sao lưu/replication trong những vị trí được phép.
-6. **Ước tính TCO:** bao gồm hạ tầng, lưu lượng, khả năng mở rộng, DR và vận hành.
-7. **Chấm điểm các ứng viên còn hợp lệ:** dùng trọng số thống nhất, công bố số liệu giả định và độ tin cậy.
-8. **Lưu quyết định và đặt ngày xem xét lại:** khi người dùng phân bố khác, luật/hợp đồng thay đổi, chi phí tăng hoặc Alibaba Cloud mở thêm tính năng.
+1. **Define workload scope:** traffic, user groups, data types, services, RTO/RPO, and budget.
+2. **List candidate Regions:** select by user proximity and service availability; check current Region/AZ listings.
+3. **Apply mandatory filters:** data, legal, contractual, minimum features, and service limits; eliminate candidates that fail.
+4. **Run technical validation:** deploy comparable test environments; collect p95/p99, error rates, and API/database interactions.
+5. **Design HA/DR:** select AZs and backup/replication topologies within permitted locations.
+6. **Estimate TCO:** include infrastructure, traffic, scalability, DR, and operations.
+7. **Score remaining valid candidates:** use consistent weights, stating assumed figures and confidence levels.
+8. **Record decision and set a review date:** triggered when user distribution shifts, laws/contracts change, costs rise, or Alibaba Cloud adds features.
 
-Ví dụ chấm điểm **giả định** theo thang 1–5 (5 là tốt nhất). Chỉ các Region đã qua bước lọc bắt buộc mới xuất hiện:
+**Hypothetical** scoring example on a 1–5 scale (5 is best). Only Regions that passed the mandatory filter appear:
 
-| Tiêu chí | Trọng số | Singapore | Bangkok | Jakarta |
+| Criterion | Weight | Singapore | Bangkok | Jakarta |
 | --- | ---: | ---: | ---: | ---: |
-| Độ trễ đo từ người dùng mục tiêu | 30% | 4 | 5 | 3 |
-| Tính năng và quota phù hợp | 25% | 5 | 3 | 4 |
-| HA/DR khả thi | 20% | 5 | 4 | 4 |
-| TCO phù hợp ngân sách | 15% | 3 | 4 | 4 |
-| Mức thuận tiện vận hành | 10% | 4 | 3 | 3 |
-| **Tổng điểm có trọng số** | **100%** | **4,30** | **3,95** | **3,60** |
+| Measured latency from target users | 30% | 4 | 5 | 3 |
+| Suitable features and quotas | 25% | 5 | 3 | 4 |
+| Feasible HA/DR | 20% | 5 | 4 | 4 |
+| Budget-appropriate TCO | 15% | 3 | 4 | 4 |
+| Operational convenience | 10% | 4 | 3 | 3 |
+| **Weighted total score** | **100%** | **4.30** | **3.95** | **3.60** |
 
-Cách tính: tổng điểm = tổng của (điểm tiêu chí × trọng số). Trong dữ liệu **minh họa này**, Singapore cao nhất. Kết quả không chứng minh Singapore luôn nhanh hơn, rẻ hơn hoặc có nhiều dịch vụ hơn; điểm phải được thay bằng số liệu đo, catalogue và báo giá thật. Các tiêu chí pháp lý bắt buộc đã được lọc riêng nên không xuất hiện như điểm cộng/trừ.
+Calculation: total score = sum of (criterion score × weight). In this **illustrative dataset**, Singapore scores highest. This result does not prove Singapore is always faster, cheaper, or richer in services; scores must be replaced with real measurements, catalogs, and quotes. Mandatory legal criteria were filtered out beforehand, so they do not appear as plus/minus points.
 
-## 10. Tình huống thực hành: ứng dụng thương mại điện tử tại Việt Nam
+## 10. Practical Scenario: E-Commerce App in Vietnam
 
-**Bối cảnh giả định:** một cửa hàng có đa số người dùng tại Việt Nam, một phần tại Thái Lan và Indonesia. Backend dùng ECS hoặc ACK, RDS MySQL cho đơn hàng, OSS cho ảnh sản phẩm; ảnh sản phẩm có thể phân phối qua CDN. Đội ngũ cần mở rộng theo đợt khuyến mãi. Pháp chế chưa xác nhận dữ liệu cá nhân được phép lưu hoặc chuyển đến nước nào.
+**Hypothetical context:** a store has most of its users in Vietnam, with smaller shares in Thailand and Indonesia. The backend uses ECS or ACK, RDS MySQL for orders, and OSS for product images; product images may be delivered via CDN. The team needs to scale during promotional campaigns. Legal has not yet confirmed which countries may store or receive personal data.
 
-**Bước A – Không chốt Region khi điều kiện dữ liệu chưa rõ.** Phân loại thông tin khách hàng, đơn hàng, địa chỉ, thanh toán, log và backup; yêu cầu xác nhận các Region được phép. Nếu có ràng buộc bắt buộc lưu tại một quốc gia mà Alibaba Cloud không cung cấp Region phù hợp, cần thay đổi phương án dữ liệu/hạ tầng.
+**Step A – Do not finalize a Region while data conditions remain unclear.** Classify customer profiles, orders, addresses, payments, logs, and backups; request confirmation of permitted Regions. If a mandatory rule requires storage in a country where Alibaba Cloud has no suitable Region, adjust the data/infrastructure approach.
 
-**Bước B – Khảo sát ứng viên còn hợp lệ.** Nếu Singapore, Bangkok và Jakarta được duyệt về dữ liệu, kiểm tra thực tế ECS, RDS, OSS, ACK, quota, chi phí và đo đường mạng từ những ISP đại diện. Đo các API đăng nhập, tìm sản phẩm, tạo đơn, không chỉ file tĩnh.
+**Step B – Evaluate remaining eligible candidates.** If Singapore, Bangkok, and Jakarta are approved for data, check actual ECS, RDS, OSS, ACK availability, quotas, costs, and measure network paths from representative ISPs. Measure login, product search, and order creation APIs—not just static files.
 
-**Bước C – Chọn mô hình.** Nếu Singapore thắng ở dữ liệu khảo sát (giống ví dụ điểm giả định), đặt ứng dụng và RDS cùng Region, phân tán ứng dụng qua nhiều AZ khả dụng; kiểm tra mô hình HA của RDS. Lưu ảnh trong OSS ở Region đã duyệt. Cho phép CDN cache **chỉ các ảnh công khai đã phân loại** theo chính sách; không cache hồ sơ hoặc phản hồi đơn hàng của từng người.
+**Step C – Choose the model.** If Singapore wins on survey data (as in the hypothetical scoring example), place the application and RDS in the same Region, distribute the application across multiple available AZs, and check RDS HA options. Store images in OSS in an approved Region. Allow CDN to cache **only classified public images** per policy; do not cache individual user profiles or order responses.
 
-**Bước D – Thiết kế dự phòng.** Sao lưu và thử khôi phục trong phạm vi được cho phép; nếu yêu cầu DR xuyên Region, lựa chọn đích DR phải được xác nhận về dữ liệu và khả năng dịch vụ trước khi bật replication.
+**Step D – Design redundancy.** Back up and test restoration within permitted boundaries; if cross-Region DR is required, the DR target must be approved for data and service capability before enabling replication.
 
-**Bước E – Đưa vào vận hành.** Theo dõi p95 API, lỗi theo ISP, độ trễ database, tỷ lệ cache hit, chi phí egress và chi phí backup/DR. Đặt ngưỡng đánh giá lại Region khi thị trường người dùng thay đổi.
+**Step E – Put into operation.** Monitor API p95, per-ISP errors, database latency, cache hit rate, egress costs, and backup/DR costs. Set triggers to re-evaluate the Region when user markets shift.
 
-Sơ đồ lựa chọn đơn giản:
+Simple decision flow diagram:
 
 ~~~mermaid
 flowchart TD
-    A["Nhập yêu cầu người dùng và dữ liệu"] --> B{"Region đáp ứng ràng buộc dữ liệu?"}
-    B -->|Không| X["Loại ứng viên / xem lại phương án"]
-    B -->|Có| C{"Đủ dịch vụ, quota và HA?"}
-    C -->|Không| X
-    C -->|Có| D["Đo p95/p99 và chi phí"]
-    D --> E["So sánh ứng viên hợp lệ"]
-    E --> F["Quyết định + bằng chứng + lịch xem lại"]
+    A["Input user and data requirements"] --> B{"Does Region meet data constraints?"}
+    B -->|No| X["Eliminate candidate / revisit approach"]
+    B -->|Yes| C{"Sufficient services, quotas, and HA?"}
+    C -->|No| X
+    C -->|Yes| D["Measure p95/p99 and cost"]
+    D --> E["Compare valid candidates"]
+    E --> F["Decision + evidence + review schedule"]
 ~~~
 
-## 11. Ghi nhận quyết định dưới dạng ADR
+## 11. Recording the Decision as an ADR
 
-Kiến trúc nên lưu một bản ghi quyết định (Architecture Decision Record – ADR) ngắn, được phê duyệt bởi người phụ trách hệ thống và dữ liệu:
+The architecture should record a concise Architecture Decision Record (ADR), approved by system and data owners:
 
 ~~~yaml
-# Ví dụ minh họa; không phải cấu hình Alibaba Cloud để triển khai trực tiếp.
+# Illustrative example; not an Alibaba Cloud config for direct deployment.
 decision_id: ADR-REGION-001
 workload: ecommerce-api
 users:
   primary_market: Viet_Nam
-  measurement: "p95 API từ ISP đại diện; đính kèm báo cáo đo"
+  measurement: "API p95 from representative ISPs; attach measurement report"
 data:
   classes: [customer_profile, orders, public_product_images, logs, backups]
-  allowed_regions: ["Chỉ điền sau khi pháp chế/tuân thủ xác nhận"]
+  allowed_regions: ["Fill only after legal/compliance confirmation"]
 required_services: [ECS, RDS, OSS]
 availability:
   target_rto: "2h"
   target_rpo: "15m"
-  topology: "multi-AZ nếu hỗ trợ; DR theo Region được phép"
+  topology: "multi-AZ if supported; DR in permitted Region"
 decision:
-  selected_region: "Chưa chốt trước bước duyệt dữ liệu"
+  selected_region: "Unconfirmed prior to data approval step"
   alternatives: [ap-southeast-1, ap-southeast-7, ap-southeast-5]
-  evidence: "kiểm tra dịch vụ + đo mạng + TCO + duyệt dữ liệu"
-review_trigger: "thay đổi luật/hợp đồng, phân bố user, giá, tính năng, SLO"
+  evidence: "service checks + network measurements + TCO + data approval"
+review_trigger: "changes in law/contracts, user distribution, pricing, features, SLO"
 ~~~
 
-Không lưu một lựa chọn Region như sự thật vĩnh viễn. ADR cho phép nhóm sau này biết **vì sao** đã chọn, giả định nào có thể thay đổi và điều kiện nào kích hoạt xem xét lại.
+Never record a Region choice as permanent truth. An ADR enables the team to understand **why** a choice was made later, which assumptions could shift, and what conditions trigger a review.
 
-## 12. Các sai lầm thường gặp
+## 12. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Chọn Region theo quốc gia gần nhất trên bản đồ | Độ trễ thực tế có thể kém do tuyến mạng/ISP | Đo p95/p99 từ các mạng người dùng đại diện |
-| Chỉ kiểm tra nơi đặt database | Log, backup, CDN hoặc replication có thể đưa dữ liệu ra ngoài vùng cho phép | Lập sơ đồ và kiểm kê mọi đường đi dữ liệu |
-| Cho rằng mọi Region có đủ mọi sản phẩm | Không tạo được cấu hình ECS/RDS/ACK cần thiết | Kiểm tra catalogue, tính năng, AZ và quota |
-| Chạy ứng dụng và database phân tán tùy ý qua Region | Độ trễ cao, phức tạp mạng và tốn truyền dữ liệu | Ưu tiên cùng Region cho các thành phần phụ thuộc chặt |
-| Xem multi-AZ là DR toàn Region | Không có phương án trước sự cố Region | Chọn mức chịu lỗi theo RTO/RPO và diễn tập |
-| Bật sao chép xuyên Region theo mặc định | Vi phạm phạm vi dữ liệu hoặc tăng chi phí | Phê duyệt vị trí đích, đo độ trễ đồng bộ và RPO |
-| Chỉ so sánh giá ECS | Bỏ sót egress, backup, CDN, DR và vận hành | Dự toán TCO theo tải thực tế |
-| Coi Region là có thể đổi trong một cú nhấp | Phát sinh di trú, chuyển DNS, đồng bộ và thời gian dừng | Tài liệu hóa quyết định từ trước khi tạo tài nguyên |
+| Choosing a Region by the closest country on a map | Actual latency may be poor due to network/ISP routing | Measure p95/p99 from representative user networks |
+| Checking only where the database is placed | Logs, backups, CDN, or replication may move data outside permitted boundaries | Diagram and inventory every data path |
+| Assuming every Region offers every product | Unable to provision required ECS/RDS/ACK configurations | Verify catalog, features, AZs, and quotas |
+| Arbitrarily splitting application and database across Regions | High latency, network complexity, and data transfer costs | Keep tightly coupled components in the same Region |
+| Treating multi-AZ as Region-wide DR | No recovery plan for a Region outage | Choose fault-tolerance tier by RTO/RPO and rehearse |
+| Enabling cross-Region replication by default | Violates data boundaries or increases cost | Approve target location, measure sync lag and RPO |
+| Comparing only ECS pricing | Misses egress, backups, CDN, DR, and operations | Estimate TCO using realistic load |
+| Assuming Region can be switched in one click | Causes migration, DNS cutover, sync, and downtime | Document the decision before creating resources |
 
-## 13. Bài tập áp dụng
+## 13. Applied Exercise
 
-Một hệ thống hỗ trợ khách hàng có 60% người dùng ở Việt Nam, 25% ở Thái Lan và 15% ở Singapore; API cần p95 dưới 250 ms khi tải bình thường. Hệ thống sử dụng RDS, OSS, container và giám sát. Một nhóm dữ liệu có yêu cầu chỉ lưu trong phạm vi được phê duyệt, nhưng danh sách Region được phép vẫn chưa được xác nhận.
+A customer support system has 60% of users in Vietnam, 25% in Thailand, and 15% in Singapore; the API needs p95 under 250 ms under normal load. The system uses RDS, OSS, containers, and monitoring. One data group must be stored only within an approved scope, yet the list of permitted Regions has not been confirmed.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Lập bảng loại dữ liệu và điểm lưu/xử lý, kể cả log, backup và CDN.
-2. Nêu những thông tin phải được pháp chế xác nhận trước khi chốt Region.
-3. Chọn 2–3 Region ứng viên để khảo sát, nêu rõ vì sao đây mới là ứng viên.
-4. Thiết kế phép đo p95 từ ít nhất ba loại mạng/địa điểm và cách đối chiếu dịch vụ/quota.
-5. Đề xuất một sơ đồ multi-AZ và một phương án DR có điều kiện; chỉ ra RPO/RTO cần kiểm thử.
-6. Viết ADR tối đa một trang với Region được chọn **sau** khi có bằng chứng, hoặc ghi rõ quyết định đang chờ điều kiện nào.
+1. Create a table of data categories and storage/processing locations, including logs, backups, and CDN.
+2. List the details that legal must confirm before finalizing a Region.
+3. Select 2–3 candidate Regions to investigate, explaining why these are only candidates at this stage.
+4. Design p95 measurements from at least three network types/locations and a method to verify services/quotas.
+5. Propose a multi-AZ diagram and a conditional DR approach; indicate the RPO/RTO to be tested.
+6. Write a one-page-max ADR with the Region chosen **after** evidence is collected, or clearly state which condition the decision is waiting on.
 
-**Tiêu chí đạt:** không chọn Region vi phạm ràng buộc dữ liệu; không nhầm Region với AZ; đánh giá được độ trễ, dịch vụ và TCO; mô tả được dữ liệu và các bản sao đi đâu; ghi lại lý do cùng điều kiện xem xét lại.
+**Completion criteria:** does not select a Region that violates data constraints; does not confuse Region with AZ; evaluates latency, services, and TCO; documents where data and replicas flow; records rationale along with review conditions.
 
-## 14. Tài liệu tham khảo
+## 14. References
 
-Các tài liệu chính thức sau là điểm đối chiếu khi triển khai thực tế; danh sách Region, AZ, dịch vụ, quota và giá có thể thay đổi:
+The following official documents serve as verification points during actual deployment; lists of Regions, AZs, services, quotas, and prices are subject to change:
 
-- [Alibaba Cloud ECS – Regions and zones](https://www.alibabacloud.com/help/en/ecs/user-guide/regions-and-zones): danh sách Region/AZ và yếu tố chọn Region.
-- [Alibaba Cloud – Regions and zones (Beginner's Guide)](https://www.alibabacloud.com/help/en/cloud-migration-guide-for-beginners/latest/regions-and-zones): phạm vi Region, AZ và kết nối.
-- [Alibaba Cloud OSS – Create a bucket](https://www.alibabacloud.com/help/en/oss/user-guide/create-a-bucket-4): cách chọn Region cho bucket và lưu ý sau khi tạo.
-- [Alibaba Cloud OSS – Data replication](https://www.alibabacloud.com/help/en/oss/user-guide/data-replication-2/): SRR, CRR và tình huống dữ liệu.
-- [Alibaba Cloud RDS – FAQ about regions and zones](https://www.alibabacloud.com/help/en/rds/support/faq-about-regions-and-zones): phạm vi Region/AZ và di trú RDS.
-- [Alibaba Cloud CDN – Key concepts](https://www.alibabacloud.com/help/en/cdn/product-overview/terms): origin, điểm biên và cache.
+- [Alibaba Cloud ECS – Regions and zones](https://www.alibabacloud.com/help/en/ecs/user-guide/regions-and-zones): Region/AZ listings and selection factors.
+- [Alibaba Cloud – Regions and zones (Beginner's Guide)](https://www.alibabacloud.com/help/en/cloud-migration-guide-for-beginners/latest/regions-and-zones): Region, AZ scope, and connectivity.
+- [Alibaba Cloud OSS – Create a bucket](https://www.alibabacloud.com/help/en/oss/user-guide/create-a-bucket-4): choosing a bucket Region and post-creation notes.
+- [Alibaba Cloud OSS – Data replication](https://www.alibabacloud.com/help/en/oss/user-guide/data-replication-2/): SRR, CRR, and data scenarios.
+- [Alibaba Cloud RDS – FAQ about regions and zones](https://www.alibabacloud.com/help/en/rds/support/faq-about-regions-and-zones): Region/AZ scope and RDS migration.
+- [Alibaba Cloud CDN – Key concepts](https://www.alibabacloud.com/help/en/cdn/product-overview/terms): origins, edge nodes, and caching.
 
-Khi chuyển sang bước triển khai hạ tầng, hãy tra lại tài liệu và console cho **đúng sản phẩm, Region, AZ, thời điểm và tài khoản** dự kiến sử dụng. Bài học cung cấp phương pháp ra quyết định; các điểm số, dữ liệu ví dụ và RTO/RPO minh họa không thay thế kiểm chứng thực tế.
+When moving to infrastructure deployment, verify documentation and console details for the **exact product, Region, AZ, time, and account** you plan to use. This lesson provides a decision-making methodology; illustrative scores, example figures, and RTO/RPO targets do not replace real-world verification.

@@ -1,61 +1,61 @@
-# Khởi động, bộ nhớ đệm và điều kiện đo lặp lại
+# Startup, Caching, and Reproducible Measurement Conditions
 
-Một đoạn Java chạy lần đầu mất nhiều thời gian hơn những lần sau. Một API khi mới triển khai trả lời chậm, nhưng sau vài phút lại nhanh. Một truy vấn cơ sở dữ liệu có thể chỉ mất vài mili giây khi dữ liệu đã nằm trong bộ nhớ đệm, rồi chậm rõ rệt sau khi hệ thống khởi động lại. Nếu chỉ đo một lần hoặc không ghi trạng thái khởi động và bộ nhớ đệm, nhóm phát triển rất dễ kết luận sai về hiệu năng.
+A Java snippet takes longer on its first run than on subsequent runs. A newly deployed API responds slowly at first, then speeds up after a few minutes. A database query may take only a few milliseconds when data sits in cache, then slow noticeably after a restart. Measuring only once or failing to record startup and cache state makes it very easy to draw wrong performance conclusions.
 
-Trong chương **Hiệu năng và tài nguyên** của **CODE_QUALITY_FUNDAMENTALS**, bài học này giải thích cách **khởi động** (*startup*), **làm nóng** (*warm-up*), **bộ nhớ đệm** (*cache*) và **điều kiện thí nghiệm** ảnh hưởng đến phép đo. Đây là một phần của mục tiêu module: hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không. Mã nhanh trong một benchmark khó tái hiện chưa chắc đem lại trải nghiệm tốt trong môi trường thật.
+In the **Performance and Resources** chapter of **CODE_QUALITY_FUNDAMENTALS**, this lesson explains how **startup**, **warm-up**, **caching**, and **experimental conditions** affect measurements. This supports the module's goal: understanding the properties that determine whether source code is **reliable, understandable, and easy to change**. Code that looks fast in an irreproducible benchmark does not guarantee good experience in production.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt thời gian khởi động, độ trễ lần gọi đầu (*cold path*) và hiệu năng sau khi đã làm nóng (*steady state*).
-2. Nhận diện ảnh hưởng của nạp lớp, JIT, GC, kết nối và bộ nhớ đệm trong ứng dụng Java.
-3. Xác định cache hit, cache miss, trạng thái lạnh/ấm và rủi ro dữ liệu cũ, bùng nổ yêu cầu hoặc bộ nhớ không giới hạn.
-4. Thiết kế phép đo lặp lại với dữ liệu, môi trường, tải và trạng thái cache được mô tả rõ.
-5. Biết khi nào dùng JMH để đo mã JVM, khi nào cần benchmark khởi động, tích hợp hoặc kiểm thử tải.
-6. Đọc các chỉ số thời gian đáp ứng, throughput, phân vị, bộ nhớ và GC mà không suy diễn quá mức.
+1. Distinguish startup time, first-call latency (*cold path*), and post-warm-up performance (*steady state*).
+2. Recognize the effects of class loading, JIT compilation, GC, connections, and caches in Java applications.
+3. Identify cache hits, cache misses, cold/warm states, and risks of stale data, request bursts, or unbounded memory.
+4. Design reproducible measurements with clearly documented datasets, environments, loads, and cache states.
+5. Know when to use JMH for JVM code versus when startup, integration, or load benchmarks are required.
+6. Interpret response times, throughput, percentiles, memory, and GC without over-extrapolating.
 
-## 1. Vì sao cùng một chương trình có thể cho nhiều kết quả khác nhau?
+## 1. Why Can the Same Program Yield Very Different Results?
 
-Giả sử dịch vụ báo giá có endpoint `GET /quotes/SKU-42`. Các lần gọi có thể đi qua những trạng thái rất khác nhau:
+Suppose a quote service exposes `GET /quotes/SKU-42`. Calls can encounter very different system states:
 
-| Lần thực hiện | Trạng thái hệ thống | Nguồn chi phí có thể xuất hiện |
+| Execution Moment | System State | Potential Cost Sources |
 | --- | --- | --- |
-| Sau khi tiến trình vừa được tạo | JVM và ứng dụng đang khởi động. | Nạp và khởi tạo lớp, tạo đối tượng, đọc cấu hình, khởi tạo framework, kết nối phụ thuộc. |
-| Yêu cầu đầu tiên sau khi sẵn sàng | Một số đường đi chưa từng chạy. | Khởi tạo lười, biên dịch JIT, kết nối/TLS/DNS, cache miss, truy vấn dữ liệu. |
-| Yêu cầu lặp lại trên dữ liệu cũ | Nhiều tài nguyên đã sẵn sàng. | Cache hit, kết nối tái sử dụng, đoạn mã nóng đã được tối ưu. |
-| Yêu cầu sau khi cache hết hạn | Tiến trình vẫn ấm nhưng dữ liệu không có trong cache. | Đọc lại DB/dịch vụ ngoài, tính toán lại, cấp phát thêm. |
-| Yêu cầu lúc tải cao | Nhiều công việc đồng thời. | Xếp hàng, tranh chấp khóa, cạn pool, CPU/GC, giới hạn upstream. |
+| Right after process creation | JVM and application are starting up. | Class loading/initialization, object wiring, config parsing, framework init, dependency connections. |
+| First request after readiness | Some paths have never run. | Lazy initialization, JIT compilation, connection/TLS/DNS setup, cache miss, data query. |
+| Repeated requests on prior data | Many resources are ready. | Cache hits, reused connections, optimized hot code paths. |
+| Request after cache expiry | Process is warm, yet entry is absent from cache. | Re-reading DB/external service, recomputation, extra allocation. |
+| Request during peak load | High concurrent work. | Queuing, lock contention, pool exhaustion, CPU/GC, upstream limits. |
 
-Những tình huống trên không phải năm phép đo thay thế cho nhau. Nếu yêu cầu là **thời gian đáp ứng của request đầu tiên**, chỉ báo ở trạng thái ổn định không đủ. Nếu yêu cầu là **throughput dưới tải dài hạn**, phép đo đầu tiên sau khi chạy tiến trình cũng không đại diện.
+These five situations are not interchangeable measurements. If the requirement targets **first-request response time**, reporting only steady-state numbers is insufficient. If the requirement targets **sustained throughput under load**, the first call after process boot is equally unrepresentative.
 
-### Các loại thời gian cần ghi nhãn
+### Timing Labels to Keep Distinct
 
-- **Startup time:** từ mốc bắt đầu đã định nghĩa đến mốc ứng dụng được coi là sẵn sàng. Cần nói rõ mốc bắt đầu là tạo process, bắt đầu main, khởi tạo container hay một mốc khác.
-- **Time to first successful request:** thời gian từ mốc khởi chạy đến lúc yêu cầu đầu tiên đáp ứng thành công; có thể bao gồm thời gian đợi sẵn sàng, network và công việc lần đầu.
-- **Cold request latency:** độ trễ của một request khi những cache/tài nguyên liên quan chưa được làm nóng, theo kịch bản đã mô tả.
-- **Warm/steady-state latency:** độ trễ sau giai đoạn làm nóng, khi những điều kiện quan trọng tương đối ổn định. “Ấm” không bảo đảm tải hoặc trạng thái bộ nhớ hoàn toàn ổn định.
-- **Throughput:** số thao tác hoặc request hoàn tất trong một đơn vị thời gian với mức tải và điều kiện xác định.
+- **Startup time:** from a defined start milestone until the application is considered ready. Clarify whether start means process creation, entering `main`, container launch, or another point.
+- **Time to first successful request:** from launch until the first request succeeds; may include readiness waits, networking, and first-time initialization.
+- **Cold request latency:** latency of a request when relevant caches/resources are not warmed up, under a documented scenario.
+- **Warm/steady-state latency:** latency after warm-up when key conditions are relatively stable. "Warm" does not guarantee load or memory state is completely static.
+- **Throughput:** operations or requests completed per unit time at a defined load and condition.
 
-Không gộp các chỉ số có mục đích khác nhau thành một số “ứng dụng chạy nhanh” duy nhất.
+Do not collapse metrics with different purposes into a single claim that "the app runs fast".
 
-## 2. Làm nóng JVM: nạp lớp, JIT và mã tối ưu
+## 2. JVM Warm-Up: Class Loading, JIT, and Optimized Code
 
-Java thường chạy trên JVM có khả năng tối ưu mã khi chương trình đang chạy. Kết quả đo phụ thuộc vào việc một đường đi đã được thực thi bao nhiêu lần, nhưng không thể rút gọn mọi thay đổi tốc độ chỉ thành “JIT làm nóng”.
+Java typically runs on a JVM capable of optimizing code dynamically at runtime. Measurements depend on how many times a path has executed, though speed changes cannot be reduced solely to "JIT warming up".
 
-### Những việc có thể xảy ra trong giai đoạn đầu
+### What Can Happen Early On
 
-1. **Nạp, liên kết và khởi tạo lớp:** một số lớp chỉ được tải/khởi tạo khi được dùng lần đầu; static initializer có thể tạo thêm chi phí hoặc tác dụng phụ.
-2. **Biên dịch JIT:** JVM có thể quan sát đường thực thi và biên dịch những đoạn mã đủ nóng sang mã máy tối ưu hơn. Mức và thời điểm tối ưu phụ thuộc JVM, cấu hình và hành vi chương trình.
-3. **Khởi tạo thư viện/framework:** tạo metadata, bộ chuyển đổi JSON, proxy, validator, biểu thức template hoặc runtime hỗ trợ.
-4. **Cấp phát và thu gom bộ nhớ:** heap thay đổi theo lượng đối tượng sống và cách GC hoạt động. GC pause hoặc chu kỳ cấp phát có thể ảnh hưởng phân bố độ trễ.
-5. **Khởi tạo kết nối và dữ liệu:** phần mềm có thể xây connection pool, thiết lập TLS, xác thực với dịch vụ ngoài hoặc điền cache.
+1. **Class loading, linking, and initialization:** some classes load/initialize on first use; static initializers can introduce extra cost or side effects.
+2. **JIT compilation:** the JVM observes hot execution paths and compiles them into more optimized native code. Optimization depth and timing depend on the JVM, flags, and program behavior.
+3. **Library/framework initialization:** metadata generation, JSON mappers, proxies, validators, template compilers, or runtime helpers.
+4. **Memory allocation and collection:** heap shifts with live objects and GC behavior. GC pauses or allocation cycles affect latency distributions.
+5. **Connection and data initialization:** building connection pools, TLS handshakes, external service authentication, or cache population.
 
-JIT có thể tối ưu hoặc biên dịch lại đoạn mã trong thời gian chạy; tải và đặc tính dữ liệu thay đổi cũng có thể làm hiệu năng biến động sau khi đã “warm-up”. Vì vậy, **số vòng làm nóng cố định không tự chứng minh đã đạt steady state**.
+JIT can re-optimize or deoptimize code at runtime; shifting load or data characteristics can also vary performance after "warm-up". Thus, **a fixed number of warm-up iterations does not prove steady state has been reached**.
 
-### Tránh nhầm warm-up với “chạy thử vài lần rồi bỏ kết quả”
+### Avoid Confusing Warm-Up with "Run a Few Times and Discard"
 
-Ví dụ benchmark thủ công dễ gây hiểu lầm:
+A misleading manual benchmark pattern:
 
 ```java
 long start = System.nanoTime();
@@ -66,101 +66,101 @@ long elapsed = System.nanoTime() - start;
 System.out.println(elapsed);
 ```
 
-Đây là **mẫu không nên dùng để kết luận hiệu năng**. Trình biên dịch có thể tối ưu phần tính không dùng kết quả; các thao tác đầu và cuối có trạng thái JIT/cache khác nhau; vòng lặp có thể đo cả overhead không đúng mục tiêu; độ nhiễu từ GC, OS và tải nền chưa được kiểm soát.
+This is a **pattern not to rely on for performance conclusions**. The compiler may eliminate calculations whose results are unused; early and late iterations run under different JIT/cache states; the loop may measure unintended overhead; and noise from GC, OS, and background tasks is uncontrolled.
 
-`System.nanoTime()` là công cụ đo thời gian đã trôi qua trong một tiến trình, nhưng **không tự tạo benchmark đáng tin**. Để đo microbenchmark trên JVM, nên dùng công cụ có thiết kế chống các sai lệch phổ biến, chẳng hạn JMH; để đo API, dùng công cụ tạo tải và thu thập độ trễ end-to-end phù hợp.
+`System.nanoTime()` measures elapsed time within a process, yet **does not by itself create a trustworthy benchmark**. For JVM microbenchmarks, use tools designed against common pitfalls, such as JMH; for APIs, use proper load generators and end-to-end latency collection.
 
-### Khi nào cold start là yêu cầu chính?
+### When Is Cold Start the Primary Requirement?
 
-Một hệ thống chạy dạng job ngắn, command-line tool, dịch vụ scale-to-zero hoặc workload serverless có thể mất phần lớn thời gian ở giai đoạn khởi động. Khi đó tối ưu thêm 2% thời gian của một hàm đã nóng có thể ít giá trị hơn giảm thời gian tải dependency hoặc tạo connection.
+Short-lived jobs, command-line tools, scale-to-zero services, or serverless workloads can spend most of their lifetime starting up. There, shaving 2% off an already-hot function matters far less than reducing dependency loading or connection setup times.
 
-Ngược lại, một tiến trình xử lý hàng triệu yêu cầu liên tục có thể quan tâm steady-state throughput, phân vị cao của độ trễ và mức tiêu thụ CPU. **Điểm cần đo phải được quyết định từ mục tiêu vận hành**, không phải từ nơi dễ viết benchmark nhất.
+Conversely, a long-running process serving millions of requests focuses on steady-state throughput, upper latency percentiles, and CPU efficiency. **What to measure must follow operational goals**, not whichever benchmark is easiest to write.
 
-## 3. Bộ nhớ đệm có nhiều tầng, không chỉ một `Map`
+## 3. Caching Has Many Layers, Not Just One `Map`
 
-**Cache** lưu dữ liệu hoặc kết quả đã tính để tránh lặp lại công việc đắt đỏ. Trong một request, có thể có nhiều tầng cache:
+A **cache** stores data or computed results to avoid repeating expensive work. A single request may traverse multiple caching layers:
 
 ```mermaid
 flowchart LR
-    A["HTTP client"] --> B["Ứng dụng Java"]
+    A["HTTP client"] --> B["Java application"]
     B --> C["Application cache"]
     C --> D["Database client / pool"]
     D --> E["Database buffer cache"]
-    E --> F[("Dữ liệu lưu trữ")]
+    E --> F[("Persistent storage")]
 ```
 
-Sơ đồ là cách nhìn đơn giản hóa: trên thực tế còn có CPU cache, cache của hệ điều hành, CDN, proxy, DNS, TLS session, prepared statement/plan cache và cache từ thư viện. **Cache ở những tầng này có vòng đời và phạm vi khác nhau**; làm trống một cache ứng dụng không nhất thiết làm lạnh database buffer cache hay file-system page cache.
+This diagram is simplified: in reality there are also CPU caches, OS caches, CDNs, proxies, DNS, TLS sessions, prepared statement/plan caches, and library caches. **Caches at different layers have different lifecycles and scopes**; clearing an application cache does not automatically cool down the database buffer cache or filesystem page cache.
 
-### Hit, miss, cold và warm
+### Hit, Miss, Cold, and Warm
 
-- **Cache hit:** yêu cầu tìm được dữ liệu hợp lệ trong cache và tránh được một phần thao tác nguồn.
-- **Cache miss:** không có dữ liệu dùng được; phải tải/tính toán hoặc áp dụng fallback.
-- **Cold cache:** cache chưa có những mục cần cho workload đang đo.
-- **Warm cache:** nhiều mục tương ứng workload đã có sẵn, nhưng vẫn có thể miss do hết hạn, evict, thay key hoặc dữ liệu chưa từng truy cập.
+- **Cache hit:** a request finds valid data in the cache, skipping part of the origin work.
+- **Cache miss:** usable data is absent; the system must fetch, compute, or apply a fallback.
+- **Cold cache:** the cache does not yet hold entries needed for the measured workload.
+- **Warm cache:** many entries relevant to the workload are populated, though misses still happen from expiration, eviction, key changes, or unseen items.
 
-Tỷ lệ hit thường được tính:
+Hit ratio is commonly defined as:
 
 ```text
-hitRatio = hits / (hits + misses), nếu mẫu số > 0
+hitRatio = hits / (hits + misses), when denominator > 0
 ```
 
-Ví dụ, 950 hit và 50 miss cho tỷ lệ hit 95%. Con số 95% **chưa cho biết request nhanh bao nhiêu**: 5% miss có thể chi phối p99 nếu mỗi lần miss phải gọi dịch vụ chậm, và một phần hit vẫn có thể chậm do tranh chấp lock hoặc dữ liệu cần xử lý tiếp.
+For instance, 950 hits and 50 misses give a 95% hit ratio. That 95% **does not tell you how fast requests are**: the 5% misses can dominate p99 if each miss hits a slow service, and even hits can be slow due to lock contention or post-processing.
 
-### Ví dụ định lượng giả định
+### Hypothetical Quantitative Example
 
-Giả sử hit mất 1 ms, miss mất 101 ms, các thao tác là tuần tự và không có chi phí khác. Với 95% hit:
+Suppose a hit takes 1 ms, a miss takes 101 ms, steps are sequential, and there is no other overhead. At 95% hits:
 
 ```text
-Thời gian trung bình theo mô hình giản lược
-  = 0,95 × 1 ms + 0,05 × 101 ms
+Average time under simplified model
+  = 0.95 × 1 ms + 0.05 × 101 ms
   = 6 ms
 ```
 
-Đây chỉ là **mô hình minh họa**: trong môi trường thật còn xếp hàng, xử lý đồng thời, phân bố miss, biến động DB và mạng. Không lấy trung bình này để suy ra p95 hoặc p99; các phân vị phải được đo trên phân bố độ trễ thực tế.
+This is strictly an **illustrative model**: real systems add queuing, concurrency, miss clustering, DB variance, and networking. Never derive p95 or p99 from this average; percentiles must be measured from actual latency distributions.
 
-## 4. Lựa chọn cache là một đánh đổi về hiệu năng và tính đúng đắn
+## 4. Choosing a Cache Is a Trade-Off Between Performance and Correctness
 
-Cache có thể giảm số lần gọi I/O, nhưng thêm trạng thái, bộ nhớ, thời gian hết hạn và khả năng đọc dữ liệu cũ.
+Caching cuts I/O calls, yet introduces state, memory overhead, expiration timing, and the risk of reading stale data.
 
-| Quyết định | Lợi ích mong muốn | Đánh đổi/rủi ro |
+| Decision | Desired Benefit | Trade-Off / Risk |
 | --- | --- | --- |
-| Cache kết quả tính toán thuần | Tránh tính lại với cùng input. | Tốn bộ nhớ, cần chọn key bao gồm đủ các tham số đầu vào. |
-| Cache dữ liệu DB | Giảm độ trễ truy vấn và tải DB. | Dữ liệu có thể cũ nếu bản ghi bị cập nhật ngoài cache. |
-| TTL (time to live) | Giới hạn thời gian tồn tại mục cũ. | Hết hạn có thể gây nhiều miss cùng lúc; TTL không bảo đảm dữ liệu luôn mới. |
-| Giới hạn kích thước/eviction | Tránh cache tăng không giới hạn. | Eviction tăng miss, cần đo hiệu quả thực tế. |
-| Preload/warm-up cache | Giảm độ trễ cho những lần truy cập đầu. | Kéo dài startup, tiêu thụ tài nguyên và có thể làm nóng dữ liệu không cần. |
-| Phân tán cache | Chia sẻ dữ liệu giữa nhiều instance. | Thêm network, lỗi phụ thuộc và chính sách nhất quán. |
+| Cache pure computations | Avoid recomputing identical inputs. | Consumes memory; key must include all input parameters. |
+| Cache DB data | Lower query latency and DB load. | Data becomes stale if rows update outside the cache. |
+| TTL (time to live) | Bounds how long stale entries live. | Simultaneous expiry can trigger miss spikes; TTL does not guarantee freshness. |
+| Size cap / eviction | Prevents unbounded cache growth. | Eviction raises misses; measure actual effectiveness. |
+| Preload / warm-up cache | Cuts latency on initial accesses. | Lengthens startup, uses resources, and may warm unused keys. |
+| Distributed cache | Shares data across instances. | Adds network hop, dependency failures, and consistency policies. |
 
-### Tính đúng đắn của key quan trọng hơn hit ratio
+### Key Correctness Matters More Than Hit Ratio
 
-Giả sử cache thuế dùng key chỉ có mã vùng:
+Suppose a tax cache uses only region code as its key:
 
 ```text
 key = region
 ```
 
-Nhưng phép tính còn phụ thuộc **ngày hiệu lực** và **loại sản phẩm**. Khi đó cache có thể trả kết quả cũ hoặc sai cho một request khác dù hit ratio rất cao. Một key đúng hơn có thể là:
+Yet tax calculation also depends on **effective date** and **product type**. The cache can then serve stale or wrong results to another request despite a high hit ratio. A more accurate key would be:
 
 ```text
 key = (region, effectiveDate, productType)
 ```
 
-Tương tự, không được để cache nhiều tenant dùng chung key nếu dữ liệu phụ thuộc tenant, quyền truy cập hoặc ngữ cảnh người dùng. **Cache trả nhanh dữ liệu sai vẫn là lỗi chất lượng mã và bảo mật**.
+Likewise, never let multiple tenants share keys if data depends on tenant, permissions, or user context. **A cache that returns wrong data quickly is still a code-quality and security defect.**
 
-### Dữ liệu cũ và chính sách làm mới
+### Stale Data and Refresh Policies
 
-Có nhiều lựa chọn, mỗi lựa chọn cần hợp đồng rõ:
+Several choices exist, each needing an explicit contract:
 
-- **Invalidate khi ghi:** sau cập nhật dữ liệu nguồn, xóa/đổi phiên bản mục cache liên quan.
-- **TTL:** cho phép dữ liệu tồn tại trong một khoảng đã định rồi tải lại. Nên xác định có chấp nhận dữ liệu cũ trong thời gian TTL không.
-- **Versioned key:** đưa phiên bản dữ liệu/quy tắc vào key để không dùng kết quả của phiên bản cũ.
-- **Stale-while-revalidate:** có thể trả dữ liệu cũ tạm thời và tải mới ở nền, **chỉ khi nghiệp vụ cho phép**.
+- **Invalidate on write:** after updating source data, delete or bump the version of related cache entries.
+- **TTL:** retain entries for a fixed period before reloading. Decide explicitly whether stale values are acceptable within the TTL window.
+- **Versioned keys:** embed data or rule versions in the key so older versions' results are never reused.
+- **Stale-while-revalidate:** temporarily serve stale values while refreshing in the background, **only when business rules allow**.
 
-Không nên áp dụng chính sách trả dữ liệu cũ cho dữ liệu phân quyền, số dư hoặc tồn kho quan trọng mà chưa phân tích tác động. Với mỗi cache, phải xác định rõ **nguồn chân lý** và giới hạn chấp nhận sự không đồng bộ.
+Never serve stale data for authorization, balances, or critical inventory without analyzing the impact. For every cache, define the **source of truth** and acceptable staleness bounds.
 
-## 5. Ví dụ Java: cache nhỏ và phép kiểm thử hit/miss
+## 5. Java Example: A Small Cache and Testing Hit/Miss Behavior
 
-Ví dụ dưới đây minh họa một cache trong bộ nhớ sử dụng `ConcurrentHashMap`. Nó **chưa phải cache production** vì không có TTL, eviction, giới hạn kích thước hay cơ chế làm mới dữ liệu. Chỉ dùng khi vòng đời và miền key đủ nhỏ/được kiểm soát hoặc để học cách quan sát hit/miss.
+The example below shows an in-memory cache backed by `ConcurrentHashMap`. It is **not production-ready** because it lacks TTL, eviction, size limits, and refresh mechanisms. Use such patterns only when key domains and lifecycles are tightly bounded, or to practice observing hits and misses.
 
 **`PriceCache.java`:**
 
@@ -200,9 +200,9 @@ public final class PriceCache {
 }
 ```
 
-Trong mô hình này, `price("SKU-42")` lần đầu thường cần gọi loader; những lần sau dùng giá trị được lưu. `ConcurrentHashMap.computeIfAbsent` thực hiện thao tác cập nhật nguyên tử cho key liên quan, nhưng **không nên xem nó là giải pháp tổng quát cho mọi việc đọc từ mạng**: loader chậm có thể khiến những yêu cầu cùng key phải đợi; key không được sinh một cách vô hạn; loader không được cập nhật map này theo cách vi phạm hợp đồng của `computeIfAbsent`. Nếu loader ném exception, mapping cho key không được thêm thành công.
+In this model, the first `price("SKU-42")` invokes the loader; subsequent calls reuse the cached value. `ConcurrentHashMap.computeIfAbsent` performs an atomic update for that key, though **it should not be treated as a general solution for all network reads**: a slow loader can block other callers requesting the same key; keys must not grow unboundedly; and the loader must not mutate the same map in ways violating `computeIfAbsent`'s contract. If the loader throws, no mapping is stored for that key.
 
-### JUnit 5: phân biệt cold hit và warm hit về hành vi
+### JUnit 5: Distinguishing Cold Miss vs. Warm Hit Behavior
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -221,15 +221,15 @@ class PriceCacheTest {
         });
 
         assertEquals(new BigDecimal("129900"), cache.price("SKU-42"));
-        assertEquals(1, loadCalls.get()); // Miss rồi tải dữ liệu.
+        assertEquals(1, loadCalls.get()); // Miss then loaded.
 
         assertEquals(new BigDecimal("129900"), cache.price("SKU-42"));
-        assertEquals(1, loadCalls.get()); // Hit; không tải lại.
+        assertEquals(1, loadCalls.get()); // Hit; not reloaded.
         assertEquals(1, cache.size());
 
         cache.invalidate("SKU-42");
         assertEquals(new BigDecimal("129900"), cache.price("SKU-42"));
-        assertEquals(2, loadCalls.get()); // Miss sau invalidate.
+        assertEquals(2, loadCalls.get()); // Miss after invalidate.
     }
 
     @Test
@@ -247,61 +247,61 @@ class PriceCacheTest {
 }
 ```
 
-Các test này chứng minh **hợp đồng hành vi**: lúc không có mục, loader được gọi; khi đã có mục, loader không bị gọi lại theo luồng tuần tự; invalidate khiến lần tiếp theo phải tải lại. Chúng **không đo tốc độ** và **không chứng minh cache an toàn với mọi lịch cập nhật đồng thời**.
+These tests verify the **behavioral contract**: missing entries invoke the loader; present entries do not re-invoke it sequentially; invalidation triggers a reload next time. They **do not measure speed** and **do not prove the cache is safe under every concurrent update schedule**.
 
-### Tránh đọc nhầm kết quả khi invalidate đồng thời
+### Avoiding Stale Reads Under Concurrent Invalidation
 
-Nếu một luồng đang tải key cũ, luồng khác xóa key rồi cập nhật dữ liệu nguồn, kết quả cuối có thể phụ thuộc thứ tự thực thi. Thao tác `remove` riêng lẻ **không tạo giao dịch chung** giữa cache, DB và loader. Khi dữ liệu có rủi ro stale lớn, cần thiết kế thêm version, khóa/cơ chế nhất quán hoặc sử dụng thư viện cache có hỗ trợ chính sách phù hợp; kiểm thử integration/concurrency ở đúng ranh giới.
+If one thread is loading an old key while another invalidates it and updates source data, the final cached value can depend on execution order. Calling `remove` alone **does not create a transaction** spanning cache, DB, and loader. When staleness risk is high, introduce versioning, locks/consistency protocols, or a dedicated caching library supporting proper policies, and test concurrency at integration boundaries.
 
-## 6. Cache stampede và chi phí làm nóng
+## 6. Cache Stampedes and Warm-Up Costs
 
-Một mục cache phổ biến hết hạn đúng lúc tải tăng. Hàng trăm request cùng thấy miss rồi đồng thời tải cùng dữ liệu từ DB; tốc độ API giảm và DB có thể quá tải. Hiện tượng này thường được gọi là **cache stampede** hoặc *thundering herd*.
+A popular cache entry expires right during a traffic surge. Hundreds of requests observe a miss at once and simultaneously reload the same data from the DB; API latency spikes and the DB can overload. This is commonly called a **cache stampede** or *thundering herd*.
 
-Biện pháp thường gặp:
+Common mitigations:
 
-1. **Single-flight/per-key coordination:** đồng bộ việc tải cho cùng key để tránh trùng công việc, với timeout và đường lỗi rõ.
-2. **TTL lệch ngẫu nhiên (jitter):** tránh quá nhiều key hết hạn đúng một thời điểm.
-3. **Preload chọn lọc:** nạp dữ liệu quan trọng trước đợt tải đã biết, không cố làm nóng mọi key.
-4. **Giới hạn tải, backpressure và retry có kiểm soát:** tránh đẩy sự cố xuống DB khi cache miss đồng loạt.
-5. **Chính sách stale có điều kiện:** chỉ phục vụ dữ liệu cũ nếu hợp đồng nghiệp vụ cho phép.
+1. **Single-flight / per-key coordination:** synchronize loading per key to avoid duplicate origin work, with clear timeouts and error paths.
+2. **Randomized TTL jitter:** prevent large numbers of keys from expiring at the exact same instant.
+3. **Selective preloading:** populate critical data ahead of known spikes without trying to pre-warm every key.
+4. **Load limiting, backpressure, and controlled retries:** shield the DB when mass misses happen.
+5. **Conditional stale-serving policy:** serve stale values only where business contracts permit.
 
-Làm nóng cache có thể **chuyển chi phí từ request đầu sang startup** chứ không xóa chi phí. Cần xác định ứng dụng được coi là *ready* trước hay sau bước preload, và liệu preload có gây tăng tải cho dependency khi nhiều instance cùng khởi động không.
+Cache warming often **shifts cost from first requests to startup** rather than eliminating it. Clarify whether the app reports *ready* before or after preloading, and whether preloading overwhelms dependencies when multiple instances start simultaneously.
 
-## 7. Điều kiện đo lặp lại: thiết kế một thí nghiệm công bằng
+## 7. Reproducible Measurement Conditions: Designing a Fair Experiment
 
-**Đo lặp lại** (*reproducible measurement*) nghĩa là người khác có đủ thông tin để thiết lập lại môi trường, workload và cách đo, rồi thu được kết quả có thể so sánh trong giới hạn dao động thực tế. Không phải mọi lần đều phải ra **cùng một số tuyệt đối**.
+**Reproducible measurement** means someone else has enough information to recreate the environment, workload, and measurement procedure, obtaining comparable results within realistic variance. Runs do not need to produce the **exact same single digit**.
 
-Một phép đo có giá trị cần ghi rõ:
+A credible measurement must record:
 
-| Nhóm điều kiện | Cần ghi nhận hoặc cố định |
+| Condition Group | Must Record or Fix |
 | --- | --- |
-| Mã và build | Commit/version, cấu hình build, chế độ debug/production, dependency. |
-| Runtime Java | JDK vendor/version, JVM flags, heap `-Xms/-Xmx`, GC, số thread nếu liên quan. |
-| Máy chạy | CPU, RAM, hệ điều hành, container/VM, giới hạn CPU/memory, tài nguyên dùng chung. |
-| Dữ liệu | Số bản ghi, kích thước payload, phân bố key, tỷ lệ đọc/ghi, độ chọn lọc truy vấn. |
-| Trạng thái đầu | JVM mới hay đã chạy; cache nào cold/warm; connection pool, DB buffer cache, DNS. |
-| Tải | Số client, concurrency, request rate/arrival rate, thứ tự request, warm-up, thời gian giữ tải. |
-| Cách đo | Mốc bắt đầu/kết thúc, đồng hồ/nguồn timestamp, số lần lặp, công cụ, timeout, cách tính phân vị. |
-| Kết quả bổ trợ | CPU, allocation, heap, GC pause, hit/miss, miss latency, DB QPS, error/timeout rate. |
+| Code & build | Commit/version, build config, debug/production mode, dependencies. |
+| Java runtime | JDK vendor/version, JVM flags, `-Xms/-Xmx` heap, GC, thread counts if relevant. |
+| Host machine | CPU, RAM, OS, container/VM, CPU/memory limits, shared resources. |
+| Data | Record counts, payload sizes, key distribution, read/write ratio, query selectivity. |
+| Initial state | Fresh or already-running JVM; which caches are cold/warm; pools, DB buffer cache, DNS. |
+| Load | Client count, concurrency, request/arrival rate, request order, warm-up, sustained duration. |
+| Measurement method | Start/end points, clock/timestamp source, iteration count, tools, timeouts, percentile calculation. |
+| Supporting results | CPU, allocation, heap, GC pauses, hit/miss, miss latency, DB QPS, error/timeout rate. |
 
-Chỉ một chi tiết “cache đã ấm hay chưa” có thể làm chênh lệch lớn hơn nhiều lần tối ưu mà bạn đang đánh giá.
+Even a single detail like "whether the cache was warm" can create gaps far larger than the optimization you are evaluating.
 
-### Chọn biến tác động và biến kiểm soát
+### Choosing Independent and Controlled Variables
 
-Giả sử muốn biết cache giúp API báo giá nhanh hơn không:
+Suppose you want to know whether caching speeds up the quote API:
 
-- **Biến tác động:** bật/tắt cache ứng dụng hoặc một cấu hình cache cụ thể.
-- **Giữ ổn định:** cùng mã nghiệp vụ, dữ liệu, request mix, lượng client, cấu hình JVM, DB và điều kiện tải.
-- **Đo bổ sung:** hit ratio, số lần gọi DB, CPU, p50/p95/p99, throughput và lỗi.
-- **Lặp nhiều lần:** chạy các trial độc lập, tránh chọn một kết quả đẹp nhất.
+- **Independent variable:** enabling/disabling the app cache or changing a specific cache setting.
+- **Held constant:** identical business code, dataset, request mix, client load, JVM settings, DB, and load conditions.
+- **Additional metrics:** hit ratio, DB call count, CPU, p50/p95/p99, throughput, and errors.
+- **Repeat trials:** run independent trials; avoid picking a single best result.
 
-Nếu chỉ đổi cache rồi đồng thời tăng số connection, cập nhật database index và chuyển máy khác, không thể biết cải thiện đến từ yếu tố nào.
+If you enable caching while also enlarging connection pools, adding a DB index, and switching hosts, you cannot tell which factor caused the improvement.
 
-### Tránh kết luận từ một lần chạy
+### Avoid Concluding from a Single Run
 
-Một bảng số **minh họa**, không phải số đo thực tế:
+An **illustrative** table, not real measurements:
 
-| Trial | Trước (p95 ms) | Sau (p95 ms) |
+| Trial | Before (p95 ms) | After (p95 ms) |
 | --- | ---: | ---: |
 | 1 | 82 | 61 |
 | 2 | 79 | 64 |
@@ -309,13 +309,13 @@ Một bảng số **minh họa**, không phải số đo thực tế:
 | 4 | 86 | 62 |
 | 5 | 84 | 70 |
 
-Các con số cho thấy xu hướng trong ví dụ nhưng chưa chứng minh nguyên nhân hoặc hiệu quả ở production. Cần biết số request tạo nên p95, cách lấy mẫu, trạng thái cache, số lỗi và dao động môi trường. Nếu trial “sau” luôn dùng cache warm còn trial “trước” luôn cold, so sánh đó không công bằng cho câu hỏi “cache cải thiện steady-state thế nào?”.
+These numbers show a trend in the example yet do not prove causality or production impact. You still need sample counts behind p95, sampling rules, cache states, error counts, and environmental variance. If "after" trials always ran warm while "before" ran cold, that comparison is unfair for answering "how does caching improve steady state?".
 
-## 8. JMH: đo microbenchmark Java sau warm-up đúng mục đích
+## 8. JMH: Measuring Post-Warm-Up Java Microbenchmarks Properly
 
-**JMH (Java Microbenchmark Harness)** hỗ trợ đo benchmark JVM với các khái niệm warm-up iteration, measurement iteration, fork JVM độc lập, thread và cơ chế dùng kết quả để hạn chế một số tối ưu sai lệch. Đây là công cụ thích hợp khi muốn đo **một thao tác Java nhỏ** tương đối độc lập với dịch vụ ngoài.
+**JMH (Java Microbenchmark Harness)** supports JVM benchmarking with explicit warm-up iterations, measurement iterations, independent JVM forks, threads, and result consumption to prevent misleading optimizations. It is suited for measuring **small Java operations** relatively isolated from external services.
 
-Ví dụ JMH đo chi phí đọc một key đã tồn tại trong `HashMap` ở các kích thước khác nhau. Đây là **benchmark cache hit trong bộ nhớ**, không phải phép đo startup hoặc miss tới DB.
+Example JMH benchmark measuring reading an existing key from `HashMap` across sizes. This is an **in-memory cache-hit benchmark**, not a startup or DB-miss measurement.
 
 **`MapLookupBenchmark.java`:**
 
@@ -356,166 +356,166 @@ public class MapLookupBenchmark {
 }
 ```
 
-Để biên dịch/chạy, dự án cần cấu hình các dependency **JMH core** và **JMH annotation processor**, rồi chạy benchmark qua cơ chế JMH của build. Đoạn code dùng `@Param` với các kích thước là lũy thừa của hai để phép `& (entries - 1)` tạo key hợp lệ; đây là chi tiết riêng của benchmark, không phải thuật toán index tổng quát.
+To compile and run, the project needs **JMH core** and **JMH annotation processor** dependencies configured and executed via the build's JMH runner. The snippet uses power-of-two `@Param` sizes so `& (entries - 1)` generates valid keys; that is a benchmark convenience, not a general indexing algorithm.
 
-Vì benchmark trả kết quả cho JMH tiêu thụ, JVM không thể đơn giản bỏ toàn bộ phép tính như khi kết quả bị bỏ quên. Tuy vậy, **microbenchmark vẫn có giới hạn**: thao tác `HashMap.get` trong điều kiện giả lập không đại diện cho tải HTTP, tranh chấp thread, DB, serialization hoặc phân bố key thật. Nếu workload có nhiều cache miss, chỉ đo hit sẽ dẫn đến tối ưu sai chỗ.
+Because the benchmark returns a value consumed by JMH, the JVM cannot simply discard the computation as it could if results went unused. Even so, **microbenchmarks remain limited**: simulated `HashMap.get` calls do not represent HTTP load, thread contention, DB queries, serialization, or real key distributions. If a workload suffers frequent cache misses, measuring only hits will misdirect optimization.
 
-### Ý nghĩa các annotation chính
+### Meaning of Key Annotations
 
-| Cấu hình | Ý nghĩa |
+| Configuration | Meaning |
 | --- | --- |
-| `@Warmup` | Chạy các vòng làm nóng trước các vòng lấy số liệu. |
-| `@Measurement` | Chạy các vòng dùng để báo kết quả. |
-| `@Fork(2)` | Chạy trên các JVM fork độc lập để giảm phụ thuộc vào trạng thái một tiến trình duy nhất. |
-| `@State(Scope.Thread)` | Mỗi worker thread benchmark có state riêng; không cố mô phỏng tranh chấp chia sẻ. |
-| `@Setup(Level.Trial)` | Tạo dữ liệu tại đầu mỗi trial, bên ngoài thao tác được đo. |
-| `@Param` | Thử nhiều cấu hình dữ liệu trong cùng một bộ benchmark. |
+| `@Warmup` | Runs warm-up iterations before recording numbers. |
+| `@Measurement` | Runs iterations used for reporting results. |
+| `@Fork(2)` | Executes in independent forked JVMs to limit carryover state from other benchmarks. |
+| `@State(Scope.Thread)` | Gives each benchmark worker thread its own state; does not simulate shared contention. |
+| `@Setup(Level.Trial)` | Prepares data at the start of each trial, outside the measured operation. |
+| `@Param` | Tests multiple data configurations within one benchmark class. |
 
-Một thay đổi như `@State(Scope.Benchmark)` có thể khiến state được chia sẻ giữa các thread benchmark; lúc đó phép đo có thể khác về tranh chấp và tính đúng đắn. Cần chọn cấu hình theo mục tiêu chứ không sao chép annotation máy móc.
+Changing `@State(Scope.Benchmark)` shares state across benchmark threads, altering contention and correctness behavior. Choose settings deliberately for your goal rather than copying annotations blindly.
 
-### Đừng dùng JMH để trả lời nhầm câu hỏi
+### Do Not Use JMH to Answer the Wrong Question
 
-JMH thông thường đo phương thức sau warm-up; nó **không trực tiếp trả lời** “mất bao lâu từ lúc người dùng khởi chạy ứng dụng đến khi API sẵn sàng?”. Với startup/cold-start, nên đo những **lần chạy tiến trình mới độc lập** và dùng mốc readiness có định nghĩa. Với hiệu năng dưới tải, cần công cụ tạo request, quan sát hệ thống và workload đại diện.
+JMH normally measures methods after warm-up; it **does not directly answer** "how long from process launch until the API is ready?". For startup/cold-start, measure **fresh independent process launches** with a defined readiness milestone. For performance under load, use request generators, observability tools, and representative workloads.
 
-## 9. Đo cold start và warm state theo hai quy trình khác nhau
+## 9. Measuring Cold Start and Warm State with Separate Procedures
 
-### 9.1. Đo startup/cold path
+### 9.1. Measuring Startup / Cold Path
 
-1. Xác định mốc bắt đầu: ví dụ từ lúc tạo process JVM.
-2. Xác định mốc kết thúc: ví dụ ứng dụng trả `200` từ readiness probe sau khi các phụ thuộc cần thiết sẵn sàng.
-3. Chuẩn bị trạng thái đầu: JVM mới; mô tả DB, cache, connection pool, DNS và image/container có đang cold hay không.
-4. Chạy nhiều lần **với tiến trình mới**, lưu riêng thời gian startup, thời gian đến request thành công đầu tiên và lỗi.
-5. Kiểm tra liệu phép đo có bao gồm kéo image, khởi tạo container, khởi tạo mạng hoặc tải thư viện từ ổ đĩa không. Nếu có, ghi rõ.
+1. Define the start milestone: e.g., JVM process creation.
+2. Define the end milestone: e.g., the application returning `200` on its readiness probe after required dependencies are ready.
+3. Prepare initial state: fresh JVM; state whether DB, caches, connection pools, DNS, and container images are cold.
+4. Run multiple trials **with fresh processes**, recording startup time, time to first successful request, and errors separately.
+5. Check whether measurements include image pulls, container startup, network setup, or loading libraries from disk, and state it explicitly.
 
-Không thể đo “startup JVM mới” bằng cách gọi lại `main()` trong **cùng một JVM đã chạy**: class loading, JIT, heap và nhiều tài nguyên đã tồn tại. Cũng không thể tự tuyên bố “cache hoàn toàn lạnh” chỉ vì gọi `clear()` trên một `Map`; cache ở OS/DB/hạ tầng có thể vẫn ấm.
+You cannot measure "fresh JVM startup" by calling `main()` again inside **an already-running JVM**: class loading, JIT, heap, and many resources already exist. Nor can you declare "caches are completely cold" merely by calling `clear()` on one `Map`; OS, DB, and infrastructure caches may still be warm.
 
-### 9.2. Đo steady state dưới tải
+### 9.2. Measuring Steady State Under Load
 
-1. Khởi chạy tiến trình; làm nóng những đường đi và bộ dữ liệu theo **kịch bản đã công bố**.
-2. Tạo mức tải tăng dần để tìm ngưỡng ổn định, không chỉ đo ở một concurrency tùy ý.
-3. Duy trì tải đủ lâu để quan sát GC, pool, cache eviction và dao động của các dependency.
-4. Thu latency p50/p95/p99, throughput, error rate, CPU, memory, GC và cache hit/miss.
-5. Lặp nhiều trial hoặc nhiều lần triển khai tương đương; ghi nhận biến thiên.
+1. Launch the process; warm up paths and datasets according to a **documented script**.
+2. Ramp load gradually to find stable thresholds instead of testing only one arbitrary concurrency.
+3. Sustain load long enough to observe GC, pools, cache evictions, and dependency fluctuations.
+4. Collect p50/p95/p99 latency, throughput, error rates, CPU, memory, GC, and cache hit/miss metrics.
+5. Repeat across multiple trials or equivalent deployments; record variance.
 
-Một benchmark cần tránh làm hệ thống quá tải theo cách không đại diện. Tại mức tải cao, phần lớn độ trễ có thể đến từ **xếp hàng** thay vì thời gian chạy mã; kết quả cần được diễn giải theo load level. Nếu tool phát request theo số luồng đồng thời và chờ phản hồi trước khi gửi tiếp, workload có thể thay đổi tốc độ phát request khi hệ thống chậm; hãy mô tả mô hình tạo tải để không bỏ qua ảnh hưởng này.
+Avoid overloading the system in unrepresentative ways. Under heavy load, most latency may reflect **queuing** rather than code execution time; interpret results relative to load level. If a load tool uses fixed concurrent threads waiting for responses before sending the next, send rates drop when the server slows; document the load model so this effect is not missed.
 
-### Ma trận thí nghiệm nên có
+### Recommended Experiment Matrix
 
-| Kịch bản | JVM/process | Cache ứng dụng | Connection/DB | Trả lời câu hỏi |
+| Scenario | JVM/Process | App Cache | Connection/DB | Question Answered |
 | --- | --- | --- | --- | --- |
-| A — Cold start | Mới | Trống hoặc chưa preload | Trạng thái được công bố | Mất bao lâu để sẵn sàng và xử lý lần đầu? |
-| B — JVM warm, cache miss | Đã warm | Cố ý miss theo key được chọn | Giữ điều kiện cố định | Miss tốn bao nhiêu? |
-| C — JVM warm, cache hit | Đã warm | Hit với dữ liệu được xác định | Giữ điều kiện cố định | Hit nhanh hơn bao nhiêu trong cùng workload? |
-| D — Steady-state mix | Đã warm | Theo phân bố hit/miss thật | Có tải đồng thời | Độ trễ và throughput tổng thể thế nào? |
-| E — Cache hết hạn hàng loạt | Đã warm | Nhiều key đồng thời hết hạn | Theo tải kiểm tra | Có stampede hoặc suy giảm dịch vụ không? |
+| A — Cold start | Fresh | Empty or not preloaded | Documented state | How long until ready and serving the first request? |
+| B — Warm JVM, cache miss | Warm | Intentional misses on chosen keys | Fixed conditions | How expensive is a miss? |
+| C — Warm JVM, cache hit | Warm | Hits on defined dataset | Fixed conditions | How much faster is a hit on the same workload? |
+| D — Steady-state mix | Warm | Realistic hit/miss distribution | Concurrent load | What are overall latency and throughput? |
+| E — Mass cache expiry | Warm | Many keys expire simultaneously | Under test load | Does a stampede or service degradation happen? |
 
-Đây là những kịch bản **khác nhau**; không lấy số liệu từ một kịch bản rồi kết luận cho tất cả.
+These are **distinct scenarios**; never take metrics from one scenario and extrapolate them to all others.
 
-## 10. Những chỉ số cần xem cùng nhau
+## 10. Metrics to Inspect Together
 
-### Latency và các phân vị
+### Latency and Percentiles
 
-**p50** là giá trị mà khoảng 50% quan sát có độ trễ không vượt quá; **p95** và **p99** nhấn mạnh phần đuôi phân bố. Nếu API có p50 thấp nhưng p99 rất cao, phần lớn request có thể nhanh trong khi một nhóm nhỏ gặp cache miss, GC pause hoặc tranh chấp.
+**p50** is the value not exceeded by roughly 50% of observations; **p95** and **p99** highlight the distribution tail. If an API has low p50 yet high p99, most requests are fast while a subset hits cache misses, GC pauses, or contention.
 
-Không cộng/trung bình trực tiếp p95 của nhiều instance để coi đó là p95 toàn hệ thống. Cần tổng hợp trên phân bố quan sát hoặc phương pháp histogram phù hợp; các phân vị là hàm của dữ liệu, không phải đại lượng cộng tuyến tính.
+Do not directly average per-instance p95 values and treat that as the system-wide p95. Aggregate over raw observations or mergeable histograms; percentiles are functions of data distributions, not linearly additive quantities.
 
-### Throughput và số lỗi
+### Throughput and Errors
 
-Số request/giây cao không chứng minh hệ thống đáp ứng đúng nếu một phần request timeout hoặc trả lỗi. Báo cáo cùng:
+High requests/second proves little if requests time out or fail. Always report alongside:
 
-- Số request thành công và thất bại.
-- Tốc độ yêu cầu đầu vào và tốc độ hoàn tất.
-- Số timeout, retry và số request đang chờ.
-- Mức tải và số client đồng thời.
+- Successful vs. failed request counts.
+- Incoming arrival rate vs. completion rate.
+- Timeouts, retries, and queued requests.
+- Load level and concurrent client counts.
 
-### Bộ nhớ và GC
+### Memory and GC
 
-Cache thường **đổi CPU/I/O lấy RAM**. Đo:
+Caching normally **trades RAM for CPU/I/O**. Measure:
 
-- Số entry và kích thước bộ nhớ ước tính của cache.
-- Heap đang dùng, áp lực cấp phát và GC pause.
-- RSS/process memory nếu ảnh hưởng giới hạn container.
-- Tỷ lệ hit/miss sau eviction và khi dữ liệu thay đổi.
+- Entry count and estimated cache memory footprint.
+- Heap usage, allocation pressure, and GC pauses.
+- Process RSS when approaching container limits.
+- Hit/miss rates after evictions and data mutations.
 
-Một cache làm giảm latency trung bình nhưng khiến heap tăng không kiểm soát, gây GC dày hơn hoặc bị OOM khi chạy dài hạn không phải cải thiện bền vững. Thử tải đủ lâu để nhận ra xu hướng này.
+A cache that lowers average latency while driving unbounded heap growth, frequent GCs, or eventual OOM under sustained load is not a durable win. Run soak tests long enough to catch these trends.
 
-### Quan sát đúng cache
+### Observing Caches Properly
 
-Đừng chỉ đo một hit ratio toàn hệ thống nếu các key có chi phí khác nhau. Có thể phân loại cache theo loại dữ liệu hoặc độ đắt của miss, nhưng tránh gắn key có cardinality quá lớn hoặc thông tin nhạy cảm trực tiếp vào nhãn metric.
+Do not track only a single global hit ratio when keys carry very different costs. Segment cache metrics by data type or miss cost, while avoiding high-cardinality keys or sensitive data inside metric labels.
 
-Với dữ liệu riêng tư, metrics/log không nên làm lộ tenant, token hay key nhạy cảm. Mục tiêu là theo dõi hiệu năng mà không tạo bề mặt rò rỉ mới.
+For private data, telemetry/logs must never expose tenants, tokens, or sensitive keys. The goal is performance visibility without introducing new leak surfaces.
 
-## 11. Những ngộ nhận thường làm sai kết luận
+## 11. Common Misconceptions That Skew Conclusions
 
-**“Lần chạy thứ hai nhanh hơn nên thuật toán tốt.”** Có thể lần hai hưởng lợi từ JIT, cache hoặc connection pool. Phải xác định biến nào đã thay đổi.
+**"The second run was faster, so the algorithm is good."** The second run may simply have benefited from JIT, caches, or connection pools. Identify which variable changed.
 
-**“Warm-up 10 lần chắc chắn đủ.”** Không có số lần chung cho mọi ứng dụng. Hãy quan sát độ ổn định, đặc tính workload và cách công cụ đo xử lý warm-up.
+**"10 warm-up iterations are always enough."** No fixed iteration count fits all apps. Check stability, workload properties, and how your tooling handles warm-up.
 
-**“Cache hit ratio cao nghĩa là p99 tốt.”** Miss hiếm nhưng rất chậm có thể chi phối p99; cache hit vẫn có thể chậm nếu lock hoặc GC.
+**"A high cache hit ratio guarantees good p99."** Rare but very slow misses can dominate p99; even hits can be slow under locks or GC.
 
-**“Xóa cache trong ứng dụng là hệ thống hoàn toàn cold.”** Database buffer, OS page cache, DNS và kết nối có thể còn nguyên.
+**"Clearing the app cache makes the whole system cold."** Database buffers, OS page caches, DNS, and pooled connections may still be warm.
 
-**“Dùng `System.nanoTime()` là benchmark chuẩn.”** Đồng hồ đo khoảng thời gian không giải quyết tối ưu loại bỏ code, JIT, warm-up, GC và nhiễu hệ thống.
+**"Using `System.nanoTime()` is a proper benchmark."** Elapsed-time clocks do not prevent dead-code elimination, JIT skew, warm-up bias, GC, or system noise.
 
-**“Tăng kích thước cache không có hại.”** Cache lớn dùng RAM, tăng áp lực GC và có thể giảm khả năng phục vụ khi eviction hoặc workload đổi.
+**"Making the cache bigger never hurts."** Large caches consume RAM, add GC pressure, and can worsen recovery when evictions or workloads shift.
 
-**“Chỉ cần so sánh trung bình.”** Trung bình có thể che độ trễ đuôi, lỗi và biến động dưới tải. Cần chỉ số theo mục tiêu người dùng.
+**"Comparing averages is enough."** Averages conceal tail latency, errors, and instability under load. Match metrics to user goals.
 
-**“Chạy test trên laptop và production thì phải ra cùng số.”** Phần cứng, CPU governor, môi trường mạng, giới hạn container và các dependency khác nhau. Cần môi trường so sánh phù hợp và báo cáo giới hạn áp dụng.
+**"Running tests on a laptop and production must yield the same numbers."** Hardware, CPU governors, networking, container limits, and dependencies differ. Use comparable test environments and state applicability bounds.
 
-**“JMH cho biết API production nhanh bao nhiêu.”** JMH trả lời câu hỏi microbenchmark đã cấu hình; latency thực tế còn serialization, I/O, network, queue và đồng thời.
+**"JMH tells you how fast the production API is."** JMH answers only the configured microbenchmark question; real latency includes serialization, I/O, networking, queues, and concurrency.
 
-**“Càng preload nhiều càng nhanh.”** Preload có thể kéo dài startup, tăng memory, gây stampede xuống DB và làm nóng dữ liệu không được truy cập.
+**"The more we preload, the faster it gets."** Preloading lengthens startup, increases memory, can stampede the DB, and warms data nobody reads.
 
-## 12. Quy trình thực hành khi đánh giá một tối ưu hiệu năng
+## 12. Practical Workflow for Evaluating an Optimization
 
-1. **Đặt mục tiêu đo có thể quan sát.** Ví dụ giảm p95 của API báo giá dưới workload đã định, không chỉ “làm code nhanh hơn”.
-2. **Xác định pha cần tối ưu.** Startup, cold request, cache miss, steady-state hay tail latency dưới tải.
-3. **Khoanh vùng chi phí.** Dùng metrics/profiling/tracing phù hợp để biết CPU, I/O, DB, GC hay network đang chi phối.
-4. **Ghi baseline có thể tái hiện.** Commit, JDK, heap, dữ liệu, cache state, mức tải, số trial và công cụ đo.
-5. **Chỉ thay một yếu tố chính.** Ví dụ bật một cache có key, TTL và giới hạn rõ; không đồng thời đổi toàn bộ hạ tầng.
-6. **Đo nhiều kịch bản.** So cold/warm, hit/miss, steady-state mix và tải cao, nhất là nếu cache làm thay đổi hành vi.
-7. **Đo cả chi phí tài nguyên.** CPU, RAM, GC, tải lên DB, startup và độ cũ dữ liệu.
-8. **Kiểm chứng tính đúng đắn.** Test dữ liệu cũ, invalidation, concurrent miss, key có ngữ cảnh bảo mật và thay đổi nguồn.
-9. **Báo cáo kết quả kèm điều kiện.** Không chỉ nêu một phần trăm “nhanh hơn”; nói rõ workload, số lần đo và dao động.
-10. **Theo dõi sau triển khai.** Nếu phân bố key/tải production khác benchmark, đánh giá lại giả định và giới hạn cache.
+1. **Set an observable measurement target.** E.g., reduce quote API p95 under a defined workload, not just "make code faster".
+2. **Identify the phase to optimize.** Startup, cold request, cache miss, steady state, or tail latency under load.
+3. **Isolate costs.** Use metrics, profiling, and tracing to tell whether CPU, I/O, DB, GC, or network dominates.
+4. **Record a reproducible baseline.** Commit, JDK, heap, data, cache state, load level, trial count, and tools.
+5. **Change one primary factor.** E.g., enable a cache with explicit key, TTL, and size cap; avoid overhauling the entire stack at once.
+6. **Measure across scenarios.** Compare cold/warm, hit/miss, steady-state mix, and high load, especially when caching alters behavior.
+7. **Measure resource costs.** CPU, RAM, GC, DB load, startup time, and data staleness.
+8. **Verify correctness.** Test stale data, invalidation, concurrent misses, security-scoped keys, and source mutations.
+9. **Report results with conditions.** Never quote just a percentage "faster"; state workload, trial count, and variance.
+10. **Monitor after deployment.** If production key distributions or traffic diverge from benchmarks, re-evaluate cache assumptions and limits.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-**Câu 1.** Một method Java chạy lần đầu 40 ms, những lần sau 2 ms. Có thể kết luận JIT là nguyên nhân duy nhất không?
+**Question 1.** A Java method takes 40 ms on its first run and 2 ms afterward. Can we conclude JIT compilation is the sole cause?
 
-*Gợi ý:* Không. Còn nạp lớp, khởi tạo thư viện, kết nối, cache, GC và dữ liệu. Cần đo và phân loại từng nguồn chi phí.
+*Hint:* No. Class loading, library initialization, connections, caches, GC, and data also contribute. Measure and separate each cost source.
 
-**Câu 2.** Cache đạt hit ratio 99%, nhưng p99 vẫn chậm. Điều này có mâu thuẫn không?
+**Question 2.** A cache hits a 99% hit ratio, yet p99 remains slow. Is this contradictory?
 
-*Gợi ý:* Không. Một tỷ lệ nhỏ miss rất chậm, tranh chấp hoặc GC có thể làm đuôi phân bố cao. Hit ratio không quyết định trực tiếp p99.
+*Hint:* No. A small percentage of very slow misses, lock contention, or GC can inflate the tail. Hit ratio does not directly dictate p99.
 
-**Câu 3.** Gọi `cache.clear()` trên một map rồi đo truy vấn DB có chứng minh “cold database” không?
+**Question 3.** Calling `cache.clear()` on a map before timing a DB query—does that prove a "cold database"?
 
-*Gợi ý:* Không. DB buffer cache, OS page cache, connection pool và query plan có thể đã được làm nóng.
+*Hint:* No. DB buffer caches, OS page caches, connection pools, and query plans may already be warm.
 
-**Câu 4.** Vì sao test `PriceCache` kiểm tra loader gọi đúng một lần chưa phải benchmark?
+**Question 4.** Why is the `PriceCache` test checking the loader runs once not a benchmark?
 
-*Gợi ý:* Nó xác nhận hành vi của hit/miss, không đo thời gian có kiểm soát. Muốn so hiệu năng cần workload, warm-up, số trial, môi trường và các chỉ số phù hợp.
+*Hint:* It verifies hit/miss behavior, not controlled timing. Comparing performance requires workloads, warm-up, multiple trials, environment control, and suitable metrics.
 
-**Câu 5.** Tạo cache với key `sku` nhưng giá còn phụ thuộc loại tiền, tenant và ngày hiệu lực có thể gây điều gì?
+**Question 5.** What can go wrong when caching by `sku` alone if prices also depend on currency, tenant, and effective date?
 
-*Gợi ý:* Cache hit trả dữ liệu sai giữa ngữ cảnh khác nhau, có thể làm lộ dữ liệu hoặc gây tính giá sai. Key phải chứa đủ thành phần quyết định kết quả.
+*Hint:* Cache hits serve wrong data across contexts, risking data leaks or mispricing. Keys must encompass all factors determining the result.
 
-**Câu 6.** Khi đo startup, vì sao gọi lại `main()` trong cùng JVM không tương đương khởi động tiến trình mới?
+**Question 6.** When measuring startup, why is calling `main()` again inside the same JVM not equivalent to starting a new process?
 
-*Gợi ý:* JVM, class metadata, JIT, heap và nhiều tài nguyên đã tồn tại; cần trial tiến trình mới với mốc readiness rõ.
+*Hint:* The JVM, class metadata, JIT state, heap, and many resources already exist; run fresh process trials with an explicit readiness milestone.
 
-**Câu 7.** Nếu phiên bản B nhanh hơn phiên bản A trong một lần đo nhưng tiêu thụ RAM gấp ba, nên kết luận thế nào?
+**Question 7.** If version B is faster than version A in a single run while using triple the RAM, what should you conclude?
 
-*Gợi ý:* Cần thêm trial, tải đủ lâu, số liệu heap/GC và ngân sách tài nguyên. Chưa thể chỉ nhìn một latency trung bình để khẳng định cải thiện tổng thể.
+*Hint:* More trials, longer load tests, heap/GC data, and resource budget checks are needed. A single average latency reading cannot prove an overall improvement.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Startup, cold request và steady-state là các mục tiêu đo khác nhau.** Hãy định nghĩa chính xác điều đang đo và trạng thái đầu.
-- **JVM warm-up** có thể liên quan nạp lớp, JIT, GC và khởi tạo thư viện; **cache warm-up** còn phụ thuộc dữ liệu, khóa và nhiều tầng lưu trữ.
-- **Cache là một đánh đổi** giữa CPU/I/O, RAM, độ mới dữ liệu và độ phức tạp nhất quán. Hit ratio chỉ là một chỉ số, không phải kết quả cuối.
-- **Phép đo đáng tin cần điều kiện lặp lại:** cùng workload, cùng môi trường, trạng thái cold/warm được ghi rõ, nhiều trial, chỉ số độ trễ và tài nguyên thích hợp.
-- **JMH hữu ích cho microbenchmark Java**, còn startup và API dưới tải đòi quy trình đo riêng. Không áp dụng kết quả của một cấp đo cho toàn hệ thống.
+- **Startup, cold requests, and steady state are distinct measurement targets.** Define exactly what is being measured and its initial state.
+- **JVM warm-up** involves class loading, JIT, GC, and library initialization; **cache warm-up** also depends on data, keys, and multiple storage layers.
+- **Caching is a trade-off** among CPU/I/O, RAM, data freshness, and consistency complexity. Hit ratio is only one signal, not the final verdict.
+- **Trustworthy measurements require reproducible conditions:** matching workload, matching environment, explicit cold/warm state, multiple trials, and proper latency and resource metrics.
+- **JMH is valuable for Java microbenchmarks**, while startup and APIs under load require their own measurement procedures. Never extrapolate results from one measurement tier to the entire system.
 
-**Câu hỏi trước khi tối ưu:** “Số liệu này đại diện cho trạng thái nào của JVM, cache, dữ liệu và tải; nếu lặp lại trên một tiến trình hoặc một máy khác, kết luận nào vẫn còn đúng?”
+**Question to ask before optimizing:** "Which state of the JVM, caches, data, and load do these numbers represent; and if repeated on another process or machine, which conclusions still hold?"

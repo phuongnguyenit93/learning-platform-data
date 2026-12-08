@@ -1,79 +1,79 @@
-# Thử lại tác vụ có tác dụng phụ và yêu cầu tính lũy đẳng
+# Retrying Operations with Side Effects and the Idempotency Requirement
 
-Trong module `REACTIVE_PROGRAMMING`, ta xây dựng pipeline bất đồng bộ theo hợp đồng Publisher–Subscriber và backpressure của Reactive Streams, đồng thời thực hành `Mono`, `Flux`, kết hợp toán tử, scheduler, xử lý lỗi và kiểm thử trong hệ sinh thái Java. Một pipeline có thể cần thử lại khi request gặp lỗi mạng tạm thời, dịch vụ quá tải hoặc kết nối cơ sở dữ liệu bị gián đoạn. Tuy nhiên, thử lại một tác vụ có tác dụng phụ có thể khiến hành động được thực hiện nhiều lần.
+In the `REACTIVE_PROGRAMMING` module, we build asynchronous pipelines under the Publisher–Subscriber contract and Reactive Streams backpressure, while practicing `Mono`, `Flux`, operator composition, schedulers, error handling, and testing in the Java ecosystem. A pipeline may need to retry when a request hits a transient network error, an overloaded service, or a dropped database connection. However, retrying an operation with side effects can cause the action to execute multiple times.
 
-Ví dụ, client gửi yêu cầu trừ tiền. Máy chủ đã trừ tiền thành công nhưng phản hồi bị thất lạc. Client nhận timeout và gửi lại yêu cầu. Nếu máy chủ thực hiện lệnh lần nữa, tài khoản có thể bị trừ hai lần. Muốn retry an toàn, hệ thống phải xác định các lần gửi lại thuộc cùng một thao tác nghiệp vụ và bảo đảm thao tác đó không tạo thêm tác dụng phụ ngoài ý muốn. Thuộc tính cần có là **tính lũy đẳng** (*idempotency*).
+For example, a client sends a debit request. The server debits successfully, yet the response is lost. The client times out and resends the request. If the server executes the command again, the account may be debited twice. To retry safely, the system must recognize that resends belong to the same logical business operation and ensure that operation causes no unintended additional side effects. The required property is **idempotency**.
 
-## 1. Retry thực sự làm gì?
+## 1. What Does Retry Actually Do?
 
-Trong Reactor, `retry` và `retryWhen` phản ứng với tín hiệu lỗi bằng cách đăng ký lại vào Publisher upstream. Chúng không tiếp tục tại đúng câu lệnh đã thất bại và cũng không tự khôi phục trạng thái của hệ thống bên ngoài.
+In Reactor, `retry` and `retryWhen` react to error signals by resubscribing to the upstream Publisher. They do not resume at the exact line that failed, nor do they automatically restore external system state.
 
 ```java
 Mono<String> response = remoteClient.fetch()
     .retry(2);
 ```
 
-`retry(2)` cho phép tối đa hai lần đăng ký lại sau lần thử ban đầu. Nếu cả ba lần đều thất bại, lỗi cuối cùng được truyền xuống downstream. Mỗi lần đăng ký lại chạy lại phần upstream của pipeline. Nếu phần đó chứa thao tác ghi dữ liệu, gửi thông báo hoặc gọi một API có tác dụng phụ, thao tác có thể được thực hiện lại.
+`retry(2)` allows up to two resubscriptions after the initial attempt. If all three attempts fail, the final error is propagated downstream. Every resubscription re-runs the upstream portion of the pipeline. If that portion writes data, sends notifications, or calls a side-effecting API, those operations may execute again.
 
 ```mermaid
 flowchart TD
-    A[Subscriber đăng ký] --> B[Thực hiện thao tác]
-    B --> C{Kết quả?}
-    C -->|Thành công| D[Phát onNext / onComplete]
-    C -->|Lỗi| E{Còn lượt retry?}
-    E -->|Có| F[Đăng ký lại upstream]
+    A[Subscriber subscribes] --> B[Execute operation]
+    B --> C{Result?}
+    C -->|Success| D[Emit onNext / onComplete]
+    C -->|Error| E{Retries remaining?}
+    E -->|Yes| F[Resubscribe upstream]
     F --> B
-    E -->|Không| G[Phát onError cuối cùng]
+    E -->|No| G[Emit final onError]
 ```
 
-Điều cần nhớ là một lần retry là một lần thực thi mới của phần nguồn được đăng ký lại. Nếu nguồn được tạo sẵn và giữ một Future đã chạy, đăng ký lại có thể chỉ quan sát cùng kết quả Future đó. Nếu muốn tạo một request mới cho mỗi lần thử, thường cần đặt lời gọi tạo Publisher bên trong `Mono.defer`.
+Keep in mind that a retry is a fresh execution of the resubscribed source segment. If a source was eagerly constructed and holds an already-running Future, resubscribing may simply observe that same Future result. To issue a fresh request on each attempt, typically wrap the Publisher-creating call inside `Mono.defer`.
 
-## 2. Phân biệt thao tác an toàn, lũy đẳng và không lũy đẳng
+## 2. Distinguishing Safe, Idempotent, and Non-Idempotent Operations
 
-Một thao tác **an toàn** (*safe*) không làm thay đổi trạng thái nghiệp vụ của máy chủ, ví dụ đọc thông tin. Một thao tác **lũy đẳng** có thể được thực hiện nhiều lần với cùng đầu vào mà trạng thái cuối cùng tương đương với thực hiện một lần. Một thao tác **không lũy đẳng** có thể tạo thêm tác dụng phụ mỗi lần thực thi.
+A **safe** operation does not alter business state on the server, such as reading information. An **idempotent** operation can be executed multiple times with the same input while leaving the final state equivalent to executing it once. A **non-idempotent** operation can produce additional side effects with each execution.
 
-| Thao tác | Đặc tính thường gặp | Rủi ro khi retry |
+| Operation | Typical Characteristic | Risk When Retrying |
 |---|---|---|
-| Đọc thông tin tài khoản | Thường an toàn | Có thể tăng tải hoặc đọc dữ liệu ở thời điểm khác |
-| Đặt trạng thái đơn hàng thành `CANCELLED` | Có thể lũy đẳng nếu cập nhật theo trạng thái đích | Cần xem xét side effect đi kèm như hoàn tiền hoặc gửi email |
-| Tăng số dư thêm 100 | Không lũy đẳng | Có thể cộng thêm 100 ở mỗi lần thử |
-| Tạo đơn hàng mới | Thường không lũy đẳng nếu mỗi lần tạo ID mới | Có thể sinh nhiều đơn hàng |
-| Gửi email xác nhận | Thường không lũy đẳng | Người nhận có thể nhận nhiều email |
-| Ghi một bản ghi với khóa duy nhất cố định | Có thể lũy đẳng | Cần xử lý xung đột và nội dung ghi khác nhau |
+| Reading account details | Usually safe | May add load or read data at a different point in time |
+| Setting order status to `CANCELLED` | Can be idempotent if updating to target state | Check accompanying side effects like refunds or emails |
+| Incrementing balance by 100 | Non-idempotent | May add 100 on every attempt |
+| Creating a new order | Usually non-idempotent if each run generates a new ID | Can create multiple orders |
+| Sending confirmation email | Usually non-idempotent | Recipient may receive duplicate emails |
+| Inserting a record with a fixed unique key | Can be idempotent | Handle conflicts and differing write payloads |
 
-HTTP method cũng chỉ là một gợi ý về ngữ nghĩa, không thay thế hợp đồng của API. `PUT` thường được thiết kế lũy đẳng vì đặt tài nguyên về một trạng thái xác định; `POST` thường tạo tài nguyên hoặc kích hoạt hành động và không mặc nhiên lũy đẳng. Một API `POST` vẫn có thể hỗ trợ retry an toàn nếu có hợp đồng idempotency key rõ ràng.
+HTTP methods are also only semantic hints, not substitutes for an API contract. `PUT` is typically designed to be idempotent because it sets a resource to a defined state; `POST` typically creates a resource or triggers an action and is not inherently idempotent. A `POST` API can still support safe retries if it enforces an explicit idempotency key contract.
 
-## 3. Vì sao timeout tạo ra kết quả không chắc chắn?
+## 3. Why Timeouts Create Ambiguous Outcomes
 
-Khi client nhận timeout, client chỉ biết rằng chưa nhận được phản hồi trong thời hạn. Nó không biết chắc máy chủ đã thực hiện thao tác hay chưa.
+When a client receives a timeout, it only knows no response arrived within the deadline. It cannot tell for sure whether the server already executed the operation.
 
-Có ít nhất ba khả năng:
+There are at least three possibilities:
 
-1. Request chưa đến máy chủ, nên chưa có tác dụng phụ.
-2. Máy chủ nhận request nhưng thất bại trước khi ghi nhận tác dụng phụ.
-3. Máy chủ đã thực hiện tác dụng phụ, nhưng phản hồi bị mất hoặc đến quá muộn.
+1. The request never reached the server, so no side effects occurred.
+2. The server received the request but failed before committing side effects.
+3. The server committed the side effects, yet the response was lost or arrived too late.
 
-Trường hợp thứ ba tạo ra kết quả không chắc chắn (*ambiguous outcome*). Retry mù quáng có thể lặp lại hành động đã thành công. Vì vậy, không thể suy luận rằng timeout đồng nghĩa thao tác chưa xảy ra.
+The third case creates an **ambiguous outcome**. Blindly retrying can repeat an already-succeeded action. Therefore, never assume a timeout means the operation did not happen.
 
 ```mermaid
 sequenceDiagram
     participant C as Reactive Client
     participant S as Service
     C->>S: POST /payments
-    S->>S: Ghi nhận thanh toán
-    S--xC: Response bị thất lạc
-    C->>C: Hết timeout
+    S->>S: Record payment
+    S--xC: Response lost
+    C->>C: Timeout expires
     C->>S: Retry request
-    Note over S: Không có khóa idempotency: có thể ghi nhận lần nữa
+    Note over S: Without idempotency key: may record payment again
 ```
 
-Một chính sách retry đúng cần xử lý được cả lỗi trước khi tác vụ chạy lẫn lỗi xảy ra sau khi tác vụ đã hoàn tất nhưng phản hồi chưa đến client.
+A proper retry policy must handle both failures before execution and failures occurring after execution completed when the response failed to reach the client.
 
-## 4. Dùng idempotency key ổn định cho một thao tác nghiệp vụ
+## 4. Using a Stable Idempotency Key per Business Operation
 
-**Idempotency key** là mã định danh duy nhất cho một thao tác logic. Client gửi cùng key trong mọi lần thử lại của thao tác đó. Máy chủ dùng key để nhận diện request trùng và trả lại kết quả đã lưu thay vì thực hiện tác dụng phụ lần nữa.
+An **idempotency key** is a unique identifier for a single logical operation. The client sends the same key on every retry of that operation. The server uses the key to detect duplicate requests and return the stored outcome instead of executing side effects again.
 
-Ví dụ, một lệnh thanh toán có thể chứa:
+For example, a payment command might contain:
 
 ```java
 record PaymentCommand(
@@ -84,7 +84,7 @@ record PaymentCommand(
 ) {}
 ```
 
-Key phải được tạo một lần cho thao tác logic và được giữ nguyên qua các lần retry:
+The key must be generated once for the logical operation and kept constant across retries:
 
 ```java
 PaymentCommand command = new PaymentCommand(
@@ -97,21 +97,21 @@ PaymentCommand command = new PaymentCommand(
 Mono<PaymentReceipt> payment = paymentService.execute(command);
 ```
 
-Không tạo key mới bên trong `defer` hoặc trong hàm được retry. Nếu mỗi lần thử có key khác nhau, máy chủ sẽ xem đó là các thao tác mới và cơ chế khử trùng lặp không còn tác dụng.
+Do not generate a new key inside `defer` or inside the retried function. If each attempt carries a different key, the server treats them as new operations and deduplication breaks down.
 
-Máy chủ nên lưu key cùng dấu vân tay payload (*request fingerprint*). Khi nhận lại cùng key:
+The server should store the key alongside a **request fingerprint**. When receiving the same key again:
 
-- Nếu payload tương đương và thao tác đã hoàn tất, trả lại kết quả đã lưu.
-- Nếu key đang được xử lý, áp dụng chính sách chờ, trả trạng thái đang xử lý hoặc cho phép client truy vấn trạng thái.
-- Nếu key được dùng với payload khác, từ chối request vì cùng một key không được đại diện cho hai thao tác nghiệp vụ khác nhau.
+- If the payload matches and the operation already completed, return the stored result.
+- If the key is currently in progress, apply a wait policy, return an in-progress status, or let the client poll status.
+- If the key is reused with a different payload, reject the request because one key must never represent two distinct business operations.
 
-Thời hạn lưu key phải dài hơn khoảng thời gian client, gateway hoặc message broker có thể gửi lại request. Nếu xóa key quá sớm, một request cũ có thể bị thực hiện lại.
+The key retention period must exceed the window during which clients, gateways, or message brokers may resend requests. Expiring keys too early allows stale retries to execute again.
 
-## 5. Lưu dấu idempotency cùng tác dụng phụ trong một transaction
+## 5. Storing Idempotency Records with Side Effects in One Transaction
 
-Với tác dụng phụ nằm trong cùng cơ sở dữ liệu, có thể lưu bản ghi idempotency, cập nhật dữ liệu nghiệp vụ và lưu kết quả trong cùng một transaction. Một unique constraint trên key giúp ngăn hai request đồng thời cùng chiếm quyền xử lý một thao tác.
+For side effects inside the same database, you can store the idempotency record, update business data, and save the result within a single transaction. A unique constraint on the key prevents two concurrent requests from claiming execution of the same operation.
 
-Ví dụ cấu trúc dữ liệu minh họa:
+Illustrative data structure:
 
 ```sql
 CREATE TABLE idempotency_record (
@@ -123,21 +123,21 @@ CREATE TABLE idempotency_record (
 );
 ```
 
-Quy trình xử lý trong transaction:
+Processing flow inside the transaction:
 
-1. Thử tạo bản ghi với `idempotency_key` và `request_hash`.
-2. Nếu key đã tồn tại, so sánh hash. Nếu hash khác, trả lỗi xung đột. Nếu đã hoàn tất, trả kết quả đã lưu.
-3. Nếu request mới chiếm được key, thực hiện cập nhật nghiệp vụ.
-4. Lưu kết quả trả về và đánh dấu bản ghi `COMPLETED`.
-5. Commit transaction để bản ghi idempotency và thay đổi nghiệp vụ cùng có hiệu lực.
+1. Attempt to insert a record with `idempotency_key` and `request_hash`.
+2. If the key already exists, compare the hash. If the hash differs, return a conflict error. If completed, return the saved result.
+3. If the new request claimed the key, perform the business updates.
+4. Save the response result and mark the record `COMPLETED`.
+5. Commit the transaction so both the idempotency record and business changes take effect together.
 
-Nếu transaction rollback, cả thay đổi nghiệp vụ lẫn bản ghi claim mới đều rollback. Nếu hai request cùng key đến đồng thời, unique constraint hoặc cơ chế khóa phải chọn một request thắng. Request còn lại cần đọc lại trạng thái sau khi transaction của request thắng hoàn tất; không được tự thực hiện side effect thêm lần nữa.
+If the transaction rolls back, both the business changes and the new claim record roll back. If two requests with the same key arrive concurrently, the unique constraint or locking mechanism must let one winner proceed. The losing request should re-read status after the winner's transaction finishes; it must never perform the side effect a second time.
 
-Đây là mô hình khái niệm. Khi triển khai với R2DBC hoặc Spring reactive transaction, mọi thao tác trong transaction phải tham gia cùng reactive transaction context. Không đưa một lời gọi blocking hoặc một transaction JDBC độc lập vào giữa chuỗi rồi giả định nó được rollback cùng transaction reactive.
+This is a conceptual model. When implementing with R2DBC or Spring reactive transactions, all operations in the transaction must participate in the same reactive transaction context. Do not insert a blocking call or an independent JDBC transaction mid-chain assuming it will roll back with the reactive transaction.
 
-## 6. Đặt retry ở đúng ranh giới trong Reactor
+## 6. Placing Retry at the Right Boundary in Reactor
 
-Khi dùng API reactive, đặt lời gọi tạo Publisher bên trong `Mono.defer` để mỗi lần đăng ký lại có thể tạo một lần thử mới. Đồng thời, truyền cùng idempotency key cho mọi lần thử:
+In reactive APIs, wrap the Publisher-creating call inside `Mono.defer` so each resubscription creates a fresh attempt. At the same time, pass the same idempotency key on every try:
 
 ```java
 Mono<PaymentReceipt> execute(PaymentCommand command) {
@@ -158,35 +158,35 @@ Mono<PaymentReceipt> execute(PaymentCommand command) {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `Mono.defer` gọi `paymentGateway.charge` khi có subscription và gọi lại phương thức này cho mỗi lần retry.
-- `command.idempotencyKey()` không thay đổi giữa các lần thử.
-- `Retry.backoff(3, ...)` cho phép tối đa ba lần retry sau lần đầu, với khoảng chờ tăng dần.
-- `jitter(0.5)` thêm độ ngẫu nhiên vào khoảng chờ để nhiều client không đồng loạt retry cùng thời điểm.
-- `filter` chỉ cho retry các lỗi được xác định là tạm thời.
-- Khi hết lượt retry, lỗi cuối cùng được truyền xuống downstream.
+- `Mono.defer` invokes `paymentGateway.charge` upon subscription and re-invokes it on each retry.
+- `command.idempotencyKey()` stays unchanged across attempts.
+- `Retry.backoff(3, ...)` permits up to three retries after the initial try, with growing wait intervals.
+- `jitter(0.5)` adds randomness to wait times so clients do not retry simultaneously.
+- `filter` allows retries only for failures classified as transient.
+- Once retries are exhausted, the final error is propagated downstream.
 
-Đoạn code chỉ an toàn với tác dụng phụ nếu API thanh toán thực sự thực thi hợp đồng idempotency key và giữ kết quả đủ lâu. Gửi một header hoặc tham số tên `Idempotency-Key` mà máy chủ bỏ qua không tạo ra tính lũy đẳng.
+This code is only safe for side effects if the payment API genuinely enforces the idempotency key contract and retains results long enough. Sending an `Idempotency-Key` header or parameter that the server ignores does not create idempotency.
 
-### Phân loại lỗi trước khi retry
+### Classifying Errors Before Retrying
 
-Không phải lỗi nào cũng có thể tự hết khi thử lại. Một chính sách retry nên phân biệt:
+Not every error resolves itself on retry. A retry policy should distinguish:
 
-| Loại lỗi | Ví dụ | Hành động thường phù hợp |
+| Error Type | Examples | Typical Appropriate Action |
 |---|---|---|
-| Tạm thời | Timeout, kết nối bị reset, HTTP 503 | Retry có giới hạn nếu thao tác an toàn hoặc có idempotency key |
-| Quá tải có thời hạn | HTTP 429, giới hạn tốc độ | Tôn trọng `Retry-After` nếu có; backoff và giới hạn tải |
-| Dữ liệu không hợp lệ | HTTP 400, lỗi validation | Không retry cùng payload |
-| Không được phép | HTTP 401/403 | Làm mới thông tin xác thực hoặc trả lỗi; tránh retry mù quáng |
-| Xung đột nghiệp vụ | Số dư không đủ, trạng thái không cho phép | Không retry nếu trạng thái nghiệp vụ chưa đổi |
-| Lỗi lập trình | Null không mong đợi, vi phạm invariant | Sửa lỗi; retry thường chỉ lặp lại thất bại |
+| Transient | Timeout, connection reset, HTTP 503 | Bounded retry if operation is safe or has an idempotency key |
+| Temporary overload | HTTP 429, rate limiting | Respect `Retry-After` if present; backoff and rate-limit |
+| Invalid data | HTTP 400, validation errors | Do not retry with the same payload |
+| Unauthorized | HTTP 401/403 | Refresh credentials or return error; avoid blind retries |
+| Business conflict | Insufficient balance, invalid state | Do not retry while business state is unchanged |
+| Programming bug | Unexpected null, invariant violation | Fix code; retrying usually repeats the failure |
 
-Hàm `isTransientFailure` phải phản ánh hợp đồng của client và dịch vụ. Không nên dùng bộ lọc quá rộng như “mọi `RuntimeException` đều retry”.
+`isTransientFailure` must reflect the client and service contract. Do not use overly broad filters like "retry every `RuntimeException`".
 
-## 7. Side effect nằm trước và sau toán tử retry
+## 7. Side Effects Before and After the Retry Operator
 
-Vị trí đặt toán tử ảnh hưởng đến phần nào được chạy lại. `retryWhen` đăng ký lại Publisher upstream của nó. Vì vậy, các thao tác có tác dụng phụ nằm phía upstream có thể chạy lại mỗi lần thử.
+Operator placement dictates which segment re-executes. `retryWhen` resubscribes to its upstream Publisher. Thus, side-effecting steps placed upstream can run on every attempt.
 
 ```java
 Mono<Result> result = Mono.defer(this::performOperation)
@@ -196,38 +196,38 @@ Mono<Result> result = Mono.defer(this::performOperation)
     .retryWhen(retryPolicy);
 ```
 
-Trong ví dụ, nếu `followUpService.confirm` thất bại, `retryWhen` đăng ký lại toàn bộ phần upstream của nó. `performOperation` và `recordUpstreamResult` vì vậy có thể chạy lại, dù bước đầu đã phát ra giá trị. `recordAttemptFailure` quan sát lỗi của từng lần thử vì nó nằm trước `retryWhen`. Nếu chuyển `doOnError` xuống sau `retryWhen`, nó quan sát lỗi cuối cùng sau khi chính sách retry đã kết thúc thay vì mọi lỗi trung gian.
+In this example, if `followUpService.confirm` fails, `retryWhen` resubscribes to everything upstream of it. `performOperation` and `recordUpstreamResult` may therefore run again, even though the first step already emitted a value. `recordAttemptFailure` observes each attempt's failure because it sits before `retryWhen`. Moving `doOnError` after `retryWhen` observes only the final error after the retry policy finishes rather than intermediate errors.
 
-Không đặt side effect nghiệp vụ không lũy đẳng vào `doOnNext` phía upstream với giả định nó chỉ chạy một lần. Ví dụ, gửi email trong `doOnNext` trước `retryWhen` có thể gửi email lại khi một bước upstream khác thất bại và kích hoạt retry. Dùng `doOn...` chủ yếu cho quan sát như log hoặc metric; với side effect nghiệp vụ, hãy thiết kế một bước có hợp đồng idempotency rõ ràng.
+Never place non-idempotent business side effects in an upstream `doOnNext` assuming it runs only once. For example, sending an email in `doOnNext` before `retryWhen` can resend emails if a downstream step fails and triggers a retry. Use `doOn...` primarily for observation such as logs or metrics; for business side effects, design a step with an explicit idempotency contract.
 
-## 8. Tác dụng phụ nằm ở dịch vụ ngoài cơ sở dữ liệu
+## 8. Side Effects in Services Outside the Database
 
-Một transaction cơ sở dữ liệu không thể tự động rollback một request HTTP đã được dịch vụ khác thực hiện. Ví dụ, ứng dụng ghi đơn hàng vào database rồi gọi dịch vụ gửi email. Nếu email đã được gửi nhưng kết nối bị ngắt trước khi nhận phản hồi, transaction database không thể thu hồi email.
+A database transaction cannot automatically roll back an HTTP request already executed by another service. For example, an application saves an order to the database and then calls an email service. If the email was sent before the connection dropped ahead of the response, the database transaction cannot unsend the email.
 
-Với các side effect phân tán, có thể dùng **Transactional Outbox**:
+For distributed side effects, you can use a **Transactional Outbox**:
 
-1. Trong một transaction database, ghi thay đổi nghiệp vụ và một outbox event có ID ổn định.
-2. Một publisher đọc các event chưa gửi và chuyển chúng đến hệ thống đích.
-3. Publisher có thể gửi lại event nếu không xác nhận được kết quả.
-4. Consumer lưu event ID đã xử lý bằng unique constraint hoặc inbox table để loại trùng.
-5. Nếu hệ thống đích hỗ trợ idempotency key, truyền event ID làm key cho thao tác.
+1. Within a database transaction, persist the business state change and an outbox event with a stable ID.
+2. A publisher reads unsent events and delivers them to the target system.
+3. The publisher can resend the event if delivery confirmation is missing.
+4. The consumer records processed event IDs via a unique constraint or inbox table to deduplicate.
+5. If the target system supports idempotency keys, pass the event ID as the operation key.
 
 ```mermaid
 flowchart LR
     A[Command] --> B[Database transaction]
     B --> C[Business state]
-    B --> D[Outbox event với ID ổn định]
-    D --> E[Publisher có retry]
+    B --> D[Outbox event with stable ID]
+    D --> E[Publisher with retry]
     E --> F[Consumer / External service]
-    F --> G[Inbox hoặc idempotency record]
-    G --> H[Thực hiện side effect tối đa một lần theo key]
+    F --> G[Inbox or idempotency record]
+    G --> H[Execute side effect at most once per key]
 ```
 
-Outbox thường cung cấp khả năng giao ít nhất một lần (*at-least-once delivery*). Consumer vẫn cần idempotency hoặc deduplication vì cùng event có thể được giao nhiều lần. Nếu dịch vụ đích không hỗ trợ khóa idempotency và không có cách truy vấn hoặc đối soát trạng thái, không thể khẳng định retry sẽ tạo ra hiệu ứng đúng một lần trong mọi tình huống lỗi mạng.
+An outbox typically provides **at-least-once delivery**. Consumers still require idempotency or deduplication because the same event can be delivered multiple times. If the target service neither supports idempotency keys nor provides state query/reconciliation, you cannot claim retries achieve exactly-once effects across all network failure scenarios.
 
-## 9. Kiểm thử retry và tính lũy đẳng
+## 9. Testing Retries and Idempotency
 
-Kiểm thử cần xác nhận cả số lần thử lẫn việc các lần thử dùng cùng key. Ví dụ với Mockito:
+Tests should verify both attempt counts and that retries reuse the same key. Example using Mockito:
 
 ```java
 UUID key = UUID.randomUUID();
@@ -250,45 +250,45 @@ verify(paymentGateway, times(3)).charge(
 );
 ```
 
-Ví dụ giả định `execute` dùng `Retry.backoff` như phần trước và gateway trả về cùng kết quả khi nhận lại một key đã xử lý. Trong test thực tế, có thể dùng `verify` để xác nhận cùng key được truyền ba lần và kiểm tra request payload không đổi. Nếu dùng virtual time, tạo pipeline bên trong supplier của `withVirtualTime` để scheduler giả lập được cài đặt trước khi retry policy lên lịch backoff.
+This example assumes `execute` uses `Retry.backoff` as earlier and the gateway returns the same result when receiving an already-processed key. In real tests, use `verify` to assert the same key was passed three times and that the request payload did not change. When using virtual time, construct the pipeline inside the `withVirtualTime` supplier so the virtual scheduler is installed before the retry policy schedules backoff.
 
-Một kiểm thử ở mức repository hoặc tích hợp nên gửi cùng command hai lần và xác nhận:
+Repository or integration tests should send the same command twice and verify:
 
-- Chỉ có một thay đổi nghiệp vụ được ghi nhận.
-- Hai lần gọi nhận cùng kết quả nghiệp vụ đã lưu.
-- Cùng key nhưng payload khác bị từ chối.
-- Hai request đồng thời cùng key không tạo hai side effect.
-- Nếu response bị làm mất sau khi commit, lần retry trả kết quả đã lưu thay vì thực hiện lại.
+- Only one business state change is recorded.
+- Both calls receive the same saved business result.
+- Reusing the key with a different payload is rejected.
+- Two concurrent requests with the same key do not produce two side effects.
+- If the response is lost after commit, the retry returns the stored result instead of re-executing.
 
-Kiểm thử chỉ xác nhận số lần gọi mock chưa chứng minh cơ chế idempotency ở server. Cần kiểm thử tích hợp với unique constraint, transaction và hành vi xử lý request trùng.
+Tests checking only mock invocation counts do not prove server-side idempotency. Run integration tests covering unique constraints, transactions, and duplicate-request handling.
 
-## 10. Giới hạn retry và bảo vệ hệ thống
+## 10. Bounding Retries and Protecting the System
 
-Ngay cả khi thao tác lũy đẳng, retry vô hạn vẫn có thể làm hệ thống quá tải. Khi dịch vụ đang suy giảm, nhiều client cùng retry nhanh có thể tạo thành retry storm và làm tình trạng xấu hơn.
+Even when an operation is idempotent, unbounded retries can overload the system. When a service degrades, many clients retrying rapidly can trigger a retry storm and worsen the outage.
 
-Một chính sách thực tế thường cần:
+A practical policy typically needs:
 
-- Số lần retry tối đa.
-- Exponential backoff để tăng dần khoảng chờ.
-- Jitter để phân tán thời điểm retry của nhiều client.
-- Timeout cho từng request và deadline tổng thể cho thao tác.
-- Bộ lọc lỗi tạm thời, tránh retry lỗi nghiệp vụ hoặc lỗi cấu hình.
-- Circuit breaker hoặc rate limit khi dịch vụ liên tục thất bại.
-- Metric về số lần retry, loại lỗi, thời gian chờ và tỷ lệ retry thành công.
+- Maximum retry attempts.
+- Exponential backoff to lengthen wait intervals.
+- Jitter to spread retry timing across clients.
+- Per-request timeout and an overall operation deadline.
+- A transient-error filter avoiding retries on business or configuration errors.
+- A circuit breaker or rate limit when a service fails continuously.
+- Metrics for retry counts, error types, wait durations, and retry success rates.
 
-Không nên xếp chồng nhiều tầng retry mà không tính tổng số lần thử. Nếu client retry ba lần và gateway retry ba lần cho mỗi request, dịch vụ đích có thể nhận tới chín lần gọi. Hãy xác định rõ tầng nào sở hữu retry và giới hạn tổng deadline của thao tác.
+Avoid stacking multiple retry layers without calculating total attempts. If the client retries three times and the gateway retries three times per request, the target service may receive up to nine calls. Define clearly which layer owns retries and bound the total operation deadline.
 
-## 11. Checklist trước khi retry một tác vụ có tác dụng phụ
+## 11. Checklist Before Retrying an Operation with Side Effects
 
-Trước khi bật retry, hãy trả lời các câu hỏi sau:
+Before enabling retries, answer these questions:
 
-1. **Thao tác có thể được thực hiện nhiều lần không?** Nếu không, cần idempotency key hoặc cơ chế deduplication trước khi retry.
-2. **Key có ổn định qua mọi lần thử không?** Tạo key một lần cho thao tác logic, không tạo lại bên trong nguồn được đăng ký lại.
-3. **Máy chủ có lưu kết quả theo key không?** Kiểm tra payload fingerprint, unique constraint, xử lý request đồng thời và thời hạn lưu key.
-4. **Timeout có thể xảy ra sau khi side effect hoàn tất không?** Thiết kế để request trùng trả lại kết quả cũ.
-5. **Lỗi nào thực sự tạm thời?** Chỉ retry lỗi có khả năng phục hồi và tuân thủ chính sách của dịch vụ.
-6. **Side effect nằm ở đâu trong pipeline?** Nhớ rằng phần upstream của `retryWhen` được thực thi lại.
-7. **Có tác vụ phân tán không?** Dùng outbox/inbox hoặc idempotency ở dịch vụ nhận; không dựa vào rollback của database để hoàn tác HTTP request.
-8. **Retry có giới hạn và quan sát được không?** Đặt backoff, jitter, timeout, giới hạn số lần thử và metric.
+1. **Can the operation execute multiple times safely?** If not, add an idempotency key or deduplication before retrying.
+2. **Is the key stable across all attempts?** Generate the key once per logical operation, never inside the resubscribed source.
+3. **Does the server persist results by key?** Check payload fingerprinting, unique constraints, concurrent request handling, and key retention duration.
+4. **Can timeouts happen after side effects complete?** Design duplicate requests to return the previous outcome.
+5. **Which errors are genuinely transient?** Retry only recoverable errors and honor the service's contract.
+6. **Where do side effects sit in the pipeline?** Remember that everything upstream of `retryWhen` re-executes.
+7. **Are there distributed operations?** Use outbox/inbox or receiver-side idempotency; never rely on database rollback to undo HTTP calls.
+8. **Are retries bounded and observable?** Configure backoff, jitter, timeouts, attempt caps, and metrics.
 
-Retry giúp phục hồi lỗi tạm thời, nhưng không làm cho một thao tác có tác dụng phụ tự nhiên trở nên an toàn khi lặp lại. Tính lũy đẳng phải được thiết kế trong hợp đồng nghiệp vụ và lưu trữ trạng thái. Khi mỗi lần thử dùng cùng một định danh thao tác, máy chủ nhận diện request trùng và trả lại kết quả đã ghi nhận, pipeline reactive mới có thể thử lại mà không tạo thêm tác dụng phụ ngoài dự kiến.
+Retry helps recover from transient failures, yet does not magically make a side-effecting operation safe to repeat. Idempotency must be designed into the business contract and state persistence. Only when every attempt carries the same operation identifier, the server recognizes duplicates, and returns the recorded outcome can a reactive pipeline retry without creating unintended extra side effects.

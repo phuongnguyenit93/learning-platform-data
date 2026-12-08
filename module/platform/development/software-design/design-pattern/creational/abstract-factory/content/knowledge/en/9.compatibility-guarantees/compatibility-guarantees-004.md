@@ -1,19 +1,19 @@
-# Dùng generic hoặc family token khi kiểm tra kiểu thông thường chưa đủ
+# Using Generics or Family Tokens When Standard Type Checking Is Not Enough
 
-Trong mẫu thiết kế **Abstract Factory**, một factory tạo ra **một họ sản phẩm có liên quan**. Chẳng hạn, factory giao diện Light tạo LightButton và LightCheckbox, còn factory Dark tạo DarkButton và DarkCheckbox. Các interface **Button** và **Checkbox** giúp mã khách hàng ít phụ thuộc vào lớp cụ thể, nhưng chỉ kiểm tra interface riêng lẻ **chưa khẳng định hai đối tượng thuộc cùng một họ**.
+In the **Abstract Factory** design pattern, a factory creates **a family of related products**. For example, the Light UI factory creates LightButton and LightCheckbox, while the Dark factory creates DarkButton and DarkCheckbox. The **Button** and **Checkbox** interfaces keep client code loosely coupled to concrete classes, yet checking individual interfaces alone **does not guarantee that two objects belong to the same family**.
 
-Bài thuộc chương **Bảo đảm tương thích** này giải thích khi nào cần bổ sung **Java generic** để liên kết họ sản phẩm ở thời điểm biên dịch, khi nào cần **family token** để kiểm tra ở thời điểm chạy, cách kết hợp hai cơ chế và giới hạn của từng cách. Mục tiêu là bảo vệ một **bất biến thiết kế**: các sản phẩm được ghép với nhau phải tương thích theo quy tắc đã công bố của hệ thống.
+This lesson in the **Compatibility Guarantees** chapter explains when to add **Java generics** to bind product families at compile time, when to add a **family token** for runtime checking, how to combine both mechanisms, and the limitations of each approach. The goal is to protect a **design invariant**: products paired together must be compatible according to the system's published rules.
 
-## 1. Vì sao interface thông thường chưa đủ?
+## 1. Why are standard interfaces not enough?
 
-Giả sử màn hình có hai loại sản phẩm:
+Suppose a screen has two product types:
 
-| Họ / Loại sản phẩm | Button | Checkbox |
+| Family / Product Type | Button | Checkbox |
 | --- | --- | --- |
 | Light | LightButton | LightCheckbox |
 | Dark | DarkButton | DarkCheckbox |
 
-Các lớp cụ thể đều triển khai đúng interface tương ứng:
+The concrete classes each implement their corresponding interface:
 
 ~~~java
 interface Button {
@@ -24,11 +24,11 @@ interface Checkbox {
     String render();
 }
 
-// Các lớp LightButton, DarkButton đều implements Button.
-// Các lớp LightCheckbox, DarkCheckbox đều implements Checkbox.
+// LightButton and DarkButton both implement Button.
+// LightCheckbox and DarkCheckbox both implement Checkbox.
 ~~~
 
-Nhưng chữ ký của một hàm ghép sản phẩm như sau vẫn cho phép trộn họ:
+However, the signature of a function combining products like the following still permits family mixing:
 
 ~~~java
 void showScreen(Button button, Checkbox checkbox) {
@@ -36,22 +36,22 @@ void showScreen(Button button, Checkbox checkbox) {
     System.out.println(checkbox.render());
 }
 
-// Hợp lệ về kiểu Java nếu các lớp cụ thể đã được định nghĩa:
+// Type-valid in Java once concrete classes are defined:
 showScreen(new LightButton(), new DarkCheckbox());
 ~~~
 
-Trình biên dịch chỉ xác minh **LightButton là Button** và **DarkCheckbox là Checkbox**; nó không biết quy tắc nghiệp vụ **“Button và Checkbox phải cùng Light hoặc cùng Dark”**. Đây là hai mức tương thích khác nhau:
+The compiler only verifies that **LightButton is a Button** and **DarkCheckbox is a Checkbox**; it does not know the business rule **“Button and Checkbox must both be Light or both be Dark.”** These are two distinct levels of compatibility:
 
-1. **Tương thích theo loại (product type):** đối tượng thực hiện đúng hợp đồng Button hay Checkbox.
-2. **Tương thích theo họ (product family):** những đối tượng được phối hợp thuộc cùng bộ biến thể hoặc đáp ứng cùng một quy tắc liên kết.
+1. **Product-type compatibility:** each object fulfills the Button or Checkbox contract.
+2. **Product-family compatibility:** the coordinated objects belong to the same variant set or satisfy the same binding rule.
 
-Abstract Factory tạo **một điểm chọn họ thống nhất**, nhưng các kiểu trả về Button và Checkbox đơn thuần không buộc Java chứng minh mọi factory luôn tạo đúng họ. Một concrete factory viết sai vẫn có thể trả LightButton và DarkCheckbox. Nếu phải kiểm tra chặt chẽ hơn, có thể đưa **danh tính họ** vào kiểu generic hoặc một **token kiểm tra lúc chạy**.
+Abstract Factory creates **a unified family-selection point**, yet plain Button and Checkbox return types do not force Java to prove every factory always returns the right family. A buggy concrete factory could still return LightButton and DarkCheckbox. If stricter verification is required, **family identity** can be encoded into generic types or a **runtime verification token**.
 
-## 2. Cách thứ nhất: generic liên kết họ sản phẩm tại thời điểm biên dịch
+## 2. Approach 1: Generics binding product families at compile time
 
-### 2.1. Dùng marker type cho từng họ
+### 2.1. Using marker types for each family
 
-Ta tạo một interface đánh dấu và các kiểu đại diện cho họ:
+Create a marker interface and types representing each family:
 
 ~~~java
 interface Family {
@@ -64,9 +64,9 @@ final class Dark implements Family {
 }
 ~~~
 
-**Light** và **Dark** ở đây là *kiểu đánh dấu* (marker types), không phải nút bấm hoặc ô chọn và cũng không bắt buộc tạo instance. Chúng được sử dụng như tham số kiểu để diễn tả **đối tượng thuộc họ nào**.
+**Light** and **Dark** here are *marker types*, not buttons or checkboxes, and instances of them do not even need to be created. They serve as type arguments to express **which family an object belongs to**.
 
-Tiếp đó, khai báo các hợp đồng generic:
+Next, declare the generic contracts:
 
 ~~~java
 interface Button<F extends Family> {
@@ -83,32 +83,32 @@ interface ThemeFactory<F extends Family> {
 }
 ~~~
 
-**F** biểu thị cùng một họ trong một factory. Vì thế:
+**F** denotes the same family within a factory. Consequently:
 
-- **ThemeFactory<Light>** phải có createButton() trả **Button<Light>** và createCheckbox() trả **Checkbox<Light>**.
-- **ThemeFactory<Dark>** trả về cặp tương ứng với **Dark**.
-- **Button<Light>** và **Button<Dark>** là các kiểu generic khác nhau; Java generic thông thường là **bất biến** (*invariant*) theo tham số kiểu.
+- **ThemeFactory<Light>** must have `createButton()` return **Button<Light>** and `createCheckbox()` return **Checkbox<Light>**.
+- **ThemeFactory<Dark>** returns the corresponding **Dark** pair.
+- **Button<Light>** and **Button<Dark>** are distinct parameterized types; standard Java generics are **invariant** in their type parameter.
 
-Một concrete factory như sau sẽ bị trình biên dịch từ chối nếu cố trả sai họ:
+A concrete factory like the following will be rejected by the compiler if it tries to return the wrong family:
 
 ~~~java
-// Minh họa lỗi biên dịch; không ghép vào chương trình hoàn chỉnh.
+// Illustrates a compilation error; do not include in a complete program.
 final class WrongLightFactory implements ThemeFactory<Light> {
     public Button<Light> createButton() {
         return new LightButton();
     }
 
     public Checkbox<Light> createCheckbox() {
-        return new DarkCheckbox(); // SAI: Checkbox<Dark> không là Checkbox<Light>.
+        return new DarkCheckbox(); // ERROR: Checkbox<Dark> is not a Checkbox<Light>.
     }
 }
 ~~~
 
-Đoạn mã giả định LightButton triển khai Button<Light> và DarkCheckbox triển khai Checkbox<Dark>. Khi sử dụng kiểu generic đầy đủ, lỗi trộn họ được phát hiện sớm ở **thời điểm biên dịch**, thay vì chờ người dùng nhìn thấy giao diện sai.
+This snippet assumes LightButton implements Button<Light> and DarkCheckbox implements Checkbox<Dark>. When generics are used consistently, family-mixing bugs are caught early at **compile time**, rather than waiting for users to see a broken UI.
 
-### 2.2. Ràng buộc cả client với cùng một tham số kiểu
+### 2.2. Constraining the client with the same type parameter
 
-Client cũng có thể mang tham số **F**:
+The client can also carry the **F** parameter:
 
 ~~~java
 final class Panel<F extends Family> {
@@ -122,69 +122,69 @@ final class Panel<F extends Family> {
 }
 ~~~
 
-Constructor nhận **một ThemeFactory<F>**, vì vậy Button<F> và Checkbox<F> được sinh ra cùng một đường tạo. Khi biết **F = Light**, Java chỉ chấp nhận ThemeFactory<Light> cho Panel<Light>:
+The constructor accepts **one ThemeFactory<F>**, so Button<F> and Checkbox<F> come from the same creation path. Once **F = Light** is known, Java accepts only ThemeFactory<Light> for Panel<Light>:
 
 ~~~java
-// Minh họa: hai dòng đầu hợp lệ; dòng cuối là lỗi biên dịch.
+// Illustration: the first two lines are valid; the last line is a compile error.
 Panel<Light> lightPanel = new Panel<>(new LightThemeFactory());
 Panel<Dark> darkPanel = new Panel<>(new DarkThemeFactory());
 
-Panel<Light> wrongPanel = new Panel<>(new DarkThemeFactory()); // SAI.
+Panel<Light> wrongPanel = new Panel<>(new DarkThemeFactory()); // ERROR.
 ~~~
 
-Đây là cách biến **quy tắc chọn họ** thành ràng buộc của API. Lớp Panel không cần biết cụ thể LightButton hay DarkCheckbox, nhưng compiler vẫn có thể kiểm tra quan hệ giữa các loại sản phẩm.
+This turns the **family-selection rule** into an API constraint. The Panel class does not need to know LightButton or DarkCheckbox specifically, yet the compiler can verify the relationship between product types.
 
-### 2.3. Không dùng wildcard để thay thế một ràng buộc cùng họ
+### 2.3. Do not use wildcards in place of a same-family constraint
 
-Trong Java, **Button<? extends Family>** nghĩa là Button thuộc *một họ nào đó*, chứ không xác định đó là Light hay Dark. Hai biến kiểu Button<? extends Family> và Checkbox<? extends Family> có thể chứa **hai họ khác nhau**.
+In Java, **Button<? extends Family>** means a Button belonging to *some* family, without specifying whether it is Light or Dark. Two variables of types Button<? extends Family> and Checkbox<? extends Family> can hold **two different families**.
 
-Nếu một hàm nhận **hai wildcard riêng biệt**, nó không bảo đảm hai wildcard trỏ đến cùng một họ:
+If a method accepts **two separate wildcards**, it does not guarantee that both wildcards refer to the same family:
 
 ~~~java
-// Hàm này KHÔNG thể hiện quy tắc cùng họ.
+// This method does NOT express the same-family rule.
 void displayAny(Button<? extends Family> button,
                 Checkbox<? extends Family> checkbox) {
     System.out.println(button.render() + " " + checkbox.render());
 }
 ~~~
 
-Khi cần biểu diễn **cùng một họ**, hãy dùng **một tham số kiểu chung F** trong chữ ký hàm:
+When you need to express **the same family**, use **a single shared type parameter F** in the method signature:
 
 ~~~java
-// Hai tham số phải cùng một F.
+// Both parameters must share the same F.
 static <F extends Family> void displaySameFamily(
         Button<F> button, Checkbox<F> checkbox) {
     System.out.println(button.render() + " " + checkbox.render());
 }
 ~~~
 
-Với Button<Light> và Checkbox<Dark>, Java không thể chọn cùng một **F** hợp lệ cho hai tham số bất biến đó. Tuy vậy, cần lưu ý các đường đi có **raw type, ép kiểu không an toàn hoặc reflection** vẫn có thể vượt qua cơ chế kiểm tra generic. Phần sau sẽ dùng token để phát hiện một số lỗi tại ranh giới này.
+Given Button<Light> and Checkbox<Dark>, Java cannot find a single valid **F** for those two invariant parameters. Note, however, that paths involving **raw types, unsafe casts, or reflection** can still bypass generic type checking. The next section uses tokens to detect some of those errors at such boundaries.
 
-## 3. Cách thứ hai: family token kiểm tra họ khi chương trình chạy
+## 3. Approach 2: Family tokens for runtime verification
 
-Generic hỗ trợ kiểm tra tại thời điểm biên dịch, nhưng sau khi Java **type erasure** (xóa thông tin tham số kiểu khi biên dịch), không thể chỉ hỏi một instance rằng nó là **Button<Light>** hay **Button<Dark>** bằng phép **instanceof**.
+Generics assist checking at compile time, but after Java **type erasure** (removing type-argument information during compilation), you cannot simply ask an instance whether it is **Button<Light>** or **Button<Dark>** using **instanceof**.
 
-Ví dụ, đoạn kiểm tra sau **không hợp lệ trong Java**:
+For example, the following check is **invalid in Java**:
 
 ~~~java
-// Không biên dịch được:
+// Will not compile:
 if (button instanceof Button<Light>) {
     // ...
 }
 ~~~
 
-Vì vậy, khi sản phẩm đến từ **plugin**, dữ liệu cấu hình động, hệ thống cũ, reflection hoặc code ép kiểu không an toàn, có thể cần thêm một **family token** tồn tại ở runtime.
+Therefore, when products come from **plugins**, dynamic configuration data, legacy systems, reflection, or unchecked-cast code, you may also need a **family token** that exists at runtime.
 
-### 3.1. Family token là gì?
+### 3.1. What is a family token?
 
-Family token là **giá trị nhận diện họ** mà chương trình có thể so sánh khi chạy. Hai lựa chọn phổ biến:
+A family token is a **family-identifying value** that the program can compare at runtime. Two common choices:
 
-| Token | Ví dụ | Khi nào dùng |
+| Token | Example | When to Use |
 | --- | --- | --- |
-| **Class token** | Light.class, Dark.class | Họ được mô hình hóa bằng kiểu Java, muốn kết hợp với generic F |
-| **Enum hoặc ID ổn định** | FamilyId.LIGHT, FamilyId.DARK | Họ là danh mục nghiệp vụ hoặc được ghi ra cấu hình/dữ liệu |
+| **Class token** | Light.class, Dark.class | Families are modeled as Java types and you want to combine them with generic F |
+| **Enum or stable ID** | FamilyId.LIGHT, FamilyId.DARK | Families are business categories or stored in configuration/data |
 
-Với Class token, các hợp đồng có thể khai báo:
+With a Class token, the contracts can declare:
 
 ~~~java
 interface Button<F extends Family> {
@@ -204,34 +204,34 @@ interface ThemeFactory<F extends Family> {
 }
 ~~~
 
-Khi tạo một màn hình, mã kiểm tra **token của factory và các sản phẩm có trùng nhau không**. Nếu một adapter cũ hoặc plugin khai báo sai loại sản phẩm, hệ thống có thể phát hiện trước khi hiển thị.
+When creating a screen, the code checks whether **the tokens of the factory and products match**. If a legacy adapter or plugin declares the wrong product kind, the system can detect it before rendering.
 
-### 3.2. Generic và token bổ sung cho nhau
+### 3.2. Generics and tokens complement each other
 
 ~~~mermaid
 flowchart TB
-    API["API generic: ThemeFactory<F>"] --> Compile["Kiểm tra lúc biên dịch"]
+    API["Generic API: ThemeFactory<F>"] --> Compile["Compile-time check"]
     Compile --> Family["Button<F> + Checkbox<F>"]
-    Family --> Runtime["Kiểm tra token khi khởi tạo"]
+    Family --> Runtime["Token check at construction"]
     Runtime --> Check{"Token factory = Button = Checkbox?"}
-    Check -->|Có| Screen["Tạo màn hình"]
-    Check -->|Không| Error["Từ chối cấu hình / factory sai"]
+    Check -->|Yes| Screen["Create screen"]
+    Check -->|No| Error["Reject invalid configuration / factory"]
 ~~~
 
-Kiểm tra bằng generic diễn ra **trước lúc chạy** và chặn việc trộn các họ trong mã Java an toàn về kiểu. Kiểm tra token diễn ra **lúc chạy** và hữu ích khi mã vượt ranh giới mà generic không còn đủ thông tin hoặc không được tuân thủ.
+Generic checks happen **before runtime** and block family mixing in type-safe Java code. Token checks happen **at runtime** and are useful when code crosses boundaries where generic information is unavailable or not honored.
 
-Hai cơ chế không thay thế hoàn toàn cho nhau. Token chỉ xác nhận **danh tính họ được công bố**; nếu một sản phẩm báo Light nhưng thực tế vẽ như Dark, phép so sánh token có thể vẫn qua. Chất lượng, ngữ nghĩa và khả năng phối hợp của các sản phẩm còn cần **kiểm thử hành vi**.
+Neither mechanism completely replaces the other. A token only confirms **the declared family identity**; if a product claims Light while actually rendering like Dark, token comparison will still pass. Product quality, semantics, and interoperability still require **behavioral testing**.
 
-## 4. Ví dụ Java đầy đủ: vừa generic vừa family token
+## 4. Complete Java example: both generics and family tokens
 
-Ví dụ sau có thể đặt nguyên trong một tệp **Main.java** và chạy với Java 8 trở lên. Chúng ta vẫn dùng hai họ **Light**, **Dark** và hai loại sản phẩm **Button**, **Checkbox**. Trong lớp Panel, cả factory, button và checkbox phải khai báo cùng kiểu **F**, đồng thời token được kiểm tra ở runtime.
+The following example fits inside a single **Main.java** file and runs on Java 8 or later. We continue using two families, **Light** and **Dark**, and two product types, **Button** and **Checkbox**. Inside Panel, the factory, button, and checkbox must declare the same type **F**, while tokens are also verified at runtime.
 
 ~~~java
 import java.util.Locale;
 import java.util.Objects;
 
 public class Main {
-    // Marker types để định danh họ trong hệ thống kiểu Java.
+    // Marker types to identify families in Java's type system.
     interface Family {
     }
 
@@ -241,7 +241,7 @@ public class Main {
     static final class Dark implements Family {
     }
 
-    // Abstract products có tham số F và family token.
+    // Abstract products parameterized by F with a family token.
     interface Button<F extends Family> {
         Class<F> familyType();
         String render();
@@ -252,7 +252,7 @@ public class Main {
         String render();
     }
 
-    // Abstract Factory có trách nhiệm tạo cùng một F.
+    // Abstract Factory responsible for creating the same F.
     interface ThemeFactory<F extends Family> {
         Class<F> familyType();
         Button<F> createButton();
@@ -341,7 +341,7 @@ public class Main {
         }
     }
 
-    // Client nhận một factory thuộc một họ F.
+    // Client receives a factory belonging to a single family F.
     static final class Panel<F extends Family> {
         private final Button<F> button;
         private final Checkbox<F> checkbox;
@@ -364,9 +364,9 @@ public class Main {
                 Class<?> expected, Class<?> actual, String kind) {
             if (!expected.equals(actual)) {
                 throw new IllegalArgumentException(
-                        kind + " sai họ: mong đợi "
+                        kind + " wrong family: expected "
                                 + expected.getSimpleName()
-                                + ", nhận "
+                                + ", got "
                                 + (actual == null
                                         ? "null" : actual.getSimpleName()));
             }
@@ -378,7 +378,7 @@ public class Main {
         }
     }
 
-    // Giữ cùng tham số F xuyên suốt thao tác tạo Panel.
+    // Preserves the same F parameter across Panel creation.
     static <F extends Family> Panel<F> createPanel(
             ThemeFactory<F> factory) {
         return new Panel<>(factory);
@@ -391,24 +391,24 @@ public class Main {
         if ("dark".equals(theme)) {
             return new DarkThemeFactory();
         }
-        throw new IllegalArgumentException("Chủ đề không hợp lệ: " + theme);
+        throw new IllegalArgumentException("Invalid theme: " + theme);
     }
 
     public static void main(String[] args) {
         String theme = args.length == 0
                 ? "light" : args[0].toLowerCase(Locale.ROOT);
 
-        // Factory được chọn động: kiểu họ cụ thể chưa biết lúc biên dịch.
+        // Factory selected dynamically: concrete family type unknown at compile time.
         ThemeFactory<? extends Family> factory = selectFactory(theme);
 
-        // Wildcard được capture cho MỘT lời gọi, tạo Panel cùng họ.
+        // Wildcard captured for ONE call, creating a same-family Panel.
         Panel<?> panel = createPanel(factory);
         System.out.println(panel.render());
     }
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~text
 javac -encoding UTF-8 Main.java
@@ -421,21 +421,21 @@ java Main dark
 [Dark] Checkbox
 ~~~
 
-Hãy chú ý ba chi tiết:
+Pay attention to three details:
 
-1. **ThemeFactory<Light>** chỉ trả về **Button<Light>** và **Checkbox<Light>** trong một chương trình Java sử dụng generic đúng cách.
-2. **Panel<F>** nhận **một** ThemeFactory<F> và so sánh token của mỗi sản phẩm với token factory. Việc kiểm tra xảy ra **trước** khi render().
-3. Phần cấu hình có thể trả về **ThemeFactory<? extends Family>** vì chưa biết Light hay Dark tại thời điểm biên dịch. Phương thức generic **createPanel** sử dụng *wildcard capture* để giữ một tham số F nhất quán cho factory và panel trong cùng lời gọi. Kết quả được lưu ở kiểu **Panel<?>** vì bên ngoài lời gọi không cần biết F cụ thể.
+1. **ThemeFactory<Light>** returns only **Button<Light>** and **Checkbox<Light>** in a Java program using generics properly.
+2. **Panel<F>** accepts **one** ThemeFactory<F> and compares each product's token against the factory's token. The check occurs **before** `render()`.
+3. The configuration layer can return **ThemeFactory<? extends Family>** because Light vs. Dark is unknown at compile time. The generic method **createPanel** uses *wildcard capture* to keep a single consistent F parameter for the factory and panel within that call. The result is stored as **Panel<?>** because callers outside need not know the specific F.
 
-Không nên cố ép **ThemeFactory<? extends Family>** thành **ThemeFactory<Light>** chỉ vì chuỗi cấu hình ghi light; generic không thể suy ra sự thật đó từ một chuỗi runtime. Chọn factory là một thao tác ở ranh giới cấu hình, còn tính nhất quán khi tạo sản phẩm được bảo vệ bên trong createPanel và Panel.
+Do not force-cast **ThemeFactory<? extends Family>** to **ThemeFactory<Light>** just because a config string says light; generics cannot deduce that fact from a runtime string. Selecting the factory happens at the configuration boundary, while consistency during product creation is protected inside `createPanel` and `Panel`.
 
-## 5. Khi nào generic có thể bị vượt qua và token giúp phát hiện?
+## 5. When can generics be bypassed, and how do tokens help detect it?
 
-Java cho phép code cũ hoặc code dùng raw type thực hiện ép kiểu không an toàn. Đoạn sau minh họa **lỗi cố tình tạo**, không phải cách triển khai được khuyến nghị:
+Java permits legacy code or code using raw types to perform unsafe casts. The snippet below demonstrates an **intentional bug**, not a recommended implementation:
 
 ~~~java
-// Ví dụ giả lập một adapter/plugin cũ vi phạm hợp đồng generic.
-// Các lớp ở đây dùng cùng kiểu như ví dụ Main.java.
+// Simulated legacy adapter/plugin violating the generic contract.
+// Types here match the Main.java example.
 @SuppressWarnings({"rawtypes", "unchecked"})
 static Checkbox<Light> unsafeLegacyCheckbox() {
     Checkbox raw = new DarkCheckbox();
@@ -443,20 +443,20 @@ static Checkbox<Light> unsafeLegacyCheckbox() {
 }
 ~~~
 
-Nếu một **ThemeFactory<Light>** dùng unsafeLegacyCheckbox() để trả về Checkbox<Light>, generic check có thể bị qua mặt sau ép kiểu. Khi Panel gọi **checkbox.familyType()**, sản phẩm thực sự trả về **Dark.class**, khác **Light.class** của factory. Việc so sánh token sẽ ném **IllegalArgumentException** trước khi hiển thị.
+If a **ThemeFactory<Light>** uses `unsafeLegacyCheckbox()` to return a Checkbox<Light>, the generic check can be bypassed after the cast. When Panel calls **checkbox.familyType()**, the product actually returns **Dark.class**, differing from the factory's **Light.class**. Token comparison throws **IllegalArgumentException** before rendering.
 
-Trong thực tế, các điểm dễ xuất hiện sai lệch tương tự là:
+In practice, similar discrepancies commonly occur at:
 
-- **Thành phần legacy:** API dùng Object, raw collection hoặc ép kiểu generic.
-- **Reflection và dependency injection theo tên:** lớp được xác định từ cấu hình tại runtime.
-- **Plugin hoặc SPI:** nhà cung cấp bên ngoài triển khai hợp đồng nhưng có thể cấu hình sai.
-- **Dữ liệu được giải mã:** đối tượng chứa tên họ/ID họ từ JSON, cơ sở dữ liệu hoặc thông điệp, không tự có tham số generic chính xác.
+- **Legacy components:** APIs using Object, raw collections, or generic casts.
+- **Reflection and name-based dependency injection:** classes resolved from configuration at runtime.
+- **Plugins or SPIs:** external providers implementing contracts that may be misconfigured.
+- **Decoded data:** objects carrying family names/IDs from JSON, databases, or messages without inherent compile-time type arguments.
 
-**Cần phân biệt:** ví dụ runtime trên chỉ phát hiện **sản phẩm tự khai báo token khác** với factory. Nếu provider gian lận hoặc sai sót khiến cả sản phẩm lẫn factory **cùng báo Light** dù hành vi không thuộc Light, token sẽ không phát hiện được. Đây là cơ chế kiểm soát **metadata về họ**, không phải phương án xác minh đầy đủ mọi hành vi hoặc ranh giới bảo mật đối với mã không đáng tin cậy.
+**Important distinction:** the runtime check above only catches **a product declaring a different token** from the factory. If a buggy or dishonest provider makes both the product and the factory **report Light** even though behavior is not Light, the token check will not catch it. This is a **family-metadata control**, not a full behavioral verifier or a security boundary against untrusted code.
 
-## 6. Family token bằng enum hoặc ID khi không dùng marker type
+## 6. Enum or ID family tokens when marker types are not used
 
-Một số hệ thống không cần tham số generic ở mọi lớp, chẳng hạn khi họ sản phẩm đến từ **tệp cấu hình**, bảng dữ liệu hoặc dịch vụ ngoài. Có thể dùng token runtime đơn giản hơn:
+Some systems do not need generic type parameters on every class, for example when product families come from **configuration files**, database tables, or external services. A simpler runtime token can be used:
 
 ~~~java
 enum FamilyId {
@@ -479,76 +479,76 @@ static void checkFamily(
         FamilyId selected, SimpleButton button, SimpleCheckbox checkbox) {
     if (selected != button.familyId()
             || selected != checkbox.familyId()) {
-        throw new IllegalArgumentException("Trộn họ giao diện");
+        throw new IllegalArgumentException("Mixed UI families");
     }
 }
 ~~~
 
-Đây là đoạn mã minh họa các khai báo và phương thức hỗ trợ; để đưa vào chương trình Java hoàn chỉnh, đặt **checkFamily** trong một lớp và cung cấp các hiện thực của SimpleButton, SimpleCheckbox.
+This snippet illustrates the declarations and helper method; to incorporate it into a complete Java program, place **checkFamily** inside a class and provide implementations of SimpleButton and SimpleCheckbox.
 
-**Ưu điểm:** dễ biểu diễn token trong cấu hình, log và cơ sở dữ liệu; có thể xác thực trước khi ghép sản phẩm. **Giới hạn:** vì các interface SimpleButton và SimpleCheckbox không chứa F, compiler vẫn cho phép truyền LightButton và DarkCheckbox cùng lúc, rồi lỗi chỉ xuất hiện **tại runtime**.
+**Advantage:** tokens are easy to represent in configuration, logs, and databases, and can be validated before assembling products. **Limitation:** because SimpleButton and SimpleCheckbox do not carry F, the compiler still allows passing a LightButton and DarkCheckbox together, and the error surfaces only **at runtime**.
 
-Nếu hệ thống mở rộng họ qua plugin mà danh sách họ không cố định, một enum trung tâm có thể khó bảo trì vì thêm mỗi họ buộc sửa enum. Khi đó có thể dùng **ID được chuẩn hóa** hoặc một kiểu FamilyKey bất biến và kiểm soát **tính duy nhất của ID** trong registry. Với Class token, chú ý hai lớp có cùng tên nhưng được nạp bởi **class loader khác nhau** là hai đối tượng Class khác nhau; cần thống nhất cách nạp API nếu ứng dụng có kiến trúc plugin phức tạp.
+If the system extends families via plugins where the family list is not fixed, a central enum can become hard to maintain because adding each family forces modifying the enum. In that case, use **normalized IDs** or an immutable FamilyKey type and enforce **ID uniqueness** in a registry. With Class tokens, note that two classes with the same name loaded by **different class loaders** are two distinct Class objects; unify how APIs are loaded if the application uses a complex plugin architecture.
 
-## 7. Lựa chọn cơ chế theo ranh giới tin cậy
+## 7. Choosing a mechanism based on trust boundaries
 
-| Tình huống | Cơ chế phù hợp | Lý do |
+| Scenario | Suitable Mechanism | Reason |
 | --- | --- | --- |
-| Tất cả concrete products và factory do cùng dự án kiểm soát | **Generic theo F** | Phát hiện nhiều lỗi trộn họ ngay khi biên dịch |
-| Client dùng một factory cho cả nhóm sản phẩm | **ThemeFactory<F> + Panel<F>** | Biểu diễn quan hệ giữa các loại sản phẩm qua một tham số chung |
-| Factory/sản phẩm đến từ plugin, reflection, mã legacy | **Generic + token runtime** | Có thêm kiểm tra khi thông tin generic bị xóa hoặc bị vượt qua |
-| Danh tính họ đọc từ dữ liệu hoặc cấu hình | **Enum, ID hoặc FamilyKey** | Dễ chuyển đổi, lưu trữ và thông báo lỗi |
-| Hành vi sản phẩm phải tương thích về protocol, version, tính năng | **Token + kiểm tra năng lực và kiểm thử tích hợp** | Cùng ID họ chưa khẳng định mọi khả năng phối hợp |
-| Nhiều họ được dùng đồng thời ở những màn hình khác nhau | **Factory riêng cho từng phạm vi** | Duy trì nhất quán trong từng nhóm mà không ép toàn ứng dụng cùng một họ |
+| All concrete products and factories are controlled within the same project | **Generics parameterized by F** | Catches many family-mixing errors right at compile time |
+| Client uses one factory for the entire product group | **ThemeFactory<F> + Panel<F>** | Expresses relationships between product types via a shared parameter |
+| Factory/products come from plugins, reflection, or legacy code | **Generics + runtime token** | Adds checks when generic info is erased or bypassed |
+| Family identity is read from data or configuration | **Enum, ID, or FamilyKey** | Easy to convert, store, and report in errors |
+| Product behavior must match in protocol, version, and features | **Token + capability checks and integration tests** | Matching family IDs alone do not confirm full interoperability |
+| Multiple families are active simultaneously on different screens | **Per-scope factories** | Maintains consistency within each group without forcing one family app-wide |
 
-**Không nên mặc định thêm token vào mọi loại sản phẩm.** Khi toàn bộ quá trình khởi tạo nằm trong mã Java có kiểm soát, giao diện generic đã bảo đảm ràng buộc cần thiết, việc lặp token có thể làm API dài và tăng công bảo trì. Token có ích khi tồn tại **đường đi thực tế** mà compiler không thể chứng minh cùng họ.
+**Do not add tokens to every product type by default.** When all instantiation lives inside controlled Java code and generic interfaces already enforce the needed constraints, duplicating tokens can bloat APIs and raise maintenance cost. Tokens pay off when there is a **realistic path** where the compiler cannot prove a shared family.
 
-### Token họ khác với kiểm tra năng lực và phiên bản
+### Family tokens vs. capability and version checks
 
-Hai sản phẩm đều báo **FamilyId.DARK** chưa chắc tương thích khi một bên hỗ trợ giao thức v2 còn bên kia chỉ hỗ trợ v1. Nếu có yêu cầu về **protocol version**, cấu hình khu vực, quyền truy cập hoặc feature set, hãy biểu diễn chúng bằng hợp đồng riêng và kiểm chứng thực tế. Có thể bổ sung đối tượng mô tả capability hoặc sử dụng các kiểm tra tương thích cụ thể; chỉ so sánh familyId không đủ.
+Two products both reporting **FamilyId.DARK** are not necessarily compatible if one supports protocol v2 while the other only supports v1. When there are requirements on **protocol version**, regional configuration, permissions, or feature sets, represent them with dedicated contracts and verify them explicitly. You can add a capability descriptor object or specific compatibility checks; comparing `familyId` alone is insufficient.
 
-Tương tự, một factory trả đúng **Button<Light>** và **Checkbox<Light>** về generic vẫn có thể tạo đối tượng lỗi, thiếu tài nguyên hoặc render sai. Generic cung cấp **bảo đảm về kiểu**, còn tính đúng đắn của hành vi cần unit test và integration test phù hợp.
+Similarly, a factory returning proper **Button<Light>** and **Checkbox<Light>** generics can still produce buggy objects, missing resources, or broken rendering. Generics provide **type guarantees**, whereas behavioral correctness requires appropriate unit and integration tests.
 
-## 8. Những lỗi thiết kế thường gặp
+## 8. Common design mistakes
 
-### 8.1. Coi abstract interface là bằng chứng cùng họ
+### 8.1. Treating abstract interfaces as proof of the same family
 
-Chỉ vì hai đối tượng triển khai Button và Checkbox thì chưa thể kết luận chúng tương thích. Để bảo vệ cùng họ, sử dụng một factory cho bộ sản phẩm và, nếu cần, gắn **F** hoặc token cho các hợp đồng.
+Merely because two objects implement Button and Checkbox does not imply they are compatible. To protect same-family consistency, use one factory for the product bundle and, where needed, attach **F** or tokens to the contracts.
 
-### 8.2. Khai báo generic ở factory nhưng bỏ ở client
+### 8.2. Declaring generics on the factory but dropping them in the client
 
-Nếu factory dùng ThemeFactory<F> nhưng client lập tức gán kết quả vào raw Button và raw Checkbox, lợi ích kiểm tra cùng F bị đánh mất ở chỗ ghép đối tượng. Nên giữ **F** tại các API cần kiểm tra mối quan hệ, chỉ dùng wildcard ở ranh giới mà họ cụ thể chưa được biết.
+If the factory uses ThemeFactory<F> yet the client immediately assigns results to raw Button and raw Checkbox, the benefit of checking a shared F is lost at assembly time. Preserve **F** on APIs that must verify the relationship, using wildcards only at boundaries where the specific family is not yet known.
 
-### 8.3. Dùng ép kiểu để làm trình biên dịch im lặng
+### 8.3. Using casts to silence the compiler
 
-Các phép ép kiểu không kiểm tra được trong lúc chạy có thể che sai lệch giữa Light và Dark. Chỉ dùng ở ranh giới thực sự không tránh được, thu hẹp phạm vi, kiểm tra token trước khi sử dụng và ghi rõ giả định của adapter.
+Unchecked casts at runtime can hide Light/Dark mismatches. Use them only at truly unavoidable boundaries, narrow their scope, verify tokens before use, and document the adapter's assumptions.
 
-### 8.4. Tin rằng instanceof kiểm tra được generic F
+### 8.4. Believing instanceof can check generic F
 
-Không thể viết **instanceof Button<Light>** do type erasure. Nếu cần nhận diện họ tại runtime, cung cấp một token riêng và so sánh các token theo quy tắc rõ ràng.
+You cannot write **instanceof Button<Light>** because of type erasure. If runtime family identification is required, provide an explicit token and compare tokens according to clear rules.
 
-### 8.5. Dùng một chuỗi ID nhưng không quy định nguồn và vòng đời
+### 8.5. Using a string ID without defining source and lifecycle rules
 
-Nếu hai plugin cùng đăng ký ID dark, hoặc ID được ghi khác chữ hoa/chữ thường, hệ thống có thể chọn sai factory. Chuẩn hóa khóa, từ chối trùng trong registry và kiểm tra token trước khi ghép sản phẩm. Với plugin, xác định rõ token nào thuộc API dùng chung.
+If two plugins register the ID dark, or IDs differ in casing, the system may pick the wrong factory. Normalize keys, reject duplicates in the registry, and verify tokens before pairing products. With plugins, clarify which tokens belong to the shared API.
 
-## 9. Bài tập kiểm chứng
+## 9. Verification exercises
 
-**Bài A — Kiểm tra tĩnh:** dùng mã generic ở mục 4, thử sửa **LightThemeFactory.createCheckbox()** thành **return new DarkCheckbox();**. Giải thích vì sao compiler từ chối, kể cả khi DarkCheckbox thực hiện cùng loại Checkbox.
+**Exercise A — Static check:** using the generic code in Section 4, try modifying **LightThemeFactory.createCheckbox()** to **return new DarkCheckbox();**. Explain why the compiler rejects it, even though DarkCheckbox implements the same Checkbox type.
 
-**Bài B — Kiểm tra động:** tạo một adapter cố tình dùng raw type để trả một **DarkCheckbox** từ một **ThemeFactory<Light>**. Dự đoán điều xảy ra khi Panel kiểm tra token và giải thích vì sao generic không chặn được đoạn mã đã ép kiểu.
+**Exercise B — Dynamic check:** create an adapter that intentionally uses raw types to return a **DarkCheckbox** from a **ThemeFactory<Light>**. Predict what happens when Panel checks tokens and explain why generics could not stop the cast code.
 
-**Bài C — Cấu hình động:** thử chọn ThemeFactory<? extends Family> dựa trên tham số Light/Dark. Dùng một phương thức generic như createPanel trong ví dụ để tạo Panel<?> mà không cần ép về ThemeFactory<Light> hay ThemeFactory<Dark>.
+**Exercise C — Dynamic configuration:** select ThemeFactory<? extends Family> based on a Light/Dark argument. Use a generic method like `createPanel` in the example to build Panel<?> without casting to ThemeFactory<Light> or ThemeFactory<Dark>.
 
-**Bài D — Nâng cấp từ enum sang plugin:** giả sử một plugin thêm họ HighContrast và ứng dụng không được sửa enum FamilyId. Đề xuất FamilyKey dùng ID bất biến, quy tắc chống trùng và vị trí xác thực token trong luồng khám phá provider.
+**Exercise D — Upgrading from enum to plugins:** suppose a plugin adds a HighContrast family and the application must not edit the FamilyId enum. Propose a FamilyKey using an immutable ID, duplicate-prevention rules, and where token validation sits in the provider-discovery flow.
 
-**Bài E — Định nghĩa giới hạn bảo đảm:** nếu Button và Checkbox có cùng token Light nhưng Button dùng schema v1 còn Checkbox dùng schema v2, hãy đề xuất thêm kiểm tra version hoặc capability. Chỉ ra phần nào do generic, phần nào do token và phần nào do kiểm thử hành vi đảm trách.
+**Exercise E — Defining guarantee limits:** if Button and Checkbox share the Light token, yet Button uses schema v1 while Checkbox uses schema v2, propose adding a version or capability check. Indicate which parts are handled by generics, which by tokens, and which by behavioral testing.
 
-## 10. Ghi nhớ
+## 10. Takeaways
 
-- **Interface thông thường** xác nhận từng đối tượng thuộc **loại sản phẩm** nào; chưa ràng buộc các loại khác nhau vào **cùng họ**.
-- **Generic F** cho phép biểu diễn **ThemeFactory<F> → Button<F> + Checkbox<F>** và phát hiện nhiều lỗi trộn họ ở thời điểm biên dịch.
-- **Family token** như **Light.class**, **Dark.class** hoặc **FamilyId** cho phép so sánh danh tính họ tại runtime, hữu ích ở ranh giới plugin, cấu hình động hoặc code legacy.
-- **Type erasure** khiến **instanceof Button<Light>** không hợp lệ; dùng token rõ ràng nếu cần kiểm tra runtime.
-- **Generic và token không thay thế kiểm thử hành vi**: cùng kiểu hoặc cùng ID họ vẫn chưa chứng minh sản phẩm hoạt động đúng, tương thích về version hay đáp ứng mọi yêu cầu kỹ thuật.
+- **Standard interfaces** verify which **product type** each object belongs to; they do not bind different types into **the same family**.
+- **Generic F** lets you express **ThemeFactory<F> → Button<F> + Checkbox<F>** and catch many family-mixing errors at compile time.
+- **Family tokens** such as **Light.class**, **Dark.class**, or **FamilyId** allow comparing family identity at runtime, useful at plugin, dynamic-configuration, or legacy-code boundaries.
+- **Type erasure** makes **instanceof Button<Light>** invalid; use an explicit token when runtime checking is needed.
+- **Generics and tokens do not replace behavioral tests**: matching types or matching family IDs still do not prove products work properly, match versions, or satisfy all technical requirements.
 
-Khi cần bảo đảm tương thích trong Abstract Factory, hãy bắt đầu bằng **một factory tạo trọn họ**. Nếu yêu cầu đúng đắn đòi hỏi ràng buộc mạnh hơn, dùng **generic để liên kết các sản phẩm trong mã Java** và bổ sung **family token ở đúng ranh giới cần xác minh tại runtime**.
+When you need compatibility guarantees in Abstract Factory, start with **one factory creating the full family**. When correctness requires stronger constraints, use **generics to link products in Java code** and add **family tokens at the exact boundaries that require runtime verification**.

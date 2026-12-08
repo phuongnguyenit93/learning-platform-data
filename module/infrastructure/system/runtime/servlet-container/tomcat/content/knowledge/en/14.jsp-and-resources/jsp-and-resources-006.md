@@ -1,55 +1,55 @@
-# Welcome file, MIME type và ánh xạ trang lỗi
+# Welcome Files, MIME Types, and Error Page Mappings
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Apache Tomcat không chỉ gọi Servlet để xử lý request. Khi chạy ứng dụng Java web, Tomcat còn xác định trang mở đầu cho URL thư mục, phục vụ CSS/JavaScript/ảnh với kiểu nội dung thích hợp và điều hướng nội bộ tới trang lỗi khi request thất bại. Ba cơ chế này liên quan trực tiếp đến DefaultServlet, JSP Servlet, Servlet mapping và cấu hình của từng web application.
+Apache Tomcat does more than invoke Servlets to process requests. When running Java web applications, Tomcat also resolves landing pages for directory URLs, serves CSS/JavaScript/images with proper content types, and dispatches internally to error pages when requests fail. These three mechanisms connect directly to `DefaultServlet`, JSP Servlet, Servlet mappings, and per-application configuration.
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-- Giải thích cách Tomcat tìm welcome file khi client truy cập context root hoặc một thư mục.
-- Cấu hình welcome-file-list trong WEB-INF/web.xml, phân biệt trang HTML/JSP với Servlet được ánh xạ.
-- Hiểu DefaultServlet, JSP Servlet, Context path và thứ tự xử lý mapping ảnh hưởng đến tài nguyên tĩnh.
-- Chỉ định MIME type cho phần mở rộng file và phân biệt MIME type với charset.
-- Đặt Content-Type đúng cho response do Servlet/JSP tạo, tránh gửi nhầm HTML, JSON hoặc file nhị phân.
-- Sử dụng error-page để xử lý lỗi HTTP theo status code hoặc theo exception type.
-- Phân biệt sendError, setStatus, sendRedirect và RequestDispatcher.forward trong vòng đời xử lý lỗi.
-- Lấy các request attribute chuẩn của ERROR dispatch mà không làm lộ thông tin nhạy cảm.
-- Kiểm tra hành vi welcome file, MIME và trang lỗi bằng curl, log và một web application mẫu.
-- Chẩn đoán các tình huống 404, 500, charset sai, browser chặn MIME và lỗi xảy ra sau khi response đã commit.
+- Explain how Tomcat locates a welcome file when a client visits the context root or a subdirectory.
+- Configure `welcome-file-list` in `WEB-INF/web.xml`, distinguishing static HTML/JSP pages from mapped Servlets.
+- Understand how `DefaultServlet`, JSP Servlet, Context path, and mapping precedence affect static resources.
+- Specify MIME types for file extensions and distinguish MIME type from charset.
+- Set `Content-Type` properly on responses produced by Servlets/JSPs, avoiding mislabeling HTML, JSON, or binary files.
+- Use `error-page` to handle HTTP failures by status code or by exception type.
+- Distinguish `sendError`, `setStatus`, `sendRedirect`, and `RequestDispatcher.forward` in error handling lifecycles.
+- Read standard `ERROR` dispatch request attributes without exposing sensitive information.
+- Verify welcome-file, MIME, and error-page behavior using `curl`, logs, and a sample web application.
+- Diagnose 404, 500, wrong-charset, browser MIME-blocking, and post-commit response error scenarios.
 
-Trong ví dụ chính, ứng dụng được đóng gói thành catalog.war, triển khai tại context path /catalog trên Tomcat 10.1, dùng Jakarta Servlet 6.0. Tomcat 9 sử dụng namespace javax.servlet thay vì jakarta.servlet, và schema web.xml phải phù hợp với Servlet Specification tương ứng.
+In the main examples, the application is packaged as `catalog.war`, deployed at context path `/catalog` on Tomcat 10.1 using Jakarta Servlet 6.0. Tomcat 9 uses the `javax.servlet` namespace instead of `jakarta.servlet`, and the `web.xml` schema must match the corresponding Servlet Specification.
 
-## 2. Ba cơ chế trong đường đi của HTTP request
+## 2. Three Mechanisms in the HTTP Request Path
 
-Tomcat lựa chọn Host và Context trước khi áp dụng quy tắc xử lý tài nguyên bên trong web application. Sau khi Context được chọn, yêu cầu tới thư mục, file tĩnh, JSP hay Servlet có thể có các nhánh xử lý khác nhau.
+Tomcat selects the Host and Context before applying resource-handling rules inside a web application. Once the Context is chosen, requests for directories, static files, JSPs, or Servlets take different processing branches.
 
 ~~~mermaid
 flowchart TD
-    A[Client gửi HTTP request] --> B[Connector phân tích HTTP]
-    B --> C[Catalina chọn Host và Context]
-    C --> D{Request tới đâu?}
-    D -->|Thư mục hoặc context root| E[Kiểm tra welcome file]
-    D -->|File tĩnh| F[DefaultServlet hoặc mapping phù hợp]
-    D -->|JSP hoặc Servlet route| G[Servlet / JSP Servlet]
-    E --> H[Chọn tài nguyên hoặc Servlet mapping]
+    A[Client sends HTTP request] --> B[Connector parses HTTP]
+    B --> C[Catalina selects Host and Context]
+    C --> D{Where does request go?}
+    D -->|Directory or context root| E[Check welcome file]
+    D -->|Static file| F[DefaultServlet or matching mapping]
+    D -->|JSP or Servlet route| G[Servlet / JSP Servlet]
+    E --> H[Select resource or Servlet mapping]
     H --> F
     H --> G
-    F --> I{Kết quả xử lý}
+    F --> I{Processing outcome}
     G --> I
-    I -->|Thành công| J[Response + Content-Type]
-    I -->|Status lỗi hoặc exception| K[Error dispatch / trang lỗi]
-    K --> L[Response lỗi với status thích hợp]
+    I -->|Success| J[Response + Content-Type]
+    I -->|Error status or exception| K[Error dispatch / error page]
+    K --> L[Error response with appropriate status]
 ~~~
 
-Sơ đồ là mô hình khái quát, không thay thế thuật toán Servlet mapping. Một Servlet hoặc Filter có thể xử lý request trước khi DefaultServlet được gọi; một endpoint API có thể tự tạo response và không cần JSP hay tài nguyên tĩnh.
+The diagram is a high-level model and does not replace the Servlet mapping algorithm. A Servlet or Filter may intercept a request before `DefaultServlet` is reached; an API endpoint may generate responses directly without JSPs or static files.
 
-| Cơ chế | Câu hỏi nó giải quyết | Nơi cấu hình thường gặp |
+| Mechanism | Question It Solves | Common Configuration Location |
 |---|---|---|
-| Welcome file | Khi client gọi /catalog/ thì mở trang hay route nào? | WEB-INF/web.xml hoặc cấu hình web.xml kế thừa |
-| MIME mapping | File .css, .svg, .webp hoặc .json được công bố với Content-Type gì? | WEB-INF/web.xml hoặc conf/web.xml của Tomcat |
-| Error page | Nếu request thất bại với 404, 500 hoặc exception, render trang lỗi nào? | WEB-INF/web.xml; lỗi cấp Host/Connector có thể do cấu hình container khác xử lý |
+| Welcome file | When a client requests `/catalog/`, which page or route opens? | `WEB-INF/web.xml` or inherited `web.xml` configuration |
+| MIME mapping | Which `Content-Type` is advertised for `.css`, `.svg`, `.webp`, or `.json` files? | `WEB-INF/web.xml` or Tomcat's `conf/web.xml` |
+| Error page | If a request fails with 404, 500, or an exception, which error page renders? | `WEB-INF/web.xml`; Host/Connector-level errors may be handled by other container configs |
 
-## 3. Cấu trúc ứng dụng ví dụ
+## 3. Sample Application Structure
 
 ~~~text
 catalog.war
@@ -75,15 +75,15 @@ catalog.war
             └── unexpected.jsp
 ~~~
 
-Các file index.html và assets nằm trong web document root, nên có thể được client yêu cầu trực tiếp nếu không bị quy tắc bảo mật hoặc Servlet mapping khác chặn. Các JSP dưới WEB-INF/views chỉ dành cho truy cập nội bộ, chẳng hạn forward từ controller hoặc error dispatch.
+`index.html` and `assets` sit in the web document root, so clients can request them directly unless blocked by security rules or another Servlet mapping. JSPs under `WEB-INF/views` are strictly for internal access, such as forwards from controllers or error dispatches.
 
-Đối với file tài nguyên công khai, DefaultServlet thường là thành phần đọc file và phát response. Khi request cần thực thi JSP, JSP Servlet biên dịch hoặc thực thi JSP thành Servlet và ghi response tương ứng.
+For public resource files, `DefaultServlet` is usually the component reading the file and writing the response. When a request requires JSP execution, the JSP Servlet compiles or executes the JSP as a Servlet and writes the corresponding response.
 
-## 4. Welcome file là gì?
+## 4. What Is a Welcome File?
 
-Welcome file là tên tài nguyên mà Servlet container thử dùng khi một URL yêu cầu thư mục hoặc context root, nhưng client không chỉ rõ tên trang cụ thể.
+A welcome file is a resource name that the Servlet container tries when a URL targets a directory or context root without specifying a filename.
 
-Giả sử có:
+Suppose we have:
 
 ~~~text
 catalog/
@@ -93,17 +93,17 @@ catalog/
     └── index.html
 ~~~
 
-Với cấu hình welcome-file-list phù hợp:
+With an appropriate `welcome-file-list`:
 
-- GET /catalog/ có thể được phục vụ bởi /catalog/index.html.
-- GET /catalog/docs/ có thể được phục vụ bởi /catalog/docs/index.html.
-- GET /catalog/missing/ không tự sinh ra trang chào mừng nếu không có tài nguyên hoặc mapping phù hợp dưới thư mục đó.
+- `GET /catalog/` can be served by `/catalog/index.html`.
+- `GET /catalog/docs/` can be served by `/catalog/docs/index.html`.
+- `GET /catalog/missing/` does not automatically generate a welcome page if no matching resource or mapping exists under that folder.
 
-Welcome file không phải một hệ thống định tuyến tổng quát cho tất cả URL. Nó là cơ chế lựa chọn tài nguyên mặc định tại một đường dẫn thư mục theo quy tắc của Servlet container.
+Welcome files are not a general-purpose routing system for all URLs. They are a mechanism to pick a default resource at a directory path according to Servlet container rules.
 
-### 4.1. Cấu hình welcome-file-list
+### 4.1. Configuring welcome-file-list
 
-Trong WEB-INF/web.xml:
+In `WEB-INF/web.xml`:
 
 ~~~xml
 <welcome-file-list>
@@ -113,20 +113,20 @@ Trong WEB-INF/web.xml:
 </welcome-file-list>
 ~~~
 
-Tomcat thử các tên theo thứ tự khai báo và quy tắc khớp tài nguyên/mapping. Nếu index.html tồn tại, nó có thể được chọn trước index.jsp. Khi index.html không tồn tại, container có thể xét tên tiếp theo. Mục home có thể tương ứng với một Servlet mapping thích hợp, không bắt buộc là file vật lý.
+Tomcat evaluates names in declared order according to resource/mapping matching rules. If `index.html` exists, it can be picked before `index.jsp`. When `index.html` is absent, the container considers the next entry. An entry like `home` can match an appropriate Servlet mapping rather than having to be a physical file.
 
-Các mục welcome-file là tên tương đối với thư mục đang được yêu cầu:
+Welcome-file entries are relative to the directory being requested:
 
-- Viết index.html thay vì /index.html.
-- Viết docs/start.html nếu muốn chỉ tới một đường dẫn con cố định từ vị trí áp dụng; lưu ý nó sẽ được ghép tương đối với từng URL thư mục đang xử lý.
-- Đảm bảo chữ hoa/chữ thường khớp tên thật, đặc biệt khi chuyển từ Windows sang Linux.
-- Không đặt một URL tuyệt đối có scheme hoặc hostname trong welcome-file-list.
+- Write `index.html` instead of `/index.html`.
+- Write `docs/start.html` if targeting a fixed subpath from the location where it applies; note it is resolved relative to each directory URL being processed.
+- Ensure letter case matches exact filenames, especially when moving from Windows to Linux.
+- Do not put an absolute URL with scheme or hostname inside `welcome-file-list`.
 
-Danh sách được khai báo ở cấp web application, không phải riêng một trang. Tomcat có cấu hình web.xml toàn cục với các mặc định, nhưng web.xml của ứng dụng có thể khai báo danh sách riêng để không phụ thuộc vào mặc định của bản cài Tomcat.
+The list is declared at the web application level, not per individual page. Tomcat's global `web.xml` defines defaults, yet an application's `web.xml` can declare its own list to avoid relying on Tomcat installation defaults.
 
-### 4.2. Welcome file có thể là Servlet
+### 4.2. A Welcome File Can Be a Servlet
 
-Giả sử ứng dụng có một Servlet điều khiển trang đầu:
+Suppose the application has a Servlet controlling the landing page:
 
 ~~~java
 package com.example.catalog;
@@ -145,14 +145,14 @@ public class HomeServlet extends HttpServlet {
             HttpServletRequest request,
             HttpServletResponse response
     ) throws ServletException, IOException {
-        request.setAttribute("title", "Danh mục sản phẩm");
+        request.setAttribute("title", "Product Catalog");
         request.getRequestDispatcher("/WEB-INF/views/catalog.jsp")
                .forward(request, response);
     }
 }
 ~~~
 
-WEB-INF/web.xml có thể chỉ định:
+`WEB-INF/web.xml` can specify:
 
 ~~~xml
 <welcome-file-list>
@@ -160,48 +160,48 @@ WEB-INF/web.xml có thể chỉ định:
 </welcome-file-list>
 ~~~
 
-Khi người dùng gọi /catalog/, container có thể dùng mapping /home như welcome target. Controller chạy trước, chuẩn bị dữ liệu và forward tới JSP nằm dưới WEB-INF. Cách tổ chức này hữu ích khi trang đầu cần kiểm tra session, phân quyền hoặc tải dữ liệu từ service.
+When a user visits `/catalog/`, the container can match `/home` as the welcome target. The controller runs first, prepares data, and forwards to a JSP inside `WEB-INF`. This pattern is useful when the landing page must check sessions, enforce permissions, or load service data.
 
-Không cố đặt /WEB-INF/views/catalog.jsp thành URL công khai của welcome file. JSP dưới WEB-INF được bảo vệ khỏi request trực tiếp; hãy định tuyến qua controller rồi forward nội bộ nếu cần render view đó.
+Do not try to make `/WEB-INF/views/catalog.jsp` a public welcome-file URL. JSPs inside `WEB-INF` are protected from direct client requests; route through a controller and forward internally to render that view.
 
-### 4.3. Dấu gạch chéo cuối URL
+### 4.3. Trailing Slash on URLs
 
-Thư mục thường được truy cập qua đường dẫn kết thúc bằng /. Ví dụ:
+Directories are normally accessed via URLs ending in `/`. Examples:
 
 ~~~text
 http://localhost:8080/catalog/
 http://localhost:8080/catalog/docs/
 ~~~
 
-Một request tới /catalog có thể được Tomcat chuyển hướng đến /catalog/ để chuẩn hóa đường dẫn. Tương tự, việc chuyển hướng thêm / ở cuối đường dẫn thư mục tùy thuộc mapping và cách server xử lý resource.
+A request to `/catalog` may be redirected by Tomcat to `/catalog/` to normalize the path. Likewise, adding a trailing `/` to subdirectory URLs depends on mappings and how the server handles the resource.
 
-Điều này quan trọng vì URL tương đối trong HTML được trình duyệt tính dựa trên URL hiện tại. Với đường dẫn kết thúc bằng /, tham chiếu css/site.css được hiểu khác với cùng tham chiếu tại /catalog không có dấu / cuối.
+This matters because relative URLs in HTML are resolved by browsers against the current URL. With a trailing `/`, a reference like `css/site.css` resolves differently than at `/catalog` without a trailing `/`.
 
-Khi tạo link trong JSP, ưu tiên ghép đường dẫn dựa trên context path thay vì dựa vào URL tương đối khó kiểm soát:
+When generating links in JSPs, prefer building paths from the context path instead of relying on fragile relative URLs:
 
 ~~~jsp
 <link rel="stylesheet"
       href="${pageContext.request.contextPath}/assets/css/site.css">
 ~~~
 
-### 4.4. Không tìm thấy welcome file
+### 4.4. No Welcome File Found
 
-Nếu danh sách welcome không khớp file hay Servlet mapping phù hợp, Tomcat có thể trả 404 hoặc thực hiện hành vi phục vụ thư mục theo DefaultServlet và cấu hình của ứng dụng.
+If no welcome-file entry matches a file or Servlet mapping, Tomcat may return `404` or perform directory handling per `DefaultServlet` and application settings.
 
-Tomcat DefaultServlet có tham số listings, mặc định thường là false; điều này ngăn việc liệt kê tự động các file trong thư mục. Không bật directory listing trong production chỉ để tránh 404 cho một thư mục thiếu welcome file. Hãy tạo trang phù hợp hoặc route tường minh.
+Tomcat's `DefaultServlet` has a `listings` parameter, typically `false` by default, preventing automatic directory file listings. Never enable directory listings in production just to avoid a `404` on a folder missing a welcome file. Provide an explicit page or route instead.
 
-## 5. Thứ tự Servlet mapping và DefaultServlet
+## 5. Servlet Mapping Precedence and DefaultServlet
 
-Việc một file có tồn tại trong WAR không đảm bảo DefaultServlet sẽ xử lý nó. Servlet container ưu tiên xác định mapping thích hợp.
+The mere presence of a file in the WAR does not guarantee `DefaultServlet` will serve it. The Servlet container prioritizes matching Servlet mappings first.
 
-Với các Servlet mapping, quy tắc khái quát gồm:
+General Servlet mapping precedence rules:
 
-1. Exact match: ví dụ /health.
-2. Path-prefix match dài nhất: ví dụ /api/*.
-3. Extension mapping: ví dụ *.jsp.
-4. Default mapping: ví dụ / thường do DefaultServlet nhận.
+1. Exact match: e.g., `/health`.
+2. Longest path-prefix match: e.g., `/api/*`.
+3. Extension mapping: e.g., `*.jsp`.
+4. Default mapping: e.g., `/`, typically handled by `DefaultServlet`.
 
-Ví dụ web.xml:
+Example `web.xml`:
 
 ~~~xml
 <servlet-mapping>
@@ -210,21 +210,21 @@ Ví dụ web.xml:
 </servlet-mapping>
 ~~~
 
-Nếu Servlet api thực sự được khai báo và mapping như trên, request /catalog/assets/css/site.css có thể đi vào Servlet api thay vì DefaultServlet. File CSS vẫn nằm trong WAR nhưng không được phục vụ như file tĩnh theo cách mong đợi.
+If Servlet `api` is actually declared and mapped as above, `GET /catalog/assets/css/site.css` routes to `api` rather than `DefaultServlet`. The CSS file still exists inside the WAR, yet is not served as a static file as expected.
 
-Khi một welcome file không hoạt động, cần kiểm tra cả resource path, exact/path/extension mapping, các Filter và security constraint. Không chỉ kiểm tra rằng index.html đã tồn tại.
+When a welcome file fails to work, inspect resource paths, exact/prefix/extension mappings, Filters, and security constraints—not just whether `index.html` exists.
 
-### 5.1. JSP Servlet và file JSP
+### 5.1. JSP Servlet and JSP Files
 
-Tomcat dùng Jasper làm JSP engine, thông thường có JSP Servlet xử lý các URL JSP theo mapping như *.jsp và *.jspx. JSP được chuyển thành Servlet, biên dịch và thực thi. Điều này khác với việc trả byte của file HTML.
+Tomcat uses Jasper as its JSP engine, typically with a JSP Servlet handling JSP URLs via mappings such as `*.jsp` and `*.jspx`. JSPs are translated into Servlets, compiled, and executed. That differs from serving raw bytes of an HTML file.
 
-Với file /index.jsp trong web root, URL /catalog/index.jsp có thể truy cập trực tiếp. Với /WEB-INF/views/catalog.jsp, client không thể gọi URL đó trực tiếp; ứng dụng có thể dùng RequestDispatcher.forward để render nội bộ.
+With `/index.jsp` in the web root, `/catalog/index.jsp` can be accessed directly. With `/WEB-INF/views/catalog.jsp`, clients cannot call that URL directly; the application uses `RequestDispatcher.forward` to render internally.
 
-Nếu cấu hình JSP Servlet bị xóa hoặc thay đổi sai, request tới JSP có thể trả 404, 500 hoặc bị xử lý không đúng. Không dùng DefaultServlet để phát file .jsp như tài nguyên tĩnh, vì như vậy có nguy cơ làm lộ mã JSP.
+If the JSP Servlet definition is removed or misconfigured, JSP requests may return `404`, `500`, or behave incorrectly. Never let `DefaultServlet` serve `.jsp` files as plain static files, as that risks exposing JSP source code.
 
-## 6. MIME type: nói cho client biết body là dữ liệu gì
+## 6. MIME Type: Telling the Client What the Body Contains
 
-MIME type, còn gọi là media type, thường xuất hiện trong HTTP response header Content-Type:
+A MIME type, also called a media type, normally appears in the HTTP `Content-Type` response header:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -233,26 +233,26 @@ Content-Type: text/css
 body { color: #333; }
 ~~~
 
-Browser và các HTTP client dựa vào Content-Type để quyết định cách giải thích response. Ví dụ:
+Browsers and HTTP clients rely on `Content-Type` to decide how to interpret the response. Examples:
 
-| Loại tài nguyên | Media type điển hình |
+| Resource Type | Typical Media Type |
 |---|---|
-| Trang HTML | text/html |
-| CSS | text/css |
-| JavaScript | text/javascript |
-| JSON | application/json |
-| SVG | image/svg+xml |
-| WEBP | image/webp |
-| PNG | image/png |
-| CSV | text/csv |
-| PDF | application/pdf |
-| Byte stream không xác định | application/octet-stream |
+| HTML page | `text/html` |
+| CSS | `text/css` |
+| JavaScript | `text/javascript` |
+| JSON | `application/json` |
+| SVG | `image/svg+xml` |
+| WEBP | `image/webp` |
+| PNG | `image/png` |
+| CSV | `text/csv` |
+| PDF | `application/pdf` |
+| Unknown byte stream | `application/octet-stream` |
 
-Media type không phải phép chuyển đổi dữ liệu. Nếu file thật chứa HTML nhưng cấu hình trả application/json, Tomcat không tự chuyển HTML thành JSON. Một response có thể bị browser từ chối hoặc xử lý sai dù HTTP status là 200.
+A media type is not a data conversion. If a file actually contains HTML yet is served as `application/json`, Tomcat will not automatically convert HTML into JSON. Browsers may reject or misrender a response even when the HTTP status is `200`.
 
-### 6.1. Cấu hình mime-mapping trong web.xml
+### 6.1. Configuring mime-mapping in web.xml
 
-Trong web.xml, ứng dụng có thể khai báo phần mở rộng và media type:
+In `web.xml`, an application can map extensions to media types:
 
 ~~~xml
 <mime-mapping>
@@ -269,13 +269,13 @@ Trong web.xml, ứng dụng có thể khai báo phần mở rộng và media typ
 </mime-mapping>
 ~~~
 
-Các phần mở rộng được khai báo không có dấu chấm, ví dụ csv thay vì .csv. Quy tắc mapping hoạt động trên phần mở rộng tên tài nguyên; nó không kiểm tra chữ ký file để chứng minh nội dung bên trong đúng kiểu đã công bố.
+Extensions are declared without a leading dot—for example `csv` rather than `.csv`. Mapping rules inspect the resource filename extension; they do not inspect magic bytes inside the file to prove the contents match the declared type.
 
-Tomcat có sẵn nhiều mapping phổ biến trong conf/web.xml. Cấu hình riêng của ứng dụng giúp bổ sung hoặc ghi đè kiểu nội dung cần thiết. Với loại chưa có mapping, hành vi Content-Type mặc định phụ thuộc container và luồng xử lý; không dựa vào một fallback không được kiểm chứng trong ứng dụng.
+Tomcat includes many common mappings in `conf/web.xml`. Application-level mappings add or override needed content types. For unmapped extensions, default `Content-Type` behavior depends on the container and execution path; do not rely on unverified container fallbacks in your application.
 
 ### 6.2. ServletContext.getMimeType
 
-Ứng dụng có thể hỏi media type đã cấu hình cho tên file:
+An application can query the configured media type for a filename:
 
 ~~~java
 String mime = getServletContext().getMimeType("report.csv");
@@ -284,11 +284,11 @@ if (mime == null) {
 }
 ~~~
 
-Phương thức getMimeType dựa trên tên/path file và mapping MIME, không phải phân tích nội dung thật của file. Nó có thể trả null nếu không xác định được loại. Không dùng kết quả này để tin tưởng file do người dùng upload là an toàn.
+`getMimeType` relies on the filename/path and MIME mappings, not real file-content inspection. It can return `null` when unknown. Do not use its result to trust that a user-uploaded file is safe.
 
-### 6.3. Đặt Content-Type cho Servlet response
+### 6.3. Setting Content-Type on Servlet Responses
 
-Một Servlet tự tạo JSON cần đặt Content-Type phù hợp:
+A Servlet generating JSON must set an appropriate `Content-Type`:
 
 ~~~java
 response.setCharacterEncoding("UTF-8");
@@ -296,55 +296,55 @@ response.setContentType("application/json");
 response.getWriter().write("{\"status\":\"ok\"}");
 ~~~
 
-Hoặc:
+Or:
 
 ~~~java
 response.setContentType("application/json;charset=UTF-8");
 response.getWriter().write("{\"status\":\"ok\"}");
 ~~~
 
-Chỉ đặt MIME mapping cho phần mở rộng .json không tự động làm response của Servlet trở thành application/json; Servlet phải tự thiết lập header nếu nó tạo body.
+Configuring a MIME mapping for `.json` does not automatically make a Servlet's response `application/json`; the Servlet must set the header itself when generating a body.
 
-Response binary như PDF hoặc ZIP thường dùng getOutputStream, còn text/JSON/HTML thường dùng getWriter. Với response, không dùng getWriter và getOutputStream lẫn nhau trên cùng một response.
+Binary responses such as PDF or ZIP normally use `getOutputStream`, whereas text/JSON/HTML normally use `getWriter`. Never mix `getWriter` and `getOutputStream` on the same response.
 
-### 6.4. MIME type khác với charset
+### 6.4. MIME Type Differs from Charset
 
-MIME type mô tả loại dữ liệu; charset mô tả cách giải mã byte thành ký tự đối với một số kiểu nội dung văn bản:
+MIME type describes the data format; charset describes how bytes decode into characters for text-based content types:
 
 ~~~http
 Content-Type: text/html; charset=UTF-8
 ~~~
 
-Ví dụ với JSP:
+Example with JSP:
 
 ~~~jsp
 <%@ page contentType="text/html;charset=UTF-8" pageEncoding="UTF-8" %>
 <!doctype html>
 <html lang="vi">
-<head><meta charset="UTF-8"><title>Danh mục</title></head>
-<body><h1>Chào mừng đến cửa hàng</h1></body>
+<head><meta charset="UTF-8"><title>Catalog</title></head>
+<body><h1>Welcome to the store</h1></body>
 </html>
 ~~~
 
-Trong đó pageEncoding quyết định cách Jasper đọc mã nguồn JSP; charset trong contentType quyết định encoding của response gửi tới client. Cả hai nên thống nhất với file nguồn và response, đặc biệt khi có tiếng Việt.
+Here `pageEncoding` controls how Jasper reads the JSP source; the `charset` inside `contentType` controls the response encoding sent to the client. Both should align with the source file and response, especially when Vietnamese text is present.
 
-Với Servlet, hãy đặt character encoding trước khi gọi getWriter hoặc trước khi response được commit. Sau thời điểm đó, việc thay đổi charset có thể không còn hiệu lực như kỳ vọng.
+In a Servlet, set character encoding before calling `getWriter` or before the response is committed. After that point, changing the charset may no longer take effect as expected.
 
-Không nhầm charset response với URIEncoding của Connector hoặc request.setCharacterEncoding. Đó là những cấu hình khác nhau, áp dụng cho đường dẫn request, dữ liệu request và dữ liệu response.
+Do not confuse response charset with Connector `URIEncoding` or `request.setCharacterEncoding`. Those are distinct settings applying to request URIs, request bodies/parameters, and response output respectively.
 
-### 6.5. Tránh MIME sniffing khi phục vụ nội dung từ người dùng
+### 6.5. Preventing MIME Sniffing When Serving User Content
 
-Một số client có thể cố đoán media type theo nội dung. Điều này nguy hiểm nếu một file upload có chứa HTML/JavaScript nhưng server công bố kiểu dữ liệu không rõ ràng.
+Some clients try to guess media types from content bytes. This is dangerous if an uploaded file contains HTML/JavaScript yet the server declares an ambiguous type.
 
-Với response do ứng dụng kiểm soát, có thể sử dụng:
+For application-controlled responses, you can include:
 
 ~~~http
 X-Content-Type-Options: nosniff
 ~~~
 
-Header này giúp ngăn một số hành vi diễn giải kiểu nội dung không đúng với Content-Type. Tuy nhiên, nó không thay thế việc xác minh file upload, kiểm tra quyền truy cập và chọn Content-Disposition phù hợp cho nội dung tải xuống.
+This header helps prevent browsers from reinterpreting content inconsistently with `Content-Type`. However, it does not replace validating uploaded files, checking access permissions, and picking an appropriate `Content-Disposition` for downloads.
 
-Với file do người dùng upload, nên lưu ngoài document root, dùng endpoint được bảo vệ để stream nội dung và đặt Content-Type theo dữ liệu đã xác minh. Nếu file không được phép mở trực tiếp trong trình duyệt, có thể sử dụng:
+Store user-uploaded files outside the document root, stream them via a protected endpoint, and set `Content-Type` based on verified metadata. If the file must not open inline in the browser, you can send:
 
 ~~~http
 Content-Type: application/octet-stream
@@ -352,16 +352,16 @@ Content-Disposition: attachment; filename="report.bin"
 X-Content-Type-Options: nosniff
 ~~~
 
-Khi tên file do người dùng cung cấp, phải xử lý ký tự đặc biệt và kiểm tra input trước khi tạo Content-Disposition; không nối trực tiếp chuỗi chưa được kiểm tra vào HTTP header.
+When filenames come from users, sanitize special characters and validate input before constructing `Content-Disposition`; never concatenate untrusted strings directly into HTTP headers.
 
-## 7. Ánh xạ trang lỗi trong web.xml
+## 7. Mapping Error Pages in web.xml
 
-Web application có thể khai báo trang xử lý lỗi bằng phần tử error-page. Có hai nhóm điều kiện:
+A web application can declare error-handling targets via `<error-page>`. Two matching conditions exist:
 
-- error-code: chọn trang dựa trên HTTP status, ví dụ 404 hoặc 500.
-- exception-type: chọn trang khi một ngoại lệ không được ứng dụng xử lý lan tới servlet container.
+- `error-code`: selects a page by HTTP status code, such as `404` or `500`.
+- `exception-type`: selects a page when an unhandled exception propagates to the servlet container.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <error-page>
@@ -380,42 +380,42 @@ Ví dụ:
 </error-page>
 ~~~
 
-Location là virtual path bên trong cùng web application và bắt đầu bằng /. Nó không phải đường dẫn filesystem như CATALINA_BASE/webapps/catalog/WEB-INF/... và không phải URL tuyệt đối sang website khác.
+`location` is a virtual path inside the same web application starting with `/`. It is not a filesystem path like `CATALINA_BASE/webapps/catalog/WEB-INF/...` and not an absolute URL to another site.
 
-Các JSP lỗi đặt dưới WEB-INF có lợi vì client không thể truy cập trực tiếp. Container vẫn có thể dispatch nội bộ tới JSP khi lỗi phát sinh.
+Placing error JSPs under `WEB-INF` is advantageous because clients cannot access them directly, yet the container can still dispatch internally when errors occur.
 
-### 7.1. Error dispatch không phải HTTP redirect
+### 7.1. Error Dispatch Is Not an HTTP Redirect
 
-Khi lỗi phù hợp với error-page và response còn có thể thay đổi, Tomcat thực hiện một dạng request dispatch nội bộ tới location đã cấu hình.
+When an error matches an `error-page` and the response is still modifiable, Tomcat performs an internal request dispatch to the configured `location`.
 
 ~~~mermaid
 flowchart TD
-    A[GET /catalog/item/999] --> B[Servlet xử lý]
-    B --> C{Kết quả}
-    C -->|200| D[Response bình thường]
-    C -->|sendError 404| E[Container tìm error-page 404]
-    C -->|Exception chưa được xử lý| F[Container tìm exception mapping]
-    E --> G[ERROR dispatch nội bộ]
+    A[GET /catalog/item/999] --> B[Servlet handles request]
+    B --> C{Result}
+    C -->|200| D[Normal response]
+    C -->|sendError 404| E[Container looks up 404 error-page]
+    C -->|Unhandled exception| F[Container looks up exception mapping]
+    E --> G[Internal ERROR dispatch]
     F --> G
-    G --> H[Render JSP dưới WEB-INF]
-    H --> I[Trả response lỗi cho client]
+    G --> H[Render JSP under WEB-INF]
+    H --> I[Return error response to client]
 ~~~
 
-Trình duyệt tiếp tục thấy URL ban đầu, ví dụ /catalog/item/999, chứ không tự đổi thành /catalog/WEB-INF/views/errors/not-found.jsp. HTTP status của lỗi cần được giữ thích hợp; việc có trang HTML đẹp không được biến 404 thành 200.
+The browser continues to see the original URL, e.g., `/catalog/item/999`, rather than changing to `/catalog/WEB-INF/views/errors/not-found.jsp`. The error HTTP status must remain accurate; rendering a friendly HTML page must not turn a `404` into `200`.
 
-Điều này khác với sendRedirect, vốn yêu cầu browser thực hiện một HTTP request mới và thông thường dùng status thuộc nhóm 3xx.
+This differs from `sendRedirect`, which instructs the browser to make a new HTTP request and normally uses a `3xx` status code.
 
-### 7.2. Thứ tự và phạm vi áp dụng
+### 7.2. Precedence and Scope
 
-Khi có exception chưa được xử lý, container tìm error page phù hợp với kiểu exception theo quy tắc Servlet Specification, bao gồm các kiểu kế thừa phù hợp. Các mapping error-code xử lý lỗi dựa vào status. Hành vi chi tiết khi vừa có exception mapping vừa có status mapping phải được kiểm thử trên phiên bản Servlet/Tomcat đang chạy.
+When an unhandled exception occurs, the container finds the matching error page according to Servlet Specification rules, including matching superclasses where appropriate. `error-code` mappings handle status-based errors. Exact behavior when both exception and status mappings exist should be tested on your running Servlet/Tomcat version.
 
-Ví dụ một IllegalArgumentException không được catch có thể đi tới mapping exception-type java.lang.Exception. Một request gọi sendError(404) sẽ tìm mapping error-code 404. Nếu ứng dụng chưa cấu hình mapping tương ứng, Tomcat có thể sử dụng error response mặc định của container.
+For example, an uncaught `IllegalArgumentException` can match an `exception-type` mapping for `java.lang.Exception`. A request calling `sendError(404)` looks for the `404` `error-code` mapping. If no mapping is configured by the app, Tomcat uses the container's default error response.
 
-Error-page ở WEB-INF/web.xml thuộc phạm vi Context đó. Nó không nhất thiết xử lý mọi lỗi của reverse proxy, Connector hoặc Host, chẳng hạn request không tìm thấy Host/Context, HTTP request line không hợp lệ trước khi chọn ứng dụng, hoặc TLS handshake chưa hoàn tất.
+`error-page` entries in `WEB-INF/web.xml` are scoped to that Context. They do not necessarily handle errors at the reverse proxy, Connector, or Host level—such as requests failing to match a Host/Context, malformed HTTP request lines rejected before selecting an app, or failed TLS handshakes.
 
-### 7.3. sendError và setStatus khác nhau
+### 7.3. sendError vs. setStatus
 
-Để báo một HTTP lỗi và cho phép cơ chế error-page xử lý, Servlet thường gọi sendError:
+To signal an HTTP error and allow `error-page` handling, Servlets normally call `sendError`:
 
 ~~~java
 response.sendError(
@@ -424,9 +424,9 @@ response.sendError(
 return;
 ~~~
 
-sendError đặt trạng thái lỗi và kích hoạt cơ chế lỗi của container nếu điều kiện cho phép. Không tiếp tục ghi response sau sendError.
+`sendError` sets the error status and triggers container error handling if conditions allow. Do not continue writing response output after calling `sendError`.
 
-Ngược lại:
+Conversely:
 
 ~~~java
 response.setStatus(HttpServletResponse.SC_NOT_FOUND);
@@ -434,19 +434,19 @@ response.setContentType("application/json;charset=UTF-8");
 response.getWriter().write("{\"error\":\"not_found\"}");
 ~~~
 
-setStatus chỉ đặt status; nó không tự động yêu cầu container dùng error-page như sendError. Đây là cách hợp lệ để API tự tạo response JSON có status 404.
+`setStatus` only sets the status code; it does not automatically invoke `error-page` like `sendError`. This is valid when an API intentionally builds a custom JSON response with status `404`.
 
-| Thao tác | Ý nghĩa | Có tự gọi error-page không? |
+| Action | Meaning | Automatically Triggers error-page? |
 |---|---|---|
-| sendError(404) | Báo lỗi HTTP cho container | Có thể kích hoạt error-page 404 nếu response chưa commit |
-| setStatus(404) | Đặt status của response hiện tại | Không tự động kích hoạt error-page |
-| sendRedirect("/path") | Yêu cầu client chuyển sang URL khác | Không; tạo redirect response |
-| RequestDispatcher.forward | Dispatch nội bộ tới tài nguyên khác | Không mặc nhiên là error dispatch |
-| Exception chưa được xử lý | Đẩy lỗi lên container | Container có thể tìm exception-type hoặc trang lỗi chung |
+| `sendError(404)` | Reports HTTP error to container | Can trigger `error-page` 404 if response is not committed |
+| `setStatus(404)` | Sets status on current response | Does not automatically trigger `error-page` |
+| `sendRedirect("/path")` | Instructs client to navigate to another URL | No; produces redirect response |
+| `RequestDispatcher.forward` | Internal dispatch to another resource | Not inherently an error dispatch |
+| Unhandled exception | Propagates error to container | Container can match `exception-type` or generic error page |
 
-Không gọi sendError sau khi đã gửi body và commit response. Khi response đã commit, container không thể thay thế status/header bằng trang lỗi như lúc chưa gửi dữ liệu.
+Never call `sendError` after writing a body and committing the response. Once committed, the container cannot cleanly swap headers/status for an error page as it can before output is sent.
 
-### 7.4. Ví dụ Servlet tạo lỗi có kiểm soát
+### 7.4. Example Servlet Producing a Controlled Error
 
 ~~~java
 package com.example.catalog;
@@ -469,9 +469,9 @@ public class MissingItemServlet extends HttpServlet {
 }
 ~~~
 
-Với error-page 404 đã khai báo, GET /catalog/demo/missing sẽ có cơ hội được render qua /WEB-INF/views/errors/not-found.jsp. Nếu không có trang lỗi tùy chỉnh, Tomcat dùng hành vi lỗi mặc định của nó.
+With a `404` `error-page` declared, `GET /catalog/demo/missing` can render `/WEB-INF/views/errors/not-found.jsp`. Without a custom error page, Tomcat falls back to its default error behavior.
 
-Ví dụ JSP lỗi đơn giản, tránh phản chiếu dữ liệu chưa kiểm tra từ request:
+Simple error JSP example that avoids reflecting untrusted request data:
 
 ~~~jsp
 <%@ page contentType="text/html;charset=UTF-8" pageEncoding="UTF-8" %>
@@ -479,36 +479,36 @@ Ví dụ JSP lỗi đơn giản, tránh phản chiếu dữ liệu chưa kiểm 
 <html lang="vi">
 <head>
     <meta charset="UTF-8">
-    <title>Không tìm thấy trang</title>
+    <title>Page Not Found</title>
 </head>
 <body>
-    <h1>404 - Không tìm thấy nội dung</h1>
-    <p>Địa chỉ được yêu cầu không tồn tại hoặc đã thay đổi.</p>
-    <a href="${pageContext.request.contextPath}/">Về trang chủ</a>
+    <h1>404 - Content Not Found</h1>
+    <p>The requested address does not exist or has moved.</p>
+    <a href="${pageContext.request.contextPath}/">Back to Home</a>
 </body>
 </html>
 ~~~
 
-Trang JSP trả nội dung HTML, nhưng status cuối cùng của response vẫn là 404 do cơ chế dispatch lỗi. Nếu cần khẳng định điều này, phải kiểm tra header của response thực tế bằng curl.
+The JSP produces HTML content, yet the final HTTP status remains `404` because of the error dispatch mechanism. Verify this by checking actual response headers with `curl`.
 
-## 8. Request attributes trong ERROR dispatch
+## 8. Request Attributes During ERROR Dispatch
 
-Servlet Specification cung cấp các request attributes giúp error target biết nguyên nhân, status và request gốc. Với Jakarta Servlet, tên attribute có dạng jakarta.servlet.error.*.
+The Servlet Specification provides request attributes allowing error targets to inspect the cause, status, and original request. In Jakarta Servlet, attribute names start with `jakarta.servlet.error.*`.
 
-| Attribute | Nội dung |
+| Attribute | Content |
 |---|---|
-| jakarta.servlet.error.status_code | HTTP status code, thường là Integer |
-| jakarta.servlet.error.request_uri | URI của request ban đầu phát sinh lỗi |
-| jakarta.servlet.error.exception | Đối tượng Throwable nếu có |
-| jakarta.servlet.error.exception_type | Kiểu exception liên quan nếu có |
-| jakarta.servlet.error.message | Thông điệp lỗi nếu có |
-| jakarta.servlet.error.servlet_name | Tên Servlet liên quan tới lỗi nếu xác định được |
+| `jakarta.servlet.error.status_code` | HTTP status code, typically an `Integer` |
+| `jakarta.servlet.error.request_uri` | URI of the original request that triggered the error |
+| `jakarta.servlet.error.exception` | `Throwable` object if present |
+| `jakarta.servlet.error.exception_type` | Associated exception class if present |
+| `jakarta.servlet.error.message` | Error message if present |
+| `jakarta.servlet.error.servlet_name` | Name of the Servlet associated with the error if determined |
 
-Không phải mọi thuộc tính đều có ở mọi trường hợp. Với sendError(404), có thể không có exception object. Với exception phát sinh lúc xử lý request, exception, status và message có thể được container điền theo quy tắc xử lý lỗi.
+Not every attribute is populated in all scenarios. With `sendError(404)`, there may be no exception object. For runtime exceptions during request processing, exception, status, and message can be populated per error-handling rules.
 
-### 8.1. Đọc lỗi bằng RequestDispatcher constants
+### 8.1. Reading Error Info via RequestDispatcher Constants
 
-Nên dùng hằng số của Servlet API thay vì hardcode tên attribute:
+Use Servlet API constants instead of hard-coding attribute names:
 
 ~~~java
 import jakarta.servlet.RequestDispatcher;
@@ -522,13 +522,13 @@ Throwable cause = (Throwable) request.getAttribute(
         RequestDispatcher.ERROR_EXCEPTION);
 ~~~
 
-Trong Tomcat 9, API và tên attribute chuẩn dùng namespace javax.servlet thay cho jakarta.servlet. Nếu code đang chạy trên Tomcat 10.1/11, dùng dependency và namespace Jakarta phù hợp.
+On Tomcat 9, standard APIs and attribute names use `javax.servlet` instead of `jakarta.servlet`. On Tomcat 10.1/11, use matching Jakarta dependencies and namespaces.
 
-### 8.2. Phân biệt ERROR dispatch và REQUEST dispatch
+### 8.2. Distinguishing ERROR Dispatch from REQUEST Dispatch
 
-Một Filter chỉ được ánh xạ cho DispatcherType.REQUEST không nhất thiết chạy lại khi container dispatch lỗi với DispatcherType.ERROR.
+A Filter mapped solely to `DispatcherType.REQUEST` does not necessarily run again when the container performs an error dispatch with `DispatcherType.ERROR`.
 
-Nếu một Filter thực sự cần áp dụng với lỗi, có thể cấu hình dispatcher:
+If a Filter truly needs to run on error dispatches, configure `<dispatcher>`:
 
 ~~~xml
 <filter-mapping>
@@ -539,25 +539,25 @@ Nếu một Filter thực sự cần áp dụng với lỗi, có thể cấu hì
 </filter-mapping>
 ~~~
 
-Ví dụ chỉ minh họa filter-mapping; ứng dụng còn phải khai báo filter tên securityHeaders ở phần filter tương ứng. Thứ tự và loại dispatcher cần được thiết kế rõ nếu Filter có tác dụng thay đổi authentication, tracing, charset hoặc HTTP headers.
+This snippet only shows `filter-mapping`; the application must also declare the `securityHeaders` filter in its `<filter>` section. Ordering and dispatcher types must be carefully designed if Filters modify authentication, tracing, charsets, or HTTP headers.
 
-Không giả định một Filter thông thường tự chạy ở cả forward, include, async và error dispatch. Các dispatcher type này có ý nghĩa khác nhau; cần cấu hình đúng loại mà nghiệp vụ yêu cầu.
+Do not assume an ordinary Filter automatically runs on `FORWARD`, `INCLUDE`, `ASYNC`, and `ERROR` dispatches. Each dispatcher type has distinct semantics; configure exactly the types required.
 
-### 8.3. Tránh lộ stack trace và nội dung request
+### 8.3. Avoiding Stack Trace and Request Data Leaks
 
-Trang lỗi production không nên hiển thị:
+Production error pages must not display:
 
-- Exception stack trace, tên class và package nội bộ.
-- File path trên server, phiên bản thư viện hoặc cấu trúc hệ thống.
-- SQL query, database credentials hoặc giá trị cấu hình.
-- Session ID, access token, cookie hay dữ liệu cá nhân.
-- URI hoặc error message chưa được escape trực tiếp vào HTML.
+- Exception stack traces, internal class names, or package names.
+- Server filesystem paths, library versions, or system layout.
+- SQL queries, database credentials, or configuration values.
+- Session IDs, access tokens, cookies, or personal data.
+- Raw URIs or error messages unescaped directly into HTML.
 
-Trang lỗi nên cung cấp thông báo ngắn, an toàn, hướng dẫn tiếp tục thao tác và một mã tương quan (correlation ID) nếu hệ thống có cơ chế tracing. Log chi tiết ở phía server để vận hành tìm nguyên nhân. Nếu hiển thị request URI, phải HTML-escape để tránh reflected XSS.
+Error pages should display a brief, safe message, instructions on how to proceed, and a correlation ID if tracing is implemented. Log full details server-side for operations to investigate. If displaying the request URI, HTML-escape it to prevent reflected XSS.
 
-## 9. Ví dụ web.xml hoàn chỉnh
+## 9. Complete web.xml Example
 
-Giả sử WAR catalog.war chạy trên Tomcat 10.1. Dưới đây là một deployment descriptor kết hợp welcome file, MIME mapping và trang lỗi:
+Suppose `catalog.war` runs on Tomcat 10.1. Below is a deployment descriptor combining welcome files, MIME mappings, and error pages:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -603,52 +603,52 @@ Giả sử WAR catalog.war chạy trên Tomcat 10.1. Dưới đây là một dep
 </web-app>
 ~~~
 
-Cần có các file tương ứng trong WAR. Nếu trang lỗi JSP chưa được đóng gói, error dispatch có thể tiếp tục lỗi hoặc trả response mặc định. Khi dùng annotation để khai báo Servlet, không nhất thiết phải thêm servlet-mapping vào ví dụ trên, nhưng phải đảm bảo quá trình scan annotation không bị vô hiệu hóa ngoài ý muốn.
+The referenced files must exist inside the WAR. If an error JSP is omitted from packaging, error dispatch can fail again or fall back to the container default. When declaring Servlets via annotations, adding `<servlet-mapping>` in this XML is not strictly necessary, yet ensure annotation scanning has not been unintentionally disabled.
 
-### 9.1. Kịch bản A: mở URL thư mục
+### 9.1. Scenario A: Opening a Directory URL
 
-Giả sử có index.html ở root WAR và docs/index.html:
+Assuming `index.html` at the WAR root and `docs/index.html`:
 
 ~~~text
 GET /catalog/        -> /index.html
 GET /catalog/docs/   -> /docs/index.html
 ~~~
 
-Kết quả chính xác chịu ảnh hưởng bởi mapping, quyền truy cập và sự hiện diện của file. Đây là kết quả mong đợi khi DefaultServlet và welcome-file-list hoạt động bình thường.
+Exact behavior depends on mappings, access controls, and file presence. This is the expected result when `DefaultServlet` and `welcome-file-list` work properly.
 
-### 9.2. Kịch bản B: tải tài nguyên có MIME mapping
+### 9.2. Scenario B: Fetching a Resource with a MIME Mapping
 
-Giả sử có assets/images/banner.webp, response hợp lệ có thể là:
+Assuming `assets/images/banner.webp`, a valid response looks like:
 
 ~~~http
 HTTP/1.1 200 OK
 Content-Type: image/webp
 ~~~
 
-Nếu cùng file được trả với text/html, trình duyệt có thể không hiển thị đúng hình. Kiểm tra tên file, MIME mapping và lớp proxy có thể ghi đè header.
+If the same file is returned as `text/html`, browsers may fail to display the image. Check the filename, MIME mappings, and any proxy layer that could overwrite headers.
 
-### 9.3. Kịch bản C: yêu cầu đường dẫn không tồn tại
+### 9.3. Scenario C: Requesting a Missing Path
 
 ~~~text
-GET /catalog/item/khong-ton-tai
-    -> Servlet/DefaultServlet tạo 404
-    -> Error dispatch tới /WEB-INF/views/errors/not-found.jsp
-    -> Client nhận HTTP 404 cùng HTML thông báo
+GET /catalog/item/non-existent
+    -> Servlet/DefaultServlet generates 404
+    -> Error dispatch to /WEB-INF/views/errors/not-found.jsp
+    -> Client receives HTTP 404 with friendly HTML message
 ~~~
 
-Lưu ý: nếu ứng dụng hoặc framework tự tạo HTML/JSON response với setStatus(404) thay vì sendError, cơ chế error-page của Tomcat không bắt buộc chạy.
+Note: if an application or framework writes its own HTML/JSON response using `setStatus(404)` instead of `sendError`, Tomcat's `error-page` dispatch will not necessarily run.
 
-### 9.4. Kịch bản D: exception chưa được xử lý
+### 9.4. Scenario D: Unhandled Exception
 
-Một Servlet phát sinh exception không được catch, response chưa commit, Tomcat tìm mapping exception-type phù hợp. Với ví dụ trên, mapping java.lang.Exception có thể render unexpected.jsp. Điều này khác với một Servlet tự bắt exception rồi trả JSON 500; trong trường hợp đã bắt và ghi response, container không tự dispatch lại tới JSP.
+When a Servlet throws an uncaught exception while the response is still uncommitted, Tomcat searches for a matching `exception-type` mapping. In the example above, `java.lang.Exception` renders `unexpected.jsp`. Unlike a Servlet that catches exceptions itself and writes JSON 500, once a response is written, the container does not automatically re-dispatch to an error JSP.
 
-## 10. Những giới hạn khi dùng error-page
+## 10. Limitations When Using error-page
 
-### 10.1. Response đã commit
+### 10.1. Committed Responses
 
-Trong Servlet, header và status chỉ có thể thay đổi trước khi response đã commit. Response có thể commit khi buffer đầy, flushBuffer được gọi hoặc dữ liệu bắt đầu được gửi theo cơ chế container.
+In Servlets, headers and status can only be modified before the response is committed. A response commits when the buffer fills, `flushBuffer` is called, or output begins streaming per container rules.
 
-Ví dụ không nên làm:
+Example of what not to do:
 
 ~~~java
 response.setContentType("text/plain;charset=UTF-8");
@@ -657,54 +657,54 @@ response.flushBuffer();
 response.sendError(500);
 ~~~
 
-Sau flushBuffer, response đã commit; sendError sẽ không thể thay thế status/response bình thường và có thể gây IllegalStateException. Vì vậy, hãy kiểm tra điều kiện lỗi quan trọng trước khi stream dữ liệu lớn, hoặc thiết kế giao thức xử lý lỗi trong luồng đang truyền.
+After `flushBuffer`, the response is committed; `sendError` cannot cleanly replace headers/status and may throw `IllegalStateException`. Therefore, check critical error conditions before streaming large bodies, or design an error-signaling protocol appropriate for streaming responses.
 
-### 10.2. Lỗi trong chính trang lỗi
+### 10.2. Errors Inside the Error Page Itself
 
-Nếu not-found.jsp tham chiếu một CSS/JS không tồn tại, trang lỗi vẫn có thể render nhưng giao diện thiếu tài nguyên. Nghiêm trọng hơn, nếu JSP lỗi có exception do gọi database hoặc truy cập session không hợp lệ, ứng dụng có thể lặp lỗi hoặc rơi về error response của container.
+If `not-found.jsp` references missing CSS/JS, the error page still renders though styling/scripts break. Worse, if the error JSP itself throws an exception querying a database or accessing an invalid session, the application can loop on errors or fall back to container error output.
 
-Giữ trang lỗi đơn giản:
+Keep error pages simple:
 
-- Không phụ thuộc database, session hay service bên ngoài để render nội dung cơ bản.
-- Dùng HTML/JSP tối giản, có thể inline một ít CSS khi cần.
-- Hạn chế EL truy cập đối tượng phức tạp có thể tạo exception.
-- Đảm bảo đường dẫn tài nguyên công khai được tính từ context path.
-- Kiểm thử trang lỗi ngay cả khi ứng dụng mất kết nối database.
+- Do not depend on databases, sessions, or external services to render basic content.
+- Use minimal HTML/JSP, inlining small CSS snippets if helpful.
+- Avoid EL traversing complex objects that might throw exceptions.
+- Compute public asset paths relative to the context path.
+- Test error pages even when the application has lost database connectivity.
 
-### 10.3. Lỗi tại proxy, Connector và ngoài Context
+### 10.3. Errors at Proxies, Connectors, and Outside the Context
 
-Nếu Nginx hoặc load balancer trả 502/503 trước khi request đến Tomcat, error-page trong WAR không xử lý được response đó. Tương tự, nếu Tomcat không xác định được Context phù hợp hoặc request bị từ chối trước giai đoạn ứng dụng, cấu hình web.xml của ứng dụng có thể không được áp dụng.
+If Nginx or a load balancer returns `502`/`503` before reaching Tomcat, `error-page` inside the WAR cannot handle that response. Likewise, if Tomcat cannot identify a matching Context or rejects a request prior to dispatching to the application, `web.xml` error rules do not apply.
 
-Tomcat có ErrorReportValve để kiểm soát error report ở cấp container/Host. Cơ chế này khác với error-page của từng web application. Không coi việc cấu hình 404.jsp trong catalog.war là cách thay đổi mọi trang lỗi của toàn server.
+Tomcat offers `ErrorReportValve` to control error reporting at the container/Host level. That is separate from per-webapp `error-page` mappings. Do not assume adding `404.jsp` inside `catalog.war` changes error pages server-wide.
 
-### 10.4. Lỗi của REST API không nhất thiết là HTML
+### 10.4. REST API Errors Should Not Default to HTML
 
-Error-page JSP phù hợp cho giao diện browser. Với REST API, client có thể mong đợi application/json hoặc application/problem+json ngay cả khi status là 404 hay 500.
+JSP error pages suit browser-facing pages. REST API clients usually expect `application/json` or `application/problem+json` even on `404` or `500` responses.
 
-Trong trường hợp đó, nên thiết kế exception handling ở tầng API/framework để trả error representation phù hợp. Ví dụ controller có thể dùng setStatus(404), Content-Type application/json và một body JSON nhất quán; không bắt buộc chuyển lỗi API vào JSP toàn cục.
+In those cases, design exception handling at the API/framework layer to return the right error representation. For example, controllers can use `setStatus(404)`, `Content-Type: application/json`, and a consistent JSON body instead of falling into a global HTML error JSP.
 
-Nếu một ứng dụng có cả giao diện HTML và REST API, cần thiết kế rõ hành vi theo route, Accept header và kiểu lỗi. Tránh một error-page HTML mặc định làm client JSON parse thất bại.
+If a single app serves both HTML UI and REST APIs, define clear behavior per route, `Accept` header, and error type. Avoid letting a default HTML `error-page` break JSON clients.
 
-## 11. Quy trình smoke test bằng curl
+## 11. Smoke Test Procedure with curl
 
-Giả sử Tomcat đang chạy ở localhost:8080, ứng dụng catalog.war đã deploy thành /catalog và WAR chứa các file trong ví dụ.
+Assume Tomcat listens on `localhost:8080`, `catalog.war` is deployed at `/catalog`, and the WAR contains the example files.
 
-### 11.1. Welcome file
+### 11.1. Welcome File
 
 ~~~sh
 curl -i http://localhost:8080/catalog/
 curl -i http://localhost:8080/catalog/docs/
 ~~~
 
-Kết quả mong đợi: response 200 cùng nội dung index.html hoặc tài nguyên welcome được cấu hình. Nếu request bị redirect thêm dấu /, dùng curl -i -L để theo dõi các bước redirect.
+Expected result: `200` response with `index.html` or the configured welcome resource. If redirected to add a trailing slash, use `curl -i -L` to follow redirects.
 
 ~~~sh
 curl -i -L http://localhost:8080/catalog
 ~~~
 
-Không chỉ kiểm tra status; hãy kiểm tra nội dung trả về thực sự là trang mong đợi.
+Check not only the status code, but also that the returned body is actually the expected page.
 
-### 11.2. MIME type
+### 11.2. MIME Type
 
 ~~~sh
 curl -I http://localhost:8080/catalog/assets/css/site.css
@@ -713,119 +713,119 @@ curl -I http://localhost:8080/catalog/assets/images/banner.webp
 curl -I http://localhost:8080/catalog/public/sample.csv
 ~~~
 
-Kiểm tra Content-Type. Với CSS cần text/css; WEBP cần image/webp; CSV theo mapping ví dụ là text/csv. Response của Servlet sinh động vẫn phải được kiểm tra riêng vì không tự phụ thuộc mime-mapping theo extension.
+Inspect `Content-Type`. CSS should be `text/css`; WEBP should be `image/webp`; CSV per the sample mapping is `text/csv`. Dynamic Servlet responses must also be checked individually since they do not automatically follow extension-based `mime-mapping`.
 
-Để kiểm tra nội dung và header đồng thời:
+To inspect both headers and body:
 
 ~~~sh
 curl -i http://localhost:8080/catalog/assets/css/site.css
 ~~~
 
-### 11.3. Error-page 404
+### 11.3. Error-Page 404
 
 ~~~sh
-curl -i http://localhost:8080/catalog/khong-co-trang-nay
+curl -i http://localhost:8080/catalog/non-existent-page
 curl -i http://localhost:8080/catalog/demo/missing
 ~~~
 
-Kết quả mong đợi: HTTP status 404, body là trang lỗi tùy chỉnh nếu request đi qua Context catalog và mapping 404 được áp dụng.
+Expected result: HTTP `404` status with the custom error page body when the request reaches Context `catalog` and the `404` mapping applies.
 
-### 11.4. Error-page 500
+### 11.4. Error-Page 500
 
-Tạo một endpoint kiểm thử trong môi trường staging có thể chủ động phát sinh exception chưa được xử lý hoặc gọi sendError(500), rồi kiểm tra:
+Create a test endpoint in staging that deliberately throws an unhandled exception or calls `sendError(500)`, then test:
 
 ~~~sh
 curl -i http://localhost:8080/catalog/demo/fail
 ~~~
 
-Kết quả mong đợi: status 500, trang lỗi được render, không có stack trace hoặc secret trong HTML. Không công khai endpoint cố ý gây lỗi trên production.
+Expected result: status `500`, error page rendered, zero stack traces or secrets in HTML. Never expose an intentional failure endpoint in production.
 
-### 11.5. Kiểm tra file nội bộ WEB-INF
+### 11.5. Checking Protected WEB-INF Files
 
 ~~~sh
 curl -i http://localhost:8080/catalog/WEB-INF/web.xml
 curl -i http://localhost:8080/catalog/WEB-INF/views/errors/not-found.jsp
 ~~~
 
-Client không được nhận nội dung file WEB-INF. Thông thường Tomcat trả 404; nếu ứng dụng có trang lỗi 404 tùy chỉnh, response có thể hiển thị giao diện lỗi nhưng tuyệt đối không được lộ source XML hoặc JSP.
+Clients must never receive `WEB-INF` file contents. Normally Tomcat returns `404`; if the app uses a custom `404` page, the response may show that error UI, yet must never leak XML or JSP source.
 
-## 12. Troubleshooting theo triệu chứng
+## 12. Symptom-Based Troubleshooting
 
-| Triệu chứng | Nguyên nhân cần xem xét | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| /catalog/ trả 404 | Không có welcome file, mapping không khớp hoặc Context chưa deploy | Kiểm tra tên WAR/context path, log deploy, welcome-file-list và file trong WAR |
-| /catalog/index.html chạy nhưng /catalog/ không chạy | Welcome file thiếu/sai tên hoặc servlet mapping đặc biệt | Kiểm tra web.xml có được nạp, lỗi schema và danh sách welcome |
-| /docs/ chạy trên Windows nhưng 404 trên Linux | Khác biệt chữ hoa/chữ thường của filename/path | So sánh tên trong WAR và tên welcome-file chính xác |
-| Truy cập thư mục xuất hiện danh sách file | DefaultServlet directory listings được bật | Tắt listings trong production và dùng welcome page hoặc route rõ ràng |
-| CSS URL trả 200 nhưng không áp dụng style | Content-Type không phải text/css hoặc body trả HTML | Kiểm tra MIME mapping, Servlet mapping và error-page trả HTML |
-| Browser chặn JavaScript vì MIME | JS file được trả text/html hoặc một kiểu không phù hợp | Kiểm tra status/body, Content-Type và X-Content-Type-Options |
-| Trang JSP sai dấu tiếng Việt | Page encoding, source file encoding hoặc response charset không khớp | Cấu hình pageEncoding và contentType UTF-8, kiểm tra file nguồn |
-| File WEBP không hiển thị | MIME mapping thiếu/sai hoặc file không đúng định dạng | Kiểm tra Content-Type, extension và nội dung thật |
-| getMimeType trả null | Extension chưa được map | Bổ sung mime-mapping hoặc chọn loại mặc định phù hợp tại ứng dụng |
-| Lỗi 404 vẫn dùng giao diện mặc định | error-page không được nạp hoặc lỗi xảy ra ngoài Context | Kiểm tra WEB-INF/web.xml, log deploy và proxy/Host |
-| Servlet đặt status 404 nhưng không hiện JSP lỗi | Gọi setStatus thay vì sendError | Quyết định app tự trả body hay để container xử lý qua sendError |
-| Exception không vào unexpected.jsp | Mapping exception không khớp, exception đã catch hoặc response đã commit | Kiểm tra cause chain, log, error-page và thời điểm ghi body |
-| Lỗi 500 dẫn tới một lỗi JSP khác | Error page phụ thuộc DB/session, thiếu JSP/taglib hoặc sai EL | Dùng trang lỗi tối giản, không phụ thuộc hệ thống đang lỗi |
-| JSON client nhận HTML 404 | Error-page HTML áp dụng cho route API | Tạo error handling JSON riêng tại API |
-| File dưới WEB-INF bị tải trực tiếp | Cấu hình phát tài nguyên không an toàn hoặc endpoint tùy chỉnh đọc file | Rà soát DefaultServlet, mapping, path traversal và quyền truy cập |
-| Header trả 200 cho trang lỗi | Servlet ghi HTML rồi không đặt status phù hợp, hoặc redirect sai | Dùng status phù hợp, kiểm tra bằng curl -i |
+| `/catalog/` returns 404 | Missing welcome file, mismatched mapping, or Context failed to deploy | Check WAR/context path, deploy logs, `welcome-file-list`, and WAR contents |
+| `/catalog/index.html` works yet `/catalog/` fails | Missing/misnamed welcome file or custom servlet mapping | Verify `web.xml` loaded without schema errors and check welcome list |
+| `/docs/` works on Windows yet 404s on Linux | Filename/path letter-case mismatch | Compare exact case in WAR against `welcome-file` |
+| Visiting folder shows file list | `DefaultServlet` directory `listings` enabled | Disable `listings` in production and provide welcome page or explicit route |
+| CSS URL returns 200 yet styles do not apply | `Content-Type` is not `text/css` or body contains HTML | Check MIME mapping, Servlet mapping, and HTML error pages |
+| Browser blocks JS due to MIME error | JS file served as `text/html` or wrong type | Inspect status/body, `Content-Type`, and `X-Content-Type-Options` |
+| JSP garbles Vietnamese diacritics | `pageEncoding`, source file encoding, or response charset mismatch | Configure `pageEncoding` and `contentType` as UTF-8; verify source encoding |
+| WEBP image fails to display | Missing/wrong MIME mapping or invalid image file | Check `Content-Type`, extension, and actual file content |
+| `getMimeType` returns null | Extension not mapped | Add `mime-mapping` or pick an explicit application fallback |
+| 404 still renders container default page | `error-page` not loaded or failure happened outside Context | Inspect `WEB-INF/web.xml`, deploy logs, and proxy/Host |
+| Servlet sets 404 yet error JSP does not appear | Called `setStatus` instead of `sendError` | Decide whether the app writes its own body or uses `sendError` |
+| Exception skips `unexpected.jsp` | Mismatched exception type, caught exception, or committed response | Inspect cause chain, logs, `error-page`, and when body was written |
+| 500 error triggers secondary JSP failure | Error page depends on DB/session, missing taglib, or bad EL | Use minimal error page free of failing dependencies |
+| JSON client receives HTML 404 | HTML `error-page` applied to API routes | Implement dedicated JSON error handling for APIs |
+| Files under `WEB-INF` downloadable directly | Insecure static serving setup or custom file-reading endpoint | Audit `DefaultServlet`, mappings, path traversal, and permissions |
+| Error page returns HTTP 200 | Servlet wrote error HTML without setting status, or bad redirect | Set proper status and verify with `curl -i` |
 
-Khi xử lý sự cố, ghi lại request URL, Host, context path, request method, status, Content-Type, web.xml đã deploy, Servlet mapping và log Catalina. Không ghi nguyên body chứa dữ liệu nhạy cảm vào log để điều tra một lỗi định tuyến đơn giản.
+During incidents, record request URL, Host, context path, HTTP method, status, `Content-Type`, deployed `web.xml`, Servlet mappings, and Catalina logs. Do not log raw bodies containing sensitive data merely to debug a simple routing mistake.
 
-## 13. Các lưu ý khi triển khai production
+## 13. Production Deployment Considerations
 
-### 13.1. Phân biệt cấu hình cấp container và cấp ứng dụng
+### 13.1. Container-Level vs. Application-Level Configuration
 
-Tomcat có conf/web.xml làm default web configuration, bao gồm DefaultServlet, JSP Servlet và một số mapping MIME/welcome thông dụng. Mỗi WAR có thể khai báo WEB-INF/web.xml riêng để cấu hình theo ứng dụng.
+Tomcat uses `conf/web.xml` as its default web configuration, defining `DefaultServlet`, JSP Servlet, and common MIME/welcome mappings. Each WAR can define its own `WEB-INF/web.xml` for application-specific behavior.
 
-Việc sửa conf/web.xml ảnh hưởng nhiều ứng dụng chạy trên cùng instance. Do đó, các quy tắc welcome, MIME và error page mang tính nghiệp vụ nên ưu tiên đặt trong WAR. Chỉ điều chỉnh default toàn cục khi có chính sách vận hành chung và đã đánh giá tác động đến tất cả Context.
+Modifying `conf/web.xml` affects every application running on that instance. Therefore, business-specific welcome, MIME, and error-page rules belong in the WAR. Adjust global defaults only under a shared operational policy after evaluating impact across all Contexts.
 
-### 13.2. MIME và cache
+### 13.2. MIME Types and Caching
 
-Static resource thường có thể được cache, còn trang lỗi hoặc response có dữ liệu riêng cần chính sách cache phù hợp. MIME mapping không tự quyết định Cache-Control, ETag hay thời hạn cache.
+Static resources can usually be cached, whereas error pages or responses containing private data need tailored caching rules. MIME mappings do not automatically set `Cache-Control`, `ETag`, or cache lifetimes.
 
-Nếu dùng CDN hoặc reverse proxy, hãy kiểm tra response header từ phía client ngoài cùng, không chỉ response trực tiếp từ Tomcat. Proxy có thể thay đổi Content-Type, Cache-Control, error page hoặc HTTP status.
+When using a CDN or reverse proxy, verify headers from the outermost client vantage point, not only direct Tomcat responses. Proxies can alter `Content-Type`, `Cache-Control`, error pages, or HTTP status codes.
 
-### 13.3. Không biến error-page thành kênh phát tán lỗi
+### 13.3. Do Not Turn error-page into a Vulnerability Channel
 
-Trang lỗi có thể bị kích hoạt bởi input tùy ý của client. Không đưa exception message hay stack trace vào HTML rồi tin rằng chúng an toàn. Những chuỗi chứa ký tự HTML đặc biệt cần được escape nếu thật sự cần hiển thị.
+Error pages can be triggered by arbitrary client input. Never dump raw exception messages or stack traces into HTML assuming they are harmless. Any dynamic strings containing special HTML characters must be escaped if shown at all.
 
-Ngoài ra, error-page không phải lớp authorization. Một request không được phép nên nhận status thích hợp như 401/403 và chỉ hiển thị thông báo tổng quát; không tiết lộ sự tồn tại của tài nguyên riêng tư hoặc thông tin tài khoản khác.
+Moreover, `error-page` is not an authorization layer. Unauthorized requests must receive appropriate statuses such as `401`/`403` with generic messages; do not leak the existence of private resources or other accounts' details.
 
-### 13.4. Hợp nhất quy ước URL với proxy
+### 13.4. Aligning URL Conventions with Proxies
 
-Nếu reverse proxy gắn prefix hoặc bỏ prefix trước khi chuyển tới Tomcat, đường dẫn URL bên ngoài có thể khác context path mà Servlet thấy. Khi cấu hình link tới CSS, JS và trang chủ trong JSP lỗi, cần kiểm tra external URL thực tế và các forwarded headers đáng tin cậy.
+If a reverse proxy adds or strips a path prefix before forwarding to Tomcat, the external URL path can differ from the Servlet's context path. When building links to CSS, JS, and home pages in error JSPs, verify real external URLs and trusted forwarded headers.
 
-Không tự lấy header X-Forwarded-* từ Internet để xây URL bảo mật nếu proxy chưa lọc và xác thực header đó. Cấu hình proxy mapping cần đồng bộ với Tomcat RemoteIpValve/ForwardedHeader strategy của framework khi sử dụng.
+Never blindly trust `X-Forwarded-*` headers coming from the public Internet unless the proxy strips and re-populates them reliably. Align proxy path rewriting with Tomcat's `RemoteIpValve` or framework forwarded-header handling when used.
 
-## 14. Checklist trước khi phát hành
+## 14. Pre-Release Checklist
 
-1. WAR có WEB-INF/web.xml hợp lệ và phù hợp phiên bản Servlet của Tomcat.
-2. Welcome-file-list được khai báo theo thứ tự mong muốn; file hoặc Servlet mapping thực sự tồn tại.
-3. Đường dẫn trong welcome-file không có leading slash hoặc URL tuyệt đối.
-4. Trang đầu hoạt động với cả /context/ và đường dẫn thư mục con nếu cần.
-5. DefaultServlet không bị API mapping chiếm nhầm URL tài nguyên tĩnh.
-6. MIME mapping có các extension ứng dụng sử dụng, như webp, svg, csv hoặc font.
-7. Servlet tự tạo JSON/HTML/binary đặt Content-Type đúng; text có charset phù hợp.
-8. JSP thống nhất pageEncoding và response charset UTF-8.
-9. Cấu hình error-page cho các lỗi browser quan trọng; status không bị đổi thành 200.
-10. Error JSP nằm dưới WEB-INF và không phụ thuộc database hay service ngoài.
-11. REST API trả error representation tương thích với client, không vô tình nhận HTML từ trang lỗi.
-12. Response không bị commit trước khi gọi sendError hoặc xử lý exception.
-13. Kiểm tra status, Content-Type và body bằng curl; kiểm tra header thực tế qua proxy nếu có.
-14. Chặn truy cập trực tiếp tới WEB-INF; tắt directory listing không cần thiết.
-15. Không lộ stack trace, file path, token hoặc dữ liệu cá nhân trên trang lỗi.
-16. Có log và correlation ID đủ để vận hành truy vết lỗi mà không tiết lộ dữ liệu ra client.
+1. WAR includes a valid `WEB-INF/web.xml` matching Tomcat's Servlet version.
+2. `welcome-file-list` lists entries in desired order; target files or Servlet mappings actually exist.
+3. `welcome-file` paths have no leading slash or absolute URLs.
+4. Landing page works for `/context/` and subdirectories where applicable.
+5. `DefaultServlet` is not shadowed for static assets by overly broad API mappings.
+6. MIME mappings cover all extensions used by the app, such as `webp`, `svg`, `csv`, or fonts.
+7. Servlets emitting JSON/HTML/binary set proper `Content-Type`; text responses set the right charset.
+8. JSPs consistently use UTF-8 for both `pageEncoding` and response charset.
+9. `error-page` mappings cover critical browser errors; status codes are not converted to `200`.
+10. Error JSPs live under `WEB-INF` and do not depend on databases or external services.
+11. REST APIs return client-compatible error representations rather than HTML error pages.
+12. Responses are not committed prior to calling `sendError` or propagating exceptions.
+13. Verified status, `Content-Type`, and body with `curl`; checked final headers through proxies if present.
+14. Direct access to `WEB-INF` is blocked; unnecessary directory listings are disabled.
+15. Error pages expose no stack traces, file paths, tokens, or personal data.
+16. Server logs and correlation IDs allow operators to trace failures without leaking details to clients.
 
-## 15. Kết luận
+## 15. Conclusion
 
-Welcome file, MIME type và error-page đều nằm ở ranh giới giữa cấu hình Servlet và hành vi HTTP của Tomcat. Welcome-file-list xác định tài nguyên được thử khi URL trỏ tới thư mục; DefaultServlet và JSP Servlet xử lý tài nguyên theo mapping; MIME mapping giúp client hiểu body được gửi; error-page chuyển lỗi vào trang hoặc Servlet nội bộ khi response vẫn có thể được xử lý.
+Welcome files, MIME types, and `error-page` mappings sit right at the boundary between Servlet configuration and Tomcat's HTTP behavior. `welcome-file-list` determines which resource is tried for directory URLs; `DefaultServlet` and JSP Servlet process resources by mapping; MIME mappings inform clients how to interpret response bodies; and `error-page` dispatches failures internally when responses can still be handled.
 
-Điểm quan trọng nhất là phân biệt **có file** với **được mapping tới file**, phân biệt **MIME type** với **character encoding**, và phân biệt **sendError** với **setStatus**. Khi thiết kế trang lỗi, giữ status chính xác, dùng ERROR dispatch có kiểm soát, hạn chế phụ thuộc vào những thành phần có thể đang gặp sự cố và không công khai dữ liệu nội bộ.
+The crucial distinctions are **file existence** vs. **mapped routing**, **MIME type** vs. **character encoding**, and **sendError** vs. **setStatus**. When designing error handling, preserve accurate status codes, use controlled `ERROR` dispatches, minimize dependencies on subsystems that may themselves be failing, and never expose internal data.
 
-Một web application đóng gói WAR đúng chuẩn nên có welcome page rõ ràng, media type đúng cho static resource, JSP dùng UTF-8 và cơ chế xử lý lỗi nhất quán giữa trình duyệt, API, Tomcat và reverse proxy. Hãy xác minh bằng request thực trước khi triển khai production.
+A well-packaged WAR should provide clear welcome pages, proper media types for static resources, UTF-8 JSPs, and consistent error handling across browsers, APIs, Tomcat, and reverse proxies. Always verify behavior with real HTTP requests before going to production.
 
-## 16. Tài liệu tham khảo chính thức
+## 16. Official References
 
 - Apache Tomcat 10.1 - Default Servlet Reference: https://tomcat.apache.org/tomcat-10.1-doc/default-servlet.html
 - Apache Tomcat 10.1 - Application Developer's Guide, Deployment: https://tomcat.apache.org/tomcat-10.1-doc/appdev/deployment.html

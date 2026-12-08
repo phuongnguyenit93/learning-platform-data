@@ -1,127 +1,127 @@
-# Giữ cấu hình kiểm tra nhất quán giữa các môi trường
+# Keeping Check Configuration Consistent Across Environments
 
-> **Chương:** Cổng chất lượng  
-> **Học phần:** CODE_QUALITY_FUNDAMENTALS — Hiểu những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không.
+> **Chapter:** Quality Gates  
+> **Module:** CODE_QUALITY_FUNDAMENTALS — Understand the attributes that determine whether source code is reliable, understandable, and changeable.
 
-Một lập trình viên chạy test trên máy cá nhân và nhận kết quả xanh. Pull request được đẩy lên CI, nhưng CI báo lỗi định dạng, một bài test thất bại và một dependency có cảnh báo bảo mật. Sau vài lần thử, nhóm phát hiện máy cá nhân dùng JDK khác, IDE áp dụng một bộ quy tắc riêng, còn CI chạy scanner với cấu hình mới hơn. Cùng một commit nhưng **hai môi trường đang đánh giá hai bộ điều kiện khác nhau**.
+A developer runs tests on their local machine and gets a green result. The pull request is pushed to CI, but CI reports a formatting error, a test fails, and a dependency triggers a security warning. After a few attempts, the team discovers the local machine uses a different JDK, the IDE applies a personal ruleset, and CI runs a scanner with a newer configuration. It is the exact same commit, yet **two environments are evaluating two different sets of conditions**.
 
-Đây là vấn đề về **độ nhất quán của cấu hình kiểm tra**. Một quality gate chỉ đáng tin khi người phát triển, CI và các môi trường xác minh dùng cùng những quy tắc, phiên bản công cụ, phạm vi kiểm tra và cách diễn giải kết quả đã được thống nhất. Nếu mỗi nơi có một bộ điều kiện khác nhau, kết quả xanh ở một môi trường không bảo đảm thay đổi sẽ vượt qua môi trường tiếp theo.
+This is the issue of **check configuration consistency**. A quality gate is only trustworthy when developers, CI, and verification environments use the same agreed rules, tool versions, check scopes, and result interpretations. If every place has its own set of conditions, a green result in one environment does not ensure the change will pass the next.
 
-Mục tiêu không phải ép mọi máy tính có cùng phần cứng, hệ điều hành hay dữ liệu. Mục tiêu là làm rõ **những kiểm tra nào phải có cùng ý nghĩa**, những khác biệt môi trường nào được phép, và cách phát hiện khi cấu hình bị lệch.
+The goal is not forcing every machine to have identical hardware, operating systems, or data. The goal is clarifying **which checks must share the same meaning**, which environmental differences are permitted, and how to detect when configurations drift.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt cấu hình kiểm tra, cấu hình chạy ứng dụng và cấu hình riêng của từng môi trường.
-- Nhận diện drift ở JDK, build tool, ruleset, scanner, dependency, biến môi trường và phạm vi test.
-- Đặt cấu hình kiểm tra trong mã nguồn, cố định phiên bản và dùng chung task giữa local với CI.
-- Thiết kế quality gate có trạng thái rõ ràng khi kiểm tra thất bại hoặc không thể chạy.
-- Xử lý khác biệt có chủ đích mà không làm suy yếu cổng chất lượng.
-- Xác minh tính tái lập của kết quả và ghi nhận ngoại lệ có người sở hữu, lý do và thời hạn.
+- Distinguish check configuration, application runtime configuration, and environment-specific configuration.
+- Identify drift in JDKs, build tools, rulesets, scanners, dependencies, environment variables, and test scopes.
+- Store check configuration in source control, pin versions, and share tasks between local and CI.
+- Design quality gates with clear statuses when checks fail or cannot run.
+- Manage intentional differences without weakening quality gates.
+- Verify result reproducibility and record exceptions with an owner, rationale, and expiration date.
 
-## 1. Vì sao cùng một commit có thể cho kết quả khác?
+## 1. Why Can the Same Commit Yield Different Results?
 
-Một quy trình kiểm tra phần mềm có nhiều thành phần:
+A software verification process involves many components:
 
-- **Toolchain:** JDK, Gradle/Maven, compiler và plugin.
-- **Quy tắc:** formatter, linter, static analysis, test coverage, dependency scan.
-- **Phạm vi:** module, source set, loại test, file được loại trừ.
-- **Đầu vào:** dependency đã resolve, cấu hình, biến môi trường, dữ liệu test.
-- **Môi trường thực thi:** hệ điều hành, locale, timezone, filesystem, database và dịch vụ ngoài.
-- **Chính sách kết quả:** ngưỡng pass/fail, cách xử lý lỗi scanner, suppression và ngoại lệ.
+- **Toolchain:** JDK, Gradle/Maven, compiler, and plugins.
+- **Rules:** formatter, linter, static analysis, test coverage, dependency scan.
+- **Scope:** modules, source sets, test types, excluded files.
+- **Inputs:** resolved dependencies, configuration, environment variables, test data.
+- **Execution environment:** operating system, locale, timezone, filesystem, database, and external services.
+- **Result policy:** pass/fail thresholds, scanner error handling, suppressions, and exceptions.
 
-Nếu bất kỳ thành phần nào thay đổi mà không được quản lý, hai lần chạy có thể không còn tương đương.
+If any component changes unmanaged, two runs may no longer be equivalent.
 
-| Khác biệt | Hậu quả có thể thấy |
+| Difference | Observable Consequence |
 | --- | --- |
-| Local dùng JDK 17, CI dùng JDK 21 | Compiler, API có sẵn, cảnh báo và hành vi runtime có thể khác |
-| IDE dùng formatter riêng, CI dùng ruleset trong repository | Code format xanh trong IDE nhưng fail trên CI |
-| Local bỏ qua integration test, CI chạy đầy đủ | “Test xanh” ở local không bao phủ cùng phạm vi |
-| Dependency không khóa phiên bản | Hai lần build có thể resolve graph khác nhau |
-| Scanner local và CI khác phiên bản hoặc database | Số finding và phân loại thay đổi |
-| Test dựa vào timezone mặc định | Kết quả có thể khác theo máy hoặc thời điểm chạy |
-| CI bỏ qua lỗi khi scanner không truy cập được dịch vụ | Pipeline có thể báo xanh dù chưa kiểm tra được |
+| Local uses JDK 17, CI uses JDK 21 | Compiler, available APIs, warnings, and runtime behavior may differ |
+| IDE uses personal formatter, CI uses repository ruleset | Formatting passes in IDE yet fails on CI |
+| Local skips integration tests, CI runs full suite | Local "green tests" do not cover the same scope |
+| Unpinned dependency versions | Two builds may resolve different dependency graphs |
+| Local and CI scanners differ in version or database | Finding counts and classifications shift |
+| Tests rely on default timezone | Results may vary by machine or execution time |
+| CI ignores errors when scanner cannot reach service | Pipeline may report green despite failing to check |
 
-**Cùng commit không đồng nghĩa cùng điều kiện kiểm tra.** Muốn tin vào quality gate, phải biết điều kiện nào đã được giữ ổn định và điều kiện nào có chủ đích thay đổi.
+**Same commit does not mean same check conditions.** To trust a quality gate, you must know which conditions are held stable and which vary intentionally.
 
-## 2. Phân biệt ba loại cấu hình
+## 2. Distinguishing Three Types of Configuration
 
-Không phải mọi cấu hình phải giống nhau giữa local, CI, staging và production. Trước tiên cần phân biệt:
+Not every setting should match across local, CI, staging, and production. First, distinguish:
 
-| Loại cấu hình | Ví dụ | Cách quản lý |
+| Configuration Type | Examples | How to Manage |
 | --- | --- | --- |
-| **Cấu hình kiểm tra** | JDK dùng để build, ruleset, test task, coverage threshold, scanner version | Nên được chia sẻ và quản lý phiên bản |
-| **Cấu hình ứng dụng theo môi trường** | URL database, endpoint dịch vụ, feature flag, thông tin kết nối | Khác nhau theo môi trường nhưng phải có schema và quy tắc kiểm tra rõ |
-| **Cấu hình hạ tầng thực thi** | CPU, bộ nhớ, hệ điều hành, runner, container runtime | Có thể khác; cần khai báo và kiểm soát ảnh hưởng |
+| **Check configuration** | Build JDK, rulesets, test tasks, coverage thresholds, scanner versions | Should be shared and version-controlled |
+| **Environment-specific application config** | Database URLs, service endpoints, feature flags, connection details | Varies per environment, yet must have clear schema and validation rules |
+| **Execution infrastructure config** | CPU, memory, OS, runners, container runtime | May differ; must be declared and its impact controlled |
 
-Ví dụ:
+For example:
 
-- Formatter và quy tắc static analysis phải nhất quán giữa IDE/CLI/CI.
-- URL database trong local và staging có thể khác, nhưng cả hai cần đáp ứng hợp đồng schema và quyền truy cập phù hợp.
-- Local có thể chạy một bộ test nhanh để phản hồi sớm; CI vẫn phải chạy bộ test bắt buộc đầy đủ trước khi merge.
-- Production có thể dùng cấu hình bảo mật nghiêm ngặt hơn local, nhưng không nên dùng một profile làm tắt kiểm tra đầu vào mà ứng dụng cần trong mọi môi trường.
+- Formatters and static analysis rules must match across IDE/CLI/CI.
+- Database URLs in local and staging may differ, yet both must satisfy schema contracts and proper access controls.
+- Local may run a fast subset of tests for early feedback; CI must still run the full required suite before merge.
+- Production may enforce stricter security settings than local, yet should never use a profile that disables input validation needed across all environments.
 
-**Nhất quán không có nghĩa là mọi giá trị phải giống hệt nhau.** Nó có nghĩa cùng một quy tắc được diễn giải nhất quán và các khác biệt có chủ đích được công khai.
+**Consistency does not mean identical values everywhere.** It means the same rules are interpreted consistently and intentional differences are declared explicitly.
 
-## 3. Xác định “nguồn sự thật” cho quality gate
+## 3. Establishing a "Source of Truth" for Quality Gates
 
-Nếu quy tắc được khai báo riêng trong IDE, script cá nhân, CI và wiki, sớm muộn các bản sẽ lệch nhau. Cần xác định nơi sở hữu từng loại cấu hình.
+If rules are defined separately in IDEs, personal scripts, CI, and wikis, copies will inevitably drift apart. Define who owns each configuration type.
 
-| Thành phần | Nguồn sở hữu phù hợp thường gặp |
+| Component | Common Appropriate Owner / Source |
 | --- | --- |
-| Phiên bản Gradle | Gradle Wrapper trong repository |
-| Phiên bản Java dùng để compile/test | Java toolchain hoặc cấu hình build tương đương |
-| Dependency và phiên bản resolved | File build, BOM/constraints và lockfile |
-| Xác minh artifact tải về | Verification metadata được review |
-| Quy tắc Checkstyle/PMD/SpotBugs | File cấu hình được quản lý trong repository |
-| Cấu hình coverage và ngưỡng | Build script hoặc file cấu hình dùng chung |
-| Task kiểm tra chuẩn | Task build có tên và hợp đồng rõ, ví dụ `check` |
-| Quy trình CI | Pipeline config được version control |
-| Secret và endpoint theo môi trường | Secret manager và cấu hình triển khai, không commit giá trị bí mật |
-| Ngoại lệ | Hồ sơ có người phê duyệt, phạm vi và ngày xem lại |
+| Gradle version | Gradle Wrapper in the repository |
+| Java version for compile/test | Java toolchain or equivalent build config |
+| Dependencies and resolved versions | Build file, BOM/constraints, and lockfiles |
+| Downloaded artifact verification | Reviewed verification metadata |
+| Checkstyle/PMD/SpotBugs rules | Versioned configuration files in the repository |
+| Coverage config and thresholds | Shared build script or configuration file |
+| Standard check task | Named build task with clear contract, e.g., `check` |
+| CI workflow | Version-controlled pipeline configuration |
+| Environment secrets and endpoints | Secret manager and deployment config, never committed secrets |
+| Exceptions | Records with approver, scope, and review date |
 
-**Một nguồn sự thật không nhất thiết là một file duy nhất.** Điều quan trọng là mỗi quy tắc có nơi sở hữu rõ, có review khi thay đổi và được các môi trường tiêu thụ theo cùng một cách.
+**A source of truth need not be a single file.** What matters is that each rule has clear ownership, requires review on changes, and is consumed identically by environments.
 
-### 3.1. IDE là nơi phản hồi sớm, không phải nguồn quy tắc độc lập
+### 3.1. IDEs Provide Early Feedback, Not an Independent Rule Source
 
-IDE có thể tự động đọc formatter, compiler settings hoặc inspection profile từ repository. Nếu IDE cần cấu hình riêng để hiển thị tốt hơn, cấu hình đó không nên âm thầm thay đổi kết quả quality gate.
+IDEs can automatically read formatters, compiler settings, or inspection profiles from the repository. If an IDE needs custom display tweaks, those settings must never silently alter quality gate outcomes.
 
-Ví dụ, nếu dự án chọn Checkstyle, file cấu hình Checkstyle trong repository phải là căn cứ chung. Người dùng có thể bật thêm inspection cá nhân trong IDE, nhưng không nên để những rule riêng đó trở thành điều kiện merge mà đồng đội không thể tái tạo.
+For example, if the project uses Checkstyle, the Checkstyle config file in the repository is the shared authority. Developers may enable extra personal IDE inspections, yet those private rules should not become merge requirements that teammates cannot reproduce.
 
-### 3.2. Thay đổi cấu hình cũng cần review
+### 3.2. Configuration Changes Require Review Too
 
-Một PR sửa file Java có thể được xem xét kỹ, nhưng một PR chỉ sửa cấu hình scanner lại dễ được gộp nhanh. Điều này nguy hiểm nếu thay đổi:
+A PR touching Java files gets close scrutiny, yet a PR changing only scanner config easily gets merged quickly. This is dangerous if the change:
 
-- Tắt rule về kiểm tra null hoặc quyền truy cập.
-- Loại toàn bộ thư mục chứa mã khó khỏi scope.
-- Hạ ngưỡng coverage.
-- Đánh dấu mọi finding cũ là accepted.
-- Chuyển lỗi scanner thành trạng thái pass.
+- Disables rules checking nullability or access control.
+- Excludes an entire directory of difficult code from scope.
+- Lowers coverage thresholds.
+- Marks all legacy findings as accepted.
+- Converts scanner errors into pass statuses.
 
-Review cấu hình phải trả lời **vì sao thay đổi, phạm vi bị ảnh hưởng, bằng chứng nào cho thấy chính sách vẫn phù hợp**. Thay đổi cấu hình kiểm tra có thể làm thay đổi kết quả đánh giá toàn repository dù mã ứng dụng không đổi.
+Configuration reviews must answer **why the change is needed, what scope is affected, and what evidence shows the policy remains sound**. Changing check configuration can alter evaluations across the entire repository even when application code does not change.
 
-## 4. Cố định toolchain để các lần build có thể so sánh
+## 4. Pinning Toolchains so Builds Are Comparable
 
 ### 4.1. Gradle Wrapper
 
-Gradle Wrapper giúp dự án chỉ định phiên bản Gradle mà mọi người dùng. Thay vì dựa vào Gradle cài sẵn trên máy, dùng wrapper được commit trong repository:
+Gradle Wrapper lets a project specify the Gradle version everyone uses. Instead of relying on a globally installed Gradle, use the wrapper committed in the repository:
 
 ```bash
 ./gradlew --version
 ./gradlew clean check
 ```
 
-Trên Windows, script wrapper tương ứng thường là:
+On Windows, the corresponding wrapper script is typically:
 
 ```powershell
 .\gradlew.bat --version
 .\gradlew.bat clean check
 ```
 
-Các lệnh trên là ví dụ hướng dẫn, không phải kết quả đã chạy trong dự án. Wrapper giúp thống nhất phiên bản Gradle; nó **không tự cố định JDK, plugin, dependency, cấu hình môi trường hoặc image runner**.
+These commands are instructional examples, not outputs executed in this project. The wrapper standardizes the Gradle version; it **does not automatically pin the JDK, plugins, dependencies, environment variables, or runner images**.
 
 ### 4.2. Java Toolchain
 
-Một cấu hình Gradle Kotlin DSL minh họa:
+An illustrative Gradle Kotlin DSL configuration:
 
 ```kotlin
 plugins {
@@ -145,22 +145,22 @@ tasks.test {
 }
 ```
 
-Đây là ví dụ minh họa cho một dự án chọn Java 17, Checkstyle và JUnit Platform; phiên bản tool được nêu là ví dụ, **không phải khuyến nghị bắt buộc**. Dự án thật phải chọn phiên bản phù hợp và kiểm tra tương thích với Gradle/JDK.
+This illustrates a project choosing Java 17, Checkstyle, and JUnit Platform; tool versions shown are examples, **not mandatory recommendations**. Real projects must choose appropriate versions and verify compatibility with Gradle and JDK.
 
-Toolchain giúp chọn JDK phù hợp cho task biên dịch và kiểm thử. Tuy vậy, cần xem thêm:
+Toolchains select the right JDK for compilation and test tasks. Still, check:
 
-- JDK nào chạy chính Gradle daemon và plugin?
-- Compiler có dùng cùng release target như production không?
-- CI có tải đúng JDK vendor/patch level theo chính sách không?
-- Test có chạy trên runtime mà sản phẩm thực sự hỗ trợ không?
+- Which JDK runs the Gradle daemon itself and plugins?
+- Does the compiler use the same release target as production?
+- Does CI pull the approved JDK vendor and patch level per policy?
+- Do tests run on the runtime actually supported in production?
 
-Nếu sản phẩm hỗ trợ nhiều phiên bản Java, có thể cần ma trận test tương thích. Trong trường hợp đó, **một toolchain chuẩn để build** và **các runtime mục tiêu để kiểm tra tương thích** là hai mục tiêu khác nhau.
+If a product supports multiple Java versions, a compatibility test matrix may be needed. In that case, **a standard toolchain for building** and **target runtimes for compatibility testing** are two distinct goals.
 
-### 4.3. Cố định plugin và dependency
+### 4.3. Pinning Plugins and Dependencies
 
-Plugin build là mã thực thi trong quá trình build, do đó phiên bản và nguồn của nó cần được quản lý như dependency. Dependency locking giúp ghi nhận phiên bản được resolve; dependency verification có thể kiểm tra checksum/chữ ký theo metadata đã xác minh.
+Build plugins are executable code during builds, so their versions and sources must be managed just like dependencies. Dependency locking records resolved versions; dependency verification checks checksums/signatures against verified metadata.
 
-Ví dụ phần cấu hình Gradle:
+Example Gradle snippet:
 
 ```kotlin
 dependencyLocking {
@@ -168,13 +168,13 @@ dependencyLocking {
 }
 ```
 
-Đoạn trên minh họa bật locking cho các configuration được quản lý; dự án còn cần quy trình tạo, lưu và review lock state. **Lockfile không tự chứng minh artifact an toàn hoặc đúng nguồn**. Nếu có verification metadata, việc thêm checksum/chữ ký mới cần xác minh nguồn tin cậy, không chấp nhận mù quáng giá trị lấy từ một nguồn đang bị nghi ngờ.
+This snippet illustrates enabling locking for managed configurations; the project still needs a workflow to generate, store, and review lock state. **Lockfiles do not inherently prove artifacts are safe or from a trusted source.** When using verification metadata, adding new checksums/signatures requires validating trusted provenance rather than blindly trusting values from a suspect source.
 
-Không dùng version động như `1.+` cho các dependency mà build cần có thể tái lập, trừ khi có cơ chế kiểm soát và lý do rõ ràng. Một lần build khác thời điểm có thể chọn phiên bản khác dù commit không đổi.
+Avoid dynamic versions like `1.+` for dependencies requiring reproducible builds unless backed by strict controls and clear rationale. Builds at different times can otherwise resolve different versions for the exact same commit.
 
-## 5. Dùng cùng một lệnh kiểm tra giữa local và CI
+## 5. Using the Same Check Command Between Local and CI
 
-Một nguyên nhân phổ biến của drift là mỗi nơi chạy một tập lệnh riêng:
+A common cause of drift is running different command sets in each place:
 
 ```text
 Developer:
@@ -187,96 +187,96 @@ CI:
   coverageVerification
 ```
 
-Nếu local không chạy static analysis hoặc CI có thêm test mà developer không biết, “máy tôi xanh” không có cùng ý nghĩa với “CI xanh”.
+If local skips static analysis or CI runs extra tests unknown to the developer, "green on my machine" does not mean "green on CI."
 
-Nên tạo một task hoặc entrypoint chuẩn cho các kiểm tra bắt buộc:
+Create a standard task or entrypoint for mandatory checks:
 
 ```bash
 ./gradlew clean check
 ```
 
-Nếu dự án có SCA, coverage verification hoặc kiểm tra schema ngoài task `check`, hãy tạo task tổng hợp có tên rõ hoặc tài liệu hóa lệnh CI tương ứng. Điều quan trọng là **local và CI gọi cùng định nghĩa task**, không sao chép một danh sách lệnh riêng ở nhiều nơi.
+If the project runs SCA, coverage verification, or schema checks outside `check`, create a clearly named aggregate task or document the corresponding CI command. The key is that **local and CI invoke the same task definition**, rather than duplicating separate command lists in multiple places.
 
-### 5.1. Không phải mọi test đều phải chạy trên mỗi thao tác local
+### 5.1. Not Every Test Must Run on Every Local Edit
 
-Để phản hồi nhanh, nhóm có thể có các cấp:
+For fast feedback, teams can define tiers:
 
-| Cấp kiểm tra | Ví dụ | Mục đích |
+| Check Tier | Examples | Purpose |
 | --- | --- | --- |
-| Nhanh khi phát triển | Compile, unit test liên quan, formatter | Phát hiện lỗi sớm |
-| Trước khi push | Unit suite, static analysis, test module liên quan | Tự kiểm tra thay đổi |
-| CI bắt buộc | Toàn bộ check theo quality gate, integration test được yêu cầu, SCA | Quyết định merge |
-| Trước phát hành | Kiểm tra artifact, migration, security/dependency scan, smoke test | Xác minh bản build triển khai |
-| Theo lịch | Test tương thích, quét advisory mới, kiểm tra drift | Phát hiện rủi ro xuất hiện sau merge |
+| Fast during coding | Compile, relevant unit tests, formatter | Catch errors early |
+| Before pushing | Unit suite, static analysis, related module tests | Self-verify changes |
+| Mandatory CI | Full quality gate checks, required integration tests, SCA | Merge decision |
+| Pre-release | Artifact checks, migrations, security/dependency scans, smoke tests | Verify deployable build |
+| Scheduled | Compatibility matrix, fresh advisory scans, drift checks | Catch post-merge risks |
 
-Các cấp này có thể khác **thời điểm và độ rộng**, nhưng không nên khác nhau ở cách diễn giải một rule bắt buộc. Nếu local chỉ chạy subset, giao diện và tài liệu phải nói rõ đó là **kiểm tra nhanh**, không phải kết quả pass của toàn quality gate.
+These tiers differ in **timing and breadth**, yet must not differ in how mandatory rules are interpreted. When local runs a subset, UI and docs must clarify it is **fast feedback**, not a pass of the full quality gate.
 
-### 5.2. Task tổng hợp phải thật sự bao gồm các kiểm tra bắt buộc
+### 5.2. Aggregate Tasks Must Truly Include Mandatory Checks
 
-Tên task `check` không bảo đảm mọi công cụ đều đã được nối vào. Review build script để biết task nào phụ thuộc task nào, test nào bị exclude và report nào chỉ được tạo nhưng không làm pipeline thất bại.
+A task named `check` does not guarantee every tool is wired into it. Review the build script to see which tasks depend on which, which tests are excluded, and which reports are generated without failing the pipeline.
 
-Một task tạo report SCA nhưng không được đưa vào quality gate có thể khiến CI hiển thị báo cáo trong khi merge vẫn pass. Đó có thể là lựa chọn có chủ đích ở giai đoạn thử nghiệm, nhưng phải được mô tả đúng trạng thái.
+An SCA task that generates a report without being wired into the quality gate can show a report in CI while merges still pass. That may be intentional during a trial phase, yet its status must be clearly described.
 
-## 6. Giữ ruleset và phạm vi scan nhất quán
+## 6. Keeping Rulesets and Scan Scopes Consistent
 
-Một kết quả phân tích chỉ có thể so sánh khi biết **công cụ, rule, scope và cấu hình** đã dùng.
+Analysis results are comparable only when **tool, rules, scope, and configuration** are known.
 
-| Thành phần | Cần thống nhất hoặc công khai |
+| Component | Must Be Unified or Disclosed |
 | --- | --- |
-| Formatter | Phiên bản, cấu hình, phạm vi file và cách xử lý file sinh |
-| Linter/style checker | Phiên bản, ruleset, severity, suppression |
-| Static analyzer | Phiên bản, rule profile, classpath và source set |
-| Coverage | Công cụ, phạm vi class/test, file exclude và ngưỡng |
-| SCA | Phiên bản scanner, nguồn advisory, dependency scope và thời điểm dữ liệu |
-| Secret/config scan | Quy tắc phát hiện, đường dẫn loại trừ và cách xử lý finding |
-| API/schema checks | Schema được kiểm tra, phiên bản và chế độ tương thích |
+| Formatter | Version, config, file scope, and generated-file handling |
+| Linter/style checker | Version, ruleset, severity, suppressions |
+| Static analyzer | Version, rule profile, classpath, and source sets |
+| Coverage | Tool, class/test scope, exclusions, and thresholds |
+| SCA | Scanner version, advisory source, dependency scope, and data timestamp |
+| Secret/config scan | Detection rules, excluded paths, and finding handling |
+| API/schema checks | Checked schemas, versions, and compatibility mode |
 
-### 6.1. Scope phải giống nhau khi so sánh kết quả
+### 6.1. Scope Must Match When Comparing Results
 
-Nếu local scan toàn bộ `src/main/java` nhưng CI loại `legacy/`, số cảnh báo sẽ không thể so trực tiếp. Nếu test coverage loại generated code ở local nhưng không loại ở CI, tỷ lệ cũng khác.
+If local scans all of `src/main/java` while CI excludes `legacy/`, warning counts cannot be compared directly. If coverage excludes generated code locally but not in CI, percentages diverge too.
 
-Mỗi báo cáo nên thể hiện:
+Every report should state:
 
-- Module và đường dẫn được quét.
-- Source set hoặc configuration được chọn.
-- File/loại mã bị loại trừ và lý do.
-- Phiên bản tool, ruleset và dữ liệu advisory.
-- Commit/build ID tương ứng.
+- Scanned modules and paths.
+- Selected source sets or configurations.
+- Excluded files/code types and rationale.
+- Tool, ruleset, and advisory data versions.
+- Corresponding commit/build ID.
 
-**Không mở rộng exclusions để làm dashboard xanh** mà không review tác động. Một thư mục bị loại khỏi scan vẫn tồn tại trong artifact và có thể chứa rủi ro.
+**Never expand exclusions just to turn a dashboard green** without reviewing impact. An excluded directory still ships inside the artifact and can harbor real risks.
 
-### 6.2. Cập nhật ruleset có thể làm thay đổi baseline
+### 6.2. Ruleset Updates Can Shift the Baseline
 
-Khi nâng phiên bản scanner hoặc bật thêm rule:
+When upgrading a scanner version or enabling new rules:
 
-1. Chạy thử trên baseline đã biết.
-2. Phân loại finding mới và kiểm tra false positive.
-3. Đánh giá mức độ và khối lượng cần xử lý.
-4. Công bố thay đổi cấu hình và thời điểm áp dụng.
-5. Không âm thầm coi kết quả trước/sau là cùng một phép đo nếu phương pháp đã thay đổi.
+1. Test on a known baseline first.
+2. Triage new findings and check for false positives.
+3. Assess severity and remediation volume.
+4. Announce the configuration change and effective date.
+5. Never silently compare before/after metrics as the same measurement when methodology changed.
 
-Việc có nhiều finding hơn sau khi mở rộng ruleset có thể cho thấy **khả năng quan sát được cải thiện**. Cần phân biệt điều đó với việc mã mới thực sự thêm lỗi.
+Seeing more findings after expanding a ruleset may indicate **improved observability**. Distinguish that from new code actually introducing more bugs.
 
-## 7. Môi trường khác nhau: chuẩn hóa điều kiện và khai báo khác biệt
+## 7. Different Environments: Standardize Conditions and Declare Differences
 
-Local, CI, staging và production có vai trò khác nhau. Cố ép tất cả dùng chung endpoint, dữ liệu, quyền hoặc feature flag có thể không an toàn. Thay vào đó, phân biệt **quy tắc cần tương đương** và **giá trị được phép khác**.
+Local, CI, staging, and production play different roles. Forcing identical endpoints, data, permissions, or feature flags everywhere can be unsafe. Instead, separate **rules that must be equivalent** from **values allowed to differ**.
 
-| Thuộc tính | Local | CI | Staging/Production |
+| Attribute | Local | CI | Staging/Production |
 | --- | --- | --- | --- |
-| Build tool và ruleset | Theo repository | Theo repository | Artifact đã build; không tự build lại với rule khác |
-| JDK compile | Toolchain đã chọn | Cùng toolchain | Runtime hỗ trợ theo mục tiêu triển khai |
-| Dependency | Lock/verification theo repository | Cùng graph/metadata | Artifact chứa dependency đã xác minh |
-| Dữ liệu | Fixture an toàn | Dữ liệu test cô lập | Dữ liệu theo quyền và chính sách môi trường |
-| Endpoint | Dịch vụ local/mock | Dịch vụ test | Dịch vụ thực tế theo cấu hình triển khai |
-| Secrets | Giá trị giả hoặc secret cá nhân có kiểm soát | Secret CI giới hạn quyền | Secret manager của môi trường |
-| Feature flags | Có thể bật/tắt cho phát triển | Giá trị test được công bố | Giá trị rollout có kiểm soát |
-| Quality gate | Chạy nhanh hoặc đầy đủ theo lệnh chuẩn | Cổng merge có thẩm quyền | Kiểm tra artifact, smoke/health và vận hành |
+| Build tool and ruleset | Per repository | Per repository | Pre-built artifact; do not rebuild with different rules |
+| Compile JDK | Selected toolchain | Same toolchain | Supported target deployment runtime |
+| Dependencies | Repository lock/verification | Same graph/metadata | Artifact contains verified dependencies |
+| Data | Safe fixtures | Isolated test data | Data governed by environment access and policy |
+| Endpoints | Local/mock services | Test services | Real services per deployment config |
+| Secrets | Dummy values or controlled personal dev secrets | Scoped CI secrets | Environment secret manager |
+| Feature flags | Toggleable for dev | Declared test values | Controlled rollout values |
+| Quality gate | Fast or full via standard command | Authoritative merge gate | Artifact checks, smoke/health, and operations |
 
-**Staging không cần có secret hoặc dữ liệu production**, và local không nên kết nối production chỉ để “giống môi trường”. Tính nhất quán cần đạt là **cùng hợp đồng và quy tắc kiểm tra**, trong khi quyền và dữ liệu phải phù hợp từng môi trường.
+**Staging does not need production secrets or production data**, and local should never connect to production just to "match the environment." Consistency means **the same contracts and verification rules**, while permissions and data stay appropriate to each environment.
 
-### 7.1. Tránh phụ thuộc vào locale/timezone mặc định
+### 7.1. Avoid Relying on Default Locale or Timezone
 
-Ví dụ code:
+Example code:
 
 ```java
 import java.time.LocalDate;
@@ -288,9 +288,9 @@ public final class ExpirationPolicy {
 }
 ```
 
-Phương thức dùng ngày hiện tại theo môi trường mặc định. Một test chạy gần nửa đêm có thể cho kết quả khác giữa máy dùng timezone khác nhau, hoặc khác khi chạy qua thời điểm chuyển ngày.
+This method uses the current date from the default environment. A test running near midnight can yield different results across machines in different timezones, or across day rollovers.
 
-Có thể làm thời gian thành dependency rõ ràng:
+Make time an explicit dependency:
 
 ```java
 import java.time.Clock;
@@ -310,7 +310,7 @@ public final class ExpirationPolicy {
 }
 ```
 
-Kiểm thử dùng đồng hồ cố định:
+Test with a fixed clock:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -334,281 +334,281 @@ class ExpirationPolicyTest {
 }
 ```
 
-Đây là một ví dụ về **làm phụ thuộc thời gian tường minh**, không phải khuyến nghị mọi nghiệp vụ đều dùng UTC. Với ngày nghiệp vụ theo vùng, cần chọn timezone theo hợp đồng và truyền rõ; tránh dựa vào timezone mặc định của máy.
+This is an example of **making time dependencies explicit**, not a rule that all business logic must use UTC. For regional business dates, choose the timezone per contract and pass it explicitly; avoid relying on machine defaults.
 
-### 7.2. Biến môi trường phải có hợp đồng
+### 7.2. Environment Variables Must Have a Contract
 
-Một ứng dụng có thể đọc `PAYMENT_TIMEOUT_SECONDS`. Nếu local có giá trị mặc định 30 nhưng CI dùng 0 hoặc không khai báo, test có thể chạy khác.
+An application might read `PAYMENT_TIMEOUT_SECONDS`. If local defaults to 30 while CI uses 0 or omits it, tests can behave differently.
 
-Nên xác định:
+Specify:
 
-- Biến nào bắt buộc, biến nào có mặc định.
-- Kiểu dữ liệu, miền giá trị và cách báo lỗi nếu cấu hình sai.
-- Giá trị nào được phép khác giữa môi trường.
-- Cách bảo vệ secret và ngăn in secret vào log.
-- Cách kiểm tra cấu hình trước khi ứng dụng nhận traffic.
+- Which variables are required vs. have defaults.
+- Data types, valid ranges, and how invalid configs fail.
+- Which values are allowed to differ across environments.
+- How secrets are protected and redacted from logs.
+- How configuration is validated before the app accepts traffic.
 
-Không đưa secret vào file cấu hình được commit để đạt “đồng nhất”. **Cùng schema và validation** có thể đi cùng **giá trị khác nhau** theo môi trường.
+Never commit secrets to config files for the sake of "uniformity." **Shared schema and validation** go hand in hand with **environment-specific values**.
 
-## 8. Phân biệt fail-open và fail-closed trong quality gate
+## 8. Distinguishing Fail-Open and Fail-Closed in Quality Gates
 
-Khi một kiểm tra không chạy được, pipeline cần có trạng thái rõ. Ví dụ scanner phụ thuộc không truy cập được nguồn advisory:
+When a check cannot run, the pipeline needs a clear status. For example, a dependency scanner cannot reach its advisory source:
 
-- **Fail-open:** cho phép pipeline pass dù chưa có kết quả kiểm tra.
-- **Fail-closed:** coi việc không thể kiểm tra là không đạt cho đến khi có kết quả hoặc ngoại lệ được phê duyệt.
+- **Fail-open:** allows the pipeline to pass despite lacking check results.
+- **Fail-closed:** treats inability to verify as failing until results arrive or an approved exception is granted.
 
-Không có một lựa chọn duy nhất phù hợp cho mọi kiểm tra. Nhưng phải tránh trạng thái **không kiểm tra được nhưng hiển thị như đã kiểm tra và không có vấn đề**.
+No single choice fits every check. Still, avoid states where **something could not be checked yet appears checked with zero issues**.
 
-| Kiểm tra | Câu hỏi khi công cụ không chạy được | Cách xử lý cần xác định |
+| Check | Question When Tool Fails to Run | Handling to Define |
 | --- | --- | --- |
-| Unit test | Có thể build/merge mà không chạy test bắt buộc? | Thường phải chặn gate bắt buộc hoặc có quyết định khẩn cấp có ghi nhận |
-| Static analysis | Có dùng report cũ không? | Ghi rõ report cũ và tuổi dữ liệu; không giả thành kết quả hiện tại |
-| SCA/advisory | Database có cập nhật không? | Trạng thái chưa xác định, retry hoặc ngoại lệ có thời hạn |
-| Formatter | Có thể chạy lại trên local/CI khác? | Cùng phiên bản và cấu hình; không bỏ qua âm thầm |
-| Integration test | Dịch vụ test không sẵn sàng? | Báo môi trường không sẵn sàng, không nhầm với test pass |
-| Schema compatibility | Không lấy được schema chuẩn? | Không kết luận tương thích nếu thiếu nguồn so sánh |
+| Unit tests | Can you build/merge without running required tests? | Usually block mandatory gate or record emergency decision |
+| Static analysis | Can an older report be reused? | Note stale report and age; never pretend it is current |
+| SCA/advisories | Is the database up to date? | Unknown/incomplete status, retry, or time-bound exception |
+| Formatter | Can it re-run locally or on another runner? | Same version and config; do not silently skip |
+| Integration tests | Test service unavailable? | Report environment unavailable, never confuse with test pass |
+| Schema compatibility | Reference schema unreachable? | Do not conclude compatibility without comparison source |
 
-Với kiểm soát bảo mật hoặc dữ liệu nhạy cảm, quyết định fail-open cần được xem xét đặc biệt cẩn thận. Nếu có đường khẩn cấp, phải xác định **ai được duyệt, phạm vi nào được bỏ qua, thời hạn và biện pháp bù**.
+For security or sensitive data controls, fail-open decisions require extra scrutiny. If an emergency path exists, specify **who approves, what scope is skipped, duration, and compensating measures**.
 
-## 9. Chặn drift bằng cấu hình có phiên bản và kiểm tra tự động
+## 9. Preventing Drift with Versioned Config and Automated Checks
 
-Một chiến lược thực dụng:
+A pragmatic strategy:
 
-1. **Commit cấu hình kiểm tra** cùng repository: build script, formatter, ruleset, coverage và scanner config.
-2. **Cố định phiên bản toolchain**: wrapper, Java toolchain, plugin và scanner.
-3. **Khóa và xác minh dependency** theo quy trình của dự án.
-4. **Dùng task chuẩn** cho local/CI để không duy trì hai danh sách kiểm tra độc lập.
-5. **Ghi metadata mỗi lần chạy**: commit, tool version, ruleset, scope, dependency graph và trạng thái dữ liệu advisory.
-6. **Kiểm tra cấu hình trước khi dùng**: thiếu biến bắt buộc, sai profile hoặc ruleset không tồn tại phải báo rõ.
-7. **Review thay đổi policy** như thay đổi mã quan trọng.
-8. **Theo dõi drift định kỳ** giữa repository, runner CI và môi trường triển khai.
+1. **Commit check configuration** alongside the repository: build scripts, formatter, rulesets, coverage, and scanner configs.
+2. **Pin toolchain versions**: wrapper, Java toolchain, plugins, and scanners.
+3. **Lock and verify dependencies** per project workflow.
+4. **Use standard tasks** for local and CI so two independent check lists are not maintained.
+5. **Record metadata on every run**: commit, tool versions, ruleset, scope, dependency graph, and advisory data state.
+6. **Validate configuration before use**: missing required variables, invalid profiles, or missing rulesets must fail clearly.
+7. **Review policy changes** like critical code changes.
+8. **Monitor drift periodically** across the repository, CI runners, and deployment targets.
 
-### 9.1. Một pipeline minh họa
+### 9.1. An Illustrative Pipeline
 
 ```mermaid
 flowchart TD
-    A["Commit cấu hình và mã"] --> B["Dùng Gradle Wrapper + Java Toolchain"]
-    B --> C["Resolve dependency theo lock/verification"]
-    C --> D["Chạy task check dùng chung"]
+    A["Commit configuration and code"] --> B["Use Gradle Wrapper + Java Toolchain"]
+    B --> C["Resolve dependencies via lock/verification"]
+    C --> D["Run shared check task"]
     D --> E["Unit / integration tests"]
     D --> F["Static analysis / style"]
-    D --> G["SCA và policy"]
-    E --> H{"Tất cả kiểm tra bắt buộc có kết quả?"}
+    D --> G["SCA and policy"]
+    E --> H{"Do all mandatory checks have results?"}
     F --> H
     G --> H
-    H -->|Có và đạt| I["Tạo artifact + metadata"]
-    H -->|Không đạt hoặc chưa xác định| J["Chặn / xử lý ngoại lệ có kiểm soát"]
+    H -->|Yes and passing| I["Produce artifact + metadata"]
+    H -->|Failed or unknown| J["Block / handle controlled exception"]
 ```
 
-Sơ đồ là mô hình quy trình, không phải cấu hình CI của một nền tảng cụ thể. Một pipeline thật còn cần quản lý quyền runner, cache, artifact, timeout và lưu báo cáo.
+The diagram is a process model, not a platform-specific CI config. Real pipelines also manage runner permissions, caches, artifacts, timeouts, and report retention.
 
-### 9.2. Metadata giúp so sánh các lần chạy
+### 9.2. Metadata Makes Runs Comparable
 
-Mỗi báo cáo có thể lưu:
+Each report can record:
 
-| Trường | Ví dụ minh họa |
+| Field | Illustrative Example |
 | --- | --- |
-| Commit | Mã commit đã kiểm tra |
-| Build ID | Định danh lần chạy CI |
+| Commit | Commit SHA verified |
+| Build ID | CI run identifier |
 | Java toolchain | 17 |
-| Gradle Wrapper | Phiên bản đã commit |
-| Static analyzer | Tên và phiên bản tool |
-| Ruleset revision | Commit hoặc version của cấu hình |
-| Scope | Module và source set được kiểm tra |
-| Dependency state | Lockfile hoặc digest graph |
-| Advisory data | Thời điểm cập nhật nguồn dữ liệu |
+| Gradle Wrapper | Committed version |
+| Static analyzer | Tool name and version |
+| Ruleset revision | Config commit or version |
+| Scope | Verified modules and source sets |
+| Dependency state | Lockfile or graph digest |
+| Advisory data | Data source update timestamp |
 | Result | Pass / fail / incomplete / approved exception |
 
-Các giá trị chỉ là ví dụ về metadata cần lưu. Khi cấu hình hoặc tool thay đổi, metadata giúp biết **đây có còn là phép đo tương đương với lần trước không**.
+Values are examples of metadata to retain. When configs or tools change, metadata tells you **whether this run is still comparable to the previous one**.
 
-## 10. Quản lý khác biệt có chủ đích
+## 10. Managing Intentional Differences
 
-Một số khác biệt giữa môi trường là cần thiết:
+Some differences across environments are necessary:
 
-- Local dùng database container; CI dùng database dịch vụ tạm thời.
-- CI chạy test song song; local có thể chạy tuần tự để debug.
-- Production bật TLS và secret manager; local dùng chứng chỉ phát triển.
-- Staging bật feature flag cho một nhóm thử nghiệm; production rollout theo tỷ lệ.
-- CI chạy thêm test tích hợp và SCA mà mỗi lần lưu file trong IDE không chạy.
+- Local uses container databases; CI uses ephemeral service databases.
+- CI runs tests in parallel; local may run sequentially for debugging.
+- Production enables TLS and secret managers; local uses development certificates.
+- Staging enables feature flags for test cohorts; production rolls out incrementally.
+- CI runs extra integration tests and SCA not executed on every IDE file save.
 
-Khác biệt trở nên nguy hiểm khi **không được khai báo**, hoặc làm một kiểm tra có ý nghĩa khác mà không ai nhận ra.
+Differences become dangerous when **undeclared**, or when they silently change a check's meaning without anyone noticing.
 
-### 10.1. Bảng ghi nhận sai khác
+### 10.1. Difference Tracking Table
 
-| Khác biệt | Có chủ đích? | Cách kiểm soát |
+| Difference | Intentional? | How to Control |
 | --- | --- | --- |
-| Local dùng SQLite, CI dùng PostgreSQL | Có thể có | Nếu sản phẩm chạy PostgreSQL, cần integration test trên PostgreSQL |
-| Local bỏ qua SCA, CI bắt buộc SCA | Có thể có | Nêu local là fast feedback; CI là gate có thẩm quyền |
-| CI loại integration test vì thiếu dịch vụ | Chỉ chấp nhận nếu có bước thay thế và trạng thái rõ | Không báo pass toàn bộ suite |
-| Production dùng timezone nghiệp vụ, local dùng UTC | Có thể có | Mã phải nhận timezone tường minh và test các biên |
-| Local tắt auth để tiện phát triển | Có rủi ro | Phải giữ test xác thực/phân quyền và không để cấu hình dev lọt production |
-| CI tắt rule do quá nhiều finding | Không nên làm âm thầm | Triage, baseline, người duyệt và thời hạn |
+| Local uses SQLite, CI uses PostgreSQL | Possibly | If production runs PostgreSQL, integration tests must test PostgreSQL |
+| Local skips SCA, CI mandates SCA | Possibly | Clarify local is fast feedback; CI is the authoritative gate |
+| CI skips integration tests due to missing service | Acceptable only with fallback step and clear status | Never report full-suite pass |
+| Production uses business timezone, local uses UTC | Possibly | Code must accept explicit timezones and test boundaries |
+| Local disables auth for convenience | Risky | Keep auth/authz tests active and prevent dev config from leaking to prod |
+| CI disables rules due to excessive findings | Never do silently | Triage, baseline, approver, and deadline |
 
-### 10.2. Profile môi trường không nên thay đổi hợp đồng cốt lõi
+### 10.2. Environment Profiles Must Not Alter Core Contracts
 
-Ví dụ, ứng dụng có thể dùng profile `local`, `test`, `staging`, `production` để chọn endpoint và credentials. Nhưng nếu profile `local` tắt validation dữ liệu, còn production bật, unit test local có thể không phát hiện lỗi đầu vào mà code vẫn phải xử lý.
+For instance, an app may use `local`, `test`, `staging`, and `production` profiles to choose endpoints and credentials. Yet if `local` disables input validation while `production` enables it, local unit tests may miss input bugs the code still has to handle.
 
-Hãy phân biệt:
+Distinguish:
 
-- **Khác biệt cấu hình triển khai:** URL, credentials, feature flag và tài nguyên.
-- **Quy tắc cốt lõi:** kiểm tra quyền, xác thực đầu vào, tính tiền, xử lý lỗi và bất biến dữ liệu.
+- **Deployment config differences:** URLs, credentials, feature flags, and resources.
+- **Core rules:** permission checks, input validation, billing calculations, error handling, and data invariants.
 
-Những quy tắc cốt lõi nên được kiểm thử và không biến mất chỉ vì một profile được chọn.
+Core rules must stay tested and must never vanish simply because a profile is selected.
 
-## 11. Baseline và nâng cấp cấu hình an toàn
+## 11. Baselines and Safe Configuration Upgrades
 
-Khi nâng JDK, Gradle, Checkstyle hoặc scanner, số lỗi có thể tăng. Không nên vội hạ phiên bản chỉ để lấy lại trạng thái xanh; cũng không nên áp toàn bộ rule mới mà không xem tác động.
+When upgrading JDK, Gradle, Checkstyle, or scanners, error counts may rise. Do not rush to downgrade just to restore green status; nor apply every new rule without assessing impact.
 
-Quy trình cập nhật có thể gồm:
+An upgrade process can include:
 
-1. Ghi lại phiên bản và cấu hình hiện tại.
-2. Chạy công cụ mới trên baseline để xác định finding do mã hay do phương pháp đo thay đổi.
-3. Phân loại finding mới, kiểm tra false positive và tác động tới mã.
-4. Cập nhật cấu hình, sửa mã cần thiết hoặc lập kế hoạch xử lý backlog.
-5. Chạy lại cùng phạm vi và lưu metadata mới.
-6. Thông báo rõ từ build nào gate mới có hiệu lực.
+1. Record current versions and configuration.
+2. Run the new tool on the baseline to distinguish code issues from measurement changes.
+3. Triage new findings, check false positives, and assess code impact.
+4. Update config, fix needed code, or schedule backlog remediation.
+5. Re-run with the same scope and store new metadata.
+6. Announce clearly from which build the new gate takes effect.
 
-### 11.1. Không so sánh hai báo cáo khác phương pháp như thể giống nhau
+### 11.1. Never Compare Reports Using Different Methods as Equivalent
 
-Giả sử trước đây scanner bỏ qua dependency test, nay scanner quét cả test runtime. Tổng finding tăng không nhất thiết do mã xấu đi. Báo cáo cần ghi **scope đã mở rộng** và tạo mốc baseline mới nếu cần.
+Suppose a scanner previously skipped test dependencies and now scans test runtime too. Higher total findings do not automatically mean code worsened. Reports must note **expanded scope** and establish a new baseline if needed.
 
-Tương tự, khi đổi coverage tool hoặc quy tắc loại file, tỷ lệ coverage trước/sau có thể không so trực tiếp được. Không dùng biểu đồ xu hướng mà bỏ mất thay đổi phương pháp.
+Similarly, when switching coverage tools or file exclusion rules, before/after coverage percentages may not compare directly. Do not plot trend charts that hide methodology shifts.
 
-### 11.2. Cập nhật gate theo từng bước
+### 11.2. Rolling Out Gate Changes Incrementally
 
-Nếu ruleset mới tạo nhiều finding, nhóm có thể:
+If a new ruleset creates many findings, teams can:
 
-- Chạy ở chế độ báo cáo trước để hiểu tác động.
-- Chặn finding mới có rủi ro cao ngay khi đủ bằng chứng.
-- Tạo backlog có chủ sở hữu cho vấn đề cũ.
-- Bật dần rule theo module hoặc theo loại lỗi.
-- Chọn thời điểm áp dụng chính thức và xóa chế độ thử nghiệm.
+- Run in report-only mode first to understand impact.
+- Block high-risk new findings once evidence is sufficient.
+- Create an owned backlog for existing issues.
+- Enable rules gradually by module or bug type.
+- Set a date for full enforcement and retire trial mode.
 
-Đây là cách triển khai có kiểm soát, không phải lý do để giữ mãi một gate chỉ báo cáo mà không chặn bất kỳ vấn đề nào.
+This is controlled rollout, not an excuse to keep a report-only gate forever without blocking anything.
 
-## 12. Ngoại lệ và suppression không được làm mất dấu rủi ro
+## 12. Exceptions and Suppressions Must Preserve Risk Visibility
 
-Khi một finding chưa thể xử lý ngay, ngoại lệ cần:
+When a finding cannot be resolved immediately, an exception needs to:
 
-- Định danh finding và rule cụ thể.
-- Ghi component/module/đường dẫn hoặc phiên bản liên quan.
-- Giải thích lý do, phạm vi ảnh hưởng và bằng chứng.
-- Có người sở hữu và người phê duyệt theo chính sách.
-- Đặt thời hạn hoặc điều kiện xem lại.
-- Nêu biện pháp giảm thiểu và kế hoạch xử lý nếu có.
+- Identify the specific finding and rule.
+- Record the affected component/module/path or version.
+- Explain rationale, impact scope, and evidence.
+- Have an owner and an approver per policy.
+- Set an expiration or review date.
+- State compensating controls and remediation plan if applicable.
 
-Một hồ sơ ví dụ:
+Example record:
 
 ```yaml
-# MẪU MINH HỌA, không phải schema suppression của scanner cụ thể.
+# ILLUSTRATIVE TEMPLATE, not suppression schema for a specific scanner.
 finding: DEP-DEMO-014
 scope: invoice-service/runtime
 decision: temporary-acceptance
 reason: >
-  Bản vá tương thích chưa sẵn sàng; đường xử lý được giới hạn
-  và đang có kiểm thử tích hợp bổ sung.
+  Compatible patch not yet available; execution path is restricted
+  and additional integration tests are active.
 owner: invoice-platform-team
 approvedBy: security-reviewer
 reviewBefore: 2027-02-01
 ```
 
-Các giá trị trong mẫu hoàn toàn giả định. Ngoại lệ không nên chỉ là một comment “ignore” không có thời hạn. Khi hết hạn hoặc phạm vi thay đổi, cần xem lại quyết định.
+Values in the template are completely hypothetical. Exceptions must not be undated "ignore" comments. Upon expiration or scope change, re-evaluate the decision.
 
-### 12.1. Không dùng baseline như danh sách miễn kiểm tra vĩnh viễn
+### 12.1. Do Not Use Baselines as Permanent Exemption Lists
 
-Baseline có thể giúp phân biệt finding cũ và mới. Nhưng nếu một finding cũ được xác nhận là nguy cơ nghiêm trọng, việc nó nằm trong baseline không tự làm nó chấp nhận được. Phải có quyết định rủi ro riêng và kế hoạch khắc phục.
+Baselines help distinguish old and new findings. Yet if an old finding is confirmed as a severe risk, being in the baseline does not make it acceptable. It needs its own risk decision and remediation plan.
 
-### 12.2. Tránh tắt gate khi công cụ chập chờn
+### 12.2. Avoid Disabling Gates When Tools Flake
 
-Nếu scanner tạm thời không truy cập được advisory database, kết quả đúng là **incomplete/unknown** theo chính sách. Không nên biến thành “0 findings”. Có thể retry, dùng dữ liệu cache có tuổi được công bố, hoặc xin ngoại lệ có giới hạn; lựa chọn phụ thuộc mức rủi ro và yêu cầu phát hành.
+If a scanner temporarily cannot reach its advisory database, the true result is **incomplete/unknown** per policy. Never convert it to "0 findings." You may retry, use cached data with disclosed age, or request a bounded exception; the choice depends on risk level and release requirements.
 
-## 13. Chẩn đoán khi local và CI không thống nhất
+## 13. Diagnosing Local vs. CI Discrepancies
 
-Khi một test pass ở local nhưng fail ở CI, không nên ngay lập tức kết luận CI sai hoặc máy local sai. Thu thập:
+When a test passes locally yet fails in CI, do not immediately blame CI or the local machine. Gather:
 
-1. Commit và branch giống nhau chưa?
-2. JDK vendor/version, Gradle Wrapper và JVM args có giống không?
-3. Dependency graph/lock state có giống không?
-4. Test có dựa vào thứ tự chạy, thời gian, random, locale, timezone hoặc filesystem không?
-5. CI có biến môi trường, profile hoặc secret cần thiết khác không?
-6. CI có chạy thêm source set hoặc integration test không?
-7. Có race condition hoặc test dùng chung tài nguyên không?
-8. Cache có đưa artifact cũ vào không?
-9. Phiên bản scanner/ruleset và nguồn advisory có thay đổi không?
-10. Kết quả fail có tái hiện được khi chạy đúng lệnh CI trên môi trường tương đương không?
+1. Are commit and branch identical?
+2. Are JDK vendor/version, Gradle Wrapper, and JVM args identical?
+3. Are dependency graphs/lock states identical?
+4. Does the test rely on execution order, time, randomness, locale, timezone, or filesystem?
+5. Does CI have different environment variables, profiles, or required secrets?
+6. Does CI run additional source sets or integration tests?
+7. Is there a race condition or shared-resource contention across tests?
+8. Did caching inject stale artifacts?
+9. Did scanner/ruleset versions or advisory sources change?
+10. Does the failure reproduce when running the exact CI command in an equivalent environment?
 
-### 13.1. Tạo lệnh tái hiện chính xác
+### 13.1. Provide Exact Reproduction Commands
 
-CI nên hiển thị lệnh, phiên bản tool và cấu hình cần thiết để developer có thể tái hiện. Ví dụ:
+CI should display the commands, tool versions, and configuration needed for developers to reproduce. For example:
 
 ```bash
 ./gradlew --version
 ./gradlew clean check --no-build-cache
 ```
 
-Tùy dự án, có thể cần task cụ thể hoặc profile test. `--no-build-cache` là tùy chọn chẩn đoán trong một số trường hợp, không nên mặc định tắt cache cho mọi build. Nếu lỗi chỉ xảy ra với service tích hợp, cần chỉ ra dependency và môi trường test cần có.
+Depending on the project, specific tasks or test profiles may be required. `--no-build-cache` is a diagnostic option for certain cases, not something to disable caching by default on all builds. If errors happen only with integration services, specify the needed dependencies and test environment.
 
-### 13.2. Khi lỗi chỉ xuất hiện trên một hệ điều hành
+### 13.2. When Failures Occur on Only One Operating System
 
-Không nhất thiết mọi developer phải chạy tất cả hệ điều hành. Nhưng nếu sản phẩm hỗ trợ Windows, Linux và macOS, CI có thể chạy ma trận trên các môi trường đó hoặc kiểm tra những khác biệt có ý nghĩa như:
+Not every developer has to run every OS. Yet if the product supports Windows, Linux, and macOS, CI can run a matrix across those environments or verify meaningful differences such as:
 
-- Dấu phân cách đường dẫn.
-- Quyền truy cập file và phân biệt hoa/thường.
-- Encoding và newline.
-- Process signal và cách dừng tiến trình.
-- Native library hoặc công cụ ngoài.
+- Path separators.
+- File permissions and case sensitivity.
+- Character encodings and line endings.
+- Process signals and termination behavior.
+- Native libraries or external tools.
 
-Một gate trên Linux không tự chứng minh chương trình tương thích Windows nếu sản phẩm có cam kết hỗ trợ Windows.
+A gate passing on Linux does not prove Windows compatibility if the product commits to supporting Windows.
 
-## 14. Checklist giữ cấu hình quality gate nhất quán
+## 14. Checklist for Keeping Quality Gate Configuration Consistent
 
-| Câu hỏi | Dấu hiệu đạt |
+| Question | Passing Sign |
 | --- | --- |
-| Có nguồn sở hữu rõ cho từng quy tắc kiểm tra? | Build script, ruleset và pipeline được version control |
-| JDK và build tool có được cố định? | Toolchain/Wrapper và phiên bản được ghi rõ |
-| Plugin và dependency có phiên bản ổn định? | Không phụ thuộc ngẫu nhiên vào phiên bản động |
-| Locking/verification được dùng có chủ đích? | Có quy trình cập nhật và review metadata |
-| Local và CI dùng chung task? | Lệnh chuẩn được tài liệu hóa và tái hiện được |
-| Ruleset và scanner version có đồng nhất? | Báo cáo lưu phiên bản và cấu hình |
-| Scope có rõ và tương đương? | Module/source set/exclusions được ghi lại |
-| Khác biệt môi trường có được khai báo? | Endpoint, secrets, timezone, profile có hợp đồng |
-| Lỗi kiểm tra có bị biến thành pass? | Trạng thái fail/incomplete/unknown rõ ràng |
-| Ngoại lệ có chủ sở hữu và thời hạn? | Không có suppression vô thời hạn không giải thích |
-| Cấu hình gate có được review? | PR thay đổi policy có đánh giá tác động |
-| Có thể tái hiện kết quả CI? | Có commit, build ID, lệnh, tool version và metadata |
+| Is there clear ownership for every check rule? | Build scripts, rulesets, and pipelines are version-controlled |
+| Are JDK and build tool pinned? | Toolchain/Wrapper and versions are explicitly declared |
+| Do plugins and dependencies use stable versions? | No accidental reliance on dynamic versions |
+| Is locking/verification used intentionally? | Processes exist to update and review metadata |
+| Do local and CI share tasks? | Standard commands are documented and reproducible |
+| Are ruleset and scanner versions unified? | Reports record versions and configuration |
+| Is scope clear and equivalent? | Modules/source sets/exclusions are documented |
+| Are environment differences declared? | Endpoints, secrets, timezones, and profiles have contracts |
+| Are check errors prevented from turning into pass? | Clear fail/incomplete/unknown statuses |
+| Do exceptions have owners and deadlines? | No unexplained indefinite suppressions |
+| Is gate configuration reviewed? | Policy-change PRs include impact assessment |
+| Can CI results be reproduced? | Commit, build ID, commands, tool versions, and metadata exist |
 
-## 15. Bài tập thực hành
+## 15. Practice Exercise
 
-Một dự án Java có cấu hình như sau:
+A Java project has the following setup:
 
-| Thành phần | Máy developer A | CI |
+| Component | Developer A's Machine | CI |
 | --- | --- | --- |
 | Java | JDK 17 | JDK 21 |
-| Gradle | Cài global 8.x | Wrapper 8.7 |
-| Formatter | IDE profile cá nhân | File cấu hình trong repository |
-| Unit tests | Chỉ test module đang sửa | Tất cả module |
-| Integration tests | Không chạy | Chạy khi có service test |
-| Dependency | Không có lockfile | Resolve lại mỗi lần build |
-| SCA | Không chạy | Scanner có dữ liệu advisory |
-| Khi scanner lỗi | Không áp dụng | Pipeline hiện vẫn pass |
+| Gradle | Global install 8.x | Wrapper 8.7 |
+| Formatter | Personal IDE profile | Repository config file |
+| Unit tests | Only modified module | All modules |
+| Integration tests | Not run | Run when test services exist |
+| Dependencies | No lockfile | Re-resolved every build |
+| SCA | Not run | Scanner with advisory data |
+| On scanner error | Not applicable | Pipeline currently still passes |
 
-Developer A báo “máy tôi xanh”, còn CI báo có finding dependency và một số test fail. Nhóm muốn chuẩn hóa để các lần kiểm tra có ý nghĩa nhất quán.
+Developer A reports "green on my machine," while CI reports dependency findings and several failing tests. The team wants to standardize so check runs carry consistent meaning.
 
-Hãy thực hiện:
+Complete the following:
 
-1. **Phân loại các điểm drift:** toolchain, build, ruleset, scope, dependency, scanner và chính sách fail.
-2. Đề xuất nguồn sở hữu phiên bản Gradle, JDK, formatter, scanner và dependency graph.
-3. Thiết kế một task chuẩn để developer có thể chạy cùng định nghĩa kiểm tra mà CI dùng cho merge.
-4. Xác định những kiểm tra nào có thể là fast feedback local và những kiểm tra nào vẫn bắt buộc trên CI.
-5. Đề xuất cách xử lý khi scanner không truy cập được dữ liệu advisory. Vì sao không nên hiển thị kết quả đó thành “0 findings”?
-6. Chỉ ra những giá trị **được phép khác** giữa local, CI và production (endpoint, credentials, dữ liệu), và những quy tắc cần nhất quán (validation, permission, ruleset).
-7. Viết một cấu hình Gradle minh họa dùng Java toolchain, Checkstyle và JUnit Platform. Nêu phiên bản tool cần được chọn và quản lý như thế nào.
-8. Một test dùng `LocalDate.now()` chỉ fail ở CI gần nửa đêm. Hãy phân tích timezone/time dependency và đề xuất cách làm test xác định.
-9. Thiết kế metadata tối thiểu để so sánh hai lần quét khi scanner được nâng phiên bản.
-10. Đề xuất quy trình review một PR chỉ thay đổi file cấu hình quality gate, bao gồm trường hợp thêm suppression.
+1. **Classify the drift points:** toolchain, build, ruleset, scope, dependencies, scanner, and failure policy.
+2. Propose authoritative sources for Gradle version, JDK, formatter, scanner, and dependency graph.
+3. Design a standard task so developers can run the same check definition CI uses for merges.
+4. Identify which checks can serve as local fast feedback vs. remain mandatory in CI.
+5. Propose how to handle scanner failures to reach advisory data. Why must that not display as "0 findings"?
+6. Identify values **allowed to differ** between local, CI, and production (endpoints, credentials, data), and rules that must stay consistent (validation, permissions, rulesets).
+7. Write an illustrative Gradle config using a Java toolchain, Checkstyle, and JUnit Platform. Explain how tool versions should be selected and managed.
+8. A test using `LocalDate.now()` only fails in CI near midnight. Analyze timezone/time dependency and propose how to make the test deterministic.
+9. Design minimal metadata to compare two scans across a scanner upgrade.
+10. Propose a review process for a PR touching only quality gate configuration files, including adding a suppression.
 
-**Gợi ý:** lời giải tốt không cố làm mọi môi trường giống hệt nhau. Nó chỉ ra **quy tắc kiểm tra nào phải có cùng ý nghĩa, khác biệt nào được phép và làm sao phát hiện khi khác biệt vượt khỏi thiết kế**.
+**Hint:** A good solution does not try to make every environment identical. It identifies **which check rules must share the same meaning, which differences are permitted, and how to detect when divergence exceeds design**.
 
-## Ghi nhớ
+## Key Takeaways
 
-Quality gate chỉ đáng tin khi **cùng một quy tắc được áp dụng và diễn giải nhất quán** giữa các môi trường có liên quan. Hãy quản lý toolchain, ruleset, dependency, scope và task kiểm tra bằng cấu hình có phiên bản; phân biệt chúng với endpoint, secret và dữ liệu riêng của môi trường; ghi metadata để tái hiện và so sánh; xử lý rõ trạng thái fail, incomplete và ngoại lệ. Local có thể chạy tập kiểm tra nhanh, nhưng CI phải thực thi cổng bắt buộc đã thống nhất. **Một kết quả xanh chỉ có ý nghĩa khi ta biết chính xác điều gì đã được kiểm tra, bằng phiên bản và cấu hình nào.**
+Quality gates are only trustworthy when **the same rules are applied and interpreted consistently** across relevant environments. Manage toolchains, rulesets, dependencies, scopes, and check tasks via versioned configuration; separate them from environment-specific endpoints, secrets, and data; record metadata for reproduction and comparison; and clearly handle fail, incomplete, and exception states. Local runs can execute fast check subsets, yet CI must enforce the agreed mandatory gate. **A green result is meaningful only when we know exactly what was checked, with which versions and configuration.**

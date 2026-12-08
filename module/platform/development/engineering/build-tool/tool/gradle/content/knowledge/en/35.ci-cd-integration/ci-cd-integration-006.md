@@ -1,74 +1,74 @@
-# Tích hợp Gradle vào GitLab CI hoặc Jenkins theo cùng nguyên tắc
+# Integrating Gradle into GitLab CI or Jenkins Following the Same Principles
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một dự án Gradle có thể chạy trên máy lập trình viên, GitLab CI và Jenkins mà **không phải viết ba quy trình build khác nhau**. Điều kiện cốt lõi là coi **mã nguồn + Gradle Wrapper + JDK/toolchain + cấu hình build + dependency metadata** là nguồn sự thật, còn GitLab hoặc Jenkins chỉ **điều phối các Gradle tasks**, cấp môi trường, quản lý báo cáo, cache, artifacts và quyền truy cập.
+A Gradle project can run on a developer's machine, GitLab CI, and Jenkins **without writing three different build processes**. The core requirement is treating **source code + Gradle Wrapper + JDK/toolchain + build configuration + dependency metadata** as the source of truth, while GitLab or Jenkins simply **orchestrates Gradle tasks**, provisions the environment, and manages reports, caches, artifacts, and access permissions.
 
-Hai pipeline có DSL khác nhau:
+The two pipelines use different DSLs:
 
-- **GitLab CI** dùng file **.gitlab-ci.yml**, định nghĩa **jobs**, **stages**, **image**, **script**, **cache**, **artifacts**, **rules**.
-- **Jenkins Pipeline** dùng **Jenkinsfile** theo Declarative hoặc Scripted syntax, với **agent**, **tools**, **stages**, **steps**, **post**, **junit**, **archiveArtifacts** và Jenkins Credentials khi cần.
+- **GitLab CI** uses **.gitlab-ci.yml**, defining **jobs**, **stages**, **image**, **script**, **cache**, **artifacts**, and **rules**.
+- **Jenkins Pipeline** uses **Jenkinsfile** in Declarative or Scripted syntax, with **agent**, **tools**, **stages**, **steps**, **post**, **junit**, **archiveArtifacts**, and Jenkins Credentials when needed.
 
-Nhưng nguyên tắc giống nhau:
+Yet the principles are the same:
 
-1. **Một phiên bản Gradle thống nhất** bằng **Gradle Wrapper**, không phụ thuộc bản Gradle tùy ý cài trên runner/agent.
-2. **Một JDK hợp lệ, được pin/kiểm tra**; source/target/toolchain đúng cho mã Java.
-3. **Các task Gradle giống nhau** cho lint, compile, test, package, quality verification và publish; CI không sao chép logic của Gradle bằng script shell thủ công.
-4. **Bước test phải chặn bước package/release** khi failed.
-5. **Cache dùng để tăng tốc**, còn **artifacts và reports dùng làm bằng chứng hoặc truyền sản phẩm**; không nhầm hai cơ chế.
-6. **Kết quả test JUnit XML** được công bố dù tests fail, nhưng pipeline vẫn phải fail.
-7. **Không đưa secrets vào repository, Gradle User Home cache công khai hoặc logs**.
-8. **Build từ commit được xác định**, không lệ thuộc JAR cũ hay máy developer.
-9. **Tách PR/MR verification với deploy**; thao tác phát hành chỉ chạy trên nhánh/tag/approval được phép.
-10. **Kiểm tra bằng build thực tế**, không coi YAML/Groovy parse thành công là đủ.
+1. **One consistent Gradle version** via the **Gradle Wrapper**, independent of whatever Gradle happens to be installed on the runner/agent.
+2. **One valid JDK, pinned/verified**; source/target/toolchain matching the Java code.
+3. **The same Gradle tasks** for lint, compile, test, package, quality verification, and publish; CI never duplicates Gradle logic with manual shell scripts.
+4. **Test steps must block package/release steps** when failed.
+5. **Cache is for acceleration**, whereas **artifacts and reports are for evidence or delivering products**; never confuse the two mechanisms.
+6. **JUnit XML test results** are published even when tests fail, while the pipeline itself still fails.
+7. **Never place secrets in the repository, public Gradle User Home caches, or logs**.
+8. **Build from an identified commit**, never relying on stale JARs or a developer's machine.
+9. **Separate PR/MR verification from deployment**; release operations run only on authorized branches/tags/approvals.
+10. **Verify with real builds**, never treating YAML/Groovy parsing success as sufficient.
 
-Sau bài học, bạn có thể tự tạo một lab Java 17 hai module, chạy đúng các Gradle tasks trên máy local, thiết lập GitLab pipeline và Jenkins Declarative Pipeline có semantics tương đương, phân tích trạng thái success/failure, đọc test results, download distribution và debug cache/permissions/toolchain.
+After this lesson, you will be able to create a two-module Java 17 lab, run the exact Gradle tasks locally, set up a GitLab pipeline and a Jenkins Declarative Pipeline with equivalent semantics, analyze success/failure states, inspect test results, download distributions, and debug caching/permissions/toolchains.
 
-Ví dụ sử dụng **Gradle Groovy DSL**, kèm đối chiếu Kotlin DSL cho dependency/test configuration. Lab yêu cầu **JDK 17+**, một **Gradle Wrapper tương thích JDK 17**, và quyền lấy JUnit Jupiter dependencies từ Maven Central hoặc repository mirror nội bộ. Các ví dụ CI chạy trên **Linux/POSIX agents**; Windows dùng gradlew.bat và Jenkins bat step, không thể chép nguyên sh/chmod vào Windows agent.
+Examples use **Gradle Groovy DSL**, with Kotlin DSL noted for dependency/test configuration. The lab requires **JDK 17+**, a **JDK 17-compatible Gradle Wrapper**, and access to fetch JUnit Jupiter dependencies from Maven Central or an internal repository mirror. CI examples run on **Linux/POSIX agents**; Windows uses `gradlew.bat` and Jenkins `bat` steps—never copy `sh`/`chmod` directly onto a Windows agent.
 
 ---
 
-## 1. Gradle chịu trách nhiệm điều gì, CI chịu trách nhiệm điều gì?
+## 1. What Is Gradle Responsible For, and What Is CI Responsible For?
 
-### 1.1. Ranh giới trách nhiệm
+### 1.1. Responsibility Boundaries
 
-| Việc | Gradle build | GitLab CI / Jenkins |
+| Task | Gradle Build | GitLab CI / Jenkins |
 | --- | --- | --- |
-| Khai báo Java modules | settings.gradle(.kts) | Checkout đúng commit |
-| Chọn compiler Java | Java toolchain/options.release | Cung cấp/auto-provision JDK phù hợp |
-| Khai báo dependencies | dependencies + repositories | Cấp network/credentials đến repository |
-| Compile Java | compileJava | Gọi Gradle task |
-| Unit/integration tests | Test tasks và test suites | Gọi tasks, công bố JUnit XML |
-| Tạo JAR/distribution | jar, assemble, distZip | Lưu/download/promote artifact |
-| Quality gate | Gradle test/check/verification rules | Chặn stage sau nếu exit code khác 0 |
-| Incremental/up-to-date/build cache | Task fingerprints, cache inputs/outputs | Cấp persistent/local/remote cache storage |
-| Version release | Gradle coordinates/release conventions | Approval, protected branch, publishing credentials |
-| CI scheduling | Không nằm trong build.gradle | Jobs/stages/agents/rules/triggers |
-| Quản lý bí mật | Provider đọc env/credentials an toàn | Vault/GitLab variables/Jenkins credentials |
-| Historical reports | Sinh XML/HTML/scan | Upload, hiển thị và giữ trong retention policy |
+| Declare Java modules | `settings.gradle(.kts)` | Check out the exact commit |
+| Select Java compiler | Java toolchain/`options.release` | Provide/auto-provision the matching JDK |
+| Declare dependencies | `dependencies` + `repositories` | Supply network/credentials to repositories |
+| Compile Java | `compileJava` | Invoke the Gradle task |
+| Unit/integration tests | `Test` tasks and test suites | Invoke tasks, publish JUnit XML |
+| Create JAR/distribution | `jar`, `assemble`, `distZip` | Store/download/promote artifacts |
+| Quality gate | Gradle `test`/`check`/verification rules | Block subsequent stages on non-zero exit code |
+| Incremental/up-to-date/build cache | Task fingerprints, cache inputs/outputs | Provide persistent/local/remote cache storage |
+| Version release | Gradle coordinates/release conventions | Approval, protected branches, publishing credentials |
+| CI scheduling | Not in `build.gradle` | Jobs/stages/agents/rules/triggers |
+| Secret management | Providers reading env/credentials safely | Vault/GitLab variables/Jenkins credentials |
+| Historical reports | Generate XML/HTML/scans | Upload, display, and retain per policy |
 
-**Đừng đặt một nửa công thức compile vào .gitlab-ci.yml và nửa còn lại trong Jenkinsfile**. Nếu CI A chạy javac thủ công còn CI B chạy ./gradlew test thì kết quả của hai nơi không so sánh được.
+**Do not put half the compilation recipe in `.gitlab-ci.yml` and the other half in `Jenkinsfile`**. If CI A runs `javac` manually while CI B runs `./gradlew test`, results from the two platforms are not comparable.
 
-### 1.2. Một entrypoint thống nhất
+### 1.2. A Unified Entrypoint
 
-Trong bài này:
+In this lesson:
 
 ~~~bash
 ./gradlew --no-daemon --console=plain :core:test :app:test
 ./gradlew --no-daemon --console=plain :app:distZip
 ~~~
 
-Hai lệnh trên là **giao diện hợp đồng Gradle**. GitLab và Jenkins đều dùng chúng. Phần khác nhau chỉ là cách mỗi hệ thống:
-- Chuẩn bị JDK và workspace.
-- Gọi shell.
-- Lưu JUnit XML.
-- Lưu distribution ZIP.
-- Quản lý cache.
-- Bảo vệ credentials/release.
+These two commands form the **Gradle contract interface**. Both GitLab and Jenkins invoke them. The only differences are how each platform:
+- Prepares the JDK and workspace.
+- Invokes the shell.
+- Stores JUnit XML.
+- Stores the distribution ZIP.
+- Manages caching.
+- Protects credentials/releases.
 
-### 1.3. Wrapper là nguồn phiên bản Gradle
+### 1.3. The Wrapper Is the Source of the Gradle Version
 
-Một repository chuẩn có:
+A standard repository includes:
 
 ~~~text
 gradlew
@@ -77,13 +77,13 @@ gradle/wrapper/gradle-wrapper.jar
 gradle/wrapper/gradle-wrapper.properties
 ~~~
 
-File **gradle-wrapper.properties** khai báo distribution URL và có thể kèm **distributionSha256Sum**. **Gradle Wrapper** giúp local/CI dùng cùng bản Gradle, không cần cài một bản Gradle ngẫu nhiên trên máy Jenkins agent hoặc Docker image.
+`gradle-wrapper.properties` declares the distribution URL and can include `distributionSha256Sum`. **Gradle Wrapper** keeps local/CI on the same Gradle version without needing an arbitrary Gradle installed on the Jenkins agent or Docker image.
 
-**Không tự tạo gradle-wrapper.jar bằng text hoặc tải JAR bất kỳ**. Tạo bằng task **wrapper** của Gradle hợp lệ, commit đủ các file Wrapper, kiểm tra tính toàn vẹn JAR và distribution checksum theo chính sách bảo mật.
+**Do not create `gradle-wrapper.jar` as a text file or download an arbitrary JAR**. Generate it via a valid Gradle `wrapper` task, commit all Wrapper files, and verify JAR integrity and distribution checksums per security policy.
 
-### 1.4. JDK và Gradle version là hai hợp đồng riêng
+### 1.4. JDK and Gradle Version Are Two Separate Contracts
 
-**Gradle Wrapper version** quyết định Gradle runtime. **JDK chạy Gradle daemon** có thể khác **JDK toolchain dùng để compile code**. Mã Java 17 nên khai báo:
+**Gradle Wrapper version** determines the Gradle runtime. The **JDK running the Gradle daemon** can differ from the **JDK toolchain used to compile code**. Java 17 code should declare:
 
 ~~~groovy
 java {
@@ -93,7 +93,7 @@ java {
 }
 ~~~
 
-Và khi cần khóa Java API/bytecode target:
+And when locking the Java API/bytecode target:
 
 ~~~groovy
 tasks.withType(JavaCompile).configureEach {
@@ -101,30 +101,30 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~
 
-CI phải cung cấp toolchain phù hợp hoặc cấu hình auto-provisioning từ nguồn tin cậy. Không giả định mọi Gradle version đều chạy trên mọi JDK; xem Gradle Compatibility Matrix và pin wrapper.
+CI must supply a matching toolchain or configure auto-provisioning from a trusted source. Never assume every Gradle version runs on every JDK; consult the Gradle Compatibility Matrix and pin the Wrapper.
 
-### 1.5. Vì sao không chạy lệnh gradle do agent cài?
+### 1.5. Why Not Run the Agent's Preinstalled `gradle` Command?
 
 ~~~bash
 gradle build
 ~~~
 
-có thể dùng bản Gradle ngoài repository. Developer chạy Gradle 8.x, GitLab chạy Gradle 9.x, Jenkins lại chạy version khác. Khi nâng plugin hoặc Gradle API, sai lệch này gây lỗi khó tái hiện.
+can pick up a Gradle version outside the repository. A developer runs Gradle 8.x, GitLab runs Gradle 9.x, and Jenkins runs yet another version. When upgrading plugins or Gradle APIs, this drift causes hard-to-reproduce failures.
 
-Ưu tiên:
+Prefer:
 
 ~~~bash
 ./gradlew --version
 ./gradlew :core:test :app:test
 ~~~
 
-Trên Windows, dùng **gradlew.bat**. Jenkins có công cụ Gradle tích hợp trong **Tools**, nhưng dự án đã có Wrapper thì không cần thay Wrapper bằng Gradle installation của Jenkins.
+On Windows, use `gradlew.bat`. Jenkins has a built-in Gradle tool under **Tools**, yet when a project already has a Wrapper, do not replace the Wrapper with a Jenkins Gradle installation.
 
 ---
 
-## 2. Luồng kiểm chứng tiêu chuẩn cho hai nền tảng
+## 2. Standard Verification Flow for Both Platforms
 
-Hợp đồng CI đơn giản:
+A clean CI contract:
 
 ~~~text
 git push / merge request / pull request
@@ -154,54 +154,54 @@ git push / merge request / pull request
        (optional protected release)
 ~~~
 
-### 2.1. Test stage
+### 2.1. Test Stage
 
-- Phải thực thi tests bằng Gradle.
-- Không dùng **--continue** để bỏ qua failed tests rồi cho package thành công.
-- Phải giữ exit code khác 0 nếu một test fail hoặc compile fail.
-- Nên thu JUnit XML ở chế độ **always**, vì failed test là lúc report hữu ích nhất.
-- Báo cáo JUnit từ **build/test-results/test** khác HTML report trong **build/reports/tests/test**.
+- Must execute tests via Gradle.
+- Do not use `--continue` to ignore failed tests and let packaging succeed.
+- Must preserve a non-zero exit code if any test or compilation fails.
+- Should collect JUnit XML in **always** mode, because failed tests are when reports are most useful.
+- JUnit reports in `build/test-results/test` differ from HTML reports in `build/reports/tests/test`.
 
-### 2.2. Package stage
+### 2.2. Package Stage
 
-- Chỉ bắt đầu sau test stage thành công.
-- Chạy một Gradle task có ý nghĩa artifact, ví dụ **:app:distZip** từ Application plugin.
-- Lưu sản phẩm bằng **GitLab artifacts** hoặc **Jenkins archiveArtifacts**.
-- Không trông đợi JAR ở workspace stage trước tự còn nguyên nếu jobs dùng máy/container khác.
+- Starts only after the test stage succeeds.
+- Runs a meaningful Gradle artifact task, such as `:app:distZip` from the Application plugin.
+- Stores outputs via **GitLab artifacts** or **Jenkins `archiveArtifacts`**.
+- Never assume a JAR in the previous stage's workspace remains present if jobs run on different machines/containers.
 
-### 2.3. Release stage
+### 2.3. Release Stage
 
-- Không được kích hoạt tự do từ mọi MR/PR.
-- Dùng protected branch/tag, manual approval hoặc deployment permissions.
-- Credentials chỉ được inject trong giai đoạn cần.
-- Publish artifacts có provenance/sha, version và checksum, không dùng kết quả build cũ chưa kiểm chứng.
+- Must not be triggered freely from any MR/PR.
+- Uses protected branches/tags, manual approvals, or deployment permissions.
+- Injects credentials only during the stage that needs them.
+- Publishes artifacts with provenance/SHA, version, and checksums—never an unverified old build.
 
-### 2.4. Cùng nhiệm vụ, khác cú pháp
+### 2.4. Same Goal, Different Syntax
 
-| Ý nghĩa | GitLab | Jenkins Declarative |
+| Meaning | GitLab | Jenkins Declarative |
 | --- | --- | --- |
-| Khai báo pipeline | **.gitlab-ci.yml** | **Jenkinsfile** |
-| Runtime/container | **image** tùy runner executor | **agent**, container/node nếu cấu hình |
-| Bước công việc | **jobs, stages, script** | **stages, stage, steps, sh** |
-| Chặn stage sau khi test fail | Default stage gating | Default stage gating |
-| JUnit XML | **artifacts:reports:junit** | **junit** step |
-| Artifact ZIP/JAR | **artifacts:paths** | **archiveArtifacts** |
-| Cache downloads | **cache: key/paths** | Persistent agent home hoặc Gradle remote cache |
-| Secrets | Masked/protected CI/CD variables | Credentials/withCredentials |
-| PR/MR selection | **rules, workflow** | Multibranch Pipeline/when |
-| Retention | **expire_in** hoặc instance policy | Build discarder/artifact retention policy |
+| Pipeline definition | `.gitlab-ci.yml` | `Jenkinsfile` |
+| Runtime/container | `image` depending on runner executor | `agent`, container/node if configured |
+| Work steps | `jobs`, `stages`, `script` | `stages`, `stage`, `steps`, `sh` |
+| Block next stage on test failure | Default stage gating | Default stage gating |
+| JUnit XML | `artifacts:reports:junit` | `junit` step |
+| Artifact ZIP/JAR | `artifacts:paths` | `archiveArtifacts` |
+| Cache downloads | `cache: key/paths` | Persistent agent home or Gradle remote cache |
+| Secrets | Masked/protected CI/CD variables | Credentials/`withCredentials` |
+| PR/MR selection | `rules`, `workflow` | Multibranch Pipeline/`when` |
+| Retention | `expire_in` or instance policy | Build discarder/artifact retention policy |
 
 ---
 
-## 3. Lab Java 17: mã nguồn chung cho GitLab và Jenkins
+## 3. Java 17 Lab: Shared Source Code for GitLab and Jenkins
 
-Chúng ta tạo hai Gradle subprojects:
-- **:core**: thư viện chứa bộ cộng số nguyên.
-- **:app**: ứng dụng console phụ thuộc :core, có unit test riêng.
+We create two Gradle subprojects:
+- **`:core`**: library containing an integer adder.
+- **`:app`**: console application depending on `:core`, with its own unit test.
 
-JUnit 5 tests chứng minh từng module chạy đúng. Application plugin tạo **distZip**, một ZIP chứa các JAR cần thiết và scripts khởi chạy, tốt hơn việc coi một thin app.jar là executable độc lập.
+JUnit 5 tests prove each module behaves correctly. The Application plugin builds `distZip`, a ZIP bundling the required JARs and launch scripts, which is better than treating a thin `app.jar` as a standalone executable.
 
-### 3.1. Cây thư mục
+### 3.1. Directory Tree
 
 ~~~text
 gradle-ci-lab/
@@ -225,16 +225,16 @@ gradle-ci-lab/
     └── src/test/java/lab/app/MainTest.java
 ~~~
 
-**Chỉ copy các file cấu hình và source được mô tả bên dưới**; Wrapper phải được tạo bằng Gradle hoặc lấy từ nguồn tin cậy. Hai file CI có thể cùng nằm trong repository; GitLab đọc .gitlab-ci.yml và Jenkins đọc Jenkinsfile, không có xung đột chức năng.
+**Only copy the configuration files and sources described below**; the Wrapper must be generated by Gradle or taken from a trusted source. Both CI files can coexist in the repository; GitLab reads `.gitlab-ci.yml` and Jenkins reads `Jenkinsfile`, with no functional conflict.
 
-### 3.2. settings.gradle
+### 3.2. `settings.gradle`
 
 ~~~groovy
 rootProject.name = 'gradle-ci-lab'
 include 'core', 'app'
 ~~~
 
-### 3.3. build.gradle ở root
+### 3.3. Root `build.gradle`
 
 ~~~groovy
 plugins {
@@ -242,9 +242,9 @@ plugins {
 }
 ~~~
 
-Root giữ vai trò điều phối multi-project build. Mỗi module tự định nghĩa plugin, dependencies, toolchain và test task.
+The root orchestrates the multi-project build. Each module defines its own plugins, dependencies, toolchain, and test task.
 
-### 3.4. core/build.gradle
+### 3.4. `core/build.gradle`
 
 ~~~groovy
 plugins {
@@ -281,9 +281,9 @@ tasks.named('test', Test) {
 }
 ~~~
 
-**JUnit BOM** thống nhất versions giữa JUnit artifacts. **junit-platform-launcher** được đưa vào testRuntimeOnly theo khuyến nghị Gradle hiện đại. Maven Central được dùng để tải framework; project production có thể thay bằng nội bộ proxy/mirror.
+**JUnit BOM** aligns versions across JUnit artifacts. **`junit-platform-launcher`** is placed in `testRuntimeOnly` per modern Gradle recommendations. Maven Central downloads the framework; production projects can substitute an internal proxy/mirror.
 
-### 3.5. core/src/main/java/lab/core/Calculator.java
+### 3.5. `core/src/main/java/lab/core/Calculator.java`
 
 ~~~java
 package lab.core;
@@ -298,9 +298,9 @@ public final class Calculator {
 }
 ~~~
 
-**Math.addExact** ném ArithmeticException nếu tràn số nguyên; lab chỉ dùng các giá trị nhỏ, không có overflow.
+**`Math.addExact`** throws `ArithmeticException` on integer overflow; the lab uses small values with no overflow.
 
-### 3.6. core/src/test/java/lab/core/CalculatorTest.java
+### 3.6. `core/src/test/java/lab/core/CalculatorTest.java`
 
 ~~~java
 package lab.core;
@@ -329,9 +329,9 @@ public final class CalculatorTest {
 }
 ~~~
 
-Hai tests có assertions cụ thể. Một test kiểm tra happy path, một test kiểm tra boundary/negative path.
+Both tests have concrete assertions. One tests the happy path, and the other tests a boundary/negative path.
 
-### 3.7. app/build.gradle
+### 3.7. `app/build.gradle`
 
 ~~~groovy
 plugins {
@@ -374,9 +374,9 @@ tasks.named('test', Test) {
 }
 ~~~
 
-**implementation project(':core')** để Gradle giải quyết đúng project dependency graph. Không tham chiếu thủ công **../core/build/libs/core.jar**, vì CI jobs/agents có thể có clean workspace và Java library consumer cần transitive metadata/task provenance.
+**`implementation project(':core')`** lets Gradle resolve the project dependency graph properly. Never manually reference `../core/build/libs/core.jar`, because CI jobs/agents may have clean workspaces and Java library consumers need transitive metadata/task provenance.
 
-### 3.8. app/src/main/java/lab/app/Main.java
+### 3.8. `app/src/main/java/lab/app/Main.java`
 
 ~~~java
 package lab.app;
@@ -397,7 +397,7 @@ public final class Main {
 }
 ~~~
 
-### 3.9. app/src/test/java/lab/app/MainTest.java
+### 3.9. `app/src/test/java/lab/app/MainTest.java`
 
 ~~~java
 package lab.app;
@@ -415,9 +415,9 @@ public final class MainTest {
 }
 ~~~
 
-Ba JUnit tests tổng cộng trong hai modules: hai ở :core và một ở :app. Khi chạy thành công, GitLab/Jenkins có thể tổng hợp **số test, status và thời gian** từ XML. Không nên tự hardcode test duration; thời gian là phép đo thực tế.
+Three JUnit tests total across the two modules: two in `:core` and one in `:app`. When run successfully, GitLab/Jenkins can aggregate **test counts, statuses, and durations** from XML. Never hard-code test durations; duration is an actual measurement.
 
-### 3.10. .gitignore
+### 3.10. `.gitignore`
 
 ~~~gitignore
 .gradle/
@@ -427,9 +427,9 @@ out/
 *.iml
 ~~~
 
-**Không ignore gradle/wrapper/**: đó là phần mã cấu hình Wrapper cần commit. **.gradle/** được CI sử dụng như Gradle User Home cache ở một số môi trường nhưng không được commit vào repository.
+**Do not ignore `gradle/wrapper/`**: that holds Wrapper configuration code that must be committed. `.gradle/` is used by CI as a Gradle User Home cache in some environments, yet must never be committed to the repository.
 
-### 3.11. Chạy trên máy developer trước CI
+### 3.11. Running on a Developer Machine Before CI
 
 Linux/macOS:
 
@@ -450,17 +450,17 @@ Windows PowerShell:
 .\gradlew.bat :app:run
 ~~~
 
-Dòng stdout **do chương trình Java in chính xác**:
+Exact stdout line **printed by the Java program**:
 
 ~~~text
 CI_OK: 5
 ~~~
 
-Gradle còn in task logs, download dependencies ở lần đầu và BUILD SUCCESSFUL; không coi khối trên là transcript toàn bộ console.
+Gradle also prints task logs, dependency downloads on the first run, and `BUILD SUCCESSFUL`; do not treat the block above as the entire console transcript.
 
-### 3.12. Nơi lưu test results
+### 3.12. Where Test Results Are Stored
 
-Mặc định thường có:
+By default, you typically find:
 
 ~~~text
 core/build/test-results/test/TEST-lab.core.CalculatorTest.xml
@@ -470,7 +470,7 @@ core/build/reports/tests/test/index.html
 app/build/reports/tests/test/index.html
 ~~~
 
-**XML** là dữ liệu cho GitLab/Jenkins test UI. **HTML** hữu ích cho người xem nhưng không thay XML. Các tên file và paths là conventions; nếu build đổi reports.junitXml.outputLocation, CI glob phải được cập nhật.
+**XML** is data for the GitLab/Jenkins test UI. **HTML** is useful for human readers, but does not replace XML. Filenames and paths follow conventions; if the build changes `reports.junitXml.outputLocation`, CI globs must be updated.
 
 ### 3.13. Distribution ZIP
 
@@ -478,17 +478,17 @@ app/build/reports/tests/test/index.html
 app/build/distributions/app.zip
 ~~~
 
-Tên thực tế có thể gồm project name/version tùy cấu hình và Gradle version, nên pipeline dùng glob **app/build/distributions/*.zip**. Application distribution thường có:
-- Start scripts cho Unix/Windows.
-- app JAR.
-- core JAR và các runtime dependencies.
-- Files cần thiết để chạy ứng dụng.
+The actual filename may include the project name/version depending on configuration and Gradle version, so pipelines use the glob `app/build/distributions/*.zip`. An application distribution typically contains:
+- Start scripts for Unix/Windows.
+- The `app` JAR.
+- The `core` JAR and runtime dependencies.
+- Files required to run the application.
 
-**app/build/libs/app.jar** mặc định là thin JAR, không nhất thiết chứa core classes hoặc có executable manifest. Nếu muốn artifact có thể giải nén và chạy, **distZip** là lựa chọn phù hợp cho Application plugin.
+**`app/build/libs/app.jar`** is a thin JAR by default and does not necessarily contain `:core` classes or an executable manifest. If you want an artifact that can be unpacked and executed, **`distZip`** is the appropriate choice for the Application plugin.
 
-### 3.14. Java 17 chạy độc lập bằng javac/java
+### 3.14. Standalone Java 17 Execution with `javac`/`java`
 
-Để kiểm tra mã không phụ thuộc CI system, có thể compile chỉ production sources bằng JDK17.
+To check the code independently of any CI system, you can compile only the production sources with JDK 17.
 
 Linux/macOS:
 
@@ -519,21 +519,21 @@ javac --release 17 -encoding UTF-8 -cp out\core -d out\app app\src\main\java\lab
 java -cp "out\app;out\core" lab.app.Main
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 CI_OK: 5
 ~~~
 
-Lệnh này **không chạy JUnit tests**, nên không thay thế **./gradlew :core:test :app:test**. Nó chỉ kiểm tra source Java và lý do :app cần :core trên classpath.
+This command **does not run JUnit tests**, so it does not replace `./gradlew :core:test :app:test`. It only checks the Java source and why `:app` needs `:core` on the classpath.
 
 ---
 
-## 4. GitLab CI: pipeline đầy đủ cho lab
+## 4. GitLab CI: Complete Pipeline for the Lab
 
-GitLab Runner với **Docker executor** hoặc executor hỗ trợ container images có thể sử dụng image **eclipse-temurin:17-jdk**. Nếu dùng **Shell executor**, directive **image** không cung cấp JDK; JDK và Gradle Wrapper prerequisites phải được cài trên host.
+GitLab Runner with the **Docker executor** or an executor supporting container images can use `eclipse-temurin:17-jdk`. If using the **Shell executor**, the `image` directive does not supply the JDK; the JDK and Gradle Wrapper prerequisites must be installed on the host.
 
-### 4.1. File .gitlab-ci.yml
+### 4.1. `.gitlab-ci.yml` File
 
 ~~~yaml
 image: eclipse-temurin:17-jdk
@@ -581,15 +581,15 @@ package_application:
     expire_in: 1 week
 ~~~
 
-**Đây là pipeline GitLab đầy đủ cho lab** trong điều kiện Runner có shell POSIX, JDK17 image có thể pull, Wrapper hợp lệ và test dependencies resolve được. Không yêu cầu plugin GitLab đặc biệt phía Gradle.
+**This is the complete GitLab pipeline for the lab**, provided the runner has a POSIX shell, the JDK 17 image can be pulled, the Wrapper is valid, and test dependencies resolve. No special GitLab plugin is needed on the Gradle side.
 
-### 4.2. Giải thích image
+### 4.2. Explaining `image`
 
-**image: eclipse-temurin:17-jdk** đặt một môi trường Linux với JDK17 cho Docker/Kubernetes runner. Image này **không cần cài Gradle**: **./gradlew** tự lấy version theo Wrapper.
+**`image: eclipse-temurin:17-jdk`** provides a Linux environment with JDK 17 for Docker/Kubernetes runners. This image **does not need Gradle preinstalled**: `./gradlew` automatically fetches the version declared by the Wrapper.
 
-Trong production, có thể pin **image digest** thay tag để tăng reproducibility và giảm rủi ro tag bị thay đổi. Tag chỉ là một tên có thể trỏ tới image cập nhật.
+In production, pin the **image digest** instead of a tag to improve reproducibility and reduce the risk of tag mutation. A tag is just a name that can move to an updated image.
 
-### 4.3. Giải thích stages và jobs
+### 4.3. Explaining `stages` and Jobs
 
 ~~~yaml
 stages:
@@ -597,28 +597,28 @@ stages:
   - package
 ~~~
 
-**unit_tests** phải pass để **package_application** bắt đầu theo mặc định. Nếu javac hoặc JUnit tests fail và Gradle trả exit code khác 0, GitLab đánh dấu job failed và không chạy package ở stage sau.
+`unit_tests` must pass for `package_application` to start by default. If `javac` or JUnit tests fail and Gradle returns a non-zero exit code, GitLab marks the job failed and does not run the package job in the next stage.
 
-**Không thêm allow_failure: true** cho test job trong một pipeline chất lượng bắt buộc; nó có thể khiến failure không chặn như mong muốn.
+**Never add `allow_failure: true`** to the test job in a mandatory quality pipeline; it can stop failures from blocking as intended.
 
-### 4.4. Tại sao không cần clean ở đầu mọi job?
+### 4.4. Why `clean` Is Not Needed at the Start of Every Job
 
-Trên GitLab Runner containers, workspace thường được chuẩn bị theo job isolation. **gradlew clean** không phải bước bắt buộc để đảm bảo build đúng nếu inputs/outputs Gradle được khai báo chuẩn. Dọn mọi thứ mỗi lần còn có thể phá incremental benefits và tốn thời gian.
+On GitLab Runner containers, the workspace is usually provisioned with job isolation. `gradlew clean` is not mandatory for correctness if Gradle inputs/outputs are properly declared. Wiping everything on every run can also defeat incremental benefits and waste time.
 
-Nếu muốn đo reproducibility từ clean workspace, tạo job định kỳ riêng với **clean build**, không áp --rerun-tasks/clean vô điều kiện cho mọi PR mà không đo.
+To measure reproducibility from a clean workspace, create a separate periodic job running a `clean` build rather than applying `--rerun-tasks`/`clean` unconditionally to every PR without measurement.
 
-### 4.5. GRADLE_USER_HOME trong project directory
+### 4.5. `GRADLE_USER_HOME` Inside the Project Directory
 
-GitLab cache paths phải ở vùng runner có thể cache, thường nằm trong **$CI_PROJECT_DIR**. Vì vậy:
+GitLab cache paths must reside in an area the runner can cache, usually under `$CI_PROJECT_DIR`. Therefore:
 
 ~~~yaml
 variables:
   GRADLE_USER_HOME: "$CI_PROJECT_DIR/.gradle"
 ~~~
 
-Từ đó **.gradle/wrapper/** chứa Gradle distribution downloads/wrapper state dùng lại được giữa jobs khi runner cache có entry. Đây là **Gradle User Home cho job**, khác với **project-local .gradle/** nếu Gradle User Home ở vị trí mặc định.
+Thus `.gradle/wrapper/` holds Gradle distribution downloads/wrapper state reusable across jobs when the runner cache has an entry. This is the **Gradle User Home for the job**, distinct from the **project-local `.gradle/`** when Gradle User Home sits in its default location.
 
-### 4.6. Tại sao mặc định chỉ cache Wrapper?
+### 4.6. Why Cache Only the Wrapper by Default?
 
 ~~~yaml
 cache:
@@ -629,15 +629,15 @@ cache:
     - .gradle/wrapper/
 ~~~
 
-Đây là lựa chọn khởi đầu đơn giản phù hợp GitLab SaaS/shared runners:
-- Cache size nhỏ hơn việc nén toàn bộ .gradle/caches.
-- Cache key thay khi Wrapper distribution thay.
-- Không tải toàn bộ dependency cache potentially rất lớn lên/down từ runner storage.
-- Tránh đem credentials/logs/init scripts vào cache ngoài chủ đích.
+This is a clean starting choice suited for GitLab SaaS/shared runners:
+- Cache size is smaller than compressing all of `.gradle/caches`.
+- The cache key changes when the Wrapper distribution changes.
+- Avoids uploading/downloading a potentially huge dependency cache to/from runner storage.
+- Avoids unintentionally pulling credentials/logs/init scripts into the cache.
 
-**Nó không cache JUnit dependencies**: các dependencies từ Maven Central có thể được tải lại ở job khác. Với runners dedicated/network đắt, nên đánh giá full Gradle User Home cache hoặc remote build cache có policy rõ.
+**It does not cache JUnit dependencies**: dependencies from Maven Central may be re-downloaded in another job. For dedicated runners or expensive networks, evaluate full Gradle User Home caching or a remote build cache with a clear policy.
 
-### 4.7. GitLab test report
+### 4.7. GitLab Test Report
 
 ~~~yaml
 artifacts:
@@ -648,11 +648,11 @@ artifacts:
       - "app/build/test-results/test/TEST-*.xml"
 ~~~
 
-**when: always** giúp artifact report được upload ngay cả khi test job failed, miễn các XML files đã được tạo. Nếu compilation fail trước khi Test task chạy, có thể chưa có XML; phải đọc build log thay vì coi “không có report” nghĩa là 0 tests pass.
+**`when: always`** ensures report artifacts upload even if the test job failed, provided the XML files were generated. If compilation failed before the `Test` task ran, no XML may exist; read the build log instead of treating "no report" as 0 tests passed.
 
-GitLab hiển thị JUnit test results trên pipeline/merge request pages. Report XML được đưa qua **artifacts:reports:junit**, không phải nhúng HTML và gọi nó là JUnit.
+GitLab displays JUnit test results on pipeline/merge request pages. XML reports are passed via `artifacts:reports:junit`, never by pointing to HTML and calling it JUnit.
 
-### 4.8. GitLab HTML report
+### 4.8. GitLab HTML Report
 
 ~~~yaml
 paths:
@@ -660,9 +660,9 @@ paths:
   - app/build/reports/tests/test/
 ~~~
 
-Những HTML files được giữ trong artifacts theo **expire_in** để developer tải về hoặc xem qua GitLab UI. Chúng **không thay thế** XML test report ingestion.
+HTML files are retained in artifacts per `expire_in` so developers can download them or view them in the GitLab UI. They **do not replace** XML test report ingestion.
 
-### 4.9. Distribution artifact
+### 4.9. Distribution Artifact
 
 ~~~yaml
 package_application:
@@ -674,28 +674,28 @@ package_application:
       - app/build/distributions/*.zip
 ~~~
 
-CI giữ bản ZIP của job package. Sau khi pipeline pass, người dùng có thể download artifact đã được lưu bởi GitLab thay vì tự chạy một build khác để lấy ZIP.
+CI retains the ZIP produced by the package job. Once the pipeline passes, users can download the artifact saved by GitLab instead of running another build just to obtain the ZIP.
 
-**Chú ý:** Đây là artifact của **package job**. Vì test job và package job có thể chạy trên hai containers khác nhau, package job tự compile những outputs cần thiết từ cùng commit; nó không dựa trên JAR ở local filesystem của test job.
+**Note:** this is the artifact of the **package job**. Because the test job and package job may run in two different containers, the package job compiles the required outputs from the same commit; it does not rely on a JAR on the test job's local filesystem.
 
-### 4.10. Không coi cache là cơ chế truyền artifact
+### 4.10. Do Not Treat Cache as an Artifact Transfer Mechanism
 
-GitLab cache được dùng để **tăng tốc**, không được bảo đảm tồn tại hay chính xác trong tất cả runner configurations. Nếu stage B phải nhận **chính byte artifacts từ stage A**, dùng **artifacts** và **needs/dependencies** phù hợp, không dùng cache.
+GitLab cache is for **acceleration**, and is not guaranteed to exist or stay intact across all runner configurations. If stage B must receive **the exact artifact bytes from stage A**, use `artifacts` and `needs`/`dependencies` properly—never `cache`.
 
-Pipeline lab không cần stage B nhận một file từ stage A; cả hai chạy Gradle trên cùng source commit, và stage test chỉ làm quality gate. Đây là mô hình có chủ đích.
+The lab pipeline does not require stage B to receive a file from stage A; both run Gradle on the same source commit, and the test stage acts purely as a quality gate. This design is intentional.
 
 ---
 
-## 5. Jenkins Declarative Pipeline đầy đủ cho cùng lab
+## 5. Complete Jenkins Declarative Pipeline for the Same Lab
 
-Jenkins cần:
-- **Pipeline: Declarative** và các Pipeline steps tương ứng.
-- Một **Linux agent** có git, shell, quyền tạo workspace và JDK17 được cấu hình.
-- Jenkins tool JDK tên **jdk17** được quản trị viên đăng ký dưới **Manage Jenkins → Tools**.
-- Jenkinsfile được cấu hình trong Multibranch Pipeline hoặc Pipeline from SCM.
-- JUnit và archiveArtifacts steps/plugin có trong Jenkins instance.
+Jenkins requires:
+- **Pipeline: Declarative** and corresponding Pipeline steps.
+- A **Linux agent** with git, shell, workspace creation rights, and JDK 17 configured.
+- A Jenkins JDK tool named **`jdk17`** registered by an administrator under **Manage Jenkins → Tools**.
+- A `Jenkinsfile` configured in a Multibranch Pipeline or Pipeline from SCM.
+- `JUnit` and `archiveArtifacts` steps/plugins available in the Jenkins instance.
 
-### 5.1. Jenkinsfile
+### 5.1. `Jenkinsfile`
 
 ~~~groovy
 pipeline {
@@ -760,9 +760,9 @@ pipeline {
 }
 ~~~
 
-**Đây là Jenkins Declarative Pipeline đầy đủ** cho một Linux agent có Jenkins Tools/JUnit steps phù hợp. Trong môi trường mà Jenkins tự checkout repo trước stages, **checkout scm** có thể checkout thêm lần nữa; đó là optimization có thể xử lý sau bằng **skipDefaultCheckout(true)**.
+**This is a complete Jenkins Declarative Pipeline** for a Linux agent with appropriate Jenkins Tools/JUnit steps. In environments where Jenkins already checks out the repo before stages, `checkout scm` may check out a second time; that optimization can be addressed later with `skipDefaultCheckout(true)`.
 
-### 5.2. Vì sao Jenkins dùng tools JDK?
+### 5.2. Why Does Jenkins Use `tools` JDK?
 
 ~~~groovy
 tools {
@@ -770,37 +770,37 @@ tools {
 }
 ~~~
 
-Jenkins đặt JDK tool đã được cấu hình vào PATH/JAVA_HOME của agent trong Pipeline. **jdk17** là một tên công cụ phải tồn tại trong Jenkins instance, không phải alias được Gradle tự tạo.
+Jenkins places the configured JDK tool onto the agent's `PATH`/`JAVA_HOME` during the Pipeline. `jdk17` is a tool name that must exist in the Jenkins instance, not an alias created automatically by Gradle.
 
-Nếu agent dùng Docker image chứa JDK17, có thể không cần tools directive mà thay bằng agent/container config phù hợp. Điểm quan trọng là **JDK runtime thực sự phù hợp Gradle Wrapper**.
+If the agent uses a Docker image containing JDK 17, you can omit the `tools` directive and use an appropriate agent/container config instead. What matters is that the **actual JDK runtime matches the Gradle Wrapper**.
 
-### 5.3. Jenkins sh và Windows bat
+### 5.3. Jenkins `sh` and Windows `bat`
 
 ~~~groovy
 sh './gradlew :app:distZip'
 ~~~
 
-chỉ chạy trên agent có POSIX shell. Nếu Jenkins agent chạy Windows:
+only runs on agents with a POSIX shell. If the Jenkins agent runs Windows:
 
 ~~~groovy
 bat 'gradlew.bat :app:distZip'
 ~~~
 
-và phải thay toàn bộ sh/chmod steps, cung cấp JDK17 PATH/JAVA_HOME phù hợp. Không kỳ vọng cùng Jenkinsfile có sh tự chọn theo OS.
+and you must replace all `sh`/`chmod` steps and supply the proper JDK 17 `PATH`/`JAVA_HOME`. Do not expect the same `Jenkinsfile` with `sh` to auto-select by OS.
 
-### 5.4. Jenkins stages và fail-fast mặc định
+### 5.4. Jenkins Stages and Default Fail-Fast
 
-Stage Test gọi:
+The `Test` stage invokes:
 
 ~~~groovy
 sh './gradlew --no-daemon --console=plain :core:test :app:test'
 ~~~
 
-Nếu Gradle exit code khác 0, **sh** step thất bại và Declarative Pipeline không chạy stage Package như bình thường. Điều này tương ứng với GitLab **stages test → package**.
+If Gradle exits with a non-zero code, the `sh` step fails and Declarative Pipeline skips the `Package` stage as expected. This corresponds to GitLab's `test → package` stages.
 
-**Đừng dùng catchError(... buildResult: 'SUCCESS')**, returnStatus rồi bỏ qua exit code, hoặc shell **|| true** để làm test failures trông như thành công.
+**Never use `catchError(... buildResult: 'SUCCESS')`**, `returnStatus` ignoring the exit code, or shell `|| true` to make test failures look like successes.
 
-### 5.5. Jenkins JUnit report
+### 5.5. Jenkins JUnit Report
 
 ~~~groovy
 post {
@@ -813,11 +813,11 @@ post {
 }
 ~~~
 
-**post.always** chạy kể cả stage Test thất bại, vì vậy Jenkins có thể đọc những XML đã sinh để hiển thị test trends/failures. **allowEmptyResults: true** giúp không thêm lỗi khác nếu build fail ngay ở bước compile trước khi XML xuất hiện.
+`post.always` runs even if the `Test` stage fails, allowing Jenkins to read generated XML files and display test trends/failures. `allowEmptyResults: true` prevents adding a secondary error if the build fails at compilation before XML files appear.
 
-**Quan trọng:** allowEmptyResults chỉ áp cho step công bố report, **không xác nhận project đã chạy đủ tests**. Nếu policy yêu cầu bắt buộc có XML, thêm một guard kiểm tra expected reports trong successful Test stage hoặc chuyển allowEmptyResults=false sau khi bảo đảm không gây nhiễu lỗi trước test; không coi zero results là pass đúng.
+**Important:** `allowEmptyResults` applies only to the report-publishing step; **it does not verify the project ran enough tests**. If policy requires XML reports to exist, add a guard verifying expected reports inside the successful `Test` stage or set `allowEmptyResults=false` once pre-test error noise is avoided; never treat zero results as a valid pass.
 
-### 5.6. Jenkins lưu HTML và ZIP
+### 5.6. Jenkins Archiving HTML and ZIP
 
 ~~~groovy
 archiveArtifacts(
@@ -826,7 +826,7 @@ archiveArtifacts(
 )
 ~~~
 
-và:
+and:
 
 ~~~groovy
 archiveArtifacts(
@@ -836,13 +836,13 @@ archiveArtifacts(
 )
 ~~~
 
-Jenkins lưu files dưới build record. **fingerprint** giúp Jenkins theo dõi artifact usage/provenance trong các workflow có support. Nó không thay checksum/signature verification khi phát hành ra public repository.
+Jenkins stores files under the build record. `fingerprint` helps Jenkins track artifact usage/provenance in supporting workflows. It does not replace checksum/signature verification when publishing to public repositories.
 
-### 5.7. post.success giới hạn ZIP
+### 5.7. `post.success` Restricts the ZIP
 
-ZIP chỉ được lưu ở **success** block trong ví dụ. Nếu tests/package fail, pipeline không công bố một ZIP như kết quả release thành công. Nếu team cần artifact phục vụ debug khi package fail, có thể archive khi always nhưng phải gắn rõ trạng thái không dùng để deploy.
+In the example, the ZIP is archived only in the `success` block. If tests/packaging fail, the pipeline does not publish a ZIP as a successful release output. If the team needs an artifact for debugging when packaging fails, it can be archived under `always`, provided it is clearly marked as not for deployment.
 
-### 5.8. Vì sao có disableConcurrentBuilds?
+### 5.8. Why `disableConcurrentBuilds`?
 
 ~~~groovy
 options {
@@ -850,11 +850,11 @@ options {
 }
 ~~~
 
-Nó giảm trường hợp **hai runs của cùng Jenkins job** ghi vào workspace/cache được chia sẻ ngoài ý muốn. Tuy nhiên, các jobs khác vẫn có thể chung Gradle User Home trên một agent; cần user permissions và cache isolation riêng.
+This reduces the chance of **two runs of the same Jenkins job** overwriting a shared workspace/cache unexpectedly. However, other jobs can still share Gradle User Home on an agent; separate user permissions and cache isolation are still required.
 
-### 5.9. Dùng agent Docker khi Jenkins có plugin phù hợp
+### 5.9. Using `agent docker` When Jenkins Has the Right Plugin
 
-Ví dụ thay thế top-level agent (không copy đồng thời với agent any):
+Alternative top-level `agent` example (do not copy alongside `agent any`):
 
 ~~~groovy
 agent {
@@ -864,11 +864,11 @@ agent {
 }
 ~~~
 
-Tùy Jenkins Docker Pipeline plugin/agent executor, cần Docker daemon và image pull được phép. Nếu dùng container image đã có Java17, có thể bỏ **tools jdk 'jdk17'** và chỉ dùng Wrapper. Phần này là **alternative fragment**, không phải cấu hình bắt buộc cho lab.
+Depending on the Jenkins Docker Pipeline plugin/agent executor, this requires a Docker daemon and permission to pull images. If the container image already includes Java 17, you can omit `tools jdk 'jdk17'` and rely solely on the Wrapper. This is an **alternative fragment**, not a mandatory lab setup.
 
-### 5.10. Checkout scm và Multibranch Pipeline
+### 5.10. `checkout scm` and Multibranch Pipeline
 
-**checkout scm** sử dụng SCM context được Jenkins job định nghĩa. Với Multibranch Pipeline, Jenkins có thể tự checkout đúng branch/PR revision theo job configuration. Để tránh checkout hai lần, có thể thêm:
+`checkout scm` uses the SCM context defined by the Jenkins job. With Multibranch Pipeline, Jenkins can automatically check out the right branch/PR revision per job settings. To avoid checking out twice, add:
 
 ~~~groovy
 options {
@@ -877,65 +877,65 @@ options {
 }
 ~~~
 
-và giữ **stage('Checkout')**. Nếu Jenkins job không có scm context phù hợp, phải cấu hình SCM/repository/credentials tại Jenkins job; không tự chèn URL/token vào Jenkinsfile.
+and keep `stage('Checkout')`. If the Jenkins job lacks an SCM context, configure SCM/repository/credentials in the Jenkins job; never hard-code URLs/tokens in the `Jenkinsfile`.
 
 ---
 
-## 6. Đối chiếu hai pipeline theo từng bước
+## 6. Comparing Both Pipelines Step by Step
 
-| Hành động | GitLab CI | Jenkins |
+| Action | GitLab CI | Jenkins |
 | --- | --- | --- |
-| Chọn JDK | image eclipse-temurin:17-jdk | tools jdk 'jdk17' hoặc Docker agent |
-| Checkout | GitLab Runner tự chuẩn bị repository | checkout scm |
-| Chuẩn bị Wrapper | chmod +x ./gradlew | sh chmod +x ./gradlew |
-| Xác minh version | ./gradlew --version | sh './gradlew --version' |
-| Test core | :core:test | :core:test |
-| Test app | :app:test | :app:test |
-| Build distribution | :app:distZip | :app:distZip |
-| Test XML | artifacts:reports:junit | post.always junit |
-| HTML test reports | artifacts:paths | archiveArtifacts |
-| Distribution ZIP | package artifacts:paths | post.success archiveArtifacts |
-| Stage gating | test trước package | Test trước Package |
-| Cache cơ bản | wrapper-only cache | Persistent agent cache hoặc remote cache |
+| Select JDK | `image eclipse-temurin:17-jdk` | `tools jdk 'jdk17'` or Docker agent |
+| Checkout | GitLab Runner prepares repository automatically | `checkout scm` |
+| Prepare Wrapper | `chmod +x ./gradlew` | `sh 'chmod +x ./gradlew'` |
+| Verify version | `./gradlew --version` | `sh './gradlew --version'` |
+| Test core | `:core:test` | `:core:test` |
+| Test app | `:app:test` | `:app:test` |
+| Build distribution | `:app:distZip` | `:app:distZip` |
+| Test XML | `artifacts:reports:junit` | `post.always` `junit` |
+| HTML test reports | `artifacts:paths` | `archiveArtifacts` |
+| Distribution ZIP | `package` `artifacts:paths` | `post.success` `archiveArtifacts` |
+| Stage gating | `test` before `package` | `Test` before `Package` |
+| Basic caching | Wrapper-only cache | Persistent agent cache or remote cache |
 | Secrets | CI/CD variables | Jenkins credentials |
 
-### 6.1. “Cùng nguyên tắc” không có nghĩa “giống từng keyword”
+### 6.1. "Same Principles" Does Not Mean "Identical Keywords"
 
-Không cố viết **cache:** YAML trong Jenkinsfile hoặc **post { junit }** trong GitLab. Chúng là ngôn ngữ orchestration khác nhau. Chỉ giữ **Gradle tasks, inputs, dependencies, reports, exit code semantics và release policy** tương đương.
+Do not try to write YAML `cache:` in `Jenkinsfile` or `post { junit }` in GitLab. They are different orchestration languages. Only keep **Gradle tasks, inputs, dependencies, reports, exit code semantics, and release policies** equivalent.
 
-### 6.2. Công thức kiểm chứng tính tương đương
+### 6.2. Checklist to Verify Equivalence
 
-Sau khi hai pipeline chạy trên **cùng commit**:
-1. Wrapper version giống.
-2. Java bytecode target/toolchain giống.
-3. Cùng :core:test và :app:test.
-4. Cùng expected JUnit test counts/IDs (3 tests của lab) khi không bị test filter khác.
-5. Cùng :app:distZip và distribution content semantically giống.
-6. Pipeline fail khi cố ý tạo failed assertion.
-7. Không có secrets leak hoặc bypass quality gate.
-8. Mọi khác biệt artifact hash vì archive timestamps/toolchain/OS phải được phân tích, không tự xem như build đúng/hỏng từ một hash duy nhất.
+After running both pipelines on the **same commit**:
+1. Same Wrapper version.
+2. Same Java bytecode target/toolchain.
+3. Same `:core:test` and `:app:test`.
+4. Same expected JUnit test counts/IDs (3 tests in the lab) when no different test filters apply.
+5. Same `:app:distZip` and semantically identical distribution contents.
+6. Both pipelines fail when an assertion is intentionally broken.
+7. No secret leaks or quality gate bypasses.
+8. Any artifact hash differences caused by archive timestamps/toolchains/OS must be analyzed rather than concluding a build is valid or broken from a single hash alone.
 
-### 6.3. Jenkins và GitLab có thể dùng JVM cache state khác nhau
+### 6.3. Jenkins and GitLab May Have Different JVM Cache States
 
-Ngay cả với cùng commit và tasks, Jenkins long-lived agent có thể thấy UP-TO-DATE/daemon warmed, còn GitLab ephemeral container compile từ đầu hoặc lấy FROM-CACHE. **Kết quả chức năng phải tương đương; thời gian và task outcomes không cần giống nhau**.
+Even with the same commit and tasks, a long-lived Jenkins agent may show `UP-TO-DATE` or a warm daemon, while an ephemeral GitLab container compiles from scratch or hits `FROM-CACHE`. **Functional results must be equivalent; durations and task outcomes do not need to match.**
 
 ---
 
-## 7. Cache, artifacts và reports: không trộn lẫn
+## 7. Cache, Artifacts, and Reports: Do Not Mix Them Up
 
-### 7.1. Ba đối tượng có mục đích khác nhau
+### 7.1. Three Artifacts with Distinct Purposes
 
-| Đối tượng | Mục đích | Có được dùng làm chứng cứ phát hành? |
+| Object | Purpose | Suitable as Release Evidence? |
 | --- | --- | --- |
-| **Cache** | Tăng tốc downloads hoặc task output reuse | Không; cache có thể miss/evict và không phải artifact release |
-| **Artifact** | Lưu hoặc chuyển kết quả của một job/build | Có nếu sinh từ commit/job tin cậy và verified |
-| **Report** | Mô tả kết quả tests/coverage/quality | Có để đánh giá quality gate, cần đúng phạm vi |
+| **Cache** | Speed up downloads or task output reuse | No; cache can miss/evict and is not a release artifact |
+| **Artifact** | Retain or transfer outputs of a job/build | Yes, if produced from a trusted commit/job and verified |
+| **Report** | Describe test/coverage/quality results | Yes, for evaluating quality gates within proper scope |
 
-### 7.2. GitLab cache không bảo đảm job sau nhận đúng file
+### 7.2. GitLab Cache Does Not Guarantee the Next Job Receives the File
 
-GitLab Runner cache có thể được lưu cục bộ trên runner hoặc object storage tùy configuration. Với shared runners, jobs không nhất thiết được lên cùng máy; cache entry có thể không tồn tại hoặc bị eviction.
+GitLab Runner cache may live locally on the runner or in object storage depending on configuration. On shared runners, jobs are not guaranteed to land on the same machine; cache entries may be absent or evicted.
 
-Do đó:
+Therefore:
 
 ~~~yaml
 cache:
@@ -943,34 +943,34 @@ cache:
     - app/build/distributions/
 ~~~
 
-không phải cách chuẩn để chuyển release ZIP từ job build sang job deploy. **Artifacts** mới là giao diện cho dữ liệu bắt buộc giữa jobs.
+is not the standard way to transfer a release ZIP from a build job to a deploy job. **Artifacts** are the proper interface for mandatory inter-job data.
 
-### 7.3. Jenkins persistent workspace không là hợp đồng artifact
+### 7.3. A Persistent Jenkins Workspace Is Not an Artifact Contract
 
-Jenkins có thể chạy các stages trong cùng workspace, nên file build/distributions có vẻ tồn tại. Nhưng nếu chuyển stage sang agent/container khác, dùng cleanWs hoặc worker node bị hủy, file đó có thể mất. Khi sản phẩm phải đi giữa nodes/jobs, dùng Jenkins **stash/unstash**, **archiveArtifacts/copyArtifacts**, artifact repository hoặc storage release theo chính sách.
+Jenkins can run stages within the same workspace, making files in `build/distributions` appear to persist. Yet if a stage moves to another agent/container, uses `cleanWs`, or the worker node is terminated, that file disappears. When outputs must cross nodes/jobs, use Jenkins `stash`/`unstash`, `archiveArtifacts`/`copyArtifacts`, an artifact repository, or release storage per policy.
 
-### 7.4. Gradle dependency cache khác Gradle build cache
+### 7.4. Gradle Dependency Cache Differs from Gradle Build Cache
 
-**Gradle dependency cache** giữ downloaded external modules (Maven/Ivy descriptors, JARs). **Gradle build cache** giữ outputs của cacheable tasks theo input snapshots, có thể tạo trạng thái **FROM-CACHE**.
+**Gradle dependency cache** retains downloaded external modules (Maven/Ivy descriptors, JARs). **Gradle build cache** retains outputs of cacheable tasks keyed by input snapshots, potentially yielding `FROM-CACHE`.
 
-**GitLab cache** là cơ chế runner lưu folders như .gradle/wrapper/. Nó có thể chứa dependency cache hoặc local build cache nếu cấu hình, nhưng bản thân YAML cache không làm task Gradle trở nên cacheable.
+**GitLab cache** is a runner mechanism storing folders like `.gradle/wrapper/`. It can hold dependency caches or local build caches if configured, yet YAML caching alone does not make Gradle tasks cacheable.
 
-### 7.5. Cache privacy/security
+### 7.5. Cache Privacy/Security
 
-**Gradle User Home** có thể chứa:
+**Gradle User Home** may contain:
 - Gradle wrapper distributions.
 - Dependency artifacts/metadata.
 - Init scripts.
-- Gradle properties, có thể chứa credentials.
+- Gradle properties, potentially containing credentials.
 - Daemon logs.
 - Local task output cache.
 - Trust/certificate configuration.
 
-Không archive toàn bộ GRADLE_USER_HOME như CI artifact tải công khai. Không dùng cùng writable Gradle User Home cho các untrusted jobs/branches có access khác nhau.
+Never archive the entire `GRADLE_USER_HOME` as a publicly downloadable CI artifact. Never share a writable Gradle User Home across untrusted jobs/branches with different access levels.
 
-### 7.6. Khi nào cache full .gradle có ích?
+### 7.6. When Is Caching Full `.gradle` Useful?
 
-Với dedicated GitLab runners và cache storage gần worker, có thể cân nhắc:
+With dedicated GitLab runners and cache storage close to the worker, you might consider:
 
 ~~~yaml
 cache:
@@ -980,15 +980,15 @@ cache:
     - .gradle/wrapper/
 ~~~
 
-**Đây là alternative fragment**, không áp đồng thời với wrapper-only cache ở mục 4 nếu chưa đánh giá chi phí và bảo mật. Cache đầy đủ có thể rất lớn; runtime/hashing/archive overhead có thể lớn hơn download time.
+**This is an alternative fragment**; do not apply it simultaneously with the wrapper-only cache in section 4 without evaluating cost and security. A full cache can grow very large; runtime/hashing/archiving overhead may exceed download time.
 
-Không để protected branch và untrusted MR cùng ghi cache keys khi cơ chế isolation chưa đủ. Với workload có nhiều runners, **Gradle Remote Build Cache** thường hiệu quả hơn trong việc chia sẻ task outputs.
+Never let protected branches and untrusted MRs write to the same cache keys without sufficient isolation. For workloads across many runners, **Gradle Remote Build Cache** is usually more effective at sharing task outputs.
 
 ---
 
-## 8. Test result publishing và failure semantics
+## 8. Test Result Publishing and Failure Semantics
 
-### 8.1. Kết quả một lượt test đúng
+### 8.1. Outcome of a Passing Test Run
 
 Local:
 
@@ -996,39 +996,39 @@ Local:
 ./gradlew --no-daemon :core:test :app:test
 ~~~
 
-Gradle Test tasks sinh XML:
-- Một testcase XML cho mỗi Java test class (các path tùy output config).
-- Count tương ứng 3 tests của lab.
-- Status success nếu cả ba pass.
-- Duration phụ thuộc máy.
+Gradle `Test` tasks generate XML:
+- One XML file per Java test class (paths depend on output config).
+- Counts matching the 3 tests in the lab.
+- Success status if all three pass.
+- Machine-dependent durations.
 
-GitLab/Jenkins dùng XML này để hiển thị **test history**. Nó không đọc trực tiếp Java source code để suy ra có 3 tests.
+GitLab/Jenkins read this XML to display **test history**. They do not parse Java source code directly to infer there are 3 tests.
 
-### 8.2. Thí nghiệm cố ý gây test fail
+### 8.2. Experiment: Intentionally Causing a Test Failure
 
-Trong **CalculatorTest.java**, chỉ tại branch thử nghiệm, đổi:
+In `CalculatorTest.java`, only on a test branch, change:
 
 ~~~java
 assertEquals(5, Calculator.add(2, 3));
 ~~~
 
-thành:
+to:
 
 ~~~java
 assertEquals(6, Calculator.add(2, 3));
 ~~~
 
-Sau đó chạy:
+Then run:
 
 ~~~bash
 ./gradlew :core:test :app:test
 ~~~
 
-Kỳ vọng **:core:test** fail do expected=6/actual=5. Nếu Gradle dừng ngay ở task failed, :app:test có thể chưa chạy, nhưng XML đã được sinh cho những tests đã chạy. Trên GitLab, **package_application không chạy** theo stage gating; trên Jenkins, **Package stage không chạy** vì sh trả nonzero.
+Expect `:core:test` to fail with expected=6 / actual=5. If Gradle halts immediately on the failed task, `:app:test` might not run, yet XML has been generated for the tests that ran. On GitLab, `package_application` does not run due to stage gating; on Jenkins, the `Package` stage does not run because `sh` returned non-zero.
 
-**Hoàn nguyên assertion trước khi merge**, không push code sai lên nhánh chính để thử CI nếu không có môi trường thử nghiệm riêng.
+**Revert the assertion before merging**; never push broken code to the main branch to test CI unless using a dedicated sandbox environment.
 
-### 8.3. Báo cáo vẫn phải thu khi test fail
+### 8.3. Reports Must Still Be Collected on Test Failure
 
 GitLab:
 
@@ -1052,169 +1052,169 @@ post {
 }
 ~~~
 
-Cả hai đều cố gắng đọc XML sau thất bại. **Không được ép Gradle test task ignoreFailures=true** chỉ để report được xuất: task Test vốn có thể tạo report khi tests fail, và CI phải giữ build failed.
+Both attempt to ingest XML after a failure. **Never force `ignoreFailures=true` on the Gradle test task** just to publish reports: the `Test` task already generates reports when tests fail, and CI must keep the build failed.
 
-### 8.4. Không có XML khác với tests pass
+### 8.4. Missing XML Differs from Passing Tests
 
-Nếu Java compile fail trước test, hoặc CI glob sai, JUnit report có thể trống. Cần phân biệt:
-- Test runner không chạy.
-- Không discover test.
-- Test files không có.
-- Report XML bị thay output location.
-- Artifact upload không tìm thấy files.
-- Tests chạy ở suite khác tên integrationTest.
+If Java compilation fails before tests, or the CI glob is wrong, the JUnit report may be empty. Distinguish:
+- Test runner never ran.
+- No tests discovered.
+- No test files exist.
+- XML report `outputLocation` was changed.
+- Artifact upload could not find files.
+- Tests ran in a different suite named `integrationTest`.
 
-**Quality gate** nên kiểm tra số tests kỳ vọng và disallow missing test suites khi có yêu cầu. Đừng coi missing XML là 0 failures và tự công bố xanh.
+A **quality gate** should verify expected test counts and disallow missing test suites when required. Never treat missing XML as 0 failures and report green.
 
-### 8.5. Unit và integration suites
+### 8.5. Unit and Integration Suites
 
-Nếu project có một test suite **integrationTest**, lệnh **:app:test** không tự đảm bảo nó được chạy. Thêm tasks phù hợp:
+If a project has an `integrationTest` suite, `:app:test` does not automatically run it. Add the right tasks:
 
 ~~~bash
 ./gradlew :core:test :app:test :app:integrationTest
 ~~~
 
-và mở rộng CI glob:
+and expand the CI glob:
 
 ~~~text
 **/build/test-results/integrationTest/TEST-*.xml
 ~~~
 
-Đây là **fragment cho dự án thực sự đã định nghĩa integrationTest**, không phải lệnh chạy được trong lab hai module hiện tại.
+This is a **fragment for projects that actually define `integrationTest`**, not a runnable command in the current two-module lab.
 
-### 8.6. Khi nào dùng check?
+### 8.6. When to Use `check`?
 
-Trong Java project, **check** thường phụ thuộc test. Một tổ chức có thể dùng:
+In a Java project, `check` typically depends on `test`. An organization may use:
 
 ~~~bash
 ./gradlew :core:check :app:check
 ~~~
 
-thay test selectors để bao gồm thêm verification tasks được nối vào check (Checkstyle, SpotBugs, JaCoCo verification...). Nhưng để so GitLab/Jenkins **cùng nguyên tắc**, phải chọn **cùng check tasks** ở cả hai.
+instead of test selectors when checks include lints, static analysis, tests, and coverage verification. To compare GitLab/Jenkins **under the same principles**, select the **exact same check tasks** on both.
 
-Nếu root apply base, dùng **./gradlew check** có thể kích hoạt matching tasks trong multi-project; tuy nhiên fully qualified **:core:check :app:check** rõ hơn về phạm vi, đặc biệt trong monorepo lớn.
+If the root applies `base`, running `./gradlew check` can trigger matching tasks across the multi-project build; however, fully qualified `:core:check :app:check` is clearer about scope, especially in large monorepos.
 
-### 8.7. Test duration không đồng nghĩa coverage
+### 8.7. Test Duration Does Not Equal Coverage
 
-JUnit XML cho biết tests run/pass/fail/duration, **không phải JaCoCo line/branch coverage**. Muốn coverage gate, thêm JaCoCo plugin và verification task riêng trong Gradle, sau đó CI gọi task đó ở cả hai nền tảng và lưu XML/HTML coverage reports phù hợp.
+JUnit XML reports tests run/pass/fail/duration, **not JaCoCo line/branch coverage**. For a coverage gate, add the JaCoCo plugin and a dedicated verification task in Gradle, then invoke that task on both platforms and retain the appropriate XML/HTML coverage reports.
 
 ---
 
-## 9. Jenkins agent, GitLab Runner và môi trường build
+## 9. Jenkins Agents, GitLab Runners, and Build Environments
 
-### 9.1. GitLab container
+### 9.1. GitLab Container
 
-Nếu dùng image eclipse-temurin:17-jdk, Maven dependencies và Gradle distribution có thể cần download trong job. Runner Docker executor thường tạo container mới cho job; cache được GitLab Runner restore nếu có, không phải file hệ thống ngẫu nhiên từ developer.
+When using `eclipse-temurin:17-jdk`, Maven dependencies and the Gradle distribution may need downloading during the job. Docker executor runners usually create a fresh container per job; caches are restored by GitLab Runner if available, not leftover files from a developer machine.
 
-### 9.2. GitLab shell executor
+### 9.2. GitLab Shell Executor
 
-Shell executor chạy trên host. Directive image không được xử lý như Docker image runtime. JDK17 phải được cài hoặc cung cấp qua môi trường runner, và GRADLE_USER_HOME phải an toàn/isolated.
+Shell executors run directly on the host. The `image` directive is not treated as a Docker runtime container. JDK 17 must be installed or provided via the runner environment, and `GRADLE_USER_HOME` must be secure/isolated.
 
-### 9.3. Jenkins long-lived agents
+### 9.3. Long-Lived Jenkins Agents
 
-Jenkins agent có thể giữ **~/.gradle** giữa builds, tăng reuse nhưng cũng tăng:
-- Khả năng state cũ che lỗi.
-- Dung lượng ổ đĩa sử dụng.
-- Rủi ro build logic/credentials của jobs khác chạm vào shared user home.
-- Gradle Daemon/JDK compatibility differences.
+A Jenkins agent may persist `~/.gradle` across builds, increasing reuse while also increasing:
+- The risk of stale state hiding bugs.
+- Disk space consumption.
+- The risk of build logic/credentials from other jobs touching a shared user home.
+- Gradle Daemon/JDK compatibility mismatches.
 
-Vì vậy cần host policy, workspace isolation, Gradle User Home permissions và định kỳ kiểm thử từ clean checkout.
+Therefore, enforce host policies, workspace isolation, Gradle User Home permissions, and periodic testing from clean checkouts.
 
-### 9.4. Jenkins ephemeral Kubernetes/Docker agents
+### 9.4. Ephemeral Jenkins Kubernetes/Docker Agents
 
-Nếu agent mới mỗi run, behavior gần GitLab ephemeral runner. Đừng giả định ~/.gradle persisted; dùng volume/cache service/remote build cache khi hiệu quả và được kiểm soát. Tương tự, không dựa vào old workspace files.
+When an agent is fresh on every run, behavior resembles ephemeral GitLab runners. Do not assume `~/.gradle` persists; use volumes/cache services/remote build cache when effective and controlled. Likewise, do not rely on old workspace files.
 
-### 9.5. --no-daemon có phải lựa chọn duy nhất?
+### 9.5. Is `--no-daemon` the Only Option?
 
-**--no-daemon** trong các ví dụ bảo đảm không dùng daemon lâu dài giữa các invocations; với JVM args không tương thích client, Gradle vẫn có thể khởi tạo **single-use daemon**. Trên ephemeral runner, cách này giảm daemon residue. Trên Jenkins long-lived agent, warm daemon có thể nhanh hơn; hãy đo theo workflow thực và áp cùng chính sách khi so benchmarking.
+`--no-daemon` in the examples prevents reusing a long-lived daemon across invocations; if client JVM args are incompatible, Gradle can still launch a **single-use daemon**. On ephemeral runners, this reduces daemon residue. On long-lived Jenkins agents, a warm daemon can be faster; benchmark your actual workflow and apply consistent policies when comparing timings.
 
-**Không coi --no-daemon là security sandbox**. Nó không ngăn plugin/tasks đọc filesystem hoặc network theo quyền agent.
+**Do not treat `--no-daemon` as a security sandbox**. It does not stop plugins/tasks from reading the filesystem or accessing the network with the agent's permissions.
 
-### 9.6. --parallel và --max-workers
+### 9.6. `--parallel` and `--max-workers`
 
-Gradle có thể chạy tasks song song khi build được cấu hình phù hợp. Trong CI:
-- Chọn **--max-workers** theo CPU/RAM thật.
-- Đo trước khi bật **--parallel** cho mọi job.
-- Không chạy nhiều Gradle processes cạnh tranh cùng RAM/CPU mà không giám sát.
-- CI resource requests/limits cũng cần được pin để so thời gian hợp lệ.
+Gradle can execute tasks in parallel when the build is configured appropriately. In CI:
+- Choose `--max-workers` based on actual CPU/RAM.
+- Measure before enabling `--parallel` for every job.
+- Do not run multiple Gradle processes competing for the same RAM/CPU without monitoring.
+- Pin CI resource requests/limits for valid timing comparisons.
 
-Ví dụ:
+Example:
 
 ~~~bash
 ./gradlew :core:test :app:test --parallel --max-workers=2
 ~~~
 
-Đây là **thử nghiệm performance**, không phải luôn tối ưu. Với lab hai modules nhỏ, overhead có thể nhiều hơn lợi ích.
+This is a **performance experiment**, not always optimal. On a small two-module lab, overhead can outweigh benefits.
 
 ---
 
-## 10. Reproducible builds và dependency governance
+## 10. Reproducible Builds and Dependency Governance
 
-### 10.1. Pin Gradle Wrapper
+### 10.1. Pin the Gradle Wrapper
 
-Commit Wrapper đầy đủ. Nên cấu hình distribution SHA-256 trong gradle-wrapper.properties và xác minh Gradle Wrapper JAR theo quy trình được tài liệu Gradle khuyến nghị. Không chạy arbitrary wrapper scripts từ untrusted MR với high-privilege credentials.
+Commit the complete Wrapper. Configure the distribution SHA-256 in `gradle-wrapper.properties` and verify the Gradle Wrapper JAR as recommended in Gradle docs. Never run arbitrary wrapper scripts from untrusted MRs with high-privilege credentials.
 
-### 10.2. JDK17 không đủ nếu dependencies floating
+### 10.2. JDK 17 Is Not Enough If Dependencies Float
 
-Nếu dùng dynamic dependency:
+If using a dynamic dependency:
 
 ~~~groovy
 implementation 'org.example:library:1.+'
 ~~~
 
-hoặc **latest.release**, cùng commit có thể resolve binary mới vào ngày hôm sau. Muốn reproducibility:
-- Dùng fixed versions hoặc platform/BOM phù hợp.
-- Dùng dependency locking/verification khi cần.
-- Dùng internal repository proxy và quản lý supply chain.
-- Ghi lại plugin versions, dependency versions và checksums.
+or `latest.release`, the same commit can resolve a new binary the next day. For reproducibility:
+- Use fixed versions or an appropriate platform/BOM.
+- Use dependency locking/verification when needed.
+- Use an internal repository proxy and manage the supply chain.
+- Record plugin versions, dependency versions, and checksums.
 
-Lab pin JUnit BOM version 5.11.4; JUnit Jupiter/Platform artifacts nhận versions từ BOM.
+The lab pins JUnit BOM version `5.11.4`; JUnit Jupiter/Platform artifacts inherit versions from the BOM.
 
-### 10.3. GitLab và Jenkins có thể resolve dependencies khác nhau
+### 10.3. GitLab and Jenkins May Resolve Dependencies Differently
 
-Nếu một bên có repository credentials khác, artifact repository mirror khác hoặc network policy khác, resolution có thể khác. Build script phải khai báo repositories và versions rõ; CI chỉ cung cấp môi trường/credentials thông qua cơ chế an toàn.
+If one side has different repository credentials, artifact repository mirrors, or network policies, resolution can diverge. Build scripts must declare repositories and versions clearly; CI only supplies the environment/credentials securely.
 
-### 10.4. --offline và --refresh-dependencies không phải defaults CI
+### 10.4. `--offline` and `--refresh-dependencies` Are Not CI Defaults
 
-**--offline** chỉ dùng artifacts đã cache, có thể fail ở clean runner. **--refresh-dependencies** buộc kiểm tra lại dependencies, tốn network/time; không nên chạy mặc định mọi build trừ khi có lý do.
+`--offline` only uses cached artifacts and can fail on clean runners. `--refresh-dependencies` forces revalidating dependencies, costing network/time; do not enable it by default on every build without reason.
 
-### 10.5. Không copy local JAR từ build/libs làm dependency
+### 10.5. Never Copy Local JARs from `build/libs` as Dependencies
 
-Dùng **implementation project(':core')** cho nội bộ. Nếu app lại khai báo:
+Use `implementation project(':core')` internally. If `:app` instead declares:
 
 ~~~groovy
 implementation files('../core/build/libs/core.jar')
 ~~~
 
-một clean CI job chưa có JAR sẽ compile fail; ngay cả khi tồn tại JAR cũ, task dependency và transitive metadata không được đảm bảo. Project dependency là hợp đồng đúng cho multi-project builds.
+a clean CI job without that JAR will fail compilation; even if an old JAR exists, task dependencies and transitive metadata are not guaranteed. Project dependencies are the proper contract for multi-project builds.
 
-### 10.6. Builds có thể chạy trên nhiều OS
+### 10.6. Builds Can Run Across Multiple Operating Systems
 
-JVM Java code thường portable, nhưng scripts và output packaging có thể khác Unix/Windows:
-- Dấu phân cách classpath khác.
-- chmod không có trên Windows.
-- Path case sensitivity khác.
-- File permissions/archive timestamps có thể khác.
-- Native dependencies, shell tasks và locale ảnh hưởng reproducibility.
+JVM Java code is usually portable, whereas scripts and output packaging can differ between Unix and Windows:
+- Different classpath separators.
+- No `chmod` on Windows.
+- Different path case sensitivity.
+- File permissions/archive timestamps can differ.
+- Native dependencies, shell tasks, and locale affect reproducibility.
 
-Khi pipeline cần binary reproducibility, pin container/OS toolchain và kiểm tra checksum/archive normalization, không suy luận mọi zip bytes phải khớp giữa hai máy.
+When a pipeline requires binary reproducibility, pin the container/OS toolchain and inspect checksums/archive normalization, rather than assuming all ZIP bytes match between two machines.
 
 ---
 
-## 11. Thiết kế pipeline theo merge request/pull request và nhánh chính
+## 11. Designing Pipelines for Merge/Pull Requests and Main Branches
 
-### 11.1. Verification chạy cho thay đổi chưa tin cậy
+### 11.1. Verification Runs for Untrusted Changes
 
-PR/MR pipeline thường chạy:
+PR/MR pipelines typically run:
 - Compile/test/quality checks.
-- Không có publishing credentials.
-- Không deploy production.
-- Không được ghi vào shared remote cache có quyền cao nếu mã chưa tin cậy.
-- Không tự thực hiện destructive release operations.
+- Without publishing credentials.
+- Without production deployments.
+- Without write access to privileged shared remote caches if code is untrusted.
+- Without triggering destructive release operations.
 
-### 11.2. GitLab rules mẫu
+### 11.2. Sample GitLab Rules
 
-Một job release riêng (fragment, không tự chạy trong lab):
+A separate release job (fragment, not runnable standalone in the lab):
 
 ~~~yaml
 release_application:
@@ -1227,11 +1227,11 @@ release_application:
     - ./gradlew --no-daemon publish
 ~~~
 
-**Phải thêm deploy vào stages**, cấu hình publishing tasks/repository, protected variables, permissions và approval. Đây không phải khối có thể dán vào pipeline lab rồi chạy ngay, vì lab chưa có **publish**. Chỉ minh họa branch gating và manual approval.
+**You must add `deploy` to `stages`**, configure publishing tasks/repositories, protected variables, permissions, and approvals. This block cannot simply be pasted into the lab pipeline and run immediately, because the lab lacks `publish`. It only illustrates branch gating and manual approval.
 
-### 11.3. Jenkins when cho branch
+### 11.3. Jenkins `when` for Branches
 
-Fragment Declarative Pipeline:
+Declarative Pipeline fragment:
 
 ~~~groovy
 stage('Release') {
@@ -1245,27 +1245,27 @@ stage('Release') {
 }
 ~~~
 
-**Khi dùng Multibranch Pipeline**, branch directive có semantics tương ứng. Để runnable phải định nghĩa publishing task, credential bindings, access controls và stage order; **main** có thể không phải default branch của mọi repository.
+**When using Multibranch Pipeline**, the `branch` directive follows corresponding semantics. To make it runnable, define the publishing task, credential bindings, access controls, and stage order; `main` may not be the default branch in every repository.
 
-### 11.4. Không phụ thuộc duy nhất vào script if
+### 11.4. Do Not Rely Solely on Script `if` Conditions
 
-Branch rules là một lớp, nhưng không thay server-side protected branches/tags, Jenkins job permissions, GitLab protected variables, protected environments và repository credentials permissions. Mã CI có thể bị chỉnh trong PR; secrets không được trao cho untrusted fork code chỉ vì YAML/Jenkinsfile tự hứa không in secret.
+Branch rules are one layer, yet do not replace server-side protected branches/tags, Jenkins job permissions, GitLab protected variables, protected environments, and repository credential permissions. CI code can be edited in a PR; secrets must never be passed to untrusted fork code just because YAML/Jenkinsfile promises not to print them.
 
-### 11.5. Test branch pipeline khác release pipeline
+### 11.5. Test Branch Pipelines Differ from Release Pipelines
 
-Một design hai luồng:
-- MR/PR: **test + package artifact preview**, không publish.
-- Protected branch/tag: **test + package + signing/publish/deploy** với approval và provenance.
+A two-track design:
+- MR/PR: **test + preview package artifact**, no publish.
+- Protected branch/tag: **test + package + signing/publish/deploy** with approval and provenance.
 
-Cả hai vẫn dùng cùng Gradle tasks khi có thể; release khác ở permissions và output promotion.
+Both still run the same Gradle tasks wherever possible; release differs in permissions and output promotion.
 
 ---
 
-## 12. Credentials an toàn cho Gradle trong CI
+## 12. Secure Credentials for Gradle in CI
 
-### 12.1. Không hardcode token
+### 12.1. Never Hard-Code Tokens
 
-Sai:
+Wrong:
 
 ~~~groovy
 publishing {
@@ -1279,11 +1279,11 @@ publishing {
 }
 ~~~
 
-Đừng commit credentials trong build.gradle, .gitlab-ci.yml, Jenkinsfile hoặc gradle.properties của repository. Không bật debug logs chứa Authorization headers, không echo tokens.
+Never commit credentials in `build.gradle`, `.gitlab-ci.yml`, `Jenkinsfile`, or repository `gradle.properties`. Never enable debug logs containing `Authorization` headers, and never `echo` tokens.
 
-### 12.2. Gradle đọc môi trường qua Provider API
+### 12.2. Gradle Reads the Environment via the Provider API
 
-Fragment trong project có maven-publish:
+Fragment in a project using `maven-publish`:
 
 ~~~groovy
 def repoUser = providers.environmentVariable('REPO_USER')
@@ -1302,17 +1302,17 @@ publishing {
 }
 ~~~
 
-**Đây là fragment về cách nhận credentials**, không phải endpoint publish thực sự: URL là placeholder bất khả dụng cho lab. Trong production, chọn repository URL thật, không để token hiện ở logs. Một số Gradle plugin/configuration APIs nhận Provider trực tiếp; cấu hình cần kiểm tra theo version cụ thể để tránh resolve secrets quá sớm.
+**This is a fragment showing how to read credentials**, not a real publish endpoint: the URL is an unreachable placeholder for the lab. In production, supply a real repository URL and keep tokens out of logs. Some Gradle plugin/configuration APIs accept `Provider` directly; check configuration for your exact version to avoid resolving secrets eagerly.
 
-### 12.3. GitLab variables
+### 12.3. GitLab Variables
 
-Tạo **REPO_USER**, **REPO_PASSWORD** trong GitLab **Settings → CI/CD → Variables**, bật masked/protected/hidden theo tính năng của instance và policy của team. Chỉ cấp cho protected branches/tags khi deploy.
+Create `REPO_USER` and `REPO_PASSWORD` under GitLab **Settings → CI/CD → Variables**, enabling masked/protected/hidden per instance capabilities and team policy. Expose them only to protected branches/tags during deployment.
 
-Không cần viết giá trị token vào YAML; job process nhận env vars được GitLab cung cấp khi rules/permissions cho phép.
+Do not place token values in YAML; the job process receives environment variables supplied by GitLab when `rules`/permissions permit.
 
-### 12.4. Jenkins withCredentials
+### 12.4. Jenkins `withCredentials`
 
-Fragment trong một release stage có publishing task:
+Fragment in a release stage with a publishing task:
 
 ~~~groovy
 withCredentials([
@@ -1326,148 +1326,148 @@ withCredentials([
 }
 ~~~
 
-Jenkins chỉ inject credentials trong block được phép; Jenkins credential ID **maven-release** phải tồn tại. Không in env dumps, không bật shell tracing **set -x**, và đừng tin masking có thể chống mọi cách lộ secrets.
+Jenkins injects credentials only within the authorized block; Jenkins credential ID `maven-release` must exist. Never print env dumps, never enable shell tracing `set -x`, and never assume masking stops every form of secret exfiltration.
 
-### 12.5. Secret exposure trong Gradle User Home
+### 12.5. Secret Exposure in Gradle User Home
 
-Gradle User Home có thể chứa gradle.properties, init scripts và logs. Không chia sẻ toàn bộ user home giữa untrusted jobs hoặc archive nó thành artifact tải công khai. Đặt quyền filesystem private và giới hạn remote cache writes.
+Gradle User Home can hold `gradle.properties`, init scripts, and logs. Never share the full user home across untrusted jobs or archive it as a publicly downloadable artifact. Enforce private filesystem permissions and restrict remote cache writes.
 
-### 12.6. Nếu cần signing keys
+### 12.6. If Signing Keys Are Needed
 
-Không đặt signing key text trong Git. Dùng secret file/variable được CI cung cấp trong release stage, cleanup sau khi dùng và kiểm tra artifact signatures. Tách key dùng production với preview builds.
+Never store signing key text in Git. Use a CI-supplied secret file/variable in the release stage, clean up after use, and verify artifact signatures. Separate production keys from preview builds.
 
 ---
 
-## 13. Những cải tiến Gradle nên được giữ trong build scripts
+## 13. Gradle Improvements Should Stay in Build Scripts
 
-### 13.1. Tạo task quality gate thống nhất
+### 13.1. Create a Unified Quality Gate Task
 
-Trong ứng dụng thật, có thể dùng:
+In a real application, you might use:
 
 ~~~bash
 ./gradlew :core:check :app:check
 ~~~
 
-thay cặp test tasks nếu các checks bao gồm lints, static analysis, tests, coverage verification. Khi đó cả GitLab và Jenkins phải đổi command cùng lúc.
+instead of the pair of test tasks when checks include lints, static analysis, tests, and coverage verification. Both GitLab and Jenkins then update the command together.
 
-### 13.2. Không viết shell grep để đếm errors thay Gradle
+### 13.2. Never Write Shell `grep` to Count Errors Instead of Gradle
 
-Sai về thiết kế:
+Design flaw:
 
 ~~~bash
 ./gradlew test | grep FAILED
 ~~~
 
-Một pipeline shell có thể trả exit code của grep thay vì Gradle, vô tình che compile/test failures tùy shell. Chạy Gradle trực tiếp để CI nhận đúng exit code, rồi dùng JUnit XML/reporting API để đọc tests.
+A shell pipeline may return `grep`'s exit code instead of Gradle's, accidentally swallowing compile/test failures depending on the shell. Run Gradle directly so CI receives the true exit code, then use JUnit XML/reporting APIs to inspect test results.
 
-Nếu cần log capture, dùng cơ chế shell pipefail chính xác và kiểm tra exit code, không dựa vào text “BUILD SUCCESSFUL” tự parse.
+If log capture is needed, use proper shell `pipefail` and preserve exit codes rather than parsing `"BUILD SUCCESSFUL"` text yourself.
 
-### 13.3. Không chạy --continue để phát hành khi tests fail
+### 13.3. Do Not Run `--continue` to Release When Tests Fail
 
-**--continue** yêu cầu Gradle thực hiện thêm các tasks độc lập sau failure, hữu ích để thu nhiều lỗi trong cùng một CI verification run, nhưng **build vẫn phải fail**. Không dùng **ignoreFailures=true** hoặc GitLab **allow_failure:true** cho quality gates bắt buộc.
+`--continue` tells Gradle to execute additional independent tasks after a failure, useful for collecting multiple errors in a single CI verification run, yet **the build must still fail**. Never set `ignoreFailures=true` or GitLab `allow_failure: true` on mandatory quality gates.
 
-### 13.4. Đặt quality checks trước publishing
+### 13.4. Place Quality Checks Before Publishing
 
-Publishing task có side effect ghi repository, không thể coi là task cacheable bình thường. Chỉ gọi publish trên trusted, gated branch/tag, sau khi test/quality passes. Nếu cần **chính artifact đã test** được publish, thiết kế pipeline để build một lần và truyền artifact đã kiểm chứng qua artifact repository hoặc CI artifacts có checksum/provenance.
+Publishing tasks have the side effect of writing to a repository and cannot be treated as ordinary cacheable tasks. Only invoke `publish` on trusted, gated branches/tags after tests/quality checks pass. If **the exact tested artifact** must be published, design the pipeline to build once and pass the verified artifact through an artifact repository or CI artifacts with checksums/provenance.
 
-### 13.5. Tên task có thể khác tùy plugin
+### 13.5. Task Names Can Vary by Plugin
 
-Core Java plugin có **test**, **check**, **jar**. Application plugin có **run**, **distZip**, **distTar**. Android, Kotlin Multiplatform, custom Test Suites có task names khác. Luôn xác minh:
+The core Java plugin has `test`, `check`, and `jar`. The Application plugin has `run`, `distZip`, and `distTar`. Android, Kotlin Multiplatform, and custom Test Suites have different task names. Always verify:
 
 ~~~bash
 ./gradlew tasks --all
 ./gradlew :app:tasks --all
 ~~~
 
-Không giả định **:app:distZip** tồn tại trong project chỉ áp **java-library** mà không có Application/Distribution plugin.
+Do not assume `:app:distZip` exists in a project that applies only `java-library` without the Application/Distribution plugin.
 
 ---
 
-## 14. Tối ưu hiệu năng pipeline mà không giảm độ tin cậy
+## 14. Optimizing Pipeline Performance Without Sacrificing Reliability
 
-### 14.1. Đo baseline trước
+### 14.1. Measure a Baseline First
 
-Ghi:
-- Total job wall time GitLab/Jenkins.
+Record:
+- Total GitLab/Jenkins job wall time.
 - Gradle startup/configuration/task execution.
 - Wrapper download time.
 - Dependency cache hits/downloads.
-- Build cache hits (FROM-CACHE).
-- Số tasks UP-TO-DATE, tests count.
-- CPU/RAM của runner.
+- Build cache hits (`FROM-CACHE`).
+- Counts of `UP-TO-DATE` tasks and tests.
+- Runner CPU/RAM.
 - Artifact upload/download time.
 
-**Không coi GitLab job duration là Gradle task execution time**: job duration còn gồm image pull, checkout, cache restore, script overhead và artifact upload.
+**Do not equate GitLab job duration with Gradle task execution time**: job duration also includes image pull, checkout, cache restore, script overhead, and artifact upload.
 
-### 14.2. Cache Wrapper trước
+### 14.2. Cache the Wrapper First
 
-Tại GitLab shared runner, wrapper-only cache dễ đo và giảm download distribution. Nếu quá nhỏ để có lợi, vẫn có thể bỏ; không ép cache mọi thứ.
+On GitLab shared runners, a wrapper-only cache is easy to measure and avoids re-downloading the distribution. If too small to matter, you can omit it; never force caching everything.
 
 ### 14.3. Gradle Remote Build Cache
 
-Khi nhiều ephemeral runners hoặc Jenkins agents phải compile cùng inputs, một **Gradle Remote Build Cache** có thể chia sẻ cacheable task outputs. Điều kiện:
-- Build logic model inputs/outputs đúng.
-- Toolchain/Gradle versions đủ thống nhất.
-- Outputs deterministic/relocatable.
-- Cache service có TLS/access controls.
-- Quyền push giới hạn trusted CI.
-- Không lưu secrets trong cached outputs.
+When multiple ephemeral runners or Jenkins agents compile the same inputs, a **Gradle Remote Build Cache** can share cacheable task outputs. Prerequisites:
+- Build logic models inputs/outputs accurately.
+- Toolchain/Gradle versions are sufficiently consistent.
+- Outputs are deterministic/relocatable.
+- Cache service enforces TLS/access controls.
+- Push access is restricted to trusted CI.
+- No secrets are stored in cached outputs.
 
-### 14.4. Configuration cache
+### 14.4. Configuration Cache
 
-Có thể thử:
+You can test:
 
 ~~~bash
 ./gradlew :core:test :app:test --configuration-cache
 ~~~
 
-Nhưng không phải mọi build logic/plugin tương thích ngay. Trong CI ephemeral, configuration cache hit có thể hiếm nếu state không persisted, nhưng bật kiểm tra compatibility vẫn có lợi. Không trộn metrics trước/sau khi đổi nhiều flags.
+However, not every build script/plugin is immediately compatible. On ephemeral CI, configuration cache hits may be rare if state is not persisted, yet enabling it to verify compatibility is still valuable. Never mix metrics from before/after changing multiple flags at once.
 
-### 14.5. Jenkins daemon reuse
+### 14.5. Jenkins Daemon Reuse
 
-Jenkins long-lived agent có thể dùng Gradle Daemon để giảm startup, nếu agents tách trust domains và quản lý memory. GitLab ephemeral container thường dùng --no-daemon. Hai nền tảng có thể có times khác nhau dù compile/test semantics giống nhau.
+Long-lived Jenkins agents can use the Gradle Daemon to reduce startup overhead, provided agents isolate trust domains and manage memory. Ephemeral GitLab containers commonly use `--no-daemon`. The two platforms can differ in timings while maintaining identical compile/test semantics.
 
-### 14.6. Không cache build/ bừa bãi
+### 14.6. Do Not Cache `build/` Indiscriminately
 
-**build/** chứa Gradle outputs, nhưng cache/upload cả build/ giữa jobs không luôn an toàn, có thể:
-- Kéo outputs cũ ngoài provenance.
-- Phá Gradle task history assumptions.
-- Dễ bị race/overlap.
-- Tốn mạng/archiving time.
-- Gây nhầm output cần phát hành.
+`build/` contains Gradle outputs, yet caching/uploading all of `build/` across jobs is not always safe—it can:
+- Pull in stale outputs without provenance.
+- Break Gradle task history assumptions.
+- Risk races/overlaps.
+- Waste network/archiving time.
+- Cause confusion over which output should be released.
 
-Nếu stage cần một sản phẩm cụ thể, dùng **artifacts**; nếu muốn tăng tốc tasks, dùng **Gradle build cache** được thiết kế cho task outputs.
+When a stage needs a specific product, use **artifacts**; when speeding up tasks, use **Gradle build cache** designed for task outputs.
 
-### 14.7. Test parallelism
+### 14.7. Test Parallelism
 
-Gradle Test tasks có **maxParallelForks** và **forkEvery**; trong build thật, một số tests không an toàn để chạy parallel. Bắt đầu từ correctness, tăng concurrency có đo CPU/RAM, không thay concurrency giữa hai CI vendors rồi giải thích sự khác biệt bằng Gradle.
+Gradle `Test` tasks expose `maxParallelForks` and `forkEvery`; in real builds, some tests are not safe to run in parallel. Start from correctness, scale concurrency while measuring CPU/RAM, and never change concurrency between two CI vendors and blame Gradle for the difference.
 
 ---
 
-## 15. Troubleshooting GitLab CI theo triệu chứng
+## 15. Troubleshooting GitLab CI by Symptom
 
-| Dấu hiệu | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| **./gradlew: Permission denied** | Executable bit thiếu | chmod +x gradlew hoặc commit executable bit đúng |
-| **gradlew: not found** | Chạy sai working directory/Wrapper thiếu | Kiểm tra checkout và files |
-| **Unable to find image** | Runner không có Docker executor hoặc image tag/network lỗi | Kiểm tra runner executor/Image Registry |
-| **Java version not supported** | JDK không tương thích Gradle Wrapper | Pin JDK/toolchain, xem Gradle compatibility |
-| **No matching toolchains found** | Image thiếu JDK17 theo toolchain config | Cung cấp JDK đúng hoặc provisioning |
-| **Could not resolve junit...** | Maven Central không truy cập, DNS/proxy/SSL | Cấu hình repository mirror/credentials/network |
-| **JUnit tab trống** | XML path glob sai, tests chưa chạy | Xem build/test-results/test, CI artifacts |
-| **Tests failed nhưng package vẫn chạy** | allow_failure:true hoặc stages/rules không gating | Bỏ allow_failure, kiểm stage graph |
-| **Cache không hit giữa jobs** | Runner cache backend/key khác hoặc eviction | Kiểm cache settings và policy; coi cache là optional |
-| **cache.zip quá lớn** | Đang cache toàn .gradle/caches không chọn lọc | Wrapper-only hoặc remote cache |
-| **Reports không upload khi job fail** | artifacts.when không always | Đặt when: always cho JUnit/report job |
-| **Missing ZIP artifact** | Task distZip chưa chạy hoặc path glob sai | Xem :app:distZip outputs và artifact paths |
-| **Runner shell bỏ qua image** | Shell executor không chạy container image | Cài JDK trên host hoặc dùng Docker executor |
-| **No permissions for protected variables** | Job không ở protected ref | Kiểm rules, protected variables/branches |
-| **Changes only affect one module nhưng build quá lâu** | CI luôn clean, cache miss hoặc compile scope lớn | Đo profile, review task inputs/CI strategy |
-| **Artifacts expired** | expire_in ngắn hoặc retention policy | Đổi retention hợp lý; release artifact lưu riêng |
-| **MR from fork lộ token** | Secrets gán vào untrusted pipeline | Restrict variables/runners/trust boundary |
-| **Job dùng Gradle version khác dev** | Dùng gradle CLI thay Wrapper | Chuyển sang ./gradlew và pin wrapper |
+| `./gradlew: Permission denied` | Missing executable bit | `chmod +x gradlew` or commit proper executable bit |
+| `gradlew: not found` | Wrong working directory/missing Wrapper | Check checkout and files |
+| `Unable to find image` | Runner lacks Docker executor or image tag/network error | Check runner executor/image registry |
+| `Java version not supported` | JDK incompatible with Gradle Wrapper | Pin JDK/toolchain, check Gradle compatibility |
+| `No matching toolchains found` | Image lacks JDK 17 required by toolchain config | Supply right JDK or provisioning |
+| `Could not resolve junit...` | Maven Central unreachable, DNS/proxy/SSL | Configure repository mirror/credentials/network |
+| Empty JUnit tab | Wrong XML path glob, tests didn't run | Inspect `build/test-results/test`, CI artifacts |
+| Tests failed yet package still ran | `allow_failure: true` or stages/rules not gating | Remove `allow_failure`, check stage graph |
+| Cache never hits across jobs | Runner cache backend/key mismatch or eviction | Inspect cache settings and policy; treat cache as optional |
+| `cache.zip` too large | Unselectively caching all of `.gradle/caches` | Wrapper-only or remote cache |
+| Reports missing when job fails | `artifacts.when` is not `always` | Set `when: always` on the JUnit/report job |
+| Missing ZIP artifact | `distZip` didn't run or wrong path glob | Check `:app:distZip` outputs and artifact paths |
+| Runner shell ignores `image` | Shell executor does not run container images | Install JDK on host or switch to Docker executor |
+| No permissions for protected variables | Job not on a protected ref | Check `rules`, protected variables/branches |
+| Changes affect one module yet build is slow | CI always runs `clean`, cache miss, or broad compile scope | Measure profile, review task inputs/CI strategy |
+| Artifacts expired | Short `expire_in` or retention policy | Adjust retention appropriately; store releases separately |
+| MR from fork leaks token | Secrets exposed to untrusted pipeline | Restrict variables/runners/trust boundary |
+| Job uses different Gradle version than dev | Running `gradle` CLI instead of Wrapper | Switch to `./gradlew` and pin wrapper |
 
-### 15.1. Lệnh debug trong GitLab job
+### 15.1. Debug Commands Inside a GitLab Job
 
 ~~~bash
 pwd
@@ -1478,59 +1478,59 @@ java -version
 ./gradlew --no-daemon --info :core:test :app:test
 ~~~
 
-Tránh **env** hoặc **printenv** toàn bộ khi job có credentials. Để debug dependencies, có thể chạy **dependencies --configuration testRuntimeClasspath** trong môi trường không làm lộ internal repository secrets.
+Avoid running `env` or `printenv` across everything when a job holds credentials. To debug dependencies, you can run `dependencies --configuration testRuntimeClasspath` in an environment that does not expose internal repository secrets.
 
 ---
 
-## 16. Troubleshooting Jenkins theo triệu chứng
+## 16. Troubleshooting Jenkins by Symptom
 
-| Dấu hiệu | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| **No such DSL method junit** | Jenkins JUnit plugin/step không cài | Cài/enable plugin tương ứng |
-| **No such DSL method archiveArtifacts** | Pipeline Basic Steps/Core plugin không có | Kiểm Jenkins plugins |
-| **No tool named jdk17** | tools JDK chưa được cấu hình | Manage Jenkins → Tools, tạo JDK đúng tên |
-| **sh: command not found** | Agent Windows hoặc không có POSIX shell | Dùng bat hoặc đổi Linux agent |
-| **checkout scm** lỗi | SCM context/credentials/repo URL không hợp lệ | Sửa Pipeline from SCM/Multibranch config |
-| **Pipeline always SUCCESS dù Gradle test fail** | returnStatus bỏ qua, catchError hoặc shell piping | Để sh fail theo exit code |
-| **JUnit report empty** | Tests chưa chạy, glob sai, XML khác path | Kiểm files dưới build/test-results |
-| **Artifact archiving failed** | ZIP không có vì stage Package fail | Xem task :app:distZip và post.success |
-| **Workspace bị ghi chồng** | Builds chạy đồng thời/agent workspace reuse | disableConcurrentBuilds/isolated workspaces |
-| **Gradle User Home permission denied** | File owner/quyền agent sai | Sửa permissions, private agent cache |
-| **Java version mismatch** | Jenkins tool JDK khác toolchain/Wrapper | Kiểm java -version, ./gradlew --version |
-| **Failed to connect to daemon** | Daemon state/JVM memory/network permissions | --stop trong môi trường riêng, xem daemon logs |
-| **Test report có 0 tests nhưng xanh** | allowEmptyResults=true hoặc skip test task | Add guard test count, gọi tasks thực |
-| **Pipeline checkout hai lần** | Default checkout + explicit checkout | skipDefaultCheckout(true) hoặc bỏ explicit checkout |
-| **Job dùng Gradle installation Jenkins** | Pipeline gọi gradle thay ./gradlew | Chuyển sang Wrapper |
-| **Publish từ PR không được phép** | Branch gating/credentials policy thiếu | protected stages/credentials/approval |
-| **Agent cache đầy ổ** | ~.gradle tồn tại lâu, cleanup thiếu | Cache cleanup policy/monitor disk |
-| **Artifacts bị mất giữa agents** | Không stash/unstash/archive | Dùng artifact handoff rõ |
-| **Các branches dùng chung writable cache** | Thiếu workspace/cred isolation | Separate Gradle homes/permissions/remote cache policy |
+| `No such DSL method junit` | Jenkins JUnit plugin/step not installed | Install/enable corresponding plugin |
+| `No such DSL method archiveArtifacts` | Missing Pipeline Basic Steps/Core plugin | Check Jenkins plugins |
+| `No tool named jdk17` | JDK `tools` entry not configured | Manage Jenkins → Tools, create JDK with exact name |
+| `sh: command not found` | Windows agent or lacks POSIX shell | Use `bat` or switch to a Linux agent |
+| `checkout scm` fails | Invalid SCM context/credentials/repo URL | Fix Pipeline from SCM/Multibranch config |
+| Pipeline always `SUCCESS` despite Gradle test failure | `returnStatus` ignored, `catchError`, or shell piping | Let `sh` fail via exit code |
+| JUnit report empty | Tests didn't run, wrong glob, XML at different path | Inspect files under `build/test-results` |
+| Artifact archiving failed | ZIP missing because `Package` stage failed | Check `:app:distZip` and `post.success` |
+| Workspace overwritten concurrently | Concurrent builds/shared agent workspace | `disableConcurrentBuilds`/isolated workspaces |
+| Gradle User Home permission denied | Wrong file owner/agent permissions | Fix permissions, private agent cache |
+| Java version mismatch | Jenkins tool JDK differs from toolchain/Wrapper | Check `java -version`, `./gradlew --version` |
+| Failed to connect to daemon | Daemon state/JVM memory/network permissions | `--stop` in isolated env, inspect daemon logs |
+| Test report shows 0 tests yet green | `allowEmptyResults=true` or test task skipped | Add test count guard, invoke real tasks |
+| Pipeline checks out twice | Default checkout + explicit checkout | `skipDefaultCheckout(true)` or drop explicit checkout |
+| Job uses Jenkins Gradle installation | Pipeline invokes `gradle` instead of `./gradlew` | Switch to Wrapper |
+| Publishing allowed from PR | Missing branch gating/credentials policy | Protected stages/credentials/approval |
+| Agent cache fills disk | `~/.gradle` persists long-term without cleanup | Cache cleanup policy/disk monitoring |
+| Artifacts lost between agents | Missing `stash`/`unstash`/`archive` | Use explicit artifact handoff |
+| Branches share writable cache | Missing workspace/cred isolation | Separate Gradle homes/permissions/remote cache policy |
 
-### 16.1. Kiểm tra Jenkinsfile trước khi merge
+### 16.1. Validating `Jenkinsfile` Before Merging
 
-- Dùng Jenkins Declarative Pipeline linter/Replay/test branch theo policy.
-- Xác nhận mọi Jenkins plugins/steps đều được cài.
-- Xác nhận agent type, JDK tool ID, SCM context.
-- Chạy pipeline thật; parse Jenkinsfile thành công không chứng minh Gradle tasks có thể chạy.
-- Kiểm tra JUnit UI và artifact archive sau thành công/thất bại.
+- Use Jenkins Declarative Pipeline linter/Replay/test branch per policy.
+- Confirm all Jenkins plugins/steps are installed.
+- Confirm agent type, JDK tool ID, and SCM context.
+- Run the actual pipeline; parsing `Jenkinsfile` cleanly does not prove Gradle tasks can run.
+- Inspect the JUnit UI and artifact archive after both success and failure.
 
 ---
 
-## 17. Các trường hợp nâng cao: monorepo, modules và phân tách jobs
+## 17. Advanced Cases: Monorepos, Modules, and Splitting Jobs
 
-### 17.1. Monorepo có nhiều modules
+### 17.1. Monorepo with Multiple Modules
 
-Trong Gradle multi-project build:
+In a Gradle multi-project build:
 
 ~~~bash
 ./gradlew :api:test :service:test :web:test
 ~~~
 
-là lựa chọn tường minh. Khi số modules tăng, có thể dùng root **check** hoặc các convention/plugin-defined aggregate verification tasks. Đừng suy đoán tên project chỉ từ filesystem; tất cả modules phải được include trong settings.
+is an explicit choice. As modules grow, you can use root `check` or convention/plugin-defined aggregate verification tasks. Never guess project names solely from the filesystem; every module must be `include`d in `settings`.
 
-### 17.2. Split test jobs theo module
+### 17.2. Splitting Test Jobs by Module
 
-GitLab có thể chạy unit tests modules song song bằng jobs:
+GitLab can run module unit tests in parallel jobs:
 
 ~~~yaml
 test_core:
@@ -1552,11 +1552,11 @@ test_app:
       junit: "app/build/test-results/test/TEST-*.xml"
 ~~~
 
-**Alternative fragment**, không dán thêm vào pipeline lab nếu muốn giữ một job unit_tests. Nếu split, cả hai jobs phải pass mới cho package stage; có thể tăng tốc khi runner capacity đủ, nhưng tăng số Gradle startups/cache duplication.
+**Alternative fragment**; do not paste into the lab pipeline if keeping a single `unit_tests` job. When split, both jobs must pass before the package stage; this can speed up builds given sufficient runner capacity, at the cost of extra Gradle startups/cache duplication.
 
-### 17.3. Jenkins parallel test stages
+### 17.3. Jenkins Parallel Test Stages
 
-Declarative Pipeline có directive **parallel**. Ví dụ:
+Declarative Pipeline provides the `parallel` directive. Example:
 
 ~~~groovy
 stage('Test Parallel') {
@@ -1576,29 +1576,29 @@ stage('Test Parallel') {
 }
 ~~~
 
-**Alternative fragment**; phải xem Jenkins agent/workspace isolation. Hai Gradle invocations **không nên cùng ghi chung project build/ directories hoặc Gradle User Home bất cẩn**. An toàn hơn là mỗi nhánh dùng agent/workspace riêng hoặc giữ một Gradle invocation với task parallelism nội bộ.
+**Alternative fragment**; pay attention to Jenkins agent/workspace isolation. Two Gradle invocations **must not carelessly write to the same project `build/` directories or Gradle User Home**. It is safer for each branch to use its own agent/workspace or keep a single Gradle invocation with internal task parallelism.
 
-### 17.4. Artifact handoff bắt buộc
+### 17.4. Mandatory Artifact Handoff
 
-Nếu build job tạo một ZIP đã được kiểm thử và deploy job phải dùng **chính ZIP đó**, GitLab dùng **artifacts + needs**; Jenkins dùng **stash/unstash** trong cùng Pipeline hoặc một artifact repository. Không cho deploy job tự build lại source nếu yêu cầu provenance chính xác của tested binary.
+If a build job produces a verified ZIP and the deploy job must use **that exact ZIP**, GitLab uses `artifacts` + `needs`; Jenkins uses `stash`/`unstash` within the same Pipeline or an artifact repository. Never let the deploy job rebuild from source if exact provenance of the tested binary is required.
 
-### 17.5. Checksum và provenance
+### 17.5. Checksums and Provenance
 
-Pipeline nên gắn artifact với commit SHA, Gradle/JDK versions, build ID và checksum. Một artifact filename như **app.zip** không đủ để chứng minh nó đến từ commit nào.
+Pipelines should bind artifacts to commit SHA, Gradle/JDK versions, build ID, and checksums. A filename like `app.zip` does not prove which commit produced it.
 
-Có thể dùng OS tools **sha256sum** hoặc **Get-FileHash** khi build artifact đã tồn tại; giữ hash manifest trong artifact storage/release metadata.
+You can use OS tools `sha256sum` or `Get-FileHash` once the build artifact exists; keep a hash manifest in artifact storage/release metadata.
 
-### 17.6. Dynamic versions gây khác artifact dù cùng commit
+### 17.6. Dynamic Versions Produce Different Artifacts on the Same Commit
 
-Nếu dependency dùng dynamic/changing versions, hai jobs cùng source commit nhưng chạy khác thời điểm có thể resolve artifacts khác. Dependency locking/verification, fixed versions và artifact promotion giúp reproducibility.
+If dependencies use dynamic/changing versions, two jobs on the same source commit running at different times may resolve different artifacts. Dependency locking/verification, fixed versions, and artifact promotion support reproducibility.
 
 ---
 
-## 18. Tích hợp chất lượng Gradle: từ test đến check và coverage
+## 18. Integrating Gradle Quality: From `test` to `check` and Coverage
 
-### 18.1. Một task CI contract
+### 18.1. A Single CI Contract Task
 
-Khi project đã có Quality plugins, có thể công bố một **CI entrypoint** ở Gradle:
+Once a project applies Quality plugins, it can expose a **CI entrypoint** in Gradle:
 
 ~~~groovy
 tasks.register('ciVerify') {
@@ -1610,15 +1610,15 @@ tasks.register('ciVerify') {
 }
 ~~~
 
-Đây là fragment trong **root build.gradle** khi :core và :app áp Java plugins và có check tasks; nó minh họa logic CI verification được đặt trong Gradle thay vì copy danh sách tasks vào hai CI DSLs.
+This is a fragment in **root `build.gradle`** when `:core` and `:app` apply Java plugins and define `check` tasks; it illustrates keeping CI verification logic inside Gradle rather than duplicating task lists across two CI DSLs.
 
-Lúc này GitLab và Jenkins đều có thể dùng:
+Both GitLab and Jenkins can then run:
 
 ~~~bash
 ./gradlew --no-daemon ciVerify
 ~~~
 
-### 18.2. Nếu cần JaCoCo
+### 18.2. If JaCoCo Is Needed
 
 Java module:
 
@@ -1629,42 +1629,42 @@ plugins {
 }
 ~~~
 
-rồi cấu hình **jacocoTestReport**/**jacocoTestCoverageVerification** theo coverage policy. **jacocoTestCoverageVerification** không được check tự gọi trong mọi cấu hình; nếu muốn gate, nối **check.dependsOn** phù hợp.
+then configure `jacocoTestReport`/`jacocoTestCoverageVerification` per coverage policy. `jacocoTestCoverageVerification` is not automatically invoked by `check` in all configurations; if you want a gate, wire `check.dependsOn` appropriately.
 
-GitLab có thể upload XML/HTML coverage và Jenkins archive reports; bản thân JUnit XML không đo line/branch coverage.
+GitLab can ingest coverage XML/HTML and Jenkins can archive reports; JUnit XML alone does not measure line/branch coverage.
 
-### 18.3. Static analysis
+### 18.3. Static Analysis
 
-Checkstyle/SpotBugs/PMD có tasks và reports riêng. Pipeline chỉ gọi common Gradle task/check lifecycle, không viết phân tích lỗi duplicated trong YAML/Jenkinsfile.
+Checkstyle/SpotBugs/PMD have their own tasks and reports. The pipeline simply invokes the common Gradle task/`check` lifecycle, without duplicating analysis parsing in YAML/`Jenkinsfile`.
 
-### 18.4. Integration tests
+### 18.4. Integration Tests
 
-Nếu integrationTest cần Docker/database, CI phải cung cấp services/containers; build Gradle cần test suite và dependency graph rõ. GitLab services và Jenkins Docker agent/testcontainers infrastructure là khác nhau ở orchestration, nhưng **test task Gradle và expected behavior** vẫn cần cùng contract.
+If `integrationTest` needs Docker/databases, CI must provision services/containers; the Gradle build needs a clear test suite and dependency graph. GitLab `services` and Jenkins Docker agent/Testcontainers infrastructure differ in orchestration, yet **the Gradle test task and expected behavior** must keep the same contract.
 
-### 18.5. Khi check không tồn tại
+### 18.5. When `check` Does Not Exist
 
-Một root project chỉ áp **base** có thể không có một task test riêng. Tạo CI entrypoint phù hợp/fully qualified tasks; đừng lầm vì một task tên **check** thành công mà không chạy bất kỳ tests. Log phải chứng minh đúng Test tasks đã được thực thi hoặc được hợp lệ UP-TO-DATE/FROM-CACHE theo policy.
+A root project applying only `base` may not have a test task of its own. Create a proper CI entrypoint or invoke fully qualified tasks; never be fooled by a task named `check` succeeding without running any tests. Logs must confirm the right `Test` tasks executed or were legitimately `UP-TO-DATE`/`FROM-CACHE` per policy.
 
 ---
 
-## 19. CI pipeline debugging một cách có hệ thống
+## 19. Systematic CI Pipeline Debugging
 
-### 19.1. Phân loại lỗi
+### 19.1. Classifying Failures
 
-1. **Executor failure**: container image không pull, Jenkins agent offline.
-2. **Checkout failure**: token SCM, branch/commit, submodules.
+1. **Executor failure**: container image fails to pull, Jenkins agent offline.
+2. **Checkout failure**: SCM token, branch/commit, submodules.
 3. **Environment failure**: JDK/Gradle Wrapper/certificates.
 4. **Dependency resolution failure**: Maven registry, proxy, TLS, credentials.
 5. **Build configuration failure**: plugin resolution, Groovy/Kotlin DSL syntax, project path.
-6. **Compilation failure**: source Java/Kotlin hoặc toolchain mismatch.
+6. **Compilation failure**: Java/Kotlin source or toolchain mismatch.
 7. **Test failure**: JUnit assertion/application behavior.
-8. **Reporting failure**: glob XML/HTML/artifact path sai.
-9. **Packaging failure**: distZip/jar/distribution task.
+8. **Reporting failure**: wrong XML/HTML/artifact path glob.
+9. **Packaging failure**: `distZip`/`jar`/distribution task.
 10. **Publishing failure**: credentials, authorization, repository endpoints/approvals.
 
-Giải đúng tầng; đừng tắt tests vì cache bị miss, hoặc thêm global Gradle installation vì một artifact path sai.
+Fix the right layer; never disable tests because of a cache miss, or add a global Gradle installation because of a wrong artifact path.
 
-### 19.2. Lệnh triage ít gây tác động
+### 19.2. Low-Impact Triage Commands
 
 ~~~bash
 java -version
@@ -1674,241 +1674,241 @@ java -version
 ./gradlew --no-daemon :core:test :app:test --stacktrace
 ~~~
 
-**--stacktrace** hữu ích để thấy lỗi Gradle; **--info** tăng log chi tiết; **--debug** có thể in thông tin nhạy cảm, nên chỉ dùng có kiểm soát. Không in toàn bộ env variables.
+`--stacktrace` helps reveal Gradle errors; `--info` increases detailed logging; `--debug` can print sensitive information, so use it only under control. Never dump all environment variables.
 
-### 19.3. Kiểm tra JUnit XML path
+### 19.3. Checking JUnit XML Paths
 
-Lệnh Linux/POSIX:
+Linux/POSIX command:
 
 ~~~bash
 find core/build/test-results app/build/test-results \
     -type f -name 'TEST-*.xml'
 ~~~
 
-Nếu không có, xác minh Test tasks chạy chưa và reports.junitXml.required có bật. Không xóa XML cũ rồi dùng số lượng XML có sẵn trong một workspace lâu sống như bằng chứng test run mới.
+If none exist, verify `Test` tasks ran and `reports.junitXml.required` is enabled. Never leave old XMLs undeleted and treat leftover XML files in a long-lived workspace as proof of a new test run.
 
-### 19.4. Kiểm tra distribution
+### 19.4. Checking the Distribution
 
 ~~~bash
 find app/build/distributions -maxdepth 1 \
     -type f -name '*.zip'
 ~~~
 
-Nếu không có, chạy **./gradlew :app:distZip** trực tiếp trong cùng môi trường CI và đọc lỗi. Đừng thay CI glob thành mọi ZIP của repository khi có nguy cơ lấy sản phẩm sai.
+If missing, run `./gradlew :app:distZip` directly in the same CI environment and read the error. Never broaden the CI glob to match every ZIP in the repository at the risk of picking up the wrong product.
 
-### 19.5. Kiểm tra commit
+### 19.5. Checking the Commit
 
-GitLab thường có **CI_COMMIT_SHA**; Jenkins Multibranch checkout có **GIT_COMMIT** tùy plugin/SCM. In commit ID không chứa secret nhưng cần xác nhận checkout đang ở SHA intended. Nếu build chạy tag/merge commit đặc biệt, ghi rõ identity trước khi publish.
+GitLab typically provides `CI_COMMIT_SHA`; Jenkins Multibranch checkouts provide `GIT_COMMIT` depending on plugin/SCM. Printing the commit ID contains no secrets and confirms checkout sits at the intended SHA. If a build runs on a tag/special merge commit, record the exact identity before publishing.
 
 ---
 
-## 20. Bài tập thực hành và đáp án
+## 20. Hands-On Exercises and Answers
 
-### Bài 1 — Vì sao dùng ./gradlew thay gradle?
+### Exercise 1 — Why Use `./gradlew` Instead of `gradle`?
 
-**Đáp án:** Wrapper pin Gradle distribution theo repository; không phụ thuộc bản cài trên runner/Jenkins agent. Giảm version drift.
+**Answer:** The Wrapper pins the Gradle distribution per repository; it does not depend on whatever version is installed on the runner/Jenkins agent, reducing version drift.
 
-### Bài 2 — GitLab dùng image Java17 nhưng Jenkins dùng JDK21
+### Exercise 2 — GitLab Uses Java 17 Image While Jenkins Uses JDK 21
 
-**Đáp án:** CI environments không đồng nhất. Dù Java toolchain target17 có thể compile cùng bytecode, Gradle daemon/runtime và plugins vẫn có thể khác. Pin/kiểm tra JDK theo policy trước khi so kết quả/timing.
+**Answer:** CI environments are inconsistent. Even though a Java 17 toolchain can compile the same bytecode, the Gradle daemon/runtime and plugins may still behave differently. Pin/verify the JDK per policy before comparing results/timings.
 
-### Bài 3 — Tests fail nhưng GitLab package vẫn chạy
+### Exercise 3 — Tests Fail Yet GitLab Packaging Still Runs
 
-**Đáp án:** kiểm tra stage graph, allow_failure/needs/rules và script exit code. Quality gate phải chặn package.
+**Answer:** Check the stage graph, `allow_failure`/`needs`/`rules`, and script exit codes. Quality gates must block packaging.
 
-### Bài 4 — Jenkins sh trả nonzero thì sao?
+### Exercise 4 — What Happens When Jenkins `sh` Returns Non-Zero?
 
-**Đáp án:** mặc định step fail, Declarative Pipeline dừng các stages tiếp theo bình thường; post.always vẫn có thể thu JUnit reports.
+**Answer:** By default, the step fails and Declarative Pipeline halts subsequent stages normally; `post.always` can still collect JUnit reports.
 
-### Bài 5 — JUnit XML khác HTML report thế nào?
+### Exercise 5 — How Does JUnit XML Differ from an HTML Report?
 
-**Đáp án:** XML là machine-readable test results để CI tích hợp; HTML dùng người xem. Cần artifacts:reports:junit ở GitLab, junit step ở Jenkins.
+**Answer:** XML provides machine-readable test results for CI integration; HTML is for human readers. Use `artifacts:reports:junit` on GitLab and the `junit` step on Jenkins.
 
-### Bài 6 — JUnit report khi test fail có nên upload?
+### Exercise 6 — Should JUnit Reports Upload When Tests Fail?
 
-**Đáp án:** có, dùng artifacts.when:always hoặc post.always, nhưng **không** set ignoreFailures/allow_failure để đổi trạng thái build thành xanh.
+**Answer:** Yes, using `artifacts.when: always` or `post.always`, without setting `ignoreFailures`/`allow_failure` to turn the build status green.
 
-### Bài 7 — GitLab cache có thay artifacts không?
+### Exercise 7 — Does GitLab Cache Replace Artifacts?
 
-**Đáp án:** không. Cache là optimization không bảo đảm sẵn; artifacts là cơ chế lưu/chuyển kết quả của job.
+**Answer:** No. Caching is an unguaranteed optimization; artifacts are the mechanism for retaining/passing job outputs.
 
-### Bài 8 — Jenkins stage sau dùng file build/ cũ từ máy khác?
+### Exercise 8 — Should a Later Jenkins Stage Use Stale `build/` Files from Another Machine?
 
-**Đáp án:** không an toàn. Dùng stash/unstash/archive/artifact repository hoặc chạy Gradle tasks từ source đúng commit ở stage mới.
+**Answer:** Unsafe. Use `stash`/`unstash`/archive/artifact repository, or run Gradle tasks from source on the exact commit in the new stage.
 
-### Bài 9 — GRADLE_USER_HOME dùng làm gì?
+### Exercise 9 — What Is `GRADLE_USER_HOME` Used For?
 
-**Đáp án:** Gradle distributions, dependency cache, init scripts, logs, local build cache và properties. GitLab có thể đặt trong CI_PROJECT_DIR để cache paths hợp lệ; cần bảo vệ secrets.
+**Answer:** Gradle distributions, dependency cache, init scripts, logs, local build cache, and properties. GitLab can place it inside `CI_PROJECT_DIR` for valid cache paths; secrets must be protected.
 
-### Bài 10 — Nên cache toàn bộ .gradle mặc định?
+### Exercise 10 — Should All of `.gradle` Be Cached by Default?
 
-**Đáp án:** không. Cân nhắc kích thước, cache I/O, runner backend và nguy cơ secrets; wrapper-only cache là baseline tốt trên shared runners.
+**Answer:** No. Consider size, cache I/O, runner backend, and secret risk; a wrapper-only cache is a clean baseline on shared runners.
 
-### Bài 11 — Task FROM-CACHE là GitLab cache hit?
+### Exercise 11 — Is a `FROM-CACHE` Task a GitLab Cache Hit?
 
-**Đáp án:** không nhất thiết. FROM-CACHE là trạng thái Gradle task output cache; GitLab cache chỉ cung cấp lưu trữ folders.
+**Answer:** Not necessarily. `FROM-CACHE` is a Gradle task output cache status; GitLab cache only stores and restores directories.
 
-### Bài 12 — Thin app.jar có tự chứa core.jar?
+### Exercise 12 — Does Thin `app.jar` Bundle `core.jar`?
 
-**Đáp án:** không. Dùng Application plugin distZip hoặc cấu hình packaging phù hợp để phân phối dependencies, không coi JAR mỏng là artifact standalone.
+**Answer:** No. Use the Application plugin `distZip` or an appropriate packaging configuration to distribute dependencies; never treat a thin JAR as a standalone artifact.
 
-### Bài 13 — Một module có project(':core'), CI có cần build core.jar trước?
+### Exercise 13 — A Module Has `project(':core')`; Must CI Build `core.jar` Manually First?
 
-**Đáp án:** không cần thủ công. Gradle biết project dependency và chọn producer artifact/classes phù hợp. Không thêm lệnh xây JAR bằng tay vào CI.
+**Answer:** Not manually. Gradle understands project dependencies and selects the appropriate producer artifacts/classes. Do not add manual JAR-building commands to CI.
 
-### Bài 14 — Vì sao lab test có thể chạy lần đầu chậm?
+### Exercise 14 — Why Might the Lab Test Run Slowly the First Time?
 
-**Đáp án:** Wrapper distribution và JUnit dependencies cần tải, JDK/daemon/JIT cold, Gradle configuration cache chưa có; đó khác compile/test logic correctness.
+**Answer:** The Wrapper distribution and JUnit dependencies must be downloaded, JDK/daemon/JIT are cold, and Gradle configuration cache is empty; that is separate from compile/test correctness.
 
-### Bài 15 — GitLab runner shell executor dùng image không?
+### Exercise 15 — Does a GitLab Shell Executor Runner Use `image`?
 
-**Đáp án:** image directive không tự tạo container trong Shell executor; cần JDK17 trên host hoặc đổi runner executor phù hợp.
+**Answer:** The `image` directive does not spin up a container in Shell executor; JDK 17 must be on the host or you must switch to an appropriate runner executor.
 
-### Bài 16 — Jenkins tools jdk 'jdk17' fail?
+### Exercise 16 — Jenkins `tools jdk 'jdk17'` Fails?
 
-**Đáp án:** Jenkins administrator chưa cấu hình JDK tool có tên jdk17; tạo tool hoặc dùng container/agent provisioning.
+**Answer:** The Jenkins administrator has not configured a JDK tool named `jdk17`; create the tool or switch to container/agent provisioning.
 
-### Bài 17 — Windows Jenkins agent chạy sh?
+### Exercise 17 — Windows Jenkins Agent Running `sh`?
 
-**Đáp án:** không đúng. Dùng bat và gradlew.bat, không gọi chmod; có thể tạo Jenkinsfile đa nền tảng có branching riêng khi cần.
+**Answer:** Invalid. Use `bat` and `gradlew.bat` without `chmod`; you can build a cross-platform `Jenkinsfile` with separate OS branching if needed.
 
-### Bài 18 — Main.java in gì?
+### Exercise 18 — What Does `Main.java` Print?
 
-**Đáp án:** **CI_OK: 5** đúng một dòng từ Java main với Calculator.add(2,3). Gradle logs còn có thêm.
+**Answer:** `CI_OK: 5` on exactly one line from Java `main` using `Calculator.add(2,3)`. Gradle logs appear in addition.
 
-### Bài 19 — Tổng số tests trong lab?
+### Exercise 19 — Total Number of Tests in the Lab?
 
-**Đáp án:** ba JUnit tests (hai core, một app) nếu đủ source files và test platform được resolve/chạy. Actual durations tùy môi trường.
+**Answer:** Three JUnit tests (two in core, one in app) when all source files exist and the test platform resolves/runs. Actual durations depend on the environment.
 
-### Bài 20 — Không thấy XML nhưng pipeline xanh
+### Exercise 20 — No XML Found Yet Pipeline Is Green
 
-**Đáp án:** kiểm test tasks, path globs, test discovery, allowEmptyResults. Đặt guard bắt buộc report/test count theo policy; không xem missing XML là pass.
+**Answer:** Check test tasks, path globs, test discovery, and `allowEmptyResults`. Add a guard requiring reports/test counts per policy; never treat missing XML as passing.
 
-### Bài 21 — MR từ fork có thể chạy release?
+### Exercise 21 — Can an MR from a Fork Run Release?
 
-**Đáp án:** không nên. Release cần branch/tag protection, credentials restrictions và approvals ngoài script conditions.
+**Answer:** It must not. Releases require branch/tag protection, credential restrictions, and approvals outside script conditions.
 
-### Bài 22 — withCredentials có an toàn tuyệt đối không?
+### Exercise 22 — Is `withCredentials` Completely Foolproof?
 
-**Đáp án:** không. Nó giới hạn/phơi bày env secrets theo block và Jenkins masking, nhưng code độc hại có thể chủ động exfiltrate; chỉ cấp trên trusted jobs/agents.
+**Answer:** No. It scopes env secrets to the block and enables Jenkins masking, yet malicious code can actively exfiltrate them; grant only on trusted jobs/agents.
 
-### Bài 23 — Cùng commit nhưng ZIP hash khác?
+### Exercise 23 — Same Commit Yet Different ZIP Hashes?
 
-**Đáp án:** kiểm JDK/OS/Gradle/plugin versions, archive timestamps/file order/permissions/dependency resolution và build script reproducibility trước khi kết luận. Cùng semantics không tự bảo đảm byte-for-byte identical.
+**Answer:** Check JDK/OS/Gradle/plugin versions, archive timestamps/file order/permissions/dependency resolution, and build script reproducibility before jumping to conclusions. Equivalent semantics do not guarantee byte-for-byte identity.
 
-### Bài 24 — Dùng cache thay remote artifact repository để release?
+### Exercise 24 — Use Cache Instead of a Remote Artifact Repository for Releases?
 
-**Đáp án:** không. Release cần artifact provenance, immutability, version/signature/retention và permission policy; cache có thể bị eviction và không phải cơ chế phát hành.
+**Answer:** No. Releases require artifact provenance, immutability, versioning/signatures/retention, and access policies; caches can be evicted and are not a release mechanism.
 
-### Bài 25 — Khi nào dùng :core:check :app:check thay test?
+### Exercise 25 — When to Use `:core:check :app:check` Instead of `test`?
 
-**Đáp án:** khi Gradle đã nối đầy đủ lint, unit tests, static analysis, coverage gates vào check lifecycle. Cả hai CI phải dùng cùng tasks.
+**Answer:** When Gradle has wired lint, unit tests, static analysis, and coverage gates into the `check` lifecycle. Both CIs must invoke the same tasks.
 
-### Bài 26 — Vì sao không cần chmod trên Windows?
+### Exercise 26 — Why Is `chmod` Not Needed on Windows?
 
-**Đáp án:** gradlew.bat là batch script; Unix executable permission của gradlew không áp dụng cùng cách trên Windows.
+**Answer:** `gradlew.bat` is a batch script; Unix executable permissions on `gradlew` do not apply in the same way on Windows.
 
-### Bài 27 — Jenkins checkout scm cần gì?
+### Exercise 27 — What Does Jenkins `checkout scm` Need?
 
-**Đáp án:** Jenkins job SCM context và credentials được cấu hình đúng; không phải phép màu tự tìm repository từ thư mục workspace.
+**Answer:** Properly configured Jenkins job SCM context and credentials; it is not magic that finds a repository out of an empty workspace.
 
-### Bài 28 — Cách kiểm tra pipeline equivalence?
+### Exercise 28 — How to Verify Pipeline Equivalence?
 
-**Đáp án:** cùng commit/Wrapper/JDK/toolchain, cùng Gradle task selectors, JUnit results/test count, distribution artifacts và failure gating; khác biệt runner speed/cache states không nhất thiết làm semantics khác.
+**Answer:** Same commit/Wrapper/JDK/toolchain, same Gradle task selectors, JUnit results/test counts, distribution artifacts, and failure gating; differences in runner speed/cache state do not necessarily mean different semantics.
 
-### Bài 29 — Dùng --offline mặc định mọi CI có tốt?
+### Exercise 29 — Is Enabling `--offline` by Default in Every CI Good?
 
-**Đáp án:** không. Clean runner thiếu cached artifacts sẽ fail; offline phù hợp khi dependency closure đã được chuẩn bị và policy yêu cầu.
+**Answer:** No. Clean runners missing cached artifacts will fail; offline mode fits when the dependency closure is already prepared and policy requires it.
 
-### Bài 30 — Hai jobs GitLab package/test có dùng một workspace?
+### Exercise 30 — Do GitLab's `package` and `test` Jobs Share One Workspace?
 
-**Đáp án:** không nên giả định. Runner có thể checkout cùng commit vào các containers khác nhau; package tự build từ source, bắt buộc transfer thì dùng artifacts/needs.
+**Answer:** Do not assume so. Runners may check out the same commit onto different containers; `package` builds from source, and mandatory file transfers require `artifacts`/`needs`.
 
-### Bài 31 — CI pipeline dùng grep để xác định BUILD SUCCESSFUL?
+### Exercise 31 — Should a CI Pipeline Use `grep` to Detect `BUILD SUCCESSFUL`?
 
-**Đáp án:** không. Dựa vào process exit code của Gradle tasks và machine-readable reports, không parse console text bằng grep dễ che lỗi pipeline.
+**Answer:** No. Rely on the process exit code of Gradle tasks and machine-readable reports rather than parsing console text with `grep`, which easily masks pipeline errors.
 
-### Bài 32 — CI có nghĩa phải chạy --no-daemon?
+### Exercise 32 — Does CI Require Running `--no-daemon`?
 
-**Đáp án:** không bắt buộc. Ephemeral runners có thể phù hợp, long-lived Jenkins agents có thể hưởng lợi từ daemon reuse. Đo performance và quản lý tài nguyên theo environment.
+**Answer:** Not mandatory. Ephemeral runners suit it, while long-lived Jenkins agents can benefit from daemon reuse. Measure performance and manage resources per environment.
 
-### Bài 33 — Build cache là bảo chứng correctness?
+### Exercise 33 — Is Build Cache a Guarantee of Correctness?
 
-**Đáp án:** không. Nếu task model hidden inputs sai, cache có thể tái sử dụng artifact không đúng; cần tests, Gradle input/output contracts và trust controls.
+**Answer:** No. If a task models hidden inputs poorly, the cache can reuse stale/wrong artifacts; tests, Gradle input/output contracts, and trust controls remain essential.
 
-### Bài 34 — Jenkins archiveArtifacts có thay publish Maven module không?
+### Exercise 34 — Does Jenkins `archiveArtifacts` Replace Publishing a Maven Module?
 
-**Đáp án:** không. Archiving giữ file dưới Jenkins build record; publication tới Maven repository cần coordinates, metadata, credentials và Gradle maven-publish tasks.
+**Answer:** No. Archiving stores files under the Jenkins build record; publishing to a Maven repository requires coordinates, metadata, credentials, and Gradle `maven-publish` tasks.
 
-### Bài 35 — CI verification đã xanh, có tự động deploy được không?
+### Exercise 35 — CI Verification Is Green; Can We Automatically Deploy?
 
-**Đáp án:** cần thêm artifact provenance, approvals, protected credentials/branches và target environment checks; không coi test pass là toàn bộ release authorization.
+**Answer:** You still need artifact provenance, approvals, protected credentials/branches, and target environment checks; never treat passing tests as full release authorization.
 
 ---
 
-## 21. Checklist triển khai trước khi merge pipeline
+## 21. Pre-Merge Pipeline Deployment Checklist
 
-- [ ] Repository có Gradle Wrapper đầy đủ và được xác minh checksum?
-- [ ] Gradle Wrapper version được pin và phù hợp JDK runtime?
-- [ ] Java toolchains/options.release được khai báo trong Gradle?
-- [ ] GitLab và Jenkins dùng cùng Gradle task selectors?
-- [ ] Không chạy system gradle thay vì ./gradlew?
-- [ ] Lab/local build đã qua compile/test/package trước khi đưa CI?
-- [ ] Gradle project dependencies dùng project(':...'), không hardcode JAR path?
-- [ ] Test stage chạy đủ modules/suites quan trọng?
-- [ ] Có positive và negative/edge-case assertions trong tests?
-- [ ] Test failure giữ CI exit code nonzero?
-- [ ] Package/deploy stage không chạy khi tests fail?
-- [ ] GitLab artifacts:reports:junit đúng XML path?
-- [ ] GitLab artifacts.when:always cho test reports?
-- [ ] Jenkins post.always có junit step đúng glob?
-- [ ] Jenkins không vô tình bỏ qua nonzero sh return?
-- [ ] Không dùng allowEmptyResults làm quality pass policy khi thiếu tests?
-- [ ] HTML report chỉ dùng để xem, XML dùng CI test UI?
-- [ ] Distribution ZIP/JAR artifacts được chọn đúng task output?
-- [ ] Artifact từ job nào và commit nào được ghi rõ?
-- [ ] Caching không dùng thay artifacts bắt buộc?
-- [ ] GRADLE_USER_HOME có permissions/isolation hợp lý?
-- [ ] Cache key có invalidation policy khi Wrapper/dependencies thay?
-- [ ] Không archive secrets, init scripts hoặc Gradle User Home toàn bộ?
-- [ ] GitLab runner executor hỗ trợ image hoặc JDK được cài trên host?
-- [ ] Jenkins agent Linux/Windows khớp sh/bat và tool JDK?
-- [ ] SCM checkout đúng branch/commit SHA?
-- [ ] Plugin/JUnit dependencies có repository/mirror tin cậy?
-- [ ] No-op/incremental/clean performance được đo riêng?
-- [ ] CI không bật --refresh-dependencies hay clean không có lý do?
-- [ ] Mã PR/MR không có quyền phát hành và không truy cập production secrets?
-- [ ] Protected branch/tag/environment và approvals được cấu hình server-side?
-- [ ] Publishing credentials dùng protected variables/Jenkins Credentials?
-- [ ] Có retention policy cho reports/artifacts và disk cleanup?
-- [ ] Có cơ chế đo/đọc Gradle task outcomes: UP-TO-DATE/FROM-CACHE/EXECUTED?
-- [ ] Quality gates và artifact promotion đã được kiểm thử bằng trường hợp cố ý fail?
-- [ ] Nếu CI chạy nhiều agents/jobs, workspace/cache không bị ghi chồng?
-- [ ] Repository không chứa token, absolute developer paths hoặc môi trường giả định?
-- [ ] Có quy trình update Wrapper/JDK/plugins và regression pipeline tests?
+- [ ] Repository has the full Gradle Wrapper with verified checksum?
+- [ ] Gradle Wrapper version is pinned and compatible with the JDK runtime?
+- [ ] Java toolchains/`options.release` are declared in Gradle?
+- [ ] GitLab and Jenkins invoke the same Gradle task selectors?
+- [ ] System `gradle` is never run instead of `./gradlew`?
+- [ ] Lab/local build passed compile/test/package before CI?
+- [ ] Gradle project dependencies use `project(':...')`, never hard-coded JAR paths?
+- [ ] Test stage runs all critical modules/suites?
+- [ ] Tests contain both positive and negative/edge-case assertions?
+- [ ] Test failures keep CI exit code non-zero?
+- [ ] Package/deploy stages do not run when tests fail?
+- [ ] GitLab `artifacts:reports:junit` uses the exact XML path?
+- [ ] GitLab `artifacts.when: always` is set for test reports?
+- [ ] Jenkins `post.always` has the `junit` step with the right glob?
+- [ ] Jenkins does not accidentally ignore non-zero `sh` returns?
+- [ ] `allowEmptyResults` is not used as a passing quality policy when tests are missing?
+- [ ] HTML reports are for human viewing, XML for the CI test UI?
+- [ ] Distribution ZIP/JAR artifacts are picked from exact task outputs?
+- [ ] Which job and commit produced each artifact is clearly recorded?
+- [ ] Caching is never used in place of mandatory artifacts?
+- [ ] `GRADLE_USER_HOME` has appropriate permissions/isolation?
+- [ ] Cache keys have invalidation policies when Wrapper/dependencies change?
+- [ ] Secrets, init scripts, or full Gradle User Home are never archived?
+- [ ] GitLab runner executor supports `image` or JDK is installed on the host?
+- [ ] Jenkins agent Linux/Windows matches `sh`/`bat` and the JDK tool?
+- [ ] SCM checks out the exact branch/commit SHA?
+- [ ] Plugin/JUnit dependencies use trusted repositories/mirrors?
+- [ ] No-op/incremental/clean performance is measured separately?
+- [ ] CI does not enable `--refresh-dependencies` or `clean` without reason?
+- [ ] PR/MR code has no release permissions and cannot access production secrets?
+- [ ] Protected branches/tags/environments and approvals are configured server-side?
+- [ ] Publishing credentials use protected variables/Jenkins Credentials?
+- [ ] Retention policies exist for reports/artifacts and disk cleanup?
+- [ ] Mechanisms exist to track/read Gradle task outcomes: `UP-TO-DATE`/`FROM-CACHE`/`EXECUTED`?
+- [ ] Quality gates and artifact promotion were tested with intentional failure cases?
+- [ ] When CI runs multiple agents/jobs, workspaces/caches are not overwritten concurrently?
+- [ ] Repository contains no tokens, absolute developer paths, or assumed environments?
+- [ ] A process exists for updating Wrapper/JDK/plugins with pipeline regression tests?
 
-## 22. Tài liệu chính thức và nguồn tham khảo
+## 22. Official Documentation and References
 
-- [Gradle — Gradle on GitLab CI](https://docs.gradle.org/current/userguide/gitlab-ci.html): minimal .gitlab-ci.yml, Wrapper, JUnit artifacts, cache strategies, protected release pipelines.
-- [Gradle — Gradle on Jenkins](https://docs.gradle.org/current/userguide/jenkins.html): Jenkinsfile examples, JUnit reports, archive/caching, credentials.
-- [Gradle — Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): wrapper task, scripts, wrapper JAR validation, distribution checksum.
-- [Gradle — Continuous Integration](https://docs.gradle.org/current/userguide/continuous_integration.html): khuyến nghị Gradle và CI.
-- [Gradle — The Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html): project dependency, api/implementation.
-- [Gradle — The Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html): run, distZip, distribution archives.
-- [Gradle — Java Testing](https://docs.gradle.org/current/userguide/java_testing.html): JUnit Platform, Test task, XML/HTML reports.
-- [Gradle — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): cacheable task outputs, FROM-CACHE.
+- [Gradle — Gradle on GitLab CI](https://docs.gradle.org/current/userguide/gitlab-ci.html): minimal `.gitlab-ci.yml`, Wrapper, JUnit artifacts, cache strategies, protected release pipelines.
+- [Gradle — Gradle on Jenkins](https://docs.gradle.org/current/userguide/jenkins.html): `Jenkinsfile` examples, JUnit reports, archiving/caching, credentials.
+- [Gradle — Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): `wrapper` task, scripts, Wrapper JAR validation, distribution checksums.
+- [Gradle — Continuous Integration](https://docs.gradle.org/current/userguide/continuous_integration.html): Gradle and CI recommendations.
+- [Gradle — The Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html): project dependencies, `api`/`implementation`.
+- [Gradle — The Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html): `run`, `distZip`, distribution archives.
+- [Gradle — Java Testing](https://docs.gradle.org/current/userguide/java_testing.html): JUnit Platform, `Test` task, XML/HTML reports.
+- [Gradle — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): cacheable task outputs, `FROM-CACHE`.
 - [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): configuration reuse, compatibility.
-- [Gradle — Build Environment](https://docs.gradle.org/current/userguide/build_environment.html): GRADLE_USER_HOME, daemon and JVM options.
+- [Gradle — Build Environment](https://docs.gradle.org/current/userguide/build_environment.html): `GRADLE_USER_HOME`, daemon and JVM options.
 - [Gradle — Securing the Build Tool](https://docs.gradle.org/current/userguide/securing_build_tool.html): protected Gradle User Home, credentials/secrets.
 - [Gradle — Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html): JDK/Gradle versions.
-- [GitLab — Caching in CI/CD](https://docs.gitlab.com/ci/caching/): cache key, scope, cache so với artifacts.
-- [GitLab — Job Artifacts](https://docs.gitlab.com/ci/jobs/job_artifacts/): artifacts paths, retention, dependency passing.
-- [GitLab — Unit Test Reports](https://docs.gitlab.com/ci/testing/unit_test_reports/): artifacts:reports:junit, MR/Pipeline UI.
-- [GitLab — CI/CD YAML Reference](https://docs.gitlab.com/ci/yaml/): image, stages, jobs, rules, artifacts, cache.
-- [Jenkins — Pipeline Syntax](https://www.jenkins.io/doc/book/pipeline/syntax/): Declarative agent/tools/stages/steps/post/when.
+- [GitLab — Caching in CI/CD](https://docs.gitlab.com/ci/caching/): cache keys, scope, cache vs artifacts.
+- [GitLab — Job Artifacts](https://docs.gitlab.com/ci/jobs/job_artifacts/): artifact paths, retention, dependency passing.
+- [GitLab — Unit Test Reports](https://docs.gitlab.com/ci/testing/unit_test_reports/): `artifacts:reports:junit`, MR/Pipeline UI.
+- [GitLab — CI/CD YAML Reference](https://docs.gitlab.com/ci/yaml/): `image`, `stages`, `jobs`, `rules`, `artifacts`, `cache`.
+- [Jenkins — Pipeline Syntax](https://www.jenkins.io/doc/book/pipeline/syntax/): Declarative `agent`/`tools`/`stages`/`steps`/`post`/`when`.
 - [Jenkins — Using a Jenkinsfile](https://www.jenkins.io/doc/book/pipeline/jenkinsfile/): SCM checkout, credentials, testing, pipelines as code.
-- [Jenkins — Pipeline Steps for JUnit](https://www.jenkins.io/doc/pipeline/steps/junit/): junit step và test reporting.
-- [Jenkins — Pipeline Basic Steps](https://www.jenkins.io/doc/pipeline/steps/workflow-basic-steps/): archiveArtifacts, stash/unstash.
-- [Jenkins — Credentials Binding Plugin](https://www.jenkins.io/doc/pipeline/steps/credentials-binding/): withCredentials và secrets best practices.
+- [Jenkins — Pipeline Steps for JUnit](https://www.jenkins.io/doc/pipeline/steps/junit/): `junit` step and test reporting.
+- [Jenkins — Pipeline Basic Steps](https://www.jenkins.io/doc/pipeline/steps/workflow-basic-steps/): `archiveArtifacts`, `stash`/`unstash`.
+- [Jenkins — Credentials Binding Plugin](https://www.jenkins.io/doc/pipeline/steps/credentials-binding/): `withCredentials` and secrets best practices.
 
-**Kết luận:** **GitLab CI và Jenkins là hai cách điều phối cùng một Gradle build, không phải hai build systems khác nhau.** Hãy chuẩn hóa Gradle Wrapper, JDK/toolchain và các task Gradle; dùng GitLab jobs/stages hay Jenkins stages/steps để thực thi cùng hợp đồng; publish JUnit XML và artifacts theo cơ chế riêng của mỗi nền tảng; cache chỉ để tối ưu; giữ test failure thành pipeline failure; giới hạn secrets và deployment theo trust boundary. Khi một build chạy thành công từ checkout sạch với cùng Gradle tasks trên cả GitLab và Jenkins, bạn có nền tảng CI/CD có thể vận hành, đo đạc và mở rộng an toàn.
+**Conclusion:** **GitLab CI and Jenkins are two ways of orchestrating the same Gradle build, not two different build systems.** Standardize the Gradle Wrapper, JDK/toolchain, and Gradle tasks; use GitLab jobs/stages or Jenkins stages/steps to enforce the exact same contract; publish JUnit XML and artifacts using each platform's own mechanisms; use caching solely for optimization; ensure test failures remain pipeline failures; and restrict secrets and deployment along trust boundaries. Once a build succeeds from a clean checkout using the same Gradle tasks on both GitLab and Jenkins, you have a CI/CD foundation you can safely operate, measure, and scale.

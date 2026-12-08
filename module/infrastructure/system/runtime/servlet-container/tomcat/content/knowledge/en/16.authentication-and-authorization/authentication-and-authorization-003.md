@@ -1,58 +1,58 @@
-# Realm và nguồn danh tính người dùng
+# Realm and User Identity Sources
 
-Trong Apache Tomcat, một HTTP request có thể được phép truy cập tài nguyên công khai, hoặc phải chứng minh danh tính và quyền hạn trước khi vào Servlet/JSP. Thành phần kết nối **thông tin đăng nhập** với **người dùng và role** trong mô hình bảo mật do container quản lý được gọi là **Realm**. Realm cho phép Tomcat sử dụng nhiều nguồn danh tính khác nhau: file người dùng cục bộ, cơ sở dữ liệu quan hệ, LDAP/Active Directory hoặc hệ thống tích hợp qua Java Authentication and Authorization Service.
+In Apache Tomcat, an HTTP request may be permitted to access a public resource, or it may have to prove its identity and permissions before entering a Servlet/JSP. The component that connects **login credentials** with **users and roles** in container-managed security is called a **Realm**. Realms allow Tomcat to use multiple identity sources: local user files, relational databases, LDAP/Active Directory, or systems integrated via the Java Authentication and Authorization Service.
 
-Hiểu đúng Realm đặc biệt quan trọng khi cấu hình `BASIC`, `FORM`, `CLIENT-CERT`, `SPNEGO`, khi bảo vệ Tomcat Manager/Host Manager, hay khi ứng dụng sử dụng `request.getUserPrincipal()` và `request.isUserInRole()`. Tuy nhiên, Realm **không tự biến mọi API thành API được bảo vệ**, không thay thế kiểm tra quyền trên từng đối tượng dữ liệu và không phải một identity provider hoàn chỉnh.
+Understanding Realms is especially important when configuring `BASIC`, `FORM`, `CLIENT-CERT`, or `SPNEGO`, when securing Tomcat Manager/Host Manager, or when an application calls `request.getUserPrincipal()` and `request.isUserInRole()`. However, a Realm **does not automatically make every API protected**, does not replace per-object data permission checks, and is not a complete identity provider.
 
-Bài học này giới thiệu kiến trúc, nguồn danh tính, phạm vi cấu hình, các ví dụ thực hành và lưu ý production của Tomcat 11.0.x. Những ví dụ dùng danh tính giả và secret placeholder; không chèn mật khẩu thật vào file cấu hình, lệnh shell hoặc tài liệu.
+This lesson introduces the architecture, identity sources, configuration scopes, practical examples, and production considerations for Tomcat 11.0.x. The examples use synthetic identities and placeholder secrets; never insert real passwords into configuration files, shell commands, or documentation.
 
-## 1. Phân biệt Authentication, Authorization và Realm
+## 1. Distinguishing Authentication, Authorization, and Realm
 
-### 1.1. Authentication là xác thực danh tính
+### 1.1. Authentication verifies identity
 
-**Authentication (xác thực)** trả lời câu hỏi: *người gửi request là ai và đã chứng minh điều đó như thế nào?*
+**Authentication** answers the question: *who is sending the request and how did they prove it?*
 
-Ví dụ, một client gửi tên người dùng và password qua HTTP Basic Authentication; Tomcat kiểm tra cặp credential trong Realm. Nếu đúng, container tạo hoặc xác định một `Principal` đại diện cho người dùng.
+For example, a client sends a username and password via HTTP Basic Authentication; Tomcat checks the credential pair in the Realm. If valid, the container creates or resolves a `Principal` representing the user.
 
-Các cách xác thực có thể khác nhau:
+Authentication mechanisms can vary:
 
-- HTTP BASIC sử dụng credential đi cùng request theo chuẩn HTTP.
-- FORM dùng trang đăng nhập và form do ứng dụng cung cấp.
-- CLIENT-CERT dùng danh tính liên quan tới certificate của client trong TLS.
-- SPNEGO dùng cơ chế xác thực dựa trên Kerberos/GSS.
-- Ứng dụng tự tích hợp OIDC/OAuth2/JWT thường thực hiện xác thực ở framework hoặc gateway, **không tự động đi qua Realm chỉ vì Tomcat đang chạy**.
+- HTTP BASIC uses credentials sent with the request per the HTTP standard.
+- FORM uses a login page and form provided by the application.
+- CLIENT-CERT uses an identity associated with the client's certificate in TLS.
+- SPNEGO uses a Kerberos/GSS-based authentication mechanism.
+- Applications integrating OIDC/OAuth2/JWT themselves usually perform authentication in a framework or gateway, **not automatically through a Realm just because Tomcat is running**.
 
-Bản thân Realm là phần cung cấp/kiểm tra danh tính và role theo giao diện Catalina; còn **Authenticator** của Tomcat điều phối cách client cung cấp bằng chứng xác thực.
+The Realm itself provides/verifies identity and roles through the Catalina interface, while Tomcat's **Authenticator** orchestrates how the client supplies proof of authentication.
 
-### 1.2. Authorization là kiểm tra quyền
+### 1.2. Authorization checks permissions
 
-**Authorization (phân quyền)** trả lời: *người đã xác thực được phép làm gì?*
+**Authorization** answers: *what is the authenticated party allowed to do?*
 
-Ví dụ:
+For example:
 
-- `alice` có role `orders-reader`: được xem danh sách đơn hàng.
-- `bob` có role `orders-admin`: được truy cập tính năng quản trị.
-- Người dùng có role `orders-reader` vẫn không đương nhiên được xem đơn hàng của người dùng khác.
+- `alice` holds the `orders-reader` role: allowed to view the order list.
+- `bob` holds the `orders-admin` role: allowed to access administrative features.
+- A user with the `orders-reader` role is still not automatically allowed to view another user's orders.
 
-Tomcat có thể kiểm tra role qua `<security-constraint>` hoặc `request.isUserInRole()`. Đó là **phân quyền theo role**. Quyền sở hữu bản ghi, tenant, số tiền giao dịch và các điều kiện kinh doanh phải được ứng dụng kiểm tra riêng.
+Tomcat can check roles via `<security-constraint>` or `request.isUserInRole()`. That is **role-based authorization**. Record ownership, tenants, transaction amounts, and business conditions must be checked separately by the application.
 
-### 1.3. Realm không đồng nghĩa với nơi chứa user
+### 1.3. A Realm is not the same as the user storage itself
 
-Tomcat mô tả Realm như một *read-only facade* dùng để xác thực người dùng và xác định role từ nguồn dữ liệu bên dưới. Realm có thể truy vấn dữ liệu từ file XML, JNDI DataSource hoặc LDAP. Nó không nhất thiết trực tiếp lưu toàn bộ tài khoản trong bộ nhớ của nó và không phải hệ thống quản trị tài khoản.
+Tomcat describes a Realm as a *read-only facade* used to authenticate users and resolve roles from an underlying data source. A Realm can query data from an XML file, a JNDI DataSource, or LDAP. It does not necessarily store all accounts directly in its own memory and is not an account administration system.
 
-Ví dụ:
+Example:
 
-| Khái niệm | Trách nhiệm |
+| Concept | Responsibility |
 |---|---|
-| Client/Browser | Gửi request và bằng chứng đăng nhập |
-| Authenticator | Áp dụng cơ chế BASIC, FORM, CLIENT-CERT, SPNEGO... |
-| Realm | Kiểm tra credential hoặc danh tính và tìm role theo nguồn được cấu hình |
-| Identity store | Lưu/tra cứu tài khoản và role, ví dụ LDAP hoặc database |
-| Principal | Đại diện người dùng đã xác thực trong container |
-| Security Constraint | Quy định URL/method/role được phép truy cập |
-| Servlet/Business Service | Kiểm tra quyền truy cập dữ liệu hoặc thao tác nghiệp vụ cụ thể |
+| Client/Browser | Sends requests and login proof |
+| Authenticator | Applies BASIC, FORM, CLIENT-CERT, SPNEGO, etc. |
+| Realm | Verifies credentials or identity and looks up roles from the configured source |
+| Identity store | Stores/looks up accounts and roles, such as LDAP or a database |
+| Principal | Represents the authenticated user inside the container |
+| Security Constraint | Defines URLs/methods/roles permitted for access |
+| Servlet/Business Service | Checks permissions to access specific data or business operations |
 
-### 1.4. Luồng xác thực và phân quyền của một request
+### 1.4. Authentication and authorization flow of a request
 
 ```mermaid
 sequenceDiagram
@@ -63,51 +63,51 @@ sequenceDiagram
     participant A as Servlet / Business service
 
     C->>T: GET /orders/admin
-    T->>T: Đọc security constraint / login-config
-    alt Chưa xác thực
-        T-->>C: Challenge BASIC hoặc chuyển tới FORM login
-        C->>T: Gửi credential theo auth method
+    T->>T: Read security constraint / login-config
+    alt Unauthenticated
+        T-->>C: BASIC challenge or redirect to FORM login
+        C->>T: Submit credentials per auth method
         T->>R: authenticate(...)
-        R->>I: Tra user, credential, roles
-        I-->>R: Kết quả từ identity store
-        R-->>T: Principal + roles, hoặc thất bại
+        R->>I: Look up user, credentials, roles
+        I-->>R: Result from identity store
+        R-->>T: Principal + roles, or failure
     end
-    T->>T: Kiểm tra role theo constraint
-    alt Không đủ quyền
-        T-->>C: Từ chối truy cập
-    else Có quyền container-level
+    T->>T: Check role against constraint
+    alt Insufficient permissions
+        T-->>C: Deny access
+    else Container-level access granted
         T->>A: Dispatch request + Principal
-        A->>A: Kiểm tra quyền nghiệp vụ/object ownership
-        A-->>C: Response nếu hợp lệ
+        A->>A: Check business/object ownership permissions
+        A-->>C: Response if valid
     end
 ```
 
-Sơ đồ giản lược việc xác thực. Hành vi HTTP status, redirect, session và cache identity tùy BASIC/FORM/CLIENT-CERT/SPNEGO cũng như phiên bản và thiết kế ứng dụng.
+The diagram simplifies authentication. Actual HTTP status codes, redirects, sessions, and identity caching depend on BASIC/FORM/CLIENT-CERT/SPNEGO as well as Tomcat version and application design.
 
-## 2. Realm ở đâu trong cây container của Tomcat?
+## 2. Where does a Realm sit in Tomcat's container tree?
 
-### 2.1. Engine, Host và Context
+### 2.1. Engine, Host, and Context
 
-Realm có thể gắn vào một trong ba lớp Catalina:
+A Realm can be attached to one of three Catalina layers:
 
-- **Engine:** làm nguồn xác thực mặc định cho các Host và ứng dụng bên dưới.
-- **Host:** làm nguồn mặc định cho các Context của virtual host đó.
-- **Context:** chỉ áp dụng cho một web application.
+- **Engine:** serves as the default authentication source for Hosts and applications underneath.
+- **Host:** serves as the default source for Contexts of that virtual host.
+- **Context:** applies to a single web application only.
 
-Realm đặt ở lớp con **ghi đè Realm được thừa kế** từ lớp cha cho phạm vi của nó. Một Engine/Host/Context chỉ chứa tối đa một Realm trực tiếp; những Realm như `CombinedRealm` hoặc `LockOutRealm` có thể chứa các Realm con.
+A Realm placed on a child layer **overrides the inherited Realm** from its parent for its own scope. An Engine/Host/Context contains at most one direct Realm; Realms such as `CombinedRealm` or `LockOutRealm` can nest child Realms.
 
 ```mermaid
 flowchart TD
-    E[Engine: Realm chung] --> H1[Host example.test]
-    E --> H2[Host admin.example.test: Realm riêng]
-    H1 --> C1[Context /orders: dùng Realm của Engine]
-    H1 --> C2[Context /billing: Realm riêng]
-    H2 --> C3[Context /manager: dùng Realm của Host]
+    E[Engine: shared Realm] --> H1[Host example.test]
+    E --> H2[Host admin.example.test: dedicated Realm]
+    H1 --> C1[Context /orders: uses Engine Realm]
+    H1 --> C2[Context /billing: dedicated Realm]
+    H2 --> C3[Context /manager: uses Host Realm]
 ```
 
-Cách đặt Realm quyết định ứng dụng nào sử dụng cùng một nguồn username/password/role. Nó không tự tạo Single Sign-On hay chia sẻ `HttpSession` giữa các ứng dụng.
+Where the Realm is placed determines which applications share the same username/password/role source. It does not automatically create Single Sign-On or share `HttpSession` across applications.
 
-### 2.2. Ví dụ cú pháp trong `server.xml`
+### 2.2. Syntax example in `server.xml`
 
 ```xml
 <Engine name="Catalina" defaultHost="localhost">
@@ -117,16 +117,16 @@ Cách đặt Realm quyết định ứng dụng nào sử dụng cùng một ngu
     </Realm>
 
     <Host name="localhost" appBase="webapps">
-        <!-- Các Context không khai báo Realm riêng sẽ thừa kế. -->
+        <!-- Contexts without their own Realm will inherit. -->
     </Host>
 </Engine>
 ```
 
-Đây là ví dụ một phần của `server.xml`, giả định `UserDatabase` được khai báo trong `GlobalNamingResources`. Nó tương tự cách Tomcat mặc định sử dụng `LockOutRealm` bao ngoài `UserDatabaseRealm`, nhưng cấu hình thực tế có thể khác.
+This is a partial `server.xml` example assuming `UserDatabase` is declared in `GlobalNamingResources`. It resembles how Tomcat defaults to wrapping `UserDatabaseRealm` in `LockOutRealm`, though real configurations may vary.
 
-### 2.3. Realm riêng cho một ứng dụng
+### 2.3. Dedicated Realm for a single application
 
-Ví dụ Context descriptor `$CATALINA_BASE/conf/Catalina/localhost/orders.xml`:
+Example Context descriptor `$CATALINA_BASE/conf/Catalina/localhost/orders.xml`:
 
 ```xml
 <Context>
@@ -135,49 +135,49 @@ Ví dụ Context descriptor `$CATALINA_BASE/conf/Catalina/localhost/orders.xml`:
 </Context>
 ```
 
-Khi có Realm riêng, `/orders` sử dụng cấu hình đó thay cho Realm kế thừa. Trong ví dụ, Realm riêng vẫn trỏ tới cùng một global UserDatabase, nhưng có thể chọn nguồn khác hoặc chính sách khác.
+When a dedicated Realm is present, `/orders` uses that configuration instead of the inherited Realm. In the example, the dedicated Realm still points to the same global `UserDatabase`, though it could choose a different source or policy.
 
-**Lưu ý:** đừng vô tình đặt hai Realm ngang hàng trực tiếp dưới cùng một Context/Host/Engine. Nếu cần kiểm tra nhiều nguồn theo thứ tự, dùng `CombinedRealm` hoặc `LockOutRealm` với các Realm lồng nhau.
+**Note:** do not accidentally place two sibling Realms directly under the same Context/Host/Engine. If multiple sources must be checked in sequence, use `CombinedRealm` or `LockOutRealm` with nested Realms.
 
-### 2.4. Nếu không cấu hình Realm?
+### 2.4. What if no Realm is configured?
 
-Theo Tomcat 11 Realm Configuration Reference, khi không có Realm trên Engine, Tomcat tạo `NullRealm` cho Engine. `NullRealm` không xác thực thành công username/password; không có nghĩa là mọi URL tự động bị chặn.
+According to the Tomcat 11 Realm Configuration Reference, when no Realm is configured on the Engine, Tomcat creates a `NullRealm` for the Engine. `NullRealm` never authenticates any username/password successfully; this does not mean all URLs are automatically blocked.
 
-URL **không có security constraint** vẫn có thể public theo cấu hình ứng dụng. Đừng kỳ vọng việc bỏ Realm là một firewall bảo vệ tất cả endpoint. Mỗi ứng dụng cần xác định rõ URL nào đòi authentication/authorization.
+URLs **without a security constraint** can still be public per application configuration. Never expect omitting a Realm to act as a firewall protecting all endpoints. Each application must explicitly specify which URLs require authentication/authorization.
 
-## 3. Realm có những nguồn danh tính nào?
+## 3. What identity sources can a Realm use?
 
-### 3.1. Bảng so sánh các Realm chuẩn
+### 3.1. Comparison table of standard Realms
 
-| Realm | Nguồn danh tính | Trường hợp sử dụng |
+| Realm | Identity source | Use case |
 |---|---|---|
-| `UserDatabaseRealm` | `UserDatabase` JNDI resource, thường backed bởi `conf/tomcat-users.xml` | Tomcat Manager, quy mô nhỏ hoặc danh tính tĩnh |
-| `MemoryRealm` | File XML đọc vào bộ nhớ lúc khởi động | Demo/test, môi trường nhỏ; không khuyến nghị production |
-| `DataSourceRealm` | Bảng user/role của database qua JNDI `DataSource` | Tài khoản ứng dụng lưu trong relational DB |
-| `JNDIRealm` | LDAP/Active Directory qua JNDI directory API | Tài khoản tập trung của tổ chức |
-| `JAASRealm` | JAAS LoginModule | Tích hợp legacy, cần kiểm tra phiên bản và kế hoạch migration |
-| `CombinedRealm` | Nhiều Realm con | Hỗ trợ nhiều nguồn xác thực theo thứ tự |
-| `LockOutRealm` | Nhiều Realm con và bộ nhớ theo dõi login thất bại | Bổ sung giới hạn đăng nhập thất bại |
-| `NullRealm` | Không xác thực thành công | Giá trị mặc định khi không cấu hình Realm |
-| `AuthenticatedUserRealm` | Tin danh tính đã được Authenticator phù hợp xác minh | Các trường hợp đặc thù CLIENT-CERT/SPNEGO; phải cấu hình rất cẩn thận |
+| `UserDatabaseRealm` | `UserDatabase` JNDI resource, typically backed by `conf/tomcat-users.xml` | Tomcat Manager, small scale, or static identities |
+| `MemoryRealm` | XML file loaded into memory at startup | Demos/tests, small environments; not recommended for production |
+| `DataSourceRealm` | Database user/role tables via JNDI `DataSource` | Application accounts stored in a relational DB |
+| `JNDIRealm` | LDAP/Active Directory via JNDI directory API | Centralized organizational accounts |
+| `JAASRealm` | JAAS LoginModule | Legacy integrations; check version and migration plans |
+| `CombinedRealm` | Multiple child Realms | Supports multiple authentication sources in order |
+| `LockOutRealm` | Child Realms plus in-memory failed-login tracking | Adds failed-login lockout |
+| `NullRealm` | Never authenticates successfully | Default when no Realm is configured |
+| `AuthenticatedUserRealm` | Trusts identities already verified by an appropriate Authenticator | Specialized CLIENT-CERT/SPNEGO cases; must be configured very carefully |
 
-Các Realm không giống nhau về cập nhật dữ liệu live, connection pooling, hiệu năng và cách cache principal. Chọn theo nơi tổ chức quản lý identity thực tế, không chọn chỉ vì tên lớp quen thuộc.
+Realms differ in live data updates, connection pooling, performance, and principal caching. Choose based on where your organization actually manages identities, not merely because a class name looks familiar.
 
-### 3.2. Khi nào Realm là lựa chọn phù hợp?
+### 3.2. When is a Realm the right choice?
 
-Realm thích hợp nếu ứng dụng sử dụng **container-managed security**, tức khai báo `<login-config>` và security constraints hoặc dùng các Servlet API của container với identity do Tomcat quản lý.
+A Realm is appropriate if the application uses **container-managed security**—declaring `<login-config>` and security constraints, or using container Servlet APIs with Tomcat-managed identities.
 
-Nếu ứng dụng dùng framework tự quản lý đăng nhập, ví dụ Spring Security với OIDC hoặc JWT bearer, framework có thể kiểm tra danh tính/role độc lập với Tomcat Realm. Khi đó cần xác định rõ hệ thống nào tạo security context và liệu `getUserPrincipal()` có được tích hợp hay không.
+If the application uses a framework that manages logins itself, such as Spring Security with OIDC or JWT bearer tokens, the framework can validate identities/roles independently of the Tomcat Realm. In that case, clearly define which system creates the security context and whether `getUserPrincipal()` is bridged.
 
-Không cấu hình đồng thời hai cơ chế xác thực mâu thuẫn mà không xác định bên nào là nguồn sự thật.
+Never configure two conflicting authentication mechanisms simultaneously without defining which side is the source of truth.
 
-## 4. UserDatabaseRealm và `tomcat-users.xml`
+## 4. UserDatabaseRealm and `tomcat-users.xml`
 
-### 4.1. UserDatabaseRealm hoạt động như thế nào?
+### 4.1. How does UserDatabaseRealm work?
 
-`UserDatabaseRealm` lấy tài khoản và role từ một `UserDatabase` resource. Trong cài đặt Tomcat phổ biến, resource được backed bởi `$CATALINA_BASE/conf/tomcat-users.xml`.
+`UserDatabaseRealm` reads accounts and roles from a `UserDatabase` resource. In typical Tomcat installations, the resource is backed by `$CATALINA_BASE/conf/tomcat-users.xml`.
 
-Ví dụ khai báo global resource trong `server.xml`:
+Example global resource declaration in `server.xml`:
 
 ```xml
 <GlobalNamingResources>
@@ -190,18 +190,18 @@ Ví dụ khai báo global resource trong `server.xml`:
 </GlobalNamingResources>
 ```
 
-Sau đó khai báo Realm (ví dụ dưới Engine):
+Then declare the Realm (for example, under Engine):
 
 ```xml
 <Realm className="org.apache.catalina.realm.UserDatabaseRealm"
        resourceName="UserDatabase" />
 ```
 
-Tên `resourceName` phải trùng tên `UserDatabase` resource mà Realm cần tra cứu.
+`resourceName` must match the `UserDatabase` resource name the Realm needs to look up.
 
-### 4.2. File `tomcat-users.xml` chứa những gì?
+### 4.2. What does `tomcat-users.xml` contain?
 
-Ví dụ định dạng XML:
+XML format example:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -219,63 +219,63 @@ Ví dụ định dạng XML:
 </tomcat-users>
 ```
 
-Đây là **template minh họa**, chưa thể dùng login cho tới khi tạo stored password phù hợp với `CredentialHandler` đang cấu hình. Không thay placeholder bằng một password dễ đoán, không dùng account demo trên production.
+This is an **illustrative template** and cannot be used to log in until stored passwords matching the configured `CredentialHandler` are generated. Never replace placeholders with guessable passwords, and never use demo accounts in production.
 
-Không đồng nghĩa tài khoản có role `orders-admin` sẽ có quyền Tomcat Manager. Manager có role riêng như `manager-gui` và `manager-script`, cần cấp tách biệt và hạn chế kết nối quản trị.
+Holding the `orders-admin` role does not grant Tomcat Manager permissions. Manager has separate roles such as `manager-gui` and `manager-script`, which must be granted separately and restricted on administrative networks.
 
-### 4.3. Thay đổi file và thay đổi UserDatabase đang chạy
+### 4.3. File changes vs. live UserDatabase changes
 
-Một chi tiết thường bị nhầm:
+An often-misunderstood detail:
 
-- Khi UserDatabase đọc file lúc startup, việc **chỉnh tay file XML trên disk** không được tự động áp dụng như một hot reload danh tính.
-- `UserDatabase` có thể được chỉnh sửa bằng API/JMX phù hợp; các thay đổi này được phản ánh trong resource đang chạy và có thể được lưu lại.
-- Với `UserDatabaseRealm` mặc định, `Principal` có thể liên kết với dữ liệu UserDatabase để việc kiểm tra role phản ánh cập nhật trong resource; thuộc tính `useStaticPrincipal` thay đổi hành vi đó.
+- When `UserDatabase` reads the file at startup, **manually editing the XML file on disk** is not automatically applied as an identity hot reload.
+- `UserDatabase` can be modified via appropriate APIs/JMX; these changes are reflected in the running resource and can be persisted.
+- With `UserDatabaseRealm` defaults, the `Principal` can stay linked to `UserDatabase` data so role checks reflect updates in the resource; the `useStaticPrincipal` attribute changes that behavior.
 
-Những đặc tính này khác `MemoryRealm`. Vì vậy, khi thu hồi quyền hoặc đổi password, phải kiểm tra người dùng đã đăng nhập có cần logout, reauthentication hoặc invalidate session hay không.
+These characteristics differ from `MemoryRealm`. Therefore, when revoking permissions or changing passwords, check whether logged-in users require logout, reauthentication, or session invalidation.
 
-### 4.4. Khi nào nên dùng?
+### 4.4. When should it be used?
 
-Phù hợp cho:
+Suitable for:
 
-- Account quản trị Tomcat số lượng nhỏ, được bảo vệ bằng network policy.
-- Lab, demo và môi trường thử nghiệm.
-- Hệ thống nhỏ với tài khoản thay đổi ít và không cần IAM tập trung.
+- Small numbers of Tomcat administrative accounts protected by network policy.
+- Labs, demos, and test environments.
+- Small systems with rarely changing accounts and no need for centralized IAM.
 
-Không nên dùng làm identity backend lớn cho hàng nghìn người dùng hoặc ứng dụng enterprise cần quản trị người dùng động, quy trình kiểm toán/chính sách mật khẩu tập trung và high availability.
+Do not use it as a large identity backend for thousands of users or enterprise applications needing dynamic user management, centralized password/audit policies, and high availability.
 
-## 5. MemoryRealm: dễ học nhưng hạn chế production
+## 5. MemoryRealm: easy to learn, limited for production
 
-### 5.1. Cách cấu hình
+### 5.1. Configuration
 
-`MemoryRealm` nạp người dùng và role từ file XML vào bộ nhớ lúc Tomcat khởi động. Ví dụ:
+`MemoryRealm` loads users and roles from an XML file into memory when Tomcat starts. Example:
 
 ```xml
 <Realm className="org.apache.catalina.realm.MemoryRealm"
        pathname="conf/tomcat-users.xml" />
 ```
 
-Nếu không ghi `pathname`, Tomcat dùng file mặc định theo cấu hình lớp Realm. Khi file thay đổi trên disk, MemoryRealm **không tự đọc lại**; cần restart Tomcat để áp dụng.
+If `pathname` is omitted, Tomcat uses the Realm class's default file. When the file changes on disk, `MemoryRealm` **does not reload it automatically**; Tomcat must be restarted to apply changes.
 
-### 5.2. Vì sao không nên dùng trong production?
+### 5.2. Why avoid it in production?
 
-- Dữ liệu tài khoản thường nằm trong file cấu hình, dễ lộ khi copy/backup.
-- Thay đổi trực tiếp file không có hiệu lực tức thời.
-- Không có workflow quản lý danh tính doanh nghiệp như approval, MFA, lifecycle nhân sự.
-- Khó đồng bộ giữa nhiều Tomcat node; dễ xuất hiện khác biệt quyền giữa các instance.
-- Nếu cấu hình CredentialHandler yếu hoặc không có, stored password có thể không được bảo vệ đúng cách.
+- Account data typically sits in a configuration file, easily exposed via copies/backups.
+- Direct file edits do not take effect immediately.
+- No enterprise identity lifecycle workflows such as approvals, MFA, or HR lifecycle events.
+- Hard to synchronize across multiple Tomcat nodes; permission drift across instances occurs easily.
+- With a weak or missing `CredentialHandler`, stored passwords may not be properly protected.
 
-Tài liệu bảo mật Apache Tomcat nêu MemoryRealm không dành cho production. Ngay cả với lab, nên đặt file ngoài public webroot, giới hạn quyền đọc và dùng password hash phù hợp.
+Apache Tomcat security documentation states `MemoryRealm` is not intended for production. Even in labs, keep the file outside the public webroot, restrict read permissions, and use proper password hashing.
 
-## 6. DataSourceRealm: nguồn danh tính ở relational database
+## 6. DataSourceRealm: identity source in a relational database
 
-### 6.1. Mô hình bảng dữ liệu
+### 6.1. Table design
 
-`DataSourceRealm` xác thực người dùng và lấy role từ database thông qua JNDI DataSource. Cần ít nhất:
+`DataSourceRealm` authenticates users and fetches roles from a database via a JNDI `DataSource`. At minimum, it needs:
 
-- Bảng user có username và stored credential.
-- Bảng user-role lưu quan hệ username/role; mỗi user có thể có nhiều role.
+- A user table containing username and stored credential.
+- A user-role table storing username/role relationships; each user may have multiple roles.
 
-Ví dụ schema đơn giản cho PostgreSQL:
+Simple PostgreSQL schema example:
 
 ```sql
 CREATE TABLE auth_users (
@@ -291,13 +291,13 @@ CREATE TABLE auth_user_roles (
 );
 ```
 
-Cột `password_hash` phải chứa giá trị được tạo theo thuật toán, salt, iterations và format mà `CredentialHandler` hiểu. Không lưu password rõ.
+The `password_hash` column must contain values generated with the algorithm, salt, iterations, and format understood by `CredentialHandler`. Never store plaintext passwords.
 
-Trong hệ thống thật, user database còn có thể chứa trạng thái khóa, ngày hết hạn và metadata, nhưng `DataSourceRealm` chuẩn chỉ xác thực theo các trường được cấu hình; không được giả định nó tự hiểu mọi business policy từ những cột khác. Nếu cần logic riêng, cân nhắc tích hợp auth riêng hoặc custom Realm.
+In real systems, a user database may also contain lock status, expiration dates, and metadata, but standard `DataSourceRealm` only authenticates against the configured columns; do not assume it automatically understands business policies from other columns. If custom logic is needed, consider dedicated auth integration or a custom Realm.
 
-### 6.2. Ví dụ DataSource và Realm trong một Context
+### 6.2. Example DataSource and Realm in a Context
 
-Đây là cấu hình XML minh họa của một Context dành riêng cho ứng dụng. Với Realm cục bộ, cần đặt `localDataSource="true"`:
+This is an illustrative XML configuration for a single-application Context. For a local Realm, set `localDataSource="true"`:
 
 ```xml
 <Context>
@@ -329,70 +329,70 @@ Trong hệ thống thật, user database còn có thể chứa trạng thái kh�
 </Context>
 ```
 
-Các giá trị là ví dụ có chủ đích, không phải profile được Apache khuyến nghị cho mọi máy. Hãy benchmark chi phí hash, tuân thủ chính sách bảo mật và kiểm tra các thuộc tính/thuật toán trên JDK/phiên bản Tomcat đang chạy. Credential từ database cần được tạo đúng định dạng `salt$iterationCount$encodedCredential` của handler đã cấu hình.
+These values are intentional examples, not an Apache-recommended profile for every machine. Benchmark hashing cost, comply with security policy, and verify attributes/algorithms on your running JDK/Tomcat version. Credentials from the database must be formatted as `salt$iterationCount$encodedCredential` expected by the configured handler.
 
-**Quan trọng về cấu hình:**
+**Important configuration notes:**
 
-- `javax.sql.DataSource` thuộc Java SE nên vẫn là `javax.sql.DataSource` ở Tomcat 10/11; đừng đổi thành `jakarta.sql.DataSource`.
-- `IDENTITY_DB_PASSWORD` là tên placeholder, không phải password. Nếu dùng environment variable, phải cấu hình property source phù hợp; Tomcat không mặc định thay thế mọi biến môi trường.
-- JDBC driver cần nằm ở classpath có thể thấy bởi resource factory/DataSource; kiểm tra cách chia sẻ driver với Tomcat.
-- Account `identity_reader` chỉ cần quyền SELECT vào bảng danh tính/role.
-- Bảng user/role ở đây là **nguồn identity**, không phải database dùng cho nghiệp vụ đơn hàng.
-- Ví dụ này giả định resource factory phù hợp với cú pháp pool `maxTotal` của cấu hình Tomcat đang sử dụng.
+- `javax.sql.DataSource` belongs to Java SE, so it remains `javax.sql.DataSource` in Tomcat 10/11; do not change it to `jakarta.sql.DataSource`.
+- `IDENTITY_DB_PASSWORD` is a placeholder name, not a password. If using environment variables, configure an appropriate property source; Tomcat does not automatically substitute arbitrary environment variables.
+- The JDBC driver must be on a classpath visible to the resource factory/DataSource; check how drivers are shared with Tomcat.
+- The `identity_reader` account only needs `SELECT` permission on the identity/role tables.
+- These user/role tables are the **identity source**, not the business orders database.
+- This example assumes a resource factory compatible with the `maxTotal` pool syntax in your Tomcat configuration.
 
-### 6.3. Global DataSource khác Local DataSource
+### 6.3. Global DataSource vs. Local DataSource
 
-Nếu Realm đặt ở Engine/Host và DataSource khai báo trong `GlobalNamingResources`, cấu hình Realm cần tra nguồn global (`localDataSource=false`, mặc định). Với Realm bên trong Context muốn dùng resource cục bộ của chính Context, đặt `localDataSource=true`.
+If the Realm is placed on the Engine/Host and the DataSource is declared in `GlobalNamingResources`, the Realm looks up the global source (`localDataSource=false`, the default). For a Realm inside a Context using that Context's local resource, set `localDataSource=true`.
 
-Đừng sao chép `dataSourceName="jdbc/IdentityDB"` rồi đổi vị trí Realm từ Context lên Engine mà không thay cấu hình DataSource; Realm có thể không tìm thấy nguồn hoặc chọn nguồn không đúng.
+Do not copy `dataSourceName="jdbc/IdentityDB"` and move the Realm from Context to Engine without adjusting the DataSource configuration; the Realm may fail to locate the source or pick the wrong one.
 
-### 6.4. Runtime behavior và cache
+### 6.4. Runtime behavior and caching
 
-Theo tài liệu Tomcat:
+Per Tomcat documentation:
 
-- Khi cần xác thực ban đầu, Realm truy vấn database để tra người dùng/role.
-- Cập nhật password/role trong database có thể ảnh hưởng lần xác thực tiếp theo.
-- Nhưng thông tin `Principal` và roles đã được xác thực có thể được cache trong quá trình đăng nhập; người đã login bằng FORM có thể tiếp tục giữ vai trò cũ cho tới lúc tái xác thực/session hết hạn.
+- When initial authentication is required, the Realm queries the database for users/roles.
+- Updating passwords/roles in the database can affect subsequent authentications.
+- However, authenticated `Principal` and role information may be cached during the login session; users logged in via FORM may retain old roles until reauthentication or session expiration.
 
-Vì vậy, chức năng “thu hồi quyền ngay lập tức” phải xử lý cả active session, không chỉ UPDATE trong bảng role.
+Therefore, "immediate permission revocation" must also handle active sessions, not just `UPDATE` rows in the role table.
 
-### 6.5. Hiệu năng và lỗi dependency
+### 6.5. Performance and dependency failures
 
-Vì đăng nhập dùng database:
+Because login relies on a database:
 
-- Connection pool có thể cạn nếu nhiều login đồng thời.
-- SQL lookup có thể chậm nếu thiếu index ở username/role.
-- Database downtime ảnh hưởng xác thực người dùng mới.
-- Timeout của connection pool, JDBC driver và query cần được cấu hình và quan sát.
-- Thời gian tính password hash mạnh tiêu tốn CPU, cần capacity planning và bảo vệ chống brute force.
+- The connection pool can be exhausted under many concurrent logins.
+- SQL lookups can slow down without indexes on username/role.
+- Database downtime breaks authentication for new users.
+- Connection pool, JDBC driver, and query timeouts must be configured and observed.
+- Computing strong password hashes consumes CPU, requiring capacity planning and brute-force protection.
 
-Không tăng pool/thời gian chờ vô hạn để che lỗi. Dùng metric, rate limit và cảnh báo authentication latency.
+Do not set pool sizes or timeouts to infinity to mask failures. Use metrics, rate limits, and authentication latency alerts.
 
-### 6.6. Lưu ý về JDBCRealm đời cũ
+### 6.6. Note on legacy JDBCRealm
 
-Một số bài viết cũ hướng dẫn `org.apache.catalina.realm.JDBCRealm` dùng một JDBC connection để truy vấn. Các tài liệu Tomcat hiện đại nhấn mạnh `DataSourceRealm` hỗ trợ pooling và xác thực đồng thời tốt hơn. Đừng lấy cấu hình JDBCRealm từ tutorial của nhánh Tomcat cũ áp nguyên vào Tomcat 11; kiểm tra lớp có còn được hỗ trợ ở version đích và ưu tiên DataSourceRealm.
+Older guides demonstrate `org.apache.catalina.realm.JDBCRealm`, which uses a single JDBC connection for queries. Modern Tomcat documentation emphasizes `DataSourceRealm` for pooling and better concurrent authentication. Do not lift `JDBCRealm` configurations from older Tomcat branch tutorials directly into Tomcat 11; verify whether the class is still supported on your target version and prefer `DataSourceRealm`.
 
-## 7. JNDIRealm: LDAP và Active Directory
+## 7. JNDIRealm: LDAP and Active Directory
 
-### 7.1. Hai nghĩa khác nhau của chữ JNDI
+### 7.1. Two different meanings of JNDI
 
-Trong Tomcat, dễ nhầm:
+In Tomcat, two concepts are easily confused:
 
-1. **JNDI DataSource:** resource JDBC được Tomcat/ứng dụng tìm qua JNDI, dùng trong `DataSourceRealm`.
-2. **JNDIRealm:** Realm dùng JNDI **directory provider** để tìm tài khoản/role trong LDAP/Active Directory.
+1. **JNDI DataSource:** a JDBC resource looked up by Tomcat/applications via JNDI, used by `DataSourceRealm`.
+2. **JNDIRealm:** a Realm using the JNDI **directory provider** to look up accounts/roles in LDAP/Active Directory.
 
-Hai cơ chế này đều dùng công nghệ JNDI của Java SE, nhưng nguồn dữ liệu và cách xác thực khác nhau.
+Both use Java SE's JNDI technology, but their data sources and authentication mechanics differ.
 
-### 7.2. Hai bước: tìm user rồi xác thực
+### 7.2. Two steps: find the user, then authenticate
 
-LDAP tổ chức user/group theo các Directory Entry, DN và attribute. JNDIRealm có thể tìm user theo:
+LDAP organizes users/groups using Directory Entries, DNs, and attributes. `JNDIRealm` can locate users via:
 
-- `userPattern`: suy ra DN từ username, ví dụ `uid={0},ou=people,dc=example,dc=internal`.
-- `userBase`, `userSearch`, `userSubtree`: tìm entry bằng filter khi DN không có pattern cố định.
+- `userPattern`: derives the DN from the username, e.g., `uid={0},ou=people,dc=example,dc=internal`.
+- `userBase`, `userSearch`, `userSubtree`: searches entries using a filter when DNs do not follow a fixed pattern.
 
-Sau khi tìm user, JNDIRealm thường xác thực bằng **bind** tới LDAP với DN của người dùng và password đã cung cấp. Với bind mode, LDAP server kiểm tra password; Tomcat không cần đọc raw stored password của người dùng từ LDAP.
+After locating the user, `JNDIRealm` typically authenticates by **binding** to LDAP with the user's DN and supplied password. In bind mode, the LDAP server verifies the password; Tomcat does not need to read the user's raw stored password from LDAP.
 
-### 7.3. Ví dụ JNDIRealm với LDAPS
+### 7.3. JNDIRealm example with LDAPS
 
 ```xml
 <Realm className="org.apache.catalina.realm.JNDIRealm"
@@ -405,9 +405,9 @@ Sau khi tìm user, JNDIRealm thường xác thực bằng **bind** tới LDAP v�
        roleName="cn" />
 ```
 
-Ví dụ giả định directory cho phép tra cứu group tương ứng và user có DN theo pattern cố định. `roleSearch` dùng `{0}` cho user DN theo cú pháp JNDIRealm; `roleName="cn"` đọc role từ attribute của group.
+This example assumes the directory permits the corresponding group lookup and users follow a fixed DN pattern. `roleSearch` uses `{0}` for the user DN per `JNDIRealm` syntax; `roleName="cn"` reads roles from the group's attribute.
 
-Với môi trường yêu cầu tài khoản tra cứu:
+For environments requiring a lookup account:
 
 ```xml
 <Realm className="org.apache.catalina.realm.JNDIRealm"
@@ -424,61 +424,61 @@ Với môi trường yêu cầu tài khoản tra cứu:
        readTimeout="5000" />
 ```
 
-Chỉ dùng placeholder. Nếu cấp password từ secret manager/environment, phải bảo đảm Tomcat đọc đúng property source. Tài khoản bind chỉ cần quyền tìm kiếm những entry/attribute thiết yếu.
+Use placeholders only. If supplying passwords from a secret manager/environment, ensure Tomcat reads the proper property source. The bind account needs search permissions only on essential entries/attributes.
 
-### 7.4. LDAP bind và password comparison
+### 7.4. LDAP bind vs. password comparison
 
-JNDIRealm có hai cách chính:
+`JNDIRealm` has two primary approaches:
 
-| Cách | Hoạt động | Lưu ý |
+| Approach | How it works | Notes |
 |---|---|---|
-| **Bind mode** | Tomcat thử LDAP bind bằng DN/password user | Thường được ưu tiên; không cần quyền đọc password hash của user |
-| **Comparison mode** | Realm đọc `userPassword` hoặc thuộc tính tương ứng rồi so sánh | Đòi quyền đọc hash/credential, có thể không được directory cho phép, phải xử lý thuật toán/format |
+| **Bind mode** | Tomcat attempts an LDAP bind with user DN/password | Usually preferred; requires no permission to read user password hashes |
+| **Comparison mode** | Realm reads `userPassword` or equivalent attribute and compares | Requires permission to read hashes/credentials, may be disallowed by the directory, and must handle algorithms/formats |
 
-Không cấu hình `userPassword` chỉ vì có sẵn thuộc tính trong directory. Bind mode thường giảm phạm vi quyền của account tìm kiếm và đẩy việc kiểm tra password về directory server.
+Do not configure `userPassword` merely because the attribute exists in the directory. Bind mode typically reduces the lookup account's privileges and delegates password checking to the directory server.
 
-### 7.5. Role mapping từ LDAP group
+### 7.5. Role mapping from LDAP groups
 
-LDAP group không tự biến thành Tomcat role có tên giống nhau trong mọi tổ chức. Cần khai báo logic mapping:
+LDAP groups do not automatically become Tomcat roles with identical names in every organization. You must declare the mapping logic:
 
-- `roleBase`: vị trí group entries.
-- `roleSearch`: filter xác định group nào thuộc user.
-- `roleName`: thuộc tính chứa tên role.
-- `userRoleName`: nếu role nằm trực tiếp trên user entry.
-- `roleNested`: xử lý role/group lồng nhau nếu directory và policy hỗ trợ.
+- `roleBase`: location of group entries.
+- `roleSearch`: filter identifying which groups belong to the user.
+- `roleName`: attribute containing the role name.
+- `userRoleName`: if roles are stored directly on the user entry.
+- `roleNested`: handles nested roles/groups if supported by the directory and policy.
 
-Ví dụ `cn=orders-admin,ou=groups,...` có thể map thành role `orders-admin`, nhưng chỉ khi cấu hình Realm tìm được group, attribute và value đúng.
+For example, `cn=orders-admin,ou=groups,...` can map to the `orders-admin` role, but only when the Realm configuration finds the right group, attribute, and value.
 
-Một số directory dùng group DN thay vì role name đơn giản; khi đó application `isUserInRole("orders-admin")` sẽ không tự thành true trừ khi mapping trả đúng chuỗi role. Tên role, chữ hoa/chữ thường và cách biểu diễn group cần được chuẩn hóa/kiểm thử.
+Some directories return group DNs rather than simple role names; in that case, `isUserInRole("orders-admin")` will not return true unless the mapping yields the exact role string. Role names, casing, and group representations must be standardized and tested.
 
-### 7.6. LDAP phải bảo vệ đường truyền và timeout
+### 7.6. LDAP must protect transport and timeouts
 
-Các biện pháp production:
+Production measures:
 
-- Dùng `ldaps://` hoặc StartTLS (`useStartTls=true`) theo thiết kế được hỗ trợ; không truyền password qua kết nối LDAP plaintext.
-- Kiểm tra CA, certificate chain và hostname của LDAP server.
-- Không tắt kiểm tra TLS chỉ để kết nối thành công.
-- Đặt `connectionTimeout`/`readTimeout` và giới hạn search phù hợp.
-- Giới hạn bind account vào quyền đọc cần thiết, quản lý secret qua secret manager.
-- Cân nhắc HA/failover, DNS và connection pool theo tài liệu phiên bản.
-- Theo dõi latency, timeout, referral, lỗi group search và account lockout.
-- Không ghi password người dùng hoặc bind account vào log.
+- Use `ldaps://` or StartTLS (`useStartTls=true`) per supported design; never transmit passwords over plaintext LDAP connections.
+- Validate the LDAP server's CA, certificate chain, and hostname.
+- Never disable TLS verification just to get a connection working.
+- Set `connectionTimeout`/`readTimeout` and appropriate search bounds.
+- Restrict the bind account to minimum read permissions and manage secrets via a secret manager.
+- Plan HA/failover, DNS, and connection pooling per version documentation.
+- Monitor latency, timeouts, referrals, group search errors, and account lockouts.
+- Never log user passwords or bind account passwords.
 
-Trên Tomcat 11, tài liệu Realm Configuration Reference có default connection/read timeout của JNDIRealm là 5.000 ms; khi chạy thực tế vẫn cần kiểm tra configuration và JVM network behavior.
+In Tomcat 11, the Realm Configuration Reference lists a default `JNDIRealm` connection/read timeout of 5,000 ms; in live deployments, still verify configuration and JVM network behavior.
 
-### 7.7. Thay đổi LDAP role có phản ánh ngay không?
+### 7.7. Do LDAP role changes take effect immediately?
 
-Khi người dùng mới xác thực, Realm lấy thông tin role hiện tại từ LDAP. Nhưng principal/role đã được cache trong phiên đăng nhập của người dùng có thể không tự đổi ngay sau khi admin sửa group membership.
+When a user newly authenticates, the Realm fetches current roles from LDAP. However, principals/roles cached in an active login session may not update immediately after an admin edits group membership.
 
-Để bảo đảm thu hồi quyền, cần có chiến lược invalidate session, forced reauthentication hoặc kiểm tra chính sách theo request ở hệ thống cho phép. Không xem việc xóa user khỏi LDAP là đủ để mọi session đang mở mất quyền ngay tức khắc.
+To guarantee permission revocation, establish a strategy for invalidating sessions, forcing reauthentication, or checking per-request policies where supported. Never treat removing a user from LDAP as sufficient to strip active sessions immediately.
 
-## 8. CredentialHandler và việc bảo vệ stored password
+## 8. CredentialHandler and protecting stored passwords
 
-### 8.1. CredentialHandler làm gì?
+### 8.1. What does CredentialHandler do?
 
-`CredentialHandler` là thành phần lồng trong Realm, dùng để so sánh credential người dùng vừa nhập với stored credential trong nguồn danh tính. Một số handler có thể tạo stored credential khi thêm user/đổi password.
+`CredentialHandler` is a component nested inside a Realm used to compare a user-supplied credential against the stored credential in the identity source. Some handlers can also generate stored credentials when adding users or changing passwords.
 
-Ví dụ:
+Example:
 
 ```xml
 <Realm className="org.apache.catalina.realm.UserDatabaseRealm"
@@ -492,45 +492,45 @@ Ví dụ:
 </Realm>
 ```
 
-Nếu không khai báo `CredentialHandler`, Tomcat dùng handler mặc định dựa trên `MessageDigestCredentialHandler`; khi không có thuật toán, stored password có thể được hiểu là plaintext. Vì vậy, nên cấu hình tường minh credential policy theo yêu cầu bảo mật.
+If no `CredentialHandler` is declared, Tomcat uses a default handler based on `MessageDigestCredentialHandler`; with no algorithm specified, stored passwords may be interpreted as plaintext. Therefore, explicitly configure credential policies per security requirements.
 
-### 8.2. Hash password khác mã hóa password
+### 8.2. Hashing passwords vs. encrypting passwords
 
-Password của người dùng nên lưu dưới dạng **one-way salted password hash** có chi phí tính toán phù hợp, thay vì mã hóa đối xứng có thể giải mã hoặc hash nhanh không có salt.
+User passwords should be stored as **one-way salted password hashes** with appropriate computational cost, rather than reversible symmetric encryption or fast unsalted hashes.
 
-- Không lưu `alice:password123` dạng plaintext.
-- Không dùng MD5/SHA-1 một vòng làm password storage mới.
-- Dùng thuật toán password hashing/KDF được tổ chức phê duyệt; ví dụ Tomcat `SecretKeyCredentialHandler` hỗ trợ các thuật toán từ `SecretKeyFactory` của JDK như PBKDF2.
-- Tạo salt ngẫu nhiên riêng cho mỗi credential.
-- Chọn iterations/cost theo benchmark, threat model và phiên bản JDK; tăng dần theo chính sách.
-- Phân biệt stored password hash với API key, password database và secret của ứng dụng.
+- Never store `alice:password123` in plaintext.
+- Never use single-round MD5/SHA-1 for new password storage.
+- Use an organization-approved password hashing/KDF algorithm; for instance, Tomcat's `SecretKeyCredentialHandler` supports JDK `SecretKeyFactory` algorithms such as PBKDF2.
+- Generate a unique random salt per credential.
+- Choose iterations/cost based on benchmarks, threat model, and JDK version; increase over time per policy.
+- Distinguish stored password hashes from API keys, database passwords, and application secrets.
 
-`CredentialHandler` **không** có chức năng mã hóa password DataSource, LDAP bind password hoặc keystore password. Những secret cần sử dụng để kết nối dịch vụ phải được bảo vệ bằng secret store, quyền runtime và cơ chế rotation khác.
+`CredentialHandler` **does not** encrypt DataSource passwords, LDAP bind passwords, or keystore passwords. Secrets used to connect to services must be protected by secret stores, runtime permissions, and separate rotation mechanisms.
 
-### 8.3. Format stored credential phải khớp handler
+### 8.3. Stored credential format must match the handler
 
-`SecretKeyCredentialHandler` của Tomcat sử dụng dạng lưu trữ giống:
+Tomcat's `SecretKeyCredentialHandler` uses a storage format like:
 
 ```text
 hexSalt$iterationCount$hexEncodedCredential
 ```
 
-Cấu hình thuật toán, key length và giá trị stored credential phải tương thích. Nếu một nguồn đã có password hash bằng thuật toán khác, đổi XML handler mà không migrate stored credential sẽ khiến người dùng không đăng nhập được.
+Algorithm, key length, and stored credential format must match. If a source already contains password hashes created with a different algorithm, changing the XML handler without migrating stored credentials will lock users out.
 
-Không tự tạo hash bằng một đoạn code tùy ý rồi kỳ vọng Tomcat hiểu nếu chưa kiểm chứng format. Hãy dùng tooling do Tomcat cung cấp hoặc công cụ đã xác minh hợp đồng hash.
+Do not generate hashes with arbitrary custom code and expect Tomcat to understand them without verifying the format. Use Tomcat-provided tooling or tools with a verified hash contract.
 
-### 8.4. Công cụ `digest.sh` / `digest.bat`
+### 8.4. The `digest.sh` / `digest.bat` utility
 
-Tomcat có tiện ích sinh stored credential ở `$CATALINA_HOME/bin/digest.sh` hoặc `digest.bat`. Các tham số liên quan có thể gồm:
+Tomcat includes a utility to generate stored credentials at `$CATALINA_HOME/bin/digest.sh` or `digest.bat`. Relevant options include:
 
-- `-h`: lớp CredentialHandler.
-- `-a`: thuật toán.
-- `-i`: số iterations.
-- `-s`: độ dài salt.
-- `-k`: độ dài key.
-- `-f`: đường dẫn file chứa credential cần xử lý.
+- `-h`: CredentialHandler class.
+- `-a`: algorithm.
+- `-i`: iteration count.
+- `-s`: salt length.
+- `-k`: key length.
+- `-f`: path to a file containing credentials to process.
 
-Ví dụ **chỉ minh họa tham số** cho môi trường lab offline:
+Example **illustrating parameters only** for an offline lab environment:
 
 ```bash
 "$CATALINA_HOME/bin/digest.sh" \
@@ -540,29 +540,29 @@ Ví dụ **chỉ minh họa tham số** cho môi trường lab offline:
   -f /secure-lab/input-passwords.txt
 ```
 
-File `/secure-lab/input-passwords.txt` là nơi chứa credential gốc: phải có quyền đọc tối thiểu, nằm trên môi trường an toàn, không commit, không đưa vào log, xóa an toàn theo quy trình sau sử dụng. Tiện ích có thể in credential input cùng hash, nên **không ghi stdout vào CI log hoặc support ticket**.
+`/secure-lab/input-passwords.txt` holds raw credentials: it must have minimal read permissions, reside in a secure environment, never be committed or logged, and be securely deleted per procedure after use. The utility may print the input credential alongside the hash, so **never capture stdout in CI logs or support tickets**.
 
-Không đưa password thật vào command line vì có thể lộ qua process inspection hoặc history. Chỉ chạy khi đã hiểu chính xác output format và giới hạn thông tin mà công cụ in ra.
+Never pass real passwords on the command line where they can leak via process inspection or shell history. Run it only when you understand the exact output format and the information printed.
 
-### 8.5. NestedCredentialHandler và migration password
+### 8.5. NestedCredentialHandler and password migration
 
-Khi tổ chức đang chuyển stored password từ thuật toán cũ sang thuật toán mới, Tomcat có `NestedCredentialHandler` cho phép kiểm tra lần lượt qua nhiều handler. Điều này chỉ nên dùng như giai đoạn chuyển tiếp có kiểm soát, không phải lý do duy trì hash yếu vô thời hạn.
+When an organization is migrating stored passwords from an older algorithm to a newer one, Tomcat provides `NestedCredentialHandler` to check multiple handlers in sequence. Use this only as a controlled transition phase, not as an excuse to keep weak hashes indefinitely.
 
-Để thực sự nâng cấp hash, ứng dụng/identity provider phải có cơ chế **rehash sau khi người dùng xác thực thành công** và cập nhật stored credential ở nguồn danh tính. Realm chỉ đọc user database thường không tự cập nhật hash. Đặt thời hạn loại bỏ handler cũ và kiểm tra log, metric và khả năng rollback.
+To actually upgrade hashes, the application/identity provider must **rehash upon successful user authentication** and update the stored credential in the identity source. Read-only Realms typically do not update hashes automatically. Set a deadline to retire the legacy handler and monitor logs, metrics, and rollback readiness.
 
-### 8.6. HTTP DIGEST authentication khác password digest storage
+### 8.6. HTTP DIGEST authentication differs from password digest storage
 
-HTTP DIGEST Authentication là **cơ chế trao đổi credential qua HTTP**, trong khi password digest/hash là **định dạng lưu mật khẩu**. Hai khái niệm không tương đương.
+HTTP DIGEST Authentication is a **protocol for exchanging credentials over HTTP**, whereas a password digest/hash is a **format for storing passwords**. The two concepts are not equivalent.
 
-DIGEST có các yêu cầu lịch sử về format credential và thuật toán, có thể xung đột với lưu password theo PBKDF2 hiện đại. Không chọn DIGEST chỉ vì muốn “mật khẩu trên mạng an toàn hơn”. Với ứng dụng mới, dùng HTTPS và cơ chế hiện đại; đọc kỹ tài liệu Tomcat và chính sách bảo mật nếu phải duy trì DIGEST legacy.
+DIGEST carries historical requirements on credential format and algorithms that can conflict with modern PBKDF2 password storage. Do not choose DIGEST simply to make "passwords safer on the wire." For new applications, use HTTPS and modern mechanisms; read Tomcat documentation and security policy carefully if legacy DIGEST must be maintained.
 
-## 9. CombinedRealm và LockOutRealm
+## 9. CombinedRealm and LockOutRealm
 
-### 9.1. CombinedRealm khi có nhiều nguồn danh tính
+### 9.1. CombinedRealm for multiple identity sources
 
-`CombinedRealm` thử xác thực với các Realm con **theo thứ tự khai báo**. Xác thực thành công ở bất kỳ Realm con nào là đủ.
+`CombinedRealm` attempts authentication against child Realms **in the declared order**. Succeeding in any child Realm is sufficient.
 
-Ví dụ có hai nguồn:
+Example with two sources:
 
 ```xml
 <Realm className="org.apache.catalina.realm.CombinedRealm">
@@ -583,17 +583,17 @@ Ví dụ có hai nguồn:
 </Realm>
 ```
 
-Ví dụ này giả định global JNDI DataSource tồn tại, tên resource đúng và stored credential tương thích với handler. Nếu database hash được tạo bằng thông số riêng, cần cấu hình/generate hash tương ứng.
+This example assumes the global JNDI DataSource exists, the resource name is correct, and stored credentials match the handler. If database hashes were generated with specific parameters, configure/generate matching hashes accordingly.
 
-**Rủi ro:** nếu username `alice` tồn tại trong hai nguồn với password/role khác nhau, thứ tự Realm có thể quyết định danh tính và role được trả về. Không thiết kế nhiều nguồn có username trùng nhau một cách vô ý; cần policy rõ về trùng tên, admin account và nguồn identity authoritative.
+**Risk:** if username `alice` exists in both sources with different passwords/roles, Realm order can determine which identity and roles are returned. Never allow overlapping usernames across sources unintentionally; maintain clear policies on name collisions, admin accounts, and authoritative identity sources.
 
-CombinedRealm không tự đảm bảo MFA, không tự tổng hợp toàn bộ role từ các nguồn và không phải load balancer cho authentication service. Thực chất nó là cấu hình xác thực theo chuỗi Realm con.
+`CombinedRealm` does not automatically provide MFA, does not aggregate all roles across every source, and is not a load balancer for authentication services. It is strictly a sequential chain of child Realms.
 
-### 9.2. LockOutRealm cho login thất bại
+### 9.2. LockOutRealm for failed logins
 
-`LockOutRealm` mở rộng CombinedRealm để ghi nhận số lần xác thực thất bại của username và áp dụng lockout theo thuộc tính cấu hình. Realm lưu cả username không tồn tại trong bộ đếm thất bại, với giới hạn để tránh cache tăng vô hạn.
+`LockOutRealm` extends `CombinedRealm` to track failed authentication attempts per username and enforce lockouts according to configured attributes. It also tracks failed attempts for nonexistent usernames in its failure counter, bounded to prevent unbounded cache growth.
 
-Ví dụ:
+Example:
 
 ```xml
 <Realm className="org.apache.catalina.realm.LockOutRealm">
@@ -611,50 +611,50 @@ Ví dụ:
 </Realm>
 ```
 
-Thời gian lockout, số lần thất bại và cache cần kiểm tra trong Realm Configuration Reference đúng phiên bản.
+Lockout duration, failure thresholds, and cache sizing should be checked in the Realm Configuration Reference for your exact version.
 
-### 9.3. LockOutRealm không đủ chống credential stuffing
+### 9.3. LockOutRealm is not enough against credential stuffing
 
-LockOutRealm chạy trong JVM và không đương nhiên đồng bộ bộ đếm giữa nhiều Tomcat node. Kẻ tấn công có thể phân tán request qua nhiều IP/instance. Ngược lại, kẻ xấu có thể cố ý nhập sai để khóa tài khoản nạn nhân (account lockout DoS).
+`LockOutRealm` runs in-JVM and does not automatically synchronize counters across multiple Tomcat nodes. Attackers can distribute requests across IPs/instances. Conversely, attackers can intentionally submit bad passwords to lock out victim accounts (account lockout DoS).
 
-Với hệ thống production, cần thêm:
+Production systems also require:
 
-- Rate limiting tại edge/gateway và theo danh tính/cấu hình rủi ro.
-- MFA, đặc biệt cho tài khoản đặc quyền.
-- Theo dõi brute force, password spraying và credential stuffing.
-- Quy trình unlock an toàn, không làm lộ user enumeration.
-- Mật khẩu đủ mạnh và cơ chế bảo vệ credential at rest.
-- Chính sách khác nhau cho account người dùng cuối và account quản trị.
+- Rate limiting at the edge/gateway and by identity/risk profile.
+- MFA, especially for privileged accounts.
+- Monitoring for brute force, password spraying, and credential stuffing.
+- Safe unlock procedures that avoid user enumeration.
+- Strong passwords and at-rest credential protection.
+- Distinct policies for end-user accounts vs. administrative accounts.
 
-Không đặt tài khoản bootstrap/khôi phục trong một CombinedRealm fallback yếu rồi cho phép public internet thử password không giới hạn.
+Never place bootstrap/recovery accounts inside a weak fallback `CombinedRealm` exposed to unlimited attempts from the public Internet.
 
-## 10. JAASRealm, NullRealm và AuthenticatedUserRealm
+## 10. JAASRealm, NullRealm, and AuthenticatedUserRealm
 
-### 10.1. JAASRealm cho tích hợp legacy
+### 10.1. JAASRealm for legacy integrations
 
-`JAASRealm` dùng JAAS LoginModule và Principal của Java SE để tích hợp nguồn xác thực. Việc cấu hình đòi LoginModule, ứng dụng JAAS và cách ánh xạ user Principal/role Principal.
+`JAASRealm` uses Java SE JAAS `LoginModule` and `Principal` classes to integrate authentication sources. Configuration requires a `LoginModule`, JAAS configuration, and mapping user/role Principals.
 
-Tài liệu Tomcat 11.0.29 đã đánh dấu `JAASRealm` là **deprecated** và dự kiến loại bỏ ở Tomcat 12. Không chọn nó mặc định cho ứng dụng mới nếu một Realm chuẩn hoặc giải pháp identity hiện đại đáp ứng nhu cầu. Với ứng dụng legacy, cần có kế hoạch chuyển đổi trước khi nâng cấp major version.
+Tomcat 11.0.29 documentation marks `JAASRealm` as **deprecated** and scheduled for removal in Tomcat 12. Do not choose it by default for new applications when a standard Realm or modern identity solution meets requirements. For legacy applications, plan a migration before major version upgrades.
 
-### 10.2. NullRealm từ chối username/password
+### 10.2. NullRealm rejects usernames/passwords
 
-`NullRealm` không xác thực thành công username/password. Nó được dùng khi Engine không có Realm cấu hình.
+`NullRealm` never authenticates usernames/passwords successfully. It is used when the Engine has no configured Realm.
 
-Không hiểu nhầm “không có Realm thì không cần login”: nếu ứng dụng có security constraints, người dùng có thể không đăng nhập được. Ngược lại, endpoint không được bảo vệ vẫn có thể truy cập công khai. Cần kiểm tra cả security constraint và Realm configuration.
+Do not misread "no Realm means no login needed": if the application defines security constraints, users will be unable to log in. Conversely, unprotected endpoints remain publicly accessible. Check both security constraints and Realm configuration.
 
-### 10.3. AuthenticatedUserRealm chỉ dùng với Authenticator phù hợp
+### 10.3. AuthenticatedUserRealm is only for appropriate Authenticators
 
-`AuthenticatedUserRealm` được thiết kế cho Authenticator đã **tự xác minh danh tính**, chẳng hạn một số cấu hình `SSLAuthenticator` hoặc `SpnegoAuthenticator`. Realm đó có thể tạo Principal từ username mà không xác minh password thêm lần nữa.
+`AuthenticatedUserRealm` is designed for Authenticators that have **already verified identity themselves**, such as certain `SSLAuthenticator` or `SpnegoAuthenticator` configurations. That Realm can construct a `Principal` from a username without checking a password again.
 
-Vì vậy **không được dùng nó với BASIC/FORM hoặc cơ chế chỉ chuyển username mà không chứng minh credential**. Đây là rủi ro xác thực nghiêm trọng: nếu Authenticator không thực sự xác minh người dùng, ai cũng có thể tự xưng một username hợp lệ.
+Therefore, **never use it with BASIC/FORM or any mechanism that passes a username without proving credentials**. That is a critical authentication flaw: if the Authenticator does not actually verify the user, anyone could claim a valid username.
 
-## 11. Kết nối Realm với container-managed security trong WAR
+## 11. Connecting a Realm to container-managed security in a WAR
 
-### 11.1. Realm chỉ được sử dụng khi ứng dụng yêu cầu container authentication
+### 11.1. A Realm is only invoked when the application requires container authentication
 
-Nếu WAR không khai báo security constraints/login config và không gọi API liên quan, việc đặt Realm trên Engine không tự động buộc mọi request đi qua login. Cần xác định tài nguyên nào được bảo vệ.
+If a WAR declares no security constraints/`login-config` and calls no related APIs, placing a Realm on the Engine does not automatically force every request through login. You must define which resources are protected.
 
-Ví dụ trong `WEB-INF/web.xml` (đoạn con của descriptor Servlet hợp lệ):
+Example in `WEB-INF/web.xml` (fragment of a valid Servlet descriptor):
 
 ```xml
 <security-constraint>
@@ -680,21 +680,21 @@ Ví dụ trong `WEB-INF/web.xml` (đoạn con của descriptor Servlet hợp l�
 </security-role>
 ```
 
-Đoạn trên không phải toàn bộ `web.xml`; nó cần được đặt dưới `<web-app>` đúng Servlet spec và version ứng dụng. Kiểm tra transport guarantee phù hợp nếu TLS kết thúc ở reverse proxy: request phía Tomcat cần được diễn giải đúng scheme/secure status theo cấu hình proxy.
+The snippet above is not a complete `web.xml`; it must be placed inside `<web-app>` matching the Servlet spec and application version. Verify transport guarantees if TLS terminates at a reverse proxy: requests reaching Tomcat must have their scheme/secure status interpreted accurately per proxy configuration.
 
 ### 11.2. BASIC, FORM, CLIENT-CERT, DIGEST, SPNEGO
 
-| Phương thức | Cơ chế | Ghi chú |
+| Method | Mechanism | Notes |
 |---|---|---|
-| BASIC | Browser/client gửi HTTP Authorization header | Chỉ sử dụng qua HTTPS; phù hợp API/admin lab có kiểm soát |
-| FORM | Container xử lý login qua trang form do ứng dụng cung cấp | Phù hợp ứng dụng web session-based truyền thống |
-| CLIENT-CERT | Client certificate trong TLS được xác minh | Cần PKI và mapping identity, bảo vệ private key |
-| DIGEST | HTTP Digest Authentication | Legacy, giới hạn thuật toán/credential; không ưu tiên thiết kế mới |
-| SPNEGO | Kerberos/GSS/SPNEGO trong hệ thống phù hợp | Cần cấu hình identity/AD/Kerberos, clock và service principal |
+| BASIC | Browser/client sends HTTP `Authorization` header | Use over HTTPS only; suited to controlled APIs/admin labs |
+| FORM | Container handles login via an application-provided form page | Suited to traditional session-based web applications |
+| CLIENT-CERT | Client certificate in TLS is verified | Requires PKI and identity mapping; protect private keys |
+| DIGEST | HTTP Digest Authentication | Legacy, algorithm/credential limitations; not preferred for new designs |
+| SPNEGO | Kerberos/GSS/SPNEGO in compatible environments | Requires identity/AD/Kerberos setup, clock sync, and service principals |
 
-Tên Realm trong `<realm-name>` của BASIC là tên vùng bảo vệ được hiển thị/trao đổi trong HTTP challenge, không phải tên class `JNDIRealm` hay `DataSourceRealm` và không quyết định tự động nguồn identity.
+The realm name in `<realm-name>` of BASIC is the protection space name displayed/exchanged in the HTTP challenge; it is not the `JNDIRealm` or `DataSourceRealm` class name and does not automatically select the identity source.
 
-### 11.3. Ví dụ FORM Authentication
+### 11.3. FORM Authentication example
 
 ```xml
 <login-config>
@@ -707,7 +707,7 @@ Tên Realm trong `<realm-name>` của BASIC là tên vùng bảo vệ được h
 </login-config>
 ```
 
-Form login container-managed truyền thống dùng field `j_username` và `j_password`, gửi tới `j_security_check`:
+Traditional container-managed form login uses fields `j_username` and `j_password`, submitted to `j_security_check`:
 
 ```html
 <form method="post" action="j_security_check">
@@ -720,13 +720,13 @@ Form login container-managed truyền thống dùng field `j_username` và `j_pa
 </form>
 ```
 
-Đây là ví dụ mang tính nền tảng. Trong production cần bảo vệ CSRF/session fixation, login page qua HTTPS, cookie `Secure`/`HttpOnly`/`SameSite` theo chính sách, security headers, UX phù hợp, brute-force protection và session management.
+This is a foundational example. Production requires CSRF/session fixation protections, serving the login page over HTTPS, `Secure`/`HttpOnly`/`SameSite` cookies per policy, security headers, proper UX, brute-force protection, and session management.
 
-Không hiểu nhầm password user được gửi qua HTTPS là được phép lưu plaintext trong tomcat-users.xml. Bảo vệ in transit và at rest là hai việc khác nhau.
+Do not mistakenly assume that sending user passwords over HTTPS makes it safe to store them in plaintext in `tomcat-users.xml`. Protection in transit and protection at rest are two distinct responsibilities.
 
-### 11.4. Servlet nhận được gì sau khi xác thực?
+### 11.4. What does a Servlet receive after authentication?
 
-Ví dụ Servlet dùng Jakarta Servlet API (Tomcat 10/11):
+Servlet example using the Jakarta Servlet API (Tomcat 10/11):
 
 ```java
 import jakarta.servlet.annotation.WebServlet;
@@ -762,13 +762,13 @@ public class WhoAmIServlet extends HttpServlet {
 }
 ```
 
-Trong môi trường thực tế, endpoint chẩn đoán cần được bảo vệ hoặc không expose công khai. Đừng ghi đầy đủ username/email hoặc security attribute của user vào log không cần thiết.
+In real environments, diagnostic endpoints should be protected or not exposed publicly. Avoid logging full usernames/emails or user security attributes unnecessarily.
 
-Trên Tomcat 9, Servlet API import là `javax.servlet.*`; với Tomcat 10+/11 là `jakarta.servlet.*`. Các API Java SE như `java.security.Principal` và `javax.sql.DataSource` vẫn giữ tên package của Java.
+On Tomcat 9, Servlet API imports use `javax.servlet.*`; on Tomcat 10+/11, they use `jakarta.servlet.*`. Java SE APIs such as `java.security.Principal` and `javax.sql.DataSource` keep their standard Java package names.
 
-### 11.5. `isUserInRole()` và quyền trên đối tượng
+### 11.5. `isUserInRole()` and per-object permissions
 
-Ví dụ:
+Example:
 
 ```java
 if (!request.isUserInRole("orders-reader")) {
@@ -776,7 +776,7 @@ if (!request.isUserInRole("orders-reader")) {
     return;
 }
 
-// Vẫn cần kiểm tra đơn hàng thuộc tenant/user được phép.
+// Still need to verify the order belongs to an authorized tenant/user.
 Order order = orderService.findById(orderId);
 if (order == null || !orderAccess.canRead(userId, order)) {
     response.sendError(HttpServletResponse.SC_NOT_FOUND);
@@ -784,36 +784,36 @@ if (order == null || !orderAccess.canRead(userId, order)) {
 }
 ```
 
-Đây là ví dụ rút gọn; `orderAccess`, `userId` và `orderService` thuộc ứng dụng. Không dùng việc có role `orders-reader` làm bằng chứng người dùng có thể đọc **mọi** đơn hàng.
+This is a shortened example; `orderAccess`, `userId`, and `orderService` belong to the application. Never treat holding the `orders-reader` role as proof that a user may read **all** orders.
 
-### 11.6. `security-role-ref` và alias role
+### 11.6. `security-role-ref` and role aliases
 
-Servlet có thể khai báo `<security-role-ref>` để ánh xạ một tên role nội bộ của Servlet sang role mà ứng dụng khai báo. Khi có role alias, `request.isUserInRole("name")` phải được giải thích theo mapping của Servlet.
+A Servlet can declare `<security-role-ref>` to map an internal Servlet role name to an application-declared role. When role aliases exist, `request.isUserInRole("name")` must be interpreted via the Servlet's mapping.
 
-Vì vậy, khi kiểm tra vì sao `isUserInRole("admin")` trả false dù Realm có role khác, hãy xem cả `<security-role>`, `<security-role-ref>` và role được Realm trả về.
+Therefore, when investigating why `isUserInRole("admin")` returns false despite the Realm having another role, inspect `<security-role>`, `<security-role-ref>`, and the roles returned by the Realm.
 
-## 12. Authentication caching, session và thu hồi quyền
+## 12. Authentication caching, sessions, and permission revocation
 
-### 12.1. Login thành công có thể tạo một principal đã cache
+### 12.1. Successful login can create a cached principal
 
-Khi xác thực thành công, Tomcat gắn identity/role cho request hoặc phiên đăng nhập theo Authenticator. Với FORM, thông tin này thường tồn tại cùng session. Với BASIC, cách xác thực/caching có đặc điểm khác vì client thường tiếp tục gửi header.
+Upon successful authentication, Tomcat associates the identity/roles with the request or login session per the Authenticator. With FORM, this information typically lives alongside the session. With BASIC, authentication/caching behaves differently because clients typically keep sending the header.
 
-Không giả định mỗi lần request Tomcat đều gọi LDAP hoặc database để kiểm tra lại password và role. Tài liệu Realm Configuration How-To nêu rằng principal/role từ DataSourceRealm và JNDIRealm thường được giữ trong suốt thời gian người dùng đã đăng nhập.
+Do not assume Tomcat calls LDAP or the database on every request to re-verify passwords and roles. The Realm Configuration How-To states that principals/roles from `DataSourceRealm` and `JNDIRealm` are typically retained for the duration of the user's logged-in session.
 
-### 12.2. Vì sao thay đổi role đôi khi không có tác dụng ngay?
+### 12.2. Why do role changes sometimes not take effect immediately?
 
-Kịch bản:
+Scenario:
 
-1. User đăng nhập lúc 09:00, Realm trả `orders-admin`.
-2. Lúc 09:10 admin xóa role `orders-admin` khỏi LDAP/database.
-3. User tiếp tục dùng FORM session đã đăng nhập.
-4. Ứng dụng có thể vẫn thấy role cũ cho tới khi user reauthenticate/session hết hạn, tùy Realm và kiểu principal.
+1. User logs in at 09:00; Realm returns `orders-admin`.
+2. At 09:10, an admin removes the `orders-admin` role in LDAP/database.
+3. User continues using the already logged-in FORM session.
+4. The application may still see the old role until the user reauthenticates or the session expires, depending on the Realm and principal type.
 
-Không dựa vào việc cập nhật bảng role để vô hiệu hóa ngay mọi session. Với tác vụ nhạy cảm, cân nhắc quyền được kiểm tra theo request ở service nghiệp vụ hoặc invalidate các session liên quan.
+Do not rely solely on updating a role table to immediately invalidate active sessions. For sensitive actions, consider checking permissions per request in the business service or invalidating affected sessions.
 
-### 12.3. Logout và invalidate session
+### 12.3. Logout and session invalidation
 
-Servlet API cung cấp `request.logout()` để logout khỏi xác thực do container quản lý. Ứng dụng có thể cũng cần invalidate HttpSession nếu yêu cầu xóa state đã gắn với phiên:
+The Servlet API provides `request.logout()` to log out of container-managed authentication. The application may also need to invalidate `HttpSession` if session-bound state must be cleared:
 
 ```java
 try {
@@ -826,103 +826,103 @@ try {
 }
 ```
 
-Tùy auth method và trình duyệt, logout không nhất thiết xóa credential Basic đã được browser cache hoặc phiên đăng nhập của identity provider bên ngoài. Nếu dùng OIDC/SSO, cần thiết kế logout cục bộ và logout IdP riêng theo protocol.
+Depending on the auth method and browser, logout does not necessarily clear Basic credentials cached by the browser or external identity provider sessions. With OIDC/SSO, design local logout and IdP logout separately according to the protocol.
 
-### 12.4. SSO không tự sinh ra khi dùng cùng Realm
+### 12.4. SSO does not arise automatically from sharing a Realm
 
-Hai web application dưới cùng Host có thể trỏ tới cùng một Realm nhưng vẫn có phiên đăng nhập độc lập. Tomcat có SingleSignOn Valve cho các trường hợp muốn chia sẻ trạng thái xác thực theo Host, nhưng phải được cấu hình riêng và đánh giá rủi ro.
+Two web applications under the same Host can point to the same Realm while maintaining independent login sessions. Tomcat provides `SingleSignOn` Valve for sharing authentication state per Host, but it must be explicitly configured and risk-assessed.
 
-Realm chung là **cùng nguồn danh tính**, không mặc nhiên là **cùng session**, **cùng cookie SSO** hoặc tự động logout đồng bộ.
+Sharing a Realm means **sharing an identity source**, not automatically **sharing sessions**, **sharing SSO cookies**, or automatic synchronized logout.
 
-### 12.5. Session replication không giải quyết mọi việc
+### 12.5. Session replication does not solve everything
 
-Trong cluster, principal và session có thể được replicate/serialize theo cấu hình. Một số loại principal có hành vi dynamic vs static khác nhau khi serialize, ví dụ `UserDatabaseRealm` và `useStaticPrincipal`. Khi triển khai HA, kiểm tra:
+In a cluster, principals and sessions can be replicated/serialized per configuration. Different principal types exhibit dynamic vs. static behavior upon serialization—for example, `UserDatabaseRealm` and `useStaticPrincipal`. When deploying HA, verify:
 
-- Loại principal có serialize được không.
-- Role thay đổi ở nguồn có được phản ánh sau failover không.
-- Session fixation/ID rotation và cookie security.
-- Thời gian tồn tại session khi user bị khóa/disable.
-- Liệu cluster node có cùng Realm configuration và trust store hay không.
+- Whether the principal type is serializable.
+- Whether source role changes are reflected after failover.
+- Session fixation/ID rotation and cookie security.
+- Session lifetime when a user is locked/disabled.
+- Whether all cluster nodes share identical Realm configuration and truststores.
 
-## 13. Bảo vệ Tomcat Manager và tài khoản quản trị
+## 13. Protecting Tomcat Manager and administrative accounts
 
-### 13.1. Manager/Host Manager cũng dùng Realm và role
+### 13.1. Manager/Host Manager also use Realms and roles
 
-Ứng dụng quản trị Tomcat Manager có các role đặc thù, ví dụ:
+Tomcat's administrative applications use specific roles, such as:
 
-- `manager-gui`: giao diện HTML của Manager.
-- `manager-script`: Text API dùng cho automation.
-- `manager-jmx`: JMX proxy của Manager.
-- `manager-status`: quyền trạng thái theo cấu hình Manager.
-- `admin-gui` và `admin-script`: Host Manager.
+- `manager-gui`: Manager HTML interface.
+- `manager-script`: Text API used for automation.
+- `manager-jmx`: Manager JMX proxy.
+- `manager-status`: status permissions per Manager configuration.
+- `admin-gui` and `admin-script`: Host Manager.
 
-Các role này **không phải** role nghiệp vụ của ứng dụng `orders`. Không cấp chúng cho user cuối, và không gộp account automation với account sử dụng giao diện quản trị nếu không có yêu cầu rõ ràng.
+These roles **are not** business roles of the `orders` application. Never assign them to end users, and avoid merging automation accounts with interactive UI admin accounts unless clearly required.
 
-### 13.2. Không tạo mật khẩu demo nguy hiểm
+### 13.2. Never create dangerous demo passwords
 
-File `tomcat-users.xml` thường không cấp sẵn role Manager cho ai. Đừng thêm:
+`tomcat-users.xml` normally does not grant Manager roles to anyone by default. Never add:
 
 ```xml
-<!-- KHÔNG ĐƯỢC SỬ DỤNG CHO PRODUCTION -->
+<!-- DO NOT USE IN PRODUCTION -->
 <user username="admin" password="admin" roles="manager-gui"/>
 ```
 
-Ví dụ chỉ để nhận diện anti-pattern. Trong môi trường thật, dùng username riêng, stored password hash mạnh, role tối thiểu, MFA hoặc kiểm soát mạng bảo vệ truy cập, credential rotation và audit.
+This example only illustrates an anti-pattern. In real environments, use distinct usernames, strong stored password hashes, minimal roles, MFA or network controls protecting access, credential rotation, and auditing.
 
-### 13.3. Phân tách vùng quản trị
+### 13.3. Isolating administrative surfaces
 
-- Không expose `/manager` và `/host-manager` ra Internet nếu không cần.
-- Giới hạn bằng firewall, IP allowlist và truy cập qua mạng quản trị.
-- Dùng HTTPS hoặc TLS có kiểm soát ở proxy.
-- Không gửi password qua tham số URL hoặc log.
-- Dùng service account riêng cho pipeline deploy, quyền đủ dùng.
-- Không trao tài khoản `manager-script` cho ứng dụng nghiệp vụ.
-- Kiểm tra default apps và vai trò sau mỗi lần nâng cấp Tomcat.
+- Do not expose `/manager` and `/host-manager` to the Internet unnecessarily.
+- Restrict via firewalls, IP allowlists, and administrative network access.
+- Use HTTPS or controlled TLS at the proxy.
+- Never pass passwords in URL parameters or logs.
+- Use dedicated least-privilege service accounts for deployment pipelines.
+- Never grant `manager-script` accounts to business applications.
+- Review default apps and roles after every Tomcat upgrade.
 
-## 14. Realm và identity provider hiện đại
+## 14. Realms and modern identity providers
 
-### 14.1. Realm có thay thế OAuth2/OIDC không?
+### 14.1. Does a Realm replace OAuth2/OIDC?
 
-Không. OIDC/OAuth2 giải quyết các vấn đề ở phạm vi identity provider, authorization server, token, consent, federation hoặc delegated access. Realm của Tomcat chủ yếu là giao diện cho container-managed authentication và role lookup.
+No. OIDC/OAuth2 address concerns at the level of identity providers, authorization servers, tokens, consent, federation, or delegated access. Tomcat Realms are primarily an interface for container-managed authentication and role lookup.
 
-Nếu ứng dụng sử dụng OIDC:
+If an application uses OIDC:
 
-1. Browser được chuyển tới IdP.
-2. IdP thực hiện xác thực (có thể có MFA).
-3. Ứng dụng/framework xác minh token/authorization code theo protocol.
-4. Framework tạo security context cho ứng dụng.
-5. Business service kiểm tra scope, role và quyền đối tượng.
+1. The browser is redirected to the IdP.
+2. The IdP performs authentication (potentially with MFA).
+3. The application/framework verifies the token/authorization code per protocol.
+4. The framework builds the application's security context.
+5. Business services check scopes, roles, and object permissions.
 
-Các bước đó **không tự xảy ra** chỉ vì có `JNDIRealm` hay `UserDatabaseRealm`. Cần cấu hình framework/plugin hỗ trợ OIDC hoặc gateway identity đúng cách.
+Those steps **do not happen automatically** just by configuring `JNDIRealm` or `UserDatabaseRealm`. Configure an OIDC-capable framework/plugin or an identity gateway properly.
 
-### 14.2. Tin header từ reverse proxy có an toàn không?
+### 14.2. Is trusting headers from a reverse proxy safe?
 
-Một số hệ thống proxy xác thực upstream rồi chuyển username qua header `X-Authenticated-User`. Nếu backend công khai hoặc client có thể tự gửi header cùng tên, kẻ tấn công có thể giả mạo danh tính.
+Some proxy setups authenticate upstream and pass the username in an `X-Authenticated-User` header. If the backend is public or clients can supply the same header themselves, attackers can spoof identities.
 
-Nếu dùng cơ chế trusted-header authentication:
+When using trusted-header authentication:
 
-- Chỉ nhận kết nối từ proxy đáng tin.
-- Proxy phải xóa/ghi đè mọi header danh tính do client gửi.
-- Bảo vệ kênh proxy–Tomcat bằng network policy/mTLS nếu cần.
-- Dùng Authenticator/framework đã được thiết kế cho mô hình này.
-- Không tự động coi header là `Principal` có quyền admin.
+- Accept connections only from trusted proxies.
+- The proxy must strip/overwrite any client-sent identity headers.
+- Protect the proxy–Tomcat channel with network policies/mTLS if needed.
+- Use an Authenticator/framework specifically designed for this pattern.
+- Never blindly treat a header as an admin-privileged `Principal`.
 
-### 14.3. Chọn nguồn sự thật cho danh tính
+### 14.3. Choosing the source of truth for identity
 
-Một ứng dụng có thể đồng thời chứa:
+A single application might involve:
 
-- Tài khoản người dùng được quản lý trong IdP.
-- Role/grant trong LDAP group.
-- Quyền nghiệp vụ trong database ứng dụng.
-- UserDatabase cho Tomcat Manager.
+- User accounts managed in an IdP.
+- Roles/grants in LDAP groups.
+- Business permissions in the application database.
+- `UserDatabase` for Tomcat Manager.
 
-Cần quyết định rõ nguồn nào có quyền thay đổi gì. Ví dụ LDAP group có thể map thành role `orders-admin`, nhưng quyền phê duyệt giao dịch trên một tenant vẫn do database/service của ứng dụng xác định.
+Define clearly which source is authoritative for what. For instance, an LDAP group might map to the `orders-admin` role, while permission to approve transactions for a specific tenant remains determined by the application database/service.
 
-## 15. Hiệu năng và tính sẵn sàng của nguồn danh tính
+## 15. Performance and availability of identity sources
 
-### 15.1. Nút nghẽn ở giai đoạn login
+### 15.1. Bottlenecks during login
 
-Một request có thể chờ các thao tác:
+A request may block on operations such as:
 
 ```text
 Client login
@@ -932,263 +932,263 @@ Tomcat Authenticator
    │
    ▼
 Realm.authenticate()
-   ├─ Lookup user trong database/LDAP
+   ├─ User lookup in database/LDAP
    ├─ Password validation/bind
-   ├─ Query role/group
-   └─ Tạo Principal
+   ├─ Role/group query
+   └─ Principal creation
    │
    ▼
-HTTP response hoặc FORM session
+HTTP response or FORM session
 ```
 
-Latency login có thể tăng vì connection pool cạn, LDAP bind timeout, query group nhiều cấp, password hash CPU-intensive hoặc nhiều người dùng thử đăng nhập đồng thời.
+Login latency can rise due to connection pool exhaustion, LDAP bind timeouts, deeply nested group queries, CPU-intensive password hashing, or high concurrent login traffic.
 
-### 15.2. Theo dõi những gì?
+### 15.2. What to monitor?
 
-- Số lần đăng nhập thành công/thất bại theo khoảng thời gian.
+- Successful/failed login counts over time.
 - Authentication latency p50/p95/p99.
-- LDAP connect/read time, referral và connection pool.
-- Database pool usage, query latency và timeouts.
-- Tỷ lệ lockout và unlock.
-- Số lần role lookup lỗi hoặc không tìm thấy group.
-- Số người dùng bị từ chối do role, phân biệt với password sai.
-- Tác động của restart/redeploy tới xác thực.
-- Metric theo Tomcat node trong cluster.
+- LDAP connect/read times, referrals, and connection pools.
+- Database pool usage, query latency, and timeouts.
+- Lockout and unlock rates.
+- Role lookup errors or missing-group counts.
+- Users denied due to roles, distinguished from bad passwords.
+- Impact of restarts/redeploys on authentication.
+- Metrics broken down by Tomcat node in a cluster.
 
-Không ghi username/password đầy đủ vào metric label nếu làm tăng cardinality hoặc rò rỉ dữ liệu. Có thể dùng category/realm name và correlation ID phù hợp.
+Do not put full usernames/passwords in metric labels, which inflates cardinality and risks leaking data. Use appropriate categories/realm names and correlation IDs instead.
 
-### 15.3. Timeout và fail closed
+### 15.3. Timeouts and failing closed
 
-Nếu LDAP/database identity source không phản hồi:
+If an LDAP/database identity source becomes unresponsive:
 
-- Không chuyển sang một Realm mặc định yếu một cách im lặng.
-- Không cho qua kiểm tra quyền chỉ vì lookup lỗi.
-- Dùng timeout có giới hạn để thread không mắc vô hạn.
-- Trả lỗi phù hợp ở tầng auth/application; không lộ chi tiết connection string cho client.
-- Theo dõi incident và có kế hoạch khôi phục nguồn danh tính.
+- Never silently fall back to a weak default Realm.
+- Never bypass permission checks just because a lookup failed.
+- Use bounded timeouts so threads do not hang indefinitely.
+- Return appropriate errors at the auth/application layer without exposing connection string details to clients.
+- Track the incident and maintain an identity-source recovery plan.
 
-Nếu cần emergency account, phải có policy riêng, audit, quyền tối thiểu, credential bảo vệ và tiêu chí sử dụng, không để nó trở thành đường tắt công khai.
+If an emergency account is necessary, govern it with strict policy, auditing, minimal privileges, protected credentials, and usage criteria—never turn it into a public shortcut.
 
-## 16. Chẩn đoán lỗi Realm
+## 16. Diagnosing Realm errors
 
-### 16.1. Phân biệt các triệu chứng
+### 16.1. Distinguishing symptoms
 
-| Triệu chứng | Khả năng nguyên nhân | Cần kiểm tra |
+| Symptom | Possible causes | What to check |
 |---|---|---|
-| BASIC luôn trả 401 | Realm không tìm user, hash sai, auth method sai | `login-config`, realm scope, credential format |
-| User đăng nhập được nhưng vào admin bị 403 | Principal không có role hoặc role mapping sai | `security-role`, roleName/LDAP group, `isUserInRole` |
-| FORM quay vòng về login | Form action/field sai, session/cookie/proxy issue | `j_security_check`, `j_username`, HTTPS và session |
-| Login hoạt động ở một node nhưng lỗi node khác | Config/data khác nhau, session routing | Realm config, LDAP/DB reachability, sticky session |
-| Đổi password file nhưng login cũ vẫn được | MemoryRealm/UserDatabase không reload file trực tiếp | Restart/quy trình UserDatabase update, session cache |
-| Đã xóa role nhưng user vẫn là admin | Principal/role cache trong phiên đăng nhập | Force logout, invalidate session, policy per-request |
-| LDAP tìm được user nhưng không có role | Search base/filter hoặc schema khác dự kiến | `roleBase`, `roleSearch`, `roleName`, `roleNested` |
-| DBRealm báo không tìm thấy DataSource | Global/local lookup mismatch hoặc JNDI resource chưa tạo | `dataSourceName`, `localDataSource`, Resource |
-| Login chậm khi tải cao | Pool, LDAP timeout, password hash CPU hoặc lockout | Timing, thread dump, pool metrics |
-| Manager báo 403 | Account thiếu role `manager-*` hoặc IP restriction | Manager roles, RemoteAddrValve, auth config |
-| Startup báo lỗi Realm class | Cấu hình nhầm class/vị trí, phiên bản không hỗ trợ | `className`, dependency, `server.xml` |
-| Bật AuthenticatedUserRealm và BASIC login bất thường | Realm không phù hợp với Authenticator | Bỏ cấu hình nguy hiểm; dùng Realm có credential validation |
+| BASIC always returns 401 | Realm cannot find user, hash mismatch, wrong auth method | `login-config`, realm scope, credential format |
+| User logs in yet gets 403 on admin | Principal lacks role or role mapping is wrong | `security-role`, `roleName`/LDAP group, `isUserInRole` |
+| FORM loops back to login | Wrong form action/fields, session/cookie/proxy issue | `j_security_check`, `j_username`, HTTPS, and session |
+| Login works on one node but fails on another | Config/data divergence, session routing | Realm config, LDAP/DB reachability, sticky sessions |
+| Changed file password yet old login still works | `MemoryRealm`/`UserDatabase` does not directly reload file | Restart/UserDatabase update procedure, session cache |
+| Removed role yet user stays admin | Principal/role cached in login session | Force logout, invalidate session, per-request policy |
+| LDAP finds user but grants no roles | Search base/filter or schema differs from expectation | `roleBase`, `roleSearch`, `roleName`, `roleNested` |
+| DBRealm reports DataSource not found | Global/local lookup mismatch or missing JNDI resource | `dataSourceName`, `localDataSource`, `Resource` |
+| Login slows under load | Pool, LDAP timeout, password hash CPU, or lockout | Timings, thread dumps, pool metrics |
+| Manager returns 403 | Account lacks `manager-*` role or IP restriction | Manager roles, `RemoteAddrValve`, auth config |
+| Startup reports Realm class error | Misconfigured class/location, unsupported version | `className`, dependencies, `server.xml` |
+| Enabled `AuthenticatedUserRealm` and BASIC acts strangely | Realm mismatches Authenticator | Remove dangerous config; use a Realm validating credentials |
 
-### 16.2. Kiểm tra cấu hình theo thứ tự
+### 16.2. Checking configuration in order
 
-1. Xác định đúng `CATALINA_BASE` và Tomcat version thực tế.
-2. Xác định Engine/Host/Context đang xử lý URL.
-3. Kiểm tra Realm được gắn ở lớp nào và có bị ghi đè không.
-4. Kiểm tra `web.xml`/annotation có bảo vệ URL, method và role yêu cầu không.
-5. Xác định Authenticator BASIC/FORM/CERT/SPNEGO và phương thức trao credential.
-6. Kiểm tra identity store: user tồn tại, trạng thái account, credential format.
-7. Kiểm tra role mapping và `isUserInRole` trên request hợp lệ.
-8. Kiểm tra session/principal cache và liệu user đã reauthenticate chưa.
-9. Kiểm tra network/TLS/timeout tới database hoặc LDAP.
-10. Kiểm tra log theo Context/Host/Engine và metric của nguồn identity.
+1. Confirm the exact `CATALINA_BASE` and Tomcat version.
+2. Identify the Engine/Host/Context handling the URL.
+3. Check which layer attaches the Realm and whether it is overridden.
+4. Check `web.xml`/annotations for URL, method, and required role protection.
+5. Identify the BASIC/FORM/CERT/SPNEGO Authenticator and credential transport.
+6. Inspect the identity store: user existence, account status, credential format.
+7. Check role mapping and `isUserInRole` on valid requests.
+8. Check session/principal caching and whether the user reauthenticated.
+9. Check network/TLS/timeouts to the database or LDAP.
+10. Inspect Context/Host/Engine logs and identity source metrics.
 
-Đừng bật debug log chứa password hay đưa secret vào ticket chỉ để xử lý Realm.
+Never enable debug logging containing passwords or paste secrets into tickets just to troubleshoot a Realm.
 
-### 16.3. Test bằng account giả
+### 16.3. Testing with synthetic accounts
 
-Tạo hai account trong lab:
+Create two accounts in the lab:
 
-| Account | Roles | Kỳ vọng |
+| Account | Roles | Expected |
 |---|---|---|
-| `lab-reader` | `orders-reader` | Đọc tài nguyên dành cho reader, bị chặn admin |
-| `lab-admin` | `orders-reader,orders-admin` | Truy cập admin sau đăng nhập hợp lệ |
-| Anonymous | Không xác thực | Bị challenge/redirect với tài nguyên được bảo vệ |
+| `lab-reader` | `orders-reader` | Reads reader resources, blocked from admin |
+| `lab-admin` | `orders-reader,orders-admin` | Accesses admin after valid login |
+| Anonymous | Unauthenticated | Challenged/redirected on protected resources |
 
-Tránh dùng account production khi thử cấu hình lockout vì nhiều lần login sai có thể khóa tài khoản thật.
+Avoid using production accounts when testing lockout configurations because repeated bad logins can lock real accounts.
 
-### 16.4. `curl` kiểm thử BASIC trên staging
+### 16.4. `curl` testing BASIC on staging
 
-Ví dụ URL nội bộ:
+Internal URL example:
 
 ```bash
-# Không truyền mật khẩu thật trực tiếp trong URL/command.
+# Never pass real passwords directly in URLs/commands.
 curl --fail-with-body --user lab-reader \
   --verbose "https://staging.example.test/orders/admin/health"
 ```
 
-`curl --user lab-reader` có thể nhắc nhập password từ terminal theo cách tool hỗ trợ; không ghi password vào history. Cần dùng TLS được xác minh, không dùng `-k` để bỏ qua certificate validation trên production.
+`curl --user lab-reader` can prompt for the password interactively in the terminal; avoid recording passwords in shell history. Use verified TLS, never `-k` to skip certificate validation in production.
 
-Có thể thử endpoint dành cho reader và endpoint admin, quan sát khác biệt về 401/403/200. Khi debug qua proxy, kiểm tra nó có giữ/chuyển tiếp Authorization header đúng như thiết kế và không vô tình bỏ qua security constraint ở backend.
+Test both reader and admin endpoints, observing 401/403/200 differences. When debugging behind a proxy, verify it preserves/forwards the `Authorization` header as designed and does not bypass backend security constraints.
 
-### 16.5. Diễn giải mã HTTP
+### 16.5. Interpreting HTTP codes
 
-- **401 Unauthorized:** thường nghĩa client chưa cung cấp hoặc credential chưa được chấp nhận theo auth method (nhất là BASIC).
-- **403 Forbidden:** đã vào cơ chế kiểm tra quyền nhưng không thỏa yêu cầu (role, constraint hoặc policy).
-- **302 Redirect:** có thể xuất hiện với FORM login khi container đưa user tới trang đăng nhập.
-- **500/503 hoặc lỗi khác:** có thể xuất hiện khi identity store, XML configuration hoặc ứng dụng gặp lỗi; không phải mọi lỗi LDAP/DB đều được chuyển thành một status duy nhất.
+- **401 Unauthorized:** typically means the client has not provided credentials or they were not accepted under the auth method (especially BASIC).
+- **403 Forbidden:** reached permission checking but failed to satisfy requirements (role, constraint, or policy).
+- **302 Redirect:** may appear with FORM login when the container sends the user to the login page.
+- **500/503 or other errors:** may occur when the identity store, XML configuration, or application errors out; not every LDAP/DB failure maps to a single status code.
 
-Không kết luận “password sai” chỉ từ status 401 nếu hệ thống đang dùng nhiều tầng proxy/SSO. Cần xem log, Authenticator, Realm và nguồn identity.
+Never conclude "wrong password" solely from a 401 when traffic traverses multiple proxy/SSO layers. Inspect logs, Authenticator, Realm, and identity source.
 
-## 17. Thực hành: xây dựng Realm cho ứng dụng `orders`
+## 17. Practice: building a Realm for the `orders` application
 
-### 17.1. Mục tiêu bài lab
+### 17.1. Lab objective
 
-Ứng dụng có ba endpoint:
+The application exposes three endpoints:
 
-- `/orders/public`: ai cũng có thể gọi.
-- `/orders/reports`: chỉ role `orders-reader`.
-- `/orders/admin`: chỉ role `orders-admin`.
+- `/orders/public`: callable by anyone.
+- `/orders/reports`: `orders-reader` role only.
+- `/orders/admin`: `orders-admin` role only.
 
-Trong lab đầu tiên dùng UserDatabaseRealm và password hash; sau đó thay bằng DataSourceRealm hoặc JNDIRealm để hiểu sự khác biệt về nguồn danh tính.
+First use `UserDatabaseRealm` with hashed passwords; then switch to `DataSourceRealm` or `JNDIRealm` to observe differences across identity sources.
 
-### 17.2. Bước 1 — Chọn phạm vi Realm
+### 17.2. Step 1 — Choose Realm scope
 
-Nếu `orders` là ứng dụng độc lập, dùng Realm ở Context. Nếu muốn nhiều ứng dụng dùng cùng identity store, cân nhắc Host hoặc Engine.
+If `orders` is a standalone application, place the Realm on the Context. If multiple applications should share one identity store, consider Host or Engine.
 
-Ghi rõ lý do, bởi một cấu hình Engine quá rộng có thể khiến ứng dụng không chủ đích cùng sử dụng một nguồn tài khoản quản trị.
+Document the rationale, since an overly broad Engine configuration can inadvertently share administrative accounts across unrelated apps.
 
-### 17.3. Bước 2 — Tạo account và role lab
+### 17.3. Step 2 — Create lab accounts and roles
 
-Tạo UserDatabase với `lab-reader`, `lab-admin` và hai role. Tạo stored credential bằng CredentialHandler được cấu hình tường minh trong môi trường an toàn. Giữ file ngoài webroot, ACL hạn chế, không commit mật khẩu/hash nhạy cảm vào repository công khai.
+Create a `UserDatabase` with `lab-reader`, `lab-admin`, and both roles. Generate stored credentials using an explicitly configured `CredentialHandler` in a secure environment. Keep files outside the webroot with restricted ACLs, and never commit sensitive passwords/hashes to public repositories.
 
-### 17.4. Bước 3 — Bảo vệ URL
+### 17.4. Step 3 — Protect URLs
 
-Trong `web.xml`, tạo security constraints cho `/reports/*` và `/admin/*`; dùng `BASIC` chỉ trên staging qua HTTPS hoặc FORM nếu lab muốn quan sát session behavior.
+In `web.xml`, create security constraints for `/reports/*` and `/admin/*`; use `BASIC` on staging over HTTPS only, or `FORM` if the lab focuses on observing session behavior.
 
-Bảo đảm role name trong descriptor **khớp chính xác** role mà Realm trả về.
+Ensure role names in the descriptor **match exactly** the roles returned by the Realm.
 
-### 17.5. Bước 4 — Test positive và negative
+### 17.5. Step 4 — Positive and negative testing
 
-1. Anonymous gọi `/public`: thành công.
-2. Anonymous gọi `/admin`: nhận challenge/redirect.
-3. Reader dùng credential đúng vào `/reports`: thành công.
-4. Reader dùng credential đúng vào `/admin`: bị từ chối.
-5. Admin vào `/admin`: thành công.
-6. User nhập password sai: không đăng nhập được.
-7. User có role `orders-reader` nhưng cố đọc đơn hàng khác: business service vẫn từ chối.
+1. Anonymous calls `/public`: succeeds.
+2. Anonymous calls `/admin`: receives challenge/redirect.
+3. Reader with valid credentials accesses `/reports`: succeeds.
+4. Reader with valid credentials accesses `/admin`: denied.
+5. Admin accesses `/admin`: succeeds.
+6. User enters wrong password: login fails.
+7. User holding `orders-reader` attempts to read another user's order: business service still denies.
 
-### 17.6. Bước 5 — Thay UserDatabase bằng DataSourceRealm
+### 17.6. Step 5 — Replace UserDatabase with DataSourceRealm
 
-Tạo hai bảng user/role, load stored credential có format đúng với CredentialHandler và một tài khoản DB chỉ có quyền SELECT.
+Create the two user/role tables, load stored credentials formatted for `CredentialHandler`, and create a DB account with `SELECT` privileges only.
 
-Tạo local JNDI DataSource và cấu hình `localDataSource=true` trong Context. Kiểm tra:
+Create a local JNDI DataSource and configure `localDataSource=true` in the Context. Verify:
 
-- Login hoạt động khi database sẵn sàng.
-- Không dùng pool nghiệp vụ làm tài khoản database quản trị.
-- Password/role đổi trong DB được nhận ở lần login mới.
-- Session cũ có thể phải logout/re-auth mới phản ánh role.
-- DB chậm/down không cho login “pass-through”.
+- Login works when the database is available.
+- The business pool is not reused as an administrative DB account.
+- Password/role updates in the DB take effect on new logins.
+- Existing sessions may require logout/re-auth to reflect new roles.
+- A slow/down DB does not allow logins to "pass through."
 
-### 17.7. Bước 6 — Thay DataSource bằng JNDIRealm
+### 17.7. Step 6 — Replace DataSource with JNDIRealm
 
-Dùng LDAP staging, thiết lập `userPattern` hoặc `userSearch`, `roleSearch`, TLS và timeout. Test:
+Use a staging LDAP server; configure `userPattern` or `userSearch`, `roleSearch`, TLS, and timeouts. Test:
 
-- User tồn tại/không tồn tại.
-- Password đúng/sai.
-- Group trực tiếp/group lồng nhau nếu được hỗ trợ.
-- Bind account thiếu quyền tra role.
-- LDAP timeout hoặc kết nối lỗi.
-- Group membership thay đổi trong khi user đang có session.
+- Existing and nonexistent users.
+- Valid and invalid passwords.
+- Direct and nested groups if supported.
+- Bind account lacking role-lookup permissions.
+- LDAP timeout or connection error.
+- Group membership changing while a user holds an active session.
 
-### 17.8. Bước 7 — Ghi nhận kết quả
+### 17.8. Step 7 — Record findings
 
-Ghi log kiểm thử **không có password** với các trường:
+Log test results **without passwords** using fields such as:
 
 ```text
 timestamp | realm_type | auth_method | endpoint | expected_status |
 actual_status | principal_present | has_required_role | remarks
 ```
 
-Khi có lỗi, xác định xảy ra ở authentication, role mapping, session caching hay object-level authorization. Không sửa đồng thời nhiều tầng nếu chưa biết nguyên nhân.
+When errors occur, pinpoint whether they happened in authentication, role mapping, session caching, or object-level authorization. Do not modify multiple layers simultaneously before identifying the root cause.
 
-## 18. Những sai lầm phổ biến
+## 18. Common mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Không khai báo security constraint rồi kỳ vọng Realm chặn mọi URL | API vẫn public | Cấu hình security constraint/filter/framework |
-| Nghĩ username có role trong LDAP tự thành `isUserInRole=true` | Mapping sai, luôn 403 | Cấu hình `roleSearch`/`roleName` và test |
-| Dùng MemoryRealm cho user doanh nghiệp | Tài khoản khó cập nhật, thiếu HA | Chuyển sang LDAP/DB/IdP |
-| Edit `tomcat-users.xml` và đợi MemoryRealm tự reload | Không có thay đổi | Restart/quy trình update đúng |
-| Đặt password plaintext trong XML | Lộ credential qua file/backup | CredentialHandler và secret management |
-| Dùng `CredentialHandler` cho JDBC password | Hash không dùng để đăng nhập DB | Secret manager cho DataSource password |
-| Dùng MD5 một vòng cho password mới | Dễ bị brute force offline | Password hashing/KDF phù hợp |
-| Không có HTTPS cho BASIC/FORM | Credential dễ bị lộ qua mạng | TLS end-to-end/chặng phù hợp |
-| Cho DBRealm dùng account có quyền DDL/ADMIN | Tăng tác động khi credential lộ | Account chỉ SELECT cần thiết |
-| Đặt JNDIRealm `ldap://` plaintext | Password qua LDAP không an toàn | LDAPS/StartTLS và xác minh chứng thư |
-| Tự xem Group DN là role string | Role mismatch | Map tên role rõ ràng |
-| Bỏ qua principal/session cache khi thu hồi quyền | Quyền cũ còn trong session | Forced reauth/invalidate hoặc policy per-request |
-| CombinedRealm có username trùng giữa nguồn | Xác thực hoặc role ngoài ý muốn | Tách namespace/authority, kiểm thử thứ tự |
-| Chỉ dùng LockOutRealm chống brute force | Không chặn đủ nhiều node, dễ bị lockout DoS | Rate limit, MFA và monitoring |
-| Dùng AuthenticatedUserRealm với BASIC | Có thể tin username chưa được xác minh | Chỉ dùng với Authenticator đã xác thực |
-| Nghĩ Realm = OIDC/JWT verifier | Token không tự được kiểm tra | Dùng security framework/IdP integration |
-| Cấp role `manager-script` cho user thường | Có thể deploy/undeploy ứng dụng | Least privilege và network isolation |
-| Cho role `orders-reader` đọc mọi order | Insecure Direct Object Reference | Kiểm tra quyền trên đúng object |
-| Không test login sau khi nâng cấp Tomcat | Realm class/attribute/handler thay đổi | Đọc migration guide và test staging |
+| Omitting security constraints and expecting Realm to block all URLs | APIs remain public | Configure security constraints/filters/frameworks |
+| Assuming an LDAP role automatically makes `isUserInRole=true` | Mapping mismatch, persistent 403 | Configure `roleSearch`/`roleName` and test |
+| Using `MemoryRealm` for enterprise users | Hard to update accounts, lacks HA | Move to LDAP/DB/IdP |
+| Editing `tomcat-users.xml` and waiting for `MemoryRealm` hot reload | No change applied | Follow proper restart/update procedures |
+| Putting plaintext passwords in XML | Credentials leaked via files/backups | Use `CredentialHandler` and secret management |
+| Using `CredentialHandler` for JDBC passwords | Hashes cannot log into a DB | Use a secret manager for DataSource passwords |
+| Using single-round MD5 for new passwords | Vulnerable to offline brute force | Use appropriate password hashing/KDF |
+| Running BASIC/FORM without HTTPS | Credentials exposed on the network | Enforce TLS end-to-end or at proper hops |
+| Giving DBRealm an account with DDL/ADMIN rights | Amplifies impact if credentials leak | Restrict to `SELECT`-only account |
+| Configuring `JNDIRealm` with plaintext `ldap://` | Passwords exposed over LDAP | Use LDAPS/StartTLS with certificate validation |
+| Treating a Group DN as a role string | Role mismatch | Map role names explicitly |
+| Ignoring principal/session caching during revocation | Old privileges persist in session | Force reauth/invalidate or check per-request policies |
+| `CombinedRealm` with duplicate usernames across sources | Unexpected auth or role resolution | Isolate namespaces/authority and test ordering |
+| Relying solely on `LockOutRealm` against brute force | Fails across nodes, risks lockout DoS | Combine rate limits, MFA, and monitoring |
+| Using `AuthenticatedUserRealm` with BASIC | May trust unverified usernames | Use only with Authenticators that verify identity |
+| Treating Realm as an OIDC/JWT verifier | Tokens are not validated automatically | Use a security framework/IdP integration |
+| Granting `manager-script` to regular users | Allows deploying/undeploying apps | Least privilege and network isolation |
+| Allowing `orders-reader` to read every order | Insecure Direct Object Reference | Check permissions on each specific object |
+| Skipping login tests after Tomcat upgrades | Realm classes/attributes/handlers change | Read migration guides and test in staging |
 
-## 19. Checklist triển khai Realm an toàn
+## 19. Secure Realm deployment checklist
 
-### Thiết kế danh tính
+### Identity design
 
-- [ ] Đã xác định ứng dụng dùng container-managed security hay framework auth riêng.
-- [ ] Nguồn danh tính authoritative được mô tả rõ.
-- [ ] Realm nằm đúng Engine/Host/Context, không ghi đè nhầm.
-- [ ] Username, Principal, group và role mapping được chuẩn hóa.
-- [ ] Có chính sách tạo, khóa, thu hồi, đổi password và xóa user.
-- [ ] Có thiết kế session invalidation/reauth khi quyền thay đổi.
+- [ ] Decided whether the app uses container-managed security or its own framework auth.
+- [ ] Authoritative identity source is clearly documented.
+- [ ] Realm sits at the right Engine/Host/Context without accidental overrides.
+- [ ] Usernames, Principals, groups, and role mappings are standardized.
+- [ ] Policies exist for account creation, locking, revocation, password changes, and deletion.
+- [ ] Session invalidation/reauth strategy exists for permission changes.
 
-### Cấu hình
+### Configuration
 
-- [ ] `<login-config>` dùng đúng BASIC/FORM/CLIENT-CERT/SPNEGO theo yêu cầu.
-- [ ] `<security-constraint>` bảo vệ đúng URL/method, không chỉ trang HTML.
-- [ ] Role trong `web.xml` khớp giá trị Realm trả về.
-- [ ] CredentialHandler tương thích stored credential hiện tại.
-- [ ] Password người dùng không lưu plaintext/hashing yếu.
-- [ ] DataSource chỉ dùng account read-only vào auth tables.
-- [ ] LDAP dùng LDAPS/StartTLS và certificate validation.
-- [ ] Secret không nằm trong command line, image hay log.
-- [ ] CombinedRealm/LockOutRealm được kiểm thử thứ tự và policy.
+- [ ] `<login-config>` uses BASIC/FORM/CLIENT-CERT/SPNEGO as required.
+- [ ] `<security-constraint>` protects the right URLs/methods, not just HTML pages.
+- [ ] Roles in `web.xml` match values returned by the Realm.
+- [ ] `CredentialHandler` matches existing stored credentials.
+- [ ] User passwords are never stored in plaintext or weak hashes.
+- [ ] DataSource uses a read-only account for auth tables.
+- [ ] LDAP uses LDAPS/StartTLS with certificate validation.
+- [ ] Secrets are absent from command lines, images, and logs.
+- [ ] `CombinedRealm`/`LockOutRealm` ordering and policies are tested.
 
-### Vận hành production
+### Production operations
 
-- [ ] Manager/Host Manager chỉ truy cập từ mạng quản trị.
-- [ ] Account `manager-gui` và `manager-script` được cấp tách biệt theo policy.
-- [ ] Có rate limit, lockout monitoring và MFA nếu hệ thống yêu cầu.
-- [ ] Có timeout cho LDAP/DB, pool capacity phù hợp.
-- [ ] Có audit login và quyền admin mà không log password.
-- [ ] Có high availability cho identity backend theo SLO.
-- [ ] Staging đã kiểm thử failover, đổi role, đổi password, session và logout.
-- [ ] Các endpoint kiểm tra quyền đối với từng đối tượng nghiệp vụ.
-- [ ] Đã đọc Realm/CredentialHandler docs của đúng Tomcat/JDK version.
+- [ ] Manager/Host Manager accessible only from administrative networks.
+- [ ] `manager-gui` and `manager-script` accounts provisioned separately per policy.
+- [ ] Rate limiting, lockout monitoring, and MFA configured where required.
+- [ ] Timeouts set for LDAP/DB and adequate pool capacity provisioned.
+- [ ] Login and admin actions audited without logging passwords.
+- [ ] High availability configured for the identity backend per SLO.
+- [ ] Staging tested for failover, role changes, password changes, sessions, and logout.
+- [ ] Endpoints verify permissions on individual business objects.
+- [ ] Realm/CredentialHandler docs reviewed for the exact Tomcat/JDK version.
 
-## 20. Những điểm cần nhớ
+## 20. Key takeaways
 
-- **Realm** nối Tomcat container-managed security với nguồn danh tính và role; **Authenticator** định nghĩa cơ chế lấy credential từ client.
-- **Authentication** chứng minh danh tính, **authorization** quyết định người đó được thực hiện hành động nào.
-- Realm có thể đặt ở Engine, Host hoặc Context; lớp con ghi đè cấu hình Realm kế thừa.
-- `UserDatabaseRealm` dùng UserDatabase resource, thường backed bởi `tomcat-users.xml`; `MemoryRealm` đơn giản nhưng không thích hợp production.
-- `DataSourceRealm` truy vấn account/role trong database qua JNDI DataSource; phân biệt global và local resource bằng `localDataSource`.
-- `JNDIRealm` tra user/group qua LDAP; ưu tiên bind authentication, TLS và quyền tìm kiếm tối thiểu.
-- `CredentialHandler` kiểm tra stored password hash; nó không mã hóa password DataSource, LDAP bind account hoặc keystore.
-- `CombinedRealm` thử nhiều Realm theo thứ tự; `LockOutRealm` bổ sung giới hạn đăng nhập thất bại, nhưng không thay thế MFA/rate limiting.
-- `JAASRealm` đã deprecated trong Tomcat 11.0.29 và dự kiến bỏ ở Tomcat 12; tránh chọn cho hệ thống mới.
-- `AuthenticatedUserRealm` chỉ phù hợp khi Authenticator đã kiểm tra danh tính; dùng sai có thể gây bypass authentication.
-- Realm không tự bảo vệ URL: vẫn cần `security-constraint`, role mapping và kiểm tra quyền nghiệp vụ cho từng object.
-- Đổi password/role ở identity store không bảo đảm principal đã login được cập nhật ngay; phải quản lý cache/session/re-authentication.
-- Dùng cùng Realm không đồng nghĩa cùng SSO session; OIDC/JWT và identity federation cần cơ chế tích hợp riêng.
-- Hạn chế quyền Manager, quản lý secret, giám sát login và kiểm thử toàn bộ tình huống thành công/thất bại.
+- A **Realm** connects Tomcat container-managed security with identity and role sources; the **Authenticator** defines how credentials are collected from clients.
+- **Authentication** proves identity; **authorization** decides which actions that identity may perform.
+- Realms can sit at Engine, Host, or Context; child layers override inherited Realm configurations.
+- `UserDatabaseRealm` uses a `UserDatabase` resource, typically backed by `tomcat-users.xml`; `MemoryRealm` is simple but unsuitable for production.
+- `DataSourceRealm` queries accounts/roles in a database via a JNDI DataSource; distinguish global vs. local resources with `localDataSource`.
+- `JNDIRealm` looks up users/groups via LDAP; prefer bind authentication, TLS, and minimal search privileges.
+- `CredentialHandler` verifies stored password hashes; it does not encrypt DataSource, LDAP bind, or keystore passwords.
+- `CombinedRealm` tries multiple Realms in order; `LockOutRealm` adds failed-login limits, though it does not replace MFA/rate limiting.
+- `JAASRealm` is deprecated in Tomcat 11.0.29 and scheduled for removal in Tomcat 12; avoid choosing it for new systems.
+- `AuthenticatedUserRealm` fits only when the Authenticator has already verified identity; misuse can lead to authentication bypass.
+- Realms do not protect URLs by themselves: `security-constraint`, role mapping, and per-object business authorization are still needed.
+- Changing passwords/roles in the identity store does not guarantee already-logged-in principals update immediately; manage caching, sessions, and re-authentication.
+- Sharing a Realm does not mean sharing an SSO session; OIDC/JWT and identity federation require dedicated integration mechanisms.
+- Restrict Manager privileges, manage secrets, monitor logins, and test both success and failure scenarios.
 
-## Tài liệu tham chiếu
+## References
 
-Nội dung dựa trên các nguồn chính thức của **Apache Tomcat 11.0.29 (09/11/2026)** và Jakarta Servlet; đối chiếu ngày **28/11/2026**. Khi vận hành Tomcat 9/10 hoặc bản patch khác, đối chiếu tài liệu đúng nhánh vì class, thuộc tính và thuật toán có thể thay đổi.
+Content is based on official sources for **Apache Tomcat 11.0.29 (2026-11-09)** and Jakarta Servlet; reviewed **2026-11-28**. When operating Tomcat 9/10 or other patch releases, verify the documentation for your exact branch because classes, attributes, and algorithms may differ.
 
 - [Apache Tomcat 11 — Realm Configuration How-To](https://tomcat.apache.org/tomcat-11.0-doc/realm-howto.html)
 - [Apache Tomcat 11 — Realm Component Reference](https://tomcat.apache.org/tomcat-11.0-doc/config/realm.html)

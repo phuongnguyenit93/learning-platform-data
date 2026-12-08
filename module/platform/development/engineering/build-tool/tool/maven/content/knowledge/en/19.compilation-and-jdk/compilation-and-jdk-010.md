@@ -1,10 +1,10 @@
-# Biên dịch dự án JPMS với module-info.java bằng Maven
+# Compiling JPMS Projects with module-info.java Using Maven
 
-**JPMS (Java Platform Module System)** là hệ thống module được Java giới thiệu từ Java 9. Trong một dự án Java 17, ta có thể khai báo ranh giới module bằng tệp `module-info.java` và sử dụng Maven Compiler Plugin để biên dịch theo **module path** thay vì chỉ dựa vào classpath truyền thống.
+**JPMS (Java Platform Module System)** is the module system introduced in Java 9. In a Java 17 project, you can declare module boundaries with `module-info.java` and use the Maven Compiler Plugin to compile against the **module path** rather than relying solely on the traditional classpath.
 
-Một điểm thường gây nhầm lẫn: **module Maven** và **module JPMS** không đồng nghĩa. Maven module là một dự án con có `pom.xml` và thường được liệt kê trong `<modules>` của aggregator. JPMS module là một đơn vị do JVM/javac nhận diện bằng tên trong `module-info.java`, có quan hệ `requires` và các quy tắc `exports`, `opens`. Hai khái niệm có thể ánh xạ một-một trong dự án đơn giản, nhưng do hai hệ thống khác nhau quản lý.
+A common point of confusion: **Maven modules** and **JPMS modules** are not synonymous. A Maven module is a subproject with a `pom.xml`, typically listed in an aggregator's `<modules>`. A JPMS module is a unit recognized by the JVM/`javac` by the name in `module-info.java`, with `requires` edges and `exports`/`opens` rules. The two concepts can map one-to-one in simple projects, yet they are managed by two distinct systems.
 
-Ví dụ tối giản về module descriptor:
+Minimal example of a module descriptor:
 
 ```java
 module dev.training.catalog.cli {
@@ -12,7 +12,7 @@ module dev.training.catalog.cli {
 }
 ```
 
-Điều này có nghĩa module `dev.training.catalog.cli` **đọc** module `dev.training.catalog.core`. Muốn mã trong CLI sử dụng một class ở module Core, lớp đó còn phải thuộc **package được export** (và có access modifier phù hợp):
+This means module `dev.training.catalog.cli` **reads** module `dev.training.catalog.core`. For code in CLI to use a class in Core, that class must also belong to an **exported package** (and have a compatible access modifier):
 
 ```java
 module dev.training.catalog.core {
@@ -20,7 +20,7 @@ module dev.training.catalog.core {
 }
 ```
 
-Maven đồng thời cần biết nơi tìm artifact chứa module Core, ví dụ bằng dependency trong POM của CLI:
+Maven also needs to know where to find the artifact containing Core, for instance via a dependency in CLI's POM:
 
 ```xml
 <dependency>
@@ -30,22 +30,22 @@ Maven đồng thời cần biết nơi tìm artifact chứa module Core, ví d�
 </dependency>
 ```
 
-**Ba khai báo không thay thế nhau:** `<dependency>` giúp Maven giải quyết artifact; `requires` giúp JPMS thiết lập quan hệ đọc giữa module; `exports` cho phép mã ngoài module truy cập API trong package phù hợp.
+**Three non-interchangeable declarations:** `<dependency>` lets Maven resolve the artifact; `requires` establishes a JPMS readability edge between modules; `exports` allows code outside the module to access public APIs in that package.
 
-Bài này hướng dẫn xây dựng **hai Maven subprojects chứa hai JPMS named modules**, cấu hình biên dịch Java 17, build reactor, chạy bằng `java --module-path --module`, kiểm tra `module-info.class`, sửa lỗi liên quan module readability và package exports, và hiểu giới hạn khi kết hợp thư viện Java cũ.
+This lesson guides you through building **two Maven subprojects containing two JPMS named modules**, configuring Java 17 compilation, building the reactor, running with `java --module-path --module`, inspecting `module-info.class`, fixing module readability and package export errors, and understanding limitations when mixing older Java libraries.
 
-## 1. Ba lớp mô hình cần phân biệt
+## 1. Three model layers to distinguish
 
-| Tầng | Khái niệm | File / công cụ | Điều nó quyết định |
+| Layer | Concept | Files / tools | What it governs |
 | --- | --- | --- | --- |
-| Maven project | Artifact `groupId:artifactId:version` | `pom.xml`, Maven Resolver | Build, dependencies, version, plugin, repository. |
-| Maven reactor | Dự án nhiều module Maven | Parent `<modules>`, `-pl`, `-am` | Tập subprojects và thứ tự build theo quan hệ thực. |
-| JPMS | Java named module | `module-info.java`, `javac`, JVM | Tên module, readability, package accessibility và service binding. |
-| Java package | Namespace của class | `package x.y;` | Nhóm class; không tự tạo JPMS module. |
-| Java classpath | Cơ chế tìm class truyền thống | `-cp` / `--class-path` | Các class thường thuộc unnamed module khi chạy trên classpath. |
-| Java module path | Cơ chế quan sát named modules | `-p` / `--module-path` | Nơi javac/JVM tìm explicit hoặc automatic modules. |
+| Maven project | Artifact `groupId:artifactId:version` | `pom.xml`, Maven Resolver | Build, dependencies, versions, plugins, repositories. |
+| Maven reactor | Multi-module Maven project | Parent `<modules>`, `-pl`, `-am` | Subprojects and build order based on real relationships. |
+| JPMS | Java named module | `module-info.java`, `javac`, JVM | Module name, readability, package accessibility, and service binding. |
+| Java package | Class namespace | `package x.y;` | Groups classes; does not create a JPMS module itself. |
+| Java classpath | Traditional class lookup | `-cp` / `--class-path` | Classes generally join the unnamed module when run on classpath. |
+| Java module path | Named module resolution | `-p` / `--module-path` | Where `javac`/JVM locate explicit or automatic modules. |
 
-Ví dụ:
+Example:
 
 ```text
 Maven groupId:     dev.training.jpms
@@ -56,23 +56,23 @@ Java API package:  dev.training.catalog.api
 Java class:        dev.training.catalog.api.Greeting
 ```
 
-Những tên này được chọn sao cho dễ hiểu, nhưng **JPMS module name không được suy ra từ Maven artifactId bằng một quy tắc chung có thể tin cậy**. Với explicit module, tên chính thức được ghi trong `module-info.java`; với automatic module, tên có thể đến từ manifest hoặc được suy ra theo quy tắc từ tên JAR.
+These names were chosen for clarity, yet **a JPMS module name cannot be reliably inferred from a Maven `artifactId` by any universal rule**. For explicit modules, the official name appears in `module-info.java`; for automatic modules, the name may come from the manifest or be derived from the JAR filename.
 
-### Tại sao cần module-info.java?
+### Why use `module-info.java`?
 
-Khi code chỉ dùng classpath, việc giữ một JAR trên classpath thường khiến các `public` class/package của JAR dễ được truy cập bởi những JAR khác. Với JPMS, **module descriptor** cung cấp hàng rào API: module chỉ đọc những modules phù hợp, và các package không được `exports` không tự trở thành API bên ngoài, ngay cả khi trong đó có class `public`.
+When code only uses the classpath, placing a JAR on the classpath exposes its `public` classes and packages to any other JAR. With JPMS, a **module descriptor** enforces an API boundary: a module reads only declared modules, and unexported packages never become external APIs even if they contain `public` classes.
 
-JPMS không thay thế access modifiers của Java. Nếu class là package-private, việc package được export cũng không làm class đó thành public. Muốn class được sử dụng từ module khác, phải thỏa cả **module readability, package export và Java visibility**.
+JPMS does not replace Java access modifiers. If a class is package-private, exporting its package still does not make the class public. To use a class from another module, **module readability, package export, and Java visibility** must all be satisfied.
 
-## 2. Tệp module-info.java nằm ở đâu?
+## 2. Where does `module-info.java` live?
 
-Với cấu trúc Maven tiêu chuẩn, đặt file ở:
+In the standard Maven layout, place the file at:
 
 ```text
 src/main/java/module-info.java
 ```
 
-File phải nằm **ngay tại source root** của module tương ứng, không nằm trong thư mục package `dev/training/...`. Nó khai báo đúng một Java module:
+The file must sit **directly at the module's source root**, not inside a package directory like `dev/training/...`. It declares one Java module:
 
 ```java
 module dev.training.catalog.core {
@@ -80,9 +80,9 @@ module dev.training.catalog.core {
 }
 ```
 
-Tệp này không khai báo `package`, không chứa `public class Main` và không thay thế các class Java thông thường. Khi compile, `javac` tạo `module-info.class`; Maven JAR Plugin sẽ đóng gói class descriptor đó vào JAR module.
+This file has no `package` declaration, contains no `public class Main`, and does not replace normal Java classes. When compiled, `javac` produces `module-info.class`; Maven JAR Plugin packages that descriptor class into the module's JAR.
 
-Một cấu trúc tương ứng:
+Corresponding layout:
 
 ```text
 catalog-core/
@@ -93,11 +93,11 @@ catalog-core/
         └── Greeting.java
 ```
 
-Nếu vô tình đặt `module-info.java` vào `src/test/java`, bạn đang tác động tới **test compilation**, không tự làm main artifact thành module JPMS. Nếu bỏ file khỏi cả main source và generated bytecode, JAR sẽ không còn explicit module descriptor trong main artifact.
+If you accidentally place `module-info.java` in `src/test/java`, you affect **test compilation**, not turning the main artifact into a JPMS module. If you omit it from both main sources and generated bytecode, the JAR lacks an explicit module descriptor in the main artifact.
 
-## 3. Các directive quan trọng của module-info.java
+## 3. Key directives in `module-info.java`
 
-Một module descriptor có thể khai báo:
+A module descriptor may declare:
 
 ```java
 module dev.training.example {
@@ -116,54 +116,54 @@ module dev.training.example {
 }
 ```
 
-**Đây là một đoạn minh họa cú pháp, không phải file chạy được độc lập**: các modules, packages và classes giả định trong ví dụ phải có thật mới compile thành công. Các directive có vai trò:
+**This is a syntax illustration, not a standalone compilable file**: the hypothetical modules, packages, and classes must actually exist to compile. Roles of each directive:
 
-| Directive | Ý nghĩa |
+| Directive | Meaning |
 | --- | --- |
-| `requires m;` | Module hiện tại đọc module `m` (và cần module đó được quan sát/resolve theo quy tắc JPMS). |
-| `requires transitive m;` | Module khác đọc module hiện tại cũng có thể đọc `m` theo quy tắc transitive readability. |
-| `requires static m;` | Bắt buộc để compile, nhưng sự hiện diện của `m` ở runtime là tùy chọn theo module resolution; code sử dụng nó vẫn có thể lỗi nếu thiếu. |
-| `exports p;` | Cho phép modules khác truy cập `public` types trong package `p` nếu có readability. |
-| `exports p to a,b;` | Qualified export, chỉ cho modules `a` và `b` được truy cập. |
-| `opens p;` | Mở package để hỗ trợ deep reflection ở runtime; **không cấp quyền import/compile** tương tự `exports`. |
-| `opens p to framework;` | Chỉ mở package cho module được chỉ định, hữu ích cho thư viện reflection. |
-| `uses ServiceType;` | Module dùng service qua cơ chế JPMS `ServiceLoader`. |
-| `provides ServiceType with Impl;` | Module cung cấp implementation service. |
+| `requires m;` | Current module reads module `m` (which must be observable/resolved per JPMS rules). |
+| `requires transitive m;` | Modules reading the current module also read `m` via transitive readability. |
+| `requires static m;` | Required at compile time, optional at runtime during module resolution; code calling it can still fail if absent. |
+| `exports p;` | Allows other modules with readability to access `public` types in package `p`. |
+| `exports p to a,b;` | Qualified export, granting access only to modules `a` and `b`. |
+| `opens p;` | Opens package for deep reflection at runtime; **does not grant compile-time import access** like `exports`. |
+| `opens p to framework;` | Opens package only to the named module, useful for reflection-based frameworks. |
+| `uses ServiceType;` | Module consumes a service via JPMS `ServiceLoader`. |
+| `provides ServiceType with Impl;` | Module provides a service implementation. |
 
-Module luôn đọc `java.base` một cách **ngầm định**, vì vậy các ví dụ Java đơn giản không cần thêm `requires java.base;`. Nếu dùng API logging của JDK, ví dụ `java.util.logging`, module thường cần `requires java.logging;`.
+Every module **implicitly** reads `java.base`, so simple Java examples do not need `requires java.base;`. When using other JDK modules such as `java.util.logging`, the module normally needs `requires java.logging;`.
 
-### 3.1. Readability và accessibility là hai điều kiện khác nhau
+### 3.1. Readability and accessibility are two distinct conditions
 
-Giả sử CLI có `requires dev.training.catalog.core;`. Điều này tạo **readability edge** tới Core. Nếu package `dev.training.catalog.internal` không được export, CLI **không thể import** một `public` class trong package nội bộ đó qua JPMS thông thường.
+Suppose CLI has `requires dev.training.catalog.core;`. This creates a **readability edge** to Core. If `dev.training.catalog.internal` is not exported, CLI **cannot import** a `public` class from that internal package via normal JPMS rules.
 
-Ngược lại, nếu Core có `exports dev.training.catalog.api;` nhưng CLI không có `requires dev.training.catalog.core;`, CLI có thể vẫn không đọc được module Core. Để sử dụng API bình thường, **cả hai vế phải đúng**.
+Conversely, if Core declares `exports dev.training.catalog.api;` while CLI lacks `requires dev.training.catalog.core;`, CLI still cannot read Core. To use the API normally, **both sides must be configured**.
 
-### 3.2. `opens` không phải `exports`
+### 3.2. `opens` is not `exports`
 
-`exports` cung cấp access ở compile/run time tới các public/protected types và members thích hợp; `opens` cho phép reflective access sâu hơn ở runtime. Một framework JSON/ORM có thể cần reflection vào constructor/field không public và vì vậy cần `opens`, nhưng bạn không nên viết `open module` hoặc `--add-opens` trên toàn bộ ứng dụng chỉ vì một lỗi chưa xác định.
+`exports` grants compile-time and runtime access to public/protected types and members; `opens` enables deep reflective access at runtime. A JSON/ORM framework may need reflection on non-public constructors/fields and thus require `opens`, yet you should avoid declaring `open module` or `--add-opens` across the entire application merely to silence an undiagnosed error.
 
-Ưu tiên **mở đúng package cho đúng module** và kiểm tra tài liệu của framework. `opens` cũng không tự làm một package trở thành API để import từ module khác.
+Prefer **opening the exact package to the exact framework module** and reading the framework's docs. `opens` also never turns a package into a compile-time API for another module to import.
 
-### 3.3. `requires transitive` không phải “Maven transitive dependency”
+### 3.3. `requires transitive` is not a "Maven transitive dependency"
 
-Maven tự thu thập dependency bắc cầu qua các POM. JPMS `requires transitive` định nghĩa **module readability** khi module khách hàng đọc module hiện tại. Một artifact có thể xuất hiện trong Maven dependency tree nhưng vẫn không thể dùng API của nó trong named module nếu thiếu readability phù hợp.
+Maven collects transitive dependencies across POMs. JPMS `requires transitive` defines **module readability** when downstream modules read the current module. An artifact can appear in the Maven dependency tree and still be unusable from a named module if readability is missing.
 
-Ví dụ:
-- Maven: app -> facade -> API, app có thể nhận API JAR bắc cầu.
-- JPMS: app `requires facade;` và facade `requires transitive api;` cho phép app đọc module API.
-- Nếu facade chỉ `requires api;`, app không tự được readability tới API. App có thể cần `requires api;` trực tiếp.
+For example:
+- Maven: `app -> facade -> API`, so `app` receives the `API` JAR transitively.
+- JPMS: `app` has `requires facade;` and `facade` has `requires transitive api;`, letting `app` read `api`.
+- If `facade` only uses `requires api;`, `app` does not automatically gain readability to `api` and may need `requires api;` directly.
 
-## 4. Maven Compiler Plugin biên dịch JPMS như thế nào?
+## 4. How does Maven Compiler Plugin compile JPMS?
 
-Từ Java 9, `javac` hỗ trợ:
-- `--release` để chọn ngữ nghĩa API/bytecode Java mục tiêu.
-- `--module-path` hoặc `-p` để tìm modules.
-- `--module` hoặc các tùy chọn modular compilation tùy ngữ cảnh.
-- `--class-path` hoặc `-cp` cho kiểu compile truyền thống.
+Since Java 9, `javac` supports:
+- `--release` to select target Java API/bytecode semantics.
+- `--module-path` or `-p` to locate modules.
+- `--module` or related modular compilation options depending on context.
+- `--class-path` or `-cp` for traditional compilation.
 
-Maven Compiler Plugin 3.14.1 hỗ trợ `useModulePath` (mặc định `true` trong cấu hình hỗ trợ) và có thể sử dụng module path khi **đích Java 9+ và `module-info.java`/`module-info.class` xuất hiện**. Với lab Java 17 chuẩn, không cần đưa `--module-path` thủ công vào `compilerArgs`: Maven giải quyết dependency từ POM và chuyển chúng cho compiler theo cơ chế plugin.
+Maven Compiler Plugin 3.14.1 supports `useModulePath` (defaulting to `true` in supporting configurations) and uses the module path when **targeting Java 9+ and `module-info.java`/`module-info.class` is present**. For standard Java 17 labs, do not pass `--module-path` manually in `compilerArgs`: Maven resolves POM dependencies and passes them to the compiler via plugin logic.
 
-Cấu hình quan trọng:
+Key configuration:
 
 ```xml
 <properties>
@@ -182,13 +182,13 @@ Cấu hình quan trọng:
 </build>
 ```
 
-Đây là đoạn POM, không phải file độc lập. `maven.compiler.release` tương ứng tùy chọn `javac --release 17`. Điều này khác với chỉ thiết lập `<source>17</source>` và `<target>17</target>`: `--release` còn lựa chọn tập API JDK mục tiêu được hỗ trợ.
+This is a POM snippet, not a standalone file. `maven.compiler.release` maps to `javac --release 17`. That differs from setting only `<source>17</source>` and `<target>17</target>`: `--release` also restricts the targeted JDK API set.
 
-**Máy chạy Maven phải có JDK với `javac` hỗ trợ release 17**, ví dụ JDK 17 trở lên còn hỗ trợ `--release 17`. Nếu Maven chạy bằng JRE hoặc JDK quá cũ, `pom.xml` không thể tự tạo một compiler mới. Dùng `mvn -version` và `javac -version` để đối chiếu; Maven Toolchains có thể cấu hình JDK build khác khi thật sự cần.
+**The machine running Maven must have a JDK whose `javac` supports release 17**, such as JDK 17 or newer supporting `--release 17`. If Maven runs on a JRE or an overly old JDK, `pom.xml` cannot conjure a newer compiler. Run `mvn -version` and `javac -version` to compare; Maven Toolchains can pick a different build JDK when genuinely needed.
 
-### 4.1. Nếu `useModulePath=false` thì sao?
+### 4.1. What happens if `useModulePath=false`?
 
-Với Maven Compiler Plugin hỗ trợ tham số này:
+In a Maven Compiler Plugin version supporting this parameter:
 
 ```xml
 <configuration>
@@ -196,27 +196,27 @@ Với Maven Compiler Plugin hỗ trợ tham số này:
 </configuration>
 ```
 
-bắt plugin luôn dùng classpath theo cấu hình parameter. Đối với project có `module-info.java` và `requires` tên module, điều này có thể gây lỗi “module not found” hoặc lỗi liên quan visibility vì modular sources cần môi trường compile thích hợp. **Không dùng tắt module path để chữa một lỗi JPMS mà chưa hiểu nguyên nhân**. Trong dự án JPMS chuẩn, giữ mặc định phù hợp thường đơn giản hơn.
+forces the plugin to use the classpath instead. For projects with `module-info.java` and `requires` module names, this can trigger "module not found" or visibility errors because modular sources require a modular compilation environment. **Do not disable the module path as a blind workaround for a JPMS error without understanding the root cause.** In standard JPMS projects, keeping the default is far simpler.
 
-### 4.2. Compile goal và lifecycle
+### 4.2. Compile goal and lifecycle
 
-Với packaging `jar`, goal `compiler:compile` được bind vào phase `compile` và `compiler:testCompile` vào `test-compile`. Vì vậy:
+With `jar` packaging, `compiler:compile` binds to `compile` and `compiler:testCompile` binds to `test-compile`. Therefore:
 
 ```bash
 mvn compile
 ```
 
-gọi các goal cần thiết của lifecycle tới `compile`; không phải cùng nghĩa với việc chỉ gọi riêng `mvn compiler:compile`.
+executes all lifecycle goals up to `compile`; it is not equivalent to invoking `mvn compiler:compile` directly.
 
-Khi chạy Maven reactor nhiều module, Maven có thể sắp xếp thứ tự dự án theo các **artifact dependency edges** được khai báo thực sự, chứ không chỉ dựa vào thứ tự dòng `<module>`. Đây là điểm thiết yếu cho lab 2 module dưới đây.
+In a multi-module Maven reactor, Maven orders subprojects by **actual declared artifact dependencies**, not merely `<module>` listing order. That is essential for the two-module lab below.
 
-## 5. Lab Java 17: hai Maven modules, hai JPMS named modules
+## 5. Java 17 lab: two Maven modules, two JPMS named modules
 
-Ta tạo:
-1. `catalog-core`: một Maven subproject có JPMS module `dev.training.catalog.core`, export package `dev.training.catalog.api`.
-2. `catalog-cli`: một Maven subproject có JPMS module `dev.training.catalog.cli`, `requires` module Core và gọi API của Core.
+We will create:
+1. `catalog-core`: a Maven subproject containing JPMS module `dev.training.catalog.core`, exporting `dev.training.catalog.api`.
+2. `catalog-cli`: a Maven subproject containing JPMS module `dev.training.catalog.cli`, which `requires` Core and calls Core's API.
 
-**Sơ đồ hai loại quan hệ song song:**
+**Parallel diagram of the two relationship types:**
 
 ```text
 Maven reactor:
@@ -224,7 +224,7 @@ Maven reactor:
   ├── catalog-core  (dev.training.jpms:catalog-core:1.0.0)
   └── catalog-cli   (dev.training.jpms:catalog-cli:1.0.0)
          |
-         +---- dependency Maven ----> catalog-core
+         +---- Maven dependency ----> catalog-core
 
 JPMS runtime:
   dev.training.catalog.cli
@@ -234,9 +234,9 @@ JPMS runtime:
                                           +---- exports dev.training.catalog.api
 ```
 
-Hai subprojects được gộp bởi Maven aggregator nhưng mỗi subproject có **POM** riêng và **module descriptor** riêng. Lab không yêu cầu thư viện Java bên ngoài, chỉ dùng JDK17 và Maven plugins chuẩn.
+Both subprojects are aggregated by Maven, yet each has its own **POM** and its own **module descriptor**. The lab requires no external Java libraries, using only JDK 17 and standard Maven plugins.
 
-### 5.1. Cây thư mục đầy đủ
+### 5.1. Complete directory tree
 
 ```text
 jpms-lab/
@@ -255,9 +255,9 @@ jpms-lab/
             └── Main.java
 ```
 
-Hãy tạo đúng các tệp được trình bày trong những mục sau. Trong Java, thư mục source code phải tương ứng với khai báo `package`, và `module-info.java` không nằm dưới package.
+Create the exact files shown in the sections below. In Java, source directories must match `package` declarations, while `module-info.java` sits outside any package.
 
-Linux/macOS, từ thư mục làm việc muốn tạo dự án:
+On Linux/macOS, from your workspace directory:
 
 ```bash
 mkdir -p jpms-lab/catalog-core/src/main/java/dev/training/catalog/api
@@ -317,14 +317,14 @@ Set-Location jpms-lab
 </project>
 ```
 
-Giải thích:
-- `packaging=pom` dành cho parent/aggregator, không tạo một application JAR cho root.
-- `<modules>` liệt kê hai Maven subprojects cần đưa vào reactor khi chạy từ root.
-- `maven.compiler.release=17` được các child projects kế thừa qua `<parent>`.
-- `pluginManagement` quản lý version của Compiler/JAR Plugin khi chúng được dùng qua lifecycle mặc định ở child `jar` projects. Nó **không tự bind một goal mới tùy ý**.
-- Parent không đưa `catalog-core` vào classpath CLI chỉ vì đã liệt kê nó trong `<modules>`. CLI vẫn phải có `<dependency>`.
+Explanation:
+- `packaging=pom` is for a parent/aggregator and produces no application JAR at the root.
+- `<modules>` lists the two Maven subprojects included in the reactor when built from the root.
+- `maven.compiler.release=17` is inherited by child projects via `<parent>`.
+- `pluginManagement` manages Compiler/JAR Plugin versions when used by child `jar` lifecycles. It **does not bind arbitrary new goals by itself**.
+- The parent does not put `catalog-core` on CLI's classpath just by listing it in `<modules>`. CLI still requires a `<dependency>`.
 
-### 5.3. POM của Core: `catalog-core/pom.xml`
+### 5.3. Core POM: `catalog-core/pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -346,9 +346,9 @@ Giải thích:
 </project>
 ```
 
-Maven coordinates của project là `dev.training.jpms:catalog-core:1.0.0`. `groupId` và `version` được kế thừa từ parent; `artifactId` riêng là `catalog-core`.
+The Maven coordinates are `dev.training.jpms:catalog-core:1.0.0`. `groupId` and `version` come from the parent; `artifactId` is `catalog-core`.
 
-**Tệp `catalog-core/src/main/java/module-info.java`:**
+**File `catalog-core/src/main/java/module-info.java`:**
 
 ```java
 module dev.training.catalog.core {
@@ -356,9 +356,9 @@ module dev.training.catalog.core {
 }
 ```
 
-Core khai báo JPMS module tên `dev.training.catalog.core` và xuất public API package `dev.training.catalog.api`.
+Core declares JPMS module `dev.training.catalog.core` and exports its public API package `dev.training.catalog.api`.
 
-**Tệp `catalog-core/src/main/java/dev/training/catalog/api/Greeting.java`:**
+**File `catalog-core/src/main/java/dev/training/catalog/api/Greeting.java`:**
 
 ```java
 package dev.training.catalog.api;
@@ -374,9 +374,9 @@ public final class Greeting {
 }
 ```
 
-Class là `public` và nằm trong package đã export. Phương thức `message()` trả về String cố định theo tham số, không phụ thuộc timestamp, locale hay network.
+The class is `public` and sits in the exported package. `message()` returns a deterministic `String` based solely on its argument, with no dependency on timestamps, locale, or network.
 
-### 5.4. POM của CLI: `catalog-cli/pom.xml`
+### 5.4. CLI POM: `catalog-cli/pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -406,11 +406,11 @@ Class là `public` và nằm trong package đã export. Phương thức `message
 </project>
 ```
 
-**Maven dependency** của CLI tới Core là **trực tiếp** và dùng `compile` scope mặc định. Điều này giúp reactor biết Core cần build trước CLI và giúp Compiler Plugin tìm artifact Core.
+CLI's **Maven dependency** on Core is **direct** using the default `compile` scope. This informs the reactor to build Core before CLI and lets Compiler Plugin supply the Core artifact.
 
-Dùng `${project.version}` ở đây phù hợp vì hai child projects kế thừa **cùng phiên bản 1.0.0**. Nếu tổ chức version mỗi module độc lập, không áp dụng biểu thức này một cách máy móc.
+Using `${project.version}` works here because both child projects inherit **the same version `1.0.0`**. If modules version independently, do not apply this expression blindly.
 
-**Tệp `catalog-cli/src/main/java/module-info.java`:**
+**File `catalog-cli/src/main/java/module-info.java`:**
 
 ```java
 module dev.training.catalog.cli {
@@ -418,9 +418,9 @@ module dev.training.catalog.cli {
 }
 ```
 
-`requires` phải dùng **tên JPMS module `dev.training.catalog.core`**, không dùng Maven `artifactId=catalog-core` hoặc tọa độ `dev.training.jpms:catalog-core`.
+`requires` must specify the **JPMS module name `dev.training.catalog.core`**, never Maven's `artifactId=catalog-core` or coordinates `dev.training.jpms:catalog-core`.
 
-**Tệp `catalog-cli/src/main/java/dev/training/catalog/cli/Main.java`:**
+**File `catalog-cli/src/main/java/dev/training/catalog/cli/Main.java`:**
 
 ```java
 package dev.training.catalog.cli;
@@ -438,59 +438,59 @@ public final class Main {
 }
 ```
 
-CLI có main class ở package của chính module CLI, gọi public API của Core. CLI **không cần export** package `dev.training.catalog.cli` để Java launcher gọi main class bằng cú pháp `--module module/mainclass`.
+CLI places its main class in its own package and calls Core's public API. CLI **does not need to export** `dev.training.catalog.cli` for the Java launcher to invoke its main class via `--module module/mainclass`.
 
-## 6. Biên dịch toàn reactor bằng Maven
+## 6. Compiling the full reactor with Maven
 
-Đứng tại thư mục `jpms-lab`:
+From the `jpms-lab` directory:
 
 ```bash
 mvn -version
 mvn -B -ntp clean package
 ```
 
-Yêu cầu máy có JDK 17+ và Maven tương thích với các plugin được ghim. Lần chạy đầu Maven có thể tải Maven Compiler Plugin, Maven JAR Plugin và dependencies của chúng; không cần tải thư viện ứng dụng bên thứ ba cho lab.
+The machine needs JDK 17+ and a Maven version compatible with the pinned plugins. On the first run, Maven may download Compiler Plugin, JAR Plugin, and their dependencies; no third-party application libraries are needed for the lab.
 
-Quy trình được kỳ vọng:
-1. Maven đọc root POM, thu thập `catalog-core` và `catalog-cli`.
-2. Nhờ dependency POM, reactor biết CLI cần artifact Core.
-3. Compiler Plugin biên dịch Core, phát sinh `module-info.class` và `Greeting.class`.
-4. JAR Plugin đóng gói Core thành `catalog-core-1.0.0.jar`.
-5. CLI được biên dịch với module Core khả dụng trên module path; javac kiểm tra `requires` và `exports`.
-6. JAR Plugin đóng gói CLI thành `catalog-cli-1.0.0.jar`.
+Expected flow:
+1. Maven reads the root POM and discovers `catalog-core` and `catalog-cli`.
+2. From the POM dependency, the reactor sees CLI depends on Core.
+3. Compiler Plugin compiles Core, emitting `module-info.class` and `Greeting.class`.
+4. JAR Plugin packages Core into `catalog-core-1.0.0.jar`.
+5. CLI compiles with the Core module on the module path; `javac` checks `requires` and `exports`.
+6. JAR Plugin packages CLI into `catalog-cli-1.0.0.jar`.
 
-Đầu ra dự kiến:
+Expected outputs:
 
 ```text
 catalog-core/target/catalog-core-1.0.0.jar
 catalog-cli/target/catalog-cli-1.0.0.jar
 ```
 
-Maven log thực tế có thêm các phase, plugin goal headers và `BUILD SUCCESS` nếu mọi bước hoàn thành. **Không dùng đoạn mô tả này làm toàn bộ stdout chính xác**; thứ tự log và thời gian phụ thuộc môi trường.
+Actual Maven logs include phase headers, plugin goal headers, and `BUILD SUCCESS` on completion. **Do not treat this summary as exact verbatim stdout**; log order and timings depend on the environment.
 
-### 6.1. Vì sao build ở root quan trọng?
+### 6.1. Why does building from the root matter?
 
-Nếu bạn chạy:
+If you run:
 
 ```bash
 mvn -f catalog-cli/pom.xml package
 ```
 
-trước khi `catalog-core:1.0.0` đã có trong local/remote Maven repository phù hợp, Maven có thể báo **Could not resolve dependencies**. POM của CLI có dependency đến Core, nhưng Maven invocation chỉ đọc POM CLI nên không tự gom reactor root khi bạn dùng `-f` như vậy.
+before `catalog-core:1.0.0` is installed/published in an accessible Maven repository, Maven reports **Could not resolve dependencies**. CLI's POM declares a dependency on Core, yet passing `-f` to a child POM skips the root reactor.
 
-Chạy từ root:
+Running from root:
 
 ```bash
 mvn -pl :catalog-cli -am clean package
 ```
 
-có thể chọn CLI cùng upstream reactor project mà CLI cần (Core), nhờ `-pl` (*projects list*) và `-am` (*also make*). Đây là cách build từng phần trong một reactor mà vẫn bảo đảm dependencies module nội bộ được cung cấp.
+selects CLI plus any required upstream reactor projects (Core) via `-pl` (*projects list*) and `-am` (*also make*). This builds a subset of a reactor while still supplying internal module dependencies.
 
-`<modules>` là quan hệ aggregation; `<dependency>` mới là quan hệ artifact dependency. Nếu bỏ dependency CLI -> Core, reactor không thể suy ra classpath Java đúng chỉ từ việc cả hai được liệt kê trong root.
+`<modules>` represents aggregation; `<dependency>` represents artifact dependency. Without the CLI-to-Core dependency, the reactor cannot infer Java classpaths merely from both appearing in the root POM.
 
-## 7. Chạy ứng dụng bằng JPMS module path
+## 7. Running the application via the JPMS module path
 
-Sau khi `mvn clean package` thành công và đứng tại **jpms-lab**, dùng Java launcher với cả hai JAR.
+After `mvn clean package` succeeds, from **`jpms-lab`**, invoke the Java launcher with both JARs.
 
 **Linux/macOS:**
 
@@ -504,68 +504,68 @@ java --module-path "catalog-core/target/catalog-core-1.0.0.jar:catalog-cli/targe
 java --module-path "catalog-core\target\catalog-core-1.0.0.jar;catalog-cli\target\catalog-cli-1.0.0.jar" --module dev.training.catalog.cli/dev.training.catalog.cli.Main
 ```
 
-**Stdout chính xác của chương trình Java:**
+**Exact stdout of the Java program:**
 
 ```text
 Hello, Maven from JPMS!
 ```
 
-Các thành phần lệnh:
-- `--module-path` hoặc `-p` cho JVM biết nơi tìm các module JAR.
-- Linux/macOS phân tách entries trên path bằng `:`, Windows bằng `;`.
-- `--module` hoặc `-m` chọn **module main** và có thể chỉ định `/fully.qualified.MainClass`.
-- `dev.training.catalog.cli/dev.training.catalog.cli.Main` gồm tên module trước dấu `/` và main class sau dấu `/`.
-- VM giải quyết `dev.training.catalog.cli` và dependency `requires dev.training.catalog.core` từ module path trước khi thực thi.
+Command components:
+- `--module-path` or `-p` tells the JVM where to find module JARs.
+- Linux/macOS separates path entries with `:`, Windows with `;`.
+- `--module` or `-m` selects the **main module** and optionally `/fully.qualified.MainClass`.
+- `dev.training.catalog.cli/dev.training.catalog.cli.Main` combines the module name before `/` and the main class after `/`.
+- The VM resolves `dev.training.catalog.cli` and its `requires dev.training.catalog.core` dependency from the module path before execution.
 
-Trong lab, không cần `--class-path` cho hai JAR này vì cả hai có explicit module descriptor. Đừng dùng `java -jar catalog-cli/target/catalog-cli-1.0.0.jar` rồi kết luận JPMS lỗi: JAR mặc định có thể thiếu manifest `Main-Class` và không tự chứa JAR Core.
+In this lab, `--class-path` is unnecessary because both JARs carry explicit module descriptors. Do not run `java -jar catalog-cli/target/catalog-cli-1.0.0.jar` and conclude JPMS is broken: the default JAR lacks a `Main-Class` manifest attribute and does not bundle the Core JAR.
 
-### 7.1. Tại sao runtime cần cả hai JAR?
+### 7.1. Why does the runtime need both JARs?
 
-Maven đã giúp compile project và tạo hai artifacts, nhưng **Maven JAR Plugin mặc định không gộp dependencies thành một fat JAR**. Nếu deploy chỉ CLI JAR mà không cấp Core JAR trên module path, JVM không thể thỏa `requires dev.training.catalog.core` và khởi động modular app sẽ thất bại.
+Maven compiled the project and built two artifacts, yet **Maven JAR Plugin does not merge dependencies into a fat JAR by default**. Deploying only the CLI JAR without Core on the module path leaves `requires dev.training.catalog.core` unsatisfied and prevents the modular app from starting.
 
-Một cách đóng gói phân phối nghiêm túc cần cấu hình launcher, module path, image/container hoặc `jlink` theo nhu cầu. `mvn package` không có nghĩa tạo sẵn một JVM runtime image đủ mọi module.
+Production distribution requires configuring a launcher, module path, runtime image/container, or `jlink` as appropriate. `mvn package` does not automatically create a self-contained JVM runtime image.
 
-### 7.2. Tại sao classpath truyền thống không thể thay thế tất cả?
+### 7.2. Why can't traditional classpath replace everything?
 
-Trong một ứng dụng có `module-info.class`, chạy trên classpath có thể khiến code được xử lý theo unnamed-module classpath semantics thay vì named-module semantics mong muốn. Nếu mục tiêu là **kiểm chứng JPMS**, phải chạy trên module path như ví dụ.
+In an application carrying `module-info.class`, running on the classpath causes classes to load under unnamed-module classpath semantics rather than named-module semantics. If your goal is **verifying JPMS**, execute on the module path as shown.
 
-Classpath có thể được dùng để hỗ trợ migration từng phần, nhưng không nên kết luận ứng dụng đã kiểm tra được `requires/exports/opens` chỉ vì `java -cp` chạy được.
+The classpath can assist gradual migration, yet you should never claim an app has validated `requires`/`exports`/`opens` merely because `java -cp` ran.
 
-## 8. Kiểm tra JAR có module-info.class hay chưa
+## 8. Checking whether a JAR contains `module-info.class`
 
-Dùng công cụ JDK `jar`.
+Use the JDK's `jar` tool.
 
-Đứng tại `jpms-lab`:
+From `jpms-lab`:
 
 ```bash
 jar --list --file catalog-core/target/catalog-core-1.0.0.jar
 jar --list --file catalog-cli/target/catalog-cli-1.0.0.jar
 ```
 
-Trong danh sách entries của mỗi JAR, tìm:
+In each JAR's entry list, look for:
 
 ```text
 module-info.class
 ```
 
-Với Core JAR, bạn cũng phải thấy `dev/training/catalog/api/Greeting.class`; với CLI JAR có `dev/training/catalog/cli/Main.class`. Thứ tự và các entries manifest có thể khác theo plugin/JDK.
+In Core JAR you will also see `dev/training/catalog/api/Greeting.class`; in CLI JAR, `dev/training/catalog/cli/Main.class`. Ordering and manifest entries vary by plugin/JDK version.
 
-### 8.1. Mô tả module được đóng gói
+### 8.1. Describing the packaged module
 
-Dùng:
+Run:
 
 ```bash
 jar --describe-module --file catalog-core/target/catalog-core-1.0.0.jar
 jar --describe-module --file catalog-cli/target/catalog-cli-1.0.0.jar
 ```
 
-Đầu ra sẽ thể hiện thông tin module thật, như:
-- Core: tên `dev.training.catalog.core` và export `dev.training.catalog.api`.
-- CLI: tên `dev.training.catalog.cli` và requires `dev.training.catalog.core`.
+The output displays real module metadata:
+- Core: name `dev.training.catalog.core` and `exports dev.training.catalog.api`.
+- CLI: name `dev.training.catalog.cli` and `requires dev.training.catalog.core`.
 
-Không giả định toàn bộ text/order của `jar --describe-module` giống nhau ở mọi JDK. Nếu một JAR không có `module-info.class`, `jar --describe-module` có thể mô tả **derived automatic module** thay vì explicit module; hãy đọc dấu hiệu đó cẩn thận.
+Do not assume identical formatting or ordering of `jar --describe-module` across JDKs. If a JAR lacks `module-info.class`, `jar --describe-module` describes a **derived automatic module** rather than an explicit module; read that indicator carefully.
 
-### 8.2. Dùng Java launcher xem modules
+### 8.2. Inspecting modules with the Java launcher
 
 **Linux/macOS:**
 
@@ -579,36 +579,36 @@ java --module-path "catalog-core/target/catalog-core-1.0.0.jar:catalog-cli/targe
 java --module-path "catalog-core\target\catalog-core-1.0.0.jar;catalog-cli\target\catalog-cli-1.0.0.jar" --describe-module dev.training.catalog.core
 ```
 
-Lệnh mô tả có thể giúp xác nhận module descriptor thực tế đã được JVM nhìn thấy. Nếu không thể tìm module, kiểm tra đường dẫn JAR, tên module, quá trình package và có descriptor thật trong JAR hay không.
+This command confirms the module descriptor as seen by the JVM. If the module cannot be found, verify JAR paths, module names, packaging, and whether the descriptor exists in the JAR.
 
-**Mẹo chẩn đoán:** có thể dùng `java --validate-modules` với module path phù hợp để phát hiện một số vấn đề module path trước khi khởi chạy. Nhưng không coi nó là kiểm thử đầy đủ tính tương thích hoặc quyền reflective access của framework.
+**Diagnostic tip:** `java --validate-modules` with the module path can catch certain module-path issues before startup. However, do not treat it as a complete test of framework compatibility or reflective access.
 
-## 9. Thử lỗi có kiểm soát: thiếu requires
+## 9. Controlled error experiment: missing `requires`
 
-Sau khi lab chạy đúng, hãy **thử trên một bản sao để học**, không sửa mất source đang sử dụng nếu cần build ổn định.
+After the lab works cleanly, **experiment on a copy for learning**, without breaking sources you need to keep stable.
 
-Trong `catalog-cli/src/main/java/module-info.java`, thay nội dung bằng:
+In `catalog-cli/src/main/java/module-info.java`, replace the contents with:
 
 ```java
 module dev.training.catalog.cli {
 }
 ```
 
-Sau đó chạy:
+Then run:
 
 ```bash
 mvn -B -ntp clean compile
 ```
 
-Vì `Main.java` có:
+Because `Main.java` has:
 
 ```java
 import dev.training.catalog.api.Greeting;
 ```
 
-mà module CLI không `requires dev.training.catalog.core`, `javac` có thể báo lỗi kiểu “package ... is not visible” hoặc “module ... does not read ...”. **Nội dung lỗi chính xác phụ thuộc compiler và phiên bản JDK**; trọng tâm là **thiếu readability** chứ không phải thiếu Maven dependency.
+while CLI does not `requires dev.training.catalog.core`, `javac` reports an error like `"package ... is not visible"` or `"module ... does not read ..."`. **Exact wording depends on the compiler and JDK version**; the core issue is **missing readability**, not a missing Maven dependency.
 
-Khôi phục:
+Restore:
 
 ```java
 module dev.training.catalog.cli {
@@ -616,18 +616,18 @@ module dev.training.catalog.cli {
 }
 ```
 
-Nếu bỏ Maven `<dependency>` trong POM nhưng giữ `requires`, lỗi có thể thành “module not found: dev.training.catalog.core” vì Maven không cung cấp artifact Core cho compiler. Hai lỗi thể hiện **hai tầng cấu hình khác nhau**.
+If you remove the Maven `<dependency>` from the POM while keeping `requires`, the error changes to `"module not found: dev.training.catalog.core"` because Maven no longer supplies the Core artifact to the compiler. These two errors reflect **two different configuration layers**.
 
-## 10. Thử lỗi có kiểm soát: package không được export
+## 10. Controlled error experiment: unexported package
 
-Trong `catalog-core/src/main/java/module-info.java`, đổi thành:
+In `catalog-core/src/main/java/module-info.java`, change it to:
 
 ```java
 module dev.training.catalog.core {
 }
 ```
 
-Trong khi CLI vẫn:
+while CLI keeps:
 
 ```java
 module dev.training.catalog.cli {
@@ -635,9 +635,9 @@ module dev.training.catalog.cli {
 }
 ```
 
-`Greeting` là `public` nhưng package `dev.training.catalog.api` **không được xuất**. Build có thể báo lỗi visibility tương tự “package dev.training.catalog.api is not visible (module dev.training.catalog.core does not export it)”.
+`Greeting` is `public`, yet `dev.training.catalog.api` **is not exported**. The build fails with a visibility error similar to `"package dev.training.catalog.api is not visible (module dev.training.catalog.core does not export it)"`.
 
-Khôi phục:
+Restore:
 
 ```java
 module dev.training.catalog.core {
@@ -645,78 +645,78 @@ module dev.training.catalog.core {
 }
 ```
 
-**Bài học:** public class không đủ nếu package không được export; `requires` không tự export package của module khác.
+**Takeaway:** a `public` class is not enough if its package is unexported; `requires` does not export another module's packages.
 
-### 10.1. Có nên dùng `--add-exports` để chữa tạm?
+### 10.1. Should you use `--add-exports` as a quick fix?
 
-Tùy chọn `--add-exports module/package=target` có thể tạo qualified export bổ sung khi chạy/compile theo quy tắc javac/JVM. Đây là **công cụ tương thích hoặc migration**, không phải lời khuyên mặc định để xuyên qua encapsulation.
+`--add-exports module/package=target` adds a qualified export at compile or run time per `javac`/JVM rules. It is a **compatibility or migration tool**, not default advice for bypassing encapsulation.
 
-Trong code do nhóm sở hữu, nên sửa module descriptor của module nguồn hoặc thiết kế public API phù hợp. Nếu framework/bên thứ ba không thể sửa ngay, ghi rõ lý do và phạm vi của flag rồi đánh giá lại khi nâng phiên bản thư viện.
+In code your team owns, fix the source module's descriptor or design a proper public API. When a third-party library cannot be changed immediately, document the reason and narrow scope of the flag and revisit it upon upgrading.
 
-## 11. `module-info.java` và `pom.xml` có phải đồng bộ từng dòng không?
+## 11. Must `module-info.java` and `pom.xml` match line-for-line?
 
-Không có quy tắc “mỗi Maven dependency nhất thiết phải có đúng một `requires`” trong mọi trường hợp. Cần hiểu mục đích của chúng:
+There is no rule that "every Maven dependency must map one-to-one to a `requires`." Understand each declaration's purpose:
 
-| Tình huống | POM Maven | module-info.java |
+| Situation | Maven POM | `module-info.java` |
 | --- | --- | --- |
-| CLI compile dùng public API Core | Khai báo dependency `catalog-core`. | `requires dev.training.catalog.core;`. |
-| Dùng `java.logging` của JDK | Thường không có Maven dependency riêng cho JDK module. | `requires java.logging;`. |
-| Dependency chỉ dùng trong unit tests | `<scope>test</scope>`. | Test module/JPMS testing strategy quyết định cách đọc module. |
-| Dependency ở runtime nhưng không trực tiếp import API | Maven scope `runtime` hoặc cơ chế packaging thích hợp. | Tùy mô hình JPMS/service; có thể cần service binding. |
-| Library đóng vai trò API facade | Có thể dùng Maven dependency transitive. | `requires transitive api.module;` nếu contract đọc module API cần được lan truyền. |
-| Dependency compile-only theo thiết kế | Scope Maven phù hợp với packaging. | `requires static optional.module;` khi đúng ý nghĩa JPMS, không phải ánh xạ tự động 1:1. |
+| CLI compiles against Core's public API | Declares `catalog-core` dependency. | `requires dev.training.catalog.core;`. |
+| Using JDK `java.logging` | Usually no separate Maven dependency for JDK modules. | `requires java.logging;`. |
+| Dependency used only in unit tests | `<scope>test</scope>`. | Test module / JPMS testing strategy decides how modules are read. |
+| Runtime dependency whose API is not imported directly | Maven `runtime` scope or packaging mechanism. | Depends on JPMS/service model; may need service binding. |
+| Library acting as an API facade | May rely on Maven transitive dependencies. | `requires transitive api.module;` if consumers must read the API module. |
+| Intentional compile-only dependency | Maven scope aligned with packaging. | `requires static optional.module;` when matching JPMS semantics, not an automatic 1:1 mapping. |
 
-### 11.1. Tại sao module name và Maven coordinates có thể khác?
+### 11.1. Why can module names and Maven coordinates differ?
 
-JPMS module name có thể được nhà phát hành định nghĩa trong `module-info.class`. Maven chỉ quản lý tọa độ artifact và tải đúng JAR. Một artifact có:
+The JPMS module name is chosen by the publisher in `module-info.class`. Maven only manages artifact coordinates and downloads the JAR. An artifact can have:
 - `groupId=org.example`
 - `artifactId=service-api`
 - `version=2.1.0`
-nhưng JPMS module name `org.example.service`.
+yet declare JPMS module name `org.example.service`.
 
-Không viết `requires org.example.service.api;` chỉ vì nhìn artifactId; hãy kiểm tra `jar --describe-module --file ...` hoặc tài liệu chính thức của JAR.
+Never write `requires org.example.service.api;` merely by guessing from `artifactId`; inspect `jar --describe-module --file ...` or the library's official documentation.
 
-### 11.2. Tại sao dependency:tree không thay thế JPMS inspection?
+### 11.2. Why doesn't `dependency:tree` replace JPMS inspection?
 
-`mvn dependency:tree` hiển thị **đồ thị Maven dependencies** và version/scope. Nó không trực tiếp khẳng định module name, `exports`, `opens` hay việc JVM đọc modules theo `requires`. Khi gặp JPMS errors, dùng cả:
-- `mvn dependency:tree` để biết artifact thực được giải quyết.
-- `jar --describe-module` để xem descriptor.
-- `module-info.java` để hiểu API boundary.
-- `java --module-path ... --module ...` để kiểm chứng runtime.
+`mvn dependency:tree` shows the **Maven dependency graph** with versions and scopes. It does not directly reveal module names, `exports`, `opens`, or JVM `requires` edges. When troubleshooting JPMS issues, combine:
+- `mvn dependency:tree` to verify resolved artifacts.
+- `jar --describe-module` to inspect descriptors.
+- `module-info.java` to inspect API boundaries.
+- `java --module-path ... --module ...` to verify runtime behavior.
 
-## 12. Tích hợp thư viện chưa có module-info.java
+## 12. Integrating libraries without `module-info.java`
 
-Nhiều JAR cũ được phát hành trước Java 9. Khi đặt lên module path, JPMS có thể xử lý chúng như **automatic modules**. Automatic module được đặt tên bằng:
-1. Giá trị `Automatic-Module-Name` trong manifest nếu có; hoặc
-2. Tên suy ra từ filename JAR theo quy tắc Java, có thể không ổn định khi đổi tên/version/package artifact.
+Many older JARs were published before Java 9. When placed on the module path, JPMS treats them as **automatic modules**. An automatic module is named using:
+1. `Automatic-Module-Name` in the JAR manifest, if present; otherwise
+2. A name derived from the JAR filename via Java rules, which can shift if artifact naming, versioning, or packaging changes.
 
-Vì vậy **không đoán module name từ Maven GAV**. Dùng công cụ:
+Therefore, **never guess module names from Maven GAVs**. Run:
 
 ```bash
 jar --describe-module --file path/to/legacy-library.jar
 ```
 
-Đường dẫn là chỗ thay bằng JAR thật. Nếu output có dấu hiệu “automatic”, module này không có descriptor explicit trong bytecode. Module name phụ thuộc manifest hoặc cách Java suy ra, nên dùng thư viện được maintainer cung cấp tên module ổn định khi có thể.
+Substitute the real JAR path. If the output indicates `"automatic"`, the module lacks an explicit bytecode descriptor. Its name comes from the manifest or filename derivation, so prefer libraries whose maintainers publish a stable module name.
 
-### 12.1. Hạn chế khi dùng automatic modules
+### 12.1. Limitations of automatic modules
 
-Automatic module giúp migration nhưng có các rủi ro:
-- Package export/readability có tính permissive hơn explicit modules.
-- Tên module suy ra có thể đổi khi thư viện được phát hành bản modular chính thức.
-- Hai JAR cùng package hoặc cùng module name có thể gây xung đột trong module path.
-- Dependency của thư viện cũ có thể cần cấu hình riêng khi kết hợp named modules và classpath.
+Automatic modules ease migration but carry risks:
+- Package exports and readability are much more permissive than explicit modules.
+- Filename-derived names can break when the library ships an official modular release.
+- Two JARs sharing a package or derived module name conflict on the module path.
+- Legacy library dependencies may need special handling when mixing named modules and the classpath.
 
-Đặc biệt, **named module không thể dùng một `requires` bình thường để đọc “unnamed module”** chứa những class chỉ ở classpath. Đặt một JAR trên classpath rồi thêm `requires artifact.name;` không đủ. Khi cần kết hợp trong migration, hãy kiểm tra cách xây module path/automatic modules và những flags mở rộng thay vì coi classpath/module path như một danh sách hoán đổi không cần phân biệt.
+Notably, **a named module cannot use a normal `requires` to read the "unnamed module"** holding classpath classes. Putting a JAR on the classpath and writing `requires artifact.name;` will not work. During mixed migrations, design module-path/automatic-module placement and migration flags deliberately instead of treating classpath and module path as interchangeable.
 
-### 12.2. Không thêm Automatic-Module-Name nếu đã có explicit module-info
+### 12.2. Do not add `Automatic-Module-Name` if explicit `module-info` exists
 
-Khi JAR đã có `module-info.class` hợp lệ, tên explicit từ descriptor là nguồn xác định. Manifest `Automatic-Module-Name` chủ yếu giúp đặt tên ổn định cho **non-modular JAR** khi nó được đưa lên module path.
+Once a JAR contains a valid `module-info.class`, the explicit descriptor name is authoritative. Manifest `Automatic-Module-Name` primarily stabilizes naming for **non-modular JARs** placed on the module path.
 
-## 13. Vấn đề split packages và trùng module names
+## 13. Split packages and duplicate module names
 
-**Split package** xuất hiện khi cùng một package có class ở nhiều modules. Với JPMS named modules, tình huống này có thể gây lỗi compile hoặc module resolution do readability/visibility constraints.
+A **split package** occurs when classes in the same package exist in multiple modules. Among JPMS named modules, this causes compile-time or module-resolution failures due to readability/visibility rules.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```text
 module alpha.jar:
@@ -726,29 +726,29 @@ module beta.jar:
     dev.training.shared.Helper
 ```
 
-Cả hai cùng package `dev.training.shared`, nhưng khác JPMS modules. Các lỗi có thể nêu package được đọc từ nhiều module hoặc module path chứa xung đột. **Không mặc định Maven dependency:tree sẽ bắt lỗi này**, vì đó là kiểm tra dựa trên module/package layout, không phải chỉ GAV.
+Both define `dev.training.shared` in different JPMS modules. Errors report that a package is read from more than one module or that the module path contains a conflict. **Do not assume `mvn dependency:tree` catches split packages**, as this check operates on module/package layout rather than GAVs alone.
 
-Hướng xử lý:
-- Tách package thành namespace thuộc đúng module.
-- Loại JAR trùng hoặc bỏ bản không tương thích.
-- Không tự gộp JAR và hy vọng JPMS cho qua.
-- Tránh classloader hacks hoặc `--patch-module` nếu chưa hiểu rủi ro.
-- Xem dependency tree để phát hiện bản thừa và xem contents/descriptor của các JAR liên quan.
+Remediation:
+- Refactor packages into module-specific namespaces.
+- Remove duplicate JARs or incompatible artifacts.
+- Never merge JARs blindly hoping JPMS ignores the overlap.
+- Avoid classloader hacks or `--patch-module` unless you fully understand the risks.
+- Check the dependency tree for duplicates and inspect JAR contents/descriptors.
 
-**Tên module trùng** cũng là vấn đề: hai JAR khác nhau có thể tuyên bố cùng một JPMS module name. Maven coordinates khác nhau không bảo đảm module names khác nhau.
+**Duplicate module names** are also problematic: two distinct JARs can declare the same JPMS module name. Different Maven coordinates do not guarantee unique module names.
 
-## 14. `requires static` không đồng nghĩa Maven `provided` hoặc `optional`
+## 14. `requires static` is not synonymous with Maven `provided` or `optional`
 
-Ba cơ chế diễn tả những chuyện khác nhau:
-- `requires static other.module;`: JPMS dependency cần để compile, optional khi resolve runtime.
-- Maven `<scope>provided</scope>`: dependency có trong compile/test context nhưng runtime kỳ vọng môi trường cung cấp.
-- Maven `<optional>true</optional>`: Maven transitive dependency không tự được truyền đến các project consumers.
+These three mechanisms express different things:
+- `requires static other.module;`: JPMS dependency required at compile time, optional during runtime resolution.
+- Maven `<scope>provided</scope>`: dependency present during compile/test, expected from the runtime environment.
+- Maven `<optional>true</optional>`: Maven transitive dependency not automatically propagated to downstream consumers.
 
-Chúng có thể xuất hiện cùng nhau trong một hệ thống, nhưng **không có ánh xạ tự động 1:1**. Nếu code thực sự gọi class của module static dependency lúc chạy mà module không tồn tại, chương trình vẫn có thể gặp lỗi nạp class hoặc không thực thi được chức năng đó. Dùng `requires static` có chủ đích cho integration optional, không dùng để “giấu” một dependency bắt buộc.
+They can coexist in a system, yet there is **no automatic 1:1 mapping**. If code actually invokes a `requires static` module's classes at runtime when that module is absent, class loading or execution will still fail. Use `requires static` purposefully for optional integrations, never to "hide" a mandatory dependency.
 
-## 15. `requires transitive`: thiết kế API facade
+## 15. `requires transitive`: designing a facade API
 
-Giả sử một module thư viện `dev.training.catalog.facade` export API mà signature có kiểu từ module `dev.training.catalog.core`. Nếu người tiêu thụ facade cần sử dụng public types của Core trong contract, facade có thể khai báo:
+Suppose library module `dev.training.catalog.facade` exports an API whose signatures expose types from `dev.training.catalog.core`. If facade consumers must use Core's public types in that contract, the facade declares:
 
 ```java
 module dev.training.catalog.facade {
@@ -757,17 +757,17 @@ module dev.training.catalog.facade {
 }
 ```
 
-Đây là đoạn module-info minh họa, không thuộc hai module của lab cơ bản. Cần có module facade và package `dev.training.catalog.facade.api` tương ứng mới compile được.
+This is an illustrative `module-info` snippet, not part of the basic two-module lab. A matching `facade` module and `dev.training.catalog.facade.api` package must exist to compile.
 
-Khi client `requires dev.training.catalog.facade;`, quy tắc transitive readability làm client có thể đọc module Core trong phạm vi JPMS. **Maven vẫn cần có artifact tương ứng trên module path**, thông qua direct/transitive Maven dependencies và cấu hình project phù hợp.
+When a client writes `requires dev.training.catalog.facade;`, transitive readability lets the client read Core within JPMS. **Maven still needs the Core artifact on the module path** via direct or transitive Maven dependencies and project configuration.
 
-Không lạm dụng `requires transitive` cho mọi dependency nội bộ: nó mở rộng bề mặt API module mà clients có thể đọc và tăng coupling. Chỉ dùng khi contract thực sự đòi hỏi.
+Do not overuse `requires transitive` for internal implementation dependencies: it widens the module API surface visible to clients and increases coupling. Use it only when the public API contract genuinely requires it.
 
-## 16. `opens` và frameworks dùng reflection
+## 16. `opens` and frameworks using reflection
 
-Một số frameworks JSON, DI/ORM hoặc test runner cần truy cập constructor/fields không public. Với JPMS, một package chỉ được `exports` chưa chắc cho phép **deep reflection**.
+JSON, DI/ORM, and test frameworks often access non-public constructors or fields. Under JPMS, an `exports` directive alone does not allow **deep reflection**.
 
-Ví dụ có module `dev.training.catalog.core` và package `dev.training.catalog.model` cần cho framework giả định `dev.training.serialization`:
+For example, suppose `dev.training.catalog.core` has package `dev.training.catalog.model` used by a hypothetical framework `dev.training.serialization`:
 
 ```java
 module dev.training.catalog.core {
@@ -776,45 +776,45 @@ module dev.training.catalog.core {
 }
 ```
 
-Đây là **ví dụ cấu hình giả định**: nếu thêm vào lab, phải tạo package `model`, có module framework thật và điều chỉnh dependencies phù hợp. Không chép nguyên đoạn rồi khẳng định compile được với source lab ban đầu.
+This is a **hypothetical configuration example**: to add it to the lab, you would have to create the `model` package, provide a real framework module, and update dependencies. Do not copy it verbatim expecting the baseline lab sources to compile.
 
-Các lỗi runtime có thể có `InaccessibleObjectException` khi framework thử setAccessible trên member không được mở. Hướng đúng là:
-1. Xác định package và module đích từ stack trace.
-2. Kiểm tra tài liệu của framework.
-3. Nếu sở hữu module nguồn, cân nhắc `opens p to framework.module;`.
-4. Nếu không thể sửa nguồn, cân nhắc tạm `--add-opens source.module/package=target.module` với lý do và phạm vi rõ ràng.
-5. Giữ nguyên tắc cấp quyền tối thiểu; không mở toàn bộ module chỉ để dập một log.
+Runtime failures often throw `InaccessibleObjectException` when a framework calls `setAccessible` on an unopened member. Correct steps:
+1. Identify the source module and target package from the stack trace.
+2. Consult the framework's documentation.
+3. If you own the source module, consider `opens p to framework.module;`.
+4. If you cannot edit the source, consider a targeted `--add-opens source.module/package=target.module` with documented justification and scope.
+5. Follow least privilege; never open entire modules merely to silence one error.
 
-## 17. Kiểm thử dự án JPMS bằng Maven
+## 17. Testing JPMS projects with Maven
 
-JPMS có thể ảnh hưởng **unit tests** vì test code thường muốn truy cập classes không được export hoặc dùng reflection/framework test.
+JPMS impacts **unit tests** because test code frequently accesses non-exported classes or uses reflection-based test frameworks.
 
-Maven Surefire Plugin có hướng dẫn *Java Modularity (JPMS) in Tests* và xử lý module path theo cấu hình/phiên bản plugin, bao gồm những tình huống phải patch test classes vào module chính hoặc sử dụng test module riêng. Không nên tự suy ra behavior của Surefire chỉ từ việc main source có `module-info.java`.
+Maven Surefire Plugin provides documentation on *Java Modularity (JPMS) in Tests* and manages the module path depending on plugin version and configuration, including patching test classes into the main module or running a separate test module. Never infer Surefire behavior solely from the presence of `module-info.java` in main sources.
 
-Trong dự án thật:
-- Ghim version Maven Surefire Plugin đã kiểm thử, ví dụ 3.5.3 khi môi trường tổ chức chấp nhận.
-- Nếu dùng JUnit 5, khai báo dependency đúng version và kiểm tra hệ sinh thái JPMS của test engine/provider.
-- Xác định test code thuộc **test module riêng**, được patch vào module main hay chạy trên classpath.
-- Không thêm `opens`/`--add-opens` vô điều kiện chỉ để test qua; mở package thật sự cần tới đúng framework.
-- Chạy `mvn clean verify` trong môi trường có JDK/Maven nhất quán và kiểm tra reports.
+In real projects:
+- Pin a tested Maven Surefire Plugin version, e.g., `3.5.3` where approved by your organization.
+- With JUnit 5, declare the proper test dependency version and check the test engine/provider's JPMS support.
+- Decide whether tests form a **separate test module**, patch into the main module, or run on the classpath.
+- Do not add `opens`/`--add-opens` unconditionally just to pass tests; open only the packages the framework genuinely needs.
+- Run `mvn clean verify` in an environment with consistent JDK/Maven versions and inspect test reports.
 
-**Lab ở mục 5–8 không khai báo test framework**, nên không có các tests riêng. `mvn clean package` ở đó dùng để xác minh biên dịch/đóng gói và khởi chạy, không phải minh chứng đã kiểm thử JPMS với JUnit.
+**The lab in Sections 5–8 intentionally omits a test framework**, so it has no separate tests. Running `mvn clean package` there verifies compilation, packaging, and modular launch—not JUnit JPMS testing.
 
-### 17.1. Phân biệt testCompile và runtime
+### 17.1. Distinguishing `testCompile` from runtime
 
-Có thể gặp tình huống:
-- `mvn compile` thành công vì main modules/exports đúng.
-- `mvn test-compile` thất bại vì test source không nhìn thấy package cần kiểm thử.
-- `mvn test` thất bại khi framework sử dụng reflection vào package không `opens`.
-- `java --module ...` vẫn chạy đúng với modules ứng dụng.
+You may encounter cases where:
+- `mvn compile` succeeds because main modules and exports are valid.
+- `mvn test-compile` fails because test sources cannot see an unexported package under test.
+- `mvn test` fails when a framework reflects on an unopened package.
+- `java --module ...` still runs fine for application modules.
 
-Những lỗi này xảy ra ở **những classpath/module path và requirements khác nhau**. Đừng dùng `mvn -DskipTests package` làm “giải pháp” cho JPMS. Nếu phải bỏ tests tạm thời, ghi nhận nguyên nhân và kiểm tra lại trước khi phát hành.
+These failures occur under **different classpaths/module paths and requirements**. Never use `mvn -DskipTests package` as a "fix" for JPMS issues. If tests must be bypassed temporarily, record why and re-enable verification before release.
 
-## 18. Cấu hình nâng cao: compilerArgs, module path và toolchains
+## 18. Advanced configuration: `compilerArgs`, module path, and toolchains
 
-Trong lab, cấu hình chuẩn chỉ cần `maven.compiler.release=17` và plugin version hỗ trợ. Maven Compiler Plugin xử lý module path theo metadata nguồn/module.
+In the lab, standard configuration needs only `maven.compiler.release=17` and a compatible plugin version. Maven Compiler Plugin manages the module path from source/module metadata.
 
-Đôi khi hệ thống lớn cần thêm compiler arguments:
+Occasionally larger systems pass extra compiler arguments:
 
 ```xml
 <plugin>
@@ -830,36 +830,36 @@ Trong lab, cấu hình chuẩn chỉ cần `maven.compiler.release=17` và plugi
 </plugin>
 ```
 
-Đây là **đoạn trong `<build><plugins>`**; không phải POM hoàn chỉnh. `-Xlint:all` phục vụ chẩn đoán compiler warnings. Không cần thêm `--module-path` thủ công nếu Maven đang quản lý dependencies/modulepath đúng. Tự ghép path cục bộ bằng string trong POM có thể làm mất portability và gây lệch so với Maven Resolver.
+This is a **snippet inside `<build><plugins>`**, not a complete POM. `-Xlint:all` aids compiler warning diagnostics. There is no need to add `--module-path` manually when Maven already manages dependencies and module paths properly. Hardcoding local path strings in the POM hurts portability and diverges from Maven Resolver.
 
-### 18.1. Compiler Plugin với Maven 3 và Maven 4
+### 18.1. Compiler Plugin with Maven 3 and Maven 4
 
-Phiên bản Maven Compiler Plugin 4.x có những cơ chế project type/dependency mới khi sử dụng Maven 4. Tài liệu của 4.x có hướng dẫn JPMS riêng, nhưng **không nên trộn cấu hình 4.x vào lab 3.14.1**. Nếu nâng Maven/Compiler Plugin, kiểm tra migration guide và test thực tế, thay vì chỉ thay version trong POM.
+Maven Compiler Plugin 4.x introduces new project/dependency types for Maven 4. The 4.x documentation covers JPMS specifically, yet **you should not mix 4.x configuration into a 3.14.1 lab**. When upgrading Maven or Compiler Plugin, read the migration guide and test thoroughly rather than merely bumping the version number in the POM.
 
-### 18.2. Biên dịch Java 17 đòi hỏi compiler phù hợp
+### 18.2. Compiling Java 17 requires a compatible compiler
 
-Cấu hình `<release>17</release>` không tự cài JDK 17. Với Maven Toolchains Plugin, có thể chọn compiler JDK đã cài ngoài JVM chạy Maven tùy plugin/toolchain setup; việc này cần cấu hình toolchains riêng. Nếu không dùng toolchain, hãy đảm bảo `mvn -version` cho biết Maven đang chạy bằng JDK đủ mới.
+Setting `<release>17</release>` does not install JDK 17. With Maven Toolchains Plugin, you can select an installed compiler JDK separate from Maven's runtime JVM depending on plugin/toolchain setup, which requires dedicated toolchains configuration. Without toolchains, verify via `mvn -version` that Maven runs on a sufficiently recent JDK.
 
-Lỗi “release version 17 not supported” thường chỉ ra compiler hiện tại không hỗ trợ `--release 17`. Sửa JDK/toolchain, **không bỏ module-info.java như một mẹo vòng tránh**.
+An error like `"release version 17 not supported"` usually indicates the active compiler does not support `--release 17`. Fix the JDK or toolchain—**never delete `module-info.java` as a workaround**.
 
-## 19. Cách xác minh module graph và Maven dependency graph
+## 19. How to verify the module graph and Maven dependency graph
 
 ### Maven dependency tree
 
-Sau build đầy đủ, từ root:
+After a full build, from the root:
 
 ```bash
 mvn -pl :catalog-cli dependency:tree
 ```
 
-Đầu ra minh họa liên quan đến dependency:
+Illustrative dependency output:
 
 ```text
 dev.training.jpms:catalog-cli:jar:1.0.0
 \- dev.training.jpms:catalog-core:jar:1.0.0:compile
 ```
 
-Đây là **dạng rút gọn**, không phải toàn bộ Maven log. Nếu goal được chạy ở một invocation với Maven local repository không có Core artifact và cần resolve ngoài reactor, có thể cần chạy `mvn install` từ root hoặc dùng cách invocation có đủ upstream reactor context.
+This is an **abbreviated excerpt**, not the full Maven log. If invoked when the local Maven repository lacks the Core artifact and resolution occurs outside the reactor, you may need `mvn install` from root or an invocation including upstream reactor context.
 
 ### JPMS module descriptor
 
@@ -868,134 +868,134 @@ jar --describe-module --file catalog-core/target/catalog-core-1.0.0.jar
 jar --describe-module --file catalog-cli/target/catalog-cli-1.0.0.jar
 ```
 
-Lệnh này cho thấy **module name, requires và exports**, không phải version của Maven dependencies. Kết hợp hai kết quả mới thấy đầy đủ cả artifact resolution và module readability.
+This prints **module name, `requires`, and `exports`**, not Maven dependency versions. Combining both inspections gives full visibility into artifact resolution and module readability.
 
-### Chạy ở modular mode
+### Running in modular mode
 
 ```bash
 java -p "catalog-core/target/catalog-core-1.0.0.jar:catalog-cli/target/catalog-cli-1.0.0.jar" -m dev.training.catalog.cli/dev.training.catalog.cli.Main
 ```
 
-Lệnh này theo cú pháp Linux/macOS và là dạng viết gọn của `--module-path`, `--module` ở mục 7. Nếu chạy từ Windows PowerShell, phải dùng dấu `;` thay vì `:` trên module path.
+This follows Linux/macOS syntax using the short forms of `--module-path` and `--module` from Section 7. In Windows PowerShell, use `;` instead of `:` on the module path.
 
-## 20. Lỗi JPMS điển hình và cách sửa
+## 20. Typical JPMS errors and fixes
 
-| Triệu chứng | Gốc nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common root cause | Resolution |
 | --- | --- | --- |
-| `module not found: dev.training.catalog.core` | Maven/Javac không thấy artifact module Core trên module path hoặc tên module bị sai. | Kiểm tra POM dependency, đúng module-info, reactor, local repository và compiler configuration. |
-| `package ... is not visible` | CLI thiếu `requires` hoặc package chưa được export. | Kiểm tra cả `requires` của consumer và `exports` của provider. |
-| `package ... is declared in module ... which does not export it` | Class public nhưng package không phải API exported. | Export package công khai có chủ đích hoặc sửa code dùng đúng public API. |
-| `UnsupportedClassVersionError` | JDK runtime/Maven JVM thấp hơn bytecode được build. | Đối chiếu Java/JDK, giữ release đúng requirement. |
-| `release version 17 not supported` | Compiler JDK không hỗ trợ Java 17. | Dùng JDK 17+ hoặc toolchains phù hợp. |
-| `module-info.class` không có trong JAR | File nguồn đặt sai, compile không chạy hoặc packaging khác. | Kiểm tra `src/main/java/module-info.java`, compiler, jar contents. |
-| Runtime không resolve Core | Chỉ deploy CLI JAR, thiếu Core JAR trên module path. | Cấp tất cả required modules trong launcher/distribution. |
-| Two modules export the same package | Split package/trùng package qua các named modules đọc được. | Tách package, loại JAR trùng hoặc chọn dependencies tương thích. |
-| `InaccessibleObjectException` | Framework dùng deep reflection mà package chưa mở. | `opens` đúng package/module hoặc flag migration có kiểm soát. |
-| Maven build thành công nhưng `java -jar` lỗi | Launcher không có manifest Main-Class hoặc dependencies. | Chạy `java -p ... -m ...`, hoặc cấu hình launcher/package phù hợp. |
-| Code compile trong IDE nhưng Maven fail | JDK/module path/annotation processing khác. | Reimport Maven POM, kiểm tra JDK, module-info và flags. |
-| Test compile hoặc reflection fail | JPMS testing khác main compilation. | Xem Surefire JPMS mode/test descriptor và mở quyền tối thiểu. |
+| `module not found: dev.training.catalog.core` | Maven/Javac cannot find Core artifact on module path or module name is wrong. | Check POM dependency, `module-info`, reactor, local repo, and compiler config. |
+| `package ... is not visible` | CLI lacks `requires` or package is not exported. | Check both consumer `requires` and provider `exports`. |
+| `package ... is declared in module ... which does not export it` | Class is `public`, yet package is not an exported API. | Export the public package intentionally or use an exported public API. |
+| `UnsupportedClassVersionError` | Runtime/Maven JVM is older than compiled bytecode. | Align Java/JDK versions and keep `release` matching requirements. |
+| `release version 17 not supported` | Compiler JDK does not support Java 17. | Use JDK 17+ or an appropriate toolchain. |
+| `module-info.class` missing from JAR | Source placed in wrong folder, compile skipped, or different packaging. | Check `src/main/java/module-info.java`, compiler, and JAR contents. |
+| Runtime fails to resolve Core | Deployed only CLI JAR without Core JAR on module path. | Supply all required modules in the launcher/distribution. |
+| Two modules export the same package | Split package / duplicate package across readable named modules. | Separate packages, remove duplicate JARs, or align dependencies. |
+| `InaccessibleObjectException` | Framework uses deep reflection on an unopened package. | Add targeted `opens` or controlled migration flags. |
+| Maven build succeeds, yet `java -jar` fails | Launcher lacks `Main-Class` manifest or dependencies. | Run `java -p ... -m ...`, or configure appropriate launcher/packaging. |
+| Compiles in IDE, fails in Maven | Different JDK, module path, or annotation processing settings. | Re-import Maven POM, check JDK, `module-info`, and compiler flags. |
+| Test compile or reflection fails | JPMS testing differs from main compilation. | Check Surefire JPMS mode/test descriptor and grant minimal access. |
 
-### 20.1. Phân biệt ba loại “không tìm thấy”
+### 20.1. Distinguishing three kinds of "not found"
 
-**Không tìm thấy Maven artifact:** POM báo `Could not resolve dependencies` — vấn đề nằm ở Maven GAV/repository/reactor, trước khi compiler có đủ JAR.
+**Maven artifact not found:** POM reports `Could not resolve dependencies` — the issue lies in Maven GAVs, repositories, or the reactor before the compiler even receives JARs.
 
-**Không tìm thấy JPMS module:** compiler/JVM báo `module not found` — artifact có thể đã có, nhưng module name hoặc module path không khớp.
+**JPMS module not found:** compiler/JVM reports `module not found` — the artifact may exist, yet the module name or module path does not match.
 
-**Không được truy cập package:** compiler báo `package is not visible` hoặc runtime reflection báo access error — JAR/module có thể tồn tại nhưng readability/exports/opens chưa cho phép.
+**Package not accessible:** compiler reports `package is not visible` or runtime reflection throws an access exception — the JAR/module exists, yet readability/`exports`/`opens` denies access.
 
-Ba trường hợp này có cách xử lý khác nhau. Đừng tự thêm mọi JAR vào classpath mà không xác định tầng bị lỗi.
+Each of these three has a distinct fix. Do not blindly dump every JAR onto the classpath without identifying which layer failed.
 
-## 21. Quy trình migration một ứng dụng Maven cũ sang JPMS
+## 21. Workflow for migrating a legacy Maven app to JPMS
 
-Một dự án classpath truyền thống có thể từng được build mà không có `module-info.java`. Để modularize:
+A traditional classpath project was built without `module-info.java`. To modularize:
 
-1. **Kiểm kê dependency graph** bằng Maven và biết những JAR nào còn non-modular.
-2. **Chọn tên module ổn định** theo namespace tổ chức; kiểm tra khả năng xung đột với modules có sẵn.
-3. **Giữ package names rõ ràng** và loại split packages giữa các dự án module.
-4. **Tạo `module-info.java` trong `src/main/java`** của module định chuyển, chỉ khai báo `requires` thực sự cần.
-5. **Chỉ export public API packages**, không export toàn bộ packages nội bộ.
-6. **Xử lý framework reflection** bằng `opens` đúng phạm vi khi có nhu cầu.
-7. **Pin JDK và Maven Compiler Plugin** tương thích; dùng `--release` thay vì chỉ cấu hình source/target khi có thể.
-8. **Kiểm tra automatic module names** bằng `jar --describe-module` và metadata manifest; tránh dựa vào tên suy đoán khó ổn định.
-9. **Build reactor và chạy modular mode**, không chỉ build ở IDE/classpath.
-10. **Cấu hình lại test runtime** (Surefire/JPMS) khi tests có đặc thù access.
-11. **Đóng gói distribution hợp lệ**, có launcher/module path/runtime dependencies rõ ràng.
-12. **Chạy integration tests trên CI** ở JDK mục tiêu và ghi nhận module access flags tạm để có kế hoạch loại bỏ.
+1. **Inventory the dependency graph** with Maven and identify which JARs remain non-modular.
+2. **Choose stable module names** under your organization's namespace; check for collisions with existing modules.
+3. **Keep package names distinct** and eliminate split packages across modular projects.
+4. **Add `module-info.java` in `src/main/java`** of each module being converted, declaring only necessary `requires`.
+5. **Export only public API packages**, keeping internal implementation packages unexported.
+6. **Handle framework reflection** with scoped `opens` directives where required.
+7. **Pin compatible JDK and Maven Compiler Plugin versions**; prefer `--release` over `source`/`target` alone whenever possible.
+8. **Inspect automatic module names** using `jar --describe-module` and manifest metadata rather than unstable derived names.
+9. **Build the reactor and run in modular mode**, not solely inside an IDE or classpath mode.
+10. **Reconfigure test runtimes** (Surefire/JPMS) where tests need special access.
+11. **Package a valid distribution** with explicit launcher, module path, and runtime dependencies.
+12. **Run integration tests in CI** on the target JDK and log temporary module-access flags with a plan to retire them.
 
-Không phải dự án nào cũng cần modularize mọi dependency ngay. JPMS hữu ích khi muốn encapsulation, modular runtime hoặc API boundary rõ ràng, nhưng migration có thể gặp khó khăn với thư viện cũ và frameworks reflection. Đánh giá lợi ích so với chi phí bảo trì, không thêm module descriptor chỉ để “cho hiện đại”.
+Not every project needs to modularize every dependency immediately. JPMS pays off when you want strict encapsulation, modular runtimes, or clean API boundaries, though migration can hit friction with legacy libraries and reflection-heavy frameworks. Weigh benefits against maintenance cost rather than adding module descriptors merely to appear modern.
 
-## 22. Câu hỏi ôn tập và đáp án
+## 22. Review questions and answers
 
-**Câu 1.** `module-info.java` của Core nên nằm ở đâu trong Maven project?
+**Question 1.** Where should Core's `module-info.java` be placed in a Maven project?
 
-**Đáp án:** `catalog-core/src/main/java/module-info.java`, ngay source root. Nó được compile thành `module-info.class`.
+**Answer:** `catalog-core/src/main/java/module-info.java`, directly at the source root. It compiles to `module-info.class`.
 
-**Câu 2.** Maven `<artifactId>catalog-core</artifactId>` có nghĩa JPMS module tên `catalog-core` không?
+**Question 2.** Does Maven `<artifactId>catalog-core</artifactId>` mean the JPMS module name is `catalog-core`?
 
-**Đáp án:** Không. Module name của ví dụ là `dev.training.catalog.core`, lấy từ `module-info.java`.
+**Answer:** No. The example's module name is `dev.training.catalog.core`, declared in `module-info.java`.
 
-**Câu 3.** CLI có Maven dependency đến Core nhưng không có `requires dev.training.catalog.core;`. Import class ở Core có chắc compile được trong JPMS không?
+**Question 3.** CLI has a Maven dependency on Core, yet lacks `requires dev.training.catalog.core;`. Will importing Core classes compile under JPMS?
 
-**Đáp án:** Không. Maven tìm được artifact chưa đủ; JPMS còn cần readability tới module Core.
+**Answer:** No. Maven finding the artifact is not enough; JPMS also requires readability to the Core module.
 
-**Câu 4.** Core có `exports dev.training.catalog.api;` nhưng CLI không có Maven dependency. Chỉ thêm `requires` là đủ không?
+**Question 4.** Core has `exports dev.training.catalog.api;` while CLI lacks the Maven dependency. Is adding `requires` alone sufficient?
 
-**Đáp án:** Không nếu Maven không cung cấp artifact Core trên module path; phải giải quyết dependency artifact đúng.
+**Answer:** No, if Maven does not place the Core artifact on the module path; the dependency artifact must be resolved properly.
 
-**Câu 5.** Vì sao Java public class trong package `dev.training.catalog.internal` vẫn có thể không dùng được từ CLI?
+**Question 5.** Why might a Java `public` class in `dev.training.catalog.internal` still be unusable from CLI?
 
-**Đáp án:** Package nội bộ không được `exports` trong module descriptor của Core, nên module khác không được truy cập API đó qua JPMS thông thường.
+**Answer:** That internal package is not exported in Core's module descriptor, so other modules cannot access it under standard JPMS rules.
 
-**Câu 6.** Cách Maven chọn JDK target trong lab là gì?
+**Question 6.** How does Maven choose the JDK target in this lab?
 
-**Đáp án:** Parent POM đặt `<maven.compiler.release>17</maven.compiler.release>` và quản lý Maven Compiler Plugin 3.14.1.
+**Answer:** The parent POM sets `<maven.compiler.release>17</maven.compiler.release>` and manages Maven Compiler Plugin 3.14.1.
 
-**Câu 7.** Lệnh nào build cả hai Maven projects theo quan hệ dependency từ root?
+**Question 7.** Which command builds both Maven projects in dependency order from the root?
 
-**Đáp án:** `mvn -B -ntp clean package` khi đứng trong `jpms-lab`.
+**Answer:** `mvn -B -ntp clean package` executed inside `jpms-lab`.
 
-**Câu 8.** Vì sao chạy `java --module-path ... --module ...` mà không dùng `java -jar`?
+**Question 8.** Why run `java --module-path ... --module ...` instead of `java -jar`?
 
-**Đáp án:** Đó là cách launch named module theo JPMS, resolve `requires` từ module path. JAR mặc định không nhất thiết có Main-Class và không đóng gói mọi dependency.
+**Answer:** That launches the named module under JPMS and resolves `requires` from the module path. The default JAR neither sets `Main-Class` nor bundles dependencies.
 
-**Câu 9.** Lệnh JDK nào xem metadata module của một JAR?
+**Question 9.** Which JDK command inspects a JAR's module metadata?
 
-**Đáp án:** `jar --describe-module --file path/to/artifact.jar`.
+**Answer:** `jar --describe-module --file path/to/artifact.jar`.
 
-**Câu 10.** `requires transitive api.module;` có thay thế Maven `<dependencies>` không?
+**Question 10.** Does `requires transitive api.module;` replace Maven `<dependencies>`?
 
-**Đáp án:** Không. Nó điều khiển JPMS readability, không tải artifact qua Maven repository.
+**Answer:** No. It governs JPMS readability, not resolving artifacts from Maven repositories.
 
-**Câu 11.** `opens` có khiến một package được export để compile import không?
+**Question 11.** Does `opens` export a package for compile-time imports?
 
-**Đáp án:** Không. `opens` chủ yếu cấp quyền reflection runtime; `exports` phục vụ accessibility public API.
+**Answer:** No. `opens` grants runtime deep reflection access; `exports` governs public API accessibility.
 
-**Câu 12.** `requires static` và Maven `optional` có hoàn toàn giống nhau không?
+**Question 12.** Are `requires static` and Maven `optional` identical?
 
-**Đáp án:** Không. Chúng thuộc JPMS resolution và Maven dependency transitivity tương ứng, không có mapping một-một.
+**Answer:** No. One belongs to JPMS module resolution and the other to Maven transitive dependency propagation, with no one-to-one mapping.
 
-**Câu 13.** Hai JAR khác groupId nhưng chứa cùng JPMS module name có thể gây vấn đề không?
+**Question 13.** Can two JARs with different `groupId`s cause problems if they declare the same JPMS module name?
 
-**Đáp án:** Có. Maven GAV độc lập với module name; module path có thể gặp trùng tên modules.
+**Answer:** Yes. Maven GAVs are independent of module names; the module path will reject duplicate module names.
 
-**Câu 14.** Maven package thành công có bảo đảm Surefire tests dùng reflection sẽ chạy không?
+**Question 14.** Does a successful `mvn package` guarantee Surefire tests using reflection will pass?
 
-**Đáp án:** Không. JPMS test module path và framework reflective access phải được cấu hình/kiểm chứng riêng.
+**Answer:** No. JPMS test module paths and framework reflective access must be configured and verified separately.
 
-**Câu 15.** Vì sao `-pl :catalog-cli -am` có ích trong Maven reactor?
+**Question 15.** Why is `-pl :catalog-cli -am` useful in a Maven reactor?
 
-**Đáp án:** Nó chọn CLI và các upstream Maven projects cần thiết, giúp Core được build cùng invocation thay vì đòi Core đã được install từ trước.
+**Answer:** It selects CLI along with required upstream Maven projects so Core builds in the same invocation rather than requiring Core to be pre-installed.
 
-## 23. Tài liệu tham khảo chính thức
+## 23. Official references
 
-- [Oracle Java SE 17 – Java Language Specification, Chapter 7 (Modules)](https://docs.oracle.com/javase/specs/jls/se17/html/jls-7.html): module declarations; `requires`, `exports`, `opens`, `uses` và `provides`; readability.
-- [Oracle Java SE 17 – java launcher](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html): `--module-path`, `--module`, `--describe-module` và các lựa chọn module runtime.
-- [Oracle Java SE 17 – javac](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javac.html): `--release`, `--module-path`, compiler modules và module source layout.
-- [Oracle Java SE 17 – jar](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jar.html): `--describe-module` và `--list` để xem nội dung/descriptor của JAR.
-- [Apache Maven Compiler Plugin 3.14.1 – Usage](https://maven.apache.org/plugins-archives/maven-compiler-plugin-3.14.1/usage.html): compiler goals, lifecycle binding và version plugin.
-- [Apache Maven Compiler Plugin – Java 9+ module-info](https://maven.apache.org/plugins/maven-compiler-plugin-4.x/examples/module-info.html): ứng dụng Java 9+ có module-info và trường hợp dual-compatibility Java 8.
-- [Apache Maven Compiler Plugin 3.14.0 – compiler:testCompile](https://maven.apache.org/plugins-archives/maven-compiler-plugin-3.14.0/testCompile-mojo.html): `useModulePath` (mặc định true khi module-info và Java9+).
-- [Apache Maven – Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): Maven goals/phases và lifecycle bindings theo packaging.
-- [Apache Maven – Guide to Working with Multiple Modules](https://maven.apache.org/guides/mini/guide-multiple-modules.html): Maven reactor, subprojects và thứ tự dự án.
-- [Apache Maven Surefire Plugin – Java Modularity (JPMS) in Tests](https://maven.apache.org/surefire/maven-surefire-plugin/examples/jpms.html): test modules, test engines và các cấu hình JPMS.
-- [OpenJDK – JEP 261: Module System](https://openjdk.org/jeps/261): mục tiêu JPMS và mô hình module path.
+- [Oracle Java SE 17 – Java Language Specification, Chapter 7 (Modules)](https://docs.oracle.com/javase/specs/jls/se17/html/jls-7.html): module declarations; `requires`, `exports`, `opens`, `uses`, and `provides`; readability.
+- [Oracle Java SE 17 – java launcher](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html): `--module-path`, `--module`, `--describe-module`, and module runtime options.
+- [Oracle Java SE 17 – javac](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javac.html): `--release`, `--module-path`, compiler modules, and module source layout.
+- [Oracle Java SE 17 – jar](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jar.html): `--describe-module` and `--list` for inspecting JAR contents/descriptors.
+- [Apache Maven Compiler Plugin 3.14.1 – Usage](https://maven.apache.org/plugins-archives/maven-compiler-plugin-3.14.1/usage.html): compiler goals, lifecycle bindings, and plugin version.
+- [Apache Maven Compiler Plugin – Java 9+ module-info](https://maven.apache.org/plugins/maven-compiler-plugin-4.x/examples/module-info.html): Java 9+ applications with `module-info` and Java 8 dual-compatibility cases.
+- [Apache Maven Compiler Plugin 3.14.0 – compiler:testCompile](https://maven.apache.org/plugins-archives/maven-compiler-plugin-3.14.0/testCompile-mojo.html): `useModulePath` (defaults to true when `module-info` and Java 9+ are used).
+- [Apache Maven – Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): Maven goals/phases and packaging lifecycle bindings.
+- [Apache Maven – Guide to Working with Multiple Modules](https://maven.apache.org/guides/mini/guide-multiple-modules.html): Maven reactor, subprojects, and build ordering.
+- [Apache Maven Surefire Plugin – Java Modularity (JPMS) in Tests](https://maven.apache.org/surefire/maven-surefire-plugin/examples/jpms.html): test modules, test engines, and JPMS configurations.
+- [OpenJDK – JEP 261: Module System](https://openjdk.org/jeps/261): JPMS goals and the module path model.

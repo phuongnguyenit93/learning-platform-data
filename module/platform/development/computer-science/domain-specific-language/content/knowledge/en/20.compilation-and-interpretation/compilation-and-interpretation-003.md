@@ -1,34 +1,34 @@
-# Pipeline xử lý
+# Processing Pipeline
 
-## Pipeline xử lý trong DSL là gì?
+## What Is a Processing Pipeline in a DSL?
 
-Một ngôn ngữ chuyên miền (domain-specific language, DSL) thường bắt đầu bằng văn bản do người dùng viết, nhưng hệ thống không thể thực thi trực tiếp chuỗi ký tự đó như một chương trình đã được hiểu đầy đủ. Hệ thống cần đi qua nhiều bước để nhận diện token, phân tích cấu trúc, kiểm tra ý nghĩa, chuyển đổi biểu diễn và cuối cùng thực thi hoặc sinh ra đầu ra phù hợp.
+A domain-specific language (DSL) typically starts as text written by a user, yet the system cannot execute that character string directly as a fully understood program. The system must go through multiple steps to recognize tokens, analyze structure, verify meaning, transform representations, and ultimately execute or generate appropriate output.
 
-Chuỗi các bước có tổ chức này được gọi là **pipeline xử lý** (processing pipeline). Trong bối cảnh biên dịch và thông dịch, pipeline mô tả cách một chương trình DSL đi từ mã nguồn đến kết quả thực thi, mã đích, cấu hình, truy vấn hoặc một dạng sản phẩm khác.
+This organized sequence of steps is called a **processing pipeline**. In the context of compilation and interpretation, a pipeline describes how a DSL program moves from source code to execution results, target code, configuration, queries, or another form of artifact.
 
-Một pipeline điển hình có thể gồm:
+A typical pipeline may consist of:
 
-1. Tiếp nhận nguồn và cấu hình biên dịch.
-2. Tiền xử lý hoặc nạp các tài nguyên phụ thuộc.
-3. Phân tích từ vựng (lexing).
-4. Phân tích cú pháp (parsing).
-5. Xây dựng AST hoặc CST.
-6. Phân tích ngữ nghĩa và phân giải tên.
-7. Kiểm tra kiểu và các ràng buộc miền.
-8. Chuyển sang biểu diễn trung gian (IR).
-9. Phân tích và tối ưu hóa.
-10. Sinh mã đích hoặc chuẩn bị biểu diễn cho interpreter.
-11. Liên kết thư viện và tài nguyên cần thiết.
-12. Thực thi, đánh giá hoặc triển khai kết quả.
-13. Thu thập diagnostics, metadata và thông tin truy vết.
+1. Receiving source code and compilation configuration.
+2. Preprocessing or loading dependent resources.
+3. Lexical analysis (lexing).
+4. Syntactic analysis (parsing).
+5. Building an AST or CST.
+6. Semantic analysis and name resolution.
+7. Type checking and domain constraint validation.
+8. Lowering to an intermediate representation (IR).
+9. Analysis and optimization.
+10. Generating target code or preparing a representation for an interpreter.
+11. Linking required libraries and resources.
+12. Executing, evaluating, or deploying the result.
+13. Collecting diagnostics, metadata, and trace information.
 
-Không phải DSL nào cũng cần tất cả các giai đoạn. Một DSL cấu hình nhỏ có thể chỉ cần parse, validate và tạo object cấu hình. Một DSL truy vấn có thể parse thành query plan rồi gửi đến database engine. Một DSL nghiệp vụ có thể biên dịch thành bytecode hoặc gọi các dịch vụ runtime. Pipeline cần phản ánh mục tiêu thực tế của ngôn ngữ.
+Not every DSL needs all of these stages. A small configuration DSL may only need parsing, validation, and creating configuration objects. A query DSL may parse into a query plan and send it to a database engine. A business DSL may compile into bytecode or invoke runtime services. The pipeline should reflect the actual purpose of the language.
 
-Điều quan trọng là mỗi giai đoạn có đầu vào, đầu ra và trách nhiệm rõ ràng. Nhờ đó, lỗi có thể được xác định ở đúng tầng, các thành phần có thể được kiểm thử độc lập và hệ thống có thể thay đổi một bước mà không phải viết lại toàn bộ frontend hoặc backend.
+What matters is that each stage has clear inputs, outputs, and responsibilities. As a result, errors can be localized to the right layer, components can be tested independently, and the system can modify one step without rewriting the entire frontend or backend.
 
-## Bức tranh tổng thể của pipeline
+## Overall Picture of the Pipeline
 
-Sơ đồ khái quát:
+Conceptual diagram:
 
 ~~~text
        DSL source files
@@ -80,40 +80,40 @@ Sơ đồ khái quát:
         Result and diagnostics
 ~~~
 
-Sơ đồ trên thể hiện một pipeline biên dịch có nhiều tầng. Với interpreter, một số bước sau semantic analysis có thể được thay bằng evaluator đọc AST hoặc IR. Với DSL cấu hình, backend có thể là serializer tạo JSON, YAML hoặc object graph. Với DSL truy vấn, đầu ra có thể là query plan thay vì executable độc lập.
+The diagram above illustrates a multi-tier compilation pipeline. For an interpreter, some steps after semantic analysis may be replaced by an evaluator reading the AST or IR. For a configuration DSL, the backend may be a serializer producing JSON, YAML, or an object graph. For a query DSL, the output may be a query plan rather than a standalone executable.
 
-Một cách nhìn hữu ích là phân chia pipeline thành ba vùng:
+A useful perspective is dividing the pipeline into three regions:
 
-- **Frontend:** hiểu văn bản DSL và xác định chương trình có cấu trúc, tên và kiểu hợp lệ hay không.
-- **Middle-end:** chuyển chương trình sang dạng trung gian, phân tích phụ thuộc và tối ưu hóa theo các quy tắc không phụ thuộc một nền tảng cụ thể.
-- **Backend và runtime:** biến biểu diễn đã xử lý thành đầu ra cụ thể hoặc thực thi nó trong môi trường mục tiêu.
+- **Frontend:** understands the DSL text and determines whether the program has valid structure, names, and types.
+- **Middle-end:** converts the program into an intermediate form, analyzes dependencies, and optimizes according to platform-independent rules.
+- **Backend and runtime:** transforms the processed representation into concrete output or executes it in the target environment.
 
-Ranh giới này giúp tách cú pháp của ngôn ngữ khỏi cách chương trình được chạy. Một DSL có thể giữ nguyên frontend và middle-end nhưng có nhiều backend cho JavaScript, JVM bytecode, SQL hoặc một engine riêng.
+This boundary decouples the language's syntax from how programs are executed. A DSL can keep the same frontend and middle-end while having multiple backends for JavaScript, JVM bytecode, SQL, or a custom engine.
 
-## Đầu vào của pipeline: source, project và context
+## Pipeline Inputs: Source, Project, and Context
 
-Pipeline không phải lúc nào cũng nhận một chuỗi đơn. Một chương trình DSL có thể gồm nhiều tệp, module, thư viện, tham số biên dịch, cấu hình môi trường và phiên bản ngôn ngữ.
+A pipeline does not always receive a single string. A DSL program may consist of multiple files, modules, libraries, compilation parameters, environment configuration, and language version.
 
-Source manager hoặc project loader chịu trách nhiệm thu thập những đầu vào đó và tạo một ngữ cảnh nhất quán cho các giai đoạn sau.
+The source manager or project loader is responsible for gathering these inputs and creating a consistent context for subsequent stages.
 
-Các loại đầu vào thường gặp:
+Common input types:
 
-- Một hoặc nhiều tệp DSL.
-- Tên module và namespace.
-- Các tệp được import hoặc include.
-- Phiên bản grammar hoặc language level.
-- Thư viện kiểu và khai báo có sẵn.
-- Cấu hình compiler hoặc interpreter.
-- Feature flags và tùy chọn tương thích.
-- Biến môi trường được cho phép.
-- Tài nguyên schema, catalog hoặc metadata miền.
-- Thông tin source location và encoding.
+- One or more DSL files.
+- Module and namespace names.
+- Imported or included files.
+- Grammar version or language level.
+- Available type libraries and declarations.
+- Compiler or interpreter configuration.
+- Feature flags and compatibility options.
+- Permitted environment variables.
+- Domain schema, catalog, or metadata resources.
+- Source location and encoding information.
 
-### Source manager
+### Source Manager
 
-Source manager quản lý nội dung nguồn và định danh của từng tài liệu. Nó có thể cung cấp API đọc đoạn văn bản, ánh xạ offset sang dòng/cột và truy xuất tên tệp trong diagnostics.
+The source manager manages source contents and identifiers for each document. It can provide APIs to read text spans, map offsets to line/column numbers, and retrieve filenames in diagnostics.
 
-Ví dụ mô hình:
+Example model:
 
 ~~~text
 SourceFile
@@ -125,13 +125,13 @@ SourceFile
   lineIndex
 ~~~
 
-Khi parser tạo node AST, node có thể giữ source span tham chiếu đến SourceFile. Nhờ đó, semantic analyzer có thể báo lỗi tại vị trí gốc và IDE có thể highlight chính xác đoạn mã.
+When the parser creates an AST node, the node can keep a source span referencing `SourceFile`. Consequently, the semantic analyzer can report errors at the original location and the IDE can highlight the exact code snippet.
 
-### Nạp module và import
+### Loading Modules and Imports
 
-Nếu DSL hỗ trợ module, pipeline cần tìm và nạp các module phụ thuộc. Việc này có thể diễn ra trước parsing toàn bộ, hoặc được điều phối sau khi parser nhận diện các khai báo import.
+If the DSL supports modules, the pipeline must locate and load dependent modules. This may occur before full parsing, or be orchestrated after the parser identifies `import` declarations.
 
-Ví dụ:
+For example:
 
 ~~~text
 MODULE checkout
@@ -143,15 +143,15 @@ WHEN customer.isVip
 THEN pricing.applyDiscount(order)
 ~~~
 
-Pipeline cần xác định module common.pricing và common.customer, kiểm tra chúng có tồn tại, đọc đúng phiên bản và đưa khai báo vào môi trường phân giải tên.
+The pipeline must locate `common.pricing` and `common.customer`, verify they exist, read the right versions, and bring declarations into the name resolution environment.
 
-Phụ thuộc module có thể tạo đồ thị. Nếu có chu trình import, hệ thống cần quy định cho phép hay từ chối, và nếu cho phép thì cách xử lý khai báo chưa hoàn tất. Không nên để thứ tự tải tệp vô tình quyết định kết quả phân giải.
+Module dependencies can form a graph. If an import cycle exists, the system must specify whether it is allowed or rejected, and if allowed, how incomplete declarations are handled. File loading order must not accidentally dictate resolution results.
 
-### Cấu hình và khả năng tái lập
+### Configuration and Reproducibility
 
-Cùng một source có thể tạo kết quả khác nhau nếu compiler dùng phiên bản grammar, thư viện, schema hoặc cấu hình khác nhau. Một pipeline có thể tái lập cần ghi lại những đầu vào có ảnh hưởng đến kết quả.
+The same source can yield different results if the compiler uses different grammar versions, libraries, schemas, or configurations. A reproducible pipeline must record the inputs that affect the output.
 
-Một compilation context có thể chứa:
+A compilation context may contain:
 
 ~~~text
 CompilationContext
@@ -166,13 +166,13 @@ CompilationContext
   buildOptions
 ~~~
 
-Thông tin này hỗ trợ cache, debug, audit và tái tạo lỗi. Nếu kết quả biên dịch được triển khai ở nhiều môi trường, cần phân biệt cấu hình lúc build với cấu hình runtime.
+This information supports caching, debugging, auditing, and reproducing bugs. If compilation output is deployed across multiple environments, build-time configuration must be distinguished from runtime configuration.
 
-## Tiền xử lý (preprocessing)
+## Preprocessing
 
-Một số DSL có giai đoạn tiền xử lý trước lexer hoặc trước parser. Preprocessor có thể xử lý include, macro, directive, điều kiện biên dịch, biến thay thế hoặc tạo nguồn tổng hợp.
+Some DSLs have a preprocessing stage before the lexer or parser. A preprocessor can handle includes, macros, directives, conditional compilation, variable substitution, or synthetic source generation.
 
-Ví dụ:
+For example:
 
 ~~~text
 INCLUDE "common/types.dsl"
@@ -182,26 +182,26 @@ IF_FEATURE "shipping"
 END_FEATURE
 ~~~
 
-Preprocessing có thể giúp tái sử dụng định nghĩa, nhưng cũng làm source mapping và diagnostics phức tạp hơn. Khi một lỗi xuất hiện trong văn bản sau mở rộng macro, người dùng cần biết lỗi bắt nguồn từ vị trí nào trong tệp gốc.
+Preprocessing can aid definition reuse, but it also complicates source mapping and diagnostics. When an error appears in text after macro expansion, the user needs to know where the error originated in the original file.
 
-Một preprocessor tốt cần:
+A good preprocessor should:
 
-- Xác định rõ cú pháp directive.
-- Giới hạn đường dẫn được include.
-- Phát hiện include cycle.
-- Kiểm soát macro expansion và giới hạn đệ quy.
-- Giữ mapping từ văn bản mở rộng về nguồn gốc.
-- Ghi nhận cấu hình feature đã dùng.
-- Trả diagnostics có source location.
-- Tránh thực thi nội dung tùy ý trong lúc tiền xử lý.
+- Clearly define directive syntax.
+- Restrict allowed include paths.
+- Detect include cycles.
+- Control macro expansion and recursion limits.
+- Maintain mapping from expanded text back to original sources.
+- Record feature configurations used.
+- Return diagnostics with source locations.
+- Avoid executing arbitrary content during preprocessing.
 
-Không phải DSL nào cũng cần preprocessor. Nếu import và macro có thể được xử lý ở tầng module hoặc AST, có thể giữ pipeline đơn giản hơn. Cần chọn cơ chế dựa trên nhu cầu tái sử dụng và khả năng truy vết.
+Not every DSL needs a preprocessor. If imports and macros can be handled at the module or AST layer, the pipeline can remain simpler. Choose mechanisms based on reuse needs and traceability.
 
-## Phân tích từ vựng (lexing)
+## Lexical Analysis (Lexing)
 
-Lexer đọc ký tự nguồn và tạo token stream. Token đại diện cho từ khóa, identifier, literal, toán tử, dấu phân cách hoặc ký hiệu đặc biệt.
+The lexer reads source characters and produces a token stream. Tokens represent keywords, identifiers, literals, operators, delimiters, or special symbols.
 
-Ví dụ nguồn:
+Example source:
 
 ~~~text
 RULE "VIP"
@@ -209,7 +209,7 @@ WHEN order.total >= 1000
 THEN discount.rate = 10
 ~~~
 
-Token stream minh họa:
+Illustrative token stream:
 
 ~~~text
 RULE_KEYWORD
@@ -231,37 +231,37 @@ INTEGER_LITERAL(10)
 EOF
 ~~~
 
-Lexer chịu trách nhiệm nhận diện token theo lexical grammar, khớp dài nhất, xử lý whitespace/comment và giữ source span. Nó không nên tự quyết định các ràng buộc nghiệp vụ như tên biến có tồn tại hay biểu thức có đúng kiểu không.
+The lexer is responsible for recognizing tokens according to lexical grammar, longest match, handling whitespace/comments, and preserving source spans. It should not decide business constraints such as whether a variable name exists or whether an expression has valid types.
 
-### Đầu ra của lexer
+### Lexer Output
 
-Một token thường có:
+A token typically has:
 
 - Token kind.
-- Lexeme gốc hoặc giá trị đã giải mã.
+- Original lexeme or decoded value.
 - Start/end offset.
 - Source ID.
-- Channel hoặc cờ trivia nếu cần.
-- Thông tin lỗi nếu token không hợp lệ.
+- Channel or trivia flags if needed.
+- Error information if the token is invalid.
 
-Lexer có thể bỏ qua whitespace và comment nếu chúng không có ý nghĩa cú pháp. Nếu formatter hoặc IDE cần giữ nguyên nguồn, lexer có thể lưu trivia hoặc tạo token trên channel riêng.
+The lexer can skip whitespace and comments if they carry no syntactic meaning. If a formatter or IDE needs to preserve the exact source, the lexer can store trivia or emit tokens on a separate channel.
 
-### Lỗi từ vựng
+### Lexical Errors
 
-Ví dụ:
+For example:
 
 ~~~text
 RULE "VIP
 WHEN order.total >= @
 ~~~
 
-Lexer có thể báo string chưa đóng và ký tự @ không hợp lệ. Pipeline nên lưu diagnostics và quyết định có tiếp tục parse phần còn lại hay không. Với IDE, tiếp tục sau lỗi thường hữu ích; với một số compiler batch, có thể dừng sớm nếu token stream không đủ tin cậy.
+The lexer can report an unterminated string and an invalid `@` character. The pipeline should store diagnostics and decide whether to continue parsing the rest. For an IDE, continuing after errors is usually useful; for some batch compilers, stopping early may be preferable if the token stream is unreliable.
 
-## Phân tích cú pháp (parsing)
+## Syntactic Analysis (Parsing)
 
-Parser nhận token stream và áp dụng grammar để xác định cấu trúc chương trình. Nó thường dùng một start rule như program, module hoặc expression.
+The parser receives the token stream and applies the grammar to determine program structure. It usually starts from a start rule such as `program`, `module`, or `expression`.
 
-Ví dụ grammar:
+Example grammar:
 
 ~~~ebnf
 program = { declaration } ;
@@ -275,19 +275,19 @@ ruleDeclaration = "RULE", string,
 constantDeclaration = "DEFINE", identifier, "=", literal ;
 ~~~
 
-Parser xác định token nào thuộc từng production, kiểm tra thứ tự và tạo cây cú pháp. Với grammar có precedence, parser phải nhóm toán tử đúng quy tắc. Với danh sách, parser cần giữ thứ tự và xử lý separator. Với cấu trúc lồng, parser phải ghép cặp delimiter chính xác.
+The parser determines which tokens belong to each production, checks ordering, and constructs a syntax tree. For grammars with precedence, the parser must group operators properly. For lists, the parser must preserve order and handle separators. For nested structures, the parser must match delimiter pairs accurately.
 
-### AST và CST
+### AST and CST
 
-Concrete Syntax Tree (CST) giữ cấu trúc gần với token và nguồn gốc cú pháp. Abstract Syntax Tree (AST) giữ các cấu trúc có ý nghĩa cho phân tích ngữ nghĩa và thực thi.
+A Concrete Syntax Tree (CST) keeps structure close to tokens and original syntax. An Abstract Syntax Tree (AST) keeps structures meaningful for semantic analysis and execution.
 
-Ví dụ, biểu thức:
+For example, the expression:
 
 ~~~text
 (a + b) * c
 ~~~
 
-CST có thể giữ cả dấu ngoặc. AST có thể thể hiện:
+A CST might preserve the parentheses. An AST might represent:
 
 ~~~text
 Multiply
@@ -297,41 +297,41 @@ Multiply
   Identifier(c)
 ~~~
 
-AST thường thuận tiện cho semantic analysis và code generation. CST hữu ích cho formatter, refactoring và công cụ cần bảo toàn chi tiết văn bản.
+ASTs are usually convenient for semantic analysis and code generation. CSTs are useful for formatters, refactoring, and tools that need to preserve textual details.
 
-### Parser diagnostics
+### Parser Diagnostics
 
-Parser cần báo lỗi khi token stream không khớp grammar. Diagnostics có thể chứa token mong đợi, token thực tế, source span và gợi ý sửa.
+The parser must report errors when the token stream does not match the grammar. Diagnostics can include expected tokens, actual token, source span, and fix suggestions.
 
-Ví dụ:
+For example:
 
 ~~~text
 Expected an expression after '>='.
 Found NEWLINE at rules.dsl:4:21.
 ~~~
 
-Một parser cho IDE có thể tạo cây một phần và phục hồi để tiếp tục phân tích. Một compiler triển khai có thể yêu cầu parse hoàn chỉnh và tiêu thụ hết token đến EOF.
+An IDE parser may produce a partial tree and recover to keep analyzing. A deployment compiler may require a complete parse and consume all tokens up to `EOF`.
 
-## Phân tích ngữ nghĩa (semantic analysis)
+## Semantic Analysis
 
-Cú pháp đúng chưa đảm bảo chương trình hợp lệ. Semantic analysis xác định ý nghĩa của các node AST và kiểm tra các ràng buộc không thể biểu đạt đầy đủ bằng grammar.
+Valid syntax does not guarantee a valid program. Semantic analysis determines the meaning of AST nodes and checks constraints that cannot be fully expressed by the grammar.
 
-Các công việc thường gồm:
+Typical tasks include:
 
-- Xây dựng scope và symbol table.
-- Phân giải tên biến, hàm, module, kiểu và thuộc tính.
-- Kiểm tra visibility và quyền truy cập.
-- Kiểm tra kiểu dữ liệu và tương thích.
-- Kiểm tra số lượng và kiểu tham số.
-- Kiểm tra đơn vị đo hoặc dimension.
-- Xác nhận các ràng buộc miền.
-- Phân tích control flow và tính khả đạt nếu cần.
-- Phát hiện khai báo trùng hoặc thiếu.
-- Kiểm tra phụ thuộc và chu trình theo chính sách ngôn ngữ.
+- Building scopes and symbol tables.
+- Resolving variable, function, module, type, and property names.
+- Checking visibility and access permissions.
+- Checking data types and compatibility.
+- Checking parameter counts and types.
+- Checking measurement units or dimensions.
+- Validating domain constraints.
+- Analyzing control flow and reachability if needed.
+- Detecting duplicate or missing declarations.
+- Checking dependencies and cycles according to language policy.
 
-### Symbol table và name resolution
+### Symbol Table and Name Resolution
 
-Ví dụ:
+For example:
 
 ~~~text
 DEFINE MIN_TOTAL = 1000000
@@ -341,13 +341,13 @@ WHEN order.total >= MIN_TOTAL
 THEN applyDiscount(order)
 ~~~
 
-Parser có thể tạo IdentifierNode cho MIN_TOTAL và FunctionCallNode cho applyDiscount. Semantic analyzer tìm các tên đó trong scope hiện tại và module được import, sau đó gắn reference đến khai báo tương ứng.
+The parser can produce an `IdentifierNode` for `MIN_TOTAL` and a `FunctionCallNode` for `applyDiscount`. The semantic analyzer looks up these names in the current scope and imported modules, then attaches references to the corresponding declarations.
 
-Nếu không tìm thấy MIN_TOTAL, đó là lỗi phân giải tên. Nếu applyDiscount tồn tại nhưng không nhận tham số order, đó có thể là lỗi kiểm tra chữ ký hàm.
+If `MIN_TOTAL` is not found, that is a name resolution error. If `applyDiscount` exists but does not accept the `order` parameter, that may be a function signature error.
 
-### Type checking
+### Type Checking
 
-Ví dụ:
+For example:
 
 ~~~text
 let distance: Length = 12 km
@@ -356,13 +356,13 @@ let speed = distance / duration
 let invalid = distance + duration
 ~~~
 
-Type checker có thể suy ra speed có kiểu Velocity và từ chối invalid vì Length không thể cộng với Time.
+The type checker can infer that `speed` has type `Velocity` and reject `invalid` because `Length` cannot be added to `Time`.
 
-Với DSL miền, semantic analysis còn có thể kiểm tra đơn vị, quyền, trạng thái nghiệp vụ hoặc schema. Ví dụ, một rule có thể đúng cú pháp và kiểu nhưng không được phép thay đổi thuộc tính đã bị khóa.
+For domain DSLs, semantic analysis can also verify units, permissions, business states, or schemas. For example, a rule may be syntactically and type-valid yet forbidden from modifying a locked property.
 
 ### Typed AST
 
-Sau semantic analysis, AST có thể được bổ sung kiểu, symbol reference và metadata:
+After semantic analysis, the AST can be enriched with types, symbol references, and metadata:
 
 ~~~text
 TypedAssignment
@@ -373,26 +373,26 @@ TypedAssignment
     inferredType: Money<VND>
 ~~~
 
-Không nhất thiết phải sửa trực tiếp AST gốc. Một số hệ thống tạo typed AST hoặc HIR riêng để giữ phân biệt giữa cú pháp nguồn và ý nghĩa đã resolve.
+It is not mandatory to mutate the original AST directly. Some systems build a separate typed AST or HIR to maintain a clean separation between source syntax and resolved semantics.
 
-## Biểu diễn trung gian (IR)
+## Intermediate Representation (IR)
 
-IR (Intermediate Representation) là dạng biểu diễn chương trình nằm giữa frontend và backend. Nó được thiết kế để dễ phân tích, biến đổi, tối ưu hóa hoặc sinh mã hơn AST nguồn.
+An IR (Intermediate Representation) is a program representation sitting between the frontend and the backend. It is designed to be easier to analyze, transform, optimize, or generate code from than the source AST.
 
-AST thường phản ánh cú pháp và các khái niệm người dùng viết. IR thường làm rõ luồng điều khiển, dữ liệu, kiểu, phép toán và các thao tác runtime.
+ASTs usually reflect source syntax and user-written concepts. IR usually clarifies control flow, data flow, types, operations, and runtime actions.
 
-Một DSL có thể có nhiều cấp IR:
+A DSL may have multiple IR levels:
 
-- AST: gần với cấu trúc cú pháp nguồn.
-- HIR (High-level IR): giữ các khái niệm miền ở mức cao nhưng đã resolve tên và kiểu.
-- MIR (Mid-level IR): biểu diễn thao tác và luồng điều khiển ít phụ thuộc cú pháp.
-- LIR (Low-level IR): gần với lệnh máy ảo, bytecode hoặc API backend.
+- AST: close to source syntactic structure.
+- HIR (High-level IR): keeps high-level domain concepts with resolved names and types.
+- MIR (Mid-level IR): represents operations and control flow with less syntax dependence.
+- LIR (Low-level IR): close to VM instructions, bytecode, or backend APIs.
 
-Không phải dự án nào cũng cần nhiều tầng. Mỗi IR bổ sung làm tăng chi phí chuyển đổi và bảo trì, nên chỉ tạo khi có lợi ích cụ thể.
+Not every project needs multiple tiers. Each additional IR increases translation and maintenance cost, so introduce one only when there is a concrete benefit.
 
-### Ví dụ chuyển AST sang IR
+### Example of Translating AST to IR
 
-Nguồn:
+Source:
 
 ~~~text
 RULE "VIP discount"
@@ -400,7 +400,7 @@ WHEN order.total >= 1000 AND customer.segment IS "VIP"
 THEN discount.rate = 10
 ~~~
 
-AST có thể gồm RuleNode, AndExpression, ComparisonExpression và AssignmentNode. HIR có thể biểu diễn rõ các symbol đã resolve:
+The AST may contain `RuleNode`, `AndExpression`, `ComparisonExpression`, and `AssignmentNode`. HIR can explicitly represent resolved symbols:
 
 ~~~text
 Rule
@@ -416,7 +416,7 @@ Rule
     StoreProperty(Discount.rate, Constant(10))
 ~~~
 
-Một IR thấp hơn có thể tách giá trị trung gian:
+A lower-level IR can split out intermediate values:
 
 ~~~text
 v1 = load_property order.total
@@ -431,27 +431,27 @@ store_property discount.rate, 10
 next_rule:
 ~~~
 
-Ví dụ minh họa cách hạ tầng biểu diễn; cú pháp IR thực tế phụ thuộc engine.
+This example illustrates lowering representations; actual IR syntax depends on the engine.
 
-### Thuộc tính của một IR tốt
+### Properties of a Good IR
 
-Một IR phù hợp cần:
+A suitable IR should:
 
-- Có mô hình dữ liệu rõ ràng.
-- Biểu diễn đầy đủ ngữ nghĩa cần cho backend.
-- Có quy tắc kiểm tra tính hợp lệ riêng.
-- Giữ source mapping để diagnostics và debug.
-- Hỗ trợ các phép biến đổi có thể kiểm chứng.
-- Hạn chế phụ thuộc vào một backend cụ thể nếu cần nhiều target.
-- Có phiên bản hoặc hợp đồng tương thích khi được lưu cache.
+- Have a clear data model.
+- Fully represent semantics needed by the backend.
+- Have its own validation rules.
+- Preserve source mappings for diagnostics and debugging.
+- Support verifiable transformations.
+- Limit coupling to a single backend if multiple targets are needed.
+- Have a version or compatibility contract when cached.
 
-IR không nên chỉ là bản sao AST với tên node khác. Nó cần giải quyết một nhu cầu cụ thể như tối ưu hóa, phân tích phụ thuộc, thực thi trên VM hoặc sinh nhiều dạng đầu ra.
+An IR should not merely be an AST copy with renamed nodes. It must address a concrete need such as optimization, dependency analysis, VM execution, or multi-target code generation.
 
-## Các pass trong pipeline
+## Passes in the Pipeline
 
-Một pass là một bước xử lý nhận một biểu diễn chương trình, thực hiện một nhiệm vụ xác định và trả về kết quả hoặc diagnostics. Pipeline thường được xây dựng bằng cách ghép nhiều pass theo thứ tự.
+A pass is a processing step that takes a program representation, performs a defined task, and returns a result or diagnostics. Pipelines are typically built by chaining multiple passes in sequence.
 
-Ví dụ:
+For example:
 
 ~~~text
 AST
@@ -475,65 +475,65 @@ AST
  +--> GenerateTarget
 ~~~
 
-Mỗi pass nên có hợp đồng:
+Each pass should have a contract:
 
-- Input representation và các invariant đầu vào.
-- Output representation và invariant đầu ra.
-- Diagnostics có thể phát sinh.
-- Metadata được thêm, thay đổi hoặc loại bỏ.
-- Có thể chạy lặp lại an toàn hay không.
-- Có phụ thuộc vào target hoặc môi trường không.
-- Có thể cache kết quả hay cần dữ liệu runtime.
+- Input representation and input invariants.
+- Output representation and output invariants.
+- Diagnostics that may be raised.
+- Metadata added, modified, or removed.
+- Whether it is safe to run repeatedly (idempotency).
+- Whether it depends on target or environment.
+- Whether results can be cached or require runtime data.
 
-### Pass phân tích và pass biến đổi
+### Analysis Passes and Transformation Passes
 
-**Analysis pass** đọc chương trình và tạo thông tin phụ trợ mà không nhất thiết thay đổi cấu trúc. Ví dụ, xây call graph, tính kiểu, phát hiện biến không dùng hoặc phân tích control flow.
+An **analysis pass** reads the program and computes auxiliary information without necessarily changing structure. Examples include building a call graph, computing types, detecting unused variables, or analyzing control flow.
 
-**Transformation pass** thay đổi biểu diễn chương trình. Ví dụ, hạ một vòng lặp miền thành jump, thay biểu thức hằng bằng giá trị đã tính hoặc chuyển một lời gọi DSL thành lệnh IR.
+A **transformation pass** alters the program representation. Examples include lowering a domain loop into jumps, replacing constant expressions with computed values, or translating a DSL call into an IR instruction.
 
-Có thể tách hai loại để dễ hiểu và dễ kiểm chứng. Nếu một pass vừa phân tích vừa thay đổi cấu trúc, cần mô tả rõ thông tin nào được tính trước và cách nó còn hợp lệ sau biến đổi.
+Separating these two types makes them easier to understand and verify. If a pass both analyzes and transforms structure, clearly document what information is computed beforehand and how it remains valid after transformation.
 
-### Thứ tự pass
+### Pass Ordering
 
-Thứ tự pass có thể ảnh hưởng kết quả. Chẳng hạn, name resolution phải có đủ module và symbol trước khi type checking có thể xác định kiểu của lời gọi hàm. Constant folding chỉ an toàn khi biết biểu thức không có tác dụng phụ và các phép toán có ngữ nghĩa xác định.
+Pass ordering can affect results. For instance, name resolution must have modules and symbols available before type checking can determine function call types. Constant folding is only safe once expressions are known to be side-effect-free and operations have defined semantics.
 
-Một pipeline nên biểu diễn phụ thuộc giữa các pass thay vì chỉ sắp xếp theo tên. Nếu pass A yêu cầu invariant do pass B tạo ra, điều đó cần được thể hiện trong cấu hình hoặc API.
+A pipeline should express dependencies between passes rather than ordering purely by name. If pass A requires an invariant established by pass B, that should be reflected in configuration or APIs.
 
-## Tối ưu hóa (optimization)
+## Optimization
 
-Tối ưu hóa biến đổi chương trình để cải thiện thời gian chạy, bộ nhớ, kích thước đầu ra hoặc chi phí truy vấn mà vẫn giữ ngữ nghĩa theo hợp đồng DSL.
+Optimization transforms a program to improve runtime speed, memory, output size, or query cost while preserving semantics under the DSL contract.
 
-Các kỹ thuật phổ biến:
+Common techniques:
 
-- Constant folding: tính trước biểu thức hằng.
-- Constant propagation: truyền giá trị hằng qua các biến.
-- Dead code elimination: loại bỏ phần không thể ảnh hưởng kết quả.
-- Common subexpression elimination: dùng lại biểu thức lặp có thể chia sẻ an toàn.
-- Inline: thay lời gọi hàm bằng thân hàm khi phù hợp.
-- Loop optimization: tối ưu vòng lặp.
-- Query optimization: chọn thứ tự join, index hoặc chiến lược truy vấn.
-- Rule simplification: đơn giản hóa điều kiện và nhánh.
-- Data layout optimization: thay đổi cách tổ chức dữ liệu cho backend.
+- Constant folding: precomputing constant expressions.
+- Constant propagation: propagating constant values across variables.
+- Dead code elimination: removing parts that cannot affect the result.
+- Common subexpression elimination: reusing repeated expressions that can be safely shared.
+- Inlining: replacing a function call with the function body when appropriate.
+- Loop optimization: optimizing loops.
+- Query optimization: choosing join order, indexes, or query strategies.
+- Rule simplification: simplifying conditions and branches.
+- Data layout optimization: changing how data is organized for the backend.
 
-### Constant folding
+### Constant Folding
 
-Ví dụ:
+For example:
 
 ~~~text
 let threshold = 100 * 10
 ~~~
 
-Nếu phép nhân chỉ dùng literal và không có tác dụng phụ, compiler có thể biến thành:
+If the multiplication uses only literals and has no side effects, the compiler can transform it into:
 
 ~~~text
 let threshold = 1000
 ~~~
 
-Với DSL có đơn vị, phép tính trước cần giữ đúng đơn vị và quy tắc làm tròn. Với DSL tài chính, không được dùng phép tính floating-point nếu ngữ nghĩa yêu cầu Decimal chính xác.
+For DSLs with units, precomputation must preserve units and rounding rules. For financial DSLs, floating-point arithmetic must not be used when semantics require exact `Decimal`.
 
-### Dead code elimination
+### Dead Code Elimination
 
-Ví dụ:
+For example:
 
 ~~~text
 IF FALSE THEN
@@ -541,49 +541,49 @@ IF FALSE THEN
 END
 ~~~
 
-Nếu điều kiện thực sự là hằng FALSE và việc loại bỏ nhánh không làm thay đổi tác dụng phụ có thể quan sát, compiler có thể loại bỏ action. Nhưng nếu DSL có tracing, audit hoặc yêu cầu giữ nhánh để giải thích quyết định, pass phải tôn trọng những semantics đó.
+If the condition is genuinely a constant `FALSE` and removing the branch does not alter observable side effects, the compiler can eliminate the action. However, if the DSL requires tracing, auditing, or keeping branches to explain decisions, the pass must respect those semantics.
 
-### Tối ưu hóa phụ thuộc ngữ nghĩa
+### Semantics-Dependent Optimizations
 
-Không phải biến đổi nào có vẻ tương đương về toán học cũng an toàn trong runtime. Ví dụ, phép cộng số thực có thể không kết hợp do sai số làm tròn. Lời gọi hàm có thể có side effect. Truy vấn có thể phụ thuộc thứ tự kết quả. Một pass chỉ được thực hiện biến đổi khi các điều kiện ngữ nghĩa được chứng minh hoặc được đặc tả cho phép.
+Not every mathematically equivalent transformation is safe at runtime. For example, floating-point addition may not be associative due to rounding error. Function calls may have side effects. Queries may depend on result ordering. A pass may only apply a transformation when semantic conditions are proven or permitted by specification.
 
-### Kiểm chứng pass
+### Verifying Passes
 
-Mỗi transformation pass nên có test đầu vào IR và kết quả IR mong đợi. Có thể kiểm tra:
+Each transformation pass should have tests with input IR and expected output IR. Checks can include:
 
-- IR sau biến đổi thỏa invariant.
-- Ngữ nghĩa quan sát được được giữ nguyên.
-- Source mapping vẫn hữu ích.
-- Pass không tạo vòng lặp biến đổi vô hạn.
-- Chạy pass nhiều lần có hành vi được xác định.
-- Diagnostics không bị mất hoặc gắn sai nguồn.
+- Post-transformation IR satisfies invariants.
+- Observable semantics are preserved.
+- Source mappings remain useful.
+- The pass does not enter infinite transformation loops.
+- Running the pass repeatedly has deterministic behavior.
+- Diagnostics are neither lost nor misattributed.
 
-Các kiểm thử này thuộc quá trình phát triển compiler; chúng không thay thế việc kiểm tra pipeline tổng thể với chương trình DSL thực tế.
+These tests belong to compiler development; they do not replace end-to-end pipeline testing with real DSL programs.
 
-## Backend và sinh mã (code generation)
+## Backend and Code Generation
 
-Backend chuyển IR sang dạng đích. Target có thể là:
+The backend translates IR into a target form. Targets can include:
 
 - Native machine code.
 - JVM bytecode.
-- JavaScript hoặc WebAssembly.
-- Bytecode cho virtual machine riêng.
-- SQL hoặc query plan.
-- JSON, YAML hoặc cấu hình hệ thống.
-- Workflow definition.
-- Lệnh gọi API hoặc một execution plan.
+- JavaScript or WebAssembly.
+- Bytecode for a custom virtual machine.
+- SQL or a query plan.
+- JSON, YAML, or system configuration.
+- Workflow definitions.
+- API calls or an execution plan.
 
-Một frontend độc lập backend giúp cùng một DSL có thể hỗ trợ nhiều môi trường. Backend chịu trách nhiệm ánh xạ kiểu, toán tử, control flow, function call và runtime services sang target.
+A backend-independent frontend enables the same DSL to support multiple environments. The backend is responsible for mapping types, operators, control flow, function calls, and runtime services to the target.
 
-### Mapping kiểu
+### Type Mapping
 
-Ví dụ, kiểu Integer của DSL có thể ánh xạ sang int32, int64 hoặc BigInt tùy target và phạm vi giá trị. Kiểu Money có thể ánh xạ sang Decimal hoặc cấu trúc value object. Kiểu DateTime cần ánh xạ đến API thời gian có quy tắc timezone phù hợp.
+For example, a DSL `Integer` type might map to `int32`, `int64`, or `BigInt` depending on target and value range. `Money` might map to `Decimal` or a value object structure. `DateTime` must map to a time API with appropriate timezone rules.
 
-Mapping kiểu phải bảo toàn semantics. Nếu target không có kiểu tương đương, backend có thể dùng runtime library hoặc biểu diễn tổng hợp.
+Type mapping must preserve semantics. If the target lacks an equivalent type, the backend can use a runtime library or composite representation.
 
-### Mapping control flow
+### Control-Flow Mapping
 
-Một cấu trúc DSL:
+A DSL construct:
 
 ~~~text
 IF condition THEN
@@ -593,19 +593,19 @@ ELSE
 END
 ~~~
 
-có thể được sinh thành branch trong bytecode, câu lệnh điều kiện trong ngôn ngữ đích hoặc một node trong workflow graph.
+can be generated as branches in bytecode, conditional statements in a target language, or nodes in a workflow graph.
 
-Backend cần giữ đúng:
+The backend must preserve:
 
-- Điều kiện được đánh giá khi nào.
-- Nhánh nào chạy.
-- Thứ tự tác dụng phụ.
-- Hành vi khi có exception hoặc lỗi.
-- Quy tắc return, break và continue nếu có.
+- When the condition is evaluated.
+- Which branch executes.
+- Order of side effects.
+- Behavior when exceptions or errors occur.
+- `return`, `break`, and `continue` rules if present.
 
-### Runtime helper
+### Runtime Helpers
 
-Một số thao tác DSL không ánh xạ trực tiếp sang lệnh target. Backend có thể sinh lời gọi đến runtime helper:
+Some DSL operations do not map directly to target instructions. The backend can emit calls to runtime helpers:
 
 ~~~text
 call runtime.compareMoney(valueA, valueB)
@@ -613,13 +613,13 @@ call runtime.resolveEntity(entityId)
 call runtime.evaluateRule(ruleId, context)
 ~~~
 
-Runtime helper cần có hợp đồng phiên bản rõ. Artifact được sinh ra phải tương thích với runtime mà nó sẽ chạy.
+Runtime helpers need a clear versioning contract. Generated artifacts must be compatible with the runtime on which they will execute.
 
-## Interpreter và pipeline thông dịch
+## Interpreters and the Interpretation Pipeline
 
-Không phải DSL nào cũng cần sinh executable. Interpreter có thể đánh giá AST hoặc IR trực tiếp.
+Not every DSL needs to generate an executable. An interpreter can evaluate the AST or IR directly.
 
-Một pipeline thông dịch điển hình:
+A typical interpretation pipeline:
 
 ~~~text
 Source
@@ -641,31 +641,31 @@ Runtime context
 Result
 ~~~
 
-Evaluator duyệt các node và thực hiện hành vi tương ứng. Ví dụ, node Add đánh giá hai toán hạng rồi áp dụng phép cộng theo kiểu đã xác định; node If đánh giá condition và chọn nhánh; node FunctionCall tìm implementation rồi gọi với argument values.
+The evaluator traverses nodes and performs corresponding behaviors. For example, an `Add` node evaluates its two operands and applies addition according to the determined type; an `If` node evaluates the condition and selects a branch; a `FunctionCall` node looks up the implementation and calls it with argument values.
 
-### Tree-walk interpreter
+### Tree-Walk Interpreter
 
-Tree-walk interpreter đi trực tiếp qua AST. Nó đơn giản và phù hợp với DSL nhỏ hoặc công cụ thử nghiệm.
+A tree-walk interpreter walks directly over the AST. It is simple and suited for small DSLs or prototyping tools.
 
-Ưu điểm:
+Advantages:
 
-- Ít bước hạ tầng.
-- Dễ gắn diagnostics vào node.
-- Dễ triển khai ban đầu.
-- Có thể giữ nguyên cấu trúc miền để debug.
+- Minimal infrastructure steps.
+- Easy to attach diagnostics to nodes.
+- Easy initial implementation.
+- Can preserve domain structure for debugging.
 
-Hạn chế:
+Limitations:
 
-- Việc đánh giá có thể chậm do nhiều dispatch và truy cập node.
-- Tối ưu hóa khó hơn nếu AST gần cú pháp.
-- Cần quản lý scope, call stack và runtime state rõ ràng.
-- Node AST có thể chứa chi tiết không cần cho execution.
+- Evaluation can be slow due to frequent dispatch and node traversal.
+- Optimization is harder if the AST is close to syntax.
+- Requires explicit management of scope, call stack, and runtime state.
+- AST nodes may carry details unnecessary for execution.
 
-### Interpreter trên IR hoặc bytecode VM
+### Interpreter Over IR or Bytecode VM
 
-Một interpreter khác có thể hạ AST sang IR hoặc bytecode rồi chạy trên virtual machine. VM dùng instruction set và runtime stack hoặc register model.
+Another interpreter lowers the AST to IR or bytecode and runs it on a virtual machine. The VM uses an instruction set and a runtime stack or register model.
 
-Ví dụ bytecode giả định:
+Hypothetical bytecode example:
 
 ~~~text
 LOAD_PROPERTY order.total
@@ -681,25 +681,25 @@ STORE_PROPERTY discount.rate
 L2:
 ~~~
 
-Cách này giúp tách frontend khỏi evaluator và hỗ trợ tối ưu hóa ở IR. Nó cũng tạo một ranh giới rõ cho sandbox, resource limit và tracing.
+This approach decouples the frontend from the evaluator and supports IR-level optimization. It also creates a clear boundary for sandboxing, resource limits, and tracing.
 
-## Runtime và môi trường thực thi
+## Runtime and Execution Environment
 
-Runtime cung cấp các dịch vụ mà chương trình DSL cần khi chạy. Tùy ngôn ngữ, runtime có thể bao gồm:
+The runtime provides services the DSL program needs when running. Depending on the language, the runtime can include:
 
-- Quản lý biến và scope.
-- Function registry và module loader.
-- Object model và property access.
+- Variable and scope management.
+- Function registry and module loader.
+- Object model and property access.
 - Built-in functions.
-- Kiểu dữ liệu và phép toán miền.
-- I/O và kết nối dịch vụ.
-- Transaction hoặc workflow state.
-- Exception và error handling.
-- Logging, tracing và metrics.
-- Resource limits và cancellation.
-- Permission checks và sandbox.
+- Data types and domain operations.
+- I/O and service connections.
+- Transaction or workflow state.
+- Exception and error handling.
+- Logging, tracing, and metrics.
+- Resource limits and cancellation.
+- Permission checks and sandboxing.
 
-Runtime context có thể chứa:
+A runtime context can contain:
 
 ~~~text
 RuntimeContext
@@ -715,21 +715,21 @@ RuntimeContext
   resourceBudget
 ~~~
 
-Không nên để DSL truy cập trực tiếp toàn bộ process hoặc hệ điều hành nếu miền không cần. Các khả năng runtime nên được cấp qua API rõ ràng để kiểm soát quyền và làm cho chương trình dễ kiểm thử.
+The DSL should not have direct access to the entire process or operating system if the domain does not require it. Runtime capabilities should be granted via explicit APIs to control permissions and make programs testable.
 
-### Runtime error và compile-time error
+### Runtime Errors and Compile-Time Errors
 
-Compile-time error được phát hiện trước khi thực thi, chẳng hạn cú pháp sai, tên không tồn tại hoặc kiểu không tương thích. Runtime error xuất hiện khi chương trình chạy, chẳng hạn dữ liệu thiếu, timeout, service unavailable hoặc chia cho zero nếu điều kiện đó phụ thuộc dữ liệu.
+Compile-time errors are detected before execution, such as syntax errors, nonexistent names, or incompatible types. Runtime errors appear when the program runs, such as missing data, timeouts, unavailable services, or division by zero if that condition depends on data.
 
-Một pipeline tốt phân loại lỗi đúng thời điểm. Không nên trì hoãn lỗi có thể phát hiện tĩnh đến runtime nếu điều đó làm tăng rủi ro. Ngược lại, không nên giả vờ biết giá trị dữ liệu runtime khi compile-time không có đủ thông tin.
+A good pipeline classifies errors at the right time. Do not defer statically detectable errors to runtime if doing so increases risk. Conversely, do not pretend to know runtime data values at compile time when information is insufficient.
 
-## Pipeline cho các loại DSL khác nhau
+## Pipelines for Different Types of DSLs
 
-Pipeline tổng quát cần được điều chỉnh theo mục đích của ngôn ngữ.
+The general pipeline should be tailored to the language's purpose.
 
-### DSL cấu hình
+### Configuration DSL
 
-DSL cấu hình thường biến văn bản thành object model hoặc cấu hình chuẩn hóa:
+Configuration DSLs typically convert text into an object model or normalized configuration:
 
 ~~~text
 Source
@@ -741,20 +741,20 @@ Source
   -> JSON/Object/Deployment config
 ~~~
 
-Các bước quan trọng:
+Key steps:
 
-- Kiểm tra trường bắt buộc và kiểu dữ liệu.
-- Áp dụng giá trị mặc định.
-- Resolve tham chiếu đến secret, resource hoặc module.
-- Kiểm tra xung đột giữa các cấu hình.
-- Phân biệt cấu hình build-time và runtime.
-- Sinh output ổn định để dễ review và cache.
+- Check required fields and data types.
+- Apply default values.
+- Resolve references to secrets, resources, or modules.
+- Check for conflicts among configurations.
+- Separate build-time and runtime configurations.
+- Emit deterministic output for easier review and caching.
 
-Một DSL cấu hình có thể không cần IR tối ưu hóa hay bytecode. Backend có thể chỉ serialize mô hình đã validate.
+A configuration DSL may not need optimization IR or bytecode. The backend may simply serialize the validated model.
 
-### DSL truy vấn
+### Query DSL
 
-DSL truy vấn có thể chuyển query thành logical plan rồi physical plan:
+Query DSLs can translate queries into a logical plan and then a physical plan:
 
 ~~~text
 Query source
@@ -767,13 +767,13 @@ Query source
   -> Database execution
 ~~~
 
-Logical plan mô tả ý định truy vấn, chẳng hạn scan, filter, project và join. Optimizer chọn thứ tự join, push filter xuống gần nguồn dữ liệu hoặc chọn index. Physical plan chỉ rõ cách thực thi trên engine cụ thể.
+The logical plan describes query intent, such as scan, filter, project, and join. The optimizer chooses join order, pushes filters closer to the data source, or picks indexes. The physical plan specifies how to execute on a specific engine.
 
-Cần giữ semantics của null, collation, timezone, transaction và ordering. Một tối ưu hóa thay đổi kết quả hoặc thứ tự được cam kết là lỗi compiler.
+Semantics for `null`, collation, timezones, transactions, and ordering must be preserved. An optimization that changes results or guaranteed ordering is a compiler bug.
 
-### DSL quy tắc nghiệp vụ
+### Business Rule DSL
 
-DSL rule engine thường biên dịch rule thành decision tree, condition graph hoặc rule table:
+Rule engine DSLs typically compile rules into decision trees, condition graphs, or rule tables:
 
 ~~~text
 Rule source
@@ -786,11 +786,11 @@ Rule source
   -> Rule runtime
 ~~~
 
-Các bước có thể bao gồm phát hiện rule trùng, xếp thứ tự ưu tiên, kiểm tra xung đột, xây index điều kiện và chuẩn bị context dữ liệu. Runtime cần xác định rule được đánh giá tuần tự, theo nhóm ưu tiên hay theo một chiến lược khác.
+Steps may include detecting duplicate rules, ordering priorities, checking conflicts, indexing conditions, and preparing data contexts. The runtime must specify whether rules are evaluated sequentially, by priority groups, or by another strategy.
 
-### DSL workflow
+### Workflow DSL
 
-Workflow DSL có thể chuyển thành graph gồm node và edge:
+Workflow DSLs can translate into a graph of nodes and edges:
 
 ~~~text
 Workflow source
@@ -804,11 +804,11 @@ Workflow source
   -> Orchestrator runtime
 ~~~
 
-Pipeline cần kiểm tra điểm bắt đầu, điểm kết thúc, nhánh, vòng lặp, retry, timeout và các trạng thái lỗi. Một workflow có thể được biên dịch thành cấu hình cho orchestration engine thay vì mã máy.
+The pipeline must validate start points, end points, branches, loops, retries, timeouts, and error states. A workflow can be compiled into configuration for an orchestration engine rather than machine code.
 
-### DSL template hoặc sinh mã
+### Template or Code-Generation DSL
 
-DSL template có thể phân tích template, resolve biến và sinh văn bản hoặc mã nguồn:
+Template DSLs can parse templates, resolve variables, and generate text or source code:
 
 ~~~text
 Template
@@ -819,13 +819,13 @@ Template
   -> Validate generated output
 ~~~
 
-Với loại này, output có thể là HTML, SQL, source code hoặc tài liệu. Cần escape đúng theo ngữ cảnh đích và kiểm soát việc đưa dữ liệu không tin cậy vào mã được sinh.
+With this kind, output may be HTML, SQL, source code, or documents. Proper target-context escaping is required, and passing untrusted data into generated code must be controlled.
 
-## Quản lý lỗi xuyên suốt pipeline
+## Error Management Across the Pipeline
 
-Lỗi có thể xuất hiện ở mọi giai đoạn. Nếu pipeline chỉ trả một chuỗi lỗi chung, người dùng khó biết cần sửa nguồn, cấu hình, dependency hay môi trường runtime.
+Errors can occur at any stage. If a pipeline returns only a generic error string, users struggle to know whether to fix the source, configuration, dependencies, or runtime environment.
 
-Một mô hình diagnostic có thể chứa:
+A diagnostic model can contain:
 
 ~~~text
 Diagnostic
@@ -839,64 +839,64 @@ Diagnostic
   suggestedFixes
 ~~~
 
-Ví dụ phân loại:
+Example classification:
 
-| Giai đoạn | Ví dụ lỗi |
+| Stage | Example Errors |
 |---|---|
-| Source loading | Tệp không tồn tại, encoding không hỗ trợ |
-| Preprocessing | Include cycle, macro expansion vượt giới hạn |
-| Lexing | Ký tự không hợp lệ, string chưa đóng |
-| Parsing | Thiếu dấu đóng ngoặc, token sai vị trí |
-| Name resolution | Identifier hoặc function không tồn tại |
-| Type checking | Không tương thích kiểu hoặc đơn vị |
-| Domain validation | Rule vi phạm ràng buộc miền |
-| Lowering | Cấu trúc không hỗ trợ trong IR |
-| Optimization | Invariant pass bị vi phạm |
-| Code generation | Target không hỗ trợ một tính năng |
-| Linking | Thiếu runtime symbol hoặc dependency |
-| Runtime | Timeout, dữ liệu sai, service failure |
+| Source loading | Missing file, unsupported encoding |
+| Preprocessing | Include cycle, macro expansion limit exceeded |
+| Lexing | Invalid character, unterminated string |
+| Parsing | Missing closing parenthesis, misplaced token |
+| Name resolution | Identifier or function does not exist |
+| Type checking | Type or unit mismatch |
+| Domain validation | Rule violates domain constraints |
+| Lowering | Construct unsupported in IR |
+| Optimization | Pass invariant violated |
+| Code generation | Target does not support a feature |
+| Linking | Missing runtime symbol or dependency |
+| Runtime | Timeout, bad data, service failure |
 
-### Error propagation
+### Error Propagation
 
-Mỗi pass cần quyết định lỗi nào làm pipeline dừng. Một số lỗi khiến các bước sau không thể chạy an toàn; một số cảnh báo vẫn cho phép tạo output.
+Each pass must decide which errors halt the pipeline. Some errors make subsequent steps unsafe to run; some warnings still allow producing output.
 
-Ví dụ:
+For example:
 
-- Lỗi lexer nghiêm trọng có thể ngăn parser nhận token stream đáng tin cậy.
-- Lỗi parse có thể cho phép IDE tiếp tục bằng AST một phần.
-- Lỗi unresolved symbol thường ngăn code generation.
-- Warning về biến không dùng có thể không ngăn biên dịch.
-- Runtime service failure có thể được xử lý bởi chương trình theo chính sách exception.
+- Severe lexer errors may prevent the parser from receiving a reliable token stream.
+- Parse errors may allow an IDE to continue with a partial AST.
+- Unresolved symbol errors generally prevent code generation.
+- Unused variable warnings may not block compilation.
+- Runtime service failures may be handled by the program under an exception policy.
 
-Không nên bỏ diagnostics ở giữa pipeline. Nếu một pass biến đổi node, source mapping và related locations cần được cập nhật hoặc giữ lại.
+Diagnostics should not be dropped mid-pipeline. If a pass transforms nodes, source mappings and related locations must be updated or preserved.
 
-### Fail-fast và error accumulation
+### Fail-Fast and Error Accumulation
 
-Fail-fast dừng ở lỗi đầu tiên có thể giúp compiler đơn giản và tránh phân tích trên dữ liệu hỏng. Error accumulation cố gắng thu thập nhiều lỗi trong một lần chạy, hữu ích cho IDE và trải nghiệm soạn thảo.
+Fail-fast stops at the first error, keeping the compiler simple and avoiding analysis over broken data. Error accumulation attempts to collect multiple errors in a single run, which is helpful for IDEs and authoring experiences.
 
-Có thể dùng chính sách theo chế độ:
+Policies can vary by mode:
 
-- Editor mode: ưu tiên partial result và nhiều diagnostics.
-- Build mode: thu thập đủ lỗi độc lập nhưng không tạo artifact khi có lỗi nghiêm trọng.
-- Deploy mode: yêu cầu mọi validation bắt buộc thành công.
-- Runtime: xử lý lỗi theo control flow và chính sách dịch vụ.
+- Editor mode: prioritizes partial results and multiple diagnostics.
+- Build mode: collects sufficient independent errors but emits no artifact on severe errors.
+- Deploy mode: requires all mandatory validations to succeed.
+- Runtime: handles errors according to control flow and service policies.
 
-Các chế độ này nên dùng chung định dạng diagnostic để giao diện và công cụ có thể xử lý nhất quán.
+These modes should share a common diagnostic format so UIs and tools can handle them consistently.
 
-## Source mapping và khả năng truy vết
+## Source Mapping and Traceability
 
-Khi chương trình đi qua nhiều phép biến đổi, node trong IR hoặc mã đích có thể không còn tương ứng trực tiếp với một đoạn source. Tuy nhiên, người dùng vẫn cần biết kết quả được tạo từ đâu.
+As a program goes through multiple transformations, nodes in IR or target code may no longer correspond directly to a single source snippet. Yet users still need to know where results originated.
 
-Source mapping gắn output hoặc node trung gian với source span gốc. Nó hỗ trợ:
+Source mapping links output or intermediate nodes back to original source spans. It supports:
 
-- Báo lỗi biên dịch tại dòng DSL.
-- Debug từ instruction về rule hoặc expression nguồn.
-- Trace quyết định của rule engine.
-- Hiển thị nguồn tạo ra cấu hình hoặc query.
-- Audit và giải thích kết quả.
-- Refactoring và navigation trong IDE.
+- Reporting compile errors at the DSL line.
+- Debugging from instructions back to source rules or expressions.
+- Tracing rule engine decisions.
+- Showing the source that generated configuration or queries.
+- Auditing and explaining results.
+- Refactoring and navigation in an IDE.
 
-Một node IR có thể lưu source origin:
+An IR node can store its source origin:
 
 ~~~text
 IRInstruction
@@ -906,32 +906,32 @@ IRInstruction
   generatedFrom
 ~~~
 
-Một phép biến đổi có thể gộp nhiều node nguồn thành một instruction, hoặc tạo nhiều instruction từ một node. Mapping có thể là một-nhiều hoặc nhiều-một, không nhất thiết là một span đơn.
+A transformation may combine multiple source nodes into one instruction, or emit multiple instructions from one node. Mappings can be one-to-many or many-to-one, not necessarily a single span.
 
-Nếu preprocessor hoặc macro expansion được dùng, source mapping nên giữ cả vị trí mở rộng và vị trí định nghĩa để người dùng có thể điều hướng đến nơi cần sửa.
+If a preprocessor or macro expansion is used, source mappings should retain both the expansion site and definition site so users can navigate to where edits belong.
 
-## Cache và incremental compilation
+## Caching and Incremental Compilation
 
-Với project lớn, chạy lại toàn bộ pipeline sau mỗi thay đổi có thể tốn thời gian. Cache và incremental compilation chỉ xử lý những phần bị ảnh hưởng khi có thể chứng minh kết quả cũ vẫn hợp lệ.
+For large projects, rerunning the entire pipeline after every edit can be expensive. Caching and incremental compilation reprocess only affected parts when older results can be proven still valid.
 
-### Cache theo đầu vào
+### Input-Based Caching
 
-Một cache key có thể phụ thuộc vào:
+A cache key can depend on:
 
-- Nội dung source.
-- Phiên bản ngôn ngữ và compiler.
-- Cấu hình build.
-- Phiên bản dependency.
-- Schema và catalog đơn vị.
+- Source contents.
+- Language and compiler versions.
+- Build configuration.
+- Dependency versions.
+- Schema and unit catalog.
 - Target backend.
 - Feature flags.
-- Kết quả của các module được tham chiếu.
+- Results of referenced modules.
 
-Nếu bất kỳ đầu vào ngữ nghĩa nào thay đổi, cache có thể không còn hợp lệ. Chỉ hash source file là chưa đủ nếu chương trình phụ thuộc vào schema hoặc thư viện bên ngoài.
+If any semantic input changes, the cache may become invalid. Hashing only the source file is insufficient if the program depends on external schemas or libraries.
 
-### Incremental pipeline
+### Incremental Pipeline
 
-Một pipeline gia tăng có thể hoạt động như sau:
+An incremental pipeline can work as follows:
 
 ~~~text
 File changed
@@ -955,124 +955,124 @@ Re-run required analysis passes
 Rebuild affected IR and artifacts
 ~~~
 
-Nếu một khai báo public thay đổi, các module tham chiếu đến nó có thể cần phân tích lại. Nếu chỉ thay đổi literal trong một rule độc lập, có thể chỉ cần cập nhật phần IR tương ứng.
+If a public declaration changes, modules referencing it may need reanalysis. If only a literal inside an isolated rule changes, only the corresponding IR part may need updating.
 
-### Dependency graph và invalidation
+### Dependency Graphs and Invalidation
 
-Incremental compilation cần đồ thị phụ thuộc giữa module, symbol, type, resource và pass result. Khi một node thay đổi, hệ thống tìm các kết quả phụ thuộc trực tiếp hoặc gián tiếp để invalidation.
+Incremental compilation needs a dependency graph across modules, symbols, types, resources, and pass results. When a node changes, the system finds directly or transitively dependent results to invalidate.
 
-Một cache sai có thể nghiêm trọng hơn không có cache vì tạo output cũ mà không báo lỗi. Cần test rằng thay đổi ở dependency, compiler option hoặc schema làm invalidation đúng.
+An incorrect cache can be worse than no cache because it produces stale output without reporting errors. Test that changes to dependencies, compiler options, or schemas trigger proper invalidation.
 
-## Tính xác định và khả năng tái lập
+## Determinism and Reproducibility
 
-Một pipeline xác định (deterministic) tạo cùng kết quả từ cùng đầu vào và cùng cấu hình. Tính chất này quan trọng cho build reproducible, cache, audit và debug.
+A deterministic pipeline produces identical results from identical inputs and configuration. This property matters for reproducible builds, caching, auditing, and debugging.
 
-Các nguồn gây không xác định có thể gồm:
+Sources of non-determinism can include:
 
-- Duyệt map hoặc set không bảo toàn thứ tự.
-- Thời gian hệ thống được đọc ngầm.
-- Random number không có seed cố định.
-- Môi trường hoặc locale khác nhau.
-- Dependency không khóa phiên bản.
-- Query hoặc service bên ngoài thay đổi dữ liệu.
-- Thứ tự thực thi song song không được quy định.
-- ID được sinh ngẫu nhiên trong artifact.
+- Iterating over maps or sets without guaranteed ordering.
+- Implicitly reading system time.
+- Random numbers without a fixed seed.
+- Differing environments or locales.
+- Unpinned dependency versions.
+- External queries or services returning mutable data.
+- Unspecified parallel execution ordering.
+- Randomly generated IDs embedded in artifacts.
 
-Nếu DSL cho phép dùng thời gian, random hoặc dữ liệu ngoài, cần đưa chúng vào runtime context rõ ràng. Một chế độ build tái lập có thể yêu cầu seed, clock giả lập và dependency lock.
+If the DSL permits using time, randomness, or external data, pass them explicitly into the runtime context. A reproducible build mode may require seeds, mocked clocks, and dependency locks.
 
-Không phải mọi kết quả runtime đều phải giống nhau; một rule có thể phụ thuộc dữ liệu đơn hàng thực tế. Nhưng phần biên dịch từ cùng source và cùng context build nên có tính xác định theo hợp đồng.
+Not every runtime result must be identical; a rule may depend on live order data. However, compiling the same source under the same build context should be deterministic under the contract.
 
-## Thực thi song song và pipeline concurrency
+## Parallel Execution and Pipeline Concurrency
 
-Một số giai đoạn có thể chạy song song khi không phụ thuộc lẫn nhau. Ví dụ, nhiều module độc lập có thể được lex và parse cùng lúc; nhiều pass analysis trên các module khác nhau có thể chạy đồng thời.
+Some stages can run in parallel when independent of each other. For example, multiple independent modules can be lexed and parsed concurrently; multiple analysis passes on distinct modules can execute simultaneously.
 
-Tuy nhiên, song song hóa cần kiểm soát:
+However, parallelization requires controlling:
 
-- Dependency giữa module và pass.
-- Thứ tự diagnostics khi hiển thị.
-- Thread safety của symbol table và cache.
-- Cập nhật artifact nguyên tử.
-- Hủy tác vụ khi build thất bại.
-- Giới hạn bộ nhớ và số worker.
-- Tính xác định của output.
+- Dependencies among modules and passes.
+- Ordering of diagnostics when displayed.
+- Thread safety of symbol tables and caches.
+- Atomic artifact updates.
+- Task cancellation when a build fails.
+- Memory and worker limits.
+- Output determinism.
 
-Không nên chạy song song một pass nếu nó sửa chung AST hoặc global registry mà không có cơ chế đồng bộ. Có thể ưu tiên pass thuần (pure transformation) nhận input bất biến và trả output mới, vì dễ chạy song song và cache hơn.
+Do not run a pass in parallel if it mutates a shared AST or global registry without synchronization. Prefer pure transformations that take immutable inputs and return new outputs, as they are easier to parallelize and cache.
 
-## Bảo mật pipeline và sandbox
+## Pipeline Security and Sandboxing
 
-DSL có thể cho phép người dùng không tin cậy viết chương trình. Khi đó, pipeline và runtime cần kiểm soát cả việc phân tích lẫn thực thi.
+A DSL may allow untrusted users to write programs. In that case, the pipeline and runtime must control both analysis and execution.
 
-Một số điểm cần xem xét:
+Points to consider:
 
-- Giới hạn kích thước source và số token.
-- Giới hạn macro expansion và include depth.
-- Chống parser recursion hoặc backtracking tốn kém.
-- Giới hạn số node IR và độ sâu biểu thức.
-- Không tải module tùy ý từ đường dẫn không được phép.
-- Không thực thi code trong preprocessing nếu không cần.
-- Kiểm soát function registry và API runtime.
-- Giới hạn CPU, memory, wall-clock và số lần gọi dịch vụ.
-- Hủy thực thi khi vượt ngân sách.
-- Kiểm tra quyền trên dữ liệu và hành động.
-- Cô lập tenant và context nếu hệ thống đa người dùng.
-- Ghi audit cho hành động nhạy cảm.
+- Limit source size and token count.
+- Limit macro expansion and include depth.
+- Guard against expensive parser recursion or backtracking.
+- Limit IR node count and expression depth.
+- Disallow loading arbitrary modules from unauthorized paths.
+- Avoid executing code during preprocessing unless necessary.
+- Control function registries and runtime APIs.
+- Limit CPU, memory, wall-clock time, and service call counts.
+- Cancel execution when budgets are exceeded.
+- Check permissions on data and actions.
+- Isolate tenants and contexts in multi-user systems.
+- Log audits for sensitive actions.
 
-Sandbox có thể được thực hiện bằng VM giới hạn instruction, process isolation, container hoặc một runtime có capability API. Cách chọn phụ thuộc mức độ tin cậy, yêu cầu hiệu năng và môi trường triển khai.
+Sandboxing can be achieved through instruction-limited VMs, process isolation, containers, or a runtime with capability APIs. The choice depends on trust level, performance requirements, and deployment environment.
 
-Pipeline nên từ chối các tính năng không được hỗ trợ trong target thay vì sinh mã thiếu kiểm soát. Nếu một DSL cho phép gọi hàm plugin, việc resolve symbol cần gắn với allowlist hoặc capability được cấp.
+The pipeline should reject unsupported target features instead of emitting unchecked code. If a DSL allows calling plugin functions, symbol resolution should tie into an allowlist or granted capabilities.
 
-## Quan sát pipeline: logging, tracing và metrics
+## Pipeline Observability: Logging, Tracing, and Metrics
 
-Pipeline nhiều giai đoạn cần khả năng quan sát để xác định bottleneck và lỗi.
+A multi-stage pipeline needs observability to identify bottlenecks and failures.
 
-Các thông tin hữu ích:
+Useful information:
 
-- Thời gian của từng stage và từng pass.
-- Số tệp, token, node AST và instruction IR.
-- Số diagnostics theo severity và stage.
-- Cache hit/miss và lý do invalidation.
-- Số module phụ thuộc và độ sâu graph.
-- Kích thước artifact.
-- Thời gian runtime và số lần gọi service.
-- Resource budget còn lại.
-- Phiên bản compiler, language và target.
+- Duration of each stage and pass.
+- Counts of files, tokens, AST nodes, and IR instructions.
+- Diagnostic counts by severity and stage.
+- Cache hits/misses and invalidation reasons.
+- Number of dependent modules and graph depth.
+- Artifact sizes.
+- Runtime duration and service call counts.
+- Remaining resource budgets.
+- Compiler, language, and target versions.
 
-Một compilation trace có thể dùng chung compilation ID xuyên suốt các stage. Khi có lỗi, ID này giúp liên kết log, diagnostic, artifact và runtime execution.
+A compilation trace can share a compilation ID across all stages. When errors occur, this ID links logs, diagnostics, artifacts, and runtime executions together.
 
-Không nên ghi nội dung nhạy cảm của source hoặc dữ liệu runtime vào log nếu không cần. Có thể ghi hash, source location và mã lỗi thay vì toàn bộ giá trị. Với hệ thống đa tenant, log và trace cần giữ ranh giới dữ liệu.
+Do not log sensitive source contents or runtime data unnecessarily. Log hashes, source locations, and error codes rather than full values. In multi-tenant systems, logs and traces must preserve data boundaries.
 
-## Kiểm thử pipeline xử lý
+## Testing the Processing Pipeline
 
-Kiểm thử từng thành phần là cần thiết nhưng không đủ. Pipeline có thể có từng stage hoạt động đúng riêng lẻ mà dữ liệu truyền giữa các stage lại không tương thích.
+Testing individual components is necessary but not sufficient. A pipeline can have each stage working properly in isolation while data passed between stages is incompatible.
 
-Các lớp kiểm thử thường gặp:
+Common test layers:
 
-### Unit test theo stage
+### Per-Stage Unit Tests
 
-Kiểm tra từng thành phần với input/output nhỏ:
+Test each component with small inputs/outputs:
 
-- Lexer tạo token mong đợi.
-- Parser tạo AST mong đợi.
-- Name resolver gắn đúng symbol.
-- Type checker suy ra kiểu và báo lỗi đúng.
-- Lowering tạo IR hợp lệ.
-- Optimization pass giữ invariant.
-- Backend sinh artifact đúng.
-- Runtime đánh giá instruction theo semantics.
+- Lexer produces expected tokens.
+- Parser produces expected AST.
+- Name resolver attaches proper symbols.
+- Type checker infers types and reports proper errors.
+- Lowering produces valid IR.
+- Optimization passes preserve invariants.
+- Backend emits proper artifacts.
+- Runtime evaluates instructions according to semantics.
 
-### Contract test giữa các stage
+### Inter-Stage Contract Tests
 
-Kiểm tra output của một stage thỏa invariant mà stage kế tiếp yêu cầu. Ví dụ:
+Verify that one stage's output satisfies invariants expected by the next stage. For example:
 
-- Parser chỉ tạo node thuộc schema AST đã định nghĩa.
-- Semantic analysis không để unresolved reference đi vào code generation nếu target không hỗ trợ.
-- IR verifier xác nhận mọi operand có kiểu hợp lệ.
-- Backend nhận đúng target-specific IR.
-- Runtime chỉ chạy artifact tương thích phiên bản.
+- Parser only emits nodes belonging to the defined AST schema.
+- Semantic analysis does not pass unresolved references into code generation if the target does not support them.
+- IR verifier confirms all operands have valid types.
+- Backend receives valid target-specific IR.
+- Runtime runs only version-compatible artifacts.
 
-### End-to-end test
+### End-to-End Tests
 
-Chạy chương trình DSL hoàn chỉnh từ source đến kết quả:
+Run complete DSL programs from source to result:
 
 ~~~text
 Source fixture
@@ -1081,27 +1081,27 @@ Source fixture
   -> Compare expected result
 ~~~
 
-End-to-end test xác nhận các tầng phối hợp đúng. Nên có ví dụ đại diện cho tính năng quan trọng, lỗi ở các giai đoạn khác nhau và cấu hình target khác nhau.
+End-to-end tests verify that all layers coordinate properly. Include representative examples for key features, errors across different stages, and varying target configurations.
 
-### Golden test cho artifact
+### Golden Tests for Artifacts
 
-Nếu backend sinh code, bytecode hoặc JSON ổn định, golden test có thể so sánh artifact với kết quả mong đợi. Nếu artifact chứa timestamp hoặc ID ngẫu nhiên, cần chuẩn hóa những trường đó hoặc tách chúng khỏi assertion.
+If a backend emits stable code, bytecode, or JSON, golden tests can compare artifacts against expected outputs. If artifacts contain timestamps or random IDs, normalize those fields or exclude them from assertions.
 
-Golden test hữu ích cho review thay đổi code generation, nhưng không thay thế test hành vi runtime. Hai artifact khác nhau có thể tương đương về ngữ nghĩa; ngược lại, artifact giống hình thức chưa chắc chạy đúng nếu dependency runtime thay đổi.
+Golden tests are useful for reviewing code-generation changes, though they do not replace runtime behavioral tests. Two different artifacts can be semantically equivalent; conversely, a superficially matching artifact might still fail if runtime dependencies change.
 
-### Differential test
+### Differential Tests
 
-Nếu có hai backend hoặc hai cách thực thi cùng DSL, có thể chạy cùng chương trình và so sánh kết quả. Ví dụ, tree-walk interpreter và bytecode VM cần cho kết quả tương đương với cùng runtime context.
+If two backends or two execution strategies exist for the same DSL, run the same program on both and compare results. For example, a tree-walk interpreter and a bytecode VM must yield equivalent results under the same runtime context.
 
-Differential testing có thể phát hiện khác biệt semantics giữa các implementation. Cần kiểm soát nguồn dữ liệu, clock, random seed và side effect để phép so sánh có ý nghĩa.
+Differential testing can uncover semantic discrepancies across implementations. Control data sources, clock, random seeds, and side effects so comparisons are meaningful.
 
-### Regression test
+### Regression Tests
 
-Mỗi lỗi pipeline đã được sửa nên có fixture tái hiện. Fixture nên ghi lại source, compilation options, dependency versions cần thiết và kết quả hoặc diagnostic mong đợi.
+Every fixed pipeline bug should have a reproducible fixture. The fixture should capture the source, compilation options, required dependency versions, and expected result or diagnostics.
 
-## Ví dụ pipeline hoàn chỉnh cho DSL rule engine
+## Complete Pipeline Example for a Rule Engine DSL
 
-Giả sử DSL dùng để mô tả quy tắc giảm giá:
+Suppose a DSL describes discount rules:
 
 ~~~text
 DEFINE MIN_TOTAL = 1000000
@@ -1113,31 +1113,31 @@ THEN discount.rate = 10
 ELSE discount.rate = 0
 ~~~
 
-Pipeline có thể hoạt động như sau.
+The pipeline can operate as follows.
 
-### 1. Load source
+### 1. Load Source
 
-Source manager đọc tệp, xác định encoding, language version và module context. Nó tạo SourceFile để mọi token và node sau đó có thể trỏ về vị trí nguồn.
+The source manager reads the file and determines encoding, language version, and module context. It creates a `SourceFile` so all subsequent tokens and nodes can point back to source positions.
 
 ### 2. Lexing
 
-Lexer tạo token cho DEFINE, RULE, WHEN, THEN, ELSE, identifier, literal, toán tử và newline. Nó giữ source span cho từng token.
+The lexer produces tokens for `DEFINE`, `RULE`, `WHEN`, `THEN`, `ELSE`, identifiers, literals, operators, and newlines. It preserves source spans for each token.
 
 ### 3. Parsing
 
-Parser áp dụng grammar để tạo AST gồm ConstantDeclaration, RuleDeclaration, AndExpression, ComparisonExpression và AssignmentNode. Parser xác nhận các thành phần bắt buộc có mặt và không còn token thừa.
+The parser applies the grammar to construct an AST containing `ConstantDeclaration`, `RuleDeclaration`, `AndExpression`, `ComparisonExpression`, and `AssignmentNode`. The parser verifies required parts are present and no trailing tokens remain.
 
-### 4. Name resolution
+### 4. Name Resolution
 
-Semantic analyzer đăng ký MIN_TOTAL vào symbol table. Các tên order.total, customer.segment, discount.rate được resolve thành property symbol; các kiểu miền được lấy từ schema.
+The semantic analyzer registers `MIN_TOTAL` in the symbol table. `order.total`, `customer.segment`, and `discount.rate` are resolved to property symbols; domain types come from the schema.
 
-### 5. Type checking và domain validation
+### 5. Type Checking and Domain Validation
 
-Type checker xác nhận order.total và MIN_TOTAL có kiểu Money tương thích, customer.segment có kiểu Segment và discount.rate chấp nhận giá trị số theo schema. Domain validation có thể kiểm tra quyền cập nhật discount.rate và giới hạn tỷ lệ giảm giá.
+The type checker confirms `order.total` and `MIN_TOTAL` have compatible `Money` types, `customer.segment` has type `Segment`, and `discount.rate` accepts numeric values per the schema. Domain validation can check write permissions on `discount.rate` and discount rate bounds.
 
 ### 6. Lowering
 
-Typed AST được chuyển thành Rule IR:
+The typed AST is lowered to Rule IR:
 
 ~~~text
 RuleIR
@@ -1154,135 +1154,135 @@ RuleIR
 
 ### 7. Optimization
 
-Compiler có thể thay MIN_TOTAL bằng giá trị hằng đã resolve, chuẩn hóa biểu thức và tạo decision structure. Chỉ được tối ưu khi giữ nguyên semantics và audit requirements của rule engine.
+The compiler can substitute `MIN_TOTAL` with its resolved constant value, normalize expressions, and build a decision structure. Optimize only while preserving semantics and the rule engine's audit requirements.
 
 ### 8. Backend
 
-Backend sinh rule artifact cho engine mục tiêu, có thể là JSON, bytecode hoặc decision table. Artifact chứa version, rule ID, dependency metadata và source mapping cần thiết.
+The backend generates a rule artifact for the target engine—such as JSON, bytecode, or a decision table. The artifact contains version, rule ID, dependency metadata, and needed source mappings.
 
 ### 9. Runtime
 
-Khi có order và customer, rule engine nạp artifact, tạo runtime context, đánh giá condition và thực hiện action phù hợp. Runtime kiểm tra quyền, resource budget và xử lý lỗi dịch vụ nếu action cần gọi hệ thống bên ngoài.
+Given an `order` and `customer`, the rule engine loads the artifact, constructs the runtime context, evaluates the condition, and runs the appropriate action. The runtime enforces permissions, resource budgets, and handles service errors if the action calls external systems.
 
-### 10. Trace kết quả
+### 10. Tracing the Result
 
-Execution trace ghi rule nào được đánh giá, điều kiện con cho kết quả gì và action nào đã chạy. Người vận hành có thể truy ngược từ trace về source span của rule để giải thích quyết định.
+The execution trace records which rule was evaluated, what each subcondition returned, and which action executed. Operators can trace back from execution logs to the rule's source span to explain decisions.
 
-Ví dụ này cho thấy pipeline không chỉ là chuỗi hàm chuyển đổi. Nó là hợp đồng xuyên suốt giữa văn bản, mô hình, kiểu, artifact và môi trường thực thi.
+This example demonstrates that a pipeline is not merely a chain of transformation functions. It is an end-to-end contract connecting text, models, types, artifacts, and the execution environment.
 
-## Thiết kế pipeline có thể mở rộng và bảo trì
+## Designing an Extensible and Maintainable Pipeline
 
-Một pipeline dễ bảo trì thường có các đặc điểm:
+A maintainable pipeline typically exhibits these qualities:
 
-### Stage có trách nhiệm đơn
+### Single-Responsibility Stages
 
-Mỗi stage thực hiện một nhiệm vụ có thể mô tả rõ. Lexer không resolve tên; parser không kiểm tra quyền; backend không tự đoán kiểu miền. Phân chia này giúp lỗi có địa chỉ và thành phần có thể tái sử dụng.
+Each stage performs a clearly describable task. The lexer does not resolve names; the parser does not check permissions; the backend does not guess domain types. This separation keeps errors localized and components reusable.
 
-### Biểu diễn giữa các stage có hợp đồng
+### Contracts on Inter-Stage Representations
 
-Mỗi representation cần schema và invariant. Ví dụ, Typed AST phải có reference đã resolve ở những vị trí bắt buộc; IR phải có kiểu operand rõ; target IR phải chỉ dùng instruction được backend hỗ trợ.
+Each representation needs a schema and invariants. For instance, a typed AST must have resolved references in required places; IR must have explicit operand types; target IR must use only instructions supported by the backend.
 
-### Diagnostics xuyên suốt
+### End-to-End Diagnostics
 
-Mỗi node và instruction nên giữ source origin đủ để thông báo lỗi có thể quay về nguồn. Các pass cần giữ hoặc biến đổi metadata có chủ đích.
+Every node and instruction should retain sufficient source origin so error messages can trace back to source. Passes must intentionally preserve or transform metadata.
 
-### Dependency được khai báo
+### Declared Dependencies
 
-Pass và module nên khai báo phụ thuộc. Điều này hỗ trợ sắp xếp thứ tự, chạy song song, cache và incremental invalidation.
+Passes and modules should declare dependencies. This supports ordering, parallel execution, caching, and incremental invalidation.
 
-### Tách ngôn ngữ khỏi target
+### Separating Language from Target
 
-Frontend nên mô tả semantics DSL; backend quyết định cách thực hiện trên nền tảng. Nếu target-specific logic xuất hiện khắp parser và semantic analyzer, việc thêm target mới sẽ khó hơn.
+The frontend should describe DSL semantics; the backend decides how to realize them on the target platform. If target-specific logic leaks throughout the parser and semantic analyzer, adding new targets becomes harder.
 
-### Versioning có chủ đích
+### Intentional Versioning
 
-Grammar, IR, runtime API và artifact cần có quy tắc phiên bản. Khi thay đổi một phần, pipeline cần xác định artifact cũ có thể chạy tiếp hay phải biên dịch lại.
+Grammar, IR, runtime APIs, and artifacts need versioning rules. When one piece changes, the pipeline must determine whether older artifacts can still run or must be recompiled.
 
-### Quan sát và giới hạn tài nguyên
+### Observability and Resource Limits
 
-Mỗi stage nên cung cấp timing, counters và lỗi. Compiler cần giới hạn đầu vào và runtime cần giới hạn thực thi, nhất là khi DSL được viết bởi người dùng cuối.
+Each stage should expose timings, counters, and errors. The compiler must bound inputs and the runtime must bound execution, especially when DSLs are written by end users.
 
-## Các quyết định kiến trúc quan trọng
+## Key Architectural Decisions
 
-Khi thiết kế pipeline, nhóm phát triển cần đưa ra một số quyết định và ghi lại lý do:
+When designing a pipeline, the development team must make and document several decisions:
 
-| Quyết định | Các lựa chọn thường gặp | Ảnh hưởng |
+| Decision | Common Options | Impact |
 |---|---|---|
-| Frontend output | AST, CST, AST + trivia | Debug, formatter, semantic analysis |
-| Semantic model | Sửa AST, Typed AST riêng, symbol side table | Ranh giới và khả năng cache |
-| IR | Không dùng, một IR, nhiều cấp IR | Chi phí triển khai và tối ưu |
-| Execution | Code generation, tree-walk, bytecode VM | Hiệu năng và portability |
-| Backend | Một target, nhiều target | Tính độc lập nền tảng |
-| Error policy | Fail-fast, accumulate, partial parse | UX và độ tin cậy build |
-| Module loading | Eager, lazy, incremental | Hiệu năng và dependency |
-| Optimization | Không tối ưu, pass tĩnh, profile-guided | Tốc độ và độ phức tạp |
-| Runtime access | Direct API, capability registry, sandbox | Bảo mật và khả năng kiểm soát |
-| Caching | Không cache, cache theo file, cache theo dependency graph | Tốc độ và tính đúng đắn |
+| Frontend output | AST, CST, AST + trivia | Debugging, formatting, semantic analysis |
+| Semantic model | Mutated AST, separate Typed AST, symbol side table | Boundaries and cacheability |
+| IR | None, single IR, multi-level IR | Implementation cost and optimization |
+| Execution | Code generation, tree-walk, bytecode VM | Performance and portability |
+| Backend | Single target, multi-target | Platform independence |
+| Error policy | Fail-fast, accumulate, partial parse | UX and build reliability |
+| Module loading | Eager, lazy, incremental | Performance and dependencies |
+| Optimization | None, static passes, profile-guided | Speed and complexity |
+| Runtime access | Direct API, capability registry, sandbox | Security and controllability |
+| Caching | No cache, per-file cache, dependency-graph cache | Speed and correctness |
 
-Không có một kiến trúc duy nhất phù hợp với mọi DSL. Một ngôn ngữ nhỏ phục vụ cấu hình nội bộ có thể dùng AST trực tiếp và serialize sau validation. Một DSL quy tắc được thực thi hàng triệu lần có thể cần IR, tối ưu hóa và bytecode VM. Một DSL truy vấn cần logical plan và optimizer chuyên biệt.
+No single architecture suits every DSL. A small language for internal configuration can use an AST directly and serialize after validation. A rule DSL executed millions of times may require IR, optimization, and a bytecode VM. A query DSL needs logical plans and a specialized optimizer.
 
-## Những lỗi thiết kế thường gặp
+## Common Design Mistakes
 
-### Dồn mọi logic vào một bước
+### Cramming All Logic into One Step
 
-Một hàm duy nhất vừa parse, resolve tên, kiểm tra kiểu, tối ưu và sinh mã khiến trách nhiệm khó phân biệt. Khi lỗi xảy ra, khó biết stage nào tạo ra kết quả sai. Hãy tách các nhiệm vụ có invariant riêng.
+A single function that parses, resolves names, checks types, optimizes, and emits code blurs responsibilities. When errors happen, it is hard to tell which stage produced bad output. Separate tasks with distinct invariants.
 
-### Không giữ source location
+### Dropping Source Locations
 
-Khi AST được hạ thành IR, nếu source span bị loại bỏ quá sớm, runtime và compiler khó giải thích lỗi theo ngôn ngữ người dùng. Cần giữ source origin qua các phép biến đổi có ý nghĩa.
+When lowering an AST to IR, discarding source spans too early makes it hard for the runtime and compiler to explain errors in user terms. Preserve source origins across meaningful transformations.
 
-### Sinh mã trước khi xác nhận ngữ nghĩa
+### Generating Code Before Semantic Validation
 
-Nếu backend nhận AST chưa type-check hoặc còn unresolved reference, nó phải tự đoán và có thể sinh artifact sai. Hãy xác định điều kiện đầu vào bắt buộc của backend.
+If the backend receives an unchecked AST or unresolved references, it has to guess and can produce broken artifacts. Define mandatory preconditions for the backend.
 
-### Tối ưu hóa không bảo toàn semantics
+### Non-Semantics-Preserving Optimizations
 
-Constant folding, inline hoặc reorder có thể thay đổi side effect, exception, precision hoặc thứ tự kết quả. Mỗi pass cần hiểu semantics DSL và có test tương ứng.
+Constant folding, inlining, or reordering can alter side effects, exceptions, precision, or result ordering. Each pass must respect DSL semantics and have matching tests.
 
-### Không quản lý phiên bản dependency
+### Not Versioning Dependencies
 
-Cùng source nhưng dependency hoặc schema thay đổi có thể tạo output khác. Nếu cache chỉ dựa trên source, hệ thống có thể dùng artifact cũ không hợp lệ.
+With the same source, changing dependencies or schemas can yield different outputs. If caching relies solely on source text, the system may reuse invalid stale artifacts.
 
-### Không phân biệt build-time và runtime
+### Failing to Distinguish Build-Time and Runtime
 
-Giá trị chỉ biết khi chạy không thể được giả định tại compile-time. Ngược lại, lỗi kiểu hoặc tên có thể phát hiện sớm không nên trì hoãn nếu điều đó làm runtime dễ thất bại hơn.
+Values known only at runtime cannot be assumed at compile time. Conversely, type or name errors detectable early should not be deferred if doing so makes runtime more failure-prone.
 
-### Runtime có quyền quá rộng
+### Overly Permissive Runtime
 
-Nếu DSL có thể gọi tùy ý hệ thống hoặc truy cập tài nguyên không giới hạn, một rule đơn giản có thể gây tác động ngoài dự kiến. Runtime nên cấp capability theo nhu cầu và kiểm soát resource budget.
+If a DSL can arbitrarily call system APIs or access unbounded resources, a simple rule can cause unintended impact. The runtime should grant capabilities on a need-to-use basis and enforce resource budgets.
 
-### Chỉ test từng stage
+### Testing Only Individual Stages
 
-Các stage có thể đúng riêng nhưng không tương thích về token, AST schema, IR version hoặc runtime API. Cần contract test và end-to-end test để xác nhận toàn pipeline.
+Stages may pass individually yet be incompatible across token schemas, AST schemas, IR versions, or runtime APIs. Use contract tests and end-to-end tests to validate the whole pipeline.
 
-### Không có chiến lược incremental invalidation
+### Lacking an Incremental Invalidation Strategy
 
-Cache không được invalidation đúng có thể trả kết quả cũ. Cần theo dõi dependency giữa source, symbol, schema, catalog, compiler option và artifact.
+Improperly invalidated caches return stale results. Track dependencies across sources, symbols, schemas, catalogs, compiler options, and artifacts.
 
-## Quy trình xây dựng pipeline xử lý DSL
+## Process for Building a DSL Processing Pipeline
 
-Một quy trình thực tế có thể đi theo các bước:
+A practical process can follow these steps:
 
-1. **Xác định sản phẩm đầu ra:** chương trình được diễn giải, sinh mã, tạo cấu hình, query plan hay workflow.
-2. **Xác định đầu vào:** source files, module, schema, dependency, language version và build options.
-3. **Thiết kế frontend:** source manager, preprocessing nếu cần, lexer, parser và AST/CST.
-4. **Thiết kế semantic analysis:** scope, symbol resolution, type checking và domain validation.
-5. **Quyết định representation:** xác định AST có đủ hay cần HIR/IR và các invariant tương ứng.
-6. **Xác định pass:** phân tích, lowering và optimization; ghi rõ thứ tự và dependency.
-7. **Thiết kế backend hoặc evaluator:** mapping kiểu, control flow, runtime helper và artifact format.
-8. **Thiết kế runtime context:** dữ liệu, service, permission, cancellation và resource budget.
-9. **Thiết kế diagnostics và source mapping:** giữ liên kết từ lỗi và kết quả về mã nguồn.
-10. **Thiết kế cache và incremental behavior:** xác định cache key, dependency graph và invalidation.
-11. **Thiết kế bảo mật và quan sát:** sandbox, giới hạn tài nguyên, logging, tracing và metrics.
-12. **Kiểm thử theo tầng và end-to-end:** xác nhận stage contract, semantics và kết quả thực thi.
-13. **Quản lý version:** khóa phiên bản language, compiler, IR, artifact và runtime compatibility.
+1. **Define output artifacts:** whether programs are interpreted, code-generated, turned into configuration, query plans, or workflows.
+2. **Define inputs:** source files, modules, schemas, dependencies, language version, and build options.
+3. **Design the frontend:** source manager, preprocessing if needed, lexer, parser, and AST/CST.
+4. **Design semantic analysis:** scopes, symbol resolution, type checking, and domain validation.
+5. **Decide representations:** whether an AST suffices or HIR/IR and corresponding invariants are needed.
+6. **Define passes:** analysis, lowering, and optimization; document order and dependencies.
+7. **Design backend or evaluator:** type mapping, control flow, runtime helpers, and artifact format.
+8. **Design runtime context:** data, services, permissions, cancellation, and resource budgets.
+9. **Design diagnostics and source mapping:** retain links from errors and results back to source code.
+10. **Design caching and incremental behavior:** cache keys, dependency graph, and invalidation.
+11. **Design security and observability:** sandboxing, resource limits, logging, tracing, and metrics.
+12. **Test by layers and end-to-end:** verify stage contracts, semantics, and execution results.
+13. **Manage versions:** pin language, compiler, IR, artifact, and runtime compatibility.
 
-Nên bắt đầu với pipeline tối thiểu đáp ứng use case. Chỉ thêm IR, optimization pass, bytecode hoặc incremental compilation khi có nhu cầu rõ và có thể đo được. Tuy nhiên, ngay cả pipeline nhỏ cũng cần ranh giới trách nhiệm, diagnostics và source mapping đủ tốt để có thể mở rộng.
+Start with the minimal pipeline needed for the use case. Add IR, optimization passes, bytecode, or incremental compilation only when there is a clear, measurable need. Still, even a small pipeline needs clean responsibility boundaries, diagnostics, and source mapping so it can evolve.
 
-## Kết luận
+## Conclusion
 
-Pipeline xử lý là chuỗi giai đoạn đưa chương trình DSL từ nguồn văn bản đến một kết quả có thể thực thi hoặc sử dụng. Pipeline thường bao gồm nạp nguồn, tiền xử lý, lexing, parsing, xây AST, semantic analysis, tạo IR, tối ưu hóa, sinh mã hoặc đánh giá bằng interpreter, sau đó chạy trong runtime.
+A processing pipeline is the sequence of stages taking a DSL program from source text to an executable or usable result. A pipeline typically includes loading source, preprocessing, lexing, parsing, building an AST, semantic analysis, generating IR, optimizing, generating code or evaluating via an interpreter, and running inside a runtime.
 
-Một pipeline được thiết kế tốt có stage với trách nhiệm và hợp đồng rõ ràng, giữ source mapping xuyên suốt, phân biệt lỗi cú pháp với lỗi ngữ nghĩa và lỗi runtime, đồng thời quản lý dependency, cache, version và tài nguyên. Cách tổ chức cụ thể phụ thuộc loại DSL: cấu hình, truy vấn, rule, workflow hay template có thể cần các backend và runtime khác nhau.
+A well-designed pipeline has stages with clear responsibilities and contracts, preserves source mappings end-to-end, separates syntax errors from semantic and runtime errors, and manages dependencies, caches, versions, and resources. Specific organization depends on the DSL type: configuration, query, rule, workflow, or template languages may require different backends and runtimes.
 
-Khi xác định đầu ra, đầu vào, invariant giữa các stage và semantics của ngôn ngữ ngay từ đầu, nhóm phát triển có thể xây một pipeline dễ kiểm thử, dễ quan sát và có khả năng mở rộng mà không làm frontend bị phụ thuộc chặt vào một nền tảng thực thi duy nhất.
+By defining outputs, inputs, inter-stage invariants, and language semantics upfront, a team can build a pipeline that is testable, observable, and extensible without tightly coupling the frontend to a single execution platform.

@@ -1,345 +1,345 @@
-# Chọn dịch vụ đầu tiên theo giá trị, rủi ro và khả năng tách
+# Choosing the First Service by Value, Risk, and Separability
 
-Khi chuyển một hệ thống nguyên khối hoặc một kiến trúc liên kết chặt sang microservices, câu hỏi khó đầu tiên thường không phải là dùng Kubernetes, chọn message broker hay viết API bằng framework nào. Câu hỏi quan trọng hơn là: **nên tách phần nào trước, và bằng chứng nào cho thấy lựa chọn đó đáng làm?**
+When migrating a monolithic system or a tightly coupled architecture to microservices, the first difficult question is rarely whether to use Kubernetes, which message broker to pick, or which framework to write APIs in. A more important question is: **which part should be extracted first, and what evidence shows that choice is worth doing?**
 
-Tách sai thành phần có thể tạo thêm một service nhưng không giảm coupling: service mới vẫn truy cập chung database, phải phát hành cùng ứng dụng cũ, phụ thuộc vào các bảng nội bộ và cần một nhóm khác sửa code mỗi lần thay đổi. Tổ chức khi đó nhận thêm network hop, deployment pipeline, alert, chi phí vận hành và failure modes mà chưa đạt được lợi ích về tốc độ thay đổi hoặc quyền sở hữu.
+Extracting the wrong component can create another service without reducing coupling: the new service still accesses a shared database, must release alongside the old application, depends on internal tables, and requires another team to modify code for every change. The organization then takes on extra network hops, deployment pipelines, alerts, operational costs, and failure modes without gaining improvements in velocity of change or ownership.
 
-Một ứng viên phù hợp cần cân bằng ba chiều:
+A suitable candidate balances three dimensions:
 
-- **Giá trị (value):** việc tách có giải quyết vấn đề kinh doanh hoặc kỹ thuật quan trọng, có kết quả đo được và tạo lợi ích đủ lớn không?
-- **Rủi ro (risk):** nếu tách sai hoặc xảy ra sự cố, tác động tới khách hàng, dữ liệu, bảo mật và hoạt động vận hành lớn đến mức nào?
-- **Khả năng tách (separability):** miền nghiệp vụ, dữ liệu, hợp đồng, vòng đời phát hành và ownership có thể được tách với mức phối hợp chấp nhận được không?
+- **Value:** does extraction solve an important business or technical problem, yield measurable outcomes, and deliver sufficient benefit?
+- **Risk:** if extraction goes wrong or an incident occurs, how severe is the impact on customers, data, security, and operations?
+- **Separability:** can the business domain, data, contracts, release lifecycle, and ownership be separated with an acceptable level of coordination?
 
-Mục tiêu không phải tìm service nhỏ nhất hay dễ viết lại nhất. Mục tiêu là chọn một lát cắt tạo giá trị, giới hạn blast radius, kiểm chứng được giả thuyết kiến trúc và giúp tổ chức học được cách tách những phần tiếp theo.
+The goal is not to find the smallest or easiest service to rewrite. The goal is to select a slice that creates value, limits the blast radius, validates architectural hypotheses, and helps the organization learn how to extract subsequent parts.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao lựa chọn dịch vụ đầu tiên ảnh hưởng lớn tới chi phí và kết quả của chương trình chuyển đổi.
-2. Phân biệt giá trị kinh doanh, giá trị kỹ thuật và lợi ích tổ chức của một ứng viên.
-3. Nhận diện rủi ro theo criticality, dữ liệu, consistency, security, dependency và năng lực vận hành.
-4. Đánh giá khả năng tách dựa trên bounded context, quyền sở hữu dữ liệu, contract, deployment autonomy và coupling.
-5. Dùng scorecard có trọng số nhưng không biến điểm số thành quyết định máy móc.
-6. So sánh các ứng viên bằng evidence, baseline và chi phí vòng đời.
-7. Xác định khi nào nên giữ modular monolith hoặc cải thiện ranh giới nội bộ trước khi tách service.
-8. Thiết kế extraction theo từng bước với facade, anti-corruption layer, strangler routing, data migration và rollout.
-9. Đặt tiêu chí dừng, rollback, success metrics và điều kiện chọn ứng viên tiếp theo.
-10. Tổ chức pilot để vừa tạo kết quả thực tế vừa tích lũy năng lực chuyển đổi.
+1. Explain why choosing the first service heavily influences the cost and outcome of a transformation program.
+2. Distinguish business value, technical value, and organizational benefits of a candidate.
+3. Identify risks across criticality, data, consistency, security, dependencies, and operational capability.
+4. Evaluate separability based on bounded contexts, data ownership, contracts, deployment autonomy, and coupling.
+5. Use a weighted scorecard without turning scores into mechanical decisions.
+6. Compare candidates using evidence, baselines, and lifecycle costs.
+7. Determine when to keep a modular monolith or improve internal boundaries before extracting a service.
+8. Design incremental extraction with facades, anti-corruption layers, strangler routing, data migration, and rollout.
+9. Set stop criteria, rollback paths, success metrics, and conditions for selecting the next candidate.
+10. Organize a pilot that both delivers real outcomes and builds transformation capability.
 
-## 2. Vì sao dịch vụ đầu tiên là quyết định chiến lược?
+## 2. Why Is the First Service a Strategic Decision?
 
-Dịch vụ đầu tiên thường tạo ra khuôn mẫu cho nhiều quyết định sau đó:
+The first service typically establishes templates for many subsequent decisions:
 
-- Cách xác định service boundary và quyền sở hữu domain.
-- Cách một team thiết kế API/event contract.
-- Cách quản lý dữ liệu khi không còn truy cập trực tiếp vào database chung.
-- Cách triển khai độc lập, quan sát, rollback và xử lý incident.
-- Cách đo chi phí nền tảng và lợi ích của autonomy.
-- Cách phối hợp giữa product, architecture, security, operations và platform team.
+- How to define service boundaries and domain ownership.
+- How a team designs API/event contracts.
+- How to manage data once direct access to a shared database is gone.
+- How to independently deploy, observe, roll back, and handle incidents.
+- How to measure platform costs and the benefits of autonomy.
+- How product, architecture, security, operations, and platform teams collaborate.
 
-Nếu ứng viên đầu tiên quá phức tạp, dự án có thể tiêu tốn nhiều tháng vào migration dữ liệu, transaction phân tán và phối hợp nhiều team trước khi có kết quả. Nếu ứng viên quá nhỏ hoặc không có nhu cầu thực, nhóm chỉ chứng minh được khả năng tạo một HTTP service mới, không chứng minh được chuyển đổi kiến trúc đã giải quyết vấn đề gì.
+If the first candidate is too complex, the project may spend months on data migration, distributed transactions, and multi-team coordination before showing results. If the candidate is too trivial or lacks real demand, the team only proves it can create a new HTTP service, not that the architecture migration solved any problem.
 
-Một pilot tốt phải trả lời được hai câu hỏi khác nhau:
+A good pilot must answer two different questions:
 
-1. **Kết quả sản phẩm:** người dùng hoặc doanh nghiệp nhận được lợi ích gì sau thay đổi?
-2. **Kết quả năng lực:** tổ chức học được gì về cách tách, phát hành, vận hành và quản trị service?
+1. **Product outcome:** what benefit do users or the business receive after the change?
+2. **Capability outcome:** what did the organization learn about extracting, releasing, operating, and governing services?
 
-Không nên đánh giá thành công chỉ bằng số lượng microservices tăng lên. Tách thêm service mà lead time, reliability và ownership không cải thiện có thể làm kiến trúc tệ hơn.
+Do not measure success solely by an increasing count of microservices. Splitting more services while lead time, reliability, and ownership fail to improve can make the architecture worse.
 
-## 3. Bắt đầu từ vấn đề, không bắt đầu từ sơ đồ tổ chức
+## 3. Start from the Problem, Not from the Org Chart
 
-Một yêu cầu như “chúng ta cần microservices để scale” chưa đủ để chọn ứng viên. Cần cụ thể hóa vấn đề:
+A request like "we need microservices to scale" is insufficient for selecting a candidate. Specify the concrete problem:
 
-- Một phần nghiệp vụ có release chậm vì phải chờ toàn bộ monolith?
-- Một module có tải tăng đột biến và cần scale khác phần còn lại?
-- Một domain có quy tắc thay đổi liên tục, bị nhiều nhóm sửa cùng lúc?
-- Một thành phần có yêu cầu bảo mật, residency hoặc availability khác biệt?
-- Một integration với đối tác thường xuyên lỗi, cần isolation và retry riêng?
-- Một batch job chiếm CPU/IO làm ảnh hưởng request tương tác?
-- Một nhóm muốn sở hữu vòng đời service nhưng hiện không thể phát hành độc lập?
-- Thay đổi ở một module thường gây regression diện rộng vì dependency không rõ?
+- Is one business area releasing slowly because it must wait for the entire monolith?
+- Does a module experience traffic spikes and need to scale differently from the rest?
+- Does a domain have constantly changing rules edited concurrently by multiple teams?
+- Does a component have distinct security, residency, or availability requirements?
+- Does a partner integration fail frequently and need separate isolation and retries?
+- Does a batch job consume CPU/IO and degrade interactive requests?
+- Does a team want to own a service lifecycle but currently cannot release independently?
+- Do changes in one module frequently cause broad regressions due to unclear dependencies?
 
-Mỗi vấn đề cần có **baseline**: lead time, deployment frequency, change failure rate, incident count, p95/p99 latency, resource consumption, ticket waiting time hoặc số lần phối hợp giữa teams. Nếu không có baseline, sau khi tách rất khó biết lợi ích có thực sự đến từ kiến trúc mới hay chỉ do nhóm đã refactor code và cải thiện quy trình.
+Each problem needs a **baseline**: lead time, deployment frequency, change failure rate, incident count, p95/p99 latency, resource consumption, ticket wait time, or number of cross-team handoffs. Without a baseline, after extraction it is hard to tell whether improvements came from the new architecture or simply from code refactoring and process improvements.
 
-### Ví dụ phát biểu vấn đề tốt
+### Example of a Good Problem Statement
 
-Chưa đủ cụ thể:
+Insufficiently specific:
 
-> “Catalog đang nằm trong monolith nên cần tách thành microservice.”
+> "Catalog is inside the monolith, so it needs to be extracted into a microservice."
 
-Có thể kiểm chứng hơn:
+More verifiable:
 
-> “Trong ba tháng gần đây, thay đổi catalog phải chờ release chung trung bình bốn ngày; các đợt import catalog tạo tải database làm p95 của checkout tăng. Nhóm Catalog có owner riêng, dữ liệu sản phẩm đã có ranh giới tương đối rõ. Chúng ta muốn thử tách read/update catalog để release độc lập và cách ly tải import, đồng thời không thay đổi đường xác nhận tồn kho/đơn hàng.”
+> "Over the past three months, catalog changes waited an average of four days for shared releases; catalog import runs generate database load that increases checkout p95. The Catalog team has a dedicated owner, and product data already has relatively clear boundaries. We want to pilot extracting catalog read/update to release independently and isolate import load, without changing inventory/order confirmation paths."
 
-Phát biểu thứ hai chỉ ra pain point, baseline, boundary giả định và những gì chưa đưa vào phạm vi.
+The second statement identifies the pain point, baseline, assumed boundary, and what remains out of scope.
 
-## 4. Ba chiều đánh giá ứng viên
+## 4. Three Dimensions for Evaluating Candidates
 
-Một cách nhìn tổng quát:
+An overview:
 
 ~~~text
-                  GIÁ TRỊ
-       lợi ích khách hàng / tốc độ / scale
+                   VALUE
+       customer benefit / speed / scale
                     /\
                    /  \
                   /    \
                  /      \
                 /        \
-       KHẢ NĂNG TÁCH ---- RỦI RO
+       SEPARABILITY ------ RISK
        domain/data/contract   blast radius,
        ownership/autonomy    data/security/ops
 ~~~
 
-Ba chiều không độc lập hoàn toàn:
+The three dimensions are not completely independent:
 
-- Giá trị cao nhưng khả năng tách thấp có thể vẫn đáng đầu tư nếu có chiến lược giảm coupling theo giai đoạn.
-- Khả năng tách cao nhưng giá trị thấp thường không phải ứng viên ưu tiên, trừ khi đây là bước chuẩn bị bắt buộc hoặc có lợi ích vận hành rõ.
-- Giá trị và khả năng tách cao nhưng rủi ro dữ liệu không chấp nhận được thì phải giảm phạm vi, tăng guardrails hoặc chọn phần khác.
-- Một ứng viên có rủi ro cao có thể trở thành pilot hợp lý sau khi thực hiện các bước giảm rủi ro trước, nhưng không nên dùng pilot đầu tiên để đồng thời thử mọi kỹ thuật mới.
+- High value with low separability may still be worth pursuing if there is a phased strategy to reduce coupling.
+- High separability with low value is usually not a priority candidate, unless it is a required preparatory step or brings clear operational benefits.
+- High value and separability with unacceptable data risk requires narrowing scope, adding guardrails, or picking another part.
+- A high-risk candidate can become a sensible pilot after risk-reduction steps are taken first, but the first pilot should not test every new technique simultaneously.
 
-**Không cộng điểm rồi bỏ qua điều kiện bắt buộc.** Một ứng viên không thể tách dữ liệu khách hàng an toàn hoặc không có owner có thể bị loại dù điểm giá trị rất cao.
+**Do not sum scores and ignore mandatory prerequisites.** A candidate that cannot safely separate customer data or lacks an owner may be disqualified despite a very high value score.
 
-## 5. Đánh giá giá trị kinh doanh
+## 5. Evaluating Business Value
 
-Giá trị nên gắn với outcome mà product owner và người sử dụng quan tâm, không chỉ với lợi ích nội bộ của đội kỹ thuật.
+Value should tie to outcomes cared about by product owners and users, not solely internal engineering convenience.
 
-Các câu hỏi:
+Questions:
 
-1. Phần nghiệp vụ này có ảnh hưởng tới doanh thu, retention, conversion hoặc chi phí phục vụ không?
-2. Có thể phát hành tính năng nhanh hơn sau khi tách không?
-3. Có nhóm khách hàng hoặc luồng nghiệp vụ đang bị chặn bởi release coupling không?
-4. Việc tách có giảm lỗi hoặc thời gian gián đoạn mà người dùng thực sự cảm nhận không?
-5. Có nhu cầu scale độc lập theo traffic/CPU/IO không?
-6. Có thể thử nghiệm sản phẩm, thay đổi pricing hoặc chính sách độc lập không?
-7. Lợi ích có xuất hiện trong thời gian đủ ngắn để đánh giá pilot không?
-8. Ai chịu trách nhiệm xác nhận lợi ích, và dữ liệu nào sẽ chứng minh?
+1. Does this business area impact revenue, retention, conversion, or cost-to-serve?
+2. Can features be released faster after extraction?
+3. Are customer segments or business flows blocked by release coupling?
+4. Will extraction reduce errors or outages actually felt by users?
+5. Is there a need for independent scaling by traffic/CPU/IO?
+6. Can product experiments, pricing, or policies change independently?
+7. Will benefits appear soon enough to evaluate the pilot?
+8. Who is accountable for confirming the benefits, and what data will prove it?
 
-### 5.1. Nhóm giá trị cần cân nhắc
+### 5.1. Value Categories to Consider
 
-| Loại giá trị | Câu hỏi | Bằng chứng |
+| Value category | Question | Evidence |
 |---|---|---|
-| Customer value | Có cải thiện trải nghiệm hoặc độ tin cậy không? | Conversion, completion, support complaints, SLO |
-| Time-to-market | Có giảm thời gian chờ release không? | Lead time, release dependency, waiting time |
-| Scalability | Có tải riêng cần scale độc lập không? | CPU/IO profile, request volume, peak pattern |
-| Resilience | Có giới hạn được ảnh hưởng khi dependency lỗi không? | Incident history, blast radius, recovery time |
-| Team autonomy | Có team sở hữu domain và release riêng không? | Ownership, change coordination, deployment data |
-| Security/compliance | Có cần trust boundary riêng không? | Data classification, access audit, policy requirements |
-| Cost efficiency | Có giảm overprovisioning hoặc chi phí vận hành không? | Cost per transaction, resource utilization |
-| Innovation | Có cần thử nghiệm công nghệ hoặc sản phẩm riêng không? | Roadmap, experimentation frequency, delivery constraints |
+| Customer value | Does it improve experience or reliability? | Conversion, completion, support complaints, SLOs |
+| Time-to-market | Does it reduce release wait times? | Lead time, release dependencies, wait time |
+| Scalability | Is there a distinct load needing independent scaling? | CPU/IO profile, request volume, peak patterns |
+| Resilience | Does it limit impact when dependencies fail? | Incident history, blast radius, recovery time |
+| Team autonomy | Is there a team owning the domain and independent releases? | Ownership, change coordination, deployment data |
+| Security/compliance | Is a separate trust boundary needed? | Data classification, access audits, policy requirements |
+| Cost efficiency | Does it reduce overprovisioning or operational costs? | Cost per transaction, resource utilization |
+| Innovation | Is separate technology or product experimentation needed? | Roadmap, experimentation frequency, delivery constraints |
 
-Không phải lợi ích nào cũng cộng được thành tiền. Có thể dùng một số chỉ số định lượng kết hợp với mục tiêu chiến lược, nhưng phải tránh tính trùng: giảm lead time và tăng deployment frequency có thể là hai biểu hiện của cùng một lợi ích.
+Not every benefit can be converted to money. Quantitative metrics can be combined with strategic goals, while avoiding double counting: reducing lead time and increasing deployment frequency may be two manifestations of the same benefit.
 
-### 5.2. Phân biệt lợi ích thực với lợi ích giả định
+### 5.2. Distinguish Real Benefits from Assumed Benefits
 
-“Tách ra sẽ scale tốt hơn” cần được kiểm chứng bằng profile tải. Nếu Catalog chỉ dùng 5% CPU của monolith và không có pattern riêng, việc tạo cluster/service riêng có thể tăng chi phí mà không cải thiện gì.
+"Extracting will scale better" must be verified with load profiles. If Catalog uses only 5% of the monolith's CPU and has no distinct load pattern, creating a separate cluster/service may raise costs without improving anything.
 
-“Tách ra để team độc lập” cần kiểm tra team có quyền thay đổi contract, dữ liệu và release thực sự không. Nếu mọi lần thay đổi đều cần team monolith sửa bảng chung, autonomy chỉ tồn tại trên sơ đồ.
+"Extracting for team independence" requires verifying whether the team actually has authority to change contracts, data, and releases. If every change still requires the monolith team to alter shared tables, autonomy exists only on diagrams.
 
-## 6. Đánh giá rủi ro
+## 6. Evaluating Risk
 
-Rủi ro là tổng hợp xác suất, tác động và khả năng phát hiện/khôi phục. Không chỉ nhìn số lượng code hoặc độ khó kỹ thuật.
+Risk combines probability, impact, and detectability/recoverability. Do not look only at code size or technical difficulty.
 
-### 6.1. Rủi ro nghiệp vụ
+### 6.1. Business Risks
 
-- Service có nằm trên luồng thanh toán, đặt hàng, đăng nhập hoặc xử lý dữ liệu cốt lõi không?
-- Có thể gây mất doanh thu, duplicate transaction hoặc dữ liệu không thể phục hồi không?
-- Có workaround khi service mới ngừng hoạt động không?
-- Có thể chuyển traffic trở lại thành phần cũ mà không mất trạng thái không?
-- Một lỗi có ảnh hưởng tất cả tenants hay chỉ một cohort?
+- Is the service on the payment, checkout, login, or core data-processing path?
+- Could it cause lost revenue, duplicate transactions, or unrecoverable data?
+- Is there a workaround if the new service goes down?
+- Can traffic be routed back to the old component without losing state?
+- Does a failure affect all tenants or only one cohort?
 
-### 6.2. Rủi ro dữ liệu
+### 6.2. Data Risks
 
-- Dữ liệu có PII, tài chính, sức khỏe hoặc phân loại hạn chế không?
-- Có nhiều writer cùng cập nhật bảng không?
-- Có transaction xuyên nhiều aggregate hoặc service không?
-- Có stored procedure, trigger, batch job hoặc báo cáo đọc trực tiếp không?
-- Có foreign key hoặc constraint nối dữ liệu của nhiều domain không?
-- Có yêu cầu ordering, idempotency, exactly-once business effect hoặc strong consistency không?
-- Migration có thể chạy lặp và resume an toàn không?
-- Backup/restore đã được kiểm thử chưa?
+- Does the data contain PII, financial, health, or restricted classifications?
+- Do multiple writers update the same table concurrently?
+- Are there transactions spanning multiple aggregates or services?
+- Do stored procedures, triggers, batch jobs, or reports read directly?
+- Do foreign keys or constraints link data across multiple domains?
+- Are there requirements for ordering, idempotency, exactly-once business effects, or strong consistency?
+- Can migrations run repeatably and resume safely?
+- Have backups/restores been tested?
 
-### 6.3. Rủi ro kỹ thuật và vận hành
+### 6.3. Technical and Operational Risks
 
-- Service mới có dependency critical nào không?
-- API/event contract đã ổn định chưa?
-- Latency/network timeout có làm thay đổi semantics không?
-- Có đủ logs, metrics, traces, alerts và runbooks không?
-- Có capacity và quota cho service mới không?
-- Team có on-call và kỹ năng vận hành không?
-- Có version compatibility khi old/new chạy song song không?
-- Có thể rollback image nhưng không rollback dữ liệu; đã có roll-forward/compensation plan chưa?
+- Does the new service have critical dependencies?
+- Are API/event contracts stable yet?
+- Could network latency/timeouts alter semantics?
+- Are sufficient logs, metrics, traces, alerts, and runbooks in place?
+- Are capacity and quotas available for the new service?
+- Does the team have on-call coverage and operational skills?
+- Is version compatibility handled when old/new run concurrently?
+- Rolling back an image does not roll back data; is a roll-forward/compensation plan ready?
 
-### 6.4. Rủi ro tổ chức
+### 6.4. Organizational Risks
 
-- Nhiều team cùng sở hữu module hoặc database không?
-- Product owner và domain owner có đồng thuận boundary không?
-- Team nhận service có đủ năng lực và capacity không?
-- Có vendor/legacy system không thể thay đổi?
-- Có deadline pháp lý/kinh doanh khiến việc tách không thể thử nghiệm dần?
-- Có phụ thuộc vào một vài cá nhân nắm kiến thức không được tài liệu hóa?
+- Do multiple teams share ownership of the module or database?
+- Do product owners and domain owners agree on boundaries?
+- Does the receiving team have sufficient skills and capacity?
+- Are there unchangeable vendor/legacy systems?
+- Are there legal/business deadlines preventing incremental experimentation?
+- Is there reliance on a few individuals holding undocumented knowledge?
 
-Một thành phần có ít code nhưng có nhiều shared writers và quy trình thủ công có thể rủi ro hơn một module lớn nhưng domain boundary rõ.
+A small component with many shared writers and manual processes can be riskier than a large module with clear domain boundaries.
 
-## 7. Đánh giá khả năng tách (separability)
+## 7. Evaluating Separability
 
-Khả năng tách trả lời: liệu có thể chuyển trách nhiệm cho một service mới mà không phải tiếp tục thay đổi nhiều thành phần khác cho mỗi lần phát hành?
+Separability asks: can responsibility be transferred to a new service without continually modifying multiple other components on every release?
 
-### 7.1. Bounded context
+### 7.1. Bounded Context
 
-Một ứng viên tốt có mô hình nghiệp vụ và ngôn ngữ riêng:
+A strong candidate has its own business model and domain language:
 
-- Có các khái niệm, trạng thái và quy tắc nghiệp vụ tương đối thống nhất.
-- Có thể mô tả bằng một nhóm use cases có đầu vào/đầu ra rõ.
-- Có owner hiểu và quyết định được các quy tắc đó.
-- Không cần biết trực tiếp nội bộ của các domain khác để thực hiện trách nhiệm chính.
-- Có thể xác định những dữ liệu nó sở hữu và dữ liệu chỉ tham chiếu.
+- Relatively cohesive concepts, states, and business rules.
+- Describable by a group of use cases with clear inputs/outputs.
+- An owner who understands and decides those rules.
+- No need to directly know internals of other domains to perform its core responsibility.
+- Clear distinction between owned data and referenced data.
 
-Ví dụ Catalog sở hữu mô tả, phân loại và thuộc tính sản phẩm. Inventory sở hữu lượng tồn và reservation. Hai domain cùng nhắc đến SKU nhưng không nhất thiết chia sẻ cùng một mô hình ghi dữ liệu.
+For example, Catalog owns product descriptions, categorization, and attributes. Inventory owns stock levels and reservations. Both domains mention SKUs, yet do not necessarily share the same write data model.
 
-### 7.2. Quyền sở hữu dữ liệu
+### 7.2. Data Ownership
 
-Đây thường là yếu tố quyết định:
+This is often the decisive factor:
 
-- Service mới có thể sở hữu dữ liệu riêng không?
-- Có thể chuyển write path trước, rồi chuyển read path theo giai đoạn không?
-- Những service khác đang query trực tiếp bảng nào?
-- Có thể thay join xuyên schema bằng API, event hoặc read model không?
-- Có thể giữ một source of truth cho từng loại dữ liệu không?
-- Có kế hoạch xử lý consistency và eventual propagation không?
+- Can the new service own its own data?
+- Can the write path be migrated first, followed by read paths in phases?
+- Which tables are queried directly by other services?
+- Can cross-schema joins be replaced by APIs, events, or read models?
+- Can a single source of truth be maintained for each data type?
+- Is there a plan for consistency and eventual propagation?
 
-Một service có database riêng nhưng vẫn cho nhiều service khác ghi trực tiếp vào bảng của nó chưa có data ownership thực sự.
+A service with its own database that still lets multiple other services write directly to its tables does not yet have real data ownership.
 
-### 7.3. Hợp đồng và dependency
+### 7.3. Contracts and Dependencies
 
-- Input/output có thể định nghĩa thành API/event contract không?
-- Consumer có thể nâng cấp độc lập không?
-- Có nhiều call đồng bộ trong một request path không?
-- Có dependency cycle không?
-- Có thể xử lý lỗi bằng timeout, retry budget, circuit breaker hoặc async workflow mà không thay đổi business semantics?
-- Có schema registry/contract tests hoặc consumer-driven tests phù hợp không?
+- Can inputs/outputs be defined as API/event contracts?
+- Can consumers upgrade independently?
+- Are there many synchronous calls along a single request path?
+- Are there dependency cycles?
+- Can errors be handled via timeouts, retry budgets, circuit breakers, or async workflows without altering business semantics?
+- Are appropriate schema registries/contract tests or consumer-driven tests in place?
 
-### 7.4. Deployment autonomy
+### 7.4. Deployment Autonomy
 
-- Có thể build và deploy service mới độc lập không?
-- Có thể chạy old/new version song song không?
-- Cấu hình và secrets có tách theo môi trường không?
-- Có quyền runtime và observability riêng không?
-- Team có thể rollback/scale mà không phải xin release toàn monolith không?
+- Can the new service be built and deployed independently?
+- Can old and new versions run side-by-side?
+- Are configs and secrets separated by environment?
+- Are runtime permissions and observability isolated?
+- Can the team roll back/scale without requesting a full monolith release?
 
-**Tách code thành repository riêng không đồng nghĩa tách được vòng đời.** Nếu mỗi lần đổi contract phải đồng bộ release của cả ba consumers, autonomy còn thấp.
+**Splitting code into a separate repository does not equal separating the lifecycle.** If every contract change requires synchronized releases of three consumers, autonomy remains low.
 
-## 8. Dấu hiệu ứng viên có thể tách tốt
+## 8. Signs of a Well-Separable Candidate
 
-Một ứng viên thường thuận lợi khi:
+A candidate is usually favorable when:
 
-- Có business capability dễ gọi tên và ranh giới use case tương đối rõ.
-- Có team hoặc owner chịu trách nhiệm dài hạn.
-- Thay đổi của nó thường không yêu cầu sửa các domain khác.
-- Dữ liệu có thể phân quyền sở hữu; số shared writers ít hoặc có đường chuyển đổi.
-- Contract có thể ổn định và version hóa.
-- Có nhu cầu triển khai/scale/reliability riêng.
-- Có thể giới hạn một phần traffic hoặc một nhóm chức năng khi rollout.
-- Có thể chuyển dần bằng facade/adapter/strangler pattern.
-- Có test và telemetry đủ để so sánh old/new.
-- Có phương án rollback/roll-forward không làm sai dữ liệu.
+- It has a clearly named business capability and relatively clear use-case boundaries.
+- It has a long-term accountable team or owner.
+- Its changes rarely require editing other domains.
+- Data ownership can be assigned; shared writers are few or have a migration path.
+- Contracts can be stabilized and versioned.
+- It has distinct deployment, scaling, or reliability needs.
+- Rollout can be scoped to a slice of traffic or a subset of features.
+- It can migrate incrementally via facade/adapter/strangler patterns.
+- Tests and telemetry suffice to compare old vs. new.
+- Rollback/roll-forward options exist without corrupting data.
 
-## 9. Dấu hiệu chưa nên tách ngay
+## 9. Signs Not to Extract Yet
 
-Cân nhắc hoãn hoặc làm bước chuẩn bị trước nếu:
+Consider deferring or doing preparatory work first if:
 
-- Không ai thống nhất được service sở hữu nghiệp vụ nào.
-- Module phụ thuộc trực tiếp vào hàng chục bảng và stored procedures dùng chung.
-- Nhiều service cùng ghi vào một bảng mà chưa có owner.
-- Có transaction nguyên tử xuyên toàn bộ use case và chưa có cách phân tách hợp lý.
-- Hợp đồng giữa các thành phần thay đổi liên tục và không có versioning.
-- Chưa có CI/CD, observability, on-call hoặc capacity vận hành cơ bản.
-- Team chưa có quyền triển khai/rollback độc lập.
-- Lợi ích duy nhất là “đang theo xu hướng microservices”.
-- Chưa có baseline để đánh giá kết quả.
-- Thời gian migration lớn hơn lợi ích có thể thu được trong roadmap hiện tại.
-- Việc tách buộc phải thực hiện một lần với phạm vi quá rộng.
-- Không thể tạo dữ liệu test hoặc rehearsal an toàn cho migration.
+- Nobody agrees on which service owns which business capability.
+- The module directly depends on dozens of shared tables and stored procedures.
+- Multiple services write to the same table without an owner.
+- An atomic transaction spans the entire use case with no sensible decomposition yet.
+- Inter-component contracts change constantly without versioning.
+- Basic CI/CD, observability, on-call, or operational capacity are missing.
+- The team lacks authority to deploy/roll back independently.
+- The sole benefit is "following the microservices trend."
+- No baseline exists to evaluate outcomes.
+- Migration time exceeds achievable benefits within the current roadmap.
+- Extraction forces an all-at-once migration with an overly broad scope.
+- Test data or safe migration rehearsals cannot be created.
 
-“Chưa tách” không có nghĩa là không làm gì. Có thể refactor thành module rõ ràng, loại bỏ dependency cycle, xác định owner, tạo API nội bộ và đưa data access qua repository/interface trước. Đây thường là khoản đầu tư làm tăng separability mà vẫn giữ hệ thống trong một deployment.
+"Not extracting yet" does not mean doing nothing. You can refactor into explicit modules, remove dependency cycles, establish owners, introduce internal APIs, and route data access through repositories/interfaces first. This investment increases separability while keeping the system in one deployment.
 
-## 10. Scorecard ba chiều
+## 10. Three-Dimensional Scorecard
 
-Một scorecard giúp các bên nói cùng ngôn ngữ. Chọn thang 1–5 cho từng tiêu chí:
+A scorecard helps stakeholders speak a common language. Use a 1–5 scale for each criterion:
 
-- **1:** rất bất lợi hoặc thiếu bằng chứng.
-- **2:** yếu, còn nhiều trở ngại.
-- **3:** trung bình, có thể làm nếu có kế hoạch giảm rủi ro.
-- **4:** thuận lợi, đã có evidence đáng tin.
-- **5:** rất thuận lợi, đã kiểm chứng trong thực tế.
+- **1:** highly unfavorable or lacking evidence.
+- **2:** weak, significant obstacles remain.
+- **3:** moderate, feasible with a risk-mitigation plan.
+- **4:** favorable, backed by reliable evidence.
+- **5:** very favorable, proven in practice.
 
-### 10.1. Trọng số minh họa
+### 10.1. Illustrative Weights
 
-| Nhóm | Tiêu chí | Trọng số gợi ý |
+| Group | Criterion | Suggested weight |
 |---|---|---:|
-| Value | Tác động khách hàng/kinh doanh | 20% |
-| Value | Nhu cầu release/scale/autonomy độc lập | 15% |
-| Value | Mức độ đo được và thời gian đạt lợi ích | 10% |
-| Separability | Bounded context và ownership | 15% |
-| Separability | Data ownership và migration path | 15% |
+| Value | Customer/business impact | 20% |
+| Value | Need for independent release/scaling/autonomy | 15% |
+| Value | Measurability and time-to-benefit | 10% |
+| Separability | Bounded context and ownership | 15% |
+| Separability | Data ownership and migration path | 15% |
 | Separability | Contract/dependency/deploy autonomy | 10% |
-| Risk | Business/data/security/operational risk có thể kiểm soát | 15% |
+| Risk | Controllable business/data/security/operational risk | 15% |
 
-Điểm rủi ro cần được diễn giải theo chiều **điểm cao = rủi ro dễ kiểm soát hơn** để công thức không bị hiểu ngược. Có thể tách risk thành xác suất và tác động nếu cần phân tích sâu. Trọng số chỉ là điểm khởi đầu; tổ chức nên điều chỉnh theo mục tiêu và mức độ trưởng thành.
+Risk scores should be interpreted such that **higher score = easier-to-control risk**, so the formula is not inverted. Risk can be split into likelihood and impact if deeper analysis is needed. Weights are merely a starting point; organizations should adjust them to their goals and maturity.
 
-### 10.2. Công thức
+### 10.2. Formula
 
-Nếu điểm mỗi tiêu chí là từ 1 đến 5 và trọng số tổng bằng 1:
+If each criterion score ranges from 1 to 5 and weights sum to 1:
 
 ~~~text
 Candidate Score = Σ (criterion_score × criterion_weight)
 ~~~
 
-Ví dụ:
+Example:
 
-- Business impact: 4 × 0,20
-- Independent change/scale: 5 × 0,15
-- Measurable benefit: 4 × 0,10
-- Domain ownership: 4 × 0,15
-- Data separation: 3 × 0,15
-- Contract/deploy autonomy: 4 × 0,10
-- Risk controllability: 3 × 0,15
+- Business impact: 4 × 0.20
+- Independent change/scale: 5 × 0.15
+- Measurable benefit: 4 × 0.10
+- Domain ownership: 4 × 0.15
+- Data separation: 3 × 0.15
+- Contract/deploy autonomy: 4 × 0.10
+- Risk controllability: 3 × 0.15
 
 ~~~text
-Score = 0,80 + 0,75 + 0,40 + 0,60 + 0,45 + 0,40 + 0,45
-      = 3,85 / 5
+Score = 0.80 + 0.75 + 0.40 + 0.60 + 0.45 + 0.40 + 0.45
+      = 3.85 / 5
 ~~~
 
-Đây chỉ là ví dụ số học. Điểm tổng không thay thế các **hard gates**: không có owner, không có đường khôi phục dữ liệu, hoặc không đáp ứng yêu cầu bảo mật có thể khiến ứng viên bị HOLD dù tổng điểm cao.
+This is strictly an arithmetic example. Total score does not replace **hard gates**: missing an owner, lacking a data recovery path, or failing security requirements can place a candidate on HOLD even with a high total score.
 
-## 11. Hard gates trước khi đưa ứng viên vào pilot
+## 11. Hard Gates Before Putting a Candidate into a Pilot
 
-Một ứng viên có thể được đánh giá cao nhưng chưa đủ điều kiện triển khai. Một số gate nên bắt buộc:
+A candidate may score well yet remain unready for implementation. Certain gates should be mandatory:
 
-| Gate | Câu hỏi | Nếu không đạt |
+| Gate | Question | If unmet |
 |---|---|---|
-| Domain owner | Có người chịu trách nhiệm nghiệp vụ và kỹ thuật không? | HOLD, xác định ownership |
-| Data authority | Biết source of truth và quyền ghi chưa? | HOLD, lập data ownership map |
-| Security | Có phân loại dữ liệu và access model không? | HOLD, làm threat model |
-| Recovery | Có rollback/roll-forward/restore path không? | HOLD, diễn tập trước |
-| Observability | Có thể nhận ra regression và phân biệt old/new không? | HOLD, bổ sung telemetry |
-| Contract | Consumers có thể tương thích trong giai đoạn chuyển tiếp không? | HOLD, version contract |
-| Capacity | Có người on-call, tài nguyên và ngân sách không? | HOLD, chuẩn bị vận hành |
-| Business value | Có outcome và baseline được sponsor xác nhận không? | Không ưu tiên pilot |
+| Domain owner | Is someone accountable for business and technical decisions? | HOLD, assign ownership |
+| Data authority | Are source of truth and write permissions known? | HOLD, build data ownership map |
+| Security | Are data classification and access models defined? | HOLD, conduct threat modeling |
+| Recovery | Do rollback/roll-forward/restore paths exist? | HOLD, rehearse first |
+| Observability | Can regressions be detected and old vs. new distinguished? | HOLD, add telemetry |
+| Contract | Can consumers remain compatible during transition? | HOLD, version contracts |
+| Capacity | Are on-call staff, resources, and budget ready? | HOLD, prepare operations |
+| Business value | Are outcomes and baselines confirmed by a sponsor? | Do not prioritize for pilot |
 
-Không nên “bù” một hard gate bằng điểm cao ở tiêu chí khác. Rủi ro không thể chấp nhận cần được giảm hoặc chọn ứng viên khác.
+Do not "compensate" for a failed hard gate with high scores elsewhere. Unacceptable risks must be mitigated or another candidate chosen.
 
-## 12. Ví dụ so sánh ba ứng viên
+## 12. Example Comparing Three Candidates
 
-Giả sử một hệ thống bán lẻ có ba module:
+Suppose a retail system has three modules:
 
-- **Catalog:** sản phẩm, mô tả, phân loại, import feed.
-- **Inventory:** tồn kho, reservation, cập nhật sau giao dịch.
-- **Reporting:** tổng hợp dữ liệu bán hàng và dashboard.
+- **Catalog:** products, descriptions, categories, import feeds.
+- **Inventory:** stock levels, reservations, post-transaction updates.
+- **Reporting:** sales data aggregation and dashboards.
 
-Scorecard giả định:
+Hypothetical scorecard:
 
-| Tiêu chí | Catalog | Inventory | Reporting |
+| Criterion | Catalog | Inventory | Reporting |
 |---|---:|---:|---:|
 | Business impact | 4 | 5 | 3 |
 | Independent change/scale | 5 | 4 | 4 |
@@ -348,37 +348,37 @@ Scorecard giả định:
 | Data separation | 4 | 2 | 4 |
 | Contract/deploy autonomy | 4 | 2 | 4 |
 | Risk controllability | 4 | 2 | 4 |
-| Tổng có trọng số | 4,15 | 3,15 | 3,80 |
+| Weighted total | 4.15 | 3.15 | 3.80 |
 
-Các điểm trong bảng chỉ minh họa cách thảo luận, không phải đánh giá thực tế. Catalog có thể là ứng viên đầu tiên nếu feed import đang ảnh hưởng monolith và nhóm Catalog có owner. Reporting cũng có thể là pilot tốt nếu đọc dữ liệu qua CDC/snapshot và không nằm trên critical write path. Inventory có giá trị cao nhưng rủi ro correctness và transaction lớn hơn; có thể cần chuẩn bị domain/data boundary trước.
+Scores in this table illustrate how to structure discussion, not an actual evaluation. Catalog may be the first candidate if import feeds are degrading the monolith and Catalog has an owner. Reporting may also be a good pilot if it reads via CDC/snapshots and stays off the critical write path. Inventory carries high value but greater correctness and transaction risk; its domain/data boundaries may need preparation first.
 
-**Kết luận không phải luôn chọn Catalog.** Nếu Catalog không có pain point thật, hoặc Reporting có giá trị chiến lược cao hơn và data pipeline đã tách rõ, thứ tự có thể đảo. Phải dùng evidence và hard gates của hệ thống cụ thể.
+**The conclusion is not always Catalog.** If Catalog has no real pain point, or Reporting carries higher strategic value with an already separated data pipeline, the order can flip. Always use concrete evidence and hard gates from the specific system.
 
-## 13. Đừng chọn ứng viên chỉ theo kích thước code
+## 13. Do Not Choose Candidates by Code Size Alone
 
-Một module 2.000 dòng có thể phụ thuộc vào 20 bảng và được gọi trực tiếp bởi nhiều phần của monolith. Một module 40.000 dòng có thể sở hữu một domain rõ, có data model riêng và team độc lập. Số dòng code không phản ánh separability.
+A 2,000-line module may depend on 20 tables and be called directly across the monolith. A 40,000-line module may own a clear domain, dedicated data model, and independent team. Line count does not reflect separability.
 
-Những dấu hiệu hữu ích hơn:
+More useful signals:
 
-- Fan-in/fan-out của dependency graph.
-- Số lượng direct database readers/writers.
-- Tần suất thay đổi đồng thời với các module khác.
-- Số team cần phối hợp trong một release.
-- Số API/event contracts đã ổn định.
-- Mức độ chia sẻ transaction và data model.
-- Tỷ lệ use cases có thể chạy qua một boundary rõ.
-- Khả năng test độc lập và quan sát theo module.
+- Dependency graph fan-in/fan-out.
+- Number of direct database readers/writers.
+- Co-change frequency with other modules.
+- Number of teams needing coordination per release.
+- Number of stabilized API/event contracts.
+- Degree of shared transactions and data models.
+- Proportion of use cases traversable across a clean boundary.
+- Module-level testability and observability.
 
-Một module nhỏ nhưng gắn chặt vào monolith có thể cần refactor nội bộ trước. Đừng tách chỉ để đạt mục tiêu “mỗi service ít hơn X dòng”.
+A small module tightly woven into the monolith may need internal refactoring first. Do not split just to meet a target like "every service under X lines."
 
-## 14. Domain map và dependency map trước khi quyết định
+## 14. Domain Map and Dependency Map Before Deciding
 
-Vẽ hai bản đồ riêng:
+Draw two separate maps:
 
-1. **Domain map:** business capabilities, owner, dữ liệu và các quy tắc thuộc về từng miền.
-2. **Dependency map:** lời gọi runtime, bảng được truy cập, events, jobs, shared libraries và release dependencies.
+1. **Domain map:** business capabilities, owners, data, and rules belonging to each domain.
+2. **Dependency map:** runtime calls, accessed tables, events, jobs, shared libraries, and release dependencies.
 
-Ví dụ:
+Example:
 
 ~~~text
 DOMAIN MAP
@@ -396,51 +396,51 @@ Reporting -> Order DB (direct query)
 Reporting -> Inventory DB (direct query)
 ~~~
 
-Domain map nói rằng Catalog sở hữu product descriptions, nhưng dependency map cho thấy Inventory và Reporting còn query trực tiếp Product DB. Như vậy boundary nghiệp vụ có thể rõ, nhưng boundary kỹ thuật chưa sẵn sàng.
+The domain map states Catalog owns product descriptions, while the dependency map shows Inventory and Reporting still query Product DB directly. Thus business boundaries may be clear, yet technical boundaries are not ready.
 
-Các bước giảm coupling:
+Coupling-reduction steps:
 
-- Xác định ai là writer có thẩm quyền.
-- Chuyển direct writes thành API/command hoặc event có owner.
-- Tạo read model phù hợp cho consumer.
-- Dùng compatibility view/adapter trong giai đoạn chuyển tiếp nếu cần.
-- Theo dõi usage và loại bỏ direct queries khi consumer đã migrate.
-- Chỉ tách database/ownership sau khi các đường phụ thuộc được xử lý.
+- Designate the authoritative writer.
+- Convert direct writes into owned APIs/commands or events.
+- Create suitable read models for consumers.
+- Use compatibility views/adapters during transition if needed.
+- Monitor usage and eliminate direct queries once consumers migrate.
+- Separate databases/ownership only after dependency paths are addressed.
 
-## 15. Bắt đầu bằng modular monolith nếu boundary chưa rõ
+## 15. Start with a Modular Monolith if Boundaries Are Unclear
 
-Không phải module nào cũng phải thành microservice ngay. Có thể thiết kế modular monolith với:
+Not every module must become a microservice right away. You can design a modular monolith with:
 
-- Module boundaries rõ và enforced ở build/test.
-- Domain interfaces thay vì truy cập class nội bộ.
-- Mỗi module sở hữu schema hoặc nhóm bảng riêng theo quy ước.
-- Không cho module khác ghi trực tiếp dữ liệu sở hữu.
-- Contract tests ở mức module.
-- Dependency graph không có cycle ngoài chính sách.
-- Release cùng artifact nhưng module có thể phát triển độc lập về logic.
+- Clear module boundaries enforced at build/test time.
+- Domain interfaces instead of internal class access.
+- Each module owning a separate schema or table group by convention.
+- Prohibitions against other modules directly writing owned data.
+- Module-level contract tests.
+- Dependency graphs free of policy-violating cycles.
+- Shared artifact releases while modules evolve logically independently.
 
-Modular monolith giúp kiểm tra boundary mà không đưa thêm network failure, deployment và distributed data consistency. Khi module đã có ownership, contract và data separation ổn định, extraction thành service sẽ có chi phí thấp hơn.
+A modular monolith validates boundaries without introducing network failures, deployment overhead, and distributed data consistency. Once a module achieves stable ownership, contracts, and data separation, extracting it into a service costs much less.
 
-**Một module có thể là ứng viên tốt nhưng chưa phải service tốt ở thời điểm hiện tại.** Hãy tách ranh giới logic trước, rồi dùng bằng chứng vận hành để quyết định có cần tách process/deployment không.
+**A module can be a good candidate yet not a good service right now.** Separate logical boundaries first, then use operational evidence to decide whether process/deployment extraction is needed.
 
-## 16. Chọn phạm vi nhỏ nhất tạo ra kết quả đo được
+## 16. Choose the Smallest Scope Delivering Measurable Outcomes
 
-Phạm vi pilot nên đủ lớn để giải quyết một vấn đề nhưng đủ nhỏ để kiểm soát:
+Pilot scope should be large enough to solve a real problem yet small enough to control:
 
-- Chọn một capability hoặc một luồng đọc/ghi rõ, không chuyển toàn bộ domain cùng lúc.
-- Giữ những luồng có consistency phức tạp trong hệ thống cũ nếu chưa có cách xử lý an toàn.
-- Không đồng thời thay framework, database engine, cloud provider và team ownership.
-- Tách một loại dữ liệu hoặc một nhóm API trước khi tách toàn bộ schema.
-- Giới hạn cohort/traffic hoặc batch size để có thể dừng.
-- Có test dữ liệu đại diện và kịch bản failure.
+- Choose a single capability or clear read/write flow, not an entire domain at once.
+- Keep complex consistency flows in the old system until safe handling exists.
+- Do not simultaneously change frameworks, database engines, cloud providers, and team ownership.
+- Separate one data type or API group before splitting an entire schema.
+- Cap cohort/traffic or batch sizes so you can stop safely.
+- Prepare representative test data and failure scenarios.
 
-Ví dụ Catalog có thể bắt đầu bằng **read API cho product descriptions** và import feed riêng, trong khi Order vẫn dùng nguồn dữ liệu chuẩn hiện tại cho các quyết định tồn kho/checkout. Khi đã chứng minh read path và ownership, mở rộng thêm chức năng write theo kế hoạch riêng.
+For example, Catalog can start with a **read API for product descriptions** and a separate import feed, while Order continues using the existing canonical source for inventory/checkout decisions. Once read paths and ownership are proven, expand to write functions under a separate plan.
 
-## 17. Các chiến lược extraction
+## 17. Extraction Strategies
 
-### 17.1. Strangler pattern
+### 17.1. Strangler Pattern
 
-Một facade/gateway đứng trước chức năng cũ, rồi chuyển dần một số request sang service mới:
+A facade/gateway sits in front of legacy functionality, gradually routing select requests to the new service:
 
 ~~~text
 Client
@@ -453,11 +453,11 @@ Facade / API Gateway
   +--> new service (selected routes/cohort)
 ~~~
 
-Lợi ích: chuyển traffic theo từng endpoint hoặc cohort, quan sát kết quả và quay về đường cũ khi cần. Giới hạn: facade trở thành điểm cần quản lý route, auth, timeout và compatibility; nếu logic domain vẫn bị chia đôi không rõ owner, complexity có thể kéo dài.
+Benefits: shift traffic per endpoint or cohort, observe outcomes, and revert when needed. Limitations: the facade becomes a control point requiring route, auth, timeout, and compatibility management; if domain logic remains split without clear owners, complexity can linger.
 
-### 17.2. Branch by abstraction
+### 17.2. Branch by Abstraction
 
-Đưa một interface vào code cũ, giữ implementation hiện tại rồi thêm implementation gọi service mới. Chuyển traffic qua cấu hình/feature flag:
+Introduce an interface in existing code, keep the current implementation, then add an implementation calling the new service. Switch traffic via config/feature flags:
 
 ~~~text
 Business use case
@@ -470,11 +470,11 @@ Domain interface
       +--> Remote service adapter
 ~~~
 
-Cách này phù hợp khi muốn thay thế dependency nội bộ từng bước. Cần giữ semantics tương đương, test cả hai đường và không cho phép switch gây duplicate side effects.
+This fits step-by-step replacement of internal dependencies. Equivalent semantics must be maintained, both paths tested, and switching must never cause duplicate side effects.
 
-### 17.3. Anti-corruption layer (ACL)
+### 17.3. Anti-Corruption Layer (ACL)
 
-ACL chuyển đổi mô hình cũ sang contract mới, ngăn domain mới phụ thuộc trực tiếp vào legacy concepts:
+An ACL translates legacy models into new contracts, preventing the new domain from depending directly on legacy concepts:
 
 ~~~text
 Legacy data/model
@@ -486,43 +486,43 @@ Anti-corruption adapter
 New service domain model
 ~~~
 
-ACL hữu ích khi monolith có tên field, trạng thái hoặc quy tắc lịch sử không phù hợp với domain mới. Nó cũng là nơi xử lý mapping, validation và compatibility trong giai đoạn chuyển đổi. Tuy nhiên, ACL không nên trở thành nơi chứa toàn bộ business logic của cả hai phía.
+An ACL is useful when the monolith has field names, statuses, or historical rules ill-suited to the new domain. It also handles mapping, validation, and compatibility during transition. However, the ACL should not absorb business logic from both sides.
 
-### 17.4. Event-driven extraction
+### 17.4. Event-Driven Extraction
 
-Một service có thể bắt đầu bằng việc nhận domain events, xây read model riêng hoặc xử lý một capability async. Cần outbox/CDC, schema version, idempotency, ordering semantics, retry/DLQ và reconciliation. Không chuyển sang async chỉ để tránh định nghĩa API; message delivery tạo thêm trạng thái và failure modes.
+A service can start by consuming domain events, building its own read model, or handling an async capability. This requires outbox/CDC, schema versioning, idempotency, ordering semantics, retry/DLQ, and reconciliation. Do not move to async merely to avoid defining APIs; message delivery introduces extra state and failure modes.
 
-## 18. Quyền sở hữu dữ liệu: điều kiện cốt lõi
+## 18. Data Ownership: The Core Prerequisite
 
-Một service thực sự sở hữu dữ liệu khi:
+A service truly owns data when:
 
-- Nó là nơi có quyền quyết định thay đổi hợp lệ.
-- Các consumers dùng contract thay vì truy cập bảng nội bộ.
-- Schema và migration có owner.
-- Các dữ liệu derived/read model được phân biệt với source of truth.
-- Có cách đồng bộ và sửa sai khi event/CDC bị trễ.
-- Có quyền backup, retention, restore và deletion phù hợp.
+- It holds authority to decide valid changes.
+- Consumers use contracts rather than accessing internal tables.
+- Schemas and migrations have an owner.
+- Derived/read-model data is distinguished from the source of truth.
+- Mechanisms exist to sync and repair when events/CDC lag.
+- Appropriate backup, retention, restore, and deletion controls are in place.
 
-### 18.1. Không tạo database riêng chỉ để có thêm database
+### 18.1. Do Not Create a Separate Database Just to Have Another Database
 
-Nếu service mới và monolith cùng ghi một database table, quyền sở hữu vẫn không rõ. Một database riêng nhưng copy dữ liệu từ DB cũ không có version/watermark cũng tạo hai nguồn sự thật.
+If the new service and the monolith both write to the same database table, ownership remains unclear. A separate database copying from the old DB without versions/watermarks also creates two sources of truth.
 
-Hãy thiết kế **ownership transition**:
+Design an **ownership transition**:
 
-1. Chỉ định writer hiện tại và writer đích.
-2. Xác định nguồn chuẩn trong giai đoạn song song.
-3. Tạo data contract và cơ chế sync.
-4. Chuyển write authority tại một mốc có kiểm soát.
-5. Đối chiếu dữ liệu và xử lý sai lệch.
-6. Chuyển consumers sang API/read model mới.
-7. Thu hồi quyền truy cập trực tiếp cũ.
-8. Chỉ dừng đường legacy khi đã chứng minh không còn consumer.
+1. Designate the current writer and target writer.
+2. Define the canonical source during parallel operation.
+3. Establish data contracts and sync mechanisms.
+4. Transfer write authority at a controlled milestone.
+5. Reconcile data and resolve discrepancies.
+6. Migrate consumers to the new API/read model.
+7. Revoke old direct access privileges.
+8. Retire the legacy path only after proving zero remaining consumers.
 
-## 19. Các mẫu di chuyển dữ liệu
+## 19. Data Migration Patterns
 
-### 19.1. Snapshot rồi CDC
+### 19.1. Snapshot Then CDC
 
-Một quy trình phổ biến:
+A common flow:
 
 ~~~text
 Legacy database
@@ -541,46 +541,46 @@ Legacy database
          Cut over writes/reads
 ~~~
 
-Cần biết snapshot được chụp tại thời điểm nào và CDC bắt đầu từ checkpoint nào để không có gap. Reconciliation không chỉ so sánh tổng row count; cần kiểm tra primary keys, version, totals, nulls, constraints và các business invariants.
+You must know the exact point the snapshot was taken and the exact checkpoint CDC begins from so no gap occurs. Reconciliation does not compare row counts alone; verify primary keys, versions, totals, nulls, constraints, and business invariants.
 
-### 19.2. Dual write
+### 19.2. Dual-Write
 
-Ứng dụng ghi cả DB cũ và DB mới trong cùng request thường dễ nghĩ nhưng khó bảo đảm:
+Having the application write to both old and new DBs in the same request sounds simple yet is hard to guarantee:
 
-- Ghi cũ thành công, ghi mới thất bại.
-- Ghi mới thành công, ghi cũ thất bại.
-- Retry request làm ghi trùng.
-- Hai nơi cập nhật theo thứ tự khác nhau.
-- Một phía timeout nhưng đã commit.
+- Old write succeeds, new write fails.
+- New write succeeds, old write fails.
+- Request retries write duplicates.
+- Both stores update in different orders.
+- One side times out despite having committed.
 
-Nếu buộc phải dùng trong giai đoạn chuyển tiếp, cần idempotency, version, retry/reconciliation và xác định nguồn có thẩm quyền. Tốt hơn thường là một writer duy nhất phát event/outbox, rồi consumer cập nhật bản sao/read model.
+If forced to use dual-write during transition, you need idempotency, versioning, retry/reconciliation, and a designated authoritative source. Usually a single writer emitting events/outbox so consumers update replicas/read models is preferable.
 
-### 19.3. Expand–migrate–contract
+### 19.3. Expand–Migrate–Contract
 
-1. **Expand:** thêm schema/field mới tương thích với code cũ.
-2. **Migrate:** backfill và đồng bộ dữ liệu theo checkpoint.
-3. **Switch:** chuyển consumer/writer theo giai đoạn.
-4. **Verify:** kiểm tra invariants, traffic và error rates.
-5. **Contract:** xóa schema/đường cũ sau khi không còn consumer.
+1. **Expand:** add new schemas/fields compatible with old code.
+2. **Migrate:** backfill and sync data with checkpoints.
+3. **Switch:** shift consumers/writers in stages.
+4. **Verify:** check invariants, traffic, and error rates.
+5. **Contract:** remove old schemas/paths once no consumers remain.
 
-Không drop cột/bảng ngay khi code mới đã deploy; old Pods, background jobs và báo cáo có thể vẫn đang đọc. Decommission phải có evidence từ query telemetry và owner xác nhận.
+Do not drop columns/tables immediately after deploying new code; old pods, background jobs, and reports may still read them. Decommissioning requires evidence from query telemetry and owner confirmation.
 
-## 20. Thiết kế contract trước khi tách
+## 20. Design Contracts Before Extraction
 
-API/event contract cần thể hiện:
+API/event contracts must express:
 
-- Resource identity và tenant scope.
-- Operation semantics, không chỉ tên endpoint.
-- Validation, errors và retryability.
-- Idempotency key cho command có side effects.
-- Pagination/filtering và giới hạn payload.
-- Timeout/deadline và rate limits.
-- Versioning và backward compatibility.
+- Resource identity and tenant scope.
+- Operation semantics, not just endpoint names.
+- Validation, errors, and retryability.
+- Idempotency keys for side-effecting commands.
+- Pagination/filtering and payload limits.
+- Timeouts/deadlines and rate limits.
+- Versioning and backward compatibility.
 - Authentication/authorization.
 - Observability/correlation metadata.
-- Deprecation và consumer migration.
+- Deprecation and consumer migration.
 
-Ví dụ API:
+API example:
 
 ~~~http
 GET /v1/products/{productId}
@@ -598,7 +598,7 @@ Response:
 }
 ~~~
 
-Ví dụ domain event:
+Domain event example:
 
 ~~~json
 {
@@ -611,207 +611,207 @@ Ví dụ domain event:
 }
 ~~~
 
-Đây là ví dụ giản lược. Không đưa raw PII/secret vào event, và không giả định field revision của response đồng nghĩa với database transaction version nếu contract chưa định nghĩa như vậy.
+These are simplified examples. Do not include raw PII/secrets in events, and do not assume a response `revision` field equals a database transaction version unless defined by the contract.
 
-## 21. Đừng tách một phần chỉ vì nó có tải cao
+## 21. Do Not Extract Something Solely Because of High Load
 
-Tải cao có thể được giải quyết bằng các phương án ít phức tạp hơn:
+High load can be solved with less complex options:
 
-- Tối ưu query/index và connection pool.
-- Cache có TTL/invalidation đúng.
-- Read replica hoặc materialized view.
-- Queue/batch để làm phẳng burst.
-- Scale stateless replicas nếu bottleneck nằm ở compute.
-- Tách worker process nhưng vẫn dùng modular monolith/artifact chung.
-- Đưa static/public content qua CDN.
+- Optimize queries/indexes and connection pools.
+- Add caches with proper TTL/invalidation.
+- Use read replicas or materialized views.
+- Use queues/batches to smooth bursts.
+- Scale stateless replicas if compute is the bottleneck.
+- Split worker processes while sharing the modular monolith/artifact.
+- Serve static/public content via CDN.
 
-Microservice có thể cho phép scale độc lập, nhưng cũng thêm network, serialization, remote failure, identity và operational cost. Cần so sánh **chi phí của giải pháp tách** với phương án tối ưu nội bộ.
+Microservices can allow independent scaling, yet also add network, serialization, remote failure, identity, and operational costs. Compare the **cost of extraction** against internal optimization options.
 
-## 22. Tổ chức team và ownership trước khi extraction
+## 22. Organizing Teams and Ownership Before Extraction
 
-Một service không nên được tạo ra mà chưa biết ai sở hữu:
+A service should not be created without knowing who owns it:
 
-- Product/domain owner có quyền quyết định semantics.
-- Engineering owner chịu trách nhiệm code, release và reliability.
-- Data owner quản lý schema, quality, access và lifecycle.
-- On-call có runbook, alert và escalation.
-- Platform/security hỗ trợ runtime, identity và guardrails.
-- Consumer owners có cam kết contract/version migration.
+- Product/domain owner empowered to decide semantics.
+- Engineering owner accountable for code, releases, and reliability.
+- Data owner managing schema, quality, access, and lifecycle.
+- On-call rotation with runbooks, alerts, and escalation.
+- Platform/security supporting runtime, identity, and guardrails.
+- Consumer owners committed to contract/version migrations.
 
-Nếu service không có team owner, nó có thể trở thành “orphan service”: code tồn tại, nhưng không ai ưu tiên vulnerability, nâng runtime, trả lời alert hoặc quyết định decommission.
+Without a team owner, a service can become an "orphan service": code exists, yet nobody prioritizes vulnerabilities, upgrades runtimes, answers alerts, or decides decommissioning.
 
-### 22.1. Team topology và ranh giới service
+### 22.1. Team Topology and Service Boundaries
 
-Một team sở hữu nhiều service có thể vẫn độc lập nếu domain rõ và workload hợp lý. Không nhất thiết một microservice tương ứng một team. Nhưng nếu service boundary cắt ngang quyền quyết định nghiệp vụ, mỗi thay đổi sẽ cần phối hợp nhiều team và lợi ích autonomy suy giảm.
+One team owning multiple services can still stay independent if domains are clear and workload is reasonable. One microservice does not strictly require one dedicated team. However, if service boundaries cut across business decision-making authority, every change requires multi-team coordination and autonomy benefits erode.
 
-Hãy đánh giá:
+Evaluate:
 
-- Team có đủ capacity on-call không?
-- Domain knowledge có nằm trong nhóm hay phụ thuộc một người?
-- Service có API/contract đủ ổn định để consumer tự tích hợp không?
-- Ai chịu trách nhiệm khi lỗi ở network/platform hay data?
-- Có thể phát hành và rollback ngoài lịch release của monolith không?
+- Does the team have sufficient on-call capacity?
+- Is domain knowledge shared across the team or concentrated in one person?
+- Are service APIs/contracts stable enough for consumers to self-integrate?
+- Who is accountable for network/platform vs. data failures?
+- Can it release and roll back outside the monolith's release schedule?
 
-## 23. Readiness vận hành trước khi tách
+## 23. Operational Readiness Before Extraction
 
-Service mới cần tối thiểu:
+A new service minimally needs:
 
-- Health/readiness/liveness phù hợp semantics.
-- Resource requests/limits và autoscaling policy.
-- Structured logs, metrics, traces và correlation IDs.
-- SLI/SLO, alert thresholds và dashboard.
-- Timeout, retry budget, circuit breaker/bulkhead theo dependency.
-- Authentication, authorization và workload identity.
-- Secrets/configuration lifecycle.
-- Backup/restore nếu sở hữu state.
-- Runbook, on-call, escalation và incident response.
-- CI/CD, artifact digest, rollout/rollback.
-- Capacity, cost owner và quota.
-- Security scanning, patching và vulnerability response.
+- Health/readiness/liveness probes matching semantics.
+- Resource requests/limits and autoscaling policies.
+- Structured logs, metrics, traces, and correlation IDs.
+- SLIs/SLOs, alert thresholds, and dashboards.
+- Timeouts, retry budgets, circuit breakers/bulkheads per dependency.
+- Authentication, authorization, and workload identity.
+- Secrets/configuration lifecycles.
+- Backups/restores if stateful.
+- Runbooks, on-call, escalation, and incident response.
+- CI/CD, artifact digests, rollout/rollback.
+- Capacity, cost owner, and quotas.
+- Security scanning, patching, and vulnerability response.
 
-Không bắt buộc mọi service có cùng SLO hoặc topology. Profile phải dựa trên criticality. Một batch job có thể không cần HTTP readiness probe, nhưng cần job success/failure metrics, checkpoint và retry policy.
+Not every service requires the same SLO or topology. Profiles must match criticality. A batch job may not need an HTTP readiness probe, yet needs job success/failure metrics, checkpoints, and retry policies.
 
-## 24. Lập baseline và định nghĩa kết quả pilot
+## 24. Establish Baselines and Define Pilot Outcomes
 
-Trước khi thay đổi, chụp baseline trong một khoảng đủ đại diện:
+Before changing anything, capture baselines over a representative period:
 
-| Nhóm | Baseline có thể đo |
+| Group | Measurable baseline |
 |---|---|
 | Delivery | Lead time, deployment frequency, release coordination |
-| Reliability | SLO, incident count, MTTR, change failure rate |
+| Reliability | SLOs, incident count, MTTR, change failure rate |
 | Performance | p95/p99, throughput, CPU/IO, database load |
-| Data | Data mismatch, replication lag, reconciliation exceptions |
-| Autonomy | Số team/ticket cần phối hợp, thời gian chờ approval |
-| Cost | Compute, database, network, observability và engineering effort |
+| Data | Data mismatches, replication lag, reconciliation exceptions |
+| Autonomy | Number of teams/tickets needing coordination, approval wait time |
+| Cost | Compute, database, network, observability, and engineering effort |
 | Quality | Defect rate, contract test failures, rollback frequency |
 
-Sau pilot, so sánh trên cùng định nghĩa và workload. Nếu traffic thay đổi lớn, cần chuẩn hóa theo request/transaction hoặc so sánh cùng cohort.
+After the pilot, compare using identical definitions and workloads. If traffic shifts significantly, normalize per request/transaction or compare identical cohorts.
 
-### Ví dụ success criteria
+### Example Success Criteria
 
-- Catalog read path được deploy độc lập ít nhất một số lần mà không release monolith.
-- p95 của luồng bị ảnh hưởng không regression quá ngưỡng đã thống nhất.
-- Không có mismatch dữ liệu vượt tolerance hoặc invariant bị vi phạm.
-- Rollback/traffic switch được hoàn tất trong thời gian mục tiêu đã thử nghiệm.
-- Số lần phối hợp cross-team cho thay đổi catalog giảm.
-- Cost và on-call load nằm trong ngân sách chấp nhận.
-- Team có thể xử lý một incident mô phỏng bằng runbook mới.
+- Catalog read path deploys independently at least several times without releasing the monolith.
+- p95 of affected flows does not regress beyond the agreed threshold.
+- No data mismatches exceed tolerance and no invariants are violated.
+- Rollback/traffic switching completes within the tested target time.
+- Cross-team coordination for catalog changes decreases.
+- Cost and on-call load remain within acceptable budgets.
+- The team can resolve a simulated incident using the new runbook.
 
-Con số cụ thể phải được chọn từ SLO và baseline. Không đặt “100% microservices adoption” làm tiêu chí thành công của một pilot.
+Exact numbers must come from SLOs and baselines. Never set "100% microservices adoption" as a pilot's success criterion.
 
-## 25. Kế hoạch pilot theo giai đoạn
+## 25. Phased Pilot Plan
 
-### Giai đoạn 1 — Discovery và boundary
+### Phase 1 — Discovery and Boundaries
 
-- Phỏng vấn product/domain owners và consumers.
-- Vẽ domain/dependency/data maps.
-- Xác định pain point, baseline và outcome.
-- Chọn scope nhỏ và hard gates.
-- Chốt team owner và sponsor.
+- Interview product/domain owners and consumers.
+- Draw domain/dependency/data maps.
+- Define pain points, baselines, and outcomes.
+- Select a small scope and hard gates.
+- Finalize team owner and sponsor.
 
-### Giai đoạn 2 — Modularize bên trong hệ thống cũ
+### Phase 2 — Modularize Inside the Existing System
 
-- Tạo module boundary và interface.
-- Di chuyển logic vào module sở hữu.
-- Loại dependency cycle.
-- Tách data access và ghi nhận direct readers/writers.
-- Thêm tests bảo vệ contract nội bộ.
+- Create module boundaries and interfaces.
+- Move logic into the owning module.
+- Eliminate dependency cycles.
+- Isolate data access and record direct readers/writers.
+- Add tests protecting internal contracts.
 
-### Giai đoạn 3 — Tạo service shell và contract
+### Phase 3 — Create Service Shell and Contracts
 
 - Scaffold repository/pipeline.
-- Định nghĩa API/event schema.
-- Thiết lập identity, security và observability.
-- Tạo database/schema đích nếu cần.
-- Chạy integration/contract tests với monolith.
+- Define API/event schemas.
+- Configure identity, security, and observability.
+- Create target database/schema if needed.
+- Run integration/contract tests with the monolith.
 
-### Giai đoạn 4 — Chuyển dữ liệu và traffic từng phần
+### Phase 4 — Migrate Data and Traffic Incrementally
 
-- Snapshot/CDC/backfill theo kế hoạch.
-- Reconcile và kiểm tra invariants.
-- Chuyển một route/cohort/batch.
-- Theo dõi old/new metrics và mismatch.
-- Có stop/rollback switch.
+- Execute snapshot/CDC/backfill per plan.
+- Reconcile and verify invariants.
+- Switch one route/cohort/batch.
+- Monitor old/new metrics and mismatches.
+- Keep stop/rollback switches ready.
 
-### Giai đoạn 5 — Chuyển ownership
+### Phase 5 — Transfer Ownership
 
-- Chuyển writer authority.
+- Transfer writer authority.
 - Migrate consumers.
-- Thu hồi direct DB access cũ.
-- Bàn giao on-call và tài liệu.
-- Theo dõi service độc lập qua nhiều release.
+- Revoke old direct DB access.
+- Hand over on-call and documentation.
+- Observe the independent service across multiple releases.
 
-### Giai đoạn 6 — Đánh giá và quyết định tiếp
+### Phase 6 — Evaluate and Decide Next Steps
 
-- So sánh kết quả với baseline.
-- Ghi lessons learned và chi phí phát sinh.
-- Xác định pattern nào có thể tái sử dụng.
-- Điều chỉnh scorecard và guardrails.
-- Chọn ứng viên tiếp theo hoặc dừng mở rộng nếu lợi ích không đủ.
+- Compare results against baseline.
+- Document lessons learned and incurred costs.
+- Identify reusable patterns.
+- Refine the scorecard and guardrails.
+- Select the next candidate or halt expansion if benefits are insufficient.
 
-## 26. Promotion gates và điều kiện dừng
+## 26. Promotion Gates and Stop Criteria
 
-Một lộ trình extraction cần quyết định rõ khi nào được mở rộng:
+An extraction roadmap needs explicit rules for when expansion is allowed:
 
-- **PASS:** contract tests, data reconciliation, SLI và business invariants đạt; có đủ mẫu và telemetry mới.
-- **FAIL:** lỗi nghiệp vụ, data mismatch, access violation, duplicate side effect hoặc SLO regression vượt ngưỡng.
-- **UNKNOWN:** thiếu metrics, sample quá ít, replication lag chưa ổn định hoặc consumer chưa được xác minh.
+- **PASS:** contract tests, data reconciliation, SLIs, and business invariants pass; sufficient samples and fresh telemetry exist.
+- **FAIL:** business errors, data mismatches, access violations, duplicate side effects, or SLO regressions exceed thresholds.
+- **UNKNOWN:** missing metrics, too few samples, unstable replication lag, or unverified consumers.
 
-Khi UNKNOWN, giữ phạm vi hiện tại và điều tra. Không coi dashboard rỗng là PASS.
+When UNKNOWN, hold the current scope and investigate. Never treat a blank dashboard as PASS.
 
-### Các điều kiện dừng ví dụ
+### Example Stop Criteria
 
-- Mismatch dữ liệu vượt tolerance.
-- Duplicate charge/order hoặc event processing không idempotent.
-- Canary lỗi cao hơn stable theo ngưỡng đã đặt.
-- Database saturation tăng và không có capacity fallback.
-- Rollback path không còn tương thích với schema đã đổi.
-- Team owner hoặc on-call không sẵn sàng.
-- Security policy bị bypass hoặc secret lộ.
-- Metrics/trace không thể phân biệt traffic cũ/mới.
+- Data mismatches exceed tolerance.
+- Duplicate charges/orders or non-idempotent event processing.
+- Canary errors exceed stable baseline by the configured threshold.
+- Database saturation rises without capacity fallback.
+- Rollback path becomes incompatible with altered schemas.
+- Team owner or on-call unavailable.
+- Security policy bypassed or secret leaked.
+- Metrics/traces cannot separate old vs. new traffic.
 
-Các ngưỡng cần được định nghĩa trước và có người có quyền abort. Không kéo dài pilot chỉ vì đã đầu tư nhiều effort.
+Thresholds must be defined upfront with someone authorized to abort. Never prolong a pilot simply due to sunk effort.
 
-## 27. Rollback không phải lúc nào cũng là quay về code cũ
+## 27. Rollback Is Not Always Reverting to Old Code
 
-Có ba nhóm thay đổi:
+There are three categories of changes:
 
-1. **Reversible:** routing/feature flag hoặc image có thể đổi lại mà không ảnh hưởng state.
-2. **Compensatable:** side effects đã xảy ra nhưng có nghiệp vụ bù trừ, ví dụ hủy reservation hoặc phát correction event.
-3. **Irreversible hoặc khó đảo ngược:** schema contract đã bị phá, dữ liệu cũ bị xóa, giao dịch đã hoàn tất hoặc external partner đã xử lý.
+1. **Reversible:** routing/feature flags or images can revert without affecting state.
+2. **Compensatable:** side effects occurred yet business compensation exists, such as canceling a reservation or emitting a correction event.
+3. **Irreversible or hard to reverse:** schema contracts broken, old data deleted, transactions settled, or external partners already processed them.
 
-Trước khi cutover, xác định nhóm nào áp dụng. Với stateful migration, cần roll-forward plan và restore/reconciliation. Với async events, có thể cần replay hoặc compensating event. Với API, giữ compatibility cho old/new clients trong giai đoạn chuyển đổi.
+Before cutover, determine which category applies. Stateful migrations need a roll-forward plan and restore/reconciliation. Async events may require replay or compensating events. APIs must preserve compatibility for old/new clients during transition.
 
-### Ví dụ chuyển write authority
+### Example Write-Authority Transfer
 
 ~~~text
-Phase A: Monolith là writer duy nhất
-Phase B: Monolith ghi DB + outbox, service mới consume
-Phase C: Service mới nhận command/write, monolith chỉ đọc qua API/read model
-Phase D: Consumers chuyển hết sang service mới
-Phase E: Thu hồi quyền ghi cũ và decommission legacy path
+Phase A: Monolith is the sole writer
+Phase B: Monolith writes DB + outbox, new service consumes
+Phase C: New service handles commands/writes, monolith reads via API/read model
+Phase D: All consumers migrate to the new service
+Phase E: Revoke old write privileges and decommission legacy path
 ~~~
 
-Mỗi phase có invariant và điểm dừng riêng. Tránh để cả hai bên cùng nhận command và tự ghi dữ liệu độc lập mà không có cơ chế ownership/version rõ.
+Each phase has its own invariants and stop points. Avoid letting both sides accept commands and write independently without clear ownership/versioning mechanisms.
 
-## 28. Khi nào chọn read-first extraction?
+## 28. When to Choose Read-First Extraction?
 
-Một read-first extraction có thể giảm rủi ro vì chưa chuyển quyền ghi ngay:
+A read-first extraction reduces risk by deferring write authority transfer:
 
-- Tạo API/query model mới.
-- Copy/stream dữ liệu qua snapshot/CDC.
-- Chạy shadow reads để so sánh kết quả.
-- Chuyển một phần traffic đọc.
-- Theo dõi freshness và mismatch.
-- Sau khi ổn định mới xem xét command/write path.
+- Create a new API/query model.
+- Copy/stream data via snapshot/CDC.
+- Run shadow reads to compare outputs.
+- Shift a slice of read traffic.
+- Monitor freshness and mismatches.
+- Evaluate command/write paths only after stabilization.
 
-Nhưng read-first không phải luôn an toàn: response có thể chứa dữ liệu nhạy cảm, cần authorization tương đương; stale read có thể gây quyết định nghiệp vụ sai; dual read có thể tăng tải DB; và hai nguồn có thể khác semantics.
+Yet read-first is not always risk-free: responses may contain sensitive data requiring equivalent authorization; stale reads can drive wrong business decisions; dual reads increase DB load; and both sources may differ semantically.
 
-Định nghĩa rõ **read contract**: dữ liệu nào được phép stale, watermark/freshness nào hiển thị, quyền được kiểm tra ở đâu và cách xử lý khi service mới không truy cập được.
+Explicitly define the **read contract**: allowed staleness, displayed watermark/freshness, where permissions are enforced, and behavior when the new service is unavailable.
 
-## 29. Shadow traffic và so sánh old/new
+## 29. Shadow Traffic and Old/New Comparison
 
-Một kỹ thuật hữu ích là gửi bản sao request tới service mới nhưng chỉ trả response của hệ thống cũ:
+A helpful technique is sending a copy of requests to the new service while returning only the old system's response:
 
 ~~~text
 Client Request
@@ -825,25 +825,25 @@ Legacy Path ------------------------> Client Response
                                   Compare safe outputs
 ~~~
 
-Chỉ dùng cho request không tạo side effect hoặc service mới chạy ở chế độ read-only/test-safe. Không nhân đôi payment, email, order creation hoặc external API calls chỉ để so sánh. Cần redaction, sampling và policy bảo vệ dữ liệu.
+Use only for non-side-effecting requests or with the new service in read-only/test-safe mode. Never duplicate payments, emails, order creations, or external API calls just to compare. Apply redaction, sampling, and data protection policies.
 
-So sánh phải xét semantics, không chỉ JSON equality. Thứ tự danh sách, rounding, timezone, default và quyền lọc dữ liệu có thể khác dù cả hai response đều hợp lệ. Các mismatch cần phân loại và có owner.
+Comparisons must check semantics, not just JSON equality. List ordering, rounding, timezones, defaults, and permission filtering may differ even when both responses are valid. Mismatches must be categorized and assigned an owner.
 
-## 30. Đánh giá chi phí tổng thể
+## 30. Evaluating Total Cost
 
-Tách service tạo thêm các chi phí thường bị bỏ sót:
+Extracting services introduces costs that are often overlooked:
 
-- Runtime/compute, network và load balancer.
-- Database, broker, cache, storage và backup.
+- Runtime/compute, networking, and load balancers.
+- Databases, brokers, caches, storage, and backups.
 - Logging/metrics/tracing retention.
-- CI/CD, registry, security scanning và artifact storage.
-- On-call, incident response và nâng cấp dependency.
-- Engineering time cho contract, migration và compatibility.
-- Chi phí phối hợp khi domain boundary chưa rõ.
-- Chi phí data duplication và reconciliation.
-- Chi phí compliance/region isolation.
+- CI/CD, registries, security scanning, and artifact storage.
+- On-call, incident response, and dependency upgrades.
+- Engineering time for contracts, migrations, and compatibility.
+- Coordination costs when domain boundaries remain unclear.
+- Data duplication and reconciliation costs.
+- Compliance/region isolation costs.
 
-So sánh với lợi ích:
+Compare against benefits:
 
 ~~~text
 Net Value =
@@ -856,78 +856,78 @@ Net Value =
 - Residual risk
 ~~~
 
-Không cần biến mọi thành phần thành tiền chính xác; nhưng phải ghi rõ assumptions và chủ sở hữu. Nếu lợi ích chỉ xuất hiện sau nhiều năm trong khi chi phí vận hành tăng ngay, cần đánh giá chiến lược và lộ trình khác.
+You do not need exact dollar figures for every component, yet assumptions and owners must be documented. If benefits materialize only years later while operational costs jump immediately, reconsider the strategy and roadmap.
 
-## 31. Những anti-pattern khi chọn service đầu tiên
+## 31. Anti-Patterns When Choosing the First Service
 
-### 31.1. Chọn module dễ nhất nhưng không có giá trị
+### 31.1. Picking the Easiest Module with Zero Value
 
-Tách một chức năng phụ chỉ để tạo demo có thể dạy nhóm deploy service, nhưng không chứng minh vấn đề kiến trúc được giải quyết. Nếu dùng làm learning spike, phải gọi đúng mục tiêu và không báo cáo đó là business transformation thành công.
+Extracting a peripheral feature just for a demo teaches the team how to deploy a service, yet fails to prove the architectural problem was solved. If used as a learning spike, label it accurately and do not report it as a business transformation win.
 
-### 31.2. Chọn domain quan trọng nhất bất chấp rủi ro
+### 31.2. Picking the Most Critical Domain Regardless of Risk
 
-Payment hoặc Order có thể mang giá trị cao nhưng transaction, data correctness và compliance làm pilot rất nguy hiểm. Có thể chuẩn bị boundary, idempotency và reconciliation trước, hoặc chọn một capability ít critical hơn để xây năng lực.
+Payment or Order may offer high value, yet transactions, data correctness, and compliance make them dangerous first pilots. Prepare boundaries, idempotency, and reconciliation first, or start with a less critical capability to build competence.
 
-### 31.3. Chọn theo team boundary hiện tại
+### 31.3. Picking by Current Team Boundaries
 
-Một team sở hữu module không có nghĩa module đó là bounded context. Team boundary có thể được tổ chức theo lịch sử, không theo domain. Cần xác minh ownership bằng quy tắc nghiệp vụ và dependency.
+A team owning a module does not mean that module is a bounded context. Team boundaries may be historical rather than domain-aligned. Verify ownership against business rules and dependencies.
 
-### 31.4. Chọn theo công nghệ mới
+### 31.4. Picking by New Technology
 
-Tách module để thử Kubernetes, Rust hoặc event streaming thường trộn mục tiêu kiến trúc với mục tiêu thử công nghệ. Nếu muốn thử công nghệ, tạo spike có phạm vi và success criteria riêng; không để khách hàng gánh rủi ro không cần thiết.
+Extracting a module to try Kubernetes, Rust, or event streaming mixes architectural goals with technology experiments. To test new tech, run a scoped spike with separate success criteria; do not expose customers to unnecessary risk.
 
-### 31.5. Tách service nhưng giữ shared database coupling
+### 31.5. Extracting a Service While Keeping Shared Database Coupling
 
-Service mới có endpoint riêng nhưng nhiều service vẫn đọc/ghi cùng bảng. Thay đổi schema của một service tiếp tục làm nhiều consumer hỏng; ownership chưa chuyển.
+The new service gets its own endpoints, yet multiple services still read/write the same tables. One service's schema changes continue breaking multiple consumers; ownership never transferred.
 
-### 31.6. Tách quá nhiều thứ cùng lúc
+### 31.6. Changing Too Many Things at Once
 
-Một pilot vừa đổi domain, database, framework, message broker, cloud provider và team owner khiến khi có sự cố không thể biết nguyên nhân. Thay đổi theo lớp, kiểm chứng từng giả thuyết.
+A pilot simultaneously changing domain, database, framework, message broker, cloud provider, and team owner makes root-cause analysis impossible when failures occur. Change in layers and validate one hypothesis at a time.
 
-### 31.7. Đánh giá thành công bằng số service
+### 31.7. Measuring Success by Service Count
 
-Số lượng service tăng không đồng nghĩa autonomy, reliability hoặc business value tăng. Đo outcome và chi phí vòng đời.
+More services do not mean more autonomy, reliability, or business value. Measure outcomes and lifecycle costs.
 
-## 32. Ví dụ chi tiết: chọn Catalog hay Inventory?
+## 32. Detailed Example: Catalog or Inventory?
 
-Giả sử monolith bán lẻ có Catalog và Inventory. Hai module có các đặc điểm giả định:
+Suppose a retail monolith has Catalog and Inventory with these hypothetical traits:
 
-| Đặc điểm | Catalog | Inventory |
+| Trait | Catalog | Inventory |
 |---|---|---|
-| Thay đổi nghiệp vụ | Thuộc tính, category, import feed | Stock, reservation, reconciliation |
-| Tần suất thay đổi | Cao ở import/admin, thấp ở product read | Cao theo giao dịch |
-| Critical path | Listing/search; checkout đọc thông tin | Checkout và order confirmation |
-| Data ownership | Có thể tách mô tả/category | Còn nhiều writers và transaction |
-| Consumers | Web/mobile, search index, reporting | Order, warehouse, replenishment |
-| Consistency | Read có thể chấp nhận stale ngắn | Reservation/commit cần correctness cao |
-| Team | Có team Catalog | Nhiều nhóm cùng tham gia |
-| Pilot risk | Vừa nếu read-first | Cao nếu chuyển write ngay |
+| Business changes | Attributes, categories, import feeds | Stock, reservations, reconciliation |
+| Change frequency | High in imports/admin, low in product reads | High per transaction |
+| Critical path | Listing/search; checkout reads info | Checkout and order confirmation |
+| Data ownership | Descriptions/categories separable | Many writers and transactions |
+| Consumers | Web/mobile, search index, reporting | Orders, warehouse, replenishment |
+| Consistency | Reads tolerate brief staleness | Reservations/commits need high correctness |
+| Team | Dedicated Catalog team | Multiple teams involved |
+| Pilot risk | Moderate if read-first | High if migrating writes immediately |
 
-Nếu pain point là import Catalog gây contention, một scope tốt có thể là **Catalog ingestion và read API**. Inventory cần tiếp tục chuẩn bị: xác định source of truth, reservation semantics, idempotency và transaction boundaries.
+If the pain point is Catalog imports causing contention, a good scope may be **Catalog ingestion and read API**. Inventory needs further preparation: establishing source of truth, reservation semantics, idempotency, and transaction boundaries.
 
-Nhưng nếu Catalog đang ổn định và Reporting có thể tách thành pipeline read-only độc lập, Reporting có thể là lựa chọn đầu tiên ít rủi ro hơn. Quyết định phải quay về mục tiêu và evidence.
+Yet if Catalog is stable and Reporting can be split into an independent read-only pipeline, Reporting might be a lower-risk first pick. Decisions must tie back to goals and evidence.
 
-## 33. Ví dụ chi tiết: khi Reporting là ứng viên đầu tiên
+## 33. Detailed Example: When Reporting Is the First Candidate
 
-Reporting thường có một số thuận lợi:
+Reporting often offers advantages:
 
-- Chủ yếu đọc dữ liệu, không nằm trên đường commit giao dịch.
-- Có thể nhận snapshot/CDC thay vì ghi trực tiếp DB nguồn.
-- Có output và freshness SLO riêng.
-- Có thể chạy song song để so sánh số liệu.
-- Rollback routing sang dashboard/report cũ tương đối đơn giản nếu output được version hóa.
+- Primarily reads data, off the transaction commit path.
+- Can consume snapshots/CDC rather than writing to the source DB.
+- Has its own output and freshness SLOs.
+- Can run in parallel to compare figures.
+- Rolling back routing to old dashboards/reports is fairly simple if outputs are versioned.
 
-Rủi ro vẫn có:
+Risks still exist:
 
-- Dữ liệu cá nhân/financial cần classification và access controls.
-- Backfill có thể gây tải database hoặc warehouse.
-- Metric semantics có thể khác nhau giữa report cũ/mới.
-- Event late/duplicate có thể làm sai tổng.
-- Một số downstream export hoặc finance reconciliation có thể phụ thuộc vào báo cáo.
+- Personal/financial data requires classification and access controls.
+- Backfills can load databases or warehouses.
+- Metric semantics may differ between old and new reports.
+- Late/duplicate events can skew totals.
+- Downstream exports or finance reconciliation may depend on reports.
 
-Một pilot Reporting tốt cần định nghĩa input snapshot, transformation revision, output version, reconciliation checks và ai xác nhận con số. Không vì read-only mà bỏ qua tính đúng đắn dữ liệu.
+A good Reporting pilot defines input snapshots, transformation revisions, output versions, reconciliation checks, and who signs off on numbers. Never ignore data correctness simply because it is read-only.
 
-## 34. Mẫu scorecard cho workshop lựa chọn
+## 34. Scorecard Template for Selection Workshops
 
 ~~~markdown
 # Candidate assessment
@@ -988,26 +988,26 @@ Một pilot Reporting tốt cần định nghĩa input snapshot, transformation 
 - Review date:
 ~~~
 
-Workshop nên có product, service owner, data, security, operations và platform đại diện. Nếu một nhóm không thể tham gia, ghi rõ assumption và owner cần xác nhận sau; không tự biến unknown thành điểm cao.
+Workshops should include product, service owners, data, security, operations, and platform representatives. If a group cannot attend, document assumptions and owners to confirm later; never turn unknowns into high scores.
 
-## 35. Cách xử lý khi hai ứng viên có điểm gần nhau
+## 35. Handling Close Scores Between Two Candidates
 
-Nếu hai ứng viên gần điểm, đừng tranh luận về 0,1 điểm. Hãy so sánh:
+If two candidates score closely, do not argue over 0.1 points. Compare:
 
-1. Ứng viên nào giải quyết pain point có sponsor và baseline rõ hơn?
-2. Ứng viên nào cho kết quả đo được sớm hơn?
-3. Ứng viên nào tạo reusable pattern cho bước tiếp theo?
-4. Ứng viên nào có hard gates đã đạt?
-5. Ứng viên nào có blast radius nhỏ hơn khi thử?
-6. Ứng viên nào có rollback/restore rõ hơn?
-7. Ứng viên nào giúp tổ chức học được kỹ năng còn thiếu?
-8. Chi phí cơ hội nếu trì hoãn từng ứng viên là gì?
+1. Which candidate solves a pain point with a clearer sponsor and baseline?
+2. Which candidate yields measurable results sooner?
+3. Which candidate builds reusable patterns for subsequent steps?
+4. Which candidate already meets hard gates?
+5. Which candidate has a smaller blast radius during trial?
+6. Which candidate has a clearer rollback/restore path?
+7. Which candidate teaches the organization missing skills?
+8. What is the opportunity cost of delaying each candidate?
 
-Có thể chọn một ứng viên làm **technical spike** và một ứng viên làm **business pilot**, nhưng phải phân biệt mục tiêu và không mở hai production migrations lớn cùng lúc.
+You may pick one candidate as a **technical spike** and another as a **business pilot**, provided objectives stay distinct and you do not run two major production migrations simultaneously.
 
-## 36. Quy trình ra quyết định theo stage gate
+## 36. Stage-Gate Decision Process
 
-Một lộ trình lựa chọn có thể chia thành:
+A selection roadmap can follow:
 
 ~~~text
 DISCOVERY
@@ -1043,80 +1043,80 @@ MEASURE OUTCOMES
   +-- Benefit weak --> Reconsider architecture/strategy
 ~~~
 
-Mỗi gate cần một người có quyền quyết định, evidence và ngày xem xét. Không nên để scorecard tự động chọn service mà thiếu workshop domain và data ownership.
+Each gate requires an authorized decision-maker, evidence, and a review date. Never let a scorecard automatically pick a service without domain and data-ownership workshops.
 
-## 37. Bài tập tình huống: chọn service đầu tiên cho hệ thống thương mại điện tử
+## 37. Case Study: Choosing the First Service for an E-Commerce System
 
-Một monolith có các module:
+A monolith has these modules:
 
-- Customer Profile: thông tin và preference người dùng.
-- Catalog: sản phẩm, category, mô tả.
-- Inventory: tồn kho và reservation.
-- Order: vòng đời đơn hàng.
-- Payment: tích hợp cổng thanh toán.
-- Reporting: báo cáo doanh thu và vận hành.
+- Customer Profile: user info and preferences.
+- Catalog: products, categories, descriptions.
+- Inventory: stock and reservations.
+- Order: order lifecycle.
+- Payment: payment gateway integration.
+- Reporting: revenue and operational reports.
 
-Bối cảnh:
+Context:
 
-- Catalog import mỗi giờ, đôi lúc làm DB CPU tăng.
-- Order và Inventory cùng đọc/ghi một số bảng.
-- Payment có yêu cầu audit và idempotency cao.
-- Reporting có thể chạy read-only nhưng đang query trực tiếp DB monolith.
-- Team Catalog có 5 người, owner rõ và có on-call.
-- Team Reporting có 2 người, chưa có pipeline lineage.
-- Hệ thống chưa có CDC production nhưng có thể triển khai trong staging.
+- Catalog imports run hourly, occasionally spiking DB CPU.
+- Order and Inventory both read/write several shared tables.
+- Payment has strict audit and idempotency requirements.
+- Reporting can run read-only yet queries the monolith DB directly.
+- Catalog team has 5 people, a clear owner, and on-call coverage.
+- Reporting team has 2 people and lacks a lineage pipeline.
+- Production lacks CDC today, though it can be deployed in staging.
 
-### Câu hỏi
+### Questions
 
-1. Chọn Catalog, Reporting hay module khác làm pilot? Bằng chứng nào cần bổ sung?
-2. Giá trị nào của Catalog có thể đo được trước/sau?
-3. Vì sao Payment có thể không phù hợp làm pilot đầu dù business criticality cao?
-4. Reporting read-only có thực sự rủi ro thấp nếu dữ liệu nhạy cảm và metric dùng cho finance?
-5. Catalog có thể bắt đầu bằng read API, import pipeline hay write ownership? Vì sao?
-6. Những shared DB readers/writers nào cần inventory trước khi extraction?
-7. Cần hard gates nào trước khi chuyển traffic?
-8. Khi data mismatch xảy ra, dừng ở đâu và ai có quyền abort?
-9. Success metrics nào phản ánh business outcome và team autonomy?
-10. Nếu pilot không giảm lead time hoặc chi phí vận hành tăng mạnh, nên làm gì tiếp?
+1. Choose Catalog, Reporting, or another module as the pilot? What additional evidence is needed?
+2. Which Catalog values can be measured before/after?
+3. Why might Payment be unsuitable as a first pilot despite high business criticality?
+4. Is read-only Reporting truly low risk when data is sensitive and metrics feed finance?
+5. Should Catalog start with a read API, import pipeline, or write ownership? Why?
+6. Which shared DB readers/writers must be inventoried before extraction?
+7. Which hard gates are needed before shifting traffic?
+8. When data mismatches occur, where do you stop and who holds abort authority?
+9. Which success metrics reflect business outcomes and team autonomy?
+10. If the pilot fails to cut lead time or operational costs jump sharply, what next?
 
-### Gợi ý phân tích
+### Analysis Hints
 
-- Catalog có owner và pain point import cụ thể; có thể là ứng viên tốt nếu data boundary đủ rõ.
-- Reporting có thể ít ảnh hưởng transaction path nhưng cần lineage, freshness, privacy và reconciliation; không tự động ít rủi ro.
-- Payment có criticality và side effects cao; nên chuẩn bị idempotency, reconciliation và recovery trước khi dùng làm pilot đầu.
-- Inventory shared writers/transactions làm separability thấp; có thể refactor domain boundary trước.
-- Chọn scope hẹp: tách import/read path hoặc một nhóm endpoint, không chuyển toàn bộ Catalog và database cùng lúc.
-- Success criteria phải có baseline về DB load, import duration, p95, deployment lead time, data mismatch và on-call effort.
-- Nếu benefit không đủ, giữ module trong modular monolith hoặc điều chỉnh boundary; không bắt buộc tiếp tục tách vì đã tạo service.
+- Catalog has an owner and a concrete import pain point; it may be a strong candidate if data boundaries are clear enough.
+- Reporting touches the transaction path less, yet requires lineage, freshness, privacy, and reconciliation; it is not automatically low risk.
+- Payment has high criticality and side effects; prepare idempotency, reconciliation, and recovery before piloting it first.
+- Inventory shared writers/transactions lower separability; refactor domain boundaries first.
+- Keep scope narrow: extract the import/read path or one endpoint group, not all of Catalog and its database at once.
+- Success criteria need baselines for DB load, import duration, p95, deployment lead time, data mismatches, and on-call effort.
+- If benefits fall short, keep the module in a modular monolith or adjust boundaries; do not force further extraction just because a service was created.
 
-## 38. Bài tập thực hành: tạo dependency inventory
+## 38. Practical Exercise: Building a Dependency Inventory
 
-Chọn một module ứng viên và lập bảng:
+Pick a candidate module and build a table:
 
-| Consumer | Loại phụ thuộc | Resource | Hướng truy cập | Tần suất | Owner | Kế hoạch |
+| Consumer | Dependency type | Resource | Access direction | Frequency | Owner | Plan |
 |---|---|---|---|---|---|---|
-| Order API | SQL | product table | Read | Cao | Order | Thay bằng API/read model |
-| Admin portal | HTTP | Catalog API | Read/write | Trung bình | Catalog | Giữ contract |
-| Import job | SQL | product table | Write | Theo batch | Catalog | Chuyển sang service mới |
-| Reporting | SQL | product view | Read | Theo giờ | Data | CDC/read model |
-| Search indexer | Event | ProductChanged | Consume | Cao | Search | Version event schema |
+| Order API | SQL | product table | Read | High | Order | Replace with API/read model |
+| Admin portal | HTTP | Catalog API | Read/write | Medium | Catalog | Keep contract |
+| Import job | SQL | product table | Write | Batch | Catalog | Move to new service |
+| Reporting | SQL | product view | Read | Hourly | Data | CDC/read model |
+| Search indexer | Event | ProductChanged | Consume | High | Search | Version event schema |
 
-Sau đó trả lời:
+Then answer:
 
-- Có direct writer nào không được domain owner kiểm soát?
-- Có query join xuyên domain không?
-- Có batch job chạy ngoài giờ mà không nằm trong deployment inventory?
-- Có consumer không ai sở hữu?
-- Có dependency cycle?
-- Có contract nào chưa được version hóa?
-- Có thể đo usage để biết đường cũ đã không còn được gọi không?
+- Are there direct writers outside the domain owner's control?
+- Are there cross-domain SQL joins?
+- Are there off-hours batch jobs missing from the deployment inventory?
+- Are there ownerless consumers?
+- Are there dependency cycles?
+- Are there unversioned contracts?
+- Can usage be measured to confirm old paths are no longer called?
 
-Đừng chuyển sang cutover khi chưa hiểu những đường truy cập ẩn như cron jobs, stored procedures, BI tools, scripts và support operations.
+Never proceed to cutover without understanding hidden access paths such as cron jobs, stored procedures, BI tools, scripts, and support operations.
 
-## 39. Kết luận
+## 39. Conclusion
 
-Chọn dịch vụ đầu tiên là bài toán **tối ưu giá trị có kiểm soát rủi ro và khả năng tách**, không phải chọn module nhỏ nhất, nóng nhất hoặc đang được nhắc tới nhiều nhất. Giá trị cần gắn với pain point và baseline; rủi ro phải xét business/data/security/operations; separability phải được chứng minh bằng domain ownership, data authority, contract và khả năng phát hành độc lập.
+Choosing the first service is an exercise in **optimizing value while controlling risk and separability**, not picking the smallest, trendiest, or most talked-about module. Value must tie to pain points and baselines; risk must account for business/data/security/operations; separability must be proven through domain ownership, data authority, contracts, and independent release capability.
 
-Nếu boundary chưa rõ, hãy tạo modular monolith, loại dependency cycle và làm rõ ownership trước. Nếu ứng viên đã sẵn sàng, tách theo scope nhỏ bằng strangler/branch-by-abstraction, quản lý data migration và contract compatibility, rollout từng phần, quan sát business invariants và có điều kiện dừng rõ. Sau pilot, đo cả kết quả lẫn chi phí vận hành rồi mới chọn bước tiếp theo.
+If boundaries remain unclear, build a modular monolith, remove dependency cycles, and clarify ownership first. When a candidate is ready, extract a narrow slice using strangler/branch-by-abstraction patterns, manage data migration and contract compatibility, roll out incrementally, monitor business invariants, and maintain explicit stop criteria. After the pilot, measure both outcomes and operational costs before deciding the next step.
 
-**Một service đầu tiên tốt không chỉ chạy được ở process riêng; nó chứng minh rằng một capability có thể được sở hữu, thay đổi, triển khai và vận hành độc lập với lợi ích thực tế mà rủi ro vẫn nằm trong giới hạn đã chấp nhận.**
+**A good first service does not merely run in its own process; it proves that a capability can be owned, changed, deployed, and operated independently with real benefits while keeping risks within accepted limits.**

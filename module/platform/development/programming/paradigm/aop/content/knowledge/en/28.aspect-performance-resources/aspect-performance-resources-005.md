@@ -1,80 +1,80 @@
-# Chi phí pointcut động và theo dõi luồng điều khiển trong AOP
+# Cost of Dynamic Pointcuts and Control-Flow Tracking in AOP
 
-## 1. Bài toán: pointcut đúng ngữ nghĩa nhưng tốn bao nhiêu tài nguyên?
+## 1. The Problem: Semantically Correct Pointcut, Yet How Much Does It Cost?
 
-Một **pointcut** xác định các **join point** mà advice có thể tác động. Tính đúng của pointcut là yêu cầu đầu tiên; kế tiếp phải hiểu cái giá mà chương trình trả để xác định liệu join point tại runtime có thỏa biểu thức hay không.
+A **pointcut** specifies the **join points** that an advice can affect. Pointcut correctness is the primary requirement; next is understanding the price the program pays to determine at runtime whether a join point satisfies the expression.
 
-Xét hai ý định khác nhau:
+Consider two different intents:
 
-- “Bắt mọi lần thực thi `save()` được khai báo trong `demo.persistence.Repository`”: kiểu, tên phương thức và chữ ký có thể được weaver xác định phần lớn ngay khi biên dịch/dệt.
-- “Bắt `save()` **chỉ trong khi** `checkout()` đang nằm trên chuỗi gọi hiện hành”: ngoài điều kiện chữ ký còn cần **kiểm tra trạng thái động** của luồng điều khiển.
+- "Capture every execution of `save()` declared in `demo.persistence.Repository`": the type, method name, and signature can largely be resolved by the weaver at compile/weave time.
+- "Capture `save()` **only while** `checkout()` is on the current call chain": in addition to signature constraints, this requires **checking dynamic state** of the control flow.
 
-Với ý định thứ hai, không đủ để xét mã `save()` nằm trong file nào. `save()` có thể được gọi sâu qua các helper; một lần chạy `save()` thuộc checkout, lần khác thì không. Muốn chọn đúng, hệ thống AOP phải phân biệt **hai lần thực thi của cùng một phương thức** bằng ngữ cảnh lúc chạy.
+For the second intent, inspecting which file `save()` sits in is insufficient. `save()` might be invoked deeply through helpers; one execution of `save()` belongs to checkout, while another does not. To select accurately, the AOP system must distinguish **two executions of the very same method** using runtime context.
 
-Bài học dùng biểu thức **AspectJ** để giải thích AOP cơ bản và nâng cao. Các triển khai AOP khác nhau hỗ trợ các loại join point, ngữ nghĩa và kỹ thuật weaving khác nhau; các nhận xét hiệu năng dưới đây vì vậy là **nguyên tắc phân tích**, không phải cam kết về một con số hay một cách triển khai duy nhất.
+This lesson uses **AspectJ** expressions to explain basic and advanced AOP. Different AOP implementations support different join point kinds, semantics, and weaving techniques; the performance observations below are therefore **analytical principles**, not promises of a specific number or a single implementation.
 
-Sau bài học, bạn có thể phân biệt điều kiện tĩnh và động, giải thích `cflow`/`cflowbelow`, xác định ba nguồn chi phí chính, chọn mẫu pointcut chặt chẽ hơn mà không làm sai chức năng, và đo overhead có kiểm soát.
+After this lesson, you will be able to distinguish static and dynamic conditions, explain `cflow`/`cflowbelow`, identify three main cost sources, choose tighter pointcut patterns without breaking functionality, and measure overhead under control.
 
-## 2. Shadow lúc weaving và join point lúc thực thi
+## 2. Weaving-Time Shadows and Runtime Join Points
 
-Trong AOP có weaving, cần tách hai lớp:
+In weaving-based AOP, separate two layers:
 
-1. **Join point shadow:** vị trí mã/bytecode có khả năng tạo ra một join point phù hợp. Weaver phân tích loại sự kiện, chữ ký, vị trí mã, modifier và metadata để chọn hoặc loại các shadow.
-2. **Join point runtime:** một lần thực thi cụ thể tại shadow đó. Một vị trí `execute()` có thể được chạy hàng triệu lần và mỗi lần có đối tượng, đối số hoặc call flow khác nhau.
+1. **Join point shadow:** a code/bytecode location capable of producing a matching join point. The weaver analyzes event kind, signature, code location, modifiers, and metadata to keep or discard shadows.
+2. **Runtime join point:** a concrete execution at that shadow. One `execute()` site may run millions of times, each with different objects, arguments, or call flows.
 
-Một pointcut chỉ dùng các thuộc tính đã rõ ở lúc weaving thường có thể được xác định trước cho từng shadow. Nếu điều kiện phụ thuộc trạng thái runtime, weaver có thể chèn phép kiểm tra để quyết định **ở từng lần chạy**. Việc chèn và tối ưu khác nhau theo compiler/weaver.
+A pointcut using only properties known at weaving time can usually be resolved upfront per shadow. If a condition depends on runtime state, the weaver may insert checks to decide **on each run**. Insertion and optimization vary by compiler/weaver.
 
-Ví dụ AspectJ:
+AspectJ example:
 
 ```aspectj
 execution(void demo.Store.save(..))
 ```
 
-Ý nghĩa: chọn execution join point của phương thức có kiểu trả về, kiểu khai báo, tên và tham số phù hợp. Một phần lớn matching được giải quyết bằng chữ ký thực tế của mã.
+Meaning: selects execution join points of methods matching the return type, declaring type, name, and parameter pattern. Most matching is settled by actual code signatures.
 
 ```aspectj
 execution(void demo.Store.save(..))
     && cflow(execution(void demo.Checkout.run()))
 ```
 
-Ý nghĩa: chỉ chọn những lần thực thi `save(..)` diễn ra khi một `run()` phù hợp đang còn hoạt động trong call flow. Phần `execution(...)` giới hạn shadow; phần `cflow(...)` cần thông tin về thời điểm chạy.
+Meaning: selects only `save(..)` executions occurring while a matching `run()` is active in the call flow. `execution(...)` restricts shadows; `cflow(...)` requires runtime information.
 
-**Lưu ý:** “Static matching không cần dynamic test” **không đồng nghĩa “advice miễn phí”**. Một khi advice thực sự chạy, việc gọi advice, đo thời gian, tạo log, đọc thông tin join point, cấp phát object hay đồng bộ vẫn có overhead.
+**Note:** "Static matching needs no dynamic test" **does not mean "advice is free"**. Once advice actually runs, invoking the advice, timing, logging, reading join point info, allocating objects, or synchronizing still has overhead.
 
-## 3. Các thành phần pointcut theo khả năng xác định trước
+## 3. Pointcut Components by Pre-Determinability
 
-| Pointcut designator (AspectJ) | Điều kiện chọn | Nguồn chi phí cần cân nhắc |
+| Pointcut Designator (AspectJ) | Selection Condition | Cost Sources to Consider |
 | --- | --- | --- |
-| `execution(...)`, `call(...)` | Loại join point và mẫu chữ ký | Có thể lọc shadow sớm; các shadow được advice vẫn làm phát sinh code được dệt. |
-| `within(TypePattern)` | Mã chứa join point được định nghĩa trong type phù hợp | Dựa vào phạm vi từ vựng, thường lọc sớm. |
-| `withincode(MethodPattern)` | Join point thuộc đoạn mã được định nghĩa bên trong method/constructor phù hợp | Dựa vào vị trí mã, thường lọc sớm. |
-| `this(T)`, `target(T)` | Đối tượng hiện tại hoặc đối tượng đích | Có thể cần kiểm tra kiểu runtime; bản chất khác `within`. |
-| `args(T, ..)` | Kiểu/ngữ cảnh đối số phù hợp | Có thể cần kiểm tra đối số hoặc binding runtime; khác mẫu tham số khai báo trong `execution`. |
-| `if(booleanExpression)` | Một điều kiện tính lúc chạy | Có thể rẻ hoặc rất đắt tùy expression được gọi. |
-| `cflow(P)` | Trong flow bắt đầu bởi join point P, **kể cả P** | Cần duy trì và tra cứu trạng thái call flow. |
-| `cflowbelow(P)` | Trong flow bắt đầu bởi P nhưng **loại chính P** | Cũng cần tracking flow, khác về ngữ nghĩa. |
+| `execution(...)`, `call(...)` | Join point kind and signature pattern | Can filter shadows early; advised shadows still produce woven code. |
+| `within(TypePattern)` | Code containing the join point is defined inside a matching type | Based on lexical scope, usually filters early. |
+| `withincode(MethodPattern)` | Join point lies within code defined inside a matching method/constructor | Based on code location, usually filters early. |
+| `this(T)`, `target(T)` | Current executing object (`this`) or target object | May require runtime type check; fundamentally differs from `within`. |
+| `args(T, ..)` | Matching argument types/context | May require runtime argument check or binding; differs from declared parameter pattern in `execution`. |
+| `if(booleanExpression)` | Condition evaluated at runtime | Can be cheap or very expensive depending on the expression called. |
+| `cflow(P)` | Within control flow started by join point P, **including P** | Must maintain and query call-flow state. |
+| `cflowbelow(P)` | Within control flow started by P, **excluding P itself** | Also requires flow tracking, differs semantically. |
 
-Không có thứ tự “nhanh nhất đến chậm nhất” áp dụng cho mọi trường hợp. JVM có thể tối ưu kiểm tra kiểu; `if` có thể chỉ đọc cờ hoặc thực hiện I/O; `cflow` có thể dùng cách theo dõi khác nhau khi có hoặc không binding. Hiệu năng thực tế phụ thuộc số lần vào/ra flow, tần suất chạy shadow, số lần advice match, JVM/JIT, bộ nhớ và contention.
+There is no single "fastest to slowest" ordering valid in all cases. The JVM can optimize type checks; `if` can merely read a flag or perform I/O; `cflow` can track differently with or without variable binding. Real performance depends on flow entry/exit counts, shadow execution frequency, advice match rate, JVM/JIT, memory, and contention.
 
-### Những phép lọc nhìn giống nhau nhưng không tương đương
+### Filters That Look Similar Yet Are Not Equivalent
 
 ```aspectj
 within(demo.Checkout)
 this(demo.Checkout)
 ```
 
-`within` nói về **nơi đoạn mã định nghĩa**, còn `this` nói về **đối tượng trong ngữ cảnh join point**. Ví dụ một `call` nằm trong lớp khác nhưng gọi đến đối tượng Checkout có thể tạo kết quả khác.
+`within` refers to **where code is lexically defined**, whereas `this` refers to **the object in the join point context**. For instance, a `call` residing in another class or subclassing can yield different results.
 
 ```aspectj
 withincode(void demo.Checkout.run())
 cflow(execution(void demo.Checkout.run()))
 ```
 
-`withincode` nói về vị trí mã viết **trực tiếp bên trong thân `run()`**; `cflow` nói về các sự kiện **diễn ra trong khoảng thời gian `run()` đang hoạt động**. Dùng cái rẻ hơn mà không kiểm tra yêu cầu có thể làm mất join point hợp lệ.
+`withincode` refers to code written **directly inside the body of `run()`**; `cflow` refers to events **occurring during the time `run()` is active**. Switching to the cheaper form without checking requirements can drop valid join points.
 
-## 4. `cflow` và `cflowbelow` hoạt động ra sao?
+## 4. How Do `cflow` and `cflowbelow` Work?
 
-Giả sử lời gọi đồng bộ:
+Consider synchronous calls:
 
 ```text
 main()
@@ -84,33 +84,33 @@ main()
             └── normalize()
 ```
 
-Với `P = execution(void demo.Shop.checkout())`:
+With `P = execution(void demo.Shop.checkout())`:
 
-- `cflow(P)` chọn P và những join point thuộc call flow của P trong thời gian P còn đang thực thi.
-- `cflowbelow(P)` chỉ chọn join point **bên dưới** P, bỏ chính P.
-- Khi `checkout()` kết thúc, kể cả kết thúc bất thường bằng exception, vùng flow liên quan phải kết thúc; một `lookup()` gọi độc lập sau đó không còn thuộc flow.
-- Khi P lồng nhau do đệ quy, một join point có thể nằm bên dưới P ở outer frame dù bản thân cũng là một P ở inner frame. Vì thế không thể suy rằng `cflowbelow(P)` luôn loại mọi lần chạy phương thức P trong trường hợp đệ quy.
+- `cflow(P)` selects P and join points inside P's call flow while P is actively executing.
+- `cflowbelow(P)` selects only join points **strictly below** P, excluding P itself.
+- When `checkout()` finishes, even abnormally via an exception, the corresponding flow scope must end; an independent `lookup()` called later is no longer in the flow.
+- When P nests via recursion, a join point can lie below an outer P frame even while itself being an inner P execution. Hence do not assume `cflowbelow(P)` always excludes every execution of method P under recursion.
 
-Điểm chính: cùng một execution shadow của `lookup()` có thể thỏa `cflow(P)` trong lần gọi thứ nhất, không thỏa ở lần gọi thứ hai. Thông tin “đang ở trong flow?” không thể xác định chỉ từ chữ ký của `lookup()`.
+Key point: the exact same execution shadow of `lookup()` can satisfy `cflow(P)` on its first call and not satisfy it on the second call. Whether execution is "currently in the flow" cannot be determined from `lookup()`'s signature alone.
 
-### Theo dõi flow đòi hỏi duy trì thông tin gì?
+### What Information Must Flow Tracking Maintain?
 
-Về mặt khái niệm, weaver có thể phải:
+Conceptually, the weaver may need to:
 
-1. Đánh dấu **vào** một join point gốc P, hỗ trợ nhiều mức lồng nhau thay vì một boolean toàn cục.
-2. Đánh dấu **thoát** P qua đường return bình thường lẫn exception, tránh để lại trạng thái sai.
-3. Tại các shadow ứng viên còn lại, **kiểm tra** trạng thái P có đang hoạt động hay không.
-4. Nếu pointcut bind `this`/`target`/`args` từ flow gốc, lưu và cung cấp dữ liệu ngữ cảnh tương ứng cho advice.
+1. Mark **entry** into root join point P, supporting multiple nesting depths rather than a single global boolean.
+2. Mark **exit** from P across both normal returns and exceptions to prevent stale state.
+3. At remaining candidate shadows, **check** whether P is currently active.
+4. If the pointcut binds `this`/`target`/`args` from the root flow, store and supply the corresponding context data to advice.
 
-Một triển khai có thể dùng counter hoặc stack gắn với ngữ cảnh thực thi, đôi khi gần với chi phí `ThreadLocal`; cấu trúc cụ thể phụ thuộc implementation và việc có binding. Khi chỉ cần biết P có hoạt động hay không, tracking có thể đơn giản hơn trường hợp cần đọc tham số từ frame P.
+An implementation may use a counter or stack attached to the execution context, sometimes comparable to `ThreadLocal` overhead; exact structures vary with implementation and variable binding. Knowing only whether P is active can be simpler than extracting parameters from P's frame.
 
-Có **hai nơi tốn chi phí**: vùng P lúc vào/ra, và shadow đích Q lúc hỏi “hiện có P không?”. Nếu Q được gọi cực thường xuyên nhưng advice hầu như không match, phép hỏi trạng thái âm tính vẫn có thể tạo overhead.
+There are **two cost sites**: root P on entry/exit, and target shadow Q when asking "is P active right now?". If Q is called extremely frequently while advice rarely matches, negative status checks can still create noticeable overhead.
 
-## 5. Ví dụ AspectJ tự chạy: `lookup()` trong và ngoài `checkout()`
+## 5. Self-Contained AspectJ Example: `lookup()` Inside and Outside `checkout()`
 
-Ví dụ sử dụng AspectJ native source weaving, không yêu cầu framework. Cần JDK 17+, AspectJ compiler `ajc` hỗ trợ Java 17 và thư viện `aspectjrt.jar` tương ứng.
+This example uses AspectJ native source weaving without requiring a framework. It requires JDK 17+, an AspectJ compiler `ajc` supporting Java 17, and the matching `aspectjrt.jar` library.
 
-Tạo hai tệp:
+Create two files:
 
 ```text
 demo/
@@ -118,7 +118,7 @@ demo/
   FlowTrace.aj
 ```
 
-**Tệp `demo/Shop.java`**
+**File `demo/Shop.java`**
 
 ```java
 package demo;
@@ -145,7 +145,7 @@ public class Shop {
 }
 ```
 
-**Tệp `demo/FlowTrace.aj`**
+**File `demo/FlowTrace.aj`**
 
 ```java
 package demo;
@@ -161,16 +161,16 @@ public aspect FlowTrace {
 }
 ```
 
-Giả sử `ASPECTJ_HOME` chỉ đến thư mục cài AspectJ, `ajc` đã có trong `PATH` và shell có cú pháp biến môi trường tương thích Unix:
+Assuming `ASPECTJ_HOME` points to the AspectJ installation directory, `ajc` is on `PATH`, and the shell supports Unix-style environment variable syntax:
 
 ```bash
 ajc -17 -classpath "$ASPECTJ_HOME/lib/aspectjrt.jar" -d out demo/Shop.java demo/FlowTrace.aj
 java -cp "out:$ASPECTJ_HOME/lib/aspectjrt.jar" demo.Shop
 ```
 
-Trên Windows, thay dấu phân cách classpath `:` bằng `;` và dùng biến môi trường phù hợp với shell. `javac` đơn thuần không biên dịch trực tiếp cú pháp `aspect`/`before` trong file `.aj`.
+On Windows, replace the classpath separator `:` with `;` and use environment variable syntax appropriate for your shell. Plain `javac` cannot directly compile `aspect`/`before` syntax in `.aj` files.
 
-**Stdout của chương trình khi weaving thành công:**
+**Program stdout upon successful weaving:**
 
 ```text
 [flow] lookup inside checkout
@@ -180,114 +180,114 @@ lookup
 lookup
 ```
 
-Giải thích chính xác:
+Exact explanation:
 
-1. Lần `checkout()` đầu tiên gọi `validate()` rồi `lookup()`: advice chạy trước thân `lookup()`, sau đó in `lookup`.
-2. Lần gọi `shop.lookup()` trực tiếp từ `main()`: ngoài checkout flow nên **không có** dòng `[flow] ...`.
-3. Lần `checkout()` thứ hai có kết quả giống lần đầu.
+1. The first `checkout()` calls `validate()`, which calls `lookup()`: advice runs before the body of `lookup()`, then `lookup` is printed.
+2. Calling `shop.lookup()` directly from `main()`: outside the checkout flow, so **there is no** `[flow] ...` line.
+3. The second `checkout()` produces the same result as the first.
 
-Giữ nguyên `Shop.java` rồi thử pointcut khác để học phân biệt ngữ nghĩa:
+Keeping `Shop.java` unchanged, compare alternative pointcuts to learn semantic differences:
 
-| Biểu thức advice | Số lần chạy advice trong ví dụ | Lý do |
+| Advice Expression | Advice Runs in Example | Reason |
 | --- | ---: | --- |
-| `execution(void demo.Shop.lookup())` | 3 | Mọi lần execution lookup. |
-| `execution(void demo.Shop.lookup()) && cflow(execution(void demo.Shop.checkout()))` | 2 | Chỉ hai lần trong flow checkout. |
-| `execution(void demo.Shop.lookup()) && cflowbelow(execution(void demo.Shop.checkout()))` | 2 | lookup ở dưới checkout; khác biệt loại root P không tác động case này. |
-| `execution(void demo.Shop.lookup()) && withincode(void demo.Shop.checkout())` | 0 | Thân lookup được định nghĩa trong lookup, không nằm trong source body checkout. |
-| `call(void demo.Shop.lookup()) && withincode(void demo.Shop.validate())` | 2 | Hai call site được thực thi trong thân validate. |
+| `execution(void demo.Shop.lookup())` | 3 | Every execution of lookup. |
+| `execution(void demo.Shop.lookup()) && cflow(execution(void demo.Shop.checkout()))` | 2 | Only the two calls inside the checkout flow. |
+| `execution(void demo.Shop.lookup()) && cflowbelow(execution(void demo.Shop.checkout()))` | 2 | lookup is below checkout; excluding root P does not affect this case. |
+| `execution(void demo.Shop.lookup()) && withincode(void demo.Shop.checkout())` | 0 | The body of lookup is defined in lookup, not lexically inside checkout's source body. |
+| `call(void demo.Shop.lookup()) && withincode(void demo.Shop.validate())` | 2 | Two call sites executed inside validate's body. |
 
-Bảng chỉ áp dụng cho code, các method và phạm vi weaving ở trên. Với lời gọi đi qua helper khác, `call && withincode` có thể mất sự kiện còn `execution && cflow` vẫn đúng.
+The table applies strictly to the code, methods, and weaving scope above. If calls go through another helper, `call && withincode` may miss events whereas `execution && cflow` remains correct.
 
-**Tách việc kiểm tra:** có thể thêm `-showWeaveInfo` vào `ajc` để xem thông tin dệt. Thông báo của compiler không phải stdout của `java demo.Shop` và có thể đổi theo phiên bản.
+**Separating verification:** you can pass `-showWeaveInfo` to `ajc` to inspect weaving details. Compiler diagnostics are not stdout of `java demo.Shop` and may vary across versions.
 
-## 6. Tổng chi phí của pointcut động
+## 6. Total Cost of a Dynamic Pointcut
 
-Một mô hình **định hướng** để phân rã overhead:
+A **directional** model for decomposing overhead:
 
 ```text
-Tổng overhead ≈ chi phí vào/ra vùng flow P
-               + Σ (số lần đến shadow Q × chi phí kiểm tra động)
-               + Σ (số lần advice match × chi phí body advice)
-               + tác động gián tiếp đến JIT, bộ nhớ, GC và lịch chạy
+Total overhead ≈ entry/exit cost of flow region P
+               + Σ (visits to shadow Q × dynamic check cost)
+               + Σ (matched advice runs × advice body cost)
+               + indirect effects on JIT, memory, GC, and scheduling
 ```
 
-Đây không phải công thức dự đoán thời gian chính xác. Nó giúp đặt phép đo vào đúng nhóm:
+This is not an exact time-prediction formula. It helps organize measurements into the right buckets:
 
-- **Root P frequency:** checkout được gọi thường xuyên sẽ làm số lần vào/ra vùng theo dõi tăng, kể cả khi không có `save()`.
-- **Candidate shadow frequency:** `save()` bị gọi rất nhiều lần khiến mọi dynamic test gắn với shadow đó quan trọng, dù flow chỉ đúng trong một phần nhỏ.
-- **Matched advice frequency:** body advice có thể tạo chuỗi, log, truy cập clock, đồng bộ hóa hoặc I/O ở mỗi lần match.
-- **Binding và allocation:** truy xuất `thisJoinPoint`, args, stack và correlation data có thể phát sinh object hoặc ảnh hưởng JIT, tùy cách compiler tối ưu.
-- **Concurrency:** nhiều thread có trạng thái flow riêng, cache/GC và logging contention ảnh hưởng tổng throughput và tail latency.
+- **Root P frequency:** calling `checkout` frequently increases flow entry/exit tracking counts, even when `save()` never executes.
+- **Candidate shadow frequency:** calling `save()` very often makes every dynamic check on that shadow matter, even if the flow matches only a small fraction.
+- **Matched advice frequency:** the advice body may allocate strings, log, read clocks, synchronize, or do I/O on each match.
+- **Binding and allocations:** accessing `thisJoinPoint`, arguments, stacks, and correlation data may allocate objects or affect JIT, depending on compiler optimization.
+- **Concurrency:** multiple threads maintain independent flow state; caching/GC and logging contention affect overall throughput and tail latency.
 
-Ví dụ giả định một method Q chạy 1.000.000 lần, chỉ 10.000 lần thuộc checkout flow. Với `execution(Q) && cflow(P)`, advice chạy tại các lần phù hợp, nhưng điều kiện flow có thể vẫn cần được kiểm tra ở nhiều lần Q còn lại. Với chỉ `cflow(P)` làm pointcut advice, tập shadow ứng viên rộng hơn nhiều. Đây là ví dụ về **tần suất**, hoàn toàn không ngầm khẳng định số nanosecond hay số lệnh máy của bất cứ phiên bản AspectJ nào.
+As a hypothetical example, method Q runs 1,000,000 times while only 10,000 runs belong to the checkout flow. With `execution(Q) && cflow(P)`, advice runs on the matching calls, yet the flow condition may still need checking on many of the remaining Q calls. Using `cflow(P)` alone as the advice pointcut widens the candidate shadow set much further. This illustrates **frequency** and implies no fixed nanosecond count or machine instruction count for any AspectJ version.
 
-## 7. Vì sao pointcut quá rộng đắt đỏ?
+## 7. Why Are Overly Broad Pointcuts Expensive?
 
-Xem biểu thức:
+Consider the expression:
 
 ```aspectj
 before(): cflow(execution(* demo..*.checkout(..))) {
-    // Thu thập metric tại mọi join point mà pointcut chọn.
+    // Collect metric at every join point selected by the pointcut.
 }
 ```
 
-Trong một flow đang hoạt động, nó có thể match rất nhiều loại join point được weaver hỗ trợ; vì thế advice có khả năng chạy tại rất nhiều vị trí, và nhiều candidate phải hỏi trạng thái runtime. Nếu yêu cầu thực tế chỉ là “chỉ ghi metric khi Repository.save() diễn ra bên trong checkout”, nên diễn đạt đúng đối tượng:
+During an active flow, this can match many join point kinds supported by the weaver; thus advice can fire at numerous locations, and many candidates must query runtime state. If the real requirement is merely "record a metric only when `Repository.save()` executes inside checkout", express the target accurately:
 
 ```aspectj
 before(): execution(* demo.persistence.Repository.save(..))
           && cflow(execution(* demo..*.checkout(..))) {
-    // Metric tại execution save(...) trong checkout flow.
+    // Metric on save(...) execution inside the checkout flow.
 }
 ```
 
-Phần chữ ký `execution(* demo.persistence.Repository.save(..))` giúp loại các shadow không liên quan trước khi nghĩ đến flow. Chỉ còn những lần tới shadow phù hợp mới cần xử lý phần động theo cách weaver thực sự sinh mã.
+The signature `execution(* demo.persistence.Repository.save(..))` filters out irrelevant shadows before flow is even considered. Only arrivals at matching shadows need dynamic handling according to how the weaver emits code.
 
-Không nên tối ưu bằng cách biến `execution` thành `call` tùy tiện: một bên quan sát *thực thi thân method*, bên kia quan sát *call site*; phạm vi dệt và số lần quan sát có thể khác.
+Do not optimize by arbitrarily turning `execution` into `call`: one observes *method body execution*, the other *call sites*; weaving scope and event counts can differ.
 
-### Biểu thức `if(...)` cần cảnh giác đặc biệt
+### Exercise Extra Caution with `if(...)` Expressions
 
 ```aspectj
 pointcut enabled():
     if(demo.Flags.isEnabled());
 
 before(): execution(* demo.Worker.perform(..)) && enabled() {
-    // Demo: chỉ match khi điều kiện động trả true.
+    // Demo: matches only when the dynamic condition returns true.
 }
 ```
 
-Đây là ví dụ hình thức, không phải chương trình độc lập; `demo.Flags`/`demo.Worker` phải được định nghĩa mới biên dịch được. Nếu `isEnabled()` chỉ đọc boolean thì có thể nhẹ; nếu nó truy vấn ổ đĩa, gọi mạng, khóa hay tạo đối tượng thì việc kiểm tra trên đường nóng có thể rất đắt.
+This is a schematic snippet, not a standalone program; `demo.Flags`/`demo.Worker` must be defined to compile. If `isEnabled()` merely reads a boolean, it can be light; if it queries disk, calls the network, acquires locks, or allocates objects, checking it on hot paths can be very costly.
 
-Đặc biệt, **đừng đặt tác dụng phụ trong `if()` dựa vào giả định thứ tự đánh giá của `&&`/`||`**. Weaver AspectJ có thể chuyển đổi biểu thức pointcut thành DNF và sắp xếp lại thành phần để matching hiệu quả; thứ tự viết từ trái sang phải không phải hợp đồng thứ tự gọi các điều kiện.
+In particular, **never put side effects inside `if()` relying on evaluation order of `&&`/`||`**. The AspectJ weaver may convert pointcut expressions to DNF and reorder components for efficient matching; left-to-right source order is not an evaluation-order contract.
 
-## 8. Lựa chọn static scope khi đúng ý định
+## 8. Choosing Static Scope When It Matches Intent
 
-Có hai dạng yêu cầu khác nhau:
+There are two distinct kinds of requirements:
 
-**A. “Lời gọi `save()` được viết trong thân `checkout()`.”**
+**A. "A call to `save()` is written directly inside `checkout()`'s body."**
 
 ```aspectj
 call(void demo.persistence.Repository.save(..))
     && withincode(void demo.Checkout.checkout())
 ```
 
-Đây là ràng buộc **vị trí code**, phù hợp khi muốn quan sát call site trực tiếp trong checkout. Nó không tự bao gồm `save()` được gọi từ helper khác.
+This is a **code-location** constraint, suitable for observing call sites directly inside checkout. It does not include `save()` called from another helper.
 
-**B. “`save()` thực thi bất cứ lúc nào checkout còn nằm trên call flow.”**
+**B. "`save()` executes anytime `checkout` is still active on the call flow."**
 
 ```aspectj
 execution(void demo.persistence.Repository.save(..))
     && cflow(execution(void demo.Checkout.checkout()))
 ```
 
-Đây là ràng buộc **động**, bao gồm trường hợp checkout → helper → save. A và B không tương đương, vì vậy chỉ thay khi đã xem lại tiêu chí chức năng.
+This is a **dynamic** constraint covering checkout → helper → save. A and B are not equivalent, so switch only after reviewing functional criteria.
 
-Tương tự, `within(demo.checkout..*)` chỉ phản ánh nơi mã được định nghĩa; nó không chứng minh có một `checkout()` đang hoạt động.
+Similarly, `within(demo.checkout..*)` only reflects where code is defined; it does not prove a `checkout()` call is currently active.
 
-AspectJ thường chủ động tối ưu thứ tự matching, do đó không cần cố xếp thành phần `&&` theo “rẻ ở bên trái” mà bỏ qua tính chính xác. Cách hữu ích hơn là làm pointcut rõ **kind**, **scope** và **context**, giúp tập shadow ứng viên chặt hơn.
+AspectJ actively optimizes matching order, so there is no need to arrange `&&` terms strictly "cheapest on the left" at the cost of precision. A more effective practice is clarifying **kind**, **scope**, and **context** to tighten the candidate shadow set.
 
-## 9. Chi phí lưu và binding ngữ cảnh trong flow
+## 9. Cost of Storing and Binding Context in a Flow
 
-Trong ví dụ `insideCheckout()`, ta chỉ cần biết một checkout có đang hoạt động hay không. Một trường hợp nâng cao cần lấy dữ liệu của join point đã kích hoạt flow để sử dụng ở join point nằm sâu phía dưới:
+In the `insideCheckout()` example, we only needed to know whether a checkout was active. An advanced case needs data from the join point that started the flow for use at a deeper join point:
 
 ```aspectj
 pointcut requestFlow(String requestId):
@@ -301,29 +301,29 @@ before(String requestId):
 }
 ```
 
-Đây là đoạn minh họa cần lớp `Gateway` và `Worker` để biên dịch. Nó cho thấy khi flow gốc `accept(String)` nhận `requestId`, pointcut có thể truyền binding đó đến advice chạy trong flow. Để làm vậy, triển khai có thể cần giữ nhiều thông tin hơn so với việc chỉ theo dõi một cờ “trong flow”.
+This illustrative snippet requires `Gateway` and `Worker` classes to compile. It shows that when root flow `accept(String)` receives `requestId`, the pointcut can pass that binding down to advice running inside the flow. Doing so may require storing more state than merely tracking an "in-flow" flag.
 
-Nếu không cần giá trị từ P, đừng bind thêm đối tượng/đối số chỉ để hiển thị cho thuận tiện. Nếu cần tên method tĩnh, `thisJoinPointStaticPart` thường thích hợp hơn thao tác với `thisJoinPoint` động. Khi thật sự cần args/this/target ở runtime, phải chọn API đúng ngữ nghĩa và đánh giá chi phí riêng.
+If you do not need values from P, avoid binding objects/arguments solely for convenient display. If you only need static method names, `thisJoinPointStaticPart` is generally preferable to working with dynamic `thisJoinPoint`. When runtime args/this/target are truly needed, pick semantically right APIs and evaluate their specific cost.
 
-Số object giữ lại, tần suất truy xuất, cách cleanup khi flow kết thúc, độ sâu đệ quy và số lượng thread là những chỉ số đáng đo. Không thể suy từ cú pháp rằng mọi `cflow` luôn sử dụng một stack cấp phát object trong mọi phiên bản.
+Retained object count, access frequency, end-of-flow cleanup, recursion depth, and thread count are metrics worth measuring. One cannot infer from syntax alone that every `cflow` always uses a stack allocating objects in every version.
 
-## 10. Đệ quy, exception, nhiều thread và async
+## 10. Recursion, Exceptions, Multiple Threads, and Async
 
-### Đệ quy
+### Recursion
 
-Khi P gọi lại P, có nhiều mức P còn đang hoạt động. Một boolean `static isInCheckout` do ứng dụng tự quản lý không thể biểu diễn đúng mọi trường hợp: nếu P bên trong thoát, P bên ngoài vẫn còn active. Theo dõi flow đúng phải duy trì nesting/depth tương ứng.
+When P calls P again, multiple levels of P are active simultaneously. A self-managed `static boolean isInCheckout` cannot represent every case properly: when the inner P exits, the outer P is still active. Proper flow tracking must maintain nesting/depth accordingly.
 
-Đệ quy cũng làm câu “`cflowbelow(P)` không bao giờ match P” trở nên sai nếu không có ngữ cảnh: join point P nội bộ có thể nằm bên dưới P ngoài. Phải kiểm tra biểu thức thực tế và call tree.
+Recursion also makes "a `cflowbelow(P)` never matches P" false without context: an inner P join point can sit below an outer P. Check the actual expression and call tree.
 
-### Exception
+### Exceptions
 
-Flow P có thể kết thúc qua return hoặc exception. Cơ chế tracking đúng phải cleanup khi frame P thực sự thoát. Nếu ứng dụng tự duy trì context, hãy dùng cấu trúc `try/finally` thích hợp thay vì chỉ xóa cờ ở đường return bình thường.
+Flow P can terminate via normal return or exception. Correct tracking must clean up when P's frame truly exits. If maintaining context manually, use proper `try/finally` constructs instead of clearing flags only on normal return paths.
 
-### Nhiều thread
+### Multiple Threads
 
-Không được dùng một cờ global để biểu diễn “đang ở trong checkout” của toàn tiến trình khi các request chạy song song. Theo dõi call flow phải bám vào ngữ cảnh thực thi có ý nghĩa. Trong AspectJ, `cflow` thường được mô tả có chi phí gần với việc dùng trạng thái kiểu `ThreadLocal`, nhưng chi tiết thay đổi theo phiên bản và tình huống có binding.
+Never use a global flag to represent "currently inside checkout" process-wide when requests run concurrently. Call-flow tracking must attach to a meaningful execution context. In AspectJ, `cflow` is often described as having cost akin to `ThreadLocal`-style state, though details vary by version and binding cases.
 
-### Ranh giới asynchronous
+### Asynchronous Boundaries
 
 ```text
 Thread A: checkout() ── submit(task) ── return
@@ -332,128 +332,128 @@ Thread A: checkout() ── submit(task) ── return
 Thread B:              task.run() ── lookup()
 ```
 
-Task được gửi từ trong checkout **không bảo đảm** `lookup()` ở thread khác được coi nằm trong dynamic call flow của checkout. Quan hệ nghiệp vụ “thuộc cùng request” khác với chuỗi điều khiển Java hiện còn active. Khi cần correlation ID xuyên executor, queue hay thread boundary, phải thiết kế capture/propagate/restore context tường minh và cleanup để tránh rò rỉ dữ liệu giữa các task.
+A task submitted from inside checkout **does not guarantee** `lookup()` on another thread is considered inside checkout's dynamic call flow. The business relationship "belongs to the same request" differs from the active Java call chain. When correlation IDs are needed across executors, queues, or thread boundaries, design explicit context capture/propagation/restoration and cleanup to prevent cross-task data leaks.
 
-| Tình huống | Điểm cần kiểm tra |
+| Situation | What to Verify |
 | --- | --- |
-| checkout → validate → lookup trên cùng call stack | `cflow` biểu thị quan hệ động mong muốn nếu join point được dệt. |
-| checkout đệ quy rồi gọi lookup | Có flow lồng nhau; kiểm tra `cflowbelow` cẩn thận. |
-| checkout ném exception | Trạng thái flow phải được kết thúc đúng. |
-| Nhiều checkout trên các thread khác nhau | Không dùng flag toàn cục; đo chi phí trên tải đồng thời thực. |
-| Task chạy sau khi checkout đã return ở thread khác | Không tự giả định `cflow` truyền context; cần propagation riêng khi yêu cầu. |
+| checkout → validate → lookup on the same call stack | `cflow` expresses the desired dynamic relation if join points are woven. |
+| recursive checkout then calling lookup | Nested flows exist; verify `cflowbelow` carefully. |
+| checkout throws exception | Flow state must terminate cleanly. |
+| Multiple checkouts on different threads | No global flag; measure cost under real concurrent load. |
+| Task runs after checkout returned on another thread | Never assume `cflow` propagates context; implement explicit propagation when required. |
 
-## 11. Cách đo overhead đúng bằng benchmark
+## 11. Properly Measuring Overhead via Benchmarks
 
-Không sử dụng một lần đo `System.nanoTime()` trong một chương trình vừa khởi động để khẳng định pointcut này chậm hơn pointcut kia. JIT warmup, class loading, GC, scheduler, frequency scaling và logging có thể làm kết quả sai lệch.
+Do not use a single `System.nanoTime()` measurement on a freshly started program to assert one pointcut is slower than another. JIT warm-up, class loading, GC, scheduler, frequency scaling, and logging can skew results.
 
-### Thiết kế các phiên bản đối chứng
+### Designing Control Variants
 
-Dùng cùng logic nghiệp vụ, đầu vào và số lượng lời gọi, rồi so:
+Using the same business logic, inputs, and call counts, compare:
 
-| Cấu hình | Câu hỏi cần trả lời |
+| Configuration | Question Answered |
 | --- | --- |
-| A. Không có aspect | Baseline của nghiệp vụ. |
-| B. Aspect với chữ ký tĩnh và advice rỗng/tối giản | Chi phí weaving và đi qua advice match. |
-| C. Giống B nhưng thêm điều kiện runtime như `target` hoặc `args` | Tác động riêng của kiểm tra đối tượng/đối số. |
-| D. Giống B nhưng thêm `cflow(P)`, giữ advice tối giản | Chi phí tracking flow và dynamic test. |
-| E. Chỉ dùng `cflow(P)` với phạm vi rất rộng | Tác động của việc có nhiều candidate join points. |
-| F. Cùng yêu cầu như E nhưng ràng buộc `execution(Q) && cflow(P)` | Tác động của việc giới hạn shadow bằng mẫu tĩnh. |
-| G. Giống F, bổ sung log/capture context trong advice | Chi phí do body advice và allocation. |
+| A. No aspect | Business baseline. |
+| B. Aspect with static signature and empty/minimal advice | Weaving and matched-advice traversal cost. |
+| C. Like B plus runtime conditions such as `target` or `args` | Specific impact of object/argument checks. |
+| D. Like B plus `cflow(P)`, keeping advice minimal | Flow-tracking and dynamic-test cost. |
+| E. Broad `cflow(P)` alone | Impact of having many candidate join points. |
+| F. Same intent as E, constrained by `execution(Q) && cflow(P)` | Impact of narrowing shadows via static patterns. |
+| G. Like F, adding logging/context capture in advice | Cost caused by advice body and allocations. |
 
-Không đánh đồng “fewer matches” với “faster implementation of the same behavior”: B và D có số advice match khác nhau nếu Q không luôn nằm trong flow. Để cô lập thuần chi phí `cflow`, cần xây workload sao cho tập match mong muốn bằng nhau, hoặc ghi nhận và giải thích sự khác biệt.
+Do not equate "fewer matches" with "faster implementation of the same behavior": B and D have different advice match counts if Q is not always in the flow. To isolate pure `cflow` cost, structure the workload so expected match sets are equal, or record and explain the difference.
 
-### Các bước đo đề xuất
+### Recommended Measurement Steps
 
-1. **Test chức năng trước:** kiểm chứng số lần advice mong đợi với trường hợp có/không có checkout, helper gián tiếp, đệ quy, exception và async.
-2. **Cố định build:** ghi JDK, AspectJ compiler/weaver, JVM options, hardware, classpath, tập class được dệt và cấu hình chạy.
-3. **Dùng JMH** khi đo microbenchmark Java: warmup, nhiều iteration/fork, tránh dead-code elimination, dùng kết quả được tiêu thụ đúng cách như `Blackhole`.
-4. **Tách logging khỏi phép đo matching:** đừng gọi `System.out.println` tại hàng triệu join points trong benchmark muốn đo nanosecond.
-5. **Thay đổi tỷ lệ match:** nếu chỉ 1% Q ở trong P, chi phí động bị chi phối bởi candidate check khác trường hợp 90% match.
-6. **Thay đổi root frequency và depth:** cùng số lượng Q nhưng tăng số lần vào/ra P hoặc đệ quy có thể ảnh hưởng chi phí tracking.
-7. **Đo đa chiều:** throughput, latency/p95/p99, CPU, allocation/op, GC, concurrency, số lần advice thực sự chạy.
-8. **Profile JVM:** dùng Java Flight Recorder hoặc profiler phù hợp để xem có thực sự tốn ở dynamic tests, body advice, classloading, locks hay logger.
-9. **Lặp lại trên workload thật:** microbenchmark có thể không phản ánh tương tác I/O, cache, JIT hay điều phối executor trong sản phẩm.
+1. **Test functionality first:** verify expected advice counts with/without checkout, indirect helpers, recursion, exceptions, and async.
+2. **Pin build settings:** record JDK, AspectJ compiler/weaver, JVM options, hardware, classpath, woven class set, and run configuration.
+3. **Use JMH** for Java microbenchmarks: warm-up, multiple iterations/forks, avoid dead-code elimination, and consume outputs properly via `Blackhole`.
+4. **Separate logging from matching measurements:** never call `System.out.println` at millions of join points in a benchmark meant to measure nanoseconds.
+5. **Vary match ratio:** if only 1% of Q is inside P, dynamic cost is dominated by candidate checks differently than at a 90% match ratio.
+6. **Vary root frequency and depth:** keeping Q constant while increasing P entry/exit counts or recursion can affect tracking cost.
+7. **Measure multi-dimensionally:** throughput, latency/p95/p99, CPU, allocation/op, GC, concurrency, and actual advice execution count.
+8. **Profile the JVM:** use Java Flight Recorder or a suitable profiler to check whether time actually goes into dynamic tests, advice bodies, class loading, locks, or loggers.
+9. **Repeat on realistic workloads:** microbenchmarks may miss interactions with I/O, caches, JIT, or executor scheduling in production.
 
-Báo cáo kết quả nên có đơn vị, thiết lập benchmark, số lần đo, độ biến thiên và kiểm tra đúng chức năng. Không gán một hệ số “`cflow` chậm hơn x lần” nếu không có thực nghiệm trên môi trường cụ thể.
+Measurement reports should include units, benchmark setup, trial counts, variance, and functional verification. Do not assign a universal multiplier like "`cflow` is x times slower" without empirical data on the specific environment.
 
-## 12. Khắc phục overhead theo dấu hiệu
+## 12. Diagnosing Overhead by Symptom
 
-| Dấu hiệu quan sát | Giả thuyết hợp lý | Phép kiểm chứng / hướng sửa |
+| Observed Symptom | Plausible Hypothesis | Verification / Fix Direction |
 | --- | --- | --- |
-| CPU tăng ở method rất nóng | Nhiều dynamic test hoặc advice chạy quá thường | Profile Q, thu hẹp chữ ký/kiểu join point, đo event count. |
-| Advice rất hiếm nhưng vẫn có overhead | Flow P được tracking hoặc Q kiểm tra âm tính nhiều lần | Đếm root entries, candidate visits và matched visits riêng. |
-| GC tăng sau weaving | Truy xuất join point context, bind args, tạo string/log | Giảm metadata động không cần thiết và allocation trong advice. |
-| P được gọi liên tục, không có Q | Chi phí vào/ra P có thể chiếm tỷ lệ lớn | So A/D với cùng Q nhưng tần suất P thay đổi. |
-| Thread pool chạy sai ngữ cảnh | `cflow` không biểu thị correlation async mong muốn | Thiết kế propagation theo task, teardown chuẩn. |
-| Thay `cflow` bằng `withincode` rồi metric giảm mạnh | Có thể đã bỏ mất lời gọi gián tiếp, khác ngữ nghĩa | Test checkout → helper → Q và call-site thực tế. |
-| Benchmark chủ yếu thấy stdout/logger | Advice I/O lấn át pointcut matching | Dùng advice tối giản, đo logging riêng. |
+| CPU spikes in a very hot method | Many dynamic tests or advice running too often | Profile Q, narrow signature/join point kind, count events. |
+| Advice rarely runs yet overhead exists | Flow P is tracked or Q performs many negative checks | Count root entries, candidate visits, and matched visits separately. |
+| GC increases after weaving | Accessing join point context, binding args, creating log strings | Reduce unnecessary dynamic metadata and allocations in advice. |
+| P called continuously without Q | Entry/exit cost of P may take a large share | Compare A/D with constant Q while varying P frequency. |
+| Thread pool runs with wrong context | `cflow` does not capture desired async correlation | Implement per-task propagation with proper teardown. |
+| Replacing `cflow` with `withincode` drops metric sharply | May have dropped indirect calls, altering semantics | Test checkout → helper → Q and actual call sites. |
+| Benchmark dominated by stdout/logger | Advice I/O overwhelms pointcut matching | Use minimal advice; measure logging separately. |
 
-Để tránh sửa mò, dùng `ajc -showWeaveInfo` khi khả dụng để kiểm tra join points nào đã được dệt, sau đó kiểm tra chính số lần vào P và số Q đã xét. Compiler diagnostic và profiling là hai nguồn chứng cứ khác nhau: được dệt không chứng minh runtime đang hot, và advice không xuất hiện log không chứng minh rằng chẳng có dynamic test nào được thực hiện.
+To avoid guesswork, use `ajc -showWeaveInfo` when available to inspect which join points were woven, then inspect actual entry counts of P and evaluated visits to Q. Compiler diagnostics and profiling are distinct evidence sources: being woven does not prove a site is runtime-hot, and absent advice logs do not prove zero dynamic checks occurred.
 
-## 13. Sai lầm thường gặp
+## 13. Common Mistakes
 
-**1. “Cứ dùng `cflowbelow` cho nhanh hơn `cflow`.”** Hai điểm này khác tập sự kiện được chọn; không có cam kết rằng một điểm luôn rẻ hơn. Chọn dựa trên việc P có cần được match hay không và trường hợp nested P.
+**1. "Use `cflowbelow` because it's faster than `cflow`."** The two select different event sets; there is no guarantee one is always cheaper. Choose based on whether P itself should match and nested-P behavior.
 
-**2. “Mọi pointcut tĩnh đều miễn phí.”** Static matching có thể không cần kiểm tra điều kiện runtime, nhưng advice khi chạy và thay đổi bytecode có thể tác động CPU, code size/JIT.
+**2. "All static pointcuts are free."** Static matching may avoid runtime condition checks, yet running advice and altered bytecode still affect CPU, code size, and JIT.
 
-**3. “Chỉ khi advice được gọi mới có overhead.”** Chưa chắc: việc duy trì root P và kiểm tra điều kiện âm tính tại Q có thể tạo overhead.
+**3. "Overhead only occurs when advice executes."** Not necessarily: maintaining root P and negative checks at Q can create overhead.
 
-**4. “Cứ đặt điều kiện rẻ bên trái `&&`.”** Weaver AspectJ có thể chuẩn hóa và sắp xếp lại các thành phần; không dựa vào thứ tự source để suy short-circuit hay đặt tác dụng phụ vào `if()`.
+**4. "Always put the cheap condition on the left of `&&`."** The AspectJ weaver can normalize and reorder components; do not rely on source order for short-circuiting or put side effects inside `if()`.
 
-**5. “Thay `cflow` bằng `within` hoặc `withincode` sẽ giữ nguyên nghĩa.”** Lexical location và dynamic call flow là hai quan hệ khác nhau; nếu có helper, lời gọi gián tiếp sẽ lộ rõ sự khác biệt.
+**5. "Replacing `cflow` with `within` or `withincode` preserves semantics."** Lexical location and dynamic call flow are different relations; indirect helper calls expose the difference.
 
-**6. “Theo dõi một biến `static boolean` là đủ.”** Sai trong đệ quy, exception hoặc nhiều thread; việc cleanup sai còn có thể gây rò rỉ trạng thái từ request này sang request khác.
+**6. "Tracking a `static boolean` variable is enough."** Fails under recursion, exceptions, or multiple threads; broken cleanup can leak state from one request to another.
 
-**7. “Thread sinh ra từ checkout đương nhiên tiếp tục `cflow`.”** Không tự giả định context xuyên ranh giới async; phải quan sát và truyền dữ liệu logic một cách tường minh nếu bài toán yêu cầu.
+**7. "Threads spawned from checkout naturally continue `cflow`."** Never assume context crosses async boundaries; explicitly observe and propagate logical request data if needed.
 
-**8. “Một lần đo thời gian trên laptop cho hệ số overhead ổn định.”** Kết quả phụ thuộc compiler/weaver, JVM, tần suất, root nesting, advice body, logging, allocation và concurrency.
+**8. "One timing run on a laptop yields a stable overhead factor."** Results depend on compiler/weaver, JVM, frequency, root nesting, advice body, logging, allocations, and concurrency.
 
-## 14. Bài luyện tập có đáp án
+## 14. Practice Exercises with Answers
 
-Giả sử `checkout()` gọi `helper()`, rồi `helper()` gọi `save()`; ngoài ra `main()` gọi `save()` trực tiếp một lần.
+Suppose `checkout()` calls `helper()`, which calls `save()`; additionally, `main()` calls `save()` directly once.
 
-**Câu 1:** pointcut nào phù hợp để bắt *execution của save khi checkout đang hoạt động*, kể cả đi qua helper?
+**Question 1:** which pointcut fits capturing *executions of save while checkout is active*, even via helper?
 
 ```aspectj
 execution(void demo.Repository.save())
     && cflow(execution(void demo.Checkout.checkout()))
 ```
 
-**Đáp án:** biểu thức trên. Dùng `withincode(void demo.Checkout.checkout())` với `execution(save)` không tương đương, bởi thân `save` được định nghĩa ở Repository.
+**Answer:** the expression above. Using `withincode(void demo.Checkout.checkout())` with `execution(save)` is not equivalent, because `save`'s body is defined in Repository.
 
-**Câu 2:** nếu checkout gọi `save` thông qua helper được khai báo bên ngoài Checkout, có thể chỉ dùng `call(save) && withincode(checkout)` không?
+**Question 2:** if checkout calls `save` via a helper declared outside Checkout, can you just use `call(save) && withincode(checkout)`?
 
-**Đáp án:** không, vì call site của `save` nằm trong `helper`. Muốn chọn theo call flow cần một điều kiện động phù hợp; nếu yêu cầu chỉ bắt lời gọi trực tiếp viết trong checkout thì mới dùng lexical condition.
+**Answer:** no, because the call site of `save` resides in `helper`. Selecting by call flow requires an appropriate dynamic condition; use the lexical condition only when the requirement is strictly direct calls written inside checkout.
 
-**Câu 3:** lời gọi `save` chạy 100.000 lần, chỉ 100 lần thuộc checkout. Điểm nào cần đo ngoài số lần advice match?
+**Question 3:** `save` runs 100,000 times, only 100 inside checkout. What else should be measured besides advice match count?
 
-**Đáp án:** số lần root P bắt đầu/kết thúc, số Q shadow visits/các runtime checks có thể được thực thi, chi phí body advice, allocation và JIT. Không kết luận 100 advice tức chỉ có 100 phép kiểm tra.
+**Answer:** how many times root P enters/exits, Q shadow visits / executed runtime checks, advice body cost, allocations, and JIT behavior. Do not conclude 100 advice runs means only 100 checks.
 
-**Câu 4:** sau khi chuyển từ `cflow` sang `withincode`, số event giảm từ 100 xuống 10 và ns/op giảm đáng kể. Có thể kết luận tối ưu thành công chưa?
+**Question 4:** after switching from `cflow` to `withincode`, events drop from 100 to 10 and ns/op falls sharply. Can you conclude the optimization succeeded?
 
-**Đáp án:** chưa; hai biểu thức có thể đã chọn tập join point khác nhau. Phải xác nhận mục tiêu chức năng thực sự chỉ cần 10 event kia trước khi so hiệu năng.
+**Answer:** not yet; the two expressions likely selected different join point sets. Confirm functional requirements truly only wanted those 10 events before comparing performance.
 
-**Câu 5:** nếu `checkout()` gửi task sang thread pool rồi return, `cflow` có thay thế được việc truyền `requestId` vào task không?
+**Question 5:** if `checkout()` submits a task to a thread pool and returns, can `cflow` replace passing `requestId` into the task?
 
-**Đáp án:** không nên. Cần một cơ chế truyền ngữ cảnh độc lập qua boundary async nếu muốn giữ quan hệ request logic, bao gồm cleanup đúng để tránh dữ liệu rò rỉ khi thread được tái sử dụng.
+**Answer:** no. Use an independent context-propagation mechanism across the async boundary to preserve logical request correlation, including proper cleanup so reused threads do not leak data.
 
-## 15. Checklist trước khi áp dụng
+## 15. Pre-Adoption Checklist
 
-- [ ] Đã xác định đúng kind: `call`, `execution` hay join point khác.
-- [ ] Đã giới hạn shadow bằng type/signature/lexical scope khi đúng ngữ nghĩa.
-- [ ] Đã phân biệt kiểm tra động `this/target/args/if` với bộ lọc dựa trên chữ ký.
-- [ ] Đã hiểu `cflow` bao gồm P và `cflowbelow` loại chính P.
-- [ ] Đã xét số lần vào/ra P, tần suất tới Q, số advice match và chi phí advice.
-- [ ] Đã kiểm tra recursion, exception, concurrency và async boundary.
-- [ ] Chỉ bind/truy xuất runtime context thật sự cần sử dụng.
-- [ ] Đã dùng workload và benchmark phù hợp, không để stdout/lifecycle khởi động làm sai số.
-- [ ] Đã kiểm chứng tập join point trước và sau khi tối ưu bằng test chức năng.
+- [ ] Identified the right kind: `call`, `execution`, or another join point.
+- [ ] Narrowed shadows via type/signature/lexical scope when semantically valid.
+- [ ] Distinguished dynamic checks `this/target/args/if` from signature-based filters.
+- [ ] Understood `cflow` includes P while `cflowbelow` excludes P itself.
+- [ ] Considered P entry/exit counts, Q visit frequency, advice match count, and advice cost.
+- [ ] Checked recursion, exceptions, concurrency, and async boundaries.
+- [ ] Bound/accessed only runtime context actually needed.
+- [ ] Used appropriate workloads and benchmarks without stdout or startup skewing numbers.
+- [ ] Verified join point sets before and after optimization with functional tests.
 
-**Kết luận:** chi phí pointcut động không phải chỉ là một lần kiểm tra boolean. Nó là tổng của việc duy trì ngữ cảnh flow, kiểm tra các join point ứng viên và thực thi advice thật sự. Phương pháp tốt là **đúng ngữ nghĩa trước, lọc tĩnh hẹp ở nơi có thể, tránh context động không cần thiết, rồi đo bằng workload đại diện**.
+**Conclusion:** dynamic pointcut cost is not merely a single boolean check. It is the sum of maintaining flow context, checking candidate join points, and executing actual advice. A sound method is **correct semantics first, tight static filters where possible, avoiding unnecessary dynamic context, and measuring with representative workloads**.
 
-## Tài liệu tham khảo
+## References
 
-- [AspectJ — Pointcuts](https://eclipse.dev/aspectj/doc/released/progguide/semantics-pointcuts.html): ngữ nghĩa `cflow`, `cflowbelow`, `if` và các designator khác.
-- [AspectJ — Writing good pointcuts](https://eclipse.dev/aspectj/doc/latest/progguide/language.html): giới hạn phạm vi shadow và tối ưu matching.
-- [AspectJ — Development Environment Guide](https://eclipse.dev/aspectj/doc/latest/devguide/devguide.html): sử dụng `ajc`, thông tin weaving.
-- [AspectJ developers — Performance facts and tips](https://www.eclipse.org/lists/aspectj-dev/msg00551.html): heuristics về static/dynamic pointcut và tracking flow; cần kiểm tra lại bằng benchmark trên môi trường đang chạy.
+- [AspectJ — Pointcuts](https://eclipse.dev/aspectj/doc/released/progguide/semantics-pointcuts.html): semantics of `cflow`, `cflowbelow`, `if`, and other designators.
+- [AspectJ — Writing good pointcuts](https://eclipse.dev/aspectj/doc/latest/progguide/language.html): narrowing shadow scope and matching optimization.
+- [AspectJ — Development Environment Guide](https://eclipse.dev/aspectj/doc/latest/devguide/devguide.html): using `ajc`, weaving diagnostics.
+- [AspectJ developers — Performance facts and tips](https://www.eclipse.org/lists/aspectj-dev/msg00551.html): heuristics on static/dynamic pointcuts and flow tracking; verify via benchmarks in your target environment.

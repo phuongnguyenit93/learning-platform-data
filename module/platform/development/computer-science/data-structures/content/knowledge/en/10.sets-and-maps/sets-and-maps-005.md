@@ -1,23 +1,23 @@
-# Đa tập hợp và lưu số lần xuất hiện
+# Multisets and Storing Occurrence Counts
 
-Giả sử một giỏ hàng chứa **ba quả táo và hai quả cam**. Nếu dùng tập hợp (*set*) thông thường, ta chỉ biết giỏ có hai loại hàng: **{táo, cam}**. Nhưng khi tính tiền, kiểm kho hay đối chiếu đơn hàng, thông tin **táo xuất hiện ba lần, cam xuất hiện hai lần** mới là điều quan trọng. Cấu trúc dữ liệu biểu diễn chính xác tình huống này là **đa tập hợp** (*multiset*, còn gọi là *bag*).
+Suppose a shopping cart contains **three apples and two oranges**. With a standard *set*, we only know the cart has two kinds of items: **{apple, orange}**. However, when calculating the bill, checking inventory, or reconciling orders, the fact that **apple appears three times and orange appears two times** is what matters. The data structure that models this scenario accurately is a **multiset** (also called a *bag*).
 
-Đa tập hợp lưu **số lần xuất hiện của mỗi giá trị**, chứ không coi các bản sao giống nhau là những khóa riêng biệt. Một cách cài đặt tự nhiên là dùng **ánh xạ từ phần tử đến số đếm** (*frequency map*). Tư duy quản lý số đếm giúp giải bài toán so sánh các dãy không xét thứ tự, tìm hoán vị chuỗi, phân tích nhật ký, đếm trạng thái cửa sổ trượt, quản lý tồn kho và biểu diễn cạnh song song của đồ thị.
+A multiset stores **the number of occurrences of each value**, rather than treating identical copies as separate keys. A natural implementation uses a **map from element to count** (*frequency map*). Thinking in terms of count management helps solve problems such as comparing sequences regardless of order, finding string permutations, analyzing logs, counting sliding-window states, managing inventory, and representing parallel edges in graphs.
 
-Bài thuộc chương **Tập hợp và ánh xạ** của module **COMPUTER_SCIENCE_DATA_STRUCTURES**. Ta học đặc tả, bất biến, phép toán, cài đặt và chi phí thời gian/bộ nhớ của multiset, đồng thời phân biệt nó với mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị để chọn đúng cấu trúc cho từng thao tác.
+This lesson belongs to the **Sets and Maps** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. We study the specification, invariants, operations, implementations, and time/space costs of multisets, while distinguishing them from arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs to choose the right structure for each operation.
 
-## 1. Set, list, map và multiset khác nhau ở đâu?
+## 1. How Do Set, List, Map, and Multiset Differ?
 
-Xét dãy đầu vào:
+Consider the input sequence:
 
 ~~~text
 Input:       [A, B, A, C, A, B]
 
 List:        [A, B, A, C, A, B]
-             Giữ thứ tự và mọi lần xuất hiện.
+             Preserves order and every occurrence.
 
 Set:         {A, B, C}
-             Chỉ giữ các giá trị phân biệt.
+             Keeps only distinct values.
 
 Frequency map:
              A -> 3
@@ -25,56 +25,56 @@ Frequency map:
              C -> 1
 
 Multiset:    {A×3, B×2, C×1}
-             Chỉ quan tâm số bản sao, không quan tâm thứ tự.
+             Cares only about copy counts, not order.
 ~~~
 
-| Cấu trúc | Cho phép trùng lặp? | Giữ thứ tự xuất hiện? | Phục vụ truy vấn chính |
+| Structure | Allows duplicates? | Preserves occurrence order? | Primary query served |
 | --- | --- | --- | --- |
-| **Mảng / danh sách** | Có | Có | Phần tử tại vị trí, chuỗi thao tác theo vị trí |
-| **Set** | Không lưu bội số | Tùy API; không thuộc ngữ nghĩa tập hợp toán học | Một giá trị có tồn tại hay không |
-| **Map** | Khóa duy nhất | Tùy loại map | Giá trị gắn với một khóa |
-| **Multiset** | Có, thông qua số đếm | Không | Giá trị xuất hiện bao nhiêu lần |
+| **Array / list** | Yes | Yes | Element at index, positional operation sequences |
+| **Set** | Does not store multiplicity | Depends on API; not part of mathematical set semantics | Whether a value exists |
+| **Map** | Unique keys | Depends on map type | Value associated with a key |
+| **Multiset** | Yes, via counts | No | How many times a value appears |
 
-**Map là cách biểu diễn; multiset là kiểu dữ liệu trừu tượng.** Nếu biểu diễn bằng map, khóa là mỗi giá trị phân biệt, còn giá trị của map là số nguyên dương ghi bội số. Một map giá sản phẩm (mã hàng → giá tiền) không phải multiset, vì giá tiền không phải số lần xuất hiện.
+**A map is a representation; a multiset is an abstract data type.** When represented by a map, the keys are each distinct value, and the map values are positive integers recording multiplicities. A product price map (item code → price) is not a multiset, because prices are not occurrence counts.
 
-Multiset cũng không nhất thiết là **list đã sắp xếp**. List đã sắp xếp vẫn giữ từng bản sao tại một vị trí; map số đếm có thể gộp một triệu bản sao A vào đúng một mục **A → 1.000.000**.
+Nor is a multiset necessarily a **sorted list**. A sorted list still stores every copy at its own index; a count map can collapse one million copies of A into a single entry **A → 1,000,000**.
 
-## 2. Đặc tả toán học: hàm bội số
+## 2. Mathematical Specification: Multiplicity Function
 
-Cho miền giá trị \(U\), đa tập hợp \(M\) được mô tả bằng hàm:
+Given a value universe \(U\), a multiset \(M\) is described by a function:
 
 \[
 c_M: U\to\mathbb{N}_0,\qquad
-c_M(x)=\text{số lần xuất hiện của }x,\qquad
+c_M(x)=\text{number of occurrences of }x,\qquad
 \mathbb{N}_0=\{0,1,2,\ldots\}.
 \]
 
-Một multiset hữu hạn chỉ có hữu hạn giá trị có số đếm dương. Ví dụ:
+A finite multiset has only finitely many values with positive counts. For example:
 
 \[
 M=\{a,a,a,b,c,c\},\quad
 c_M(a)=3,\ c_M(b)=1,\ c_M(c)=2,\ c_M(z)=0.
 \]
 
-Ba đại lượng cần phân biệt:
+Three quantities to distinguish:
 
-- **Tập đỡ (support):** \(\operatorname{supp}(M)=\{x:c_M(x)>0\}\), tức set chứa mọi giá trị phân biệt.
-- **Tổng kích thước có tính trùng lặp:** \(|M|=\sum_x c_M(x)\).
-- **Số giá trị phân biệt:** \(d=|\operatorname{supp}(M)|\).
+- **Support:** \(\operatorname{supp}(M)=\{x:c_M(x)>0\}\), i.e., the set containing all distinct values.
+- **Total size counting duplicates:** \(|M|=\sum_x c_M(x)\).
+- **Number of distinct values:** \(d=|\operatorname{supp}(M)|\).
 
-Với M trên, **|M| = 6**, nhưng **d = 3**. Khi một bài toán hỏi **bao nhiêu phần tử**, phải xác định đang hỏi **tổng bản sao** hay **số loại khác nhau**.
+For M above, **|M| = 6**, whereas **d = 3**. When a problem asks **how many elements**, you must clarify whether it asks for **total copies** or **number of distinct kinds**.
 
-Hai multiset bằng nhau nếu **mọi giá trị có cùng số đếm**:
+Two multisets are equal if **every value has the same count**:
 
 \[
 M=N \iff \forall x,\ c_M(x)=c_N(x).
 \]
 
-Vì vậy hai dãy **[a, b, a, c]** và **[c, a, a, b]** biểu diễn cùng multiset, còn **[a, b, c]** thì không. Multiset mất thông tin về **thứ tự xuất hiện**, nhưng giữ thông tin **bội số**.
+Thus the two sequences **[a, b, a, c]** and **[c, a, a, b]** represent the same multiset, whereas **[a, b, c]** does not. A multiset discards **occurrence order**, while retaining **multiplicity**.
 
-## 3. Bất biến khi lưu multiset bằng frequency map
+## 3. Invariants When Storing a Multiset as a Frequency Map
 
-Biểu diễn thông dụng:
+Common representation:
 
 ~~~text
 counts = {
@@ -83,44 +83,44 @@ counts = {
     "banana": 1
 }
 
-total    = 6  (số bản sao)
-distinct = 3  (số khóa phân biệt)
+total    = 6  (number of copies)
+distinct = 3  (number of distinct keys)
 ~~~
 
-Một cách lưu **chuẩn hóa/canonical** đặt các bất biến:
+A **canonical** storage scheme establishes these invariants:
 
-1. Mỗi khóa được lưu có **count là số nguyên dương**, tức **count > 0**.
-2. **Không có khóa** nghĩa là số lần xuất hiện bằng **0**.
-3. Khi count giảm về **0**, phải **xóa hẳn khóa** thay vì giữ mục với giá trị 0.
-4. Nếu duy trì biến **total** thì luôn có **total = tổng các count**.
-5. **Số phần tử phân biệt** bằng **số khóa** trong map.
+1. Every stored key has a **positive integer count**, i.e., **count > 0**.
+2. **Absence of a key** means an occurrence count of **0**.
+3. When a count drops to **0**, the **key must be completely deleted** rather than keeping an entry with value 0.
+4. If a **total** variable is maintained, **total = sum of all counts** always holds.
+5. **The number of distinct elements** equals the **number of keys** in the map.
 
-Tại sao cần xóa khóa 0? Vì nếu giữ khóa đã hết, **len(counts)** sẽ không còn là số giá trị đang tồn tại; các thuật toán xét số giá trị phân biệt hoặc duyệt support dễ bị sai. Mặt khác, nếu mục tiêu là **lưu danh mục SKU kể cả khi hết hàng**, ta có thể cố ý giữ SKU → 0. Khi ấy map biểu diễn **danh mục và tồn kho**, không còn đúng bất biến lưu trữ thưa của multiset chuẩn.
+Why delete zero-count keys? Because if depleted keys are kept, **len(counts)** will no longer equal the number of currently present values; algorithms inspecting distinct count or iterating the support can easily break. On the other hand, if the goal is to **keep an SKU catalog even when out of stock**, you might intentionally store SKU → 0. In that case the map represents a **catalog and inventory**, no longer adhering to the sparse storage invariant of a canonical multiset.
 
-**Lưu ý:** giá trị **None**, **0** hoặc chuỗi rỗng vẫn có thể là **phần tử cần đếm** nếu kiểu khóa và hợp đồng cho phép. Chúng khác với **số đếm bằng 0**.
+**Note:** values like **None**, **0**, or an empty string can still be **elements being counted** if the key type and contract permit. They differ from a **count of 0**.
 
-## 4. Những thao tác cơ bản
+## 4. Basic Operations
 
-Với \(M=\{A\times2,B\times1\}\):
+For \(M=\{A\times2,B\times1\}\):
 
-| Phép toán | Ý nghĩa | Ví dụ |
+| Operation | Meaning | Example |
 | --- | --- | --- |
-| **add(x)** | Thêm một bản sao | add(A) làm count(A) từ 2 thành 3 |
-| **add(x, k)** | Thêm k bản sao, k > 0 | add(C, 3) tạo C×3 |
-| **count(x)** | Lấy số lần xuất hiện | count(A) = 2 trước khi thêm |
-| **contains(x)** | Kiểm tra count(x) > 0 | contains(B) = True |
-| **remove(x, k)** | Xóa đúng k bản sao; lỗi nếu không đủ | remove(A, 2) xóa khóa A |
-| **discard(x, k)** | Xóa tối đa k bản sao, không lỗi vì thiếu | discard(B, 5) xóa 1 bản sao |
-| **remove_all(x)** | Xóa mọi bản sao của x | Còn {B×1} sau remove_all(A) |
-| **total()** | Tổng bội số | 3 ở trạng thái ban đầu |
-| **distinct_count()** | Số khóa có count > 0 | 2 ở trạng thái ban đầu |
-| **elements()** | Duyệt đủ các bản sao | A, A, B theo một thứ tự không bắt buộc |
+| **add(x)** | Add one copy | add(A) changes count(A) from 2 to 3 |
+| **add(x, k)** | Add k copies, k > 0 | add(C, 3) creates C×3 |
+| **count(x)** | Get occurrence count | count(A) = 2 before adding |
+| **contains(x)** | Check count(x) > 0 | contains(B) = True |
+| **remove(x, k)** | Remove exact k copies; error if insufficient | remove(A, 2) removes key A |
+| **discard(x, k)** | Remove up to k copies, no error if short | discard(B, 5) removes 1 copy |
+| **remove_all(x)** | Remove all copies of x | Leaves {B×1} after remove_all(A) |
+| **total()** | Total multiplicity | 3 in initial state |
+| **distinct_count()** | Number of keys with count > 0 | 2 in initial state |
+| **elements()** | Iterate all copies | A, A, B in an unspecified order |
 
-Từng API phải nêu rõ hành vi khi **x vắng mặt**, **k không dương**, hay số lượng cần xóa **lớn hơn count hiện tại**. Đặc biệt, **remove** và **discard** không nhất thiết đồng nghĩa: một phương thức báo lỗi nếu thiếu, phương thức kia có thể xóa được bao nhiêu thì xóa.
+Each API must clearly state behavior when **x is absent**, **k is non-positive**, or the requested removal amount **exceeds the current count**. In particular, **remove** and **discard** are not necessarily synonymous: one method errors if insufficient, while the other removes as many as are available.
 
-## 5. Cài đặt Multiset với dictionary Python
+## 5. Implementing Multiset with a Python Dictionary
 
-Ví dụ sau dùng map **phần tử → số đếm** và giữ biến tổng để **total() O(1)**. Số lượng thêm/xóa là số nguyên dương, và không có khóa có số đếm không dương.
+The following example uses an **element → count** map and maintains a total variable so **total() is O(1)**. Added/removed amounts are positive integers, and no key has a non-positive count.
 
 ~~~python
 class MultiSet:
@@ -133,7 +133,7 @@ class MultiSet:
     @staticmethod
     def _require_positive(amount):
         if type(amount) is not int or amount <= 0:
-            raise ValueError("amount phải là số nguyên dương")
+            raise ValueError("amount must be a positive integer")
 
     def add(self, item, amount=1):
         self._require_positive(amount)
@@ -150,7 +150,7 @@ class MultiSet:
         self._require_positive(amount)
         old = self.count(item)
         if old < amount:
-            raise ValueError("Không có đủ bản sao để xóa")
+            raise ValueError("Not enough copies to remove")
         new = old - amount
         if new == 0:
             del self._counts[item]
@@ -195,38 +195,38 @@ class MultiSet:
         assert self._total >= len(self._counts)
 
 
-bag = MultiSet(["táo", "cam", "táo"])
-bag.add("táo", 2)
-assert bag.count("táo") == 4
-assert bag.count("cam") == 1
+bag = MultiSet(["apple", "orange", "apple"])
+bag.add("apple", 2)
+assert bag.count("apple") == 4
+assert bag.count("orange") == 1
 assert bag.total() == 5
 assert bag.distinct_count() == 2
 
-bag.remove("táo", 3)
-assert bag.count("táo") == 1
-assert bag.discard("cam", 10) == 1
-assert not bag.contains("cam")
+bag.remove("apple", 3)
+assert bag.count("apple") == 1
+assert bag.discard("orange", 10) == 1
+assert not bag.contains("orange")
 bag.assert_invariants()
 
-assert list(bag.elements()) == ["táo"]
-bag.remove_all("táo")
+assert list(bag.elements()) == ["apple"]
+bag.remove_all("apple")
 assert bag.total() == bag.distinct_count() == 0
 bag.assert_invariants()
 ~~~
 
-**Giả định khóa:** các phần tử phải dùng được làm khóa dict, tức có **hash/equality ổn định, nhất quán** trong thời gian lưu trữ. List Python không hashable; nếu cần đếm một dãy như khóa, có thể chuyển thành tuple của các giá trị hashable, nếu đó là quy tắc định danh của bài toán.
+**Key assumption:** elements must be usable as dict keys, meaning they have **stable, consistent hash/equality** while stored. Python lists are unhashable; if you need to count a sequence as a key, you can convert it to a tuple of hashable values, provided that matches the problem's identity rule.
 
-### Vì sao có biến _total?
+### Why Have the _total Variable?
 
-Nếu không lưu tổng, mỗi lần hỏi tổng phải cộng các số đếm, mất O(d) với d khóa. Biến **_total** giúp hỏi O(1), nhưng phải cập nhật **chính xác** ở mọi thao tác. Đây là một đánh đổi thường gặp: **dữ liệu phụ giảm chi phí truy vấn, đổi lại thêm bất biến phải bảo trì**.
+Without storing the total, every total query must sum all counts, taking O(d) for d keys. The **_total** variable makes querying O(1), but it must be updated **accurately** on every operation. This is a common trade-off: **auxiliary data reduces query cost at the expense of maintaining an extra invariant**.
 
-### Xóa sai số lượng không được sửa dở trạng thái
+### Removing an Invalid Amount Must Not Partially Mutate State
 
-Nếu chỉ còn một quả táo, **remove("táo", 100)** phải báo lỗi và **giữ nguyên** count cũng như total. Trong ví dụ, điều kiện **old < amount** được kiểm tra trước khi cập nhật, nên không gây số đếm âm. **discard("táo", 100)** lại xóa tối đa số hiện có rồi trả số thực đã xóa.
+If only one apple remains, **remove("apple", 100)** must raise an error and **leave both count and total unchanged**. In the example, the condition **old < amount** is checked prior to updating, so it does not produce a negative count. By contrast, **discard("apple", 100)** removes up to the available amount and returns the actual count removed.
 
-## 6. collections.Counter: tiện lợi nhưng linh hoạt hơn multiset chuẩn
+## 6. collections.Counter: Convenient but More Flexible Than a Standard Multiset
 
-Python có **collections.Counter**, là một kiểu dictionary chuyên đếm tần suất:
+Python provides **collections.Counter**, a dictionary subclass specialized for frequency counting:
 
 ~~~python
 from collections import Counter
@@ -237,7 +237,7 @@ freq = Counter(events)
 assert freq["A"] == 3
 assert freq["B"] == 2
 assert freq["C"] == 1
-assert freq["Z"] == 0  # Khóa chưa có được đọc như count 0.
+assert freq["Z"] == 0  # Missing key reads as count 0.
 
 freq.update(["B", "B"])
 assert freq["B"] == 4
@@ -245,7 +245,7 @@ assert sum(freq.values()) == 8
 assert freq.most_common(1) == [("B", 4)]
 ~~~
 
-Nhưng **Counter có thể giữ cả số đếm 0 và âm**, không tự bảo đảm bất biến của multiset chỉ gồm số nguyên dương:
+However, **Counter can retain zero and negative counts**, and does not automatically enforce the positive-integer-only invariant of a standard multiset:
 
 ~~~python
 from collections import Counter
@@ -255,41 +255,41 @@ counts.subtract(["A", "A", "A", "B"])
 
 assert counts["A"] == -1
 assert counts["B"] == 0
-assert len(counts) == 2       # Hai khóa vẫn tồn tại.
+assert len(counts) == 2       # Both keys still exist.
 assert list(counts.elements()) == []
 
-normalized = +counts          # Giữ lại những count dương.
+normalized = +counts          # Keep only positive counts.
 assert normalized == Counter()
 ~~~
 
-Phải phân biệt:
+Distinguish carefully:
 
-- **counter[x]** trả 0 khi thiếu khóa nhưng không nhất thiết thêm khóa mới.
-- **len(counter)** đếm những khóa còn được **lưu**, kể cả count 0/âm; không luôn bằng số giá trị có bội số dương.
-- **sum(counter.values())** hoặc **Counter.total()** (có từ Python 3.10) là tổng đại số; nếu count âm, đây **không phải lực lượng của một multiset hợp lệ**.
-- **elements()** chỉ sinh các phần tử có số đếm **dương**.
+- **counter[x]** returns 0 for missing keys without inserting a new key.
+- **len(counter)** counts keys still **stored**, including 0/negative counts; it does not always equal the number of values with positive multiplicity.
+- **sum(counter.values())** or **Counter.total()** (available since Python 3.10) is an algebraic sum; if counts are negative, this is **not the cardinality of a valid multiset**.
+- **elements()** yields only elements with **positive** counts.
 
-Vì vậy, Counter vừa tiện cho **multiset**, vừa dùng được cho **map chênh lệch có số âm**. Khi cần loại bỏ số đếm không dương, phải chuẩn hóa hoặc tự áp đặt bất biến.
+Thus, Counter is convenient both for **multisets** and for **signed delta maps**. When non-positive counts must be eliminated, normalize or enforce the invariant yourself.
 
-## 7. Phép toán trên đa tập hợp: cộng, hợp, giao, hiệu
+## 7. Operations on Multisets: Sum, Union, Intersection, Difference
 
-Cho:
+Given:
 
 \[
 A=\{a\times2,b\times1\},\qquad B=\{a\times1,c\times2\}.
 \]
 
-| Phép toán | Công thức số đếm cho mỗi x | Kết quả |
+| Operation | Count formula for each x | Result |
 | --- | --- | --- |
-| **Cộng (bag sum)** | \(c_{A+B}(x)=c_A(x)+c_B(x)\) | {a×3, b×1, c×2} |
-| **Hợp theo max** | \(c_{A\cup B}(x)=\max(c_A(x),c_B(x))\) | {a×2, b×1, c×2} |
-| **Giao theo min** | \(c_{A\cap B}(x)=\min(c_A(x),c_B(x))\) | {a×1} |
-| **Hiệu cắt tại 0** | \(c_{A\setminus B}(x)=\max(c_A(x)-c_B(x),0)\) | {a×1, b×1} |
-| **Bao hàm** | \(A\subseteq B\iff \forall x,c_A(x)\le c_B(x)\) | Sai: A có hai a, B chỉ có một a |
+| **Bag sum** | \(c_{A+B}(x)=c_A(x)+c_B(x)\) | {a×3, b×1, c×2} |
+| **Union by max** | \(c_{A\cup B}(x)=\max(c_A(x),c_B(x))\) | {a×2, b×1, c×2} |
+| **Intersection by min** | \(c_{A\cap B}(x)=\min(c_A(x),c_B(x))\) | {a×1} |
+| **Truncated difference** | \(c_{A\setminus B}(x)=\max(c_A(x)-c_B(x),0)\) | {a×1, b×1} |
+| **Inclusion** | \(A\subseteq B\iff \forall x,c_A(x)\le c_B(x)\) | False: A has two a's, B has only one a |
 
-**Cộng và hợp không giống nhau.** Với a có bội số 2 ở A và 1 ở B, cộng cho **3 bản sao**, còn hợp cho **2 bản sao**. Muốn gộp nhu cầu của hai đơn hàng thì **cộng số đếm**; muốn biết số lượng tối đa cần có để thỏa **một trong hai đơn** thì có thể dùng **hợp theo max**.
+**Bag sum and union are not the same.** With a having multiplicity 2 in A and 1 in B, sum gives **3 copies**, while union gives **2 copies**. To combine the demand of two orders, **sum the counts**; to know the maximum quantity needed to satisfy **either of the two orders**, **union by max** can be used.
 
-Counter cung cấp các phép toán tương ứng:
+Counter provides the corresponding operations:
 
 ~~~python
 from collections import Counter
@@ -303,37 +303,37 @@ assert a & b == Counter({"a": 1})
 assert a - b == Counter({"a": 1, "b": 1})
 ~~~
 
-Với các phép toán multiset của Counter, kết quả chỉ giữ các mục có số đếm dương. Riêng **a - b** bỏ những count không dương; trong khi **a.subtract(b)** là cập nhật chênh lệch và có thể giữ 0/âm. Không trộn hai ngữ nghĩa này trong một thuật toán.
+With Counter's multiset operators, the result retains only entries with positive counts. Specifically, **a - b** drops non-positive counts, whereas **a.subtract(b)** is an in-place delta subtraction that can leave 0/negative values. Do not mix these two semantics in one algorithm.
 
-## 8. Vì sao bất biến được giữ sau add/remove?
+## 8. Why Are Invariants Preserved After add/remove?
 
-Ta chứng minh ngắn bằng quy nạp theo chuỗi thao tác:
+We prove this briefly by induction over the sequence of operations:
 
-**Khởi tạo:** map rỗng, total = 0. Không có khóa mang số đếm không dương, và tổng đúng.
+**Initialization:** empty map, total = 0. No key carries a non-positive count, and the total is accurate.
 
-**Thêm k > 0 bản sao x:** nếu x chưa có, tạo khóa với count = k; nếu đã có count = c > 0, thay bằng c + k > 0. Tăng total đúng k. Bất biến tiếp tục đúng.
+**Adding k > 0 copies of x:** if x is absent, create key with count = k; if present with count = c > 0, replace with c + k > 0. Increase total by exactly k. The invariant continues to hold.
 
-**Xóa k bản sao x khi đủ:** nếu c > k thì giữ khóa với count = c - k > 0; nếu c = k thì xóa khóa. Giảm total đúng k. Nếu **c < k**, báo lỗi **trước khi cập nhật**, nên trạng thái cũ được bảo toàn.
+**Removing k copies of x when sufficient:** if c > k, keep key with count = c - k > 0; if c = k, delete the key. Decrease total by exactly k. If **c < k**, raise an error **before updating**, preserving the old state.
 
-**Cộng/hợp/giao/hiệu:** tính số đếm mới theo công thức mục 7; chỉ đưa khóa có kết quả dương vào map. Kết quả tiếp tục là một multiset hợp lệ.
+**Sum/union/intersection/difference:** compute new counts using the formulas in Section 7; insert only keys with positive results into the map. The result remains a valid multiset.
 
-**Trường hợp biên:** khi xóa bản sao cuối của khóa cuối cùng, **total = 0** và **distinct_count = 0**. Nếu còn mục với count = 0, kết quả đếm tổng có thể bằng 0 nhưng biểu diễn không còn ở dạng chuẩn.
+**Edge case:** when removing the last copy of the last key, **total = 0** and **distinct_count = 0**. If an entry with count = 0 remained, the total count might be 0 yet the representation would no longer be canonical.
 
-## 9. Mảng đếm, hash map và cây cân bằng
+## 9. Counting Arrays, Hash Maps, and Balanced Trees
 
-Đặt **N** là tổng phần tử được xử lý, **d** là số giá trị phân biệt đang có, **U** là kích thước miền ID hữu hạn đã biết (ví dụ các số 0..U−1).
+Let **N** be the total elements processed, **d** be the number of currently distinct values, and **U** be the size of a known finite ID universe (e.g., integers 0..U−1).
 
-| Biểu diễn | Hỏi count(x) | Thêm/xóa một bản sao | Không gian cho số đếm | Phù hợp khi |
+| Representation | Query count(x) | Add/remove one copy | Space for counts | Suitable when |
 | --- | --- | --- | --- | --- |
-| **Mảng tần suất** độ dài U | O(1) nếu ID hợp lệ | O(1) | O(U) | ID nguyên nhỏ, miền dày và biết trước |
-| **Hash map** khóa → count | O(1) kỳ vọng | O(1) kỳ vọng | O(d) mục + overhead băm | Khóa đa dạng, miền lớn hoặc thưa |
-| **Cây tìm kiếm cân bằng** khóa → count | O(log d) | O(log d) | O(d) nút + liên kết | Muốn duyệt khóa có thứ tự, tìm cận |
-| **Mảng cặp (khóa, count) đã sắp xếp** | O(log d) bằng tìm nhị phân | O(d) do dịch phần tử | O(d) | Ít cập nhật, dữ liệu chủ yếu đọc |
-| **Danh sách cặp chưa sắp xếp** | O(d) | O(d) để tìm khóa | O(d) | d rất nhỏ, ưu tiên đơn giản |
+| **Frequency array** of length U | O(1) if ID valid | O(1) | O(U) | Small, dense, known integer IDs |
+| **Hash map** key → count | O(1) expected | O(1) expected | O(d) entries + hash overhead | Diverse keys, large or sparse universe |
+| **Balanced search tree** key → count | O(log d) | O(log d) | O(d) nodes + links | Need ordered key iteration, bound lookups |
+| **Sorted array of (key, count) pairs** | O(log d) via binary search | O(d) due to shifting | O(d) | Few updates, mostly read-heavy data |
+| **Unsorted list of pairs** | O(d) | O(d) to locate key | O(d) | Very small d, simplicity prioritized |
 
-**Hash map không bảo đảm O(1) trường hợp xấu cho mọi đầu vào.** Va chạm băm, phân phối khóa hoặc kiểu cài đặt có thể khiến thao tác chậm; cần dùng **O(1) kỳ vọng** và nêu giả định phù hợp. Cây cân bằng thường có bảo đảm **O(log d)** theo phép so sánh, đổi lại chi phí lưu nút và con trỏ.
+**Hash maps do not guarantee O(1) worst-case for all inputs.** Hash collisions, key distribution, or implementation details can slow operations down; use **O(1) expected** and state appropriate assumptions. Balanced trees typically offer **O(log d)** guarantees under comparisons, in exchange for node and pointer storage overhead.
 
-Mảng tần suất thích hợp nếu **U = 256** cho các mã byte. Nếu U lên tới hàng tỷ nhưng chỉ có vài trăm ID, cấp một mảng độ dài U sẽ lãng phí; nên dùng map hoặc ánh xạ ID về miền liên tục.
+A frequency array fits well when **U = 256** for byte values. If U reaches billions while only a few hundred IDs exist, allocating an array of length U is wasteful; use a map or map IDs to a contiguous range.
 
 ~~~python
 data = [1, 3, 1, 4, 3, 3]
@@ -342,7 +342,7 @@ freq = [0] * universe_size
 
 for item in data:
     if not (0 <= item < universe_size):
-        raise ValueError("ID ngoài miền")
+        raise ValueError("ID out of range")
     freq[item] += 1
 
 assert freq == [0, 2, 0, 3, 1]
@@ -350,38 +350,38 @@ assert sum(freq) == 6
 assert sum(value > 0 for value in freq) == 3
 ~~~
 
-Trong mảng đếm, **các ô count bằng 0 luôn có thể tồn tại** do cấu trúc lưu đủ U vị trí. Đây là một quy ước khác với **map thưa chỉ lưu khóa dương**, nên không thể lấy **len(freq)** làm số loại đã xuất hiện.
+In a counting array, **slots with count 0 can always exist** because the structure allocates all U positions. This is a different convention from a **sparse map storing only positive keys**, so **len(freq)** cannot be taken as the number of distinct kinds observed.
 
-## 10. Chi phí xử lý: phân biệt N và d
+## 10. Processing Cost: Distinguishing N and d
 
-Với hash map và giả định hash/equality có chi phí kỳ vọng O(1):
+With a hash map and assuming expected O(1) hash/equality costs:
 
-| Tác vụ | Chi phí thường gặp |
+| Task | Typical cost |
 | --- | --- |
-| Xây map từ N phần tử | O(N) kỳ vọng |
-| count, add, remove một khóa | O(1) kỳ vọng |
-| Hỏi distinct bằng kích thước map | O(1) |
-| Hỏi total bằng biến duy trì sẵn | O(1) |
-| Tính lại total bằng cộng d số đếm | O(d) |
-| Duyệt mọi khóa phân biệt | O(d) |
-| Sinh tuần tự mọi bản sao bằng elements() | O(N) thời gian, O(1) bộ nhớ trạng thái iterator ngoài dữ liệu gốc |
-| Tạo list của tất cả N bản sao | O(N) thời gian và O(N) bộ nhớ kết quả |
-| Gộp hai map số đếm | Thường O(d₁ + d₂) kỳ vọng |
+| Build map from N elements | O(N) expected |
+| count, add, remove a single key | O(1) expected |
+| Query distinct via map size | O(1) |
+| Query total via maintained variable | O(1) |
+| Recompute total by summing d counts | O(d) |
+| Iterate all distinct keys | O(d) |
+| Yield all copies sequentially via elements() | O(N) time, O(1) iterator state space beyond source data |
+| Build a list of all N copies | O(N) time and O(N) result space |
+| Merge two count maps | Typically O(d₁ + d₂) expected |
 
-Một multiset gồm **một triệu lần "A"** có thể chỉ cần **một mục** trong map, nhưng nếu người dùng yêu cầu **in cả triệu phần tử**, chương trình vẫn phải làm ít nhất một triệu đơn vị công việc. Nén số bản sao bằng bộ đếm giúp tiết kiệm lưu trữ, không xóa được chi phí đầu ra.
+A multiset with **one million copies of "A"** may take only **one entry** in the map, yet if the user asks to **print all one million elements**, the program must still perform at least one million units of work. Compressing copies via a counter saves storage, not output work.
 
-Nếu khóa là chuỗi rất dài hoặc đối tượng có phép hash/so sánh đắt, chi phí tìm kiếm phải tính thêm theo **độ dài/độ phức tạp của khóa**. Ký hiệu O(1) ở đây không có nghĩa mọi phép so sánh khóa đều miễn phí.
+If keys are very long strings or objects with expensive hashing/comparison, lookup cost must also include **key length/complexity**. The O(1) notation here does not mean every key comparison is free.
 
-## 11. Ví dụ: hai dãy có cùng multiset hay không?
+## 11. Example: Do Two Sequences Have the Same Multiset?
 
-Bài toán: hai dãy có phải **hoán vị của nhau**, không xét thứ tự? Đây là bài toán so sánh **số lần xuất hiện**, không chỉ so các tập khóa.
+Problem: are two sequences **permutations of each other**, ignoring order? This is a problem of comparing **occurrence counts**, not merely comparing key sets.
 
 ~~~text
 A = [1, 2, 2, 3]
-B = [2, 3, 2, 1]  -> Cùng multiset.
-C = [1, 2, 3, 3]  -> Khác multiset.
+B = [2, 3, 2, 1]  -> Same multiset.
+C = [1, 2, 3, 3]  -> Different multiset.
 
-set(A) == set(C)  -> True, nhưng A và C khác số đếm.
+set(A) == set(C)  -> True, but A and C have different counts.
 ~~~
 
 ~~~python
@@ -395,11 +395,11 @@ assert same_multiset([1, 2, 2, 3], [2, 3, 2, 1])
 assert not same_multiset([1, 2, 2, 3], [1, 2, 3, 3])
 ~~~
 
-Xây các map từ tổng N phần tử tốn **O(N) kỳ vọng** và bộ nhớ O(d) cho số khóa phân biệt. So bằng cách **sắp xếp hai dãy** cũng có thể đúng, nhưng thường mất O(N log N) thời gian theo mô hình so sánh và yêu cầu các giá trị sắp thứ tự được. Với khóa không hashable hoặc có yêu cầu thứ tự riêng, lựa chọn biểu diễn phải thay đổi tương ứng.
+Building the maps from N total elements takes **O(N) expected** time and O(d) space for distinct keys. Comparing by **sorting both sequences** can also work, though it typically takes O(N log N) time in a comparison model and requires orderable values. With unhashable keys or specific ordering requirements, representation choices must change accordingly.
 
-### Anagram và Unicode
+### Anagrams and Unicode
 
-Đối với hai chuỗi Unicode, **Counter của Python đếm code point**, không tự đếm **ký tự hiển thị (grapheme cluster)**. Khi nghiệp vụ xem hai dạng Unicode tương đương là cùng một ký tự, cần chuẩn hóa trước khi đếm:
+For two Unicode strings, **Python's Counter counts code points**, not automatically **perceived characters (grapheme clusters)**. When domain logic treats two canonically equivalent Unicode forms as the same character, normalize before counting:
 
 ~~~python
 import unicodedata
@@ -414,11 +414,11 @@ def same_code_point_multiset(a, b):
 assert same_code_point_multiset("éa", "ae\u0301")
 ~~~
 
-Đây là quy tắc so **đa tập hợp code point sau NFC**, không phải phép so sánh từ vựng theo tiếng Việt, cũng không tự xử lý mọi cụm grapheme. Nếu yêu cầu thật sự là anagram theo những ký tự người dùng nhận biết, cần dùng thuật toán phân tách grapheme phù hợp rồi đếm từng cụm.
+This rule compares **multisets of code points after NFC**, not Vietnamese lexical collation, nor does it handle every grapheme cluster automatically. If the requirement is truly anagrams by user-perceived characters, use a proper grapheme segmentation algorithm and count each cluster.
 
-## 12. Ví dụ: giỏ hàng và quản lý tồn kho
+## 12. Example: Shopping Cart and Inventory Management
 
-Giả sử tồn kho có **5 áo M**, **2 áo L**, còn đơn hàng cần **3 áo M**, **1 áo L**:
+Suppose inventory has **5 size-M shirts**, **2 size-L shirts**, and an order needs **3 size-M shirts**, **1 size-L shirt**:
 
 ~~~python
 from collections import Counter
@@ -439,33 +439,33 @@ remaining = inventory - order
 assert remaining == Counter({"shirt-M": 2, "shirt-L": 1})
 ~~~
 
-Với các đơn hàng khác nhau, phải chọn đúng phép toán:
+For different orders, pick the right operation:
 
-- **Cộng số đếm** để tính tổng số hàng mà tất cả đơn yêu cầu.
-- **Giao theo min** nếu hỏi mỗi loại hàng có thể ghép được ít nhất bao nhiêu ở cả hai giỏ.
-- **Hiệu cắt về 0** nếu tính phần tồn còn lại **sau khi đã chắc chắn đủ hàng**.
-- **Hợp theo max** nếu hỏi số lượng tối đa của từng loại cần chuẩn bị để đáp ứng **bất kỳ một trong hai đơn**, không phải đáp ứng đồng thời cả hai.
+- **Sum counts** to compute total items requested across all orders.
+- **Intersection by min** if asking how much of each item overlaps across both carts.
+- **Truncated difference at 0** when computing remaining stock **after confirming sufficient supply**.
+- **Union by max** if asking the maximum quantity of each item needed to fulfill **either of two orders**, not both simultaneously.
 
-Trong hệ thống thật, số lượng **âm/0** trong đơn đặt cần được xác thực theo quy tắc nghiệp vụ. Một SKU có số tồn bằng 0 vẫn có thể cần lưu trong danh mục sản phẩm; bảng danh mục SKU **khác** với multiset chuẩn chỉ giữ các khóa còn bản sao.
+In real systems, **negative/zero** quantities in orders must be validated according to business rules. An SKU with 0 stock may still need to be stored in the product catalog; a product SKU catalog **differs** from a canonical multiset that keeps only keys with remaining copies.
 
-**Chú ý vấn đề đồng thời:** khi hai khách hàng cùng đọc số tồn 2 rồi đều đặt 2, nếu không có giao dịch/nguyên tử, hệ thống có thể bán quá số lượng thực. Frequency map tự nó không bảo đảm tính nhất quán cho nhiều luồng hay nhiều máy.
+**Concurrency note:** when two customers simultaneously read stock 2 and both order 2, without transactions/atomicity the system can oversell actual inventory. A frequency map alone does not guarantee consistency across threads or machines.
 
-## 13. Ví dụ: cửa sổ trượt với nhiều nhất k giá trị phân biệt
+## 13. Example: Sliding Window with at Most k Distinct Values
 
-Cho một dãy, tìm **đoạn liên tiếp dài nhất** chứa không quá **k giá trị khác nhau**. Đây là tình huống phải tăng count khi một phần tử vào cửa sổ và giảm count khi phần tử ra khỏi cửa sổ.
+Given a sequence, find the **longest contiguous segment** containing at most **k distinct values**. Here we must increment counts as an element enters the window and decrement counts as an element leaves the window.
 
 ~~~text
 items = [A, B, A, C, C, B], k = 2
 
-[A, B, A] có 2 giá trị phân biệt, độ dài 3.
-[B, A, C] có 3 giá trị phân biệt, không hợp lệ.
-[C, C, B] có 2 giá trị phân biệt, độ dài 3.
+[A, B, A] has 2 distinct values, length 3.
+[B, A, C] has 3 distinct values, invalid.
+[C, C, B] has 2 distinct values, length 3.
 ~~~
 
 ~~~python
 def longest_at_most_k_distinct(items, k):
     if k < 0:
-        raise ValueError("k phải không âm")
+        raise ValueError("k must be non-negative")
 
     counts = {}
     left = 0
@@ -485,7 +485,7 @@ def longest_at_most_k_distinct(items, k):
             best_start = left
             best_end = right + 1
 
-    return best_start, best_end  # Khoảng nửa mở.
+    return best_start, best_end  # Half-open interval.
 
 
 data = ["A", "B", "A", "C", "C", "B"]
@@ -495,18 +495,18 @@ assert end - start == 3
 assert longest_at_most_k_distinct(data, 0) == (0, 0)
 ~~~
 
-**Bất biến:** sau mỗi lượt thu hẹp, map chứa đúng số lần xuất hiện của các mục trong **items[left:right+1]**; các count dương và **len(counts) ≤ k**. Một khóa chỉ còn count 0 phải bị xóa. Nếu không xóa, số khóa đã gặp trong quá khứ có thể tăng dù cửa sổ hiện tại đã hết giá trị đó, khiến điều kiện **len(counts) > k** sai.
+**Invariant:** after each shrinking step, the map holds the exact occurrence counts of items in **items[left:right+1]**; counts are positive and **len(counts) ≤ k**. A key reaching count 0 must be deleted. Otherwise, keys seen in the past accumulate even though the current window no longer contains them, making **len(counts) > k** wrong.
 
-Mỗi phần tử vào cửa sổ một lần và bị đưa ra tối đa một lần. Vì thế tổng thời gian **O(N) kỳ vọng**, bộ nhớ cho map **O(min(d,k+1))** trong quá trình cập nhật nếu có d khóa phân biệt toàn bộ. Kết quả chỉ giữ hai chỉ mục nên không cần sao chép tất cả phần tử của đoạn tốt nhất.
+Each element enters the window once and exits at most once. Thus total time is **O(N) expected**, and map space is **O(min(d,k+1))** during updates if there are d distinct keys overall. The result holds only two indices, avoiding copying all elements of the best segment.
 
-Đây là điểm kết nối với **mảng**: mảng giữ thứ tự và cho phép dùng hai chỉ mục left/right, trong khi map số đếm bổ sung thông tin **bao nhiêu giá trị phân biệt đang nằm trong đoạn**.
+This connects directly to **arrays**: arrays preserve order and allow two indices left/right, while the count map supplies **how many distinct values are currently in the segment**.
 
-## 14. Ví dụ: phần tử phổ biến nhất và top-k
+## 14. Example: Most Frequent Element and Top-k
 
-Sau khi đếm, ta có thể hỏi:
+After counting, we can ask:
 
-- **Mode (mốt):** một giá trị có tần suất lớn nhất.
-- **Top-k frequent:** k giá trị có số lần xuất hiện nhiều nhất.
+- **Mode:** a value with the highest frequency.
+- **Top-k frequent:** the k values with the most occurrences.
 
 ~~~python
 from collections import Counter
@@ -520,44 +520,44 @@ assert top_two[0] == ("bug", 3)
 assert len(top_two) == 2
 ~~~
 
-Sau khi xây map trong O(N) kỳ vọng:
+After building the map in O(N) expected time:
 
-| Nhu cầu | Giải pháp | Chi phí trên d khóa |
+| Need | Solution | Cost over d keys |
 | --- | --- | --- |
-| Một giá trị có count lớn nhất | Quét map, giữ ứng viên tốt nhất | O(d) |
-| Top-k, k nhỏ | Min-heap kích thước k | O(d log k) thường gặp, O(k) bộ nhớ phụ |
-| Sắp xếp toàn bộ khóa theo tần suất | Sort d cặp (key,count) | O(d log d) theo mô hình so sánh |
-| Truy vấn count của khóa cụ thể | Hash map | O(1) kỳ vọng, không cần heap |
+| A single value with max count | Scan map, track best candidate | O(d) |
+| Top-k, small k | Min-heap of size k | O(d log k) typical, O(k) auxiliary space |
+| Sort all keys by frequency | Sort d (key,count) pairs | O(d log d) in comparison model |
+| Query count of a specific key | Hash map | O(1) expected, no heap needed |
 
-Phân biệt **count theo khóa** với **chọn giá trị theo thứ tự ưu tiên**. Map tối ưu hóa cách tìm count(x); heap giúp chọn những giá trị có count lớn nhất khi có nhiều khóa.
+Distinguish **count by key** from **selecting values by priority**. A map optimizes finding count(x); a heap helps pick the highest-count values when there are many keys.
 
-Nếu nhiều mục có tần suất bằng nhau, kết quả top-k cần quy tắc **phá hòa**: theo khóa, thứ tự xuất hiện đầu tiên, ID hoặc quy tắc nghiệp vụ. Không nên mặc định mọi loại map trả ra cùng thứ tự khi tần suất trùng nhau.
+If multiple items tie in frequency, top-k results need a **tie-breaking** rule: by key, first occurrence order, ID, or business rule. Do not assume every map type returns the same order on frequency ties.
 
-## 15. Ví dụ: đa đồ thị có cạnh song song
+## 15. Example: Multigraphs with Parallel Edges
 
-Trong **đa đồ thị** (*multigraph*), giữa cùng một cặp đỉnh có thể có **nhiều cạnh song song**:
+In a **multigraph**, there can be **multiple parallel edges** between the same pair of vertices:
 
 ~~~text
 A --e1--> B
 A --e2--> B
 A --e3--> C
 
-Map đếm số cạnh:
+Edge count map:
     (A, B) -> 2
     (A, C) -> 1
 ~~~
 
-Nếu chỉ cần biết **bao nhiêu cạnh** nối u đến v, có thể dùng một frequency map theo cặp **(u,v)**. Nếu từng cạnh có trọng số, nhãn, thời điểm hoặc định danh riêng, chỉ lưu count sẽ làm mất thông tin; khi ấy cần **danh sách/đối tượng cạnh** hoặc cấu trúc phức hợp.
+If we only need to know **how many edges** connect u to v, we can use a frequency map keyed by **(u,v)**. If each edge has its own weight, label, timestamp, or identifier, storing only a count loses information; in that case, an **edge list/object** or composite structure is needed.
 
-Với đồ thị **không hướng**, cặp (u,v) và (v,u) thường cần được chuẩn hóa thành cùng một khóa; với đồ thị **có hướng**, hai cặp có thể là hai loại cạnh khác nhau. Quy tắc về **self-loop** và cách tính **bậc đỉnh** cũng phải được xác định: trong đồ thị không hướng, một vòng tự nối thường đóng góp 2 vào bậc đỉnh.
+For an **undirected** graph, pairs (u,v) and (v,u) usually need to be normalized into the same key; for a **directed** graph, the two pairs can be two distinct edge types. Rules for **self-loops** and **vertex degree** must also be specified: in an undirected graph, a self-loop typically contributes 2 to vertex degree.
 
-Trong BFS/DFS, **set visited** chỉ cần trả lời “đã thăm chưa”, không cần multiset. Nhưng nếu cần đếm **số cạnh trùng, số lần đi qua hoặc số lần phát sinh sự kiện**, map số đếm có thể là dữ liệu bổ sung phù hợp.
+In BFS/DFS, a **visited set** only needs to answer "visited yet?", not a multiset. However, if we need to count **parallel edges, traversals, or event occurrences**, a count map can be suitable supplementary data.
 
-## 16. Định danh khóa và ngữ nghĩa “giống nhau”
+## 16. Key Identity and the Semantics of "Same"
 
-Multiset không tự quyết định hai giá trị có giống nhau hay không. Việc đếm phụ thuộc **quy tắc tạo khóa**.
+A multiset does not decide on its own whether two values are the same. Counting depends on the **key construction rule**.
 
-### Đếm sự kiện theo ID
+### Counting Events by ID
 
 ~~~python
 from collections import Counter
@@ -573,102 +573,102 @@ assert per_user[101] == 2
 assert per_user[202] == 1
 ~~~
 
-Các dict sự kiện không dùng trực tiếp làm khóa băm được, nhưng **user_id** là khóa ổn định cho câu hỏi “mỗi người mở bao nhiêu lần”. Nếu câu hỏi đổi thành “mỗi cặp (user_id, action) xảy ra bao nhiêu lần”, khóa phải là tuple **(user_id, action)**. Chọn sai khóa dẫn tới **số đếm chính xác về kỹ thuật nhưng sai về nghiệp vụ**.
+Event dicts cannot be used directly as hash keys, whereas **user_id** is a stable key for "how many times did each user open?". If the question changes to "how many times did each (user_id, action) pair occur?", the key must be the tuple **(user_id, action)**. Choosing the wrong key produces **counts that are technically accurate yet business-incorrect**.
 
-### Chuỗi Unicode và chuẩn hóa
+### Unicode Strings and Normalization
 
-Hai chuỗi trông giống “é” có thể được mã hóa khác nhau thành **U+00E9** hoặc **U+0065 U+0301**. Nếu nhiệm vụ cần coi chúng là cùng khóa, phải chọn một cách chuẩn hóa như NFC trước khi thêm và tra cứu. Nếu cần bỏ qua khác biệt hoa/thường thì thêm quy tắc phù hợp; nhưng không được tự ý bỏ dấu/casefold nếu nghiệp vụ cần phân biệt.
+Two strings looking like "é" can be encoded differently as **U+00E9** or **U+0065 U+0301**. If the task needs to treat them as the same key, choose a normalization form like NFC before adding and looking up. If case differences must be ignored, add appropriate folding rules; however, do not strip accents/casefold arbitrarily if the domain needs to distinguish them.
 
-### Khóa thay đổi được
+### Mutable Keys
 
-Hash map yêu cầu hash/equality **ổn định trong khi khóa được lưu**. Thay đổi thuộc tính ảnh hưởng hash có thể khiến khóa không còn tra cứu đúng vị trí. Thường nên dùng **ID, tuple, string hoặc giá trị khóa bất biến** thay vì tham chiếu đến một đối tượng mà thuộc tính định danh có thể đổi.
+Hash maps require hash/equality to stay **stable while the key is stored**. Mutating an attribute affecting the hash can prevent looking up the key in its slot. Usually use **IDs, tuples, strings, or immutable key values** rather than references to objects whose identifying attributes can mutate.
 
-### Số thực và các quy tắc đặc biệt
+### Floating-Point Numbers and Special Rules
 
-Với float, cần hiểu **NaN**, số âm 0 và quy tắc so sánh của ngôn ngữ. Nếu muốn coi hai số “gần bằng” là cùng loại, phải chọn quy tắc **lượng tử hóa** (chẳng hạn chia theo khoảng giá trị) hoặc định danh khác rõ ràng, thay vì mong cơ chế hash của float tự xử lý yêu cầu đó.
+For floats, understand **NaN**, negative zero, and language comparison rules. If two "nearly equal" numbers should belong to the same bucket, choose an explicit **quantization** rule (such as bucketing by value intervals) or another clear identifier, instead of expecting float hashing to handle that requirement.
 
-## 17. Số đếm âm, tràn số và tính đồng thời
+## 17. Negative Counts, Integer Overflow, and Concurrency
 
-### Số đếm âm không thuộc multiset chuẩn
+### Negative Counts Do Not Belong in a Standard Multiset
 
-Một map chênh lệch có thể lưu:
+A delta map can store:
 
 ~~~text
-delta[A] = +3  (thêm ba lần)
-delta[B] = -2  (giảm hai lần)
+delta[A] = +3  (added three times)
+delta[B] = -2  (reduced two times)
 ~~~
 
-Đây là **signed frequency map**, không phải multiset toán học vì bội số của B âm. Nó hữu ích để thống kê biến động, nhưng khi áp dụng vào số tồn thực, cần kiểm tra kết quả không âm theo hợp đồng dữ liệu.
+This is a **signed frequency map**, not a mathematical multiset because B's multiplicity is negative. It is useful for tracking net changes, though when applied to physical stock, non-negativity must be enforced per the data contract.
 
-### Tràn số
+### Integer Overflow
 
-Trong môi trường lưu count bằng số nguyên 32 bit, số lần xuất hiện rất lớn có thể vượt phạm vi kiểu. Python int hỗ trợ số nguyên lớn tùy bộ nhớ, nhưng ở nhiều ngôn ngữ phải chọn **64 bit**, kiểm tra trước phép cộng hoặc dùng số nguyên độ chính xác tùy ý. Nếu số đếm bị tràn về âm, bất biến multiset hỏng và kết quả tài chính/thống kê có thể sai nghiêm trọng.
+In environments storing counts as 32-bit integers, very large occurrence counts can exceed the type range. Python int supports arbitrary-precision integers up to available memory, whereas in many languages you must choose **64-bit**, check before addition, or use arbitrary-precision integers. If a count overflows to negative, the multiset invariant breaks and financial/statistical results can be severely wrong.
 
-### Race condition khi nhiều luồng cùng cập nhật
+### Race Condition Under Concurrent Updates
 
-Thao tác tăng count thường chứa nhiều bước:
+Incrementing a count typically involves multiple steps:
 
 ~~~text
 counts[x] = counts.get(x, 0) + 1
 
-Ban đầu count(A) = 5.
-Luồng 1 đọc 5       Luồng 2 đọc 5
-Luồng 1 tính 6      Luồng 2 tính 6
-Luồng 1 ghi 6       Luồng 2 ghi 6
+Initially count(A) = 5.
+Thread 1 reads 5      Thread 2 reads 5
+Thread 1 computes 6   Thread 2 computes 6
+Thread 1 writes 6     Thread 2 writes 6
 
-Kết quả 6 thay vì 7 -> mất một lượt tăng.
+Result 6 instead of 7 -> lost one increment.
 ~~~
 
-Dictionary/Counter trong bộ nhớ không tự bảo đảm **toàn bộ thao tác đọc–tính–ghi** là một giao dịch nguyên tử. Khi có cập nhật đồng thời, cần cơ chế khóa, thao tác nguyên tử, transaction ở cơ sở dữ liệu hoặc chuyển các sự kiện qua queue tới một bộ xử lý có quyền sở hữu trạng thái.
+In-memory Dictionary/Counter does not automatically make the **entire read–compute–write sequence** an atomic transaction. Under concurrent updates, you need locks, atomic operations, database transactions, or routing events through a queue to a single state-owning processor.
 
-Trong hệ thống phân tán, còn cần xử lý **sự kiện lặp lại, sự kiện đến muộn, idempotency và khả năng thất bại giữa chừng**; frequency map đơn thuần chỉ là cấu trúc lưu kết quả, chưa giải quyết cơ chế xử lý sự kiện.
+In distributed systems, you must also handle **duplicate events, late events, idempotency, and partial failures**; a plain frequency map only stores the result and does not solve event processing semantics.
 
-## 18. Khi dữ liệu lớn: đếm chính xác hay xấp xỉ?
+## 18. Large Data: Exact vs. Approximate Counting?
 
-Một frequency map cần O(d) mục, với d là số khóa phân biệt. Nếu có **N = 10 triệu sự kiện nhưng chỉ d = 100 loại**, map thường nhỏ. Nếu phần lớn các sự kiện có khóa riêng, d gần N và bộ nhớ có thể tăng mạnh.
+A frequency map requires O(d) entries, where d is the number of distinct keys. With **N = 10 million events but only d = 100 types**, the map is usually small. If most events have unique keys, d approaches N and memory can grow sharply.
 
-Một số hướng giải quyết:
+Some approaches:
 
-- **Mảng đếm:** dùng khi miền khóa có thể ánh xạ về một khoảng số nguyên nhỏ và dày.
-- **Đếm theo lô rồi gộp:** mỗi luồng/lô tạo map cục bộ; sau đó cộng các số đếm tương ứng. Cần xác định rõ ranh giới các lô để không bỏ sót hay đếm hai lần.
-- **Đếm trên lưu trữ ngoài RAM:** ghi các cặp khóa–count vào hệ thống lưu trữ hỗ trợ truy vấn/cộng dồn khi d vượt khả năng bộ nhớ.
-- **Cấu trúc xấp xỉ:** Count–Min Sketch và các phương pháp theo dõi heavy hitters dùng bộ nhớ giới hạn để ước lượng tần suất hoặc tìm các khóa nổi bật, chấp nhận sai số theo bảo đảm thuật toán.
+- **Counting array:** use when the key universe maps onto a small, dense integer range.
+- **Batch counting then merge:** each thread/partition builds a local map, then corresponding counts are summed. Batch boundaries must be clear to avoid missing or double-counting events.
+- **Out-of-core counting:** write key–count pairs to storage supporting aggregation queries when d exceeds RAM capacity.
+- **Approximate structures:** Count–Min Sketch and heavy-hitter tracking methods use bounded memory to estimate frequencies or find top keys, trading exactness for algorithmic error bounds.
 
-**Đánh đổi:** multiset/map số đếm chính xác cho count nếu cập nhật đúng và không tràn số. Cấu trúc xấp xỉ không phù hợp với các nghiệp vụ **phải khớp từng đơn vị** như tiền thanh toán, kiểm toán hoặc tồn kho có ràng buộc không âm.
+**Trade-off:** exact multisets/count maps give exact counts if updated properly without overflow. Approximate structures are unsuitable for domains requiring **exact unit-level accuracy** such as billing, auditing, or non-negative inventory constraints.
 
-## 19. Các lỗi điển hình và cách tránh
+## 19. Typical Mistakes and How to Avoid Them
 
-| Lỗi | Vì sao sai? | Cách phòng tránh |
+| Mistake | Why is it wrong? | How to prevent |
 | --- | --- | --- |
-| Chỉ so **set** để kết luận hai dãy là hoán vị | Set mất bội số | So frequency map/Counter |
-| Dùng **len(map)** như tổng bản sao | Len map là số khóa | Duy trì total hoặc sum(counts.values()) |
-| Để khóa count = 0 rồi coi len(map) là distinct | Mục đã hết vẫn được tính | Xóa khóa 0 hoặc chỉ đếm khóa dương |
-| Xóa quá số hiện có làm count âm | Phá bất biến multiset | Kiểm tra trước, phân biệt remove/discard |
-| Nhầm hợp và cộng đa tập hợp | Hợp dùng max, cộng dùng tổng | Viết công thức số đếm rõ ràng |
-| Dùng **Counter.subtract** rồi nghĩ mọi count đều dương | Có thể có 0 và âm | Chuẩn hóa hoặc kiểm tra bất biến |
-| Dùng khóa mutable/unhashable | Tra cứu lỗi hoặc khóa đổi hash | Trích xuất khóa bất biến, nhất quán |
-| Đếm chuỗi không chuẩn hóa dù nghiệp vụ muốn gộp | Hai dạng Unicode thành hai khóa | Định nghĩa quy tắc chuẩn hóa |
-| Tưởng hash map luôn O(1) trong trường hợp xấu | Có thể gặp va chạm | Nêu giả định, cân nhắc cây cân bằng |
-| Tưởng elements() sinh N bản sao mất O(d) | Bản thân đầu ra có N mục | Tính O(N) công việc xuất |
-| Cập nhật count từ nhiều luồng không đồng bộ | Lost update | Dùng khóa/nguyên tử/transaction |
-| Dùng multiset cho dữ liệu bắt buộc có thứ tự | Thông tin vị trí bị mất | Kết hợp list/queue với map hoặc chọn cấu trúc khác |
+| Comparing only **sets** to conclude two sequences are permutations | Sets discard multiplicities | Compare frequency maps/Counters |
+| Using **len(map)** as total copies | Map length is the number of keys | Maintain total or sum(counts.values()) |
+| Leaving count = 0 keys and treating len(map) as distinct | Depleted entries are still counted | Delete count-0 keys or count only positive keys |
+| Removing more than present making count negative | Breaks multiset invariant | Check beforehand, distinguish remove/discard |
+| Confusing multiset union and bag sum | Union uses max, sum uses addition | Write out count formulas explicitly |
+| Using **Counter.subtract** and assuming all counts are positive | Can produce 0 and negative values | Normalize or assert invariants |
+| Using mutable/unhashable keys | Lookup errors or changing key hashes | Extract immutable, consistent keys |
+| Counting unnormalized strings when domain wants merging | Two Unicode forms become two keys | Define normalization rules |
+| Assuming hash map is always O(1) worst-case | Can encounter collisions | State expected assumptions, consider balanced trees |
+| Assuming elements() yielding N copies is O(d) | Output itself has N items | Account for O(N) output work |
+| Updating counts from multiple threads without sync | Lost update | Use locks/atomics/transactions |
+| Using a multiset for data requiring strict order | Positional information is lost | Pair list/queue with map or choose another structure |
 
-## 20. Quy trình thiết kế và kiểm thử
+## 20. Design and Testing Process
 
-Khi bài toán chứa những từ như **“bao nhiêu lần”**, **“phần tử trùng”**, **“đếm theo loại”**, hãy đi theo trình tự:
+When a problem includes phrases like **"how many times"**, **"duplicate elements"**, or **"count by kind"**, follow these steps:
 
-1. **Xác định yêu cầu:** chỉ cần tồn tại hay cần số lần xuất hiện, có cần thứ tự và vị trí không?
-2. **Định nghĩa phần tử/khóa:** ID, chuỗi đã chuẩn hóa, tuple hay đối tượng có bộ so sánh? Hai giá trị nào được coi là bằng nhau?
-3. **Chọn biểu diễn:** miền nhỏ/dày dùng mảng đếm; khóa thưa/đa dạng dùng hash map; cần thứ tự dùng cây cân bằng hoặc cấu trúc phù hợp.
-4. **Chốt bất biến:** count nguyên dương đối với khóa đang lưu; khóa thiếu là 0; total bằng tổng count.
-5. **Thiết kế thao tác:** add/count/remove/discard; xác định cách xử lý xóa quá số hiện có và xóa bản sao cuối.
-6. **Viết đúng phép gộp:** tổng, max, min hoặc hiệu cắt về 0 theo mục đích.
-7. **Phân tích chi phí:** tổng phần tử N, số khóa d, kích thước miền U, chi phí hash/equality và số truy vấn.
-8. **Kiểm tra tải thực tế:** sự phân bố tần suất, khóa rất phổ biến, cập nhật đồng thời, số đếm lớn và vòng đời dữ liệu.
+1. **Identify requirements:** do you only need existence or occurrence counts; are order and positions required?
+2. **Define elements/keys:** ID, normalized string, tuple, or object with a comparator? Which two values count as equal?
+3. **Choose representation:** small/dense universe uses counting array; sparse/diverse keys use hash map; need order uses balanced tree or suitable structure.
+4. **Lock down invariants:** positive integer counts for stored keys; missing keys mean 0; total equals sum of counts.
+5. **Design operations:** add/count/remove/discard; specify handling for removing more than present and removing the last copy.
+6. **Write correct combinations:** sum, max, min, or truncated difference as needed.
+7. **Analyze costs:** total items N, distinct keys d, universe size U, hash/equality costs, and query count.
+8. **Test realistic loads:** frequency skew, hot keys, concurrent updates, large counts, and data lifecycle.
 
-### Kiểm thử dựa trên mô hình tham chiếu
+### Reference-Model Testing
 
-Với quy mô nhỏ, có thể dùng một list để lưu từng lần xuất hiện. Dù thao tác xóa trên list chậm hơn, nó dễ dùng để kiểm tra cài đặt multiset:
+For small scales, a list can store each occurrence. Although list deletion is slower, it is easy to use as a test oracle for a multiset implementation:
 
 ~~~python
 from collections import Counter
@@ -693,20 +693,20 @@ bag.assert_invariants()
 assert Counter(bag.elements()) == Counter(reference)
 ~~~
 
-Để kiểm thử mạnh hơn, sau **mỗi thao tác** nên xác minh: số bản sao của mọi khóa, tổng phần tử, số giá trị phân biệt, việc xóa khóa có count = 0 và tình huống **remove không đủ số lượng** không làm trạng thái thay đổi.
+For stronger tests, verify **after every operation**: copy count for every key, total count, distinct value count, deletion of keys reaching count = 0, and that **insufficient remove** leaves state unchanged.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Với **[A, B, A, C, A, B]**, total và distinct lần lượt bằng bao nhiêu?
-2. Vì sao set **{A, B, C}** không đủ để mô tả đơn hàng gồm **3 A và 2 B**?
-3. Tại sao nên xóa khóa khỏi frequency map khi count của nó về 0?
-4. Cho A = {a×2, b×1}, B = {a×1, c×2}. Hãy tính **cộng, hợp, giao và hiệu**.
-5. **Counter.subtract** khác **Counter trừ bằng dấu -** ra sao khi kết quả có count âm?
-6. Khi miền ID chỉ gồm các byte 0..255, vì sao một mảng 256 bộ đếm có thể phù hợp hơn hash map?
-7. Vì sao truy vấn count trong hash map được gọi là O(1) **kỳ vọng**?
-8. Trong cửa sổ trượt, không xóa khóa khi count về 0 sẽ gây sai ở điều kiện nào?
-9. Vì sao xuất một triệu lần giá trị A phải cần ít nhất O(1.000.000) thời gian dù map có một khóa?
-10. Khi nào nên dùng heap để khai thác frequency map?
-11. Nếu hai luồng cùng tăng count từ 5, không đồng bộ có thể xảy ra kết quả nào?
+1. For **[A, B, A, C, A, B]**, what are total and distinct respectively?
+2. Why is the set **{A, B, C}** insufficient to describe an order of **3 A and 2 B**?
+3. Why should a key be removed from a frequency map when its count reaches 0?
+4. Given A = {a×2, b×1}, B = {a×1, c×2}. Compute **sum, union, intersection, and difference**.
+5. How does **Counter.subtract** differ from **Counter subtraction with -** when results would be negative?
+6. When the ID universe consists only of bytes 0..255, why can an array of 256 counters be preferable to a hash map?
+7. Why is a count query in a hash map called O(1) **expected**?
+8. In a sliding window, not deleting a key when its count hits 0 breaks which condition?
+9. Why must outputting one million copies of value A take at least O(1,000,000) time even if the map has only one key?
+10. When should a heap be used alongside a frequency map?
+11. If two threads concurrently increment a count from 5 without synchronization, what outcome can occur?
 
-**Ghi nhớ:** đa tập hợp giữ **bội số**, không giữ **thứ tự**. Frequency map biểu diễn nó bằng **khóa → số nguyên dương**, với các bất biến **không lưu khóa 0**, **tổng số đếm bằng tổng số phần tử**, và **số khóa bằng số giá trị phân biệt**. Dùng mảng đếm khi miền nhỏ, hash map khi khóa đa dạng và cần thao tác kỳ vọng O(1), hoặc cây cân bằng khi cần duyệt theo thứ tự. Mọi phép thêm, xóa và kết hợp phải nhất quán với số đếm; nhờ đó bài toán kiểm kho, đối chiếu dãy, cửa sổ trượt, thống kê và đồ thị được giải chính xác, dễ phân tích và dễ kiểm thử.
+**Remember:** a multiset preserves **multiplicity**, not **order**. A frequency map represents it as **key → positive integer**, with invariants **no zero-count keys stored**, **sum of counts equals total elements**, and **key count equals distinct values**. Use a counting array for small universes, a hash map for diverse keys needing expected O(1) operations, or a balanced tree when ordered iteration is needed. Every insertion, deletion, and combination must stay consistent with counts; thus inventory checks, sequence matching, sliding windows, statistics, and graph problems can be solved accurately, analyzed cleanly, and tested thoroughly.

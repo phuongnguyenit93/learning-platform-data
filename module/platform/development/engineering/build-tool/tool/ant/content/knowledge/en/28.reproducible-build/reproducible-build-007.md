@@ -1,71 +1,71 @@
-# Xác minh hai build bằng checksum và so sánh nội dung sản phẩm với Apache Ant
+# Verifying Two Builds Using Checksums and Artifact Content Comparison in Apache Ant
 
-## 1. Vì sao phải so sánh sản phẩm của hai lần build?
+## 1. Why Compare Artifacts from Two Builds?
 
-Một dự án có thể chạy `ant dist` thành công hai lần nhưng tạo ra hai tệp JAR khác nhau. Thông báo `BUILD SUCCESSFUL` chỉ xác nhận các tác vụ Ant hoàn tất; nó **không chứng minh** rằng các byte đầu ra giống nhau.
+A project can run `ant dist` successfully twice yet produce two different JAR files. The `BUILD SUCCESSFUL` message only confirms that the Ant tasks finished; it **does not prove** that the output bytes are identical.
 
-Trong chủ đề **Build tái lập (reproducible build)**, câu hỏi quan trọng là:
+In the topic of **Reproducible Builds**, the central question is:
 
-> Với cùng mã nguồn, cùng đầu vào và cùng bộ công cụ đã kiểm soát, hai lần build độc lập có tạo ra cùng một tập sản phẩm và cùng nội dung byte hay không?
+> Given the same source code, the same inputs, and the same controlled toolchain, do two independent builds produce the exact same set of artifacts and identical byte contents?
 
-Ta cần kiểm tra ở hai cấp:
+We need to check at two levels:
 
-1. **Cấp sản phẩm:** Danh sách đường dẫn tương đối, số lượng tệp và giá trị băm SHA-256 của từng tệp đầu ra có trùng nhau không?
-2. **Cấp nội dung bên trong:** Nếu một JAR/ZIP có checksum khác nhau, những entry nào bên trong thật sự thay đổi? Hay chỉ metadata của gói nén (thời gian, thứ tự entry, cách nén, quyền tệp) khác nhau?
+1. **Artifact level:** Do the list of relative paths, file count, and SHA-256 hash of each output file match?
+2. **Internal content level:** If a JAR/ZIP has a different checksum, which internal entries actually changed? Or did only archive metadata (timestamps, entry ordering, compression, file permissions) differ?
 
-Ví dụ, hai bản `dist/demo.jar` có thể chạy giống nhau nhưng khác byte vì mốc thời gian lưu trong ZIP. Ngược lại, hai bản JAR có cùng tên tệp không có nghĩa là lớp `.class`, tài nguyên hoặc manifest bên trong giống nhau.
+For instance, two builds of `dist/demo.jar` may run identically yet differ in bytes due to timestamps stored in the ZIP. Conversely, two JARs sharing the same filename do not necessarily contain identical `.class` files, resources, or manifests.
 
-### Tiêu chí và giới hạn của phép xác minh
+### Verification Criteria and Limitations
 
-| Phép kiểm tra | Điều có thể kết luận | Điều chưa thể kết luận |
+| Check | What Can Be Concluded | What Cannot Yet Be Concluded |
 | --- | --- | --- |
-| Hai tác vụ `ant dist` đều thành công | Cả hai lượt build hoàn tất | Sản phẩm giống nhau |
-| Hai tệp có cùng kích thước | Số byte bằng nhau | Nội dung byte bằng nhau |
-| SHA-256 của cùng một tệp bằng nhau | Có cơ sở rất mạnh để coi nội dung byte giống hệt nhau | Toàn bộ tập sản phẩm hoặc hành vi ứng dụng đều giống nhau |
-| Danh sách đường dẫn và SHA-256 của **mọi** sản phẩm bằng nhau | Tập tệp được so sánh có nội dung byte giống nhau | Quyền thực thi, liên kết tượng trưng, thư mục rỗng hoặc môi trường chạy giống nhau |
-| Giải nén hai JAR, các entry có nội dung giống nhau | Payload đã giải nén giống nhau | Byte của hai tệp JAR gốc giống nhau |
+| Both `ant dist` runs succeed | Both build runs completed | Artifacts are identical |
+| Two files have the same size | Byte counts match | Byte contents match |
+| SHA-256 of the same file matches | Very strong basis to treat byte contents as identical | Entire artifact set or application behavior is identical |
+| Relative path lists and SHA-256 of **all** artifacts match | The compared file set has identical byte contents | Executable permissions, symlinks, empty directories, or runtime environments match |
+| Extracting two JARs yields identical entry contents | Extracted payloads match | Raw bytes of the two original JAR files match |
 
-SHA-256 là hàm băm mật mã tạo chuỗi 256 bit. Xác suất va chạm ngẫu nhiên rất nhỏ, nên phù hợp để xác minh sản phẩm build. Tuy vậy, nếu cần xác nhận **trực tiếp** từng byte, có thể kết hợp `cmp`/so sánh nhị phân; checksum không thay thế việc kiểm soát nguồn gốc đầu vào, kiểm thử hay xác minh chữ ký phát hành.
+SHA-256 is a cryptographic hash function producing a 256-bit digest. The probability of accidental collision is negligible, making it suitable for verifying build artifacts. Even so, if **direct** byte-by-byte confirmation is needed, you can pair it with `cmp`/binary comparison; checksums do not replace controlling input provenance, testing, or verifying release signatures.
 
-## 2. Xác định ranh giới đầu vào và đầu ra
+## 2. Defining Input and Output Boundaries
 
-Để phép so sánh có ý nghĩa, trước tiên cần biết chính xác Ant sẽ tạo gì và điều gì có thể tác động đến kết quả.
+For a comparison to be meaningful, you first need to know exactly what Ant produces and what can influence the output.
 
 ~~~text
-                         ĐẦU VÀO ĐÃ KIỂM SOÁT
-  mã nguồn + resources + build.xml + dependency + JDK + Ant
-                               |
-                               v
-                       ant clean dist
-                               |
-                               v
-                    dist/ (sản phẩm cần đo)
-                               |
-                      lưu snapshot độc lập
-                               |
-               +---------------+---------------+
-               |                               |
-          run-1/dist                        run-2/dist
-               |                               |
-               +------- tập tệp + SHA-256 ------+
-                               |
-                       so sánh, phân tích
+                          CONTROLLED INPUTS
+  source code + resources + build.xml + dependencies + JDK + Ant
+                                  |
+                                  v
+                           ant clean dist
+                                  |
+                                  v
+                       dist/ (artifacts to measure)
+                                  |
+                       save independent snapshots
+                                  |
+                  +---------------+---------------+
+                  |                               |
+             run-1/dist                      run-2/dist
+                  |                               |
+                  +----- file set + SHA-256 ------+
+                                  |
+                         compare, analyze
 ~~~
 
-Những thông tin nên cố định và ghi lại trước hai lượt:
+Details to pin and record before both runs:
 
-- **Mã nguồn và tài nguyên:** cùng commit hoặc cùng cây nguồn; không sửa file giữa các lượt.
-- **Cấu hình Ant:** cùng `build.xml`, file `.properties` và các tham số `-D...`; xác định rõ target xuất bản, chẳng hạn `dist` hoặc `package`.
-- **Toolchain:** cùng phiên bản Ant, Java/JDK, trình biên dịch và các công cụ được gọi bởi `<exec>`.
-- **Dependency:** cùng phiên bản, đúng nội dung JAR phụ thuộc; tốt nhất khóa phiên bản và kiểm tra checksum của dependency đầu vào. Thay đổi artifact bên ngoài có thể làm thay đổi kết quả dù mã nguồn không đổi.
-- **Môi trường:** thống nhất locale, timezone, charset, biến môi trường có ảnh hưởng, đường dẫn, hệ điều hành và quyền tệp ở lượt kiểm cơ sở.
-- **Phạm vi đầu ra:** chỉ so sánh sản phẩm dự định giao hoặc triển khai, ví dụ toàn bộ `dist/`. Không vô tình đưa log chạy, thư mục snapshot hoặc file checksum sinh thêm vào cùng phạm vi so sánh.
+- **Source code and resources:** same commit or identical source tree; do not modify files between runs.
+- **Ant configuration:** same `build.xml`, `.properties` files, and `-D...` arguments; explicitly designate the publishing target, such as `dist` or `package`.
+- **Toolchain:** same versions of Ant, Java/JDK, compiler, and any tools invoked via `<exec>`.
+- **Dependencies:** same versions and exact dependent JAR contents; ideally pin versions and verify input dependency checksums. External artifact changes can alter outputs even when source code is untouched.
+- **Environment:** align locale, timezone, charset, relevant environment variables, paths, OS, and file permissions in baseline checks.
+- **Output scope:** compare only artifacts intended for delivery or deployment, such as all of `dist/`. Do not accidentally include run logs, snapshot directories, or extra generated checksum files inside the comparison scope.
 
-Nên bắt đầu bằng **hai lượt clean build liên tiếp trên cùng máy**, sau đó mới tăng độ khó bằng hai thư mục checkout, hai runner CI hoặc hai máy độc lập. Việc cùng checksum trên một máy là bằng chứng cho tình huống đã thử, chưa tự động chứng minh tái lập trên mọi môi trường.
+Start with **two consecutive clean builds on the same machine**, then escalate to two checkout directories, two CI runners, or two independent machines. Matching checksums on one machine provide evidence for the tested scenario, not automatic proof of cross-environment reproducibility.
 
-## 3. Dự án Ant mẫu để thực hành
+## 3. Sample Ant Project for Practice
 
-Giả sử một dự án Java nhỏ có cấu trúc:
+Consider a small Java project with this layout:
 
 ~~~text
 ant-demo/
@@ -129,9 +129,9 @@ public class Hello {
 </project>
 ~~~
 
-Ví dụ dùng **JDK 17 trở lên** và Ant hỗ trợ thuộc tính `release` của tác vụ `javac` (Ant 1.9.8 trở lên; nên dùng Ant 1.10.x). `includeantruntime="false"` tránh tự động trộn thư viện runtime của Ant vào classpath biên dịch. `encoding="UTF-8"` quy định mã hóa nguồn. Tác vụ `jar` đóng gói tệp `.class`, nhưng cấu hình mẫu **chưa bảo đảm JAR tái lập tuyệt đối**: metadata thời gian của các entry vẫn cần được kiểm tra.
+This example uses **JDK 17 or later** and an Ant version supporting the `release` attribute on `javac` (Ant 1.9.8 or later; Ant 1.10.x is recommended). `includeantruntime="false"` avoids automatically mixing Ant runtime libraries into the compile classpath. `encoding="UTF-8"` specifies source encoding. The `jar` task packages `.class` files, but this sample configuration **does not yet guarantee a strictly reproducible JAR**: entry timestamp metadata still needs to be checked.
 
-Đứng trong thư mục `ant-demo` và ghi nhận:
+From inside `ant-demo`, record:
 
 ~~~bash
 ant -version
@@ -139,15 +139,15 @@ java -version
 ant -p
 ~~~
 
-Nếu dùng Git, có thể lưu thêm `git rev-parse HEAD` và tình trạng thay đổi của cây làm việc. Lệnh `ant -p` giúp xem target được công khai; trong dự án thực tế hãy thay `dist` bằng target tạo sản phẩm tương ứng.
+If using Git, also record `git rev-parse HEAD` and working tree status. `ant -p` lists exposed targets; in real projects, substitute `dist` with your corresponding packaging target.
 
-## 4. Chạy hai clean build và lưu hai snapshot
+## 4. Running Two Clean Builds and Saving Two Snapshots
 
-Điểm cốt lõi là **mỗi lần đều dọn đầu ra cũ**, rồi sao chép sản phẩm đi trước khi lần tiếp theo chạy `clean`. Không so sánh một lần build sạch với một lần build tăng dần: khi đó cache hoặc tệp cũ có thể che giấu vấn đề.
+The key is to **clean old outputs every time**, then copy the artifacts out before the next run executes `clean`. Never compare a clean build against an incremental build: caches or leftover files can mask issues.
 
-### Cách A — Bash (Linux hoặc macOS)
+### Method A — Bash (Linux or macOS)
 
-Chạy từ thư mục có `build.xml`:
+Run from the directory containing `build.xml`:
 
 ~~~bash
 set -euo pipefail
@@ -166,7 +166,7 @@ ant clean dist
 cp -R dist "$evidence/run-2"
 ~~~
 
-Sau đó có hai cây sản phẩm độc lập:
+This yields two independent artifact trees:
 
 ~~~text
 ant-build-evidence/
@@ -176,9 +176,9 @@ ant-build-evidence/
     └── demo.jar
 ~~~
 
-Lưu ý: `ant clean` chỉ an toàn khi target `clean` của dự án thực sự giới hạn trong đầu ra build. Hãy biết target sẽ xóa những gì; trong ví dụ này nó chỉ xóa `build/` và `dist/`. Thư mục `ant-build-evidence` nằm **ngoài** hai thư mục đó, tránh bị xóa hoặc lọt vào sản phẩm của lượt build thứ hai.
+Note: `ant clean` is safe only when the project's `clean` target is strictly scoped to build outputs. Know what the target deletes; here it only deletes `build/` and `dist/`. The `ant-build-evidence` directory sits **outside** both directories so it is neither deleted nor swept into the second build's outputs.
 
-### Cách B — PowerShell (Windows)
+### Method B — PowerShell (Windows)
 
 ~~~powershell
 $project = (Get-Location).Path
@@ -200,30 +200,30 @@ if ($LASTEXITCODE -ne 0) { throw "Build 2 thất bại" }
 Copy-Item -LiteralPath (Join-Path $project "dist") -Destination $run2 -Recurse
 ~~~
 
-Với dự án có nhiều tệp xuất bản, hãy sao chép **toàn bộ cây đầu ra**, không chỉ tệp JAR chính. Nếu một lượt thiếu tài nguyên, script so sánh tập tệp ở phần sau sẽ phát hiện.
+For projects with multiple published files, copy the **entire output tree**, not just the main JAR. If one run omits a resource, the file-set comparison script below will catch it.
 
-## 5. Đối chiếu checksum của một sản phẩm
+## 5. Comparing Checksums of a Single Artifact
 
-Với hai snapshot đã lưu, tính SHA-256 độc lập:
+With both snapshots saved, compute SHA-256 independently:
 
 ~~~bash
-# Linux (thường có sha256sum)
+# Linux (typically has sha256sum)
 sha256sum ../ant-build-evidence/run-1/demo.jar
 sha256sum ../ant-build-evidence/run-2/demo.jar
 
-# macOS (có sẵn shasum)
+# macOS (includes shasum)
 shasum -a 256 ../ant-build-evidence/run-1/demo.jar
 shasum -a 256 ../ant-build-evidence/run-2/demo.jar
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 Get-FileHash ../ant-build-evidence/run-1/demo.jar -Algorithm SHA256
 Get-FileHash ../ant-build-evidence/run-2/demo.jar -Algorithm SHA256
 ~~~
 
-Lưu ý **so sánh cột digest**, không so sánh cả dòng in ra: đường dẫn `run-1` và `run-2` vốn khác nhau. Ví dụ minh họa:
+Be sure to **compare the digest column**, not the entire printed line: the `run-1` and `run-2` paths naturally differ. Illustrative example:
 
 ~~~text
 run-1/demo.jar   SHA-256 = 0123...abcd
@@ -233,11 +233,11 @@ run-1/demo.jar   SHA-256 = 0123...abcd
 run-2/demo.jar   SHA-256 = 89ab...ef01   => DIFFERENT
 ~~~
 
-Các chuỗi viết rút gọn phía trên chỉ để giải thích; checksum thật phải có đủ **64 ký tự hexadecimal**. Khi ghi biên bản hoặc kiểm tra tự động, luôn lưu nguyên giá trị, tuyệt đối không so sánh chỉ vài ký tự đầu.
+The abbreviated strings above are for explanation only; real checksums must have all **64 hexadecimal characters**. When logging reports or performing automated checks, always store the full value and never compare only the first few characters.
 
-### Dùng chính tác vụ `<checksum>` của Ant
+### Using Ant's Built-in `<checksum>` Task
 
-Target `checksum` trong `build.xml` mẫu đã cấu hình:
+The `checksum` target in the sample `build.xml` is configured as:
 
 ~~~xml
 <checksum file="${dist.dir}/demo.jar"
@@ -246,23 +246,23 @@ Target `checksum` trong `build.xml` mẫu đã cấu hình:
 <echo message="demo.jar SHA-256: ${demo.sha256}"/>
 ~~~
 
-Chạy `ant clean checksum` cho **từng** lượt build và lưu digest cùng snapshot. Ant có thể tạo hoặc xác nhận checksum, nhưng muốn chứng minh tính tái lập thì phải đối chiếu **hai kết quả độc lập**. Không được chỉ chạy target checksum một lần rồi kết luận.
+Run `ant clean checksum` for **each** build and save the digest with the snapshot. Ant can generate or verify checksums, but proving reproducibility requires comparing **two independent results**. Do not run the `checksum` target once and draw a conclusion.
 
-## 6. So sánh toàn bộ cây sản phẩm: đường dẫn + SHA-256
+## 6. Comparing the Entire Artifact Tree: Relative Paths + SHA-256
 
-Một tệp `demo.jar` khớp vẫn chưa đủ nếu `dist/` còn chứa `config.properties`, tài liệu, script hay JAR khác. Chuẩn đối chiếu hữu ích là một **manifest**: ánh xạ giữa đường dẫn tương đối và checksum đầy đủ của mỗi tệp.
+A matching `demo.jar` is not enough if `dist/` also contains `config.properties`, documentation, scripts, or other JARs. A useful comparison baseline is a **manifest**: a mapping from relative paths to the full checksum of every file.
 
-Ví dụ:
+Example:
 
 ~~~text
-app.jar               2c... (SHA-256 đầy đủ)
-config/app.properties 8f... (SHA-256 đầy đủ)
-scripts/start.sh       71... (SHA-256 đầy đủ)
+app.jar               2c... (full SHA-256)
+config/app.properties 8f... (full SHA-256)
+scripts/start.sh       71... (full SHA-256)
 ~~~
 
-Tên tệp phải khớp vì `app.jar` và `old/app.jar` không phải cùng vị trí trong bản phát hành. Sắp xếp tên tệp để kết quả ổn định, rồi so sánh cả **tập tên** lẫn **digest**.
+Filenames must match because `app.jar` and `old/app.jar` are not in the same release location. Sort filenames for deterministic output, then compare both the **set of names** and the **digests**.
 
-Lưu đoạn sau thành `compare_artifacts.py` (đây là script minh họa dùng Python 3, có thể chạy trên Linux, macOS hoặc Windows):
+Save the following as `compare_artifacts.py` (this is an illustrative Python 3 script that runs on Linux, macOS, or Windows):
 
 ~~~python
 from hashlib import sha256
@@ -335,30 +335,30 @@ if __name__ == "__main__":
     sys.exit(main())
 ~~~
 
-Chạy (trên Windows có thể dùng `py -3` thay `python3`):
+Run (on Windows you can use `py -3` instead of `python3`):
 
 ~~~bash
 python3 compare_artifacts.py +  ../ant-build-evidence/run-1 +  ../ant-build-evidence/run-2
 ~~~
 
-Script sử dụng ba mã thoát:
+The script uses three exit codes:
 
-| Exit code | Ý nghĩa | Cách dùng trong CI |
+| Exit Code | Meaning | Usage in CI |
 | --- | --- | --- |
-| `0` | Danh sách tệp và SHA-256 đều khớp | Cho phép bước tiếp theo |
-| `1` | Thiếu/thừa tệp hoặc checksum khác | Đánh dấu kiểm tra tái lập thất bại |
-| `2` | Sai đầu vào, thư mục rỗng/không tồn tại hoặc lỗi đọc | Sửa cấu hình thí nghiệm |
+| `0` | File list and SHA-256 hashes all match | Allow next step |
+| `1` | Missing/extra files or checksum mismatch | Mark reproducibility check as failed |
+| `2` | Invalid arguments, empty/missing directory, or read error | Fix experiment configuration |
 
-Script đọc từng khối 1 MiB để không nạp cả JAR lớn vào RAM. Nó chủ ý từ chối symbolic link thay vì âm thầm coi đích liên kết là tệp thường. Nếu sản phẩm có symlink, quyền thực thi, thuộc tính đặc biệt hoặc thư mục rỗng mang ý nghĩa triển khai, phải mở rộng manifest để so sánh những yếu tố đó.
+The script reads in 1 MiB chunks to avoid loading large JARs entirely into RAM. It intentionally rejects symbolic links instead of silently treating symlink targets as regular files. If artifacts include symlinks, execute bits, special attributes, or deployment-significant empty directories, extend the manifest to compare those factors too.
 
-**Ví dụ diễn giải kết quả**:
+**Example result interpretation**:
 
 ~~~text
-MATCH       demo.jar  SHA256=<64-ký-tự-giống-nhau>
+MATCH       demo.jar  SHA256=<64-matching-characters>
 RESULT: PASS - 1 tệp giống nhau theo SHA-256
 ~~~
 
-hoặc:
+or:
 
 ~~~text
 DIFFERENT   demo.jar
@@ -367,32 +367,32 @@ DIFFERENT   demo.jar
 RESULT: FAIL - Tập sản phẩm hoặc nội dung byte khác nhau
 ~~~
 
-Từ đây mới xác định **vì sao** một sản phẩm khác nhau, thay vì đoán lỗi ở mã nguồn.
+From here, determine **why** an artifact differs rather than guessing bugs in the source code.
 
-## 7. Khi JAR có checksum khác: so sánh nội dung bên trong
+## 7. When JARs Have Different Checksums: Comparing Internal Contents
 
-JAR là một dạng ZIP. Cần tách bạch hai phép so sánh:
+A JAR is a form of ZIP. Separate two comparisons:
 
-- **Toàn tệp JAR:** checksum khác nghĩa là có ít nhất một khác biệt ở dạng byte của archive.
-- **Payload đã giải nén:** các file `.class`, `META-INF/MANIFEST.MF` và resource bên trong có thể vẫn bằng nhau; khác biệt nằm ở metadata hoặc cách đóng gói.
+- **Whole JAR file:** differing checksums mean at least one byte-level difference in the archive.
+- **Extracted payload:** internal `.class` files, `META-INF/MANIFEST.MF`, and resources may still match; the difference lies in metadata or packaging.
 
-### Bước 1 — Liệt kê entry
+### Step 1 — List Entries
 
 ~~~bash
 jar tf ../ant-build-evidence/run-1/demo.jar
 jar tf ../ant-build-evidence/run-2/demo.jar
 ~~~
 
-`jar tf` hiển thị tên entry và thứ tự; nó hữu ích để phát hiện tệp thiếu/thừa, nhưng **chưa** cho biết entry nào đổi byte. Nếu có công cụ `unzip`, dùng:
+`jar tf` prints entry names and ordering; it is useful for spotting missing/extra files, though it does **not** show which entry changed bytes. If `unzip` is available, use:
 
 ~~~bash
 unzip -lv ../ant-build-evidence/run-1/demo.jar
 unzip -lv ../ant-build-evidence/run-2/demo.jar
 ~~~
 
-Danh sách chi tiết giúp quan sát kích thước, thời gian và phương pháp nén (các cột cụ thể tùy bản `unzip`). Metadata archive có thể khác ngay cả khi byte nội dung của từng entry trùng.
+The verbose listing shows sizes, timestamps, and compression methods (exact columns vary by `unzip` version). Archive metadata can differ even when the content bytes of every entry match.
 
-### Bước 2 — Giải nén sang hai thư mục mới, rồi so sánh hash
+### Step 2 — Extract to Two Fresh Directories, Then Compare Hashes
 
 ~~~bash
 mkdir -p ../ant-build-evidence/unpacked-1
@@ -404,19 +404,19 @@ mkdir -p ../ant-build-evidence/unpacked-2
 python3 compare_artifacts.py +  ../ant-build-evidence/unpacked-1 +  ../ant-build-evidence/unpacked-2
 ~~~
 
-Đây là thao tác dành cho artifact **đáng tin cậy** do chính pipeline tạo ra; không giải nén archive không rõ nguồn gốc vào thư mục quan trọng.
+This procedure is meant for **trusted** artifacts produced by your own pipeline; do not extract untrusted archives into sensitive directories.
 
-**Ba tình huống cần phân biệt:**
+**Three scenarios to distinguish:**
 
-1. **JAR hash khác, hash mọi entry sau giải nén giống:** dữ liệu logic trong entry giống nhau; cần kiểm tra timestamp của entry, thứ tự entry, phương pháp/mức nén, thuộc tính ZIP, extra field hoặc metadata archive.
-2. **Một entry `.class` khác:** kiểm tra JDK/`javac`, annotation processor, thứ tự đầu vào, mã nguồn sinh, đường dẫn tuyệt đối, hằng số sinh từ thời gian hoặc tham số compiler.
-3. **`META-INF/MANIFEST.MF` hay resource khác:** kiểm tra thuộc tính build-time, version tự tăng, đường dẫn máy, giá trị môi trường, charset/line ending, file cấu hình được lọc bằng biến Ant.
+1. **JAR hashes differ, all extracted entry hashes match:** logical data in the entries matches; inspect entry timestamps, entry ordering, compression method/level, ZIP attributes, extra fields, or archive metadata.
+2. **A `.class` entry differs:** inspect JDK/`javac`, annotation processors, input ordering, generated code, absolute paths, time-derived constants, or compiler flags.
+3. **`META-INF/MANIFEST.MF` or a resource differs:** inspect build-time attributes, auto-incrementing versions, host paths, environment values, charset/line endings, or config files filtered with Ant properties.
 
-Nếu hai JAR có nội dung giải nén giống nhau nhưng byte JAR khác, không nên gọi đó là **bit-for-bit reproducible**. Bản phát hành được vận chuyển là tệp JAR nguyên vẹn, bao gồm cả metadata gói nén.
+If two JARs have identical extracted contents yet different JAR bytes, do not call them **bit-for-bit reproducible**. What gets shipped in a release is the intact JAR file, including its packaging metadata.
 
-### Bước 3 — Khoanh vùng nguyên nhân ở build script
+### Step 3 — Isolate the Cause in the Build Script
 
-Ví dụ một cấu hình có tính không xác định:
+Example of a non-deterministic configuration:
 
 ~~~xml
 <tstamp/>
@@ -429,60 +429,60 @@ Ví dụ một cấu hình có tính không xác định:
 </jar>
 ~~~
 
-`<tstamp>` tạo giá trị dựa trên đồng hồ máy. Nếu hai lượt chạy khác thời điểm, manifest và SHA-256 có thể đổi dù mã nguồn không thay đổi. Trong pipeline cần tái lập, hãy **loại bỏ dữ liệu thay đổi theo thời gian** khỏi sản phẩm, hoặc thay bằng giá trị cố định được suy ra từ đầu vào đã được định nghĩa rõ, chẳng hạn timestamp phát hành chuẩn hóa.
+`<tstamp>` generates values from the host clock. If two runs occur at different times, the manifest and SHA-256 can change even when source code is unchanged. In pipelines requiring reproducibility, **remove time-varying data** from the artifact, or replace it with a deterministic value derived from well-defined inputs, such as a standardized release timestamp.
 
-Ngay cả khi manifest không có `Build-Time`, tệp `.class` được tạo mới vẫn có thể mang thời gian sửa đổi mới trên filesystem; khi đóng gói ZIP/JAR, thời gian của entry có thể đi vào archive. Cần xem cấu hình Ant/ZIP thực tế để chuẩn hóa timestamp và thứ tự entry ở khâu đóng gói. Không giả định việc `clean` tự làm cho archive có metadata xác định.
+Even without `Build-Time` in the manifest, newly compiled `.class` files still get fresh filesystem modification times; during ZIP/JAR packaging, entry timestamps can enter the archive. Inspect your actual Ant/ZIP configuration to normalize entry timestamps and ordering at packaging time. Do not assume `clean` automatically makes archive metadata deterministic.
 
-## 8. Bảng chẩn đoán các khác biệt thường gặp
+## 8. Diagnostic Table for Common Discrepancies
 
-| Dấu hiệu sau hai lần build | Nguyên nhân khả dĩ | Hướng điều tra/sửa |
+| Observation After Two Builds | Likely Cause | Investigation/Fix Direction |
 | --- | --- | --- |
-| Cùng tập tên file, JAR hash khác; giải nén ra file giống nhau | Timestamp ZIP, thứ tự entry, phương pháp nén, quyền/extra field | Quan sát `unzip -lv` và công cụ đóng gói; chuẩn hóa metadata trước phát hành |
-| `MANIFEST.MF` khác | `<tstamp>`, `Build-Time`, version tự động, đường dẫn máy | Bỏ dữ liệu biến thiên hoặc sinh từ nguồn cố định |
-| File `.class` khác | Khác JDK/compiler, generated source, annotation processor, thứ tự đầu vào | Ghi lại `java -version`, khóa phiên bản processor, kiểm tra class bằng `javap -v` |
-| File properties, YAML, JSON khác | Lọc biến môi trường, charset, locale, thứ tự sinh dữ liệu | Định nghĩa encoding, sắp xếp đầu vào, bỏ thông tin máy |
-| Một run thiếu/thừa tệp | Target không tạo đủ output, file cũ còn lại, điều kiện môi trường | Kiểm tra `clean`, dependency giữa target và điều kiện `if/unless` |
-| Chỉ máy A và B cho kết quả khác | Khác OS/JDK/Ant/timezone/line ending, dependency ngoài | So sánh toolchain, biến môi trường và đầu vào đầu cuối |
-| SHA khớp nhưng file không chạy trên máy khác | Khác runtime hoặc thành phần triển khai không được đóng gói | Kiểm tra dependency/runtime và phép thử chạy riêng |
+| Same filenames, different JAR hash; extracted files match | ZIP timestamps, entry order, compression method, permissions/extra fields | Inspect `unzip -lv` and packaging tool; normalize metadata before release |
+| `MANIFEST.MF` differs | `<tstamp>`, `Build-Time`, auto-incrementing version, host paths | Remove variable data or derive from fixed inputs |
+| `.class` file differs | Different JDK/compiler, generated sources, annotation processor, input ordering | Record `java -version`, pin processor versions, inspect class via `javap -v` |
+| Properties, YAML, or JSON files differ | Environment variable filtering, charset, locale, data generation order | Define encoding, sort inputs, remove host info |
+| One run has missing/extra files | Target fails to produce full output, stale leftover files, environment conditions | Check `clean`, target dependencies, and `if/unless` conditions |
+| Only machine A and B differ | Different OS/JDK/Ant/timezone/line endings, external dependencies | Compare toolchains, environment variables, and end-to-end inputs |
+| SHA matches, yet file fails on another machine | Different runtime or unbundled deployment components | Check dependencies/runtime and run a separate runtime test |
 
-Một số mẹo khi kiểm tra:
+Tips during inspection:
 
-- Dùng `javap -v -classpath path/to/demo.jar example.Hello` để xem thông tin lớp Java khi nghi ngờ `.class` khác.
-- Đối với file văn bản, dùng công cụ diff để thấy dòng thay đổi, đồng thời kiểm tra BOM, newline `CRLF/LF` và encoding.
-- Với JAR lồng trong JAR hoặc tài nguyên nhị phân, checksum của entry sẽ chỉ ra tệp con cụ thể khác nhau.
-- Một hash khác không cho biết **nguyên nhân**; hãy tìm entry đầu tiên khác, kiểm tra cách nó được sinh ra rồi lặp lại thử nghiệm có kiểm soát.
+- Use `javap -v -classpath path/to/demo.jar example.Hello` to inspect Java class details when suspecting a differing `.class`.
+- For text files, use a diff tool to view changed lines while also checking BOM, `CRLF/LF` newlines, and encoding.
+- For nested JARs inside JARs or binary resources, per-entry checksums pinpoint the specific differing sub-file.
+- A mismatched hash does not identify the **cause**; locate the first differing entry, trace how it is generated, and repeat controlled experiments.
 
-## 9. Đưa việc đối chiếu vào quy trình CI
+## 9. Integrating Comparison into the CI Pipeline
 
-Một job kiểm tra tái lập có thể thực hiện chuỗi sau:
+A reproducibility verification job can follow this sequence:
 
 ~~~text
-Checkout một commit cố định
+Checkout a pinned commit
     |
     v
-Ghi nhận Ant/JDK/dependency và cấu hình build
+Record Ant/JDK/dependencies and build config
     |
     v
-ant clean dist  ---> lưu dist thành run-1/
+ant clean dist  ---> save dist as run-1/
     |
     v
-ant clean dist  ---> lưu dist thành run-2/
+ant clean dist  ---> save dist as run-2/
     |
     v
 compare_artifacts.py run-1/ run-2/
     |
-    +-- exit 0 --> PASS: lưu manifest/checksum, tiếp tục pipeline
+    +-- exit 0 --> PASS: save manifest/checksums, continue pipeline
     |
-    +-- exit 1 --> FAIL: lưu hai snapshot + khác biệt để phân tích
+    +-- exit 1 --> FAIL: save both snapshots + diffs for analysis
     |
-    +-- exit 2 --> ERROR: kiểm tra lại thư mục/đầu vào của job
+    +-- exit 2 --> ERROR: recheck job directories/inputs
 ~~~
 
-Ở mức cơ bản, các lệnh `ant clean dist` và `python3 compare_artifacts.py ...` có thể được gọi trực tiếp trong CI. Nên cấu hình CI **fail** khi mã thoát khác 0, và lưu bản ghi SHA-256, commit, phiên bản Ant/JDK cùng hai artifact để điều tra.
+At a basic level, `ant clean dist` and `python3 compare_artifacts.py ...` can be invoked directly in CI. Configure CI to **fail** on any non-zero exit code, and archive the SHA-256 log, commit, Ant/JDK versions, and both artifacts for investigation.
 
-Để kiểm tra mạnh hơn, thực hiện hai build ở **hai workspace độc lập** từ cùng commit với dependency đã khóa; dùng cùng toolchain trước, sau đó thử trên môi trường khác (nếu mục tiêu là tái lập xuyên máy). Hai lượt chạy trong cùng thư mục có thể vẫn chia sẻ cache ngoài `build/` mà target `clean` không xóa. Bởi vậy, kết quả PASS phải được mô tả kèm phạm vi môi trường và mức độc lập thực tế.
+For stronger verification, run two builds in **two independent workspaces** from the same commit with pinned dependencies; use the same toolchain first, then test across distinct environments (if cross-host reproducibility is targeted). Two runs in the same directory may still share caches outside `build/` that `clean` does not erase. Therefore, a PASS result should be reported alongside its tested environment scope and actual level of isolation.
 
-Trong báo cáo có thể ghi:
+In the report, you can record:
 
 ~~~text
 Commit: <git-commit>
@@ -491,43 +491,43 @@ JDK: <java-version>
 Target: clean dist
 Snapshot 1: run-1/
 Snapshot 2: run-2/
-Số tệp được so sánh: <N>
+Files compared: <N>
 Checksum algorithm: SHA-256
-Kết quả: PASS hoặc FAIL
-Khác biệt: <đường dẫn + digest tương ứng, nếu có>
+Result: PASS or FAIL
+Differences: <paths + corresponding digests, if any>
 ~~~
 
-Không nên chỉ ghi “build đã thành công”. Biên bản có đường dẫn và digest cho biết **đã đối chiếu thứ gì**.
+Do not merely record "build succeeded." A report with paths and digests documents **exactly what was verified**.
 
-## 10. Những sai lầm thường làm phép xác minh mất ý nghĩa
+## 10. Mistakes That Render Verification Meaningless
 
-1. **Không chạy `clean`:** lượt thứ hai dùng lại tệp lớp hoặc archive cũ nên kết quả khớp giả tạo.
-2. **Chỉ so sánh tên và kích thước:** cùng tên/cùng độ dài vẫn có thể chứa byte khác.
-3. **Chỉ hash JAR chính:** bỏ sót resource, script hoặc dependency nằm cạnh JAR trong bản phát hành.
-4. **Giải nén và thấy giống nhau rồi tuyên bố hai JAR giống byte:** bỏ qua timestamp, thứ tự ZIP, nén và metadata archive.
-5. **Để hai snapshot nằm trong đầu vào của build tiếp theo:** làm thay đổi phạm vi copy, scan tài nguyên hoặc target đóng gói.
-6. **Ghi file checksum vào chính `dist/` giữa hai lượt:** tạo thay đổi nhân tạo đối với tập đầu ra.
-7. **Dùng hai dependency “cùng phiên bản” nhưng khác byte:** artifact ngoài hoặc snapshot dependency có thể bị thay đổi; khóa nội dung khi cần.
-8. **Chỉ so sánh vài ký tự đầu của SHA-256:** dùng digest đầy đủ, và kiểm tra cả tập đường dẫn.
-9. **Không kiểm tra mã thoát:** script in `FAIL` nhưng CI vẫn tiếp tục như thể thành công.
-10. **Gộp kết luận build tái lập với kết luận chương trình đúng:** phép so sánh sản phẩm và kiểm thử chức năng giải quyết hai câu hỏi khác nhau.
+1. **Skipping `clean`:** the second run reuses old class files or archives, creating a false match.
+2. **Comparing only names and sizes:** identical names and lengths can still contain different bytes.
+3. **Hashing only the main JAR:** misses resources, scripts, or dependencies sitting beside the JAR in the release.
+4. **Extracting, seeing matching contents, and declaring the JARs byte-identical:** ignores timestamps, ZIP order, compression, and archive metadata.
+5. **Leaving the two snapshots inside the next build's input tree:** alters copy scopes, resource scans, or packaging targets.
+6. **Writing checksum files into `dist/` itself between runs:** introduces artificial differences into the output set.
+7. **Using two dependencies with the "same version" but different bytes:** external or snapshot dependencies can mutate; pin content digests when needed.
+8. **Comparing only the first few characters of SHA-256:** use full digests and verify the full path set as well.
+9. **Ignoring exit codes:** the script prints `FAIL`, yet CI proceeds as if it succeeded.
+10. **Conflating reproducible builds with program correctness:** artifact comparison and functional testing answer two different questions.
 
-## 11. Bài thực hành có thể tự làm
+## 11. Hands-On Self-Guided Exercises
 
-**Lượt A — Thiết lập đường chuẩn:** tạo dự án mẫu, chạy `ant clean dist` hai lần, lưu `run-1`/`run-2`, so sánh SHA-256 của JAR và chạy script kiểm tra tập tệp. Ghi nhận cả kết quả PASS lẫn FAIL. Nếu FAIL, giải nén JAR và tìm entry khác nhau.
+**Run A — Establish a baseline:** create the sample project, run `ant clean dist` twice, save `run-1`/`run-2`, compare the JAR's SHA-256, and run the file-set comparison script. Record both PASS and FAIL results. If FAIL, unpack the JAR and identify the differing entry.
 
-**Lượt B — Cố ý thay đổi một đầu vào:** sửa chuỗi `Hello from Ant` thành `Hello from Ant v2` giữa các lượt, sau đó chạy lại quy trình trên hai snapshot mới. Hash JAR phải khác và hash của `example/Hello.class` sau giải nén cũng sẽ khác. Thí nghiệm này chứng minh công cụ đối chiếu phát hiện được thay đổi thực sự của sản phẩm.
+**Run B — Intentionally change an input:** change the string `Hello from Ant` to `Hello from Ant v2` between runs, then rerun the procedure on two new snapshots. The JAR hash must differ and the extracted `example/Hello.class` hash will differ too. This experiment proves the comparison tool detects genuine product changes.
 
-**Lượt C — Điều tra metadata:** trả lại cùng một commit, thêm thuộc tính thời gian vào manifest như ví dụ `<tstamp>`, chạy hai lượt có thời điểm khác nhau. Quan sát xem checksum toàn JAR và nội dung manifest đổi như thế nào. Gỡ trường thời gian, tiếp tục điều tra timestamp/đóng gói nếu archive vẫn khác.
+**Run C — Investigate metadata:** revert to the same commit, add a time attribute to the manifest as in the `<tstamp>` example, and run two builds at different times. Observe how the full-JAR checksum and manifest content change. Remove the time field, then investigate timestamps/packaging further if the archive still differs.
 
-**Lượt D — Mở rộng phạm vi:** thêm file tài nguyên trong `dist/` hoặc tạo hai artifact, rồi xác nhận script bắt được tình huống một run thiếu tệp dù JAR chính trùng checksum.
+**Run D — Broaden scope:** add a resource file in `dist/` or generate two artifacts, then verify the script catches a case where one run misses a file even when the main JAR's checksum matches.
 
-### Câu hỏi tự kiểm tra kiến thức
+### Self-Check Questions
 
-- Vì sao hai dòng `BUILD SUCCESSFUL` chưa chứng minh build tái lập?
-- Nếu `demo.jar` có SHA-256 khác nhưng mọi entry giải nén giống nhau, nên tìm nguyên nhân ở đâu?
-- Tại sao phải so sánh đường dẫn tương đối và toàn bộ cây `dist/`, thay vì chỉ hash một JAR?
-- Hai lần clean build cùng máy PASS cho phép khẳng định điều gì, và chưa cho phép khẳng định điều gì?
-- Nếu CI gặp `ONLY_RUN_2 config/app.properties`, đây là khác checksum hay khác tập sản phẩm?
+- Why do two `BUILD SUCCESSFUL` lines not prove a reproducible build?
+- If `demo.jar` has a different SHA-256 yet all extracted entries match, where should you look for the cause?
+- Why must you compare relative paths and the entire `dist/` tree instead of hashing just one JAR?
+- What does a PASS from two clean builds on the same machine prove, and what does it not yet prove?
+- If CI reports `ONLY_RUN_2 config/app.properties`, is that a checksum mismatch or an artifact-set mismatch?
 
-**Kết luận:** Một phép xác minh build Ant có thể kiểm chứng được phải giữ nguyên đầu vào, thực hiện hai lượt build sạch, lưu sản phẩm riêng biệt, đối chiếu **tập đường dẫn và SHA-256 đầy đủ**, rồi phân tích nội dung JAR/ZIP khi có khác biệt. Khi tất cả sản phẩm khớp, ta có bằng chứng cụ thể về tính tái lập ở phạm vi đã thử; khi không khớp, manifest và so sánh entry cho biết nơi cần bắt đầu tìm nguyên nhân.
+**Conclusion:** A verifiable Ant build check must keep inputs constant, run two clean builds, store artifacts separately, compare **relative path sets and full SHA-256 digests**, and analyze JAR/ZIP internals whenever discrepancies arise. When all artifacts match, you have concrete evidence of reproducibility within the tested scope; when they differ, the manifest and entry comparison show where to start investigating.

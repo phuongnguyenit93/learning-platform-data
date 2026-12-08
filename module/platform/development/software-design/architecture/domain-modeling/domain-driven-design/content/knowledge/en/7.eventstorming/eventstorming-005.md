@@ -1,234 +1,234 @@
-# Nhận diện điểm chưa rõ, xung đột và các khu vực cần tìm hiểu thêm
+# Identifying Unclear Points, Conflicts, and Areas Needing Further Exploration
 
-Trong Domain-Driven Design (DDD), EventStorming giúp nhiều vai trò cùng khám phá một quy trình nghiệp vụ bằng cách sắp xếp các sự kiện theo dòng thời gian. Giá trị của buổi làm việc không chỉ nằm ở việc tạo ra một sơ đồ quy trình. Khi các sự kiện, hành động, quyết định và ngoại lệ được đặt cạnh nhau, nhóm có thể nhìn thấy những chỗ còn thiếu thông tin, những cách hiểu mâu thuẫn và các khu vực cần trao đổi sâu hơn với chuyên gia nghiệp vụ.
+In Domain-Driven Design (DDD), EventStorming helps multiple roles explore a business process together by arranging events along a timeline. The value of the session does not lie solely in producing a process diagram. When events, actions, decisions, and exceptions are placed side by side, the team can see gaps in information, conflicting interpretations, and areas requiring deeper discussion with domain experts.
 
-Những điểm này thường được gọi là **hotspot** — điểm nóng cần chú ý. Hotspot có thể là một câu hỏi chưa có lời giải, hai vai trò mô tả cùng tình huống theo cách khác nhau, một quy tắc không rõ điều kiện, một bước xử lý thủ công hoặc một phụ thuộc bên ngoài chưa được hiểu. Nhận diện và xử lý hotspot giúp nhóm tránh biến giả định thành quy tắc trong mô hình miền, đồng thời xác định đúng nội dung cần tìm hiểu tiếp theo.
+These points are commonly called **hotspots** — focal points needing attention. A hotspot can be an unanswered question, two roles describing the same situation differently, a rule with unclear conditions, a manual handling step, or an external dependency not yet understood. Identifying and addressing hotspots helps the team avoid turning assumptions into rules in the domain model, while pinpointing the exact topics that need further investigation.
 
-## 1. EventStorming và vai trò của hotspot
+## 1. EventStorming and the Role of Hotspots
 
-**EventStorming** là kỹ thuật workshop cộng tác do Alberto Brandolini giới thiệu, sử dụng các ghi chú trực quan để khám phá cách nghiệp vụ vận hành. Người tham gia thường bắt đầu bằng những sự kiện miền đã xảy ra, đặt chúng theo trình tự thời gian, sau đó bổ sung lệnh, vai trò, chính sách, hệ thống bên ngoài và các thông tin cần thiết khác.
+**EventStorming** is a collaborative workshop technique introduced by Alberto Brandolini, using visual notes to explore how a business operates. Participants usually start with domain events that have happened, arrange them chronologically, and then add commands, roles, policies, external systems, and other necessary information.
 
-Một số loại ghi chú thường gặp trong EventStorming:
+Common note types in EventStorming:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Element | Meaning | Example |
 | --- | --- | --- |
-| **Domain Event** | Sự việc nghiệp vụ đã xảy ra, thường đặt tên ở thì quá khứ. | `OrderPlaced`, `PaymentReceived`, `ShipmentDispatched`. |
-| **Command** | Yêu cầu thực hiện một hành động. | `PlaceOrder`, `ConfirmPayment`, `CancelOrder`. |
-| **Actor** | Người hoặc vai trò khởi tạo hành động. | Khách hàng, nhân viên kho, nhân viên hỗ trợ. |
-| **Policy** | Quy tắc hoặc phản ứng được kích hoạt bởi sự kiện. | Khi thanh toán được xác nhận, yêu cầu giữ hàng. |
-| **Read Model** | Thông tin được đọc để hỗ trợ quyết định hoặc hành động. | Màn hình trạng thái đơn hàng, danh sách hàng còn có thể bán. |
-| **External System** | Hệ thống bên ngoài tham gia vào quy trình. | Cổng thanh toán, đơn vị vận chuyển. |
-| **Aggregate** | Ranh giới mô hình chịu trách nhiệm xử lý lệnh và bảo vệ bất biến. | `Order`, `Payment`, `Shipment`. |
-| **Hotspot** | Câu hỏi, bất đồng, rủi ro hoặc điểm chưa được hiểu rõ. | “Khi thanh toán đến muộn, đơn hàng có được giữ hay tự hủy?” |
+| **Domain Event** | Business occurrence that has happened, usually named in the past tense. | `OrderPlaced`, `PaymentReceived`, `ShipmentDispatched`. |
+| **Command** | Request to perform an action. | `PlaceOrder`, `ConfirmPayment`, `CancelOrder`. |
+| **Actor** | Person or role initiating an action. | Customer, warehouse operator, support agent. |
+| **Policy** | Rule or reaction triggered by an event. | When payment is confirmed, request stock reservation. |
+| **Read Model** | Information read to support a decision or action. | Order status screen, list of sellable stock. |
+| **External System** | External system participating in the process. | Payment gateway, shipping carrier. |
+| **Aggregate** | Model boundary responsible for handling commands and protecting invariants. | `Order`, `Payment`, `Shipment`. |
+| **Hotspot** | Question, disagreement, risk, or point not yet clearly understood. | "When payment arrives late, is the order held or auto-cancelled?" |
 
-Màu ghi chú có thể khác nhau giữa các biến thể hoặc nhóm thực hành. Một quy ước thường gặp là Domain Event màu cam, Command màu xanh lam, Actor màu vàng, Policy màu tím và Hotspot màu hồng hoặc đỏ. Nhóm nên thống nhất bảng chú giải trước khi bắt đầu; ý nghĩa của thành phần quan trọng hơn màu sắc.
+Note colors can vary across variants or practice groups. A common convention is orange for Domain Event, blue for Command, yellow for Actor, purple for Policy, and pink or red for Hotspot. The team should agree on a legend before starting; the meaning of each element matters more than the color.
 
-Hotspot không phải là lỗi của người tham gia hay bằng chứng rằng mô hình hiện tại sai. Nó đánh dấu nơi hiểu biết chưa đủ chắc chắn để đưa ra quyết định. Việc nhìn thấy một hotspot là kết quả tốt của workshop vì nhóm đã làm lộ ra điều trước đó bị che khuất trong trao đổi riêng lẻ.
+A hotspot is neither a mistake by participants nor proof that the current model is wrong. It marks a spot where understanding is not yet solid enough to make a decision. Seeing a hotspot is a positive outcome of the workshop because the team has exposed something previously hidden in isolated conversations.
 
-## 2. Vì sao cần nhận diện điểm chưa rõ và xung đột?
+## 2. Why Identify Unclear Points and Conflicts?
 
-Một quy trình nghiệp vụ được kể lại thường nghe có vẻ tuyến tính: khách đặt hàng, thanh toán, kho đóng gói và đơn vị vận chuyển giao hàng. Nhưng khi hỏi kỹ, nhóm có thể phát hiện nhiều câu hỏi:
+A business process told aloud often sounds linear: the customer places an order, pays, the warehouse packs it, and the carrier delivers it. Yet upon asking closely, the team may uncover many questions:
 
-- Đơn hàng được tạo khi khách bấm đặt hay sau khi thanh toán thành công?
-- Kho giữ hàng ở thời điểm nào và giữ trong bao lâu?
-- Nếu thanh toán thất bại nhưng tiền vẫn bị trừ, ai xử lý?
-- Nếu chỉ giao được một phần hàng, đơn hàng có hoàn tất không?
-- Ai có quyền hủy đơn sau khi kiện hàng đã bàn giao cho đơn vị vận chuyển?
-- Trạng thái từ cổng thanh toán hoặc đơn vị vận chuyển có đến muộn hay lặp lại không?
+- Is the order created when the customer clicks place order or after payment succeeds?
+- At what point does the warehouse reserve stock, and for how long?
+- If payment fails yet money was still deducted, who handles it?
+- If only part of the order is delivered, is the order completed?
+- Who has authority to cancel an order after the parcel has been handed over to the carrier?
+- Can statuses from the payment gateway or shipping carrier arrive late or repeatedly?
 
-Nếu nhóm bỏ qua các câu hỏi này, mỗi người có thể tự đưa ra một giả định. Lập trình viên có thể hiểu “đã giao” là đã rời kho, nhân viên chăm sóc khách hàng lại hiểu là khách đã nhận. Một người cho rằng đơn hàng chỉ được hủy trước khi đóng gói, người khác cho rằng có thể hủy đến trước khi bàn giao. Khi các giả định đó được cài đặt vào nhiều phần khác nhau, hệ thống sẽ có hành vi không nhất quán.
+If the team skips these questions, each person may make their own assumption. A developer may understand "delivered" as having left the warehouse, while customer support understands it as received by the customer. One person thinks an order can only be cancelled before packing, while another thinks it can be cancelled up until handover. When those assumptions are implemented into different parts, the system will exhibit inconsistent behavior.
 
-Nhận diện hotspot giúp nhóm:
+Identifying hotspots helps the team:
 
-- Phân biệt điều đã được xác nhận với điều mới chỉ là giả thuyết.
-- Phát hiện các quy tắc nghiệp vụ mâu thuẫn giữa vai trò hoặc bộ phận.
-- Tìm ra bước thủ công, ngoại lệ và phụ thuộc chưa xuất hiện trong mô hình.
-- Xác định đúng chuyên gia hoặc bên liên quan cần được hỏi thêm.
-- Ưu tiên việc tìm hiểu theo mức độ ảnh hưởng và rủi ro.
-- Tránh thiết kế Entity, Aggregate, trạng thái hoặc tích hợp dựa trên thông tin thiếu chắc chắn.
+- Distinguish what has been confirmed from what is still only a hypothesis.
+- Detect conflicting business rules across roles or departments.
+- Uncover manual steps, exceptions, and dependencies not yet visible in the model.
+- Identify the right domain experts or stakeholders to ask further.
+- Prioritize investigation by impact and risk.
+- Avoid designing Entities, Aggregates, states, or integrations based on uncertain information.
 
-## 3. Các loại hotspot thường gặp
+## 3. Common Types of Hotspots
 
-Không phải mọi dấu chấm hỏi trên bản đồ đều giống nhau. Phân loại hotspot giúp nhóm chọn cách điều tra phù hợp và biết cần ai tham gia.
+Not every question mark on the map is the same. Categorizing hotspots helps the team choose an appropriate investigation method and know who needs to participate.
 
-### 3.1. Thiếu thông tin hoặc chưa rõ ý nghĩa
+### 3.1. Missing Information or Unclear Meaning
 
-Nhóm chưa biết một sự kiện, trạng thái hoặc thuật ngữ thực sự có nghĩa gì.
+The team does not yet know what an event, state, or term actually means.
 
-Ví dụ: nhân viên nói “đơn đã xử lý”, nhưng chưa rõ là đã duyệt, đã đóng gói, đã bàn giao hay đã giao đến khách. Đây là tín hiệu cần làm rõ ngôn ngữ chung và mốc nghiệp vụ.
+For example: staff say "the order has been processed", yet it is unclear whether it was approved, packed, handed over, or delivered to the customer. This is a signal to clarify the ubiquitous language and business milestones.
 
-Các câu hỏi gợi ý:
+Prompting questions:
 
-- Sự kiện xảy ra chính xác vào thời điểm nào?
-- Ai xác nhận sự kiện đó?
-- Điều kiện nào phải đúng trước khi sự kiện xảy ra?
-- Có ví dụ nào không được xem là sự kiện này không?
+- At what exact moment does the event happen?
+- Who confirms that event?
+- What conditions must hold before the event happens?
+- Are there examples that do not count as this event?
 
-### 3.2. Xung đột giữa các cách hiểu
+### 3.2. Conflicts Between Interpretations
 
-Hai vai trò hoặc bộ phận mô tả cùng một tình huống nhưng đưa ra kết quả khác nhau.
+Two roles or departments describe the same situation yet produce different outcomes.
 
-Ví dụ: bộ phận bán hàng cho rằng khách có thể hủy đơn trước khi hàng rời kho; bộ phận kho cho rằng chỉ có thể hủy trước khi bắt đầu đóng gói. Nhóm cần xác định đây là hiểu nhầm thuật ngữ, chính sách khác nhau theo loại hàng hay một xung đột thật trong quy trình.
+For example: sales believes customers can cancel an order before goods leave the warehouse; the warehouse believes cancellation is only possible before packing starts. The team needs to determine whether this is a terminology misunderstanding, different policies by item type, or a genuine conflict in the process.
 
-Không nên chọn ngay ý kiến của người có chức danh cao hơn hoặc người nói trước. Cần ghi lại từng cách hiểu, ví dụ và người có thẩm quyền xác nhận chính sách.
+Do not immediately pick the opinion of the person with the higher title or the one who spoke first. Record each interpretation, examples, and who has authority to confirm the policy.
 
-### 3.3. Quy tắc hoặc chính sách chưa rõ
+### 3.3. Unclear Rules or Policies
 
-Nhóm biết có một quyết định được đưa ra nhưng chưa hiểu điều kiện hoặc người chịu trách nhiệm.
+The team knows a decision is made, yet does not understand the conditions or owner.
 
-Ví dụ: “đơn giá trị cao cần được duyệt”. Cần làm rõ ngưỡng giá trị, cách tính tổng tiền, vai trò có quyền duyệt, thời hạn phản hồi và điều gì xảy ra khi bị từ chối.
+For example: "high-value orders need approval". It is necessary to clarify the value threshold, how total amount is calculated, which role has approval authority, response deadlines, and what happens upon rejection.
 
-### 3.4. Thiếu sự kiện hoặc bước chuyển tiếp
+### 3.4. Missing Events or Transition Steps
 
-Một sự kiện xuất hiện mà không rõ hành động nào tạo ra nó, hoặc một lệnh không dẫn đến kết quả được giải thích.
+An event appears without clarity on what action produced it, or a command does not lead to an explained outcome.
 
-Ví dụ: bản đồ có `ShipmentDelivered` nhưng không có thông tin về việc đơn vị vận chuyển xác nhận giao hàng bằng cách nào. Có thể thiếu sự kiện `DeliveryAttempted`, `ProofOfDeliveryReceived` hoặc một bước xác minh khác.
+For example: the map has `ShipmentDelivered` yet lacks information on how the carrier confirms delivery. Events like `DeliveryAttempted`, `ProofOfDeliveryReceived`, or another verification step may be missing.
 
-Đây là dấu hiệu cần kiểm tra luồng thực tế, không có nghĩa nhóm phải thêm một sự kiện mới ngay lập tức.
+This is a sign to check the actual flow; it does not mean the team must add a new event immediately.
 
-### 3.5. Nhánh ngoại lệ và xử lý thất bại
+### 3.5. Exception Branches and Failure Handling
 
-Bản đồ chỉ mô tả luồng thành công mà không cho biết điều gì xảy ra khi một bước bị từ chối, hết thời gian chờ hoặc thất bại.
+The map only describes the happy path without showing what happens when a step is rejected, times out, or fails.
 
-Ví dụ: cổng thanh toán không phản hồi. Đơn hàng được giữ ở trạng thái chờ bao lâu? Có thử lại không? Nếu khách thử thanh toán lần nữa, hệ thống có thể ghi nhận hai giao dịch không? Ai xử lý khi kết quả cuối cùng chưa rõ?
+For example: the payment gateway does not respond. How long is the order kept in a pending state? Is there a retry? If the customer attempts payment again, could the system record two transactions? Who handles it when the final outcome remains unknown?
 
-### 3.6. Phụ thuộc bên ngoài hoặc ranh giới chưa rõ
+### 3.6. External Dependencies or Unclear Boundaries
 
-Một bước cần dữ liệu hoặc quyết định từ hệ thống, đối tác hay bộ phận khác nhưng bản đồ chưa cho thấy trách nhiệm và hợp đồng.
+A step needs data or a decision from another system, partner, or department, yet the map does not show responsibilities and contracts.
 
-Ví dụ: hệ thống vận chuyển gửi trạng thái `DELIVERED`, nhưng nhóm chưa biết đó là trạng thái do tài xế cập nhật, do hệ thống quét mã hay do khách xác nhận. Nhóm cần làm rõ nguồn dữ liệu, ý nghĩa và độ tin cậy.
+For example: the shipping system sends status `DELIVERED`, yet the team does not know whether it was updated by the driver, by barcode scan, or confirmed by the customer. The team needs to clarify data source, meaning, and reliability.
 
-### 3.7. Bước thủ công hoặc workaround
+### 3.7. Manual Steps or Workarounds
 
-Nhân viên thường xuyên dùng bảng tính, gọi điện, gửi email hoặc thao tác ngoài hệ thống để hoàn tất công việc.
+Staff regularly use spreadsheets, phone calls, emails, or off-system actions to complete work.
 
-Ví dụ: khi không xác định được giao dịch thanh toán, nhân viên phải liên hệ ngân hàng và tự cập nhật trạng thái đơn. Đây có thể là một quy tắc chưa được hỗ trợ, một hạn chế tích hợp hoặc một cơ chế kiểm soát bắt buộc.
+For example: when a payment transaction cannot be determined, staff must contact the bank and manually update order status. This may be an unsupported rule, an integration limitation, or a mandatory control mechanism.
 
-### 3.8. Vấn đề thời gian, thứ tự và tính nhất quán
+### 3.8. Timing, Ordering, and Consistency Issues
 
-Nhóm chưa rõ thứ tự sự kiện, độ trễ, thời hạn hoặc cách xử lý sự kiện lặp.
+The team is unclear on event ordering, latency, deadlines, or how duplicate events are handled.
 
-Ví dụ: `PaymentReceived` có thể đến sau `OrderExpired`. Nhóm cần biết thời điểm nào được coi là thanh toán hợp lệ, có cho phép khôi phục đơn không và xử lý khoản tiền đến muộn ra sao.
+For example: `PaymentReceived` might arrive after `OrderExpired`. The team needs to know when payment counts as valid, whether restoring the order is allowed, and how late funds are handled.
 
-### 3.9. Bất đồng về quyền quyết định và trách nhiệm
+### 3.9. Disagreements Over Decision Authority and Responsibility
 
-Hai vai trò đều nghĩ bên kia chịu trách nhiệm hoặc cùng cho rằng mình có quyền quyết định.
+Two roles each think the other is responsible, or both think they hold decision authority.
 
-Ví dụ: nhân viên kho cho rằng chăm sóc khách hàng phải phê duyệt hủy đơn; chăm sóc khách hàng cho rằng kho phải xác nhận khả năng thu hồi hàng. Cần xác định quyền quyết định, dữ liệu cần có và điểm bàn giao trách nhiệm.
+For example: warehouse staff think customer support must approve order cancellations; customer support thinks the warehouse must confirm whether goods can be retrieved. Decision authority, required data, and responsibility handoff points must be defined.
 
-## 4. Dấu hiệu nhận biết hotspot ngay trên bản đồ
+## 4. Signs to Spot Hotspots Directly on the Map
 
-Khi đọc dòng thời gian EventStorming, hãy quan sát các khoảng trống và điểm không khớp giữa các thành phần. Một số dấu hiệu phổ biến:
+When reading an EventStorming timeline, watch for gaps and mismatches among elements. Common signs:
 
-| Dấu hiệu trên bản đồ | Điều có thể đang thiếu | Câu hỏi điều tra |
+| Sign on the Map | What May Be Missing | Investigation Question |
 | --- | --- | --- |
-| Một Domain Event không rõ ai hoặc điều gì tạo ra | Actor, Command hoặc chính sách kích hoạt | Ai đã thực hiện hành động dẫn đến sự kiện? |
-| Một Command không có kết quả tiếp theo | Điều kiện từ chối, sự kiện kết quả hoặc xử lý thất bại | Lệnh có thể bị từ chối không? Khi nào được xem là thành công? |
-| Hai sự kiện có thứ tự không thống nhất | Quy tắc thời gian hoặc phụ thuộc | Sự kiện nào phải xảy ra trước? Có thể xảy ra đồng thời không? |
-| Cùng một từ được dùng cho nhiều trạng thái | Ngôn ngữ chung chưa rõ | Các trạng thái khác nhau ở điểm nào? |
-| Một bước cần nhiều thao tác thủ công | Quy tắc, dữ liệu hoặc tích hợp còn thiếu | Vì sao hệ thống không hỗ trợ bước này? |
-| Một chính sách không có điều kiện cụ thể | Ngưỡng, quyền hạn hoặc ngoại lệ chưa rõ | Ai quyết định và dựa trên tiêu chí nào? |
-| Nhiều bộ phận đưa ra kết quả khác nhau | Xung đột chính sách hoặc khác biệt ngữ cảnh | Đây là cùng một quy trình hay hai ngữ cảnh riêng? |
-| Một sự kiện phụ thuộc vào đối tác | Hợp đồng và nguồn sự thật chưa rõ | Ai phát sự kiện, dữ liệu đến khi nào và có đáng tin cậy không? |
-| Không rõ điều gì xảy ra sau ngoại lệ | Nhánh bù trừ hoặc trạng thái chờ còn thiếu | Ai khôi phục, hoàn tiền hoặc tiếp tục xử lý? |
+| A Domain Event with unclear creator or trigger | Actor, Command, or triggering policy | Who performed the action leading to the event? |
+| A Command with no subsequent outcome | Rejection conditions, outcome events, or failure handling | Can the command be rejected? When is it considered successful? |
+| Two events with inconsistent ordering | Timing rules or dependencies | Which event must happen first? Can they happen concurrently? |
+| The same word used for multiple states | Unclear ubiquitous language | How do those states differ? |
+| A step requiring many manual operations | Missing rules, data, or integration | Why does the system not support this step? |
+| A policy without specific conditions | Unclear thresholds, permissions, or exceptions | Who decides and based on what criteria? |
+| Multiple departments giving different results | Policy conflict or context difference | Is this the same process or two separate contexts? |
+| An event depending on a partner | Unclear contract and source of truth | Who emits the event, when does data arrive, and is it reliable? |
+| Unclear what happens after an exception | Missing compensation branch or pending state | Who recovers, refunds, or resumes processing? |
 
-Một dấu hiệu không tự động chứng minh có lỗi mô hình. Ví dụ, một Command không có Domain Event tiếp theo có thể được thiết kế để trả kết quả đồng bộ hoặc bị từ chối ngay. Cần hỏi người hiểu nghiệp vụ và người chịu trách nhiệm kỹ thuật trước khi kết luận.
+A sign does not automatically prove a modeling error. For example, a Command without a subsequent Domain Event may be designed to return a synchronous result or be rejected immediately. Ask those who understand the business and technical owners before concluding.
 
-## 5. Cách ghi nhận hotspot rõ ràng
+## 5. Recording Hotspots Clearly
 
-Hotspot cần được viết sao cho người khác có thể hiểu vấn đề và tiếp tục điều tra mà không phải nghe lại toàn bộ cuộc họp.
+Hotspots should be written so others can understand the issue and continue investigating without having to listen to the entire meeting again.
 
-### 5.1. Ghi câu hỏi cụ thể, tránh ghi kết luận sớm
+### 5.1. Write Specific Questions, Avoid Early Conclusions
 
-Ghi “Khi thanh toán được xác nhận sau khi đơn đã hết hạn, chính sách xử lý là gì?” sẽ hữu ích hơn ghi “Cần thêm trạng thái thanh toán muộn”. Câu thứ nhất thể hiện điều chưa biết; câu thứ hai đã giả định cách giải quyết.
+Writing "When payment is confirmed after the order expires, what is the handling policy?" is more useful than writing "Need to add a late payment status". The first expresses what is unknown; the second already assumes a solution.
 
-### 5.2. Tách dữ kiện, giả thuyết và quyết định
+### 5.2. Separate Facts, Hypotheses, and Decisions
 
-Với mỗi hotspot, nhóm nên phân biệt:
+For each hotspot, the team should distinguish:
 
-- **Dữ kiện:** điều đã quan sát hoặc được xác nhận từ hồ sơ và người tham gia.
-- **Giả thuyết:** cách giải thích có thể đúng nhưng chưa được xác nhận.
-- **Câu hỏi mở:** điều cần hỏi hoặc kiểm tra thêm.
-- **Quyết định:** kết luận đã được người có trách nhiệm xác nhận.
+- **Fact:** what was observed or confirmed from records and participants.
+- **Hypothesis:** an explanation that could be true yet has not been confirmed.
+- **Open question:** what needs further asking or checking.
+- **Decision:** a conclusion confirmed by an authorized person.
 
-Ví dụ:
+Example:
 
-| Loại | Nội dung |
+| Category | Content |
 | --- | --- |
-| Dữ kiện | Có giao dịch thanh toán được ngân hàng xác nhận sau thời điểm đơn hết hạn. |
-| Giả thuyết | Cổng thanh toán gửi webhook chậm. |
-| Câu hỏi mở | Chính sách có chấp nhận khoản thanh toán đến muộn không? |
-| Quyết định | Chưa có; cần xác nhận với người phụ trách thanh toán và vận hành. |
+| Fact | There are payment transactions confirmed by the bank after order expiration time. |
+| Hypothesis | The payment gateway sends webhooks with a delay. |
+| Open question | Does policy accept late payments? |
+| Decision | None yet; needs confirmation with payment and operations leads. |
 
-### 5.3. Ghi vị trí hotspot trên dòng thời gian
+### 5.3. Record the Hotspot's Position on the Timeline
 
-Đặt hotspot gần sự kiện, lệnh hoặc chính sách mà nó liên quan. Nếu câu hỏi ảnh hưởng đến nhiều phần của quy trình, có thể liên kết nó với nhiều điểm hoặc ghi rõ phạm vi. Cách này giúp nhóm biết cần xem lại phần nào khi có câu trả lời.
+Place the hotspot near the event, command, or policy it relates to. If the question affects multiple parts of the process, link it to multiple points or state the scope clearly. This helps the team know which parts to revisit once an answer arrives.
 
-### 5.4. Ghi người cần tham gia và bằng chứng cần có
+### 5.4. Record Who Needs to Participate and Needed Evidence
 
-Một hotspot có thể cần chuyên gia nghiệp vụ, nhân viên trực tiếp vận hành, người phụ trách chính sách, đối tác hoặc kỹ sư tích hợp. Ghi rõ người cần hỏi và tài liệu cần xem như hồ sơ giao dịch, log, hợp đồng, quy định hoặc ví dụ thực tế.
+A hotspot may need domain experts, frontline operations staff, policy owners, partners, or integration engineers. Specify who to ask and which records to inspect, such as transaction logs, contracts, regulations, or real examples.
 
-### 5.5. Tránh gom nhiều câu hỏi vào một hotspot
+### 5.5. Avoid Cramming Multiple Questions into One Hotspot
 
-Nếu một ghi chú chứa cả câu hỏi về quyền hủy, cách hoàn tiền, thời hạn giữ hàng và trách nhiệm của đối tác vận chuyển, nhóm khó xác định câu nào đã được giải quyết. Nên tách thành các câu hỏi nhỏ có liên quan, sau đó liên kết chúng với cùng một khu vực quy trình.
+If a note contains questions about cancellation rights, refund methods, stock reservation deadlines, and carrier liability all at once, the team will struggle to track which question has been resolved. Split them into smaller related questions, then link them to the same process area.
 
-## 6. Quy trình xử lý hotspot sau khi phát hiện
+## 6. Process for Handling Hotspots After Detection
 
-Nhận diện điểm chưa rõ mới là bước đầu. Nhóm cần biến chúng thành hoạt động tìm hiểu có mục tiêu và cập nhật lại mô hình sau khi có kết quả.
+Identifying unclear points is only the first step. The team needs to turn them into targeted investigation activities and update the model once results arrive.
 
-### Bước 1: Tạm dừng kết luận và ghi nhận điểm chưa rõ
+### Step 1: Pause Conclusions and Record Unclear Points
 
-Khi có bất đồng hoặc thiếu dữ kiện, đánh dấu hotspot và ghi câu hỏi trung lập. Không xóa các ghi chú đang mâu thuẫn chỉ để bản đồ trông gọn hơn.
+When disagreement or missing facts arise, mark a hotspot and write a neutral question. Do not delete conflicting notes merely to make the map look tidier.
 
-### Bước 2: Xác định loại và phạm vi ảnh hưởng
+### Step 2: Identify Type and Scope of Impact
 
-Phân loại hotspot: thuật ngữ, quy tắc, ngoại lệ, thời gian, trách nhiệm, phụ thuộc bên ngoài hay ranh giới mô hình. Xác định nó ảnh hưởng đến sự kiện, lệnh, vai trò hoặc Bounded Context nào.
+Categorize the hotspot: terminology, rule, exception, timing, responsibility, external dependency, or model boundary. Identify which events, commands, roles, or Bounded Contexts it affects.
 
-### Bước 3: Thu thập bằng chứng
+### Step 3: Gather Evidence
 
-Hỏi người trực tiếp thực hiện, người quyết định chính sách và người chịu trách nhiệm hệ thống. Khi có thể, xem hồ sơ thực tế, log, hợp đồng hoặc quan sát quy trình. Cần tìm cả ví dụ thông thường, ngoại lệ và trường hợp bị từ chối.
+Ask people directly executing the work, policy decision-makers, and system owners. When possible, inspect real records, logs, contracts, or observe the process. Look for normal examples, exceptions, and rejected cases alike.
 
-### Bước 4: Đối chiếu các cách hiểu
+### Step 4: Compare Interpretations
 
-Đặt các lời giải thích cạnh nhau. Xác định chúng khác nhau do:
+Place explanations side by side. Determine whether they differ because:
 
-- Dùng cùng một thuật ngữ cho các ý nghĩa khác nhau.
-- Chính sách khác nhau theo loại khách hàng, sản phẩm hoặc kênh.
-- Một bộ phận đang mô tả bước khác trong cùng quy trình.
-- Quy trình thực tế đã thay đổi nhưng tài liệu chưa cập nhật.
-- Có xung đột thật về quyền quyết định hoặc mục tiêu.
+- The same term is used for different meanings.
+- Policies differ by customer type, product, or channel.
+- One department is describing a different step in the same process.
+- The actual process changed while documentation was not updated.
+- There is a genuine conflict over decision authority or goals.
 
-Không nên cố ép các cách hiểu thành một quy tắc duy nhất nếu chúng thuộc các Bounded Context khác nhau hoặc có điều kiện áp dụng khác nhau.
+Do not force interpretations into a single rule if they belong to different Bounded Contexts or have different applicability conditions.
 
-### Bước 5: Xác nhận quy tắc và người chịu trách nhiệm
+### Step 5: Confirm Rules and Ownership
 
-Ghi rõ điều kiện, kết quả, ngoại lệ, người có quyền quyết định và thời điểm áp dụng. Nếu chưa thể thống nhất, giữ hotspot ở trạng thái mở và ghi nhận ai sẽ quyết định, khi nào cần có câu trả lời.
+Record exact conditions, outcomes, exceptions, who holds decision authority, and effective timing. If consensus cannot be reached yet, keep the hotspot open and record who will decide and when an answer is needed.
 
-### Bước 6: Cập nhật EventStorming và mô hình
+### Step 6: Update EventStorming and the Model
 
-Sau khi có kết luận, cập nhật sự kiện, lệnh, chính sách, vai trò hoặc mối quan hệ liên quan. Nếu phát hiện khác biệt về ngôn ngữ và quy tắc giữa các nhóm, xem xét ranh giới Bounded Context và cách phối hợp. Không phải hotspot nào cũng dẫn đến một thành phần mới trong mô hình.
+After reaching conclusions, update related events, commands, policies, roles, or relationships. If differences in language and rules across groups emerge, review Bounded Context boundaries and coordination approaches. Not every hotspot results in a new element in the model.
 
-### Bước 7: Kiểm chứng bằng ví dụ và theo dõi
+### Step 7: Validate with Examples and Monitor
 
-Chạy lại các tình huống đã thảo luận, bao gồm luồng bình thường, ngoại lệ và trường hợp biên. Chuyển các quy tắc đã xác nhận thành kiểm thử phù hợp. Sau khi triển khai, quan sát xem workaround hoặc tranh chấp tương tự còn xảy ra không.
+Walk back through the discussed scenarios, including normal flows, exceptions, and edge cases. Convert confirmed rules into suitable tests. After deployment, monitor whether similar workarounds or disputes still occur.
 
 ```mermaid
 flowchart TD
-    A[Phát hiện khoảng trống hoặc bất đồng] --> B[Đánh dấu hotspot và viết câu hỏi]
-    B --> C[Phân loại và xác định phạm vi ảnh hưởng]
-    C --> D[Thu thập ví dụ và bằng chứng]
-    D --> E[Đối chiếu cách hiểu giữa các vai trò]
-    E --> F{Đã có quyết định được xác nhận?}
-    F -->|Chưa| G[Ghi người chịu trách nhiệm và câu hỏi còn mở]
+    A[Detect gap or disagreement] --> B[Mark hotspot and write question]
+    B --> C[Categorize and determine scope of impact]
+    C --> D[Gather examples and evidence]
+    D --> E[Compare interpretations across roles]
+    E --> F{Confirmed decision exists?}
+    F -->|No| G[Record owner and open question]
     G --> D
-    F -->|Rồi| H[Cập nhật bản đồ và mô hình]
-    H --> I[Kiểm chứng bằng ví dụ và kiểm thử]
-    I --> J[Theo dõi trong vận hành]
+    F -->|Yes| H[Update map and model]
+    H --> I[Validate with examples and tests]
+    I --> J[Monitor in operations]
 ```
 
-## 7. Ví dụ xuyên suốt: đơn hàng thanh toán muộn và giao một phần
+## 7. End-to-End Example: Late-Payment and Partial-Delivery Order
 
-Giả sử nhóm đang tổ chức EventStorming cho quy trình xử lý đơn hàng của một cửa hàng trực tuyến. Bản đồ ban đầu có dòng sự kiện:
+Suppose a team is running EventStorming for an online store's order processing flow. The initial map has the event sequence:
 
 ```text
 OrderPlaced
@@ -239,186 +239,186 @@ OrderPlaced
     -> OrderDelivered
 ```
 
-Khi đi qua các tình huống thực tế, nhân viên hỗ trợ nêu ra hai trường hợp: khách bị trừ tiền nhưng cổng thanh toán gửi xác nhận muộn; và một đơn có ba dòng hàng nhưng chỉ hai dòng được bàn giao cho đơn vị vận chuyển. Nhóm bắt đầu đánh dấu hotspot tại các điểm liên quan.
+Walking through real scenarios, support staff raise two cases: a customer was charged yet the payment gateway sent confirmation late; and an order had three line items yet only two were handed over to the carrier. The team begins marking hotspots at the relevant points.
 
-### 7.1. Hotspot về thanh toán đến muộn
+### 7.1. Hotspot on Late Payment
 
-**Điều đã biết:** `OrderPlaced` và `PaymentRequested` xảy ra; đơn có thời hạn chờ thanh toán. Một số giao dịch được ngân hàng xác nhận sau thời hạn đó.
+**What is known:** `OrderPlaced` and `PaymentRequested` occur; the order has a payment timeout window. Some transactions are confirmed by the bank after that deadline.
 
-**Điều chưa rõ:**
+**What is unclear:**
 
-- Đơn có tự hết hạn khi quá thời gian chờ không?
-- Nếu tiền được xác nhận sau khi đơn hết hạn, có khôi phục đơn không?
-- Nếu không còn hàng, khoản tiền được hoàn tự động hay cần người xử lý?
-- Webhook có thể đến lặp hoặc sai thứ tự không?
-- Nguồn nào được xem là sự thật cuối cùng về giao dịch: cổng thanh toán, ngân hàng hay hệ thống đối soát?
+- Does the order automatically expire when the timeout passes?
+- If funds are confirmed after order expiration, is the order restored?
+- If stock is no longer available, are the funds refunded automatically or handled manually?
+- Can webhooks arrive repeatedly or out of order?
+- Which source is considered the final truth about the transaction: payment gateway, bank, or reconciliation system?
 
-**Người cần tham gia:** chuyên gia thanh toán, vận hành tài chính, đội Order, đội tích hợp cổng thanh toán và kho.
+**Who needs to participate:** payment experts, financial operations, Order team, payment gateway integration team, and warehouse.
 
-**Bằng chứng cần tìm:** hồ sơ giao dịch, thời điểm yêu cầu và phản hồi, log webhook, quy trình đối soát và chính sách hoàn tiền.
+**Evidence to find:** transaction records, request and response timestamps, webhook logs, reconciliation procedures, and refund policy.
 
-Nhóm có thể bổ sung giả thuyết để kiểm tra, chẳng hạn `PaymentConfirmationReceivedLate`, nhưng chưa nên đưa nó thành Domain Event chính thức nếu chưa thống nhất sự kiện này có ý nghĩa nghiệp vụ độc lập hay chỉ là chi tiết kỹ thuật về thời gian nhận thông điệp.
+The team may add a hypothesis to verify, such as `PaymentConfirmationReceivedLate`, yet should not make it an official Domain Event before agreeing whether this event carries independent business meaning or is merely a technical detail about message arrival time.
 
-### 7.2. Hotspot về giao hàng một phần
+### 7.2. Hotspot on Partial Delivery
 
-**Điều đã biết:** đơn có nhiều dòng hàng; kho có thể giao một phần số lượng; hệ thống hiện chỉ thể hiện một trạng thái giao hàng ở cấp đơn.
+**What is known:** orders have multiple line items; the warehouse can ship partial quantities; the system currently only represents one delivery status at the order level.
 
-**Điều chưa rõ:**
+**What is unclear:**
 
-- Từng dòng hàng có vòng đời giao nhận riêng không?
-- Đơn hàng được xem là hoàn tất khi dòng cuối cùng được giao hay khi một phần đã giao?
-- Khách có thể hủy các dòng chưa bàn giao không?
-- Phí vận chuyển và khuyến mãi được phân bổ thế nào?
-- Bộ phận nào chịu trách nhiệm thông báo tình trạng giao từng phần?
+- Does each order line have its own delivery lifecycle?
+- Is the order considered complete when the last line is delivered or when a portion is delivered?
+- Can the customer cancel unshipped lines?
+- How are shipping fees and promotions allocated?
+- Which department is responsible for communicating partial delivery status?
 
-**Người cần tham gia:** nhân viên kho, điều phối giao nhận, chăm sóc khách hàng, người phụ trách giá/khuyến mãi và đội Order.
+**Who needs to participate:** warehouse staff, shipping coordinators, customer support, pricing/promotions leads, and Order team.
 
-**Bằng chứng cần tìm:** các đơn giao một phần đã xử lý, quy trình đóng gói, biên bản bàn giao, chính sách hủy và cách tính phí.
+**Evidence to find:** previously handled partially shipped orders, packing procedures, handover manifests, cancellation policy, and fee calculation rules.
 
-### 7.3. Ghi hotspot và quyết định sau điều tra
+### 7.3. Recording Hotspots and Post-Investigation Decisions
 
-Một bảng theo dõi có thể được lập như sau:
+A tracking table can be created as follows:
 
-| ID | Hotspot | Loại | Mức ảnh hưởng | Trạng thái ban đầu |
+| ID | Hotspot | Type | Impact Level | Initial Status |
 | --- | --- | --- | --- | --- |
-| H-01 | Thanh toán xác nhận sau khi đơn hết hạn | Thời gian, chính sách, tích hợp | Cao: có thể phát sinh thu tiền nhưng không có đơn hợp lệ | Mở |
-| H-02 | Giao hàng một phần nhưng chỉ có trạng thái ở cấp đơn | Mô hình, quy trình, ngôn ngữ | Cao: ảnh hưởng hủy, hoàn tiền và chăm sóc khách hàng | Mở |
-| H-03 | Chưa rõ ai xác nhận giao hàng thành công | Trách nhiệm, phụ thuộc ngoài | Trung bình: ảnh hưởng độ tin cậy trạng thái giao | Mở |
+| H-01 | Payment confirmed after order expires | Timing, policy, integration | High: can result in collecting money without a valid order | Open |
+| H-02 | Partial delivery yet only order-level status exists | Model, process, language | High: impacts cancellation, refunds, and customer support | Open |
+| H-03 | Unclear who confirms successful delivery | Responsibility, external dependency | Medium: impacts reliability of delivery status | Open |
 
-Sau khi điều tra, giả sử nhóm xác nhận:
+After investigation, suppose the team confirms:
 
-1. Đơn hết hạn được chuyển sang trạng thái `EXPIRED`; thanh toán đến muộn phải được đối soát và hoàn theo chính sách, không tự động khôi phục đơn.
-2. Mỗi dòng hàng có thể có tiến trình giao nhận riêng; trạng thái đơn tổng hợp từ trạng thái các dòng và quy tắc nghiệp vụ.
-3. Đơn vị vận chuyển cung cấp xác nhận bàn giao và giao hàng; hệ thống cần lưu nguồn cùng thời điểm nhận trạng thái để xử lý khi thông tin đến muộn.
+1. Expired orders transition to `EXPIRED`; late payments must be reconciled and refunded per policy, without automatically restoring the order.
+2. Each order line can have its own delivery progression; order status is aggregated from line statuses and business rules.
+3. The carrier provides handover and delivery confirmations; the system must store the source along with status receipt time to handle late updates.
 
-Nhóm cập nhật bản đồ sự kiện, làm rõ trách nhiệm giữa Order, Payment, Inventory và Shipping, sau đó viết kiểm thử cho các tình huống đã thống nhất. Các quyết định trên chỉ là kết quả giả định của ví dụ; dự án thực tế phải xác nhận chính sách với người có thẩm quyền.
+The team updates the event map, clarifies responsibilities among Order, Payment, Inventory, and Shipping, and then writes tests for the agreed scenarios. These decisions are only hypothetical outcomes for the example; a real project must confirm policies with authorized decision-makers.
 
-## 8. Ưu tiên khu vực cần tìm hiểu thêm
+## 8. Prioritizing Areas Needing Further Exploration
 
-Workshop có thể tạo ra nhiều hotspot hơn khả năng điều tra ngay. Nhóm cần ưu tiên theo rủi ro và giá trị thông tin, không nhất thiết giải quyết theo thứ tự xuất hiện trên tường.
+A workshop can produce more hotspots than can be investigated immediately. The team needs to prioritize by risk and information value, rather than necessarily resolving them in the order they appeared on the wall.
 
-### 8.1. Đánh giá mức độ ảnh hưởng
+### 8.1. Assessing Impact Level
 
-Có thể xem xét các tiêu chí:
+Consider these criteria:
 
-- **Tác động nghiệp vụ:** nếu hiểu sai, có mất tiền, vi phạm cam kết, ảnh hưởng khách hàng hoặc gián đoạn vận hành không?
-- **Phạm vi ảnh hưởng:** có bao nhiêu Bounded Context, đội hoặc nhóm khách hàng bị tác động?
-- **Khả năng xảy ra:** tình huống hiếm hay xuất hiện thường xuyên?
-- **Độ bất định:** nhóm có bằng chứng rõ hay đang dựa trên nhiều giả định?
-- **Chi phí trì hoãn:** nếu chưa có câu trả lời, quyết định thiết kế hoặc triển khai nào sẽ bị chặn?
-- **Khả năng kiểm chứng:** có thể nhanh chóng tìm hồ sơ, hỏi đúng người hoặc chạy thử để giảm bất định không?
+- **Business impact:** if misunderstood, does it cause financial loss, SLA breaches, customer impact, or operational disruption?
+- **Blast radius:** how many Bounded Contexts, teams, or customer groups are affected?
+- **Likelihood:** is the situation rare or frequent?
+- **Uncertainty:** does the team have clear evidence or is it relying on many assumptions?
+- **Cost of delay:** without an answer, which design or delivery decisions are blocked?
+- **Verifiability:** can records be checked quickly, the right person asked, or a quick experiment run to reduce uncertainty?
 
-### 8.2. Dùng ma trận ảnh hưởng và độ bất định
+### 8.2. Using an Impact and Uncertainty Matrix
 
-| | Độ bất định thấp | Độ bất định cao |
+| | Low Uncertainty | High Uncertainty |
 | --- | --- | --- |
-| **Ảnh hưởng cao** | Xác nhận bằng chứng và chuyển thành quy tắc/kiểm thử; tránh để quyết định đã rõ bị quên. | Ưu tiên điều tra sớm, mời đúng người quyết định và thu thập bằng chứng. |
-| **Ảnh hưởng thấp** | Ghi nhận và xử lý trong công việc thông thường khi phù hợp. | Có thể theo dõi hoặc timebox việc tìm hiểu; chỉ đào sâu khi xuất hiện thêm tín hiệu. |
+| **High Impact** | Confirm with evidence and turn into rules/tests; avoid letting clear decisions be forgotten. | Prioritize early investigation, invite the right decision-makers, and gather evidence. |
+| **Low Impact** | Record and handle in normal workflow when appropriate. | Monitor or timebox exploration; dig deeper only if additional signals emerge. |
 
-Ma trận này là công cụ thảo luận, không phải thang điểm khoa học. Một vấn đề ít xảy ra nhưng hậu quả rất lớn vẫn có thể cần ưu tiên cao.
+This matrix is a discussion aid, not a scientific scoring scale. An infrequent issue with very large consequences may still warrant high priority.
 
-### 8.3. Tạo danh sách khu vực khám phá tiếp theo
+### 8.3. Creating a Follow-Up Discovery List
 
-Sau workshop, nhóm có thể gom hotspot theo chủ đề để lên kế hoạch:
+After the workshop, the team can group hotspots by topic to plan ahead:
 
-- Chính sách thanh toán và hoàn tiền.
-- Quy tắc giữ, giải phóng và đối soát tồn kho.
-- Vòng đời đơn hàng và dòng hàng.
-- Quyền hủy, đổi trả và xử lý tranh chấp.
-- Hợp đồng với cổng thanh toán và đơn vị vận chuyển.
-- Quyền quyết định giữa bán hàng, kho và chăm sóc khách hàng.
-- Thuật ngữ và ranh giới giữa các Bounded Context.
+- Payment and refund policies.
+- Inventory reservation, release, and reconciliation rules.
+- Order and order-line lifecycles.
+- Cancellation rights, returns, and dispute handling.
+- Contracts with payment gateways and shipping carriers.
+- Decision authority across sales, warehouse, and customer support.
+- Terminology and boundaries among Bounded Contexts.
 
-Mỗi khu vực nên có câu hỏi cần trả lời, người tham gia, bằng chứng cần thu thập và thời điểm xem lại. Không nên để danh sách hotspot trở thành một backlog vô chủ.
+Each area should list questions to answer, participants, evidence to collect, and a review date. Do not let the hotspot list become an unowned backlog.
 
-## 9. Phân biệt bất đồng, giả định và quyết định
+## 9. Distinguishing Disagreements, Assumptions, and Decisions
 
-Trong workshop, các ý kiến khác nhau có thể xuất hiện cùng lúc. Nhóm cần giữ được nguồn gốc và trạng thái của từng thông tin.
+During a workshop, different opinions can appear simultaneously. The team needs to preserve the origin and status of each piece of information.
 
-| Trạng thái thông tin | Ý nghĩa | Cách ghi nhận |
+| Information Status | Meaning | How to Record |
 | --- | --- | --- |
-| Dữ kiện đã xác nhận | Có hồ sơ, quan sát hoặc người có trách nhiệm xác nhận. | Ghi nguồn và bối cảnh. |
-| Giả định | Cách giải thích tạm thời để tiếp tục khám phá. | Gắn nhãn giả định và người cần xác minh. |
-| Ý kiến khác nhau | Các vai trò đưa ra cách hiểu hoặc kết quả không giống nhau. | Ghi riêng từng quan điểm và ví dụ hỗ trợ. |
-| Câu hỏi mở | Chưa có đủ thông tin để kết luận. | Ghi câu hỏi cụ thể, người cần hỏi và hạn xem lại. |
-| Quyết định đã thống nhất | Người có thẩm quyền đã xác nhận quy tắc hoặc lựa chọn. | Ghi nội dung, phạm vi, người xác nhận và ngày hiệu lực. |
+| Confirmed fact | Supported by records, observation, or confirmation by a responsible person. | Record source and context. |
+| Assumption | Temporary explanation to continue discovery. | Label as assumption and note who must verify it. |
+| Differing opinions | Roles give non-matching interpretations or outcomes. | Record each viewpoint separately with supporting examples. |
+| Open question | Not enough data or decision yet to conclude. | Write specific question, who to ask, and review deadline. |
+| Agreed decision | An authorized person confirmed the rule or choice. | Record content, scope, confirmer, and effective date. |
 
-Một cuộc bỏ phiếu trong workshop có thể giúp thấy mức độ đồng thuận, nhưng không thay thế quyền quyết định nghiệp vụ. Nếu có xung đột chính sách, cần đưa đến người chịu trách nhiệm thay vì lấy đa số làm chân lý.
+A vote in the workshop can reveal the degree of consensus, yet does not replace business decision authority. When policy conflicts arise, escalate to the responsible owner rather than treating majority vote as truth.
 
-## 10. Những sai lầm khi xử lý hotspot
+## 10. Mistakes When Handling Hotspots
 
-### 10.1. Xóa hotspot để bản đồ trông hoàn chỉnh
+### 10.1. Deleting Hotspots to Make the Map Look Complete
 
-Một bản đồ sạch nhưng che giấu câu hỏi chưa giải quyết có thể khiến nhóm tin rằng mình đã hiểu quy trình. Hãy giữ lại hotspot mở và làm rõ trạng thái của nó.
+A clean map that hides unresolved questions can lull the team into thinking it understands the process. Keep open hotspots and clarify their status.
 
-### 10.2. Biến mọi câu hỏi thành yêu cầu tính năng
+### 10.2. Turning Every Question into a Feature Request
 
-“Chưa biết ai có quyền hủy đơn” không đồng nghĩa cần thêm nút hủy. Trước tiên cần làm rõ quyền hạn, chính sách và trách nhiệm.
+"We do not know who has authority to cancel an order" does not mean adding a cancel button. First clarify authority, policy, and responsibility.
 
-### 10.3. Chọn ý kiến của người nói lớn tiếng nhất
+### 10.3. Picking the Loudest Person's Opinion
 
-Người tham gia có thể có góc nhìn khác nhau do họ xử lý những phần khác nhau của quy trình. Hãy tìm ví dụ và người có quyền xác nhận, không dùng mức độ tự tin làm bằng chứng.
+Participants may hold different views because they handle different parts of the process. Seek examples and authorized confirmers; do not use confidence level as evidence.
 
-### 10.4. Giả định mọi sự kiện đều xảy ra tuần tự
+### 10.4. Assuming All Events Happen Sequentially
 
-Hệ thống phân tán có thể nhận thông điệp muộn, lặp hoặc không đúng thứ tự. Bản đồ cần thể hiện những quan hệ thời gian quan trọng và các trường hợp không chắc chắn.
+Distributed systems can receive messages late, duplicated, or out of order. The map needs to show important timing relationships and uncertain cases.
 
-### 10.5. Nhầm chi tiết kỹ thuật với sự kiện miền
+### 10.5. Confusing Technical Details with Domain Events
 
-`WebhookReceived` có thể là một sự kiện kỹ thuật; `PaymentConfirmed` mới có thể là sự kiện nghiệp vụ có ý nghĩa với mô hình thanh toán. Một chi tiết kỹ thuật chỉ nên xuất hiện trên bản đồ nghiệp vụ khi nó ảnh hưởng đến quyết định hoặc kết quả mà người tham gia quan tâm.
+`WebhookReceived` may be a technical event; `PaymentConfirmed` may be the business event meaningful to the payment model. A technical detail should appear on a business map only when it affects a decision or outcome participants care about.
 
-### 10.6. Gộp các khác biệt theo Bounded Context
+### 10.6. Collapsing Differences Across Bounded Contexts
 
-Hai bộ phận có thể dùng cùng một từ nhưng mô hình của họ phục vụ mục tiêu khác nhau. Không nên ép một định nghĩa duy nhất cho toàn doanh nghiệp. Hãy xác định phạm vi và cách ánh xạ qua ranh giới.
+Two departments can use the same word while their models serve different goals. Do not force a single definition across the entire enterprise. Define scopes and how mapping works across boundaries.
 
-### 10.7. Không quay lại xác minh sau workshop
+### 10.7. Failing to Revisit and Verify After the Workshop
 
-Hotspot được ghi lại nhưng không có người xử lý sẽ tiếp tục tồn tại. Mỗi câu hỏi quan trọng cần có người phụ trách, bước tiếp theo và cách xác nhận câu trả lời.
+Recorded hotspots without an owner will persist unresolved. Every important question needs an owner, next step, and way to verify the answer.
 
-### 10.8. Coi bản đồ là mô hình miền hoàn chỉnh
+### 10.8. Treating the Map as a Complete Domain Model
 
-EventStorming giúp khám phá và giao tiếp. Bản đồ cần được phân tích thêm để xác định Entity, Value Object, Aggregate, Domain Event, Bounded Context và hợp đồng phù hợp. Không nên chuyển mọi ghi chú trực tiếp thành lớp hoặc dịch vụ.
+EventStorming supports discovery and communication. The map requires further analysis to determine Entities, Value Objects, Aggregates, Domain Events, Bounded Contexts, and appropriate contracts. Do not translate every note directly into a class or service.
 
-## 11. Tổ chức phần kết thúc workshop
+## 11. Organizing the Workshop Wrap-Up
 
-Trước khi kết thúc, người điều phối nên dành thời gian đọc lại hotspot và thống nhất kết quả bàn giao. Một buổi EventStorming có ích cần tạo ra hành động tiếp theo rõ ràng.
+Before ending, the facilitator should spend time reviewing hotspots and aligning on handoff outputs. A useful EventStorming session must produce clear next actions.
 
-Có thể thực hiện theo trình tự:
+You can follow this sequence:
 
-1. Đi lại dòng thời gian và kiểm tra các sự kiện chính.
-2. Đọc từng hotspot, loại bỏ câu hỏi trùng nhưng giữ nguyên những khác biệt có ý nghĩa.
-3. Xác nhận hotspot nào đã được giải đáp ngay trong buổi làm việc và ai xác nhận.
-4. Nhóm các câu hỏi còn mở theo chủ đề và Bounded Context liên quan.
-5. Chọn các vấn đề ưu tiên dựa trên tác động, độ bất định và chi phí trì hoãn.
-6. Giao người phụ trách, chuyên gia cần tham gia, bằng chứng cần tìm và thời điểm phản hồi.
-7. Thống nhất cách cập nhật bản đồ, tài liệu và kiểm thử sau khi có kết luận.
+1. Walk back through the timeline and check key events.
+2. Read each hotspot, remove duplicate questions while preserving meaningful differences.
+3. Confirm which hotspots were answered during the session and who confirmed them.
+4. Group remaining open questions by topic and related Bounded Context.
+5. Prioritize issues based on impact, uncertainty, and cost of delay.
+6. Assign owners, required experts, evidence to gather, and response deadlines.
+7. Agree on how the map, documentation, and tests will be updated once conclusions arrive.
 
-Đầu ra nên gồm bản đồ có chú giải, danh sách hotspot còn mở, các quyết định đã xác nhận và kế hoạch điều tra tiếp theo. Ảnh chụp bản đồ có thể lưu lại, nhưng cần bảo đảm các ghi chú quan trọng có thể đọc và truy xuất được sau workshop.
+Outputs should include the annotated map with legend, list of open hotspots, confirmed decisions, and follow-up investigation plan. Photos of the map can be saved, provided key notes remain legible and retrievable after the workshop.
 
-## 12. Checklist nhận diện và xử lý hotspot
+## 12. Checklist for Identifying and Handling Hotspots
 
-### Trong workshop
+### During the Workshop
 
-- [ ] Các sự kiện được đặt theo trình tự và có tên thể hiện việc đã xảy ra.
-- [ ] Các lệnh, vai trò và chính sách quan trọng đã được làm rõ.
-- [ ] Những thuật ngữ có nhiều cách hiểu được đánh dấu.
-- [ ] Các bước thủ công, ngoại lệ và phụ thuộc bên ngoài được thể hiện.
-- [ ] Các mâu thuẫn về quyền quyết định, điều kiện và kết quả được ghi lại.
-- [ ] Hotspot được đặt gần khu vực quy trình liên quan.
-- [ ] Dữ kiện, giả định và câu hỏi mở được phân biệt.
+- [ ] Events are arranged in sequence and named to express what happened.
+- [ ] Key commands, roles, and policies are clarified.
+- [ ] Terms with multiple interpretations are marked.
+- [ ] Manual steps, exceptions, and external dependencies are represented.
+- [ ] Conflicts over decision authority, conditions, and outcomes are recorded.
+- [ ] Hotspots are placed near the related process area.
+- [ ] Facts, assumptions, and open questions are distinguished.
 
-### Sau workshop
+### After the Workshop
 
-- [ ] Mỗi hotspot quan trọng có câu hỏi cụ thể và phạm vi ảnh hưởng.
-- [ ] Đã xác định người cần tham gia và bằng chứng cần thu thập.
-- [ ] Đã ưu tiên theo tác động, độ bất định và chi phí trì hoãn.
-- [ ] Quyết định đã xác nhận có người chịu trách nhiệm và thời điểm hiệu lực.
-- [ ] Bản đồ được cập nhật sau khi điều tra.
-- [ ] Các ví dụ quan trọng được chuyển thành kiểm thử khi phù hợp.
-- [ ] Hotspot chưa giải quyết có người phụ trách và thời điểm xem lại.
+- [ ] Each important hotspot has a specific question and scope of impact.
+- [ ] Required participants and evidence to gather are identified.
+- [ ] Items are prioritized by impact, uncertainty, and cost of delay.
+- [ ] Confirmed decisions have an accountable owner and effective timing.
+- [ ] The map is updated after investigation.
+- [ ] Key examples are converted into tests where appropriate.
+- [ ] Unresolved hotspots have an owner and review date.
 
-## 13. Kết luận
+## 13. Conclusion
 
-Trong EventStorming, hotspot là tín hiệu cho thấy nhóm cần tìm hiểu thêm trước khi xem một quy tắc hoặc cách hiểu là đúng. Chúng có thể xuất hiện từ thuật ngữ mơ hồ, chính sách mâu thuẫn, sự kiện thiếu, nhánh ngoại lệ, bước thủ công, phụ thuộc bên ngoài hoặc vấn đề về thời gian và trách nhiệm.
+In EventStorming, a hotspot is a signal that the team needs to learn more before treating a rule or interpretation as true. They can arise from ambiguous terminology, conflicting policies, missing events, exception branches, manual steps, external dependencies, or issues of timing and responsibility.
 
-Nhóm xử lý hotspot bằng cách ghi câu hỏi cụ thể, phân biệt dữ kiện với giả định, thu thập ví dụ và bằng chứng, mời đúng người xác nhận rồi cập nhật bản đồ và mô hình. Khi hotspot được ưu tiên và theo dõi đến cùng, EventStorming trở thành một vòng khám phá nghiệp vụ có thể tiếp tục sau workshop, giúp mô hình DDD phản ánh hiểu biết đã được kiểm chứng và làm lộ rõ những phần còn cần học.
+The team handles hotspots by writing specific questions, separating facts from assumptions, gathering examples and evidence, inviting the right people to confirm, and then updating the map and model. When hotspots are prioritized and followed through to completion, EventStorming becomes an ongoing business discovery loop that continues beyond the workshop, helping the DDD model reflect verified understanding and clearly expose what still remains to be learned.

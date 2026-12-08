@@ -1,129 +1,129 @@
-# Chi phí hiểu, kiểm tra, thay đổi và khắc phục lỗi
+# Cost of Understanding, Verifying, Changing, and Fixing Defects
 
-> **Chương:** Nhập môn  
-> **Phạm vi:** Code Quality Fundamentals (`CODE_QUALITY_FUNDAMENTALS`)
+> **Chapter:** Introduction  
+> **Scope:** Code Quality Fundamentals (`CODE_QUALITY_FUNDAMENTALS`)
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao chất lượng mã nguồn ảnh hưởng đến thời gian và rủi ro trong suốt vòng đời phần mềm, kể cả khi chức năng hiện tại vẫn chạy đúng.
-- Phân biệt bốn nhóm chi phí: **hiểu mã**, **kiểm tra hành vi**, **thay đổi chức năng** và **khắc phục lỗi**.
-- Nhận diện những đặc điểm thiết kế làm tăng hoặc giảm từng loại chi phí.
-- Đánh giá một quyết định cải thiện chất lượng bằng ví dụ và tín hiệu thực tế, thay vì chỉ dựa vào sở thích viết mã.
+- Explain why code quality affects time and risk throughout the software lifecycle, even when current features still run correctly.
+- Distinguish four cost categories: **understanding code**, **verifying behavior**, **changing functionality**, and **resolving defects**.
+- Identify design characteristics that raise or lower each type of cost.
+- Evaluate a quality improvement decision using concrete examples and practical signals, rather than personal coding preferences.
 
-## 1. Chất lượng mã nguồn có giá trị ở đâu?
+## 1. Where Does Code Quality Create Value?
 
-Viết xong một tính năng không có nghĩa là công việc với đoạn mã đó đã kết thúc. Trong các tháng hoặc năm tiếp theo, thành viên trong nhóm sẽ phải đọc nó để trả lời câu hỏi, kiểm tra nó khi hệ thống thay đổi, chỉnh sửa để đáp ứng yêu cầu mới và tìm nguyên nhân khi có sự cố. Những hoạt động này tốn thời gian, đòi hỏi phối hợp và có thể gây gián đoạn dịch vụ.
+Finishing a feature does not mean work on that code is over. Over the following months or years, team members will read it to answer questions, verify it as the system evolves, modify it for new requirements, and investigate root causes during incidents. These activities consume time, require coordination, and can disrupt services.
 
-**Chất lượng mã nguồn** có thể nhìn từ góc độ rất thực dụng: mã giúp con người **hiểu đúng, xác minh đúng, sửa đổi an toàn và chẩn đoán lỗi** với bao nhiêu công sức. Một đoạn mã ngắn chưa chắc rẻ để bảo trì; một đoạn mã có thêm vài hàm, bài kiểm thử hoặc tài liệu có thể tốn công ban đầu nhưng tiết kiệm đáng kể ở các lần làm việc sau.
+**Code quality** can be viewed very pragmatically: how much effort the code requires for humans to **understand accurately, verify reliably, modify safely, and diagnose defects**. Short code is not automatically cheap to maintain; code with a few extra functions, tests, or notes may take more effort upfront yet save substantial time in future work.
 
-Ta có thể dùng mô hình tư duy:
+We can use this mental model:
 
 ```text
-Chi phí liên quan đến mã trong vòng đời
-  ≈ chi phí hiểu
-  + chi phí kiểm tra
-  + chi phí thay đổi
-  + chi phí khắc phục lỗi
-  + các chi phí khác (vận hành, triển khai, phối hợp, ...)
+Lifecycle cost related to code
+  ≈ cost of understanding
+  + cost of verification
+  + cost of change
+  + cost of defect resolution
+  + other costs (operations, deployment, coordination, ...)
 ```
 
-Đây là **cách phân loại để thảo luận**, không phải công thức kế toán chính xác. Một giờ tìm hiểu để sửa lỗi có thể thuộc cả hoạt động hiểu và khắc phục lỗi; khi đo lường thực tế cần quy định cách phân bổ để không cộng trùng.
+This is a **categorization for discussion**, not an exact accounting formula. An hour spent investigating to fix a bug can belong to both understanding and defect resolution; when measuring in practice, allocation rules are needed to avoid double-counting.
 
-| Nhóm chi phí | Câu hỏi người làm phần mềm phải trả lời | Điều khiến công việc trở nên đắt đỏ |
+| Cost Category | Questions Engineers Must Answer | What Makes the Work Expensive |
 | --- | --- | --- |
-| **Hiểu** | Mã này làm gì, vì sao làm như vậy, ai phụ thuộc vào nó? | Tên khó hiểu, luồng xử lý rối, quy tắc ngầm, phụ thuộc không rõ |
-| **Kiểm tra** | Làm sao biết hành vi đúng và không gây hồi quy? | Khó dựng dữ liệu, lệ thuộc dịch vụ bên ngoài, kết quả kiểm thử không ổn định |
-| **Thay đổi** | Cần sửa ở đâu, ảnh hưởng tới đâu, triển khai có an toàn không? | Logic trùng lặp, ghép nối chặt, ranh giới trách nhiệm mờ |
-| **Khắc phục lỗi** | Lỗi xuất hiện khi nào, nguyên nhân nào, làm sao ngăn tái diễn? | Thiếu tín hiệu quan sát, khó tái hiện, nhiều trạng thái ẩn và tác dụng phụ |
+| **Understanding** | What does this code do, why does it do it, and who depends on it? | Cryptic names, tangled flow, implicit rules, unclear dependencies |
+| **Verification** | How do we know behavior is right and causes no regressions? | Hard to prepare data, external service coupling, flaky tests |
+| **Change** | Where to edit, what is affected, and is deployment safe? | Duplicated logic, tight coupling, blurry responsibility boundaries |
+| **Defect resolution** | When does the bug occur, what causes it, and how to prevent recurrence? | Missing observability, hard to reproduce, hidden state and side effects |
 
-## 2. Chi phí hiểu mã (cost of understanding)
+## 2. Cost of Understanding
 
-Chi phí hiểu là công sức để một người xây dựng được **mô hình tinh thần đúng** về hệ thống trước khi tự tin trả lời hoặc chỉnh sửa. Người đó có thể là thành viên mới, người viết mã sau một thời gian dài hoặc đồng nghiệp đang review pull request.
+The cost of understanding is the effort required for a person to build an **accurate mental model** of the system before confidently answering questions or making edits. That person may be a new teammate, the original author months later, or a peer reviewing a pull request.
 
-Ví dụ: một hàm `process()` dài hàng trăm dòng vừa tính giảm giá, ghi cơ sở dữ liệu, gửi email, vừa gọi cổng thanh toán. Muốn biết thay đổi quy tắc giảm giá có ảnh hưởng đến email hay không, người đọc phải lần theo nhiều nhánh điều kiện và tác dụng phụ. Kể cả khi hàm không có lỗi, mỗi lần đọc lại vẫn tốn thời gian.
+For example, a hundred-line `process()` function simultaneously calculates discounts, writes to the database, sends emails, and calls a payment gateway. To know whether altering a discount rule affects email delivery, a reader must trace many conditional branches and side effects. Even when the function has no bugs, reading it repeatedly wastes time.
 
-Những yếu tố thường làm tăng chi phí hiểu:
+Factors that commonly increase the cost of understanding:
 
-- Tên biến/hàm chung chung (`data`, `handle`, `doProcess`) không bộc lộ ý định.
-- Một đơn vị mã ôm nhiều trách nhiệm, làm người đọc phải giữ quá nhiều thông tin trong đầu.
-- Các giá trị cố định, quy tắc nghiệp vụ và giả định đầu vào xuất hiện rải rác mà không được giải thích.
-- Logic trùng nhau nhưng khác một vài chi tiết, khiến người đọc không biết đâu là nguồn sự thật.
-- Tài liệu mô tả hành vi cũ hoặc giải thích *cái gì* mà bỏ qua quyết định *vì sao*.
+- Generic variable/function names (`data`, `handle`, `doProcess`) that fail to reveal intent.
+- A single unit of code holding too many responsibilities, forcing readers to juggle too much context in memory.
+- Magic values, business rules, and input assumptions scattered without explanation.
+- Near-duplicate logic differing in small details, leaving readers unsure which is the source of truth.
+- Documentation describing outdated behavior or explaining *what* while omitting *why*.
 
-Cải thiện không đồng nghĩa với thêm chú thích vào mọi dòng. Tên đúng, cấu trúc rõ, chức năng có trách nhiệm cụ thể và ví dụ về hành vi quan trọng thường giúp người đọc nhanh hơn. Chú thích hữu ích nhất khi giải thích **lý do, ràng buộc hoặc ngoại lệ** mà bản thân câu lệnh không nói lên được.
+Improving this does not mean commenting every line. Accurate names, clear structure, focused functions, and examples of key behaviors usually help readers much faster. Comments are most useful when explaining **reasons, constraints, or exceptions** that the statements themselves cannot express.
 
-**Dấu hiệu có thể quan sát:** người sửa một quy tắc nhỏ phải hỏi nhiều người, mở hàng loạt file không liên quan hoặc đọc mã rất lâu trước khi dám đưa ra thay đổi. Tuy nhiên, thời gian đọc cũng phụ thuộc độ quen thuộc của người đọc và độ phức tạp tự nhiên của bài toán; không nên quy mọi khó khăn cho cách viết mã.
+**Observable signs:** someone changing a small rule must ask several teammates, open numerous unrelated files, or spend a long time reading before daring to make a change. Still, reading time also depends on familiarity and the inherent complexity of the problem; not every difficulty should be blamed on coding style.
 
-## 3. Chi phí kiểm tra (cost of verification)
+## 3. Cost of Verification
 
-Một thay đổi chỉ thật sự sẵn sàng khi nhóm có đủ bằng chứng rằng hành vi mong đợi được giữ nguyên và các trường hợp quan trọng hoạt động đúng. Chi phí kiểm tra bao gồm chuẩn bị dữ liệu, cấu hình môi trường, viết/chạy kiểm thử, đọc kết quả, kiểm tra thủ công khi cần và xử lý báo động sai.
+A change is truly ready only when the team has sufficient evidence that expected behavior holds and critical cases work properly. Verification cost covers preparing data, configuring environments, writing/running tests, inspecting results, performing manual checks when needed, and dealing with false alarms.
 
-Giả sử muốn kiểm tra quy tắc tính giảm giá nhưng mã hiện tại chỉ tính giá bên trong luồng thanh toán thật. Người kiểm thử có thể phải dựng tài khoản, kết nối cơ sở dữ liệu, giả lập cổng thanh toán và dọn dữ liệu sau khi chạy. Một phép tính đơn giản trở thành bài kiểm thử tích hợp chậm, khó tái hiện và dễ hỏng bởi yếu tố ngoài phạm vi cần kiểm chứng.
+Suppose you want to verify a discount rule, yet current code calculates prices solely inside the live checkout flow. A tester may have to create accounts, connect to a database, mock a payment gateway, and clean up data afterward. A simple calculation turns into a slow, hard-to-reproduce integration test that breaks easily due to factors outside what is being verified.
 
-Các nguyên nhân điển hình làm chi phí kiểm tra tăng:
+Typical causes that drive up verification cost:
 
-- **Logic và tác dụng phụ trộn lẫn:** phép tính cần mạng, đồng hồ hệ thống hoặc cơ sở dữ liệu mới chạy được.
-- **Đầu ra khó quan sát:** hàm thay đổi trạng thái toàn cục thay vì trả kết quả rõ ràng.
-- **Thiếu trường hợp biên:** chỉ kiểm tra đường đi thành công, bỏ qua đầu vào rỗng, số âm, giới hạn giá trị và lỗi từ dịch vụ ngoài.
-- **Kiểm thử không ổn định (flaky):** cùng mã, cùng dữ liệu nhưng lúc qua lúc trượt vì thời gian, thứ tự hoặc môi trường.
-- **Bộ kiểm thử chậm:** mỗi sửa đổi nhỏ đều phải chờ phản hồi quá lâu.
+- **Mixed logic and side effects:** calculations require network, system clock, or database just to run.
+- **Hard-to-observe outputs:** functions mutate global state instead of returning clear results.
+- **Missing edge cases:** testing only the happy path while skipping empty inputs, negative numbers, value limits, and external failures.
+- **Flaky tests:** identical code and data pass sometimes and fail other times due to timing, ordering, or environment.
+- **Slow test suites:** every tiny edit forces a long wait for feedback.
 
-Thiết kế thuận tiện cho kiểm tra thường tách **quy tắc thuần** (tính toán, xác thực) khỏi phần **tương tác bên ngoài** (lưu trữ, mạng, gửi thông báo). Khi đó các bài unit test nhanh giúp xác minh quy tắc, còn integration/end-to-end test xác minh cách các thành phần phối hợp. Unit test nhiều không thay thế được kiểm tra tích hợp khi hợp đồng giữa các dịch vụ mới là nguồn rủi ro.
+Testable design typically separates **pure rules** (calculations, validations) from **external interactions** (storage, network, notifications). Fast unit tests can then verify the rules, while integration/end-to-end tests verify how components coordinate. Lots of unit tests do not replace integration checks when contracts across services are the real risk source.
 
-**Dấu hiệu có thể quan sát:** mất nhiều công dựng môi trường cho một kiểm thử nhỏ, cần thao tác tay lặp đi lặp lại hoặc khó tin kết quả test vì thường xuyên thất bại ngẫu nhiên.
+**Observable signs:** heavy setup effort for a small check, repetitive manual testing, or low trust in test results due to frequent random failures.
 
-## 4. Chi phí thay đổi (cost of change)
+## 4. Cost of Change
 
-Chi phí thay đổi là toàn bộ công sức và rủi ro khi chuyển từ hành vi hiện tại sang hành vi mới: xác định nơi cần sửa, cập nhật mã, giữ tương thích, kiểm tra hồi quy, review và triển khai. Số dòng code phải sửa chỉ là một phần nhỏ của chi phí này.
+The cost of change is the total effort and risk involved in moving from current behavior to new behavior: locating edit points, updating code, keeping compatibility, regression checking, reviewing, and deploying. The number of lines edited is only a small fraction of this cost.
 
-Ví dụ: doanh nghiệp thay đổi ngưỡng áp dụng ưu đãi VIP. Nếu ngưỡng được chép vào API, giao diện, tác vụ nền và báo cáo, người sửa cần tìm đủ bốn nơi và kiểm tra kết quả có nhất quán không. Bỏ sót một nơi có thể làm cùng một đơn hàng được tính khác nhau giữa các luồng.
+For example, a business changes the threshold for VIP perks. If that threshold was copied into the API, UI, background jobs, and reports, a modifier must find all four places and verify consistency. Missing one location can cause the same order to be calculated differently across flows.
 
-Các đặc điểm giúp thay đổi an toàn hơn gồm:
+Characteristics that make changes safer include:
 
-- **Một nguồn sự thật** cho mỗi quy tắc nghiệp vụ quan trọng, tránh các bản sao dễ lệch nhau.
-- **Trách nhiệm rõ** để chỉnh chính sách giá mà ít phải chạm vào xử lý email, thanh toán hay truy xuất dữ liệu.
-- **Giao diện và hợp đồng ổn định** giữa các thành phần, giúp dự đoán phạm vi ảnh hưởng.
-- **Kiểm thử hồi quy phù hợp** để phản hồi nhanh khi hành vi cũ bị tác động ngoài dự kiến.
-- **Thay đổi nhỏ, dễ review** để người khác hiểu rõ ý định và rủi ro.
+- **A single source of truth** for each important business rule, avoiding copies that drift apart.
+- **Clear responsibilities** so pricing policies can change without touching email handling, payments, or data access.
+- **Stable interfaces and contracts** between components, helping predict impact scope.
+- **Adequate regression tests** giving rapid feedback when existing behavior is unintentionally affected.
+- **Small, reviewable changes** so others clearly see intent and risk.
 
-Không nên tách mỗi dòng thành một lớp hoặc tạo hệ thống trừu tượng chỉ vì có thể sẽ thay đổi trong tương lai. Quá nhiều lớp và cấp gián tiếp cũng khiến đường đi của một yêu cầu khó theo dõi, từ đó tăng chi phí hiểu và thay đổi. Mức phân tách hợp lý phụ thuộc vào những phần **thực sự thay đổi độc lập**.
+Do not split every line into a class or create abstraction layers just because something might change someday. Too many layers and levels of indirection also make a request's path hard to follow, raising both understanding and change costs. Appropriate separation depends on which parts **actually vary independently**.
 
-**Dấu hiệu có thể quan sát:** mỗi yêu cầu nhỏ kéo theo sửa nhiều file không cùng trách nhiệm, nhiều nhánh `if` giống nhau, hoặc thời gian review và hồi quy lớn hơn nhiều so với thời gian viết logic mới.
+**Observable signs:** every small request triggers edits across many files with different responsibilities, repeated similar `if` branches, or review and regression time far exceeding the time to write the new logic.
 
-## 5. Chi phí khắc phục lỗi (cost of defect resolution)
+## 5. Cost of Defect Resolution
 
-Chi phí khắc phục lỗi không chỉ là thời gian gõ bản vá. Một sự cố thường đi qua chuỗi việc:
+Defect resolution cost is not just the time spent typing a patch. An incident typically goes through a chain of tasks:
 
 ```text
-Phát hiện → Xác định tác động → Tái hiện → Khoanh vùng nguyên nhân
-          → Sửa lỗi → Kiểm tra hồi quy → Triển khai/khôi phục → Theo dõi
+Detection → Impact assessment → Reproduction → Root-cause isolation
+          → Bug fix → Regression testing → Deployment/recovery → Monitoring
 ```
 
-Ở mỗi bước, chất lượng mã và khả năng quan sát của hệ thống có thể làm khác biệt lớn. Nếu một đơn hàng bị tính sai, nhóm cần biết chính sách nào đã áp dụng, phiên bản dịch vụ nào xử lý, dữ liệu đầu vào nào hợp lệ và tại đâu số tiền thay đổi. Thiếu những thông tin này, nhóm có thể phải đoán qua nhiều nhánh mã hoặc đợi lỗi tái diễn.
+At each step, code quality and system observability make a huge difference. If an order is mispriced, the team needs to know which policy applied, which service version handled it, which inputs were valid, and where the amount changed. Without this information, the team may have to guess across many code branches or wait for the bug to recur.
 
-Một số cách giảm chi phí khắc phục lỗi:
+Ways to reduce defect resolution cost:
 
-- Kiểm tra và làm rõ điều kiện đầu vào, đầu ra; báo lỗi gần nguồn phát sinh để dễ khoanh vùng.
-- Giữ thao tác có tác dụng phụ ở ranh giới rõ ràng; nếu có thể, làm logic quyết định dễ tái hiện bằng dữ liệu đầu vào.
-- Ghi log/sự kiện có ngữ cảnh hữu ích như mã yêu cầu, bước xử lý và loại lỗi; bảo vệ dữ liệu nhạy cảm.
-- Viết bài kiểm thử tái hiện lỗi trước hoặc song song với bản vá, rồi giữ nó để ngăn tái diễn.
-- Phân biệt **triệu chứng** với **nguyên nhân gốc**: thêm `try/catch` để nuốt lỗi có thể giảm thông báo lỗi nhưng làm khó phát hiện sự cố sau này.
+- Validate and clarify input/output conditions; fail close to the source so root causes are easy to isolate.
+- Keep side-effecting operations at clear boundaries; make decision logic reproducible from input data where possible.
+- Log events with useful context like request ID, step name, and error category; protect sensitive data.
+- Write a test reproducing the defect before or alongside the fix, and keep it to prevent recurrence.
+- Distinguish **symptoms** from **root causes**: wrapping in `try/catch` to swallow errors may silence alerts while making future incidents harder to detect.
 
-Ngoài giờ kỹ thuật, lỗi còn có thể gây mất doanh thu, gián đoạn dịch vụ, chi phí hỗ trợ khách hàng hoặc tổn hại niềm tin. Mức tác động phụ thuộc bối cảnh: lỗi hiển thị văn bản và lỗi tính tiền không có cùng mức độ ưu tiên.
+Beyond engineering hours, bugs can cause lost revenue, service outages, customer support load, or loss of trust. Impact severity depends on context: a text display glitch and a billing error do not carry the same priority.
 
-**Dấu hiệu có thể quan sát:** nhóm khó tái hiện lỗi, thiếu thông tin để truy vết, liên tục sửa một loại sự cố hoặc thường xuyên phát sinh lỗi khác sau bản vá.
+**Observable signs:** the team struggles to reproduce bugs, lacks tracing information, repeatedly fixes the same kind of incident, or frequently introduces new bugs after patches.
 
-## 6. Ví dụ xuyên suốt: quy tắc giảm giá khi đặt hàng
+## 6. End-to-End Example: Order Discount Rules
 
-Giả định một cửa hàng có quy tắc minh họa:
+Assume a store has the following illustrative rules:
 
-1. Khách VIP được giảm 10% **giá trị hàng ban đầu** khi giá trị đó từ `1_000_000` VND.
-2. Mã `SAVE50` giảm thêm `50_000` VND và được cộng dồn với ưu đãi VIP.
-3. Tổng cần thanh toán không được âm.
+1. VIP customers get 10% off the **initial item subtotal** when that subtotal is at least `1_000_000` VND.
+2. Promo code `SAVE50` deducts an extra `50_000` VND and stacks with the VIP discount.
+3. The total amount due must never be negative.
 
-Trong phiên bản ban đầu, phần tính giá nằm ngay giữa các thao tác với hệ thống bên ngoài:
+In the initial version, price calculation sits right in the middle of external system calls:
 
 ```java
 void completeOrder(Order order) {
@@ -142,9 +142,9 @@ void completeOrder(Order order) {
 }
 ```
 
-Với đoạn mã này, người chỉ muốn xác minh phép tính phải đi vào một phương thức thực hiện thanh toán, lưu dữ liệu và gửi email. Thay đổi chính sách giá cũng buộc người sửa đọc một luồng có nhiều trách nhiệm, làm tăng phạm vi cần cân nhắc.
+With this code, anyone wanting solely to verify the math has to enter a method performing payment charging, database saving, and email sending. Changing pricing policy also forces the modifier to read a flow with multiple responsibilities, widening the scope to consider.
 
-Ta có thể **tách quy tắc tính giá** thành một đơn vị thuần, có hợp đồng rõ:
+We can **extract the pricing rule** into a pure unit with a clear contract:
 
 ```java
 final class PricingPolicy {
@@ -165,7 +165,7 @@ final class PricingPolicy {
 }
 ```
 
-Luồng đặt hàng khi đó giữ nhiệm vụ phối hợp:
+The order flow then keeps the coordination responsibility:
 
 ```java
 void completeOrder(Order order) {
@@ -178,7 +178,7 @@ void completeOrder(Order order) {
 }
 ```
 
-Nhờ phép tính không phụ thuộc cơ sở dữ liệu hoặc mạng, ta có thể xác minh trực tiếp các tình huống quan trọng bằng JUnit 5 (giả sử đã có import `@Test`, `assertEquals` và `assertThrows`):
+Because the calculation does not depend on a database or network, we can directly verify key cases with JUnit 5 (assuming `@Test`, `assertEquals`, and `assertThrows` are imported):
 
 ```java
 @Test
@@ -200,73 +200,73 @@ void rejectsNegativeSubtotal() {
 }
 ```
 
-Kết quả khi đối chiếu với bốn chi phí:
+Results compared across the four costs:
 
-| Chi phí | Trước khi tách | Sau khi tách |
+| Cost | Before Extraction | After Extraction |
 | --- | --- | --- |
-| Hiểu | Cần đọc phép tính cùng luồng thanh toán/lưu/gửi | Có thể đọc quy tắc giá độc lập rồi mới đọc luồng đặt hàng |
-| Kiểm tra | Phải xử lý hoặc giả lập các phụ thuộc của phương thức đặt hàng | Kiểm tra được các nhánh tính giá bằng test nhanh, không cần dịch vụ ngoài |
-| Thay đổi | Sửa chính sách ngay trong phương thức nhiều tác dụng phụ | Tập trung sửa ở `PricingPolicy`, có test hỗ trợ phát hiện hồi quy |
-| Khắc phục lỗi | Khó xác định sai giá do chính sách hay do khâu bên ngoài | Có thể tái hiện phép tính riêng rồi tiếp tục điều tra tích hợp nếu cần |
+| Understanding | Must read math alongside payment/storage/email flow | Can read pricing rules independently before reading the order flow |
+| Verification | Must handle or mock dependencies of order placement | Pricing branches tested fast with no external services |
+| Change | Edit policy inside a method with many side effects | Focused edits in `PricingPolicy`, backed by regression tests |
+| Defect resolution | Hard to tell if mispricing came from policy or external steps | Can reproduce calculation alone, then investigate integration if needed |
 
-**Giới hạn của ví dụ:** việc tách hàm không tự đảm bảo một giao dịch thanh toán an toàn. Hệ thống thật vẫn cần kiểm thử tích hợp, xử lý lỗi/thử lại, tránh thanh toán trùng, kiểm soát nhất quán dữ liệu và quan sát hành vi. Kiểu `int` ở đây chỉ minh họa giá trị VND nguyên và quy tắc đơn giản; với nhiều loại tiền tệ hoặc cách làm tròn phức tạp cần mô hình tiền tệ phù hợp.
+**Limitations of the example:** extracting a function does not automatically guarantee a safe payment transaction. Real systems still require integration tests, error/retry handling, duplicate-charge prevention, data consistency controls, and behavioral observability. The `int` type here only illustrates integer VND values and simple rules; multiple currencies or complex rounding require an appropriate money model.
 
-## 7. Nhìn vào tổng chi phí, không chỉ công sức lúc viết
+## 7. Looking at Total Cost, Not Just Initial Writing Effort
 
-Xét **ví dụ giả định** cho cùng một chức năng trong một năm:
+Consider a **hypothetical example** for the same feature over one year:
 
-| Hoạt động | Cách A: triển khai nhanh, khó kiểm tra | Cách B: tách trách nhiệm và có kiểm thử |
+| Activity | Approach A: quick implementation, hard to test | Approach B: separated responsibilities and tests |
 | --- | ---: | ---: |
-| Viết ban đầu | 8 giờ | 12 giờ |
-| 8 lần sửa yêu cầu × thời gian trung bình | 8 × 3 = 24 giờ | 8 × 1,5 = 12 giờ |
-| Kiểm tra các lần sửa | 8 × 2 = 16 giờ | 8 × 1 = 8 giờ |
-| Điều tra và sửa sự cố phát sinh | 2 × 6 = 12 giờ | 1 × 3 = 3 giờ |
-| **Tổng giả định** | **60 giờ** | **35 giờ** |
+| Initial writing | 8 hours | 12 hours |
+| 8 requirement changes × average time | 8 × 3 = 24 hours | 8 × 1.5 = 12 hours |
+| Verifying changes | 8 × 2 = 16 hours | 8 × 1 = 8 hours |
+| Investigating and fixing incidents | 2 × 6 = 12 hours | 1 × 3 = 3 hours |
+| **Hypothetical total** | **60 hours** | **35 hours** |
 
-Các con số **chỉ để minh họa cách suy nghĩ**, không phải kết quả đo hay lời hứa rằng tách hàm sẽ giảm một tỉ lệ lỗi cố định. Bốn giờ đầu tư thêm vào việc tổ chức mã và kiểm thử có thể được bù lại nếu thành phần đó tiếp tục thay đổi. Ngược lại, một đoạn mã dùng một lần, ít rủi ro và không dự kiến sửa có thể không cần mức đầu tư tương đương.
+These numbers **only illustrate a way of thinking**, not measured data or a promise that extracting functions reduces bugs by a fixed percentage. Four extra hours invested in code organization and tests can pay off if the component keeps changing. Conversely, a one-off, low-risk script not expected to change may not warrant the same level of investment.
 
-Khi ra quyết định, nên hỏi:
+When deciding, ask:
 
-- Thành phần này có thường xuyên được đọc, chỉnh sửa hoặc tích hợp với phần khác không?
-- Nếu sai, hậu quả và thời gian phát hiện/khôi phục là bao nhiêu?
-- Cách cải thiện có thực sự giảm công sức tương lai hay chỉ chuyển độ phức tạp sang một nơi khác?
-- Có thể thực hiện bước nhỏ nào giúp nhóm quan sát được lợi ích trước khi mở rộng thiết kế?
+- Is this component frequently read, edited, or integrated with other parts?
+- If it fails, what are the consequences and time to detect/recover?
+- Does the improvement actually reduce future effort, or merely move complexity somewhere else?
+- What small step can let the team observe benefits before expanding the design?
 
-## 8. Đo lường và cải thiện trong công việc thực tế
+## 8. Measuring and Improving in Practical Work
 
-Không có một chỉ số đơn lẻ đo được toàn bộ chất lượng mã nguồn. Có thể kết hợp **tín hiệu định lượng** với đánh giá trực tiếp trong quá trình bảo trì:
+No single metric measures overall code quality. Combine **quantitative signals** with direct assessment during maintenance:
 
-| Điều muốn hiểu | Tín hiệu tham khảo | Lưu ý khi diễn giải |
+| What to Learn | Reference Signals | Notes on Interpretation |
 | --- | --- | --- |
-| Dễ hiểu đến đâu? | Thời gian làm quen một khu vực mã; câu hỏi lặp lại trong review; số lần phải hỏi về quy tắc | Phụ thuộc kinh nghiệm, độ khó bài toán và chất lượng tài liệu |
-| Kiểm tra tốn công ra sao? | Thời gian chạy suite; tỷ lệ test không ổn định; công chuẩn bị dữ liệu | Chạy nhanh nhưng thiếu tình huống quan trọng chưa phải là tốt |
-| Thay đổi an toàn đến đâu? | Thời gian từ nhận yêu cầu đến hoàn tất thay đổi; số khu vực bị ảnh hưởng; lỗi hồi quy | Quy mô yêu cầu không đồng nhất nên cần so sánh trường hợp tương đương |
-| Sửa lỗi hiệu quả đến đâu? | Thời gian phát hiện, khoanh vùng, khôi phục; lỗi tái diễn; chất lượng log/tracing | Sự cố có độ nghiêm trọng rất khác nhau; cần xem bối cảnh |
+| How easy to understand? | Onboarding time for an area of code; recurring review questions; frequency of asking about rules | Depends on experience, problem difficulty, and documentation quality |
+| How costly to verify? | Suite runtime; flaky test rate; data setup effort | Running fast while missing important scenarios is not good |
+| How safe to change? | Lead time from request to completion; number of affected areas; regression defects | Task sizes vary, so compare equivalent cases |
+| How effective is bug fixing? | Time to detect, isolate, and recover; recurring bugs; log/tracing quality | Incidents vary widely in severity; inspect context |
 
-Những số liệu này hữu ích để tìm **nút thắt của quy trình hoặc thiết kế**. Tránh dùng một chỉ số duy nhất để xếp hạng cá nhân: điều đó dễ khuyến khích tối ưu số đo thay vì cải thiện chất lượng thật.
+These metrics are useful for locating **process or design bottlenecks**. Avoid using any single metric to rank individuals: that encourages optimizing the measurement rather than real quality.
 
-Một vòng cải thiện thực tế có thể diễn ra như sau:
+A practical improvement cycle might look like this:
 
-1. **Chọn một vấn đề cụ thể:** chẳng hạn, mỗi lần sửa công thức giá đều phải kiểm tra thủ công qua cổng thanh toán.
-2. **Xác định nguyên nhân:** logic giá bị trộn với thao tác bên ngoài, khó chạy độc lập.
-3. **Thực hiện thay đổi nhỏ:** tách hàm tính giá, mô tả quy tắc và bổ sung kiểm thử cho trường hợp biên.
-4. **Quan sát lần thay đổi kế tiếp:** thời gian chuẩn bị kiểm thử có giảm không, review có dễ hơn không, có phát sinh lỗi mới không?
-5. **Giữ hoặc điều chỉnh giải pháp:** chỉ mở rộng cách làm khi lợi ích phù hợp với chi phí duy trì.
+1. **Pick a concrete problem:** e.g., every pricing formula update requires manual testing through a payment gateway.
+2. **Identify the root cause:** pricing logic is mixed with external operations, making isolated execution hard.
+3. **Make a small change:** extract the pricing function, document rules, and add tests for edge cases.
+4. **Observe the next change:** does test preparation time drop, is review easier, and do new bugs appear?
+5. **Keep or adjust the approach:** expand the pattern only when benefits justify maintenance costs.
 
-## 9. Những ngộ nhận cần tránh
+## 9. Misconceptions to Avoid
 
-- **“Chạy đúng là mã đã có chất lượng tốt.”** Chạy đúng ở hiện tại rất quan trọng, nhưng chưa nói lên khả năng kiểm tra và thích ứng với yêu cầu sau này.
-- **“Ít dòng hơn luôn rẻ hơn.”** Mã quá cô đọng, nhiều biểu thức lồng nhau có thể khó hiểu và khó sửa hơn mã dài hơn nhưng rõ ý.
-- **“Nhiều abstraction luôn giảm chi phí thay đổi.”** Trừu tượng hóa thiếu nhu cầu thực khiến người đọc phải lần theo nhiều tầng, tăng công bảo trì.
-- **“Nhiều unit test nghĩa là an toàn tuyệt đối.”** Còn có lỗi tích hợp, sai giả định nghiệp vụ và vấn đề vận hành mà unit test không kiểm chứng được.
-- **“Sửa lỗi nhanh chỉ là vá đúng dòng sai.”** Tái hiện, đánh giá tác động, kiểm tra hồi quy và theo dõi sau triển khai là một phần của công việc sửa lỗi.
+- **"If it runs right, the code is high quality."** Running right today is critical, yet reveals nothing about testability or adaptability to future requirements.
+- **"Fewer lines are always cheaper."** Overly terse code with nested expressions can be harder to read and edit than longer, clearer code.
+- **"More abstraction always lowers change cost."** Abstraction without real need forces readers to trace extra layers, increasing maintenance effort.
+- **"Many unit tests mean complete safety."** Integration bugs, wrong business assumptions, and operational issues still exist outside unit-test reach.
+- **"Fast bug fixing just means patching the wrong line."** Reproduction, impact assessment, regression checks, and post-deploy monitoring are all part of fixing defects.
 
-## 10. Tự kiểm tra hiểu biết
+## 10. Self-Check
 
-1. Một thay đổi chỉ sửa ba dòng nhưng yêu cầu kiểm thử thủ công trên năm hệ thống. Trong bốn nhóm chi phí, nhóm nào nổi bật và nguyên nhân thiết kế nào có thể dẫn đến điều đó?
-2. Nếu nhóm tách logic nghiệp vụ thành hàm thuần, hoạt động nào trở nên rẻ hơn trước tiên? Điều gì vẫn cần integration test?
-3. Vì sao chép cùng một quy tắc vào nhiều dịch vụ có thể làm tăng cả chi phí hiểu, thay đổi và khắc phục lỗi?
-4. Một thành phần hiếm khi thay đổi có cần được tách thành nhiều interface và lớp hay không? Bạn sẽ dựa trên tín hiệu nào để quyết định?
-5. Khi đánh giá hiệu quả cải thiện chất lượng, vì sao không nên chỉ đếm số dòng code hoặc số bài kiểm thử?
+1. A change only modifies three lines yet requires manual testing across five systems. Among the four cost categories, which stands out and what design cause might lead to it?
+2. If a team extracts business logic into pure functions, which activity becomes cheaper first? What still requires integration tests?
+3. Why can copying the same rule into multiple services raise all three costs: understanding, changing, and fixing defects?
+4. Does a rarely changing component need to be split into many interfaces and classes? Which signals would you use to decide?
+5. When evaluating quality improvement effectiveness, why should you not merely count lines of code or number of tests?
 
-**Thông điệp cốt lõi:** chất lượng mã là khả năng duy trì hành vi đúng với chi phí và rủi ro hợp lý qua nhiều lần đọc, kiểm tra, thay đổi và sửa lỗi. Lựa chọn thiết kế tốt là lựa chọn giúp những hoạt động thực tế của nhóm trở nên rõ ràng, dễ xác minh và an toàn hơn theo thời gian.
+**Core takeaway:** code quality is the ability to sustain correct behavior at reasonable cost and risk across repeated reading, verification, modification, and bug fixing. Good design choices make a team's practical work clearer, easier to verify, and safer over time.

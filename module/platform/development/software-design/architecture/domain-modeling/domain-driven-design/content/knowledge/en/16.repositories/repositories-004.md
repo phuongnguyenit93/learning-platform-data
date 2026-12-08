@@ -1,20 +1,20 @@
-# Trả về Aggregate hoàn chỉnh theo nhu cầu bảo vệ bất biến
+# Returning Complete Aggregates to Protect Invariants
 
-Trong Domain-Driven Design (DDD), Repository cung cấp cách truy xuất và lưu Aggregate như thể đang làm việc với một tập hợp đối tượng trong bộ nhớ. Khi ứng dụng yêu cầu một Aggregate, Repository cần trả về đủ trạng thái thuộc ranh giới Aggregate để các hành vi miền có thể kiểm tra và bảo vệ bất biến. Nếu chỉ tải Aggregate Root nhưng bỏ sót những thành phần bên trong có ảnh hưởng đến quy tắc, mô hình có thể đưa ra quyết định sai hoặc cho phép một thay đổi làm dữ liệu mất nhất quán.
+In Domain-Driven Design (DDD), a Repository provides a way to retrieve and save Aggregates as if working with an in-memory collection of objects. When the application requests an Aggregate, the Repository must return enough state belonging to the Aggregate boundary so domain behaviors can check and protect invariants. If only the Aggregate Root is loaded while internal members affecting rules are omitted, the model may make wrong decisions or permit changes that leave data inconsistent.
 
-Tuy nhiên, “Aggregate hoàn chỉnh” không có nghĩa là tải mọi dữ liệu có liên quan trong toàn hệ thống. Repository cần nạp đầy đủ phần thuộc Aggregate theo ranh giới nhất quán đã thiết kế. Những Aggregate khác thường được tham chiếu bằng ID và được truy xuất riêng khi use case cần. Các màn hình danh sách hoặc báo cáo chỉ cần một phần dữ liệu nên dùng projection/read model, không nên trả một Aggregate bị cắt bớt rồi vẫn cho phép gọi hành vi ghi.
+However, a "complete Aggregate" does not mean loading all related data across the entire system. The Repository must load the full portion belonging to the Aggregate according to its designed consistency boundary. Other Aggregates are typically referenced by ID and retrieved separately when a use case requires them. List screens or reports needing only partial data should use projections/read models rather than returning a truncated Aggregate that still permits write behaviors.
 
-Bài này giải thích Repository cần trả về gì, cách xác định mức độ đầy đủ dựa trên invariant, cách nạp các thành phần nội bộ và tham chiếu Aggregate khác, cùng những vấn đề về ORM, transaction, đồng thời, hiệu năng và kiểm thử.
+This lesson explains what a Repository should return, how to determine completeness based on invariants, how to load internal members alongside references to other Aggregates, and issues involving ORMs, transactions, concurrency, performance, and testing.
 
-Trong `DOMAIN_DRIVEN_DESIGN`, Repository là một phần của tactical design cùng Entity, Value Object, Aggregate và Domain Event. Repository làm cầu nối giữa mô hình miền và persistence, đồng thời giúp Aggregate Root giữ quyền kiểm soát các thay đổi nghiệp vụ.
+Within `DOMAIN_DRIVEN_DESIGN`, Repository is part of tactical design alongside Entity, Value Object, Aggregate, and Domain Event. Repository bridges the domain model and persistence while helping the Aggregate Root retain control over business changes.
 
-## 1. Repository làm việc với Aggregate Root
+## 1. Repositories Work with Aggregate Roots
 
-### 1.1. Repository không đơn thuần là lớp truy vấn bảng
+### 1.1. A Repository Is Not Merely a Table Query Layer
 
-Repository thường được mô tả như một collection có thể truy xuất các Aggregate Root. Caller yêu cầu một đối tượng theo định danh hoặc một tiêu chí miền; Repository tìm dữ liệu trong persistence, tái tạo Aggregate và trả về cho ứng dụng.
+A Repository is often described as a collection capable of retrieving Aggregate Roots. Callers request an object by identifier or domain criterion; the Repository locates the data in persistence, reconstitutes the Aggregate, and returns it to the application.
 
-Ví dụ:
+For example:
 
 ```java
 public interface OrderRepository {
@@ -24,21 +24,21 @@ public interface OrderRepository {
 }
 ```
 
-`OrderRepository` làm việc với `Order`, là Aggregate Root. Interface không nhất thiết phải có `OrderLineRepository` chỉ vì cơ sở dữ liệu có bảng `order_lines`. Các dòng hàng là thành phần bên trong Order và được nạp/lưu thông qua repository của root.
+`OrderRepository` works with `Order`, which is the Aggregate Root. The interface does not need an `OrderLineRepository` just because the database has an `order_lines` table. Order lines are internal members of `Order` and are loaded/saved through the root's repository.
 
-Repository có thể dùng nhiều bảng, câu SQL, document hoặc API persistence bên dưới. Cấu trúc lưu trữ không quyết định đối tượng mà repository miền trả về.
+Beneath the surface, the Repository may use multiple tables, SQL queries, documents, or persistence APIs. Storage layout does not dictate the object returned by a domain repository.
 
-### 1.2. Vì sao cần tải qua Aggregate Root?
+### 1.2. Why Load Through the Aggregate Root?
 
-Aggregate Root là cổng kiểm soát các thay đổi bên trong Aggregate. Nếu caller tải một entity con và cập nhật trực tiếp, nó có thể bỏ qua bất biến của root.
+The Aggregate Root is the control gate for changes inside the Aggregate. If callers load a child entity and update it directly, they can bypass the root's invariants.
 
-Ví dụ, `Order` có quy tắc:
+For example, `Order` has rules:
 
-- Đơn đã xác nhận không thể thay đổi số lượng dòng hàng.
-- Đơn phải có ít nhất một dòng hàng trước khi được xác nhận.
-- Tổng tiền phải nhất quán với các dòng hàng và điều chỉnh được chấp thuận.
+- Confirmed orders cannot change order line quantities.
+- An order must have at least one line before it can be confirmed.
+- The total amount must stay consistent with order lines and approved adjustments.
 
-Nếu ứng dụng gọi `orderLineRepository.updateQuantity(...)`, thao tác có thể sửa dòng hàng mà không kiểm tra trạng thái Order hoặc cập nhật tổng tiền. Repository theo Aggregate Root buộc caller tải `Order`, gọi hành vi miền và lưu lại root.
+If the application calls `orderLineRepository.updateQuantity(...)`, that operation might alter a line without checking `Order` status or updating the total. An Aggregate Root–oriented Repository forces callers to load `Order`, invoke domain behavior, and save the root back.
 
 ```text
 Application Service
@@ -47,7 +47,7 @@ Application Service
 OrderRepository.findById(OrderId)
        |
        v
-Order Aggregate (đầy đủ theo invariant)
+Order Aggregate (complete per invariants)
        |
        v
 order.changeLineQuantity(...)
@@ -56,9 +56,9 @@ order.changeLineQuantity(...)
 OrderRepository.save(order)
 ```
 
-### 1.3. Repository là abstraction của miền
+### 1.3. Repository Is a Domain Abstraction
 
-Interface Repository thường được đặt trong domain/application layer theo kiến trúc của dự án. Implementation cụ thể nằm ở infrastructure/persistence layer.
+The Repository interface is usually placed in the domain/application layer depending on the project's architecture. Concrete implementations reside in the infrastructure/persistence layer.
 
 ```text
 Domain / Application
@@ -71,37 +71,37 @@ Infrastructure
   DocumentOrderRepository
 ```
 
-Mô hình miền phụ thuộc vào abstraction có ngôn ngữ nghiệp vụ; nó không cần biết dữ liệu được lưu bằng JPA, SQL, document database hay một công nghệ khác.
+The domain model depends on an abstraction expressed in business language; it does not need to know whether data is stored using JPA, SQL, a document database, or another technology.
 
-## 2. “Aggregate hoàn chỉnh” có nghĩa gì?
+## 2. What Does "Complete Aggregate" Mean?
 
-### 2.1. Đầy đủ theo ranh giới nhất quán
+### 2.1. Complete Within the Consistency Boundary
 
-Một Aggregate hoàn chỉnh là một biểu diễn có đủ trạng thái nội bộ cần thiết để thực hiện các hành vi được Aggregate Root sở hữu và bảo vệ các invariant của nó.
+A complete Aggregate is a representation containing enough internal state to execute the behaviors owned by the Aggregate Root and protect its invariants.
 
-Ví dụ, nếu `Order` chứa các `OrderLine` và invariant tổng tiền phụ thuộc vào toàn bộ dòng hàng, Repository cần nạp đủ các dòng hàng có liên quan trước khi hành vi thay đổi số lượng hoặc xác nhận đơn được thực hiện.
+For example, if `Order` contains `OrderLine`s and the total-amount invariant depends on all lines, the Repository needs to load all relevant lines before a quantity-change or confirmation behavior executes.
 
-Nếu chỉ nạp ba trong mười dòng hàng rồi gọi `order.confirm()`, phép kiểm tra tổng tiền hoặc số lượng có thể bỏ qua bảy dòng còn lại. Aggregate lúc đó không thực sự đầy đủ cho hành vi đang được gọi.
+If only three out of ten lines are loaded and `order.confirm()` is called, total or quantity checks could ignore the remaining seven lines. The Aggregate is not truly complete for the behavior being invoked.
 
-### 2.2. Đầy đủ không đồng nghĩa tải mọi thứ
+### 2.2. Complete Does Not Mean Loading Everything
 
-Aggregate không cần chứa toàn bộ dữ liệu mà nghiệp vụ có thể liên quan đến. Ví dụ, Order có thể lưu `CustomerId`, `ProductId`, `ReservationId` và một số snapshot cần thiết. Nó không nhất thiết phải nạp toàn bộ Customer, Product Catalog, Inventory hoặc Payment Aggregate.
+An Aggregate does not need to contain every piece of data the business might relate to it. For example, `Order` can store `CustomerId`, `ProductId`, `ReservationId`, and certain necessary snapshots. It does not need to load the entire `Customer`, `Product Catalog`, `Inventory`, or `Payment` Aggregate.
 
-Phân biệt ba loại dữ liệu:
+Distinguish three kinds of data:
 
-| Loại dữ liệu | Cách xử lý thường phù hợp | Lý do |
+| Data Kind | Typical Handling | Reason |
 |---|---|---|
-| Thành phần nội bộ thuộc Aggregate | Nạp đủ theo invariant và hành vi root | Root phải bảo vệ trạng thái nội bộ như một đơn vị |
-| Aggregate khác | Tham chiếu bằng ID; truy xuất riêng qua use case/cổng phù hợp | Tránh kéo nhiều ranh giới nhất quán vào cùng object graph |
-| Dữ liệu chỉ phục vụ hiển thị/báo cáo | Projection/read model | Không cần tải Aggregate đầy đủ cho truy vấn đọc |
+| Internal members of the Aggregate | Load completely per invariants and root behavior | Root must protect internal state as a single unit |
+| Other Aggregates | Reference by ID; retrieve separately via appropriate use case/port | Avoid pulling multiple consistency boundaries into one object graph |
+| Data solely for display/reporting | Projection/read model | No need to load full Aggregates for read queries |
 
-Vì vậy, “đầy đủ” luôn được hiểu trong phạm vi Aggregate đã thiết kế, không phải trong toàn bộ đồ thị quan hệ của cơ sở dữ liệu.
+Thus, "complete" is always understood within the scope of the designed Aggregate, not across the entire relational graph of the database.
 
-### 2.3. Đầy đủ cho hành vi, không phải cho mọi màn hình
+### 2.3. Complete for Behavior, Not for Every Screen
 
-Một Repository miền trả về Aggregate để thực hiện hành vi và bảo vệ invariant. Một màn hình danh sách đơn hàng có thể chỉ cần mã đơn, ngày tạo, tên khách, tổng tiền và trạng thái. Tải tất cả OrderLine, địa chỉ giao hàng và lịch sử thanh toán cho mỗi dòng trong danh sách sẽ lãng phí tài nguyên.
+A domain Repository returns Aggregates to execute behaviors and protect invariants. An order list screen might need only order number, creation date, customer name, total amount, and status. Loading every `OrderLine`, shipping address, and payment history for every row in the list would waste resources.
 
-Không nên giải quyết vấn đề đó bằng cách trả về một `Order` bị thiếu thành phần rồi vẫn cho phép caller gọi `confirm()` hoặc `changeLineQuantity()`. Hãy dùng một kiểu đọc riêng:
+Do not solve that by returning a partially populated `Order` that still allows callers to invoke `confirm()` or `changeLineQuantity()`. Use a dedicated read type:
 
 ```java
 public record OrderSummary(
@@ -117,13 +117,13 @@ public interface OrderQueries {
 }
 ```
 
-`OrderSummary` là projection cho truy vấn, không phải Aggregate Root. Nó không cung cấp các hành vi ghi của Order.
+`OrderSummary` is a query projection, not an Aggregate Root. It does not expose `Order`'s write behaviors.
 
-## 3. Bắt đầu từ Invariant để xác định dữ liệu phải được nạp
+## 3. Starting from Invariants to Determine What Must Be Loaded
 
-### 3.1. Liệt kê các hành vi của Aggregate Root
+### 3.1. List the Aggregate Root's Behaviors
 
-Trước khi thiết kế query của Repository, hãy liệt kê các hành vi mà root cung cấp. Với Order có thể gồm:
+Before designing Repository queries, list the behaviors exposed by the root. For `Order`, these might include:
 
 - `addLine(...)`
 - `removeLine(...)`
@@ -132,35 +132,35 @@ Trước khi thiết kế query của Repository, hãy liệt kê các hành vi 
 - `requestCancellation(...)`
 - `recordShipment(...)`
 
-Mỗi hành vi có thể cần một tập dữ liệu khác nhau, nhưng mọi dữ liệu cần để bảo vệ invariant của hành vi phải có sẵn và đáng tin cậy.
+Each behavior may require a different subset of data, yet all data needed to protect a behavior's invariants must be present and reliable.
 
-### 3.2. Viết invariant dưới dạng điều kiện có thể kiểm tra
+### 3.2. Write Invariants as Checkable Conditions
 
-Ví dụ:
+For example:
 
-| Hành vi | Invariant cần bảo vệ | Trạng thái cần có |
+| Behavior | Invariant to Protect | Required State |
 |---|---|---|
-| Thêm dòng hàng | Chỉ thêm khi đơn ở trạng thái cho phép chỉnh sửa | Trạng thái Order, danh sách dòng hàng nếu có giới hạn trùng hoặc tổng |
-| Đổi số lượng | Số lượng dương; tổng tiền được tính lại đúng | Dòng hàng cần đổi và toàn bộ dữ liệu liên quan đến tổng |
-| Xác nhận đơn | Đơn có ít nhất một dòng và mọi điều kiện xác nhận đều đạt | Toàn bộ dòng hàng, snapshot giá, trạng thái và điều kiện nội bộ |
-| Hủy đơn | Chỉ hủy ở giai đoạn được phép | Trạng thái hiện tại, thông tin thực hiện nội bộ của Order |
-| Ghi nhận hoàn tất | Điều kiện hoàn tất theo chính sách đơn hàng đã đạt | Trạng thái và các phần thực hiện thuộc Aggregate nếu chúng nằm trong ranh giới |
+| Add order line | Add only when order is in an editable state | `Order` status, line list if duplicate limits or totals apply |
+| Change quantity | Positive quantity; total recalculated accurately | Target line and all data affecting the total |
+| Confirm order | Order has at least one line and all confirmation conditions pass | All order lines, price snapshots, status, and internal conditions |
+| Cancel order | Cancel only in permitted stages | Current status, internal fulfillment state of `Order` |
+| Record completion | Completion conditions per order policy are satisfied | Status and fulfillment parts belonging to the Aggregate if within boundary |
 
-Không phải mọi điều kiện đều có thể được giải quyết chỉ bằng dữ liệu nội bộ. Nếu xác nhận đơn còn phụ thuộc kết quả giữ chỗ từ Inventory hoặc kết quả thanh toán từ Payment, application service cần lấy kết quả từ các context đó và truyền thông tin cần thiết vào hành vi Order. Không nên để Repository tự tải các Aggregate khác nhằm tạo cảm giác một object graph khổng lồ đã đầy đủ.
+Not every condition can be resolved solely from internal data. If confirming an order also depends on reservation results from Inventory or payment results from Payment, the application service should fetch those results from their contexts and pass the needed information into `Order`'s behavior. Do not have the Repository load other Aggregates just to create the illusion of one giant complete object graph.
 
-### 3.3. Nạp đủ các thành phần ảnh hưởng đến invariant
+### 3.3. Load All Members Affecting Invariants
 
-Giả sử Order có các dòng hàng, mỗi dòng chứa số lượng, đơn giá đã chốt và điều chỉnh giá. Nếu tổng tiền được tính bằng cách cộng các dòng, Repository cần nạp đủ các dòng và dữ liệu điều chỉnh có liên quan.
+Suppose `Order` has order lines, each containing quantity, locked-in unit price, and price adjustments. If the total is computed by summing lines, the Repository must load all lines and relevant adjustment data.
 
-Nếu Order có danh sách lịch sử sự kiện rất dài nhưng các sự kiện này không tham gia vào bất kỳ invariant hay hành vi ghi nào, không nhất thiết phải nạp toàn bộ lịch sử đó. Lịch sử có thể được truy vấn qua read model hoặc kho lưu trữ riêng.
+If `Order` has a very long history of events that do not participate in any invariant or write behavior, loading that entire history is unnecessary. History can be queried via a read model or separate store.
 
-Điểm cần xác định là dữ liệu nào là một phần của trạng thái Aggregate hiện tại và dữ liệu nào chỉ là dữ liệu phụ trợ cho truy vấn.
+The key distinction is determining which data is part of current Aggregate state and which data is auxiliary for querying.
 
-## 4. Ví dụ: Order Repository trả về Aggregate đầy đủ
+## 4. Example: Order Repository Returning a Complete Aggregate
 
-### 4.1. Mô hình Order
+### 4.1. Order Model
 
-Giả sử `Order` sở hữu danh sách `OrderLine`. Tổng tiền của đơn được tính từ toàn bộ dòng hàng. Đơn chỉ được xác nhận khi có ít nhất một dòng và chưa bị hủy.
+Suppose `Order` owns a list of `OrderLine`s. The order total is calculated from all lines. An order can be confirmed only when it has at least one line and has not been canceled.
 
 ```java
 public final class Order {
@@ -203,9 +203,9 @@ public final class Order {
 }
 ```
 
-Đây là ví dụ rút gọn. Trong triển khai thực tế, cần bảo vệ danh sách khỏi truy cập mutable từ bên ngoài và định nghĩa rõ quy tắc tính tiền, làm tròn, thuế và chiết khấu.
+This is a simplified example. In a real implementation, protect the list from external mutable access and clearly define rules for calculation, rounding, taxes, and discounts.
 
-### 4.2. Repository trả về root cùng các dòng hàng
+### 4.2. Repository Returning the Root Together with Its Lines
 
 ```java
 public interface OrderRepository {
@@ -215,7 +215,7 @@ public interface OrderRepository {
 }
 ```
 
-Khi `findById` trả về một `Order`, implementation phải khôi phục đầy đủ các dòng hàng thuộc Order đó nếu chúng tham gia vào hành vi `confirm`, `total` hoặc các invariant liên quan.
+When `findById` returns an `Order`, the implementation must fully reconstitute the lines belonging to that `Order` if they participate in `confirm`, `total`, or related invariants.
 
 ```text
 findById(orderId)
@@ -236,11 +236,11 @@ Reconstitute Order Aggregate
 Return complete Order
 ```
 
-Việc nạp có thể thực hiện bằng join, nhiều câu query trong cùng transaction, batch fetch hoặc một cơ chế document load. Chiến lược cụ thể phụ thuộc persistence, nhưng kết quả miền cần bảo đảm đủ trạng thái theo invariant.
+Loading can be performed via joins, multiple queries within the same transaction, batch fetching, or document loading. The exact strategy depends on persistence, but the domain result must guarantee sufficient state for invariants.
 
-### 4.3. Không trả về một Order chỉ có một phần dòng hàng
+### 4.3. Do Not Return an Order with Only Partial Lines
 
-Giả sử query chỉ lấy 20 dòng đầu tiên:
+Suppose a query fetches only the first 20 lines:
 
 ```sql
 SELECT *
@@ -250,15 +250,15 @@ ORDER BY line_no
 FETCH FIRST 20 ROWS ONLY;
 ```
 
-Query này có thể phù hợp cho một màn hình xem trước, nhưng không đủ để tạo Aggregate `Order` nếu đơn có hơn 20 dòng và tổng tiền hoặc quy tắc xác nhận phụ thuộc toàn bộ dòng hàng.
+This query may suit a preview screen, but it is insufficient to construct an `Order` Aggregate if the order has more than 20 lines and totals or confirmation rules depend on all lines.
 
-Nếu use case chỉ cần xem một phần, trả `OrderLinePage` hoặc projection riêng. Nếu use case cần thay đổi Order, Repository phải tải trạng thái đầy đủ cần cho hành vi đó.
+If a use case only needs to view a subset, return an `OrderLinePage` or separate projection. If the use case needs to modify `Order`, the Repository must load the full state required for that behavior.
 
-## 5. Tham chiếu Aggregate khác bằng ID
+## 5. Referencing Other Aggregates by ID
 
-### 5.1. Không nạp toàn bộ Aggregate liên quan
+### 5.1. Do Not Load Entire Related Aggregates
 
-Một Order có thể tham chiếu `CustomerId`, `ProductId`, `PaymentId` hoặc `ReservationId`. Các đối tượng đó có thể thuộc Aggregate hoặc bounded context riêng.
+An `Order` may reference `CustomerId`, `ProductId`, `PaymentId`, or `ReservationId`. Those objects may belong to separate Aggregates or bounded contexts.
 
 ```java
 public final class Order {
@@ -269,98 +269,98 @@ public final class Order {
 }
 ```
 
-Order không cần giữ toàn bộ object `Customer`, `Product` hoặc `Payment` chỉ để biết các định danh liên quan. Điều này tránh tải đồ thị lớn, giảm phụ thuộc vòng và giữ quyền sở hữu dữ liệu ở đúng Aggregate.
+`Order` does not need to hold the full `Customer`, `Product`, or `Payment` object just to record related identifiers. This avoids loading large graphs, reduces circular dependencies, and keeps data ownership in the right Aggregate.
 
-### 5.2. Khi cần dữ liệu ngoài Aggregate
+### 5.2. When Data Outside the Aggregate Is Needed
 
-Application service có thể truy vấn context hoặc Repository tương ứng, sau đó đưa kết quả cần thiết vào hành vi miền. Ví dụ, khi xác nhận đơn:
+The application service can query the corresponding context or Repository, then pass required outcomes into domain behavior. For example, when confirming an order:
 
-1. Tải Order đầy đủ từ `OrderRepository`.
-2. Lấy kết quả reservation từ Inventory theo hợp đồng.
-3. Lấy kết quả thanh toán từ Payment theo hợp đồng.
-4. Gọi hành vi `order.confirm(reservationStatus, paymentStatus)` hoặc một hành vi phù hợp.
-5. Lưu Order qua `OrderRepository`.
+1. Load the complete `Order` from `OrderRepository`.
+2. Obtain the reservation result from Inventory per its contract.
+3. Obtain the payment result from Payment per its contract.
+4. Call `order.confirm(reservationStatus, paymentStatus)` or an appropriate behavior.
+5. Save `Order` via `OrderRepository`.
 
-Application service điều phối nhiều nguồn dữ liệu; Order chỉ quyết định dựa trên thông tin cần thiết và quy tắc thuộc phạm vi của nó.
+The application service coordinates multiple data sources; `Order` decides solely based on necessary information and rules within its scope.
 
-### 5.3. Snapshot khác với tham chiếu hiện tại
+### 5.3. Snapshots Differ from Current References
 
-Order thường cần lưu tên sản phẩm, đơn giá và mô tả tại thời điểm mua để bảo vệ lịch sử giao dịch. Đó là snapshot thuộc Order, không phải lý do để nhúng toàn bộ Product Aggregate.
+`Order` often needs to store product name, unit price, and description at the time of purchase to preserve transaction history. That is a snapshot belonging to `Order`, not a reason to embed the entire `Product` Aggregate.
 
-Nếu màn hình cần tên sản phẩm hiện tại, truy vấn Product Catalog riêng. Nếu hóa đơn cần tên và giá tại thời điểm đặt, dùng snapshot đã lưu cùng Order. Hai nhu cầu này có ngữ nghĩa khác nhau.
+If a screen needs the current product name, query Product Catalog separately. If an invoice needs the name and price at placement time, use the snapshot saved with `Order`. These two needs have different semantics.
 
-## 6. Repository và ORM: nạp đầy đủ nhưng không tải tùy tiện
+## 6. Repositories and ORMs: Loading Completely Without Arbitrary Fetching
 
-### 6.1. Lazy loading có thể gây thiếu trạng thái
+### 6.1. Lazy Loading Can Cause Missing State
 
-ORM thường hỗ trợ lazy loading để chỉ truy vấn quan hệ khi được truy cập. Điều này có thể tối ưu cho một số trường hợp, nhưng nếu aggregate được trả về sau khi persistence context đã đóng, việc truy cập collection có thể gây lỗi lazy initialization.
+ORMs often support lazy loading to query associations only when accessed. This can optimize certain scenarios, but if an aggregate is returned after the persistence context closes, accessing a collection can trigger lazy initialization errors.
 
-Một vấn đề nghiêm trọng hơn là code có thể không nhận ra rằng collection chỉ là proxy chưa được nạp. Nếu hành vi miền được gọi ngoài phạm vi session, nó có thể lỗi hoặc buộc persistence logic rò rỉ vào domain model.
+A more serious issue is that code may not realize a collection is merely an unloaded proxy. If domain behavior runs outside session scope, it can fail or force persistence logic to leak into the domain model.
 
-Repository nên xác định rõ fetch plan cần cho aggregate. Khi trả Aggregate để xử lý nghiệp vụ, các thành phần cần cho hành vi đó phải được nạp trong ranh giới truy xuất/transaction thích hợp.
+A Repository should clearly define the fetch plan needed for the aggregate. When returning an Aggregate for business processing, the components needed for that behavior must be loaded within an appropriate retrieval/transaction boundary.
 
-### 6.2. Eager loading mọi quan hệ cũng không phải giải pháp
+### 6.2. Eager Loading Every Relationship Is Also Not the Solution
 
-Đặt mọi quan hệ là eager có thể khiến mỗi lần tải root kéo theo nhiều bảng và collection, tạo cartesian product, dữ liệu trùng lặp trong kết quả hoặc N+1 query ở các quan hệ lồng nhau.
+Marking every relationship eager can cause each root load to pull in many tables and collections, producing cartesian products, duplicate rows in results, or N+1 queries on nested associations.
 
-Thay vì eager mọi thứ, hãy xác định thành phần nào thuộc Aggregate và cần thiết cho invariant. Có thể dùng:
+Instead of making everything eager, identify which members belong to the Aggregate and are needed for invariants. You can use:
 
-- Fetch join cho một số quan hệ có kiểm soát.
-- Batch fetching để giảm N+1.
-- Nhiều query có chủ đích trong cùng transaction.
-- Mapping document nếu persistence model phù hợp với aggregate.
-- Projection riêng cho truy vấn đọc không cần Aggregate.
+- Fetch joins for a controlled set of associations.
+- Batch fetching to reduce N+1 queries.
+- Multiple intentional queries within the same transaction.
+- Document mapping if the persistence model aligns with the aggregate.
+- Separate projections for read queries not needing Aggregates.
 
-Tối ưu fetch không được làm thay đổi ý nghĩa của Aggregate. Một query nhanh nhưng trả trạng thái không đầy đủ cho hành vi ghi là một tối ưu sai.
+Fetch optimizations must never alter Aggregate semantics. A fast query that returns incomplete state for write behavior is an incorrect optimization.
 
-### 6.3. Tránh N+1 khi nạp collection nội bộ
+### 6.3. Avoiding N+1 When Loading Internal Collections
 
-Nếu một trang cần tải nhiều Aggregate, mỗi Aggregate có nhiều dòng hàng, truy vấn riêng từng collection có thể gây N+1. Có thể dùng batch fetch hoặc query theo danh sách ID để giảm số lần round-trip.
+If a page needs to load multiple Aggregates, each with multiple lines, querying each collection individually can cause N+1 queries. Batch fetching or querying by a list of IDs can reduce round-trips.
 
-Tuy nhiên, khi tải nhiều Order cho một màn hình, thường không cần tạo các Aggregate đầy đủ. Projection tổng hợp có thể hiệu quả hơn và thể hiện đúng ý định truy vấn.
+However, when loading many Orders for a screen, full Aggregates are usually unnecessary. An aggregated projection can be more efficient and express the query intent directly.
 
-### 6.4. Không để domain model phụ thuộc vào ORM session
+### 6.4. Do Not Let the Domain Model Depend on the ORM Session
 
-Domain method không nên tự truy vấn database khi truy cập một thuộc tính. Ví dụ, `order.total()` không nên kích hoạt một query ẩn để tải thêm dòng hàng. Repository chịu trách nhiệm nạp trạng thái trước khi trả aggregate.
+Domain methods should not implicitly query the database when accessing a property. For example, `order.total()` should not trigger a hidden query to load more lines. The Repository is responsible for loading state before returning the aggregate.
 
-Nếu hành vi cần dữ liệu chưa có, hãy xem xét liệu dữ liệu đó có thực sự thuộc aggregate, liệu repository chưa nạp đủ hay ranh giới aggregate đang sai. Không để lazy loading che giấu quyết định thiết kế.
+If behavior needs missing data, check whether that data truly belongs to the aggregate, whether the repository loaded insufficiently, or whether the aggregate boundary is wrong. Do not let lazy loading hide design decisions.
 
-## 7. Repository phải bảo đảm trạng thái nhất quán khi có cập nhật đồng thời
+## 7. Repositories Must Ensure Consistent State Under Concurrent Updates
 
-### 7.1. Aggregate đầy đủ nhưng có thể đã cũ
+### 7.1. A Complete Aggregate Can Still Be Stale
 
-Repository có thể trả về toàn bộ thành phần của Aggregate tại thời điểm đọc. Nhưng nếu một tiến trình khác cập nhật Aggregate trước khi caller lưu, trạng thái trong bộ nhớ có thể đã cũ.
+A Repository may return all members of an Aggregate at read time. Yet if another process updates the Aggregate before the caller saves, the in-memory state may already be stale.
 
-Ví dụ, hai nhân viên cùng tải một Order ở version 5. Người thứ nhất thay địa chỉ và lưu thành version 6. Người thứ hai đổi số lượng dựa trên version 5. Nếu không có cơ chế kiểm soát đồng thời, thao tác thứ hai có thể ghi đè thay đổi của người thứ nhất hoặc tính toán dựa trên dữ liệu cũ.
+For example, two staff members both load an `Order` at version 5. The first updates the address and saves version 6. The second changes a line quantity based on version 5. Without concurrency control, the second operation could overwrite the first's changes or compute based on outdated data.
 
-### 7.2. Optimistic locking
+### 7.2. Optimistic Locking
 
-Một cách phổ biến là lưu version trên Aggregate và dùng version đó khi cập nhật:
+A common approach is storing a version on the Aggregate and checking it on update:
 
 ```java
 @Version
 private long version;
 ```
 
-Khi ghi, persistence layer chỉ cập nhật nếu version hiện tại vẫn khớp. Nếu có tiến trình khác đã cập nhật, thao tác thất bại do optimistic locking conflict. Application service có thể tải lại Aggregate và yêu cầu người dùng thử lại hoặc chạy lại use case nếu an toàn.
+On write, the persistence layer updates only if the current version still matches. If another process has updated it, the operation fails with an optimistic locking conflict. The application service can reload the Aggregate and ask the user to retry, or re-run the use case if safe.
 
-Version phải áp dụng cho ranh giới nhất quán. Nếu dữ liệu nội bộ của Aggregate nằm ở nhiều bảng, thay đổi cần được kiểm soát trong cùng transaction để tránh một phần được cập nhật còn phần khác thì không.
+Versioning must apply across the consistency boundary. If internal Aggregate data spans multiple tables, changes must be coordinated in the same transaction so one part is not updated without the other.
 
-### 7.3. Pessimistic locking và transaction isolation
+### 7.3. Pessimistic Locking and Transaction Isolation
 
-Với một số nghiệp vụ có tranh chấp cao, có thể dùng pessimistic lock hoặc isolation level mạnh hơn. Đây là quyết định dựa trên yêu cầu và đặc tính tải; khóa lâu có thể làm giảm throughput và gây deadlock.
+For high-contention business workflows, pessimistic locks or stronger isolation levels can be used. This decision depends on requirements and load characteristics; holding locks too long can reduce throughput and cause deadlocks.
 
-Repository không chỉ “đọc đủ dữ liệu”. Persistence flow còn phải bảo đảm các thay đổi được ghi theo cơ chế bảo vệ invariant dưới cập nhật đồng thời.
+A Repository does not only "read enough data". The persistence flow must also ensure changes are written under mechanisms that protect invariants during concurrent updates.
 
-### 7.4. Không dựa vào kiểm tra trước ở Application Service
+### 7.4. Do Not Rely on Pre-Checks in the Application Service
 
-Kiểm tra ở application service trước khi tải hoặc lưu Aggregate có thể hữu ích cho trải nghiệm người dùng, nhưng không thay thế invariant bên trong root và concurrency control ở persistence. Một điều kiện như “đơn chưa bị hủy” phải được kiểm tra trên trạng thái Aggregate đang được cập nhật, đồng thời lưu với version hoặc cơ chế khóa phù hợp.
+Checking in the application service before loading or saving an Aggregate can improve user experience, but it does not replace invariants inside the root and concurrency control in persistence. A condition such as "order has not been canceled" must be checked on the state of the Aggregate being updated and saved with an appropriate version or lock.
 
-## 8. Repository không phải Query Service
+## 8. A Repository Is Not a Query Service
 
-### 8.1. Command side cần Aggregate
+### 8.1. The Command Side Needs Aggregates
 
-Khi use case thay đổi trạng thái miền, cần tải Aggregate đầy đủ qua Repository để gọi hành vi của root và bảo vệ invariant.
+When a use case mutates domain state, load the complete Aggregate via the Repository to invoke root behavior and protect invariants.
 
 ```java
 public void changeQuantity(
@@ -376,9 +376,9 @@ public void changeQuantity(
 }
 ```
 
-### 8.2. Query side có thể trả projection
+### 8.2. The Query Side Can Return Projections
 
-Một màn hình báo cáo có thể cần dữ liệu từ Order, Customer và Fulfillment. Việc tải nhiều Aggregate chỉ để ghép dữ liệu có thể không hiệu quả. Query service/read model có thể thực hiện join hoặc đọc từ read database để trả DTO phù hợp.
+A reporting screen may need data from Order, Customer, and Fulfillment. Loading multiple Aggregates just to assemble data can be inefficient. A query service/read model can perform joins or read from a read database to return suitable DTOs.
 
 ```java
 public record OrderListItem(
@@ -394,27 +394,27 @@ public interface OrderReadService {
 }
 ```
 
-`OrderListItem` không phải Aggregate và không được dùng để thay đổi trạng thái Order. Nếu người dùng chọn một hành động ghi, ứng dụng tải Aggregate thật bằng Repository.
+`OrderListItem` is not an Aggregate and must not be used to modify `Order` state. If the user selects a write action, the application loads the real Aggregate via the Repository.
 
-### 8.3. CQRS giúp phân biệt hai nhu cầu
+### 8.3. CQRS Helps Separate the Two Needs
 
-Trong CQRS, mô hình ghi tập trung vào invariant và hành vi của Aggregate; mô hình đọc có thể được tối ưu theo màn hình, báo cáo hoặc tìm kiếm.
+In CQRS, the write model focuses on Aggregate invariants and behavior; the read model can be optimized for screens, reports, or search.
 
 ```mermaid
 flowchart TD
-    C[Command / Use Case ghi] --> R[OrderRepository]
-    R --> A[Aggregate Order đầy đủ theo invariant]
-    A --> S[Save và commit]
+    C[Command / Write Use Case] --> R[OrderRepository]
+    R --> A[Order Aggregate complete per invariants]
+    A --> S[Save and commit]
 
-    Q[Query / Màn hình đọc] --> QS[OrderReadService]
+    Q[Query / Read Screen] --> QS[OrderReadService]
     QS --> P[Projection / Read Model]
 ```
 
-Không cần triển khai CQRS phức tạp cho mọi ứng dụng. Chỉ cần giữ ranh giới rõ: Aggregate phục vụ hành vi ghi; projection phục vụ truy vấn chỉ đọc.
+Complex CQRS is not required for every application. Simply keep the boundary clear: Aggregates serve write behaviors; projections serve read-only queries.
 
-## 9. Thiết kế API Repository theo ngôn ngữ miền
+## 9. Designing Repository APIs in Domain Language
 
-### 9.1. Các phương thức thường gặp
+### 9.1. Common Methods
 
 ```java
 public interface OrderRepository {
@@ -428,32 +428,32 @@ public interface OrderRepository {
 }
 ```
 
-`findById` biểu diễn khả năng không tìm thấy. `getRequired` có thể là tiện ích nếu codebase thống nhất exception khi không tồn tại. `save` lưu root và toàn bộ thay đổi thuộc aggregate trong transaction phù hợp.
+`findById` expresses the possibility of not being found. `getRequired` can be a convenience if the codebase standardizes exceptions when missing. `save` persists the root and all aggregate changes within an appropriate transaction.
 
-Không nên đưa mọi tiêu chí tìm kiếm báo cáo vào repository aggregate. Các truy vấn như “đếm đơn theo tháng và nhóm theo tỉnh” thường thuộc query service/read model.
+Do not place every reporting search criterion into an aggregate repository. Queries like "count orders by month grouped by province" usually belong in a query service/read model.
 
-### 9.2. Finder theo khái niệm miền
+### 9.2. Finders Based on Domain Concepts
 
-Một số finder có thể thuộc Repository nếu chúng tìm Aggregate Root theo một khái niệm nghiệp vụ:
+Some finders belong on a Repository if they locate Aggregate Roots by a business concept:
 
 ```java
 Optional<Order> findByOrderNumber(OrderNumber orderNumber);
 Optional<Order> findOpenOrderFor(CustomerId customerId);
 ```
 
-Hãy cẩn trọng với `findOpenOrderFor`: nếu có thể có nhiều đơn mở, tên và kiểu trả về cần phản ánh cardinality thực tế. Không nên để một tên method hàm ý duy nhất trong khi miền cho phép nhiều kết quả.
+Be careful with `findOpenOrderFor`: if multiple open orders can exist, the method name and return type must reflect actual cardinality. Do not use a method name implying uniqueness when the domain allows multiple results.
 
-### 9.3. Tránh repository generic cho mọi bảng
+### 9.3. Avoid Generic Repositories for Every Table
 
-Một `GenericRepository<T, ID>` với `save`, `delete`, `findAll` có thể hữu ích ở tầng kỹ thuật, nhưng nếu nó trở thành API miền duy nhất, caller dễ thao tác với entity con hoặc bảng trực tiếp. Repository nên thể hiện Aggregate Root và các thao tác có ý nghĩa.
+A `GenericRepository<T, ID>` with `save`, `delete`, and `findAll` can be useful at a technical layer, but if it becomes the sole domain API, callers can easily manipulate child entities or tables directly. A Repository should express the Aggregate Root and meaningful operations.
 
-Repository không cần phơi bày SQL, join, tên bảng hoặc fetch hint cho domain layer. Các chi tiết đó thuộc implementation.
+Repositories do not need to expose SQL, joins, table names, or fetch hints to the domain layer. Those details belong in the implementation.
 
-## 10. Reconstitution: khôi phục Aggregate đầy đủ từ dữ liệu lưu trữ
+## 10. Reconstitution: Restoring Complete Aggregates from Stored Data
 
-### 10.1. Khôi phục không phải tạo mới
+### 10.1. Reconstitution Is Not Creation
 
-Repository khi tải dữ liệu cần tái tạo Aggregate từ trạng thái đã lưu. Nó phải giữ nguyên ID, trạng thái, các value object, entity con và version. Không nên gọi factory tạo mới theo nghiệp vụ nếu việc đó sinh ID mới, đặt lại trạng thái hoặc ghi nhận lại sự kiện khởi tạo.
+When loading data, the Repository must reconstruct the Aggregate from stored state. It must preserve ID, status, value objects, child entities, and version. Do not invoke a business creation factory if doing so generates a new ID, resets status, or re-emits creation events.
 
 ```text
 Database rows/documents
@@ -468,33 +468,33 @@ Reconstitute Aggregate Root + internal members
 Return Aggregate to caller
 ```
 
-### 10.2. Không trả về aggregate nửa khôi phục
+### 10.2. Do Not Return Half-Reconstituted Aggregates
 
-Nếu dữ liệu lưu trữ bị thiếu một thành phần bắt buộc hoặc không thể tái tạo một value object hợp lệ, Repository cần phát hiện lỗi dữ liệu và xử lý theo chính sách. Không nên trả root với collection null hoặc thành phần giả để caller tiếp tục.
+If stored data is missing a required member or cannot reconstruct a valid value object, the Repository must detect the data error and handle it per policy. Do not return a root with null collections or dummy members so the caller can continue.
 
-Tùy hệ thống, lỗi có thể được phân loại là dữ liệu hỏng, schema migration chưa hoàn tất hoặc lỗi persistence. Cần log đủ thông tin để điều tra mà không làm lộ dữ liệu nhạy cảm.
+Depending on the system, the error may be classified as corrupted data, incomplete schema migration, or persistence failure. Log sufficient information for investigation without exposing sensitive data.
 
-### 10.3. Validation khi reconstitution
+### 10.3. Validation During Reconstitution
 
-Không phải mọi invariant hiện tại đều có thể áp dụng nguyên xi cho dữ liệu lịch sử. Ví dụ, chính sách mới có thể yêu cầu trường mà đơn cũ chưa từng lưu. Mapper hoặc migration cần có cách chuyển đổi phù hợp.
+Not all current invariants can be applied verbatim to historical data. For instance, a new policy may require a field that older orders never stored. Mappers or migrations need an appropriate conversion strategy.
 
-Repository phải bảo đảm aggregate được khôi phục ở một trạng thái mà mô hình hiện tại có thể hiểu và xử lý. Nếu cần tương thích phiên bản, hãy thực hiện mapping/migration rõ ràng, không âm thầm tạo dữ liệu mặc định sai.
+The Repository must ensure the aggregate is reconstituted in a state the current model can understand and process. If version compatibility is needed, perform explicit mapping/migration rather than silently fabricating incorrect defaults.
 
-## 11. Kiểm thử Repository trả về Aggregate hoàn chỉnh
+## 11. Testing Repositories Returning Complete Aggregates
 
-### 11.1. Kiểm thử round-trip
+### 11.1. Round-Trip Testing
 
-Một kiểm thử tích hợp nên:
+An integration test should:
 
-1. Tạo Aggregate hợp lệ.
-2. Lưu qua Repository.
-3. Kết thúc hoặc làm mới persistence context.
-4. Tải lại bằng ID.
-5. Xác nhận root và các thành phần nội bộ cần thiết đã được khôi phục.
-6. Gọi một hành vi miền cần các thành phần đó.
-7. Lưu và tải lại lần nữa để xác nhận thay đổi được duy trì.
+1. Create a valid Aggregate.
+2. Save via the Repository.
+3. End or clear the persistence context.
+4. Reload by ID.
+5. Verify the root and required internal members were restored.
+6. Invoke a domain behavior requiring those members.
+7. Save and reload again to confirm changes were persisted.
 
-Ví dụ:
+For example:
 
 ```java
 @Test
@@ -514,115 +514,115 @@ void loadsOrderWithAllLinesNeededForConfirmation() {
 }
 ```
 
-`clear()` giúp tránh việc ORM trả lại cùng object đang nằm trong persistence context, nhờ đó kiểm thử thực sự đường khôi phục từ database.
+`clear()` prevents the ORM from returning the same object already sitting in the persistence context, thereby testing the actual reconstitution path from the database.
 
-### 11.2. Kiểm thử invariant phụ thuộc collection
+### 11.2. Testing Collection-Dependent Invariants
 
-Nếu tổng tiền hoặc điều kiện xác nhận phụ thuộc tất cả dòng hàng, hãy tạo dữ liệu có nhiều dòng hơn kích thước page mặc định hoặc giới hạn fetch. Tải Aggregate và xác nhận hành vi sử dụng đầy đủ dữ liệu.
+If totals or confirmation conditions depend on all order lines, create data with more lines than the default page size or fetch limit. Load the Aggregate and verify that behavior uses the full data.
 
-### 11.3. Kiểm thử không tải Aggregate khác ngoài ý muốn
+### 11.3. Testing Against Unintended Loading of Other Aggregates
 
-Có thể kiểm tra số query hoặc quan sát SQL để bảo đảm việc tải Order không vô tình kéo toàn bộ Customer, Product, Payment và Shipment. Những tham chiếu ngoài aggregate nên được xử lý theo use case.
+Inspect query counts or observe SQL to ensure loading `Order` does not accidentally pull in entire `Customer`, `Product`, `Payment`, and `Shipment` graphs. External aggregate references should be handled per use case.
 
-### 11.4. Kiểm thử concurrency
+### 11.4. Testing Concurrency
 
-Tạo hai transaction tải cùng một Aggregate version, thay đổi độc lập rồi lưu. Xác nhận một transaction phát hiện conflict theo chính sách optimistic/pessimistic locking. Nếu invariant cần dữ liệu nội bộ nằm ở nhiều bảng, kiểm tra rollback toàn bộ khi một phần cập nhật thất bại.
+Create two transactions loading the same Aggregate version, modify independently, and save. Verify one transaction detects a conflict according to optimistic/pessimistic locking policy. If invariants span internal data across multiple tables, verify full rollback when part of the update fails.
 
-### 11.5. Kiểm thử projection riêng
+### 11.5. Testing Separate Projections
 
-Đảm bảo read model có dữ liệu phục vụ màn hình nhưng không bị sử dụng như Aggregate Root. Hành vi ghi phải tải Aggregate đầy đủ từ Repository.
+Ensure read models carry data needed for screens without being used as Aggregate Roots. Write behaviors must load the complete Aggregate from the Repository.
 
-## 12. Những sai lầm thường gặp
+## 12. Common Mistakes
 
-**Chỉ tải Aggregate Root mà bỏ qua thành phần nội bộ cần cho invariant.** Root có thể tồn tại trong bộ nhớ nhưng không đủ trạng thái để bảo vệ quy tắc. Hãy xác định fetch plan theo hành vi.
+**Loading only the Aggregate Root while omitting internal members needed for invariants.** The root may exist in memory without enough state to protect rules. Define fetch plans by behavior.
 
-**Tải mọi quan hệ trong database.** Điều này tạo object graph quá lớn, query dư thừa và phụ thuộc chéo. Chỉ nạp phần thuộc aggregate; Aggregate khác được tham chiếu bằng ID.
+**Loading every relationship in the database.** This creates oversized object graphs, redundant queries, and cross-dependencies. Load only what belongs to the aggregate; reference other Aggregates by ID.
 
-**Trả DTO một phần dưới kiểu Aggregate.** Caller có thể gọi hành vi ghi trên dữ liệu thiếu. Dùng projection/read model với kiểu riêng.
+**Returning a partial DTO typed as an Aggregate.** Callers may invoke write behaviors on incomplete data. Use projections/read models with separate types.
 
-**Mỗi bảng có một Repository.** Repository miền thường làm việc với root. Các bảng con được lưu cùng root qua persistence adapter.
+**One Repository per table.** Domain repositories usually work with roots. Child tables are saved alongside the root via the persistence adapter.
 
-**Dùng lazy loading như chiến lược mặc định mà không xét vòng đời session.** Domain method có thể phát sinh query ẩn hoặc lỗi khi session đóng. Repository cần nạp trạng thái trước khi trả Aggregate.
+**Using lazy loading as the default strategy without considering session lifecycle.** Domain methods may trigger hidden queries or fail once the session closes. Repositories should load required state before returning the Aggregate.
 
-**Eager loading tất cả.** Nạp dư thừa có thể gây N+1, cartesian product và memory pressure. Chọn fetch strategy dựa trên invariant và use case.
+**Eager loading everything.** Over-fetching can cause N+1 queries, cartesian products, and memory pressure. Choose fetch strategies based on invariants and use cases.
 
-**Cho rằng Aggregate đầy đủ thì không cần concurrency control.** Dữ liệu có thể đã cũ khi lưu. Dùng version/locking và transaction phù hợp.
+**Assuming a complete Aggregate needs no concurrency control.** Data may already be stale by the time of save. Use versioning/locking and appropriate transactions.
 
-**Repository tự điều phối nhiều Aggregate.** Repository tải/lưu một aggregate root. Application service hoặc process manager điều phối workflow xuyên aggregate.
+**Repositories coordinating multiple Aggregates.** A Repository loads/saves one aggregate root. Application services or process managers coordinate cross-aggregate workflows.
 
-**Gọi factory tạo mới khi tải dữ liệu.** Reconstitution phải giữ ID, trạng thái và lịch sử đã lưu, không phát lại sự kiện tạo mới.
+**Calling creation factories when loading data.** Reconstitution must preserve saved IDs, status, and history without re-firing creation actions.
 
-**Dùng Repository cho mọi truy vấn báo cáo.** Query service/read model phù hợp hơn khi chỉ cần projection hoặc dữ liệu từ nhiều aggregate.
+**Using Repositories for all reporting queries.** Query services/read models are better suited when only projections or multi-aggregate data are needed.
 
-## 13. Quy trình thiết kế Repository theo invariant
+## 13. Process for Designing Invariant-Driven Repositories
 
-Có thể áp dụng quy trình sau:
+You can apply the following process:
 
 ```mermaid
 flowchart TD
-    A[Chọn Aggregate Root] --> B[Liệt kê hành vi và invariant]
-    B --> C[Xác định thành phần nội bộ cần cho từng invariant]
-    C --> D[Phân biệt Aggregate khác và dữ liệu tham khảo]
-    D --> E[Thiết kế Repository tải root cùng trạng thái nội bộ cần thiết]
-    E --> F[Thiết kế fetch plan và transaction]
-    F --> G[Thêm concurrency control]
-    G --> H[Thiết kế projection riêng cho query]
-    H --> I[Kiểm thử round-trip, invariant và concurrency]
+    A[Select Aggregate Root] --> B[List behaviors and invariants]
+    B --> C[Identify internal members needed per invariant]
+    C --> D[Distinguish other Aggregates and reference data]
+    D --> E[Design Repository to load root with required internal state]
+    E --> F[Design fetch plan and transactions]
+    F --> G[Add concurrency control]
+    G --> H[Design separate projections for queries]
+    H --> I[Test round-trip, invariants, and concurrency]
 ```
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-1. Aggregate Root nào đang được tải?
-2. Hành vi ghi nào sẽ được gọi sau khi tải?
-3. Những invariant nào hành vi đó phải bảo vệ?
-4. Thành phần nội bộ nào tham gia vào invariant?
-5. Có collection nào bị tải một phần hoặc phân trang không?
-6. Dữ liệu nào thực ra thuộc Aggregate khác và chỉ nên giữ bằng ID?
-7. Dữ liệu nào chỉ phục vụ đọc và nên là projection?
-8. Repository bảo đảm việc khôi phục hoàn chỉnh trong transaction/session nào?
-9. Cơ chế nào phát hiện cập nhật đồng thời?
-10. Có kiểm thử chứng minh Aggregate tải lại vẫn bảo vệ đúng invariant không?
+1. Which Aggregate Root is being loaded?
+2. Which write behaviors will be invoked after loading?
+3. Which invariants must those behaviors protect?
+4. Which internal members participate in the invariants?
+5. Are any collections partially loaded or paginated?
+6. Which data actually belongs to other Aggregates and should be kept only by ID?
+7. Which data is read-only and should be a projection?
+8. Within which transaction/session does the Repository guarantee complete reconstitution?
+9. Which mechanism detects concurrent updates?
+10. Are there tests proving a reloaded Aggregate still protects invariants properly?
 
 ## 14. Checklist
 
-Trước khi hoàn thiện Repository cho một Aggregate, hãy kiểm tra:
+Before finalizing a Repository for an Aggregate, check:
 
-- [ ] Repository làm việc với Aggregate Root, không phải một bảng tùy ý.
-- [ ] Đã liệt kê hành vi và invariant mà Aggregate cần bảo vệ.
-- [ ] Tất cả thành phần nội bộ cần cho invariant được nạp đầy đủ.
-- [ ] Không có collection bị giới hạn hoặc phân trang rồi dùng như trạng thái đầy đủ.
-- [ ] Aggregate khác được tham chiếu bằng ID hoặc snapshot phù hợp.
-- [ ] Repository không tải toàn bộ object graph của các context khác.
-- [ ] Query/projection được tách khỏi Aggregate dùng cho hành vi ghi.
-- [ ] Fetch plan không gây N+1 hoặc eager load quá mức.
-- [ ] Domain method không kích hoạt lazy query ẩn.
-- [ ] Reconstitution giữ nguyên ID, trạng thái và dữ liệu lịch sử.
-- [ ] Transaction và concurrency control bảo vệ cập nhật nhiều bảng của cùng Aggregate.
-- [ ] Repository không phát domain event hoặc thực hiện side effect ngoài trách nhiệm persistence.
-- [ ] Có kiểm thử round-trip, invariant, collection đầy đủ và concurrency.
+- [ ] Repository works with the Aggregate Root, not an arbitrary table.
+- [ ] Behaviors and invariants the Aggregate must protect have been listed.
+- [ ] All internal members required for invariants are completely loaded.
+- [ ] No collection is limited or paginated and then treated as complete state.
+- [ ] Other Aggregates are referenced by ID or appropriate snapshots.
+- [ ] Repository does not load full object graphs of other contexts.
+- [ ] Queries/projections are separated from Aggregates used for write behaviors.
+- [ ] Fetch plans do not cause N+1 queries or excessive eager loading.
+- [ ] Domain methods do not trigger hidden lazy queries.
+- [ ] Reconstitution preserves ID, status, and historical data.
+- [ ] Transactions and concurrency control protect multi-table updates of the same Aggregate.
+- [ ] Repository does not emit domain events or perform side effects outside persistence responsibility.
+- [ ] Tests cover round-trip, invariants, full collections, and concurrency.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Vì sao Repository nên trả về Aggregate Root thay vì một entity con được truy vấn từ bảng riêng?
-2. “Aggregate hoàn chỉnh” có nghĩa là tải tất cả Aggregate khác được tham chiếu không?
-3. Nếu `Order.confirm()` cần kiểm tra toàn bộ dòng hàng, Repository có thể chỉ tải 20 dòng đầu tiên không?
-4. Vì sao một projection cho màn hình danh sách không nên được dùng để cập nhật Order?
-5. Khi nào nên giữ `CustomerId` thay vì tham chiếu trực tiếp đến Customer Aggregate?
-6. Lazy loading có thể gây vấn đề gì khi Aggregate được trả về ngoài persistence session?
-7. Vì sao Aggregate được tải đầy đủ vẫn có thể cần optimistic locking?
-8. Repository cần làm gì khác với factory khi khôi phục Aggregate từ database?
+1. Why should a Repository return an Aggregate Root instead of a child entity queried from a separate table?
+2. Does "complete Aggregate" mean loading all other referenced Aggregates?
+3. If `Order.confirm()` needs to check all order lines, can the Repository load only the first 20 lines?
+4. Why should a projection for a list screen not be used to update `Order`?
+5. When should `CustomerId` be kept instead of a direct reference to the `Customer` Aggregate?
+6. What issues can lazy loading cause when an Aggregate is returned outside a persistence session?
+7. Why might a completely loaded Aggregate still need optimistic locking?
+8. What must a Repository do differently from a factory when reconstituting an Aggregate from the database?
 
-**Gợi ý trả lời:**
+**Suggested Answers:**
 
-- Câu 1: Aggregate Root kiểm soát hành vi và invariant của các thành phần nội bộ. Truy cập entity con trực tiếp có thể bỏ qua các quy tắc đó.
-- Câu 2: Không. Nó chỉ cần đầy đủ trong ranh giới Aggregate. Aggregate khác thường được tham chiếu bằng ID và truy vấn riêng khi use case cần.
-- Câu 3: Không, nếu invariant hoặc hành vi phụ thuộc toàn bộ dòng hàng. Query giới hạn chỉ phù hợp cho projection hoặc trang đọc.
-- Câu 4: Projection có thể thiếu trạng thái nội bộ và không bảo vệ invariant. Nó chỉ phục vụ đọc; hành vi ghi phải tải Aggregate thật.
-- Câu 5: Khi Customer là Aggregate riêng và Order chỉ cần nhận diện khách. ID giảm coupling và tránh kéo object graph của Customer vào Order.
-- Câu 6: Có thể phát sinh query ẩn, N+1 hoặc lỗi lazy initialization khi session đóng. Repository nên nạp đủ phần cần thiết trước khi trả Aggregate.
-- Câu 7: Aggregate có thể bị một transaction khác cập nhật sau thời điểm đọc. Version/locking giúp phát hiện stale state và tránh ghi đè thay đổi.
-- Câu 8: Factory tạo vòng đời mới và áp dụng quy tắc khởi tạo; Repository khôi phục identity, trạng thái và các thành phần đã lưu mà không chạy lại hành động tạo mới.
+- Question 1: The Aggregate Root controls the behaviors and invariants of internal members. Accessing child entities directly can bypass those rules.
+- Question 2: No. It only needs to be complete within the Aggregate boundary. Other Aggregates are typically referenced by ID and queried separately when a use case needs them.
+- Question 3: No, if invariants or behaviors depend on all lines. Limited queries are only suitable for projections or read pages.
+- Question 4: A projection may lack internal state and does not protect invariants. It is strictly for reading; write behaviors must load the real Aggregate.
+- Question 5: When `Customer` is a separate Aggregate and `Order` only needs to identify the customer. Using an ID reduces coupling and avoids pulling `Customer`'s object graph into `Order`.
+- Question 6: Hidden queries, N+1 queries, or lazy initialization errors when the session closes may occur. The Repository should load necessary parts before returning the Aggregate.
+- Question 7: The Aggregate could be updated by another transaction after read time. Versioning/locking detects stale state and prevents overwriting changes.
+- Question 8: A factory creates a new lifecycle and applies creation rules; a Repository restores saved identity, state, and members without re-running creation actions.
 
-## Kết luận
+## Conclusion
 
-Repository cần trả về Aggregate Root cùng toàn bộ trạng thái nội bộ cần thiết để các hành vi miền bảo vệ invariant đúng đắn. “Hoàn chỉnh” được xác định bởi ranh giới nhất quán và use case, không phải bởi mọi quan hệ trong database. Aggregate khác nên được tham chiếu bằng ID hoặc snapshot; truy vấn chỉ đọc nên dùng projection riêng. Kết hợp fetch plan phù hợp, reconstitution đúng, transaction và concurrency control giúp Repository hỗ trợ mô hình miền mà không làm rò rỉ chi tiết persistence vào hành vi nghiệp vụ.
+A Repository must return the Aggregate Root together with all internal state needed for domain behaviors to protect invariants accurately. "Completeness" is determined by the consistency boundary and use case, not by every relationship in the database. Other Aggregates should be referenced by ID or snapshot; read-only queries should use separate projections. Combining proper fetch plans, accurate reconstitution, transactions, and concurrency control allows Repositories to support the domain model without leaking persistence details into business behavior.

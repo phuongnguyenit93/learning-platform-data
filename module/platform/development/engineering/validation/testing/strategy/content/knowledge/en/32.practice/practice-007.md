@@ -1,420 +1,420 @@
-# Xây lịch phản hồi và điểm chặn chất lượng cho một pipeline
+# Building a Feedback Schedule and Quality Gates for a Pipeline
 
-Một pipeline CI/CD có thể chạy rất nhiều kiểm thử nhưng vẫn làm chậm nhóm phát triển nếu mọi kiểm tra đều chờ nhau, hoặc cho phép lỗi nghiêm trọng đi qua nếu các điểm chặn không được thiết kế rõ. Bài thực hành này hướng dẫn xây dựng một lịch phản hồi theo từng giai đoạn và xác định quality gate tương ứng. Kết quả cần trả lời được ba câu hỏi: kiểm tra nào chạy khi nào, người phát triển nhận phản hồi trong bao lâu và điều kiện nào cho phép thay đổi đi tiếp.
+A CI/CD pipeline can run a vast number of tests yet still slow down the development team if every check waits on every other, or allow severe bugs through if quality gates are poorly designed. This practice guides how to build a staged feedback schedule and define corresponding quality gates. The result must answer three questions: which checks run when, how quickly developers receive feedback, and what conditions allow a change to move forward.
 
-Bạn sẽ thiết kế pipeline cho một dịch vụ có build, unit test, API/contract test, integration test, E2E và các kiểm tra bảo mật. Bạn cũng sẽ xác định cách xử lý test thất bại, flaky, blocked hoặc chưa có bằng chứng; cách phân bổ tài nguyên; và cách đo xem lịch mới có cải thiện tốc độ mà vẫn giữ mức bảo vệ cần thiết hay không.
+You will design a pipeline for a service that has builds, unit tests, API/contract tests, integration tests, E2E tests, and security checks. You will also define how to handle failed, flaky, blocked, or missing-evidence tests; how to allocate resources; and how to measure whether the new schedule improves speed while preserving necessary protection.
 
-## 1. Mục tiêu thực hành
+## 1. Practice Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân loại kiểm thử theo thời gian phản hồi, chi phí, phụ thuộc và mức rủi ro.
-- Thiết kế lịch kiểm tra cho commit, pull request, tích hợp, phát hành và sau triển khai.
-- Xác định quality gate cho từng giai đoạn với điều kiện đạt, chặn và cảnh báo.
-- Tính ngân sách thời gian của pipeline, kể cả khi có job chạy song song.
-- Quy định cách xử lý trạng thái fail, blocked, flaky, skipped và ngoại lệ.
-- Gán owner cho từng stage, test suite và quyết định chuyển giai đoạn.
-- Thiết kế báo cáo và metric để đánh giá hiệu quả sau khi áp dụng.
-- Tạo một kế hoạch có thể triển khai và rà soát được.
+- Classify tests by feedback time, cost, dependencies, and risk level.
+- Design a testing schedule for commits, pull requests, integration, release, and post-deployment.
+- Define quality gates for each stage with pass, block, and warning conditions.
+- Calculate pipeline time budgets, including parallel job execution.
+- Establish rules for handling failed, blocked, flaky, skipped, and exception states.
+- Assign owners to each stage, test suite, and promotion decision.
+- Design reports and metrics to evaluate effectiveness after rollout.
+- Produce an implementable and reviewable plan.
 
-Sản phẩm đầu ra là một bản lịch pipeline, ma trận quality gate, sơ đồ luồng, quy tắc xử lý lỗi và kế hoạch đo lường. Các con số trong ví dụ là giả định để luyện tập; khi áp dụng cho hệ thống thật, cần thay bằng dữ liệu của nhóm.
+Deliverables are a pipeline schedule, a quality gate matrix, a flow diagram, failure-handling rules, and a measurement plan. Numbers in the examples are assumptions for practice; when applying to a real system, replace them with your team's data.
 
-## 2. Bối cảnh bài tập
+## 2. Exercise Context
 
-Giả sử bạn phụ trách chiến lược kiểm thử cho dịch vụ Order của một nền tảng thương mại điện tử. Dịch vụ nhận yêu cầu tạo đơn, kiểm tra tồn kho, tính phí, gọi nhà cung cấp thanh toán và phát sự kiện để các dịch vụ khác xử lý.
+Suppose you are responsible for the testing strategy of an Order service in an e-commerce platform. The service receives order creation requests, checks inventory, calculates fees, calls a payment provider, and emits events for other services to process.
 
-Nhóm hiện có pipeline với các đặc điểm:
+The team's current pipeline has these characteristics:
 
-- Mỗi ngày có nhiều commit và khoảng 20–30 pull request.
-- Pipeline PR hiện mất khoảng 35–50 phút, nhưng phản hồi đầu tiên thường đến sau 15 phút.
-- Unit test chạy nhanh nhưng một số test cần database hoặc clock giả lập.
-- API và contract test cần dịch vụ phụ thuộc hoặc container tạm.
-- Integration test dùng database và message broker.
-- E2E thanh toán dùng sandbox bên thứ ba, đôi khi không ổn định.
-- Security scan chạy sau phần lớn test nên phát hiện vấn đề khá muộn.
-- Một số suite chạy song song nhưng tranh chấp runner và dữ liệu.
-- Release dự kiến mỗi tuần; có thể cần hotfix khi xảy ra sự cố.
+- Multiple commits daily and roughly 20–30 pull requests per day.
+- The PR pipeline currently takes 35–50 minutes, with first feedback typically arriving after 15 minutes.
+- Unit tests run fast, though some require a database or mocked clock.
+- API and contract tests need dependent services or ephemeral containers.
+- Integration tests use a database and a message broker.
+- Payment E2E uses a third-party sandbox that is occasionally unstable.
+- Security scans run after most tests, so issues are discovered quite late.
+- Some suites run in parallel but contend for runners and data.
+- Releases are planned weekly; hotfixes may be needed during incidents.
 
-Các hành trình và rủi ro quan trọng:
+Critical journeys and risks:
 
-| Mã | Hành trình/rủi ro | Hậu quả nếu lỗi |
+| ID | Journey/risk | Consequence of failure |
 |---|---|---|
-| J-01 | Tạo đơn và xác nhận đơn | Người dùng không mua được hàng hoặc đơn sai trạng thái |
-| J-02 | Thanh toán và nhận callback | Giao dịch trùng, mất xác nhận hoặc sai trạng thái thanh toán |
-| J-03 | Cập nhật và giữ tồn kho | Bán vượt tồn hoặc giữ hàng không được giải phóng |
-| R-01 | Truy cập đơn của tenant/người dùng khác | Lộ dữ liệu và vi phạm quyền truy cập |
-| R-02 | Callback thanh toán được gửi lặp | Tạo giao dịch hoặc cập nhật đơn nhiều lần |
-| R-03 | Tải cao điểm làm cạn kết nối | Tăng lỗi, timeout và backlog |
-| R-04 | Migration làm sai dữ liệu đơn | Mất hoặc sai lịch sử giao dịch |
+| J-01 | Create and confirm order | Users cannot buy items or orders enter wrong states |
+| J-02 | Payment and callback handling | Duplicate transactions, lost confirmations, or wrong payment status |
+| J-03 | Update and reserve inventory | Overselling or reservations not released |
+| R-01 | Accessing another tenant's/user's orders | Data exposure and authorization breach |
+| R-02 | Payment callback redelivered | Duplicate transactions or multiple order updates |
+| R-03 | Peak load exhausts connections | Rising errors, timeouts, and backlogs |
+| R-04 | Migration corrupts order data | Lost or corrupted transaction history |
 
-Không phải mọi test đều cần chạy ở mọi commit. Tuy nhiên, các rủi ro nghiêm trọng cần có kiểm soát phù hợp và không được biến mất chỉ vì muốn rút ngắn pipeline.
+Not every test needs to run on every commit. However, severe risks must retain appropriate controls and must not vanish just to shorten the pipeline.
 
-## 3. Bước 1 — Kiểm kê kiểm thử và dữ liệu hiện có
+## 3. Step 1 — Inventory Existing Tests and Data
 
-Trước khi thiết kế lịch mới, lập danh sách test suite và đặc tính của chúng. Thu thập thời gian chạy từ CI trong một khoảng đủ đại diện, thay vì ước lượng từ một lần chạy thuận lợi.
+Before designing a new schedule, list test suites and their properties. Gather CI run durations over a representative period rather than estimating from one favorable run.
 
-### 3.1. Bảng kiểm kê
+### 3.1. Inventory table
 
-Với mỗi suite, ghi:
+For each suite, record:
 
-- Tên và mục tiêu.
-- Loại kiểm thử.
-- Rủi ro hoặc yêu cầu được bảo vệ.
-- Trigger hiện tại.
-- Thời gian chạy p50/p90 hoặc khoảng thường gặp.
-- Phụ thuộc và dữ liệu cần thiết.
-- Khả năng chạy song song.
-- Tỷ lệ fail, flaky, blocked và retry.
-- Mức độ quan trọng đối với quyết định merge/release.
-- Owner và cách chẩn đoán khi thất bại.
+- Name and objective.
+- Test type.
+- Protected risk or requirement.
+- Current trigger.
+- Typical p50/p90 duration or range.
+- Required dependencies and data.
+- Parallelizability.
+- Fail, flaky, blocked, and retry rates.
+- Importance to merge/release decisions.
+- Owner and failure diagnostic process.
 
-Ví dụ:
+Example:
 
-| Suite | Loại | Thời gian điển hình | Phụ thuộc | Mục tiêu chính |
+| Suite | Type | Typical duration | Dependencies | Primary objective |
 |---|---|---:|---|---|
-| Format/lint | Static check | 1 phút | Không | Quy ước và lỗi cơ bản |
-| Compile/build | Build | 3 phút | Dependency cache | Artifact hợp lệ |
-| Unit | Unit | 4 phút | Fixture cục bộ | Logic và quy tắc nghiệp vụ |
-| Component/API | Component/API | 6 phút | Container hoặc stub | Hành vi module và API |
-| Contract | Contract | 4 phút | Contract registry/provider state | Tương thích consumer/provider |
-| Integration | Integration | 10 phút | Database, broker | Giao tiếp giữa thành phần |
-| E2E smoke | E2E | 8 phút | Môi trường tích hợp | Hành trình quan trọng |
-| Full regression | Regression | 25 phút | Môi trường đầy đủ | Hồi quy phạm vi rộng |
-| Security scan | Security | 7 phút | Source/dependency/build | Lỗ hổng và cấu hình |
-| Load test | Performance | 20+ phút | Môi trường riêng | Năng lực và SLO |
+| Format/lint | Static check | 1 min | None | Conventions and basic errors |
+| Compile/build | Build | 3 min | Dependency cache | Valid artifact |
+| Unit | Unit | 4 min | Local fixtures | Logic and business rules |
+| Component/API | Component/API | 6 min | Containers or stubs | Module and API behavior |
+| Contract | Contract | 4 min | Contract registry/provider state | Consumer/provider compatibility |
+| Integration | Integration | 10 min | Database, broker | Inter-component communication |
+| E2E smoke | E2E | 8 min | Integration environment | Critical journeys |
+| Full regression | Regression | 25 min | Full environment | Broad regression |
+| Security scan | Security | 7 min | Source/dependencies/build | Vulnerabilities and misconfigurations |
+| Load test | Performance | 20+ min | Dedicated environment | Capacity and SLOs |
 
-Thời gian trong bảng không nhất thiết cộng trực tiếp thành tổng pipeline. Nếu các job chạy song song, thời gian hoàn thành phụ thuộc vào critical path, tài nguyên và các phụ thuộc giữa job.
+Durations in the table do not automatically sum to total pipeline duration. When jobs run in parallel, completion time depends on the critical path, resources, and inter-job dependencies.
 
-### 3.2. Phân loại theo phản hồi
+### 3.2. Categorizing by feedback speed
 
-Chia kiểm tra thành ba nhóm thực dụng:
+Group checks practically into three tiers:
 
-- **Nhanh:** ít phụ thuộc, phản hồi trong vài phút, phù hợp chạy thường xuyên.
-- **Trung bình:** cần môi trường hoặc dịch vụ tạm, phù hợp với PR hoặc sau merge.
-- **Chậm/chuyên sâu:** E2E rộng, regression lớn, performance hoặc security chuyên sâu; chạy theo lịch, trước release hoặc khi rủi ro yêu cầu.
+- **Fast:** few dependencies, feedback within minutes, suited to frequent execution.
+- **Medium:** requires ephemeral environments or services, suited to PRs or post-merge.
+- **Slow/deep:** broad E2E, large regression, deep performance or security scans; run on a schedule, pre-release, or when risk demands.
 
-Đây là phân loại vận hành, không phải phân cấp giá trị. Một kiểm tra chậm có thể bảo vệ rủi ro nghiêm trọng và vẫn phải có lịch chạy đủ thường xuyên.
+This is an operational classification, not a value hierarchy. A slow check may protect a severe risk and must still run frequently enough.
 
-### 3.3. Xác định kiểm tra bắt buộc
+### 3.3. Identifying mandatory checks
 
-Đánh dấu test bảo vệ:
+Flag tests protecting:
 
-- Yêu cầu bắt buộc hoặc nghĩa vụ tuân thủ.
-- Rủi ro Critical/High.
-- Hành trình tạo doanh thu hoặc thay đổi dữ liệu quan trọng.
-- Ranh giới API, schema hoặc event contract.
-- Migration và tính toàn vẹn dữ liệu.
-- Các lỗi từng gây incident hoặc defect escape nghiêm trọng.
+- Mandatory requirements or compliance obligations.
+- Critical/High risks.
+- Revenue-generating journeys or critical data mutations.
+- API boundaries, schemas, or event contracts.
+- Migrations and data integrity.
+- Past bugs that caused incidents or severe defect escapes.
 
-Những kiểm tra này cần được gắn với quality gate phù hợp. Không dùng thời gian chạy làm lý do duy nhất để loại bỏ chúng.
+These checks must connect to appropriate quality gates. Never drop them solely due to execution time.
 
-## 4. Bước 2 — Xác định mục tiêu thời gian phản hồi
+## 4. Step 2 — Define Feedback Time Targets
 
-Lịch kiểm tra cần có mục tiêu thời gian cho từng điểm kiểm soát. Mục tiêu nên phản ánh mức độ cần phản hồi và khả năng sửa lỗi của người phát triển.
+A testing schedule needs time targets at each control point. Targets should reflect feedback urgency and developers' ability to fix issues.
 
-Ví dụ mục tiêu cho bài tập:
+Example targets for the exercise:
 
-| Điểm kiểm soát | Mục tiêu phản hồi | Ý nghĩa |
+| Control point | Feedback target | Meaning |
 |---|---:|---|
-| Commit/feedback đầu tiên | Trong 5 phút | Phát hiện lỗi cú pháp, build và unit sớm |
-| Pull request required checks | Trong 15 phút p90 | Người review không phải chờ quá lâu |
-| Sau merge/integration | Trong 30 phút p90 | Xác minh tương tác trên bản dựng tích hợp |
-| Release candidate | Trong 60 phút hoặc cửa sổ đã đặt | Có đủ bằng chứng trước quyết định release |
-| Sau triển khai | Smoke trong vài phút đầu | Xác nhận môi trường đích hoạt động |
+| Commit/first feedback | Within 5 min | Catch syntax, build, and unit errors early |
+| Pull request required checks | Within 15 min p90 | Reviewers do not wait overly long |
+| Post-merge/integration | Within 30 min p90 | Verify interactions on integrated build |
+| Release candidate | Within 60 min or set window | Gather sufficient evidence before release decision |
+| Post-deployment | Smoke within first few minutes | Confirm target environment works |
 
-Đây là mục tiêu giả định, không phải chuẩn chung. Hãy chọn ngưỡng dựa trên tần suất commit, thời gian chờ hiện tại, chi phí runner và hậu quả của việc phát hiện lỗi muộn.
+These are assumed targets, not universal standards. Pick thresholds based on commit frequency, current wait times, runner costs, and consequences of late defect discovery.
 
-### 4.1. Định nghĩa thời gian rõ ràng
+### 4.1. Define time measurements clearly
 
-Ví dụ, "PR feedback time" có thể được định nghĩa:
+For example, "PR feedback time" can be defined as:
 
 \[
 \text{PR Feedback Time} =
-\text{Thời điểm required checks hoàn tất}
+\text{Time required checks complete}
 -
-\text{Thời điểm PR sẵn sàng kiểm tra}
+\text{Time PR is ready for checks}
 \]
 
-Phải xác định "sẵn sàng kiểm tra" là lúc mở PR, lúc bỏ draft hay lúc cập nhật commit cuối cùng. Cần thống nhất cách xử lý thời gian PR ở trạng thái draft, job bị hủy và thời gian chờ runner.
+Clarify whether "ready for checks" means PR creation, leaving draft mode, or the latest commit push. Align on how to handle draft PRs, canceled jobs, and runner queue time.
 
-Theo dõi ít nhất:
+Track at minimum:
 
-- Thời gian chờ trong queue.
-- Thời gian thực thi job.
-- Thời gian tổng trên critical path.
-- Thời gian từ lần chạy đầu đến kết quả đáng tin cậy.
+- Queue wait time.
+- Job execution time.
+- Total time on the critical path.
+- Time from initial run to reliable outcome.
 
-Một job chạy 3 phút nhưng chờ runner 12 phút vẫn tạo phản hồi chậm 15 phút.
+A 3-minute job waiting 12 minutes for a runner still delivers slow 15-minute feedback.
 
-### 4.2. Chọn phân vị
+### 4.2. Choose percentiles
 
-Không chỉ đặt mục tiêu trung bình. Dùng median/p50 để hiểu trải nghiệm điển hình và p90/p95 để biết phần lớn trường hợp có được đáp ứng không. Với ít dữ liệu, cần nêu số mẫu và không diễn giải percentile như một cam kết chắc chắn.
+Do not set targets using averages alone. Use median/p50 for typical experience and p90/p95 to see if most cases meet targets. With small sample sizes, report sample counts and do not treat percentiles as firm guarantees.
 
-## 5. Bước 3 — Phân bổ kiểm tra theo giai đoạn
+## 5. Step 3 — Allocate Checks Across Stages
 
-Thiết kế lịch sao cho mỗi stage có mục tiêu, trigger, tập kiểm tra, ngân sách thời gian, điều kiện chặn và owner.
+Design the schedule so each stage has a goal, trigger, check set, time budget, blocking criteria, and owner.
 
-### 5.1. Commit hoặc push
+### 5.1. Commit or push
 
-Mục tiêu: phát hiện lỗi gần thời điểm thay đổi nhất.
+Goal: detect defects closest to the time of change.
 
-Chạy:
+Run:
 
-- Format và lint.
-- Compile/build module bị ảnh hưởng.
-- Unit test nhanh và các test cho logic thay đổi.
-- Static analysis hoặc secret check nhanh.
-- Kiểm tra cấu hình/schema cơ bản.
+- Formatting and linting.
+- Compiling/building affected modules.
+- Fast unit tests and tests for changed logic.
+- Fast static analysis or secret scanning.
+- Basic config/schema checks.
 
-Ngân sách gợi ý: 3–5 phút cho feedback đầu tiên. Nếu suite unit vượt ngân sách, phân tích test chậm, fixture hoặc phụ thuộc; không xóa assertion quan trọng chỉ để đạt mục tiêu thời gian.
+Suggested budget: 3–5 minutes for first feedback. If unit suites exceed budget, analyze slow tests, fixtures, or dependencies; never delete important assertions just to meet time targets.
 
 Gate:
 
-- Build hoặc compile bắt buộc phải đạt.
-- Lint rule chặn và unit test trọng yếu phải đạt.
-- Secret hoặc lỗi nghiêm trọng theo chính sách phải chặn.
-- Cảnh báo không chặn cần có owner hoặc quy tắc xử lý.
+- Build or compilation must pass.
+- Blocking lint rules and critical unit tests must pass.
+- Secrets or severe policy violations must block.
+- Non-blocking warnings must have owners or handling rules.
 
 ### 5.2. Pull request
 
-Mục tiêu: đánh giá thay đổi trước khi hợp nhất.
+Goal: evaluate changes before merging.
 
-Chạy:
+Run:
 
-- Unit suite của module liên quan.
-- Component/API test.
-- Contract test cho interface bị ảnh hưởng.
-- Integration test chọn lọc với database/broker tạm.
-- SAST và dependency scan theo chính sách.
-- Regression chọn lọc theo dependency graph và rủi ro.
+- Unit suites for affected modules.
+- Component/API tests.
+- Contract tests for impacted interfaces.
+- Selective integration tests with ephemeral databases/brokers.
+- SAST and dependency scans per policy.
+- Selective regression based on dependency graph and risk.
 
-Ngân sách gợi ý: p90 không quá 15 phút cho required checks. Các suite rộng có thể tiếp tục chạy sau merge nếu không phải hard gate cho PR, nhưng cần xác định rủi ro còn lại và lý do.
-
-Gate:
-
-- Required checks hoàn tất và đạt.
-- Không có defect Critical/High chưa được xử lý hoặc chấp nhận đúng thẩm quyền.
-- Contract/API quan trọng không bị phá vỡ.
-- Test bị skip, blocked hoặc quarantine phải hiển thị rõ.
-- Review và phê duyệt theo chính sách nhánh hoàn tất.
-
-### 5.3. Sau merge hoặc tích hợp
-
-Mục tiêu: xác minh bản dựng và các thành phần hoạt động cùng nhau.
-
-Chạy:
-
-- Build artifact bất biến từ commit đã merge.
-- Full integration test với database, broker và dịch vụ liên quan.
-- System test cho các luồng quan trọng.
-- E2E smoke cho tạo đơn, thanh toán và cập nhật trạng thái.
-- Migration test trên dữ liệu đại diện khi có thay đổi schema.
-- Một số kiểm tra resilience hoặc hiệu năng phù hợp.
-
-Ngân sách gợi ý: p90 trong 30 phút. Có thể chia suite thành shard, nhưng cần tránh tranh chấp dữ liệu và môi trường.
+Suggested budget: p90 under 15 minutes for required checks. Broader suites can run post-merge if not hard PR gates, provided residual risks and reasons are defined.
 
 Gate:
 
-- Artifact có commit/version rõ ràng.
-- Integration test trọng yếu đạt.
-- Không có lỗi nghiêm trọng về tính toàn vẹn dữ liệu.
-- E2E hành trình ưu tiên cao đạt hoặc có quyết định ngoại lệ hợp lệ.
-- Log, metric và trace đủ để điều tra.
+- Required checks complete and pass.
+- No unresolved Critical/High defects without authorized acceptance.
+- Critical contracts/APIs are not broken.
+- Skipped, blocked, or quarantined tests are visibly reported.
+- Branch-policy reviews and approvals are complete.
+
+### 5.3. Post-merge or integration
+
+Goal: verify the integrated build and components working together.
+
+Run:
+
+- Build an immutable artifact from the merged commit.
+- Full integration tests against databases, brokers, and related services.
+- System tests for critical flows.
+- E2E smoke for order creation, payment, and status updates.
+- Migration tests on representative data when schemas change.
+- Appropriate resilience or performance checks.
+
+Suggested budget: p90 within 30 minutes. Suites can be sharded, while avoiding data and environment contention.
+
+Gate:
+
+- Artifact has clear commit/version metadata.
+- Critical integration tests pass.
+- No severe data integrity errors.
+- High-priority E2E journeys pass or hold valid exception decisions.
+- Logs, metrics, and traces suffice for diagnosis.
 
 ### 5.4. Release candidate
 
-Mục tiêu: quyết định bản dựng có đủ bằng chứng để triển khai.
+Goal: decide whether the build has sufficient evidence to deploy.
 
-Chạy:
+Run:
 
-- Full regression suite phù hợp với phạm vi release.
-- E2E cho các hành trình Critical.
-- Security scan chuyên sâu hoặc kiểm thử bảo mật cần thiết.
-- Performance/load test khi thay đổi ảnh hưởng năng lực.
-- Migration rehearsal, backup/restore hoặc compatibility check.
-- Kiểm tra cấu hình, secret, feature flag, runbook và alert.
-
-Gate:
-
-- Hard gate theo chính sách đạt.
-- Rủi ro còn lại được owner đánh giá.
-- Ngoại lệ có ID, approver, mitigation và thời hạn.
-- Artifact đã kiểm thử là artifact được promote.
-- Có kế hoạch rollout, dừng và phục hồi.
-
-### 5.5. Sau triển khai
-
-Mục tiêu: xác minh release trong môi trường đích.
-
-Chạy:
-
-- Health/readiness check.
-- Smoke test an toàn cho API và hành trình chính.
-- Kiểm tra migration và trạng thái dữ liệu.
-- Theo dõi error rate, latency, saturation, queue và log.
-- Synthetic transaction nếu được phép và không tạo giao dịch thật.
+- Full regression suite matching release scope.
+- E2E for Critical journeys.
+- Deep security scans or required security tests.
+- Performance/load tests when changes affect capacity.
+- Migration rehearsals, backup/restore, or compatibility checks.
+- Config, secrets, feature flags, runbooks, and alert checks.
 
 Gate:
 
-- Health/readiness đạt.
-- Metric nằm trong ngưỡng đã định trong cửa sổ quan sát.
-- Không xuất hiện lỗi dữ liệu, bảo mật hoặc hành trình nghiêm trọng.
-- Chỉ mở rộng canary khi người có quyền xác nhận điều kiện.
+- Policy-mandated hard gates pass.
+- Residual risks are assessed by owners.
+- Exceptions carry ID, approver, mitigation, and expiry date.
+- The exact tested artifact is the artifact promoted.
+- Rollout, stop, and recovery plans exist.
 
-## 6. Lịch pipeline mẫu
+### 5.5. Post-deployment
 
-Bảng dưới đây gom các quyết định vào một lịch có thể triển khai.
+Goal: verify the release in the target environment.
 
-| Stage | Trigger | Kiểm tra | Ngân sách mục tiêu | Gate | Owner chính |
+Run:
+
+- Health/readiness checks.
+- Safe smoke tests for APIs and core journeys.
+- Migration and data state verification.
+- Monitoring error rate, latency, saturation, queues, and logs.
+- Synthetic transactions if permitted and creating no real side effects.
+
+Gate:
+
+- Health/readiness passes.
+- Metrics stay within defined thresholds during the observation window.
+- No severe data, security, or critical-journey failures appear.
+- Canary expands only when authorized people confirm conditions.
+
+## 6. Sample Pipeline Schedule
+
+The table below consolidates decisions into an actionable schedule.
+
+| Stage | Trigger | Checks | Target budget | Gate | Primary owner |
 |---|---|---|---:|---|---|
-| Commit | Push/commit | Lint, compile, unit nhanh, secret check | 5 phút | Build và test trọng yếu đạt | Developer |
-| PR | Mở/cập nhật PR | Unit module, API, contract, SAST, regression chọn lọc | 15 phút p90 | Required checks đạt, review xong | PR owner/QA |
-| Integration | Merge | Build artifact, integration, system smoke, migration liên quan | 30 phút p90 | Test tích hợp trọng yếu đạt | Service team |
-| Release candidate | Tạo RC | Full regression, E2E Critical, security/performance theo rủi ro | 60 phút hoặc lịch riêng | Release gates đạt, risk owner xác nhận | Release owner |
-| Post-deploy | Deploy/canary | Readiness, smoke, synthetic, observability | 5–10 phút khởi đầu | Metric và hành trình trong ngưỡng | SRE/on-call |
-| Scheduled | Hằng đêm/tuần | Full regression, compatibility, soak, scan sâu | Theo cửa sổ | Issue được tạo và phân loại | QA/platform |
+| Commit | Push/commit | Lint, compile, fast unit, secret check | 5 min | Build and critical tests pass | Developer |
+| PR | PR open/update | Module unit, API, contract, SAST, selective regression | 15 min p90 | Required checks pass, review done | PR owner/QA |
+| Integration | Merge | Build artifact, integration, system smoke, related migrations | 30 min p90 | Critical integration tests pass | Service team |
+| Release candidate | RC created | Full regression, Critical E2E, risk-based security/perf | 60 min or dedicated schedule | Release gates pass, risk owners confirm | Release owner |
+| Post-deploy | Deploy/canary | Readiness, smoke, synthetic, observability | 5–10 min initial | Metrics and journeys within thresholds | SRE/on-call |
+| Scheduled | Nightly/weekly | Full regression, compatibility, soak, deep scans | Per window | Issues created and triaged | QA/platform |
 
-Một số kiểm tra có thể chạy ở nhiều giai đoạn với mục đích khác nhau. Ví dụ, contract test ở PR xác minh thay đổi consumer; contract verification sau merge xác minh artifact tích hợp; kiểm tra sau deploy xác nhận cấu hình môi trường đích.
+Some checks can run across multiple stages for different purposes. For instance, PR contract tests verify consumer changes; post-merge contract verification validates the integrated artifact; post-deploy checks confirm target environment configuration.
 
-### 6.1. Kiểm tra định kỳ
+### 6.1. Scheduled checks
 
-Không phải suite chậm nào cũng phải chạy trên mọi PR. Xác định lịch cho:
+Not every slow suite must run on every PR. Schedule:
 
-- Full regression mỗi đêm hoặc theo nhịp release.
-- Performance/soak test trong môi trường riêng.
-- Compatibility test theo ma trận phiên bản.
-- Security scan sâu theo lịch và khi có thay đổi rủi ro.
-- Kiểm tra khôi phục backup và disaster recovery theo kế hoạch.
+- Full regression nightly or aligned with release cadence.
+- Performance/soak tests in a dedicated environment.
+- Compatibility tests across version matrices.
+- Deep security scans on schedule and upon risky changes.
+- Backup restoration and disaster recovery drills per plan.
 
-Kết quả định kỳ phải được liên kết với commit, artifact và phiên bản phù hợp. Nếu code thay đổi sau lần chạy, không dùng kết quả cũ như bằng chứng tự động cho release mới.
+Scheduled results must link to the exact commit, artifact, and version. If code changes after a run, never reuse old results as automatic evidence for a new release.
 
-## 7. Bước 4 — Thiết kế quality gate
+## 7. Step 4 — Design Quality Gates
 
-Quality gate là tập điều kiện quyết định pipeline được chuyển tiếp, bị chặn hoặc cần đánh giá. Mỗi gate cần có:
+A quality gate is the set of conditions determining whether a pipeline advances, stops, or requires review. Each gate needs:
 
-- Tên và mục tiêu.
-- Phạm vi áp dụng.
-- Điều kiện pass.
-- Điều kiện fail/block.
-- Ngưỡng cảnh báo.
-- Nguồn bằng chứng.
+- Name and objective.
+- Applicable scope.
+- Pass conditions.
+- Fail/block conditions.
+- Warning thresholds.
+- Evidence sources.
 - Owner.
-- Cách xử lý ngoại lệ.
-- Hành động khi gate không đạt.
+- Exception handling rules.
+- Action when the gate fails.
 
-### 7.1. Phân loại gate
+### 7.1. Gate classification
 
-| Loại | Ý nghĩa | Ví dụ |
+| Type | Meaning | Example |
 |---|---|---|
-| Hard gate | Không đạt thì dừng chuyển giai đoạn | Unit test bắt buộc fail; phát hiện secret; lỗi phân quyền nghiêm trọng |
-| Conditional gate | Chỉ tiếp tục khi có mitigation và phê duyệt đúng thẩm quyền | Sandbox vendor tạm gián đoạn nhưng có bằng chứng thay thế và rollout giới hạn |
-| Advisory gate | Cảnh báo cần theo dõi, không tự động chặn | Cảnh báo maintainability chưa vượt ngưỡng |
-| Operational gate | Điều kiện trong lúc triển khai/vận hành | Error rate hoặc latency vượt ngưỡng thì dừng canary |
+| Hard gate | Stops promotion if unmet | Mandatory unit test fails; secret detected; severe authorization flaw |
+| Conditional gate | Proceeds only with mitigation and authorized approval | Vendor sandbox temporarily down, yet substitute evidence and limited rollout exist |
+| Advisory gate | Warning to monitor, does not auto-block | Maintainability warning not exceeding threshold |
+| Operational gate | Condition during deployment/operation | Error rate or latency exceeds threshold, halting canary |
 
-Không thay đổi hard gate thành advisory chỉ vì release đang trễ. Nếu muốn đổi chính sách, cần review và phê duyệt trước khi áp dụng.
+Never downgrade a hard gate to advisory merely because a release is late. Policy changes require review and approval before taking effect.
 
-### 7.2. Đặt ngưỡng có căn cứ
+### 7.2. Grounding thresholds
 
-Ngưỡng có thể dựa trên:
+Thresholds can derive from:
 
-- SLO hoặc SLA.
-- Baseline và biến động lịch sử.
-- Mức độ nghiêm trọng của rủi ro.
-- Khả năng phát hiện và phục hồi.
-- Chi phí của false positive và false negative.
-- Nghĩa vụ pháp lý, hợp đồng hoặc chính sách.
+- SLOs or SLAs.
+- Baselines and historical variance.
+- Risk severity.
+- Detectability and recoverability.
+- Cost of false positives vs. false negatives.
+- Legal, contractual, or policy obligations.
 
-Ví dụ, có thể đặt ngưỡng p95 latency, error rate hoặc test coverage theo dữ liệu của hệ thống. Không lấy một con số chung từ dự án khác mà không kiểm tra workload và môi trường.
+For example, set p95 latency, error rate, or test coverage thresholds based on your system's data. Never adopt an arbitrary number from another project without checking workload and environment.
 
-### 7.3. Tránh gate quá rộng
+### 7.3. Avoid overly broad gates
 
-Một gate "mọi test phải xanh" nghe có vẻ rõ nhưng có thể không đủ chính xác. Cần xác định:
+A gate saying "all tests must be green" sounds clear yet may lack precision. Specify:
 
-- Test nào bắt buộc ở stage này?
-- Test nào chỉ chạy định kỳ?
-- Test nào được quarantine?
-- Test nào có thể bỏ qua với phê duyệt?
-- Kết quả nào thuộc build hiện tại?
-- Khi thiếu dữ liệu hoặc hệ thống test không khả dụng thì xử lý ra sao?
+- Which tests are mandatory at this stage?
+- Which tests run only on schedule?
+- Which tests are quarantined?
+- Which tests can be skipped with approval?
+- Which results belong to the current build?
+- How the gate behaves when data is missing or test systems are unavailable?
 
-Gate cần phản ánh chính sách thật, không phụ thuộc vào việc người vận hành nhớ các ngoại lệ ngầm.
+Gates should reflect real policy rather than relying on operators remembering informal exceptions.
 
-## 8. Quy tắc xử lý trạng thái kiểm thử
+## 8. Rules for Handling Test Statuses
 
-Không nên gom mọi trạng thái thành pass/fail duy nhất. Quy định hành động cho từng trạng thái:
+Do not collapse every status into a binary pass/fail. Define actions for each status:
 
-| Trạng thái | Ý nghĩa | Hành động gợi ý |
+| Status | Meaning | Suggested action |
 |---|---|---|
-| Passed | Test chạy và đạt | Tiếp tục nếu các gate khác đạt |
-| Failed | Test chạy và phát hiện sai lệch | Chặn theo mức độ; tạo defect và điều tra |
-| Blocked | Không thể chạy do môi trường/dữ liệu/phụ thuộc | Không coi là pass; sửa nguyên nhân hoặc đánh giá ngoại lệ |
-| Flaky | Kết quả không ổn định giữa các lần chạy tương đương | Ghi nhận, điều tra và theo dõi; không che bằng retry |
-| Skipped | Không chạy theo cấu hình hoặc điều kiện | Xác định lý do, phạm vi thiếu và quyền cho phép |
-| Quarantined | Tạm cách ly test đã xác nhận không đáng tin | Hiển thị khoảng trống, owner và hạn khắc phục |
-| Cancelled | Bị hủy do thao tác hoặc điều phối | Xác định có cần chạy lại hay không |
+| Passed | Test ran and met criteria | Proceed if other gates pass |
+| Failed | Test ran and found deviation | Block per severity; file defect and investigate |
+| Blocked | Could not run due to environment/data/dependency | Do not count as pass; fix root cause or evaluate exception |
+| Flaky | Unstable results across equivalent runs | Log, investigate, and track; never hide with retries |
+| Skipped | Did not run due to config or condition | Verify reason, missing scope, and authorization |
+| Quarantined | Temporarily isolated confirmed-unreliable test | Surface gap, owner, and fix deadline |
+| Cancelled | Aborted by user or orchestration | Determine whether a rerun is required |
 
-### 8.1. Retry có kiểm soát
+### 8.1. Controlled retries
 
-Retry có thể giúp phân biệt lỗi tạm thời với lỗi ổn định, nhưng không nên biến lần retry thành pass không dấu vết. Lưu kết quả lần đầu, số lần retry và kết quả cuối. Nếu test bắt buộc chỉ pass sau retry, cần quy định đó có được chấp nhận hay không và theo dõi tỷ lệ flaky.
+Retries help distinguish transient failures from deterministic bugs, yet must never turn retries into silent passes. Preserve first-run results, retry counts, and final outcomes. If a mandatory test passes only after retry, define whether that is acceptable and track flaky rates.
 
 ### 8.2. Quarantine
 
-Khi quarantine:
+When quarantining:
 
-- Ghi test ID và lý do.
-- Ghi owner sửa và thời hạn.
-- Xác định yêu cầu/rủi ro/hành trình bị ảnh hưởng.
-- Chọn kiểm tra thay thế nếu có.
-- Hiển thị trạng thái trên dashboard release.
-- Chạy lại và gỡ quarantine khi có bằng chứng ổn định.
+- Record test ID and reason.
+- Assign fix owner and deadline.
+- Identify affected requirements/risks/journeys.
+- Select substitute checks if available.
+- Surface status on the release dashboard.
+- Rerun and un-quarantine once stability evidence exists.
 
-Không quarantine hàng loạt để làm pipeline xanh. Nếu nhiều test bị ảnh hưởng bởi môi trường chung, xử lý nguyên nhân ở môi trường.
+Never mass-quarantine tests to turn a pipeline green. If many tests fail due to a shared environment problem, fix the environment root cause.
 
-### 8.3. Ngoại lệ có thời hạn
+### 8.3. Time-bounded exceptions
 
-Một conditional gate cần exception ID, phạm vi, approver, mitigation, owner và ngày hết hạn. Pipeline phải kiểm tra ngoại lệ còn hiệu lực trước khi cho phép đi tiếp. Ngoại lệ không thay đổi kết quả test gốc.
+A conditional gate requires an exception ID, scope, approver, mitigation, owner, and expiration date. Pipelines must check that exceptions remain valid before allowing progression. Exceptions never alter original test results.
 
-## 9. Bước 5 — Tính critical path và phân bổ tài nguyên
+## 9. Step 5 — Calculate Critical Path and Allocate Resources
 
-Tổng thời gian pipeline không đơn giản là tổng thời gian từng test nếu có chạy song song.
+Total pipeline duration is not the simple sum of test durations when parallel execution exists.
 
-### 9.1. Tính critical path
+### 9.1. Calculating the critical path
 
-Giả sử:
+Suppose:
 
-- Lint và compile chạy song song, mất 1 và 3 phút.
-- Unit test bắt đầu sau compile, mất 4 phút.
-- API và contract test chạy song song sau unit, mất 6 và 4 phút.
-- Integration test chạy sau API/contract, mất 10 phút.
+- Lint and compile run in parallel, taking 1 and 3 minutes.
+- Unit tests start after compile, taking 4 minutes.
+- API and contract tests run in parallel after unit, taking 6 and 4 minutes.
+- Integration tests run after API/contract, taking 10 minutes.
 
-Thời gian theo chuỗi phụ thuộc là:
+The duration along the dependency chain is:
 
 \[
-T = \max(1,3) + 4 + \max(6,4) + 10 = 23 \text{ phút}
+T = \max(1,3) + 4 + \max(6,4) + 10 = 23 \text{ minutes}
 \]
 
-Nếu có job độc lập chạy song song với integration và hoàn tất trước khi gate tổng hợp, thời gian thực tế phụ thuộc vào nhánh lâu nhất. Cần dùng DAG để thấy critical path thay vì cộng tất cả job.
+If independent jobs run concurrently with integration and finish before the aggregation gate, actual duration depends on the longest branch. Use a DAG to reveal the critical path instead of summing all jobs.
 
-### 9.2. Kiểm soát tài nguyên
+### 9.2. Controlling resource contention
 
-Chạy song song có thể làm thời gian giảm nhưng tăng tranh chấp. Theo dõi:
+Parallelism reduces time yet increases contention. Monitor:
 
-- CPU, RAM và throttling của runner.
-- Database connection, lock và I/O.
-- Browser worker và số phiên.
-- Network, socket và quota API.
-- Dữ liệu dùng chung và khả năng va chạm.
-- Queue time và số job chờ.
+- Runner CPU, RAM, and throttling.
+- Database connections, locks, and I/O.
+- Browser workers and session counts.
+- Network, sockets, and API quotas.
+- Shared data and collision risks.
+- Queue time and pending jobs.
 
-Giới hạn concurrency theo tài nguyên thực. Dùng namespace, schema, tenant hoặc dataset riêng khi cần. Những test cố ý kiểm tra race condition có thể chia sẻ dữ liệu nhưng phải có thiết kế rõ.
+Cap concurrency based on real resources. Use isolated namespaces, schemas, tenants, or datasets when needed. Tests intentionally verifying race conditions may share data but must be explicitly designed to do so.
 
-### 9.3. Tối ưu đúng điểm nghẽn
+### 9.3. Optimizing the real bottleneck
 
-Nếu queue time cao, tăng runner hoặc điều chỉnh lịch có thể hiệu quả. Nếu một test suite chiếm phần lớn critical path, tối ưu test đó. Nếu database bị bão hòa, chạy song song thêm job có thể làm pipeline chậm hơn. Luôn đo trước khi thay đổi.
+If queue time is high, adding runners or adjusting schedules helps. If one suite dominates the critical path, optimize that suite. If the database is saturated, adding more parallel jobs can make the pipeline slower. Always measure before changing.
 
-## 10. Bước 6 — Vẽ pipeline và các điểm chặn
+## 10. Step 6 — Diagram the Pipeline and Gates
 
-Sơ đồ dưới đây thể hiện một pipeline tham khảo. Các job độc lập có thể chạy song song; gate chỉ mở khi các điều kiện bắt buộc của stage đạt.
+The diagram below illustrates a reference pipeline. Independent jobs run in parallel; gates open only when mandatory stage conditions pass.
 
 ~~~mermaid
 flowchart TD
@@ -440,8 +440,8 @@ flowchart TD
     T["Deploy canary"]
     U["Readiness + Smoke + Metrics"]
     V{"Operational gate"}
-    W["Mở rộng rollout"]
-    X["Dừng rollout / Rollback / Incident"]
+    W["Expand rollout"]
+    X["Halt rollout / Rollback / Incident"]
     A --> B
     A --> C --> D
     B --> E
@@ -472,21 +472,21 @@ flowchart TD
     V -->|Fail| X
 ~~~
 
-Sơ đồ là cơ sở thảo luận. Khi triển khai, cần thêm trigger cụ thể, điều kiện phụ thuộc, timeout, cancel policy, thông báo và liên kết artifact.
+The diagram serves as a discussion baseline. During implementation, add specific triggers, dependencies, timeouts, cancellation policies, notifications, and artifact links.
 
-## 11. Bước 7 — Xây ma trận quality gate
+## 11. Step 7 — Build the Quality Gate Matrix
 
-Điền ma trận theo pipeline của nhóm. Ví dụ:
+Populate the matrix for your team's pipeline. Example:
 
-| Gate | Điều kiện đạt | Điều kiện chặn | Người xác nhận |
+| Gate | Pass conditions | Blocking conditions | Confirming owner |
 |---|---|---|---|
-| Commit gate | Build, lint và unit trọng yếu đạt | Compile fail, secret, test Critical fail | Developer/CI |
-| PR gate | Required checks đạt, review hoàn tất | Contract break, security High/Critical, test bắt buộc fail | PR owner/QA/Security |
-| Integration gate | Artifact hợp lệ, integration và smoke đạt | Lỗi dữ liệu, giao tiếp hoặc hành trình trọng yếu | Service owner/QA |
-| Release gate | Regression và kiểm tra bắt buộc đạt, risk review hoàn tất | Hard gate fail, rủi ro không được chấp nhận | Release decision owner |
-| Operational gate | Readiness và metric trong ngưỡng | Error/latency/data integrity vượt ngưỡng | SRE/on-call |
+| Commit gate | Build, lint, and critical unit pass | Compile fail, secret, Critical test fail | Developer/CI |
+| PR gate | Required checks pass, review complete | Contract break, High/Critical security, mandatory test fail | PR owner/QA/Security |
+| Integration gate | Valid artifact, integration and smoke pass | Data, communication, or critical journey failures | Service owner/QA |
+| Release gate | Regression and mandatory checks pass, risk review done | Hard gate fail, unaccepted risk | Release decision owner |
+| Operational gate | Readiness and metrics within thresholds | Error/latency/data integrity breaches | SRE/on-call |
 
-### 11.1. Mẫu định nghĩa một gate
+### 11.1. Template for defining a gate
 
 ~~~yaml
 gate:
@@ -511,180 +511,180 @@ gate:
   owner: service-team
 ~~~
 
-Đây là cấu trúc minh họa, không phải schema dành cho một nền tảng CI cụ thể. Khi triển khai thật, cần chuyển thành cấu hình được công cụ hỗ trợ và review quyền bypass.
+This structure is illustrative, not a schema for a specific CI platform. In real implementation, translate it into tool-supported configuration and review bypass permissions.
 
-### 11.2. Kiểm tra gate có thể kiểm chứng
+### 11.2. Verify gates are testable
 
-Với từng điều kiện, hãy trả lời:
+For each condition, answer:
 
-- Dữ liệu lấy từ đâu?
-- Điều kiện được tính như thế nào?
-- Ai có quyền thay đổi ngưỡng?
-- Khi thiếu dữ liệu thì gate xử lý ra sao?
-- Có thể tái hiện quyết định từ log không?
-- Có thể bypass không, và ai phê duyệt?
-- Bằng chứng được lưu bao lâu?
+- Where does the data come from?
+- How is the condition computed?
+- Who has permission to change thresholds?
+- How does the gate behave when data is missing?
+- Can decisions be reproduced from logs?
+- Can it be bypassed, and who approves?
+- How long is evidence retained?
 
-Nếu câu trả lời mơ hồ, gate chưa sẵn sàng để đưa vào pipeline.
+If answers are vague, the gate is not ready for the pipeline.
 
-## 12. Bước 8 — Phân vai và quy trình xử lý khi gate không đạt
+## 12. Step 8 — Assign Roles and Failure-Handling Procedures
 
-| Hoạt động | Developer | QA/Test owner | Security | SRE/Platform | Release owner |
+| Activity | Developer | QA/Test owner | Security | SRE/Platform | Release owner |
 |---|---|---|---|---|---|
-| Sửa lỗi build/unit | A/R | C | I | C | I |
-| Điều tra flaky test | R | A/R | I | C | I |
-| Xử lý lỗ hổng | R | C | A | C | I |
-| Sửa môi trường/runner | C | C | I | A/R | I |
-| Đánh giá regression | R | A/R | C | C | I |
-| Quyết định release | C | C | C | C | A |
-| Dừng rollout | R | C | C | A/R | I |
+| Fix build/unit errors | A/R | C | I | C | I |
+| Investigate flaky tests | R | A/R | I | C | I |
+| Remediate vulnerabilities | R | C | A | C | I |
+| Fix environments/runners | C | C | I | A/R | I |
+| Evaluate regressions | R | A/R | C | C | I |
+| Release decision | C | C | C | C | A |
+| Halt rollout | R | C | C | A/R | I |
 
-Ma trận này cần được điều chỉnh theo chính sách. Mỗi hoạt động có một người chịu trách nhiệm cuối cùng rõ ràng.
+Adjust this matrix per policy. Every activity must have one clear final accountable person.
 
-### 12.1. Quy trình khi fail
+### 12.1. Procedure on failure
 
-1. Pipeline giữ nguyên kết quả gốc và dừng ở gate tương ứng.
-2. Tạo hoặc cập nhật defect với test ID, run ID, commit và log.
-3. Phân loại lỗi sản phẩm, test, dữ liệu, môi trường hay phụ thuộc.
-4. Giao owner và mức ưu tiên.
-5. Sửa nguyên nhân và chạy lại phạm vi cần thiết.
-6. Xác minh gate được mở lại bằng bằng chứng mới.
+1. The pipeline preserves original results and stops at the corresponding gate.
+2. Create or update a defect with test ID, run ID, commit, and logs.
+3. Classify whether the cause is product, test, data, environment, or dependency.
+4. Assign owner and priority.
+5. Fix the root cause and rerun the necessary scope.
+6. Verify the gate reopens with fresh evidence.
 
-### 12.2. Quy trình khi blocked
+### 12.2. Procedure when blocked
 
-Không thể chạy test không có nghĩa test đạt. Owner môi trường hoặc phụ thuộc cần xử lý. Nếu release có lý do phải tiếp tục, cần đánh giá ngoại lệ theo chính sách, chỉ rõ phần bằng chứng còn thiếu và mitigation.
+Being unable to run a test does not mean the test passed. The environment or dependency owner must resolve it. If there is reason to proceed with release anyway, evaluate an exception per policy, explicitly documenting missing evidence and mitigation.
 
-### 12.3. Quy trình khi có bất đồng
+### 12.3. Procedure on disagreement
 
-QA có thể khuyến nghị No-Go trong khi product muốn tiếp tục. Các bên cần xem lại hard gate, rủi ro, bằng chứng và thẩm quyền. Không dùng im lặng làm đồng ý. Decision owner ghi quyết định, điều kiện và người chịu trách nhiệm.
+QA may recommend No-Go while product wants to proceed. Parties review hard gates, risks, evidence, and authority. Never treat silence as consent. The decision owner records the decision, conditions, and accountable individuals.
 
-## 13. Bước 9 — Đo hiệu quả lịch mới
+## 13. Step 9 — Measure Effectiveness of the New Schedule
 
-Sau khi triển khai lịch, so sánh với baseline bằng cùng định nghĩa.
+After deploying the schedule, compare against baseline using identical definitions.
 
-### 13.1. Chỉ số chính
+### 13.1. Primary metrics
 
 - PR feedback time p50/p90.
-- Tổng thời gian critical path.
-- Queue time và execution time.
-- Tỷ lệ required checks hoàn tất trong mục tiêu.
-- Thời gian từ fail đến khi có owner.
+- Total critical path duration.
+- Queue time and execution time.
+- Percentage of required checks completing within target.
+- Time from failure to owner assignment.
 
-### 13.2. Chỉ số bảo vệ
+### 13.2. Guardrail metrics
 
-- Defect escape sau merge/release.
-- Risk coverage cho rủi ro High/Critical.
-- Tỷ lệ test skip, blocked, flaky và quarantine.
-- Tỷ lệ rollback/hotfix.
-- Tỷ lệ hành trình quan trọng có bằng chứng đạt.
-- Chi phí runner và thời gian bảo trì test.
+- Post-merge/post-release defect escapes.
+- Risk coverage for High/Critical risks.
+- Skipped, blocked, flaky, and quarantined test rates.
+- Rollback/hotfix rate.
+- Percentage of critical journeys with passing evidence.
+- Runner costs and test maintenance time.
 
-### 13.3. So sánh trước và sau
+### 13.3. Before-and-after comparison
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Chỉ số | Trước | Sau | Diễn giải |
+| Metric | Before | After | Interpretation |
 |---|---:|---:|---|
-| PR feedback p90 | 28 phút | 14 phút | Cải thiện tốc độ |
-| Critical path | 42 phút | 26 phút | Giảm thời gian tổng |
-| Flaky rate | 3,5% | 2,0% | Độ ổn định tốt hơn |
-| Test skipped | 0,4% | 1,6% | Cần điều tra tăng skip |
-| Defect escape/100 PR | 2,0 | 2,4 | Guardrail suy giảm |
-| Risk coverage High/Critical | 98% | 92% | Không đủ căn cứ mở rộng |
+| PR feedback p90 | 28 min | 14 min | Speed improved |
+| Critical path | 42 min | 26 min | Total duration dropped |
+| Flaky rate | 3.5% | 2.0% | Better stability |
+| Tests skipped | 0.4% | 1.6% | Needs investigation for skip spike |
+| Defect escapes/100 PRs | 2.0 | 2.4 | Guardrail degraded |
+| High/Critical risk coverage | 98% | 92% | Insufficient grounds to expand |
 
-Kết quả cho thấy lịch mới nhanh hơn nhưng có dấu hiệu suy giảm bao phủ và lỗi lọt. Không nên tuyên bố thành công chỉ dựa vào thời gian. Cần tìm nguyên nhân test bị skip, phục hồi kiểm tra rủi ro cao và đo lại.
+Results show the new schedule is faster yet shows signs of shrinking coverage and rising defect escapes. Do not declare success based solely on speed. Investigate why tests were skipped, restore high-risk checks, and re-measure.
 
-### 13.4. Điều kiện mở rộng
+### 13.4. Expansion criteria
 
-Chỉ mở rộng lịch mới khi:
+Expand the new schedule only when:
 
-- Chỉ số tốc độ đạt mục tiêu.
-- Hard gate vẫn bảo vệ yêu cầu và rủi ro bắt buộc.
-- Guardrail không vượt ngưỡng.
-- Test skip/quarantine có owner và thời hạn.
-- Tài nguyên pipeline ổn định.
-- Có bằng chứng qua đủ số lần chạy và chu kỳ phù hợp.
+- Speed metrics meet targets.
+- Hard gates still protect mandatory requirements and risks.
+- Guardrails do not breach thresholds.
+- Skipped/quarantined tests have owners and deadlines.
+- Pipeline resources are stable.
+- Evidence holds across enough runs and representative cycles.
 
-## 14. Bài tập thực hành theo nhóm
+## 14. Group Hands-On Exercises
 
-Thực hiện bài tập trong một buổi workshop hoặc chia thành các phiên ngắn.
+Run the exercises in a workshop or split into short sessions.
 
-### Phần A — Kiểm kê
+### Part A — Inventory
 
-1. Liệt kê tối thiểu 8 test suite hiện có hoặc dự kiến.
-2. Ghi thời gian p50/p90, phụ thuộc và owner.
-3. Đánh dấu test bảo vệ rủi ro Critical/High.
-4. Xác định test nào đang flaky, blocked hoặc bị skip.
+1. List at least 8 existing or planned test suites.
+2. Record p50/p90 duration, dependencies, and owner.
+3. Flag tests protecting Critical/High risks.
+4. Identify tests currently flaky, blocked, or skipped.
 
-Đầu ra: bảng inventory test suite.
+Deliverable: test suite inventory table.
 
-### Phần B — Thiết kế lịch
+### Part B — Design the schedule
 
-1. Chọn trigger cho commit, PR, merge, release và post-deploy.
-2. Phân bổ từng suite vào stage.
-3. Xác định ngân sách phản hồi và critical path.
-4. Chọn suite chạy song song và giới hạn concurrency.
-5. Đặt lịch cho full regression, performance và security test chuyên sâu.
+1. Pick triggers for commit, PR, merge, release, and post-deploy.
+2. Assign each suite to a stage.
+3. Define feedback budgets and critical path.
+4. Pick parallel suites and concurrency limits.
+5. Schedule full regression, performance, and deep security tests.
 
-Đầu ra: bảng lịch pipeline.
+Deliverable: pipeline schedule table.
 
-### Phần C — Thiết kế quality gate
+### Part C — Design quality gates
 
-1. Viết điều kiện pass và block cho từng stage.
-2. Phân biệt hard, conditional, advisory và operational gate.
-3. Định nghĩa xử lý fail, blocked, flaky, skipped và quarantine.
-4. Xác định quyền bypass, approver và hạn ngoại lệ.
-5. Gán owner cho gate và hành động khi không đạt.
+1. Write pass and block conditions for each stage.
+2. Distinguish hard, conditional, advisory, and operational gates.
+3. Define handling for fail, blocked, flaky, skipped, and quarantine.
+4. Define bypass permissions, approvers, and exception expirations.
+5. Assign gate owners and failure actions.
 
-Đầu ra: ma trận gate và quy tắc xử lý trạng thái.
+Deliverable: gate matrix and status handling rules.
 
-### Phần D — Kiểm tra tình huống
+### Part D — Scenario checks
 
-Xử lý các tình huống sau:
+Handle these scenarios:
 
-**Tình huống 1:** Unit test Critical thất bại trên PR. Developer cho rằng test sai do clock của máy CI.
+**Scenario 1:** A Critical unit test fails on a PR. The developer claims the test failed due to the CI runner's clock.
 
-- Gate nào chặn?
-- Cần bằng chứng gì để phân loại lỗi test hay lỗi sản phẩm?
-- Ai là owner điều tra?
-- Điều kiện nào cho phép chạy lại?
+- Which gate blocks?
+- What evidence is needed to classify test bug vs. product bug?
+- Who owns the investigation?
+- What conditions allow rerunning?
 
-**Tình huống 2:** Sandbox thanh toán bị gián đoạn trước release, contract test đạt nhưng E2E chưa chạy.
+**Scenario 2:** The payment sandbox is disrupted before release; contract tests pass, yet E2E has not run.
 
-- E2E có phải hard gate không?
-- Có kiểm tra thay thế nào?
-- Ai có quyền chấp nhận rủi ro?
-- Mitigation, giới hạn rollout và ngày hết hạn là gì?
+- Is E2E a hard gate?
+- Are substitute checks available?
+- Who has authority to accept risk?
+- What are the mitigation, rollout limits, and expiry date?
 
-**Tình huống 3:** Pipeline nhanh hơn 30% nhưng test skip tăng gấp ba.
+**Scenario 3:** The pipeline is 30% faster, yet skipped tests tripled.
 
-- Có thể kết luận cải thiện không?
-- Cần phân tích những nhóm test nào?
-- Guardrail nào đã bị vi phạm?
-- Điều kiện nào phải đạt trước khi mở rộng?
+- Can you conclude an improvement occurred?
+- Which test groups must be analyzed?
+- Which guardrails were violated?
+- What criteria must be met before expanding?
 
-**Tình huống 4:** Sau deploy, error rate tăng vượt ngưỡng trong canary.
+**Scenario 4:** Post-deploy, error rate spikes above threshold in canary.
 
-- Ai có quyền dừng?
-- Ngưỡng và khoảng thời gian quan sát được xác định ở đâu?
-- Rollback hay roll-forward?
-- Cần lưu bằng chứng và thông báo cho ai?
+- Who has authority to halt?
+- Where are thresholds and observation windows defined?
+- Rollback or roll-forward?
+- What evidence must be saved and who must be notified?
 
-Đầu ra: quyết định và lý do cho từng tình huống.
+Deliverable: decisions and rationales for each scenario.
 
-### Phần E — Kế hoạch đo lường
+### Part E — Measurement plan
 
-1. Chọn baseline ít nhất một chu kỳ đại diện.
-2. Chốt định nghĩa PR feedback p90, defect escape và risk coverage.
-3. Xác định chỉ số chính và guardrail.
-4. Đặt thời gian thử nghiệm và số quan sát tối thiểu.
-5. Xác định ai tổng hợp và ai quyết định giữ/mở rộng lịch mới.
+1. Pick a baseline covering at least one representative cycle.
+2. Lock definitions for PR feedback p90, defect escape, and risk coverage.
+3. Identify primary metrics and guardrails.
+4. Set trial duration and minimum observation counts.
+5. Identify who aggregates data and who decides whether to keep/expand the new schedule.
 
-Đầu ra: kế hoạch đánh giá trước/sau.
+Deliverable: before/after evaluation plan.
 
-## 15. Mẫu tài liệu lịch phản hồi và quality gate
+## 15. Template for Feedback Schedule and Quality Gates
 
-Có thể dùng mẫu sau làm điểm bắt đầu:
+Use the template below as a starting point:
 
 ~~~text
 PIPELINE: <service/repository>
@@ -728,75 +728,75 @@ REVIEW:
   decision_date:
 ~~~
 
-Mỗi stage nên có một bản ghi riêng. Không để trường owner hoặc điều kiện chặn trống ở các gate quan trọng.
+Each stage should have its own entry. Never leave owner or blocking conditions blank on critical gates.
 
-## 16. Tiêu chí tự đánh giá kết quả
+## 16. Self-Assessment Criteria
 
-Đánh giá bản thiết kế theo các câu hỏi:
+Evaluate your design against these questions:
 
-| Tiêu chí | Đạt khi |
+| Criterion | Met when |
 |---|---|
-| Phân tầng phản hồi | Kiểm tra nhanh chạy sớm; suite rộng có lịch và lý do rõ |
-| Bao phủ rủi ro | Rủi ro Critical/High có test hoặc biện pháp phù hợp |
-| Thời gian | Có ngân sách, định nghĩa và cách đo p50/p90 |
-| Quality gate | Mỗi stage có pass/block/advisory rõ |
-| Trạng thái test | Fail, blocked, flaky, skipped và quarantine được phân biệt |
-| Tài nguyên | Concurrency và dữ liệu được quản lý |
-| Ownership | Có Responsible và Accountable cho từng quyết định |
-| Ngoại lệ | Có ID, approver, mitigation, owner và expiry |
-| Truy vết | Kết quả gắn với commit, build, artifact và release |
-| Đo hiệu quả | Có baseline, guardrail và tiêu chí mở rộng |
+| Staged feedback | Fast checks run early; broad suites have clear schedules and reasons |
+| Risk coverage | Critical/High risks have appropriate tests or controls |
+| Timing | Budgets, definitions, and p50/p90 measurements exist |
+| Quality gates | Each stage has explicit pass/block/advisory rules |
+| Test statuses | Fail, blocked, flaky, skipped, and quarantined are distinguished |
+| Resources | Concurrency and data are managed |
+| Ownership | Responsible and Accountable are assigned per decision |
+| Exceptions | Carry ID, approver, mitigation, owner, and expiry |
+| Traceability | Results link to commit, build, artifact, and release |
+| Measurement | Baselines, guardrails, and expansion criteria exist |
 
-Nếu một tiêu chí chưa đạt, ghi rõ khoảng trống và hành động cần thực hiện. Không tự chấm đạt chỉ vì đã có một mục trong tài liệu.
+If any criterion is unmet, record the gap and required action. Never mark a criterion met just because a placeholder exists in the document.
 
-## 17. Những lỗi thiết kế cần tránh
+## 17. Design Mistakes to Avoid
 
-- **Đưa mọi test vào PR:** làm feedback chậm và tạo hàng đợi lớn.
-- **Chỉ chạy test nhanh:** bỏ sót tích hợp, migration, E2E và rủi ro phi chức năng.
-- **Không có lịch định kỳ:** suite chậm dễ bị quên hoặc chỉ chạy trước release.
-- **Gate không có owner:** khi fail không ai chịu trách nhiệm xử lý.
-- **Coi blocked là pass:** tạo khoảng trống bằng chứng không được thể hiện.
-- **Retry cho đến khi xanh:** che flaky test và làm sai lệch tín hiệu.
-- **Quarantine không thời hạn:** biến ngoại lệ tạm thành bỏ qua vĩnh viễn.
-- **Chỉ đo thời gian trung bình:** bỏ qua queue time và phần đuôi chậm.
-- **Chạy song song không giới hạn:** runner, database hoặc dữ liệu bị tranh chấp.
-- **Gate dùng ngưỡng tùy tiện:** không phản ánh baseline hoặc rủi ro.
-- **Artifact build lại sau khi test:** release có thể không phải artifact đã xác minh.
-- **Không đo guardrail:** pipeline nhanh hơn nhưng chất lượng suy giảm.
-- **Không có quyền dừng rollout:** phản ứng chậm khi metric sau deploy vượt ngưỡng.
+- **Putting every test on PRs:** slows feedback and builds long queues.
+- **Running only fast tests:** misses integration, migrations, E2E, and non-functional risks.
+- **No scheduled runs:** slow suites get forgotten or run only right before release.
+- **Gates without owners:** when they fail, nobody takes responsibility.
+- **Treating blocked as passed:** creates invisible evidence gaps.
+- **Retrying until green:** hides flaky tests and distorts signals.
+- **Indefinite quarantine:** turns temporary exceptions into permanent ignores.
+- **Measuring averages only:** hides queue times and slow tails.
+- **Unbounded parallelism:** runners, databases, or data contend.
+- **Arbitrary gate thresholds:** fail to reflect baselines or risks.
+- **Rebuilding artifacts after testing:** release may differ from the verified artifact.
+- **Skipping guardrails:** pipeline speeds up while quality degrades.
+- **No halt authority:** slow response when post-deploy metrics breach thresholds.
 
-## 18. Checklist hoàn tất bài thực hành
+## 18. Practice Completion Checklist
 
-- [ ] Đã kiểm kê suite, thời gian, phụ thuộc, trạng thái và owner.
-- [ ] Đã phân loại test nhanh, trung bình và chuyên sâu.
-- [ ] Đã xác định yêu cầu, rủi ro và hành trình bắt buộc.
-- [ ] Đã đặt mục tiêu phản hồi theo từng stage.
-- [ ] Đã định nghĩa cách đo queue time, execution time và critical path.
-- [ ] Đã phân bổ test cho commit, PR, integration, release và post-deploy.
-- [ ] Đã lên lịch cho full regression và kiểm tra chuyên sâu.
-- [ ] Đã xác định hard, conditional, advisory và operational gate.
-- [ ] Mỗi gate có điều kiện pass, block, evidence và owner.
-- [ ] Đã quy định cách xử lý fail, blocked, flaky, skipped và quarantine.
-- [ ] Ngoại lệ có ID, approver, mitigation và expiry.
-- [ ] Đã kiểm soát concurrency, runner và dữ liệu dùng chung.
-- [ ] Đã có sơ đồ pipeline thể hiện dependency và critical path.
-- [ ] Đã có RACI hoặc bảng ownership.
-- [ ] Đã xác định quyền dừng, rollback và tiếp tục rollout.
-- [ ] Đã chọn metric chính và guardrail.
-- [ ] Đã có baseline, cửa sổ đo và tiêu chí mở rộng.
-- [ ] Đã lưu mẫu lịch, gate và quyết định để nhóm sử dụng.
+- [ ] Inventoried suites, durations, dependencies, statuses, and owners.
+- [ ] Categorized fast, medium, and deep checks.
+- [ ] Identified mandatory requirements, risks, and journeys.
+- [ ] Set feedback targets per stage.
+- [ ] Defined measurements for queue time, execution time, and critical path.
+- [ ] Allocated tests across commit, PR, integration, release, and post-deploy.
+- [ ] Scheduled full regression and deep checks.
+- [ ] Defined hard, conditional, advisory, and operational gates.
+- [ ] Every gate has pass, block, evidence, and owner defined.
+- [ ] Defined handling for fail, blocked, flaky, skipped, and quarantined.
+- [ ] Exceptions carry ID, approver, mitigation, and expiry.
+- [ ] Controlled concurrency, runners, and shared data.
+- [ ] Diagrammed the pipeline showing dependencies and critical path.
+- [ ] Created a RACI or ownership table.
+- [ ] Defined halt, rollback, and continue-rollout authority.
+- [ ] Selected primary metrics and guardrails.
+- [ ] Established baseline, measurement windows, and expansion criteria.
+- [ ] Saved schedule, gate, and decision templates for team use.
 
-## 19. Kết quả bàn giao
+## 19. Deliverables
 
-Khi kết thúc bài thực hành, nhóm cần bàn giao tối thiểu:
+Upon finishing this practice, the team should hand over at minimum:
 
-1. **Inventory test suite:** tên, mục tiêu, thời gian, phụ thuộc, owner và mức rủi ro.
-2. **Lịch phản hồi:** trigger, stage, suite, ngân sách và lịch định kỳ.
-3. **Ma trận quality gate:** điều kiện đạt/chặn/cảnh báo, bằng chứng và quyền quyết định.
-4. **Sơ đồ pipeline:** dependency, nhánh song song và critical path.
-5. **Quy tắc xử lý trạng thái:** fail, blocked, flaky, skipped, quarantine và exception.
-6. **Ma trận ownership:** người thực hiện, người chịu trách nhiệm và người phê duyệt.
-7. **Kế hoạch đo lường:** baseline, metric, guardrail, thời gian và tiêu chí đánh giá.
-8. **Danh sách hành động:** khoảng trống, owner và hạn hoàn tất.
+1. **Test suite inventory:** name, goal, duration, dependencies, owner, and risk level.
+2. **Feedback schedule:** triggers, stages, suites, budgets, and periodic schedules.
+3. **Quality gate matrix:** pass/block/advisory conditions, evidence, and decision authority.
+4. **Pipeline diagram:** dependencies, parallel branches, and critical path.
+5. **Status handling rules:** fail, blocked, flaky, skipped, quarantine, and exceptions.
+6. **Ownership matrix:** executors, accountable owners, and approvers.
+7. **Measurement plan:** baselines, metrics, guardrails, timeframes, and evaluation criteria.
+8. **Action list:** gaps, owners, and completion deadlines.
 
-Lịch phản hồi tốt đưa lỗi dễ phát hiện đến người phát triển sớm, giữ các kiểm tra sâu ở đúng điểm kiểm soát và làm rõ điều kiện để thay đổi đi tiếp. Quality gate tốt bảo vệ rủi ro quan trọng, thể hiện trung thực những gì chưa được kiểm chứng và chỉ cho phép ngoại lệ trong phạm vi có trách nhiệm. Khi lịch, gate, owner và metric được thiết kế cùng nhau, pipeline vừa hỗ trợ tốc độ phát triển vừa cung cấp bằng chứng đáng tin cậy cho quyết định chất lượng.
+A good feedback schedule delivers easy-to-catch errors to developers early, keeps deep checks at the right control points, and clarifies what lets changes advance. Good quality gates protect critical risks, transparently surface what remains unverified, and permit exceptions only within accountable bounds. When schedules, gates, owners, and metrics are designed together, the pipeline supports both development velocity and trustworthy evidence for quality decisions.

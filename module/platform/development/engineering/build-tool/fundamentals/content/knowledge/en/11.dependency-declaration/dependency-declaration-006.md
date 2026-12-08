@@ -1,26 +1,26 @@
-# Thư viện do môi trường chạy cung cấp và phụ thuộc không đóng gói kèm
+# Runtime-Provided Libraries and Unpackaged Dependencies
 
-Một ứng dụng Java có thể sử dụng những thư viện mà chính ứng dụng không mang theo trong artifact phát hành. Ví dụ, ứng dụng web có thể gọi Servlet API vì servlet container cung cấp API và phần triển khai lúc chạy. Một ứng dụng cũng có thể được triển khai cùng một thư mục `lib/` bên ngoài, hoặc chạy trong một môi trường đã cài sẵn các thư viện dùng chung.
+A Java application may use libraries that the application itself does not carry inside its release artifact. For example, a web application may call the Servlet API because the servlet container supplies both the API and its implementation at runtime. An application can also be deployed alongside an external `lib/` directory, or run in an environment where shared libraries are pre-installed.
 
-Khi build, ta vẫn cần khai báo những thư viện đó để compiler hiểu kiểu dữ liệu và để kiểm thử có thể chạy. Tuy nhiên, ta cần chỉ rõ dependency nào được cung cấp bởi môi trường triển khai, dependency nào phải được đóng gói hoặc phân phối cùng ứng dụng. Nếu cấu hình sai, ứng dụng có thể compile thành công nhưng lỗi khi khởi chạy do thiếu lớp, hoặc gặp xung đột phiên bản với thư viện do server cung cấp.
+During the build, we still need to declare those libraries so the compiler understands the data types and tests can run. However, we must specify which dependencies are supplied by the deployment environment and which must be packaged or distributed with the application. If configured incorrectly, the application may compile successfully yet fail at startup due to missing classes, or run into version conflicts with libraries provided by the server.
 
-Bài này giải thích cách khai báo dependency do runtime cung cấp trong Maven và Gradle, sự khác nhau giữa compile classpath, runtime classpath và artifact đóng gói, cùng cách kiểm tra môi trường triển khai.
+This lesson explains how to declare runtime-provided dependencies in Maven and Gradle, the differences between compile classpath, runtime classpath, and packaged artifacts, and how to inspect the deployment environment.
 
-## 1. Dependency do môi trường chạy cung cấp là gì?
+## 1. What Is a Runtime-Provided Dependency?
 
-Một dependency do môi trường chạy cung cấp là thư viện mà ứng dụng cần sử dụng nhưng không chịu trách nhiệm phân phối bản sao của thư viện đó trong gói phát hành. Thay vào đó, môi trường triển khai phải cung cấp thư viện tương thích khi ứng dụng chạy.
+A runtime-provided dependency is a library that an application needs to use, yet is not responsible for distributing a copy of inside its release package. Instead, the deployment environment must supply a compatible library when the application runs.
 
-Ví dụ phổ biến:
+Common examples:
 
-- Servlet API được cung cấp bởi servlet container như Tomcat hoặc Jetty.
-- Một số API nền tảng được cung cấp bởi JDK/JVM.
-- API và thư viện nền tảng do application server cung cấp.
-- Các thư viện dùng chung được cài đặt trong môi trường runtime theo quy ước vận hành của tổ chức.
-- Một số thư viện native hoặc driver được cài riêng trên máy/container và được runtime nạp từ bên ngoài.
+- Servlet API supplied by a servlet container such as Tomcat or Jetty.
+- Certain platform APIs supplied by the JDK/JVM.
+- Core APIs and libraries supplied by an application server.
+- Shared libraries installed in the runtime environment according to the organization's operational conventions.
+- Certain native libraries or drivers installed separately on the machine/container and loaded externally at runtime.
 
-Ứng dụng có thể cần dependency ở thời điểm biên dịch để gọi interface, class hoặc annotation. Nhưng khi triển khai, runtime đã có bản triển khai phù hợp nên không cần đóng gói thêm bản sao.
+The application may need the dependency at compile time to call interfaces, classes, or annotations. Yet at deployment time, the runtime already holds a suitable implementation, so packaging an extra copy is unnecessary.
 
-Ví dụ một ứng dụng web có thể biên dịch lớp sau:
+For example, a web application can compile the following class:
 
 ```java
 import jakarta.servlet.http.HttpServlet;
@@ -40,33 +40,33 @@ public class HealthServlet extends HttpServlet {
 }
 ```
 
-Compiler cần tìm thấy Servlet API để hiểu `HttpServlet`, `HttpServletRequest` và `HttpServletResponse`. Khi ứng dụng được triển khai vào một servlet container tương thích, container cung cấp API và phần triển khai cần thiết. Gói WAR thông thường không nên chứa một bản Servlet API cạnh tranh với bản do container quản lý.
+The compiler needs to find the Servlet API to understand `HttpServlet`, `HttpServletRequest`, and `HttpServletResponse`. When the application is deployed to a compatible servlet container, the container supplies the API and required implementation. A typical WAR package should not contain a copy of the Servlet API competing with the one managed by the container.
 
-## 2. Ba khái niệm cần tách biệt
+## 2. Three Concepts to Separate
 
-Khi nói một dependency “không đóng gói”, cần phân biệt ba câu hỏi:
+When calling a dependency "unpackaged," separate three questions:
 
-1. **Compiler có cần dependency không?** Nếu mã nguồn tham chiếu kiểu trong thư viện, dependency cần có trên compile classpath.
-2. **Ứng dụng có cần dependency khi chạy không?** Nếu bytecode cần nạp lớp hoặc gọi API đó, runtime phải cung cấp lớp tương ứng trên classpath/module path hoặc qua classloader của container.
-3. **Artifact phát hành có chứa dependency không?** Điều này phụ thuộc cấu hình dependency và cách đóng gói của build tool/plugin.
+1. **Does the compiler need the dependency?** If source code references types in the library, the dependency must be on the compile classpath.
+2. **Does the application need the dependency when running?** If bytecode needs to load classes or call that API, runtime must provide the corresponding classes on the classpath/module path or via the container's classloader.
+3. **Does the release artifact contain the dependency?** This depends on dependency configuration and how the build tool/plugin performs packaging.
 
-Ba câu hỏi này liên quan nhưng không đồng nghĩa. Một dependency có thể cần lúc compile và runtime nhưng được cung cấp bởi server, nên không được đóng gói vào WAR. Ngược lại, một thư viện có thể được dùng lúc compile và được đóng gói vào một fat JAR. Cũng có trường hợp dependency chỉ cần ở compile time, chẳng hạn một số annotation processor hoặc thư viện sinh mã, và không cần khi ứng dụng chạy.
+These three questions are related, not synonymous. A dependency can be needed at compile time and runtime yet provided by the server, so it is not packaged in the WAR. Conversely, a library can be used at compile time and packaged into a fat JAR. There are also cases where a dependency is needed only at compile time, such as certain annotation processors or code-generation libraries, and not needed when the application runs.
 
-| Loại nhu cầu | Compile classpath | Runtime classpath của ứng dụng | Đóng gói cùng artifact |
-|---|---:|---:|---:|
-| Thư viện ứng dụng tự phân phối | Có nếu mã nguồn cần | Có | Thường có trong fat JAR/WAR hoặc được phân phối riêng |
-| API do container cung cấp | Có | Container phải cung cấp | Thường không đưa vào WAR |
-| Dependency chỉ dùng khi compile | Có | Không | Không |
-| Dependency chỉ dùng khi chạy, không được mã nguồn tham chiếu trực tiếp | Không nhất thiết | Có | Tùy cách đóng gói/phân phối |
-| Dependency kiểm thử | Có trong test compile nếu test cần | Có trong test runtime | Không nằm trong artifact ứng dụng thông thường |
+| Need Category | Compile classpath | Application runtime classpath | Packaged inside artifact |
+|---|---|---|---|
+| Libraries distributed by the application itself | Yes if source code needs it | Yes | Usually inside fat JAR/WAR or distributed separately |
+| API provided by container | Yes | Container must provide it | Usually excluded from WAR |
+| Compile-only dependency | Yes | No | No |
+| Runtime-only dependency not directly referenced by source code | Not necessarily | Yes | Depends on packaging/distribution method |
+| Testing dependency | On test compile if tests need it | On test runtime | Not in normal application artifact |
 
-Lưu ý: “runtime classpath” ở bảng là classpath mà ứng dụng cần trong môi trường chạy. Với ứng dụng server, một số lớp có thể được cung cấp qua classloader hoặc module của container thay vì nằm trong classpath do ứng dụng tự thiết lập.
+Note: "runtime classpath" in the table means the classpath the application requires in the execution environment. For server applications, some classes may be supplied via container classloaders or modules rather than sitting on a classpath configured by the application itself.
 
-## 3. Maven: scope `provided`
+## 3. Maven: The `provided` Scope
 
-Maven có scope `provided` dành cho dependency cần trong quá trình biên dịch và kiểm thử, nhưng được kỳ vọng sẽ có sẵn ở môi trường chạy. Dependency scope `provided` không được đưa vào runtime classpath thông thường của project và không được truyền như dependency bắc cầu theo cách của scope `compile`.
+Maven has the `provided` scope for dependencies needed during compilation and testing, yet expected to be available in the execution environment. A `provided`-scoped dependency is not placed on the project's regular runtime classpath and is not propagated as a transitive dependency the way `compile` scope is.
 
-Ví dụ khai báo Servlet API:
+Example declaring the Servlet API:
 
 ```xml
 <dependencies>
@@ -79,41 +79,41 @@ Ví dụ khai báo Servlet API:
 </dependencies>
 ```
 
-Với khai báo này:
+With this declaration:
 
-- Mã nguồn chính có thể import và compile với các kiểu Servlet API.
-- Mã kiểm thử có thể sử dụng dependency này trên test classpath.
-- Dependency không được đưa vào runtime classpath thông thường của project như một dependency `compile` hoặc `runtime`.
-- Với Maven WAR Plugin theo cấu hình thông thường, dependency `provided` không được đóng gói vào `WEB-INF/lib`; servlet container phải cung cấp API tương thích.
+- Main source code can import and compile against Servlet API types.
+- Test code can use this dependency on the test classpath.
+- The dependency is not placed on the project's regular runtime classpath like a `compile` or `runtime` dependency.
+- With the Maven WAR Plugin in standard configuration, `provided` dependencies are not packaged into `WEB-INF/lib`; the servlet container must provide a compatible API.
 
-`provided` phù hợp khi môi trường triển khai có trách nhiệm cung cấp dependency. Không nên dùng nó chỉ để giảm kích thước JAR nếu ứng dụng không có cơ chế nào khác bảo đảm thư viện sẽ tồn tại lúc chạy.
+`provided` is appropriate when the deployment environment is responsible for supplying the dependency. Do not use it merely to shrink JAR size if the application has no other mechanism guaranteeing the library will exist at runtime.
 
-### 3.1. So sánh các Maven scope thường gặp
+### 3.1. Comparing Common Maven Scopes
 
-| Scope | Compile | Runtime | Test | Truyền bắc cầu | Ý nghĩa thường dùng |
+| Scope | Compile | Runtime | Test | Transitive propagation | Common Meaning |
 |---|---:|---:|---:|---:|---|
-| `compile` | Có | Có | Có | Có | Dependency mặc định, cần cho ứng dụng và người dùng dependency |
-| `provided` | Có | Không trong runtime classpath thông thường | Có | Không | API do JDK/container/môi trường triển khai cung cấp |
-| `runtime` | Không cho compile main thông thường | Có | Có | Có | Thư viện cần lúc chạy nhưng mã nguồn không cần tham chiếu trực tiếp |
-| `test` | Không cho compile main | Không cho runtime ứng dụng | Có | Không | Framework và tiện ích chỉ dùng khi kiểm thử |
-| `system` | Có | Có theo cách cấu hình | Có | Không | JAR cục bộ chỉ định qua `systemPath`; nên tránh trong dự án thông thường |
-| `import` | Không phải scope dependency thường | Không | Không | Không | Import BOM trong `dependencyManagement` |
+| `compile` | Yes | Yes | Yes | Yes | Default scope, needed for the application and dependency consumers |
+| `provided` | Yes | Not on regular runtime classpath | Yes | No | API supplied by JDK/container/deployment environment |
+| `runtime` | Not for regular main compile | Yes | Yes | Yes | Library needed at runtime without direct source code references |
+| `test` | Not for main compile | Not for application runtime | Yes | No | Frameworks and utilities used only when testing |
+| `system` | Yes | Per configuration | Yes | No | Local JAR specified via `systemPath`; avoid in standard projects |
+| `import` | Not a regular dependency scope | No | No | No | Imports a BOM inside `dependencyManagement` |
 
-Bảng mô tả hành vi scope Maven ở mức khái quát. Plugin đóng gói cụ thể có thể có quy tắc riêng, và một số loại packaging như WAR xử lý dependency theo quy ước của plugin tương ứng.
+The table describes Maven scope behavior at a high level. Specific packaging plugins may have their own rules, and some packaging types such as WAR handle dependencies according to the corresponding plugin's conventions.
 
-### 3.2. Vì sao `provided` không truyền bắc cầu?
+### 3.2. Why Does `provided` Not Propagate Transitively?
 
-Giả sử thư viện `web-module` khai báo Servlet API với scope `provided`. Một ứng dụng khác phụ thuộc vào `web-module` không nên mặc định nhận Servlet API như một dependency runtime bắc cầu, vì thư viện web được thiết kế để chạy trong môi trường đã cung cấp API đó.
+Suppose library `web-module` declares the Servlet API with `provided` scope. Another application depending on `web-module` should not by default receive the Servlet API as a transitive runtime dependency, because the web library is designed to run in an environment that already supplies that API.
 
-Điều này buộc ứng dụng triển khai phải hiểu môi trường mục tiêu và khai báo dependency cần thiết cho compile/test của chính nó nếu cần. Đây là hành vi có chủ đích: dependency do container cung cấp không nên bị kéo vào mọi consumer như một thư viện ứng dụng thông thường.
+This forces the deployed application to understand its target environment and declare the dependencies needed for its own compilation/testing if required. This is intentional behavior: container-provided dependencies should not be pulled into every consumer like regular application libraries.
 
-Nếu một thư viện công khai API có chữ ký phương thức sử dụng kiểu từ một dependency, cần cân nhắc kỹ cách khai báo và tài liệu hóa yêu cầu runtime/compile của consumer. Scope và metadata dependency phải phản ánh hợp đồng thực tế của thư viện.
+If a library exposes an API whose method signatures use types from a dependency, carefully consider how to declare and document the consumer's runtime/compile requirements. Dependency scopes and metadata must reflect the actual contract of the library.
 
-### 3.3. `provided` trong WAR
+### 3.3. `provided` in a WAR
 
-Với web application, Maven WAR Plugin đóng gói các dependency theo quy tắc WAR. Dependency scope `provided` thường không được đưa vào `WEB-INF/lib`, bởi container đã cung cấp các API như Servlet.
+For web applications, the Maven WAR Plugin packages dependencies according to WAR rules. Dependencies with `provided` scope are normally omitted from `WEB-INF/lib`, since the container already provides APIs such as Servlet.
 
-Một WAR thông thường có cấu trúc gần như:
+A typical WAR has a structure resembling:
 
 ```text
 order-web.war
@@ -123,19 +123,19 @@ order-web.war
 │   ├── lib/
 │   │   ├── application-library.jar
 │   │   └── logging-library.jar
-│   └── web.xml                 # nếu dự án dùng deployment descriptor
+│   └── web.xml                 # if the project uses a deployment descriptor
 └── ...
 ```
 
-Servlet API không nằm trong `WEB-INF/lib` khi được khai báo `provided`; container cung cấp các lớp API và runtime tương ứng. Các dependency ứng dụng thông thường vẫn được đóng gói theo cấu hình WAR.
+The Servlet API does not reside in `WEB-INF/lib` when marked `provided`; the container supplies the API classes and corresponding runtime. Regular application dependencies are still packaged according to WAR configuration.
 
-Đừng nhầm `provided` với việc dependency không tồn tại ở bất kỳ đâu. Nó phải có mặt trong môi trường triển khai, thường thông qua container/server. Nếu triển khai WAR vào môi trường không cung cấp API tương ứng, ứng dụng có thể lỗi khi nạp lớp hoặc khi khởi tạo servlet.
+Do not confuse `provided` with the dependency existing nowhere. It must be present in the deployment environment, typically via the container/server. If deploying the WAR to an environment that does not supply the corresponding API, the application may fail when loading classes or initializing servlets.
 
-## 4. Gradle: `compileOnly` và cấu hình dành cho runtime do container cung cấp
+## 4. Gradle: `compileOnly` and Configurations for Container-Provided Runtime
 
-Với Gradle Java plugin, `compileOnly` khai báo dependency cần cho compile nhưng không được đưa vào runtime classpath của ứng dụng. Đây là cấu hình thường dùng cho API được môi trường runtime cung cấp hoặc thư viện chỉ cần lúc biên dịch.
+With the Gradle Java plugin, `compileOnly` declares a dependency needed for compilation yet excluded from the application's runtime classpath. This is the configuration commonly used for APIs provided by the runtime environment or libraries needed only at compile time.
 
-Ví dụ Kotlin DSL:
+Kotlin DSL example:
 
 ```kotlin
 plugins {
@@ -158,7 +158,7 @@ tasks.test {
 }
 ```
 
-Ví dụ Groovy DSL:
+Groovy DSL example:
 
 ```groovy
 plugins {
@@ -181,30 +181,30 @@ test {
 }
 ```
 
-Ở đây Servlet API có mặt khi compile mã nguồn. Jackson được khai báo `implementation` vì ứng dụng cần thư viện này khi chạy. Tuy nhiên, cần nhớ Java plugin tạo JAR thông thường không tự nhúng mọi dependency `implementation` vào JAR; dependency runtime vẫn cần được phân phối theo cách phù hợp. Nếu dùng WAR plugin, các dependency runtime thông thường được đưa vào `WEB-INF/lib`, còn `compileOnly` không được đóng gói.
+Here the Servlet API is present when compiling source code. Jackson is declared `implementation` because the application needs this library at runtime. However, remember that the Java plugin producing a standard JAR does not automatically embed all `implementation` dependencies into the JAR; runtime dependencies still must be distributed appropriately. If using the WAR plugin, regular runtime dependencies are placed in `WEB-INF/lib`, while `compileOnly` is not packaged.
 
-### 4.1. So sánh các Gradle configuration
+### 4.1. Comparing Gradle Configurations
 
-| Configuration | Compile main | Runtime ứng dụng | Mục đích |
+| Configuration | Main compile | Application runtime | Purpose |
 |---|---:|---:|---|
-| `implementation` | Có | Có trên runtime classpath | Dependency nội bộ của implementation và runtime |
-| `api` (Java Library plugin) | Có và được công bố cho compile consumer | Có theo dependency graph runtime | Dependency là một phần API công khai của thư viện |
-| `compileOnly` | Có | Không | API/thư viện chỉ cần compile hoặc được runtime cung cấp |
-| `compileOnlyApi` (Java Library plugin) | Có; được công bố cho compile consumer | Không được đưa vào runtime graph chỉ vì cấu hình này | Dependency compile-only xuất hiện trong public API cần consumer biết khi compile |
-| `runtimeOnly` | Không cho compile main thông thường | Có | Driver, provider hoặc thư viện chỉ cần lúc chạy |
-| `testImplementation` | Không cho compile main | Không cho runtime ứng dụng | Dependency cho mã kiểm thử |
-| `testRuntimeOnly` | Không cho compile test | Có cho test runtime | Dependency chỉ cần khi chạy test |
+| `implementation` | Yes | On runtime classpath | Internal implementation and runtime dependency |
+| `api` (Java Library plugin) | Yes and exposed to compile consumers | Per runtime dependency graph | Dependency forming part of the library's public API |
+| `compileOnly` | Yes | No | API/library needed only at compile time or supplied by runtime |
+| `compileOnlyApi` (Java Library plugin) | Yes; exposed to compile consumers | Not placed into runtime graph solely by this configuration | Compile-only dependency appearing in public API that consumers need at compile time |
+| `runtimeOnly` | Not for regular main compile | Yes | Drivers, providers, or libraries needed only at runtime |
+| `testImplementation` | Not for main compile | Not for application runtime | Dependencies for test code |
+| `testRuntimeOnly` | Not for test compile | On test runtime | Dependencies needed only when running tests |
 
-Tên và quan hệ configuration có thể mở rộng theo plugin. Bảng này mô tả các configuration tiêu biểu của Gradle Java/Java Library plugin.
+Configuration names and relationships can be extended by plugins. This table describes representative configurations of the Gradle Java/Java Library plugins.
 
-### 4.2. `compileOnly` không thay thế `runtimeOnly`
+### 4.2. `compileOnly` Does Not Replace `runtimeOnly`
 
-Hai cấu hình này giải quyết hai nhu cầu khác nhau:
+These two configurations address two different needs:
 
-- `compileOnly`: mã nguồn cần thư viện để biên dịch, nhưng ứng dụng không yêu cầu dependency đó từ runtime classpath do Gradle tạo.
-- `runtimeOnly`: mã nguồn không cần dependency đó để biên dịch, nhưng runtime cần nó.
+- `compileOnly`: source code needs the library to compile, yet the application does not require that dependency from the Gradle-generated runtime classpath.
+- `runtimeOnly`: source code does not need that dependency to compile, yet runtime needs it.
 
-Ví dụ JDBC driver:
+JDBC driver example:
 
 ```kotlin
 dependencies {
@@ -213,16 +213,16 @@ dependencies {
 }
 ```
 
-Driver PostgreSQL có thể được nạp qua cơ chế JDBC service provider lúc chạy, nên mã nguồn không nhất thiết tham chiếu trực tiếp class của driver. Tuy nhiên, driver phải có trên runtime classpath hoặc được cung cấp bởi môi trường. Đây là trường hợp khác với Servlet API do container cung cấp.
+The PostgreSQL driver can be loaded via the JDBC service provider mechanism at runtime, so source code does not necessarily reference driver classes directly. However, the driver must be on the runtime classpath or provided by the environment. This case differs from a Servlet API provided by a container.
 
-### 4.3. `providedCompile` và `providedRuntime` của Gradle WAR plugin
+### 4.3. `providedCompile` and `providedRuntime` of the Gradle WAR Plugin
 
-Khi dùng Gradle WAR plugin, có thể gặp các configuration `providedCompile` và `providedRuntime`:
+When using the Gradle WAR plugin, you may encounter the `providedCompile` and `providedRuntime` configurations:
 
-- `providedCompile`: dependency cần để biên dịch web application nhưng được container cung cấp, nên không đóng gói vào WAR.
-- `providedRuntime`: dependency cần trong runtime của ứng dụng web nhưng được môi trường triển khai cung cấp, nên cũng không đóng gói vào WAR.
+- `providedCompile`: dependency needed to compile the web application yet provided by the container, so it is not packaged into the WAR.
+- `providedRuntime`: dependency needed in the web application's runtime yet provided by the deployment environment, so it is also not packaged into the WAR.
 
-Ví dụ:
+Example:
 
 ```kotlin
 dependencies {
@@ -232,13 +232,13 @@ dependencies {
 }
 ```
 
-Tên configuration và hành vi cụ thể cần được đối chiếu với phiên bản Gradle WAR plugin của dự án. Với dự án Java không tạo WAR, `compileOnly` thường là cấu hình phù hợp để mô tả dependency chỉ cần compile.
+Exact configuration names and behaviors should be checked against the project's Gradle WAR plugin version. For Java projects not building a WAR, `compileOnly` is typically the appropriate configuration for describing compile-only dependencies.
 
-## 5. Dependency không đóng gói không đồng nghĩa với JAR thường tự chứa dependency
+## 5. Unpackaged Dependencies Do Not Mean Standard JARs Automatically Bundle Dependencies
 
-Một nhầm lẫn quan trọng là nghĩ rằng chỉ dependency `provided` hoặc `compileOnly` mới không được nhúng vào JAR. Trên thực tế, JAR tiêu chuẩn được tạo bởi Java plugin hoặc Maven JAR Plugin thường chỉ chứa lớp và resource của chính project; các dependency thường không được nhúng vào trong JAR đó.
+An important misconception is thinking that only `provided` or `compileOnly` dependencies are left out of a JAR. In reality, a standard JAR produced by the Java plugin or Maven JAR Plugin typically contains only the project's own classes and resources; dependencies are usually not embedded inside that JAR.
 
-Ví dụ một project khai báo:
+For example, a project declares:
 
 ```kotlin
 dependencies {
@@ -246,29 +246,29 @@ dependencies {
 }
 ```
 
-Gradle đưa Guava vào runtime classpath của project. Nhưng task `jar` tiêu chuẩn không tự chép toàn bộ Guava vào trong JAR. Khi triển khai, cần phân phối Guava bằng một trong các cách:
+Gradle places Guava onto the project's runtime classpath. Yet the standard `jar` task does not copy all of Guava into the JAR. When deploying, you need to distribute Guava using one of these approaches:
 
-- Đặt dependency JAR trong thư mục `lib/` và cấu hình runtime classpath.
-- Dùng script/launcher hoặc cơ chế triển khai để dựng classpath.
-- Đóng gói ứng dụng thành fat JAR/uber JAR bằng plugin phù hợp.
-- Dùng framework packaging tạo executable archive có cơ chế nạp dependency riêng.
-- Triển khai lên môi trường có quy ước cung cấp dependency.
+- Place dependency JARs in a `lib/` directory and configure the runtime classpath.
+- Use a launcher script or deployment mechanism to build the classpath.
+- Package the application into a fat JAR/uber JAR using an appropriate plugin.
+- Use framework packaging that produces an executable archive with its own dependency-loading mechanism.
+- Deploy to an environment with conventions for supplying dependencies.
 
-Điểm khác nhau là:
+The differences are:
 
-- **Dependency không được đưa vào runtime classpath của project**: ví dụ Maven `provided`, Gradle `compileOnly`.
-- **Dependency có trong runtime classpath nhưng không nằm bên trong JAR tiêu chuẩn**: ví dụ Gradle `implementation` hoặc Maven `compile` khi tạo plain JAR.
-- **Dependency được nhúng/đóng gói cùng ứng dụng**: ví dụ fat JAR, Spring Boot executable JAR hoặc WAR có dependency trong `WEB-INF/lib`.
+- **Dependencies excluded from the project's runtime classpath**: e.g., Maven `provided`, Gradle `compileOnly`.
+- **Dependencies present on the runtime classpath yet absent from a standard JAR**: e.g., Gradle `implementation` or Maven `compile` when building a plain JAR.
+- **Dependencies embedded/packaged with the application**: e.g., fat JAR, Spring Boot executable JAR, or WAR containing dependencies in `WEB-INF/lib`.
 
-Do đó, khi kiểm tra artifact, phải xem cả dependency configuration và packaging plugin/task được sử dụng.
+Therefore, when inspecting an artifact, examine both the dependency configuration and the packaging plugin/task being used.
 
-## 6. Những cách phân phối dependency bên ngoài artifact
+## 6. Ways to Distribute Dependencies Outside the Artifact
 
-Nếu dependency không nằm trong artifact chính, hệ thống triển khai cần có kế hoạch cung cấp nó.
+If dependencies do not reside inside the main artifact, the deployment system needs a plan to supply them.
 
-### 6.1. Thư mục `lib/` và classpath
+### 6.1. `lib/` Directory and Classpath
 
-Một cách truyền thống là phân phối ứng dụng cùng các JAR phụ thuộc:
+A traditional approach is distributing the application alongside its dependency JARs:
 
 ```text
 distribution/
@@ -281,23 +281,23 @@ distribution/
     └── run.sh
 ```
 
-Launcher có thể thiết lập classpath:
+The launcher can set the classpath:
 
 ```bash
 java -cp "app.jar:lib/*" com.example.Main
 ```
 
-Trên Windows, ký tự phân tách classpath là dấu chấm phẩy:
+On Windows, the classpath separator is a semicolon:
 
 ```bat
 java -cp "app.jar;lib/*" com.example.Main
 ```
 
-JVM tìm lớp trong các vị trí được khai báo. Nếu thiếu một dependency hoặc có version không tương thích, ứng dụng có thể gặp `ClassNotFoundException`, `NoClassDefFoundError` hoặc lỗi liên kết như `NoSuchMethodError`.
+The JVM searches for classes in the declared locations. If a dependency is missing or has an incompatible version, the application may hit `ClassNotFoundException`, `NoClassDefFoundError`, or linkage errors such as `NoSuchMethodError`.
 
 ### 6.2. Manifest `Class-Path`
 
-JAR có thể khai báo `Class-Path` trong manifest để tham chiếu đến các JAR bên ngoài. Ví dụ:
+A JAR can declare `Class-Path` in its manifest to reference external JARs. Example:
 
 ```text
 Manifest-Version: 1.0
@@ -305,27 +305,27 @@ Main-Class: com.example.Main
 Class-Path: lib/commons-lang3.jar lib/jackson-databind.jar
 ```
 
-Các đường dẫn trong `Class-Path` được diễn giải tương đối với vị trí JAR chứa manifest. Những dependency được tham chiếu vẫn phải được phân phối ở vị trí tương ứng. Manifest không nhúng các thư viện đó vào JAR.
+Paths in `Class-Path` are interpreted relative to the location of the JAR containing the manifest. The referenced dependencies still have to be distributed at the corresponding locations. The manifest does not embed those libraries into the JAR.
 
-### 6.3. Fat JAR hoặc executable archive
+### 6.3. Fat JAR or Executable Archive
 
-Fat JAR (còn gọi là uber JAR trong một số công cụ) gom ứng dụng và các dependency runtime vào một artifact hoặc tổ chức chúng trong một cấu trúc archive đặc biệt.
+A fat JAR (also called an uber JAR in some tools) bundles the application and runtime dependencies into a single artifact or organizes them in a special archive structure.
 
-Một số cách tạo:
+Several ways to build one:
 
-- Maven Shade Plugin hoặc Maven Assembly Plugin.
+- Maven Shade Plugin or Maven Assembly Plugin.
 - Gradle Shadow Plugin.
 - Spring Boot `bootJar`.
 
-Ví dụ với Spring Boot, executable JAR thường chứa dependency runtime trong cấu trúc archive riêng và dùng launcher của Spring Boot để nạp chúng. Nó không giống một JAR Java thuần chỉ có các `.class` ở root.
+For example, with Spring Boot, an executable JAR typically holds runtime dependencies inside its own archive structure and uses Spring Boot's launcher to load them. It is not the same as a plain Java JAR with only `.class` files at the root.
 
-Fat JAR thuận tiện khi triển khai vì giảm số file cần phân phối. Tuy nhiên, việc gom thư viện có thể tạo vấn đề về duplicate resource, service descriptor, chữ ký JAR, license, classloader hoặc thư viện native. Cần dùng plugin và cấu hình phù hợp, đồng thời kiểm tra artifact cuối cùng.
+A fat JAR is convenient at deployment because it reduces the number of files to distribute. However, bundling libraries can create issues with duplicate resources, service descriptors, JAR signatures, licenses, classloaders, or native libraries. Use an appropriate plugin and configuration, and inspect the final artifact.
 
-### 6.4. Runtime do nền tảng cung cấp
+### 6.4. Platform-Provided Runtime
 
-Trong môi trường server/container, nền tảng có thể cung cấp API hoặc thư viện dùng chung. Ứng dụng chỉ đóng gói dependency riêng của nó và dựa vào container cho phần API đã được cung cấp.
+In a server/container environment, the platform may supply APIs or shared libraries. The application packages only its own dependencies and relies on the container for the provided APIs.
 
-Ví dụ:
+Example:
 
 ```text
 Servlet container
@@ -339,99 +339,99 @@ Servlet container
             └── logging-library.jar
 ```
 
-Trong trường hợp này, Servlet API không cần được copy vào `WEB-INF/lib`. Nhưng container phải thực sự tương thích với API mà ứng dụng đã compile.
+In this case, the Servlet API does not need to be copied into `WEB-INF/lib`. However, the container must actually be compatible with the API the application compiled against.
 
-## 7. Chọn đúng scope theo môi trường triển khai
+## 7. Choosing the Right Scope for the Deployment Environment
 
-Quyết định dùng `provided` hoặc `compileOnly` phải dựa trên hợp đồng runtime:
+The decision to use `provided` or `compileOnly` must rest on the runtime contract:
 
-1. Xác định ai chịu trách nhiệm cung cấp dependency: ứng dụng, container, JDK hay một thành phần hạ tầng khác.
-2. Xác định dependency cần ở compile, test và runtime nào.
-3. Xác định packaging plugin có đưa dependency vào artifact hay không.
-4. Xác nhận môi trường triển khai có phiên bản tương thích.
-5. Kiểm tra ứng dụng khi chạy trong môi trường thực tế hoặc môi trường mô phỏng tương đương.
+1. Determine who is responsible for supplying the dependency: the application, container, JDK, or another infrastructure component.
+2. Determine on which compile, test, and runtime classpaths the dependency is needed.
+3. Determine whether the packaging plugin includes the dependency in the artifact.
+4. Confirm the deployment environment has a compatible version.
+5. Test the application running in the actual environment or an equivalent simulated environment.
 
-Ví dụ servlet API:
+Servlet API example:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Build | Có Servlet API trên compile classpath |
-| Unit/integration test | Cần test runtime phù hợp nếu test khởi tạo servlet/container API |
-| WAR | Không đóng gói Servlet API nếu container cung cấp |
-| Servlet container | Cung cấp API và implementation tương thích |
-| Deployment | Đảm bảo container hỗ trợ đúng phiên bản Jakarta Servlet mà ứng dụng yêu cầu |
+| Build | Have the Servlet API on the compile classpath |
+| Unit/integration tests | Need a suitable test runtime if tests instantiate servlet/container APIs |
+| WAR | Do not package Servlet API if supplied by the container |
+| Servlet container | Supply compatible API and implementation |
+| Deployment | Ensure the container supports the exact Jakarta Servlet version the application requires |
 
-Đừng chỉ nhìn version dependency trong POM/build file. Hãy kiểm tra phiên bản nền tảng thực tế. Ví dụ, một ứng dụng compile với Jakarta Servlet API 6 cần một container hỗ trợ phiên bản Servlet tương ứng. Nếu server cũ chỉ cung cấp Servlet API đời trước, việc khai báo `provided` không làm server tự nâng cấp.
+Do not look only at the dependency version in the POM/build file. Check the actual platform version. For example, an application compiled against Jakarta Servlet API 6 requires a container supporting that corresponding Servlet version. If an older server only provides an earlier Servlet API, declaring `provided` will not automatically upgrade the server.
 
-## 8. Phân biệt API do JDK cung cấp và thư viện ngoài
+## 8. Distinguishing JDK-Provided APIs from External Libraries
 
-Các module nền tảng Java được cung cấp bởi JDK/runtime phù hợp không cần khai báo như thư viện Maven thông thường trong mọi dự án. Ví dụ `java.base`, `java.logging` và nhiều API chuẩn thuộc Java Platform.
+Core Java modules supplied by a suitable JDK/runtime do not need to be declared like regular Maven libraries in every project. Examples include `java.base`, `java.logging`, and many standard Java Platform APIs.
 
-Tuy nhiên, không phải mọi package từng xuất hiện trong JDK đều còn thuộc JDK ở mọi phiên bản. Một số module Java EE/CORBA đã bị loại khỏi JDK từ các phiên bản Java hiện đại; ứng dụng có thể cần khai báo dependency riêng cho các API đó.
+However, not every package that once appeared in the JDK remains in the JDK in every version. Several Java EE/CORBA modules were removed from the JDK in modern Java versions; applications may need to declare separate dependencies for those APIs.
 
-Ví dụ, trước đây một số dự án dựa vào `javax.xml.bind` từ JDK cũ. Với JDK mới, JAXB không còn được cung cấp theo cách cũ và project cần khai báo API/runtime implementation tương ứng nếu sử dụng.
+For example, some projects previously relied on `javax.xml.bind` from older JDKs. On newer JDKs, JAXB is no longer supplied the same way and projects must declare the corresponding API/runtime implementation if they use it.
 
-Vì vậy:
+Therefore:
 
-- Kiểm tra API thuộc Java SE/JDK của phiên bản mục tiêu hay không.
-- Kiểm tra module system nếu dự án dùng `module-info.java`.
-- Không giả định một package có sẵn chỉ vì nó từng có trên JDK của máy lập trình viên.
-- Với API ngoài JDK, khai báo dependency và xác định rõ ai cung cấp runtime implementation.
+- Check whether the API belongs to Java SE/JDK of the target version.
+- Check the module system if the project uses `module-info.java`.
+- Do not assume a package is available just because it was present on a developer's JDK.
+- For APIs outside the JDK, declare the dependency and clearly determine who provides the runtime implementation.
 
-## 9. Rủi ro khi runtime cung cấp sai hoặc thiếu dependency
+## 9. Risks When Runtime Provides the Wrong or Missing Dependency
 
-Compile thành công chỉ chứng minh compiler tìm thấy các kiểu cần thiết trong compile classpath. Nó không chứng minh môi trường triển khai có thư viện phù hợp.
+Successful compilation proves only that the compiler found the required types on the compile classpath. It does not prove the deployment environment has compatible libraries.
 
-Các lỗi thường gặp:
+Common errors:
 
-| Lỗi | Nguyên nhân có thể | Cách xử lý |
+| Error | Possible Cause | Resolution |
 |---|---|---|
-| `ClassNotFoundException` | Classloader không tìm thấy lớp được yêu cầu | Kiểm tra classpath, thư mục `lib/`, container và packaging |
-| `NoClassDefFoundError` | Lớp cần thiết không có lúc runtime hoặc không khởi tạo được do lỗi trước đó | Xem nguyên nhân gốc trong stack trace, kiểm tra dependency runtime |
-| `NoSuchMethodError` | Runtime nạp phiên bản class không có method mà code đã compile dựa vào | Đồng bộ version compile/runtime, kiểm tra classloader và dependency conflict |
-| `NoSuchFieldError` | Runtime class khác version so với compile time | Kiểm tra artifact thực tế được nạp |
-| `AbstractMethodError` | Implementation runtime không khớp interface/abstract class mà code kỳ vọng | Kiểm tra phiên bản API và implementation |
-| `LinkageError` | Xung đột hoặc không tương thích khi liên kết class | Xem classloader, duplicate class và version |
-| `UnsupportedClassVersionError` | Runtime Java cũ hơn bytecode | Dùng runtime phù hợp hoặc compile với Java target thấp hơn |
+| `ClassNotFoundException` | Classloader cannot find the requested class | Check classpath, `lib/` directory, container, and packaging |
+| `NoClassDefFoundError` | Required class absent at runtime or failed to initialize due to a prior error | Check root cause in stack trace, inspect runtime dependencies |
+| `NoSuchMethodError` | Runtime loaded a version of the class lacking a method the compiled code relied on | Align compile/runtime versions, check classloader and dependency conflicts |
+| `NoSuchFieldError` | Runtime class differs in version from compile time | Inspect the actual artifact being loaded |
+| `AbstractMethodError` | Runtime implementation does not match the interface/abstract class expected by code | Check API and implementation versions |
+| `LinkageError` | Conflict or incompatibility when linking classes | Inspect classloaders, duplicate classes, and versions |
+| `UnsupportedClassVersionError` | Java runtime is older than the bytecode | Use an appropriate runtime or compile with a lower Java target |
 
-Một nguyên nhân phổ biến là container cung cấp một phiên bản API khác với phiên bản đã dùng khi biên dịch. Một nguyên nhân khác là ứng dụng vô tình đóng gói bản API riêng, khiến classloader nạp lớp từ nguồn không mong muốn.
+One common cause is the container supplying a different API version from the one used during compilation. Another cause is the application accidentally packaging its own copy of the API, causing the classloader to load classes from an unintended source.
 
-## 10. Kiểm tra dependency có được đóng gói hay không
+## 10. Checking Whether a Dependency Is Packaged
 
-Không nên chỉ dựa vào tên scope. Hãy kiểm tra artifact cuối cùng và runtime classpath.
+Do not rely solely on scope names. Inspect the final artifact and runtime classpath.
 
-### 10.1. Kiểm tra Maven
+### 10.1. Checking Maven
 
-Xem dependency tree:
+View the dependency tree:
 
 ```bash
 ./mvnw dependency:tree
 ```
 
-Xem classpath runtime mà Maven phân giải:
+View the runtime classpath resolved by Maven:
 
 ```bash
 ./mvnw dependency:build-classpath -Dmdep.outputFile=runtime-classpath.txt
 ```
 
-Lệnh trên cần Maven Dependency Plugin phù hợp và có thể cần cấu hình classpath scope nếu muốn lấy phạm vi khác. Để kiểm tra WAR, mở archive như ZIP và xem `WEB-INF/lib/`:
+This command requires the appropriate Maven Dependency Plugin and may need classpath scope configured if targeting a different scope. To inspect a WAR, open the archive as a ZIP and check `WEB-INF/lib/`:
 
 ```bash
 jar --list --file target/order-web.war
 ```
 
-Nếu Servlet API được đánh dấu `provided`, thông thường không nên thấy `jakarta.servlet-api-*.jar` trong `WEB-INF/lib` của WAR được tạo theo cấu hình chuẩn.
+If the Servlet API is marked `provided`, you should normally not see `jakarta.servlet-api-*.jar` inside `WEB-INF/lib` of a WAR built under standard configuration.
 
-### 10.2. Kiểm tra Gradle
+### 10.2. Checking Gradle
 
-Xem dependency của compile/runtime configuration:
+Inspect dependencies of compile/runtime configurations:
 
 ```bash
 ./gradlew dependencies --configuration compileClasspath
 ./gradlew dependencies --configuration runtimeClasspath
 ```
 
-Tìm lý do một dependency xuất hiện trong runtime graph:
+Find why a dependency appears in the runtime graph:
 
 ```bash
 ./gradlew dependencyInsight \
@@ -439,58 +439,58 @@ Tìm lý do một dependency xuất hiện trong runtime graph:
     --configuration runtimeClasspath
 ```
 
-Kiểm tra nội dung WAR:
+Inspect WAR contents:
 
 ```bash
 jar --list --file build/libs/order-web.war
 ```
 
-Với Gradle Java plugin và WAR plugin, hãy đối chiếu cấu hình `compileOnly`, `providedCompile` hoặc `providedRuntime` với cấu trúc artifact thực tế. Với JAR thường, task `jar` không tự đóng gói mọi dependency runtime; hãy kiểm tra launcher hoặc packaging plugin nếu cần phân phối dependency ngoài JAR.
+With the Gradle Java plugin and WAR plugin, compare `compileOnly`, `providedCompile`, or `providedRuntime` configurations against the actual artifact structure. For regular JARs, the `jar` task does not automatically package all runtime dependencies; check the launcher or packaging plugin if dependencies must be distributed outside the JAR.
 
-### 10.3. Kiểm tra class thực sự được nạp
+### 10.3. Checking Which Class Is Actually Loaded
 
-Khi nghi ngờ runtime nạp nhầm bản thư viện, có thể xem nguồn nạp class. Với Java hiện đại, tùy chọn sau giúp ghi log class loading:
+When suspecting runtime is loading the wrong version of a library, you can inspect the class-loading source. With modern Java, the following option logs class loading:
 
 ```bash
 java -Xlog:class+load=info -jar app.jar
 ```
 
-Log có thể cho biết lớp được nạp từ đâu. Trong môi trường container, cách thu log có thể cần cấu hình qua startup options của server. Đây là bằng chứng hữu ích khi có nhiều bản cùng tên trong classpath hoặc nhiều classloader.
+The log can show where classes are loaded from. In a container environment, collecting logs may require configuration through server startup options. This is useful evidence when multiple versions with the same name exist on the classpath or across multiple classloaders.
 
-## 11. Kiểm thử khi dependency được cung cấp bên ngoài
+## 11. Testing When Dependencies Are Provided Externally
 
-Một unit test có thể chạy thành công trên máy lập trình viên vì IDE hoặc test runner vô tình đưa dependency vào classpath, nhưng artifact triển khai lại thiếu runtime provider. Cần kiểm tra test và deployment theo đúng môi trường mục tiêu.
+A unit test may pass on a developer's machine because the IDE or test runner happens to put the dependency onto the classpath, yet the deployed artifact lacks a runtime provider. Test and verify deployments against the actual target environment.
 
-Một số cách tiếp cận:
+Some approaches:
 
-- Dùng test dependency riêng cho test runtime nếu test cần framework hoặc implementation không nằm trong production artifact.
-- Dùng embedded container hoặc integration test để xác nhận API/behavior trong môi trường gần production.
-- Chạy kiểm thử smoke test sau khi triển khai WAR lên đúng loại container.
-- Xác nhận phiên bản container và API tương thích với compile dependency.
-- Kiểm tra artifact đã đóng gói, tránh dựa vào classpath của IDE.
+- Use separate test dependencies for test runtime if tests need a framework or implementation not included in the production artifact.
+- Use an embedded container or integration tests to confirm API/behavior in a production-like environment.
+- Run smoke tests after deploying the WAR to the exact container type.
+- Confirm the container and API versions are compatible with compile dependencies.
+- Inspect the packaged artifact rather than relying on the IDE's classpath.
 
-Ví dụ, Servlet API `provided` cho compile không tự tạo một servlet container để unit test. Nếu test cần khởi chạy servlet lifecycle, project phải cung cấp test runtime phù hợp hoặc dùng container test. Phần test runtime đó không nhất thiết được đưa vào WAR production.
+For example, marking Servlet API `provided` for compilation does not create a servlet container for unit tests. If tests need to run a servlet lifecycle, the project must supply an appropriate test runtime or use a test container. That test runtime part does not need to go into the production WAR.
 
-## 12. Tránh đóng gói trùng thư viện nền tảng
+## 12. Avoiding Duplicate Packaging of Platform Libraries
 
-Đưa một dependency do container cung cấp vào WAR có thể tạo xung đột classloader. Ví dụ, container đã có Servlet API nhưng WAR lại mang thêm một bản API khác. Hệ quả phụ thuộc classloader policy của server: có thể dùng lớp của container, dùng lớp của ứng dụng hoặc phát sinh lỗi kiểu dữ liệu không tương thích giữa các classloader.
+Putting a container-provided dependency inside a WAR can cause classloader conflicts. For example, the container already has the Servlet API yet the WAR carries another API copy. Consequences depend on the server's classloader policy: it may use the container's classes, use the application's classes, or raise type-incompatibility errors across classloaders.
 
-Các quy tắc thực hành:
+Practical rules:
 
-- Đọc tài liệu của container để biết API nào do nó cung cấp.
-- Đánh dấu API container cung cấp bằng scope/configuration tương ứng.
-- Không đóng gói implementation nội bộ của server trừ khi tài liệu triển khai yêu cầu rõ ràng.
-- Giữ các thư viện ứng dụng riêng trong WAR/JAR hoặc phân phối theo cơ chế đã chọn.
-- Kiểm tra dependency tree và nội dung archive sau khi build.
-- Không dùng `provided` để che giấu một dependency runtime mà môi trường thực tế không cung cấp.
+- Read the container's documentation to know which APIs it supplies.
+- Mark container-provided APIs with the corresponding scope/configuration.
+- Do not package internal server implementation libraries unless deployment documentation explicitly requires it.
+- Keep application-specific libraries in the WAR/JAR or distribute them via the chosen mechanism.
+- Inspect the dependency tree and archive contents after building.
+- Do not use `provided` to hide a runtime dependency that the real environment does not supply.
 
-## 13. Các cấu hình dễ nhầm với dependency do runtime cung cấp
+## 13. Settings Easily Confused with Runtime-Provided Dependencies
 
-### `optional` trong Maven
+### `optional` in Maven
 
-`optional` điều khiển việc dependency có được truyền tiếp đến consumer như dependency bắc cầu hay không. Nó không có nghĩa dependency được container cung cấp và cũng không tự động loại dependency khỏi mọi artifact.
+`optional` controls whether a dependency propagates to consumers as a transitive dependency. It does not mean the dependency is container-provided, nor does it automatically exclude the dependency from every artifact.
 
-Ví dụ:
+Example:
 
 ```xml
 <dependency>
@@ -501,23 +501,23 @@ Ví dụ:
 </dependency>
 ```
 
-Consumer không tự động nhận dependency optional như dependency bắc cầu. Nếu ứng dụng cần adapter đó, nó phải khai báo rõ. `optional` là thông tin về dependency propagation, còn `provided` là scope thể hiện môi trường runtime chịu trách nhiệm cung cấp.
+Consumers do not automatically receive an optional dependency as a transitive dependency. If an application needs that adapter, it must declare it explicitly. `optional` is information about dependency propagation, whereas `provided` is a scope indicating the runtime environment is responsible for supplying it.
 
-### `exclusions` trong Maven
+### `exclusions` in Maven
 
-`exclusions` loại bỏ một dependency bắc cầu khỏi dependency graph của một dependency cụ thể. Nó không cung cấp thư viện thay thế. Nếu loại bỏ một thư viện mà ứng dụng vẫn cần, phải bảo đảm một dependency khác hoặc runtime environment cung cấp lớp tương ứng.
+`exclusions` removes a transitive dependency from a specific dependency's dependency graph. It does not provide a replacement library. If you exclude a library that the application still needs, you must ensure another dependency or the runtime environment supplies the corresponding classes.
 
-### `runtimeOnly` trong Gradle và scope `runtime` trong Maven
+### `runtimeOnly` in Gradle and `runtime` Scope in Maven
 
-Hai cấu hình này mô tả dependency cần lúc chạy nhưng không cần trên compile classpath chính. Chúng không có nghĩa môi trường ngoài đã cung cấp dependency. Nếu dùng chúng, ứng dụng hoặc gói phân phối phải có trách nhiệm đưa dependency vào runtime classpath.
+These two settings describe dependencies needed at runtime yet not needed on the main compile classpath. They do not mean an external environment already supplies the dependency. When using them, the application or distribution package remains responsible for placing the dependency onto the runtime classpath.
 
-### `system` scope trong Maven
+### `system` Scope in Maven
 
-`system` yêu cầu một JAR ở đường dẫn cục bộ được chỉ định bằng `systemPath`. Nó thường làm build khó tái tạo giữa các máy và không được khuyến nghị cho dependency thông thường. Nên dùng repository Maven hoặc cơ chế phân phối artifact rõ ràng thay vì phụ thuộc đường dẫn cục bộ.
+`system` requires a JAR at a local path specified by `systemPath`. It typically makes builds hard to reproduce across machines and is not recommended for regular dependencies. Use a Maven repository or a clear artifact distribution mechanism instead of relying on local paths.
 
-## 14. Ví dụ hoàn chỉnh: WAR dựa vào Servlet container
+## 14. Complete Example: A WAR Relying on a Servlet Container
 
-Giả sử nhóm phát triển `order-web` và triển khai vào một servlet container tương thích Jakarta Servlet 6. POM có thể khai báo:
+Suppose a team develops `order-web` and deploys it to a Jakarta Servlet 6-compatible servlet container. The POM can declare:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -547,58 +547,58 @@ Giả sử nhóm phát triển `order-web` và triển khai vào một servlet c
 </project>
 ```
 
-Trong ví dụ này:
+In this example:
 
-1. Servlet API có mặt để compile và test.
-2. WAR plugin loại Servlet API khỏi `WEB-INF/lib` theo quy tắc provided.
-3. Jackson là thư viện ứng dụng, nên được đưa vào WAR theo cấu hình dependency/packaging thông thường.
-4. Container triển khai phải cung cấp Servlet API tương thích.
-5. Khi chạy, container nạp ứng dụng và cung cấp các lớp Servlet cần thiết.
+1. The Servlet API is present for compilation and testing.
+2. The WAR plugin excludes the Servlet API from `WEB-INF/lib` according to provided rules.
+3. Jackson is an application library, so it is included in the WAR according to regular dependency/packaging configuration.
+4. The deployment container must supply a compatible Servlet API.
+5. At runtime, the container loads the application and provides the necessary Servlet classes.
 
-Nếu nhóm chuyển ứng dụng sang một runtime không cung cấp Servlet API, cần thay đổi kiến trúc hoặc packaging để runtime đó có đủ API/implementation. Chỉ đổi scope trong POM mà không chuẩn bị runtime tương ứng sẽ không giải quyết được vấn đề.
+If the team moves the application to a runtime that does not provide the Servlet API, they need to change the architecture or packaging so that runtime has the necessary API/implementation. Simply changing the scope in the POM without preparing the corresponding runtime will not solve the problem.
 
-## 15. Quy trình quyết định scope và packaging
+## 15. Workflow for Deciding Scope and Packaging
 
-Khi thêm một dependency mới, có thể đi theo các bước sau:
+When adding a new dependency, you can follow these steps:
 
-1. Mã nguồn chính có import hoặc tham chiếu kiểu của dependency không? Nếu có, cần dependency trên compile classpath.
-2. Ứng dụng có cần lớp đó khi chạy không? Nếu không, có thể là compile-only hoặc annotation processor; nếu có, xác định ai cung cấp.
-3. Môi trường server/container có cam kết cung cấp đúng API và version không? Nếu có, cân nhắc `provided`/`compileOnly` hoặc configuration tương ứng.
-4. Nếu ứng dụng tự chịu trách nhiệm, chọn scope runtime phù hợp và bảo đảm dependency được phân phối cùng ứng dụng.
-5. Kiểm tra packaging plugin: plain JAR, WAR, fat JAR và executable archive có quy tắc khác nhau.
-6. Kiểm tra artifact và chạy smoke/integration test trong môi trường gần production.
+1. Does main source code import or reference types from the dependency? If yes, the dependency is needed on the compile classpath.
+2. Does the application need that class when running? If no, it may be compile-only or an annotation processor; if yes, determine who supplies it.
+3. Does the server/container environment guarantee supplying the right API and version? If yes, consider `provided`/`compileOnly` or the corresponding configuration.
+4. If the application is responsible itself, choose an appropriate runtime scope and ensure the dependency is distributed with the application.
+5. Check the packaging plugin: plain JAR, WAR, fat JAR, and executable archives have different rules.
+6. Inspect the artifact and run smoke/integration tests in a production-like environment.
 
-Sơ đồ quyết định rút gọn:
+Condensed decision diagram:
 
 ```text
-Ứng dụng có cần dependency lúc chạy?
+Does the application need the dependency at runtime?
           |
       +---+---+
       |       |
-     Không    Có
+     No      Yes
       |       |
- compile-only | Runtime có cung cấp dependency?
+ compile-only | Does runtime provide the dependency?
               |
           +---+---+
           |       |
-         Có      Không
+         Yes     No
           |       |
-      provided   Ứng dụng phải phân phối dependency
-      /compileOnly  qua runtime classpath hoặc packaging
+      provided   Application must distribute the dependency
+      /compileOnly  via runtime classpath or packaging
 ```
 
-Đây là hướng dẫn lựa chọn ban đầu. Với thư viện được consumer sử dụng, API công khai, annotation processor, native library và container plugin, cần xem thêm quy tắc riêng của build tool và runtime.
+This is an initial selection guide. For libraries used by consumers, public APIs, annotation processors, native libraries, and container plugins, check the specific rules of your build tool and runtime as well.
 
-## 16. Những điều cần ghi nhớ
+## 16. Things to Remember
 
-- Dependency do runtime cung cấp vẫn có thể cần trên compile classpath để compiler hiểu API.
-- Maven `provided` dùng cho dependency có trên compile/test nhưng được môi trường runtime cung cấp; scope này không truyền bắc cầu như `compile`.
-- Gradle `compileOnly` đưa dependency vào compile classpath nhưng không đưa vào runtime classpath của ứng dụng.
-- Gradle WAR plugin có các configuration `providedCompile` và `providedRuntime` cho dependency do container cung cấp.
-- `implementation` hoặc Maven `compile` không có nghĩa dependency tự được nhúng vào plain JAR; packaging plugin quyết định nội dung archive.
-- `runtimeOnly`/Maven `runtime` mô tả dependency cần khi chạy, nhưng ứng dụng vẫn phải phân phối nó nếu môi trường không cung cấp.
-- `optional` và `exclusions` điều khiển dependency propagation/graph, không đồng nghĩa với `provided`.
-- Kiểm tra dependency tree, runtime classpath và nội dung JAR/WAR để xác nhận dependency có được đóng gói hay không.
-- Môi trường triển khai phải cung cấp đúng API/version; compile thành công không bảo đảm runtime tương thích.
+- A runtime-provided dependency may still be needed on the compile classpath so the compiler understands the API.
+- Maven `provided` is for dependencies present at compile/test time yet supplied by the runtime environment; this scope does not propagate transitively like `compile`.
+- Gradle `compileOnly` places a dependency on the compile classpath without putting it on the application's runtime classpath.
+- The Gradle WAR plugin has `providedCompile` and `providedRuntime` configurations for container-provided dependencies.
+- `implementation` or Maven `compile` does not mean a dependency is automatically embedded in a plain JAR; the packaging plugin decides archive contents.
+- `runtimeOnly`/Maven `runtime` describes a dependency needed at runtime, yet the application still must distribute it if the environment does not supply it.
+- `optional` and `exclusions` control dependency propagation/graph, not the same thing as `provided`.
+- Inspect the dependency tree, runtime classpath, and JAR/WAR contents to confirm whether a dependency is packaged.
+- The deployment environment must provide the right API/version; successful compilation does not guarantee runtime compatibility.
 
-Khi chọn scope cho thư viện, hãy bắt đầu từ trách nhiệm cung cấp dependency ở môi trường chạy. Nếu container chịu trách nhiệm, khai báo rõ dependency compile-only/provided và xác nhận container có phiên bản tương thích. Nếu ứng dụng chịu trách nhiệm, hãy bảo đảm dependency có mặt trong runtime classpath hoặc gói phát hành. Sau cùng, kiểm tra archive thực tế và chạy thử trong môi trường triển khai dự kiến để tránh lỗi thiếu lớp hoặc xung đột phiên bản.
+When choosing a scope for a library, start from who is responsible for supplying the dependency in the execution environment. If the container is responsible, clearly declare the dependency as compile-only/provided and confirm the container has a compatible version. If the application is responsible, ensure the dependency is present on the runtime classpath or inside the release package. Finally, inspect the actual archive and test in the intended deployment environment to avoid missing classes or version conflicts.

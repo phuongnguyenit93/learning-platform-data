@@ -1,38 +1,38 @@
-# JSON MIME: khai báo và xử lý dữ liệu JSON an toàn qua HTTP
+# JSON MIME: declaring and handling JSON data safely over HTTP
 
-JSON là định dạng trao đổi dữ liệu phổ biến giữa browser, frontend và API. Trong HTTP, media type chuẩn cho JSON thông thường là `application/json`. Header `Content-Type` cho biết body đang mang kiểu dữ liệu nào; `Accept` cho biết client muốn nhận kiểu dữ liệu nào.
+JSON is a ubiquitous data interchange format across browsers, frontends, and APIs. In HTTP, the standard media type for general JSON is `application/json`. The `Content-Type` header declares what data type the body carries; `Accept` indicates which data types the client wants to receive.
 
-Khai báo đúng JSON MIME giúp các thành phần hiểu body nhất quán, hỗ trợ content negotiation và giảm một số rủi ro do browser đoán sai nội dung. Tuy nhiên, `application/json` không tự xác thực dữ liệu, không ngăn XSS/CSRF, không thay thế CORS hoặc authorization và cũng không làm JSON an toàn khi được ghép vào HTML.
+Declaring the right JSON MIME helps components interpret bodies consistently, supports content negotiation, and reduces certain risks from browsers guessing content incorrectly. However, `application/json` does not validate data by itself, does not prevent XSS/CSRF, does not replace CORS or authorization, and does not make JSON safe when concatenated into HTML.
 
-Bài học này giải thích cách dùng JSON MIME trong request/response, xử lý UTF-8, phân biệt JSON với JavaScript/JSONP, cấu hình `X-Content-Type-Options: nosniff`, bảo vệ endpoint JSON, parse và validate dữ liệu không tin cậy, tránh JSON hijacking/XSSI và kiểm thử hành vi thực tế.
+This lesson explains how to use JSON MIME in requests and responses, handle UTF-8, distinguish JSON from JavaScript/JSONP, configure `X-Content-Type-Options: nosniff`, protect JSON endpoints, parse and validate untrusted data, prevent JSON hijacking/XSSI, and verify real-world behavior.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích ý nghĩa của `application/json` và header `Content-Type`.
-- Phân biệt `Content-Type`, `Accept` và `Content-Encoding`.
-- Hiểu quy tắc UTF-8 và việc không cần thêm `charset` vào JSON MIME.
-- Nhận diện các media type có hậu tố `+json`.
-- Phân biệt JSON data với JavaScript source và JSONP.
-- Hiểu giới hạn của MIME sniffing và `nosniff`.
-- Xây dựng API JSON có content negotiation và status code phù hợp.
-- Kết hợp JSON MIME với CORS, CSRF và cookie authentication.
-- Phòng tránh JSON hijacking/XSSI trong các môi trường cần hỗ trợ.
-- Parse JSON an toàn và validate schema, kiểu dữ liệu, kích thước và độ sâu.
-- Tránh prototype pollution, duplicate-key ambiguity và mất chính xác số.
-- Nhúng JSON vào HTML mà không tạo cơ hội phá vỡ cấu trúc document.
-- Kiểm thử response headers, malformed JSON, CORS và cache behavior.
+- Explain the meaning of `application/json` and the `Content-Type` header.
+- Distinguish `Content-Type`, `Accept`, and `Content-Encoding`.
+- Understand UTF-8 rules and why `charset` is unnecessary in JSON MIME.
+- Recognize media types with the `+json` suffix.
+- Distinguish JSON data from JavaScript source and JSONP.
+- Understand the limitations of MIME sniffing and `nosniff`.
+- Build JSON APIs with proper content negotiation and status codes.
+- Combine JSON MIME with CORS, CSRF, and cookie authentication.
+- Prevent JSON hijacking/XSSI in environments requiring support.
+- Parse JSON safely and validate schemas, data types, sizes, and nesting depth.
+- Avoid prototype pollution, duplicate-key ambiguity, and numeric precision loss.
+- Embed JSON into HTML without creating opportunities to break document structure.
+- Test response headers, malformed JSON, CORS, and cache behavior.
 
-## 1. JSON MIME trong HTTP là gì?
+## 1. What is JSON MIME in HTTP?
 
-Media type mô tả định dạng của representation được gửi trong HTTP message. Với JSON thông thường, media type chuẩn là:
+A media type describes the format of a representation sent in an HTTP message. For standard JSON, the standard media type is:
 
 ~~~http
 Content-Type: application/json
 ~~~
 
-Ví dụ response API:
+Example API response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -47,53 +47,53 @@ X-Content-Type-Options: nosniff
 }
 ~~~
 
-Browser hoặc client HTTP có thể dùng `Content-Type` để hiểu cách xử lý body. Framework cũng có thể dùng header này để chọn parser hoặc serializer phù hợp.
+Browsers or HTTP clients can use `Content-Type` to know how to process the body. Frameworks can also use this header to select the appropriate parser or serializer.
 
-`application/json` mô tả cú pháp dữ liệu JSON. Nó không nói dữ liệu có đáng tin hay người gọi có quyền truy cập hay không.
+`application/json` describes JSON data syntax. It does not state whether the data is trustworthy or whether the caller is authorized to access it.
 
-### 1.1 Vì sao không nên dùng text/plain hoặc text/html cho JSON?
+### 1.1 Why should text/plain or text/html not be used for JSON?
 
-Nếu body là JSON nhưng server khai báo:
+If the body is JSON while the server declares:
 
 ~~~http
 Content-Type: text/html
 ~~~
 
-browser và middleware có thể xử lý nó như HTML, dẫn đến parsing không nhất quán hoặc rủi ro khi nội dung bị render. Nếu khai báo:
+browsers and middleware may treat it as HTML, causing inconsistent parsing or risks when content is rendered. If it declares:
 
 ~~~http
 Content-Type: text/plain
 ~~~
 
-client có thể coi body là văn bản thông thường và một số thư viện sẽ không chọn JSON parser tự động.
+clients may treat the body as ordinary text and some libraries will not automatically choose a JSON parser.
 
-Hãy khai báo media type phản ánh đúng representation. Không dựa vào browser hoặc proxy tự đoán định dạng.
+Declare the media type that accurately reflects the representation. Do not rely on browsers or proxies to guess the format.
 
-### 1.2 JSON MIME không phải JavaScript MIME
+### 1.2 JSON MIME is not JavaScript MIME
 
-JSON là dữ liệu. JavaScript là mã có thể thực thi.
+JSON is data. JavaScript is executable code.
 
-| Media type | Mục đích |
+| Media type | Purpose |
 |---|---|
-| `application/json` | Dữ liệu JSON |
+| `application/json` | JSON data |
 | `text/javascript` | JavaScript source |
-| `application/javascript` | JavaScript source theo cách khai báo cũ, vẫn gặp trong hệ thống |
-| `text/plain` | Văn bản thuần |
+| `application/javascript` | Legacy JavaScript source declaration, still seen in systems |
+| `text/plain` | Plain text |
 | `text/html` | HTML document |
 
-Không trả JSON API dưới dạng `text/javascript` chỉ để có thể nhúng response bằng thẻ `script`. Cách đó làm mờ ranh giới giữa dữ liệu và mã thực thi.
+Do not return JSON APIs as `text/javascript` merely so responses can be embedded via a `<script>` tag. That blurs the boundary between data and executable code.
 
-## 2. Content-Type, Accept và Content-Encoding
+## 2. Content-Type, Accept, and Content-Encoding
 
-Ba header này trả lời ba câu hỏi khác nhau.
+These three headers answer three distinct questions.
 
-| Header | Ý nghĩa | Ví dụ |
+| Header | Meaning | Example |
 |---|---|---|
-| `Content-Type` | Body hiện tại được biểu diễn theo định dạng nào? | `application/json` |
-| `Accept` | Client có thể nhận những media type nào? | `application/json, application/problem+json` |
-| `Content-Encoding` | Representation được nén theo cách nào? | `gzip` hoặc `br` |
+| `Content-Type` | In what format is the current body represented? | `application/json` |
+| `Accept` | Which media types can the client receive? | `application/json, application/problem+json` |
+| `Content-Encoding` | How is the representation compressed? | `gzip` or `br` |
 
-Ví dụ request:
+Example request:
 
 ~~~http
 POST /api/users HTTP/1.1
@@ -105,62 +105,62 @@ Content-Encoding: gzip
 {"displayName":"Lan"}
 ~~~
 
-Trong ví dụ thực tế, body sau khi giải nén phải là JSON hợp lệ. `Content-Encoding` không thay thế `Content-Type`: gzip cho biết cách giải nén, còn application/json cho biết định dạng dữ liệu sau giải nén.
+In real usage, the body after decompression must be valid JSON. `Content-Encoding` does not replace `Content-Type`: `gzip` indicates how to decompress, whereas `application/json` indicates the data format after decompression.
 
-### 2.1 Content-Type của request
+### 2.1 Request Content-Type
 
-Client gửi JSON trong body nên khai báo:
+Clients sending JSON in a body should declare:
 
 ~~~http
 Content-Type: application/json
 ~~~
 
-Server có thể từ chối media type không được hỗ trợ bằng:
+The server can reject unsupported media types with:
 
 ~~~http
 HTTP/1.1 415 Unsupported Media Type
 Content-Type: application/problem+json
 ~~~
 
-Không cố parse mọi request body như JSON bất kể Content-Type. Việc đó làm endpoint có hành vi mơ hồ và có thể tạo đường vòng cho validation hoặc CSRF controls.
+Do not attempt to parse every request body as JSON regardless of `Content-Type`. Doing so gives the endpoint ambiguous behavior and can create bypasses around validation or CSRF controls.
 
-### 2.2 Accept của request
+### 2.2 Request Accept
 
-Client có thể yêu cầu response JSON:
+Clients can request JSON responses:
 
 ~~~http
 Accept: application/json
 ~~~
 
-Nếu API chỉ hỗ trợ representation khác với những loại client chấp nhận, server có thể trả `406 Not Acceptable`. Nhiều API đơn giản luôn trả JSON và bỏ qua Accept; nếu làm vậy, hãy mô tả rõ contract.
+If the API only supports representations different from what the client accepts, the server can return `406 Not Acceptable`. Many simple APIs always return JSON and ignore `Accept`; if doing so, document the contract clearly.
 
-### 2.3 Vary khi response phụ thuộc Accept
+### 2.3 Vary when responses depend on Accept
 
-Nếu server trả HTML hoặc JSON tùy theo `Accept`, response cache cần biết representation phụ thuộc header nào:
+If the server returns HTML or JSON depending on `Accept`, response caches need to know which headers the representation depends on:
 
 ~~~http
 Vary: Accept
 ~~~
 
-Thiếu `Vary: Accept` có thể khiến shared cache phục vụ nhầm representation được tạo cho request khác.
+Omitting `Vary: Accept` can cause shared caches to serve a representation generated for a different request.
 
-Nếu response còn phụ thuộc `Origin` trong CORS, cần cấu hình `Vary: Origin` khi header CORS được tạo theo origin request.
+If the response also depends on `Origin` in CORS, configure `Vary: Origin` when CORS headers are generated per request origin.
 
-## 3. application/json và UTF-8
+## 3. application/json and UTF-8
 
-RFC 8259 đăng ký media type `application/json`. JSON trao đổi giữa các hệ thống phải dùng UTF-8 để đạt khả năng tương tác.
+RFC 8259 registers the `application/json` media type. JSON exchanged between systems must use UTF-8 for interoperability.
 
-Ví dụ:
+Example:
 
 ~~~http
 Content-Type: application/json
 ~~~
 
-JSON MIME không định nghĩa parameter `charset`. Một số hệ thống vẫn gửi `application/json; charset=utf-8` vì thói quen hoặc tương thích; parser có thể chấp nhận, nhưng ứng dụng không nên phụ thuộc vào parameter đó để xác định encoding.
+JSON MIME does not define a `charset` parameter. Some systems still send `application/json; charset=utf-8` out of habit or for compatibility; parsers may accept it, but applications should not rely on that parameter to determine encoding.
 
-### 3.1 UTF-8 và Unicode
+### 3.1 UTF-8 and Unicode
 
-JSON có thể chứa ký tự Unicode trực tiếp:
+JSON can contain Unicode characters directly:
 
 ~~~json
 {
@@ -169,7 +169,7 @@ JSON có thể chứa ký tự Unicode trực tiếp:
 }
 ~~~
 
-Hoặc biểu diễn ký tự bằng escape:
+Or represent characters via escapes:
 
 ~~~json
 {
@@ -177,37 +177,37 @@ Hoặc biểu diễn ký tự bằng escape:
 }
 ~~~
 
-Hai dạng có thể biểu diễn cùng giá trị sau khi parse.
+Both forms can represent the exact same value after parsing.
 
 ### 3.2 BOM
 
-JSON generator không được thêm UTF-8 BOM vào đầu JSON text. Parser có thể bỏ qua BOM để hỗ trợ interoperability, nhưng không nên tạo file JSON mới có BOM.
+JSON generators must not emit a UTF-8 BOM at the beginning of JSON text. Parsers may ignore a BOM to support interoperability, yet new JSON outputs must not contain a BOM.
 
-Nếu API nhận JSON từ hệ thống ngoài và parser báo lỗi ngay ký tự đầu tiên, hãy kiểm tra encoding/BOM thay vì xóa tùy tiện các byte đầu mà không hiểu nguồn dữ liệu.
+If an API receives JSON from an external system and the parser fails on the very first character, check encoding/BOM rather than arbitrarily stripping leading bytes without understanding the data source.
 
-### 3.3 Không tự đoán encoding
+### 3.3 Do not guess encodings
 
-Không dựa vào nội dung để đoán charset. Hãy thống nhất UTF-8 trong API contract và kiểm tra client/server có giải mã cùng cách hay không.
+Do not rely on inspecting content to guess the charset. Agree on UTF-8 in the API contract and verify that both client and server decode using the same encoding.
 
-## 4. Các media type có hậu tố +json
+## 4. Media types with the +json suffix
 
-Một số media type có hậu tố cấu trúc `+json` để cho biết representation dùng cú pháp JSON nhưng có semantics riêng.
+Some media types use the structured syntax suffix `+json` to indicate that the representation uses JSON syntax while carrying distinct semantics.
 
-Ví dụ:
+Examples:
 
-| Media type | Mục đích |
+| Media type | Purpose |
 |---|---|
-| `application/json` | JSON thông thường |
-| `application/problem+json` | Chi tiết lỗi HTTP theo Problem Details |
+| `application/json` | Standard JSON |
+| `application/problem+json` | HTTP error details per Problem Details |
 | `application/ld+json` | JSON-LD |
-| `application/hal+json` | Hypertext Application Language dạng JSON |
-| `application/vnd.example.resource+json` | Representation JSON theo vendor media type |
+| `application/hal+json` | JSON-based Hypertext Application Language |
+| `application/vnd.example.resource+json` | JSON representation using a vendor media type |
 
-Hậu tố `+json` cho phép công cụ nhận diện cú pháp JSON tổng quát, nhưng không làm các media type này có semantics giống nhau.
+The `+json` suffix lets tools identify general JSON syntax, yet does not give these media types identical semantics.
 
 ### 4.1 application/problem+json
 
-RFC 9457 định nghĩa Problem Details cho HTTP APIs. Ví dụ:
+RFC 9457 defines Problem Details for HTTP APIs. Example:
 
 ~~~http
 HTTP/1.1 400 Bad Request
@@ -215,30 +215,30 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.test/problems/invalid-input",
-  "title": "Dữ liệu không hợp lệ",
+  "title": "Invalid input",
   "status": 400,
-  "detail": "Trường email không đúng định dạng",
+  "detail": "The email field has an invalid format",
   "instance": "/requests/req-123"
 }
 ~~~
 
-Client có thể parse representation này như JSON nhưng cần hiểu các field theo Problem Details contract. Không đưa stack trace, SQL query, secret hoặc thông tin nội bộ vào `detail`.
+Clients can parse this representation as JSON while interpreting fields according to the Problem Details contract. Never put stack traces, SQL queries, secrets, or internal details into `detail`.
 
-### 4.2 Vendor media type và versioning
+### 4.2 Vendor media types and versioning
 
-API có thể dùng vendor media type như:
+APIs can use vendor media types such as:
 
 ~~~http
 Content-Type: application/vnd.example.orders+json
 Accept: application/vnd.example.orders+json; version=2
 ~~~
 
-Nếu version nằm trong media type parameter, server cần xử lý negotiation và `Vary` tương ứng. Đừng tạo versioning scheme phức tạp nếu version trong URL hoặc header riêng đã đủ rõ.
-## 5. JSON không phải JavaScript
+If the version lives in a media type parameter, the server must handle negotiation and `Vary` accordingly. Avoid building complex versioning schemes if a version in the URL or a dedicated header is already clear enough.
+## 5. JSON is not JavaScript
 
-JSON có cú pháp nghiêm ngặt hơn JavaScript object literal.
+JSON has stricter syntax than JavaScript object literals.
 
-Ví dụ JSON hợp lệ:
+Valid JSON example:
 
 ~~~json
 {
@@ -249,7 +249,7 @@ Ví dụ JSON hợp lệ:
 }
 ~~~
 
-Ví dụ JavaScript object literal nhưng không phải JSON hợp lệ:
+JavaScript object literal that is not valid JSON:
 
 ~~~js
 const objectLiteral = {
@@ -260,36 +260,36 @@ const objectLiteral = {
 };
 ~~~
 
-Một số khác biệt:
+Key differences:
 
-- JSON yêu cầu tên property đặt trong dấu nháy kép.
-- JSON string dùng dấu nháy kép, không dùng nháy đơn.
-- JSON không hỗ trợ comment.
-- JSON không có `undefined`, function, symbol hoặc BigInt.
-- JSON không cho phép `NaN` và `Infinity`.
-- JSON không cho phép trailing comma.
+- JSON requires property names in double quotes.
+- JSON strings use double quotes, not single quotes.
+- JSON does not support comments.
+- JSON has no `undefined`, functions, symbols, or BigInt.
+- JSON does not permit `NaN` or `Infinity`.
+- JSON does not permit trailing commas.
 
-### 5.1 Không dùng eval để parse JSON
+### 5.1 Do not use eval to parse JSON
 
-Không làm:
+Do not do:
 
 ~~~js
 const data = eval("(" + responseText + ")");
 ~~~
 
-`eval` thực thi JavaScript. Nếu input bị kiểm soát bởi attacker, nó có thể chạy mã trong context của ứng dụng.
+`eval` executes JavaScript. If the input is attacker-controlled, it can run code in the application's context.
 
-Dùng:
+Use:
 
 ~~~js
 const data = JSON.parse(responseText);
 ~~~
 
-`JSON.parse` parse cú pháp JSON và không thực thi function hoặc expression JavaScript. Nhưng parse thành công không có nghĩa dữ liệu hợp lệ về nghiệp vụ hoặc đáng tin.
+`JSON.parse` parses JSON syntax and does not execute JavaScript functions or expressions. However, successful parsing does not mean the data is business-valid or trustworthy.
 
-### 5.2 JSONP là một kỹ thuật legacy
+### 5.2 JSONP is a legacy technique
 
-JSONP bọc dữ liệu trong lời gọi callback:
+JSONP wraps data in a callback invocation:
 
 ~~~js
 handleData({
@@ -297,45 +297,45 @@ handleData({
 });
 ~~~
 
-Browser tải JSONP bằng thẻ script, nên response là JavaScript có thể thực thi chứ không phải JSON thuần. Nếu callback name hoặc payload không được kiểm soát đúng, JSONP có thể tạo injection hoặc data exposure.
+The browser loads JSONP via a `<script>` tag, so the response is executable JavaScript rather than pure JSON. If the callback name or payload is improperly constrained, JSONP can introduce injection or data exposure.
 
-Không dùng JSONP cho API mới. Dùng Fetch/XHR với CORS được cấu hình rõ ràng. Nếu phải duy trì JSONP cũ, hãy giới hạn callback syntax, không cho callback tùy ý và lập kế hoạch loại bỏ.
+Do not use JSONP for new APIs. Use Fetch/XHR with explicitly configured CORS. If maintaining legacy JSONP is unavoidable, restrict callback syntax, disallow arbitrary callbacks, and plan for deprecation.
 
-## 6. MIME sniffing và X-Content-Type-Options
+## 6. MIME sniffing and X-Content-Type-Options
 
-Browser có thể dùng heuristic để đoán kiểu nội dung trong một số tình huống. Nếu server khai báo sai MIME, browser hoặc thành phần trung gian có thể diễn giải nội dung khác với dự kiến.
+Browsers can use heuristics to guess content types in certain situations. If the server declares the wrong MIME type, browsers or intermediaries may interpret content differently than expected.
 
-Ví dụ JSON response:
+Example JSON response:
 
 ~~~http
 Content-Type: application/json
 X-Content-Type-Options: nosniff
 ~~~
 
-`X-Content-Type-Options: nosniff` yêu cầu browser không thực hiện một số hành vi MIME sniffing. Đặc biệt, nó có ý nghĩa với việc tải script và stylesheet khi MIME không đúng.
+`X-Content-Type-Options: nosniff` instructs the browser not to perform certain MIME sniffing behaviors. In particular, it matters when loading scripts and stylesheets with wrong MIME types.
 
-### 6.1 nosniff không phải bộ lọc JSON
+### 6.1 nosniff is not a JSON filter
 
-`nosniff` không:
+`nosniff` does not:
 
-- Xác thực JSON.
-- Xác minh schema.
-- Chặn mọi cách browser hiển thị JSON khi điều hướng trực tiếp.
-- Thay thế CSP.
-- Thay thế CORS hoặc CSRF protection.
-- Ngăn XSS trong frontend khi ứng dụng đưa dữ liệu JSON vào HTML không an toàn.
+- Validate JSON.
+- Verify schemas.
+- Block all ways browsers display JSON during direct navigation.
+- Replace CSP.
+- Replace CORS or CSRF protection.
+- Prevent XSS in the frontend when the application inserts JSON data into HTML unsafely.
 
-Hãy dùng MIME đúng, `nosniff` và các biện pháp bảo vệ theo từng threat model.
+Use accurate MIME types, `nosniff`, and protections tailored to each threat model.
 
-### 6.2 Không phục vụ JSON dưới MIME sai
+### 6.2 Do not serve JSON under the wrong MIME
 
-Một endpoint trả JSON không nên khai báo `text/html` hoặc `text/javascript` chỉ để tránh một lỗi client. Sửa client parser hoặc API contract thay vì làm sai media type.
+An endpoint returning JSON should not declare `text/html` or `text/javascript` just to work around a client bug. Fix the client parser or API contract instead of falsifying the media type.
 
-## 7. Fetch API và xử lý JSON response
+## 7. Fetch API and handling JSON responses
 
-`response.json()` đọc body và parse thành JavaScript value. Method này không tự bảo đảm server đã khai báo đúng `Content-Type`.
+`response.json()` reads the body and parses it into a JavaScript value. This method does not automatically guarantee that the server declared the right `Content-Type`.
 
-Ví dụ:
+Example:
 
 ~~~js
 async function loadProfile() {
@@ -364,45 +364,45 @@ async function loadProfile() {
 }
 ~~~
 
-Ví dụ chấp nhận `application/json` và các media type kết thúc bằng `+json`. Ứng dụng có thể dùng allowlist hẹp hơn nếu API chỉ được phép trả một representation cụ thể.
+The example accepts `application/json` and media types ending in `+json`. An application can enforce a narrower allowlist if the API is only allowed to return a specific representation.
 
-### 7.1 Kiểm tra status trước khi parse
+### 7.1 Check status before parsing
 
-Không giả định mọi response đều có JSON body. `204 No Content`, `304 Not Modified` hoặc response lỗi từ proxy có thể không chứa JSON như client mong đợi.
+Never assume every response carries a JSON body. `204 No Content`, `304 Not Modified`, or error responses from proxies may lack the JSON the client expects.
 
-Xác định API contract cho từng status và xử lý body tương ứng. Nếu parse thất bại, phân biệt lỗi mạng, lỗi HTTP và lỗi JSON syntax.
+Define the API contract for every status code and handle bodies accordingly. When parsing fails, distinguish network errors, HTTP errors, and JSON syntax errors.
 
-### 7.2 Parse error không phải validation error
+### 7.2 A parse pass is not a validation pass
 
-`JSON.parse` có thể thành công nhưng schema vẫn sai:
+`JSON.parse` can succeed even when the schema is wrong:
 
 ~~~json
 {
-  "age": "không phải số",
+  "age": "not a number",
   "role": "admin",
   "unexpected": true
 }
 ~~~
 
-Nếu API mong `age` là integer trong khoảng nhất định và role do server quyết định, cần schema validation và authorization riêng. Không tin client gửi role, tenant ID hoặc permission.
+If the API expects `age` to be an integer within a range and `role` is server-determined, separate schema validation and authorization are required. Never trust client-supplied roles, tenant IDs, or permissions.
 
-### 7.3 Giới hạn response size
+### 7.3 Limit response size
 
-Không đọc vô hạn response JSON từ endpoint không tin cậy. Hãy giới hạn payload phía server, dùng pagination/streaming cho dữ liệu lớn và đặt timeout phù hợp. `response.json()` thường cần materialize body để parse, nên payload rất lớn có thể tiêu tốn nhiều memory.
+Do not read unbounded JSON responses from untrusted endpoints. Enforce payload limits on the server, use pagination/streaming for large datasets, and set appropriate timeouts. `response.json()` typically materializes the body to parse it, so huge payloads can consume excessive memory.
 
-## 8. JSON MIME, CORS và CSRF
+## 8. JSON MIME, CORS, and CSRF
 
-JSON MIME có liên quan đến CORS preflight nhưng không phải cơ chế chống CSRF hoàn chỉnh.
+JSON MIME relates to CORS preflight, yet it is not a complete CSRF defense.
 
-### 8.1 application/json có thể kích hoạt preflight
+### 8.1 application/json can trigger preflight
 
-Một cross-origin Fetch request với:
+A cross-origin Fetch request with:
 
 ~~~http
 Content-Type: application/json
 ~~~
 
-không thuộc nhóm CORS-safelisted Content-Type. Browser thường gửi preflight OPTIONS trước request thực:
+is not a CORS-safelisted `Content-Type`. Browsers normally send an `OPTIONS` preflight before the actual request:
 
 ~~~http
 OPTIONS /api/update HTTP/1.1
@@ -411,7 +411,7 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: content-type
 ~~~
 
-Server có thể phản hồi:
+The server may reply:
 
 ~~~http
 HTTP/1.1 204 No Content
@@ -421,29 +421,29 @@ Access-Control-Allow-Headers: Content-Type
 Vary: Origin
 ~~~
 
-Browser chỉ gửi request thực nếu preflight được chấp nhận theo CORS protocol.
+The browser sends the actual request only if the preflight succeeds under the CORS protocol.
 
-### 8.2 CORS không thay thế CSRF protection
+### 8.2 CORS does not replace CSRF protection
 
-HTML form có thể gửi một số request đơn giản cross-origin với content type như:
+HTML forms can send certain cross-origin simple requests with content types such as:
 
 - `application/x-www-form-urlencoded`
 - `multipart/form-data`
 - `text/plain`
 
-CORS chủ yếu kiểm soát việc script đọc response và quy trình preflight cho request không đơn giản. Nó không ngăn mọi request cross-site được gửi đến server.
+CORS primarily controls whether scripts can read responses and the preflight flow for non-simple requests. It does not prevent all cross-site requests from reaching the server.
 
-Nếu endpoint dùng cookie tự động gửi và thay đổi trạng thái, vẫn cần CSRF protection phù hợp: token anti-CSRF, kiểm tra Origin/Referer, SameSite cookie và contract method/content-type rõ ràng.
+If an endpoint relies on automatically sent cookies and mutates state, appropriate CSRF protections are still needed: anti-CSRF tokens, `Origin`/`Referer` checks, `SameSite` cookies, and strict method/`Content-Type` contracts.
 
-### 8.3 Không nhận JSON qua text/plain chỉ để tiện
+### 8.3 Do not accept JSON via text/plain for convenience
 
-Một số endpoint chấp nhận `text/plain` rồi parse body thành JSON. Cách này có thể mở đường cho form request đơn giản và làm yếu giả định preflight.
+Some endpoints accept `text/plain` and parse the body as JSON. This can open the door to simple form requests and weaken preflight assumptions.
 
-Nếu API yêu cầu JSON, hãy yêu cầu đúng `Content-Type: application/json` và từ chối media type khác. Vẫn triển khai CSRF controls khi authentication dựa trên cookie.
+If an API expects JSON, enforce `Content-Type: application/json` and reject other media types. Continue enforcing CSRF controls whenever authentication relies on cookies.
 
 ### 8.4 CORS credentials
 
-Nếu cross-origin API cần cookie:
+If a cross-origin API requires cookies:
 
 ~~~http
 Access-Control-Allow-Origin: https://client.example.test
@@ -451,67 +451,67 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ~~~
 
-Không thể kết hợp credentialed CORS với wildcard `Access-Control-Allow-Origin: *`. Chỉ allowlist origin cụ thể, kiểm tra Origin server-side và không coi CORS là authorization.
-## 9. JSON hijacking và XSSI
+Credentialed CORS cannot be combined with wildcard `Access-Control-Allow-Origin: *`. Allowlist exact origins only, verify `Origin` server-side, and never treat CORS as authorization.
+## 9. JSON hijacking and XSSI
 
-JSON hijacking/XSSI là nhóm rủi ro liên quan đến việc một trang khác tìm cách khiến browser tải hoặc quan sát dữ liệu từ endpoint JSON trong context không mong đợi.
+JSON hijacking/XSSI refers to risks where another page tries to make the browser load or observe data from a JSON endpoint in an unexpected context.
 
-### 9.1 JSON hijacking là gì?
+### 9.1 What is JSON hijacking?
 
-Trong các browser cũ, có những kỹ thuật khai thác việc một JSON response được tải bằng thẻ script, đặc biệt với top-level array và endpoint dựa vào cookie. Một số kỹ thuật lịch sử lợi dụng JavaScript execution behavior hoặc side effect để đọc dữ liệu.
+In older browsers, techniques existed to exploit JSON responses loaded via `<script>` tags, especially top-level arrays and cookie-authenticated endpoints. Some historical techniques leveraged JavaScript execution behavior or side effects to exfiltrate data.
 
-Browser hiện đại đã có nhiều biện pháp giảm thiểu, nhưng ứng dụng vẫn cần bảo vệ dữ liệu và không nên dựa vào giả định rằng JSON response không thể bị nhúng ở nơi khác.
+Modern browsers include numerous mitigations, yet applications must still protect data and should never assume a JSON response cannot be embedded elsewhere.
 
-### 9.2 Biện pháp phòng vệ
+### 9.2 Defenses
 
-- Không cung cấp dữ liệu nhạy cảm qua endpoint GET mà không có authorization phù hợp.
-- Không trả JSONP.
-- Dùng `Content-Type: application/json` và `X-Content-Type-Options: nosniff`.
-- Cấu hình CORS allowlist.
-- Bảo vệ endpoint cookie-authenticated khỏi CSRF.
-- Tránh để response nhạy cảm được tải như script.
-- Cân nhắc anti-XSSI prefix cho hệ thống legacy nếu threat model yêu cầu.
+- Never expose sensitive data via GET endpoints without proper authorization.
+- Never return JSONP.
+- Use `Content-Type: application/json` and `X-Content-Type-Options: nosniff`.
+- Configure CORS allowlists.
+- Protect cookie-authenticated endpoints from CSRF.
+- Avoid allowing sensitive responses to be loaded as scripts.
+- Consider anti-XSSI prefixes for legacy systems if required by your threat model.
 
-### 9.3 Anti-XSSI prefix
+### 9.3 Anti-XSSI prefixes
 
-Một số hệ thống thêm prefix như:
+Some systems prepend a prefix such as:
 
 ~~~text
 )]}',
 {"account":"private"}
 ~~~
 
-Prefix khiến response không còn là JSON thuần để parser JavaScript cũ hoặc script element xử lý trực tiếp như một expression. Client biết giao thức có thể bỏ prefix trước khi parse.
+The prefix ensures the response is no longer valid pure JSON for older JavaScript parsers or `<script>` elements to evaluate directly as an expression. Clients aware of the protocol strip the prefix before parsing.
 
-Đây là quy ước ứng dụng, không phải JSON chuẩn. Không thêm prefix tùy tiện vào API JSON công khai vì client chuẩn sẽ báo lỗi parse. Nếu dùng, phải thống nhất contract và kiểm thử tất cả client.
+This is an application convention, not standard JSON. Do not add prefixes arbitrarily to public JSON APIs because standard clients will fail to parse them. If used, standardize the contract and test all clients.
 
-### 9.4 Không dùng prefix thay authorization
+### 9.4 Do not use prefixes instead of authorization
 
-Anti-XSSI prefix không thay thế kiểm tra quyền. Nếu attacker gọi endpoint hợp lệ bằng credential của chính họ, prefix không ngăn họ đọc response. Server vẫn phải xác thực user, kiểm tra quyền và giới hạn dữ liệu trả về.
+An anti-XSSI prefix does not replace permission checks. If an attacker calls a legitimate endpoint using their own credentials, the prefix does not stop them from reading the response. The server must still authenticate the user, check permissions, and scope returned data.
 
-## 10. Parse và validate JSON an toàn
+## 10. Parsing and validating JSON safely
 
-JSON body đến từ browser, mobile client, integration hoặc hệ thống ngoài đều là input không tin cậy.
+JSON bodies arriving from browsers, mobile clients, integrations, or external systems are untrusted input.
 
-Quy trình nên có:
+The workflow should include:
 
-1. Giới hạn kích thước body.
-2. Kiểm tra Content-Type.
-3. Parse bằng parser chuẩn.
-4. Validate schema và kiểu dữ liệu.
-5. Kiểm tra authorization cho từng trường/tài nguyên.
-6. Chuẩn hóa dữ liệu theo domain.
-7. Xử lý lỗi mà không tiết lộ nội bộ.
+1. Limiting body size.
+2. Checking `Content-Type`.
+3. Parsing with a standard parser.
+4. Validating schema and data types.
+5. Checking authorization per field/resource.
+6. Normalizing data according to domain rules.
+7. Handling errors without leaking internals.
 
-### 10.1 JSON.parse không thực thi JavaScript
+### 10.1 JSON.parse does not execute JavaScript
 
-`JSON.parse` an toàn hơn `eval` vì nó chỉ parse grammar JSON. Nhưng object được tạo ra vẫn chứa dữ liệu do người gửi kiểm soát.
+`JSON.parse` is safer than `eval` because it only parses the JSON grammar. However, the resulting object still holds sender-controlled data.
 
-Không render string từ JSON bằng `innerHTML`. Dùng `textContent` hoặc framework binding có output encoding.
+Never render strings from JSON using `innerHTML`. Use `textContent` or framework bindings with output encoding.
 
 ### 10.2 Prototype pollution
 
-JSON có thể chứa key đặc biệt như:
+JSON can contain special keys such as:
 
 ~~~json
 {
@@ -522,19 +522,19 @@ JSON có thể chứa key đặc biệt như:
 }
 ~~~
 
-`JSON.parse` không tự động thay đổi prototype của object chỉ vì key `__proto__` xuất hiện. Rủi ro thường phát sinh khi ứng dụng merge object không tin cậy vào object khác bằng cách đệ quy hoặc dùng thư viện merge không an toàn.
+`JSON.parse` does not automatically mutate an object's prototype merely because the `__proto__` key appears. Risks typically arise when an application recursively merges an untrusted object into another object or uses an unsafe merge library.
 
-Phòng vệ:
+Defenses:
 
-- Dùng schema allowlist.
-- Loại bỏ key `__proto__`, `prototype` và `constructor` trong các cấu trúc không cần chúng.
-- Tránh recursive merge tùy tiện với object không tin cậy.
-- Dùng `Object.create(null)` cho dictionary khi phù hợp.
-- Cập nhật thư viện merge và kiểm tra prototype pollution advisory.
+- Use schema allowlists.
+- Strip `__proto__`, `prototype`, and `constructor` keys in structures that do not need them.
+- Avoid arbitrary recursive merges with untrusted objects.
+- Use `Object.create(null)` for dictionaries where appropriate.
+- Keep merge libraries updated and monitor prototype pollution advisories.
 
 ### 10.3 Duplicate JSON keys
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -543,35 +543,35 @@ Ví dụ:
 }
 ~~~
 
-Tên member trong object JSON nên là duy nhất. Khi key bị lặp, parser có thể giữ giá trị đầu, giá trị cuối hoặc xử lý khác nhau. Điều này tạo ambiguity giữa các thành phần.
+Member names inside a JSON object should be unique. When keys repeat, parsers may keep the first value, the last value, or handle them inconsistently, creating ambiguity across components.
 
-Với dữ liệu nhạy cảm hoặc chữ ký số, hãy dùng parser có thể phát hiện duplicate keys và từ chối payload mơ hồ. Không giả định `JSON.parse` tiêu chuẩn sẽ báo lỗi cho duplicate key.
+For sensitive data or digital signatures, use a parser capable of detecting duplicate keys and rejecting ambiguous payloads. Do not assume standard `JSON.parse` will throw on duplicate keys.
 
 ### 10.4 Numeric precision
 
-JavaScript dùng Number cho JSON number. Số nguyên lớn hơn giới hạn an toàn `Number.MAX_SAFE_INTEGER` có thể mất chính xác.
+JavaScript uses `Number` for JSON numbers. Integers exceeding the safe limit `Number.MAX_SAFE_INTEGER` can lose precision.
 
-Ví dụ ID dạng số 64-bit hoặc tiền tệ có thể bị làm tròn khi parse. Dùng string cho identifier lớn hoặc decimal có yêu cầu chính xác; chuyển đổi bằng thư viện decimal/bigint phù hợp sau khi validate.
+For example, 64-bit numeric IDs or monetary values can be rounded during parsing. Use strings for large identifiers or decimals requiring exact precision; convert using a decimal/bigint library after validation.
 
-Không truyền BigInt trực tiếp qua `JSON.stringify` vì JSON không có kiểu BigInt chuẩn.
+Do not pass `BigInt` directly to `JSON.stringify` because JSON lacks a standard BigInt type.
 
-### 10.5 Giới hạn độ sâu và complexity
+### 10.5 Limiting depth and complexity
 
-Payload JSON quá lớn hoặc lồng nhau quá sâu có thể tiêu tốn CPU/memory hoặc làm parser/validator quá tải.
+Oversized or deeply nested JSON payloads can exhaust CPU/memory or overload parsers/validators.
 
-Đặt:
+Enforce:
 
-- Body size limit.
-- Maximum nesting depth theo parser/schema nếu hỗ trợ.
-- Maximum array length và object property count.
-- Request timeout.
-- Rate limit.
-- Giới hạn số lượng lỗi validation trả về.
+- Body size limits.
+- Maximum nesting depth via parser/schema if supported.
+- Maximum array length and object property count.
+- Request timeouts.
+- Rate limits.
+- A cap on the number of validation errors returned.
 
-Không chỉ giới hạn số byte; một payload nhỏ nhưng có cấu trúc phức tạp cũng có thể gây tốn tài nguyên trong bước xử lý sau parse.
-## 11. JSON trong HTML và ranh giới script
+Do not limit byte count alone; a small payload with complex structure can still cause resource exhaustion during post-parse processing.
+## 11. JSON in HTML and script boundaries
 
-Một số ứng dụng nhúng dữ liệu JSON vào HTML để bootstrap frontend:
+Some applications embed JSON data into HTML to bootstrap the frontend:
 
 ~~~html
 <script id="bootstrap-data" type="application/json">
@@ -579,13 +579,13 @@ Một số ứng dụng nhúng dữ liệu JSON vào HTML để bootstrap fronte
 </script>
 ~~~
 
-`type="application/json"` làm script element trở thành data block thay vì JavaScript executable theo cách sử dụng phổ biến. Tuy nhiên, HTML parser vẫn xử lý thẻ script theo quy tắc raw-text; chuỗi `</script>` trong dữ liệu có thể kết thúc element ngay cả khi nằm trong JSON string.
+`type="application/json"` turns the script element into a data block rather than executable JavaScript in standard usage. However, the HTML parser still processes `<script>` tags using raw-text rules; the sequence `</script>` inside the data can close the element even when inside a JSON string.
 
-### 11.1 Serialize an toàn cho HTML context
+### 11.1 Safe serialization for HTML context
 
-Không chèn raw user data vào HTML template. Dùng serializer chuyên dụng hoặc escape các ký tự có thể phá vỡ script element, đặc biệt ký tự nhỏ hơn `<`. Một cách phổ biến là chuyển nó thành chuỗi escape JSON `\u003c` trước khi đặt JSON vào script element.
+Do not inject raw user data into HTML templates. Use a dedicated serializer or escape characters capable of breaking out of the script element, especially the less-than sign `<`. A common approach is converting it into the JSON escape sequence `\u003c` before placing the JSON inside the script element.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~js
 function serializeJsonForScriptElement(value) {
@@ -593,29 +593,29 @@ function serializeJsonForScriptElement(value) {
 }
 ~~~
 
-Ví dụ này minh họa việc ngăn chuỗi mở thẻ HTML xuất hiện nguyên dạng trong script data block. Trong production, dùng helper/template engine đã được kiểm thử và xử lý thêm các ký tự theo đúng HTML context. Không dùng cùng một encoder cho mọi HTML context.
+This example illustrates preventing raw HTML tag-opening strings from appearing in a script data block. In production, use a tested helper/template engine that handles additional characters per HTML context. Never reuse the exact same encoder across every HTML context.
 
-### 11.2 Đọc data block
+### 11.2 Reading the data block
 
-Frontend có thể đọc:
+The frontend can read:
 
 ~~~js
 const element = document.getElementById("bootstrap-data");
 const data = JSON.parse(element.textContent);
 ~~~
 
-`textContent` đọc text của data block. Không dùng `innerHTML` để lấy hoặc đưa dữ liệu vào DOM khi không cần.
+`textContent` reads the text inside the data block. Never use `innerHTML` to read or insert data into the DOM unnecessarily.
 
-### 11.3 CSP vẫn có vai trò
+### 11.3 CSP still plays a role
 
-CSP có thể hạn chế nguồn script và giảm tác động của một số XSS. Nhưng CSP không làm JSON serialization tự động an toàn. Phải encode đúng HTML context trước, sau đó mới dựa vào CSP như một lớp phòng vệ bổ sung.
-## 12. Xây dựng JSON API ở server
+CSP can restrict script sources and mitigate the impact of certain XSS bugs. However, CSP does not automatically make JSON serialization safe. Encode properly for the HTML context first, then rely on CSP as a supplementary defense layer.
+## 12. Building JSON APIs on the server
 
-Server cần xác định media type, status code, giới hạn body, validation và quyền truy cập.
+The server must define media types, status codes, body limits, validation, and access controls.
 
 ### 12.1 Express JSON parser
 
-Ví dụ Node.js/Express:
+Node.js/Express example:
 
 ~~~js
 import express from "express";
@@ -631,7 +631,7 @@ function requireJsonContentType(req, res, next) {
   if (!req.is("application/json")) {
     return res.status(415).type("application/problem+json").send(JSON.stringify({
       type: "https://api.example.test/problems/unsupported-media-type",
-      title: "Media type không được hỗ trợ",
+      title: "Unsupported media type",
       status: 415
     }));
   }
@@ -644,7 +644,7 @@ app.post("/api/profile", authenticate, requireJsonContentType, async (req, res) 
   if (!result.ok) {
     return res.status(422).type("application/problem+json").send(JSON.stringify({
       type: "https://api.example.test/problems/validation",
-      title: "Dữ liệu không hợp lệ",
+      title: "Invalid input",
       status: 422
     }));
   }
@@ -659,52 +659,52 @@ app.post("/api/profile", authenticate, requireJsonContentType, async (req, res) 
 });
 ~~~
 
-Ví dụ giả định `authenticate` xác thực session/token và `validateProfileInput` kiểm tra schema cùng quyền trường dữ liệu. Body parser không thay validation và authorization.
+This example assumes `authenticate` verifies session/token credentials and `validateProfileInput` validates schema and field-level permissions. Body parsers do not replace validation and authorization.
 
-Trong ứng dụng thực tế, đặt middleware kiểm tra media type trước parser hoặc cấu hình error handler để mọi request sai media type đều nhận response nhất quán.
+In real applications, place media type verification middleware ahead of the parser or configure an error handler so every invalid media type request receives a consistent response.
 
-### 12.2 Từ chối media type không hỗ trợ
+### 12.2 Reject unsupported media types
 
-Nếu endpoint chỉ nhận JSON, hãy kiểm tra Content-Type và trả 415 khi request không phù hợp. Đừng tự parse text/plain hoặc form body thành JSON nếu API contract không cho phép.
+If an endpoint only accepts JSON, verify `Content-Type` and return `415` when requests do not comply. Do not fall back to parsing `text/plain` or form bodies as JSON if the API contract forbids it.
 
-### 12.3 Không trả object nội bộ trực tiếp
+### 12.3 Do not return internal objects directly
 
-Không serialize toàn bộ database model nếu nó chứa:
+Never serialize an entire database model if it contains:
 
-- Password hash.
-- Reset token.
+- Password hashes.
+- Reset tokens.
 - Internal flags.
 - Permission metadata.
-- Secret key.
-- Internal path hoặc debug field.
+- Secret keys.
+- Internal paths or debug fields.
 
-Tạo response DTO/allowlist gồm đúng các field client được phép nhận.
+Construct a response DTO/allowlist containing strictly the fields the client is authorized to receive.
 
-### 12.4 Error response
+### 12.4 Error responses
 
-Dùng status code có ý nghĩa:
+Use meaningful status codes:
 
-| Status | Trường hợp |
+| Status | Scenario |
 |---|---|
-| 400 | JSON syntax lỗi hoặc request không hợp lệ |
-| 401 | Thiếu hoặc credential không hợp lệ |
-| 403 | Đã xác thực nhưng không đủ quyền |
-| 404 | Tài nguyên không tồn tại hoặc không được phép tiết lộ |
-| 406 | Không có representation phù hợp Accept |
-| 413 | Body quá lớn |
-| 415 | Content-Type không được hỗ trợ |
-| 422 | JSON parse được nhưng dữ liệu không đạt validation |
-| 429 | Vượt rate limit |
-| 5xx | Lỗi nội bộ server |
+| `400` | Invalid JSON syntax or malformed request |
+| `401` | Missing or invalid credentials |
+| `403` | Authenticated but lacking permissions |
+| `404` | Resource does not exist or may not be disclosed |
+| `406` | No representation matches `Accept` |
+| `413` | Body too large |
+| `415` | Unsupported `Content-Type` |
+| `422` | JSON parsed, but data failed validation |
+| `429` | Rate limit exceeded |
+| `5xx` | Internal server error |
 
-Không trả stack trace, SQL error hoặc secret trong JSON error body production.
-## 13. Cache và JSON chứa dữ liệu nhạy cảm
+Never return stack traces, SQL errors, or secrets in production JSON error bodies.
+## 13. Caching and JSON with sensitive data
 
-JSON API có thể trả dữ liệu public, dữ liệu user-specific hoặc secret. Cache policy phải phù hợp với loại dữ liệu.
+JSON APIs can return public data, user-specific data, or secrets. Cache policies must match the data classification.
 
-### 13.1 Response nhạy cảm
+### 13.1 Sensitive responses
 
-Ví dụ:
+Example:
 
 ~~~http
 Cache-Control: private, no-store
@@ -712,11 +712,11 @@ Content-Type: application/json
 X-Content-Type-Options: nosniff
 ~~~
 
-`private` hạn chế shared cache lưu response; `no-store` yêu cầu cache không lưu response. Dùng cho dữ liệu nhạy cảm theo policy ứng dụng.
+`private` restricts shared caches from storing the response; `no-store` instructs caches not to store the response at all. Use this for sensitive data per application policy.
 
-### 13.2 Response public có thể cache
+### 13.2 Cacheable public responses
 
-Với dữ liệu công khai và ổn định:
+For public and stable data:
 
 ~~~http
 Cache-Control: public, max-age=300
@@ -724,19 +724,19 @@ ETag: "catalog-v42"
 Content-Type: application/json
 ~~~
 
-Cache cần tính đến query, Accept, Origin, Authorization và các input ảnh hưởng representation. Đừng cache response user-specific trong shared cache nếu cache key không tách biệt an toàn.
+Caching must account for query parameters, `Accept`, `Origin`, `Authorization`, and other inputs affecting the representation. Never cache user-specific responses in shared caches unless the cache key isolates them safely.
 
-### 13.3 Service Worker
+### 13.3 Service Workers
 
-Service Worker có thể cache Fetch response vào Cache Storage. Không cache token response, dữ liệu riêng tư hoặc JSON chứa credential chỉ vì response có `application/json`.
+Service Workers can cache Fetch responses into Cache Storage. Never cache token responses, private data, or JSON containing credentials merely because the response has `application/json`.
 
-Cần allowlist route được cache, loại trừ auth endpoints và xác định cách xóa cache khi logout hoặc user đổi tenant.
+Allowlist cacheable routes, exclude auth endpoints, and define cache eviction on logout or tenant switches.
 
-## 14. JSON upload và download
+## 14. JSON uploads and downloads
 
-### 14.1 JSON request body
+### 14.1 JSON request bodies
 
-Khi gửi JSON:
+When sending JSON:
 
 ~~~js
 await fetch("/api/orders", {
@@ -753,11 +753,11 @@ await fetch("/api/orders", {
 });
 ~~~
 
-`JSON.stringify` tạo JSON text. Nó không validate schema, không escape HTML context và không làm dữ liệu bí mật an toàn.
+`JSON.stringify` produces JSON text. It does not validate schemas, escape HTML contexts, or secure secret data.
 
-### 14.2 JSON file download
+### 14.2 JSON file downloads
 
-Nếu người dùng cần tải JSON như file:
+If a user needs to download JSON as a file:
 
 ~~~http
 Content-Type: application/json
@@ -765,36 +765,36 @@ Content-Disposition: attachment; filename="export.json"; filename*=UTF-8''export
 X-Content-Type-Options: nosniff
 ~~~
 
-`Content-Disposition` điều khiển cách browser xử lý file tải về. JSON MIME vẫn mô tả nội dung. Với dữ liệu nhạy cảm, thêm authorization và cache policy phù hợp.
+`Content-Disposition` controls how the browser handles the downloaded file. JSON MIME still describes the content. For sensitive data, add authorization and appropriate cache policies.
 
-### 14.3 Không nhầm JSON với multipart
+### 14.3 Do not confuse JSON with multipart
 
-Một request upload file có thể dùng `multipart/form-data` với các part riêng. Một part có thể chứa JSON metadata, nhưng toàn bộ request vẫn có media type multipart với boundary.
+A file upload request can use `multipart/form-data` with separate parts. One part might hold JSON metadata, yet the overall request still has the multipart media type with a boundary.
 
-Nếu API nhận raw JSON body, dùng `application/json`. Nếu nhận file và metadata nhiều phần, dùng multipart contract rõ ràng và validate từng part.
-## 15. Kiểm thử JSON MIME
+If an API accepts a raw JSON body, use `application/json`. If it accepts files plus multi-part metadata, use a clear multipart contract and validate each part.
+## 15. Testing JSON MIME
 
-Dùng API lab do bạn kiểm soát. Không gửi dữ liệu người dùng hoặc credential thật vào endpoint test công khai.
+Use a lab API you control. Never send real user data or credentials to public test endpoints.
 
-### 15.1 Kiểm tra response header
+### 15.1 Check response headers
 
-Dùng curl:
+Using `curl`:
 
 ~~~bash
 curl -i -H "Accept: application/json" https://api.example.test/profile
 ~~~
 
-Xác nhận:
+Verify:
 
 - Status code.
-- Content-Type là application/json hoặc media type được API contract cho phép.
-- X-Content-Type-Options có giá trị nosniff.
-- Cache-Control phù hợp.
-- Vary có các request header ảnh hưởng representation.
+- `Content-Type` is `application/json` or a media type permitted by the API contract.
+- `X-Content-Type-Options` has the value `nosniff`.
+- Appropriate `Cache-Control`.
+- `Vary` lists request headers affecting the representation.
 
-### 15.2 Kiểm tra request parser
+### 15.2 Check request parser
 
-Gửi lần lượt:
+Send in sequence:
 
 ~~~bash
 curl -i -X POST https://api.example.test/profile \
@@ -808,214 +808,214 @@ curl -i -X POST https://api.example.test/profile \
   --data '{"displayName":"Lan"}'
 ~~~
 
-Nếu endpoint chỉ nhận JSON, request thứ hai nên bị từ chối theo contract, thường là 415.
+If the endpoint only accepts JSON, the second request must be rejected per contract, typically `415`.
 
-### 15.3 Kiểm tra malformed JSON
+### 15.3 Test malformed JSON
 
-Thử:
+Try:
 
 ~~~json
 {"name":"Lan",
 ~~~
 
-Server nên trả lỗi client phù hợp, không crash, không trả stack trace và không ghi toàn bộ body nhạy cảm vào log.
+The server should return an appropriate client error, avoid crashing, omit stack traces, and not log entire sensitive bodies.
 
-### 15.4 Kiểm tra CORS và CSRF
+### 15.4 Test CORS and CSRF
 
-- Gửi cross-origin Fetch với Content-Type application/json và quan sát OPTIONS preflight.
-- Gửi form-urlencoded hoặc text/plain từ trang lab khác origin.
-- Xác nhận endpoint cookie-authenticated có CSRF protection.
-- Kiểm tra origin không được allowlist không thể đọc response.
-- Kiểm tra credentialed CORS không dùng wildcard.
+- Send a cross-origin Fetch with `Content-Type: application/json` and observe the `OPTIONS` preflight.
+- Send `form-urlencoded` or `text/plain` from a different-origin lab page.
+- Confirm cookie-authenticated endpoints enforce CSRF protection.
+- Verify non-allowlisted origins cannot read responses.
+- Verify credentialed CORS does not use a wildcard.
 
-### 15.5 Kiểm tra JSON parser limits
+### 15.5 Test JSON parser limits
 
-Gửi payload vượt body size, array quá lớn, nesting sâu và chuỗi không hợp lệ. Xác nhận server giới hạn tài nguyên, trả status phù hợp và ghi log có kiểm soát.
+Send payloads exceeding body size, oversized arrays, deep nesting, and invalid strings. Confirm the server caps resources, returns appropriate status codes, and logs safely.
 
-### 15.6 Kiểm tra JSON trong HTML
+### 15.6 Test JSON inside HTML
 
-Đưa các giá trị lab như `</script><script>...`, dấu `<`, `&`, U+2028/U+2029 vào bootstrap JSON. Xác nhận HTML structure không bị phá vỡ và dữ liệu được parse đúng sau khi serialize an toàn.
+Supply lab values such as `</script><script>...`, `<`, `&`, and `U+2028`/`U+2029` inside bootstrap JSON. Confirm the HTML structure does not break and data parses cleanly after safe serialization.
 
-## 16. Lỗi triển khai thường gặp
+## 16. Common implementation mistakes
 
-### 16.1 Khai báo JSON là text/html
+### 16.1 Declaring JSON as text/html
 
-Browser hoặc middleware có thể xử lý body như HTML. Khai báo đúng `application/json`.
+Browsers or middleware may treat the body as HTML. Declare `application/json` accurately.
 
-### 16.2 Dùng eval để parse
+### 16.2 Using eval to parse
 
-`eval` thực thi JavaScript. Dùng `JSON.parse` và validate schema.
+`eval` executes JavaScript. Use `JSON.parse` and validate the schema.
 
-### 16.3 Nghĩ JSON MIME tự chống XSS
+### 16.3 Assuming JSON MIME automatically prevents XSS
 
-JSON data có thể trở thành XSS nếu frontend ghép vào `innerHTML` hoặc serialize sai khi nhúng vào HTML. Dùng output encoding theo context.
+JSON data can cause XSS if the frontend inserts it into `innerHTML` or serializes it unsafely inside HTML. Use context-aware output encoding.
 
-### 16.4 Nghĩ application/json tự chống CSRF
+### 16.4 Assuming application/json automatically prevents CSRF
 
-Một số request cross-origin đơn giản vẫn có thể được gửi. Dùng CSRF token/Origin checks/SameSite phù hợp cho cookie-authenticated state changes.
+Certain cross-origin simple requests can still be sent. Use CSRF tokens, Origin checks, and appropriate `SameSite` settings for cookie-authenticated state changes.
 
-### 16.5 Dùng JSONP cho API mới
+### 16.5 Using JSONP for new APIs
 
-JSONP là JavaScript thực thi, không phải JSON thuần. Dùng Fetch/XHR và CORS allowlist.
+JSONP is executable JavaScript, not pure JSON. Use Fetch/XHR and CORS allowlists.
 
-### 16.6 Chấp nhận text/plain rồi parse như JSON
+### 16.6 Accepting text/plain and parsing as JSON
 
-Điều này có thể làm suy yếu giả định preflight và tạo endpoint behavior không rõ ràng. Yêu cầu media type theo contract.
+This can weaken preflight assumptions and yield ambiguous endpoint behavior. Enforce the contract's media type.
 
-### 16.7 Không giới hạn JSON body
+### 16.7 Not bounding JSON bodies
 
-Payload lớn hoặc cấu trúc phức tạp có thể gây DoS. Đặt size, depth, timeout và rate limits.
+Large payloads or complex structures can cause DoS. Enforce size, depth, timeout, and rate limits.
 
-### 16.8 Parse thành công rồi tin toàn bộ field
+### 16.8 Trusting all fields once parsed
 
-JSON syntax hợp lệ không có nghĩa dữ liệu hợp lệ. Validate schema, domain rules và quyền truy cập từng field.
+Valid JSON syntax does not mean valid data. Validate schema, domain rules, and field-level permissions.
 
-### 16.9 Merge object không tin cậy
+### 16.9 Merging untrusted objects
 
-Recursive merge có thể dẫn đến prototype pollution. Dùng allowlist và merge an toàn.
+Recursive merges can lead to prototype pollution. Use allowlists and safe merge logic.
 
-### 16.10 Cache JSON riêng tư
+### 16.10 Caching private JSON
 
-Shared cache có thể trả dữ liệu user này cho user khác nếu cache key không tách biệt. Dùng private/no-store cho dữ liệu nhạy cảm.
+Shared caches can leak one user's data to another if cache keys are not isolated. Use `private`/`no-store` for sensitive data.
 
-### 16.11 Trả lỗi nội bộ trong JSON
+### 16.11 Returning internal errors in JSON
 
-Stack trace, query database và secret trong error response làm lộ thông tin. Dùng Problem Details an toàn và log nội bộ đã redact.
+Stack traces, database queries, and secrets in error responses leak sensitive details. Use safe Problem Details and redacted internal logs.
 
-## 17. Quy trình review JSON MIME
+## 17. JSON MIME review process
 
-Trước khi đưa JSON API lên production:
+Before promoting a JSON API to production:
 
-1. Xác định media type cho từng request và response.
-2. Dùng application/json cho JSON thông thường.
-3. Dùng UTF-8 và không phát BOM.
-4. Phân biệt Content-Type, Accept và Content-Encoding.
-5. Chọn status code 400/406/413/415/422 theo lỗi.
-6. Dùng media type `+json` đúng semantics khi API có representation chuyên biệt.
-7. Không dùng JSONP hoặc eval.
-8. Đặt X-Content-Type-Options: nosniff.
-9. Cấu hình CORS allowlist và Vary chính xác.
-10. Bảo vệ cookie-authenticated state changes khỏi CSRF.
-11. Giới hạn body size, nesting, array length và processing time.
-12. Parse bằng thư viện chuẩn và validate schema/domain.
-13. Xử lý duplicate keys, prototype pollution và numeric precision khi liên quan.
-14. Escape JSON đúng HTML context khi nhúng vào document.
-15. Dùng DTO allowlist, không serialize database model trực tiếp.
-16. Đặt cache policy phù hợp và loại trừ token/private response khỏi Service Worker cache.
-17. Không trả stack trace hoặc secret trong error JSON.
-18. Kiểm thử browser, proxy, CDN, CORS và parser boundary.
+1. Define media types for every request and response.
+2. Use `application/json` for general JSON.
+3. Use UTF-8 and emit no BOM.
+4. Distinguish `Content-Type`, `Accept`, and `Content-Encoding`.
+5. Choose status codes `400`/`406`/`413`/`415`/`422` accurately per error.
+6. Use `+json` media types with accurate semantics when APIs have specialized representations.
+7. Never use JSONP or `eval`.
+8. Set `X-Content-Type-Options: nosniff`.
+9. Configure CORS allowlists and `Vary` accurately.
+10. Protect cookie-authenticated state changes from CSRF.
+11. Limit body size, nesting, array length, and processing time.
+12. Parse with standard libraries and validate schema/domain rules.
+13. Handle duplicate keys, prototype pollution, and numeric precision where relevant.
+14. Escape JSON properly for HTML contexts when embedding into documents.
+15. Use DTO allowlists; never serialize database models directly.
+16. Set appropriate cache policies and exclude token/private responses from Service Worker caches.
+17. Never return stack traces or secrets in error JSON.
+18. Test browser, proxy, CDN, CORS, and parser boundaries.
 
-## 18. Checklist review JSON MIME
+## 18. JSON MIME review checklist
 
-- [ ] JSON response dùng Content-Type application/json hoặc media type +json theo contract.
-- [ ] JSON request body khai báo application/json.
-- [ ] Content-Type, Accept và Content-Encoding được xử lý riêng.
-- [ ] UTF-8 được dùng nhất quán; generator không thêm BOM.
-- [ ] Không dựa vào charset parameter không được JSON MIME định nghĩa.
-- [ ] Không trả JSON dưới text/html hoặc JavaScript MIME.
-- [ ] Không dùng JSONP cho API mới.
-- [ ] Không dùng eval hoặc Function để parse JSON.
-- [ ] Có X-Content-Type-Options: nosniff.
-- [ ] Hiểu nosniff không thay thế validation/CSP/authorization.
-- [ ] CORS allowlist và Vary được cấu hình chính xác.
-- [ ] Cookie-authenticated endpoint có CSRF protection.
-- [ ] Endpoint JSON từ chối media type không hỗ trợ.
-- [ ] Có giới hạn body size, nesting, array và timeout.
-- [ ] JSON parse được vẫn phải qua schema/domain validation.
-- [ ] Có xử lý duplicate key và prototype pollution phù hợp.
-- [ ] Số nguyên lớn/decimal không bị mất chính xác.
-- [ ] Không ghép JSON vào innerHTML.
-- [ ] JSON nhúng trong HTML được serialize an toàn cho script element.
-- [ ] Response DTO không chứa secret hoặc field nội bộ.
-- [ ] Error response không lộ stack trace.
-- [ ] Cache policy không rò rỉ dữ liệu riêng tư.
-- [ ] Service Worker không cache token/private response.
-- [ ] Đã kiểm thử 400/406/413/415/422 và malformed JSON.
-- [ ] Đã kiểm thử CORS preflight và CSRF simple request.
+- [ ] JSON responses use `Content-Type: application/json` or a `+json` media type per contract.
+- [ ] JSON request bodies declare `application/json`.
+- [ ] `Content-Type`, `Accept`, and `Content-Encoding` are handled separately.
+- [ ] UTF-8 is used consistently; generators emit no BOM.
+- [ ] Not relying on a `charset` parameter undefined by JSON MIME.
+- [ ] Not returning JSON under `text/html` or JavaScript MIME.
+- [ ] Not using JSONP for new APIs.
+- [ ] Not using `eval` or `Function` to parse JSON.
+- [ ] `X-Content-Type-Options: nosniff` is present.
+- [ ] Understood that `nosniff` does not replace validation/CSP/authorization.
+- [ ] CORS allowlists and `Vary` are configured accurately.
+- [ ] Cookie-authenticated endpoints enforce CSRF protection.
+- [ ] JSON endpoints reject unsupported media types.
+- [ ] Body size, nesting, array, and timeout limits are enforced.
+- [ ] Parsed JSON still goes through schema/domain validation.
+- [ ] Duplicate keys and prototype pollution are handled properly.
+- [ ] Large integers/decimals do not lose precision.
+- [ ] JSON is never inserted into `innerHTML`.
+- [ ] JSON embedded in HTML is serialized safely for script elements.
+- [ ] Response DTOs contain no secrets or internal fields.
+- [ ] Error responses leak no stack traces.
+- [ ] Cache policies do not leak private data.
+- [ ] Service Workers do not cache token/private responses.
+- [ ] Tested `400`/`406`/`413`/`415`/`422` and malformed JSON.
+- [ ] Tested CORS preflights and CSRF simple requests.
 
-## 19. Bài thực hành
+## 19. Lab exercises
 
-Thực hiện trong API/browser lab do bạn kiểm soát.
+Perform in an API/browser lab you control.
 
-### Bài 1: Xác minh JSON MIME
+### Exercise 1: Verify JSON MIME
 
-Tạo endpoint trả object JSON. Dùng DevTools và curl kiểm tra Content-Type, nosniff và Cache-Control.
+Create an endpoint returning a JSON object. Use DevTools and `curl` to check `Content-Type`, `nosniff`, and `Cache-Control`.
 
-### Bài 2: Content-Type và Accept
+### Exercise 2: Content-Type and Accept
 
-Tạo endpoint nhận JSON và trả JSON. Gửi request với Content-Type đúng/sai và Accept khác nhau. Xác nhận 415 và 406 theo contract.
+Create an endpoint accepting and returning JSON. Send requests with right/wrong `Content-Type` and varying `Accept` headers. Confirm `415` and `406` per contract.
 
-### Bài 3: UTF-8 và BOM
+### Exercise 3: UTF-8 and BOM
 
-Gửi chuỗi tiếng Việt và ký tự Unicode. Kiểm tra byte encoding và parser. Tạo fixture có BOM để quan sát behavior, nhưng generator của bạn phải phát UTF-8 không BOM.
+Send Vietnamese strings and Unicode characters. Inspect byte encoding and parsers. Create a fixture with a BOM to observe behavior, ensuring your generator emits UTF-8 without BOM.
 
-### Bài 4: JSON vs JavaScript
+### Exercise 4: JSON vs JavaScript
 
-Tạo một JSON endpoint và một legacy JSONP endpoint trong lab. So sánh media type, cách browser tải và rủi ro khi response được dùng như script. Sau đó loại bỏ JSONP.
+Create a JSON endpoint and a legacy JSONP endpoint in the lab. Compare media types, how browsers load them, and risks when responses are used as scripts. Then remove JSONP.
 
-### Bài 5: CORS preflight và CSRF
+### Exercise 5: CORS preflight and CSRF
 
-Từ origin lab khác, gửi Fetch application/json và form-urlencoded. Quan sát preflight và xác nhận endpoint cookie-authenticated từ chối request không có CSRF proof.
+From another lab origin, send an `application/json` Fetch and a `form-urlencoded` submission. Observe the preflight and verify the cookie-authenticated endpoint rejects requests lacking CSRF proof.
 
-### Bài 6: Prototype pollution và duplicate keys
+### Exercise 6: Prototype pollution and duplicate keys
 
-Dùng payload kiểm thử có `__proto__`, `constructor` và duplicate key. Xác nhận validator/merge layer xử lý theo policy và không thay đổi prototype ngoài ý muốn.
+Use test payloads containing `__proto__`, `constructor`, and duplicate keys. Confirm the validator/merge layer behaves per policy and never mutates prototypes unexpectedly.
 
-### Bài 7: HTML bootstrap JSON
+### Exercise 7: HTML bootstrap JSON
 
-Nhúng dữ liệu chứa `</script>`, `<`, `&` và Unicode separator vào data block. Xác nhận serializer không làm vỡ HTML và client parse đúng.
+Embed data containing `</script>`, `<`, `&`, and Unicode separators into a data block. Confirm the serializer does not break HTML and the client parses accurately.
 
-### Bài 8: Cache và error response
+### Exercise 8: Caching and error responses
 
-Kiểm tra dữ liệu riêng tư dùng no-store, response public có Vary/ETag đúng, malformed JSON không làm lộ stack trace và Service Worker không cache token response.
+Verify private data uses `no-store`, public responses have accurate `Vary`/`ETag`, malformed JSON leaks no stack traces, and Service Workers do not cache token responses.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-check questions
 
-**1. Media type chuẩn cho JSON thông thường là gì?**
+**1. What is the standard media type for general JSON?**
 
 `application/json`.
 
-**2. Content-Type và Accept khác nhau thế nào?**
+**2. How do Content-Type and Accept differ?**
 
-Content-Type mô tả body đang gửi; Accept mô tả media type client muốn nhận.
+`Content-Type` describes the body being sent; `Accept` describes the media types the client wants to receive.
 
-**3. JSON MIME có cần charset=utf-8 không?**
+**3. Does JSON MIME require charset=utf-8?**
 
-Không. JSON MIME không định nghĩa charset parameter; JSON trao đổi dùng UTF-8.
+No. JSON MIME defines no `charset` parameter; exchanged JSON uses UTF-8.
 
-**4. JSON khác JavaScript object literal như thế nào?**
+**4. How does JSON differ from JavaScript object literals?**
 
-JSON có grammar nghiêm ngặt: key và string dùng dấu nháy kép, không có comment, function, undefined hoặc trailing comma.
+JSON has a strict grammar: keys and strings use double quotes, with no comments, functions, `undefined`, or trailing commas.
 
-**5. Vì sao không dùng eval để parse JSON?**
+**5. Why avoid eval for parsing JSON?**
 
-Eval thực thi JavaScript có thể bị attacker kiểm soát; JSON.parse chỉ parse cú pháp JSON.
+`eval` executes JavaScript that an attacker can control; `JSON.parse` only parses JSON syntax.
 
-**6. application/json có tự chống CSRF không?**
+**6. Does application/json automatically prevent CSRF?**
 
-Không. Request đơn giản cross-origin vẫn có thể được gửi; endpoint dùng cookie cần CSRF protection.
+No. Cross-origin simple requests can still be sent; cookie-based endpoints require CSRF protection.
 
-**7. nosniff có tác dụng gì?**
+**7. What does nosniff do?**
 
-Hạn chế một số hành vi MIME sniffing của browser, đặc biệt khi tải script/style; nó không validate JSON hay thay CSP.
+Restricts certain browser MIME sniffing behaviors, especially when loading scripts/styles; it does not validate JSON or replace CSP.
 
-**8. Vì sao cần schema validation sau JSON.parse?**
+**8. Why is schema validation needed after JSON.parse?**
 
-Parse chỉ xác nhận cú pháp. Kiểu, phạm vi, field được phép và quyền nghiệp vụ vẫn phải được kiểm tra.
+Parsing only verifies syntax. Types, ranges, allowed fields, and business permissions must still be checked.
 
-**9. Prototype pollution thường phát sinh ở bước nào?**
+**9. At which step does prototype pollution usually occur?**
 
-Thường ở bước merge/assign object không tin cậy vào object khác hoặc thư viện xử lý key đặc biệt không an toàn; JSON.parse đơn thuần không tự thay prototype chỉ vì key __proto__ xuất hiện.
+Usually when merging/assigning untrusted objects into other objects or via libraries handling special keys unsafely; `JSON.parse` alone does not mutate prototypes merely because `__proto__` appears.
 
-**10. Khi nào dùng application/problem+json?**
+**10. When should application/problem+json be used?**
 
-Khi API trả Problem Details theo RFC 9457 để mô tả lỗi HTTP bằng JSON có cấu trúc.
+When an API returns Problem Details per RFC 9457 to describe HTTP errors using structured JSON.
 
-## Ghi nhớ
+## Key Takeaways
 
-`application/json` khai báo body là JSON data, còn `Content-Type`, `Accept` và `Content-Encoding` có nhiệm vụ riêng. Dùng UTF-8, parser chuẩn, schema validation và MIME chính xác; kết hợp nosniff với CORS, CSRF, CSP, authorization và cache policy phù hợp. JSON hợp lệ vẫn là input không tin cậy cho đến khi được kiểm tra theo domain và quyền truy cập.
+`application/json` declares that a body is JSON data, while `Content-Type`, `Accept`, and `Content-Encoding` each have distinct roles. Use UTF-8, standard parsers, schema validation, and accurate MIME types; combine `nosniff` with CORS, CSRF, CSP, authorization, and appropriate cache policies. Valid JSON remains untrusted input until validated against domain rules and access permissions.
 
-## Tài liệu tham khảo
+## References
 
 - [RFC 8259: The JavaScript Object Notation (JSON) Data Interchange Format](https://www.rfc-editor.org/rfc/rfc8259.html)
 - [RFC 9110: HTTP Semantics — Content-Type and Accept](https://www.rfc-editor.org/rfc/rfc9110.html)
@@ -1024,6 +1024,6 @@ Khi API trả Problem Details theo RFC 9457 để mô tả lỗi HTTP bằng JSO
 - [Fetch Standard](https://fetch.spec.whatwg.org/)
 - [MDN: Content-Type](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Type)
 - [MDN: X-Content-Type-Options](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/X-Content-Type-Options)
-- [OWASP: Cross-Site Request Forgery Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html)
+- [OWASP: Cross-Site Request Forgery Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Request_Forgery_Prevention_Cheat_Sheet.html)
 - [OWASP: DOM based XSS Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/DOM_based_XSS_Prevention_Cheat_Sheet.html)
 - [OWASP: Prototype Pollution Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Prototype_Pollution_Prevention_Cheat_Sheet.html)

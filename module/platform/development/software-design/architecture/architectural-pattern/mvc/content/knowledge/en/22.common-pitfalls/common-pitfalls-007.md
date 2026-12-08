@@ -1,47 +1,47 @@
-# Đặt trạng thái người dùng trong đối tượng dùng chung
+# Storing User State in Shared Objects
 
-## 1. Vấn đề: trạng thái của một request bị chia sẻ cho request khác
+## 1. Problem: One Request's State Is Shared with Another Request
 
-Trong ứng dụng Model–View–Controller, Controller tiếp nhận request, gọi Service và chuẩn bị dữ liệu cho View. Với Spring MVC, Controller và Service được đăng ký như singleton bean theo mặc định trong phần lớn trường hợp. Một instance được nhiều request sử dụng đồng thời.
+In a Model–View–Controller application, the Controller receives requests, calls Services, and prepares data for the View. In Spring MVC, Controllers and Services are registered as singleton beans by default in most cases. A single instance is used concurrently by multiple requests.
 
-Điều đó phù hợp khi bean giữ dependency dùng chung và hành vi không phụ thuộc trạng thái riêng của một người dùng. Vấn đề xuất hiện khi lập trình viên đặt dữ liệu của request hoặc người dùng vào field có thể thay đổi của bean dùng chung, chẳng hạn `currentUser`, `currentOrder`, `currentForm` hoặc `selectedBook`.
+That works well when the bean holds shared dependencies and behavior that does not depend on a single user's private state. Problems arise when developers store request-specific or user-specific data in mutable fields of a shared bean, such as `currentUser`, `currentOrder`, `currentForm`, or `selectedBook`.
 
-Khi hai request chạy đồng thời, request này có thể ghi đè dữ liệu mà request kia vừa đặt. Kết quả không chỉ là lỗi hiển thị: ứng dụng có thể trả dữ liệu của người này cho người khác, cập nhật nhầm tài nguyên hoặc áp dụng quyền theo sai danh tính.
+When two requests run concurrently, one request can overwrite data that the other just set. The result is not merely a display glitch: the application can return one person's data to another, update the wrong resource, or enforce permissions under the wrong identity.
 
-Ví dụ, người dùng A mở trang hồ sơ cùng lúc người dùng B mở trang hồ sơ. Nếu Controller giữ hồ sơ hiện tại trong một field singleton, hai request có thể ghi và đọc cùng một vị trí nhớ. Đây là lỗi về vòng đời và cô lập dữ liệu, không đơn thuần là vấn đề đồng bộ thread.
+For example, user A opens their profile page at the same time user B opens theirs. If the Controller keeps the current profile in a singleton field, the two requests can write to and read from the same memory location. This is a lifecycle and data-isolation bug, not purely a thread-synchronization issue.
 
-## 2. Vì sao lỗi xảy ra trong MVC?
+## 2. Why Does This Bug Occur in MVC?
 
-HTTP xử lý request theo từng lần gọi, nhưng các bean singleton tồn tại lâu hơn request. Một bean dùng chung có thể được nhiều thread gọi cùng lúc:
+HTTP processes requests per invocation, yet singleton beans outlive individual requests. A shared bean can be called simultaneously by multiple threads:
 
 ~~~mermaid
 sequenceDiagram
-    participant A as Request người dùng A
+    participant A as User A Request
     participant C as Singleton Controller
-    participant B as Request người dùng B
-    A->>C: Gán currentUser = A
-    B->>C: Gán currentUser = B
-    A->>C: Đọc currentUser
-    C-->>A: Trả về B
-    Note over A,B: Trạng thái của hai request đã bị trộn
+    participant B as User B Request
+    A->>C: Set currentUser = A
+    B->>C: Set currentUser = B
+    A->>C: Read currentUser
+    C-->>A: Return B
+    Note over A,B: State from two requests has been mixed
 ~~~
 
-Việc này có thể xảy ra ngay cả khi mỗi request đều hợp lệ và không có lỗi trong từng dòng lệnh riêng lẻ. Lịch chạy thread quyết định request nào ghi trước, đọc sau; lỗi có thể xuất hiện không ổn định và khó tái hiện.
+This can occur even when every request is valid and there is no bug in any single line on its own. Thread scheduling determines which request writes first and reads second; the bug can appear intermittently and be hard to reproduce.
 
-Trong Spring MVC, các đối tượng sau thường cần được chú ý:
+In Spring MVC, the following objects typically warrant attention:
 
-| Đối tượng | Vòng đời thường gặp | Rủi ro khi chứa state người dùng |
+| Object | Typical Lifecycle | Risk When Holding User State |
 |---|---|---|
-| `@Controller` | Singleton | Field mutable bị nhiều request dùng chung |
-| `@Service` | Singleton | Lưu `currentUser`, form hoặc kết quả truy vấn vào field |
-| `@Repository` | Singleton | Giữ tham số truy vấn hoặc Entity hiện tại trong field |
-| `@ControllerAdvice` | Singleton | Giữ thông tin lỗi hoặc người dùng của request trước |
-| Mapper/Formatter dùng chung | Thường singleton | Giữ buffer hoặc biến tạm mutable không an toàn luồng |
-| Static field hoặc singleton tự tạo | Thường tồn tại suốt process | Chia sẻ state giữa mọi request và có thể giữa tenant |
+| `@Controller` | Singleton | Mutable fields shared across multiple requests |
+| `@Service` | Singleton | Storing `currentUser`, forms, or query results in fields |
+| `@Repository` | Singleton | Holding query parameters or current Entities in fields |
+| `@ControllerAdvice` | Singleton | Holding error details or user info from a previous request |
+| Shared Mapper/Formatter | Usually singleton | Holding non-thread-safe mutable buffers or temporary variables |
+| Static fields or custom singletons | Usually live for entire process | Sharing state across all requests and potentially across tenants |
 
-Không phải mọi field trong singleton đều nguy hiểm. Dependency bất biến, cấu hình, client dùng chung an toàn luồng và cache được thiết kế đúng có thể được chia sẻ. Rủi ro nằm ở dữ liệu thay đổi theo request hoặc người dùng.
+Not every field in a singleton is dangerous. Immutable dependencies, configuration, thread-safe shared clients, and properly designed caches can be shared. The risk lies in data that varies per request or per user.
 
-## 3. Ví dụ sai: lưu người dùng hiện tại trong Controller
+## 3. Flawed Example: Storing the Current User in a Controller
 
 ~~~java
 @Controller
@@ -49,7 +49,7 @@ Không phải mọi field trong singleton đều nguy hiểm. Dependency bất b
 public class ProfileController {
     private final ProfileService profileService;
 
-    // Sai: field này được mọi request dùng chung.
+    // Wrong: this field is shared by every request.
     private Profile currentProfile;
 
     public ProfileController(ProfileService profileService) {
@@ -66,13 +66,13 @@ public class ProfileController {
 }
 ~~~
 
-Controller mặc định là singleton. Nếu request A gán `currentProfile` rồi request B ghi đè trước khi A đưa dữ liệu vào Model, A có thể nhận hồ sơ của B. Cũng có thể request A render đúng nhưng một request tiếp theo thay đổi field trong lúc A đang dùng đối tượng đó.
+Controllers are singletons by default. If request A sets `currentProfile` and request B overwrites it before A puts it into `Model`, A can receive B's profile. Request A might also render properly while a subsequent request mutates the field while A is still using that object.
 
-Thêm `synchronized` quanh phương thức không phải cách sửa tốt. Nó có thể làm các request phải chờ nhau, giảm throughput, nhưng vẫn giữ kiến trúc phụ thuộc vào một biến trạng thái dùng chung. Nếu một object được giữ trong field và được trả ra View hoặc dùng sau khi lock kết thúc, vấn đề còn có thể tiếp tục.
+Adding `synchronized` around the method is not a good fix. It forces requests to wait on one another, reducing throughput while keeping the architecture dependent on a shared state variable. If an object held in a field is returned to the View or used after the lock releases, the problem can still persist.
 
-## 4. Cách đúng: dùng biến cục bộ theo request
+## 4. Right Approach: Using Request-Local Variables
 
-Nếu dữ liệu chỉ cần trong một lần xử lý, hãy giữ nó trong biến cục bộ của phương thức:
+If data is only needed during a single invocation, keep it in local variables inside the method:
 
 ~~~java
 @Controller
@@ -94,15 +94,15 @@ public class ProfileController {
 }
 ~~~
 
-Mỗi lần gọi `show` có stack frame và biến cục bộ riêng. Request A và B không ghi đè biến `profile` của nhau. Controller vẫn là singleton nhưng không giữ dữ liệu riêng của request sau khi phương thức kết thúc.
+Each call to `show` has its own stack frame and local variables. Requests A and B cannot overwrite each other's `profile` variable. The Controller remains a singleton without holding request-specific data after the method returns.
 
-Biến cục bộ không tự bảo đảm đối tượng được tham chiếu là bất biến hoặc an toàn luồng. Nếu Service trả về một object mutable được chia sẻ toàn cục, việc thay đổi object đó vẫn có thể ảnh hưởng request khác. Hãy phân biệt vòng đời biến tham chiếu với vòng đời và quyền sở hữu của object mà nó trỏ tới.
+Local variables do not automatically guarantee that the referenced object is immutable or thread-safe. If a Service returns a globally shared mutable object, mutating that object can still affect other requests. Distinguish the lifetime of a reference variable from the lifetime and ownership of the object it points to.
 
-## 5. Giữ Service stateless
+## 5. Keeping Services Stateless
 
-Service singleton nên giữ dependency và cấu hình dùng chung; dữ liệu thay đổi theo request nên được truyền qua tham số và biến cục bộ.
+Singleton Services should hold shared dependencies and configuration; request-varying data should be passed via parameters and held in local variables.
 
-Ví dụ không nên làm:
+Example to avoid:
 
 ~~~java
 @Service
@@ -113,12 +113,12 @@ public class CheckoutService {
     public void checkout(UserId userId) {
         this.currentUserId = userId;
         this.currentCart = loadCart(userId);
-        // Xử lý tiếp dựa trên các field dùng chung...
+        // Continues processing using shared fields...
     }
 }
 ~~~
 
-Thiết kế stateless:
+Stateless design:
 
 ~~~java
 @Service
@@ -144,15 +144,15 @@ public class CheckoutService {
 }
 ~~~
 
-`userId` được truyền vào use case; `cart` và `order` là biến cục bộ. Service không ghi danh tính hoặc giỏ hàng hiện tại vào field. Nếu cần xác định người gọi, application boundary lấy danh tính đã xác thực rồi truyền vào use case dưới dạng `Actor` hoặc `UserId`.
+`userId` is passed into the use case; `cart` and `order` are local variables. The Service does not store the current identity or cart in fields. When the caller needs to be identified, the application boundary extracts the authenticated identity and passes it into the use case as `Actor` or `UserId`.
 
-Stateless không có nghĩa Service không được dùng database, cache hoặc client dùng chung. Nó có nghĩa một lần gọi không dựa vào field mutable chứa dữ liệu riêng của lần gọi khác.
+Stateless does not mean a Service cannot use databases, caches, or shared clients. It means one invocation does not rely on mutable fields containing another invocation's private data.
 
-## 6. Truyền danh tính đã xác thực qua application boundary
+## 6. Passing the Authenticated Identity Across the Application Boundary
 
-Đừng lưu người dùng hiện tại bằng cách tự gán vào field singleton. Trong ứng dụng web, danh tính nên đến từ cơ chế xác thực được cấu hình, sau đó được truyền rõ ràng vào use case.
+Do not track the current user by assigning them to a singleton field. In web applications, identity should come from the configured authentication mechanism and then be passed explicitly into use cases.
 
-Ví dụ một đối tượng mô tả người thực hiện:
+Example object describing the actor:
 
 ~~~java
 public record Actor(UserId userId, TenantId tenantId) {}
@@ -163,7 +163,7 @@ public record UpdateProfileCommand(
 ) {}
 ~~~
 
-Controller có thể lấy principal từ Spring Security rồi chuyển thành `Actor` qua một thành phần chuyên trách:
+The Controller can obtain the principal from Spring Security and convert it into an `Actor` through a dedicated component:
 
 ~~~java
 @Controller
@@ -194,27 +194,27 @@ public class ProfileController {
 }
 ~~~
 
-`CurrentActor` là abstraction của ứng dụng để lấy danh tính từ security context hiện tại. Cách triển khai có thể dùng `Authentication`/`Principal` hoặc `SecurityContextHolder`; Controller không nhận `userId` từ hidden field hay request body làm nguồn xác thực.
+`CurrentActor` is an application abstraction that extracts identity from the current security context. Implementations can use `Authentication`/`Principal` or `SecurityContextHolder`; the Controller does not take `userId` from hidden fields or request bodies as an authoritative source.
 
-Việc truyền `Actor` tường minh giúp Service dễ unit test và làm rõ use case đang thực hiện thay mặt ai. Service vẫn phải kiểm tra quyền và ownership; việc có `Actor` không tự động chứng minh người đó được phép thao tác.
+Passing `Actor` explicitly makes Services easy to unit test and clarifies on whose behalf a use case executes. The Service must still verify permissions and ownership; having an `Actor` does not automatically prove that person is permitted to perform the operation.
 
-## 7. Chọn scope đúng với vòng đời dữ liệu
+## 7. Choosing the Right Scope for Data Lifetimes
 
-Nếu dữ liệu cần tồn tại lâu hơn một phương thức, hãy chọn nơi lưu dựa trên vòng đời thực tế:
+If data needs to outlive a single method, choose storage based on its actual lifecycle:
 
-| Nhu cầu | Nơi lưu phù hợp | Ví dụ |
+| Need | Appropriate Storage | Example |
 |---|---|---|
-| Chỉ dùng trong một lần gọi | Biến cục bộ hoặc tham số | Form đã binding, kết quả truy vấn |
-| Dùng trong một HTTP request | Request attribute hoặc request-scoped bean | Correlation ID, dữ liệu phụ trợ cho request |
-| Qua nhiều request trong cùng phiên | Session attribute hoặc session-scoped bean | Wizard ngắn, lựa chọn giao diện |
-| Tồn tại lâu, cần tiếp tục sau đăng xuất hoặc trên thiết bị khác | Database draft hoặc kho lưu trữ phù hợp | Hồ sơ đang nhập, đơn hàng nháp |
-| Dùng chung cho nhiều request | Bean singleton stateless, immutable config hoặc cache có thiết kế an toàn | Service, formatter immutable, HTTP client an toàn luồng |
+| Used only within one call | Local variables or parameters | Bound form, query results |
+| Used across a single HTTP request | Request attribute or request-scoped bean | Correlation ID, auxiliary request data |
+| Across multiple requests in one session | Session attribute or session-scoped bean | Short wizard, UI preferences |
+| Long-lived, must survive logout or switch devices | Database draft or suitable persistent store | In-progress profile, draft order |
+| Shared across many requests | Stateless singleton bean, immutable config, or safely designed cache | Services, immutable formatters, thread-safe HTTP clients |
 
-Đừng chọn session chỉ vì muốn tránh singleton field. Session có vòng đời dài hơn request và thường chứa dữ liệu riêng của một phiên trình duyệt; cần có chính sách hết hạn, phân quyền và xử lý nhiều tab.
+Do not pick session storage merely to avoid singleton fields. Sessions outlive requests and normally hold state private to a browser session; expiration policies, authorization, and multi-tab handling must be considered.
 
-### Request-scoped bean
+### Request-Scoped Beans
 
-Spring hỗ trợ `@RequestScope` cho đối tượng sống trong phạm vi một HTTP request:
+Spring supports `@RequestScope` for objects living for the duration of a single HTTP request:
 
 ~~~java
 import org.springframework.stereotype.Component;
@@ -235,13 +235,13 @@ public class RequestContext {
 }
 ~~~
 
-Request-scoped bean hữu ích khi nhiều thành phần trong cùng request cần truy cập cùng context. Khi inject vào singleton bean, Spring thường cần scoped proxy hoặc `ObjectProvider` để phân giải instance theo request; không tự giữ một instance request cụ thể trong field sau khi request kết thúc.
+Request-scoped beans are helpful when multiple components within the same request need access to the same context. When injected into singleton beans, Spring typically needs a scoped proxy or `ObjectProvider` to resolve the per-request instance; never store a concrete request instance in a field beyond the end of the request.
 
-Không dùng request scope để lưu trạng thái cần tồn tại qua nhiều request. Khi request hoàn tất, dữ liệu của scope này không còn là nơi lưu trữ tiến trình.
+Do not use request scope to store state that needs to span multiple requests. Once the request finishes, data in this scope is no longer available as progress storage.
 
-### Session-scoped bean
+### Session-Scoped Beans
 
-Với dữ liệu thật sự thuộc phiên người dùng, có thể dùng `@SessionScope` hoặc cơ chế session attribute. Ví dụ trạng thái wizard nhỏ:
+For data genuinely belonging to a user session, `@SessionScope` or session attributes can be used. Example of small wizard state:
 
 ~~~java
 import org.springframework.stereotype.Component;
@@ -266,13 +266,13 @@ public class RegistrationWizardState {
 }
 ~~~
 
-Đối tượng này chỉ phù hợp với trạng thái tạm thời của wizard. Không đặt Entity dùng chung, connection, transaction hoặc dữ liệu nhạy cảm không cần thiết vào session. Khi hoàn tất hoặc hủy wizard, xóa state theo cơ chế phù hợp; không chờ session timeout mới dọn.
+This object is suitable only for temporary wizard state. Never store shared Entities, connections, transactions, or unnecessary sensitive data in the session. When the wizard completes or is cancelled, clear the state appropriately rather than waiting for session timeout to clean it up.
 
-**Session scope không đồng nghĩa với thread safety.** Một người dùng có thể mở nhiều tab hoặc gửi nhiều request đồng thời trong cùng session. Nếu hai request cùng cập nhật `RegistrationWizardState`, chúng vẫn có thể ghi đè nhau. Dùng flow ID riêng cho từng wizard, cập nhật state bất biến theo phiên bản hoặc cơ chế đồng bộ phù hợp.
+**Session scope does not equal thread safety.** A user can open multiple tabs or send concurrent requests within the same session. If two requests update `RegistrationWizardState` at the same time, they can still overwrite each other. Use separate flow IDs per wizard, immutable versioned state updates, or appropriate synchronization.
 
-## 8. Không dùng static field hoặc singleton tự tạo để giữ người dùng
+## 8. Do Not Use Static Fields or Custom Singletons to Hold Users
 
-Đổi field thành `static` không sửa lỗi; nó làm phạm vi chia sẻ rộng hơn. Mọi instance của class trong cùng class loader nhìn thấy cùng giá trị static.
+Changing a field to `static` does not fix the bug; it widens the sharing scope. Every instance of the class in the same class loader sees the same static value.
 
 ~~~java
 public class CurrentUserHolder {
@@ -280,15 +280,15 @@ public class CurrentUserHolder {
 }
 ~~~
 
-Cách này khiến request của các người dùng có thể ghi đè cùng một biến, và còn làm test phụ thuộc thứ tự chạy nếu không reset đúng cách. Tương tự, một singleton tự tạo qua `getInstance()` cũng có thể giữ trạng thái dùng chung ngoài phạm vi cần thiết.
+This allows requests from different users to overwrite the same variable, and also makes tests order-dependent unless reset carefully. Likewise, a custom singleton via `getInstance()` can retain shared state beyond its intended scope.
 
-Static constant bất biến như `static final int DEFAULT_PAGE_SIZE = 20` không có cùng rủi ro. Vấn đề là dữ liệu mutable thay đổi theo request, người dùng hoặc tenant.
+Immutable static constants such as `static final int DEFAULT_PAGE_SIZE = 20` do not carry the same risk. The problem is mutable data that varies per request, user, or tenant.
 
-## 9. ThreadLocal không phải kho lưu trạng thái người dùng tùy tiện
+## 9. ThreadLocal Is Not an Arbitrary User State Store
 
-`ThreadLocal` tạo một giá trị riêng cho từng thread, vì vậy đôi khi được dùng để giữ correlation ID hoặc context trong quá trình xử lý đồng bộ. Tuy nhiên, servlet container thường tái sử dụng thread cho nhiều request. Nếu không xóa giá trị, request sau có thể đọc dữ liệu của request trước trên cùng thread.
+`ThreadLocal` creates a separate value per thread, so it is sometimes used to hold correlation IDs or context during synchronous processing. However, servlet containers reuse threads across many requests. If the value is not cleared, a subsequent request can read the previous request's data on that same thread.
 
-Ví dụ cleanup thủ công phải nằm trong `finally`:
+Example manual cleanup that must reside in `finally`:
 
 ~~~java
 private static final ThreadLocal<String> REQUEST_ID = new ThreadLocal<>();
@@ -303,15 +303,15 @@ public void handle(String requestId) {
 }
 ~~~
 
-Đây chỉ là ví dụ minh họa. Trong ứng dụng Spring Security, không tự tạo một `ThreadLocal<User>` song song với security context. Spring Security đã quản lý `SecurityContext` theo strategy được cấu hình và filter chain có trách nhiệm xóa context sau request.
+This is strictly an illustrative example. In Spring Security applications, never create a parallel `ThreadLocal<User>` alongside the security context. Spring Security already manages `SecurityContext` according to the configured strategy, and the filter chain is responsible for clearing the context after the request.
 
-ThreadLocal cũng không tự truyền sang thread khác. Khi dùng `@Async`, executor hoặc reactive pipeline, không giả định context của request tự có mặt trong tác vụ nền. Hãy truyền dữ liệu cần thiết một cách tường minh hoặc dùng cơ chế context propagation được framework hỗ trợ.
+`ThreadLocal` also does not automatically propagate to other threads. When using `@Async`, executors, or reactive pipelines, do not assume request context is automatically present in background tasks. Pass needed data explicitly or use framework-supported context propagation mechanisms.
 
-## 10. Không giữ trạng thái người dùng trong View Model dùng chung
+## 10. Do Not Store User State in Shared View Models
 
-View Model hoặc DTO được tạo để hiển thị dữ liệu cho một request nên thường được tạo mới cho request đó. Không tái sử dụng một object mutable toàn cục rồi cập nhật thuộc tính theo người dùng hiện tại.
+A View Model or DTO created to display data for a request should normally be instantiated fresh for that request. Do not reuse a global mutable object and update its properties for the current user.
 
-Ví dụ sai:
+Flawed example:
 
 ~~~java
 @Component
@@ -326,7 +326,7 @@ public class SharedProfileViewModel {
 }
 ~~~
 
-Nếu bean trên là singleton, hai request có thể quan sát giá trị bị trộn. Thay vào đó, tạo một record/DTO mới cho từng response:
+If the bean above is a singleton, two requests can observe mixed values. Instead, create a new record/DTO for each response:
 
 ~~~java
 public record ProfileView(
@@ -341,23 +341,23 @@ public ProfileView toView(Profile profile) {
 }
 ~~~
 
-Record giúp giới hạn việc thay đổi sau khi tạo. Nếu các trường bên trong chứa collection hoặc object mutable, cần sao chép hoặc cung cấp cấu trúc bất biến phù hợp; `record` chỉ làm reference final, không tự làm mọi object lồng bên trong immutable.
+Records restrict mutation after creation. If internal fields hold collections or mutable objects, copy them or provide appropriate immutable structures; `record` only makes references `final`, not every nested object immutable.
 
-## 11. Cẩn trọng với cache dữ liệu theo người dùng và tenant
+## 11. Be Careful When Caching Per-User and Per-Tenant Data
 
-Cache dùng chung có thể an toàn nếu key và chính sách dữ liệu được thiết kế đúng. Lỗi thường gặp là cache response cá nhân chỉ theo resource ID:
+Shared caches can be safe if keys and data policies are designed properly. A common mistake is caching personalized responses solely by resource ID:
 
 ~~~java
 @Cacheable(cacheNames = "profileViews", key = "#p0")
 public ProfileView profileView(ProfileId profileId, Actor actor) {
-    // Kết quả có thể phụ thuộc quyền và tenant của actor.
+    // Result may depend on actor permissions and tenant.
     return buildProfileView(profileId, actor);
 }
 ~~~
 
-Với `@Cacheable` không chỉ định `key` hay `keyGenerator`, Spring Cache mặc định tạo key từ toàn bộ tham số phương thức (một tham số thì dùng chính tham số đó; nhiều tham số thì dùng khóa tổng hợp). Lỗi trong ví dụ xảy ra vì key tùy chỉnh chỉ dùng tham số đầu tiên (`#p0`, tức `profileId`), trong khi kết quả lại phụ thuộc `actor`. Người dùng đầu tiên có thể làm cache lưu kết quả được cá nhân hóa; request sau có thể nhận nhầm kết quả đó. Cách sửa là xác định rõ dữ liệu nào thực sự phụ thuộc actor, xây key chứa đủ phạm vi bảo mật hoặc không cache response đã cá nhân hóa. Không dựa vào việc key mặc định có chứa một object actor để thay thế kiểm tra quyền; phải bảo đảm mọi thuộc tính ảnh hưởng đến kết quả đều có trong key và policy vẫn được áp dụng ở mỗi request.
+With `@Cacheable` when neither `key` nor `keyGenerator` is specified, Spring Cache defaults to building a key from all method parameters (for a single parameter, that parameter itself; for multiple parameters, a composite key). The bug in the example happens because the custom key uses only the first parameter (`#p0`, i.e., `profileId`), even though the result depends on `actor`. The first user can cause the cache to store a personalized result; a later request can erroneously receive that cached result. The fix is to identify which data truly depends on the actor, build keys containing sufficient security scope, or avoid caching personalized responses. Do not rely on the default key containing an actor object as a substitute for permission checks; ensure every attribute affecting the output is in the key and policies are still enforced on every request.
 
-Ví dụ cache dữ liệu công khai theo ID:
+Example caching public data by ID:
 
 ~~~java
 @Cacheable(cacheNames = "publicBooks", key = "#bookId")
@@ -366,13 +366,13 @@ public PublicBookView publicBook(BookId bookId) {
 }
 ~~~
 
-Cache public có thể dùng chung nếu nội dung thật sự giống nhau với mọi người và không chứa dữ liệu riêng. Với dữ liệu tenant, key cần có tenant ID. Với kết quả phụ thuộc user hoặc quyền, cần tính cả user/permission context thích hợp hoặc cache dữ liệu nền rồi áp dụng authorization ở mỗi request.
+Public caches can be shared if content is genuinely identical for everyone and contains no private data. For tenant data, keys must include the tenant ID. For results depending on user or permissions, include appropriate user/permission context or cache underlying data and enforce authorization on each request.
 
-Cache key không thay thế kiểm tra quyền. Dù key có tenant ID, Service vẫn phải xác minh actor được phép truy cập tài nguyên.
+Cache keys do not replace authorization checks. Even if a key includes the tenant ID, the Service must still verify the actor is permitted to access the resource.
 
-## 12. Tác vụ bất đồng bộ không được dựa vào field request
+## 12. Asynchronous Tasks Must Not Rely on Request Fields
 
-Request có thể kết thúc trong khi tác vụ nền vẫn chạy. Không lưu người dùng hiện tại vào field singleton rồi để task đọc field đó sau:
+A request can finish while a background task is still running. Never store the current user in a singleton field and let the task read that field later:
 
 ~~~java
 @Service
@@ -386,9 +386,9 @@ public class ExportService {
 }
 ~~~
 
-Nếu request B ghi đè `currentUserId` trước khi task A đọc, task A có thể export dữ liệu của B.
+If request B overwrites `currentUserId` before task A reads it, task A can export B's data.
 
-Truyền dữ liệu cần thiết vào closure hoặc command bất biến:
+Pass required data into a closure or immutable command:
 
 ~~~java
 public void startExport(UserId userId, ExportId exportId) {
@@ -397,15 +397,15 @@ public void startExport(UserId userId, ExportId exportId) {
 }
 ~~~
 
-Tác vụ nền nên dùng danh tính và quyền đã được xác định rõ tại thời điểm tạo job, hoặc xác thực lại theo policy khi thực thi nếu yêu cầu nghiệp vụ đòi hỏi quyền hiện tại. Không truyền `HttpServletRequest`, session object hoặc một request-scoped bean vào task chạy lâu.
+Background tasks should use the identity and permissions clearly established when the job was created, or re-verify permissions against policy at execution time if business requirements demand current permissions. Never pass `HttpServletRequest`, session objects, or request-scoped beans into long-running tasks.
 
-Nếu tác vụ cần `SecurityContext`, dùng cơ chế truyền context được hỗ trợ như `DelegatingSecurityContextExecutor` khi phù hợp, hoặc truyền Actor/ID tường minh. Chỉ truyền các thuộc tính cần thiết; không sao chép toàn bộ session hoặc request vào job.
+If a task needs `SecurityContext`, use supported context propagation such as `DelegatingSecurityContextExecutor` when appropriate, or pass `Actor`/ID explicitly. Pass only needed attributes; do not copy entire sessions or requests into jobs.
 
-## 13. Bảo vệ dữ liệu đa người dùng và đa tenant
+## 13. Protecting Multi-User and Multi-Tenant Data
 
-Ranh giới dữ liệu không chỉ là mỗi người dùng có một field riêng. Mọi truy vấn và thao tác cần xác định phạm vi truy cập theo danh tính đã xác thực.
+Data boundaries are not just about giving each user a separate field. Every query and operation must scope access according to the authenticated identity.
 
-Ví dụ Service nhận actor và Repository giới hạn truy vấn theo tenant:
+Example Service accepting `Actor` and Repository scoping queries by tenant:
 
 ~~~java
 public ProfileView getProfile(Actor actor, UserId targetUserId) {
@@ -418,70 +418,70 @@ public ProfileView getProfile(Actor actor, UserId targetUserId) {
 }
 ~~~
 
-Việc giới hạn truy vấn theo tenant giảm nguy cơ vô tình tải dữ liệu ngoài phạm vi. Policy vẫn cần kiểm tra quyền cụ thể như chủ sở hữu, vai trò quản lý hoặc quan hệ được phép. Không lấy `tenantId` từ form làm nguồn có thẩm quyền; actor cần đến từ security context hoặc một cơ chế xác thực tin cậy.
+Scoping queries by tenant reduces the risk of accidentally loading out-of-scope data. Policies must still check specific permissions such as owner, manager role, or allowed relationship. Do not take `tenantId` from a form as an authoritative source; `actor` must come from the security context or a trusted authentication mechanism.
 
-Đừng dùng một field `currentTenant` trong singleton để tránh phải truyền tenant ID. Hãy truyền phạm vi rõ ràng qua tham số hoặc một abstraction request-scoped được quản lý đúng vòng đời.
+Do not use a `currentTenant` field in a singleton to avoid passing the tenant ID. Pass scope explicitly via parameters or a properly lifecycle-managed request-scoped abstraction.
 
-## 14. Kiểm thử lỗi chia sẻ state
+## 14. Testing for Shared State Bugs
 
-Test tuần tự có thể không phát hiện race condition. Cần kiểm tra cả hai loại tình huống:
+Sequential tests may miss race conditions. Both categories of scenarios should be tested:
 
-1. **Cô lập giữa các request tuần tự:** request A kết thúc, request B bắt đầu; response B không chứa dữ liệu còn sót từ A.
-2. **Cô lập giữa các request đồng thời:** hai request chạy chồng lấn; mỗi response chỉ chứa dữ liệu của đúng người dùng.
+1. **Isolation across sequential requests:** request A finishes, request B starts; response B contains no leftover data from A.
+2. **Isolation across concurrent requests:** two requests overlap in execution; each response contains only the corresponding user's data.
 
-Ma trận kiểm thử gợi ý:
+Suggested test matrix:
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | What to Verify |
 |---|---|
-| A xem hồ sơ rồi B xem hồ sơ | Mỗi response có đúng hồ sơ tương ứng |
-| A và B gọi endpoint đồng thời | Không có dữ liệu chéo giữa hai response |
-| Hai request cùng session cập nhật wizard | Xung đột được xử lý theo flow ID/version hoặc policy đã chọn |
-| Request A phát sinh exception | Request B không nhận state hoặc lỗi còn sót từ A |
-| Tác vụ export A và B chạy đồng thời | Mỗi job dùng đúng Actor/UserId đã truyền khi tạo job |
-| Cache được truy cập bởi hai tenant | Không trả view hoặc dữ liệu của tenant khác |
-| Request dùng lại thread trong pool | ThreadLocal đã được remove trước request tiếp theo |
+| A views profile, then B views profile | Each response has the respective profile |
+| A and B call the endpoint concurrently | No cross-contamination between the two responses |
+| Two requests in the same session update a wizard | Conflicts handled by flow ID/version or chosen policy |
+| Request A throws an exception | Request B receives no leftover state or error from A |
+| Export jobs A and B run concurrently | Each job uses the exact `Actor`/`UserId` passed at job creation |
+| Cache accessed by two tenants | Does not return views or data from the other tenant |
+| Request reuses a thread from the pool | `ThreadLocal` was removed before the next request |
 
-### Test phát hiện state singleton bị ghi đè
+### Testing to Catch Overwritten Singleton State
 
-Có thể tạo test điều khiển thứ tự thực thi bằng `CountDownLatch` hoặc `CyclicBarrier`, thay vì dựa vào việc gửi nhiều request ngẫu nhiên. Một fake Service có thể tạm dừng request A sau khi Controller bắt đầu xử lý, cho request B chạy qua, rồi tiếp tục A. Nếu Controller dùng field `currentProfile`, test sẽ phát hiện response A có thể nhận dữ liệu B.
+You can write tests controlling execution order via `CountDownLatch` or `CyclicBarrier` instead of relying on random concurrent requests. A fake Service can pause request A after the Controller starts processing, let request B run through, and then resume A. If the Controller uses a `currentProfile` field, the test will catch request A receiving B's data.
 
-Với endpoint web, dùng MockMvc hoặc HTTP integration test với hai principal khác nhau. Xác minh response body/model, không chỉ status code. Đồng thời kiểm tra Service được gọi với đúng actor và ID.
+For web endpoints, use MockMvc or HTTP integration tests with two distinct principals. Assert on the response body/model, not just the status code. Also verify the Service is called with the proper actor and ID.
 
-Để test ổn định, điều khiển interleaving bằng latch/barrier và timeout hữu hạn; tránh `Thread.sleep()` để hy vọng hai thread đụng nhau. Chạy test lặp lại có thể bổ sung độ tin cậy nhưng không thay thế việc điều khiển thứ tự.
+For stable tests, control interleaving with latches/barriers and bounded timeouts; avoid `Thread.sleep()` hoping two threads collide. Running tests repeatedly can add confidence, yet does not substitute for deterministic ordering control.
 
-## 15. Checklist khi review Controller và Service
+## 15. Checklist When Reviewing Controllers and Services
 
-Trước khi đưa một bean vào dùng chung, hãy hỏi:
+Before placing a bean into shared use, ask:
 
-- Bean có scope singleton hoặc được giữ trong static field không?
-- Field nào thay đổi sau khi bean được tạo?
-- Giá trị đó có phụ thuộc request, user, tenant hoặc màn hình không?
-- Có thể chuyển field thành tham số hoặc biến cục bộ không?
-- Object được trả về có mutable và được chia sẻ với nơi khác không?
-- Nếu cần request/session scope, vòng đời và cleanup đã rõ chưa?
-- Hai request đồng thời trong cùng session có thể cập nhật cùng state không?
-- Cache key có bao gồm mọi phạm vi bảo mật ảnh hưởng đến kết quả không?
-- Tác vụ nền có nhận dữ liệu cần thiết qua command riêng không?
-- Có test tuần tự và test đồng thời cho hai danh tính khác nhau không?
+- Is the bean singleton-scoped or held in a static field?
+- Which fields change after the bean is constructed?
+- Do those values depend on request, user, tenant, or screen?
+- Can the field be converted into a parameter or local variable?
+- Is the returned object mutable and shared elsewhere?
+- If request/session scope is needed, are lifecycle and cleanup clear?
+- Can two concurrent requests in the same session update the same state?
+- Do cache keys include every security scope affecting the result?
+- Do background tasks receive needed data via dedicated commands?
+- Are there both sequential and concurrent tests using two distinct identities?
 
-Quy tắc thực hành hữu ích: singleton giữ dependency và cấu hình bất biến; request giữ dữ liệu request; session giữ state phiên có chủ đích; database giữ tiến trình cần tồn tại lâu; cache chỉ giữ dữ liệu dùng chung theo key và policy rõ ràng.
+A practical rule of thumb: singletons hold immutable dependencies and configuration; requests hold request data; sessions hold intentional session state; databases hold long-lived progress; caches hold only shared data under explicit keys and policies.
 
-## 16. Những sai lầm thường gặp
+## 16. Common Pitfalls
 
-- **Lưu `currentUser` trong field Controller:** request khác có thể ghi đè và gây rò dữ liệu.
-- **Lưu form hoặc Entity hiện tại trong Service singleton:** dữ liệu của các lần gọi có thể bị trộn.
-- **Chuyển field thành static:** mở rộng phạm vi chia sẻ ra toàn process.
-- **Thêm `synchronized` để chữa singleton state:** che triệu chứng, gây tuần tự hóa request và không sửa sai vòng đời.
-- **Dùng session cho mọi dữ liệu người dùng:** làm state tồn tại quá lâu và phát sinh xung đột giữa nhiều tab.
-- **Cho rằng `@SessionScope` tự thread-safe:** nhiều request cùng session vẫn có thể chạy đồng thời.
-- **Dùng ThreadLocal mà không remove:** thread pool có thể mang state của request trước sang request sau.
-- **Truyền request/session object vào tác vụ nền:** tác vụ có thể chạy sau khi scope đã kết thúc.
-- **Cache view cá nhân chỉ theo resource ID:** có thể trả dữ liệu của user hoặc tenant khác.
-- **Dùng record nhưng giữ collection mutable bên trong:** state vẫn có thể bị thay đổi gián tiếp.
-- **Chỉ test từng request riêng lẻ:** không phát hiện interleaving hoặc dữ liệu tồn dư giữa các request.
+- **Storing `currentUser` in a Controller field:** another request can overwrite it and cause data leakage.
+- **Storing current forms or Entities in a singleton Service:** data from separate calls gets mixed.
+- **Making the field static:** widens the sharing scope across the entire process.
+- **Adding `synchronized` to patch singleton state:** masks the symptom, serializes requests, and fails to fix the broken lifecycle.
+- **Using session for all user data:** keeps state alive too long and causes multi-tab conflicts.
+- **Assuming `@SessionScope` is automatically thread-safe:** multiple requests in the same session can still run concurrently.
+- **Using `ThreadLocal` without `remove()`:** thread pools can carry state from one request to the next.
+- **Passing request/session objects into background tasks:** tasks may execute after the scope ends.
+- **Caching personal views solely by resource ID:** can return data belonging to another user or tenant.
+- **Using `record` while holding mutable collections inside:** state can still be mutated indirectly.
+- **Testing only single requests in isolation:** misses interleaving or leftover state across requests.
 
-## 17. Kết luận
+## 17. Conclusion
 
-Đặt trạng thái người dùng trong đối tượng dùng chung là lỗi thiết kế nghiêm trọng trong MVC vì Controller, Service, Repository và nhiều thành phần Spring thường là singleton được nhiều request sử dụng đồng thời. Field mutable chứa user, form, Entity hoặc tenant có thể bị ghi đè, làm request nhận nhầm dữ liệu và gây rò rỉ giữa người dùng.
+Storing user state in shared objects is a serious design mistake in MVC because Controllers, Services, Repositories, and many Spring components are singletons shared concurrently across requests. Mutable fields holding users, forms, Entities, or tenants can be overwritten, causing requests to receive the wrong data and causing cross-user leaks.
 
-Hãy giữ dữ liệu của một lần gọi trong biến cục bộ, truyền Actor/UserId qua application boundary, dùng request scope hoặc session scope đúng vòng đời, và lưu tiến trình dài hạn ở nơi lưu trữ phù hợp. Với cache và tác vụ nền, xác định rõ phạm vi dữ liệu và truyền context cần thiết một cách tường minh. Kiểm thử hai người dùng tuần tự lẫn đồng thời để xác nhận mỗi request chỉ nhìn thấy dữ liệu mà nó được phép truy cập.
+Keep per-invocation data in local variables, pass `Actor`/`UserId` across the application boundary, use request or session scope strictly matching data lifetimes, and store long-running progress in persistent storage. For caches and background tasks, explicitly define data scope and pass needed context directly. Test both sequential and concurrent scenarios with two users to verify each request sees only the data it is authorized to access.

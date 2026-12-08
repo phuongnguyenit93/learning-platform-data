@@ -1,16 +1,16 @@
-# Balance ownership: bảo vệ quyền sở hữu số dư
+# Balance ownership: protecting balance ownership
 
-## 1. Vì sao quyền sở hữu số dư là một quy tắc tiền tệ?
+## 1. Why is balance ownership a monetary rule?
 
-Trong chương **Monetary Rules**, *balance ownership* trả lời câu hỏi: **số dư này thuộc về chủ thể nào, và ai được phép làm số tiền khả dụng của chủ thể đó thay đổi?** Đây là một business invariant, tức điều kiện hệ thống phải duy trì qua mọi luồng nghiệp vụ, kể cả khi người dùng sửa request, bỏ qua giao diện, gọi lại API hoặc gửi nhiều yêu cầu đồng thời.
+In the **Monetary Rules** chapter, *balance ownership* answers the question: **whom does this balance belong to, and who is permitted to change that principal's available funds?** This is a business invariant, meaning a condition the system must uphold across all business flows, even when users tamper with requests, bypass the UI, replay APIs, or send multiple concurrent requests.
 
-Một API có thể yêu cầu đăng nhập, xác thực chữ ký và kiểm tra số tiền dương nhưng vẫn sai nghiêm trọng nếu cho phép người gọi trừ tiền của người khác. Một ví điện tử có thể tính toán chính xác đến từng đơn vị tiền nhỏ nhất nhưng vẫn mất an toàn nếu endpoint hoàn tiền chuyển tiền về tài khoản do người gọi tùy chọn.
+An API can require authentication, verify signatures, and check for positive amounts and still be critically flawed if it lets the caller debit someone else's money. An e-wallet can calculate down to the smallest currency unit accurately and still be insecure if the refund endpoint transfers funds to an account chosen arbitrarily by the caller.
 
-Ví dụ, người dùng An sở hữu ví `wallet-an`, Bình sở hữu `wallet-binh`. An gửi:
+For example, user An owns wallet `wallet-an` and Binh owns `wallet-binh`. An sends:
 
 ~~~http
 POST /wallet-transfers
-Authorization: Bearer <token-cua-an>
+Authorization: Bearer <an-token>
 Idempotency-Key: transfer-2026-001
 Content-Type: application/json
 
@@ -22,23 +22,23 @@ Content-Type: application/json
 }
 ~~~
 
-`300000` ở đây là 300.000 VND vì mô hình ví dụ dùng đơn vị nguyên đồng cho VND. Không được suy rộng cách biểu diễn này sang mọi loại tiền.
+`300000` here represents 300,000 VND because the example model uses whole-dong minor units for VND. Do not generalize this representation to every currency.
 
-Nếu backend chỉ kiểm tra `wallet-binh` tồn tại và có đủ tiền, việc chuyển tiền vẫn có thể thành công về mặt kỹ thuật. Lỗi nằm ở quyền thao tác trên đối tượng số dư: An chưa được phép ghi nợ ví nguồn.
+If the backend only checks that `wallet-binh` exists and has sufficient funds, the transfer can still succeed technically. The flaw lies in the permission to act on the balance object: An is not authorized to debit the source wallet.
 
-Bài học này thuộc phạm vi bảo mật logic nghiệp vụ: thiết kế invariant, quyền theo đối tượng, trạng thái tài khoản, transaction, idempotency và kiểm thử các cách lách quy trình. Mục tiêu là ngăn hệ thống thực hiện một biến động tiền đúng định dạng nhưng sai quyền hoặc sai căn cứ nghiệp vụ.
+This lesson falls within business logic security: designing invariants, object-level authorization, account states, transactions, idempotency, and testing workflow bypasses. The goal is to prevent the system from executing a well-formed monetary movement that has the wrong authority or an invalid business basis.
 
-## 2. Phân biệt chủ sở hữu, người thao tác và nguồn phát sinh quyền
+## 2. Distinguishing the owner, the actor, and the source of authority
 
-### 2.1. Chủ sở hữu số dư
+### 2.1. Balance owner
 
-Chủ sở hữu là người hoặc tổ chức được hệ thống nghiệp vụ ghi nhận quyền lợi đối với số dư. Trong mô hình đơn giản, mỗi tài khoản có một chủ thể sở hữu được xác định rõ:
+The owner is the person or organization recorded by the business system as holding rights over the balance. In a simple model, each account has one clearly identified owning principal:
 
 ~~~text
 BalanceAccount
   id
   tenantId
-  ownerType       // USER hoặc ORGANIZATION trong mô hình này
+  ownerType       // USER or ORGANIZATION in this model
   ownerId
   currency
   status
@@ -47,47 +47,47 @@ BalanceAccount
   version
 ~~~
 
-Trong hệ thống thực tế, một tài khoản có thể đại diện cho tiền ký quỹ, tiền chờ quyết toán hoặc nghĩa vụ đối với nhiều bên. Khi đó cần mô hình quyền lợi hoặc sổ phụ phù hợp; không mặc định rằng một cột `ownerId` là đủ để diễn tả quyền sở hữu pháp lý. Bài này dùng mô hình một chủ thể sở hữu cho mỗi tài khoản nội bộ để tập trung vào cơ chế thực thi quyền.
+In real-world systems, an account may represent escrow funds, funds awaiting settlement, or obligations owed to multiple parties. In those cases, an appropriate entitlement model or sub-ledger is needed; do not assume a single `ownerId` column is sufficient to express legal ownership. This lesson uses a single owning principal per internal account to focus on authorization enforcement mechanisms.
 
-`tenantId` xác định miền cô lập dữ liệu. `ownerId` xác định chủ thể sở hữu trong miền đó. Hai tài khoản cùng tenant chưa chắc có cùng chủ sở hữu; hai bản ghi có cùng giá trị `ownerId` ở hai tenant cũng chưa chắc đại diện cho cùng một chủ thể. Định danh và các ràng buộc phải phản ánh mô hình dữ liệu thực tế.
+`tenantId` defines the data isolation boundary. `ownerId` identifies the owning principal within that boundary. Two accounts in the same tenant do not necessarily share the same owner; two records with the same `ownerId` value in two different tenants do not necessarily represent the same principal. Identifiers and constraints must reflect the actual data model.
 
-### 2.2. Người thao tác không nhất thiết là chủ sở hữu
+### 2.2. The actor is not necessarily the owner
 
-Người thao tác, hay *actor*, là danh tính đang yêu cầu hành động. Actor có thể là:
+The actor is the identity requesting the action. An actor can be:
 
-- Người dùng chi tiền từ ví cá nhân của mình.
-- Nhân viên được tổ chức cấp quyền chi tiêu trong hạn mức.
-- Dịch vụ quyết toán chuyển tiền theo giao dịch đã được ghi nhận.
-- Tiến trình thu phí, hoàn tiền hoặc đối soát có quyền chuyên biệt.
+- A user spending money from their personal wallet.
+- An employee granted spending authority by an organization within limits.
+- A settlement service transferring funds according to a recorded transaction.
+- A fee collection, refund, or reconciliation process with specialized permissions.
 
-Việc actor khác chủ sở hữu không tự động là lỗi. Lỗi xuất hiện khi hệ thống không chứng minh được **căn cứ cho phép actor thực hiện đúng hành động, trên đúng tài khoản, trong đúng điều kiện**.
+An actor differing from the owner is not automatically a bug. A bug arises when the system fails to prove **the basis permitting the actor to perform that exact action, on that exact account, under those exact conditions**.
 
-Không dùng quy tắc duy nhất `account.ownerId == authenticatedUserId` cho mọi trường hợp. Quy tắc đó phù hợp với ví cá nhân đơn giản nhưng không biểu diễn được tài khoản tổ chức, quyền ủy nhiệm, thu phí theo hợp đồng hoặc hoàn tiền theo giao dịch gốc.
+Do not use a single rule `account.ownerId == authenticatedUserId` for every case. That rule fits simple personal wallets, but it cannot express organizational accounts, delegated authority, contract-based fee collection, or refunds tied to an original transaction.
 
-### 2.3. Quyền phải cụ thể theo hành động
+### 2.3. Permissions must be action-specific
 
-| Hành động | Căn cứ quyền cần kiểm tra | Điều không thể tự suy ra |
+| Action | Authorization basis to verify | What cannot be inferred automatically |
 |---|---|---|
-| Xem số dư | Quyền đọc tài khoản trong tenant hiện tại | Có quyền đọc không có nghĩa là được chi tiền |
-| Chuyển tiền từ tài khoản | Quyền ghi nợ, hạn mức, trạng thái và điều kiện phê duyệt | Biết ID tài khoản không tạo ra quyền |
-| Giữ tiền cho đơn hàng | Quyền giữ tiền và quan hệ tài khoản với giao dịch mua | Được tạo đơn hàng không đồng nghĩa được giữ tiền ở mọi ví |
-| Thu tiền từ khoản đã giữ | Quyền capture theo đúng hold và nghiệp vụ gốc | Một hold hợp lệ không cho phép thu vượt số tiền đã giữ |
-| Hoàn tiền | Quyền xử lý giao dịch gốc, hạn mức hoàn và quy tắc chọn bên nhận | Gửi được `refundAccountId` không có nghĩa là được tự chọn người nhận |
-| Điều chỉnh số dư | Quyền điều chỉnh chuyên biệt, lý do và phê duyệt cần thiết | Vai trò hỗ trợ khách hàng không mặc nhiên được sửa tiền |
+| View balance | Read permission on the account in the current tenant | Read access does not imply spending permission |
+| Transfer from an account | Debit permission, limits, status, and approval conditions | Knowing an account ID does not create permission |
+| Hold funds for an order | Hold permission and relationship between the account and purchase transaction | Being allowed to create an order does not mean holding funds on any wallet |
+| Capture from a held amount | Capture permission tied to the exact hold and original business operation | A valid hold does not allow capturing more than the held amount |
+| Refund | Permission to process the original transaction, refund limit, and recipient selection rules | Sending `refundAccountId` does not mean freely choosing the recipient |
+| Adjust balance | Specialized adjustment permission, reason, and required approval | A customer support role is not implicitly allowed to alter funds |
 
-Một người quản trị tổ chức có thể được thêm thành viên nhưng không được rút tiền. Nếu sản phẩm cho phép quản trị viên tự cấp quyền chi tiền, đó phải là quyết định chính sách rõ ràng, có kiểm soát tương ứng; không phải hệ quả ngầm của vai trò `ADMIN`.
+An organization administrator may be allowed to add members without being allowed to withdraw funds. If the product lets administrators grant themselves spending permissions, that must be an explicit policy decision with corresponding controls, not an implicit side effect of the `ADMIN` role.
 
-## 3. Các invariant cần bảo vệ
+## 3. Invariants to protect
 
-Với mô hình tài khoản trả trước không cho phép thấu chi, có thể xác định các invariant sau.
+For a prepaid account model that prohibits overdrafts, the following invariants can be defined.
 
-**Invariant về quyền:** mọi bút toán làm giảm quyền lợi tiền tệ của một chủ thể phải gắn với actor và căn cứ nghiệp vụ hợp lệ. Căn cứ có thể là lệnh chuyển tiền được phép, khoản thu đã được chấp thuận hoặc điều chỉnh đã được phê duyệt.
+**Authority invariant:** every entry that reduces a principal's monetary entitlement must be tied to a valid actor and business basis. The basis can be an authorized transfer order, an approved charge, or an approved adjustment.
 
-**Invariant về phạm vi:** tài khoản nguồn, tài khoản đích, quyền ủy nhiệm và giao dịch liên quan phải được giải quyết trong đúng tenant và đúng miền tài sản. Nếu sản phẩm hỗ trợ chuyển xuyên tenant, cần một luồng riêng với chính sách và đối soát riêng; không bỏ kiểm tra tenant ở endpoint thông thường.
+**Scope invariant:** the source account, destination account, delegated authority, and related transactions must be resolved within the right tenant and asset domain. If the product supports cross-tenant transfers, a dedicated flow with its own policy and reconciliation is required; do not drop tenant checks on standard endpoints.
 
-**Invariant về tiền tệ:** số tiền phải dương, có đơn vị biểu diễn rõ ràng và cùng loại tiền trong một lệnh chuyển nội bộ không có đổi ngoại tệ. Khi có phí hoặc đổi ngoại tệ, phí, tỷ giá và các tài khoản trung gian phải được mô hình hóa riêng.
+**Currency invariant:** amounts must be positive, have an unambiguous unit representation, and share the same currency in an internal transfer without foreign exchange. When fees or currency conversion exist, fees, exchange rates, and intermediary accounts must be modeled explicitly.
 
-**Invariant về số dư:** không được chi phần tiền đã giữ hoặc số tiền chưa được ghi nhận là khả dụng. Trong mô hình của bài:
+**Balance invariant:** held funds or funds not yet recorded as available must not be spent. In this lesson's model:
 
 ~~~text
 availableMinor = postedMinor - reservedMinor
@@ -96,63 +96,63 @@ reservedMinor >= 0
 reservedMinor <= postedMinor
 ~~~
 
-Đây là quy ước cho mô hình trả trước đang xét. Các tài khoản kế toán khác, tài khoản có thấu chi hoặc sản phẩm tín dụng cần invariant khác; không áp dụng máy móc điều kiện số dư không âm.
+This is the convention for the prepaid model under consideration. Other accounting accounts, overdraft-enabled accounts, or credit products require different invariants; do not mechanically apply the non-negative balance condition.
 
-**Invariant về hiệu lực:** quyền và trạng thái phải hợp lệ tại điểm quyết định giao dịch theo quy tắc đồng thời đã định nghĩa. Một lần kiểm tra quyền trước khi bắt đầu transaction không đủ nếu quyền có thể bị thu hồi trong lúc xử lý.
+**Validity invariant:** permissions and states must be valid at the transaction decision point under the defined concurrency rules. A permission check before starting the transaction is insufficient if permissions can be revoked during processing.
 
-**Invariant về số lần:** một lệnh nghiệp vụ được chấp nhận chỉ tạo ra biến động tiền một lần. Retry phải tham chiếu đúng lệnh cũ; đổi nội dung nhưng tái sử dụng khóa không được âm thầm coi là cùng lệnh.
+**Multiplicity invariant:** an accepted business command must produce a monetary movement only once. Retries must reference the same original command; changing the payload while reusing a key must not silently be treated as the same command.
 
-**Invariant về truy vết:** phải truy được biến động số dư về giao dịch, actor, chủ sở hữu tại thời điểm liên quan và căn cứ quyền. Không thay đổi chủ sở hữu của tài khoản để hợp thức hóa một giao dịch vốn sai quyền.
+**Traceability invariant:** every balance movement must be traceable to the transaction, actor, owner at the relevant point in time, and authorization basis. Do not change an account's owner to legitimize a transaction that originally lacked proper authority.
 
-## 4. Ranh giới tin cậy: client đề nghị hành động, server quyết định quyền
+## 4. Trust boundary: the client proposes the action, the server decides authority
 
-Client có thể gửi tài khoản nguồn, tài khoản đích và số tiền như một đề nghị. Những giá trị đó đều là dữ liệu không đáng tin cậy cho tới khi server kiểm tra.
+The client can send a source account, destination account, and amount as a proposal. All of those values are untrusted data until the server verifies them.
 
-| Dữ liệu | Nguồn có thể chấp nhận | Cách sử dụng |
+| Data | Acceptable source | How it is used |
 |---|---|---|
-| Danh tính actor | Ngữ cảnh xác thực đã được backend kiểm chứng | Tra cứu quyền và ghi audit |
-| Tenant đang thao tác | Ngữ cảnh tenant đã kiểm tra quan hệ thành viên hoặc quyền dịch vụ | Giới hạn truy vấn và kiểm tra quan hệ đối tượng |
-| `sourceAccountId` | Request | Tra cứu tài khoản và kiểm tra quyền ghi nợ |
-| `destinationAccountId` | Request hoặc dữ liệu nghiệp vụ đã lưu | Kiểm tra khả năng nhận tiền, phạm vi và loại tiền |
-| `ownerId`, `isAdmin`, `canDebit` trong body | Không có giá trị chứng minh quyền | Từ chối hoặc không cho xuất hiện trong DTO của lệnh |
-| Số dư mới trong body | Không phải kết quả tính toán đáng tin cậy | Không dùng làm giá trị ghi đè số dư |
-| Số tiền hoàn và bên nhận | Giao dịch gốc cùng chính sách hoàn | Đối chiếu quyền, số tiền còn có thể hoàn và đường tiền |
+| Actor identity | Authentication context verified by the backend | Look up permissions and record audit logs |
+| Operating tenant | Tenant context after verifying membership or service permissions | Scope queries and verify object relationships |
+| `sourceAccountId` | Request | Look up the account and verify debit permission |
+| `destinationAccountId` | Request or stored business data | Verify ability to receive funds, scope, and currency |
+| `ownerId`, `isAdmin`, `canDebit` in body | Has no evidentiary value for permissions | Reject or exclude from the command DTO |
+| New balance in body | Not a trusted calculation result | Never use to overwrite the balance |
+| Refund amount and recipient | Original transaction together with refund policy | Verify permissions, remaining refundable amount, and money path |
 
-Ví dụ thiết kế nguy hiểm:
+Dangerous design example:
 
 ~~~java
-// Ví dụ có lỗi: dữ liệu do client gửi đang quyết định chủ sở hữu và số dư.
+// Buggy example: client-supplied data is deciding the owner and balance.
 account.setOwnerId(request.ownerId());
 account.setPostedMinor(request.newBalanceMinor());
 repository.save(account);
 ~~~
 
-Một endpoint cập nhật hồ sơ tài khoản cũng không được dùng cơ chế ánh xạ toàn bộ JSON vào entity có các trường nhạy cảm như `ownerId`, `tenantId`, `postedMinor` hoặc `reservedMinor`. DTO cần chỉ chứa các trường được phép sửa, chẳng hạn tên hiển thị.
+An account profile update endpoint must also never use mass-assignment of full JSON directly into an entity containing sensitive fields such as `ownerId`, `tenantId`, `postedMinor`, or `reservedMinor`. The DTO should contain only editable fields, such as display name.
 
-Với ví cá nhân mặc định, có thể để server tìm tài khoản nguồn từ danh tính đã xác thực thay vì nhận `sourceAccountId`. Cách này giảm diện tấn công nhưng không thay thế kiểm tra quyền: một người vẫn có thể có nhiều tài khoản, nhiều loại tiền hoặc nhiều vai trò tổ chức.
+For a default personal wallet, the server can resolve the source account from the authenticated identity instead of accepting `sourceAccountId`. This reduces attack surface, but does not replace authorization checks: a single person may still have multiple accounts, multiple currencies, or multiple organizational roles.
 
-UUID khó đoán cũng không thay thế được kiểm tra quyền. ID có thể xuất hiện trong lịch sử giao dịch, log, liên kết chia sẻ hoặc dữ liệu từ một endpoint khác.
+Hard-to-guess UUIDs do not replace authorization checks either. IDs can appear in transaction history, logs, shared links, or responses from another endpoint.
 
-## 5. Mô hình quyền cho tài khoản cá nhân và tổ chức
+## 5. Permission models for personal and organizational accounts
 
-### 5.1. Ví cá nhân
+### 5.1. Personal wallets
 
-Một chính sách ghi nợ tối thiểu có dạng:
+A minimal debit policy takes the form:
 
 ~~~text
-actor đã được xác thực
-AND tài khoản thuộc tenant mà actor được phép thao tác
-AND tài khoản thuộc về actor
-AND hành động được chính sách sản phẩm cho phép
-AND tài khoản cho phép ghi nợ ở trạng thái hiện tại
-AND giao dịch đáp ứng các điều kiện phê duyệt và hạn mức
+actor is authenticated
+AND account belongs to a tenant the actor is permitted to operate in
+AND account belongs to the actor
+AND action is allowed by product policy
+AND account allows debits in its current state
+AND transaction satisfies approval and limit conditions
 ~~~
 
-Chỉ khớp `ownerId` chưa đủ. Tài khoản có thể bị khóa ghi nợ, giao dịch có thể vượt hạn mức hoặc cần xác nhận bổ sung. Chính chủ cũng không được bỏ qua những điều kiện này.
+Matching `ownerId` alone is not enough. The account may be debit-frozen, the transaction may exceed limits, or step-up confirmation may be required. Even the owner must not bypass these conditions.
 
-### 5.2. Tài khoản tổ chức
+### 5.2. Organizational accounts
 
-Với tài khoản tổ chức, quyền thường xuất phát từ quan hệ ủy nhiệm:
+For organizational accounts, authority often comes from a delegation relationship:
 
 ~~~text
 SpendingGrant
@@ -167,66 +167,66 @@ SpendingGrant
   version
 ~~~
 
-Đây chỉ là mô hình minh họa. Nếu có hạn mức tích lũy theo ngày hoặc theo dự án, hệ thống còn cần dữ liệu tiêu dùng hạn mức và cơ chế cập nhật nguyên tử. Kiểm tra riêng `amount <= dailyLimit` không bảo vệ được hạn mức ngày khi nhiều giao dịch chạy đồng thời.
+This is only an illustrative model. If cumulative daily or project-based limits exist, the system also needs limit consumption tracking and an atomic update mechanism. Checking `amount <= dailyLimit` alone does not enforce a daily limit when multiple transactions run concurrently.
 
-Phải kiểm tra thời gian hiệu lực theo nguồn thời gian của server. Không chấp nhận `approvedAt`, `grantValid` hoặc `remainingLimit` do client gửi làm bằng chứng.
+Validity windows must be checked against the server's time source. Do not accept `approvedAt`, `grantValid`, or `remainingLimit` sent by the client as proof.
 
-Nếu quy trình yêu cầu người tạo khác người phê duyệt, cả hai danh tính và quyết định phê duyệt phải gắn với đúng nội dung lệnh. Thay tài khoản nguồn, số tiền hoặc người nhận sau khi phê duyệt phải làm mất hiệu lực phê duyệt cũ hoặc tạo một phiên bản lệnh mới cần được duyệt lại.
+If the workflow requires the creator and approver to be distinct, both identities and the approval decision must be bound to the exact command contents. Changing the source account, amount, or recipient after approval must invalidate the prior approval or create a new command version that requires re-approval.
 
-### 5.3. Tài khoản đích cũng có chính sách
+### 5.3. The destination account also has policy rules
 
-Người gửi không cần sở hữu tài khoản đích trong dịch vụ chuyển tiền giữa người dùng. Tuy nhiên, backend vẫn phải kiểm tra tài khoản đó có được nhận tiền theo luồng hiện tại hay không: đúng loại tiền, đúng phạm vi, đúng loại tài khoản và đúng trạng thái nhận.
+The sender does not need to own the destination account in a peer-to-peer transfer service. However, the backend must still verify whether that account is permitted to receive funds under the current flow: matching currency, scope, account type, and receiving state.
 
-Trạng thái khóa ghi nợ có thể vẫn cho phép nhận tiền; trạng thái đóng tài khoản có thể không cho phép. Nên biểu diễn các quyền theo hành động như `canDebit` và `canReceive`, hoặc có chính sách tương đương, thay vì coi mọi trạng thái khác `ACTIVE` đều giống nhau.
+A debit-frozen state might still allow receiving funds, whereas a closed state might not. Permissions should be modeled by action, such as `canDebit` and `canReceive`, or an equivalent policy, rather than treating every non-`ACTIVE` state identically.
 
-Khi tra cứu người nhận, chỉ trả thông tin cần thiết để người gửi xác nhận. Quyền chuyển tiền đến tài khoản không tạo ra quyền xem số dư hoặc toàn bộ thông tin cá nhân của chủ tài khoản đó.
+When looking up a recipient, return only the information necessary for the sender to confirm. Permission to transfer money to an account does not grant permission to view its balance or the account holder's full personal details.
 
-## 6. Thực thi quyền và cập nhật tiền trong cùng ranh giới nhất quán
+## 6. Enforcing permissions and updating funds within the same consistency boundary
 
-### 6.1. Vấn đề của kiểm tra trước rồi ghi sau
+### 6.1. The problem with check-then-write
 
-Xét luồng sau:
+Consider the following flow:
 
 ~~~text
-T1: đọc quyền của nhân viên → được phép chi
-T2: quản trị viên thu hồi quyền → commit
-T1: bắt đầu transaction cập nhật số dư → vẫn chi tiền
+T1: reads employee's permission → allowed to spend
+T2: administrator revokes permission → commits
+T1: starts transaction to update balance → still spends funds
 ~~~
 
-Hệ thống cần định nghĩa rõ giao dịch nào được xem là xảy ra trước. Nếu yêu cầu là “mọi giao dịch ghi nợ phải xếp trước hoặc sau việc thu hồi quyền một cách nhất quán”, việc ghi nợ và thu hồi phải cùng tham gia một cơ chế đồng bộ hóa, chẳng hạn khóa bản ghi quyền trong cùng transaction.
+The system must clearly define which transaction is considered to happen first. If the requirement is "every debit transaction must consistently order either before or after a permission revocation," both the debit and the revocation must participate in a shared synchronization mechanism, such as locking the permission record inside the same transaction.
 
-Nếu lệnh ghi nợ giữ khóa trước, việc thu hồi có thể phải chờ và lệnh được xử lý như xảy ra trước thu hồi. Nếu thu hồi có hiệu lực trước khi lệnh kiểm tra quyền trong ranh giới đó, lệnh phải bị từ chối. Không thể hứa rằng một cú nhấp thu hồi sẽ đảo ngược mọi giao dịch đã được chấp nhận trước đó.
+If the debit command acquires the lock first, the revocation may wait and the command is processed as occurring before revocation. If the revocation takes effect before the command checks permissions within that boundary, the command must be rejected. One cannot promise that clicking revoke will retroactively undo every transaction already accepted prior to it.
 
-Nếu quyền nằm ở một dịch vụ khác, transaction cơ sở dữ liệu cục bộ không tự giải quyết được vấn đề này. Cần một thiết kế quyền có phiên bản, sự chấp thuận được lưu bền vững hoặc giao thức điều phối phù hợp với độ trễ thu hồi đã công bố. Việc đưa kết quả kiểm tra từ xa vào một biến boolean không tạo ra tính nguyên tử.
+If permissions live in another service, a local database transaction alone cannot solve this. A versioned permission design, durable approval proof, or coordination protocol matching the documented revocation latency is needed. Storing a remote check result in a boolean variable does not provide atomicity.
 
-### 6.2. Trình tự xử lý một lệnh chuyển nội bộ
+### 6.2. Processing sequence for an internal transfer
 
-Với hai tài khoản nằm trong cùng một cơ sở dữ liệu có transaction, một trình tự tham khảo là:
+When both accounts reside in the same transactional database, a reference sequence is:
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
     participant A as API
-    participant P as Chính sách quyền
-    participant D as Cơ sở dữ liệu
-    C->>A: Lệnh chuyển + khóa idempotency
-    A->>A: Xác thực actor, xác lập tenant
-    A->>D: Bắt đầu transaction; nhận quyền xử lý khóa
-    A->>D: Khóa tài khoản và dữ liệu quyền cần thiết
-    A->>P: Kiểm tra quyền, trạng thái, phê duyệt, hạn mức
-    P-->>A: Cho phép hoặc từ chối
-    A->>D: Ghi biến động nguồn, đích, ledger và kết quả lệnh
-    A->>D: Commit toàn bộ
-    A-->>C: Kết quả lệnh đã commit
+    participant P as Permission Policy
+    participant D as Database
+    C->>A: Transfer command + idempotency key
+    A->>A: Authenticate actor, establish tenant
+    A->>D: Begin transaction; claim lock handling
+    A->>D: Lock accounts and required permission data
+    A->>P: Check permissions, status, approval, limits
+    P-->>A: Allow or deny
+    A->>D: Write source, destination, ledger movements and command result
+    A->>D: Commit all changes
+    A-->>C: Committed command result
 ~~~
 
-Các khóa idempotency, tài khoản và dữ liệu quyền phải tuân theo một thứ tự lấy khóa thống nhất giữa các luồng ghi. Khi khóa nhiều tài khoản, có thể sắp theo khóa định danh. Cách cụ thể tùy cơ sở dữ liệu; phải xác nhận rằng câu lệnh và cơ chế truy cập thực sự lấy khóa theo thứ tự mong muốn.
+Idempotency keys, accounts, and permission records must follow a consistent lock acquisition order across write flows. When locking multiple accounts, they can be ordered by identifier key. Exact behavior depends on the database; you must verify that the statements and access paths actually acquire locks in the intended order.
 
-Không chỉ luồng chuyển tiền mới cần tuân thủ cơ chế này. Luồng thu hồi quyền, thay đổi trạng thái tài khoản, giữ tiền và cập nhật hạn mức cũng phải dùng ranh giới nhất quán tương thích, nếu chúng có thể làm thay đổi điều kiện chấp nhận lệnh.
+Not only the transfer flow must follow this mechanism. Permission revocation, account state changes, holds, and limit updates must also use compatible consistency boundaries if they can alter command acceptance conditions.
 
-### 6.3. Mã Java minh họa ranh giới nghiệp vụ
+### 6.3. Java illustration of the business boundary
 
-Đoạn mã sau là phác thảo thiết kế, không phải một lớp có thể sao chép để chạy ngay. Các thành phần transaction, repository, policy và idempotency phải được triển khai theo cùng hợp đồng nhất quán; tên phương thức không tự tạo ra tính an toàn.
+The following code is a design sketch, not a copy-pasteable class ready to run directly. The transaction, repository, policy, and idempotency components must be implemented under the same consistency contract; method names do not create safety on their own.
 
 ~~~java
 record TransferCommand(
@@ -245,22 +245,22 @@ TransferResult transfer(AuthContext auth, TransferCommand command) {
         throw new InvalidTransfer();
     }
 
-    // auth do backend tạo từ danh tính và tenant đã được xác minh.
-    // Fingerprint được tạo từ biểu diễn chuẩn hóa, gồm mọi trường
-    // ảnh hưởng đến lệnh; không hash JSON thô tùy thứ tự trường.
+    // auth is constructed by the backend from verified identity and tenant.
+    // The fingerprint is built from a canonical representation covering every field
+    // that affects the command; do not hash raw JSON whose field order may vary.
     var scope = new CommandScope(
             auth.tenantId(), auth.actorId(), "INTERNAL_TRANSFER");
     var fingerprint = fingerprints.ofCanonicalTransfer(command);
 
     return transactions.execute(() -> {
-        // Nhận quyền xử lý bằng ràng buộc unique trong DB.
-        // Cùng scope/key nhưng fingerprint khác phải bị từ chối.
+        // Claim execution rights using a unique constraint in the DB.
+        // Same scope/key with a different fingerprint must be rejected.
         var claim = idempotency.claimOrLoad(
                 scope, command.idempotencyKey(), fingerprint);
 
         if (claim.completed()) {
-            // Không thực hiện lại biến động tiền. Việc đọc kết quả
-            // vẫn phải tuân theo chính sách truy cập hiện tại.
+            // Do not repeat the monetary movement. Reading the result
+            // must still obey current access policies.
             resultAccess.requireCanRead(auth, claim.resultReference());
             return claim.savedResult();
         }
@@ -273,8 +273,8 @@ TransferResult transfer(AuthContext auth, TransferCommand command) {
         var source = accounts.require(command.sourceAccountId());
         var destination = accounts.require(command.destinationAccountId());
 
-        // Cùng tham gia giao thức khóa với luồng thu hồi quyền,
-        // sửa quyền, sửa hạn mức và phê duyệt.
+        // Participates in the same locking protocol as permission revocation,
+        // permission edits, limit updates, and approvals.
         var authority = authorityRepository.lockForDebit(auth, source);
         var approval = approvals.lockIfRequired(auth, command);
 
@@ -293,7 +293,7 @@ TransferResult transfer(AuthContext auth, TransferCommand command) {
         long destinationAfter = Math.addExact(
                 destination.postedMinor(), command.amountMinor());
 
-        // Kiểm tra cả hạn mức tích lũy trong transaction này.
+        // Also check cumulative limits inside this transaction.
         limits.consumeIfAllowed(auth, source, command);
         approvals.consumeIfRequired(approval, command);
 
@@ -310,21 +310,21 @@ TransferResult transfer(AuthContext auth, TransferCommand command) {
 }
 ~~~
 
-Các điểm cần đọc từ ví dụ:
+Key takeaways from the example:
 
-- Không có `ownerId`, `newBalance` hay `approved` do client truyền vào để quyết định quyền.
-- Quyền chi tiêu có thể dựa trên sở hữu hoặc ủy nhiệm, nhưng luôn gắn với tài khoản nguồn cụ thể.
-- Trạng thái, tiền khả dụng, hạn mức và phê duyệt được kiểm tra trong ranh giới nhất quán với cập nhật.
-- `Math.addExact` và `Math.subtractExact` giúp phát hiện tràn số nguyên trong tính toán minh họa. Lỗi phải làm rollback; vẫn cần giới hạn nghiệp vụ và kiểu dữ liệu cơ sở dữ liệu phù hợp.
-- Bút toán, số dư, hạn mức đã dùng, phê duyệt đã tiêu thụ, kết quả idempotency và bản ghi outbox cùng commit hoặc cùng rollback trong mô hình này.
+- No client-supplied `ownerId`, `newBalance`, or `approved` is used to decide authority.
+- Spending authority can be based on ownership or delegation, but is always bound to a specific source account.
+- Status, available funds, limits, and approvals are checked inside the same consistency boundary as the update.
+- `Math.addExact` and `Math.subtractExact` help detect integer overflow in the illustrative calculation. Errors must trigger rollback; business bounds and appropriate database column types are still required.
+- Ledger entries, balances, consumed limits, consumed approvals, idempotency results, and outbox records all commit together or roll back together in this model.
 
-Nếu dùng số thập phân, phải quy định độ chính xác và quy tắc làm tròn theo từng nghiệp vụ. Không dùng `double` để biểu diễn tiền cần tính toán chính xác. Việc dùng số nguyên cũng chỉ đúng khi mọi bên thống nhất đơn vị và quy tắc chuyển đổi.
+If decimal numbers are used, precision and rounding rules must be specified per business operation. Do not use `double` to represent money that requires exact arithmetic. Using integers is also only correct when all parties agree on the unit and conversion rules.
 
-Trong Java, ranh giới transaction thực tế phụ thuộc cách cấu hình framework và gọi phương thức. Một chú thích transaction hoặc tên hàm `execute` không thay thế việc kiểm chứng rằng toàn bộ thao tác trên thực sự dùng cùng transaction và rollback đúng khi lỗi xảy ra.
+In Java, actual transaction boundaries depend on framework configuration and how methods are invoked. A transaction annotation or a method named `execute` does not replace verifying that all operations above truly run in the same transaction and roll back properly on failure.
 
-### 6.4. SQL có điều kiện là một lớp bảo vệ bổ sung
+### 6.4. Conditional SQL as an additional layer of protection
 
-Ví dụ sau minh họa cập nhật một tài khoản trả trước sau khi đã kiểm tra số tiền dương, phạm vi giá trị, quyền, loại tiền và các điều kiện nghiệp vụ trong transaction:
+The following example illustrates updating a prepaid account after validating positive amount, value bounds, permissions, currency, and business rules inside the transaction:
 
 ~~~sql
 UPDATE balance_account
@@ -337,26 +337,26 @@ WHERE id = :source_account_id
   AND posted_minor - reserved_minor >= :amount_minor;
 ~~~
 
-Phải kiểm tra số dòng cập nhật chính xác là một. Nếu bằng không, không được tiếp tục ghi có cho bên nhận. Không trả lại thông tin quá chi tiết khiến người không có quyền suy ra số dư hoặc trạng thái của tài khoản người khác.
+You must verify that the number of updated rows is exactly one. If it is zero, do not proceed to credit the recipient. Do not return overly detailed errors that allow an unauthorized caller to infer the balance or status of someone else's account.
 
-Câu lệnh này không chứa toàn bộ logic quyền sở hữu hay ủy nhiệm. Nó không đủ để trở thành một endpoint chuyển tiền an toàn. Tài khoản đích, hạn mức, ledger và các bản ghi liên quan vẫn phải được xử lý nguyên tử; các đường ghi khác cũng phải bảo vệ cùng invariant.
+This statement does not contain the entirety of ownership or delegation logic. On its own, it is not sufficient to make a transfer endpoint secure. The destination account, limits, ledger, and related records must still be processed atomically; other write paths must also protect the same invariants.
 
-Có thể dùng khóa bi quan, cập nhật có điều kiện, kiểm tra phiên bản hoặc mức cô lập phù hợp. Chọn phương án theo invariant và cơ chế của cơ sở dữ liệu; khi xung đột cần retry có giới hạn và giữ nguyên danh tính lệnh nghiệp vụ.
+You can use pessimistic locking, conditional updates, version checks, or an appropriate isolation level. Choose the approach based on the invariants and database guarantees; on conflict, perform bounded retries while preserving the business command identity.
 
-## 7. Ledger giúp chứng minh tiền đã đi theo quyền nào
+## 7. Ledger proves under which authority funds moved
 
-Nếu chỉ có cột `balance`, rất khó giải thích vì sao số dư thay đổi. Ledger lưu các biến động có căn cứ, giúp đối soát và phát hiện sai lệch.
+With only a `balance` column, it is hard to explain why a balance changed. A ledger records justified movements, enabling reconciliation and discrepancy detection.
 
-Trong ví dụ chuyển nội bộ không phí, dùng quy ước **delta số dư của người dùng**:
+In a fee-free internal transfer example, using the **user balance delta** convention:
 
-| Giao dịch | Tài khoản | Delta | Căn cứ |
+| Transaction | Account | Delta | Basis |
 |---|---|---:|---|
-| `tx-001` | Ví nguồn | `-300000 VND` | Lệnh chuyển đã kiểm tra quyền |
-| `tx-001` | Ví đích | `+300000 VND` | Bên nhận của cùng lệnh |
+| `tx-001` | Source wallet | `-300000 VND` | Authorized transfer command |
+| `tx-001` | Destination wallet | `+300000 VND` | Recipient of the same command |
 
-Tổng delta bằng không trong phạm vi chuyển nội bộ này. Đây là cách minh họa biến động số dư, không phải định nghĩa đầy đủ của hệ thống kế toán kép. Trong kế toán kép, ý nghĩa tăng giảm của debit và credit phụ thuộc loại tài khoản; không đồng nhất mọi debit với dấu âm.
+The sum of deltas is zero within the scope of this internal transfer. This illustrates balance movements, not a complete definition of double-entry accounting. In double-entry accounting, whether debit and credit increase or decrease an account depends on the account type; do not equate every debit with a negative sign.
 
-Mỗi giao dịch nên truy được ít nhất:
+Each transaction should trace at least:
 
 ~~~text
 transactionId
@@ -370,197 +370,197 @@ destinationAccountId
 amountMinor
 currency
 authorizationReference
-approvalReference (nếu cần)
+approvalReference (if needed)
 idempotencyRecordId
 committedAt
 ~~~
 
-Thông tin chủ sở hữu có thể được lưu bằng snapshot hoặc tham chiếu lịch sử có phiên bản. Chỉ join sang `ownerId` hiện tại sẽ làm mất ngữ cảnh nếu quan hệ sở hữu thay đổi hợp lệ về sau. Không đưa token truy cập, bí mật ký hoặc thông tin thanh toán nhạy cảm không cần thiết vào audit.
+Owner information can be stored via a snapshot or a versioned historical reference. Simply joining to the current `ownerId` loses context if ownership legitimately changes later. Do not place access tokens, signing secrets, or unnecessary sensitive payment details in audit records.
 
-Khi phát hiện giao dịch sai, dùng nghiệp vụ điều chỉnh hoặc bút toán đảo có quyền riêng và liên kết giao dịch gốc. Không xóa lịch sử hoặc sửa trực tiếp số dư để làm ledger trông khớp. Bản thân luồng sửa sai cũng phải bảo vệ quyền, hạn mức, phê duyệt và chống thực thi trùng.
+When a wrong transaction is discovered, use an adjustment or reversal entry with its own permissions and a link to the original transaction. Do not delete history or directly edit balances to make the ledger appear balanced. The correction flow itself must also protect permissions, limits, approvals, and duplicate execution prevention.
 
-## 8. Các đường vòng thường làm mất quyền sở hữu số dư
+## 8. Common bypasses that break balance ownership
 
-### 8.1. Giữ tiền, thu tiền và giải phóng tiền giữ
+### 8.1. Holding, capturing, and releasing holds
 
-Giữ tiền làm giảm tiền khả dụng dù chưa làm giảm `postedMinor`. Vì vậy, tạo hold trên tài khoản người khác cũng là một hình thức tác động trái phép đến số dư.
+Holding funds reduces available balance even before reducing `postedMinor`. Therefore, creating a hold on someone else's account is also a form of unauthorized balance manipulation.
 
-Trong mô hình đơn giản:
+In a simple model:
 
 ~~~text
-Giữ tiền x:
+Hold x:
   reserved' = reserved + x
   posted'   = posted
 
-Thu đủ khoản giữ x:
+Full capture of hold x:
   reserved' = reserved - x
   posted'   = posted - x
 
-Giải phóng khoản giữ x:
+Release hold x:
   reserved' = reserved - x
   posted'   = posted
 ~~~
 
-Các bước trên phải gắn với cùng một hold hợp lệ và được cập nhật nguyên tử. Một hold cần ràng buộc với tài khoản, tenant, loại tiền, số tiền còn lại, trạng thái và nghiệp vụ gốc. Không cho client thay `accountId` khi capture hoặc release.
+These steps must be tied to the same valid hold and updated atomically. A hold must be bound to the account, tenant, currency, remaining amount, state, and originating business operation. Do not allow the client to change `accountId` during capture or release.
 
-Ví dụ state machine tối giản, chưa xét thu từng phần:
+Minimal state machine example, before considering partial captures:
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> HELD: Giữ tiền được phép
-    HELD --> CAPTURED: Thu đúng khoản đã giữ
-    HELD --> RELEASED: Giải phóng theo chính sách
-    HELD --> EXPIRED: Hết hạn và giải phóng
+    [*] --> HELD: Authorized hold
+    HELD --> CAPTURED: Capture exact held amount
+    HELD --> RELEASED: Release per policy
+    HELD --> EXPIRED: Expire and release
     CAPTURED --> [*]
     RELEASED --> [*]
     EXPIRED --> [*]
 ~~~
 
-Không được capture sau release hoặc release hai lần. Nếu hỗ trợ capture từng phần, phải lưu phần còn có thể thu hoặc giải phóng và kiểm tra tổng số tiền qua mọi request, kể cả các request đồng thời. State machine của hold phối hợp với quyền sở hữu; nó không thay thế kiểm tra quyền.
+Do not capture after release or release twice. If partial capture is supported, track the remaining capturable or releasable amount and enforce the total across all requests, including concurrent ones. The hold state machine works together with ownership permissions; it does not replace authorization checks.
 
-### 8.2. Hoàn tiền về sai chủ thể
+### 8.2. Refunding to the wrong principal
 
-Một endpoint nhận cả `paymentId` và `refundAccountId` tùy ý có thể biến quyền yêu cầu hoàn thành quyền chuyển tiền cho chính mình.
+An endpoint accepting both `paymentId` and an arbitrary `refundAccountId` can turn refund request permission into permission to transfer money to oneself.
 
-Quy tắc nên là: bên nhận được xác định từ giao dịch gốc và chính sách hoàn đã được kiểm soát. Nếu chính sách cho phép đổi nơi nhận, đó phải là một quy trình riêng có xác minh và phê duyệt phù hợp.
+The rule should be: the recipient is determined from the original transaction and controlled refund policy. If policy allows changing the destination, that must be a separate workflow with proper verification and approval.
 
-Phải kiểm tra đồng thời:
+You must simultaneously verify:
 
-- Actor có quyền yêu cầu hoặc phê duyệt hoàn cho giao dịch gốc.
-- Giao dịch gốc thuộc đúng tenant và trạng thái cho phép hoàn.
-- Tổng tiền đã hoàn, đang hoàn và lần hoàn mới không vượt phần còn có thể hoàn, theo mô hình trạng thái của sản phẩm.
-- Bên nhận khớp với đường tiền được chính sách cho phép.
-- Việc gửi lại không tạo thêm một lần hoàn.
+- The actor has permission to request or approve a refund for the original transaction.
+- The original transaction belongs to the right tenant and is in a refundable state.
+- The sum of refunded, pending-refund, and newly requested amounts does not exceed the remaining refundable amount under the product's state model.
+- The recipient matches the money path allowed by policy.
+- Re-sending the request does not create an additional refund.
 
-Người mua hiện tại của một đơn hàng, người tạo ticket hỗ trợ hoặc người sở hữu tài khoản sau khi chuyển giao không tự động trở thành người được nhận tiền của thanh toán trước đó. Quyền đối với giao dịch phải được suy từ dữ liệu nghiệp vụ có lịch sử, không chỉ từ quan hệ hiện tại.
+The current buyer of an order, the creator of a support ticket, or the new owner of an account after a transfer does not automatically become eligible to receive funds from an earlier payment. Transaction entitlements must be derived from historical business records, not solely from current relationships.
 
-### 8.3. Nạp tiền qua webhook
+### 8.3. Top-ups via webhook
 
-Webhook đã xác thực chữ ký vẫn cần được ánh xạ đến giao dịch nạp do server ghi nhận. Backend phải kiểm tra nhà cung cấp, tài khoản merchant hoặc tenant liên quan, mã giao dịch, số tiền, loại tiền và trạng thái phù hợp.
+A signature-verified webhook must still be mapped to a top-up transaction recorded by the server. The backend must check the provider, associated merchant account or tenant, transaction ID, amount, currency, and appropriate state.
 
-Không ghi có vào `walletId` tùy ý chỉ vì trường đó có mặt trong metadata của callback. Metadata có thể bắt nguồn từ dữ liệu do người dùng gửi ở bước tạo thanh toán. Chữ ký chứng minh nguồn thông điệp theo cơ chế nhà cung cấp; không tự chứng minh rằng mọi quan hệ nghiệp vụ trong thông điệp là hợp lệ.
+Do not credit an arbitrary `walletId` simply because that field appears in callback metadata. Metadata may originate from user-supplied data sent during payment creation. The signature proves message origin under the provider's scheme; it does not prove that every business relationship inside the message is valid.
 
-Cần chống xử lý trùng cả theo định danh sự kiện phù hợp lẫn giao dịch thanh toán nghiệp vụ. Một lần thanh toán có thể liên quan nhiều thông báo. Việc ghi nhận callback và ghi có phải không cho phép cùng khoản thanh toán được cộng tiền nhiều lần.
+Deduplication is needed by both an appropriate event identifier and the business payment transaction. One payment may generate multiple notifications. Recording callbacks and crediting funds must prevent the same payment from being credited multiple times.
 
-### 8.4. Đổi chủ sở hữu hoặc sửa số dư qua endpoint quản trị
+### 8.4. Changing ownership or editing balances via admin endpoints
 
-Không xem `ownerId` là một trường hồ sơ thông thường. Nếu sản phẩm hỗ trợ chuyển quyền sở hữu tài khoản, cần xác định rõ điều kiện về số dư, khoản giữ, giao dịch đang chờ, quyền cũ, quyền mới và lịch sử trách nhiệm.
+Do not treat `ownerId` as an ordinary profile field. If the product supports transferring account ownership, you must clearly define conditions for balances, holds, pending transactions, old permissions, new permissions, and liability history.
 
-Trong nhiều sản phẩm, chuyển tiền sang một tài khoản mới rồi đóng tài khoản cũ dễ giữ lịch sử rõ ràng hơn việc thay chủ trên cùng ID. Đây là lựa chọn thiết kế, không phải quy tắc bắt buộc cho mọi hệ thống.
+In many products, transferring funds to a new account and closing the old account preserves clearer history than changing the owner on the same ID. This is a design choice, not a mandatory rule for all systems.
 
-Tài khoản dịch vụ dùng cho sửa sai hoặc quyết toán cũng không nên có quyền ghi nợ mọi tài khoản cho mọi mục đích. Giới hạn theo loại nghiệp vụ và tham chiếu bắt buộc giúp tránh biến một credential bị lộ thành khả năng tùy ý chuyển tiền.
+Service accounts used for corrections or settlement should also not have permission to debit any account for any purpose. Restricting by business operation type and mandatory references prevents a leaked credential from becoming the ability to transfer money arbitrarily.
 
-## 9. Idempotency phải gắn với đúng người và đúng lệnh
+## 9. Idempotency must be bound to the right caller and command
 
-Giả sử cùng một lệnh chuyển được gửi ba lần vì timeout. Kết quả mong muốn là một biến động tiền và những lần trả kết quả hoặc tiếp tục tra cứu cho cùng lệnh, theo trạng thái xử lý đã xác định.
+Suppose the same transfer command is sent three times due to timeouts. The desired outcome is a single monetary movement and subsequent responses returning the result or continuing status lookup for that same command, according to the defined processing state.
 
-Một mô hình khóa có thể là:
+One possible key scoping model is:
 
 ~~~text
 unique(tenantId, actorId, operationType, idempotencyKey)
 ~~~
 
-Đây là lựa chọn minh họa. Một hệ thống khác có thể dùng phạm vi rộng hơn, nhưng phải chủ động ngăn xung đột giữa người dùng và rò rỉ kết quả lệnh của người khác.
+This is an illustrative choice. Another system may use a broader scope, but it must actively prevent collisions across users and leakage of another user's command results.
 
-Bản ghi cần lưu fingerprint của các trường ảnh hưởng tới lệnh, ví dụ tài khoản nguồn, tài khoản đích, số tiền, loại tiền và tham chiếu phê duyệt. Với luồng có phí hoặc tỷ giá, phải gắn cả báo giá hoặc phiên bản giá có hiệu lực. Cần chuẩn hóa dữ liệu trước khi tạo fingerprint.
+The record must store a fingerprint of the fields affecting the command, such as source account, destination account, amount, currency, and approval reference. For flows with fees or exchange rates, also bind the active quote or pricing version. Data must be canonicalized before generating the fingerprint.
 
-| Tình huống | Hành vi mong muốn |
+| Scenario | Desired behavior |
 |---|---|
-| Cùng phạm vi, cùng khóa, cùng nội dung, lệnh đã commit | Trả lại kết quả phù hợp với quyền đọc; không chuyển tiền lần nữa |
-| Cùng phạm vi, cùng khóa, khác nội dung | Báo xung đột lệnh; không âm thầm dùng kết quả cũ |
-| Cùng khóa do người khác dùng | Không đọc được hoặc chiếm kết quả ngoài phạm vi quyền |
-| Hai request đồng thời dùng cùng khóa | Một bên xử lý lệnh; bên còn lại chờ hoặc nhận trạng thái có kiểm soát |
-| Client timeout sau commit | Retry truy được giao dịch đã commit thay vì ghi nợ thêm |
-| Transaction lỗi trước commit | Không còn biến động tiền dở dang; trạng thái khóa cho phép xử lý theo chính sách retry |
+| Same scope, same key, same payload, command committed | Return result subject to read permission; do not transfer again |
+| Same scope, same key, different payload | Report command conflict; do not silently return the old result |
+| Same key used by someone else | Must not read or hijack results outside permission scope |
+| Two concurrent requests using the same key | One processes the command; the other waits or receives a controlled status |
+| Client times out after commit | Retry retrieves the committed transaction instead of debiting again |
+| Transaction fails before commit | No partial monetary movement remains; key state allows handling per retry policy |
 
-Idempotency không phải bằng chứng sở hữu. Lệnh đầu tiên luôn phải được kiểm tra quyền đầy đủ. Trả lại kết quả của lệnh cũ không có nghĩa là thực hiện một lệnh ghi nợ mới, nhưng quyền đọc kết quả vẫn cần được bảo vệ.
+Idempotency is not proof of ownership. The initial command must always undergo full authorization checks. Returning an old command's result does not execute a new debit, yet permission to read the result still needs protection.
 
-Dùng một khóa mới cho cùng ý định nghiệp vụ có thể vượt qua lớp idempotency của request. Với thao tác chỉ được xảy ra một lần, như capture một hold toàn phần hoặc xử lý một khoản nạp, còn cần ràng buộc duy nhất và state machine theo tham chiếu nghiệp vụ. Thời hạn lưu khóa cũng phải phù hợp với cửa sổ retry và đối soát.
+Using a new key for the same business intent can bypass the request-level idempotency layer. For operations that must occur only once, such as capturing a full hold or processing a deposit, unique constraints and a state machine on the business reference are also required. Key retention duration must also match the retry and reconciliation windows.
 
-## 10. Khi tiền đi qua hệ thống bên ngoài
+## 10. When money moves through external systems
 
-Transaction của cơ sở dữ liệu không bao trùm một API ngân hàng hoặc cổng thanh toán chỉ vì lời gọi HTTP được đặt bên trong hàm transaction.
+A database transaction does not span a bank API or payment gateway merely because an HTTP call is placed inside the transactional function.
 
-Một luồng rút tiền thường cần:
+A withdrawal flow typically requires:
 
-1. Kiểm tra quyền và giữ hoặc ghi nhận tiền đang chờ theo mô hình sản phẩm.
-2. Lưu lệnh rút và sự kiện cần gửi trong cùng transaction cục bộ.
-3. Gửi lệnh ra ngoài qua tiến trình có khả năng retry và định danh lệnh ổn định.
-4. Xác nhận hoặc xử lý thất bại theo trạng thái có căn cứ từ nhà cung cấp và đối soát.
+1. Verifying permissions and holding or recording pending funds per the product model.
+2. Saving the withdrawal command and the event to be sent within the same local transaction.
+3. Dispatching the command externally via a retry-capable worker with a stable command identifier.
+4. Confirming or handling failure based on substantiated provider status and reconciliation.
 
-Timeout không chứng minh rằng nhà cung cấp chưa trả tiền. Giải phóng khoản giữ ngay sau timeout có thể cho phép người dùng tiêu lại tiền trong khi khoản rút đã thành công ở bên ngoài. Trạng thái chưa rõ kết quả cần được xử lý như một trạng thái nghiệp vụ riêng.
+A timeout does not prove the provider did not pay out. Releasing a hold immediately upon timeout can allow the user to spend the funds again while the external withdrawal actually succeeded. Unknown outcomes must be treated as a dedicated business state.
 
-Outbox hỗ trợ lưu bền vững ý định phát sự kiện cùng transaction. Nó không tự bảo đảm hệ thống ngoài xử lý đúng một lần. Bên gửi, bên nhận và quy trình đối soát vẫn cần chống trùng phù hợp.
+An outbox helps durably persist the intent to publish an event within the transaction. It does not by itself guarantee once-only processing by the external system. The sender, receiver, and reconciliation process still need proper deduplication.
 
-Trong mọi trạng thái chờ, quyền sở hữu phải được giữ nguyên: không thay người nhận hoặc tài khoản nguồn của lệnh đã được chấp thuận chỉ vì người gọi sửa request retry.
+Across all pending states, ownership must remain intact: do not change the recipient or source account of an already-approved command just because the caller alters a retry request.
 
-## 11. Kiểm thử bằng tình huống lạm dụng logic
+## 11. Testing with logic abuse scenarios
 
-Không chỉ kiểm thử phản hồi HTTP. Cần kiểm tra số dư, khoản giữ, ledger, hạn mức đã dùng, trạng thái phê duyệt và bản ghi lệnh sau khi chạy. Với request bị từ chối, dấu vết từ chối trong audit có thể được tạo, nhưng không được có biến động tiền hoặc tiêu thụ hạn mức trái phép.
+Do not test only HTTP responses. You must inspect balances, holds, ledger entries, consumed limits, approval states, and command records after execution. For rejected requests, a rejection audit entry may be created, but there must be no monetary movement or unauthorized limit consumption.
 
-Giả sử các bài kiểm thử độc lập bắt đầu với:
+Suppose independent tests start with:
 
 ~~~text
 Tenant A:
-  An sở hữu wallet-an:     posted = 1.000.000, reserved = 200.000 VND
-  Bình sở hữu wallet-binh: posted =   500.000, reserved =       0 VND
-  Cả hai tài khoản cho phép gửi và nhận tiền.
+  An owns wallet-an:     posted = 1,000,000, reserved = 200,000 VND
+  Binh owns wallet-binh: posted =   500,000, reserved =       0 VND
+  Both accounts allow sending and receiving funds.
 Tenant B:
-  Có một tài khoản không thuộc phạm vi thao tác của An.
+  Contains an account outside An's operating scope.
 ~~~
 
-| Tình huống kiểm thử | Kết quả cần chứng minh |
+| Test scenario | Required outcome to verify |
 |---|---|
-| An chuyển 300.000 từ ví mình sang Bình | `wallet-an`: posted 700.000, reserved 200.000, khả dụng 500.000; `wallet-binh`: posted 800.000; có một giao dịch tương ứng |
-| An đổi tài khoản nguồn thành ví Bình | Bị từ chối; cả hai số dư và ledger tiền không đổi |
-| An gửi `ownerId` của Bình hoặc `canDebit=true` | Không thể tạo quyền; các trường đó không được sử dụng để cấp quyền |
-| An lấy ID tài khoản của tenant B | Bị từ chối và không lộ dữ liệu tài khoản ngoài phạm vi |
-| Actor chỉ có quyền xem ví tổ chức | Xem được theo chính sách nhưng không được giữ hoặc trừ tiền |
-| Nhân viên có quyền chi tối đa 100.000 gửi 100.001 | Bị từ chối; hạn mức đã dùng không tăng |
-| An chuyển 900.000 từ ví mình | Bị từ chối vì chỉ có 800.000 khả dụng |
-| Hai lệnh khác khóa cùng chuyển 600.000 từ ví An | Chỉ một lệnh có thể thành công; tiền khả dụng không âm |
-| Hai request cùng khóa, cùng nội dung | Chỉ có một lần ghi nợ và một lần ghi có |
-| Cùng khóa nhưng đổi bên nhận hoặc số tiền | Báo xung đột; không tạo biến động mới |
-| Quyền chi tiêu bị thu hồi đồng thời | Kết quả tuân theo thứ tự hiệu lực đã định nghĩa; không dựa vào một quyền cũ đọc ngoài ranh giới nhất quán |
-| Số tiền bằng không, âm, sai loại tiền hoặc vượt phạm vi kiểu dữ liệu | Bị từ chối; không có cập nhật một phần |
-| Lỗi khi ghi có sau khi đã thực hiện câu lệnh ghi nợ | Toàn bộ transaction rollback, kể cả ledger và hạn mức |
-| Client timeout sau khi transaction đã commit rồi retry | Truy được lệnh cũ; không chuyển tiền thêm |
-| Capture bằng hold của người khác hoặc hold đã release | Bị từ chối; không làm thay đổi tiền |
-| Hoàn tiền nhưng đổi nơi nhận sang ví của người gọi | Bị từ chối nếu không có quy trình cho phép tương ứng |
-| Hai lệnh hoàn đồng thời vượt tổng tiền còn được hoàn | Chỉ phần hợp lệ được chấp nhận; không hoàn vượt giao dịch gốc |
-| Callback nạp bị phát lại hoặc thay metadata ví nhận | Không cộng tiền trùng hoặc cộng sang ví ngoài giao dịch đã lưu |
-| Sửa hồ sơ tài khoản kèm `postedMinor` hoặc `ownerId` | Không làm thay đổi số dư hoặc chủ sở hữu |
-| Tài khoản nguồn bằng tài khoản đích | Bị từ chối theo chính sách của lệnh chuyển minh họa |
+| An transfers 300,000 from own wallet to Binh | `wallet-an`: posted 700,000, reserved 200,000, available 500,000; `wallet-binh`: posted 800,000; one corresponding transaction exists |
+| An changes source account to Binh's wallet | Rejected; both balances and monetary ledger unchanged |
+| An sends Binh's `ownerId` or `canDebit=true` | Cannot grant authority; those fields are not used for authorization |
+| An supplies an account ID from tenant B | Rejected and does not leak out-of-scope account data |
+| Actor has read-only permission on org wallet | Can view per policy, but cannot hold or debit funds |
+| Employee with 100,000 per-tx limit sends 100,001 | Rejected; consumed limit does not increase |
+| An transfers 900,000 from own wallet | Rejected because only 800,000 is available |
+| Two different-key commands both transfer 600,000 from An's wallet | At most one succeeds; available funds never become negative |
+| Two requests with same key and same payload | Only one debit and one credit |
+| Same key but changed recipient or amount | Conflict reported; no new movement created |
+| Spending permission revoked concurrently | Outcome obeys defined validity ordering; does not rely on stale permission read outside consistency boundary |
+| Zero, negative, wrong currency, or data-type overflow amount | Rejected; no partial updates |
+| Error during credit after debit statement executed | Entire transaction rolls back, including ledger and limits |
+| Client times out after transaction committed, then retries | Retrieves original command; does not transfer again |
+| Capture using someone else's hold or a released hold | Rejected; does not alter funds |
+| Refund changing recipient to caller's wallet | Rejected unless an authorized workflow permits it |
+| Two concurrent refunds exceeding remaining refundable total | Only valid portion accepted; never over-refunds original transaction |
+| Top-up callback replayed or wallet metadata altered | Does not credit twice or credit an arbitrary wallet outside saved transaction |
+| Updating account profile with `postedMinor` or `ownerId` | Does not change balance or owner |
+| Source account equals destination account | Rejected per illustrative transfer command policy |
 
-Kiểm thử đồng thời cần điều khiển thời điểm các request gặp nhau bằng barrier hoặc latch trong môi trường kiểm thử phù hợp. Chạy hai request nối tiếp hoặc thêm độ trễ tùy ý không đủ chứng minh việc bảo vệ race condition.
+Concurrency tests should synchronize when requests meet using barriers or latches in an appropriate test environment. Running two requests sequentially or adding arbitrary delays is insufficient to prove race condition protection.
 
-Ngoài ví dụ cụ thể, có thể kiểm tra các tính chất sau sau mọi chuỗi lệnh được sinh trong phạm vi mô hình:
-
-~~~text
-Không có bút toán ghi nợ thành công thiếu căn cứ quyền.
-Không có tài khoản trả trước nào có reserved > posted hoặc available < 0.
-Tổng delta của một chuyển nội bộ không phí, cùng loại tiền, bằng 0.
-Một lệnh nghiệp vụ đã hoàn tất không tạo thêm biến động khi bị retry.
-Mọi biến động số dư đều truy về được giao dịch và căn cứ nghiệp vụ.
-~~~
-
-Các tính chất phải được đặt trong đúng phạm vi. Không cộng trực tiếp các loại tiền khác nhau, và không dùng quy tắc bảo toàn hai ví cho một nghiệp vụ có phí nhưng chưa đưa tài khoản phí vào phép kiểm tra.
-
-## 12. Một cách rà soát luồng tiền từ đầu đến cuối
-
-Khi đọc một endpoint hoặc một consumer có thể thay đổi tiền, lần theo chuỗi:
+Beyond specific examples, you can check the following properties after any generated sequence of commands within the model's scope:
 
 ~~~text
-Danh tính đã xác thực
-    → tenant và quan hệ tài khoản
-    → căn cứ sở hữu hoặc ủy nhiệm
-    → quyền theo hành động
-    → trạng thái, phê duyệt và hạn mức
-    → kiểm tra tiền khả dụng
-    → cập nhật nguyên tử và chống trùng
-    → ledger, kết quả lệnh và đối soát
+No successful debit entry lacks an authorization basis.
+No prepaid account has reserved > posted or available < 0.
+The total delta of a fee-free, same-currency internal transfer equals 0.
+A completed business command creates no additional movement when retried.
+Every balance movement traces back to a transaction and business basis.
 ~~~
 
-Tại mỗi mũi tên, xác định dữ liệu nào do server chứng minh và dữ liệu nào chỉ là đề nghị của client. Sau đó xác định điều gì có thể thay đổi giữa lúc đọc và lúc commit, và luồng ghi nào đang bảo vệ thay đổi đó.
+Properties must be evaluated within their proper scope. Do not sum different currencies directly, and do not apply a two-wallet conservation rule to an operation with fees without including the fee account in the check.
 
-Một thiết kế bảo vệ tốt balance ownership cho phép giải thích từng biến động tiền bằng một câu cụ thể: **actor nào, được ai hoặc chính sách nào cho phép, thực hiện hành động gì, trên tiền của chủ thể nào, trong giao dịch nào và với số lần bao nhiêu**. Nếu chỉ trả lời được “request đã đăng nhập” hoặc “tài khoản tồn tại”, invariant về quyền sở hữu vẫn còn thiếu.
+## 12. An end-to-end money flow review method
+
+When reading an endpoint or consumer that can alter funds, trace the chain:
+
+~~~text
+Authenticated identity
+    → tenant and account relationship
+    → ownership or delegation basis
+    → action-specific permission
+    → status, approval, and limits
+    → available funds check
+    → atomic update and deduplication
+    → ledger, command result, and reconciliation
+~~~
+
+At each arrow, identify which data is proven by the server and which is merely a client proposal. Then determine what can change between read time and commit time, and which write flow is guarding that change.
+
+A design that properly protects balance ownership lets you explain every monetary movement in one concrete sentence: **which actor, authorized by whom or which policy, performed what action, on whose funds, in which transaction, and how many times**. If you can only answer "the request was authenticated" or "the account exists," the ownership invariant is still missing.

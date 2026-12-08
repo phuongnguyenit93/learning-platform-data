@@ -1,55 +1,55 @@
-# Tiền xử lý một lần cho nhiều truy vấn
+# Preprocessing Once for Many Queries
 
-Một bài toán có thể chứa **một bộ dữ liệu lớn và hàng nghìn, hàng triệu câu hỏi** về chính bộ dữ liệu đó. Nếu mỗi truy vấn đều duyệt lại toàn bộ đầu vào, tổng thời gian dễ vượt giới hạn dù thuật toán trả lời *một câu hỏi* có vẻ đơn giản.
+A problem may involve **a large dataset and thousands or millions of questions** over that same dataset. If each query re-scans the entire input, total runtime easily exceeds limits even when the algorithm for *a single question* appears simple.
 
-**Tiền xử lý một lần cho nhiều truy vấn (preprocess once, query many times)** là chiến lược dành một lượng công việc ban đầu để xây **thông tin phụ trợ** — ví dụ tổng tiền tố, mảng đã sắp, bảng tra cứu, chỉ mục băm, sparse table hoặc cây truy vấn — sau đó dùng thông tin này trả lời các câu hỏi nhanh hơn.
+**Preprocessing once for many queries** is a strategy that invests upfront work to build **auxiliary information** — such as prefix sums, a sorted array, lookup tables, a hash index, a sparse table, or a query tree — and then uses that information to answer questions much faster.
 
-Điều cần tối ưu không phải riêng thời gian của một truy vấn, mà là **tổng chi phí xây cấu trúc + trả lời mọi truy vấn + bảo trì khi dữ liệu thay đổi**, trong giới hạn bộ nhớ cho phép.
+What needs optimization is not the time of a single query in isolation, but **total cost of building the structure + answering all queries + maintaining it when data changes**, within available memory limits.
 
-## 1. Mô hình hóa bài toán trước khi tiền xử lý
+## 1. Modeling the Problem Before Preprocessing
 
-Giả sử có:
+Suppose we have:
 
-- **n** phần tử dữ liệu gốc.
-- **q** truy vấn được gửi đến cùng dữ liệu.
-- **U** lần cập nhật dữ liệu, nếu có.
-- **B(n)** là thời gian xây cấu trúc tiền xử lý.
-- **Q(n)** là thời gian trả lời một truy vấn từ cấu trúc.
-- **A(n)** là thời gian cho một lần cập nhật cấu trúc, nếu hỗ trợ.
+- **n** original data elements.
+- **q** queries sent against the same dataset.
+- **U** data updates, if any.
+- **B(n)** as the time to build the preprocessed structure.
+- **Q(n)** as the time to answer one query from the structure.
+- **A(n)** as the time for one structure update, if supported.
 
-Tổng chi phí xấp xỉ:
+Approximate total cost:
 
-**Tổng = B(n) + q × Q(n) + U × A(n)**
+**Total = B(n) + q × Q(n) + U × A(n)**
 
-Nếu không tiền xử lý, giả sử mỗi truy vấn mất **D(n)**, tổng thời gian là **q × D(n)**. Tiền xử lý có lợi về mặt thời gian khi:
+Without preprocessing, if each query takes **D(n)**, total time is **q × D(n)**. Preprocessing pays off in time when:
 
 **B(n) + q × Q(n) + U × A(n) < q × D(n)**,
 
-đồng thời bộ nhớ phụ và chi phí xây cấu trúc phải chấp nhận được. Đây là công thức phân tích theo mô hình trừu tượng, không phải cách dự báo chính xác thời gian mili-giây.
+while auxiliary memory and build cost remain acceptable. This is an analytical cost model in the abstract, not an exact millisecond timing predictor.
 
-Các câu hỏi cần xác định ngay từ đầu:
+Questions to answer right from the start:
 
-1. Dữ liệu **tĩnh** (không thay đổi giữa các truy vấn) hay **động** (có cập nhật)?
-2. Truy vấn hỏi **tổng, đếm, min/max, tồn tại, thứ tự, khoảng giá trị, khoảng vị trí** hay điều kiện phức tạp hơn?
-3. q là 1, vài chục hay hàng triệu? Có biết trước toàn bộ truy vấn để xử lý **offline** không?
-4. Có thể dùng **O(n)**, **O(n log n)**, **O(n²)** hay chỉ O(1) bộ nhớ phụ?
-5. Cần trả **giá trị**, **chỉ số gốc**, **tập phần tử** hay chỉ true/false?
-6. Phép toán gộp có tính chất đặc biệt như **kết hợp, có nghịch đảo, idempotent** không?
+1. Is the data **static** (unchanging between queries) or **dynamic** (with updates)?
+2. Do queries ask for **sums, counts, min/max, existence, order, value ranges, position ranges**, or more complex conditions?
+3. Is `q` equal to 1, a few dozen, or millions? Are all queries known upfront for **offline** processing?
+4. Can we afford **`O(n)`**, **`O(n log n)`**, **`O(n²)`**, or only `O(1)` extra memory?
+5. Do we need to return **values**, **original indices**, **subsets of elements**, or just true/false?
+6. Does the aggregation operation have special properties like **associativity, invertibility, or idempotence**?
 
-Không có một cấu trúc tiền xử lý tối ưu cho mọi loại truy vấn. Một mảng tổng tiền tố không tự giải nhanh bài toán min đoạn; sparse table min không tự trả tổng đoạn; chỉ mục băm thường không hỗ trợ truy vấn thứ tự.
+No single preprocessed structure is optimal for all query types. A prefix sum array does not directly answer range-minimum queries quickly; a min sparse table does not return range sums; a hash index usually does not support order queries.
 
-## 2. Ví dụ mở đầu: tổng nhiều đoạn liên tiếp
+## 2. Opening Example: Multiple Contiguous Range Sums
 
-Cho mảng số nguyên:
+Given an integer array:
 
 ~~~text
 index:  0  1  2  3  4  5
 a:      5  1  4  1  7  3
 ~~~
 
-Giả sử nhiều lần hỏi tổng **a[l] + a[l+1] + ... + a[r−1]** trên đoạn nửa mở **[l,r)**.
+Suppose we repeatedly ask for the sum **a[l] + a[l+1] + ... + a[r−1]** on the half-open interval **[l,r)**.
 
-### Cách trực tiếp: cộng lại trên từng truy vấn
+### Direct approach: re-sum per query
 
 ~~~text
 rangeSum(a, l, r):
@@ -59,17 +59,17 @@ rangeSum(a, l, r):
     return answer
 ~~~
 
-Với đoạn dài k = r−l, chi phí là **O(k)**. Nếu nhiều truy vấn đều dài gần n, tổng chi phí xấu nhất có thể là **O(qn)**.
+For a segment of length `k = r−l`, the cost is **O(k)**. If many queries span nearly `n`, worst-case total cost can be **O(qn)**.
 
-### Tiền xử lý: tổng tiền tố (prefix sum)
+### Preprocessing: prefix sums
 
-Xây mảng P dài n+1:
+Build an array `P` of length `n+1`:
 
 **P[0] = 0**
 
-**P[i+1] = P[i] + a[i]**, với 0 ≤ i < n.
+**P[i+1] = P[i] + a[i]**, for `0 ≤ i < n`.
 
-Với dữ liệu trên:
+With the data above:
 
 ~~~text
 a:        [5, 1, 4, 1, 7, 3]
@@ -77,164 +77,164 @@ P:     [0, 5, 6, 10, 11, 18, 21]
 index:   0  1  2   3   4   5   6
 ~~~
 
-Định nghĩa **P[i] = tổng của a[0..i)**. Khi đó:
+Define **P[i] = sum of a[0..i)**. Then:
 
 **sum(l,r) = P[r] − P[l]**.
 
-Ví dụ:
+Examples:
 
-- **[1,5)**: P[5] − P[1] = 18 − 5 = **13**, tức 1+4+1+7.
-- **[0,6)**: P[6] − P[0] = 21 − 0 = **21**.
-- **[2,2)**: P[2] − P[2] = **0** — đoạn rỗng có tổng bằng 0.
+- **[1,5)**: `P[5] − P[1] = 18 − 5 =` **13**, which is `1+4+1+7`.
+- **[0,6)**: `P[6] − P[0] = 21 − 0 =` **21**.
+- **[2,2)**: `P[2] − P[2] =` **0** — an empty range has sum 0.
 
-Chi phí:
+Costs:
 
-| Công việc | Không tiền xử lý | Prefix sum |
+| Task | Without preprocessing | Prefix sum |
 | --- | --- | --- |
-| Xây dữ liệu phụ | Không cần | O(n) |
-| Một truy vấn [l,r) | O(r−l) | **O(1)** |
-| q truy vấn dài tùy ý | Có thể O(qn) | **O(n+q)** tính cả xây |
-| Bộ nhớ phụ | O(1) | **O(n)** |
+| Build auxiliary data | None needed | `O(n)` |
+| Single query `[l,r)` | `O(r−l)` | **`O(1)`** |
+| `q` queries of arbitrary length | Up to `O(qn)` | **`O(n+q)`** including build |
+| Auxiliary space | `O(1)` | **`O(n)`** |
 
-### Chứng minh công thức
+### Proving the formula
 
-P[r] là tổng của a[0],...,a[r−1]. P[l] là tổng của a[0],...,a[l−1]. Trừ hai đại lượng loại bỏ toàn bộ phần trước l, chỉ giữ a[l],...,a[r−1]. Công thức không phụ thuộc dấu của các phần tử: số âm, số dương và số 0 đều hợp lệ.
+`P[r]` is the sum of `a[0],...,a[r−1]`. `P[l]` is the sum of `a[0],...,a[l−1]`. Subtracting the two cancels everything before `l`, leaving `a[l],...,a[r−1]`. The formula does not depend on element signs: negatives, positives, and zeros are all valid.
 
-**Lưu ý quan trọng:** P có n+1 phần tử và dùng đoạn **[l,r)**. Truy cập P[r] hợp lệ khi **r = n**, nhưng truy cập a[n] không hợp lệ. Nếu đề dùng đoạn đóng **[L,R]**, chuyển sang **P[R+1] − P[L]**; chỉ thực hiện khi 0 ≤ L ≤ R < n.
+**Important note:** `P` has `n+1` elements and uses half-open ranges **`[l,r)`**. Accessing `P[r]` is valid when **`r = n`**, whereas accessing `a[n]` is invalid. If a problem specifies closed intervals **`[L,R]`**, convert to **`P[R+1] − P[L]`**, only when `0 ≤ L ≤ R < n`.
 
-### Prefix sum có trả lời truy vấn min/max không?
+### Can prefix sums answer min/max queries?
 
-Không trực tiếp. Phép cộng có phép trừ để **loại bỏ** tiền tố phía trước, nhưng từ “minimum của cả tiền tố” và “minimum của tiền tố ngắn hơn” không thể suy ra minimum của phần còn lại bằng một phép trừ. Ví dụ hai mảng có cùng các cực trị tiền tố đến một thời điểm vẫn có thể có min hoàn toàn khác nhau ở đoạn cần hỏi.
+Not directly. Addition has subtraction to **undo** an earlier prefix, whereas from "minimum of the full prefix" and "minimum of a shorter prefix" you cannot deduce the minimum of the remainder via subtraction. For example, two arrays sharing identical prefix minima up to a point can have completely different minima on the queried segment.
 
-Hãy chọn cấu trúc dựa trên **phép toán mà truy vấn thật sự yêu cầu**, thay vì nghĩ có một loại “prefix” chung dùng cho mọi câu hỏi.
+Choose structures based on **the operation the query actually requires**, rather than assuming one generic "prefix" handles every question.
 
-## 3. Điều kiện nền tảng: dữ liệu tĩnh và dữ liệu động
+## 3. Fundamental Condition: Static vs. Dynamic Data
 
-**Static queries (truy vấn trên dữ liệu tĩnh):** xây cấu trúc từ một phiên bản dữ liệu, rồi hỏi nhiều lần mà không sửa phiên bản đó. Prefix sum, sorted array và sparse table rất hiệu quả trong bối cảnh này.
+**Static queries:** build a structure from one version of the data, then query it repeatedly without modifying that version. Prefix sums, sorted arrays, and sparse tables excel here.
 
-**Dynamic queries (truy vấn có cập nhật):** dữ liệu thay đổi giữa các câu hỏi. Nếu sửa a[i], mọi P[j] với j > i có thể thay đổi. Việc sửa lại prefix sum thông thường mất O(n) trường hợp xấu nhất; tổng tiền tố đã xây **không còn đúng** sau cập nhật nếu chưa đồng bộ.
+**Dynamic queries:** data mutates between queries. Modifying `a[i]` can alter every `P[j]` for `j > i`. Rebuilding a standard prefix sum takes `O(n)` worst-case; the previously built prefix sums are **no longer valid** after an update unless synchronized.
 
-Ví dụ ban đầu a = [5,1,4,1,7,3] và P[5]=18. Nếu cập nhật a[1] từ 1 thành 10, truy vấn [1,5) đáng ra là **22**, không phải 13. Dùng P cũ sẽ trả sai.
+For example, initially `a = [5,1,4,1,7,3]` and `P[5]=18`. If `a[1]` is updated from `1` to `10`, query `[1,5)` should be **22**, not `13`. Using the stale `P` returns the wrong answer.
 
-Cấu trúc phù hợp phụ thuộc kiểu thay đổi:
+The right structure depends on the mutation pattern:
 
-- **Không cập nhật:** prefix sum O(1) truy vấn là rất mạnh.
-- **Cập nhật một điểm, hỏi tổng đoạn:** Fenwick tree (Binary Indexed Tree) hoặc segment tree hỗ trợ cập nhật và truy vấn O(log n).
-- **Cập nhật cả đoạn, rồi hỏi:** cần thiết kế lazy propagation, difference array hoặc cấu trúc khác tùy việc có truy vấn xen kẽ không.
-- **Dữ liệu thay đổi theo từng phiên bản:** có thể tính lại chỉ mục, giữ chỉ mục riêng theo phiên bản hoặc dùng cấu trúc persistent nếu yêu cầu.
+- **No updates:** prefix sums with `O(1)` queries are very strong.
+- **Point updates, range sum queries:** Fenwick tree (Binary Indexed Tree) or segment tree supports updates and queries in `O(log n)`.
+- **Range updates, then queries:** choose lazy propagation, a difference array, or another structure depending on whether queries interleave with updates.
+- **Data changing across versions:** recompute indices, keep per-version indices, or use persistent data structures if needed.
 
-Không được dùng bảng tiền xử lý của **phiên bản cũ** để âm thầm trả lời trên **phiên bản mới**.
+Never use a preprocessed table from an **old version** to silently answer queries on a **new version**.
 
-## 4. Tiền xử lý bằng sắp xếp: tìm kiếm và đếm theo giá trị
+## 4. Preprocessing by Sorting: Searching and Counting by Value
 
-Giả sử dữ liệu ban đầu chưa có thứ tự. Nếu q rất lớn và câu hỏi liên tục hỏi “bao nhiêu giá trị bằng x?” hoặc “bao nhiêu giá trị trong đoạn [L,R]?”, có thể **sắp xếp một lần**, rồi dùng **tìm kiếm nhị phân** cho mỗi truy vấn.
+Suppose the initial data is unsorted. If `q` is very large and queries repeatedly ask "how many values equal `x`?" or "how many values lie in `[L,R]`?", you can **sort once**, then use **binary search** per query.
 
-Với a = [5,1,4,1,7,3], mảng đã sắp là:
+For `a = [5,1,4,1,7,3]`, the sorted array is:
 
 ~~~text
 sorted = [1, 1, 3, 4, 5, 7]
 index      0  1  2  3  4  5
 ~~~
 
-Định nghĩa:
+Definitions:
 
-- **lowerBound(x):** chỉ số đầu tiên i mà sorted[i] ≥ x; không có thì trả n.
-- **upperBound(x):** chỉ số đầu tiên i mà sorted[i] > x; không có thì trả n.
+- **`lowerBound(x)`:** first index `i` where `sorted[i] ≥ x`; returns `n` if none exists.
+- **`upperBound(x)`:** first index `i` where `sorted[i] > x`; returns `n` if none exists.
 
-Các công thức:
+Formulas:
 
 **countEqual(x) = upperBound(x) − lowerBound(x)**
 
-**countInClosedValueRange(L,R) = upperBound(R) − lowerBound(L)** khi L ≤ R.
+**countInClosedValueRange(L,R) = upperBound(R) − lowerBound(L)** when `L ≤ R`.
 
-Ví dụ:
+Examples:
 
-- countEqual(1) = 2 vì hai phần tử 1 nằm tại chỉ số 0 và 1.
-- countInClosedValueRange(1,4) = 4 vì các giá trị 1,1,3,4 thỏa điều kiện.
-- countInClosedValueRange(2,6) = 3 vì có 3,4,5.
-- Nếu L > R thì đoạn giá trị rỗng, trả 0.
+- `countEqual(1) = 2` because two `1`s sit at indices `0` and `1`.
+- `countInClosedValueRange(1,4) = 4` for values `1,1,3,4`.
+- `countInClosedValueRange(2,6) = 3` for `3,4,5`.
+- If `L > R`, the value range is empty, returning `0`.
 
-**Thời gian:** sắp xếp thường O(n log n) với thuật toán so sánh thích hợp; mỗi lower/upper bound O(log n), nên q truy vấn có tổng chi phí **O(n log n + q log n)**.
+**Time:** sorting typically takes `O(n log n)` with an appropriate comparison sort; each lower/upper bound takes `O(log n)`, giving **`O(n log n + q log n)`** total for `q` queries.
 
-**Giữ vị trí gốc:** sắp xếp làm thay đổi thứ tự. Nếu cần trả chỉ số trong đầu vào ban đầu, phải lưu **(giá trị, chỉ số gốc)** khi sắp hoặc xây chỉ mục giá trị → danh sách vị trí gốc. Mã Java bên dưới **clone** dữ liệu trước khi sắp nên không làm thay đổi mảng nguồn.
+**Preserving original positions:** sorting alters order. If original input indices must be returned, store **`(value, originalIndex)`** during sorting or build a value → original-position-list index. The Java code below **clones** data before sorting so the source array remains untouched.
 
-### Khi nào dùng HashMap thay vì sort?
+### When to use HashMap instead of sorting?
 
-Với truy vấn chỉ hỏi **tồn tại hoặc đếm chính xác một khóa**:
+For queries asking solely about **existence or exact frequency of a single key**:
 
-- Duyệt một lần xây **HashMap<giá trị, tần suất>**: trung bình O(n).
-- Mỗi lần tra tần suất: trung bình O(1), nhưng hash không bảo đảm thời gian O(1) trong mọi trường hợp và phải cấp thêm bộ nhớ.
-- Nếu hỏi **giá trị nằm trong một khoảng**, HashMap không có thứ tự sẵn để xác định nhanh [L,R]; sorted array + two bounds hoặc cấu trúc có thứ tự phù hợp hơn.
+- One pass builds **`HashMap<value, frequency>`**: expected `O(n)`.
+- Each frequency lookup: expected `O(1)`, though hashing does not guarantee worst-case `O(1)` across all inputs and allocates extra memory.
+- If asking for **values within a range**, `HashMap` lacks ordering to locate `[L,R]` quickly; a sorted array + two bounds or an ordered structure fits better.
 
-Cấu trúc băm lưu theo khóa nên không tự giữ thứ tự ban đầu; nếu cần tất cả chỉ số gốc, value phải là danh sách các chỉ số, không chỉ một tần suất.
+Hash structures store by key and do not preserve original order automatically; if all original indices are needed, the value must be a list of indices, not just a frequency.
 
-## 5. Tiền xử lý min/max trên đoạn tĩnh: sparse table
+## 5. Preprocessing Static Range Min/Max: Sparse Table
 
-Với n phần tử **không thay đổi**, cần trả lời nhiều truy vấn:
+Given `n` **immutable** elements, answer many queries:
 
-**min(a[l], ..., a[r−1])** trên đoạn **không rỗng [l,r)**.
+**min(a[l], ..., a[r−1])** on a **non-empty range `[l,r)`**.
 
-Quét trực tiếp mất O(r−l) cho mỗi truy vấn. Prefix sum không hỗ trợ min, nhưng có thể xây **sparse table**:
+Direct scanning takes `O(r−l)` per query. Prefix sums do not support `min`, so we can build a **sparse table**:
 
-**st[k][i] = min của đoạn [i, i+2^k)** nếu đoạn nằm trong mảng.
+**st[k][i] = min of range `[i, i+2^k)`** whenever the range fits inside the array.
 
-Cơ sở: **st[0][i] = a[i]**.
+Base case: **`st[0][i] = a[i]`**.
 
-Khi k > 0:
+For `k > 0`:
 
 **st[k][i] = min(st[k−1][i], st[k−1][i+2^(k−1)])**.
 
-Vì một đoạn độ dài 2^k gồm hai nửa liên tiếp độ dài 2^(k−1), công thức đúng theo phép min.
+Because an interval of length `2^k` splits into two consecutive halves of length `2^(k−1)`, the recurrence is valid for `min`.
 
-### Trả lời một truy vấn O(1)
+### Answering a query in O(1)
 
-Cho độ dài len = r−l > 0; chọn **k = floor(log₂ len)**. Hai đoạn:
+Let `len = r−l > 0`; choose **`k = floor(log₂ len)`**. Two intervals:
 
-- [l, l+2^k)
-- [r−2^k, r)
+- `[l, l+2^k)`
+- `[r−2^k, r)`
 
-cùng nằm trong [l,r) và **phủ toàn bộ** [l,r). Chúng có thể **chồng lặp** nếu len không phải lũy thừa của 2.
+both lie inside `[l,r)` and **cover all of `[l,r)`**. They may **overlap** when `len` is not a power of 2.
 
-Do **min(x,x)=x** (phép min có tính *idempotent*), phần tử bị tính hai lần không gây vấn đề:
+Because **`min(x,x)=x`** (`min` is *idempotent*), elements covered twice cause no issue:
 
 **rangeMin(l,r) = min(st[k][l], st[k][r−2^k])**.
 
-Với a = [5,1,4,1,7,3]:
+With `a = [5,1,4,1,7,3]`:
 
-- min[1,5) = min(1,4,1,7) = **1**.
-- min[4,6) = min(7,3) = **3**.
-- min[0,6) = **1**.
+- `min[1,5) = min(1,4,1,7) =` **1**.
+- `min[4,6) = min(7,3) =` **3**.
+- `min[0,6) =` **1**.
 
-Chi phí sparse table:
+Sparse table costs:
 
-- Xây: **O(n log n)** thời gian.
-- Bộ nhớ: **O(n log n)**.
-- Truy vấn min/max tĩnh: **O(1)** sau khi có bảng log₂.
+- Build: **`O(n log n)`** time.
+- Space: **`O(n log n)`**.
+- Static range min/max query: **`O(1)`** once the `log₂` table is built.
 
-**Cảnh báo:** không áp dụng công thức **hai đoạn chồng lặp** để tính **tổng** vì phần giao sẽ bị cộng hai lần. Với tổng đoạn, prefix sum phù hợp hơn. Sparse table cũng không thuận tiện với cập nhật điểm: khi một phần tử thay đổi, nhiều ô bảng phụ thuộc có thể phải xây lại.
+**Warning:** never apply the **two overlapping intervals** formula to **sums**, because the overlap would be added twice. For range sums, prefix sums fit better. Sparse tables are also inconvenient for point updates: modifying one element can require rebuilding many dependent table cells.
 
-## 6. Prefix sum hai chiều: tổng hình chữ nhật
+## 6. Two-Dimensional Prefix Sums: Rectangle Sums
 
-Với ma trận gồm R hàng, C cột, nhiều truy vấn hỏi tổng các ô trong hình chữ nhật. Quét từng hình chữ nhật có thể tốn O(chiều cao × chiều rộng) mỗi lần.
+Given a matrix with `R` rows and `C` columns, many queries ask for the sum of cells inside a rectangle. Scanning each rectangle takes `O(height × width)` per query.
 
-Định nghĩa prefix sum 2D **P** kích thước (R+1) × (C+1):
+Define a 2D prefix sum **`P`** of dimensions `(R+1) × (C+1)`:
 
 **P[r+1][c+1] = A[r][c] + P[r][c+1] + P[r+1][c] − P[r][c]**.
 
-P[r][c] là tổng các ô trong **[0,r) × [0,c)**.
+`P[r][c]` is the sum of cells in **`[0,r) × [0,c)`**.
 
-Với hình chữ nhật nửa mở **[r1,r2) × [c1,c2)**:
+For a half-open rectangle **`[r1,r2) × [c1,c2)`**:
 
 **sumRect = P[r2][c2] − P[r1][c2] − P[r2][c1] + P[r1][c1]**.
 
-Giải thích bao hàm–loại trừ:
+Inclusion–exclusion explanation:
 
-1. Lấy tổng góc trên-trái đến (r2,c2).
-2. Trừ các hàng trước r1.
-3. Trừ các cột trước c1.
-4. Cộng lại phần giao đã bị trừ hai lần.
+1. Take the sum from top-left down to `(r2,c2)`.
+2. Subtract rows before `r1`.
+3. Subtract columns before `c1`.
+4. Add back the intersection that was subtracted twice.
 
-Ví dụ:
+Example:
 
 ~~~text
 A =
@@ -243,22 +243,22 @@ A =
 7 8 9
 ~~~
 
-- Hàng [0,2), cột [1,3): 2+3+5+6 = **16**.
-- Hàng [1,3), cột [0,2): 4+5+7+8 = **24**.
-- Toàn ma trận: **45**.
+- Rows `[0,2)`, columns `[1,3)`: `2+3+5+6 =` **16**.
+- Rows `[1,3)`, columns `[0,2)`: `4+5+7+8 =` **24**.
+- Full matrix: **45**.
 
-Xây bảng tốn O(RC) thời gian và O(RC) bộ nhớ; mỗi truy vấn hình chữ nhật O(1). Phải dùng **quy ước biên nhất quán**. Nếu đề cho tọa độ đóng [r1,r2] × [c1,c2], cần đổi thành [r1,r2+1) × [c1,c2+1) sau khi kiểm tra giới hạn.
+Building the table takes `O(RC)` time and `O(RC)` space; each rectangle query takes `O(1)`. Maintain a **consistent boundary convention**. If inputs specify closed coordinates `[r1,r2] × [c1,c2]`, convert to `[r1,r2+1) × [c1,c2+1)` after validating bounds.
 
-## 7. Chương trình Java 17+ chạy độc lập
+## 7. Standalone Runnable Java 17+ Program
 
-Chương trình minh họa **bốn kiểu tiền xử lý** trên dữ liệu tĩnh:
+The program demonstrates **four preprocessing patterns** on static data:
 
-1. **PrefixSum**: tổng nhiều đoạn theo **vị trí**, O(1) mỗi truy vấn.
-2. **SortedCounter**: sắp xếp bản sao và đếm theo **giá trị**, O(log n) mỗi truy vấn.
-3. **SparseMin**: min trên đoạn vị trí không rỗng, O(1) mỗi truy vấn sau O(n log n) tiền xử lý.
-4. **Prefix2D**: tổng hình chữ nhật trên ma trận, O(1) mỗi truy vấn.
+1. **`PrefixSum`**: multiple positional range sums, `O(1)` per query.
+2. **`SortedCounter`**: sort a clone and count by **value**, `O(log n)` per query.
+3. **`SparseMin`**: `min` on non-empty positional ranges, `O(1)` per query after `O(n log n)` preprocessing.
+4. **`Prefix2D`**: rectangle sums on a matrix, `O(1)` per query.
 
-Toàn bộ chỉ số dùng **0-based** và đoạn **nửa mở**. Để dễ kiểm tra, các lớp có xác minh biên đầu vào thay vì âm thầm trả một kết quả sai.
+All indices are **0-based** and ranges are **half-open**. To aid verification, classes validate input boundaries rather than silently returning wrong answers.
 
 ~~~java
 import java.util.Arrays;
@@ -464,14 +464,14 @@ public class PreprocessManyQueriesDemo {
 }
 ~~~
 
-Lưu mã vào tệp **PreprocessManyQueriesDemo.java**. Biên dịch và chạy với **JDK 17+**:
+Save the code to **`PreprocessManyQueriesDemo.java`**. Compile and run with **JDK 17+**:
 
 ~~~bash
 javac PreprocessManyQueriesDemo.java
 java PreprocessManyQueriesDemo
 ~~~
 
-Đầu ra dự kiến chính xác:
+Exact expected output:
 
 ~~~text
 Original: [5, 1, 4, 1, 7, 3]
@@ -488,199 +488,199 @@ Rect [1,3)x[0,2): 24
 Rect all: 45
 ~~~
 
-### Phân tích cụ thể từng lớp
+### Detailed Class Breakdown
 
-**PrefixSum:** tạo mảng long dài n+1. Hàm sum chỉ trừ hai số, không duyệt lại dữ liệu. Dùng long vì tổng của nhiều số int có thể vượt giới hạn int; nếu tổng thật vượt miền long, vẫn cần kiểu rộng hơn.
+**`PrefixSum`:** builds a `long` array of length `n+1`. `sum` only subtracts two values without rescanning. Uses `long` because adding many `int`s can exceed `int` range; if true sums exceed `long`, a wider type is still required.
 
-**SortedCounter:** dùng a.clone() và Arrays.sort để giữ nguyên dữ liệu gốc. Mỗi truy vấn đếm dùng hai binary search. upperBound(x) tìm phần tử đầu tiên > x; lowerBound(x) tìm phần tử đầu tiên ≥ x. Chúng trả vị trí chèn khi không có phần tử tương ứng, nên không được truy cập sorted[n] khi bound = n.
+**`SortedCounter`:** uses `a.clone()` and `Arrays.sort` to preserve original data. Each count query performs two binary searches. `upperBound(x)` finds the first element `> x`; `lowerBound(x)` finds the first element `≥ x`. They return the insertion index when no element qualifies, so never index `sorted[n]` when `bound = n`.
 
-**SparseMin:** lưu kết quả min các đoạn có độ dài lũy thừa của 2; bảng log2 giúp chọn k trong O(1). Truy vấn yêu cầu **from < to**, vì minimum của đoạn rỗng không được định nghĩa trong ví dụ này. Nó chỉ phù hợp khi dữ liệu gốc không đổi sau tiền xử lý.
+**`SparseMin`:** stores minima for power-of-2 length ranges; `log2` chooses `k` in `O(1)`. Queries require **`from < to`**, since the minimum of an empty range is undefined in this example. Only suitable when original data stays unchanged after preprocessing.
 
-**Prefix2D:** tiền xử lý O(RC), chỉ dùng bốn phần tử của bảng prefix cho mỗi hình chữ nhật. Chương trình kiểm tra ma trận **hình chữ nhật** (các hàng cùng số cột), kể cả trường hợp có 0 hàng/0 cột. Cấu trúc trả tổng 0 cho hình chữ nhật rỗng hợp lệ.
+**`Prefix2D`:** `O(RC)` preprocessing, reading only four cells from `prefix` per rectangle. Validates that the matrix is **rectangular** (all rows share the same column count), including 0-row/0-column cases. Returns 0 for valid empty rectangles.
 
-**Tính tĩnh:** cả bốn lớp đều lưu **ảnh chụp trạng thái lúc xây**. Thay đổi mảng data hoặc grid sau đó **không cập nhật** prefix, bản sao sorted, sparse table hoặc prefix 2D. Muốn truy vấn giá trị mới, phải xây lại hoặc chuyển sang cấu trúc có hỗ trợ cập nhật.
+**Static nature:** all four classes store a **snapshot of state at construction time**. Modifying `data` or `grid` afterward **does not update** prefixes, sorted copies, the sparse table, or 2D prefixes. To query updated values, rebuild or switch to an updatable structure.
 
-## 8. Chọn cấu trúc theo loại truy vấn
+## 8. Choosing a Structure by Query Type
 
-| Loại truy vấn trên dữ liệu tĩnh | Tiền xử lý thường dùng | Xây | Mỗi truy vấn | Bộ nhớ phụ |
+| Query type on static data | Common preprocessing | Build | Per query | Auxiliary space |
 | --- | --- | --- | --- | --- |
-| Tổng đoạn [l,r) | Prefix sum | O(n) | **O(1)** | O(n) |
-| XOR đoạn | Prefix XOR | O(n) | **O(1)** | O(n) |
-| Đếm số phần tử thỏa điều kiện cố định trong đoạn | Prefix count | O(n) | **O(1)** | O(n) |
-| Đếm số phần tử bằng x bất kỳ | HashMap tần suất | O(n) kỳ vọng | **O(1)** kỳ vọng | O(n) |
-| Tồn tại khóa chính xác | HashSet | O(n) kỳ vọng | **O(1)** kỳ vọng | O(n) |
-| Đếm giá trị thuộc [L,R] | Sắp xếp + lower/upper bound | O(n log n) | **O(log n)** | O(n) nếu giữ bản sao |
-| Min/max trên đoạn | Sparse table | O(n log n) | **O(1)** | O(n log n) |
-| Tổng hình chữ nhật R×C | Prefix sum 2D | O(RC) | **O(1)** | O(RC) |
-| Nhiều truy vấn theo hạng, có trùng | Mảng sắp xếp + binary search | O(n log n) | O(log n) | Theo cách lưu |
-| Nhiều truy vấn trên cây tĩnh | DFS + bảng depth/tin/tout, LCA nếu cần | Tùy kỹ thuật | Tùy kỹ thuật | Tùy kỹ thuật |
+| Range sum `[l,r)` | Prefix sum | `O(n)` | **`O(1)`** | `O(n)` |
+| Range XOR | Prefix XOR | `O(n)` | **`O(1)`** | `O(n)` |
+| Count elements matching a fixed predicate in range | Prefix count | `O(n)` | **`O(1)`** | `O(n)` |
+| Count elements equal to arbitrary `x` | Frequency `HashMap` | Expected `O(n)` | **Expected `O(1)`** | `O(n)` |
+| Exact key existence | `HashSet` | Expected `O(n)` | **Expected `O(1)`** | `O(n)` |
+| Count values in `[L,R]` | Sort + lower/upper bound | `O(n log n)` | **`O(log n)`** | `O(n)` if keeping copy |
+| Range min/max | Sparse table | `O(n log n)` | **`O(1)`** | `O(n log n)` |
+| `R×C` rectangle sum | 2D prefix sum | `O(RC)` | **`O(1)`** | `O(RC)` |
+| Multiple rank queries with duplicates | Sorted array + binary search | `O(n log n)` | `O(log n)` | Depends on storage |
+| Multiple queries on a static tree | DFS + depth/`tin`/`tout` tables, LCA if needed | Technique-dependent | Technique-dependent | Technique-dependent |
 
-Đối với **prefix XOR**, sử dụng P[i+1] = P[i] XOR a[i] rồi trả P[r] XOR P[l] vì phép XOR tự triệt tiêu: x XOR x = 0. Với **prefix count** của điều kiện cố định (ví dụ a[i] là số chẵn), đặt P[i+1] = P[i] + (a[i] chẵn ? 1 : 0), sau đó đếm chẵn trong [l,r) bằng P[r]−P[l].
+For **prefix XOR**, use `P[i+1] = P[i] XOR a[i]` and answer with `P[r] XOR P[l]`, since XOR cancels itself: `x XOR x = 0`. For **prefix count** of a fixed predicate (e.g., `a[i]` is even), set `P[i+1] = P[i] + (a[i] is even ? 1 : 0)`, then count evens in `[l,r)` via `P[r]−P[l]`.
 
-Các bảng trên mô tả trường hợp điển hình; phải đọc rõ điều kiện truy vấn trước khi chọn. Nếu cần đếm số **giá trị phân biệt** trên nhiều đoạn [l,r), chỉ có tổng tiền tố, mảng đã sắp hoặc HashMap toàn cục **không đủ** để trả lời O(1); bài toán này có các kỹ thuật riêng như Mo's algorithm (offline), persistent segment tree hoặc cấu trúc khác tùy ràng buộc.
+This table covers typical cases; read exact query constraints before choosing. To count **distinct values** across many ranges `[l,r)`, plain prefix sums, sorted arrays, or a global `HashMap` **are not enough** for `O(1)` answers; that problem requires specialized techniques such as Mo's algorithm (offline), persistent segment trees, or other structures depending on constraints.
 
-## 9. Khi truy vấn xen kẽ cập nhật: chọn cấu trúc động
+## 9. When Queries Interleave with Updates: Choosing a Dynamic Structure
 
-Một lỗi rất phổ biến là thấy prefix sum O(1) rồi dùng nó cho bài có lệnh UPDATE giữa các lệnh QUERY mà không xét cách sửa cấu trúc.
+A very common mistake is seeing `O(1)` prefix sums and applying them to a problem with `UPDATE` commands interleaved between `QUERY` commands without addressing structure maintenance.
 
-| Yêu cầu | Cấu trúc cân nhắc | Xây | Truy vấn | Cập nhật |
+| Requirement | Structure to consider | Build | Query | Update |
 | --- | --- | --- | --- | --- |
-| Tổng đoạn, không có cập nhật | Prefix sum | O(n) | O(1) | Không hỗ trợ hiệu quả |
-| Tổng đoạn, sửa một giá trị | Fenwick tree | O(n) nếu xây tuyến tính; cũng có cách O(n log n) | O(log n) | O(log n) |
-| Tổng/min/max đoạn, sửa một giá trị | Segment tree | O(n) | O(log n) | O(log n) |
-| Cộng giá trị trên đoạn, hỏi tổng đoạn | Segment tree với lazy propagation | O(n) | O(log n) | O(log n) |
-| Cộng giá trị trên nhiều đoạn rồi mới hỏi các điểm (offline) | Difference array | O(n) hoặc O(1) để chuẩn bị phần cần thiết | Khôi phục O(n) rồi lấy điểm O(1) | O(1) mỗi lần đánh dấu đoạn |
+| Range sum, no updates | Prefix sum | `O(n)` | `O(1)` | Not efficiently supported |
+| Range sum, point update | Fenwick tree | `O(n)` with linear build; also `O(n log n)` | `O(log n)` | `O(log n)` |
+| Range sum/min/max, point update | Segment tree | `O(n)` | `O(log n)` | `O(log n)` |
+| Range add, range sum query | Segment tree with lazy propagation | `O(n)` | `O(log n)` | `O(log n)` |
+| Add to many ranges, then query points (offline) | Difference array | `O(n)` or `O(1)` to prepare | `O(n)` reconstruction then `O(1)` point lookup | `O(1)` per range mark |
 
-**Fenwick tree** đặc biệt gọn cho tổng tiền tố với cập nhật điểm; một truy vấn tổng [l,r) có thể lấy prefix(r) − prefix(l). Các phép trên Fenwick thường dùng chỉ số **1-based** bên trong, dù giao diện có thể 0-based.
+**Fenwick tree** is especially concise for prefix sums with point updates; a range sum `[l,r)` computes `prefix(r) − prefix(l)`. Internal Fenwick operations typically use **1-based** indices, even when the external API is 0-based.
 
-**Segment tree** tổng quát hơn cho những phép gộp kết hợp như sum/min/max hoặc trạng thái nhiều trường; đổi lại cài đặt phức tạp hơn và cần thêm bộ nhớ O(n).
+**Segment tree** is more general for associative merges such as sum/min/max or multi-field states; in return, implementation is more complex and requires `O(n)` extra space.
 
-**Difference array** xử lý cập nhật cộng đoạn khi các update được thu thập **trước** khi cần kết quả cuối cùng. Nếu giữa các update lại liên tục hỏi tổng đoạn hoặc giá trị hiện thời, chỉ giữ difference array chưa khôi phục không trực tiếp đáp ứng mọi truy vấn O(1).
+**Difference array** handles range-add updates when updates are collected **before** the final values are needed. If range sums or current values are queried repeatedly between updates, an unmaterialized difference array cannot answer every query in `O(1)`.
 
-Một nguyên tắc dễ nhớ: **càng nhiều cập nhật xen kẽ, càng phải coi chi phí bảo trì là một phần của bài toán**, không chỉ xét thời gian trả lời sau tiền xử lý.
+A handy rule: **the more interleaved updates there are, the more maintenance cost must be treated as part of the problem**, rather than looking only at post-preprocessing query time.
 
-## 10. Tiền xử lý cho truy vấn trên đồ thị và cây
+## 10. Preprocessing for Queries on Graphs and Trees
 
-Chiến lược “xử lý trước, trả lời nhanh sau” không giới hạn ở mảng.
+The "process upfront, answer fast later" strategy is not limited to arrays.
 
-### Cây: depth, parent và LCA
+### Trees: depth, parent, and LCA
 
-Với **cây tĩnh**, một lượt DFS/BFS có thể tính:
+On a **static tree**, a single DFS/BFS can compute:
 
-- **depth[v]**: độ sâu nút v.
-- **parent[v]**: cha trực tiếp.
-- **tin/tout**: thời điểm vào/ra khi duyệt DFS để kiểm tra quan hệ tổ tiên theo một quy ước nhất quán.
+- **`depth[v]`**: depth of node `v`.
+- **`parent[v]`**: immediate parent.
+- **`tin`/`tout`**: DFS entry/exit timestamps to test ancestor relationships under a consistent convention.
 
-Nếu có rất nhiều truy vấn hỏi **tổ tiên chung gần nhất (LCA)**, có thể xây bảng **binary lifting** up[k][v] biểu thị tổ tiên 2^k bước của v. Xây thường O(n log n), mỗi truy vấn LCA O(log n) sau tiền xử lý. Cấu trúc này dựa trên cây và gốc đã cố định; thay đổi cạnh hoặc đổi gốc có thể làm bảng cũ không còn phù hợp.
+If many queries ask for **lowest common ancestor (LCA)**, build a **binary lifting** table `up[k][v]` storing the `2^k`-th ancestor of `v`. Typically `O(n log n)` build and `O(log n)` per LCA query after preprocessing. This assumes a fixed tree and root; changing edges or re-rooting invalidates the table.
 
-Với hai nút u,v trong cây không trọng số, khi biết LCA w, số cạnh trên đường đi giữa chúng là:
+For two nodes `u,v` in an unweighted tree with known LCA `w`, the number of edges on the path between them is:
 
 **dist(u,v) = depth[u] + depth[v] − 2×depth[w]**.
 
-Đây là một dạng “biến đổi dữ liệu trước” để tránh duyệt đường đi cho mỗi truy vấn.
+This is a form of "data transformation upfront" to avoid traversing the path on every query.
 
-### Đồ thị: đường đi ngắn nhất
+### Graphs: shortest paths
 
-Nếu có nhiều truy vấn từ **cùng một nguồn s** đến nhiều đích:
+If many queries share **the same source `s`** to multiple destinations:
 
-- Đồ thị không trọng số: chạy **BFS từ s một lần**, lưu dist[v], mỗi truy vấn khoảng cách từ s đến v chỉ cần đọc dist[v] trong O(1).
-- Đồ thị có trọng số **không âm**: có thể chạy Dijkstra một lần từ nguồn s (với cấu trúc phù hợp) rồi trả nhiều truy vấn về cùng nguồn bằng tra bảng.
-- Nếu **nguồn thay đổi tùy truy vấn**, một BFS/Dijkstra từ s không giải được mọi nguồn. Có thể chạy riêng từng nguồn, tiền xử lý nhiều nguồn hoặc xét all-pairs shortest paths theo giới hạn n, số truy vấn và trọng số.
+- Unweighted graph: run **BFS from `s` once**, store `dist[v]`; each distance query from `s` to `v` reads `dist[v]` in `O(1)`.
+- Graph with **non-negative** weights: run Dijkstra once from `s` (with an appropriate structure) and answer queries from that same source by table lookup.
+- If **the source varies across queries**, a single BFS/Dijkstra from `s` cannot answer all sources. Run per source, preprocess multiple sources, or consider all-pairs shortest paths depending on `n`, query count, and weights.
 
-Không áp dụng Dijkstra chuẩn cho cạnh trọng số âm và không giả định mọi cấu trúc tiền xử lý khoảng cách phù hợp khi đồ thị cập nhật liên tục.
+Do not apply standard Dijkstra to negative-weight edges, and do not assume static distance structures remain valid when the graph mutates continuously.
 
-Ví dụ này cho thấy **mẫu truy vấn** quan trọng không kém số lượng truy vấn: nhiều đích **chung một nguồn** khác với nhiều cặp nguồn–đích bất kỳ.
+This example shows **query pattern** matters as much as query count: multiple destinations **sharing one source** differ from arbitrary source–destination pairs.
 
-## 11. Memoization, cache và tiền xử lý toàn bộ
+## 11. Memoization, Caching, and Full Preprocessing
 
-Ba khái niệm gần nhau nhưng không giống hệt:
+Three related concepts that are not identical:
 
-**Precomputation (tính sẵn):** chủ động tính một bảng kết quả hoặc tóm tắt cho các trường hợp đã biết sẽ hữu ích, trước khi nhận truy vấn.
+**Precomputation:** proactively computing a table of results or summaries for cases known to be useful before receiving queries.
 
-**Memoization (ghi nhớ theo yêu cầu):** chỉ tính kết quả của một trạng thái khi lần đầu được hỏi, rồi lưu lại; lần tiếp theo cùng trạng thái tra từ cache.
+**Memoization:** computing a state's result only when first requested, then saving it; subsequent requests for the same state read from the cache.
 
-**Caching (lưu kết quả truy cập):** có thể lưu kết quả của truy vấn đầy đủ hoặc một phần trung gian, thường cần chính sách hết hạn, giới hạn dung lượng và quy tắc vô hiệu hóa khi dữ liệu thay đổi.
+**Caching:** storing full query results or intermediate parts, typically requiring expiration policies, capacity bounds, and invalidation rules when data changes.
 
-Ví dụ ứng dụng có hàng triệu khóa có thể truy vấn nhưng thực tế chỉ một tập nhỏ được hỏi lặp đi lặp lại. Tính trước kết quả cho **mọi** khóa có thể tốn quá nhiều thời gian và bộ nhớ; memoization theo các khóa thực sự xuất hiện hợp lý hơn.
+For example, an application may have millions of queryable keys while only a small subset is queried repeatedly. Precomputing results for **all** keys can waste too much time and memory; memoizing keys that actually occur makes more sense.
 
-Ngược lại, nếu đầu vào là một mảng n phần tử và có q truy vấn tổng đoạn bất kỳ, prefix sum cần **O(n)** để bao phủ mọi đoạn bằng một cấu trúc gọn, thay vì cache riêng từng cặp (l,r), có thể lên đến **O(n²)** khóa.
+Conversely, given an `n`-element array and `q` arbitrary range-sum queries, prefix sums need **`O(n)`** to cover all ranges compactly, instead of caching each `(l,r)` pair individually, which could reach **`O(n²)`** keys.
 
-Không đánh đồng “đã cache một vài kết quả” với “mọi truy vấn đều O(1)”. Truy vấn **chưa có trong cache** vẫn phải tính; cache cũng có chi phí tìm kiếm, cấp phát, eviction và invalidation.
+Do not equate "cached a few results" with "every query is `O(1)`." Queries **missing from the cache** still need computation; caching also carries lookup, allocation, eviction, and invalidation overhead.
 
-## 12. Phân tích điểm hòa vốn và lựa chọn thực tế
+## 12. Break-Even Analysis and Practical Choices
 
-Giả sử cần trả q truy vấn trên n phần tử. Nếu trực tiếp mỗi truy vấn có thể mất O(n), còn phương pháp tiền xử lý chi phí O(n) và trả O(1), tổng lần lượt là:
+Suppose we must answer `q` queries over `n` elements. If direct evaluation takes up to `O(n)` per query, while preprocessing costs `O(n)` and answers in `O(1)`, total costs are:
 
-- Trực tiếp: **O(qn)**.
-- Prefix sum: **O(n+q)**.
+- Direct: **`O(qn)`**.
+- Prefix sum: **`O(n+q)`**.
 
-Với q lớn, ưu thế tiệm cận rất rõ. Nhưng với **q=1 và đoạn chỉ dài 2**, cộng trực tiếp hai giá trị mất một lượng công việc nhỏ, còn xây cả prefix sum phải duyệt n phần tử — tiền xử lý không có lợi.
+For large `q`, the asymptotic advantage is clear. Yet for **`q=1` on a range of length 2**, directly adding two values takes minimal work, whereas building an entire prefix sum scans `n` elements — preprocessing loses.
 
-### Ví dụ định lượng khái quát
+### Illustrative Quantitative Example
 
-Nếu n = 100.000 và có 20.000 truy vấn tổng đoạn dài trung bình 50.000 phần tử:
+If `n = 100,000` and there are `20,000` range-sum queries of average length `50,000`:
 
-- Quét trực tiếp phải đọc cỡ **1.000.000.000 phần tử** qua các truy vấn, bỏ qua các tối ưu bộ nhớ đệm hay compiler.
-- Prefix sum xây khoảng **100.000 tổng tích lũy** rồi mỗi truy vấn chỉ thực hiện hai lần đọc và một phép trừ.
+- Direct scanning reads roughly **1,000,000,000 elements** across queries, ignoring CPU cache or compiler optimizations.
+- Prefix sums compute roughly **100,000 cumulative sums**, after which each query performs two reads and one subtraction.
 
-Ví dụ này minh họa **số lượng phép xử lý trong mô hình**, không phải benchmark về thời gian máy thực. Kết quả chạy thực tế còn phụ thuộc cách tổ chức dữ liệu, CPU, GC, băng thông và môi trường.
+This illustrates **operation counts in the model**, not an actual machine benchmark. Real runtime also depends on data layout, CPU, GC, memory bandwidth, and environment.
 
-Nếu lựa chọn là sắp xếp O(n log n) rồi tra cứu O(log n), số truy vấn phải đủ nhiều để bù chi phí sort. Với truy vấn tồn tại khóa chính xác, HashMap/HashSet có thể nhanh hơn trung bình; với truy vấn khoảng giá trị hoặc truy vấn thứ tự, sắp xếp có lợi thế về khả năng trả kết quả theo biên.
+When choosing `O(n log n)` sorting followed by `O(log n)` lookups, `q` must be large enough to offset the sort cost. For exact-key existence queries, `HashMap`/`HashSet` can be faster on average; for value-range or order queries, sorting has the advantage of boundary-based retrieval.
 
-### Checklist trước khi tiền xử lý
+### Pre-Preprocessing Checklist
 
-1. **Truy vấn có lặp trên cùng phiên bản dữ liệu không?** Nếu mỗi truy vấn dùng dữ liệu khác, không thể dùng một chỉ mục chung.
-2. **Truy vấn thật sự hỏi gì?** Tổng, XOR, min, số lần xuất hiện, phần tử thứ k, khoảng giá trị hay đường đi?
-3. **Dữ liệu tĩnh hay có cập nhật?** Nếu động, cần tính cả chi phí sửa hoặc xây lại.
-4. **n, q, U và dung lượng bộ nhớ?** Không chọn sparse table O(n log n) nếu RAM không đủ.
-5. **Giữ chỉ số gốc không?** Sort thay đổi thứ tự; clone hoặc lưu ánh xạ khi cần.
-6. **Quy ước đoạn và đầu ra?** [l,r) hay [l,r], có cho phép đoạn rỗng, giá trị trùng và chỉ số bắt đầu?
-7. **Có tràn số không?** Tổng của nhiều phần tử int thường nên lưu bằng long.
-8. **Dùng lại một cấu trúc hay nhiều chỉ mục?** Nếu workload hỗn hợp, có thể xây cả prefix sum và sparse table, nhưng phải tính tổng chi phí.
-9. **Có kiểm thử đối chiếu với cách trực tiếp không?** Với n nhỏ, brute force là chuẩn tham chiếu tốt để phát hiện lỗi biên.
-10. **Khi nào cấu trúc hết hiệu lực?** Phải có quy tắc xây lại hoặc cập nhật rõ ràng.
+1. **Do queries repeat over the same data version?** If every query uses different data, a shared index cannot be reused.
+2. **What do queries really ask?** Sum, XOR, min, occurrence count, `k`-th element, value range, or path?
+3. **Is data static or updated?** If dynamic, account for update or rebuild cost.
+4. **What are `n`, `q`, `U`, and memory limits?** Do not choose an `O(n log n)` sparse table if RAM is insufficient.
+5. **Must original indices be preserved?** Sorting alters order; clone or keep mappings as needed.
+6. **Range and output conventions?** `[l,r)` or `[l,r]`, empty ranges allowed, duplicate values, and index base?
+7. **Overflow risk?** Sums of many `int` elements should usually be stored as `long`.
+8. **Reuse one structure or multiple indices?** Mixed workloads may build both prefix sums and sparse tables, but account for total cost.
+9. **Are there comparison tests against direct solutions?** For small `n`, brute force is a good oracle to catch boundary errors.
+10. **When does the structure expire?** Define clear rebuild or update rules.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-- **Chỉ nhìn thời gian O(1) của truy vấn mà bỏ qua thời gian O(n) hoặc O(n log n) để xây.**
-- **Dùng prefix sum cũ sau khi sửa dữ liệu.** Câu trả lời có thể sai mà chương trình không báo lỗi.
-- **Nhầm [l,r) với [l,r].** Sai một phần tử ở r hoặc đọc vượt a[n].
-- **Khởi tạo prefix có n phần tử thay vì n+1.** Khó biểu diễn đoạn bắt đầu từ 0 và đoạn rỗng một cách nhất quán.
-- **Dùng int để chứa tổng có thể lớn.** Tổng của nhiều số int có thể vượt miền int.
-- **Áp dụng hai khối sparse table chồng lặp cho phép cộng.** Phần giao bị cộng hai lần, vì sum không idempotent.
-- **Dùng sorted array để trả chỉ số gốc mà không lưu ánh xạ.** Chỉ số sau sort không còn là chỉ số nguồn.
-- **Quên khóa trùng.** countEqual phải dùng đúng upperBound−lowerBound, không phải boolean tồn tại.
-- **Sử dụng HashSet khi cần số lần xuất hiện.** HashSet chỉ lưu khóa phân biệt, không lưu tần suất.
-- **Tuyên bố HashMap luôn O(1) trong trường hợp xấu nhất.** Độ phức tạp kỳ vọng phụ thuộc đặc tính hash và cài đặt.
-- **Cập nhật điểm trong prefix sum bằng cách sửa một ô P[i].** Thực tế nhiều giá trị prefix phía sau cũng thay đổi.
-- **Không xét giới hạn O(n log n) bộ nhớ của sparse table.** Với n rất lớn, bộ nhớ có thể vượt giới hạn.
-- **Nhầm số hàng/cột trong 2D prefix sum.** Dùng [r1,r2)×[c1,c2) và công thức bao hàm–loại trừ đồng nhất.
-- **Không xử lý hình chữ nhật rỗng, ma trận có hàng không cùng độ dài hoặc chỉ số ngoài biên.**
-- **Cache không có chiến lược invalidation.** Kết quả cũ tiếp tục được sử dụng sau khi dữ liệu hoặc quy tắc truy vấn đổi.
-- **Tính sẵn quá nhiều trạng thái chưa chắc được hỏi.** Một chiến lược lazy/memoized có thể tiết kiệm hơn.
-- **Dùng một BFS cho mọi cặp nguồn–đích.** Bảng khoảng cách từ một nguồn chỉ trả câu hỏi bắt đầu từ chính nguồn đó.
+- **Looking only at `O(1)` query time while ignoring `O(n)` or `O(n log n)` build time.**
+- **Using stale prefix sums after modifying data.** Answers can be silently wrong without errors thrown.
+- **Confusing `[l,r)` with `[l,r]`.** Off-by-one at `r` or reading past `a[n]`.
+- **Sizing prefix array to `n` instead of `n+1`.** Makes representing ranges starting at 0 and empty ranges awkward.
+- **Using `int` for potentially large sums.** Sums of many `int`s can exceed `int` range.
+- **Using two overlapping sparse table blocks for addition.** Overlaps get double-counted because addition is not idempotent.
+- **Returning sorted array indices as original indices without a mapping.** Post-sort indices are no longer source indices.
+- **Forgetting duplicate keys.** `countEqual` must use `upperBound−lowerBound`, not a boolean existence check.
+- **Using `HashSet` when occurrence counts are needed.** `HashSet` stores distinct keys only, not frequencies.
+- **Claiming `HashMap` is always `O(1)` worst-case.** Expected complexity depends on hashing properties and implementation.
+- **Point-updating a prefix sum by editing a single cell `P[i]`.** In fact, many subsequent prefix entries also change.
+- **Ignoring the `O(n log n)` space bound of sparse tables.** For very large `n`, memory may exceed limits.
+- **Mixing up row/column indices in 2D prefix sums.** Consistently use `[r1,r2)×[c1,c2)` and the inclusion–exclusion formula.
+- **Failing to handle empty rectangles, ragged matrices, or out-of-bounds indices.**
+- **Caching without an invalidation strategy.** Stale results keep getting served after underlying data or query rules change.
+- **Precomputing too many states that may never be queried.** A lazy/memoized strategy can be more economical.
+- **Using a single BFS for all source–destination pairs.** A single-source distance table only answers queries starting from that source.
 
-## 14. Bài tập và câu hỏi tự kiểm tra
+## 14. Practice Exercises and Self-Check Questions
 
-**Câu 1.** Với a = [5,1,4,1,7,3], tổng [2,5) bằng bao nhiêu?  
-**Đáp án:** 4+1+7 = **12**. Với prefix P=[0,5,6,10,11,18,21], tính P[5]−P[2]=18−6=12.
+**Question 1.** Given `a = [5,1,4,1,7,3]`, what is the sum of `[2,5)`?  
+**Answer:** `4+1+7 =` **12**. With `P=[0,5,6,10,11,18,21]`, compute `P[5]−P[2]=18−6=12`.
 
-**Câu 2.** Với cùng dãy, sau khi sắp tăng thành [1,1,3,4,5,7], bao nhiêu giá trị thuộc [2,6]?  
-**Đáp án:** Có **3** giá trị: 3,4,5. Tính upperBound(6)−lowerBound(2) = 5−2 = 3.
+**Question 2.** With the same array sorted ascending to `[1,1,3,4,5,7]`, how many values fall in `[2,6]`?  
+**Answer:** **3** values: `3,4,5`. Compute `upperBound(6)−lowerBound(2) = 5−2 = 3`.
 
-**Câu 3.** Muốn trả nhiều truy vấn minimum trên mảng không thay đổi trong O(1) sau tiền xử lý, cấu trúc nào phù hợp?  
-**Đáp án:** **Sparse table** với phép min, xây O(n log n) và lưu O(n log n).
+**Question 3.** To answer many range-minimum queries on an immutable array in `O(1)` after preprocessing, which structure fits?  
+**Answer:** **Sparse table** with `min`, `O(n log n)` build and `O(n log n)` space.
 
-**Câu 4.** Có được dùng hai đoạn sparse table chồng lặp để tính tổng không?  
-**Đáp án:** Không; phần tử thuộc giao hai đoạn sẽ bị cộng hai lần. Tổng đoạn tĩnh nên dùng **prefix sum**, hoặc cơ chế phân hoạch đoạn không chồng lặp nếu cần.
+**Question 4.** Can two overlapping sparse table intervals be used to compute a sum?  
+**Answer:** No; elements in the intersection get counted twice. Static range sums should use **prefix sums**, or disjoint range partitioning if needed.
 
-**Câu 5.** Nếu một phần tử đổi giá trị sau khi đã xây prefix sum, các truy vấn có còn đúng không?  
-**Đáp án:** Không chắc. Phải cập nhật đầy đủ bảng tiền tố, xây lại hoặc dùng Fenwick/segment tree hỗ trợ cập nhật.
+**Question 5.** If one element changes value after building prefix sums, are queries still accurate?  
+**Answer:** Not necessarily. You must update the prefix table completely, rebuild, or use a Fenwick/segment tree supporting updates.
 
-**Câu 6.** Ma trận [[1,2,3],[4,5,6],[7,8,9]], tổng hàng [0,2) và cột [1,3) là gì?  
-**Đáp án:** **16** = 2+3+5+6.
+**Question 6.** Given matrix `[[1,2,3],[4,5,6],[7,8,9]]`, what is the sum for rows `[0,2)` and columns `[1,3)`?  
+**Answer:** **16** `= 2+3+5+6`.
 
-**Câu 7.** Vì sao không nên xây prefix sum cho một truy vấn duy nhất có độ dài 2 trên một mảng rất lớn?  
-**Đáp án:** Truy vấn trực tiếp chỉ cần cộng 2 phần tử, trong khi tiền xử lý duyệt cả n phần tử và chiếm thêm O(n) bộ nhớ.
+**Question 7.** Why shouldn't you build prefix sums for a single query of length 2 on a huge array?  
+**Answer:** Direct querying only adds 2 elements, while preprocessing scans all `n` elements and takes `O(n)` extra space.
 
-**Câu 8.** Có 10.000 truy vấn khoảng cách từ cùng nút s trong đồ thị không trọng số. Cách nào hợp lý?  
-**Đáp án:** Chạy **BFS từ s một lần** rồi lưu dist[]; các truy vấn s→v chỉ cần đọc dist[v]. Nếu đồ thị thay đổi hoặc nguồn truy vấn thay đổi, phải đánh giá lại.
+**Question 8.** Given 10,000 distance queries from the same node `s` in an unweighted graph, what is a reasonable approach?  
+**Answer:** Run **BFS from `s` once** and store `dist[]`; `s→v` queries simply read `dist[v]`. Re-evaluate if the graph changes or query sources vary.
 
-**Câu 9.** Muốn tìm số phần tử thỏa một điều kiện cố định trong nhiều đoạn [l,r) thì cấu trúc đơn giản là gì?  
-**Đáp án:** Tạo mảng **prefix count** đếm số phần tử thỏa điều kiện đến mỗi vị trí; trả P[r]−P[l] trong O(1).
+**Question 9.** To count elements satisfying a fixed predicate across many ranges `[l,r)`, what is a simple structure?  
+**Answer:** Build a **prefix count** array counting matching elements up to each position; return `P[r]−P[l]` in `O(1)`.
 
-**Câu 10.** Một bảng hash lưu số lần xuất hiện của từng giá trị có trả lời O(1) kỳ vọng câu hỏi “bao nhiêu số thuộc [L,R]” với L,R tùy ý không?  
-**Đáp án:** Không trực tiếp; hash không duy trì thứ tự để cộng nhanh theo khoảng giá trị. Có thể cân nhắc sorted array + two bounds hoặc cấu trúc có thứ tự phù hợp.
+**Question 10.** Can a hash table storing frequencies of each value answer "how many numbers fall in `[L,R]`" for arbitrary `L,R` in expected `O(1)`?  
+**Answer:** Not directly; a hash table does not maintain order for fast summation over a value range. Consider a sorted array + two bounds or an appropriate ordered structure.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-**Tiền xử lý một lần cho nhiều truy vấn** đổi **thời gian và bộ nhớ chuẩn bị** lấy **thời gian trả lời truy vấn thấp hơn**. Thành công phụ thuộc vào việc nhận ra **dạng câu hỏi lặp lại**:
+**Preprocessing once for many queries** trades **upfront time and memory** for **lower per-query response time**. Success depends on recognizing **repeated question patterns**:
 
-- Tổng đoạn tĩnh → **prefix sum**, O(n) xây, O(1) truy vấn.
-- Đếm khóa/đếm trong khoảng giá trị → **hash tần suất** hoặc **sort + binary search**, tùy cần thứ tự.
-- Min/max đoạn tĩnh → **sparse table**, O(n log n) xây, O(1) truy vấn.
-- Tổng hình chữ nhật → **prefix sum 2D**, O(RC) xây, O(1) truy vấn.
-- Truy vấn xen kẽ cập nhật → **Fenwick tree, segment tree** hoặc cấu trúc động thích hợp.
-- Cùng nguồn trong đồ thị hoặc nhiều truy vấn trên cây tĩnh → **BFS/DFS và bảng tổ tiên/khoảng cách** một lần theo đúng phạm vi truy vấn.
+- Static range sums → **prefix sum**, `O(n)` build, `O(1)` query.
+- Key counting / value-range counting → **frequency hash** or **sort + binary search**, depending on order needs.
+- Static range min/max → **sparse table**, `O(n log n)` build, `O(1)` query.
+- Rectangle sums → **2D prefix sum**, `O(RC)` build, `O(1)` query.
+- Queries interleaved with updates → **Fenwick tree, segment tree**, or suitable dynamic structure.
+- Single-source graph queries or multiple static tree queries → one-time **BFS/DFS and ancestor/distance tables** matching the query scope.
 
-**Điểm quyết định:** đánh giá **B(n)+qQ(n)+UA(n)** trên toàn workload, không chỉ nhìn Big-O của một truy vấn; đồng thời phải giữ đúng quy ước đoạn, bản gốc dữ liệu và tính hợp lệ của cấu trúc khi có cập nhật.
+**Decision point:** evaluate **`B(n)+qQ(n)+UA(n)`** across the whole workload rather than looking solely at single-query Big-O; simultaneously preserve range conventions, original data integrity, and structural validity across updates.

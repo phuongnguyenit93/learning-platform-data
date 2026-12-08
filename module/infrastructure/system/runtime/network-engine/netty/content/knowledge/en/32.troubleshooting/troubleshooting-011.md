@@ -1,26 +1,26 @@
-# CPU cao do tác vụ dài, vòng lặp hoặc tải quá mức
+# High CPU from Long Tasks, Tight Loops, or Overload
 
-CPU cao trong một ứng dụng Netty thường xuất hiện cùng độ trễ tăng, timeout, hàng đợi phình to hoặc kết nối phản hồi chậm. Tuy vậy, phần trăm CPU của tiến trình chưa đủ để kết luận EventLoop có vấn đề. Một tác vụ tính toán chạy quá lâu trên EventLoop, một vòng lặp không có điểm dừng, một luồng CPU riêng bị bão hòa và lượng yêu cầu vượt quá năng lực xử lý có thể tạo ra biểu hiện gần giống nhau nhưng cần cách xử lý khác nhau.
+High CPU in a Netty application often shows up alongside rising latency, timeouts, growing queues, or sluggish connections. However, process CPU percentage alone is not enough to conclude the EventLoop is at fault. A long-running computation on the EventLoop, a loop without an exit condition, a saturated dedicated CPU pool, and request volume exceeding capacity can all produce similar symptoms while requiring different fixes.
 
-Bài học này hướng dẫn lần theo đường đi từ triệu chứng đến luồng đang tiêu thụ CPU, xác định tác vụ gây nghẽn, sau đó chọn cách sửa phù hợp với mô hình xử lý bất đồng bộ của Netty. Mục tiêu là giữ EventLoop đủ nhẹ để tiếp tục phục vụ các Channel, đồng thời giới hạn công việc CPU để hệ thống không tự tạo thêm hàng đợi khi đã quá tải.
+This lesson walks through tracing from symptoms to the CPU-consuming thread, identifying the bottleneck task, and choosing a fix aligned with Netty's asynchronous model. The goal is to keep the EventLoop light enough to continue serving Channels while bounding CPU work so the system does not build ever-growing queues under overload.
 
-## 1. Nhận diện đúng loại sự cố
+## 1. Identifying the Right Failure Category
 
-Ba nhóm nguyên nhân thường bị gộp chung dưới tên “CPU cao”:
+Three groups of root causes are frequently lumped together under "high CPU":
 
-| Nhóm | Dấu hiệu thường gặp | Câu hỏi cần trả lời |
+| Group | Common symptoms | Questions to answer |
 |---|---|---|
-| Tác vụ dài chiếm EventLoop | Một hoặc vài EventLoop thread dùng CPU cao; nhiều Channel gắn với loop đó cùng tăng độ trễ | Handler, callback hay tác vụ được schedule nào chạy quá lâu? |
-| Vòng lặp nóng hoặc công việc lặp vô ích | Một thread gần như luôn chạy; stack trace lặp lại ở cùng đoạn code; số lần retry/poll tăng bất thường | Điều kiện thoát, trạng thái tiến triển và khoảng nghỉ của vòng lặp có đúng không? |
-| Tải vượt năng lực | Nhiều thread cùng bận; request đến nhanh hơn request hoàn tất; queue và thời gian chờ tăng liên tục | Tốc độ nhận việc, chi phí CPU mỗi việc và giới hạn concurrency có cân bằng không? |
+| Long task occupying the EventLoop | One or a few EventLoop threads burn high CPU; multiple Channels on that loop see rising latency together | Which handler, callback, or scheduled task is running too long? |
+| Hot loop or futile repeated work | One thread runs almost continuously; stack traces repeat in the same code; retry/poll counts spike abnormally | Are loop exit conditions, progress state, and backoff intervals right? |
+| Load exceeding capacity | Many threads busy together; requests arrive faster than they complete; queues and wait times climb continuously | Are admission rate, per-item CPU cost, and concurrency limits balanced? |
 
-Một tiến trình có thể đồng thời gặp nhiều nhóm. Ví dụ, tải tăng làm hàng đợi CPU phình ra; mỗi request lại kích hoạt một vòng lặp retry; các callback hoàn tất tiếp tục chạy trên EventLoop. Vì vậy cần đo theo thread và theo giai đoạn xử lý thay vì chỉ nhìn một con số CPU tổng.
+One process can suffer multiple categories at once. For instance, rising load swells CPU queues; each request triggers a retry loop; completion callbacks keep running on the EventLoop. Therefore, measure per thread and per processing stage rather than looking only at one aggregate CPU number.
 
-## 2. Hiểu phần việc của EventLoop
+## 2. Understanding the EventLoop's Role
 
-Netty dùng EventLoop để xử lý các sự kiện I/O và tác vụ gắn với Channel. Một Channel thường được đăng ký trên một EventLoop trong suốt vòng đời của nó. EventLoop lần lượt xử lý các sự kiện như đọc dữ liệu, gọi handler, ghi dữ liệu, tác vụ được đưa vào executor và tác vụ định thời.
+Netty uses an EventLoop to process I/O events and tasks bound to Channels. A Channel is normally registered to a single EventLoop for its entire lifetime. The EventLoop sequentially handles reading data, invoking handlers, writing data, executing submitted tasks, and running scheduled tasks.
 
-Mô hình một thread xử lý tuần tự giúp giảm tranh chấp trạng thái và hạn chế nhu cầu khóa trong pipeline. Đổi lại, một handler chạy lâu sẽ trì hoãn mọi công việc đang chờ trên cùng EventLoop. Nếu một EventLoop quản lý nhiều Channel, sự cố ở một Channel có thể làm các Channel khác cùng loop chậm theo.
+This single-threaded sequential model reduces state contention and limits locking needs in the pipeline. In exchange, a slow handler delays every pending piece of work on that same EventLoop. If one EventLoop manages many Channels, a problem on one Channel can slow down all other Channels sharing that loop.
 
 ```mermaid
 flowchart LR
@@ -31,46 +31,46 @@ flowchart LR
     R --> H[Pipeline handler]
     H --> Q[Task queue]
     Q --> W[Write event]
-    H --> X[CPU task quá dài]
-    X --> D[Các event khác phải chờ]
+    H --> X[Overly long CPU task]
+    X --> D[Other events must wait]
 ```
 
-EventLoop không phải một thread dành riêng cho từng Channel. Tăng số Channel vì thế không đồng nghĩa tăng số thread xử lý. Cũng không nên mặc định rằng tăng số EventLoop thread sẽ giải quyết được handler chặn lâu: nó có thể phân tán tải trong một số trường hợp, nhưng không làm cho một tác vụ đơn lẻ chạy nhanh hơn và có thể làm CPU tranh chấp nhiều hơn.
+An EventLoop is not a dedicated thread per Channel. Adding Channels therefore does not increase processing threads. Nor should you assume raising the EventLoop thread count will fix a long-blocking handler: it may spread load in some cases, yet it does not make an individual task faster and can increase CPU contention.
 
-## 3. Phân biệt CPU cao với EventLoop bị chặn
+## 3. Distinguishing High CPU from a Blocked EventLoop
 
-EventLoop bị chặn không nhất thiết tiêu thụ CPU cao. `Thread.sleep`, `Future.get`, `CompletableFuture.join`, chờ khóa, gọi API đồng bộ hoặc đọc file đồng bộ có thể khiến EventLoop đứng chờ trong khi CPU của thread thấp. Ngược lại, một vòng lặp tính toán không dừng có thể dùng gần một lõi CPU liên tục mà không hề chờ I/O.
+A blocked EventLoop does not necessarily consume high CPU. `Thread.sleep`, `Future.get`, `CompletableFuture.join`, waiting on locks, synchronous API calls, or synchronous file reads can leave an EventLoop stalled while thread CPU stays low. Conversely, an unbounded computation loop can saturate nearly an entire CPU core continuously without waiting on I/O at all.
 
-Hãy phân biệt ba chỉ số:
+Distinguish three metrics:
 
-- **CPU của thread:** thời gian CPU thực sự được thread sử dụng. Một thread cao liên tục gợi ý công việc tính toán hoặc vòng lặp nóng.
-- **Thời gian wall-clock của handler:** tổng thời gian từ lúc handler bắt đầu đến lúc kết thúc, bao gồm cả thời gian chờ. Handler có wall-clock dài nhưng CPU thấp thường đang chờ hoặc bị deschedule.
-- **Độ trễ EventLoop:** thời gian một tác vụ nhỏ phải chờ trước khi được EventLoop thực thi. Độ trễ này tăng cho thấy loop đang bận, bị chặn hoặc bị hệ điều hành thiếu CPU.
+- **Thread CPU:** actual CPU time consumed by the thread. One thread persistently high suggests computation or a hot loop.
+- **Handler wall-clock duration:** total time from handler entry to exit, including wait time. A handler with long wall-clock duration yet low CPU is usually waiting or descheduled.
+- **EventLoop lag:** how long a tiny scheduled task waits before the EventLoop executes it. Rising lag indicates the loop is busy, blocked, or starved of CPU by the OS.
 
-Đo đồng thời ba chỉ số giúp tránh sửa nhầm. Chẳng hạn, chuyển một lời gọi I/O đồng bộ sang executor có thể giải phóng EventLoop; nhưng nếu nguyên nhân là vòng lặp tính toán trên worker pool, chỉ chuyển thread sẽ không giải quyết được tổng lượng CPU cần thiết.
+Measuring all three together prevents wrong fixes. For example, offloading a synchronous I/O call to an executor frees the EventLoop; yet if the cause is a computation loop on a worker pool, merely shifting threads does not reduce total CPU required.
 
-## 4. Thu thập bằng chứng trước khi thay đổi cấu hình
+## 4. Gathering Evidence Before Changing Configuration
 
-Ghi lại thời điểm bắt đầu, mức tải, số kết nối, tỷ lệ request lỗi, p50/p95/p99 latency, throughput và mức CPU của tiến trình. So sánh với khoảng thời gian bình thường và xác định CPU tăng trước hay sau khi độ trễ tăng. Nếu có thể, giữ một cửa sổ quan sát đủ dài để thấy xu hướng thay vì chỉ chụp một mẫu.
+Record start time, load level, connection count, request failure rate, p50/p95/p99 latency, throughput, and process CPU. Compare against normal baselines and check whether CPU rose before or after latency climbed. Whenever possible, observe a window long enough to capture trends rather than taking a single sample.
 
-Trên Linux, có thể xem CPU theo thread bằng `top -H -p <pid>` hoặc `pidstat -t -p <pid> 1`. Trên Windows, dùng Performance Monitor hoặc công cụ giám sát thread/process tương ứng. Cần kiểm tra cả CPU user và system: user CPU cao thường gắn với tính toán trong ứng dụng; system CPU cao có thể liên quan syscall, network stack, context switch hoặc hoạt động kernel.
+On Linux, inspect per-thread CPU using `top -H -p <pid>` or `pidstat -t -p <pid> 1`. On Windows, use Performance Monitor or corresponding thread/process monitoring tools. Check both user and system CPU: high user CPU usually points to application computation; high system CPU can point to syscalls, the network stack, context switches, or kernel activity.
 
-Lấy thread dump khi sự cố đang xảy ra, tốt nhất là vài lần cách nhau một khoảng ngắn. Với JVM, có thể dùng:
+Capture thread dumps while the issue is active, ideally several times spaced shortly apart. On the JVM, use:
 
 ```bash
 jcmd <pid> Thread.print -l > thread-1.txt
 jcmd <pid> Thread.print -l > thread-2.txt
 ```
 
-Thread dump cho biết thread đang ở đâu tại thời điểm lấy mẫu, nhưng một dump đơn lẻ không chứng minh thread nào tiêu thụ nhiều CPU. Đối chiếu thread ID dạng native ID (`nid`) trong dump với thread ID mà công cụ hệ điều hành hiển thị; chuyển đổi cơ số khi cần. Lấy nhiều mẫu giúp nhận ra stack trace lặp lại và phân biệt thread đang chạy với thread đang chờ.
+Thread dumps show where threads are at sample time, though a single dump does not prove which thread consumes the most CPU. Correlate native thread IDs (`nid`) in the dump with thread IDs shown by OS tools, converting number bases as needed. Taking multiple samples reveals recurring stack traces and distinguishes actively running threads from waiting ones.
 
-Để tìm phương thức nóng, dùng Java Flight Recorder (JFR), async-profiler ở chế độ CPU hoặc profiler tương đương. JFR có thể cho thấy mẫu CPU, call stack, allocation và hoạt động GC trong cùng khoảng thời gian. Khi cần, dùng `perf top` hoặc `perf record` để xem cả mã native. Chỉ bật profiler theo cách phù hợp môi trường và quyền vận hành; so sánh overhead của công cụ với tải nền.
+To find hot methods, use Java Flight Recorder (JFR), async-profiler in CPU mode, or an equivalent profiler. JFR shows CPU samples, call stacks, allocations, and GC activity over the same interval. When needed, use `perf top` or `perf record` to inspect native code too. Enable profilers only in ways permitted by the environment and operations policy; weigh tool overhead against baseline load.
 
-## 5. Đo độ trễ EventLoop
+## 5. Measuring EventLoop Lag
 
-Một phép đo hữu ích là gửi một tác vụ rất nhỏ vào EventLoop theo chu kỳ và ghi lại chênh lệch giữa thời điểm dự kiến với thời điểm thực thi. Nếu tác vụ bị trễ kéo dài trong lúc CPU hoặc hàng đợi tăng, đó là dấu hiệu EventLoop không có đủ thời gian phục vụ công việc mới.
+A useful measurement is periodically scheduling a tiny task onto the EventLoop and recording the delta between expected and actual execution time. If that task is persistently delayed while CPU or queues climb, it signals the EventLoop lacks time to serve new work.
 
-Ví dụ minh họa phép đo đơn giản:
+Illustrative skeleton for a simple probe:
 
 ```java
 EventLoop loop = channel.eventLoop();
@@ -89,31 +89,31 @@ expectedRunNanos.set(System.nanoTime() + intervalNanos);
 loop.schedule(probe[0], 100, TimeUnit.MILLISECONDS);
 ```
 
-Đây là khung minh họa; `expectedRunNanos` và `eventLoopLag` là thành phần đo đạc của ứng dụng. Trong triển khai thật, tạo probe có kiểm soát cho từng EventLoop cần quan sát, hủy tác vụ khi loop hoặc ứng dụng dừng, tránh ghi log đồng bộ trong probe và không tạo thêm một lịch chạy dày đặc khi hệ thống đã quá tải. Định nghĩa phép đo nhất quán: lag là độ trễ so với lịch dự kiến, không phải thời gian chạy của chính probe.
+This is an illustrative skeleton; `expectedRunNanos` and `eventLoopLag` represent application instrumentation. In real implementations, create controlled probes per monitored EventLoop, cancel tasks when the loop or app stops, avoid synchronous logging inside the probe, and avoid scheduling at high frequency when the system is already overloaded. Define the metric consistently: lag is delay relative to the scheduled time, not the execution duration of the probe itself.
 
-Không nên chỉ dùng số lượng pending task làm kết luận. Queue có thể tăng do burst ngắn nhưng nhanh chóng được xử lý; ngược lại, một handler đang chạy liên tục có thể làm loop bị nghẽn dù số task chờ không lớn. Hãy ghép lag với thời gian xử lý handler, CPU theo thread và số task hoàn tất mỗi giây.
+Do not draw conclusions solely from pending task counts. A queue can spike during a short burst and drain rapidly; conversely, one long-running handler can stall the loop even when pending task count is small. Combine lag with handler durations, per-thread CPU, and completed tasks per second.
 
-## 6. Tìm handler hoặc callback chạy quá lâu
+## 6. Finding Overly Long Handlers or Callbacks
 
-Các đoạn code sau cần được rà soát trong đường đi của `channelRead`, `channelReadComplete`, `userEventTriggered`, `write`, `flush`, `exceptionCaught`, callback của `ChannelFuture` và tác vụ được schedule:
+Audit the following paths in `channelRead`, `channelReadComplete`, `userEventTriggered`, `write`, `flush`, `exceptionCaught`, `ChannelFuture` callbacks, and scheduled tasks:
 
-- Phân tích JSON/XML, giải mã, nén/giải nén, mã hóa, regex hoặc xử lý ảnh/tệp lớn.
-- Tính toán mật mã, chữ ký, checksum hoặc xử lý dữ liệu theo vòng lặp lớn.
-- Duyệt cấu trúc dữ liệu không có giới hạn, sắp xếp tập dữ liệu lớn hoặc tạo bản sao nhiều lần.
-- Gọi database, HTTP client, filesystem hoặc service khác bằng API đồng bộ.
-- Chờ `Future`, semaphore, lock, latch hoặc gọi `Thread.sleep`.
-- Ghi log đồng bộ với payload lớn, stack trace dày hoặc log trong vòng lặp.
+- Parsing JSON/XML, decoding, compressing/decompressing, encrypting, regex matching, or handling large files/images.
+- Cryptographic math, signatures, checksums, or processing data in large loops.
+- Traversing unbounded data structures, sorting large datasets, or repeatedly copying data.
+- Calling databases, HTTP clients, filesystems, or other services using synchronous APIs.
+- Waiting on `Future`, semaphores, locks, latches, or calling `Thread.sleep`.
+- Synchronous logging of large payloads, deep stack traces, or logging inside loops.
 
-Đặt phép đo thời gian quanh từng giai đoạn có ý nghĩa: decode, xác thực, xử lý nghiệp vụ, encode và ghi. Dùng histogram thay vì chỉ lấy trung bình; p99 có thể tăng mạnh dù thời gian trung bình vẫn thấp. Khi có nhiều loại request, phân loại theo operation hoặc route, nhưng tránh gắn nhãn metric bằng ID người dùng hay giá trị có cardinality không giới hạn.
+Time each meaningful stage: decode, validation, business processing, encode, and write. Use histograms rather than averages alone; p99 can spike sharply while mean latency stays low. When handling multiple request types, group by operation or route, while avoiding metric tags with unbounded cardinality like user IDs.
 
-Một handler nên thực hiện nhanh các bước cần thiết để kiểm tra trạng thái, xác định quyền sở hữu dữ liệu, áp dụng giới hạn đầu vào và chuyển công việc nặng sang nơi xử lý phù hợp. Nếu một thao tác CPU nhỏ, có giới hạn và có thời gian chạy ổn định, giữ nó trên EventLoop có thể đơn giản và nhanh hơn việc chuyển thread. Quyết định phải dựa trên phép đo.
+A handler should quickly perform state checks, verify data ownership, enforce input bounds, and hand heavy work off to an appropriate processor. If a CPU operation is small, bounded, and predictable in runtime, keeping it on the EventLoop can be simpler and faster than switching threads. Base that decision on measurements.
 
-## 7. Nhận diện vòng lặp nóng
+## 7. Identifying Hot Loops
 
-Vòng lặp nóng thường có ít hoặc không có điểm chờ, không tiến triển trạng thái, hoặc tự lên lịch lại quá nhanh. Một số mẫu lỗi phổ biến:
+Hot loops typically have few or no wait points, make no state progress, or reschedule themselves too rapidly. Common bug patterns:
 
 ```java
-// Sai: không có điều kiện thoát và không có tiến triển.
+// Wrong: no exit condition and no progress.
 while (channel.isActive()) {
     if (channel.isWritable()) {
         sendNextChunk();
@@ -122,19 +122,19 @@ while (channel.isActive()) {
 ```
 
 ```java
-// Sai: retry liên tục khi điều kiện chưa thay đổi.
+// Wrong: retrying continuously when conditions have not changed.
 while (!connectionReady()) {
     attemptConnect();
 }
 ```
 
-Vòng lặp đầu có thể chiếm CPU ngay cả khi socket không writable. Vòng lặp thứ hai có thể tạo một cơn bão kết nối và log lỗi. Cách sửa là chuyển mô hình sang sự kiện: chỉ gửi khi có tín hiệu writability, chỉ thử kết nối lại sau một khoảng backoff, và kết thúc vòng xử lý khi hết dữ liệu hoặc hết ngân sách công việc.
+The first loop burns CPU even when the socket is not writable. The second loop can trigger a connection storm and flood error logs. Fix both by switching to event-driven patterns: send only on writability signals, reconnect only after backoff delays, and exit processing loops when data runs out or a work budget is reached.
 
-Đặc biệt kiểm tra các vòng lặp đọc `ByteBuf`. Nếu chỉ số đọc không tiến lên, điều kiện dừng không đúng hoặc dữ liệu đầu vào không hợp lệ mà code cứ lặp lại cùng vị trí, thread có thể quay vô hạn. Mỗi vòng cần chứng minh một trong các điều sau: đã tiêu thụ dữ liệu, đã giảm phần việc còn lại, đã chờ một sự kiện bên ngoài hoặc sẽ kết thúc bằng lỗi có kiểm soát.
+Inspect `ByteBuf` read loops closely. If the read index fails to advance, exit conditions are wrong, or invalid input keeps the code repeating at the same offset, the thread can spin indefinitely. Every loop must prove one of the following: it consumed data, reduced remaining work, waits for an external event, or terminates with a controlled error.
 
-## 8. Chuyển vòng gửi dữ liệu sang sự kiện writability
+## 8. Switching Send Loops to Writability Events
 
-Netty phát sự kiện `channelWritabilityChanged` khi trạng thái writable của Channel thay đổi theo ngưỡng write buffer. Producer nên dừng hoặc giảm tốc độ khi `channel.isWritable()` là `false`, rồi tiếp tục khi nhận được tín hiệu thích hợp. Không nên quay vòng liên tục để hỏi `isWritable()`.
+Netty fires `channelWritabilityChanged` whenever a Channel's writable state crosses write buffer watermarks. Producers should stop or throttle when `channel.isWritable()` is `false`, then resume upon the corresponding signal. Never busy-poll `isWritable()` in a loop.
 
 ```java
 final class OutboundProducer extends ChannelDuplexHandler {
@@ -158,35 +158,35 @@ final class OutboundProducer extends ChannelDuplexHandler {
 }
 ```
 
-Đoạn mã chỉ minh họa điều kiện tiếp tục gửi. Ứng dụng thực tế phải giới hạn kích thước `pending`, xác định ai sở hữu từng `ByteBuf`, giải phóng các buffer còn chờ khi Channel đóng, và từ chối hoặc tạm dừng producer khi queue chạm giới hạn. `isWritable()` không tự giới hạn queue do ứng dụng tạo ra. Nếu producer vẫn đưa dữ liệu vào `pending` vô hạn, bộ nhớ vẫn tăng dù vòng gửi không còn bận CPU.
+This snippet illustrates only the resume-sending condition. Real applications must bound `pending` size, clarify ownership of each `ByteBuf`, release pending buffers on Channel close, and reject or pause producers when the queue hits its limit. `isWritable()` does not automatically bound application-created queues. If producers keep pushing data into `pending` indefinitely, memory still grows even when the send loop stops spinning CPU.
 
-Queue `pending` trong ví dụ phải chỉ được đọc/ghi trên EventLoop của Channel; nếu producer khác thread muốn thêm dữ liệu, hãy đưa thao tác đó về loop bằng `ctx.executor().execute(...)`. Khi queue có thể chứa nhiều buffer, giới hạn số buffer hoặc số byte gửi trong một lượt `drain`, rồi lên lịch lượt tiếp theo để EventLoop còn thời gian xử lý event khác. Một queue bounded nhưng được xả toàn bộ trong một callback vẫn có thể tạo tác vụ dài.
+The `pending` queue in the example must be accessed only on the Channel's EventLoop; if another thread produces data, route enqueues to the loop via `ctx.executor().execute(...)`. When the queue can hold many buffers, cap the number of buffers or bytes drained per pass and schedule the next pass so the EventLoop retains time for other events. Even a bounded queue drained completely inside one callback can create a long task.
 
-## 9. Phân biệt tải hợp lệ với quá tải
+## 9. Distinguishing Valid Load from Overload
 
-Nếu nhiều EventLoop và worker thread cùng sử dụng CPU cao, throughput chạm trần trong khi request đến vẫn tăng, hệ thống có thể đang nhận nhiều việc hơn khả năng hoàn tất. Dấu hiệu thường gặp gồm:
+If multiple EventLoops and worker threads burn high CPU together while throughput plateaus and incoming requests keep rising, the system may be accepting more work than it can finish. Common indicators include:
 
-- Số request đang xử lý và thời gian chờ tăng dần.
-- p95/p99 latency tăng trước hoặc cùng lúc với timeout.
-- Queue của executor, số tác vụ chờ và số kết nối đang hoạt động tăng liên tục.
-- CPU duy trì gần giới hạn quota hoặc số core được cấp.
-- Khi giảm lưu lượng đầu vào, độ trễ và queue giảm theo; khi tăng lại, chúng tăng trở lại.
+- In-flight requests and wait times climb steadily.
+- p95/p99 latency rises before or alongside timeouts.
+- Executor queues, pending tasks, and active connections rise continuously.
+- CPU hovers near its quota or allocated core limit.
+- Reducing incoming traffic lowers latency and queues; raising traffic pushes them right back up.
 
-Đừng kết luận quá tải chỉ từ một đỉnh CPU ngắn. Một burst có thể được hấp thụ bởi buffer hữu hạn và hệ thống hồi phục nhanh. Quá tải kéo dài xảy ra khi tốc độ đến trung bình lớn hơn năng lực phục vụ, hoặc khi biến động tải làm queue vượt ngân sách độ trễ và bộ nhớ.
+Do not conclude overload from a brief CPU spike alone. A short burst can be absorbed by finite buffers with rapid recovery. Sustained overload occurs when average arrival rate exceeds service capacity, or when traffic variance pushes queues beyond latency and memory budgets.
 
-## 10. Dùng ngân sách CPU để ước lượng năng lực
+## 10. Using a CPU Budget to Estimate Capacity
 
-Một phép ước lượng đơn giản là lấy số request hoàn tất mỗi giây nhân với CPU time trung bình cho mỗi request. Ví dụ, nếu mỗi request tiêu thụ 2 ms CPU và hệ thống cần xử lý 10.000 request/giây, nhu cầu lý tưởng đã là khoảng 20 CPU-second mỗi giây, chưa tính overhead, GC, TLS, I/O và phần dự phòng. Đây chỉ là ước lượng ban đầu; phân phối chi phí và contention có thể khiến năng lực thực tế thấp hơn.
+A simple estimate multiplies completed requests per second by average CPU time per request. For instance, if each request uses 2 ms of CPU and the system must serve 10,000 requests/second, ideal demand is already roughly 20 CPU-seconds per second, excluding overhead, GC, TLS, I/O, and safety margin. This is only an initial estimate; cost variance and contention can lower actual capacity.
 
-Little’s Law (`L = λ × W`) liên hệ số công việc trung bình trong hệ thống (`L`), tốc độ hoàn tất (`λ`) và thời gian lưu lại (`W`). Khi tốc độ đến vượt năng lực xử lý, `L` và `W` có thể tăng nhanh nếu không có giới hạn admission. Tăng concurrency trong khi CPU đã bão hòa thường chỉ chuyển công việc sang hàng đợi dài hơn.
+Little's Law (`L = λ × W`) relates average work in the system (`L`), completion rate (`λ`), and residence time (`W`). When arrival rate exceeds capacity, `L` and `W` grow rapidly without admission limits. Increasing concurrency when CPU is already saturated usually just builds longer queues.
 
-Hãy tính ngân sách theo CPU quota và core thực sự được cấp cho container hoặc máy ảo, không chỉ theo số core của host. Kiểm tra CPU throttling, cpuset và giới hạn của orchestrator. `Runtime.availableProcessors()` phản ánh số processor JVM nhận biết được, nhưng cấu hình container và phiên bản JVM có thể ảnh hưởng kết quả. Đo trên đúng môi trường triển khai.
+Compute budgets from actual CPU quotas and cores granted to the container or VM, not host core counts. Check CPU throttling, cpusets, and orchestrator limits. `Runtime.availableProcessors()` reflects processors visible to the JVM, though container settings and JVM versions affect it. Measure in the exact deployment environment.
 
-## 11. Tách công việc CPU khỏi EventLoop bằng executor có giới hạn
+## 11. Offloading CPU Work from the EventLoop Using a Bounded Executor
 
-Khi profiling xác nhận một giai đoạn CPU-bound đủ dài, có thể chuyển giai đoạn đó sang một executor chuyên dụng. Executor cần có số worker hữu hạn và hàng đợi hữu hạn. Khi hết năng lực, ứng dụng phải từ chối hoặc giảm nhận việc; không dùng hàng đợi không giới hạn để che giấu quá tải.
+Once profiling confirms a CPU-bound stage is too long, offload that stage to a dedicated executor. The executor needs bounded workers and a bounded queue. When capacity runs out, reject or shed work; never mask overload with an unbounded queue.
 
-Ví dụ dưới đây minh họa một handler chỉ nhận một request đang xử lý trên mỗi Channel. Request là DTO bất biến, không giữ tham chiếu đến `ByteBuf` đã được `SimpleChannelInboundHandler` tự giải phóng. Handler này giả định nó là thành phần duy nhất điều khiển `AUTO_READ` của Channel; pipeline có nhiều cơ chế pause cần dùng một bộ điều phối trạng thái đọc chung.
+The example below illustrates a handler allowing only one in-flight request per Channel. `Request` is an immutable DTO holding no reference to the `ByteBuf` auto-released by `SimpleChannelInboundHandler`. This handler assumes it is the sole controller of `AUTO_READ` on the Channel; pipelines with multiple pause mechanisms need a shared read-state coordinator.
 
 ```java
 interface CpuExecutor {
@@ -227,7 +227,7 @@ final class CpuWorkHandler extends SimpleChannelInboundHandler<Request> {
 
     @Override
     protected void channelRead0(ChannelHandlerContext ctx, Request request) {
-        // Ví dụ này chỉ cho phép một request đang xử lý trên Channel.
+        // This example allows only one in-flight request on the Channel.
         ctx.channel().config().setAutoRead(false);
 
         try {
@@ -243,7 +243,7 @@ final class CpuWorkHandler extends SimpleChannelInboundHandler<Request> {
                 ctx.executor().execute(() -> writeAndResume(ctx, response));
             });
         } catch (RejectedExecutionException overloaded) {
-            // Queue CPU đã đầy: trả lỗi có kiểm soát và không nhận thêm ngay.
+            // CPU queue is full: return a controlled error and avoid accepting more immediately.
             writeAndResume(ctx, Response.overloaded());
         }
     }
@@ -262,21 +262,21 @@ final class CpuWorkHandler extends SimpleChannelInboundHandler<Request> {
 }
 ```
 
-Đây là khung minh họa, cần điều chỉnh kiểu `Request`/`Response`, exception mapping, timeout và lifecycle theo ứng dụng. Nếu request chứa dữ liệu từ `ByteBuf`, hãy chuyển thành DTO/byte array đã copy trước khi handler trả về, hoặc `retain()` đúng cách và `release()` đúng một lần sau khi worker hoàn tất. Không truyền một buffer đã bị auto-release cho worker.
+This is an illustrative skeleton; real code must adapt `Request`/`Response` types, exception mapping, timeouts, and lifecycle to the application. If the request holds data from a `ByteBuf`, copy it into a DTO/byte array before the handler returns, or `retain()` properly and `release()` once after the worker completes. Never pass an auto-released buffer to a worker.
 
-Trong code thật, phải xử lý trường hợp Channel đóng trước khi worker hoàn tất, executor đang shutdown, callback không còn được chấp nhận và request hết deadline. Không bật `AUTO_READ` vô điều kiện nếu một thành phần khác vẫn đang pause Channel do queue outbound, giới hạn concurrency hoặc trạng thái shutdown. Hãy dùng một bộ điều phối có các lý do pause riêng và chỉ resume khi tất cả điều kiện đã được gỡ.
+In production code, handle Channel closure before worker completion, executor shutdown, rejected callbacks, and expired request deadlines. Do not re-enable `AUTO_READ` unconditionally if another component still pauses the Channel due to outbound queues, global concurrency caps, or shutdown state. Use a coordinator tracking distinct pause reasons and resume only when all reasons clear.
 
-## 12. Chọn kích thước worker và queue
+## 12. Sizing Workers and Queues
 
-Pool CPU-bound thường cần số worker gần với ngân sách core có thể cấp cho loại công việc đó. Không có một con số phù hợp mọi ứng dụng: EventLoop, GC, TLS, logging và các tiến trình khác cũng cần CPU. Bắt đầu với pool nhỏ, đo throughput, p99, CPU throttling và context switch, rồi tăng hoặc giảm từng bước.
+CPU-bound pools usually need a worker count close to the core budget available for that workload. No single number fits all applications: EventLoops, GC, TLS, logging, and sibling processes also need CPU. Start with a small pool, measure throughput, p99, CPU throttling, and context switches, and step up or down incrementally.
 
-Queue capacity phải được suy ra từ ngân sách thời gian chờ và bộ nhớ. Nếu một task có thời gian phục vụ điển hình 5 ms, queue vài chục nghìn task có thể khiến request chờ lâu hơn deadline dù pool vẫn đang hoạt động. Giới hạn queue theo số task, byte hoặc chi phí ước lượng; request lớn không nên được tính như request nhỏ.
+Queue capacity must derive from wait-time and memory budgets. If a typical task takes 5 ms to serve, a queue of tens of thousands of tasks can make requests miss deadlines even while the pool runs at full speed. Bound queues by task count, bytes, or estimated cost; heavy requests should not count the same as tiny ones.
 
-Tránh dùng `CallerRunsPolicy` một cách máy móc cho executor được gọi từ EventLoop. Khi pool đầy, policy này có thể chạy tác vụ CPU ngay trên thread gọi `execute`, chính là EventLoop mà ta đang cố bảo vệ. `AbortPolicy` kết hợp phản hồi quá tải hoặc admission control thường dễ dự đoán hơn. Nếu dùng policy khác, phải chứng minh nó không đưa công việc dài trở lại EventLoop.
+Avoid blindly using `CallerRunsPolicy` for an executor called from the EventLoop. When the pool fills, that policy runs the CPU task directly on the calling thread—the very EventLoop you are trying to protect. `AbortPolicy` paired with an overload response or admission control is usually far more predictable. If using another policy, prove it never pushes long work back onto the EventLoop.
 
-## 13. Dùng DefaultEventExecutorGroup khi phù hợp
+## 13. Using DefaultEventExecutorGroup When Appropriate
 
-Netty hỗ trợ gắn một handler vào `EventExecutorGroup` khi xây dựng pipeline. Cách này có thể tách handler khỏi EventLoop I/O mà vẫn giữ mô hình sự kiện của pipeline:
+Netty supports binding a handler to an `EventExecutorGroup` when building a pipeline. This detaches the handler from I/O EventLoops while keeping the pipeline's event model:
 
 ```java
 DefaultEventExecutorGroup businessGroup =
@@ -286,133 +286,133 @@ ChannelPipeline pipeline = channel.pipeline();
 pipeline.addLast(businessGroup, "bounded-business-handler", businessHandler);
 ```
 
-Đây là một lựa chọn cho handler cần chạy trên executor khác. Tuy nhiên, cần hiểu chính xác thứ tự event, executor được gán cho handler, mức độ chia sẻ executor giữa Channel và chi phí CPU của công việc. Một handler được chuyển sang group không tự động tạo ra admission control cho toàn hệ thống. Nếu tất cả worker bận, các sự kiện vẫn có thể xếp hàng trong executor. Cần đo queue, đặt giới hạn tải và quản lý shutdown.
+This is an option for handlers needing a separate executor. However, understand exact event ordering, executor assignment per handler, executor sharing across Channels, and the CPU cost of the work. Moving a handler to a group does not automatically provide system-wide admission control. If all workers are busy, events can still queue inside the executor. Measure queues, enforce load limits, and manage shutdown.
 
-Với logic CPU-bound cần queue capacity và từ chối tác vụ rõ ràng, một `ThreadPoolExecutor` chuyên dụng thường cho phép kiểm soát chính sách đầy đủ hơn. Chọn cơ chế dựa trên yêu cầu pipeline và cách cần quan sát tải.
+For CPU-bound logic needing explicit queue capacity and task rejection, a dedicated `ThreadPoolExecutor` usually provides finer policy control. Choose the mechanism based on pipeline requirements and how load must be observed.
 
-## 14. Giảm lượng công việc trước khi tăng số thread
+## 14. Reducing Work Before Adding Threads
 
-Sau khi xác định hotspot, xem có thể giảm chi phí trên mỗi request không:
+Once hotspots are identified, check whether per-request cost can be lowered:
 
-- Giới hạn kích thước frame, số phần tử, độ sâu lồng nhau và kích thước payload trước khi decode hoặc parse sâu.
-- Tránh parse hoặc serialize cùng dữ liệu nhiều lần; tái sử dụng kết quả bất biến khi an toàn.
-- Dùng thuật toán có độ phức tạp phù hợp với kích thước đầu vào và tránh regex có thể gây backtracking quá mức.
-- Chỉ tính checksum, hash hoặc chữ ký khi giao thức yêu cầu; chọn implementation đã được tối ưu và đo trên payload thật.
-- Giảm log payload và stack trace lặp; dùng sampling hoặc rate limit cho lỗi lặp lại.
-- Chia công việc lớn thành chunk có ngân sách CPU và deadline rõ ràng; nhường quyền điều khiển giữa các chunk khi phù hợp.
+- Bound frame sizes, element counts, nesting depths, and payload sizes before deep decoding or parsing.
+- Avoid parsing or serializing the same data multiple times; reuse immutable results when safe.
+- Use algorithms with complexity suited to input sizes and avoid regexes prone to catastrophic backtracking.
+- Compute checksums, hashes, or signatures only when required by the protocol; pick optimized implementations and benchmark on real payloads.
+- Reduce payload logging and repeated stack traces; apply sampling or rate limits to recurring errors.
+- Split huge tasks into chunks with explicit CPU budgets and deadlines; yield control between chunks when appropriate.
 
-Giảm CPU mỗi request thường cải thiện đồng thời throughput, tail latency và khả năng chịu tải. Thêm thread trước khi hiểu hotspot có thể tăng context switch, cache miss và contention mà không tăng năng lực thực tế.
+Lowering CPU per request often improves throughput, tail latency, and load resilience simultaneously. Adding threads before understanding hotspots can raise context switches, cache misses, and contention without adding real capacity.
 
-## 15. Kiểm soát admission và backpressure
+## 15. Admission Control and Backpressure
 
-Khi tải tiến gần giới hạn, quyết định nhận thêm công việc phải được thực hiện sớm. Một hệ thống Netty có thể kết hợp:
+As load nears capacity, decisions to accept more work must happen early. A Netty system can combine:
 
-- Giới hạn số request đang xử lý trên mỗi Channel và toàn hệ thống.
-- Hàng đợi bounded cho executor, outbound producer và công việc phụ.
-- Tạm dừng đọc bằng `AUTO_READ` hoặc cơ chế `read()` theo nhu cầu khi đã đạt ngưỡng.
-- Dừng tạo output khi `channel.isWritable()` trả về `false`; tiếp tục khi writability thay đổi.
-- Rate limit theo client hoặc loại operation và từ chối sớm khi vượt ngân sách.
-- Deadline end-to-end để không tiếp tục tiêu tốn CPU cho request đã hết thời gian hữu ích.
+- Per-Channel and system-wide limits on in-flight requests.
+- Bounded queues for executors, outbound producers, and auxiliary work.
+- Pausing reads with `AUTO_READ` or demand-driven `read()` when thresholds are crossed.
+- Stopping output generation when `channel.isWritable()` returns `false`; resuming on writability changes.
+- Rate limiting per client or operation type and rejecting early when budgets are exceeded.
+- End-to-end deadlines so CPU is not wasted on requests whose useful time has expired.
 
-Nên dùng ngưỡng high/low để tránh bật tắt đọc liên tục quanh một điểm. Khi queue vượt ngưỡng high, pause; chỉ resume khi giảm xuống dưới ngưỡng low. Có hard cap để giới hạn bộ nhớ trong tình huống xấu nhất. Nếu nhiều thành phần cùng điều khiển đọc, một coordinator cần giữ tập hợp pause reason; một thành phần không được tự bật đọc trong khi thành phần khác vẫn yêu cầu pause.
+Use high/low watermarks to avoid flapping reads on and off around a single threshold. Pause when queues cross the high threshold; resume only after dropping below the low threshold. Enforce a hard cap to bound worst-case memory. When multiple components control reading, a coordinator should track active pause reasons; one component must not re-enable reads while another still requires a pause.
 
-Từ chối sớm thường tốt hơn để request nằm lâu trong queue rồi timeout. Phản hồi quá tải nên có ý nghĩa với giao thức, có thể retry hay không phải được xác định rõ. Client retry cần exponential backoff, jitter và giới hạn số lần thử để tránh tạo retry storm.
+Rejecting early is usually better than letting requests sit in queues and time out. Overload responses should be meaningful to the protocol, with retryability clearly defined. Client retries need exponential backoff, jitter, and retry caps to avoid retry storms.
 
-## 16. Kiểm tra số EventLoop thread và giới hạn CPU
+## 16. Checking EventLoop Thread Counts and CPU Limits
 
-Netty thường chọn số EventLoop thread mặc định dựa trên số processor JVM nhận biết được và thuộc tính `io.netty.eventLoopThreads`; giá trị mặc định phổ biến là khoảng hai lần số processor. Đây là giá trị khởi đầu, không phải công thức tối ưu cho mọi workload. Container có quota CPU, máy có SMT, số Channel, mức TLS và phần việc CPU trong handler đều ảnh hưởng kết quả.
+Netty typically chooses the default EventLoop thread count from JVM-visible processors and the `io.netty.eventLoopThreads` property; the common default is roughly twice the processor count. That is a starting default, not an optimal formula for every workload. Container CPU quotas, SMT, Channel counts, TLS usage, and handler CPU all affect the right setting.
 
-Có thể cấu hình số thread tường minh khi khởi tạo `NioEventLoopGroup`, hoặc đặt thuộc tính hệ thống phù hợp trước khi Netty khởi tạo cấu hình mặc định. Không thay đổi cấu hình khi ứng dụng đang chạy mà chưa có phép đo. Sau mỗi thay đổi, so sánh CPU theo EventLoop, lag, throughput, p99 và context switch.
+You can set the thread count explicitly when constructing `NioEventLoopGroup`, or set the corresponding system property before Netty initializes its defaults. Never change configuration on a live system without baseline measurements. After each change, compare per-EventLoop CPU, lag, throughput, p99, and context switches.
 
-Nếu chỉ một EventLoop nóng, kiểm tra phân bố Channel, handler và tác vụ gắn với loop đó. Nếu mọi loop đều nóng, có thể là tải tổng thể, chi phí xử lý chung hoặc CPU quota. Nếu EventLoop nhàn nhưng CPU worker nóng, tập trung vào executor CPU-bound. Nếu CPU hệ thống cao, kiểm tra network stack, syscall, interrupt, context switching và giới hạn container.
+If only one EventLoop is hot, inspect Channel distribution, handlers, and tasks pinned to that loop. If all loops are hot, look at overall load, shared processing costs, or CPU quotas. If EventLoops are idle while worker CPU is hot, focus on the CPU-bound executor. If system CPU is high, inspect the network stack, syscalls, interrupts, context switching, and container limits.
 
-## 17. Phân biệt CPU ứng dụng, GC và cấp phát bộ nhớ
+## 17. Distinguishing Application CPU, GC, and Memory Allocation
 
-Tần suất cấp phát object hoặc buffer cao có thể làm GC tiêu tốn CPU. Khi CPU tăng, hãy quan sát allocation rate, GC pause, số lần GC, thời gian GC và tỷ lệ CPU của GC thread. Nếu profiler chỉ ra nhiều thời gian trong allocation hoặc garbage collector, tối ưu vòng đời object và lượng dữ liệu trung gian có thể hiệu quả hơn tăng EventLoop.
+High object or buffer allocation rates can make GC consume significant CPU. When CPU rises, watch allocation rates, GC pauses, GC counts, GC duration, and GC thread CPU share. If a profiler shows substantial time in allocation or garbage collection, optimizing object lifecycles and intermediate copies can help more than adding EventLoops.
 
-Netty `ByteBuf` dùng reference counting. Rò rỉ buffer thường biểu hiện qua direct memory tăng và cảnh báo leak, không nhất thiết làm CPU tăng ngay. Ngược lại, retain/release sai, copy dữ liệu nhiều lần hoặc tạo buffer liên tục có thể làm tăng chi phí quản lý bộ nhớ. Kiểm tra quyền sở hữu và số lần copy trong pipeline, nhưng không giữ buffer sống lâu hơn cần thiết để tránh allocation.
+Netty `ByteBuf` uses reference counting. Buffer leaks usually show up as climbing direct memory and leak warnings rather than immediate CPU spikes. Conversely, faulty retain/release, repeated data copies, or constant buffer creation can raise memory management overhead. Audit ownership and copy counts in the pipeline, without holding buffers longer than needed just to dodge allocation.
 
-Không tắt GC hoặc thay đổi collector chỉ vì CPU cao. Trước tiên xác định CPU có nằm trong GC hay không, sau đó kiểm tra allocation profile, heap pressure và mục tiêu latency.
+Never disable GC or switch collectors solely because CPU is high. First verify whether CPU is actually inside GC, then analyze allocation profiles, heap pressure, and latency goals.
 
-## 18. Các nguyên nhân đặc thù cần rà soát trong pipeline
+## 18. Specific Pipeline Components to Audit
 
-| Thành phần | Dấu hiệu hoặc rủi ro | Hướng kiểm tra |
+| Component | Symptom or risk | Investigation direction |
 |---|---|---|
-| Decoder / encoder | Payload lớn, nhiều lần copy, vòng lặp decode kéo dài | Đo byte/frame, giới hạn kích thước, profile phương thức decode/encode |
-| Compression | CPU tăng theo tỷ lệ dữ liệu nén hoặc số stream | Đo mức nén, kích thước đầu vào, concurrency và thuật toán |
-| TLS | CPU tăng khi handshake hoặc mã hóa payload lớn | Tách handshake khỏi steady-state trong phép đo; xem profiler và cấu hình TLS |
-| Logging | CPU và allocation tăng khi log payload hoặc lỗi lặp | Sampling, giới hạn payload, giảm format và stack trace |
-| Timer / scheduled task | Nhiều task ngắn chạy quá dày hoặc task tự schedule ngay | Kiểm tra chu kỳ, số task, cancellation và điều kiện dừng |
-| Retry / reconnect | Nhiều lần thử đồng thời, không backoff | Exponential backoff, jitter, giới hạn retry và circuit breaker |
-| Business callback | JSON, regex, crypto hoặc tính toán trên EventLoop | Profile theo operation và offload có giới hạn khi cần |
+| Decoder / encoder | Large payloads, excessive copies, prolonged decode loops | Measure bytes/frame, enforce size bounds, profile decode/encode methods |
+| Compression | CPU scales with compression ratio or stream count | Measure compression level, input sizes, concurrency, and algorithm |
+| TLS | CPU spikes during handshakes or large-payload encryption | Separate handshake from steady-state in measurements; check profiler and TLS settings |
+| Logging | CPU and allocations rise when logging payloads or repeated errors | Sample, truncate payloads, reduce formatting and stack traces |
+| Timer / scheduled tasks | Many short tasks firing too densely or self-rescheduling immediately | Check periods, task counts, cancellation, and stop conditions |
+| Retry / reconnect | Many simultaneous retries without backoff | Add exponential backoff, jitter, retry limits, and circuit breakers |
+| Business callbacks | JSON, regex, crypto, or math on EventLoop | Profile by operation and offload boundedly when needed |
 
-TLS, compression hoặc encode có thể tiêu thụ CPU hợp lệ. Không nên loại bỏ tính năng bảo mật hay giảm chất lượng giao thức chỉ để hạ CPU trước khi đo chi phí, xác định bottleneck và đánh giá lựa chọn thay thế an toàn.
+TLS, compression, or encoding can legitimately consume CPU. Never strip security features or degrade protocol correctness just to drop CPU before measuring costs, locating bottlenecks, and evaluating safe alternatives.
 
-## 19. Không dùng các cách chữa làm sự cố nặng hơn
+## 19. Avoid Mitigations That Make Incidents Worse
 
-Các cách xử lý sau thường làm hệ thống khó kiểm soát hơn:
+The following actions usually make systems harder to control:
 
-- **Tăng vô hạn số thread:** làm tăng context switch và contention, đồng thời không tạo thêm CPU quota.
-- **Dùng queue không giới hạn:** trì hoãn việc từ chối nhưng làm tăng memory, latency và số request hết deadline.
-- **Chạy CPU task bằng `CallerRunsPolicy` từ EventLoop:** có thể kéo tác vụ nặng trở lại I/O thread.
-- **Poll bằng vòng `while` hoặc schedule mỗi mili giây:** tạo công việc vô ích và chiếm CPU ngay cả khi không có tiến triển.
-- **Retry ngay khi thất bại:** khuếch đại sự cố của dependency và tạo thêm tải.
-- **Tắt `AUTO_READ` rồi quên bật lại:** Channel có thể dừng đọc vĩnh viễn; cần quản lý pause reason và lifecycle.
-- **Bật lại đọc ngay khi worker hoàn tất:** có thể bỏ qua queue outbound hoặc giới hạn toàn cục vẫn đang bị vượt.
-- **Chỉ tăng write buffer watermark:** tăng ngưỡng bộ đệm không làm CPU xử lý nhanh hơn và có thể tăng memory.
-- **Chỉ xem CPU trung bình:** bỏ sót một EventLoop nóng, p99 cao hoặc throttling theo quota.
+- **Unboundedly increasing thread counts:** raises context switches and contention without creating more CPU quota.
+- **Using unbounded queues:** delays rejections while driving up memory, latency, and deadline expirations.
+- **Running CPU tasks with `CallerRunsPolicy` from the EventLoop:** pulls heavy work right back onto the I/O thread.
+- **Polling with `while` loops or millisecond schedules:** creates busy-work and burns CPU even with no progress.
+- **Retrying immediately on failure:** amplifies dependency outages and adds load.
+- **Disabling `AUTO_READ` and forgetting to re-enable it:** Channels can stop reading permanently; manage pause reasons and lifecycle.
+- **Re-enabling reads immediately on worker finish:** can bypass outbound queues or global limits that are still exceeded.
+- **Only raising write buffer watermarks:** larger buffer thresholds do not make CPU process faster and can raise memory usage.
+- **Looking only at average CPU:** misses a single hot EventLoop, elevated p99, or quota throttling.
 
-## 20. Quy trình xử lý sự cố theo thứ tự
+## 20. Ordered Incident Troubleshooting Workflow
 
 ```mermaid
 flowchart TD
-    A[CPU cao hoặc latency tăng] --> B[Đo CPU theo process và thread]
-    B --> C[Thu thread dump và profile CPU]
-    C --> D{Thread nào nóng?}
-    D -->|EventLoop| E[Tìm handler, callback, timer hoặc vòng lặp]
-    D -->|CPU executor| F[Tìm hotspot và queue CPU]
-    D -->|GC / native / system| G[Phân tích allocation, GC, syscall hoặc quota]
-    E --> H[Sửa thuật toán, bỏ blocking hoặc offload bounded]
-    F --> I[Giảm chi phí, giới hạn concurrency và queue]
-    G --> J[Điều chỉnh nguồn cấp phát hoặc môi trường sau khi đo]
-    H --> K[Load test và kiểm tra tail latency]
+    A[High CPU or rising latency] --> B[Measure CPU by process and thread]
+    B --> C[Collect thread dumps and CPU profile]
+    C --> D{Which thread is hot?}
+    D -->|EventLoop| E[Find handler, callback, timer, or loop]
+    D -->|CPU executor| F[Find hotspot and CPU queue]
+    D -->|GC / native / system| G[Analyze allocations, GC, syscalls, or quota]
+    E --> H[Fix algorithm, remove blocking, or bounded offload]
+    F --> I[Reduce cost, bound concurrency and queues]
+    G --> J[Adjust allocation sources or environment after measuring]
+    H --> K[Load test and check tail latency]
     I --> K
     J --> K
-    K --> L[Đặt alert, ngưỡng admission và kế hoạch rollback]
+    K --> L[Set alerts, admission thresholds, and rollback plan]
 ```
 
-Trình tự thực tế:
+Practical sequence:
 
-1. Xác nhận thời điểm, tải, throughput, latency, CPU quota và tỷ lệ lỗi.
-2. Xác định CPU tập trung ở EventLoop, executor, GC, native code hay kernel.
-3. Dùng profiler để tìm call stack tiêu thụ CPU; dùng thread dump để hiểu trạng thái và luồng gọi.
-4. Đối chiếu stack trace với handler, callback, scheduled task và operation cụ thể.
-5. Sửa nguyên nhân gốc: giới hạn vòng lặp, giảm chi phí, bỏ blocking, offload có bounded queue hoặc áp dụng admission control.
-6. Kiểm tra ByteBuf ownership, Channel lifecycle, timeout, rejection và backpressure sau khi thay đổi luồng thực thi.
-7. Chạy lại tải đại diện, tải vượt ngưỡng và tình huống dependency chậm; so sánh với baseline.
-8. Đặt metric và alert để phát hiện sớm queue growth, event loop lag và CPU throttling.
+1. Confirm start time, load, throughput, latency, CPU quota, and error rate.
+2. Determine whether CPU concentrates in EventLoops, executors, GC, native code, or kernel.
+3. Use a profiler to find CPU-consuming call stacks; use thread dumps to understand states and call paths.
+4. Map stack traces to specific handlers, callbacks, scheduled tasks, and operations.
+5. Fix the root cause: bound loops, cut work cost, remove blocking, offload with bounded queues, or apply admission control.
+6. Re-verify `ByteBuf` ownership, Channel lifecycle, timeouts, rejections, and backpressure after changing execution threads.
+7. Re-run representative load, overload, and slow-dependency scenarios; compare against baseline.
+8. Add metrics and alerts to catch queue growth, event loop lag, and CPU throttling early.
 
-## 21. Ví dụ điều tra: một EventLoop làm chậm nhiều kết nối
+## 21. Investigation Example: One EventLoop Slowing Down Many Connections
 
-Giả sử một server TCP có nhiều Channel. Khi tải tăng, một nhóm client báo p99 tăng mạnh trong khi throughput tổng gần như không đổi. `top -H` cho thấy một thread Netty dùng CPU gần một lõi. Hai thread dump cách nhau vài giây đều cho thấy thread đó đang ở cùng phương thức `decodeAndValidate`; JFR xác nhận phần lớn CPU nằm trong một biểu thức regex xử lý payload do client gửi.
+Suppose a TCP server handles many Channels. Under rising load, a subset of clients report sharply higher p99 latency while total throughput stays nearly flat. `top -H` shows one Netty thread consuming nearly one full core. Two thread dumps seconds apart both show that thread inside the same `decodeAndValidate` method; JFR confirms most CPU is spent in a regular expression evaluating client payloads.
 
-Kết luận phù hợp không phải là “thiếu EventLoop thread” ngay lập tức. Cần xác định payload nào khiến regex tốn thời gian, giới hạn độ dài đầu vào, thay regex bằng parser có độ phức tạp dự đoán được, và đặt deadline/giới hạn request. Nếu phần xác thực vẫn cần CPU đáng kể, chuyển phần đó sang executor bounded, có giới hạn số request đồng thời và phản hồi quá tải khi queue đầy.
+The right conclusion is not immediately "not enough EventLoop threads." Identify which payloads make the regex expensive, bound input length, replace the regex with a predictable-complexity parser, and enforce request deadlines/limits. If validation still demands substantial CPU, move it to a bounded executor with concurrency caps and overload responses when full.
 
-Sau thay đổi, kiểm tra rằng EventLoop lag giảm, các Channel dùng chung loop không còn bị kéo chậm, queue CPU không tăng vô hạn và p99 cải thiện dưới cùng tải. Thử cả payload hợp lệ lớn, payload sai định dạng và burst request để xác nhận giới hạn đầu vào hoạt động.
+After the change, verify EventLoop lag drops, sibling Channels on the loop stop slowing down, CPU queues do not grow unboundedly, and p99 improves under the same load. Test large valid payloads, malformed payloads, and request bursts to verify input limits hold.
 
-## 22. Ví dụ điều tra: toàn bộ worker pool bão hòa
+## 22. Investigation Example: Entire Worker Pool Saturated
 
-Một dịch vụ chuyển xử lý JSON sang fixed thread pool. Ban đầu EventLoop lag giảm, nhưng sau khi lưu lượng tăng, CPU worker duy trì 100%, queue tăng liên tục và request timeout. Đây là dấu hiệu cho thấy việc offload đã bảo vệ I/O thread nhưng chưa giới hạn admission.
+A service offloads JSON processing to a fixed thread pool. Initially EventLoop lag drops, yet as traffic climbs, worker CPU pins at 100%, queues grow continuously, and requests time out. This indicates offloading protected I/O threads without enforcing admission limits.
 
-Đo CPU time trên mỗi request, throughput tối đa, queue wait time và p99. Giảm công việc parse không cần thiết, giới hạn payload, đặt queue capacity theo deadline, giới hạn request in-flight và trả lỗi quá tải khi executor đầy. Nếu có thể, phân loại request theo chi phí để một loại payload nặng không chiếm hết năng lực phục vụ. Kiểm tra retry của client có backoff và jitter.
+Measure CPU time per request, maximum throughput, queue wait time, and p99. Eliminate redundant parsing, bound payloads, size queue capacity against deadlines, cap in-flight requests, and return overload errors when the executor is full. When possible, classify requests by cost so one heavy payload type cannot starve all capacity. Verify client retries use backoff and jitter.
 
-Không tăng queue để làm biểu đồ lỗi biến mất. Queue dài chỉ chuyển lỗi từ rejection sớm thành latency dài, timeout và memory tăng. Một hệ thống ổn định phải có giới hạn rõ ràng và hành vi khi đạt giới hạn.
+Never enlarge queues just to make rejection charts disappear. Larger queues merely convert early rejections into long latencies, timeouts, and memory growth. A stable system enforces clear limits and explicit behavior when limits are reached.
 
-## 23. Kiểm thử bằng EmbeddedChannel
+## 23. Testing with EmbeddedChannel
 
-`EmbeddedChannel` phù hợp để kiểm tra logic handler, giới hạn đầu vào, trạng thái pause/resume và hành vi khi executor từ chối tác vụ mà không cần mở socket thật. Với code offload, hãy inject executor hoặc abstraction để test có thể điều khiển thời điểm task được chạy và kiểm tra trạng thái trước/sau khi hoàn tất.
+`EmbeddedChannel` is suited for testing handler logic, input bounds, pause/resume states, and behavior when an executor rejects tasks without opening real sockets. For offloaded code, inject an executor or abstraction so tests can control task execution timing and assert states before and after completion.
 
-Ví dụ kiểm thử khung cho nhánh từ chối:
+Example test skeleton for the rejection branch:
 
 ```java
 @Test
@@ -434,68 +434,68 @@ void rejectsWorkWhenCpuQueueIsFull() {
 }
 ```
 
-Đây là ví dụ minh họa; trong code sản phẩm, `CpuExecutor` cần là interface hoặc constructor nhận abstraction để có thể inject executor giả. Kiểm thử thêm các trường hợp:
+This is an illustrative example; production code should have `CpuExecutor` as an interface or constructor-injected abstraction so tests can supply fake executors. Also test:
 
-- Task hoàn tất thành công và response được ghi trên executor đúng.
-- Worker ném exception, Channel đóng trước khi callback chạy hoặc executor shutdown.
-- Request hết deadline trước khi CPU task hoàn tất.
-- Queue đầy và policy từ chối không chạy task trên EventLoop.
-- `AUTO_READ` chỉ được bật lại khi tất cả pause reason đã được gỡ.
-- Buffer được copy hoặc retain/release đúng khi công việc chạy bất đồng bộ.
-- Queue outbound đạt high watermark thì producer dừng; khi xuống low watermark thì tiếp tục.
+- Task completes successfully and response is written on the right executor.
+- Worker throws an exception, Channel closes before callback runs, or executor shuts down.
+- Request misses its deadline before the CPU task completes.
+- Full queue rejection policy never runs tasks on the EventLoop.
+- `AUTO_READ` re-enables only after all pause reasons clear.
+- Buffers are copied or properly retained/released across asynchronous work.
+- Outbound queue hits high watermark and producer pauses; drops below low watermark and resumes.
 
-`EmbeddedChannel` không mô phỏng chính xác CPU scheduling, CPU quota, socket buffer, network congestion hay tải đa luồng thực tế. Dùng integration/load test trên môi trường gần production để xác minh năng lực và độ trễ.
+`EmbeddedChannel` does not faithfully simulate CPU scheduling, CPU quotas, socket buffers, network congestion, or real multithreaded contention. Use integration and load tests in a production-like environment to verify capacity and latency.
 
-## 24. Kiểm thử tải và tiêu chí chấp nhận
+## 24. Load Testing and Acceptance Criteria
 
-Thiết kế ít nhất ba loại tải: steady load ở mức dự kiến, burst ngắn cao hơn mức dự kiến và overload kéo dài. Có thể bổ sung soak test để phát hiện queue hoặc memory tăng dần. Dùng payload phân bố thực tế, bao gồm payload lớn, dữ liệu lỗi và các operation có chi phí CPU khác nhau.
+Design at least three load profiles: steady load at expected target, short bursts above target, and sustained overload. Add soak tests when needed to catch gradual queue or memory growth. Use realistic payload distributions, including large payloads, malformed inputs, and operations with varying CPU costs.
 
-Theo dõi cùng lúc:
+Monitor simultaneously:
 
-- Throughput và tỷ lệ request thành công, bị từ chối, timeout.
-- p50/p95/p99 latency từ đầu đến cuối.
-- CPU process, CPU theo thread, CPU throttling và context switch.
-- EventLoop lag và thời gian xử lý handler.
-- Worker active count, queue depth, queue wait time, rejection count.
-- Số request in-flight, kích thước queue theo byte và trạng thái `isWritable()`.
-- Allocation rate, GC CPU/pause và direct memory nếu pipeline dùng nhiều `ByteBuf`.
+- Throughput and success, rejection, and timeout rates.
+- End-to-end p50/p95/p99 latency.
+- Process CPU, per-thread CPU, CPU throttling, and context switches.
+- EventLoop lag and handler execution durations.
+- Active worker counts, queue depth, queue wait time, and rejection counts.
+- In-flight request counts, byte queue sizes, and `isWritable()` state.
+- Allocation rate, GC CPU/pauses, and direct memory if the pipeline heavily uses `ByteBuf`.
 
-Đặt tiêu chí trước khi chạy: p99 không vượt SLO ở tải mục tiêu, queue có giới hạn và trở về baseline sau burst, overload được từ chối có kiểm soát, EventLoop không bị CPU task dài chiếm dụng, không tăng lỗi reference counting và không có memory tăng liên tục. Kết quả phải so sánh trên cùng cấu hình CPU quota, JVM, Netty, TLS và dữ liệu đầu vào.
+Set pass criteria upfront: p99 meets SLO at target load, queues remain bounded and return to baseline after bursts, overload is shed cleanly, EventLoops are never monopolized by long CPU tasks, reference counting errors do not climb, and memory shows no monotonic growth. Compare results under identical CPU quotas, JVM, Netty, TLS, and input configurations.
 
-## 25. Vận hành và cảnh báo
+## 25. Operations and Alerting
 
-Nên có dashboard theo từng lớp xử lý: EventLoop, CPU executor, pipeline, outbound và runtime JVM. Alert dựa trên xu hướng kết hợp thay vì một ngưỡng CPU đơn lẻ. Ví dụ, cảnh báo khi CPU cao đồng thời EventLoop lag tăng hoặc queue CPU vượt ngưỡng trong một khoảng thời gian; cảnh báo riêng khi rejection tăng hoặc queue không giảm sau burst.
+Build dashboards per processing layer: EventLoop, CPU executor, pipeline, outbound, and JVM runtime. Alert on combined trends rather than single static CPU thresholds. For example, alert when high CPU coincides with rising EventLoop lag or sustained CPU queue elevation; alert separately on rising rejections or queues failing to drain after bursts.
 
-Metric nên có nhãn giới hạn như tên pool, loại operation hoặc transport. Tránh dùng channel ID, IP, user ID hoặc request ID làm nhãn metric vì cardinality có thể tăng không giới hạn. Nếu cần điều tra một kết nối cụ thể, dùng trace hoặc log có sampling và chính sách bảo vệ dữ liệu.
+Keep metric labels bounded, such as pool name, operation type, or transport. Avoid using channel ID, IP, user ID, or request ID as metric labels because cardinality can grow unboundedly. To investigate individual connections, use sampled traces or logs governed by data protection policies.
 
-Mọi thay đổi số thread, queue capacity, `AUTO_READ`, watermark hoặc chính sách từ chối cần có baseline, ngưỡng rollback và phép đo sau triển khai. Theo dõi sau rollout để bảo đảm queue thực sự giảm, p99 tốt hơn và CPU không chỉ chuyển từ EventLoop sang một pool khác.
+Any change to thread counts, queue capacity, `AUTO_READ`, watermarks, or rejection policies needs a baseline, rollback threshold, and post-deploy measurements. Observe after rollout to ensure queues actually shrink, p99 improves, and CPU was not simply shifted from EventLoops to another pool.
 
-## 26. Checklist chẩn đoán nhanh
+## 26. Quick Diagnostic Checklist
 
-- [ ] Xác định CPU cao nằm ở process, EventLoop, worker, GC hay kernel.
-- [ ] Đối chiếu thread ID với thread dump và lấy nhiều mẫu trong lúc sự cố.
-- [ ] Dùng JFR hoặc profiler CPU để tìm call stack nóng.
-- [ ] Đo EventLoop lag, handler duration, queue depth và tail latency.
-- [ ] Tìm blocking call, vòng lặp không tiến triển, polling và retry không backoff.
-- [ ] Kiểm tra kích thước payload, decode/encode, regex, compression, TLS và logging.
-- [ ] Nếu offload, dùng pool bounded, queue bounded và rejection có chủ đích.
-- [ ] Không để `CallerRunsPolicy` chạy CPU task dài trên EventLoop.
-- [ ] Phối hợp `AUTO_READ`, `channel.isWritable()` và pause reason để tạo backpressure.
-- [ ] Xác minh ByteBuf ownership, timeout, Channel close và executor shutdown.
-- [ ] Chạy steady, burst và overload test; so sánh p99 và khả năng hồi phục.
-- [ ] Đặt dashboard/alert cho EventLoop lag, queue, rejection và CPU throttling.
+- [ ] Determine whether high CPU sits in the process, EventLoop, worker, GC, or kernel.
+- [ ] Correlate thread IDs with thread dumps and take multiple samples during the incident.
+- [ ] Use JFR or a CPU profiler to pinpoint hot call stacks.
+- [ ] Measure EventLoop lag, handler duration, queue depth, and tail latency.
+- [ ] Look for blocking calls, non-progressing loops, polling, and backoff-free retries.
+- [ ] Inspect payload sizes, decode/encode, regex, compression, TLS, and logging.
+- [ ] When offloading, use bounded pools, bounded queues, and intentional rejections.
+- [ ] Never let `CallerRunsPolicy` run long CPU tasks on the EventLoop.
+- [ ] Coordinate `AUTO_READ`, `channel.isWritable()`, and pause reasons for backpressure.
+- [ ] Verify `ByteBuf` ownership, timeouts, Channel close, and executor shutdown.
+- [ ] Run steady, burst, and overload tests; compare p99 and recovery behavior.
+- [ ] Add dashboards/alerts for EventLoop lag, queues, rejections, and CPU throttling.
 
-## 27. Bài tập tự đánh giá
+## 27. Self-Assessment Exercises
 
-1. Một EventLoop thread dùng CPU cao, các loop khác nhàn. Bạn sẽ thu thập bằng chứng nào để phân biệt một Channel nóng với một handler được chia sẻ gây nghẽn nhiều Channel?
-2. Thread dump cho thấy EventLoop đang ở `Future.get()` nhưng CPU thread thấp. Vì sao đây vẫn là sự cố EventLoop và bạn sẽ thay đổi luồng xử lý ra sao?
-3. Một vòng `while (channel.isWritable())` không có dữ liệu để gửi vẫn tiêu thụ CPU. Hãy chuyển logic đó sang mô hình event-driven và nêu cách giới hạn queue pending.
-4. Worker pool có 8 thread, queue không giới hạn và CPU luôn 100%. Hãy giải thích vì sao tăng queue không làm tăng throughput, sau đó đề xuất chính sách bounded admission.
-5. Khi một CPU task hoàn tất, vì sao handler không nên luôn gọi `setAutoRead(true)`? Hãy mô tả cách phối hợp nhiều pause reason.
-6. Một lần profiling cho thấy GC thread chiếm phần lớn CPU. Những metric allocation và GC nào cần đối chiếu trước khi đổi collector?
-7. Thiết kế bài load test chứng minh rằng hệ thống từ chối sớm khi quá tải, giữ p99 trong SLO ở tải mục tiêu và hồi phục sau burst.
+1. One EventLoop thread burns high CPU while other loops stay idle. What evidence would you collect to distinguish one hot Channel from a shared handler bottlenecking multiple Channels?
+2. Thread dumps show an EventLoop inside `Future.get()` while thread CPU is low. Why is this still an EventLoop incident and how would you restructure the processing flow?
+3. A `while (channel.isWritable())` loop burns CPU even with no data to send. Convert that logic to an event-driven model and explain how to bound the pending queue.
+4. A worker pool has 8 threads, an unbounded queue, and constant 100% CPU. Explain why enlarging the queue does not raise throughput, then propose a bounded admission policy.
+5. When a CPU task finishes, why should a handler not unconditionally call `setAutoRead(true)`? Describe how to coordinate multiple pause reasons.
+6. Profiling shows GC threads consume most of the CPU. Which allocation and GC metrics should be correlated before changing garbage collectors?
+7. Design a load test proving that the system rejects early under overload, keeps p99 within SLO at target load, and recovers after bursts.
 
-## 28. Tài liệu tham khảo
+## 28. References
 
 - Netty 4.1 User Guide: https://netty.io/wiki/user-guide-for-4.x.html
 - Netty API, `EventLoop`: https://netty.io/4.1/api/io/netty/channel/EventLoop.html
@@ -505,4 +505,4 @@ Mọi thay đổi số thread, queue capacity, `AUTO_READ`, watermark hoặc ch�
 - Java Flight Recorder documentation: https://docs.oracle.com/en/java/javase/17/jfapi/flight-recorder-api.html
 - Java `ThreadPoolExecutor` API: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html
 
-Khi đọc tài liệu API, đối chiếu với phiên bản Netty và JDK thực tế của dự án. Các ví dụ trong bài giải thích cách tổ chức xử lý và kiểm soát tải; cần tích hợp exception handling, lifecycle, metrics và chính sách bảo mật theo giao thức của ứng dụng.
+When reading API documentation, check against your project's actual Netty and JDK versions. Examples in this article explain how to organize processing and load control; integrate exception handling, lifecycle management, metrics, and security policies according to your application's protocol.

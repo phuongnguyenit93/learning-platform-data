@@ -1,33 +1,33 @@
-# Lũy thừa nhanh bằng bình phương liên tiếp
+# Fast Exponentiation by Repeated Squaring
 
-**Lũy thừa nhanh (binary exponentiation / exponentiation by squaring)** tính a^n hoặc a^n mod m bằng cách khai thác các **bit nhị phân của số mũ** và liên tiếp **bình phương cơ số**. Thay vì phải nhân a với chính nó n lần, chỉ cần **O(log n) phép nhân**.
+**Fast exponentiation (binary exponentiation / exponentiation by squaring)** computes `a^n` or `a^n mod m` by exploiting the **binary bits of the exponent** and repeatedly **squaring the base**. Instead of multiplying `a` by itself `n` times, it requires only **O(log n) multiplications**.
 
-Đây là công cụ quan trọng trong **Thuật toán số học**: số mũ có thể đạt 10^18 hoặc lớn hơn, công thức có thể tính modulo một số nguyên, và phép lũy thừa có thể mở rộng sang **ma trận, hoán vị và các phép toán kết hợp**.
+This is a key tool in **Number-Theoretic Algorithms**: exponents can reach `10^18` or higher, formulas can be evaluated modulo an integer, and exponentiation extends to **matrices, permutations, and associative operations**.
 
-Điểm cốt lõi:
+Core points:
 
-- **a^(2k) = (a^k)^2** khi số mũ chẵn.
-- **a^(2k+1) = a·(a^k)^2** khi số mũ lẻ.
-- Viết n dưới dạng tổng các lũy thừa của 2; chỉ nhân những thừa số ứng với **bit 1**.
-- Muốn lấy modulo, rút gọn **ở mỗi phép nhân** nhưng không được để phép nhân overflow trước khi lấy dư.
-- **Số mũ âm** không thuộc phép lũy thừa nguyên thông thường; trong môđun chỉ có thể dùng nghịch đảo khi tồn tại.
-- Với phép nhân ma trận, phần tử đơn vị là **ma trận đơn vị I**, không phải số 1.
+- **`a^(2k) = (a^k)^2`** when the exponent is even.
+- **`a^(2k+1) = a·(a^k)^2`** when the exponent is odd.
+- Write `n` as a sum of powers of 2; only multiply the factors corresponding to **1 bits**.
+- When taking modulo, reduce **at every multiplication**, while preventing multiplication from overflowing before reduction.
+- **Negative exponents** do not belong to ordinary integer exponentiation; in modular arithmetic, they can only be used via a modular inverse when one exists.
+- For matrix multiplication, the identity element is the **identity matrix `I`**, not the number `1`.
 
-Bài học trình bày thuật toán lặp/đệ quy, bất biến chứng minh, phân tích độ phức tạp, ví dụ bảng bit, Java 17+ với BigInteger, phép nhân long có kiểm tra tràn, môđun, nghịch đảo và Fibonacci bằng lũy thừa ma trận.
+This lesson covers iterative and recursive algorithms, invariant proofs, complexity analysis, bit-trace tables, Java 17+ with `BigInteger`, overflow-checked `long` multiplication, modular arithmetic, modular inverses, and Fibonacci via matrix exponentiation.
 
-## 1. Định nghĩa và hợp đồng đầu vào
+## 1. Definition and Input Contract
 
-Cho cơ số a và số mũ nguyên **n≥0**:
+Given base `a` and integer exponent **`n≥0`**:
 
-**a^n = a·a·...·a** với n thừa số a nếu n>0.
+**`a^n = a·a·...·a`** with `n` factors of `a` if `n>0`.
 
-Khi n=0, dùng quy ước:
+When `n=0`, we adopt the convention:
 
-**a^0=1**.
+**`a^0=1`**.
 
-Đặc biệt, trong các hàm của bài này, **0^0=1**: đây là quy ước phổ biến cho phần tử đơn vị của tích rỗng trong lập trình, không phải khẳng định mọi nhánh toán học đều dùng cùng quy ước. Nếu đề bài quy định 0^0 khác, phải theo đề.
+Specifically, in this lesson's functions, **`0^0=1`**: this is the standard programming convention for the identity element of an empty product, not a claim that every branch of mathematics adopts the same convention. If a problem specifies `0^0` differently, follow the problem statement.
 
-Ví dụ:
+Examples:
 
 ~~~text
 2^10     = 1024
@@ -35,21 +35,21 @@ Ví dụ:
 (-3)^6   = 729
 5^0      = 1
 0^7      = 0
-0^0      = 1  (quy uoc cua bai)
+0^0      = 1  (lesson convention)
 ~~~
 
-Nếu cần **a^n mod m**, ta còn yêu cầu **m>0** và trả phần dư chuẩn trong **[0,m−1]**. Nếu n âm, bài toán khác: phải có một phép nghịch đảo thích hợp.
+If **`a^n mod m`** is needed, we also require **`m>0`** and return the canonical remainder in **`[0,m−1]`**. If `n` is negative, it is a different problem requiring an appropriate inverse.
 
-### Lũy thừa nguyên chính xác khác lũy thừa modulo
+### Exact Integer Power vs. Modular Power
 
-- **Chính xác:** trả toàn bộ số a^n, có thể cần hàng triệu chữ số.
-- **Modulo:** chỉ trả phần dư a^n mod m, có thể tính rất nhanh ngay cả khi n rất lớn.
+- **Exact:** returns the full integer `a^n`, which may require millions of digits.
+- **Modular:** returns only the remainder `a^n mod m`, which can be computed very fast even when `n` is huge.
 
-Giảm số phép nhân không loại bỏ chi phí lưu một kết quả khổng lồ. Với đề chỉ cần modulo, không nên dựng toàn bộ a^n rồi lấy phần dư.
+Reducing the number of multiplications does not eliminate the cost of storing a massive exact result. When a problem only asks for the modulo result, never construct the full `a^n` before taking the remainder.
 
-## 2. Vì sao nhân trực tiếp O(n) không đủ?
+## 2. Why Direct `O(n)` Multiplication Is Insufficient
 
-Một vòng lặp ngây thơ:
+A naive loop:
 
 ~~~java
 long result = 1L;
@@ -58,28 +58,28 @@ for (long i = 0; i < exponent; i++) {
 }
 ~~~
 
-thực hiện **n phép nhân**. Khi n=10^12, số bước quá lớn.
+performs **`n` multiplications**. When `n=10^12`, the step count is far too large.
 
-Hơn nữa, trong Java phép nhân long thông thường có thể **tràn số** rồi tiếp tục chạy mà không báo lỗi. Vì thế có hai vấn đề độc lập:
+Moreover, in Java, ordinary `long` multiplication can **overflow** and silently continue without error. Thus there are two independent issues:
 
-1. **Số phép nhân**: O(n) so với O(log n).
-2. **Miền biểu diễn**: long chỉ chứa các giá trị từ Long.MIN_VALUE tới Long.MAX_VALUE; nếu a^n vượt giới hạn, cần BigInteger hoặc chỉ tính modulo.
+1. **Number of multiplications**: `O(n)` vs. `O(log n)`.
+2. **Value range**: `long` only holds values from `Long.MIN_VALUE` to `Long.MAX_VALUE`; if `a^n` exceeds those bounds, `BigInteger` or modular reduction is required.
 
-Bình phương liên tiếp giải quyết vấn đề đầu tiên. Kiểu dữ liệu, modulo và kiểm tra overflow giải quyết vấn đề thứ hai.
+Repeated squaring solves the first issue. Choosing the right data type, modulo reduction, and overflow checking solve the second.
 
-## 3. Chẵn, lẻ và cách chia đôi số mũ
+## 3. Even, Odd, and Halving the Exponent
 
-Nếu n=2k:
+If `n=2k`:
 
-**a^n = (a^k)²**.
+**`a^n = (a^k)²`**.
 
-Nếu n=2k+1:
+If `n=2k+1`:
 
-**a^n = a·(a^k)²**.
+**`a^n = a·(a^k)²`**.
 
-Thay vì trừ n từng đơn vị, mỗi lần ta **chia n cho 2**. Số lần chia tới khi n=0 xấp xỉ số bit biểu diễn n.
+Instead of decrementing `n` by `1`, we **divide `n` by 2** each time. The number of divisions until `n=0` is roughly the number of bits in `n`.
 
-Ví dụ 2^13:
+Example `2^13`:
 
 ~~~text
 13 = 8 + 4 + 1
@@ -90,7 +90,7 @@ Ví dụ 2^13:
      = 8192
 ~~~
 
-Các lũy thừa 2¹,2²,2⁴,2⁸ được tạo bằng **bình phương liên tiếp**:
+The powers `2¹, 2², 2⁴, 2⁸` are generated by **repeated squaring**:
 
 ~~~text
 a^1
@@ -100,22 +100,22 @@ a^8  = (a^4)^2
 a^16 = (a^8)^2
 ~~~
 
-Không cần tính từng giá trị a³, a⁵, a⁶, ... để lấy a^13.
+We do not need to compute `a³, a⁵, a⁶, ...` individually to get `a^13`.
 
-## 4. Thuật toán lặp theo bit
+## 4. Iterative Bitwise Algorithm
 
-Giữ ba biến:
+Maintain three variables:
 
-- **result**: tích từ những bit đã xử lý.
-- **factor**: lũy thừa cơ số tương ứng với bit hiện tại, bắt đầu bằng a.
-- **exp**: phần số mũ chưa xử lý.
+- **`result`**: product of the bits already processed.
+- **`factor`**: power of the base corresponding to the current bit, starting at `a`.
+- **`exp`**: remaining unprocessed portion of the exponent.
 
-Ở mỗi vòng:
+In each iteration:
 
-1. Nếu **exp & 1** bằng 1, nhân result với factor.
-2. Bỏ bit thấp nhất: **exp >>= 1**.
-3. Nếu exp vẫn dương, bình phương factor.
-4. Lặp đến exp=0.
+1. If **`exp & 1`** equals `1`, multiply `result` by `factor`.
+2. Drop the lowest bit: **`exp >>= 1`**.
+3. If `exp` is still positive, square `factor`.
+4. Repeat until `exp=0`.
 
 ~~~text
 BINARY_POWER(a, n):
@@ -136,97 +136,97 @@ BINARY_POWER(a, n):
     return result
 ~~~
 
-**Vì sao bình phương chỉ khi exp>0?** Ở vòng cuối, sau khi bỏ bit thấp nhất thì không còn bit nào cần factor mới. Một phép bình phương thừa tuy không ảnh hưởng kết quả toán học nhưng có thể gây **overflow giả** khi dùng Math.multiplyExact trên long.
+**Why square only when `exp>0`?** On the final iteration, after dropping the lowest bit, no bits remain that will ever use the updated `factor`. An extra squaring, while mathematically harmless, can trigger a **spurious overflow** when using `Math.multiplyExact` on `long`.
 
-### Thứ tự thao tác rất quan trọng
+### Order of Operations Matters
 
-Phải xét bit hiện tại **trước khi dịch**. Nếu dịch phải trước rồi mới kiểm tra, ta có thể bỏ sót bit thấp nhất của số mũ ban đầu.
+You must inspect the current bit **before shifting**. Shifting right before checking would skip the lowest bit of the original exponent.
 
-Với n≥0, mỗi vòng chia n cho 2 chắc chắn tiến đến 0. Nếu cho n âm mà dùng dịch phải có dấu, giá trị âm có thể không về 0; vì vậy hàm lũy thừa nguyên từ chối n âm.
+For `n≥0`, dividing `n` by `2` in each step is guaranteed to reach `0`. Passing a negative `n` into a signed right shift might never reach `0`; hence integer exponentiation rejects negative `n`.
 
-## 5. Truy vết 3^13 bằng bảng
+## 5. Tracing `3^13` with a Table
 
-Số mũ 13 viết nhị phân là 1101. Các bit từ phải sang trái là **1,0,1,1**.
+The exponent `13` in binary is `1101`. Its bits from right to left are **`1,0,1,1`**.
 
-| Vòng | exp đầu vòng | Bit thấp nhất | factor | result sau xét bit |
+| Iter | `exp` at start | Lowest bit | `factor` | `result` after bit check |
 | --- | ---: | ---: | ---: | ---: |
 | 1 | 13 | 1 | 3 | 3 |
 | 2 | 6 | 0 | 9 | 3 |
 | 3 | 3 | 1 | 81 | 243 |
 | 4 | 1 | 1 | 6561 | 1594323 |
 
-Kết quả:
+Result:
 
-**3^13 = 1594323**.
+**`3^13 = 1594323`**.
 
-Trong vòng 2, bit bằng 0 nên result **không đổi**, nhưng factor vẫn phải bình phương để chuyển từ 3² sang 3⁴.
+In iteration 2, the bit is `0` so `result` **stays unchanged**, while `factor` must still be squared from `3²` to `3⁴`.
 
-Trong vòng 3, bit bằng 1 nên result=3·81=243, rồi factor chuyển sang 3⁸=6561.
+In iteration 3, the bit is `1` so `result=3·81=243`, and then `factor` becomes `3⁸=6561`.
 
-Trong vòng 4, bit bằng 1, result=243·6561=1594323.
+In iteration 4, the bit is `1`, `result=243·6561=1594323`.
 
-### Ví dụ với cơ số âm
+### Example with a Negative Base
 
-Với a=-3, số mũ lẻ cho kết quả âm, số mũ chẵn cho kết quả dương. Công thức vẫn đúng vì phép nhân số nguyên có tính kết hợp:
+With `a=-3`, odd exponents give negative results and even exponents give positive results. The formula still holds because integer multiplication is associative:
 
-**(-3)^5=-243**, **(-3)^6=729**.
+**`(-3)^5=-243`**, **`(-3)^6=729`**.
 
-Bản thuật toán không cần nhánh đặc biệt cho dấu âm của base.
+The algorithm needs no special branch for a negative base.
 
-## 6. Bất biến chứng minh tính đúng
+## 6. Correctness Proof by Invariant
 
-Gọi A,N là cơ số và số mũ ban đầu. Bất biến tại đầu mỗi vòng:
+Let `A,N` be the initial base and exponent. Invariant at the start of every iteration:
 
-**result · factor^exp = A^N**.
+**`result · factor^exp = A^N`**.
 
-Ban đầu result=1, factor=A, exp=N, nên hiển nhiên đúng.
+Initially `result=1, factor=A, exp=N`, which trivially holds.
 
-Nếu exp=2k chẵn, sau khi cập nhật exp'=k và factor'=factor², ta có:
+If `exp=2k` is even, after updating `exp'=k` and `factor'=factor²`, we have:
 
-**result·(factor')^exp' = result·(factor²)^k = result·factor^(2k)**.
+**`result·(factor')^exp' = result·(factor²)^k = result·factor^(2k)`**.
 
-Nếu exp=2k+1 lẻ, ta trước hết cập nhật result'=result·factor, sau đó exp'=k, factor'=factor². Khi ấy:
+If `exp=2k+1` is odd, we first update `result'=result·factor`, then `exp'=k`, `factor'=factor²`. Then:
 
-**result'·(factor')^exp' = result·factor·(factor²)^k = result·factor^(2k+1)**.
+**`result'·(factor')^exp' = result·factor·(factor²)^k = result·factor^(2k+1)`**.
 
-Do đó bất biến được giữ sau mọi vòng. Khi exp=0, factor^0=1, suy ra:
+Therefore the invariant is preserved across every iteration. When `exp=0`, `factor^0=1`, yielding:
 
-**result=A^N**.
+**`result=A^N`**.
 
-Chứng minh này cũng áp dụng theo **đồng dư modulo m**, vì phép nhân và rút gọn modulo bảo toàn lớp đồng dư.
+This proof also applies **modulo `m`**, since multiplication and modular reduction preserve congruence classes.
 
-## 7. Độ phức tạp O(log n)
+## 7. `O(log n)` Complexity
 
-Trong mỗi vòng, exp giảm từ n xuống floor(n/2).
+In each iteration, `exp` shrinks from `n` to `floor(n/2)`.
 
 ~~~text
 n, floor(n/2), floor(n/4), ..., 1, 0
 ~~~
 
-Với n>0, có **floor(log₂ n)+1 vòng**. Mỗi vòng thực hiện O(1) phép kiểm tra bit, phép dịch và tối đa một vài phép nhân.
+For `n>0`, there are **`floor(log₂ n)+1` iterations**. Each iteration performs `O(1)` bit checks, shifts, and at most a couple of multiplications.
 
-Vì vậy:
+Therefore:
 
-- **Số phép nhân:** O(log n).
-- **Bộ nhớ phụ:** O(1) biến trong bản lặp nếu mỗi toán hạng được coi là kích thước cố định.
+- **Number of multiplications:** `O(log n)`.
+- **Auxiliary space:** `O(1)` variables in the iterative version assuming fixed-size operands.
 
-Với n=10^12, số bit chỉ khoảng 40, nhỏ hơn rất nhiều so với 10^12 lần nhân.
+For `n=10^12`, there are only around `40` bits, vastly fewer than `10^12` multiplications.
 
-### BigInteger thay đổi mô hình thời gian
+### `BigInteger` Changes the Time Model
 
-Khi tính a^n chính xác, độ dài toán hạng tăng theo n. Một phép nhân BigInteger không có chi phí O(1) tuyệt đối; nó phụ thuộc số bit của hai số.
+When computing exact `a^n`, operand length grows with `n`. A `BigInteger` multiplication is not strictly `O(1)`; it depends on the bit lengths of the two numbers.
 
-Do đó phát biểu chuẩn là **O(log n) phép nhân số học**, không phải thời gian bit tổng quát O(log n) độc lập với kích thước output.
+Thus the accurate statement is **`O(log n)` arithmetic multiplications**, not `O(log n)` total bit time independent of output size.
 
-Với bài modulo m, nếu rút gọn sau từng phép nhân, độ dài các toán hạng được giới hạn theo **số bit của m**; điều này giúp tính hiệu quả hơn.
+For modular exponentiation modulo `m`, reducing after every multiplication bounds operand bit lengths by **the bit length of `m`**, making the computation much more efficient.
 
-## 8. Lũy thừa modulo và rút gọn từng bước
+## 8. Modular Exponentiation and Stepwise Reduction
 
-Sử dụng:
+Using:
 
-**(x·y) mod m = ((x mod m)·(y mod m)) mod m**, với m>0.
+**`(x·y) mod m = ((x mod m)·(y mod m)) mod m`**, with `m>0`.
 
-Ta chỉ cần thay mỗi phép nhân bằng **nhân rồi lấy modulo**:
+We simply replace every multiplication with **multiply then reduce modulo `m`**:
 
 ~~~text
 MOD_POWER(a, n, m):
@@ -247,121 +247,121 @@ MOD_POWER(a, n, m):
     return result
 ~~~
 
-### Truy vết 3^13 mod1000
+### Trace of `3^13 mod 1000`
 
-| Vòng | exp đầu | factor mod1000 | Bit | result mod1000 |
+| Iter | `exp` at start | `factor mod 1000` | Bit | `result mod 1000` |
 | --- | ---: | ---: | ---: | ---: |
 | 1 | 13 | 3 | 1 | 3 |
 | 2 | 6 | 9 | 0 | 3 |
 | 3 | 3 | 81 | 1 | 243 |
 | 4 | 1 | 561 | 1 | 323 |
 
-Vì 81² mod1000=561 và 243·561 mod1000=323, kết quả:
+Because `81² mod 1000=561` and `243·561 mod 1000=323`, the result is:
 
-**3^13 mod1000 = 323**.
+**`3^13 mod 1000 = 323`**.
 
-Không cần tính toàn bộ 3^13 rồi mới lấy dư. Điều này đặc biệt quan trọng khi exponent lớn hơn bất kỳ kiểu số nguyên cố định nào.
+There is no need to compute the entire `3^13` before taking the remainder. This is especially crucial when the exponent exceeds any fixed-width integer type.
 
-## 9. Môđun 1, số mũ 0 và cơ số âm
+## 9. Modulus 1, Exponent 0, and Negative Base
 
-### m=1
+### `m=1`
 
-Mọi số nguyên có phần dư 0 khi chia cho 1. Vì vậy:
+Every integer has remainder `0` when divided by `1`. Thus:
 
-**a^n mod1 = 0** cho n≥0, kể cả n=0 theo quy ước a^0=1 và 1 mod1=0.
+**`a^n mod 1 = 0`** for `n≥0`, including `n=0` by convention `a^0=1` and `1 mod 1=0`.
 
-Do đó khởi tạo đúng là **result=1 modm**, không phải luôn giữ số 1 chưa rút gọn.
+Therefore the proper initialization is **`result=1 mod m`**, rather than always keeping an unreduced `1`.
 
-### m=0 hoặc m<0
+### `m=0` or `m<0`
 
-Bài chỉ định nghĩa modulo chuẩn với **m>0**. Java BigInteger.mod cũng yêu cầu modulus dương. Với m≤0, chương trình báo lỗi đầu vào.
+This lesson only defines standard modulo for **`m>0`**. Java `BigInteger.mod` also requires a positive modulus. For `m≤0`, the program rejects the input.
 
-### n=0
+### `n=0`
 
-**a^0 modm = 1 modm**. Nếu m>1, kết quả 1; nếu m=1, kết quả 0.
+**`a^0 mod m = 1 mod m`**. If `m>1`, the result is `1`; if `m=1`, the result is `0`.
 
-### a=0
+### `a=0`
 
-**0^n=0** với n>0; với n=0, bài dùng 0^0=1.
+**`0^n=0`** for `n>0`; for `n=0`, this lesson uses `0^0=1`.
 
-### a âm
+### Negative `a`
 
-Ví dụ (-2)^5=-32, phần dư chuẩn modulo13 là:
+For example, `(-2)^5=-32`, whose canonical remainder modulo `13` is:
 
-**(-2)^5 mod13 = 7**.
+**`(-2)^5 mod 13 = 7`**.
 
-Java primitive % trên số âm có thể trả **-6**, không phải 7. Nếu cần kết quả trong [0,m−1], dùng BigInteger.mod với m dương hoặc Math.floorMod trên kiểu số nguyên phù hợp.
+Java primitive `%` on negative numbers can return **`-6`**, not `7`. When a result in `[0,m−1]` is required, use `BigInteger.mod` with positive `m` or `Math.floorMod` on suitable integer types.
 
-## 10. Overflow: lấy modulo sau phép nhân chưa chắc an toàn
+## 10. Overflow: Modulo After Multiplication Is Not Always Safe
 
-Một lỗi phổ biến:
+A common mistake:
 
 ~~~java
 long answer = (a * b) % mod;
 ~~~
 
-Nếu a*b vượt miền long, phép nhân đã overflow **trước khi % hoạt động**. Việc lấy dư sau đó không khôi phục được kết quả số học đúng.
+If `a*b` exceeds `long` range, the multiplication already overflows **before `%` runs**. Taking the remainder afterward cannot recover the true arithmetic result.
 
-Có ba cách xử lý:
+There are three ways to handle this:
 
-1. **Chứng minh cận:** nếu 0≤a,b<mod và (mod−1)²≤Long.MAX_VALUE, phép nhân long an toàn.
-2. **BigInteger:** nhân và mod chính xác; phù hợp khi modulo lớn hoặc số mũ BigInteger.
-3. **mulMod an toàn:** dùng thuật toán cộng/nhân đôi có kiểm soát overflow hoặc các kỹ thuật số học chuyên dụng.
+1. **Prove a bound:** if `0≤a,b<mod` and `(mod−1)²≤Long.MAX_VALUE`, `long` multiplication is safe.
+2. **`BigInteger`:** exact multiplication and `mod`; suitable when `mod` is large or the exponent is a `BigInteger`.
+3. **Safe `mulMod`:** use overflow-controlled addition/doubling or specialized arithmetic techniques.
 
-Không được tự ý dùng long vì "kết quả cuối đã lấy modulo nên chắc chắn nhỏ".
+Never casually use `long` thinking "the final result is reduced modulo `mod`, so it must be small."
 
-### long không modulo và Math.multiplyExact
+### `long` Without Modulo and `Math.multiplyExact`
 
-Khi cần a^n nguyên chính xác nhưng phải trả long, dùng **Math.multiplyExact** để ném ArithmeticException ngay khi phép nhân thực sự cần thiết overflow.
+When exact integer `a^n` must be returned as a `long`, use **`Math.multiplyExact`** so `ArithmeticException` is thrown immediately if a necessary multiplication overflows.
 
-Lưu ý ví dụ:
+Note the examples:
 
-- **(-2)^63=Long.MIN_VALUE**: vừa trong long.
-- **2^63**: vượt Long.MAX_VALUE.
+- **`(-2)^63=Long.MIN_VALUE`**: fits in `long`.
+- **`2^63`**: exceeds `Long.MAX_VALUE`.
 
-Một bản code bình phương thừa ở vòng cuối có thể gây lỗi ngay cả khi đáp án vừa long; tránh phép nhân không cần thiết.
+An extra squaring on the last loop iteration can cause a spurious error even when the answer fits in `long`; avoid unnecessary multiplications.
 
-### BigInteger không miễn giới hạn tài nguyên
+### `BigInteger` Is Not Exempt from Resource Limits
 
-BigInteger biểu diễn số nguyên có độ dài biến đổi, nhưng a^n chính xác có thể có số chữ số quá lớn. Nếu chỉ cần modulo, dùng BigInteger.modPow hoặc thuật toán modPower để không phải lưu kết quả đầy đủ.
+`BigInteger` represents arbitrary-length integers, but exact `a^n` can still have too many digits. If only the remainder is needed, use `BigInteger.modPow` or `modPower` so the full value is never constructed.
 
-## 11. Số mũ âm và nghịch đảo môđun
+## 11. Negative Exponents and Modular Inverses
 
-Với n>0, a^(-n)=1/a^n nếu a≠0. Trong số nguyên thông thường, 2^(-3)=1/8 **không phải số nguyên**. Vì vậy hàm powExact dùng BigInteger từ chối exponent âm.
+For `n>0`, `a^(-n)=1/a^n` when `a≠0`. In ordinary integers, `2^(-3)=1/8` **is not an integer**. Therefore `powExact` on `BigInteger` rejects negative exponents.
 
-Trong môđun m>1, ta định nghĩa:
+Modulo `m>1`, we define:
 
-**a^(-k) modm = (a⁻¹)^k modm**,
+**`a^(-k) mod m = (a⁻¹)^k mod m`**,
 
-nhưng chỉ khi tồn tại **nghịch đảo môđun** của a.
+but only when the **modular inverse** of `a` exists.
 
-Điều kiện:
+Condition:
 
-**gcd(a,m)=1**.
+**`gcd(a,m)=1`**.
 
-Ví dụ m=11, a=3: vì 3·4=12≡1 mod11 nên nghịch đảo của 3 là 4. Khi ấy:
+Example `m=11, a=3`: since `3·4=12≡1 mod 11`, the inverse of `3` is `4`. Then:
 
-**3^(-2) mod11 = 4² mod11 = 5**.
+**`3^(-2) mod 11 = 4² mod 11 = 5`**.
 
-Với a=6,m=9, gcd(6,9)=3, nên **6 không có nghịch đảo modulo9**. Một hàm trả một số cho 6^(-1) mod9 mà không giải thích quy ước là sai.
+For `a=6, m=9`, `gcd(6,9)=3`, so **`6` has no inverse modulo `9`**. Any function returning a number for `6^(-1) mod 9` without stating a special convention is wrong.
 
-Java BigInteger.modInverse(modulus) tính nghịch đảo khi tồn tại và ném **ArithmeticException** nếu không có.
+Java's `BigInteger.modInverse(modulus)` computes the inverse when it exists and throws **`ArithmeticException`** if none exists.
 
-### Long.MIN_VALUE và dấu số mũ
+### `Long.MIN_VALUE` and Exponent Sign
 
-Không được lấy -Long.MIN_VALUE trong long; phép đổi dấu tràn. Với số mũ âm cần lấy trị tuyệt đối, có thể biểu diễn exponent bằng BigInteger và gọi **negate()** an toàn.
+Never compute `-Long.MIN_VALUE` in `long`; negation overflows. For negative exponents needing absolute value, represent the exponent as a `BigInteger` and call **`negate()`** safely.
 
-### Modulo 1 khi exponent âm
+### Modulus `1` with Negative Exponent
 
-Trong code minh họa, **số mũ âm với modulus=1 bị từ chối** để tránh quy ước đặc biệt về nghịch đảo trong vành tầm thường. Với exponent không âm, modulus1 vẫn cho kết quả 0.
+In the sample code, **negative exponents with `modulus=1` are rejected** to avoid special conventions for inverses in the trivial ring. With nonnegative exponents, `modulus=1` still returns `0`.
 
-## 12. Khi exponent vượt giới hạn long
+## 12. When the Exponent Exceeds `long`
 
-Ví dụ:
+Example:
 
-**2^(100000000000000000000) mod97 = 61**.
+**`2^(100000000000000000000) mod 97 = 61`**.
 
-Exponent này có 21 chữ số và vượt miền long. Nếu đọc bằng BigInteger, thuật toán chỉ cần xử lý khoảng vài chục bit số mũ thay vì nhân 10^20 lần.
+This exponent has 21 digits and exceeds `long`. Reading it into `BigInteger`, the algorithm only needs to process a few dozen bits of the exponent rather than multiplying `10^20` times.
 
 ~~~java
 BigInteger exponent =
@@ -373,19 +373,19 @@ BigInteger answer = powMod(
         BigInteger.valueOf(97));
 ~~~
 
-BigInteger.shiftRight(1) bỏ bit thấp, BigInteger.testBit(0) kiểm tra bit 0.
+`BigInteger.shiftRight(1)` drops the lowest bit, and `BigInteger.testBit(0)` checks bit `0`.
 
-### Cẩn thận với phép rút gọn số mũ
+### Be Careful with Exponent Reduction
 
-Không thể tự ý thay exponent bằng exponent%(mod−1) cho mọi cơ số và mọi modulus.
+You cannot blindly replace `exponent` with `exponent%(mod−1)` for every base and every modulus.
 
-Định lý Fermat cho **a^(p−1)≡1 modp** khi p nguyên tố và a không chia hết cho p. Với modulus hợp số, cần các điều kiện phù hợp như Euler/Carmichael và quan hệ gcd.
+Fermat's little theorem gives **`a^(p−1)≡1 mod p`** when `p` is prime and `a` is not divisible by `p`. For composite moduli, appropriate conditions such as Euler's or Carmichael's theorems and `gcd` relationships are required.
 
-Nếu không chắc điều kiện, thuật toán bình phương liên tiếp trên exponent BigInteger vẫn đúng với n≥0 mà **không cần rút gọn exponent trước**.
+If unsure of the conditions, repeated squaring on a `BigInteger` exponent works correctly for `n≥0` **without reducing the exponent beforehand**.
 
-## 13. Phiên bản đệ quy và lỗi tính lại nhánh
+## 13. Recursive Version and the Recomputation Bug
 
-Có thể dùng chia để trị:
+Divide-and-conquer can be used:
 
 ~~~text
 POWER(a, n):
@@ -401,78 +401,78 @@ POWER(a, n):
         return square
 ~~~
 
-Điểm quan trọng là **chỉ gọi POWER(a,n/2) một lần**, rồi lưu kết quả half.
+The crucial point is to **call `POWER(a,n/2)` only once** and save the result in `half`.
 
-Cách viết sai:
+The buggy form:
 
 ~~~text
 POWER(a,n/2) * POWER(a,n/2)
 ~~~
 
-gọi lại cùng nhánh hai lần, có thể làm số phép nhân trở lại **O(n)** thay vì O(log n).
+evaluates the same branch twice, pushing the number of multiplications back to **`O(n)`** instead of `O(log n)`.
 
-Bản đệ quy đúng có độ sâu stack **O(log n)**; bản lặp chỉ cần số biến phụ hằng số (nếu toán hạng có kích thước cố định). Java thường ưu tiên bản lặp cho đoạn code ngắn, rõ và tránh stack recursion không cần thiết.
+A proper recursive version uses **`O(log n)`** stack depth; the iterative version needs only a constant number of auxiliary variables (for fixed-width operands). Java code usually prefers the iterative version for brevity, clarity, and avoiding unnecessary recursion stack usage.
 
-## 14. Khái quát hóa: monoid và phép toán kết hợp
+## 14. Generalization: Monoids and Associative Operations
 
-Kỹ thuật không thực sự cần số nguyên; chỉ cần một phép toán **kết hợp** và **phần tử đơn vị**:
+The technique does not actually require integers; it only needs an **associative** operation and an **identity element**:
 
-- Số nguyên với phép nhân: đơn vị 1.
-- Số nguyên modulo m với phép nhân: đơn vị 1 modm.
-- Ma trận vuông với phép nhân ma trận: đơn vị I.
-- Hoán vị với phép hợp thành: đơn vị là hoán vị đồng nhất.
-- Một phép biến đổi được lặp n lần: phép hợp thành biến đổi.
+- Integers with multiplication: identity `1`.
+- Integers modulo `m` with multiplication: identity `1 mod m`.
+- Square matrices with matrix multiplication: identity `I`.
+- Permutations with composition: identity permutation.
+- Repeating a transformation `n` times: transformation composition.
 
-Cấu trúc có phép toán kết hợp và đơn vị gọi là **monoid**.
+A structure with an associative binary operation and an identity element is called a **monoid**.
 
-Đừng nhầm **kết hợp** với **giao hoán**. Nhân ma trận nói chung không giao hoán, nhưng vẫn kết hợp, nên bình phương liên tiếp hoàn toàn hợp lệ.
+Do not confuse **associativity** with **commutativity**. Matrix multiplication is not commutative in general, yet it is associative, so repeated squaring is completely valid.
 
-Không thể áp dụng cùng công thức cho phép trừ hoặc phép chia tùy ý vì chúng **không kết hợp**.
+You cannot apply the same formula to subtraction or arbitrary division because they are **not associative**.
 
-### Phần tử đơn vị là yếu tố bắt buộc
+### The Identity Element Is Mandatory
 
-Binary exponentiation khởi tạo result bằng phần tử đơn vị:
+Binary exponentiation initializes `result` to the identity element:
 
-- Nhân số: result=1.
-- Nhân modulo m: result=1 modm.
-- Nhân ma trận: result=I.
-- Hợp thành phép biến đổi: result là phép biến đổi đồng nhất.
+- Integer multiplication: `result=1`.
+- Modular multiplication modulo `m`: `result=1 mod m`.
+- Matrix multiplication: `result=I`.
+- Function composition: `result` is the identity map.
 
-Nếu đặt result=0 trong bài nhân số hay ma trận 0 trong bài nhân ma trận, đáp án thường sai ngay từ n=0.
+Initializing `result=0` for numbers or the zero matrix for matrices will fail starting right at `n=0`.
 
-## 15. Lũy thừa ma trận để tính Fibonacci
+## 15. Matrix Exponentiation for Fibonacci
 
-Xét Fibonacci:
+Consider the Fibonacci sequence:
 
-**F₀=0, F₁=1, Fₙ₊₂=Fₙ₊₁+Fₙ**.
+**`F₀=0, F₁=1, Fₙ₊₂=Fₙ₊₁+Fₙ`**.
 
-Đặt ma trận:
+Define the matrix:
 
 ~~~text
 Q = [1 1]
     [1 0]
 ~~~
 
-Với n≥1:
+For `n≥1`:
 
 ~~~text
 Q^n = [F(n+1)  F(n)  ]
       [F(n)    F(n-1)]
 ~~~
 
-Với n=0, Q^0=I và phần tử (0,1) bằng 0=F₀. Vì vậy:
+For `n=0`, `Q^0=I` and entry `(0,1)` is `0=F₀`. Therefore:
 
-**Fₙ = phần tử hàng 0 cột 1 của Q^n**, với mọi n≥0.
+**`Fₙ` = entry at row 0, column 1 of `Q^n`**, for all `n≥0`.
 
-Chứng minh bằng quy nạp: nhân Q^n với Q cho tổng F(n+1)+F(n)=F(n+2) và các phần tử tương ứng của công thức n+1.
+Proof by induction: multiplying `Q^n` by `Q` yields `F(n+1)+F(n)=F(n+2)` and the corresponding entries for `n+1`.
 
-### Vì sao hữu ích?
+### Why Is This Useful?
 
-Dùng vòng for tính Fibonacci đến n cần O(n) phép cộng. Với lũy thừa ma trận 2×2, chỉ cần **O(log n) lần nhân ma trận**.
+Computing Fibonacci up to `n` with a `for` loop takes `O(n)` additions. With 2×2 matrix exponentiation, it takes only **`O(log n)` matrix multiplications**.
 
-Mỗi nhân ma trận 2×2 có số lượng hằng số phép cộng/nhân (trong mô hình số học cố định).
+Each 2×2 matrix multiplication performs a constant number of additions/multiplications (under fixed-width arithmetic).
 
-Ví dụ:
+Examples:
 
 ~~~text
 F(0)   = 0
@@ -481,33 +481,33 @@ F(50)  = 12586269025
 F(100) mod 1000000007 = 687995182
 ~~~
 
-Nếu lấy Fibonacci modulo m, ta áp dụng modulo m ở **mỗi phép nhân ma trận**, tránh tạo các số lớn.
+If computing Fibonacci modulo `m`, apply modulo `m` at **every matrix multiplication**, avoiding large intermediate integers.
 
-### Mở rộng cho truy hồi tuyến tính
+### Extending to Linear Recurrences
 
-Với xₙ=c₁xₙ₋₁+c₂xₙ₋₂, có thể viết:
+For `xₙ=c₁xₙ₋₁+c₂xₙ₋₂`, we can write:
 
 ~~~text
 [x(n)  ]   [c1 c2] [x(n-1)]
 [x(n-1)] = [1  0 ] [x(n-2)]
 ~~~
 
-Từ đó nhân lũy thừa ma trận chuyển **T^k** để nhảy k bước trong O(log k) lần nhân.
+From there, raise the transition matrix **`T^k`** to jump `k` steps in `O(log k)` multiplications.
 
-Với ma trận kích thước d×d, phép nhân thông thường O(d³); lũy thừa nhanh cần O(d³ log n) thao tác số học.
+For a `d×d` matrix, standard multiplication takes `O(d³)`, so fast exponentiation requires `O(d³ log n)` arithmetic operations.
 
-## 16. Java 17+ hoàn chỉnh: lũy thừa số, modulo và ma trận
+## 16. Complete Java 17+: Integer, Modular, and Matrix Exponentiation
 
-Chương trình độc lập này sử dụng:
+This standalone program provides:
 
-- **powExact** cho a^n nguyên chính xác bằng BigInteger, exponent≥0.
-- **powLongChecked** với Math.multiplyExact; nếu overflow thì báo lỗi.
-- **powMod** cho a^n modm với số mũ BigInteger và m>0.
-- **powModSigned** cho số mũ âm khi có nghịch đảo modulo.
-- **Mat2.multiply** và **matrixPower** cho lũy thừa ma trận 2×2.
-- **fibonacciExact** và **fibonacciMod** để minh họa monoid nhân ma trận.
+- **`powExact`** for exact integer `a^n` using `BigInteger`, `exponent≥0`.
+- **`powLongChecked`** using `Math.multiplyExact`, throwing on overflow.
+- **`powMod`** for `a^n mod m` with `BigInteger` exponent and `m>0`.
+- **`powModSigned`** for negative exponents when the modular inverse exists.
+- **`Mat2.multiply`** and **`matrixPower`** for 2×2 matrix exponentiation.
+- **`fibonacciExact`** and **`fibonacciMod`** to demonstrate the matrix multiplication monoid.
 
-**Lưu tệp:** BinaryExponentiationDemo.java
+**Save file as:** `BinaryExponentiationDemo.java`
 
 ~~~java
 import java.math.BigInteger;
@@ -798,14 +798,14 @@ public class BinaryExponentiationDemo {
 }
 ~~~
 
-Chạy bằng **JDK 17 trở lên**:
+Run with **JDK 17 or later**:
 
 ~~~bash
 javac -encoding UTF-8 BinaryExponentiationDemo.java
 java BinaryExponentiationDemo
 ~~~
 
-**Đầu ra minh họa:**
+**Sample output:**
 
 ~~~text
 Exact 2^10: 1024
@@ -827,42 +827,42 @@ Fibonacci F(50): 12586269025
 Fibonacci F(100) % 1000000007: 687995182
 ~~~
 
-### Giải thích code
+### Code Walkthrough
 
-**powExact:** BigInteger dùng phép nhân chính xác; khi exp=0, vòng while không chạy, trả 1 (kể cả base=0 theo quy ước).
+**`powExact`:** `BigInteger` performs exact multiplication; when `exp=0`, the `while` loop does not execute and returns `1` (including `base=0` by convention).
 
-**powLongChecked:** dùng Math.multiplyExact và không bình phương thừa ở vòng cuối. Nếu một phép nhân cần thiết overflow thì ném ArithmeticException; không im lặng nhận số bị tràn.
+**`powLongChecked`:** uses `Math.multiplyExact` and avoids squaring unnecessarily on the last iteration. If a required multiplication overflows, it throws `ArithmeticException` instead of silently accepting an overflowed value.
 
-**powMod:** chuẩn hóa base bằng BigInteger.mod, result bằng ONE.mod(modulus), sau đó luôn lấy mod ở phép nhân và bình phương. Hỗ trợ exponent BigInteger cực lớn.
+**`powMod`:** normalizes `base` via `BigInteger.mod`, `result` via `ONE.mod(modulus)`, then reduces after every multiplication and squaring. Supports arbitrarily large `BigInteger` exponents.
 
-**powModSigned:** nếu exponent âm, tính nghịch đảo base.mod(modulus).modInverse(modulus), rồi lũy thừa với exponent.negate(). Nếu không tồn tại nghịch đảo, API ném ArithmeticException.
+**`powModSigned`:** if `exponent` is negative, computes the inverse `base.mod(modulus).modInverse(modulus)`, then raises it to `exponent.negate()`. If no inverse exists, the API throws `ArithmeticException`.
 
-**Mat2:** biểu diễn ma trận 2×2. Công thức nhân:
+**`Mat2`:** represents a 2×2 matrix. Multiplication formula:
 
 ~~~text
 [a b] [e f]   [ae+bg  af+bh]
 [c d] [g h] = [ce+dg  cf+dh]
 ~~~
 
-Mọi phần tử được rút gọn mod nếu có mod. Nhân ma trận kết hợp, cho phép sử dụng cùng thuật toán theo bit.
+All entries are reduced modulo `mod` if `mod` is provided. Matrix multiplication is associative, allowing the same bitwise algorithm.
 
-**matrixPower:** khởi tạo ma trận đơn vị; nếu modulo được yêu cầu thì chuẩn hóa 1 theo mod trước. Với n=0, kết quả là I (hoặc I modm).
+**`matrixPower`:** initializes the identity matrix; if a modulus is requested, normalizes `1` modulo `mod` first. For `n=0`, the result is `I` (or `I mod m`).
 
-**fibonacciExact/fibonacciMod:** trả phần tử (0,1) của Q^n, không đọc trực tiếp F(n+1). Kết quả F(0)=0 được xử lý đúng qua Q^0=I.
+**`fibonacciExact/fibonacciMod`:** returns entry `(0,1)` of `Q^n`, rather than reading `F(n+1)` directly. `F(0)=0` is handled properly via `Q^0=I`.
 
-### Khi sử dụng thư viện chuẩn
+### Using the Standard Library
 
-BigInteger có:
+`BigInteger` provides:
 
-- **pow(int)**: a^n chính xác nếu n là int không âm.
-- **modPow(BigInteger exponent,BigInteger modulus)**: có tối ưu nội bộ cho phép toán modular exponentiation.
-- **modInverse(modulus)**: tìm nghịch đảo khi tồn tại.
+- **`pow(int)`**: exact `a^n` for nonnegative `int` `n`.
+- **`modPow(BigInteger exponent, BigInteger modulus)`**: internally optimized modular exponentiation.
+- **`modInverse(modulus)`**: finds the inverse when it exists.
 
-Nếu chỉ cần bài thực tế, những hàm thư viện đã được kiểm thử thường nên được ưu tiên. Bản tự cài trong bài nhằm **làm rõ cơ chế bình phương liên tiếp**, nhất là khi mở rộng sang ma trận hoặc monoid không phải số nguyên.
+In production code, well-tested library methods should generally be preferred. The custom implementations in this lesson aim to **clarify how repeated squaring works**, especially when extending it to matrices or non-integer monoids.
 
-## 17. Kiểm thử bằng oracle nhân trực tiếp
+## 17. Testing with a Direct Multiplication Oracle
 
-Để QA thuật toán, dùng cách đơn giản nhưng **khác cơ chế**:
+To QA the algorithm, use a simple method with a **different mechanism**:
 
 ~~~text
 SLOW_POWER(a,n):
@@ -872,7 +872,7 @@ SLOW_POWER(a,n):
     return result
 ~~~
 
-Với modulo:
+With modulo:
 
 ~~~text
 SLOW_MOD_POWER(a,n,m):
@@ -883,31 +883,31 @@ SLOW_MOD_POWER(a,n,m):
     return result
 ~~~
 
-Oracle này O(n), chỉ phù hợp số mũ nhỏ, nhưng có giá trị kiểm tra cao vì không sử dụng cách xét bit hay bình phương liên tiếp.
+This oracle is `O(n)` and suitable only for small exponents, but has high testing value because it does not use bit inspection or repeated squaring.
 
-### Kiểm tra tính chất đại số
+### Testing Algebraic Properties
 
-Với u,v≥0:
+For `u,v≥0`:
 
-**a^(u+v)=a^u·a^v**.
+**`a^(u+v)=a^u·a^v`**.
 
-Sau khi lấy modulo m:
+Modulo `m`:
 
-**powMod(a,u+v,m) = (powMod(a,u,m)·powMod(a,v,m)) mod m**.
+**`powMod(a,u+v,m) = (powMod(a,u,m)·powMod(a,v,m)) mod m`**.
 
-Công thức này vẫn đúng với m hợp số, cơ số âm và modulo1, miễn là mọi số mũ không âm.
+This identity still holds for composite `m`, negative bases, and modulus `1`, as long as all exponents are nonnegative.
 
-### Kiểm tra nghịch đảo modular
+### Testing Modular Inverses
 
-Với m>1, nếu gcd(a,m)=1, một ứng viên x là nghịch đảo nếu:
+For `m>1`, if `gcd(a,m)=1`, a candidate `x` is the inverse if:
 
-**a·x modm=1**.
+**`a·x mod m = 1`**.
 
-Với modulus nhỏ, có thể thử x=0..m−1 để làm oracle độc lập. Nếu gcd(a,m)>1, không tồn tại x thỏa.
+For small moduli, you can test `x=0..m−1` as an independent oracle. If `gcd(a,m)>1`, no such `x` exists.
 
-### Kiểm tra Fibonacci bằng vòng lặp
+### Testing Fibonacci via Loop
 
-Thay vì dùng một phiên bản lũy thừa ma trận thứ hai, tính Fₙ qua truy hồi:
+Instead of writing a second matrix exponentiation function, compute `Fₙ` via its recurrence:
 
 ~~~text
 a = 0
@@ -917,143 +917,143 @@ repeat n times:
 return a
 ~~~
 
-Sau đó so với phần tử (0,1) của Q^n, vừa cho kết quả chính xác vừa bắt lỗi index ma trận.
+Then compare against entry `(0,1)` of `Q^n`, verifying both correctness and matrix indexing.
 
-### Các ca nên thử
+### Cases Worth Testing
 
-| Input | Kết quả cần có |
+| Input | Expected result |
 | --- | --- |
-| 2^10 | 1024 |
-| (-3)^5 | -243 |
-| (-3)^6 | 729 |
-| 0^0 | 1 theo quy ước |
-| 0^7 | 0 |
-| a^0 mod1 | 0 |
-| 3^13 mod1000 | 323 |
-| (-2)^5 mod13 | 7 |
-| 3^(-2) mod11 | 5 |
-| 6^(-1) mod9 | Không có nghịch đảo |
-| 2^63 với long | Báo overflow |
-| (-2)^63 với long | Long.MIN_VALUE |
-| F₀ | 0 |
-| F₁₀ | 55 |
-| F₁₀₀ mod1000000007 | 687995182 |
+| `2^10` | `1024` |
+| `(-3)^5` | `-243` |
+| `(-3)^6` | `729` |
+| `0^0` | `1` by convention |
+| `0^7` | `0` |
+| `a^0 mod 1` | `0` |
+| `3^13 mod 1000` | `323` |
+| `(-2)^5 mod 13` | `7` |
+| `3^(-2) mod 11` | `5` |
+| `6^(-1) mod 9` | No inverse |
+| `2^63` with `long` | Overflow error |
+| `(-2)^63` with `long` | `Long.MIN_VALUE` |
+| `F₀` | `0` |
+| `F₁₀` | `55` |
+| `F₁₀₀ mod 1000000007` | `687995182` |
 
-Đừng chỉ thử a,n dương: nhiều lỗi xuất hiện ở môđun1, exponent0, base âm và ranh giới kiểu long.
+Do not test only positive `a,n`: many bugs hide in modulus `1`, exponent `0`, negative bases, and `long` boundaries.
 
-## 18. Các lỗi thường gặp
+## 18. Common Pitfalls
 
-1. **Nhân n lần** thay vì chia đôi exponent, làm O(n).
-2. **Khởi tạo result=0** thay vì phần tử đơn vị 1.
-3. **Quên trường hợp n=0**, trả sai.
-4. **Không quy định 0^0** trong API.
-5. **Nhân factor vào result ngay cả khi bit=0**, tính sai số mũ.
-6. **Không bình phương factor** sau khi dịch số mũ.
-7. **Dịch số mũ trước rồi mới xem bit**, bỏ bit thấp nhất.
-8. **Không giảm exponent**, tạo vòng vô hạn.
-9. **Cho exponent âm vào vòng dịch có dấu**, không về 0.
-10. **Tính POWER(a,n/2) hai lần** ở bản đệ quy, làm mất lợi thế O(log n).
-11. **Bình phương factor thừa ở vòng cuối**, gây overflow không cần thiết.
-12. **Coi kết quả sau overflow long là số nguyên đúng**, không dùng Math.multiplyExact hoặc BigInteger.
-13. **Cho rằng (a*b)%m an toàn cho mọi long**, dù tích đã có thể tràn.
-14. **Dùng Math.pow(double,double) rồi ép long** cho số nguyên rất lớn, mất độ chính xác.
-15. **Không chuẩn hóa cơ số âm modulo**, trả phần dư âm.
-16. **Khởi tạo result=1 không mod khi m=1**, trả 1 thay vì 0 cho exponent0.
-17. **Chấp nhận m=0**, phép modulo không hợp lệ.
-18. **Chấp nhận m âm mà vẫn áp quy ước phần dư dương**, mâu thuẫn API.
-19. **Dùng số mũ âm cho BigInteger.pow** như thể kết quả nguyên.
-20. **Tính nghịch đảo khi gcd(a,m)>1**, không có nghiệm.
-21. **Dùng -Long.MIN_VALUE**, overflow khi lấy trị tuyệt đối.
-22. **Dùng Fermat a^(p−2) khi modulus không nguyên tố**, không có đảm bảo.
-23. **Rút gọn exponent theo mod−1 vô điều kiện**, sai khi điều kiện định lý không thỏa.
-24. **Lẫn môđun m với số mũ n**, thay nhầm biến trong vòng lặp.
-25. **Cho rằng O(log n) phép nhân tương đương O(log n) thời gian bit**, bỏ chi phí BigInteger.
-26. **Nhầm phép nhân ma trận với nhân theo từng phần tử**, trả Fibonacci sai.
-27. **Khởi tạo matrix result bằng ma trận 0**, thay vì I.
-28. **Coi phép nhân ma trận là giao hoán**, đảo thứ tự không có lý do.
-29. **Quên lấy modulo trong nhân ma trận**, tạo số rất lớn.
-30. **Lấy Fₙ từ sai vị trí của Q^n**, lệch chỉ số.
-31. **Dùng phép toán không kết hợp để lũy thừa**, bất biến không còn đúng.
-32. **Không thử ca biên base=0, exponent=0, modulus=1**, bỏ sót lỗi đơn vị.
+1. **Multiplying `n` times** instead of halving the exponent, giving `O(n)`.
+2. **Initializing `result=0`** instead of the multiplicative identity `1`.
+3. **Forgetting the `n=0` case**, returning the wrong value.
+4. **Failing to specify `0^0`** in the API.
+5. **Multiplying `result` by `factor` even when bit is `0`**, computing the wrong exponent.
+6. **Forgetting to square `factor`** after shifting the exponent.
+7. **Shifting the exponent before checking the bit**, skipping the lowest bit.
+8. **Not reducing `exponent`**, causing an infinite loop.
+9. **Passing a negative `exponent` into a signed right-shift loop**, never reaching `0`.
+10. **Calling `POWER(a,n/2)` twice** in the recursive form, losing the `O(log n)` advantage.
+11. **Squaring `factor` needlessly on the last iteration**, causing unnecessary overflow.
+12. **Treating overflowed `long` results as exact integers**, omitting `Math.multiplyExact` or `BigInteger`.
+13. **Assuming `(a*b)%m` is safe for all `long`s**, even though the product can overflow.
+14. **Using `Math.pow(double,double)` and casting to `long`** for large integers, losing precision.
+15. **Not normalizing a negative base modulo `m`**, returning a negative remainder.
+16. **Initializing `result=1` without `% m` when `m=1`**, returning `1` instead of `0` for exponent `0`.
+17. **Accepting `m=0`**, where modulo is invalid.
+18. **Accepting negative `m` while enforcing positive remainder conventions**, contradicting the API.
+19. **Passing a negative exponent to `BigInteger.pow`** as if the result were an integer.
+20. **Computing an inverse when `gcd(a,m)>1`**, where none exists.
+21. **Using `-Long.MIN_VALUE`**, overflowing when negating.
+22. **Using Fermat `a^(p−2)` when `modulus` is not prime**, with no guarantee.
+23. **Reducing the exponent modulo `mod−1` unconditionally**, failing when theorem conditions are unmet.
+24. **Confusing modulus `m` with exponent `n`**, swapping variables in the loop.
+25. **Equating `O(log n)` multiplications with `O(log n)` bit time**, ignoring `BigInteger` cost.
+26. **Confusing matrix multiplication with element-wise multiplication**, returning wrong Fibonacci numbers.
+27. **Initializing matrix `result` to the zero matrix** instead of `I`.
+28. **Assuming matrix multiplication is commutative**, reversing multiplication order without justification.
+29. **Forgetting modulo inside matrix multiplication**, producing huge numbers.
+30. **Reading `Fₙ` from the wrong entry of `Q^n`**, causing an off-by-one index error.
+31. **Applying exponentiation to a non-associative operation**, breaking the invariant.
+32. **Skipping boundary cases `base=0, exponent=0, modulus=1`**, missing identity bugs.
 
-## 19. Câu hỏi và bài tập tự luyện
+## 19. Self-Study Questions and Exercises
 
-**Câu 1.** Viết 45 dưới dạng tổng lũy thừa của 2 và mô tả a^45 bằng các factor.  
-**Đáp án:** 45=(101101)₂=32+8+4+1; a^45=a^32·a^8·a^4·a.
+**Question 1.** Write `45` as a sum of powers of 2 and express `a^45` in terms of factors.  
+**Answer:** `45=(101101)₂=32+8+4+1`; `a^45=a^32·a^8·a^4·a`.
 
-**Câu 2.** Với n=13, thuật toán xét bit theo thứ tự nào?  
-**Đáp án:** Từ thấp lên cao: 1,0,1,1.
+**Question 2.** For `n=13`, in what order does the algorithm inspect the bits?  
+**Answer:** From lowest to highest: `1,0,1,1`.
 
-**Câu 3.** Tại sao phải khởi tạo result=1?  
-**Đáp án:** 1 là phần tử đơn vị của phép nhân và cho đáp án đúng khi n=0.
+**Question 3.** Why must `result` be initialized to `1`?  
+**Answer:** `1` is the multiplicative identity and gives the right result when `n=0`.
 
-**Câu 4.** Tính 3^13 mod1000.  
-**Đáp án:** 323.
+**Question 4.** Compute `3^13 mod 1000`.  
+**Answer:** `323`.
 
-**Câu 5.** Tính (-2)^5 mod13 theo phần dư chuẩn.  
-**Đáp án:** 7.
+**Question 5.** Compute `(-2)^5 mod 13` using canonical nonnegative remainder.  
+**Answer:** `7`.
 
-**Câu 6.** Tại sao 2^63 overflow long nhưng (-2)^63 không?  
-**Đáp án:** 2^63 vượt Long.MAX_VALUE, còn (-2)^63=Long.MIN_VALUE.
+**Question 6.** Why does `2^63` overflow `long` while `(-2)^63` does not?  
+**Answer:** `2^63` exceeds `Long.MAX_VALUE`, whereas `(-2)^63=Long.MIN_VALUE`.
 
-**Câu 7.** Tại sao không thể luôn dùng a*b%m trên long?  
-**Đáp án:** a*b có thể overflow trước khi % được áp dụng.
+**Question 7.** Why can't you always use `a*b%m` on `long`?  
+**Answer:** `a*b` can overflow before `%` is applied.
 
-**Câu 8.** Tại sao n=0,m=1 phải trả 0 trong hàm modPower?  
-**Đáp án:** a^0=1 theo quy ước và 1 mod1=0.
+**Question 8.** Why must `n=0, m=1` return `0` in `modPower`?  
+**Answer:** `a^0=1` by convention and `1 mod 1=0`.
 
-**Câu 9.** 3^(-2) mod11 bằng bao nhiêu?  
-**Đáp án:** 5, vì nghịch đảo của 3 là 4 và 4² mod11=5.
+**Question 9.** What is `3^(-2) mod 11`?  
+**Answer:** `5`, because the inverse of `3` is `4` and `4² mod 11=5`.
 
-**Câu 10.** 6^(-1) mod9 tồn tại không?  
-**Đáp án:** Không, vì gcd(6,9)=3>1.
+**Question 10.** Does `6^(-1) mod 9` exist?  
+**Answer:** No, because `gcd(6,9)=3>1`.
 
-**Câu 11.** Bất biến chính của binary exponentiation?  
-**Đáp án:** result·factor^exp=a^n ban đầu, hoặc đồng dư modulo m.
+**Question 11.** What is the main invariant of binary exponentiation?  
+**Answer:** `result·factor^exp =` initial `a^n`, or congruent modulo `m`.
 
-**Câu 12.** Số vòng nếu n có k bit?  
-**Đáp án:** Đúng k vòng với n>0.
+**Question 12.** How many iterations if `n` has `k` bits?  
+**Answer:** Exactly `k` iterations for `n>0`.
 
-**Câu 13.** Có thể dùng kỹ thuật này cho ma trận không giao hoán không?  
-**Đáp án:** Có, vì cần tính kết hợp chứ không cần tính giao hoán.
+**Question 13.** Can this technique be used for non-commutative matrices?  
+**Answer:** Yes, because it relies on associativity rather than commutativity.
 
-**Câu 14.** Phần tử đơn vị của phép nhân ma trận?  
-**Đáp án:** Ma trận đơn vị I.
+**Question 14.** What is the identity element of matrix multiplication?  
+**Answer:** The identity matrix `I`.
 
-**Câu 15.** Q=[[1,1],[1,0]]; Fₙ nằm ở đâu trong Q^n?  
-**Đáp án:** Phần tử (0,1), với n≥0.
+**Question 15.** `Q=[[1,1],[1,0]]`; where is `Fₙ` in `Q^n`?  
+**Answer:** Entry `(0,1)`, for all `n≥0`.
 
-**Câu 16.** Độ phức tạp nhân ma trận d×d bằng thuật toán thường rồi lũy thừa n?  
-**Đáp án:** O(d³ log n) phép toán số học.
+**Question 16.** What is the complexity of raising a `d×d` matrix to power `n` using standard matrix multiplication?  
+**Answer:** `O(d³ log n)` arithmetic operations.
 
-**Câu 17.** Vì sao không cần dựng toàn bộ 2^(10^20) khi chỉ hỏi modulo97?  
-**Đáp án:** Sau mỗi phép nhân đều rút gọn modulo97; chỉ cần số vòng theo số bit của exponent.
+**Question 17.** Why don't we construct the full `2^(10^20)` when only asked for modulo `97`?  
+**Answer:** We reduce modulo `97` after every multiplication; the loop count only depends on the number of bits in the exponent.
 
-**Câu 18.** Khi n âm, hàm powExact nên làm gì?  
-**Đáp án:** Từ chối hoặc chuyển sang kiểu biểu diễn hữu tỉ/thực với định nghĩa rõ; không trả nguyên sai.
+**Question 18.** When `n` is negative, what should `powExact` do?  
+**Answer:** Reject it or switch to a rational/real representation with a clear specification; never return a wrong integer.
 
-**Câu 19.** Vì sao phiên bản đệ quy phải lưu half?  
-**Đáp án:** Tránh tính lại cả nhánh a^(n/2) hai lần, giữ O(log n) lời gọi.
+**Question 19.** Why must the recursive version save `half`?  
+**Answer:** To avoid computing the entire `a^(n/2)` branch twice, preserving `O(log n)` calls.
 
-**Câu 20.** Muốn QA một hàm powMod, dùng oracle gì?  
-**Đáp án:** Nhân rồi modulo n lần với n nhỏ, so kết quả trên nhiều trường hợp ngẫu nhiên.
+**Question 20.** To QA a `powMod` function, what oracle should be used?  
+**Answer:** Multiply and reduce modulo `n` times for small `n`, comparing results across many random cases.
 
-## 20. Tổng kết và checklist áp dụng
+## 20. Summary and Application Checklist
 
-Khi gặp bài toán a^n hoặc a^n modm:
+When solving `a^n` or `a^n mod m`:
 
-1. Xác định **n≥0** hay có thể âm; xác định modulus có dương hay không.
-2. Phân biệt cần **kết quả nguyên chính xác** với chỉ cần **phần dư**.
-3. Viết **result=identity**, **factor=base** rồi duyệt từng bit exponent.
-4. Bit 1: nhân result với factor; sau đó chia exponent cho 2 và bình phương factor khi còn cần.
-5. Trong bài modulo, rút gọn **sau mỗi phép nhân** và bảo đảm phép nhân trung gian không overflow.
-6. Với primitive long, dùng Math.multiplyExact nếu cần báo lỗi; với số lớn, dùng BigInteger.
-7. Với exponent âm trong modulo, chỉ dùng nghịch đảo khi gcd(base,modulus)=1.
-8. Nêu rõ trường hợp 0^0, exponent0, base0, modulus1.
-9. Dùng cùng cấu trúc thuật toán cho **ma trận** hoặc monoid bất kỳ có phép toán kết hợp và phần tử đơn vị.
-10. Với Fibonacci, dùng Q^n; khi chỉ cần modulo, rút gọn từng phần tử sau nhân ma trận.
-11. Chứng minh tính đúng qua bất biến **result·factor^exp=a^n**.
-12. Phân tích O(log n) **số phép nhân**, đồng thời ghi rõ chi phí bit nếu dùng BigInteger.
-13. Kiểm thử bằng phép nhân trực tiếp O(n) cho exponent nhỏ và kiểm thử đại số cho exponent lớn.
+1. Determine whether **`n≥0`** or negative is possible; verify whether `modulus` is positive.
+2. Distinguish between needing the **exact integer result** vs. only the **remainder**.
+3. Initialize **`result=identity`**, **`factor=base`**, then iterate through the exponent's bits.
+4. On bit `1`: multiply `result` by `factor`; then halve the exponent and square `factor` if still needed.
+5. In modular problems, reduce **after every multiplication** and ensure intermediate products do not overflow.
+6. With primitive `long`, use `Math.multiplyExact` if overflow detection is needed; for large numbers, use `BigInteger`.
+7. For negative exponents in modular arithmetic, use the inverse only when `gcd(base,modulus)=1`.
+8. Explicitly specify `0^0`, exponent `0`, base `0`, and modulus `1`.
+9. Apply the same algorithmic structure to **matrices** or any monoid with an associative operation and identity element.
+10. For Fibonacci, use `Q^n`; when only a remainder is needed, reduce every matrix entry after multiplication.
+11. Prove correctness via the invariant **`result·factor^exp=a^n`**.
+12. Analyze `O(log n)` **multiplications**, while noting bit cost when using `BigInteger`.
+13. Test with direct `O(n)` multiplication for small exponents and algebraic identities for large exponents.
 
-**Cốt lõi:** bình phương liên tiếp biến việc nhân n lần thành xử lý chỉ **O(log n) bit**. Đây là một kỹ thuật ngắn gọn nhưng có sức ứng dụng rộng từ số học modulo tới truy hồi tuyến tính và các phép biến đổi lặp.
+**Core idea:** repeated squaring turns `n` multiplications into processing just **`O(log n)` bits**. It is a concise technique with broad applications ranging from modular arithmetic to linear recurrences and repeated transformations.

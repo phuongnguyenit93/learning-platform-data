@@ -1,107 +1,107 @@
-# Lập kế hoạch dung lượng, dự phòng tài nguyên và kiểm thử ngưỡng quá tải
+# Capacity Planning, Resource Headroom, and Overload Threshold Testing
 
-Một hệ thống có thể đáp ứng tốt khi lượng người dùng thấp nhưng chậm, lỗi hoặc ngừng phục vụ khi tải tăng. Nguyên nhân thường không chỉ là thiếu CPU hay RAM. Một dịch vụ có thể hết kết nối cơ sở dữ liệu, bão hòa I/O, đầy hàng đợi, chạm giới hạn file descriptor hoặc mất năng lực dự phòng khi một máy chủ hay một vùng triển khai gặp sự cố.
+A system may respond smoothly at low traffic yet slow down, throw errors, or stop serving under heavy load. The cause is often more than simply running out of CPU or RAM. A service can exhaust database connections, saturate storage I/O, fill queues, hit file-descriptor limits, or lose necessary reserve capacity when a server or availability zone fails.
 
-**Lập kế hoạch dung lượng (capacity planning)** là quá trình ước lượng nhu cầu tài nguyên trong hiện tại và tương lai, xác định năng lực hệ thống có thể duy trì theo các mục tiêu chất lượng dịch vụ, rồi chuẩn bị mức dự phòng phù hợp. **Headroom** là phần năng lực còn lại sau khi đáp ứng tải dự kiến. **Kiểm thử ngưỡng quá tải** giúp xác định hệ thống bắt đầu vi phạm mục tiêu hiệu năng ở mức tải nào và cách hệ thống suy giảm hoặc phục hồi khi nhu cầu vượt năng lực.
+**Capacity planning** is the process of estimating current and future resource demand, determining what load a system can sustain while meeting service-quality targets, and provisioning appropriate reserves. **Headroom** is the remaining capacity available beyond projected demand. **Overload threshold testing** identifies the load level at which the system starts violating performance objectives and reveals how it degrades or recovers when demand exceeds capacity.
 
-Ba hoạt động này gắn chặt với nhau. Dự báo tải cho biết cần bao nhiêu năng lực; dự phòng giúp hệ thống chịu được biến động và sự cố; kiểm thử xác nhận các giả định bằng số liệu đo được. Mục tiêu là tìm được mức tải có thể phục vụ ổn định, duy trì thời gian phản hồi và tỷ lệ lỗi trong giới hạn đã đặt, kể cả khi có tăng đột biến hoặc mất một phần tài nguyên.
+These three practices work tightly together. Demand forecasting indicates how much capacity is needed; headroom absorbs variance and failures; testing validates assumptions with measured data. The objective is finding a load level that can be served steadily—maintaining response times and error rates within bounds even during sudden bursts or partial resource loss.
 
-## 1. Dung lượng là gì?
+## 1. What Is Capacity?
 
-Dung lượng của hệ thống là lượng công việc mà hệ thống có thể xử lý trong một khoảng thời gian với chất lượng chấp nhận được. Không nên đồng nhất dung lượng với số CPU, dung lượng RAM hay băng thông ghi trên thông số thiết bị.
+System capacity is the amount of work a system can process over a period at acceptable quality. Never equate capacity strictly with CPU cores, RAM size, or link bandwidth written on hardware spec sheets.
 
-Ví dụ, một API có thể nhận 2.000 yêu cầu mỗi giây nhưng chỉ duy trì độ trễ thấp cho 700 yêu cầu mỗi giây. Ở mức cao hơn, hàng đợi tăng, thời gian chờ database kéo dài và tỷ lệ timeout tăng. Nếu mục tiêu dịch vụ quy định p95 dưới 300 ms và tỷ lệ lỗi dưới 1%, dung lượng bền vững của API phải được xác định tại mức tải vẫn thỏa các mục tiêu đó, chứ không phải tại mức thông lượng tối đa trước khi tiến trình sập.
+For example, an API may accept 2,000 requests per second while keeping latency low for only 700 requests per second. Above that, queues build, database waits stretch out, and timeout rates climb. If the service target requires p95 under 300 ms and error rate below 1%, sustainable capacity must be measured at the load still satisfying those targets—not at maximum throughput right before the process crashes.
 
-Cần phân biệt một số khái niệm:
+Key terms to distinguish:
 
-- **Nhu cầu tải (demand):** lượng công việc mà người dùng, ứng dụng hoặc hệ thống phụ trợ yêu cầu trong một khoảng thời gian.
-- **Năng lực danh nghĩa (nominal capacity):** năng lực theo cấu hình hoặc thông số lý thuyết của tài nguyên.
-- **Năng lực đo được (measured capacity):** năng lực quan sát trong điều kiện thử nghiệm cụ thể.
-- **Năng lực bền vững (sustainable capacity):** mức tải hệ thống có thể phục vụ liên tục mà vẫn thỏa các SLI/SLO và giới hạn vận hành.
-- **Năng lực dự phòng (reserve capacity):** phần năng lực được giữ lại để hấp thụ burst, tăng trưởng, biến động hoặc sự cố.
-- **Điểm bão hòa (saturation point):** vùng mà tài nguyên hoặc thành phần bắt đầu không thể đáp ứng thêm nhu cầu mà không làm hàng đợi, độ trễ hoặc lỗi tăng nhanh.
+- **Demand:** amount of work requested by users, applications, or downstream systems over an interval.
+- **Nominal capacity:** theoretical capacity from hardware specs or configuration.
+- **Measured capacity:** capacity observed under concrete benchmark conditions.
+- **Sustainable capacity:** load the system can serve continuously while meeting SLIs/SLOs and operational limits.
+- **Reserve capacity:** capacity kept in reserve to absorb bursts, growth, variance, or outages.
+- **Saturation point:** region where a resource or component can no longer meet additional demand without steeply increasing queues, latency, or errors.
 
-Một hệ thống có thể có năng lực CPU còn dư nhưng vẫn hết dung lượng dịch vụ do database đã chạm giới hạn kết nối. Vì vậy, cần đo năng lực theo toàn bộ đường đi của yêu cầu và xác định thành phần giới hạn trước khi quyết định mở rộng.
+A system can have spare CPU yet run out of service capacity because the database hit its connection limit. Measure capacity along the entire request path and pinpoint the limiting component before scaling.
 
-## 2. Bắt đầu từ mục tiêu dịch vụ và mô hình tải
+## 2. Start from Service Targets and Workload Models
 
-Lập kế hoạch dung lượng nên bắt đầu bằng câu hỏi hệ thống cần phục vụ loại công việc nào và chất lượng tối thiểu cần duy trì. Một con số request per second riêng lẻ không thể mô tả đầy đủ trải nghiệm của người dùng.
+Capacity planning should start by asking what kind of work the system must serve and what minimum quality it must sustain. A standalone requests-per-second figure cannot fully describe user experience.
 
-### 2.1. SLI, SLO và ngưỡng chấp nhận
+### 2.1. SLIs, SLOs, and Acceptance Thresholds
 
-**SLI (Service Level Indicator)** là chỉ số đo chất lượng dịch vụ, ví dụ:
+An **SLI (Service Level Indicator)** is a metric measuring service quality, such as:
 
-- Throughput: số yêu cầu hoặc giao dịch hoàn thành mỗi giây.
-- Latency: thời gian từ khi nhận đến khi hoàn tất yêu cầu.
-- Error rate: tỷ lệ yêu cầu thất bại hoặc trả kết quả sai.
-- Availability: tỷ lệ thời gian hoặc yêu cầu dịch vụ có thể sử dụng.
-- Saturation: mức độ tài nguyên hoặc hàng đợi đang tiến gần giới hạn.
+- Throughput: requests or transactions completed per second.
+- Latency: time from receiving a request to completing it.
+- Error rate: share of requests failing or returning invalid results.
+- Availability: share of time or requests during which the service is usable.
+- Saturation: how close resources or queues are to their limits.
 
-**SLO (Service Level Objective)** là mục tiêu đặt cho một hoặc nhiều SLI. Ví dụ, p95 latency dưới 300 ms, p99 dưới 800 ms và tỷ lệ lỗi dưới 0,5% trong cửa sổ đo đã thống nhất.
+An **SLO (Service Level Objective)** is a target bound set on one or more SLIs—for example, p95 latency below 300 ms, p99 below 800 ms, and error rate below 0.5% over an agreed measurement window.
 
-SLO giúp xác định dung lượng có ý nghĩa. Nếu hệ thống tăng throughput nhưng p99 tăng lên vài giây, mục tiêu dịch vụ có thể đã bị vi phạm. Khi đó, mức throughput đo được không thể coi là dung lượng bền vững.
+SLOs make capacity meaningful. If throughput rises while p99 climbs to several seconds, service targets have been breached. That throughput figure cannot be treated as sustainable capacity.
 
-Nên ghi rõ phạm vi của từng mục tiêu: loại yêu cầu nào được đo, cửa sổ thời gian, cách xử lý timeout, lỗi từ client và các trường hợp loại trừ. Mục tiêu cũng cần phản ánh workload thực tế; một API đọc dữ liệu có thể có đặc tính rất khác API tạo đơn hàng hoặc xử lý ảnh.
+Clearly specify each target's scope: which requests count, the time window, how timeouts and client errors are counted, and any exclusions. Targets must match real workloads; a read-only data API behaves vastly differently from an order-creation or image-processing API.
 
-### 2.2. Mô hình hóa workload
+### 2.2. Workload Modeling
 
-Workload mô tả công việc hệ thống thực hiện. Các thuộc tính quan trọng gồm:
+A workload describes the work the system performs. Important attributes include:
 
-- Số người dùng đồng thời và số phiên hoạt động.
-- Tốc độ yêu cầu trung bình, đỉnh và mức tăng trong thời gian ngắn.
-- Tỷ lệ giữa thao tác đọc, ghi, cập nhật và truy vấn phức tạp.
-- Kích thước request/response và phân bố dữ liệu.
-- Mức độ cache hit, cache miss và tỷ lệ truy cập dữ liệu nóng/lạnh.
-- Tỷ lệ công việc đồng bộ và bất đồng bộ.
-- Chu kỳ tải theo giờ, ngày, mùa hoặc chiến dịch.
-- Thời gian xử lý và mức độ song song của từng loại yêu cầu.
+- Concurrent users and active sessions.
+- Average, peak, and short-burst request rates.
+- Mix of reads, writes, updates, and complex queries.
+- Request/response sizes and data distributions.
+- Cache hit/miss ratios and hot/cold data access shares.
+- Mix of synchronous and asynchronous work.
+- Hourly, daily, seasonal, or campaign traffic cycles.
+- Processing time and parallelism per request type.
 
-Không nên chỉ dùng trung bình ngày để lập kế hoạch. Hai hệ thống có cùng tổng số yêu cầu mỗi ngày có thể có nhu cầu tài nguyên rất khác nếu một hệ thống phân bố đều còn hệ thống kia tập trung trong vài phút.
+Do not plan strictly on daily averages. Two systems with identical daily request totals can have vastly different resource needs if one spreads traffic evenly while the other concentrates traffic into a few minutes.
 
-Một mô hình tải nên có ít nhất ba kịch bản:
+A load model should cover at least three scenarios:
 
-| Kịch bản | Ý nghĩa | Cách dùng |
+| Scenario | Meaning | Usage |
 |---|---|---|
-| Bình thường | Tải thường gặp trong vận hành | Lập ngân sách tài nguyên cơ sở |
-| Cao điểm | Tải theo mùa, chiến dịch hoặc giờ cao điểm | Xác định năng lực phục vụ đỉnh |
-| Căng thẳng/sự cố | Burst bất thường, tăng trưởng nhanh hoặc mất một phần hạ tầng | Kiểm tra headroom và khả năng suy giảm có kiểm soát |
+| Normal | Typical operational traffic | Baseline resource budgeting |
+| Peak | Seasonal, campaign, or peak-hour traffic | Sizing peak serving capacity |
+| Stress/incident | Unusual bursts, rapid growth, or partial infrastructure loss | Validating headroom and controlled degradation |
 
-Có thể bổ sung kịch bản tăng trưởng dự kiến trong 3, 6 hoặc 12 tháng, tùy chu kỳ đầu tư và tốc độ thay đổi workload.
+Add 3-, 6-, or 12-month growth scenarios depending on procurement lead times and workload volatility.
 
-## 3. Xác định năng lực bền vững và bottleneck
+## 3. Identifying Sustainable Capacity and Bottlenecks
 
-Năng lực của một hệ thống nhiều tầng bị giới hạn bởi thành phần không theo kịp nhu cầu. Một API có thể xử lý nhanh ở tầng ứng dụng nhưng phải chờ database; một dịch vụ có thể có CPU thấp nhưng bão hòa network hoặc storage.
+A multi-tier system's capacity is capped by whichever component cannot keep pace with demand. An API may execute quickly in the application tier while stalling on the database; a service with low CPU may saturate networking or storage.
 
-### 3.1. Utilization, saturation và latency
+### 3.1. Utilization, Saturation, and Latency
 
-Ba khái niệm thường được dùng khi đánh giá tài nguyên:
+Three concepts commonly evaluate resources:
 
-- **Utilization (mức sử dụng):** tỷ lệ năng lực đang được dùng, ví dụ CPU utilization 65%.
-- **Saturation (mức bão hòa):** mức độ công việc phải chờ vì tài nguyên không đáp ứng kịp, thể hiện qua run queue, queue depth, pending requests hoặc connection wait.
-- **Latency (độ trễ):** thời gian hoàn tất công việc, bao gồm thời gian xử lý và thời gian chờ.
+- **Utilization:** percentage of capacity actively used, e.g., 65% CPU utilization.
+- **Saturation:** degree to which work waits because the resource cannot keep up, shown via run queues, queue depth, pending requests, or connection waits.
+- **Latency:** time to complete work, combining processing time and waiting time.
 
-Utilization cao không phải lúc nào cũng là lỗi nếu hệ thống vẫn giữ latency và error rate trong SLO. Ngược lại, utilization trung bình có thể che giấu một lõi CPU bị bão hòa, một ổ đĩa có hàng đợi dài hoặc một pool kết nối đã cạn.
+High utilization is not automatically a bug as long as latency and error rates stay inside SLOs. Conversely, average utilization can hide one saturated CPU core, one disk with a deep queue, or an exhausted connection pool.
 
-Khi tài nguyên tiến gần bão hòa, độ trễ thường tăng nhanh do công việc phải chờ trong hàng đợi. Điều này giải thích vì sao một hệ thống có thể hoạt động tốt ở 60% tải nhưng phản hồi xấu rõ rệt khi tăng lên 90% hoặc 95%.
+As a resource nears saturation, latency climbs sharply because work piles up in queues. This explains why a system runs smoothly at 60% load yet turns sluggish at 90% or 95%.
 
-### 3.2. Tài nguyên cần lập kế hoạch
+### 3.2. Resources Requiring Capacity Planning
 
-| Tài nguyên | Chỉ số cần theo dõi | Dấu hiệu gần giới hạn |
+| Resource | Metrics to Monitor | Signals Near Limit |
 |---|---|---|
-| CPU | Utilization theo lõi, run queue, throttling, thời gian CPU theo request | Run queue tăng, CPU throttling, latency tăng |
-| RAM | Working set, RSS, page fault, cache, memory limit | Swap/paging tăng, OOM kill, GC kéo dài |
-| Storage | IOPS, throughput, latency, queue depth, dung lượng | I/O wait, hàng đợi dài, thời gian ghi/đọc tăng |
-| Network | Băng thông, packet rate, retransmission, drop, connection count | Interface bão hòa, packet loss, retransmission tăng |
-| Database | Connection pool, query latency, lock wait, IOPS, replication lag | Pool cạn, truy vấn chờ, lock contention |
-| Runtime | Thread/worker, file descriptor, heap, GC, event loop lag | Worker queue tăng, GC pause, lỗi cấp phát |
-| Queue/broker | Message backlog, consumer lag, tốc độ xử lý | Backlog tăng liên tục, tuổi message tăng |
-| Giới hạn nền tảng | Quota, pod limit, API rate limit, số địa chỉ IP | Không tạo thêm instance hoặc bị throttling |
+| CPU | Per-core utilization, run queue, throttling, CPU time per request | Growing run queue, CPU throttling, rising latency |
+| RAM | Working set, RSS, page faults, caches, memory limits | Rising swap/paging, OOM kills, prolonged GC |
+| Storage | IOPS, throughput, latency, queue depth, disk space | I/O wait, deep queues, rising read/write times |
+| Network | Bandwidth, packet rate, retransmissions, drops, connection count | Saturated interfaces, packet loss, rising retransmissions |
+| Database | Connection pools, query latency, lock waits, IOPS, replication lag | Exhausted pools, queued queries, lock contention |
+| Runtime | Threads/workers, file descriptors, heap, GC, event loop lag | Growing worker queues, GC pauses, allocation errors |
+| Queues/brokers | Message backlog, consumer lag, processing rate | Continuously growing backlog, rising message age |
+| Platform limits | Quotas, pod limits, API rate limits, IP address counts | Inability to launch instances or throttling |
 
-Phải đo cả tài nguyên của từng thành phần và tài nguyên toàn cụm. Ví dụ, CPU trung bình của cụm có thể chỉ 45%, nhưng một node chứa các pod nóng có thể đã throttling. Tương tự, tổng RAM còn trống không bảo đảm một container có thể cấp phát thêm nếu nó đã chạm memory limit.
+Measure both per-component and cluster-wide resources. For instance, cluster average CPU might be 45% while a single node hosting hot pods is throttling. Likewise, total free host RAM does not let a container allocate more memory if it hits its container memory limit.
 
-### 3.3. Tìm bottleneck theo đường đi yêu cầu
+### 3.3. Tracing Bottlenecks Along the Request Path
 
-Một yêu cầu thường đi qua nhiều thành phần: load balancer, API gateway, ứng dụng, cache, database và dịch vụ bên ngoài. Nên đo thời gian ở từng chặng để tìm nơi tạo ra độ trễ hoặc hàng đợi.
+A request typically traverses multiple hops: load balancer, API gateway, application, cache, database, and external services. Measure timing at every hop to see where latency or queues build up.
 
 ~~~mermaid
 flowchart LR
@@ -113,291 +113,291 @@ flowchart LR
     DB --> S["Storage"]
 ~~~
 
-Ví dụ, p95 của API tăng từ 150 ms lên 900 ms. Trace cho thấy 700 ms nằm trong truy vấn database, trong khi CPU ứng dụng chỉ 40%. Tăng số replica ứng dụng có thể làm số kết nối database tăng và khiến tình trạng xấu hơn. Biện pháp đúng cần xem query plan, index, lock, pool kết nối hoặc năng lực database.
+For example, API p95 jumps from 150 ms to 900 ms. Traces show 700 ms inside database queries while application CPU sits at 40%. Adding application replicas will open more database connections and worsen the problem. Proper remediation inspects query plans, indexes, locks, connection pools, or database capacity.
 
-Cần xác định bottleneck theo nhiều phép đo, không chỉ dựa vào một biểu đồ utilization. Thử nghiệm thay đổi một yếu tố trong điều kiện kiểm soát có thể giúp xác nhận giả thuyết: nếu tăng CPU không cải thiện throughput nhưng giảm thời gian chờ storage thì có thể storage mới là giới hạn.
+Identify bottlenecks from multiple measurements, never from a single utilization chart. Controlled single-variable tests validate hypotheses: if adding CPU leaves throughput flat while cutting storage wait lifts throughput, storage was the limit.
 
-## 4. Lập kế hoạch headroom và dự phòng tài nguyên
+## 4. Planning Headroom and Resource Reserves
 
-**Headroom** là phần năng lực còn lại giữa năng lực bền vững và nhu cầu dự kiến. Headroom cho phép hệ thống hấp thụ burst, sai số dự báo, biến động workload và một phần sự cố mà không lập tức vi phạm SLO.
+**Headroom** is the gap between sustainable capacity and projected demand. Headroom lets a system absorb bursts, forecasting errors, workload shifts, and partial failures without immediately breaching SLOs.
 
-Có thể mô tả đơn giản:
+Simply expressed:
 
 \[
 H=C-D
 \]
 
-Trong đó:
+Where:
 
-- \(C\) là năng lực bền vững đã đo trong điều kiện và SLO xác định.
-- \(D\) là nhu cầu tải dự kiến trong cùng đơn vị thời gian.
-- \(H\) là headroom còn lại.
+- \(C\) is sustainable capacity measured under defined conditions and SLOs.
+- \(D\) is projected demand in matching units per unit time.
+- \(H\) is remaining headroom.
 
-Tỷ lệ headroom so với năng lực là:
+Headroom ratio relative to capacity is:
 
 \[
 H_r=\frac{C-D}{C}\times 100\%
 \]
 
-Ví dụ, nếu một dịch vụ có năng lực bền vững 1.000 request/giây và tải cao điểm dự kiến là 700 request/giây, headroom là 300 request/giây, tương đương 30% năng lực.
+For instance, if a service sustains 1,000 requests/second and projected peak load is 700 requests/second, headroom is 300 requests/second, or 30% of capacity.
 
-Các công thức này là cách biểu diễn đơn giản. Trong hệ thống thực, năng lực không phải một con số cố định: nó phụ thuộc loại request, phân bố dữ liệu, cache hit, số replica, trạng thái phụ thuộc và SLO. Nên tính riêng cho từng tài nguyên giới hạn và kiểm tra năng lực đầu cuối của toàn hệ thống.
+These formulas are simplified abstractions. In real systems, capacity is not a single constant: it shifts with request mix, data skew, cache hit rates, replica count, dependency health, and SLOs. Calculate separately for each limiting resource and verify end-to-end capacity across the whole system.
 
-### 4.1. Chọn mức headroom
+### 4.1. Choosing Headroom Levels
 
-Không có một tỷ lệ headroom phù hợp với mọi hệ thống. Mức dự phòng phụ thuộc vào:
+No single headroom percentage suits every system. Reserve levels depend on:
 
-- Độ biến động và khả năng dự báo của workload.
-- Tốc độ autoscaling hoặc thời gian cần để bổ sung máy chủ.
-- Mức độ quan trọng của dịch vụ và hậu quả khi vi phạm SLO.
-- Khả năng chịu lỗi khi mất node, zone hoặc một thành phần phụ trợ.
-- Thời gian khôi phục, thời gian mua/cấp phát tài nguyên và giới hạn ngân sách.
-- Độ tin cậy của số liệu benchmark và độ giống nhau giữa môi trường thử nghiệm với production.
+- Workload volatility and predictability.
+- Autoscaling speed or lead time to provision hosts.
+- Service criticality and impact of SLO violations.
+- Fault tolerance against losing a node, zone, or backend component.
+- Recovery times, procurement/provisioning lead times, and budget limits.
+- Benchmark reliability and parity between staging and production.
 
-Dịch vụ có tải biến động mạnh hoặc thời gian mở rộng dài cần headroom lớn hơn. Dịch vụ có autoscaling nhanh, workload ổn định và khả năng giảm tải tốt có thể vận hành với mức dự phòng khác. Quyết định phải dựa trên dữ liệu kiểm thử và mục tiêu kinh doanh.
+Services with erratic bursts or slow scaling need larger headroom. Services with rapid autoscaling, steady load, and graceful shedding can operate with tighter reserves. Base choices on test data and business goals.
 
-### 4.2. Dự phòng N+1 và khả năng chịu lỗi
+### 4.2. N+1 Redundancy and Fault Tolerance
 
-Dự phòng N+1 nghĩa là hệ thống có đủ năng lực để đáp ứng tải mục tiêu khi mất một đơn vị tài nguyên đã xác định, chẳng hạn một node hoặc một instance. Nếu mỗi instance có năng lực bền vững \(c\), tải dự kiến là \(D\), và mục tiêu sử dụng tối đa là \(u\), số instance hoạt động tối thiểu để phục vụ tải là:
+N+1 redundancy means the system retains enough capacity to serve target load after losing one defined resource unit, such as one node or instance. If each instance sustains \(c\) load, projected demand is \(D\), and target maximum utilization is \(u\), minimum active instances needed to serve load are:
 
 \[
 N=\left\lceil\frac{D}{c\,u}\right\rceil
 \]
 
-Nếu cần chịu được mất một instance mà vẫn phục vụ đủ tải, tổng số instance cần có ít nhất:
+To survive losing one instance while still serving target demand, total provisioned instances must be at least:
 
 \[
 N_{N+1}=N+1
 \]
 
-Ví dụ, một API cần phục vụ 800 request/giây. Mỗi instance đã được kiểm thử có thể duy trì 250 request/giây trong SLO. Nhóm vận hành đặt mục tiêu tải không vượt 65% năng lực bền vững để giữ headroom:
+For example, an API must serve 800 requests/second. Testing confirms each instance sustains 250 requests/second within SLO. Operations targets keeping normal load at or below 65% of sustainable capacity to maintain headroom:
 
 \[
 N=\left\lceil\frac{800}{250\times0.65}\right\rceil
 =\lceil4.92\rceil=5
 \]
 
-Cần 5 instance để phục vụ tải mục tiêu trong điều kiện bình thường. Nếu phải chịu mất một instance mà vẫn duy trì cùng mục tiêu, cần 6 instance. Khi một instance mất, 5 instance còn lại có tổng năng lực theo giả định là 1.250 request/giây; mức sử dụng theo năng lực bền vững là 64%.
+Five instances handle normal target load. To survive losing one instance while preserving capacity, provision 6 instances. With all 6 healthy, nominal sustainable capacity is 1,500 requests/second, making 800 requests/second roughly 53.3% load. Losing one leaves 1,250 requests/second capacity, placing 800 requests/second at 64%.
 
-Phép tính này giả định các instance có năng lực tương đương và không có bottleneck dùng chung. Nếu database, network hoặc load balancer không có dự phòng tương ứng, thêm một instance ứng dụng chưa tạo ra khả năng chịu lỗi đầu cuối.
+This calculation assumes uniform instance capacity and no shared bottleneck. If the database, network, or load balancer lacks matching redundancy, adding an app instance alone does not deliver end-to-end fault tolerance.
 
-### 4.3. Dự phòng theo vùng và phụ thuộc
+### 4.3. Zone Redundancy and Dependencies
 
-N+1 ở cấp instance không tương đương khả năng chịu mất cả một availability zone. Nếu 6 instance được phân bố 5 ở zone A và 1 ở zone B, mất zone A vẫn làm mất phần lớn năng lực. Với yêu cầu chịu lỗi theo zone, cần tính số instance còn lại sau khi mất zone lớn nhất và kiểm tra capacity của network, database, storage, load balancer và các dịch vụ phụ thuộc.
+Instance-level N+1 does not protect against losing an entire availability zone. If 6 instances sit 5 in zone A and 1 in zone B, losing zone A wipes out most capacity. For zone resilience, calculate surviving capacity after losing the largest zone and verify network, database, storage, load balancer, and dependency capacities.
 
-Một số câu hỏi cần trả lời:
+Key questions to verify:
 
-- Sau khi mất một node, số pod còn lại có đủ CPU và RAM không?
-- Pod có thể được lập lịch sang node còn sống hay bị giới hạn bởi quota?
-- Database có replica đủ năng lực đọc/ghi và cơ chế failover đã được kiểm thử chưa?
-- Storage có chịu được số IOPS tăng thêm khi node hoặc zone khác mất không?
-- Đường mạng và load balancer có còn đủ băng thông không?
-- DNS, secrets, registry và control plane có tạo ra điểm lỗi chung không?
+- After losing a node, do surviving nodes have enough CPU and RAM for rescheduled pods?
+- Can pods schedule onto healthy nodes without hitting quotas?
+- Do database replicas handle failover read/write load, and has failover been tested?
+- Can storage absorb extra IOPS when peer nodes or zones drop?
+- Do network paths and load balancers retain sufficient bandwidth?
+- Do DNS, secrets, registries, and control planes create shared single points of failure?
 
-Dự phòng phải bao gồm cả tài nguyên và đường phục hồi. Một hệ thống có đủ máy dự phòng nhưng không thể khởi động workload trên đó vì thiếu IP, quota hoặc dung lượng storage vẫn không đạt mục tiêu chịu lỗi.
+Redundancy must cover both raw resources and recovery paths. Idle backup servers that cannot launch workloads due to missing IPs, quotas, or storage capacity fail fault-tolerance goals.
 
-## 5. Dự báo tăng trưởng và lập kế hoạch theo kịch bản
+## 5. Growth Forecasting and Scenario Planning
 
-Dự báo dung lượng cần kết hợp dữ liệu vận hành, kế hoạch sản phẩm và mức tăng trưởng dự kiến. Có thể bắt đầu từ chuỗi thời gian của request rate, số người dùng, kích thước dữ liệu, throughput queue và tài nguyên tiêu thụ.
+Capacity forecasting blends operational telemetry, product roadmaps, and expected growth. Start from time series of request rates, user counts, data volumes, queue throughput, and resource consumption.
 
-Một phương pháp đơn giản là dùng tốc độ tăng trưởng kép:
+A simple trend approach uses compound growth:
 
 \[
 D_t=D_0(1+g)^t
 \]
 
-Trong đó \(D_0\) là nhu cầu hiện tại, \(g\) là tốc độ tăng trưởng theo kỳ và \(t\) là số kỳ dự báo. Nếu tải tăng trung bình 5% mỗi tháng, nhu cầu sau 6 tháng được ước lượng bằng \(D_0(1.05)^6\). Đây chỉ là mô hình xu hướng; cần điều chỉnh khi có mùa vụ, chiến dịch, thay đổi sản phẩm hoặc thay đổi hiệu quả phần mềm.
+Where \(D_0\) is current demand, \(g\) is growth rate per period, and \(t\) is periods ahead. If traffic grows 5% monthly on average, demand in 6 months estimates to \(D_0(1.05)^6\). This is strictly a baseline trend; adjust for seasonality, launches, product shifts, or software efficiency changes.
 
-Nên xây dựng các kịch bản:
+Build scenarios:
 
-| Kịch bản | Giả định | Quyết định cần chuẩn bị |
+| Scenario | Assumptions | Decisions to Prepare |
 |---|---|---|
-| Cơ sở | Tăng trưởng gần xu hướng hiện tại | Ngân sách và lịch bổ sung tài nguyên |
-| Cao | Tăng trưởng nhanh hoặc chiến dịch thành công | Mở rộng trước, tăng quota, kiểm tra database và network |
-| Xấu | Burst lớn, tăng lỗi phụ thuộc hoặc mất node/zone | Dự phòng, load shedding, ưu tiên chức năng quan trọng |
-| Cải thiện | Tối ưu code, cache hoặc query làm giảm tài nguyên mỗi request | Cập nhật benchmark và có thể trì hoãn mở rộng |
+| Baseline | Growth tracks historical trend | Budget and schedule resource expansions |
+| High | Rapid growth or successful launch | Pre-scale, raise quotas, verify DB and network |
+| Adverse | Major bursts, dependency slowdowns, node/zone loss | Reserves, load shedding, prioritizing critical paths |
+| Improved | Code, cache, or query optimizations lower per-request cost | Re-benchmark and potentially defer scaling |
 
-Cần xem xét cả tăng trưởng theo số yêu cầu và tăng trưởng chi phí trên mỗi yêu cầu. Một phiên bản mới có thể làm mỗi request tốn gấp đôi CPU hoặc tạo thêm truy vấn database. Khi đó, số người dùng không đổi nhưng nhu cầu tài nguyên vẫn tăng.
+Account for both request-volume growth and per-request cost growth. A new release can double CPU per request or issue extra database queries, raising resource demand even when user counts stay flat.
 
-Kế hoạch nên có mốc kích hoạt cụ thể, chẳng hạn khi forecast 90 ngày vượt 75% năng lực bền vững, khi p95 tiến gần SLO hoặc khi lead time cấp tài nguyên dài hơn thời gian headroom còn lại. Các ngưỡng này cần được hiệu chỉnh theo dữ liệu của hệ thống.
+Plans need concrete action triggers—for instance, when 90-day forecasts top 75% of sustainable capacity, when peak p95 approaches SLO, or when provisioning lead time exceeds remaining headroom runway. Calibrate triggers using real system telemetry.
 
-## 6. Kiểm thử tải và xác định ngưỡng quá tải
+## 6. Load Testing and Identifying Overload Thresholds
 
-Benchmark đơn lẻ không đủ để xác định dung lượng. Cần kiểm thử với workload đại diện, quan sát chất lượng theo từng mức tải và xác định điểm mà hệ thống không còn thỏa SLO.
+A single benchmark cannot define capacity. Test with representative workloads, observe quality across load steps, and pinpoint where the system stops meeting SLOs.
 
-### 6.1. Các loại kiểm thử
+### 6.1. Types of Tests
 
-| Loại kiểm thử | Mục tiêu | Đặc điểm tải |
+| Test Type | Objective | Load Profile |
 |---|---|---|
-| Baseline test | Đo trạng thái cơ sở và kiểm tra môi trường | Tải thấp, ổn định |
-| Load test | Xác nhận hệ thống chịu được tải dự kiến | Tăng đến mức mục tiêu và duy trì |
-| Stress test | Tìm giới hạn và cách suy giảm khi vượt năng lực | Tăng tải vượt mức dự kiến |
-| Spike test | Kiểm tra burst đột ngột | Tăng rất nhanh rồi giảm |
-| Soak/endurance test | Phát hiện rò rỉ và suy giảm dài hạn | Duy trì tải trong nhiều giờ hoặc lâu hơn |
-| Breakpoint/capacity test | Xác định ngưỡng bắt đầu vi phạm mục tiêu | Tăng theo bậc, đo SLO ở mỗi bậc |
-| Failover test | Kiểm tra dự phòng khi mất tài nguyên | Tạo tải và loại bỏ một node/zone/phụ thuộc theo kịch bản |
+| Baseline test | Measure base state and validate environment | Low, steady load |
+| Load test | Confirm system handles expected traffic | Ramp to target load and hold |
+| Stress test | Find limits and degradation beyond capacity | Push load past expected levels |
+| Spike test | Test sudden traffic bursts | Steep spike followed by drop |
+| Soak/endurance test | Uncover leaks and long-term degradation | Sustain load for hours or longer |
+| Breakpoint/capacity test | Pinpoint where SLOs start failing | Step up in increments, checking SLOs at each step |
+| Failover test | Verify reserves when resources fail | Apply load while removing a node/zone/dependency |
 
-Load test trả lời hệ thống có phục vụ tải dự kiến không. Stress test cho biết điều gì xảy ra khi vượt giới hạn. Soak test tìm lỗi chỉ xuất hiện sau thời gian dài. Failover test xác nhận năng lực còn lại sau sự cố. Những phép thử này bổ sung cho nhau.
+Load tests answer whether expected traffic succeeds. Stress tests show what breaks beyond limits. Soak tests catch slow-developing leaks. Failover tests prove surviving capacity after outages. Each complements the others.
 
-### 6.2. Thiết kế workload đại diện
+### 6.2. Designing Representative Workloads
 
-Một bài kiểm thử có ý nghĩa cần mô phỏng:
+A valid test must simulate:
 
-- Tỷ lệ các loại yêu cầu gần với production.
-- Kích thước payload và phân bố dữ liệu thực tế.
-- Tỷ lệ cache hit/miss và dữ liệu nóng/lạnh.
-- Số người dùng đồng thời, think time và tốc độ phát yêu cầu.
-- Quá trình đăng nhập, tạo phiên, đọc, ghi và các thao tác phụ thuộc.
-- Các mẫu burst, retry và timeout có thể xảy ra.
-- Thời gian warm-up để cache, JIT, connection pool và autoscaling ổn định.
+- Request-type mixes close to production.
+- Realistic payload sizes and data distributions.
+- Cache hit/miss rates and hot/cold key splits.
+- Concurrent users, think times, and arrival rates.
+- Login flows, session creation, reads, writes, and dependency calls.
+- Realistic bursts, retries, and timeouts.
+- Warm-up time for caches, JIT, connection pools, and autoscaling to stabilize.
 
-Nếu chỉ gửi một endpoint đơn giản với dữ liệu nhỏ, kết quả có thể đánh giá quá cao năng lực của hệ thống. Ví dụ, API đọc một bản ghi cache có thể xử lý rất nhiều request/giây, nhưng workload tạo đơn hàng phải ghi database, phát message và thực hiện kiểm tra tồn kho nên có năng lực thấp hơn.
+Sending tiny requests to one simple endpoint wildly overestimates capacity. Reading a cached record might hit huge RPS, while creating orders writes to databases, emits messages, and checks inventory at far lower capacity.
 
-### 6.3. Closed-loop và open-loop load
+### 6.3. Closed-Loop vs. Open-Loop Load
 
-Trong mô hình **closed-loop**, mỗi virtual user gửi yêu cầu tiếp theo sau khi yêu cầu trước hoàn tất. Khi hệ thống chậm, tốc độ phát yêu cầu tự giảm. Cách này phù hợp mô phỏng người dùng có think time, nhưng có thể che giấu mức tải mà hệ thống thực sự phải đối mặt.
+In a **closed-loop** model, each virtual user sends the next request only after the previous finishes. When the server slows, submission rates drop automatically. This models users with think time, yet masks true arrival pressure.
 
-Trong mô hình **open-loop**, bộ tạo tải phát yêu cầu theo tốc độ định trước, độc lập với thời gian phản hồi. Cách này hữu ích khi kiểm tra dịch vụ nhận event hoặc request theo dòng đến. Nếu hệ thống không xử lý kịp, hàng đợi tăng và độ trễ phản ánh rõ sự thiếu năng lực.
+In an **open-loop** model, the generator sends requests at a scheduled rate independent of response times. This tests services facing steady external arrival streams. When processing lags, queues grow and latencies expose capacity shortages clearly.
 
-Khi chọn mô hình cần ghi rõ cách tạo tải. Một bài kiểm thử không kiểm soát được tốc độ phát yêu cầu có thể dẫn đến kết luận sai về throughput và latency. Cần tránh coordinated omission: nếu bộ tạo tải ngừng gửi trong lúc hệ thống chậm, phép đo có thể bỏ sót những khoảng thời gian mà người dùng thực tế vẫn phải chờ.
+Document whichever load model you use. Uncontrolled send rates produce misleading throughput and latency figures. Avoid coordinated omission: if generators pause sending during server stalls, measurements miss delays real users suffer.
 
-## 7. Xác định ngưỡng quá tải và hành vi suy giảm
+## 7. Pinpointing Overload Thresholds and Degradation Behavior
 
-Ngưỡng quá tải không nhất thiết là thời điểm tiến trình crash. Trong vận hành, hệ thống đã quá tải khi không còn thỏa mục tiêu dịch vụ, ví dụ p95 vượt 300 ms, error rate vượt 1% hoặc hàng đợi tăng liên tục dù tải đầu vào ổn định.
+The overload threshold is not necessarily when processes crash. Operationally, a system overloads once it fails service objectives—such as p95 crossing 300 ms, error rate exceeding 1%, or queues growing endlessly under steady input load.
 
-Có thể xác định ngưỡng theo quy trình:
+Determine thresholds systematically:
 
-1. Chạy baseline ở mức tải thấp để kiểm tra tính đúng đắn và đo chi phí cơ sở.
-2. Tăng tải theo từng bậc, ví dụ 20%, 40%, 60%, 80%, 100% và cao hơn so với tải mục tiêu.
-3. Giữ mỗi bậc đủ lâu để hàng đợi và tài nguyên đạt trạng thái quan sát được.
-4. Ghi throughput hoàn thành, p50/p95/p99 latency, error rate, CPU, memory, I/O, network và queue depth.
-5. Xác định mức cao nhất vẫn thỏa SLO trong khoảng duy trì đã chọn.
-6. Tăng tiếp để quan sát điểm bão hòa và cách hệ thống thất bại.
-7. Giảm tải để kiểm tra thời gian phục hồi và khả năng xóa backlog.
+1. Run a low-load baseline to verify correctness and measure base costs.
+2. Step load upward incrementally, e.g., 20%, 40%, 60%, 80%, 100%, and above target load.
+3. Hold each step long enough for queues and resources to stabilize.
+4. Record completed throughput, p50/p95/p99 latency, error rate, CPU, memory, I/O, network, and queue depth.
+5. Identify the highest sustained load still meeting SLOs over the target interval.
+6. Push further to observe saturation and failure modes.
+7. Drop load to measure recovery time and backlog draining.
 
-Năng lực bền vững là mức tải cao nhất mà hệ thống duy trì được trong thời gian xác định mà vẫn đáp ứng SLO và không tạo backlog tăng không kiểm soát. Điểm quá tải có thể xuất hiện sớm hơn điểm crash.
+Sustainable capacity is the highest load maintained over a defined window that meets SLOs without unbounded backlog growth. The overload threshold appears well before process crashes.
 
-### 7.1. Hàng đợi và định luật Little
+### 7.1. Queues and Little's Law
 
-Khi tốc độ yêu cầu đến gần hoặc vượt tốc độ xử lý, công việc tích tụ trong hàng đợi. Định luật Little mô tả quan hệ trong một hệ thống ổn định:
+When arrival rates approach or exceed processing speed, work accumulates in queues. Little's Law relates quantities in a stable system:
 
 \[
 L=\lambda W
 \]
 
-Trong đó:
+Where:
 
-- \(L\) là số công việc trung bình trong hệ thống, gồm cả công việc đang xử lý và đang chờ.
-- \(\lambda\) là throughput trung bình của hệ thống trong trạng thái ổn định.
-- \(W\) là thời gian trung bình một công việc ở trong hệ thống.
+- \(L\) is the average number of items in the system, including processing and waiting items.
+- \(\lambda\) is steady-state throughput.
+- \(W\) is average time an item remains in the system.
 
-Ví dụ, nếu một dịch vụ hoàn tất trung bình 200 yêu cầu/giây và thời gian trung bình từ lúc vào đến lúc ra là 0,25 giây, số yêu cầu trung bình đang ở trong hệ thống là khoảng 50.
+For instance, if a service completes 200 requests/second on average and average residence time from entry to exit is 0.25 seconds, average concurrent requests inside the system sit around 50.
 
-Nếu tốc độ đến lớn hơn tốc độ xử lý trong thời gian kéo dài, hệ thống không còn ở trạng thái ổn định và backlog sẽ tăng. Hàng đợi không giới hạn có thể tiêu thụ bộ nhớ, làm tăng latency và cuối cùng gây lỗi dây chuyền. Vì vậy, cần giới hạn hàng đợi, đặt timeout, áp dụng backpressure và từ chối sớm khi không còn năng lực.
+If arrivals persistently exceed completions, the system leaves steady state and backlogs grow. Unbounded queues exhaust memory, inflate latency, and trigger cascading failures. Bound queues, enforce timeouts, apply backpressure, and fail fast when out of capacity.
 
-### 7.2. Hành vi khi quá tải
+### 7.2. Behavior Under Overload
 
-Một hệ thống được thiết kế tốt cần có hành vi suy giảm có kiểm soát:
+Well-designed systems degrade gracefully under overload:
 
-- **Backpressure:** báo ngược cho thành phần gửi rằng hệ thống đang bận để giảm tốc độ đưa thêm công việc.
-- **Load shedding:** từ chối hoặc loại bỏ công việc ít quan trọng khi vượt ngưỡng.
-- **Rate limiting:** giới hạn tốc độ theo người dùng, tenant, API hoặc loại thao tác.
-- **Bulkhead:** giới hạn tài nguyên riêng cho từng nhóm chức năng để một nhóm không chiếm hết tài nguyên của nhóm khác.
-- **Bounded queue:** giới hạn kích thước hàng đợi và xác định cách xử lý khi đầy.
-- **Timeout và retry có kiểm soát:** giới hạn thời gian chờ, dùng exponential backoff và jitter để tránh retry storm.
-- **Graceful degradation:** tắt tính năng phụ hoặc trả kết quả rút gọn để duy trì chức năng quan trọng.
+- **Backpressure:** signal callers that the system is busy to slow incoming work.
+- **Load shedding:** reject or drop lower-priority work past thresholds.
+- **Rate limiting:** enforce caps per user, tenant, API, or operation.
+- **Bulkheads:** isolate resource pools per functional group so one cannot starve others.
+- **Bounded queues:** cap queue lengths and specify full-queue policies.
+- **Controlled timeouts and retries:** cap wait times, using exponential backoff and jitter to avoid retry storms.
+- **Graceful degradation:** disable non-essential features or serve simplified responses to preserve core functions.
 
-Không nên retry mọi lỗi ngay lập tức. Khi dịch vụ đã quá tải, retry đồng loạt có thể làm lượng yêu cầu tăng thêm và kéo dài sự cố. Client nên phân biệt lỗi có thể thử lại với lỗi không thể phục hồi, dùng deadline và giới hạn số lần thử.
+Never retry every failure immediately. Retrying synchronously into an already overloaded service amplifies traffic and prolongs outages. Clients should distinguish retryable errors from terminal ones, honor deadlines, and cap retry counts.
 
-## 8. Ví dụ tính dung lượng và headroom
+## 8. Capacity and Headroom Calculation Example
 
-Giả sử một dịch vụ đặt hàng có workload cao điểm dự kiến 800 request/giây. Kiểm thử với dữ liệu đại diện cho thấy một instance duy trì được 250 request/giây trong SLO. Đội vận hành đặt mục tiêu mức sử dụng không vượt 65% năng lực bền vững ở trạng thái bình thường.
+Suppose an ordering service expects a peak workload of 800 requests/second. Representative testing shows one instance sustains 250 requests/second within SLO. Operations sets a normal-state utilization cap of 65% of sustainable capacity.
 
-Số instance cần thiết khi không tính dự phòng sự cố:
+Instances needed excluding failure redundancy:
 
 \[
 N=\left\lceil\frac{800}{250\times0.65}\right\rceil=5
 \]
 
-Để chịu được mất một instance, triển khai 6 instance. Khi tất cả hoạt động, tổng năng lực bền vững danh nghĩa là 1.500 request/giây. Mục tiêu tải 800 request/giây tương đương khoảng 53,3% tổng năng lực. Khi mất một instance, còn 1.250 request/giây năng lực; tải 800 request/giây tương đương 64%.
+To survive losing one instance, deploy 6 instances. With all healthy, nominal sustainable capacity is 1,500 requests/second, placing 800 requests/second at ~53.3% load. Losing one instance leaves 1,250 requests/second capacity, placing 800 requests/second at 64%.
 
-Tuy nhiên, phép tính này chỉ hợp lệ nếu:
+However, this math holds only if:
 
-- Các instance có năng lực tương đương trong workload thực tế.
-- Load balancer phân phối tải tương đối đều.
-- Database, cache, broker và network chịu được tải khi còn 5 instance.
-- Việc mất một instance không làm mất thêm một tài nguyên dùng chung.
-- Benchmark được thực hiện trong môi trường gần production và với cùng giới hạn CPU/memory.
+- Instances deliver uniform capacity under real traffic.
+- The load balancer distributes traffic evenly.
+- Database, cache, broker, and network sustain load across 5 surviving instances.
+- Losing one instance does not wipe out a shared resource.
+- Benchmarks ran in production-equivalent environments with matching CPU/memory limits.
 
-Nếu database chỉ chịu được 600 request/giây, thêm instance ứng dụng không làm hệ thống đạt 800 request/giây. Cần đo và mở rộng bottleneck ở database hoặc giảm chi phí truy vấn trước.
+If the database sustains only 600 requests/second, adding application instances will never reach 800 requests/second. Measure and scale the database bottleneck or cut query costs first.
 
-## 9. Quy trình kiểm thử ngưỡng quá tải an toàn
+## 9. Safe Overload Testing Procedure
 
-Kiểm thử stress có thể làm cạn tài nguyên hoặc gây ảnh hưởng đến người dùng nếu chạy không kiểm soát. Trước khi thử nghiệm cần xác định phạm vi, môi trường, thời gian, giới hạn tải và điều kiện dừng.
+Stress tests can exhaust resources or impact live users if run recklessly. Define scope, environment, schedule, load caps, and abort conditions beforehand.
 
-Một quy trình có thể gồm:
+A safe procedure includes:
 
-1. **Xác định mục tiêu:** đo năng lực bền vững, xác định bottleneck, kiểm tra autoscaling hay kiểm tra failover.
-2. **Chọn môi trường:** ưu tiên môi trường thử nghiệm có cấu hình, dữ liệu và phụ thuộc gần production. Nếu thử trên production, cần quy trình phê duyệt và giới hạn tác động riêng.
-3. **Chuẩn bị dữ liệu:** dùng dữ liệu đại diện, tránh dữ liệu cá nhân hoặc bí mật thật nếu không cần thiết.
-4. **Thiết lập tải:** chọn mô hình open-loop/closed-loop, tỷ lệ request, concurrency, ramp-up và thời gian giữ tải.
-5. **Đặt ngưỡng dừng:** dừng khi error rate, latency, CPU, memory, queue depth hoặc ảnh hưởng dịch vụ vượt giới hạn an toàn.
-6. **Giám sát toàn đường đi:** thu thập metric ở client, load balancer, ứng dụng, database, broker, storage và network.
-7. **Thử vượt ngưỡng có kiểm soát:** chỉ tăng tải sau khi mức trước ổn định và không có dấu hiệu gây hại ngoài dự kiến.
-8. **Giảm tải và xác nhận phục hồi:** kiểm tra backlog, kết nối, memory, error rate và latency trở lại bình thường.
-9. **Lưu kết quả:** ghi phiên bản ứng dụng, cấu hình, loại dữ liệu, số instance, tải phát, SLO và các giới hạn đã gặp.
+1. **Define goal:** measure sustainable capacity, find bottlenecks, verify autoscaling, or test failover.
+2. **Select environment:** prefer staging matching production configs, data, and dependencies. Production tests need explicit approval and strict blast-radius caps.
+3. **Prepare data:** use representative data, avoiding live personal data or secrets unless required.
+4. **Configure load:** specify open/closed loop, request ratios, concurrency, ramp-up, and hold durations.
+5. **Set abort thresholds:** stop immediately if error rate, latency, CPU, memory, queue depth, or user impact breaches safety bounds.
+6. **Monitor end-to-end:** collect metrics across clients, load balancers, apps, databases, brokers, storage, and networks.
+7. **Step past limits carefully:** raise load only after the previous step stabilizes without unexpected side effects.
+8. **Ramp down and verify recovery:** confirm backlogs, connections, memory, error rates, and latency return to baseline.
+9. **Archive results:** record app version, configs, data profiles, instance counts, driven load, SLO outcomes, and encountered limits.
 
-Nên có người chịu trách nhiệm dừng bài test và một kênh liên lạc vận hành trong suốt thử nghiệm. Không nên chạy nhiều bài stress đồng thời lên cùng một database hoặc storage nếu chưa đánh giá tác động cộng dồn.
+Assign someone responsible for aborting tests and keep an operational comms channel open throughout execution. Avoid running overlapping stress tests against shared databases or storage without evaluating combined impact.
 
-## 10. Đọc kết quả và chuyển thành kế hoạch dung lượng
+## 10. Translating Test Results into a Capacity Plan
 
-Sau kiểm thử, kết quả cần chuyển thành quyết định cụ thể thay vì chỉ lưu một biểu đồ throughput.
+After testing, convert numbers into concrete decisions rather than filing away a throughput chart.
 
-Một báo cáo dung lượng nên nêu:
+A capacity report should cover:
 
-- Workload và cấu hình thử nghiệm.
-- Năng lực bền vững theo SLO.
-- Bottleneck đã xác định và bằng chứng đo.
-- Headroom hiện tại và headroom sau khi tăng tải.
-- Năng lực còn lại khi mất node hoặc zone theo kịch bản.
-- Tốc độ tăng trưởng dự báo và thời điểm cần mở rộng.
-- Chi phí mở rộng và phương án tối ưu trước khi thêm tài nguyên.
-- Các giới hạn và giả định chưa được kiểm chứng.
+- Tested workload and configurations.
+- Sustainable capacity under SLOs.
+- Confirmed bottlenecks and supporting telemetry.
+- Current headroom and headroom after projected growth.
+- Surviving capacity under node or zone failure scenarios.
+- Forecast growth rates and when scaling will be required.
+- Scaling costs and optimization options before adding hardware.
+- Untested assumptions and known limits.
 
-Có thể đặt ngưỡng hành động như sau:
+Action triggers can look like:
 
-| Tín hiệu | Hành động gợi ý |
+| Signal | Recommended Action |
 |---|---|
-| Dự báo tải 90 ngày vượt 75% năng lực bền vững | Lập kế hoạch mở rộng hoặc tối ưu |
-| p95 tiến gần SLO trong giờ cao điểm | Tìm bottleneck và kiểm tra headroom |
-| Queue backlog tăng liên tục | Kiểm tra tốc độ consumer, giới hạn hàng đợi và backpressure |
-| Một node vượt ngưỡng trong khi cụm còn dư | Cân bằng tải hoặc phân bố lại workload |
-| Mất một node làm vi phạm SLO | Tăng dự phòng hoặc điều chỉnh phân bố tài nguyên |
-| Chi phí tăng nhanh hơn nhu cầu | Kiểm tra hiệu quả mỗi request, cache, query và quyền sử dụng tài nguyên |
+| 90-day forecast exceeds 75% sustainable capacity | Plan scaling or optimization |
+| Peak p95 approaches SLO | Investigate bottlenecks and inspect headroom |
+| Queue backlogs grow continuously | Check consumer speed, queue bounds, and backpressure |
+| One node exceeds limits while cluster has spare capacity | Fix load balancing or redistribute workloads |
+| Losing one node breaches SLO | Increase redundancy or rebalance resource placement |
+| Costs grow faster than traffic | Audit per-request efficiency, caching, queries, and right-sizing |
 
-Các ngưỡng trong bảng chỉ là ví dụ để xây dựng quy tắc vận hành; mỗi hệ thống cần đặt giá trị dựa trên SLO, lead time và dữ liệu thực tế. Nên tự động hóa cảnh báo theo xu hướng và forecast, nhưng vẫn cần xem xét thay đổi workload và các đợt triển khai trước khi mở rộng.
+Thresholds in the table illustrate operational rules; tune actual numbers to your SLOs, provisioning lead times, and live telemetry. Automate trend- and forecast-based alerts, while still reviewing workload shifts and major deployments ahead of scaling.
 
-## 11. Kết nối capacity planning với autoscaling
+## 11. Connecting Capacity Planning with Autoscaling
 
-Autoscaling có thể bổ sung instance hoặc tăng tài nguyên khi tải tăng. Tuy nhiên, autoscaling không loại bỏ nhu cầu lập kế hoạch dung lượng.
+Autoscaling adds instances or resources as load climbs. Yet autoscaling does not eliminate capacity planning.
 
-Autoscaling có độ trễ: hệ thống phải thu thập metric, đưa ra quyết định, cấp tài nguyên, khởi động instance và chờ instance ready. Nếu burst xảy ra nhanh hơn thời gian mở rộng, headroom hiện có phải hấp thụ tải trong khoảng chờ đó.
+Autoscaling has lag: collecting metrics, evaluating triggers, provisioning capacity, booting instances, and waiting for readiness all take time. When bursts arrive faster than scaling completes, existing headroom must absorb the load in the meantime.
 
-Một chính sách autoscaling cần xem xét:
+Autoscaling policies must account for:
 
-- Metric kích hoạt: CPU, memory, request rate, queue depth hoặc custom metric.
-- Ngưỡng và cửa sổ quan sát để tránh scale liên tục.
-- Thời gian khởi động instance và thời gian warm-up.
-- Giới hạn min/max replica, quota và năng lực vùng triển khai.
-- Khả năng database và phụ thuộc chịu được số replica tăng thêm.
-- Scale-in an toàn, drain traffic và hoàn tất công việc đang xử lý.
+- Trigger metrics: CPU, memory, request rate, queue depth, or custom metrics.
+- Thresholds and stabilization windows to avoid thrashing.
+- Instance startup and warm-up durations.
+- Min/max replica bounds, quotas, and regional/zone capacity.
+- Whether databases and dependencies handle higher replica counts.
+- Safe scale-in, traffic draining, and graceful completion of in-flight work.
 
-Scale out ứng dụng có thể làm tăng kết nối database hoặc tốc độ tiêu thụ message. Nếu database là bottleneck, tăng replica ứng dụng có thể làm database quá tải nhanh hơn. Autoscaling nên được thiết kế theo năng lực toàn chuỗi và có giới hạn để tránh khuếch đại sự cố.
+Scaling out app instances can multiply database connections or message consumption rates. If the database is the bottleneck, adding app replicas overloads the database faster. Design autoscaling around the full dependency chain with explicit caps to avoid amplifying outages.
 
-## Kết luận
+## Conclusion
 
-Lập kế hoạch dung lượng bắt đầu từ workload và mục tiêu dịch vụ, sau đó đo năng lực bền vững, tìm bottleneck và ước lượng headroom. Dự phòng N+1 hoặc dự phòng theo zone giúp hệ thống tiếp tục phục vụ khi mất một phần tài nguyên, nhưng cần tính cả database, network, storage, quota và đường phục hồi.
+Capacity planning starts from workloads and service targets, then measures sustainable capacity, isolates bottlenecks, and provisions headroom. N+1 or zone-level redundancy keeps services running through partial resource loss, provided databases, networks, storage, quotas, and recovery paths are sized alongside compute.
 
-Kiểm thử tải, stress, spike, soak, breakpoint và failover cung cấp bằng chứng để xác định ngưỡng quá tải. Hệ thống cần giữ latency, error rate và throughput trong SLO, đồng thời có hàng đợi giới hạn, backpressure, load shedding và retry có kiểm soát để suy giảm an toàn khi vượt năng lực.
+Load, stress, spike, soak, breakpoint, and failover tests provide the evidence needed to locate overload thresholds. Systems must maintain latency, error rates, and throughput within SLOs while relying on bounded queues, backpressure, load shedding, and controlled retries to degrade safely beyond capacity.
 
-Khi chuyển kết quả thử nghiệm thành kế hoạch vận hành, hãy ghi rõ tải đại diện, năng lực bền vững, headroom, kịch bản sự cố, giả định và ngưỡng mở rộng. Việc kết hợp dự báo, dự phòng và kiểm thử định kỳ giúp hệ thống đáp ứng tăng trưởng mà vẫn duy trì hiệu năng và độ tin cậy.
+When translating test findings into operational plans, record representative loads, sustainable capacity, headroom, failure scenarios, assumptions, and scaling triggers. Combining forecasting, reserves, and periodic testing lets systems handle growth while safeguarding performance and reliability.

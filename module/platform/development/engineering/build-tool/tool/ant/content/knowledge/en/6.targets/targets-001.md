@@ -1,14 +1,14 @@
-# Thiết kế target theo một trách nhiệm rõ ràng
+# Designing Targets with a Clear Single Responsibility
 
-Trong Apache Ant, target là một đơn vị công việc có tên trong build file. Một build file thường có nhiều target để thực hiện các giai đoạn như chuẩn bị thư mục, biên dịch mã nguồn, chạy kiểm thử, đóng gói và dọn kết quả cũ. Khi thiết kế target, hãy gom những task phục vụ cùng một mục tiêu vào một target và đặt tên thể hiện rõ mục tiêu đó.
+In Apache Ant, a target is a named unit of work in a build file. A build file typically has multiple targets to perform stages such as preparing directories, compiling source code, running tests, packaging, and cleaning up old outputs. When designing targets, group tasks that serve the same goal into one target and give it a name that clearly expresses that goal.
 
-Thiết kế mỗi target theo một trách nhiệm rõ ràng giúp build file dễ đọc, dễ gọi riêng từng công việc, dễ tìm lỗi và thuận tiện thay đổi quy trình khi dự án phát triển. Một target có thể chứa nhiều task; điều quan trọng là các task đó cùng phục vụ một kết quả có ý nghĩa.
+Designing each target with a clear responsibility makes the build file easier to read, easier to invoke for individual tasks, easier to troubleshoot, and more convenient to adjust as the project grows. A target may contain multiple tasks; what matters is that those tasks work together toward a single meaningful outcome.
 
-## 1. Target là một đơn vị công việc
+## 1. A target is a unit of work
 
-Target được khai báo bằng phần tử `<target>` trong `<project>`. Thuộc tính `name` đặt tên cho target, còn nội dung bên trong chứa các task mà Ant thực thi.
+A target is declared using the `<target>` element inside `<project>`. The `name` attribute sets the target's name, while the body inside contains the tasks that Ant executes.
 
-Ví dụ:
+Example:
 
 ```xml
 <target name="prepare">
@@ -17,29 +17,29 @@ Ví dụ:
 </target>
 ```
 
-Target `prepare` có hai task `<mkdir>`, nhưng chúng cùng thực hiện một mục tiêu: chuẩn bị các thư mục cần thiết cho build. Đây vẫn là một trách nhiệm rõ ràng dù target chứa nhiều task.
+The `prepare` target has two `<mkdir>` tasks, but they serve a single goal: preparing the directories needed for the build. This is still a clear responsibility even though the target contains multiple tasks.
 
-Ngược lại, nếu một target vừa xóa dữ liệu cũ, biên dịch mã nguồn, chạy kiểm thử, đóng gói JAR, sao chép tài liệu và gửi thông báo, nó đang gom nhiều giai đoạn có mục đích khác nhau. Khi một bước thất bại hoặc cần chạy riêng một giai đoạn, người dùng khó xác định phần công việc cần gọi và khó biết target đang thay đổi những gì.
+Conversely, if a single target deletes old data, compiles source code, runs tests, packages a JAR, copies documentation, and sends notifications, it is bundling multiple stages with different purposes. When one step fails or a single stage needs to be run separately, users have difficulty identifying which unit of work to invoke and what the target modifies.
 
-Có thể hiểu nguyên tắc thiết kế như sau:
+The design principle can be summarized as follows:
 
-- Một target đại diện cho một mục tiêu build có thể diễn đạt ngắn gọn bằng một động từ hoặc cụm động từ.
-- Các task trong target cùng đóng góp vào mục tiêu đó.
-- Những mục tiêu độc lập hoặc có thể được gọi riêng nên được tách thành các target riêng.
-- Quan hệ giữa các giai đoạn được thể hiện bằng dependency thay vì sao chép task từ target này sang target khác.
+- A target represents a build goal that can be expressed concisely as a verb or verb phrase.
+- The tasks inside the target all contribute to that goal.
+- Independent goals or goals that may be invoked separately should be split into separate targets.
+- Relationships between stages are expressed through dependencies instead of copying tasks from one target to another.
 
-## 2. Phân biệt trách nhiệm của target và task
+## 2. Distinguishing the responsibilities of targets and tasks
 
-Task là hành động cụ thể mà Ant thực thi, chẳng hạn `<mkdir>`, `<delete>`, `<javac>`, `<copy>` hoặc `<jar>`. Target là nhóm công việc được đặt tên để người dùng có thể yêu cầu Ant thực hiện.
+A task is a concrete action executed by Ant, such as `<mkdir>`, `<delete>`, `<javac>`, `<copy>`, or `<jar>`. A target is a named group of work that users can ask Ant to execute.
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| Task | Thực hiện một hành động cụ thể | `<mkdir dir="build"/>` tạo thư mục |
-| Target | Gom các task cùng mục tiêu thành một đơn vị có tên | `prepare` chuẩn bị thư mục build |
-| Dependency | Khai báo target cần hoàn thành trước target khác | `compile` phụ thuộc `prepare` |
-| Orchestration target | Kết nối các giai đoạn thành quy trình cấp cao | `build` phụ thuộc `package` |
+| Task | Performs a specific action | `<mkdir dir="build"/>` creates a directory |
+| Target | Groups tasks with the same goal into a named unit | `prepare` prepares build directories |
+| Dependency | Declares a target that must complete before another target | `compile` depends on `prepare` |
+| Orchestration target | Connects stages into a high-level workflow | `build` depends on `package` |
 
-Không cần tạo một target riêng cho từng task. Ví dụ, hai lệnh tạo thư mục đầu ra và thư mục chứa class có thể nằm chung trong target `prepare`, vì cả hai cùng phục vụ việc chuẩn bị môi trường build.
+There is no need to create a separate target for every single task. For example, two commands that create an output directory and a classes directory can live together in the `prepare` target, because both serve the preparation of the build environment.
 
 ```xml
 <target name="prepare" description="Prepare build directories">
@@ -49,29 +49,29 @@ Không cần tạo một target riêng cho từng task. Ví dụ, hai lệnh t�
 </target>
 ```
 
-Tách target khi công việc có ý nghĩa độc lập. Ví dụ `clean` xóa kết quả cũ, `compile` biên dịch mã nguồn và `package` tạo gói phân phối. Người dùng có thể gọi từng target khi cần kiểm tra hoặc thực hiện riêng một giai đoạn.
+Split targets when the work has independent meaning. For instance, `clean` removes old outputs, `compile` compiles source code, and `package` creates a distributable package. Users can invoke each target individually when they need to verify or execute a single stage.
 
-## 3. Xác định ranh giới trách nhiệm
+## 3. Defining responsibility boundaries
 
-Trước khi viết target, hãy xác định đầu vào, hành động chính và kết quả mà target chịu trách nhiệm tạo ra. Một cách thực tế là diễn đạt mục tiêu bằng câu: “Target này chuẩn bị ...”, “Target này biên dịch ...” hoặc “Target này đóng gói ...”. Nếu phải dùng nhiều câu mô tả những kết quả không liên quan, có thể target đang chứa quá nhiều trách nhiệm.
+Before writing a target, identify its inputs, main action, and the outcome it is responsible for producing. A practical approach is to state the goal as a sentence: "This target prepares ...", "This target compiles ...", or "This target packages ...". If you need multiple sentences describing unrelated outcomes, the target may be holding too many responsibilities.
 
-### 3.1. Các target thường gặp
+### 3.1. Common targets
 
-| Target | Trách nhiệm chính | Công việc thường nằm bên trong |
+| Target | Primary responsibility | Typical work inside |
 |---|---|---|
-| `clean` | Xóa kết quả build được tạo ra trước đó | Xóa thư mục `build` hoặc thư mục đầu ra đã cấu hình |
-| `prepare` | Chuẩn bị cấu trúc thư mục hoặc tài nguyên đầu vào | Tạo thư mục class, thư mục phân phối, sao chép cấu hình cần thiết |
-| `compile` | Biên dịch mã nguồn | Gọi `<javac>` với source directory, destination và classpath |
-| `test` | Chạy kiểm thử tự động | Gọi test runner hoặc task kiểm thử đã được cấu hình |
-| `package` | Tạo gói có thể phân phối | Tạo JAR, ZIP hoặc gói đầu ra khác |
-| `verify` | Kiểm tra kết quả hoặc điều kiện phát hành | Chạy kiểm tra chất lượng, xác minh tệp hoặc điều kiện cần thiết |
-| `build` | Điều phối quy trình build thông thường | Phụ thuộc vào các giai đoạn cần hoàn thành để có sản phẩm build |
+| `clean` | Remove previously generated build outputs | Delete the `build` directory or configured output directories |
+| `prepare` | Prepare directory structure or input resources | Create classes and distribution directories, copy required configuration |
+| `compile` | Compile source code | Invoke `<javac>` with source directory, destination, and classpath |
+| `test` | Run automated tests | Invoke a test runner or configured testing task |
+| `package` | Create a distributable package | Create a JAR, ZIP, or other output archive |
+| `verify` | Check results or release conditions | Run quality checks, verify files, or check required conditions |
+| `build` | Orchestrate the standard build workflow | Depend on the stages required to produce the build artifact |
 
-Tên target ở trên là quy ước dễ hiểu, không phải danh sách tên bắt buộc của Ant. Dự án có thể dùng tên khác, nhưng cần nhất quán và thể hiện đúng trách nhiệm.
+The target names above are easy-to-understand conventions, not a mandatory Ant list. A project can use different names, but they should be consistent and accurately reflect each responsibility.
 
-### 3.2. Một target có thể có nhiều task
+### 3.2. A target can contain multiple tasks
 
-Ví dụ target `clean` có thể xóa nhiều thư mục đầu ra nếu chúng đều là sản phẩm do build tạo ra:
+For example, the `clean` target can delete multiple output directories if they are all build-generated artifacts:
 
 ```xml
 <target name="clean" description="Remove generated build output">
@@ -80,9 +80,9 @@ Ví dụ target `clean` có thể xóa nhiều thư mục đầu ra nếu chúng
 </target>
 ```
 
-Hai task có cùng mục tiêu là loại bỏ kết quả sinh ra. Nếu một thao tác xóa dữ liệu người dùng hoặc tài nguyên nguồn không thuộc phạm vi build, không nên thêm nó vào `clean` chỉ vì muốn gom các lệnh xóa vào cùng một nơi.
+Both tasks share the same goal of removing generated outputs. If an operation deletes user data or source resources outside the build scope, it should not be added to `clean` just to group delete commands in one place.
 
-Tương tự, target `package` có thể tạo thư mục đích rồi đóng gói JAR. Cả hai task đều phục vụ việc tạo sản phẩm phân phối:
+Similarly, the `package` target can create a destination directory and then package a JAR. Both tasks serve the creation of the distributable artifact:
 
 ```xml
 <target name="package" depends="compile" description="Create application JAR">
@@ -91,42 +91,42 @@ Tương tự, target `package` có thể tạo thư mục đích rồi đóng g�
 </target>
 ```
 
-Trong ví dụ này, dependency `compile` bảo đảm class đã được biên dịch trước khi task `<jar>` đóng gói chúng. Việc tạo thư mục phân phối thuộc cùng mục tiêu tạo gói nên có thể đặt ngay trong target `package`.
+In this example, the `compile` dependency ensures classes are already compiled before the `<jar>` task packages them. Creating the distribution directory belongs to the same packaging goal, so it can be placed directly inside the `package` target.
 
-### 3.3. Tránh target quá lớn
+### 3.3. Avoiding overly large targets
 
-Một target quá lớn thường có nhiều nhóm công việc khác nhau và không thể gọi riêng từng giai đoạn. Ví dụ:
+An overly large target usually contains multiple distinct groups of work and makes it impossible to invoke individual stages separately. Example:
 
 ```xml
-<!-- Ví dụ thiết kế khó bảo trì -->
+<!-- Example of a hard-to-maintain design -->
 <target name="everything">
     <delete dir="build"/>
     <mkdir dir="build/classes"/>
     <javac srcdir="src/main/java" destdir="build/classes"/>
-    <!-- Chạy kiểm thử -->
-    <!-- Sao chép tài nguyên -->
-    <!-- Đóng gói JAR -->
-    <!-- Tạo báo cáo -->
+    <!-- Run tests -->
+    <!-- Copy resources -->
+    <!-- Package JAR -->
+    <!-- Generate reports -->
 </target>
 ```
 
-Tên `everything` không cho biết người dùng sẽ nhận được kết quả gì. Target cũng trộn thao tác dọn dẹp, chuẩn bị, biên dịch, kiểm thử, đóng gói và báo cáo. Nếu chỉ muốn biên dịch lại, người dùng vẫn phải gọi toàn bộ chuỗi công việc.
+The name `everything` does not tell the user what output they will get. The target also mixes cleanup, preparation, compilation, testing, packaging, and reporting. If a user only wants to recompile, they still have to invoke the entire chain of work.
 
-Hãy tách thành các target có mục tiêu riêng và kết nối chúng bằng `depends`. Khi đó, mỗi giai đoạn có thể được gọi độc lập, còn target cấp cao vẫn cung cấp một lệnh thuận tiện cho toàn bộ quy trình.
+Split it into targets with distinct goals and connect them using `depends`. That way, each stage can be invoked independently, while a high-level target still provides a convenient command for the full workflow.
 
-### 3.4. Tránh chia target quá nhỏ
+### 3.4. Avoiding splitting targets too finely
 
-Tách target không có nghĩa mỗi task đều cần một target riêng. Nếu một target chỉ bọc một task đơn giản và không tạo ra một công việc có ý nghĩa độc lập, việc tách có thể làm build file dài hơn mà không tăng khả năng tái sử dụng hoặc khả năng đọc.
+Splitting targets does not mean every single task needs its own target. If a target only wraps one simple task and does not represent an independently meaningful piece of work, splitting it can make the build file longer without improving reusability or readability.
 
-Ví dụ, nếu `prepare` chỉ tạo hai thư mục phục vụ cùng một giai đoạn, hãy giữ các task trong một target. Chỉ tách thành `create-classes-dir` và `create-dist-dir` khi hai việc đó thực sự được gọi, cấu hình hoặc quản lý độc lập trong dự án.
+For example, if `prepare` only creates two directories for the same stage, keep those tasks in one target. Only split into `create-classes-dir` and `create-dist-dir` when those two tasks are genuinely invoked, configured, or managed independently in the project.
 
-Ranh giới tốt phụ thuộc vào mục đích build, không phụ thuộc số lượng dòng XML hay số lượng task.
+Good boundaries depend on build purpose, not on the number of XML lines or the number of tasks.
 
-## 4. Kết nối target bằng dependency
+## 4. Connecting targets with dependencies
 
-Thuộc tính `depends` khai báo các target cần chạy trước target hiện tại. Đây là cơ chế để mô hình hóa trình tự giữa những giai đoạn có trách nhiệm riêng.
+The `depends` attribute declares the targets that must run before the current target. This is the mechanism for modeling sequence between stages with distinct responsibilities.
 
-Ví dụ:
+Example:
 
 ```xml
 <project name="sample-app" default="build" basedir=".">
@@ -152,19 +152,19 @@ Ví dụ:
 </project>
 ```
 
-Luồng phụ thuộc:
+Dependency flow:
 
 ```text
 prepare  →  compile  →  package  →  build
 ```
 
-Khi chạy `ant build`, Ant thực hiện `prepare`, sau đó `compile`, tiếp đến `package` và cuối cùng hoàn thành target `build`. Target `build` không cần chứa task vì vai trò của nó là cung cấp một điểm gọi cấp cao cho quy trình đã được các dependency mô tả.
+When running `ant build`, Ant executes `prepare`, then `compile`, then `package`, and finally completes the `build` target. The `build` target does not need to contain tasks because its role is to provide a high-level entry point for the workflow already described by its dependencies.
 
-Ví dụ giả định dự án có mã nguồn trong `src/main/java`. Thư mục này cần tồn tại và có mã nguồn phù hợp để `<javac>` biên dịch. Tùy dự án, bạn cũng cần khai báo classpath, thư viện và cấu hình compiler tương ứng.
+This example assumes the project has source code in `src/main/java`. That directory must exist and contain valid source code for `<javac>` to compile. Depending on your project, you will also need to declare the corresponding classpath, libraries, and compiler configuration.
 
-### 4.1. Dependency thay cho việc sao chép task
+### 4.1. Dependencies instead of duplicating tasks
 
-Giả sử cả `package` và `test` đều cần mã nguồn được biên dịch. Hãy để cả hai phụ thuộc vào `compile`:
+Suppose both `package` and `test` require compiled source code. Make both depend on `compile`:
 
 ```xml
 <target name="compile" depends="prepare">
@@ -174,7 +174,7 @@ Giả sử cả `package` và `test` đều cần mã nguồn được biên d�
 </target>
 
 <target name="test" depends="compile">
-    <!-- Đặt task test runner của dự án tại đây. -->
+    <!-- Place the project's test runner task here. -->
 </target>
 
 <target name="package" depends="compile">
@@ -183,15 +183,15 @@ Giả sử cả `package` và `test` đều cần mã nguồn được biên d�
 </target>
 ```
 
-Khi chạy `ant test`, Ant thực hiện `compile` trước `test`. Khi chạy `ant package`, Ant cũng thực hiện `compile` trước `package`. Không cần sao chép task `<javac>` vào cả hai target.
+When running `ant test`, Ant executes `compile` before `test`. When running `ant package`, Ant also executes `compile` before `package`. There is no need to copy the `<javac>` task into both targets.
 
-Đoạn `test` trên chỉ minh họa ranh giới target và dependency. Để thực sự kiểm thử ứng dụng, hãy thêm task hoặc tích hợp test runner mà dự án đang sử dụng. Một target có tên `test` nhưng chỉ chứa comment không tự chạy kiểm thử.
+The `test` snippet above only illustrates target boundaries and dependencies. To actually test the application, add the task or test runner integration that your project uses. A target named `test` containing only a comment does not run tests by itself.
 
-### 4.2. Nhiều dependency
+### 4.2. Multiple dependencies
 
-Một target có thể phụ thuộc vào nhiều target. Danh sách trong `depends` có thể được phân tách bằng dấu phẩy hoặc khoảng trắng. Ant xử lý các dependency theo thứ tự được khai báo, sau đó mới thực hiện nội dung của target phụ thuộc.
+A target can depend on multiple targets. The list in `depends` can be separated by commas or whitespace. Ant processes dependencies in the declared order before executing the body of the dependent target.
 
-Ví dụ:
+Example:
 
 ```xml
 <target name="release" depends="verify,package">
@@ -199,15 +199,15 @@ Ví dụ:
 </target>
 ```
 
-Trong ví dụ này, `verify` và `package` được hoàn thành trước khi task `<echo>` của `release` chạy. Hãy chọn thứ tự dependency phù hợp với yêu cầu thực tế của dự án.
+In this example, `verify` and `package` are completed before the `<echo>` task of `release` runs. Choose a dependency order that matches your project's actual requirements.
 
-Nếu một target được yêu cầu qua nhiều nhánh dependency trong cùng một lần chạy, Ant chỉ thực hiện target đó một lần trong lần chạy ấy. Vì vậy, có thể dùng chung target `compile` mà không phải lặp lại các task biên dịch ở mọi nhánh.
+If a target is requested through multiple dependency branches in a single run, Ant executes that target only once during that run. Therefore, the shared `compile` target can be reused without repeating compilation tasks on every branch.
 
-### 4.3. Tránh dependency vòng
+### 4.3. Avoiding circular dependencies
 
-Dependency cần tạo thành một đồ thị có hướng không chu trình. Nếu `compile` phụ thuộc `prepare`, nhưng `prepare` lại phụ thuộc `compile`, Ant không thể xác định thứ tự thực thi hợp lệ.
+Dependencies must form a directed acyclic graph. If `compile` depends on `prepare`, but `prepare` also depends on `compile`, Ant cannot determine a valid execution order.
 
-Ví dụ không hợp lệ về thiết kế:
+Example of an invalid design:
 
 ```xml
 <target name="prepare" depends="compile">
@@ -219,13 +219,13 @@ Ví dụ không hợp lệ về thiết kế:
 </target>
 ```
 
-Hãy xác định chiều phụ thuộc theo dữ liệu và công việc: bước chuẩn bị tạo đầu vào cho bước biên dịch, do đó `compile` phụ thuộc `prepare`. Không để bước chuẩn bị phụ thuộc ngược vào kết quả của bước biên dịch.
+Determine dependency direction according to data and workflow: the preparation step creates inputs for the compilation step, so `compile` depends on `prepare`. Do not make the preparation step depend backward on the output of the compilation step.
 
-## 5. Thiết kế target điều phối và target độc lập
+## 5. Designing orchestration targets and standalone targets
 
-Build file thường cần cả target thực hiện một giai đoạn cụ thể và target điều phối quy trình. Target điều phối có thể không chứa task; nó tập hợp các dependency để người dùng gọi một lệnh duy nhất.
+Build files often need both targets that perform a specific stage and orchestration targets. An orchestration target may contain no tasks; it gathers dependencies so users can invoke a single command.
 
-Ví dụ, `compile` và `package` có thể chạy riêng, còn `build` đại diện cho quy trình build thông thường:
+For example, `compile` and `package` can run individually, while `build` represents the standard build workflow:
 
 ```xml
 <project name="sample-app" default="build">
@@ -252,24 +252,24 @@ Ví dụ, `compile` và `package` có thể chạy riêng, còn `build` đại d
 </project>
 ```
 
-Các lệnh sau có mục đích khác nhau:
+The following commands serve different purposes:
 
 ```bash
-# Chạy toàn bộ quy trình build mặc định
+# Run the full default build workflow
 ant
 
-# Chỉ yêu cầu giai đoạn biên dịch và dependency của nó
+# Request only the compilation stage and its dependencies
 ant compile
 
-# Yêu cầu tạo gói, bao gồm các dependency cần thiết
+# Request packaging, including required dependencies
 ant package
 ```
 
-Target độc lập cho phép người dùng thao tác ở mức chi tiết khi cần. Target điều phối cung cấp giao diện đơn giản cho quy trình phổ biến.
+Standalone targets allow users to work at a granular level when needed. Orchestration targets provide a simple interface for the common workflow.
 
-### 5.1. Đặt `clean` riêng
+### 5.1. Keeping `clean` separate
 
-Target `clean` thường được thiết kế độc lập để người dùng quyết định khi nào cần xóa đầu ra cũ:
+The `clean` target is usually designed as a standalone target so users decide when old outputs should be deleted:
 
 ```xml
 <target name="clean" description="Remove generated build files">
@@ -277,39 +277,39 @@ Target `clean` thường được thiết kế độc lập để người dùng
 </target>
 ```
 
-Không nên mặc định cho mọi lần `build` đều phụ thuộc `clean` nếu dự án muốn tận dụng biên dịch tăng dần theo thời gian sửa đổi tệp. Nếu `clean` nằm trong chuỗi dependency của `build`, đầu ra sẽ bị xóa trước mỗi lần build và các bước cần thiết phải chạy lại.
+Every `build` run should not depend on `clean` by default if the project wants to benefit from incremental compilation based on file modification times. If `clean` is placed in the dependency chain of `build`, outputs will be deleted before every build and all necessary steps will have to run again.
 
-Nếu muốn cung cấp một lệnh build lại từ đầu, tạo target điều phối riêng:
+If you want to provide a command to build from scratch, create a separate orchestration target:
 
 ```xml
 <target name="rebuild" depends="clean,build"
         description="Clean and build from scratch"/>
 ```
 
-Vì thứ tự dependency được khai báo là `clean` rồi `build`, Ant dọn đầu ra trước, sau đó chạy quy trình build. Người dùng có thể lựa chọn giữa `ant build` và `ant rebuild` theo nhu cầu.
+Because the declared dependency order is `clean` followed by `build`, Ant cleans the outputs first and then runs the build workflow. Users can choose between `ant build` and `ant rebuild` depending on their needs.
 
-## 6. Quy tắc đặt tên target
+## 6. Target naming conventions
 
-Tên target là giao diện mà người dùng và các target khác sử dụng. Tên tốt giúp người đọc hiểu công việc mà không cần mở nội dung target.
+Target names form the interface used by users and other targets. Good names help readers understand the work without opening the target body.
 
-Nên dùng tên ngắn, rõ mục đích và nhất quán:
+Use short, purposeful, and consistent names:
 
-| Tên rõ nghĩa | Tên khó hiểu | Lý do |
+| Clear name | Unclear name | Reason |
 |---|---|---|
-| `prepare` | `step1` | Thể hiện mục tiêu chuẩn bị thay vì vị trí trong chuỗi |
-| `compile` | `run2` | Nêu rõ công việc biên dịch |
-| `package` | `doJar` | Thể hiện giai đoạn tạo gói, không gắn tên vào một cách triển khai cụ thể |
-| `clean` | `removeStuff` | Xác định rõ phạm vi dọn dẹp build |
-| `verify` | `checkAll` | Diễn đạt mục tiêu kiểm tra có chủ đích |
-| `rebuild` | `again` | Cho biết đây là quy trình build lại từ đầu |
+| `prepare` | `step1` | Expresses the preparation goal rather than a position in a sequence |
+| `compile` | `run2` | Clearly states the compilation task |
+| `package` | `doJar` | Expresses the packaging stage without tying the name to a specific implementation detail |
+| `clean` | `removeStuff` | Clearly defines the build cleanup scope |
+| `verify` | `checkAll` | Expresses an intentional verification goal |
+| `rebuild` | `again` | Indicates a workflow that builds again from scratch |
 
-Các động từ như `prepare`, `compile`, `test`, `package`, `verify`, `clean` thường phù hợp với target. Nếu cần nhiều biến thể, thêm từ mô tả phạm vi như `compile-main`, `compile-test` hoặc `package-dist`.
+Verbs such as `prepare`, `compile`, `test`, `package`, `verify`, and `clean` are usually well suited for targets. When multiple variants are needed, add a scope qualifier such as `compile-main`, `compile-test`, or `package-dist`.
 
-Tránh tên quá chung như `task1`, `process`, `execute` hoặc `everything`, vì chúng không cho biết tác động của target. Cũng tránh đặt tên theo chi tiết triển khai tạm thời nếu tên đó không phản ánh mục tiêu của công việc.
+Avoid overly generic names like `task1`, `process`, `execute`, or `everything`, because they do not convey the target's effect. Also avoid naming targets after temporary implementation details if that name does not reflect the goal of the work.
 
-## 7. Dùng description để mô tả target
+## 7. Using description to document targets
 
-Thuộc tính `description` cung cấp mô tả ngắn cho target. Nó giúp người dùng hiểu mục tiêu khi liệt kê target bằng `ant -p`:
+The `description` attribute provides a short description for a target. It helps users understand the target's goal when listing targets with `ant -p`:
 
 ```xml
 <target name="clean" description="Remove generated build output">
@@ -324,25 +324,25 @@ Thuộc tính `description` cung cấp mô tả ngắn cho target. Nó giúp ng�
 </target>
 ```
 
-Description nên mô tả kết quả hoặc mục đích, không cần lặp lại nguyên tên target. Ví dụ, `Compile main Java sources` giải thích rõ phạm vi của `compile`.
+A description should describe the result or purpose rather than repeating the target name verbatim. For example, `Compile main Java sources` clearly explains the scope of `compile`.
 
-Với target điều phối không có task, description đặc biệt hữu ích vì nó giúp người dùng hiểu vì sao target tồn tại và những giai đoạn mà nó kết nối.
+For orchestration targets that contain no tasks, `description` is especially useful because it helps users understand why the target exists and which stages it connects.
 
-## 8. Kiểm tra cách thiết kế target
+## 8. Verifying target design
 
-Sau khi viết build file, bạn có thể liệt kê các target và mô tả bằng:
+After writing a build file, you can list targets and their descriptions using:
 
 ```bash
 ant -p
 ```
 
-Để xem thông tin chẩn đoán của Ant khi cần tìm hiểu môi trường thực thi:
+To view Ant diagnostic information when investigating the execution environment:
 
 ```bash
 ant -diagnostics
 ```
 
-Thử gọi từng target độc lập để xác nhận ranh giới trách nhiệm có hữu ích:
+Try invoking each standalone target to confirm that responsibility boundaries are practical:
 
 ```bash
 ant prepare
@@ -352,28 +352,28 @@ ant build
 ant clean
 ```
 
-Các lệnh trên là ví dụ theo build file đã khai báo. Không phải dự án nào cũng có đủ các target đó. Nếu một target được thiết kế là giai đoạn độc lập, hãy kiểm tra nó có thể được gọi trực tiếp và các dependency của nó có chuẩn bị đủ đầu vào hay không.
+The commands above are examples matching the declared build file. Not every project will have all of those targets. If a target is designed as a standalone stage, verify that it can be invoked directly and that its dependencies prepare all required inputs.
 
-Khi xem log, chú ý thứ tự target được thực hiện. Nếu một target làm nhiều việc không liên quan hoặc cần chạy một target khác bằng cách sao chép các task, hãy xem xét tách trách nhiệm và dùng `depends`.
+When reviewing logs, pay attention to the order in which targets execute. If a target does unrelated things or needs to run another target by copying tasks, consider separating responsibilities and using `depends`.
 
-## 9. Các lỗi thiết kế target thường gặp
+## 9. Common target design mistakes
 
-| Vấn đề | Hệ quả | Cách cải thiện |
+| Issue | Consequence | How to improve |
 |---|---|---|
-| Một target làm tất cả | Khó gọi riêng giai đoạn, log dài và khó xác định lỗi | Tách các giai đoạn độc lập thành target riêng rồi kết nối bằng dependency |
-| Mỗi task đều có một target | Build file có quá nhiều target nhỏ, tên và dependency gây nhiễu | Gom các task cùng mục tiêu vào một target |
-| Sao chép task giữa các target | Cùng một công việc phải sửa ở nhiều nơi, dễ phát sinh khác biệt | Đưa công việc dùng chung vào target riêng và khai báo dependency |
-| Target tên chung chung | Người dùng không đoán được target sẽ làm gì | Dùng động từ thể hiện mục tiêu như `compile`, `package`, `clean` |
-| Dependency vòng | Ant không thể tạo thứ tự thực thi hợp lệ | Vẽ lại luồng đầu vào và đầu ra để dependency chỉ đi theo một chiều |
-| `clean` luôn nằm trong `build` | Mỗi lần build đều xóa kết quả trước đó, mất lợi ích incremental | Giữ `clean` riêng và tạo `rebuild` khi cần dọn rồi build lại |
-| Target điều phối chứa nhiều chi tiết triển khai | Quy trình cấp cao khó đọc và khó thay đổi | Để target điều phối chủ yếu kết nối các target giai đoạn |
-| Target không mô tả rõ kết quả | Người dùng không biết khi nào nên gọi | Bổ sung `description` và đặt tên đúng trách nhiệm |
+| One target does everything | Hard to run individual stages, long logs, and hard to pinpoint failures | Split independent stages into separate targets and connect them with dependencies |
+| Every task has its own target | Build file has too many tiny targets, creating noise in names and dependencies | Group tasks serving the same goal into one target |
+| Duplicating tasks across targets | Same work must be updated in multiple places, easily causing drift | Move shared work into a separate target and declare a dependency |
+| Generic target names | Users cannot guess what the target will do | Use goal-oriented verbs such as `compile`, `package`, `clean` |
+| Circular dependencies | Ant cannot determine a valid execution order | Redraw the input-to-output flow so dependencies point in one direction only |
+| `clean` always inside `build` | Every build deletes previous outputs, losing incremental benefits | Keep `clean` separate and create `rebuild` when cleaning before building is needed |
+| Orchestration target full of implementation details | High-level workflow is hard to read and hard to change | Keep orchestration targets focused primarily on connecting stage targets |
+| Target does not clearly describe its outcome | Users do not know when to invoke it | Add `description` and name it according to its responsibility |
 
-Không phải target nào cũng cần được tách hoặc điều phối. Hãy dựa vào nhu cầu gọi riêng, khả năng tái sử dụng, sự độc lập của đầu ra và mức độ dễ hiểu của build file để quyết định.
+Not every target needs to be split or orchestrated. Base your decisions on whether it needs to be invoked separately, reusability, output independence, and how easy the build file is to understand.
 
-## 10. Ví dụ hoàn chỉnh theo trách nhiệm
+## 10. Complete responsibility-based example
 
-Ví dụ sau minh họa cách phân chia trách nhiệm trong một build file nhỏ:
+The following example illustrates how to separate responsibilities in a small build file:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -415,18 +415,18 @@ Ví dụ sau minh họa cách phân chia trách nhiệm trong một build file n
 </project>
 ```
 
-Trách nhiệm của từng target:
+Responsibilities of each target:
 
-| Target | Trách nhiệm | Kết quả chính |
+| Target | Responsibility | Main outcome |
 |---|---|---|
-| `clean` | Xóa đầu ra do build tạo | Thư mục `build` được loại bỏ |
-| `prepare` | Tạo thư mục cần cho các bước sau | Có thư mục class và thư mục phân phối |
-| `compile` | Biên dịch mã nguồn Java | Các tệp `.class` trong `build/classes` |
-| `package` | Đóng gói class thành JAR | JAR trong `build/dist` |
-| `build` | Điều phối quy trình thông thường | Hoàn thành compile và package |
-| `rebuild` | Dọn đầu ra rồi chạy build | Sản phẩm được tạo lại từ đầu |
+| `clean` | Remove build-generated outputs | The `build` directory is removed |
+| `prepare` | Create directories needed for later steps | Classes and distribution directories exist |
+| `compile` | Compile Java source code | `.class` files in `build/classes` |
+| `package` | Package classes into a JAR | JAR in `build/dist` |
+| `build` | Orchestrate the standard workflow | Completes compilation and packaging |
+| `rebuild` | Clean outputs and then run build | Artifacts are recreated from scratch |
 
-Luồng phụ thuộc:
+Dependency flow:
 
 ```text
                     ┌──────────────┐
@@ -444,20 +444,20 @@ Luồng phụ thuộc:
 └─────────┘   └─────────┘   └─────────┘   └─────────┘
 ```
 
-Sơ đồ nhấn mạnh rằng `clean` không phải dependency của `build`. Target `rebuild` là lựa chọn riêng cho trường hợp cần xóa đầu ra trước khi thực hiện quy trình build. Nếu chạy `ant build`, Ant không tự gọi `clean`.
+The diagram emphasizes that `clean` is not a dependency of `build`. The `rebuild` target is a separate choice for cases where outputs need to be deleted before running the build workflow. Running `ant build` does not invoke `clean` automatically.
 
-Ví dụ cần thư mục `src/main/java` có mã nguồn Java để compile. Tùy ứng dụng, hãy bổ sung classpath, tài nguyên, cấu hình compiler và các bước kiểm thử tương ứng. Các target vẫn nên giữ mục tiêu riêng khi mở rộng build file.
+The example requires `src/main/java` with Java source files to compile. Depending on the application, add the corresponding classpath, resources, compiler configuration, and testing steps. Targets should still maintain distinct goals as the build file grows.
 
-## 11. Checklist thiết kế target
+## 11. Target design checklist
 
-- [ ] Mỗi target có tên mô tả được một mục tiêu hoặc giai đoạn cụ thể.
-- [ ] Các task trong một target cùng phục vụ mục tiêu đó.
-- [ ] Những giai đoạn cần gọi riêng đã được tách thành target riêng.
-- [ ] Công việc dùng chung được tái sử dụng thông qua dependency thay vì sao chép task.
-- [ ] Target điều phối thể hiện quy trình cấp cao bằng các dependency rõ ràng.
-- [ ] Dependency đi theo chiều đầu vào đến đầu ra và không tạo chu trình.
-- [ ] `clean` được tách khỏi quy trình build thông thường nếu cần giữ khả năng build tăng dần.
-- [ ] Target có `description` khi mô tả giúp người dùng hiểu mục đích.
-- [ ] Có thể gọi trực tiếp các target giai đoạn và quan sát thứ tự thực thi trong log.
+- [ ] Each target has a name describing a specific goal or stage.
+- [ ] The tasks within a target all serve that goal.
+- [ ] Stages that need to be invoked individually are separated into their own targets.
+- [ ] Shared work is reused through dependencies instead of copying tasks.
+- [ ] Orchestration targets express the high-level workflow through clear dependencies.
+- [ ] Dependencies flow from inputs to outputs without forming cycles.
+- [ ] `clean` is kept separate from the regular build workflow when incremental builds are desired.
+- [ ] Targets have a `description` when a description helps users understand their purpose.
+- [ ] Stage targets can be invoked directly and their execution order can be observed in the logs.
 
-Thiết kế target theo một trách nhiệm rõ ràng giúp build file Ant trở thành mô tả quy trình có cấu trúc. Người dùng có thể gọi một giai đoạn khi cần, còn target điều phối kết nối các giai đoạn thành một quy trình thống nhất. Khi dự án lớn lên, cách tổ chức này giúp thay đổi từng bước mà không phải viết lại hoặc sao chép toàn bộ build logic.
+Designing targets with a clear single responsibility turns an Ant build file into a structured workflow description. Users can invoke a single stage when needed, while orchestration targets connect stages into a unified process. As a project grows, this organization lets you modify individual steps without rewriting or duplicating the entire build logic.

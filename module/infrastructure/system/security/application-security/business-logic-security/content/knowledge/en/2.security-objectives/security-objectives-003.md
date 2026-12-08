@@ -1,206 +1,206 @@
-# Availability of business operations — Tính sẵn sàng của các thao tác nghiệp vụ
+# Availability of business operations
 
-## 1. Mục tiêu của bài học
+## 1. Lesson objectives
 
-Trong chương **Security Objectives**, tính sẵn sàng cần được nhìn từ công việc mà người dùng có quyền thực hiện. Máy chủ trả lời HTTP nhanh chưa có nghĩa khách hàng mua được hàng, nhân viên phê duyệt được hồ sơ hoặc một thanh toán đang chờ có thể đi đến kết quả rõ ràng.
+In the **Security Objectives** chapter, availability must be viewed from the perspective of work that authorized users are entitled to perform. A server returning fast HTTP responses does not mean customers can buy goods, staff can approve records, or a pending payment can reach a clear outcome.
 
-Trong phạm vi Business Logic Security, mục tiêu là bảo vệ khả năng hoàn tất thao tác nghiệp vụ trước việc chiếm giữ tài nguyên, lạm dụng chức năng, tạo công việc không giới hạn và gây kẹt quy trình. Việc bảo vệ này phải đi cùng bất biến nghiệp vụ, quyền theo đối tượng, máy trạng thái, transaction và idempotency.
+Within Business Logic Security, the goal is to protect the ability to complete business operations against resource hoarding, feature abuse, unbounded work creation, and workflow deadlocks. This protection must go hand in hand with business invariants, object-level permissions, state machines, transactions, and idempotency.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt dịch vụ còn hoạt động với nghiệp vụ còn sử dụng được.
-- Nhận diện hành vi làm cạn tài nguyên nghiệp vụ dù từng yêu cầu riêng lẻ vẫn hợp lệ.
-- Đặt mục tiêu đo lường cho thời gian hoàn tất, khả năng tiếp nhận và thời gian phục hồi.
-- Chọn giới hạn tốc độ, số công việc đồng thời, quota, thời hạn giữ tài nguyên và cách phân chia năng lực xử lý.
-- Thiết kế retry, hàng đợi và suy giảm chức năng có kiểm soát mà không phá quy tắc bảo mật khác.
-- Viết tình huống kiểm thử chứng minh người dùng hợp lệ vẫn tiến triển khi có tải lạm dụng trong phạm vi thiết kế.
+- Distinguish a service being up from a business operation being usable.
+- Identify behaviors that exhaust business resources even when each individual request is valid.
+- Set measurable targets for completion time, admission capacity, and recovery time.
+- Select rate limits, concurrency limits, quotas, resource hold durations, and capacity partitioning.
+- Design retries, queues, and graceful degradation without breaking other security rules.
+- Write test cases demonstrating that legitimate users still make progress under abusive load within the design scope.
 
-Bạn nên biết HTTP, transaction và mô hình trạng thái cơ bản. Các con số trong bài là giả định để phân tích, cần được hiệu chỉnh theo đo đạc và chính sách thực tế trước khi triển khai.
+You should know HTTP, transactions, and basic state models. Numbers in this lesson are hypothetical for analysis and must be calibrated against measurements and real policies before deployment.
 
-## 2. Tính sẵn sàng phải gắn với một kết quả nghiệp vụ
+## 2. Availability must be tied to a business outcome
 
-Một phát biểu có ích là:
+A useful statement is:
 
-> Trong điều kiện tải và phụ thuộc đã xác định, chủ thể được phép có thể thực hiện thao tác hợp lệ, nhận kết quả trung thực trong thời hạn chấp nhận được và tiếp tục hoặc phục hồi khi có lỗi.
+> Under defined load and dependency conditions, an authorized actor can execute a valid operation, receive an honest result within an acceptable time limit, and continue or recover when errors occur.
 
-Phát biểu này chứa bốn phần cần làm rõ: **ai được phục vụ**, **thao tác nào**, **điều kiện vận hành nào** và **thời hạn bao lâu**. Không có hệ thống hữu hạn nào cam kết phục vụ vô hạn công việc đồng thời; cần xác định cả hành vi khi vượt khả năng đã thiết kế.
+This statement contains four parts that must be clarified: **who is served**, **which operation**, **under what operating conditions**, and **within what time limit**. No finite system can promise to serve unbounded concurrent work; behavior when exceeding designed capacity must also be defined.
 
-| Tín hiệu hạ tầng | Điều có thể vẫn hỏng ở tầng nghiệp vụ |
+| Infrastructure signal | What may still be broken at the business layer |
 | --- | --- |
-| `/health` trả thành công | Toàn bộ suất đặt đã bị một nhóm tài khoản giữ nhưng không sử dụng |
-| API tạo tác vụ trả rất nhanh | Tác vụ nằm mãi trong hàng đợi, không hoàn thành trước hạn |
-| Cơ sở dữ liệu còn kết nối được | Các transaction dài chiếm khóa trên những đối tượng quan trọng |
-| CPU trung bình thấp | Quota gửi mã xác nhận hoặc hạn mức gọi nhà cung cấp đã cạn |
-| Người dùng vẫn đăng nhập được | Đơn hàng bị treo ở trạng thái chờ và không có đường tiếp tục |
+| `/health` returns success | All booking slots have been held by a group of accounts without being used |
+| Task-creation API responds very fast | Tasks sit in the queue forever and never finish before deadline |
+| Database is still reachable | Long transactions hold locks on critical objects |
+| Average CPU is low | Verification-code quota or provider call limit is exhausted |
+| Users can still log in | Orders are stuck in a waiting state with no path forward |
 
-Vì vậy, một đáp ứng `PENDING` trung thực có thể là bước hợp lệ của quy trình bất đồng bộ, nhưng không tự chứng minh thao tác đã sẵn sàng theo yêu cầu của người dùng. Cần quan sát cả việc đi đến kết quả cuối cùng.
+Therefore, an honest `PENDING` response may be a valid step in an asynchronous workflow, but it does not by itself prove the operation is available as required by users. Reaching the final outcome must also be observed.
 
-### 2.1. Hai nhóm tài nguyên đều cần được bảo vệ
+### 2.1. Both resource groups must be protected
 
-**Tài nguyên kỹ thuật** gồm luồng xử lý, bộ nhớ, kết nối cơ sở dữ liệu, dung lượng hàng đợi, thời gian CPU và số kết nối ra ngoài.
+**Technical resources** include worker threads, memory, database connections, queue capacity, CPU time, and outbound connections.
 
-**Tài nguyên nghiệp vụ** gồm hàng tồn có thể bán, suất đặt lịch, số hồ sơ được xử lý, ngân sách khuyến mại, quota xác minh và thời gian của người phê duyệt.
+**Business resources** include sellable inventory, booking slots, processable records, promotional budgets, verification quotas, and approver time.
 
-Một hệ thống có thể dư tài nguyên kỹ thuật nhưng hết khả năng phục vụ nghiệp vụ. Ví dụ, hàng còn trong kho nhưng tất cả đều đang bị giữ trong các giỏ hàng không có ý định thanh toán.
+A system may have spare technical resources yet run out of business serving capacity. For example, goods are still in the warehouse, but all of them are held in carts with no intention to pay.
 
-OWASP API6:2023 lưu ý rằng tự động hóa quá mức các luồng như mua hàng hoặc đặt chỗ có thể khiến người dùng hợp lệ mất cơ hội sử dụng dịch vụ. Điều này phụ thuộc vào chính sách của từng nghiệp vụ, không chỉ vào số request. [Nguồn: OWASP Unrestricted Access to Sensitive Business Flows](https://api-security.owasp.org/editions/2023/en/0xa6-unrestricted-access-to-sensitive-business-flows/).
+OWASP API6:2023 notes that excessive automation of flows such as purchasing or booking can deprive legitimate users of the opportunity to use the service. This depends on each business's policy, not just request counts. [Source: OWASP Unrestricted Access to Sensitive Business Flows](https://api-security.owasp.org/editions/2023/en/0xa6-unrestricted-access-to-sensitive-business-flows/).
 
-### 2.2. Phân biệt an toàn và khả năng tiến triển
+### 2.2. Distinguishing safety and liveness
 
-- **Safety — không xảy ra điều bị cấm:** không bán vượt tồn kho, không duyệt sai người, không ghi nhận thanh toán hai lần.
-- **Liveness — công việc có thể tiến triển:** yêu cầu đã được nhận không bị chờ vô hạn; tài nguyên tạm giữ được xử lý khi hết hạn; công việc lỗi có đường phục hồi.
+- **Safety — prohibited things do not happen:** do not oversell inventory, do not approve by the wrong person, do not record payment twice.
+- **Liveness — work can make progress:** accepted requests do not wait forever; temporarily held resources are handled on expiration; failed work has a recovery path.
 
-Ví dụ, khóa toàn bộ chức năng mua hàng có thể ngăn bán vượt kho nhưng không đạt mục tiêu sẵn sàng. Ngược lại, bỏ kiểm tra tồn kho để mọi yêu cầu đều thành công sẽ phá tính đúng đắn. Thiết kế cần chỉ rõ khả năng tiến triển **trong các điều kiện an toàn của nghiệp vụ**.
+For example, locking the entire purchasing feature prevents overselling inventory but fails the availability objective. Conversely, skipping inventory checks so every request succeeds breaks correctness. Designs must specify liveness **within the safety conditions of the business**.
 
-## 3. Ví dụ xuyên suốt: luồng giữ hàng và thanh toán
+## 3. Running example: inventory hold and checkout flow
 
-Giả sử một sàn bán hàng hỗ trợ nhiều cửa hàng, mỗi cửa hàng có `tenantId`. Một sản phẩm có 40 đơn vị có thể bán. Khách hàng tạo một lượt giữ hàng trước khi thanh toán.
+Suppose a marketplace supports multiple stores, each with a `tenantId`. A product has 40 sellable units. A customer creates an inventory hold before paying.
 
-Chính sách giả định:
+Assumed policy:
 
-1. Mỗi lượt giữ tối đa 2 đơn vị sản phẩm.
-2. Mỗi người mua có tối đa 2 lượt giữ chưa kết thúc trong một cửa hàng.
-3. Lượt giữ ở trạng thái `ACTIVE` có thời hạn 120 giây do máy chủ xác lập.
-4. Khi hết hạn, hệ thống đặt mục tiêu thu hồi lượt giữ thông thường trong 30 giây tiếp theo.
-5. Lượt đã bắt đầu thanh toán nhưng chưa biết kết quả cần được đối soát; không áp dụng máy móc quy tắc thu hồi của `ACTIVE`.
-6. Gửi lại cùng ý định không được giữ thêm hàng hoặc tạo thêm lần thanh toán.
-7. Công việc tạo lượt giữ mới không được chiếm toàn bộ năng lực xử lý xác nhận thanh toán và giải phóng tài nguyên.
+1. Each hold reserves at most 2 product units.
+2. Each buyer has at most 2 open holds in a store.
+3. A hold in `ACTIVE` state has a 120-second duration set by the server.
+4. Upon expiration, the system targets reclaiming ordinary holds within the next 30 seconds.
+5. Holds that have begun payment with an unknown outcome must be reconciled; do not mechanically apply the `ACTIVE` expiration rule.
+6. Resending the same intent must not reserve more inventory or create another payment attempt.
+7. Work to create new holds must not starve capacity for payment confirmation and resource release.
 
-Các giới hạn này không chứng minh đã giải quyết mọi dạng bot. Nhiều tài khoản có thể cùng thuộc một người. Nhưng chúng cho biết rõ đơn vị cần đo, trạng thái cần quản lý và nơi cần đặt kiểm soát.
+These limits do not prove all forms of bots are solved. Multiple accounts may belong to the same person. However, they make clear which units to measure, which states to manage, and where to place controls.
 
-### 3.1. Kịch bản gây mất sẵn sàng
+### 3.1. Availability loss scenario
 
-Nếu mỗi tài khoản có thể giữ hàng không giới hạn và không hết hạn, chỉ vài lượt gọi API đã đủ làm toàn bộ hàng không còn khả dụng. CPU, băng thông và tỷ lệ phản hồi HTTP vẫn có thể bình thường.
+If every account can hold inventory without limits and without expiration, a few API calls are enough to make all stock unavailable. CPU, bandwidth, and HTTP response rates may still look normal.
 
-Nếu lượt giữ có thời hạn nhưng người dùng được tự đặt `expiresAt` hoặc gia hạn vô hạn, sự chiếm giữ vẫn tiếp tục. Nếu có job thu hồi nhưng job dùng chung một hàng đợi luôn đầy, “có cơ chế hết hạn” cũng chưa đủ bảo đảm hàng được trả lại đúng thời gian.
+If holds have a duration but users can set `expiresAt` themselves or extend infinitely, hoarding continues. If an expiration job exists but shares a queue that is always full, "having an expiration mechanism" is still insufficient to guarantee inventory is returned on time.
 
-Một chuỗi nhân quả cần được phân tích đầy đủ:
+A full causal chain needs analysis:
 
 ```text
-Tạo nhiều lượt giữ hợp lệ về hình thức
-  → số hàng khả dụng giảm
-  → khách khác không thể mua
-  → khách thử lại nhiều hơn
-  → tải tạo/đọc lượt giữ tăng
-  → job thu hồi và xác nhận bị chậm
-  → thời gian chiếm giữ kéo dài thêm
+Creating many syntactically valid holds
+  → available inventory drops
+  → other customers cannot buy
+  → customers retry more often
+  → hold creation/read load rises
+  → expiration and confirmation jobs slow down
+  → hoarding duration stretches even longer
 ```
 
-Kiểm soát cần cắt được chuỗi này ở nhiều điểm, thay vì chỉ tăng thêm máy chủ.
+Controls must break this chain at multiple points rather than simply adding more servers.
 
-### 3.2. Những bất biến hỗ trợ tính sẵn sàng
+### 3.2. Invariants supporting availability
 
-Với một sản phẩm trong mô hình không nhập thêm hoặc điều chỉnh kho:
+For a product in a model without restocking or manual inventory adjustments:
 
 ```text
 available_quantity >= 0
 held_quantity >= 0
 sold_quantity >= 0
 
-available_quantity + held_quantity + sold_quantity = tổng số ban đầu
+available_quantity + held_quantity + sold_quantity = initial total
 
-open_holds(tenant, buyer) <= giới hạn chưa kết thúc
+open_holds(tenant, buyer) <= open hold limit
 
-Mỗi lượt giữ kết thúc chỉ hoàn trả hoặc tiêu thụ hàng một lần.
+Each completed hold returns or consumes inventory only once.
 ```
 
-Các bất biến này giữ dữ liệu đúng. Mục tiêu tiến triển đi kèm là: lượt giữ hết hạn đủ điều kiện phải được xử lý trong thời hạn mục tiêu, và người dùng hợp lệ không bị chờ vô hạn do nhóm khác chiếm công việc.
+These invariants keep data correct. The accompanying liveness objective is: eligible expired holds must be processed within the target window, and legitimate users must not wait indefinitely because another group monopolizes work.
 
-`open_holds` cần đếm cả lượt đang thanh toán nhưng chưa rõ kết quả, nếu chúng vẫn chiếm hàng. Chỉ đếm trạng thái `ACTIVE` sẽ cho phép người dùng đẩy nhiều lượt sang trạng thái chờ rồi tiếp tục chiếm thêm hàng.
+`open_holds` must count holds currently in payment with an unknown outcome if they still occupy inventory. Counting only `ACTIVE` state would let a user push multiple holds into pending state and keep claiming more inventory.
 
-## 4. Đặt mục tiêu có thể đo và kiểm chứng
+## 4. Setting measurable and verifiable objectives
 
-Tránh yêu cầu chung chung như “checkout phải luôn sẵn sàng”. Một mục tiêu hữu ích cần chỉ rõ tải, kết quả hợp lệ, độ trễ, tỷ lệ đáp ứng và cách tính thất bại.
+Avoid vague requirements like "checkout must always be available." A useful objective specifies load, valid outcomes, latency, response rate, and how failures are counted.
 
-| Thành phần | Ví dụ mục tiêu cho mô hình học tập |
+| Component | Example objective for the learning model |
 | --- | --- |
-| Tiếp nhận | Trong hồ sơ tải đã kiểm thử, phần lớn ý định hợp lệ nhận được kết quả tiếp nhận hoặc từ chối có lý do trong 2 giây |
-| Hoàn tất | Theo dõi tỷ lệ ý định hợp lệ đạt kết quả cuối đúng trong cửa sổ thời gian đã định nghĩa |
-| Hết hạn | Ít nhất 99% lượt `ACTIVE` đủ điều kiện được thu hồi trong 30 giây sau hạn giữ |
-| Công bằng | Một cửa hàng hoặc người mua gây tải cao không làm nhóm được bảo vệ mất toàn bộ năng lực xử lý |
-| Phục hồi | Sau khi ngừng tải lạm dụng, độ trễ, tuổi hàng đợi và tốc độ hoàn tất trở về ngưỡng mục tiêu trong thời gian đã đo |
+| Admission | Under the tested load profile, the majority of valid intents receive an accepted or reasoned rejection result within 2 seconds |
+| Completion | Track the rate of valid intents reaching the right final outcome within a defined time window |
+| Expiration | At least 99% of eligible `ACTIVE` holds are reclaimed within 30 seconds after hold expiration |
+| Fairness | One store or buyer generating high load does not deprive protected groups of all processing capacity |
+| Recovery | After abusive load stops, latency, queue age, and completion rate return to target thresholds within a measured time |
 
-Đây là mẫu đặc tả. Để thành SLO triển khai được, cần bổ sung cửa sổ đo, giá trị tỷ lệ còn thiếu, phân bố tải, số khách đồng thời, quy mô dữ liệu và tình trạng các hệ thống phụ thuộc.
+This is a specification template. To become an actionable SLO, add measurement windows, missing percentage values, load distribution, concurrent clients, data scale, and dependency health assumptions.
 
-### 4.1. Đo ý định thay vì đếm mọi request như nhau
+### 4.1. Measure intents instead of counting every request equally
 
-Một khách hàng gửi lại cùng lệnh 5 lần không có nghĩa có 5 cơ hội mua độc lập. Ngược lại, 5 lần phản hồi thành công cho cùng một ý định không phải 5 giao dịch hoàn tất.
+A customer resending the same command 5 times does not mean 5 independent purchase opportunities. Conversely, 5 successful responses for the same intent are not 5 completed transactions.
 
-Có thể theo dõi tỷ lệ:
+One can track the ratio:
 
 ```text
-tỷ lệ hoàn tất đúng hạn =
-    số ý định hợp lệ duy nhất đạt kết quả đúng trong hạn
-    / số ý định hợp lệ duy nhất đủ thời gian quan sát
+on-time completion rate =
+    unique valid intents reaching correct outcome on time
+    / unique valid intents with sufficient observation window
 ```
 
-Phải định nghĩa trước cách nhận diện ý định, tính hợp lệ và cửa sổ quan sát. Không xác định “hợp lệ” chỉ bằng việc yêu cầu đã qua admission control, vì như vậy các khách bị chặn nhầm sẽ biến mất khỏi mẫu đo.
+How intents, validity, and observation windows are identified must be defined beforehand. Do not define "valid" merely as requests that passed admission control, because wrongly blocked customers would disappear from the sample.
 
-Không phải lúc nào cũng biết chính xác đâu là bot hay người dùng thật. Có thể kết hợp nhóm khách đã xác minh, hành trình kiểm tra tổng hợp được kiểm soát, mẫu điều tra và số liệu chặn nhầm. Báo cáo cần nêu phạm vi nhận diện thay vì khẳng định đã đo hoàn hảo mọi người dùng hợp lệ.
+It is not always possible to distinguish bots from real users with certainty. One can combine verified customer cohorts, controlled synthetic check journeys, investigation samples, and false-positive metrics. Reports should state the identification scope rather than claiming perfect measurement of all legitimate users.
 
-### 4.2. Không để số liệu đẹp che mất nhu cầu không được phục vụ
+### 4.2. Do not let vanity metrics hide unserved demand
 
-Nếu hàng bị giữ hết, tỷ lệ thành công của số request còn được phép tạo lượt giữ có thể vẫn cao. Vì vậy, cần quan sát thêm số lần không có hàng do đang giữ, tuổi lượt giữ, tỷ lệ giữ thành mua và mức tập trung tài nguyên theo chủ thể.
+If all inventory is held, the success rate of remaining requests allowed to create holds might still appear high. Therefore, also observe out-of-stock rates caused by holds, hold age, hold-to-purchase conversion rate, and resource concentration by actor.
 
-Tương tự, hàng đợi nhỏ có thể do hệ thống từ chối gần như toàn bộ công việc. Phải xem đồng thời tốc độ nhận, tốc độ từ chối, tốc độ hoàn tất và thời gian phục hồi.
+Similarly, a small queue may result from the system rejecting nearly all work. Acceptance rate, rejection rate, completion rate, and recovery time must be viewed together.
 
-## 5. Giới hạn theo ý nghĩa và chi phí của thao tác
+## 5. Limiting by operation meaning and cost
 
-Một giới hạn “100 request mỗi phút” không cho biết mỗi request làm bao nhiêu việc. Một request tạo 1 dòng hàng và một request xử lý 10.000 dòng không có cùng chi phí.
+A limit of "100 requests per minute" does not tell how much work each request performs. A request creating 1 line item and a request processing 10,000 lines do not have the same cost.
 
-OWASP API4:2023 đề cập rủi ro khi thiếu giới hạn thời gian xử lý, kích thước đầu vào, số thao tác trong một batch hoặc mức tiêu thụ dịch vụ có tính phí. Cần đặt giới hạn ở đơn vị công việc thực sự. [Nguồn: OWASP Unrestricted Resource Consumption](https://api-security.owasp.org/editions/2023/en/0xa4-unrestricted-resource-consumption/).
+OWASP API4:2023 highlights risks when missing limits on processing time, input size, operations in a batch, or consumption of paid services. Limits should be placed on actual units of work. [Source: OWASP Unrestricted Resource Consumption](https://api-security.owasp.org/editions/2023/en/0xa4-unrestricted-resource-consumption/).
 
-| Cơ chế | Đơn vị giới hạn | Vấn đề giải quyết |
+| Mechanism | Unit of limit | Problem addressed |
 | --- | --- | --- |
-| Rate limit | Số lần trong một khoảng thời gian | Tốc độ gửi lệnh hoặc gọi dịch vụ |
-| Concurrency limit | Số công việc đang chạy | Cạn luồng, kết nối hoặc năng lực phụ thuộc |
-| Quota nghiệp vụ | Số lượng/giá trị tài nguyên theo chủ thể và kỳ hạn | Chiếm hàng, suất đặt, lượt xác minh hoặc ngân sách |
-| Giới hạn kích thước | Số dòng, số phần tử, dung lượng | Một request gây công việc quá lớn |
-| Deadline/timeout | Thời gian chờ hoặc xử lý | Công việc chiếm tài nguyên quá lâu |
-| Giới hạn hàng đợi | Số công việc hoặc tổng dung lượng đang chờ | Bộ nhớ, lưu trữ và độ trễ tăng không kiểm soát |
+| Rate limit | Count within a time interval | Rate of submitting commands or calling services |
+| Concurrency limit | Number of in-flight jobs | Exhausting threads, connections, or dependency capacity |
+| Business quota | Quantity/value of resource per actor and period | Hoarding inventory, booking slots, verification attempts, or budget |
+| Size limit | Line count, item count, payload size | Single request causing excessive work |
+| Deadline/timeout | Wait or processing time | Work holding resources too long |
+| Queue limit | Job count or total queued size | Memory, storage, and latency growing unchecked |
 
-Các cơ chế bổ sung cho nhau. Tốc độ thấp vẫn có thể gây cạn tài nguyên nếu mỗi công việc kéo dài nhiều phút. Ngược lại, giới hạn đồng thời không chặn được việc chiếm toàn bộ hàng rồi để yên.
+Mechanisms complement one another. A low request rate can still exhaust resources if each job takes several minutes. Conversely, concurrency limits do not stop someone from holding all stock and leaving it idle.
 
-### 5.1. Chọn khóa giới hạn đúng phạm vi
+### 5.1. Choosing properly scoped limit keys
 
-Có thể phối hợp giới hạn theo người dùng, cửa hàng, đối tượng nóng, thao tác và toàn hệ thống. Định danh người dùng phải lấy từ ngữ cảnh xác thực; `tenantId` do client chọn cần được kiểm tra quyền trước khi dùng như phạm vi nghiệp vụ đáng tin.
+Limits can be combined by user, store, hot object, operation, and whole system. User identity must come from the authentication context; a client-selected `tenantId` must be permission-checked before being used as a trusted business scope.
 
-Giới hạn theo IP là một tín hiệu bổ sung. Nhiều người hợp lệ có thể dùng chung IP, còn một tác nhân có thể dùng nhiều IP. Tương tự, giới hạn theo tài khoản cần được xem cùng nguy cơ tạo nhiều tài khoản và mục tiêu công bằng của sản phẩm.
+IP-based limiting is a supplementary signal. Many legitimate users may share an IP, while one attacker may use many IPs. Similarly, account-based limits must be evaluated alongside multi-account creation risks and product fairness goals.
 
-Trạng thái của chính bộ giới hạn cũng cần được chặn tăng trưởng: không lưu vô hạn khóa tùy ý do máy khách tạo, không để hết hạn khóa gây bùng tải và không thực hiện một truy vấn đắt tiền cho mọi request bị chặn.
+The limiter's own state must also have bounded growth: do not store unbounded arbitrary keys created by clients, do not let key expiration cause traffic spikes, and do not execute an expensive query for every blocked request.
 
-### 5.2. Giới hạn tổng cần được thực thi nguyên tử
+### 5.2. Aggregate limits must be enforced atomically
 
-Hai yêu cầu có thể cùng đọc “đang có 1 lượt giữ, giới hạn là 2”, rồi mỗi yêu cầu tạo thêm một lượt. Kết quả là 3 lượt đang mở dù từng lần kiểm tra riêng đều đạt.
+Two requests may both read "currently 1 hold, limit is 2," and then each creates one more hold. The result is 3 open holds even though each individual check passed.
 
-Nếu quota là điều kiện cứng, việc nhận quota và tạo tài nguyên phải có cơ chế nhất quán phù hợp. Một bộ đếm trong bộ nhớ của mỗi máy chủ không tự tạo thành quota chung cho toàn bộ cụm.
+If a quota is a hard condition, claiming quota and creating the resource require an appropriate consistency mechanism. An in-memory counter on each server does not itself form a cluster-wide quota.
 
-## 6. Giới hạn công việc đồng thời để bảo vệ năng lực xử lý
+## 6. Limiting concurrent work to protect processing capacity
 
-### 6.1. Admission control là quyết định trước khi làm việc tốn kém
+### 6.1. Admission control decides before doing expensive work
 
-**Admission control** quyết định có nhận thêm công việc vào tài nguyên được bảo vệ hay không. Khi hết năng lực, hệ thống cần trả kết quả có chủ đích hoặc chuyển sang một hàng đợi hữu hạn, thay vì để mọi yêu cầu cùng chờ trong bộ nhớ.
+**Admission control** decides whether to admit more work into a protected resource. When out of capacity, the system must return an intentional response or route to a bounded queue, rather than letting every request wait in memory.
 
-Ví dụ, có thể dành một ngân sách đồng thời riêng cho tạo lượt giữ mới. Việc đọc trạng thái thanh toán, xử lý xác nhận và thu hồi lượt giữ có ngân sách khác. Đây là cách cô lập ảnh hưởng của một nhóm công việc, thường được gọi là **bulkhead**.
+For instance, a dedicated concurrency budget can be reserved for creating new holds. Reading payment status, processing confirmations, and expiring holds have separate budgets. This isolates the impact of one workload group, commonly called a **bulkhead**.
 
 ```mermaid
 flowchart LR
-    INPUT[Yêu cầu vào] --> EARLY[Giới hạn đầu vào và kiểm tra danh tính]
-    EARLY --> ROUTE[Phân loại thao tác]
-    ROUTE --> NEW[Ngân sách tạo lượt giữ]
-    ROUTE --> FINAL[Ngân sách xác nhận thanh toán]
-    ROUTE --> FREE[Ngân sách thu hồi và đối soát]
-    NEW --> RULE[Quyền đối tượng và bất biến]
+    INPUT[Incoming request] --> EARLY[Input limits and identity check]
+    EARLY --> ROUTE[Classify operation]
+    ROUTE --> NEW[Hold creation budget]
+    ROUTE --> FINAL[Payment confirmation budget]
+    ROUTE --> FREE[Expiration and reconciliation budget]
+    NEW --> RULE[Object permissions and invariants]
     FINAL --> RULE
     FREE --> RULE
-    RULE --> DATA[Giao dịch dữ liệu]
+    RULE --> DATA[Data transactions]
 ```
 
-Các nhánh vẫn có thể dùng chung cơ sở dữ liệu hoặc dịch vụ ngoài. Tách luồng ở ứng dụng chưa bảo đảm cô lập hoàn toàn; cần phân bổ cả kết nối, worker và năng lực phụ thuộc, rồi đo mức phục vụ thực tế.
+Branches may still share a database or external services. Separating threads at the application layer does not guarantee full isolation; connections, workers, and dependency capacity must also be allocated, and actual service levels measured.
 
-### 6.2. Ví dụ Java: cổng đồng thời cục bộ không tạo hàng chờ
+### 6.2. Java example: local non-queuing concurrency gate
 
-Đoạn Java sau là một thành phần độc lập, dùng `Semaphore` để giới hạn số lời gọi đồng bộ đang chạy qua **cùng một instance**. Nó không triển khai xác thực, quota nghiệp vụ hoặc chống thanh toán trùng.
+The following Java snippet is a standalone component using `Semaphore` to limit synchronous calls running concurrently through **a single instance**. It does not implement authentication, business quotas, or duplicate payment prevention.
 
 ```java
 import java.util.concurrent.Callable;
@@ -237,31 +237,31 @@ public final class LocalBulkhead {
 }
 ```
 
-Có thể cấu hình một instance dùng chung cho nhánh tạo lượt giữ trong mỗi tiến trình, với số permit được chọn từ năng lực đã đo. Không tạo một `LocalBulkhead` mới cho từng request, vì khi đó các request không chia sẻ giới hạn.
+One shared instance can be configured for the hold-creation path per process, with permit count chosen from measured capacity. Do not create a new `LocalBulkhead` per request, as requests would not share the limit.
 
-Theo hợp đồng của Java, `tryAcquire()` không tham số thử nhận permit ngay tại thời điểm gọi; `release()` trả lại permit. Bản thân lời gọi không chờ này không bảo đảm thứ tự công bằng giữa người dùng hoặc tenant. [Tài liệu Java Semaphore](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Semaphore.html).
+Per Java's contract, no-argument `tryAcquire()` attempts to acquire a permit immediately at call time; `release()` returns a permit. This non-blocking call itself does not guarantee fair ordering across users or tenants. [Java Semaphore documentation](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Semaphore.html).
 
-Những giới hạn cần hiểu rõ:
+Limits to understand clearly:
 
-- Nếu có 5 tiến trình, mỗi tiến trình có 12 permit, có thể có đến 60 công việc chạy qua các cổng đó; đây không phải giới hạn toàn cụm bằng 12.
-- `finally` bảo đảm trả permit khi lời gọi kết thúc thông thường hoặc ném lỗi; nếu công việc treo mãi, vẫn phải có timeout ở các tầng tài nguyên thực tế.
-- Không bọc một hàm chỉ trả `Future` rồi coi permit đã đại diện cho toàn bộ công việc bất đồng bộ: hàm có thể trả về trước khi tài nguyên được giải phóng.
-- Hủy chờ ở phía client không chứng minh công việc phía máy chủ đã dừng. Permit phải phản ánh thời gian chiếm dụng thực tế.
-- Giới hạn đồng thời chung không tự ngăn một tenant giành hết permit. Công bằng cần cơ chế phân bổ riêng.
+- With 5 processes, each having 12 permits, up to 60 jobs can pass those gates; this is not a cluster-wide limit of 12.
+- `finally` ensures releasing the permit when the call completes normally or throws; if work hangs forever, timeouts are still required at real resource layers.
+- Do not wrap a method that simply returns a `Future` and assume the permit represents the entire asynchronous job: the method may return before resources are freed.
+- Client-side cancellation does not prove server-side work has stopped. Permits must reflect actual occupancy time.
+- A shared concurrency limit does not prevent one tenant from consuming all permits. Fairness requires separate allocation mechanisms.
 
-### 6.3. Không để công việc nền quan trọng bị bỏ đói
+### 6.3. Do not starve critical background work
 
-Thu hồi lượt giữ, xác nhận kết quả và đối soát đều giúp giải phóng trạng thái đang chiếm tài nguyên. Nếu chúng dùng chung hàng chờ với tạo lượt giữ mới, tải lạm dụng có thể trì hoãn chính cơ chế phục hồi.
+Expiring holds, confirming outcomes, and reconciling all free up states that occupy resources. If they share a queue with new hold creation, abusive load can delay the recovery mechanism itself.
 
-Có thể dành worker, kết nối hoặc phần năng lực tối thiểu cho các thao tác kết thúc. Mức ưu tiên không có nghĩa bỏ xác minh: một endpoint tự nhận là callback thanh toán vẫn phải kiểm tra nguồn và nội dung trước khi tạo thay đổi.
+Dedicated workers, connections, or minimum reserved capacity can be allocated to completion operations. Priority does not mean skipping verification: an endpoint claiming to be a payment callback must still verify source and content before making changes.
 
-## 7. Giữ hàng có giới hạn cần transaction và trạng thái bền vững
+## 7. Bounded holds require transactions and durable state
 
-### 7.1. Nhận quota và giữ tồn kho trong cùng thao tác nhất quán
+### 7.1. Claim quota and reserve inventory in one consistent operation
 
-Giả sử có bản ghi `buyer_hold_budget` cho từng người mua trong cửa hàng và bản ghi `inventory` cho từng sản phẩm. Các bản ghi có khóa duy nhất phù hợp; bộ đếm là `NOT NULL` và không âm. Việc khởi tạo bản ghi ngân sách cũng phải xử lý cạnh tranh bằng khóa duy nhất.
+Suppose there is a `buyer_hold_budget` record per buyer in a store and an `inventory` record per product. Records have appropriate unique keys; counters are `NOT NULL` and non-negative. Initializing budget records must also handle concurrency via unique keys.
 
-Mã SQL có tham số dưới đây minh họa luồng cho một dòng sản phẩm. Nó cần được điều phối bởi mã ứng dụng; các dòng chú thích kiểm tra số dòng là điều kiện bắt buộc trước khi thực hiện bước kế tiếp.
+The parameterized SQL below illustrates the flow for a single product line. It must be orchestrated by application code; the comments checking row counts are mandatory conditions before executing the next step.
 
 ```sql
 BEGIN;
@@ -272,7 +272,7 @@ WHERE tenant_id = :trusted_tenant_id
   AND buyer_id = :authenticated_buyer_id
   AND open_hold_count < :server_max_open_holds;
 
--- Ứng dụng phải kiểm tra affectedRows = 1; nếu không, ROLLBACK.
+-- Application must verify affectedRows = 1; otherwise, ROLLBACK.
 
 UPDATE inventory
 SET available_quantity = available_quantity - :validated_quantity,
@@ -281,7 +281,7 @@ WHERE tenant_id = :trusted_tenant_id
   AND sku_id = :sku_id
   AND available_quantity >= :validated_quantity;
 
--- Ứng dụng phải kiểm tra affectedRows = 1; nếu không, ROLLBACK.
+-- Application must verify affectedRows = 1; otherwise, ROLLBACK.
 
 INSERT INTO reservation (
     id, tenant_id, buyer_id, sku_id, quantity,
@@ -295,327 +295,327 @@ INSERT INTO reservation (
 COMMIT;
 ```
 
-Điều kiện trước khi vào luồng:
+Preconditions before entering the flow:
 
-- Đã xác thực, kiểm tra quyền theo cửa hàng và giới hạn chi phí đầu vào.
-- Số lượng là số nguyên trong khoảng chính sách, chẳng hạn từ 1 đến 2; không tin giá trị âm, bằng 0 hoặc quá lớn.
-- Hạn giữ và giới hạn quota do máy chủ quyết định.
-- Đã tích hợp cơ chế idempotency: retry đã có kết quả không chạy lại phần cấp quota. Việc nhận khóa và thay đổi nội bộ cần nhất quán.
+- Authenticated, store-level permissions checked, and input cost bounded.
+- Quantity is an integer within policy bounds, e.g., 1 to 2; do not trust negative, zero, or oversized values.
+- Hold duration and quota limits are determined by the server.
+- Idempotency integrated: retries with an existing result do not re-run quota deduction. Acquiring the key and internal mutations must be consistent.
 
-Nếu không đủ hàng, bước cập nhật ngân sách trước đó phải rollback. Nếu tạo bản ghi lượt giữ thất bại, cả ngân sách và hàng giữ cũng phải rollback. Không trả kết quả nhận giữ thành công trước khi commit.
+If inventory is insufficient, the earlier budget update must roll back. If creating the reservation record fails, both budget and held inventory must roll back. Never return a successful hold result before committing.
 
-Với nhiều sản phẩm hoặc nhiều bộ đếm, cần thứ tự truy cập/khóa nhất quán trên mọi đường ghi, giới hạn số dòng và chiến lược xử lý deadlock có số lần thử hữu hạn. Không để một request lớn khóa tùy ý nhiều đối tượng nóng.
+For multiple products or multiple counters, consistent access/locking order across all write paths, row count limits, and deadlock handling with finite retries are needed. Do not let one large request lock arbitrarily many hot objects.
 
-### 7.2. Hết hạn là một chuyển trạng thái, không chỉ là một timestamp
+### 7.2. Expiration is a state transition, not just a timestamp
 
-Có `expires_at` không có nghĩa tài nguyên đã được trả lại. Cần một thao tác thu hồi bảo đảm:
+Having `expires_at` does not mean resources have been returned. A reclamation operation must guarantee:
 
-1. Lượt giữ thuộc phạm vi xử lý và vẫn là `ACTIVE`.
-2. Đã đến hạn theo nguồn thời gian đáng tin được hệ thống quy định.
-3. Chuyển sang trạng thái kết thúc chỉ thành công một lần.
-4. Hoàn trả hàng và giảm `open_hold_count` trong cùng transaction với chuyển trạng thái.
+1. The hold is within scope and still `ACTIVE`.
+2. It is due according to the authoritative time source defined by the system.
+3. Transitioning to a terminal state succeeds only once.
+4. Inventory is returned and `open_hold_count` decremented in the same transaction as the state transition.
 
-Nếu worker chạy lại hoặc hai worker xử lý cùng bản ghi, chỉ lượt thắng điều kiện mới được hoàn trả hàng. Một câu lệnh tăng tồn kho không gắn với kết quả chuyển trạng thái có thể hoàn trả hai lần.
+If a worker reruns or two workers process the same record, only the attempt winning the condition may return inventory. An increment-inventory statement not tied to the state transition outcome can refund stock twice.
 
-Nên có chỉ mục phục vụ tìm các lượt đủ điều kiện theo trạng thái và hạn, xử lý theo batch hữu hạn, theo dõi tuổi bản ghi cũ nhất và cho phép tiếp tục sau khi worker dừng. Quét toàn bảng liên tục có thể khiến job thu hồi trở thành nguồn gây quá tải.
+Indexes should support finding eligible holds by state and expiration, processing in bounded batches, tracking oldest record age, and allowing resumption after worker stops. Continuous full-table scans can turn expiration jobs into a source of overload.
 
-### 7.3. Quyền thao tác phải bảo vệ cả việc chiếm và việc giải phóng
+### 7.3. Action permissions must protect both claiming and releasing
 
-Chủ thể không có quyền không được tạo lượt giữ cho người khác, gia hạn thời gian của họ, hủy lượt giữ của khách khác hoặc sửa trực tiếp trạng thái. Tấn công vào khả năng sử dụng dịch vụ có thể đến từ việc phá tài nguyên đang thuộc người dùng hợp lệ, không chỉ từ việc chiếm thêm tài nguyên.
+Unauthorized actors must not create holds for others, extend their durations, cancel another customer's hold, or directly edit states. Availability attacks can come from destroying resources belonging to legitimate users, not just claiming extra resources.
 
-Mã đối tượng khó đoán không thay cho kiểm tra quan hệ người dùng–lượt giữ và tổ chức. Các job hệ thống có quyền khác khách hàng nhưng vẫn phải tuân thủ điều kiện trạng thái và ghi bằng chứng.
+Unguessable object IDs do not substitute for checking user–hold and organization relationships. System jobs have different permissions from customers, yet must still obey state preconditions and record evidence.
 
-## 8. Hàng đợi phải hữu hạn và phù hợp thời hạn nghiệp vụ
+## 8. Queues must be bounded and aligned with business deadlines
 
-Đưa công việc vào hàng đợi chỉ chuyển nơi chờ; nó không tự tạo thêm năng lực xử lý.
+Putting work into a queue only moves where it waits; it does not create additional processing capacity.
 
-Giả sử một worker pool xử lý ổn định 20 công việc mỗi giây và đang có 1.000 công việc tương đương đứng trước. Trong mô hình đơn giản không lỗi, riêng thời gian xử lý phần công việc đó đã khoảng 50 giây. Nếu thao tác cần xong trong 10 giây, tiếp tục nhận công việc mà vẫn hứa đáp ứng thời hạn là không phù hợp.
+Suppose a worker pool steadily processes 20 jobs per second and 1,000 equivalent jobs are ahead. In a simple error-free model, processing just that backlog already takes around 50 seconds. If the operation must finish within 10 seconds, continuing to accept jobs while still promising the deadline is inappropriate.
 
-Nếu tốc độ nhận liên tục lớn hơn tốc độ hoàn tất, backlog tiếp tục tăng. Cần giới hạn ít nhất số công việc, dung lượng lưu trữ, tuổi công việc và phần đóng góp của mỗi tenant hoặc loại thao tác.
+If arrival rate continuously exceeds completion rate, backlog keeps growing. At a minimum, limit job count, storage size, job age, and contribution per tenant or operation type.
 
-### 8.1. Hợp đồng khi tiếp nhận công việc bất đồng bộ
+### 8.1. Contract when admitting asynchronous work
 
-- Chỉ báo đã nhận khi ý định đã được lưu bền vững theo thiết kế, chẳng hạn trong cùng transaction với outbox.
-- Trả mã thao tác để người có quyền tra cứu kết quả mà không tạo lại công việc.
-- Có quy tắc xử lý khi quá hạn: hủy nếu chưa gây hiệu ứng, tiếp tục đối soát nếu kết quả chưa rõ hoặc chuyển xử lý có giám sát.
-- Công việc lỗi không được retry vô hạn và chặn cả nhóm. Cần nơi cách ly cùng quy trình xử lý hoặc phát lại có kiểm soát.
-- Nếu không còn dung lượng hàng đợi, từ chối sớm trước khi tạo tài nguyên không thể phục hồi hoặc phải có transaction bù rõ ràng.
+- Only report accepted once intent is durably stored per design, e.g., in the same transaction as an outbox.
+- Return an operation ID so authorized actors can look up results without recreating work.
+- Define timeout rules: cancel if no effect occurred, keep reconciling if outcome is unclear, or escalate to supervised handling.
+- Failing jobs must not retry endlessly and block the entire group. Quarantine is needed along with handling or controlled replay workflows.
+- If no queue capacity remains, reject early before creating unrecoverable resources or ensure an explicit compensating transaction.
 
-Một outbox tồn tại bền vững nhưng không được tiêu thụ vẫn có thể tăng đầy cơ sở dữ liệu. Phải đo độ trễ phát, tốc độ xử lý và dung lượng; đặt backpressure lên những thao tác tạo thêm công việc khi cần.
+A durable outbox that goes unconsumed can still fill up the database. Publish lag, processing rate, and capacity must be measured; apply backpressure to work-creating operations when needed.
 
-### 8.2. Công bằng cần xuất hiện ở cả lúc nhận và lúc xử lý
+### 8.2. Fairness must appear at both admission and processing
 
-Quota tiếp nhận theo tenant không giúp nhiều nếu một tenant đã có backlog rất lớn đứng trước tất cả nhóm khác trong một hàng đợi. Có thể cần hàng đợi tách nhóm, lịch phục vụ có trọng số hoặc mức năng lực tối thiểu được bảo vệ.
+Per-tenant admission quotas help little if one tenant already has a massive backlog ahead of every other group in a single queue. Separate per-group queues, weighted scheduling, or protected minimum capacity may be needed.
 
-Đừng ưu tiên dựa trên trường do client tự đặt như `priority: urgent`. Quyền ưu tiên phải do máy chủ quyết định từ loại thao tác và chính sách đã xác minh. Đồng thời theo dõi starvation của các nhóm ưu tiên thấp; không để “chưa đến lượt” trở thành trạng thái vô hạn.
+Do not prioritize based on client-supplied fields like `priority: urgent`. Priority must be decided by the server from operation type and verified policy. Also monitor starvation of lower-priority groups; do not let "not your turn yet" become an infinite state.
 
-## 9. Deadline, retry và idempotency phải được thiết kế cùng nhau
+## 9. Deadlines, retries, and idempotency must be designed together
 
-### 9.1. Deadline cần bao phủ toàn bộ thao tác
+### 9.1. Deadlines must cover the entire operation
 
-Ngân sách thời gian có thể bị tiêu thụ khi chờ permit, chờ kết nối, chờ khóa, truy vấn, kết nối mạng và đọc phản hồi. Chỉ đặt timeout cho một đoạn không bảo đảm tổng thời gian nằm trong hạn.
+Time budget can be consumed waiting for permits, connections, locks, queries, network connects, and reading responses. Setting a timeout on only one segment does not guarantee total time stays within the limit.
 
-Nên truyền phần thời gian còn lại xuống các bước phụ thuộc và không bắt đầu bước tốn kém khi đã hết ngân sách. Đặt giới hạn thời gian transaction và chờ khóa phù hợp; tránh giữ khóa cơ sở dữ liệu trong lúc chờ người dùng hoặc gọi mạng kéo dài.
+Remaining time should be propagated down to dependencies, and expensive steps should not start once the budget is exhausted. Set appropriate transaction and lock-wait timeouts; avoid holding database locks while waiting for users or long network calls.
 
-Timeout thường chỉ nói rằng bên gọi ngừng chờ. Nó không tự chứng minh bên được gọi chưa commit, chưa gửi tin nhắn hoặc chưa xử lý thanh toán.
+A timeout usually only means the caller stopped waiting. It does not prove the callee did not commit, did not send a message, or did not process a payment.
 
-### 9.2. Retry có thể khuếch đại tải
+### 9.2. Retries can amplify load
 
-Nếu ba tầng đều cho phép tối đa 3 lần gọi cho một thao tác, số lần gọi xuống tầng cuối có thể lên đến `3 × 3 × 3 = 27`. Đây là giới hạn trong ví dụ mọi lần thử đều đi qua ba tầng; cách cấu hình thực tế phải phân biệt rõ số lần thử tổng với số lần retry thêm.
+If three layers each allow up to 3 attempts for an operation, calls to the bottom layer can reach `3 × 3 × 3 = 27`. This is the bound in an example where every attempt traverses all three layers; real configurations must clearly distinguish total attempts from additional retries.
 
-Chính sách phù hợp thường cần:
+An appropriate policy usually needs:
 
-- Chọn rõ tầng chịu trách nhiệm retry.
-- Chỉ thử lại lỗi được phân loại có khả năng tạm thời; không retry tự động việc sai quyền, sai giá hoặc sai trạng thái.
-- Giới hạn tổng lần thử và tổng thời gian, dùng backoff cùng jitter để tránh các client thử lại đồng loạt.
-- Có ngân sách retry và giảm hoặc ngừng retry khi nó chỉ làm phụ thuộc quá tải thêm.
-- Giữ cùng định danh ý định khi thực hiện lại thao tác có tác dụng phụ.
+- Explicitly choose which layer is responsible for retrying.
+- Only retry errors classified as likely transient; do not automatically retry permission, price, or state errors.
+- Cap total attempts and total elapsed time, using backoff with jitter to avoid synchronized client retries.
+- Maintain a retry budget and reduce or halt retries when they only overload dependencies further.
+- Keep the same intent identifier when retrying operations with side effects.
 
-Những rủi ro của retry, thời hạn và việc mất phản hồi sau tác dụng phụ được phân tích trong [Amazon Builders’ Library: Timeouts, retries, and backoff with jitter](https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/).
+Risks of retries, deadlines, and lost responses after side effects are analyzed in [Amazon Builders’ Library: Timeouts, retries, and backoff with jitter](https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/).
 
-### 9.3. Idempotency giảm công việc trùng nhưng không miễn phí
+### 9.3. Idempotency reduces duplicate work but is not free
 
-Khóa idempotency phải được giới hạn theo chủ thể, tổ chức và thao tác, gắn với tham số có ý nghĩa. Cùng khóa với nội dung khác phải bị từ chối. Việc nhận khóa cần nguyên tử để hai yêu cầu cạnh tranh không cùng thực thi.
+Idempotency keys must be scoped by actor, organization, and operation, bound to meaningful parameters. Same key with different content must be rejected. Acquiring the key must be atomic so two concurrent requests do not both execute.
 
-Trả kết quả đã lưu vẫn cần kiểm tra quyền và giới hạn tốc độ truy xuất phù hợp. Nếu không giới hạn, endpoint tra trạng thái hoặc cache idempotency cũng có thể bị dùng để tiêu hao tài nguyên.
+Returning a stored result still requires permission checks and appropriate retrieval rate limits. Without limits, status-lookup endpoints or idempotency caches can also be used to exhaust resources.
 
-Khóa mới không được vượt qua quota nghiệp vụ. Việc đổi liên tục idempotency key có thể làm đầy bảng khóa nếu không có giới hạn và chính sách lưu giữ. Sau khi khóa hết hạn, ràng buộc nghiệp vụ và lịch sử cần thiết vẫn phải chặn hiệu ứng trùng.
+New keys must not bypass business quotas. Continually rotating idempotency keys can fill up key tables without bounds and retention policies. After keys expire, business constraints and required history must still block duplicate effects.
 
-## 10. Phục hồi công việc bị kẹt mà không phá bất biến
+## 10. Recovering stuck work without breaking invariants
 
-Một máy trạng thái phù hợp cần phân biệt giữ hàng chưa thanh toán với thao tác đã gây ra tác động bên ngoài:
+An appropriate state machine must distinguish unpaid holds from operations that have caused external effects:
 
 ```mermaid
 stateDiagram-v2
     [*] --> ACTIVE
-    ACTIVE --> EXPIRED: Hết hạn và thu hồi nguyên tử
-    ACTIVE --> CANCELLED: Hủy đúng quyền
-    ACTIVE --> COMMITTING: Bắt đầu thanh toán trước hạn
-    COMMITTING --> CONSUMED: Xác minh thanh toán thành công
-    COMMITTING --> RELEASED: Xác minh đã kết thúc và không thể thành công muộn
+    ACTIVE --> EXPIRED: Expire and reclaim atomically
+    ACTIVE --> CANCELLED: Cancel with valid permission
+    ACTIVE --> COMMITTING: Begin payment before deadline
+    COMMITTING --> CONSUMED: Verify payment succeeded
+    COMMITTING --> RELEASED: Verify ended and cannot succeed late
     EXPIRED --> [*]
     CANCELLED --> [*]
     CONSUMED --> [*]
     RELEASED --> [*]
 ```
 
-`COMMITTING` biểu thị ý định thanh toán đã bắt đầu và chưa có kết luận cuối cùng được xác minh. Nó không được thu hồi chỉ vì đồng hồ đã đi qua `expires_at` của lượt `ACTIVE` ban đầu.
+`COMMITTING` represents a payment intent that has started and has no verified final conclusion yet. It must not be reclaimed merely because the clock passed the initial `ACTIVE` hold's `expires_at`.
 
-### 10.1. Hết hạn và bắt đầu thanh toán có thể cạnh tranh
+### 10.1. Expiration and payment initiation can race
 
-Khi người mua bắt đầu thanh toán, thao tác cần kiểm tra đồng thời:
+When a buyer starts payment, the operation must check simultaneously:
 
 ```text
-đúng tổ chức và chủ thể có quyền
+correct organization and authorized actor
 AND state = ACTIVE
-AND expires_at > thời điểm quyết định đáng tin
+AND expires_at > trusted decision timestamp
 ```
 
-Việc chuyển sang `COMMITTING` cùng tạo ý định thanh toán/outbox cần nhất quán. Worker hết hạn chỉ nhận lượt còn `ACTIVE` và đã đến hạn. Cơ chế khóa hoặc cập nhật có điều kiện phải khiến hai đường xử lý không thể cùng giành quyền quyết định cho một lượt giữ.
+Transitioning to `COMMITTING` together with creating the payment intent/outbox must be consistent. Expiration workers only claim holds still `ACTIVE` and past due. Locking or conditional updates must make it impossible for both paths to claim decision rights on one hold.
 
-Nếu hết hạn thắng, không được bắt đầu thanh toán theo lượt giữ đó. Nếu bắt đầu thanh toán thắng, worker hết hạn không được trả hàng của nó về kho như một lượt chưa thanh toán.
+If expiration wins, payment must not start under that hold. If starting payment wins, the expiration worker must not return its inventory as an unpaid hold.
 
-Mọi đường kết thúc phải cập nhật hàng và quota đúng một lần. `CONSUMED` chuyển số lượng đang giữ sang đã bán; các trạng thái kết thúc có hoàn trả đưa số lượng đang giữ về khả dụng. Trong cả hai trường hợp, `open_hold_count` được giảm cùng transaction khi lượt giữ không còn mở.
+All terminal paths must update inventory and quotas exactly once. `CONSUMED` moves held quantity to sold; refunding terminal states move held quantity back to available. In both cases, `open_hold_count` is decremented in the same transaction when the hold is no longer open.
 
-### 10.2. Không dùng timeout làm bằng chứng giao dịch thất bại
+### 10.2. Do not use timeouts as proof of failed transactions
 
-Giả sử hệ thống thanh toán đã xử lý nhưng phản hồi bị mất. Trả hàng ngay rồi cho người khác mua có thể khiến hai khách cùng có căn cứ đòi một lượng hàng.
+Suppose the payment system processed the charge but the response was lost. Returning inventory immediately and letting someone else buy can give two customers valid claims to the same stock.
 
-Một đường phục hồi có kiểm soát cần:
+A controlled recovery path needs:
 
-1. Lưu định danh ý định trước khi gọi bên ngoài.
-2. Retry cùng định danh theo hợp đồng idempotency của nhà cung cấp, hoặc truy vấn kết quả bằng định danh đó.
-3. Đối chiếu số tiền, loại tiền, đối tượng và nguồn kết quả trước khi chốt.
-4. Giữ trạng thái chưa rõ riêng biệt với thất bại đã xác minh.
-5. Chuyển xử lý có giám sát khi quá thời gian mục tiêu; có quyền và bằng chứng cho quyết định khắc phục.
+1. Persist the intent identifier before calling externally.
+2. Retry with the same identifier per the provider's idempotency contract, or query status by that identifier.
+3. Reconcile amount, currency, object, and result source before finalizing.
+4. Keep unknown states separate from verified failures.
+5. Escalate to supervised handling when exceeding target time; enforce permissions and evidence for remediation decisions.
 
-Chỉ giải phóng theo nhánh `RELEASED` khi đã có căn cứ rằng ý định không còn có thể thành công muộn theo giao thức tích hợp. Nếu tiền đã được xử lý và cần hoàn, đó là luồng bù hoặc hoàn tiền riêng; không giả vờ tác dụng trước đó chưa xảy ra.
+Only release via the `RELEASED` branch when there is basis that the intent can no longer succeed late under the integration protocol. If funds were processed and need refunding, that is a separate compensation or refund flow; do not pretend the earlier effect never happened.
 
-Trong thời gian bên ngoài mất khả năng xác nhận, có thể phải hạn chế tạo ý định mới để tránh tăng số trạng thái chưa rõ. Đây là giới hạn thực tế của tính sẵn sàng: hệ thống cần giữ đúng dữ liệu và giúp công việc phục hồi, không hứa hoàn tất điều chưa thể chứng minh.
+While external confirmation is unavailable, creating new intents may need to be restricted to avoid accumulating unknown states. This is a practical boundary of availability: the system must keep data accurate and help work recover, not promise completion of what cannot be proven.
 
-### 10.3. Thời hạn và gia hạn cũng cần chống lạm dụng
+### 10.3. Durations and extensions also need anti-abuse controls
 
-Nếu cho phép gia hạn giữ hàng, cần quy định quyền, số lần, tổng thời gian tối đa và điều kiện gia hạn. Không lấy một timestamp xa trong tương lai từ client làm thời hạn chính thức.
+If hold extensions are allowed, permissions, extension counts, maximum total duration, and extension conditions must be defined. Do not take a far-future timestamp from the client as the official deadline.
 
-Gia hạn, hủy, thu hồi và bắt đầu thanh toán phải cạnh tranh trên cùng trạng thái có kiểm soát. Một job chạy trễ không được xử lý theo dữ liệu cũ rồi hoàn trả hàng của lượt vừa được gia hạn hợp lệ hoặc đã chuyển sang thanh toán.
+Extensions, cancellations, expirations, and payment starts must contend on the same controlled state. A late-running job must not act on stale data and return inventory for a hold that was validly extended or moved to payment.
 
-## 11. Suy giảm chức năng có kiểm soát
+## 11. Graceful degradation
 
-**Graceful degradation** là giảm phần chức năng hoặc mức dịch vụ theo chính sách khi tài nguyên hay phụ thuộc gặp vấn đề, trong khi vẫn bảo vệ các thao tác còn có thể thực hiện đúng.
+**Graceful degradation** is reducing non-essential functionality or service levels by policy when resources or dependencies face issues, while still protecting operations that can be executed accurately.
 
-| Tình trạng | Phản ứng có thể áp dụng | Điều kiện vẫn phải giữ |
+| Condition | Possible response | Condition that must still hold |
 | --- | --- | --- |
-| Hệ thống gợi ý chậm | Bỏ gợi ý, hiển thị danh mục cơ bản | Không để gợi ý trở thành phụ thuộc bắt buộc của mua hàng |
-| Tạo lượt giữ bị quá tải | Từ chối sớm yêu cầu mới vượt năng lực; bảo vệ năng lực kết thúc lượt cũ | Không báo đã giữ khi chưa commit |
-| Cổng thanh toán chưa rõ kết quả | Cho xem trạng thái đã lưu, hạn chế phát sinh mới, ưu tiên đối soát | Không gán thành công hoặc thất bại bằng suy đoán |
-| Nguồn phân quyền không khả dụng | Dùng chính sách cache được phép nếu còn hợp lệ, hoặc từ chối/trì hoãn thao tác nhạy cảm | Không bỏ kiểm tra quyền để tăng tỷ lệ thành công |
-| Không có dữ liệu tồn kho đủ tin cậy | Có thể hiển thị dữ liệu tham khảo có ngữ nghĩa rõ, tạm dừng nhận giữ mới | Không coi cache cũ là căn cứ khẳng định đã giữ hàng |
-| Báo cáo lớn tranh tài nguyên | Tạm hạn chế xuất báo cáo hoặc chuyển sang lịch xử lý hữu hạn | Bảo vệ năng lực xử lý giao dịch chính |
+| Recommendation engine slow | Drop recommendations, show basic catalog | Do not let recommendations become a hard dependency of purchasing |
+| Hold creation overloaded | Reject excess new requests early; protect capacity to finish existing holds | Do not report held before committing |
+| Payment gateway result unclear | Show stored status, limit new creations, prioritize reconciliation | Do not guess success or failure |
+| Authorization source unavailable | Use permitted cached policy if still valid, or reject/delay sensitive operations | Do not skip permission checks to boost success rate |
+| Lack of reliable inventory data | May show reference data with clear semantics, pause accepting new holds | Do not treat stale cache as confirmation of an inventory hold |
+| Large reports competing for resources | Temporarily restrict report exports or move to bounded scheduling | Protect core transaction processing capacity |
 
-### 11.1. Trạng thái phản hồi cần trung thực
+### 11.1. Response statuses must be honest
 
-Phân biệt cho client những trường hợp có cách xử lý khác nhau: bị giới hạn theo chính sách, hệ thống tạm quá tải, đối tượng đã hết hạn, sai quyền và thao tác vẫn đang được xác minh.
+Distinguish for clients cases that require different handling: policy-limited, temporarily overloaded, object expired, permission error, and operation still being verified.
 
-Hướng dẫn retry chỉ hữu ích khi không khiến client tạo thêm ý định mới hoặc dồn tải vào cùng thời điểm. Endpoint tra cứu kết quả cũng cần ngân sách riêng; không hướng mọi client polling liên tục không giới hạn.
+Retry guidance is only helpful when it does not cause clients to create new intents or pile load onto the exact same instant. Result-lookup endpoints also need their own budget; do not instruct all clients to poll continuously without bounds.
 
-Đối với phản hồi quá tải chưa nhận công việc, client cần biết không có thao tác mới được tạo. Đối với timeout sau điểm tiếp nhận bền vững, cần định danh và đường tra cứu để giải quyết sự không chắc chắn.
+For overload rejections where work was not accepted, clients must know no new operation was created. For timeouts after the durable admission point, an identifier and lookup path are needed to resolve uncertainty.
 
-### 11.2. Circuit breaker cần phạm vi phù hợp
+### 11.2. Circuit breakers need appropriate scope
 
-Circuit breaker có thể tạm ngừng gửi thêm lời gọi tới một phụ thuộc đang liên tục lỗi, rồi thử phục hồi có giới hạn. Nó không tự hủy công việc đã chạy, không chứng minh kết quả thanh toán và không thay cho quota hay quyền theo đối tượng.
+A circuit breaker can temporarily pause sending additional calls to a consistently failing dependency and then probe recovery in a bounded way. It does not cancel already-running work, does not prove payment outcomes, and does not substitute for quotas or object-level permissions.
 
-Phạm vi quá rộng có thể làm một lỗi cục bộ chặn tất cả tenant. Phạm vi quá nhỏ lại làm số trạng thái theo dõi tăng không kiểm soát. Cần chọn theo cấu trúc phụ thuộc, đo chặn nhầm và giới hạn số lời gọi thăm dò khi phục hồi.
+Too broad a scope can let a local fault block all tenants. Too narrow a scope causes tracked state to grow unchecked. Choose based on dependency topology, measure false blocking, and limit probe calls during recovery.
 
-## 12. Chính kiểm soát cũng có thể bị dùng để khóa nghiệp vụ
+## 12. Controls themselves can be abused to lock out business operations
 
-Tính sẵn sàng cần được xét cả khi thiết kế các biện pháp chống lạm dụng. Một kiểm soát có thể bảo vệ hệ thống nhưng vô tình cho kẻ khác quyền làm gián đoạn công việc của nạn nhân.
+Availability must also be considered when designing anti-abuse measures. A control may protect the system yet inadvertently hand attackers the power to disrupt a victim's work.
 
-### 12.1. Khóa tài khoản hoặc quota bằng dữ liệu chưa xác minh
+### 12.1. Locking accounts or quotas using unverified data
 
-Nếu bất kỳ ai cũng có thể gửi tên đăng nhập của nạn nhân để làm tăng bộ đếm rồi khóa toàn bộ tài khoản, cơ chế chống thử mật khẩu trở thành công cụ từ chối dịch vụ có mục tiêu.
+If anyone can submit a victim's username to increment a counter and lock the entire account, brute-force protection becomes a targeted denial-of-service tool.
 
-Tương tự, không nên tiêu quota quan trọng của người mua chỉ dựa vào một `buyerId` trong request chưa chứng minh quyền đại diện. Cần phân biệt nguồn gửi, đối tượng bị nhắm tới và chủ thể đã xác thực, rồi chọn giới hạn theo mục tiêu bảo vệ.
+Similarly, do not consume a buyer's important quota based solely on a `buyerId` in a request without proven authority to act on their behalf. Distinguish caller source, targeted object, and authenticated actor, then choose limits aligned with the protection goal.
 
-Các cơ chế trì hoãn, xác minh bổ sung và phục hồi quyền truy cập phải được đánh giá cùng tỷ lệ chặn nhầm. Không tự động mở quyền trái chính sách để giải quyết khó khăn này.
+Delays, step-up verification, and access recovery mechanisms must be evaluated alongside false-positive rates. Do not automatically unlock permissions against policy to solve this difficulty.
 
-### 12.2. Sửa hoặc hủy đối tượng của người khác
+### 12.2. Modifying or canceling another person's objects
 
-Một endpoint hủy lượt giữ thiếu kiểm tra chủ sở hữu có thể liên tục hủy giỏ hàng của khách thật. Trong quy trình phê duyệt, một endpoint thu hồi hoặc trả về hồ sơ sai quyền có thể khiến người dùng không bao giờ hoàn thành công việc.
+A hold-cancellation endpoint missing ownership checks can continually cancel real customers' carts. In an approval workflow, a recall or return endpoint with broken permissions can stop users from ever completing their work.
 
-Vì thế, bảo vệ availability bao gồm bảo vệ quyền **tiếp tục và kết thúc** một quy trình đang thuộc về chủ thể hợp lệ. Cần kiểm tra cả quyền trên đối tượng, trạng thái và phiên bản khi sửa hoặc hủy.
+Thus, protecting availability includes protecting the right to **continue and finish** a workflow belonging to an authorized actor. Object permissions, state, and version must all be checked on edits or cancellations.
 
-### 12.3. Người xử lý độc quyền trở thành điểm kẹt
+### 12.3. Exclusive handlers becoming bottlenecks
 
-Trong quy trình có bước phê duyệt, một người được phân công có thể vắng mặt hoặc cố tình không xử lý. Cần quy định hạn xử lý, người thay thế, quyền chuyển phân công và cách thông báo hoặc nâng cấp xử lý.
+In an approval workflow, an assigned person may be absent or deliberately unresponsive. Handling SLAs, alternates, reassignment permissions, and notification or escalation paths must be defined.
 
-Hết hạn không có nghĩa tự động duyệt. Đường thay thế vẫn phải giữ điều kiện như không tự duyệt, đúng phạm vi tổ chức và đúng nội dung đang được xem xét. Nếu ai đó đang xử lý đồng thời, việc chuyển phân công cần phiên bản hoặc khóa để tránh hai quyết định trái nhau.
+Expiration does not mean automatic approval. Alternate paths must still preserve rules like no self-approval, right organization scope, and exact content under review. If someone is processing concurrently, reassignment needs versioning or locks to avoid two conflicting decisions.
 
-## 13. Quan sát dấu hiệu mất sẵn sàng và khả năng phục hồi
+## 13. Observing signs of availability loss and recovery
 
-### 13.1. Đo công việc đúng được hoàn thành
+### 13.1. Measuring valid completed work
 
-**Goodput nghiệp vụ** có thể hiểu là lượng công việc hợp lệ tạo kết quả đúng trong thời hạn mục tiêu. Nó khác với tổng số request đã xử lý, vì request bị lặp hoặc kết quả trễ có thể tiêu tài nguyên mà không thêm giá trị.
+**Business goodput** can be understood as the amount of valid work producing correct outcomes within target deadlines. It differs from total processed requests, since duplicate requests or late results can consume resources without adding value.
 
-Nhóm chỉ số nên theo dõi:
+Metric groups to track:
 
-- Tốc độ hoàn tất ý định hợp lệ và độ trễ theo loại thao tác.
-- Số yêu cầu bị admission control hoặc quota từ chối, cùng chỉ báo chặn nhầm.
-- Số lượt giữ đang mở, tuổi lượt giữ, tỷ lệ giữ thành mua và độ tập trung theo nhóm chủ thể.
-- Độ trễ thu hồi sau hạn; tuổi của các trạng thái `COMMITTING` chưa có kết luận.
-- Số lượng, dung lượng và tuổi công việc cũ nhất trong hàng đợi/outbox.
-- Số công việc đang chạy, thời gian chờ kết nối/khóa và tải của từng phụ thuộc.
-- Hệ số khuếch đại retry, số lần dedup và số lần bị xung đột idempotency.
-- Thời gian trở lại ngưỡng mục tiêu sau khi nguồn gây tải chấm dứt.
+- Completion rate and latency of valid intents by operation type.
+- Requests rejected by admission control or quotas, along with false-positive indicators.
+- Open holds, hold age, hold-to-purchase conversion rate, and concentration by actor group.
+- Expiration lag past deadline; age of unresolved `COMMITTING` states.
+- Job count, size, and oldest item age in queues/outboxes.
+- Running job counts, connection/lock wait times, and per-dependency load.
+- Retry amplification factor, dedup counts, and idempotency conflict counts.
+- Time to return to target thresholds after the load source stops.
 
-Không đặt mọi mã người dùng hoặc mã lượt giữ thành nhãn metric không giới hạn. Độ lớn dữ liệu quan sát cũng có thể làm cạn bộ nhớ hoặc tăng chi phí. Dùng chiều tổng hợp hữu hạn cho metric và truy vết chi tiết bằng cơ chế log có kiểm soát phù hợp.
+Do not turn every user ID or hold ID into unbounded metric labels. Observability cardinality can also exhaust memory or drive up cost. Use bounded aggregation dimensions for metrics and trace details through appropriately controlled logs.
 
-### 13.2. Bằng chứng cần phục vụ điều tra mà không trở thành nguồn quá tải
+### 13.2. Evidence needed for investigation without becoming an overload source
 
-Với một quyết định quan trọng, cần truy được chủ thể, tenant, thao tác, đối tượng, phiên bản, kết quả, lý do và mã tương quan. Không ghi bí mật xác thực hoặc dữ liệu thanh toán nhạy cảm không cần thiết.
+For critical decisions, trace actor, tenant, operation, object, version, outcome, reason, and correlation ID. Do not log authentication secrets or unnecessary sensitive payment data.
 
-Đối với lượng lớn yêu cầu bị từ chối, có thể dùng bộ đếm tổng hợp và log có giới hạn theo chính sách. Bằng chứng bắt buộc cho thay đổi nghiệp vụ đã commit vẫn cần được giữ bền vững; không áp dụng lấy mẫu tùy tiện làm mất lịch sử quyết định bắt buộc.
+For high volumes of rejected requests, use aggregate counters and rate-limited logs per policy. Mandatory evidence for committed business changes must still be persisted durably; do not apply arbitrary sampling that loses mandatory decision history.
 
-### 13.3. Kế hoạch vận hành cần bảo vệ phần giúp hệ thống thoát kẹt
+### 13.3. Operational runbooks must protect what unsticks the system
 
-Khi xảy ra mất sẵn sàng:
+When availability loss occurs:
 
-1. Xác định thao tác và nhóm khách bị ảnh hưởng qua kết quả nghiệp vụ, không chỉ tình trạng máy chủ.
-2. Xác định nút thắt: hàng bị giữ, quota, khóa dữ liệu, hàng đợi hay phụ thuộc chậm.
-3. Giảm đầu vào tạo thêm công việc tại đúng phạm vi; bảo vệ năng lực xác nhận, thu hồi và đối soát.
-4. Xử lý trạng thái chưa rõ theo máy trạng thái; không xóa bộ đếm hoặc tăng tồn kho thủ công để làm số liệu đẹp.
-5. Mở lại dần khi cả độ trễ lẫn backlog phục hồi, đồng thời quan sát retry từ client.
-6. Đối chiếu cuối cùng giữa tài nguyên, ý định và kết quả để phát hiện rò rỉ hoặc hiệu ứng trùng.
+1. Identify affected operations and customer groups via business outcomes, not just server health.
+2. Locate the bottleneck: held inventory, quotas, data locks, queues, or slow dependencies.
+3. Shed work-creating inputs at the right scope; protect capacity for confirmation, expiration, and reconciliation.
+4. Handle uncertain states according to the state machine; never delete counters or manually inflate inventory to make metrics look clean.
+5. Reopen gradually when both latency and backlog recover, while watching client retries.
+6. Perform final reconciliation across resources, intents, and outcomes to catch leaks or duplicate effects.
 
-Nếu cần thao tác vận hành đặc biệt, phải có quyền, điều kiện thực hiện và audit. Một đường quản trị bỏ mọi bất biến sẽ tạo rủi ro mới ngay trong lúc hệ thống khó quan sát nhất.
+If special operational interventions are needed, they require permissions, execution conditions, and audit trails. An admin backdoor bypassing all invariants creates new risks right when the system is hardest to observe.
 
-## 14. Kiểm thử availability bằng kết quả nghiệp vụ
+## 14. Testing availability via business outcomes
 
-Kiểm thử cần chạy với mô hình tải và dữ liệu đã xác định, có cả luồng gây áp lực và luồng hợp lệ được quan sát độc lập. Bảng sau là các tình huống thiết kế, không phải kết quả đã đo của một triển khai cụ thể.
+Tests should run with defined load profiles and datasets, with both stress flows and legitimate flows observed independently. The table below lists design test cases, not measured results of a specific deployment.
 
-| Tình huống | Điều cần chứng minh |
+| Scenario | What must be proven |
 | --- | --- |
-| Một người mua tạo lượt giữ liên tục | Không vượt quota đang mở; khách khác còn khả năng tạo và hoàn tất trong phạm vi tải mục tiêu |
-| Một request chứa quá nhiều dòng hoặc số lượng quá lớn | Bị chặn trước phần công việc đắt; không giữ tài nguyên dở dang |
-| Hai yêu cầu cạnh tranh tại biên quota | Số lượt mở không vượt giới hạn; yêu cầu thua không làm rò bộ đếm |
-| Hai yêu cầu cạnh tranh lượng hàng cuối | Không âm tồn kho, không có hai lượt giữ cùng chiếm một đơn vị |
-| Tải tạo mới tăng cao | Luồng xác nhận, thu hồi và đối soát vẫn đạt phần năng lực được bảo vệ |
-| Job thu hồi tạm dừng rồi chạy lại | Lượt `ACTIVE` đủ điều kiện được thu hồi; không tăng tồn kho hai lần |
-| Thu hồi cạnh tranh với bắt đầu thanh toán | Chỉ một nhánh thắng theo điều kiện thời gian và trạng thái; không vừa thu hồi vừa thanh toán |
-| Cổng thanh toán chậm hoặc mất phản hồi | Công việc đồng thời bị chặn ở ngưỡng; trạng thái chưa rõ được đối soát đúng |
-| Hàng đợi đầy | Không báo tiếp nhận giả; không tăng công việc chờ vô hạn |
-| Client retry đồng loạt | Retry có giới hạn; cùng ý định không tạo thêm lượt giữ hoặc thanh toán |
-| Nhiều tiến trình ứng dụng | Giới hạn cục bộ và quota toàn cục được phân biệt; không vượt quota do đổi máy chủ |
-| Một tenant dùng nhiều tài nguyên | Các tenant được bảo vệ không bị bỏ đói theo mục tiêu đã định nghĩa |
-| Thao tác hủy nhắm vào lượt giữ của người khác | Bị chặn theo quyền đối tượng; khách hợp lệ vẫn giữ được quy trình của mình |
-| Dừng tiến trình giữa cấp quota và tạo lượt giữ | Transaction rollback hoặc phục hồi nhất quán; không mất quota vĩnh viễn |
-| Ngừng nguồn tải lạm dụng | Hàng đợi giảm, tài nguyên được giải phóng và goodput hồi phục trong thời gian mục tiêu |
+| One buyer creates holds continuously | Does not exceed open hold quota; other customers can still create and complete purchases within target load |
+| One request contains too many lines or oversized quantity | Blocked before expensive work; leaves no partial resources held |
+| Two requests race at quota boundary | Open holds never exceed limit; losing request does not leak counter |
+| Two requests race for the last unit | No negative inventory, no two holds claiming the same unit |
+| High hold-creation load | Confirmation, expiration, and reconciliation flows retain their protected capacity share |
+| Expiration worker pauses then resumes | Eligible `ACTIVE` holds are reclaimed; inventory is not incremented twice |
+| Expiration races with payment start | Only one branch wins per time and state conditions; never both expired and paid |
+| Payment gateway slow or unresponsive | Concurrent work capped at threshold; unknown states properly reconciled |
+| Full queue | No false acceptance reported; waiting work does not grow unbounded |
+| Synchronized client retries | Retries are bounded; same intent creates no extra holds or payments |
+| Multiple application instances | Local limits and global quotas are distinguished; no quota bypass by hitting another server |
+| One tenant consumes heavy resources | Protected tenants are not starved per defined objectives |
+| Cancel action targeting someone else's hold | Blocked by object permissions; legitimate customers keep their workflow |
+| Process crash between quota claim and hold insert | Transaction rolls back or recovers consistently; quota is not permanently lost |
+| Abusive load source stops | Queues drain, resources free up, and goodput recovers within target time |
 
-### 14.1. Dùng phép đo phù hợp với từng tầng
+### 14.1. Use measurements suited to each layer
 
-Kiểm thử đơn vị phù hợp với kiểm tra thời hạn, chuyển trạng thái, phân loại lỗi có thể retry và quyết định theo quota đã biết. Dùng thời gian được kiểm soát thay vì buộc bài kiểm thử chờ nhiều phút thật.
+Unit tests suit checking expirations, state transitions, retryable error classification, and decisions against known quotas. Use controllable clocks instead of forcing tests to wait several real minutes.
 
-Kiểm thử tích hợp với cơ sở dữ liệu xác minh cập nhật có điều kiện, khóa, rollback và ràng buộc duy nhất. Tạo các transaction độc lập và đồng bộ điểm cạnh tranh; mock repository không chứng minh được tính nguyên tử thật.
+Database integration tests verify conditional updates, locks, rollbacks, and unique constraints. Create independent transactions and synchronize contention points; repository mocks do not prove real atomicity.
 
-Kiểm thử tải theo nhóm chủ thể xác minh giới hạn, công bằng và goodput. Cần ghi rõ cấu hình máy chủ, dữ liệu, số tiến trình, tải đến và trạng thái phụ thuộc để kết quả có thể so sánh.
+Actor-grouped load tests verify limits, fairness, and goodput. Record server configurations, datasets, instance counts, incoming load, and dependency states so results are comparable.
 
-Kiểm thử lỗi và phục hồi mô phỏng chậm, mất phản hồi, restart worker, sự kiện lặp và công việc quá hạn. Sau phục hồi, kiểm tra đồng thời hiệu năng và các bất biến tồn kho, quota, thanh toán.
+Fault and recovery tests simulate slowness, dropped responses, worker restarts, duplicate events, and overdue jobs. After recovery, verify both performance and inventory, quota, and payment invariants.
 
-### 14.2. Đừng chỉ kiểm tra rằng kẻ gây tải bị chặn
+### 14.2. Do not test only that load generators are blocked
 
-Một kiểm soát chặn tất cả request có thể đạt tỷ lệ chặn lạm dụng rất cao nhưng làm availability bằng không. Cần một nhóm ý định hợp lệ có căn cứ để kỳ vọng được phục vụ, rồi đo việc chúng thực sự hoàn thành.
+A control blocking all requests achieves a high abuse-block rate while reducing availability to zero. Maintain a cohort of legitimate intents with reasonable expectation of service and measure their actual completion.
 
-Không tính phản hồi quá tải như một lần mua thành công chỉ vì nó được trả nhanh. Hãy tách ít nhất ba kết quả: hoàn tất nghiệp vụ, từ chối đúng chính sách và không hoàn tất do mất khả năng phục vụ. Các trường hợp chưa xác định cần được theo dõi tiếp trong cửa sổ quan sát.
+Do not count overload responses as successful purchases just because they returned quickly. Separate at least three outcomes: business completion, policy-compliant rejection, and failure to complete due to unavailability. Uncertain cases must keep being tracked during the observation window.
 
-## 15. Mẫu đặc tả mục tiêu và tiêu chí chấp nhận
+## 15. Objective specification and acceptance criteria template
 
-Một đặc tả gọn nên ghi rõ:
+A concise specification should clearly state:
 
 ```text
-Thao tác quan trọng:
-  Ai được làm gì và kết quả nghiệp vụ cuối là gì?
+Critical operation:
+  Who is allowed to do what, and what is the final business outcome?
 
-Tài nguyên có thể bị chiếm:
-  Hàng, suất đặt, quota, kết nối, khóa, worker hay ngân sách bên ngoài?
+Contested resources:
+  Inventory, slots, quotas, connections, locks, workers, or external budgets?
 
-Hồ sơ tải:
-  Tải hợp lệ, burst, tải lạm dụng, số chủ thể, số tiến trình,
-  quy mô dữ liệu và giả định về hệ thống phụ thuộc.
+Load profile:
+  Legitimate load, bursts, abusive load, actor count, instance count,
+  data scale, and dependency assumptions.
 
-Giới hạn và tính công bằng:
-  Giới hạn nào theo người, tenant, đối tượng và toàn hệ thống?
-  Phần năng lực nào được bảo vệ cho công việc kết thúc/phục hồi?
+Limits and fairness:
+  Which limits per user, tenant, object, and whole system?
+  Which capacity slice is protected for completion/recovery work?
 
-Mục tiêu quan sát:
-  Tỷ lệ hoàn tất, độ trễ, độ trễ thu hồi, tuổi hàng đợi,
-  tỷ lệ chặn nhầm và thời gian trở lại trạng thái bình thường.
+Observability targets:
+  Completion rate, latency, expiration lag, queue age,
+  false-positive rate, and time to return to normal.
 
-Tính đúng đắn:
-  Bất biến, quyền theo đối tượng, máy trạng thái,
-  transaction, khóa nghiệp vụ và idempotency cần giữ.
+Correctness:
+  Invariants, object permissions, state machine,
+  transactions, business locks, and idempotency to preserve.
 
-Khi vượt năng lực hoặc phụ thuộc lỗi:
-  Từ chối, trì hoãn, suy giảm hay đối soát theo đường nào?
-  Điều gì tuyệt đối không được bỏ qua để tăng tỷ lệ phản hồi?
+Overload or dependency failure:
+  Which paths reject, delay, degrade, or reconcile?
+  What must never be skipped to raise response rates?
 
-Phục hồi và bằng chứng:
-  Ai hoặc worker nào xử lý công việc quá hạn?
-  Kiểm chứng đã giải phóng đúng tài nguyên và không tạo hiệu ứng trùng ra sao?
+Recovery and evidence:
+  Who or which worker handles overdue work?
+  How to verify resources freed accurately with no duplicate effects?
 ```
 
-### 15.1. Ví dụ một tiêu chí chấp nhận có phạm vi rõ
+### 15.1. Example of clearly scoped acceptance criteria
 
-Giả sử môi trường kiểm thử có 1.000 đơn vị hàng, khách hợp lệ mua 1 đơn vị mỗi ý định, tải hợp lệ là 2 ý định mỗi giây trong 5 phút. Nhóm gây áp lực gồm 10 tài khoản đã xác thực, chỉ tạo rồi bỏ lượt giữ, tổng tải gửi là 100 request mỗi giây. Nhóm này không tự thanh toán, không tạo thêm tài khoản và không đổi được định danh đã xác minh.
+Suppose a test environment has 1,000 inventory units, legitimate customers buy 1 unit per intent, and legitimate load is 2 intents per second for 5 minutes. The stress group consists of 10 authenticated accounts that only create and abandon holds, sending 100 requests per second total. This group does not pay, cannot create more accounts, and cannot change verified identities.
 
-Với giới hạn 2 lượt chưa kết thúc mỗi tài khoản và 2 đơn vị mỗi lượt, nhóm gây áp lực chỉ có thể cùng lúc giữ tối đa 40 đơn vị. Nhu cầu hợp lệ tối đa trong lần chạy là 600 đơn vị, nên ví dụ có đủ hàng để quan sát ảnh hưởng của tải mà không nhầm với hết nguồn cung thực sự.
+With a limit of 2 open holds per account and 2 units per hold, the stress group can simultaneously hold at most 40 units. Maximum legitimate demand during the run is 600 units, so the example has enough stock to observe load effects without confusing them with genuine supply exhaustion.
 
-Có thể đặt tiêu chí cho lần chạy này:
+Criteria for this run can be set as:
 
-- Ít nhất 99% ý định hợp lệ hoàn tất luồng thanh toán mô phỏng đúng trong 5 giây; bộ mô phỏng có thời gian đáp ứng được cố định trong hồ sơ thử.
-- Không vượt giới hạn lượt giữ và không âm bộ đếm tồn kho.
-- Ít nhất 99% lượt `ACTIVE` bị bỏ đủ điều kiện được thu hồi trong 30 giây sau hạn.
-- Sau khi dừng tải gây áp lực, tuổi hàng đợi và độ trễ của luồng hợp lệ trở về ngưỡng nền đã định nghĩa trong tối đa 60 giây.
-- Không phát sinh thêm lần giữ hoặc thanh toán khi phát lại cùng ý định.
+- At least 99% of legitimate intents complete the simulated payment flow accurately within 5 seconds; the simulator has a fixed response time in the test profile.
+- Hold limits are never exceeded and inventory counters never go negative.
+- At least 99% of eligible abandoned `ACTIVE` holds are reclaimed within 30 seconds after expiration.
+- After stopping stress load, queue age and legitimate-flow latency return to defined baseline thresholds within at most 60 seconds.
+- Replaying the same intent generates no additional holds or payments.
 
-Đây là tiêu chí để kiểm thử, chưa phải khẳng định hệ thống nào đã đạt. Cần ghi cấu hình và ngưỡng nền cụ thể trước khi chạy. Nếu mở rộng đối thủ sang nhiều tài khoản mới, nhiều tenant hoặc phụ thuộc thanh toán lỗi, phải mở rộng hồ sơ tải và bổ sung kiểm soát tương ứng; kết quả của kịch bản hẹp không chứng minh mọi trường hợp.
+These are testing criteria, not a claim that any system passes. Specific configurations and baseline thresholds must be recorded before running. If expanding adversaries to many new accounts, multiple tenants, or failing payment dependencies, the load profile must expand and corresponding controls be added; results from a narrow scenario do not prove all cases.
 
-Tính sẵn sàng của nghiệp vụ được thể hiện qua **công việc đúng còn hoàn tất được, tài nguyên được phân bổ có giới hạn và trạng thái lỗi có đường phục hồi rõ ràng**. Mỗi biện pháp chống lạm dụng cần được đánh giá bằng cả khả năng bảo vệ tài nguyên lẫn khả năng phục vụ chủ thể hợp lệ, trong khi vẫn giữ nguyên các điều kiện an toàn của quy trình.
+Business availability is demonstrated through **valid work still completing, resources being allocated within bounds, and error states having clear recovery paths**. Every anti-abuse control must be evaluated on both its ability to protect resources and its ability to serve legitimate actors, while preserving the workflow's safety conditions.

@@ -1,34 +1,34 @@
-# Đổi gốc để tính kết quả cho mọi đỉnh (Rerooting DP trên cây)
+# Rerooting to Compute Results for All Vertices (Rerooting DP on Trees)
 
-**Đổi gốc (rerooting / rerooting dynamic programming)** là kỹ thuật **quy hoạch động trên cây** dùng để tính một đại lượng cho **mọi đỉnh khi lần lượt xem mỗi đỉnh là gốc**, nhưng **không chạy lại toàn bộ thuật toán cho từng gốc**.
+**Rerooting (rerooting / rerooting dynamic programming)** is a **tree dynamic programming** technique for computing a quantity for **every vertex when each vertex is treated as the root**, without **re-running the entire algorithm from scratch for each root**.
 
-Bài toán điển hình: cho cây vô hướng n đỉnh và khoảng cách theo số cạnh, cần tính với mọi đỉnh u:
+Typical problem: given an undirected tree of n vertices with unit-length edges, compute for every vertex u:
 
-**F(u) = ∑ dist(u,v)**, trong đó v chạy qua **tất cả các đỉnh**.
+**F(u) = ∑ dist(u,v)**, where v ranges over **all vertices**.
 
-Nếu chạy BFS/DFS từ từng u để tính tổng khoảng cách, chi phí là **O(n²)** trên cây. Rerooting xử lý toàn bộ cây một lần để có thông tin của các nhánh con, rồi **truyền đáp án từ gốc hiện tại sang từng đỉnh con**. Với bài này, tất cả n kết quả được tính trong **O(n)** thời gian.
+Running BFS/DFS from every u to compute distance sums costs **O(n²)** on a tree. Rerooting processes the entire tree once to gather subtree information, then **propagates the answer from the current root to each child**. For this problem, all n answers are computed in **O(n)** time.
 
-Kỹ thuật áp dụng rộng hơn tổng khoảng cách: **khoảng cách xa nhất từ mỗi đỉnh**, tổng khoảng cách có trọng số, DP từ cả hai phía một cạnh, tối ưu trên nhánh bất kỳ, và các bài **đổi gốc không có công thức trừ đơn giản** cần tiền tố/hậu tố khi gộp các nhánh.
+The technique applies much more broadly than distance sums: **farthest distance from each vertex**, weighted distance sums, DP from both sides of an edge, optimizing over arbitrary branches, and **rerooting problems without simple subtraction** that require prefix/suffix merging across branches.
 
-Điểm cốt lõi là phân biệt:
+The core distinction to keep in mind:
 
-- **DP trong cây con:** chỉ tính thông tin từ những đỉnh ở phía dưới khi cố định một gốc ban đầu.
-- **Đáp án khi xét toàn cây:** mỗi đỉnh còn bị ảnh hưởng bởi **những đỉnh nằm ngoài cây con của nó**.
-- **Rerooting:** truyền ảnh hưởng từ bên ngoài xuống từng nhánh để mọi đỉnh có thể được xem như gốc mà không phải tính lại từ đầu.
+- **Subtree DP:** computes contributions only from vertices below when one initial root is fixed.
+- **Whole-tree answer:** each vertex is also affected by **vertices outside its subtree**.
+- **Rerooting:** pushes outside contributions down into each branch so every vertex can be evaluated as the root without starting over.
 
-## 1. Cây vô hướng, gốc tạm thời và cây con
+## 1. Undirected Trees, Temporary Roots, and Subtrees
 
-Một **cây** là đồ thị vô hướng **liên thông, không có chu trình**. Cây có n≥1 đỉnh có đúng n−1 cạnh và giữa hai đỉnh bất kỳ tồn tại **một đường đi đơn duy nhất**.
+A **tree** is a **connected, acyclic** undirected graph. A tree with n≥1 vertices has exactly n−1 edges, and between any two vertices there is a **unique simple path**.
 
-Mặc dù cây đầu vào thường **không có gốc**, ta có thể chọn một đỉnh bất kỳ làm **gốc tạm thời**, chẳng hạn đỉnh 1, để định nghĩa:
+Although the input tree is usually **unrooted**, we can pick an arbitrary vertex as a **temporary root**, such as vertex 1, to define:
 
-- **parent[u]:** cha của u theo gốc tạm thời.
-- **children[u]:** các đỉnh con trực tiếp.
-- **subtree(u):** u cùng tất cả hậu duệ của u.
-- **size[u]:** số đỉnh trong subtree(u).
-- **depth[u]:** số cạnh từ gốc tạm thời đến u.
+- **parent[u]:** parent of u under the temporary root.
+- **children[u]:** direct children of u.
+- **subtree(u):** u together with all descendants of u.
+- **size[u]:** number of vertices in subtree(u).
+- **depth[u]:** number of edges from the temporary root to u.
 
-Ví dụ cây bảy đỉnh:
+Example seven-vertex tree:
 
 ~~~text
            1
@@ -39,120 +39,120 @@ Ví dụ cây bảy đỉnh:
                  \
                   7
 
-Các cạnh:
+Edges:
 (1,2), (1,3), (2,4), (2,5), (3,6), (6,7)
 ~~~
 
-Khi gốc tạm thời là 1:
+When the temporary root is 1:
 
-- subtree(2) = {2,4,5}, nên **size[2]=3**.
-- subtree(3) = {3,6,7}, nên **size[3]=3**.
-- subtree(6) = {6,7}, nên **size[6]=2**.
-- Các lá 4,5,7 có **size=1**.
-- Gốc 1 có **size[1]=n=7**.
+- subtree(2) = {2,4,5}, so **size[2]=3**.
+- subtree(3) = {3,6,7}, so **size[3]=3**.
+- subtree(6) = {6,7}, so **size[6]=2**.
+- Leaves 4, 5, 7 have **size=1**.
+- Root 1 has **size[1]=n=7**.
 
-**Gốc tạm thời không làm đổi đường đi giữa các đỉnh.** Nó chỉ cho ta một hướng cha–con để tổ chức hai lượt tính toán. Kết quả cuối cùng ở mỗi đỉnh phải là đại lượng của **toàn cây**, không phải chỉ cây con theo gốc 1.
+**The temporary root does not change distances between vertices.** It merely gives a parent–child orientation to organize two computational passes. The final value at each vertex must be the quantity for the **entire tree**, not just the subtree under root 1.
 
-### Điều kiện quan trọng trước khi áp dụng
+### Important Preconditions Before Applying
 
-- Đầu vào phải là **cây**, hoặc mỗi thành phần được xử lý theo mô hình rừng phù hợp.
-- **Không áp dụng công thức cây một cách máy móc cho đồ thị có chu trình**: một cạnh có thể không chia đồ thị thành đúng hai thành phần như trên cây.
-- Nếu bài cho cạnh có trọng số, phải thay đổi phép tính khoảng cách theo trọng số cạnh.
-- Nếu chỉ cần đáp án cho **một gốc duy nhất**, một DFS có thể đã đủ; lợi thế rerooting thể hiện khi cần **mọi gốc**.
+- The input must be a **tree**, or each component must be handled under an appropriate forest model.
+- **Never apply tree formulas mechanically to cyclic graphs**: a single edge may not split the graph into two separate components as in a tree.
+- If edges have weights, distance calculations must incorporate edge weights.
+- If you only need the answer for **a single fixed root**, one DFS may already suffice; rerooting pays off when **all roots** are needed.
 
-## 2. Nhận ra dấu hiệu của bài rerooting
+## 2. Recognizing Signs of a Rerooting Problem
 
-Các cách diễn đạt thường gợi ý rerooting DP:
+Phrasings that commonly suggest rerooting DP:
 
-- “Với **mỗi đỉnh u**, tính tổng khoảng cách tới **tất cả đỉnh còn lại**.”
-- “Chọn một đỉnh đặt trạm sao cho tổng khoảng cách tới mọi nhà là nhỏ nhất.”
-- “Với **mỗi đỉnh**, biết độ xa nhất tới một đỉnh khác.”
-- “Nếu đổi gốc cây thành u, một đại lượng của cây có giá trị bao nhiêu?”
-- “Mỗi đỉnh cần biết kết quả từ **mọi hướng kề**, không chỉ từ các con của gốc cố định.”
-- “Trả lời n truy vấn, mỗi truy vấn hỏi một **gốc khác nhau**, trên cùng cây tĩnh.”
+- "For **each vertex u**, compute the sum of distances to **all other vertices**."
+- "Choose a vertex to place a hub so that total distance to all houses is minimized."
+- "For **each vertex**, find the farthest distance to any other vertex."
+- "If the tree is re-rooted at u, what is the value of a certain tree metric?"
+- "Each vertex needs results from **all incident directions**, not just from children of a fixed root."
+- "Answer n queries, each asking about a **different root**, on the same static tree."
 
-Một cách kiểm tra nhanh:
+A quick checklist:
 
-1. Cố định một gốc r, có tính được **đóng góp của các cây con** không?
-2. Nếu di chuyển gốc từ u sang đỉnh kề v, có thể **cập nhật đáp án nhanh** từ thông tin đã biết không?
-3. Nếu không cập nhật bằng một phép trừ/cộng đơn giản, có thể tính thông tin **ở phía ngoài subtree(v)** không?
-4. Có thể xử lý tất cả các cạnh một số lần hằng số thay vì duyệt lại toàn cây cho từng gốc không?
+1. Fixing a root r, can you compute **subtree contributions**?
+2. When moving the root from u to a neighbor v, can you **update the answer quickly** from known information?
+3. If a simple addition/subtraction update does not exist, can you compute the information **outside subtree(v)**?
+4. Can every edge be processed a constant number of times instead of re-traversing the whole tree for each root?
 
-Nếu trả lời được những câu hỏi này, rerooting có khả năng giảm bài toán từ O(n²) xuống O(n) trong nhiều trường hợp.
+If the answers are yes, rerooting can often reduce an O(n²) problem down to O(n).
 
-## 3. Hai lượt DFS/BFS trên cây: khung tổng quát
+## 3. Two Passes Over the Tree: General Framework
 
-Nhiều bài rerooting có thể trình bày thành **hai lượt**.
+Many rerooting algorithms structure cleanly into **two passes**.
 
-**Lượt 1 — Từ lá lên gốc (postorder):**
+**Pass 1 — Bottom-up (postorder):**
 
-- Cố định gốc r.
-- Tính DP của mỗi đỉnh từ DP các đỉnh con.
-- Thu được thông tin của subtree(u): kích thước, tổng khoảng cách trong cây con, chiều cao đi xuống, v.v.
-- Sau lượt này, ta thường biết đáp án cho **gốc r** nhưng chưa biết đáp án cho mọi đỉnh.
+- Fix a root r.
+- Compute each vertex's DP state from its children's DP states.
+- Gather subtree(u) information: subtree size, downward distance sum, downward height, etc.
+- After this pass, we typically know the answer for **root r**, but not yet for every vertex.
 
-**Lượt 2 — Từ gốc xuống lá (preorder):**
+**Pass 2 — Top-down (preorder):**
 
-- Với mỗi cạnh cha u → con v, chuyển thông tin từ phía u sang phía v.
-- Tính đáp án của v từ đáp án/thông tin tại u và phần đóng góp của subtree(v).
-- Truyền tiếp cho các con của v.
+- Along each parent u → child v edge, push information from u's side to v's side.
+- Compute v's full answer from u's answer/state and the contribution of subtree(v).
+- Propagate onward to v's children.
 
-Giả mã khái quát:
+High-level pseudocode:
 
 ~~~text
-root = một đỉnh bất kỳ
-xác định parent, order từ root
+root = any vertex
+determine parent and order from root
 
-for u in order theo thứ tự ngược:
-    down[u] = gộp thông tin từ các con của u
+for u in reversed order:
+    down[u] = combine information from u's children
 
-all[root] = kết quả toàn cây tại root
+all[root] = whole-tree result at root
 
-for u in order theo thứ tự thuận:
-    for mỗi con v của u:
-        all[v] = reroot(all[u], down[v], dữ liệu của cạnh u-v)
+for u in forward order:
+    for each child v of u:
+        all[v] = reroot(all[u], down[v], data of edge u-v)
 
-trả all[u] cho mọi u
+return all[u] for all u
 ~~~
 
-Ở đây **order** là một thứ tự bảo đảm cha đứng trước con (DFS preorder hoặc BFS từ gốc đều đáp ứng). Đi **ngược order** bảo đảm con đã được tính trước cha; đi **thuận order** bảo đảm cha được tính trước con. Không nhất thiết phải dùng đệ quy: có thể dựng order một lần rồi duyệt hai chiều, tránh nguy cơ stack overflow khi cây là một đường thẳng rất dài.
+Here **order** is any ordering where parents precede children (DFS preorder or BFS from the root both satisfy this). Traversing **reversed order** guarantees children are computed before parents; traversing **forward order** guarantees parents are computed before children. Recursion is not required: building `order` once and scanning forward and backward avoids stack overflow on very long path trees.
 
-**Quan trọng:** Không phải mọi bài có một hàm reroot đơn giản như all[v]=f(all[u],down[v]). Với phép tổng hợp phức tạp, lượt hai có thể cần **thông tin tốt nhất từ anh em của v**, hoặc một cấu trúc gộp bỏ đi đúng một nhánh. Phần sau sẽ trình bày cả hai kiểu.
+**Important:** Not every problem has a simple algebraic update like `all[v]=f(all[u],down[v])`. With more complex aggregations, Pass 2 may need the **best information from v's siblings**, or a structure that excludes one branch at a time. Later sections cover both patterns.
 
-## 4. Bài toán nền tảng: tổng khoảng cách từ mọi đỉnh
+## 4. Foundational Problem: Sum of Distances from Every Vertex
 
-Cho cây n đỉnh, mỗi cạnh có độ dài 1. Cần tính:
+Given an n-vertex tree where every edge has length 1, compute:
 
-**answer[u] = ∑ dist(u,x)** trên tất cả đỉnh x.
+**answer[u] = ∑ dist(u,x)** over all vertices x.
 
-Vì dist(u,u)=0, việc cộng chính u không thay đổi kết quả.
+Since `dist(u,u)=0`, including u itself does not change the sum.
 
-### 4.1. Lượt dưới lên: size[u] và downSum[u]
+### 4.1. Bottom-Up Pass: `size[u]` and `downSum[u]`
 
-Cố định gốc r=1. Định nghĩa:
+Fix temporary root r=1. Define:
 
-- **size[u]** = số đỉnh thuộc subtree(u), kể cả u.
-- **downSum[u]** = tổng khoảng cách từ u đến mọi đỉnh trong **subtree(u)**.
+- **size[u]** = number of vertices in subtree(u), including u.
+- **downSum[u]** = sum of distances from u to all vertices in **subtree(u)**.
 
-Với lá u:
+For a leaf u:
 
 **size[u]=1**, **downSum[u]=0**.
 
-Với một đỉnh u có các con v:
+For a vertex u with children v:
 
 **size[u] = 1 + ∑ size[v]**.
 
 **downSum[u] = ∑ (downSum[v] + size[v])**.
 
-Tại sao phải cộng thêm size[v]? Với mỗi đỉnh x trong subtree(v):
+Why add `size[v]`? For every vertex x in subtree(v):
 
 **dist(u,x) = 1 + dist(v,x)**.
 
-Cộng qua **size[v]** đỉnh tạo ra **size[v]** đơn vị thêm vào tổng. Vì các cây con của u rời nhau và cùng với u phủ hết subtree(u), công thức đúng.
+Summing over **size[v]** vertices adds **size[v]** extra units to the total. Because child subtrees of u are disjoint and together with u partition subtree(u), the formula is exact.
 
-Với cây ví dụ:
+On the example tree:
 
-| Đỉnh u | size[u] | downSum[u] |
+| Vertex u | size[u] | downSum[u] |
 | ---: | ---: | ---: |
 | 4 | 1 | 0 |
 | 5 | 1 | 0 |
@@ -162,48 +162,48 @@ Với cây ví dụ:
 | 3 | 3 | 3 |
 | 1 | 7 | 11 |
 
-Kiểm tra:
+Verification:
 
-- downSum[2] = (0+1) của nhánh 4 + (0+1) của nhánh 5 = **2**.
-- downSum[6] = (0+1) của nhánh 7 = **1**.
+- downSum[2] = (0+1) from branch 4 + (0+1) from branch 5 = **2**.
+- downSum[6] = (0+1) from branch 7 = **1**.
 - downSum[3] = downSum[6]+size[6] = 1+2 = **3**.
 - downSum[1] = (2+3)+(3+3)=**11**.
 
-Vì subtree(root) chứa tất cả n đỉnh, ta đã có:
+Since subtree(root) contains all n vertices, we already have:
 
 **answer[root] = downSum[root] = 11**.
 
-Nhưng **downSum[2]=2 không phải answer[2]**: downSum[2] bỏ qua đỉnh 1,3,6,7 ở **ngoài subtree(2)**. Đây chính là thông tin lượt thứ hai phải bù vào.
+However, **downSum[2]=2 is not answer[2]**: `downSum[2]` omits vertices 1, 3, 6, 7 **outside subtree(2)**. Pass 2 accounts for those outside vertices.
 
-### 4.2. Lượt trên xuống: đổi gốc từ u sang con v
+### 4.2. Top-Down Pass: Rerooting from u to Child v
 
-Xét cạnh (u,v), với v là con của u theo gốc tạm thời.
+Consider edge (u,v), where v is a child of u under the temporary root.
 
-Nếu cắt cạnh này, cây chia thành đúng hai thành phần:
+Removing this edge splits the tree into exactly two components:
 
-- Thành phần chứa **v**: có **size[v]** đỉnh.
-- Thành phần chứa **u**: có **n − size[v]** đỉnh.
+- Component containing **v**: has **size[v]** vertices.
+- Component containing **u**: has **n − size[v]** vertices.
 
-Khi chuyển vị trí đo khoảng cách từ u sang v:
+When moving the origin from u to v:
 
-- Đối với mỗi đỉnh x trong **subtree(v)**, khoảng cách **giảm 1**, vì v gần x hơn u đúng một cạnh.
-- Đối với mỗi đỉnh x ở **ngoài subtree(v)**, khoảng cách **tăng 1**, vì đường từ v đến x phải đi qua u.
+- For each vertex x inside **subtree(v)**, the distance **decreases by 1**, because v is one edge closer to x than u is.
+- For each vertex x **outside subtree(v)**, the distance **increases by 1**, because paths from v to x must pass through u.
 
-Vậy:
+Therefore:
 
 **answer[v] = answer[u] − size[v] + (n−size[v])**,
 
-hay công thức nổi tiếng:
+yielding the well-known formula:
 
 **answer[v] = answer[u] + n − 2×size[v]**.
 
-Đây không phải một mẹo nhớ công thức: nó xuất phát trực tiếp từ **phân hoạch cây thành hai phía của một cạnh**.
+This is not a trick to memorize: it follows directly from **partitioning the tree into the two sides of an edge**.
 
-### 4.3. Truy vết lượt đổi gốc
+### 4.3. Tracing the Rerooting Pass
 
-Với n=7 và answer[1]=11:
+With n=7 and `answer[1]=11`:
 
-| Chuyển từ cha sang con | size[con] | Công thức | Đáp án con |
+| Move from parent to child | size[child] | Formula | Child answer |
 | --- | ---: | --- | ---: |
 | 1 → 2 | 3 | 11+7−2×3 | **12** |
 | 1 → 3 | 3 | 11+7−2×3 | **12** |
@@ -212,160 +212,160 @@ Với n=7 và answer[1]=11:
 | 3 → 6 | 2 | 12+7−2×2 | **15** |
 | 6 → 7 | 1 | 15+7−2×1 | **20** |
 
-Kết quả theo thứ tự đỉnh 1..7:
+Results in vertex order 1..7:
 
 ~~~text
 answer = [11, 12, 12, 17, 17, 15, 20]
 ~~~
 
-Kiểm tra trực tiếp từ đỉnh 2:
+Direct check from vertex 2:
 
 ~~~text
-Đến đỉnh:       1  2  3  4  5  6  7
-Khoảng cách:    1  0  2  1  1  3  4
-Tổng:           1+0+2+1+1+3+4 = 12
+To vertex:    1  2  3  4  5  6  7
+Distance:     1  0  2  1  1  3  4
+Sum:          1+0+2+1+1+3+4 = 12
 ~~~
 
-Đỉnh 1 có tổng khoảng cách **nhỏ nhất bằng 11** trong ví dụ, nên là một vị trí tốt nhất nếu mỗi đỉnh đại diện một điểm nhu cầu như nhau và mục tiêu là **giảm tổng khoảng cách**.
+Vertex 1 has the **smallest distance sum of 11** in this example, making it the best location if every vertex represents equal demand and the objective is to **minimize total distance**.
 
-## 5. Chứng minh tính đúng cho tổng khoảng cách
+## 5. Proof of Correctness for Distance Sums
 
-Một chứng minh đầy đủ có hai tầng bất biến.
+A complete proof relies on two pass invariants.
 
-### Lượt 1: bất biến cây con
+### Pass 1: Subtree Invariant
 
-**Mệnh đề:** Sau khi xử lý u theo thứ tự từ dưới lên, size[u] và downSum[u] lần lượt bằng số đỉnh và tổng khoảng cách từ u đến mọi đỉnh trong subtree(u).
+**Claim:** After processing u in bottom-up order, `size[u]` and `downSum[u]` equal the vertex count and distance sum from u to all vertices in `subtree(u)`, respectively.
 
-- **Cơ sở:** u là lá: subtree chỉ có chính u; size=1, khoảng cách đến chính nó là 0.
-- **Quy nạp:** giả sử mệnh đề đúng với mọi con v của u. Các subtree(v) rời nhau; mỗi khoảng cách từ u đến x∈subtree(v) đúng bằng 1+dist(v,x). Tổng qua các nhánh và cộng chính u suy ra hai công thức ở mục 4.1.
+- **Base case:** u is a leaf: subtree has only u; size=1, distance to itself is 0.
+- **Induction:** assume the claim holds for every child v of u. The `subtree(v)` sets are disjoint; each distance from u to x∈subtree(v) equals `1+dist(v,x)`. Summing over branches and counting u itself yields the formulas in Section 4.1.
 
-Do đó lượt 1 đúng, và answer[root]=downSum[root] là tổng khoảng cách từ gốc tới mọi đỉnh.
+Thus Pass 1 is correct, and `answer[root]=downSum[root]` is the distance sum from the root to all vertices.
 
-### Lượt 2: bất biến toàn cây
+### Pass 2: Whole-Tree Invariant
 
-**Mệnh đề:** Khi xử lý đỉnh u theo thứ tự cha trước con, answer[u] đã là tổng khoảng cách từ u đến mọi đỉnh toàn cây.
+**Claim:** When processing vertex u in parent-before-child order, `answer[u]` already equals the distance sum from u to all vertices in the entire tree.
 
-- **Cơ sở:** đúng ở root theo lượt 1.
-- **Quy nạp:** xét con v của u. Cạnh (u,v) chia cây thành hai thành phần kích thước size[v] và n−size[v]. Chuyển từ u sang v làm tổng khoảng cách thay đổi đúng **−size[v]+(n−size[v])**. Vì answer[u] đúng, công thức tính answer[v] cũng đúng.
-- Duyệt theo thứ tự cha trước con khiến mọi đỉnh được tính từ một cha đã có đáp án đúng.
+- **Base case:** holds at the root from Pass 1.
+- **Induction:** consider child v of u. Edge (u,v) splits the tree into two components of sizes `size[v]` and `n−size[v]`. Moving from u to v changes the total distance by exactly **−size[v]+(n−size[v])**. Since `answer[u]` is correct, the formula for `answer[v]` is also correct.
+- Processing in parent-before-child order guarantees every vertex is computed from a parent whose answer is already finalized.
 
-Vậy sau hai lượt, **answer[u] đúng cho mọi đỉnh u**.
+Thus after both passes, **`answer[u]` is correct for every vertex u**.
 
-Chứng minh chỉ dựa vào **đường đi duy nhất** và **tính chất cắt một cạnh tách cây thành hai thành phần**. Nếu đồ thị có chu trình, không thể đơn giản nói mọi đỉnh trong một phía sẽ gần hơn đúng 1 sau khi đổi điểm xuất phát; công thức không còn được bảo đảm.
+The proof relies strictly on **unique paths** and the property that **cutting one edge splits a tree into two components**. If a graph has cycles, we cannot simply claim every vertex on one side becomes closer by 1 when shifting the origin; the formula no longer holds.
 
-## 6. Bài toán thứ hai: đỉnh xa nhất từ mỗi đỉnh
+## 6. Second Problem: Farthest Vertex from Each Vertex
 
-Đặt:
+Define:
 
-**ecc[u] = max dist(u,x)** với x chạy qua tất cả đỉnh.
+**ecc[u] = max dist(u,x)** over all vertices x.
 
-Đại lượng này gọi là **độ lệch tâm (eccentricity)** của đỉnh trong đồ thị. Nếu hỏi “mỗi đỉnh cách đỉnh xa nhất bao nhiêu cạnh?”, ta cần ecc[u] cho mọi u.
+This quantity is called the **eccentricity** of a vertex in the graph. If asked "how many edges away is the farthest vertex from each vertex?", we need `ecc[u]` for every u.
 
-Với cây ví dụ:
+For the example tree:
 
 ~~~text
-Đỉnh:          1  2  3  4  5  6  7
+Vertex:        1  2  3  4  5  6  7
 ecc[u]:        3  4  3  5  5  4  5
 ~~~
 
-Không thể lấy đơn giản **ecc[con] = ecc[cha]+n−2×size[con]**: công thức đó dành cho **tổng khoảng cách**, không phải khoảng cách lớn nhất.
+We cannot simply write **`ecc[child] = ecc[parent]+n−2×size[child]`**: that formula is for **distance sums**, not maximum distances.
 
-Ta cần biết cả **khoảng cách xa nhất đi xuống** và **khoảng cách xa nhất đi ra ngoài cây con**.
+We need both the **farthest downward distance** and the **farthest distance going outside the subtree**.
 
-### 6.1. down[u] — khoảng cách xa nhất trong cây con
+### 6.1. `down[u]` — Farthest Distance Inside the Subtree
 
-Định nghĩa **down[u]** là số cạnh lớn nhất từ u đến một đỉnh trong subtree(u). Cho phép chọn chính u nên down[u]≥0.
+Define **`down[u]`** as the maximum number of edges from u to any vertex in `subtree(u)`. Selecting u itself is allowed, so `down[u]≥0`.
 
-Với lá: **down[u]=0**.
+For a leaf: **`down[u]=0`**.
 
-Với u có các con v:
+For u with children v:
 
 **down[u] = max(0, max(1 + down[v]))**.
 
-Mỗi nhánh con tạo một ứng viên 1+down[v]. Cơ sở 0 biểu diễn đi tới chính u.
+Each child branch gives a candidate `1+down[v]`. The base 0 represents staying at u.
 
-### 6.2. up[u] — khoảng cách xa nhất ra ngoài cây con
+### 6.2. `up[u]` — Farthest Distance Outside the Subtree
 
-Định nghĩa **up[u]** là khoảng cách lớn nhất từ u đến một đỉnh **không thuộc subtree(u)**. Nếu ngoài subtree(u) không có đỉnh nào (đúng ở root), đặt **up[root]=−1** làm sentinel vì mọi khoảng cách thật đều không âm.
+Define **`up[u]`** as the maximum distance from u to any vertex **not in `subtree(u)`**. When no vertices exist outside `subtree(u)` (true at the root), set **`up[root]=−1`** as a sentinel since all real distances are nonnegative.
 
-Xét một con v của u. Từ v, muốn đi đến một đỉnh nằm ngoài subtree(v), bước đầu phải đi lên u. Sau đó có ba khả năng:
+Consider a child v of u. From v, to reach a vertex outside `subtree(v)`, the first step must go up to u. From there, three possibilities arise:
 
-1. Dừng tại **chính u**: thêm **1** cạnh từ v.
-2. Đi tiếp tới một đỉnh **ngoài subtree(u)**: tổng là **1 + up[u]**.
-3. Đi vào subtree của **một anh em w≠v**: tổng là **1 + (1 + down[w])**, tức **2 + down[w]**.
+1. Stop at **u itself**: **1** edge from v.
+2. Continue to a vertex **outside `subtree(u)`**: total **1 + up[u]**.
+3. Enter the subtree of **a sibling w≠v**: total **1 + (1 + down[w])**, i.e., **2 + down[w]**.
 
-Vì vậy:
+Thus:
 
-**up[v] = 1 + max(0, up[u], max_{w là con của u, w≠v}(1 + down[w]))**.
+**up[v] = 1 + max(0, up[u], max_{w child of u, w≠v}(1 + down[w]))**.
 
-Nếu không có anh em, tập max qua anh em là rỗng và ta bỏ ứng viên ấy. **0** bảo đảm có thể chọn chính u; up[root]=−1 không tạo giá trị giả lớn hơn 0.
+If there are no siblings, the max over siblings is empty and omitted. The **0** ensures stopping at u itself is considered; `up[root]=−1` never produces a false candidate larger than 0.
 
-Cuối cùng:
+Finally:
 
 **ecc[u] = max(down[u], up[u])**.
 
-Mọi đỉnh khác u hoặc ở trong subtree(u) hoặc ở ngoài; hai giá trị bao phủ đúng hai nhóm ấy.
+Every vertex other than u lies either inside `subtree(u)` or outside it; these two values cover both groups.
 
-### 6.3. Vì sao không quét tất cả anh em mỗi lần?
+### 6.3. Why Not Scan All Siblings Every Time?
 
-Nếu tại mỗi u, với **mỗi con v** lại duyệt **mọi anh em của v** để lấy nhánh cao nhất còn lại, một đỉnh bậc lớn có thể làm tổng chi phí **O(deg(u)²)**. Cây dạng sao có một đỉnh bậc n−1, vì vậy cách làm đó có thể dẫn đến **O(n²)**.
+If at each vertex u, for **each child v**, we loop over **all siblings of v** to find the tallest remaining branch, a high-degree vertex costs **O(deg(u)²)**. A star tree has a vertex of degree n−1, degrading that approach to **O(n²)**.
 
-Có hai cách tối ưu:
+Two ways to optimize this:
 
-- Lưu **nhánh cao nhất và nhánh cao thứ hai**, có xét trường hợp hòa. Khi đang xử lý con v, dùng nhánh tốt nhất **không phải v**.
-- Tổng quát hơn, tạo **prefix/suffix** trên danh sách đóng góp của các nhánh, để biết giá trị gộp của tất cả nhánh **trừ nhánh v** trong O(1).
+- Track the **tallest and second-tallest branches**, handling ties properly. When processing child v, use the best branch **other than v**.
+- More generally, build **prefix/suffix** aggregates over the list of branch contributions, giving the combined value of all branches **except v** in O(1).
 
-Mã Java bên dưới dùng **hai giá trị cao nhất** vì phép gộp ở đây là max.
+The Java code below tracks the **top two values** because the combination operation here is max.
 
-## 7. Cẩn thận với nhánh cao nhất và nhánh cao thứ hai
+## 7. Handling Ties in the Tallest and Second-Tallest Branches
 
-Giả sử với một đỉnh u, mỗi con v có đóng góp:
+Suppose at vertex u, each child v contributes:
 
 **branch[v] = 1 + down[v]**.
 
-Ta duyệt các con và giữ:
+We scan the children and maintain:
 
-- **best1:** giá trị nhánh lớn nhất.
-- **best2:** giá trị nhánh lớn nhì theo **hai ứng viên khác nhau**, có thể bằng best1.
-- **bestChild:** đỉnh con đã tạo best1.
+- **best1:** largest branch value.
+- **best2:** second-largest branch value across **two distinct child candidates**, which may equal `best1`.
+- **bestChild:** child vertex that produced `best1`.
 
-Khi tính up[v]:
+When computing `up[v]`:
 
-- Nếu v là bestChild, đóng góp từ các anh em tốt nhất là **best2**.
-- Nếu v khác bestChild, dùng **best1**.
+- If v is `bestChild`, the best sibling contribution is **best2**.
+- If v is not `bestChild`, use **best1**.
 
-### Xử lý hòa là bắt buộc
+### Handling Ties Is Mandatory
 
-Ví dụ u có hai con a,b với:
+Suppose u has two children a, b with:
 
 ~~~text
 branch[a] = 5
 branch[b] = 5
 ~~~
 
-Khi bỏ nhánh a, nhánh b vẫn đạt **5**. Nếu code chỉ giữ **hai giá trị phân biệt** (5 và một số nhỏ hơn), hoặc xóa mọi nhánh bằng giá trị max, sẽ tính sai up[a].
+When excluding branch a, branch b still achieves **5**. If code tracks only **two distinct numeric values** (5 and something strictly smaller), or discards all branches equal to the max, it will compute `up[a]` incorrectly.
 
-Hai giá trị cần là **hai nhánh tốt nhất xét theo số lần xuất hiện**, không phải hai giá trị số học khác nhau. Quy tắc cập nhật:
+The two stored values must be the **two best branches by occurrence**, not two strictly distinct numbers. Update rule:
 
 ~~~text
-nếu value > best1:
+if value > best1:
     best2 = best1
     best1 = value
     bestChild = v
-ngược lại nếu value > best2:
+else if value > best2:
     best2 = value
 ~~~
 
-Với trường hợp value == best1, nhánh thứ hai vẫn có thể làm best2=best1. Nếu không có nhánh anh em, best2 giữ sentinel **−1**; công thức up[v] vẫn xử lý đúng vì có ứng viên 0 tương ứng với đỉnh u.
+When `value == best1`, the second branch still sets `best2=best1`. If there is no sibling branch, `best2` keeps the sentinel **−1**; the `up[v]` formula still works cleanly thanks to the candidate 0 representing vertex u itself.
 
-## 8. Java 17+: tính tổng khoảng cách và khoảng cách xa nhất cho mọi đỉnh
+## 8. Java 17+: Computing Distance Sums and Farthest Distances for Every Vertex
 
-Chương trình dưới đây thực hiện **hai phép rerooting** trên cùng một cây không trọng số:
+The program below runs **two rerooting computations** on the same unweighted tree:
 
-1. **Tổng khoảng cách:** một lượt tính size và downSum, một lượt áp dụng answer[child]=answer[parent]+n−2size[child].
-2. **Khoảng cách lớn nhất:** một lượt tính downHeight, một lượt tính up bằng hai nhánh tốt nhất; cuối cùng ecc=max(downHeight,up).
+1. **Distance sums:** one pass for `size` and `downSum`, one pass applying `answer[child]=answer[parent]+n−2*size[child]`.
+2. **Maximum distances:** one pass for `downHeight`, one pass for `up` using the top two branches; finally `ecc=max(downHeight,up)`.
 
-Để tránh StackOverflowError trên cây đường thẳng rất dài, code **không dùng DFS đệ quy**. Nó duyệt từ gốc để tạo thứ tự **cha trước con**, sau đó đi ngược mảng thứ tự cho lượt dưới lên. Các đỉnh trong dữ liệu nhập và kết quả in có nhãn **1..n**; mảng Java sử dụng **chỉ số 0..n−1**.
+To avoid `StackOverflowError` on very long path trees, the code **avoids recursive DFS**. It scans from the root to build a **parent-before-child** order, then walks that array backward for bottom-up evaluation. Input and printed vertex labels are **1..n**; internal Java arrays use **0..n−1** indexing.
 
 ~~~java
 import java.util.ArrayList;
@@ -548,14 +548,14 @@ public class RerootingTreeDpDemo {
 }
 ~~~
 
-Lưu tệp **RerootingTreeDpDemo.java**, biên dịch và chạy với **JDK 17 trở lên**:
+Save as **RerootingTreeDpDemo.java**, compile, and run with **JDK 17 or later**:
 
 ~~~bash
 javac RerootingTreeDpDemo.java
 java RerootingTreeDpDemo
 ~~~
 
-**Đầu ra chính xác:**
+**Exact output:**
 
 ~~~text
 Subtree sizes (root=1): [7, 3, 3, 1, 1, 2, 1]
@@ -566,42 +566,42 @@ Min eccentricity: 3 at vertices [1, 3]
 Single vertex: sums=[0], eccentricities=[0]
 ~~~
 
-### Điểm thiết kế đáng chú ý
+### Notable Design Points
 
-- **solve** kiểm tra n≥1, đúng n−1 cạnh và chỉ số đỉnh nằm trong [1,n]. Sau khi dựng các cạnh, việc duyệt với mảng parent giúp phát hiện cạnh lặp/chu trình và cây không liên thông, thay vì âm thầm dùng công thức cây trên dữ liệu sai.
-- **order** được tạo bằng duyệt theo hàng đợi ngay trong mảng; mỗi đỉnh xuất hiện đúng một lần và **cha luôn đứng trước con**.
-- Lượt đi **ngược order** tính size/downSum/downHeight cho từng đỉnh sau khi các con đã có kết quả.
-- Lượt đi **thuận order** xử lý từng cha u rồi truyền thông tin tới con v; không gọi lại solve cho mỗi đỉnh.
-- **distanceSum** dùng kiểu **long**, vì tổng khoảng cách trên cây đường thẳng có thể đạt **n(n−1)/2**, vượt int khi n đủ lớn.
-- **downHeight/up/eccentricity** dùng int vì mọi khoảng cách theo số cạnh của cây n đỉnh không vượt n−1, miễn n nằm trong giới hạn mảng của Java.
-- **best1,best2** giữ hai ứng viên từ **hai nhánh con khác nhau**; hai nhánh có độ cao bằng nhau vẫn được tính đúng.
-- **up[root]=−1** biểu thị “không có đỉnh ngoài subtree(root)”. Các đỉnh khác dùng công thức có ứng viên 0 cho chính đỉnh cha nên không sinh kết quả âm.
-- Hai mảng kết quả có ý nghĩa khác nhau: **distanceSums** tối thiểu hóa tổng khoảng cách (kiểu trung vị cây), còn **eccentricities** tối thiểu hóa khoảng cách xa nhất (kiểu tâm cây); các đỉnh tối ưu có thể khác nhau.
+- **`solve`** validates n≥1, exactly n−1 edges, and vertex indices in [1,n]. After building adjacency lists, scanning with the parent array detects duplicate edges/cycles and disconnected graphs rather than silently applying tree formulas to invalid data.
+- **`order`** is constructed in-place as an array-backed queue; each vertex appears once and **every parent precedes its children**.
+- Traversing **reverse `order`** computes `size`, `downSum`, and `downHeight` for each vertex after its children finish.
+- Traversing **forward `order`** processes each parent u and pushes answers to child v without re-invoking `solve` per vertex.
+- **`distanceSum`** uses **`long`**, because on a path tree the distance sum can reach **n(n−1)/2**, overflowing `int` for large n.
+- **`downHeight`, `up`, and `eccentricity`** use `int` because edge-count distances in an n-vertex tree never exceed n−1, provided n fits in Java array limits.
+- **`best1, best2`** track candidates from **two distinct child branches**; tied maximum heights are handled accurately.
+- **`up[root]=−1`** indicates "no vertex outside `subtree(root)`". Other vertices include candidate 0 for the parent itself, preventing negative results.
+- The two result arrays mean different things: **`distanceSums`** minimizes total distance (tree median/centroid style), whereas **`eccentricities`** minimizes farthest distance (tree center style); the optimal vertices can differ.
 
-**Tổng chi phí:** dựng danh sách kề O(n), lượt order O(n), lượt hậu tự O(n), lượt tiền tự O(n); tổng **O(n) thời gian và O(n) bộ nhớ** cho n đỉnh cây. Đây là cải thiện so với n lần BFS/DFS, tức O(n²) trên cây.
+**Total cost:** building adjacency list O(n), building order O(n), postorder pass O(n), preorder pass O(n); overall **O(n) time and O(n) space** for an n-vertex tree. This improves on running BFS/DFS n times, which takes O(n²) on a tree.
 
-## 9. Công thức tổng khoảng cách với cạnh có trọng số
+## 9. Distance-Sum Formulas with Weighted Edges
 
-Bây giờ cạnh (u,v) có độ dài **length(u,v)** thay vì luôn 1. Mỗi đỉnh vẫn có nhu cầu bằng 1. Định nghĩa:
+Now suppose each edge (u,v) has length **length(u,v)** instead of always 1. Each vertex still has unit demand 1. Define:
 
 **answer[u] = ∑ weightedDist(u,x)**.
 
-Công thức lượt dưới lên:
+Bottom-up pass:
 
 **downSum[u] = ∑ (downSum[v] + size[v] × length(u,v))**.
 
-Khi đổi gốc qua cạnh từ u xuống v:
+When rerooting across the edge from u down to v:
 
-- Mỗi x trong subtree(v) giảm khoảng cách **length(u,v)**.
-- Mỗi x ở ngoài tăng đúng **length(u,v)**.
+- Every x in `subtree(v)` gets closer by **length(u,v)**.
+- Every x outside gets farther by **length(u,v)**.
 
-Do đó:
+Hence:
 
 **answer[v] = answer[u] + (n − 2×size[v]) × length(u,v)**.
 
-**size[v]** vẫn chỉ đếm số đỉnh, không phụ thuộc trọng số cạnh. Trọng số chỉ thay đổi mức tăng/giảm khoảng cách.
+**`size[v]`** still counts vertices only, independent of edge weights. Edge weights only scale how much distances increase or decrease.
 
-### Ví dụ cạnh có độ dài
+### Weighted-Edge Example
 
 ~~~text
        1
@@ -613,123 +613,123 @@ Do đó:
 length(1,2)=2; length(1,3)=3
 ~~~
 
-Với ba đỉnh và nhu cầu ngang nhau:
+With three vertices and equal demand:
 
 - answer[1] = dist(1,2)+dist(1,3)=2+3=**5**.
 - size[2]=size[3]=1.
-- answer[2]=5+(3−2×1)×2=**7**; tính trực tiếp: dist(2,1)=2, dist(2,3)=5 → 7.
-- answer[3]=5+(3−2×1)×3=**8**; tính trực tiếp: 3+5=8.
+- answer[2]=5+(3−2×1)×2=**7**; direct check: dist(2,1)=2, dist(2,3)=5 → 7.
+- answer[3]=5+(3−2×1)×3=**8**; direct check: 3+5=8.
 
-Công thức đúng với khoảng cách là tổng trọng số trên đường đi duy nhất; khi dùng “độ dài” theo nghĩa thông thường, giả thiết trọng số cạnh **không âm** giúp giữ ý nghĩa khoảng cách hình học.
+The formula holds when distance is the sum of weights along the unique path; when "length" carries its usual geometric meaning, assuming **nonnegative** edge weights preserves distance intuition.
 
-### Nếu mỗi đỉnh có trọng số nhu cầu
+### When Vertices Have Demand Weights
 
-Giả sử mỗi đỉnh x có trọng số **demand[x]≥0** (ví dụ số cư dân) và mục tiêu là:
+Suppose each vertex x has weight **demand[x]≥0** (e.g., population) and the objective is:
 
 **cost[u] = ∑ demand[x] × dist(u,x)**.
 
-Lượt dưới lên lưu:
+Bottom-up pass stores:
 
 **subDemand[u] = demand[u] + ∑ subDemand[v]**,
 
 **subCost[u] = ∑ (subCost[v] + subDemand[v] × length(u,v))**.
 
-Gọi **totalDemand = ∑ demand[x]**. Công thức đổi gốc:
+Let **totalDemand = ∑ demand[x]**. The rerooting formula becomes:
 
 **cost[v] = cost[u] + (totalDemand − 2×subDemand[v]) × length(u,v)**.
 
-Để hiểu, chỉ cần thay “mỗi đỉnh đóng góp 1” bằng “mỗi đỉnh đóng góp demand[x]” khi cộng phần tăng và giảm.
+To see why, simply replace "each vertex contributes 1" with "each vertex contributes `demand[x]`" when tallying increases and decreases.
 
-Ví dụ cây ba đỉnh ở trên, nếu demand=(1,2,4):
+Using the three-vertex tree above with `demand=(1,2,4)`:
 
 - cost[1] = 1×0 + 2×2 + 4×3 = **16**.
 - totalDemand=7, subDemand[2]=2, subDemand[3]=4.
 - cost[2] = 16+(7−2×2)×2=**22**.
 - cost[3] = 16+(7−2×4)×3=**13**.
 
-Nếu mỗi đỉnh là ứng viên mở cơ sở dịch vụ, tối ưu hóa **tổng khoảng cách có trọng số nhu cầu** có thể cho vị trí khác với tối ưu hóa tổng khoảng cách không trọng số. Cần dùng kiểu số đủ rộng, vì phép nhân nhu cầu × độ dài và tổng của nhiều đỉnh có thể vượt long nếu giới hạn đầu vào quá lớn.
+If every vertex is a candidate facility site, minimizing **demand-weighted distance sum** can pick a different vertex than minimizing unweighted distance sum. Use a sufficiently wide numeric type, since `demand × length` summed over many vertices can overflow `long` if input bounds are huge.
 
-## 10. Rerooting tổng quát: không phải phép gộp nào cũng có phép trừ
+## 10. General Rerooting: Not Every Merge Operation Has Subtraction
 
-Công thức tổng khoảng cách đơn giản vì khi đổi gốc, ta có thể tách tổng đóng góp thành hai phía và xác định chính xác mức chênh lệch. Nhưng nhiều bài toán dùng phép tổng hợp như **max**, **min**, **tích**, hoặc một **cấu trúc DP nhiều trường** không có phép toán nghịch đảo đủ dùng.
+The distance-sum formula is simple because rerooting splits contributions across the two sides and gives an exact difference. However, many problems use aggregation operations like **max**, **min**, **product**, or **multi-field DP records** without a clean inverse operation.
 
-Ví dụ để tính ecc[u], biết **max của mọi nhánh** chưa đủ để xác định max khi **bỏ một nhánh** nếu nhánh đó đang là lớn nhất. Cần best2 hoặc dữ liệu prefix/suffix.
+For example, when computing `ecc[u]`, knowing the **max over all branches** is not enough to determine the max after **excluding one branch** if that branch happens to be the largest. You need `best2` or prefix/suffix data.
 
-### 10.1. Tư duy thông điệp theo cạnh có hướng
+### 10.1. Directed Edge-Message Thinking
 
-Với một cạnh vô hướng u—v, tưởng tượng hai thông điệp:
+For an undirected edge u—v, imagine two messages:
 
-- **msg(u→v)**: trạng thái từ **phía u** truyền sang phía v khi cắt cạnh u—v.
-- **msg(v→u)**: trạng thái từ **phía v** truyền sang phía u.
+- **msg(u→v)**: state from **u's side** sent to v's side when edge u—v is cut.
+- **msg(v→u)**: state from **v's side** sent to u's side.
 
-Mỗi thông điệp chỉ tổng hợp những đỉnh nằm trong thành phần ở **phía gửi** sau khi cắt cạnh. Để tính msg(u→v), đỉnh u được dùng **thông tin từ mọi hàng xóm khác v**, cộng đóng góp của chính u, rồi chuyển qua cạnh (u,v) nếu cần thay đổi tọa độ/trọng số.
+Each message summarizes only the vertices in the component on the **sending side** after cutting the edge. To compute `msg(u→v)`, vertex u combines **messages from all neighbors except v**, adds u's own contribution, and lifts across edge (u,v) if edge traversal adjusts coordinates or weights.
 
-Điểm này khắc phục lỗi thường gặp của rerooting: **không gửi lại thông tin của chính v cho v**. Nếu tính msg(u→v) từ tất cả hàng xóm của u mà không bỏ nhánh v, dữ liệu của subtree(v) đi vòng trở lại và bị **đếm trùng**.
+This viewpoint fixes a classic rerooting bug: **never send v's own information back to v**. If `msg(u→v)` aggregates all neighbors of u without excluding v, `subtree(v)` feeds back into itself and gets **double-counted**.
 
-### 10.2. Monoid gộp nhánh
+### 10.2. Branch-Merging Monoid
 
-Giả sử có một phép gộp **⊕** trên các trạng thái nhánh, thỏa:
+Suppose there is a binary merge operation **⊕** on branch states satisfying:
 
-- **Kết hợp (associative):** (a⊕b)⊕c = a⊕(b⊕c).
-- Có **phần tử đơn vị e:** e⊕a = a⊕e = a.
+- **Associativity:** (a⊕b)⊕c = a⊕(b⊕c).
+- **Identity element e:** e⊕a = a⊕e = a.
 
-Đây là cấu trúc thường gọi là **monoid**. Phép gộp **không nhất thiết giao hoán**; nếu thứ tự hàng xóm có ý nghĩa, phải thống nhất thứ tự ấy. Các ví dụ quen thuộc:
+This algebraic structure is known as a **monoid**. The operation **need not be commutative**; if neighbor order matters, keep that order consistent. Common examples:
 
-- Tổng số lượng: ⊕ là cộng, e=0.
-- Max: ⊕ là max, e là giá trị “không có đóng góp”, thường là −∞ hoặc một sentinel được xử lý đúng.
-- Min: ⊕ là min, e=+∞.
-- Cặp nhiều trường: gộp theo từng quy tắc thích hợp, miễn bảo đảm tính kết hợp và trường hợp cơ sở.
+- Sum of counts: ⊕ is addition, e=0.
+- Max: ⊕ is max, e is a "no-contribution" identity, typically −∞ or a properly handled sentinel.
+- Min: ⊕ is min, e=+∞.
+- Multi-field tuple: combine fields according to appropriate rules while preserving associativity and base cases.
 
-Với một đỉnh u có các đóng góp nhánh **a₀,a₁,...,a_{d−1}**, muốn gửi tới hàng xóm thứ i phải biết giá trị:
+For a vertex u with neighbor branch contributions **a₀,a₁,...,a_{d−1}**, sending a message to neighbor i requires:
 
 **a₀ ⊕ ... ⊕ a_{i−1} ⊕ a_{i+1} ⊕ ... ⊕ a_{d−1}**.
 
-Nếu làm bằng cách quét lại tất cả nhánh cho **mỗi i**, chi phí mỗi đỉnh là O(d²). Prefix/suffix cho phép loại đúng một nhánh trong O(1) sau O(d) tiền xử lý.
+Rescanning all branches for **each i** takes O(d²) at that vertex. Prefix/suffix arrays exclude any single branch in O(1) after O(d) preprocessing.
 
-## 11. Prefix/suffix để bỏ một nhánh trong O(1)
+## 11. Prefix/Suffix Aggregates to Exclude One Branch in O(1)
 
-Cho mảng đóng góp **a[0..d−1]** ở đỉnh u.
+Given contribution array **a[0..d−1]** at vertex u:
 
-Xây các tích lũy tiền tố:
+Build prefix aggregates:
 
 **prefix[0] = e**,
 
 **prefix[i+1] = prefix[i] ⊕ a[i]**.
 
-Xây các tích lũy hậu tố:
+Build suffix aggregates:
 
 **suffix[d] = e**,
 
 **suffix[i] = a[i] ⊕ suffix[i+1]**.
 
-Khi muốn bỏ nhánh i:
+To exclude branch i:
 
 **without[i] = prefix[i] ⊕ suffix[i+1]**.
 
-Để tính thông điệp từ u sang hàng xóm i, gộp tiếp **trạng thái của chính u** và áp dụng **hàm chuyển qua cạnh** nếu trạng thái đo tại u khác trạng thái đo tại đầu bên kia.
+To form the message from u to neighbor i, combine `without[i]` with **u's own base state** and apply the **edge-lifting function** if states measured at u differ from states measured at the other endpoint.
 
-Ví dụ đơn giản với phép max:
+Simple max example:
 
 ~~~text
-Đóng góp của các nhánh tại u:
+Branch contributions at u:
 a = [4, 7, 7, 2]
 
-Bỏ nhánh 0: max([7,7,2]) = 7
-Bỏ nhánh 1: max([4,7,2]) = 7
-Bỏ nhánh 2: max([4,7,2]) = 7
-Bỏ nhánh 3: max([4,7,7]) = 7
+Exclude branch 0: max([7,7,2]) = 7
+Exclude branch 1: max([4,7,2]) = 7
+Exclude branch 2: max([4,7,2]) = 7
+Exclude branch 3: max([4,7,7]) = 7
 ~~~
 
-Hai nhánh cùng đạt max=7. Prefix/suffix vẫn trả đúng **7** sau khi bỏ **một** trong hai nhánh, không nhầm với việc loại tất cả nhánh có giá trị 7.
+Two branches tie at max=7. Prefix/suffix still returns **7** after excluding **one** of those two branches, without mistakenly removing all branches equal to 7.
 
-### Giả mã rerooting trên mọi hàng xóm
+### Pseudocode for Rerooting Across All Neighbors
 
 ~~~text
-# contribution(v -> u) là thông tin phía v,
-# đã quy đổi để gộp tại u.
+# contribution(v -> u) is v's side information,
+# already lifted to u's perspective.
 
-for u theo thứ tự từ gốc xuống:
-    neighbors = danh sách hàng xóm của u
+for u in top-down order:
+    neighbors = adjacency list of u
     a[i] = contribution(neighbors[i] -> u)
 
     prefix[0] = identity
@@ -749,141 +749,141 @@ for u theo thứ tự từ gốc xuống:
             liftAcrossEdge(stateAtU, edge(u, neighbors[i]))
 ~~~
 
-**Đây là giả mã mô tả phép gộp thông điệp**, không phải chương trình Java độc lập. Việc thực thi hai lượt phải bảo đảm thông điệp từ **các con** được tính ở lượt dưới lên và thông điệp từ **cha** tới u được truyền đúng ở lượt trên xuống. Khi soạn một hiện thực tổng quát, không thể giả định tất cả thông điệp đều đã có từ đầu.
+**This pseudocode illustrates the message-combining step**, not a standalone Java program. A complete two-pass implementation must ensure messages from **children** are computed in the bottom-up pass and the message from the **parent** to u is passed down properly in the top-down pass. When building a general solver, do not assume all incoming messages already exist upfront.
 
-Nếu phép gộp không giao hoán, giữ **thứ tự các phần đóng góp** nhất quán khi đặt base(u), tính answer[u] và tính thông điệp loại một nhánh. Cách chèn base(u) vào đầu mảng ở giả mã là một quy ước cụ thể, không phải hợp đồng chung cho mọi bài toán.
+If `merge` is non-commutative, preserve a consistent **ordering of contributions** when placing `base(u)`, computing `answer[u]`, and computing leave-one-out messages. Putting `base(u)` first in the pseudocode is one specific convention, not a universal contract for all problems.
 
-### Chi phí
+### Cost
 
-Tại mỗi đỉnh bậc d:
+At each vertex of degree d:
 
-- Tạo mảng đóng góp: O(d).
-- Xây prefix/suffix: O(d).
-- Tính d giá trị “bỏ một nhánh”: O(d).
-- Xử lý trạng thái của u: O(d) hoặc tốt hơn.
+- Building contribution array: O(d).
+- Building prefix/suffix: O(d).
+- Computing d leave-one-out values: O(d).
+- Finalizing u's state: O(d) or better.
 
-Trong cây, tổng bậc bằng **2(n−1)**. Vậy tổng số bước **O(∑deg(u)) = O(n)** nếu merge/lift/finish là O(1). Bộ nhớ lưu adjacency, trạng thái, prefix/suffix lớn nhất trong quá trình xử lý là **O(n)**.
+In a tree, the sum of all degrees is **2(n−1)**. Hence total work is **O(∑deg(u)) = O(n)** if `merge`, `lift`, and `finish` are O(1). Storage for adjacency lists, states, and temporary prefix/suffix arrays during processing is **O(n)**.
 
-Không được kết luận O(n) cho mọi rerooting mà không kiểm tra **chi phí merge**: nếu mỗi trạng thái là một tập lớn và việc hợp nhất phải sao chép toàn bộ, tổng độ phức tạp có thể cao hơn.
+Do not claim O(n) for every rerooting algorithm without checking **`merge` cost**: if each state is a large set and merging copies everything, total complexity can be higher.
 
-## 12. Ví dụ trạng thái nhiều trường: (số đỉnh, tổng khoảng cách)
+## 12. Multi-Field State Example: `(count, distanceSum)`
 
-Rerooting có thể nhìn dưới dạng **tóm tắt một thành phần của cây**. Với mỗi thành phần được quan sát từ một đỉnh u, lưu cặp:
+Rerooting can be viewed as **summarizing a tree component**. For each component observed from a vertex u, store the pair:
 
 **State = (count, distanceSum)**,
 
-trong đó count là số đỉnh của thành phần, distanceSum là tổng khoảng cách từ u đến tất cả đỉnh trong thành phần.
+where `count` is the number of vertices in the component and `distanceSum` is the sum of distances from u to all vertices in that component.
 
-Hai thành phần **rời nhau** cùng đo khoảng cách tại u được gộp bằng:
+Two **disjoint** components measured from u merge via:
 
 **merge((c₁,s₁), (c₂,s₂)) = (c₁+c₂, s₁+s₂)**.
 
-Trạng thái của **chính đỉnh u** là **(1,0)**. Nếu một thông điệp từ phía v được mô tả tương đối với v và cạnh (u,v) có độ dài w, khi chuyển đóng góp đó về u:
+The state of **vertex u itself** is **(1,0)**. If a message from v's side is expressed relative to v and edge (u,v) has length w, lifting that contribution to u gives:
 
 **lift((c,s),w) = (c, s + c×w)**.
 
-Tại u, tổng hợp **(1,0)** với tất cả đóng góp đã lift từ các hàng xóm, ta thu được:
+At u, combining **(1,0)** with all lifted contributions from u's neighbors produces:
 
-- count = n;
-- distanceSum = tổng khoảng cách từ u tới toàn cây.
+- `count = n`;
+- `distanceSum` = total distance from u to the entire tree.
 
-Thiết kế này có lợi thế là dùng lại được cấu trúc tổng quát **gộp đóng góp từ mọi phía**. Công thức answer[v]=answer[u]+n−2size[v] là một **lối tắt đại số đặc biệt** cho bài tổng khoảng cách với trọng số cạnh bằng 1; khi học rerooting mới, mẫu thông điệp thường giúp thiết kế bài phức tạp hơn.
+This design has the benefit of reusing the general **all-directions combination** pattern. The `answer[v]=answer[u]+n−2*size[v]` formula is a **special algebraic shortcut** for distance sums with unit edge weights; when learning new rerooting problems, the message-passing template helps design harder recurrences.
 
-### Cách xác định base và identity
+### Distinguishing `base` and `identity`
 
-- **base(u)=(1,0)**: chứa đúng bản thân đỉnh u.
-- **identity=(0,0)**: thành phần rỗng, dùng cho gộp nhánh.
-- Chuyển qua cạnh độ dài w chỉ cộng **c×w** nếu thành phần có c đỉnh; với c=0, lift(identity,w) vẫn là identity.
+- **base(u)=(1,0)**: represents vertex u itself.
+- **identity=(0,0)**: represents an empty component, used for branch merging.
+- Lifting across an edge of length w adds **c×w** only for c vertices; for c=0, `lift(identity,w)` remains `identity`.
 
-Sự phân biệt giữa **đơn vị của phép merge** và **đóng góp của đỉnh** là quan trọng. Nếu coi identity là (1,0), mỗi lần gộp có thể tự sinh thêm một đỉnh ảo và làm count sai.
+Distinguishing the **merge identity** from the **vertex base contribution** is critical. Treating `(1,0)` as the identity would spuriously inject virtual vertices on every merge and corrupt `count`.
 
-## 13. Những bài tương tự và cách chọn kiểu DP
+## 13. Similar Problems and Choosing the Right DP Style
 
-| Mục tiêu ở mỗi đỉnh u | Thông tin cần từ nhánh | Kỹ thuật đổi gốc phù hợp |
+| Target at each vertex u | Branch info needed | Suitable rerooting technique |
 | --- | --- | --- |
-| Tổng khoảng cách đến mọi đỉnh | size, downSum, tổng tại root | Công thức dịch gốc với n−2size |
-| Tổng khoảng cách có trọng số cạnh | size, weighted downSum | Cộng (n−2size)×length cạnh |
-| Tổng khoảng cách có trọng số nhu cầu ở đỉnh | subDemand, subCost, totalDemand | Cộng (totalDemand−2subDemand)×length |
-| Khoảng cách xa nhất tới một đỉnh | downHeight, up, max nhánh trừ một con | Hai max lớn nhất hoặc prefix/suffix |
-| Tổng đóng góp từ những nhánh không chứa một đỉnh con | Trạng thái theo từng cạnh | Prefix/suffix loại một nhánh |
-| Tối ưu theo cây con nhưng cần kết quả toàn cây | DP trong cây con và thông tin ngoài cây con | Hai lượt truyền đóng góp |
-| Câu hỏi dùng các phép merge khác nhau | State phù hợp với phép merge | Thiết kế merge/lift/base và chứng minh |
+| Sum of distances to all vertices | size, downSum, total at root | Root-shift formula with `n−2*size` |
+| Edge-weighted distance sum | size, weighted downSum | Add `(n−2*size)×edgeLength` |
+| Demand-weighted distance sum | subDemand, subCost, totalDemand | Add `(totalDemand−2*subDemand)×length` |
+| Farthest distance to any vertex | downHeight, up, max branch excluding one child | Top two maxes or prefix/suffix |
+| Combined contribution of branches excluding one child | Per-edge state | Leave-one-out prefix/suffix |
+| Subtree DP needing whole-tree results per root | Subtree DP and outside-subtree info | Two passes propagating contributions |
+| Queries using custom merge operations | State tailored to merge | Design merge/lift/base and prove correctness |
 
-**Không phải mọi bài ở bảng đều có cùng công thức.** Hãy bắt đầu từ câu hỏi “nếu cắt cạnh u—v, đóng góp từ hai phía được mô tả bằng những đại lượng nào?” rồi viết công thức đúng cho đại lượng đó.
+**Not every problem in this table shares the same formula.** Start by asking "if edge u—v is cut, what quantities summarize the two resulting sides?" and derive the recurrence for those quantities.
 
-### Liên hệ với đường kính cây
+### Connection to Tree Diameter
 
-Với cây không trọng số, một cách khác để tìm **ecc[u] cho mọi u** là:
+For unweighted trees, an alternative way to find **`ecc[u]` for all u** is:
 
-1. Chọn một đỉnh bất kỳ, BFS tìm một đầu mút a của đường kính.
-2. BFS từ a tìm đầu mút b của đường kính; lưu distA[u].
-3. BFS từ b lưu distB[u].
-4. Với cây không trọng số, **ecc[u] = max(distA[u],distB[u])**.
+1. Start from an arbitrary vertex, run BFS to find one endpoint `a` of a diameter.
+2. Run BFS from `a` to find the other diameter endpoint `b`; record `distA[u]`.
+3. Run BFS from `b` to record `distB[u]`.
+4. For an unweighted tree, **`ecc[u] = max(distA[u],distB[u])`**.
 
-Cách này cũng O(n) và ngắn cho riêng bài **khoảng cách xa nhất**. Tuy nhiên, nó dựa trên tính chất đặc biệt của **đường kính cây**; rerooting down/up mang tính tổng quát hơn và dễ mở rộng sang các trạng thái cần thông tin khác. Không suy từ mẹo đầu mút đường kính rằng mọi phép gộp cây đều có thể giải bằng hai BFS.
+This is also O(n) and concise specifically for **farthest distance**. However, it relies on special properties of **tree diameter**; `down/up` rerooting is more general and extends naturally to states needing other metrics. Do not infer from the diameter-endpoints trick that every tree aggregation can be solved with two BFS runs.
 
-## 14. Các bẫy thường gặp khi đổi gốc
+## 14. Common Rerooting Traps
 
-1. **Nhầm downSum[u] với answer[u].** downSum chỉ tính trong subtree(u) theo gốc cố định, còn answer phải tính toàn cây.
-2. **Không tách đúng hai phía cạnh u—v.** Khi v là con u, phía v có size[v] đỉnh, phía còn lại có n−size[v].
-3. **Đảo dấu công thức tổng khoảng cách.** Di chuyển u→v làm phía subtree(v) gần hơn và phía ngoài xa hơn, nên **+n−2size[v]**, không phải **−n+2size[v]**.
-4. **Dùng size[u] thay size[v].** Phần được gần hơn chính là subtree(v) khi đổi gốc qua cạnh cha–con.
-5. **Tính size sai khi cây sâu.** Phải xử lý các con trước cha, tức postorder hoặc order đảo ngược.
-6. **Chạy lại DFS với mỗi đỉnh dù đã có công thức dịch gốc.** Khi n lớn, dễ thành O(n²).
-7. **Quên ảnh hưởng từ cha trong ecc[u].** Chỉ dùng downHeight có thể đánh giá thấp các đỉnh ở ngoài subtree(u).
-8. **Lấy max của mọi anh em lại cho từng con.** Đỉnh bậc lớn có thể gây O(n²); dùng best1/best2 hoặc prefix/suffix.
-9. **Không xử lý hai nhánh bằng max.** Nếu bỏ một nhánh max nhưng còn nhánh max khác, đáp án vẫn phải giữ max đó.
-10. **Đưa chính nhánh v vào msg(u→v).** Dữ liệu của v bị gửi ngược lại cho v, dẫn đến đếm trùng hoặc tự phụ thuộc.
-11. **Xem mọi phép gộp đều có phép trừ.** Max/min không có nghịch đảo đơn giản; cần loại nhánh bằng cấu trúc thích hợp.
-12. **Dùng DFS đệ quy không kiểm soát độ sâu.** Cây chuỗi n đỉnh có độ sâu O(n), có thể gây StackOverflowError trong Java.
-13. **Dùng int cho tổng khoảng cách trên cây rất dài.** Cỡ n² có thể vượt giới hạn int; dùng long hoặc rộng hơn theo ràng buộc.
-14. **Quên trọng số cạnh trong cả hai lượt.** Với length=w, phải cộng w×size[v] và đổi gốc thêm w×(n−2size[v]).
-15. **Nhầm trọng số nhu cầu với kích thước đỉnh.** Nếu mỗi đỉnh có nhu cầu riêng, cần subDemand thay size.
-16. **Không kiểm tra đầu vào là cây.** Đồ thị có chu trình, cạnh lặp hoặc mất liên thông không tuân theo cùng công thức.
-17. **Nhầm n=1 là không có đáp án.** Với cây một đỉnh, tổng khoảng cách và ecc đều bằng 0.
-18. **Lẫn khoảng cách theo cạnh và theo số đỉnh.** Bài học dùng **số cạnh**; nếu đề đếm số đỉnh trên đường đi, phải chuyển quy ước.
-19. **Cho rằng mọi phép gộp đều giao hoán.** Prefix/suffix chỉ yêu cầu kết hợp; với phép không giao hoán phải giữ thứ tự đúng.
-20. **Không định nghĩa phần tử đơn vị và base.** Identity “rỗng” khác đóng góp “bản thân đỉnh” trong nhiều DP.
-21. **Lưu tất cả prefix/suffix cho mọi đỉnh mà không tính bộ nhớ.** Có thể dùng bộ nhớ O(n) tổng hoặc cấp phát tạm theo từng đỉnh; tránh tạo cấu trúc bậc hai không cần thiết.
-22. **Nhầm câu hỏi tối thiểu tổng khoảng cách với tối thiểu khoảng cách xa nhất.** Hai hàm mục tiêu khác nhau, không được dùng chung đáp án nếu chưa chứng minh.
+1. **Confusing `downSum[u]` with `answer[u]`.** `downSum` only covers `subtree(u)` under the fixed root, whereas `answer` covers the entire tree.
+2. **Misidentifying the two sides of edge u—v.** When v is u's child, v's side has `size[v]` vertices and the other side has `n−size[v]`.
+3. **Flipping the sign in the distance-sum transition.** Moving u→v brings `subtree(v)` closer and moves the outside farther, so it is **`+n−2*size[v]`**, not **`−n+2*size[v]`**.
+4. **Using `size[u]` instead of `size[v]`.** The side that gets closer when rerooting across parent–child edge (u,v) is `subtree(v)`.
+5. **Computing `size` wrong on deep trees.** Children must be processed before parents, i.e., postorder or reversed `order`.
+6. **Re-running DFS per vertex despite having a rerooting formula.** For large n, this degrades to O(n²).
+7. **Forgetting parent-side influence in `ecc[u]`.** Using only `downHeight` underestimates distances to vertices outside `subtree(u)`.
+8. **Re-scanning all siblings for every child when taking max.** High-degree vertices can cause O(n²); use `best1/best2` or prefix/suffix.
+9. **Failing when two branches tie for the max.** Removing one max branch while another tied max branch remains must still keep that max value.
+10. **Including branch v inside `msg(u→v)`.** Sending v's data back to v causes double counting or self-dependency.
+11. **Assuming every merge operator has subtraction.** Max/min lack simple inverses; exclude branches with proper structures.
+12. **Using unbounded recursive DFS.** An n-vertex path tree has O(n) depth, risking `StackOverflowError` in Java.
+13. **Using `int` for distance sums on long trees.** Values around n² can overflow `int`; use `long` or wider types as needed.
+14. **Forgetting edge weights in one of the two passes.** With `length=w`, add `w×size[v]` bottom-up and `w×(n−2*size[v])` when rerooting.
+15. **Confusing vertex demands with vertex counts.** If vertices have demands, use `subDemand` instead of `size`.
+16. **Not validating that the input is a tree.** Graphs with cycles, duplicate edges, or multiple components do not obey the same formulas.
+17. **Assuming `n=1` has no answer.** On a single-vertex tree, both distance sum and eccentricity are 0.
+18. **Mixing edge-count distance with vertex-count distance.** This lesson uses **edge counts**; if a problem counts vertices along paths, adjust conventions.
+19. **Assuming every merge operation is commutative.** Prefix/suffix only requires associativity; non-commutative merges must preserve order.
+20. **Failing to separate `identity` from `base`.** The "empty" identity differs from a single vertex's own contribution in many DPs.
+21. **Storing persistent prefix/suffix arrays globally without checking memory.** Keep memory O(n) overall or allocate per-vertex temporarily; avoid accidental quadratic structures.
+22. **Confusing minimizing distance sum with minimizing maximum distance.** Those are distinct objectives; do not assume the same vertex optimizes both without proof.
 
-## 15. Phân tích độ phức tạp và các trường hợp đặc biệt
+## 15. Complexity Analysis and Special Cases
 
-### Một BFS/DFS cho từng gốc
+### One BFS/DFS Per Root
 
-Trên cây n đỉnh có n−1 cạnh, BFS/DFS từ một gốc mất **O(n)**. Lặp lại cho n gốc là:
+On an n-vertex tree with n−1 edges, one BFS/DFS takes **O(n)**. Repeating for n roots takes:
 
 **n × O(n) = O(n²)**.
 
-Nếu n=100.000, điều này thường không khả thi.
+At n=100,000, this is usually infeasible.
 
-### Hai lượt rerooting
+### Two-Pass Rerooting
 
-- Dựng danh sách kề: O(n).
-- Tạo parent và order: O(n).
-- Lượt tính subtree DP: O(n).
-- Lượt truyền đáp án: O(n).
-- Tổng công việc duyệt cạnh (hai chiều): O(n).
+- Building adjacency list: O(n).
+- Building `parent` and `order`: O(n).
+- Bottom-up subtree DP pass: O(n).
+- Top-down propagation pass: O(n).
+- Total edge work across both directions: O(n).
 
-Tổng thời gian **O(n)**, bộ nhớ **O(n)** cho adjacency, order, parent và các mảng DP. Nếu dùng đệ quy, cần tính thêm ngăn xếp O(h) với h là chiều cao cây; bản Java dùng vòng lặp và mảng order thay cho ngăn xếp đệ quy.
+Total time **O(n)** and space **O(n)** for adjacency lists, `order`, `parent`, and DP arrays. Recursion would add O(h) call stack where h is tree height; the Java version uses loops and the `order` array instead of recursion.
 
-### Cây đường thẳng
+### Path Tree
 
 ~~~text
 1 - 2 - 3 - 4 - 5
 ~~~
 
-Tổng khoảng cách:
+Distance totals:
 
 ~~~text
-Đỉnh:         1  2  3  4  5
-Tổng dist:   10  7  6  7 10
-Ecc:          4  3  2  3  4
+Vertex:        1  2  3  4  5
+Dist sum:     10  7  6  7 10
+Ecc:           4  3  2  3  4
 ~~~
 
-Đỉnh giữa có tổng khoảng cách nhỏ nhất bằng 6 và eccentricity nhỏ nhất bằng 2. Với cây đường thẳng dài n, tổng khoảng cách tại một đầu là n(n−1)/2, cho thấy lý do dùng long.
+The middle vertex has minimum distance sum 6 and minimum eccentricity 2. On a path tree of length n, the distance sum at an endpoint is `n(n−1)/2`, illustrating why `long` is needed.
 
-### Cây dạng sao
+### Star Tree
 
 ~~~text
     2
@@ -893,114 +893,114 @@ Ecc:          4  3  2  3  4
     5
 ~~~
 
-- Đỉnh 1 có tổng khoảng cách **4** và ecc **1**.
-- Mỗi lá có tổng khoảng cách **1+3×2=7** và ecc **2**.
+- Vertex 1 has distance sum **4** and eccentricity **1**.
+- Each leaf has distance sum **1+3×2=7** and eccentricity **2**.
 
-Đỉnh 1 có bậc cao, nên đây là bài kiểm thử giúp phát hiện cách lấy max anh em O(deg²) và lỗi khi các nhánh có **cùng chiều cao**.
+Vertex 1 has high degree, making this an effective test case for catching O(deg²) sibling scans and bugs when branches have **equal height**.
 
-### Cây một đỉnh
+### Single-Vertex Tree
 
-Với n=1, không có cạnh. size[1]=1, downSum[1]=answer[1]=downHeight[1]=ecc[1]=0; up[root] chỉ là sentinel. Không có lượt đổi gốc sang đỉnh con nào, kết quả vẫn hợp lệ.
+For n=1, there are no edges. `size[1]=1`, `downSum[1]=answer[1]=downHeight[1]=ecc[1]=0`; `up[root]` stays at its sentinel. No rerooting transitions to children occur, and the result remains valid.
 
-### Cây không phải dạng tĩnh
+### Non-Static Trees
 
-Nếu có nhiều lần **thêm/xóa cạnh** và vẫn phải duy trì kết quả sau mỗi cập nhật, rerooting O(n) mỗi lần xây lại có thể không đủ. Khi đó cần đánh giá cấu trúc động như link-cut tree hoặc một thiết kế khác tùy phép toán và giới hạn. Không suy ra rằng rerooting tĩnh hỗ trợ cập nhật cạnh O(1).
+If the problem performs many **edge insertions/deletions** and queries answers after every update, O(n) rerooting from scratch per update can be too slow. You must evaluate dynamic tree structures like link-cut trees or another design suited to the operation and constraints. Never assume static rerooting supports O(1) edge updates.
 
-## 16. Kiểm thử bằng brute force trên cây nhỏ
+## 16. Brute-Force Testing on Small Trees
 
-Tính đúng của rerooting có thể được kiểm tra tự động bằng một cách đơn giản nhưng chậm:
+Rerooting correctness can be verified automatically with a simple, slow baseline:
 
-1. Với mỗi đỉnh u, chạy **BFS** trên cây không trọng số.
-2. Từ mảng dist[v], tính **sumDist[u] = ∑dist[v]**.
-3. Tính **ecc[u] = max dist[v]**.
-4. So các kết quả brute force với hai mảng rerooting.
+1. For each vertex u, run **BFS** on the unweighted tree.
+2. From `dist[v]`, compute **`sumDist[u] = ∑dist[v]`**.
+3. Compute **`ecc[u] = max dist[v]`**.
+4. Compare the brute-force results against both rerooting arrays.
 
-Với cây nhỏ, chi phí **O(n²)** hoàn toàn chấp nhận được để làm **oracle kiểm thử**. Khi chạy production với cây lớn, chỉ dùng rerooting O(n).
+On small trees, **O(n²)** cost is completely acceptable as a **testing oracle**. In production on large trees, use only the O(n) rerooting solver.
 
-Bộ ca kiểm thử nên có:
+Recommended test suite cases:
 
-| Ca | Điều cần xác minh |
+| Case | What to verify |
 | --- | --- |
-| n=1 | Tổng và ecc đều 0; không đọc cạnh |
-| Cây chỉ có 2 đỉnh | Cả hai tổng bằng 1, ecc bằng 1 |
-| Đường thẳng có độ dài chẵn/lẻ | Kết quả đối xứng; tâm đúng |
-| Cây sao | Nhánh cao nhất bị hòa; best2 đúng |
-| Cây mất cân đối như ví dụ 7 đỉnh | Thông tin up truyền qua nhiều cấp |
-| Cây ngẫu nhiên n nhỏ | Rerooting trùng kết quả BFS từng gốc |
-| Cạnh lặp, vòng tự nối, đỉnh ngoài phạm vi | Trả lỗi đầu vào thay vì đáp án giả |
-| Đồ thị không liên thông | Trả lỗi vì không phải một cây |
-| n rất lớn, cây thành một đường thẳng | Không tràn stack nếu dùng thứ tự lặp |
-| Tính sum với length và demand | So với đường đi có trọng số ở n nhỏ |
+| n=1 | Sum and ecc are both 0; no edges read |
+| 2-vertex tree | Both sums equal 1, ecc equals 1 |
+| Even/odd length paths | Symmetric results; centers match |
+| Star tree | Tied tallest branches; `best2` works |
+| Skewed tree like 7-vertex example | `up` propagates across multiple levels |
+| Small random trees | Rerooting matches per-root BFS |
+| Duplicate edges, self-loops, out-of-range vertices | Reject invalid input instead of returning bogus values |
+| Disconnected graph | Reject because it is not a single tree |
+| Very large n, path tree | No stack overflow when using iterative order |
+| Weighted lengths and demands | Match weighted path sums on small n |
 
-Đối với bài tổng khoảng cách, còn có một bất biến toàn cục hữu ích:
+For distance sums, there is also a useful global invariant:
 
 **∑_u answer[u] = 2 × ∑_{unordered pairs {u,v}} dist(u,v)**.
 
-Mỗi cặp đỉnh không thứ tự đóng góp khoảng cách **hai lần** trong tổng của mọi gốc — một lần khi lấy u làm gốc, một lần khi lấy v làm gốc. Bất biến này hỗ trợ kiểm tra toàn cục nhưng **không thay thế** việc đối chiếu từng đỉnh.
+Every unordered vertex pair contributes its distance **twice** across the sum of all roots—once when u is root, once when v is root. This invariant provides a sanity check, though it does **not replace** per-vertex verification.
 
-## 17. Câu hỏi tự kiểm tra và bài tập
+## 17. Self-Check Questions and Exercises
 
-**Câu 1.** Với cây bảy đỉnh ở mục 1, subtree(6) có bao nhiêu đỉnh và downSum[6] bằng bao nhiêu?  
-**Đáp án:** subtree(6)={6,7}, nên size[6]=2 và downSum[6]=1.
+**Question 1.** In the seven-vertex tree from Section 1, how many vertices are in `subtree(6)` and what is `downSum[6]`?  
+**Answer:** `subtree(6)={6,7}`, so `size[6]=2` and `downSum[6]=1`.
 
-**Câu 2.** Nếu answer[1]=11, n=7, size[3]=3, thì answer[3] là bao nhiêu?  
-**Đáp án:** 11+7−2×3=**12**.
+**Question 2.** If `answer[1]=11`, n=7, and `size[3]=3`, what is `answer[3]`?  
+**Answer:** `11+7−2×3=`**12**.
 
-**Câu 3.** Tại sao khi đổi gốc từ u sang v, các đỉnh trong subtree(v) gần hơn đúng một cạnh?  
-**Đáp án:** Đường đi duy nhất từ u đến bất kỳ x trong subtree(v) đều đi qua cạnh u—v rồi mới tới x. Bắt đầu tại v loại bỏ chính cạnh ấy.
+**Question 3.** Why do vertices in `subtree(v)` become closer by one edge when rerooting from u to v?  
+**Answer:** The unique path from u to any x in `subtree(v)` passes through edge u—v before reaching x. Starting at v removes that edge.
 
-**Câu 4.** Cây hình sao n đỉnh có tâm c và n−1 lá. Tổng khoảng cách từ tâm và từ một lá lần lượt bằng bao nhiêu?  
-**Đáp án:** Tâm bằng **n−1**. Lá bằng 1 tới tâm cộng 2 tới n−2 lá khác, tức **2n−3**.
+**Question 4.** An n-vertex star tree has center c and n−1 leaves. What are the distance sums from the center and from a leaf?  
+**Answer:** Center equals **n−1**. A leaf has distance 1 to the center plus 2 to each of the n−2 other leaves, giving **2n−3**.
 
-**Câu 5.** Với n=5 trên đường thẳng 1—2—3—4—5, tổng khoảng cách tại đỉnh 3 bằng bao nhiêu?  
-**Đáp án:** 2+1+0+1+2=**6**.
+**Question 5.** For n=5 on path 1—2—3—4—5, what is the distance sum at vertex 3?  
+**Answer:** `2+1+0+1+2=`**6**.
 
-**Câu 6.** Trong bài ecc[u], tại sao chỉ giữ downHeight[u] là thiếu?  
-**Đáp án:** Đỉnh xa nhất có thể nằm ngoài subtree(u), qua phía cha; cần up[u].
+**Question 6.** For `ecc[u]`, why is keeping only `downHeight[u]` insufficient?  
+**Answer:** The farthest vertex may lie outside `subtree(u)`, reachable via the parent; `up[u]` is needed.
 
-**Câu 7.** Nếu u có hai con a,b cùng branch=5, khi tính up[a] thì nhánh anh em tốt nhất là bao nhiêu?  
-**Đáp án:** Vẫn **5** từ b, không được coi là không còn nhánh max.
+**Question 7.** If u has two children a, b both with `branch=5`, when computing `up[a]`, what is the best sibling branch?  
+**Answer:** Still **5** from b; do not treat the max branch as gone.
 
-**Câu 8.** Với cạnh u—v dài w và v là con u, công thức tổng khoảng cách thay đổi thế nào?  
-**Đáp án:** **answer[v] = answer[u] + (n−2size[v])×w**.
+**Question 8.** With edge u—v of length w and v as child of u, how does the distance-sum formula change?  
+**Answer:** **`answer[v] = answer[u] + (n−2×size[v])×w`**.
 
-**Câu 9.** Nếu mỗi đỉnh x có demand[x], trong công thức dịch gốc thay n và size[v] bằng những đại lượng nào?  
-**Đáp án:** Thay n bằng **totalDemand**, thay size[v] bằng **subDemand[v]**.
+**Question 9.** If each vertex x has `demand[x]`, what replaces `n` and `size[v]` in the rerooting formula?  
+**Answer:** Replace `n` with **`totalDemand`**, and `size[v]` with **`subDemand[v]`**.
 
-**Câu 10.** Trong phép merge=max, tại sao không thể lấy tổng toàn bộ rồi “trừ đóng góp của nhánh v” như phép cộng?  
-**Đáp án:** Max không có phép trừ khôi phục max của các phần tử còn lại. Phải biết nhánh lớn thứ hai hoặc dùng prefix/suffix.
+**Question 10.** With `merge=max`, why can't you compute the combined total and "subtract branch v's contribution" as in addition?  
+**Answer:** Max has no inverse subtraction to recover the max of the remaining elements. You must track the second largest or use prefix/suffix aggregates.
 
-**Câu 11.** Tại đỉnh có d hàng xóm, nếu tính riêng giá trị bỏ từng nhánh bằng cách quét lại d−1 nhánh, chi phí là gì?  
-**Đáp án:** O(d²). Prefix/suffix xử lý mọi nhánh trong O(d) khi merge O(1).
+**Question 11.** At a vertex with d neighbors, if you recompute each leave-one-out value by scanning the other d−1 branches, what is the cost?  
+**Answer:** O(d²). Prefix/suffix handles all branches in O(d) when merge is O(1).
 
-**Câu 12.** Vì sao rerooting thường làm hai lượt thay vì chỉ từ lá lên gốc?  
-**Đáp án:** Lượt dưới lên chỉ biết đóng góp từ cây con. Lượt trên xuống mang thêm thông tin ngoài cây con để tính được kết quả toàn cây tại từng đỉnh.
+**Question 12.** Why does rerooting generally take two passes instead of just bottom-up from leaves to root?  
+**Answer:** The bottom-up pass only captures subtree contributions. The top-down pass brings outside-subtree information to compute whole-tree results at every vertex.
 
-**Câu 13.** Nếu đề chỉ cần tổng khoảng cách từ một đỉnh duy nhất, có nhất thiết làm rerooting không?  
-**Đáp án:** Không. Một BFS/DFS O(n) từ đỉnh đó là đủ trong cây không trọng số.
+**Question 13.** If a problem only asks for the distance sum from a single vertex, is rerooting necessary?  
+**Answer:** No. One O(n) BFS/DFS from that vertex suffices on an unweighted tree.
 
-**Câu 14.** Nếu đồ thị có một chu trình, có dùng ngay size[v] để xác định đúng phía được gần hơn khi đổi gốc không?  
-**Đáp án:** Không. Cắt một cạnh trên chu trình không chia đồ thị thành hai thành phần, nên lập luận n−2size không áp dụng trực tiếp.
+**Question 14.** If a graph contains a cycle, can `size[v]` directly determine which side gets closer when rerooting?  
+**Answer:** No. Removing an edge on a cycle does not split the graph into two components, so the `n−2*size` argument does not directly apply.
 
-### Bài tập mở rộng
+### Extension Exercises
 
-1. Cài **tổng khoảng cách có trọng số cạnh** cho mọi đỉnh, trả long[] và kiểm tra bằng DFS từng gốc trên n nhỏ.
-2. Mỗi đỉnh có demand[x], tính **tổng chi phí có trọng số** cho mọi vị trí đặt trạm; tìm tất cả đỉnh tối ưu.
-3. Thực hiện rerooting ecc[u] bằng **prefix/suffix max** thay cho best1/best2 và so với đầu mút đường kính cây.
-4. Viết một khung **message passing** với State=(count,sumDistance), merge/lift/base và kiểm tra mỗi thông điệp chỉ tính đỉnh ở **một phía cạnh**.
-5. Với cây n=100.000 đường thẳng, xác minh phiên bản dùng thứ tự lặp không cần đệ quy sâu và tổng khoảng cách dùng kiểu long.
+1. Implement **edge-weighted distance sums** for all vertices, returning `long[]`, and verify against per-root DFS on small n.
+2. Given `demand[x]` at each vertex, compute **demand-weighted cost** for every candidate site; find all optimal vertices.
+3. Implement `ecc[u]` rerooting using **prefix/suffix max** instead of `best1/best2`, and compare against the tree-diameter endpoints method.
+4. Build a **message-passing** framework with `State=(count,sumDistance)`, `merge/lift/base`, and verify each message covers only **one side of an edge**.
+5. On a path tree of `n=100,000`, verify that the iterative-order implementation needs no deep recursion and distance sums use `long`.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-**Rerooting DP** không phải “đặt gốc mới rồi chạy DFS lại n lần”. Đó là kỹ thuật **tái sử dụng thông tin** giữa hai gốc kề nhau:
+**Rerooting DP** is not "pick a new root and rerun DFS n times." It is a technique for **reusing information** across adjacent roots:
 
-- **Chọn một gốc tạm thời**, dựng parent và thứ tự duyệt.
-- **Lượt dưới lên** tính trạng thái của từng cây con.
-- **Lượt trên xuống** truyền thông tin toàn cây hoặc phần nằm ngoài cây con.
-- Với tổng khoảng cách không trọng số: **answer[v] = answer[u] + n − 2×size[v]**.
-- Với cạnh độ dài w và nhu cầu ở đỉnh: **cost[v] = cost[u] + (totalDemand−2×subDemand[v])×w**.
-- Với khoảng cách xa nhất: **ecc[u] = max(down[u],up[u])**, và khi truyền up phải **loại đúng nhánh con hiện tại**.
-- Với phép gộp không có nghịch đảo, dùng **hai nhánh tốt nhất** hoặc **prefix/suffix** để loại một đóng góp trong O(1).
-- Trên cây tĩnh, khi mỗi lần gộp có chi phí O(1), hai lượt đủ để tính cho **mọi đỉnh trong O(n) thời gian, O(n) bộ nhớ**.
+- **Pick a temporary root**, establish `parent` and traversal order.
+- **Bottom-up pass** computes states for each subtree.
+- **Top-down pass** propagates whole-tree or outside-subtree information.
+- Unweighted distance sums: **`answer[v] = answer[u] + n − 2×size[v]`**.
+- Edge length w and vertex demands: **`cost[v] = cost[u] + (totalDemand−2×subDemand[v])×w`**.
+- Farthest distance: **`ecc[u] = max(down[u],up[u])`**, making sure to **exclude the current child branch** when propagating `up`.
+- For non-invertible merges, use **top two branches** or **prefix/suffix** to exclude one contribution in O(1).
+- On static trees with O(1) merges, two passes compute answers for **all vertices in O(n) time and O(n) space**.
 
-Điều quan trọng nhất cần hiểu là **mỗi cạnh chia cây thành hai phía**, và khi đổi gốc từ đầu này sang đầu kia, ta phải biết **đóng góp từ cả hai phía**, không được để thông tin của nhánh đang xét tự đi vòng trở lại chính nó.
+The most important mental model is that **every edge splits the tree into two sides**, and when shifting the root from one endpoint to the other, you must combine **contributions from both sides** without letting a branch's own information loop back into itself.

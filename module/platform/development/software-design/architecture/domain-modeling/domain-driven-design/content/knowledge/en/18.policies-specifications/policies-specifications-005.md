@@ -1,55 +1,55 @@
-# Quy tắc thay đổi theo khách hàng, sản phẩm hoặc thời gian hiệu lực
+# Rules Varying by Customer, Product, or Effective Time
 
-Trong Domain-Driven Design (DDD), một quy tắc nghiệp vụ có thể thay đổi tùy khách hàng, sản phẩm, hợp đồng, khu vực hoặc thời điểm áp dụng. Ví dụ, khách hàng hạng Gold được giảm giá khác khách hàng Standard; một sản phẩm thuộc nhóm hàng dễ hỏng có chính sách giao hàng riêng; một hợp đồng chỉ áp dụng mức giá trong khoảng thời gian xác định.
+In Domain-Driven Design (DDD), a business rule may vary depending on customer, product, contract, region, or effective time. For example, Gold-tier customers receive a different discount than Standard customers; perishable products follow a separate shipping policy; a contract applies specific pricing only within a defined date range.
 
-Nếu viết mọi biến thể thành chuỗi `if/else` trong một service, mã nguồn sẽ nhanh chóng khó đọc và khó kiểm soát. DDD cung cấp hai khái niệm hữu ích để diễn đạt loại bài toán này: **Policy** mô tả quy tắc ra quyết định hoặc cách tính; **Specification** mô tả điều kiện mà một đối tượng hoặc giao dịch phải thỏa mãn. Kết hợp chúng đúng cách giúp hệ thống xác định giao dịch nào đủ điều kiện, chọn chính sách phù hợp và giải thích được vì sao kết quả được tạo ra.
+If every variation is coded as nested `if/else` chains inside a service, the codebase quickly becomes hard to read and control. DDD offers two useful concepts for modeling this kind of problem: **Policy** describes the decision-making rule or calculation method; **Specification** describes the condition an object or transaction must satisfy. Combining them properly enables the system to determine which transactions qualify, select the right policy, and explain how an outcome was produced.
 
-## 1. Vì sao quy tắc cần thay đổi theo ngữ cảnh?
+## 1. Why Do Rules Vary by Context?
 
-Một quy tắc thường có phạm vi áp dụng. Cùng một phép tính chiết khấu có thể cho kết quả khác nhau vì:
+A rule usually has an applicability scope. The same discount calculation can yield different results depending on:
 
-- **Khách hàng:** hạng thành viên, nhóm khách hàng, hợp đồng riêng, hạn mức hoặc lịch sử mua hàng.
-- **Sản phẩm:** SKU, danh mục, thương hiệu, loại hàng, điều kiện bảo quản hoặc biên lợi nhuận.
-- **Thời gian:** ngày bắt đầu/kết thúc chương trình, ngày ký hợp đồng, ngày đặt hàng hoặc ngày xác nhận.
-- **Kênh và địa bàn:** cửa hàng, website, đại lý, quốc gia hoặc khu vực giao hàng.
-- **Điều kiện giao dịch:** số lượng, tổng tiền, phương thức thanh toán hoặc trạng thái đơn.
+- **Customer:** membership tier, customer segment, dedicated contract, credit limit, or purchase history.
+- **Product:** SKU, category, brand, item type, storage requirements, or profit margin.
+- **Time:** campaign start/end dates, contract signing date, order date, or confirmation date.
+- **Channel and geography:** store, website, distributor, country, or delivery zone.
+- **Transaction attributes:** quantity, order total, payment method, or order status.
 
-Ví dụ, một doanh nghiệp bán hàng B2B có thể áp dụng:
+For example, a B2B seller might apply:
 
-1. Khách hàng có hợp đồng riêng được dùng giá hợp đồng cho SKU được chỉ định.
-2. Nếu không có giá hợp đồng, khách hàng hạng Gold được giảm 7% trên nhóm sản phẩm tiêu chuẩn.
-3. Nếu không thỏa hai điều kiện trên, chương trình khuyến mại theo sản lượng có thể giảm 5% khi mua từ 20 sản phẩm.
-4. Mỗi chính sách chỉ có hiệu lực trong khoảng thời gian đã công bố.
+1. Customers with a dedicated contract receive contracted prices for specified SKUs.
+2. Without a contract price, Gold-tier customers receive 7% off standard product categories.
+3. If neither applies, a volume promotion may grant 5% off when purchasing 20 or more units.
+4. Each policy is only effective during its published period.
 
-Điều khó không chỉ là công thức tính. Hệ thống còn phải trả lời chính sách nào được áp dụng khi một giao dịch đồng thời thỏa nhiều điều kiện, điều gì xảy ra khi không có chính sách phù hợp và kết quả cũ được giải thích thế nào sau khi chính sách thay đổi.
+The difficulty is not just the calculation formula. The system must also determine which policy applies when a transaction matches multiple conditions simultaneously, what happens when no policy matches, and how historical results are explained after policies change.
 
-## 2. Phân biệt Policy và Specification
+## 2. Distinguishing Policy and Specification
 
-Policy và Specification thường được dùng cùng nhau nhưng có trách nhiệm khác nhau.
+Policy and Specification are often used together, yet they carry distinct responsibilities.
 
-| Khái niệm | Câu hỏi trả lời | Ví dụ |
+| Concept | Question Answered | Example |
 | --- | --- | --- |
-| Specification | Giao dịch hoặc đối tượng có thỏa một điều kiện không? | Khách hàng thuộc hạng Gold; sản phẩm nằm trong danh mục áp dụng; ngày giao dịch nằm trong thời hạn |
-| Policy | Khi điều kiện áp dụng, cần ra quyết định hoặc tính kết quả thế nào? | Giảm 7%; tính phí giao hàng; chấp thuận hạn mức |
-| Policy selection / Resolver | Trong nhiều policy, policy nào được chọn cho trường hợp này? | Chọn giá hợp đồng trước chính sách hạng khách hàng |
+| Specification | Does the transaction or object satisfy a condition? | Customer is Gold tier; product belongs to eligible category; transaction date is within effective period |
+| Policy | When conditions apply, how should the decision or calculation be made? | Apply 7% discount; calculate shipping fee; approve credit limit |
+| Policy selection / Resolver | Among multiple policies, which one is selected for this case? | Prefer contract pricing over customer-tier policy |
 
-Specification diễn đạt một điều kiện có thể kiểm tra, thường trả về `true` hoặc `false`. Policy mô tả hành vi hoặc quy tắc tạo ra quyết định/kết quả. Resolver lựa chọn policy dựa trên phạm vi, thời gian và thứ tự ưu tiên đã được nghiệp vụ thống nhất.
+A Specification expresses an evaluable condition, typically returning `true` or `false`. A Policy describes the behavior or rule that produces a decision/result. A Resolver selects the policy based on scope, effective period, and business-agreed priority order.
 
-Ví dụ:
+Examples:
 
-- `CustomerTierIsGold` là Specification.
-- `ProductCategoryIsStandard` là Specification.
-- `IsWithinPromotionPeriod` là Specification.
-- `GoldCustomerDiscountPolicy` là Policy tính khoản giảm giá.
-- `ContractPricePolicy` là Policy lấy mức giá theo hợp đồng.
+- `CustomerTierIsGold` is a Specification.
+- `ProductCategoryIsStandard` is a Specification.
+- `IsWithinPromotionPeriod` is a Specification.
+- `GoldCustomerDiscountPolicy` is a Policy calculating the discount amount.
+- `ContractPricePolicy` is a Policy retrieving contracted pricing.
 
-Không nên đặt toàn bộ điều kiện chọn chính sách bên trong công thức tính. Ngược lại, Specification cũng không nên tự thực hiện phép tính hoặc thay đổi trạng thái giao dịch. Phân tách hai trách nhiệm giúp mỗi phần dễ kiểm thử và thay đổi độc lập.
+Avoid putting all policy-selection conditions inside the calculation formula. Conversely, a Specification should not perform calculations or mutate transaction state. Separating these two responsibilities makes each piece easier to test and evolve independently.
 
-## 3. Mô hình hóa dữ kiện dùng để đánh giá quy tắc
+## 3. Modeling Facts Used to Evaluate Rules
 
-Trước khi viết Specification, hãy xác định dữ kiện nghiệp vụ cần thiết để đánh giá một giao dịch. Có thể tạo một đối tượng dữ kiện bất biến thay vì truyền nhiều tham số rời rạc.
+Before writing Specifications, identify the domain facts needed to evaluate a transaction. You can define an immutable facts object instead of passing many loose parameters.
 
-Ví dụ, khi định giá một dòng hàng:
+For example, when pricing an order line:
 
 ```java
 public record PricingFacts(
@@ -75,13 +75,13 @@ public record PricingFacts(
 }
 ```
 
-`PricingFacts` là snapshot dữ kiện cần cho quyết định định giá. `evaluatedAt` phải được xác định theo quy tắc nghiệp vụ, chẳng hạn ngày đặt hàng hoặc ngày xác nhận. Không nên tự ý dùng thời điểm hiện tại trong từng Specification vì các điều kiện có thể được đánh giá ở những thời điểm hơi khác nhau.
+`PricingFacts` is a snapshot of the facts needed for the pricing decision. `evaluatedAt` must be determined by business rules—for instance, order placement time or confirmation time. Do not arbitrarily use current system time inside individual Specifications, as conditions might evaluate at slightly different instants.
 
-Trong hệ thống thật, một số dữ kiện có thể được lấy từ context khác. Application service hoặc một thành phần điều phối sẽ nạp thông tin cần thiết qua hợp đồng phù hợp rồi tạo `PricingFacts`. Policy không nên tự truy vấn mọi hệ thống để tìm khách hàng, sản phẩm và thời gian áp dụng.
+In a real system, some facts may come from other contexts. An application service or orchestrating component fetches the required information through appropriate contracts and constructs `PricingFacts`. A Policy should not query every subsystem itself to look up customers, products, and effective dates.
 
-## 4. Specification biểu diễn điều kiện có thể kết hợp
+## 4. Specifications Express Composable Conditions
 
-Một Specification đơn giản có thể được biểu diễn bằng interface generic:
+A simple Specification can be modeled using a generic interface:
 
 ```java
 @FunctionalInterface
@@ -104,7 +104,7 @@ public interface Specification<T> {
 }
 ```
 
-Các Specification cụ thể diễn đạt thuật ngữ nghiệp vụ:
+Concrete Specifications express domain terminology:
 
 ```java
 public final class GoldCustomerSpecification
@@ -138,7 +138,7 @@ public record MinimumQuantitySpecification(int minimum)
 }
 ```
 
-Có thể kết hợp chúng:
+They can be composed:
 
 ```java
 Specification<PricingFacts> goldCustomerBuyingStandardProduct =
@@ -148,11 +148,11 @@ Specification<PricingFacts> goldCustomerBuyingStandardProduct =
 boolean eligible = goldCustomerBuyingStandardProduct.isSatisfiedBy(facts);
 ```
 
-Specification ghép giúp diễn đạt điều kiện như một biểu thức nghiệp vụ có thể đọc và kiểm thử. Tuy nhiên, không nên xây dựng một DSL phức tạp nếu chỉ có vài điều kiện đơn giản. Mục tiêu là làm rõ quy tắc, không phải tạo thêm một framework tổng quát.
+Composite Specifications express conditions as readable, testable business expressions. Still, avoid building a complex DSL if you only have a few simple conditions. The goal is to clarify rules, not invent a general-purpose framework.
 
-## 5. Policy thực hiện quyết định hoặc phép tính
+## 5. Policies Execute the Decision or Calculation
 
-Sau khi biết một giao dịch có đủ điều kiện, Policy thực hiện cách tính hoặc quyết định tương ứng. Ví dụ, interface tính chiết khấu:
+Once a transaction is known to qualify, the Policy performs the corresponding calculation or decision. For example, a discount calculation interface:
 
 ```java
 public interface DiscountPolicy {
@@ -160,7 +160,7 @@ public interface DiscountPolicy {
 }
 ```
 
-Một implementation có thể áp dụng mức giảm cố định theo tỷ lệ:
+One implementation can apply a fixed percentage rate:
 
 ```java
 public final class PercentageDiscountPolicy implements DiscountPolicy {
@@ -181,7 +181,7 @@ public final class PercentageDiscountPolicy implements DiscountPolicy {
 }
 ```
 
-Một chính sách khác có thể giảm theo bậc số lượng:
+Another policy can apply quantity-tiered discounts:
 
 ```java
 public final class TieredQuantityDiscountPolicy implements DiscountPolicy {
@@ -203,13 +203,13 @@ public final class TieredQuantityDiscountPolicy implements DiscountPolicy {
 }
 ```
 
-Các mức giảm trong ví dụ chỉ minh họa. Quy tắc thực tế cần xác định rõ cách làm tròn, giới hạn chiết khấu và việc các mức giảm có được cộng dồn hay không.
+The discount rates here are illustrative only. Production rules must specify rounding behavior, discount caps, and whether discounts can stack.
 
-## 6. Thời gian hiệu lực là một phần của phạm vi áp dụng
+## 6. Effective Time Is Part of Applicability Scope
 
-Chính sách thường không có hiệu lực vô thời hạn. Một chương trình khuyến mại có thể bắt đầu lúc 00:00 ngày 1 tháng 6 và kết thúc ngay khi ngày 30 tháng 6 kết thúc. Một hợp đồng có thể áp dụng từ ngày ký đến ngày hết hạn. Một mức giá mới có thể được công bố hôm nay nhưng có hiệu lực từ tuần sau.
+Policies are rarely effective indefinitely. A promotional campaign may start at 00:00 on June 1 and end as soon as June 30 finishes. A contract applies from its signing date until expiration. A new price list may be announced today yet take effect next week.
 
-Nên mô hình hóa khoảng hiệu lực rõ ràng thay vì rải điều kiện ngày tháng trong nhiều service.
+Model effective intervals explicitly instead of scattering date checks across services.
 
 ```java
 public record EffectivePeriod(Instant fromInclusive, Instant toExclusive) {
@@ -227,19 +227,19 @@ public record EffectivePeriod(Instant fromInclusive, Instant toExclusive) {
 }
 ```
 
-Khoảng nửa mở `[fromInclusive, toExclusive)` bao gồm thời điểm bắt đầu và không bao gồm thời điểm kết thúc. Cách biểu diễn này giúp hai phiên bản nối tiếp nhau không bị chồng lấn tại ranh giới: chính sách A kết thúc lúc 00:00 ngày 1 tháng 7; chính sách B bắt đầu đúng lúc đó.
+The half-open interval `[fromInclusive, toExclusive)` includes the start instant and excludes the end instant. This representation prevents consecutive versions from overlapping at the boundary: policy A ends at 00:00 on July 1; policy B begins at that exact instant.
 
-Nếu nghiệp vụ làm việc theo ngày lịch, có thể dùng `LocalDate` cho `validFrom` và `validUntilExclusive`, sau đó chuyển sang thời điểm cụ thể theo múi giờ của thị trường khi cần. Hãy thống nhất múi giờ và độ chính xác thời gian; không nên dùng `LocalDateTime` không có ngữ cảnh múi giờ để so sánh các thời điểm trên nhiều hệ thống.
+If the business operates by calendar dates, you can use `LocalDate` for `validFrom` and `validUntilExclusive`, converting to instants in the market's timezone when needed. Keep timezones and time precision consistent; avoid using `LocalDateTime` without timezone context when comparing instants across systems.
 
-## 7. Một chính sách có cả điều kiện và cách tính
+## 7. A Policy Has Both Conditions and Calculation Logic
 
-Một chính sách áp dụng được thường gồm ba phần:
+An applicable policy typically consists of three parts:
 
-1. **Phạm vi áp dụng:** khách hàng, sản phẩm, kênh hoặc giao dịch nào thỏa điều kiện.
-2. **Thời gian hiệu lực:** chính sách được phép áp dụng trong khoảng nào.
-3. **Hành vi:** nếu được chọn, chính sách tạo ra kết quả gì.
+1. **Applicability scope:** which customers, products, channels, or transactions qualify.
+2. **Effective period:** the timeframe during which the policy may apply.
+3. **Behavior:** if selected, what outcome the policy produces.
 
-Ta có thể biểu diễn một quy tắc định giá như sau:
+We can represent a pricing rule as follows:
 
 ```java
 public record DiscountRule(
@@ -267,24 +267,24 @@ public record DiscountRule(
 }
 ```
 
-`priority` biểu diễn thứ tự ưu tiên đã được nghiệp vụ quy định. Không nên để thứ tự trong danh sách, thứ tự truy vấn database hoặc thứ tự khởi tạo bean vô tình quyết định policy nào thắng.
+`priority` expresses the business-defined precedence order. Never let list insertion order, database query order, or bean initialization order accidentally decide which policy wins.
 
-`DiscountRule` ở đây là mô hình runtime đã được lắp ghép với các Specification và Policy thực thi. Nếu quy tắc được cấu hình trong database, thường lưu dữ liệu cấu hình như `policyId`, version, priority, thời hạn và tham số; khi nạp, infrastructure ánh xạ cấu hình sang các implementation tương ứng. Không nên cố serialize lambda hoặc object chứa logic Java như một bản ghi cấu hình.
+`DiscountRule` here is a runtime model assembled with executable Specifications and Policies. If rules are configured in a database, you typically persist configuration data such as `policyId`, version, priority, effective period, and parameters; upon loading, infrastructure maps configuration to the corresponding implementations. Do not attempt to serialize lambdas or objects containing Java logic as configuration records.
 
-## 8. Chọn policy khi nhiều quy tắc cùng phù hợp
+## 8. Selecting a Policy When Multiple Rules Match
 
-Một giao dịch có thể thỏa nhiều Specification cùng lúc. Ví dụ, khách hàng Gold mua 50 sản phẩm tiêu chuẩn trong thời gian khuyến mại có thể đủ điều kiện cho cả chính sách hạng khách hàng lẫn chính sách số lượng.
+A transaction may satisfy multiple Specifications at once. For instance, a Gold customer buying 50 standard products during a promotion may qualify for both the customer-tier policy and the quantity-based policy.
 
-Trước khi triển khai resolver, nghiệp vụ cần xác định cách xử lý:
+Before implementing a resolver, the business must define how conflicts are handled:
 
-- **Ưu tiên một chính sách:** chính sách hợp đồng thắng chính sách hạng khách hàng; chính sách hạng khách hàng thắng khuyến mại chung.
-- **Cho phép kết hợp:** hai khoản giảm có thể cộng dồn theo thứ tự đã xác định.
-- **Chọn kết quả tốt nhất:** áp dụng mức có lợi nhất cho khách hàng nếu chính sách cho phép.
-- **Không cho phép chồng lấn:** dữ liệu cấu hình phải bảo đảm mỗi giao dịch chỉ khớp tối đa một quy tắc.
+- **Prefer one policy:** contract pricing beats customer-tier policy; customer-tier policy beats general promotions.
+- **Allow stacking:** multiple discounts combine sequentially in a defined order.
+- **Select best outcome:** apply whichever rule yields the most favorable result for the customer if policy permits.
+- **Disallow overlaps:** configuration data must guarantee each transaction matches at most one rule.
 
-Đây là quyết định nghiệp vụ. Không nên tự chọn `findFirst()` rồi phụ thuộc thứ tự phần tử trong collection.
+This is a business decision. Never simply call `findFirst()` and depend on collection element order.
 
-Ví dụ resolver chọn duy nhất một quy tắc có priority cao nhất và báo lỗi nếu có hai quy tắc cùng mức ưu tiên:
+Example resolver that selects a single rule with the highest priority and throws an error if two rules tie for highest priority:
 
 ```java
 public final class DiscountPolicyResolver {
@@ -320,74 +320,74 @@ public final class DiscountPolicyResolver {
 }
 ```
 
-Resolver không âm thầm chọn một quy tắc khi dữ liệu cấu hình mâu thuẫn. Trường hợp không có policy phù hợp cũng được biểu diễn rõ. Tùy nghiệp vụ, hệ thống có thể có một policy mặc định, nhưng fallback đó phải được công bố và kiểm thử như một quy tắc thực sự.
+The resolver refuses to silently pick a rule when configuration conflicts. The case where no policy matches is also modeled explicitly. Depending on the business, the system may define a default fallback policy, which must be documented and tested like any real rule.
 
-## 9. Ví dụ tổng hợp: định giá theo khách hàng, sản phẩm và thời gian
+## 9. Combined Example: Pricing by Customer, Product, and Time
 
-Giả sử doanh nghiệp có ba quy tắc:
+Suppose a business has three rules:
 
-| Quy tắc | Điều kiện | Thời gian | Ưu tiên | Cách tính |
+| Rule | Condition | Effective Period | Priority | Calculation |
 | --- | --- | --- | ---: | --- |
-| Giá hợp đồng | Khách hàng có hợp đồng cho SKU | Theo thời hạn hợp đồng | 300 | Lấy giá và chiết khấu trong hợp đồng |
-| Ưu đãi Gold | Khách hàng Gold, sản phẩm thuộc nhóm Standard | Quý hiện tại | 200 | Giảm 7% |
-| Khuyến mại số lượng | Sản phẩm thuộc nhóm Standard, số lượng từ 20 | Tháng khuyến mại | 100 | Giảm 5% |
+| Contract price | Customer has a contract for the SKU | Contract term | 300 | Use contracted price and discount |
+| Gold benefit | Gold customer, Standard product group | Current quarter | 200 | 7% off |
+| Volume promotion | Standard product group, quantity >= 20 | Promotional month | 100 | 5% off |
 
-Một giao dịch Gold mua 25 sản phẩm Standard trong tháng khuyến mại có thể thỏa cả hai quy tắc sau. Resolver chọn ưu đãi Gold vì priority 200 cao hơn 100. Nếu khách hàng có hợp đồng riêng áp dụng cho SKU, quy tắc hợp đồng có priority 300 và được chọn trước.
+A Gold customer buying 25 Standard products during the promotional month matches both the second and third rules. The resolver picks the Gold benefit because priority 200 outranks 100. If the customer has a dedicated contract covering that SKU, the contract rule has priority 300 and is chosen first.
 
 ```mermaid
 flowchart TD
-    A["PricingFacts"] --> B["Lọc theo thời gian hiệu lực"]
-    B --> C["Đánh giá Specification khách hàng"]
-    C --> D["Đánh giá Specification sản phẩm và giao dịch"]
-    D --> E{"Có quy tắc phù hợp?"}
-    E -->|"Không"| F["Policy mặc định hoặc từ chối định giá"]
-    E -->|"Có"| G["Sắp theo priority nghiệp vụ"]
-    G --> H{"Có nhiều quy tắc đồng hạng?"}
-    H -->|"Có"| I["Báo cấu hình mơ hồ"]
-    H -->|"Không"| J["Chọn Policy"]
-    J --> K["Tính kết quả và lưu policy/version"]
+    A["PricingFacts"] --> B["Filter by effective period"]
+    B --> C["Evaluate customer Specifications"]
+    C --> D["Evaluate product and transaction Specifications"]
+    D --> E{"Any matching rule?"}
+    E -->|"No"| F["Default policy or reject pricing"]
+    E -->|"Yes"| G["Sort by business priority"]
+    G --> H{"Multiple rules tied at top priority?"}
+    H -->|"Yes"| I["Report ambiguous configuration"]
+    H -->|"No"| J["Select Policy"]
+    J --> K["Calculate result and record policy/version"]
 ```
 
-Kết quả nên ghi nhận policy nào và phiên bản nào đã được sử dụng. Nếu sau này tỷ lệ ưu đãi Gold đổi từ 7% thành 6%, doanh nghiệp vẫn cần giải thích vì sao đơn hàng cũ được tính 7%.
+The outcome should record which policy and version were applied. If the Gold discount rate later changes from 7% to 6%, the business still needs to explain why an older order received 7%.
 
-## 10. Quy tắc cộng dồn và thứ tự áp dụng
+## 10. Stacking Rules and Application Order
 
-Nếu nghiệp vụ cho phép nhiều policy cùng áp dụng, cần mô hình hóa cách kết hợp thay vì cộng các tỷ lệ một cách tùy ý.
+When the business allows multiple policies to apply together, model the combination logic rather than summing percentages arbitrarily.
 
-Ví dụ, tổng tiền ban đầu là 1.000.000 đồng, policy A giảm 10%, policy B giảm thêm 5%:
+For example, given an initial subtotal of 1,000,000 VND, policy A grants 10% off and policy B grants an additional 5% off:
 
-- Cộng tỷ lệ trực tiếp: tổng giảm 15%, còn 850.000 đồng.
-- Áp dụng tuần tự: sau A còn 900.000 đồng; B giảm 5% trên 900.000, còn 855.000 đồng.
+- Direct rate addition: total discount 15%, leaving 850,000 VND.
+- Sequential application: after A, 900,000 VND remains; B deducts 5% of 900,000, leaving 855,000 VND.
 
-Hai cách cho kết quả khác nhau. Chính sách có thể quy định một số khoản giảm không cộng dồn, một số khoản áp dụng tuần tự hoặc có trần chiết khấu tối đa.
+The two approaches yield different totals. Policies may specify that certain discounts do not stack, some apply sequentially, or a maximum total discount cap applies.
 
-Một cách thiết kế là phân loại policy theo vai trò và dùng một `DiscountCompositionPolicy` để xác định thứ tự, điều kiện kết hợp và giới hạn tổng. Không nên để mỗi implementation tự ý sửa tổng tiền hoặc tự gọi policy khác vì sẽ khó kiểm soát kết quả chung.
+One design approach classifies policies by role and uses a `DiscountCompositionPolicy` to enforce ordering, stacking rules, and overall caps. Avoid letting individual implementations mutate totals directly or call other policies arbitrarily, which makes final results hard to control.
 
-## 11. Thay đổi chính sách mà vẫn giải thích được giao dịch cũ
+## 11. Changing Policies While Keeping Old Transactions Explainable
 
-Chính sách nghiệp vụ có thể thay đổi theo thời gian. Hệ thống cần phân biệt:
+Business policies change over time. The system should distinguish:
 
-- **Policy definition:** nội dung quy tắc, phạm vi áp dụng và công thức.
-- **Policy version:** phiên bản cụ thể của quy tắc.
-- **Effective period:** khoảng thời gian phiên bản đó được áp dụng.
-- **Evaluation time:** thời điểm dùng để xác định policy phù hợp.
-- **Applied policy snapshot:** policy/version và dữ kiện cần thiết đã được dùng cho giao dịch.
+- **Policy definition:** rule content, applicability scope, and formula.
+- **Policy version:** a specific revision of the rule.
+- **Effective period:** the timeframe during which that version is active.
+- **Evaluation time:** the timestamp used to select the applicable policy.
+- **Applied policy snapshot:** the policy/version and required facts used for the transaction.
 
-Không nên sửa đè một policy đã được sử dụng cho giao dịch lịch sử nếu việc đó khiến kết quả cũ không thể giải thích. Có thể tạo version mới với khoảng hiệu lực mới, đồng thời giữ phiên bản cũ để tra cứu.
+Never overwrite a policy already used by historical transactions if doing so makes old outcomes unexplainable. Create a new version with a new effective period while keeping older versions available for lookup.
 
-Với đơn hàng đã xác nhận, có thể lưu `policyId`, `policyVersion`, thời điểm định giá và các thành phần kết quả. Nếu cần tái hiện chính xác, có thể lưu snapshot đầu vào hoặc các dữ kiện quan trọng như hạng khách hàng, SKU, số lượng, mức giảm và giá cơ sở. Chỉ lưu ID policy có thể chưa đủ nếu dữ liệu cấu hình cũ đã bị xóa hoặc thay đổi.
+For confirmed orders, store `policyId`, `policyVersion`, evaluation timestamp, and breakdown components. If exact reproduction is needed, store an input snapshot or key facts such as customer tier, SKU, quantity, discount rate, and base price. Storing only a policy ID may not suffice if old configuration records are later edited or deleted.
 
-### Thay đổi hồi tố
+### Retroactive Changes
 
-Đôi khi doanh nghiệp quyết định một quy tắc mới có hiệu lực từ ngày trong quá khứ. Khi đó cần phân biệt ngày quyết định, ngày hiệu lực và cách xử lý giao dịch đã phát sinh trong khoảng thời gian bị ảnh hưởng.
+Occasionally, a business decides a new rule takes effect from a past date. Distinguish the decision date, effective date, and how already-settled transactions during the affected window are handled.
 
-Không nên âm thầm tính lại tất cả đơn cũ. Nghiệp vụ cần quyết định có phát sinh điều chỉnh, hoàn tiền, hóa đơn bổ sung hay chỉ áp dụng cho giao dịch chưa chốt. Lịch sử nên ghi nhận quyết định mới và các hành động điều chỉnh như những sự kiện riêng.
+Never silently recalculate all historical orders. The business must decide whether to issue adjustments, refunds, supplemental invoices, or apply changes only to unfinalized transactions. History should record the new decision and any adjustment actions as distinct events.
 
-## 12. Nơi đặt Policy và Specification trong kiến trúc DDD
+## 12. Where Policy and Specification Live in DDD Architecture
 
-Policy và Specification thuộc mô hình miền khi chúng diễn đạt quy tắc nghiệp vụ. Chúng có thể được đặt trong package hoặc module domain của bounded context sở hữu quy tắc.
+Policies and Specifications belong in the domain model when they express business rules. Place them inside the domain package or module of the bounded context that owns the rules.
 
-Một cách tổ chức tham khảo:
+Reference layout:
 
 ```text
 pricing/
@@ -412,92 +412,92 @@ pricing/
     └── persistence/
 ```
 
-Application layer điều phối việc nạp dữ liệu và gọi domain service. Infrastructure cung cấp cách lưu trữ hoặc lấy cấu hình policy nếu chính sách được quản lý trong database. Domain model không nên phụ thuộc vào Spring, ORM hoặc message broker.
+The application layer orchestrates loading data and invoking domain services. Infrastructure handles persistence or fetching policy configuration if policies are stored in a database. The domain model should not depend on Spring, ORMs, or message brokers.
 
-Không phải mọi Specification đều cần nằm trong domain. Một specification phục vụ lọc dữ liệu cho màn hình báo cáo có thể là query concern. Chỉ đưa nó vào mô hình miền khi điều kiện đó diễn đạt một quy tắc hoặc khái niệm mà nghiệp vụ thực sự quan tâm.
+Not every Specification belongs in the domain. A specification filtering data for a reporting screen can be a query concern. Place it in the domain model only when the condition expresses a genuine business rule or domain concept.
 
-## 13. Specification cho truy vấn và Specification cho quy tắc miền
+## 13. Query Specifications vs. Domain Rule Specifications
 
-Specification Pattern có thể được dùng ở hai phạm vi khác nhau:
+The Specification Pattern can serve two distinct scopes:
 
-1. **Domain Specification:** kiểm tra một đối tượng hoặc giao dịch có thỏa điều kiện nghiệp vụ không. Ví dụ, đơn có đủ điều kiện miễn phí vận chuyển không.
-2. **Query Specification:** mô tả điều kiện tìm kiếm dữ liệu, có thể được chuyển thành SQL, criteria hoặc truy vấn repository. Ví dụ, tìm tất cả đơn đã xác nhận trong tháng.
+1. **Domain Specification:** checks whether an object or transaction satisfies a business rule—for example, whether an order qualifies for free shipping.
+2. **Query Specification:** describes data retrieval criteria translatable to SQL, criteria queries, or repository queries—for example, finding all orders confirmed this month.
 
-Hai loại có thể chia sẻ ý tưởng biểu diễn điều kiện nhưng không nên bị trộn trách nhiệm. Domain Specification thường nhận đối tượng miền hoặc dữ kiện miền và có thể kiểm thử độc lập. Query Specification có thể phụ thuộc vào cấu trúc persistence hoặc cơ chế truy vấn.
+Both share the idea of representing conditions, yet their responsibilities must not be mixed. Domain Specifications take domain objects or facts and are independently unit-testable. Query Specifications may depend on persistence schemas or query mechanisms.
 
-Không nên ép mọi Specification thành một cây biểu thức có thể dịch tự động sang SQL nếu bài toán không cần điều đó. Hãy chọn mức trừu tượng vừa đủ cho quy tắc đang giải quyết.
+Do not force every Specification into an expression tree that automatically translates to SQL if the problem does not require it. Choose just enough abstraction for the rules at hand.
 
-## 14. Kiểm thử Specification và Policy
+## 14. Testing Specifications and Policies
 
-Mỗi Specification cần có kiểm thử cho trường hợp thỏa và không thỏa. Với Specification kết hợp, cần kiểm tra logic `and`, `or`, `not` và các trường hợp biên.
+Every Specification needs tests for satisfied and unsatisfied cases. Composite Specifications need tests covering `and`, `or`, `not`, and boundary conditions.
 
-Với Policy, hãy kiểm tra kết quả theo dữ kiện đầu vào và quy tắc đã thống nhất. Ví dụ:
+For Policies, test outcomes against input facts and agreed rules. Example scenarios:
 
-| Tình huống | Kết quả cần kiểm tra |
+| Scenario | Expected Outcome to Verify |
 | --- | --- |
-| Khách hàng Gold, sản phẩm Standard | Specification ưu đãi Gold thỏa mãn |
-| Khách hàng Standard, sản phẩm Standard | Specification Gold không thỏa mãn |
-| Số lượng đúng ngưỡng 20 | Policy số lượng được áp dụng theo quy tắc `>= 20` |
-| Thời điểm đúng `fromInclusive` | Chính sách bắt đầu có hiệu lực |
-| Thời điểm đúng `toExclusive` | Chính sách đã hết hiệu lực |
-| Hai rule cùng priority và cùng khớp | Resolver báo cấu hình mơ hồ |
-| Không có rule phù hợp | Dùng fallback đã định nghĩa hoặc trả lỗi rõ ràng |
-| Policy trả tiền khác currency | Kết quả bị từ chối |
-| Policy version thay đổi | Giao dịch cũ vẫn truy xuất được version đã áp dụng |
+| Gold customer, Standard product | Gold benefit Specification is satisfied |
+| Standard customer, Standard product | Gold Specification is not satisfied |
+| Quantity exactly at threshold 20 | Volume policy applies per `>= 20` rule |
+| Timestamp exactly at `fromInclusive` | Policy becomes active |
+| Timestamp exactly at `toExclusive` | Policy has expired |
+| Two matching rules with equal priority | Resolver reports ambiguous configuration |
+| No matching rule | Applies defined fallback or returns explicit error |
+| Policy returns mismatched currency | Outcome is rejected |
+| Policy version changes | Historical transaction still resolves applied version |
 
-Ngoài unit test, cần có kiểm thử tích hợp cho việc nạp cấu hình và resolver để phát hiện các khoảng hiệu lực chồng lấn, policy thiếu hoặc cấu hình sai. Nếu policy được quản lý bởi người dùng nghiệp vụ, có thể kiểm tra cấu hình trước khi publish để lỗi được phát hiện sớm.
+Alongside unit tests, add integration tests for configuration loading and the resolver to detect overlapping effective periods, missing policies, or invalid setups. If policies are managed by business users, validate configurations prior to publishing so errors are caught early.
 
-## 15. Những lỗi thường gặp khi mô hình hóa quy tắc biến đổi
+## 15. Common Mistakes When Modeling Variable Rules
 
-**Dồn mọi điều kiện vào một service.** Chuỗi `if/else` theo khách hàng, SKU và ngày hiệu lực trở nên khó đọc. Hãy tách Specification và Policy khi chúng có ý nghĩa và thay đổi độc lập.
+**Packing all conditions into one service.** Nested `if/else` chains across customer, SKU, and effective dates quickly become unreadable. Extract Specifications and Policies when they carry distinct meaning and change independently.
 
-**Nhầm điều kiện với cách tính.** Specification chỉ xác định có đủ điều kiện; Policy mới tính hoặc quyết định kết quả. Trộn hai trách nhiệm làm khó kiểm thử và tái sử dụng.
+**Confusing conditions with calculations.** A Specification only determines eligibility; a Policy calculates or decides the outcome. Mixing both responsibilities makes testing and reuse difficult.
 
-**Không xác định ưu tiên khi nhiều rule cùng khớp.** Dùng phần tử đầu tiên trong danh sách khiến kết quả phụ thuộc thứ tự dữ liệu. Hãy quy định priority hoặc chiến lược kết hợp bằng ngôn ngữ nghiệp vụ.
+**Leaving priority undefined when multiple rules match.** Picking the first list item makes behavior depend on data ordering. Define explicit priority or combination strategies in domain terms.
 
-**Khoảng hiệu lực bị chồng lấn hoặc có khoảng trống ngoài ý muốn.** Hãy dùng quy ước biên rõ ràng, kiểm tra xung đột khi lưu cấu hình và xác định fallback.
+**Overlapping or unintended gaps in effective periods.** Use clear boundary conventions, validate overlaps on save, and define fallbacks.
 
-**Dùng thời điểm hiện tại ở nhiều nơi.** Các điều kiện có thể được đánh giá tại những thời điểm khác nhau. Hãy truyền một `evaluatedAt` nhất quán và xác định nguồn thời gian theo nghiệp vụ.
+**Calling current system time in multiple places.** Conditions may evaluate against slightly different timestamps. Pass one consistent `evaluatedAt` sourced per business rules.
 
-**Sửa đè policy cũ.** Giao dịch lịch sử không còn giải thích được. Hãy quản lý version và khoảng hiệu lực.
+**Overwriting old policies.** Historical transactions lose explainability. Manage versions and effective periods explicitly.
 
-**Tạo abstraction quá mức.** Không cần một interface, resolver và rule engine tổng quát cho một công thức ổn định. Chỉ tách khi có biến thể, phạm vi áp dụng hoặc nhu cầu thay đổi độc lập.
+**Over-abstracting.** A stable formula does not need an interface, resolver, and general rule engine. Extract only when real variations, scopes, or independent change drivers exist.
 
-**Để Policy tự truy cập hạ tầng.** Gọi repository, API hoặc đồng hồ bên trong policy làm phép tính khó kiểm thử và khó lặp lại. Hãy truyền dữ kiện đã chuẩn bị qua hợp đồng rõ ràng.
+**Letting Policies touch infrastructure directly.** Calling repositories, APIs, or system clocks inside a policy makes calculations hard to test and reproduce. Pass prepared facts through clean contracts.
 
-## 16. Quy trình xây dựng quy tắc theo khách hàng, sản phẩm và thời gian
+## 16. Process for Building Rules Varying by Customer, Product, and Time
 
-Có thể tiến hành theo các bước:
+Follow these steps:
 
-1. **Thu thập quy tắc hiện tại:** hỏi chuyên gia về khách hàng, sản phẩm, hợp đồng, kênh và thời điểm ảnh hưởng đến quyết định.
-2. **Xác định phạm vi áp dụng:** viết rõ điều kiện cho từng nhóm giao dịch, tránh mô tả mơ hồ như “khách hàng tốt” hoặc “sản phẩm đặc biệt”.
-3. **Tách Specification:** biểu diễn điều kiện có thể kiểm tra và kết hợp.
-4. **Tách Policy:** mô tả cách tính hoặc quyết định khi điều kiện thỏa mãn.
-5. **Xác định hiệu lực:** dùng khoảng thời gian có biên rõ ràng và múi giờ phù hợp.
-6. **Quy định ưu tiên/kết hợp:** xử lý trường hợp nhiều policy cùng khớp hoặc không có policy nào khớp.
-7. **Thiết kế resolver:** lựa chọn policy một cách xác định, phát hiện cấu hình mâu thuẫn.
-8. **Quản lý version và lịch sử:** lưu policy đã áp dụng cùng dữ kiện cần thiết để giải thích giao dịch.
-9. **Đặt đúng ranh giới:** giữ quy tắc miền trong bounded context sở hữu; để application/infrastructure nạp dữ liệu và cấu hình.
-10. **Kiểm thử biên và thay đổi:** kiểm tra điều kiện kết hợp, thời điểm bắt đầu/kết thúc, ưu tiên, fallback và phiên bản cũ.
+1. **Gather current rules:** ask experts which customer, product, contract, channel, and timing factors affect the decision.
+2. **Define applicability scope:** state exact conditions for each transaction group, avoiding vague phrases like "good customer" or "special product."
+3. **Extract Specifications:** express evaluable, composable conditions.
+4. **Extract Policies:** describe the calculation or decision when conditions hold.
+5. **Define effective periods:** use intervals with unambiguous boundaries and consistent timezones.
+6. **Specify priority and stacking:** handle cases where multiple policies match or none match.
+7. **Design the resolver:** select policies deterministically and detect conflicting configurations.
+8. **Manage versions and history:** record applied policies and facts needed to explain transactions.
+9. **Respect boundaries:** keep domain rules in the owning bounded context; let application/infrastructure load data and configurations.
+10. **Test boundaries and evolution:** test composite conditions, start/end instants, priorities, fallbacks, and historical versions.
 
-## 17. Checklist rà soát
+## 17. Review Checklist
 
-Trước khi đưa một bộ quy tắc vào vận hành, hãy tự hỏi:
+Before deploying a ruleset to production, ask:
 
-- Điều kiện áp dụng có được diễn đạt rõ theo khách hàng, sản phẩm và giao dịch không?
-- Specification có chỉ kiểm tra điều kiện và không thực hiện phép tính ngoài trách nhiệm không?
-- Policy có mô tả rõ quyết định hoặc công thức không?
-- Resolver có quy tắc xác định khi nhiều policy cùng phù hợp không?
-- Có phát hiện hai rule đồng hạng hoặc khoảng hiệu lực chồng lấn không?
-- Biên thời gian có quy ước bao gồm/không bao gồm rõ ràng không?
-- Mọi điều kiện có dùng cùng một thời điểm đánh giá không?
-- Có chính sách mặc định khi không có rule phù hợp không?
-- Policy version và dữ kiện đã áp dụng có được lưu để giải thích giao dịch cũ không?
-- Các con số, giới hạn và cách làm tròn có được xác nhận bởi nghiệp vụ không?
-- Có kiểm thử các trường hợp đúng ngưỡng và sát ranh giới thời gian không?
+- Are applicability conditions clearly stated by customer, product, and transaction?
+- Do Specifications only check conditions without performing calculations outside their responsibility?
+- Do Policies clearly express the decision or formula?
+- Does the resolver follow deterministic rules when multiple policies match?
+- Are tied priorities and overlapping effective periods detected?
+- Do time boundaries follow clear inclusive/exclusive conventions?
+- Do all conditions use the same evaluation timestamp?
+- Is there an explicit default policy when no rule matches?
+- Are policy versions and applied facts persisted to explain historical transactions?
+- Have business experts confirmed all numbers, limits, and rounding rules?
+- Are exact thresholds and effective-time boundaries covered by tests?
 
-## 18. Nguyên tắc cần ghi nhớ
+## 18. Key Principles to Remember
 
-Khi quy tắc thay đổi theo khách hàng, sản phẩm hoặc thời gian hiệu lực, hãy mô hình hóa điều kiện áp dụng và cách ra quyết định thành những phần có trách nhiệm rõ. Specification trả lời giao dịch có đủ điều kiện hay không; Policy tính hoặc quyết định kết quả; Resolver chọn policy theo phạm vi, hiệu lực và thứ tự ưu tiên đã được nghiệp vụ thống nhất.
+When rules vary by customer, product, or effective time, separate applicability conditions from decision logic into components with clear responsibilities. Specifications answer whether a transaction qualifies; Policies compute or decide the outcome; the Resolver selects the policy according to scope, effective period, and business-agreed priority.
 
-Hãy quản lý khoảng hiệu lực với quy ước biên nhất quán, dùng một thời điểm đánh giá xác định, phát hiện xung đột cấu hình và lưu phiên bản policy đã áp dụng. Tách abstraction khi nó giúp phản ánh biến thể nghiệp vụ thực sự; giữ thiết kế đơn giản khi quy tắc ổn định. Nhờ vậy, thay đổi chính sách có thể được kiểm soát, kiểm thử và giải thích mà không làm rối luồng nghiệp vụ cốt lõi.
+Manage effective intervals with consistent boundary conventions, use a deterministic evaluation timestamp, detect configuration conflicts, and record applied policy versions. Introduce abstractions when they reflect real business variation; keep designs simple when rules are stable. Doing so allows policy changes to be controlled, tested, and explained without tangling core domain workflows.

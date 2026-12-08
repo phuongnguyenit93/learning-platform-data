@@ -1,42 +1,42 @@
-# Độ trễ đuôi và ảnh hưởng của lời gọi fan-out
+# Tail Latency and the Impact of Fan-Out Calls
 
-> **Chủ đề:** Software Design Architecture → System Architecture → Microservices → Hiệu năng và bộ nhớ đệm.  
-> **Mục tiêu:** giải thích **tail latency** (độ trễ đuôi) trong hệ microservices, ảnh hưởng của các lời gọi fan-out song song hoặc nối tiếp, và cách thiết kế đường xử lý, cache, deadline, concurrency, fallback và quan sát hệ thống để bảo vệ p95/p99, tính đúng đắn và trải nghiệm người dùng.
+> **Topic:** Software Design Architecture → System Architecture → Microservices → Performance & Caching.  
+> **Objective:** Explain **tail latency** in microservices, the impact of parallel or sequential fan-out calls, and how to design execution paths, caches, deadlines, concurrency limits, fallbacks, and observability to protect p95/p99, correctness, and user experience.
 
-## 1. Bài toán: một trang nhanh trung bình nhưng rất chậm ở đuôi
+## 1. The problem: a page fast on average but very slow at the tail
 
-Giả sử một hệ thống thương mại điện tử có **Product Page BFF** phục vụ trang chi tiết sản phẩm. Một request từ người dùng có thể khiến BFF gọi:
+Suppose an e-commerce system has a **Product Page BFF** serving the product detail page. One user request may cause the BFF to call:
 
-- Catalog Service để lấy tên, mô tả và ảnh.
-- Pricing Service để lấy giá hợp lệ.
-- Inventory Service để lấy thông tin tồn kho.
-- Reviews Service để lấy đánh giá.
-- Recommendation Service để lấy gợi ý.
-- Promotions Service để kiểm tra chương trình khuyến mãi.
-- Delivery Service để tính thời gian giao dự kiến.
+- Catalog Service for name, description, and images.
+- Pricing Service for valid pricing.
+- Inventory Service for stock availability.
+- Reviews Service for customer reviews.
+- Recommendation Service for suggestions.
+- Promotions Service to check promotional campaigns.
+- Delivery Service to estimate delivery time.
 
-Phần lớn từng dịch vụ phản hồi trong 20–80 ms, nhưng đôi lúc một lời gọi mất 500–900 ms vì cache miss, queue wait, GC pause, network jitter hoặc truy vấn database chậm. Nếu BFF **đợi đủ tất cả kết quả**, một lời gọi chậm làm cả trang chậm.
+Most individual services respond in 20–80 ms, yet occasionally a call takes 500–900 ms due to a cache miss, queue wait, GC pause, network jitter, or slow database query. If the BFF **waits for every single result**, one slow call slows down the entire page.
 
-Nhóm vận hành có thể nhìn thấy trung bình từng dịch vụ là 45 ms và nghĩ rằng hệ thống rất nhanh. Nhưng 1% request chậm của mỗi dependency có thể xuất hiện ở một tỷ lệ lớn request tổng hợp vì **mỗi request cha tạo nhiều cơ hội gặp một nhánh chậm**.
+Operations teams might see a 45 ms average across individual services and assume the system is fast. Yet a 1% slow-request rate in each dependency can surface in a large share of aggregated requests because **each parent request creates many opportunities to hit a slow branch**.
 
-Đây là bài toán **tail latency amplification** do fan-out, đặc biệt quan trọng với API aggregation, GraphQL resolver, service orchestration, search, recommendation, batch lookup và hệ thống nhiều tầng gọi RPC.
+This is **tail latency amplification** caused by fan-out—especially critical in API aggregation, GraphQL resolvers, service orchestration, search, recommendations, batch lookups, and multi-hop RPC systems.
 
-## 2. Latency, percentile và tail latency
+## 2. Latency, percentiles, and tail latency
 
-**Latency** là khoảng thời gian từ một mốc bắt đầu đến kết thúc được định nghĩa. Cần ghi rõ đo ở đâu: client, Gateway, server xử lý, outbound RPC, database, queue hay giao diện render.
+**Latency** is the duration between a defined start event and end event. Always specify where it is measured: client, Gateway, server processing, outbound RPC, database, queue, or UI rendering.
 
-**Tail latency** tập trung vào những request chậm nhất của phân phối.
+**Tail latency** focuses on the slowest requests in the distribution.
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| **p50** | Khoảng 50% request không chậm hơn ngưỡng này |
-| **p90** | Khoảng 90% request không chậm hơn ngưỡng này |
-| **p95** | Khoảng 95% request không chậm hơn ngưỡng này |
-| **p99** | Khoảng 99% request không chậm hơn ngưỡng này; 1% nằm ở đuôi chậm |
-| **p99.9** | Khoảng 99,9% request không chậm hơn ngưỡng này; 0,1% ở đuôi chậm |
-| **Maximum** | Giá trị lớn nhất trong cửa sổ đo, nhạy với outlier và kích thước mẫu |
+| **p50** | Roughly 50% of requests are no slower than this threshold |
+| **p90** | Roughly 90% of requests are no slower than this threshold |
+| **p95** | Roughly 95% of requests are no slower than this threshold |
+| **p99** | Roughly 99% of requests are no slower than this threshold; 1% sit in the slow tail |
+| **p99.9** | Roughly 99.9% of requests are no slower than this threshold; 0.1% sit in the slow tail |
+| **Maximum** | Highest value in the measurement window, sensitive to outliers and sample size |
 
-Ví dụ Inventory Service:
+Inventory Service example:
 
 ~~~text
 p50    32 ms
@@ -46,29 +46,29 @@ p99   280 ms
 p99.9 970 ms
 ~~~
 
-Nếu chỉ báo average 48 ms, đội phát triển dễ bỏ qua nhóm người dùng đang chờ lâu gấp nhiều lần.
+Reporting only a 48 ms mean makes it easy to overlook users waiting many times longer.
 
-**Percentile không phải thời gian của tất cả người dùng.** Khi có ít request, p99.9 có thể không ổn định; cần xem kích thước mẫu, cách tính histogram và khoảng thời gian quan sát.
+**Percentiles are not experienced equally by all users.** At low request volumes, p99.9 can be unstable; check sample size, histogram calculation method, and observation window.
 
-### 2.1. Các lớp độ trễ
+### 2.1. Layers of latency
 
-Một request có thể tiêu tốn thời gian ở:
+A request can spend time in:
 
-1. DNS, TCP/TLS connection hoặc connection pool acquisition.
-2. API Gateway, authentication và routing.
-3. Queue đợi thread, coroutine, event loop hoặc semaphore.
-4. Application logic, serialization, validation.
-5. RPC tới service khác.
-6. Database query, lock wait, disk I/O hoặc transaction commit.
-7. Retry, backoff, timeout và xử lý fallback.
-8. Truyền response và render trên client.
+1. DNS, TCP/TLS connection establishment, or connection pool acquisition.
+2. API Gateway, authentication, and routing.
+3. Queueing for a thread, coroutine, event loop, or semaphore.
+4. Application logic, serialization, and validation.
+5. RPCs to other services.
+6. Database queries, lock waits, disk I/O, or transaction commits.
+7. Retries, backoff, timeouts, and fallback handling.
+8. Response transmission and client-side rendering.
 
-Tối ưu logic Java mất 5 ms có thể không thay đổi p99 nếu 300 ms nằm ở queue wait hoặc một dependency từ xa.
+Shaving 5 ms off Java business logic may not budge p99 if 300 ms is spent waiting in a queue or on a remote dependency.
 
-## 3. Fan-out và fan-in
+## 3. Fan-out and fan-in
 
-**Fan-out:** một lời gọi cha tạo nhiều lời gọi con.  
-**Fan-in:** cha thu thập kết quả để quyết định khi nào có thể hoàn thành.
+**Fan-out:** one parent call triggers multiple child calls.  
+**Fan-in:** the parent collects results to decide when it can complete.
 
 ~~~mermaid
 flowchart LR
@@ -88,36 +88,36 @@ flowchart LR
   JOIN --> Client
 ~~~
 
-Số lời gọi con có thể lớn hơn số service: một BFF gọi Inventory cho 20 SKU riêng lẻ đã tạo ít nhất 20 outbound calls tới cùng một service.
+The number of child calls can exceed the number of services: a BFF calling Inventory individually for 20 SKUs already generates at least 20 outbound calls to the same service.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Sequential fan-out:** gọi service B sau khi service A hoàn thành.
-- **Parallel fan-out:** bắt đầu nhiều lời gọi và đợi kết quả.
-- **Nested fan-out:** một dependency lại gọi nhiều dependency khác.
-- **Conditional fan-out:** chỉ gọi những service thực sự cần cho request.
-- **Optional fan-out:** có thể trả response trước khi phần dữ liệu không thiết yếu sẵn sàng.
+- **Sequential fan-out:** calling service B after service A completes.
+- **Parallel fan-out:** initiating multiple calls and waiting for results.
+- **Nested fan-out:** a dependency itself fans out to multiple other dependencies.
+- **Conditional fan-out:** calling only the services actually needed for the request.
+- **Optional fan-out:** returning a response before non-essential data is ready.
 
-Một request có fan-out nhiều tầng có thể tạo hàng chục hoặc hàng trăm thao tác nội bộ, kể cả khi người dùng chỉ nhìn thấy một HTTP request.
+A request with multi-layer fan-out can trigger dozens or hundreds of internal operations even though the user sees only a single HTTP request.
 
-## 4. Critical path: vì sao song song không có nghĩa luôn nhanh?
+## 4. Critical path: why parallel does not always mean fast
 
-Với ba lời gọi nối tiếp:
+With three sequential calls:
 
 ~~~text
 Catalog 40 ms -> Pricing 70 ms -> Inventory 80 ms
-Tổng phần chờ gần đúng: 190 ms
+Approximate total wait: 190 ms
 ~~~
 
-Nếu ba lời gọi thực sự chạy song song và **tất cả đều bắt buộc**, phần chờ gần đúng:
+If the three calls run truly in parallel and **all are required**, the approximate wait is:
 
 ~~~text
 max(40, 70, 80) = 80 ms
 ~~~
 
-Cộng thêm overhead BFF, network, serialization và scheduler.
+Plus BFF, network, serialization, and scheduler overhead.
 
-Trong đồ thị phức tạp:
+In a more complex graph:
 
 ~~~text
 Catalog 40 ms -> Pricing 70 ms -> Inventory 80 ms
@@ -125,48 +125,48 @@ Catalog 40 ms -> Pricing 70 ms -> Inventory 80 ms
                \-> Recommendations 60 ms
 ~~~
 
-Nếu Pricing cần Catalog trước, còn Reviews và Recommendations bắt đầu cùng lúc sau Catalog, critical path có thể là 40 + 70 + 80 = 190 ms. Cần vẽ dependency thật để xác định đường chậm nhất.
+If Pricing needs Catalog first while Reviews and Recommendations start concurrently after Catalog, the critical path can be 40 + 70 + 80 = 190 ms. Map out the real dependency graph to identify the slowest path.
 
-**Không cộng p99 của mọi dependency như thể tất cả nối tiếp. Cũng không lấy max các số p99 riêng lẻ rồi tuyên bố đó là p99 của cha.** Percentile của tổng hoặc maximum phụ thuộc phân phối, tương quan, thứ tự và overlap của các lời gọi.
+**Do not sum every dependency's p99 as if all were sequential. Neither take the max of individual p99 values and claim it as the parent's p99.** The percentile of a sum or maximum depends on distributions, correlation, ordering, and call overlap.
 
-## 5. Toán học: xác suất gặp ít nhất một lời gọi chậm
+## 5. The math: probability of hitting at least one slow call
 
-Giả sử mỗi lời gọi có xác suất **p** chậm hơn một ngưỡng thời gian. Một request cha phải đợi **n** lời gọi con.
+Suppose each call has probability **p** of being slower than a given time threshold. A parent request must wait for **n** child calls.
 
-Nếu giả sử các sự kiện chậm **độc lập** và có cùng xác suất:
-
-\[
-P(\text{không lời gọi nào chậm})=(1-p)^n
-\]
-
-Do đó:
+Assuming slow events are **independent** with equal probability:
 
 \[
-P(\text{ít nhất một lời gọi chậm})=1-(1-p)^n
+P(\text{no slow call})=(1-p)^n
 \]
 
-Ví dụ mỗi dependency chậm hơn 200 ms ở **1%** lời gọi. Một request có 20 lời gọi bắt buộc:
+Therefore:
+
+\[
+P(\text{at least one slow call})=1-(1-p)^n
+\]
+
+For example, if each dependency exceeds 200 ms on **1%** of calls, a request with 20 required calls has:
 
 \[
 1-(0.99)^{20} \approx 0.1821
 \]
 
-Tức là khoảng **18,2%** request cha có ít nhất một nhánh chậm, dù từng nhánh riêng chỉ có 1% trường hợp chậm.
+That means roughly **18.2%** of parent requests hit at least one slow branch, even though each branch alone is slow only 1% of the time.
 
-| Số lời gọi bắt buộc n | Xác suất chậm một lời gọi | Xác suất có ít nhất một lời gọi chậm |
+| Required calls $n$ | Slow probability per call | Probability of at least one slow call |
 | ---: | ---: | ---: |
-| 1 | 1% | 1,0% |
-| 5 | 1% | 4,9% |
-| 10 | 1% | 9,6% |
-| 20 | 1% | 18,2% |
-| 50 | 1% | 39,5% |
-| 20 | 5% | 64,2% |
+| 1 | 1% | 1.0% |
+| 5 | 1% | 4.9% |
+| 10 | 1% | 9.6% |
+| 20 | 1% | 18.2% |
+| 50 | 1% | 39.5% |
+| 20 | 5% | 64.2% |
 
-Các giá trị chỉ là mô hình **giả định độc lập**, không phải con số bảo đảm cho production.
+These values come from an **independence assumption** model, not guaranteed production figures.
 
-### 5.1. Hàm phân phối của maximum
+### 5.1. Cumulative distribution of the maximum
 
-Với n lời gọi đồng thời, độc lập, cùng phân phối có hàm tích lũy F(t):
+For $n$ concurrent, independent, identically distributed calls with cumulative distribution function $F(t)$:
 
 \[
 T_{\mathrm{fanout}}=\max(T_1,T_2,\ldots,T_n)
@@ -176,44 +176,44 @@ T_{\mathrm{fanout}}=\max(T_1,T_2,\ldots,T_n)
 P(T_{\mathrm{fanout}}\leq t)=F(t)^n
 \]
 
-Muốn 99% phần fan-out của cha hoàn thành trước t với n=20, mỗi lời gọi phải thỏa:
+To have 99% of the parent's fan-out complete before $t$ when $n=20$, each call must satisfy:
 
 \[
 F(t)\geq (0.99)^{1/20}\approx 0.9994976
 \]
 
-Tức là t gần với **p99.95 của một lời gọi** nếu các giả định ở trên đúng.
+Thus $t$ is close to the **p99.95 of a single call** under these assumptions.
 
-Đây là lý do thiết kế **20 dependency cùng p99 = 200 ms** không có nghĩa endpoint tổng hợp sẽ đạt p99 = 200 ms.
+This is why designing **20 dependencies each with p99 = 200 ms** does not mean the aggregated endpoint will achieve p99 = 200 ms.
 
-### 5.2. Sự chậm có thể tương quan
+### 5.2. Slowdowns can be correlated
 
-Các lời gọi cùng dùng network, DNS, database, Redis, cluster hoặc API Gateway thường không độc lập. Một incident có thể làm tất cả nhánh cùng chậm. Vì vậy:
+Calls sharing a network, DNS, database, Redis, cluster, or API Gateway are often not independent. A single incident can slow every branch together. Therefore:
 
-- Đừng dùng công thức trên như dự báo chính xác khi có shared bottleneck.
-- Dùng distributed traces để thấy tương quan.
-- Đo latency theo region, zone, node, dependency và cache-hit/miss cohort.
-- Kiểm thử cả một straggler độc lập lẫn lỗi dùng chung.
+- Do not treat the independence formula as an exact forecast when shared bottlenecks exist.
+- Use distributed traces to uncover correlations.
+- Measure latency by region, zone, node, dependency, and cache-hit/miss cohort.
+- Test both single-straggler scenarios and shared-resource failures.
 
-**Tail latency trong thực tế phải được đo bằng dữ liệu thật; công thức là công cụ để hiểu hướng rủi ro.**
+**In practice, tail latency must be measured with real data; the formula is a tool for understanding risk direction.**
 
-## 6. Ví dụ phân phối hai điểm: p95 của cha bị kéo dài
+## 6. Two-point distribution example: parent p95 stretched out
 
-Giả sử mỗi lời gọi độc lập:
+Suppose each call is independent:
 
-- 99% lời gọi mất 50 ms.
-- 1% lời gọi mất 500 ms.
-- BFF gọi 20 child song song và đợi tất cả.
-- Bỏ qua overhead.
+- 99% of calls take 50 ms.
+- 1% of calls take 500 ms.
+- The BFF invokes 20 child calls in parallel and waits for all.
+- Ignore overhead.
 
-Khoảng 81,8% request không gặp child chậm và hoàn thành phần fan-out ở 50 ms. Khoảng 18,2% có ít nhất một child 500 ms và phải đợi 500 ms.
+About 81.8% of requests hit no slow child and finish the fan-out in 50 ms. About 18.2% encounter at least one 500 ms child and must wait 500 ms.
 
-Trong mô hình này:
+In this model:
 
 ~~~text
 Child p50  = 50 ms
 Child p95  = 50 ms
-Child p99  = 50 hoặc 500 ms tùy quy ước vị trí phân vị tại điểm nhảy
+Child p99  = 50 or 500 ms depending on quantile convention at the jump point
 Child p99.9 = 500 ms
 
 Fan-out parent p50 = 50 ms
@@ -221,114 +221,114 @@ Fan-out parent p95 = 500 ms
 Fan-out parent p99 = 500 ms
 ~~~
 
-Điểm minh họa là **phần đuôi của cha xấu hơn đáng kể** khi đợi maximum của nhiều lời gọi. Với phân phối thực liên tục, cần xác định chính xác định nghĩa percentile thay vì dùng trường hợp biên rời rạc để tranh luận một giá trị p99 của child.
+The key takeaway is that **the parent's tail degrades dramatically** when waiting on the maximum of many calls. For real continuous distributions, define the exact percentile convention rather than using discrete boundary cases to argue over a child p99 value.
 
-Nếu chỉ ba dependency cần thiết phải hoàn thành, xác suất có ít nhất một nhánh chậm còn:
+If only three essential dependencies must finish, the probability of at least one slow branch drops to:
 
 \[
 1-(0.99)^3 \approx 2.97\%
 \]
 
-Chuyển 17 nhánh không thiết yếu ra khỏi điều kiện **wait-all** có thể cải thiện đáng kể phần tail, miễn fallback không làm sai ý nghĩa nghiệp vụ.
+Moving 17 non-essential branches out of the **wait-all** condition can markedly improve the tail, provided fallbacks preserve business semantics.
 
-## 7. Mô hình fan-out làm tăng tải xuống hệ thống
+## 7. How fan-out models multiply downstream load
 
-Giả sử Product BFF nhận 1.000 request/giây, mỗi request tạo 20 outbound calls:
+Suppose Product BFF receives 1,000 requests/second and each triggers 20 outbound calls:
 
 ~~~text
-1.000 requests/s * 20 calls/request
-= 20.000 downstream calls/s
+1,000 requests/s * 20 calls/request
+= 20,000 downstream calls/s
 ~~~
 
-Nếu một số lời gọi retry, tổng số **attempt** còn cao hơn 20.000. Nếu các service con cũng fan-out, một request ở edge có thể kích hoạt nhiều tầng công việc.
+If some calls retry, total **attempts** rise even higher than 20,000. If child services also fan out, a single edge request can trigger multiple layers of work.
 
 ### 7.1. Amplification factor
 
-Có thể đo:
+Track:
 
 - **Child calls per parent request.**
 - **Retry attempts per logical operation.**
 - **Hedged attempts per logical operation.**
 - **Cache miss fetch count.**
 - **Database queries per external request.**
-- **CPU milliseconds hoặc network bytes per request.**
+- **CPU milliseconds or network bytes per request.**
 
-Một request 300 ms nhưng sinh 100 calls có thể không bền vững khi traffic tăng gấp 10 lần.
+A 300 ms request generating 100 calls may become unsustainable if traffic grows 10×.
 
-### 7.2. Retry storm
+### 7.2. Retry storms
 
-Khi Inventory chậm, BFF retry. Nếu Gateway cũng retry BFF, và client lại retry Gateway, số attempt có thể nhân theo từng tầng. Khi bottleneck là queue saturation, retry thêm làm tải tăng và latency còn xấu hơn.
+When Inventory slows down, the BFF retries. If the Gateway also retries the BFF and the client retries the Gateway, attempts multiply across layers. When the bottleneck is queue saturation, extra retries increase load and worsen latency further.
 
-Đặt **một retry policy có owner**, bounded attempts, backoff+jitter và **retry budget**. Không tự động retry mọi tầng.
+Establish **one retry policy with clear ownership**, bounded attempts, backoff + jitter, and a **retry budget**. Never enable blind retries at every layer.
 
-## 8. Queueing: nguyên nhân phổ biến của tail latency
+## 8. Queueing: a common driver of tail latency
 
-Nhiều request chậm vì **chờ tài nguyên**, không phải vì logic xử lý tăng chi phí:
+Many requests are slow because they are **waiting for resources**, not because processing logic got more expensive:
 
-- Connection pool hết connection.
-- Thread pool hết worker.
-- Semaphore/bulkhead hết permit.
-- Database bị lock.
-- CPU throttling hoặc GC pause.
-- Disk IOPS hoặc network throughput saturation.
-- Worker xử lý request nặng trước request nhẹ.
+- Connection pool exhaustion.
+- Thread pool worker exhaustion.
+- Semaphore/bulkhead permit exhaustion.
+- Database lock contention.
+- CPU throttling or GC pauses.
+- Disk IOPS or network throughput saturation.
+- Head-of-line blocking where heavy requests precede light ones.
 
-Theo mô hình hàng đợi M/M/1 lý tưởng:
+Under an idealized M/M/1 queueing model:
 
 \[
 E[W]=\frac{1}{\mu-\lambda}
 \]
 
-Trong đó λ là tốc độ request đến, μ là tốc độ phục vụ, với λ nhỏ hơn μ.
+Where $\lambda$ is arrival rate and $\mu$ is service rate, with $\lambda < \mu$.
 
-Nếu μ = 100 req/s:
+If $\mu = 100$ req/s:
 
-| λ | Utilization λ/μ | E[W] theo M/M/1 |
+| $\lambda$ | Utilization $\lambda/\mu$ | M/M/1 $E[W]$ |
 | ---: | ---: | ---: |
 | 50 req/s | 50% | 20 ms |
 | 80 req/s | 80% | 50 ms |
 | 90 req/s | 90% | 100 ms |
 | 95 req/s | 95% | 200 ms |
-| 99 req/s | 99% | 1.000 ms |
+| 99 req/s | 99% | 1,000 ms |
 
-M/M/1 không phản ánh đầy đủ production có nhiều worker và arrival burst, nhưng cho thấy **khi hệ thống gần bão hòa, thời gian chờ tăng rất nhanh**.
+M/M/1 does not capture production systems with multiple workers and arrival bursts, but it illustrates that **near saturation, wait times spike rapidly**.
 
-### 8.1. Liên hệ với Little’s Law
+### 8.1. Connection to Little's Law
 
-Trong trạng thái ổn định:
+In steady state:
 
 \[
 L=\lambda W
 \]
 
-Trong đó L là số request trong hệ thống trung bình, λ là throughput và W là thời gian trong hệ thống trung bình.
+Where $L$ is average requests in the system, $\lambda$ is throughput, and $W$ is average time in the system.
 
-Nếu hệ thống duy trì 1.000 req/s và W tăng từ 0,1 s lên 0,8 s, số request in-flight trung bình có thể tăng từ khoảng 100 lên 800. Các request giữ connection, memory hoặc thread lâu hơn, tạo vòng lặp xấu.
+If a system sustains 1,000 req/s and $W$ rises from 0.1 s to 0.8 s, average in-flight requests can climb from roughly 100 to 800. Requests hold connections, memory, or threads longer, creating a vicious cycle.
 
-Little’s Law áp dụng cho **giá trị trung bình**, không trực tiếp cho p99. Dùng nó để lý giải tại sao tail latency và concurrency limit có quan hệ chặt chẽ.
+Little's Law applies to **averages**, not directly to p99. Use it to reason about why tail latency and concurrency limits are tightly coupled.
 
-## 9. Phân biệt dependency bắt buộc và tùy chọn
+## 9. Distinguishing required vs. optional dependencies
 
-Một cách giảm fan-out tail hiệu quả là không đợi những dữ liệu không cần thiết để hoàn thành tác vụ cốt lõi.
+An effective way to reduce fan-out tail latency is not waiting on data unnecessary for the core action.
 
-| Dependency | Bắt buộc cho trang sản phẩm? | Hành vi khi chậm |
+| Dependency | Required for product page? | Behavior when slow |
 | --- | --- | --- |
-| Catalog | Có | Trả lỗi hoặc bản cache còn hợp lệ theo chính sách |
-| Pricing | Có khi hiển thị/đặt giá | Không tự trả giá 0 hoặc giá stale không được phép |
-| Inventory | Có nếu cam kết còn hàng/checkout | Hiển thị UNKNOWN hoặc chặn hành động mua tùy contract |
-| Reviews | Thường không | Bỏ phần đánh giá hoặc đánh dấu unavailable |
-| Recommendations | Thường không | Hiển thị ít gợi ý hoặc dữ liệu cache hợp lệ |
-| Promotions | Phụ thuộc nghiệp vụ | Không âm thầm bỏ logic giảm giá bắt buộc |
-| Delivery ETA | Tùy bước mua | Phân biệt dự kiến và cam kết giao hàng |
+| Catalog | Yes | Return error or valid cached copy per policy |
+| Pricing | Yes when displaying/setting price | Never substitute price 0 or disallowed stale price |
+| Inventory | Yes when committing availability/checkout | Show `UNKNOWN` or block purchase depending on contract |
+| Reviews | Usually no | Omit reviews section or mark unavailable |
+| Recommendations | Usually no | Show fewer suggestions or valid cached data |
+| Promotions | Depends on business rules | Never silently drop mandatory discount logic |
+| Delivery ETA | Depends on checkout stage | Distinguish estimated vs. guaranteed delivery |
 
-**Optional không có nghĩa được trả dữ liệu giả.** Nếu Reviews timeout, trả trạng thái unavailable thay vì biểu diễn như thể sản phẩm chưa có review.
+**Optional does not mean returning fake data.** If Reviews times out, return an unavailable state rather than acting as if the product has zero reviews.
 
-### 9.1. Ví dụ partial response
+### 9.1. Partial response example
 
 ~~~json
 {
   "productId": "BOOK-101",
-  "name": "Sách Java",
+  "name": "Java Book",
   "price": {
     "amountMinor": 150000,
     "currency": "VND"
@@ -350,21 +350,21 @@ Một cách giảm fan-out tail hiệu quả là không đợi những dữ li�
 }
 ~~~
 
-Đây là contract minh họa. Client phải hiểu sự khác biệt giữa:
+This is an illustrative contract. Clients must distinguish:
 
-- **READY nhưng items rỗng:** không có dữ liệu phù hợp.
-- **UNAVAILABLE:** dữ liệu không thể lấy trong ngân sách.
-- **STALE:** dữ liệu cache có tuổi nhất định.
-- **ERROR:** lỗi vượt khả năng fallback.
+- **READY with empty items:** no matching data exists.
+- **UNAVAILABLE:** data could not be retrieved within budget.
+- **STALE:** cached data of a known age.
+- **ERROR:** failure beyond fallback capability.
 
-Không để latency tối ưu bằng cách hy sinh tính đúng đắn của giá, quyền truy cập, thanh toán hoặc tồn kho cam kết.
+Never optimize latency by sacrificing the correctness of pricing, access permissions, payments, or committed inventory.
 
-## 10. Deadline tổng và timeout từng lời gọi
+## 10. Overall deadlines vs. per-call timeouts
 
-**Timeout** giới hạn thời gian đợi một thao tác.  
-**Deadline** giới hạn thời gian của **toàn bộ request/workflow**.
+A **timeout** bounds waiting on a single operation.  
+A **deadline** bounds the duration of the **entire request/workflow**.
 
-Ví dụ BFF có deadline 400 ms:
+Example where BFF has a 400 ms deadline:
 
 ~~~text
 Client budget          400 ms
@@ -372,33 +372,33 @@ Gateway/routing         45 ms
 Remaining at BFF       355 ms
 BFF aggregation         25 ms
 Network/response        30 ms
-Budget cho child calls 300 ms
+Budget for child calls 300 ms
 ~~~
 
-Nếu Inventory được cấu hình timeout 800 ms, nó có thể làm việc lâu hơn thời điểm client còn chờ. Điều đó làm tăng lượng work vô ích trong lúc quá tải.
+If Inventory is configured with an 800 ms timeout, it can keep working well past the point where the client is still waiting. That drives up wasted work during overload.
 
-Các quy tắc:
+Rules:
 
-1. Tổng deadline xác định ở ingress theo SLO.
-2. Truyền ngân sách còn lại qua các tầng hoặc dùng deadline propagation được framework hỗ trợ.
-3. Child timeout không được lớn hơn thời gian còn lại của parent.
-4. Tách connect timeout, response timeout và queue acquisition timeout.
-5. Retry dùng chung budget, không reset deadline cho mỗi attempt.
-6. Optional call cần cutoff trước required path.
-7. Parent timeout nên hủy/cancel operation ở nơi client/transport hỗ trợ.
-8. Không giả định cancellation chắc chắn dừng công việc ở server từ xa.
+1. Set the overall deadline at ingress based on the SLO.
+2. Propagate remaining budget across layers or use framework-supported deadline propagation.
+3. A child timeout must never exceed the parent's remaining time.
+4. Separate connect timeout, response timeout, and queue acquisition timeout.
+5. Retries share the same budget; never reset the deadline on each attempt.
+6. Optional calls should cut off earlier than the required path.
+7. Parent timeout should cancel underlying operations where client/transport supports it.
+8. Never assume cancellation immediately halts work on a remote server.
 
-### 10.1. Parallel không có nghĩa chia ngân sách đều
+### 10.1. Parallel does not mean splitting the budget equally
 
-Nếu ba child song song đều phải hoàn thành trong 300 ms, không cần máy móc cho mỗi child 100 ms. Vì thời gian của chúng overlap, có thể đặt giới hạn hợp lý theo SLO từng dependency nhưng vẫn nằm trong deadline chung.
+If three parallel children must finish within 300 ms, you do not have to mechanically give each 100 ms. Because their execution overlaps, you can set reasonable caps per dependency's SLO while staying within the shared deadline.
 
-Ngược lại, nếu có chuỗi **Catalog → Pricing → Inventory**, cần giữ ngân sách cho từng bước tiếp theo. Nếu Catalog chiếm hết 300 ms, bước sau khó có cơ hội thành công.
+Conversely, for a sequential chain **Catalog → Pricing → Inventory**, reserve budget for downstream steps. If Catalog consumes the whole 300 ms, later steps have little chance of succeeding.
 
-## 11. Absolute deadline, monotonic clock và clock skew
+## 11. Absolute deadlines, monotonic clocks, and clock skew
 
-Trong process Java, đo **thời gian đã trôi** bằng clock đơn điệu như **System.nanoTime()**. Không dùng đồng hồ hệ thống có thể bị điều chỉnh để đo khoảng chờ ngắn.
+Within a Java process, measure **elapsed time** with a monotonic clock such as `System.nanoTime()`. Never use wall-clock system time—which can jump due to adjustments—for short wait intervals.
 
-Ví dụ lớp quản lý deadline:
+Example deadline tracking class:
 
 ~~~java
 import java.time.Duration;
@@ -428,36 +428,36 @@ public final class RequestBudget {
 }
 ~~~
 
-Đoạn code minh họa cho deadline ngắn trong **cùng một process**. Sản phẩm thật cần giới hạn giá trị đầu vào và xét overflow nếu cho duration cực lớn.
+This snippet illustrates short deadlines within **the same process**. Production systems need input bounds and overflow handling for very large durations.
 
-**Không truyền trực tiếp System.nanoTime() giữa microservices**, vì đồng hồ monotonic mỗi process không có chung mốc gốc. Giao thức RPC có thể truyền thời lượng còn lại hoặc mốc deadline đã được thiết kế có xử lý clock skew.
+**Never pass `System.nanoTime()` directly across microservices**, because monotonic clocks on separate processes do not share a common origin. RPC protocols can transmit remaining duration or a deadline designed to account for clock skew.
 
-Nếu client gửi deadline tùy ý, server vẫn phải **cap theo giới hạn nội bộ**; không để client quyết định giữ worker vô hạn.
+Even if a client sends an arbitrary deadline, the server must still **cap it against internal limits**; never let clients tie up workers indefinitely.
 
-## 12. Cancellation và work tiếp tục sau timeout
+## 12. Cancellation and orphan work continuing after timeout
 
-Một HTTP client timeout không chứng minh server bên kia đã dừng công việc:
+An HTTP client timeout does not prove the remote server stopped working:
 
-- Request có thể đã được nhận và đang truy vấn database.
-- Cancellation signal có thể không lan qua framework.
-- Một task đã vào queue vẫn có thể chạy sau khi caller bỏ đi.
-- Remote operation có side effect có thể đã commit.
-- Retry mới có thể đến trước khi attempt cũ kết thúc.
+- The request may already be received and executing a database query.
+- Cancellation signals may not propagate across frameworks.
+- An already-queued task can still execute after the caller leaves.
+- A remote operation with side effects may have already committed.
+- A new retry may arrive before the old attempt finishes.
 
-Để hạn chế công việc vô ích:
+To minimize wasted work:
 
-- Dùng timeout đúng tại HTTP/DB client.
-- Truyền cancellation tới task và query nơi hỗ trợ.
-- Kiểm tra request context trước thao tác đắt tiền hoặc side effect.
-- Giới hạn in-flight và queue.
-- Đo số task tiếp tục sau parent cancellation.
-- Với side effect, dùng idempotency và trạng thái nghiệp vụ để xử lý kết quả không chắc chắn.
+- Set proper timeouts on HTTP/DB clients.
+- Propagate cancellation to tasks and queries where supported.
+- Check request context before expensive operations or side effects.
+- Bound in-flight counts and queues.
+- Measure tasks continuing after parent cancellation.
+- For side effects, use idempotency and business state to resolve uncertain outcomes.
 
-Đặc biệt với payment: **timeout không đồng nghĩa chưa thanh toán**. Truy vấn transaction status trước khi retry.
+Especially for payments: **a timeout does not mean unpaid**. Query transaction status before retrying.
 
-## 13. Ví dụ Spring WebFlux: song song với fallback có kiểm soát
+## 13. Spring WebFlux example: parallel calls with controlled fallback
 
-Một Product Page BFF có thể gọi nhiều dependency qua reactive WebClient:
+A Product Page BFF can call multiple dependencies via reactive `WebClient`:
 
 ~~~java
 import java.time.Duration;
@@ -510,34 +510,34 @@ public class ProductPageService {
 }
 ~~~
 
-Những kiểu **CatalogClient, PricingClient, InventoryClient, ReviewsClient, ProductInfo, PriceQuote, StockStatus, ReviewSummary, ProductPage** là abstractions minh họa của ứng dụng, không phải lớp tích hợp sẵn.
+`CatalogClient`, `PricingClient`, `InventoryClient`, `ReviewsClient`, `ProductInfo`, `PriceQuote`, `StockStatus`, `ReviewSummary`, and `ProductPage` are illustrative application abstractions, not built-in classes.
 
-Trong ví dụ:
+In the example:
 
-- Catalog, Pricing và Inventory được coi là **required**.
-- Reviews là optional; khi lỗi hoặc timeout có thể trả trạng thái unavailable.
-- Mono.zip chờ các Mono thành phần hoàn thành và kết hợp kết quả.
-- Overall timeout giúp giới hạn thời gian chờ tổng.
-- Các lời gọi có thể chạy đồng thời nếu adapter client thật sự bất đồng bộ.
+- Catalog, Pricing, and Inventory are treated as **required**.
+- Reviews is optional; on error or timeout it returns an unavailable state.
+- `Mono.zip` waits for component `Mono`s to finish and combines the results.
+- The overall timeout caps total waiting time.
+- Calls run concurrently if the client adapters are genuinely asynchronous.
 
-Điều cần bổ sung cho production:
+Additions needed for production:
 
-1. Propagate parent deadline; không reset 350 ms sau khi request đã mất thời gian ở Gateway.
-2. Đặt connect/read/response timeout trong HTTP client, body size và connection pool.
-3. Bounded concurrency và rate limit; reactive không làm dependency có capacity vô hạn.
-4. Error mapping cho required dependency; không trả 200 với giá giả.
-5. Instrument tracing và metrics theo child span.
-6. Thử cancellation: hủy subscription không đảm bảo backend ngừng xử lý.
-7. Không đặt tác vụ blocking JDBC hoặc synchronous network I/O trên event-loop.
-8. Cân nhắc fallback rất cụ thể; onErrorReturn sẽ che mọi loại lỗi của Reviews trong ví dụ, còn production có thể cần phân biệt timeout/permission/contract error.
+1. Propagate the parent deadline; do not reset 350 ms after time already spent at the Gateway.
+2. Configure connect/read/response timeouts, max body size, and connection pools in the HTTP client.
+3. Bound concurrency and rate limit; being reactive does not give dependencies infinite capacity.
+4. Map errors properly for required dependencies; never return HTTP 200 with fake prices.
+5. Instrument tracing and metrics per child span.
+6. Test cancellation: canceling a subscription does not guarantee the backend stops processing.
+7. Never run blocking JDBC or synchronous network I/O on the event loop.
+8. Narrow fallback conditions; `onErrorReturn` swallows every error type in this example, whereas production may need to distinguish timeouts from permission or contract errors.
 
-Các timeout cố định chỉ để dễ học, không phải SLO khuyến nghị mặc định.
+Fixed timeouts here are for learning clarity, not default recommended SLOs.
 
-## 14. Blocking I/O, thread pool và bounded queue
+## 14. Blocking I/O, thread pools, and bounded queues
 
-Với mô hình blocking I/O, phát sinh fan-out bằng quá nhiều thread hoặc unbounded executor có thể tạo tài nguyên không kiểm soát.
+With blocking I/O, spawning fan-out calls across too many threads or an unbounded executor can exhaust resources uncontrollably.
 
-Một ví dụ executor có giới hạn:
+An example bounded executor:
 
 ~~~java
 import java.util.concurrent.ArrayBlockingQueue;
@@ -556,29 +556,29 @@ public final class InventoryExecution {
 }
 ~~~
 
-Con số **12 worker và queue 100** là minh họa, phải chọn bằng load test và capacity của Inventory.
+The numbers **12 workers and queue size 100** are illustrative and must be tuned via load testing and Inventory capacity.
 
-Khi queue đầy, **RejectedExecutionException** cần được chuyển thành phản hồi overload/fallback phù hợp. Executor là tài nguyên dùng chung và có lifecycle, **không tạo trong mỗi HTTP request**.
+When the queue is full, `RejectedExecutionException` should be translated into an overload response or appropriate fallback. Executors are shared lifecycle-managed resources—**never create one per HTTP request**.
 
-Nếu Pricing, Reviews và Inventory cùng dùng một pool, Reviews chậm có thể chiếm hết worker và ngăn Pricing chạy. Nên cân nhắc **bulkhead theo dependency hoặc mức ưu tiên**, kết hợp connection pool riêng khi cần.
+If Pricing, Reviews, and Inventory share one pool, slow Reviews calls can consume all workers and starve Pricing. Consider **bulkheads by dependency or priority**, combined with separate connection pools when necessary.
 
-### 14.1. Virtual threads không loại bỏ tải xuống
+### 14.1. Virtual threads do not eliminate downstream load
 
-Java 21 hỗ trợ virtual threads, giúp giảm chi phí nhiều tác vụ blocking chờ I/O trong các điều kiện phù hợp. Nhưng:
+Java 21 virtual threads reduce the cost of many I/O-waiting blocking tasks under suitable conditions. However:
 
-- DB connection pool vẫn hữu hạn.
-- Downstream chỉ xử lý được một lượng QPS nhất định.
-- Socket, memory và rate limit vẫn có giới hạn.
-- Một request tạo 100 child calls vẫn nhân tải.
-- Cần semaphore, rate limiter, queue cap hoặc bulkhead dù thread rẻ.
+- DB connection pools remain finite.
+- Downstreams can still handle only a bounded QPS.
+- Sockets, memory, and rate limits remain constrained.
+- One request spawning 100 child calls still multiplies load.
+- Semaphores, rate limiters, queue caps, or bulkheads are still needed even when threads are cheap.
 
-Virtual threads hỗ trợ **mô hình lập trình**, không giải quyết tự động fan-out amplification.
+Virtual threads improve the **programming model**, not fan-out amplification automatically.
 
-## 15. Bulkhead: chặn dependency chậm lan sang dependency khác
+## 15. Bulkheads: isolating slow dependencies from healthy ones
 
-**Bulkhead** chia hạn mức tài nguyên để một phần suy giảm không chiếm hết năng lực chung.
+A **bulkhead** partitions resource quotas so degradation in one dependency cannot consume all shared capacity.
 
-Ví dụ giả định:
+Hypothetical limits:
 
 ~~~text
 Inventory:        max 30 in-flight calls
@@ -587,15 +587,15 @@ Reviews:          max 10 in-flight calls
 Recommendations:  max  8 in-flight calls
 ~~~
 
-Cần xác định:
+Specify:
 
-- Max concurrent calls theo mỗi instance.
+- Max concurrent calls per instance.
 - Max wait/queue length.
-- Rejection semantics (fast fail, fallback, 503, hoặc 429 theo contract).
-- Metrics permits in use, queue wait, rejection, latency.
-- Số replica caller; 30 permits mỗi replica trên 10 replica có thể thành 300 calls tới backend.
+- Rejection semantics (fail fast, fallback, 503, or 429 per contract).
+- Metrics for permits in use, queue wait, rejections, and latency.
+- Caller replica count; 30 permits per replica across 10 replicas equals up to 300 calls to the backend.
 
-Một semaphore minh họa:
+An illustrative semaphore:
 
 ~~~java
 import java.time.Duration;
@@ -627,113 +627,113 @@ public final class BoundedInventoryClient {
 }
 ~~~
 
-InventoryClient, StockStatus và InventoryOverloadedException là kiểu miền minh họa. Phải cấu hình timeout trên delegate.fetchStock, vì nếu một call bị treo vô hạn thì permit vẫn bị giữ.
+`InventoryClient`, `StockStatus`, and `InventoryOverloadedException` are illustrative domain types. Configure a timeout on `delegate.fetchStock`, because if a call hangs forever, the permit remains held.
 
-Với async APIs, release permit khi operation kết thúc hoặc cancellation được xử lý đúng, **không release ngay sau khi khởi tạo future**.
+With async APIs, release the permit when the operation completes or cancels properly—**never release immediately after creating the future**.
 
-## 16. Admission control và load shedding
+## 16. Admission control and load shedding
 
-Một service gần bão hòa thường nên **từ chối một phần công việc** hơn là nhận tất cả rồi làm mọi request timeout.
+A service nearing saturation is usually better off **rejecting part of the work** than accepting everything and timing out every request.
 
-Những lựa chọn:
+Options:
 
-- Limit concurrency khi in-flight vượt ngưỡng.
-- Queue nhỏ và có giới hạn.
-- Rate limit theo client/tenant.
-- Giảm các nhánh optional như Recommendations.
-- Tạm ngừng job báo cáo nặng trong lúc checkout quá tải.
-- Ưu tiên tài nguyên cho hành động nghiệp vụ thiết yếu.
-- Trả HTTP 429 hoặc 503 theo ý nghĩa lỗi và contract API.
+- Cap concurrency when in-flight requests cross a threshold.
+- Keep queues small and bounded.
+- Rate-limit per client/tenant.
+- Shed optional branches such as Recommendations.
+- Pause heavy reporting jobs while checkout is overloaded.
+- Prioritize resources for critical business actions.
+- Return HTTP 429 or 503 according to error semantics and API contract.
 
-Không dùng “shed load” để bỏ kiểm tra bảo mật hoặc bỏ qua logic giao dịch bắt buộc. Nếu quá tải ở Pricing, trả lỗi rõ còn tốt hơn trả giá 0 để đủ 200.
+Never use "load shedding" to skip security checks or mandatory transaction logic. If Pricing is overloaded, returning a clear error is far better than returning price `0` just to send HTTP 200.
 
-## 17. Retry: giúp lỗi tạm thời nhưng có thể làm tail tệ hơn
+## 17. Retries: helpful for transient faults, dangerous for tails
 
-Retry có lợi với transient failure như một connection reset ngắn. Nhưng nếu dependency chậm vì queue saturation, retry tạo thêm tải và kéo dài queue.
+Retries help with transient failures like a brief connection reset. However, if a dependency is slow due to queue saturation, retries add more load and lengthen queues.
 
-Chính sách retry:
+Retry policy:
 
-1. Chỉ retry operation an toàn theo semantics.
-2. Giới hạn số attempt.
-3. Exponential backoff có jitter.
-4. Có **retry budget** theo tỷ lệ traffic.
-5. Không retry ở tất cả các tầng của cùng logical operation.
-6. Không retry nếu parent deadline không còn đủ.
-7. Với thao tác side effect, phải có idempotency key và trạng thái xác định.
-8. Quan sát tỷ lệ retry, retry success và retry-amplified QPS.
+1. Retry only semantically safe operations.
+2. Cap attempt counts.
+3. Exponential backoff with jitter.
+4. Enforce a **retry budget** as a ratio of traffic.
+5. Do not retry at multiple layers for the same logical operation.
+6. Do not retry when insufficient parent deadline remains.
+7. For operations with side effects, require an idempotency key and deterministic state checks.
+8. Monitor retry rate, retry success rate, and retry-amplified QPS.
 
-Ví dụ còn 180 ms trong request:
+For example, with 180 ms left in a request:
 
-- Attempt đầu đã chờ 130 ms rồi timeout.
-- Còn 50 ms, chưa tính backoff và serialize response.
-- Nếu downstream thường mất 90 ms, retry tiếp ít có ích và làm tăng tải.
+- The first attempt waited 130 ms and timed out.
+- Only 50 ms remain before backoff and response serialization.
+- If downstream normally takes 90 ms, retrying again adds little value and increases load.
 
-**Một retry sau timeout không được coi là “miễn phí”.** Nó ăn vào budget còn lại của caller.
+**A retry after timeout is never "free."** It consumes the caller's remaining budget.
 
-## 18. Hedged request: thêm một attempt dự phòng có kiểm soát
+## 18. Hedged requests: adding a controlled backup attempt
 
-**Hedging** là gửi attempt dự phòng nếu attempt đầu có dấu hiệu straggler, sau đó chọn kết quả hợp lệ hoàn thành sớm.
+**Hedging** sends a backup attempt if the first shows signs of being a straggler, taking whichever valid result completes first.
 
 ~~~text
-t=0   Gửi read tới replica A
-t=90  A chưa trả; gửi read dự phòng tới replica B
-t=110 B trả thành công; chốt kết quả
-t=120 A có thể vẫn xử lý dù caller cố cancel
+t=0   Send read to replica A
+t=90  A has not replied; send backup read to replica B
+t=110 B returns success; accept result
+t=120 A may still process even if caller attempts cancel
 ~~~
 
-Hedging có thể giúp khi latency của các replica có thành phần độc lập. Nhưng chỉ nên áp dụng khi:
+Hedging helps when replica latencies have an independent component. Apply it only when:
 
-- Operation read-only/idempotent hoặc có cơ chế dedup chắc chắn.
-- Có giới hạn số hedge và tỷ lệ request được hedge.
-- Replica dự phòng thuộc failure domain phù hợp; tránh cùng backend bottleneck.
-- Dữ liệu trả về đáp ứng consistency contract.
-- Có deadline và tài nguyên đủ.
-- Có metrics đo hiệu quả p99 **và extra load**.
-- Có cách tắt hedging nhanh khi backend bão hòa.
+- The operation is read-only/idempotent or reliably deduplicated.
+- Both hedge count and share of hedged requests are capped.
+- Backup replicas reside in an appropriate failure domain; avoid hitting the same shared bottleneck.
+- Returned data satisfies the consistency contract.
+- Sufficient deadline and resources exist.
+- Metrics track both p99 benefit **and extra load**.
+- Hedging can be disabled quickly when the backend saturates.
 
-Không hedge payment charge hoặc thao tác ghi state nếu chưa thiết kế idempotency chặt chẽ. Hedging có thể gây **thêm tải chính vào nơi đang bị quá tải**.
+Never hedge payment charges or state writes without strict idempotency design. Hedging can inject **extra load directly into an already overloaded service**.
 
-## 19. Circuit breaker: fail-fast khi dependency suy giảm
+## 19. Circuit breakers: failing fast when a dependency degrades
 
-Circuit breaker thường có trạng thái:
+A circuit breaker typically has three states:
 
-- **CLOSED:** cho phép lời gọi và thu thập số liệu lỗi/chậm.
-- **OPEN:** từ chối nhanh các lời gọi mới.
-- **HALF_OPEN:** thử số lượng call giới hạn để kiểm tra phục hồi.
+- **CLOSED:** allows calls and collects error/slow-call metrics.
+- **OPEN:** rejects new calls immediately.
+- **HALF_OPEN:** lets a limited number of probe calls through to check recovery.
 
-Với Reviews tùy chọn, breaker OPEN cho phép trả nhanh **UNAVAILABLE** thay vì giữ request cha. Với Pricing bắt buộc, breaker OPEN nên trả lỗi có cấu trúc — không phải giá giả.
+For optional Reviews, an OPEN breaker lets the BFF quickly return `UNAVAILABLE` instead of stalling the parent request. For required Pricing, an OPEN breaker should return a structured error—never a fake price.
 
-Circuit breaker không thay thế:
+A circuit breaker does not replace:
 
-- Deadline và timeout.
-- Bulkhead/concurrency limit.
+- Deadlines and timeouts.
+- Bulkheads/concurrency limits.
 - Rate limiting.
-- Cache strategy.
-- Theo dõi overload ở DB/network.
+- Caching strategies.
+- Monitoring DB/network overload.
 - Business fallback semantics.
 
-Chú ý ngưỡng slow-call và failure-call cần đủ mẫu và cửa sổ thống kê hợp lý; nếu chỉ có 2 request mà 1 request lỗi, không nên suy ra service phải bị chặn toàn vùng ngay.
+Ensure slow-call and failure-call thresholds use adequate sample sizes and windows; 1 failure out of 2 requests should not trip a region-wide block immediately.
 
-## 20. Cache để giảm fan-out trên đường nóng
+## 20. Caching to reduce fan-out on the hot path
 
-Có nhiều tầng cache:
+Multiple cache layers exist:
 
-| Tầng | Dữ liệu phù hợp | Cần chú ý |
+| Layer | Suitable data | Watch-outs |
 | --- | --- | --- |
-| Browser/CDN | Static assets, ảnh | TTL, invalidation |
-| BFF/edge | Product summary public | Cache key, cá nhân hóa |
-| Local cache | SKU metadata, policy snapshot | Dữ liệu khác nhau giữa replica |
-| Distributed cache | Danh mục, recommendation | Cache itself có thể quá tải |
-| Read model/materialized view | Trang tổng hợp đã chuẩn bị | Eventual consistency, projection lag |
-| Database buffer/query cache | Read hot data | Lock, IOPS, invalidation |
+| Browser/CDN | Static assets, images | TTL, invalidation |
+| BFF/edge | Public product summaries | Cache key, personalization |
+| Local cache | SKU metadata, policy snapshots | Data divergence across replicas |
+| Distributed cache | Catalogs, recommendations | Cache itself can overload |
+| Read model/materialized view | Pre-built aggregated pages | Eventual consistency, projection lag |
+| DB buffer/query cache | Hot read data | Locks, IOPS, invalidation |
 
-Cache giúp giảm số outbound calls và latency cho **cache hits**. Tuy nhiên nếu cache hit 95%, 5% miss còn lại có thể quyết định p99; phải đo **cache miss penalty** và sự khác biệt giữa cohort.
+Caching reduces outbound calls and latency on **cache hits**. However, with a 95% hit rate, the remaining 5% misses can still determine p99; measure the **cache miss penalty** and differences across cohorts.
 
-### 20.1. Request coalescing và cache stampede
+### 20.1. Request coalescing and cache stampede
 
-Khi một sản phẩm hot hết TTL, hàng trăm request đồng thời có thể đều cache miss và gọi cùng dependency. Đây là **thundering herd/cache stampede**.
+When a hot product's TTL expires, hundreds of concurrent requests can miss simultaneously and call the same dependency. This is a **thundering herd / cache stampede**.
 
-**Request coalescing/single-flight** cho nhiều request cùng key dùng chung một fetch:
+**Request coalescing / single-flight** lets multiple concurrent requests for the same key share a single fetch:
 
 ~~~text
 Request A --\
@@ -741,25 +741,25 @@ Request B ---> Shared fetch BOOK-101 ---> Cache ---> A/B/C
 Request C --/
 ~~~
 
-Cần:
+Requirements:
 
-- Key đủ ngữ cảnh: tenant, currency, locale, customer segment, permission, version.
-- Không gộp dữ liệu người dùng khác nếu kết quả cá nhân hóa.
-- Giới hạn số waiter và thời gian chờ.
-- Xử lý shared fetch thất bại không để map in-flight giữ key mãi.
-- Metric coalesced count và wait duration.
+- Keys with full context: tenant, currency, locale, customer segment, permissions, version.
+- Never coalesce personalized results across different users.
+- Cap waiter count and wait duration.
+- Handle failed shared fetches cleanly so the in-flight map never leaks keys.
+- Track coalesced count and wait duration metrics.
 
-Cache key chỉ là productId khi giá khác theo tenant có thể gây rò rỉ dữ liệu hoặc tính sai tiền.
+Using only `productId` as a cache key when prices differ per tenant can leak data or miscalculate charges.
 
 ### 20.2. Stale-while-revalidate
 
-Có thể trả dữ liệu cũ đã được phép trong khi refresh ở nền với những trường như mô tả hoặc gợi ý. **Không mặc định dùng giá tồn từ cache cũ để charge tiền**, vì giá giao dịch có freshness và chính sách nghiệp vụ riêng.
+You can return permitted stale data while refreshing in the background for fields like descriptions or recommendations. **Do not default to stale cached price/stock to charge money**, because transactional prices have specific freshness and business policies.
 
-Giá trị stale cần có tuổi tối đa, nguồn, version và điều kiện chấp nhận rõ.
+Stale values need a clear maximum age, source, version, and acceptance rules.
 
-## 21. Materialized view: chuyển fan-out khỏi request path
+## 21. Materialized views: moving fan-out off the request path
 
-Một kiến trúc khác là tạo **ProductPageReadModel** từ các sự kiện Catalog, Reviews và Recommendations. Khi client gọi BFF, BFF đọc projection thay vì fan-out đến mọi service.
+Another architectural option is building a **ProductPageReadModel** from Catalog, Reviews, and Recommendations events. When a client calls the BFF, the BFF reads the projection instead of fanning out to every service.
 
 ~~~mermaid
 flowchart LR
@@ -773,26 +773,26 @@ flowchart LR
   BFF --> LIVE[Authoritative price/stock if required]
 ~~~
 
-Lợi ích:
+Benefits:
 
-- Giảm số lời gọi trên critical path.
-- Giảm tail amplification và tải runtime.
-- Dễ cache/read tối ưu cho UX.
-- Có thể phục vụ nhanh ngay khi downstream tạm chậm.
+- Fewer calls on the critical path.
+- Less tail amplification and runtime load.
+- Easy to cache and optimize reads for UX.
+- Keeps serving fast even when downstream services momentarily slow down.
 
-Đánh đổi:
+Trade-offs:
 
 - Eventual consistency.
-- Projection lag và nhu cầu replay/backfill.
-- Outbox/inbox, idempotency, event ordering.
-- Quản lý schema/version và ownership.
-- Phân quyền dữ liệu và cache invalidation.
+- Projection lag and replay/backfill needs.
+- Outbox/inbox, idempotency, and event ordering.
+- Schema/version management and ownership.
+- Data authorization and cache invalidation.
 
-Không biến projection thành nguồn authoritative cho mọi trường nếu nghiệp vụ cần xác nhận mới nhất tại checkout.
+Do not turn a projection into the authoritative source for fields requiring live verification at checkout.
 
-## 22. Batching: giảm N+1 calls
+## 22. Batching: reducing N+1 calls
 
-Nếu trang hiển thị 30 SKU và BFF gọi 30 request đơn tới Inventory, có thể cân nhắc batch endpoint:
+If a page displays 30 SKUs and the BFF sends 30 separate requests to Inventory, consider a batch endpoint:
 
 ~~~http
 POST /api/inventory/batch-lookup HTTP/1.1
@@ -803,40 +803,40 @@ Content-Type: application/json
 }
 ~~~
 
-Một batch có thể giảm connection overhead và pressure do fan-out. Nhưng:
+Batching reduces connection overhead and fan-out pressure. However:
 
-- Giới hạn batch size/body size.
-- Có thể cần partial error per item.
-- Một item chậm không nên làm toàn batch treo không cần thiết.
-- Query với danh sách rất lớn có thể tạo DB plan xấu.
-- Không để một tenant dùng batch vô hạn.
-- Nếu cần ưu tiên, tách batch theo loại công việc.
+- Bound batch size and body size.
+- Per-item partial errors may be required.
+- One slow item should not unnecessarily stall the entire batch.
+- Queries with huge lists can produce bad DB execution plans.
+- Prevent any single tenant from sending unbounded batches.
+- Separate batches by workload type if prioritization is needed.
 
-Mục tiêu không chỉ giảm số HTTP requests mà là giảm **total resource cost** và cải thiện p99 thực tế.
+The goal is not merely fewer HTTP requests, but lower **total resource cost** and better actual p99.
 
-## 23. Lazy loading và conditional fan-out
+## 23. Lazy loading and conditional fan-out
 
-Không phải mọi dữ liệu của trang phải xuất hiện ở response đầu tiên:
+Not all page data needs to arrive in the initial response:
 
-- Reviews nằm dưới phần cuộn có thể tải khi người dùng mở.
-- Recommendations có thể tải sau khi nội dung chính hiển thị.
-- Shipping ETA chỉ được gọi khi có địa chỉ phù hợp.
-- Product metadata có thể đưa vào read model.
-- Các trường giống nhau được request bởi nhiều component có thể gộp và cache.
+- Below-the-fold reviews can load when the user scrolls or opens them.
+- Recommendations can load after primary content renders.
+- Shipping ETA is called only when an address is available.
+- Product metadata can live in a read model.
+- Identical fields requested by multiple components can be merged and cached.
 
-Một số ứng dụng dùng **GraphQL/DataLoader** để batch các field lookup hoặc tránh N+1 queries. Tuy nhiên GraphQL không tự động giải quyết N+1: resolver có thể vẫn gọi nhiều downstream service nếu không có batching/coalescing đúng.
+Some applications use **GraphQL/DataLoader** to batch field lookups and prevent N+1 queries. However, GraphQL does not automatically solve N+1: resolvers can still call downstream services repeatedly without proper batching/coalescing.
 
-Cân bằng:
+Balance:
 
-- Request quan trọng trả nhanh.
-- Contract client vẫn rõ và nhất quán.
-- Không làm UI tạo hàng chục request riêng mà không kiểm soát.
-- Có cancellation khi người dùng rời trang.
-- Dữ liệu có freshness policy.
+- Critical requests return quickly.
+- Client contracts remain clear and consistent.
+- The UI does not spawn dozens of uncontrolled separate requests.
+- Cancellation triggers when the user leaves the page.
+- Data adheres to a defined freshness policy.
 
-## 24. Distributed tracing để tìm đường gây chậm
+## 24. Distributed tracing to locate slow paths
 
-Một trace ví dụ:
+An example trace:
 
 ~~~text
 Product BFF                 0-360 ms
@@ -848,290 +848,290 @@ Product BFF                 0-360 ms
   Response aggregation    290-360 ms
 ~~~
 
-Trace giúp trả lời:
+Tracing helps answer:
 
-- Các child thực sự parallel hay vô tình sequential?
-- Nhánh nào trên critical path?
-- Queue wait/connection acquisition nằm ở đâu?
-- Có retry hoặc hedge nào tạo work dư?
-- Có child request tiếp tục sau parent timeout?
-- Có cùng key được fetch lặp do cache stampede?
-- Một slow request có đi qua nhiều service dùng chung bottleneck?
+- Are children truly parallel or accidentally sequential?
+- Which branch lies on the critical path?
+- Where do queue waits and connection acquisitions occur?
+- Are retries or hedges creating redundant work?
+- Do child requests continue running after parent timeout?
+- Is the same key fetched repeatedly due to a cache stampede?
+- Does a slow request traverse services sharing a bottleneck?
 
-**Không cộng toàn bộ child duration** rồi kết luận đó là wall-clock latency của parent: các khoảng có thể overlap.
+**Never sum all child durations** and claim that as the parent's wall-clock latency: intervals can overlap.
 
-Tracing phải được nối context giữa các service. Sampling có thể bỏ lỡ p99.9; nên giữ slow/error traces khi phù hợp và dùng histogram/metrics để có bức tranh tổng.
+Tracing must propagate context across services. Sampling can miss p99.9; retain slow/error traces where appropriate and pair them with histograms/metrics for the complete picture.
 
-## 25. Instrumentation và metrics cần có
+## 25. Required instrumentation and metrics
 
-| Nhóm | Metric | Mục tiêu |
+| Category | Metric | Purpose |
 | --- | --- | --- |
-| Endpoint | request duration histogram | p50/p95/p99 theo route |
-| Dependency | outbound duration histogram | tìm dependency chậm |
-| Fan-out | child calls per parent | đo amplification |
-| Critical path | latest required completion | tìm straggler quyết định thời gian |
-| Retry | attempts per operation | kiểm soát retry storm |
-| Hedging | extra attempts, winner rate | đánh giá lợi ích và chi phí |
-| Queue | wait, depth, rejected | phát hiện saturation |
-| Connection pool | active/pending, acquire timeout | tách queue/network latency |
-| Cache | hit, miss, stale served, stampede | giải thích tail của miss |
-| Fallback | partial response rate | thấy chất lượng trải nghiệm |
-| Cancellation | aborted work, late completions | đo công việc vô ích |
-| Runtime | CPU, GC, memory, I/O | tìm bottleneck |
-| Business | checkout errors, price mismatch | không hy sinh correctness |
+| Endpoint | Request duration histogram | p50/p95/p99 by route |
+| Dependency | Outbound duration histogram | Identify slow dependencies |
+| Fan-out | Child calls per parent | Measure amplification |
+| Critical path | Latest required completion | Identify stragglers dictating latency |
+| Retry | Attempts per operation | Guard against retry storms |
+| Hedging | Extra attempts, winner rate | Evaluate benefit vs. cost |
+| Queue | Wait, depth, rejected | Detect saturation |
+| Connection pool | Active/pending, acquire timeout | Separate queueing from network latency |
+| Cache | Hit, miss, stale served, stampede | Explain miss-driven tails |
+| Fallback | Partial response rate | Monitor user experience quality |
+| Cancellation | Aborted work, late completions | Quantify wasted work |
+| Runtime | CPU, GC, memory, I/O | Pinpoint bottlenecks |
+| Business | Checkout errors, price mismatches | Avoid sacrificing correctness |
 
-### 25.1. Percentile không được lấy trung bình giữa replica
+### 25.1. Never average percentiles across replicas
 
-Nếu pod A có p99 100 ms với 100 request, pod B p99 200 ms với 1.000 request, pod C p99 500 ms với 10.000 request, không lấy trung bình ba số p99 để kết luận p99 cluster.
+If Pod A has p99 = 100 ms over 100 requests, Pod B has p99 = 200 ms over 1,000 requests, and Pod C has p99 = 500 ms over 10,000 requests, do not average those three p99 numbers to get cluster p99.
 
-Nên tổng hợp phân phối bằng **histogram bucket tương thích, raw observations hoặc sketch hỗ trợ merge**. Xem kích thước mẫu và cùng cửa sổ thời gian.
+Aggregate distributions using **compatible histogram buckets, raw observations, or mergeable sketches**. Check sample counts and ensure identical time windows.
 
-### 25.2. p99.9 cần đủ mẫu
+### 25.2. p99.9 requires enough samples
 
-Với 1.000 request, về trung bình chỉ một request nằm trong 0,1% đuôi chậm. Vì vậy p99.9 ước lượng rất nhiễu nếu lưu lượng nhỏ.
+With 1,000 requests, on average only one request falls in the slowest 0.1% tail. Thus p99.9 estimates are very noisy at low volume.
 
-Hãy kiểm tra:
+Check:
 
-- Tổng số request.
-- Timeout/error đã được tính thế nào.
+- Total request count.
+- How timeouts and errors are recorded.
 - Histogram bucket resolution.
-- Region/tenant/version/cohort.
-- Cache hit versus miss.
-- Response size và traffic burst.
-- Vùng thời gian đánh giá.
+- Region/tenant/version/cohort breakdown.
+- Cache hits vs. misses.
+- Response size and traffic bursts.
+- Evaluation time window.
 
-Không chỉ báo p99 cho request thành công và lờ đi số request timeout; điều đó làm dashboard “xanh” giả.
+Never report p99 solely for successful requests while dropping timeouts; that produces falsely "green" dashboards.
 
-### 25.3. Tránh high-cardinality metric labels
+### 25.3. Avoid high-cardinality metric labels
 
-Không đưa raw URL chứa orderId, userId, traceId, email hoặc một label cho mỗi request vào Prometheus metric. Dùng route template và dependency operation; traceId thuộc hệ tracing với kiểm soát dữ liệu nhạy cảm.
+Never place raw URLs containing `orderId`, `userId`, `traceId`, `email`, or per-request IDs into Prometheus labels. Use route templates and dependency operations; `traceId` belongs in tracing systems with sensitive-data controls.
 
-## 26. SLO và error budget cho endpoint tổng hợp
+## 26. SLOs and error budgets for aggregated endpoints
 
-Một SLO minh họa:
+An illustrative SLO:
 
-> 99% request GET /product-page/{id} phải trả dữ liệu thiết yếu trong 400 ms, đo tại ingress server theo cửa sổ 28 ngày cho thị trường mục tiêu.
+> 99% of `GET /product-page/{id}` requests must return essential data within 400 ms, measured at the ingress server over a 28-day window for target markets.
 
-Cần định nghĩa:
+Clarify:
 
-- Tính cả lỗi 5xx/timeout hay chỉ latency thành công?
-- Partial response thiếu Reviews có được xem là success?
-- Thiếu Pricing hoặc Inventory có được xem là success?
-- Dữ liệu stale được phép bao lâu?
-- Phạm vi region/tenant/client?
-- Cửa sổ và phương pháp histogram?
+- Are 5xx/timeouts counted, or only latency of successes?
+- Is a partial response missing Reviews considered a success?
+- Is missing Pricing or Inventory considered a success?
+- How long may data be stale?
+- Which regions/tenants/clients are in scope?
+- Which window and histogram method apply?
 
-**Latency SLO không thay correctness SLO.** Trả 200 trong 100 ms với giá 0 do Pricing timeout là kết quả sai dù p99 trông đẹp.
+**A latency SLO does not replace a correctness SLO.** Returning HTTP 200 in 100 ms with price `0` because Pricing timed out is wrong even if p99 looks good.
 
-Khi BFF có 20 nhánh required, mỗi nhánh “p99 < 400 ms” không đủ chứng minh BFF p99 < 400 ms. SLO dependency cần dựa trên call graph, xác suất tail và mức overlap.
+When a BFF has 20 required branches, "each branch has p99 < 400 ms" does not prove the BFF achieves p99 < 400 ms. Dependency SLOs must derive from the call graph, tail probabilities, and overlap.
 
-Các đòn bẩy kiến trúc:
+Architectural levers:
 
-- Giảm số child required.
-- Cache các dữ liệu có freshness phù hợp.
+- Reduce required child calls.
+- Cache data with suitable freshness.
 - Batch lookups.
-- Dùng read model.
-- Giảm queue wait và tăng headroom.
-- Deadline/fail-fast khi không thể hoàn thành.
-- Fallback chỉ khi domain cho phép.
+- Use read models.
+- Reduce queue waits and maintain headroom.
+- Enforce deadlines and fail fast when uncompletable.
+- Fall back only where the domain permits.
 
-## 27. Kiểm thử có kiểm soát: một nhánh chậm
+## 27. Controlled testing: injecting a slow branch
 
-Một bài load test nên bắt đầu bằng baseline:
+A load test should start with a baseline:
 
-1. Đo BFF p50/p95/p99, throughput và error rate.
-2. Đo dependency histograms, queue wait và connection pool.
-3. Đếm child attempts per external request.
-4. Tách cache hit/miss.
-5. Lưu traces của request chậm.
+1. Measure BFF p50/p95/p99, throughput, and error rate.
+2. Measure dependency histograms, queue waits, and connection pools.
+3. Count child attempts per external request.
+4. Separate cache hits from misses.
+5. Capture traces of slow requests.
 
-Sau đó inject lỗi trong môi trường cô lập:
+Then inject faults in an isolated environment:
 
-- Inventory 1% request chậm thêm 700 ms.
-- Reviews 5% request timeout.
-- Catalog shared cache bị miss đồng thời.
-- Database connection pool saturation.
-- Network jitter trong một zone.
-- Worker queue chạm giới hạn.
-- Client cancel trước response.
-- Retry/hedging được bật ở các mức khác nhau.
+- Slow down 1% of Inventory requests by 700 ms.
+- Time out 5% of Reviews requests.
+- Trigger simultaneous misses on the Catalog shared cache.
+- Saturate the database connection pool.
+- Introduce network jitter in one zone.
+- Hit worker queue limits.
+- Have clients cancel before receiving responses.
+- Toggle retries and hedging at various levels.
 
-Kiểm tra:
+Verify:
 
-- p99 BFF đổi ra sao.
-- Tải downstream tăng bao nhiêu.
-- Partial response có đúng contract?
-- Required data có bị trả giả hoặc stale sai?
-- Request mồ côi có tiếp tục chạy?
-- Hệ thống phục hồi bao lâu sau burst?
+- How BFF p99 responds.
+- How much downstream load increases.
+- Whether partial responses match the contract.
+- Whether required data returns fake or disallowed stale values.
+- Whether orphaned requests keep running.
+- How quickly the system recovers after bursts.
 
-Không chạy fault injection làm thanh toán, gửi email hoặc ghi dữ liệu thật bị lặp trên môi trường production thiếu kiểm soát.
+Never run fault injections that trigger duplicate payments, emails, or real data writes in an uncontrolled production environment.
 
-## 28. Ví dụ tối ưu Product Page từ wait-all sang thiết kế có deadline
+## 28. Example: optimizing Product Page from wait-all to deadline-driven design
 
-Baseline giả định:
+Hypothetical baseline:
 
 ~~~text
-Traffic                     1.000 page requests/s
+Traffic                     1,000 page requests/s
 Fan-out                     20 child calls/request
 BFF p50                     110 ms
 BFF p95                     650 ms
-BFF p99                   1.200 ms
+BFF p99                   1,200 ms
 Reviews p99                 700 ms
 Inventory p99               400 ms
-Downstream calls/s       20.000
+Downstream calls/s       20,000
 ~~~
 
-### Bước 1 — Xác định critical path
+### Step 1 — Identify the critical path
 
-Tracing cho thấy Reviews optional nhưng BFF đang đợi kết quả như required. Cần sửa contract để BFF có thể trả trang khi Reviews chưa sẵn sàng.
+Tracing shows Reviews is optional, yet the BFF waits for it as if required. Update the contract so the BFF can return the page before Reviews is ready.
 
-### Bước 2 — Giảm fan-out
+### Step 2 — Reduce fan-out
 
-Mười SKU inventory lookup được gộp thành một batch. Catalog metadata được cache đúng key. Recommendations dùng read model hoặc cache khi phù hợp. Giảm công việc trên đường nóng thay vì chỉ tăng timeout.
+Ten SKU inventory lookups are merged into a single batch. Catalog metadata is cached with proper keys. Recommendations use a read model or cache where suitable. Reduce work on the hot path instead of merely raising timeouts.
 
-### Bước 3 — Áp deadline
+### Step 3 — Enforce deadlines
 
-BFF nhận 400 ms budget tại ingress và truyền remaining time cho các lời gọi. Reviews có cutoff 100 ms, toàn request không chờ quá deadline đã định nghĩa.
+The BFF receives a 400 ms budget at ingress and propagates remaining time to child calls. Reviews gets a 100 ms cutoff, and the whole request never waits past the defined deadline.
 
-### Bước 4 — Cô lập tài nguyên
+### Step 4 — Isolate resources
 
-Inventory, Pricing và Reviews có bulkhead riêng; queue bounded. Nếu Reviews quá tải, trả unavailable cho phần optional, không chiếm hết thread/connection của Pricing.
+Inventory, Pricing, and Reviews use dedicated bulkheads and bounded queues. If Reviews overloads, return `unavailable` for the optional section without starving Pricing threads or connections.
 
-### Bước 5 — Kiểm tra retries
+### Step 5 — Constrain retries
 
-Không retry vô điều kiện khi queue đã saturation. Retry attempts bounded, có jitter và nằm trong remaining deadline.
+Do not retry unconditionally when queues are saturated. Keep retry attempts bounded, jittered, and within the remaining deadline.
 
-### Bước 6 — Đo lại và canary
+### Step 6 — Re-measure and canary
 
-Một kết quả giả định sau tối ưu:
+Hypothetical post-optimization result:
 
 ~~~text
 BFF p50                      95 ms
 BFF p95                     240 ms
 BFF p99                     380 ms
-Downstream calls/s        8.000
+Downstream calls/s        8,000
 Reviews unavailable rate      2%
 Pricing correctness errors    0
 ~~~
 
-Con số minh họa không phải benchmark thực tế. Cần kiểm tra các trường hợp peak traffic, cache miss, region failover, rollout phiên bản và business invariants trước khi chốt thiết kế.
+Illustrative numbers are not real benchmarks. Validate peak traffic, cache misses, region failovers, version rollouts, and business invariants before finalizing the design.
 
-## 29. Những sai lầm thường gặp
+## 29. Common mistakes
 
-1. Chỉ theo dõi average latency, không đo p95/p99.
-2. Đặt p99 SLO cho child rồi mặc định parent đạt cùng p99.
-3. Cộng p99 mọi child như thể chúng tuần tự.
-4. Đợi tất cả nhánh dù Reviews/Recommendations tùy chọn.
-5. Đặt timeout child dài hơn remaining parent deadline.
-6. Không propagate deadline qua các tầng.
-7. Retry mọi timeout trong khi backend đã queue saturation.
-8. Hedging mọi request, nhân đôi tải.
-9. Dùng queue vô hạn để “không mất request”, khiến tail và memory tăng.
-10. Dùng chung thread pool cho dependency quan trọng và không quan trọng.
-11. Tưởng virtual threads làm backend có capacity vô hạn.
-12. Gọi hàng chục API cho từng SKU mà không batching.
-13. Không cache/coalescing hot keys và gặp cache stampede.
-14. Cache key thiếu tenant, currency, user segment hoặc quyền truy cập.
-15. Fallback giá 0 khi Pricing chậm.
-16. Dùng dữ liệu tồn kho stale để cam kết giao hàng khi nghiệp vụ không cho phép.
-17. Chỉ tối ưu service không nằm trên critical path.
-18. Không đo queue wait và connection acquisition.
-19. Bỏ qua correlated failures giữa các dependency.
-20. Timeout ở caller nhưng server vẫn xử lý, tạo work amplification.
-21. Không instrument retry/hedge/cancellation.
-22. Lấy trung bình p99 giữa các pod.
-23. Loại request timeout khỏi latency metric và cho rằng p99 tốt.
-24. Test với chỉ một hot SKU đã cache nên không phản ánh production.
-25. Không kiểm thử cache miss spike và overload.
-26. Mở partial response nhưng không cho client biết phần nào unavailable.
-27. Không phân biệt success về HTTP với correctness về nghiệp vụ.
-28. Không đặt owner cho fallback, SLO và runbook.
-29. Bật tính năng mới làm tăng fan-out mà không đo downstream capacity.
-30. Không giới hạn số lời gọi con do input của client kiểm soát.
+1. Monitoring only average latency and ignoring p95/p99.
+2. Setting child p99 SLOs and assuming the parent gets the same p99.
+3. Summing every child's p99 as if all calls were sequential.
+4. Waiting on all branches even when Reviews/Recommendations are optional.
+5. Setting child timeouts longer than the parent's remaining deadline.
+6. Failing to propagate deadlines across layers.
+7. Retrying every timeout when the backend already has saturated queues.
+8. Hedging every request, doubling load.
+9. Using unbounded queues to "never drop requests," inflating tails and memory.
+10. Sharing one thread pool across critical and non-critical dependencies.
+11. Assuming virtual threads give the backend infinite capacity.
+12. Calling dozens of single-SKU APIs without batching.
+13. Leaving hot keys uncached/uncoalesced and suffering cache stampedes.
+14. Omitting tenant, currency, user segment, or access scope from cache keys.
+15. Falling back to price `0` when Pricing is slow.
+16. Using stale stock data to commit fulfillment when business rules forbid it.
+17. Optimizing services that are not on the critical path.
+18. Ignoring queue waits and connection acquisition time.
+19. Overlooking correlated failures across dependencies.
+20. Timing out on the caller while the server keeps working, amplifying load.
+21. Not instrumenting retries, hedges, and cancellations.
+22. Averaging p99 across Pods.
+23. Dropping timed-out requests from latency metrics and claiming p99 looks good.
+24. Testing against a single cached hot SKU that fails to reflect production.
+25. Skipping tests for cache miss spikes and overload.
+26. Returning partial responses without informing the client which sections are unavailable.
+27. Conflating HTTP success with business correctness.
+28. Leaving fallbacks, SLOs, and runbooks without owners.
+29. Enabling new features that increase fan-out without measuring downstream capacity.
+30. Failing to bound child calls driven by client-controlled input.
 
-## 30. Checklist thiết kế endpoint fan-out
+## 30. Fan-out endpoint design checklist
 
-### Kiến trúc
+### Architecture
 
-- [ ] Đã vẽ call graph và critical path.
-- [ ] Có giới hạn child calls per parent request.
-- [ ] Phân loại required/optional theo nghiệp vụ.
-- [ ] Có partial response contract và fallback semantics rõ.
-- [ ] Có batching/caching/coalescing khi phù hợp.
-- [ ] Dữ liệu tiền, tồn kho và quyền truy cập không bị fallback sai.
+- [ ] Call graph and critical path mapped.
+- [ ] Child calls per parent request capped.
+- [ ] Dependencies classified as required vs. optional by business rules.
+- [ ] Explicit partial response contract and fallback semantics defined.
+- [ ] Batching, caching, and coalescing applied where appropriate.
+- [ ] Financial, inventory, and authorization data protected from unsafe fallbacks.
 
-### Deadline, concurrency và bảo vệ overload
+### Deadlines, concurrency, and overload protection
 
-- [ ] Có overall request deadline.
-- [ ] Child timeout không vượt remaining budget.
-- [ ] Có connect/response/queue timeout.
-- [ ] Executor, connection pool và queue đều bounded.
-- [ ] Có bulkhead cho dependency dễ gây cascading failure.
-- [ ] Retry bounded và không lặp nhiều tầng.
-- [ ] Hedging chỉ ở operation phù hợp và có guardrails.
-- [ ] Cancellation được propagate khi có thể.
-- [ ] Có load shedding và fail-fast khi thật sự bão hòa.
+- [ ] Overall request deadline enforced.
+- [ ] Child timeouts never exceed remaining budget.
+- [ ] Connect, response, and queue timeouts configured separately.
+- [ ] Executors, connection pools, and queues bounded.
+- [ ] Bulkheads isolate dependencies prone to cascading failures.
+- [ ] Retries bounded and not stacked across multiple layers.
+- [ ] Hedging restricted to eligible operations with guardrails.
+- [ ] Cancellation propagated wherever supported.
+- [ ] Load shedding and fail-fast active under genuine saturation.
 
-### Quan sát và kiểm thử
+### Observability and testing
 
-- [ ] Có histogram p50/p95/p99/p99.9 ở nơi volume đủ.
-- [ ] Có outbound latency và queue metrics theo dependency.
-- [ ] Có distributed tracing cho slow/error requests.
-- [ ] Có metric child attempts, retries, hedges và fallback.
-- [ ] Đo riêng cache hit/miss.
-- [ ] Không lấy trung bình percentile giữa replica.
-- [ ] Đã test straggler, correlated failure, stampede và overload.
-- [ ] Có business guardrails và không “làm đẹp” p99 bằng cách bỏ request lỗi.
+- [ ] Histograms track p50/p95/p99/p99.9 where volume supports them.
+- [ ] Outbound latency and queue metrics instrumented per dependency.
+- [ ] Distributed tracing captures slow and error requests.
+- [ ] Metrics track child attempts, retries, hedges, and fallbacks.
+- [ ] Cache hits and misses measured separately.
+- [ ] Percentiles never averaged across replicas.
+- [ ] Stragglers, correlated failures, stampedes, and overload tested.
+- [ ] Business guardrails verified, never inflating p99 by dropping errors.
 
-## 31. Câu hỏi tự kiểm tra
+## 31. Self-check questions
 
-**1. Vì sao mỗi dependency chỉ chậm 1% nhưng parent có 20 call có thể chậm 18%?**  
-Nếu các call độc lập và tất cả required, xác suất ít nhất một call chậm là **1−0,99^20 ≈ 18,2%**.
+**1. Why can 20 calls each slow 1% of the time slow down 18% of parent requests?**  
+If calls are independent and all required, the probability of at least one slow call is **$1 - 0.99^{20} \approx 18.2\%$**.
 
-**2. Ba lời gọi song song đều mất 100 ms thì parent phải đợi 300 ms không?**  
-Không. Nếu thực sự song song và phải đợi cả ba, phần chờ khoảng 100 ms, cộng overhead.
+**2. If three parallel calls each take 100 ms, must the parent wait 300 ms?**  
+No. If truly parallel and all three are awaited, waiting time is roughly 100 ms plus overhead.
 
-**3. Tại sao không được lấy max(child p99) làm parent p99?**  
-Vì maximum của nhiều biến ngẫu nhiên có phân phối khác phân phối từng child; tail amplification phụ thuộc n và correlation.
+**3. Why can't you use `max(child p99)` as the parent p99?**  
+Because the maximum of multiple random variables has a different distribution than any individual child; tail amplification depends on $n$ and correlation.
 
-**4. Khi nào giả định độc lập không phù hợp?**  
-Khi nhiều child dùng chung backend, network, node, zone hoặc cùng gặp overload.
+**4. When does the independence assumption break down?**  
+When multiple children share a backend, network, node, zone, or suffer simultaneous overload.
 
-**5. Parent chỉ còn 100 ms nhưng child timeout 1.000 ms có vấn đề gì?**  
-Child có thể giữ tài nguyên lâu sau khi parent hết hạn, làm tăng work vô ích.
+**5. What is wrong with a 1,000 ms child timeout when the parent has 100 ms remaining?**  
+The child can tie up resources long after the parent expires, generating wasted work.
 
-**6. Timeout một Payment call có nghĩa payment chưa charge?**  
-Không. Cần idempotency và tra cứu trạng thái trước khi retry.
+**6. Does a Payment call timeout mean the payment was not charged?**  
+No. Use idempotency and query transaction status before retrying.
 
-**7. Vì sao Reviews có thể fallback nhưng Pricing không nên trả 0?**  
-Reviews thường optional; giá là thông tin giao dịch có yêu cầu correctness và freshness riêng.
+**7. Why can Reviews fall back while Pricing must not return 0?**  
+Reviews are usually optional; pricing is transactional data with strict correctness and freshness requirements.
 
-**8. Virtual threads có loại bỏ cần thiết của bulkhead không?**  
-Không. Downstream, connection pool và database vẫn có hạn mức.
+**8. Do virtual threads eliminate the need for bulkheads?**  
+No. Downstreams, connection pools, and databases still have finite capacity.
 
-**9. Cache hit 95% bảo đảm p99 tốt không?**  
-Không. 5% miss có thể chậm và quyết định p99.
+**9. Does a 95% cache hit rate guarantee good p99?**  
+No. The 5% misses can be slow enough to dominate p99.
 
-**10. Khi nào hedging nguy hiểm?**  
-Khi tăng tải ở bottleneck chung, operation có side effect hoặc không có giới hạn.
+**10. When is hedging dangerous?**  
+When it adds load to a shared bottleneck, when the operation has side effects, or when it lacks limits.
 
-**11. Vì sao aggregate p99 bằng trung bình các p99 là sai?**  
-Percentile là thuộc tính của phân phối; cần gộp histogram/observations đúng cách.
+**11. Why is averaging per-Pod p99 values wrong?**  
+Percentiles are properties of a distribution; aggregate histograms or observations properly instead.
 
-**12. Đo gì để biết p99 do queue wait hay service logic?**  
-Queue wait, connection acquisition, request duration, downstream spans, saturation và retry attempts.
+**12. What should you measure to tell whether p99 stems from queue wait or service logic?**  
+Queue wait, connection acquisition time, request duration, downstream spans, saturation, and retry attempts.
 
-**13. Thay fan-out runtime bằng read model có đánh đổi gì?**  
-Giảm latency nhưng tạo eventual consistency, projection lag và trách nhiệm cập nhật/khôi phục dữ liệu.
+**13. What are the trade-offs of replacing runtime fan-out with a read model?**  
+Lower latency in exchange for eventual consistency, projection lag, and data update/recovery ownership.
 
-**14. Có thể cải thiện p99 bằng cách bỏ request timeout khỏi metric không?**  
-Không. Đó là sai lệch đo lường; cần ghi nhận timeout/error theo policy rõ.
+**14. Can you improve p99 by excluding timed-out requests from metrics?**  
+No. That distorts measurement; record timeouts and errors under explicit policies.
 
-**15. Endpoint trả 200 nhanh nhưng thiếu giá có đạt yêu cầu?**  
-Không nếu giá là trường bắt buộc. Latency SLO không thay correctness SLO.
+**15. Does an endpoint returning HTTP 200 quickly without a price meet requirements?**  
+No, if price is a required field. A latency SLO never replaces a correctness SLO.
 
-## 32. Tài liệu tham khảo
+## 32. References
 
 - Google Research — The Tail at Scale: https://research.google/pubs/the-tail-at-scale/
 - Google SRE Book — Addressing Cascading Failures: https://sre.google/sre-book/addressing-cascading-failures/
@@ -1145,4 +1145,4 @@ Không nếu giá là trường bắt buộc. Latency SLO không thay correctnes
 - Resilience4j — Documentation: https://resilience4j.readme.io/docs
 - gRPC — Deadlines: https://grpc.io/docs/guides/deadlines/
 
-**Ghi nhớ:** Fan-out giúp giảm độ trễ của các bước có thể chạy song song, nhưng làm tăng số cơ hội gặp straggler và nhân tải xuống dependency. Giảm tail latency bền vững đòi hỏi **giảm số nhánh bắt buộc, kiểm soát critical path, cache và batching, deadline xuyên tầng, giới hạn concurrency, retry/hedging có điều kiện, quan sát phân phối và giữ tính đúng đắn nghiệp vụ**.
+**Remember:** Fan-out reduces latency for steps that can execute in parallel, but increases the odds of hitting a straggler and multiplies downstream load. Sustainably reducing tail latency requires **fewer required branches, critical-path control, caching and batching, cross-layer deadlines, bounded concurrency, conditional retries/hedging, distribution-aware observability, and preserving business correctness**.

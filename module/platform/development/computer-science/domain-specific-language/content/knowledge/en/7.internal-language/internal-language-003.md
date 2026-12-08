@@ -1,14 +1,14 @@
-# Lambda và closure
+# Lambdas and Closures
 
-Lambda và closure là hai khái niệm quan trọng trong lập trình hàm và thiết kế DSL nội bộ. Chúng cho phép chương trình truyền một đoạn hành vi như một giá trị, lưu lại để dùng sau, hoặc cung cấp một khối biểu thức cho thư viện xử lý. Nhờ đó, API có thể được viết gần với cách mô tả công việc trong một miền, chẳng hạn lọc đơn hàng, khai báo quy trình, xác định điều kiện hoặc xây dựng cấu hình.
+Lambdas and closures are two important concepts in functional programming and internal DSL design. They allow a program to pass a piece of behavior as a value, store it for later use, or supply an expression block for a library to process. As a result, APIs can be written closer to how tasks are described in a domain—such as filtering orders, declaring workflows, defining conditions, or building configurations.
 
-**Lambda** thường là một biểu thức tạo ra một hàm không cần khai báo tên riêng. **Closure** là một hàm đi kèm môi trường từ vựng mà nó cần để hoạt động, bao gồm những biến bên ngoài được hàm tham chiếu. Trong nhiều ngôn ngữ, một lambda có thể trở thành closure khi nó sử dụng biến thuộc phạm vi bao quanh. Hai thuật ngữ có liên quan chặt chẽ nhưng không hoàn toàn đồng nghĩa.
+A **lambda** is typically an expression that creates a function without needing a separate named declaration. A **closure** is a function paired with the lexical environment it needs to operate, including external variables referenced by the function. In many languages, a lambda becomes a closure when it uses variables from an enclosing scope. The two terms are closely related, yet not completely synonymous.
 
-## 1. Lambda là gì?
+## 1. What Is a Lambda?
 
-Lambda expression (biểu thức lambda) là cách viết một hàm ngay tại nơi cần dùng, thường không cần đặt tên hàm. Lambda có thể nhận tham số, thực hiện biểu thức hoặc khối lệnh và trả về kết quả theo quy tắc của ngôn ngữ.
+A lambda expression is a way to write a function inline where it is needed, usually without giving the function a name. A lambda can accept parameters, execute an expression or statement block, and return a result according to the language's rules.
 
-Ví dụ bằng JavaScript:
+Example in JavaScript:
 
 ```javascript
 const double = x => x * 2;
@@ -18,11 +18,11 @@ console.log(double(5));       // 10
 console.log(isPositive(-3));  // false
 ```
 
-`x => x * 2` là một lambda nhận một tham số và trả về kết quả nhân đôi. Lambda có thể được gán cho biến, truyền vào hàm khác hoặc trả về từ một hàm.
+`x => x * 2` is a lambda that takes one parameter and returns the doubled result. Lambdas can be assigned to variables, passed into other functions, or returned from a function.
 
-### 1.1. Hàm có tên và lambda
+### 1.1. Named Functions and Lambdas
 
-Cùng một hành vi có thể được viết bằng hàm có tên hoặc lambda:
+The same behavior can be written as a named function or a lambda:
 
 ```javascript
 function isExpensive(product) {
@@ -32,15 +32,15 @@ function isExpensive(product) {
 const isExpensiveLambda = product => product.price > 1_000_000;
 ```
 
-Hàm có tên phù hợp khi hành vi được tái sử dụng rộng rãi hoặc cần một tên mô tả rõ mục đích. Lambda hữu ích khi hành vi ngắn, gắn với một thao tác cụ thể hoặc được truyền làm đối số cho một API.
+Named functions fit well when behavior is widely reused or needs a name that clearly describes its purpose. Lambdas are useful when behavior is short, tied to a specific operation, or passed as an argument to an API.
 
-Không nên mặc định lambda luôn ngắn hoặc luôn chỉ có một dòng. Nhiều ngôn ngữ cho phép lambda có khối lệnh nhiều câu lệnh. Điều quan trọng là biểu thức được tạo ra như một giá trị hàm theo cú pháp của ngôn ngữ.
+Do not assume a lambda is always short or always a single line. Many languages allow lambdas with multi-statement blocks. What matters is that the expression creates a function value according to the language's syntax.
 
-### 1.2. Hàm là giá trị hạng nhất
+### 1.2. Functions as First-Class Values
 
-Trong ngôn ngữ hỗ trợ hàm hạng nhất (first-class functions), hàm có thể được xử lý giống các giá trị khác: gán cho biến, truyền làm tham số, trả về từ hàm hoặc lưu trong cấu trúc dữ liệu.
+In languages supporting first-class functions, functions can be treated like other values: assigned to variables, passed as parameters, returned from functions, or stored in data structures.
 
-Ví dụ:
+Example:
 
 ```javascript
 function apply(value, operation) {
@@ -51,27 +51,27 @@ const result = apply(7, number => number * number);
 console.log(result); // 49
 ```
 
-`apply` không cần biết chi tiết phép toán. Nó nhận một hàm `operation` và gọi hàm đó với giá trị đầu vào. Cách tách này giúp một hàm tổng quát có thể dùng với nhiều hành vi khác nhau.
+`apply` does not need to know the details of the operation. It accepts a function `operation` and calls it with the input value. This separation allows a general function to work with many different behaviors.
 
-## 2. Kiểu hàm và cách truyền lambda
+## 2. Function Types and Passing Lambdas
 
-Một lambda có kiểu được xác định bởi các tham số và kiểu kết quả. Ví dụ, một hàm nhận số nguyên và trả về Boolean có thể được mô tả khái quát là:
+A lambda has a type determined by its parameters and return type. For instance, a function taking an integer and returning a Boolean can be described abstractly as:
 
 ```text
 (Integer) -> Boolean
 ```
 
-Kiểu hàm giúp API diễn đạt rõ hành vi mà nó cần nhận. Một số dạng thường gặp:
+Function types help an API state clearly what behavior it expects to receive. Several common forms include:
 
-| Kiểu hàm | Ý nghĩa | Ví dụ sử dụng |
+| Function Type | Meaning | Usage Example |
 |---|---|---|
-| `() -> Unit` | Không nhận tham số, không trả kết quả có ý nghĩa | Callback sau khi hoàn tất |
-| `(Order) -> Boolean` | Nhận đơn hàng và trả về điều kiện đúng/sai | Lọc đơn hàng |
-| `(Product, Integer) -> Money` | Nhận sản phẩm và số lượng, trả về tiền | Tính thành tiền |
-| `(Request) -> Response` | Chuyển yêu cầu thành phản hồi | Xử lý request |
-| `() -> T` | Tạo ra một giá trị kiểu `T` khi được gọi | Khởi tạo trì hoãn |
+| `() -> Unit` | Takes no parameters, returns no meaningful value | Completion callback |
+| `(Order) -> Boolean` | Takes an order and returns a true/false condition | Filtering orders |
+| `(Product, Integer) -> Money` | Takes a product and quantity, returns money | Computing line total |
+| `(Request) -> Response` | Transforms a request into a response | Request handling |
+| `() -> T` | Produces a value of type `T` when invoked | Lazy initialization |
 
-Ví dụ với Kotlin:
+Example in Kotlin:
 
 ```kotlin
 val isPaid: (Order) -> Boolean = { order ->
@@ -81,20 +81,20 @@ val isPaid: (Order) -> Boolean = { order ->
 val paidOrders = orders.filter(isPaid)
 ```
 
-Biến `isPaid` giữ một hàm nhận `Order` và trả về `Boolean`. Hàm `filter` nhận predicate này để quyết định phần tử nào được giữ lại.
+The variable `isPaid` holds a function that takes an `Order` and returns a `Boolean`. The `filter` function uses this predicate to decide which elements to keep.
 
-Lambda cũng có thể nhận nhiều tham số hoặc không có tham số:
+Lambdas can also take multiple parameters or no parameters:
 
 ```kotlin
 val add: (Int, Int) -> Int = { a, b -> a + b }
 val onComplete: () -> Unit = { println("Completed") }
 ```
 
-## 3. Closure là gì?
+## 3. What Is a Closure?
 
-Một hàm có thể sử dụng biến được khai báo bên ngoài thân hàm. Khi hàm tiếp tục sử dụng được những biến đó sau khi phạm vi khai báo ban đầu đã kết thúc, hàm cần mang theo môi trường thích hợp. Tổ hợp giữa hàm và môi trường từ vựng mà nó tham chiếu được gọi là **closure**.
+A function can use variables declared outside its own body. When the function continues to use those variables after the original declaring scope has exited, the function must carry the appropriate environment along with it. The combination of a function and the lexical environment it references is called a **closure**.
 
-Ví dụ JavaScript:
+JavaScript example:
 
 ```javascript
 function makeMinimumRule(minimum) {
@@ -107,13 +107,13 @@ console.log(atLeastOneMillion({ total: 1_200_000 })); // true
 console.log(atLeastOneMillion({ total: 800_000 }));   // false
 ```
 
-Lambda `order => order.total >= minimum` sử dụng biến `minimum` được khai báo trong hàm `makeMinimumRule`. Khi `makeMinimumRule` kết thúc, hàm được trả về vẫn có thể đọc giá trị `minimum` tương ứng với lần tạo closure đó. Môi trường này được giữ lại để hàm hoạt động về sau.
+The lambda `order => order.total >= minimum` uses the variable `minimum` declared in `makeMinimumRule`. Once `makeMinimumRule` finishes, the returned function can still read the `minimum` value corresponding to that closure creation. This environment is preserved so the function can operate later.
 
-Có thể gọi `atLeastOneMillion` nhiều lần với các đơn hàng khác nhau. Mỗi lần gọi vẫn sử dụng ngưỡng đã được ghi nhận khi closure được tạo.
+`atLeastOneMillion` can be called multiple times with different orders. Each call still uses the threshold recorded when the closure was created.
 
-### 3.1. Môi trường từ vựng (lexical environment)
+### 3.1. Lexical Environment
 
-Phạm vi từ vựng được xác định bởi vị trí một đoạn mã được viết trong chương trình. Closure tra cứu các biến bên ngoài theo môi trường từ vựng đó, không phải đơn giản theo nơi hàm được gọi.
+Lexical scope is determined by where a piece of code is written in the program. A closure resolves external variables according to that lexical environment, rather than simply by where the function is called.
 
 ```javascript
 const message = "Xin chào";
@@ -127,13 +127,13 @@ const greetLan = createGreeter();
 console.log(greetLan()); // Xin chào, Lan!
 ```
 
-Closure sử dụng `message` từ phạm vi bên ngoài và `name` từ lần gọi `createGreeter`. Dù hàm được gọi sau khi `createGreeter` đã trả về, nó vẫn có thể truy cập các binding cần thiết.
+The closure uses `message` from the outer scope and `name` from the `createGreeter` invocation. Even though the function is called after `createGreeter` has returned, it can still access the required bindings.
 
-### 3.2. Closure có thể được trả về hoặc lưu trữ
+### 3.2. Closures Can Be Returned or Stored
 
-Closure không chỉ được truyền ngay vào một hàm. Nó có thể được lưu trong biến, thuộc tính đối tượng, danh sách callback hoặc trả về từ một hàm khác. Điều này cho phép tạo hành vi được cấu hình bằng dữ liệu tại thời điểm khởi tạo.
+Closures are not only passed immediately into another function. They can be stored in variables, object properties, callback lists, or returned from another function. This makes it possible to create behavior configured with data at creation time.
 
-Ví dụ, tạo bộ đếm độc lập:
+Example creating independent counters:
 
 ```javascript
 function makeCounter() {
@@ -153,29 +153,29 @@ console.log(firstCounter());  // 2
 console.log(secondCounter()); // 1
 ```
 
-Mỗi lần gọi `makeCounter` tạo một môi trường riêng. `firstCounter` và `secondCounter` giữ trạng thái đếm độc lập. Đây là ví dụ về closure vừa giữ hành vi vừa giữ trạng thái.
+Each call to `makeCounter` creates a separate environment. `firstCounter` and `secondCounter` maintain independent count state. This is an example of a closure encapsulating both behavior and state.
 
-## 4. Lambda và closure khác nhau thế nào?
+## 4. How Do Lambdas and Closures Differ?
 
-Lambda nói về **cách tạo hoặc biểu đạt một hàm**; closure nói về **mối liên hệ giữa hàm và môi trường mà nó cần**. Trong một số ngôn ngữ, lambda không tham chiếu biến bên ngoài nên không cần capture môi trường. Trong nhiều ngôn ngữ khác, lambda có tham chiếu biến bên ngoài và được thực hiện như closure.
+A lambda refers to **how a function is created or expressed**; a closure refers to **the relationship between a function and the environment it requires**. In some languages, a lambda that references no external variables does not need to capture an environment. In many other languages, a lambda that references external variables is implemented as a closure.
 
-| Khía cạnh | Lambda | Closure |
+| Aspect | Lambda | Closure |
 |---|---|---|
-| Trọng tâm | Biểu thức tạo hàm, thường không có tên | Hàm cùng môi trường từ vựng được capture |
-| Biến bên ngoài | Có thể không sử dụng biến bên ngoài | Giữ quyền truy cập đến binding bên ngoài cần thiết |
-| Trạng thái | Có thể thuần túy, không giữ trạng thái riêng | Có thể giữ và sử dụng trạng thái từ môi trường |
-| Vòng đời | Phụ thuộc cách tạo và lưu hàm | Môi trường cần thiết có thể sống lâu hơn phạm vi ban đầu |
-| Quan hệ | Lambda có thể tạo ra closure | Closure có thể được tạo bằng lambda hoặc hàm lồng có tên |
+| Focus | Expression creating a function, usually unnamed | Function together with its captured lexical environment |
+| External variables | May not use any external variables | Retains access to required external bindings |
+| State | Can be pure, holding no own state | Can retain and use state from the environment |
+| Lifecycle | Depends on how the function is created and stored | Needed environment may outlive the original scope |
+| Relationship | A lambda can produce a closure | A closure can be created by a lambda or a nested named function |
 
-Thuật ngữ không được dùng hoàn toàn giống nhau trong mọi ngôn ngữ và tài liệu. Có hệ sinh thái gọi các hàm lambda có capture là closure; có ngôn ngữ xem mọi hàm lồng có thể truy cập môi trường ngoài là closure. Vì vậy, khi đọc tài liệu một ngôn ngữ, cần xem định nghĩa và quy tắc capture cụ thể của ngôn ngữ đó.
+Terminology is not used identically across all languages and documentation. Some ecosystems refer to capturing lambdas as closures; some languages consider every nested function that can access its outer environment a closure. Therefore, when reading documentation for a specific language, check that language's exact definition and capture rules.
 
-## 5. Capture biến bên ngoài hoạt động ra sao?
+## 5. How Does Capturing External Variables Work?
 
-**Capture** là việc một hàm giữ quyền truy cập đến biến nằm ngoài phạm vi cục bộ của nó. Cách capture có thể khác nhau giữa các ngôn ngữ: có nơi capture binding, có nơi yêu cầu chỉ rõ capture theo giá trị hoặc tham chiếu, có nơi giới hạn biến được capture.
+**Capture** is the mechanism by which a function retains access to variables outside its local scope. Capture semantics differ across languages: some capture bindings, some require specifying capture by value or by reference, and some restrict which variables may be captured.
 
-### 5.1. JavaScript: truy cập binding theo phạm vi từ vựng
+### 5.1. JavaScript: Accessing Bindings by Lexical Scope
 
-JavaScript sử dụng lexical scope. Hàm lồng có thể đọc binding bên ngoài và có thể thay đổi binding đó nếu quy tắc phạm vi cho phép.
+JavaScript uses lexical scoping. Nested functions can read outer bindings and can modify them if scoping rules allow.
 
 ```javascript
 function makeSequence(start) {
@@ -192,11 +192,11 @@ console.log(nextNumber()); // 11
 console.log(nextNumber()); // 12
 ```
 
-Closure giữ binding `current`, vì vậy các lần gọi tiếp theo nhìn thấy giá trị đã được cập nhật. Nếu tạo một sequence khác, nó có binding riêng.
+The closure holds the `current` binding, so subsequent calls observe the updated value. Creating another sequence gives it its own binding.
 
-### 5.2. Java: biến cục bộ được capture phải final hoặc effectively final
+### 5.2. Java: Captured Local Variables Must Be `final` or Effectively `final`
 
-Java lambda có thể tham chiếu biến cục bộ bên ngoài nếu biến đó là `final` hoặc effectively final (được gán một lần và không bị gán lại sau đó).
+A Java lambda can reference an enclosing local variable if that variable is `final` or effectively `final` (assigned once and never reassigned afterward).
 
 ```java
 int minimum = 1_000_000;
@@ -205,11 +205,11 @@ Predicate<Order> isLargeOrder = order ->
     order.total() >= minimum;
 ```
 
-Biến `minimum` được capture trong lambda. Java không cho phép gán lại biến cục bộ `minimum` sau khi nó đã được sử dụng theo cách capture này. Điều đó không có nghĩa đối tượng được tham chiếu luôn bất biến: nếu biến là tham chiếu đến một đối tượng mutable, trạng thái bên trong đối tượng vẫn có thể thay đổi theo quy tắc của đối tượng.
+The variable `minimum` is captured inside the lambda. Java does not allow reassigning the local variable `minimum` after it has been captured this way. This does not mean the referenced object is always immutable: if the variable holds a reference to a mutable object, the object's internal state can still change according to the object's rules.
 
-### 5.3. Kotlin: lambda có thể truy cập biến bên ngoài
+### 5.3. Kotlin: Lambdas Can Access External Variables
 
-Kotlin cho phép lambda tham chiếu các biến ở phạm vi bao quanh:
+Kotlin allows lambdas to reference variables in enclosing scopes:
 
 ```kotlin
 fun makeThresholdPredicate(threshold: Int): (Int) -> Boolean {
@@ -220,11 +220,11 @@ val atLeastTen = makeThresholdPredicate(10)
 println(atLeastTen(12)) // true
 ```
 
-Lambda được trả về vẫn sử dụng `threshold` sau khi hàm tạo đã kết thúc. Kotlin cũng cho phép lambda truy cập biến cục bộ mutable theo quy tắc capture của ngôn ngữ.
+The returned lambda still uses `threshold` after the factory function has finished. Kotlin also allows lambdas to access mutable local variables according to the language's capture rules.
 
-### 5.4. C++: capture list chỉ rõ cách capture
+### 5.4. C++: Capture Lists Explicitly Specify Capture Mode
 
-C++ dùng capture list để cho biết lambda cần sử dụng biến bên ngoài nào và cách capture chúng:
+C++ uses a capture list to specify which external variables a lambda uses and how they are captured:
 
 ```cpp
 int minimum = 100;
@@ -238,11 +238,11 @@ auto isLargeByReference = [&minimum](int value) {
 };
 ```
 
-`[minimum]` capture biến theo giá trị; `[&minimum]` capture theo tham chiếu. Capture theo tham chiếu đòi hỏi quản lý vòng đời cẩn thận: không được sử dụng tham chiếu sau khi đối tượng gốc đã hết vòng đời. Capture list tường minh giúp người đọc nhìn thấy sự phụ thuộc của lambda.
+`[minimum]` captures the variable by value; `[&minimum]` captures by reference. Capture by reference requires careful lifetime management: the reference must not be used after the original object's lifetime has ended. Explicit capture lists help readers see the lambda's dependencies.
 
-### 5.5. Ruby: block, Proc và lambda có thể giữ binding
+### 5.5. Ruby: Blocks, `Proc`s, and Lambdas Can Retain Bindings
 
-Ruby có block, `Proc` và `lambda` để biểu đạt hành vi. Chúng có thể truy cập biến cục bộ được khai báo trong phạm vi bao quanh:
+Ruby has blocks, `Proc`, and `lambda` to express behavior. They can access local variables declared in the enclosing scope:
 
 ```ruby
 minimum = 1_000_000
@@ -251,15 +251,15 @@ is_large_order = ->(order) { order.total >= minimum }
 puts is_large_order.call(order)
 ```
 
-Lambda giữ khả năng truy cập biến `minimum` theo môi trường từ vựng. Ruby còn có một số khác biệt về cách `lambda` và `Proc` xử lý số lượng tham số và `return`/`break`; không nên coi chúng là hoàn toàn đồng nhất.
+The lambda retains access to `minimum` via its lexical environment. Ruby also has differences in how `lambda` and `Proc` handle argument counts and `return`/`break`; they should not be treated as completely identical.
 
-## 6. Capture theo giá trị, tham chiếu và trạng thái có thể thay đổi
+## 6. Capture by Value, Capture by Reference, and Mutable State
 
-Khi một closure sử dụng dữ liệu bên ngoài, cần hiểu nó giữ gì và các lần gọi sau nhìn thấy thay đổi như thế nào. Đây là vấn đề quan trọng với callback, xử lý bất đồng bộ và DSL được thực thi ở thời điểm khác với lúc khai báo.
+When a closure uses external data, you need to understand what it holds and how later calls observe changes. This matters greatly for callbacks, asynchronous processing, and DSLs executed at a different time than declaration.
 
-### 6.1. Capture giá trị
+### 6.1. Capture by Value
 
-Với capture theo giá trị, lambda giữ một bản sao của giá trị tại thời điểm capture theo quy tắc của ngôn ngữ. Những thay đổi sau đó ở biến gốc không nhất thiết ảnh hưởng đến bản sao mà lambda sử dụng.
+With capture by value, the lambda holds a copy of the value at the time of capture according to the language's rules. Later changes to the original variable do not necessarily affect the copy used by the lambda.
 
 ```cpp
 int threshold = 50;
@@ -267,14 +267,14 @@ auto predicate = [threshold](int value) {
     return value > threshold;
 };
 threshold = 100;
-// predicate vẫn sử dụng giá trị threshold đã capture là 50
+// predicate still uses the captured threshold value of 50
 ```
 
-Đây là hành vi capture theo giá trị trong C++. Với kiểu dữ liệu phức tạp, cần xem xét chi phí sao chép và liệu bản sao có chứa tham chiếu đến dữ liệu mutable khác hay không.
+This is capture-by-value behavior in C++. For complex data types, consider the cost of copying and whether the copy contains references to other mutable data.
 
-### 6.2. Capture tham chiếu hoặc binding dùng chung
+### 6.2. Capture by Reference or Shared Binding
 
-Với capture theo tham chiếu, closure truy cập đối tượng hoặc binding gốc. Thay đổi có thể được nhìn thấy qua closure và ngược lại. Điều này hữu ích khi cần cập nhật trạng thái chung, nhưng dễ gây lỗi nếu nhiều nơi thay đổi cùng dữ liệu.
+With capture by reference, the closure accesses the original object or binding. Changes can be observed through the closure and vice versa. This is useful when shared state must be updated, but error-prone if multiple places mutate the same data.
 
 ```cpp
 int count = 0;
@@ -283,46 +283,46 @@ auto increment = [&count]() {
 };
 
 increment();
-// count hiện là 1
+// count is now 1
 ```
 
-Trong JavaScript, ví dụ `makeCounter` ở trên cho thấy nhiều lần gọi closure cùng truy cập binding `count`. Đây là một cách quản lý trạng thái cục bộ mà không cần công khai biến ra bên ngoài.
+In JavaScript, the `makeCounter` example above shows repeated closure invocations accessing the same `count` binding. This is one way to manage local state without exposing the variable externally.
 
-### 6.3. Capture tham chiếu và vòng đời
+### 6.3. Reference Capture and Lifetimes
 
-Closure có thể tồn tại lâu hơn hàm hoặc khối đã tạo ra nó. Một số ngôn ngữ tự quản lý môi trường cần thiết; ngôn ngữ khác cho phép tham chiếu không sở hữu và yêu cầu lập trình viên bảo đảm đối tượng còn sống.
+A closure can outlive the function or block that created it. Some languages automatically manage the required environment; other languages allow non-owning references and require the programmer to ensure the object stays alive.
 
-Rủi ro thường gặp gồm:
+Common risks include:
 
-- Trả về lambda tham chiếu đến biến cục bộ đã hết vòng đời trong C++.
-- Giữ callback quá lâu khiến closure giữ các đối tượng lớn và làm tăng mức sử dụng bộ nhớ.
-- Closure giữ tham chiếu đến đối tượng giao diện hoặc dịch vụ lâu hơn dự kiến, tạo vòng tham chiếu hoặc rò rỉ tài nguyên tùy môi trường.
-- Callback bất đồng bộ chạy sau khi trạng thái mà nó cần đã bị thay đổi hoặc giải phóng.
+- Returning a lambda that references a local variable whose lifetime has ended in C++.
+- Retaining callbacks too long, causing closures to hold large objects and increase memory usage.
+- Closures holding references to UI objects or services longer than expected, creating reference cycles or resource leaks depending on the environment.
+- Asynchronous callbacks running after the state they depend on has been modified or freed.
 
-### 6.4. Trạng thái mutable và tính đồng thời
+### 6.4. Mutable State and Concurrency
 
-Nếu nhiều luồng hoặc tác vụ bất đồng bộ cùng gọi closure có trạng thái mutable, các cập nhật có thể xung đột. Cần đồng bộ hóa, dùng cấu trúc dữ liệu an toàn luồng hoặc thiết kế closure thuần túy không thay đổi trạng thái dùng chung.
+If multiple threads or asynchronous tasks invoke a closure with mutable state simultaneously, updates can conflict. Synchronization, thread-safe data structures, or pure closures that do not mutate shared state are needed.
 
-Closure giúp đóng gói trạng thái, nhưng không tự động làm trạng thái đó an toàn khi truy cập đồng thời.
+Closures encapsulate state, but do not automatically make that state safe for concurrent access.
 
-## 7. Lambda và closure trong DSL nội bộ
+## 7. Lambdas and Closures in Internal DSLs
 
-Lambda đặc biệt hữu ích cho DSL nội bộ vì thư viện có thể nhận một khối biểu thức do người dùng cung cấp. Closure cho phép khối biểu thức đó sử dụng dữ liệu và tham số đã có trong ngữ cảnh bao quanh.
+Lambdas are especially useful for internal DSLs because a library can accept an expression block supplied by the user. Closures allow that expression block to use data and parameters already present in the enclosing context.
 
-Thay vì cung cấp nhiều hàm riêng cho mọi trường hợp, DSL có thể đưa ra một cấu trúc tổng quát như:
+Instead of providing separate functions for every case, a DSL can offer a general structure such as:
 
 ```text
-filter { <điều kiện> }
-where { <điều kiện> }
-when { <điều kiện> }
-then { <hành động> }
+filter { <condition> }
+where { <condition> }
+when { <condition> }
+then { <action> }
 ```
 
-Người viết đặt biểu thức vào lambda; thư viện quyết định khi nào và trong ngữ cảnh nào lambda được gọi.
+The author places an expression inside the lambda; the library decides when and in what context the lambda is invoked.
 
-### 7.1. Dùng lambda để truyền điều kiện
+### 7.1. Using Lambdas to Pass Conditions
 
-Ví dụ Kotlin:
+Kotlin example:
 
 ```kotlin
 data class Order(val total: Long, val paid: Boolean)
@@ -337,13 +337,13 @@ val selected = selectOrders(orders) {
 }
 ```
 
-`condition` là lambda có receiver kiểu `Order`. Bên trong khối, `total` và `paid` được truy cập như các thuộc tính của `Order`. Hàm `selectOrders` gọi lambda cho từng đơn hàng để quyết định có giữ lại đơn đó hay không.
+`condition` is a lambda with a receiver of type `Order`. Inside the block, `total` and `paid` are accessed directly as properties of `Order`. The `selectOrders` function invokes the lambda for each order to decide whether to keep it.
 
-Đây là cách tạo cú pháp gần với miền: người viết tập trung vào điều kiện của đơn hàng, còn thư viện đảm nhận vòng lặp và việc tạo danh sách kết quả.
+This creates syntax close to the domain: the author focuses on the order condition, while the library handles iteration and building the result list.
 
-### 7.2. Dùng closure để cấu hình quy tắc
+### 7.2. Using Closures to Configure Rules
 
-Một DSL có thể tạo quy tắc dựa trên một tham số bên ngoài:
+A DSL can construct rules based on an external parameter:
 
 ```javascript
 function minimumOrderValueRule(minimum) {
@@ -354,11 +354,11 @@ const premiumOrderRule = minimumOrderValueRule(2_000_000);
 const eligibleOrders = orders.filter(premiumOrderRule);
 ```
 
-`premiumOrderRule` là hàm đã được cấu hình với ngưỡng 2.000.000. Closure giữ ngưỡng đó để dùng khi lọc từng đơn. Thư viện có thể cho phép người dùng tạo nhiều quy tắc khác nhau từ cùng một hàm tạo.
+`premiumOrderRule` is a function configured with a threshold of 2,000,000. The closure retains that threshold for filtering each order. The library can let users create many distinct rules from the same factory function.
 
-### 7.3. Dùng lambda có receiver để tạo DSL khai báo trong Kotlin
+### 7.3. Using Lambdas with Receivers to Build Declarative DSLs in Kotlin
 
-Kotlin hỗ trợ function type có receiver, thường được dùng để tạo DSL lồng nhau. Ví dụ:
+Kotlin supports function types with receivers, commonly used to create nested DSLs. Example:
 
 ```kotlin
 class OrderRuleBuilder {
@@ -378,13 +378,13 @@ val rule = orderRule {
 }
 ```
 
-Lambda `OrderRuleBuilder.() -> Unit` chạy với `OrderRuleBuilder` làm receiver. Vì vậy, bên trong block có thể gán `minimumTotal` và `mustBePaid` mà không phải viết `builder.` trước mỗi thuộc tính. Hàm `orderRule` tạo builder, gọi block trên builder đó rồi trả về cấu hình.
+The lambda `OrderRuleBuilder.() -> Unit` executes with `OrderRuleBuilder` as its receiver. Thus, inside the block you can assign `minimumTotal` and `mustBePaid` without writing `builder.` before every property. The `orderRule` function creates the builder, executes the block on it, and returns the configuration.
 
-Ví dụ này minh họa một builder DSL. Trong hệ thống thực tế, nên xác thực giá trị sau khi cấu hình và có thể trả về một đối tượng quy tắc bất biến thay vì để builder mutable tiếp tục được dùng.
+This example illustrates a builder DSL. In a production system, values should be validated after configuration, and an immutable rule object should ideally be returned rather than leaving a mutable builder in circulation.
 
-### 7.4. Closure giúp tạo callback có ngữ cảnh
+### 7.4. Closures Enable Context-Aware Callbacks
 
-Một DSL có thể nhận callback được gọi khi một sự kiện xảy ra:
+A DSL can accept a callback invoked when an event occurs:
 
 ```javascript
 function onStatusChange(expectedStatus, callback) {
@@ -400,38 +400,38 @@ const notifyPaidOrder = onStatusChange("PAID", order => {
 });
 ```
 
-Callback có thể sử dụng biến `expectedStatus` và tham số `order`. Closure giúp giữ điều kiện đã cấu hình để hàm xử lý sự kiện có thể được gọi về sau.
+The callback can use both `expectedStatus` and the `order` parameter. The closure preserves the configured condition so the event handler can be invoked later.
 
-## 8. Thực thi ngay hay trì hoãn lambda?
+## 8. Eager or Deferred Lambda Execution?
 
-Khi truyền lambda cho DSL, cần hiểu thư viện sẽ gọi nó ngay hay lưu lại để chạy sau. Sự khác biệt này ảnh hưởng đến thời điểm đọc dữ liệu, tác dụng phụ và giá trị mà closure nhìn thấy.
+When passing a lambda to a DSL, you must know whether the library invokes it immediately or stores it to run later. This difference affects when data is read, side effects, and which values the closure observes.
 
-### 8.1. Thực thi ngay (eager)
+### 8.1. Eager Execution
 
-Ví dụ `filter` thông thường gọi predicate trong lúc duyệt danh sách và trả về kết quả đã tính. Nếu lambda capture biến mutable, giá trị được đọc tại thời điểm lambda được gọi.
+For example, a standard `filter` invokes the predicate while iterating the list and returns the computed result. If the lambda captures a mutable variable, the value is read at the time the lambda is called.
 
-### 8.2. Thực thi trì hoãn (lazy hoặc deferred)
+### 8.2. Lazy or Deferred Execution
 
-Một query builder có thể lưu predicate để chỉ chạy khi người dùng yêu cầu kết quả. Một callback có thể được gọi sau khi cấu hình đã hoàn tất. Khi đó, biến được closure capture có thể đã thay đổi kể từ thời điểm khai báo.
+A query builder may store a predicate to execute only when the user requests results. A callback may be invoked after configuration has completed. At that point, a variable captured by the closure may have changed since declaration.
 
 ```javascript
 let minimum = 100;
 const predicate = item => item.value >= minimum;
 
 minimum = 500;
-// Nếu predicate được gọi ở đây, nó đọc binding minimum hiện tại.
+// If predicate is called here, it reads the current minimum binding.
 console.log(predicate({ value: 300 })); // false
 ```
 
-Lambda được tạo khi `minimum` bằng 100, nhưng nó tham chiếu binding `minimum`. Khi gọi sau khi biến đã đổi thành 500, biểu thức sử dụng giá trị hiện tại theo ngữ nghĩa JavaScript.
+The lambda was created when `minimum` was 100, yet it references the `minimum` binding. When invoked after the variable changed to 500, the expression uses the current value per JavaScript semantics.
 
-Với DSL trì hoãn, cần xác định có chủ đích liệu quy tắc sẽ dùng snapshot của cấu hình tại thời điểm khai báo hay đọc trạng thái mới ở thời điểm thực thi. Nếu cần snapshot, hãy capture một giá trị bất biến hoặc sao chép cấu hình theo cách phù hợp.
+For deferred DSLs, decide deliberately whether a rule uses a snapshot of configuration at declaration time or reads fresh state at execution time. If a snapshot is needed, capture an immutable value or copy the configuration appropriately.
 
-## 9. Tác dụng phụ và tính thuần khiết
+## 9. Side Effects and Purity
 
-Lambda có thể chỉ tính toán và trả kết quả, hoặc có thể thay đổi trạng thái, ghi log, gọi mạng và thực hiện các tác động khác. Với DSL khai báo, lambda thuần túy thường dễ kiểm tra và tối ưu hơn.
+A lambda may only compute and return a result, or it may mutate state, write logs, make network calls, and perform other effects. For declarative DSLs, pure lambdas are usually easier to test and optimize.
 
-**Hàm thuần túy (pure function)** có hai đặc điểm chính: cùng đầu vào cho cùng kết quả, và không tạo tác dụng phụ quan sát được. Ví dụ:
+A **pure function** has two main properties: the same inputs produce the same output, and it causes no observable side effects. Example:
 
 ```kotlin
 val isLargeOrder: (Order) -> Boolean = { order ->
@@ -439,7 +439,7 @@ val isLargeOrder: (Order) -> Boolean = { order ->
 }
 ```
 
-Lambda này chỉ đọc dữ liệu đơn hàng và trả về Boolean. Ngược lại:
+This lambda only reads order data and returns a Boolean. Conversely:
 
 ```kotlin
 val processOrder: (Order) -> Unit = { order ->
@@ -448,15 +448,15 @@ val processOrder: (Order) -> Unit = { order ->
 }
 ```
 
-Lambda thứ hai tạo tác dụng phụ. Nếu DSL lưu nó để thực thi sau, cần xác định rõ thời điểm, số lần gọi, cách xử lý lỗi và khả năng thử lại. Một callback có thể bị gọi nhiều lần trong một quy trình retry; nếu gửi email không có cơ chế idempotency, người dùng có thể nhận nhiều email trùng lặp.
+The second lambda produces side effects. If the DSL stores it for later execution, it must clearly specify timing, invocation count, error handling, and retry behavior. A callback might be called multiple times during a retry workflow; if sending email lacks idempotency, users could receive duplicate emails.
 
-Với DSL mô tả quy tắc hoặc truy vấn, nên tách phần điều kiện thuần túy khỏi hành động có tác động khi điều đó giúp kiểm soát và kiểm thử tốt hơn.
+In DSLs describing rules or queries, pure conditions should be separated from side-effecting actions whenever doing so improves control and testability.
 
-## 10. Phạm vi lambda lồng nhau và shadowing
+## 10. Nested Lambda Scope and Shadowing
 
-Khi DSL sử dụng nhiều lambda lồng nhau, có thể xuất hiện nhiều tham số hoặc receiver cùng tên. Điều này làm biểu thức khó đọc hoặc khiến người viết vô tình tham chiếu sai đối tượng.
+When a DSL uses multiple nested lambdas, parameters or receivers with the same name can appear. This makes expressions harder to read or causes authors to accidentally reference the wrong object.
 
-Ví dụ JavaScript:
+JavaScript example:
 
 ```javascript
 orders.forEach(order => {
@@ -466,9 +466,9 @@ orders.forEach(order => {
 });
 ```
 
-Đặt tên `order` và `line` rõ ràng giúp phân biệt hai phạm vi. Trong DSL có receiver lồng nhau, vấn đề có thể khó nhận ra hơn vì tên thuộc tính được truy cập ngầm.
+Explicitly naming `order` and `line` helps distinguish the two scopes. In DSLs with nested receivers, the problem can be harder to spot because property names are resolved implicitly.
 
-Kotlin cho phép dùng label để chỉ rõ receiver bên ngoài:
+Kotlin allows labels to reference an outer receiver explicitly:
 
 ```kotlin
 orders.forEach { order ->
@@ -478,49 +478,49 @@ orders.forEach { order ->
 }
 ```
 
-Khi dùng lambda có receiver lồng nhau, có thể đặt tên label và tham chiếu rõ như `this@orderBlock` hoặc dùng tham số tường minh. Nên tránh lồng quá nhiều tầng nếu người đọc phải liên tục suy luận receiver hiện tại.
+When using nested lambdas with receivers, you can name labels and qualify references explicitly like `this@orderBlock`, or use explicit parameters. Avoid excessive nesting depth if readers must constantly infer the active receiver.
 
-## 11. Những lỗi thường gặp khi dùng lambda và closure
+## 11. Common Mistakes When Using Lambdas and Closures
 
-| Lỗi | Nguyên nhân | Cách hạn chế |
+| Mistake | Cause | How to Mitigate |
 |---|---|---|
-| Capture biến mutable thay đổi ngoài dự kiến | Closure đọc binding dùng chung tại thời điểm thực thi | Dùng snapshot bất biến hoặc truyền dữ liệu rõ ràng |
-| Closure giữ đối tượng quá lâu | Callback được lưu lâu hơn vòng đời dự kiến | Hủy đăng ký callback và giới hạn tham chiếu |
-| Capture tham chiếu đã hết vòng đời | Thường gặp khi capture theo tham chiếu trong C++ | Bảo đảm đối tượng sống đủ lâu hoặc capture theo giá trị phù hợp |
-| Chia sẻ trạng thái giữa nhiều luồng | Nhiều lời gọi cùng cập nhật binding hoặc đối tượng mutable | Đồng bộ hóa hoặc loại bỏ trạng thái dùng chung |
-| Lambda quá dài | Trộn nhiều bước nghiệp vụ trong một biểu thức | Tách thành hàm có tên và giữ lambda ngắn gọn |
-| Lambda lồng nhau khó hiểu | Nhiều receiver hoặc biến cùng tên | Dùng tên tham số rõ ràng, label và giảm độ sâu lồng |
-| Tác dụng phụ không được dự đoán | DSL lưu lambda rồi gọi nhiều lần hoặc gọi muộn | Định nghĩa rõ thời điểm, số lần gọi và chính sách retry |
-| Nhầm lambda với closure | Không phân biệt biểu thức hàm với môi trường capture | Xác định biến bên ngoài mà hàm cần sử dụng |
+| Capturing mutable variables that change unexpectedly | Closure reads shared binding at execution time | Use immutable snapshots or pass data explicitly |
+| Closures retaining objects for too long | Callbacks stored beyond expected lifetimes | Unregister callbacks and restrict references |
+| Capturing references past their lifetime | Common with capture by reference in C++ | Ensure object outlives closure or capture by value appropriately |
+| Sharing mutable state across threads | Concurrent invocations mutate shared bindings or objects | Synchronize or eliminate shared mutable state |
+| Overly long lambdas | Mixing multiple business steps in one expression | Extract named functions and keep lambdas concise |
+| Confusing nested lambdas | Multiple receivers or variables sharing names | Use clear parameter names, labels, and limit nesting depth |
+| Unpredictable side effects | DSL stores lambda and runs it multiple times or late | Clearly define timing, call count, and retry policy |
+| Confusing lambdas with closures | Not distinguishing function expressions from captured environments | Identify which external variables the function needs |
 
-## 12. Nguyên tắc thiết kế lambda API cho DSL
+## 12. Principles for Designing Lambda APIs for DSLs
 
-Khi xây dựng DSL nội bộ, lambda API nên có hợp đồng rõ ràng để người dùng dự đoán được hành vi.
+When building an internal DSL, lambda APIs should have a clear contract so users can predict behavior.
 
-1. **Đặt kiểu hàm rõ ràng.** Cho biết lambda nhận đối tượng nào, trả kết quả gì và có được phép không trả kết quả hay không.
-2. **Định nghĩa thời điểm thực thi.** Nêu rõ lambda được gọi ngay, khi duyệt dữ liệu hay khi một tác vụ được kích hoạt sau đó.
-3. **Quy định số lần gọi.** Một predicate có thể được gọi một lần cho mỗi phần tử; callback có thể được gọi một hoặc nhiều lần tùy luồng sự kiện.
-4. **Làm rõ ngữ nghĩa capture.** Giải thích cấu hình được đọc theo snapshot hay theo trạng thái hiện tại khi lambda chạy.
-5. **Giới hạn tác dụng phụ khi cần.** Với DSL khai báo, ưu tiên predicate thuần túy và tách hành động có tác động.
-6. **Tránh receiver mơ hồ.** Đặt tên tham số hoặc label rõ ràng khi có nhiều lambda lồng nhau.
-7. **Cung cấp lỗi dễ hiểu.** Khi biểu thức không hợp lệ, chỉ rõ kiểu đầu vào, điều kiện hoặc ngữ cảnh gây lỗi.
-8. **Kiểm thử trường hợp biên.** Kiểm tra lambda capture biến, callback chạy muộn, gọi lặp, lỗi trong callback và truy cập đồng thời.
+1. **Specify clear function types.** State what object the lambda receives, what it returns, and whether returning no value is allowed.
+2. **Define execution timing.** State clearly whether the lambda runs immediately, during data traversal, or when a task triggers later.
+3. **Specify invocation count.** A predicate may be called once per element; a callback may be called once or multiple times depending on event flow.
+4. **Clarify capture semantics.** Explain whether configuration is read as a snapshot or as live state when the lambda runs.
+5. **Restrict side effects when appropriate.** For declarative DSLs, favor pure predicates and separate side-effecting actions.
+6. **Avoid ambiguous receivers.** Use explicit parameter names or labels when nesting multiple lambdas.
+7. **Provide clear error messages.** When an expression is invalid, identify the input type, condition, or context causing the error.
+8. **Test edge cases.** Test variable-capturing lambdas, deferred callbacks, repeated calls, exceptions inside callbacks, and concurrent access.
 
-## 13. Khi nào nên dùng lambda, closure hoặc hàm có tên?
+## 13. When to Use Lambdas, Closures, or Named Functions?
 
-| Tình huống | Cách biểu đạt thường phù hợp |
+| Situation | Usually Suitable Expression |
 |---|---|
-| Một thao tác ngắn chỉ dùng tại một điểm | Lambda tại chỗ |
-| Một điều kiện cần truyền cho `filter`, `map` hoặc API tương tự | Lambda nhận tham số rõ ràng |
-| Hành vi cần nhớ cấu hình được tạo trước đó | Closure capture cấu hình |
-| Hành vi dài, có nhiều bước hoặc cần tái sử dụng rộng | Hàm có tên |
-| Cần giữ trạng thái riêng giữa các lần gọi | Closure có trạng thái hoặc đối tượng chuyên biệt |
-| Cần kiểm soát kiểu và trạng thái phức tạp | Kiểu đối tượng hoặc interface tường minh |
+| A short operation used at a single call site | Inline lambda |
+| A condition passed to `filter`, `map`, or similar APIs | Lambda with explicit parameters |
+| Behavior that needs to remember previously supplied configuration | Closure capturing configuration |
+| Long behavior with many steps or broad reuse | Named function |
+| Maintaining private state across invocations | Stateful closure or dedicated object |
+| Strict control over complex types and state | Explicit class or interface |
 
-Không nên dùng closure chỉ để che giấu một lượng lớn trạng thái. Nếu hành vi có nhiều phụ thuộc, vòng đời hoặc tác động phụ, một lớp hoặc đối tượng có tên với API rõ ràng có thể dễ bảo trì hơn.
+Do not use a closure merely to hide a large amount of state. If behavior has many dependencies, lifecycle rules, or side effects, a named class or object with a clear API is often easier to maintain.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Lambda là biểu thức tạo hàm, giúp truyền hành vi như một giá trị. Closure là hàm đi cùng môi trường từ vựng mà nó cần, cho phép hàm tiếp tục sử dụng các biến bên ngoài sau khi phạm vi tạo ra nó kết thúc. Lambda có thể tạo thành closure khi capture biến, nhưng closure cũng có thể được tạo bởi hàm lồng có tên.
+A lambda is an expression that creates a function, allowing behavior to be passed as a value. A closure is a function paired with the lexical environment it needs, allowing it to keep using external variables after the creating scope has ended. A lambda can form a closure when it captures variables, though closures can also be formed by nested named functions.
 
-Trong DSL nội bộ, lambda giúp thư viện nhận điều kiện, hành động và cấu trúc do người dùng khai báo; closure giúp những biểu thức đó giữ cấu hình hoặc ngữ cảnh cần thiết. Để thiết kế an toàn và dễ hiểu, cần quy định rõ kiểu hàm, biến được capture, vòng đời, thời điểm thực thi, tác dụng phụ và cách xử lý trạng thái dùng chung.
+In internal DSLs, lambdas let libraries accept user-declared conditions, actions, and structures; closures allow those expressions to carry necessary configuration or context. To design safely and clearly, explicitly specify function types, captured variables, lifetimes, execution timing, side effects, and how shared state is handled.

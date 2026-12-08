@@ -1,131 +1,131 @@
-# Phân biệt cận lý thuyết với số đo trên một bộ dữ liệu
+# Distinguishing Theoretical Bounds from Measurements on One Dataset
 
-## 1. Hai câu hỏi khác nhau về chi phí thuật toán
+## 1. Two Different Questions About Algorithm Cost
 
-Khi đánh giá một thuật toán, cần phân biệt:
+When evaluating an algorithm, we must distinguish:
 
-1. **Cận lý thuyết:** Khi kích thước đầu vào n thay đổi, số phép toán hoặc lượng bộ nhớ mà thuật toán cần có thể tăng theo quy luật nào, dưới những giả định nào? Đây là phát biểu về một **họ đầu vào** và một mô hình tính toán.
-2. **Số đo thực nghiệm:** Một bản cài đặt cụ thể mất bao nhiêu thời gian, bộ nhớ hoặc tài nguyên khi chạy trên **bộ dữ liệu cụ thể**, thiết bị, JVM và cấu hình cụ thể? Đây là quan sát có điều kiện, chịu ảnh hưởng của môi trường đo.
+1. **Theoretical bound:** As input size `n` varies, how can the number of operations or memory required by the algorithm grow, and under which assumptions? This is a statement about a **family of inputs** and a computational model.
+2. **Empirical measurement:** How much time, memory, or resources does a specific implementation take when run on a **specific dataset**, device, JVM, and configuration? This is a conditional observation affected by the measurement environment.
 
-Ví dụ, tìm kiếm nhị phân trên mảng đã sắp xếp có cận thời gian tệ nhất O(log n), còn tìm kiếm tuyến tính có cận O(n). Điều đó **không có nghĩa** lần chạy tìm kiếm nhị phân nào cũng có số nano giây nhỏ hơn lần chạy tuyến tính. Với mảng rất ngắn, phần tử ở ngay đầu hoặc bộ nhớ đệm thuận lợi, tìm kiếm tuyến tính có thể nhanh hơn trong một phép đo. Hai kết quả này không mâu thuẫn: một bên mô tả xu hướng tăng trưởng khi n đủ lớn trong mô hình xác định; bên kia mô tả thời gian thực tế trên một trường hợp.
+For example, binary search on a sorted array has worst-case time bound O(log n), whereas linear search has bound O(n). That **does not mean** every binary search run takes fewer nanoseconds than every linear search run. For very short arrays, targets near the front, or cache-friendly access, linear search may be faster in a measurement. These two facts do not contradict each other: one describes asymptotic growth as `n` grows large in a defined model; the other describes actual time on a particular instance.
 
-| Tiêu chí | Cận lý thuyết | Số đo trên bộ dữ liệu |
+| Criterion | Theoretical bound | Measurement on a dataset |
 | --- | --- | --- |
-| Đối tượng | Thuật toán và họ đầu vào hợp lệ | Cài đặt, bộ dữ liệu, máy và phiên chạy |
-| Đại lượng | Số phép toán, lần truy cập, bộ nhớ phụ... | ns, ms, thông lượng, bộ nhớ cấp phát... |
-| Phụ thuộc n | Phân tích hàm theo kích thước n | Quan sát tại một hoặc vài kích thước cụ thể |
-| Kết quả | O, Ω, Θ hoặc công thức chặt hơn | Số đo cùng đơn vị, độ phân tán, điều kiện đo |
-| Cơ sở | Lập luận, đếm phép toán, chứng minh | Thí nghiệm và đo đạc |
-| Giới hạn | Phụ thuộc mô hình và giả định | Phụ thuộc dữ liệu, cấu hình, độ nhiễu |
-| Điều không thể kết luận | Không cho thời gian tuyệt đối | Không tự chứng minh cận cho mọi đầu vào |
+| Subject | Algorithm and family of valid inputs | Implementation, dataset, machine, and run |
+| Quantity | Operation counts, accesses, auxiliary space... | ns, ms, throughput, allocated memory... |
+| Dependence on `n` | Function analysis in terms of size `n` | Observation at one or a few specific sizes |
+| Result | O, Ω, Θ, or tighter formulas | Measured values with units, variance, conditions |
+| Basis | Reasoning, operation counting, proofs | Experimentation and measurement |
+| Limitations | Depends on model and assumptions | Depends on data, setup, noise |
+| Cannot conclude | Does not give absolute wall-clock time | Does not by itself prove bounds for all inputs |
 
-Cả hai đều hữu ích: phân tích lý thuyết cho biết khả năng mở rộng về nguyên tắc; đo đạc giúp lựa chọn và tối ưu một cài đặt trong bối cảnh sử dụng thực tế.
+Both are useful: theoretical analysis tells us scalability in principle; measurement helps select and tune an implementation in a real usage context.
 
-## 2. Phải xác định n, miền đầu vào và mô hình chi phí
+## 2. You Must Define `n`, Input Domain, and Cost Model
 
-Trước khi viết O(n) hoặc O(log n), hãy trả lời ba câu hỏi:
+Before writing O(n) or O(log n), answer three questions:
 
-- **n là gì?** Số phần tử mảng, số đỉnh V và cạnh E, độ dài chuỗi, số chữ số, số truy vấn hay tổng kích thước dữ liệu? Với đồ thị thường cần T(V, E), không ép mọi thứ vào một n mơ hồ.
-- **Đầu vào hợp lệ có những tính chất gì?** Đã sắp xếp, trọng số không âm, không có chu trình, cấu trúc cân bằng... Những giả định này quyết định cận nào áp dụng.
-- **Đếm chi phí nào?** So sánh khóa, phép cộng, thao tác trên mảng, lần truy cập bộ nhớ, số bộ nhớ phụ hoặc thời gian theo mô hình RAM. Một thao tác “hằng số” trong mô hình đơn giản chưa chắc có độ trễ cố định trên phần cứng thực.
+- **What is `n`?** Array element count, vertex count V and edge count E, string length, digit count, query count, or total data size? For graphs we usually need T(V, E), rather than forcing everything into a vague `n`.
+- **What properties do valid inputs have?** Already sorted, nonnegative weights, acyclic, balanced structure... These assumptions govern which bounds apply.
+- **Which cost is counted?** Key comparisons, additions, array operations, memory accesses, auxiliary space cells, or RAM-model time. An operation treated as "constant" in a simple model may not have fixed latency on real hardware.
 
-Có thể mô tả chi phí của một đầu vào cụ thể x bằng C(x). Khi kích thước được xác định, chi phí tệ nhất có dạng:
+The cost of a specific input `x` can be written C(x). Once size is fixed, worst-case cost has the form:
 
 ~~~text
-T_worst(n) = max { C(x) : x là đầu vào hợp lệ có kích thước n }
+T_worst(n) = max { C(x) : x is a valid input of size n }
 ~~~
 
-Đây là giá trị lớn nhất **trên toàn bộ họ đầu vào hợp lệ cùng kích thước n**. Một lần đo C(x₀) chỉ cho biết chi phí của x₀; nó không xác định giá trị lớn nhất trên tất cả x.
+This is the maximum **across the entire family of valid inputs of size `n`**. A single measurement C(x₀) reveals only the cost of x₀; it does not determine the maximum over all `x`.
 
-Nếu xử lý n phần tử trên mảng và mỗi phần tử được xét đúng một lần với chi phí hằng số, số lần xét tăng tuyến tính theo n. Nhưng nếu việc “xét một phần tử” bao gồm thao tác xử lý chuỗi có độ dài biến thiên, phải tính cả chi phí đó. Chỉ chọn mô hình chi phí sau khi hiểu hành vi thực tế.
+If processing `n` array elements and inspecting each element once with constant cost, inspection count grows linearly with `n`. However, if "inspecting an element" includes processing variable-length strings, that cost must be included too. Choose a cost model only after understanding the actual behavior.
 
-## 3. Hiểu đúng O, Ω và Θ
+## 3. Understanding O, Ω, and Θ Accurately
 
-Với hàm chi phí T(n) không âm khi n đủ lớn, và hàm f(n) dương:
+For a cost function T(n) that is nonnegative for sufficiently large `n`, and a positive function f(n):
 
-- **O(f(n)) — cận trên tiệm cận:** tồn tại các hằng số c > 0 và n₀ sao cho T(n) ≤ c·f(n) với mọi n ≥ n₀.
-- **Ω(f(n)) — cận dưới tiệm cận:** tồn tại c > 0 và n₀ sao cho T(n) ≥ c·f(n) với mọi n ≥ n₀.
-- **Θ(f(n)) — cận chặt tiệm cận:** vừa thuộc O(f(n)) vừa thuộc Ω(f(n)), tức tăng trưởng bị kẹp trên và dưới bởi các bội số hằng của f(n) khi n đủ lớn.
+- **O(f(n)) — asymptotic upper bound:** there exist constants c > 0 and n₀ such that T(n) ≤ c·f(n) for all n ≥ n₀.
+- **Ω(f(n)) — asymptotic lower bound:** there exist c > 0 and n₀ such that T(n) ≥ c·f(n) for all n ≥ n₀.
+- **Θ(f(n)) — asymptotic tight bound:** belongs to both O(f(n)) and Ω(f(n)), meaning growth is sandwiched above and below by constant multiples of f(n) for sufficiently large `n`.
 
-Các ký hiệu này **không mặc nhiên chỉ trường hợp tệ nhất**. Ta có thể nói T_best(n) = Θ(1), T_worst(n) = Θ(n) và T_average(n) = Θ(n) cho tìm kiếm tuyến tính theo các giả định thích hợp. Phải ghi rõ biến thể nào đang được phân tích.
+These notations **do not automatically mean worst case**. We can say T_best(n) = Θ(1), T_worst(n) = Θ(n), and T_average(n) = Θ(n) for linear search under appropriate assumptions. Always state which variant is under analysis.
 
-Một thuật toán có T(n) = 3n + 7 là O(n), Ω(n) và Θ(n). Vì vậy, câu “độ phức tạp của thuật toán là O(n²)” chỉ khẳng định một cận trên; với T(n) = 3n + 7, phát biểu O(n²) cũng đúng nhưng lỏng hơn O(n). Nếu muốn khẳng định mức tăng trưởng chặt, dùng Θ và đưa ra lập luận tương ứng. Từ “cận dưới Ω(n)” cũng không đồng nghĩa “mọi thuật toán giải bài toán đều cần Ω(n)”: muốn kết luận **cận dưới của bài toán** phải chứng minh điều đó cho mọi thuật toán trong mô hình đang xét, không chỉ một thuật toán cụ thể.
+An algorithm with T(n) = 3n + 7 is O(n), Ω(n), and Θ(n). Thus saying "the algorithm's complexity is O(n²)" only states an upper bound; for T(n) = 3n + 7, O(n²) is also true yet looser than O(n). When claiming tight growth rate, use Θ and supply the matching reasoning. Saying "lower bound Ω(n)" also does not mean "every algorithm for the problem needs Ω(n)": concluding a **problem lower bound** requires proving it for all algorithms in the active model, not just one specific algorithm.
 
-Ký hiệu tiệm cận bỏ qua các hệ số nhân cố định, các số hạng bậc thấp và một tiền tố kích thước hữu hạn. Do đó:
+Asymptotic notation drops fixed constant multipliers, lower-order terms, and a finite size prefix. Thus:
 
 ~~~text
 T_A(n) = 100n
 T_B(n) = n log₂ n
 ~~~
 
-Cả hai đều có biểu thức tăng trưởng khác nhau, nhưng với n nhỏ, hệ số 100 có thể khiến A tốn nhiều phép toán hơn B. Khi n rất lớn, n log n có tốc độ tăng nhanh hơn n. Không thể lấy một giá trị n duy nhất để xác định quan hệ tiệm cận.
+Both have different growth expressions, yet for small `n`, the factor 100 can make A perform more operations than B. When `n` is very large, `n log n` grows faster than `n`. A single value of `n` cannot determine an asymptotic relationship.
 
-## 4. Best case, worst case, average case và amortized
+## 4. Best Case, Worst Case, Average Case, and Amortized
 
-**Trường hợp tốt nhất (best case)** là đầu vào hợp lệ kích thước n có chi phí nhỏ nhất. **Trường hợp tệ nhất (worst case)** có chi phí lớn nhất. **Chi phí trung bình lý thuyết (average case)** cần một **phân phối xác suất được khai báo rõ** trên các đầu vào; không có phân phối thì nói “trung bình” có thể thiếu ý nghĩa.
+**Best case** is the valid input of size `n` with minimum cost. **Worst case** has maximum cost. **Theoretical average case** requires an **explicitly declared probability distribution** over inputs; without a distribution, saying "average" can be meaningless.
 
-Ví dụ với tìm kiếm tuyến tính trong mảng n phần tử:
+Example with linear search in an `n`-element array:
 
-- Khi target nằm ngay vị trí đầu, số phần tử được kiểm tra là 1: best case Θ(1).
-- Khi target vắng mặt, phải kiểm tra n phần tử: worst case Θ(n).
-- Nếu target chắc chắn có mặt, mỗi vị trí xuất hiện đều có xác suất 1/n, các phần tử phân biệt, thì số phép kiểm tra trung bình là (n + 1)/2: average case Θ(n).
-- Nếu xác suất target vắng mặt cao, giá trị trung bình phụ thuộc thêm vào xác suất ấy; không thể tự dùng (n + 1)/2.
+- When `target` is at the very first slot, elements checked = 1: best case Θ(1).
+- When `target` is absent, all `n` elements must be checked: worst case Θ(n).
+- If `target` is guaranteed present, each slot has probability 1/n, and elements are distinct, average checks = (n + 1)/2: average case Θ(n).
+- If `target` has a high probability of absence, the mean depends on that probability as well; `(n + 1)/2` cannot be used blindly.
 
-**Amortized analysis** là một khái niệm riêng: đánh giá chi phí trung bình trên **một chuỗi thao tác được quy định** và chứng minh tổng chi phí bị chặn, dù một số thao tác đơn lẻ tốn kém. Ví dụ một mảng động tăng dung lượng theo hệ số cố định có thao tác thêm phần tử đôi khi phải sao chép nhiều phần tử, nhưng chi phí thêm phần tử *khấu hao* là O(1) trong mô hình thích hợp. Điều này không có nghĩa mọi lần thêm đều O(1) ở trường hợp tệ nhất, và cũng không phải là “thời gian trung bình thu được từ 10 lần chạy”.
+**Amortized analysis** is a separate concept: evaluating average cost over a **specified sequence of operations** and proving total cost is bounded, even though occasional single operations are expensive. For instance, a dynamic array growing capacity by a fixed factor has an append operation that occasionally copies many elements, yet append cost is *amortized* O(1) in the right model. This does not mean every append is O(1) in the worst case, nor is it "average time measured over 10 runs."
 
-Một thống kê từ bộ dữ liệu thực nghiệm — ví dụ “trung bình 12 μs trên 100 truy vấn đã chọn” — là trung bình **mẫu đo**. Nó chỉ có thể đại diện cho hoạt động tương lai khi cách chọn dữ liệu và điều kiện đo thực sự đại diện.
+A statistic from an empirical dataset — such as "mean 12 μs over 100 chosen queries" — is a **sample mean**. It represents future operation only when the data selection and measurement conditions are truly representative.
 
-## 5. Ví dụ đối chiếu: tìm kiếm tuyến tính và tìm kiếm nhị phân
+## 5. Comparison Example: Linear Search vs. Binary Search
 
-Giả sử dữ liệu là mảng int tăng dần, phần tử phân biệt và truy cập ngẫu nhiên. Hai thuật toán đều trả về chỉ số của target hoặc −1 nếu vắng mặt.
+Assume the data is an ascending `int` array with distinct elements and random access. Both algorithms return the index of `target`, or `−1` if absent.
 
-| Điều kiện / thuộc tính | Tìm kiếm tuyến tính | Tìm kiếm nhị phân |
+| Condition / property | Linear search | Binary search |
 | --- | --- | --- |
-| Cần dữ liệu đã sắp xếp? | Không | Có |
-| Phép kiểm tra | Duyệt từ trái sang phải | So sánh phần tử giữa khoảng còn lại |
+| Requires sorted data? | No | Yes |
+| Check strategy | Scan left to right | Compare middle element of remaining interval |
 | Best case | Θ(1) | Θ(1) |
-| Worst case | Θ(n) | Θ(log n) khi n đủ lớn |
-| Bộ nhớ phụ cho bản lặp | Θ(1) | Θ(1) |
-| Thực nghiệm có thể ảnh hưởng bởi | Tính liên tục bộ nhớ, vị trí target | Nhánh điều kiện, mẫu truy cập bộ nhớ, cache |
+| Worst case | Θ(n) | Θ(log n) for sufficiently large `n` |
+| Auxiliary space (iterative) | Θ(1) | Θ(1) |
+| Experiments may be affected by | Memory contiguity, target position | Conditional branches, memory access pattern, cache |
 
-Với n là lũy thừa của 2 và target là **phần tử cuối cùng**, thuật toán tuyến tính phải kiểm tra n vị trí. Phiên bản tìm kiếm nhị phân dùng khoảng chỉ số đóng và chia đôi sẽ kiểm tra log₂(n) + 1 vị trí cho các n sau:
+When `n` is a power of 2 and `target` is the **last element**, linear search inspects `n` positions. The binary search variant using a closed index interval and halving inspects `log₂(n) + 1` positions for these `n`:
 
-| n | Số vị trí tuyến tính kiểm tra | Số vị trí nhị phân kiểm tra |
+| n | Linear positions checked | Binary positions checked |
 | ---: | ---: | ---: |
 | 128 | 128 | 8 |
-| 4.096 | 4.096 | 13 |
-| 65.536 | 65.536 | 17 |
+| 4,096 | 4,096 | 13 |
+| 65,536 | 65,536 | 17 |
 
-Đây là **số bước từ thuật toán trên một đầu vào được chọn**, không phải số nano giây. Mỗi bước nhị phân có thể gồm nhiều phép so sánh nhánh và truy cập ở vị trí xa nhau; mỗi bước tuyến tính có thể tận dụng dữ liệu liên tục trong cache. Không được chuyển tỷ lệ 65.536/17 thành lời hứa “nhanh hơn 3.855 lần” trên máy thật.
+These are **algorithm step counts on one chosen input**, not nanoseconds. Each binary step may involve multiple branch comparisons and non-contiguous memory accesses; each linear step can benefit from contiguous cache lines. Do not convert the ratio 65,536/17 into a promise of "3,855× faster" on real hardware.
 
-Cần lưu ý tổng quy trình: nếu mảng **chưa sắp xếp**, muốn dùng tìm kiếm nhị phân có thể phải trả chi phí sắp xếp trước, thường O(n log n) bằng một thuật toán sắp xếp so sánh phù hợp, rồi O(log n) cho mỗi truy vấn. Với q truy vấn trên cùng dữ liệu được tái sử dụng, tổng cận có thể là O(n log n + q log n). Nếu chỉ có một truy vấn, quét tuyến tính O(n) có thể hợp lý hơn. Đây là phép so sánh hai **bài toán vận hành khác nhau** nếu quên tính bước chuẩn bị dữ liệu.
+Also consider the overall workflow: if the array is **unsorted**, using binary search may require paying sorting cost upfront, typically O(n log n) with an appropriate comparison sort, followed by O(log n) per query. For `q` queries on the same reused data, total bound can be O(n log n + q log n). If there is only one query, an O(n) linear scan may be more sensible. Comparing them without counting data preparation compares two **different operational problems**.
 
-## 6. Đo thời gian thực nghiệm phải đặt trong ngữ cảnh
+## 6. Empirical Timing Must Be Placed in Context
 
-Một kết quả đo có thể hình dung như:
+A measurement outcome can be thought of as:
 
 ~~~text
 observedTime = measure(implementation, dataset, environment, procedure)
 ~~~
 
-Nó phụ thuộc ít nhất vào:
+It depends at least on:
 
-1. **Dataset:** kích thước n, phân phối giá trị, tỷ lệ truy vấn tìm thấy/không thấy, độ trùng lặp, vị trí target, thứ tự, dữ liệu có nằm trong cache không.
-2. **Implementation:** ngôn ngữ, cấu trúc dữ liệu, kiểm tra lỗi, lựa chọn hàm thư viện, mức tối ưu, cấp phát bộ nhớ.
-3. **Environment:** CPU, RAM, tải nền, giới hạn năng lượng, trạng thái cache, hệ điều hành, phiên bản JVM, bộ thu gom rác.
-4. **Procedure:** thời gian khởi động, warm-up, số lượt lặp, thứ tự chạy các ứng viên, cách gộp kết quả, có tính thời gian tạo input/đọc file vào phép đo không.
+1. **Dataset:** size `n`, value distribution, hit/miss ratio, duplicate rate, target placement, ordering, whether data is already cached.
+2. **Implementation:** language, data structure, error checking, library choice, optimization level, memory allocations.
+3. **Environment:** CPU, RAM, background load, power limits, cache state, OS, JVM version, garbage collector.
+4. **Procedure:** startup time, warm-up, repetition count, execution order of candidates, aggregation method, whether input creation/file I/O is included in timing.
 
-Một chương trình Java vừa khởi động có thể chưa được JIT tối ưu giống chương trình chạy lâu. Những đợt garbage collection hoặc tác vụ nền có thể làm vài lượt đo chậm đột biến. Với thao tác quá ngắn, chi phí vòng lặp, đồng hồ và gọi hàm có thể chiếm tỷ lệ lớn. Vì vậy, phép đo chỉ một lần thường không đáng tin để so sánh sát sao.
+A freshly started Java program may not yet be JIT-optimized like a warmed-up program. Garbage collection pauses or background OS tasks can make occasional runs spike. For very short operations, loop, timer, and call overhead can dominate. Thus, a single measurement is usually unreliable for close comparisons.
 
-**System.nanoTime()** phù hợp để đo khoảng thời gian trôi qua giữa hai mốc trong cùng tiến trình; giá trị tuyệt đối của nó không có ý nghĩa như giờ đồng hồ. **System.currentTimeMillis()** là đồng hồ lịch, độ phân giải và khả năng điều chỉnh thời gian khiến nó không phải lựa chọn tốt cho microbenchmark. Tuy nhiên, dùng nanoTime() không tự biến một vòng lặp thủ công thành phép đo chuẩn: JVM vẫn có thể tối ưu mã, làm nóng khác nhau và tạo nhiễu.
+**System.nanoTime()** is suitable for measuring elapsed intervals between two points within the same process; its absolute value has no wall-clock meaning. **System.currentTimeMillis()** is a calendar clock whose resolution and time adjustments make it unsuitable for microbenchmarking. However, using `nanoTime()` does not automatically turn a manual loop into a valid benchmark: the JVM can still optimize code, warm up differently, and introduce noise.
 
-Khi quan sát bộ nhớ, phải làm rõ đang nói **bộ nhớ phụ theo cận lý thuyết**, **heap đã cấp phát**, **heap đang được sử dụng**, **RSS của tiến trình** hay **đỉnh sử dụng bộ nhớ**. Các đại lượng khác nhau không thể thay thế cho nhau.
+When observing memory, clarify whether referring to **theoretical auxiliary space**, **allocated heap**, **live heap used**, **process RSS**, or **peak memory usage**. Different metrics cannot substitute for one another.
 
-## 7. Thực hành Java 17: cùng một bộ truy vấn, hai cách giải
+## 7. Java 17 Practice: One Query Set, Two Approaches
 
-Chương trình độc lập dưới đây tạo mảng số nguyên tăng dần và cùng một danh sách 3.000 truy vấn cho mỗi kích thước. Một phần năm truy vấn cố ý không tìm thấy (target = −1), còn lại truy vấn phần tử có mặt. Cả hai thuật toán xử lý **chính xác cùng tập truy vấn**. Chương trình kiểm tra hai kết quả khớp nhau, làm nóng mỗi cách, đo 5 lượt và lấy trung vị của **thời gian mỗi lượt / số truy vấn**.
+The standalone program below creates an ascending integer array and an identical list of 3,000 queries for each size. One-fifth of the queries intentionally miss (`target = −1`), while the rest query existing elements. Both algorithms process the **exact same query set**. The program verifies that both return matching answers, warms up each method, measures 5 repetitions, and takes the median of **time per repetition / query count**.
 
-Lưu tệp **TheoryVsMeasurement.java**:
+Save as **TheoryVsMeasurement.java**:
 
 ~~~java
 import java.util.Arrays;
@@ -248,14 +248,14 @@ public final class TheoryVsMeasurement {
 }
 ~~~
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ~~~bash
 javac TheoryVsMeasurement.java
 java TheoryVsMeasurement
 ~~~
 
-Chương trình in **ba dòng**, mỗi dòng gồm số vị trí được kiểm tra ở trường hợp target cuối cùng và số đo thời gian. Phần đếm vị trí là xác định:
+The program prints **three lines**, each showing the number of positions probed on the last-element target and measured timings. The probe-count part is deterministic:
 
 ~~~text
 n=128   -> last probes: linear=128, binary=8
@@ -263,65 +263,65 @@ n=4096  -> last probes: linear=4096, binary=13
 n=65536 -> last probes: linear=65536, binary=17
 ~~~
 
-Các mũi tên ở trên chỉ **trích riêng phần thông tin đếm bước**, không phải nguyên văn stdout: dòng thực tế còn có các trường thời gian, ví dụ “median: linear=... ns/query, binary=... ns/query”. **Giá trị ns/query không có đáp án số cố định** và phải lấy từ máy đang chạy; không được chép số đo bịa đặt vào bài báo cáo. Cặp giá trị đếm bước cũng thuộc truy vấn “target là phần tử cuối”, trong khi phép đo dùng hỗn hợp nhiều truy vấn; không so trực tiếp tỷ số đếm bước của trường hợp cuối với tỷ số thời gian của hỗn hợp.
+The arrows above **extract only the step-count portion**, not verbatim stdout: actual lines also include timing fields, such as "median: linear=... ns/query, binary=... ns/query". **The `ns/query` values have no fixed numeric answer** and must be taken from the machine running the code; never fabricate timings in reports. The probe-count pair also applies to the "target is last element" query, whereas timing measures a mixed query workload; do not directly compare the last-element probe ratio with the mixed-workload time ratio.
 
-Vì chương trình chỉ là minh họa cách đặt phép đo, không nên coi kết quả là benchmark đủ chặt để công bố. Để đo vi mô trên JVM nghiêm túc, nên dùng **JMH (Java Microbenchmark Harness)** với cấu hình warm-up, measurement, fork, state và blackhole phù hợp; JMH là thư viện/công cụ bổ sung, **không** có sẵn chỉ nhờ cài JDK 17. Ngay cả với JMH, vẫn cần thiết kế input và môi trường đo đúng mục tiêu.
+Because this program only illustrates how to structure a measurement, its output should not be treated as a publishable rigorous benchmark. For serious JVM microbenchmarking, use **JMH (Java Microbenchmark Harness)** with proper warm-up, measurement, fork, state, and blackhole settings; JMH is an external library/tool, **not** bundled simply by installing JDK 17. Even with JMH, inputs and test environments must still be designed to fit the goal.
 
-## 8. Quy trình thực nghiệm đáng tin hơn
+## 8. A More Reliable Experimental Workflow
 
-1. **Nêu rõ câu hỏi cần đo.** Chẳng hạn “với các mảng tăng dần có 80% truy vấn tìm thấy và 20% không thấy, thời gian trung vị/truy vấn thay đổi thế nào khi n tăng?” Câu hỏi phải gắn với tải công việc thực tế.
-2. **Xác nhận tính đúng.** So sánh với oracle đơn giản hoặc kiểm thử thuộc tính trên đầu vào hợp lệ trước khi đo. Một thuật toán trả sai nhưng nhanh không phải lời giải có thể so sánh.
-3. **Đặt các kích thước n có ý nghĩa.** Chọn nhiều cấp độ lớn nhỏ, tốt nhất cách nhau theo bội số để quan sát xu hướng. Không suy ra đồ thị tăng trưởng từ một điểm dữ liệu.
-4. **Kiểm soát đặc trưng đầu vào.** Cùng kích thước không đồng nghĩa cùng độ khó: tìm giá trị ở đầu, cuối, vắng mặt hay trên phân phối lệch có thể khác nhau rất nhiều.
-5. **Xác định ranh giới đo.** Nếu chi phí tạo mảng hay sắp xếp có phát sinh trong hệ thống thật, báo cáo riêng hoặc tính trong end-to-end; nếu chỉ đo truy vấn sau khi tiền xử lý, nói rõ.
-6. **Lặp và ghi phân tán.** Warm-up phù hợp, đo nhiều lượt/fork, công bố trung vị cùng khoảng biến thiên hoặc phân vị; ghi cả số lượt đo. Tránh dùng một giá trị đẹp nhất.
-7. **Giảm nhiễu và tối ưu hóa sai.** Hạn chế tải nền, theo dõi GC/JIT, bảo đảm kết quả phép tính được sử dụng, tránh phép đo quá ngắn; thay đổi thứ tự chạy để phát hiện ảnh hưởng cache hoặc thứ tự.
-8. **Báo cáo khả năng tái lập.** Phiên bản Java, hệ điều hành, CPU, tùy chọn JVM, đặc tả input, seed sinh dữ liệu, đơn vị, số vòng lặp và cách tổng hợp đều có giá trị.
-9. **Đối chiếu lý thuyết với thực nghiệm.** Một xu hướng quan sát được có thể *phù hợp* với cận dự đoán, nhưng không phải chứng minh tiệm cận. Nếu không phù hợp, xem lại miền dữ liệu, đơn vị chi phí, code, JIT và tiền xử lý.
+1. **State the exact question to measure.** For instance, "for ascending arrays with 80% hit queries and 20% miss queries, how does median time/query change as `n` grows?" The question must reflect realistic workloads.
+2. **Verify correctness.** Compare against a simple oracle or property checks on valid inputs before measuring. A fast yet wrong algorithm is not a valid contender.
+3. **Choose meaningful sizes `n`.** Pick multiple small and large scales, preferably spaced multiplicatively to observe trends. Do not infer a growth curve from a single data point.
+4. **Control input characteristics.** Same size does not imply same difficulty: targets at front, back, absent, or skewed distributions can differ dramatically.
+5. **Define measurement boundaries.** If array creation or sorting happens in the real system, report it separately or measure end-to-end; if measuring queries only after preprocessing, state so explicitly.
+6. **Repeat and report dispersion.** Proper warm-up, multiple runs/forks, report median along with range or quantiles; record repetition count. Avoid picking only the single best timing.
+7. **Reduce noise and dead-code elimination.** Limit background load, monitor GC/JIT, ensure computed outputs are consumed, avoid overly short measurements; vary execution order to detect cache or ordering bias.
+8. **Report reproducibility details.** Java version, OS, CPU, JVM flags, input specification, generation seed, units, iterations, and aggregation method all matter.
+9. **Compare theory with experiment.** An observed trend may *align* with a predicted bound, yet is not an asymptotic proof. If they diverge, inspect data domain, cost units, code, JIT, and preprocessing.
 
-Một báo cáo thí nghiệm hữu ích phân tách **giả thuyết**, **điều kiện**, **đơn vị đo**, **số liệu thực thu**, **độ bất định** và **kết luận có giới hạn**. Ví dụ: “Trong môi trường X, với bộ truy vấn Y và kích thước n thuộc tập Z, cài đặt A có trung vị nhỏ hơn B” là phát biểu có thể kiểm tra lại. Câu “A luôn nhanh hơn B vì O(log n) nhỏ hơn O(n)” là suy diễn quá mức.
+A useful experiment report separates **hypothesis**, **conditions**, **measurement units**, **observed numbers**, **uncertainty**, and **scoped conclusion**. For example: "In environment X, on query set Y and sizes `n` in Z, implementation A has a lower median than B" is a testable claim. Saying "A is always faster than B because O(log n) < O(n)" overgeneralizes.
 
-## 9. Diễn giải số liệu và tránh kết luận sai
+## 9. Interpreting Numbers and Avoiding Wrong Conclusions
 
-### Một điểm đo không xác định hàm tăng trưởng
+### One Data Point Does Not Determine Growth Order
 
-Giả sử hai thuật toán đều mất 2 ms với n = 1.000 trong một bài thử. Điều này không chứng minh chúng có cùng Θ(n), cùng cận tệ nhất hoặc cùng chi phí ở n = 1.000.000. Hai hàm có thể trùng nhau tại một điểm nhưng khác nhau hoàn toàn về tăng trưởng. Nếu muốn suy đoán xu hướng, đo thêm nhiều kích thước và kiểm soát phân phối; để khẳng định cận, phải phân tích thuật toán.
+Suppose two algorithms both take 2 ms at n = 1,000 in a test. This does not prove they share the same Θ(n), the same worst-case bound, or the same cost at n = 1,000,000. Two functions can intersect at one point while differing completely in growth. To explore trends, measure across multiple sizes and control distributions; to establish bounds, analyze the algorithm.
 
-### Tỷ lệ tốc độ chỉ có nghĩa trong bối cảnh đã đo
+### Speedup Ratios Apply Only to the Measured Context
 
-Nếu cùng bộ dữ liệu và thủ tục, A mất t_A và B mất t_B (đều dương), tỷ lệ t_A / t_B mô tả tốc độ **của chính phép thử ấy**. Tỷ lệ đó không phải tỷ lệ số phép toán tiệm cận và không tự áp dụng cho đầu vào hoặc máy khác. Với số đo nhỏ, cần xem độ phân tán trước khi diễn giải một chênh lệch vài phần trăm.
+If on the same dataset and procedure A takes t_A and B takes t_B (both positive), the ratio t_A / t_B describes the speed **of that specific test**. That ratio is not an asymptotic operation-count ratio and does not automatically transfer to other inputs or machines. For small measurements, inspect variance before interpreting a few-percent difference.
 
-### Mô hình lý thuyết không phải số chu kỳ CPU
+### Theoretical Models Are Not CPU Cycles
 
-Cận O(log n) có thể dựa trên số phần tử kiểm tra, trong khi một lần đọc bộ nhớ khác vùng cache có độ trễ cao hơn rất nhiều lần đọc liên tục. Hiệu năng phần cứng còn phụ thuộc dự đoán nhánh, vector hóa, bộ nhớ cấp phát và tương tác GC. Ngược lại, một thuật toán có cận xấu hơn vẫn có thể hoạt động tốt cho kích thước dữ liệu thường gặp. Cần cân nhắc cả tính đúng, dữ liệu thực tế, thời gian phát triển và tính đơn giản của cài đặt.
+An O(log n) bound may count probed elements, whereas a memory read hitting a different cache region has far higher latency than sequential reads. Hardware performance also depends on branch prediction, vectorization, memory allocations, and GC interaction. Conversely, an algorithm with a worse asymptotic bound can still perform well for typical data sizes. Consider correctness, real data, development time, and implementation simplicity together.
 
-### Phân biệt chi phí một truy vấn và chi phí cả chuỗi
+### Distinguish Single-Query Cost from Sequence Cost
 
-Nếu cần 10.000 truy vấn trên một tập dữ liệu giữ nguyên, việc đầu tư sắp xếp hoặc xây dựng chỉ mục có thể được khấu trừ qua nhiều lượt truy vấn. Nếu chỉ cần 1 truy vấn, chi phí tiền xử lý có thể áp đảo. Khi báo cáo, nêu rõ n, số truy vấn q, tần suất cập nhật dữ liệu và chi phí xây dựng/duy trì cấu trúc.
+If 10,000 queries run on an unchanging dataset, investing in sorting or building an index can be amortized across many queries. If only 1 query is needed, preprocessing cost may dominate. When reporting, state `n`, query count `q`, data update frequency, and structure build/maintenance cost.
 
-## 10. Những lỗi thường gặp
+## 10. Common Pitfalls
 
-- **Đọc O(n) như “mất n milli giây”.** Big-O không có đơn vị thời gian; nó mô tả tốc độ tăng trưởng của đại lượng đã chọn.
-- **Nhìn một biểu đồ rồi “chứng minh” Θ(n).** Một số hữu hạn điểm đo không chứng minh mệnh đề với mọi n đủ lớn.
-- **Không nói đến best/worst/average.** Một lần tìm thấy ngay đầu không đại diện cho trường hợp tệ nhất của tìm kiếm tuyến tính.
-- **Nhầm O và Θ.** O(n²) có thể là cận trên đúng nhưng lỏng cho thuật toán thực tế Θ(n); không kết luận tốc độ tăng chính xác chỉ từ cận trên.
-- **Dùng dữ liệu không đúng tiền điều kiện.** Kết quả tìm kiếm nhị phân trên mảng không sắp xếp không có giá trị để xác nhận thuật toán.
-- **Đo hai cách trên hai bộ dữ liệu khác nhau.** Phải so sánh cùng phân phối, kích thước và điều kiện hoặc giải thích sự khác biệt.
-- **Đo cả tạo dữ liệu ở một bên, bỏ ở bên kia.** Cần cùng ranh giới hoặc báo cáo từng công đoạn.
-- **Không warm-up JVM, chỉ chạy một lần, hoặc không chống việc phép tính bị tối ưu bỏ.** Dễ thu được giá trị bị nhiễu hoặc không đo đúng phép tính định đo.
-- **Đổi đơn vị mà không ghi.** Phải phân biệt ns/query, ms/batch, queries/s; tốc độ thông lượng và độ trễ là hai đại lượng khác nhau.
-- **Cho rằng thời gian đo nhỏ hơn nghĩa là thuật toán tốt hơn về mọi mặt.** Cần xét bộ nhớ, độ ổn định, trường hợp biên, chi phí chuẩn bị và tính đúng.
+- **Reading O(n) as "takes `n` milliseconds."** Big-O has no time units; it describes the growth rate of the chosen metric.
+- **Looking at a chart and "proving" Θ(n).** A finite set of measured points does not prove a statement for all sufficiently large `n`.
+- **Omitting best/worst/average.** Finding a match right at the start does not represent linear search's worst case.
+- **Confusing O and Θ.** O(n²) can be a valid yet loose upper bound for an algorithm actually taking Θ(n); do not claim exact growth rate from an upper bound alone.
+- **Using data violating preconditions.** Binary search results on an unsorted array cannot validate the algorithm.
+- **Measuring two methods on two different datasets.** Compare on identical distributions, sizes, and conditions, or explain the difference.
+- **Timing data generation in one method and omitting it in the other.** Use identical boundaries or report each stage separately.
+- **Skipping JVM warm-up, running once, or failing to prevent computation elimination.** Easily produces noisy readings or fails to measure the intended computation.
+- **Changing units without noting it.** Distinguish `ns/query`, `ms/batch`, `queries/s`; throughput and latency are different quantities.
+- **Assuming lower measured time means better in every respect.** Consider memory, stability, edge cases, preparation cost, and correctness.
 
-## 11. Checklist khi đọc một kết quả phân tích/benchmark
+## 11. Checklist When Reading an Analysis or Benchmark Result
 
-Trước khi tin một tuyên bố “thuật toán A tốt hơn B”, tự hỏi:
+Before trusting a claim that "algorithm A is better than B," ask:
 
-- Kích thước n là gì và dữ liệu có đáp ứng tiền điều kiện của hai thuật toán?
-- Phát biểu O/Ω/Θ nói về best, worst, average hay amortized? Mô hình chi phí là gì?
-- Chi phí tiền xử lý, cấp phát và số lần truy vấn có được tính nhất quán?
-- Số đo được lấy ở máy/JVM nào, trên input nào, trong bao nhiêu lượt?
-- Đơn vị, trung vị, độ phân tán và sai số đo có được nêu?
-- Hai phiên bản có trả **kết quả đúng tương đương** trên cùng dữ liệu?
-- Kết luận có chỉ giới hạn trong điều kiện đo hay đã suy rộng quá mức?
+- What is size `n`, and does the data satisfy both algorithms' preconditions?
+- Does the O/Ω/Θ statement refer to best, worst, average, or amortized? What is the cost model?
+- Are preprocessing, allocations, and query counts accounted for consistently?
+- On which machine/JVM, which inputs, and over how many runs were measurements taken?
+- Are units, median, dispersion, and measurement error reported?
+- Do both versions return **equivalently correct results** on the same data?
+- Is the conclusion scoped to measured conditions or overgeneralized?
 
-**Nguyên tắc cốt lõi:** Cận lý thuyết giúp hiểu mức tăng trưởng và các giới hạn có thể chứng minh; số đo giúp hiểu hiệu suất quan sát được trên dữ liệu và máy cụ thể. Dùng cận để lý giải khả năng mở rộng, dùng thí nghiệm để chọn cách cài đặt trong bối cảnh thật, và luôn ghi rõ giả định của từng kết luận.
+**Core principle:** Theoretical bounds explain growth rates and provable limits; measurements show observed performance on specific data and hardware. Use bounds to reason about scalability, use experiments to choose implementations in real contexts, and always state the assumptions behind every conclusion.

@@ -1,54 +1,54 @@
-# Kiểm thử luồng liên dịch vụ mà không phụ thuộc môi trường dùng chung
+# Testing Cross-Service Flows Without Depending on Shared Environments
 
-> **Ngữ cảnh:** Software Design Architecture → System Architecture → Microservices → Chiến lược kiểm thử. Bài viết trình bày cách kiểm thử luồng nghiệp vụ xuyên qua nhiều microservice bằng cách kiểm soát ranh giới, dữ liệu và dependency của từng bài kiểm thử, nhằm có kết quả lặp lại được trên máy lập trình viên và CI mà không cần chờ một môi trường staging/integration dùng chung luôn sẵn sàng.
+> **Context:** Software Design Architecture → System Architecture → Microservices → Testing Strategy. This article presents how to test business flows spanning multiple microservices by controlling each test's boundaries, data, and dependencies, achieving repeatable results on developer machines and in CI without waiting for a shared staging/integration environment to always be available.
 
-## 1. Vì sao môi trường dùng chung trở thành nút nghẽn?
+## 1. Why Do Shared Environments Become a Bottleneck?
 
-Một thao tác đặt hàng có thể đi qua API Gateway → Order Service → Inventory Service → Payment Service → message broker → Notification Service. Mỗi service có database, phiên bản deploy, cấu hình và nhịp phát triển riêng. Nếu mọi testcase đều gọi vào staging chung, một lỗi test có thể bắt nguồn từ bất kỳ mắt xích nào, kể cả khi code vừa thay đổi hoàn toàn chính xác.
+An order placement operation may traverse API Gateway → Order Service → Inventory Service → Payment Service → message broker → Notification Service. Each service has its own database, deployed version, configuration, and development cadence. If every test case calls into shared staging, a test failure can originate from any link in the chain, even when the newly changed code is completely correct.
 
-Các vấn đề thường gặp:
+Common problems:
 
-- **Chờ lịch deploy:** Order team phải chờ Inventory, Payment hoặc hạ tầng triển khai phiên bản mới thì mới kiểm thử được.
-- **Trạng thái dữ liệu trôi:** test A trừ tồn kho, test B tạo order trùng ID, một background job đã xử lý message từ lần chạy trước.
-- **Va chạm CI:** hai pull request cùng sử dụng một account, tenant, queue, topic hoặc database và làm hỏng fixture của nhau.
-- **Flaky tests:** cùng commit, một lúc pass một lúc fail vì network, VPN, quota, feature flag, cache hoặc service khác đang restart.
-- **Không tạo được lỗi cố ý:** không thể ép Payment staging trả 503, timeout sau khi nhận transaction hoặc duplicate webhook mà không gây ảnh hưởng người khác.
-- **Phản hồi chậm:** phải build/deploy nhiều service, chờ pod sẵn sàng và dọn dữ liệu trước mỗi vòng thử.
-- **Khó xác định owner:** lỗi HTTP 500 trong E2E có thể là bug logic của Order, schema của Inventory, config secret, RBAC hoặc broker.
+- **Waiting on deployment schedules:** the Order team must wait for Inventory, Payment, or infrastructure to deploy a new version before testing.
+- **Drifting data state:** test A deducts stock, test B creates an order with a colliding ID, a background job already processed messages from a prior run.
+- **CI collisions:** two pull requests share the same account, tenant, queue, topic, or database and corrupt each other's fixtures.
+- **Flaky tests:** on the same commit, sometimes passing and sometimes failing due to networking, VPN, quotas, feature flags, caches, or another service restarting.
+- **Inability to inject intentional faults:** you cannot force staging Payment to return 503, time out after committing a transaction, or send duplicate webhooks without disrupting others.
+- **Slow feedback:** having to build/deploy multiple services, wait for pods to become ready, and clean data before each test cycle.
+- **Hard to assign ownership:** an HTTP 500 in E2E could be a logic bug in Order, a schema issue in Inventory, config secrets, RBAC, or the broker.
 
-**Mục tiêu:** chuyển phần lớn kiểm thử nghiệp vụ và hợp đồng sang phạm vi tự kiểm soát (unit, component, integration, contract), chỉ giữ một số bài workflow/deployed smoke để phát hiện rủi ro tương tác thật và hạ tầng. Cách này cải thiện tốc độ phản hồi nhưng vẫn duy trì bằng chứng về tính đúng đắn của hệ phân tán.
+**Goal:** shift most business and contract testing into self-controlled scopes (unit, component, integration, contract), keeping only a few workflow/deployed smoke tests to catch real interaction and infrastructure risks. This speeds up feedback while preserving confidence in distributed correctness.
 
-## 2. Thế nào là kiểm thử độc lập?
+## 2. What Is Independent Testing?
 
-Một bài kiểm thử độc lập không dựa trên một trạng thái có sẵn của môi trường dùng chung. Nó đáp ứng:
+An independent test does not rely on pre-existing state in a shared environment. It satisfies:
 
-1. Có **system under test (SUT)** rõ ràng: một service, một nhóm service hoặc một workflow.
-2. Mỗi dependency là thành phần thật do test khởi tạo hoặc là test double được định nghĩa rõ hành vi.
-3. Phiên bản artifact, schema migration, contract và fixture có thể pin để tái hiện.
-4. Dữ liệu test tự tạo và được dọn trong phạm vi sở hữu; không dựa vào user/order có sẵn ở staging.
-5. Thời gian, timeout, retry, random ID, feature flag và các sự cố cần mô phỏng được điều khiển.
-6. Có thể chạy song song và không làm thay đổi trạng thái của testcase khác.
-7. Khi fail, kết quả chứa thông tin đủ để phân biệt lỗi nghiệp vụ, contract, serialization, transaction, messaging và hạ tầng.
+1. A clear **system under test (SUT)**: one service, a group of services, or a workflow.
+2. Every dependency is either a real component started by the test or a test double with explicitly defined behavior.
+3. Artifact versions, schema migrations, contracts, and fixtures can be pinned for reproducibility.
+4. Test data is self-created and cleaned up within owned scope; no reliance on pre-existing staging users/orders.
+5. Time, timeouts, retries, random IDs, feature flags, and simulated faults are controlled.
+6. Can run in parallel without mutating another test case's state.
+7. On failure, output contains enough detail to distinguish business logic, contract, serialization, transaction, messaging, and infrastructure bugs.
 
-**Độc lập không đồng nghĩa mock mọi thứ.** PostgreSQL, Kafka hoặc Redis thật có thể chạy trong container tạm do test sở hữu. Ngược lại, gọi một Payment Provider thật chỉ để test chính sách xử lý lỗi 409 của Order thường không cần thiết; stub có response xác định sẽ nhanh và ít nhiễu hơn.
+**Independence does not mean mocking everything.** Real PostgreSQL, Kafka, or Redis can run in ephemeral containers owned by the test. Conversely, calling a real Payment Provider just to test Order's 409 handling policy is usually unnecessary; a stub with deterministic responses is faster and less noisy.
 
-## 3. Chọn cấp kiểm thử theo rủi ro cần phát hiện
+## 3. Choosing Test Levels by the Risk to Catch
 
-| Cấp | Những gì chạy thật | Dependency thường thay thế | Mục tiêu |
+| Level | What Runs for Real | Commonly Substituted Dependencies | Objective |
 | --- | --- | --- | --- |
-| Unit | Một class/hàm và business rule | Repository/client fake hoặc mock | Validation, tính toán, state transition |
-| Component | Một microservice với HTTP/API và wiring thật | External HTTP/gRPC downstream | Request → xử lý → lưu state → outbound behavior |
-| Integration | Service + database/broker/cache thật | Service không nằm trong SUT | SQL, migration, transaction, serializer, offset/ack |
-| Consumer contract | Client code với contract mock | Provider thật | Consumer gửi request và xử lý response đúng hợp đồng |
-| Provider verification | Provider implementation thật và test state | External dependency của provider | Provider đáp ứng hợp đồng đã publish |
-| Workflow/slice | Một nhóm service thật và dependency tạm | Provider ngoài phạm vi | Tương tác và state nhiều service có đúng? |
-| Deployed smoke/E2E | Artifact và platform triển khai thật | Ít hoặc không, theo mục tiêu | DNS, ingress, TLS, IAM, service discovery, config |
+| Unit | One class/function and business rules | Fake or mock repositories/clients | Validation, calculations, state transitions |
+| Component | One microservice with real HTTP/API and wiring | External HTTP/gRPC downstreams | Request → processing → persist state → outbound behavior |
+| Integration | Service + real database/broker/cache | Services outside SUT | SQL, migrations, transactions, serializers, offset/ack |
+| Consumer contract | Client code with contract mock | Real provider | Consumer sends requests and handles responses per contract |
+| Provider verification | Real provider implementation and test state | Provider's external dependencies | Provider satisfies published contracts |
+| Workflow/slice | A small group of real services and ephemeral dependencies | Out-of-scope providers | Are multi-service interactions and states right? |
+| Deployed smoke/E2E | Real artifacts and deployment platform | Few or none, per goal | DNS, ingress, TLS, IAM, service discovery, config |
 
-Không yêu cầu mọi testcase đều là E2E. Một unit test tìm bug tính thuế nhanh và chính xác hơn khởi động toàn bộ hệ thống. Một integration test PostgreSQL thật đáng tin hơn mock repository nếu muốn kiểm tra locking và migration. Một consumer contract phát hiện API drift của Inventory trước khi Order và Inventory gặp nhau ở staging.
+Do not require every test case to be E2E. A unit test catches a tax calculation bug faster and more accurately than booting the whole system. A real PostgreSQL integration test is more trustworthy than a mock repository when checking locking and migrations. A consumer contract catches Inventory API drift before Order and Inventory ever meet in staging.
 
-**Test oracle** là điều kiện đúng/sai rõ ràng. Ở component test, có thể xác minh Order đã phát request đúng tới Inventory stub; muốn chứng minh Inventory thực đã trừ hàng, phải có workflow test chạy Inventory thật hoặc bài kiểm thử sở hữu bởi Inventory.
+A **test oracle** is a clear pass/fail condition. In a component test, you can verify Order sent the right request to an Inventory stub; to prove real Inventory actually deducted stock, you need a workflow test running real Inventory or tests owned by Inventory.
 
-## 4. Bài toán mẫu: tạo đơn và thanh toán
+## 4. Sample Problem: Creating an Order and Paying
 
 ~~~text
 Client
@@ -68,28 +68,28 @@ Order Service ----------> Inventory Service
           +--> Outbox --> Kafka/RabbitMQ --> Notification Service
 ~~~
 
-Một kịch bản nghiệp vụ:
+A business scenario:
 
-- **Given:** SKU-001 còn 5 sản phẩm, Payment chấp nhận authorization, chưa có command nào dùng idempotency key K-001.
-- **When:** client gửi POST /orders với SKU-001, số lượng 2, key K-001.
-- **Then:** API trả response đúng contract; Order có trạng thái hợp lệ; reservation và payment không có side effect trùng; event được ghi/publish đúng theo bảo đảm của thiết kế.
+- **Given:** SKU-001 has 5 items, Payment accepts authorization, no command has used idempotency key K-001.
+- **When:** client sends POST /orders with SKU-001, quantity 2, key K-001.
+- **Then:** API returns response per contract; Order reaches valid status; reservation and payment have no duplicate side effects; events are recorded/published per design guarantees.
 
-Ba cấp phù hợp:
+Three suitable levels:
 
-**Component test Order:** chạy Order thật + PostgreSQL tạm; Inventory/Payment trả response từ WireMock. Xác minh request, DB, outbox và error-handling của Order.
+**Order Component Test:** run real Order + ephemeral PostgreSQL; Inventory/Payment return responses from WireMock. Verify requests, DB, outbox, and Order error handling.
 
-**Workflow slice test:** chạy Order + Inventory thật, mỗi service có DB riêng, broker tạm; Payment Provider là stub. Xác minh reservation và trạng thái Order nhất quán.
+**Workflow Slice Test:** run real Order + Inventory, each with its own DB, ephemeral broker; Payment Provider is stubbed. Verify reservation and Order status consistency.
 
-**Deployed smoke test:** chạy image thật trên Kubernetes/managed platform; xác minh ingress, identity, routing, certificate, config và một luồng chính. Không dùng smoke test cho hàng trăm biến thể dữ liệu đã được component/contract tests bao phủ.
+**Deployed Smoke Test:** run real images on Kubernetes/managed platform; verify ingress, identity, routing, certificates, config, and one primary flow. Do not use smoke tests for hundreds of data variants already covered by component/contract tests.
 
-## 5. Kiến trúc component test tự kiểm soát
+## 5. Self-Controlled Component Test Architecture
 
 ~~~text
               Test Runner (JUnit/pytest)
                         |
                         | HTTP
                         v
-                 Order Service thật
+                 Real Order Service
                   /           \
                  v             v
            PostgreSQL      Outbound HTTP Client
@@ -101,24 +101,24 @@ Ba cấp phù hợp:
                               Contract fixtures
 ~~~
 
-Vòng đời khuyến nghị:
+Recommended lifecycle:
 
-1. Sinh run ID, chọn phiên bản image/container và thời hạn cho suite.
-2. Khởi động database, broker nếu cần và các stub trên port động.
-3. Chạy migration và nạp runtime config trước khi service nhận traffic.
-4. Seed dữ liệu tối thiểu, đăng ký stub cho testcase.
-5. Khởi động hoặc dựng context SUT, chờ readiness.
-6. Gửi request hoặc phát message khởi động workflow.
-7. Assert API response, durable state, outbox/message và các interaction cần thiết.
-8. Nếu có xử lý bất đồng bộ, chờ trạng thái cuối bằng condition polling có deadline.
-9. Khi fail, lưu report, structured logs và request journal đã lọc thông tin nhạy cảm.
-10. Dừng consumer/process, cleanup resource thuộc test run.
+1. Generate a run ID, choose image/container versions and suite timeout.
+2. Start database, broker if needed, and stubs on dynamic ports.
+3. Run migrations and load runtime config before the service accepts traffic.
+4. Seed minimal data, register stubs for the test case.
+5. Start or build SUT context, wait for readiness.
+6. Send request or publish message to start workflow.
+7. Assert API response, durable state, outbox/messages, and required interactions.
+8. If async processing exists, wait for final state via condition polling with a deadline.
+9. On failure, save reports, structured logs, and redacted request journals.
+10. Stop consumers/processes, clean up resources owned by the test run.
 
-Khi test sở hữu tất cả resource, nhiều PR có thể chạy đồng thời mà không xóa dữ liệu lẫn nhau. Nếu một suite tái sử dụng broker/container để tiết kiệm startup, các test bên trong vẫn cần topic/schema/ID được cách ly.
+When tests own all resources, multiple PRs can run concurrently without deleting each other's data. If a suite reuses a broker/container to save startup time, tests inside must still isolate topics/schemas/IDs.
 
-## 6. Thiết kế test seam mà không sửa đường đi nghiệp vụ
+## 6. Designing Test Seams Without Altering Business Paths
 
-Các URL, connection string và feature flag nên được inject qua config. Ví dụ:
+URLs, connection strings, and feature flags should be injected via configuration. For example:
 
 ~~~text
 Production:
@@ -132,7 +132,7 @@ Component test:
   DB_URL=jdbc:postgresql://<container-host>:<mapped-port>/orders_test
 ~~~
 
-Service có thể dùng interface và adapter:
+Services can use interfaces and adapters:
 
 ~~~java
 public interface InventoryClient {
@@ -162,48 +162,48 @@ public final class PlaceOrderService {
 }
 ~~~
 
-Unit test inject fake InventoryClient; component test dùng HTTP client thật trỏ tới stub; workflow test trỏ tới Inventory Service thật. Logic nghiệp vụ không đổi. **Tránh nhánh if (env == test) trả thành công giả hoặc tắt authorization/transaction** vì khi đó đường đi được kiểm tra khác production.
+Unit tests inject a fake InventoryClient; component tests use the real HTTP client pointing to a stub; workflow tests point to the real Inventory Service. Business logic never changes. **Avoid branches like `if (env == test)` returning fake success or disabling authorization/transactions**, because the tested path would differ from production.
 
-## 7. Stub, mock, fake và service thật
+## 7. Stubs, Mocks, Fakes, and Real Services
 
-| Công cụ/phương pháp | Thích hợp cho | Cần cảnh giác |
+| Tool / Approach | Well Suited For | Watch Out For |
 | --- | --- | --- |
-| Stub HTTP | Response thành công, hết hàng, timeout, 503 | Stub có thể lệch provider thật |
-| Mock | Xác minh một interaction bắt buộc | Test quá gắn implementation detail |
-| Fake stateful | Unit test các chuỗi state đơn giản | Fake trở thành bản sao sai của production |
-| Contract mock | Consumer test theo artifact có version | Chỉ bao phủ những interaction mô tả |
-| Provider verification | Kiểm chứng implementation theo contract | Không kiểm tra network/IAM production |
-| Container DB/broker thật | SQL, migration, transaction, offset/ack | Tốn startup, cần isolation |
-| Service thật trong slice | Tích hợp thực giữa các service | Suite nặng, khó khoanh lỗi hơn |
+| HTTP stub | Success, out-of-stock, timeout, 503 responses | Stubs can drift from real provider |
+| Mock | Verifying a mandatory interaction | Tests overly tied to implementation details |
+| Stateful fake | Unit tests of simple state sequences | Fakes becoming inaccurate clones of production |
+| Contract mock | Consumer tests using versioned artifacts | Covers only described interactions |
+| Provider verification | Verifying real implementation against contracts | Does not test production networking/IAM |
+| Real DB/broker container | SQL, migrations, transactions, offset/ack | Startup overhead, requires isolation |
+| Real service in slice | True inter-service integration | Heavier suite, harder to pinpoint faults |
 
-Stub nên strict: request sai endpoint/method/header/body phải thất bại rõ, không trả 200 mặc định cho mọi URL. Nên có response cho error codes và độ trễ theo contract. Không cài lại toàn bộ logic reservation/thanh toán vào stub; nếu cần chứng minh logic đó, hãy chạy service sở hữu nó.
+Stubs should be strict: requests with wrong endpoints/methods/headers/bodies must fail loudly, not return 200 by default for any URL. Include responses for error codes and latencies per contract. Do not re-implement all reservation/payment logic inside a stub; if you need to prove that logic, run the service that owns it.
 
-## 8. Consumer-driven contract testing
+## 8. Consumer-Driven Contract Testing
 
-HTTP integration giữa hai nhóm thường thay đổi độc lập. Consumer-driven contract (CDC) tách kiểm chứng tương thích khỏi lịch deploy staging:
+HTTP integrations between two teams often change independently. Consumer-driven contracts (CDC) decouple compatibility verification from staging deploy schedules:
 
 ~~~text
 Order consumer
     |
-    +-- mô tả request/response mà Order sử dụng
-    +-- chạy consumer test trên mock server theo contract
-    +-- publish contract artifact có version
+    +-- describes requests/responses Order uses
+    +-- runs consumer tests against contract mock server
+    +-- publishes versioned contract artifact
                                |
                                v
 Inventory provider
     |
-    +-- chạy implementation thật trong test context
-    +-- seed provider state tương ứng
-    +-- verify interaction từ các contract đang hoạt động
-    +-- publish verification result
+    +-- runs real implementation in test context
+    +-- seeds corresponding provider state
+    +-- verifies interactions from active contracts
+    +-- publishes verification result
                                |
                                v
-Compatibility gate trước khi deploy
+Compatibility gate prior to deploy
 ~~~
 
-Có thể dùng Pact, Spring Cloud Contract hoặc một giải pháp tương đương. Điều kiện cốt lõi: **hai phía cùng sử dụng một contract artifact**; không chỉ viết hai bộ mock độc lập.
+You can use Pact, Spring Cloud Contract, or an equivalent solution. Core condition: **both sides share a single contract artifact**; do not just write two independent sets of mocks.
 
-Một interaction minh họa:
+An illustrative interaction:
 
 ~~~http
 POST /reservations HTTP/1.1
@@ -212,7 +212,7 @@ Content-Type: application/json
 {"sku":"SKU-001","quantity":2,"idempotencyKey":"K-001"}
 ~~~
 
-Response khi còn hàng:
+In-stock response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -221,7 +221,7 @@ Content-Type: application/json
 {"reservationId":"res-001","accepted":true}
 ~~~
 
-Response khi hết hàng:
+Out-of-stock response:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -230,22 +230,22 @@ Content-Type: application/json
 {"code":"OUT_OF_STOCK","available":0}
 ~~~
 
-Contract cần ghi rõ method/path, required headers, schema, kiểu dữ liệu, nullable/optional fields, response codes, error mapping và state của provider. Nếu API có versioning hoặc idempotency semantics, đưa chúng vào hợp đồng khi liên quan.
+Contracts must clearly state methods/paths, required headers, schemas, data types, nullable/optional fields, response codes, error mappings, and provider states. If the API has versioning or idempotency semantics, include them in the contract when relevant.
 
-### Rolling deployment và compatibility matrix
+### Rolling deployments and compatibility matrices
 
-| Consumer | Provider | Điều kiện |
+| Consumer | Provider | Condition |
 | --- | --- | --- |
-| Order v1 | Inventory v1 | Baseline đang chạy |
-| Order v1 | Inventory v2 | Provider mới vẫn phục vụ consumer cũ |
-| Order v2 | Inventory v1 | Consumer mới chỉ deploy nếu provider cũ đáp ứng |
-| Order v2 | Inventory v2 | Trạng thái mong muốn sau rollout |
+| Order v1 | Inventory v1 | Running baseline |
+| Order v1 | Inventory v2 | New provider still serves old consumer |
+| Order v2 | Inventory v1 | New consumer deploys only if old provider satisfies |
+| Order v2 | Inventory v2 | Target post-rollout state |
 
-Chỉ những tổ hợp có thể cùng tồn tại thực tế mới cần được gate. Thêm trường tùy chọn thường dễ tương thích hơn đổi tên field bắt buộc hoặc thay enum mà không có thời gian chuyển tiếp. **Contract pass không chứng minh SLO, throughput, TLS hoặc quyền truy cập trên môi trường triển khai**; những việc đó thuộc suite khác.
+Only combinations that can actually coexist need gating. Adding optional fields is usually easier to keep compatible than renaming required fields or changing enums without a transition window. **Passing contracts do not prove SLOs, throughput, TLS, or deployed access permissions**; those belong to other suites.
 
-## 9. Ví dụ Spring Boot + Testcontainers + WireMock
+## 9. Spring Boot + Testcontainers + WireMock Example
 
-Với Spring Boot 3, JUnit 5, PostgreSQL Testcontainers và WireMock, có thể khởi động service thật cùng một PostgreSQL tạm, inject URL của stub vào HTTP client. Tên endpoint/properties dưới đây mang tính minh họa, phải khớp ứng dụng thực tế.
+With Spring Boot 3, JUnit 5, PostgreSQL Testcontainers, and WireMock, you can boot the real service alongside an ephemeral PostgreSQL instance and inject stub URLs into HTTP clients. Endpoint and property names below are illustrative and must match the actual application.
 
 ~~~java
 import static com.github.tomakehurst.wiremock.client.WireMock.*;
@@ -326,8 +326,8 @@ class PlaceOrderComponentIT {
         inventory.verify(1, postRequestedFor(urlEqualTo("/reservations")));
         payment.verify(1, postRequestedFor(urlEqualTo("/authorizations")));
 
-        // Trong dự án thật: assert trạng thái Order trong DB,
-        // record outbox và tính idempotent khi gửi lại command.
+        // In a real project: assert Order state in DB,
+        // outbox records, and idempotency when re-sending the command.
     }
 
     @AfterAll
@@ -338,13 +338,13 @@ class PlaceOrderComponentIT {
 }
 ~~~
 
-Ví dụ giả định Order Service thực sự có endpoint POST /orders và dùng các property được inject. Cần đồng bộ dependency versions, DB migrations, test state reset, client configuration và lifecycle. Khi test chạy HTTP ở server thread khác, annotation @Transactional trên test method **không tự rollback giao dịch của request đó**.
+The example assumes Order Service genuinely exposes POST /orders and uses the injected properties. Synchronize dependency versions, DB migrations, test state resets, client configurations, and lifecycles. Because HTTP tests execute on another server thread, `@Transactional` on the test method **does not automatically roll back that request's transaction**.
 
-Nếu test nhiều class song song, không dùng chung một WireMockServer rồi gọi resetAll từ các class khác nhau; như vậy testcase có thể xóa stub mapping của nhau. Có thể tạo server riêng, fixture riêng hoặc cấu hình suite không parallel cho phần không được cách ly.
+If running multiple test classes in parallel, do not share one WireMockServer and call resetAll across classes; test cases would wipe each other's stub mappings. Create separate servers, isolated fixtures, or configure non-parallel execution for un-isolated parts.
 
-### Mô phỏng 503 và timeout
+### Simulating 503 and timeouts
 
-Một test riêng có thể thay response của Payment bằng:
+A separate test can swap Payment's response to:
 
 ~~~java
 payment.stubFor(post(urlEqualTo("/authorizations"))
@@ -354,49 +354,49 @@ payment.stubFor(post(urlEqualTo("/authorizations"))
         .withBody("{\"code\":\"TEMPORARY_UNAVAILABLE\"}")));
 ~~~
 
-Kỳ vọng phụ thuộc nghiệp vụ: Order phải có trạng thái an toàn, không ghi nhận đã thanh toán khi chưa xác minh, retry hữu hạn và xử lý reconciliation/compensation nếu thiết kế yêu cầu. Có thể mô phỏng slow response hoặc ngắt connection để kiểm tra client timeout. Điều quan trọng là **assert outcome**, không chỉ số lần method mock được gọi.
+Expectations depend on business rules: Order must hold a safe status, never mark paid without confirmation, perform bounded retries, and trigger reconciliation/compensation if required by design. You can simulate slow responses or drop connections to test client timeouts. What matters is **asserting outcomes**, not just counting mock method invocations.
 
-## 10. Vì sao dùng database thật trong integration test?
+## 10. Why Use Real Databases in Integration Tests?
 
-H2 và mock repository không tái hiện đầy đủ PostgreSQL/MySQL về SQL dialect, locking, isolation level, constraint, transaction và migration. Nếu application chạy production trên PostgreSQL, một PostgreSQL container cùng major version và migration thật sẽ bắt được lỗi tích hợp mà mock không thấy.
+H2 and mock repositories do not faithfully reproduce PostgreSQL/MySQL regarding SQL dialects, locking, isolation levels, constraints, transactions, and migrations. If the application runs production on PostgreSQL, a PostgreSQL container of the same major version running real migrations catches integration bugs mocks miss.
 
-Test DB cần:
+Test DB requirements:
 
-- Migration tự chạy và kết thúc trước khi SUT nhận traffic.
-- Schema/DB riêng hoặc chiến lược cleanup đúng từng testcase.
-- Seed dữ liệu nhỏ, có thể xác định được.
-- Assertion kiểm tra durable state khi có yêu cầu.
-- Resource limit/timeout để tránh container treo.
-- Không sử dụng shared production/staging credentials.
+- Migrations auto-run and finish before SUT accepts traffic.
+- Dedicated schema/DB or explicit per-test-case cleanup strategy.
+- Small, deterministic seed data.
+- Assertions verifying durable state when required.
+- Resource limits/timeouts to prevent hung containers.
+- Never use shared production/staging credentials.
 
-Nếu test gửi HTTP qua RANDOM_PORT, giao dịch của application không nằm trong test transaction; phải cleanup hoặc tái tạo database để không làm lệch test tiếp theo. Với async consumers, chờ xử lý xong trước khi truncate hoặc destroy state.
+When tests send HTTP over RANDOM_PORT, application transactions do not sit inside a test transaction; clean up or recreate the database so subsequent tests are unaffected. For async consumers, wait until processing completes before truncating or destroying state.
 
-## 11. Message broker và kiểm thử luồng bất đồng bộ
+## 11. Message Brokers and Testing Asynchronous Flows
 
-Khi Order tạo outbox event và publisher gửi Kafka/RabbitMQ, việc mock phương thức send() chỉ xác minh lời gọi, chưa xác minh serialization, partition key, topic, ack, offset, consumer deserialization hay redelivery.
+When Order creates an outbox event and the publisher sends to Kafka/RabbitMQ, mocking send() only verifies the call, not serialization, partition keys, topics, acks, offsets, consumer deserialization, or redelivery.
 
 ~~~text
-Order Service thật
+Real Order Service
       |
       v
-Order DB + Outbox (PostgreSQL tạm)
+Order DB + Outbox (ephemeral PostgreSQL)
       |
       v
-Publisher thật
+Real Publisher
       |
       v
 Kafka/RabbitMQ container
       |
       v
-Consumer thật / Test consumer
+Real Consumer / Test Consumer
       |
       v
 Assert event + business side effect
 ~~~
 
-Với Kafka, mỗi run có topic hoặc namespace tên riêng và consumer group ID riêng. Đảm bảo consumer đã subscribe/assigned trước khi phát record nếu test dựa vào việc nhận từ thời điểm đó; kiểm soát offset. Với RabbitMQ, tách queue/exchange/vhost hoặc broker container riêng; không để unacked/redelivery từ lần test cũ làm nhiễu.
+With Kafka, each run uses its own topic or named namespace and dedicated consumer group ID. Ensure the consumer is subscribed/assigned before emitting records if the test expects receiving from that point; control offsets. With RabbitMQ, isolate queues/exchanges/vhosts or use separate broker containers; prevent unacked/redelivered messages from old tests from polluting runs.
 
-Một event contract có thể có:
+An event contract might look like:
 
 ~~~json
 {
@@ -414,42 +414,42 @@ Một event contract có thể có:
 }
 ~~~
 
-Cần test schema, field types, key/headers, version compatibility và cách consumer xử lý field thiếu/không biết. Nếu dùng Avro/Protobuf/schema registry, kiểm thử với cấu hình compatibility tương ứng. Event cũ tồn trên broker có thể được xử lý bởi consumer mới sau rollout.
+Test schemas, field types, keys/headers, version compatibility, and how consumers handle missing/unknown fields. If using Avro/Protobuf/schema registry, test with the matching compatibility config. Old events remaining in the broker may be processed by newer consumers after rollout.
 
-## 12. Outbox, replay và idempotency
+## 12. Outbox, Replay, and Idempotency
 
-Một workflow event-driven đáng tin nên kiểm tra:
+A reliable event-driven workflow should verify:
 
-1. Ghi Order và outbox trong cùng transaction nếu dùng transactional outbox.
-2. Publisher chỉ đánh dấu đã phát sau khi có cơ sở xác nhận broker.
-3. Nếu publisher crash sau send nhưng trước khi cập nhật trạng thái outbox, message có thể được phát lại.
-4. Consumer chỉ ack/commit sau khi side effect quan trọng đã hoàn tất theo contract.
-5. Khi cùng eventId được delivery hai lần, không tạo hai tác động nghiệp vụ nếu chính sách yêu cầu idempotency.
-6. Poison message có retry budget, delayed retry hoặc DLQ, không lặp vô hạn.
-7. Event out-of-order không đưa aggregate trở lại state cũ nếu có version/sequence guard.
+1. Writing Order and outbox in the same transaction when using transactional outbox.
+2. Publisher only marks sent after receiving broker confirmation.
+3. If the publisher crashes after sending yet before updating outbox status, the message may be re-emitted.
+4. Consumer only acks/commits after critical side effects complete per contract.
+5. When the same eventId is delivered twice, no duplicate business effect occurs if policy requires idempotency.
+6. Poison messages have a retry budget, delayed retry, or DLQ—never looping infinitely.
+7. Out-of-order events do not revert an aggregate to an older state when version/sequence guards exist.
 
-Không khẳng định exactly-once delivery chỉ vì đã có retry hoặc transaction. Với at-least-once messaging, test có thể chứng minh **effectively-once business effect** bằng deduplication/idempotency, trong khi broker vẫn delivery nhiều lần.
+Never claim exactly-once delivery merely because retries or transactions exist. With at-least-once messaging, tests can prove **effectively-once business effects** via deduplication/idempotency while the broker still delivers multiple times.
 
-## 13. Dữ liệu, thời gian và tính quyết định
+## 13. Data, Time, and Determinism
 
-### Seed và cleanup theo phạm vi
+### Scoped seeding and cleanup
 
-| Resource | Isolation | Lưu ý |
+| Resource | Isolation | Notes |
 | --- | --- | --- |
-| DB | Container/schema/database riêng | Không truncate dữ liệu người khác |
-| Kafka | Topic + consumer group theo run ID | Tránh offset/message từ run trước |
-| RabbitMQ | Queue/exchange/vhost riêng | Requeue/ack phải được kiểm soát |
-| Redis | Namespace/key prefix hoặc instance riêng | Không FLUSHALL trên Redis chung |
-| Object storage | Bucket/prefix riêng | Cleanup chỉ trong phạm vi sở hữu |
-| HTTP stubs | Server/mapping/journal riêng | Không reset chéo testcase |
-| Feature flag | Snapshot/fake config riêng | Không dùng flag staging thay đổi bất ngờ |
-| Test account | Tenant và quota riêng | Không chia sẻ một người dùng test toàn CI |
+| DB | Separate container/schema/database | Never truncate someone else's data |
+| Kafka | Topic + consumer group per run ID | Avoid offsets/messages from prior runs |
+| RabbitMQ | Dedicated queue/exchange/vhost | Requeues/acks must be controlled |
+| Redis | Key namespace/prefix or dedicated instance | Never FLUSHALL on shared Redis |
+| Object storage | Dedicated bucket/prefix | Cleanup strictly within owned scope |
+| HTTP stubs | Dedicated server/mappings/journal | Do not reset across test cases |
+| Feature flags | Dedicated snapshot/fake config | Avoid unexpectedly changing staging flags |
+| Test accounts | Dedicated tenant and quota | Never share one test user across all CI |
 
-Mỗi test tự xây fixture từ dữ liệu tối thiểu và không cần bài test khác chạy trước. Có thể dùng runId + scenarioId + entityId và ghi lại khi fail. Nếu cần random, dùng seed có kiểm soát và lưu seed trong report.
+Each test builds fixtures from minimal data without needing prior tests to run first. You can combine runId + scenarioId + entityId and log them on failure. If randomness is needed, use a controlled seed and record it in reports.
 
 ### Eventual consistency
 
-Không sử dụng sleep cố định chỉ để chờ message. Đợi điều kiện với giới hạn:
+Do not use fixed sleeps just to wait for messages. Wait for a bounded condition:
 
 ~~~java
 await()
@@ -461,11 +461,11 @@ await()
     });
 ~~~
 
-Ví dụ dùng Awaitility; timeout phải phù hợp budget test. Một bài async nên xác minh **trạng thái cuối** và ghi kết quả cuối cùng khi quá deadline, thay vì kiểm ngay sau khi nhận HTTP 202 Accepted rồi thất bại ngẫu nhiên.
+Example using Awaitility; timeouts must fit the test budget. An async test should verify the **final state** and log the last observed state on deadline expiry, rather than checking immediately after receiving HTTP 202 Accepted and failing randomly.
 
-### Clock và scheduler
+### Clocks and schedulers
 
-Đối với hạn giữ hàng, token expiry, retry schedule hoặc end-of-day logic, inject Clock cố định/virtual scheduler thay vì dựa vào đồng hồ thực:
+For stock hold expirations, token expiry, retry schedules, or end-of-day logic, inject a fixed Clock/virtual scheduler instead of relying on wall-clock time:
 
 ~~~java
 Clock fixed = Clock.fixed(
@@ -475,36 +475,36 @@ Clock fixed = Clock.fixed(
 OrderExpiryPolicy policy = new OrderExpiryPolicy(fixed);
 ~~~
 
-Phân biệt deadline khởi động container, timeout HTTP và thời hạn chờ eventual consistency. Đừng tăng tất cả thời hạn lên vô hạn khi suite flaky.
+Distinguish container startup deadlines, HTTP timeouts, and eventual consistency wait windows. Do not crank all timeouts up indefinitely when a suite flakes.
 
-## 14. Ma trận lỗi của một luồng liên dịch vụ
+## 14. Failure Matrix for a Cross-Service Flow
 
-| Tình huống | Kỳ vọng cần kiểm |
+| Scenario | Expectation to Verify |
 | --- | --- |
-| Inventory đủ hàng | Có reservation đúng, tiếp tục Payment |
-| Inventory 409 hết hàng | Không gọi Payment, trả lỗi nghiệp vụ đúng |
-| Inventory timeout | Timeout/retry có giới hạn, không treo thread |
-| Inventory 503 kéo dài | Fail fast hoặc chuyển pending theo chính sách |
-| Payment từ chối | Order không đánh dấu PAID; compensation nếu yêu cầu |
-| Payment đã nhận nhưng client timeout | Idempotency + reconciliation, không double charge |
-| Broker tạm thời unavailable | Outbox không mất event; retry được |
-| Event delivery trùng | Consumer không nhân đôi business effect |
-| Consumer crash trước commit | Replay an toàn |
-| Event sai schema/version | Contract test phát hiện không tương thích |
-| Message poison | Retry hữu hạn và DLQ phù hợp |
-| Out-of-order events | Không ghi đè state mới bằng state cũ |
-| API auth thiếu hoặc sai | 401/403 đúng, không bypass authorization |
-| Dependency rất chậm | Deadline, bulkhead, load shedding hoạt động |
+| Inventory has sufficient stock | Valid reservation created, proceed to Payment |
+| Inventory 409 out of stock | Do not call Payment, return right business error |
+| Inventory timeout | Bounded timeout/retry, no hung threads |
+| Inventory sustained 503 | Fail fast or move to pending per policy |
+| Payment declined | Order not marked PAID; compensate if required |
+| Payment accepted yet client times out | Idempotency + reconciliation, no double charge |
+| Broker temporarily unavailable | Outbox retains events; retries succeed later |
+| Duplicate event delivery | Consumer does not duplicate business effects |
+| Consumer crashes before commit | Safe replay |
+| Event schema/version mismatch | Contract tests detect incompatibility |
+| Poison message | Bounded retries and appropriate DLQ |
+| Out-of-order events | Do not overwrite newer state with older state |
+| Missing or invalid API auth | Accurate 401/403, no authorization bypass |
+| Very slow dependency | Deadlines, bulkheads, load shedding operate |
 
-Không cần triển khai toàn bộ kịch bản bằng E2E. Component stubs kiểm thử lỗi HTTP; integration test broker kiểm tra replay/ack; workflow slice kiểm chứng saga/compensation với service thật; deployed smoke kiểm tra network/identity thực.
+You do not need to implement every scenario as E2E. Component stubs test HTTP errors; broker integration tests test replay/ack; workflow slices verify sagas/compensation with real services; deployed smoke tests verify real networking/identity.
 
-### Idempotency khi kết quả không chắc chắn
+### Idempotency under uncertain outcomes
 
-Một testcase quan trọng là provider **đã xử lý thanh toán** nhưng response bị timeout. Retry mù với key mới có thể tạo giao dịch thứ hai. Test nên mô phỏng response bị mất, gửi lại với cùng idempotency key, query trạng thái/reconciliation và assert một tác động nghiệp vụ. HTTP timeout không chứng minh provider chưa xử lý giao dịch.
+A crucial test case is when the provider **processed the payment** yet the response timed out. Blindly retrying with a new key can create a second transaction. Tests should simulate a lost response, resend with the same idempotency key, query status/reconciliation, and assert a single business effect. An HTTP timeout does not prove the provider never processed the transaction.
 
-## 15. Ephemeral environment cho nhóm service thật
+## 15. Ephemeral Environments for Groups of Real Services
 
-**Testcontainers/Docker Compose** phù hợp cho một service hoặc slice nhỏ trên máy cá nhân/CI. Ưu điểm: khởi động container DB/broker/stub, inject ports và tạo resource riêng; không cần cluster cho một component test.
+**Testcontainers/Docker Compose** suits a single service or small slice on laptops/CI. Pros: launches DB/broker/stub containers, injects ports, and provisions dedicated resources; no cluster needed for a component test.
 
 ~~~yaml
 services:
@@ -534,15 +534,15 @@ services:
         condition: service_healthy
 ~~~
 
-Manifest mang tính minh họa; image, biến config và fixtures phải khớp dự án. Không publish host port cố định trong CI nếu nhiều job chạy song song. depends_on quản lý start order/health condition đã khai báo, không tự bảo đảm Order API thật đã sẵn sàng.
+This manifest is illustrative; images, config variables, and fixtures must match your project. Never publish fixed host ports in CI if multiple jobs run in parallel. `depends_on` manages declared startup ordering/health conditions, not automatically guaranteeing the real Order API is ready.
 
-**Kubernetes namespace tạm theo PR** phù hợp khi cần kiểm tra ingress, mTLS/service mesh, identity, network policy hoặc chart/deployment behavior. Tạo namespace theo run ID, triển khai những service cần test, inject stub và data tạm, chạy test Job, lưu report, xóa namespace với TTL/cleanup.
+**Ephemeral Kubernetes namespaces per PR** suit verifying ingress, mTLS/service mesh, identity, network policies, or chart/deployment behaviors. Create a namespace per run ID, deploy target services, inject stubs and temporary data, run test Jobs, archive reports, and delete the namespace with TTL/cleanup.
 
-**Chú ý:** Namespace riêng chưa độc lập nếu tất cả namespace vẫn gọi một database, Redis, Kafka topic, secret hoặc provider sandbox chung. Isolation cần bao phủ toàn bộ dependency graph, không chỉ tên namespace.
+**Note:** a dedicated namespace is not independent if all namespaces still call a shared database, Redis, Kafka topic, secret, or provider sandbox. Isolation must cover the entire dependency graph, not just the namespace name.
 
-## 16. Tổ chức CI/CD
+## 16. Organizing CI/CD
 
-Một pipeline gợi ý:
+A suggested pipeline:
 
 ~~~text
 PR
@@ -566,153 +566,153 @@ Deploy environment
  +--> Health/SLO rollout checks
  |
  v
-Promote / rollback theo chính sách
+Promote / rollback per policy
 ~~~
 
-Các suite có thể chạy song song khi độc lập. Contract verification cần bao phủ version của consumer/provider có thể cùng tồn tại, không chỉ bản mới nhất. Nếu failure do schema field đổi, báo rõ interaction và provider version; không đưa ra thông báo chung “staging failed”.
+Independent suites can run in parallel. Contract verification must cover consumer/provider versions that can coexist, not solely the latest build. If a failure stems from a changed schema field, report the exact interaction and provider version; never emit a generic "staging failed."
 
-Pin image digest/version, config revision và test fixture revision để tái hiện. Cache image layers để tăng tốc, nhưng không cache **trạng thái dữ liệu dơ** giữa runs. Có deadline, quota và cleanup/finalizer kể cả khi CI bị cancel.
+Pin image digests/versions, config revisions, and test fixture revisions for reproducibility. Cache image layers for speed, but never cache **dirty data state** across runs. Enforce deadlines, quotas, and cleanup/finalizers even if CI is cancelled.
 
-## 17. Bảo mật của các dependency test
+## 17. Security of Test Dependencies
 
-Không dùng credential production hoặc dữ liệu khách hàng thật trong local/CI integration tests. Nên sinh dữ liệu synthetic, dùng secret riêng có quyền tối thiểu và thời gian sống ngắn.
+Never use production credentials or real customer data in local/CI integration tests. Generate synthetic data and use dedicated least-privilege, short-lived secrets.
 
-Tách hai loại kiểm tra:
+Separate two check types:
 
-- **Application security:** token thiếu/sai, scope không đủ, tenant isolation, xác thực service-to-service, log không lộ secret. Có thể dùng local issuer hoặc test identity nhưng đường đi authorization phải được thực thi.
-- **Deployment security:** RBAC/IAM, workload identity, TLS/mTLS, network policy, ingress và secret mount thật. Kiểm tra trong ephemeral namespace hoặc deployed smoke.
+- **Application security:** missing/invalid tokens, insufficient scopes, tenant isolation, service-to-service auth, logs free of leaked secrets. Local issuers or test identities may be used, provided authorization paths execute for real.
+- **Deployment security:** real RBAC/IAM, workload identity, TLS/mTLS, network policies, ingress, and secret mounts. Check in ephemeral namespaces or deployed smoke tests.
 
-Không bật global “test mode” bỏ qua auth rồi kết luận flow đã được bảo vệ. Nếu một test logic dùng fake identity để tăng tốc, cần security tests riêng với cơ chế xác thực thực tế.
+Never enable a global "test mode" bypassing auth and conclude the flow is protected. If a logic test uses a fake identity for speed, run separate security tests exercising real authentication mechanisms.
 
-## 18. Flaky test: chẩn đoán theo nguyên nhân
+## 18. Flaky Tests: Diagnosing by Root Cause
 
-| Nguyên nhân | Dấu hiệu | Giải pháp |
+| Cause | Symptom | Solution |
 | --- | --- | --- |
-| Shared state | Pass riêng, fail parallel | DB/topic/tenant riêng |
-| Timing/async | Pass local, fail CI chậm | Await condition + readiness + deadline |
-| Test order dependency | Chạy thứ tự khác thì fail | Fixture riêng mỗi test |
-| Stub reset chéo | Mapping mất bất thường | Stub scope riêng hoặc không parallel |
-| Contract drift | Stub pass, provider fail | CDC + provider verification |
-| Clock/timezone | Fail cuối tháng, DST | Inject Clock, UTC |
-| Floating image | Cùng code nhưng dependency thay | Pin image/version |
-| Cleanup race | Consumer ghi sau khi DB bị dọn | Wait completion, stop consumer trước cleanup |
-| Resource pressure | Nhiều container gây timeout | CPU/RAM quota và concurrency budget |
-| Overstrict mocks | Refactor đúng vẫn fail | Assert hợp đồng và outcome |
-| Retry masking | Rerun CI xanh nhưng không hiểu lỗi | Lưu report lần fail, theo dõi flake rate |
+| Shared state | Passes alone, fails in parallel | Dedicated DB/topic/tenant |
+| Timing/async | Passes locally, fails on slow CI | Await condition + readiness + deadline |
+| Test order dependency | Fails when run order changes | Dedicated fixture per test |
+| Cross-test stub reset | Mappings disappear unexpectedly | Dedicated stub scope or non-parallel |
+| Contract drift | Stubs pass, real provider fails | CDC + provider verification |
+| Clock/timezone | Fails at month-end, DST | Inject Clock, use UTC |
+| Floating image tags | Same code, dependency changed | Pin image/version |
+| Cleanup race | Consumer writes after DB wiped | Wait for completion, stop consumers before cleanup |
+| Resource pressure | Multiple containers cause timeouts | CPU/RAM quotas and concurrency budgets |
+| Overstrict mocks | Valid refactoring still fails | Assert contracts and outcomes |
+| Retry masking | CI rerun turns green without understanding failure | Save first-failure reports, track flake rate |
 
-Đừng chữa flaky test bằng sleep dài hoặc tăng timeout vô hạn. Tìm đúng resource, timing và test ownership gây nhiễu.
+Never fix flaky tests with long sleeps or infinite timeouts. Find the exact resource, timing, or test ownership interference.
 
-## 19. Khi nào vẫn cần kiểm thử trên môi trường triển khai?
+## 19. When Are Deployed Environment Tests Still Needed?
 
-Component/contract tests không chắc phát hiện được:
+Component/contract tests may miss:
 
-- Ingress routing, DNS, service discovery hoặc service mesh mTLS sai.
-- Kubernetes service account/RBAC/secret injection không đúng.
-- ConfigMap/environment/feature flags khác với test harness.
-- Quota của managed DB/broker hoặc external provider sandbox.
-- Rolling deployment có hai service version không tương thích đang chạy.
-- Network policy/firewall, truststore và certificate expiry.
-- Runtime scaling/cold-start/connection budget dưới tải thực.
+- Misconfigured ingress routing, DNS, service discovery, or service mesh mTLS.
+- Wrong Kubernetes service accounts/RBAC/secret injection.
+- ConfigMaps/environment/feature flags differing from test harnesses.
+- Quotas on managed DBs/brokers or external provider sandboxes.
+- Rolling deployments running two incompatible service versions concurrently.
+- Network policies/firewalls, truststores, and certificate expiry.
+- Runtime scaling/cold-start/connection budgets under real load.
 
-Vì vậy cần một số deployed smoke/E2E kiểm tra các rủi ro này sau khi release, cùng metrics/SLO và khả năng rollback. **Không bắt mọi PR đi qua một môi trường staging chung cho mọi biến thể nghiệp vụ**.
+Thus, keep a few deployed smoke/E2E tests checking these risks post-release alongside metrics/SLOs and rollback capability. **Never force every PR through a shared staging environment for every business variant.**
 
-## 20. Ma trận kiểm thử tham khảo
+## 20. Reference Test Matrix
 
-| ID | Loại test | Dependency | Oracle |
+| ID | Test Type | Dependencies | Oracle |
 | --- | --- | --- | --- |
-| U01 | Unit | Fake Inventory | Hết hàng không tạo Order |
-| U02 | Unit | Fake clock/retry | Retry không vượt budget |
-| C01 | Component | Postgres + WireMock | Tạo Order, lưu state và gửi đúng outbound |
-| C02 | Component | Postgres + WireMock | Xử lý Payment 503 an toàn |
-| C03 | Component | Postgres + WireMock | Idempotency key trùng không double charge |
-| I01 | Integration | Postgres + Kafka | Outbox phát record và cập nhật trạng thái |
-| I02 | Integration | Broker + consumer + DB | Replay không nhân đôi business effect |
-| CT01 | Contract | Order/Inventory | Request/response tương thích |
-| CT02 | Contract | Producer/consumer event | Schema version tương thích |
-| W01 | Workflow slice | Order + Inventory thật | Reservation và Order state nhất quán |
-| W02 | Workflow slice | Broker + service thật | Crash/retry/ack/compensation đúng |
-| E01 | Deployed smoke | Artifact triển khai thật | Ingress, TLS, auth, config và happy path |
+| U01 | Unit | Fake Inventory | Out-of-stock creates no Order |
+| U02 | Unit | Fake clock/retry | Retries stay within budget |
+| C01 | Component | Postgres + WireMock | Creates Order, saves state, sends right outbound calls |
+| C02 | Component | Postgres + WireMock | Safely handles Payment 503 |
+| C03 | Component | Postgres + WireMock | Duplicate idempotency key does not double charge |
+| I01 | Integration | Postgres + Kafka | Outbox emits records and updates status |
+| I02 | Integration | Broker + consumer + DB | Replay does not duplicate business effects |
+| CT01 | Contract | Order/Inventory | Request/response compatible |
+| CT02 | Contract | Producer/consumer events | Schema versions compatible |
+| W01 | Workflow slice | Real Order + Inventory | Reservation and Order state consistent |
+| W02 | Workflow slice | Real broker + services | Crash/retry/ack/compensation work properly |
+| E01 | Deployed smoke | Real deployed artifacts | Ingress, TLS, auth, config, and happy path |
 
-Ma trận giúp mỗi rủi ro được xác minh ở **cấp thấp nhất còn phát hiện được lỗi**, rồi bổ sung một số bài tích hợp thật khi cần.
+The matrix ensures each risk is verified at **the lowest level still able to catch the bug**, supplemented by real integration tests where needed.
 
-## 21. Lộ trình loại bỏ phụ thuộc vào staging chung
+## 21. Roadmap to Eliminate Shared Staging Dependency
 
-1. **Kiểm kê:** liệt kê test đang gọi shared endpoints, thời gian chạy, flake rate, owner và điều thật sự được kiểm tra.
-2. **Tách config:** thay URL hard-code bằng property inject; hỗ trợ dynamic port và environment test.
-3. **Chuyển unit/component:** chạy logic Order thật, database container, HTTP stubs theo case; tự seed/cleanup data.
-4. **Thêm contract:** consumer publish interactions, provider verify các version còn active; gate deploy theo compatibility.
-5. **Bổ sung async integration:** broker thật, event schema, ack/commit, replay, DLQ và idempotency.
-6. **Tạo workflow slices:** chỉ chạy những service thật cần để kiểm tra các giao dịch xuyên ranh giới quan trọng.
-7. **Thu gọn E2E:** giữ smoke/performance/security/deployment tests, không duplicate mọi component scenario.
-8. **Chuẩn hóa CI:** artifact pin, run ID, quota, fixture, failure logs, cleanup/TTL và hướng dẫn chạy local.
+1. **Inventory:** list tests hitting shared endpoints, runtimes, flake rates, owners, and what is actually verified.
+2. **Externalize config:** replace hardcoded URLs with injected properties; support dynamic ports and test environments.
+3. **Migrate to unit/component:** run real Order logic, DB containers, per-case HTTP stubs; self-seed/clean data.
+4. **Add contracts:** consumers publish interactions, providers verify active versions; gate deploys on compatibility.
+5. **Add async integration:** real brokers, event schemas, ack/commit, replay, DLQ, and idempotency.
+6. **Build workflow slices:** run only the real services required to check critical cross-boundary transactions.
+7. **Trim E2E:** keep smoke/performance/security/deployment checks without duplicating every component scenario.
+8. **Standardize CI:** pinned artifacts, run IDs, quotas, fixtures, failure logs, cleanup/TTL, and local run instructions.
 
-Cách tiến hành theo từng luồng giúp không phải viết lại toàn bộ test suite cùng lúc. Mỗi testcase chuyển xong phải có oracle rõ và khả năng chạy độc lập trên PR.
+Proceeding flow-by-flow avoids rewriting the whole test suite at once. Each migrated test case must have a clear oracle and run independently on PRs.
 
-## 22. Sai lầm phổ biến
+## 22. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Gọi shared staging trong mọi PR | Chờ deploy và state drift | Component/contract test tự chủ |
-| Mock cả DB/broker | Không thấy lỗi transaction/offset | Dùng container thật đúng rủi ro |
-| Stub không verify contract | API thật lệch fixture | CDC/provider verification |
-| Dùng chung test account/order/topic | Va chạm khi chạy parallel | Tài nguyên/ID theo run |
-| Port host cố định | Collision giữa CI jobs | Port/network động |
-| Chỉ assert HTTP 200 | Bỏ sót durable state/outbox | Assert outcome nghiệp vụ |
-| Sleep chờ async | Chậm và flaky | Await condition/deadline |
-| @Transactional trên test HTTP | Không rollback server transaction | DB/schema/cleanup riêng |
-| Bỏ qua retry/replay | Duplicate side effect | Test idempotency/ack/commit |
-| Namespace tạm nhưng dùng DB chung | Vẫn phụ thuộc môi trường khác | Audit dependency graph |
-| Tắt auth để test pass | Bỏ sót quyền truy cập | App security + deployed tests |
-| Image latest | Test không tái lập | Pin digest |
-| Không cleanup khi cancel | Rò resource/chi phí | TTL/finalizer |
-| Dùng E2E cho mọi edge case | Slow feedback, khó triage | Test nhiều lớp |
+| Calling shared staging on every PR | Deploy queues and state drift | Self-contained component/contract tests |
+| Mocking DB and broker too | Misses transaction/offset bugs | Real containers aligned with risk |
+| Stubs without contract verification | Real API diverges from fixtures | CDC + provider verification |
+| Sharing test accounts/orders/topics | Collisions in parallel runs | Run-scoped resources/IDs |
+| Fixed host ports | Collisions across CI jobs | Dynamic ports/networks |
+| Asserting only HTTP 200 | Misses durable state/outbox | Assert business outcomes |
+| Sleeping to await async | Slow and flaky | Await condition/deadline |
+| `@Transactional` on HTTP tests | Does not roll back server transaction | Dedicated DB/schema/cleanup |
+| Skipping retry/replay tests | Duplicate side effects | Test idempotency/ack/commit |
+| Ephemeral namespace sharing one DB | Still coupled to other environments | Audit dependency graph |
+| Disabling auth to pass tests | Misses access control bugs | App security + deployed tests |
+| Using `latest` image tags | Irreproducible tests | Pin digests |
+| No cleanup on cancellation | Leaked resources/costs | TTL/finalizers |
+| Using E2E for every edge case | Slow feedback, hard triage | Layered testing |
 
-## 23. Checklist triển khai
+## 23. Implementation Checklist
 
-- [ ] Mỗi testcase có SUT và phạm vi dependency rõ ràng.
-- [ ] Test CI quan trọng không cần trạng thái đặc biệt của staging chung.
-- [ ] Resource có trạng thái được khởi tạo/cô lập theo run hoặc suite.
-- [ ] Seed data, random seed, clock, feature flag có thể tái lập.
-- [ ] DB/broker integration dùng engine thực khi semantics quan trọng.
-- [ ] HTTP stubs strict, có error cases và version phù hợp contract.
-- [ ] Consumer/provider contract verification chạy trong CI.
-- [ ] Event schema/backward compatibility có test riêng.
-- [ ] Test timeout, retry, duplicate, out-of-order và idempotency theo rủi ro.
-- [ ] Async assertions chờ trạng thái với deadline thay vì sleep cố định.
-- [ ] Parallel runs không chung port, group, schema hoặc cleanup.
-- [ ] HTTP/DB/message assertions bám vào kết quả nghiệp vụ, không chỉ mock calls.
-- [ ] Test credentials không chạm production, dữ liệu synthetic.
-- [ ] Có artifact/version/fixture information để phát lại khi fail.
-- [ ] Resource cleanup chạy cả khi pipeline bị cancel; có quota/TTL.
-- [ ] Có deployed smoke kiểm tra routing, IAM, TLS, config và luồng chính.
-- [ ] Nhóm có thể chạy suite liên quan trên máy cá nhân bằng một lệnh rõ ràng.
+- [ ] Each test case has a clear SUT and dependency boundary.
+- [ ] Critical CI tests do not require special pre-existing state in shared staging.
+- [ ] Stateful resources are provisioned/isolated per run or suite.
+- [ ] Seed data, random seeds, clocks, and feature flags are reproducible.
+- [ ] DB/broker integration uses real engines when semantics matter.
+- [ ] HTTP stubs are strict, include error cases, and match contract versions.
+- [ ] Consumer/provider contract verification runs in CI.
+- [ ] Event schema/backward compatibility has dedicated tests.
+- [ ] Timeouts, retries, duplicates, out-of-order, and idempotency tested by risk.
+- [ ] Async assertions await state with deadlines rather than fixed sleeps.
+- [ ] Parallel runs never share ports, groups, schemas, or cleanup targets.
+- [ ] HTTP/DB/message assertions bind to business outcomes, not just mock calls.
+- [ ] Test credentials never touch production; data is synthetic.
+- [ ] Artifact/version/fixture metadata is recorded to replay failures.
+- [ ] Resource cleanup runs even on pipeline cancellation; quotas/TTLs exist.
+- [ ] Deployed smoke checks routing, IAM, TLS, config, and primary flows.
+- [ ] Teams can run relevant suites locally with one clear command.
 
-## 24. Câu hỏi thường gặp
+## 24. Frequently Asked Questions
 
-**Không dùng staging chung có nghĩa bỏ E2E?**
+**Does avoiding shared staging mean dropping E2E?**
 
-Không. Vẫn cần kiểm tra một số rủi ro của platform thật, nhưng các bài nghiệp vụ/contract chạy độc lập sẽ phát hiện phần lớn lỗi trước. E2E nên tập trung vào điểm mà component/contract không kiểm chứng được.
+No. You still need to test real platform risks, yet independent business/contract tests catch most bugs earlier. E2E should focus on what component/contract tests cannot verify.
 
-**Mock Inventory rồi làm sao biết Inventory còn đúng?**
+**If we mock Inventory, how do we know Inventory still works?**
 
-Consumer-driven contract kết hợp provider verification. Consumer test chứng minh Order dùng interaction đã mô tả; provider test chạy Inventory implementation thật để xác minh. Workflow slice có thể kiểm chứng business state xuyên service.
+Consumer-driven contracts combined with provider verification. Consumer tests prove Order uses described interactions; provider tests run the real Inventory implementation to verify. Workflow slices can check business state across services.
 
-**Nên chọn Testcontainers hay Kubernetes namespace tạm?**
+**Should we pick Testcontainers or ephemeral Kubernetes namespaces?**
 
-Testcontainers/Compose phù hợp DB/broker/component và slice nhỏ, chạy được local. Namespace tạm phù hợp kiểm tra ingress, mTLS, workload identity và triển khai nhiều service thật. Chọn theo mục tiêu thay vì luôn dùng công cụ nặng nhất.
+Testcontainers/Compose fit DB/broker/component tests and small slices, runnable locally. Ephemeral namespaces fit ingress, mTLS, workload identity, and deploying multiple real services. Pick by goal rather than defaulting to the heaviest tool.
 
-**Nếu Kafka event có thể đến trễ, test thế nào?**
+**If Kafka events can arrive delayed, how do we test?**
 
-Đảm bảo consumer subscription/readiness, phát event có ID riêng, đợi state cuối bằng polling có deadline, kiểm tra schema/key/offset theo mục tiêu. Không sử dụng Thread.sleep cố định rồi hy vọng consumer đã xử lý.
+Ensure consumer subscription/readiness, emit events with unique IDs, wait for final state using bounded polling, check schemas/keys/offsets per goal. Never use a fixed Thread.sleep hoping the consumer already ran.
 
-**Nếu thanh toán timeout mà provider đã xử lý thì sao?**
+**What if payment times out even though the provider processed it?**
 
-Đây là trường hợp kết quả mơ hồ. Test retry với cùng idempotency key, kiểm tra trạng thái provider hoặc reconciliation và assert chỉ một side effect nghiệp vụ. Chỉ kiểm tra HTTP timeout không đủ.
+That is an ambiguous outcome. Test retries with the same idempotency key, check provider status or reconciliation, and assert a single business side effect. Testing HTTP timeout alone is not enough.
 
-**Vì sao component test xanh nhưng production lỗi?**
+**Why do component tests pass while production fails?**
 
-Có thể do DNS, IAM, secret, TLS, cấu hình deploy, resource quota hoặc version chạy thực tế. Contract và component tests cung cấp bằng chứng cho các phạm vi cụ thể; deployed smoke và monitoring lấp phần còn lại.
+Possible causes include DNS, IAM, secrets, TLS, deploy config, resource quotas, or actual running versions. Contract and component tests provide evidence for specific scopes; deployed smoke tests and monitoring cover the rest.
 
 ---
 
-**Nguyên lý ghi nhớ:** *Kiểm thử liên dịch vụ đáng tin cậy khi mỗi bài test kiểm soát được ranh giới, dữ liệu, thời gian và dependency; hợp đồng giữa các service được xác minh bằng version rõ ràng; hạ tầng thật tạm thời được sử dụng ở những điểm semantics quan trọng; còn môi trường triển khai đầy đủ chỉ đảm nhận các kiểm tra thuộc về deployment.*
+**Guiding Principle:** *Cross-service testing is reliable when each test controls its boundaries, data, time, and dependencies; inter-service contracts are verified with explicit versions; ephemeral real infrastructure is used wherever semantics matter; and full deployed environments focus strictly on deployment-specific checks.*

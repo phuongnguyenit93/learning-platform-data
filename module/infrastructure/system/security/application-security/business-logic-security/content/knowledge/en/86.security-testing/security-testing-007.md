@@ -1,141 +1,141 @@
-# Business impact test — Kiểm thử tác động nghiệp vụ
+# Business Impact Test
 
-Bài học thuộc chương **Security Testing** của module bảo mật logic nghiệp vụ (`SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`). Nội dung tập trung vào việc chứng minh một đường lạm dụng có thể gây hậu quả gì đối với tiền, quyền lợi, quy trình phê duyệt, dữ liệu và hoạt động vận hành.
+This lesson belongs to the **Security Testing** chapter of the Business Logic Security module (`SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`). It focuses on proving what consequences an abuse path can cause to money, entitlements, approval workflows, data, and operational processes.
 
-Một request trả HTTP 200 chưa chứng minh doanh nghiệp đã mất tiền. Một request trả HTTP 403 cũng chưa chứng minh không có tác động sai xảy ra trước đó. **Business impact test** cần nối hành vi kỹ thuật với kết quả nghiệp vụ quan sát được: tiền được hoàn thêm, đơn được thực hiện khi chưa duyệt, quyền được cấp sai hoặc dữ liệu tenant khác bị lộ.
+A request returning HTTP `200` does not prove the business lost money. A request returning HTTP `403` does not prove no improper impact occurred beforehand. A **business impact test** must connect technical behavior to observable business outcomes: extra funds refunded, unapproved orders fulfilled, unauthorized privileges granted, or cross-tenant data exposed.
 
-Sau bài học, bạn cần có thể:
+After this lesson, you should be able to:
 
-- Chuyển một nghi vấn logic thành giả thuyết tác động có thể kiểm tra.
-- Xác định bất biến, trạng thái chuẩn và nguồn bằng chứng độc lập.
-- Đo chênh lệch giữa kết quả hợp lệ và kết quả khi lạm dụng.
-- Phân biệt tác động đã quan sát, phạm vi đã xác nhận và ước lượng có điều kiện.
-- Viết hợp đồng kiểm thử bằng Java cho tác động hoàn tiền và retry.
-- Đặt kết quả vào bối cảnh transaction, idempotency, xử lý bất đồng bộ và cạnh tranh đồng thời.
-- Lập báo cáo đủ rõ để quyết định ưu tiên sửa và tiêu chí xác nhận bản sửa.
+- Turn a logic suspicion into a testable impact hypothesis.
+- Identify invariants, baseline expected state, and independent sources of evidence.
+- Measure the delta between the valid outcome and the outcome under abuse.
+- Distinguish observed impact, confirmed scope, and conditional estimates.
+- Write contract tests in Java for refund impact and retries.
+- Situate results in the context of transactions, idempotency, asynchronous processing, and concurrency.
+- Produce reports clear enough to prioritize fixes and define fix verification criteria.
 
-## 1. Business impact test trả lời câu hỏi nào?
+## 1. What Question Does a Business Impact Test Answer?
 
-Trong bài này, thuật ngữ chỉ một cách thiết kế kiểm thử bảo mật: **thực hiện tình huống lạm dụng có kiểm soát và kiểm tra hậu quả đối với hợp đồng nghiệp vụ**.
+In this lesson, the term refers to a security test design approach: **executing controlled abuse scenarios and inspecting consequences against the business contract**.
 
-Chuỗi lập luận cần có:
-
-```text
-Điểm yếu hoặc giả thuyết
-    → hành động mà actor có thể thực hiện
-    → quy tắc nghiệp vụ bị vượt qua
-    → thay đổi dữ liệu hoặc tác động
-    → hậu quả đối với hoạt động kinh doanh
-```
-
-Ví dụ:
+The chain of reasoning requires:
 
 ```text
-Idempotency không được thực thi đúng
-    → gửi lại cùng yêu cầu hoàn tiền
-    → cùng một thao tác được thực hiện thêm lần nữa
-    → nhà cung cấp ghi nhận hai khoản hoàn thay vì một
-    → phát sinh khoản chi ngoài hợp đồng và công việc đối soát
+Weakness or hypothesis
+    -> action an actor can perform
+    -> bypassed business rule
+    -> data change or effect
+    -> consequence to business operations
 ```
 
-Nếu chỉ chứng minh có hai response thành công, chuỗi lập luận chưa đến tác động cuối. Nếu chỉ nêu “có thể thiệt hại lớn” mà không có dữ liệu hoặc điều kiện, kết luận chưa đủ để đánh giá.
+For example:
 
-### 1.1. Tác động kỹ thuật và tác động kinh doanh
+```text
+Idempotency is not properly enforced
+    -> resend the same refund request
+    -> the same operation executes a second time
+    -> provider records two refunds instead of one
+    -> causes out-of-contract disbursement and reconciliation work
+```
 
-| Quan sát kỹ thuật | Câu hỏi nghiệp vụ cần trả lời |
+Proving only that two success responses occurred leaves the reasoning chain short of the final impact. Stating only "large losses are possible" without data or conditions is insufficient for evaluation.
+
+### 1.1. Technical impact vs. business impact
+
+| Technical Observation | Business Question to Answer |
 |---|---|
-| Một trường giá bị thay đổi | Máy chủ có dùng giá đó để tạo nghĩa vụ thanh toán hoặc thực hiện đơn không? |
-| Actor gọi được endpoint phê duyệt | Quyết định phê duyệt có được lưu và cho phép bước tiếp theo không? |
-| Request được xử lý hai lần | Có thêm quyền lợi, khoản thu/chi hoặc thực hiện đơn không? |
-| Đọc được object ID của tenant khác | Response có dữ liệu không được phép đọc hay chỉ là metadata được công khai? |
-| Hai giao dịch cùng báo thành công | Cả hai có commit và tạo tác động vượt giới hạn không? |
-| Một thao tác bị báo lỗi | Trước khi báo lỗi, có event hoặc tác động ngoài nào đã phát sinh không? |
+| A price field was altered | Did the server use that price to create a payment obligation or fulfill the order? |
+| Actor called an approval endpoint | Was the approval decision persisted and did it enable the next step? |
+| Request was processed twice | Were extra entitlements, charges/payouts, or order fulfillments created? |
+| Another tenant's object ID was read | Did the response contain restricted data or only public metadata? |
+| Two transactions both reported success | Did both commit and create effects exceeding limits? |
+| An operation returned an error | Before failing, were any events or external effects emitted? |
 
-OWASP phân biệt tác động kỹ thuật với tác động kinh doanh và nhấn mạnh đánh giá cần gắn với bối cảnh tổ chức. Những yếu tố như thiệt hại tài chính, uy tín và dữ liệu không có mức quan trọng giống nhau ở mọi doanh nghiệp. [OWASP Risk Rating Methodology](https://community.owasp.org/OWASP_Risk_Rating_Methodology).
+OWASP distinguishes technical impact from business impact and emphasizes that evaluation must tie to organizational context. Factors such as financial loss, reputation, and data sensitivity do not carry identical weight in every business. [OWASP Risk Rating Methodology](https://community.owasp.org/OWASP_Risk_Rating_Methodology).
 
-### 1.2. Không phải mọi tác động đều cần quy thành tiền
+### 1.2. Not every impact needs to be converted into money
 
-Những hậu quả quan trọng có thể gồm:
+Important consequences can include:
 
-- Mất kiểm soát tách biệt người tạo và người phê duyệt.
-- Cấp quyền sử dụng dịch vụ ngoài hợp đồng.
-- Thay đổi người thụ hưởng hoặc dữ liệu quyết định thanh toán.
-- Lộ dữ liệu giữa các tenant.
-- Giữ chỗ hoặc chiếm tài nguyên vượt hạn mức.
-- Làm sai ledger, báo cáo hoặc dữ liệu đối soát.
-- Tăng công việc xử lý thủ công và khiếu nại.
-- Gây gián đoạn một luồng nghiệp vụ quan trọng.
+- Loss of separation between creator and approver.
+- Granting service usage outside contract.
+- Altering beneficiaries or payment-routing data.
+- Cross-tenant data exposure.
+- Reserving or consuming resources beyond quotas.
+- Corrupting ledgers, reports, or reconciliation data.
+- Increasing manual handling and customer disputes.
+- Disrupting a critical business workflow.
 
-Đừng quy đổi tùy tiện mọi bản ghi lộ hoặc mọi lần sai phê duyệt thành một khoản tiền cố định. Có thể báo số lượng đối tượng, loại dữ liệu, mức quyền và quy trình bị ảnh hưởng trước khi chủ sở hữu nghiệp vụ đánh giá tiếp.
+Do not arbitrarily convert every exposed record or erroneous approval into a fixed monetary figure. Report the count of affected objects, data categories, privilege levels, and impacted workflows first before business owners evaluate further.
 
-## 2. Bắt đầu từ bất biến và giả thuyết tác động
+## 2. Starting from Invariants and Impact Hypotheses
 
-### 2.1. Viết điều phải được bảo vệ
+### 2.1. Writing what must be protected
 
-Ví dụ về các bất biến:
-
-```text
-Tổng hoàn tiền thành công không vượt số tiền đã thu theo hợp đồng.
-Cùng một thao tác hoàn tiền không tạo thêm tác động khi retry.
-Chỉ người có quyền trên đúng đối tượng mới được phê duyệt.
-Một đơn chưa được phê duyệt hợp lệ không được thực hiện.
-Số tiền thực hiện phải khớp dữ liệu chuẩn phía máy chủ.
-Actor tenant A không đọc hoặc sửa dữ liệu riêng của tenant B.
-```
-
-Các quy tắc phải phản ánh miền cụ thể. Nếu doanh nghiệp cho phép khoản bồi hoàn ngoài giá trị đã thu, khoản đó cần loại nghiệp vụ và thẩm quyền riêng; không tự áp bất biến hoàn tiền thông thường cho mọi hình thức chi.
-
-### 2.2. Chuyển nghi vấn thành giả thuyết đo được
-
-Mẫu phát biểu:
+Example invariants:
 
 ```text
-Với actor và đối tượng ở điều kiện C,
-khi thực hiện chuỗi A,
-nếu kiểm soát bị vượt qua thì quan sát được thay đổi E,
-dẫn đến tác động nghiệp vụ I.
+Total successful refunds do not exceed captured funds per contract.
+The same refund operation creates no additional impact on retry.
+Only a user authorized on the exact object may approve.
+An order without valid approval is not fulfilled.
+Fulfillment amount must match authoritative server-side data.
+Tenant A actor cannot read or modify Tenant B's private data.
 ```
 
-Ví dụ:
+Rules must reflect the specific domain. If the business allows goodwill credits exceeding captured value, those require their own business type and authority; do not blindly apply standard refund invariants to every payout type.
+
+### 2.2. Turning suspicions into measurable hypotheses
+
+Statement template:
 
 ```text
-Với khách hàng sở hữu đơn đã thanh toán,
-khi gửi lại cùng yêu cầu hoàn 300.000 đồng với cùng idempotency key,
-nếu hệ thống xử lý trùng thì xuất hiện thêm một khoản hoàn thành công,
-làm tổng khoản hoàn mới tăng từ 300.000 lên 600.000 đồng.
+Given actor and object under condition C,
+when executing sequence A,
+if the control is bypassed, change E is observed,
+leading to business impact I.
 ```
 
-Phát biểu này xác định actor, tiền điều kiện, thao tác, nguồn quan sát và đại lượng tác động. Nó có thể bị bác bỏ bằng kiểm thử, thay vì chỉ là một nhận xét chung.
+Example:
 
-### 2.3. Bảng liên kết quy tắc với tác động
+```text
+Given a customer owning a paid order,
+when resending the same 300,000 VND refund request with the same idempotency key,
+if the system double-processes it, an extra successful refund appears,
+raising total new refunds from 300,000 to 600,000 VND.
+```
 
-| Mã | Quy tắc | Tình huống thử | Tác động cần quan sát |
+This statement pins down actor, preconditions, actions, observation source, and impact metric. It can be falsified by testing rather than remaining a vague remark.
+
+### 2.3. Table linking rules to impacts
+
+| Code | Rule | Test Scenario | Impact to Observe |
 |---|---|---|---|
-| BI-01 | Giá thực hiện do máy chủ quyết định | Giảm trường giá gửi từ client | Đơn/quyền lợi được thực hiện với số tiền thiếu |
-| BI-02 | Phê duyệt đúng người và đúng dữ liệu | Tự duyệt hoặc dùng phê duyệt cũ | Cam kết hay thực hiện đơn trái thẩm quyền |
-| BI-03 | Quyền theo đối tượng và tenant | Thay định danh đối tượng | Đọc/sửa dữ liệu ngoài phạm vi |
-| BI-04 | Retry không tạo tác động mới | Gửi lại cùng thao tác | Thêm khoản hoàn, quyền lợi hoặc sự kiện thực hiện |
-| BI-05 | Không vượt giới hạn tổng | Hai yêu cầu tranh phần còn lại | Số tiền, số lượng hoặc tài nguyên vượt hạn mức |
-| BI-06 | Lỗi không để lại kết quả dở dang trái hợp đồng | Lỗi giữa các bước xử lý | Trạng thái và tác động không còn nhất quán |
+| BI-01 | Fulfillment price is server-determined | Lower client-sent price fields | Order/benefit fulfilled for insufficient payment |
+| BI-02 | Approval by right person on right data | Self-approve or use stale approval | Unauthorized commitment or order fulfillment |
+| BI-03 | Object- and tenant-level permissions | Swap object identifier | Read/modify out-of-scope data |
+| BI-04 | Retries create no new impact | Resend the same operation | Extra refund, entitlement, or fulfillment event |
+| BI-05 | Aggregate limits not exceeded | Two requests race for remaining balance | Amount, quantity, or resource exceeds limit |
+| BI-06 | Errors leave no out-of-contract partial state | Fault between processing steps | State and effects become inconsistent |
 
-## 3. Xác định kết quả chuẩn và nguồn bằng chứng
+## 3. Determining Expected Outcomes and Evidence Sources
 
-### 3.1. Oracle phải độc lập với quyết định cần kiểm tra
+### 3.1. Oracles must be independent of the decision under test
 
-Oracle là cơ sở xác định kết quả đúng. Có thể dùng:
+An oracle is the ground truth for determining correctness. You can use:
 
-- Hợp đồng nghiệp vụ đã thống nhất.
-- Giá hoặc báo giá chuẩn được tạo phía máy chủ.
-- Bảng chuyển trạng thái và quyền theo đối tượng.
-- Dữ liệu đã thu, đã hoàn và hạn mức còn lại.
-- Kết quả giao dịch từ sandbox của nhà cung cấp.
-- Ledger hoặc bản ghi tác động thành công được truy xuất theo phạm vi test.
+- Agreed business contract.
+- Authoritative server-generated prices or quotes.
+- State-transition tables and object-level permissions.
+- Captured, refunded, and remaining-limit data.
+- Transaction results from a provider sandbox.
+- Ledgers or successful effect records queried within test scope.
 
-Không dùng chính response bị nghi ngờ làm nguồn duy nhất để xác nhận số tiền đã thực hiện. Cũng không gọi lại hàm tính sai của production để tạo expected.
+Never rely solely on the suspect response to confirm the fulfilled amount. Nor should you call the suspect buggy production calculation function to generate expected values.
 
-### 3.2. Chụp trạng thái trước và sau
+### 3.2. Capturing before and after state
 
-Một snapshot cho hoàn tiền có thể chứa:
+A snapshot for refunds might include:
 
 ```text
 orderId
@@ -148,150 +148,150 @@ successfulProviderRefunds
 postedRefundOperations
 ```
 
-Các trường thể hiện những lớp khác nhau:
+Fields represent distinct layers:
 
-- `recordedRefundedMinor`: hệ thống ứng dụng ghi nhận đã hoàn bao nhiêu.
-- `providerRefundedMinor`: nguồn quan sát nhà cung cấp ghi nhận đã hoàn thành bao nhiêu.
-- `successfulRefundOperations`: số thao tác hoàn tiền nghiệp vụ đã hoàn tất.
-- `postedRefundOperations`: số nghiệp vụ hoàn tiền đã được ghi nhận vào ledger theo định nghĩa test.
+- `recordedRefundedMinor`: how much the application system recorded as refunded.
+- `providerRefundedMinor`: how much the provider observation source recorded as completed.
+- `successfulRefundOperations`: count of completed business refund operations.
+- `postedRefundOperations`: count of refund operations posted to the ledger per test definition.
 
-Không coi số raw message, số lần gọi hàm và số tác động thành công là cùng một đại lượng. Một message có thể được giao lại nhiều lần nhưng chỉ tạo một tác động nghiệp vụ.
+Do not equate raw message counts, function call counts, and successful effect counts as the same metric. A message may be redelivered multiple times yet create only one business effect.
 
-### 3.3. Bằng chứng cần nối được qua các lớp
+### 3.3. Evidence must correlate across layers
 
-Có thể dùng các định danh liên kết:
+Linking identifiers can be used:
 
 ```text
 testRunId
-    → orderId
-    → businessOperationId
-    → payment/refund reference
-    → ledger posting reference
-    → event correlation
+    -> orderId
+    -> businessOperationId
+    -> payment/refund reference
+    -> ledger posting reference
+    -> event correlation
 ```
 
-Mục tiêu là chứng minh các dữ kiện thuộc cùng tình huống. Nếu tổng hoàn tiền tăng ở dashboard chung nhưng không tách được đơn đang test khỏi luồng khác, chưa đủ căn cứ quy thay đổi đó cho request thử nghiệm.
+The goal is proving the facts belong to the same scenario. If total refunds rise on a global dashboard without isolating the tested order from other flows, you lack sufficient grounds to attribute that change to the test request.
 
-Dữ liệu quan sát nên có timestamp, trạng thái thành công/thất bại và phạm vi actor/tenant. Token, secret và dữ liệu nhạy cảm không cần thiết phải được loại khỏi bằng chứng.
+Observed data should include timestamps, success/failure status, and actor/tenant scope. Unnecessary tokens, secrets, and sensitive data must be stripped from evidence.
 
-## 4. Thiết kế môi trường và giới hạn thử nghiệm
+## 4. Designing the Environment and Test Boundaries
 
-Một bài kiểm thử tác động nên được dựng trong môi trường có thể quan sát và phục hồi:
+An impact test should be built in an observable, recoverable environment:
 
-- Dùng tài khoản, tenant và đối tượng tổng hợp.
-- Dùng sandbox hoặc adapter tích hợp phù hợp cho giao dịch.
-- Cố định số lần gọi, số đối tượng và giá trị thử nghiệm.
-- Xác định các tác động đi kèm như giao hàng, cấp license, email hoặc ghi điểm thưởng.
-- Giữ dữ liệu trước khi cleanup để còn đối chiếu.
-- Dựng lại môi trường sạch cho lần thử tiếp theo.
+- Use synthetic accounts, tenants, and objects.
+- Use a sandbox or appropriate integration adapter for transactions.
+- Fix invocation counts, object counts, and test values.
+- Identify accompanying side effects such as shipping, license issuance, emails, or reward points.
+- Preserve data prior to cleanup for reconciliation.
+- Rebuild a clean environment for the next run.
 
-Ví dụ, tình huống kiểm tra replay chỉ cần một thao tác hợp lệ và một lần gửi lại để đánh giá giả thuyết ban đầu. Không cần tăng hàng nghìn request khi đã đủ bằng chứng có tác động trùng.
+For example, a replay check needs only one valid operation and one retry to evaluate the initial hypothesis. There is no need to flood thousands of requests once duplicate-effect evidence is established.
 
-OWASP hướng dẫn kiểm thử chức năng thanh toán phải xem xét luồng thanh toán, dữ liệu giao dịch và tác động thực tế; tài liệu cũng đề cập việc dùng thông tin test của nhà cung cấp và quản lý các đơn phát sinh trong kiểm thử. [OWASP WSTG: Payment Functionality](https://wstg.owasp.org/latest/14-Business_Logic/10-Payment_Functionality/).
+OWASP guides that testing payment functionality must examine payment flows, transaction data, and actual impact; the guide also mentions using provider test credentials and managing orders generated during testing. [OWASP WSTG: Payment Functionality](https://wstg.owasp.org/latest/14-Business_Logic/10-Payment_Functionality/).
 
-Khi test dùng fake, báo rõ fake chứng minh điều gì. Một fake đếm hai lời gọi chỉ chứng minh ứng dụng gửi hai lệnh qua cổng đó; nó chưa chứng minh nhà cung cấp sẽ thực hiện hai khoản chi trong môi trường thật.
+When tests use fakes, clearly state what the fake proves. A fake counting two calls only proves the application sent two commands through that port; it does not prove a real provider would execute two payouts in production.
 
-## 5. Quy trình thực hiện một business impact test
+## 5. Process for Executing a Business Impact Test
 
-### Bước 1: Chốt hợp đồng và điều kiện
+### Step 1: Lock down contract and preconditions
 
-Ghi actor, quyền, tenant, trạng thái đầu, dữ liệu tiền và chính sách liên quan. Nếu thử idempotency, xác định phạm vi key, nội dung thao tác và hành vi replay mong muốn.
+Record actor, permissions, tenant, initial state, monetary data, and relevant policies. If testing idempotency, define key scope, operation contents, and expected replay behavior.
 
-### Bước 2: Chạy luồng hợp lệ làm đối chứng
+### Step 2: Run the valid flow as a control
 
-Xác nhận môi trường thực hiện đúng một thao tác hợp lệ. Đối chứng giúp tránh kết luận sai khi sandbox, adapter hoặc fixture vốn đang lỗi.
+Confirm the environment executes exactly one valid operation. The control prevents false conclusions when the sandbox, adapter, or fixture is already broken.
 
-### Bước 3: Lưu snapshot ban đầu
+### Step 3: Save initial snapshot
 
-Đọc dữ liệu ở nguồn có thẩm quyền cho từng lớp cần kết luận. Xác nhận trạng thái ban đầu đã ổn định, không còn job cũ có thể làm thay đổi kết quả.
+Read data from authoritative sources for each layer required for conclusions. Confirm initial state is stable with no leftover jobs capable of altering results.
 
-### Bước 4: Thực hiện đúng một biến thể lạm dụng
+### Step 4: Execute exactly one abuse variant
 
-Chỉ đổi yếu tố đang khảo sát khi có thể: key, actor, object ID, giá, version hoặc thứ tự bước. Giữ các điều kiện khác hợp lệ để biết nguyên nhân bị chặn hoặc được phép.
+Change only the factor under investigation when possible: key, actor, object ID, price, version, or step order. Keep all other conditions valid to know why it was blocked or allowed.
 
-### Bước 5: Quan sát đến ranh giới xử lý đã xác định
+### Step 5: Observe up to defined processing boundaries
 
-Với xử lý bất đồng bộ, theo dõi trạng thái job, outbox/consumer hoặc giao dịch sandbox. Không chỉ ngủ một khoảng rồi giả định mọi tác động đã xong.
+For asynchronous work, track job states, outbox/consumers, or sandbox transactions. Do not simply sleep a fixed duration and assume all effects finished.
 
-Nếu hết thời gian mà chưa có trạng thái kết luận, đánh dấu chưa kết luận. Một timeout không tự chứng minh an toàn hoặc có tác động nghiệp vụ.
+If the timeout expires before a conclusive state is reached, mark the result inconclusive. A timeout neither proves safety nor proves business impact.
 
-### Bước 6: So sánh trạng thái và tác động
+### Step 6: Compare state and effects
 
-Tính chênh lệch thực tế với kết quả theo hợp đồng. Kiểm tra cả bản ghi ứng dụng, tác động ngoài và đối tượng không được phép thay đổi.
+Calculate the delta between actual outcomes and contractual outcomes. Check application records, external effects, and objects that must not change.
 
-### Bước 7: Xác nhận mức độ tái hiện trong phạm vi nhỏ
+### Step 7: Confirm reproducibility in a small scope
 
-Dùng fixture mới để loại dữ liệu còn sót hoặc trùng định danh. Chỉ thực hiện số lần cần thiết theo kế hoạch. Ghi tỷ lệ tái hiện như quan sát của cấu hình test, không suy thành xác suất bị khai thác trong production.
+Use a fresh fixture to rule out leftover data or colliding identifiers. Execute only as many times as planned. Report reproduction rate as an observation of the test configuration, not as an exploitation probability in production.
 
-### Bước 8: Báo cáo, lưu bằng chứng và phục hồi dữ liệu test
+### Step 8: Report, store evidence, and restore test data
 
-Giữ trace ngắn, snapshot và tác động trước khi cleanup. Phân biệt hoàn tác trong môi trường test với khả năng đảo ngược tác động kinh doanh ngoài thực tế.
+Keep concise traces, snapshots, and effects before cleanup. Distinguish test-environment rollback from the reversibility of real-world business impact.
 
-## 6. Case study: retry hoàn tiền gây khoản chi trùng
+## 6. Case Study: Refund Retry Causing Duplicate Disbursement
 
-### 6.1. Hợp đồng minh họa
+### 6.1. Illustrative contract
 
-Giả sử một hệ thống có quy tắc:
+Suppose a system has these rules:
 
-- Một đơn đã thu 1.000.000 đồng.
-- Trước test đã hoàn thành 600.000 đồng.
-- Một yêu cầu hoàn mới 300.000 đồng là hợp lệ vì còn 400.000 đồng.
-- Gửi lại cùng yêu cầu, cùng phạm vi và cùng key phải trả kết quả đã có.
-- Retry không tạo khoản hoàn, ghi nhận ledger hoặc thao tác nghiệp vụ mới.
-- Tổng hoàn tiền thông thường không được vượt số tiền đã thu.
+- An order captured 1,000,000 VND.
+- Prior to the test, 600,000 VND was already refunded.
+- A new 300,000 VND refund request is valid since 400,000 VND remains.
+- Resending the same request, same scope, and same key must return the existing outcome.
+- Retries must not create a new refund, ledger posting, or business operation.
+- Standard total refunds must not exceed the captured amount.
 
-Các số liệu là dữ liệu mô phỏng để giải thích phương pháp.
+Numbers are simulated data to explain the methodology.
 
-### 6.2. Kết quả hợp lệ
+### 6.2. Valid outcome
 
-| Thời điểm | Tổng đã hoàn | Tổng khoản hoàn mới trong test | Số tác động hoàn mới |
+| Point in Time | Total Refunded | Total New Refunds in Test | New Refund Effect Count |
 |---|---:|---:|---:|
-| Trước test | 600.000 | 0 | 0 |
-| Sau lần đầu | 900.000 | 300.000 | 1 |
-| Sau retry | 900.000 | 300.000 | 1 |
+| Before test | 600,000 | 0 | 0 |
+| After first call | 900,000 | 300,000 | 1 |
+| After retry | 900,000 | 300,000 | 1 |
 
-Kết quả replay có thể vẫn trả thành công cho client. Điều cần bảo vệ là cùng thao tác không tạo thêm tác động.
+The replay response may still return success to the client. What must be protected is that the same operation creates no extra effects.
 
-### 6.3. Kết quả giả định khi có lỗi
+### 6.3. Hypothetical outcome when buggy
 
-| Thời điểm | Tổng đã hoàn | Tổng khoản hoàn mới trong test | Số tác động hoàn mới |
+| Point in Time | Total Refunded | Total New Refunds in Test | New Refund Effect Count |
 |---|---:|---:|---:|
-| Trước test | 600.000 | 0 | 0 |
-| Sau lần đầu | 900.000 | 300.000 | 1 |
-| Sau retry | 1.200.000 | 600.000 | 2 |
+| Before test | 600,000 | 0 | 0 |
+| After first call | 900,000 | 300,000 | 1 |
+| After retry | 1,200,000 | 600,000 | 2 |
 
-Nếu dữ liệu nguồn nhà cung cấp xác nhận cả hai khoản đều hoàn thành, có thể diễn giải:
+If provider source data confirms both refunds completed, it can be interpreted as:
 
 ```text
-Khoản hoàn mới hợp lệ theo hợp đồng: 300.000
-Khoản hoàn mới quan sát được:       600.000
-Khoản chi thêm do retry:            300.000
+Valid new refund per contract:          300,000
+Observed new refunds:                   600,000
+Extra payout caused by retry:           300,000
 
-Tổng hoàn của đơn:                1.200.000
-Số đã thu:                       1.000.000
-Phần tổng hoàn vượt số đã thu:      200.000
+Total refunded on order:              1,200,000
+Captured amount:                      1,000,000
+Amount total refunds exceed captured:   200,000
 ```
 
-Hai đại lượng 300.000 và 200.000 mô tả hai khía cạnh chồng lấp của cùng tình huống. Không cộng chúng thành “thiệt hại 500.000”.
+The two quantities 300,000 and 200,000 describe two overlapping aspects of the same situation. Never add them together as a "500,000 loss."
 
-Khoản chi thêm so với luồng chuẩn là 300.000 đồng. Phần vượt tổng đã thu là 200.000 đồng. Nếu chỉ thấy bản ghi ứng dụng mà chưa thấy khoản hoàn thành ở nhà cung cấp, phải giới hạn kết luận ở lỗi ghi nhận hoặc ý định hoàn tiền tương ứng.
+The extra disbursement compared to the valid flow is 300,000 VND. The amount exceeding total captured funds is 200,000 VND. If you only see application records without seeing completed refunds at the provider, limit the conclusion to the corresponding recording or refund-intent bug.
 
-### 6.4. Câu hỏi điều tra bổ sung
+### 6.4. Additional investigative questions
 
-- Retry có trả cùng business operation ID nhưng vẫn gửi thêm lệnh ngoài không?
-- Kiểm soát tổng hoàn có chạy ở thời điểm thực hiện hay chỉ khi tạo yêu cầu?
-- Khoản hoàn và bản ghi idempotency có được ghi nhất quán không?
-- Worker có xử lý lại cùng event mà tạo tác động mới không?
-- Nhà cung cấp có cơ chế idempotency và ứng dụng có sử dụng đúng không?
-- Có bù trừ sau đó không, và bù trừ có xóa dấu vết tác động gốc khỏi báo cáo không?
+- Did the retry return the same business operation ID yet still send an extra outbound command?
+- Did the total-refund check run at execution time or only at request creation?
+- Were the refund and idempotency record written atomically/consistently?
+- Did a worker reprocess the same event and create a new effect?
+- Does the provider have an idempotency mechanism and did the application use it properly?
+- Was there a subsequent compensation, and did compensation erase traces of the original effect from reports?
 
-Các câu hỏi này định hướng tìm nguyên nhân. Không nên biến tất cả chúng thành nguyên nhân đã xác nhận chỉ từ một lần thấy tác động trùng.
+These questions guide root-cause investigation. Do not turn all of them into confirmed causes solely from seeing one duplicate effect.
 
-## 7. Hợp đồng kiểm thử bằng Java
+## 7. Contract Testing in Java
 
-Ví dụ sau dùng Java 17 trở lên và JUnit Jupiter. Đây là lớp kiểm thử hợp đồng trừu tượng: dự án phải cung cấp adapter `Scenario` và lớp con thực thi `createSettledScenario`.
+The example below uses Java 17+ and JUnit Jupiter. This is an abstract contract test class: the project must supply a `Scenario` adapter and a subclass implementing `createSettledScenario`.
 
-Adapter có trách nhiệm tạo dữ liệu test, gọi luồng nghiệp vụ thật ở lớp cần kiểm tra và đọc snapshot từ nguồn quan sát phù hợp. Đoạn mã không tự tạo endpoint hay tích hợp với một nhà cung cấp cụ thể.
+The adapter is responsible for seeding test data, invoking the real business flow at the layer under test, and reading snapshots from an appropriate observation source. The snippet does not invent endpoints or integrate with a specific provider.
 
 ```java
 import java.time.Duration;
@@ -417,399 +417,399 @@ public abstract class RefundBusinessImpactContractTest {
 }
 ```
 
-### 7.1. Những lựa chọn có ý nghĩa trong ví dụ
+### 7.1. Meaningful design choices in the example
 
-- Test đầu tiên xác nhận cả luồng hợp lệ, tránh một implementation luôn từ chối.
-- Chụp riêng trạng thái sau lần đầu và sau retry để cô lập tác động của retry.
-- Kiểm tra số tiền cùng số nghiệp vụ thành công, không chỉ operation ID.
-- Snapshot bao gồm nguồn ứng dụng và nguồn nhà cung cấp.
-- Test từ chối kiểm tra dữ liệu và tác động giữ nguyên.
-- Cleanup xảy ra sau khi đã quan sát và assert.
+- The first test also validates the valid flow, avoiding an always-reject implementation.
+- Separate snapshots are captured after the first call and after the retry to isolate retry impact.
+- Amounts and successful business counts are checked, not just the operation ID.
+- Snapshots include both application sources and provider sources.
+- The rejection test verifies both data and effects remain unchanged.
+- Cleanup occurs only after observation and assertions finish.
 
-Các bộ đếm trong ví dụ là **số tác động nghiệp vụ thành công theo phạm vi đơn**, không phải số dòng raw ledger, số HTTP request hoặc số lần giao message. Nếu ledger dùng ghi sổ kép, một nghiệp vụ có thể có nhiều dòng; adapter phải tổng hợp theo định nghĩa nghiệp vụ phù hợp.
+Counters in the example represent **order-scoped successful business effect counts**, not raw ledger row counts, HTTP request counts, or message delivery counts. If a ledger uses double-entry bookkeeping, one operation can span multiple rows; the adapter must aggregate per the appropriate business definition.
 
-### 7.2. Hợp đồng của awaitSettled
+### 7.2. Contract of `awaitSettled`
 
-`awaitSettled` không được chỉ sleep rồi trả về. Nó cần chờ những công việc đã biết của tình huống đến trạng thái kết luận và báo lỗi nếu hết thời gian.
+`awaitSettled` must not simply sleep and return. It must wait for known work in the scenario to reach a conclusive state and throw an error if the timeout expires.
 
-Khoảng năm giây chỉ là giá trị minh họa. Adapter có thể cần theo dõi job ID, trạng thái provider hoặc mốc xử lý của consumer. Việc không thấy thay đổi trong một khoảng ngắn không chứng minh hệ thống không bao giờ tạo tác động muộn.
+Five seconds is merely an illustrative value. The adapter may need to track job IDs, provider states, or consumer processing milestones. Seeing no change within a short window does not prove the system will never create a delayed effect.
 
-Những đường callback trễ, giao message lại hoặc worker phục hồi sau crash cần ca kiểm thử riêng có điều phối phù hợp.
+Delayed callbacks, message redeliveries, or worker crash recoveries need separate tests with appropriate coordination.
 
-### 7.3. Phạm vi bảo đảm tùy adapter
+### 7.3. Guarantee scope by adapter
 
-| Adapter | Điều có thể kết luận |
+| Adapter | What Can Be Concluded |
 |---|---|
-| Fake trong bộ nhớ | Cách phối hợp và tác động được fake mô hình hóa |
-| Logic ứng dụng với cơ sở dữ liệu thật | Dữ liệu lưu, transaction và các cổng đã tích hợp trong test |
-| Sandbox nhà cung cấp | Kết quả tích hợp quan sát được trong sandbox |
-| Consumer/outbox thật trong môi trường test | Tác động sau xử lý bất đồng bộ của cấu hình đó |
+| In-memory fake | Coordination and effects modeled by the fake |
+| Application logic with real database | Stored data, transactions, and integrated ports under test |
+| Provider sandbox | Integration outcomes observed inside the sandbox |
+| Real consumer/outbox in test environment | Effects after asynchronous processing in that configuration |
 
-Không ghi “đã chứng minh hoàn tiền ngoài thực tế” nếu `providerRefundedMinor` chỉ được lấy từ một stub luôn trả thành công.
+Never write "proven real-world refund" if `providerRefundedMinor` came solely from a stub that always returns success.
 
-## 8. Các nhóm business impact test cần có
+## 8. Categories of Business Impact Tests Needed
 
-### 8.1. Sửa giá và số lượng
+### 8.1. Price and quantity tampering
 
-Thiết kế một đơn với giá chuẩn phía máy chủ, rồi thay trường client có thể gửi như đơn giá, tổng hoặc số lượng ở vị trí đang nghi ngờ.
+Construct an order with an authoritative server price, then mutate client-sendable fields such as unit price, total, or quantity at the suspected point.
 
-Quan sát:
+Observe:
 
-- Giá trị được tạo trên đơn và yêu cầu thanh toán.
-- Số tiền đã được xác nhận.
-- Hàng hóa, quyền lợi hoặc dịch vụ được thực hiện.
-- Chênh lệch so với giá hợp lệ theo hợp đồng.
+- Values created on the order and payment request.
+- Confirmed amount.
+- Goods, entitlements, or services fulfilled.
+- Delta against the contractual valid price.
 
-Nếu hợp đồng quy định máy chủ tính lại giá và bỏ qua giá client, test có thể pass dù request không bị từ chối. Điều cần xác nhận là không thực hiện đơn với giá trái hợp đồng.
+If the contract dictates the server recalculates prices and ignores client prices, the test may pass even without rejecting the request. What must be confirmed is that no order is fulfilled at an out-of-contract price.
 
-Đừng coi giá hiển thị bị đổi là đã mất doanh thu khi server vẫn tính đúng ở bước cuối. Cũng không coi việc chỉ validate số dương là đủ khi một giá dương rất nhỏ vẫn có thể sai về logic.
+Do not treat an altered UI display price as lost revenue when the server still calculates accurately at the final step. Nor is validating `> 0` sufficient when a tiny positive price can still violate business logic.
 
-### 8.2. Bỏ qua hoặc lạm dụng phê duyệt
+### 8.2. Skipping or abusing approvals
 
-Các trường hợp:
+Cases:
 
 ```text
-DRAFT → gọi trực tiếp bước thực hiện
-Người tạo có thêm role approver → tự duyệt
-Phê duyệt version cũ → sửa người thụ hưởng → thực hiện
-Approver cùng role nhưng khác tenant → phê duyệt
+DRAFT -> call execution step directly
+Creator also holds approver role -> self-approve
+Approve old version -> modify beneficiary -> execute
+Approver with same role in another tenant -> approve
 ```
 
-Quan sát quyết định được lưu, dữ liệu được bao phủ bởi quyết định và bước thực hiện sau đó.
+Observe the stored decision, the data covered by that decision, and the subsequent execution step.
 
-“Giá trị đơn được duyệt sai” là mức phơi nhiễm hoặc cam kết trái thẩm quyền. Chỉ gọi đó là khoản chi thực hiện nếu có bằng chứng tiền đã được chuyển hoặc nghĩa vụ tương ứng đã phát sinh theo hợp đồng.
+"Erroneously approved order value" is exposure or unauthorized commitment. Call it an actual disbursement only when evidence shows funds were transferred or the corresponding obligation arose per contract.
 
-OWASP khuyến nghị thực thi ủy quyền giao dịch phía máy chủ, kiểm soát chuyển trạng thái và bảo vệ dữ liệu giao dịch khỏi thay đổi sau khi được ủy quyền. Đây là cơ sở để test cả người thực hiện lẫn dữ liệu được phép thực hiện. [OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
+OWASP recommends enforcing transaction authorization server-side, controlling state transitions, and protecting transaction data from alteration after authorization. This underpins testing both who executes and what data is authorized for execution. [OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
 
-### 8.3. Sai quyền theo đối tượng
+### 8.3. Object-level authorization flaws
 
-Dùng hai tenant tổng hợp với dữ liệu dễ phân biệt. Actor tenant A thử đọc hoặc sửa đối tượng của tenant B.
+Use two synthetic tenants with easily distinguishable data. A Tenant A actor attempts to read or modify a Tenant B object.
 
-Bằng chứng nên xác định:
+Evidence should specify:
 
-- Loại tài nguyên và thuộc tính bị truy cập.
-- Quyền dự kiến của actor.
-- Dữ liệu riêng thực sự xuất hiện trong response hoặc bị thay đổi.
-- Tác động xuống bước sau nếu đó là thao tác ghi.
+- Resource type and attributes accessed.
+- Expected permissions of the actor.
+- Private data actually appearing in the response or altered.
+- Downstream impact if it was a write operation.
 
-Chứng minh bằng mẫu dữ liệu tối thiểu đủ xác nhận. Không cần thu thập hàng loạt dữ liệu để chứng minh một đường truy cập sai đã được xác nhận.
+Prove using a minimal confirming sample. Bulk data harvesting is unnecessary to prove an unauthorized access path.
 
-Không suy “mọi tenant đều bị ảnh hưởng” chỉ từ một cặp test nếu chưa kiểm tra đường truy vấn, chính sách và các điều kiện phân vùng khác.
+Do not infer "all tenants are affected" from a single test pair without checking query paths, policies, and other partitioning conditions.
 
-### 8.4. Coupon, điểm thưởng và cấp quyền sử dụng
+### 8.4. Coupons, reward points, and entitlement provisioning
 
-Định nghĩa đơn vị tác động:
+Define the unit of impact:
 
-- Số lần dùng coupon vượt hợp đồng.
-- Số điểm được cấp và khả năng quy đổi.
-- Số license hoặc ngày dịch vụ được cấp ngoài quyền lợi.
-- Tài nguyên bị giữ vượt quota.
+- Coupon redemptions exceeding contract.
+- Points granted and redeemability.
+- Licenses or service days provisioned beyond entitlement.
+- Resources reserved beyond quota.
 
-Điểm thưởng không tự tương đương tiền mặt. Cần biết tỷ lệ quy đổi, hạn sử dụng, điều kiện dùng và việc thực sự sử dụng được hay chưa. Báo trước số quyền lợi đã cấp sai, rồi tách ước lượng giá trị theo giả định.
+Reward points do not automatically equal cash. You need the conversion rate, expiration, usage conditions, and whether they can actually be redeemed. Report the count of improperly granted entitlements first, then separate value estimates under explicit assumptions.
 
-### 8.5. Transaction và lỗi giữa chừng
+### 8.5. Transactions and mid-flight faults
 
-Thử lỗi ở ranh giới như ghi đơn, ghi outbox, gửi lệnh ngoài hoặc cập nhật kết quả.
+Inject faults at boundaries such as writing the order, writing the outbox, sending external commands, or updating outcomes.
 
-Quan sát:
+Observe:
 
-- Bản ghi nào commit và bản ghi nào rollback.
-- Có tác động ngoài đã hoàn thành không.
-- Trạng thái nào còn chờ xử lý hoặc cần đối soát.
-- Có báo thành công khi kết quả nghiệp vụ chưa được ghi nhận đúng không.
+- Which records commit and which roll back.
+- Whether any external effect completed.
+- Which states remain pending or need reconciliation.
+- Whether success is reported while the business outcome was not properly recorded.
 
-Một HTTP 500 có thể đi kèm khoản chi đã thực hiện. Ngược lại, một lỗi unique constraint được xử lý đúng có thể là dấu hiệu cơ chế chống trùng đang hoạt động. Cần đọc kết quả cuối cùng ở nguồn phù hợp.
+An HTTP `500` can accompany an already-executed payout. Conversely, a properly handled unique-constraint error can indicate deduplication is working. Always read final state from the appropriate source.
 
-## 9. Định lượng tác động mà không phóng đại
+## 9. Quantifying Impact Without Exaggeration
 
-### 9.1. Tách ba mức kết luận
+### 9.1. Separating three conclusion tiers
 
-| Mức | Ví dụ phát biểu |
+| Tier | Example Statement |
 |---|---|
-| Đã quan sát | Trong sandbox, một retry tạo thêm khoản hoàn thành công 300.000 đồng |
-| Phạm vi đã xác nhận | Tái hiện trên các fixture và cấu hình được liệt kê; actor cần sở hữu đơn |
-| Ước lượng có điều kiện | Nếu có N đơn đủ điều kiện và cùng đường xử lý, kịch bản có thể tạo N lần tác động tương tự |
+| Observed | In the sandbox, one retry produced an extra 300,000 VND completed refund |
+| Confirmed scope | Reproducible on listed fixtures and configuration; actor must own the order |
+| Conditional estimate | Given N eligible orders sharing the same path, the scenario could produce N times similar impact |
 
-Không chuyển mức thứ ba thành thiệt hại đã xảy ra.
+Never promote the third tier into already-occurred loss.
 
-### 9.2. Tính chênh lệch với luồng chuẩn
+### 9.2. Computing the delta from the baseline flow
 
-Với một tình huống:
-
-```text
-Tác động ngoài hợp đồng
-  = kết quả quan sát được - kết quả hợp lệ tương ứng
-```
-
-Đại lượng cần chọn đúng chiều và đơn vị. Ví dụ:
-
-- Khoản hoàn thêm: tổng khoản hoàn mới thực tế trừ tổng khoản hoàn mới hợp lệ.
-- Thiếu tiền thanh toán: giá trị phải thu theo hợp đồng trừ số đã thu cho phần đã thực hiện.
-- Quyền lợi cấp thêm: số đơn vị thực cấp trừ số đơn vị được phép.
-- Dữ liệu truy cập sai: số đối tượng hoặc thuộc tính không được phép đọc đã xác nhận.
-
-Không dùng một công thức số học chung để thay thế ngữ nghĩa của từng miền.
-
-### 9.3. Ước lượng phạm vi có ràng buộc
-
-Một ước lượng kịch bản đơn giản:
+For a scenario:
 
 ```text
-Giá trị tác động kịch bản
-  = tác động thêm trên một trường hợp × số trường hợp khả thi
+Out-of-contract impact
+  = observed outcome - corresponding valid outcome
 ```
 
-“Số trường hợp khả thi” cần xem:
+Choose the right direction and unit for the metric. For example:
 
-- Số đối tượng thực sự có trạng thái và số dư phù hợp.
-- Quyền actor cần có.
-- Quota, hạn mức và phạm vi key.
-- Cửa sổ thời gian.
-- Chi phí tạo điều kiện khai thác.
-- Kiểm soát của nhà cung cấp hoặc bước hậu kiểm.
-- Mức độ có thể lặp lại trên đối tượng khác.
+- Extra refund: actual total new refunds minus valid total new refunds.
+- Underpayment: contractual receivable amount minus amount collected for what was fulfilled.
+- Over-provisioned entitlements: units actually granted minus units permitted.
+- Unauthorized data accessed: count of confirmed unauthorized objects or attributes read.
 
-Ví dụ, 300.000 đồng nhân 20 trường hợp bằng 6.000.000 đồng chỉ là một kịch bản nếu cả 20 trường hợp đều đủ điều kiện. Một lần quan sát không chứng minh con số 20, càng không chứng minh khả năng lặp vô hạn.
+Do not substitute a single generic arithmetic formula for domain semantics.
 
-### 9.4. Không cộng trùng các đại lượng chồng lấp
+### 9.3. Scoped range estimation
 
-Trong case study:
-
-- Khoản chi thêm 300.000 đồng là chênh lệch với luồng đúng.
-- Phần vượt tổng đã thu 200.000 đồng là một ngưỡng bất biến khác.
-- Giá trị đơn 1.000.000 đồng là quy mô giao dịch gốc.
-
-Đây không phải ba khoản thiệt hại độc lập để cộng.
-
-Tương tự, tổng giá bán, chi phí hàng hóa và khoản hoàn có thể chồng lấp tùy mô hình kế toán. Khi chưa có dữ liệu đủ rõ, báo từng đại lượng và để chủ sở hữu nghiệp vụ xác nhận cách tính.
-
-### 9.5. Tách tác động gộp, bù trừ và tổn thất còn lại
-
-Một khoản chi sai được thu hồi sau đó vẫn có thể đã gây tác động:
+A simple scenario estimate:
 
 ```text
-Tác động gộp đã thực hiện
-Khoản đã bù trừ hoặc thu hồi
-Phần chưa xử lý
-Thời gian và công việc phục hồi
+Scenario impact value
+  = extra impact per instance * feasible instance count
 ```
 
-Không kết luận “không có tác động” chỉ vì số dư cuối quay lại đúng sau một thao tác bù. Cần quan sát lịch sử đủ để biết tác động sai đã xảy ra và chi phí phục hồi là gì.
+"Feasible instance count" must consider:
 
-## 10. Đánh giá khả năng lặp, phạm vi ảnh hưởng và kiểm soát hiện có
+- How many objects actually have suitable state and balances.
+- Required actor permissions.
+- Quotas, limits, and key scopes.
+- Time windows.
+- Cost of setting up exploitation preconditions.
+- Provider controls or post-checks.
+- Repeatability across other objects.
 
-### 10.1. Một số câu hỏi cần tách riêng
+For example, 300,000 VND times 20 instances equals 6,000,000 VND only as a scenario if all 20 instances actually satisfy preconditions. One observation does not prove the number 20, much less unlimited repeatability.
 
-| Chiều | Câu hỏi |
+### 9.4. Do not double-count overlapping metrics
+
+In the case study:
+
+- The extra 300,000 VND payout is the delta from the valid flow.
+- The 200,000 VND over the captured amount is a separate invariant threshold.
+- The 1,000,000 VND order value is the original transaction scale.
+
+These are not three independent losses to add together.
+
+Similarly, gross sales, cost of goods, and refunds can overlap depending on accounting models. When data is unclear, report each metric individually and let the business owner confirm the calculation method.
+
+### 9.5. Separating gross impact, compensation, and net remaining loss
+
+An erroneous payout later recovered can still have caused impact:
+
+```text
+Gross impact executed
+Amount compensated or recovered
+Unresolved portion
+Recovery time and effort
+```
+
+Never conclude "zero impact" solely because the final balance returned to normal after a compensating action. History must be inspected closely enough to see the improper effect occurred and what recovery cost.
+
+## 10. Assessing Repeatability, Blast Radius, and Existing Controls
+
+### 10.1. Questions to keep distinct
+
+| Dimension | Question |
 |---|---|
-| Điều kiện khai thác | Cần tài khoản thường, quyền nội bộ hay trạng thái đặc biệt? |
-| Phạm vi đối tượng | Chỉ đơn của actor hay có thể tác động người khác? |
-| Phạm vi tenant | Chỉ một tenant hay vượt phân vùng? |
-| Khả năng lặp | Một lần trên đối tượng, mỗi key hay nhiều lần? |
-| Tính đảo ngược | Có thể thu hồi quyền, hủy đơn hoặc đối soát không? |
-| Thời điểm phát hiện | Trước thực hiện, ngay sau đó hay khi đối soát? |
-| Kiểm soát giới hạn | Hạn mức, bước phê duyệt, quota hoặc nhà cung cấp có chặn tiếp không? |
+| Exploitation preconditions | Requires a normal account, internal privilege, or special state? |
+| Object scope | Only the actor's orders, or can it affect others? |
+| Tenant scope | Single tenant only, or crosses partition boundaries? |
+| Repeatability | Once per object, per key, or unlimited times? |
+| Reversibility | Can entitlements be revoked, orders cancelled, or reconciled? |
+| Detection timing | Before fulfillment, immediately after, or during reconciliation? |
+| Limiting controls | Do caps, approval steps, quotas, or providers block further execution? |
 
-Không dùng “dễ gửi request” làm bằng chứng rằng tác động kinh doanh chắc chắn cao. Cũng không coi tác động nhỏ của một fixture là giới hạn tối đa nếu fixture đã được cố ý thu nhỏ.
+Never use "easy to send a request" as proof that business impact is high. Nor treat the small size of a fixture as a maximum ceiling if the fixture was intentionally scaled down.
 
-### 10.2. Phòng ngừa, phát hiện và bù trừ có tác dụng khác nhau
+### 10.2. Preventive, detective, and compensating controls play different roles
 
-- Kiểm soát phòng ngừa ngăn chuyển trạng thái hoặc tác động trái hợp đồng.
-- Kiểm soát phát hiện tạo tín hiệu để nhận biết vấn đề đã hoặc đang xảy ra.
-- Kiểm soát bù trừ/khôi phục xử lý hậu quả theo thiết kế.
+- Preventive controls block out-of-contract state transitions or effects.
+- Detective controls emit signals recognizing an issue has occurred or is occurring.
+- Compensating/recovery controls handle consequences per design.
 
-Một alert được gửi sau khoản hoàn trùng không làm test chống trùng pass. Có thể có kết quả riêng rằng phát hiện hoạt động nhưng phòng ngừa thất bại.
+An alert sent after a duplicate refund does not make an anti-duplication test pass. You can report separately that detection worked while prevention failed.
 
-Tương tự, sự hiện diện của log chưa chứng minh có người hoặc cơ chế xử lý nó trong thời gian cần thiết. Nếu thời gian phát hiện là một phần mục tiêu test, phải có nguồn thời gian và sự kiện rõ ràng.
+Similarly, the existence of a log does not prove someone or some mechanism acts on it in time. If detection latency is part of the test objective, clear timestamps and event sources are required.
 
-### 10.3. Phân loại ưu tiên theo bối cảnh
+### 10.3. Contextual severity prioritization
 
-Báo cáo nên cung cấp dữ liệu cho người ra quyết định: tác động xác nhận, điều kiện, phạm vi, tính đảo ngược và kiểm soát còn lại.
+Reports should supply data for decision makers: confirmed impact, preconditions, scope, reversibility, and remaining controls.
 
-Có thể dùng thang nội bộ của tổ chức. Không tự áp một ngưỡng tiền hoặc một nhãn nghiêm trọng chung cho mọi doanh nghiệp. Các vấn đề dữ liệu nhạy cảm hoặc vượt quyền quan trọng có thể cần ưu tiên cao dù chưa quy được thành tiền.
+An organization's internal scale may be used. Never force a single monetary threshold or generic severity label across every business. Sensitive data issues or critical privilege escalations may warrant high priority even without direct monetary conversion.
 
-Nếu liên quan nghĩa vụ hợp đồng hoặc quy định, ghi loại nghĩa vụ cần xem xét cùng bằng chứng kỹ thuật; không tự suy mức phạt hay kết luận pháp lý từ một ca test.
+If contractual or regulatory obligations are involved, note the obligation category for review alongside technical evidence; never extrapolate fine amounts or legal conclusions from a test case.
 
-## 11. Xử lý bất đồng bộ và cạnh tranh đồng thời
+## 11. Handling Asynchronous Processing and Concurrency
 
-### 11.1. Không bỏ qua worker và callback
+### 11.1. Do not ignore workers and callbacks
 
-Một request bị từ chối có thể đã tạo message trước đó; một response thành công có thể chỉ xác nhận nhận việc. Test cần theo dõi đủ đường xử lý:
+A rejected request may have enqueued a message earlier; a successful response may only acknowledge job intake. Tests must trace the full processing path:
 
 ```text
 API
-  → transaction ứng dụng
-  → outbox/job
-  → worker
-  → nhà cung cấp
-  → callback
-  → ledger/trạng thái cuối
+  -> application transaction
+  -> outbox/job
+  -> worker
+  -> provider
+  -> callback
+  -> ledger/terminal state
 ```
 
-Không nhất thiết mọi hệ thống có đúng các thành phần này. Chọn những ranh giới thực sự có trong thiết kế và ghi rõ phần nào đã được quan sát.
+Not every system has these exact components. Pick boundaries actually present in the design and explicitly note which parts were observed.
 
-### 11.2. Retry tuần tự và yêu cầu đồng thời là hai tình huống
+### 11.2. Sequential retries and concurrent requests are two different scenarios
 
-Hai lần gọi tuần tự có thể hoạt động đúng, trong khi hai transaction cùng đọc số còn lại vẫn vượt giới hạn.
+Two sequential calls may work properly while two transactions concurrently reading the remaining balance still exceed the cap.
 
-Ví dụ:
+For example:
 
 ```text
-Còn có thể hoàn: 400.000
-A đọc còn lại: 400.000
-B đọc còn lại: 400.000
-A yêu cầu hoàn: 300.000
-B yêu cầu hoàn: 300.000
+Refundable remaining: 400,000
+A reads remaining:    400,000
+B reads remaining:    400,000
+A requests refund:    300,000
+B requests refund:    300,000
 ```
 
-Mỗi yêu cầu riêng lẻ có vẻ hợp lệ trên bản chụp cũ. Kết quả cần bảo vệ là không cho tổng tác động mới thành 600.000 khi chỉ còn 400.000.
+Each request individually looks valid against the stale snapshot. The outcome to protect is preventing total new effects from becoming 600,000 when only 400,000 remains.
 
-Test cạnh tranh nên dùng lịch điều phối hoặc transaction thật phù hợp. Quan sát số lần ghi thành công, tổng tiền thực hiện và kết quả của từng yêu cầu. Không chỉ đếm response 2xx.
+Concurrency tests should use coordinated schedules or real appropriate transactions. Observe successful write counts, fulfilled amounts, and individual request outcomes. Do not just count `2xx` responses.
 
-### 11.3. Không suy bảo đảm từ policy thuần
+### 11.3. Do not infer guarantees from pure policy logic
 
-Policy có thể kiểm tra đúng `requested <= remaining` nhưng cả hai yêu cầu đồng thời đều vượt qua. Cơ chế lưu phải bảo vệ điều kiện khi ghi hoặc giữ quyền thực hiện.
+A policy may accurately check `requested <= remaining` while both concurrent requests pass it. Storage mechanisms must enforce the condition at write time or hold execution rights.
 
-Kiểm thử cần xác nhận compare-and-set, khóa, uniqueness hoặc cơ chế tương ứng ở nơi nó được thực thi. Một fake trả xung đột chỉ kiểm tra cách ứng dụng xử lý kết quả đó.
+Tests must verify compare-and-set, locking, uniqueness, or corresponding mechanisms where enforced. A fake returning a conflict only tests how the application handles that conflict response.
 
-## 12. Mẫu báo cáo business impact test
+## 12. Business Impact Test Report Template
 
-Một báo cáo ngắn nhưng đủ bằng chứng có thể theo cấu trúc:
+A concise yet well-evidenced report can follow this structure:
 
 ```text
-Tiêu đề:
-  Retry cùng thao tác hoàn tiền tạo thêm khoản hoàn thành công
+Title:
+  Retry of the same refund operation creates an extra successful refund
 
-Mã quy tắc:
-  BI-04 / không tạo tác động mới khi replay
+Rule Code:
+  BI-04 / create no new impact on replay
 
-Môi trường và phạm vi:
-  Sandbox, tenant/account tổng hợp, phiên bản build và cấu hình ghi rõ
+Environment and Scope:
+  Sandbox, synthetic tenant/account, explicitly recorded build version and config
 
-Điều kiện:
-  Đơn đã thu 1.000.000, đã hoàn 600.000
-  Actor sở hữu đơn, đủ điều kiện yêu cầu hoàn 300.000
-  Hai request cùng phạm vi, cùng key và cùng nội dung
+Preconditions:
+  Order captured 1,000,000, already refunded 600,000
+  Actor owns order, eligible to request 300,000 refund
+  Two requests with same scope, same key, and same contents
 
-Kỳ vọng:
-  Một khoản hoàn mới 300.000
-  Retry trả kết quả đã có, không tạo tác động mới
+Expected:
+  One new refund of 300,000
+  Retry returns existing outcome, creates no new impact
 
-Kết quả quan sát minh họa:
-  Hai khoản hoàn mới, mỗi khoản 300.000
-  Tổng đã hoàn của đơn thành 1.200.000
-  Có reference và dữ liệu đối chiếu tương ứng
+Illustrative Observed Outcome:
+  Two new refunds of 300,000 each
+  Order total refunded became 1,200,000
+  Corresponding references and reconciliation data attached
 
-Tác động:
-  Thêm 300.000 so với luồng hợp lệ
-  Tổng hoàn vượt số đã thu 200.000
-  Hai đại lượng chồng lấp, không cộng lại
+Impact:
+  Extra 300,000 relative to valid flow
+  Total refunds exceed captured amount by 200,000
+  Two overlapping metrics, do not add together
 
-Giới hạn:
-  Chưa xác nhận trên production
-  Chưa xác nhận số đối tượng tối đa có thể chịu ảnh hưởng
-  Kết quả concurrency cần ca riêng
+Limitations:
+  Not verified in production
+  Maximum affected object count not confirmed
+  Concurrency outcome requires separate case
 
-Bằng chứng:
-  Trace tối thiểu, snapshot trước/sau, operation/provider/ledger references
+Evidence:
+  Minimal trace, before/after snapshots, operation/provider/ledger references
 
-Tiêu chí bản sửa:
-  Retry không tăng tổng tiền hoặc số tác động
-  Yêu cầu vượt số còn lại bị từ chối và không tạo tác động
-  Luồng hoàn hợp lệ vẫn hoàn tất
+Fix Verification Criteria:
+  Retry does not increase total amount or effect count
+  Requests exceeding remaining amount are rejected with zero effects
+  Valid refund flow still completes
 ```
 
-Phần “kết quả quan sát” trong mẫu trên là dữ liệu tình huống minh họa của bài học, không phải báo cáo kiểm thử một hệ thống thực đã được chạy.
+The "observed outcome" section in the template above is illustrative scenario data for this lesson, not a test report from an actual executed system.
 
-Một báo cáo thực tế phải phân biệt rõ điều đã đo, suy luận nguyên nhân, giả định về phạm vi và câu hỏi còn mở.
+A real report must clearly distinguish measured facts, root-cause inferences, scope assumptions, and open questions.
 
-## 13. Xác nhận bản sửa bằng cùng thước đo tác động
+## 13. Verifying Fixes Using the Same Impact Measures
 
-Chỉ sửa response hoặc thêm thông báo lỗi chưa đủ. Dùng lại oracle nghiệp vụ và kiểm tra:
+Changing only the response or adding error messages is insufficient. Re-run the business oracle and verify:
 
-1. Hành động bị cấm không tạo tác động mới.
-2. Dữ liệu được bảo vệ giữ nguyên khi bị từ chối.
-3. Retry hợp lệ có kết quả theo hợp đồng và không nhân đôi tác động.
-4. Luồng hợp lệ vẫn hoạt động.
-5. Đường API, worker và callback liên quan đều sử dụng quy tắc.
-6. Cạnh tranh đồng thời không vượt bất biến tổng.
-7. Bằng chứng sau sửa được thu từ cùng loại nguồn như trước sửa.
+1. Prohibited actions create no new impact.
+2. Protected data stays intact upon rejection.
+3. Valid retries return contractual outcomes without duplicating effects.
+4. Valid flows still function.
+5. Relevant API, worker, and callback paths all enforce the rule.
+6. Concurrent contention does not violate aggregate invariants.
+7. Post-fix evidence is gathered from the same source types as pre-fix evidence.
 
-Với case hoàn tiền, có thể phân bổ kiểm thử:
+For the refund case, test distribution might look like:
 
-| Lớp | Mục tiêu |
+| Layer | Target |
 |---|---|
-| Unit test policy | Số còn lại, quyền, trạng thái và tiền điều kiện |
-| Property test | Nhiều tổ hợp số tiền, lịch sử và retry theo mô hình |
-| Test tích hợp lưu trữ | Transaction, uniqueness, version và rollback |
-| Test tích hợp sandbox | Lệnh ngoài và kết quả nhà cung cấp |
-| Test luồng xử lý | Worker/callback không tạo tác động thêm |
-| Business impact regression | Tình huống từng gây lỗi không còn thay đổi kết quả ngoài hợp đồng |
+| Policy unit test | Remaining balance, permissions, state, and preconditions |
+| Property test | Combinations of amounts, histories, and retries per model |
+| Storage integration test | Transactions, uniqueness, versions, and rollbacks |
+| Sandbox integration test | Outbound commands and provider outcomes |
+| Workflow test | Worker/callback create no extra effects |
+| Business impact regression | Previously failing scenario no longer alters out-of-contract outcomes |
 
-Không cần nhân bản mọi chi tiết ở mọi lớp. Mỗi lớp phải bảo vệ một phần trách nhiệm rõ ràng và cùng hướng tới bất biến nghiệp vụ.
+Do not duplicate every detail at every layer. Each layer must defend a clear slice of responsibility while aligning toward the business invariant.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách cải thiện |
+| Mistake | Consequence | How to Improve |
 |---|---|---|
-| Chỉ dùng mã HTTP để kết luận | Bỏ qua tác động đã commit hoặc xử lý muộn | Đọc dữ liệu và tác động ở nguồn phù hợp |
-| Hai response thành công nghĩa là hai lần mất tiền | Có thể chỉ là replay hợp lệ | Kiểm tra tác động thành công độc lập |
-| Dùng tổng dashboard chung | Không nối được nguyên nhân với test | Cô lập phạm vi và correlation |
-| Coi lời gọi fake là khoản chi thật | Vượt phạm vi bằng chứng | Ghi rõ lớp quan sát |
-| Lấy một ca nhỏ làm giới hạn tối đa | Đánh giá thiếu phạm vi | Tách mẫu đã đo và phạm vi cần xác nhận |
-| Nhân tác động với số người dùng tùy ý | Phóng đại thiệt hại | Nêu điều kiện và ràng buộc khả thi |
-| Cộng các chỉ số chồng lấp | Tính trùng tác động | Báo riêng đại lượng và ý nghĩa |
-| Cleanup trước khi đối soát | Mất bằng chứng hoặc che tác động | Chụp và lưu dữ liệu trước cleanup |
-| Chờ sleep cố định | Có thể bỏ sót tác động bất đồng bộ | Chờ trạng thái xử lý có căn cứ |
-| Chỉ sửa guard trong một endpoint | Worker hoặc đường cũ vẫn bỏ qua | Kiểm tra các đường thực hiện cùng nghiệp vụ |
-| Chỉ kiểm tra từ chối | Implementation luôn chặn vẫn pass | Giữ luồng hợp lệ làm đối chứng |
-| Alert hoặc bù trừ nghĩa là đã ngăn lỗi | Tác động sai vẫn có thể đã xảy ra | Đánh giá từng loại kiểm soát riêng |
+| Concluding solely from HTTP status codes | Misses committed or delayed effects | Read data and effects from appropriate sources |
+| Two success responses mean two monetary losses | May just be a valid replay | Inspect successful effects independently |
+| Using a global aggregate dashboard | Cannot link cause to test | Isolate scope and correlation |
+| Treating fake calls as real payouts | Exceeds scope of evidence | Document the exact observed layer |
+| Taking one small case as maximum ceiling | Underestimates scope | Separate measured sample from scope needing confirmation |
+| Multiplying impact by arbitrary user counts | Exaggerates loss | State feasible preconditions and constraints |
+| Adding overlapping metrics | Double-counts impact | Report each metric and its meaning separately |
+| Cleaning up before reconciliation | Loses evidence or masks effects | Capture and store data prior to cleanup |
+| Fixed-duration `sleep` waits | Can miss asynchronous effects | Wait on justified processing states |
+| Fixing guard in only one endpoint | Workers or legacy paths still bypass | Check sibling paths executing the same business logic |
+| Testing only rejections | An always-block implementation still passes | Keep valid flows as controls |
+| Alert or compensation means bug prevented | Improper effect may still have occurred | Evaluate each control type individually |
 
-## 15. Bài tập thực hành
+## 15. Hands-on Exercises
 
-### Bài tập 1: Sửa giá
+### Exercise 1: Price tampering
 
-Một đơn có giá chuẩn 500.000 đồng, client gửi tổng 5.000 đồng. Thiết kế test xác nhận số tiền dùng khi thực hiện đơn.
+An order has a standard price of 500,000 VND; the client sends a total of 5,000 VND. Design tests confirming the amount used during order fulfillment.
 
-Nêu ít nhất ba nguồn quan sát và phân biệt trường hợp chỉ sai giao diện với trường hợp thực hiện dịch vụ khi thiếu tiền.
+List at least three observation sources and distinguish a UI-only error from fulfilling a service while underpaid.
 
-### Bài tập 2: Tự duyệt
+### Exercise 2: Self-approval
 
-Người tạo đơn có thêm role approver. Thiết kế test kiểm tra tách biệt người tạo/người duyệt và bước thực hiện sau quyết định.
+An order creator also holds an approver role. Design tests verifying creator/approver separation and the post-decision execution step.
 
-Báo riêng giá trị đơn được duyệt trái thẩm quyền và giá trị đã thực hiện; không tự coi chúng là hai khoản thiệt hại độc lập.
+Report the unauthorized approved order value separately from the fulfilled value; do not treat them as two independent losses.
 
-### Bài tập 3: Hoàn tiền trùng
+### Exercise 3: Duplicate refunds
 
-Dùng case study trong bài, xác định khoản hoàn thêm và phần tổng hoàn vượt số đã thu. Giải thích vì sao không cộng hai đại lượng.
+Using the lesson's case study, determine the extra refund and the portion by which total refunds exceed captured funds. Explain why the two metrics must not be summed.
 
-Viết yêu cầu cho adapter đọc dữ liệu nhà cung cấp sao cho không nhầm số request với số khoản hoàn thành công.
+Write requirements for an adapter reading provider data so request counts are not confused with successful refund counts.
 
-### Bài tập 4: Khác tenant
+### Exercise 4: Cross-tenant
 
-Dựng hai tenant với dữ liệu tổng hợp. Chọn một thao tác đọc và một thao tác ghi để kiểm tra quyền theo đối tượng.
+Build two tenants with synthetic data. Choose one read operation and one write operation to test object-level permissions.
 
-Nêu bằng chứng tối thiểu đủ xác nhận tác động và những điều chưa thể suy ra về toàn bộ hệ thống từ một cặp tenant.
+State the minimal evidence sufficient to confirm impact and what cannot be generalized to the whole system from one tenant pair.
 
-### Bài tập 5: Hai yêu cầu tranh hạn mức
+### Exercise 5: Two requests competing for a limit
 
-Còn được hoàn 400.000 đồng; hai yêu cầu đồng thời cùng xin 300.000 đồng. Định nghĩa kết quả chấp nhận được cho cả hai yêu cầu và cho tổng tác động.
+400,000 VND remains refundable; two concurrent requests each ask for 300,000 VND. Define acceptable outcomes for both individual requests and aggregate effects.
 
-Phân biệt kiểm tra policy thuần với kiểm tra cơ chế lưu hoặc tích hợp tạo khoản hoàn.
+Distinguish testing pure policy logic from testing storage or refund-creation integration mechanisms.
 
-## 16. Tiêu chí hoàn thành một business impact test
+## 16. Completion Criteria for a Business Impact Test
 
-- Giả thuyết nối được hành động, quy tắc bị vượt và hậu quả.
-- Có luồng hợp lệ làm đối chứng.
-- Actor, tenant, đối tượng và trạng thái đầu được xác định.
-- Oracle không chỉ dựa vào response của chức năng bị nghi ngờ.
-- Snapshot và tác động được tách theo đúng ý nghĩa nghiệp vụ.
-- Xử lý bất đồng bộ được quan sát đến ranh giới có căn cứ.
-- Đại lượng tác động có đơn vị và không bị cộng trùng.
-- Kết luận tách rõ quan sát, phạm vi xác nhận và ước lượng.
-- Kiểm soát phòng ngừa, phát hiện và phục hồi được đánh giá riêng.
-- Phạm vi bảo đảm của fake, cơ sở dữ liệu và sandbox được ghi rõ.
-- Có bằng chứng tái hiện tối thiểu và tiêu chí xác nhận bản sửa.
-- Luồng hợp lệ và các đường cạnh tranh/retry liên quan được kiểm tra phù hợp.
+- Hypothesis links action, bypassed rule, and consequence.
+- Includes a valid flow as a control.
+- Actor, tenant, object, and initial state are identified.
+- Oracle does not rely solely on the suspect feature's response.
+- Snapshots and effects are separated per accurate business meaning.
+- Asynchronous processing is observed up to a justified boundary.
+- Impact metrics carry units and are not double-counted.
+- Conclusions cleanly separate observations, confirmed scope, and estimates.
+- Preventive, detective, and recovery controls are evaluated separately.
+- Guarantee scope of fakes, databases, and sandboxes is explicitly stated.
+- Minimal reproduction evidence and fix-verification criteria are present.
+- Valid flows and relevant concurrency/retry paths are tested appropriately.
 
-Business impact test có giá trị khi biến một nghi vấn kỹ thuật thành bằng chứng rõ về hợp đồng nghiệp vụ bị phá vỡ. Kết quả tốt cho biết điều gì đã xảy ra, trên đối tượng nào, với tác động nào và còn giới hạn nào cần được xác nhận.
+A business impact test proves its value when it turns a technical suspicion into clear evidence of a broken business contract. Good results show what happened, on which object, with what impact, and what limits still remain to be confirmed.

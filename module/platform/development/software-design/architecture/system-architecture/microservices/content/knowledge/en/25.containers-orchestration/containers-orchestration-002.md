@@ -1,19 +1,19 @@
-# Yêu cầu tài nguyên, giới hạn CPU và bộ nhớ trong Container và Microservices
+# Resource Requests, CPU, and Memory Limits in Containers and Microservices
 
-Một microservice có thể chạy đúng trên máy lập trình, vượt qua toàn bộ unit test và vẫn thất bại khi lên Kubernetes: Pod không được lập lịch, ứng dụng bị chậm khi tải tăng, container liên tục bị OOMKilled, hoặc autoscaler không mở rộng đúng lúc. Những vấn đề này thường bắt đầu từ việc chọn **resource requests** và **resource limits** không phù hợp với cách ứng dụng thực sự tiêu thụ CPU và bộ nhớ.
+A microservice can run smoothly on a developer laptop, pass every unit test, and still fail in Kubernetes: Pods remain unscheduled, latency spikes under load, containers repeatedly get OOMKilled, or the autoscaler scales too late. These issues often stem from choosing **resource requests** and **resource limits** that do not match how the application actually consumes CPU and memory.
 
-Trong Kubernetes, requests và limits giúp cụm trả lời hai nhóm câu hỏi khác nhau:
+In Kubernetes, requests and limits answer two distinct sets of questions for the cluster:
 
-- **Requests:** workload cần được tính bao nhiêu tài nguyên khi scheduler chọn node, và được chia sẻ tài nguyên thế nào khi có cạnh tranh?
-- **Limits:** một container được phép sử dụng tối đa bao nhiêu CPU hoặc bộ nhớ theo cơ chế thực thi tương ứng?
+- **Requests:** How much capacity should the scheduler reserve for a workload when placing it on a node, and how should CPU be weighted under contention?
+- **Limits:** What is the maximum CPU or memory a container is allowed to consume under the corresponding enforcement mechanism?
 
-Requests/limits liên quan trực tiếp đến khả năng lập lịch, mật độ Pod, độ trễ, độ ổn định, OOM, chi phí và autoscaling. Đặt chúng quá thấp có thể khiến ứng dụng thiếu tài nguyên; đặt quá cao có thể làm node không đủ chỗ cho Pod khác dù thực tế tài nguyên đang rảnh.
+Requests and limits directly impact scheduling, Pod density, latency, stability, OOM events, cost, and autoscaling. Setting them too low starves the application; setting them too high can leave nodes unable to fit other Pods even when actual utilization is low.
 
-Bài học tập trung vào container chạy microservices, đặc biệt là Java 21/Spring Boot trên Kubernetes, cùng các kỹ thuật đo, cấu hình và xử lý sự cố trong production.
+This lesson focuses on containerized microservices—especially Java 21 / Spring Boot on Kubernetes—along with techniques for measuring, configuring, and troubleshooting in production.
 
-## 1. Mô hình tổng quát: từ yêu cầu HTTP đến tài nguyên máy
+## 1. High-Level Model: From HTTP Request to Machine Resources
 
-Một hệ thống microservices điển hình:
+A typical microservices system:
 
 ~~~text
 Client
@@ -21,13 +21,13 @@ Client
   v
 Ingress / API Gateway
   |
-  +----> Order Service (Deployment; nhiều Pod)
+  +----> Order Service (Deployment; multiple Pods)
   |          |
   |          +----> PostgreSQL
   |          +----> Payment Service
   |          +----> Broker
   |
-  +----> Catalog Service (Deployment; nhiều Pod)
+  +----> Catalog Service (Deployment; multiple Pods)
                  |
                  +----> Cache / Search
 
@@ -38,19 +38,19 @@ Kubernetes cluster
   +-- Node C: catalog Pod, worker Pod
 ~~~
 
-Mỗi Pod có thể chứa một container ứng dụng và một hoặc nhiều container phụ như proxy/sidecar. Tài nguyên của một Pod cần tính đến **mọi container liên quan**, không chỉ process Java chính.
+Each Pod can contain an application container plus one or more auxiliary containers such as proxies or sidecars. Pod sizing must account for **every participating container**, not just the main Java process.
 
-Có ba lớp khác nhau:
+There are three distinct layers:
 
-1. **Kubernetes scheduler:** dùng requests và những ràng buộc khác để quyết định Pod có thể đặt vào node nào.
-2. **Kubelet + container runtime + kernel:** dùng cơ chế cgroup và các chính sách tài nguyên để thực thi giới hạn, thu thập số liệu và phản ứng khi node bị áp lực.
-3. **Ứng dụng bên trong container:** JVM, thread pool, connection pool, cache và bộ xử lý request quyết định nhu cầu tài nguyên thực tế.
+1. **Kubernetes scheduler:** Uses requests and other constraints to decide which node can host a Pod.
+2. **Kubelet + container runtime + kernel:** Uses cgroups and resource policies to enforce limits, collect metrics, and react to node pressure.
+3. **Application inside the container:** The JVM, thread pools, connection pools, caches, and request handlers determine actual resource demand.
 
-Kubernetes không tự biết một request đặt hàng cần bao nhiêu heap, bao nhiêu thread hoặc bao nhiêu connection. Người thiết kế cần đo và khai báo tài nguyên phù hợp, sau đó kiểm chứng dưới tải thực tế.
+Kubernetes does not inherently know how much heap, how many threads, or how many connections an order request requires. Architects must measure and declare appropriate resources, then validate them under realistic load.
 
-## 2. Requests và limits: phân biệt chính xác
+## 2. Requests and Limits: Precise Distinctions
 
-Hai thuộc tính phổ biến trong một container:
+Two common resource fields on a container:
 
 ~~~yaml
 resources:
@@ -62,239 +62,239 @@ resources:
     memory: "1Gi"
 ~~~
 
-Đối với container này:
+For this container:
 
-- **CPU request = 250m:** scheduler tính nhu cầu 0,25 CPU; khi CPU bị tranh chấp, request còn ảnh hưởng đến trọng số chia sẻ CPU tùy cơ chế kernel/runtime.
-- **CPU limit = 1:** giới hạn mức CPU có thể tiêu thụ theo hạn ngạch thời gian CPU, tương đương khoảng một CPU-core trung bình trong kỳ kiểm soát quota. Trong giai đoạn tăng tải, container có thể bị throttling.
-- **Memory request = 512Mi:** scheduler tính nhu cầu khoảng 512 MiB khi chọn node. Đây không phải lệnh preallocate 512 MiB RAM vật lý cho ứng dụng.
-- **Memory limit = 1Gi:** container chịu giới hạn bộ nhớ khoảng 1 GiB theo cơ chế quản lý bộ nhớ của kernel/cgroup. Nếu vượt giới hạn không thể được đáp ứng, process có thể bị OOM kill.
+- **CPU request = 250m:** The scheduler accounts for 0.25 CPU; under CPU contention, requests also influence CPU share weights depending on kernel/runtime mechanics.
+- **CPU limit = 1:** Caps CPU consumption via CPU time quotas, equivalent to roughly one CPU core on average per quota period. During traffic bursts, the container may experience throttling.
+- **Memory request = 512Mi:** The scheduler accounts for roughly 512 MiB when selecting a node. This does not preallocate 512 MiB of physical RAM to the app.
+- **Memory limit = 1Gi:** Enforces a ~1 GiB memory cap via kernel/cgroup memory accounting. If memory usage exceeds the cap and cannot be reclaimed, the process may be OOM-killed.
 
-| Thuộc tính | Ảnh hưởng lập lịch | Cơ chế chính khi chạy | Khi không đủ |
+| Property | Scheduling Impact | Primary Runtime Mechanism | When Insufficient |
 | --- | --- | --- | --- |
-| CPU request | Có | Trọng số chia sẻ khi tranh chấp CPU | Có thể chạy chậm dưới cạnh tranh |
-| CPU limit | Thường không quyết định placement trực tiếp | CFS quota / CPU bandwidth control tùy môi trường | CPU bị throttling, thường không bị kill vì chạm CPU limit |
-| Memory request | Có | Mốc tham chiếu cho áp lực bộ nhớ và chính sách eviction | Có thể bị đánh giá khi node thiếu RAM |
-| Memory limit | Không thay thế memory request để sizing node | Memory cgroup constraint | Có thể bị OOMKilled nếu không thể cấp thêm bộ nhớ |
+| CPU request | Yes | Share weight during CPU contention | Can run slowly under contention |
+| CPU limit | Usually does not directly dictate placement | CFS quota / CPU bandwidth control depending on environment | CPU throttling; usually not killed for hitting CPU limit |
+| Memory request | Yes | Baseline for memory pressure and eviction policies | Subject to eviction evaluation when node runs low on RAM |
+| Memory limit | Does not replace memory request for node sizing | Memory cgroup constraint | Can be OOMKilled if additional memory cannot be allocated |
 
-**Request không phải lời hứa tuyệt đối về latency hoặc mức CPU rảnh mọi lúc.** Nó là đầu vào lập lịch và quản lý chia sẻ tài nguyên. Nếu nhiều Pod cùng bùng nổ vượt requests trên một node, chúng vẫn có thể cạnh tranh mạnh.
+**A request is not an absolute guarantee of latency or idle CPU availability at all times.** It is an input to scheduling and resource-sharing policy. If multiple Pods on a node burst past their requests simultaneously, they still compete heavily.
 
-**Limit không phải mục tiêu sử dụng.** CPU thường xuyên bị chặn tại limit có thể là tín hiệu cần thay đổi sizing hoặc concurrency; memory thường xuyên gần limit có thể là dấu hiệu cần giảm footprint, sửa memory leak hoặc tăng ngân sách.
+**A limit is not a target utilization.** Frequently hitting the CPU limit suggests revising sizing or concurrency; memory hovering near its limit suggests reducing footprint, fixing memory leaks, or increasing the budget.
 
-## 3. Cách đọc đơn vị CPU và bộ nhớ
+## 3. Reading CPU and Memory Units
 
-### 3.1. CPU: core và millicore
+### 3.1. CPU: Cores and Millicores
 
-Kubernetes biểu diễn CPU bằng đơn vị tương đương số core:
+Kubernetes expresses CPU in units equivalent to core counts:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| 100m | 0,1 CPU |
-| 250m | 0,25 CPU |
-| 500m | 0,5 CPU |
-| 1000m hoặc 1 | 1 CPU |
-| 2000m hoặc 2 | 2 CPU |
+| 100m | 0.1 CPU |
+| 250m | 0.25 CPU |
+| 500m | 0.5 CPU |
+| 1000m or 1 | 1 CPU |
+| 2000m or 2 | 2 CPUs |
 
-Chữ **m** là milli, nghĩa là một phần nghìn CPU. CPU request 500m không có nghĩa kernel ghim container vào một nửa core vật lý riêng biệt; đó là cách khai báo lượng CPU dùng cho scheduling/sharing. Container có thể chạy trên nhiều core theo chính sách CPU affinity và throttling của môi trường.
+The **m** stands for milli, meaning one thousandth of a CPU. A 500m CPU request does not mean the kernel pins the container to a dedicated half physical core; it is a declaration for scheduling and sharing. Containers may run across multiple cores depending on environment CPU affinity and throttling policies.
 
-Trong các node khác nhau, một “CPU core” logic không nhất thiết cho cùng hiệu năng tuyệt đối; loại CPU, xung nhịp, NUMA và tải node có thể ảnh hưởng latency.
+Across different node types, one logical "CPU core" does not necessarily deliver identical absolute performance; CPU generation, clock speed, NUMA topology, and node load all affect latency.
 
-### 3.2. Bộ nhớ: MiB, GiB và cách viết
+### 3.2. Memory: MiB, GiB, and Notation
 
-| Giá trị | Quy mô |
+| Value | Scale |
 | --- | --- |
-| 128Mi | 128 mebibyte |
+| 128Mi | 128 mebibytes |
 | 512Mi | 512 MiB |
 | 1024Mi | 1 GiB |
 | 1Gi | 1 gibibyte |
 | 2Gi | 2 GiB |
 
-Đơn vị **Mi/Gi** theo cơ số 1024: 1 GiB = 1024 MiB = 1.073.741.824 byte. Đơn vị **M/G** theo cơ số 1000, không hoàn toàn tương đương. Đặc biệt, chữ **m** thường dùng cho CPU millicore; đặt memory bằng m có thể dẫn đến giá trị rất khác ý định.
+**Mi/Gi** are base-1024 units: 1 GiB = 1024 MiB = 1,073,741,824 bytes. **M/G** are base-1000 units and are not identical. Note especially that lowercase **m** means millicores for CPU; specifying memory with `m` yields a vastly different value than intended.
 
-Nên chọn một quy ước dễ đọc như CPU với 100m/250m/500m/1 và memory với 256Mi/512Mi/1Gi/2Gi; kiểm tra kết quả YAML đã được áp dụng thực tế.
+Adopt readable conventions such as `100m/250m/500m/1` for CPU and `256Mi/512Mi/1Gi/2Gi` for memory, and inspect the actual applied YAML.
 
-## 4. Scheduler dùng requests để xếp Pod lên node như thế nào?
+## 4. How Does the Scheduler Use Requests to Place Pods?
 
-Khi Pod được tạo, scheduler xét CPU/memory **requests** cùng node selectors, affinity, taints/tolerations, topology constraints và nhiều điều kiện khác. Một node có thể được chọn nếu lượng tài nguyên có thể cấp theo thông tin scheduler đủ cho requests của Pod.
+When a Pod is created, the scheduler evaluates CPU/memory **requests** alongside node selectors, affinity, taints/tolerations, topology constraints, and other rules. A node is eligible if its scheduler-tracked allocatable resources can satisfy the Pod's requests.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 Node allocatable:
-  CPU:       4 core
+  CPU:       4 cores
   Memory:    8 GiB
 
-Các Pod đã được tính requests:
-  CPU:       3.2 core
+Existing Pods' allocated requests:
+  CPU:       3.2 cores
   Memory:    6 GiB
 
-Pod mới yêu cầu:
+New Pod requests:
   CPU:       1 core
   Memory:    1 GiB
 
-CPU còn cho requests = 0.8 core < 1 core
-=> Pod mới có thể Pending/Unschedulable trên node này
-   dù biểu đồ CPU usage thực tế đang rất thấp.
+Remaining CPU for requests = 0.8 cores < 1 core
+=> New Pod may remain Pending/Unschedulable on this node
+   even if actual observed CPU usage is very low.
 ~~~
 
-Điểm quan trọng là **node allocatable** không bằng toàn bộ CPU/RAM vật lý. Một phần tài nguyên dùng cho hệ điều hành, kubelet, runtime và vùng dự phòng theo cấu hình node. Tổng requests phải so với allocatable và các điều kiện scheduling khác.
+Crucially, **node allocatable** is less than total physical CPU/RAM. A portion is reserved for the OS, kubelet, container runtime, and node-level eviction thresholds. Total requests are compared against allocatable capacity and other scheduling rules.
 
-Nếu Pod Pending vì Insufficient cpu/memory, tăng limit của container không giúp scheduler đặt Pod. Cần xem requests, dung lượng node, autoscaling node hoặc phân bố workload. Nếu resources không đủ cho Pod ở bất kỳ node tương thích nào, Pod sẽ chờ.
+If a Pod is Pending due to `Insufficient cpu` or `Insufficient memory`, increasing container limits will not help the scheduler place it. You must examine requests, node capacity, node autoscaling, or workload distribution. If no compatible node has sufficient resources, the Pod waits.
 
-### 4.1. Overcommit là gì?
+### 4.1. What Is Overcommit?
 
-Kubernetes thường cho phép tổng **limits** trên node lớn hơn node allocatable, vì không phải mọi container dùng tới limit đồng thời. Đây là một dạng overcommit hữu ích cho workload có tải dao động.
+Kubernetes typically allows the sum of **limits** on a node to exceed node allocatable capacity, since not all containers hit their limits simultaneously. This form of overcommit is useful for variable workloads.
 
 ~~~text
 Node allocatable:       8 GiB RAM
-Tổng memory requests:   6 GiB
-Tổng memory limits:    12 GiB
+Total memory requests:  6 GiB
+Total memory limits:   12 GiB
 ~~~
 
-Node có thể xếp được các Pod theo requests, nhưng nếu chúng đồng thời dùng gần limits, tổng mức dùng vượt khả năng vật lý. Khi node chịu memory pressure, kubelet và kernel có thể kích hoạt reclaim/eviction/OOM. Vì thế overcommit cần dữ liệu tải, ngưỡng dự phòng và chính sách eviction, không chỉ mong rằng mọi service sẽ không bao giờ peak cùng lúc.
+The node can fit these Pods based on requests, but if they approach their limits simultaneously, aggregate demand exceeds physical RAM. Under node memory pressure, kubelet and the kernel trigger memory reclaim, eviction, or OOM kills. Therefore, overcommit requires load data, safety margins, and eviction policies—not merely hoping services never peak together.
 
-### 4.2. Pod có nhiều container
+### 4.2. Multi-Container Pods
 
-Pod gồm container ứng dụng và sidecar phải được tính tổng requests/limits của các container chạy đồng thời. Với init containers, Kubernetes còn tính effective resource requirements theo quy tắc giai đoạn init và những container thường; không đơn thuần cộng tất cả container theo thời gian nếu chúng không chạy cùng nhau.
+For a Pod with an application container and a sidecar, requests/limits sum across concurrently running containers. With init containers, Kubernetes computes effective resource requirements considering init phases versus steady-state containers rather than naively summing all containers across time if they do not run concurrently.
 
-Trong bài toán sizing đơn giản, nếu ứng dụng request 500Mi và sidecar request 100Mi, Pod có nhu cầu ít nhất khoảng 600Mi đối với hai container chạy đồng thời, chưa tính Pod overhead hoặc quy tắc đặc biệt áp dụng. Không được định cỡ pod chỉ theo heap của JVM.
+For basic sizing, if an app requests 500Mi and a sidecar requests 100Mi, the Pod needs at least ~600Mi for those concurrent containers before accounting for Pod overhead or special rules. Never size a Pod based solely on the JVM heap.
 
-## 5. CPU request: công bằng khi node bị tranh chấp
+## 5. CPU Requests: Fairness Under Contention
 
-CPU là tài nguyên có thể chia sẻ theo thời gian. Một container cần ít CPU có thể sử dụng rất ít; khi traffic đến, nó có thể cần nhiều CPU trong vài mili giây để xử lý request rồi trở về trạng thái rảnh.
+CPU is a compressible, time-shared resource. A container with modest CPU needs may stay nearly idle, then briefly consume substantial CPU for a few milliseconds during a traffic burst before returning to idle.
 
-Dưới cạnh tranh CPU, requests ảnh hưởng đến trọng số CPU mà container được cấp theo cơ chế runtime/kernel:
+Under CPU contention, requests govern the CPU share weights assigned to containers by the runtime/kernel:
 
 ~~~text
-Node bị bão hòa CPU
+CPU-saturated node
 
-Service A request 500m
-Service B request 250m
+Service A requests 500m
+Service B requests 250m
 
-Nếu hai workload cùng cạnh tranh tài nguyên,
-trọng số chia sẻ CPU của A có thể cao hơn B.
-Đây là ví dụ nguyên lý, không phải cam kết tỉ lệ
-CPU hoặc thời gian đáp ứng tuyệt đối.
+When both workloads compete for CPU,
+Service A receives a higher CPU share weight than B.
+This illustrates the principle, not a guaranteed exact
+CPU ratio or absolute response time.
 ~~~
 
-CPU request được chọn quá thấp có thể làm service chịu latency xấu khi những workload khác cùng tăng tải. CPU request quá cao làm scheduler khó xếp Pod và làm giảm mật độ sử dụng node.
+Setting CPU requests too low can expose a service to severe latency degradation when neighboring workloads spike. Setting CPU requests too high makes scheduling harder and lowers node utilization density.
 
-Đối với HTTP service cần đáp ứng nhanh, ngoài CPU usage trung bình còn phải đo đợt tăng tải, p95/p99 latency, hàng đợi executor, CPU throttling và số instance đang cạnh tranh trên cùng node.
+For latency-sensitive HTTP services, measure not only average CPU usage but also burst demand, p95/p99 latency, executor queues, CPU throttling, and co-located noisy neighbors.
 
-## 6. CPU limit và hiện tượng throttling
+## 6. CPU Limits and Throttling
 
-Trong cấu hình Kubernetes phổ biến dùng Linux cgroup, **CPU limit** được thực thi bằng hạn ngạch CPU theo chu kỳ. Khi container đã tiêu thụ hết quota của chu kỳ hiện tại, kernel có thể tạm ngừng cho nó chạy CPU cho đến chu kỳ tiếp theo. Đó là **CPU throttling**.
+In typical Kubernetes setups using Linux cgroups, a **CPU limit** is enforced via periodic CPU time quotas. Once a container consumes its quota for the current period, the kernel can pause its CPU execution until the next period begins. This is **CPU throttling**.
 
-Giả sử một JVM cần chạy nhiều thread đồng thời:
+Suppose a JVM runs multiple threads concurrently:
 
 ~~~text
-CPU limit: 500m (0,5 CPU trung bình)
+CPU limit: 500m (0.5 CPU average)
 
-Trong một khoảng tải tăng:
-  Nhiều request cùng đến
-  JVM thread pool + GC cần CPU
-  Các thread dùng hết quota sớm trong chu kỳ
-  => tiếp tục phải chờ quota của chu kỳ kế tiếp
+During a traffic spike:
+  Multiple requests arrive simultaneously
+  JVM thread pool + GC need CPU
+  Threads exhaust quota early in the period
+  => threads wait until the next quota period
 
-Hậu quả:
-  Throughput bị giới hạn
-  p95/p99 latency tăng
-  Timeout ở upstream có thể xuất hiện
+Consequences:
+  Throughput is capped
+  p95/p99 latency rises
+  Upstream timeouts may occur
 ~~~
 
-Đụng CPU limit **thường không giết process** như memory OOM. Service vẫn có thể sống, readiness vẫn trả OK, nhưng request chậm khiến người dùng gặp timeout. Liveness probe cấu hình thiếu hợp lý có thể làm tình hình tệ hơn nếu bị chậm cùng lúc.
+Hitting a CPU limit **typically does not kill the process** like memory OOM does. The service stays alive and readiness may keep returning OK, while slow responses cause user timeouts. Poorly tuned liveness probes can worsen the incident if probes time out under throttling.
 
-Các chỉ số giúp điều tra:
+Metrics to check during investigation:
 
-- CPU usage theo container/Pod và request/limit.
-- Thời gian/chu kỳ bị CPU throttling từ cgroup hoặc hệ thống metrics tương ứng.
-- Latency và timeout theo endpoint.
-- Số lượng thread runnable, GC pause, độ sâu queue, connection wait.
-- Thời điểm rollout, tăng traffic hoặc thay đổi limit.
+- Per-container/Pod CPU usage vs. requests and limits.
+- CPU throttled time and throttled periods from cgroup or monitoring metrics.
+- Per-endpoint latency and timeout rates.
+- Runnable thread count, GC pauses, queue depth, and connection wait times.
+- Correlation with rollouts, traffic spikes, or limit changes.
 
-**Không kết luận chỉ từ một metric throttled periods**: cần đối chiếu lượng thời gian bị throttle, mức sử dụng CPU, độ trễ thực tế và tải. Một số ứng dụng có burst ngắn vẫn biểu hiện throttling nhưng không ảnh hưởng đáng kể SLO.
+**Do not draw conclusions from a single throttled-periods metric alone:** correlate throttled duration, CPU utilization, actual latency, and traffic load. Short-burst workloads may report nonzero throttling without meaningfully impacting SLOs.
 
-### 6.1. Khi nào nên có CPU limit?
+### 6.1. When Should You Set a CPU Limit?
 
-Tùy chính sách nền tảng, loại workload và mục tiêu cô lập tài nguyên:
+This depends on platform policy, workload type, and resource isolation goals:
 
-- CPU limit có thể ngăn một container dùng quá nhiều CPU so với ngân sách, bảo vệ mức độ chia sẻ trên node.
-- Một limit quá thấp có thể làm tăng tail latency, đặc biệt ở JVM có nhiều thread hoặc GC.
-- Một số nền tảng cân nhắc bỏ CPU limit cho dịch vụ nhạy latency trong khi vẫn thiết lập CPU request, quota namespace và kiểm soát tải. Điều này cần chính sách cluster chấp thuận và theo dõi mức sử dụng.
-- Với batch worker, CPU limit có thể hữu ích nếu chấp nhận hoàn tất chậm hơn để không làm ảnh hưởng dịch vụ khác.
+- CPU limits prevent one container from consuming CPU far beyond its budget, protecting node fairness.
+- Overly tight limits can inflate tail latency, especially in multi-threaded JVMs or during GC.
+- Some platforms consider omitting CPU limits on latency-critical services while still enforcing CPU requests, namespace quotas, and load controls. This requires cluster policy approval and usage monitoring.
+- For batch workers, CPU limits are useful when slower completion is acceptable to shield neighboring services.
 
-Không có cấu hình CPU limit duy nhất đúng cho mọi microservice. Phải đo dưới tải và phối hợp với chính sách multi-tenant.
+There is no single universal CPU limit rule for every microservice. Measure under load and align with multi-tenant policies.
 
-## 7. Memory request và memory limit: tính chất khác CPU
+## 7. Memory Requests and Limits: Different Properties from CPU
 
-Memory là tài nguyên không thể lấy lại một cách tương đương CPU-time khi cần ngay. Khi chương trình đã cấp phát dữ liệu, runtime phải giữ dữ liệu còn sống, giải phóng hoặc chịu áp lực bộ nhớ.
+Memory is non-compressible in the same immediate way as CPU time. Once a program allocates memory, the runtime must retain live data, free it, or face memory pressure.
 
-**Memory request** phục vụ scheduling và các chính sách quản lý tài nguyên; **memory limit** là ngưỡng thực thi cho container. Một container request 512Mi, limit 1Gi có thể sử dụng vượt 512Mi khi node cho phép. Nhưng nếu bộ nhớ được tính theo cgroup tăng đến giới hạn và không giải phóng được, kernel có thể chọn process để kill.
+**Memory requests** drive scheduling and resource management policies; **memory limits** set the enforcement ceiling for the container. A container requesting 512Mi with a 1Gi limit can use above 512Mi when the node has spare capacity. However, if cgroup-accounted memory hits the limit and cannot be reclaimed, the kernel may kill the process.
 
-Ví dụ:
+Example:
 
 ~~~text
 Order Service:
   Memory request = 512Mi
   Memory limit   = 1Gi
 
-RSS/cgroup memory tăng do:
+RSS/cgroup memory grows due to:
   Java heap
-  Direct ByteBuffer
+  Direct ByteBuffers
   Metaspace, Code Cache
   Thread stacks
   Native allocations
-  Mapped files / page cache được tính
-  Thành phần runtime khác
+  Accounted mapped files / page cache
+  Other runtime structures
 
-Nếu tổng bộ nhớ chịu tính cgroup vượt ngưỡng
-và reclaim không đủ:
-  => OOM kill có thể xảy ra.
+If total cgroup-charged memory exceeds the limit
+and reclaim is insufficient:
+  => OOM kill may occur.
 ~~~
 
-**Memory request không phải soft limit đơn giản** và không bảo đảm một tiến trình luôn được cấp chính xác lượng RAM đó. Giới hạn bộ nhớ, node pressure, priority, QoS và cơ chế reclaim/eviction có thể cùng quyết định kết quả.
+**A memory request is not a simple soft limit** and does not guarantee a process exclusive physical RAM. Memory limits, node pressure, Pod priority, QoS class, and reclaim/eviction mechanics interact to determine outcomes.
 
-### 7.1. OOMKilled khác với Java OutOfMemoryError
+### 7.1. Container `OOMKilled` vs. Java `OutOfMemoryError`
 
-Hai dấu hiệu có thể liên quan nhưng không đồng nghĩa:
+These two symptoms may relate, but are not synonymous:
 
-**Java OutOfMemoryError:** JVM phát hiện không thể đáp ứng cấp phát bên trong một vùng hoặc điều kiện của JVM, ví dụ Java heap space hay unable to create native thread. Process có thể tiếp tục hoặc thoát tùy loại lỗi và cấu hình.
+**Java `OutOfMemoryError`:** The JVM detects it cannot satisfy an allocation within a JVM region or constraint—such as `Java heap space` or `unable to create native thread`. The process may continue or exit depending on the error and JVM flags.
 
-**Container OOMKilled:** kernel/cgroup kill process vì giới hạn bộ nhớ hoặc áp lực hệ thống; Kubernetes có thể báo trạng thái last terminated reason là OOMKilled. JVM đôi khi không kịp ghi heap dump hoặc stack trace vì bị kill ở mức OS.
+**Container `OOMKilled`:** The kernel/cgroup kills the process due to memory limits or system-wide memory pressure; Kubernetes may report `OOMKilled` as the last termination reason. The JVM often lacks time to write a heap dump or stack trace because it is terminated at the OS level.
 
-Exit code 137 thường liên quan SIGKILL và có thể gặp khi OOM kill, nhưng **chỉ exit code 137 không đủ kết luận nguyên nhân**. Cần kết hợp reason, sự kiện Kubernetes, cgroup/node metrics và thông tin thời điểm.
+Exit code 137 usually corresponds to SIGKILL and frequently accompanies OOM kills, yet **exit code 137 alone is not conclusive proof**. Combine termination reason, Kubernetes events, cgroup/node metrics, and timestamps.
 
-### 7.2. Eviction do node pressure
+### 7.2. Eviction Due to Node Pressure
 
-Nếu node thiếu RAM, kubelet có thể evict Pod nhằm khôi phục khả năng hoạt động của node. Đây là hành vi khác với container vượt memory limit riêng của nó.
+If a node runs short of RAM, kubelet may evict Pods to restore node health. This differs from an individual container exceeding its own memory limit.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- **OOMKilled:** thường phản ánh process/container bị kernel kill khi giới hạn hoặc áp lực OOM.
-- **Evicted:** Pod bị kubelet loại khỏi node vì áp lực tài nguyên (ví dụ memory pressure) theo chính sách.
-- **Unschedulable/Pending:** Pod chưa được đặt lên node vì requests hoặc ràng buộc không được đáp ứng.
-- **CrashLoopBackOff:** hệ quả khởi động lại thất bại liên tục; cần đọc nguyên nhân termination bên dưới.
+- **`OOMKilled`:** Typically indicates a process/container killed by the kernel due to memory limits or OOM pressure.
+- **`Evicted`:** The Pod was removed from the node by kubelet due to node resource pressure (e.g., memory pressure) per eviction policy.
+- **`Unschedulable`/`Pending`:** The Pod has not been placed on a node because requests or constraints cannot be satisfied.
+- **`CrashLoopBackOff`:** Repeated startup failures; inspect the underlying termination reason.
 
-Không gộp mọi sự cố này thành “thiếu RAM”. Nguyên nhân và cách khắc phục khác nhau.
+Do not lump all of these under "out of RAM"—each has distinct causes and remediations.
 
-## 8. QoS classes: Guaranteed, Burstable và BestEffort
+## 8. QoS Classes: Guaranteed, Burstable, and BestEffort
 
-Kubernetes phân loại Pod thành các lớp **Quality of Service (QoS)** dựa trên CPU và memory requests/limits:
+Kubernetes classifies Pods into **Quality of Service (QoS)** classes based on CPU and memory requests and limits:
 
-| QoS | Điều kiện khái quát | Ý nghĩa vận hành |
+| QoS | General Condition | Operational Meaning |
 | --- | --- | --- |
-| Guaranteed | Mọi container liên quan đều có CPU và memory request/limit, mỗi request bằng limit tương ứng | Có ưu tiên bảo vệ tương đối cao hơn trong một số quyết định eviction do tài nguyên |
-| Burstable | Có requests/limits nhất định nhưng không đáp ứng điều kiện Guaranteed | Cho phép dùng tài nguyên linh hoạt; tình trạng vượt request có thể ảnh hưởng eviction khi node pressure |
-| BestEffort | Không có CPU/memory requests hoặc limits | Dễ bị ảnh hưởng khi node thiếu tài nguyên |
+| Guaranteed | Every relevant container specifies CPU and memory requests and limits, with each request equal to its limit | Relatively higher protection priority in certain resource-pressure eviction decisions |
+| Burstable | Some requests/limits are set, but Guaranteed criteria are not met | Allows flexible bursting; usage above requests can affect eviction under node pressure |
+| BestEffort | No CPU or memory requests or limits specified | Most vulnerable when nodes experience resource scarcity |
 
-QoS không phải hợp đồng tuyệt đối rằng Guaranteed Pod không thể bị OOM hoặc eviction. Một Guaranteed container vẫn có thể vượt chính memory limit của mình; node còn có thể gặp những giới hạn hoặc điều kiện khác.
+QoS is not an absolute contract ensuring a Guaranteed Pod can never be OOM-killed or evicted. A Guaranteed container can still exceed its own memory limit, and nodes can hit other constraints or conditions.
 
-Việc chọn Pod nào bị evict còn phụ thuộc priority, mức sử dụng tài nguyên so với requests, áp lực hiện tại và các chính sách liên quan. Không coi QoS là một thứ tự bất biến cho mọi tình huống.
+Eviction selection also considers Pod priority, actual usage relative to requests, current pressure type, and cluster policies. Do not treat QoS as an immutable universal ordering.
 
-**Lưu ý cơ chế default:** trong một số điều kiện, khi khai báo limit nhưng bỏ request, Kubernetes/admission có thể mặc định request bằng limit hoặc áp chính sách LimitRange. Vì thế QoS thực tế và scheduling có thể khác suy đoán từ YAML ban đầu. Nên khai báo rõ requests/limits theo chủ đích và kiểm tra PodSpec sau admission khi cần.
+**Note on defaulting:** Under some setups, if you specify a limit without a request, Kubernetes or admission webhooks (e.g., `LimitRange`) may default the request to match the limit. Consequently, actual QoS and scheduling can differ from assumptions made from the raw YAML. Explicitly declare requests and limits as intended and verify the post-admission PodSpec when needed.
 
-## 9. Ví dụ Deployment cho Java/Spring Boot
+## 9. Deployment Example for Java / Spring Boot
 
-Đây là ví dụ cấu hình minh họa cho Order Service chạy Java 21/Spring Boot. Giá trị CPU/bộ nhớ **không phải đề xuất mặc định cho production**; cần đo theo tải và môi trường thực tế.
+This is an illustrative Deployment configuration for Order Service running Java 21 / Spring Boot. The CPU and memory values **are not default production recommendations**; measure under real load and environments.
 
 ~~~yaml
 apiVersion: apps/v1
@@ -349,77 +349,77 @@ spec:
             timeoutSeconds: 2
 ~~~
 
-Các điểm cần hiểu:
+Key points to understand:
 
-1. **Ba replica** giúp chia tải và tăng khả dụng, nhưng chỉ khi mỗi replica có thể đặt lên node và các ràng buộc topology phù hợp.
-2. CPU request 250m là cơ sở lập lịch và cân nhắc chia sẻ; CPU limit 1 có thể giới hạn burst CPU.
-3. Memory limit 1Gi cần bao gồm **toàn bộ footprint của tiến trình JVM và bộ nhớ được tính trong cgroup**, không chỉ Java heap.
-4. JAVA_TOOL_OPTIONS đặt ngưỡng heap theo tỷ lệ bộ nhớ mà JVM nhận biết. Giá trị 60% chỉ là ví dụ để chừa chỗ cho native memory và các vùng khác; cần đo trước khi chốt.
-5. Startup/readiness/liveness probe chỉ hợp lệ nếu ứng dụng đã cấu hình Spring Boot Actuator health probes tương ứng.
-6. Với nhiều container hoặc sidecar, phải bổ sung resources cho **từng container** và xem tổng nhu cầu của Pod.
-7. Nếu một service có startup chậm, startupProbe giúp tránh liveness restart quá sớm; probe không thay thế việc sizing CPU/RAM.
+1. **Three replicas** help distribute load and improve availability, provided each replica can schedule across nodes with suitable topology constraints.
+2. A 250m CPU request drives scheduling and share weighting; a CPU limit of `1` may cap CPU bursts.
+3. The 1Gi memory limit must cover **the entire JVM process footprint and all cgroup-charged memory**, not just Java heap.
+4. `JAVA_TOOL_OPTIONS` sets heap bounds as percentages of container memory visible to the JVM. `60%` is purely illustrative to reserve headroom for native memory and other regions; measure before finalizing.
+5. Startup/readiness/liveness probes are only valid if the application exposes the corresponding Spring Boot Actuator health probes.
+6. With multiple containers or sidecars, declare resources for **every container** and evaluate total Pod demand.
+7. For slow-starting services, `startupProbe` prevents premature liveness restarts; probes do not replace proper CPU/RAM sizing.
 
-Không sửa liveness thành một endpoint phụ thuộc mọi downstream service; khi một database chậm, cách đó có thể khiến nhiều Pod cùng restart, làm sự cố lan rộng.
+Never point liveness at an endpoint that checks every downstream dependency; when a database slows down, all Pods may restart simultaneously and cascade the outage.
 
-## 10. Java heap không bằng toàn bộ bộ nhớ container
+## 10. Java Heap Is Not Total Container Memory
 
-Đây là nguyên nhân phổ biến gây OOMKilled ở microservice Java.
+This is a frequent cause of `OOMKilled` in Java microservices.
 
-Bộ nhớ một JVM có nhiều vùng:
+JVM memory spans several regions:
 
-| Thành phần | Ví dụ | Có nằm toàn bộ trong -Xmx? |
+| Component | Examples | Fully Included in `-Xmx`? |
 | --- | --- | --- |
-| Java heap | Object, cache trong heap, dữ liệu request | Có |
-| Metaspace | Metadata class | Không |
-| Code cache | JIT compiled code | Không |
-| Thread stacks | Stack của worker/thread | Không |
-| Direct/off-heap buffers | NIO, Netty, một số driver/client | Không |
-| Native libraries | SSL, compression, JNI, allocator | Không |
-| GC/native bookkeeping | Các cấu trúc runtime | Không |
-| Memory-mapped files/page cache | Một phần memory charge tùy cgroup/kernel | Không |
+| Java heap | Objects, in-heap caches, request data | Yes |
+| Metaspace | Class metadata | No |
+| Code cache | JIT-compiled code | No |
+| Thread stacks | Worker/application thread stacks | No |
+| Direct/off-heap buffers | NIO, Netty, certain drivers/clients | No |
+| Native libraries | SSL, compression, JNI, native allocators | No |
+| GC/native bookkeeping | Runtime structures | No |
+| Memory-mapped files/page cache | Portion of cgroup-charged memory depending on kernel/cgroup | No |
 
-Giả sử memory limit là 1Gi. Nếu đặt -Xmx1g, JVM còn cần bộ nhớ ngoài heap; container có nguy cơ vượt limit. Thậm chí heap không đầy mà off-heap tăng mạnh vẫn có thể dẫn đến OOMKilled.
+Suppose the memory limit is 1Gi. Setting `-Xmx1g` leaves no room for off-heap JVM memory, putting the container at high risk of `OOMKilled`. Even when the heap is not full, surging off-heap allocations can trigger an OOM kill.
 
-Một ngân sách bộ nhớ minh họa:
+An illustrative memory budget:
 
 ~~~text
 Container memory limit:          1024 MiB
-Java heap tối đa:                 600 MiB
+Max Java heap:                    600 MiB
 Metaspace + code cache:           130 MiB
 Threads + native + direct:        190 MiB
-Dự phòng dao động/chi phí khác:   104 MiB
+Buffer for spikes / overhead:     104 MiB
                                 ----------
-Tổng ngân sách minh họa:         1024 MiB
+Total illustrative budget:       1024 MiB
 ~~~
 
-Các con số chỉ để hình dung cách cộng các thành phần, không phải một công thức chuẩn. Đường tải khác nhau có thể tạo phân bổ rất khác: WebFlux/Netty có direct buffers, MVC có nhiều thread stacks, tính toán batch có object lớn, Jackson có tạm cấp phát, JDBC pool có buffer và connection.
+These numbers only illustrate how components add up—not a universal formula. Different workloads allocate differently: WebFlux/Netty uses direct buffers, MVC uses many thread stacks, batch jobs allocate large objects, Jackson creates temporary buffers, and JDBC pools retain buffers and connections.
 
-### 10.1. Container awareness của JVM
+### 10.1. JVM Container Awareness
 
-Các phiên bản JDK hiện đại, gồm Java 21, có khả năng nhận biết giới hạn container theo môi trường và cgroup được hỗ trợ. Tuy nhiên cần **kiểm tra runtime thực tế**, không giả định việc nâng cấp JDK sẽ tự sửa mọi cấu hình heap hoặc số worker thread.
+Modern JDK releases, including Java 21, detect container limits in supported environments and cgroup setups. Still, **verify actual runtime behavior** rather than assuming a JDK upgrade fixes all heap or worker-thread settings.
 
-Các lựa chọn thường dùng:
+Commonly used options:
 
-- **-Xmx / -Xms:** đặt heap tối đa/ban đầu tuyệt đối.
-- **-XX:MaxRAMPercentage:** tính heap tối đa theo tỷ lệ ngân sách memory mà JVM dùng làm cơ sở.
-- **-XX:InitialRAMPercentage:** điều chỉnh kích thước heap ban đầu trong chế độ dùng tỷ lệ.
-- **-XX:ActiveProcessorCount:** ghi đè số CPU logic mà JVM suy ra trong những tình huống đặc biệt đã được đo và đánh giá.
+- **`-Xmx` / `-Xms`:** Set absolute maximum and initial heap sizes.
+- **`-XX:MaxRAMPercentage`:** Computes max heap as a percentage of the memory budget detected by the JVM.
+- **`-XX:InitialRAMPercentage`:** Adjusts initial heap size when using percentage mode.
+- **`-XX:ActiveProcessorCount`:** Overrides the logical CPU count detected by the JVM in specific, measured scenarios.
 
-Đừng đồng thời đặt nhiều lựa chọn mâu thuẫn rồi đoán cái nào được ưu tiên. Xác nhận JVM flags hiệu lực với lệnh chẩn đoán trong môi trường test hoặc production có quyền phù hợp.
+Avoid combining conflicting options and guessing precedence. Confirm effective JVM flags using diagnostic commands in test or authorized production environments.
 
-Ví dụ lệnh trong container Java:
+Example command in a Java container:
 
 ~~~bash
 java -XX:+PrintFlagsFinal -version
 ~~~
 
-Khi cần số liệu native memory, có thể cân nhắc **Native Memory Tracking (NMT)** và jcmd ở môi trường phù hợp, nhưng NMT có chi phí và không bao phủ mọi cấp phát native của mọi thư viện. Heap dump cũng chứa dữ liệu nhạy cảm, cần kiểm soát quyền lưu và xóa.
+To inspect native memory, consider **Native Memory Tracking (NMT)** and `jcmd` in appropriate environments, keeping in mind that NMT adds overhead and does not track every native allocation from third-party libraries. Heap dumps can also contain sensitive data, so enforce strict storage and cleanup controls.
 
-### 10.2. Thread và connection pool tác động RAM/CPU
+### 10.2. Thread and Connection Pools Impact RAM and CPU
 
-Tăng thread pool “để nhanh hơn” không mặc nhiên tăng throughput. Mỗi thread có stack và overhead; nhiều thread runnable làm tăng context switching và cạnh tranh CPU.
+Increasing thread pool sizes "to go faster" does not automatically increase throughput. Every thread consumes stack memory and overhead; too many runnable threads increase context switching and CPU contention.
 
-Nếu Order Service có:
+Suppose Order Service has:
 
 ~~~text
 HTTP worker threads:       200
@@ -430,93 +430,93 @@ CPU limit:                  1
 Memory limit:             1Gi
 ~~~
 
-Cấu hình có thể tạo hàng trăm tác vụ tranh cùng một CPU-core và nhiều memory allocations trong khi DB pool trở thành bottleneck. Không thể kết luận an toàn chỉ từ CPU usage trung bình.
+This setup can spawn hundreds of tasks competing for a single CPU core and driving high allocations while the DB pool becomes the bottleneck. You cannot validate safety from average CPU utilization alone.
 
-Cần phối hợp giới hạn request concurrency, thread pool, connection pool, queue length, retry và các giới hạn downstream. Scaling nhiều Pod cũng làm **tổng kết nối đến database tăng**; nếu HPA thêm replica mà không tính DB connection budget, vấn đề có thể chuyển từ CPU sang database.
+Coordinate request concurrency limits, thread pools, connection pools, queue lengths, retries, and downstream limits. Scaling out Pods also increases **total database connections**; if HPA adds replicas without accounting for the DB connection budget, the bottleneck shifts from CPU to the database.
 
-## 11. Đặt request dựa trên dữ liệu sử dụng
+## 11. Setting Requests Based on Usage Data
 
-Một cách khởi đầu là đo một service dưới tải đại diện:
+Start by profiling a service under representative load:
 
-- CPU usage theo thời gian: idle, bình thường, giờ cao điểm, batch job, deployment/startup.
-- Memory working set, RSS/cgroup usage, heap used/committed, GC, off-heap, số thread.
-- Request rate, concurrency, throughput, p50/p95/p99 latency, error/timeout rate.
-- CPU throttling, restart/OOM, connection pool queue, consumer lag.
-- Độ lệch theo phiên bản mới, kích thước payload, tenant và mô hình traffic.
+- CPU usage over time: idle, normal, peak hours, batch jobs, deployment/startup.
+- Memory working set, RSS/cgroup usage, heap used/committed, GC, off-heap, thread counts.
+- Request rate, concurrency, throughput, p50/p95/p99 latency, error/timeout rates.
+- CPU throttling, restarts/OOMs, connection pool queues, consumer lag.
+- Variance across releases, payload sizes, tenants, and traffic patterns.
 
-**Không lấy CPU trung bình toàn ngày làm request mà bỏ qua độ nhạy latency.** Service có thể idle 90% thời gian nhưng cần burst ngắn để trả kết quả đúng SLO.
+**Do not set requests using full-day average CPU while ignoring latency sensitivity.** A service might stay idle 90% of the time yet require short bursts to meet SLOs.
 
-Một cách sizing mang tính quy trình:
+A systematic sizing workflow:
 
-1. Đặt mục tiêu SLO và tải dự kiến của **một replica**.
-2. Chạy workload thử có tải, spike, trường hợp dữ liệu lớn và khoảng chạy đủ dài để quan sát GC/memory ổn định.
-3. Đo các chỉ số ở container, Pod và app thay vì chỉ đọc dashboard node.
-4. Chọn CPU request hỗ trợ scheduling và giảm tranh chấp tại ngưỡng tải mong muốn.
-5. Chọn memory request dựa trên footprint có thể duy trì và mức an toàn trước node pressure.
-6. Chọn memory limit có đủ khoảng cách tới peak thực, theo chính sách bảo vệ node và chi phí.
-7. Quyết định CPU limit dựa trên chính sách cluster và ảnh hưởng throttling đã đo.
-8. Kiểm tra lại khi bật HPA, tăng pod density hoặc thay đổi JVM/workload.
+1. Define SLO targets and expected load for **a single replica**.
+2. Run load tests including steady load, spikes, large payloads, and soak periods long enough to observe GC/memory stabilization.
+3. Measure container, Pod, and application metrics rather than reading only node dashboards.
+4. Choose a CPU request that enables reliable scheduling and curbs contention at target load.
+5. Choose a memory request based on sustainable footprint and safety margin against node pressure.
+6. Choose a memory limit with sufficient headroom above real peak, balancing node protection and cost.
+7. Decide on CPU limits based on cluster policy and measured throttling impact.
+8. Revalidate when enabling HPA, increasing Pod density, or updating the JVM/workload.
 
-Giá trị request là cam kết năng lực ở mức lập lịch, nên cần tránh vừa đặt quá thấp để “nhét được nhiều Pod” vừa kỳ vọng SLO như trên node không tranh chấp.
+Requests represent a capacity commitment at the scheduler level, so avoid setting them artificially low to "pack more Pods" while expecting uncontended-node SLOs.
 
-## 12. Ví dụ sizing từ tải và ngân sách replica
+## 12. Sizing Example from Load and Replica Budgets
 
-Giả sử Order Service có mục tiêu:
+Suppose Order Service has these targets:
 
 ~~~text
-Traffic đỉnh dự kiến:        600 requests/giây
-Số replica ban đầu:            6
-Traffic trung bình/replica:  100 requests/giây
-SLO ví dụ: p95 < 300 ms
+Expected peak traffic:         600 requests/second
+Initial replica count:           6
+Average traffic/replica:       100 requests/second
+Example SLO: p95 < 300 ms
 ~~~
 
-Một lần load test cho thấy:
+A load test reveals:
 
-| Mức tải/replica | CPU trung bình | Memory working set | p95 latency | Kết luận |
+| Load / Replica | Avg CPU | Memory Working Set | p95 Latency | Conclusion |
 | --- | ---: | ---: | ---: | --- |
-| 40 req/s | 180m | 340Mi | 90 ms | Có dư địa |
-| 80 req/s | 420m | 470Mi | 160 ms | Nằm trong SLO |
-| 100 req/s | 620m | 560Mi | 250 ms | Sắp chạm ngưỡng |
-| 125 req/s | 900m | 650Mi | 520 ms | Không đạt SLO |
+| 40 req/s | 180m | 340Mi | 90 ms | Headroom available |
+| 80 req/s | 420m | 470Mi | 160 ms | Within SLO |
+| 100 req/s | 620m | 560Mi | 250 ms | Approaching threshold |
+| 125 req/s | 900m | 650Mi | 520 ms | Violates SLO |
 
-Các số liệu này **hoàn toàn minh họa**, dùng để chỉ ra cách suy luận.
+These figures are **purely illustrative** to demonstrate the reasoning.
 
-Nếu kỳ vọng 100 req/s/replica, chọn CPU request 100m chỉ vì service lúc idle dùng rất ít là thiếu căn cứ. Cần cân nhắc scheduling khi nhiều Pod cùng đạt mức tải. Memory limit 600Mi cũng quá sát footprint đo được ở 100 req/s và có thể gây OOM khi tải hoặc kích thước request dao động. Việc chọn requests/limits phải đi kèm ngưỡng HPA, số replica tối thiểu, headroom và chi phí.
+If targeting 100 req/s per replica, setting a 100m CPU request simply because idle usage is low is unfounded—consider scheduling when multiple Pods hit load together. A 600Mi memory limit is also too close to the 560Mi working set measured at 100 req/s and risks OOM when traffic or request payloads fluctuate. Requests and limits must be chosen alongside HPA thresholds, minimum replicas, headroom, and cost.
 
-Công thức ước lượng đơn giản:
+A simple estimation formula:
 
 ~~~text
-Traffic mỗi replica ≈ Traffic toàn service / Số replica hiệu dụng
+Traffic per replica ≈ Total service traffic / Effective replicas
 
-Số replica cần cho throughput:
-  ceil(Traffic đỉnh / Throughput ổn định mỗi replica)
+Replicas needed for throughput:
+  ceil(Peak traffic / Sustainable throughput per replica)
 
-Thêm dự phòng cho:
-  - Pod chưa Ready
-  - rollout đang thay thế Pod
-  - node bị mất/eviction
-  - traffic phân bố không đều
-  - tải của dependency
+Add headroom for:
+  - Unready Pods
+  - Pods being replaced during rollouts
+  - Node loss / eviction
+  - Uneven traffic distribution
+  - Dependency load
 ~~~
 
-Công thức không tự chứng minh độ trễ: throughput đo được phải nằm trong vùng đạt SLO; còn bottleneck database, network, lock hoặc broker có thể làm scale ngang không hiệu quả.
+The formula alone does not guarantee latency: measured throughput must stay inside the SLO-compliant zone, and database, network, lock, or broker bottlenecks can prevent linear horizontal scaling.
 
-## 13. Horizontal Pod Autoscaler (HPA) dùng requests thế nào?
+## 13. How Horizontal Pod Autoscaler (HPA) Uses Requests
 
-**HPA** thay đổi số replica dựa trên metrics. Với CPU utilization, tỷ lệ thường được tính bằng **CPU usage so với CPU request**, không phải so với CPU limit.
+**HPA** adjusts replica counts from metrics. For CPU utilization, the percentage is typically computed as **CPU usage divided by CPU request**, not CPU limit.
 
-Ví dụ:
+Example:
 
 ~~~text
 CPU request / Pod: 500m
-CPU usage bình quân: 300m
+Average CPU usage: 300m
 
-Utilization so với request = 300 / 500 = 60%
+Utilization vs. request = 300 / 500 = 60%
 ~~~
 
-Nếu HPA targetAverageUtilization là 70%, trạng thái trên chưa nhất thiết kích hoạt scale up theo riêng metric CPU đó. Nếu usage lên 450m thì utilization là 90% và HPA có thể yêu cầu thêm replica, còn phải xét tolerance, stabilization, chính sách scale và các điều kiện của HPA.
+If the HPA `targetAverageUtilization` is 70%, this state alone will not necessarily trigger a scale-up on that CPU metric. If usage climbs to 450m, utilization reaches 90% and HPA may request more replicas, subject to tolerance, stabilization windows, scaling policies, and HPA conditions.
 
-Cấu hình HPA minh họa:
+Illustrative HPA configuration:
 
 ~~~yaml
 apiVersion: autoscaling/v2
@@ -539,69 +539,69 @@ spec:
           averageUtilization: 70
 ~~~
 
-Để hoạt động cần pipeline metrics phù hợp (ví dụ metrics-server cho resource metrics), Deployment có selector/replicas đúng và CPU requests hợp lệ. Khi một số Pod/container không có requests, việc tính CPU utilization có thể bị ảnh hưởng hoặc không hợp lệ cho metric mong muốn. Nên khai báo rõ requests cho container cần đo.
+This requires a working metrics pipeline (e.g., `metrics-server` for resource metrics), matching Deployment selectors/replicas, and valid CPU requests. If any Pods or containers lack CPU requests, CPU utilization calculations may break or fail to reflect the desired metric. Explicitly declare requests on measured containers.
 
-### 13.1. Đặt CPU request sai làm HPA khó diễn giải
+### 13.1. Misconfigured CPU Requests Distort HPA Behavior
 
-Giả sử service cùng tiêu thụ 300m:
+Suppose a service consumes a constant 300m CPU:
 
-| CPU request | HPA CPU utilization quan sát |
+| CPU Request | Observed HPA CPU Utilization |
 | --- | ---: |
 | 200m | 150% |
 | 500m | 60% |
 | 1000m | 30% |
 
-Đây là cùng một lượng CPU thực tế nhưng tỷ lệ utilization khác nhau. Nếu request quá thấp, HPA có thể scale nhiều hơn dự định; nếu quá cao, HPA có thể ít phản ứng hơn. Vì vậy chỉnh CPU request đồng thời thay đổi **ý nghĩa của ngưỡng autoscaling**, phải đo lại HPA sau mỗi lần thay requests.
+Actual CPU usage is identical, yet the utilization percentage differs drastically. Setting the request too low can cause HPA to over-scale; setting it too high can make HPA sluggish. Changing a CPU request simultaneously alters the **meaning of autoscaling thresholds**, so re-benchmark HPA after every request adjustment.
 
-### 13.2. HPA chưa đủ cho mọi workload
+### 13.2. HPA Is Not Enough for Every Workload
 
-CPU thấp không có nghĩa service không nghẽn:
+Low CPU does not mean a service is unblocked:
 
-- Consumer chờ message broker với queue lag lớn.
-- HTTP service chờ DB connection, CPU thấp nhưng latency cao.
-- Tác vụ I/O-bound, nhiều request treo chờ network.
-- Có giới hạn tài nguyên của downstream; thêm replica chỉ tạo thêm connection/retry.
-- Memory tăng do leak; scale ngang có thể che triệu chứng nhưng không sửa leak.
+- Consumers waiting on a message broker with high queue lag.
+- HTTP services waiting on DB connections: low CPU, high latency.
+- I/O-bound tasks with thousands of requests stalled on network calls.
+- Downstream resource caps where adding replicas only generates more connections and retries.
+- Memory growth from leaks: horizontal scaling masks symptoms without fixing the leak.
 
-Với event-driven worker, có thể scale theo queue depth, consumer lag hoặc rate bằng metrics tương ứng. Với HTTP, cân nhắc request concurrency và latency cùng các giới hạn upstream/downstream. HPA chỉ thực hiện đúng công thức đối với **tín hiệu đã chọn**, không tự suy luận nhu cầu nghiệp vụ.
+For event-driven workers, scale on queue depth, consumer lag, or arrival rate using appropriate metrics. For HTTP, consider request concurrency and latency alongside upstream/downstream limits. HPA executes formulas strictly against **the chosen signal**; it cannot infer business demand on its own.
 
-## 14. Vertical scaling, VPA và node autoscaling
+## 14. Vertical Scaling, VPA, and Node Autoscaling
 
-Có ba cấp thay đổi năng lực:
+There are three levels of capacity adjustment:
 
-1. **Tuning container:** điều chỉnh requests/limits, JVM heap, pool và concurrency.
-2. **Horizontal Pod Autoscaler:** tăng/giảm số Pod.
-3. **Node/cluster autoscaler:** bổ sung hoặc thu hẹp node để có chỗ đặt Pod.
+1. **Container tuning:** Adjusting requests/limits, JVM heap, pools, and concurrency.
+2. **Horizontal Pod Autoscaler:** Scaling Pod replica counts up or down.
+3. **Node/cluster autoscaler:** Adding or removing nodes to fit Pods.
 
-**Vertical Pod Autoscaler (VPA)** có thể đưa ra gợi ý hoặc cập nhật resource requests theo chế độ triển khai; mức độ tác động đến Pod restart/resize phụ thuộc khả năng của môi trường và phiên bản. Không nên để VPA và HPA đồng thời điều khiển cùng CPU utilization một cách thiếu thiết kế vì mỗi bên có thể làm thay đổi đầu vào của bên còn lại.
+**Vertical Pod Autoscaler (VPA)** recommends or updates resource requests depending on deployment mode; whether changes cause Pod restarts or in-place resizing depends on environment and Kubernetes capabilities. Avoid letting VPA and HPA simultaneously control CPU utilization without careful design, as each modifies the other's input signal.
 
-Node autoscaler giúp khi có Pod **không thể schedule** do thiếu tài nguyên, nếu cụm có node pool phù hợp, quota và khả năng mở rộng. Nó không tự giải quyết CPU throttling khi các Pod đã được xếp lên node nhưng CPU limit của từng Pod vẫn quá thấp.
+A node autoscaler helps when Pods are **unschedulable** due to insufficient resources, provided node pools, cloud quotas, and scaling headroom allow it. It does not solve CPU throttling when Pods are already scheduled but per-Pod CPU limits are too tight.
 
-Một diễn biến ví dụ:
+An example sequence:
 
 ~~~text
-Traffic tăng
-  -> HPA muốn 10 Pod thay vì 6
-  -> Scheduler không đủ allocatable CPU/memory
-  -> Pod mới Pending
-  -> Node autoscaler thêm node nếu đủ điều kiện
-  -> Pod mới được schedule và Ready
-  -> Traffic được phân phối sang replica mới
+Traffic rises
+  -> HPA requests 10 Pods instead of 6
+  -> Scheduler lacks allocatable CPU/memory
+  -> New Pods enter Pending
+  -> Node autoscaler provisions new nodes if eligible
+  -> New Pods schedule and become Ready
+  -> Traffic shifts to new replicas
 ~~~
 
-Toàn bộ chuỗi có độ trễ. Do đó minReplicas, startup time, PodDisruptionBudget, readiness và headroom ảnh hưởng khả năng đáp ứng spike, không chỉ giá trị HPA maxReplicas.
+This entire chain incurs latency. Thus `minReplicas`, startup time, `PodDisruptionBudget`, readiness, and headroom—not just HPA `maxReplicas`—govern spike resilience.
 
-## 15. LimitRange, ResourceQuota và chính sách namespace
+## 15. LimitRange, ResourceQuota, and Namespace Policies
 
-Trong cluster có nhiều team, một container không giới hạn tài nguyên có thể cạnh tranh mạnh, còn một workload request quá lớn có thể làm cạn khả năng cấp tài nguyên cho namespace.
+In multi-team clusters, an unbounded container can monopolize node resources, while a workload with oversized requests can exhaust a namespace's budget.
 
-Hai cơ chế quản trị thường dùng:
+Two common governance controls:
 
-**LimitRange:** đặt default, defaultRequest, min/max hoặc quan hệ giới hạn tài nguyên cho container/Pod trong namespace, tùy loại và cấu hình. Nó có thể thêm giá trị mặc định khi Pod không khai báo.
+**LimitRange:** Sets `default`, `defaultRequest`, `min`/`max`, or limit-to-request ratios for containers/Pods in a namespace, depending on type and config. It injects defaults when Pods omit resource declarations.
 
-**ResourceQuota:** giới hạn tổng requests/limits, số lượng Pod/đối tượng hoặc tài nguyên khác trong namespace.
+**ResourceQuota:** Caps aggregate requests/limits, Pod/object counts, or other resources within a namespace.
 
-Ví dụ minh họa LimitRange:
+Illustrative `LimitRange`:
 
 ~~~yaml
 apiVersion: v1
@@ -625,9 +625,9 @@ spec:
         memory: "4Gi"
 ~~~
 
-Đây là chính sách ví dụ, không phải mức mặc định phù hợp mọi namespace. Với Pod không khai báo resources, admission có thể thêm giá trị mặc định làm thay đổi scheduling và QoS; cần xem manifest thực tế đã được chấp nhận.
+This is an example policy, not a universal namespace default. For Pods without resource specs, admission can inject defaults that alter scheduling and QoS; inspect the admitted manifest.
 
-Ví dụ tổng quota namespace:
+Example namespace total quota:
 
 ~~~yaml
 apiVersion: v1
@@ -643,49 +643,49 @@ spec:
     pods: "60"
 ~~~
 
-Quota giúp quản trị khả năng cấp tài nguyên, nhưng không đồng nghĩa ứng dụng được cấp CPU/RAM vật lý ngay lập tức. Nếu quota đã hết, Pod mới có thể bị từ chối ở admission dù node vẫn còn chỗ.
+Quotas govern allocation capacity, not immediate physical RAM/CPU reservation for running apps. Once a quota is exhausted, new Pods are rejected at admission even if nodes have free space.
 
-## 16. Tài nguyên của một microservice không chỉ có CPU và RAM
+## 16. Microservice Resources Extend Beyond CPU and RAM
 
-CPU/memory rất quan trọng nhưng các giới hạn khác cũng có thể làm dịch vụ mất khả dụng:
+CPU and memory are vital, yet other limits can also cause outages:
 
-- **Ephemeral storage:** file log, cache tạm, file tải xuống, container writable layer; có request/limit riêng khi cấu hình.
-- **Network bandwidth và connection count:** phụ thuộc plugin, node, service và gateway, không tự được kiểm soát bởi CPU/memory requests.
-- **File descriptors:** socket/connection và file đang mở.
-- **Thread/executor và DB pool:** số lượng hữu hạn, có thể nghẽn khi CPU còn rảnh.
-- **Broker consumer concurrency, partition và queue:** quyết định throughput xử lý bất đồng bộ.
-- **GPU/extended resources:** cần cơ chế resource tương ứng nếu workload sử dụng.
-- **Pod overhead, daemon/system reservations:** ảnh hưởng node allocatable và mật độ Pod.
+- **Ephemeral storage:** Log files, temporary caches, downloads, container writable layers; configure separate requests/limits when needed.
+- **Network bandwidth and connection counts:** Governed by plugins, nodes, Services, and gateways—not by CPU/memory requests.
+- **File descriptors:** Open sockets/connections and files.
+- **Threads/executors and DB pools:** Finite pools that can saturate even while CPU sits idle.
+- **Broker consumer concurrency, partitions, and queues:** Dictate asynchronous processing throughput.
+- **GPUs/extended resources:** Require corresponding resource declarations when used.
+- **Pod overhead, daemon/system reservations:** Affect node allocatable capacity and Pod density.
 
-Nếu một service bị timeout do cạn DB connection, tăng memory limit không phải cách sửa trực tiếp. Cần chẩn đoán bottleneck và chọn đúng cơ chế điều chỉnh.
+If a service times out due to DB connection exhaustion, raising the memory limit will not fix it. Diagnose the true bottleneck and adjust the right knob.
 
-## 17. Probe và lifecycle liên quan sizing
+## 17. Probes and Lifecycle Ties to Sizing
 
-Kubernetes có các probe khác nhau:
+Kubernetes supports three probes:
 
-| Probe | Câu hỏi | Ảnh hưởng |
+| Probe | Question | Effect |
 | --- | --- | --- |
-| Startup | Ứng dụng đã khởi động đủ để bắt đầu kiểm tra thường xuyên chưa? | Trì hoãn liveness/readiness trong giai đoạn startup |
-| Readiness | Pod hiện có sẵn sàng nhận traffic hay không? | Pod bị loại khỏi endpoint sẵn sàng nếu fail |
-| Liveness | Process có đang trong trạng thái cần được khởi động lại không? | Kubelet có thể restart container |
+| Startup | Has the app finished initializing enough to begin regular checks? | Delays liveness/readiness during startup |
+| Readiness | Is the Pod currently ready to receive traffic? | Pod is removed from ready endpoints if failing |
+| Liveness | Is the process stuck in a state requiring a restart? | Kubelet may restart the container |
 
-CPU throttling có thể làm response health chậm, GC pause kéo dài cũng có thể khiến probe timeout. Nếu đặt liveness quá nhạy, một service đang quá tải có thể bị restart liên tục và làm tải chuyển sang các Pod còn lại, khiến tình hình xấu hơn.
+CPU throttling can slow health responses, and long GC pauses can cause probe timeouts. If liveness is overly aggressive, an overloaded service gets restarted repeatedly, pushing its traffic onto remaining Pods and amplifying the failure.
 
-Các nguyên tắc:
+Guidelines:
 
-1. Liveness không nên phụ thuộc một downstream service đang chập chờn, trừ khi sự phụ thuộc đó thực sự chứng minh process cần restart.
-2. Readiness phản ánh khả năng phục vụ request và trạng thái local; cân nhắc một cách cẩn thận việc phụ thuộc DB/broker để không gây mất toàn bộ endpoints.
-3. Startup probe cho phép JVM warm-up/migration có giới hạn thời gian hợp lý.
-4. Khi rolling update, kết hợp readiness, maxSurge/maxUnavailable và ngân sách node để không thiếu capacity.
-5. Khi Pod bị terminating, bảo đảm graceful shutdown phù hợp với request và consumer đang xử lý.
+1. Liveness should not depend on a flaky downstream service unless that failure truly proves the local process must restart.
+2. Readiness reflects local serving capability; carefully evaluate DB/broker checks so you do not strip all endpoints simultaneously.
+3. Startup probes accommodate JVM warm-up and migrations within a bounded window.
+4. During rolling updates, align readiness, `maxSurge`/`maxUnavailable`, and node headroom to prevent capacity drops.
+5. When a Pod enters termination, ensure graceful shutdown covers in-flight requests and active consumers.
 
-Probe phải được kiểm thử dưới tải cao, GC hoạt động và khi dependency lỗi. Một health endpoint trả 200 không chứng minh service đã đủ CPU hoặc đạt latency SLO.
+Test probes under high load, active GC, and dependency outages. A health endpoint returning `200` does not prove a service has sufficient CPU or meets latency SLOs.
 
-## 18. Chẩn đoán Pod Pending vì requests
+## 18. Diagnosing Pods Pending Due to Requests
 
-Triệu chứng: Deployment muốn 6 replica nhưng chỉ 4 Pod Running, 2 Pod Pending.
+Symptom: A Deployment asks for 6 replicas, yet only 4 Pods are Running and 2 are Pending.
 
-Lệnh kiểm tra tham khảo:
+Reference diagnostic commands:
 
 ~~~bash
 kubectl get pods -n shop
@@ -695,24 +695,24 @@ kubectl describe node worker-node-1
 kubectl top nodes
 ~~~
 
-Tên Pod/node/namespace là ví dụ; thay bằng giá trị thật khi vận hành.
+Pod, node, and namespace names are examples; substitute actual values when operating.
 
-Nếu sự kiện nói Insufficient cpu hoặc Insufficient memory:
+If events report `Insufficient cpu` or `Insufficient memory`:
 
-- Đọc requests Pod mới và tổng requests đã được phân bổ theo scheduler trên node.
-- So với node allocatable, không chỉ so với CPU/memory usage hiện tại.
-- Xem node affinity, toleration, topology spread và các hạn chế node pool.
-- Kiểm tra namespace ResourceQuota/LimitRange nếu Pod bị từ chối.
-- Cân nhắc tăng node capacity, chỉnh phân bố hoặc sizing requests dựa trên phép đo.
-- Không hạ requests chỉ để Pod Running mà bỏ qua nguy cơ service thiếu CPU dưới tranh chấp.
+- Compare the new Pod's requests and the sum of scheduler-allocated requests on nodes.
+- Compare against node `Allocatable`, not just current CPU/memory usage.
+- Check node affinity, tolerations, topology spread, and node pool constraints.
+- Check namespace `ResourceQuota` and `LimitRange` if Pods are rejected.
+- Consider adding node capacity, adjusting placement, or tuning requests based on measurements.
+- Do not slash requests merely to get Pods Running at the cost of CPU starvation under contention.
 
-Một Pod có request quá lớn so với bất kỳ node nào trong pool cần node có kích thước thích hợp, hoặc thiết kế lại workload nếu không cần tài nguyên như vậy.
+A Pod requesting more than any node in its pool can provide needs a larger node type or workload redesign if it does not actually need that footprint.
 
-## 19. Chẩn đoán container OOMKilled
+## 19. Diagnosing Container `OOMKilled`
 
-Triệu chứng: Order Service restart nhiều lần; trạng thái last termination cho thấy OOMKilled, latency tăng quanh thời điểm tải lớn.
+Symptom: Order Service restarts repeatedly; last termination reason shows `OOMKilled`, and latency spikes around high-load periods.
 
-Lệnh tham khảo:
+Reference commands:
 
 ~~~bash
 kubectl get pods -n shop
@@ -721,43 +721,43 @@ kubectl logs order-service-xxxx -n shop --previous
 kubectl top pod order-service-xxxx -n shop --containers
 ~~~
 
-Các lệnh top hiển thị snapshot hiện tại; **không thay thế memory history**. Sau khi container đã bị kill, snapshot có thể không còn cho thấy peak trước sự cố.
+`kubectl top` shows a live snapshot; **it does not replace memory history**. After a container has been killed, a snapshot may no longer reveal the pre-crash peak.
 
-Quy trình phân tích:
+Analysis steps:
 
-1. Xác định thời gian, số lần restart, reason, exit code và memory limit.
-2. Đọc biểu đồ memory working set/RSS, cgroup usage, heap used/committed, GC và off-heap theo thời gian trước sự cố.
-3. Tìm tải kích hoạt: request lớn, cache tăng, batch job, thread tăng, direct buffer, JSON processing hoặc memory leak.
-4. Kiểm tra -Xmx/MaxRAMPercentage và headroom cho native memory; không đặt heap bằng memory limit.
-5. Xem liveness/restart policy và khối lượng công việc bị xử lý lại sau restart.
-6. Tái hiện bằng load test hoặc soak test có kiểm soát trước khi tăng limit.
-7. Nếu tăng memory limit là cần thiết, đánh giá lại request, node allocatable, HPA, quota và chi phí.
+1. Record timestamps, restart counts, termination reason, exit code, and memory limit.
+2. Inspect working set/RSS, cgroup usage, heap used/committed, GC, and off-heap trends leading up to the kill.
+3. Identify the triggering load: large requests, growing caches, batch jobs, thread spikes, direct buffers, JSON parsing, or memory leaks.
+4. Check `-Xmx`/`MaxRAMPercentage` and native memory headroom; never set heap equal to the memory limit.
+5. Review liveness/restart policies and duplicate work replayed after restarts.
+6. Reproduce via controlled load or soak tests before blindly raising limits.
+7. If raising the memory limit is warranted, re-evaluate requests, node allocatable capacity, HPA, quotas, and cost.
 
-Nếu metric cho thấy Java heap ổn định nhưng container memory tăng liên tục, nên điều tra native memory, direct buffer, thread stacks hoặc page cache thay vì chỉ tăng -Xmx.
+If metrics show stable Java heap while container memory climbs continuously, investigate native memory, direct buffers, thread stacks, or page cache rather than tuning only `-Xmx`.
 
-**Không tăng limit mãi để che memory leak.** Tăng RAM có thể kéo dài thời gian trước khi crash nhưng làm tốn tài nguyên và không xử lý nguyên nhân.
+**Never keep raising limits indefinitely to mask a memory leak.** More RAM only delays the crash while wasting resources and leaving the root cause unfixed.
 
-## 20. Chẩn đoán CPU throttling và tail latency
+## 20. Diagnosing CPU Throttling and Tail Latency
 
-Triệu chứng: số request/giây tăng nhẹ, CPU usage không vượt rõ rệt một core nhưng p99 latency tăng mạnh; dashboard throttle cho thấy container bị giới hạn CPU thường xuyên.
+Symptom: Requests per second rise slightly, average CPU stays well below one core, yet p99 latency jumps sharply and throttling dashboards show frequent CPU quota enforcement.
 
-Quy trình:
+Investigation steps:
 
-1. Xem CPU request, CPU limit, usage và throttled time/periods theo khoảng thời gian gây sự cố.
-2. So sánh latency ở cùng request rate và concurrency trước/sau thay đổi limit.
-3. Kiểm tra HPA đang scale chưa, replica có Ready đủ, node có cạnh tranh CPU không.
-4. Phân biệt thiếu CPU thực với chờ DB/network/lock hoặc GC pause.
-5. Nếu limit là nút thắt, thử nâng/bỏ limit theo chính sách ở môi trường đo có kiểm soát.
-6. Nếu application tự gây CPU cao, profile CPU và cải thiện thuật toán, serialization, cache hoặc concurrency.
-7. Theo dõi sau thay đổi: latency, throughput, CPU, throttle, node saturation và chi phí.
+1. Inspect CPU request, CPU limit, usage, and throttled time/periods during the incident window.
+2. Compare latency at identical request rates and concurrency before and after limit changes.
+3. Check whether HPA has scaled, whether enough replicas are Ready, and whether nodes face CPU contention.
+4. Distinguish genuine CPU starvation from DB/network/lock waits or GC pauses.
+5. If the CPU limit is the bottleneck, test raising or removing the limit per policy in a controlled benchmark environment.
+6. If the application itself consumes excessive CPU, profile it and optimize algorithms, serialization, caching, or concurrency.
+7. Monitor post-change metrics: latency, throughput, CPU, throttling, node saturation, and cost.
 
-Một service có CPU usage 400m và CPU limit 500m vẫn có thể bị throttling trong những giai đoạn burst; trung bình theo phút chưa phản ánh đầy đủ hành vi bên trong mỗi chu kỳ quota.
+A service using 400m CPU against a 500m limit can still throttle heavily during sub-second bursts; minute-level averages hide sub-period quota behavior.
 
-## 21. Rolling deployment và ngân sách tài nguyên
+## 21. Rolling Deployments and Resource Budgets
 
-Khi triển khai phiên bản mới, Kubernetes có thể tạo thêm Pod trước khi xóa Pod cũ. Điều này hữu ích cho availability nhưng cần đủ tài nguyên tạm thời.
+When deploying a new version, Kubernetes may spin up extra Pods before terminating old ones. This preserves availability but requires temporary spare capacity.
 
-Ví dụ:
+Example:
 
 ~~~text
 Deployment:
@@ -765,107 +765,107 @@ Deployment:
   maxSurge = 2
   maxUnavailable = 0
 
-Trong rollout có thể tạm cần:
-  12 Pod chạy/đang khởi động
+During rollout, temporarily required:
+  12 Pods running or starting
 
-Nếu mỗi Pod request:
+If each Pod requests:
   500m CPU + 1Gi memory
 
-Chỉ riêng phần tăng 2 Pod có thể cần thêm:
-  1 core CPU request + 2Gi memory request
+The 2 surge Pods alone require an extra:
+  1 CPU core request + 2Gi memory request
 ~~~
 
-Nếu node không có chỗ cho surge Pod và không thể scale node, rollout có thể bị kẹt. HPA cũng có thể tăng replicas đúng lúc rollout, làm nhu cầu capacity cao hơn.
+If nodes lack room for surge Pods and cannot autoscale, rollouts stall. HPA may also scale replicas upward mid-rollout, further increasing capacity demand.
 
-Nên kiểm tra tài nguyên cho trạng thái **steady state, deploy surge, mất một node, autoscaling spike và failover**. Sizing chỉ vừa đủ chạy hôm nay có thể không đủ cho việc triển khai an toàn vào ngày mai.
+Size resources for **steady state, deploy surge, single-node loss, autoscaling spikes, and failover**. Capacity that barely covers today's steady state may block safe deployments tomorrow.
 
-## 22. Liên hệ với độ tin cậy trong Microservices
+## 22. Impact on Microservices Reliability
 
-Giới hạn tài nguyên không chỉ ảnh hưởng một container đơn lẻ. Khi Order Service bị throttle hoặc OOM:
+Resource limits affect more than a single container. When Order Service throttles or OOMs:
 
 ~~~text
-Order Service quá tải
+Order Service overloaded
       |
       v
-Request timeout
+Request timeouts
       |
       v
-Gateway hoặc client retry
+Gateway or client retries
       |
       v
-Tăng request vào Order Service
+Increased traffic hits Order Service
       |
       v
-Tăng cạnh tranh CPU / memory / DB connections
+Higher CPU / memory / DB connection contention
       |
       v
-Lỗi lan sang Payment, Inventory hoặc database
+Failures cascade to Payment, Inventory, or database
 ~~~
 
-Để ngăn khuếch đại:
+To prevent amplification:
 
-- **Timeout/deadline** phù hợp giữa service.
-- **Retry có giới hạn** và chỉ cho thao tác an toàn/idempotent.
-- **Circuit breaker, bulkhead, rate limit, load shedding** cho dependencies.
-- **Concurrency limit** ở ứng dụng và consumer.
-- **Backpressure** hoặc giới hạn queue length thay vì nhận vô hạn request.
-- **HPA** theo tín hiệu nhu cầu đúng, có capacity ở node.
-- **Readiness** chỉ nhận traffic khi Pod có khả năng phục vụ.
-- **SLO/alert** theo trải nghiệm người dùng, không chỉ trạng thái Running.
+- Enforce appropriate inter-service **timeouts and deadlines**.
+- Use **bounded retries** solely for safe/idempotent operations.
+- Apply **circuit breakers, bulkheads, rate limits, and load shedding** around dependencies.
+- Set **concurrency limits** on both apps and consumers.
+- Use **backpressure** or bounded queues instead of accepting unbounded work.
+- Configure **HPA** on valid demand signals backed by node capacity.
+- Use **readiness** so traffic only reaches capable Pods.
+- Alert on **user-facing SLOs**, not merely `Running` status.
 
-Một cấu hình resources tốt cần phối hợp với thiết kế chịu lỗi. Không thể chỉ chỉnh CPU limit rồi kỳ vọng retry storm tự biến mất.
+Good resource configuration works alongside fault-tolerant design. Tuning CPU limits alone will not cure a retry storm.
 
-## 23. Tối ưu chi phí và hiệu suất cụm
+## 23. Optimizing Cluster Cost and Efficiency
 
-Giá trị requests ảnh hưởng mật độ Pod, số node cần có và mức độ lãng phí theo kế hoạch. Limits ảnh hưởng khả năng dùng burst tài nguyên và mức cô lập.
+Requests drive Pod density, required node count, and reserved slack. Limits govern burst headroom and isolation.
 
-Ba kiểu sizing cần tránh:
+Three sizing pitfalls to avoid:
 
-**Overprovision:** mỗi Pod request 4 CPU, 8Gi trong khi thực tế thường dùng 100m, 400Mi. Kết quả là scheduler yêu cầu nhiều node dù tài nguyên được cấp nhưng bỏ trống phần lớn thời gian.
+**Overprovisioning:** Every Pod requests 4 CPUs and 8Gi when typical usage is 100m and 400Mi. The scheduler provisions excessive nodes whose allocated capacity sits mostly idle.
 
-**Underprovision:** mỗi Pod request 50m, 128Mi dù tải đạt 700m, 700Mi. Scheduler có thể xếp quá nhiều Pod cùng node, dẫn đến tranh CPU và memory pressure.
+**Underprovisioning:** Every Pod requests 50m and 128Mi while load reaches 700m and 700Mi. The scheduler packs too many Pods onto one node, triggering CPU contention and memory pressure.
 
-**Limit quá sát:** memory limit bằng đúng mức dùng bình thường hoặc CPU limit thấp hơn burst cần để đạt SLO. Người dùng thấy chậm hoặc container bị kill dù hệ thống vẫn còn tài nguyên chưa dùng ở nơi khác.
+**Overly tight limits:** Memory limits set right at normal usage or CPU limits below the burst needed to hit SLOs. Users experience high latency or container kills even while spare capacity exists elsewhere.
 
-Tối ưu nên nhìn **chi phí trên một request hoặc giao dịch hoàn tất đạt SLO**, không chỉ CPU utilization trung bình. Giảm requests có thể làm hóa đơn node thấp nhưng tăng timeout, retry và số giao dịch thất bại. Tăng replicas có thể cải thiện latency nhưng cũng làm tăng chi phí connection/database.
+Optimize for **cost per SLO-compliant request or completed transaction**, not average CPU utilization alone. Lowering requests may shrink node bills while increasing timeouts, retries, and failed transactions. Adding replicas may cut latency while inflating database and connection overhead.
 
-## 24. Quy tắc thực hành với Java 21/Spring Boot
+## 24. Practical Rules for Java 21 / Spring Boot
 
-### 24.1. Đặt ngân sách heap có headroom
+### 24.1. Leave Headroom in the Heap Budget
 
-Với memory limit 1Gi, một điểm bắt đầu để kiểm thử có thể là MaxRAMPercentage=60.0; cần xác nhận heap, native memory, GC và peak RSS thực tế. Một ứng dụng dùng nhiều Netty direct buffer hoặc thread pool lớn có thể cần tỷ lệ thấp hơn.
+With a 1Gi memory limit, `MaxRAMPercentage=60.0` is a reasonable starting point for testing; verify actual heap, native memory, GC, and peak RSS. Apps heavy on Netty direct buffers or large thread pools may require a lower ratio.
 
-### 24.2. Đo GC trước khi sửa
+### 24.2. Measure GC Before Tuning
 
-Một ứng dụng GC nhiều có thể do heap quá nhỏ, tốc độ cấp phát cao, dữ liệu giữ lâu hoặc áp lực CPU. Tăng heap có thể giảm GC nhưng cũng tăng memory footprint và chi phí, không phải lúc nào cũng cải thiện hiệu năng.
+Frequent GC can stem from an undersized heap, high allocation rates, long-lived objects, or CPU starvation. Growing the heap can reduce GC frequency at the cost of a larger memory footprint and higher infrastructure spend without always improving latency.
 
-### 24.3. Giới hạn concurrency tương ứng tài nguyên
+### 24.3. Bound Concurrency to Match Resources
 
-Không cấu hình hàng nghìn HTTP threads cho container có CPU request rất thấp và memory limit nhỏ rồi kỳ vọng latency ổn định. Với ứng dụng reactive, ít thread không tự đồng nghĩa ít memory nếu có nhiều tác vụ và buffer in-flight.
+Do not configure thousands of HTTP threads on a container with tiny CPU requests and memory limits and expect stable latency. Even in reactive apps, fewer threads do not automatically mean low memory if thousands of in-flight tasks and buffers accumulate.
 
-### 24.4. Đo off-heap và các thư viện
+### 24.4. Measure Off-Heap and Library Footprints
 
-Driver, gRPC, Netty, compression, TLS và JNI có thể dùng native memory đáng kể. Khi heap dump không giải thích tổng memory, cần xem container metrics và native memory thay vì kết luận “Kubernetes báo nhầm”.
+Drivers, gRPC, Netty, compression, TLS, and JNI can consume substantial native memory. When a heap dump fails to explain total memory usage, examine container metrics and native memory tracking rather than blaming "inaccurate Kubernetes reporting."
 
-### 24.5. Kiểm tra resource awareness theo runtime
+### 24.5. Verify Runtime Resource Awareness
 
-Version JDK, cgroup v1/v2, container runtime và cấu hình CPU có thể ảnh hưởng cách JVM suy ra số CPU và giới hạn RAM. Đo từ chính môi trường chạy; không đo trên laptop host rồi dùng y nguyên kết quả cho Kubernetes.
+JDK version, cgroup v1/v2, container runtime, and CPU configuration affect how the JVM detects CPU counts and RAM limits. Measure inside the target runtime environment; never benchmark on a local laptop host and apply those figures blindly to Kubernetes.
 
-### 24.6. Hiểu hành vi khi OOM
+### 24.6. Plan for OOM Behavior
 
-Nếu process bị OOMKilled, việc lưu heap dump vào local ephemeral storage có thể thất bại và có nguy cơ làm tăng storage pressure. Cần chính sách diagnostic data, bảo mật và dung lượng rõ. Với sự cố production, ưu tiên telemetry có sẵn, sampling/profiling phù hợp và môi trường tái hiện an toàn.
+When a process is OOMKilled, writing a heap dump to local ephemeral storage can fail or exacerbate storage pressure. Establish clear diagnostic data, security, and storage policies. In production incidents, prioritize existing telemetry, safe sampling/profiling, and isolated reproduction environments.
 
-## 25. Resource requests/limits cho worker xử lý message
+## 25. Resource Requests and Limits for Message Workers
 
-Microservice consumer khác API request service ở mô hình tải:
+Message consumers have different load profiles from HTTP request services:
 
-- Consumer có thể xử lý message theo batch.
-- Throughput phụ thuộc số partition/queue, prefetch, concurrency và downstream.
-- Một message lớn có thể tạo peak memory.
-- Queue lag có thể tăng trong khi CPU thấp nếu đang chờ DB/API.
-- Tăng replicas quá nhiều có thể gây tranh lock, DB connection exhaustion hoặc partition contention.
+- Consumers often process messages in batches.
+- Throughput depends on partition/queue counts, prefetch, concurrency, and downstream systems.
+- A single oversized message can cause a sharp memory spike.
+- Queue lag can climb while CPU remains low if workers block on DB or API calls.
+- Over-scaling replicas can trigger lock contention, DB connection exhaustion, or partition contention.
 
-Ví dụ worker xử lý event:
+Example event-processing worker:
 
 ~~~yaml
 resources:
@@ -877,30 +877,30 @@ resources:
     memory: "1536Mi"
 ~~~
 
-Các giá trị chỉ minh họa. Điều cần đo: messages/s, thời gian xử lý p95, heap/off-heap peak mỗi message, số message in-flight, consumer lag, retry, DLQ và tổng connection. Nếu workload có thể chạy chậm hơn mà không ảnh hưởng SLO, có thể cân nhắc CPU throttling ở mức hợp lý; nếu hàng đợi cần rút nhanh, lựa chọn limit và concurrency phải tương thích.
+These numbers are illustrative. Measure messages/sec, p95 processing time, peak heap/off-heap per message, in-flight message counts, consumer lag, retries, DLQ rates, and total connections. If a workload can tolerate slower execution without missing SLOs, modest CPU throttling may be acceptable; if queues must drain rapidly, limits and concurrency must align.
 
-Không tăng consumer concurrency chỉ vì broker còn message; phải xem tài nguyên và sức chịu đựng của downstream.
+Never increase consumer concurrency solely because messages remain in the broker; verify downstream resource capacity and tolerance first.
 
-## 26. Khi cần thay đổi requests hoặc limits
+## 26. When Changing Requests or Limits
 
-Thay resources có thể dẫn tới thay đổi PodSpec/rollout hoặc các cơ chế resize được môi trường hỗ trợ. Đừng giả định mọi thay đổi đều áp dụng tức thì cho process đang chạy. Khi triển khai qua GitOps/Helm, xác minh cấu hình **đã được áp dụng** và Pod mới/đang chạy thực sự nhận đúng requests/limits.
+Modifying resources can trigger PodSpec changes and rollouts or environment-specific resize workflows. Never assume changes apply instantaneously to live processes. When deploying via GitOps/Helm, confirm the updated config **was actually applied** and running/new Pods carry the expected requests/limits.
 
-Checklist thay đổi:
+Change checklist:
 
-1. Ghi rõ triệu chứng, SLO bị ảnh hưởng và bằng chứng metrics.
-2. Đề xuất giá trị mới cùng giả thuyết: tăng request để giảm tranh chấp, tăng memory limit để có headroom, hoặc sửa concurrency thay vì tăng CPU.
-3. Kiểm tra ResourceQuota, LimitRange, node allocatable, HPA thresholds và số replicas.
-4. Kiểm tra JVM heap/off-heap và container sidecars.
-5. Chạy load test đủ đại diện và quan sát khi rollout một phần.
-6. Rollout có kiểm soát, kiểm tra Pending, Ready, OOM, throttle và latency.
-7. Ghi lại cấu hình trước/sau, người thay đổi và lý do.
-8. Theo dõi vài chu kỳ tải, rồi cập nhật baseline/alert và ngân sách chi phí.
+1. Document the symptoms, affected SLOs, and metric evidence.
+2. State the proposed values and hypothesis (e.g., raise requests to curb contention, raise memory limit for headroom, or cap concurrency instead of adding CPU).
+3. Verify `ResourceQuota`, `LimitRange`, node allocatable capacity, HPA thresholds, and replica counts.
+4. Check JVM heap/off-heap settings and sidecar containers.
+5. Run representative load tests and observe partial rollouts.
+6. Roll out safely while watching Pending status, Readiness, OOMs, throttling, and latency.
+7. Record before/after values, author, and rationale.
+8. Observe across several load cycles, then update baselines, alerts, and cost budgets.
 
-Với thay đổi lớn, có thể canary một phần Pod để so sánh cùng tải và cấu hình. Cần lưu ý load balancing không phân phối traffic hoàn toàn đều, vì vậy so sánh phải theo request rate/concurrency thực tế của mỗi cohort.
+For major changes, canary a subset of Pods to compare cohorts under identical load and config. Keep in mind that load balancing is rarely uniform across Pods, so compare per-cohort metrics normalized by actual request rate and concurrency.
 
-## 27. Bài tập tình huống: CPU throttling hay OOM?
+## 27. Case Study: CPU Throttling or OOM?
 
-Một ứng dụng Order Service Java 21 chạy 4 replica trên Kubernetes:
+A Java 21 Order Service runs 4 replicas on Kubernetes:
 
 ~~~yaml
 resources:
@@ -912,91 +912,91 @@ resources:
     memory: "768Mi"
 ~~~
 
-Trong giờ cao điểm:
+During peak hours:
 
-- CPU usage trung bình khoảng 440m/Pod.
-- p99 latency tăng từ 250 ms lên 1.8 s.
-- CPU throttled time tăng rõ.
-- Memory working set tăng từ 420Mi đến 700Mi.
-- Một Pod restart với reason OOMKilled.
-- HPA dựa trên CPU utilization tăng replicas lên 8, nhưng hai Pod Pending vì node không đủ allocatable memory requests theo ràng buộc hiện tại.
-- Database connections gần cạn sau khi số replica tăng.
+- Average CPU usage is ~440m per Pod.
+- p99 latency jumps from 250 ms to 1.8 s.
+- CPU throttled time spikes sharply.
+- Memory working set climbs from 420Mi to 700Mi.
+- One Pod restarts with reason `OOMKilled`.
+- CPU-based HPA scales replicas to 8, yet two Pods remain Pending because nodes lack allocatable memory requests under current constraints.
+- Database connections near exhaustion after replicas scale up.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Vì sao CPU usage dưới 500m vẫn có thể có throttling và p99 tăng?
-2. Memory request 256Mi có bảo vệ Pod khỏi OOMKilled tại limit 768Mi không?
-3. HPA tính CPU utilization so với 100m hay 500m?
-4. Vì sao HPA muốn tăng replica nhưng một số Pod không thể Running?
-5. Tăng replicas có thể làm vấn đề database nặng hơn như thế nào?
-6. Những metric và lệnh nào cần xem trước khi tăng CPU/memory?
-7. Nếu JVM heap tối đa đã là 700Mi, có nên giữ memory limit 768Mi không?
+1. Why can throttling and p99 spikes occur even while average CPU usage is below 500m?
+2. Does the 256Mi memory request protect the Pod from `OOMKilled` at the 768Mi limit?
+3. Does HPA compute CPU utilization against 100m or 500m?
+4. Why did HPA request more replicas yet some Pods failed to reach Running?
+5. How can adding replicas worsen database issues?
+6. Which metrics and commands should you inspect before raising CPU or memory?
+7. If max JVM heap is already 700Mi, should the 768Mi memory limit be kept?
 
-**Hướng giải:**
+**Solution guide:**
 
-- CPU limit theo quota có thể throttle các burst ngắn dù usage trung bình chưa vượt limit; cần đối chiếu throttled time và latency.
-- Memory request dùng cho scheduling, không ngăn container bị OOM tại memory limit.
-- HPA CPU utilization dựa trên request 100m, nên CPU 440m tương đương khoảng 440% request trong ví dụ này.
-- Pod Pending vì thiếu tài nguyên có thể cấp theo scheduler, không tự giải quyết bằng tăng HPA replicas.
-- Tăng Pod có thể tăng tổng DB connections; cần kiểm tra connection budget và pool.
-- Xem kubectl describe, logs --previous, CPU/memory history, JVM heap/off-heap, cgroup, HPA và node allocatable.
-- Heap gần bằng limit không chừa đủ headroom cho native memory; cần đo lại cấu hình và sửa ngân sách heap/limit.
+- Quota-based CPU limits throttle short bursts even when longer-term averages stay below the limit; correlate throttled time with latency.
+- Memory requests govern scheduling; they do not prevent OOM kills at the memory limit.
+- HPA CPU utilization uses the 100m request as its denominator, making 440m usage equal ~440% utilization in this example.
+- Pods stay Pending due to insufficient scheduler-allocatable capacity, which HPA replica increases cannot solve on their own.
+- More Pods multiply total DB connections; check connection budgets and pool sizing.
+- Inspect `kubectl describe`, `logs --previous`, CPU/memory history, JVM heap/off-heap, cgroup metrics, HPA status, and node allocatable capacity.
+- Heap near the limit leaves insufficient headroom for native memory; re-measure settings and adjust the heap/limit budget.
 
-Không có một chỉnh sửa duy nhất chữa mọi triệu chứng. Phải cân nhắc định cỡ Pod, số replica, DB connection, concurrency, CPU quota và nguyên nhân tăng memory.
+No single edit fixes every symptom. Address Pod sizing, replica count, DB connections, concurrency, CPU quota, and memory growth drivers together.
 
-## 28. Lỗi thiết kế thường gặp
+## 28. Common Design Mistakes
 
-**“Request thấp giúp tiết kiệm CPU.”** Request thấp chủ yếu làm scheduler có thể xếp thêm Pod và thay đổi trọng số chia sẻ; nó không tự giảm lượng CPU mà code cần.
+**"Low requests save CPU."** Low requests mainly let the scheduler pack more Pods and lower share weights; they do not reduce the CPU cycles your code actually needs.
 
-**“Limit cao đồng nghĩa scheduler đã dành sẵn chừng ấy tài nguyên.”** Scheduler chủ yếu dựa vào requests khi xếp Pod, nên limit rất cao không tự tạo năng lực node tương ứng.
+**"A high limit means the scheduler reserves that capacity."** The scheduler evaluates requests when placing Pods; high limits do not create corresponding node capacity.
 
-**“Memory request bằng 512Mi thì Pod không thể dùng hơn 512Mi.”** Nếu limit cao hơn và node có tài nguyên, container có thể dùng vượt request.
+**"A 512Mi memory request prevents the Pod from using more than 512Mi."** If the limit is higher and the node has capacity, the container can exceed its request.
 
-**“CPU chạm limit sẽ OOMKilled.”** CPU và memory có cơ chế thực thi khác nhau; CPU thường bị throttle, memory có thể dẫn đến OOM kill.
+**"Hitting the CPU limit causes `OOMKilled`."** CPU and memory use different enforcement mechanisms; CPU hits trigger throttling, while memory exhaustion triggers OOM kills.
 
-**“Đặt -Xmx bằng memory limit là tối ưu.”** JVM còn native memory, thread stacks, metaspace và nhiều chi phí khác.
+**"Setting `-Xmx` equal to the memory limit is optimal."** The JVM still needs native memory, thread stacks, metaspace, and runtime overhead.
 
-**“Pod Running nghĩa là hệ thống đủ tài nguyên.”** Pod vẫn có thể bị CPU throttle, tăng latency, thiếu pool hoặc sắp OOM.
+**"Pod Running means the system has enough resources."** A Running Pod can still suffer CPU throttling, high latency, pool exhaustion, or imminent OOM.
 
-**“HPA dùng CPU limit làm mẫu số.”** CPU utilization target của HPA thường so với CPU request.
+**"HPA uses the CPU limit as its denominator."** HPA CPU utilization targets normally divide by the CPU request.
 
-**“Chỉ cần thêm replica là tăng throughput vô hạn.”** Database, network, broker, lock và quota có thể trở thành bottleneck; workload đôi khi không scale tuyến tính.
+**"Adding replicas scales throughput infinitely."** Databases, networks, brokers, locks, and quotas become bottlenecks; workloads rarely scale linearly forever.
 
-**“QoS Guaranteed có nghĩa Pod không bao giờ bị kill.”** Guaranteed cải thiện một số khía cạnh phân loại/eviction; không vô hiệu memory limit hay lỗi ứng dụng.
+**"Guaranteed QoS means a Pod can never be killed."** Guaranteed improves certain eviction priorities, but does not disable memory limits or protect against app bugs.
 
-**“Đồ thị CPU trung bình thấp nghĩa là không có vấn đề.”** Burst/throttling, latency p99 và block trên các tài nguyên khác có thể bị che trong trung bình.
+**"Low average CPU charts mean there is no problem."** Bursts, throttling, p99 latency, and contention on other resources are hidden in averages.
 
-**“OOMKilled thì tăng RAM ngay.”** Cần phân biệt memory leak, off-heap, cấu hình JVM, payload lớn và node pressure; tăng limit không bảo đảm giải quyết nguyên nhân.
+**"On `OOMKilled`, immediately double RAM."** Distinguish memory leaks, off-heap growth, JVM tuning, oversized payloads, and node pressure; raising limits does not fix root causes.
 
-**“Tăng resources sẽ không ảnh hưởng phần còn lại.”** Thay requests tác động scheduling, chi phí và HPA; thay limits tác động CPU throttling và khả năng dùng peak memory.
+**"Changing resources has no side effects elsewhere."** Changing requests alters scheduling, cost, and HPA math; changing limits impacts CPU throttling and peak memory headroom.
 
-## 29. Quy trình áp dụng cho một microservice mới
+## 29. Adoption Workflow for a New Microservice
 
-Trước khi vận hành một service container hóa, làm theo thứ tự:
+Before operating a containerized service, follow this sequence:
 
-1. **Xác định workload:** HTTP, gRPC, batch hay event consumer; throughput và latency SLO là gì?
-2. **Đo baseline:** khởi động, idle, tải bình thường, peak và stress; thu CPU, memory, GC, thread/connection và số lỗi.
-3. **Đặt request ban đầu có căn cứ:** đảm bảo scheduler tính tài nguyên phù hợp với tải ổn định cần đạt.
-4. **Đặt limit theo chính sách:** memory có headroom; CPU limit không làm vi phạm latency SLO trong kiểm thử.
-5. **Kiểm tra JVM:** heap + native + direct + thread stacks nằm trong ngân sách container.
-6. **Xem Pod đầy đủ:** sidecars, init containers, overhead, ephemeral storage và lifecycle.
-7. **Cấu hình probes:** startup/readiness/liveness phù hợp hành vi Java và ngưỡng tải.
-8. **Xác định autoscaling:** HPA targets, metrics, số replica, node capacity và downstream budget.
-9. **Kiểm thử tình huống lỗi:** throttling, OOM, thiếu node, broker lag, GC, rollout surge và một node mất.
-10. **Bật giám sát:** saturation, error rate, p95/p99, OOM/restarts, HPA, Pending, eviction, memory/CPU trends.
-11. **Rollout có kiểm soát:** xác nhận cấu hình hiệu lực và không làm service khác mất tài nguyên.
-12. **Rà soát định kỳ:** dữ liệu mới, thay đổi phiên bản JVM, traffic, payload và chi phí đòi hỏi sizing lại.
+1. **Characterize the workload:** HTTP, gRPC, batch, or event consumer; what are throughput and latency SLOs?
+2. **Measure a baseline:** Startup, idle, normal load, peak, and stress; collect CPU, memory, GC, threads/connections, and error rates.
+3. **Set evidence-based initial requests:** Ensure the scheduler reserves capacity aligned with sustainable target load.
+4. **Set policy-compliant limits:** Provide memory headroom; verify CPU limits do not break latency SLOs under load tests.
+5. **Verify JVM sizing:** Ensure heap + native + direct + thread stacks fit inside the container budget.
+6. **Review the full Pod:** Sidecars, init containers, Pod overhead, ephemeral storage, and lifecycle hooks.
+7. **Configure probes:** Tune startup/readiness/liveness to match Java behavior and load thresholds.
+8. **Configure autoscaling:** Align HPA targets, metrics, replica bounds, node capacity, and downstream budgets.
+9. **Test failure modes:** Throttling, OOM, node scarcity, broker lag, GC storms, rollout surge, and single-node loss.
+10. **Enable observability:** Monitor saturation, error rates, p95/p99, OOM/restarts, HPA decisions, Pending Pods, evictions, and CPU/memory trends.
+11. **Roll out safely:** Verify effective runtime configuration and ensure neighboring services are not starved.
+12. **Review periodically:** New features, JVM upgrades, traffic shifts, payload growth, and cost require re-sizing.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- Tại sao CPU request 500m không giống CPU limit 500m?
-- Khi memory limit là 1Gi, vì sao Java heap tối đa 1Gi có thể dẫn đến OOMKilled?
-- Một Pod Pending vì Insufficient memory có thể xảy ra dù node memory usage hiện tại thấp không?
-- Tại sao HPA có thể scale khác đi sau khi chỉ thay CPU request?
-- Phân biệt container OOMKilled với kubelet eviction vì node memory pressure.
-- Khi service có 200 thread, CPU limit 500m và DB pool 20, đâu là các điểm có thể gây p99 latency tăng?
-- Vì sao rolling deployment cần ngân sách tài nguyên lớn hơn steady-state trong một số chính sách rollout?
+- Why is a 500m CPU request not the same as a 500m CPU limit?
+- With a 1Gi memory limit, why can a 1Gi max Java heap trigger `OOMKilled`?
+- Can a Pod stay Pending for `Insufficient memory` even when current node memory usage is low?
+- Why can HPA scale differently after changing only the CPU request?
+- Distinguish container `OOMKilled` from kubelet eviction due to node memory pressure.
+- If a service has 200 threads, a 500m CPU limit, and a DB pool of 20, where can p99 latency bottlenecks occur?
+- Why do rolling deployments require larger temporary resource budgets than steady state under certain rollout strategies?
 
 ---
 
-**Điểm cốt lõi:** Trong Kubernetes, **requests quyết định cách workload được tính khi phân bổ tài nguyên và chia sẻ dưới cạnh tranh; limits tạo ranh giới thực thi**. CPU có thể bị throttling khi hết quota, còn memory vượt giới hạn có thể khiến process bị OOM kill. Đối với microservice Java, hãy định cỡ dựa trên **toàn bộ memory footprint**, tải thực, độ trễ, concurrency và autoscaling. Cấu hình đúng được chứng minh bằng khả năng đáp ứng SLO khi tải thay đổi, chứ không chỉ bằng việc Pod chuyển sang trạng thái Running.
+**Key Takeaway:** In Kubernetes, **requests govern how workloads are accounted for during scheduling and shared under contention; limits enforce runtime boundaries**. CPU is throttled when quota runs out, while exceeding memory limits can trigger an OOM kill. For Java microservices, size based on **total memory footprint**, measured load, latency, concurrency, and autoscaling behavior. Proper sizing is proven by meeting SLOs under changing load—not merely by seeing Pods enter the `Running` state.

@@ -1,43 +1,43 @@
-# Maven dependency scope runtime: thư viện chỉ cần khi chạy và cách dựng runtime classpath
+# Maven `runtime` dependency scope: libraries needed only at runtime and building the runtime classpath
 
-## 1. Tình huống: biên dịch thành công nhưng chạy chương trình lại thiếu thư viện
+## 1. Scenario: compilation succeeds, yet running the program lacks a library
 
-Một ứng dụng Java có thể **biên dịch hoàn toàn bình thường** với `mvn compile`, các unit test cũng vượt qua `mvn test`, nhưng khi chạy file JAR bằng lệnh `java` trên một máy khác lại gặp:
+A Java application can **compile completely normally** with `mvn compile` and pass unit tests with `mvn test`, yet when running the JAR with `java` on another machine it encounters:
 
 ~~~text
 java.sql.SQLException: No suitable driver found for jdbc:h2:mem:scope_demo
 ~~~
 
-Hoặc, trong một ứng dụng khác:
+Or, in another application:
 
 ~~~text
 java.lang.NoClassDefFoundError: some/library/Implementation
 ~~~
 
-Hai lỗi này có nhiều nguyên nhân; một nguyên nhân phổ biến là **runtime classpath không có thư viện cần thiết**. Maven đã tải dependency khi build nhưng lệnh chạy Java bên ngoài Maven không tự động lấy mọi JAR trong `~/.m2/repository`. Cũng có thể một thư viện được khai báo sai `scope` nên bị loại khỏi classpath ở giai đoạn cần dùng.
+These two errors have multiple causes; a common cause is that **the runtime classpath lacks the required library**. Maven downloaded the dependency during the build, but running Java outside Maven does not automatically pick up every JAR in `~/.m2/repository`. It is also possible a library was declared with the wrong `scope`, causing it to be omitted from the classpath at the stage where it is needed.
 
-Trong Maven, dependency có `<scope>runtime</scope>` là thư viện **không cần đưa vào compile classpath của mã sản phẩm**, nhưng **phải có khi ứng dụng chạy** và **cũng xuất hiện trong test classpath**. Cách dùng điển hình: JDBC driver, logging backend/implementation được phát hiện động hoặc provider được tải qua `ServiceLoader`.
+In Maven, a dependency with `<scope>runtime</scope>` is a library **not needed on the production code compile classpath**, yet **required when the application runs** and **also present on the test classpath**. Typical uses: JDBC drivers, dynamically discovered logging backends/implementations, or providers loaded via `ServiceLoader`.
 
-Bài học này giúp bạn:
+This lesson helps you:
 
-1. Hiểu compile, runtime và test classpath là những tập khác nhau.
-2. Chọn đúng giữa `compile`, `runtime`, `provided` và `test`, không dựa vào việc thư viện “chỉ được gọi trong `main`”.
-3. Hiểu runtime scope và dependency transitiveness, các ngoại lệ của `provided`/`test`.
-4. Tạo dự án **Maven 3.9.x + Java 17 + JDBC/H2 + JUnit 5**, dùng H2 đúng `runtime` mà mã chính không import lớp nào từ H2.
-5. Build, test, chạy với/không với runtime JAR; phân biệt lỗi ở Maven, lỗi classpath và lỗi JDBC.
-6. Dùng `dependency:tree` và `dependency:copy-dependencies` để kiểm tra và dựng một classpath khi triển khai.
-7. Biết ranh giới của JAR thông thường, fat JAR, Maven test runtime và runtime do container cung cấp.
+1. Understand that compile, runtime, and test classpaths are distinct sets.
+2. Choose accurately between `compile`, `runtime`, `provided`, and `test`, without relying on whether a library is "only called in `main`."
+3. Understand `runtime` scope, dependency transitivity, and the exceptions for `provided`/`test`.
+4. Build a **Maven 3.9.x + Java 17 + JDBC/H2 + JUnit 5** project, using H2 properly at `runtime` without main code importing any class from H2.
+5. Build, test, and run with and without runtime JARs; distinguish Maven errors, classpath errors, and JDBC errors.
+6. Use `dependency:tree` and `dependency:copy-dependencies` to inspect and assemble a classpath for deployment.
+7. Know the boundaries between plain JARs, fat JARs, Maven test runtime, and container-provided runtimes.
 
-Phiên bản cụ thể trong ví dụ đã được ghim để bài thực hành có thể tái hiện. Đối với sản phẩm thật, cần chọn phiên bản thư viện được bảo trì và kiểm tra chính sách bảo mật phù hợp; một phiên bản minh họa không phải cam kết tương thích cho mọi hệ thống lâu dài.
+Specific versions in the example are pinned so the exercise is reproducible. For production software, select maintained library versions and review appropriate security policies; an illustrative version is not a long-term compatibility guarantee for every system.
 
-## 2. Khái niệm scope: dependency đi vào classpath ở thời điểm nào?
+## 2. Scope concept: when does a dependency enter the classpath?
 
-### 2.1. Classpath là gì?
+### 2.1. What is a classpath?
 
-Classpath là tập **thư mục chứa class** và **file JAR** mà Java compiler hoặc JVM/class loader được phép tìm kiếm. Trong Maven, classpath có thể khác nhau giữa ba giai đoạn:
+A classpath is the set of **class directories** and **JAR files** that the Java compiler or JVM/class loader is permitted to search. In Maven, the classpath can differ across three stages:
 
 ~~~text
-Mã chính: src/main/java
+Main code: src/main/java
       |
       | Maven compile classpath
       v
@@ -47,40 +47,40 @@ javac -> target/classes
       |                  |
       v                  v
 Maven test classpath   Java runtime classpath
-(bao gồm test deps)    (chạy ứng dụng thực tế)
+(includes test deps)   (running the actual app)
       |                  |
       v                  v
 src/test/java       java -cp ... Main
       |                  |
       v                  v
-target/test-classes   thư viện runtime phải tồn tại
+target/test-classes   runtime libraries must exist
 ~~~
 
-Đối với một project Java thông thường:
+For a typical Java project:
 
-- **Compile classpath** dùng khi biên dịch `src/main/java`; thường gồm dependency scope `compile` và `provided`, nhưng **không gồm dependency thuần `runtime`**.
-- **Runtime classpath** dùng khi chạy ứng dụng; thường gồm class sản phẩm và dependency `compile` + `runtime`, nhưng không gồm `provided` và `test`.
-- **Test classpath** dùng cho biên dịch/chạy test; thường gồm mã sản phẩm, mã test, dependency `compile`, `runtime`, `provided` và `test`.
+- **Compile classpath** is used when compiling `src/main/java`; it normally includes `compile` and `provided` dependencies, **not pure `runtime` dependencies**.
+- **Runtime classpath** is used when running the application; it normally includes production classes and `compile` + `runtime` dependencies, excluding `provided` and `test`.
+- **Test classpath** is used for compiling/running tests; it normally includes production code, test code, and `compile`, `runtime`, `provided`, and `test` dependencies.
 
-Sơ đồ này nói về **dependency classpaths theo scope chuẩn**, không tuyên bố Maven luôn tự khởi động ứng dụng sau khi build. Plugin có thể tạo process/fork hoặc thiết lập classpath riêng; khi dùng plugin, phải kiểm tra mục đích và cấu hình của plugin đó.
+This diagram illustrates **dependency classpaths under standard scopes**, without claiming Maven always starts the application automatically after building. Plugins can spawn/fork processes or configure custom classpaths; when using a plugin, check its purpose and configuration.
 
-### 2.2. Bảng scope quan trọng
+### 2.2. Key scope table
 
-| Scope | Có ở compile classpath của mã chính? | Có ở runtime classpath? | Có ở test classpath? | Tình huống |
+| Scope | On main code's compile classpath? | On runtime classpath? | On test classpath? | Scenario |
 | --- | --- | --- | --- | --- |
-| `compile` | Có | Có | Có | API/lớp bên thứ ba mà mã sản phẩm trực tiếp import và dùng |
-| `runtime` | **Không** | **Có** | **Có** | JDBC driver, runtime provider/implementation |
-| `provided` | Có | **Không** | Có | API được servlet container hoặc môi trường chạy cấp |
-| `test` | Không | Không | Có | JUnit, Mockito, thư viện chỉ dùng trong test |
+| `compile` | Yes | Yes | Yes | Third-party APIs/classes directly imported and used by production code |
+| `runtime` | **No** | **Yes** | **Yes** | JDBC drivers, runtime providers/implementations |
+| `provided` | Yes | **No** | Yes | APIs supplied by a servlet container or execution environment |
+| `test` | No | No | Yes | JUnit, Mockito, test-only libraries |
 
-`compile` là scope mặc định khi một dependency **không khai báo `<scope>`**. Bảng nói về dependency trực tiếp và các classpath Maven tính sau khi giải quyết dependency; đối với dependency bắc cầu còn có bảng scope propagation ở phần sau.
+`compile` is the default scope when a dependency **omits `<scope>`**. The table refers to direct dependencies and the classpaths Maven computes after dependency resolution; for transitive dependencies, see the scope propagation table later.
 
-Hai scope khác cần biết nhưng **không phải cách chọn runtime driver thông thường**:
+Two other scopes to know that are **not normal ways to select a runtime driver**:
 
-- `system`: phụ thuộc JAR ở đường dẫn local `systemPath`, khó tái tạo và không được Maven tải từ repository; thường **không được khuyến nghị**. Với doanh nghiệp, đưa thư viện vào repository được quản lý thay vì phụ thuộc đường dẫn riêng của laptop.
-- `import`: chỉ có ý nghĩa với dependency loại `pom` bên trong `dependencyManagement` để nhập BOM; không phải một dependency classpath thực tế.
+- `system`: depends on a JAR at a local `systemPath`, hard to reproduce and not downloaded by Maven from repositories; generally **not recommended**. In enterprises, place libraries in a managed repository instead of depending on a laptop-specific path.
+- `import`: only meaningful for `pom`-type dependencies inside `dependencyManagement` to import a BOM; not an actual classpath dependency.
 
-### 2.3. Cách viết runtime trong pom.xml
+### 2.3. How to write runtime in pom.xml
 
 ~~~xml
 <dependencies>
@@ -93,20 +93,20 @@ Hai scope khác cần biết nhưng **không phải cách chọn runtime driver 
 </dependencies>
 ~~~
 
-Ở đây:
+Here:
 
-- `com.h2database` là Maven `groupId`.
-- `h2` là `artifactId`.
-- `2.3.232` là phiên bản thư viện cho bài thực hành.
-- `runtime` yêu cầu Maven đưa artifact này vào runtime/test classpaths, nhưng không đưa nó vào compile classpath của mã chính.
+- `com.h2database` is the Maven `groupId`.
+- `h2` is the `artifactId`.
+- `2.3.232` is the library version for the exercise.
+- `runtime` tells Maven to place this artifact on the runtime/test classpaths, while omitting it from main code's compile classpath.
 
-**Không nên suy luận rằng `runtime` nghĩa là Maven chỉ tải dependency sau khi chạy chương trình.** Maven có thể giải quyết/tải dependency từ repository trong các goal build hoặc test. `scope` quy định **tập classpath và phạm vi truyền dependency**, không phải lịch tải chính xác theo đồng hồ.
+**Do not infer that `runtime` means Maven only downloads the dependency after the program starts running.** Maven can resolve/download dependencies from repositories during build or test goals. `scope` governs **classpath membership and propagation range**, not an exact wall-clock download schedule.
 
-## 3. Vì sao có thư viện “chỉ cần khi chạy”?
+## 3. Why are some libraries "only needed at runtime"?
 
-Một thư viện chỉ phù hợp `runtime` khi mã ứng dụng có thể **biên dịch dựa trên API đã có**, còn một implementation cụ thể được chọn/tải khi chạy.
+A library is only suitable for `runtime` when application code can **compile against an existing API**, while a concrete implementation is selected/loaded when running.
 
-Ví dụ tiêu biểu là JDBC:
+A classic example is JDBC:
 
 ~~~text
 App.java
@@ -115,9 +115,9 @@ App.java
   | import java.sql.DriverManager
   | import java.sql.ResultSet
   v
-JDBC API từ JDK 17
+JDBC API from JDK 17
   |
-  | runtime: DriverManager tìm một JDBC driver
+  | runtime: DriverManager finds a JDBC driver
   v
 H2 JDBC driver JAR
   |
@@ -125,54 +125,54 @@ H2 JDBC driver JAR
 jdbc:h2:mem:scope_demo
 ~~~
 
-Mã Java nhập `java.sql.Connection` và `java.sql.DriverManager` từ **JDK**, không cần import `org.h2.Driver`. Khi JVM thực thi, JDBC driver từ H2 JAR đăng ký/được phát hiện qua cơ chế JDBC hiện đại và xử lý URL `jdbc:h2:...`.
+Java code imports `java.sql.Connection` and `java.sql.DriverManager` from the **JDK**, without importing `org.h2.Driver`. When the JVM runs, the JDBC driver from the H2 JAR registers/is discovered through the modern JDBC mechanism and handles URLs starting with `jdbc:h2:...`.
 
-Đó là ví dụ đúng của **API ở compile time – implementation ở runtime**:
+That is the textbook case of **API at compile time – implementation at runtime**:
 
-- API Java SQL: do JDK cung cấp, không cần dependency ngoài.
-- Implementation H2: do Maven dependency `runtime` cung cấp.
-- Test: cần driver thực để truy vấn nên runtime dependency cũng có mặt ở test classpath.
+- Java SQL API: supplied by the JDK, no external dependency needed.
+- H2 implementation: supplied by the `runtime` Maven dependency.
+- Tests: need a real driver to run queries, so the `runtime` dependency is also present on the test classpath.
 
-Một tình huống tương tự với logging: ứng dụng trực tiếp gọi **logging API** thì API nên ở `compile`; implementation/backend được lựa chọn khi chạy có thể ở `runtime` nếu không có import trực tiếp tới lớp implementation. Không phải mọi “logging library” đều thích hợp `runtime`: phải phân biệt phần API với backend.
+A similar situation occurs with logging: if the application directly calls a **logging API**, the API should be `compile`; the implementation/backend chosen at runtime can be `runtime` if there are no direct imports of implementation classes. Not every "logging library" belongs in `runtime`: distinguish the API part from the backend.
 
-## 4. Quy tắc quyết định scope: nhìn vào kiểu tham chiếu của mã nguồn
+## 4. Rule for choosing scope: inspect how source code references it
 
-Sử dụng ba câu hỏi:
+Use three questions:
 
-1. **Mã trong `src/main/java` có trực tiếp import hoặc dùng type của thư viện lúc biên dịch không?** Nếu có, nó thường cần `compile` hoặc `provided`; riêng `runtime` không đủ.
-2. **Ứng dụng lúc chạy có cần implementation/provider từ thư viện đó không?** Nếu có, nó thường cần `compile` hoặc `runtime` (trừ khi runtime/container cung cấp bên ngoài và bạn cố ý dùng `provided`).
-3. **Thư viện chỉ phục vụ lớp ở `src/test/java`?** Khi đó dùng `test`.
+1. **Does code in `src/main/java` directly import or use types from the library at compile time?** If yes, it normally needs `compile` or `provided`; `runtime` alone is not enough.
+2. **Does the running application need an implementation/provider from that library?** If yes, it normally needs `compile` or `runtime` (unless supplied externally by a runtime/container and you intentionally use `provided`).
+3. **Does the library serve only classes in `src/test/java`?** Then use `test`.
 
-Ví dụ:
+Examples:
 
-| Trường hợp | Scope thường phù hợp | Vì sao |
+| Case | Usually appropriate scope | Why |
 | --- | --- | --- |
-| Mã sản phẩm import `org.apache.commons.lang3.StringUtils` | `compile` | Compiler phải thấy `StringUtils`; runtime cũng cần |
-| Mã dùng `java.sql` của JDK, JDBC driver được phát hiện lúc chạy | `runtime` cho driver | Compiler không cần lớp cụ thể của driver |
-| Test dùng `org.junit.jupiter.api.Test` | `test` | Không cần JUnit trong ứng dụng phát hành |
-| WAR compile theo Servlet API nhưng container cấp Servlet API | `provided` | Compiler/test cần API, container sẽ cung cấp lúc chạy |
-| Plugin build riêng như Maven Compiler Plugin | `build/plugins`, không phải project runtime dependency | Plugin chạy trong quá trình Maven build |
-| Chỉ có một API bên thứ ba mà ứng dụng trực tiếp import | `compile` cho API | Không thể để API ở `runtime` rồi kỳ vọng `javac` tìm được |
+| Production code imports `org.apache.commons.lang3.StringUtils` | `compile` | Compiler must see `StringUtils`; runtime needs it too |
+| Code uses JDK `java.sql`, JDBC driver discovered at runtime | `runtime` for the driver | Compiler does not need driver-specific classes |
+| Tests use `org.junit.jupiter.api.Test` | `test` | JUnit is not needed in the released application |
+| WAR compiles against Servlet API supplied by container | `provided` | Compiler/tests need the API; container supplies it at runtime |
+| Build plugin such as Maven Compiler Plugin | `build/plugins`, not a project runtime dependency | Plugin executes during the Maven build |
+| Third-party API directly imported by the app | `compile` for the API | Cannot leave the API at `runtime` and expect `javac` to find it |
 
-Cần phân biệt `dependency` thuộc ứng dụng và `plugin dependency` thuộc plugin Maven. Khai báo một plugin ở `build/plugins` không tự đưa các JAR của plugin vào runtime classpath của ứng dụng.
+Distinguish an application `dependency` from a Maven plugin's `plugin dependency`. Declaring a plugin under `build/plugins` does not automatically place the plugin's JARs on the application runtime classpath.
 
-### Phản ví dụ: runtime nhưng lại import implementation
+### Counterexample: `runtime` scope while importing the implementation
 
-Nếu đã đặt H2 `runtime` mà viết trong `src/main/java`:
+If you mark H2 as `runtime` yet write in `src/main/java`:
 
 ~~~java
 import org.h2.Driver;
 ~~~
 
-và trực tiếp dùng type `Driver` trong mã, compiler thông thường không có lớp đó trong compile classpath. Lỗi như `package org.h2 does not exist` là điều có thể xảy ra.
+and directly use the `Driver` type in code, the regular compiler does not have that class on the compile classpath. An error like `package org.h2 does not exist` is expected.
 
-Cách sửa **không phải luôn đổi `runtime` thành `compile`**. Hãy xem việc import implementation có cần thiết không; với JDBC chuẩn, bạn chỉ cần Java SQL API. Nếu thực sự phải dùng API đặc thù của driver ngay trong mã sản phẩm, scope `compile` mới có cơ sở. Cần đưa quyết định vào thiết kế thay vì sửa scope chỉ để làm lỗi biến mất.
+The fix **is not always changing `runtime` to `compile`**. Ask whether importing the implementation is necessary; with standard JDBC, you only need the Java SQL API. Only if production code truly must use driver-specific APIs is `compile` scope justified. Make the choice an architectural decision rather than tweaking scope just to silence an error.
 
-## 5. Ví dụ độc lập: Maven + Java 17 + H2 runtime + JUnit test
+## 5. Standalone example: Maven + Java 17 + H2 runtime + JUnit test
 
-Ví dụ nhỏ sau cố ý dùng API JDBC từ JDK để có thể compile **không cần H2 trên compile classpath**, nhưng phải có driver ở runtime.
+The small example below intentionally uses the JDK's JDBC API so it can compile **without H2 on the compile classpath**, while requiring the driver at runtime.
 
-### 5.1. Cây dự án
+### 5.1. Project tree
 
 ~~~text
 runtime-scope-demo/
@@ -182,11 +182,11 @@ runtime-scope-demo/
     └── test/java/vn/example/runtime/JdbcDemoTest.java
 ~~~
 
-JDK: **17+**. Maven: **3.9.x**. H2: **2.3.232**. JUnit Jupiter: **5.11.4**. Để tải dependency/plugin lần đầu, Maven phải truy cập repository được cấu hình; khi hệ thống doanh nghiệp dùng mirror/proxy, dùng `settings.xml` hợp lệ do tổ chức cấp.
+JDK: **17+**. Maven: **3.9.x**. H2: **2.3.232**. JUnit Jupiter: **5.11.4**. To download dependencies/plugins the first time, Maven must reach configured repositories; in enterprise setups using mirrors/proxies, use a valid `settings.xml` provided by your organization.
 
-### 5.2. File pom.xml hoàn chỉnh
+### 5.2. Complete pom.xml file
 
-Tạo `runtime-scope-demo/pom.xml`:
+Create `runtime-scope-demo/pom.xml`:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -206,7 +206,7 @@ Tạo `runtime-scope-demo/pom.xml`:
     </properties>
 
     <dependencies>
-        <!-- H2 chỉ cần cho việc thực thi JDBC, không import org.h2 trong mã chính -->
+        <!-- H2 is only needed for JDBC execution, not imported as org.h2 in main code -->
         <dependency>
             <groupId>com.h2database</groupId>
             <artifactId>h2</artifactId>
@@ -214,7 +214,7 @@ Tạo `runtime-scope-demo/pom.xml`:
             <scope>runtime</scope>
         </dependency>
 
-        <!-- JUnit chỉ dùng khi biên dịch và chạy unit test -->
+        <!-- JUnit is only used when compiling and running unit tests -->
         <dependency>
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter</artifactId>
@@ -257,19 +257,19 @@ Tạo `runtime-scope-demo/pom.xml`:
 </project>
 ~~~
 
-Phân tích POM:
+POM breakdown:
 
-- `maven.compiler.release=17` chọn mức Java để Compiler Plugin biên dịch. Nó không tự cài JDK.
-- `com.h2database:h2` có `runtime`: không cần để compile `JdbcDemo.java`, nhưng có mặt khi Surefire chạy test và khi runtime classpath được lắp đúng.
-- `junit-jupiter` có `test`: test code và Surefire cần nó, nhưng JUnit không cần trong ứng dụng chạy sau khi đóng gói.
-- `maven-dependency-plugin` được ghim phiên bản và cấu hình goal `copy-dependencies` để copy dependency cần cho runtime vào `target/runtime-libs`. **Chỉ cấu hình plugin như thế không tự chạy goal tại package**; ta sẽ gọi nó rõ ràng sau bước build.
-- `<includeScope>runtime</includeScope>` trong **Dependency Plugin** là *scope threshold*: goal sẽ copy dependency thuộc **compile và runtime**; nó **không có nghĩa chỉ copy dependency mà POM viết đúng chữ `runtime`**. Trong ví dụ không có external compile dependency, nên chủ yếu copy H2.
+- `maven.compiler.release=17` selects the Java level for the Compiler Plugin. It does not install a JDK.
+- `com.h2database:h2` has `runtime`: not needed to compile `JdbcDemo.java`, yet present when Surefire runs tests and when the runtime classpath is assembled properly.
+- `junit-jupiter` has `test`: test code and Surefire need it, while JUnit is not needed when the packaged application runs.
+- `maven-dependency-plugin` is version-pinned and configured for the `copy-dependencies` goal to copy runtime-needed dependencies into `target/runtime-libs`. **Configuring the plugin like this alone does not execute the goal at `package`**; we will invoke it explicitly after the build step.
+- `<includeScope>runtime</includeScope>` in the **Dependency Plugin** is a *scope threshold*: the goal copies dependencies in **compile and runtime**; it **does not mean "copy only dependencies whose POM literally says `runtime`."** Since the example has no external compile dependencies, it primarily copies H2.
 
-Cấu hình này chỉ phục vụ thí nghiệm. Một ứng dụng production có thể dùng bộ đóng gói/deployment được tổ chức lựa chọn thay vì copy JAR vào thư mục thủ công.
+This configuration is for experimentation only. Production applications may use an organization-chosen packaging/deployment tool instead of copying JARs into a folder manually.
 
-### 5.3. Mã Java ứng dụng: chỉ import API JDK
+### 5.3. Application Java code: importing only JDK APIs
 
-Tạo `src/main/java/vn/example/runtime/JdbcDemo.java`:
+Create `src/main/java/vn/example/runtime/JdbcDemo.java`:
 
 ~~~java
 package vn.example.runtime;
@@ -310,21 +310,21 @@ public final class JdbcDemo {
 }
 ~~~
 
-Đây là một chương trình Java **độc lập về mã nguồn**: mọi `import` đều thuộc `java.sql` trong JDK, không có `import org.h2...`. Khi runtime cung cấp H2 JAR, JDBC driver xử lý URL `jdbc:h2:mem:scope_demo`.
+This is a **source-independent** Java program: every `import` comes from `java.sql` in the JDK, with no `import org.h2...`. When the runtime supplies the H2 JAR, the JDBC driver handles the URL `jdbc:h2:mem:scope_demo`.
 
-H2 `mem` tạo database trong bộ nhớ. Theo thiết lập mặc định của H2, khi kết nối cuối cùng đóng, database có thể bị hủy; do mỗi lần gọi `queryScore()` mở và đóng một kết nối, ví dụ có thể chạy lặp lại trong một tiến trình JVM mà không vướng lỗi bảng `scores` còn sót từ lần trước. Đây là ứng dụng ví dụ, không phải hướng dẫn thiết kế database production.
+H2 `mem` creates an in-memory database. Under H2's default behavior, when the last connection closes, the database can be dropped; since each call to `queryScore()` opens and closes one connection, the example can be run repeatedly in a single JVM process without running into a leftover `scores` table error. This is a sample application, not a guide to production database design.
 
-Nếu runtime có driver, stdout **chính xác** từ `main` là:
+When the runtime has the driver, the **exact** stdout from `main` is:
 
 ~~~text
 score=7
 ~~~
 
-Các dòng log của Maven không thuộc stdout của `JdbcDemo.main`.
+Maven log lines are not part of `JdbcDemo.main`'s stdout.
 
-### 5.4. Mã unit test
+### 5.4. Unit test code
 
-Tạo `src/test/java/vn/example/runtime/JdbcDemoTest.java`:
+Create `src/test/java/vn/example/runtime/JdbcDemoTest.java`:
 
 ~~~java
 package vn.example.runtime;
@@ -342,16 +342,16 @@ class JdbcDemoTest {
 }
 ~~~
 
-JUnit ở scope `test` được đưa vào test compile/test runtime; H2 ở scope `runtime` **cũng được đưa vào test runtime**. Vì vậy Surefire có thể chạy test trên cơ sở dữ liệu H2, dù Compiler Plugin khi biên dịch mã chính không cần H2.
+JUnit in `test` scope is put on test compile/test runtime; H2 in `runtime` scope **is also put on test runtime**. Therefore Surefire can run the test against the H2 database, even though the Compiler Plugin did not need H2 when compiling main code.
 
-### 5.5. Kiểm tra Java/Maven trước khi chạy
+### 5.5. Checking Java/Maven before running
 
 ~~~bash
 java -version
 mvn -version
 ~~~
 
-Cả hai nên xác nhận JDK 17+ được sử dụng phù hợp. Sau đó, từ thư mục chứa `pom.xml`:
+Both should confirm JDK 17+ is being used properly. Then, from the directory containing `pom.xml`:
 
 ~~~bash
 mvn clean compile
@@ -359,63 +359,63 @@ mvn test
 mvn package
 ~~~
 
-Quan sát:
+Observe:
 
-1. `mvn clean compile` biên dịch `JdbcDemo.java` vào `target/classes/vn/example/runtime/JdbcDemo.class`. Điều này chứng minh mã chính không cần H2 trên **compile classpath**.
-2. `mvn test` chạy `JdbcDemoTest` bằng Surefire; báo cáo dự kiến có **1 test PASS, 0 failures, 0 errors**. H2 có mặt ở test classpath.
-3. `mvn package` đi qua các phase cần thiết và tạo `target/runtime-scope-demo-1.0.0.jar` nếu test vẫn PASS.
+1. `mvn clean compile` compiles `JdbcDemo.java` into `target/classes/vn/example/runtime/JdbcDemo.class`. This proves main code does not need H2 on the **compile classpath**.
+2. `mvn test` runs `JdbcDemoTest` via Surefire; the report is expected to show **1 test PASS, 0 failures, 0 errors**. H2 is present on the test classpath.
+3. `mvn package` executes the required phases and produces `target/runtime-scope-demo-1.0.0.jar` if tests still PASS.
 
-Có thể gộp bước build sạch thành:
+You can combine the clean build into:
 
 ~~~bash
 mvn clean package
 ~~~
 
-Đây là cách tốt để tránh nhầm với kết quả JAR/test còn lại từ lần chạy cũ. Nó vẫn chạy các phase chuẩn trước `package`, gồm compile và test, nếu không bật tùy chọn skip.
+This is a good way to avoid confusion with leftover JARs/test results from an earlier run. It still runs the standard phases preceding `package`, including compile and test, unless skip options are enabled.
 
-## 6. Câu hỏi quan trọng: JAR vừa đóng gói có chứa H2 không?
+## 6. Key question: does the packaged JAR contain H2?
 
-Chạy:
+Run:
 
 ~~~bash
 jar tf target/runtime-scope-demo-1.0.0.jar
 ~~~
 
-Trong kết quả liệt kê, bạn sẽ thấy entry tương tự:
+In the entry listing, you will see entries such as:
 
 ~~~text
 vn/example/runtime/JdbcDemo.class
 ~~~
 
-**Không nên mong đợi mặc định có `h2-2.3.232.jar` nằm trong JAR của dự án.** Maven JAR Plugin chuẩn đóng gói class/resource từ output project; nó **không biến runtime dependency thành fat JAR** chỉ vì POM khai báo `runtime`.
+**Do not expect `h2-2.3.232.jar` to be inside the project's JAR by default.** The standard Maven JAR Plugin packages classes/resources from the project output; it **does not turn runtime dependencies into a fat JAR** merely because the POM declares `runtime`.
 
-Thử chạy chỉ với JAR ứng dụng:
+Try running with only the application JAR:
 
 ~~~bash
 java -cp target/runtime-scope-demo-1.0.0.jar vn.example.runtime.JdbcDemo
 ~~~
 
-Nếu không có H2 ở classpath và không có một JDBC driver nào khác xử lý URL `jdbc:h2:...`, bạn sẽ nhận lỗi thuộc dạng:
+Without H2 on the classpath and without another JDBC driver handling `jdbc:h2:...`, you will get an error of the form:
 
 ~~~text
 java.sql.SQLException: No suitable driver found for jdbc:h2:mem:scope_demo
 ~~~
 
-Lỗi này thường có stack trace phía dưới và mã thoát khác 0. **Đây là thí nghiệm thất bại có chủ đích**, không phải một command được khuyến nghị để chạy ứng dụng production.
+This error usually comes with a stack trace below it and a non-zero exit code. **This is an intentional failure experiment**, not a recommended command for running a production app.
 
-Điều quan trọng: `mvn package` thành công **không** chứng minh lệnh `java -cp app.jar ...` đơn độc sẽ có đủ dependency. Test có runtime H2 vì Maven/Surefire đã tạo test classpath; lệnh `java` tự chạy là một tiến trình mới, không dùng lại classpath test của Maven.
+Crucially: `mvn package` succeeding **does not** prove a standalone `java -cp app.jar ...` command will have all dependencies. Tests had H2 at runtime because Maven/Surefire built the test classpath; a separate `java` invocation starts a new process and does not reuse Maven's test classpath.
 
-## 7. Dựng runtime classpath chính xác rồi chạy ứng dụng
+## 7. Building the right runtime classpath and running the application
 
-### 7.1. Copy dependency cần cho runtime
+### 7.1. Copy dependencies needed for runtime
 
-Sau khi đã build:
+After building:
 
 ~~~bash
 mvn dependency:copy-dependencies
 ~~~
 
-Vì POM cấu hình `maven-dependency-plugin`:
+Because the POM configures `maven-dependency-plugin`:
 
 ~~~xml
 <configuration>
@@ -424,135 +424,135 @@ Vì POM cấu hình `maven-dependency-plugin`:
 </configuration>
 ~~~
 
-plugin sẽ copy những dependency thuộc **runtime classpath** vào `target/runtime-libs`. Với dự án mẫu, file quan trọng nhất là:
+the plugin copies dependencies belonging to the **runtime classpath** into `target/runtime-libs`. For the sample project, the key file is:
 
 ~~~text
 target/runtime-libs/h2-2.3.232.jar
 ~~~
 
-JUnit có `test` nên **không được đưa vào thư mục runtime-libs** qua lựa chọn `includeScope=runtime`. Nếu trong một dự án khác có dependency `compile`, các dependency ấy **cũng được copy**. Đừng hiểu sai câu “include runtime” thành “loại compile”.
+JUnit has `test` scope so it **is not placed in `runtime-libs`** by `includeScope=runtime`. In another project with `compile` dependencies, those dependencies **are also copied**. Do not misread "include runtime" as "exclude compile."
 
 ### 7.2. Linux/macOS
 
-Chạy trên terminal trong thư mục dự án:
+Run in the terminal inside the project directory:
 
 ~~~bash
 java -cp "target/classes:target/runtime-libs/*" vn.example.runtime.JdbcDemo
 ~~~
 
-Hoặc chạy từ JAR:
+Or run from the JAR:
 
 ~~~bash
 java -cp "target/runtime-scope-demo-1.0.0.jar:target/runtime-libs/*" vn.example.runtime.JdbcDemo
 ~~~
 
-Dấu `:` phân tách các phần classpath trên Unix. Dấu `*` ở cuối `runtime-libs/*` là **wildcard classpath của Java launcher** để nạp các JAR ngay trong thư mục; đặt toàn bộ classpath trong dấu nháy để shell không tự mở rộng wildcard theo cách ngoài dự định.
+The `:` separates classpath elements on Unix. The `*` at the end of `runtime-libs/*` is a **Java launcher classpath wildcard** to load JARs directly in that directory; wrap the entire classpath in quotes so the shell does not expand the wildcard prematurely.
 
 ### 7.3. Windows PowerShell/CMD
 
-Chạy từ thư mục dự án:
+Run from the project directory:
 
 ~~~bat
 java -cp "target\classes;target\runtime-libs\*" vn.example.runtime.JdbcDemo
 ~~~
 
-Hoặc:
+Or:
 
 ~~~bat
 java -cp "target\runtime-scope-demo-1.0.0.jar;target\runtime-libs\*" vn.example.runtime.JdbcDemo
 ~~~
 
-Trên Windows, dấu `;` phân cách các thành phần classpath. Dấu `\*` được Java launcher hiểu là wildcard JAR trong thư mục. Dùng đường dẫn kiểu Windows khi thao tác trong CMD/PowerShell.
+On Windows, `;` separates classpath components. `\*` is understood by the Java launcher as a JAR wildcard inside the folder. Use Windows-style paths when working in CMD/PowerShell.
 
-Với cả hai hệ điều hành, stdout **đúng** từ ứng dụng:
+On both operating systems, the **correct** stdout from the application is:
 
 ~~~text
 score=7
 ~~~
 
-Bạn đã chứng minh:
+You have proven:
 
-- Mã **compile** được mà không cần import H2.
-- Maven **test** được do H2 nằm trong test classpath.
-- Chương trình **runtime** thành công khi classpath có H2 JAR.
-- Nếu bỏ H2 khỏi runtime classpath, chương trình có thể không tìm thấy JDBC driver.
+- Code **compiles** without importing H2.
+- Maven **tests** work because H2 is on the test classpath.
+- The program **runs** successfully when the classpath includes the H2 JAR.
+- Removing H2 from the runtime classpath causes the program to fail to find a JDBC driver.
 
-### 7.4. Không nhầm local Maven repository với Java classpath
+### 7.4. Do not confuse the local Maven repository with the Java classpath
 
-Maven thường cache H2 tại một đường dẫn tương tự:
+Maven normally caches H2 at a path similar to:
 
 ~~~text
 ~/.m2/repository/com/h2database/h2/2.3.232/h2-2.3.232.jar
 ~~~
 
-Nhưng `java -cp target/classes ...` **không tự quét** toàn bộ `~/.m2/repository`. Bạn có thể trỏ thủ công đến đường dẫn JAR trong repository để thử, nhưng cách triển khai đó phụ thuộc thư mục máy người dùng và khó vận chuyển; thư mục `target/runtime-libs` giúp minh họa cách tập hợp JAR rõ ràng hơn.
+However, `java -cp target/classes ...` **does not automatically scan** all of `~/.m2/repository`. You can point manually to the JAR path in the repository to test, but that deployment style depends on a user-specific machine directory and is not portable; `target/runtime-libs` illustrates a cleaner way to gather JARs.
 
-Trong hệ thống thật, hãy dùng cơ chế phân phối dependency chuẩn của ứng dụng/CI (distribution package, container image, application server, framework launcher hoặc fat JAR được xây dựng đúng cách) thay vì kỳ vọng máy đích có cùng Maven cache.
+In real systems, use your application/CI's standard dependency distribution mechanism (distribution package, container image, application server, framework launcher, or properly built fat JAR) instead of expecting target machines to share the same Maven cache.
 
-## 8. Runtime scope có đi vào test classpath không?
+## 8. Does `runtime` scope enter the test classpath?
 
-**Có.** Đó là một điểm quan trọng và đôi khi gây hiểu nhầm.
+**Yes.** That is an important point and sometimes misunderstood.
 
-Với bài thực hành:
+For this exercise:
 
 ~~~text
 Compile classpath:
-  JDK APIs + classpath compile/provided (không cần H2)
+  JDK APIs + compile/provided classpaths (no H2 needed)
 
 Test classpath:
   target/classes + target/test-classes
   + H2 runtime
   + JUnit Jupiter test
-  + dependency bắc cầu phù hợp
+  + relevant transitive dependencies
 
 Application runtime classpath:
-  target/classes hoặc app JAR
+  target/classes or app JAR
   + H2 runtime
-  + mọi dependency compile/runtime cần thiết
-  (không cần JUnit test)
+  + all required compile/runtime dependencies
+  (no JUnit test needed)
 ~~~
 
-Khi Surefire thực thi `JdbcDemoTest`, driver H2 có mặt trong test classpath. Do đó test có thể PASS. Tuy nhiên một lần chạy Java bên ngoài Maven thiếu H2 vẫn FAIL.
+When Surefire executes `JdbcDemoTest`, the H2 driver is present on the test classpath. Thus the test can PASS. Yet a Java execution outside Maven lacking H2 still FAILS.
 
-### 8.1. Tại sao test PASS không bảo đảm deployment đúng?
+### 8.1. Why passing tests do not guarantee a valid deployment
 
-Một unit/integration test chỉ chứng minh chương trình hoạt động với **classpath mà test runner cung cấp**. Production launcher có thể không có cùng classpath, đặc biệt khi:
+A unit/integration test only proves the program works with **the classpath provided by the test runner**. A production launcher may lack that same classpath, especially when:
 
-- Copy mỗi JAR ứng dụng mà không copy các dependency JAR.
-- Container image thiếu thư mục lib.
-- Start script dùng sai dấu `:`/`;`.
-- Build pipeline copy nhầm chỉ compile scope hoặc chỉ JUnit.
-- Application server/container cung cấp một số API nhưng không cung cấp implementation thực tế.
+- Copying only the application JAR without copying dependency JARs.
+- A container image omits the `lib` directory.
+- A start script uses the wrong `:`/`;` separator.
+- A build pipeline mistakenly copies only `compile` scope or copies JUnit too.
+- An application server/container provides some APIs while lacking the actual implementation.
 
-Vì vậy nên có **smoke test chạy artifact theo đúng cách deployment**. Trong ví dụ, lệnh `java -cp "app.jar:runtime-libs/*" ...` là smoke test tối thiểu. Một dự án lớn cần kiểm thử sâu hơn về cấu hình/mạng/dữ liệu và health check.
+Therefore, include a **smoke test running the artifact in the exact deployment style**. In this example, `java -cp "app.jar:runtime-libs/*" ...` is a minimal smoke test. Larger projects need deeper checks on configuration/networking/data and health checks.
 
-### 8.2. Điều gì xảy ra nếu đổi H2 sang test scope?
+### 8.2. What happens if you change H2 to `test` scope?
 
-Nếu đổi POM thành:
+If you change the POM to:
 
 ~~~xml
 <scope>test</scope>
 ~~~
 
-thì Surefire test vẫn có thể chạy vì H2 nằm ở test classpath, **nhưng runtime classpath của sản phẩm không còn H2**. Khi gọi `dependency:copy-dependencies` với `includeScope=runtime`, H2 sẽ bị loại. Nếu mã chính vẫn cần H2 lúc ứng dụng chạy, cấu hình này **sai mục đích**.
+Surefire tests can still run because H2 is on the test classpath, **yet the product's runtime classpath no longer has H2**. When calling `dependency:copy-dependencies` with `includeScope=runtime`, H2 is excluded. If main code still needs H2 when the application runs, this configuration is **wrong for the intended purpose**.
 
-Đây là nguyên nhân thường gặp khi developer nhận thấy “H2 chỉ để chạy test trên laptop” rồi để `test`, nhưng chương trình chính thực tế cũng dùng H2. Nếu ứng dụng chỉ dùng H2 trong test và production dùng driver khác, thì dùng H2 scope `test` **lại có thể đúng**; hãy dựa vào kiến trúc thực sự.
+This is a frequent mistake when a developer notices "H2 is only used to run tests on my laptop" and sets `test`, even though the main program also uses H2. If the application only uses H2 in tests and production uses another driver, then setting H2 to `test` scope **can be right**; base the choice on the actual architecture.
 
-## 9. Hiểu dependency bắc cầu: runtime có thể lan truyền
+## 9. Understanding transitive dependencies: `runtime` can propagate
 
-Maven có cơ chế **transitive dependencies**: dự án A phụ thuộc B, còn B phụ thuộc C, thì C có thể xuất hiện trong dependency graph của A theo **quy tắc scope kết hợp**.
+Maven has **transitive dependencies**: if project A depends on B, and B depends on C, C can appear in A's dependency graph according to **scope combination rules**.
 
-Giả sử project A khai báo:
+Suppose project A declares:
 
 ~~~text
 A --(compile)--> B --(runtime)--> C
 ~~~
 
-Theo bảng scope propagation của Maven, C đi vào dependency graph của A với **scope runtime**. Nghĩa là mã A thường không có C ở compile classpath, nhưng khi chạy A thì C có thể cần.
+According to Maven's scope propagation table, C enters A's dependency graph with **scope `runtime`**. That means A's code normally does not have C on its compile classpath, yet when running A, C may be needed.
 
-Một số trường hợp:
+Several cases:
 
-| Scope từ A đến B | Scope của C do B khai báo | Scope kết quả của C ở A |
+| Scope from A to B | Scope of C declared by B | Resulting scope of C in A |
 | --- | --- | --- |
 | `compile` | `compile` | `compile` |
 | `compile` | `runtime` | `runtime` |
@@ -560,246 +560,246 @@ Một số trường hợp:
 | `runtime` | `runtime` | `runtime` |
 | `test` | `compile` | `test` |
 | `test` | `runtime` | `test` |
-| `compile` | `provided` | Thường bị loại khỏi graph bắc cầu này |
-| `compile` | `test` | Bị loại |
+| `compile` | `provided` | Normally omitted from this transitive graph |
+| `compile` | `test` | Omitted |
 
-Quy tắc bắc cầu giải thích vì sao runtime classpath có thể chứa JAR mà bạn **không thấy khai trực tiếp** trong POM. Không được xóa “JAR lạ” khỏi bản đóng gói chỉ vì ứng dụng không import nó: nó có thể là implementation/binary cần bởi một dependency khác.
+Transitivity rules explain why a runtime classpath can contain JARs you **did not explicitly declare** in the POM. Do not delete an "unfamiliar JAR" from the package merely because the application does not import it: it may be an implementation/binary required by another dependency.
 
-### 9.1. Dùng dependency:tree thay vì đoán
+### 9.1. Use `dependency:tree` instead of guessing
 
 ~~~bash
 mvn dependency:tree
 ~~~
 
-Trong ví dụ bạn sẽ thấy node:
+In the example you will see the node:
 
 ~~~text
 com.h2database:h2:jar:2.3.232:runtime
 ~~~
 
-và JUnit ở scope `test` cùng những thư viện test liên quan. Thứ tự/thông tin của cây có thể khác nhau theo phiên bản plugin, nhưng mỗi node có tọa độ và scope. Có thể lọc theo artifact:
+along with JUnit at `test` scope and related test libraries. Tree ordering/formatting can vary by plugin version, while each node displays coordinates and scope. You can filter by artifact:
 
 ~~~bash
 mvn dependency:tree -Dincludes=com.h2database:h2
 ~~~
 
-Lọc giúp thấy nguồn dependency, nhưng khi debug xung đột version bạn nên xem **toàn bộ cây** và dependency management thực tế.
+Filtering helps locate a dependency's origin, though when debugging version conflicts you should inspect the **entire tree** and effective dependency management.
 
-### 9.2. Khi nên khai báo trực tiếp một dependency
+### 9.2. When to declare a dependency directly
 
-Nếu `src/main/java` trực tiếp import API của C nhưng C chỉ đến qua dependency bắc cầu của B, thiết kế đang phụ thuộc vào cấu trúc dependency của B. Một lần nâng version B có thể bỏ C và làm A không còn compile. Maven khuyến nghị khai báo trực tiếp dependency mà mã nguồn sử dụng trực tiếp.
+If `src/main/java` directly imports C's API while C arrives only via a transitive dependency of B, your design depends on B's dependency layout. A version upgrade of B might drop C and stop A from compiling. Maven recommends declaring directly any dependencies that source code uses directly.
 
-Với một runtime provider như JDBC driver, nếu ứng dụng chịu trách nhiệm lựa chọn H2 ở runtime thì việc khai báo **H2 trực tiếp với `runtime`** cũng là một cách minh bạch hóa quyết định vận hành, dù không import lớp `org.h2`.
+With a runtime provider such as a JDBC driver, if the application is responsible for selecting H2 at runtime, declaring **H2 directly with `runtime`** is also a transparent way to record the operational decision, even without importing `org.h2` classes.
 
-### 9.3. Optional và exclusions
+### 9.3. Optional and exclusions
 
-Dependency có `<optional>true</optional>` là **optional đối với project phụ thuộc phía sau**, không phải cờ nói rằng thư viện không cần trong runtime của chính project khai báo. Khi một downstream không nhận provider tùy chọn, nếu cần nó thật sự, downstream phải khai báo trực tiếp.
+A dependency with `<optional>true</optional>` is **optional for downstream dependent projects**, not a flag saying the library is unneeded at runtime by the declaring project itself. When a downstream project does not receive an optional provider, if it truly needs it, the downstream project must declare it directly.
 
-`<exclusions>` cắt một đường dependency bắc cầu; dùng sai có thể làm runtime thiếu implementation và phát sinh `NoClassDefFoundError`. Không nên thêm exclusions chỉ để “làm dependency tree gọn hơn” mà không chạy lại test/runtime smoke test.
+`<exclusions>` cuts a transitive dependency edge; misuse can leave runtime missing an implementation and cause `NoClassDefFoundError`. Do not add exclusions just to "make the dependency tree cleaner" without re-running tests and runtime smoke tests.
 
-## 10. Runtime scope với provided scope khác nhau thế nào?
+## 10. How does `runtime` scope differ from `provided` scope?
 
-Hai scope này thường bị nhầm vì đều nói đến thời điểm chạy, nhưng ý nghĩa là **ngược nhau** ở việc ai cung cấp thư viện.
+These two scopes are often confused because both refer to runtime, yet their meanings are **opposite** regarding who supplies the library.
 
 ### `runtime`
 
-“Ứng dụng cần thư viện khi chạy; **bộ phân phối runtime của ứng dụng phải có nó**.”
+"The application needs the library when running; **the application's runtime distribution must include it**."
 
-Ví dụ ứng dụng Java thuần dùng H2 JDBC driver: người đóng gói/triển khai phải đưa H2 vào runtime classpath, trừ khi platform đã có cách cung cấp đã được kiểm soát riêng.
+For example, a plain Java app using the H2 JDBC driver: the packager/deployer must place H2 on the runtime classpath, unless a platform already provides it in a controlled manner.
 
 ### `provided`
 
-“Mã cần một API lúc compile và test, nhưng **môi trường triển khai sẽ tự cung cấp** nó lúc chạy.”
+"The code needs an API at compile and test time, while **the deployment environment will supply it** at runtime."
 
-Ví dụ mã web application dùng Servlet API khi đóng gói WAR cho một servlet container tương thích. Container cung cấp API/implementation khi chạy; bundle thêm một bản Servlet API khác vào gói triển khai có thể gây xung đột.
+For example, web application code using the Servlet API when packaging a WAR for a compatible servlet container. The container provides the API/implementation when running; bundling another Servlet API copy in the deployment archive can cause conflicts.
 
-| So sánh | `runtime` | `provided` |
+| Comparison | `runtime` | `provided` |
 | --- | --- | --- |
-| Dùng khi biên dịch mã chính? | Không | Có |
-| Thuộc Maven application runtime classpath? | Có | Không |
-| Có mặt khi Maven chạy test? | Có | Có |
-| Ai chịu trách nhiệm cung cấp khi triển khai? | Bản runtime/distribution của ứng dụng | Container/JDK/platform bên ngoài theo hợp đồng |
-| Ví dụ | H2 driver của app độc lập | Servlet API do container cung cấp |
+| Used when compiling main code? | No | Yes |
+| On Maven's application runtime classpath? | Yes | No |
+| Present when Maven runs tests? | Yes | Yes |
+| Who is responsible for supplying it on deployment? | The application's runtime/distribution | External container/JDK/platform by contract |
+| Example | H2 driver for a standalone app | Container-supplied Servlet API |
 
-**Không đặt JDBC driver thành provided chỉ vì “database chạy ở server khác”.** JDBC driver là thư viện Java chạy **trong tiến trình ứng dụng**, trong khi database server là dịch vụ tách biệt. Chỉ dùng provided cho driver nếu môi trường chạy thực sự cấp JAR driver cho process và cơ chế đó đã được xác nhận rõ.
+**Do not set a JDBC driver to `provided` just because "the database runs on another server."** A JDBC driver is a Java library running **inside the application process**, whereas the database server is a separate service. Only use `provided` for a driver if the execution environment actually provides the driver JAR to the process and that classloader contract has been verified.
 
-## 11. Dependency:copy-dependencies là công cụ học classpath, không phải fat-JAR builder
+## 11. `dependency:copy-dependencies` is a classpath learning tool, not a fat-JAR builder
 
-Plugin `maven-dependency-plugin` có goal `copy-dependencies` cho phép copy dependency từ local repository về một thư mục.
+The `maven-dependency-plugin` has a `copy-dependencies` goal that copies dependencies from the local repository into a directory.
 
-Trong POM mẫu đã dùng:
+In the sample POM we used:
 
 ~~~xml
 <includeScope>runtime</includeScope>
 <outputDirectory>${project.build.directory}/runtime-libs</outputDirectory>
 ~~~
 
-Theo tài liệu chính thức, `includeScope` là **ngưỡng lọc classpath**:
+Per official documentation, `includeScope` is a **classpath filter threshold**:
 
-| includeScope của copy-dependencies | Các dependency thường được chọn |
+| `includeScope` of `copy-dependencies` | Dependencies typically selected |
 | --- | --- |
-| `runtime` | `compile` và `runtime` |
-| `compile` | `compile`, `provided` và `system` |
-| `test` | Tất cả các scope thích hợp với test, theo logic lọc của goal |
+| `runtime` | `compile` and `runtime` |
+| `compile` | `compile`, `provided`, and `system` |
+| `test` | All scopes eligible for tests, per goal filter logic |
 | `provided` | `provided` |
 | `system` | `system` |
 
-Mẫu này đặc biệt hữu ích để chứng minh tại sao chỉ copy compile scope có thể làm thiếu JDBC driver H2. Để thử, có thể chạy riêng:
+This pattern is especially useful for proving why copying only `compile` scope can omit the H2 JDBC driver. To try it, you can run separately:
 
 ~~~bash
 mvn dependency:copy-dependencies -DincludeScope=compile -DoutputDirectory=target/compile-libs
 ~~~
 
-Nếu plugin nhận các user properties như trong tài liệu, lệnh trên chọn compile threshold; H2 được khai `runtime` nên không vào `target/compile-libs`. Hãy dùng một thư mục output **khác** để không lẫn với `target/runtime-libs` từ lần chạy trước.
+If the plugin honors the documented user properties, this command selects the compile threshold; H2 is declared `runtime`, so it does not enter `target/compile-libs`. Use a **different** output directory so it does not mix with `target/runtime-libs` from the previous run.
 
-**Lưu ý thực tế:** copy các JAR vào một thư mục phẳng có thể gặp xung đột tên file giữa dependency khác tọa độ nhưng trùng tên JAR. Đối với distribution quy mô lớn, nên dùng quy tắc đóng gói và kiểm thử artifact được thiết kế chuyên biệt.
+**Practical note:** copying JARs into a flat directory can encounter filename collisions between dependencies with different coordinates but identical JAR filenames. For large-scale distributions, use purpose-built packaging and artifact testing rules.
 
-### 11.1. Maven build classpath khác Java launcher classpath
+### 11.1. Maven build classpath differs from Java launcher classpath
 
-- `mvn test`: Maven/Surefire chuẩn bị test classpath chứa H2 và JUnit.
-- `mvn package`: Maven đóng JAR ứng dụng theo `packaging=jar`; không tự tạo executable fat JAR.
-- `java -cp ...`: chính bạn quyết định JAR/thư mục nào nằm trong classpath của ứng dụng.
-- `java -jar app.jar`: cần manifest `Main-Class` hợp lệ; và dù có manifest, external dependency vẫn phải được giải quyết qua cách đóng gói/manifest/launcher tương ứng.
+- `mvn test`: Maven/Surefire prepares a test classpath containing H2 and JUnit.
+- `mvn package`: Maven builds the application JAR per `packaging=jar`; it does not automatically build an executable fat JAR.
+- `java -cp ...`: you decide which JARs/directories are on the application's classpath.
+- `java -jar app.jar`: requires a valid `Main-Class` in the manifest; and even with a manifest, external dependencies still must be resolved via appropriate packaging/manifest/launcher setup.
 
-Đừng gọi một JAR đơn giản là “self-contained” chỉ vì `mvn package` thành công. Hãy thử start nó bằng chính cách sẽ dùng ở môi trường triển khai.
+Do not call a plain JAR "self-contained" merely because `mvn package` succeeded. Try starting it using the exact method intended for the deployment environment.
 
-### 11.2. Fat JAR và service provider
+### 11.2. Fat JARs and service providers
 
-Một số ứng dụng dùng Maven Shade Plugin hoặc framework packaging để gộp dependency thành JAR thực thi. Đây là **một lựa chọn khác** với thư mục `runtime-libs`. Khi gộp thư viện sử dụng `META-INF/services` (như JDBC providers), phải lưu ý việc **merge service descriptors** bằng cấu hình đóng gói phù hợp; nếu không, service loader có thể không tìm thấy implementation dù class đã nằm trong JAR.
+Some applications use the Maven Shade Plugin or framework packaging to combine dependencies into an executable JAR. This is **an alternative** to a `runtime-libs` directory. When merging libraries that use `META-INF/services` (such as JDBC providers), make sure to **merge service descriptors** via suitable packaging configuration; otherwise, the service loader may fail to discover the implementation even though the classes are inside the JAR.
 
-Không đưa đoạn cấu hình Shade tùy ý vào POM bài này chỉ để có một JAR duy nhất. Người học cần hiểu mô hình classpath trước, sau đó mới quyết định hình thức phân phối.
+Do not insert arbitrary Shade configuration into this lesson's POM just to get a single JAR. Learners need to understand the classpath model first before deciding on a distribution format.
 
-## 12. Checklist từng giai đoạn và đầu ra dự kiến
+## 12. Stage-by-stage checklist and expected outputs
 
-Với toàn bộ mẫu không thay đổi:
+With the entire sample unchanged:
 
-| Thao tác | Kết quả quan sát đúng |
+| Action | Expected observation |
 | --- | --- |
-| `mvn clean compile` | Có `target/classes/.../JdbcDemo.class`; compiler không cần import H2 |
-| `mvn test` | `JdbcDemoTest` chạy qua Surefire và PASS; H2 có ở test runtime |
-| `mvn package` | Có `target/runtime-scope-demo-1.0.0.jar` |
-| `jar tf ...` | Có `JdbcDemo.class`, **không phải** bản H2 JAR lồng vào |
-| `java -cp "target/classes" ...` | Có thể báo “No suitable driver” vì H2 vắng mặt |
-| `mvn dependency:copy-dependencies` | Có `target/runtime-libs/h2-2.3.232.jar` |
-| `java -cp "target/classes:target/runtime-libs/*" ...` trên Unix | In `score=7` |
-| `java -cp "target\\classes;target\\runtime-libs\\*" ...` trên Windows | In `score=7` |
-| `mvn dependency:tree` | H2 là `runtime`, JUnit là `test` |
+| `mvn clean compile` | Produces `target/classes/.../JdbcDemo.class`; compiler needs no H2 import |
+| `mvn test` | `JdbcDemoTest` runs via Surefire and PASSES; H2 is present at test runtime |
+| `mvn package` | Produces `target/runtime-scope-demo-1.0.0.jar` |
+| `jar tf ...` | Contains `JdbcDemo.class`, **not** a nested H2 JAR |
+| `java -cp "target/classes" ...` | Can report "No suitable driver" because H2 is absent |
+| `mvn dependency:copy-dependencies` | Contains `target/runtime-libs/h2-2.3.232.jar` |
+| `java -cp "target/classes:target/runtime-libs/*" ...` on Unix | Prints `score=7` |
+| `java -cp "target\\classes;target\\runtime-libs\\*" ...` on Windows | Prints `score=7` |
+| `mvn dependency:tree` | H2 is `runtime`, JUnit is `test` |
 
-Hãy bắt đầu với `clean` để giảm khả năng đầu ra cũ làm sai kết luận. Nếu từng thực hành đổi scope, xóa JAR thử nghiệm hoặc chạy một command với option khác, cần khôi phục đúng POM trước khi đối chiếu bảng này.
+Start with `clean` to minimize stale output causing misleading conclusions. If you practiced changing scopes, deleting test JARs, or running commands with other options, restore the original POM before comparing against this table.
 
-## 13. Những lỗi thường gặp và cách giải quyết
+## 13. Common errors and how to resolve them
 
-| Lỗi hoặc triệu chứng | Nguyên nhân hay gặp | Cách kiểm tra có cơ sở |
+| Error or symptom | Common cause | Evidence-based check |
 | --- | --- | --- |
-| `No suitable driver found for jdbc:h2:...` | H2 JAR không có trong runtime classpath, URL sai hoặc driver không được nạp | Kiểm tra JAR H2, classpath, JDBC URL; chạy với `runtime-libs/*` |
-| `ClassNotFoundException: org.h2.Driver` | Cố tải lớp H2 nhưng JAR vắng mặt | Thêm đúng runtime JAR; kiểm tra class loader |
-| `NoClassDefFoundError` tại production | Thiếu dependency runtime hoặc bản đóng gói/copy không đủ | `dependency:tree`, archive contents, launcher/container classpath |
-| `package org.h2 does not exist` lúc compile | Mã nguồn import H2 trong khi dependency chỉ có `runtime` | Dùng API JDBC chuẩn hoặc chuyển scope nếu thật sự cần API H2 lúc compile |
-| Test PASS nhưng chạy JAR FAIL | Test có runtime dependency, Java launcher chưa có | Smoke test với đúng classpath deployment |
-| H2 có trong `~/.m2` nhưng `java -cp app.jar` vẫn lỗi | Maven cache không tự là runtime classpath | Dùng `-cp` có H2 hoặc distribution đã đóng gói |
-| `mvn package` thành công nhưng `java -jar ...` lỗi “no main manifest attribute” | JAR chưa có `Main-Class` | Dùng `java -cp ... FullyQualifiedMain` hoặc cấu hình manifest có chủ đích |
-| H2 chỉ có ở test, không có runtime-libs | POM khai H2 `test` hoặc copy filtering khác runtime | Kiểm tra scope, goal `copy-dependencies` và output |
-| JUnit xuất hiện trong production lib folder | Copy không lọc test scope | Dùng `includeScope=runtime`, kiểm tra nội dung distribution |
-| Hai phiên bản của một thư viện khác nhau ở test và runtime | Dependency mediation/management, exclusion, scope khác | Đọc `dependency:tree`, effective POM và quy tắc version |
-| Plugin không tải được artifact | Repository/mirror/proxy hoặc tọa độ sai | Phân biệt lỗi resolution với lỗi Java runtime |
-| `release version 17 not supported` | Maven đang chạy bằng JDK quá cũ | `mvn -version`, `JAVA_HOME`, thiết lập compiler release |
-| Test bị bỏ mà log vẫn BUILD SUCCESS | Có `-DskipTests`/`-Dmaven.test.skip` hoặc discovery sai | Đọc Surefire reports và số test thực chạy |
-| Dùng `java -cp` trên Windows nhưng tách bằng `:` | Sai ký tự phân cách classpath | Windows dùng `;`, Linux/macOS dùng `:` |
-| Build có JAR cũ sau `mvn compile` | `compile` không tự tạo JAR, file từ lần package trước | Dùng `mvn clean compile` để xác minh đầu ra sạch |
+| `No suitable driver found for jdbc:h2:...` | H2 JAR missing from runtime classpath, wrong URL, or driver not loaded | Check H2 JAR, classpath, JDBC URL; run with `runtime-libs/*` |
+| `ClassNotFoundException: org.h2.Driver` | Attempting to load H2 class explicitly while JAR is absent | Add proper runtime JAR; check class loader |
+| `NoClassDefFoundError` in production | Missing runtime dependency or incomplete packaging/copy | `dependency:tree`, archive contents, launcher/container classpath |
+| `package org.h2 does not exist` at compile time | Source imports H2 while dependency is only `runtime` | Use standard JDBC API or change scope if H2 API is genuinely needed at compile time |
+| Tests PASS yet running the JAR FAILS | Tests have runtime dependencies while Java launcher lacks them | Smoke test with the exact deployment classpath |
+| H2 is in `~/.m2`, yet `java -cp app.jar` still fails | Maven cache is not automatically a runtime classpath | Use `-cp` with H2 or a packaged distribution |
+| `mvn package` succeeds yet `java -jar ...` says "no main manifest attribute" | JAR lacks `Main-Class` | Use `java -cp ... FullyQualifiedMain` or intentionally configure manifest |
+| H2 only appears in tests, not in `runtime-libs` | POM declares H2 `test`, or copy filter excludes runtime | Check scope, `copy-dependencies` goal, and output |
+| JUnit appears in production `lib` folder | Copy did not filter out `test` scope | Use `includeScope=runtime`, inspect distribution contents |
+| Two versions of a library differ between test and runtime | Dependency mediation/management, exclusions, differing scopes | Read `dependency:tree`, effective POM, and version rules |
+| Plugin fails to download artifact | Repository/mirror/proxy issue or wrong coordinates | Distinguish resolution error from Java runtime error |
+| `release version 17 not supported` | Maven is running on an older JDK | `mvn -version`, `JAVA_HOME`, compiler release setting |
+| Tests skipped while log still shows BUILD SUCCESS | `-DskipTests`/`-Dmaven.test.skip` active or wrong discovery | Check Surefire reports and actual test count |
+| Using `java -cp` on Windows separated by `:` | Wrong classpath separator character | Windows uses `;`, Linux/macOS uses `:` |
+| Build still has an old JAR after `mvn compile` | `compile` does not rebuild the JAR; file is left over from an earlier package | Run `mvn clean compile` to verify clean output |
 
-### 13.1. Quy trình gỡ lỗi trong 5 bước
+### 13.1. 5-step debugging workflow
 
-1. **Tìm class hoặc service đang thiếu.** Với JDBC, đọc thông báo `No suitable driver` và kiểm tra URL `jdbc:h2:...`. Với class khác, ghi lại tên class đầy đủ từ stack trace.
-2. **Kiểm tra dependency graph** bằng `mvn dependency:tree`: thư viện có tồn tại không, phiên bản nào, scope gì, đến trực tiếp hay bắc cầu?
-3. **Xác định phase lỗi**: compile, test, package hay chỉ lỗi khi `java` chạy sau build? Scope đưa JAR vào từng classpath khác nhau.
-4. **Kiểm tra classpath tại chính điểm lỗi.** Đừng kết luận từ việc file có trong Maven cache. Xem script khởi động, `-cp`, container/distribution và những JAR thực tế đi cùng sản phẩm.
-5. **Chạy lại smoke test** đúng cách triển khai; nếu dùng một bản package mới, loại đầu ra cũ để không kiểm tra nhầm JAR.
+1. **Identify the missing class or service.** For JDBC, read the `No suitable driver` message and verify the `jdbc:h2:...` URL. For other classes, record the full class name from the stack trace.
+2. **Inspect the dependency graph** with `mvn dependency:tree`: does the library exist, what version, what scope, direct or transitive?
+3. **Determine the failing phase**: compile, test, package, or only when `java` runs post-build? Scope puts JARs on different classpaths.
+4. **Inspect the classpath at the exact point of failure.** Do not conclude anything merely because a file exists in the Maven cache. Check startup scripts, `-cp`, container/distribution, and the actual JARs shipped with the product.
+5. **Re-run the smoke test** in the real deployment manner; when testing a newly packaged build, clear old outputs so you do not test a stale JAR.
 
-Không nên sửa mọi dependency thành `compile` để né lỗi runtime. Việc này làm compile classpath phình ra, khiến mã chính có thể phụ thuộc implementation không cần thiết, và không giải quyết được sai sót trong bước phân phối runtime libraries.
+Do not change every dependency to `compile` to dodge runtime errors. That bloats the compile classpath, lets main code depend on unnecessary implementations, and still does not fix errors in distributing runtime libraries.
 
-## 14. Sự khác nhau giữa Maven Dependency và runtime của framework/container
+## 14. Differences between Maven Dependencies and framework/container runtimes
 
-Trong ứng dụng không dùng framework, `java -cp` là cách dễ thấy nhất để hiểu runtime classpath. Nhưng nhiều hệ thống thực tế có thêm lớp đóng gói:
+In apps without a framework, `java -cp` is the clearest way to understand the runtime classpath. However, many real systems add packaging layers:
 
-- **Spring Boot executable JAR**: plugin đóng gói có thể sắp xếp dependencies thành cấu trúc bên trong ứng dụng và dùng launcher riêng; không thể kiểm tra như một JAR Maven đơn giản.
-- **Servlet container/WAR**: một số API `provided` do container cấp, còn thư viện ứng dụng cần ở runtime có thể được gói dưới `WEB-INF/lib` tùy cách WAR plugin/packager xử lý.
-- **Application server/module system**: server có thể cấp thư viện theo classloader riêng; cần phân biệt scope Maven với tập JAR thực sự có trên server.
-- **Docker/OCI image**: file JAR, thư mục `lib`, entrypoint và working directory đều ảnh hưởng classpath lúc chạy.
-- **Gradle hoặc công cụ khác**: tên cấu hình runtime khác nhau; không chuyển máy móc `scope=runtime` của Maven sang cấu hình của công cụ khác.
+- **Spring Boot executable JAR**: the packaging plugin arranges dependencies into an internal structure and uses a custom launcher; it cannot be inspected like a plain Maven JAR.
+- **Servlet container/WAR**: some `provided` APIs are supplied by the container, while libraries the app needs at runtime are packaged under `WEB-INF/lib` according to the WAR plugin/packager.
+- **Application server/module system**: servers may expose libraries via specific classloaders; distinguish Maven scope from the JARs actually available on the server.
+- **Docker/OCI image**: JAR files, `lib` directories, entrypoints, and working directories all affect the runtime classpath.
+- **Gradle or other tools**: runtime configuration names differ; do not mechanically translate Maven's `scope=runtime` into another tool's configuration without verifying semantics.
 
-Trong mọi trường hợp, quy tắc chung vẫn là: **runtime implementation phải được cung cấp cho tiến trình sử dụng nó**, nhưng cách cung cấp có thể là external JARs, fat JAR, framework launcher hoặc container tùy kiến trúc.
+In every case, the general rule remains: **runtime implementations must be supplied to the running process**, though the delivery mechanism may be external JARs, a fat JAR, a framework launcher, or a container depending on the architecture.
 
-### 14.1. Runtime driver và database server không giống nhau
+### 14.1. Runtime driver and database server are not the same
 
-H2 trong ví dụ chạy **in-memory cùng tiến trình Java**. Với PostgreSQL/MySQL thực, driver JDBC vẫn là thư viện trong tiến trình ứng dụng, còn database server là dịch vụ bên ngoài trên mạng.
+H2 in the example runs **in-memory inside the Java process**. With real PostgreSQL/MySQL, the JDBC driver is still a library inside the application process, while the database server is an external network service.
 
-Đừng nói “database nằm trên server nên driver phải là provided”. Cần hỏi **JDBC driver JAR nằm ở đâu khi tiến trình Java chạy**. Nếu deployment thực sự cấp driver qua app server và hợp đồng classloader, đó mới là một lý do cân nhắc `provided`; còn app standalone thông thường vẫn cần driver trong runtime distribution.
+Do not say "the database sits on a server so the driver must be `provided`." Ask **where the JDBC driver JAR lives when the Java process runs**. If deployment genuinely provides the driver through an app server under a classloader contract, that is a reason to consider `provided`; a typical standalone app still needs the driver in its runtime distribution.
 
-### 14.2. Không đưa credentials vào POM
+### 14.2. Do not put credentials in the POM
 
-Phần hướng dẫn dùng JDBC URL in-memory không cần tài khoản. Với cơ sở dữ liệu thật, username/password, endpoint hoặc secret nên lấy từ cấu hình runtime/secret manager theo chính sách công ty. Đừng hardcode mật khẩu vào `pom.xml`, Java source hay resource được filtering vào JAR để “chạy nhanh”.
+The guide uses an in-memory JDBC URL requiring no credentials. For real databases, usernames/passwords, endpoints, or secrets should come from runtime configuration/secret managers per company policy. Do not hardcode passwords in `pom.xml`, Java source, or filtered resources inside the JAR "just to run fast."
 
-Scope chỉ giải quyết **thư viện nào có trong classpath**, không quyết định database connection string, xác thực, firewall hay migration.
+Scope only determines **which libraries are on the classpath**; it does not handle database connection strings, authentication, firewalls, or migrations.
 
-## 15. Bài tập thực hành: dự đoán rồi kiểm chứng
+## 15. Practice exercises: predict then verify
 
-### Bài tập A — Phân biệt compile và runtime
+### Exercise A — Distinguishing compile and runtime
 
-Giữ H2 ở `runtime`. Chạy `mvn clean compile`, kiểm tra `JdbcDemo.class`. Thử thêm một import `org.h2.Driver` vào mã chính và biên dịch lại để thấy sự khác biệt, sau đó **xóa import** để khôi phục thiết kế dùng API JDBC chuẩn.
+Keep H2 at `runtime`. Run `mvn clean compile` and inspect `JdbcDemo.class`. Try adding `import org.h2.Driver;` to main code and recompile to observe the difference, then **remove the import** to restore the standard JDBC API design.
 
-**Câu hỏi:** Nếu trình biên dịch không thấy `org.h2.Driver`, tại sao test JDBC vẫn có thể chạy? Trả lời bằng hai từ khóa **compile classpath** và **test classpath**.
+**Question:** If the compiler cannot see `org.h2.Driver`, why can the JDBC test still run? Answer using the two terms **compile classpath** and **test classpath**.
 
-### Bài tập B — Chứng minh thiếu driver
+### Exercise B — Demonstrating a missing driver
 
-Sau `mvn clean package`, thử:
+After `mvn clean package`, try:
 
 ~~~bash
 java -cp target/classes vn.example.runtime.JdbcDemo
 ~~~
 
-Ghi lại lỗi phù hợp khi không có H2. Sau đó gọi `mvn dependency:copy-dependencies` và chạy lại Java với runtime-libs như hướng dẫn trên hệ điều hành của bạn. Xác nhận stdout `score=7`.
+Note the error when H2 is missing. Then run `mvn dependency:copy-dependencies` and re-run Java with `runtime-libs` according to your OS instructions. Verify stdout is `score=7`.
 
-### Bài tập C — Chứng minh scope của test dependency
+### Exercise C — Demonstrating the scope of test dependencies
 
-Mở `target/runtime-libs` và kiểm tra H2 có mặt còn JUnit không. Thử đổi H2 sang `test`, build/test lại rồi chạy `copy-dependencies` trong **thư mục đích mới hoặc sau khi clean** để không thấy nhầm JAR cũ. Giải thích vì sao test có thể PASS nhưng runtime không có H2. Khôi phục `runtime` cuối bài.
+Open `target/runtime-libs` and verify H2 is present while JUnit is not. Try switching H2 to `test`, rebuild/retest, then run `copy-dependencies` into **a fresh target folder or after `clean`** so you do not mistake old JARs. Explain why tests can PASS yet runtime lacks H2. Restore `runtime` at the end.
 
-### Bài tập D — So sánh với provided
+### Exercise D — Comparing with `provided`
 
-Trình bày sự khác biệt nếu cùng dependency H2 được đặt `provided`. Với Maven thông thường, liệu `JdbcDemo.java` có compile được không? Test có được cấp driver không? Runtime distribution bằng `includeScope=runtime` có chứa H2 không? Khi ứng dụng chạy standalone mà không có driver, điều gì xảy ra?
+Explain what changes if the same H2 dependency is set to `provided`. Under standard Maven, will `JdbcDemo.java` compile? Will tests receive the driver? Will a runtime distribution built with `includeScope=runtime` contain H2? When the app runs standalone without the driver, what happens?
 
-### Bài tập E — Đọc dependency tree
+### Exercise E — Reading the dependency tree
 
-Chạy `mvn dependency:tree` và xác định H2 thuộc `runtime`, JUnit thuộc `test`. Với một dependency khác có API import trực tiếp từ source, giải thích vì sao nên dùng `compile` thay vì dựa vào một dependency bắc cầu tình cờ.
+Run `mvn dependency:tree` and confirm H2 is `runtime` and JUnit is `test`. For another dependency whose API is directly imported by source code, explain why `compile` should be used rather than relying on an accidental transitive dependency.
 
-### Bài tập F — Tính scope bắc cầu
+### Exercise F — Computing transitive scopes
 
-Vẽ đồ thị `A -(compile)-> B -(runtime)-> C`. Dự đoán scope của C ở A. Tiếp theo đổi `A -(runtime)-> B -(compile)-> C`, dự đoán scope của C ở A. Đối chiếu bảng scope propagation Maven: trong cả hai trường hợp này, C đi vào A dưới `runtime`.
+Draw the graph `A -(compile)-> B -(runtime)-> C`. Predict C's scope in A. Next flip it to `A -(runtime)-> B -(compile)-> C`, and predict C's scope in A. Cross-check Maven's scope propagation table: in both cases, C enters A under `runtime`.
 
-### Bài tập G — Lập checklist deployment
+### Exercise G — Drafting a deployment checklist
 
-Giả sử một pipeline copy `target/runtime-scope-demo-1.0.0.jar` vào Docker image nhưng không copy H2. Test của pipeline đã PASS. Hãy nêu chính xác những file cần có, command launcher cần dùng hoặc cách packaging khác để ứng dụng thực sự start được trong image.
+Suppose a pipeline copies `target/runtime-scope-demo-1.0.0.jar` into a Docker image without copying H2. The pipeline's tests PASSED. List the exact files needed, launcher command required, or alternative packaging method so the app can actually start inside the image.
 
-## 16. Checklist khi hoàn thành
+## 16. Completion checklist
 
-Bạn hiểu đúng chủ đề khi có thể nói:
+You understand this topic properly when you can state:
 
-- `runtime` loại thư viện khỏi **compile classpath của mã chính**, nhưng có trong **runtime và test classpaths**.
-- `compile` là mặc định cho API/lớp mã sản phẩm import trực tiếp; `test` dành cho test; `provided` dành cho API mà môi trường chạy cấp.
-- **Scope không tự tạo fat JAR**. Maven `package` thành công không đồng nghĩa `java -jar` hoặc `java -cp app.jar` đã có đủ runtime dependencies.
-- Một JDBC driver có thể nằm ở `runtime` vì mã chính chỉ import `java.sql` của JDK và driver được phát hiện khi chạy.
-- `includeScope=runtime` của Maven Dependency Plugin **gồm compile và runtime dependencies**, không phải chỉ các dependency viết `runtime`.
-- Maven cache `~/.m2/repository` không tự được đưa vào Java launcher classpath.
-- Test PASS không thay thế smoke test triển khai có runtime classpath thực.
-- `dependency:tree`, test report, nội dung JAR và lệnh `java -cp` là những nguồn bằng chứng bổ sung nhau.
-- Trước khi đổi scope, phải biết lỗi xảy ra **khi compile, khi Maven test hay khi JVM ứng dụng chạy**.
+- `runtime` excludes a library from **main code's compile classpath**, while including it on **runtime and test classpaths**.
+- `compile` is the default for APIs/classes directly imported by production code; `test` is for tests; `provided` is for APIs supplied by the execution environment.
+- **Scope does not automatically create a fat JAR**. A successful Maven `package` does not mean `java -jar` or `java -cp app.jar` has all runtime dependencies.
+- A JDBC driver can sit at `runtime` because main code only imports JDK `java.sql` and the driver is discovered when running.
+- `includeScope=runtime` in the Maven Dependency Plugin **includes both compile and runtime dependencies**, not only dependencies literally marked `runtime`.
+- The Maven cache `~/.m2/repository` is not automatically added to the Java launcher classpath.
+- Passing tests do not replace a deployment smoke test with a real runtime classpath.
+- `dependency:tree`, test reports, JAR contents, and `java -cp` are complementary sources of evidence.
+- Before changing scope, identify whether the error occurs **at compile time, during Maven tests, or when the application JVM runs**.
 
-Thông điệp cuối: **Chọn dependency scope dựa trên nhu cầu của từng classpath, rồi kiểm tra riêng cách đưa thư viện đến tiến trình lúc chạy.** Với thư viện chỉ cần khi chạy, `runtime` là mô hình phù hợp — miễn là runtime distribution thực sự cung cấp implementation đó.
+Final message: **Choose dependency scope based on the needs of each classpath, then separately verify how libraries are delivered to the process at runtime.** For libraries needed only when running, `runtime` is the right model — provided the runtime distribution actually supplies that implementation.
 
-## 17. Tài liệu tham khảo chính thức
+## 17. Official references
 
-- [Apache Maven — Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): định nghĩa `compile`, `runtime`, `provided`, `test` và bảng transitive scope.
-- [Apache Maven Dependency Plugin — copy-dependencies goal](https://maven.apache.org/plugins/maven-dependency-plugin/copy-dependencies-mojo.html): `includeScope`, `outputDirectory` và cách copy JAR.
-- [Apache Maven Dependency Plugin — Copying project dependencies](https://maven.apache.org/plugins/maven-dependency-plugin/examples/copying-project-dependencies.html): ví dụ copy trực tiếp/transitive dependencies.
-- [Apache Maven Dependency Plugin — dependency:tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html): xem dependency graph và phạm vi dependency.
-- [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): compile, test, package và plugin bindings.
-- [Maven Central — com.h2database:h2:2.3.232](https://central.sonatype.com/artifact/com.h2database/h2/2.3.232): artifact H2 được dùng trong bài thực hành.
+- [Apache Maven — Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): definitions of `compile`, `runtime`, `provided`, `test`, and the transitive scope table.
+- [Apache Maven Dependency Plugin — copy-dependencies goal](https://maven.apache.org/plugins/maven-dependency-plugin/copy-dependencies-mojo.html): `includeScope`, `outputDirectory`, and copying JARs.
+- [Apache Maven Dependency Plugin — Copying project dependencies](https://maven.apache.org/plugins/maven-dependency-plugin/examples/copying-project-dependencies.html): examples of copying direct/transitive dependencies.
+- [Apache Maven Dependency Plugin — dependency:tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html): viewing the dependency graph and dependency scopes.
+- [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): compile, test, package, and plugin bindings.
+- [Maven Central — com.h2database:h2:2.3.232](https://central.sonatype.com/artifact/com.h2database/h2/2.3.232): the H2 artifact used in the exercise.

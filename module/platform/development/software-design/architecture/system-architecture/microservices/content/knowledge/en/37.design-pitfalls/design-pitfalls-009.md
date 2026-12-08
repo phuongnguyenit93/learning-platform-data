@@ -1,412 +1,412 @@
-# Chọn nền tảng phức tạp khi chưa có năng lực vận hành
+# Choosing a Complex Platform Without Operational Capability
 
-> **Ngữ cảnh:** Software Design Architecture → System Architecture → Microservices → Sai lầm thiết kế. Tài liệu phân tích sai lầm lựa chọn một nền tảng có độ phức tạp vận hành cao trước khi tổ chức có đủ con người, kỹ năng, quy trình, ngân sách và mức độ trưởng thành để vận hành nó. Các ví dụ gồm Kubernetes, service mesh, Kafka, multi-region, event streaming, self-hosted observability, workflow orchestration và data platform. Trọng tâm là đánh giá vấn đề thực tế, năng lực vận hành, tổng chi phí sở hữu, rủi ro, lựa chọn đơn giản hơn và lộ trình áp dụng từng bước.
+> **Context:** Software Design Architecture → System Architecture → Microservices → Design Pitfalls. This document analyzes the mistake of selecting an operationally complex platform before the organization has the people, skills, processes, budget, and maturity to operate it. Examples include Kubernetes, service meshes, Kafka, multi-region setups, event streaming, self-hosted observability, workflow orchestration, and data platforms. The focus is on evaluating real problems, operational capability, total cost of ownership, risks, simpler alternatives, and an incremental adoption path.
 
-## 1. Bản chất của sai lầm
+## 1. Nature of the Pitfall
 
-Một tổ chức có thể chọn Kubernetes, service mesh, Kafka, event sourcing, multi-region hoặc một nền tảng dữ liệu phân tán vì các công nghệ đó xuất hiện trong kiến trúc của những công ty lớn. Nhưng việc một nền tảng giải quyết được vấn đề ở tổ chức khác không chứng minh rằng nó phù hợp với quy mô, tải, kỹ năng và mục tiêu hiện tại của mình.
+An organization may pick Kubernetes, a service mesh, Kafka, event sourcing, multi-region deployment, or a distributed data platform because those technologies appear in big-tech architectures. Yet the fact that a platform solved problems at another organization does not prove it fits your current scale, load, skills, and goals.
 
-Sai lầm xảy ra khi **độ phức tạp của nền tảng vượt quá năng lực thực tế để thiết kế, triển khai, bảo mật, giám sát, nâng cấp, khắc phục sự cố và chịu trách nhiệm cho nó**.
+The mistake occurs when **platform complexity exceeds actual capacity to design, deploy, secure, monitor, upgrade, troubleshoot, and stay accountable for it**.
 
-Những biểu hiện thường gặp:
+Common manifestations:
 
-- Đưa Kubernetes vào khi nhóm chưa có người hiểu scheduling, networking, storage, resource requests/limits, security context và cluster upgrades.
-- Triển khai service mesh trước khi có nhu cầu rõ về mTLS, traffic policy, service identity hoặc telemetry ở tầng mạng.
-- Dùng Kafka cho mọi luồng bất đồng bộ dù queue managed đơn giản đã đáp ứng delivery, retry và throughput.
-- Tự vận hành Prometheus, Grafana, Loki, Tempo, Elasticsearch hoặc một observability stack lớn khi không có đội chịu trách nhiệm backup, scaling, retention và upgrades.
-- Thiết kế multi-region active-active dù nghiệp vụ chưa có yêu cầu RTO/RPO tương ứng và dữ liệu chưa có cơ chế giải quyết conflict.
-- Chọn workflow engine phân tán trong khi quy trình chỉ gồm vài bước đồng bộ, không cần durable orchestration.
-- Dùng nhiều database, cache, broker và control plane khác nhau chỉ vì mỗi công nghệ có một tính năng hấp dẫn.
-- Xây platform nội bộ lớn trước khi có đủ workload và người dùng để biện minh cho chi phí.
+- Adopting Kubernetes when nobody on the team understands scheduling, networking, storage, resource requests/limits, security contexts, and cluster upgrades.
+- Deploying a service mesh before clear needs exist for mTLS, traffic policies, service identity, or network-tier telemetry.
+- Using Kafka for every async flow even when a simple managed queue already satisfies delivery, retry, and throughput needs.
+- Self-hosting Prometheus, Grafana, Loki, Tempo, Elasticsearch, or a large observability stack without a team owning backups, scaling, retention, and upgrades.
+- Designing active-active multi-region without corresponding business RTO/RPO requirements or conflict-resolution mechanisms for data.
+- Adopting a distributed workflow engine when the process consists of a few synchronous steps needing no durable orchestration.
+- Running multiple databases, caches, brokers, and control planes simply because each tool has an appealing feature.
+- Building a large internal platform before enough workloads and users exist to justify the cost.
 
-Hệ quả không chỉ là hóa đơn hạ tầng cao. Nhóm phải dành thời gian cho nền tảng thay vì sản phẩm; sự cố cần nhiều chuyên gia hơn; release chậm; cấu hình trở nên khó hiểu; một thay đổi nhỏ có thể chạm nhiều lớp; tổ chức phụ thuộc vào vài cá nhân hiểu hệ thống.
+The consequence is not merely a higher infrastructure bill. Teams spend time on the platform instead of the product; incidents require more specialists; releases slow down; configurations grow opaque; small changes touch many layers; the organization becomes dependent on a handful of individuals who understand the system.
 
-**Một nền tảng tốt là nền tảng giải quyết được vấn đề với tổng chi phí và rủi ro phù hợp, đồng thời tổ chức có thể vận hành nó một cách bền vững.**
+**A good platform solves the actual problem at appropriate total cost and risk while remaining sustainably operable by the organization.**
 
-## 2. Phân biệt độ hiện đại và mức phù hợp
+## 2. Distinguishing Modernity from Suitability
 
-Công nghệ mới hoặc mạnh hơn không tự động tạo ra kiến trúc tốt hơn.
+Newer or more powerful technology does not automatically produce a better architecture.
 
-| Tiêu chí | Câu hỏi cần trả lời |
+| Criterion | Question to answer |
 | --- | --- |
-| Business fit | Nền tảng giải quyết yêu cầu nghiệp vụ cụ thể nào? |
-| Technical fit | Nó đáp ứng throughput, latency, availability, consistency và security nào? |
-| Operational fit | Ai triển khai, theo dõi, nâng cấp và xử lý sự cố? |
-| Organizational fit | Các nhóm có quyền, kỹ năng và thời gian cần thiết không? |
-| Economic fit | Tổng chi phí sở hữu có tương xứng với giá trị không? |
-| Evolutionary fit | Có thể áp dụng từng phần, rollback và thay thế khi giả định thay đổi không? |
+| Business fit | Which concrete business requirement does the platform solve? |
+| Technical fit | Which throughput, latency, availability, consistency, and security needs does it meet? |
+| Operational fit | Who deploys, monitors, upgrades, and troubleshoots it? |
+| Organizational fit | Do teams have the required authority, skills, and time? |
+| Economic fit | Is total cost of ownership proportionate to value delivered? |
+| Evolutionary fit | Can it be adopted incrementally, rolled back, and replaced if assumptions change? |
 
-Một hệ thống nhỏ có thể vận hành rất tốt với managed application platform, một relational database, một queue và một pipeline CI/CD đơn giản. Một hệ thống lớn có thể cần Kubernetes, service mesh và streaming platform. Cả hai đều có thể là lựa chọn đúng trong bối cảnh riêng.
+A small system can run very well on a managed application platform, one relational database, one queue, and a simple CI/CD pipeline. A large system may legitimately need Kubernetes, a service mesh, and a streaming platform. Both can be right in their own contexts.
 
-Không đánh giá kiến trúc bằng số lượng công nghệ, số diagram hoặc độ phức tạp của deployment. Hãy đánh giá bằng kết quả: hệ thống có đáp ứng nhu cầu, phục hồi được, bảo mật được, thay đổi được và có thể được duy trì với nguồn lực hiện có hay không.
+Never judge architecture by technology count, diagram complexity, or deployment sophistication. Judge by outcomes: does the system meet requirements, recover, stay secure, evolve, and stay maintainable with current resources?
 
-## 3. Nền tảng tạo ra một nghĩa vụ vận hành dài hạn
+## 3. A Platform Creates a Long-Term Operational Obligation
 
-Mỗi nền tảng bổ sung thêm một tập trách nhiệm:
+Every platform adds an ongoing set of responsibilities:
 
-- Cài đặt và bootstrap.
-- Cấu hình network, identity và access control.
-- Provisioning, scaling và capacity planning.
-- Monitoring, alerting và incident response.
-- Backup, restore và disaster recovery.
-- Patch, upgrade và compatibility.
-- Certificate, secret và key rotation.
-- Quản lý phiên bản client/agent/operator.
-- Cost allocation và budget.
-- Documentation, onboarding và training.
-- Security review và vulnerability remediation.
-- Migration, deprecation và decommission.
+- Installation and bootstrapping.
+- Network, identity, and access control configuration.
+- Provisioning, scaling, and capacity planning.
+- Monitoring, alerting, and incident response.
+- Backups, restores, and disaster recovery.
+- Patching, upgrades, and compatibility.
+- Certificate, secret, and key rotation.
+- Managing client/agent/operator versions.
+- Cost allocation and budgeting.
+- Documentation, onboarding, and training.
+- Security reviews and vulnerability remediation.
+- Migration, deprecation, and decommissioning.
 
-Một demo thành công chỉ chứng minh rằng công nghệ có thể chạy trong điều kiện demo. Nó không chứng minh rằng tổ chức có thể vận hành công nghệ đó trong 3 năm, trong giờ cao điểm, khi người hiểu hệ thống nghỉ phép hoặc khi nhà cung cấp thay đổi API.
+A successful demo proves only that the technology runs under demo conditions. It does not prove the organization can operate it for 3 years, during peak hours, while the key expert is on leave, or when vendors change APIs.
 
-Trước khi chọn nền tảng, hãy ghi rõ **ai sẽ làm từng công việc vận hành**. Nếu câu trả lời cho phần lớn nhiệm vụ là “sau này Platform Team sẽ lo”, nghĩa vụ đã bị trì hoãn chứ chưa được giải quyết.
+Before adopting a platform, write down **who will perform each operational task**. If the answer to most tasks is "a Platform Team will handle it later," the obligation has been deferred rather than solved.
 
-## 4. Bắt đầu từ vấn đề, không bắt đầu từ tên công nghệ
+## 4. Start from the Problem, Not the Technology Name
 
-Một quy trình lựa chọn nên đi theo thứ tự:
+A selection process should proceed in order:
 
-1. Mô tả vấn đề hiện tại bằng dữ liệu.
-2. Xác định tác động đến người dùng và nghiệp vụ.
-3. Ghi các giới hạn kỹ thuật bắt buộc.
-4. Xác định mục tiêu có thể đo được.
-5. Liệt kê phương án đơn giản đang có.
-6. Ước lượng chi phí và rủi ro của từng phương án.
-7. Đánh giá năng lực vận hành.
-8. Chọn thử nghiệm nhỏ có thể rollback.
-9. Đo kết quả trước khi mở rộng.
+1. Describe the current problem with data.
+2. Identify user and business impact.
+3. Document hard technical constraints.
+4. Define measurable goals.
+5. List simpler available alternatives.
+6. Estimate costs and risks of each option.
+7. Assess operational capability.
+8. Run a small, reversible experiment.
+9. Measure outcomes before expanding.
 
-Ví dụ, câu “chúng ta cần Kubernetes” chưa phải problem statement. Các phát biểu có thể kiểm chứng hơn:
+For example, "we need Kubernetes" is not a problem statement. Verifiable statements look like:
 
-- Deploy hiện tại mất 25 phút và thường cần thao tác thủ công.
-- Một dịch vụ cần scale độc lập từ 5 lên 40 replicas trong vài phút.
-- Môi trường test của từng nhóm bị cấu hình lệch nhau.
-- Việc phân bổ tài nguyên giữa workload đang gây contention.
-- Nhóm cần chuẩn hóa deployment và policy cho nhiều workload.
+- Deployments currently take 25 minutes and often require manual steps.
+- One service needs to scale independently from 5 to 40 replicas within minutes.
+- Teams' test environments suffer configuration drift.
+- Resource sharing across workloads causes contention.
+- Teams need standardized deployments and policies across many workloads.
 
-Sau đó mới đánh giá liệu Kubernetes, managed container service, PaaS hoặc một cải tiến pipeline có giải quyết đúng nguyên nhân với chi phí phù hợp.
+Only then evaluate whether Kubernetes, a managed container service, a PaaS, or pipeline improvements address the root cause at suitable cost.
 
-## 5. Dùng dữ liệu baseline để tránh overengineering
+## 5. Use Baseline Data to Avoid Overengineering
 
-Trước khi đầu tư nền tảng mới, cần có baseline:
+Before investing in a new platform, establish a baseline:
 
-| Lĩnh vực | Baseline nên đo |
+| Area | Baseline to measure |
 | --- | --- |
 | Traffic | Requests/s, peak-to-average ratio, burst duration |
-| Latency | p50, p95, p99 và deadline theo hành trình |
-| Availability | SLI/SLO, downtime, error budget |
+| Latency | p50, p95, p99, and journey deadlines |
+| Availability | SLIs/SLOs, downtime, error budgets |
 | Deployment | Lead time, deployment frequency, rollback rate |
 | Operations | Incidents, MTTR, pages, toil hours |
 | Capacity | CPU, memory, connection pools, queue depth |
 | Data | Dataset size, growth, write rate, replication lag |
-| Cost | Compute, storage, network, license, engineering time |
-| Team | Số người trực, kỹ năng, coverage, bus factor |
-| Complexity | Số runtime, control plane, dependencies và quy trình thủ công |
+| Cost | Compute, storage, network, licenses, engineering time |
+| Team | On-call headcount, skills, coverage, bus factor |
+| Complexity | Runtime count, control planes, dependencies, manual procedures |
 
-Không cần thu thập mọi metric trước khi ra quyết định. Chọn số liệu liên quan trực tiếp tới vấn đề. Nhưng nếu chưa biết hệ thống đang chậm ở đâu, thiếu năng lực nào hoặc chi phí hiện tại là bao nhiêu, rất dễ mua công nghệ để giải quyết một giả thuyết chưa được kiểm chứng.
+You do not need every metric before deciding. Pick figures directly tied to the problem. Yet without knowing where the system is slow, which capability is missing, or what current costs are, it is easy to buy technology to solve an unproven hypothesis.
 
-## 6. Năng lực vận hành là một tiêu chí kiến trúc
+## 6. Operational Capability Is an Architectural Criterion
 
-Một nền tảng chỉ phù hợp khi có năng lực tương ứng. Có thể đánh giá theo các chiều:
+A platform fits only when matched by capability across these dimensions:
 
-- **Build:** cài đặt, cấu hình và tự động hóa provisioning.
-- **Operate:** theo dõi health, capacity, logs, metrics và alerts.
-- **Secure:** identity, RBAC, network policy, encryption, patching.
-- **Recover:** backup, restore, failover, incident command.
-- **Upgrade:** version compatibility, migration, rollback.
-- **Support:** onboarding, documentation, escalation và trực vận hành.
-- **Govern:** standards, policy, cost allocation và lifecycle.
-- **Evolve:** thay đổi kiến trúc mà không làm gián đoạn workload.
+- **Build:** installation, configuration, and provisioning automation.
+- **Operate:** monitoring health, capacity, logs, metrics, and alerts.
+- **Secure:** identity, RBAC, network policies, encryption, patching.
+- **Recover:** backups, restores, failover, incident command.
+- **Upgrade:** version compatibility, migrations, rollbacks.
+- **Support:** onboarding, documentation, escalation, and on-call.
+- **Govern:** standards, policies, cost allocation, and lifecycles.
+- **Evolve:** changing architecture without disrupting workloads.
 
-Một nhóm có thể hiểu cách deploy ứng dụng lên Kubernetes nhưng chưa đủ khả năng vận hành control plane, CNI, CSI, ingress, DNS, certificate management và cluster upgrade. Phải phân biệt **biết sử dụng nền tảng** với **chịu trách nhiệm cho nền tảng**.
+A team may know how to deploy an app onto Kubernetes yet lack the skill to operate the control plane, CNI, CSI, ingress, DNS, certificate management, and cluster upgrades. Distinguish **knowing how to use a platform** from **being accountable for running the platform**.
 
-Nếu nhà cung cấp managed service gánh một phần nghĩa vụ, hãy ghi rõ ranh giới shared responsibility. Managed không có nghĩa là không cần vận hành; tổ chức vẫn phải cấu hình đúng, quan sát, bảo mật và xử lý lỗi ở phía mình.
+If a managed service provider absorbs part of the burden, document the shared responsibility boundary clearly. Managed does not mean zero operations; the organization still configures, observes, secures, and troubleshoots its own side.
 
-## 7. Ma trận năng lực trước khi áp dụng nền tảng
+## 7. Capability Matrix Before Platform Adoption
 
-Có thể dùng ma trận đơn giản:
+Use a simple matrix:
 
-| Năng lực | Chưa có | Có hỗ trợ | Có thể tự vận hành |
+| Capability | Missing | Assisted | Self-operable |
 | --- | --- | --- | --- |
-| Provisioning | Chưa biết quy trình | Có vendor/platform hỗ trợ | IaC và quy trình đã chuẩn hóa |
-| Monitoring | Không có tín hiệu | Có dashboard mẫu | SLO, alerts và runbooks được sở hữu |
-| Incident response | Không có escalation | Có chuyên gia hỗ trợ | Rotation và diễn tập thực tế |
-| Security | Dùng quyền rộng | Có review định kỳ | Least privilege, audit, rotation |
-| Backup/restore | Chưa thử | Có hỗ trợ khôi phục | Restore test và mục tiêu đo được |
-| Upgrade | Thực hiện tùy lúc | Có lịch/vendor guide | Compatibility tests, canary, rollback |
-| Capacity | Ước lượng cảm tính | Có tư vấn | Forecast và load test |
-| Cost | Không phân bổ | Có invoice | Unit economics và budget owner |
-| Onboarding | Học truyền miệng | Có tài liệu | Golden path và self-service |
-| Ownership | Không rõ owner | Có người hỗ trợ | Team accountable và escalation rõ |
+| Provisioning | Unclear procedure | Vendor/platform assisted | Standardized IaC and workflows |
+| Monitoring | No signals | Sample dashboards | Owned SLOs, alerts, and runbooks |
+| Incident response | No escalation | Specialist backup | Rotation and live drills |
+| Security | Broad permissions | Periodic reviews | Least privilege, auditing, rotation |
+| Backup/restore | Untested | Assisted recovery | Tested restores with measurable targets |
+| Upgrades | Ad hoc | Scheduled/vendor guides | Compatibility tests, canaries, rollbacks |
+| Capacity | Gut feel | Advisory | Forecasting and load testing |
+| Cost | Unallocated | Raw invoices | Unit economics and budget owners |
+| Onboarding | Word of mouth | Docs exist | Golden paths and self-service |
+| Ownership | Unclear owner | Partial support | Accountable team and clear escalation |
 
-Không nhất thiết phải đạt mức cao nhất ở mọi chiều trước một thử nghiệm nhỏ. Nhưng trước khi đưa nền tảng vào production critical, các năng lực quan trọng phải có owner, quy trình và bằng chứng thực tế.
+You do not need the highest level across every dimension before a small experiment. However, before moving critical production workloads onto a platform, essential capabilities must have owners, processes, and real evidence.
 
-## 8. Chi phí sở hữu thực tế (TCO)
+## 8. Real Total Cost of Ownership (TCO)
 
-Không chỉ so sánh giá compute hoặc license. Tổng chi phí sở hữu có thể biểu diễn:
+Do not compare compute or license prices alone. Total cost of ownership can be expressed as:
 
 \[
 TCO = C_{infra} + C_{license} + C_{network} + C_{storage} + C_{security} + C_{operations} + C_{training} + C_{migration} + C_{risk}
 \]
 
-Trong đó:
+Where:
 
-- `C_infra`: CPU, memory, disk, load balancer, control plane, standby capacity.
-- `C_license`: subscription, support contract, per-node hoặc per-usage fees.
+- `C_infra`: CPU, memory, disk, load balancers, control planes, standby capacity.
+- `C_license`: subscriptions, support contracts, per-node or usage fees.
 - `C_network`: egress, cross-zone/region traffic, private connectivity.
-- `C_storage`: snapshots, logs, backups, indexes và retention.
-- `C_security`: scanning, key management, audit, compliance và access tooling.
-- `C_operations`: giờ kỹ sư, on-call, upgrades, incident response và maintenance.
-- `C_training`: học tập, onboarding, certification và knowledge transfer.
-- `C_migration`: chuyển workload, data, pipeline và quy trình.
-- `C_risk`: downtime, failed releases, recovery delay và vendor/platform lock-in.
+- `C_storage`: snapshots, logs, backups, indexes, and retention.
+- `C_security`: scanning, key management, audits, compliance, access tooling.
+- `C_operations`: engineering hours, on-call, upgrades, incident response, maintenance.
+- `C_training`: learning, onboarding, certifications, knowledge transfer.
+- `C_migration`: migrating workloads, data, pipelines, and processes.
+- `C_risk`: downtime, failed releases, recovery delays, vendor/platform lock-in.
 
-Chi phí kỹ sư là phần thường bị bỏ qua. Một nền tảng tự host có thể có compute bill thấp hơn managed service nhưng cần một nhóm chuyên trách để nâng cấp, mở rộng, backup và ứng cứu. Nếu nhóm đó chưa tồn tại, chi phí thực không bằng 0; nó được trả bằng thời gian của developer và sự cố.
+Engineering time is the most commonly overlooked cost. A self-hosted platform may carry a lower compute bill than a managed service while requiring dedicated engineers to upgrade, scale, back up, and troubleshoot it. If that team does not exist, the real cost is not zero; it is paid in developer time and incidents.
 
-### 8.1. Tính chi phí cơ hội
+### 8.1. Calculating opportunity cost
 
-Giả sử hai kỹ sư dành trung bình 25% thời gian mỗi tuần để duy trì nền tảng, trong 48 tuần làm việc:
+Suppose two engineers spend an average of 25% of their week maintaining a platform across 48 workweeks:
 
 \[
 2 \times 0.25 \times 48 = 24 \text{ engineer-weeks/year}
 \]
 
-Đây là ước tính thời gian, chưa quy đổi thành tiền. Hãy so sánh 24 engineer-weeks với lợi ích thực tế như giảm deployment time, tăng reliability hoặc giảm cloud spend. Nếu nền tảng chưa tạo ra lợi ích tương ứng, có thể cần managed option hoặc giảm phạm vi.
+This is a time estimate before converting to money. Weigh 24 engineer-weeks against concrete benefits like faster deployments, higher reliability, or lower cloud spend. If the platform does not yield proportionate value, a managed option or narrower scope may be warranted.
 
-## 9. Complexity budget: mỗi thành phần mới cần biện minh
+## 9. Complexity Budget: Every New Component Must Justify Itself
 
-Mỗi công nghệ bổ sung tạo thêm:
-- Một khái niệm cần học.
-- Một cấu hình cần quản lý.
-- Một failure mode mới.
-- Một phiên bản cần nâng cấp.
-- Một bộ quyền và bí mật cần bảo vệ.
-- Một nơi lưu telemetry.
-- Một quy trình backup/recovery.
-- Một nhóm hoặc vendor cần liên hệ.
-- Một dependency trong deployment và incident path.
+Every added technology brings:
+- A new concept to learn.
+- Configuration to manage.
+- A new failure mode.
+- Versions to upgrade.
+- Permissions and secrets to protect.
+- Another telemetry sink.
+- Another backup/recovery workflow.
+- Another team or vendor to coordinate with.
+- Another dependency on deployment and incident paths.
 
-Có thể xem đây là **ngân sách độ phức tạp**. Một thành phần mới nên được thêm khi lợi ích đo được vượt chi phí và rủi ro mà nó mang lại.
+Treat this as a **complexity budget**. Add a component only when measurable gains exceed the cost and risk it introduces.
 
-Không cần biến complexity budget thành con số chính xác giả tạo. Hãy dùng nó như câu hỏi trong architecture review: công nghệ mới làm giảm phần phức tạp nào, và phần phức tạp nào được chuyển sang tổ chức?
+Do not turn the complexity budget into a fake precision number. Use it as an architecture review question: what complexity does the new technology remove, and what complexity does it shift onto the organization?
 
-## 10. Kubernetes: khi nào mạnh, khi nào quá sớm?
+## 10. Kubernetes: When Is It Strong, When Is It Premature?
 
-Kubernetes cung cấp orchestration cho container workloads, scheduling, desired state, service discovery, rollout, resource management và hệ sinh thái mở rộng.
+Kubernetes offers orchestration for container workloads, scheduling, desired state, service discovery, rollouts, resource management, and an extensible operator ecosystem.
 
-Nó có thể phù hợp khi:
-- Có nhiều workload container cần một nền tảng thống nhất.
-- Cần scheduling và resource isolation ở quy mô đáng kể.
-- Deployment/rollout cần chuẩn hóa.
-- Có nhu cầu portability hoặc ecosystem operators.
-- Có đội/platform capability chịu trách nhiệm cluster lifecycle.
-- Có yêu cầu autoscaling, policy và multi-team tenancy mà PaaS hiện tại không đáp ứng.
+It can fit when:
+- Many container workloads need one unified platform.
+- Scheduling and resource isolation are required at meaningful scale.
+- Deployments/rollouts need standardization.
+- Portability or ecosystem operators are genuinely needed.
+- A team/platform capability owns cluster lifecycles.
+- Autoscaling, policy, and multi-team tenancy exceed current PaaS capabilities.
 
-Nó có thể quá sớm khi:
-- Chỉ có vài service và một deployment target đơn giản.
-- Nhóm chưa có người vận hành networking, storage, RBAC và upgrades.
-- Vấn đề hiện tại là CI/CD yếu hoặc cấu hình thủ công, có thể sửa bằng pipeline.
-- Không có nhu cầu orchestration đủ lớn để bù chi phí control plane.
-- Mỗi service cần một bộ chart/operator tùy biến riêng.
-- Cluster có nhiều add-ons nhưng không ai hiểu failure modes.
-- Team dành nhiều thời gian debug YAML hơn cải thiện sản phẩm.
+It can be premature when:
+- Only a few services and one simple deployment target exist.
+- Nobody on the team operates networking, storage, RBAC, and upgrades.
+- The real bottleneck is weak CI/CD or manual config, fixable at the pipeline layer.
+- Orchestration needs are too small to justify control-plane overhead.
+- Each service ends up needing custom Helm charts/operators.
+- The cluster runs many add-ons whose failure modes nobody understands.
+- Teams spend more time debugging YAML than improving the product.
 
-### 10.1. Các lớp vận hành Kubernetes thường bị đánh giá thấp
+### 10.1. Kubernetes operational layers often underestimated
 
-- Cluster lifecycle và version upgrades.
+- Cluster lifecycles and version upgrades.
 - Control plane availability.
-- Container runtime và node pools.
-- CNI, DNS, ingress và network policies.
-- CSI, persistent volumes và snapshot behavior.
-- Scheduling, taints, tolerations và topology spread.
-- Requests, limits, quotas và autoscaling.
-- RBAC, admission policies, workload identity.
-- Secrets, certificates và rotation.
-- Operators, CRDs và compatibility.
-- Observability, audit logs và cluster events.
-- Backup/restore cho cluster state và application data.
+- Container runtimes and node pools.
+- CNI, DNS, ingress, and network policies.
+- CSI, persistent volumes, and snapshot behavior.
+- Scheduling, taints, tolerations, and topology spread.
+- Requests, limits, quotas, and autoscaling.
+- RBAC, admission policies, workload identities.
+- Secrets, certificates, and rotation.
+- Operators, CRDs, and compatibility.
+- Observability, audit logs, and cluster events.
+- Backups/restores for cluster state and application data.
 
-Managed Kubernetes giảm một số trách nhiệm control plane nhưng không tự vận hành workload, node pools, network policy, storage, upgrades của add-ons hoặc ứng dụng.
+Managed Kubernetes removes part of control-plane management, yet never automatically operates workloads, node pools, network policies, storage, add-on upgrades, or applications.
 
-### 10.2. Lựa chọn đơn giản hơn
+### 10.2. Simpler alternatives
 
-Có thể bắt đầu với:
-- Managed application platform hoặc PaaS.
-- Managed container service.
-- Một vài VM/container host được quản lý bằng IaC.
-- Managed serverless container runtime.
-- Platform do cloud provider cung cấp với deployment workflow đơn giản.
+Start with:
+- A managed application platform or PaaS.
+- A managed container service.
+- A few VMs/container hosts managed via IaC.
+- A managed serverless container runtime.
+- Cloud-provider platforms with streamlined deployment workflows.
 
-Khi số workload, nhu cầu isolation, scheduling và team autonomy tăng, có thể đánh giá Kubernetes bằng pilot có tiêu chí rõ.
+As workload count, isolation needs, scheduling demands, and team autonomy grow, evaluate Kubernetes through a pilot with explicit criteria.
 
-## 11. Service mesh: đừng dùng để che vấn đề ở tầng ứng dụng
+## 11. Service Mesh: Do Not Use It to Hide Application-Tier Gaps
 
-Service mesh có thể cung cấp mTLS, service identity, traffic routing, retries, timeouts, telemetry và policy ở tầng network proxy/control plane.
+A service mesh can provide mTLS, service identity, traffic routing, retries, timeouts, telemetry, and policy at the network proxy/control-plane layer.
 
-Nhưng mesh cũng thêm:
-- Sidecar hoặc ambient dataplane lifecycle.
-- Control plane và certificate management.
+Yet a mesh also adds:
+- Sidecar or ambient dataplane lifecycles.
+- Control-plane and certificate management.
 - Proxy resource overhead.
-- Version compatibility và upgrade.
-- Debugging giữa application và proxy.
-- Policy conflicts và routing complexity.
-- Một failure domain mới khi control plane hoặc configuration gặp lỗi.
+- Version compatibility and upgrades.
+- Debugging spanning both application and proxy.
+- Policy conflicts and routing complexity.
+- A new failure domain when the control plane or configuration fails.
 
-Mesh có thể phù hợp khi số lượng service và yêu cầu bảo mật/traffic policy đã đủ lớn, có nhu cầu thống nhất mTLS/service identity, traffic shifting hoặc telemetry mà ứng dụng khó tự triển khai nhất quán.
+A mesh fits when service counts and security/traffic policy demands are large enough to require uniform mTLS/service identity, traffic shifting, or telemetry that applications struggle to implement consistently.
 
-Không nên triển khai chỉ vì muốn có retry, timeout hoặc tracing. Các chức năng này có thể đã được đáp ứng ở HTTP client, gateway, library hoặc observability platform. Retry ở cả mesh và ứng dụng có thể nhân số request, gây retry storm. Timeout không đúng deadline có thể khiến caller nghĩ request đã dừng trong khi downstream vẫn tiếp tục xử lý.
+Never adopt a mesh purely for retries, timeouts, or tracing. Those can already be handled in HTTP clients, gateways, libraries, or observability platforms. Retrying in both the mesh and application multiplies requests into retry storms. Mismatched timeouts can make callers think a request stopped while downstream keeps running.
 
-**Trước khi thêm mesh, hãy kiểm tra xem vấn đề có thể được giải quyết bằng client configuration, gateway policy, platform identity hoặc một thư viện dùng chung hẹp hơn không.**
+**Before adding a mesh, check whether client configurations, gateway policies, platform identities, or a narrower shared library can solve the problem.**
 
-## 12. Kafka và event streaming: phân biệt queue với streaming platform
+## 12. Kafka and Event Streaming: Distinguish Queues from Streaming Platforms
 
-Kafka mạnh khi cần:
-- Event log có retention và replay.
-- Nhiều consumer độc lập.
-- Throughput lớn và partitioned parallelism.
+Kafka excels when you need:
+- Retained event logs with replay.
+- Multiple independent consumers.
+- High throughput and partitioned parallelism.
 - Stream processing.
-- Event sourcing hoặc CDC với semantics phù hợp.
-- Consumer có thể đọc lại dữ liệu theo offset.
+- Event sourcing or CDC with matching semantics.
+- Consumers reading backward by offset.
 
-Nhưng Kafka đòi hỏi hiểu:
-- Partitioning và key selection.
-- Ordering chỉ trong phạm vi partition.
-- Consumer groups và rebalancing.
+Yet Kafka requires understanding:
+- Partitioning and key selection.
+- Ordering strictly within partitions.
+- Consumer groups and rebalancing.
 - Offset commit semantics.
-- Retention, compaction và storage.
-- Replication, ISR và broker lifecycle.
+- Retention, compaction, and storage.
+- Replication, ISR, and broker lifecycles.
 - Schema evolution.
-- Idempotency và duplicate delivery.
-- DLQ/retry strategy.
-- Capacity, network và cross-region replication.
+- Idempotency and duplicate delivery.
+- DLQ/retry strategies.
+- Capacity, networking, and cross-region replication.
 
-Nếu chỉ cần gửi một job tới một worker, queue managed có thể đơn giản hơn. Nếu cần một event được nhiều consumer xử lý độc lập và replay, streaming log có thể đáng giá. Không chọn Kafka chỉ vì hệ thống có microservices.
+If you merely need to dispatch jobs to a worker, a managed queue is far simpler. If multiple independent consumers need replayable events, a streaming log may earn its keep. Never pick Kafka simply because the system uses microservices.
 
-### 12.1. Các câu hỏi trước khi chọn broker
+### 12.1. Questions before choosing a broker
 
-- Có cần replay event trong nhiều ngày/tháng không?
-- Có bao nhiêu consumer độc lập?
-- Có yêu cầu ordering nào, theo key hay toàn hệ thống?
-- Throughput/retention thực tế bao nhiêu?
-- Ai sở hữu cluster và schema registry?
-- Ai xử lý partition skew, lag và broker upgrades?
-- Có thể dùng managed queue/pub-sub không?
-- Có cần event log hay chỉ cần delivery?
-- Business effects có idempotent không?
-- Recovery khi consumer offset và database state lệch được xử lý ra sao?
+- Must events be replayed across days or months?
+- How many independent consumers exist?
+- What ordering is required—per key or system-wide?
+- What are actual throughput and retention volumes?
+- Who owns the cluster and schema registry?
+- Who handles partition skew, lag, and broker upgrades?
+- Would a managed queue/pub-sub suffice?
+- Do you need an event log or merely reliable delivery?
+- Are business effects idempotent?
+- How is recovery handled when consumer offsets and database state diverge?
 
-## 13. Multi-region: chi phí và semantics trước sơ đồ đẹp
+## 13. Multi-Region: Costs and Semantics Before Pretty Diagrams
 
-Multi-region có thể cải thiện disaster recovery hoặc giảm latency địa lý, nhưng thêm:
-- Data replication và lag.
-- Failover/failback.
-- DNS/global traffic management.
-- Identity, secrets và certificates ở từng vùng.
-- Capacity dự phòng.
-- Cross-region egress.
-- Split-brain và writer fencing.
-- Data residency và compliance.
-- Operational coverage theo timezone.
-- Kiểm thử phục hồi định kỳ.
+Multi-region can improve disaster recovery or reduce geographic latency, while adding:
+- Data replication and lag.
+- Failover and failback.
+- DNS and global traffic management.
+- Regional identities, secrets, and certificates.
+- Standby capacity.
+- Cross-region egress costs.
+- Split-brain risks and writer fencing.
+- Data residency and compliance rules.
+- Operational coverage across time zones.
+- Periodic recovery drills.
 
-Nếu doanh nghiệp chỉ cần RTO vài giờ, backup/PITR và một vùng khôi phục có thể đáp ứng với chi phí thấp hơn active-active. Nếu yêu cầu RTO vài phút và không thể chịu gián đoạn dài, warm standby hoặc active-passive có thể hợp lý. Active-active chỉ nên chọn khi dữ liệu, conflict resolution, routing và tổ chức vận hành đã được thiết kế cho mô hình đó.
+If the business only needs a few hours of RTO, backups/PITR and a recovery region meet the goal at much lower cost than active-active. If RTO is minutes and prolonged downtime is unacceptable, warm standby or active-passive may fit. Choose active-active only when data models, conflict resolution, routing, and operations are engineered for it.
 
-**Không suy ra nhu cầu multi-region từ việc có khách hàng ở nhiều quốc gia.** Latency, data residency, availability và DR là những yêu cầu khác nhau; cần đo và xác định riêng.
+**Never infer a multi-region requirement merely from having users in multiple countries.** Latency, data residency, availability, and DR are distinct requirements; measure and specify each separately.
 
-## 14. Self-hosted observability: không chỉ là cài Grafana
+## 14. Self-Hosted Observability Is More Than Installing Grafana
 
-Một stack observability tự vận hành có thể gồm metrics backend, log store, trace backend, collectors, object storage, query frontend, alert manager và dashboard.
+A self-operated observability stack may involve a metrics backend, log store, trace backend, collectors, object storage, query frontends, alert managers, and dashboards.
 
-Nó tạo trách nhiệm:
-- Ingestion capacity và cardinality control.
-- Retention, compaction và indexing.
-- Storage tiering và lifecycle.
+It brings ongoing obligations:
+- Ingestion capacity and cardinality control.
+- Retention, compaction, and indexing.
+- Storage tiering and lifecycle management.
 - Query performance.
-- High availability và backups.
-- Upgrade và schema compatibility.
-- Access control và data redaction.
-- Alerting cho chính observability platform.
-- Cost attribution và capacity forecast.
+- High availability and backups.
+- Upgrades and schema compatibility.
+- Access control and data redaction.
+- Alerting on the observability platform itself.
+- Cost attribution and capacity forecasting.
 
-Nếu không có đội chuyên trách, managed observability có thể có TCO thấp hơn khi tính cả nhân lực và incident risk. Có thể self-host một thành phần cụ thể nếu có lý do residency/cost/control và có owner thật, thay vì tự host mọi thứ cùng lúc.
+Without a dedicated team, managed observability often yields lower TCO once engineering hours and incident risk are included. You can self-host one specific component if residency/cost/control justifies it and a real owner exists, rather than self-hosting everything at once.
 
-## 15. Workflow engine và orchestration: chọn đúng mức abstraction
+## 15. Workflow Engines and Orchestration: Pick the Right Abstraction Level
 
-Một workflow engine có thể cung cấp durable state, retry, timeout, compensation, scheduling và visibility cho quy trình dài hạn. Nó hữu ích cho saga, human approval, multi-day workflow hoặc orchestration có trạng thái phức tạp.
+A workflow engine provides durable state, retries, timeouts, compensation, scheduling, and visibility for long-running processes. It shines for sagas, human approvals, multi-day workflows, or complex stateful orchestration.
 
-Nhưng nó cũng thêm:
-- Workflow definition/versioning.
+Yet it also adds:
+- Workflow definitions and versioning.
 - State persistence.
-- Worker lifecycle.
+- Worker lifecycles.
 - Replay semantics.
 - Activity idempotency.
 - Schema/version compatibility.
-- Upgrade và operational monitoring.
-- Debugging workflow history.
-- Capacity và retention.
+- Upgrades and operational monitoring.
+- Debugging workflow execution histories.
+- Capacity and retention.
 
-Nếu luồng chỉ gọi ba service trong vài giây và không có yêu cầu durable workflow, một application service với queue/outbox có thể đơn giản hơn. Ngược lại, một quy trình kéo dài nhiều ngày, có retry và human intervention có thể xứng đáng dùng workflow engine.
+If a flow merely calls three services in a few seconds with no durable workflow requirements, an application service with a queue/outbox is simpler. Conversely, a multi-day process involving retries and human intervention can justify a workflow engine.
 
-## 16. Chọn nền tảng theo độ trưởng thành của tổ chức
+## 16. Aligning Platform Choices with Organizational Maturity
 
-Một lộ trình trưởng thành có thể gồm:
+A maturity progression might look like:
 
-**Giai đoạn A – Basic delivery**
-- Build/test/deploy tự động.
-- Runtime và database được quản lý.
-- Logs, metrics và alerts cơ bản.
-- Một service owner và runbook.
-- Backup/restore được thử.
+**Stage A – Basic delivery**
+- Automated build/test/deploy.
+- Managed runtimes and databases.
+- Basic logs, metrics, and alerts.
+- Clear service owners and runbooks.
+- Tested backup/restore.
 
-**Giai đoạn B – Standardized operations**
-- IaC và environment parity.
-- SLO/error budget.
+**Stage B – Standardized operations**
+- IaC and environment parity.
+- SLOs and error budgets.
 - Centralized observability.
-- Secrets/IAM chuẩn.
-- Release safety và rollback.
-- On-call/escalation.
+- Standard secrets/IAM.
+- Release safety and rollbacks.
+- On-call and escalation.
 
-**Giai đoạn C – Platform capabilities**
+**Stage C – Platform capabilities**
 - Self-service provisioning.
 - Multi-team workload isolation.
-- Standard templates/golden paths.
+- Standard templates and golden paths.
 - Policy as code.
-- Capacity/cost governance.
+- Capacity and cost governance.
 - Automated recovery workflows.
 
-**Giai đoạn D – Advanced distributed operations**
-- Service mesh nếu có nhu cầu rõ.
-- Streaming platform có schema governance.
+**Stage D – Advanced distributed operations**
+- Service mesh where clearly justified.
+- Streaming platform with schema governance.
 - Multi-region failover.
 - Advanced traffic management.
 - Automated chaos/game days.
-- Platform SRE và productized internal platform.
+- Platform SRE and productized internal platform.
 
-Đây không phải maturity model bắt buộc theo thứ tự. Một tổ chức có thể cần một năng lực nâng cao rất sớm vì yêu cầu pháp lý hoặc tải đặc thù. Điều quan trọng là có bằng chứng và năng lực tương ứng trước khi mở rộng phạm vi.
+This is not a rigid sequential ladder. An organization might need an advanced capability early due to regulatory or workload realities. What matters is having matching evidence and capability before expanding scope.
 
-## 17. Chọn managed service hay tự vận hành?
+## 17. Managed Services vs. Self-Hosted
 
-| Phương án | Lợi ích | Nghĩa vụ còn lại |
+| Option | Benefits | Remaining obligations |
 | --- | --- | --- |
-| Managed service | Giảm công việc control plane, patching hoặc scaling tùy sản phẩm | Configuration, IAM, data, monitoring, limits, vendor dependency |
-| Self-hosted | Kiểm soát sâu, portability và khả năng tùy biến | Full lifecycle, upgrades, HA, backup, security, on-call |
-| Platform nội bộ | Chuẩn hóa trải nghiệm nhiều team | Product management, roadmap, support, reliability, adoption |
-| Hybrid | Chọn nơi cần control và nơi cần giảm toil | Tích hợp, data flow, policy và vận hành nhiều mô hình |
+| Managed service | Reduces control-plane, patching, or scaling toil depending on product | Configuration, IAM, data, monitoring, limits, vendor dependency |
+| Self-hosted | Deep control, portability, customizability | Full lifecycle, upgrades, HA, backups, security, on-call |
+| Internal platform | Standardizes experience across teams | Product management, roadmap, support, reliability, adoption |
+| Hybrid | Combines control where needed with lower toil elsewhere | Integration, data flows, policies, operating multiple models |
 
-Đừng so sánh giá managed với compute bill self-hosted. So sánh theo workload, availability target, retention, staffing và thời gian duy trì.
+Never compare a managed service price solely against self-hosted compute bills. Compare across workloads, availability targets, retention, staffing, and maintenance time.
 
-Managed service cũng có thể tạo vendor lock-in hoặc giới hạn customization. Hãy đánh giá exit path, export format, data portability, API limits và contract terms.
+Managed services can also introduce vendor lock-in or customization limits. Evaluate exit paths, export formats, data portability, API limits, and contract terms.
 
-## 18. Architecture decision record (ADR) cho nền tảng
+## 18. Architecture Decision Records (ADRs) for Platforms
 
-Một quyết định chọn nền tảng nên ghi lại:
+Document platform choices explicitly:
 
 ~~~markdown
-# ADR: Chọn nền tảng chạy container
+# ADR: Choosing a Container Runtime Platform
 
 ## Context
-- Vấn đề hiện tại:
-- Tác động người dùng:
-- Baseline và dữ liệu:
+- Current problem:
+- User impact:
+- Baseline and data:
 - Constraints:
 
 ## Decision drivers
@@ -418,18 +418,18 @@ Một quyết định chọn nền tảng nên ghi lại:
 - Budget/TCO:
 
 ## Options
-- Option A: tiếp tục nền tảng hiện tại
+- Option A: remain on current platform
 - Option B: managed container platform
-- Option C: Kubernetes managed
-- Option D: Kubernetes self-hosted
+- Option C: managed Kubernetes
+- Option D: self-hosted Kubernetes
 
 ## Decision
-- Phương án được chọn:
-- Phạm vi áp dụng:
-- Điều kiện/assumptions:
+- Selected option:
+- Scope of application:
+- Conditions/assumptions:
 
 ## Consequences
-- Lợi ích:
+- Benefits:
 - Operational responsibilities:
 - Cost:
 - Failure modes:
@@ -438,625 +438,625 @@ Một quyết định chọn nền tảng nên ghi lại:
 
 ## Revisit triggers
 - Metric/threshold:
-- Ngày review:
+- Review date:
 - Owner:
 ~~~
 
-ADR không phải thủ tục giấy tờ để hợp thức hóa quyết định đã chốt. Nó giúp nhóm hiểu vì sao một lựa chọn phù hợp trong điều kiện cụ thể và khi nào cần xem xét lại.
+An ADR is not paperwork to rubber-stamp a foregone choice. It records why an option fits under current conditions and when it must be revisited.
 
-## 19. Scorecard lựa chọn nền tảng
+## 19. Platform Selection Scorecard
 
-Có thể dùng điểm 1–5 cho các tiêu chí, nhưng phải ghi trọng số và bằng chứng:
+You can score criteria 1–5, provided weights and evidence are documented:
 
-| Tiêu chí | Trọng số ví dụ | Câu hỏi |
+| Criterion | Example weight | Question |
 | --- | ---: | --- |
-| Business value | 20% | Giải quyết pain point nào? |
-| Technical fit | 15% | Đạt latency, throughput, availability không? |
-| Operational capability | 20% | Ai vận hành và có kỹ năng gì? |
-| Security/compliance | 15% | Đáp ứng identity, data, audit và policy? |
-| TCO | 15% | Chi phí 3 năm gồm cả nhân lực? |
-| Migration/exit | 10% | Có rollback và đường rút lui? |
-| Developer experience | 5% | Có giảm friction và tăng autonomy? |
+| Business value | 20% | Which pain point does it solve? |
+| Technical fit | 15% | Does it meet latency, throughput, and availability targets? |
+| Operational capability | 20% | Who operates it and with what skills? |
+| Security/compliance | 15% | Does it satisfy identity, data, audit, and policy rules? |
+| TCO | 15% | What is the 3-year cost including engineering hours? |
+| Migration/exit | 10% | Are rollbacks and exit paths viable? |
+| Developer experience | 5% | Does it cut friction and raise autonomy? |
 
-Trọng số chỉ là ví dụ. Với hệ thống xử lý dữ liệu nhạy cảm, security có thể có trọng số cao hơn; với startup nhỏ, operational capability và time-to-market có thể quan trọng hơn. Không dùng tổng điểm để che một điều kiện bắt buộc bị fail: nếu không có người trực hoặc không có recovery plan cho một nền tảng critical, điểm trung bình cao không đủ để đưa vào production.
+Weights are illustrative. Sensitive-data systems weight security higher; small startups may weight operational capability and time-to-market higher. Never let a high weighted average override a failed mandatory gate: if a critical platform has no on-call owner or recovery plan, a high score still cannot clear it for production.
 
-## 20. Pilot nhỏ trước khi mở rộng
+## 20. Small Pilots Before Broad Expansion
 
-Một pilot có mục tiêu:
-- Kiểm chứng một workload đại diện.
-- Đo chi phí và effort thực tế.
-- Kiểm tra build/deploy/rollback.
-- Kiểm tra observability và alert routing.
-- Diễn tập một failure mode.
-- Xác định quyền và escalation.
-- Đánh giá onboarding của người không tham gia pilot.
-- Xác định điều kiện scale hoặc dừng.
+A pilot aims to:
+- Validate a representative workload.
+- Measure actual costs and effort.
+- Verify build/deploy/rollback.
+- Verify observability and alert routing.
+- Rehearse at least one failure mode.
+- Clarify permissions and escalation.
+- Test onboarding by someone outside the pilot team.
+- Establish clear scale-up or stop conditions.
 
-Pilot cần timebox và success criteria. Ví dụ:
-- Deployment từ commit đến healthy dưới 10 phút.
-- Rollback đã thử và hoàn tất trong ngưỡng đã thống nhất.
-- Team thứ hai có thể deploy theo tài liệu.
-- Chi phí môi trường nằm trong budget.
-- Có người trực và runbook.
-- Backup/restore đạt mục tiêu đã đặt.
+Pilots need timeboxes and success criteria. Examples:
+- Deployment from commit to healthy under 10 minutes.
+- Rollback tested and finished within the agreed threshold.
+- A second team can deploy using only the docs.
+- Environment cost stays within budget.
+- On-call owner and runbook exist.
+- Backup/restore meets stated targets.
 
-Các số trên là minh họa. Không dùng một pilot trên workload nhẹ để suy rộng sang toàn bộ production. Chọn workload đủ đại diện cho network, storage, security và scale cần kiểm chứng.
+Numbers are illustrative. Never extrapolate a toy workload pilot to full production. Pick a pilot workload representative of real networking, storage, security, and scaling demands.
 
-## 21. Thiết kế lộ trình adoption có thể đảo ngược
+## 21. Designing a Reversible Adoption Roadmap
 
-Thay đổi nền tảng nên có các bước:
+Platform changes should progress through:
 
-1. **Observe:** thu baseline và xác định giới hạn hiện tại.
-2. **Prototype:** thử trên workload nhỏ, dữ liệu synthetic.
-3. **Pilot:** triển khai một service ít rủi ro với monitoring và rollback.
-4. **Operate:** chạy trong thời gian đủ dài để gặp upgrades, incidents và capacity changes.
-5. **Standardize:** tạo template, runbook, policy và self-service.
-6. **Expand:** thêm workload theo điều kiện.
-7. **Review:** so sánh lợi ích với TCO và toil.
-8. **Exit or evolve:** giữ, thay thế hoặc thu hẹp khi giả định thay đổi.
+1. **Observe:** gather baselines and document current limits.
+2. **Prototype:** test on a tiny workload with synthetic data.
+3. **Pilot:** deploy one low-risk service with monitoring and rollback.
+4. **Operate:** run long enough to experience upgrades, incidents, and capacity shifts.
+5. **Standardize:** build templates, runbooks, policies, and self-service.
+6. **Expand:** onboard more workloads conditionally.
+7. **Review:** compare actual gains against TCO and toil.
+8. **Exit or evolve:** keep, replace, or scale back as assumptions change.
 
-Mỗi bước cần owner và tiêu chí dừng. Nếu pilot không chứng minh được lợi ích hoặc phát hiện thiếu năng lực, có thể dừng mà không phải di chuyển toàn bộ hệ thống.
+Each stage requires an owner and stop criteria. If the pilot fails to prove value or exposes missing capability, you can halt without having migrated the whole system.
 
-## 22. Golden path giúp giảm gánh nặng cho người dùng nền tảng
+## 22. Golden Paths Reduce Burden on Platform Users
 
-Một platform team nên cung cấp một con đường chuẩn:
-- Template service và repository.
-- CI/CD pipeline mặc định.
-- Logging, metrics và tracing có sẵn.
+A platform team should provide a paved road:
+- Service and repository templates.
+- Default CI/CD pipelines.
+- Built-in logging, metrics, and tracing.
 - Health/readiness checks.
-- Secret management và workload identity.
-- Deployment strategy.
-- Resource requests/limits và autoscaling baseline.
-- Runbook/service catalog metadata.
-- Backup/restore patterns khi cần.
-- Cost tags và policy checks.
+- Secret management and workload identities.
+- Deployment strategies.
+- Baseline resource requests/limits and autoscaling.
+- Runbook and service catalog metadata.
+- Backup/restore patterns where needed.
+- Cost tags and policy checks.
 
-Golden path nên có **sensible defaults** và khả năng escape có kiểm soát. Nếu mỗi team phải tự viết Helm chart, policy, dashboard và pipeline, nền tảng mới chỉ chuyển độ phức tạp từ hạ tầng sang developer.
+Golden paths should offer **sensible defaults** with controlled escape hatches. If every team must author custom Helm charts, policies, dashboards, and pipelines, the new platform merely shifted complexity from infrastructure onto developers.
 
-Không xây platform nội bộ quá lớn trước khi có người dùng và workload. Bắt đầu bằng template, automation nhỏ và feedback thật; mở rộng theo nhu cầu lặp lại.
+Do not overbuild an internal platform before users and workloads arrive. Start with templates, lightweight automation, and real feedback; expand around recurring needs.
 
-## 23. Platform team cũng cần năng lực vận hành
+## 23. Platform Teams Need Operational Capability Too
 
-Nếu một tổ chức tạo Platform Team nhưng nhóm này chỉ có một hoặc hai người không có backup, platform trở thành single point of failure mới.
+If an organization creates a Platform Team of one or two engineers with no backup, the platform becomes a new single point of failure.
 
-Platform team cần:
-- Product owner hoặc người ưu tiên roadmap.
-- Service ownership và on-call.
-- SLO cho năng lực nền tảng.
-- Incident process và escalation.
-- Upgrade/patch lifecycle.
+A platform team needs:
+- A product owner or roadmap prioritizer.
+- Service ownership and on-call.
+- SLOs for platform capabilities.
+- Incident processes and escalation.
+- Upgrade and patch lifecycles.
 - Security and access management.
-- Capacity/cost budget.
-- Documentation và support boundaries.
-- User feedback và adoption metrics.
-- Disaster recovery cho control plane/configuration.
+- Capacity and cost budgets.
+- Documentation and clear support boundaries.
+- User feedback and adoption metrics.
+- Disaster recovery for control planes and configurations.
 
-Các nhóm sản phẩm cần biết phần nào platform chịu trách nhiệm, phần nào workload owner chịu trách nhiệm. Một platform contract tốt mô tả API, SLO, limits, support và cách escalation.
+Product teams must know where platform responsibility ends and workload owner responsibility begins. A solid platform contract documents APIs, SLOs, limits, support hours, and escalation paths.
 
-## 24. Shared responsibility matrix
+## 24. Shared Responsibility Matrix
 
-Ví dụ với managed Kubernetes:
+Example for managed Kubernetes:
 
-| Công việc | Cloud provider | Platform team | Application team |
+| Task | Cloud provider | Platform team | Application team |
 | --- | --- | --- | --- |
-| Control plane availability | Chủ yếu | Theo dõi/thiết kế usage | Không quản lý trực tiếp |
-| Node pools | Theo hợp đồng | Provision, upgrade, capacity | Đặt resource requests/limits |
-| CNI/ingress | Một phần theo dịch vụ | Cấu hình và vận hành | Khai báo service behavior |
-| RBAC/workload identity | Cơ chế nền tảng | Thiết kế policy | Dùng quyền đúng |
-| App deployment | Không | Golden path/tooling | Release và rollback |
-| App SLO | Không | Cung cấp observability | Sở hữu behavior |
-| Backup business data | Tùy dịch vụ | Cung cấp pattern/tool | Chọn policy và kiểm tra restore |
-| Incident | Hỗ trợ theo contract | Cluster/platform incident | Application/business incident |
+| Control plane availability | Primarily | Monitors/designs usage | No direct management |
+| Node pools | Per contract | Provisions, upgrades, manages capacity | Sets resource requests/limits |
+| CNI/ingress | Partial per service | Configures and operates | Declares service behavior |
+| RBAC/workload identity | Underlying mechanism | Designs policies | Uses scoped permissions properly |
+| App deployment | None | Golden paths/tooling | Releases and rollbacks |
+| App SLOs | None | Supplies observability | Owns behavior |
+| Backing up business data | Service-dependent | Provides patterns/tools | Chooses policies and tests restores |
+| Incidents | Support per contract | Cluster/platform incidents | Application/business incidents |
 
-Bảng cần được điều chỉnh theo dịch vụ và hợp đồng cụ thể. Đừng giả định cloud provider chịu trách nhiệm cho dữ liệu ứng dụng, quyền truy cập hoặc cấu hình sai.
+Adjust this table to your specific services and contracts. Never assume a cloud provider owns your application data, access permissions, or misconfigurations.
 
-## 25. Năng lực cần có trước khi vận hành Kubernetes
+## 25. Capabilities Required Before Operating Kubernetes
 
-Một nhóm cần tối thiểu hiểu hoặc có đường hỗ trợ rõ về:
-- Container image, runtime và supply chain.
+A team must minimally understand or have clear support for:
+- Container images, runtimes, and supply chains.
 - Pods, deployments, services, ingress.
-- DNS và network policies.
+- DNS and network policies.
 - Requests/limits, quotas, autoscaling.
-- ConfigMaps, secrets và workload identity.
-- Persistent volumes, storage classes và backup.
+- ConfigMaps, secrets, and workload identities.
+- Persistent volumes, storage classes, and backups.
 - Readiness/liveness/startup probes.
-- Rolling update, canary và rollback.
-- RBAC và admission policies.
-- Node drain, disruption budgets và scheduling.
-- Cluster upgrade và add-on compatibility.
-- Monitoring, logs, events và troubleshooting.
-- Incident response và capacity planning.
+- Rolling updates, canaries, and rollbacks.
+- RBAC and admission policies.
+- Node drains, disruption budgets, and scheduling.
+- Cluster upgrades and add-on compatibility.
+- Monitoring, logs, events, and troubleshooting.
+- Incident response and capacity planning.
 
-Không nhất thiết mọi developer phải là Kubernetes expert. Nhưng platform owner phải có kỹ năng chuyên sâu và application teams phải hiểu các khái niệm ảnh hưởng tới workload của mình.
+Not every developer must be a Kubernetes expert. However, the platform owner needs deep expertise, and application teams must understand concepts affecting their workloads.
 
-## 26. Năng lực cần có trước khi vận hành Kafka
+## 26. Capabilities Required Before Operating Kafka
 
-Các năng lực quan trọng:
-- Partition key và ordering semantics.
-- Consumer group, offset và rebalance.
-- Delivery semantics và idempotency.
-- Retry topic, DLQ và replay.
-- Schema evolution và registry.
-- Retention, compaction và storage.
-- Broker capacity, replication và ISR.
-- Authentication, ACL và encryption.
-- Monitoring lag/oldest age/throughput.
-- Disaster recovery và cross-cluster replication.
-- Consumer backpressure và poison messages.
-- Reconciliation khi database state và offsets lệch.
+Key competencies:
+- Partition keys and ordering semantics.
+- Consumer groups, offsets, and rebalances.
+- Delivery semantics and idempotency.
+- Retry topics, DLQs, and replays.
+- Schema evolution and registries.
+- Retention, compaction, and storage.
+- Broker capacity, replication, and ISR.
+- Authentication, ACLs, and encryption.
+- Monitoring lag, oldest age, and throughput.
+- Disaster recovery and cross-cluster replication.
+- Consumer backpressure and poison messages.
+- Reconciliation when database state and offsets diverge.
 
-Nếu không có người hiểu các semantics này, dùng managed queue với contract đơn giản hơn có thể giảm rủi ro đáng kể.
+Without engineers who understand these semantics, a managed queue with simpler contracts lowers operational risk significantly.
 
-## 27. Năng lực cần có trước khi vận hành service mesh
+## 27. Capabilities Required Before Operating a Service Mesh
 
-- Service identity và certificate lifecycle.
-- mTLS policy và trust boundaries.
+- Service identity and certificate lifecycles.
+- mTLS policies and trust boundaries.
 - Sidecar/ambient proxy resource overhead.
-- Traffic routing, retries, timeouts và circuit breaking.
-- Proxy upgrades và control plane.
-- Debugging request path.
-- Observability pipeline.
-- Network policy và egress.
-- Failure mode khi proxy/control plane unavailable.
-- Rollback và canary mesh configuration.
-- Compatibility với app protocols và health checks.
+- Traffic routing, retries, timeouts, and circuit breaking.
+- Proxy and control-plane upgrades.
+- Request-path debugging.
+- Observability pipelines.
+- Network policies and egress control.
+- Failure modes when proxies or the control plane are unavailable.
+- Rollbacks and canarying mesh configs.
+- Compatibility with application protocols and health checks.
 
-Một mesh có thể tạo cảm giác rằng security và resilience được giải quyết tự động. Thực tế, policy sai có thể chặn mọi traffic; retry policy sai có thể nhân tải; mTLS misconfiguration có thể làm cả service graph mất kết nối.
+A mesh can create the illusion that security and resilience are solved automatically. In practice, a bad policy can drop all traffic; misconfigured retries can multiply load; broken mTLS can sever the entire service graph.
 
-## 28. Năng lực cần có trước khi vận hành multi-region
+## 28. Capabilities Required Before Operating Multi-Region
 
-- Data replication semantics và lag.
-- Writer fencing và split-brain prevention.
-- RTO/RPO theo business domain.
-- DNS/global traffic routing.
-- Identity, KMS, secrets và certificates.
-- Capacity ở recovery region.
-- Cross-region network cost.
-- Backup độc lập với replication.
-- Failover/failback runbooks.
+- Data replication semantics and lag.
+- Writer fencing and split-brain prevention.
+- RTO/RPO per business domain.
+- DNS and global traffic routing.
+- Identities, KMS, secrets, and certificates.
+- Recovery-region capacity.
+- Cross-region network costs.
+- Backups independent of replication.
+- Failover and failback runbooks.
 - Synthetic end-to-end validation.
-- Reconciliation cho dữ liệu nghiệp vụ.
-- Incident coverage theo timezone.
-- Residency/compliance constraints.
+- Reconciliation for business data.
+- Time-zone incident coverage.
+- Residency and compliance constraints.
 
-Không coi replica healthy là bằng chứng DR. Phải diễn tập khôi phục và đo kết quả so với mục tiêu.
+Never treat a healthy replica as proof of DR. Rehearse recovery and measure results against targets.
 
-## 29. Failure mode khi nền tảng quá phức tạp
+## 29. Failure Modes When Platforms Are Too Complex
 
-Một nền tảng mới thường thêm failure modes:
-- Control plane outage.
+New platforms add new failure modes:
+- Control plane outages.
 - Version skew.
-- Misconfigured policy.
-- Certificate expiry.
+- Misconfigured policies.
+- Expired certificates.
 - Resource exhaustion.
-- Queue/partition imbalance.
-- Controller/operator failure.
-- DNS/network partition.
-- Storage latency hoặc volume attach failure.
-- Telemetry backend outage.
+- Queue/partition imbalances.
+- Controller/operator failures.
+- DNS/network partitions.
+- Storage latency or volume attach failures.
+- Telemetry backend outages.
 - Credential/permission drift.
-- Upgrade incompatibility.
-- Vendor API or quota limit.
+- Upgrade incompatibilities.
+- Vendor API or quota limits.
 
-Mỗi failure mode cần owner và cách phát hiện. Nếu nhóm chỉ biết happy path mà không biết khi platform degraded, nền tảng có thể làm reliability giảm thay vì tăng.
+Every failure mode needs an owner and detection signal. If teams know only the happy path and ignore platform degradation, the platform can decrease reliability rather than improve it.
 
-**Một thiết kế cần tính cả chi phí của việc nền tảng không hoạt động.** Ví dụ nếu service mesh control plane mất, data plane hiện tại có tiếp tục xử lý traffic không? Nếu Kafka cluster mất, Order có thể ghi outbox và tiếp tục hay phải từ chối checkout? Nếu CI platform lỗi, có đường rollback production đang chạy không?
+**Designs must account for the cost of the platform itself failing.** For instance, if the service mesh control plane goes down, does the existing data plane continue serving traffic? If the Kafka cluster fails, can Order still write to its outbox and proceed, or must checkout reject requests? If CI fails, is there still a path to roll back production?
 
-## 30. Operational readiness trước production
+## 30. Operational Readiness Before Production
 
-Trước khi đưa nền tảng hoặc workload phụ thuộc vào production, cần:
-- Owner team và escalation contacts.
-- SLO cho nền tảng và service.
-- Dashboard, alert và runbook.
-- Backup/restore và DR objectives.
-- Patch/upgrade cadence.
-- Security model và least privilege.
-- Capacity/quota forecast.
-- Cost budget và attribution.
-- Deployment/rollback strategy.
-- Incident command và communication.
-- On-call training và secondary coverage.
+Before moving a platform or dependent workloads into production, ensure:
+- Accountable owner team and escalation contacts.
+- Platform and service SLOs.
+- Dashboards, alerts, and runbooks.
+- Backup/restore and DR objectives.
+- Patch and upgrade cadence.
+- Security model and least privilege.
+- Capacity and quota forecasts.
+- Cost budget and attribution.
+- Deployment and rollback strategies.
+- Incident command and communication plans.
+- On-call training and secondary coverage.
 - Vendor/support contacts.
 - Exit/decommission strategy.
-- Game day hoặc failure exercise phù hợp rủi ro.
+- Game days or failure exercises proportional to risk.
 
-Nếu một nền tảng chưa có người trực, runbook hoặc cách restore, hãy giới hạn ở thử nghiệm không critical cho tới khi nghĩa vụ vận hành được giải quyết.
+If a platform lacks on-call coverage, runbooks, or restore procedures, restrict it to non-critical trials until operational obligations are met.
 
-## 31. Quản lý nâng cấp và compatibility
+## 31. Managing Upgrades and Compatibility
 
-Nền tảng phức tạp thường có nhiều thành phần versioned:
-- Kubernetes control plane, nodes và add-ons.
-- CNI, CSI, ingress controller, operators.
-- Service mesh control/data plane.
-- Kafka brokers, clients và schema registry.
-- Observability agents, collectors và backends.
-- Database engine và extensions.
-- CI runners, build images và deployment tooling.
+Complex platforms have many versioned moving parts:
+- Kubernetes control planes, nodes, and add-ons.
+- CNI, CSI, ingress controllers, operators.
+- Service mesh control/data planes.
+- Kafka brokers, clients, and schema registries.
+- Observability agents, collectors, and backends.
+- Database engines and extensions.
+- CI runners, build images, and deployment tooling.
 
-Cần:
-1. Version inventory và owner.
-2. Supported-version policy.
-3. Upgrade calendar.
-4. Staging/canary compatibility test.
-5. Backup và rollback/forward-fix plan.
+Maintain:
+1. A version inventory and owners.
+2. A supported-versions policy.
+3. An upgrade calendar.
+4. Staging/canary compatibility tests.
+5. Backup and rollback/forward-fix plans.
 6. Deprecation notices.
-7. Security patch SLA.
-8. Evidence sau nâng cấp.
-9. Kế hoạch xử lý version skew.
-10. Capacity cho công việc nâng cấp định kỳ.
+7. Security patch SLAs.
+8. Post-upgrade verification evidence.
+9. Plans for handling version skew.
+10. Reserved capacity for routine upgrade work.
 
-Nếu không có capacity cho upgrades, nền tảng sẽ dần lỗi thời và tạo security/compatibility risk. Chi phí nâng cấp phải được tính ngay từ lúc chọn công nghệ.
+Without allocated capacity for upgrades, platforms fall behind and accumulate security and compatibility risk. Factor upgrade effort in at selection time.
 
-## 32. Security: công nghệ mạnh không tự tạo ra security posture tốt
+## 32. Security: Powerful Technology Does Not Automatically Produce Strong Security
 
-Một nền tảng có nhiều policy knobs nhưng không có người hiểu chúng có thể tạo cảm giác an toàn sai.
+A platform packed with policy knobs without anyone understanding them creates a false sense of security.
 
-Các câu hỏi:
-- Ai quản lý identity và quyền?
-- Có least privilege theo workload không?
-- Secret và certificate rotation được tự động hóa chưa?
-- Network policy có test và review không?
-- Audit log được lưu và truy cập thế nào?
-- Image/dependency scanning có owner remediation không?
-- Backup có immutable/offline khi cần không?
-- Control plane và admin endpoints được bảo vệ ra sao?
-- Break-glass access có TTL, MFA và audit?
-- Có threat model và incident response?
+Questions:
+- Who manages identities and permissions?
+- Is least privilege enforced per workload?
+- Are secret and certificate rotations automated?
+- Are network policies tested and reviewed?
+- How are audit logs stored and accessed?
+- Do image/dependency scans have remediation owners?
+- Are backups immutable/offline where needed?
+- How are control planes and admin endpoints protected?
+- Does break-glass access enforce TTL, MFA, and auditing?
+- Do threat models and incident responses exist?
 
-Đừng bật mọi feature security mà không biết tác động vận hành. Nhưng cũng không chọn nền tảng đơn giản hơn bằng cách bỏ qua yêu cầu bắt buộc. Chọn giải pháp có security controls mà tổ chức có thể cấu hình, kiểm tra và duy trì.
+Never enable every security knob blindly without knowing its operational impact. Equally, never pick a simpler platform by dropping mandatory controls. Choose solutions whose security controls your organization can configure, test, and maintain.
 
-## 33. Tác động đến developer experience
+## 33. Impact on Developer Experience
 
-Một platform phức tạp có thể làm developer phải:
-- Học nhiều DSL và YAML.
-- Debug nhiều control plane.
-- Chờ pipeline dài.
-- Xin quyền qua nhiều bước.
-- Tự tạo dashboard, secret và deployment policy.
-- Phối hợp nhiều team cho một thay đổi nhỏ.
-- Giải quyết lỗi hạ tầng không thuộc domain.
-- Giữ kiến thức về quá nhiều phiên bản và tool.
+An overly complex platform forces developers to:
+- Learn multiple DSLs and YAML dialects.
+- Debug across multiple control planes.
+- Wait on slow pipelines.
+- Navigate multi-step permission requests.
+- Hand-craft dashboards, secrets, and deployment policies.
+- Coordinate with multiple teams for small changes.
+- Troubleshoot infrastructure errors outside their domain.
+- Track too many tool and version nuances.
 
-Đo developer experience bằng:
+Measure developer experience via:
 - Time to first deploy.
-- Lead time từ commit đến production.
-- Thời gian debug pipeline.
-- Số bước thủ công.
-- Số ticket cần Platform.
+- Lead time from commit to production.
+- Pipeline debugging time.
+- Count of manual steps.
+- Tickets filed to Platform.
 - Onboarding time.
-- Tỷ lệ developer có thể tự rollback.
-- Developer satisfaction theo tác vụ cụ thể.
+- Percentage of developers able to self-rollback.
+- Task-specific developer satisfaction.
 
-Một platform nội bộ tốt nên giảm cognitive load của application teams. Nếu yêu cầu mọi developer trở thành chuyên gia của tất cả thành phần nền tảng, thiết kế tổ chức chưa phù hợp.
+A good internal platform lowers cognitive load for application teams. Requiring every developer to master every platform layer indicates a misaligned organizational design.
 
-## 34. Tổ chức ownership và trực vận hành
+## 34. Organizing Ownership and On-Call
 
-Mỗi nền tảng cần:
-- Accountable team.
-- Primary/secondary on-call nếu critical.
-- Service catalog entry.
-- SLO và support contract.
-- Runbook cho failure modes.
-- Upgrade owner.
-- Security owner/approver.
-- Cost center.
-- Escalation tới vendor/provider.
-- Lifecycle/decommission owner.
+Every platform needs:
+- An accountable team.
+- Primary and secondary on-call if critical.
+- A service catalog entry.
+- SLOs and a support contract.
+- Runbooks for failure modes.
+- An upgrade owner.
+- A security owner/approver.
+- A cost center.
+- Escalation paths to vendors/providers.
+- A lifecycle/decommission owner.
 
-Không gán toàn bộ trách nhiệm cho “DevOps” chung chung. Platform team có thể sở hữu Kubernetes; application team sở hữu Order Service; Database team sở hữu database service; Security team định nghĩa policy. Các nhóm cần có ranh giới và cách phối hợp rõ.
+Never dump everything onto a generic "DevOps" bucket. Platform teams can own Kubernetes; application teams own Order Service; database teams own database services; security teams define policies. Teams need clear boundaries and handoffs.
 
-Nếu tổ chức chưa đủ người để trực 24/7, hãy chọn mức managed service và support plan phù hợp, hoặc giảm criticality/scope cho tới khi có coverage. Không giả định một kỹ sư duy nhất có thể trực mọi thành phần mọi lúc.
+If the organization lacks staff for 24/7 on-call, pick matching managed services and support plans, or limit criticality/scope until coverage exists. Never assume a single hero engineer can be on call for everything indefinitely.
 
-## 35. Ví dụ: chọn Kubernetes quá sớm
+## 35. Example: Adopting Kubernetes Too Early
 
-### Bối cảnh
+### Context
 
-Một công ty có 8 microservices, 6 kỹ sư backend và một người phụ trách hạ tầng bán thời gian. Hiện tại các service chạy trên managed container platform. Nhóm muốn chuyển sang Kubernetes vì:
-- Nhiều bài viết nói Kubernetes là chuẩn.
-- Muốn scale linh hoạt.
-- Muốn dùng Helm và service mesh.
-- Muốn có thể chạy trên nhiều cloud.
-- Một số deployment đang cần thao tác thủ công.
+A company runs 8 microservices with 6 backend engineers and one part-time infrastructure engineer. Services currently run on a managed container platform. The team wants to move to Kubernetes because:
+- Blog posts describe Kubernetes as the industry standard.
+- They want flexible scaling.
+- They want to adopt Helm and a service mesh.
+- They want multi-cloud portability.
+- A few deployments currently involve manual steps.
 
-### Rủi ro chưa được tính
+### Unaccounted risks
 
-- Chưa có owner cho cluster upgrades.
-- Chưa có người hiểu CNI/CSI/networking.
-- Không có quota/cost monitoring cho namespaces.
-- Backup của persistent workloads chưa được kiểm tra.
-- Không có runbook cho node pressure hoặc DNS failure.
-- Team chưa chuẩn hóa resource requests/limits.
-- CI/CD hiện tại đã là bottleneck, Kubernetes không tự sửa nó.
-- Portability giữa cloud chưa có business requirement cụ thể.
+- No owner for cluster upgrades.
+- Nobody understands CNI/CSI networking.
+- No namespace quota or cost monitoring.
+- Backups for persistent workloads are untested.
+- No runbooks for node pressure or DNS failures.
+- Resource requests/limits are unstandardized.
+- CI/CD is already a bottleneck that Kubernetes will not fix automatically.
+- Multi-cloud portability has no concrete business driver.
 
-### Lựa chọn theo từng bước
+### Incremental alternative
 
-1. Đo thời gian và lỗi deployment hiện tại.
-2. Chuẩn hóa pipeline và health checks trên platform hiện tại.
-3. Tạo IaC và deployment templates.
-4. Kiểm tra managed container platform có đáp ứng scale/rollout không.
-5. Nếu còn khoảng trống, thử một workload ít rủi ro trên managed Kubernetes.
-6. Đo TCO và toil sau vài chu kỳ release/upgrade.
-7. Chỉ mở rộng khi có owner, backup, runbook và capability coverage.
+1. Measure current deployment times and failure modes.
+2. Standardize pipelines and health checks on the existing platform.
+3. Introduce IaC and deployment templates.
+4. Check whether the managed container platform already handles needed scaling/rollouts.
+5. If gaps remain, pilot one low-risk workload on managed Kubernetes.
+6. Measure TCO and toil across several release/upgrade cycles.
+7. Expand only once owners, backups, runbooks, and capability coverage are in place.
 
-Có thể kết luận rằng managed container platform vẫn phù hợp; cũng có thể pilot chứng minh Kubernetes đem lại giá trị. Cả hai kết quả đều hợp lệ nếu dựa trên bằng chứng.
+The evidence may confirm the managed container platform remains sufficient, or the pilot may prove Kubernetes earns its keep. Either conclusion is valid when backed by evidence.
 
-## 36. Ví dụ: chọn Kafka khi chỉ cần task queue
+## 36. Example: Choosing Kafka When Only a Task Queue Is Needed
 
-Một hệ thống gửi email và tạo hóa đơn sau khi Order được commit. Nhóm triển khai Kafka vì muốn dùng event-driven architecture.
+A system sends emails and generates invoices after an Order commits. The team deploys Kafka to adopt event-driven architecture.
 
-Nhưng workload hiện tại:
-- Một consumer cho mỗi loại task.
-- Không cần replay nhiều tháng.
-- Ordering chỉ cần theo từng order.
-- Throughput thấp.
-- Retry và DLQ có thể được managed queue đáp ứng.
-- Không có đội vận hành broker/schema registry.
+Yet actual workload traits are:
+- One consumer per task type.
+- No need for multi-month replay.
+- Ordering needed only per order.
+- Low throughput.
+- A managed queue already handles retries and DLQs.
+- No team operates brokers or a schema registry.
 
-Managed queue hoặc broker đơn giản có thể phù hợp hơn. Nếu sau này cần nhiều consumer độc lập, event retention dài, replay hoặc stream processing, có thể đánh giá Kafka với yêu cầu mới.
+A managed queue or simpler broker fits better. Later, if multiple independent consumers, long event retention, replays, or stream processing emerge, evaluate Kafka against those new requirements.
 
-Điểm quan trọng: **chọn theo delivery semantics và operational requirement**, không chọn theo tên gọi “event-driven”.
+Key point: **choose by delivery semantics and operational requirements**, not by the buzzword "event-driven."
 
-## 37. Ví dụ: service mesh trước khi hiểu retry semantics
+## 37. Example: Adopting a Service Mesh Before Understanding Retry Semantics
 
-Một team bật mesh retry cho mọi HTTP 5xx và timeout, đồng thời application client cũng retry ba lần. Khi Payment chậm, mỗi request có thể được nhân lên nhiều lần:
-- Application gửi tối đa 4 attempts.
-- Mesh retry mỗi attempt thêm 3 lần.
-- Một request logic có thể tạo ra nhiều request vật lý hơn dự kiến.
-- Downstream bị quá tải và timeout tăng tiếp.
+A team enables mesh retries for all HTTP 5xx and timeouts while the application client also retries three times. When Payment slows down, requests multiply dramatically:
+- Application sends up to 4 attempts.
+- Mesh retries each attempt 3 more times.
+- One logical request generates far more physical requests than expected.
+- Downstream overloads further and timeouts climb.
 
-Mesh không tự làm hệ thống resilient nếu retry policy không gắn với idempotency, deadline và retry budget. Trước khi áp dụng mesh, cần hiểu retry hiện tại, thiết lập một nơi chịu trách nhiệm retry, giới hạn attempts và đo request amplification.
+A mesh does not create resilience automatically if retry policies ignore idempotency, deadlines, and retry budgets. Before adopting a mesh, audit existing retries, assign a single retry owner, bound attempts, and measure request amplification.
 
-## 38. Ví dụ: self-hosted observability nhưng thiếu năng lực lưu trữ
+## 38. Example: Self-Hosted Observability Without Storage Capacity
 
-Một nhóm cài Prometheus, Loki và Tempo vào cluster hiện tại. Ban đầu chi phí thấp, nhưng sau vài tháng:
-- Log retention tăng.
-- Metric cardinality bùng nổ.
-- Disk pressure làm collector/backend restart.
-- Backup không có hoặc restore chưa thử.
-- Upgrade làm schema/index không tương thích.
-- On-call của sản phẩm phải xử lý observability outage.
+A team installs Prometheus, Loki, and Tempo into their existing cluster. Costs start low, yet months later:
+- Log retention grows.
+- Metric cardinality explodes.
+- Disk pressure restarts collectors and backends.
+- Backups are missing or untested.
+- Upgrades introduce schema/index incompatibilities.
+- Product on-call ends up fighting observability outages.
 
-Lựa chọn tốt hơn có thể là:
-- Managed backend cho một số signal.
-- Self-host một thành phần có volume ổn định và owner.
-- Giới hạn retention/sampling/cardinality.
-- Tách observability workloads khỏi application resource pool.
-- Có SLO, backup, upgrade và cost budget riêng.
+Better alternatives:
+- Managed backends for selected signals.
+- Self-hosting only one stable-volume component with a dedicated owner.
+- Bounding retention, sampling, and cardinality.
+- Isolating observability workloads from application resource pools.
+- Dedicated SLOs, backups, upgrades, and cost budgets.
 
-Không nên đánh giá self-hosted chỉ bằng compute bill; tính cả thời gian kỹ sư và risk khi telemetry biến mất đúng lúc incident.
+Never judge self-hosted options by compute bills alone; factor in engineering time and the risk of telemetry vanishing mid-incident.
 
-## 39. Ví dụ: multi-region active-active khi domain chưa có consistency model
+## 39. Example: Active-Active Multi-Region Without Domain Consistency Models
 
-Hai region cùng nhận cập nhật Order. Một client gửi cancel ở Region A trong khi Payment callback xác nhận ở Region B. Nếu không có conflict resolution, writer fencing hoặc aggregate ownership rõ, hệ thống có thể:
-- Order chuyển CANCELLED.
-- Payment chuyển CAPTURED.
-- Một region phát event `OrderCancelled`, region kia phát `OrderPaid`.
-- Inventory release reservation trong khi shipment đã bắt đầu.
+Two regions concurrently accept Order updates. A client cancels in Region A while a Payment callback confirms in Region B. Without conflict resolution, writer fencing, or clear aggregate ownership:
+- Order transitions to `CANCELLED`.
+- Payment transitions to `CAPTURED`.
+- One region emits `OrderCancelled`, the other `OrderPaid`.
+- Inventory releases the reservation while shipment begins.
 
-Active-active không giải quyết consistency tự động. Trước khi chọn, phải xác định command ownership, ordering, idempotency, conflict resolution, compensation và business invariants. Active-passive hoặc một writer region có thể an toàn hơn trong giai đoạn đầu.
+Active-active never resolves consistency automatically. Before choosing it, design command ownership, ordering, idempotency, conflict resolution, compensation, and business invariants. Active-passive or single-writer regions are often safer starting points.
 
-## 40. Build vs buy vs managed: đánh giá đúng ranh giới
+## 40. Build vs. Buy vs. Managed: Evaluating the Right Boundary
 
-Khi lựa chọn một nền tảng, có ba hướng:
-- **Build:** tự xây capability hoặc vận hành phần mềm mã nguồn mở.
-- **Buy:** mua sản phẩm/vendor solution.
-- **Managed:** dùng dịch vụ được nhà cung cấp vận hành một phần.
+Three paths when selecting a platform:
+- **Build:** create the capability internally or self-operate open-source software.
+- **Buy:** purchase a vendor product/solution.
+- **Managed:** use a service partially operated by a provider.
 
-Đánh giá:
-- Core competency: đây có phải năng lực tạo khác biệt cho sản phẩm?
-- Operational staffing: ai chịu trách nhiệm 24/7?
-- Customization: cần tùy biến đến mức nào?
-- Compliance/data residency: dữ liệu có được phép ra ngoài?
-- Exit cost: có thể export và chuyển sang phương án khác?
-- SLA/support: có cam kết và escalation thực?
-- Cost curve: giá tăng theo usage ra sao?
-- Integration: IAM, observability, deployment và data access.
+Evaluate:
+- Core competency: does this differentiate the product?
+- Operational staffing: who covers 24/7?
+- Customization: how much tailoring is truly required?
+- Compliance/data residency: can data leave specific environments?
+- Exit cost: can you export and migrate elsewhere?
+- SLA/support: are commitments and escalation real?
+- Cost curve: how does pricing scale with usage?
+- Integration: IAM, observability, deployments, and data access.
 - Vendor risk: lock-in, roadmap, region availability.
 
-Nếu nền tảng không tạo lợi thế cạnh tranh và managed option đáp ứng yêu cầu, việc tự vận hành có thể không đáng. Nếu cần kiểm soát sâu hoặc có workload đặc thù, self-host có thể hợp lý khi tổ chức đủ năng lực.
+If a platform creates no competitive advantage and a managed option meets requirements, self-operating may not pay off. If deep control or specialized workloads demand it, self-hosting can fit once organizational capability is ready.
 
-## 41. Tổ chức platform team theo nhu cầu thực
+## 41. Forming a Platform Team Around Real Needs
 
-Một platform team nên được hình thành từ các nhu cầu lặp lại, không phải từ mong muốn sở hữu nhiều công nghệ.
+A platform team should grow out of recurring needs, not a desire to own shiny tools.
 
-Có thể bắt đầu bằng:
-- Một người/nhóm nhỏ phụ trách golden path CI/CD.
-- Một service catalog và template.
-- Observability conventions và dashboard mẫu.
-- IaC modules có policy.
+Start with:
+- One engineer or small group owning CI/CD golden paths.
+- A service catalog and templates.
+- Observability conventions and sample dashboards.
+- Policy-backed IaC modules.
 - Self-service database/broker provisioning.
-- Upgrade/patch process.
-- Documentation và office hours.
+- Upgrade and patch workflows.
+- Documentation and office hours.
 
-Khi số workload và người dùng tăng, platform có thể phát triển thành sản phẩm nội bộ với roadmap, SLO, support model và cost allocation.
+As workloads and users scale, the platform can mature into an internal product with a roadmap, SLOs, support model, and cost allocation.
 
-Không nên tạo một team chuyên trách cho mỗi công nghệ khi workload chưa đủ. Một nhóm Platform nhỏ có thể quản lý một số capability chuẩn hóa, còn domain teams sở hữu behavior và dữ liệu của service.
+Do not spin up a dedicated team per technology before workload scale justifies it. A small Platform group can manage standardized capabilities while domain teams own service behaviors and data.
 
-## 42. Dùng maturity gate thay vì checklist công nghệ
+## 42. Maturity Gates Instead of Technology Checklists
 
-Trước khi mở rộng một nền tảng, có thể yêu cầu bằng chứng:
-- Có owner và backup owner.
-- Có ít nhất một người ngoài nhóm pilot có thể triển khai theo tài liệu.
-- Có dashboard và alert actionable.
-- Có runbook cho failure modes chính.
-- Có rollback hoặc recovery đã thử.
-- Có security/access policy.
-- Có cost forecast và budget.
-- Có version/upgrade policy.
-- Có support/escalation.
-- Có tiêu chí dừng hoặc exit.
+Before expanding a platform, require evidence:
+- Owner and backup owner assigned.
+- At least one person outside the pilot team can deploy from docs.
+- Actionable dashboards and alerts exist.
+- Runbooks cover major failure modes.
+- Rollback or recovery has been tested.
+- Security/access policies are in place.
+- Cost forecast and budget exist.
+- Version/upgrade policy is defined.
+- Support/escalation paths exist.
+- Stop or exit criteria are documented.
 
-Maturity gate nên theo rủi ro và criticality. Một thử nghiệm sandbox không cần cùng tiêu chuẩn với một control plane phục vụ toàn bộ production. Nhưng khi nền tảng trở thành dependency critical, không thể dựa vào trí nhớ của tác giả.
+Scale maturity gates to risk and criticality. A sandbox experiment does not require the same rigor as a control plane serving all of production. Once a platform becomes a critical dependency, you cannot rely on the author's memory.
 
-## 43. Đo giá trị sau khi triển khai
+## 43. Measuring Value After Deployment
 
-Một nền tảng mới phải chứng minh lợi ích bằng chỉ số:
+A new platform must prove value with metrics:
 
-| Mục tiêu | Chỉ số |
+| Goal | Metrics |
 | --- | --- |
-| Deploy nhanh hơn | Lead time, deployment duration |
-| Release an toàn hơn | Change failure rate, rollback rate |
-| Scale tốt hơn | Time to scale, saturation, cost per request |
-| Reliability tốt hơn | SLO attainment, incidents, MTTR |
+| Faster deploys | Lead time, deployment duration |
+| Safer releases | Change failure rate, rollback rate |
+| Better scaling | Time to scale, saturation, cost per request |
+| Higher reliability | SLO attainment, incidents, MTTR |
 | Developer autonomy | Self-service adoption, ticket volume |
-| Vận hành tốt hơn | Toil hours, pages, upgrade success |
-| Chi phí hợp lý | TCO per workload, idle capacity |
-| Onboarding dễ hơn | Time to first deploy, training time |
-| DR tốt hơn | Observed RTO/RPO, restore success |
-| Security tốt hơn | Patch latency, access review, policy violations |
+| Better operations | Toil hours, pages, upgrade success |
+| Sensible cost | TCO per workload, idle capacity |
+| Easier onboarding | Time to first deploy, training time |
+| Stronger DR | Observed RTO/RPO, restore success |
+| Stronger security | Patch latency, access reviews, policy violations |
 
-So sánh trước/sau trong cùng điều kiện hoặc ghi rõ các khác biệt. Không chỉ đếm số service đã chuyển lên nền tảng. Adoption cao không chứng minh nền tảng phù hợp nếu developer bị bắt buộc dùng và operational cost tăng.
+Compare before and after under comparable conditions, or note differences explicitly. Do not merely count services migrated onto the platform. High adoption proves nothing if developers are mandated to use it while operational costs climb.
 
-## 44. Các tín hiệu nên dừng hoặc thu hẹp adoption
+## 44. Signals to Pause or Scale Back Adoption
 
-Cân nhắc dừng mở rộng nếu:
-- Không có owner vận hành lâu dài.
-- Chi phí tăng nhưng mục tiêu kỹ thuật không cải thiện.
-- Platform incidents gây ảnh hưởng lớn hơn lỗi mà nó được thiết kế để ngăn.
-- Nhiều thao tác vẫn phải làm thủ công.
-- On-call không thể chẩn đoán failure modes.
-- Upgrade bị trì hoãn do thiếu kỹ năng.
-- Team phụ thuộc vào một cá nhân.
-- Managed alternative đáp ứng tốt hơn với TCO thấp hơn.
-- Workload chưa cần tính năng nâng cao.
-- Migration làm giảm release autonomy hoặc developer flow.
-- Pilot không đạt success criteria đã đặt.
-- Security/DR requirements không được đáp ứng.
+Consider halting expansion if:
+- No long-term operational owner exists.
+- Costs climb without measurable technical gains.
+- Platform incidents cause broader damage than the failures it aimed to prevent.
+- Many tasks remain manual.
+- On-call cannot diagnose failure modes.
+- Upgrades get deferred due to missing skills.
+- Teams rely on one single individual.
+- A managed alternative satisfies needs at lower TCO.
+- Workloads do not yet need advanced features.
+- Migration reduces release autonomy or developer flow.
+- The pilot missed its success criteria.
+- Security or DR requirements go unmet.
 
-Dừng adoption không phải thất bại. Đó là quyết định quản trị rủi ro dựa trên bằng chứng. Có thể giữ nền tảng ở phạm vi nhỏ, chuyển sang managed option hoặc quay về kiến trúc đơn giản hơn.
+Stopping adoption is not failure. It is evidence-based risk management. Keep the platform narrowly scoped, switch to a managed option, or return to a simpler architecture.
 
-## 45. Migration và exit strategy phải có từ đầu
+## 45. Migration and Exit Strategies Must Exist from Day One
 
-Một lựa chọn tốt cần có đường đi ra:
-- Dữ liệu có thể export ở định dạng nào?
-- Workload có phụ thuộc API riêng của vendor không?
-- Có thể chuyển secrets, identity và network không?
-- Artifact có lưu ở registry độc lập không?
-- Configuration có thể version hóa?
-- Contract và schema có độc lập khỏi implementation?
-- Có thể chạy song song trong thời gian migration không?
-- Cutover/rollback có được thử?
-- Chi phí và thời gian exit là bao nhiêu?
-- Ai chịu trách nhiệm khi nền tảng bị retire?
+A sound choice includes an exit path:
+- In what formats can data be exported?
+- Do workloads rely on vendor-proprietary APIs?
+- Can secrets, identities, and networking be migrated?
+- Are artifacts stored in an independent registry?
+- Is configuration version-controlled?
+- Are contracts and schemas decoupled from implementations?
+- Can old and new run side by side during migration?
+- Have cutovers and rollbacks been rehearsed?
+- What are exit time and cost?
+- Who owns decommissioning the retired platform?
 
-Không cần xây abstraction để che mọi vendor feature. Nhưng cần hiểu mức lock-in và chấp nhận nó có chủ đích. Một managed service có thể là lựa chọn tốt nếu lợi ích vượt chi phí exit; điều quan trọng là biết trade-off.
+You do not need leaky abstractions hiding every vendor capability. Just understand the degree of lock-in and accept it deliberately. A managed service can be the right choice when benefits exceed exit costs; knowing the trade-off is what matters.
 
-## 46. Những sai lầm thường gặp khi lựa chọn nền tảng
+## 46. Common Pitfalls When Selecting Platforms
 
-| Sai lầm | Hậu quả | Cách tiếp cận |
+| Pitfall | Consequence | Better approach |
 | --- | --- | --- |
-| Chọn vì công ty lớn đang dùng | Bỏ qua khác biệt về quy mô và đội ngũ | Bắt đầu từ problem statement |
-| Dùng Kubernetes để sửa CI/CD yếu | Vẫn chậm, thêm lớp vận hành | Sửa pipeline trước |
-| Dùng Kafka cho mọi async task | Broker/offset/schema complexity không cần thiết | Chọn queue hay stream theo semantics |
-| Bật service mesh để có retry mặc định | Retry amplification và debug khó | Thiết kế timeout/idempotency/retry budget |
-| Tự host mọi observability backend | Toil, storage và upgrade burden | So sánh TCO managed/self-host |
-| Chọn active-active chỉ để tăng availability | Split-brain và consistency risk | BIA, RTO/RPO và writer model |
-| Xây platform trước khi có users | Overbuilding và thiếu feedback | Pilot từ nhu cầu lặp lại |
-| Không tính training/on-call | Phụ thuộc một vài chuyên gia | Capability plan và backup coverage |
-| Không có rollback/exit | Lock-in và migration risk | Reversibility từ ADR |
-| Đánh giá bằng demo | Bỏ qua incident/upgrade/recovery | Pilot đủ dài với failure exercise |
-| Dùng quá nhiều công nghệ cho một capability | Tăng dependency và vận hành | Chuẩn hóa và loại bỏ trùng lặp |
-| Chỉ tính cloud bill | Bỏ qua engineering opportunity cost | TCO toàn phần |
-| Managed được coi là không cần owner | Cấu hình sai và shared responsibility gap | Ranh giới trách nhiệm rõ |
-| Chuyển hết complexity sang Platform | Platform thành bottleneck | Golden paths và self-service |
-| Không đo adoption outcomes | Không biết có tạo giá trị không | Baseline và success metrics |
+| Choosing because big tech uses it | Ignores scale and team differences | Start with a problem statement |
+| Using Kubernetes to fix weak CI/CD | Remains slow with added ops burden | Fix the pipeline first |
+| Using Kafka for every async task | Unnecessary broker/offset/schema complexity | Pick queue vs. stream by semantics |
+| Enabling a mesh for default retries | Retry amplification and harder debugging | Design timeouts, idempotency, retry budgets |
+| Self-hosting all observability backends | Heavy toil, storage, and upgrade burden | Compare managed vs. self-hosted TCO |
+| Picking active-active just for availability | Split-brain and consistency risk | Use BIA, RTO/RPO, and clear writer models |
+| Building a platform before having users | Overbuilding without feedback | Pilot from recurring needs |
+| Ignoring training and on-call | Reliance on a few experts | Capability plans and backup coverage |
+| Lacking rollback and exit plans | Lock-in and migration risk | Build reversibility into ADRs |
+| Evaluating via demos | Misses incidents, upgrades, and recovery | Run long pilots with failure drills |
+| Using too many tools per capability | More dependencies and toil | Standardize and remove overlap |
+| Counting only cloud bills | Ignores engineering opportunity cost | Full TCO accounting |
+| Assuming managed means no owner | Misconfigurations and shared-responsibility gaps | Clarify responsibility boundaries |
+| Dumping all complexity onto Platform | Platform becomes a bottleneck | Golden paths and self-service |
+| Not measuring adoption outcomes | Unknown whether value was created | Baselines and success metrics |
 
-## 47. Checklist trước khi chọn một nền tảng mới
+## 47. Checklist Before Choosing a New Platform
 
-- [ ] Có problem statement cụ thể và dữ liệu chứng minh.
-- [ ] Có mục tiêu đo được về latency, scale, reliability, security hoặc developer flow.
-- [ ] Đã xem xét cải tiến nền tảng hiện tại.
-- [ ] Đã so sánh giải pháp đơn giản hơn và managed alternatives.
-- [ ] Đã xác định workload và phạm vi cần áp dụng.
-- [ ] Đã đánh giá kỹ năng, staffing, on-call và backup coverage.
-- [ ] Có accountable owner và support/escalation model.
-- [ ] Đã tính TCO gồm compute, storage, network, license và nhân lực.
-- [ ] Có security, IAM, secrets và compliance plan.
-- [ ] Có monitoring, SLO, alert và runbook.
-- [ ] Có backup/restore/DR phù hợp.
-- [ ] Có upgrade, patch và compatibility policy.
-- [ ] Có pilot, success criteria và stop conditions.
-- [ ] Có migration/rollback/exit strategy.
-- [ ] Có kế hoạch đào tạo và knowledge transfer.
-- [ ] Có cách đo lợi ích sau adoption.
+- [ ] Concrete problem statement backed by data.
+- [ ] Measurable goals for latency, scale, reliability, security, or developer flow.
+- [ ] Improvements to the current platform evaluated first.
+- [ ] Simpler solutions and managed alternatives compared.
+- [ ] Target workloads and adoption scope defined.
+- [ ] Skills, staffing, on-call, and backup coverage assessed.
+- [ ] Accountable owner and support/escalation model defined.
+- [ ] Full TCO estimated across compute, storage, network, licenses, and engineering hours.
+- [ ] Security, IAM, secrets, and compliance plan ready.
+- [ ] Monitoring, SLOs, alerts, and runbooks planned.
+- [ ] Appropriate backup/restore/DR designed.
+- [ ] Upgrade, patch, and compatibility policies defined.
+- [ ] Pilot, success criteria, and stop conditions defined.
+- [ ] Migration, rollback, and exit strategies documented.
+- [ ] Training and knowledge transfer planned.
+- [ ] Post-adoption value measurement defined.
 
-## 48. Checklist vận hành sau khi áp dụng
+## 48. Post-Adoption Operational Checklist
 
-- [ ] Service/platform catalog ghi owner và lifecycle.
-- [ ] Dashboard phản ánh health, saturation và business impact.
-- [ ] Alerts có action và escalation rõ.
-- [ ] Runbook được người không phải tác giả sử dụng được.
-- [ ] On-call có primary/secondary coverage.
-- [ ] Backup/restore được thử định kỳ theo rủi ro.
-- [ ] Upgrade được thực hiện theo lịch và có rollback.
-- [ ] Security patches và certificate/secret rotation có owner.
-- [ ] Capacity/quota được forecast.
-- [ ] Cost được phân bổ và review.
-- [ ] Incident và toil được phân tích.
-- [ ] Developer feedback được thu thập.
-- [ ] Có cơ chế retire features/add-ons không còn dùng.
-- [ ] Dependency và version compatibility được theo dõi.
-- [ ] Adoption tiếp tục tạo giá trị đo được.
+- [ ] Service/platform catalog records owners and lifecycles.
+- [ ] Dashboards reflect health, saturation, and business impact.
+- [ ] Alerts have clear actions and escalations.
+- [ ] Runbooks are usable by engineers other than the author.
+- [ ] On-call has primary and secondary coverage.
+- [ ] Backups/restores are tested regularly per risk.
+- [ ] Upgrades run on schedule with rollback plans.
+- [ ] Security patches and certificate/secret rotations have owners.
+- [ ] Capacity and quotas are forecasted.
+- [ ] Costs are attributed and reviewed.
+- [ ] Incidents and toil are analyzed.
+- [ ] Developer feedback is collected.
+- [ ] Unused features and add-ons have retirement processes.
+- [ ] Dependencies and version compatibility are tracked.
+- [ ] Adoption continues delivering measurable value.
 
-## 49. Câu hỏi thường gặp
+## 49. Frequently Asked Questions
 
-**Khi nào nên chọn Kubernetes?**
+**When should we choose Kubernetes?**
 
-Khi có nhu cầu orchestration, scheduling, isolation, rollout hoặc platform consistency đủ rõ, và tổ chức có năng lực vận hành cluster/workloads. Nếu chỉ có vài service và managed container platform đáp ứng, Kubernetes có thể chưa mang lại lợi ích tương xứng.
+When orchestration, scheduling, isolation, rollout, or platform consistency needs are clear and the organization can operate clusters and workloads. With only a few services well served by a managed container platform, Kubernetes may not yet repay its cost.
 
-**Có phải công ty nhỏ không nên dùng công nghệ phức tạp?**
+**Should small companies avoid complex technology altogether?**
 
-Không. Quy mô công ty không quyết định duy nhất. Một startup có yêu cầu compliance hoặc throughput đặc thù có thể cần nền tảng chuyên biệt. Điều kiện là phải có owner, kỹ năng, support và ngân sách tương ứng.
+No. Company size alone does not decide. A startup with strict compliance or specialized throughput needs may require specialized platforms. The condition is having matching owners, skills, support, and budget.
 
-**Managed service có giải quyết hết operational burden không?**
+**Do managed services eliminate all operational burden?**
 
-Không. Nó chuyển một phần trách nhiệm cho provider. Tổ chức vẫn phải quản lý configuration, IAM, data, limits, monitoring, recovery và application behavior. Cần đọc shared responsibility model.
+No. They shift part of the responsibility to the provider. Your organization still owns configuration, IAM, data, limits, monitoring, recovery, and application behavior. Always read the shared responsibility model.
 
-**Nếu chưa có kỹ năng, có thể học trong lúc chạy production không?**
+**If we lack skills today, can we learn while running production?**
 
-Có thể học qua pilot, sandbox, training và managed service với phạm vi rủi ro thấp. Không nên đưa một nền tảng chưa hiểu failure modes vào đường đi critical mà không có hỗ trợ và recovery plan.
+Learn through pilots, sandboxes, training, and managed services in low-risk scopes. Never place a platform whose failure modes nobody understands onto a critical path without support and recovery plans.
 
-**Có nên xây Platform Team trước khi có nhiều microservices?**
+**Should we build a Platform Team before having many microservices?**
 
-Nên giải quyết các nhu cầu lặp lại trước. Có thể bắt đầu với golden path CI/CD, templates và observability conventions. Chỉ mở rộng thành platform product khi có users, demand và capacity duy trì.
+Solve recurring needs first. Start with golden-path CI/CD, templates, and observability conventions. Grow into a platform product only when users, demand, and maintenance capacity exist.
 
-**Làm sao biết nền tảng quá phức tạp?**
+**How do we tell when a platform is too complex?**
 
-Khi thời gian duy trì, debug, upgrade và phối hợp tăng nhanh hơn giá trị nó tạo ra; khi chỉ một người hiểu; khi các nhóm không tự deploy/rollback được; hoặc khi incident của platform ảnh hưởng nhiều workload.
+When maintenance, debugging, upgrades, and coordination grow faster than delivered value; when only one person understands it; when teams cannot deploy or roll back independently; or when platform incidents disrupt many workloads.
 
-**Một pilot kéo dài bao lâu là đủ?**
+**How long should a pilot run?**
 
-Không có con số cố định. Pilot phải đủ dài để kiểm tra deployment, một lần thay đổi cấu hình, capacity, backup/restore hoặc upgrade phù hợp. Một demo vài giờ không đủ để kết luận về operational fit.
+There is no fixed number. Run it long enough to test deployments, configuration changes, capacity behavior, and relevant backups/restores or upgrades. A few-hour demo never proves operational fit.
 
-**Có nên dùng Kafka vì cần event-driven architecture?**
+**Should we use Kafka just because we want event-driven architecture?**
 
-Không mặc định. Nếu cần durable queue cho task đơn giản, managed queue có thể phù hợp. Kafka hợp lý khi cần retained event log, nhiều consumer, replay, throughput hoặc stream processing với owner vận hành.
+Not by default. For durable task queues, a managed queue often suffices. Kafka fits when you need retained event logs, multiple consumers, replays, high throughput, or stream processing with an operational owner.
 
-**Service mesh có giúp bảo mật tự động không?**
+**Does a service mesh handle security automatically?**
 
-Nó cung cấp cơ chế như workload identity và mTLS, nhưng policy, certificate lifecycle, trust boundaries và incident response vẫn cần thiết kế. Cấu hình sai có thể làm traffic gián đoạn.
+It supplies primitives like workload identity and mTLS, yet policies, certificate lifecycles, trust boundaries, and incident responses still need design. Misconfigurations can disrupt traffic.
 
-**Tại sao phải tính chi phí nhân lực vào TCO?**
+**Why include engineering hours in TCO?**
 
-Vì kỹ sư dành thời gian nâng cấp, trực, debug và duy trì nền tảng thì không thể dùng thời gian đó cho công việc khác. Bỏ qua chi phí này khiến self-hosted trông rẻ giả tạo.
+Because engineers upgrading, paging on, debugging, and maintaining a platform cannot spend those hours on product work. Ignoring engineering cost makes self-hosted setups look artificially cheap.
 
-**Có thể bắt đầu đơn giản rồi nâng cấp sau không?**
+**Can we start simple and upgrade later?**
 
-Có, nếu lựa chọn ban đầu giữ được đường tiến hóa: data portability, contracts rõ, IaC, observability và migration plan. Không cần xây sẵn toàn bộ complexity của tương lai chưa chắc xảy ra.
+Yes, if initial choices preserve evolutionary paths: data portability, clear contracts, IaC, observability, and migration plans. You do not need to build upfront for hypothetical future complexity.
 
-**Khi nào nên dừng một nền tảng đã đầu tư?**
+**When should we retire a platform we invested in?**
 
-Khi lợi ích không còn bù TCO/risk, nhu cầu thay đổi hoặc có phương án phù hợp hơn. Hãy đo chi phí exit, chuyển workload từng phần và giữ recovery path trong migration.
+When benefits no longer justify TCO/risk, requirements change, or a better-fitting option emerges. Measure exit costs, migrate workloads incrementally, and keep recovery paths active during migration.
 
-**Ai chịu trách nhiệm nếu platform gây outage?**
+**Who is accountable if a platform causes an outage?**
 
-Platform owner chịu trách nhiệm phần nền tảng họ sở hữu; application owner chịu trách nhiệm behavior và SLO ứng dụng; incident commander điều phối tác động chung. Shared responsibility cần được ghi rõ trong service catalog và support contract.
+The platform owner owns the platform components they run; application owners own application behavior and SLOs; incident commanders coordinate cross-cutting impact. Record shared responsibility clearly in catalogs and support contracts.
 
-**Có nên chọn nền tảng có nhiều tính năng nhất để tránh phải thay đổi sau này?**
+**Should we choose the most feature-rich platform to avoid migrating later?**
 
-Không. Tính năng không dùng vẫn tạo surface area, upgrade burden và rủi ro cấu hình. Chọn capability cần thiết hiện tại và một lộ trình mở rộng có thể đảo ngược.
+No. Unused features still enlarge attack surface, upgrade burden, and configuration risk. Pick capabilities needed now along with a reversible growth path.
 
 ---
 
-**Nguyên lý ghi nhớ:** *Chọn nền tảng theo vấn đề đã đo, năng lực vận hành và tổng chi phí sở hữu. Một công nghệ mạnh chỉ tạo giá trị khi tổ chức có người chịu trách nhiệm, kỹ năng, quy trình, bảo mật, khả năng phục hồi và ngân sách để duy trì nó. Bắt đầu ở phạm vi nhỏ, đo lợi ích thật, chuẩn hóa golden path rồi mở rộng theo nhu cầu; độ phức tạp phải đi sau năng lực và giá trị.*
+**Key takeaway:** *Select platforms based on measured problems, operational capability, and total cost of ownership. Powerful technology creates value only when the organization has accountable owners, skills, processes, security, recovery plans, and budget to sustain it. Start small, measure real benefits, standardize golden paths, and expand with demand; complexity should follow capability and value.*

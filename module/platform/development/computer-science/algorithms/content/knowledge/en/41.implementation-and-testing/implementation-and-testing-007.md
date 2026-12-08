@@ -1,60 +1,60 @@
-# Truy vết một lần chạy bằng bảng trạng thái
+# Tracing an Execution with a State Table
 
-## 1. Truy vết là gì và vì sao cần bảng trạng thái?
+## 1. What Is Tracing and Why Use a State Table?
 
-Trong phần **Cài đặt và kiểm thử** thuật toán, **truy vết một lần chạy (execution trace, dry-run)** là việc theo dõi từng bước quan trọng khi một thuật toán xử lý **một đầu vào cụ thể**. Thay vì chỉ ghi đầu vào và kết quả, ta ghi trạng thái **trước và sau** mỗi bước để hiểu chính xác chương trình đi theo nhánh nào, biến nào thay đổi và tại sao.
+In **Implementation and Testing** of algorithms, **tracing a single run (execution trace, dry-run)** means tracking every significant step as an algorithm processes **one concrete input**. Rather than recording only the input and final output, we record state **before and after** each step to see exactly which branch the program takes, which variables change, and why.
 
-Một **bảng trạng thái (state table)** là bản ghi có cấu trúc. Một hàng thường tương ứng với một vòng lặp, một lần lấy phần tử khỏi queue, một lần nới lỏng cạnh, hoặc một chuyển trạng thái DP. Các cột chứa những thông tin tối thiểu đủ giải thích bước ấy.
+A **state table** is a structured log. One row typically corresponds to one loop iteration, one queue dequeue, one edge relaxation, or one DP state transition. Columns hold the minimal information needed to explain that step.
 
-Ví dụ tìm vị trí đầu tiên có giá trị không nhỏ hơn `key` trong mảng đã sắp xếp:
+For example, finding the first position with a value not less than `key` in a sorted array:
 
 ~~~text
 a = [1, 2, 2, 2, 4, 7]
 key = 2
 ~~~
 
-Nếu chỉ ghi `answer = 1`, ta chưa thấy tại sao thuật toán không trả 2 hoặc 3. Bảng trạng thái sẽ cho biết các khoảng tìm kiếm bị loại dần và vị trí cuối cùng là 1.
+Recording only `answer = 1` fails to show why the algorithm did not return 2 or 3. A state table shows how candidate intervals are eliminated step by step until position 1 remains.
 
-### Bảng trạng thái giúp trả lời điều gì?
+### What Questions Does a State Table Answer?
 
-- **Điều kiện khởi tạo:** biến nào có giá trị ban đầu và có đúng quy ước chỉ số không?
-- **Nhánh thực thi:** điều kiện nào quyết định bước chuyển?
-- **Chuyển trạng thái:** sau một bước, những biến nào thay đổi?
-- **Bất biến:** trạng thái có tiếp tục thỏa điều kiện cần cho tính đúng không?
-- **Tiến triển:** hàm đo tiến triển có giảm/tăng để chứng minh vòng lặp kết thúc?
-- **Kết quả:** trạng thái dừng được chuyển thành đáp án như thế nào?
-- **Sai lệch:** dòng nào đầu tiên khác kết quả kỳ vọng hoặc quy tắc đúng?
+- **Initialization:** which variables start with which values, and do they follow the index convention?
+- **Execution branching:** which condition determines each transition?
+- **State transition:** after one step, which variables change?
+- **Invariant:** does the state continue satisfying the correctness condition?
+- **Progress:** does the progress measure decrease/increase to prove termination?
+- **Result extraction:** how does the stopping state produce the final answer?
+- **First divergence:** which row first deviates from expected behavior or rules?
 
-Một trace là **bằng chứng quan sát cho một input cụ thể**, không tự động là chứng minh đúng với mọi input. Nó bổ sung cho lập luận bất biến, kiểm thử, debug và so sánh với oracle độc lập.
+A trace is **observational evidence for one specific input**, not automatically a proof for all inputs. It complements invariant proofs, testing, debugging, and independent-oracle verification.
 
-### Hai ví dụ xuyên suốt
+### Two Running Examples
 
-Bài dùng hai thuật toán để minh họa nhiều kiểu trạng thái:
+This lesson uses two algorithms to illustrate different kinds of state:
 
-1. **Binary search kiểu `lower_bound`**: trạng thái chỉ gồm vài số nguyên và một quyết định nhánh; bảng rất gọn.
-2. **BFS trên đồ thị**: trạng thái chứa hàng đợi, tập đã thăm, khoảng cách và cha; cần snapshot hợp lý để tránh nhầm thứ tự.
+1. **Binary search (`lower_bound`)**: state consists of just a few integers and a branch decision; the table is very compact.
+2. **Graph BFS**: state includes a queue, visited set, distances, and parents; careful snapshotting avoids ordering confusion.
 
-Có chương trình Java 17 độc lập in hai bảng và tự chạy các phép đối chứng trên input nhỏ.
+A standalone Java 17 program prints both tables and runs automated verification on small inputs.
 
-## 2. Xác định một “bước” trước khi lập bảng
+## 2. Defining a "Step" Before Building the Table
 
-Mỗi thuật toán có **độ hạt (granularity)** khác nhau. Một hàng bảng không nhất thiết là một dòng mã nguồn; nó là một đơn vị có ý nghĩa thuật toán.
+Every algorithm has a different **granularity**. A table row is not necessarily one line of source code; it is a meaningful algorithmic unit.
 
-| Thuật toán | Đơn vị một hàng thường hợp lý | Trạng thái cần ghi |
+| Algorithm | Sensible Row Unit | State to Record |
 | --- | --- | --- |
-| Binary search | Một vòng `while` | `lo,hi,mid,a[mid],nhánh` |
-| Two pointers | Một lượt di chuyển con trỏ | `left,right,điều kiện,tổng` |
-| Sliding window | Một thao tác thêm/bớt | `L,R,windowStatistic` |
-| BFS | Một lần lấy đỉnh khỏi queue | `queue,đỉnh lấy,đỉnh mới,dist` |
-| DFS | Một sự kiện enter/exit hoặc stack step | `stack,color,parent` |
-| Dijkstra | Một lần extract-min hoặc relax | `heap,distance,edge,newDistance` |
-| DP | Một lần tính trạng thái | `i,j,giá trị phụ thuộc,dp[i][j]` |
-| Union-Find | Một lệnh `union/find` | `parent,rank/size,component` |
-| Sorting | Một lần so sánh/hoán đổi có ý nghĩa | `i,j,pivot,đoạn mảng` |
+| Binary search | One `while` iteration | `lo,hi,mid,a[mid],branch` |
+| Two pointers | One pointer move | `left,right,condition,sum` |
+| Sliding window | One add/remove operation | `L,R,windowStatistic` |
+| BFS | One vertex dequeue | `queue,popped,discovered,dist` |
+| DFS | One enter/exit event or stack step | `stack,color,parent` |
+| Dijkstra | One extract-min or relax | `heap,distance,edge,newDistance` |
+| DP | One state evaluation | `i,j,dependencies,dp[i][j]` |
+| Union-Find | One `union`/`find` call | `parent,rank/size,components` |
+| Sorting | One meaningful compare/swap | `i,j,pivot,subarray` |
 
-### Quy tắc một hàng, một checkpoint
+### One-Row, One-Checkpoint Rule
 
-Chọn một điểm nhất quán để đọc trạng thái, ví dụ:
+Pick a consistent observation point, such as:
 
 ~~~text
 start of loop
@@ -64,55 +64,55 @@ start of loop
     snapshot AFTER
 ~~~
 
-Nếu một hàng ghi `lo` **trước** bước nhưng `hi` **sau** bước mà không có nhãn, bảng dễ gây hiểu nhầm. Nên ghi rõ `lo_before`, `hi_before`, `lo_after`, `hi_after`.
+If one row logs `lo` **before** the step and `hi` **after** the step without labeling, the table becomes misleading. Label clearly as `lo_before`, `hi_before`, `lo_after`, `hi_after`.
 
-### Không nhất thiết ghi tất cả biến cục bộ
+### Do Not Dump Every Local Variable
 
-Bảng tốt ghi **đủ thông tin giải thích quyết định**, không phải dump mọi object. Chẳng hạn binary search chỉ cần khoảng tìm kiếm, mid, giá trị tại mid, nhánh và khoảng mới. Một log hàng triệu phần tử ở mỗi bước không giúp đọc rõ hơn và có thể làm chương trình chậm hoặc hết RAM.
+A good table records **enough state to explain the decision**, not a dump of every object. Binary search needs only the search interval, `mid`, `a[mid]`, branch, and updated bounds. Logging millions of elements per step obscures readability and can exhaust time or RAM.
 
-## 3. Cách chuẩn bị một bảng trạng thái
+## 3. How to Prepare a State Table
 
-Trước khi chạy, viết bốn phần:
+Before running, write down four items:
 
-1. **Hợp đồng đầu vào**: thuật toán nhận gì; input có yêu cầu đã sort, đồ thị hợp lệ hay số không âm không?
-2. **Trạng thái ban đầu**: các biến, queue/stack và cách đánh chỉ số.
-3. **Quy tắc chuyển trạng thái**: điều kiện nhánh và tác động chính xác.
-4. **Điều kiện dừng và đáp án**: vì sao dừng; lấy kết quả từ biến nào.
+1. **Input contract**: what the algorithm expects; does input require sorting, a valid graph, or nonnegative numbers?
+2. **Initial state**: variables, queues/stacks, and indexing convention.
+3. **Transition rules**: branch conditions and exact state updates.
+4. **Stopping condition and answer**: why it stops and which variable holds the result.
 
-Mẫu bảng chung:
+General template:
 
-| Lượt | Trạng thái trước | Thao tác/nhánh | Trạng thái sau | Điều kiện kiểm tra |
+| Turn | State Before | Action / Branch | State After | Check |
 | ---: | --- | --- | --- | --- |
 | 0 | `S0` | `action0` | `S1` | `invariant(S1)` |
 | 1 | `S1` | `action1` | `S2` | `invariant(S2)` |
 | ... | ... | ... | ... | ... |
-| Dừng | `Sk` | Không thực hiện bước mới | `Sk` | Postcondition |
+| Stop | `Sk` | No further step | `Sk` | Postcondition |
 
-### Cần xác định quy ước một lần
+### Lock Down Conventions Once Upfront
 
-- Đánh chỉ số **0-based** hay **1-based**?
-- Đoạn chỉ số **đóng** `[L,R]` hay **nửa mở** `[L,R)`?
-- `mid` được tính theo floor hay ceil?
-- Với BFS, `queue_before` là **trước hay sau khi pop**?
-- Đồ thị có duyệt neighbor theo thứ tự nào?
-- Mỗi hàng chứa **một sự kiện** hay toàn bộ một vòng lặp?
-- Nếu lặp không chạy, có cần ghi hàng `INIT/EXIT` không?
+- **0-based** or **1-based** indexing?
+- **Closed** `[L,R]` or **half-open** `[L,R)` intervals?
+- Is `mid` computed with floor or ceil?
+- In BFS, is `queue_before` **before or after popping**?
+- In what order are graph neighbors iterated?
+- Does each row represent **one event** or a whole loop iteration?
+- When the loop executes zero times, should an `INIT/EXIT` row be logged?
 
-Khi hợp đồng bảng rõ từ đầu, bạn có thể đối chiếu code và bảng mà không phải đoán ý nghĩa mỗi cột.
+With the table contract fixed upfront, you can cross-check code and table without guessing any column's meaning.
 
-## 4. Ví dụ chính: `lower_bound` với phần tử trùng
+## 4. Primary Example: `lower_bound` with Duplicates
 
-Cho mảng **không giảm** `a[0..n−1]` và khóa `key`. Ta cần trả:
+Given a **nondecreasing** array `a[0..n−1]` and `key`, return:
 
 ~~~text
 lowerBound(a,key)
-  = chi so nho nhat i trong [0,n)
-    sao cho a[i] >= key
+  = smallest index i in [0,n)
+    such that a[i] >= key
 
-Neu khong ton tai, tra n.
+If none exists, return n.
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 a   = [1, 2, 2, 2, 4, 7]
@@ -121,9 +121,9 @@ key = 2
 result = 1
 ~~~
 
-Đây là **vị trí đầu tiên** có giá trị >=2, không phải bất kỳ vị trí nào chứa 2. Với duplicate, điều kiện dừng và cập nhật biên phải rất chính xác.
+This is the **first position** ≥2, not an arbitrary occurrence of 2. With duplicates, termination and boundary updates must be exact.
 
-### Thuật toán với khoảng nửa mở
+### Algorithm with Half-Open Intervals
 
 ~~~text
 lo = 0
@@ -140,19 +140,19 @@ while lo < hi:
 return lo
 ~~~
 
-`hi=n` là **biên không bao gồm**; chương trình không bao giờ đọc `a[n]`. Trong mỗi vòng có `lo<hi`, nên `mid<hi<=n`, chỉ số `a[mid]` hợp lệ.
+`hi=n` is an **exclusive boundary**; the program never reads `a[n]`. Inside every iteration `lo<hi`, so `mid<hi<=n`, making `a[mid]` valid.
 
-### Vì sao dùng `hi = mid`, không phải `mid−1`?
+### Why `hi = mid`, Not `mid−1`?
 
-Khi `a[mid] >= key`, vị trí mid **vẫn có thể là đáp án đầu tiên**, nên phải giữ nó trong khoảng tìm kiếm mới. Dùng `hi=mid−1` theo thói quen tìm kiếm trong đoạn đóng sẽ làm mất ứng viên đúng.
+When `a[mid] >= key`, `mid` **may still be the earliest answer**, so it must remain in the search interval. Using `hi=mid−1` out of closed-interval habit can discard the right candidate.
 
-### Vì sao dùng `mid = lo + (hi−lo)/2`?
+### Why `mid = lo + (hi−lo)/2`?
 
-Biểu thức `(lo+hi)/2` có thể tràn `int` khi cả lo và hi rất lớn. Cách tính theo hiệu phù hợp khi `0<=lo<=hi<=n` và n nằm trong miền chỉ số mảng Java.
+The expression `(lo+hi)/2` can overflow `int` when both `lo` and `hi` are large. Subtracting first is safe when `0<=lo<=hi<=n` and `n` fits in Java's array-index range.
 
-## 5. Bảng truy vết `lower_bound` từng vòng
+## 5. Step-by-Step `lower_bound` Trace Table
 
-Dùng:
+Using:
 
 ~~~text
 a = [1, 2, 2, 2, 4, 7]
@@ -160,19 +160,19 @@ key = 2
 n = 6
 ~~~
 
-**Khởi tạo:** `lo=0`, `hi=6`. Chọn checkpoint trước/sau mỗi vòng.
+**Initialization:** `lo=0`, `hi=6`. Checkpoints taken before and after each iteration.
 
-| t | lo trước | hi trước | mid | a[mid] | Quyết định | lo sau | hi sau |
+| t | lo before | hi before | mid | a[mid] | Decision | lo after | hi after |
 | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: |
 | 0 | 0 | 6 | 3 | 2 | `hi=mid` | 0 | 3 |
 | 1 | 0 | 3 | 1 | 2 | `hi=mid` | 0 | 1 |
 | 2 | 0 | 1 | 0 | 1 | `lo=mid+1` | 1 | 1 |
 
-**Dừng:** `lo=hi=1`, trả chỉ số `1`, sau **3 lần so sánh** giá trị với `key`.
+**Termination:** `lo=hi=1`, returning index `1`, after **3 comparisons** against `key`.
 
-### Đọc một hàng thật chính xác
+### Reading One Row Precisely
 
-Ở t=0:
+At t=0:
 
 ~~~text
 lo_before = 0
@@ -186,28 +186,28 @@ lo_after = 0
 hi_after = 3
 ~~~
 
-Ở t=1, khoảng `[0,3)` vẫn chứa những ứng viên còn lại. `mid=1`, a[1]=2 nên giữ mid làm ứng viên: hi=1.
+At t=1, `[0,3)` still holds the remaining candidates. `mid=1`, `a[1]=2`, so keep `mid` as a candidate: `hi=1`.
 
-Ở t=2, mid=0 có a[0]=1<2; tất cả chỉ số <=0 đều không thể là đáp án, nên lo=1.
+At t=2, `mid=0` has `a[0]=1<2`; all indices <=0 are ruled out, so `lo=1`.
 
-### Kiểm một lỗi cố ý
+### Testing a Deliberate Bug
 
-Nếu tại t=1 ta sửa `hi=mid−1`, trạng thái sau có thể thành `hi=0`, dừng ở index0; nhưng `a[0]=1<2`, sai hậu điều kiện. Dòng đầu tiên vi phạm bất biến **giúp xác định nguồn lỗi** thay vì chỉ thấy output sai.
+If at t=1 we change `hi=mid` to `hi=mid−1`, the state becomes `hi=0`, stopping at index 0; yet `a[0]=1<2`, violating the postcondition. The first row breaking the invariant **pinpoints the bug's origin** instead of merely seeing a wrong final output.
 
-### Trường hợp khác
+### Other Cases
 
-- `a=[]`, key bất kỳ: không vòng lặp, trả 0.
-- `key=0`: trả 0.
-- `key=2`: trả 1 (duplicate).
-- `key=5`: trả 5 (a[5]=7).
-- `key=8`: trả 6 (không có phần tử >=8).
-- Mọi phần tử bằng nhau: trả đầu mảng nếu key nhỏ hơn/bằng giá trị, hoặc n nếu key lớn hơn.
+- `a=[]`, any key: 0 iterations, returns 0.
+- `key=0`: returns 0.
+- `key=2`: returns 1 (duplicates).
+- `key=5`: returns 5 (`a[5]=7`).
+- `key=8`: returns 6 (no element >=8).
+- All elements equal: returns 0 if key ≤ that value, or n if key is larger.
 
-Một trace trên `key=2` không tự kiểm được `key=8`, input rỗng hoặc sai thứ tự mảng; cần thêm test.
+A single trace on `key=2` cannot test `key=8`, empty input, or unsorted order; separate tests are needed.
 
-## 6. Bất biến tìm kiếm nhị phân đọc từ bảng
+## 6. Reading the Binary Search Invariant from the Table
 
-Tại đầu mỗi vòng, duy trì:
+At the start of each iteration, maintain:
 
 ~~~text
 0 <= lo <= hi <= n
@@ -217,46 +217,46 @@ forall i in [0,lo): a[i] < key
 forall i in [hi,n): a[i] >= key
 ~~~
 
-Hai miền trái và phải đã được phân loại đúng; đáp án đầu tiên nếu có nằm trong `[lo,hi)` hoặc chính tại biên `lo=hi` khi kết thúc.
+Both left and right excluded regions are classified accurately; the first answer, if present, lies in `[lo,hi)` or at the boundary `lo=hi` upon termination.
 
-### Cơ sở
+### Base Case
 
-`lo=0`, `hi=n`: hai miền đã loại là rỗng. Bất biến hiển nhiên đúng.
+`lo=0`, `hi=n`: both excluded regions are empty, so the invariant holds trivially.
 
-### Bước quy nạp
+### Inductive Step
 
-Nếu `a[mid] < key` và mảng không giảm, mọi i<=mid đều có `a[i]<key`. Đặt `lo=mid+1`, giữ hi, nên miền trái đã loại được mở rộng đúng.
+If `a[mid] < key` and the array is nondecreasing, every `i<=mid` has `a[i]<key`. Setting `lo=mid+1` while keeping `hi` extends the left region validly.
 
-Nếu `a[mid] >= key`, mọi i>=mid đều có `a[i]>=key`. Đặt `hi=mid`, giữ lo, nên miền phải đã loại được mở rộng đúng.
+If `a[mid] >= key`, every `i>=mid` has `a[i]>=key`. Setting `hi=mid` while keeping `lo` extends the right region validly.
 
-Ở cả hai nhánh, bất biến vẫn đúng.
+Both branches preserve the invariant.
 
-### Tiến triển và kết thúc
+### Progress and Termination
 
-Hàm đo:
+Measure:
 
 ~~~text
 width = hi-lo
 ~~~
 
-Khi `lo<hi`, mid nằm trong `[lo,hi)`. Ở nhánh đầu, lo tăng qua mid; ở nhánh sau, hi giảm về mid. Do vậy `width` **giảm nghiêm ngặt** nhưng không âm, vòng lặp chắc chắn dừng.
+When `lo<hi`, `mid` lies in `[lo,hi)`. In the first branch `lo` rises past `mid`; in the second `hi` drops to `mid`. Thus `width` **strictly decreases** while remaining nonnegative, guaranteeing termination.
 
-Khi `lo=hi`, mọi chỉ số trước lo có giá trị nhỏ hơn key và mọi chỉ số từ lo trở đi có giá trị không nhỏ hơn key. Do đó lo là lower bound chính xác, kể cả khi bằng n.
+When `lo=hi`, every index before `lo` is `<key` and every index from `lo` onward is `>=key`. Hence `lo` is the exact lower bound, even when equal to `n`.
 
-**Bảng trạng thái không thay thế chứng minh trên**, nhưng mỗi hàng có thể được kiểm xem các mệnh đề bất biến có tiếp tục đúng hay không.
+**A state table does not replace the proof above**, yet every row can be audited to confirm these invariant clauses remain true.
 
-## 7. Trace với queue: BFS duyệt đồ thị theo lớp
+## 7. Queue Trace: Layered Graph Traversal with BFS
 
-Một thuật toán khác có trạng thái không thể nén thành hai biên là **Breadth-First Search (BFS)**.
+Another algorithm whose state cannot collapse into two boundaries is **Breadth-First Search (BFS)**.
 
-Với đồ thị không trọng số, BFS từ đỉnh s:
+On an unweighted graph, BFS from vertex s:
 
-- Giữ `queue` chứa các đỉnh đã phát hiện nhưng chưa xử lý.
-- Giữ `dist[v]` là số cạnh ngắn nhất từ s tới v (hoặc −1 khi chưa đến).
-- Giữ `parent[v]` để truy vết một đường đi tìm được (s nhận −1).
-- Khi lấy u ra, duyệt hàng xóm v; nếu v chưa phát hiện, đặt `dist[v]=dist[u]+1`, `parent[v]=u`, thêm v vào queue.
+- Maintains `queue` holding discovered but unprocessed vertices.
+- Maintains `dist[v]` as shortest edge count from s to v (or −1 if unreached).
+- Maintains `parent[v]` to reconstruct a discovered path (s gets −1).
+- On popping u, iterates neighbors v; if v is undiscovered, sets `dist[v]=dist[u]+1`, `parent[v]=u`, and enqueues v.
 
-### Đồ thị ví dụ (vô hướng)
+### Sample Graph (Undirected)
 
 ~~~text
 0: [1, 2]
@@ -267,9 +267,9 @@ Với đồ thị không trọng số, BFS từ đỉnh s:
 5: [3, 4]
 ~~~
 
-Các danh sách kề được duyệt **theo thứ tự tăng**, vì vậy thứ tự enqueue/pop và cây cha được xác định trong ví dụ. Với thứ tự neighbor khác, BFS vẫn tính khoảng cách đúng, nhưng có thể chọn một cây parent và thứ tự pop khác.
+Adjacency lists are stored **in ascending order**, making enqueue/pop order and the parent tree deterministic in this example. With a different neighbor order, BFS still computes exact distances while possibly picking a different parent tree and pop order.
 
-### Khởi tạo
+### Initialization
 
 ~~~text
 source = 0
@@ -278,15 +278,15 @@ dist   = [0,-1,-1,-1,-1,-1]
 parent = [-1,-1,-1,-1,-1,-1]
 ~~~
 
-Số −1 được dùng làm sentinel “chưa tới” cho dist và “không có cha” cho parent; không được nhầm nó với một đỉnh hợp lệ.
+−1 acts as sentinel "unreached" in `dist` and "no parent" in `parent`; never confuse it with a valid vertex ID.
 
-## 8. Bảng truy vết BFS từng lần pop
+## 8. BFS Trace Table per Pop
 
-Quy ước:
+Conventions:
 
-- `queue_before`: trạng thái hàng đợi **ngay trước** khi lấy u.
-- `newly_enqueued`: những đỉnh lần đầu được phát hiện khi xử lý u.
-- `queue_after`: hàng đợi sau khi pop u và enqueue hết những đỉnh mới.
+- `queue_before`: queue state **immediately before** popping u.
+- `newly_enqueued`: vertices discovered for the first time while expanding u.
+- `queue_after`: queue state after popping u and enqueuing all new discoveries.
 
 | t | pop u | queue before | newly enqueued | queue after |
 | ---: | ---: | --- | --- | --- |
@@ -297,9 +297,9 @@ Quy ước:
 | 4 | 4 | `[4,5]` | `[]` | `[5]` |
 | 5 | 5 | `[5]` | `[]` | `[]` |
 
-**Điểm quan trọng:** đỉnh 4 đã được khám phá từ đỉnh 1 nên khi đỉnh 2 gặp 4, BFS **không enqueue lại**. Tương tự, đỉnh 5 đã được đỉnh 3 phát hiện, nên đỉnh 4 không enqueue lần thứ hai.
+**Key point:** vertex 4 was already discovered from 1, so when 2 sees 4, BFS **does not re-enqueue it**. Similarly, vertex 5 was already discovered by 3, so 4 does not enqueue it a second time.
 
-Kết quả:
+Results:
 
 ~~~text
 dist   = [0, 1, 1, 2, 2, 3]
@@ -307,7 +307,7 @@ parent = [-1,0,0,1,1,3]
 popOrder = [0,1,2,3,4,5]
 ~~~
 
-Một đường đi ngắn nhất từ 0 tới 5 theo cây cha:
+A shortest path from 0 to 5 via the parent tree:
 
 ~~~text
 5 <- 3 <- 1 <- 0
@@ -316,31 +316,31 @@ Một đường đi ngắn nhất từ 0 tới 5 theo cây cha:
 length = 3 edges
 ~~~
 
-### Vì sao queue không chứa duplicate?
+### Why Doesn't the Queue Contain Duplicates?
 
-Ta đánh dấu `dist[v]` **khi enqueue**, không đợi đến lúc pop. Ngay sau khi một đỉnh được khám phá, lần gặp sau không đưa nó vào queue nữa.
+We set `dist[v]` **upon enqueue**, not waiting until pop. Once a vertex is discovered, subsequent edges to it do not enqueue it again.
 
-Nếu đánh dấu quá muộn, cùng một đỉnh có thể bị nhiều đỉnh khác enqueue lặp lại, gây dư công việc hoặc thay đổi log và parent.
+Marking too late lets multiple predecessors enqueue the same vertex repeatedly, wasting work and altering logs and parent trees.
 
-## 9. Bất biến BFS và cách đối chiếu bảng
+## 9. BFS Invariants and Auditing the Table
 
-Bất biến điển hình khi BFS dùng queue FIFO:
+Typical invariants when BFS uses a FIFO queue:
 
-1. Mỗi đỉnh đã được khám phá có `dist[v]>=0`; đỉnh chưa khám phá có dist −1.
-2. Mỗi đỉnh được enqueue tối đa một lần.
-3. Mỗi đỉnh v khác nguồn khi được phát hiện có `parent[v]=u` với cạnh u–v tồn tại và `dist[v]=dist[u]+1`.
-4. Các đỉnh được pop theo **thứ tự khoảng cách không giảm**.
-5. Trước khi xử lý u, `queue_before` phản ánh chính xác các đỉnh đã enqueue nhưng chưa pop.
+1. Every discovered vertex has `dist[v]>=0`; undiscovered vertices have `dist` −1.
+2. Each vertex is enqueued at most once.
+3. Every discovered non-source vertex v has `parent[v]=u` for an existing edge u–v with `dist[v]=dist[u]+1`.
+4. Vertices are popped in **nondecreasing distance order**.
+5. Before processing u, `queue_before` reflects the exact vertices enqueued so far and not yet popped.
 
-### Vì sao là đường ngắn nhất?
+### Why Are Distances Shortest?
 
-BFS xử lý mọi đỉnh khoảng cách d trước các đỉnh khoảng cách lớn hơn d nhờ FIFO. Đỉnh mới lần đầu được phát hiện qua cạnh từ một đỉnh có khoảng cách d sẽ có đường đi dài d+1. Nếu có đường ngắn hơn tới nó, tầng nhỏ hơn phải được duyệt trước và đã khám phá nó, mâu thuẫn với “lần đầu”.
+FIFO ordering processes all vertices at distance d before any vertex at distance >d. A vertex first discovered via an edge from a distance-d vertex gets a path of length d+1. If a shorter path existed, an earlier layer would already have discovered it, contradicting "first discovery."
 
-Do đó `dist[v]` là số cạnh của đường đi ngắn nhất từ nguồn tới v trong đồ thị không trọng số.
+Thus `dist[v]` is the minimum edge count from source to v in an unweighted graph.
 
-### Ghi snapshot hay ghi delta?
+### Snapshots vs. Delta Logs
 
-Một bảng như phần 8 chỉ cần `queue_before/newly_enqueued/queue_after`; có thể suy ra state thay đổi. Nếu đồ thị rất lớn, lưu **toàn bộ** `dist[]` mỗi bước là quá nặng. Có thể ghi chỉ các cập nhật:
+A table like Section 8 needs only `queue_before/newly_enqueued/queue_after`; state updates can be deduced from those. On very large graphs, copying **the entire** `dist[]` every step is prohibitive. Log only deltas instead:
 
 ~~~text
 t=0: discover 1 (dist=1,parent=0), discover 2 (...)
@@ -348,31 +348,31 @@ t=1: discover 3 (dist=2,parent=1), discover 4 (...)
 t=3: discover 5 (dist=3,parent=3)
 ~~~
 
-Cách log theo delta gọn hơn nhưng cần biết cách replay để tái dựng snapshot đầy đủ tại bước bất kỳ.
+Delta logging is compact, though replaying is required to reconstruct the full snapshot at an arbitrary step.
 
-## 10. Bảng trạng thái khác log, debugger và bằng chứng đúng
+## 10. State Tables vs. Logs, Debuggers, and Correctness Proofs
 
-### Trace thủ công
+### Manual Trace
 
-Phù hợp khi thuật toán ngắn và input nhỏ. Người học đi theo từng vòng, điền các cột; đây là cách hiểu sâu về flow control.
+Great for short algorithms and small inputs. Filling columns step by step builds deep intuition for control flow.
 
-### Log có cấu trúc
+### Structured Logs
 
-Chương trình tạo mỗi sự kiện:
+The program emits each event:
 
 ~~~text
 iteration, beforeState, branch, afterState
 ~~~
 
-Có thể in bảng, xuất CSV/JSON hoặc dùng tracing library. Nếu ghi log từ code, cần thống nhất checkpoint và tránh biến trạng thái bị thay đổi sau khi đã ghi tham chiếu.
+This can print tables, export CSV/JSON, or feed a tracing library. When logging from code, fix a checkpoint and never store mutable references whose contents change later.
 
 ### Debugger
 
-Breakpoint và step-through cho phép quan sát stack, locals và heap tại một thời điểm. Debugger rất hữu ích để tìm dòng lỗi, nhưng ảnh chụp tức thời không thay thế bảng ghi toàn chuỗi trạng thái của **một lần chạy**.
+Breakpoints and stepping let you inspect the stack, locals, and heap at a single instant. Debuggers excel at locating crashing lines, yet an instantaneous snapshot does not replace a table capturing the entire state sequence of **a run**.
 
-### Invariant assertion
+### Invariant Assertions
 
-Có thể kiểm trực tiếp:
+You can check directly:
 
 ~~~text
 assert 0 <= lo <= hi <= n
@@ -380,35 +380,35 @@ assert all a[i] < key for i<lo
 assert all a[i] >= key for i>=hi
 ~~~
 
-Trong production, kiểm tất cả phần tử mỗi vòng của binary search khiến thời gian không còn O(log n). Dùng các assertion tốn kém trong test/debug trên input nhỏ hoặc bật có chủ đích, rồi tắt ở đường chạy hiệu năng cao.
+In production, scanning every element per binary-search iteration destroys O(log n) runtime. Keep expensive assertions in tests/debug runs on small inputs or enable deliberately, turning them off on hot paths.
 
-### Một trace không phải benchmark
+### A Trace Is Not a Benchmark
 
-Trace làm thêm I/O, tạo string, copy queue/array, nên thời gian chạy khi trace bật không đại diện cho tốc độ thuật toán gốc. Muốn đánh giá hiệu năng, đo chương trình khi logging phù hợp và đủ lần chạy.
+Tracing adds I/O, string formatting, and queue/array copies, so runtime with tracing enabled does not reflect algorithm speed. Measure performance separately with appropriate logging settings and sufficient repetitions.
 
-## 11. Chọn “trạng thái đủ” cho các cấu trúc khác
+## 11. Choosing "Sufficient State" for Other Patterns
 
-### Two pointers / sliding window
+### Two Pointers / Sliding Window
 
-Giả sử tìm đoạn có tổng dưới ngưỡng trong mảng không âm:
+For finding subarrays below a sum threshold in a nonnegative array:
 
 ~~~text
 t | left_before | right | newValue | sum_before | while-shrinks | sum_after | left_after
 ~~~
 
-Khi phát hiện kết quả sai, bảng cho biết cửa sổ đang chứa những phần tử nào và sau thao tác shrink có thỏa invariant không.
+When an answer is wrong, the table reveals which elements the window held and whether the invariant held after shrinking.
 
-**Điều kiện:** các kỹ thuật cửa sổ dựa vào tổng không giảm khi mở rộng thường cần phần tử không âm. Nếu có số âm, cùng logic có thể không đúng.
+**Condition:** sliding windows relying on sums not decreasing when expanding typically need nonnegative elements. Negative elements can invalidate the same shrinking logic.
 
 ### DP
 
-Với trạng thái `dp[i]`, một hàng cần ghi:
+For state `dp[i]`, each row records:
 
 ~~~text
 i | dependencies | old dp[i] | transition | new dp[i]
 ~~~
 
-Ví dụ Fibonacci:
+Fibonacci example:
 
 ~~~text
 dp[0]=0, dp[1]=1
@@ -417,67 +417,67 @@ dp[3]=dp[2]+dp[1]=2
 dp[4]=dp[3]+dp[2]=3
 ~~~
 
-Đối với DP 2D, ghi thứ tự duyệt `i,j`, các trạng thái phụ thuộc và quyết định chuyển. Đừng chỉ ghi bảng cuối vì lỗi thường nằm ở thứ tự cập nhật (đặc biệt khi tối ưu từ 2D xuống 1D).
+For 2D DP, record loop order `i,j`, dependent states, and transition choices. Do not inspect only the final table because bugs frequently lie in update order (especially during 2D-to-1D space compression).
 
 ### Heap / Dijkstra
 
-Một bảng trace nên có:
+A trace table should include:
 
 ~~~text
 step | extractedNode | extractedDistance |
 relaxedEdge | oldDist | candidate | newDist | heap
 ~~~
 
-Cần giải thích lazy deletion của heap nếu có nhiều entry cho một đỉnh. Dijkstra với cạnh trọng số âm **không thỏa điều kiện chuẩn**.
+Note lazy deletion in the heap when multiple entries exist for one vertex. Dijkstra with negative edge weights **violates standard preconditions**.
 
 ### Union-Find
 
-Ghi `find(x)`, `find(y)`, root trước/sau union, size/rank và số thành phần. Nếu path compression làm thay đổi parent khi gọi find, đó cũng là một chuyển trạng thái cần phân biệt với union.
+Record `find(x)`, `find(y)`, roots before/after union, size/rank, and component count. If path compression mutates `parent` during `find`, distinguish that state transition from `union`.
 
-### Sort
+### Sorting
 
-Ghi pivot hoặc lựa chọn cặp so sánh, vùng đã xử lý, trạng thái mảng sau hoán đổi. Với insertion sort, invariant là prefix đã sort. Với merge sort, ghi hai run đầu vào và từng bước merge; không cần dump toàn bộ mảng ở mọi lần so sánh nếu kích thước lớn.
+Record the pivot or compared pair, processed region, and array state after swaps. For insertion sort, the invariant is the sorted prefix. For merge sort, log the two input runs and merge steps rather than dumping huge arrays on every comparison.
 
-## 12. Chi phí lưu bảng và tính tái lập
+## 12. Trace Storage Cost and Reproducibility
 
-Giả sử thuật toán có T bước. Nếu mỗi hàng giữ một số hằng số biến, chi phí bảng khoảng O(T). Nhưng nếu mỗi hàng chụp cả mảng dài n, log cần O(Tn) bộ nhớ và chi phí copy.
+If an algorithm runs T steps and each row holds a constant number of variables, trace cost is O(T). However, snapshotting an n-element array on every row costs O(Tn) memory and copying time.
 
-### Ví dụ binary search
+### Binary Search Example
 
-Thuật toán chuẩn dùng O(1) auxiliary space và O(log(n+1)) lần so sánh. Bản **giữ tất cả `BinaryStep`** dùng O(log(n+1)) bản ghi, còn test bất biến quét n phần tử mỗi hàng có thể tốn O(n log(n+1)) thời gian.
+Standard binary search uses O(1) auxiliary space and O(log(n+1)) comparisons. Recording all `BinaryStep` entries uses O(log(n+1)) records, while invariant audits scanning n elements per row can cost O(n log(n+1)) time.
 
-### Ví dụ BFS
+### BFS Example
 
-BFS cơ bản có O(V+E) thời gian và O(V) trạng thái thêm, với danh sách kề. Nhưng demo sao chụp queue ở mỗi lần pop. Queue có thể lớn O(V), nên **ghi full queue snapshot trong V bước có thể cần O(V²) thời gian/bộ nhớ cho trace**, ngoài chi phí BFS gốc.
+Standard BFS takes O(V+E) time and O(V) extra space with adjacency lists. Yet the demo snapshots the queue on every pop. Since the queue can reach O(V), **recording full queue snapshots across V steps can take O(V²) trace time/space** beyond base BFS cost.
 
-Bởi vậy demo BFS với bảng đầy đủ phù hợp cho **đồ thị nhỏ và mục tiêu học/debug**; production nên giới hạn số sự kiện, dùng log theo delta hoặc sampling.
+Hence full-queue trace tables fit **small graphs and learning/debugging**; production systems should cap events, log deltas, or sample.
 
-### Điều kiện để replay đáng tin
+### Requirements for Reliable Replay
 
-- Chốt input, cấu hình, seed và phiên bản code.
-- Xác định thứ tự duyệt neighbor/pivot/tie-break.
-- Gắn step ID, task ID và event type.
-- Phân biệt giá trị **trước/sau**, không lưu tham chiếu mutable rồi để nó thay đổi.
-- Nếu có concurrency, ghi cả quan hệ thứ tự và thread/task ID; một timestamp tuyệt đối không đủ biểu diễn toàn bộ happens-before.
-- Nếu có dữ liệu nhạy cảm, không log plaintext password, token hoặc PII vào trace.
+- Fix input, configuration, seed, and code version.
+- Specify neighbor/pivot/tie-breaking order.
+- Attach step IDs, task IDs, and event types.
+- Record distinct **before/after** values rather than mutable references that mutate later.
+- Under concurrency, record ordering relationships and thread/task IDs; wall-clock timestamps alone cannot capture full happens-before order.
+- With sensitive data, never log plaintext passwords, tokens, or PII into traces.
 
-### Không ép tính xác định khi thuật toán cho nhiều đáp án
+### Do Not Enforce Determinism Where Multiple Answers Are Valid
 
-Nếu BFS thay đổi thứ tự neighbors, có thể có nhiều cây cha đúng nhưng cùng khoảng cách. Test nên kiểm **hợp đồng đúng** (distances, parent edges, reachable), không luôn khóa vào một pop order khi đề không yêu cầu thứ tự ấy.
+Reordering neighbors in BFS can produce different valid parent trees with identical optimal distances. Tests should validate **the correctness contract** (distances, parent edges, reachability) rather than locking onto one pop order unless the specification demands that order.
 
-## 13. Java 17: chương trình xuất bảng trạng thái có thể kiểm
+## 13. Java 17: Program Producing Auditable State Tables
 
-Chương trình sau có hai đường thực thi:
+The program provides two execution paths:
 
-- `lowerBoundTraced` trả chỉ số và danh sách từng vòng với **before/after** rõ ràng. Hàm giả định input sorted, **không scan để validate sorted trong đường thuật toán**, nhằm giữ O(log n) comparisons.
-- `bfsTraced` duyệt đồ thị vô hướng **không trọng số**, lưu queue snapshots và các đỉnh mới. Graph demo có adjacency theo thứ tự tăng, nên bảng in ra cố định.
-- `auditBinary` đối chiếu từng hàng với công thức chuyển và bất biến, rồi so đáp án với **oracle tìm tuyến tính**.
-- `verifySortedArrays` liệt kê mọi mảng không giảm có độ dài 0..7 trên bảng chữ giá trị `{-1,0,1}` và 5 target `{-2,-1,0,1,2}`.
-- `verifyAllGraphs` liệt kê mọi đồ thị vô hướng đơn trên 1..5 đỉnh, so các khoảng cách BFS với **Floyd–Warshall độc lập**, kiểm parent và replay trace queue.
+- `lowerBoundTraced` returns the index and a step-by-step list with clear **before/after** snapshots. It assumes sorted input and **does not scan to validate sortedness inside the algorithm**, preserving O(log n) comparisons.
+- `bfsTraced` traverses an **unweighted** undirected graph, capturing queue snapshots and discovered vertices. Adjacency lists in the demo are sorted ascending, making printed tables deterministic.
+- `auditBinary` checks every row against transition formulas and invariants, then checks the result against a **linear-scan oracle**.
+- `verifySortedArrays` enumerates all nondecreasing arrays of length 0..7 over `{-1,0,1}` and 5 targets `{-2,-1,0,1,2}`.
+- `verifyAllGraphs` enumerates all simple undirected graphs on 1..5 vertices, compares BFS distances against **independent Floyd–Warshall**, checks parents, and replays queue traces.
 
-Không cần thư viện ngoài JDK. Chỉ số mảng là **0-based**; khoảng binary search nửa mở `[lo,hi)`; queue hiển thị đầu hàng đợi ở bên trái.
+Uses only the JDK. Array indexing is **0-based**; binary search intervals are half-open `[lo,hi)`; queues print with the front on the left.
 
-**Lưu mã thành `StateTableTraceDemo.java`:**
+**Save the code as `StateTableTraceDemo.java`:**
 
 ~~~java
 import java.util.ArrayDeque;
@@ -911,14 +911,14 @@ public class StateTableTraceDemo {
 }
 ~~~
 
-### Lệnh biên dịch và chạy
+### Compile and Run Commands
 
 ~~~bash
 javac StateTableTraceDemo.java
 java StateTableTraceDemo
 ~~~
 
-### Stdout dự kiến, đúng từng dòng
+### Expected Stdout, Line for Line
 
 ~~~text
 Lower bound trace: a=[1, 2, 2, 2, 4, 7], key=2
@@ -948,13 +948,13 @@ BFS root cases audited = 5405
 all checks passed = true
 ~~~
 
-Đầu ra không dựa vào **thời gian CPU, random seed hay thứ tự thread**; mọi bảng được tạo theo thứ tự hoàn toàn xác định.
+Output depends on neither **CPU timing, random seeds, nor thread scheduling**; every table is generated in completely deterministic order.
 
-## 14. Vì sao chương trình tạo bảng đáng tin hơn việc ghi kết quả cuối?
+## 14. Why Is Auditing a State Table More Reliable Than Checking Only Final Output?
 
-### Kết quả binary search
+### Binary Search Results
 
-Trong `lowerBoundTraced`, bản ghi `BinaryStep` chứa đầy đủ:
+In `lowerBoundTraced`, each `BinaryStep` record contains:
 
 ~~~text
 turn
@@ -967,62 +967,62 @@ lo_after
 hi_after
 ~~~
 
-Nhờ đó có thể phát hiện sai khác ở bước chuyển **trước khi** kết quả cuối bị sai. `auditBinary` đọc lại các hàng và tái dựng quá trình theo quy tắc từ đầu.
+This catches transition flaws **before** the final output manifests a mistake. `auditBinary` reads back every row and verifies transitions and invariants from scratch.
 
-### Nhưng kiểm thử không nên chỉ dùng lại cùng thuật toán
+### Yet Testing Must Not Reuse the Same Algorithm
 
-`auditBinary` kiểm tính nhất quán nội bộ của bảng. Để tránh trường hợp cả thuật toán và bộ kiểm cùng mắc một lỗi, chương trình còn dùng `linearLowerBound` — **quét lần lượt từ trái sang phải** để tìm phần tử đầu tiên >=key. Đây là oracle khác chiến lược nhị phân.
+`auditBinary` verifies internal table consistency. To guard against both the algorithm and the checker sharing the same bug, the program also runs `linearLowerBound` — **scanning left to right** for the first element ≥key. That oracle uses a strategy independent of bisection.
 
-### Kết quả BFS
+### BFS Results
 
-`auditBfsQueue` tái dựng hàng đợi từ các neighbor để kiểm `before/discovered/after`. Ngoài ra, chương trình dùng **Floyd–Warshall** trên các đồ thị nhỏ để tính khoảng cách ngắn nhất độc lập với BFS. Nó còn kiểm mỗi parent là một cạnh hợp lệ và khoảng cách cha đúng ít hơn một.
+`auditBfsQueue` replays neighbor discovery to verify `before/discovered/after`. Additionally, the program runs **Floyd–Warshall** on small graphs to compute shortest distances independently of BFS. It also checks that every parent uses an actual edge and sits at distance one less.
 
-Sự kết hợp này mạnh hơn so sánh một mảng kết quả với chính kết quả do cùng code in lại.
+This combination is far stronger than comparing a result array against output printed by the same code.
 
-### Điều chưa được kiểm
+### What Is Not Tested
 
-Chương trình không xác nhận hiệu năng trên đồ thị lớn, không tự validate adjacency đầu vào ở mọi dòng code và không giải bài có trọng số cạnh. Phần `bfsTraced` giả định adjacency là các chỉ số đỉnh hợp lệ; trên input sai định dạng phải kiểm từ biên hệ thống.
+The program does not benchmark large-graph performance, validate malformed adjacency structures on every line, or handle weighted edges. `bfsTraced` assumes adjacency entries are valid vertex indices; untrusted external input must be validated at system boundaries.
 
-## 15. Bộ test liệt kê trường hợp nhỏ
+## 15. Exhaustive Small-Case Test Suite
 
-### Tất cả mảng đã sắp xếp độ dài 0..7
+### All Sorted Arrays of Length 0..7
 
-Chọn các giá trị từ `{-1,0,1}` và cho phép trùng. Mảng phải **không giảm**, nên số mảng độ dài n là số cách chọn có lặp:
+Values are picked from `{-1,0,1}` with repetitions allowed. Arrays must be **nondecreasing**, so the count of length-n arrays is the multiset count:
 
 ~~~text
 C(n+2,2)
 ~~~
 
-Cộng n=0..7:
+Summing n=0..7:
 
 ~~~text
 1+3+6+10+15+21+28+36
 = 120 arrays
 ~~~
 
-Với mỗi mảng, thử năm key `{-2,-1,0,1,2}`:
+For each array, test five keys `{-2,-1,0,1,2}`:
 
 ~~~text
 120 * 5 = 600 lower_bound cases
 ~~~
 
-Tổng các vòng binary search thực sự được log là:
+Total binary-search loop iterations logged:
 
 ~~~text
 1561 BinaryStep rows
 ~~~
 
-Mỗi case kiểm đáp án với linear oracle, từng checkpoint với bất biến và khoảng tìm kiếm giảm. Bao gồm input rỗng, toàn phần tử bằng nhau, key nhỏ hơn phần tử đầu, key lớn hơn phần tử cuối và duplicate.
+Each case verifies the answer against the linear oracle, every checkpoint against the invariant, and strict narrowing of the search width. Covers empty arrays, all-equal arrays, keys below min, keys above max, and duplicates.
 
-### Tất cả đồ thị vô hướng đơn trên 1..5 đỉnh
+### All Simple Undirected Graphs on 1..5 Vertices
 
-Đồ thị vô hướng không self-loop có `n(n−1)/2` cạnh khả dĩ. Mỗi cạnh có thể có hoặc không, nên số đồ thị trên n đỉnh là:
+An undirected graph without self-loops has `n(n−1)/2` possible edges. Each edge is present or absent, so the graph count on n vertices is:
 
 ~~~text
 2^(n*(n-1)/2)
 ~~~
 
-Tổng số đồ thị:
+Total graphs:
 
 ~~~text
 n=1:    1
@@ -1034,160 +1034,160 @@ n=5: 1024
 total = 1099 graphs
 ~~~
 
-Với mỗi đồ thị, thử BFS từ **mọi gốc**:
+For every graph, run BFS from **every root**:
 
 ~~~text
 1*1 + 2*2 + 8*3 + 64*4 + 1024*5
 = 5405 root cases
 ~~~
 
-Floyd–Warshall tính all-pairs shortest distances làm oracle, nên kiểm được cả đồ thị không liên thông. Với đỉnh không thể tới được, dist phải −1, parent phải −1. Với đỉnh tới được khác nguồn, parent phải kề trực tiếp và có dist nhỏ hơn đúng 1.
+Floyd–Warshall computes all-pairs shortest distances as an independent oracle, covering disconnected graphs too. For unreachable vertices, `dist` must be −1 and `parent` −1. For reachable non-root vertices, `parent` must be directly adjacent with distance exactly one smaller.
 
-### Truy vết chỉ một lần có đủ không?
+### Is Tracing One Run Enough?
 
-**Không.** Bảng chính chỉ minh họa một lần chạy cụ thể để tìm nguyên nhân/hiểu từng bước. Bộ exhaustive ở đây phục vụ **kiểm chứng nhiều lần chạy** và không thay thế chứng minh bất biến tổng quát.
+**No.** The main table illustrates one concrete run to diagnose causes and understand steps. The exhaustive suite verifies **many runs** and still complements general invariant proofs.
 
-## 16. Tìm bug bằng dòng sai đầu tiên
+## 16. Finding Bugs via the First Divergent Row
 
-Một quy trình debug bằng bảng trạng thái:
+A debugging workflow using state tables:
 
-1. Chọn **input nhỏ nhất tái hiện lỗi**; cố giảm kích thước mà vẫn sai.
-2. Đặt đúng precondition và expected output.
-3. Lập bảng theo checkpoint thống nhất.
-4. Tính một bảng **kỳ vọng** từ quy tắc chuyển/bất biến hoặc oracle độc lập.
-5. So bảng thực tế với bảng kỳ vọng **từng hàng**.
-6. Tìm **dòng đầu tiên** khác biệt; lỗi thường nằm trong thao tác tạo ra dòng đó.
-7. Sửa mã, chạy lại input tối thiểu và toàn bộ bộ test regression.
+1. Pick the **smallest input reproducing the bug**; shrink size while keeping the failure.
+2. Confirm exact preconditions and expected output.
+3. Build a trace table with consistent checkpoints.
+4. Compute an **expected** table from transition rules/invariants or an independent oracle.
+5. Compare actual vs. expected tables **row by row**.
+6. Locate **the first divergent row**; the bug usually lives in the operation producing that row.
+7. Fix the code, then rerun the minimal reproducer and full regression suite.
 
-### Ví dụ lỗi binary search
+### Binary Search Bug Example
 
-Đổi `hi=mid` thành `hi=mid−1` trong một hàm dùng đoạn nửa mở. Bảng ở t=0 có thể vẫn trông hợp lý, nhưng ở t=1 hoặc t=2 ứng viên hợp lệ bị loại. So cột `hi_after` với bất biến sẽ phát hiện đầu tiên.
+Suppose `hi=mid` is changed to `hi=mid−1` in a half-open function. Row t=0 may still look plausible, yet at t=1 or t=2 a valid candidate gets dropped. Comparing `hi_after` against the invariant catches it immediately.
 
-### Ví dụ lỗi BFS
+### BFS Bug Example
 
-Đánh dấu `visited[v]` khi pop thay vì lúc enqueue mà không kiểm trùng trên queue. Trong trace, một đỉnh có thể xuất hiện **hai lần trong queue**, đặc biệt khi có nhiều đường đến cùng đỉnh. Cột `newly_enqueued` là dấu hiệu nhanh.
+Marking `visited[v]` on pop rather than enqueue without queue deduplication: in the trace, the same vertex appears **twice in the queue**, especially when multiple paths reach it. The `newly_enqueued` column reveals it rapidly.
 
-### Regression test
+### Regression Tests
 
-Sau khi sửa, lưu **input gây lỗi** trong bộ test. Một bug từng xuất hiện thường có điều kiện biên riêng (duplicate, array empty, đỉnh không liên thông), vì vậy chỉ chạy lại demo “đẹp” là không đủ.
+Once fixed, save the **failing input** in the test suite. Bugs typically live on edge conditions (duplicates, empty arrays, disconnected vertices), so re-running only a "happy" sample is insufficient.
 
-### Trace không được làm thay đổi ngữ nghĩa
+### Tracing Must Not Alter Semantics
 
-Thêm `println`, sleep hoặc khóa chỉ để log có thể làm thay đổi interleaving trong chương trình đa luồng. Với concurrency, một số bug biến mất khi bật debug (heisenbug). Cần log ít xâm lấn, event IDs, và công cụ race detection khi thích hợp.
+Adding `println`, sleeps, or locks purely for logging can alter thread interleavings in concurrent programs. Under concurrency, bugs can vanish when debugging is enabled (heisenbugs). Use low-overhead logs, event IDs, and race-detection tools when needed.
 
-## 17. Lỗi thường gặp khi thiết kế bảng trạng thái
+## 17. Common Mistakes When Designing State Tables
 
-| Lỗi | Hậu quả | Khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Không ghi precondition | Trace chạy trên input không hợp lệ | Ghi rõ sorted/graph rules |
-| Không xác định 0/1-based | Off-by-one | Ghi quy ước chỉ số |
-| Trộn biến trước/sau vào cùng cột | Không đọc được chuyển trạng thái | Tách `_before/_after` |
-| Chỉ ghi output cuối | Không tìm được bước lỗi | Có checkpoint |
-| Dùng `mid=(lo+hi)/2` | Nguy cơ overflow | Dùng `lo+(hi-lo)/2` |
-| Dùng `hi=mid−1` trong lower_bound nửa mở | Loại mất ứng viên | Giữ `hi=mid` |
-| Quên hi=n là sentinel | Đọc a[n] sai | Chỉ truy cập a[mid] khi lo<hi |
-| Không ghi nhánh so sánh | Không giải thích cập nhật | Ghi value/branch |
-| Không kiểm width giảm | Vòng lặp vô hạn | Theo dõi `hi−lo` |
-| Lấy queue snapshot sau pop nhưng gọi trước | Hiểu sai BFS | Chốt checkpoint |
-| Đánh dấu BFS lúc pop | Enqueue duplicate | Mark khi enqueue |
-| Không cố định thứ tự neighbor khi so text | Diff không ổn định | Sắp xếp/ghi thứ tự |
-| Giữ tham chiếu mutable làm snapshot | Lịch sử bị sửa theo state mới | Deep/shallow copy đúng |
-| Dump mảng lớn mỗi bước | Tốn O(Tn) | Ghi delta/sampling |
-| Không ghi task ID trong parallel trace | Ghép nhầm các event | Correlation ID |
-| So log float mà đòi cùng bit trong mọi thứ tự | Sai số rounding | Định nghĩa tolerance/order |
-| Gọi trace là chứng minh đúng mọi input | Quá khẳng định | Invariant + tests |
-| Oracle dùng lại chính thuật toán | Lỗi chung có thể bị bỏ sót | Quét tuyến tính/Floyd |
-| Chỉ test một input không có duplicate | Không thấy boundary bug | Chọn adversarial cases |
-| Thêm logging vào benchmark | Sai số runtime | Benchmark riêng |
-| Ghi payload nhạy cảm | Rủi ro dữ liệu | Redact/sanitize |
-| Không có giới hạn log | Hết RAM/disk | Event cap/retention |
-| Dùng thời gian tường làm thứ tự tuyệt đối của distributed events | Kết luận sai | Dùng sequence/happens-before |
-| Không nêu điều kiện dừng | Không chứng minh termination | Theo dõi measure |
+| Omitting preconditions | Trace runs on invalid input | State sortedness/graph rules |
+| Leaving 0/1-based undefined | Off-by-one confusion | State index convention |
+| Mixing before/after variables in one column | Cannot read state transitions | Separate `_before/_after` |
+| Recording only final output | Cannot locate faulty step | Add step checkpoints |
+| Using `mid=(lo+hi)/2` | Overflow risk | Use `lo+(hi-lo)/2` |
+| Using `hi=mid−1` in half-open `lower_bound` | Drops valid candidate | Keep `hi=mid` |
+| Forgetting `hi=n` is a sentinel | Invalid `a[n]` read | Read `a[mid]` only when `lo<hi` |
+| Omitting branch taken | Update appears unexplained | Log inspected value/branch |
+| Not checking `width` shrinks | Infinite loop risk | Track `hi−lo` |
+| Taking queue snapshot after pop while labeling it before | Misreads BFS behavior | Lock checkpoint timing |
+| Marking BFS visited on pop | Duplicate enqueues | Mark on enqueue |
+| Leaving neighbor order unspecified in text comparisons | Unstable diffs | Sort or document order |
+| Storing mutable references as snapshots | History mutates later | Proper deep/shallow copies |
+| Dumping huge arrays each step | O(Tn) overhead | Log deltas or sample |
+| Omitting task IDs in parallel traces | Interleaved events become unreadable | Correlation IDs |
+| Asserting bit-exact float logs across reorderings | Rounding differences | Define tolerance/order |
+| Calling a trace a proof for all inputs | Overclaiming | Combine invariants + tests |
+| Reusing the same algorithm as oracle | Shared bugs slip through | Linear scan / Floyd |
+| Testing only one input without duplicates | Misses boundary bugs | Include adversarial cases |
+| Leaving logging inside benchmarks | Distorts runtime | Benchmark separately |
+| Logging sensitive payloads | Data exposure risk | Redact/sanitize |
+| Unbounded trace logs | Exhausts RAM/disk | Event caps / retention |
+| Using wall-clock time as total order of distributed events | Wrong ordering conclusions | Sequence numbers / happens-before |
+| Omitting termination measure | Unproved termination | Track progress metric |
 
-### Tự kiểm bảng trước khi sử dụng
+### Self-Audit Every Row Before Using It
 
-Ở mỗi hàng hãy tự hỏi:
+For each row, ask:
 
 ~~~text
-1. State BEFORE có khớp State AFTER của hàng trước?
-2. Branch có phù hợp với điều kiện trên BEFORE?
-3. AFTER có đúng tác động của branch?
-4. Bất biến còn đúng không?
-5. Một đại lượng tiến triển có thay đổi đúng hướng?
+1. Does State BEFORE match the previous row's State AFTER?
+2. Does Branch match the condition evaluated on BEFORE?
+3. Does AFTER match the exact effect of Branch?
+4. Does the invariant still hold?
+5. Did a progress measure move strictly in the right direction?
 ~~~
 
-Nếu năm câu hỏi được trả lời rõ, bảng không chỉ là “ghi chép” mà là công cụ kiểm chứng từng chuyển trạng thái.
+When all five hold, the table is not merely "notes" — it is a step-by-step verification tool for every state transition.
 
-## 18. Bài tập thực hành và tổng kết
+## 18. Practice Exercises and Summary
 
-### Bài tập
+### Exercises
 
-1. Định nghĩa một lần chạy của thuật toán và execution trace.
-2. Phân biệt bảng trạng thái với output cuối.
-3. Chọn checkpoint cho vòng `while` hai biến.
-4. Giải thích tại sao tách trạng thái trước/sau quan trọng.
-5. Điền bảng lower_bound cho `[1,2,2,2,4,7]`, key=2.
-6. Giải thích vì sao kết quả không phải index2 hoặc 3.
-7. Vẽ khoảng nửa mở `[lo,hi)` sau từng vòng.
-8. Chứng minh `hi=n` không dẫn tới truy cập a[n].
-9. Giải thích `hi=mid` đúng cho lower_bound.
-10. Tìm input khiến `hi=mid−1` trả sai.
-11. Chứng minh ba phần của bất biến binary search.
-12. Chứng minh `width=hi−lo` giảm.
-13. Lập bảng cho key=5 trên mảng ví dụ.
-14. Lập bảng cho key=8 và kiểm trả n.
-15. Truy vết mảng rỗng, 0 vòng.
-16. Viết linear oracle tìm lower bound.
-17. Sinh mọi mảng sorted độ dài tối đa 5 với giá trị −1,0,1.
-18. Kiểm exhaustive mọi target trên các mảng đó.
-19. Điền bảng queue trước/sau pop cho đồ thị BFS của bài.
-20. Tính `dist,parent` ở từng sự kiện khám phá.
-21. Giải thích vì sao đỉnh 4 không enqueue lại từ đỉnh 2.
-22. Giải thích vì sao đỉnh 5 không enqueue lại từ đỉnh 4.
-23. Từ parent tìm một đường ngắn nhất 0→5.
-24. Đổi thứ tự neighbors và quan sát popOrder thay đổi.
-25. Chứng minh khoảng cách BFS vẫn đúng khi thứ tự neighbors đổi.
-26. Đổi source BFS thành 5 và điền bảng mới.
-27. Tạo đồ thị có một đỉnh cô lập và ghi dist=-1.
-28. Cài log theo delta thay vì copy toàn queue.
-29. So chi phí O(V+E) BFS với trace full queue O(V²+E).
-30. Tạo một lỗi cố ý đánh dấu BFS lúc pop và tìm dòng sai.
-31. Dùng Floyd–Warshall để đối chiếu BFS trên đồ thị nhỏ.
-32. Liệt kê số đồ thị đơn có n=4 đỉnh (64).
-33. Giải thích tổng 1.099 đồ thị với n=1..5.
-34. Giải thích tổng 5.405 BFS root cases.
-35. Cài quy trình diff hai bảng theo thứ tự step ID.
-36. Cần copy object/mảng như thế nào để snapshot bất biến?
-37. Tạo bảng two pointers với cột điều kiện và thao tác.
-38. Tạo bảng DP Fibonacci với giá trị phụ thuộc.
-39. Tạo bảng Dijkstra một lần extract-min và một lần relax.
-40. Nêu cách trace Union-Find khi có path compression.
-41. Vì sao một trace không đủ chứng minh đúng?
-42. Vì sao oracle độc lập có giá trị hơn tự so lại cùng code?
-43. Thiết kế input tối thiểu cho một bug off-by-one.
-44. Biến bug đó thành regression test sau khi sửa.
-45. Phân biệt trace debug với benchmark hiệu năng.
-46. Tính kích thước log khi mỗi bước copy n phần tử.
-47. Nêu cách giới hạn log và tránh ghi dữ liệu nhạy cảm.
-48. Nêu khó khăn khi trace nhiều thread theo thời gian.
-49. Viết checklist precondition/invariant/transition/termination cho một thuật toán tự chọn.
-50. So sánh trace thủ công, structured logs và debugger cho cùng bài toán.
+1. Define an algorithm execution and an execution trace.
+2. Contrast a state table with final output.
+3. Choose checkpoints for a two-variable `while` loop.
+4. Explain why separating before/after state matters.
+5. Fill out the `lower_bound` table for `[1,2,2,2,4,7]`, `key=2`.
+6. Explain why the result is not index 2 or 3.
+7. Sketch the half-open interval `[lo,hi)` after each iteration.
+8. Prove `hi=n` never leads to reading `a[n]`.
+9. Explain why `hi=mid` is right for `lower_bound`.
+10. Construct an input where `hi=mid−1` returns the wrong answer.
+11. Prove the three parts of the binary-search invariant.
+12. Prove `width=hi−lo` decreases strictly.
+13. Build the trace table for `key=5` on the sample array.
+14. Build the trace table for `key=8` and verify returning `n`.
+15. Trace an empty array (0 iterations).
+16. Write a linear-scan oracle for lower bound.
+17. Generate all sorted arrays up to length 5 over `{-1,0,1}`.
+18. Exhaustively check all targets on those arrays.
+19. Fill out the queue before/after-pop table for the lesson's BFS graph.
+20. Compute `dist,parent` at each discovery event.
+21. Explain why vertex 4 is not re-enqueued from vertex 2.
+22. Explain why vertex 5 is not re-enqueued from vertex 4.
+23. Reconstruct a shortest path 0→5 from `parent`.
+24. Permute neighbor orders and observe `popOrder` changing.
+25. Prove BFS distances remain exact regardless of neighbor ordering.
+26. Change BFS source to 5 and fill out the new table.
+27. Construct a graph with an isolated vertex and verify `dist=-1`.
+28. Implement delta logging instead of copying the full queue.
+29. Compare O(V+E) BFS cost against O(V²+E) full-queue trace cost.
+30. Inject an intentional mark-on-pop BFS bug and find the first divergent row.
+31. Use Floyd–Warshall to cross-check BFS on small graphs.
+32. Count simple undirected graphs on n=4 vertices (64).
+33. Explain the total of 1,099 graphs for n=1..5.
+34. Explain the total of 5,405 BFS root cases.
+35. Design a diff procedure comparing two tables by step ID.
+36. How must arrays/objects be copied to form an immutable snapshot?
+37. Build a two-pointers table with condition and action columns.
+38. Build a Fibonacci DP table showing dependent values.
+39. Build a Dijkstra trace table with extract-min and relax rows.
+40. Explain how to trace Union-Find with path compression.
+41. Why isn't one trace enough to prove correctness?
+42. Why is an independent oracle better than checking code against itself?
+43. Construct a minimal input for an off-by-one bug.
+44. Turn that bug into a regression test after fixing it.
+45. Contrast debug tracing with performance benchmarking.
+46. Compute log size when each step copies n elements.
+47. Describe how to cap logs and avoid recording sensitive data.
+48. Describe difficulties in tracing multiple threads over time.
+49. Write a precondition/invariant/transition/termination checklist for an algorithm of your choice.
+50. Compare manual tracing, structured logs, and a debugger on the same problem.
 
-### Checklist cuối bài
+### Final Checklist
 
-- Đã ghi **input cụ thể** và precondition?
-- Đã chọn đúng checkpoint một hàng và thứ tự before/after?
-- Đã thống nhất hệ chỉ số, khoảng đóng/nửa mở và sentinel?
-- Có cột thể hiện **điều kiện nhánh**?
-- Mỗi hàng có đúng **chuyển trạng thái** của thuật toán?
-- Có kiểm bất biến tại đầu/sau bước?
-- Có đại lượng chứng minh vòng lặp tiến tới kết thúc?
-- Khi dừng, hậu điều kiện đã được suy ra từ state cuối?
-- Với queue/heap/map, snapshot có bị thay đổi về sau không?
-- Với nhiều thread, có ghi event/task ID và thứ tự thích hợp?
-- Có tránh log toàn trạng thái quá lớn và dữ liệu nhạy cảm?
-- Có oracle độc lập và bộ test nhiều đầu vào, ngoài một trace?
-- Có lưu lại input gây lỗi thành regression test?
-- Đã phân biệt tracing với profiling/benchmark?
+- Did you record the **concrete input** and preconditions?
+- Did you pick a single-row checkpoint and consistent before/after order?
+- Are indexing, closed/half-open intervals, and sentinels standardized?
+- Is there a column showing the **branch condition**?
+- Does each row reflect exact **state transitions** of the algorithm?
+- Are invariants checked before/after steps?
+- Is there a measure proving loop termination?
+- On exit, does the postcondition follow from the final state?
+- For queues/heaps/maps, are snapshots safe from later mutation?
+- Under concurrency, are event/task IDs and ordering logged properly?
+- Are huge full-state dumps and sensitive data avoided?
+- Are an independent oracle and multi-input tests used beyond a single trace?
+- Are failing inputs saved as regression tests?
+- Is tracing kept separate from profiling/benchmarking?
 
-**Kết luận:** lập bảng trạng thái là cách biến một lần chạy vốn khó quan sát thành chuỗi các **chuyển trạng thái có thể kiểm từng bước**. Bắt đầu từ input và precondition, chọn checkpoint, ghi before/branch/after, theo dõi invariant và điều kiện kết thúc, rồi đối chiếu với oracle độc lập. Với `lower_bound`, bảng cho thấy các khoảng bị loại dần mà không mất ứng viên đầu tiên; với BFS, bảng cho thấy queue và những lần khám phá không trùng. Một trace giúp **hiểu và chẩn đoán một lần chạy**, còn tính đúng tổng quát cần **chứng minh bất biến và kiểm thử nhiều trường hợp**.
+**Conclusion:** building a state table turns an opaque execution into a sequence of **step-by-step verifiable transitions**. Start from inputs and preconditions, fix checkpoints, record before/branch/after, track invariants and termination conditions, and compare against independent oracles. For `lower_bound`, the table shows candidate intervals narrowing without dropping the earliest match; for BFS, it shows the queue and duplicate-free discoveries. A trace helps **understand and diagnose a single run**, whereas general correctness rests on **invariant proofs and broad testing**.

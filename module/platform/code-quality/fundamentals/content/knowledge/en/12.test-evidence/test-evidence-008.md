@@ -1,27 +1,27 @@
-# Mutation testing và bằng chứng về sức phát hiện của bộ kiểm thử
+# Mutation Testing and Evidence of Test Suite Detection Power
 
-> **Chương:** Bằng chứng kiểm thử  
-> **Học phần:** CODE_QUALITY_FUNDAMENTALS — Hiểu những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không.
+> **Chapter:** Test Evidence  
+> **Module:** CODE_QUALITY_FUNDAMENTALS — Understanding the properties that determine whether source code is reliable, understandable, and easy to change.
 
-Một bộ kiểm thử có thể chạy xanh, thực thi phần lớn dòng mã, nhưng vẫn bỏ lọt một thay đổi sai quan trọng. Ví dụ: quy tắc “được miễn phí giao hàng khi tổng tiền **từ 500.000 VND trở lên**” bị sửa nhầm từ `>=` thành `>`. Nếu các test chỉ dùng đơn 600.000 VND và 100.000 VND, cả phiên bản đúng và phiên bản sai đều có thể vượt qua.
+A test suite can run green, execute most lines of code, and still miss a critical faulty change. For example, the rule “free shipping when subtotal is **500,000 VND or more**” is mistakenly changed from `>=` to `>`. If tests only use 600,000 VND and 100,000 VND orders, both the correct and buggy versions can pass.
 
-**Mutation testing** (kiểm thử đột biến) đặt một câu hỏi thực tế hơn việc “đã chạy qua bao nhiêu dòng mã?”:
+**Mutation testing** asks a more practical question than “how many lines of code were executed?”:
 
-> **Nếu cố ý đưa một lỗi nhỏ, có kiểm soát vào mã sản phẩm, bộ kiểm thử có phát hiện được sự khác biệt đó không?**
+> **If we deliberately introduce a small, controlled fault into production code, will the test suite detect the difference?**
 
-Kỹ thuật này tạo ra các **mutant** (phiên bản mã bị biến đổi nhỏ), thực thi các bài kiểm thử thích hợp trên từng phiên bản và quan sát xem test có thất bại không. Nó bổ sung bằng chứng về **sức phát hiện lỗi** của bộ kiểm thử, nhưng **không chứng minh mã không còn lỗi**, cũng không thể thay thế việc hiểu yêu cầu nghiệp vụ.
+This technique generates **mutants** (slightly modified versions of the code), runs the appropriate tests against each version, and observes whether tests fail. It adds evidence about the **defect-detection power** of a test suite, yet **does not prove the code is bug-free**, nor can it replace understanding business requirements.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích mutation testing và phân biệt *mutant bị phát hiện* với *mutant sống sót*.
-- Hiểu vì sao line/branch coverage cao chưa đủ để khẳng định kiểm thử mạnh.
-- Viết kiểm thử Java/JUnit 5 nhằm phát hiện lỗi ở điều kiện biên, nhánh nghiệp vụ và ngoại lệ.
-- Đọc báo cáo mutation testing, tính một chỉ số minh họa và nhận diện giới hạn của nó.
-- Lựa chọn mutant đáng điều tra, tránh chạy theo một con số điểm số mà bỏ quên rủi ro thực tế.
+- Explain mutation testing and distinguish *killed mutants* from *surviving mutants*.
+- Understand why high line/branch coverage alone is insufficient to claim strong tests.
+- Write Java/JUnit 5 tests aimed at detecting defects in boundary conditions, business branches, and exceptions.
+- Read mutation testing reports, calculate an illustrative score, and recognize its limits.
+- Prioritize mutants worth investigating, avoiding chasing a numeric score at the expense of real risks.
 
-## 1. Tại sao “test xanh” và “coverage cao” chưa đủ?
+## 1. Why are “green tests” and “high coverage” not enough?
 
-Xét một phương thức:
+Consider a method:
 
 ```java
 long shippingFee(long subtotalAfterDiscountVnd) {
@@ -29,7 +29,7 @@ long shippingFee(long subtotalAfterDiscountVnd) {
 }
 ```
 
-Một test:
+A test:
 
 ```java
 @Test
@@ -38,25 +38,25 @@ void largeOrderGetsFreeShipping() {
 }
 ```
 
-Test này chứng minh rằng **đầu vào 600.000 VND** cho kết quả bằng 0 trong cấu hình đã chạy. Nhưng nó **không chứng minh điều gì xảy ra tại 500.000 VND**, dù đó là giá trị quyết định cách hiểu cụm “từ ... trở lên”.
+This test proves that **input 600,000 VND** returns 0 under the configuration run. However, it **does not prove what happens at 500,000 VND**, even though that is the value deciding the meaning of “or more”.
 
-Nếu đổi `>=` thành `>`, test vẫn xanh. Không có mâu thuẫn: bài kiểm thử chưa từng đưa ra câu hỏi có thể phân biệt hai phiên bản.
+If `>=` is changed to `>`, the test stays green. There is no contradiction: the test never asked a question capable of distinguishing the two versions.
 
-### 1.1. Các tín hiệu kiểm thử trả lời câu hỏi khác nhau
+### 1.1. Different test signals answer different questions
 
-| Tín hiệu | Câu hỏi được trả lời | Điều không thể kết luận chỉ từ tín hiệu đó |
+| Signal | Question answered | What cannot be concluded from that signal alone |
 | --- | --- | --- |
-| **Test pass** | Với những ca đã định nghĩa, kết quả có khớp kỳ vọng không? | Đã kiểm tra đúng các rủi ro, nhánh và giá trị biên chưa |
-| **Line coverage** | Những dòng nào đã được thực thi khi chạy test? | Test có phát hiện được kết quả sai trong dòng đã thực thi không |
-| **Branch coverage** | Những nhánh nào đã được đi qua? | Điều kiện biên và giá trị trả về trong mỗi nhánh đã được kiểm chứng đủ chưa |
-| **Mutation testing** | Những biến đổi lỗi nhỏ được chọn có làm test thất bại không? | Mọi lỗi thật ngoài đời có được phát hiện không |
-| **Review và phân tích yêu cầu** | Điều gì được xem là hành vi đúng và trường hợp nguy hiểm? | Mã có thực thi đúng mọi tình huống chưa |
+| **Test pass** | For defined cases, do results match expectations? | Whether the right risks, branches, and boundaries were tested |
+| **Line coverage** | Which lines were executed during test runs? | Whether tests catch wrong results in executed lines |
+| **Branch coverage** | Which branches were traversed? | Whether boundary values and outputs per branch were sufficiently verified |
+| **Mutation testing** | Do selected small fault changes fail tests? | Whether all real-world bugs will be caught |
+| **Review and requirement analysis** | What counts as right behavior and dangerous cases? | Whether the code executes right in every scenario |
 
-Không nên xem các kỹ thuật này là đối thủ. Coverage giúp tìm **vùng chưa được chạy**; mutation testing giúp đặt câu hỏi về **khả năng phân biệt đúng/sai** tại những vùng có thể đã được chạy; hiểu miền nghiệp vụ giúp quyết định **sự khác biệt nào là quan trọng**.
+Do not treat these techniques as rivals. Coverage helps find **unexecuted areas**; mutation testing asks about **right/wrong discrimination** in potentially executed areas; domain understanding decides **which differences matter**.
 
-### 1.2. Một test yếu không nhất thiết thiếu bước gọi hàm
+### 1.2. A weak test is not necessarily missing a function call
 
-Ví dụ:
+Example:
 
 ```java
 @Test
@@ -65,76 +65,76 @@ void priceCalculationDoesNotCrash() {
 }
 ```
 
-Test này chỉ yêu cầu không có ngoại lệ. Nếu phương thức luôn trả `30_000L`, test vẫn đạt. Nó có thể thực thi dòng mã nhưng hầu như không xác minh giá trị nghiệp vụ mong đợi.
+This test only requires no exception. If the method always returned `30_000L`, the test would still pass. It executes the line yet verifies virtually none of the expected business value.
 
-Mutation testing có thể phơi bày kiểu thiếu sót này vì nhiều biến đổi làm sai kết quả nhưng không làm phát sinh ngoại lệ.
+Mutation testing exposes this gap because many mutations alter outcomes without throwing exceptions.
 
-## 2. Cơ chế hoạt động của mutation testing
+## 2. How mutation testing works
 
-Một công cụ mutation testing thường thực hiện chu trình:
+A mutation testing tool typically follows this cycle:
 
-1. **Xác định phạm vi:** chọn lớp/phương thức mã sản phẩm và bộ kiểm thử liên quan.
-2. **Tạo mutant:** áp dụng từng phép biến đổi nhỏ, ví dụ đổi toán tử so sánh, thay giá trị trả về hoặc đảo một điều kiện.
-3. **Chạy kiểm thử trên mutant:** xem test nào thất bại so với khi chạy trên mã gốc.
-4. **Phân loại kết quả:** mutant bị phát hiện, sống sót, không được kiểm thử chạy tới, không hợp lệ, hết thời gian hoặc một trạng thái khác theo công cụ.
-5. **Phân tích phần còn lại:** chọn biến đổi đáng quan tâm để bổ sung test, xem lại hợp đồng hoặc điều chỉnh phạm vi.
+1. **Identify scope:** select production classes/methods and relevant test suites.
+2. **Generate mutants:** apply small edits one by one, such as flipping comparison operators, changing return values, or inverting conditions.
+3. **Run tests against mutants:** check whether any test fails compared to the original code.
+4. **Classify results:** mutant detected (killed), survived, uncovered by tests, invalid, timed out, or another tool-defined state.
+5. **Analyze leftovers:** pick notable mutations to add tests, revisit contracts, or adjust scope.
 
 ```mermaid
 flowchart TD
-    A["Mã gốc và bộ test xanh"] --> B["Tạo một mutant có kiểm soát"]
-    B --> C["Chạy test phù hợp trên mutant"]
-    C --> D{"Có test phát hiện khác biệt?"}
-    D -->|Có| E["Mutant bị phát hiện / killed"]
-    D -->|Không| F["Mutant sống sót hoặc chưa được kiểm tra đủ"]
-    F --> G["Đánh giá: thiếu assertion, thiếu dữ liệu, tương đương hay ngoài phạm vi?"]
-    G --> H["Bổ sung hoặc điều chỉnh bằng chứng khi cần"]
+    A["Original code and green test suite"] --> B["Generate a controlled mutant"]
+    B --> C["Run relevant tests on mutant"]
+    C --> D{"Any test detects difference?"}
+    D -->|Yes| E["Mutant detected / killed"]
+    D -->|No| F["Mutant survived or inadequately tested"]
+    F --> G["Assess: missing assertion, missing data, equivalent, or out of scope?"]
+    G --> H["Add or adjust evidence as needed"]
     H --> A
 ```
 
-Trong công cụ thực tế, mutant có thể được tạo trên mã nguồn hoặc bytecode, và công cụ có thể chỉ chạy những test được cho là liên quan để tiết kiệm thời gian. Các thuật ngữ và trạng thái báo cáo cụ thể phụ thuộc công cụ, phiên bản và cấu hình.
+In real tools, mutants may be generated on source code or bytecode, and tools may run only tests considered relevant to save time. Specific report terms and states depend on tool, version, and configuration.
 
-**Điều kiện khởi đầu quan trọng:** bộ test trên **mã gốc** phải có kết quả đáng tin cậy. Nếu test vốn thất bại hoặc không ổn định, việc quy kết một test đỏ là do mutant sẽ thiếu cơ sở.
+**Critical starting condition:** tests on the **original code** must produce reliable results. If tests already fail or flake, attributing a red test to a mutant lacks grounding.
 
-## 3. Mutant là gì và “bị tiêu diệt” nghĩa là gì?
+## 3. What is a mutant and what does “killed” mean?
 
-Mutant là một bản sửa đổi có chủ đích, thường nhỏ, nhằm mô phỏng một loại sai sót có thể xuất hiện khi lập trình. Ví dụ:
+A mutant is an intentional, usually small modification simulating a coding mistake. Examples:
 
-| Mã gốc | Biến đổi minh họa | Sai khác có thể tạo ra |
+| Original code | Illustrative mutation | Possible discrepancy introduced |
 | --- | --- | --- |
-| `amount >= threshold` | `amount > threshold` | Sai đúng tại giá trị bằng ngưỡng |
-| `enabled && authorized` | `enabled || authorized` | Chấp nhận người dùng chỉ thỏa một điều kiện |
-| `!cancelled` | `cancelled` | Đảo ý nghĩa trạng thái hủy |
-| `return total - discount;` | `return total + discount;` | Sai phép tính tiền |
-| `return true;` | `return false;` | Đổi kết quả Boolean |
-| `if (quantity <= 0) throw ...` | Bỏ hoặc đảo điều kiện kiểm tra | Chấp nhận dữ liệu không hợp lệ |
-| `repository.save(order);` | Bỏ lời gọi khi phép biến đổi được hỗ trợ | Không còn tác dụng phụ cần thiết |
+| `amount >= threshold` | `amount > threshold` | Wrong right at the exact threshold value |
+| `enabled && authorized` | `enabled || authorized` | Accepts users satisfying only one condition |
+| `!cancelled` | `cancelled` | Inverts cancellation status meaning |
+| `return total - discount;` | `return total + discount;` | Wrong monetary calculation |
+| `return true;` | `return false;` | Flips Boolean return |
+| `if (quantity <= 0) throw ...` | Remove or invert check | Accepts invalid data |
+| `repository.save(order);` | Remove call when supported | Drops required side effect |
 
-Bảng trên mô tả **các kiểu đột biến về mặt khái niệm**. Không phải mọi công cụ hoặc cấu hình đều có sẵn từng phép biến đổi này; đặc biệt, thao tác xóa lời gọi phụ thuộc vào tập *mutator* được bật và giới hạn kỹ thuật của công cụ.
+The table above describes **conceptual mutation types**. Not every tool or config includes every edit; notably, deleting method calls depends on enabled *mutators* and technical limits of the tool.
 
-Một mutant được xem là **killed** (bị phát hiện, thường gọi là “bị tiêu diệt”) khi một bài kiểm thử liên quan **thất bại do biến đổi đó**: ví dụ, assertion không còn đúng hoặc xuất hiện ngoại lệ ngoài kỳ vọng. Điều này cung cấp bằng chứng rằng bộ test nhạy với loại sai khác mà mutant mô phỏng.
+A mutant is **killed** when a relevant test **fails because of that change**: for example, an assertion no longer holds or an unexpected exception occurs. This provides evidence that the test suite is sensitive to the class of deviation modeled by the mutant.
 
-Một mutant **survived** (sống sót) khi công cụ chạy các test được chọn và không quan sát được thất bại. Đó là một tín hiệu cần điều tra, **chưa đủ để khẳng định ngay test bị viết sai**. Mutant có thể:
+A mutant **survived** when the tool runs selected tests and observes no failure. That is a signal to investigate—**not yet proof that tests are badly written**. A mutant may:
 
-- Tạo ra lỗi thực nhưng test thiếu đầu vào hoặc assertion phân biệt.
-- Thay đổi hành vi ở một nhánh không được chạy.
-- Không thay đổi hành vi quan sát được trong phạm vi hợp đồng (*equivalent mutant*).
-- Chỉ tạo khác biệt ở những điều chưa được xem là yêu cầu.
-- Gặp giới hạn về lựa chọn test, cấu hình, thời gian hoặc mô hình phụ thuộc.
+- Create a real bug where tests lack discriminating inputs or assertions.
+- Alter behavior in an unexecuted branch.
+- Produce no observable behavioral difference within contract scope (*equivalent mutant*).
+- Differ only in areas not considered requirements.
+- Encounter limits in test selection, configuration, timeouts, or dependency modeling.
 
-Một số công cụ tách riêng trạng thái **NO_COVERAGE** cho mutant không được bài kiểm thử nào thực thi tới; trạng thái này cần phân biệt với một mutant đã được chạy qua nhưng test không phát hiện.
+Some tools separate **NO_COVERAGE** for mutants never reached by any test; distinguish that from a mutant that was executed yet undetected by tests.
 
-## 4. Ví dụ Java xuyên suốt: quy tắc miễn phí vận chuyển
+## 4. Running Java example: free shipping rule
 
-Giả sử hệ thống có hợp đồng nghiệp vụ minh họa:
+Suppose a system has an illustrative business contract:
 
-- Phí giao hàng tiêu chuẩn là **30.000 VND**.
-- Chỉ đơn hàng **chưa hủy**, thuộc **khu vực được hỗ trợ**, có tổng tiền hàng **sau giảm giá từ 500.000 VND trở lên** mới được miễn phí.
-- Tổng tiền hàng sau giảm giá phải là số nguyên VND **không âm**.
-- Hàm tính phí **không ghi dữ liệu và không gọi dịch vụ ngoài**.
+- Standard shipping fee is **30,000 VND**.
+- Only orders that are **not cancelled**, in a **supported area**, and have a **post-discount subtotal of 500,000 VND or more** qualify for free shipping.
+- Post-discount subtotal must be a **non-negative** integer VND amount.
+- The calculation function **persists no data and calls no external services**.
 
-Đây là ví dụ để học kiểm thử; các giá trị không đại diện cho chính sách thực tế của một sản phẩm cụ thể.
+This is a learning example; values do not represent an actual product policy.
 
-### 4.1. Mã sản phẩm cần kiểm tra
+### 4.1. Production code under test
 
 ```java
 // StandardShippingFeePolicy.java
@@ -164,9 +164,9 @@ public final class StandardShippingFeePolicy {
 }
 ```
 
-Phương thức được tổ chức theo ba bước: xác thực đầu vào, đánh giá điều kiện miễn phí, trả mức phí. Điều kiện đủ miễn phí phải thỏa **đồng thời** cả ba thành phần.
+The method has three steps: input validation, free-shipping eligibility evaluation, and fee return. Eligibility requires **all three** clauses simultaneously.
 
-### 4.2. Một bộ test khởi đầu chưa mạnh
+### 4.2. A weak initial test suite
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -183,32 +183,32 @@ class BasicStandardShippingFeePolicyTest {
 }
 ```
 
-Test trên có giá trị: nó xác nhận một đơn lớn, khu vực được hỗ trợ và chưa hủy được miễn phí. Nhưng nó không phản bác được nhiều bản sửa sai. Ví dụ, với mutant:
+This test is useful: it confirms a large, supported-area, uncancelled order gets free shipping. Yet it fails to refute many faulty versions. For instance, with the mutant:
 
 ```java
-// Mutant: dùng > thay cho >=
+// Mutant: uses > instead of >=
 boolean eligibleForFreeShipping =
         supportedArea
         && !cancelled
         && subtotalAfterDiscountVnd > FREE_SHIPPING_THRESHOLD_VND;
 ```
 
-Đơn 600.000 VND vẫn được miễn phí. Mutant này có thể **sống sót** nếu không có test nào dùng đúng ngưỡng **500.000 VND**.
+The 600,000 VND order still ships free. This mutant **survives** without a test at exact **500,000 VND**.
 
-### 4.3. Bổ sung test dựa trên hợp đồng, không dựa trên mẹo tăng điểm
+### 4.3. Adding tests from the contract, not from score-gaming tricks
 
-Bộ kiểm thử cần kiểm tra các trường hợp có thể phân biệt quyết định đúng/sai:
+The suite needs cases capable of distinguishing right from wrong decisions:
 
-| Trường hợp | Tổng tiền sau giảm giá | Khu vực hỗ trợ? | Đã hủy? | Kỳ vọng |
+| Case | Post-discount subtotal | Supported area? | Cancelled? | Expectation |
 | --- | ---: | :---: | :---: | --- |
-| Ngay dưới ngưỡng | 499.999 VND | Có | Không | 30.000 VND |
-| **Đúng ngưỡng** | **500.000 VND** | Có | Không | **0 VND** |
-| Trên ngưỡng | 600.000 VND | Có | Không | 0 VND |
-| Khu vực không hỗ trợ | 600.000 VND | Không | Không | 30.000 VND |
-| Đơn đã hủy | 600.000 VND | Có | Có | 30.000 VND |
-| Đầu vào âm | -1 VND | Có | Không | `IllegalArgumentException` |
+| Just below threshold | 499,999 VND | Yes | No | 30,000 VND |
+| **At threshold** | **500,000 VND** | Yes | No | **0 VND** |
+| Above threshold | 600,000 VND | Yes | No | 0 VND |
+| Unsupported area | 600,000 VND | No | No | 30,000 VND |
+| Cancelled order | 600,000 VND | Yes | Yes | 30,000 VND |
+| Negative input | -1 VND | Yes | No | `IllegalArgumentException` |
 
-Ví dụ JUnit 5:
+JUnit 5 example:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -256,43 +256,43 @@ class StandardShippingFeePolicyTest {
 }
 ```
 
-Các ca này bổ sung **bằng chứng có ý nghĩa nghiệp vụ**. Không cần biết công cụ mutation testing sẽ tạo mutant nào mới nhận ra rằng điều kiện biên, điều kiện khu vực, trạng thái đơn và đầu vào sai đều là những nơi có nguy cơ.
+These cases add **business-meaningful evidence**. You do not need to know which mutants a tool will create to recognize that boundary conditions, area eligibility, cancellation state, and invalid inputs are risk hotspots.
 
-### 4.4. Mutant nào sẽ được bộ test mới phát hiện?
+### 4.4. Which mutants will the new suite detect?
 
-| Biến đổi giả định | Test có khả năng làm đỏ | Vì sao? |
+| Hypothetical mutation | Test likely to fail | Why? |
 | --- | --- | --- |
-| `>=` thành `>` | `exactlyAtThresholdQualifiesForFreeShipping` | 500.000 VND bị tính phí sai |
-| `supportedArea` thành `!supportedArea` | `unsupportedAreaDoesNotQualify` hoặc test khu vực hợp lệ | Đảo điều kiện khu vực |
-| `!cancelled` thành `cancelled` | `cancelledOrderDoesNotQualify` hoặc test đơn hợp lệ | Đảo điều kiện trạng thái hủy |
-| `&&` thành `||` theo một vị trí được hỗ trợ | Các test khi một điều kiện không thỏa | Một điều kiện riêng có thể cho miễn phí sai |
-| `return eligible ? 0L : STANDARD_FEE_VND` thành giá trị khác | Các test mức phí tương ứng | Giá trị trả về không còn khớp chính sách |
-| Bỏ kiểm tra đầu vào âm | `rejectsNegativeSubtotal` | Không còn ném ngoại lệ đã cam kết |
+| `>=` to `>` | `exactlyAtThresholdQualifiesForFreeShipping` | 500,000 VND is charged wrongly |
+| `supportedArea` to `!supportedArea` | `unsupportedAreaDoesNotQualify` or valid area test | Inverts area condition |
+| `!cancelled` to `cancelled` | `cancelledOrderDoesNotQualify` or valid order test | Inverts cancelled status condition |
+| `&&` to `||` in a supported position | Tests where one condition fails | A single condition wrongly grants free shipping |
+| `return eligible ? 0L : STANDARD_FEE_VND` to another value | Corresponding fee tests | Return value no longer matches policy |
+| Remove negative input check | `rejectsNegativeSubtotal` | No longer throws promised exception |
 
-Đây là **phân tích dự đoán dựa trên hành vi của mã**, không phải kết quả thực thi một công cụ. Để khẳng định một mutant thực tế đã bị phát hiện, phải xem báo cáo sau khi chạy mutation testing trong môi trường dự án.
+This is a **predictive analysis based on code behavior**, not execution output from a tool. Confirming a mutant is actually detected requires inspecting the report after running mutation testing in the project environment.
 
-### 4.5. Vì sao không chỉ kiểm tra “không ném lỗi”?
+### 4.5. Why not check only “no exception thrown”?
 
-Với chính sách giao hàng, một biến đổi làm trả `0L` cho mọi đơn có thể không gây ngoại lệ, nhưng làm sai doanh thu phí giao hàng. Chỉ dùng `assertDoesNotThrow(...)` sẽ không phát hiện được. **Assertion phải phản ánh hậu điều kiện quan trọng**, chẳng hạn “đơn ngay dưới ngưỡng phải chịu phí”, chứ không chỉ “phương thức kết thúc bình thường”.
+For shipping policy, a mutation returning `0L` for all orders throws no exception, yet destroys shipping revenue. Calling only `assertDoesNotThrow(...)` misses it. **Assertions must reflect key postconditions**, such as “orders just below threshold pay the fee”, not merely “method returns normally”.
 
-## 5. Cách đọc những trạng thái trong báo cáo mutation testing
+## 5. How to read states in a mutation testing report
 
-Không phải mọi mutant chưa bị killed đều tương đương nhau:
+Not all unkilled mutants mean the same thing:
 
-| Trạng thái thường gặp | Ý nghĩa khái quát | Hành động phù hợp |
+| Common state | General meaning | Appropriate action |
 | --- | --- | --- |
-| **KILLED** | Có test thất bại do biến đổi | Kiểm tra đó là assertion có ý nghĩa hay lỗi ngẫu nhiên |
-| **SURVIVED** | Các test được chạy không phát hiện khác biệt | Xem lại dữ liệu, assertion và tính tương đương của mutant |
-| **NO_COVERAGE** | Không có test được chọn chạy tới mã bị biến đổi | Cân nhắc bổ sung test hoặc loại mã ngoài phạm vi |
-| **NON_VIABLE / INVALID** | Mutant không thể tạo bản mã hợp lệ hoặc không thể thực thi theo điều kiện công cụ | Hiểu quy tắc loại trừ; không xem là kiểm thử mạnh |
-| **TIMED_OUT** | Việc chạy mutant vượt thời hạn | Phân biệt lỗi vòng lặp do mutant với test vốn chậm hoặc hạ tầng lỗi |
-| **EQUIVALENT** | Biến đổi không tạo khác biệt hành vi quan sát được theo hợp đồng đang xét | Thường cần đánh giá thủ công hoặc cơ chế công cụ hỗ trợ |
+| **KILLED** | A test failed due to the mutation | Check whether it failed on a meaningful assertion or random error |
+| **SURVIVED** | Executed tests detected no difference | Review test data, assertions, and mutant equivalence |
+| **NO_COVERAGE** | No selected test reached the mutated code | Consider adding tests or excluding out-of-scope code |
+| **NON_VIABLE / INVALID** | Mutant could not form valid code or execute under tool conditions | Understand exclusion rules; do not count as strong testing |
+| **TIMED_OUT** | Mutant run exceeded time limit | Distinguish mutant-induced infinite loops from slow tests or infra errors |
+| **EQUIVALENT** | Mutation creates no observable difference under the contract | Typically requires manual assessment or tool heuristics |
 
-Tên trạng thái, cách tính điểm và việc một mutant timeout có được xem là “killed” có thể khác giữa các công cụ. Không nên so sánh tỷ lệ giữa hai báo cáo nếu chúng khác cấu hình, phạm vi, tập mutator hoặc quy tắc loại trừ.
+State names, scoring formulas, and whether timed-out mutants count as “killed” differ across tools. Do not compare percentages between two reports if configurations, scopes, mutator sets, or exclusion rules differ.
 
-### 5.1. Mutant “sống sót” có phải luôn là lỗi của test?
+### 5.1. Is a “surviving” mutant always a test defect?
 
-Không. Giả sử:
+No. Suppose:
 
 ```java
 int max(int a, int b) {
@@ -300,103 +300,103 @@ int max(int a, int b) {
 }
 ```
 
-Nếu mutant đổi `a >= b` thành `a > b`, hai nhánh chỉ khác nhau khi `a == b`. Nhưng trong trường hợp đó, cả hai nhánh đều trả cùng một giá trị. Với **hợp đồng chỉ quan sát số nguyên trả về và không có tác dụng phụ**, hai phiên bản là tương đương về hành vi.
+If a mutant changes `a >= b` to `a > b`, the two versions differ only when `a == b`. Yet in that case, both branches return the exact same value. Under a **contract observing only the returned integer with no side effects**, both versions are behaviorally equivalent.
 
-Không bài test hợp lệ nào có thể phân biệt chúng qua kết quả trả về. Thêm test `max(5, 5) == 5` cũng sẽ xanh ở cả hai bản.
+No valid test can distinguish them via return value. Adding `max(5, 5) == 5` passes on both.
 
-Đây là ví dụ một **equivalent mutant**: điểm số có thể bị giảm hoặc báo cáo cho thấy mutant chưa chết dù không có thiếu sót kiểm thử cần khắc phục. Không nên “viết test cho chết bằng được” khi không tồn tại sai khác mà người dùng có thể quan sát.
+This is an **equivalent mutant**: the score may drop or the report may show an unkilled mutant even though no testing gap needs fixing. Never “force-kill” a mutant when no user-observable discrepancy exists.
 
-### 5.2. Phân biệt không được bao phủ và không được khẳng định
+### 5.2. Distinguishing uncovered from unasserted
 
-**Không được bao phủ:** test chưa chạy đến biểu thức cần xét.  
-**Được bao phủ nhưng sống sót:** test có thể đã chạy tới biểu thức, nhưng không đưa ra assertion nhận biết sự khác biệt.
+**Uncovered:** tests never reached the expression in question.  
+**Covered yet survived:** tests reached the expression, yet assertions failed to recognize the difference.
 
-Với trường hợp thứ hai, bổ sung test tập trung vào điều kiện biên hoặc đầu ra thường có giá trị hơn việc chỉ tăng số dòng được thực thi.
+In the second case, adding tests focused on boundary values or outputs is usually far more valuable than merely executing more lines.
 
-## 6. Mutation score: đọc số liệu mà không hiểu sai
+## 6. Mutation score: reading metrics without misinterpreting them
 
-Một chỉ số thường gặp là **mutation score**, tức tỷ lệ mutant được phát hiện trên một tập mutant được đưa vào mẫu tính. Tuy nhiên, mẫu số có thể khác theo công cụ và cách báo cáo.
+A common metric is the **mutation score**, the ratio of detected mutants over a denominator of included mutants. However, the denominator varies by tool and reporting convention.
 
-Để minh họa, **giả sử** một báo cáo đã chọn 20 mutant hợp lệ và phân loại như sau:
+To illustrate, **suppose** a report selected 20 eligible mutants and classified them as:
 
-| Kết quả giả định | Số lượng |
+| Hypothetical outcome | Count |
 | --- | ---: |
 | Killed | 14 |
 | Survived | 4 |
 | No coverage | 2 |
-| **Tổng trong ví dụ** | **20** |
+| **Total in example** | **20** |
 
-Nếu quy ước của nhóm tính **mọi mutant hợp lệ trên** vào mẫu số:
+If the team's convention includes **all eligible mutants above** in the denominator:
 
 ```text
-mutation score minh họa
-  = số mutant bị phát hiện / tổng số mutant hợp lệ trong phạm vi
+illustrative mutation score
+  = detected mutants / total eligible mutants in scope
   = 14 / (14 + 4 + 2)
   = 14 / 20
   = 70%
 ```
 
-Giả sử phân tích kỹ cho thấy **một trong bốn mutant survived là tương đương hành vi**, và nhóm có quy trình ghi nhận loại trừ rõ ràng. Khi **chỉ loại đúng mutant đó**, tỷ lệ minh họa thành `14 / 19 ≈ 73,7%`. Đây là phép tính theo quy ước được nêu, **không phải lời khẳng định mọi công cụ tự loại equivalent mutant hay dùng đúng công thức này**.
+Suppose careful analysis shows **one of the four surviving mutants is behaviorally equivalent**, and the team has a clear exclusion review process. Excluding **only that mutant** adjusts the illustrative ratio to `14 / 19 ≈ 73.7%`. This is a calculation under the stated convention, **not a claim that every tool auto-excludes equivalent mutants or uses this exact formula**.
 
-Điều quan trọng hơn con số tổng là **địa điểm và ý nghĩa của các mutant sống sót**:
+More important than the aggregate number is **the location and meaning of surviving mutants**:
 
-- Hai mutant ở đoạn kiểm tra phân quyền có thể đáng ưu tiên hơn mười mutant chỉ thay đổi định dạng thông báo phụ.
-- Mutant chưa có coverage ở luồng thanh toán có thể gợi ra lỗ hổng kiểm thử nghiêm trọng.
-- Một mutant tương đương không đại diện cho rủi ro có thể phát hiện thêm bằng test.
-- Điểm tốt ở những phép biến đổi đơn giản không bảo đảm bộ test phát hiện được race condition, lỗi liên dịch vụ hoặc sai hợp đồng nghiệp vụ.
+- Two mutants in authorization checks may outrank ten mutants tweaking minor message formatting.
+- Uncovered mutants in payment flows can signal serious test gaps.
+- An equivalent mutant represents no additional testable risk.
+- Good scores on simple operators do not guarantee tests catch race conditions, cross-service defects, or wrong business contracts.
 
-**Không nên dùng mutation score làm mục tiêu duy nhất.** Nó hữu ích nhất khi được đọc cùng độ phủ, mức độ rủi ro, danh sách mutant và bằng chứng kiểm thử cụ thể.
+**Do not treat mutation score as the sole target.** It is most useful when read alongside coverage, risk severity, the mutant list, and concrete test evidence.
 
-## 7. Từ mutant sống sót tới kiểm thử tốt hơn
+## 7. From surviving mutants to better tests
 
-Một quy trình điều tra thực dụng:
+A pragmatic investigation workflow:
 
-### Bước 1: Hiểu hành vi nguyên bản
+### Step 1: Understand original behavior
 
-Đọc quy tắc nghiệp vụ và hợp đồng của mã bị biến đổi. Xác định kết quả nào phải được bảo đảm cho đầu vào hợp lệ, đầu vào sai và những trường hợp biên. Đừng vội viết assertion dựa trên **cách mã đang được cài đặt**, vì mã gốc cũng có thể sai.
+Read the business rules and contract of the mutated code. Determine what outcomes must hold for valid inputs, invalid inputs, and boundaries. Do not rush to write assertions based on **how the code happens to be implemented**, because the original code itself may be buggy.
 
-### Bước 2: Hiểu chính xác phép biến đổi
+### Step 2: Understand the exact mutation
 
-Đổi `>=` thành `>` làm khác ở điểm nào? Bỏ lời gọi `save()` ảnh hưởng trạng thái nào? Đảo Boolean có làm nhánh lộ dữ liệu không? Việc hiểu được **tình huống có thể phân biệt** cho phép thiết kế test ngắn và có mục đích.
+What changes when `>=` becomes `>`? What state suffers if `save()` is removed? Does inverting a Boolean leak data? Understanding the **distinguishing scenario** allows writing short, targeted tests.
 
-### Bước 3: Chọn đầu vào kích hoạt sai khác
+### Step 3: Pick input triggering the difference
 
-Với ngưỡng 500.000 VND, chọn **đúng 500.000 VND**. Với quyền truy cập, thử cả người dùng có quyền và không có quyền. Với phép cộng, thử biên lớn hoặc giá trị dễ làm lộ sai phép toán.
+For the 500,000 VND threshold, pick **exact 500,000 VND**. For access control, test both authorized and unauthorized users. For arithmetic, test large bounds or values exposing wrong operators.
 
-### Bước 4: Đặt assertion về điều quan sát được
+### Step 4: Assert observable outcomes
 
-Kiểm tra **kết quả nghiệp vụ**, ngoại lệ, thay đổi dữ liệu hoặc số lần/tính chất tác dụng phụ theo hợp đồng. Không nên chỉ assert rằng một hàm nội bộ được gọi nếu điều đó không phải cam kết cần bảo vệ.
+Verify **business outcomes**, exceptions, data changes, or side-effect counts/properties per contract. Avoid asserting only that an internal helper was called if that is not a contract commitment.
 
-### Bước 5: Chạy test trên mã gốc, sau đó chạy mutation testing lại
+### Step 5: Run tests on original code, then re-run mutation testing
 
-Xác nhận test mới đạt với mã gốc và thực sự phát hiện mutant đã xét. Nếu không, kiểm tra lại dữ liệu, phạm vi công cụ và sự tương đương hành vi. Một test mới không nên được xem là “đã cải thiện sức phát hiện” chỉ vì nó tăng số assertion.
+Confirm new tests pass on original code and detect the target mutant. If not, check test data, tool scope, and behavioral equivalence. A new test should not be deemed “improved detection” merely because it adds more assertions.
 
-### Bước 6: Cân nhắc phạm vi và rủi ro
+### Step 6: Weigh scope and risk
 
-Nếu mutant thuộc đoạn mã chết, logic không còn dùng hoặc trường hợp ngoài hợp đồng, có thể cần xóa mã, thay thiết kế hoặc điều chỉnh phạm vi thay vì tăng test. Nếu mutant tương đương, ghi nhận lý do một cách có thể review.
+If a mutant lives in dead code, unused logic, or out-of-contract cases, deleting code, redesigning, or adjusting scope may beat adding tests. If equivalent, document the rationale in a reviewable way.
 
-Kết quả mong muốn không chỉ là “mutant chuyển sang killed” mà là **đã thêm một bằng chứng kiểm thử phản ánh điều hệ thống phải làm đúng**.
+The desired outcome is not simply “mutant switched to killed”, but **adding test evidence reflecting what the system must do right**.
 
-## 8. Đa dạng loại test để tăng sức phát hiện
+## 8. Diversifying test types to boost detection power
 
-Mutation testing không buộc mọi mutant phải bị một unit test riêng xử lý. Tùy kịch bản lỗi, các dạng bằng chứng bổ trợ nhau:
+Mutation testing does not require every mutant to be killed by a standalone unit test. Depending on failure scenarios, different evidence types complement each other:
 
-| Kiểu kiểm thử | Ví dụ | Mutant có thể làm lộ |
+| Test type | Example | Mutants likely exposed |
 | --- | --- | --- |
-| **Unit test theo ví dụ** | 499.999 / 500.000 / 500.001 VND | Sai toán tử biên, sai mức phí |
-| **Parameterized test** | Nhiều chế độ giao hàng và điều kiện khu vực | Đảo một nhánh hoặc bỏ một điều kiện |
-| **Property-based test** | Với mọi đầu vào hợp lệ, phí thuộc tập `{0, 30000}` | Trả giá trị ngoài miền mong đợi |
-| **Kiểm thử hợp đồng API** | Kết quả rỗng khác lỗi truy vấn | Che lỗi bằng giá trị mặc định |
-| **Integration test** | Phí lưu trong đơn khớp phí gửi đến thanh toán | Bỏ lời gọi lưu hoặc truyền nhầm tham số |
-| **Kiểm thử phân quyền âm tính** | Người dùng A không xem được đơn của B | Điều kiện quyền bị đảo hoặc bỏ qua |
+| **Example-based unit test** | 499,999 / 500,000 / 500,001 VND | Wrong boundary operators, wrong fee tiers |
+| **Parameterized test** | Multiple delivery modes and area conditions | Inverted branch or dropped condition |
+| **Property-based test** | For all valid inputs, fee is in `{0, 30000}` | Returning out-of-domain values |
+| **API contract test** | Empty result differs from query failure | Masking errors with default values |
+| **Integration test** | Fee saved on order matches fee sent to payment | Dropped persistence call or wrong argument |
+| **Negative authorization test** | User A cannot view User B's order | Inverted or bypassed permission check |
 
-Với **property-based testing**, nên chọn thuộc tính **đủ mạnh và độc lập**. Thuộc tính “phí luôn không âm” không phát hiện được lỗi `>=` thành `>`, vì cả hai phiên bản đều chỉ trả 0 hoặc 30.000. Thuộc tính “đơn đủ điều kiện tại đúng ngưỡng có phí bằng 0” mới phân biệt được hai phiên bản.
+With **property-based testing**, pick properties that are **strong enough and independent**. “Fee is always non-negative” fails to catch `>=` changed to `>`, since both versions return only 0 or 30,000. “Eligible order at exact threshold has fee 0” distinguishes the two versions.
 
-### 8.1. Dữ liệu kiểm thử và oracle
+### 8.1. Test data and oracles
 
-*Test oracle* là nguồn quyết định kết quả đúng là gì. Trong ví dụ giao hàng, oracle đến từ **đặc tả miễn phí khi tổng tiền từ 500.000 VND trở lên**, không phải từ hằng số được đọc lại trong phương thức đang kiểm thử.
+A *test oracle* is the source deciding what the right outcome is. In the shipping example, the oracle comes from **the spec granting free shipping from 500,000 VND**, not from constants read out of the method under test.
 
-Một test yếu có thể viết:
+A weak test might write:
 
 ```java
 long expected = StandardShippingFeePolicy.calculateFeeVnd(
@@ -406,106 +406,106 @@ long actual = StandardShippingFeePolicy.calculateFeeVnd(
 assertEquals(expected, actual);
 ```
 
-Hai phía gọi cùng một thuật toán, vì vậy gần như không có khả năng phát hiện thuật toán sai. Test độc lập hơn phải dùng kỳ vọng **0L** được suy ra từ quy tắc nghiệp vụ.
+Both sides invoke the same algorithm, giving virtually zero chance of catching a wrong algorithm. A more independent test uses expected **0L** derived from the business rule.
 
-### 8.2. Test kiểm tra tác dụng phụ
+### 8.2. Tests verifying side effects
 
-Với phương thức `saveOrder(...)`, một mutant bỏ lời gọi `repository.save(order)` có thể không bị phát hiện nếu test chỉ kiểm tra rằng phương thức trả về `true`. Nếu hợp đồng yêu cầu lưu thành công, bài kiểm thử cần quan sát dữ liệu đã lưu hoặc xác minh tác dụng ở ranh giới thích hợp.
+For `saveOrder(...)`, a mutant deleting `repository.save(order)` can survive if the test only asserts the method returns `true`. When the contract requires persistence, the test must inspect saved data or verify effects at the proper boundary.
 
-Không nên thay toàn bộ kiểm thử tích hợp bằng mock xác minh từng lời gọi nội bộ. Độ sâu kiểm chứng phải phù hợp với rủi ro và điều người sử dụng có thể quan sát.
+Do not replace all integration tests with mocks verifying every internal call. Verification depth must match risk and user-observable outcomes.
 
-## 9. Dùng công cụ mutation testing trong dự án Java
+## 9. Using mutation testing tools in Java projects
 
-Trong hệ sinh thái Java, **PIT (PITest)** là một ví dụ về công cụ tạo đột biến và chạy test, thường thao tác trên bytecode của JVM. Công cụ có các tập biến đổi (*mutator*) và báo cáo theo phạm vi được cấu hình. Cách dùng cụ thể phụ thuộc phiên bản Java, trình chạy test và công cụ build của dự án.
+In the Java ecosystem, **PIT (PITest)** is an example tool that mutates JVM bytecode and runs tests. It supports configurable *mutators* and scoped reporting. Exact usage depends on Java version, test runner, and build tool.
 
-Không nên xem một lệnh đơn lẻ trên mạng là đủ cho mọi dự án. Trước khi tích hợp mutation testing vào CI, cần xác định:
+Do not treat a single command copied from the internet as sufficient for every project. Before integrating mutation testing into CI, define:
 
-1. **Mã nào được đưa vào phạm vi:** module, package hoặc lớp chứa quy tắc quan trọng.
-2. **Test nào được chọn và chạy bằng cơ chế nào:** JUnit 5 hoặc framework thực tế; các thành phần tích hợp cần thiết đã được cấu hình chưa.
-3. **Mutator nào được bật:** tập mặc định, tập mở rộng và các loại biến đổi có ý nghĩa với ứng dụng.
-4. **Giới hạn thời gian và tài nguyên:** mutation testing có thể chạy nhiều lượt test và tốn thời gian hơn bộ test bình thường.
-5. **Quy tắc xử lý báo cáo:** ai xem mutant sống sót, trường hợp tương đương được ghi nhận ra sao, có loại trừ mã sinh tự động hoặc mã không thuộc phạm vi không.
-6. **Mốc so sánh:** dùng cùng phạm vi, mutator, phiên bản công cụ và cách tính điểm khi đánh giá xu hướng.
+1. **Code in scope:** modules, packages, or classes containing critical rules.
+2. **Tests selected and execution mechanism:** JUnit 5 or actual framework; required integration components configured properly.
+3. **Mutators enabled:** default set, extended set, and mutation operators meaningful for the application.
+4. **Time and resource budgets:** mutation testing runs tests many times and takes longer than ordinary test runs.
+5. **Report handling rules:** who reviews surviving mutants, how equivalents are documented, and whether generated or out-of-scope code is excluded.
+6. **Comparison baseline:** use identical scope, mutators, tool version, and scoring formula when tracking trends.
 
-Một quy trình CI tham khảo:
+A reference CI workflow:
 
 ```text
-Biên dịch + unit test gốc
+Compile + baseline unit tests
          |
          v
-Kiểm tra coverage / các kiểm tra nền
+Coverage / baseline checks
          |
          v
-Mutation testing trên phạm vi ưu tiên
+Mutation testing on priority scope
          |
          v
-Báo cáo mutant bị phát hiện / sống sót
+Report killed / surviving mutants
          |
          v
-Review các mutant gắn với rủi ro
+Review risk-tied mutants
          |
          v
-Bổ sung test, ghi nhận tương đương hoặc điều chỉnh phạm vi
+Add tests, record equivalents, or adjust scope
 ```
 
-Đối với một codebase lớn, có thể bắt đầu từ các lớp nghiệp vụ quan trọng rồi mở rộng dần. Không cần chạy toàn bộ tập mutator nặng nhất sau mọi thay đổi nhỏ nếu chi phí cao mà giá trị kiểm chứng không tương xứng. Các cấu hình chạy trên phần mã thay đổi và lịch chạy sâu hơn định kỳ là những lựa chọn cần đánh giá trong bối cảnh dự án.
+For a large codebase, start with critical business classes and expand gradually. You do not need to run the heaviest mutator set after every tiny edit if the cost outweighs verification value. Running on changed code plus periodic deeper runs are options to evaluate in project context.
 
-**Ghi chú thực hành:** bài học này mô tả kỹ thuật và ví dụ Java/JUnit; không khẳng định đã chạy PIT, JUnit hoặc một lệnh build nào. Các trạng thái mutant trong bài đều là minh họa cho cách đọc bằng chứng.
+**Practical note:** this lesson describes techniques and Java/JUnit examples; it does not claim PIT, JUnit, or any build command was executed. Mutant states in this lesson are illustrations for reading evidence.
 
-## 10. Những giới hạn cần hiểu trước khi dùng điểm mutation
+## 10. Limits to understand before relying on mutation scores
 
-### 10.1. Mutation testing chỉ thử một họ sai khác được tạo ra
+### 10.1. Mutation testing tries only a generated family of faults
 
-Mutator là mô hình lỗi, không phải tập hợp đầy đủ mọi lỗi có thể xảy ra. Chúng thường hữu ích cho sai điều kiện, giá trị trả về hoặc phép toán, nhưng không tự bao phủ các vấn đề như thay đổi yêu cầu sai, trạng thái phân tán, lỗi cấu hình triển khai, hiệu năng trong tải thực hoặc rò rỉ dữ liệu theo ngữ cảnh không được mô phỏng.
+Mutators are fault models, not an exhaustive catalog of every possible bug. They excel at exposing wrong conditions, return values, or arithmetic operators, yet do not automatically cover wrong requirement changes, distributed state bugs, deployment misconfigurations, performance under real load, or contextual data leaks not modeled.
 
-### 10.2. Equivalent mutant không thể bị “giết” qua hành vi tương đương
+### 10.2. Equivalent mutants cannot be “killed” via equivalent behavior
 
-Nếu mutant không thay đổi điều người dùng có thể quan sát, không có test hợp lệ nào chứng minh được sự khác biệt. Việc cố đạt 100% mà không xem xét equivalent mutant có thể khiến nhóm viết test gắn với chi tiết triển khai hoặc vô tình kiểm tra một điều không thuộc hợp đồng.
+If a mutant makes no user-observable change, no valid test can prove a difference. Chasing 100% without accounting for equivalent mutants can push teams into tests coupled to implementation details or asserting non-contract behaviors.
 
-### 10.3. Killed không phải lúc nào cũng là một assertion tốt
+### 10.3. Killed does not always mean a good assertion
 
-Một mutant làm vòng lặp chạy vô hạn có thể bị công cụ kết luận timeout; mutant khác làm test vỡ vì `NullPointerException` trước khi tới assertion nghiệp vụ. Đây là tín hiệu có ích, nhưng không đồng nghĩa với việc đã bảo vệ đúng yêu cầu quan trọng. Hãy xem **test nào phát hiện và nó phát hiện bằng cách nào**.
+A mutant causing an infinite loop may end via tool timeout; another may crash with `NullPointerException` before reaching business assertions. These are useful signals, yet do not guarantee the key business requirement is protected. Check **which test caught it and how**.
 
-### 10.4. Test không ổn định có thể làm báo cáo gây hiểu lầm
+### 10.4. Unstable tests can make reports misleading
 
-Nếu một test đôi khi thất bại với mã gốc, nó có thể tạo ra cảm giác rằng nhiều mutant đã bị phát hiện. Trước khi tin số liệu, cần xử lý flaky test, trạng thái toàn cục, thứ tự chạy, dữ liệu ngoài và timeout không đáng tin.
+If a test intermittently fails on original code, it can create the illusion that many mutants were killed. Fix flaky tests, global state, ordering dependencies, external data, and unreliable timeouts before trusting metrics.
 
-### 10.5. Tối ưu điểm số không đồng nghĩa tối ưu chất lượng
+### 10.5. Optimizing the score does not mean optimizing quality
 
-Ví dụ, viết nhiều test chỉ để tiêu diệt mutant trong các getter đơn giản có thể tăng điểm số tổng, nhưng chưa chắc giảm rủi ro bằng một kiểm thử phân quyền ở đường truy cập dữ liệu nhạy cảm. Mutation testing nên giúp **chọn câu hỏi kiểm thử có giá trị**, không trở thành một cuộc đua chỉ số.
+For instance, writing numerous tests to kill mutants in simple getters boosts the overall score, yet reduces risk far less than one authorization test on a sensitive data path. Mutation testing should help **pick high-value test questions**, not become a metric race.
 
-## 11. Quy tắc ưu tiên mutant theo rủi ro
+## 11. Prioritizing mutants by risk
 
-Một nhóm không phải lúc nào cũng đủ thời gian xử lý toàn bộ mutant sống sót trong một lần. Có thể xếp ưu tiên:
+Teams rarely have time to address every surviving mutant at once. Prioritize by:
 
-| Ưu tiên tương đối | Mutant điển hình | Vì sao cần chú ý |
+| Relative priority | Typical mutant | Why it matters |
 | --- | --- | --- |
-| **Cao** | Bỏ kiểm tra quyền, sai ngưỡng thu tiền, bỏ xác thực đầu vào có thể làm hỏng dữ liệu | Hậu quả nghiêm trọng dù lỗi chỉ một dòng |
-| **Cao hoặc trung bình** | Sai trạng thái đơn hàng, sai số lần gọi dịch vụ, nuốt ngoại lệ | Có thể gây tác dụng phụ hoặc báo thành công giả |
-| **Trung bình** | Sai quy tắc lọc, phân trang, định dạng có tác động tới nghiệp vụ | Có thể ảnh hưởng trải nghiệm và quyết định người dùng |
-| **Xem xét theo ngữ cảnh** | Biến đổi trong mã không còn gọi, getter phụ trợ, thông báo không ảnh hưởng hợp đồng | Có thể ưu tiên thấp hơn, nhưng cần xác định phạm vi thực |
-| **Không cần thêm test nếu đã chứng minh tương đương** | `a >= b ? a : b` đổi thành `a > b ? a : b` với kết quả số thuần | Không tồn tại khác biệt cần kiểm chứng |
+| **High** | Dropping permission checks, wrong billing thresholds, dropping validation that corrupts data | Severe consequences even from a single-line bug |
+| **High or medium** | Wrong order state, wrong service call count, swallowing exceptions | Can cause unwanted side effects or false success |
+| **Medium** | Wrong filtering, pagination, or business-impacting formatting rules | Can degrade user experience and decisions |
+| **Context-dependent** | Edits in uncalled code, auxiliary getters, non-contract messages | May be lower priority, though real scope must be confirmed |
+| **No test needed once equivalence is proven** | `a >= b ? a : b` changed to `a > b ? a : b` for pure numeric return | No difference exists to verify |
 
-Các nhãn trên là gợi ý thảo luận, không phải kết luận tự động cho mọi sản phẩm. Ví dụ, một chuỗi thông báo pháp lý hoặc cảnh báo an toàn có thể có tác động cao. Khi quyết định, cần xét **mức độ ảnh hưởng, khả năng xảy ra, tần suất sử dụng, khả năng phục hồi và giá trị của bằng chứng bổ sung**.
+These labels are discussion prompts, not automatic verdicts for every product. For example, a legal notice or safety warning string can carry high impact. Weigh **severity, likelihood, usage frequency, recoverability, and the value of additional evidence**.
 
-## 12. Checklist khi review bằng chứng mutation testing
+## 12. Checklist when reviewing mutation testing evidence
 
-| Câu hỏi | Nếu chưa trả lời được |
+| Question | If unanswered |
 | --- | --- |
-| Mã gốc và bộ test có chạy ổn định không? | Chưa thể tin việc mutant bị killed là do phép biến đổi |
-| Phạm vi mã và mutator nào được tính? | Điểm số thiếu ngữ cảnh |
-| Test có kiểm tra giá trị đúng từ đặc tả độc lập không? | Có nguy cơ chỉ tự đối chiếu mã với chính nó |
-| Đã kiểm tra điều kiện biên và nhánh phủ định quan trọng chưa? | Mutant đổi `>=` hoặc bỏ điều kiện dễ sống sót |
-| Mutant sống sót có thể thay đổi hành vi quan sát được không? | Cần phân biệt lỗ hổng test với equivalent mutant |
-| Có mutant không được bao phủ ở đường nghiệp vụ quan trọng không? | Cần xem lại ưu tiên và phạm vi kiểm thử |
-| Các trạng thái timeout/invalid được tính ra sao? | Không nên đọc nhầm score |
-| Kiểm thử có xác minh ngoại lệ và tác dụng phụ khi cần không? | Chỉ test đầu ra có thể bỏ lọt lỗi trạng thái |
-| Có thể tái hiện test làm killed một mutant cụ thể không? | Bằng chứng chưa đủ để review |
-| Chỉ số được so sánh giữa các cấu hình tương đương không? | Tăng/giảm có thể do cấu hình thay vì chất lượng |
+| Do original code and tests run stably? | Cannot trust that killed mutants resulted from the mutation |
+| Which code scope and mutators were included? | Score lacks context |
+| Do tests check exact values from an independent spec? | Risk of self-referential verification against the code itself |
+| Were boundary conditions and negative branches tested? | Mutants flipping `>=` or dropping checks easily survive |
+| Can surviving mutants alter observable behavior? | Must distinguish test gaps from equivalent mutants |
+| Are there uncovered mutants on critical business paths? | Revisit testing priorities and scope |
+| How are timed-out/invalid states counted? | Avoid misreading the score |
+| Do tests verify exceptions and side effects where needed? | Output-only tests can miss state defects |
+| Can the test killing a specific mutant be reproduced? | Evidence is insufficient for review |
+| Are scores compared across equivalent configurations? | Increases/decreases may reflect config shifts rather than quality |
 
-## 13. Bài tập áp dụng
+## 13. Applied exercise
 
-Giả sử một hệ thống điểm thưởng có quy tắc: khách hàng nhận **hạng Bạc** khi đạt ít nhất **1.000 điểm**, tài khoản đang hoạt động và không bị khóa. Hàm kiểm tra minh họa:
+Suppose a loyalty points system has the rule: customers earn **Silver tier** when reaching at least **1,000 points**, with an active and unlocked account. Illustrative check function:
 
 ```java
 boolean eligibleForSilver(
@@ -519,7 +519,7 @@ boolean eligibleForSilver(
 }
 ```
 
-Bộ test hiện có chỉ chứa:
+The current test suite contains only:
 
 ```java
 @Test
@@ -528,17 +528,17 @@ void highPointsActiveCustomerIsEligible() {
 }
 ```
 
-Thực hiện các yêu cầu:
+Complete these tasks:
 
-1. Nêu **ít nhất bốn phép biến đổi** có thể làm sai hành vi, chẳng hạn đổi `>=` thành `>`, đổi `&&` thành `||`, bỏ kiểm tra khóa hoặc bỏ ngoại lệ cho điểm âm.
-2. Với từng mutant, xác định đầu vào nào có thể khiến **mã gốc và mã biến đổi cho kết quả khác nhau**.
-3. Bổ sung các test dùng điểm **999**, **1.000**, tài khoản **không hoạt động**, tài khoản **bị khóa**, và điểm **-1**; đặt assertion cho cả giá trị trả về và ngoại lệ.
-4. Giả sử báo cáo có 15 mutant: 10 killed, 3 survived, 2 no coverage. Theo quy ước mẫu số gồm toàn bộ 15 mutant hợp lệ, tính mutation score minh họa và giải thích vì sao nó chưa đủ kết luận bộ test tốt.
-5. Nếu phát hiện một mutant sống sót nhưng tương đương hành vi, bạn sẽ ghi nhận lý do và điều chỉnh cách đọc chỉ số thế nào?
-6. Giả sử bộ test này được dùng để quyết định cấp quyền nhận ưu đãi có giá trị tiền thật. Bạn sẽ ưu tiên kiểm tra những mutant nào trước, và có cần kiểm thử tích hợp với luồng cấp ưu đãi không? Vì sao?
+1. List **at least four mutations** that corrupt behavior, such as changing `>=` to `>`, `&&` to `||`, dropping the lock check, or dropping the negative-points exception.
+2. For each mutant, identify an input causing **original and mutated code to return different results**.
+3. Add tests for **999**, **1,000**, **inactive** account, **locked** account, and **-1** points; assert both return values and exceptions.
+4. Suppose a report shows 15 mutants: 10 killed, 3 survived, 2 no coverage. Under the convention including all 15 eligible mutants in the denominator, compute the illustrative mutation score and explain why it is not yet enough to conclude the suite is strong.
+5. If a surviving mutant is found to be behaviorally equivalent, how will you document the reason and adjust how the metric is read?
+6. Suppose this test suite gates eligibility for real monetary perks. Which mutants will you inspect first, and are integration tests with the perk-granting flow also needed? Why?
 
-**Gợi ý:** một mutant đáng quan tâm phải gắn với **sai khác có ý nghĩa đối với hợp đồng**. Thay vì thêm thật nhiều dữ liệu ngẫu nhiên, hãy chọn những trường hợp khiến kết quả đúng và sai dễ phân biệt. Khi xem báo cáo, quan tâm đến **điều test có thể phát hiện** hơn là chỉ tỷ lệ phần trăm.
+**Hint:** a meaningful mutant must tie to a **contract-significant difference**. Rather than adding piles of random data, pick cases that cleanly separate right from wrong outcomes. When reading reports, care more about **what tests can catch** than the raw percentage alone.
 
-## Ghi nhớ
+## Key takeaways
 
-Mutation testing cung cấp một cách thử thách bộ kiểm thử: **cố ý làm mã sai theo những phép biến đổi có kiểm soát và quan sát xem test có phát hiện không**. Mutant bị killed là một bằng chứng cụ thể, mutant sống sót là tín hiệu cần phân tích, còn equivalent mutant nhắc rằng không phải mọi biến đổi đều tạo sai khác quan sát được. Hãy kết hợp mutation testing với coverage, hiểu biết nghiệp vụ, kiểm thử biên và đánh giá rủi ro; mục tiêu là **bộ kiểm thử phát hiện được những lỗi quan trọng**, không đơn thuần đạt một điểm mutation thật cao.
+Mutation testing provides a way to challenge a test suite: **deliberately introduce controlled faults into code and observe whether tests catch them**. A killed mutant is concrete evidence, a surviving mutant is a signal to analyze, and equivalent mutants remind us not every edit causes an observable discrepancy. Combine mutation testing with coverage, domain understanding, boundary testing, and risk assessment; the goal is a **test suite that catches critical defects**, not merely achieving a high mutation score.

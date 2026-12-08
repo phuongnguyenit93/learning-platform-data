@@ -1,118 +1,118 @@
-# Disk watermark, flood-stage block và quản lý dung lượng
+# Disk Watermarks, Flood-Stage Blocks, and Capacity Management
 
-## 1. Vì sao Elasticsearch cần disk watermarks?
+## 1. Why Does Elasticsearch Need Disk Watermarks?
 
-Elasticsearch lưu shard trên các data nodes. Mỗi node sử dụng filesystem để chứa Lucene segments, translog, metadata và các tệp vận hành khác. Khi filesystem gần đầy, node có thể không ghi được segment mới, không hoàn tất merge, không phục hồi shard và thậm chí làm hỏng khả năng hoạt động của các dịch vụ khác cùng dùng ổ đĩa.
+Elasticsearch stores shards on data nodes. Each node uses the filesystem to hold Lucene segments, translog, metadata, and other operational files. When a filesystem nears capacity, the node may fail to write new segments, fail to finish merges, fail to recover shards, and even disrupt other services sharing the same disk.
 
-Elasticsearch có **disk-based shard allocation** để theo dõi dung lượng trống và điều phối shard. Cơ chế này dùng ba ngưỡng chính:
+Elasticsearch has **disk-based shard allocation** to track free space and coordinate shards. This mechanism uses three primary thresholds:
 
-- **Low watermark:** hạn chế phân bổ shard mới vào node đã dùng nhiều dung lượng.
-- **High watermark:** yêu cầu di chuyển shard khỏi node có disk usage cao.
-- **Flood-stage watermark:** biện pháp bảo vệ cuối cùng; đặt index block để ngăn ghi vào các index có shard trên node bị cạn dung lượng.
+- **Low watermark:** restricts allocating new shards to a node with high disk usage.
+- **High watermark:** requests relocating shards off a node with high disk usage.
+- **Flood-stage watermark:** the last line of defense; places an index block to prevent writes to indices that have a shard on a node running out of space.
 
-Các ngưỡng mặc định theo phần trăm thường là 85%, 90% và 95% dung lượng đã sử dụng. Đây là ngưỡng mặc định, không phải mục tiêu sử dụng disk cần đạt. Hãy giữ khoảng trống đủ lớn cho ingest, translog, merge, recovery và các hoạt động nền.
+The default percentage thresholds are typically 85%, 90%, and 95% disk used. These are default thresholds, not disk utilization targets to aim for. Maintain sufficient headroom for ingest, translog, merges, recovery, and background operations.
 
-Khi node chạm flood stage, Elasticsearch tự đặt block có tên **index.blocks.read_only_allow_delete** trên mọi index có ít nhất một shard nằm trên node bị ảnh hưởng. Search vẫn có thể hoạt động, nhưng các thao tác ghi/update bị từ chối. Block được tự động gỡ khi disk usage của node giảm xuống dưới high watermark.
+When a node hits flood stage, Elasticsearch automatically sets a block named **index.blocks.read_only_allow_delete** on every index that has at least one shard on the affected node. Searches can still work, while write/update operations are rejected. The block is automatically cleared when the node's disk usage drops below the high watermark.
 
-Bài thuộc chương **Quản trị cluster** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Nội dung kết nối disk allocation decider, shard relocation, data tiers, index blocks, dung lượng filesystem, monitoring, capacity planning, ILM, snapshots và quy trình xử lý sự cố.
+This lesson belongs to the **Cluster Administration** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The content connects disk allocation deciders, shard relocation, data tiers, index blocks, filesystem capacity, monitoring, capacity planning, ILM, snapshots, and incident resolution procedures.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích low, high và flood-stage watermark.
-2. Phân biệt ngưỡng theo phần trăm với ngưỡng theo byte.
-3. Hiểu vai trò của max_headroom và giá trị mặc định.
-4. Xác định node, filesystem và shard đang gây disk pressure.
-5. Giải thích vì sao shard không thể relocation dù node đã vượt high watermark.
-6. Hiểu block read_only_allow_delete và giới hạn của nó.
-7. Khôi phục ghi dữ liệu bằng cách giải phóng hoặc bổ sung dung lượng.
-8. Theo dõi disk, shard relocation, recovery và allocation decisions.
-9. Lập capacity plan theo data tier, replica và retention.
-10. Tránh các thao tác làm disk pressure nghiêm trọng hơn.
-11. Tích hợp cảnh báo và xử lý lỗi trong ứng dụng Java/Spring.
-12. Thực hành kiểm tra watermark bằng REST API trên cluster lab.
+1. Explain low, high, and flood-stage watermarks.
+2. Distinguish percentage-based thresholds from byte-based thresholds.
+3. Understand the role of `max_headroom` and its default values.
+4. Identify the node, filesystem, and shards causing disk pressure.
+5. Explain why shards cannot relocate even when a node exceeds the high watermark.
+6. Understand the `read_only_allow_delete` block and its limitations.
+7. Restore write capability by freeing or adding disk capacity.
+8. Monitor disk, shard relocation, recovery, and allocation decisions.
+9. Build a capacity plan by data tier, replica count, and retention.
+10. Avoid actions that worsen disk pressure.
+11. Integrate alerts and error handling in Java/Spring applications.
+12. Practice checking watermarks using the REST API on a lab cluster.
 
-**Nguyên tắc vận hành:** giữ disk headroom trước khi chạm ngưỡng; khi flood stage xuất hiện, giải phóng hoặc bổ sung dung lượng để node xuống dưới high watermark. Không vô hiệu hóa disk allocation protection chỉ để bỏ lỗi ghi.
+**Operational principle:** maintain disk headroom before hitting thresholds; when flood stage occurs, free or add disk space so the node drops below the high watermark. Do not disable disk allocation protection merely to bypass write errors.
 
-## 2. Ba mức disk watermark
+## 2. The Three Disk Watermark Levels
 
-### 2.1. Bảng hành vi mặc định
+### 2.1. Default Behavior Table
 
-| Ngưỡng | Mặc định | Hành vi của Elasticsearch | Ý nghĩa vận hành |
+| Threshold | Default | Elasticsearch behavior | Operational meaning |
 |---|---:|---|---|
-| Low | 85% used | Không phân bổ thêm shard vào node vượt ngưỡng, ngoại trừ primary shard của index mới | Hạn chế đưa thêm dữ liệu lên node |
-| High | 90% used | Cố gắng relocation shard ra khỏi node vượt ngưỡng | Giảm dung lượng sử dụng trên node |
-| Flood stage | 95% used | Đặt index.blocks.read_only_allow_delete lên index có shard trên node bị ảnh hưởng | Chặn write để tránh filesystem đầy |
+| Low | 85% used | Does not allocate additional shards to a node above the threshold, except primary shards of new indices | Limits putting more data onto the node |
+| High | 90% used | Attempts to relocate shards away from a node above the threshold | Reduces disk usage on the node |
+| Flood stage | 95% used | Sets `index.blocks.read_only_allow_delete` on indices with shards on the affected node | Blocks writes to prevent the filesystem from filling up |
 
-Các giá trị trên là mặc định phổ biến của Elasticsearch hiện hành. Cluster có thể được cấu hình khác, vì vậy hãy đọc effective settings trước khi phân tích một cảnh báo.
+The values above are common defaults in current Elasticsearch. A cluster may be configured differently, so read effective settings before analyzing an alert.
 
-### 2.2. Low watermark
+### 2.2. Low Watermark
 
-Khi node vượt low watermark, disk allocation decider ngăn phân bổ shard mới vào node đó. Điều này giúp node không tiếp tục nhận thêm shard khi disk đã gần ngưỡng cao.
+When a node exceeds the low watermark, the disk allocation decider prevents allocating new shards to that node. This prevents the node from continuing to receive shards when disk is nearing the high threshold.
 
-Có một ngoại lệ quan trọng: low watermark không ngăn primary shard của index mới được tạo trên node, nhưng replica của index đó vẫn có thể bị ngăn phân bổ. Vì vậy, index mới có thể có primary nhưng replica ở trạng thái unassigned do disk threshold.
+There is an important exception: the low watermark does not prevent a primary shard of a newly created index from being allocated on the node, though replicas of that index may still be blocked from allocation. Thus, a new index may have its primary while replicas stay unassigned due to disk thresholds.
 
-Low watermark không tự di chuyển những shard đang nằm trên node. Nó chủ yếu ngăn nhận thêm shard. Việc di chuyển shard được kích hoạt bởi high watermark.
+The low watermark does not move existing shards off the node. It primarily stops receiving more shards. Moving shards is triggered by the high watermark.
 
-### 2.3. High watermark
+### 2.3. High Watermark
 
-Khi disk usage vượt high watermark, Elasticsearch cố gắng relocation shard ra khỏi node. Mục tiêu là đưa disk usage xuống dưới high watermark.
+When disk usage exceeds the high watermark, Elasticsearch attempts to relocate shards off the node. The objective is to bring disk usage below the high watermark.
 
-Việc di chuyển không xảy ra tức thời. Elasticsearch cần:
+Movement does not happen instantaneously. Elasticsearch needs to:
 
-- Tìm node đích phù hợp trong cùng data tier.
-- Kiểm tra allocation filtering, awareness và replica placement.
-- Kiểm tra node đích còn disk headroom.
-- Thực hiện shard recovery và truyền dữ liệu.
-- Chờ shard chuyển trạng thái theo quy trình allocation.
+- Find an eligible target node in the same data tier.
+- Check allocation filtering, awareness, and replica placement.
+- Verify the target node has remaining disk headroom.
+- Perform shard recovery and transfer data.
+- Wait for shards to transition states per the allocation workflow.
 
-Do đó, node có thể tạm thời vượt high watermark trong khi relocation đang diễn ra.
+Therefore, a node may temporarily remain above the high watermark while relocation is underway.
 
-### 2.4. Flood-stage watermark
+### 2.4. Flood-Stage Watermark
 
-Flood stage là biện pháp bảo vệ cuối cùng. Khi node vượt ngưỡng, Elasticsearch đặt block index.blocks.read_only_allow_delete trên mọi index có ít nhất một shard nằm trên node đó.
+Flood stage is the final safeguard. When a node crosses this threshold, Elasticsearch sets the `index.blocks.read_only_allow_delete` block on any index with at least one shard on that node.
 
-Một index có thể có primary shard trên node khỏe và replica shard trên node bị flood stage. Toàn bộ index vẫn bị block ghi vì index có shard trên node vượt ngưỡng.
+An index might have its primary shard on a healthy node and a replica shard on a flood-stage node. The entire index is still write-blocked because it has a shard on the node above the threshold.
 
-Block này giúp ngăn các thao tác ghi tiếp tục làm filesystem đầy. Nó không sửa nguyên nhân thiếu dung lượng. Người vận hành vẫn phải giải phóng disk hoặc tăng capacity.
+This block prevents writes from continuing to fill the filesystem. It does not fix the root cause of running out of space. Operators must still free disk space or increase capacity.
 
-### 2.5. Thời điểm kiểm tra disk
+### 2.5. Disk Check Timing
 
-Elasticsearch định kỳ kiểm tra disk usage theo setting cluster.info.update.interval, mặc định 30 giây. Vì vậy, cảnh báo và hành vi watermark có thể xuất hiện trễ so với thời điểm filesystem vừa vượt ngưỡng.
+Elasticsearch periodically checks disk usage according to `cluster.info.update.interval`, which defaults to 30 seconds. Therefore, alerts and watermark behaviors may appear with a delay relative to when the filesystem crossed the threshold.
 
-Ingest có thể tiếp tục tăng dung lượng trong khoảng thời gian này. Hãy thiết kế headroom và cảnh báo sớm thay vì dựa vào flood stage làm cơ chế kiểm soát bình thường.
+Ingest can continue increasing disk usage during this interval. Design headroom and early alerts rather than relying on flood stage as a normal control mechanism.
 
-## 3. Hiểu phần trăm used và byte free
+## 3. Understanding Percent Used vs. Bytes Free
 
-### 3.1. Watermark theo phần trăm
+### 3.1. Percentage-Based Watermarks
 
-Giá trị phần trăm mô tả phần disk đã sử dụng:
+Percentage values describe the portion of disk already used:
 
-- 85% nghĩa là đã dùng 85%, còn khoảng 15% trống trước khi xét max_headroom.
-- 90% nghĩa là đã dùng 90%, còn khoảng 10% trống.
-- 95% nghĩa là đã dùng 95%, còn khoảng 5% trống.
+- 85% means 85% used, with roughly 15% free before considering `max_headroom`.
+- 90% means 90% used, with roughly 10% free.
+- 95% means 95% used, with roughly 5% free.
 
-Ví dụ filesystem 1 TB:
+Example for a 1 TB filesystem:
 
-| Used | Free gần đúng | Watermark |
+| Used | Approximate free | Watermark |
 |---:|---:|---|
-| 80% | 200 GB | Dưới low |
-| 86% | 140 GB | Vượt low |
-| 91% | 90 GB | Vượt high |
-| 96% | 40 GB | Vượt flood stage |
+| 80% | 200 GB | Below low |
+| 86% | 140 GB | Above low |
+| 91% | 90 GB | Above high |
+| 96% | 40 GB | Above flood stage |
 
-Bảng chỉ minh họa cách tính phần trăm, chưa áp dụng max_headroom. Với filesystem có kích thước lớn, max_headroom có thể làm ngưỡng thực tế khác phép tính phần trăm đơn giản.
+This table illustrates percentage calculation without `max_headroom`. On large filesystems, `max_headroom` can make the effective threshold differ from a simple percentage calculation.
 
-### 3.2. Watermark theo byte
+### 3.2. Byte-Based Watermarks
 
-Có thể cấu hình ngưỡng bằng lượng dung lượng trống còn lại. Khi dùng byte, ý nghĩa so sánh đảo chiều so với phần trăm:
+You can configure thresholds by remaining free space. When using bytes, the comparison direction reverses compared to percentages:
 
-- Low 100gb: ngăn phân bổ shard khi free disk thấp hơn 100 GB.
-- High 50gb: relocation shard khi free disk thấp hơn 50 GB.
-- Flood stage 20gb: block index khi free disk thấp hơn 20 GB.
+- Low `100gb`: prevents shard allocation when free disk is less than 100 GB.
+- High `50gb`: relocates shards when free disk is less than 50 GB.
+- Flood stage `20gb`: blocks indices when free disk is less than 20 GB.
 
-Với ngưỡng byte, low phải yêu cầu lượng free space lớn hơn high, và high phải lớn hơn flood stage.
+With byte thresholds, low must require more free space than high, and high must require more than flood stage.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -124,20 +124,20 @@ Ví dụ:
 }
 ~~~
 
-Đây chỉ là ví dụ về thứ tự ngưỡng byte, không phải cấu hình mặc định hay khuyến nghị áp dụng chung.
+This is only an example of byte threshold ordering, not a default or universal recommendation.
 
-### 3.3. Không trộn phần trăm và byte
+### 3.3. Do Not Mix Percentages and Bytes
 
-Ba setting low, high và flood stage phải cùng dùng một loại:
+All three settings—low, high, and flood stage—must use the same type:
 
-- Tất cả là percentage/ratio; hoặc
-- Tất cả là absolute byte values.
+- All percentage/ratio; or
+- All absolute byte values.
 
-Không cấu hình low bằng 85%, high bằng 50gb và flood stage bằng 95%. Elasticsearch cần các giá trị có thể so sánh để xác minh thứ tự ngưỡng.
+Do not configure low as `85%`, high as `50gb`, and flood stage as `95%`. Elasticsearch needs comparable values to validate threshold ordering.
 
-### 3.4. Ratio values
+### 3.4. Ratio Values
 
-Có thể biểu diễn phần trăm dưới dạng ratio:
+Percentages can be expressed as ratios:
 
 ~~~yaml
 cluster.routing.allocation.disk.watermark.low: 0.85
@@ -145,98 +145,98 @@ cluster.routing.allocation.disk.watermark.high: 0.90
 cluster.routing.allocation.disk.watermark.flood_stage: 0.95
 ~~~
 
-Ratio 0.85 tương đương 85%. Dùng một quy ước nhất quán trong cấu hình để người vận hành dễ đọc.
+A ratio of `0.85` equals `85%`. Use a consistent convention in configurations so operators can read them easily.
 
 ## 4. max_headroom
 
-### 4.1. Mục đích
+### 4.1. Purpose
 
-Với disk rất lớn, phần trăm watermark có thể yêu cầu quá nhiều free space. Ví dụ 5% của ổ 100 TB là 5 TB. max_headroom giới hạn lượng free space tối đa cần duy trì theo watermark percentage/ratio.
+On very large disks, percentage watermarks can demand excessive free space. For instance, 5% of a 100 TB drive is 5 TB. `max_headroom` caps the maximum free space required under percentage/ratio watermarks.
 
-Ví dụ flood stage 95% với max_headroom 100 GB:
+Example flood stage 95% with `max_headroom` 100 GB:
 
-- Disk 100 GB: ngưỡng 95% tương ứng 5 GB free, nhỏ hơn giới hạn 100 GB nên trigger ở khoảng 5 GB free.
-- Disk 100 TB: 95% tương ứng 5 TB free, nhưng max_headroom giới hạn yêu cầu free space ở 100 GB.
+- 100 GB disk: 95% corresponds to 5 GB free, which is smaller than the 100 GB cap, so it triggers at about 5 GB free.
+- 100 TB disk: 95% corresponds to 5 TB free, but `max_headroom` caps the required free space at 100 GB.
 
-max_headroom chỉ áp dụng khi watermark dùng percentage hoặc ratio. Nó không áp dụng cho ngưỡng byte tuyệt đối.
+`max_headroom` applies only when watermarks use percentages or ratios. It does not apply to absolute byte thresholds.
 
-### 4.2. Giá trị mặc định
+### 4.2. Default Values
 
-Khi watermark tương ứng không được cấu hình tường minh, max_headroom mặc định thường là:
+When the corresponding watermark is not explicitly configured, default `max_headroom` values are typically:
 
-| Setting | Watermark mặc định | max_headroom mặc định |
+| Setting | Default watermark | Default max_headroom |
 |---|---:|---:|
 | low | 85% | 200 GB |
 | high | 90% | 150 GB |
 | flood_stage | 95% | 100 GB |
 | flood_stage.frozen | 95% | 20 GB |
 
-Giá trị frozen flood stage chỉ áp dụng cho dedicated frozen nodes.
+The frozen flood-stage value applies only to dedicated frozen nodes.
 
-Một chi tiết dễ bỏ sót: nếu bạn đặt watermark tường minh, giá trị mặc định max_headroom tương ứng không còn tự động được áp dụng. Nếu cần giới hạn headroom, hãy cấu hình nó tường minh và tính toán theo kích thước disk thực tế.
+An easily overlooked detail: if you explicitly set a watermark, the corresponding default `max_headroom` no longer applies automatically. If you want a headroom cap, configure it explicitly and calculate it against actual disk size.
 
-### 4.3. Ví dụ đọc hiệu lực setting
+### 4.3. Example Reading Effective Settings
 
 ~~~http
 GET _cluster/settings?include_defaults=true&flat_settings=true&filter_path=defaults.cluster.routing.allocation.disk.watermark*,persistent.cluster.routing.allocation.disk.watermark*,transient.cluster.routing.allocation.disk.watermark*
 ~~~
 
-Response cho biết giá trị ở defaults, persistent và transient. Persistent/transient override default. Khi debug, đừng chỉ đọc defaults rồi kết luận cluster đang dùng đúng các ngưỡng đó.
+The response shows values in `defaults`, `persistent`, and `transient`. `persistent`/`transient` override defaults. When debugging, do not just read defaults and assume the cluster is using those thresholds.
 
-### 4.4. Frozen tier
+### 4.4. Frozen Tier
 
-Dedicated frozen nodes có setting flood stage riêng:
+Dedicated frozen nodes have separate flood-stage settings:
 
-- cluster.routing.allocation.disk.watermark.flood_stage.frozen
-- cluster.routing.allocation.disk.watermark.flood_stage.frozen.max_headroom
+- `cluster.routing.allocation.disk.watermark.flood_stage.frozen`
+- `cluster.routing.allocation.disk.watermark.flood_stage.frozen.max_headroom`
 
-Frozen tier có đặc tính lưu trữ và cache khác các data tiers thông thường. Không lấy ngưỡng của hot/warm node để suy ra ngưỡng frozen. Đọc effective settings và tài liệu deployment tương ứng.
+The frozen tier has different storage and caching characteristics from normal data tiers. Do not extrapolate frozen thresholds from hot/warm node thresholds. Read effective settings and deployment documentation.
 
-## 5. Disk allocation hoạt động cùng shard allocation
+## 5. Disk Allocation Works Alongside Shard Allocation
 
-### 5.1. Low và high không hoạt động độc lập
+### 5.1. Low and High Do Not Operate in Isolation
 
-Disk allocation decider là một phần của shard allocation. Một shard chỉ được chuyển nếu thỏa mọi allocation rules.
+The disk allocation decider is part of shard allocation. A shard moves only if all allocation rules are satisfied.
 
-Các điều kiện khác có thể ngăn relocation:
+Other conditions can prevent relocation:
 
-- Node đích thuộc sai data tier.
-- Allocation filtering loại node đích.
-- Forced awareness yêu cầu giữ shard trên failure domains khác nhau.
-- Primary và replica của cùng shard không được đặt cùng node.
-- Node đích thiếu dung lượng.
-- Shard recovery đang bị giới hạn hoặc node đang quá tải.
-- Số shard trên node đạt giới hạn cấu hình.
+- Target node belongs to the wrong data tier.
+- Allocation filtering excludes the target node.
+- Forced awareness requires keeping shards across different failure domains.
+- Primary and replica of the same shard cannot be placed on the same node.
+- Target node lacks disk space.
+- Shard recovery is throttled or nodes are overloaded.
+- Shard count on the node has reached configured limits.
 
-Vì vậy, high watermark không đảm bảo mọi shard sẽ lập tức rời node. Nó yêu cầu allocator tìm phương án hợp lệ.
+Therefore, crossing the high watermark does not guarantee shards will immediately leave the node. It asks the allocator to look for valid placements.
 
-### 5.2. Cần node còn dưới low watermark
+### 5.2. Nodes Below the Low Watermark Are Required
 
-Nếu mọi node trong cùng data tier đều vượt low watermark, không còn node đích đủ điều kiện nhận shard mới. Elasticsearch không thể di chuyển shard ra khỏi node cao disk bằng cách đưa nó sang một node cũng đã vượt low.
+If all nodes in the same data tier are above the low watermark, no eligible target node remains to receive new shards. Elasticsearch cannot move shards off a high-disk node by placing them onto a node already above low.
 
-Đây là lý do capacity planning phải xem tổng dung lượng của từng tier và phân bổ headroom giữa các node. Chỉ nhìn tổng free disk toàn cluster có thể che giấu tình trạng một tier đã cạn dung lượng.
+This is why capacity planning must evaluate total capacity per tier and headroom distribution across nodes. Looking solely at cluster-wide total free disk can mask a single tier running out of space.
 
-### 5.3. Data tiers
+### 5.3. Data Tiers
 
-Với data tiers, Elasticsearch áp dụng allocation filtering để đặt shard trong tier thích hợp. Disk allocator hoạt động độc lập trong từng tier.
+With data tiers, Elasticsearch applies allocation filtering to keep shards in the appropriate tier. The disk allocator operates independently within each tier.
 
-Ví dụ:
+Example:
 
-- Hot tier vượt high watermark.
-- Warm tier còn nhiều disk trống.
-- Index có allocation preference chỉ tới hot tier.
+- Hot tier exceeds the high watermark.
+- Warm tier still has ample free disk.
+- The index has an allocation preference pointing only to the hot tier.
 
-Shard không nhất thiết được di chuyển thẳng sang warm tier nếu lifecycle/allocation rules chưa cho phép. Hãy kiểm tra tier preference, ILM phase và node roles.
+Shards will not automatically move directly to the warm tier if lifecycle/allocation rules do not allow it. Check tier preferences, ILM phases, and node roles.
 
-### 5.4. Không cố cân bằng disk theo phần trăm bằng mọi giá
+### 5.4. Do Not Force Equal Disk Percentages at All Costs
 
-Các node có thể có disk usage khác nhau mà cluster vẫn cân bằng theo shard size, write load, số shard và allocation rules. Mục tiêu là giữ capacity và hiệu năng ổn định, không phải làm mọi node có cùng phần trăm disk used.
+Nodes can have different disk usage percentages while the cluster remains balanced in terms of shard size, write load, shard count, and allocation rules. The goal is stable capacity and performance, not making every node have the exact same disk-used percentage.
 
-## 6. Flood-stage block và read_only_allow_delete
+## 6. Flood-Stage Block and read_only_allow_delete
 
-### 6.1. Block được tự động đặt
+### 6.1. Automatically Applied Block
 
-Khi flood stage bị vượt, Elasticsearch tự đặt:
+When flood stage is exceeded, Elasticsearch automatically sets:
 
 ~~~json
 {
@@ -244,9 +244,9 @@ Khi flood stage bị vượt, Elasticsearch tự đặt:
 }
 ~~~
 
-Block áp dụng cho index có shard trên node bị ảnh hưởng. Nó có thể khiến indexing, update và ingest pipeline ghi document thất bại.
+The block applies to indices with shards on the affected node. It can cause indexing, updates, and ingest pipeline document writes to fail.
 
-Ví dụ lỗi:
+Example error:
 
 ~~~json
 {
@@ -255,84 +255,84 @@ Ví dụ lỗi:
 }
 ~~~
 
-Ứng dụng thường nhận HTTP 429 cho lỗi này. Không xử lý nó như lỗi transient thông thường để retry liên tục; retry chỉ làm tăng áp lực khi dung lượng chưa được giải phóng.
+Applications usually receive HTTP 429 for this error. Do not treat it like a normal transient error and retry continuously; retrying only adds pressure while space has not been freed.
 
-### 6.2. Block cho phép gì?
+### 6.2. What Does the Block Allow?
 
-read_only_allow_delete gần giống write block, nhưng vẫn cho phép xóa toàn bộ index để giải phóng dung lượng.
+`read_only_allow_delete` is similar to a write block, except it still permits deleting an entire index to free space.
 
-Khi block này bật:
+When this block is enabled:
 
-- Search/read vẫn hoạt động.
-- Indexing và update bị chặn.
-- Xóa document riêng lẻ không được phép vì thao tác đó có thể làm index lớn thêm tạm thời.
-- Xóa toàn bộ index được phép vì giải phóng storage mà không cần tạo thêm tombstones cho từng document.
+- Search/reads continue to work.
+- Indexing and updates are blocked.
+- Deleting individual documents is not allowed because that operation can temporarily grow the index.
+- Deleting an entire index is allowed because it frees storage without creating per-document tombstones.
 
-Đừng nhầm nó với index.blocks.write, index.blocks.read_only hoặc index.blocks.read.
+Do not confuse it with `index.blocks.write`, `index.blocks.read_only`, or `index.blocks.read`.
 
-### 6.3. Tự động gỡ block
+### 6.3. Automatic Block Removal
 
-Khi disk usage trên node bị ảnh hưởng giảm xuống dưới high watermark, Elasticsearch tự gỡ flood-stage block.
+When disk usage on the affected node drops below the high watermark, Elasticsearch automatically removes the flood-stage block.
 
-Nếu index có shard trên nhiều node, cần kiểm tra mọi node liên quan. Một node khác vẫn vượt high watermark có thể khiến index tiếp tục bị block.
+If an index has shards across multiple nodes, inspect all relevant nodes. Another node still above the high watermark can keep the index blocked.
 
-Không tự đặt hoặc xóa block này để né disk allocation decider. Trước tiên hãy giải quyết disk pressure và để Elasticsearch tự quản lý block.
+Do not manually set or clear this block to bypass the disk allocation decider. Resolve disk pressure first and let Elasticsearch manage the block.
 
-### 6.4. Vì sao delete document không phải cách cứu disk ở flood stage?
+### 6.4. Why Deleting Documents Is Not a Fix at Flood Stage
 
-Xóa document tạo thay đổi trong Lucene index và có thể làm dung lượng tăng tạm thời do tombstones/merge. Khi block read_only_allow_delete bật, thao tác delete document bị từ chối.
+Deleting documents writes changes to the Lucene index and can temporarily increase disk usage due to tombstones/merges. When `read_only_allow_delete` is active, document delete operations are rejected.
 
-Nếu cần giải phóng dung lượng ngay, hãy xem xét xóa index cũ không còn cần thiết sau khi xác minh retention/snapshot, hoặc bổ sung capacity. Không gửi hàng loạt delete-by-query với hy vọng vượt qua block.
+If space must be freed immediately, consider deleting old indices that are no longer needed after verifying retention/snapshots, or adding capacity. Do not send bulk delete-by-query requests hoping to bypass the block.
 
-## 7. Giám sát disk usage
+## 7. Monitoring Disk Usage
 
-### 7.1. CAT allocation
+### 7.1. CAT Allocation
 
-API thường dùng để kiểm tra dung lượng từng node:
+Common API to check per-node disk usage:
 
 ~~~http
 GET _cat/allocation?v=true&h=node,shards,disk.percent,disk.used,disk.avail,disk.total,disk.indices
 ~~~
 
-Các cột:
+Columns:
 
-| Cột | Ý nghĩa |
+| Column | Meaning |
 |---|---|
-| node | Tên node |
-| shards | Số shard primary và replica trên node |
-| disk.percent | Phần trăm disk đã dùng |
-| disk.used | Tổng dung lượng OS báo đã sử dụng |
-| disk.avail | Dung lượng còn trống mà Elasticsearch có thể dùng |
-| disk.total | Tổng dung lượng filesystem |
-| disk.indices | Dung lượng shard data trên node |
+| `node` | Node name |
+| `shards` | Count of primary and replica shards on the node |
+| `disk.percent` | Percentage of disk used |
+| `disk.used` | Total space reported as used by the OS |
+| `disk.avail` | Remaining space usable by Elasticsearch |
+| `disk.total` | Total filesystem size |
+| `disk.indices` | Size of shard data on the node |
 
-Disk allocation sử dụng available disk từ OS. Hãy chú ý disk.avail và disk.percent, không chỉ disk.indices.
+Disk allocation uses available disk reported by the OS. Pay attention to `disk.avail` and `disk.percent`, not just `disk.indices`.
 
-### 7.2. disk.indices khác disk.used
+### 7.2. disk.indices Differs from disk.used
 
-disk.indices chỉ tính dung lượng các shard của Elasticsearch, không gồm translog, unassigned shards, OS và các file ứng dụng khác. Giá trị này cũng có thể double-count hard-linked files trong một số thao tác index.
+`disk.indices` measures only Elasticsearch shard size, excluding translog, unassigned shards, OS files, and other application files. This value can also double-count hard-linked files during certain index operations.
 
-disk.used lấy từ OS và bao gồm Elasticsearch, translog, unassigned shard data, OS và các file khác trên node. disk.avail là free disk có thể dùng cho Elasticsearch.
+`disk.used` comes from the OS and includes Elasticsearch, translog, unassigned shard data, OS, and other files on the node. `disk.avail` is the free disk usable by Elasticsearch.
 
-Vì vậy, node có thể báo disk.used cao dù tổng disk.indices thấp hơn nhiều. Hãy kiểm tra filesystem và log OS khi số liệu Elasticsearch không giải thích được phần dung lượng đã dùng.
+Consequently, a node can report high `disk.used` even when total `disk.indices` is much lower. Inspect the filesystem and OS logs when Elasticsearch metrics do not explain consumed space.
 
-### 7.3. CAT nodes
+### 7.3. CAT Nodes
 
 ~~~http
 GET _cat/nodes?v=true&h=name,ip,node.role,disk.used_percent,disk.avail,disk.total,cpu,heap.percent
 ~~~
 
-CAT APIs phù hợp cho người vận hành đọc trong Kibana Console/terminal. Với ứng dụng cần dữ liệu có cấu trúc, dùng Nodes Info/Stats API thay vì phụ thuộc định dạng CAT.
+CAT APIs are suited for operators reading in Kibana Console/terminal. For applications requiring structured data, use the Nodes Info/Stats APIs rather than depending on CAT formatting.
 
-### 7.4. Nodes Stats filesystem
+### 7.4. Nodes Stats Filesystem
 
 ~~~http
 GET _nodes/stats/fs
 ~~~
 
-API cung cấp thông tin filesystem theo node và data path, gồm total/free/available space. Dùng khi node có nhiều data paths hoặc cần xác định filesystem cụ thể đang cạn.
+This API provides filesystem details by node and data path, including total/free/available space. Use it when a node has multiple data paths or you need to identify which specific filesystem is running low.
 
-### 7.5. Theo dõi shard relocation
+### 7.5. Monitoring Shard Relocation
 
 Cluster health:
 
@@ -340,12 +340,12 @@ Cluster health:
 GET _cluster/health
 ~~~
 
-Chú ý:
+Watch:
 
-- relocating_shards: số shard đang chuyển.
-- initializing_shards: shard đang phục hồi/khởi tạo.
-- unassigned_shards: shard chưa được phân bổ.
-- status: green/yellow/red.
+- `relocating_shards`: number of moving shards.
+- `initializing_shards`: shards recovering/initializing.
+- `unassigned_shards`: unallocated shards.
+- `status`: green/yellow/red.
 
 CAT recovery:
 
@@ -353,17 +353,17 @@ CAT recovery:
 GET _cat/recovery?v=true&expand_wildcards=all&active_only=true&h=time,tb,bp,top,ty,st,snode,tnode,idx,sh&s=time:desc
 ~~~
 
-Theo dõi bytes recovered, phần trăm tiến độ và source/target node. Recovery tạo network/disk I/O nên có thể ảnh hưởng search và indexing.
+Track bytes recovered, percentage progress, and source/target nodes. Recovery generates network/disk I/O and can impact search and indexing.
 
-### 7.6. Kiểm tra shard trên node
+### 7.6. Checking Shards on a Node
 
 ~~~http
 GET _cat/shards?v=true&h=index,shard,prirep,state,store,node
 ~~~
 
-Dùng để xác định shard nào đang chiếm disk trên node vượt ngưỡng. Sau đó chọn shard phù hợp để giải thích allocation decision.
+Use this to identify which shards consume disk on a node exceeding thresholds. Then pick a suitable shard to explain the allocation decision.
 
-### 7.7. Allocation explain
+### 7.7. Allocation Explain
 
 ~~~http
 POST _cluster/allocation/explain?include_disk_info=true
@@ -376,27 +376,27 @@ Content-Type: application/json
 }
 ~~~
 
-API giải thích vì sao shard chưa được phân bổ hoặc vì sao shard vẫn ở node hiện tại thay vì được chuyển đi. Xem các deciders như disk_threshold, filter, awareness, same_shard và node constraints.
+The API explains why a shard is unallocated or why it remains on its current node instead of moving. Inspect deciders such as `disk_threshold`, `filter`, `awareness`, `same_shard`, and node constraints.
 
-### 7.8. Đọc effective watermark settings
+### 7.8. Reading Effective Watermark Settings
 
 ~~~http
 GET _cluster/settings?include_defaults=true&flat_settings=true
 ~~~
 
-Khi cần kiểm tra nhanh nhóm disk watermark:
+To quickly inspect the disk watermark group:
 
 ~~~http
 GET _cluster/settings?include_defaults=true&flat_settings=true&filter_path=*.cluster.routing.allocation.disk.watermark*
 ~~~
 
-Kiểm tra cả defaults, persistent và transient để biết giá trị thực tế. Một persistent override có thể khiến cluster không dùng ngưỡng mặc định mà đội vận hành đang giả định.
+Inspect `defaults`, `persistent`, and `transient` to know actual values. A persistent override can mean the cluster is not using the defaults operators assume.
 
-## 8. Xử lý sự cố theo thứ tự ưu tiên
+## 8. Troubleshooting by Priority Order
 
-### 8.1. Bước 1: xác định node và filesystem bị ảnh hưởng
+### 8.1. Step 1: Identify Affected Nodes and Filesystems
 
-Lấy:
+Retrieve:
 
 ~~~http
 GET _cat/allocation?v=true&h=node,disk.percent,disk.used,disk.avail,disk.total,disk.indices,shards
@@ -406,58 +406,58 @@ GET _cat/allocation?v=true&h=node,disk.percent,disk.used,disk.avail,disk.total,d
 GET _nodes/stats/fs
 ~~~
 
-Xác định node nào vượt low/high/flood và data path nào có free space thấp. Nếu nhiều data paths cùng node, kiểm tra từng filesystem.
+Identify which nodes exceed low/high/flood and which data paths have low free space. If a node has multiple data paths, inspect each filesystem.
 
-### 8.2. Bước 2: giảm tốc độ tiêu thụ dung lượng
+### 8.2. Step 2: Reduce Space Consumption Rate
 
-Nếu ingest đang tăng nhanh:
+If ingest is growing rapidly:
 
-- Giảm bulk concurrency ở ứng dụng.
-- Tạm hoãn batch backfill hoặc reindex không khẩn cấp.
-- Giảm tốc độ ingest theo backpressure.
-- Tạm dừng workload tạo thêm dữ liệu nếu business cho phép.
-- Kiểm tra retry loop khiến cùng payload được gửi lặp lại.
+- Lower bulk concurrency in applications.
+- Pause non-urgent batch backfills or reindexing.
+- Slow ingest via backpressure.
+- Pause workloads generating extra data if business allows.
+- Check retry loops resending the same payloads repeatedly.
 
-Không dừng toàn cluster theo phản xạ. Hãy kiểm soát writer đang tạo áp lực và bảo đảm các dịch vụ quan trọng còn hoạt động.
+Do not reflexively stop the whole cluster. Throttle the writers creating pressure and keep critical services running.
 
-### 8.3. Bước 3: tìm nguồn sử dụng disk
+### 8.3. Step 3: Find the Source of Disk Usage
 
-Xem xét:
+Examine:
 
-- Index cũ đã hết retention nhưng chưa xóa.
-- Replica count cao làm nhân dung lượng.
-- Shard quá lớn hoặc phân bổ lệch.
-- Bulk ingest tăng đột biến.
-- Translog hoặc merge backlog.
-- Snapshot/restore tạm thời trên filesystem.
-- Log, dump hoặc file ngoài Elasticsearch trên cùng volume.
-- Index có stored fields, doc values hoặc source lớn hơn dự kiến.
-- Reindex/force merge chạy đồng thời.
+- Old indices past retention that have not been deleted.
+- High replica counts multiplying storage.
+- Oversized shards or skewed allocation.
+- Sudden bulk ingest spikes.
+- Translog or merge backlogs.
+- Temporary snapshot/restore staging on the filesystem.
+- Logs, dumps, or non-Elasticsearch files on the same volume.
+- Indices with larger-than-expected stored fields, doc values, or `_source`.
+- Concurrent reindex/force merge jobs.
 
-Dùng index stats và cat indices để xếp hạng index theo dung lượng:
+Use index stats and `_cat/indices` to rank indices by size:
 
 ~~~http
 GET _cat/indices?v=true&s=store.size:desc&h=health,status,index,pri,rep,docs.count,store.size
 ~~~
 
-Kết hợp với allocation API để xác định index nào đang nằm trên node bị ảnh hưởng.
+Combine with the allocation API to determine which indices reside on affected nodes.
 
-### 8.4. Bước 4: giải phóng hoặc bổ sung capacity
+### 8.4. Step 4: Free or Add Capacity
 
-Các phương án dài hạn:
+Longer-term options:
 
-1. **Tăng disk cho node:** mở rộng volume hoặc chuyển sang disk lớn hơn.
-2. **Thêm data node cùng tier:** tạo thêm capacity để allocator có đích relocation.
-3. **Xóa index không còn cần:** xác nhận retention và snapshot trước khi xóa.
-4. **Điều chỉnh ILM:** rollover sớm hơn, chuyển dữ liệu sang tier rẻ hơn hoặc xóa đúng hạn.
-5. **Giảm replica có chủ đích:** chỉ khi hiểu rõ mức suy giảm availability và có kế hoạch khôi phục replica.
-6. **Tối ưu index footprint:** mapping, source, shard size và dữ liệu trùng lặp.
+1. **Increase node disk:** expand the volume or move to larger disks.
+2. **Add data nodes in the same tier:** add capacity so the allocator has relocation targets.
+3. **Delete unneeded indices:** verify retention and snapshots before deleting.
+4. **Adjust ILM:** roll over earlier, move data to cheaper tiers, or delete on schedule.
+5. **Intentionally reduce replicas:** only when availability reduction is understood and a plan exists to restore replicas.
+6. **Optimize index footprint:** mappings, `_source`, shard sizes, and duplicate data.
 
-Khi thêm node, hãy bảo đảm node có role/tier phù hợp. Thêm một node không thuộc tier của index không giúp shard đó relocation.
+When adding nodes, ensure nodes have matching roles/tiers. Adding a node outside the index's tier will not help that shard relocate.
 
-### 8.5. Bước 5: chờ allocator di chuyển shard
+### 8.5. Step 5: Wait for the Allocator to Move Shards
 
-Theo dõi:
+Monitor:
 
 ~~~http
 GET _cluster/health
@@ -471,97 +471,97 @@ GET _cat/recovery?v=true&active_only=true
 GET _cat/allocation?v=true&h=node,shards,disk.percent,disk.avail,disk.total
 ~~~
 
-Nếu shard không di chuyển, gọi allocation explain. Không dùng reroute thủ công trước khi biết allocation decider nào đang từ chối.
+If shards do not move, call Allocation Explain. Do not use manual reroute before knowing which allocation decider is rejecting.
 
-### 8.6. Bước 6: xác nhận flood-stage block được gỡ
+### 8.6. Step 6: Verify Flood-Stage Block Removal
 
-Khi tất cả node liên quan đã xuống dưới high watermark, Elasticsearch tự gỡ read_only_allow_delete.
+Once all relevant nodes drop below the high watermark, Elasticsearch automatically removes `read_only_allow_delete`.
 
-Kiểm tra một index cụ thể:
+Inspect a specific index:
 
 ~~~http
 GET orders-2026.11/_settings?filter_path=*.settings.index.blocks.*
 ~~~
 
-Nếu block vẫn xuất hiện:
+If the block still appears:
 
-- Xác nhận disk usage trên mọi node có shard của index.
-- Đọc effective high watermark và max_headroom.
-- Chờ chu kỳ cập nhật disk stats.
-- Kiểm tra node còn relocation hoặc data path khác đang vượt ngưỡng.
-- Đọc logs và cluster state để xác định block còn do flood stage hay do operator setting khác.
+- Confirm disk usage across all nodes holding shards of the index.
+- Read effective high watermark and `max_headroom`.
+- Wait for the disk stats update cycle.
+- Check whether nodes are still relocating or another data path exceeds the threshold.
+- Read logs and cluster state to confirm whether the block is from flood stage or another operator setting.
 
-Không xóa block thủ công khi disk vẫn vượt ngưỡng. Nếu block vẫn còn sau khi điều kiện đã được khôi phục, làm theo quy trình recovery được Elastic hỗ trợ cho phiên bản cluster.
+Do not manually clear the block while disk still exceeds thresholds. If the block persists after conditions recover, follow the Elastic-supported recovery procedure for your cluster version.
 
-### 8.7. Bước 7: khôi phục ingest từ từ
+### 8.7. Step 7: Gradually Resume Ingest
 
-Sau khi ghi được trở lại:
+Once writes work again:
 
-- Bắt đầu bulk nhỏ.
-- Tăng concurrency từng bước.
-- Theo dõi disk percent/available.
-- Theo dõi indexing latency và rejected requests.
-- Theo dõi shard relocation/recovery.
-- Đặt cảnh báo sớm hơn low watermark.
-- Kiểm tra growth rate để tránh lặp lại flood stage.
+- Start with small bulk requests.
+- Increase concurrency incrementally.
+- Monitor disk percent/available.
+- Monitor indexing latency and rejected requests.
+- Monitor shard relocation/recovery.
+- Configure alerts earlier than the low watermark.
+- Check growth rate to prevent repeating flood stage.
 
-Không bật lại toàn bộ backlog ngay lập tức nếu disk headroom vẫn thấp.
+Do not replay the entire backlog immediately if disk headroom remains tight.
 
-## 9. Những thao tác không nên dùng để chữa flood stage
+## 9. Actions to Avoid When Fixing Flood Stage
 
-### 9.1. Không vô hiệu hóa disk threshold decider
+### 9.1. Do Not Disable the Disk Threshold Decider
 
-Setting:
+The setting:
 
 ~~~yaml
 cluster.routing.allocation.disk.threshold_enabled: false
 ~~~
 
-vô hiệu hóa disk-based allocation decider. Theo tài liệu Elasticsearch hiện hành, thao tác này cũng gỡ các read_only_allow_delete blocks hiện có. Điều đó không làm filesystem có thêm dung lượng; nó chỉ bỏ cơ chế bảo vệ và cho phép cluster tiếp tục ghi trên disk đang cạn.
+disables the disk-based allocation decider. Per current Elasticsearch documentation, doing this also removes existing `read_only_allow_delete` blocks. That does not add disk space to the filesystem; it merely removes protection and allows the cluster to keep writing on an exhausting disk.
 
-Không dùng setting này như cách sửa nhanh lỗi flood stage.
+Do not use this setting as a quick fix for flood-stage errors.
 
-### 9.2. Không tăng watermark để che cảnh báo
+### 9.2. Do Not Raise Watermarks to Hide Alerts
 
-Tăng low/high/flood-stage threshold làm Elasticsearch chờ tới mức disk usage cao hơn mới hành động. Điều này có thể khiến node hết disk trước khi shard kịp relocation hoặc block được đặt.
+Raising low/high/flood-stage thresholds forces Elasticsearch to wait until higher disk usage before acting. This can cause a node to run out of disk before shards finish relocating or blocks take effect.
 
-Elastic khuyến nghị giữ mặc định trong phần lớn trường hợp. Chỉ thay đổi khi có capacity plan, benchmark và hiểu rõ lượng free space còn lại cho merge, recovery và ingest.
+Elastic recommends keeping defaults in most cases. Change them only with a capacity plan, benchmarks, and clear knowledge of remaining free space for merges, recovery, and ingest.
 
-### 9.3. Không xóa document hàng loạt khi read_only_allow_delete đang bật
+### 9.3. Do Not Bulk-Delete Documents While read_only_allow_delete Is Active
 
-Block cho phép xóa index nhưng không cho xóa từng document. Delete-by-query không phải đường giải phóng disk trong trạng thái này.
+The block allows deleting indices, not individual documents. Delete-by-query is not a path to freeing disk in this state.
 
-Nếu cần giải phóng ngay, xác định index không còn cần và xóa toàn bộ index theo retention/snapshot policy, hoặc tăng dung lượng.
+If space must be freed immediately, identify unneeded indices and delete whole indices per retention/snapshot policy, or add capacity.
 
-### 9.4. Không force merge khi disk đã gần đầy
+### 9.4. Do Not Force Merge When Disk Is Nearly Full
 
-Force merge có thể cần dung lượng tạm thời để ghi segment mới trong khi segment cũ còn tồn tại. Chạy force merge trên node gần flood stage có thể làm tình trạng thiếu disk tệ hơn.
+Force merge can require temporary disk space to write new segments while old segments still exist. Running force merge on a node near flood stage can worsen disk exhaustion.
 
-Force merge chỉ phù hợp với index read-only và khi có đủ disk headroom theo shard size. Đây không phải công cụ chữa cháy cho disk full.
+Force merge is appropriate only for read-only indices and when sufficient disk headroom exists relative to shard size. It is not an emergency tool for a full disk.
 
-### 9.5. Không xóa file trực tiếp trong data path
+### 9.5. Do Not Delete Files Directly Inside the Data Path
 
-Không dùng shell để xóa Lucene segment, translog hoặc file shard khỏi data directory. Điều này phá vỡ metadata và có thể làm shard không phục hồi được.
+Do not use shell commands to delete Lucene segments, translogs, or shard files from the data directory. This corrupts metadata and can make shards unrecoverable.
 
-Dùng Elasticsearch APIs để quản lý index/shard và thao tác filesystem chỉ theo hướng dẫn chính thức của Elastic.
+Use Elasticsearch APIs to manage indices/shards and perform filesystem operations only per official Elastic instructions.
 
-## 10. Capacity planning
+## 10. Capacity Planning
 
-### 10.1. Ước tính dữ liệu cần giữ
+### 10.1. Estimating Data Retention Storage
 
-Tính theo từng data tier:
+Calculate per data tier:
 
-- Ingest bytes/ngày.
-- Số ngày retention.
-- Tỷ lệ tăng trưởng.
+- Ingest bytes/day.
+- Retention days.
+- Growth rate.
 - Primary shard storage.
 - Replica multiplier.
-- Translog và merge overhead.
-- Temporary space cho recovery/force merge.
-- System indices và dữ liệu vận hành.
-- Headroom trước low/high/flood watermark.
+- Translog and merge overhead.
+- Temporary space for recovery/force merge.
+- System indices and operational data.
+- Headroom before low/high/flood watermarks.
 
-Công thức sơ bộ:
+Rough formula:
 
 \[
 Storage_{primary} \approx ingest_{daily} \times retention_{days} \times compression\_factor
@@ -571,104 +571,104 @@ Storage_{primary} \approx ingest_{daily} \times retention_{days} \times compress
 Storage_{cluster} \approx Storage_{primary} \times (1 + replicas)
 \]
 
-Đây là mô hình ước lượng, không thay thế đo đạc trên dữ liệu thực. Compression factor cần được lấy từ index mẫu sau khi ingest và merge.
+This is an estimation model, not a replacement for measuring actual data. The compression factor should be measured from a sample index after ingest and merging.
 
-### 10.2. Tính usable capacity
+### 10.2. Calculating Usable Capacity
 
-Giả sử node có 2 TB disk và low watermark 85%, thì mức sử dụng cần duy trì dưới ngưỡng đó trước khi xét max_headroom. Với max_headroom mặc định, ngưỡng free-space requirement có thể được cap trên disk lớn.
+Suppose a node has a 2 TB disk and an 85% low watermark; utilization must stay below that threshold before factoring `max_headroom`. With default `max_headroom`, the free-space requirement may be capped on large disks.
 
-Không coi toàn bộ 2 TB là dung lượng index có thể sử dụng. Cần dành chỗ cho:
+Do not treat the entire 2 TB as usable index capacity. Reserve space for:
 
-- OS và log.
+- OS and logs.
 - Translog.
-- Segment merge.
+- Segment merges.
 - Shard recovery.
-- Snapshot/restore staging nếu dùng cùng filesystem.
-- Dung lượng tăng đột biến.
-- Headroom do watermark yêu cầu.
+- Snapshot/restore staging if sharing the filesystem.
+- Sudden traffic spikes.
+- Headroom required by watermarks.
 
-### 10.3. Replica multiplier
+### 10.3. Replica Multiplier
 
-Một primary shard có một replica cần lưu hai bản shard trên hai node khác nhau. Replica tăng khả năng chịu lỗi và phục vụ search, nhưng cũng tiêu thụ dung lượng gần tương đương primary.
+One primary shard with one replica requires storing two shard copies across two different nodes. Replicas improve fault tolerance and search serving, but consume roughly the same space as the primary.
 
-Không giảm replica chỉ để làm biểu đồ disk đẹp hơn. Trước tiên đánh giá yêu cầu availability, khả năng mất node và thời gian phục hồi.
+Do not reduce replicas merely to make disk graphs look better. First evaluate availability requirements, node loss tolerance, and recovery time.
 
-### 10.4. Shard size và relocation
+### 10.4. Shard Size and Relocation
 
-Shard quá lớn làm recovery lâu và khó di chuyển khi node vượt high watermark. Nếu một node chỉ còn 20 GB free nhưng shard nhỏ nhất cần di chuyển là 150 GB, allocator không thể tạo đủ headroom bằng cách chuyển shard đó sang node đích không đủ chỗ.
+Oversized shards make recovery slow and difficult to move when a node exceeds the high watermark. If a node only has 20 GB free but the smallest shard to move is 150 GB, the allocator cannot create enough headroom by moving that shard to a target node lacking space.
 
-Chọn shard size theo workload, retention và recovery objective. Tránh quá nhiều shard nhỏ và tránh shard quá lớn.
+Choose shard sizes based on workload, retention, and recovery objectives. Avoid too many tiny shards and avoid oversized shards.
 
-### 10.5. Growth rate và time-to-flood
+### 10.5. Growth Rate and Time-to-Flood
 
-Không chỉ cảnh báo theo phần trăm disk. Hãy ước lượng thời gian còn lại trước khi chạm ngưỡng:
+Do not alert solely on disk percentage. Estimate remaining time before hitting thresholds:
 
 \[
 TimeToThreshold \approx \frac{FreeSpace - RequiredHeadroom}{NetGrowthRate}
 \]
 
-Trong đó:
+Where:
 
-- FreeSpace: dung lượng hiện có.
-- RequiredHeadroom: dung lượng cần giữ theo watermark/headroom.
-- NetGrowthRate: tốc độ tăng disk ròng sau khi tính delete/merge/relocation.
+- `FreeSpace`: current available space.
+- `RequiredHeadroom`: space required by watermark/headroom.
+- `NetGrowthRate`: net disk growth rate after accounting for deletes/merges/relocation.
 
-Ví dụ node còn 300 GB free, cần giữ tối thiểu 100 GB headroom và tăng ròng 20 GB/giờ. Thời gian tới ngưỡng ước lượng là 10 giờ. Đây là dự báo tuyến tính; ingest burst và merge có thể làm kết quả thay đổi nhanh.
+For example, a node has 300 GB free, needs at least 100 GB headroom, and grows at a net rate of 20 GB/hour. Estimated time to threshold is 10 hours. This is a linear forecast; ingest bursts and merges can shift results rapidly.
 
-### 10.6. Autoscaling và data lifecycle
+### 10.6. Autoscaling and Data Lifecycle
 
-Các cách phòng ngừa:
+Preventive measures:
 
-- Bật autoscaling nếu deployment hỗ trợ.
-- Tăng disk trước khi workload đạt ngưỡng.
-- Thêm node đúng data tier.
-- Rollover index theo tuổi/kích thước.
-- Dùng ILM chuyển dữ liệu khỏi hot tier.
-- Xóa dữ liệu hết retention.
-- Dùng searchable snapshots hoặc snapshot repository khi phù hợp.
-- Giữ shard size và replica phù hợp.
-- Kiểm tra forecast ingest và storage định kỳ.
+- Enable autoscaling if the deployment supports it.
+- Expand disks before workloads hit thresholds.
+- Add nodes in the right data tier.
+- Roll over indices by age/size.
+- Use ILM to move data off the hot tier.
+- Delete expired data past retention.
+- Use searchable snapshots or snapshot repositories where appropriate.
+- Keep shard sizes and replica counts appropriate.
+- Review ingest and storage forecasts periodically.
 
-## 11. Data tiers, ILM và retention
+## 11. Data Tiers, ILM, and Retention
 
-### 11.1. Hot tier
+### 11.1. Hot Tier
 
-Hot tier nhận write và thường có tốc độ tăng disk cao. Theo dõi ingest rate, rollover, primary shard size và replica count. Nếu hot tier vượt high watermark, warm/cold capacity không tự động nhận shard nếu index lifecycle chưa chuyển tier.
+The hot tier receives writes and typically has a high disk growth rate. Monitor ingest rate, rollover, primary shard size, and replica count. If the hot tier exceeds the high watermark, warm/cold capacity will not automatically receive shards unless index lifecycle transitions the tier.
 
-### 11.2. Warm/cold tiers
+### 11.2. Warm/Cold Tiers
 
-Index ít thay đổi có thể chuyển sang warm/cold tier theo ILM. Việc này giảm áp lực lên hot tier, nhưng cần đảm bảo tier đích còn dung lượng và đáp ứng search latency.
+Less-frequently modified indices can move to warm/cold tiers via ILM. This relieves pressure on the hot tier, while ensuring target tiers still have disk capacity and meet search latency needs.
 
-### 11.3. ILM delete phase
+### 11.3. ILM Delete Phase
 
-Retention policy phải xóa index cũ đúng hạn. Một cluster có retention dài hơn business requirement sẽ tích lũy dữ liệu không cần thiết và chạm watermark dù ingest rate ổn định.
+Retention policies must delete old indices on schedule. A cluster with retention longer than business requirements accumulates unnecessary data and hits watermarks even at a steady ingest rate.
 
-Kiểm tra ILM explain và policy để xác định index đang ở phase nào. Không xóa index thủ công nếu còn phụ thuộc snapshot, compliance hoặc alias.
+Check ILM explain and policies to see which phase an index is in. Do not manually delete indices if dependencies exist for snapshots, compliance, or aliases.
 
-### 11.4. Snapshot và xóa index
+### 11.4. Snapshot and Delete Indices
 
-Nếu cần giữ dữ liệu nhưng giải phóng disk của cluster, có thể snapshot index ra repository phù hợp rồi xóa index local theo retention/restore plan.
+If data must be kept while freeing cluster disk, you can snapshot indices to an appropriate repository and then delete local indices per retention/restore plans.
 
-Snapshot repository phải có capacity và retention riêng. Xóa index sau snapshot chỉ nên thực hiện khi snapshot thành công và restore đã được kiểm chứng theo chính sách.
+The snapshot repository must have its own capacity and retention. Deleting an index after snapshotting should only happen after the snapshot succeeds and restore has been verified per policy.
 
-## 12. Cấu hình watermark và quản trị settings
+## 12. Watermark Configuration and Settings Management
 
-### 12.1. Đọc trước khi sửa
+### 12.1. Read Before Modifying
 
 ~~~http
 GET _cluster/settings?include_defaults=true&flat_settings=true&filter_path=*.cluster.routing.allocation.disk.*
 ~~~
 
-Đọc:
+Inspect:
 
-- disk.threshold_enabled.
-- watermark.low/high/flood_stage.
-- max_headroom tương ứng.
-- cluster.info.update.interval.
+- `disk.threshold_enabled`.
+- `watermark.low`/`high`/`flood_stage`.
+- Corresponding `max_headroom`.
+- `cluster.info.update.interval`.
 
-### 12.2. Watermark settings là dynamic
+### 12.2. Watermark Settings Are Dynamic
 
-Các setting watermark chính là dynamic cluster settings và có thể cập nhật bằng Cluster Update Settings API. Ví dụ minh họa đặt các giá trị percentage:
+Core watermark settings are dynamic cluster settings and can be updated via the Cluster Update Settings API. Illustrative example explicitly setting percentage values:
 
 ~~~http
 PUT _cluster/settings
@@ -686,11 +686,11 @@ Content-Type: application/json
 }
 ~~~
 
-Đây là ví dụ cấu hình tường minh tương ứng các mặc định phổ biến, không phải yêu cầu phải ghi đè defaults. Khi đặt watermark tường minh, hãy đặt max_headroom tường minh nếu muốn giữ mức headroom tương ứng.
+This is an example of explicit settings matching common defaults, not a requirement to override defaults. When setting watermarks explicitly, explicitly set `max_headroom` if you want to keep corresponding headroom caps.
 
-### 12.3. Trở về defaults
+### 12.3. Reverting to Defaults
 
-Nếu cluster có persistent override không còn cần thiết, có thể reset từng setting về default bằng cách đặt null:
+If a cluster has unnecessary persistent overrides, reset each setting to default by setting `null`:
 
 ~~~http
 PUT _cluster/settings
@@ -708,19 +708,19 @@ Content-Type: application/json
 }
 ~~~
 
-Nếu đã tùy chỉnh frozen flood-stage settings, reset chúng riêng theo cấu hình thực tế. Sau khi reset, đọc lại settings với include_defaults để xác nhận.
+If frozen flood-stage settings were customized, reset them separately per actual config. After resetting, re-read settings with `include_defaults` to confirm.
 
-### 12.4. Tránh transient override khó truy vết
+### 12.4. Avoid Hard-to-Track Transient Overrides
 
-Transient settings chỉ tồn tại trong cluster state hiện tại và có thể biến mất sau restart. Persistent settings tồn tại qua restart cho tới khi bị thay đổi.
+Transient settings exist only in the current cluster state and may disappear after a restart. Persistent settings survive restarts until changed.
 
-Đối với cấu hình capacity dài hạn, quản lý qua persistent settings và version control/change management. Tránh để transient override tồn tại mà không có owner hoặc thời hạn.
+For long-term capacity settings, manage them via persistent settings and version control/change management. Avoid leaving transient overrides without an owner or expiration.
 
-## 13. REST lab: đọc và diễn giải disk watermark
+## 13. REST Lab: Reading and Interpreting Disk Watermarks
 
-Lab chỉ đọc cluster stats và tạo một index nhỏ tùy chọn. Không cố tình làm đầy disk hoặc thay đổi watermark thật để tạo flood-stage event.
+This lab only reads cluster stats and optionally creates a small index. Do not intentionally fill disks or alter real watermarks to trigger a flood-stage event.
 
-### 13.1. Chuẩn bị
+### 13.1. Preparation
 
 ~~~bash
 export ES_URL="https://your-elasticsearch-endpoint"
@@ -728,9 +728,9 @@ export ES_API_KEY="your-api-key"
 export INDEX="lab_disk_watermark_006"
 ~~~
 
-Các giá trị là placeholder. Không commit API key hoặc đưa secret vào URL/log. Dùng cluster lab được phép truy cập.
+These values are placeholders. Do not commit API keys or put secrets into URLs/logs. Use an authorized lab cluster.
 
-### 13.2. Đọc effective watermark settings
+### 13.2. Read Effective Watermark Settings
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -738,9 +738,9 @@ curl --fail-with-body --silent --show-error \
   -H "Authorization: ApiKey $ES_API_KEY"
 ~~~
 
-Ghi lại low/high/flood stage và max_headroom. Nếu persistent hoặc transient có giá trị, chúng có thể override defaults.
+Record low/high/flood stage and `max_headroom`. If `persistent` or `transient` has values, they may override defaults.
 
-### 13.3. Đọc dung lượng theo node
+### 13.3. Read Per-Node Space
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -748,9 +748,9 @@ curl --fail-with-body --silent --show-error \
   -H "Authorization: ApiKey $ES_API_KEY"
 ~~~
 
-Sắp xếp node theo disk.avail để tìm node còn ít dung lượng. Đối chiếu disk.used và disk.indices để phát hiện dung lượng ngoài shard data.
+Sort nodes by `disk.avail` to find nodes with low remaining space. Compare `disk.used` and `disk.indices` to spot non-shard disk usage.
 
-### 13.4. Đọc filesystem theo data path
+### 13.4. Read Filesystems by Data Path
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -758,9 +758,9 @@ curl --fail-with-body --silent --show-error \
   -H "Authorization: ApiKey $ES_API_KEY"
 ~~~
 
-Nếu node có nhiều data paths, xác định filesystem nào đang gần ngưỡng. Không gộp free space của các volume nếu Elasticsearch đang kiểm tra chúng riêng.
+If a node has multiple data paths, identify which filesystem is nearing thresholds. Do not combine free space across volumes if Elasticsearch checks them separately.
 
-### 13.5. Kiểm tra relocation
+### 13.5. Check Relocation
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -774,9 +774,9 @@ curl --fail-with-body --silent --show-error \
   -H "Authorization: ApiKey $ES_API_KEY"
 ~~~
 
-Ghi lại relocating_shards, initializing_shards và recovery progress. Nếu không có relocation dù node vượt high watermark, chuyển sang allocation explain.
+Record `relocating_shards`, `initializing_shards`, and recovery progress. If no relocation happens even though a node exceeds the high watermark, move to Allocation Explain.
 
-### 13.6. Giải thích một shard cụ thể
+### 13.6. Explain a Specific Shard
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -790,9 +790,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Thay index/shard bằng giá trị thật từ _cat/shards. Đọc decisions và node-level disk information. API có thể cần cluster privileges phù hợp.
+Replace index/shard with actual values from `_cat/shards`. Read decisions and node-level disk information. This API may require appropriate cluster privileges.
 
-### 13.7. Tạo index lab nhỏ (tùy chọn)
+### 13.7. Create a Small Lab Index (Optional)
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -814,9 +814,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Replica bằng 0 chỉ để lab một node. Production cần replica theo yêu cầu availability.
+Setting replicas to 0 is only for a single-node lab. Production requires replicas per availability requirements.
 
-### 13.8. Ghi và kiểm tra index lab
+### 13.8. Write and Inspect the Lab Index
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -836,9 +836,9 @@ curl --fail-with-body --silent --show-error \
   -H "Authorization: ApiKey $ES_API_KEY"
 ~~~
 
-Lab này xác nhận quyền truy cập, mapping và cách đọc dung lượng. Nó không tạo flood-stage event và không thay đổi cluster watermark.
+This lab verifies access, mappings, and how to read disk usage. It does not trigger a flood-stage event and does not alter cluster watermarks.
 
-### 13.9. Xem index blocks
+### 13.9. View Index Blocks
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -846,11 +846,11 @@ curl --fail-with-body --silent --show-error \
   -H "Authorization: ApiKey $ES_API_KEY"
 ~~~
 
-Nếu index không có block, response có thể không chứa các trường blocks. Không tự đặt read_only_allow_delete để mô phỏng flood stage trên cluster dùng chung.
+If the index has no blocks, the response may omit `blocks` fields. Do not manually set `read_only_allow_delete` to simulate flood stage on a shared cluster.
 
-### 13.10. Dọn index lab
+### 13.10. Clean Up the Lab Index
 
-Chỉ xóa index do bạn tạo và không còn cần:
+Delete only the index you created and no longer need:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -858,28 +858,28 @@ curl --fail-with-body --silent --show-error \
   -H "Authorization: ApiKey $ES_API_KEY"
 ~~~
 
-Lệnh xóa toàn bộ index lab. Không chạy trên index nghiệp vụ hoặc index dùng chung.
+This command deletes the entire lab index. Do not run it on business or shared indices.
 
-## 14. Tích hợp Java và Spring Data Elasticsearch
+## 14. Java and Spring Data Elasticsearch Integration
 
-### 14.1. Ứng dụng cần phân loại lỗi flood stage
+### 14.1. Applications Must Classify Flood-Stage Errors
 
-Khi Elasticsearch từ chối ghi do flood-stage block, response có thể là HTTP 429 với cluster_block_exception. Ứng dụng nên phân biệt lỗi này với 429 do thread pool rejection hoặc rate limiting ở tầng khác.
+When Elasticsearch rejects writes due to a flood-stage block, the response may be HTTP 429 with `cluster_block_exception`. Applications should distinguish this error from 429 due to thread pool rejection or rate limiting at another layer.
 
-Các bước xử lý ở service:
+Handling steps in a service:
 
-1. Ghi nhận index, operation, HTTP status và Elasticsearch error type.
-2. Phân loại cluster_block_exception với reason chứa flood-stage/read-only-allow-delete.
-3. Dừng retry liên tục cho cùng request.
-4. Đưa event vào retry queue có backoff hoặc dead-letter flow theo yêu cầu nghiệp vụ.
-5. Phát cảnh báo cho đội vận hành kèm index và thời điểm.
-6. Chỉ retry sau khi cluster đã khôi phục khả năng ghi.
+1. Log index, operation, HTTP status, and Elasticsearch error type.
+2. Classify `cluster_block_exception` with reason containing flood-stage/`read-only-allow-delete`.
+3. Stop immediate retries for the same request.
+4. Route events to a retry queue with backoff or dead-letter flow per business requirements.
+5. Alert operations with the index and timestamp.
+6. Retry only after the cluster has restored write capability.
 
-Không tự động đổi index settings hoặc xóa index block từ service nghiệp vụ.
+Do not automatically alter index settings or clear index blocks from a business service.
 
 ### 14.2. Java API Client
 
-Ví dụ minh họa bắt lỗi từ Java API Client:
+Illustrative example catching the error from the Java API Client:
 
 ~~~java
 try {
@@ -891,7 +891,7 @@ try {
     if ("cluster_block_exception".equals(errorType)
             && reason != null
             && reason.contains("read-only-allow-delete")) {
-        // Dừng retry nóng; phát cảnh báo và chuyển vào retry flow có kiểm soát.
+        // Stop tight retries; alert and route into a controlled retry flow.
         throw new StorageCapacityBlockedException(reason, ex);
     }
 
@@ -899,280 +899,280 @@ try {
 }
 ~~~
 
-Đây là mã minh họa. Cấu trúc exception/response có thể khác theo version client; hãy kiểm tra API đang dùng và bảo toàn nguyên nhân gốc.
+This is illustrative code. Exception/response structure may differ by client version; verify against your API and preserve the root cause.
 
 ### 14.3. Spring Data Elasticsearch
 
-Với Spring Data Elasticsearch:
+With Spring Data Elasticsearch:
 
-- Repository/ElasticsearchOperations có thể ném exception được wrap từ Elasticsearch Java API Client.
-- Kiểm tra root cause và structured error type, không chỉ so khớp chuỗi message.
-- Tách retry policy cho lỗi transient và lỗi capacity/flood-stage.
-- Không retry đồng bộ liên tục trong request thread.
-- Theo dõi bulk item errors riêng vì một bulk request có thể có item thành công và item lỗi.
+- Repository/`ElasticsearchOperations` may throw exceptions wrapped from the Elasticsearch Java API Client.
+- Inspect root cause and structured error type rather than only matching message strings.
+- Separate retry policies for transient errors and capacity/flood-stage errors.
+- Do not retry synchronously in a tight loop on request threads.
+- Monitor bulk item errors individually because a bulk request can have both succeeded and failed items.
 
-### 14.4. Backpressure và retry queue
+### 14.4. Backpressure and Retry Queues
 
-Khi flood-stage block xảy ra, producer nên áp dụng backpressure:
+When a flood-stage block occurs, producers should apply backpressure:
 
-- Giảm tốc độ nhận event nếu có thể.
-- Tạm dừng consumer hoặc giảm concurrency.
-- Lưu payload vào durable queue.
-- Áp dụng exponential backoff với jitter.
-- Giới hạn thời gian retry và cảnh báo khi backlog tăng.
-- Phát lại theo batch nhỏ sau khi cluster hồi phục.
+- Slow down event intake if possible.
+- Pause consumers or lower concurrency.
+- Store payloads in a durable queue.
+- Apply exponential backoff with jitter.
+- Cap retry duration and alert as backlog grows.
+- Replay in small batches after the cluster recovers.
 
-Không gửi lại toàn bộ backlog ngay khi block vừa được gỡ. Disk có thể vẫn còn ít headroom và tiếp tục chạm high/flood stage.
+Do not replay the entire backlog as soon as the block is cleared. Disk headroom may still be tight and quickly hit high/flood stage again.
 
-### 14.5. Phân quyền
+### 14.5. Authorization
 
-Service nghiệp vụ chỉ nên có quyền ghi vào index cần thiết. Quyền quản trị cluster settings, allocation và index deletion thuộc về operational role riêng.
+Business services should only have write privileges on required indices. Privileges for cluster settings, allocation, and index deletion belong to a separate operational role.
 
-Tách quyền giúp tránh ứng dụng tự ý:
+Separating privileges prevents applications from arbitrarily:
 
-- Tăng watermark.
-- Tắt disk threshold.
-- Gỡ block.
-- Xóa index.
-- Thay đổi replica count.
+- Raising watermarks.
+- Disabling disk thresholds.
+- Clearing blocks.
+- Deleting indices.
+- Changing replica counts.
 
-## 15. Dashboard và cảnh báo
+## 15. Dashboards and Alerting
 
-### 15.1. Chỉ số cần theo dõi
+### 15.1. Metrics to Monitor
 
-| Nhóm | Chỉ số | Mục đích |
+| Group | Metric | Purpose |
 |---|---|---|
-| Disk | disk.percent | Cảnh báo phần trăm sử dụng |
-| Disk | disk.avail | Headroom thực tế |
-| Disk | disk.total | Capacity node |
-| Shard | shards per node | Nhận diện phân bổ lệch |
-| Allocation | relocating_shards | Theo dõi shard movement |
-| Recovery | bytes recovered / percent | Theo dõi tiến độ recovery |
-| Index | store size by index | Xác định index tăng nhanh |
-| Cluster | unassigned_shards | Phát hiện allocation problem |
-| Application | 429 cluster_block_exception | Phát hiện flood-stage write block |
-| Ingest | indexing rate | Ước lượng tốc độ tăng disk |
+| Disk | `disk.percent` | Alert on usage percentage |
+| Disk | `disk.avail` | Actual headroom |
+| Disk | `disk.total` | Node capacity |
+| Shard | shards per node | Spot skewed distribution |
+| Allocation | `relocating_shards` | Track shard movement |
+| Recovery | bytes recovered / percent | Track recovery progress |
+| Index | store size by index | Identify fast-growing indices |
+| Cluster | `unassigned_shards` | Detect allocation problems |
+| Application | 429 `cluster_block_exception` | Detect flood-stage write blocks |
+| Ingest | indexing rate | Estimate disk growth rate |
 
-### 15.2. Cảnh báo nhiều tầng
+### 15.2. Multi-Tier Alerting
 
-Không chờ flood stage mới gửi cảnh báo:
+Do not wait for flood stage to trigger alerts:
 
-- Warning trước low watermark để xem growth rate.
-- Critical khi node vượt low hoặc time-to-high thấp.
-- Page/on-call khi node vượt high và relocation không tiến triển.
-- Emergency khi flood stage hoặc write block xuất hiện.
+- Warning before low watermark to inspect growth rate.
+- Critical when a node crosses low or time-to-high is low.
+- Page/on-call when a node exceeds high and relocation is not progressing.
+- Emergency when flood stage or write blocks appear.
 
-Ngưỡng cảnh báo nội bộ có thể đặt sớm hơn Elasticsearch watermark, ví dụ 70%, 80%, 85%, tùy workload và growth rate. Đây là alert thresholds do tổ chức lựa chọn, không phải các watermark mặc định của Elasticsearch.
+Internal alert thresholds can be placed earlier than Elasticsearch watermarks, such as 70%, 80%, and 85%, depending on workload and growth rate. These are organization-chosen alert thresholds, not Elasticsearch's default watermarks.
 
-### 15.3. Theo dõi xu hướng
+### 15.3. Trend Tracking
 
-Một snapshot disk percent không cho biết node sẽ đầy sau bao lâu. Lưu time series để tính:
+A single snapshot of disk percentage does not tell how soon a node will fill up. Store time series to compute:
 
-- Tốc độ tăng disk theo giờ/ngày.
-- Tốc độ ingest.
-- Tốc độ shard relocation.
-- Thời gian trung bình recovery.
-- Thời gian còn lại tới low/high/flood.
-- Tỷ lệ replica và retention.
+- Hourly/daily disk growth rate.
+- Ingest rate.
+- Shard relocation speed.
+- Average recovery duration.
+- Time remaining until low/high/flood.
+- Replica ratio and retention.
 
-Cảnh báo dựa trên time-to-flood giúp đội vận hành có thời gian tăng capacity trước khi write bị block.
+Alerting on time-to-flood gives operations time to add capacity before writes are blocked.
 
-### 15.4. Stack Monitoring và AutoOps
+### 15.4. Stack Monitoring and AutoOps
 
-Có thể dùng Stack Monitoring, metrics pipeline hoặc AutoOps tùy loại deployment. Với self-managed cluster, bật monitoring metrics/logs để theo dõi disk và allocation. Với Elastic Cloud, dùng dashboard/alert tích hợp nếu có.
+Depending on deployment type, use Stack Monitoring, a metrics pipeline, or AutoOps. For self-managed clusters, enable monitoring metrics/logs to track disk and allocation. For Elastic Cloud, use built-in dashboards/alerts where available.
 
-Đảm bảo cảnh báo vẫn hoạt động khi Kibana hoặc system indices bị ảnh hưởng bởi flood-stage block. Với sự cố nghiêm trọng, cần có alert path bên ngoài cluster.
+Ensure alerts still work if Kibana or system indices are impacted by a flood-stage block. For severe incidents, maintain an alerting path external to the cluster.
 
-## 16. Các tình huống thực tế
+## 16. Real-World Scenarios
 
-### 16.1. Một hot node vượt high watermark
+### 16.1. One Hot Node Exceeds the High Watermark
 
-Tình huống:
+Scenario:
 
-- Hot node A dùng 92%.
-- Hot node B dùng 65%.
-- Cả hai thuộc cùng tier và có thể nhận shard.
-- Allocation rules không cấm relocation.
+- Hot node A is at 92% used.
+- Hot node B is at 65% used.
+- Both belong to the same tier and can receive shards.
+- Allocation rules do not forbid relocation.
 
-Hướng xử lý:
+Resolution:
 
-1. Kiểm tra shard trên node A.
-2. Theo dõi relocating_shards và recovery.
-3. Đọc allocation explain nếu shard không di chuyển.
-4. Đánh giá recovery throughput và disk headroom của node B.
-5. Theo dõi node A xuống dưới high watermark.
+1. Check shards on node A.
+2. Monitor `relocating_shards` and recovery.
+3. Read Allocation Explain if shards do not move.
+4. Evaluate recovery throughput and node B's disk headroom.
+5. Watch node A drop below the high watermark.
 
-Không cần đổi watermark nếu allocator có thể tự di chuyển shard.
+No watermark changes are needed if the allocator can move shards automatically.
 
-### 16.2. Tất cả hot nodes vượt low watermark
+### 16.2. All Hot Nodes Exceed the Low Watermark
 
-Tình huống:
+Scenario:
 
-- Hot A dùng 88%.
-- Hot B dùng 87%.
-- Hot C dùng 89%.
-- Warm tier còn trống nhưng index đang yêu cầu hot tier.
+- Hot A is at 88%.
+- Hot B is at 87%.
+- Hot C is at 89%.
+- Warm tier has free space, but indices require the hot tier.
 
-Không node hot nào đủ điều kiện nhận shard mới theo low watermark. Allocator không thể giảm disk usage bằng relocation trong tier này.
+No hot node is eligible to receive new shards under the low watermark. The allocator cannot reduce disk usage by relocating within this tier.
 
-Hướng xử lý:
+Resolution:
 
-- Tăng disk cho hot tier hoặc thêm hot node.
-- Điều chỉnh ILM để dữ liệu cũ chuyển tier đúng thời điểm.
-- Xóa index hết retention.
-- Giảm ingest/backfill tạm thời.
-- Kiểm tra allocation filtering có đang quá chặt không.
+- Expand hot tier disks or add hot nodes.
+- Tune ILM so older data transitions tiers on schedule.
+- Delete indices past retention.
+- Temporarily throttle ingest/backfills.
+- Check whether allocation filtering is overly restrictive.
 
-### 16.3. Flood stage trên node chứa replica
+### 16.3. Flood Stage on a Node Holding a Replica
 
-Tình huống:
+Scenario:
 
-- Primary shard nằm trên node A.
-- Replica shard nằm trên node B.
-- Node B vượt flood stage.
+- Primary shard sits on node A.
+- Replica shard sits on node B.
+- Node B exceeds flood stage.
 
-Index bị block ghi dù primary vẫn nằm trên node A khỏe mạnh, vì index có một shard trên node B. Hãy giải phóng disk hoặc di chuyển shard để node B xuống dưới high watermark; sau đó block được tự động gỡ.
+The index is write-blocked even though the primary sits on healthy node A, because the index has a shard on node B. Free disk space or move shards so node B drops below the high watermark; the block will then clear automatically.
 
-### 16.4. Disk OS đầy nhưng disk.indices nhỏ
+### 16.4. OS Disk Full While disk.indices Is Small
 
-Tình huống:
+Scenario:
 
-- disk.indices báo 300 GB.
-- disk.used báo 900 GB trên volume 1 TB.
-- Chỉ số disk.percent là 90%.
+- `disk.indices` reports 300 GB.
+- `disk.used` reports 900 GB on a 1 TB volume.
+- `disk.percent` is 90%.
 
-Nguyên nhân có thể là log, translog, snapshot staging, file ngoài Elasticsearch hoặc dữ liệu khác cùng filesystem. Hãy kiểm tra filesystem/OS và data paths. Không kết luận Elasticsearch shard data là nguồn duy nhất.
+Possible causes include logs, translogs, snapshot staging, non-Elasticsearch files, or other data on the same filesystem. Inspect the filesystem/OS and data paths. Do not assume Elasticsearch shard data is the sole consumer.
 
-### 16.5. Thêm node nhưng shard không di chuyển
+### 16.5. Adding a Node Does Not Trigger Shard Movement
 
-Nguyên nhân có thể:
+Possible causes:
 
-- Node mới thuộc tier khác.
-- Allocation filter không cho index tới node mới.
-- Awareness yêu cầu failure domain khác.
-- Node mới chưa có đủ disk.
-- Replica/primary placement không hợp lệ.
-- Recovery đang bị giới hạn.
-- Index đang có routing/allocation settings riêng.
+- The new node belongs to a different tier.
+- Allocation filters prevent indices from reaching the new node.
+- Awareness requires a different failure domain.
+- The new node lacks sufficient disk space.
+- Replica/primary placement is invalid.
+- Recovery is throttled.
+- Indices have custom routing/allocation settings.
 
-Dùng allocation explain và kiểm tra node roles/tier trước khi tăng recovery concurrency.
+Use Allocation Explain and check node roles/tiers before increasing recovery concurrency.
 
-### 16.6. Flood stage lặp lại sau khi block được gỡ
+### 16.6. Flood Stage Repeats After Block Removal
 
-Nguyên nhân thường gặp:
+Common causes:
 
-- Ingest tiếp tục nhanh hơn capacity.
-- Backlog được phát lại quá nhanh.
-- ILM retention không xóa/chuyển dữ liệu.
-- Replica count quá cao.
-- Shard placement lệch.
-- Disk volume quá nhỏ.
-- Alerting chỉ cảnh báo ở flood stage.
+- Ingest continues outpacing capacity.
+- Backlog is replayed too quickly.
+- ILM retention fails to delete/move data.
+- Replica count is too high.
+- Shard placement is skewed.
+- Disk volumes are too small.
+- Alerting only triggers at flood stage.
 
-Cần giải quyết growth rate và capacity, không chỉ gỡ block.
+Address growth rate and capacity, not just clearing the block.
 
-## 17. Các lỗi thường gặp
+## 17. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Không allocate replica | Node vượt low watermark | Kiểm tra disk.avail và capacity tier |
-| Primary của index mới vẫn được allocate | Low watermark có ngoại lệ với primary mới | Kiểm tra replica allocation và high watermark |
-| Shard không rời node vượt high | Không có node đích đủ điều kiện hoặc allocation rules chặn | Dùng allocation explain |
-| Node vẫn vượt high trong lúc recovery | Relocation chưa hoàn tất | Theo dõi CAT recovery và free space |
-| Index bị read-only | Flood-stage watermark đã bị vượt trên node chứa shard | Giải phóng/tăng disk và chờ tự gỡ block |
-| Delete document bị từ chối | read_only_allow_delete không cho xóa document | Xóa index không cần hoặc tăng capacity |
-| Xóa index không giải phóng disk ngay như dự kiến | Filesystem còn shard copies/segment refs khác hoặc OS chưa cập nhật | Kiểm tra disk stats, node và các index khác |
-| disk.indices thấp nhưng disk.used cao | OS/translog/log/file khác chiếm dung lượng | Kiểm tra filesystem và data paths |
-| max_headroom không như dự kiến | Watermark đã override nên default headroom không còn áp dụng | Cấu hình max_headroom tường minh |
-| Cấu hình watermark bị từ chối | Trộn percentage với byte hoặc sai thứ tự | Dùng cùng loại đơn vị và kiểm tra thứ tự |
-| Thêm node không giúp relocation | Node sai tier hoặc bị allocation filter | Kiểm tra roles, tier và allocation explain |
-| Block không tự gỡ | Một node liên quan vẫn trên high hoặc effective settings khác dự kiến | Kiểm tra mọi node có shard của index |
-| Retry liên tục nhận HTTP 429 | Ứng dụng retry flood-stage block không kiểm soát | Dừng retry nóng, backpressure và queue |
-| Force merge làm disk đầy hơn | Merge cần temporary space | Không force merge khi thiếu headroom |
-| Tắt disk threshold làm cluster rủi ro hơn | Bỏ cơ chế bảo vệ nhưng không tăng disk | Khôi phục protection và bổ sung capacity |
+| Replica not allocated | Node exceeds low watermark | Check `disk.avail` and tier capacity |
+| Primary of new index still allocated | Low watermark has an exception for new primaries | Check replica allocation and high watermark |
+| Shards do not leave node above high | No eligible target node or allocation rules block | Run Allocation Explain |
+| Node remains above high during recovery | Relocation not yet finished | Monitor CAT recovery and free space |
+| Index becomes read-only | Flood-stage watermark exceeded on a node holding a shard | Free/add disk and wait for automatic unblock |
+| Document deletion rejected | `read_only_allow_delete` forbids document deletion | Delete unneeded indices or add capacity |
+| Deleting index does not free disk as fast as expected | Filesystem still holds other shard copies/segment refs or OS not updated yet | Check disk stats, nodes, and other indices |
+| `disk.indices` low while `disk.used` high | OS/translog/logs/other files consuming space | Check filesystem and data paths |
+| `max_headroom` not behaving as expected | Watermark overridden, so default headroom no longer applies | Configure `max_headroom` explicitly |
+| Watermark setting rejected | Mixing percentages with bytes or invalid ordering | Use uniform unit type and check order |
+| Adding node does not help relocation | Node in wrong tier or blocked by allocation filter | Check roles, tiers, and Allocation Explain |
+| Block does not clear automatically | Another involved node remains above high or effective settings differ from expectations | Check all nodes holding shards of the index |
+| Repeated HTTP 429 on retries | Application uncontrollably retrying flood-stage block | Stop tight retries, apply backpressure and queue |
+| Force merge makes disk fuller | Merge requires temporary space | Do not force merge when headroom is low |
+| Disabling disk threshold puts cluster at risk | Removes protection without adding disk | Restore protection and add capacity |
 
-### 17.1. Quy trình chẩn đoán ngắn
+### 17.1. Short Diagnostic Procedure
 
-1. Đọc effective watermark và max_headroom.
-2. Xác định node/filesystem vượt ngưỡng.
-3. Xem disk.avail, disk.used và disk.indices.
-4. Xác định shard/index trên node.
-5. Kiểm tra relocating/recovery.
-6. Dùng allocation explain khi shard không di chuyển.
-7. Giảm ingest/backfill nếu disk tăng nhanh.
-8. Xóa index hết retention hoặc tăng capacity.
-9. Chờ disk xuống dưới high watermark.
-10. Xác nhận block tự gỡ.
-11. Khôi phục ingest theo batch nhỏ.
-12. Điều chỉnh alert/capacity để ngăn tái diễn.
+1. Read effective watermarks and `max_headroom`.
+2. Identify nodes/filesystems exceeding thresholds.
+3. Check `disk.avail`, `disk.used`, and `disk.indices`.
+4. Identify shards/indices on the node.
+5. Check relocating/recovery status.
+6. Run Allocation Explain if shards are not moving.
+7. Throttle ingest/backfills if disk is growing fast.
+8. Delete expired indices or add capacity.
+9. Wait for disk to fall below high watermark.
+10. Verify automatic block removal.
+11. Resume ingest in small batches.
+12. Adjust alerts/capacity to prevent recurrence.
 
-## 18. Checklist quản lý disk watermark
+## 18. Disk Watermark Management Checklist
 
-- [ ] Đã đọc effective low/high/flood-stage settings.
-- [ ] Đã hiểu watermark percentage đo disk used.
-- [ ] Đã hiểu byte thresholds đo disk free.
-- [ ] Không trộn percentage và byte values.
-- [ ] Đã kiểm tra max_headroom khi dùng percentage/ratio.
-- [ ] Đã kiểm tra frozen flood-stage setting nếu có frozen tier.
-- [ ] Có node còn dưới low watermark trong mỗi tier cần nhận shard.
-- [ ] Đã kiểm tra disk.avail và disk.used theo node.
-- [ ] Đã phân biệt disk.indices với disk.used.
-- [ ] Đã kiểm tra nhiều filesystem/data paths nếu node có nhiều volume.
-- [ ] Có cảnh báo trước low/high/flood stage.
-- [ ] Có time-to-flood dựa trên growth rate.
-- [ ] Theo dõi relocating_shards và recovery progress.
-- [ ] Dùng allocation explain khi shard không di chuyển.
-- [ ] ILM/retention được cấu hình và giám sát.
-- [ ] Replica count phù hợp yêu cầu availability.
-- [ ] Có capacity plan cho ingest burst, merge và recovery.
-- [ ] Ứng dụng có backpressure và retry policy.
-- [ ] Không retry nóng khi gặp flood-stage block.
-- [ ] Không xóa document hàng loạt khi read_only_allow_delete đang bật.
-- [ ] Không vô hiệu hóa disk threshold decider để bỏ block.
-- [ ] Không tăng watermark khi chưa có capacity calculation.
-- [ ] Không force merge khi disk gần đầy.
-- [ ] Không xóa file trực tiếp trong Elasticsearch data path.
-- [ ] Chờ Elasticsearch tự gỡ block sau khi xuống dưới high watermark.
-- [ ] Đã xác nhận write path bằng batch nhỏ trước khi mở ingest toàn tốc độ.
+- [ ] Read effective low/high/flood-stage settings.
+- [ ] Understood that percentage watermarks measure disk used.
+- [ ] Understood that byte thresholds measure disk free.
+- [ ] Did not mix percentage and byte values.
+- [ ] Checked `max_headroom` when using percentages/ratios.
+- [ ] Checked frozen flood-stage settings if a frozen tier exists.
+- [ ] Confirmed nodes below low watermark exist in each tier receiving shards.
+- [ ] Checked `disk.avail` and `disk.used` per node.
+- [ ] Distinguished `disk.indices` from `disk.used`.
+- [ ] Checked multiple filesystems/data paths if nodes have multiple volumes.
+- [ ] Configured alerts ahead of low/high/flood stage.
+- [ ] Tracked time-to-flood based on growth rate.
+- [ ] Monitored `relocating_shards` and recovery progress.
+- [ ] Used Allocation Explain when shards do not move.
+- [ ] Configured and monitored ILM/retention.
+- [ ] Sized replica counts to match availability requirements.
+- [ ] Built a capacity plan accounting for ingest bursts, merges, and recovery.
+- [ ] Implemented application backpressure and retry policies.
+- [ ] Avoided tight retries on flood-stage blocks.
+- [ ] Avoided bulk document deletes while `read_only_allow_delete` is active.
+- [ ] Avoided disabling the disk threshold decider to clear blocks.
+- [ ] Avoided raising watermarks without capacity calculations.
+- [ ] Avoided force merging when disk is nearly full.
+- [ ] Avoided deleting files directly inside Elasticsearch data paths.
+- [ ] Waited for Elasticsearch to automatically clear blocks once below high watermark.
+- [ ] Validated the write path with small batches before resuming full ingest speed.
 
-## 19. Bài tập tự kiểm tra
+## 19. Self-Check Questions
 
-1. Disk watermark giải quyết vấn đề vận hành nào?
-2. Low watermark ngăn hành động gì?
-3. Vì sao primary shard của index mới có thể được allocate khi node vượt low?
-4. High watermark kích hoạt hành động nào?
-5. Flood stage khác high watermark ở điểm nào?
-6. Vì sao một index có thể bị block dù chỉ replica shard nằm trên node flood stage?
-7. read_only_allow_delete cho phép thao tác nào?
-8. Vì sao delete document bị từ chối khi block này bật?
-9. Khi nào Elasticsearch tự gỡ block?
-10. Percentage watermark và byte watermark đo đại lượng nào?
-11. Vì sao không thể trộn percentage và byte values?
-12. max_headroom giới hạn điều gì?
-13. Vì sao max_headroom default không còn được dùng khi watermark tương ứng được override?
-14. Tại sao mọi node trong một tier vượt low có thể khiến relocation không thể tiến triển?
-15. Allocation filtering và forced awareness có thể ngăn di chuyển shard ra sao?
-16. disk.indices khác disk.used như thế nào?
-17. Khi nào cần dùng Nodes Stats FS API?
-18. Dùng allocation explain để chẩn đoán shard relocation thế nào?
-19. Vì sao thêm data node sai tier không giải quyết disk pressure?
-20. Thiết kế quy trình xử lý flood-stage block mà không retry nóng.
-21. Tính time-to-flood từ free space và net growth rate.
-22. Thiết kế alert tiers trước low/high/flood.
-23. Vì sao force merge có thể làm disk pressure nặng hơn?
-24. Xây dựng capacity plan có tính replica, retention, merge và recovery.
-25. Khi nào có thể xóa index để giải phóng disk và cần xác minh gì trước đó?
+1. What operational problem do disk watermarks solve?
+2. What action does the low watermark prevent?
+3. Why can a primary shard of a new index still be allocated when a node exceeds low?
+4. What action does the high watermark trigger?
+5. How does flood stage differ from the high watermark?
+6. Why can an index be blocked even if only a replica shard sits on a flood-stage node?
+7. Which operations does `read_only_allow_delete` allow?
+8. Why are document deletes rejected when this block is active?
+9. When does Elasticsearch automatically remove the block?
+10. What quantities do percentage watermarks and byte watermarks measure?
+11. Why can percentage and byte values not be mixed?
+12. What does `max_headroom` cap?
+13. Why does default `max_headroom` no longer apply when the corresponding watermark is overridden?
+14. Why can every node in a tier exceeding low stall relocation?
+15. How can allocation filtering and forced awareness block shard movement?
+16. How does `disk.indices` differ from `disk.used`?
+17. When should the Nodes Stats FS API be used?
+18. How do you use Allocation Explain to diagnose shard relocation?
+19. Why does adding a data node in the wrong tier not resolve disk pressure?
+20. Design a flood-stage block handling flow without tight retries.
+21. Calculate time-to-flood from free space and net growth rate.
+22. Design alert tiers ahead of low/high/flood.
+23. Why can force merge worsen disk pressure?
+24. Build a capacity plan factoring in replicas, retention, merges, and recovery.
+25. When can an index be deleted to free disk, and what must be verified beforehand?
 
-## 20. Tài liệu tham khảo chính thức
+## 20. Official References
 
-- [Elasticsearch — Cluster-level shard allocation and routing settings](https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/cluster-level-shard-allocation-routing-settings): disk-based allocation, low/high/flood-stage, max_headroom, byte thresholds và allocation rules.
-- [Elasticsearch — Watermark errors](https://www.elastic.co/docs/troubleshoot/elasticsearch/fix-watermark-errors): hành vi mặc định, flood-stage block, monitoring, relocation và remediation.
-- [Elasticsearch — Index blocks](https://www.elastic.co/docs/reference/elasticsearch/index-settings/index-block): read_only_allow_delete, read-only/write blocks và thao tác được phép.
-- [Elasticsearch — CAT allocation API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-cat-allocation): disk.percent, disk.used, disk.avail, disk.total và disk.indices.
-- [Elasticsearch — Nodes Stats API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-nodes-stats): filesystem stats theo node/data path.
-- [Elasticsearch — Cluster allocation explain API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-cluster-allocation-explain): giải thích shard allocation decisions.
-- [Elasticsearch — CAT recovery API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-cat-recovery): theo dõi shard recovery và relocation.
-- [Elasticsearch — Increase capacity of data nodes](https://www.elastic.co/docs/troubleshoot/elasticsearch/increase-capacity-data-node): ước tính và bổ sung dung lượng data tier.
-- [Elasticsearch — Tune for disk usage](https://www.elastic.co/docs/deploy-manage/production-guidance/optimize-performance/disk-usage): tối ưu dung lượng index và storage footprint.
+- [Elasticsearch — Cluster-level shard allocation and routing settings](https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/cluster-level-shard-allocation-routing-settings): disk-based allocation, low/high/flood-stage, `max_headroom`, byte thresholds, and allocation rules.
+- [Elasticsearch — Watermark errors](https://www.elastic.co/docs/troubleshoot/elasticsearch/fix-watermark-errors): default behavior, flood-stage block, monitoring, relocation, and remediation.
+- [Elasticsearch — Index blocks](https://www.elastic.co/docs/reference/elasticsearch/index-settings/index-block): `read_only_allow_delete`, read-only/write blocks, and permitted operations.
+- [Elasticsearch — CAT allocation API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-cat-allocation): `disk.percent`, `disk.used`, `disk.avail`, `disk.total`, and `disk.indices`.
+- [Elasticsearch — Nodes Stats API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-nodes-stats): filesystem stats by node/data path.
+- [Elasticsearch — Cluster allocation explain API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-cluster-allocation-explain): explaining shard allocation decisions.
+- [Elasticsearch — CAT recovery API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-cat-recovery): tracking shard recovery and relocation.
+- [Elasticsearch — Increase capacity of data nodes](https://www.elastic.co/docs/troubleshoot/elasticsearch/increase-capacity-data-node): estimating and adding data tier capacity.
+- [Elasticsearch — Tune for disk usage](https://www.elastic.co/docs/deploy-manage/production-guidance/optimize-performance/disk-usage): optimizing index footprint and storage usage.
 
-**Ghi nhớ:** low ngăn nhận thêm shard, high kích hoạt relocation, flood stage đặt read_only_allow_delete để chặn ghi. Với percentage watermark, max_headroom giới hạn free-space requirement; với byte watermark, giá trị thể hiện lượng disk trống. Hãy kiểm tra disk.avail, node/tier placement và allocation decisions, giải phóng hoặc bổ sung capacity, rồi để Elasticsearch tự gỡ block khi xuống dưới high watermark.
+**Remember:** Low prevents receiving new shards, high triggers relocation, and flood stage sets `read_only_allow_delete` to block writes. With percentage watermarks, `max_headroom` caps the free-space requirement; with byte watermarks, values specify free disk space. Check `disk.avail`, node/tier placement, and allocation decisions, free or add capacity, and let Elasticsearch automatically clear the block once below the high watermark.

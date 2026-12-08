@@ -1,41 +1,41 @@
-# Kiểm soát cardinality, lấy mẫu và chi phí lưu trữ
+# Controlling Cardinality, Sampling, and Storage Cost
 
-> **Chủ đề:** Software Architecture · Microservices · Quan sát hệ thống  
-> **Trọng tâm:** Thiết kế metrics, logs và distributed traces đủ hữu ích để phát hiện, điều tra sự cố mà không làm hệ thống quan sát bị quá tải bởi số lượng chuỗi thời gian, khối lượng sự kiện và chi phí lưu trữ.
+> **Topic:** Software Architecture · Microservices · Observability  
+> **Focus:** Designing metrics, logs, and distributed traces that remain informative enough to detect and investigate incidents without overloading the observability platform with exploding time series, event volumes, and storage bills.
 
-## 1. Tại sao dữ liệu quan sát cũng cần được thiết kế?
+## 1. Why Must Observability Data Also Be Designed?
 
-Một kiến trúc microservices có nhiều Pod, service và cuộc gọi liên dịch vụ. Mỗi request có thể sinh:
+A microservices architecture involves many Pods, services, and inter-service calls. Every request can emit:
 
-- Một số **metrics** về lưu lượng, lỗi, độ trễ hoặc tài nguyên.
-- Một hoặc nhiều **structured logs** ở từng service.
-- Một **distributed trace** gồm nhiều span xuyên Gateway, Order, Inventory, Payment và database.
-- Một số **events** bổ sung phục vụ kiểm toán hoặc phân tích.
+- **Metrics** covering traffic, errors, latency, or resource usage.
+- One or more **structured logs** across services.
+- A **distributed trace** containing spans spanning Gateway, Order, Inventory, Payment, and databases.
+- Additional **events** for auditing or analytics.
 
-Nếu mặc định lưu mọi metric dimension, mọi log và mọi span mãi mãi, dữ liệu quan sát có thể tăng nhanh hơn lưu lượng nghiệp vụ. Hậu quả thường gặp: Prometheus nhiều active series, OTel Collector tốn RAM, truy vấn dashboard chậm, remote-write backlog tăng, trace storage phình to hoặc hóa đơn ingest/retention vượt ngân sách.
+If you default to storing every metric dimension, every log, and every span indefinitely, observability data can grow faster than business traffic. Common consequences include excessive active series in Prometheus, OTel Collectors exhausting RAM, sluggish dashboards, growing remote-write backlogs, bloated trace storage, or ingest/retention bills blowing past budget.
 
-Ngược lại, giảm dữ liệu quá mức có thể khiến không thấy lỗi hiếm, không lần theo được một giao dịch thất bại, hoặc không chứng minh được SLA/SLO.
+Conversely, cutting data indiscriminately can blind you to rare errors, prevent tracing a failed transaction, or leave you unable to prove SLA/SLO compliance.
 
-**Nguyên tắc:** Quan sát hệ thống là một sản phẩm dữ liệu có ngân sách, schema, vòng đời và mức dịch vụ. Cần chủ động chọn **độ chi tiết nào phải được giữ**, **dữ liệu nào có thể lấy mẫu** và **dữ liệu nào cần lưu lâu hơn**.
+**Principle:** Observability is a data product with its own budget, schemas, lifecycles, and service levels. Actively decide **which granularity must be kept**, **which data can be sampled**, and **which data needs longer retention**.
 
-## 2. Phân biệt ba loại telemetry và cách chi phí hình thành
+## 2. Comparing the Three Telemetry Types and How Costs Arise
 
-| Loại dữ liệu | Đơn vị chính | Khối lượng do đâu? | Rủi ro lớn |
+| Telemetry Type | Primary Unit | Primary Volume Drivers | Major Risk |
 |---|---|---|---|
-| **Metrics** | Time series = tên metric + tập labels, với các samples theo thời gian | Số series hoạt động, scrape interval, bucket, số instance, churn | Cardinality explosion, RAM/index/query tăng |
-| **Logs** | Một sự kiện gồm timestamp, severity, message, attributes | Events/giây × kích thước trung bình, stack traces, debug spam | Ingest/storage lớn, tìm kiếm và indexing đắt |
-| **Traces** | Một trace gồm các spans, mỗi span có attributes/events | Requests/giây × số spans/request × byte/span × tỷ lệ giữ | Lưu quá nhiều span, chi phí collector/backend |
-| **Profiles (nếu có)** | Samples CPU/heap, stack profiles | Tần suất profiling và kích thước profile | CPU overhead, dữ liệu liên quan source/stack nhạy cảm |
+| **Metrics** | Time series = metric name + label set, with samples over time | Active series count, scrape interval, buckets, instance count, churn | Cardinality explosion, RAM/index/query overhead |
+| **Logs** | An event with timestamp, severity, message, attributes | Events/sec × average size, stack traces, debug spam | High ingest/storage, expensive indexing and search |
+| **Traces** | A trace of spans, each with attributes/events | Requests/sec × spans/request × bytes/span × retention fraction | Excessive span storage, collector/backend cost |
+| **Profiles (if used)** | CPU/heap samples, stack profiles | Profiling frequency and profile size | CPU overhead, sensitive source/stack details |
 
-Metrics dùng cho **xu hướng và cảnh báo**, logs ghi **chi tiết sự kiện**, traces thể hiện **đường đi và thời gian**. Chúng bổ sung nhau; không nên nhồi toàn bộ dữ liệu request vào metric labels để thay cho logs/traces.
+Metrics handle **trends and alerts**, logs capture **event details**, and traces reveal **execution paths and timing**. They complement each other; never stuff per-request details into metric labels to replace logs or traces.
 
-Ví dụ cần trả lời “checkout đang lỗi bao nhiêu phần trăm?” thì một counter theo service/route/status là phù hợp. Muốn biết “đơn ORD-1001 lỗi vì sao?” thì dùng traceId, logs có correlation và bản ghi nghiệp vụ đã phân quyền; không tạo metric label **order_id=ORD-1001**.
+For example, to answer "what percentage of checkouts are failing?", a counter keyed by service/route/status works cleanly. To answer "why did order `ORD-1001` fail?", use `traceId`, correlated logs, and access-controlled business records—never create a metric label **`order_id=ORD-1001`**.
 
-## 3. Cardinality là gì?
+## 3. What Is Cardinality?
 
-**Cardinality** của một label là số giá trị phân biệt của label đó. **Cardinality của metric** là số tổ hợp label thực sự xuất hiện, mỗi tổ hợp tạo ra một time series độc lập.
+**Label cardinality** is the number of distinct values a label takes. **Metric cardinality** is the number of distinct label combinations actually emitted, each producing an independent time series.
 
-Ví dụ:
+Example:
 
 ~~~text
 http_requests_total{
@@ -47,48 +47,48 @@ http_requests_total{
 }
 ~~~
 
-Nếu các label có lần lượt 10 service, 20 route, 4 method, 5 status class và 3 environment, **giới hạn tổ hợp lý thuyết** là:
+If those labels take 10 services, 20 routes, 4 methods, 5 status classes, and 3 environments, the **theoretical upper bound** is:
 
 ~~~text
-10 × 20 × 4 × 5 × 3 = 12.000 series
+10 × 20 × 4 × 5 × 3 = 12,000 series
 ~~~
 
-Số thực tế có thể thấp hơn vì không phải tổ hợp nào cũng xuất hiện; nhưng mỗi label mới có thể nhân thêm nhiều tổ hợp. Ví dụ thêm **instance** với 30 giá trị có thể đẩy giới hạn lý thuyết tới 360.000 series. Thêm một **user_id** với 200.000 người dùng tạo nguy cơ tăng cực lớn.
+Actual counts may be lower because not every combination occurs, yet every new label multiplies the total. Adding **`instance`** with 30 values pushes the theoretical ceiling to 360,000 series. Adding **`user_id`** across 200,000 users creates massive explosion risk.
 
-**Cardinality không phải số request.** Một triệu request tới cùng một nhóm label vẫn có thể tăng counter trong một series. Ngược lại, chỉ một request mới mang **request_id** khác nhau cũng đủ tạo một series mới nếu request_id được đưa vào label.
+**Cardinality is not request count.** A million requests hitting the same label tuple still increment a counter inside one series. Conversely, a single new request carrying a fresh **`request_id`** creates a brand-new series if `request_id` is used as a label.
 
-### Cardinality và churn là hai rủi ro liên quan
+### Cardinality and Churn Are Twin Risks
 
-- **Active series:** số series hiện đang có samples; ảnh hưởng tới bộ nhớ, số samples/s, tính toán và query.
-- **Series churn:** các tổ hợp label sinh ra rồi biến mất nhanh, chẳng hạn tên Pod, container ID hoặc ephemeral task ID; tăng công việc tạo/xóa series và index/WAL metadata dù active series tại một thời điểm không quá cao.
-- **Historical cardinality:** số chuỗi phân biệt tồn tại trong khoảng tra cứu hoặc retention; tăng chi phí index và truy vấn dài hạn.
+- **Active series:** series currently receiving samples; drives memory, samples/s, evaluation cost, and query latency.
+- **Series churn:** label combinations created and abandoned rapidly, such as Pod names, container IDs, or ephemeral task IDs; increases series creation/deletion and index/WAL metadata overhead even when point-in-time active series appear moderate.
+- **Historical cardinality:** total distinct series existing across a query or retention window; drives index size and long-range query cost.
 
-Vì vậy dashboard chỉ báo active series có thể bỏ sót trường hợp một service tạo hàng triệu series ngắn hạn trong ngày.
+Thus a dashboard tracking only active series can miss a service churning through millions of short-lived series per day.
 
-## 4. Những label gây bùng nổ thường gặp
+## 4. Common Explosion-Prone Labels
 
-| Label | Có thể dùng làm label metric? | Lý do |
+| Label | Suitable as a Metric Label? | Reason |
 |---|---|---|
-| **service**, **environment**, **region** | Thường có | Tập giá trị được quản lý, giới hạn |
-| **http.method** | Có, khi chuẩn hóa | Số phương thức hữu hạn |
-| **route template**: /orders/{id} | Có, khi danh sách route được quản lý | Không tăng theo mỗi order |
-| **status class**: 2xx/4xx/5xx | Có | Tập giá trị nhỏ |
-| **operation**: checkout/create_order | Có, khi taxonomy rõ | Nhóm nghiệp vụ hữu hạn |
-| **tenant tier**: free/pro/enterprise | Có nếu tập nhỏ | Phân tích cohort mà không tạo một series/tenant |
-| **tenant_id** | Thường tránh | Có thể hàng nghìn hoặc tăng không giới hạn |
-| **user_id**, **order_id**, **session_id**, **trace_id** | **Không** | Gần như mỗi người/request là một giá trị mới |
-| **full URL/path**: /orders/12345 | **Không** | ID trong path làm mỗi URL thành series mới |
-| **exception message**, **SQL text** | **Không** | Chuỗi động, có thể chứa dữ liệu nhạy cảm |
-| **ip_address**, **email**, **JWT/token** | **Không** | Cardinality cao và rủi ro riêng tư/bảo mật |
-| **pod name** | Chỉ khi thực sự cần | Số Pod và churn có thể lớn; thường tập trung ở metrics hạ tầng |
+| **`service`**, **`environment`**, **`region`** | Usually yes | Controlled, bounded set of values |
+| **`http.method`** | Yes, when normalized | Finite set of methods |
+| **Route template**: `/orders/{id}` | Yes, when route list is managed | Does not grow with each order |
+| **Status class**: `2xx`/`4xx`/`5xx` | Yes | Small fixed value set |
+| **`operation`**: `checkout`/`create_order` | Yes, with clear taxonomy | Bounded business operations |
+| **`tenant_tier`**: `free`/`pro`/`enterprise` | Yes if small set | Cohort analysis without one series per tenant |
+| **`tenant_id`** | Usually avoid | Can number in thousands or grow unboundedly |
+| **`user_id`**, **`order_id`**, **`session_id`**, **`trace_id`** | **No** | Nearly every user or request produces a new value |
+| **Full URL/path**: `/orders/12345` | **No** | IDs in paths turn every entity into a separate series |
+| **Exception message**, **SQL text** | **No** | Dynamic strings that may contain sensitive data |
+| **`ip_address`**, **`email`**, **JWT/token** | **No** | High cardinality plus privacy and security risks |
+| **Pod name** | Only when truly needed | High Pod counts and churn; keep mostly in infra metrics |
 
-Một label “tưởng như nhỏ” cũng có thể nguy hiểm nếu được lấy từ input không kiểm soát. Ví dụ client được phép tự đặt **X-Feature-Name**, rồi service đưa nguyên giá trị vào label; một client có thể tạo vô hạn series.
+Even a "seemingly small" label becomes dangerous when populated from untrusted input. For example, if clients send **`X-Feature-Name`** and a service copies it verbatim into a metric label, one client can create unbounded series.
 
-**Chiến lược:** Chỉ cho phép giá trị từ một tập đã biết, đưa giá trị lạ vào **unknown/other**, hoặc bỏ dimension đó khỏi metrics và truy vấn chi tiết trong logs/traces.
+**Strategy:** Permit values only from a known set, map unknown values to **`unknown`/`other`**, or drop the dimension from metrics and query details in logs/traces instead.
 
-## 5. Route template thay cho raw path
+## 5. Route Templates Instead of Raw Paths
 
-**Không nên:**
+**Avoid:**
 
 ~~~text
 http_server_requests_total{uri="/orders/100001",status="200"} 1
@@ -96,89 +96,89 @@ http_server_requests_total{uri="/orders/100002",status="200"} 1
 http_server_requests_total{uri="/orders/100003",status="200"} 1
 ~~~
 
-Ba đơn đã tạo ba series khác nhau. Khi có hàng triệu đơn, số series tăng theo business IDs.
+Three orders already produced three distinct series. With millions of orders, series count scales with business IDs.
 
-**Nên:**
+**Prefer:**
 
 ~~~text
 http_server_requests_total{route="/orders/{id}",method="GET",status_class="2xx"} 3
 ~~~
 
-Ở đây **route** là mẫu route của router/framework, không phải đường dẫn thực tế. Nếu hệ thống không có route matched, gán **unmatched** hoặc nhóm giá trị cố định phù hợp thay vì sử dụng raw path làm fallback.
+Here **`route`** is the router/framework pattern rather than the concrete URL path. When no route matches, assign **`unmatched`** or a fixed fallback group instead of falling back to the raw path.
 
-Thông tin order ID cần truy tìm có thể nằm trong log truy cập được phân quyền hoặc trace attribute có kiểm soát, không trở thành metric label. Cũng không nên đưa ID vào metric name như **http_orders_100001_requests_total**.
+Order IDs needed for lookups belong in access-controlled access logs or trace attributes—not metric labels. Equally, never embed IDs in metric names such as **`http_orders_100001_requests_total`**.
 
-## 6. Thiết lập ngân sách cardinality trước khi instrument
+## 6. Setting a Cardinality Budget Before Instrumenting
 
-Đừng chỉ chờ TSDB quá tải rồi mới xóa metric. Với mỗi metric family, cần dự tính:
+Do not wait for the TSDB to tip over before deleting metrics. For each metric family, estimate:
 
 ~~~text
 Estimated series ≤ ∏ distinct values for each label
-                  × số bucket hoặc sub-series nếu là histogram
-                  × số nguồn xuất bản (instance/target nếu có)
+                  × number of buckets or sub-series if histogram
+                  × number of publishers (instances/targets if applicable)
 ~~~
 
-Đây là **upper bound**, không phải số series chắc chắn. Label tương quan có thể khiến tổ hợp thực tế ít hơn. Tuy nhiên nó giúp phát hiện dimension bất hợp lý trước khi phát hành.
+This is an **upper bound**, not a guaranteed exact count, since correlated labels yield fewer realized combinations. Yet it catches unreasonable dimensions before shipping.
 
-Ví dụ một latency histogram classic có:
+Example for a classic latency histogram:
 
 ~~~text
-service:       8 giá trị
-route:        12 giá trị
-method:        4 giá trị
-status_class:  5 giá trị
-instance:     10 giá trị
-le buckets:   12 ranh giới tính cả +Inf
+service:       8 values
+route:        12 values
+method:        4 values
+status_class:  5 values
+instance:     10 values
+le buckets:   12 boundaries including +Inf
 ~~~
 
-Giới hạn tổ hợp cho riêng bucket series:
+Upper bound for bucket series alone:
 
 ~~~text
-8 × 12 × 4 × 5 × 10 × 12 = 230.400 bucket series
+8 × 12 × 4 × 5 × 10 × 12 = 230,400 bucket series
 ~~~
 
-Histogram classic còn có **_sum** và **_count** cho mỗi tổ hợp label, vì vậy tổng series thực tế của metric histogram có thể cao hơn. Không phải mọi route hỗ trợ mọi method/status, nhưng tính toán cho thấy bucket và instance nhân thêm đáng kể.
+Classic histograms also emit **`_sum`** and **`_count`** per label combination, raising total series even higher. Not every route serves every method or status, yet the math shows how rapidly buckets and instances multiply series.
 
-Đặt **series budget** theo team/service/metric và **org-level quota** có ý nghĩa hơn chỉ đặt một giới hạn tổng không phân quyền. Ngân sách có thể bao gồm:
+Setting **series budgets** per team/service/metric and **org-level quotas** works better than a single unowned global cap. Budgets can cover:
 
-- Số active series tối đa cho mỗi workload.
-- Tốc độ series mới và tốc độ churn tối đa.
-- Số unique values tối đa cho từng label có nguy cơ cao.
-- Samples/second và bytes ingest/second.
-- Số histogram buckets tối đa ở nhóm metric quan trọng.
-- Chi phí theo environment/tenant/team hoặc sản phẩm.
+- Maximum active series per workload.
+- Maximum new series creation rate and churn rate.
+- Maximum unique values for high-risk labels.
+- Samples/second and ingest bytes/second.
+- Maximum histogram buckets on critical metric groups.
+- Cost attribution by environment, tenant, team, or product.
 
-### Metric design review ngắn
+### Short Metric Design Review
 
-Trước khi thêm label, trả lời: **Có cần nhóm/alert theo dimension này không? Tập giá trị lớn nhất là bao nhiêu? Ai kiểm soát giá trị? Nó có tăng theo số request/user/order không? Có biến thể ít cardinality hơn không?**
+Before adding a label, answer: **Do we need to group or alert by this dimension? What is its maximum value count? Who controls its values? Does it grow with requests, users, or orders? Is there a lower-cardinality variant?**
 
-Nếu không trả lời được, label nên nằm ngoài metric cho đến khi có bằng chứng cần thiết.
+If you cannot answer clearly, keep the label out of metrics until evidence proves it is needed.
 
-## 7. Metrics cho microservices: Ít dimension nhưng vẫn đủ SLO
+## 7. Microservices Metrics: Fewer Dimensions, Still Sufficient for SLOs
 
-Nên bắt đầu từ các nhóm tín hiệu thiết yếu:
+Start from essential signal groups:
 
-**RED** cho request-serving service:
+**RED** for request-serving services:
 
-- **Rate:** tổng số request hoặc request/giây.
-- **Errors:** số lỗi/tỷ lệ lỗi theo loại phù hợp.
-- **Duration:** phân phối latency, gồm p50/p95/p99 nếu có histogram đủ dữ liệu.
+- **Rate:** total requests or requests/second.
+- **Errors:** failure count/ratio by meaningful category.
+- **Duration:** latency distribution, including p50/p95/p99 where histograms have sufficient data.
 
-**USE** cho tài nguyên:
+**USE** for resources:
 
 - **Utilization:** CPU, memory, connection pool utilization.
-- **Saturation:** thread pool/queue backlog, pending requests, database pool waits.
-- **Errors:** lỗi socket, timeout, allocation/GC bất thường, dropped messages.
+- **Saturation:** thread pool/queue backlogs, pending requests, DB pool waits.
+- **Errors:** socket errors, timeouts, abnormal allocation/GC, dropped messages.
 
-Labels thường hữu ích: **service**, **deployment_environment**, **region**, **route_template**, **method**, **status_class**. Tránh “all dimensions everywhere”: ví dụ metric JVM garbage collection không cần label HTTP route.
+Commonly useful labels: **`service`**, **`deployment_environment`**, **`region`**, **`route_template`**, **`method`**, **`status_class`**. Avoid "all dimensions everywhere": JVM GC metrics do not need an HTTP route label.
 
-Một metric nên đo **một khái niệm**. Đưa 20 labels “để sau này dễ filter” làm tăng chi phí cho mọi series, kể cả khi không ai dùng chúng để ra quyết định.
+One metric should measure **one concept**. Attaching 20 labels "just in case we filter later" increases cost across every series even when nobody uses them for decisions.
 
-## 8. Histograms: Chi phí của buckets và độ chính xác
+## 8. Histograms: The Cost of Buckets vs. Accuracy
 
-Histograms giúp tính quantile và aggregate nhiều instance. Nhưng **classic histogram** tạo một series cho mỗi bucket boundary (**le**) cùng các series **_count** và **_sum**.
+Histograms enable quantile estimation and multi-instance aggregation. However, a **classic histogram** creates one time series per bucket boundary (**`le`**) plus **`_count`** and **`_sum`** series.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 checkout_duration_seconds_bucket{service="order",le="0.1"} 120
@@ -189,11 +189,11 @@ checkout_duration_seconds_sum{service="order"} 97.4
 checkout_duration_seconds_count{service="order"} 500
 ~~~
 
-Nếu số ranh giới bucket tăng từ 8 lên 30 trong khi labels giữ nguyên, bucket series tăng gần theo tỷ lệ đó. Chọn buckets **quanh SLO threshold** và vùng latency cần phân tích, tránh đặt quá dày ở mọi giá trị. Một số hệ thống hỗ trợ **native histogram** hoặc định dạng phân phối khác, có thể tối ưu số series/storage trong những tình huống nhất định; cần kiểm tra tính tương thích của exporter, backend và truy vấn trước khi đổi.
+Increasing bucket boundaries from 8 to 30 while keeping labels fixed scales bucket series nearly linearly. Place buckets **around SLO thresholds** and key latency ranges rather than spacing them densely everywhere. Some backends support **native histograms** or other distribution formats that optimize series/storage in specific scenarios; verify exporter, backend, and query compatibility before switching.
 
-**Không ghi latency theo user_id/order_id.** Nếu cần phân tích một giao dịch chậm, trace cung cấp chi tiết mà không gây bùng nổ metric series.
+**Never record latency per `user_id` or `order_id`.** To investigate a slow transaction, traces supply detail without exploding metric series.
 
-Ví dụ PromQL cho classic histogram, tên metric tùy instrument:
+Illustrative PromQL for a classic histogram (exact names depend on instrumentation):
 
 ~~~promql
 histogram_quantile(
@@ -204,13 +204,13 @@ histogram_quantile(
 )
 ~~~
 
-Dùng **rate** trên counter bucket trước khi tổng hợp và giữ nhãn **le** khi tính classic histogram quantile. Kết quả p95 là **ước lượng từ buckets**, chất lượng phụ thuộc ranh giới và số mẫu. Đừng coi p95 được tính bằng cách trung bình p95 của từng instance.
+Apply **`rate`** to counter buckets before aggregating, and preserve **`le`** when computing classic histogram quantiles. The p95 output is an **estimate from buckets** whose accuracy depends on boundary placement and sample counts. Never compute service p95 by averaging per-instance p95 values.
 
-## 9. Guardrail khi viết instrumentation trong Spring Boot
+## 9. Instrumentation Guardrails in Spring Boot
 
-Với Spring Boot, Micrometer có thể gắn metric vào Actuator/OpenTelemetry/Prometheus tùy cấu hình. Cần định nghĩa tags lấy từ dữ liệu **đã chuẩn hóa**.
+In Spring Boot, Micrometer routes metrics to Actuator, OpenTelemetry, or Prometheus depending on configuration. Populate tags from **normalized** values.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~java
 enum CheckoutOutcome { SUCCESS, VALIDATION_ERROR, PROVIDER_ERROR, TIMEOUT }
@@ -224,9 +224,9 @@ void recordCheckout(MeterRegistry registry, CheckoutOutcome result) {
 }
 ~~~
 
-Tag **outcome** chỉ có bốn giá trị được định nghĩa trong enum. Trong Prometheus, hệ thống naming/export có thể biểu diễn counter với hậu tố **_total** theo quy tắc exporter.
+The **`outcome`** tag has only four values defined in the enum. In Prometheus, naming/export conventions may append **`_total`** to counters depending on exporter rules.
 
-**Không nên:**
+**Avoid:**
 
 ~~~java
 Counter.builder("checkout_attempts")
@@ -236,9 +236,9 @@ Counter.builder("checkout_attempts")
     .increment();
 ~~~
 
-Nếu cả hai tag thay đổi theo giao dịch, registry tạo nhiều meter/series và còn có rủi ro lộ thông tin cá nhân.
+Since both tags change per transaction, the registry creates unbounded meters/series and leaks personal information.
 
-Có thể dùng **MeterFilter.maximumAllowableTags** (theo phiên bản Micrometer được dùng) để đặt trần tag values như một **safety net**:
+You can use **`MeterFilter.maximumAllowableTags`** (per your Micrometer version) to cap tag values as a **safety net**:
 
 ~~~java
 registry.config().meterFilter(
@@ -251,86 +251,86 @@ registry.config().meterFilter(
 );
 ~~~
 
-Đây là **mẫu minh họa**, cần kiểm tra tên meter/tag và phiên bản Micrometer thực tế. Guardrail sẽ từ chối meter vượt trần, có thể làm mất một phần khả năng quan sát; nên **chuẩn hóa route ở nguồn trước**, rồi đo số lần vi phạm guardrail. Đừng coi filter là cách sửa root cause.
+This is an **illustrative pattern**—verify meter/tag names against your actual Micrometer version. Guardrails drop meters exceeding the cap, creating partial blind spots; always **normalize routes at the source first**, and track guardrail violations rather than treating filters as root-cause fixes.
 
-## 10. Tránh cardinality từ metadata hạ tầng
+## 10. Avoiding Cardinality from Infrastructure Metadata
 
-Kubernetes và service mesh có thể gắn labels như **pod**, **container_id**, **node**, **namespace**, **revision** vào nhiều metric. Những dimension này hữu ích cho debug hạ tầng nhưng có thể làm bùng nổ series khi mỗi deployment sinh Pod mới.
+Kubernetes and service meshes often attach labels such as **`pod`**, **`container_id`**, **`node`**, **`namespace`**, and **`revision`** to metrics. While helpful for infrastructure debugging, they can explode series whenever deployments spin up new Pods.
 
-Gợi ý ranh giới:
+Recommended boundaries:
 
-- **Metric ứng dụng/SLO:** ưu tiên aggregation theo **service, region, environment, route**. Không đòi hỏi pod/container ID cho mọi truy vấn nghiệp vụ.
-- **Metric vận hành Pod/node:** giữ pod/node khi cần xử lý capacity và scheduling; TTL ngắn hơn, chỉ số được chọn kỹ.
-- **Metric dài hạn:** dùng recording rules tạo chuỗi tổng hợp ít labels; chỉ lưu lâu dữ liệu phục vụ xu hướng/capacity/SLO.
-- **Churn metrics:** quan sát series tạo mới qua thời gian, số target biến động và scrape/remote-write samples.
-- **Ephemeral batch jobs:** không gắn task UUID/job run UUID vào metric. Có thể dùng job_type, queue_name hoặc worker_pool (bounded) và trace/log cho run riêng lẻ.
+- **Application/SLO metrics:** prefer aggregating by **`service`**, **`region`**, **`environment`**, **`route`**. Avoid requiring pod/container IDs on business queries.
+- **Pod/node operational metrics:** retain pod/node where needed for capacity and scheduling, with shorter TTLs and curated metrics.
+- **Long-term metrics:** use recording rules to generate low-label aggregates; keep long retention only for trend, capacity, and SLO data.
+- **Churn metrics:** track new series created over time, fluctuating targets, and scrape/remote-write sample rates.
+- **Ephemeral batch jobs:** never attach task UUIDs or job run UUIDs to metrics. Use bounded `job_type`, `queue_name`, or `worker_pool`, leaving individual runs to traces and logs.
 
-Khi thay đổi nhãn do sidecar, discovery hoặc relabeling, phải tính ảnh hưởng đến dashboards và alerts; drop instance/pod trong toàn bộ pipeline có thể làm mất khả năng debug ở tầng Pod.
+When modifying labels via sidecars, discovery, or relabeling, check downstream dashboards and alerts; stripping instance/pod across the entire pipeline can blind Pod-level debugging.
 
-## 11. Lấy mẫu là gì và không nên lấy mẫu ở đâu?
+## 11. What Is Sampling and Where Should You Not Sample?
 
-**Sampling** là chỉ lưu/xử lý một phần dữ liệu theo một chiến lược để giảm volume hoặc overhead. Nhưng mỗi loại telemetry có yêu cầu riêng:
+**Sampling** stores or processes only a subset of data under a policy to reduce volume or overhead. Each telemetry type has distinct constraints:
 
-| Tín hiệu | Chiến lược phổ biến | Cảnh báo |
+| Signal | Common Strategy | Warning |
 |---|---|---|
-| **Metrics counters** | Giữ counters đầy đủ; giảm labels và dùng aggregation | Randomly drop samples làm sai rate/histogram và alert nếu không được thiết kế/ước lượng đúng |
-| **Metric time series resolution** | Downsampling trên dữ liệu đã lưu hoặc giảm scrape frequency có kiểm soát | Giảm độ phân giải, mất spike ngắn; không phải sửa high cardinality |
-| **Traces** | Head-based, parent-based, tail-based, adaptive sampling | Sample thấp có thể làm mất rare errors hoặc bias latency |
-| **Logs** | Severity-based filtering, rate limiting, probabilistic sampling có key | Không lấy mẫu tùy tiện audit/security/business-critical events |
-| **Profiles** | Periodic statistical sampling theo công cụ | Phải hiểu overhead và độ chính xác theo workload |
+| **Metrics counters** | Keep full counters; trim labels and aggregate | Randomly dropping samples breaks rates, histograms, and alerts unless designed and scaled carefully |
+| **Metric time-series resolution** | Downsample stored data or lower scrape frequency selectively | Reduces resolution and loses brief spikes; does not fix high cardinality |
+| **Traces** | Head-based, parent-based, tail-based, adaptive sampling | Low rates miss rare errors or bias latency distributions |
+| **Logs** | Severity filtering, rate limiting, keyed probabilistic sampling | Never randomly sample audit/security/business-critical events |
+| **Profiles** | Periodic statistical sampling per profiler | Account for overhead and workload accuracy |
 
-Một metric counter đã aggregate theo service/route có chi phí ổn định và giá trị lớn cho SLO. **Đừng áp dụng sampling log/traces sang metric một cách máy móc**.
+A counter metric aggregated by service and route has stable cost and huge SLO value. **Never mechanically apply log/trace sampling to metrics.**
 
-Nên chọn retention/aggregation trước, rồi sampling nơi phù hợp. Cần giữ đủ tín hiệu để thấy toàn bộ mẫu số request và tính tỷ lệ lỗi đúng, ngay cả khi traces chỉ giữ một phần.
+Prefer retention and aggregation adjustments first, then sample where appropriate. Keep complete denominators so error rates remain accurate even when traces keep only a subset.
 
-## 12. Head-based sampling cho distributed traces
+## 12. Head-Based Sampling for Distributed Traces
 
-**Head sampling** quyết định giữ trace từ lúc request bắt đầu, trước khi biết kết quả cuối. Ví dụ:
-
-~~~text
-Request mới → sampler quyết định sampled=true/false
-            → propagation qua trace context
-            → các service con tôn trọng quyết định theo chính sách
-            → collector/backend nhận những span được giữ
-~~~
-
-Ưu điểm: giảm overhead sớm, dễ kiểm soát ngân sách, thuận lợi cho sampling nhất quán xuyên service. Nhược điểm: không thể biết trước trace nào sẽ lỗi hoặc chậm.
-
-Một chiến lược probabilistic 10% nghĩa là xác suất giữ mỗi trace khoảng 0,1 theo cơ chế sampler, **không bảo đảm đúng 10% request ở mọi nhóm nhỏ**. Nếu chỉ có 5 lỗi trong ngày, với xác suất 10% có thể không giữ được trace lỗi nào.
-
-Trong hệ phân tán, cần **propagate W3C Trace Context** hoặc cơ chế tương thích xuyên HTTP/messaging. Một service không nên tùy tiện tạo quyết định sampling khác làm trace bị đứt, trừ khi kiến trúc chủ động cho phép và backend hiểu partial traces.
-
-**Parent-based sampling** thường giữ quyết định của parent để hạn chế tình trạng nhiều service tự lấy mẫu độc lập. Nếu upstream không đáng tin cậy, quyết định từ external caller có thể cần chính sách trust boundary riêng; không để một client Internet ép hệ thống ghi vô hạn traces bằng header sampled=true.
-
-## 13. Tail-based sampling giữ trace lỗi và chậm
-
-**Tail sampling** chờ nhận đủ hoặc gần đủ spans của một trace rồi mới quyết định giữ, dựa trên thông tin cuối như lỗi, độ trễ hoặc thuộc tính có kiểm soát.
-
-Ví dụ chính sách:
+**Head sampling** decides whether to keep a trace at request start before the outcome is known:
 
 ~~~text
-Giữ 100% trace có lỗi 5xx hoặc error status
-Giữ 100% trace vượt ngưỡng latency SLO
-Giữ 100% một số flow nghiệp vụ trọng yếu trong phạm vi ngân sách
-Giữ ngẫu nhiên 5% trace thành công, nhanh
-Giới hạn throughput và có chính sách khi vượt budget
+New request → sampler decides sampled=true/false
+            → propagated via trace context
+            → downstream services honor decision per policy
+            → collector/backend receives retained spans
 ~~~
 
-Lợi ích: tăng xác suất có trace hữu ích khi điều tra lỗi hiếm, giảm volume của luồng thành công thông thường.
+Pros: reduces overhead early, makes budgets predictable, keeps sampling consistent across services. Cons: cannot foresee which traces will fail or run slowly.
 
-Đánh đổi:
+A 10% probabilistic strategy gives each trace roughly a 0.1 chance of being kept per the sampler's algorithm—**not an exact 10% guarantee in every small slice**. With only 5 errors in a day, 10% sampling may capture zero error traces.
 
-- Collector phải giữ spans trong bộ nhớ hoặc buffer đủ lâu để quyết định; tăng RAM/CPU và độ trễ xuất trace.
-- Nếu một trace có spans đi đến nhiều collectors mà không được route theo traceId nhất quán, sampler có thể không thấy toàn bộ trace.
-- Trace quá dài hoặc span đến trễ có thể bị quyết định trước khi hoàn chỉnh.
-- Khi collector quá tải/restart, có thể mất trace nếu không có buffer và cơ chế phục hồi phù hợp.
-- Một policy "giữ mọi lỗi" vẫn có thể gây quá tải trong đợt outage có hàng triệu request lỗi.
+In distributed systems, **propagate W3C Trace Context** or compatible headers across HTTP and messaging. Services should not arbitrarily override sampling decisions mid-trace unless the architecture explicitly supports partial traces.
 
-**Tail sampling là giải pháp đánh đổi có điều kiện**, không bảo đảm tự động giữ 100% lỗi trong mọi tình huống vận hành.
+**Parent-based sampling** typically preserves the parent's decision to prevent services from sampling inconsistently. At untrusted external boundaries, apply trust-boundary rules so an Internet client cannot force unbounded trace storage by sending `sampled=true`.
 
-## 14. Ví dụ OpenTelemetry sampling policy
+## 13. Tail-Based Sampling to Retain Error and Slow Traces
 
-Một kiến trúc tham khảo:
+**Tail sampling** waits until all or most spans of a trace arrive before deciding whether to keep it, using final outcomes such as errors, latency, or controlled attributes.
+
+Example policy:
+
+~~~text
+Keep 100% of traces with 5xx or error status
+Keep 100% of traces exceeding SLO latency threshold
+Keep 100% of key business flows within budget
+Keep 5% random sample of fast, successful traces
+Cap throughput and enforce over-budget policies
+~~~
+
+Benefits: dramatically improves odds of having traces for rare failures while cutting volume from routine successes.
+
+Trade-offs:
+
+- Collectors must buffer spans in memory long enough to decide, raising RAM/CPU usage and export latency.
+- If spans from one trace hit different collectors without consistent `traceId` routing, samplers miss full traces.
+- Very long traces or late spans may trigger premature decisions before completion.
+- Collector overload or restarts can drop buffered traces without proper sizing and recovery.
+- A "keep all errors" rule can still overload collectors during major outages producing millions of errors.
+
+**Tail sampling is a conditional trade-off**, not a guarantee of keeping 100% of errors in every failure mode.
+
+## 14. Example OpenTelemetry Sampling Policy
+
+A reference architecture:
 
 ~~~text
 Service SDKs
@@ -349,80 +349,80 @@ Trace backend
   | retention + access control + storage tiers
 ~~~
 
-Các bước thiết kế:
+Design steps:
 
-1. Xác định **thứ tự sampling**: nếu SDK head-sample quá mạnh, tail sampler không thể khôi phục những trace đã bỏ ở SDK.
-2. Xác định traces cần giữ theo **SLO và incident workflows**, không chỉ theo một tỉ lệ.
-3. Cấu hình **decision wait**, số traces đệm và giới hạn tài nguyên phù hợp throughput/độ dài trace.
-4. Bảo đảm spans của cùng trace đi cùng shard nếu tail sampler yêu cầu.
-5. Có **fallback khi collector overloaded**: drop policy rõ ràng, cảnh báo, backpressure hoặc bảo toàn luồng quan trọng.
-6. Đo số trace/spans **received, sampled, exported, dropped**, đặc biệt ở thời điểm xảy ra lỗi lớn.
+1. Define **sampling order**: aggressive head sampling at the SDK cannot be undone later by a tail sampler.
+2. Select traces to retain around **SLOs and incident workflows**, not just a single percentage.
+3. Tune **decision wait**, buffered trace limits, and resource caps to match throughput and trace duration.
+4. Ensure all spans of a trace route to the same tail-sampling shard when required.
+5. Configure **overload fallbacks**: explicit drop policies, alerts, backpressure, or priority preservation for critical flows.
+6. Measure traces/spans **received, sampled, exported, and dropped**, especially during major outages.
 
-Cú pháp cấu hình processor/policy phụ thuộc phiên bản OpenTelemetry Collector và distro sử dụng. Quy tắc trên là **mô hình thiết kế**, không phải YAML production copy nguyên xi.
+Processor and policy syntax depends on your OpenTelemetry Collector version and distribution. The steps above describe a **design pattern**, not copy-paste production YAML.
 
-## 15. Sampling phải phù hợp mục đích thống kê
+## 15. Sampling Must Align with Statistical Purpose
 
-### 15.1. Điều gì được tính chính xác?
+### 15.1. What Remains Accurate?
 
-Nếu **metrics** vẫn đếm mọi request, rate và error rate lấy từ metrics không bị ảnh hưởng bởi tỉ lệ trace sampling. Nhưng nếu dùng **traces đã sample** để đếm tỷ lệ lỗi của toàn hệ thống, cần hiểu mẫu có đại diện không.
+When **metrics** still count every request, rates and error ratios from metrics are unaffected by trace sampling. However, using **sampled traces** to compute system-wide error rates introduces sampling bias unless corrected.
 
-Ví dụ trong 10.000 request:
-
-~~~text
-9.900 request thành công
-100 request lỗi (error rate thực = 1%)
-
-Sampling policy giữ:
-  5% success = 495 trace
-  100% errors = 100 trace
-
-Traces lưu lại: 595
-Tỷ lệ trace lỗi trong backend = 100 / 595 ≈ 16,8%
-~~~
-
-**16,8% không phải error rate thật.** Tail sampling ưu tiên lỗi đã làm mẫu bị thiên lệch. Dashboard SLO nên dùng counter metric đếm đầy đủ hoặc hệ thống phân tích có hiệu chỉnh theo xác suất sampling phù hợp.
-
-### 15.2. Rare events có thể biến mất
-
-Nếu một loại lỗi xảy ra 10 lần và sampling ngẫu nhiên giữ 5%, số trace lỗi được giữ kỳ vọng chỉ 0,5; xác suất không giữ trace lỗi nào là:
+Example out of 10,000 requests:
 
 ~~~text
-P(miss all 10) = (1 - 0.05)^10 ≈ 59,9%
+9,900 successful requests
+100 error requests (true error rate = 1%)
+
+Sampling policy keeps:
+  5% successes = 495 traces
+  100% errors = 100 traces
+
+Retained traces: 595
+Error trace ratio in backend = 100 / 595 ≈ 16.8%
 ~~~
 
-Vì thế cần ưu tiên các trace lỗi, các luồng hiếm hoặc tăng sampling tạm thời khi sự cố xảy ra, trong giới hạn ngân sách. **Head sampling tỉ lệ thấp** phù hợp xem bức tranh chung nhưng có thể thiếu chứng cứ cho rare failures.
+**16.8% is not the true error rate.** Error-biased tail sampling skews the trace sample. SLO dashboards should rely on full-count metric counters or properly probability-weighted analytics.
 
-### 15.3. Không nhầm số request và số span
+### 15.2. Rare Events Can Vanish
 
-Một trace có thể chứa 50 span. Giữ 10% traces không có nghĩa lưu đúng 10% spans hoặc 10% dung lượng nếu các trace dài thường liên quan đến lỗi và được giữ nhiều hơn. Cần đo **trung bình/quantile spans per retained trace** và byte/span theo workload.
-
-## 16. Lấy mẫu logs có lựa chọn
-
-Logs khác traces ở chỗ mỗi log là sự kiện riêng lẻ, thường có severity và business meaning.
-
-Gợi ý chính sách:
-
-- **ERROR và sự kiện bảo mật quan trọng:** ưu tiên giữ theo quy định, có rate limit kiểm soát để một lỗi lặp không bão hòa pipeline; không mặc nhiên drop không dấu vết.
-- **WARN:** giữ nếu có giá trị vận hành, nhóm/tổng hợp lỗi lặp.
-- **INFO:** giữ các sự kiện vòng đời trọng yếu; có thể giảm log success per request vì metrics/traces đã ghi tổng quan.
-- **DEBUG/TRACE log level:** chỉ bật có thời hạn cho service/instance/tenant được phép; tự tắt khi hết thời hạn, giới hạn volume.
-- **Audit/compliance events:** xác định pipeline riêng với tính toàn vẹn, retention và quyền truy cập; **không sampling ngẫu nhiên** nếu phải ghi đầy đủ.
-
-Một ví dụ **rate limiting log trùng**:
+If a bug occurs 10 times and random sampling keeps 5%, the expected number of captured error traces is 0.5; the probability of missing all 10 is:
 
 ~~~text
-Trong 60 giây có 100.000 lỗi "provider timeout" giống nhau:
-  lưu log chi tiết ban đầu có correlation
-  tổng hợp count theo error category
-  lấy một số log đại diện và lưu dấu lượng log bị giảm
-  vẫn duy trì metrics đếm đủ số lỗi
+P(miss all 10) = (1 - 0.05)^10 ≈ 59.9%
 ~~~
 
-Không chỉ “drop 99.9% ERROR logs” vì như vậy có thể bỏ mất thông tin mới. Nên chuẩn hóa **error class** và áp dụng rate limit theo key đã kiểm soát; giữ được sự kiện đầu/đặc biệt và bộ đếm số sự kiện bị cắt giảm.
+Prioritize error traces, rare flows, or temporarily boost sampling during incidents within budget limits. **Low-rate head sampling** shows broad traffic patterns yet often lacks evidence for rare failures.
 
-### Structured logs
+### 15.3. Do Not Confuse Request Count with Span Count
 
-Ví dụ:
+A single trace may contain 50 spans. Keeping 10% of traces does not equal storing 10% of spans or 10% of bytes if longer traces tend to fail and get retained disproportionately. Track **mean/quantile spans per retained trace** and bytes/span for your workload.
+
+## 16. Selective Log Sampling
+
+Logs differ from traces because each log is an individual event carrying severity and business meaning.
+
+Suggested policies:
+
+- **ERROR and critical security events:** prioritize retention per policy, with controlled rate limiting so repeating errors do not saturate the pipeline—never silently drop without counters.
+- **WARN:** retain if operationally actionable; aggregate/deduplicate repeated warnings.
+- **INFO:** retain major lifecycle events; trim redundant per-request success logs since metrics and traces cover aggregates.
+- **DEBUG/TRACE levels:** enable only with time limits for authorized services, instances, or tenants; auto-expire and cap volume.
+- **Audit/compliance events:** route through a dedicated pipeline with integrity, retention, and access controls; **never randomly sample** mandatory records.
+
+Example of **rate limiting duplicate logs**:
+
+~~~text
+Within 60 seconds, 100,000 identical "provider timeout" errors occur:
+  keep initial detailed logs with correlation
+  aggregate counts by error category
+  retain a few representative samples and record dropped-log counts
+  keep metrics counting every single failure
+~~~
+
+Avoid blindly "dropping 99.9% of ERROR logs," which can discard new distinct failures. Normalize **`error_class`** and rate-limit per controlled key, preserving initial/distinct events plus counters of suppressed records.
+
+### Structured Logs
+
+Example:
 
 ~~~json
 {
@@ -437,55 +437,55 @@ Ví dụ:
 }
 ~~~
 
-Trace ID trong log giúp tìm đúng request; **trace_id không nên là label của Prometheus metrics**. Tránh đưa bearer token, mật khẩu, PII không cần thiết hoặc request/response body vào logs.
+Trace IDs in logs locate exact requests; **`trace_id` must not become a Prometheus metric label**. Never put bearer tokens, passwords, unnecessary PII, or request/response bodies into logs.
 
-## 17. Log indexing: Lưu trữ và tìm kiếm là hai chi phí khác nhau
+## 17. Log Indexing: Storage and Search Are Separate Costs
 
-Chi phí log không chỉ bằng số byte data ở object storage. Nhiều backend còn tính phí cho:
+Log bills are not just bytes in object storage. Many backends charge separately for:
 
-- **Ingest và parser** để cấu trúc trường.
-- **Index** (toàn văn hoặc theo fields) tăng theo số giá trị khác nhau.
-- **Hot storage** dành cho tìm kiếm nhanh.
-- **Queries** quét nhiều dữ liệu, nhất là query không có giới hạn service/time.
-- **Replicas, backup, network egress** và bảo vệ dữ liệu.
+- **Ingestion and parsing** to extract structured fields.
+- **Indexing** (full-text or per-field), scaling with distinct values.
+- **Hot storage** for fast interactive search.
+- **Queries** scanning huge volumes, especially unscoped queries missing service/time filters.
+- **Replicas, backups, network egress**, and data protection.
 
-Dữ liệu **trace_id, order_id, user_id** có thể cần được tìm trong logs, nhưng **khả năng truy vấn theo field** không đòi hỏi chúng trở thành metric labels hoặc labels được index vô hạn ở mọi log backend. Một số hệ thống phân biệt index labels và payload fields; chính sách phải theo tính năng cụ thể của backend.
+Fields like **`trace_id`**, **`order_id`**, and **`user_id`** may need to be searchable in logs, yet **field searchability** does not require turning them into metric labels or infinitely indexed labels in every backend. Some systems distinguish indexed labels from payload fields; align policies with your backend's storage model.
 
-Thiết kế log schema nên ưu tiên fields ổn định: **service**, **severity**, **environment**, **timestamp**, **error_type**, **trace_id**. Index những fields dùng thường xuyên theo khả năng chịu chi phí; những trường hiếm có thể chỉ lưu dưới dạng payload/low-cost tier theo nhu cầu.
+Prioritize stable fields in log schemas: **`service`**, **`severity`**, **`environment`**, **`timestamp`**, **`error_type`**, **`trace_id`**. Index frequently queried fields within budget, leaving rare fields in payload or lower-cost storage tiers.
 
-## 18. Retention: Lưu cái gì trong bao lâu?
+## 18. Retention: What to Keep and for How Long?
 
-Chính sách retention nên phản ánh mục đích sử dụng và nghĩa vụ thực tế, không mặc định mọi telemetry giữ 90 ngày ở hot storage.
+Retention policies should reflect actual operational and compliance needs rather than keeping all telemetry in hot storage for 90 days by default.
 
-Ví dụ một chính sách **minh họa, cần chỉnh theo SLO/quy định**:
+Illustrative policy (**adjust to your SLOs and regulations**):
 
-| Loại | Hot tier | Warm/aggregate | Long-term |
+| Data Type | Hot Tier | Warm / Aggregate | Long-Term |
 |---|---|---|---|
-| High-resolution service metrics | 7–15 ngày | Recording rules/downsample nhiều tuần | Aggregate theo ngày/tháng nếu cần capacity/SLO |
-| Infrastructure per-Pod metrics | 3–7 ngày | Aggregate theo service/node pool | Chỉ dữ liệu trend cần thiết |
-| Traces success được sample | 3–7 ngày | Có thể lưu ngắn hơn | Thường không cần lưu từng trace lâu |
-| Traces error/high latency | 7–30 ngày | Theo incident need | Chọn lọc sự cố quan trọng |
-| INFO/DEBUG logs | 1–7 ngày | Tùy giá trị điều tra | Thường loại bỏ sớm |
-| ERROR logs | 7–30 ngày | Archive có kiểm soát khi cần | Theo nhu cầu forensic |
-| Audit/security records | Theo chính sách tổ chức/pháp lý | Storage truy cập hạn chế, integrity | Có thể khác hoàn toàn telemetry thông thường |
+| High-resolution service metrics | 7–15 days | Recording rules / multi-week downsampling | Daily/monthly aggregates for capacity/SLOs |
+| Per-Pod infrastructure metrics | 3–7 days | Aggregated by service/node pool | Only essential trend data |
+| Sampled success traces | 3–7 days | Shorter retention possible | Usually no long-term per-trace retention |
+| Error / high-latency traces | 7–30 days | Per incident needs | Selective retention for major incidents |
+| INFO/DEBUG logs | 1–7 days | Depends on investigative value | Usually expired early |
+| ERROR logs | 7–30 days | Controlled archival if needed | Per forensic requirements |
+| Audit / security records | Per org/legal policy | Access-restricted integrity storage | Often completely separate from general telemetry |
 
-**Retention không phải chỉ giảm số ngày.** Có thể:
+**Retention is not just reducing day counts.** You can:
 
-1. Giữ high-resolution metrics ngắn hạn.
-2. Tạo aggregate/downsample theo service/region để theo dõi dài hạn.
-3. Đưa logs cũ sang tier tìm kiếm chậm hơn nếu vẫn cần điều tra.
-4. Giữ incident traces quan trọng có chủ đích, không giữ toàn bộ success traces.
-5. Xóa dữ liệu theo vòng đời, chính sách riêng tư và yêu cầu pháp lý.
+1. Keep high-resolution metrics short-term.
+2. Build aggregates/downsamples by service and region for long-term trends.
+3. Move older logs to slower, cheaper tiers when occasional lookup is still needed.
+4. Retain key incident traces deliberately rather than keeping all success traces.
+5. Delete data on schedule according to lifecycle, privacy, and legal policies.
 
-Cần cân nhắc SLO reporting: nếu cần chứng minh latency/error rate của 90 ngày, phải có aggregate phù hợp với cách tính SLO, tránh chỉ lưu p95 trung bình theo ngày vì không thể dùng trung bình của quantile để tái tạo quantile gốc chính xác.
+Consider SLO reporting: if you must prove latency/error rates over 90 days, retain SLO-compatible aggregates—never store only daily average p95s, since averaging quantiles cannot reconstruct accurate long-window quantiles.
 
-## 19. Mô hình chi phí cơ bản
+## 19. Basic Cost Modeling
 
-Chi phí thường phụ thuộc các thành phần:
+Costs typically break down as:
 
 ~~~text
 Total observability cost
-≈ ingest charge
+≈ ingest charges
 + hot/warm/cold storage
 + index/cardinality overhead
 + query/compute
@@ -493,87 +493,87 @@ Total observability cost
 + operational overhead
 ~~~
 
-Không có một “giá/GB” phổ quát cho mọi backend. Một hệ thống có thể tính theo **active series**, **samples**, **ingested bytes**, **indexed bytes**, **retention**, số spans hoặc query usage. Cần dùng mô hình chi phí của hệ đang chạy.
+There is no universal "$/GB" across backends. Platforms may bill by **active series**, **samples**, **ingested bytes**, **indexed bytes**, **retention**, span counts, or query usage. Model costs using your actual stack's pricing.
 
-### 19.1. Ước lượng metrics samples
-
-~~~text
-daily_samples ≈ active_series × (86.400 / scrape_interval_seconds)
-~~~
-
-Ví dụ 50.000 active series với interval 30 giây:
+### 19.1. Estimating Metric Samples
 
 ~~~text
-50.000 × (86.400 / 30) = 144.000.000 samples/ngày
+daily_samples ≈ active_series × (86,400 / scrape_interval_seconds)
 ~~~
 
-Nếu tăng 5 lần số series do thêm label không cần thiết, daily samples gần tương ứng tăng 5 lần (nếu các series được scrape đều). **Thay interval từ 30 lên 60 giây giảm mẫu theo thời gian**, nhưng không giải quyết RAM/index do cardinality và làm mất độ phân giải các spike ngắn.
+Example: 50,000 active series scraped every 30 seconds:
 
-Lưu ý: công thức giả định scrape ổn định, không tính series churn, missing samples, native histogram encoding, metadata, index, WAL, replicas hay hành vi của backend. Không nhân trực tiếp với một bytes/sample cố định để tuyên bố hóa đơn thực tế nếu chưa đo.
+~~~text
+50,000 × (86,400 / 30) = 144,000,000 samples/day
+~~~
 
-### 19.2. Ước lượng logs
+Multiplying series count by 5 via an unnecessary label multiplies daily samples roughly by 5 (assuming steady scraping). **Increasing scrape interval from 30s to 60s cuts time samples**, yet does not fix RAM/index pressure from high cardinality and loses visibility into brief spikes.
+
+Note: this formula assumes steady scraping and omits series churn, missed scrapes, native histogram encoding, metadata, indexes, WAL, replicas, and backend internals. Never multiply by a guessed bytes/sample constant to forecast bills without empirical measurement.
+
+### 19.2. Estimating Logs
 
 ~~~text
 daily_log_bytes ≈ events_per_day × average_event_bytes
 retained_bytes ≈ daily_log_bytes × retention_days × effective_overhead_factor
 ~~~
 
-Giả sử 20 triệu log sự kiện/ngày, trung bình 1 KB/event:
+Suppose 20 million log events/day at 1 KB/event average:
 
 ~~~text
-20.000.000 × 1 KB ≈ 20 GB/ngày (dùng đơn vị thập phân)
-7 ngày ≈ 140 GB log payload trước index, replicas và compression
+20,000,000 × 1 KB ≈ 20 GB/day (decimal units)
+7 days ≈ 140 GB raw log payload before indexing, replicas, and compression
 ~~~
 
-Nếu một cấu hình debug làm mỗi request thêm 5 KB log payload, ingest tăng đáng kể ngay cả khi request rate không đổi. Cần đo size distribution, không chỉ kích thước message trung bình.
+If a debug flag adds 5 KB of log payload per request, ingest jumps sharply even when request rates stay flat. Measure the full size distribution rather than relying solely on average message size.
 
-### 19.3. Ước lượng traces
+### 19.3. Estimating Traces
 
 ~~~text
 daily_trace_bytes
 ≈ requests_per_day × spans_per_request × bytes_per_span × retention_fraction
 ~~~
 
-Ví dụ 1 triệu request/ngày, trung bình 15 spans/request, 800 bytes/span:
+Example: 1 million requests/day, 15 spans/request average, 800 bytes/span:
 
 ~~~text
-100% traces: 1.000.000 × 15 × 800 = 12 GB/ngày
-10% traces: khoảng 1,2 GB/ngày nếu mẫu đại diện và kích thước không đổi
+100% traces: 1,000,000 × 15 × 800 = 12 GB/day
+10% traces: roughly 1.2 GB/day if sampled uniformly with constant size
 ~~~
 
-Tail sampling ưu tiên trace lỗi/chậm có thể giữ các traces dài hơn trung bình, nên **10% traces không bảo đảm chỉ còn 10% bytes**. Đây là payload ước lượng, chưa tính backend indexing, compression, replica và network.
+Error-biased tail sampling retains longer-than-average traces, so **keeping 10% of traces does not guarantee 10% of bytes**. These figures reflect raw payloads before backend indexing, compression, replication, and network overhead.
 
-### 19.4. Tổng chi phí cần đo ở từng điểm
+### 19.4. Measure Total Cost at Every Stage
 
-Một pipeline có thể giảm bytes **trước backend ingest** nhưng vẫn tốn CPU/network tại nơi emit hoặc collector. Cần đo:
+A pipeline can drop bytes **before backend ingest** while still burning CPU and network at emitters or collectors. Measure:
 
-- Bytes/events/spans sinh tại SDK/service.
-- Bytes/events/spans nhận tại collector.
-- Số bị filter/sample/drop và lý do.
-- Bytes gửi tới backend theo team/service.
-- Stored bytes, index bytes, retention và query usage.
-- Collector CPU/RAM/network và remote-write backlog.
+- Bytes/events/spans emitted by SDKs/services.
+- Bytes/events/spans received by collectors.
+- Volume filtered/sampled/dropped and reasons.
+- Bytes shipped to backends per team/service.
+- Stored bytes, index bytes, retention, and query usage.
+- Collector CPU/RAM/network and remote-write backlogs.
 
-**Giảm tại nguồn** và **giảm sau khi ingest** có tác động chi phí khác nhau. Một backend có thể tính phí trước hoặc sau một processor theo hợp đồng của nó.
+**Cutting at the source** and **cutting post-ingest** affect billing differently. Backends may charge before or after pipeline processors depending on contract terms.
 
-## 20. Ưu tiên tối ưu theo giá trị thông tin
+## 20. Prioritizing Optimizations by Diagnostic Value
 
-Khi ngân sách bị vượt, không cắt ngẫu nhiên mọi dữ liệu theo cùng một tỷ lệ. Một thứ tự hành động có cơ sở:
+When budgets are exceeded, do not slice every signal blindly by the same percentage. Follow a principled order:
 
-1. **Sửa label cardinality không kiểm soát**: raw path, user_id, request_id, UUID động.
-2. **Loại bỏ instrumentation trùng** giữa SDK, agent và service mesh nếu cùng thông tin không cần cả ba.
-3. **Chuẩn hóa metric scope**: RED theo route/service, resource metrics theo node/pool, tránh mọi dimension cho mọi metric.
-4. **Tinh chỉnh histograms**: tập trung buckets có ý nghĩa SLO, kiểm tra native histogram support nếu phù hợp.
-5. **Giảm logs vô ích**: thông báo lặp, request success level INFO không cần thiết, payload lớn.
-6. **Trace sampling dựa trên giá trị**: giữ lỗi/slow paths và mẫu success hợp lý, có giới hạn chi phí.
-7. **Chuyển data cũ sang storage tier rẻ hơn** và giảm retention high-resolution theo nhu cầu điều tra.
-8. **Giới hạn quotas theo team/service/tenant**, tránh một workload gây chi phí hoặc sự cố chung.
-9. **Tối ưu query và index**, tránh dashboard quét toàn hệ thống không giới hạn.
-10. **Đo lại** ingestion, active series, churn, coverage và cost sau mỗi thay đổi.
+1. **Fix uncontrolled label cardinality:** raw paths, `user_id`, `request_id`, dynamic UUIDs.
+2. **Eliminate duplicate instrumentation** across SDKs, agents, and service meshes when all three emit identical signals.
+3. **Scope metrics cleanly:** RED by route/service, resource metrics by node/pool—avoid every dimension on every metric.
+4. **Tune histograms:** keep buckets near SLO thresholds; evaluate native histograms if supported.
+5. **Trim noisy logs:** repetitive chatter, redundant INFO success logs, oversized payloads.
+6. **Value-based trace sampling:** retain errors/slow paths plus a bounded baseline of successes.
+7. **Tier older data to cheaper storage** and shorten high-resolution retention based on investigative needs.
+8. **Enforce quotas by team/service/tenant** so one workload cannot cause shared cost spikes or outages.
+9. **Optimize queries and indexes**, avoiding unscoped full-system dashboard scans.
+10. **Re-measure** ingestion, active series, churn, coverage, and cost after every change.
 
-Đặt cân bằng giữa **khả năng chẩn đoán** và **chi phí**. Đừng tắt những tín hiệu đo SLO quan trọng chỉ vì chiếm volume nhiều hơn những metric trang trí.
+Balance **diagnostic power** against **cost**. Never turn off core SLO signals simply because they carry more volume than decorative vanity metrics.
 
-## 21. Một kiến trúc quan sát có kiểm soát cho microservices
+## 21. A Controlled Observability Architecture for Microservices
 
 ~~~text
                      +----------------+
@@ -585,7 +585,7 @@ Khi ngân sách bị vượt, không cắt ngẫu nhiên mọi dữ liệu theo 
                   +----------v-----------+
                   | Order / Payment API  |
                   | metrics + logs +     |
-                  | instrumented spans  |
+                  | instrumented spans   |
                   +----------+-----------+
                              |
                 +------------+--------------+
@@ -608,39 +608,39 @@ Khi ngân sách bị vượt, không cắt ngẫu nhiên mọi dữ liệu theo 
                        incident workflow
 ~~~
 
-**Tại service:** instrument đúng tín hiệu, đặt schema và tags an toàn, propagate trace context, hạn chế PII.
+**At services:** instrument meaningful signals, enforce safe schemas and tags, propagate trace context, restrict PII.
 
-**Tại collector/ingestion:** đặt memory limits, batching, filtering, sampling, routing, alert khi drop và quota theo team/tenant. Collector không phải kho lưu duy nhất cho dữ liệu audit bắt buộc.
+**At collectors/ingestion:** enforce memory limits, batching, filtering, sampling, routing, drop alerts, and team/tenant quotas. Collectors must not be the sole store for mandatory audit data.
 
-**Tại backend:** bảo vệ ingestion/query, duy trì retention tiers, index policy, recording rules và chi phí theo owner.
+**At backends:** protect ingestion and queries, maintain tiered retention, index policies, recording rules, and per-owner cost tracking.
 
-**Tại vận hành:** dùng metrics để biết có sự cố và phạm vi, dùng exemplar/traceId hoặc logs để drill down, giữ đủ thông tin cho điều tra sau khi incident kết thúc.
+**In operations:** use metrics to detect impact and scope, exemplars/`traceId` or logs to drill down, and retain enough evidence for post-incident reviews.
 
-## 22. Correlation và exemplars: Đào sâu mà không thêm cardinality
+## 22. Correlation and Exemplars: Drilling Down Without Adding Cardinality
 
-Thay vì metric labels chứa request ID, dùng **correlation** giữa ba loại telemetry:
+Instead of putting request IDs in metric labels, use **correlation** across the three telemetry types:
 
-1. Dashboard biểu diễn error rate theo service/route, nhãn có cardinality thấp.
-2. Một số hệ thống metric hỗ trợ **exemplars** gắn trace ID đại diện với điểm đo/histogram; exemplar không nên bị hiểu như thêm label time series cho mọi request.
-3. Từ exemplar hoặc log có trace_id, mở distributed trace tương ứng.
-4. Trace span có các thuộc tính thích hợp để tra request, dependency, version và lỗi.
+1. Dashboards plot error rate by service and route using low-cardinality labels.
+2. Where supported, **exemplars** attach a representative `trace_id` to metric/histogram observations without adding a time-series label per request.
+3. Pivot from an exemplar or `trace_id`-tagged log directly to the distributed trace.
+4. Trace spans provide curated attributes for request, dependency, version, and error details.
 
-Ví dụ:
+Example:
 
 ~~~text
-metric:  request_latency_seconds_bucket{service="payment",route="/charge",le="1.0"}
-exemplar: trace_id=abc123...  (đại diện có kiểm soát)
-trace:   Gateway -> Order -> Payment -> Provider
-log:     error_type=PROVIDER_TIMEOUT, trace_id=abc123...
+metric:   request_latency_seconds_bucket{service="payment",route="/charge",le="1.0"}
+exemplar: trace_id=abc123...  (controlled representative)
+trace:    Gateway -> Order -> Payment -> Provider
+log:      error_type=PROVIDER_TIMEOUT, trace_id=abc123...
 ~~~
 
-Không phải mọi request đều có exemplar hoặc retained trace; nếu sampling đã bỏ trace, link exemplar có thể trỏ tới trace không tồn tại. Cần thiết kế exemplar sampling và trace sampling phù hợp.
+Not every request produces an exemplar or retained trace; if sampling dropped the trace, an exemplar link may point to an absent trace. Align exemplar sampling and trace sampling policies.
 
-**Trace ID là khóa tìm kiếm/correlation, không phải dimension để group SLO.** Với hệ thống có dữ liệu nhạy cảm, link còn phải tuân thủ quyền truy cập logs/traces.
+**`trace_id` is a search/correlation key, not an SLO grouping dimension.** In systems handling sensitive data, links must still respect log/trace access controls.
 
-## 23. Recording rules, downsampling và báo cáo SLO
+## 23. Recording Rules, Downsampling, and SLO Reporting
 
-**Recording rules** giúp tạo time series aggregate từ metric gốc có nhiều labels. Ví dụ PromQL minh họa:
+**Recording rules** precompute aggregate time series from higher-dimensional raw metrics. Illustrative PromQL:
 
 ~~~promql
 sum by (service, route, status_class) (
@@ -648,54 +648,54 @@ sum by (service, route, status_class) (
 )
 ~~~
 
-Để giảm cardinality cho dashboard dài hạn, có thể tổng hợp bỏ **instance** hoặc **pod** và chỉ giữ **service, region, route**. Nhưng phải phân biệt:
+To reduce cardinality on long-term dashboards, aggregate away **`instance`** or **`pod`**, keeping only **`service`**, **`region`**, and **`route`**. Keep these distinctions clear:
 
-- **Recording rule** tạo thêm series aggregate; nó không tự động xóa series gốc. Nếu cả gốc và aggregate được lưu dài hạn, tổng chi phí có thể tăng.
-- **Downsampling** giảm độ phân giải samples; dữ liệu spike ngắn có thể mất.
-- **Histogram aggregation** cần giữ buckets hoặc biểu diễn phân phối đủ thông tin. Không lấy trung bình p95 giữa các Pod để ra p95 toàn service.
-- **SLO error-rate** nên tính từ counters đầy đủ, được định nghĩa rõ lỗi nào tính vào numerator và tổng request nào là denominator.
-- Nếu dùng long-term storage, retention dữ liệu gốc và aggregate cần có chính sách tách biệt, tránh mất khả năng truy vết sai lệch.
+- A **recording rule** creates new aggregate series; it does not automatically delete raw series. Storing both long-term increases cost.
+- **Downsampling** lowers sample resolution; brief spikes disappear.
+- **Histogram aggregation** must preserve buckets or sufficient distribution summaries. Never average per-Pod p95 values to derive service p95.
+- **SLO error rates** must use full counters with explicit failed numerators and eligible denominators.
+- With long-term storage, set separate retention policies for raw vs. aggregated data so discrepancy root-cause checks remain possible.
 
-Một alert cần thông tin đủ để hành động. Đưa **user_id** vào rule sẽ tạo nhiều alert liên quan cùng một sự cố; nên alert theo service/route/region rồi điều tra trace/log.
+Alerts must remain actionable. Including **`user_id`** in alert rules spawns separate alerts per user for the same outage; alert by service/route/region and investigate via traces/logs.
 
-## 24. Multi-tenant quotas và trách nhiệm chi phí
+## 24. Multi-Tenant Quotas and Cost Accountability
 
-Trong tổ chức có nhiều team, mỗi nhóm có thể đẩy telemetry vào cùng backend. Một ứng dụng tạo nhãn request_id vô hạn có thể làm chậm dashboard và alert của tất cả.
+In multi-team organizations sharing an observability backend, a single service emitting unbounded `request_id` labels can degrade dashboards and alerts for everyone.
 
-Cần các giới hạn:
+Enforce limits:
 
-- **Per-tenant/per-team active series limit**, ingestion rate và series churn threshold.
-- **Logs/traces bytes ingest per minute**, giá trị burst cho incidents nhưng không vô hạn.
-- **Max attributes/labels per event**, max payload size, giới hạn stack trace/message lớn.
-- **Query timeout/concurrency/budget**, để dashboard không lấn át cảnh báo.
-- **Retention theo tier và severity**, ownership rõ, chargeback/showback theo service.
-- **Circuit breaker hoặc backpressure policy** khi collector/backend bị quá tải.
+- **Per-tenant/per-team active series caps**, ingestion rates, and series churn thresholds.
+- **Logs/traces bytes ingested per minute**, allowing controlled incident bursts without unlimited growth.
+- **Max attributes/labels per event**, max payload size, and truncation limits on huge stack traces/messages.
+- **Query timeouts, concurrency limits, and budgets** so runaway dashboards never starve alert evaluations.
+- **Tiered retention by severity**, clear ownership, and per-service showback/chargeback.
+- **Circuit breakers or backpressure policies** when collectors or backends saturate.
 
-Khi vi phạm quota, nên có **dropped-data counters và cảnh báo** theo owner. Nếu silent drop, dashboard có thể hiển thị hệ thống “khỏe” chỉ vì telemetry bị loại bỏ.
+When quotas trip, emit **dropped-data counters and owner alerts**. Silent drops create dashboards that look "healthy" solely because telemetry is being discarded.
 
-Cần chính sách riêng cho **audit/security records bắt buộc**. Không được dùng cơ chế sample ngẫu nhiên để lách ngân sách lưu trữ hoặc phá nghĩa vụ lưu vết.
+Maintain separate policies for **mandatory audit/security records**. Never use probabilistic sampling to bypass storage budgets or violate compliance retention rules.
 
-## 25. Quan sát chính observability pipeline
+## 25. Monitoring the Observability Pipeline Itself
 
-Telemetry pipeline cũng là một hệ phân tán và cần có tín hiệu sức khỏe của chính nó:
+The telemetry pipeline is itself a distributed system requiring its own health indicators:
 
-| Thành phần | Tín hiệu nên theo dõi |
+| Component | Signals to Monitor |
 |---|---|
-| **Application SDK** | lỗi export, dropped spans/logs, exporter queue size |
-| **Collector** | received/accepted/refused/dropped items, CPU/RAM, queue utilization, send failures |
-| **Scraper/TSDB** | scrape duration/failures, active series, samples ingested, WAL/compaction, query latency |
-| **Remote write** | backlog, retries, failed samples, egress |
-| **Log backend** | bytes ingest, index growth, query latency, retention processing |
-| **Trace backend** | spans/trace ingest, tail-sampling decisions, storage usage, trace lookup success |
-| **Cost** | cost/service/day, cost per million requests, budget variance |
+| **Application SDK** | Export errors, dropped spans/logs, exporter queue size |
+| **Collector** | Received/accepted/refused/dropped items, CPU/RAM, queue utilization, send failures |
+| **Scraper/TSDB** | Scrape duration/failures, active series, samples ingested, WAL/compaction, query latency |
+| **Remote write** | Backlog, retries, failed samples, egress |
+| **Log backend** | Ingested bytes, index growth, query latency, retention processing |
+| **Trace backend** | Spans/traces ingested, tail-sampling decisions, storage usage, trace lookup success |
+| **Cost** | Cost/service/day, cost per million requests, budget variance |
 
-Ví dụ khi exporter queue bị đầy, một đợt network outage có thể khiến **metrics mới không còn đủ**, trong khi hệ thống nghiệp vụ vẫn có lỗi thực tế. Dashboard phải có tín hiệu về **telemetry coverage/quality**; không nên kết luận “0 errors” nếu nguồn dữ liệu không scrape được.
+For example, when an exporter queue fills up during a network outage, **fresh metrics may go incomplete** while real production errors continue. Dashboards should surface **telemetry coverage/quality** indicators; never conclude "0 errors" if targets are failing scrapes.
 
-Cần đặt alert cho **loss of observability**: scrape target missing, dữ liệu không cập nhật, trace spans bị drop nhiều, collector queue gần đầy. Các alert này nên độc lập với một backend duy nhất nếu sự cố của backend có thể làm mất chính cảnh báo.
+Configure alerts for **loss of observability**: missing scrape targets, stale data, rising trace drops, or nearly full collector queues. Keep these alerts independent of any single backend whose outage could silence the alert itself.
 
-## 26. Kịch bản sự cố minh họa: Bùng nổ label từ Order API
+## 26. Illustrative Incident Scenario: Label Explosion in Order API
 
-Một thay đổi code đưa order ID vào metric:
+A code change adds order ID to a metric:
 
 ~~~text
 order_processing_duration_seconds{
@@ -705,85 +705,85 @@ order_processing_duration_seconds{
 }
 ~~~
 
-Khi traffic tăng, mỗi đơn tạo series mới. TSDB có thể tăng bộ nhớ, ingestion và index nhanh; pod workload cũng tạo nhiều meter. Dashboard và cảnh báo bị chậm trong khi **thông số lỗi nghiệp vụ thực tế không tăng**.
+As traffic grows, every order creates a new series. TSDB memory, ingestion, and index size surge, and application pods accumulate thousands of meters. Dashboards and alerts slow to a crawl while **actual business error metrics have not risen**.
 
-**Cách xử lý trong incident:**
+**Incident response steps:**
 
-1. Xác định metric family/label tăng cardinality qua TSDB stats hoặc query giới hạn theo metric/service.
-2. Tìm thay đổi instrumentation và ngăn tiếp tục tạo series mới ở source.
-3. Thay **order_id** bằng các dimension bounded như **operation=checkout** và **result=success/failure**.
-4. Lưu order_id có kiểm soát trong logs/traces, liên kết bằng traceId.
-5. Điều chỉnh metric relabel/filter trước ingestion nếu cần containment khẩn cấp, hiểu rằng mất một số metric sẽ ảnh hưởng dashboard.
-6. Theo dõi active series/churn và ingestion ổn định lại; dữ liệu lịch sử cần thời gian/retention để rời index/backend.
-7. Bổ sung guardrail/cardinality budget để ngăn lặp.
+1. Identify the exploding metric family and label via TSDB stats or scoped queries by metric/service.
+2. Locate the offending instrumentation change and stop emitting new series at the source.
+3. Replace **`order_id`** with bounded dimensions such as **`operation=checkout`** and **`result=success/failure`**.
+4. Keep `order_id` safely in access-controlled logs/traces linked via `traceId`.
+5. Apply emergency relabeling/filtering before ingestion if immediate containment is needed, noting dashboard impact for dropped metrics.
+6. Monitor active series/churn and ingestion stabilization; historical series clear only as retention expires them from indexes.
+7. Add CI guardrails and cardinality budgets to prevent recurrence.
 
-**Cảnh báo:** Chỉ tăng CPU/RAM TSDB mà không sửa label tạo từ request sẽ tiếp tục tốn chi phí theo số đơn hàng và tăng khả năng gây outage quan sát hệ thống.
+**Warning:** Scaling TSDB CPU/RAM without fixing per-request labels keeps costs scaling linearly with order volume and risks another observability outage.
 
-## 27. Kịch bản sự cố: Trace sampling làm mất lỗi hiếm
+## 27. Incident Scenario: Trace Sampling Drops Rare Errors
 
-Payment Service có lỗi chỉ xảy ra với 0,01% request. Hệ thống dùng 1% head sampling. Khi điều tra, dashboards metrics thấy lỗi nhưng backend trace không có một trường hợp tương ứng.
+Payment Service hits an error on 0.01% of requests. The system uses 1% head sampling. During investigation, metric dashboards show the errors, yet the trace backend holds zero matching error traces.
 
-Phân tích:
+Analysis:
 
-- Metric counter vẫn có thể đo lỗi đầy đủ nếu instrument đúng.
-- Head sampling 1% khiến xác suất giữ từng trace lỗi rất thấp.
-- Nếu phần lớn lỗi nằm ở flow hiếm, một số tag độc lập của trace có thể cần chính sách ưu tiên, nhưng tại đầu request chưa biết lỗi sẽ xảy ra.
-- Tail sampling giữ error/slow traces có thể phù hợp hơn, nhưng đòi hỏi collector capacity và trace-aware routing.
-- Log lỗi có traceId không đảm bảo trace được giữ; cần kế hoạch fallback điều tra bằng logs và audit.
+- Metric counters still capture all errors accurately when instrumented properly.
+- 1% head sampling gives each failing trace only a tiny chance of retention.
+- At request start, the head sampler cannot know an error will occur later.
+- Tail sampling retaining error/slow traces helps, provided collector capacity and trace-aware routing are sized properly.
+- Error logs carrying `traceId` do not guarantee the trace was retained; keep a fallback investigation plan using structured logs and audit trails.
 
-Giải pháp có thể là tăng sampling cho payment flow quan trọng, triển khai tail sampler với resource guardrails, giữ sự kiện lỗi có cấu trúc, và kiểm tra **tỷ lệ trace lỗi được giữ**. Không nên lấy tỷ lệ lỗi từ các traces đã sampling ưu tiên lỗi.
+Remediation options include raising sampling on critical payment flows, deploying tail sampling with resource guardrails, preserving structured error events, and tracking **the percentage of error traces retained**. Never compute error rates from error-biased sampled traces.
 
-## 28. Kiểm thử và kiểm toán ngân sách
+## 28. Testing and Auditing Telemetry Budgets
 
-| Tình huống kiểm thử | Kết quả mong đợi |
+| Test Scenario | Expected Outcome |
 |---|---|
-| Gửi 100.000 order IDs khác nhau | Số time series application metrics không tăng theo order_id |
-| Gọi /orders/{id} với hàng nghìn URL | Tất cả được group theo route template |
-| Một header tùy ý chứa chuỗi ngẫu nhiên | Không đưa header thành metric label |
-| Scale từ 5 lên 50 Pod | Chi phí tăng theo target có giới hạn, không có nhãn vô tận |
-| 1.000 Pod thay tên sau rollout | Theo dõi churn và giới hạn retention chi tiết Pod |
-| Bật 20 histogram buckets cho 100 route | Cardinality dự báo khớp tương đối với thực tế |
-| SDK 10% head sampling | Kiểm tra phân phối và trace continuity khi qua nhiều service |
-| Tail sampler giữ error traces | Tăng coverage cho lỗi; collector không vượt memory budget |
-| Tail sampler thiếu một phần spans | Có tín hiệu incomplete traces, không im lặng coi trace đầy đủ |
-| Debug logging bật khi incident | Có thời hạn, rate limit và theo dõi bytes ingest |
-| Một service phát 5 KB body per request | Redaction/size guard chặn rò rỉ và chi phí |
-| Log/trace backend quá quota | Dropped data được đếm và cảnh báo |
-| Backend metrics không nhận scrape | Dashboard cho biết data missing, không hiển thị sai là 0 |
-| Retention high-resolution hết hạn | Long-term aggregate vẫn phục vụ báo cáo đã thiết kế |
-| Multitenant workload tăng traffic 10 lần | Quota, budget và chargeback làm rõ tác động |
-| Audit event xuất hiện | Không bị probabilistic sampling làm mất record bắt buộc |
+| Send 100,000 distinct order IDs | Application metric time-series count does not grow with `order_id` |
+| Request `/orders/{id}` with thousands of URLs | All aggregate under the route template |
+| Send arbitrary header with random strings | Header values never appear as metric labels |
+| Scale from 5 to 50 Pods | Cost scales cleanly across bounded targets with no runaway labels |
+| 1,000 Pods rotate names during rollout | Churn stays monitored and per-Pod retention remains bounded |
+| Enable 20 histogram buckets across 100 routes | Realized cardinality matches budget estimates closely |
+| SDK 10% head sampling | Distribution and cross-service trace continuity verify cleanly |
+| Tail sampler keeps error traces | Error coverage rises while collectors stay within memory caps |
+| Tail sampler misses partial spans | Incomplete-trace signals fire rather than silently treating traces as whole |
+| Enable incident debug logging | Time-boxed, rate-limited, and ingest bytes tracked |
+| Service emits 5 KB body per request | Redaction/size guards block leaks and cost spikes |
+| Log/trace backend hits quota | Dropped records are counted and alerted |
+| Metrics backend misses scrapes | Dashboards indicate missing data rather than displaying false zeros |
+| High-resolution retention expires | Long-term aggregates continue serving designed reports |
+| Multi-tenant workload spikes 10× | Quotas, budgets, and showback isolate the impact |
+| Audit event occurs | Probabilistic sampling never drops mandatory compliance records |
 
-Kiểm thử cả **load thông thường**, **traffic burst**, **lỗi hàng loạt**, **rollout**, **collector restart** và **backend unavailable**. Chỉ so dung lượng sau một ngày yên bình không cho biết telemetry có chịu được lúc sự cố xảy ra hay không.
+Test under **normal load**, **traffic bursts**, **mass failures**, **rollouts**, **collector restarts**, and **backend outages**. Measuring usage only on a quiet day hides whether observability survives real incidents.
 
-## 29. Checklist thiết kế trước khi đưa vào production
+## 29. Production Design Checklist
 
-1. **Mỗi metric có mục đích rõ không?** Nó phục vụ alert, SLO, capacity hay điều tra?
-2. **Label values có bounded không?** Có loại trừ user_id, order_id, raw URL, trace_id và input tùy ý?
-3. **Đã tính series budget chưa?** Có tính method/status/instance và histograms buckets?
-4. **Có quan sát series churn không?** Đặc biệt với Pod, job và task IDs?
-5. **Metrics SLO có được đếm đầy đủ không?** Tránh suy ra tỷ lệ lỗi từ traces biased sampling.
-6. **Traces cần head hay tail sampling?** Có mục tiêu giữ lỗi/chậm và bảo vệ collector khi outage?
-7. **Có propagate trace context đúng không?** Có policy cho untrusted external sampling headers?
-8. **Logs có phân cấp severity không?** Có rate limit, data redaction và phân tách audit?
-9. **Có kiểm soát payload, attributes và index không?** Không lưu body/PII mặc định.
-10. **Retention hot/warm/cold được định nghĩa chưa?** Có phù hợp SLO và nhu cầu điều tra không?
-11. **Có cost model thực đo không?** Samples, active series, ingest bytes, stored bytes, query, replicas?
-12. **Có quota theo owner/team/tenant không?** Có báo rõ khi vượt ngưỡng?
-13. **Observability pipeline tự được quan sát không?** Có biết bao nhiêu dữ liệu bị drop/sample?
-14. **Có quy trình incident thay đổi sampling tạm thời không?** Có thời hạn, quyền và audit?
-15. **Đã test cardinality explosion và collector/backend overload chưa?** Có rollback instrumentation được không?
+1. **Does every metric have a clear purpose?** Does it power an alert, SLO, capacity check, or investigation?
+2. **Are all label values bounded?** Are `user_id`, `order_id`, raw URLs, `trace_id`, and arbitrary inputs excluded?
+3. **Was a series budget calculated?** Did it account for method/status/instance and histogram buckets?
+4. **Is series churn monitored?** Especially around Pods, jobs, and task IDs?
+5. **Are SLO metrics counted completely?** Avoid inferring error rates from biased trace samples.
+6. **Do traces use head or tail sampling?** Are error/slow retention and outage collector protection defined?
+7. **Is trace context propagated properly?** Are untrusted external sampling headers governed by policy?
+8. **Do logs enforce severity tiers?** Are rate limiting, redaction, and audit separation in place?
+9. **Are payloads, attributes, and indexes controlled?** No default body or PII capture.
+10. **Is hot/warm/cold retention defined?** Does it match SLOs and investigative needs?
+11. **Is there a measured cost model?** Samples, active series, ingest bytes, stored bytes, queries, replicas?
+12. **Are per-owner/team/tenant quotas enforced?** Do violations trigger clear notifications?
+13. **Is the observability pipeline itself monitored?** Do you know how much telemetry is dropped or sampled?
+14. **Is there an incident process for temporary sampling boosts?** With TTLs, approvals, and auditing?
+15. **Have cardinality explosions and collector/backend overloads been tested?** Can bad instrumentation be rolled back quickly?
 
-## 30. Kết luận
+## 30. Conclusion
 
-**Cardinality, sampling và retention là ba nút điều chỉnh khác nhau:**
+**Cardinality, sampling, and retention are three distinct control levers:**
 
-- **Cardinality control** giữ số lượng series có thể quản lý bằng cách chọn labels bounded, chuẩn hóa route và hạn chế churn.
-- **Sampling** giảm khối lượng traces/logs có lựa chọn; phải hiểu thiên lệch thống kê, khả năng mất rare events và giới hạn collector.
-- **Retention, aggregation và storage tiers** quyết định dữ liệu nào còn khả dụng sau nhiều ngày/tháng và chi phí truy vấn/lưu trữ tương ứng.
+- **Cardinality control** keeps series counts manageable through bounded labels, normalized routes, and churn limits.
+- **Sampling** trims trace/log volume selectively while accounting for statistical bias, rare-event loss, and collector limits.
+- **Retention, aggregation, and storage tiers** govern what remains queryable over weeks/months and control storage and query costs.
 
-Một hệ thống quan sát tốt không nhất thiết thu thập tất cả dữ liệu. Nó giữ **đủ bằng chứng để xác định có sự cố, tìm phạm vi, khoanh vùng nguyên nhân và đánh giá SLO**, đồng thời có giới hạn rõ để observability không trở thành nguồn gây outage hoặc chi phí không kiểm soát.
+Good observability does not require collecting everything. It preserves **enough evidence to detect incidents, measure scope, isolate causes, and evaluate SLOs**, while enforcing clear limits so observability never becomes a source of outages or runaway bills.
 
-**Câu hỏi tự kiểm tra:** *Nếu số lượng user/order tăng 100 lần nhưng số service/route không đổi, chi phí metrics có tăng gần 100 lần không? Nếu xảy ra một lỗi hiếm, chính sách sampling có giữ được chứng cứ cần thiết không? Nếu collector bị quá tải, ai sẽ biết dữ liệu đang bị bỏ?*
+**Self-check questions:** *If users and orders grow 100× while services and routes stay constant, will your metrics cost grow nearly 100×? If a rare failure occurs, will your sampling policy capture the needed evidence? If collectors overload, who is alerted that telemetry is being dropped?*
 
-Trả lời được ba câu hỏi đó bằng thiết kế, cấu hình và phép đo thực tế là nền tảng của observability bền vững trong microservices.
+Answering those three questions with deliberate design, configuration, and real measurements is the foundation of sustainable observability in microservices.

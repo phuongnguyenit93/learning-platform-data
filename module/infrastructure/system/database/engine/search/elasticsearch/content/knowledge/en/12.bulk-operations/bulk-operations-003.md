@@ -1,32 +1,32 @@
-# Chọn kích thước batch theo số tài liệu và dung lượng
+# Choosing Batch Size by Document Count and Byte Size
 
-## 1. Vì sao không thể chỉ đếm số document?
+## 1. Why Can't We Just Count Documents?
 
-Khi nhập dữ liệu vào Elasticsearch, **Bulk API** cho phép gửi nhiều thao tác trong một HTTP request. Gom nhiều thao tác thường giảm chi phí kết nối, HTTP headers, xác thực và điều phối request. Tuy nhiên, một batch có 1.000 document nhỏ có thể chỉ vài trăm KB, trong khi 1.000 document có mô tả dài, nested objects hoặc vector có thể chiếm hàng chục hay hàng trăm MB.
+When ingesting data into Elasticsearch, the **Bulk API** lets you send multiple operations in a single HTTP request. Grouping operations reduces connection setup, HTTP headers, authentication, and request coordination overhead. However, a batch of 1,000 small documents might be only a few hundred KB, whereas 1,000 documents with long descriptions, nested objects, or vectors can take tens or hundreds of MB.
 
-Vì vậy, kích thước batch phải được giới hạn theo **hai chiều đồng thời**:
+Therefore, batch size must be bounded along **two dimensions simultaneously**:
 
-- **Số thao tác/document:** tránh một request chứa quá nhiều item, khiến xử lý, response và retry kéo dài.
-- **Dung lượng payload:** tránh một request quá lớn, tiêu tốn RAM ở client/server, vượt giới hạn HTTP hoặc tạo áp lực bộ nhớ và indexing.
+- **Operation/document count:** prevents a single request from containing too many items, which drags out processing, response handling, and retries.
+- **Payload size in bytes:** prevents a single request from becoming too large, exhausting client/server RAM, exceeding HTTP limits, or creating memory and indexing pressure.
 
-Trong bài này, “batch size” là lượng dữ liệu của **một Bulk request**. Nó không đồng nghĩa với số luồng ghi đồng thời, số shard hay refresh interval. Các tham số đó tương tác với nhau nhưng cần được điều chỉnh riêng.
+In this lesson, "batch size" refers to the amount of data in **a single Bulk request**. It is not synonymous with concurrent writer threads, shard count, or refresh interval. Those parameters interact with one another, but each must be tuned independently.
 
-Bài thuộc chương **Thao tác hàng loạt** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Nội dung kết nối Bulk API với lập chỉ mục document, mapping/analyzer, Query DSL, shard, refresh/merge, xử lý lỗi và tích hợp Java/Spring Data Elasticsearch.
+This lesson belongs to the **Bulk Operations** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. It connects the Bulk API with document indexing, mappings/analyzers, Query DSL, shards, refresh/merge, error handling, and Java/Spring Data Elasticsearch integration.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Tính dung lượng thực của NDJSON request, bao gồm metadata, source và newline.
-2. Chọn giới hạn theo **max operations** và **max bytes**, flush khi đạt một trong hai ngưỡng.
-3. Benchmark nhiều cấu hình để tìm điểm cân bằng throughput, latency, bộ nhớ và tỷ lệ lỗi.
-4. Điều chỉnh số request đồng thời và backpressure khi Elasticsearch trả 429.
-5. Xử lý partial failures, retry có chọn lọc và timeout không rõ kết quả.
-6. Tích hợp chiến lược batch vào Java hoặc Spring Data Elasticsearch mà vẫn quan sát được kết quả từng item.
+1. Calculate the actual size of an NDJSON request, including metadata, source, and newlines.
+2. Choose thresholds using **max operations** and **max bytes**, flushing whichever threshold is reached first.
+3. Benchmark multiple configurations to find the balance among throughput, latency, memory, and error rate.
+4. Tune concurrent requests and backpressure when Elasticsearch returns 429.
+5. Handle partial failures, selective retries, and timeouts with unknown outcomes.
+6. Integrate batching strategies into Java or Spring Data Elasticsearch while retaining per-item visibility.
 
-**Nguyên tắc xuyên suốt:** không có một con số batch tối ưu cho mọi cluster. Hãy bắt đầu bằng một giới hạn bảo thủ, đo trên dữ liệu thật đại diện, rồi tăng từng bước cho tới khi throughput không còn cải thiện hoặc một chỉ số quan trọng bắt đầu xấu đi.
+**Guiding principle:** there is no single optimal batch size for every cluster. Start with conservative limits, measure on representative real data, and increase step-by-step until throughput stops improving or a key metric begins to degrade.
 
-## 2. Bulk API nhận những gì?
+## 2. What Does the Bulk API Accept?
 
-Bulk API nhận một chuỗi **NDJSON** (*Newline Delimited JSON*). Mỗi dòng là một JSON object; các dòng action và document đi theo cặp tùy loại thao tác. Body không phải JSON array và phải kết thúc bằng ký tự newline.
+The Bulk API accepts an **NDJSON** (*Newline Delimited JSON*) payload. Each line is a JSON object; action and document lines are paired depending on the operation type. The body is not a JSON array and must end with a newline character.
 
 ~~~http
 POST /products/_bulk
@@ -39,41 +39,41 @@ Content-Type: application/x-ndjson
 {"delete":{"_id":"p-103"}}
 ~~~
 
-Các action phổ biến:
+Common actions:
 
-| Action | Số dòng NDJSON | Ý nghĩa |
+| Action | NDJSON lines | Meaning |
 |---|---:|---|
-| **index** | 2 | Metadata chỉ định index/ID/routing, tiếp theo là toàn bộ document |
-| **create** | 2 | Tạo document mới; thất bại nếu ID đã tồn tại |
-| **update** | 2 | Metadata, tiếp theo là object chứa doc, script hoặc upsert phù hợp |
-| **delete** | 1 | Chỉ cần metadata action, không có dòng source theo sau |
+| **index** | 2 | Metadata specifying index/ID/routing, followed by the full document |
+| **create** | 2 | Creates a new document; fails if the ID already exists |
+| **update** | 2 | Metadata, followed by an object containing doc, script, or appropriate upsert |
+| **delete** | 1 | Metadata action line only, with no trailing source line |
 
-**Một operation không nhất thiết tương ứng một dòng.** Khi tính số thao tác, đếm action; khi tính dung lượng, đếm **tất cả byte của mọi dòng**.
+**One operation does not necessarily equal one line.** When counting operations, count actions; when measuring payload size, count **all bytes across all lines**.
 
-Ví dụ một update có thể gồm:
+For example, an update may look like:
 
 ~~~ndjson
 {"update":{"_index":"products","_id":"p-101"}}
 {"doc":{"price":1190000}}
 ~~~
 
-Trong khi delete chỉ có:
+While a delete has only:
 
 ~~~ndjson
 {"delete":{"_index":"products","_id":"p-103"}}
 ~~~
 
-Nếu chỉ đếm dòng document mà bỏ metadata, ước lượng payload sẽ thấp hơn thực tế. Metadata còn tăng khi có index, id, routing, pipeline, version hoặc điều kiện concurrency.
+If you only measure document lines and ignore metadata, your payload estimate will be lower than reality. Metadata also grows when index, id, routing, pipeline, version, or concurrency conditions are included.
 
-### 2.1. Bulk request và bulk response
+### 2.1. Bulk Request and Bulk Response
 
-Bulk API thường trả một response tổng thể có trường:
+The Bulk API typically returns an overall response containing:
 
-- **took:** thời gian xử lý ở phía Elasticsearch.
-- **errors:** có ít nhất một item thất bại hay không.
-- **items:** kết quả theo từng action, gồm status và có thể có error.
+- **took:** processing time on the Elasticsearch side.
+- **errors:** whether at least one item failed.
+- **items:** per-action results, including status and possible error details.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -103,102 +103,102 @@ Ví dụ:
 }
 ~~~
 
-Đây là **response minh họa**. Điều quan trọng là HTTP 200 của request Bulk **không bảo đảm tất cả item thành công**. Client phải đọc errors và từng phần tử items, sau đó chỉ retry những item có lỗi tạm thời.
+This is an **illustrative response**. The key point is that an HTTP 200 on a Bulk request **does not guarantee every item succeeded**. The client must check `errors` and inspect each element in `items`, then retry only items with transient errors.
 
-### 2.2. Bulk không phải transaction
+### 2.2. Bulk Is Not a Transaction
 
-Một request có thể chứa nhiều action, nhưng không có nghĩa tất cả được commit như một transaction ACID duy nhất. Một số item có thể thành công, số khác thất bại. Vì vậy:
+A single request can hold many actions, but that does not mean all of them commit as a single ACID transaction. Some items may succeed while others fail. Therefore:
 
-- Không đánh dấu toàn batch thành công chỉ dựa vào HTTP 200.
-- Không retry toàn bộ batch một cách mù quáng khi một vài item lỗi.
-- Ghi nhận kết quả từng document/action để có thể retry hoặc đối soát.
-- Thiết kế ID và version phù hợp để xử lý tình huống client mất kết nối sau khi server đã xử lý một phần hoặc toàn bộ request.
+- Do not mark an entire batch successful based solely on HTTP 200.
+- Do not blindly retry the whole batch when a few items fail.
+- Record per-document/per-action outcomes so you can retry or reconcile accurately.
+- Design appropriate IDs and versions to handle cases where the client loses connection after the server has processed part or all of the request.
 
-## 3. Đo kích thước batch theo hai giới hạn
+## 3. Measuring Batch Size with Two Limits
 
-### 3.1. Giới hạn số thao tác
+### 3.1. Limiting Operation Count
 
-Giới hạn số operation giúp tránh request có quá nhiều item. Một request với 100.000 document nhỏ vẫn có thể tạo response rất dài, thời gian xử lý khó dự đoán và chi phí retry lớn.
+Capping the operation count prevents a request from carrying too many items. Even a request with 100,000 tiny documents can produce a massive response, unpredictable processing duration, and expensive retries.
 
-### 3.2. Giới hạn byte của payload
+### 3.2. Limiting Payload Bytes
 
-Kích thước payload phải tính theo **byte UTF-8 của NDJSON đã serialize**, không phải số ký tự nhìn thấy hoặc kích thước riêng của trường _source.
+Payload size must be measured in **UTF-8 bytes of the serialized NDJSON**, not visible character count or the `_source` field size alone.
 
-Công thức khái niệm:
+Conceptual formula:
 
 ~~~text
 payload_bytes =
-  tổng byte UTF-8 của từng action metadata line
-  + tổng byte UTF-8 của các source/update lines
-  + byte newline kết thúc từng dòng
+  sum of UTF-8 bytes of each action metadata line
+  + sum of UTF-8 bytes of source/update lines
+  + newline bytes terminating each line
 ~~~
 
-Với action delete, không có source line. Với index/create/update, cần tính cả metadata và dòng nội dung tương ứng.
+For `delete` actions, there is no source line. For `index`/`create`/`update`, both the metadata and the corresponding content line must be counted.
 
-Không tính bằng số ký tự Unicode. Ví dụ tiếng Việt có dấu và emoji có thể chiếm nhiều byte UTF-8 hơn một ký tự ASCII. Cách chắc chắn nhất là đo **buffer NDJSON sau serialization**.
+Do not measure using Unicode character counts. Vietnamese characters with diacritics and emojis take more UTF-8 bytes than ASCII characters. The most reliable approach is to measure the **serialized NDJSON buffer**.
 
-### 3.3. Batch phải flush khi đạt điều kiện nào trước?
+### 3.3. Which Condition Should Trigger a Batch Flush First?
 
-Một bộ gom batch thường có ít nhất hai giới hạn:
+A batch accumulator typically enforces at least two thresholds:
 
 ~~~text
-max_operations = 1.000
+max_operations = 1,000
 max_payload_bytes = 8 MiB
 
-Thêm operation mới khi:
+Add a new operation when:
   operations + 1 <= max_operations
-  VÀ
+  AND
   payload_bytes + operation_bytes <= max_payload_bytes
 
-Nếu một giới hạn bị chạm:
-  gửi batch hiện tại
-  bắt đầu batch mới
+If either limit is reached:
+  flush the current batch
+  start a new batch
 ~~~
 
-Có thể bổ sung **flush interval** để không giữ batch quá lâu khi lưu lượng thấp. Ví dụ nếu chưa đủ số operation hoặc byte sau 1 giây, gửi batch hiện tại để giảm độ trễ chờ.
+You can add a **flush interval** so batches are not held too long during low traffic. For example, if neither the operation count nor byte threshold is reached after 1 second, send the current batch to reduce waiting latency.
 
-| Điều kiện flush | Giải quyết vấn đề |
+| Flush condition | Problem it solves |
 |---|---|
-| Đạt max operations | Giới hạn số item và response |
-| Đạt max payload bytes | Giới hạn bộ nhớ và kích thước HTTP request |
-| Đạt flush interval | Không để batch nhỏ chờ quá lâu khi traffic thấp |
-| Shutdown/drain | Gửi phần buffer còn lại trước khi ứng dụng đóng có kiểm soát |
+| Reached max operations | Bounds item count and response size |
+| Reached max payload bytes | Bounds memory usage and HTTP request size |
+| Reached flush interval | Prevents small batches from waiting too long during low traffic |
+| Shutdown/drain | Flushes remaining buffered items before controlled application shutdown |
 
-**Không đợi đồng thời cả hai ngưỡng.** Nếu chỉ flush khi vừa đủ 1.000 document **và** vừa đủ 8 MiB, một trong hai điều kiện có thể không bao giờ đạt và dữ liệu bị giữ trong buffer quá lâu.
+**Do not wait for both thresholds simultaneously.** If you flush only when a batch reaches both 1,000 documents **and** 8 MiB, one condition might never be met and data could sit in the buffer too long.
 
-### 3.4. Ví dụ vì sao chỉ giới hạn document count là nguy hiểm
+### 3.4. Example: Why Capping Document Count Alone Is Dangerous
 
-Giả sử hai tập dữ liệu:
+Consider two datasets:
 
-| Tập | Số document | Kích thước trung bình mỗi document | Source bytes ước lượng |
+| Dataset | Document count | Average size per document | Estimated source bytes |
 |---|---:|---:|---:|
-| A: sản phẩm gọn | 1.000 | 1 KB | khoảng 1 MB |
-| B: nội dung dài | 1.000 | 80 KB | khoảng 80 MB |
+| A: compact products | 1,000 | 1 KB | about 1 MB |
+| B: long content | 1,000 | 80 KB | about 80 MB |
 
-Hai batch đều có 1.000 document, nhưng tập B còn phải cộng metadata action và newline; payload có thể tiến gần giới hạn HTTP, chưa tính response và bộ nhớ tạm. Nếu document chứa nested arrays, text dài hoặc vector, chênh lệch có thể lớn hơn nữa.
+Both batches contain 1,000 documents, yet dataset B—once action metadata and newlines are added—can approach HTTP limits even before accounting for the response and temporary buffers. If documents hold nested arrays, long text, or vectors, the discrepancy can be even larger.
 
-**Kết luận:** count cap kiểm soát số item; byte cap kiểm soát kích thước request. Cần cả hai.
+**Conclusion:** a count cap controls item volume; a byte cap controls request size. You need both.
 
-## 4. Chọn ngưỡng khởi đầu
+## 4. Choosing Starting Thresholds
 
-Tài liệu Elasticsearch khuyên tăng dần kích thước Bulk request và đo điểm mà hiệu năng không còn cải thiện. Không có một giá trị cố định đúng cho mọi workload, bởi chi phí còn phụ thuộc mapping, analyzer, ingest pipeline, số shard, kích thước document, replica, disk và mức song song.
+Elasticsearch documentation recommends incrementally increasing Bulk request size and measuring where performance stops improving. There is no fixed number that fits every workload, because cost also depends on mappings, analyzers, ingest pipelines, shard count, document size, replicas, disk speed, and concurrency.
 
-Một điểm bắt đầu thực dụng cho **benchmark** có thể là:
+A pragmatic starting point for **benchmarking** might be:
 
-| Tham số | Giá trị khởi đầu minh họa | Cách hiểu |
+| Parameter | Illustrative starting value | Meaning |
 |---|---:|---|
-| Max operations | 500–1.000 | Giới hạn số action trong một request |
-| Max payload | 5 MiB | Giới hạn byte NDJSON đã serialize |
-| Flush interval | 1 giây | Gửi batch chưa đầy khi traffic thấp |
-| Concurrent bulk requests | 1 | Baseline đơn giản trước khi tăng song song |
-| Retry | Có giới hạn | Chỉ retry lỗi tạm thời, có backoff |
-| Refresh | Mặc định, không ép mỗi batch | Tránh tăng refresh/segment không cần thiết |
+| Max operations | 500–1,000 | Limit on actions per request |
+| Max payload | 5 MiB | Limit on serialized NDJSON bytes |
+| Flush interval | 1 second | Sends partial batches during low traffic |
+| Concurrent bulk requests | 1 | Simple baseline before increasing parallelism |
+| Retry | Bounded | Retry transient errors only, with backoff |
+| Refresh | Default, do not force per batch | Avoids unnecessary refresh/segment churn |
 
-Đây là **cấu hình thử nghiệm**, không phải khuyến nghị production cố định. Khi document rất nhỏ, 1.000 action có thể chỉ chiếm vài trăm KB; khi document lớn, 100 action có thể đã đạt giới hạn byte. Chọn ngưỡng nhỏ hơn trước nếu chưa biết phân bố kích thước.
+This is a **test configuration**, not a fixed production recommendation. When documents are very small, 1,000 actions may take only a few hundred KB; when documents are large, 100 actions may already hit the byte limit. Pick smaller thresholds first if you do not yet know the size distribution.
 
-### 4.1. Một số mức thử nghiệm theo byte
+### 4.1. Byte-Level Test Steps
 
-Có thể benchmark lần lượt các mức như:
+You can benchmark steps such as:
 
 - 512 KiB
 - 1 MiB
@@ -207,29 +207,29 @@ Có thể benchmark lần lượt các mức như:
 - 10 MiB
 - 15 MiB
 
-Kết hợp với giới hạn operation riêng. Tăng từng mức, giữ nguyên corpus, mapping và concurrency trong một lượt so sánh. Nếu throughput đã bão hòa ở 5 MiB, tăng lên 10 MiB có thể chỉ làm tăng latency và bộ nhớ mà không mang thêm lợi ích.
+Pair these with an operation cap. Increase one step at a time while keeping the corpus, mapping, and concurrency fixed within each comparison run. If throughput saturates at 5 MiB, moving to 10 MiB may only increase latency and memory usage with no added gain.
 
-### 4.2. Đừng dùng hard limit làm mục tiêu
+### 4.2. Do Not Target the Hard Limit
 
-Trong Elasticsearch tự quản lý, giới hạn HTTP request mặc định phổ biến là **100 MB** qua setting http.max_content_length. Reverse proxy, load balancer, dịch vụ managed hoặc Serverless có thể áp dụng giới hạn thấp hơn hoặc khác. Cần xác minh cấu hình thực tế.
+In self-managed Elasticsearch, a common default HTTP request limit is **100 MB** via `http.max_content_length`. Reverse proxies, load balancers, managed services, or Serverless offerings may enforce lower or different limits. Verify the actual configuration in your environment.
 
-Không nên thiết kế batch sát ngưỡng 100 MB. Hãy dùng khoảng an toàn thấp hơn đáng kể, ví dụ vài MiB đến khoảng 10–15 MiB khi benchmark ban đầu. Một request nhỏ hơn hard limit vẫn có thể gây áp lực lớn nếu gửi đồng thời nhiều request.
+Do not design batches close to the 100 MB boundary. Stay within a substantially safer range, such as a few MiB up to 10–15 MiB during initial benchmarking. Even a request well below the hard limit can create heavy pressure if many requests are sent concurrently.
 
-### 4.3. Một document lớn hơn byte cap thì sao?
+### 4.3. What If a Single Document Exceeds the Byte Cap?
 
-Nếu một operation đơn lẻ đã vượt max_payload_bytes:
+If a single operation alone exceeds `max_payload_bytes`:
 
-1. Không chia tùy tiện JSON document thành nhiều mảnh NDJSON vì sẽ làm hỏng cú pháp/action.
-2. Xác định trường nào làm document quá lớn: mô tả, mảng nested, log stack trace, base64 hoặc vector.
-3. Cân nhắc lưu blob lớn ở object storage và chỉ index metadata/URL có kiểm soát.
-4. Nếu document phải giữ nguyên, gửi riêng một request đơn **chỉ khi** kích thước vẫn dưới giới hạn dịch vụ và được chấp thuận.
-5. Nếu vượt giới hạn HTTP, cần thiết kế lại dữ liệu hoặc đường ingest; tăng batch size không giải quyết được.
+1. Do not arbitrarily split a JSON document across multiple NDJSON fragments, as that breaks syntax and action semantics.
+2. Identify which field makes the document oversized: descriptions, nested arrays, stack trace logs, base64 blobs, or vectors.
+3. Consider storing large blobs in object storage and indexing only controlled metadata/URLs.
+4. If the document must remain intact, send it in its own single-operation request **only if** its size is still under service limits and permitted.
+5. If it exceeds HTTP limits, redesign the data model or ingest path; raising batch size will not solve this.
 
-## 5. Tính byte đúng cách
+## 5. Calculating Bytes Correctly
 
-### 5.1. Đo file NDJSON thực tế
+### 5.1. Measuring an Actual NDJSON File
 
-Ví dụ Bash tạo một request nhỏ:
+Bash example creating a small request:
 
 ~~~bash
 cat > products-batch.ndjson <<'NDJSON'
@@ -240,10 +240,10 @@ cat > products-batch.ndjson <<'NDJSON'
 {"delete":{"_index":"products","_id":"p-103"}}
 NDJSON
 
-# Đếm byte thực tế, bao gồm newline cuối file
+# Count actual bytes, including the trailing newline
 wc -c < products-batch.ndjson
 
-# Gửi nguyên byte NDJSON; không để curl chuyển đổi newline
+# Send exact NDJSON bytes; do not let curl alter newlines
 curl --fail-with-body --silent --show-error \
   -X POST "$ES_URL/_bulk?filter_path=took,errors,items.*.status,items.*.error" \
   -H "Authorization: ApiKey $ES_API_KEY" \
@@ -251,43 +251,43 @@ curl --fail-with-body --silent --show-error \
   --data-binary @products-batch.ndjson
 ~~~
 
-wc -c đo byte, khác với wc -m đo ký tự theo locale. Dùng --data-binary để giữ nguyên newline và byte của NDJSON. Request Bulk phải có newline cuối.
+`wc -c` counts bytes, unlike `wc -m` which counts characters according to locale. Use `--data-binary` to preserve NDJSON newlines and exact bytes. A Bulk request must end with a newline.
 
-### 5.2. Ví dụ tính dung lượng
+### 5.2. Size Calculation Example
 
-Giả sử một batch gồm:
+Suppose a batch consists of:
 
-- 800 action index.
-- Mỗi metadata line trung bình 45 byte.
-- Mỗi source line trung bình 2.400 byte UTF-8.
-- Mỗi operation có hai newline.
+- 800 `index` actions.
+- Average metadata line of 45 bytes.
+- Average source line of 2,400 UTF-8 bytes.
+- Two newlines per operation.
 
-Ước lượng:
+Estimate:
 
 ~~~text
-metadata = 800 × 45      = 36.000 bytes
-source   = 800 × 2.400   = 1.920.000 bytes
-newline  = 800 × 2       = 1.600 bytes
+metadata = 800 × 45      = 36,000 bytes
+source   = 800 × 2,400   = 1,920,000 bytes
+newline  = 800 × 2       = 1,600 bytes
 
-payload  ≈ 1.957.600 bytes
-         ≈ 1,87 MiB
+payload  ≈ 1,957,600 bytes
+         ≈ 1.87 MiB
 ~~~
 
-Đây là phép tính minh họa. Thực tế phải đo byte của JSON serializer, vì dấu escape, field động, routing và các metadata tùy chọn làm kích thước thay đổi.
+This is an illustrative calculation. In practice, measure bytes directly from the JSON serializer, because escaping, dynamic fields, routing, and optional metadata change exact sizes.
 
-### 5.3. Dùng kích thước p95/p99 để lập kế hoạch
+### 5.3. Use p95/p99 Sizes for Planning
 
-Kích thước trung bình có thể che giấu document rất lớn. Hãy đo:
+Averages can hide very large documents. Measure:
 
-- Trung bình (mean).
-- Trung vị (p50).
-- p95 và p99.
-- Kích thước lớn nhất.
-- Tỷ lệ document vượt các ngưỡng như 64 KiB, 256 KiB, 1 MiB.
+- Mean.
+- Median (p50).
+- p95 and p99.
+- Maximum size.
+- Percentage of documents exceeding thresholds such as 64 KiB, 256 KiB, and 1 MiB.
 
-Ví dụ nếu mean là 2 KiB nhưng p99 là 200 KiB, batch 1.000 document có thể biến động mạnh. Một **byte-based packer** dùng kích thước serialized thực tế sẽ an toàn hơn việc nhân count với mean.
+For instance, if the mean is 2 KiB but p99 is 200 KiB, a fixed 1,000-document batch can vary wildly in size. A **byte-based packer** using actual serialized sizes is far safer than multiplying count by mean.
 
-## 6. Thuật toán gom batch theo count và bytes
+## 6. Batch Accumulation Algorithm by Count and Bytes
 
 ### 6.1. Pseudocode
 
@@ -331,18 +331,18 @@ on graceful shutdown:
     wait for in-flight requests
 ~~~
 
-Điểm quan trọng:
+Key points:
 
-- Tính operation_bytes sau khi serializer tạo **đúng các dòng NDJSON**.
-- Một update là một operation nhưng có hai dòng; delete là một operation với một dòng.
-- Nếu operation tiếp theo vượt byte cap, gửi buffer hiện tại trước rồi đưa operation đó vào batch mới.
-- Nếu operation đơn lẻ lớn hơn cap, đưa vào luồng xử lý oversized/quarantine hoặc xử lý riêng theo chính sách.
-- Timer flush không thay thế count/byte cap; nó chỉ giới hạn thời gian chờ.
-- Buffer và hàng đợi phải có giới hạn; nếu downstream chậm, không tiếp tục nhận dữ liệu vô hạn vào RAM.
+- Compute `operation_bytes` after the serializer produces the **exact NDJSON lines**.
+- An `update` counts as one operation with two lines; a `delete` is one operation with one line.
+- If adding the next operation would exceed the byte cap, flush the current buffer first and start the new batch with that operation.
+- If a single operation exceeds the cap, route it to an oversized/quarantine handler or handle it separately per policy.
+- The flush timer does not replace count/byte caps; it only bounds wait time.
+- Buffers and queues must be bounded; if downstream slows down, do not keep absorbing unbounded data into RAM.
 
-### 6.2. Mô hình cấu hình
+### 6.2. Configuration Model
 
-Một cấu hình minh họa:
+An illustrative configuration:
 
 ~~~yaml
 bulk:
@@ -359,114 +359,114 @@ bulk:
     pause-on-429: true
 ~~~
 
-Các tên khóa ở trên là **cấu hình ứng dụng minh họa**, không phải setting Elasticsearch chuẩn. Khi triển khai, đặt tên và đơn vị rõ ràng; byte nên là số nguyên, không dựa vào parse chuỗi mơ hồ.
+The key names above are **illustrative application settings**, not standard Elasticsearch settings. When implementing, use explicit names and units; express bytes as integers rather than relying on ambiguous string parsing.
 
-## 7. Benchmark để chọn batch size
+## 7. Benchmarking to Choose Batch Size
 
-### 7.1. Giữ các điều kiện so sánh giống nhau
+### 7.1. Keep Comparison Conditions Constant
 
-Một benchmark công bằng phải giữ cố định:
+A fair benchmark must hold constant:
 
-- Cùng tập document và thứ tự dữ liệu.
-- Cùng mapping, analyzer, ingest pipeline và target index.
-- Cùng số primary shard/replica, routing và refresh policy.
-- Cùng client, network, TLS, máy chạy benchmark.
-- Cùng số request đồng thời trong một vòng thử.
-- Cùng cách xử lý response và retry.
+- The same dataset and document order.
+- The same mapping, analyzer, ingest pipeline, and target index.
+- The same primary shard/replica count, routing, and refresh policy.
+- The same client, network, TLS settings, and benchmark host.
+- The same number of concurrent requests during a comparison sweep.
+- The same response-handling and retry logic.
 
-Nếu thay batch size đồng thời với số luồng, refresh interval và số shard, bạn không biết yếu tố nào làm throughput thay đổi.
+If you change batch size at the same time as thread count, refresh interval, and shard count, you cannot tell which variable drove the change in throughput.
 
-### 7.2. Ma trận thử nghiệm
+### 7.2. Test Matrix
 
-Ví dụ ma trận khởi đầu:
+Example initial matrix:
 
 | Run | Max operations | Max payload | Concurrent requests |
 |---|---:|---:|---:|
 | A | 250 | 1 MiB | 1 |
 | B | 500 | 2 MiB | 1 |
-| C | 1.000 | 5 MiB | 1 |
-| D | 2.000 | 10 MiB | 1 |
-| E | 4.000 | 15 MiB | 1 |
+| C | 1,000 | 5 MiB | 1 |
+| D | 2,000 | 10 MiB | 1 |
+| E | 4,000 | 15 MiB | 1 |
 
-Đây là **các điểm thử**, không phải các batch bắt buộc. Byte cap có thể flush trước khi đủ số operation. Nếu document lớn, giảm count cap hoặc byte cap. Nếu document nhỏ, có thể cần tăng operation cap để đạt đủ payload.
+These are **test points**, not forced exact batches. The byte cap may trigger a flush before the operation limit is reached. If documents are large, lower the count or byte cap. If documents are tiny, you may need a higher operation cap to reach the target payload size.
 
-Chạy warm-up, sau đó đo mỗi cấu hình nhiều lần. Ghi nhận trung vị và phân vị, không chỉ lấy một lượt nhanh nhất.
+Run a warm-up pass, then measure each configuration multiple times. Record medians and percentiles rather than cherry-picking a single fastest run.
 
-### 7.3. Metrics cần thu thập
+### 7.3. Metrics to Collect
 
-| Chỉ số | Đơn vị | Dùng để quyết định |
+| Metric | Unit | Used to decide |
 |---|---|---|
-| Indexing throughput | documents/s và MiB/s | Tốc độ xử lý thực tế |
-| Bulk request latency | p50/p95/p99 ms | Batch lớn có làm request chậm hơn không |
-| Client end-to-end latency | ms | Bao gồm serialize, queue, network, retry và response |
-| took | ms | Thời gian server báo cho bulk request |
-| Error rate | % | Mapping errors, conflicts, 429, timeout |
-| Retry count | số lần | Mức độ cluster bị quá tải hoặc mạng không ổn định |
-| Client memory | MiB/GB | Buffer và request in-flight |
-| JVM heap/GC | %, pause time | Áp lực bộ nhớ server |
-| Indexing pressure | bytes/rejections | Áp lực indexing ở node |
-| Write thread-pool queue/rejections | số lượng | Khả năng tiếp nhận request |
-| Disk I/O và merge time | bytes/s, ms | Chi phí segment/merge |
-| Search p95/p99 | ms | Ingest có làm giảm chất lượng phục vụ đọc không |
+| Indexing throughput | documents/s and MiB/s | Actual processing rate |
+| Bulk request latency | p50/p95/p99 ms | Whether larger batches slow requests down |
+| Client end-to-end latency | ms | Includes serialization, queueing, network, retries, and response handling |
+| `took` | ms | Server-reported bulk request duration |
+| Error rate | % | Mapping errors, conflicts, 429s, timeouts |
+| Retry count | count | Degree of cluster overload or network instability |
+| Client memory | MiB/GB | Buffers and in-flight requests |
+| JVM heap/GC | %, pause time | Server memory pressure |
+| Indexing pressure | bytes/rejections | Node-level indexing pressure |
+| Write thread-pool queue/rejections | count | Request intake capacity |
+| Disk I/O and merge time | bytes/s, ms | Segment and merge overhead |
+| Search p95/p99 | ms | Whether ingestion degrades read serving quality |
 
-Đo cả **documents/s** và **MiB/s**. Nếu chỉ dùng documents/s, batch có document nhỏ sẽ trông nhanh hơn dù lượng dữ liệu xử lý ít hơn.
+Measure both **documents/s** and **MiB/s**. Relying solely on documents/s makes small-document batches look faster even when less total data is processed.
 
-### 7.4. Tìm điểm bão hòa
+### 7.4. Finding the Saturation Point
 
 ~~~mermaid
 flowchart TD
-    A["Chọn batch count + byte cap nhỏ"] --> B["Chạy benchmark với concurrency cố định"]
-    B --> C["Đo throughput, latency, errors, memory"]
-    C --> D{"Throughput còn tăng rõ rệt?"}
-    D -->|Có| E{"p95, memory, 429 vẫn ổn?"}
-    E -->|Có| F["Tăng một nấc batch size"]
+    A["Pick small batch count + byte cap"] --> B["Run benchmark at fixed concurrency"]
+    B --> C["Measure throughput, latency, errors, memory"]
+    C --> D{"Does throughput still rise noticeably?"}
+    D -->|Yes| E{"Are p95, memory, 429 still healthy?"}
+    E -->|Yes| F["Increase batch size one step"]
     F --> B
-    E -->|Không| G["Giảm batch hoặc concurrency"]
-    G --> H["Chọn cấu hình ổn định trước điểm nghẽn"]
-    D -->|Không| H
+    E -->|No| G["Reduce batch size or concurrency"]
+    G --> H["Select stable config before bottleneck"]
+    D -->|No| H
 ~~~
 
-Nếu throughput tăng từ 1 MiB lên 5 MiB nhưng gần như không đổi từ 5 MiB lên 10 MiB, trong khi p95 tăng gấp đôi, 5 MiB có thể là điểm phù hợp hơn. Hãy ưu tiên cấu hình ổn định, có headroom cho tải cao điểm.
+If throughput rises from 1 MiB to 5 MiB but barely changes from 5 MiB to 10 MiB while p95 doubles, 5 MiB is likely the better choice. Favor a stable configuration with headroom for peak load.
 
-### 7.5. Benchmark ghi không được bỏ qua search workload
+### 7.5. Write Benchmarks Must Not Ignore Search Workloads
 
-Elasticsearch thường vừa nhận indexing vừa phục vụ search. Batch lớn có thể tăng CPU, I/O, merge và heap, khiến truy vấn của người dùng chậm hơn. Sau khi tìm được cấu hình ghi tốt nhất trong môi trường rảnh, chạy lại với **tải search đại diện** và kiểm tra p95/p99 của cả hai luồng.
+Elasticsearch often serves search queries alongside indexing. Large batches can raise CPU, I/O, merge activity, and heap usage, slowing down user queries. After finding the best write configuration in an idle environment, re-run the test with a **representative search workload** and verify p95/p99 for both paths.
 
-## 8. Batch size, concurrency và memory là ba núm khác nhau
+## 8. Batch Size, Concurrency, and Memory Are Three Distinct Knobs
 
-Batch size điều chỉnh lượng dữ liệu trong một request. Concurrency điều chỉnh số request đang in-flight. Hai tham số này nhân với nhau tạo lượng dữ liệu đang chờ xử lý.
+Batch size controls how much data goes into a single request. Concurrency controls how many requests are in-flight simultaneously. Multiplying them determines the amount of data actively pending processing.
 
-Ví dụ:
+Example:
 
 ~~~text
 max_payload_per_request = 5 MiB
 concurrent_requests     = 4
 
-payload in-flight tối thiểu có thể xấp xỉ:
+minimum in-flight payload is approximately:
 4 × 5 MiB = 20 MiB
 ~~~
 
-Con số thực tế còn lớn hơn vì client có thể giữ buffer nguồn, object đã serialize, response, retry queue và overhead. Phía Elasticsearch còn cần memory để parse request, indexing buffer, queue và xử lý shard.
+Actual memory usage is higher because the client may also hold source buffers, serialized objects, responses, retry queues, and runtime overhead. On the Elasticsearch side, memory is needed to parse requests, populate indexing buffers, queue tasks, and process shards.
 
-| Dấu hiệu | Hướng điều chỉnh đầu tiên |
+| Symptom | First adjustment to try |
 |---|---|
-| Request nhỏ, overhead HTTP cao, cluster còn dư tài nguyên | Tăng batch bytes/count từng bước |
-| Batch vừa phải nhưng 429 tăng khi concurrency cao | Giảm concurrency hoặc thêm backpressure |
-| Client heap tăng do giữ nhiều buffer | Giảm số batch in-flight, giới hạn queue |
-| Server indexing pressure/rejections tăng | Giảm tốc độ gửi; xem shard/node và workload |
-| p95 bulk tăng nhưng throughput không tăng | Giảm batch hoặc concurrency |
-| Search p95 tăng trong lúc ingest | Giảm tải ingest, xem refresh/merge và resource contention |
-| Một shard nóng hơn rõ rệt | Kiểm tra routing, phân bố document và write load |
+| Tiny requests, high HTTP overhead, cluster has spare capacity | Increase batch bytes/count incrementally |
+| Moderate batches but 429s rise with high concurrency | Reduce concurrency or add backpressure |
+| Client heap grows due to holding many buffers | Reduce in-flight batches and bound queues |
+| Server indexing pressure/rejections increase | Slow send rate; check shards/nodes and workload |
+| Bulk p95 rises without throughput gains | Reduce batch size or concurrency |
+| Search p95 rises during ingest | Throttle ingest rate; inspect refresh/merge and resource contention |
+| One shard runs noticeably hotter than others | Inspect routing, document distribution, and write skew |
 
-**Đừng tăng batch size và concurrency cùng lúc.** Điều chỉnh từng biến, nếu không sẽ khó tìm nguyên nhân khi lỗi hoặc latency tăng.
+**Do not increase batch size and concurrency at the same time.** Change one variable at a time; otherwise it is difficult to tell what caused higher latency or errors.
 
-## 9. Backpressure và xử lý 429
+## 9. Backpressure and Handling 429
 
-Khi Elasticsearch không tiếp nhận kịp, Bulk response có thể chứa item status **429 Too Many Requests**. Đây là tín hiệu để client giảm tốc, không phải yêu cầu tăng batch.
+When Elasticsearch cannot keep up, the Bulk response may include items with status **429 Too Many Requests**. This is a signal for the client to slow down, not a reason to enlarge batches.
 
-### 9.1. Retry với exponential backoff và jitter
+### 9.1. Retrying with Exponential Backoff and Jitter
 
-Ví dụ lịch chờ minh họa:
+Illustrative wait schedule:
 
 ~~~text
 Attempt 1: 200 ms + random jitter
@@ -474,66 +474,66 @@ Attempt 2: 400 ms + random jitter
 Attempt 3: 800 ms + random jitter
 Attempt 4: 1.6 s + random jitter
 ...
-Giới hạn max attempts và max backoff
+Cap max attempts and max backoff
 ~~~
 
-Jitter giúp nhiều worker không retry cùng một thời điểm. Khi 429 liên tục, giảm concurrency hoặc tạm dừng nhận batch mới thay vì chỉ retry nhanh hơn.
+Jitter prevents multiple workers from retrying at the exact same instant. When 429s persist, reduce concurrency or pause accepting new batches rather than simply retrying faster.
 
-### 9.2. Chỉ retry item có lỗi tạm thời
+### 9.2. Retry Only Items with Transient Errors
 
-| Lỗi | Hành động thường phù hợp |
+| Error | Usually appropriate action |
 |---|---|
-| 429 rejection | Retry item thất bại sau backoff; giảm tốc độ/concurrency |
-| 502/503/504 hoặc lỗi kết nối tạm thời | Retry có giới hạn; xác minh tính idempotent nếu không rõ server đã xử lý chưa |
-| 400 mapping/parsing error | Không retry mù quáng; sửa dữ liệu hoặc mapping |
-| 401/403 | Dừng và sửa xác thực/quyền |
-| 404 index/alias không tồn tại | Kiểm tra đích và deployment; không retry liên tục |
-| 409 version conflict | Áp dụng chính sách concurrency nghiệp vụ; không retry như 429 |
-| 413 payload too large | Chia nhỏ batch; kiểm tra proxy và giới hạn request |
+| 429 rejection | Retry failed items after backoff; reduce rate/concurrency |
+| 502/503/504 or transient connection errors | Bounded retry; verify idempotency if server execution status is unknown |
+| 400 mapping/parsing error | Do not retry blindly; fix the data or mapping |
+| 401/403 | Stop and fix authentication/permissions |
+| 404 missing index/alias | Check target and deployment; do not retry continuously |
+| 409 version conflict | Apply business concurrency policy; do not retry like 429 |
+| 413 payload too large | Split into smaller batches; check proxy and request limits |
 
-Bulk API có thể trả HTTP 200 nhưng từng item có status khác nhau. Bộ xử lý nên tạo danh sách **failed items** từ response, phân loại theo status/error type và retry đúng nhóm.
+The Bulk API can return HTTP 200 while individual items carry different statuses. Your processor should extract a list of **failed items** from the response, classify them by status and error type, and retry only the eligible group.
 
-### 9.3. Timeout không đồng nghĩa request chưa được xử lý
+### 9.3. A Timeout Does Not Mean the Request Was Not Processed
 
-Nếu client timeout hoặc mất kết nối trước khi nhận response, server có thể đã xử lý một phần hoặc toàn bộ batch. Gửi lại cả batch có thể tạo tác dụng phụ:
+If the client times out or loses the connection before receiving a response, the server may have already processed part or all of the batch. Resending the entire batch can cause side effects:
 
-- Index với ID xác định thường ghi lại cùng định danh, nhưng có thể tăng version và ghi lại document.
-- Create có thể trả conflict nếu lần đầu đã tạo thành công.
-- Delete có thể trả not found nếu lần đầu đã xóa.
-- Update dùng script tăng số (counter += 1) có thể tăng hai lần nếu retry không kiểm soát.
-- Document dùng ID tự sinh có thể bị nhân đôi nếu gửi lại request tạo mới.
+- `index` with a deterministic ID writes the same identifier again, though it may increment the version and re-index the document.
+- `create` may return a conflict if the initial attempt succeeded.
+- `delete` may return not found if the initial attempt deleted the document.
+- `update` running an increment script (`counter += 1`) can increment twice if retried without guards.
+- Documents using auto-generated IDs can be duplicated if the creation request is resent.
 
-Dùng **ID ổn định**, external version hoặc cơ chế idempotency phù hợp; lưu kết quả từng item và có quy trình reconciliation. Không thể suy ra trạng thái server chỉ từ việc client không nhận được response.
+Use **stable IDs**, external versioning, or an appropriate idempotency mechanism; persist per-item outcomes and run reconciliation processes. You cannot deduce server state merely from a missing client response.
 
-## 10. Refresh, merge và Bulk batch
+## 10. Refresh, Merge, and Bulk Batches
 
-Bulk API gom nhiều thao tác trong một request, nhưng **không tự làm document searchable ngay lập tức**. Khả năng tìm kiếm phụ thuộc refresh.
+The Bulk API groups multiple operations into one request, but **does not automatically make documents immediately searchable**. Search visibility depends on refresh.
 
-- Mặc định, không ép refresh trên từng Bulk request; Elasticsearch refresh theo lịch và cơ chế near real-time.
-- refresh=true có thể gây thêm công việc refresh và segment; lạm dụng trên mỗi batch làm giảm throughput.
-- refresh=wait_for chờ một lần refresh làm dữ liệu hiển thị; có thể tăng latency chờ, không nên nhầm với flush.
-- Ghi nhiều batch nhỏ kèm refresh liên tục có thể tạo nhiều segment nhỏ và tăng merge work.
-- Khi nạp dữ liệu ban đầu, có thể cân nhắc thay đổi refresh interval theo hướng dẫn vận hành và khôi phục setting sau khi nạp; phải đánh giá theo môi trường và SLO.
+- By default, do not force a refresh on every Bulk request; Elasticsearch refreshes periodically under near real-time semantics.
+- `refresh=true` creates extra refresh work and segments; overusing it per batch hurts throughput.
+- `refresh=wait_for` waits for a refresh to make data visible; it increases wait latency and should not be confused with a flush.
+- Writing many small batches with frequent refreshes can produce many small segments and increase merge overhead.
+- During initial bulk loads, you can consider adjusting the refresh interval per operational runbooks and restoring the setting afterward; evaluate against environment constraints and SLOs.
 
-Một chiến lược bulk tốt phải tách **batch flush ở client** khỏi **refresh ở Elasticsearch**. Flush interval 1 giây trong BulkIngester chỉ gửi request sau một khoảng thời gian; nó không có nghĩa index refresh mỗi giây hoặc mọi document đã search được.
+A solid bulk strategy separates **client-side batch flushing** from **Elasticsearch-side refreshes**. A 1-second flush interval in `BulkIngester` only sends requests on a timer; it does not mean the index refreshes every second or that every document is immediately searchable.
 
-## 11. Routing, shard và kích thước batch
+## 11. Routing, Shards, and Batch Size
 
-Một Bulk request có thể chứa document thuộc nhiều shard. Coordinating node phân phối từng action đến shard tương ứng. Do đó, một batch lớn có thể tạo nhiều subrequest nội bộ và chờ nhiều shard xử lý.
+A single Bulk request can contain documents belonging to multiple shards. The coordinating node routes each action to its target shard. Consequently, a large batch can fan out into many internal sub-requests and wait on multiple shards.
 
-- **Custom routing** có thể hướng các document của cùng nhóm tới cùng shard, nhưng nếu một tenant quá lớn có thể gây hot shard.
-- **Số primary shard** ảnh hưởng cách dữ liệu và tải phân bố; tăng số shard không phải cách chữa mặc định cho batch lớn.
-- **Replica** tăng khả năng phục vụ đọc/khả dụng nhưng không tự chia tải ghi của một primary shard.
-- **Index alias/data stream** có thể khiến action được chuyển tới index đích khác nhau theo cấu hình; phải đo trên đúng đường ghi thực tế.
-- **Ingest pipeline** và analyzer nặng làm mỗi document tốn CPU hơn; batch byte nhỏ vẫn có thể chậm nếu processing cost cao.
+- **Custom routing** co-locates documents of the same group on the same shard, but an oversized tenant can create a hot shard.
+- **Primary shard count** governs how data and load are distributed; adding shards is not a default fix for oversized batches.
+- **Replicas** improve read throughput and availability, though they do not split the primary indexing work of a single primary shard.
+- **Index aliases/data streams** may direct actions to different concrete target indices depending on configuration; always benchmark on the actual write path.
+- **Ingest pipelines** and heavy analyzers raise per-document CPU cost; even small byte-size batches can run slowly if processing cost is high.
 
-Nếu một batch chứa nhiều document cùng routing key, chúng có thể dồn vào một shard. Khi thấy 429 hoặc latency cao, kiểm tra **shard-level skew** và routing trước khi tăng số request song song.
+If a batch carries many documents sharing the same routing key, they can pile onto one shard. When seeing 429s or high latency, check **shard-level skew** and routing before increasing concurrent requests.
 
-## 12. Lab: so sánh count cap và byte cap bằng REST API
+## 12. Lab: Comparing Count Cap and Byte Cap via REST API
 
-Lab dùng index thử nghiệm, dữ liệu giả và Bulk API. Cần endpoint HTTPS, API key có quyền tạo index, bulk write, search và đọc stats phù hợp.
+This lab uses a test index, synthetic data, and the Bulk API. You need an HTTPS endpoint and an API key with permissions to create indices, perform bulk writes, search, and read relevant stats.
 
-### 12.1. Chuẩn bị
+### 12.1. Preparation
 
 ~~~bash
 export ES_URL="https://your-elasticsearch-endpoint"
@@ -541,9 +541,9 @@ export ES_API_KEY="your-api-key"
 export INDEX="lab_bulk_batch_003"
 ~~~
 
-Không dùng credential thật trong file lab hoặc log. Nếu index cùng tên đã tồn tại, xác minh quyền sở hữu và chọn tên khác; không xóa index có dữ liệu không rõ nguồn gốc.
+Do not place real credentials in lab files or logs. If an index with the same name already exists, verify ownership and choose a different name; do not delete an index with unfamiliar data.
 
-### 12.2. Tạo index có mapping rõ ràng
+### 12.2. Create an Index with an Explicit Mapping
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -568,9 +568,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Một primary shard và không replica giúp lab đơn giản; không dùng cấu hình này làm production recommendation. Refresh interval chỉ là setting minh họa; một số môi trường managed có giới hạn khác nhau.
+One primary shard and zero replicas keep the lab simple; do not use this configuration as a production recommendation. `refresh_interval` is an illustrative setting; managed environments may enforce different limits.
 
-### 12.3. Gửi batch nhỏ gồm ba document
+### 12.3. Send a Small Batch of Three Documents
 
 ~~~bash
 cat > batch-small.ndjson <<'NDJSON'
@@ -591,11 +591,11 @@ curl --fail-with-body --silent --show-error \
   --data-binary @batch-small.ndjson
 ~~~
 
-Ghi lại số byte thực tế và response. Nếu cả ba index action thành công, trường errors phải là false. Đây là batch nhỏ để kiểm tra đường kết nối và mapping.
+Record the exact byte count and response. If all three `index` actions succeed, the `errors` field must be `false`. This is a small batch to verify connectivity and mapping.
 
-### 12.4. Tạo batch lớn hơn bằng cách lặp operation
+### 12.4. Generate a Larger Batch by Repeating Operations
 
-Ví dụ sau tạo một NDJSON file gồm 500 document nhỏ với ID ổn định:
+The following snippet generates an NDJSON file with 500 small documents and stable IDs:
 
 ~~~bash
 : > batch-500.ndjson
@@ -605,10 +605,10 @@ for i in $(seq 1 500); do
   printf '{"title":"Product %s Bluetooth","category":"audio","description":"Synthetic document for batch sizing","price":100000,"sequence":%s}\n' "$i" "$i" >> batch-500.ndjson
 done
 
-# Đo byte của NDJSON sau serialize
+# Measure NDJSON bytes after serialization
 wc -c < batch-500.ndjson
 
-# Đếm số action index
+# Count index actions
 grep -c '"index"' batch-500.ndjson
 
 curl --fail-with-body --silent --show-error \
@@ -618,11 +618,11 @@ curl --fail-with-body --silent --show-error \
   --data-binary @batch-500.ndjson
 ~~~
 
-Vì mỗi document có hai dòng, grep -c '"index"' cho số action chứ không phải tổng số dòng. Đây là cách đo đơn giản cho file lab; trong ứng dụng, đếm operation ở lúc tạo action, không quét lại chuỗi JSON.
+Because each document spans two lines, `grep -c '"index"'` gives the action count rather than the total line count. This is a quick measurement trick for lab files; in applications, count operations when constructing actions rather than scanning serialized JSON strings.
 
-### 12.5. Kiểm tra số document và thống kê indexing
+### 12.5. Verify Document Count and Indexing Statistics
 
-Sau khi bulk hoàn tất, gọi refresh một lần cho index lab để kết quả count/search nhìn thấy dữ liệu mới:
+Once bulk ingestion finishes, call refresh once on the lab index so count/search queries see the new data:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -638,11 +638,11 @@ curl --fail-with-body --silent --show-error \
   -H "Authorization: ApiKey $ES_API_KEY"
 ~~~
 
-Kết quả count phụ thuộc batch nhỏ và batch 500 có cùng ID/đã ghi thành công. Trong lab này ID khác nhau, nên nếu cả ba document ban đầu và 500 index action đều thành công, không có thao tác khác, số document dự kiến là **503**.
+The count depends on whether the small batch and the 500-document batch had distinct IDs and succeeded. In this lab, the IDs differ, so if the initial three documents and all 500 `index` actions succeeded with no other operations, the expected document count is **503**.
 
-### 12.6. Đo latency từ client
+### 12.6. Measure Client-Side Latency
 
-took trong Bulk response là thời gian phía server báo cho request. Để benchmark, còn cần đo wall-clock ở client:
+`took` in the Bulk response is the server-reported time for the request. For benchmarking, also measure client-side wall-clock time:
 
 ~~~bash
 time curl --fail-with-body --silent --show-error \
@@ -654,17 +654,17 @@ time curl --fail-with-body --silent --show-error \
   --data-binary @batch-500.ndjson
 ~~~
 
-Đọc response file để kiểm tra errors và item status. Không coi HTTP 200 là đủ. Khi chạy lặp benchmark, dùng ID và chiến lược ghi nhất quán; nếu cần đo create mới, tạo tập ID mới hoặc reset index lab theo quy trình được kiểm soát.
+Inspect the response file to verify `errors` and item statuses. Do not treat HTTP 200 as sufficient. Across repeated benchmark runs, keep IDs and write strategies consistent; if you need to measure fresh creates, use a fresh set of IDs or reset the lab index cleanly.
 
-### 12.7. Thử tăng byte cap nhưng giữ count cap
+### 12.7. Test Increasing Byte Size While Keeping Count Cap Constant
 
-Tạo thêm một batch có description dài hơn (dữ liệu giả) nhưng cùng số document. Đo wc -c, client latency, throughput và response. Kết quả giúp thấy **cùng 500 document** nhưng payload lớn hơn có thể tạo latency và bộ nhớ cao hơn.
+Create another batch with longer synthetic `description` fields for the same document count. Measure `wc -c`, client latency, throughput, and the response. The results illustrate how **the same 500 documents** with a larger payload can drive higher latency and memory usage.
 
-Không cần tạo payload cực lớn để vượt giới hạn server. Chỉ so các mức nhỏ và quan sát xu hướng; dừng nếu 429, timeout hoặc search latency tăng rõ rệt.
+There is no need to generate huge payloads that breach server limits. Just compare small increments and observe the trend; stop if 429s, timeouts, or search latency rise noticeably.
 
-### 12.8. Dọn index lab
+### 12.8. Clean Up the Lab Index
 
-Chỉ chạy khi chắc chắn index do bạn tạo và không còn cần:
+Run this only when you are certain you created the index and no longer need it:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -672,27 +672,27 @@ curl --fail-with-body --silent --show-error \
   -H "Authorization: ApiKey $ES_API_KEY"
 ~~~
 
-Lệnh xóa toàn bộ index. Không dùng với index nghiệp vụ hoặc index dùng chung.
+This deletes the entire index. Never run this against business or shared indices.
 
-## 13. Tích hợp Java và Spring Data Elasticsearch
+## 13. Integrating with Java and Spring Data Elasticsearch
 
-### 13.1. Các tham số cần cấu hình ở client
+### 13.1. Client Parameters to Configure
 
-Một bulk ingester ở tầng Java thường cần những nhóm cấu hình sau:
+A Java-layer bulk ingester typically needs the following configuration groups:
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 |---|---|
-| Max operations | Số action tối đa trước khi flush |
-| Max size | Dung lượng NDJSON tối đa của một request |
-| Flush interval | Thời gian tối đa giữ batch chưa đầy |
-| Max concurrent requests | Số Bulk request có thể in-flight |
-| Max retries/backoff | Chính sách retry lỗi tạm thời |
-| Listener/callback | Nhận response và phân loại từng item |
-| Queue capacity | Giới hạn buffer đầu vào khi Elasticsearch chậm |
+| Max operations | Maximum number of actions before flushing |
+| Max size | Maximum NDJSON size per request |
+| Flush interval | Maximum time to hold an incomplete batch |
+| Max concurrent requests | Maximum number of in-flight Bulk requests |
+| Max retries/backoff | Retry policy for transient errors |
+| Listener/callback | Receives responses and classifies each item |
+| Queue capacity | Input buffer limit when Elasticsearch slows down |
 
-Elasticsearch Java API Client cung cấp helper **BulkIngester** trong các phiên bản phù hợp. Helper có thể gom action theo số operation, kích thước, flush interval và số request đồng thời; API cụ thể cần đối chiếu phiên bản client đang dùng. Trong Spring Data Elasticsearch, có thể dùng bulk operations qua abstraction tương ứng, nhưng vẫn cần quản lý batch byte, kết quả từng item và retry theo chính sách ứng dụng.
+The Elasticsearch Java API Client provides the **`BulkIngester`** helper in supported versions. It can batch actions by operation count, byte size, flush interval, and concurrent requests; verify exact APIs against your client version. In Spring Data Elasticsearch, you can use bulk operations via its abstractions, though you still need to manage batch bytes, item-level results, and retries according to application policy.
 
-### 13.2. Cấu hình ví dụ
+### 13.2. Example Configuration
 
 ~~~yaml
 elasticsearch:
@@ -707,9 +707,9 @@ elasticsearch:
     queue-capacity: 4
 ~~~
 
-Đây là **cấu hình phía ứng dụng**, không phải setting cluster. Sau benchmark, điều chỉnh theo payload thực, heap client, tải cluster và SLA. Nếu helper client chỉ cung cấp giới hạn operation/size riêng, không tự giả định nó cũng quản lý backpressure hay retry theo đúng quy tắc nghiệp vụ; hãy đọc callback và triển khai phần còn thiếu.
+These are **application-side settings**, not cluster settings. After benchmarking, tune them to match actual payloads, client heap, cluster load, and SLAs. If a client helper only enforces operation/size bounds, do not assume it also handles backpressure or business-specific retries; inspect callbacks and implement the missing logic.
 
-### 13.3. Pseudocode xử lý response
+### 13.3. Response-Handling Pseudocode
 
 ~~~java
 void handleBulkResponse(BulkResponse response) {
@@ -740,38 +740,38 @@ void handleBulkResponse(BulkResponse response) {
 }
 ~~~
 
-Đây là **pseudocode**, không phải API Java có thể biên dịch nguyên trạng. Cấu trúc response/callback khác nhau theo phiên bản client; cần giữ lại operation gốc hoặc đủ dữ liệu để retry item lỗi mà không gửi lại toàn bộ batch.
+This is **pseudocode**, not Java code guaranteed to compile verbatim. Exact response and callback structures vary across client versions; retain the original operation or enough information to retry failed items without resending the whole batch.
 
-### 13.4. Tính idempotency và version
+### 13.4. Idempotency and Versioning
 
-Khi ghi dữ liệu từ event/CDC:
+When writing data from events or CDC:
 
-- Dùng ID document ổn định theo khóa nghiệp vụ.
-- Nếu nguồn có version tăng đơn điệu, xem xét external versioning hoặc kiểm tra version ở projector.
-- Tránh script update không idempotent nếu có khả năng retry sau timeout.
-- Không dùng ID tự sinh cho dữ liệu cần replay mà chưa có khóa chống trùng.
-- Lưu kết quả theo item, checkpoint sau khi xử lý theo chính sách delivery và chạy reconciliation định kỳ.
+- Use a stable document ID derived from the business key.
+- If the source provides a monotonically increasing version, consider external versioning or check versions in the projector.
+- Avoid non-idempotent update scripts if timeout retries can occur.
+- Do not use auto-generated IDs for replayable data without a deduplication key.
+- Record item-level outcomes, checkpoint after processing per delivery semantics, and run periodic reconciliation.
 
-## 14. Chẩn đoán lỗi khi batch quá lớn hoặc quá nhỏ
+## 14. Diagnosing Issues When Batches Are Too Large or Too Small
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Rất nhiều request nhỏ, throughput thấp | Overhead HTTP/serialization cao | Tăng count/byte cap từng bước |
-| Một batch chậm bất thường | Payload lớn, nhiều shard hoặc ingest pipeline nặng | Đo byte, phân bố shard, pipeline và item latency |
-| HTTP 413 hoặc lỗi request quá lớn | Vượt giới hạn server/proxy | Chia batch nhỏ hơn, xác minh giới hạn thực tế |
-| HTTP 429 hoặc item 429 | Cluster không tiếp nhận kịp | Giảm concurrency, backoff, backpressure |
-| Client heap tăng nhanh | Nhiều batch lớn đang buffer/in-flight | Giảm byte cap, concurrency và queue capacity |
-| JVM GC pause tăng | Áp lực memory phía client/server | Kiểm tra heap, object serialization, indexing pressure |
-| errors=true dù HTTP 200 | Partial item failures | Đọc từng item và retry có chọn lọc |
-| Timeout, không biết server đã ghi chưa | Response bị mất sau xử lý một phần/toàn bộ | ID ổn định, idempotency, reconciliation |
-| Search chậm trong lúc bulk | CPU/I/O/merge contention, refresh quá thường xuyên | Giảm ingest rate, xem refresh và merge metrics |
-| Một shard có rejection cao | Routing skew hoặc shard nóng | Kiểm tra routing key, phân bố và write load |
-| Tăng batch không tăng docs/s | Đã chạm nút thắt khác | Giữ batch nhỏ hơn; tối ưu pipeline, disk, shard hoặc concurrency |
-| Bulk response quá lớn | Nhiều item/metadata lỗi, response giữ trong RAM | Giảm batch, lọc response nếu phù hợp, xử lý streaming |
+| Many tiny requests, low throughput | High HTTP/serialization overhead | Increase count/byte caps step-by-step |
+| An unusually slow batch | Large payload, many shards, or heavy ingest pipeline | Measure bytes, shard distribution, pipeline, and item latency |
+| HTTP 413 or request-too-large error | Exceeded server/proxy limit | Use smaller batches and verify actual limits |
+| HTTP 429 or 429 item errors | Cluster cannot keep up | Lower concurrency, apply backoff and backpressure |
+| Client heap grows rapidly | Too many large batches buffered or in-flight | Reduce byte cap, concurrency, and queue capacity |
+| JVM GC pauses increase | Client or server memory pressure | Inspect heap, object serialization, and indexing pressure |
+| `errors=true` despite HTTP 200 | Partial item failures | Inspect each item and retry selectively |
+| Timeout, unknown whether server committed | Response lost after partial or full execution | Use stable IDs, idempotency, and reconciliation |
+| Search slows down during bulk | CPU/I/O/merge contention or overly frequent refreshes | Throttle ingest rate; inspect refresh and merge metrics |
+| High rejections on a single shard | Routing skew or hot shard | Inspect routing keys, distribution, and write load |
+| Larger batches stop increasing docs/s | Hit another bottleneck | Keep batches smaller; optimize pipeline, disk, shards, or concurrency |
+| Oversized Bulk response | Many error items/metadata held in RAM | Shrink batches, filter responses if appropriate, or stream processing |
 
-### 14.1. API quan sát hữu ích
+### 14.1. Useful Observability APIs
 
-Tùy quyền và deployment, có thể kiểm tra:
+Depending on permissions and deployment, inspect:
 
 ~~~http
 GET /_nodes/stats/indexing_pressure,thread_pool,fs,indices
@@ -780,76 +780,76 @@ GET /{index}/_stats/indexing,refresh,merge,docs
 GET /_cat/shards/{index}?v=true
 ~~~
 
-- **Indexing pressure** giúp nhận diện áp lực memory liên quan indexing.
-- **Thread pool write queue/rejections** cho thấy node không tiếp nhận kịp.
-- **Merge stats** giúp xem chi phí hợp nhất segment.
-- **Shard stats** hỗ trợ phát hiện phân bố dung lượng/tải không đều.
+- **Indexing pressure** helps identify memory pressure tied to indexing.
+- **Write thread-pool queue/rejections** reveal when nodes cannot keep up.
+- **Merge stats** expose the cost of segment merging.
+- **Shard stats** help detect uneven storage or load distribution.
 
-Tên metric và khả năng truy cập có thể khác giữa phiên bản và dịch vụ managed. Không dùng CAT API làm giao diện parse ổn định trong ứng dụng; ưu tiên JSON stats API cho giám sát tự động.
+Metric names and availability can differ across versions and managed services. Do not rely on the CAT API as a stable programmatic parsing interface; prefer JSON stats APIs for automated monitoring.
 
-## 15. Những hiểu lầm thường gặp
+## 15. Common Misconceptions
 
-| Hiểu lầm | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| Batch 1.000 document luôn tốt | Còn phụ thuộc byte/document, mapping, shard và pipeline |
-| Chỉ cần giới hạn byte | Số item quá lớn vẫn gây response/retry và thời gian xử lý dài |
-| Chỉ cần giới hạn count | Document lớn có thể làm payload vượt giới hạn |
-| 100 MB là kích thước batch nên dùng | Đó là giới hạn HTTP phổ biến mặc định, không phải mục tiêu hiệu năng |
-| Bulk HTTP 200 nghĩa là mọi item thành công | Phải kiểm tra errors và từng items |
-| Retry toàn bộ batch là an toàn | Có thể gây duplicate hoặc lặp side effects |
-| Tăng concurrency luôn tăng throughput | Có thể gây 429, memory pressure và queue |
-| Flush interval đồng nghĩa refresh interval | Một cái gửi request từ client; một cái làm dữ liệu searchable |
-| Batch lớn sẽ giảm merge | Refresh policy, segment và workload quyết định; batch chỉ là một yếu tố |
-| Count/byte cap phải cùng đạt mới flush | Chạm **một trong hai** ngưỡng là phải gửi |
-| Đếm ký tự là đủ để tính payload | Cần đo byte UTF-8 của NDJSON đã serialize |
-| Một batch là transaction | Các item có thể thành công/thất bại độc lập |
+| A 1,000-document batch is always good | Depends on bytes/document, mapping, shards, and pipelines |
+| Limiting bytes alone is enough | Excessive item counts still inflate responses, retries, and processing time |
+| Limiting count alone is enough | Large documents can push payloads past limits |
+| 100 MB is the recommended batch size | That is a common default HTTP limit, not a performance target |
+| Bulk HTTP 200 means every item succeeded | Always inspect `errors` and each element in `items` |
+| Retrying the entire batch is safe | Can cause duplicates or repeated side effects |
+| Increasing concurrency always raises throughput | Can trigger 429s, memory pressure, and queue growth |
+| Flush interval equals refresh interval | One sends client requests; the other makes data searchable |
+| Larger batches reduce merges | Refresh policy, segments, and workload drive merges; batch size is only one factor |
+| Both count and byte caps must be met before flushing | Reaching **either** threshold triggers a flush |
+| Counting characters suffices for payload size | Must measure UTF-8 bytes of serialized NDJSON |
+| A batch is a transaction | Items can succeed or fail independently |
 
-## 16. Checklist trước khi đưa batch size vào production
+## 16. Pre-Production Batch Sizing Checklist
 
-- [ ] Đã đo phân bố kích thước document bằng byte UTF-8, gồm mean/p95/p99/max.
-- [ ] Có giới hạn **max operations** và **max payload bytes**.
-- [ ] Đo byte sau serialization, gồm metadata, source/update và newline.
-- [ ] Có flush interval và drain buffer khi shutdown có kiểm soát.
-- [ ] Đã kiểm tra giới hạn HTTP của Elasticsearch, proxy và dịch vụ managed.
-- [ ] Không đặt batch sát hard limit; có headroom cho biến động kích thước.
-- [ ] Đã benchmark nhiều mức byte/count trên cùng corpus và mapping.
-- [ ] Đo docs/s, MiB/s, p95/p99, errors, memory, indexing pressure, queue và merge.
-- [ ] Điều chỉnh concurrency độc lập với batch size.
-- [ ] Có bounded queue và backpressure khi Elasticsearch chậm.
-- [ ] Kiểm tra errors và mọi item trong Bulk response.
-- [ ] Retry chọn lọc lỗi tạm thời với exponential backoff + jitter.
-- [ ] Có ID ổn định/versioning để xử lý timeout và retry.
-- [ ] Không ép refresh sau mỗi batch nếu SLA không yêu cầu.
-- [ ] Đã đo search latency khi ingest đồng thời với workload người dùng.
-- [ ] Có logging/metrics theo batch ID và item ID, không log secret hoặc dữ liệu nhạy cảm.
-- [ ] Đã thử tình huống 429, 413, mapping error, timeout và shutdown.
+- [ ] Measured document size distribution in UTF-8 bytes, including mean, p95, p99, and max.
+- [ ] Enforced both **max operations** and **max payload bytes**.
+- [ ] Measured bytes after serialization, including metadata, source/update lines, and newlines.
+- [ ] Configured a flush interval and graceful buffer drain on shutdown.
+- [ ] Checked HTTP size limits across Elasticsearch, proxies, and managed services.
+- [ ] Left headroom below hard limits to accommodate size variance.
+- [ ] Benchmarked multiple byte/count configurations on the same corpus and mapping.
+- [ ] Measured docs/s, MiB/s, p95/p99 latency, errors, memory, indexing pressure, queues, and merges.
+- [ ] Tuned concurrency independently from batch size.
+- [ ] Implemented bounded queues and backpressure when Elasticsearch slows down.
+- [ ] Checked `errors` and every item in the Bulk response.
+- [ ] Implemented selective retries on transient errors with exponential backoff + jitter.
+- [ ] Used stable IDs/versioning to handle timeouts and retries safely.
+- [ ] Avoided forcing refreshes after every batch unless required by SLA.
+- [ ] Measured search latency while ingesting concurrently with user traffic.
+- [ ] Added logging/metrics by batch ID and item ID without logging secrets or sensitive data.
+- [ ] Tested 429, 413, mapping errors, timeouts, and shutdown scenarios.
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-Check Exercises
 
-1. Vì sao hai batch cùng 1.000 document có thể khác nhau rất lớn về dung lượng?
-2. Một Bulk request gồm 700 index, 200 update và 100 delete. Có bao nhiêu operation và có bao nhiêu dòng NDJSON tối thiểu nếu mỗi action hợp lệ có đúng số dòng cơ bản?
-3. Tại sao phải tính cả metadata action và newline khi đặt byte cap?
-4. Nếu max operations là 1.000 nhưng byte cap đạt sau 240 document, client nên làm gì?
-5. Một document đơn lẻ lớn hơn max payload bytes. Vì sao không thể chia JSON tùy ý giữa hai Bulk request?
-6. Khi nào nên tăng batch size, khi nào nên giảm concurrency?
-7. Bulk response HTTP 200 nhưng errors=true. Hãy mô tả cách chỉ retry item 429 và giữ item 400 trong dead-letter queue.
-8. Client timeout sau khi gửi request có nghĩa gì về trạng thái các document ở server? Vì sao ID ổn định quan trọng?
-9. Phân biệt flushInterval của client BulkIngester với index.refresh_interval của Elasticsearch.
-10. Thiết kế benchmark có ít nhất năm cấu hình batch, ghi nhận throughput, p95/p99, memory, 429 và search latency.
-11. Vì sao phải đo cả documents/s và MiB/s khi document có kích thước không đồng đều?
-12. Một tenant có routing key chiếm 60% lượng ghi. Tăng concurrency toàn client có thể làm vấn đề nào nặng hơn?
-13. Nếu throughput không tăng từ 5 MiB lên 10 MiB nhưng latency tăng mạnh, bạn chọn cấu hình nào và vì sao?
-14. Nêu chính sách retry khác nhau cho 429, 400, 409 và 413.
-15. Hãy đề xuất count cap, byte cap, flush interval và concurrency cho một workload document nhỏ; giải thích cách bạn sẽ xác nhận lựa chọn bằng benchmark.
+1. Why can two batches of 1,000 documents each differ drastically in byte size?
+2. A Bulk request contains 700 `index`, 200 `update`, and 100 `delete` actions. How many operations are there, and what is the minimum number of NDJSON lines if each valid action uses its standard line count?
+3. Why must action metadata and newlines be included when enforcing a byte cap?
+4. If `max_operations` is 1,000 but the byte cap is reached after 240 documents, what should the client do?
+5. A single document exceeds `max_payload_bytes`. Why can't you split its JSON arbitrarily across two Bulk requests?
+6. When should you increase batch size, and when should you lower concurrency?
+7. The Bulk response returns HTTP 200 with `errors=true`. Describe how to retry only 429 items while routing 400 items to a dead-letter queue.
+8. What does a client timeout after sending a request tell you about document state on the server? Why do stable IDs matter?
+9. Distinguish between `flushInterval` in client `BulkIngester` and `index.refresh_interval` in Elasticsearch.
+10. Design a benchmark with at least five batch configurations, recording throughput, p95/p99 latency, memory, 429s, and search latency.
+11. Why should you measure both documents/s and MiB/s when document sizes vary?
+12. One tenant's routing key accounts for 60% of write volume. Which problem can increasing client-wide concurrency make worse?
+13. If throughput does not improve from 5 MiB to 10 MiB while latency rises sharply, which configuration would you choose and why?
+14. State the distinct retry policies for 429, 400, 409, and 413.
+15. Propose a count cap, byte cap, flush interval, and concurrency for a small-document workload, and explain how you would validate the choices via benchmarking.
 
-## 18. Tài liệu tham khảo chính thức
+## 18. Official References
 
-- [Elasticsearch — Bulk API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-bulk): NDJSON format, action metadata, response và partial failures.
-- [Elasticsearch — Tune for indexing speed](https://www.elastic.co/docs/deploy-manage/production-guidance/optimize-performance/indexing-speed): tăng dần bulk size, indexing throughput và các yếu tố ảnh hưởng.
-- [Elasticsearch — Indexing pressure](https://www.elastic.co/docs/reference/elasticsearch/index-settings/pressure): cơ chế áp lực tài nguyên liên quan indexing.
-- [Elasticsearch — Nodes stats API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-nodes-stats): metrics node, indexing, thread pool, filesystem và indices.
-- [Elasticsearch — CAT thread pool API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-cat-thread-pool): quan sát queue và rejection trong terminal.
-- [Elasticsearch Java API Client — Bulk helpers](https://www.elastic.co/docs/reference/elasticsearch/clients/java/usage/bulk): BulkIngester, buffer, flush và callback trong Java.
-- [Elasticsearch — Refresh parameter](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/refresh-parameter): phân biệt hành vi refresh khi ghi.
+- [Elasticsearch — Bulk API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-bulk): NDJSON format, action metadata, responses, and partial failures.
+- [Elasticsearch — Tune for indexing speed](https://www.elastic.co/docs/deploy-manage/production-guidance/optimize-performance/indexing-speed): incrementally increasing bulk size, indexing throughput, and influencing factors.
+- [Elasticsearch — Indexing pressure](https://www.elastic.co/docs/reference/elasticsearch/index-settings/pressure): resource pressure mechanisms during indexing.
+- [Elasticsearch — Nodes stats API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-nodes-stats): node metrics, indexing, thread pools, filesystem, and indices.
+- [Elasticsearch — CAT thread pool API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-cat-thread-pool): observing queues and rejections in the terminal.
+- [Elasticsearch Java API Client — Bulk helpers](https://www.elastic.co/docs/reference/elasticsearch/clients/java/usage/bulk): `BulkIngester`, buffering, flushing, and callbacks in Java.
+- [Elasticsearch — Refresh parameter](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/refresh-parameter): distinguishing refresh behaviors on writes.
 
-**Ghi nhớ:** batch tốt là batch được giới hạn đồng thời theo **số operation** và **byte NDJSON thực tế**. Flush khi chạm một trong hai ngưỡng hoặc hết thời gian chờ; sau đó benchmark với concurrency và workload đọc thực tế. Throughput cao chỉ có giá trị khi latency, bộ nhớ, tỷ lệ lỗi và khả năng phục hồi vẫn nằm trong mục tiêu vận hành.
+**Key takeaway:** a good batch is simultaneously bounded by **operation count** and **actual NDJSON bytes**. Flush when either threshold is hit or the wait timer expires; then benchmark alongside concurrency and real read workloads. High throughput is only valuable when latency, memory usage, error rates, and recovery capability remain within operational targets.

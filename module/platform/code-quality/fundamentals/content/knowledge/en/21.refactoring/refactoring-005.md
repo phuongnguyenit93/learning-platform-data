@@ -1,151 +1,151 @@
-# Thực hiện từng bước nhỏ có thể kiểm tra và hoàn tác
+# Executing Small, Verifiable, and Reversible Steps
 
-Một nhóm muốn cải thiện phương thức xử lý đơn hàng đang dài và khó hiểu. Phương án hấp dẫn là viết lại toàn bộ trong một nhánh lớn, đổi tên các lớp, tách repository, thêm abstraction mới rồi chạy test ở cuối. Nếu kết quả sai, nhóm sẽ phải tìm lỗi trong hàng chục thay đổi xảy ra cùng lúc. Nếu đã triển khai và phát sinh sự cố, việc quay lại phiên bản cũ cũng có thể không đơn giản.
+A team wants to improve an order-processing method that has become long and hard to understand. The tempting option is rewriting everything on a large branch—renaming classes, extracting repositories, adding new abstractions, and running tests at the end. If results go wrong, the team will have to hunt for the bug across dozens of simultaneous changes. Once deployed, if an incident occurs, reverting to the old version may not be simple either.
 
-Cách an toàn hơn là **tái cấu trúc theo các bước nhỏ, mỗi bước có mục tiêu rõ ràng, có bằng chứng kiểm chứng và có phương án hoàn tác**. Việc cải thiện cấu trúc lúc ấy trở thành một chuỗi quyết định có thể quan sát, thay vì một cuộc viết lại mà không biết chính xác lúc nào hành vi bắt đầu thay đổi.
+A safer approach is **refactoring in small steps, each with a clear goal, verification evidence, and a rollback plan**. Improving structure then becomes an observable sequence of decisions, rather than a rewrite where nobody knows when behavior started changing.
 
-Bài học thuộc chương **Tái cấu trúc** của **CODE_QUALITY_FUNDAMENTALS**. Theo mục tiêu của module — hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không — bài này hướng dẫn lựa chọn bước refactor vừa đủ nhỏ, bảo vệ hành vi, tách thay đổi cấu trúc khỏi thay đổi nghiệp vụ, tổ chức commit có thể xem lại và phân biệt **hoàn tác mã nguồn** với **khôi phục hệ thống đã triển khai**.
+This lesson belongs to the **Refactoring** chapter of **CODE_QUALITY_FUNDAMENTALS**. Aligned with the module's goal—understanding the properties that determine whether source code is **reliable, understandable, and easy to change**—this lesson guides you in choosing refactoring steps small enough to protect behavior, separating structural changes from business changes, organizing reviewable commits, and distinguishing **reverting source code** from **rolling back a deployed system**.
 
-## 1. Refactoring là gì, và điều gì không phải refactoring?
+## 1. What Is Refactoring, and What Is Not?
 
-**Refactoring (tái cấu trúc mã)** là thay đổi cấu trúc bên trong nhằm làm mã dễ hiểu, dễ kiểm thử hoặc dễ thay đổi hơn, trong khi **giữ hành vi quan sát được theo hợp đồng đang áp dụng**.
+**Refactoring** is changing internal structure to make code easier to understand, test, or modify, while **preserving observable behavior under the active contract**.
 
-Ví dụ:
+Examples:
 
-- Trích một đoạn tính tổng tiền thành phương thức có tên rõ hơn, giữ nguyên công thức.
-- Đổi tên biến cục bộ `x` thành `subtotalVnd`, không đổi kiểu và dữ liệu.
-- Tách logic tính giá khỏi phần định dạng báo cáo nhưng vẫn trả đúng cùng kết quả.
-- Bỏ tầng chuyển tiếp không có trách nhiệm riêng sau khi xác minh không có hợp đồng public phụ thuộc.
-- Đưa một phụ thuộc I/O vào ranh giới rõ để kiểm thử tính toán độc lập, không đổi hành vi nghiệp vụ.
+- Extracting a subtotal calculation snippet into a clearer method while keeping the same formula.
+- Renaming local variable `x` to `subtotalVnd` without changing types or data.
+- Separating pricing logic from report formatting while still returning the exact same result.
+- Removing a pass-through forwarding layer with no separate responsibility after confirming no public contract depends on it.
+- Moving an I/O dependency behind a clear boundary to test calculations independently without altering business behavior.
 
-Những việc dưới đây **không thuần túy là refactor**:
+The following are **not purely refactoring**:
 
-- Đổi ngưỡng miễn phí vận chuyển từ 500.000 VND thành 600.000 VND.
-- Sửa lỗi tính tiền bị làm tròn sai.
-- Thêm trường vào response mà client trước đây không nhận.
-- Thay thời điểm gửi email hay phát sự kiện theo cách caller quan sát được.
-- Đổi thứ tự ghi dữ liệu làm thay đổi transaction hoặc khả năng retry.
-- Thay đổi độ tươi dữ liệu khi thêm cache.
+- Raising the free-shipping threshold from 500,000 VND to 600,000 VND.
+- Fixing a bug where money was rounded incorrectly.
+- Adding a field to a response that clients previously did not receive.
+- Changing when emails are sent or events are emitted in a way callers can observe.
+- Changing data write ordering in a way that alters transactions or retry capability.
+- Altering data freshness by adding a cache.
 
-Những thay đổi đó có thể cần thiết và mang lại giá trị, nhưng cần được mô tả như **thay đổi hành vi**, **sửa lỗi** hoặc **thay đổi vận hành**, với test và quy trình triển khai phù hợp. Việc gọi tất cả là “refactor” dễ khiến reviewer bỏ sót tác động.
+Those changes may be necessary and valuable, yet they must be described as **behavior changes**, **bug fixes**, or **operational changes**, with matching tests and deployment processes. Calling everything "refactoring" makes it easy for reviewers to miss impacts.
 
-### 1.1. Hành vi cần giữ không chỉ là giá trị trả về
+### 1.1. Behavior to Preserve Is More Than Return Values
 
-| Ranh giới | Điều cần hỏi trước khi sửa |
+| Boundary | Question to Ask Before Editing |
 | --- | --- |
-| **Kết quả nghiệp vụ** | Cùng dữ liệu có cho cùng tổng tiền, quyền và trạng thái không? |
-| **Lỗi và ngoại lệ** | Loại lỗi, mã lỗi và điều kiện xảy ra có phải hợp đồng với caller không? |
-| **I/O và tác dụng phụ** | Có ghi DB, gửi email, phát event, tạo file hoặc gọi API ở thời điểm khác không? |
-| **Thứ tự và tính nguyên tử** | Có thay đổi thứ tự ghi, ranh giới transaction hoặc cách phục hồi không? |
-| **Đồng thời** | Có đổi vùng state dùng chung, lock hoặc thứ tự có thể xảy ra không? |
-| **Hợp đồng public** | Chữ ký method, JSON, schema, topic hoặc API có được bên ngoài sử dụng không? |
-| **Tài nguyên và hiệu năng** | Có tác động đáng kể đến bộ nhớ, độ trễ hoặc số lần gọi hệ thống ngoài không? |
-| **Bảo mật** | Quyền truy cập và mức lộ dữ liệu có được giữ như yêu cầu không? |
+| **Business results** | Do identical inputs yield the same totals, permissions, and states? |
+| **Errors and exceptions** | Are error types, codes, and trigger conditions contractual with callers? |
+| **I/O and side effects** | Are DB writes, emails, events, files, or API calls happening at different times? |
+| **Ordering and atomicity** | Does it change write order, transaction boundaries, or recovery behavior? |
+| **Concurrency** | Does it change shared state scopes, locks, or possible execution orders? |
+| **Public contract** | Are method signatures, JSON, schemas, topics, or APIs used externally? |
+| **Resources and performance** | Is there significant impact on memory, latency, or external call counts? |
+| **Security** | Are access controls and data exposure limits maintained as required? |
 
-Không phải chi tiết nội bộ nào cũng cần giữ nguyên. Ví dụ, số lần gọi một helper private có thể thay đổi khi tách phương thức. Điều cần giữ là **hành vi mà người dùng, các bên tích hợp và hợp đồng kỹ thuật liên quan có quyền dựa vào**.
+Not every internal detail needs to stay identical. For example, how many times a private helper is called can change when extracting methods. What must hold is **the behavior that users, integrators, and relevant technical contracts are entitled to rely on**.
 
-Trong một số trường hợp mã cũ có bug. **Giữ nguyên bug không phải mục tiêu cuối cùng**; điều quan trọng là phân biệt rõ giai đoạn tái cấu trúc với giai đoạn sửa lỗi để biết kết quả nào đã thay đổi, tại sao và có test bảo vệ hay không.
+In some cases, legacy code has bugs. **Preserving bugs is not the final goal**; what matters is clearly separating the refactoring phase from the bug-fixing phase so everyone knows what output changed, why, and whether tests protect it.
 
-## 2. Vì sao bước nhỏ lại dễ kiểm chứng và hoàn tác?
+## 2. Why Are Small Steps Easier to Verify and Revert?
 
-Một thay đổi nhỏ tạo ra **ít giả thuyết cần kiểm tra cùng lúc**. Khi chuyển từ một trạng thái “xanh” sang trạng thái “đỏ”, nhóm biết phạm vi thay đổi vừa diễn ra và có thể sửa hoặc quay lại ngay.
+A small change creates **fewer hypotheses to test at once**. When transitioning from a "green" state to a "red" state, the team knows the exact scope that just changed and can fix or revert immediately.
 
-Một vòng lặp thực dụng:
+A pragmatic loop:
 
 ~~~mermaid
 flowchart TD
-    A[Chọn một vấn đề cấu trúc cụ thể] --> B[Giữ baseline xanh]
-    B --> C[Đảm bảo test bảo vệ hành vi]
-    C --> D[Thực hiện một biến đổi nhỏ]
-    D --> E[Kiểm tra nhanh và review diff]
-    E --> F{Đạt yêu cầu?}
-    F -- Có --> G[Commit mốc nhỏ có ý nghĩa]
-    F -- Không --> H[Sửa trong phạm vi nhỏ hoặc hoàn tác]
+    A[Pick one concrete structural problem] --> B[Keep baseline green]
+    B --> C[Ensure tests protect behavior]
+    C --> D[Perform one small transformation]
+    D --> E[Quick verification and diff review]
+    E --> F{Meets expectations?}
+    F -- Yes --> G[Commit meaningful small milestone]
+    F -- No --> H[Fix within small scope or revert]
     H --> B
-    G --> I{Còn vấn đề cần giải quyết?}
-    I -- Có --> A
-    I -- Không --> J[Kiểm chứng tích hợp và chuẩn bị bàn giao]
+    G --> I{More problems to solve?}
+    I -- Yes --> A
+    I -- No --> J[Integration verification and prepare handoff]
 ~~~
 
-**Bước nhỏ** không có nghĩa “chỉ thay đúng một dòng”. Một bước phù hợp là thay đổi có thể diễn đạt rõ:
+**A small step** does not mean "change strictly one line". An appropriate step is a change that can be clearly stated:
 
-> “Đưa đoạn tính subtotal sang phương thức `calculateSubtotalVnd`, giữ nguyên dữ liệu, thứ tự phép tính và điều kiện lỗi.”
+> "Move subtotal computation into `calculateSubtotalVnd`, keeping data, calculation order, and error conditions identical."
 
-Bước quá lớn có thể là “viết lại toàn bộ checkout và đồng thời thêm chính sách thanh toán mới”. Bước quá nhỏ cũng có thể gây nhiễu nếu chia một thay đổi logic thành nhiều commit không tự đọc hiểu được. Mục tiêu là **đơn vị thay đổi có thể kiểm chứng và có ý nghĩa**, không chạy theo số dòng.
+An overly large step might be "rewrite the whole checkout while adding a new payment policy". Too tiny a step can also add noise if a single logical change is fragmented into unreadable commits. The aim is **a verifiable, meaningful unit of change**, not chasing line counts.
 
-### 2.1. Ba tiêu chí để chọn kích thước bước
+### 2.1. Three Criteria for Choosing Step Size
 
-1. **Một lý do chính:** reviewer có thể nói rõ ta đang cải thiện điều gì.
-2. **Bằng chứng nhanh:** có test, phép kiểm tra cấu trúc hoặc đối chiếu hành vi phù hợp ngay sau bước đó.
-3. **Đường lui rõ:** biết cách trở về trạng thái tốt trước đó mà không phải tháo gỡ hàng loạt thay đổi không liên quan.
+1. **One primary reason:** reviewers can clearly state what is being improved.
+2. **Fast evidence:** tests, structural checks, or behavioral comparisons run right after the step.
+3. **Clear exit path:** you know how to return to the prior good state without untangling unrelated edits.
 
-Nếu một bước vừa đổi dữ liệu đầu vào, vừa thay SQL, vừa dời transaction và thêm caching, rất khó biết lỗi đến từ đâu. Nên chia theo ranh giới.
+If one step changes input data, swaps SQL, shifts transactions, and adds caching together, finding the source of a failure becomes very hard. Split along boundaries.
 
-### 2.2. Refactor theo bước nhỏ không thay thế thiết kế
+### 2.2. Small-Step Refactoring Does Not Replace Design
 
-Các bước nhỏ vẫn cần **đích đến hợp lý**. Nếu cứ trích method ngẫu nhiên, code có thể xuất hiện nhiều lớp mỏng, khó đọc và làm phụ thuộc tăng.
+Small steps still need a **sensible destination**. Randomly extracting methods can leave code with thin layers that are hard to follow and increase dependencies.
 
-Trước khi bắt đầu, hãy mô tả **khó khăn hiện tại** và **dấu hiệu thành công**: chẳng hạn “để thay quy tắc giảm giá, chỉ phải sửa một policy và test tương ứng; phần xuất báo cáo không phụ thuộc trực tiếp vào công thức tính”.
+Before starting, describe the **current friction** and **sign of success**: for example, "to change the discount rule, only one policy and its tests need editing; report rendering no longer depends directly on pricing formulas".
 
-Mục tiêu này cho phép nhóm dừng khi vấn đề đã được giải quyết, thay vì tiếp tục tách lớp vì muốn kiến trúc trông “đẹp”.
+This goal lets the team stop once the issue is solved, rather than endlessly splitting classes just to make the architecture look "clean".
 
-## 3. Chuẩn bị baseline và bằng chứng bảo vệ hành vi
+## 3. Preparing a Baseline and Protective Evidence
 
-Trước refactor, cần xác định **trạng thái ban đầu đáng tin**:
+Before refactoring, establish a **trustworthy starting state**:
 
-- Phiên bản mã, cấu hình và môi trường đang được dùng.
-- Các test liên quan đang qua hay đang lỗi từ trước.
-- Đầu vào, đầu ra và hợp đồng nghiệp vụ nào cần giữ.
-- Hệ thống ngoài nào tham gia và cần integration test.
-- Những hành vi chưa rõ hoặc đang có lỗi đã biết.
-- Khả năng quay lại commit và khả năng quay lại phiên bản triển khai.
+- Code version, configuration, and environment in use.
+- Whether relevant tests are passing or already failing beforehand.
+- Which inputs, outputs, and business contracts must stay intact.
+- Which external systems participate and require integration tests.
+- Unclear behaviors or known pre-existing bugs.
+- Ability to revert commits and roll back deployed versions.
 
-Không nhất thiết đạt 100% coverage mới được refactor. Nhưng với vùng rủi ro, cần có **bằng chứng đủ nhạy để phát hiện sai lệch quan trọng**.
+You do not need 100% coverage to refactor. Yet for risky areas, you need **evidence sensitive enough to detect critical deviations**.
 
-### 3.1. Characterization test và test theo đặc tả
+### 3.1. Characterization Tests vs. Spec-Based Tests
 
-**Characterization test** ghi lại hành vi quan sát được của mã hiện tại. Nó hữu ích khi code cũ ít tài liệu, khó nhìn hết các nhánh và muốn tránh thay đổi vô ý.
+**Characterization tests** record observed behavior of current code. They help when legacy code has sparse documentation, convoluted branches, and risk of accidental changes.
 
-Tuy nhiên, nếu behavior cũ vốn sai, snapshot hoặc golden output có thể **đóng băng bug**. Vì thế:
+However, if old behavior is wrong, snapshots or golden outputs can **freeze bugs**. Therefore:
 
-- Ghi rõ trường hợp test chỉ mô tả **hành vi hiện tại**.
-- Với quy tắc quan trọng, xác nhận **expected** từ đặc tả hoặc người sở hữu nghiệp vụ.
-- Nếu phát hiện lỗi, tạo một công việc sửa lỗi riêng với expected đúng.
-- Không âm thầm đổi expected để làm test xanh khi refactor.
+- Mark test cases that only describe **current behavior**.
+- For important rules, verify **expected** outcomes from specs or domain owners.
+- If a bug is found, create a separate bug-fixing task with the right expectation.
+- Never silently adjust expected values just to turn tests green during refactoring.
 
-### 3.2. Chọn các trường hợp có sức phân biệt
+### 3.2. Choosing Discriminating Cases
 
-Ví dụ chính sách giảm giá có ngưỡng, nên thử:
+For a discount policy with a threshold, test:
 
-| Trường hợp | Đầu vào | Điều cần xác nhận |
+| Case | Input | What to Confirm |
 | --- | --- | --- |
-| Khách VIP đúng ngưỡng | 500.000 VND | Có giảm giá |
-| Khách VIP sát dưới ngưỡng | 499.999 VND | Không giảm |
-| Khách thường trên ngưỡng | 800.000 VND | Không áp dụng ưu đãi VIP |
-| Giá trị không hợp lệ | Tổng âm | Bị từ chối theo hợp đồng |
-| Giá trị lớn | Gần giới hạn `long` | Không âm thầm tạo kết quả tràn |
-| Đầu ra văn bản | Giá trị và thứ tự các dòng | Không đổi schema báo cáo |
+| VIP exactly at threshold | 500,000 VND | Discount applies |
+| VIP just below threshold | 499,999 VND | No discount |
+| Non-VIP above threshold | 800,000 VND | VIP discount does not apply |
+| Invalid value | Negative total | Rejected per contract |
+| Large value | Near `long` limit | Does not silently produce overflowed output |
+| Text output | Values and line order | Report schema unchanged |
 
-Test gọi qua mã nhưng chỉ `assertNotNull` không đủ để bảo vệ các hành vi trên. **Mỗi test phải có oracle**: lý do tin kết quả mong đợi là đúng.
+A test that runs the code yet only calls `assertNotNull` does not protect these behaviors. **Every test must have an oracle**: a reason to trust the expected outcome is right.
 
-## 4. Ví dụ Java xuyên suốt: tách tính giá khỏi định dạng báo cáo
+## 4. Running Java Example: Separating Pricing From Report Formatting
 
-Giả sử một ứng dụng tạo báo cáo đơn hàng. Mã hiện tại xử lý cả phép tính giá và cách trình bày trong một method. Nhu cầu là **làm rõ trách nhiệm** để thay đổi chính sách giá không kéo theo mã xuất báo cáo.
+Suppose an application generates order reports. Current code handles both pricing calculations and presentation inside one method. The need is to **clarify responsibilities** so pricing policy updates do not drag in report-rendering code.
 
-Hợp đồng minh họa:
+Illustrative contract:
 
-- Đơn có `orderId` không rỗng và các dòng hàng; giá đơn vị nguyên VND không âm, số lượng dương.
-- Tổng trước giảm = tổng `unitPriceVnd × quantity`.
-- Khách VIP có tổng từ 500.000 VND trở lên được giảm `subtotal / 10`, làm tròn xuống VND nguyên.
-- Tổng phải trả = tổng trước giảm − giảm giá.
-- Báo cáo UTF-8 ở ví dụ sử dụng các dòng kết thúc bằng ký tự `\n`, cố ý **không phụ thuộc** `System.lineSeparator()`.
-- Các phép cộng, nhân và trừ dùng `Math.*Exact` để phát hiện tràn số.
+- An order has a non-blank `orderId` and line items; unit price in integer VND is non-negative, quantity is positive.
+- Subtotal before discount = sum of `unitPriceVnd × quantity`.
+- VIP customers with subtotal of 500,000 VND or more receive a `subtotal / 10` discount, rounded down to integer VND.
+- Amount due = subtotal before discount − discount.
+- The UTF-8 report in this example uses `\n` line endings, intentionally **independent of** `System.lineSeparator()`.
+- Addition, multiplication, and subtraction use `Math.*Exact` to detect numeric overflow.
 
-Đây là **quy tắc giả định cho bài học**, không phải chính sách của một hệ thống cụ thể.
+These are **hypothetical rules for this lesson**, not policies of a specific system.
 
-### 4.1. Mô hình dữ liệu đầu vào
+### 4.1. Input Data Model
 
-Ví dụ Java 17 với record bất biến:
+Java 17 example using immutable records:
 
 ~~~java
 import java.util.List;
@@ -183,9 +183,9 @@ record CheckoutOrder(
 }
 ~~~
 
-`List.copyOf` giữ snapshot cấu trúc danh sách và từ chối phần tử `null`. Nó là **bản sao nông**; đủ cho ví dụ vì `OrderLine` chỉ giữ trường bất biến. Đây là điều kiện đầu vào của cả phiên bản trước lẫn sau, không phải validation thêm giữa refactor.
+`List.copyOf` takes a structural snapshot of the list and rejects `null` elements. It is a **shallow copy**; sufficient for the example since `OrderLine` holds only immutable fields. This is an input condition for both before and after versions, not validation added mid-refactoring.
 
-### 4.2. Phiên bản trước: đúng hành vi nhưng gộp nhiều trách nhiệm
+### 4.2. Before Version: Right Behavior, Mixed Responsibilities
 
 ~~~java
 final class LegacyCheckoutReport {
@@ -215,13 +215,13 @@ final class LegacyCheckoutReport {
 }
 ~~~
 
-Mã này có thể trả kết quả đúng với hợp đồng đã nêu. **Mùi thiết kế** nằm ở việc công thức giá và định dạng báo cáo sống cùng nhau. Nếu sau này bổ sung nhiều định dạng hoặc sửa quy tắc giá, người bảo trì có thể vô ý chạm cả hai trách nhiệm.
+This code can produce the right result per the contract. The **design smell** lies in pricing formulas and report formatting living together. If more formats are added later or pricing rules change, maintainers may unintentionally touch both responsibilities.
 
-Đừng refactor bằng cách đổi ngay thuật toán giảm giá, kiểu tiền, định dạng văn bản và cấu trúc class trong một lần. Ta sẽ đi qua từng bước với mốc kiểm chứng.
+Do not refactor by changing the discount algorithm, money type, text format, and class structure all at once. Let us walk through incremental steps with verification milestones.
 
-### 4.3. Bước 0 — Viết test cho kết quả đang cam kết
+### 4.3. Step 0 — Write Tests for Committed Outputs
 
-Ví dụ JUnit 5:
+JUnit 5 example:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -280,19 +280,19 @@ class LegacyCheckoutReportTest {
 }
 ~~~
 
-Đầu ra mong đợi cần được kiểm tra với hợp đồng đã thống nhất, không chỉ lấy tự động từ bản mã cũ. Trong ví dụ, test kiểm tra cả **số tiền và thứ tự các dòng**. Nếu định dạng báo cáo là public contract, đổi thứ tự hoặc xuống dòng cũng có thể làm client bị ảnh hưởng.
+Expected outputs must be checked against the agreed contract, not pulled automatically from the old code. In the example, tests verify both **amounts and line order**. If the report format is a public contract, changing order or line breaks can impact clients too.
 
-Sau khi có baseline xanh, nhóm có thể bắt đầu thay đổi cấu trúc. Nếu test ban đầu đỏ, hãy xác định **lỗi có sẵn** trước khi đổ lỗi cho refactor.
+Once the baseline is green, the team can start changing structure. If initial tests are red, identify **pre-existing bugs** before blaming refactoring.
 
-### 4.4. Bước 1 — Extract Method cho phép tính subtotal
+### 4.4. Step 1 — Extract Method for Subtotal Calculation
 
-Thay vòng lặp trong `render` bằng một lời gọi:
+Replace the loop in `render` with a call:
 
 ~~~java
 long subtotalVnd = calculateSubtotalVnd(order);
 ~~~
 
-Đồng thời đưa **nguyên vòng lặp đang có** vào phương thức private:
+And move the **exact existing loop** into a private method:
 
 ~~~java
 private static long calculateSubtotalVnd(CheckoutOrder order) {
@@ -308,20 +308,20 @@ private static long calculateSubtotalVnd(CheckoutOrder order) {
 }
 ~~~
 
-Không đổi thứ tự phép tính, không chuyển từ `Math.addExact` sang phép `+`, và chưa chuyển sang stream chỉ vì phong cách. **Một bước chỉ trích phương thức** giúp ta dễ khẳng định thuật toán cũ và mới thực thi tương đương trên các đầu vào đã chọn.
+Do not change calculation order, do not switch `Math.addExact` to `+`, and do not convert to a stream purely for style. **A step that only extracts a method** makes it easy to confirm old and new algorithms execute equivalently on the chosen inputs.
 
-Kiểm tra sau bước:
+Checks after the step:
 
-1. Mã biên dịch được.
-2. Test báo cáo, giá trị biên và overflow vẫn xanh.
-3. Diff chỉ chứa việc tạo phương thức và thay bằng lời gọi.
-4. Không xuất hiện phụ thuộc hoặc tác dụng phụ mới.
+1. Code compiles.
+2. Report, boundary value, and overflow tests remain green.
+3. Diff contains only creating the method and replacing the loop with a call.
+4. No new dependencies or side effects appear.
 
-Đây là một **điểm dừng tốt**: nếu việc tiếp tục bị gián đoạn, mã vẫn có trạng thái hợp lệ và dễ hiểu hơn.
+This is a **good stopping point**: if work is interrupted, the code remains in a valid, cleaner state.
 
-### 4.5. Bước 2 — Gom kết quả tính toán trong đối tượng rõ ý nghĩa
+### 4.5. Step 2 — Group Calculation Results in a Meaningful Object
 
-Khi cần tách tính giá khỏi định dạng, có thể đưa các giá trị liên quan vào một kiểu dữ liệu:
+When separating pricing from formatting, related values can be grouped into a data type:
 
 ~~~java
 record PriceQuote(
@@ -331,13 +331,13 @@ record PriceQuote(
         long amountDueVnd) {}
 ~~~
 
-Trước khi chuyển logic sang class mới, có thể trích một phương thức `calculateQuote` ngay trong class cũ, trả về `PriceQuote`. Sau đó phần `render` đọc từng trường của `PriceQuote`.
+Before moving logic to a new class, you can extract a `calculateQuote` method inside the old class returning `PriceQuote`. Then `render` reads each field of `PriceQuote`.
 
-Vì **dạng văn bản đầu ra không đổi**, test cũ vẫn có giá trị. Có thể thêm unit test riêng cho `calculateQuote` nếu phương thức được đưa ra package phù hợp hoặc chuyển sang class có hợp đồng riêng. Đừng thêm một abstraction mới chỉ để tăng số lớp; `PriceQuote` có giá trị vì nó **biểu diễn kết quả nghiệp vụ thực** đang được nhiều bước sử dụng.
+Because **text output format is unchanged**, old tests remain valid. Separate unit tests for `calculateQuote` can be added if the method is exposed package-wide or moved to a class with its own contract. Do not add a new abstraction merely to raise class counts; `PriceQuote` has value because it **represents a real business result** shared across steps.
 
-### 4.6. Bước 3 — Move Method sang chính sách tính giá
+### 4.6. Step 3 — Move Method to a Pricing Policy
 
-Khi phương thức tính toán đã đứng riêng và test bảo vệ kết quả, chuyển nó sang `PricingPolicy`:
+Once the calculation method stands alone and tests protect its output, move it to `PricingPolicy`:
 
 ~~~java
 final class PricingPolicy {
@@ -367,11 +367,11 @@ final class PricingPolicy {
 }
 ~~~
 
-Đây là cùng công thức và cùng thứ tự kiểm tra như ví dụ ban đầu. Mục tiêu của bước này là **đổi nơi chịu trách nhiệm**, không phải tối ưu công thức.
+This preserves the exact formula and validation order from the original example. The goal of this step is **moving ownership of responsibility**, not optimizing the formula.
 
-Nếu có nhiều package hoặc module, bảo đảm **chiều phụ thuộc** phù hợp: chính sách giá không nên phải import lớp định dạng báo cáo, HTTP controller hoặc JDBC chỉ để tính toán.
+When multiple packages or modules exist, ensure **proper dependency direction**: the pricing policy should not have to import report formatters, HTTP controllers, or JDBC just to calculate prices.
 
-### 4.7. Bước 4 — Tách phần định dạng báo cáo
+### 4.7. Step 4 — Extract Report Formatting
 
 ~~~java
 import java.util.Objects;
@@ -394,18 +394,18 @@ final class CheckoutReportFormatter {
 }
 ~~~
 
-Lúc này:
+Now:
 
-- `PricingPolicy` chịu trách nhiệm tính giá.
-- `CheckoutReportFormatter` chịu trách nhiệm biểu diễn văn bản.
-- `PriceQuote` diễn đạt dữ liệu trung gian có ý nghĩa.
-- `CheckoutOrder` chứa đầu vào bất biến.
+- `PricingPolicy` owns pricing calculations.
+- `CheckoutReportFormatter` owns text representation.
+- `PriceQuote` expresses meaningful intermediate data.
+- `CheckoutOrder` holds immutable inputs.
 
-**Không tự ý đổi format sang JSON hoặc thêm dấu phân tách mới** trong cùng bước. Nếu muốn thay hợp đồng đầu ra, đó là một thay đổi riêng với test và kế hoạch tương thích.
+**Do not unilaterally switch the format to JSON or add new delimiters** in the same step. If you want to change the output contract, make that a separate change with tests and a compatibility plan.
 
-### 4.8. Bước 5 — Giữ facade cũ trong giai đoạn di chuyển caller
+### 4.8. Step 5 — Keep the Old Facade During Caller Migration
 
-Nếu `LegacyCheckoutReport` đang được nhiều nơi gọi, không bắt buộc sửa tất cả caller ngay. Có thể giữ một lớp tương thích:
+If `LegacyCheckoutReport` is called in many places, you do not have to update all callers right away. A compatibility class can stay:
 
 ~~~java
 final class LegacyCheckoutReport {
@@ -418,491 +418,491 @@ final class LegacyCheckoutReport {
 }
 ~~~
 
-Đây là một **tầng chuyển tiếp có mục đích và vòng đời rõ**, không phải abstraction mới “để dành”. Nó cho phép đổi cấu trúc nội bộ mà giữ điểm gọi cũ. Khi caller đã chuyển và không còn phụ thuộc tương thích, có thể xóa trong một bước khác.
+This is a **transition layer with clear purpose and lifecycle**, not a speculative abstraction kept "just in case". It allows internal restructuring while preserving the old call site. Once callers migrate and no compatibility dependency remains, it can be removed in another step.
 
-Cần kiểm tra thêm:
+Additional checks needed:
 
-- Bên ngoài repository có dùng class/phương thức cũ không?
-- Framework có nạp class qua reflection hoặc DI không?
-- Constructor hoặc exception của facade cũ có hợp đồng khác không?
-- Việc tạo phụ thuộc trong facade có tác động state, thread-safety hay tài nguyên không?
+- Do consumers outside the repository use the old class/method?
+- Does a framework load the class via reflection or DI?
+- Do constructors or exceptions of the old facade have a different contract?
+- Does instantiating dependencies inside the facade impact state, thread safety, or resources?
 
-Với ví dụ tính toán thuần này, một `PricingPolicy` dùng chung không giữ mutable state nên phù hợp. Nhưng không được sao chép mô hình khởi tạo này cho HTTP client, DB connection hoặc đối tượng giữ request state mà không xét vòng đời.
+For this pure calculation example, a shared `PricingPolicy` holds no mutable state, so it fits. Never copy this instantiation pattern for HTTP clients, DB connections, or request-stateful objects without analyzing lifecycles.
 
-## 5. Phân chia việc kiểm chứng theo từng bước
+## 5. Matching Verification to Each Step
 
-Không phải mọi bước đều cần chạy bộ end-to-end kéo dài. Nhưng mọi bước cần **phép kiểm chứng tương xứng với rủi ro**.
+Not every step needs to run a lengthy end-to-end suite. Yet every step needs **verification commensurate with its risk**.
 
-| Bước | Thay đổi dự kiến | Kiểm chứng nhanh | Kiểm chứng bổ sung |
+| Step | Expected Change | Fast Verification | Additional Verification |
 | --- | --- | --- | --- |
-| Đổi tên biến private | Cải thiện tên, không đổi dữ liệu | Compile, unit test liên quan, diff review | Tìm string/reflection nếu tên có thể bị dùng gián tiếp |
-| Extract Method | Di chuyển cùng logic | Unit test, linter, đối chiếu thứ tự phép tính | Test lỗi/overflow nếu vùng có rủi ro |
-| Move Method | Đổi nơi chứa logic | Test theo hành vi và kiểm tra phụ thuộc | Architecture test, wiring module |
-| Introduce Parameter Object | Nhóm dữ liệu có ý nghĩa | Test validate, giá trị và nullability | Serialization/compatibility nếu là hợp đồng public |
-| Tách I/O khỏi domain | Đổi ranh giới nhưng không đổi use case | Unit test với fake, test kết quả | Integration test adapter, transaction |
-| Thay đổi signature public | Có thể ảnh hưởng caller | Compile và contract tests | Tương thích SDK, consumer ngoài |
-| Chuyển cấu hình/DI | Đổi cách khởi tạo hoặc chọn implementation | Startup/wiring test | Smoke test môi trường đại diện |
-| Đổi database/schema | Có thể vượt phạm vi refactor thuần | Migration test | Mixed-version, rollback, backup/recovery theo rủi ro |
+| Rename private variable | Better naming, no data change | Compile, relevant unit tests, diff review | Search strings/reflection if name might be used indirectly |
+| Extract Method | Move identical logic | Unit tests, linter, compare calculation order | Error/overflow tests if region carries risk |
+| Move Method | Change logic location | Behavioral tests and dependency check | Architecture tests, module wiring |
+| Introduce Parameter Object | Group meaningful data | Validation, value, and nullability tests | Serialization/compatibility if part of public contract |
+| Separate I/O from domain | Change boundary, keep use case | Unit tests with fakes, outcome tests | Adapter integration tests, transactions |
+| Change public signature | May impact callers | Compile and contract tests | SDK compatibility, external consumers |
+| Shift config/DI | Change instantiation or implementation wiring | Startup/wiring test | Smoke test in representative environment |
+| Change database/schema | May exceed pure refactoring scope | Migration test | Mixed-version, rollback, backup/recovery per risk |
 
-**Compile thành công không chứng minh nghiệp vụ đúng**. Test xanh cũng chỉ chứng minh các điều kiện đã được chọn. Cần đặt lớp bằng chứng nơi có rủi ro, thay vì chạy một bộ test khổng lồ như nghi thức rồi bỏ qua kết quả.
+**Successful compilation does not prove business correctness**. Green tests only prove selected conditions. Place evidence layers where risk lives, rather than running a giant test suite ritualistically and ignoring what it actually covers.
 
-## 6. Chia commit để dễ review, bisect và hoàn tác
+## 6. Splitting Commits for Easy Review, Bisect, and Revert
 
-Một commit refactor tốt nên chứa **một thay đổi có lý do rõ và ở trạng thái có thể kiểm tra được**. Ví dụ lịch sử hợp lý:
+A good refactoring commit should contain **one change with a clear rationale, left in a verifiable state**. Example reasonable history:
 
 ~~~text
-1. test(checkout): bảo vệ report ở ngưỡng VIP và overflow
-2. refactor(checkout): trích calculateSubtotalVnd
-3. refactor(checkout): đưa kết quả tính toán vào PriceQuote
-4. refactor(checkout): chuyển chính sách tính giá sang PricingPolicy
-5. refactor(checkout): tách CheckoutReportFormatter
-6. refactor(checkout): giữ adapter tương thích, cập nhật caller
-7. chore(checkout): xóa adapter cũ khi không còn người dùng
+1. test(checkout): protect report at VIP threshold and overflow
+2. refactor(checkout): extract calculateSubtotalVnd
+3. refactor(checkout): encapsulate calculation results in PriceQuote
+4. refactor(checkout): move pricing policy to PricingPolicy
+5. refactor(checkout): extract CheckoutReportFormatter
+6. refactor(checkout): keep compatibility adapter, update callers
+7. chore(checkout): remove old adapter once unused
 ~~~
 
-Tên commit là minh họa, không phải yêu cầu bắt buộc dùng một convention nhất định. Điều quan trọng là reviewer có thể kiểm tra **mỗi bước giữ hay cố ý đổi hành vi nào**.
+Commit titles are illustrative, not a mandate for one specific convention. What matters is that reviewers can inspect **which behavior each step preserves or intentionally alters**.
 
-### 6.1. Vì sao tránh trộn “refactor + fix bug + thêm tính năng”?
+### 6.1. Why Avoid Mixing "Refactoring + Bug Fix + Feature"?
 
-Khi một PR đồng thời thay tên, đổi thuật toán giảm giá và sửa SQL, một test thất bại sẽ có rất nhiều nguyên nhân khả dĩ. Bản rollback cũng có thể xóa theo cả bug fix hoặc feature quan trọng mà nhóm muốn giữ.
+When one PR simultaneously renames symbols, swaps the discount algorithm, and alters SQL, a failing test has too many possible causes. Rolling back may also undo an important bug fix or feature the team wanted to keep.
 
-Có thể tổ chức:
+You can organize into:
 
-- **Commit bảo vệ hành vi hiện tại.**
-- **Commit refactor thuần.**
-- **Commit sửa bug hoặc đổi yêu cầu**, với test riêng chứng minh hành vi mong đợi mới.
+- **Commits protecting current behavior.**
+- **Pure refactoring commits.**
+- **Bug-fix or requirements-change commits**, with dedicated tests proving new expected behavior.
 
-Đôi khi không thể tách tuyệt đối, chẳng hạn thay interface để sửa lỗi bảo mật. Khi đó phải ghi rõ **phần nào là behavior change**, phần nào là structural change và đánh giá rủi ro tương ứng; không gắn nhãn “refactor only” thiếu trung thực.
+Sometimes strict separation is impossible, such as changing an interface to fix a security bug. In that case, clearly state **which parts are behavior changes** and which are structural changes, along with risk assessment; never dishonestly label it "refactor only".
 
-### 6.2. Khả năng kiểm tra độc lập của từng mốc
+### 6.2. Independent Verifiability of Milestones
 
-Lý tưởng, sau mỗi commit có thể:
+Ideally, after every commit you can:
 
-1. Checkout đúng phiên bản mã.
-2. Biên dịch ở cấu hình được hỗ trợ.
-3. Chạy các test liên quan.
-4. Đọc diff hiểu thay đổi mà không phải mở nhiều commit sau.
-5. Dùng `git bisect` hoặc xem lịch sử để xác định mốc bắt đầu hồi quy khi phù hợp.
+1. Check out the exact code version.
+2. Compile in supported configurations.
+3. Run relevant tests.
+4. Read the diff and understand the change without opening later commits.
+5. Use `git bisect` or inspect history to pinpoint when a regression began if needed.
 
-Có thể có các bước trung gian ngắn ở workspace chưa biên dịch, nhưng **đừng lưu một lịch sử toàn các commit không thể kiểm thử** nếu quy trình dự án yêu cầu commit xanh. Mục tiêu là có nhiều mốc an toàn để phục hồi.
+Short uncompilable intermediate states may exist locally in a workspace, yet **do not push a history full of untestable commits** if team workflows expect green commits. The goal is having multiple safe recovery checkpoints.
 
-### 6.3. Một số thao tác Git minh họa
+### 6.3. Illustrative Git Commands
 
 ~~~bash
-# Chỉ là lệnh minh họa; chưa thực thi trên repository nào.
+# Illustrative commands only; not executed against any repository.
 git status
 git diff --check
 git diff
 git add path/to/changed-file.java
 git commit -m "refactor(checkout): extract subtotal calculation"
 
-# Khi muốn xem riêng một commit:
+# Inspect a single commit:
 git show <commit-id>
 
-# Hoàn tác tác động của commit đã chia sẻ bằng một commit mới:
+# Undo impact of a shared commit with a new commit:
 git revert <commit-id>
 ~~~
 
-Với `git revert`, cần giải quyết conflict nếu các commit sau đã phụ thuộc vào thay đổi đó. **Revert một commit không bảo đảm hệ thống quay lại đúng trạng thái trước đó** nếu có dữ liệu đã ghi, message đã gửi hoặc migration đã chạy. Không dùng `git reset --hard` trên nhánh làm việc chứa thay đổi chưa lưu hoặc nhánh chia sẻ mà không hiểu hậu quả.
+With `git revert`, conflicts must be resolved if subsequent commits depended on the change. **Reverting a commit does not guarantee returning the system to its prior state** if data was written, messages were sent, or migrations ran. Do not run `git reset --hard` on branches with unsaved work or shared branches without understanding the consequences.
 
-Bài học không yêu cầu chạy lệnh Git; các lệnh trên chỉ minh họa cách duy trì mốc kiểm chứng.
+This lesson does not require running Git commands; the commands above merely illustrate maintaining verifiable checkpoints.
 
-## 7. Hoàn tác mã và rollback hệ thống là hai việc khác nhau
+## 7. Reverting Code and Rolling Back a System Are Two Different Things
 
-Một refactor ở hàm tính toán thuần thường có thể quay lại phiên bản cũ khá dễ. Nhưng refactor đi qua **API, database, message broker hoặc tài nguyên bên ngoài** có thể tạo trạng thái không đảo ngược chỉ bằng Git.
+A refactoring inside a pure calculation function can usually revert fairly easily. Yet a refactoring crossing **APIs, databases, message brokers, or external resources** can create states irreversible by Git alone.
 
-| Loại thay đổi | Hoàn tác source code | Việc phải xét thêm khi đã triển khai |
+| Change Type | Reverting Source Code | Additional Deployment Considerations |
 | --- | --- | --- |
-| Đổi tên phương thức private | Thường đơn giản | Build và consumer nội bộ |
-| Di chuyển logic giữa class | Có thể revert commit | Wiring/DI và cấu hình triển khai |
-| Đổi tên API public | Có thể khôi phục source | Client đã nâng phiên bản, tính tương thích |
-| Đổi schema database | Có thể revert migration file | Dữ liệu mới, khóa, index và các phiên bản app đang chạy |
-| Đổi định dạng event | Có thể khôi phục producer | Consumer đã nhận event phiên bản mới |
-| Đổi cách ghi thanh toán | Có thể khôi phục handler | Giao dịch đã gửi, retry, idempotency và đối soát |
-| Xóa đường đọc cũ | Có thể khôi phục source | Dữ liệu cũ có còn đọc được không? |
-| Bật feature flag | Có thể tắt flag nếu được thiết kế đúng | State và side effect đã tạo bởi đường mới |
+| Rename private method | Usually simple | Build and internal consumers |
+| Move logic between classes | Can revert commit | Wiring/DI and deployment config |
+| Rename public API | Can restore source | Upgraded clients, compatibility |
+| Change database schema | Can revert migration file | New data, locks, indexes, and running app versions |
+| Change event format | Can restore producer | Consumers already receiving new event version |
+| Change payment write flow | Can restore handler | Sent transactions, retries, idempotency, reconciliation |
+| Delete old read path | Can restore source | Can old data still be read? |
+| Toggle feature flag | Can disable flag if designed properly | State and side effects already created by new path |
 
-### 7.1. Hoàn tác source code
+### 7.1. Reverting Source Code
 
-Một commit refactor nhỏ, chỉ đổi cấu trúc private, có test giữ hành vi thường dễ:
+A small refactoring commit changing only private structure with behavior-preserving tests is usually straightforward:
 
-- Dùng commit trước đó làm baseline.
-- Revert hoặc đưa lại đúng phần thay đổi.
-- Chạy lại test và xác minh artifact mới.
+- Use the previous commit as baseline.
+- Revert or restore the exact changed section.
+- Re-run tests and verify new artifact.
 
-Đây là **khả năng hoàn tác ở cấp repository**.
+This is **repository-level reversibility**.
 
-### 7.2. Rollback deployment
+### 7.2. Deployment Rollback
 
-Ứng dụng đã triển khai có thể cần quay về artifact trước, đổi cấu hình hoặc tắt feature flag. Nhưng rollback chỉ an toàn nếu **artifact cũ vẫn đọc/ghi được dữ liệu và hợp đồng đang tồn tại**.
+A deployed application may need to revert to a previous artifact, swap configuration, or turn off a feature flag. Yet rollback is only safe if **the old artifact can still read/write existing data and contracts**.
 
-Nếu bản mới tạo bản ghi có schema khác mà bản cũ không hiểu, việc triển khai lại bản cũ có thể làm dịch vụ lỗi ngay. Vì vậy, tính đảo ngược phải được thiết kế **trước khi rollout**, không chỉ chuẩn bị một nút “deploy previous”.
+If the new version writes records in a schema the old version cannot parse, redeploying the old artifact can immediately break the service. Therefore, reversibility must be designed **before rollout**, not just assumed by having a "deploy previous" button.
 
-### 7.3. Tác dụng phụ nghiệp vụ không tự hoàn tác
+### 7.3. Business Side Effects Do Not Undo Themselves
 
-Ví dụ hệ thống đã gửi email xác nhận, đã chuyển tiền hoặc đã phát message tiêu thụ bởi hệ thống khác. Revert code không thể “thu hồi” tất cả tác dụng phụ đó.
+For example, the system already sent confirmation emails, transferred funds, or emitted messages consumed by other systems. Reverting code cannot "recall" all those side effects.
 
-Cần kế hoạch riêng: idempotency, đối soát, bù trừ nghiệp vụ, ngăn ghi trùng, phân biệt trạng thái chưa xác định và kiểm soát retry. Những việc này thuộc thiết kế độ tin cậy của luồng nghiệp vụ, vượt quá một refactor nội bộ thuần.
+A separate plan is needed: idempotency, reconciliation, business compensation, duplicate-write prevention, distinguishing unknown states, and retry control. These belong to workflow reliability design, beyond internal refactoring.
 
-## 8. Thay đổi database: mở rộng trước, chuyển đổi sau
+## 8. Database Changes: Expand First, Contract Later
 
-Khi refactor đi kèm đổi schema, một kỹ thuật thường dùng là **expand–migrate–contract**, nhằm cho các phiên bản ứng dụng cũ và mới cùng hoạt động trong giai đoạn chuyển tiếp.
+When refactoring includes schema changes, a common technique is **expand–migrate–contract**, allowing old and new app versions to coexist during the transition.
 
 ~~~mermaid
 flowchart LR
-    A[Schema cũ đang hoạt động] --> B[Expand: thêm cấu trúc tương thích]
-    B --> C[Migrate: ghi và đọc theo hợp đồng chuyển tiếp]
-    C --> D[Kiểm chứng dữ liệu và toàn bộ consumer]
-    D --> E[Contract: bỏ cấu trúc cũ]
+    A[Old schema active] --> B[Expand: add compatible structure]
+    B --> C[Migrate: write and read per transition contract]
+    C --> D[Verify data and all consumers]
+    D --> E[Contract: drop old structure]
 ~~~
 
 ### 8.1. Expand
 
-Thêm trường hoặc bảng mới theo cách **không phá việc đọc/ghi của phiên bản cũ**. Ví dụ thêm cột nullable để app cũ vẫn thao tác được. Kiểm tra ảnh hưởng của migration đến khóa, index, thời gian lock và tài nguyên.
+Add new columns or tables in a way that **does not break reads/writes of the old version**. For example, add a nullable column so the old app continues working. Check migration impacts on locks, indexes, lock duration, and resources.
 
-Không phải mọi thay đổi schema đều tương thích; cần xem engine DB, loại cột, constraint và hành vi viết của ứng dụng đang chạy.
+Not every schema change is compatible; examine the DB engine, column types, constraints, and write behavior of running apps.
 
 ### 8.2. Migrate
 
-Chuyển dữ liệu hoặc triển khai logic đọc/ghi mới theo từng bước:
+Shift data or deploy new read/write logic incrementally:
 
-- Xác định nguồn dữ liệu chuẩn trong thời gian chuyển đổi.
-- Nếu cần dual-write, thiết kế kiểm tra nhất quán và xử lý ghi lỗi một phần.
-- Backfill dữ liệu theo batch có thể phục hồi, không làm quá tải DB.
-- Đo số bản ghi đã chuyển và các trường hợp không thể ánh xạ.
-- Kiểm tra trạng thái khi bản cũ và bản mới cùng chạy.
+- Define the canonical source of truth during transition.
+- If dual-writing is needed, design consistency checks and partial write-failure handling.
+- Backfill data in recoverable batches without overloading the DB.
+- Measure migrated record counts and unmappable cases.
+- Verify state when old and new versions run concurrently.
 
-Đừng mặc định **ghi hai nơi luôn nguyên tử**. Hai database, hai service hoặc cả DB và message broker cần cơ chế giao dịch và khôi phục phù hợp.
+Do not assume **writing to two places is atomic**. Two databases, two services, or DB plus message broker need proper transactional and recovery mechanisms.
 
 ### 8.3. Contract
 
-Chỉ xóa trường/bảng cũ khi đã có bằng chứng:
+Only drop old columns/tables once there is evidence:
 
-- Các phiên bản ứng dụng cũ không còn phụ thuộc.
-- Job nền và consumer ngoài đã được cập nhật.
-- Dữ liệu cũ đã được chuyển và có khả năng khôi phục.
-- Việc quay về artifact trước không còn là chiến lược rollback bắt buộc hoặc đã có phương án khác.
+- Old application versions no longer depend on them.
+- Background jobs and external consumers are updated.
+- Historical data has been migrated and is recoverable.
+- Rolling back to the previous artifact is no longer a mandatory strategy, or another plan exists.
 
-**Contract thường là bước khó hoàn tác nhất.** Nên coi đây là một thay đổi riêng, có thời điểm và điều kiện rõ ràng, không gộp cùng bước “đổi tên field trong code”.
+**Contract is usually the hardest step to undo.** Treat it as a separate change with clear timing and prerequisites, not bundled with "rename field in code".
 
-## 9. Feature flag như công cụ chuyển đổi, không phải phép màu rollback
+## 9. Feature Flags as Transition Tools, Not Magic Rollback
 
-Khi cần duy trì đường cũ và đường mới trong giai đoạn rollout, feature flag có thể cho phép đổi luồng xử lý theo phạm vi người dùng hoặc môi trường. Nhưng hai nhánh đồng tồn tại làm tăng chi phí test, cấu hình và rủi ro trạng thái.
+When old and new paths must coexist during rollout, feature flags let you switch flows by user scope or environment. Yet two coexisting branches raise testing, configuration, and state risks.
 
-Một thiết kế an toàn cần nêu:
+A safe design should specify:
 
-1. **Mục đích flag:** chuyển đổi phiên bản hay kích hoạt tính năng mới?
-2. **Phạm vi:** user, tenant, vùng triển khai hay tỷ lệ traffic?
-3. **Điều kiện an toàn:** hai đường có cùng dữ liệu đầu vào và kết quả theo hợp đồng không?
-4. **Tác dụng phụ:** tắt flag có đảo ngược được dữ liệu đã ghi không?
-5. **Quan sát:** lỗi, latency và kết quả theo từng nhánh được theo dõi thế nào?
-6. **Chủ sở hữu và thời hạn xóa:** khi nào đường cũ không còn cần nữa?
+1. **Flag purpose:** version transition or enabling a new feature?
+2. **Scope:** users, tenants, deployment regions, or traffic percentage?
+3. **Safety conditions:** do both paths share the same input data and contractual outputs?
+4. **Side effects:** does turning the flag off reverse written data?
+5. **Observability:** how are errors, latency, and outcomes tracked per branch?
+6. **Owner and removal deadline:** when is the old path no longer needed?
 
-Một flag **không thể đảm bảo rollback** nếu luồng mới đã ghi định dạng dữ liệu mà luồng cũ không đọc được. Đồng thời, việc giữ flag mãi mãi có thể tạo **mùi mã nhánh cũ không còn nhu cầu**, làm mọi thay đổi sau phải xét hai đường xử lý.
+A flag **cannot guarantee rollback** if the new path writes data in a format the old path cannot read. Keeping flags forever also breeds **dead-branch code smells**, forcing every future change to account for two execution paths.
 
-### 9.1. Shadow execution cũng cần thận trọng
+### 9.1. Shadow Execution Also Requires Caution
 
-Chạy song song logic cũ và mới rồi so sánh kết quả có thể hữu ích cho **hàm thuần**, ví dụ tính giá từ snapshot đầu vào. Nhưng **không được** vô tư chạy hai lần chức năng có tác dụng phụ như trừ tiền, ghi đơn hoặc gửi email.
+Running old and new logic in parallel and comparing results helps for **pure functions**, such as computing prices from an input snapshot. Yet you **must never** recklessly run functions with side effects twice, such as charging money, saving orders, or sending emails.
 
-Nếu muốn shadow một luồng có I/O, cần cách ly tác dụng phụ hoặc chỉ so sánh kết quả được mô hình hóa an toàn, với giới hạn quyền, chi phí và dữ liệu phù hợp.
+To shadow an I/O-heavy flow, isolate side effects or compare safely modeled results only, with proper permissions, cost limits, and data controls.
 
-## 10. Refactor có trạng thái dùng chung và xử lý đồng thời
+## 10. Refactoring Shared State and Concurrency
 
-Một thay đổi cấu trúc tưởng đơn giản có thể làm thay đổi tính an toàn đồng thời nếu:
+A seemingly simple structural change can break concurrency safety if it:
 
-- Chuyển biến cục bộ của request thành field singleton.
-- Chia sẻ một instance chứa bộ tích lũy mutable cho nhiều thread.
-- Đưa `synchronized` ra ngoài hoặc bỏ lock để “sạch mã”.
-- Thay collection có đồng bộ bằng collection thường.
-- Đổi thứ tự đọc và ghi state hoặc ranh giới transaction.
+- Promotes a request-local variable to a singleton field.
+- Shares an instance holding a mutable accumulator across threads.
+- Moves `synchronized` outward or removes locks to "clean up code".
+- Replaces a synchronized collection with an unsynchronized one.
+- Alters the order of state reads/writes or transaction boundaries.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ~~~java
 final class SharedCounter {
     private int processed;
 
     void markProcessed() {
-        processed++; // Không nguyên tử trong nhiều thread.
+        processed++; // Not atomic across multiple threads.
     }
 }
 ~~~
 
-Nếu refactor tạo một `SharedCounter` dùng chung ở nơi trước đó mỗi task có bộ đếm riêng, hành vi đồng thời đã thay đổi. Unit test tuần tự có thể vẫn xanh.
+If refactoring introduces a shared `SharedCounter` where each task previously had its own counter, concurrent behavior has changed. Sequential unit tests can remain green.
 
-Khi refactor state, cần vẽ rõ **ai sở hữu dữ liệu và vòng đời**:
+When refactoring state, map out **who owns the data and its lifecycle**:
 
-| Trạng thái | Ranh giới cần giữ |
+| State | Boundary to Preserve |
 | --- | --- |
-| Biến tạm khi tính giá | Riêng từng lời gọi |
-| Context request | Không rò sang request khác hoặc thread pool |
-| Bộ đếm metric | Cơ chế cập nhật đồng thời theo thư viện phù hợp |
-| Số dư/tồn kho | Giao dịch hoặc cơ chế nhất quán theo nghiệp vụ |
-| Cache | Key, tenant, phiên bản, invalidation và giới hạn dung lượng |
+| Temporary pricing variables | Per-invocation |
+| Request context | Never leaks to another request or thread pool |
+| Metric counters | Thread-safe updates via appropriate library primitives |
+| Balances / inventory | Transactions or business-level consistency mechanisms |
+| Cache | Key, tenant, version, invalidation, and capacity limits |
 
-Đừng đưa xử lý concurrency vào cùng commit với đổi tên hàm. Nếu cần sửa lỗi race, hãy mô tả rõ behavior correction, thiết kế test và xem độ tin cậy khi tải thật.
+Do not mix concurrency fixes into a function-renaming commit. If a race bug needs fixing, clearly document the behavior correction, design tests, and inspect reliability under real load.
 
-## 11. Điều kiện thành công: kiểm tra gì ngoài test xanh?
+## 11. Success Criteria: What to Check Beyond Green Tests?
 
-Một refactor đạt mục tiêu khi:
+A refactoring achieves its goal when:
 
-- Hành vi được cam kết **không đổi** trong phạm vi đã xác định.
-- Code mới có trách nhiệm và luồng dữ liệu **dễ nhận ra hơn**.
-- Thay đổi nghiệp vụ sắp tới **ít phải chạm nơi không liên quan hơn**.
-- Test **dễ đọc và có sức phát hiện lỗi**, không chỉ tăng số lượng.
-- Không tạo thêm phụ thuộc vòng, state dùng chung hoặc API khó duy trì.
-- Chi phí vận hành và hiệu năng không vượt ràng buộc.
-- Có thể xác định mốc tốt và đường lui khi phát hiện hồi quy.
+- Committed behavior is **unchanged** within the defined scope.
+- New code has **more recognizable** responsibilities and data flow.
+- Upcoming business changes **require touching fewer unrelated places**.
+- Tests are **readable and effective at catching defects**, not just higher in count.
+- No new circular dependencies, shared mutable state, or hard-to-maintain APIs are introduced.
+- Operational costs and performance stay within constraints.
+- Good checkpoints and rollback paths can be identified if regressions appear.
 
-Các chỉ số như số dòng, Cyclomatic Complexity hoặc số class chỉ là **tín hiệu bổ sung**. Chia một method dài thành mười method vô nghĩa có thể giảm điểm đo cục bộ nhưng tăng thời gian điều hướng. Xóa nhiều dòng code có thể làm mất validation hoặc xử lý lỗi quan trọng.
+Metrics like line count, Cyclomatic Complexity, or class count are only **supplementary signals**. Splitting one long method into ten meaningless methods can lower local complexity scores while raising navigation time. Deleting many lines can accidentally drop critical validation or error handling.
 
-### 11.1. Đo tác động phù hợp
+### 11.1. Measuring Impact Appropriately
 
-| Mục tiêu refactor | Bằng chứng hữu ích |
+| Refactoring Goal | Useful Evidence |
 | --- | --- |
-| Cô lập logic miền khỏi I/O | Unit test chạy không cần DB; adapter có integration test riêng |
-| Giảm coupling giữa module | Kiểm tra chiều phụ thuộc, số nơi sửa khi đổi một hợp đồng |
-| Cải thiện khả năng đọc | Reviewer giải thích luồng và trách nhiệm không phải mở nhiều lớp vô ích |
-| Dễ kiểm thử trường hợp biên | Test có expected nghiệp vụ đúng ở ngưỡng, lỗi và trạng thái thiếu |
-| Giảm rủi ro sửa lỗi | Lỗi cũ có regression test, không phải chỉ thêm snapshot |
-| Giữ tương thích | Contract test với consumer, test migration hoặc kiểm tra public API |
-| Giảm rủi ro vận hành | Quan sát rollback, tỷ lệ lỗi, p95/p99 và dữ liệu sau rollout |
+| Isolate domain logic from I/O | Unit tests run without DB; adapters have separate integration tests |
+| Reduce coupling between modules | Inspect dependency direction, number of places edited when changing a contract |
+| Improve readability | Reviewers explain flows and responsibilities without opening pointless extra classes |
+| Ease edge-case testing | Tests have accurate business expectations at thresholds, errors, and missing state |
+| Lower bug-fixing risk | Old bugs have regression tests, not just added snapshots |
+| Preserve compatibility | Consumer contract tests, migration tests, or public API checks |
+| Reduce operational risk | Monitor rollbacks, error rates, p95/p99, and data post-rollout |
 
-Đừng tự tuyên bố “refactor nhanh hơn 30%” nếu không có benchmark cùng workload. Với phần lớn refactor cấu trúc, **độ rõ trách nhiệm và khả năng thay đổi** mới là giá trị trực tiếp; hiệu năng phải có bằng chứng riêng.
+Never claim "refactoring is 30% faster" without comparable-workload benchmarks. For most structural refactorings, **clarity of responsibility and modifiability** are the direct value; performance gains require separate evidence.
 
-## 12. Những điểm làm refactor khó hoàn tác
+## 12. Things That Make Refactoring Hard to Revert
 
-### 12.1. Thay đổi hợp đồng public trước khi chuyển consumer
+### 12.1. Changing Public Contracts Before Migrating Consumers
 
-Đổi tên field trong JSON hoặc đổi chữ ký SDK mà không có giai đoạn tương thích có thể buộc phải điều phối nhiều bên khi rollback.
+Renaming JSON fields or changing SDK signatures without a compatibility window can force multi-party coordination during rollback.
 
-**Cách giảm rủi ro:** giữ adapter tương thích, thêm phiên bản hợp đồng nếu cần, triển khai consumer trước producer theo chiến lược phù hợp và theo dõi mức sử dụng API cũ.
+**Mitigation:** retain compatibility adapters, version contracts when needed, roll out consumers/producers in the appropriate order per strategy, and monitor legacy API usage.
 
-### 12.2. Thay đổi dữ liệu bền vững không đảo ngược
+### 12.2. Irreversible Persistent Data Changes
 
-Xóa cột, gộp dữ liệu mất thông tin, đổi timezone không kiểm soát hoặc làm tròn tiền khi migration có thể khiến quay lại schema cũ không còn khả thi.
+Dropping columns, lossy data merges, uncontrolled timezone shifts, or rounding money during migrations can make reverting to the old schema impossible.
 
-**Cách giảm rủi ro:** thiết kế giai đoạn chuyển đổi, backup/recovery theo chính sách, đối chiếu dữ liệu và kế hoạch ngừng dùng phiên bản cũ.
+**Mitigation:** design phased transitions, policy-compliant backup/recovery, data reconciliation, and deprecation plans for old versions.
 
-### 12.3. Trộn refactor và cập nhật phụ thuộc lớn
+### 12.3. Mixing Refactoring With Major Dependency Upgrades
 
-Đổi code, cập nhật Java runtime, đổi framework và nâng JDBC driver cùng lúc tạo nhiều nguồn hồi quy.
+Changing code, updating the Java runtime, switching frameworks, and upgrading JDBC drivers together introduces multiple regression sources.
 
-**Cách giảm rủi ro:** tách nâng dependency khỏi thay đổi cấu trúc khi có thể; dùng test tương thích và ghi thay đổi hành vi đã biết của thư viện.
+**Mitigation:** separate dependency upgrades from structural changes when possible; use compatibility tests and note known library behavior changes.
 
-### 12.4. Không có cách phân biệt lỗi trước và sau
+### 12.4. No Way to Distinguish Before vs. After Failures
 
-Một bộ test đã flaky hoặc fail từ trước khiến nhóm không biết lỗi mới có do refactor không.
+A flaky or pre-failing test suite leaves the team unable to tell if new errors came from refactoring.
 
-**Cách giảm rủi ro:** ghi baseline, sửa/đánh dấu test không ổn định theo quy trình, giữ kết quả test và cấu hình trước-sau để đối chiếu.
+**Mitigation:** record baseline, fix/quarantine unstable tests per process, keep before-and-after test outputs and configs for comparison.
 
-### 12.5. Đổi nhiều thành phần dùng chung một lúc
+### 12.5. Changing Widely Shared Components All at Once
 
-Một helper dùng rộng hoặc package core bị sửa đồng loạt có thể ảnh hưởng hàng chục module.
+Editing a widely used helper or core package simultaneously can affect dozens of modules.
 
-**Cách giảm rủi ro:** xác định consumers, tạo seam hoặc adapter, chuyển từng nhóm caller, và xác minh sau mỗi đợt.
+**Mitigation:** identify consumers, introduce seams or adapters, migrate caller groups incrementally, and verify after each wave.
 
-## 13. Lựa chọn kỹ thuật refactor theo bước nhỏ
+## 13. Selecting Refactoring Techniques in Small Steps
 
-| Kỹ thuật | Dùng khi | Bước nhỏ đầu tiên | Cần giữ hoặc kiểm tra |
+| Technique | When to Use | First Small Step | What to Keep or Check |
 | --- | --- | --- | --- |
-| **Rename Variable/Method** | Tên không nói đúng ý nghĩa | Đổi tên cục bộ với công cụ hỗ trợ | Public API, reflection, serialization |
-| **Extract Method** | Đoạn logic có trách nhiệm rõ | Trích nguyên đoạn, chưa sửa công thức | Thứ tự chạy, ngoại lệ, biến mutable |
-| **Inline Method/Class** | Tầng chỉ chuyển tiếp | Gộp nơi dùng ít nhất trước | Hợp đồng public hoặc hook runtime |
-| **Move Method** | Logic nằm sai đối tượng | Đưa một phép tính thuần sang type phù hợp | Phụ thuộc và khả năng truy cập state |
-| **Introduce Parameter Object** | Nhiều tham số cùng khái niệm | Thêm type, adapter caller cũ nếu cần | Nullability, validation, serialization |
-| **Extract Interface / Port** | Ranh giới I/O thực sự cần tách | Định nghĩa hợp đồng hẹp theo use case | Lỗi tích hợp, transaction, lifecycle |
-| **Replace Conditional with Polymorphism** | Có nhiều biến thể thật và độc lập | Tách một biến thể đã được test | Chọn đúng policy, cấu hình và fallback |
-| **Split Phase** | Một hàm vừa chuẩn bị dữ liệu vừa tính/ghi | Tách rõ một giai đoạn dữ liệu | Thứ tự tác dụng phụ, snapshot, concurrency |
-| **Strangler migration** | Thay một thành phần lớn từng phần | Chuyển một tuyến/luồng rõ ràng | Routing, state, compatibility, rollback |
+| **Rename Variable/Method** | Name misstates meaning | Rename locally with tooling support | Public API, reflection, serialization |
+| **Extract Method** | Logic block has a clear responsibility | Extract verbatim without altering formula | Execution order, exceptions, mutable variables |
+| **Inline Method/Class** | Layer only forwards calls | Inline at least-used call site first | Public contract or runtime hooks |
+| **Move Method** | Logic lives in wrong object | Move a pure calculation to suitable type | Dependencies and state access |
+| **Introduce Parameter Object** | Multiple parameters share a concept | Add type, adapt old callers if needed | Nullability, validation, serialization |
+| **Extract Interface / Port** | I/O boundary truly needs isolation | Define narrow contract per use case | Integration errors, transactions, lifecycle |
+| **Replace Conditional with Polymorphism** | Multiple real, independent variants exist | Extract one tested variant | Right policy selection, config, fallbacks |
+| **Split Phase** | One function mixes data prep and calculation/writes | Clearly separate one data phase | Side-effect order, snapshots, concurrency |
+| **Strangler migration** | Replacing a large component piece by piece | Shift one clear route/flow | Routing, state, compatibility, rollback |
 
-Kỹ thuật không phải mục tiêu. Nếu dùng `Extract Interface` khiến xuất hiện nhiều layer không mang ý nghĩa, hoặc dùng polymorphism cho hai điều kiện nhỏ khiến code khó đọc hơn, đó có thể không phải cải thiện thực tế.
+Techniques are not goals in themselves. If `Extract Interface` spawns meaningless layers, or polymorphism for two tiny conditions hurts readability, it may not be a practical improvement.
 
-## 14. Kiểm soát phạm vi: biết khi nào nên dừng
+## 14. Controlling Scope: Knowing When to Stop
 
-Một điểm khó khi refactor là phát hiện “tiện tay” có nhiều vấn đề khác. Nếu đang tách tính giá khỏi báo cáo, nhóm có thể muốn:
+A common difficulty during refactoring is spotting many other problems "while we're here". While separating pricing from reporting, the team might be tempted to:
 
-- Đổi cách tính tiền từ `long` sang `BigDecimal`.
-- Thêm nhiều loại tiền.
-- Sửa tất cả tên package.
-- Chuyển toàn bộ ứng dụng sang một framework DI mới.
-- Đổi cách báo lỗi API.
-- Viết lại SQL và thêm caching.
+- Switch money types from `long` to `BigDecimal`.
+- Add multi-currency support.
+- Rename all packages.
+- Migrate the whole app to a new DI framework.
+- Redesign API error responses.
+- Rewrite SQL and add caching.
 
-Những việc đó có thể hợp lý về dài hạn, nhưng mỗi việc là một **mục tiêu riêng** với rủi ro riêng. Hãy ghi chúng vào danh sách quyết định sau, không tự động gộp vào PR hiện tại.
+Those items may make sense long term, yet each is a **separate goal** with its own risks. Log them in a follow-up backlog rather than automatically bundling them into the current PR.
 
-Một quy tắc đơn giản:
+A simple rule:
 
-> Nếu không thể diễn đạt thay đổi tiếp theo như một bước giữ cùng hợp đồng, dễ kiểm chứng và dễ hoàn tác, hãy **tạm dừng để tách yêu cầu hoặc lập kế hoạch mới**.
+> If you cannot express the next change as a step preserving the same contract, easy to verify and easy to revert, **pause to spin off a separate requirement or plan**.
 
-Cách này không cản trở cải tiến. Nó giữ cho tiến độ có mốc rõ, giúp nhóm ship giá trị mà không phải chờ một đợt viết lại lớn.
+This does not block improvements. It keeps progress tied to clear milestones, helping the team ship value without waiting on a giant rewrite.
 
-## 15. Mẫu kế hoạch refactor theo các checkpoint
+## 15. Checkpoint-Based Refactoring Plan Template
 
-Có thể dùng mẫu ngắn để đồng bộ giữa tác giả và reviewer:
+You can use a brief template to align authors and reviewers:
 
 ~~~markdown
-### REFACTOR-005 — <vùng mã và khó khăn cần giải quyết>
+### REFACTOR-005 — <code area and friction to address>
 
-Mục tiêu:
-- Vấn đề cấu trúc hiện tại:
-- Điều gì phải dễ hơn sau refactor:
-- Điều gì KHÔNG thay đổi về hành vi:
+Goal:
+- Current structural issue:
+- What must become easier after refactoring:
+- What MUST NOT change in behavior:
 
-Phạm vi:
-- Class/module và consumer liên quan:
-- Public API, DB, event, config hoặc ranh giới quyền:
-- Các giả thiết chưa xác minh:
+Scope:
+- Involved classes/modules and consumers:
+- Public APIs, DB, events, config, or permission boundaries:
+- Unverified assumptions:
 
 Baseline:
-- Commit/version và cấu hình:
-- Unit/integration/contract tests đang chạy:
-- Bug đã biết và test flaky:
-- Cách tái hiện hành vi quan trọng:
+- Commit/version and config:
+- Active unit/integration/contract tests:
+- Known bugs and flaky tests:
+- How to reproduce key behaviors:
 
-Các bước nhỏ:
-1. <bước một> — phép kiểm tra — cách quay lại
-2. <bước hai> — phép kiểm tra — cách quay lại
-3. <bước ba> — phép kiểm tra — cách quay lại
+Small Steps:
+1. <step one> — verification check — rollback path
+2. <step two> — verification check — rollback path
+3. <step three> — verification check — rollback path
 
-Checkpoint:
-- Khi nào commit để có trạng thái xanh:
-- Khi nào cần review hoặc test tích hợp:
-- Nếu có rollback triển khai, artifact và dữ liệu có tương thích?
+Checkpoints:
+- When to commit for a green state:
+- When review or integration tests are needed:
+- If deployment rollback happens, are artifacts and data compatible?
 
-Tiêu chí hoàn thành:
-- Bằng chứng hành vi được giữ:
-- Bằng chứng cấu trúc cải thiện:
-- Tác dụng phụ/hiệu năng/tài nguyên không xấu đi quá giới hạn:
+Definition of Done:
+- Evidence behavior is preserved:
+- Evidence structure improved:
+- Side effects/performance/resources did not degrade past limits:
 
-Điều kiện dừng hoặc hoàn tác:
-- Lỗi nào, chỉ số nào hoặc thay đổi hợp đồng nào kích hoạt?
-- Người chịu trách nhiệm quyết định:
+Stop or Revert Triggers:
+- Which errors, metrics, or contract deviations trigger it?
+- Decision owner:
 
-Công việc tách riêng:
-- Bug fix, đổi yêu cầu, tối ưu hiệu năng hoặc migration cần PR khác:
+Separate Follow-Up Work:
+- Bug fixes, requirements changes, optimizations, or migrations needing separate PRs:
 ~~~
 
-Mẫu không cần áp dụng đầy đủ cho việc đổi tên biến private. Nó hữu ích khi refactor kéo qua nhiều lớp, nhiều người review hoặc có tác động triển khai.
+You do not need the full template for renaming a private variable. It is valuable when refactoring spans multiple layers, multiple reviewers, or production deployment impacts.
 
-## 16. Những ngộ nhận phổ biến
+## 16. Common Misconceptions
 
-**“Refactor là làm cho mã chạy nhanh hơn.”** Không nhất thiết. Trọng tâm là cấu trúc và khả năng thay đổi, trong khi giữ hành vi theo hợp đồng. Tối ưu hiệu năng là mục tiêu riêng cần số đo.
+**"Refactoring means making code run faster."** Not necessarily. The focus is structure and modifiability while preserving contractual behavior. Performance optimization is a separate goal requiring measurements.
 
-**“Test xanh nghĩa là refactor an toàn tuyệt đối.”** Không. Test có thể thiếu dữ liệu biên, thiếu kiểm tra tác dụng phụ, hoặc chỉ chạy với mock. Cần lựa chọn bằng chứng theo rủi ro thật.
+**"Green tests mean refactoring is 100% safe."** No. Tests may miss edge data, ignore side effects, or rely solely on mocks. Choose evidence according to real risk.
 
-**“Bước nhỏ nghĩa là một dòng/commit.”** Không. Bước nhỏ là đơn vị có thể hiểu, kiểm tra và hoàn tác, không phải một giới hạn số dòng cứng.
+**"Small step means one line per commit."** No. A small step is a unit that can be understood, verified, and reverted, not a rigid line limit.
 
-**“Có Git thì rollback luôn dễ.”** Git hỗ trợ hoàn tác source code; nó không tự đảo ngược database, email, message, giao dịch hay API đã được bên khác dùng.
+**"With Git, rollback is always easy."** Git helps revert source code; it does not automatically undo databases, emails, messages, transactions, or APIs already consumed externally.
 
-**“Muốn refactor thì phải sửa luôn mọi bug thấy được.”** Không. Cần ghi nhận và có thể ưu tiên sửa bug quan trọng, nhưng tách behavior correction khỏi structural change khi có thể để tránh lẫn bằng chứng.
+**"To refactor, you must fix every bug you spot along the way."** No. Document them and prioritize critical fixes, yet separate behavior corrections from structural changes when possible to keep evidence clean.
 
-**“Đổi class private chắc không ảnh hưởng bên ngoài.”** Chưa chắc. Reflection, dependency injection, serialization và cấu hình theo tên có thể tạo nơi dùng không hiện trong compile-time search.
+**"Changing a private class cannot affect anything outside."** Not certain. Reflection, dependency injection, serialization, and name-based configuration can create usages hidden from compile-time searches.
 
-**“Refactor lớn một lần sẽ tiết kiệm review.”** Có thể giảm số PR nhưng làm tăng kích thước diff, khó xác định lỗi và khó revert riêng một phần. Mức phù hợp phụ thuộc bối cảnh, không phải cứ nhiều thay đổi là tốt.
+**"One big refactoring saves review effort."** It may reduce PR count, yet it inflates diff size, obscures root causes of bugs, and makes partial reverts hard. Appropriate batch size depends on context, not bundling more edits.
 
-**“Characterization test luôn mô tả hành vi đúng.”** Nó chỉ mô tả hành vi hiện tại; cần phân biệt với oracle được xác nhận từ nghiệp vụ.
+**"Characterization tests always describe right behavior."** They only describe current behavior; distinguish them from business-confirmed oracles.
 
-**“Mỗi lần tách method đều cải thiện chất lượng.”** Không. Tách thiếu tên và trách nhiệm có thể tăng chi phí điều hướng.
+**"Every Extract Method improves quality."** No. Extracting without clear names and responsibilities can increase navigation overhead.
 
-**“Feature flag bảo đảm hoàn tác trong một nút bấm.”** Không nếu đường mới đã tạo side effect hoặc schema mà đường cũ không hiểu.
+**"Feature flags guarantee one-click rollback."** Not if the new path already wrote side effects or schemas the old path cannot understand.
 
-**“Nếu phải dừng refactor giữa chừng là thất bại.”** Không. Một chuỗi checkpoint đã kiểm chứng cho phép nhóm dừng ở trạng thái tốt và tiếp tục sau, thay vì bị mắc kẹt trong nhánh không thể merge.
+**"Stopping a refactoring midway means failure."** No. A chain of verified checkpoints lets the team pause in a healthy state and resume later, instead of getting stuck on an unmergeable branch.
 
-**“Có thể bỏ qua kiểm thử tích hợp nếu chỉ đổi cấu trúc.”** Không khi thay đổi tác động đến wiring, I/O, hợp đồng, transaction hoặc consumer ngoài.
+**"Integration tests can be skipped if only structure changed."** Not when edits affect wiring, I/O, contracts, transactions, or external consumers.
 
-## 17. Bài tập vận dụng
+## 17. Applied Exercises
 
-### Tình huống A — Refactor cùng bug fix
+### Scenario A — Refactoring With a Bug Fix
 
-Một hàm báo giá dài đang dùng `>` thay vì `>=` ở ngưỡng miễn phí. Nhóm muốn vừa Extract Method vừa sửa điều kiện.
+A long quote function uses `>` instead of `>=` at the free threshold. The team wants to both Extract Method and fix the condition.
 
-**Câu hỏi:** nên chia thế nào?
+**Question:** How should it be split?
 
-**Gợi ý:** xác nhận đặc tả và viết test biên tái hiện bug. Có thể sửa bug trong commit riêng rồi chạy lại bộ test; sau đó refactor trong các commit giữ hành vi đúng mới. Nếu thứ tự ngược lại cần thiết, phải ghi rõ test nào mô tả behavior cũ và khi nào behavior correction xảy ra. Không tuyên bố toàn bộ PR chỉ là refactor.
+**Hint:** Confirm the spec and write a boundary test reproducing the bug. You can fix the bug in its own commit and run tests; then refactor in commits preserving the new right behavior. If the reverse order is required, document which tests capture old behavior and when the behavior correction occurs. Never claim the whole PR is refactoring only.
 
-### Tình huống B — Bước refactor khó quay lui
+### Scenario B — Hard-to-Revert Refactoring Step
 
-Một PR đổi tên JSON field, xóa cột DB, chuyển adapter và viết lại handler. Khi triển khai, consumer cũ báo lỗi.
+One PR renames a JSON field, drops a DB column, swaps an adapter, and rewrites a handler. Upon deployment, old consumers error out.
 
-**Câu hỏi:** vì sao việc revert khó? Nên thiết kế lại thứ tự ra sao?
+**Question:** Why is reverting hard? How should the sequence be redesigned?
 
-**Gợi ý:** thay đổi public contract và dữ liệu bền vững khiến artifact cũ có thể không tương thích. Nên tách giai đoạn schema expand, chuyển reader/writer có kiểm chứng, cập nhật consumer, đối chiếu dữ liệu rồi contract sau; có kế hoạch rollback theo từng giai đoạn.
+**Hint:** Altering public contracts and persistent data can make the old artifact incompatible. Split into schema expand, verified reader/writer shift, consumer updates, data reconciliation, and contract later; plan rollback per phase.
 
-### Tình huống C — Unit test qua nhưng wiring lỗi
+### Scenario C — Unit Tests Pass Yet Wiring Fails
 
-Nhóm đưa logic sang `PricingPolicy` và test bằng `new PricingPolicy()`. Ứng dụng triển khai qua DI container lại báo thiếu bean.
+The team moves logic to `PricingPolicy` and tests via `new PricingPolicy()`. When deployed via the DI container, the app reports a missing bean.
 
-**Câu hỏi:** bước nào còn thiếu bằng chứng?
+**Question:** Which verification step lacked evidence?
 
-**Gợi ý:** test lõi chỉ bảo vệ tính toán. Khi thay đổi cấu trúc DI, cần startup/wiring test hoặc integration test trong cấu hình thực. Có thể giữ adapter tương thích và chuyển wiring ở một bước riêng.
+**Hint:** Core tests only protect computation. When changing DI structure, startup/wiring tests or integration tests in real configuration are needed. Keep a compatibility adapter and switch wiring in a separate step.
 
-### Tình huống D — Tạo class mới nhưng không thay đổi dễ hơn
+### Scenario D — Created New Classes Yet Not Easier to Change
 
-Một hàm 100 dòng bị chia thành 15 method đặt tên `step1`, `process`, `handle`, còn state mutable được truyền qua nhiều tham số.
+A 100-line function is split into 15 methods named `step1`, `process`, `handle`, while mutable state is passed through many parameters.
 
-**Câu hỏi:** đã đạt mục tiêu refactor chưa?
+**Question:** Did it achieve the refactoring goal?
 
-**Gợi ý:** số dòng mỗi method giảm chưa chứng minh trách nhiệm rõ. Hãy đánh giá tên, tính gắn kết, phụ thuộc, thời gian người mới hiểu và số nơi phải sửa cho một yêu cầu. Có thể cần nhóm theo khái niệm miền thay vì chia cơ học.
+**Hint:** Fewer lines per method does not prove clear responsibilities. Evaluate naming, cohesion, dependencies, onboarding time, and how many spots change for one requirement. Group by domain concepts rather than mechanical splitting.
 
-### Tình huống E — Đã tắt feature flag nhưng dữ liệu không tương thích
+### Scenario E — Feature Flag Turned Off Yet Data Incompatible
 
-Đường xử lý mới ghi trường `amount_minor_units` và bỏ cập nhật trường cũ. Khi tắt flag, đường đọc cũ không có dữ liệu mới.
+The new path writes field `amount_minor_units` and stops updating the old field. When the flag turns off, the old read path lacks new data.
 
-**Câu hỏi:** vì sao flag không tạo rollback an toàn?
+**Question:** Why did the flag not provide safe rollback?
 
-**Gợi ý:** hành vi ghi bền vững đã thay đổi. Cần chiến lược tương thích dữ liệu, nguồn chuẩn, dual-write được kiểm soát nếu cần, test mixed-version và kế hoạch khôi phục/đối soát trước khi rollout.
+**Hint:** Durable write behavior changed. You need a data compatibility strategy, a canonical source of truth, controlled dual-writes if necessary, mixed-version testing, and a recovery/reconciliation plan prior to rollout.
 
-### Tình huống F — Không có test đủ mạnh để bảo vệ code cũ
+### Scenario F — Lacking Strong Tests to Protect Legacy Code
 
-Một job nhập liệu không có unit test và phụ thuộc file, database và thời gian thực. Nhóm muốn tách logic kiểm tra dữ liệu.
+An ingestion job has no unit tests and depends on files, a database, and real time. The team wants to extract data validation logic.
 
-**Câu hỏi:** bước nhỏ đầu tiên nên là gì?
+**Question:** What should the first small step be?
 
-**Gợi ý:** xác định hợp đồng đầu vào/đầu ra và lỗi, tạo fixture an toàn, thêm integration/characterization test cho một vài kịch bản trọng yếu, sau đó trích hàm kiểm tra dữ liệu thuần. Đừng mock mọi thứ đến mức test không xác nhận job thật hoạt động.
+**Hint:** Define input/output and error contracts, build safe fixtures, add integration/characterization tests for key scenarios, and then extract a pure validation function. Do not mock everything to the point where tests stop verifying the real job works.
 
-### Tình huống G — Thay đổi đã chia nhỏ nhưng test đều dùng expected sai
+### Scenario G — Small Steps Taken, Yet Tests Used Faulty Expecteds
 
-Nhóm refactor chính sách thuế thành nhiều bước, tất cả test đều qua vì expected được lấy từ mã cũ có bug. Khi chạy production vẫn tính sai.
+The team refactors tax policy across several steps, and all tests pass because expected values came from buggy old code. Production still miscalculates.
 
-**Câu hỏi:** vấn đề nằm ở kích thước bước hay bằng chứng?
+**Question:** Is the issue step size or evidence?
 
-**Gợi ý:** test bảo vệ tốt hành vi cũ nhưng oracle không được kiểm chứng từ đặc tả. Bước nhỏ giúp định vị thay đổi, nhưng không thay việc xác nhận hành vi đúng. Cần test theo quy tắc thuế và sửa bug như một thay đổi hành vi riêng.
+**Hint:** Tests protected old behavior well, yet the oracle was not checked against the spec. Small steps localize changes, yet they cannot replace verifying right behavior. Add tax-rule tests and fix the bug as a separate behavior change.
 
-## 18. Checklist trước, trong và sau refactor
+## 18. Checklist Before, During, and After Refactoring
 
-### Trước khi bắt đầu
+### Before Starting
 
-- **Mục tiêu:** vấn đề cấu trúc nào cần cải thiện, làm sao biết đã tốt hơn?
-- **Hành vi:** những giá trị, lỗi, side effect và hợp đồng nào phải giữ?
-- **Baseline:** test nào đang xanh, lỗi nào đã có sẵn và trên phiên bản nào?
-- **Phạm vi:** code, module, public API, DI, database và consumer nào liên quan?
-- **Rủi ro:** có dữ liệu, quyền, tiền, concurrency hoặc tính sẵn sàng cần bảo vệ?
-- **Đường lui:** có thể revert commit, deploy artifact cũ và đọc dữ liệu mới không?
+- **Goal:** Which structural problem needs fixing, and how will improvement be known?
+- **Behavior:** Which values, errors, side effects, and contracts must stay?
+- **Baseline:** Which tests are green, which failures pre-exist, and on which version?
+- **Scope:** Which code, modules, public APIs, DI, databases, and consumers are involved?
+- **Risk:** Are data, permissions, money, concurrency, or availability at stake?
+- **Exit path:** Can commits revert, old artifacts deploy, and new data be read?
 
-### Trong từng bước
+### During Each Step
 
-- **Một lý do:** thay đổi có mục tiêu nhỏ, không trộn nhiều công việc?
-- **Diff:** code review có hiểu rõ sự khác nhau và nơi hành vi được giữ?
-- **Kiểm chứng:** compile, test, analysis và integration checks thích hợp đã chạy?
-- **Checkpoint:** có trạng thái tốt để tiếp tục hoặc dừng?
-- **Phạm vi:** có phát sinh thay đổi nghiệp vụ ngoài ý muốn?
-- **Hoàn tác:** nếu bước này sai, có cách quay lại mà không xóa sửa lỗi/tính năng khác?
+- **Single reason:** Is the change narrowly targeted without mixing unrelated work?
+- **Diff:** Can code review clearly see changes and where behavior holds?
+- **Verification:** Did compile, tests, static analysis, and suitable integration checks run?
+- **Checkpoint:** Is there a healthy state to continue or stop?
+- **Scope:** Did unintended business changes creep in?
+- **Reversibility:** If this step fails, can we step back without discarding other fixes/features?
 
-### Khi hoàn thành
+### Upon Completion
 
-- **Kết quả:** hành vi theo hợp đồng có được bảo vệ bởi test đủ mạnh?
-- **Cấu trúc:** trách nhiệm, tên, phụ thuộc và khả năng đọc hiểu có cải thiện?
-- **Tích hợp:** wiring, consumer ngoài, schema, transaction và security đã được xác nhận?
-- **Triển khai:** rollback có thực sự tương thích với dữ liệu và message đã tạo?
-- **Theo dõi:** có tín hiệu lỗi, độ trễ và tình trạng dùng đường cũ cần giám sát?
-- **Dọn dẹp:** adapter tạm, flag và tài liệu cũ có chủ sở hữu, điều kiện xóa?
-- **Lịch sử:** các commit có thể đọc hiểu, kiểm chứng và hoàn tác riêng khi cần?
+- **Outcome:** Is contractual behavior protected by sufficiently strong tests?
+- **Structure:** Did responsibilities, naming, dependencies, and readability improve?
+- **Integration:** Were wiring, external consumers, schemas, transactions, and security verified?
+- **Deployment:** Is rollback truly compatible with created data and messages?
+- **Monitoring:** Are error signals, latency, and legacy-path usage tracked?
+- **Cleanup:** Do temporary adapters, flags, and old docs have owners and removal conditions?
+- **History:** Can commits be read, verified, and reverted individually when needed?
 
-## 19. Kết luận
+## 19. Conclusion
 
-**Refactor an toàn không phải là refactor không bao giờ có lỗi, mà là quá trình khiến sai lệch dễ bị phát hiện sớm, dễ khoanh vùng và có đường khôi phục đã được suy nghĩ trước.** Các bước nhỏ tạo điều kiện cho test, review và quyết định kỹ thuật cung cấp bằng chứng ngay tại thời điểm thay đổi.
+**Safe refactoring is not refactoring that never has bugs; it is a process that makes discrepancies easy to spot early, easy to isolate, and paired with a pre-planned recovery path.** Small steps enable tests, reviews, and engineering judgment to supply evidence right at the moment of change.
 
-Với mã thuần, điều đó thường là **giữ test đỏ/xanh có ý nghĩa, đổi một trách nhiệm mỗi lần và commit tại trạng thái tốt**. Với hệ thống đang chạy, còn phải xét **tính tương thích của API, dữ liệu, giao dịch và tác dụng phụ** — vì hoàn tác Git không đồng nghĩa hoàn tác thế giới bên ngoài.
+For pure code, that usually means **keeping meaningful red/green tests, changing one responsibility at a time, and committing at healthy states**. For live systems, you must also weigh **API, data, transaction, and side-effect compatibility**—because reverting Git does not revert the outside world.
 
-Trong **CODE_QUALITY_FUNDAMENTALS**, thực hiện refactor từng bước nhỏ có thể kiểm tra và hoàn tác giúp mã **đáng tin cậy hơn nhờ có bằng chứng hồi quy, dễ hiểu hơn nhờ trách nhiệm tường minh và dễ thay đổi hơn nhờ không phải đánh cược toàn bộ hệ thống vào một lần viết lại**.
+In **CODE_QUALITY_FUNDAMENTALS**, refactoring in small, verifiable, and reversible steps makes code **more reliable through regression evidence, easier to understand through explicit responsibilities, and easier to change by never gambling the entire system on a single rewrite**.

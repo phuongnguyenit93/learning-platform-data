@@ -1,584 +1,584 @@
-# Theo dõi tỷ lệ thiếu ổn định và chi phí chạy lại
+# Tracking Flakiness Rate and Rerun Costs
 
-Một bộ kiểm thử có thể xanh trong lần chạy này nhưng đỏ ở lần chạy tiếp theo dù mã nguồn và cấu hình không thay đổi. Những lần kết quả thay đổi trong cùng điều kiện làm giảm niềm tin vào pipeline, khiến kỹ sư phải chạy lại để xác nhận, trì hoãn phản hồi và làm tăng chi phí hạ tầng lẫn công sức điều tra. Nếu nhóm chỉ nhìn tỷ lệ pass cuối cùng sau khi retry, vấn đề có thể bị che khuất và chất lượng tín hiệu kiểm thử ngày càng khó đánh giá.
+A test suite can be green on this run yet red on the next run even though source code and configuration have not changed. Result fluctuations under the same conditions erode confidence in the pipeline, force engineers to rerun to confirm, delay feedback, and increase both infrastructure costs and investigation effort. If a team only looks at the final pass rate after retries, the problem can stay hidden and test signal quality becomes increasingly difficult to evaluate.
 
-Theo dõi tỷ lệ thiếu ổn định (flakiness) và chi phí chạy lại giúp nhóm đo mức độ đáng tin của bộ test, nhận diện nơi phát sinh kết quả không nhất quán và lượng hóa tác động của việc chạy thêm. Việc đo cần phân biệt lỗi sản phẩm, lỗi test, lỗi môi trường và lỗi phụ thuộc bên ngoài. Một lần chạy lại thành công chỉ là tín hiệu cần điều tra; nó chưa chứng minh lỗi ban đầu là false positive.
+Tracking flakiness rate and rerun costs helps the team measure how trustworthy the test suite is, identify where inconsistent results originate, and quantify the impact of extra executions. Measurement must distinguish product defects, test bugs, environment errors, and external dependency failures. A successful rerun is merely a signal to investigate; it does not prove the initial failure was a false positive.
 
-Trong chiến lược đo lường kiểm thử, các chỉ số này nên được theo dõi theo test, suite, commit, môi trường và thời gian. Kết quả cần phản ánh cả lần chạy đầu lẫn các lần chạy lại, để nhóm cải thiện độ ổn định mà vẫn giữ được khả năng phát hiện lỗi thật.
+In a testing measurement strategy, these metrics should be tracked by test, suite, commit, environment, and time. Results must reflect both first runs and reruns so the team improves stability while preserving the ability to catch real defects.
 
-## 1. Hiểu tỷ lệ thiếu ổn định của test
+## 1. Understand test flakiness
 
-Một test được xem là thiếu ổn định (flaky test) khi cùng một phiên bản mã, dữ liệu và điều kiện môi trường có thể cho kết quả khác nhau giữa các lần thực thi, mà không có thay đổi hợp lệ giải thích sự khác biệt đó. Ví dụ, một test có lúc pass, lúc fail vì phụ thuộc vào thời gian, thứ tự chạy, trạng thái dùng chung, lịch thực thi thread hoặc dịch vụ bên ngoài.
+A test is considered a flaky test when the same code version, data, and environmental conditions can produce different results across executions without a valid change explaining the difference. For example, a test sometimes passes and sometimes fails due to timing dependencies, execution order, shared state, thread scheduling, or external services.
 
-Một lần fail rồi pass khi chạy lại là dấu hiệu nghi ngờ, nhưng chưa đủ để kết luận. Có thể lần đầu gặp sự cố hạ tầng; cũng có thể ứng dụng thực sự có lỗi race condition chỉ xuất hiện không thường xuyên. Cần xem log, trace, trạng thái môi trường và cách tái hiện trước khi gắn nhãn flaky.
+A single fail-then-pass on rerun is a suspicious sign, not sufficient proof to conclude flakiness. The first run may have encountered a transient infrastructure failure; or the application may genuinely have a race condition that occurs infrequently. Inspect logs, traces, environment status, and reproduction steps before labeling a test flaky.
 
-### Dấu hiệu thường gặp
+### Common signs
 
-- Test UI đôi khi timeout vì phần tử xuất hiện chậm hoặc selector không ổn định.
-- Test phụ thuộc vào thời gian thực thi hoặc dùng sleep cố định.
-- Nhiều test dùng chung tài khoản, bản ghi hoặc tài nguyên và làm thay đổi trạng thái của nhau.
-- Test chạy song song nhưng giả định thứ tự hoặc trạng thái toàn cục.
-- Test phụ thuộc vào dữ liệu ngẫu nhiên nhưng không lưu seed để tái hiện.
-- Test gọi dịch vụ ngoài có quota, độ trễ hoặc thời gian khả dụng không ổn định.
-- Test kiểm tra eventual consistency quá sớm hoặc dùng ngưỡng timeout không phù hợp.
-- Runner thiếu CPU/bộ nhớ hoặc có tải nền biến động.
-- Đồng hồ hệ thống, múi giờ hoặc lịch chạy ảnh hưởng đến kết quả.
+- UI tests occasionally time out because elements render slowly or selectors are unstable.
+- Tests depend on execution timing or use fixed sleeps.
+- Multiple tests share the same account, record, or resource and mutate each other's state.
+- Tests run in parallel while assuming execution order or global state.
+- Tests rely on random data without saving the seed for reproduction.
+- Tests call external services with unstable quotas, latency, or availability.
+- Tests check eventual consistency too early or use inappropriate timeout thresholds.
+- Runners lack CPU/memory or experience fluctuating background load.
+- System clocks, time zones, or schedules affect results.
 
-### Phân biệt flaky test với các loại thất bại khác
+### Distinguish flaky tests from other failure types
 
-| Loại kết quả | Đặc điểm | Cách xử lý ban đầu |
+| Result type | Characteristics | Initial handling |
 |---|---|---|
-| Lỗi xác định (deterministic failure) | Cùng điều kiện thường tái hiện cùng một lỗi | Điều tra sản phẩm hoặc test theo stack trace và bằng chứng |
-| Test thiếu ổn định | Kết quả thay đổi giữa các lần chạy tương đương | Tái hiện có kiểm soát và tìm nguồn không xác định |
-| Lỗi môi trường | Runner, mạng, database hoặc dịch vụ phụ thuộc không đáp ứng | Phân loại sự cố hạ tầng và kiểm tra tác động đến các test khác |
-| Lỗi dữ liệu | Fixture thiếu, trạng thái dùng chung hoặc dữ liệu không đúng kỳ vọng | Kiểm tra setup, cô lập và cleanup dữ liệu |
-| Lỗi phụ thuộc bên ngoài | API sandbox, quota hoặc dịch vụ đối tác gián đoạn | Ghi nhận phụ thuộc và đánh giá khả năng mô phỏng hoặc retry an toàn |
+| Deterministic failure | Same conditions consistently reproduce the same failure | Investigate product or test via stack trace and evidence |
+| Flaky test | Results vary across equivalent runs | Reproduce under control and find source of non-determinism |
+| Environment error | Runner, network, database, or dependent service unresponsive | Classify infrastructure incident and check impact on other tests |
+| Data error | Missing fixture, shared state, or unexpected data | Inspect setup, isolation, and data cleanup |
+| External dependency failure | Sandbox API, quota, or partner service disrupted | Record dependency and evaluate mocking or safe retries |
 
-Các nhóm có thể chồng lấn. Ví dụ, test thiếu ổn định có thể bắt nguồn từ một race condition của sản phẩm. Khi đó kết quả không nhất quán là vấn đề thật của hệ thống và cần được xử lý như một defect, không chỉ là vấn đề chất lượng test.
+Categories can overlap. For instance, an unstable test may stem from a product race condition. In that case, inconsistent results are a real system issue and must be treated as a defect, not merely a test quality problem.
 
-## 2. Phân biệt các chỉ số ổn định
+## 2. Distinguish stability metrics
 
-Không có một tỷ lệ duy nhất mô tả đầy đủ mức thiếu ổn định. Cần chọn chỉ số phù hợp với câu hỏi và ghi rõ mẫu số, khoảng thời gian, cách lấy mẫu.
+No single rate fully describes flakiness. Choose the metric suited to the question and clearly state the denominator, time window, and sampling method.
 
-### Tỷ lệ test thiếu ổn định
+### Flaky test ratio
 
-Tỷ lệ test thiếu ổn định theo tập test là phần trăm test riêng biệt được xác nhận có kết quả không nhất quán trong số test có đủ quan sát lặp lại trong kỳ:
+The flaky test ratio for a test set is the percentage of distinct tests confirmed to have inconsistent results among tests with sufficient repeated observations in the period:
 
 \[
 Flaky\ Test\ Ratio =
-\frac{\text{Số test có kết quả không nhất quán đã xác nhận}}
-{\text{Số test có đủ lần chạy so sánh}}
+\frac{\text{Number of tests with confirmed inconsistent results}}
+{\text{Number of tests with sufficient comparable runs}}
 \times 100\%
 \]
 
-Mẫu số chỉ gồm test có đủ lần chạy tương đương để đánh giá. Nếu một test chỉ chạy một lần, chưa thể kết luận nó ổn định hay thiếu ổn định. Cần công khai tiêu chí “đủ lần chạy”, chẳng hạn ít nhất hai lần chạy tương đương, hoặc một số lần lặp được quy định trong chương trình đo.
+The denominator includes only tests with enough equivalent runs to evaluate. If a test ran only once, it cannot yet be concluded stable or flaky. Publish the criterion for “sufficient runs,” such as at least two equivalent runs or a defined repetition count in the measurement program.
 
-### Tỷ lệ kết quả thay đổi khi chạy lại
+### Retry pass rate
 
-Tỷ lệ này đo mức độ các lần chạy lại tạo kết quả khác lần chạy ban đầu:
+This rate measures how often reruns produce a different outcome than the initial run:
 
 \[
 Retry\ Pass\ Rate =
-\frac{\text{Số lần chạy lại chuyển từ fail sang pass}}
-{\text{Số lần fail ban đầu được chạy lại hợp lệ}}
+\frac{\text{Number of reruns flipping from fail to pass}}
+{\text{Number of initial failures validly retried}}
 \times 100\%
 \]
 
-Đây là chỉ số vận hành hữu ích, nhưng không đồng nghĩa với tỷ lệ flaky đã xác nhận. Một lần fail có thể do sự cố môi trường tạm thời hoặc lỗi sản phẩm không ổn định. Cần ghi nhãn “fail-then-pass” hoặc “candidate flaky” cho đến khi điều tra.
+This is a useful operational metric, but it does not equal confirmed flaky rate. An initial failure could be a transient environment issue or an intermittent product defect. Label these “fail-then-pass” or “candidate flaky” until investigated.
 
-### Tỷ lệ chạy lại
+### Rerun rate
 
 \[
 Rerun\ Rate =
-\frac{\text{Số lần thực thi bổ sung sau lần chạy đầu}}
-{\text{Tổng số lần thực thi ban đầu}}
+\frac{\text{Number of extra executions after the initial run}}
+{\text{Total initial executions}}
 \times 100\%
 \]
 
-Tỷ lệ này đo mức độ pipeline phải chạy thêm. Cần định nghĩa rõ một lần chạy lại là một test attempt, một job, một suite hay toàn bộ workflow. Không trộn các cấp độ trong cùng mẫu số.
+This rate measures how much extra work the pipeline performs. Clearly define whether a rerun is one test attempt, one job, one suite, or an entire workflow. Do not mix levels in the same denominator.
 
-### Tỷ lệ thất bại lần chạy đầu
+### Initial failure rate
 
 \[
 Initial\ Failure\ Rate =
-\frac{\text{Số lần chạy đầu thất bại}}
-{\text{Tổng số lần chạy đầu}}
+\frac{\text{Number of failed initial runs}}
+{\text{Total initial runs}}
 \times 100\%
 \]
 
-Chỉ số này cho thấy tín hiệu thất bại ban đầu của pipeline. Nó cần được báo cáo riêng với tỷ lệ pass sau retry. Nếu chỉ nhìn kết quả cuối sau retry, nhóm có thể thấy pipeline xanh trong khi số lần fail ban đầu đang tăng.
+This metric reveals the pipeline's initial failure signal. It must be reported separately from the post-retry pass rate. Looking only at final post-retry results may show a green pipeline while initial failures are climbing.
 
-### Ví dụ phân biệt chỉ số
+### Example distinguishing the metrics
 
-Giả sử trong một tuần:
+Suppose during one week:
 
-- Có 1.000 test khác nhau được thực thi.
-- 800 test có đủ lần chạy tương đương để đánh giá.
-- 40 test có kết quả pass/fail không nhất quán đã được xác nhận.
-- Có 200 lần fail ban đầu được retry hợp lệ.
-- 60 lần retry chuyển từ fail sang pass.
+- 1,000 distinct tests were executed.
+- 800 tests had sufficient equivalent runs for evaluation.
+- 40 tests had confirmed inconsistent pass/fail results.
+- 200 initial failures were validly retried.
+- 60 retries flipped from fail to pass.
 
-Khi đó:
+Then:
 
 - Flaky test ratio = 40 / 800 = 5%.
 - Retry pass rate = 60 / 200 = 30%.
 
-Hai tỷ lệ trả lời hai câu hỏi khác nhau. Tỷ lệ đầu cho biết phạm vi test thiếu ổn định trong tập đủ quan sát; tỷ lệ thứ hai cho biết các lần fail được retry thường đổi kết quả đến mức nào. Không thể dùng 30% làm tỷ lệ flaky của toàn bộ suite.
+The two rates answer different questions. The first shows the prevalence of unstable tests within the sufficiently observed set; the second shows how often retried failures change outcomes. Do not use 30% as the flaky rate of the entire suite.
 
-## 3. Xác định đơn vị đo và mẫu số
+## 3. Define measurement units and denominators
 
-Trước khi lập dashboard, nhóm cần thống nhất đơn vị đếm. Một test có thể chạy nhiều lần trong một job; một job có thể chạy nhiều suite; một workflow có thể chứa nhiều job trên các môi trường khác nhau.
+Before building a dashboard, the team must align on counting units. A test can run multiple times in a job; a job can run multiple suites; a workflow can contain multiple jobs across different environments.
 
-Các đơn vị thường dùng:
+Common units:
 
-- **Test case:** định danh logic của một test, không thay đổi chỉ vì đổi tên hiển thị.
-- **Test attempt:** một lần thực thi test case.
-- **Job run:** một lần thực thi một job CI.
-- **Suite run:** một lần chạy tập test.
-- **Pipeline run:** toàn bộ workflow cho một commit hoặc sự kiện.
-- **Rerun event:** hành động yêu cầu chạy lại một test, job, suite hoặc pipeline.
+- **Test case:** logical identifier of a test, unchanged merely by renaming its display title.
+- **Test attempt:** a single execution of a test case.
+- **Job run:** a single execution of a CI job.
+- **Suite run:** a single execution of a test suite.
+- **Pipeline run:** an entire workflow for a commit or event.
+- **Rerun event:** an action requesting a rerun of a test, job, suite, or pipeline.
 
-Ví dụ, một test thất bại rồi được retry hai lần tạo ra ba test attempt nhưng chỉ có một test case. Nếu đếm test case thì số lượng là một; nếu đếm attempt thì số lượng là ba. Báo cáo cần ghi rõ đang dùng cách đếm nào.
+For example, a test that fails and retries twice creates three test attempts but only one test case. Counting test cases yields one; counting attempts yields three. Reports must state which unit is used.
 
-### Mẫu số phải phản ánh cơ hội quan sát
+### Denominators must reflect observation opportunities
 
-Một test chỉ chạy một lần không thể được xem là đã chứng minh ổn định. Khi tính flaky test ratio, nên giới hạn mẫu số ở các test có đủ lần chạy so sánh theo tiêu chí đã công bố.
+A test run only once cannot be considered proven stable. When calculating flaky test ratio, restrict the denominator to tests with enough comparable runs per the published criterion.
 
-Nếu chỉ retry test sau khi fail, mẫu quan sát bị thiên lệch về các trường hợp có vấn đề. Để ước lượng ổn định của toàn bộ suite, có thể chọn một tập test đại diện chạy lặp lại theo lịch, trên cùng build và môi trường đã kiểm soát. Ghi riêng số test chưa đủ quan sát.
+If tests are only retried after failing, the observed sample is biased toward problematic cases. To estimate stability of the whole suite, select a representative test sample to run repeatedly on schedule using the same build and controlled environment. Report tests with insufficient observations separately.
 
-### Cửa sổ thời gian
+### Time windows
 
-Có thể theo dõi chỉ số theo:
+Metrics can be tracked by:
 
-- Ngày để phát hiện sự cố mới.
-- Tuần để đánh giá xu hướng.
-- Tháng hoặc chu kỳ phát hành để theo dõi cải thiện.
-- Một commit hoặc pull request để điều tra thay đổi cụ thể.
+- Day, to catch newly introduced issues.
+- Week, to evaluate trends.
+- Month or release cycle, to track improvements.
+- Commit or pull request, to investigate specific changes.
 
-Không nên so sánh hai tỷ lệ nếu cửa sổ thời gian, tập test, môi trường hoặc cách lấy mẫu khác nhau mà không giải thích. Khi suite tăng gấp đôi, tỷ lệ có thể thay đổi chỉ vì mẫu số và cơ cấu test thay đổi.
+Do not compare two rates if time windows, test sets, environments, or sampling methods differ without explanation. When a suite doubles in size, rates can shift simply because the denominator and test composition changed.
 
-## 4. Thu thập dữ liệu cho từng lần chạy
+## 4. Collect data for every execution
 
-Đo lường đáng tin cậy cần dữ liệu chi tiết đến từng test attempt. Chỉ lưu tổng số pass/fail của một workflow sẽ không đủ để xác định test nào gây chạy lại và vì sao.
+Reliable measurement requires granular data down to each test attempt. Storing only total pass/fail counts of a workflow is insufficient to pinpoint which tests cause reruns and why.
 
-### Trường dữ liệu khuyến nghị
+### Recommended data fields
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| test_id | Định danh ổn định của test case |
-| suite | Nhóm hoặc tầng kiểm thử |
-| run_id và job_id | Liên kết với lần chạy CI |
-| attempt | Số thứ tự lần thực thi |
-| commit_sha | Phiên bản mã đang kiểm tra |
-| branch hoặc pull_request | Ngữ cảnh thay đổi |
-| environment | Môi trường, dịch vụ và cấu hình |
-| runner_type | Loại runner, OS và tài nguyên |
-| started_at và duration | Thời điểm và thời gian thực thi |
-| result | Pass, fail, timeout, skipped hoặc error |
-| retry_reason | Lý do thực hiện lần chạy lại |
-| seed | Seed ngẫu nhiên nếu test dùng dữ liệu ngẫu nhiên |
-| artifact_ref | Link log, screenshot, trace hoặc report |
-| failure_category | Test, product, infra, data hoặc external dependency |
-| flaky_status | Chưa phân loại, nghi ngờ, xác nhận hoặc đã khắc phục |
+| `test_id` | Stable identifier of the test case |
+| `suite` | Test group or testing layer |
+| `run_id` and `job_id` | Link to the CI run |
+| `attempt` | Execution attempt sequence number |
+| `commit_sha` | Code version under test |
+| `branch` or `pull_request` | Change context |
+| `environment` | Environment, services, and configuration |
+| `runner_type` | Runner type, OS, and resources |
+| `started_at` and `duration` | Start timestamp and execution duration |
+| `result` | Pass, fail, timeout, skipped, or error |
+| `retry_reason` | Reason the rerun was triggered |
+| `seed` | Random seed if the test uses random data |
+| `artifact_ref` | Links to logs, screenshots, traces, or reports |
+| `failure_category` | Test, product, infra, data, or external dependency |
+| `flaky_status` | Unclassified, suspected, confirmed, or fixed |
 
-Nên lưu cả kết quả lần chạy đầu và tất cả lần chạy lại. Nếu chỉ giữ kết quả cuối, không thể tái dựng lịch sử fail-then-pass.
+Store both first-run results and all reruns. Keeping only the final result makes it impossible to reconstruct fail-then-pass history.
 
-### Giữ định danh ổn định
+### Keep identifiers stable
 
-Tên test có thể thay đổi khi refactor. Hãy dùng ID ổn định hoặc quy tắc ánh xạ để tránh một test bị tính thành hai test khác nhau sau khi đổi tên. Nếu test được tách hoặc gộp, ghi lại quan hệ giữa ID cũ và mới để phân tích xu hướng không bị đứt đoạn.
+Test names can change during refactoring. Use stable IDs or mapping rules to avoid counting one test as two different tests after renaming. If a test is split or merged, record the relationship between old and new IDs so trend analysis remains unbroken.
 
-### Bảo vệ dữ liệu
+### Protect data
 
-Log, screenshot và trace có thể chứa token, dữ liệu cá nhân hoặc thông tin khách hàng. Chỉ thu thập phần cần thiết, che dữ liệu nhạy cảm, giới hạn quyền truy cập và đặt thời hạn lưu trữ phù hợp. Không đưa secret hoặc dữ liệu production vào nhãn, dashboard hay artifact.
+Logs, screenshots, and traces may contain tokens, personal data, or customer information. Collect only what is needed, mask sensitive data, restrict access, and set appropriate retention periods. Do not put secrets or production data into labels, dashboards, or artifacts.
 
-## 5. Thiết kế phép đo lặp lại có kiểm soát
+## 5. Design controlled repeated measurements
 
-Muốn kết luận một test thiếu ổn định, cần so sánh những lần chạy có điều kiện tương đương. Nếu commit, dữ liệu, phiên bản dịch vụ hoặc môi trường thay đổi, kết quả khác nhau có thể là hệ quả hợp lệ của thay đổi đó.
+To conclude a test is flaky, compare runs under equivalent conditions. If commit, data, service versions, or environments changed, different outcomes may be a valid consequence of those changes.
 
-### Giữ các điều kiện so sánh
+### Keep comparison conditions equivalent
 
-Khi thực hiện phép chạy lặp để chẩn đoán, cố gắng giữ:
+When performing repeated diagnostic runs, try to maintain:
 
-- Cùng commit và artifact build.
-- Cùng phiên bản test runner và dependency.
-- Cùng cấu hình môi trường.
-- Cùng dữ liệu hoặc seed có thể tái hiện.
-- Cùng dịch vụ phụ thuộc hoặc stub đã định nghĩa.
-- Cùng cách khởi tạo và cleanup.
-- Cùng giới hạn tài nguyên khi mục tiêu là đo độ ổn định.
+- The same commit and build artifacts.
+- The same test runner and dependency versions.
+- The same environment configuration.
+- The same data or reproducible seed.
+- The same dependent services or defined stubs.
+- The same initialization and cleanup procedures.
+- The same resource limits when the goal is measuring stability.
 
-Nếu cần thay đổi một điều kiện để tìm nguyên nhân, ghi rõ đó là thí nghiệm chẩn đoán, không gộp kết quả với mẫu đo chuẩn.
+If you need to alter one condition to find a root cause, mark it as a diagnostic experiment and do not merge its results into the standard measurement sample.
 
-### Chạy lặp có mục tiêu
+### Targeted repetitions
 
-Không cần chạy lại toàn bộ suite hàng chục lần. Có thể:
+There is no need to rerun the whole suite dozens of times. You can:
 
-1. Chọn test có lịch sử fail-then-pass.
-2. Chạy lặp test đó trên cùng commit và môi trường.
-3. Ghi từng attempt và seed.
-4. So sánh log, thời gian, thứ tự và tài nguyên.
-5. Tăng số lần lặp chỉ khi cần đủ bằng chứng.
-6. Dừng khi tìm được nguyên nhân hoặc đạt giới hạn chẩn đoán đã đặt.
+1. Select tests with fail-then-pass history.
+2. Repeat those tests on the same commit and environment.
+3. Record every attempt and seed.
+4. Compare logs, timing, execution order, and resources.
+5. Increase repetitions only when needed for sufficient evidence.
+6. Stop once the root cause is found or the diagnostic cap is reached.
 
-Đối với suite lớn, chạy một mẫu test đại diện theo lịch có thể giúp phát hiện test thiếu ổn định ngay cả khi lần chạy đầu không thất bại.
+For large suites, running a representative sample on schedule can uncover unstable tests even when the first run does not fail.
 
-### Cẩn trọng với chạy song song
+### Be cautious with parallel execution
 
-Chạy đồng thời có thể làm lộ race condition, nhưng cũng có thể gây nhiễu do runner quá tải hoặc tài nguyên dùng chung. Hãy phân biệt hai mục tiêu:
+Running concurrently can expose race conditions, yet it can also introduce noise from overloaded runners or shared resources. Distinguish two goals:
 
-- Đo độ ổn định trong cấu hình pipeline thực tế, bao gồm mức song song thực tế.
-- Chẩn đoán nguyên nhân bằng cách giảm song song hoặc cô lập tài nguyên.
+- Measuring stability in the actual pipeline configuration, including real concurrency levels.
+- Diagnosing root causes by reducing concurrency or isolating resources.
 
-Nếu test chỉ fail khi chạy song song, đó có thể là lỗi cô lập test hoặc lỗi đồng thời của sản phẩm. Không nên loại bỏ điều kiện song song khỏi phép đo vận hành chỉ để làm tỷ lệ đẹp hơn.
+If a test fails only when run in parallel, it may be a test isolation bug or a product concurrency bug. Do not remove concurrency from operational measurements just to make metrics look prettier.
 
-## 6. Tìm nguyên nhân gốc của test thiếu ổn định
+## 6. Find root causes of flaky tests
 
-Tỷ lệ chỉ cho biết vấn đề ở mức nào; điều tra nguyên nhân mới giúp giảm nó. Nên phân loại theo nhóm để ưu tiên biện pháp sửa.
+Rates show how big the problem is; investigating root causes reduces it. Classify by category to prioritize fixes.
 
-### Thời gian và đồng bộ
+### Timing and synchronization
 
-Test dùng sleep(2) để chờ phần tử hoặc sự kiện thường không ổn định khi môi trường chậm hơn dự kiến. Dùng điều kiện chờ có giới hạn, polling trạng thái thực tế và timeout phù hợp. Với eventual consistency, xác định điều kiện hoàn tất nghiệp vụ thay vì giả định một khoảng thời gian cố định.
+Tests using `sleep(2)` to wait for elements or events are often unstable when environments run slower than expected. Use bounded conditional waits, poll actual state, and set appropriate timeouts. For eventual consistency, define business completion conditions rather than assuming a fixed time interval.
 
-### Trạng thái và dữ liệu dùng chung
+### Shared state and data
 
-Test có thể cùng sửa một tài khoản, đơn hàng hoặc bảng dữ liệu. Kết quả phụ thuộc thứ tự và mức song song. Tạo dữ liệu riêng theo test run, dùng namespace hoặc tenant riêng, và cleanup bằng cơ chế có thể lặp lại an toàn.
+Tests may concurrently modify the same account, order, or database table. Outcomes become dependent on order and parallelism. Create isolated data per test run, use dedicated namespaces or tenants, and clean up with idempotent mechanisms.
 
-### Ngẫu nhiên và phụ thuộc thứ tự
+### Randomness and order dependencies
 
-Nếu test sinh dữ liệu ngẫu nhiên, lưu seed và input để tái hiện. Nếu test chỉ pass sau khi test khác chạy trước, cần loại bỏ phụ thuộc thứ tự bằng setup riêng và kiểm tra khả năng chạy độc lập.
+If tests generate random data, save seeds and inputs for reproduction. If a test only passes after another test runs first, eliminate the order dependency via isolated setup and verify standalone execution.
 
-### Giao diện và trình duyệt
+### UI and browser
 
-Selector dựa vào vị trí hoặc cấu trúc DOM dễ thay đổi. Ưu tiên locator theo vai trò, nhãn hoặc thuộc tính ổn định. Chờ trạng thái giao diện có ý nghĩa, tránh click trước khi overlay biến mất và thu thập screenshot/trace khi thất bại.
+Selectors tied to layout positions or DOM structure break easily. Prefer locators by role, label, or stable test attributes. Wait for meaningful UI states, avoid clicking before overlays disappear, and capture screenshots/traces on failure.
 
-### Runner và hạ tầng
+### Runner and infrastructure
 
-CPU, bộ nhớ, disk, mạng hoặc container dùng chung có thể biến động. So sánh test fail với metric runner, tải hệ thống, thời gian queue và lỗi mạng. Nếu nhiều test độc lập cùng thất bại trên một runner hoặc vùng triển khai, nghi ngờ hạ tầng trước khi sửa từng test.
+CPU, memory, disk, network, or shared containers can fluctuate. Cross-check failed tests against runner metrics, system load, queue times, and network errors. If multiple independent tests fail together on one runner or region, suspect infrastructure before editing individual tests.
 
-### Dịch vụ bên ngoài
+### External services
 
-Sandbox hoặc API đối tác có thể giới hạn quota, thay đổi dữ liệu hoặc có thời gian bảo trì. Ghi nhận mã phản hồi, latency và tình trạng dịch vụ. Dùng stub cho logic không cần xác minh tích hợp thật, nhưng vẫn duy trì test tích hợp có mục tiêu để kiểm tra hợp đồng và đường đi thật.
+Sandboxes or partner APIs can throttle quotas, mutate data, or undergo maintenance. Log response codes, latency, and service health. Use stubs for logic that does not need real integration verification, while keeping targeted integration tests to verify real contracts and paths.
 
-### Lỗi không xác định của sản phẩm
+### Non-deterministic product defects
 
-Một race condition, cache inconsistency hoặc lỗi xử lý retry có thể chỉ xuất hiện dưới tải hoặc một lịch thực thi nhất định. Nếu test đang phơi bày một hành vi người dùng có thể gặp, không gắn nhãn flaky để bỏ qua. Tạo defect cho sản phẩm, mô tả điều kiện kích hoạt và giữ bằng chứng tái hiện.
+A race condition, cache inconsistency, or retry-handling bug may surface only under load or specific scheduling. If a test exposes behavior a real user could hit, do not label it flaky and ignore it. File a product defect, describe trigger conditions, and preserve reproduction evidence.
 
-## 7. Phân loại và quản lý trạng thái flaky
+## 7. Classify and manage flaky statuses
 
-Một quy trình phân loại giúp mọi người dùng cùng một ngôn ngữ và ngăn việc gắn nhãn tùy tiện.
+A classification workflow ensures everyone speaks the same language and prevents arbitrary labeling.
 
-Có thể dùng các trạng thái:
+Statuses that can be used:
 
-- **Unclassified:** mới có dấu hiệu không nhất quán, chưa điều tra.
-- **Suspected flaky:** có lần chạy thay đổi kết quả trong điều kiện gần tương đương.
-- **Confirmed flaky:** đã xác nhận nguồn không xác định trong test hoặc môi trường thực thi.
-- **Product intermittent defect:** lỗi không thường xuyên thuộc hành vi sản phẩm.
-- **Infrastructure issue:** lỗi do runner, mạng hoặc dịch vụ nền tảng.
-- **Fixed, awaiting observation:** đã sửa và đang theo dõi các lần chạy tiếp theo.
-- **Stable:** đạt tiêu chí ổn định trong cửa sổ quan sát đã định.
+- **Unclassified:** new sign of inconsistency, not yet investigated.
+- **Suspected flaky:** runs flipped results under nearly equivalent conditions.
+- **Confirmed flaky:** source of non-determinism confirmed in test or execution environment.
+- **Product intermittent defect:** intermittent failure belonging to product behavior.
+- **Infrastructure issue:** failure caused by runner, network, or platform services.
+- **Fixed, awaiting observation:** fixed and currently monitored across subsequent runs.
+- **Stable:** meets stability criteria within the defined observation window.
 
-### Tiêu chí xác nhận
+### Confirmation criteria
 
-Trước khi xác nhận flaky, nên xem xét:
+Before confirming flakiness, check:
 
-1. Commit và artifact có giống nhau không?
-2. Môi trường và dữ liệu có tương đương không?
-3. Lỗi có thể tái hiện bằng cùng seed không?
-4. Test có phụ thuộc thời gian, thứ tự hoặc trạng thái dùng chung không?
-5. Có lỗi hạ tầng hoặc dịch vụ ngoài cùng thời điểm không?
-6. Hành vi fail có phải lỗi thật mà người dùng có thể gặp không?
-7. Có log hoặc trace đủ để giải thích khác biệt không?
+1. Are the commit and artifacts identical?
+2. Are environment and data equivalent?
+3. Can the failure be reproduced using the same seed?
+4. Does the test depend on timing, ordering, or shared state?
+5. Were there infrastructure or external service errors at the same time?
+6. Is the failing behavior a real defect users could encounter?
+7. Are logs or traces sufficient to explain the discrepancy?
 
-Không nhất thiết phải có một số lần chạy cố định cho mọi test. Test có rủi ro cao hoặc tần suất sử dụng lớn có thể cần nhiều bằng chứng hơn. Hãy quy định ngưỡng tối thiểu theo loại test và mức ảnh hưởng.
+A single fixed run count does not fit every test. High-risk or high-frequency tests may require stronger evidence. Define minimum thresholds by test type and impact level.
 
-### Quarantine có kiểm soát
+### Controlled quarantine
 
-Nếu một test liên tục làm pipeline nhiễu, nhóm có thể tạm thời đưa nó vào quarantine để các test khác tiếp tục cung cấp tín hiệu. Tuy nhiên:
+If a test continually introduces pipeline noise, the team can temporarily place it in quarantine so other tests continue delivering clean signals. However:
 
-- Test vẫn phải được thực thi hoặc theo dõi theo lịch phù hợp.
-- Quarantine phải có owner và ticket sửa.
-- Ghi lý do, ngày bắt đầu và ngày hết hạn.
-- Không tính test quarantined là pass.
-- Không loại bỏ kiểm tra có rủi ro cao mà không có quyết định phù hợp.
-- Đặt điều kiện để đưa test trở lại gate chính.
-- Báo cáo số lượng và tuổi của test đang quarantine.
+- The test must still run or be tracked on an appropriate schedule.
+- Quarantine must have an owner and a remediation ticket.
+- Record the reason, start date, and expiration date.
+- Do not count quarantined tests as passing.
+- Do not remove high-risk checks without an authorized decision.
+- Set exit criteria to return the test to the main gate.
+- Report the count and age of quarantined tests.
 
-Quarantine là biện pháp vận hành tạm thời, không phải cách đóng vấn đề.
+Quarantine is a temporary operational measure, not a way to close an issue.
 
-## 8. Thiết kế chính sách retry và rerun
+## 8. Design retry and rerun policies
 
-Retry có thể giúp thu thập thêm bằng chứng, nhưng chính sách thiếu giới hạn sẽ che giấu lỗi và làm chi phí tăng. Cần phân biệt retry tự động trong một job, rerun test đơn lẻ, rerun job và rerun toàn bộ pipeline.
+Retries can help gather extra evidence, but an unbounded policy hides defects and drives up costs. Distinguish automatic in-job retries, single-test reruns, job reruns, and full pipeline reruns.
 
-### Chỉ retry có giới hạn
+### Retry only with limits
 
-Một chính sách có thể cho phép một lần retry đối với test thất bại để thu thập thêm dữ liệu. Với một số loại lỗi hạ tầng đã được nhận diện, có thể có quy tắc retry riêng. Không nên retry vô hạn hoặc retry mọi loại lỗi như nhau.
+A policy may allow one retry for a failed test to gather additional data. For recognized infrastructure error types, separate retry rules may apply. Do not retry infinitely or treat all failure types identically.
 
-Mỗi lần retry cần ghi:
+Every retry should record:
 
-- Lý do retry.
-- Số attempt.
-- Kết quả lần đầu và kết quả retry.
-- Thời gian thực thi và queue time.
-- Điều kiện môi trường.
-- Quyết định cuối cùng của gate.
+- Retry reason.
+- Attempt number.
+- Initial result and retry result.
+- Execution duration and queue time.
+- Environment conditions.
+- Final gate decision.
 
-### Không biến fail-then-pass thành pass âm thầm
+### Do not silently turn fail-then-pass into pass
 
-Nếu lần đầu fail nhưng retry pass, kết quả nên được thể hiện là flaky-recovered, unstable hoặc trạng thái tương đương theo quy ước. Báo cáo vẫn cần giữ lần fail đầu tiên. Với test trọng yếu, có thể tiếp tục chặn pipeline cho đến khi điều tra hoặc có quyết định ngoại lệ.
+If the first attempt fails and the retry passes, report the outcome as `flaky-recovered`, `unstable`, or an agreed equivalent status. Reports must still preserve the initial failure. For critical tests, continue blocking the pipeline until investigated or granted an exception.
 
-Nếu lần retry cũng fail cùng lỗi, khả năng lỗi xác định cao hơn, nhưng vẫn cần phân loại. Nếu nhiều test cùng fail do runner mất kết nối, đây có thể là lỗi hạ tầng.
+If the retry also fails with the same error, a deterministic failure is more likely, though classification is still needed. If many tests fail simultaneously because a runner lost network connectivity, it may be an infrastructure failure.
 
-### Chọn cấp độ chạy lại
+### Choose rerun granularity
 
-- **Rerun test đơn lẻ:** phù hợp khi cần chẩn đoán một test và setup có thể tái lập.
-- **Rerun nhóm test:** phù hợp khi lỗi có thể liên quan đến trạng thái chung hoặc tương tác trong suite.
-- **Rerun job:** phù hợp khi cần tái tạo toàn bộ điều kiện của runner/job.
-- **Rerun pipeline:** chỉ nên dùng khi phụ thuộc giữa các job hoặc trạng thái workflow khiến chạy riêng lẻ không đủ.
+- **Single-test rerun:** fits diagnosing one test when setup is reproducible.
+- **Test-group rerun:** fits when failures may involve shared state or intra-suite interactions.
+- **Job rerun:** fits when full runner/job conditions must be recreated.
+- **Pipeline rerun:** use only when inter-job dependencies or workflow state make isolated runs insufficient.
 
-Rerun càng rộng thì chi phí càng cao và càng khó xác định nguyên nhân nếu môi trường thay đổi. Chọn phạm vi nhỏ nhất vẫn giữ được điều kiện cần kiểm tra.
+Wider reruns cost more and make root causes harder to isolate if environments shift. Pick the smallest scope that preserves the conditions under test.
 
-### Phân biệt retry lỗi tạm thời và retry lỗi xác định
+### Distinguish transient-error retries from deterministic-failure retries
 
-Có thể retry lỗi kết nối hoặc runner khi có bằng chứng đó là sự cố tạm thời và thao tác an toàn. Không nên tự động retry các lỗi assertion nghiệp vụ, lỗi dữ liệu hoặc lỗi bảo mật mà không giữ trạng thái thất bại ban đầu. Retry một giao dịch có tác dụng phụ cũng cần idempotency hoặc cơ chế dọn dẹp để không tạo dữ liệu trùng.
+You may retry connection or runner errors when evidence shows a transient failure and operations are safe. Do not automatically retry business assertion errors, data errors, or security failures without preserving initial failure state. Retrying a transaction with side effects also requires idempotency or cleanup mechanisms to avoid duplicate data.
 
-## 9. Đo thời gian và chi phí chạy lại
+## 9. Measure rerun time and costs
 
-Chi phí chạy lại gồm phần tài nguyên thực thi bổ sung, thời gian pipeline bị kéo dài và công sức con người để xác minh, điều tra, sửa chữa. Cần đo riêng các thành phần để tránh nhầm chi phí runner với thời gian chờ hoặc thời gian kỹ sư.
+Rerun costs comprise extra execution resources, prolonged pipeline time, and human effort to verify, investigate, and fix. Measure components separately to avoid confusing runner costs with wait time or engineering hours.
 
-### Thời gian thực thi bổ sung
+### Extra execution time
 
 \[
 T_{extra} = \sum_{i=1}^{m} Duration(Rerun_i)
 \]
 
-Đây là tổng thời gian thực thi bổ sung của các lần chạy lại trong kỳ. Nếu các job chạy song song, tổng runner time có thể lớn hơn thời gian lịch thực tế.
+This is the total extra execution duration of reruns within the period. If jobs run in parallel, total runner time can exceed calendar wall-clock time.
 
-### Độ trễ pipeline do chạy lại
+### Pipeline delay caused by reruns
 
 \[
 T_{delay} = \sum_{j=1}^{n} (QueueWait_j + Execution_j)
 \]
 
-Đây là tổng thời gian chờ và thực thi của các lần chạy lại. Khi đo thời gian chậm của một pipeline cụ thể, cần tính phần chạy lại nằm trên đường găng; không cộng máy móc toàn bộ thời gian song song để suy ra độ trễ lịch.
+This is the total wait and execution time of reruns. When measuring delay on a specific pipeline, count reruns on the critical path; do not mechanically sum all parallel times to infer calendar delay.
 
-### Chi phí runner
+### Runner cost
 
 \[
 C_{runner} = \sum_{i=1}^{m} ExtraRunnerMinutes_i \times UnitCostPerMinute_i
 \]
 
-Nếu runner tự quản lý, đơn giá có thể được ước lượng từ chi phí máy, lưu trữ, điện năng và vận hành theo quy tắc nội bộ. Nếu dùng runner theo phút, lấy đơn giá theo loại runner và thời điểm tính phí.
+If runners are self-hosted, unit cost can be estimated from compute, storage, power, and operations per internal rules. If using billed per-minute runners, use unit prices by runner type and billing tier.
 
-### Chi phí nhân lực
+### Labor cost
 
 \[
 C_{labor} = \sum_{r=1}^{p} InvestigationHours_r \times LoadedHourlyRate_r
 \]
 
-Trong đó LoadedHourlyRate là chi phí giờ lao động theo cách tính của tổ chức, có thể bao gồm chi phí nhân sự và chi phí liên quan. Nếu tổ chức không quy đổi giờ lao động ra tiền, hãy báo số giờ điều tra và sửa chữa riêng.
+Where `LoadedHourlyRate` is the hourly labor cost calculated per organizational rules, potentially including compensation and overhead. If the organization does not convert labor hours into currency, report investigation and fix hours separately.
 
-### Tổng chi phí trực tiếp
+### Total direct cost
 
 \[
 C_{total} = C_{runner} + C_{labor} + C_{service} + C_{other}
 \]
 
-C_service có thể gồm quota sandbox, API đối tác hoặc dịch vụ tính phí theo request. C_other gồm chi phí trực tiếp khác có thể quy về hoạt động chạy lại. Không đưa thời gian chậm giao hàng vào tổng chi phí tiền tệ nếu chưa có phương pháp định giá rõ; hãy báo nó thành chỉ số tác động riêng.
+`C_service` can include sandbox quotas, partner APIs, or per-request metered services. `C_other` includes other direct costs attributable to reruns. Do not fold delivery delay into monetary totals without a clear valuation method; report it as a separate impact metric.
 
-### Chi phí cơ hội
+### Opportunity cost
 
-Rerun có thể chiếm runner và thời gian kỹ sư đáng lẽ dùng cho công việc khác. Theo dõi số giờ bị tiêu hao và số pipeline bị chậm giúp thể hiện chi phí cơ hội. Nếu muốn quy đổi thành tiền, cần công bố giả định và tránh cộng trùng với chi phí nhân lực đã tính.
+Reruns consume runners and engineering hours that could serve other work. Tracking consumed hours and delayed pipelines illustrates opportunity cost. If monetizing it, publish assumptions and avoid double counting labor costs already included.
 
-## 10. Xây dựng dashboard và báo cáo xu hướng
+## 10. Build dashboards and trend reports
 
-Dashboard nên trả lời được test nào gây mất ổn định, xu hướng thay đổi ra sao và chi phí đang phát sinh ở đâu. Không chỉ hiển thị một tỷ lệ tổng toàn hệ thống.
+Dashboards should answer which tests cause instability, how trends evolve, and where costs arise—not just show one system-wide rate.
 
-### Các chỉ số cốt lõi
+### Core metrics
 
-| Chỉ số | Câu hỏi được trả lời |
+| Metric | Question answered |
 |---|---|
-| Flaky test ratio | Bao nhiêu test đủ dữ liệu có kết quả không nhất quán? |
-| Retry pass rate | Bao nhiêu lần fail ban đầu chuyển sang pass sau retry? |
-| Initial failure rate | Bao nhiêu lần chạy đầu thất bại? |
-| Rerun rate | Tần suất cần chạy thêm là bao nhiêu? |
-| Extra runner minutes | Bao nhiêu phút runner được tiêu thụ thêm? |
-| Pipeline delay | Việc chạy lại kéo dài thời gian phản hồi bao nhiêu? |
-| Investigation hours | Nhóm mất bao nhiêu giờ điều tra và sửa test? |
-| Quarantined test count | Có bao nhiêu test đang bị quarantine và đã tồn tại bao lâu? |
-| Reopen rate | Bao nhiêu test đã được đánh dấu ổn định nhưng lại tái phát? |
+| Flaky test ratio | How many tests with sufficient data exhibit inconsistent results? |
+| Retry pass rate | How many initial failures flip to pass on retry? |
+| Initial failure rate | How many first runs fail? |
+| Rerun rate | How frequently are extra runs required? |
+| Extra runner minutes | How many additional runner minutes are consumed? |
+| Pipeline delay | How much do reruns extend feedback time? |
+| Investigation hours | How many hours does the team spend investigating and fixing tests? |
+| Quarantined test count | How many tests are quarantined and how old are they? |
+| Reopen rate | How many tests marked stable have regressed into instability? |
 
-### Phân rã theo chiều
+### Slice by dimensions
 
-Nên có thể lọc theo:
+It should be possible to filter by:
 
-- Test ID, suite và tầng kiểm thử.
-- Nhóm sở hữu và repository.
-- Branch, commit hoặc pull request.
-- OS, browser, runtime, database và loại runner.
-- Thời gian trong ngày hoặc lịch chạy.
-- Loại lỗi: test, product, infra, data hoặc external dependency.
-- Trạng thái quarantine và tuổi của vấn đề.
+- Test ID, suite, and testing layer.
+- Owning team and repository.
+- Branch, commit, or pull request.
+- OS, browser, runtime, database, and runner type.
+- Time of day or run schedule.
+- Failure category: test, product, infra, data, or external dependency.
+- Quarantine status and issue age.
 
-Tỷ lệ tổng có thể che khuất một nhóm nhỏ test gây phần lớn rerun. Bảng xếp hạng theo số lần chạy lại, runner minutes và giờ điều tra giúp nhóm ưu tiên sửa những test có tác động lớn.
+Aggregate rates can hide a small group of tests driving most reruns. Leaderboards by rerun count, runner minutes, and investigation hours help teams prioritize fixing high-impact tests.
 
-### Theo dõi xu hướng thay vì một điểm dữ liệu
+### Track trends instead of a single data point
 
-Dùng cửa sổ trượt theo tuần hoặc theo số lần chạy để tránh phản ứng quá mức với một ngày bất thường. Ghi lại thay đổi về số test, tần suất chạy và chính sách retry. Khi suite tăng hoặc chuyển runner, cần đánh dấu thay đổi để người xem hiểu sự khác biệt trong biểu đồ.
+Use rolling weekly windows or run-count windows to avoid overreacting to one anomalous day. Record changes in test counts, run frequency, and retry policies. When a suite grows or runners change, annotate the chart so viewers understand shifts.
 
-### Ví dụ cấu trúc dashboard
+### Example dashboard structure
 
-Một dashboard vận hành có thể gồm:
+An operational dashboard can include:
 
-1. Flaky test ratio theo tuần.
-2. Retry pass rate và initial failure rate theo suite.
-3. Top test theo số rerun và runner minutes.
-4. Chi phí runner và giờ điều tra theo nhóm.
-5. Test quarantine theo owner và tuổi.
-6. Phân loại nguyên nhân theo môi trường.
-7. Danh sách test có xu hướng xấu đi sau một commit hoặc thay đổi runner.
+1. Weekly flaky test ratio.
+2. Retry pass rate and initial failure rate by suite.
+3. Top tests by rerun count and runner minutes.
+4. Runner costs and investigation hours by team.
+5. Quarantined tests by owner and age.
+6. Root-cause breakdown by environment.
+7. List of tests degrading after a commit or runner change.
 
-Dashboard phải cho phép đi từ chỉ số tổng đến từng lần chạy và artifact để điều tra.
+The dashboard must allow drilling down from aggregate metrics to individual runs and artifacts for investigation.
 
-## 11. Đặt mục tiêu và ngưỡng cảnh báo
+## 11. Set targets and alert thresholds
 
-Mục tiêu ổn định cần phù hợp với vai trò của suite. Một suite chạy trong pull request có thể cần tín hiệu tin cậy cao và thời gian phản hồi ngắn; một bộ test thăm dò ban đêm có thể chấp nhận mức biến động khác nếu được phân loại rõ.
+Stability targets must fit the suite's role. A suite running on every pull request needs high signal reliability and short feedback time; an exploratory nightly suite can tolerate different variance if clearly classified.
 
-Không nên chọn một ngưỡng tùy tiện như “flaky rate dưới 1%” cho mọi dự án. Hãy:
+Do not pick an arbitrary threshold like “flaky rate below 1%” for every project. Instead:
 
-1. Đo baseline trong một khoảng thời gian đủ đại diện.
-2. Tách test trọng yếu khỏi test ít rủi ro.
-3. Xác định mức rerun và chi phí có thể chấp nhận.
-4. Đặt mục tiêu cải thiện theo từng giai đoạn.
-5. Định nghĩa hành động khi vượt ngưỡng.
-6. Rà soát lại sau khi thay đổi suite hoặc hạ tầng.
+1. Measure baseline over a sufficiently representative period.
+2. Separate critical tests from low-risk tests.
+3. Determine acceptable rerun levels and costs.
+4. Set phased improvement targets.
+5. Define actions triggered when thresholds are breached.
+6. Re-review after suite or infrastructure changes.
 
-### Ví dụ ngưỡng vận hành
+### Example operational thresholds
 
-Tổ chức có thể đặt quy tắc nội bộ như:
+An organization might adopt internal rules such as:
 
-- Test trọng yếu không được có trạng thái flaky đã xác nhận khi làm gate phát hành.
-- Test có nhiều lần fail-then-pass trong một cửa sổ ngắn phải được ưu tiên điều tra.
-- Test quarantine phải có owner, ticket và thời hạn.
-- Rerun rate vượt baseline trong nhiều kỳ liên tiếp kích hoạt rà soát runner và test.
-- Chi phí runner bổ sung vượt ngân sách suite phải có kế hoạch khắc phục.
+- Critical tests must not have confirmed flaky status when acting as release gates.
+- Tests with multiple fail-then-pass occurrences in a short window must be prioritized for investigation.
+- Quarantined tests must have an owner, ticket, and expiration date.
+- Rerun rate exceeding baseline for multiple consecutive periods triggers runner and test review.
+- Extra runner cost exceeding the suite budget requires a remediation plan.
 
-Đây là ví dụ về chính sách, không phải ngưỡng chuẩn áp dụng cho mọi tổ chức. Ngưỡng cần được định nghĩa cùng cách đo, mẫu số và thời gian quan sát.
+These are policy examples, not universal benchmarks. Thresholds must be defined alongside measurement methods, denominators, and observation periods.
 
-### Cảnh báo sớm và cảnh báo hành động
+### Early warnings and actionable alerts
 
-- **Cảnh báo sớm:** tỷ lệ retry pass tăng, một test bắt đầu dao động hoặc runner minutes tăng bất thường.
-- **Cảnh báo hành động:** test quan trọng mất ổn định, pipeline release bị trì hoãn vượt ngưỡng hoặc chi phí chạy lại vượt giới hạn đã duyệt.
+- **Early warning:** retry pass rate rises, a test starts oscillating, or runner minutes spike unexpectedly.
+- **Actionable alert:** a critical test becomes unstable, a release pipeline is delayed past threshold, or rerun costs exceed approved limits.
 
-Cảnh báo cần có owner, liên kết đến test và hướng điều tra. Nếu không có hành động rõ ràng, dashboard dễ trở thành nơi xem số liệu mà không cải thiện hệ thống.
+Alerts need an owner, a link to the test, and investigation guidance. Without clear actions, dashboards easily become passive metrics viewers that fail to improve the system.
 
-## 12. Tối ưu test để giảm rerun
+## 12. Optimize tests to reduce reruns
 
-Sau khi phân loại nguyên nhân, chọn biện pháp sửa tương ứng. Không dùng một giải pháp chung cho mọi test.
+Once root causes are classified, apply matching fixes. Do not apply one generic solution to every test.
 
-### Làm test đồng bộ và có điều kiện
+### Make tests synchronous and conditional
 
-- Thay sleep cố định bằng wait theo điều kiện có timeout.
-- Chờ trạng thái nghiệp vụ hoàn tất thay vì chỉ chờ HTTP response.
-- Dùng polling có giới hạn và thông báo lỗi rõ khi hết thời gian.
-- Chọn timeout theo phân bố thời gian thực tế và mục tiêu của test.
-- Tránh tăng timeout quá lớn để che lỗi treo hoặc hiệu năng suy giảm.
+- Replace fixed sleeps with conditional waits that have timeouts.
+- Wait for business state completion rather than only an HTTP response.
+- Use bounded polling with clear timeout error messages.
+- Pick timeouts from observed duration distributions and test goals.
+- Avoid inflating timeouts excessively to hide hangs or performance regressions.
 
-### Cô lập dữ liệu và tài nguyên
+### Isolate data and resources
 
-- Tạo fixture riêng cho từng test hoặc test run.
-- Dùng transaction, namespace hoặc tenant riêng khi phù hợp.
-- Đảm bảo cleanup chạy cả khi test fail.
-- Tránh phụ thuộc vào thứ tự thực thi.
-- Dùng idempotency cho thao tác có thể được retry.
-- Không dùng tài khoản hoặc bản ghi dùng chung nếu test có thể thay đổi trạng thái.
+- Create dedicated fixtures per test or test run.
+- Use isolated transactions, namespaces, or tenants where appropriate.
+- Ensure cleanup runs even when tests fail.
+- Eliminate execution-order dependencies.
+- Use idempotency for retriable operations.
+- Do not use shared accounts or records if tests mutate state.
 
-### Kiểm soát ngẫu nhiên
+### Control randomness
 
-- Lưu seed và dữ liệu đầu vào.
-- Dùng seed ổn định cho test hồi quy.
-- Tách test fuzz/property-based có đầu vào ngẫu nhiên khỏi gate ổn định nếu cần, nhưng vẫn lưu counterexample và chạy lại để tái hiện.
-- Không loại bỏ hoàn toàn ngẫu nhiên nếu mục tiêu là tìm lỗi; hãy quản lý nó như một chế độ kiểm thử riêng.
+- Save seeds and input data.
+- Use deterministic seeds for regression tests.
+- Separate random-input fuzz/property-based tests from stable gates if needed, while keeping counterexamples and rerunning to reproduce.
+- Do not eliminate randomness entirely when the goal is bug hunting; manage it as a dedicated testing mode.
 
-### Cải thiện selector và quan sát UI
+### Improve selectors and UI observability
 
-- Ưu tiên locator ổn định theo role, label hoặc test ID.
-- Chờ overlay, animation và request quan trọng hoàn tất theo điều kiện.
-- Thu thập screenshot, DOM snapshot và trace khi fail.
-- Không dùng vị trí pixel hoặc thứ tự phần tử nếu không cần thiết.
-- Tránh chia sẻ trạng thái browser giữa các test độc lập.
+- Prefer stable locators by role, label, or test ID.
+- Conditionally wait for overlays, animations, and critical requests to finish.
+- Capture screenshots, DOM snapshots, and traces on failure.
+- Avoid pixel positions or element index ordering unless necessary.
+- Avoid sharing browser state across independent tests.
 
-### Ổn định hạ tầng và runner
+### Stabilize infrastructure and runners
 
-- Cấp phát tài nguyên phù hợp với suite.
-- Theo dõi CPU, memory, disk, network và queue time.
-- Chuẩn hóa image và phiên bản công cụ.
-- Cô lập runner khi test cần trạng thái riêng.
-- Giới hạn song song nếu tài nguyên dùng chung bị quá tải.
-- Phân biệt lỗi runner với lỗi ứng dụng qua telemetry và mã lỗi.
+- Allocate resources matched to the suite.
+- Monitor CPU, memory, disk, network, and queue time.
+- Standardize images and tool versions.
+- Isolate runners when tests need dedicated state.
+- Cap concurrency if shared resources become overloaded.
+- Distinguish runner failures from application bugs via telemetry and exit codes.
 
-## 13. Quản lý quarantine và nợ kỹ thuật của test
+## 13. Manage quarantine and test technical debt
 
-Test thiếu ổn định thường tạo ra nợ kỹ thuật: nhóm biết test không đáng tin nhưng trì hoãn sửa vì vẫn có thể retry. Nợ này cần được quản lý như công việc có owner và thời hạn.
+Flaky tests accumulate technical debt: the team knows a test is unreliable yet delays fixing it because it can still be retried. This debt must be managed as owned, time-bound work.
 
-Một bản ghi quarantine nên có:
+A quarantine record should contain:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Test ID | Định danh test |
-| Lý do | Bằng chứng về kết quả không nhất quán |
-| Nguyên nhân nghi ngờ | Timing, data, infra, dependency hoặc product |
-| Tác động | Pipeline, rủi ro bị che khuất và tần suất chạy |
-| Owner | Người chịu trách nhiệm sửa |
-| Ticket | Công việc theo dõi |
-| Ngày bắt đầu | Khi test được quarantine |
-| Hạn xử lý | Thời điểm phải xem xét lại |
-| Điều kiện gỡ | Tiêu chí ổn định và số lần quan sát cần thiết |
+| Test ID | Test identifier |
+| Reason | Evidence of inconsistent results |
+| Suspected cause | Timing, data, infra, dependency, or product |
+| Impact | Pipeline, obscured risk, and run frequency |
+| Owner | Person responsible for fixing |
+| Ticket | Tracking work item |
+| Start date | When the test entered quarantine |
+| Due date | When it must be re-reviewed |
+| Exit criteria | Stability criteria and required observation count |
 
-### Định nghĩa điều kiện gỡ quarantine
+### Define quarantine exit criteria
 
-Không nên gỡ chỉ vì test pass một lần. Có thể yêu cầu:
+Do not un-quarantine a test simply because it passed once. Requirements can include:
 
-- Nguyên nhân đã được xử lý hoặc có giải thích được chấp nhận.
-- Test chạy lặp lại trong điều kiện đại diện mà không tái phát.
-- Test chạy độc lập và trong suite song song nếu đó là chế độ thực tế.
-- Log và assertion đủ rõ để phân biệt lỗi.
-- Owner cập nhật ticket và bằng chứng.
-- Test được đưa lại vào gate theo quy trình.
+- Root cause addressed or explained acceptably.
+- Repeated runs under representative conditions without recurrence.
+- Runs standalone and within parallel suites if that is the real mode.
+- Logs and assertions clear enough to distinguish failure types.
+- Owner updates ticket and evidence.
+- Test restored to gate per workflow.
 
-### Theo dõi tuổi và mức độ ưu tiên
+### Track age and priority
 
-Một test quarantine lâu ngày có thể làm giảm phạm vi kiểm thử mà nhóm không còn nhận ra. Theo dõi tuổi quarantine, số lần chạy, mức độ rủi ro và tổng chi phí rerun liên quan. Nếu số test quarantine tăng, đó là dấu hiệu cần cải thiện nền tảng test hoặc quy trình bảo trì.
+Long-quarantined tests quietly erode test scope without the team noticing. Track quarantine age, run frequency, risk severity, and related rerun costs. If quarantined test counts rise, it signals a need to improve test foundations or maintenance workflows.
 
-## 14. Đánh giá tác động đến thời gian phản hồi CI/CD
+## 14. Evaluate impact on CI/CD feedback time
 
-Rerun làm tăng thời gian phản hồi cho developer. Cần phân biệt tổng thời gian thực thi với thời gian từ khi push code đến khi có kết quả đáng tin cậy.
+Reruns lengthen feedback time for developers. Distinguish total execution time from wall-clock time between pushing code and receiving reliable results.
 
-### Các thành phần thời gian
+### Time components
 
-- Thời gian chờ runner.
-- Thời gian setup môi trường.
-- Thời gian chạy lần đầu.
-- Thời gian chạy lại.
-- Thời gian thu thập artifact.
-- Thời gian điều tra thủ công.
-- Thời gian chờ quyết định hoặc phê duyệt.
+- Runner wait time.
+- Environment setup time.
+- First-run duration.
+- Rerun duration.
+- Artifact collection time.
+- Manual investigation time.
+- Wait time for decisions or approvals.
 
-Một pipeline có runner time thấp nhưng queue time cao vẫn làm developer chờ lâu. Ngược lại, nhiều job chạy song song có thể có tổng runner minutes cao nhưng wall-clock delay thấp. Báo cáo nên hiển thị cả hai.
+A pipeline with low runner time yet high queue time still leaves developers waiting. Conversely, parallel jobs may accrue high total runner minutes yet low wall-clock delay. Reports should display both.
 
-### Tác động của retry lên feedback loop
+### Impact of retries on the feedback loop
 
-Khi pipeline tự động retry trước khi trả kết quả, developer có thể nhận feedback muộn hơn và không biết lần chạy đầu đã fail. Khi pipeline trả kết quả fail ngay, developer có thể tự rerun và mất thêm thời gian. Cần chọn chính sách dựa trên mục tiêu: phát hiện lỗi nhanh, giảm nhiễu, hay thu thập bằng chứng chẩn đoán.
+When a pipeline auto-retries before returning results, developers may receive feedback later and remain unaware the first attempt failed. When a pipeline returns failures immediately, developers may trigger manual reruns and lose extra time. Choose a policy based on goals: fast failure detection, noise reduction, or diagnostic evidence collection.
 
-Một cách cân bằng là báo kết quả lần đầu ngay, tiếp tục retry có giới hạn trong trạng thái riêng và cập nhật kết quả cuối cùng mà không xóa lịch sử. Developer nhìn thấy cả lỗi ban đầu và trạng thái xác minh sau đó.
+A balanced approach is reporting first-run results immediately, performing bounded retries in a separate state, and updating the final status without erasing history. Developers see both the initial failure and subsequent verification status.
 
-### Xác định suite nào cần tối ưu trước
+### Decide which suites to optimize first
 
-Ưu tiên suite có một hoặc nhiều đặc điểm:
+Prioritize suites exhibiting one or more characteristics:
 
-- Chạy ở mọi pull request.
-- Có thời gian queue hoặc rerun lớn.
-- Chặn merge hoặc release.
-- Có nhiều test thiếu ổn định.
-- Tốn runner minutes hoặc giờ điều tra đáng kể.
-- Kiểm tra luồng rủi ro cao nên không thể đơn giản quarantine.
+- Run on every pull request.
+- Have high queue or rerun durations.
+- Block merges or releases.
+- Contain many unstable tests.
+- Consume significant runner minutes or investigation hours.
+- Test high-risk flows that cannot simply be quarantined.
 
-Sửa một test thường chạy trong mọi pull request có thể mang lại lợi ích lớn hơn sửa nhiều test chỉ chạy hàng tháng.
+Fixing a test running on every pull request can deliver greater returns than fixing many tests running only monthly.
 
-## 15. Ví dụ thực hành: đo chi phí chạy lại trong một tháng
+## 15. Practical example: measuring rerun costs in a month
 
-Giả sử một nhóm theo dõi suite tích hợp trong một tháng và thu thập được:
+Suppose a team monitors an integration suite over one month and collects:
 
-- 20.000 lần chạy đầu của test.
-- 400 lần chạy đầu thất bại.
-- 300 lần fail được retry hợp lệ.
-- 90 lần retry chuyển từ fail sang pass.
-- 1.000 test riêng biệt có đủ quan sát lặp lại.
-- 50 test có kết quả không nhất quán đã được xác nhận.
-- Các lần chạy lại tiêu thụ thêm 450 runner minutes.
-- Thời gian queue của các lần chạy lại cộng dồn là 1.200 phút.
-- Nhóm dành 18 giờ để điều tra và sửa các test liên quan.
+- 20,000 initial test executions.
+- 400 initial failures.
+- 300 initial failures validly retried.
+- 90 retries flipping from fail to pass.
+- 1,000 distinct tests with sufficient repeated observations.
+- 50 tests with confirmed inconsistent results.
+- Reruns consumed an additional 450 runner minutes.
+- Cumulative queue time for reruns was 1,200 minutes.
+- The team spent 18 hours investigating and fixing related tests.
 
-### Tính các chỉ số
+### Calculate metrics
 
 Initial failure rate:
 
@@ -592,23 +592,23 @@ Retry pass rate:
 90 / 300 \times 100\% = 30\%
 \]
 
-Flaky test ratio trong tập đủ quan sát:
+Flaky test ratio within sufficiently observed tests:
 
 \[
 50 / 1{,}000 \times 100\% = 5\%
 \]
 
-Rerun rate nếu tính theo số lần retry trên tổng lần chạy đầu:
+Rerun rate if calculated as retry count over total initial runs:
 
 \[
 300 / 20{,}000 \times 100\% = 1.5\%
 \]
 
-Các tỷ lệ này cần được ghi đúng tên và mẫu số. 30% là retry pass rate, 5% là tỷ lệ test không nhất quán đã xác nhận trong tập đủ quan sát.
+These rates must carry proper names and denominators. 30% is the retry pass rate; 5% is the ratio of confirmed inconsistent tests among sufficiently observed tests.
 
-### Tính chi phí trực tiếp
+### Calculate direct cost
 
-Giả sử runner có đơn giá 0,08 đơn vị tiền cho mỗi phút và chi phí lao động quy đổi là 50 đơn vị tiền mỗi giờ:
+Suppose runners cost 0.08 currency units per minute and loaded labor cost is 50 currency units per hour:
 
 \[
 C_{runner} = 450 \times 0.08 = 36
@@ -622,91 +622,91 @@ C_{labor} = 18 \times 50 = 900
 C_{total} = 36 + 900 = 936
 \]
 
-Chi phí trực tiếp ước tính là 936 đơn vị tiền, chưa tính chi phí dịch vụ ngoài hoặc chi phí cơ hội do pipeline chậm. Thời gian queue 1.200 phút được báo riêng vì không đồng nghĩa với 1.200 phút runner được tính phí.
+Estimated direct cost is 936 currency units, excluding external service costs or opportunity costs from delayed pipelines. The 1,200 minutes of queue time are reported separately because they do not equate to 1,200 billed runner minutes.
 
-### Xác định hành động ưu tiên
+### Identify priority actions
 
-Nhóm nên xem top test theo số lần fail-then-pass, runner minutes và giờ điều tra. Nếu một test checkout gây 20% rerun nhưng kiểm tra luồng thanh toán quan trọng, ưu tiên sửa test hoặc điều tra race condition của sản phẩm. Nếu nhiều test cùng timeout trên một loại runner, kiểm tra tài nguyên và tải nền trước khi sửa từng test.
+The team should inspect top tests by fail-then-pass count, runner minutes, and investigation hours. If one checkout test drives 20% of reruns while protecting a critical payment flow, prioritize fixing the test or investigating the product race condition. If multiple tests time out together on one runner type, check resource allocation and background load before editing individual tests.
 
-Sau khi sửa, tiếp tục đo cùng định nghĩa trong cửa sổ tương đương. So sánh tỷ lệ, số lần chạy, thành phần suite và cấu hình runner để xác nhận cải thiện có thật.
+After fixing, keep measuring with the same definitions over an equivalent window. Compare rates, execution counts, suite composition, and runner configuration to confirm real improvement.
 
-## 16. Tránh các cách tối ưu làm sai lệch chỉ số
+## 16. Avoid optimizations that distort metrics
 
-Một số cách làm có thể khiến dashboard đẹp hơn nhưng làm mất khả năng phát hiện lỗi.
+Certain practices make dashboards look cleaner while degrading defect detection capability.
 
-- **Retry vô hạn đến khi pass:** che giấu lỗi không ổn định và làm tăng chi phí.
-- **Chỉ lưu kết quả cuối:** xóa mất bằng chứng fail ban đầu.
-- **Tính test chỉ chạy một lần là ổn định:** không đủ dữ liệu để kết luận.
-- **Đổi môi trường giữa các lần retry nhưng vẫn so sánh như tương đương:** làm sai phép đo.
-- **Quarantine không thời hạn:** âm thầm giảm phạm vi bảo vệ.
-- **Tăng timeout cho mọi test:** có thể che lỗi treo và kéo dài feedback loop.
-- **Chạy lại toàn bộ suite cho một test lỗi:** lãng phí tài nguyên nếu không cần setup chung.
-- **Gộp lỗi sản phẩm vào flaky test:** bỏ qua defect không thường xuyên.
-- **Bỏ qua lỗi hạ tầng trong thống kê:** làm sai lệch đánh giá chất lượng test.
-- **So sánh tỷ lệ mà không ghi mẫu số:** tạo kết luận sai khi suite thay đổi.
-- **Đặt mục tiêu số đẹp nhưng không gắn hành động:** khuyến khích che giấu trạng thái thay vì sửa nguyên nhân.
-- **Tự động bỏ qua assertion sau retry:** làm yếu cổng chất lượng.
+- **Retrying infinitely until passing:** masks unstable failures and drives up costs.
+- **Saving only final results:** erases initial failure evidence.
+- **Counting single-run tests as stable:** insufficient data to conclude.
+- **Changing environments between retries while comparing as equivalent:** invalidates measurements.
+- **Indefinite quarantine:** silently shrinks protection scope.
+- **Inflating timeouts on all tests:** can hide hangs and lengthen feedback loops.
+- **Rerunning the whole suite for one failing test:** wastes resources unless shared setup requires it.
+- **Lumping product bugs into flaky tests:** ignores intermittent defects.
+- **Excluding infrastructure errors from statistics:** skews test quality assessment.
+- **Comparing rates without denominators:** draws false conclusions when suites change.
+- **Setting pretty-number targets without actions:** encourages hiding status rather than fixing causes.
+- **Automatically skipping assertions after retry:** weakens quality gates.
 
-Chỉ số cần khuyến khích sửa nguyên nhân, không khuyến khích giảm số liệu bằng cách đổi cách đếm.
+Metrics must incentivize fixing root causes, not lowering numbers by changing how they are counted.
 
-## 17. Quy trình vận hành theo dõi và cải thiện
+## 17. Operational workflow for tracking and improvement
 
-Có thể tổ chức vòng lặp cải thiện theo các bước:
+An improvement loop can be structured as:
 
-1. **Thu thập:** lưu kết quả từng attempt cùng metadata và artifact.
-2. **Phát hiện:** tính chỉ số theo test, suite, môi trường và thời gian.
-3. **Phân loại:** xác định test, product, infra, data hoặc external dependency.
-4. **Ưu tiên:** xếp theo mức rủi ro, tần suất, chi phí và tác động đến pipeline.
-5. **Điều tra:** tái hiện có kiểm soát, so sánh log và tìm nguyên nhân.
-6. **Khắc phục:** sửa test, sản phẩm, dữ liệu hoặc hạ tầng.
-7. **Xác minh:** chạy lặp theo tiêu chí đã định và đưa test trở lại gate.
-8. **Đánh giá:** so sánh xu hướng, chi phí và tỷ lệ tái phát.
-9. **Cập nhật:** điều chỉnh chính sách retry, ngưỡng cảnh báo và kế hoạch bảo trì.
+1. **Collect:** store per-attempt results alongside metadata and artifacts.
+2. **Detect:** compute metrics by test, suite, environment, and time.
+3. **Classify:** identify test, product, infra, data, or external dependency.
+4. **Prioritize:** rank by risk, frequency, cost, and pipeline impact.
+5. **Investigate:** reproduce under control, compare logs, and find root cause.
+6. **Remediate:** fix test, product, data, or infrastructure.
+7. **Verify:** run repetitions per defined criteria and restore test to gate.
+8. **Evaluate:** compare trends, costs, and recurrence rates.
+9. **Update:** adjust retry policies, alert thresholds, and maintenance plans.
 
-### Phân công trách nhiệm
+### Responsibility assignment
 
-- **Test owner:** điều tra và sửa test, cập nhật trạng thái flaky.
-- **Test lead:** quản lý chỉ số, ưu tiên và chính sách retry/quarantine.
-- **Developer hoặc service owner:** xử lý lỗi sản phẩm khi có bằng chứng.
-- **Platform/DevOps:** điều tra runner, network, tài nguyên và dịch vụ CI.
-- **Engineering manager hoặc release owner:** xử lý xung đột nguồn lực và rủi ro phát hành.
+- **Test owner:** investigate and fix tests, update flaky status.
+- **Test lead:** manage metrics, priorities, and retry/quarantine policies.
+- **Developer or service owner:** address product defects when evidence exists.
+- **Platform/DevOps:** investigate runners, networks, resources, and CI services.
+- **Engineering manager or release owner:** resolve resource conflicts and release risks.
 
-Một test có thể liên quan nhiều nhóm. Cần có một owner điều phối chính để tránh ticket bị chuyển qua lại mà không có tiến triển.
+A test can fail due to infrastructure or product behavior; collaboration across roles prevents shifting blame or leaving defects unresolved.
 
-## 18. Danh sách kiểm tra thiết kế đo lường flakiness và rerun
+## 18. Checklist for Designing Flakiness and Rerun Measurement
 
-**Định nghĩa và dữ liệu**
+**Definitions and data**
 
-- Flaky test, retry, rerun và attempt đã được định nghĩa rõ chưa?
-- Mỗi tỷ lệ có công thức, mẫu số và cửa sổ thời gian không?
-- Kết quả lần đầu và các lần chạy lại có được lưu riêng không?
-- Test có ID ổn định và metadata commit, môi trường, runner, seed không?
-- Test chưa đủ số lần quan sát có được phân biệt không?
+- Have flaky tests, retries, reruns, and attempts been clearly defined?
+- Does each rate have an explicit formula, denominator, and time window?
+- Are first-run outcomes and subsequent rerun results stored separately?
+- Do tests have stable IDs plus commit, environment, runner, and seed metadata?
+- Are tests without sufficient observations separated out?
 
-**Phân loại và điều tra**
+**Triage and investigation**
 
-- Có phân biệt lỗi test, sản phẩm, hạ tầng, dữ liệu và dịch vụ ngoài không?
-- Có quy trình tái hiện trong điều kiện tương đương không?
-- Có thu thập log, trace, screenshot và metric runner phù hợp không?
-- Test có thể chạy độc lập và song song theo điều kiện thực tế không?
-- Có owner và ticket cho từng test thiếu ổn định không?
+- Are failures separated across test, product, infrastructure, data, and external service causes?
+- Is there a procedure to reproduce failures under equivalent conditions?
+- Are appropriate logs, traces, screenshots, and runner metrics collected?
+- Can tests run independently and in parallel under realistic conditions?
+- Is there an owner and ticket for each flaky test?
 
-**Retry và quarantine**
+**Retries and quarantine**
 
-- Retry có giới hạn và lý do rõ ràng không?
-- Fail-then-pass có được báo riêng thay vì âm thầm chuyển thành pass không?
-- Rerun có dùng phạm vi nhỏ nhất cần thiết không?
-- Quarantine có owner, hạn xử lý và tiêu chí gỡ không?
-- Test trọng yếu có được bảo vệ khỏi việc bỏ qua tùy tiện không?
+- Are retries bounded and backed by an explicit rationale?
+- Is fail-then-pass reported separately rather than silently turning into pass?
+- Do reruns target the smallest scope necessary?
+- Do quarantined tests have an owner, due date, and exit criteria?
+- Are critical tests protected from arbitrary bypassing?
 
-**Chi phí và cải thiện**
+**Costs and improvement**
 
-- Runner minutes, queue time, labor hours và chi phí dịch vụ có được tách riêng không?
-- Dashboard có phân rã theo test, suite, môi trường và nhóm sở hữu không?
-- Có theo dõi xu hướng và test gây chi phí lớn nhất không?
-- Mục tiêu có gắn với hành động và trách nhiệm cụ thể không?
-- Sau khi sửa, có đo lại trên cửa sổ và điều kiện tương đương không?
+- Are runner minutes, queue time, labor hours, and external service costs separated?
+- Do dashboards break down metrics by test, suite, environment, and owning team?
+- Are trends and the highest-cost tests tracked?
+- Are targets tied to concrete actions and accountabilities?
+- After fixes, are metrics re-measured over an equivalent window and under comparable conditions?
 
-## Kết luận
+## Conclusion
 
-Theo dõi tỷ lệ thiếu ổn định và chi phí chạy lại giúp đánh giá độ tin cậy của tín hiệu kiểm thử và tác động thực tế của những lần thực thi bổ sung. Nhóm cần phân biệt tỷ lệ test thiếu ổn định, retry pass rate, initial failure rate và rerun rate; mỗi chỉ số phải có đơn vị, mẫu số và cửa sổ quan sát rõ ràng. Việc lưu lịch sử từng attempt, so sánh trong điều kiện tương đương, phân loại nguyên nhân và giới hạn retry giúp tránh che giấu lỗi sản phẩm. Khi đo riêng runner time, queue delay, giờ điều tra và chi phí dịch vụ, nhóm có thể ưu tiên sửa test gây ảnh hưởng lớn, quản lý quarantine có thời hạn và cải thiện feedback loop CI/CD bằng bằng chứng có thể kiểm tra lại.
+Tracking flakiness rates and rerun costs helps evaluate the reliability of test signals and the real impact of additional executions. Teams need to distinguish flaky test rate, retry pass rate, initial failure rate, and rerun rate; each metric must carry clear units, denominators, and observation windows. Storing per-attempt history, comparing under equivalent conditions, categorizing root causes, and bounding retries prevent masking product defects. Measuring runner time, queue delay, investigation hours, and service costs separately lets teams prioritize fixing high-impact tests, govern time-boxed quarantines, and improve the CI/CD feedback loop with verifiable evidence.

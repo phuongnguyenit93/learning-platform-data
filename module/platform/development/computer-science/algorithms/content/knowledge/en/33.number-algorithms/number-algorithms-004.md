@@ -1,81 +1,81 @@
-# Newton cho phương trình phi tuyến
+# Newton's Method for Nonlinear Equations
 
-**Phương pháp Newton (Newton–Raphson)** là thuật toán lặp tìm **nghiệm gần đúng** của phương trình **`f(x)=0`** bằng cách thay đồ thị của hàm tại giá trị hiện tại bằng **tiếp tuyến**. Nếu `xₖ` là xấp xỉ hiện tại và đạo hàm `f'(xₖ)` khác 0, bước tiếp theo được tính bởi:
+**Newton's method (Newton–Raphson)** is an iterative algorithm for finding an **approximate root** of the equation **`f(x)=0`** by replacing the function's graph at the current value with its **tangent line**. If `xₖ` is the current approximation and the derivative `f'(xₖ)` is nonzero, the next iterate is computed by:
 
 **`xₖ₊₁=xₖ−f(xₖ)/f'(xₖ)`**.
 
-Khi f đủ trơn, nghiệm cần tìm là **nghiệm đơn** và điểm bắt đầu đủ gần nghiệm, Newton có **hội tụ bậc hai cục bộ**: sai số mới có bậc bằng **bình phương** sai số cũ. Đó là nguyên nhân Newton thường tìm được nhiều chữ số chính xác chỉ sau vài vòng. Nhưng công thức ngắn không đồng nghĩa phương pháp luôn an toàn: đạo hàm bằng 0, bước nhảy khỏi miền hợp lệ, lặp chu kỳ, nghiệm bội và các ngưỡng dừng không phù hợp có thể cho kết quả sai hoặc không hội tụ.
+When f is sufficiently smooth, the sought root is a **simple root**, and the starting point is sufficiently close to the root, Newton exhibits **local quadratic convergence**: the new error is on the order of the **square** of the previous error. That is why Newton often achieves many digits of precision in just a few iterations. However, a short formula does not mean the method is always safe: a zero derivative, steps jumping out of the valid domain, cyclic oscillation, multiple roots, and poorly chosen stopping thresholds can produce wrong results or fail to converge.
 
-Bài thuộc nhóm **Thuật toán số** của **Computer Science Algorithms**, với chủ đề **Newton cho phương trình phi tuyến**. Ta sẽ đi từ phương trình tiếp tuyến, khai triển Taylor và chứng minh hội tụ, theo dõi cách tìm √2, phân tích sai số **residual so với sai số nghiệm**, khảo sát những phản ví dụ Newton không an toàn, rồi xây **Newton có kẹp đoạn, dự phòng chia đôi (safeguarded Newton)**. Mã Java 17+ tự chạy minh họa cả Newton thuần, Newton có safeguard, xử lý lỗi và một bộ test so với **bisection độc lập**. Bài cũng giới thiệu đạo hàm sai phân, secant, damping và Newton cho hệ phương trình.
+This lesson belongs to the **Numerical Algorithms** group of **Computer Science Algorithms**, covering **Newton's method for nonlinear equations**. We proceed from the tangent-line equation, Taylor expansion, and convergence proof, trace finding √2, analyze **residual vs. root error**, examine counterexamples where plain Newton fails, and then build **bracketed Newton with bisection fallback (safeguarded Newton)**. Self-contained Java 17+ code demonstrates plain Newton, safeguarded Newton, error handling, and a test suite against an **independent bisection oracle**. The lesson also introduces finite-difference derivatives, secant, damping, and Newton for systems of equations.
 
-**Hợp đồng ví dụ:** tìm nghiệm thực một biến bằng kiểu `double`; `f` và `df` do người dùng cung cấp phải nhất quán và không có tác dụng phụ; các điểm được đánh giá phải thuộc miền của hàm. Solver thuần cần điểm khởi tạo `x₀`, còn solver có safeguard cần đoạn **[a,b] có f liên tục và hai đầu trái dấu**, trừ trường hợp một đầu bằng nghiệm. Chương trình không hứa sai số vị trí ≤10⁻¹² chỉ vì phần dư nhỏ hơn 10⁻¹².
+**Example contract:** single-variable real root finding in `double`; caller-supplied `f` and `df` must be consistent and side-effect-free; evaluated points must lie in the function's domain. The plain solver needs an initial guess `x₀`, while the safeguarded solver needs an interval **[a,b] where f is continuous and endpoints have opposite signs**, unless an endpoint is already a root. The program does not promise position error ≤10⁻¹² merely because the residual is below 10⁻¹².
 
-## 1. Phương trình phi tuyến và bài toán tìm nghiệm
+## 1. Nonlinear Equations and the Root-Finding Problem
 
-Cho hàm `f:D⊆ℝ→ℝ`. Ta cần tìm giá trị `α∈D` sao cho **`f(α)=0`**. Một số ví dụ:
+Given a function `f:D⊆ℝ→ℝ`. We want to find `α∈D` such that **`f(α)=0`**. Some examples:
 
-| Hàm f(x) | Nghiệm cần tìm |
+| Function f(x) | Root to find |
 |---|---|
 | `x²−2` | ±√2 |
 | `x³−2` | ∛2 |
-| `cos(x)−x` | khoảng 0,739085133215 |
-| `e^(−x)−x` | khoảng 0,567143290410 |
-| `x³−2x+2` | nghiệm thực gần −1,769292354239 |
+| `cos(x)−x` | approximately 0.739085133215 |
+| `e^(−x)−x` | approximately 0.567143290410 |
+| `x³−2x+2` | real root near −1.769292354239 |
 
-Không phải lúc nào ta cũng có công thức đóng dễ tính, đặc biệt với các phương trình lượng giác, hàm mũ hoặc mô hình vật lý. Khi ấy ta **xấp xỉ nghiệm theo từng bước**. Do số thực trên máy thường được biểu diễn bởi `double`, kết quả trả về mang độ chính xác hữu hạn; phải xác định ý nghĩa của “đủ gần”.
+Closed-form formulas are not always easy to compute, especially for trigonometric equations, exponentials, or physical models. In such cases we **approximate the root step by step**. Because real numbers on a machine are typically represented by `double`, the returned result has finite precision; we must define what “close enough” means.
 
-### Nghiệm thật, xấp xỉ và phần dư
+### True Root, Approximation, and Residual
 
-Với nghiệm thật α và xấp xỉ x:
+With exact root α and approximation x:
 
-- **Sai số nghiệm**: `|x−α|`, thường không tính trực tiếp được nếu α chưa biết.
-- **Phần dư (residual)**: `|f(x)|`, tính được tại x.
-- **Bước lặp**: `|xₖ₊₁−xₖ|`.
-- **Độ rộng bracket**: `b−a` nếu có chứng nhận nghiệm α nằm trong [a,b].
+- **Root error**: `|x−α|`, usually not directly computable when α is unknown.
+- **Residual**: `|f(x)|`, computable at x.
+- **Step size**: `|xₖ₊₁−xₖ|`.
+- **Bracket width**: `b−a` when a certificate exists that α lies in [a,b].
 
-Bốn đại lượng **không tương đương**. Hàm có đạo hàm rất nhỏ gần nghiệm có thể tạo residual cực nhỏ trong khi x vẫn cách nghiệm đáng kể. Một bước rất nhỏ có thể do kẹt số học dấu phẩy động chứ không phải vì đã chính xác.
+These four quantities are **not equivalent**. A function with a very small derivative near the root can produce a tiny residual while x is still far from the root. A very small step can result from floating-point stagnation rather than accuracy.
 
-### Nghiệm đơn và nghiệm bội
+### Simple Roots and Multiple Roots
 
-Nghiệm α là **nghiệm đơn** nếu `f(α)=0` và `f'(α)≠0`. Ví dụ nghiệm √2 của f=x²−2 là nghiệm đơn.
+A root α is a **simple root** if `f(α)=0` and `f'(α)≠0`. For example, the root √2 of f=x²−2 is a simple root.
 
-Nếu `f'(α)=0`, α có thể là **nghiệm bội**: f(x)=(x−1)² có nghiệm bội 2 tại x=1; f(x)=x³ có nghiệm bội 3 tại x=0. Newton chuẩn thường hội tụ chậm hơn ở các nghiệm ấy. Không được phát biểu bậc hai cho mọi nghiệm mà bỏ qua điều kiện đạo hàm tại nghiệm khác 0.
+If `f'(α)=0`, α may be a **multiple root**: f(x)=(x−1)² has a root of multiplicity 2 at x=1; f(x)=x³ has a root of multiplicity 3 at x=0. Standard Newton typically converges slower at such roots. Do not state quadratic convergence for all roots while omitting the nonzero-derivative condition at the root.
 
-## 2. Suy ra Newton từ tiếp tuyến
+## 2. Deriving Newton from the Tangent Line
 
-Giả sử f khả vi tại xₖ. Trong một vùng nhỏ quanh xₖ:
+Suppose f is differentiable at xₖ. In a small neighborhood around xₖ:
 
 **`f(x)≈f(xₖ)+f'(xₖ)(x−xₖ)`**.
 
-Đây là phương trình **đường tiếp tuyến** của đồ thị y=f(x) tại điểm `(xₖ,f(xₖ))`. Ta tìm nơi tiếp tuyến chạm trục hoành y=0 bằng cách giải:
+This is the equation of the **tangent line** to the graph y=f(x) at `(xₖ,f(xₖ))`. We find where the tangent crosses the x-axis y=0 by solving:
 
 **`0=f(xₖ)+f'(xₖ)(xₖ₊₁−xₖ)`**.
 
-Nếu `f'(xₖ)≠0`, chuyển vế:
+If `f'(xₖ)≠0`, rearranging gives:
 
 **`xₖ₊₁=xₖ−f(xₖ)/f'(xₖ)`**.
 
-Bước `Δₖ=−f(xₖ)/f'(xₖ)` là **điều chỉnh theo tuyến tính hóa**. Một vòng lặp cần đánh giá hàm, đạo hàm, chia và trừ. Nếu f(xₖ) đã đủ gần 0 theo tiêu chí, trả kết quả trước khi tính đạo hàm; một nghiệm bội có thể có f'=0 nhưng vẫn là nghiệm hợp lệ.
+The step `Δₖ=−f(xₖ)/f'(xₖ)` is the **linearized correction**. One iteration evaluates the function, derivative, divides, and subtracts. If f(xₖ) is already close enough to 0 per criteria, return the result before computing the derivative; a multiple root can have f'=0 yet still be a valid root.
 
-### Ba lỗi dấu phổ biến
+### Three Common Sign Mistakes
 
-1. Viết `xₖ₊₁=xₖ+f(xₖ)/f'(xₖ)` thay vì **dấu trừ**.
-2. Quên mẫu số và viết `xₖ₊₁=xₖ−f(xₖ)`.
-3. Tính sai đạo hàm, chẳng hạn với `f(x)=cos(x)−x` thì **`f'(x)=−sin(x)−1`**, không phải `sin(x)−1`.
+1. Writing `xₖ₊₁=xₖ+f(xₖ)/f'(xₖ)` instead of a **minus sign**.
+2. Dropping the denominator and writing `xₖ₊₁=xₖ−f(xₖ)`.
+3. Differentiating incorrectly, e.g., for `f(x)=cos(x)−x`, **`f'(x)=−sin(x)−1`**, not `sin(x)−1`.
 
-Trong Java, `Math.sin` và `Math.cos` dùng **radian**, không phải độ. Đạo hàm phải tính theo cùng đơn vị của f.
+In Java, `Math.sin` and `Math.cos` use **radians**, not degrees. The derivative must be computed in the same units as f.
 
-## 3. Ví dụ chi tiết: Newton tìm √2
+## 3. Detailed Example: Newton Finding √2
 
-Đặt:
+Set:
 
-**`f(x)=x²−2`** và **`f'(x)=2x`**.
+**`f(x)=x²−2`** and **`f'(x)=2x`**.
 
-Newton cho:
+Newton gives:
 
-**`xₖ₊₁=xₖ−(xₖ²−2)/(2xₖ)=(xₖ+2/xₖ)/2`**, khi xₖ≠0.
+**`xₖ₊₁=xₖ−(xₖ²−2)/(2xₖ)=(xₖ+2/xₖ)/2`**, when xₖ≠0.
 
-Chọn `x₀=1,5`, ta có:
+Choosing `x₀=1.5`, we have:
 
 ~~~text
 k  x_k              f(x_k)
@@ -86,216 +86,216 @@ k  x_k              f(x_k)
 4  1.414213562373   0.000000000000  (rounded for display)
 ~~~
 
-Nghiệm dương thật `√2≈1,4142135623730951`. Chỉ vài vòng làm sai số giảm mạnh. Ở bước đầu, tiếp tuyến tại x=1,5 có độ dốc 3 và giá trị hàm 0,25, nên giao trục hoành:
+The true positive root is `√2≈1.4142135623730951`. Only a few iterations reduce the error dramatically. In the first step, the tangent at x=1.5 has slope 3 and function value 0.25, intersecting the x-axis at:
 
-**`x₁=1,5−0,25/3=1,416666666...`**.
+**`x₁=1.5−0.25/3=1.416666666...`**.
 
-Tính tiếp tại x₁, ta được x₂≈1,414215686..., rồi tiến gần nghiệm rất nhanh.
+Continuing at x₁ gives x₂≈1.414215686..., approaching the root very quickly.
 
-**Cảnh báo về dòng 0,000000000000:** đây là do in tới **12 chữ số sau dấu thập phân**; không khẳng định `f(x)=0` chính xác trong toán học. Khi dùng `double`, biểu diễn √2 chính xác vô hạn là không thể.
+**Warning about the 0.000000000000 line:** this is due to printing to **12 decimal places**; it does not claim `f(x)=0` mathematically. In `double`, infinite exact representation of √2 is impossible.
 
-### Điểm bắt đầu x₀=0 thì sao?
+### What About Starting at x₀=0?
 
-Với f=x²−2, tại x=0 có f(0)=−2 nhưng f'(0)=0. Công thức phải chia cho 0 và không xác định được bước Newton. Không thể kết luận “phương trình vô nghiệm”; cần **đổi điểm bắt đầu** hoặc dùng một phương pháp có khoảng kẹp, chẳng hạn [1,2].
+For f=x²−2, at x=0 we have f(0)=−2 yet f'(0)=0. The formula requires dividing by 0 and the Newton step is undefined. One cannot conclude “the equation has no root”; **change the starting point** or use a bracketing method, such as [1,2].
 
-## 4. Vì sao Newton hội tụ bậc hai khi ở gần nghiệm đơn?
+## 4. Why Does Newton Converge Quadratically Near a Simple Root?
 
-Giả sử α là nghiệm đơn, f có đạo hàm bậc hai liên tục gần α, và x₀ đủ gần α. Đặt **`eₖ=xₖ−α`**.
+Suppose α is a simple root, f has a continuous second derivative near α, and x₀ is sufficiently close to α. Let **`eₖ=xₖ−α`**.
 
-Khai triển Taylor với phần dư tại α:
+Taylor expansion with remainder at α:
 
 **`0=f(α)=f(xₖ)+f'(xₖ)(α−xₖ)+(1/2)f''(ξₖ)(α−xₖ)²`**,
 
-trong đó ξₖ nằm giữa xₖ và α. Biến đổi và thay công thức Newton:
+where ξₖ lies between xₖ and α. Rearranging and substituting Newton's formula:
 
 **`eₖ₊₁=[f''(ξₖ)/(2f'(xₖ))]eₖ²`**.
 
-Vì f'(α) khác 0 và f'' liên tục, trong một lân cận đủ nhỏ tỷ số ở vế phải bị chặn bởi một hằng số C hữu hạn. Do đó:
+Because f'(α) is nonzero and f'' is continuous, in a sufficiently small neighborhood the ratio on the right is bounded by a finite constant C. Hence:
 
 **`|eₖ₊₁|≤C|eₖ|²`**.
 
-Đây là **hội tụ bậc hai cục bộ** (*local quadratic convergence*). Nếu sai số đã nhỏ khoảng 10⁻³ và C ở cỡ 1, bước tiếp theo có thể đạt 10⁻⁶, rồi 10⁻¹². Không thể suy từ đây rằng Newton sẽ hội tụ từ **mọi** x₀, hoặc rằng một bước lặp luôn nhân đôi số chữ số đúng bất kể f.
+This is **local quadratic convergence**. If the error is already small around 10⁻³ and C is around 1, the next step can reach 10⁻⁶, then 10⁻¹². One cannot infer from this that Newton will converge from **every** x₀, or that one iteration always doubles the number of correct digits regardless of f.
 
-### Các điều kiện không thể bỏ
+### Indispensable Conditions
 
-- **f(α)=0**: có nghiệm cần tìm.
-- **f'(α)≠0**: nghiệm đơn, không mất mẫu số gần nghiệm.
-- **f đủ trơn**: chẳng hạn thuộc C² trong một lân cận.
-- **x₀ đủ gần α**: phép tuyến tính hóa thực sự có ích.
-- Các phép tính đủ chính xác để quan sát quá trình; ở giới hạn `double`, sai số làm tròn cuối cùng chi phối.
+- **f(α)=0**: target root exists.
+- **f'(α)≠0**: simple root, no vanishing denominator near the root.
+- **f sufficiently smooth**: e.g., C² in a neighborhood.
+- **x₀ sufficiently close to α**: linearization is genuinely informative.
+- Arithmetic sufficiently precise to observe the process; at `double` limits, rounding error eventually dominates.
 
-**Bậc hai không phải thời gian O(n²)**. Bậc hội tụ nói về mối liên hệ giữa **sai số qua các bước**, không phải Big-O theo kích thước mảng đầu vào.
+**Quadratic is not O(n²) runtime.** Order of convergence describes the relationship between **errors across iterations**, not Big-O in input array size.
 
-## 5. Nghiệm bội: Newton có thể chỉ hội tụ tuyến tính
+## 5. Multiple Roots: Newton Can Drop to Linear Convergence
 
-Với:
+With:
 
 **`f(x)=(x−1)²`**, `f'(x)=2(x−1)`.
 
-Khi x≠1:
+When x≠1:
 
 **`xₖ₊₁=xₖ−(xₖ−1)²/[2(xₖ−1)]=(xₖ+1)/2`**.
 
-Do đó `eₖ₊₁=eₖ/2`: sai số **giảm một nửa**, không phải bình phương.
+Thus `eₖ₊₁=eₖ/2`: the error is **halved**, not squared.
 
-Nếu bắt đầu x₀=3:
+Starting from x₀=3:
 
 ~~~text
 3 -> 2 -> 1.5 -> 1.25 -> 1.125 -> 1.0625 -> ...
 ~~~
 
-Tương tự, với f(x)=x³, f'(x)=3x² và x≠0, ta có:
+Similarly, for f(x)=x³, f'(x)=3x² and x≠0, we get:
 
 **`xₖ₊₁=(2/3)xₖ`**.
 
-Sai số vị trí chỉ giảm theo 2/3, nhưng residual `|f(xₖ)|=|xₖ|³` rất nhỏ khi x nhỏ. Chẳng hạn:
+Position error shrinks only by 2/3, yet the residual `|f(xₖ)|=|xₖ|³` is very small when x is small. For example:
 
-**`x=0,0001 ⇒ |f(x)|=10⁻¹²`**, dù nghiệm thật là 0 và sai số vị trí vẫn 10⁻⁴.
+**`x=0.0001 ⇒ |f(x)|=10⁻¹²`**, even though the true root is 0 and the position error is still 10⁻⁴.
 
-Với residual tolerance 10⁻¹², một solver có thể dừng tại x còn cách nghiệm **khoảng mười nghìn lần lớn hơn ngưỡng nếu ngưỡng ấy được diễn giải sai là sai số vị trí**. Bản Java cố ý minh họa bằng dòng `Flat cubic residual-only`.
+With residual tolerance 10⁻¹², a solver can stop at an x still **roughly ten thousand times larger than the threshold if that threshold is misinterpreted as position error**. The Java code intentionally illustrates this with the `Flat cubic residual-only` line.
 
-### Newton điều chỉnh cho nghiệm bội
+### Modified Newton for Multiple Roots
 
-Nếu biết chính xác nghiệm có bội m, một biến thể là:
+If the root's multiplicity m is known exactly, a variant is:
 
 **`xₖ₊₁=xₖ−m·f(xₖ)/f'(xₖ)`**.
 
-Trong điều kiện thích hợp, phép điều chỉnh này giúp khôi phục hội tụ nhanh hơn. Không chọn m tùy tiện nếu chưa biết số bội, vì sửa hệ số bước có thể làm thuật toán bất ổn.
+Under suitable conditions, this adjustment restores faster convergence. Do not pick m arbitrarily when multiplicity is unknown, as altering step scaling can destabilize the algorithm.
 
-## 6. Newton thuần có thể thất bại thế nào?
+## 6. How Can Plain Newton Fail?
 
-### Đạo hàm bằng 0
+### Zero Derivative
 
-Với `f(x)=x³−1`, f'(x)=3x². Bắt đầu x₀=0 thì f(0)=−1≠0, nhưng f'(0)=0. Bước Newton yêu cầu chia cho 0. Phải **báo lỗi hoặc chọn lại bước/điểm**, không thay mẫu số bằng một epsilon không có cơ sở.
+With `f(x)=x³−1`, f'(x)=3x². Starting at x₀=0 gives f(0)=−1≠0, yet f'(0)=0. The Newton step requires division by 0. Must **report an error or pick another step/point**, not replace the denominator with an ungrounded epsilon.
 
-Nếu f(x₀)=0 và f'(x₀)=0, ta đã ở **một nghiệm** và nên trả trước khi chia.
+If f(x₀)=0 and f'(x₀)=0, we are already at **a root** and should return before dividing.
 
-### Chu kỳ x₀=0→1→0
+### Cycle x₀=0→1→0
 
-Xét:
+Consider:
 
 **`f(x)=x³−2x+2`**, **`f'(x)=3x²−2`**.
 
-Bắt đầu x₀=0:
+Starting at x₀=0:
 
 - f(0)=2, f'(0)=−2 ⇒ **x₁=1**.
 - f(1)=1, f'(1)=1 ⇒ **x₂=0**.
 
-Do đó Newton thuần lặp **0→1→0→1→...** dù phương trình có nghiệm thực gần **−1,769292354239**. Một bracket hợp lệ là [−2,0] vì f(−2)=−2<0 và f(0)=2>0.
+Thus plain Newton loops **0→1→0→1→...** even though the equation has a real root near **−1.769292354239**. A valid bracket is [−2,0] because f(−2)=−2<0 and f(0)=2>0.
 
-### Rời miền xác định
+### Leaving the Domain
 
-Với `f(x)=ln(x)−1`, miền cần x>0. Từ x₀ quá lớn, bước Newton có thể đưa x xuống giá trị âm; lượt đánh giá `ln(x)` sau đó không xác định. Đó là lý do bộ giải cần kiểm miền hợp lệ, NaN/Infinity và có thể dùng giảm bước hoặc bracket.
+For `f(x)=ln(x)−1`, the domain requires x>0. From an x₀ that is too large, a Newton step can send x negative; subsequent `ln(x)` evaluation is undefined. That is why a solver needs domain validation, NaN/Infinity checks, and possibly step damping or bracketing.
 
-### Có nhiều nghiệm
+### Multiple Roots in the Equation
 
-`f(x)=x²−1` có hai nghiệm −1 và 1. Newton từ hai vùng ban đầu khác nhau có thể tới hai nghiệm khác nhau. Nếu đề yêu cầu một nghiệm trong khoảng cụ thể, phải **đưa khoảng/mục tiêu vào thuật toán**, không cho rằng Newton tự tìm “nghiệm quan trọng nhất”.
+`f(x)=x²−1` has two roots −1 and 1. Newton from different starting regions can reach different roots. If the problem requires a root in a specific interval, **encode the interval/target in the algorithm**, rather than assuming Newton automatically finds the “most important root”.
 
-### Stagnation do số học
+### Arithmetic Stagnation
 
-Khi `|f/f'|` nhỏ hơn độ phân giải của double tại x, tính `x−f/f'` có thể ra **đúng x** sau làm tròn, dù |f(x)| vẫn lớn. Không coi “x_new==x” là nghiệm; hãy báo tình trạng đứng yên và thay phương pháp/tăng độ chính xác.
+When `|f/f'|` is smaller than double resolution at x, computing `x−f/f'` may yield **exact x** after rounding, even though |f(x)| is still large. Do not treat “x_new==x” as a root; report stagnation and switch methods or increase precision.
 
-## 7. Chọn tiêu chí dừng có nghĩa
+## 7. Choosing Meaningful Stopping Criteria
 
-Một solver thực dụng nên phân biệt **đạt ngưỡng**, **không thể tiếp tục**, và **hết vòng**:
+A practical solver should distinguish **threshold met**, **unable to proceed**, and **iteration limit reached**:
 
-- `fTolerance>0`: ngưỡng phần dư tuyệt đối |f(x)|.
-- `xTolerance>0`: ngưỡng vị trí hoặc độ rộng bracket theo một quy tắc được mô tả.
-- `maxIterations`: số bước tối đa.
-- Ngưỡng bảo vệ khi `|f'(x)|` quá nhỏ, phụ thuộc thang đo hàm.
-- Kiểm số hữu hạn `Double.isFinite` cho các đại lượng tính được.
+- `fTolerance>0`: absolute residual threshold |f(x)|.
+- `xTolerance>0`: position or bracket-width threshold according to a documented rule.
+- `maxIterations`: maximum number of steps.
+- Guard threshold when `|f'(x)|` is too small, depending on function scale.
+- `Double.isFinite` checks for computed quantities.
 
-### Residual không bất biến theo scale
+### Residuals Are Not Scale-Invariant
 
-Hai phương trình `f(x)=0` và `g(x)=10⁻²⁰f(x)=0` có **cùng nghiệm**, nhưng |g(x)| luôn nhỏ hơn |f(x)| theo hệ số 10⁻²⁰. Chọn một `fTolerance=10⁻¹²` cho cả hai có thể làm phương trình g chấp nhận một x rất xa nghiệm. Ví dụ f(x)=x−100, g(x)=10⁻²⁰(x−100), tại x=0 có |g(0)|=10⁻¹⁸≤10⁻¹², trong khi nghiệm thật là 100.
+Two equations `f(x)=0` and `g(x)=10⁻²⁰f(x)=0` have the **same roots**, yet |g(x)| is always smaller than |f(x)| by a factor of 10⁻²⁰. Choosing a single `fTolerance=10⁻¹²` for both can cause equation g to accept an x very far from the root. For example f(x)=x−100, g(x)=10⁻²⁰(x−100), at x=0 we have |g(0)|=10⁻¹⁸≤10⁻¹², while the true root is 100.
 
-Muốn biết sai số vị trí, cần thêm thông tin, chẳng hạn:
-- Cận dưới **`|f'(x)|≥m>0`** trên một đoạn thích hợp; khi có nghiệm duy nhất α và các điều kiện cần cho định lý giá trị trung bình, có thể suy `|x−α|≤|f(x)|/m`.
-- Một **bracket chứa nghiệm** đủ hẹp.
-- Thang đo chức năng hoặc tiêu chí tương đối được thiết kế cho ứng dụng.
+To know position error, more information is needed, such as:
+- Lower bound **`|f'(x)|≥m>0`** on a suitable interval; when a unique root α exists and Mean Value Theorem hypotheses hold, one can deduce `|x−α|≤|f(x)|/m`.
+- A sufficiently narrow **root-enclosing bracket**.
+- Function scaling or relative criteria designed for the application.
 
-### Bước lặp nhỏ không đủ
+### Small Step Size Is Insufficient
 
-`|x_next−x|` nhỏ có thể do gần nghiệm, đạo hàm rất lớn, hoặc bị làm tròn. Nếu residual vẫn lớn, không nên in “thành công” chỉ vì x hầu như không đổi.
+Small `|x_next−x|` can happen near a root, when the derivative is huge, or due to rounding. If the residual is still large, do not print “success” merely because x barely changed.
 
-### Dừng do bracket hẹp
+### Stopping on Narrow Bracket
 
-Nếu f liên tục trên [a,b] với f(a),f(b) trái dấu, ít nhất một nghiệm nằm trong đoạn. Nếu width=b−a≤w, **trung điểm** m cách **ít nhất một nghiệm** trong đoạn không quá w/2. Đây là thông tin về vị trí mạnh hơn residual-only.
+If f is continuous on [a,b] with opposite signs for f(a),f(b), at least one root lies in the interval. If width=b−a≤w, the **midpoint** m is at most w/2 away from **at least one root** in the interval. This is stronger position information than residual-only.
 
-Bản Java dùng:
+The Java code uses:
 
 **`b−a≤xTolerance·(1+max(|a|,|b|))`**.
 
-Đây là tiêu chí pha tuyệt đối và tương đối. Với |a|,|b| lớn, không được diễn giải nó thành bảo đảm sai số tuyệt đối đúng bằng xTolerance; độ rộng được chấp nhận đã nhân hệ số scale.
+This is a combined absolute and relative criterion. For large |a|,|b|, do not interpret it as an absolute error guarantee equal to xTolerance; the accepted width is multiplied by the scale factor.
 
-## 8. Kẹp đoạn nghiệm: định lý giá trị trung gian
+## 8. Bracketing a Root: Intermediate Value Theorem
 
-Nếu f **liên tục** trên [a,b] và hai giá trị f(a),f(b) khác dấu, tồn tại ít nhất một nghiệm α∈(a,b). Nếu một đầu có giá trị f=0, chính đầu đó là nghiệm và có thể trả ngay.
+If f is **continuous** on [a,b] and f(a),f(b) have different signs, at least one root α∈(a,b) exists. If an endpoint evaluates to 0, that endpoint itself is a root and can be returned immediately.
 
-Trong code, kiểm dấu an toàn bằng:
+In code, check signs safely via:
 
 ~~~text
 sameSign(u,v):
     return (u > 0 and v > 0) or (u < 0 and v < 0)
 ~~~
 
-Không tính `f(a)*f(b)` rồi so với 0 nếu hai giá trị lớn: phép nhân double có thể tràn/underflow, tạo Infinity hoặc 0 sai. Kiểm dấu trực tiếp không cần nhân.
+Do not compute `f(a)*f(b)` and compare to 0 if the values are large: double multiplication can overflow/underflow, yielding Infinity or misleading 0. Direct sign checks require no multiplication.
 
-### Hai đầu cùng dấu có nhất thiết vô nghiệm không?
+### Do Same-Sign Endpoints Imply No Root Exists?
 
-**Không.** Hàm `f(x)=x²−1` trên [−2,2] có f(−2)=3, f(2)=3, nhưng có hai nghiệm ±1 ở trong. Điều kiện đổi dấu là **điều kiện đủ**, không phải điều kiện cần. Một bộ giải chỉ nhận bracket trái dấu có quyền **từ chối đoạn**, nhưng không được kết luận phương trình toàn cục vô nghiệm.
+**No.** The function `f(x)=x²−1` on [−2,2] has f(−2)=3, f(2)=3, yet has two roots ±1 inside. The sign-change condition is a **sufficient condition**, not a necessary one. A solver that only accepts opposite-sign brackets has the right to **reject the interval**, but must not conclude the equation globally has no roots.
 
-### Vì sao cần f liên tục?
+### Why Must f Be Continuous?
 
-Nếu f có một **điểm gián đoạn** (ví dụ 1/(x−1)) trong khoảng, hai đầu có thể trái dấu dù không có nghiệm. Định lý giá trị trung gian chỉ áp dụng khi f liên tục trên toàn đoạn. Đừng coi kết quả chia đôi trên một điểm cực bất liên tục là nghiệm chỉ vì bracket ngày càng nhỏ.
+If f has a **discontinuity** (e.g., 1/(x−1)) in the interval, the two endpoints can have opposite signs despite having no root. The Intermediate Value Theorem applies only when f is continuous on the entire interval. Do not mistake bisection closing in on a pole discontinuity for a root merely because the bracket keeps shrinking.
 
-## 9. Chia đôi (bisection): bộ giải dự phòng
+## 9. Bisection: The Fallback Solver
 
-Với bracket [a,b] có f trái dấu:
+Given a bracket [a,b] with opposite signs of f:
 
-1. Lấy midpoint `m=a+(b−a)/2`.
-2. Nếu f(m)=0, trả m.
-3. Nếu f(a) và f(m) cùng dấu, thay a=m.
-4. Ngược lại, thay b=m.
-5. Tiếp tục đến khi bracket đủ nhỏ.
+1. Compute midpoint `m=a+(b−a)/2`.
+2. If f(m)=0, return m.
+3. If f(a) and f(m) have the same sign, set a=m.
+4. Otherwise, set b=m.
+5. Continue until the bracket is small enough.
 
-Mỗi vòng bisection có thể giảm độ rộng đoạn xuống **một nửa** trong số học lý tưởng, bảo toàn tồn tại nghiệm. Nếu bắt đầu với độ rộng L và muốn width≤ε, cần khoảng:
+Each bisection step cuts interval width in **half** in ideal arithmetic, preserving root existence. Starting with width L and wanting width≤ε takes roughly:
 
-**`⌈log₂(L/ε)⌉`** vòng trong mô hình số học chính xác.
+**`⌈log₂(L/ε)⌉`** iterations in an exact-arithmetic model.
 
-Độ hội tụ của bisection không nhanh bậc hai như Newton gần nghiệm đơn, nhưng **ổn định hơn** khi có bracket hợp lệ.
+Bisection's convergence is not quadratic like Newton near a simple root, yet it is **more stable** when a valid bracket is available.
 
-Dùng midpoint `a+(b−a)/2` thay vì `(a+b)/2` để tránh cộng a+b tràn khi hai đầu rất lớn nhưng hiệu vẫn hữu hạn. Nếu `b−a` đã không hữu hạn, phải từ chối hoặc chọn biểu diễn số khác; code mẫu kiểm điều này.
+Use midpoint `a+(b−a)/2` rather than `(a+b)/2` to avoid a+b overflow when both endpoints are huge yet their difference is finite. If `b−a` itself is non-finite, reject it or pick another numeric representation; the sample code checks this.
 
-## 10. Newton có kẹp đoạn và fallback chia đôi
+## 10. Bracketed Newton with Bisection Fallback
 
-Một cách kết hợp hai phương pháp là **safeguarded Newton**. Ta luôn giữ [lo,hi] có nghiệm dựa trên đổi dấu. Mỗi vòng:
+A way to combine the two methods is **safeguarded Newton**. We always maintain [lo,hi] containing a root via sign change. Each iteration:
 
-1. Tính f(x) tại điểm đang khảo sát x.
-2. Nếu |f(x)|≤fTol, trả x với lý do **RESIDUAL**.
-3. Nếu bracket hẹp, trả midpoint với lý do **WIDTH**.
-4. Nếu hết maxIterations, báo lỗi.
-5. Dùng dấu f(x) để thay lo=x hoặc hi=x, **giữ đổi dấu**.
-6. Lấy midpoint của bracket mới làm ứng viên dự phòng.
-7. Nếu đạo hàm hữu hạn và đủ lớn, thử `trial=x−f(x)/f'(x)`.
-8. Chỉ nhận trial nếu hữu hạn, nằm nghiêm ngặt trong bracket mới và có `|f(trial)|≤0,8|f(x)|`; ngược lại dùng midpoint.
-9. Xét tiếp tại x mới.
+1. Evaluate f(x) at the current probe point x.
+2. If |f(x)|≤fTol, return x with reason **RESIDUAL**.
+3. If the bracket is narrow, return midpoint with reason **WIDTH**.
+4. If maxIterations exhausted, throw/report error.
+5. Use the sign of f(x) to update lo=x or hi=x, **preserving opposite signs**.
+6. Take the midpoint of the new bracket as the fallback candidate.
+7. If the derivative is finite and large enough, try `trial=x−f(x)/f'(x)`.
+8. Accept trial only if finite, strictly inside the new bracket, and `|f(trial)|≤0.8|f(x)|`; otherwise use midpoint.
+9. Proceed with the new x.
 
-### Điều kiện giảm 20% là gì?
+### What Is the 20% Reduction Condition?
 
-Đây là một **safeguard được chọn cho ví dụ**, không phải định nghĩa Newton chuẩn hoặc hằng số tối ưu cho mọi bài. Nó buộc bước Newton được chấp nhận phải cải thiện residual rõ rệt, giúp tránh chấp nhận những bước gần như đứng yên. Đổi lại, mỗi lần xét trial có thể phải **đánh giá f thêm một lần**. Có thể dùng line search, trust region hoặc các quy tắc chấp nhận khác trong solver sản xuất.
+This is a **safeguard chosen for the example**, not a standard Newton definition or universal optimal constant. It forces an accepted Newton step to meaningfully reduce the residual, helping avoid near-stalling steps. In trade, each trial requires **one extra evaluation of f**. Production solvers may use line search, trust region, or other acceptance rules.
 
-### Bất biến quan trọng
+### Key Invariant
 
-Nếu f liên tục và bracket đang có hai đầu trái dấu, sau khi lấy x nằm trong bracket và cập nhật đầu có cùng dấu f(x), bracket còn lại vẫn chứa ít nhất một nghiệm. Bước Newton đề xuất **không được phép phá đoạn này**; nó chỉ là một **điểm khảo sát** tiếp theo nếu nằm đúng bên trong và đủ hữu ích. Nếu không, midpoint chia đôi là một điểm khảo sát hợp lệ.
+If f is continuous and the bracket has opposite-sign endpoints, after picking x inside the bracket and updating the endpoint matching the sign of f(x), the remaining bracket still contains at least one root. The proposed Newton step **is never allowed to break this interval**; it is merely the next **probe point** if strictly inside and sufficiently helpful. Otherwise, the bisection midpoint is a valid probe point.
 
-### Có thể bảo đảm hội tụ tuyệt đối không?
+### Can Absolute Convergence Be Guaranteed?
 
-Safeguarded Newton giảm nhiều rủi ro của Newton thuần và có đường dự phòng khi bước Newton không an toàn. Tuy nhiên chương trình vẫn có giới hạn vòng, số học double, yêu cầu liên tục và đánh giá f hữu hạn, cùng rủi ro dừng quá sớm do residual tolerance. Không nên gọi bất cứ solver nào “bảo đảm nghiệm chính xác” mà không ghi rõ giả thiết và tiêu chí.
+Safeguarded Newton reduces many risks of plain Newton and has a fallback path when Newton steps are unsafe. However, the program still faces iteration limits, double arithmetic, continuity and finite-evaluation requirements, and the risk of stopping prematurely due to residual tolerance. No solver should be called “guaranteed exact root” without specifying its assumptions and criteria.
 
-## 11. Pseudocode hai phiên bản
+## 11. Pseudocode for Both Versions
 
-### Newton thuần
+### Plain Newton
 
 ~~~text
 plainNewton(f, df, x0):
@@ -314,7 +314,7 @@ plainNewton(f, df, x0):
         x = next
 ~~~
 
-### Newton có bracket
+### Bracketed Newton
 
 ~~~text
 safeNewton(f, df, a, b, x0):
@@ -349,20 +349,20 @@ safeNewton(f, df, a, b, x0):
         x = next
 ~~~
 
-## 12. Java 17+ đầy đủ: hai solver, bisection oracle và kiểm thử
+## 12. Complete Java 17+: Two Solvers, Bisection Oracle, and Testing
 
-Chương trình dưới đây là **một tệp Java chạy độc lập**, không dùng thư viện ngoài JDK:
+The program below is a **standalone runnable Java file**, using no external libraries beyond the JDK:
 
-- `DoubleUnaryOperator` chứa f và f' dưới dạng lambda.
-- `plainNewton` theo công thức Newton thuần, báo lỗi đạo hàm nhỏ, giá trị không hữu hạn, bước đứng và quá số vòng.
-- `safeguardedNewton` giữ bracket và có chia đôi dự phòng; `SolveResult` lưu nghiệm xấp xỉ, residual, vòng lặp, **lý do dừng** và hai đầu bracket ở thời điểm trả.
-- `bisectionOracle` **không dùng đạo hàm**, là chuẩn kiểm thử độc lập.
-- `traceSqrt2` in 5 trạng thái.
-- `randomizedChecks` sinh 1200 hàm bậc ba có đạo hàm dương và nghiệm biết trước, so kết quả solver với nghiệm thật và bisection.
+- `DoubleUnaryOperator` holds f and f' as lambdas.
+- `plainNewton` follows the plain Newton formula, reporting small derivative, non-finite values, stagnated steps, and iteration limits.
+- `safeguardedNewton` maintains a bracket with bisection fallback; `SolveResult` stores the approximate root, residual, iterations, **stop reason**, and bracket endpoints at return time.
+- `bisectionOracle` **uses no derivatives**, serving as an independent test reference.
+- `traceSqrt2` prints 5 steps.
+- `randomizedChecks` generates 1200 cubic functions with positive derivative and known roots, comparing solver output against true roots and bisection.
 
-**Lưu ý về ngưỡng:** `DERIVATIVE_TOL=1e−14` là ví dụ tuyệt đối cho bài học, không phải ngưỡng phù hợp với mọi thang đo. Với ứng dụng vật lý hay tài chính, cần chọn ngưỡng theo đơn vị f và x. `fTolerance=1e−12` có thể vẫn cho vị trí kém chính xác khi f phẳng, như ví dụ f=x³.
+**Threshold note:** `DERIVATIVE_TOL=1e−14` is an absolute example for the lesson, not a threshold suited to all scales. In physics or finance applications, choose thresholds per units of f and x. `fTolerance=1e−12` can still give poor position accuracy when f is flat, as shown by f=x³.
 
-Lưu thành **`NewtonNonlinearDemo.java`**:
+Save as **`NewtonNonlinearDemo.java`**:
 
 ~~~java
 import java.util.Locale;
@@ -737,14 +737,14 @@ public final class NewtonNonlinearDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng **Java 17 trở lên**:
+Compile and run with **Java 17 or later**:
 
 ~~~bash
 javac -encoding UTF-8 NewtonNonlinearDemo.java
 java NewtonNonlinearDemo
 ~~~
 
-**Stdout chính xác của chương trình:**
+**Exact stdout of the program:**
 
 ~~~text
 Newton trace sqrt(2):
@@ -766,216 +766,216 @@ Invalid bracket: rejected
 Random monotone cubics: 1200 PASS
 ~~~
 
-### Đọc kỹ kết quả
+### Reading the Results Carefully
 
-**Năm dòng trace** thể hiện Newton giảm residual của f=x²−2 cực nhanh gần √2. Dòng in f(x)=0 đến 12 chữ số sau dấu thập phân **không** có nghĩa đã biểu diễn nghiệm chính xác vô hạn.
+**Five trace lines** show Newton reducing the residual of f=x²−2 rapidly near √2. The line printing f(x)=0 to 12 decimal places **does not** mean an infinite-precision exact root has been represented.
 
-**Safeguarded sqrt(2)** và **cbrt(2)** đều dùng [1,2]. Với cos(x)−x dùng [0,1], vì f(0)=1>0 và f(1)=cos(1)−1<0. Với e⁻ˣ−x dùng [0,1], f(0)=1>0, f(1)=e⁻¹−1<0. Cả hai hàm sau có đạo hàm âm trên đoạn nên nghiệm duy nhất.
+**Safeguarded sqrt(2)** and **cbrt(2)** both use [1,2]. For cos(x)−x, [0,1] is used because f(0)=1>0 and f(1)=cos(1)−1<0. For e⁻ˣ−x, [0,1] is used, f(0)=1>0, f(1)=e⁻¹−1<0. Both of the latter functions have negative derivatives on the interval, so their roots are unique.
 
-**Oscillating cubic safeguarded** cho nghiệm âm khoảng −1,769292354239 nhờ bracket [−2,0]. Nếu chạy Newton thuần từ x₀=0, thuật toán lặp 0↔1 và không tiến tới nghiệm này.
+**Oscillating cubic safeguarded** gives the negative root near −1.769292354239 thanks to the bracket [−2,0]. Running plain Newton from x₀=0 cycles 0↔1 and never approaches this root.
 
-**Flat cubic residual-only** trả 0,000093560028 cho f=x³, nghiệm thật 0. Giá trị này cách nghiệm gần 10⁻⁴ dù residual đã xuống dưới 10⁻¹². Đây là một **phản ví dụ hữu ích cho việc nhầm residual với sai số nghiệm**.
+**Flat cubic residual-only** returns 0.000093560028 for f=x³, true root 0. This value is nearly 10⁻⁴ from the root even though the residual dropped below 10⁻¹². This is a **useful counterexample against confusing residual with root error**.
 
-**Endpoint root** trả chính xác đầu trái 3 khi f(x)=x−3, không yêu cầu hai đầu có dấu trái nhau trong trường hợp endpoint đã là nghiệm.
+**Endpoint root** returns the exact left endpoint 3 for f(x)=x−3, not requiring opposite signs at the endpoints when an endpoint is already a root.
 
-**Zero derivative** minh họa hàm f=x³−1 tại x₀=0: đạo hàm bằng 0 nhưng chưa phải nghiệm, nên Newton thuần báo lỗi. **Invalid bracket** minh họa x²+1 luôn dương trên [−1,1], không đạt điều kiện dấu.
+**Zero derivative** illustrates f=x³−1 at x₀=0: derivative is 0 while not yet at a root, so plain Newton reports an error. **Invalid bracket** illustrates x²+1 always positive on [−1,1], failing the sign condition.
 
-**Random monotone cubics** chỉ in PASS sau 1200 phương trình test: mỗi phương trình có nghiệm thật `r` đã biết và có f'(x)>0 trên ℝ, nên nghiệm duy nhất; bộ giải bisection độc lập dùng cùng f nhưng không sử dụng đạo hàm Newton.
+**Random monotone cubics** prints PASS only after 1200 test equations: each equation has a known exact root `r` and f'(x)>0 on ℝ, making the root unique; the independent bisection solver uses the same f without using Newton derivatives.
 
-## 13. Kiểm thử theo tính chất thay vì chỉ chạy √2
+## 13. Property-Based Testing Instead of Just Running √2
 
-Kiểm thử Newton phải gồm cả **nghiệm đẹp**, **nghiệm khó** và **trường hợp phải từ chối**.
+Testing Newton must include **well-behaved roots**, **hard roots**, and **cases that must be rejected**.
 
-### Sinh hàm có nghiệm biết trước
+### Generating Functions with Known Roots
 
-Chọn ngẫu nhiên `r∈[−4,4]` và `c∈[0,25;4,25]`, tạo:
+Pick random `r∈[−4,4]` and `c∈[0.25,4.25]`, construct:
 
 **`f(x)=x³+cx−(r³+cr)`**.
 
-Khi ấy f(r)=0; đạo hàm `f'(x)=3x²+c>0` mọi x, nên **r là nghiệm thực duy nhất**. Chọn bracket [−6,6] và x₀ ngẫu nhiên trong đoạn. So nghiệm trả từ safeguarded Newton với:
+Then f(r)=0; derivative `f'(x)=3x²+c>0` for all x, so **r is the unique real root**. Pick bracket [−6,6] and random x₀ inside the interval. Compare the root returned by safeguarded Newton with:
 
-- **r biết trước**, không được suy bằng Newton.
-- Nghiệm từ **bisection oracle**, không dùng đạo hàm.
+- **known r**, not computed via Newton.
+- Root from the **bisection oracle**, without derivatives.
 
-Sai khác ≤10⁻⁸ là ngưỡng kiểm thử phù hợp ở miền số này; nó **khác** fTolerance nội bộ. Test cũng nên hoán đổi nhiều điểm bắt đầu để phát hiện vùng hội tụ và bước fallback.
+A difference ≤10⁻⁸ is an appropriate test threshold in this numeric range; it **differs** from the internal fTolerance. Tests should also vary many starting points to expose convergence basins and fallback steps.
 
-Trong một phép kiểm tra mô hình độc lập, **6.500 trường hợp bậc ba đơn điệu** đã khớp nghiệm biết trước và bisection độc lập, không có sai khác vượt ngưỡng 10⁻⁸. Kèm các ca √2, ∛2, cos(x)−x, e⁻ˣ−x, chu kỳ và nghiệm phẳng, điều đó hỗ trợ kiểm tra triển khai nhưng **không thay thế chứng minh toán học**.
+In an independent model verification run, **6,500 monotone cubic cases** matched known roots and independent bisection with no discrepancy exceeding 10⁻⁸. Together with √2, ∛2, cos(x)−x, e⁻ˣ−x, cycle, and flat-root cases, that supports implementation verification **without replacing mathematical proof**.
 
-### Những trường hợp phải kiểm riêng
+### Cases That Must Be Tested Separately
 
-| Đầu vào | Kết quả mong đợi |
+| Input | Expected result |
 |---|---|
-| f(x₀)=0 | Trả nghiệm trước khi kiểm f' |
-| f'(x₀)=0, f(x₀)≠0, Newton thuần | Báo lỗi |
-| Hàm không đổi dấu giữa hai đầu | Không nhận là bracket hợp lệ |
-| Một đầu đúng nghiệm | Trả ENDPOINT |
-| f/df null | Từ chối |
-| a≥b hoặc có NaN/Infinity | Từ chối |
-| fTolerance/xTolerance không dương | Từ chối |
-| Newton candidate ra ngoài bracket | Dùng midpoint |
-| Newton candidate không giảm đủ residual | Dùng midpoint |
-| Số vòng vượt maxIterations | Báo không hội tụ |
-| Bước mới bằng đúng x do làm tròn | Newton thuần báo stagnation |
-| Nghiệm bội, f rất phẳng | Không nhầm residual nhỏ với vị trí chính xác |
+| f(x₀)=0 | Return root before checking f' |
+| f'(x₀)=0, f(x₀)≠0, plain Newton | Report error |
+| Function does not change sign between endpoints | Reject as invalid bracket |
+| One endpoint is exact root | Return ENDPOINT |
+| f/df null | Reject |
+| a≥b or NaN/Infinity present | Reject |
+| Non-positive fTolerance/xTolerance | Reject |
+| Newton candidate outside bracket | Use midpoint |
+| Newton candidate fails sufficient residual reduction | Use midpoint |
+| Iterations exceed maxIterations | Report non-convergence |
+| New step equals x due to rounding | Plain Newton reports stagnation |
+| Multiple root, very flat f | Do not mistake small residual for accurate position |
 
-Không được xem một kết quả chỉ có residual nhỏ là đã xác minh vị trí; nên bổ sung bracket, oracle độc lập, hoặc cận sai số theo đạo hàm.
+Do not treat a result with only a small residual as position-verified; supplement with a bracket, independent oracle, or derivative-based error bound.
 
-## 14. Có thể làm gì khi không có đạo hàm giải tích?
+## 14. What Can Be Done Without an Analytical Derivative?
 
-### Sai phân tiến
+### Forward Difference
 
 **`f'(x)≈[f(x+h)−f(x)]/h`**.
 
-Với hàm đủ trơn, sai số cắt cụt thường bậc O(h). Chọn h quá lớn khiến đạo hàm thiếu chính xác, h quá nhỏ khiến phép trừ hai số gần nhau **mất chữ số có nghĩa**.
+For sufficiently smooth functions, truncation error is typically O(h). Choosing h too large makes the derivative inaccurate, while h too small causes subtraction of two nearly equal numbers to **lose significant digits**.
 
-### Sai phân trung tâm
+### Central Difference
 
 **`f'(x)≈[f(x+h)−f(x−h)]/(2h)`**.
 
-Khi f đủ trơn, sai số cắt cụt thường O(h²), nhưng cần **hai lần đánh giá f** và bảo đảm x±h đều thuộc miền xác định. Không chọn h nhỏ tới mức x+h==x trong double.
+When f is sufficiently smooth, truncation error is typically O(h²), though it needs **two f evaluations** and x±h must both stay inside the domain. Never pick h so small that x+h==x in double.
 
-### Tự động vi phân (automatic differentiation)
+### Automatic Differentiation
 
-AD áp quy tắc đạo hàm qua chuỗi phép toán của chương trình để tính đạo hàm theo máy mà không dùng sai phân. Với mô hình dài, AD hữu ích, nhưng không có nghĩa mọi lambda Java tùy ý đều tự có đạo hàm miễn phí.
+AD applies differentiation rules across a program's chain of operations to compute derivatives to machine accuracy without finite differences. For long models, AD is useful, though arbitrary Java lambdas do not automatically come with free derivatives.
 
-### Phương pháp secant
+### Secant Method
 
-Khi không có f', có thể thay đạo hàm bằng độ dốc dây cung qua hai điểm:
+When f' is unavailable, the derivative can be replaced with the slope of the secant line through two points:
 
 **`xₖ₊₁=xₖ−f(xₖ)(xₖ−xₖ₋₁)/[f(xₖ)−f(xₖ₋₁)]`**.
 
-Đây là **secant method**, không phải Newton với đạo hàm chính xác. Khi thuận lợi, bậc hội tụ siêu tuyến tính khoảng 1,618; nhưng mẫu số vẫn có thể rất nhỏ, phương pháp cũng không tự bảo đảm bracket.
+This is the **secant method**, not Newton with an exact derivative. Under favorable conditions, its convergence is superlinear of order around 1.618; however, the denominator can still become very small, and the method does not automatically preserve a bracket.
 
-## 15. Newton giảm bước và mở rộng nhiều biến
+## 15. Damped Newton and Multivariable Extensions
 
 ### Damped Newton
 
-Khi bước Newton nguyên vẹn quá mạnh, dùng:
+When a full Newton step is too aggressive, use:
 
-**`xₖ₊₁=xₖ+λₖΔₖ`**, trong đó `Δₖ=−f(xₖ)/f'(xₖ)`, **`0<λₖ≤1`**.
+**`xₖ₊₁=xₖ+λₖΔₖ`**, where `Δₖ=−f(xₖ)/f'(xₖ)`, **`0<λₖ≤1`**.
 
-Có thể thử λ=1, sau đó giảm λ theo backtracking cho tới khi bước nằm trong miền và đáp ứng điều kiện giảm residual phù hợp. Kỹ thuật này có thể giúp khi f có miền hẹp hoặc mô hình tuyến tính kém tin cậy ở xa nghiệm. Nó **không tự tạo bảo đảm hội tụ toàn cục** nếu không có thêm điều kiện.
+One can try λ=1, then backtrack λ until the step stays in domain and satisfies an appropriate residual-reduction condition. This technique helps when f has a narrow domain or the linear model is unreliable far from the root. It **does not automatically guarantee global convergence** without extra conditions.
 
-**Trust region** giới hạn độ dài bước trong vùng được coi là tin cậy đối với mô hình địa phương; các phương pháp tối ưu số và giải hệ phi tuyến dùng ý tưởng này rất nhiều.
+**Trust region** limits step length within a region deemed reliable for the local model; numerical optimization and nonlinear solvers use this idea extensively.
 
-### Newton cho hệ phương trình
+### Newton for Systems of Equations
 
-Với vector biến `x∈ℝᵈ` và hệ `F(x)=0`, đạo hàm scalar được thay bằng **ma trận Jacobi** `J_F(x)`. Tại vòng k, giải:
+For a variable vector `x∈ℝᵈ` and system `F(x)=0`, the scalar derivative is replaced by the **Jacobian matrix** `J_F(x)`. At iteration k, solve:
 
-**`J_F(xₖ)Δₖ=−F(xₖ)`**, rồi cập nhật **`xₖ₊₁=xₖ+Δₖ`**.
+**`J_F(xₖ)Δₖ=−F(xₖ)`**, then update **`xₖ₊₁=xₖ+Δₖ`**.
 
-Không cần tính ma trận nghịch đảo tường minh; thường giải hệ bằng LU/QR hoặc thuật toán tuyến tính phù hợp. Nếu J tại nghiệm suy biến/gần suy biến, bậc hội tụ và ổn định số học có thể kém.
+There is no need to compute the inverse matrix explicitly; typically the system is solved via LU/QR or an appropriate linear solver. If J at the root is singular/near-singular, convergence order and numerical stability can degrade.
 
-Ví dụ:
+Example:
 
 **`F₁(x,y)=x²+y²−5`**,  
 **`F₂(x,y)=x−y−1`**,
 
-có Jacobian:
+has Jacobian:
 
 ~~~text
 [ 2x  2y ]
 [  1  -1 ]
 ~~~
 
-Hai nghiệm thật là **(2,1)** và **(−1,−2)**. Phiên bản Newton hệ có thể hội tụ tới nghiệm nào phụ thuộc điểm bắt đầu. **Mã Java trong bài chỉ giải một biến**, không tự giải hệ đa chiều.
+The two exact roots are **(2,1)** and **(−1,−2)**. Which root a system Newton solver converges to depends on the starting point. **The Java code in this lesson solves only one variable**, and does not solve multivariable systems.
 
-## 16. Phân tích chi phí
+## 16. Cost Analysis
 
-Gọi K là số vòng lặp:
+Let K be the number of iterations:
 
-- Newton thuần đánh giá f, f' mỗi vòng và thực hiện O(1) phép toán double ⇒ **O(K)** nếu đánh giá f/df O(1), bộ nhớ O(1).
-- Safeguarded Newton đôi khi phải đánh giá f tại trial và dùng midpoint, nhưng vẫn O(K) nếu mỗi f/df O(1), bộ nhớ O(1).
-- Nếu f là mô phỏng chi phí C_f và f' chi phí C_df, tổng thời gian gần **O(K(C_f+C_df))**, cộng những lần thử hàm bổ sung.
-- Bisection thuần có thể cần khoảng **O(log((b−a)/ε))** vòng để thu hẹp bracket về ε, khi có số học đủ chính xác.
-- Hội tụ bậc hai **cục bộ** không tự cho giới hạn K toàn cục từ x₀ tùy ý.
+- Plain Newton evaluates f, f' per iteration and performs O(1) double operations ⇒ **O(K)** if f/df cost O(1), O(1) space.
+- Safeguarded Newton sometimes evaluates f at trial and uses midpoint, still O(K) if each f/df is O(1), O(1) space.
+- If f is a simulation costing C_f and f' costs C_df, total time is roughly **O(K(C_f+C_df))**, plus extra function probes.
+- Pure bisection may need roughly **O(log((b−a)/ε))** iterations to shrink the bracket to ε, given sufficient arithmetic precision.
+- **Local** quadratic convergence does not give a global bound on K from an arbitrary x₀.
 
-Các thư viện số học công nghiệp có thể dùng **Brent** khi có bracket và không cần đạo hàm. Brent kết hợp nội suy với bảo toàn bracket; không phải chính xác thuật toán safeguarded Newton với đạo hàm và ngưỡng 0,8 trong ví dụ.
+Industrial numerical libraries often use **Brent** when a bracket is available and derivatives are unwanted. Brent combines interpolation with bracket preservation; it is not the exact safeguarded Newton algorithm with derivatives and 0.8 threshold shown in the example.
 
-## 17. Lỗi thường gặp
+## 17. Common Mistakes
 
-1. Quên dấu trừ trong công thức Newton.
-2. Tính sai đạo hàm hoặc dùng sai đơn vị radian/degree.
-3. Không kiểm nghiệm trước khi tính f', làm lỗi tại nghiệm bội.
-4. Chia cho f'=0 khi f chưa bằng 0.
-5. Không xử lý f' gần 0, gây bước nhảy quá lớn.
-6. Tin rằng Newton hội tụ với mọi điểm x₀.
-7. Lẫn lộn bậc hội tụ hai và Big-O của thời gian chương trình.
-8. Áp định lý bậc hai cho nghiệm bội f'(α)=0.
-9. Dùng residual nhỏ như chứng nhận vị trí gần nghiệm.
-10. Không xét scale/đơn vị của fTolerance.
-11. Dùng fTolerance=0 và chờ đúng f(x)==0 trong double.
-12. Chỉ kiểm |x_new−x| mà không xét f(x).
-13. Không đặt maxIterations.
-14. Không phát hiện NaN/Infinity.
-15. Không kiểm x_new nằm trong miền f.
-16. Không phát hiện x_new==x do làm tròn.
-17. Chạy x₀=0 cho f=x²−2 rồi kết luận phương trình không có nghiệm.
-18. Bỏ qua phản ví dụ chu kỳ 0↔1.
-19. Dùng hai đầu cùng dấu rồi tuyên bố không có nghiệm bên trong.
-20. Áp định lý giá trị trung gian cho hàm gián đoạn.
-21. Nhân f(a)*f(b) để kiểm dấu, gây tràn hoặc underflow.
-22. Không trả nghiệm khi một endpoint có f=0.
-23. Cập nhật sai endpoint của bracket, làm mất nghiệm.
-24. Cho Newton trial ra ngoài bracket dù solver đã cam kết kẹp đoạn.
-25. Clip trial thành endpoint rồi kẹt ở biên.
-26. Dùng midpoint (a+b)/2 không xét overflow.
-27. Cho rằng stopReason=WIDTH đồng nghĩa residual cực nhỏ.
-28. Cho rằng stopReason=RESIDUAL đồng nghĩa sai số vị trí cực nhỏ.
-29. Không tách absolute/relative tolerance.
-30. Dùng đạo hàm sai phân với h quá nhỏ, x+h==x.
-31. Dùng đạo hàm sai phân trung tâm ở ngoài miền x>0.
-32. Lẫn lộn secant với Newton có đạo hàm.
-33. Tính nghịch đảo Jacobian tường minh khi không cần.
-34. Không kiểm Jacobian suy biến ở bài hệ nhiều biến.
-35. So kết quả với chính một bản Newton tương tự thay vì oracle độc lập.
-36. Chỉ test √2, không test 0/derivative nhỏ/flat root.
-37. Không thử nhiều x₀ cho cùng f.
-38. Không kiểm pure function khi solver gọi f nhiều lần.
-39. Không giới hạn chi phí f khi hàm tốn tài nguyên.
-40. Không nêu rõ lý do dừng trong API, khiến người dùng hiểu nhầm độ tin cậy.
+1. Forgetting the minus sign in Newton's formula.
+2. Differentiating wrongly or mixing up radians/degrees.
+3. Failing to check for a root before evaluating f', breaking at multiple roots.
+4. Dividing by f'=0 when f is not yet 0.
+5. Not handling near-zero f', causing huge jumps.
+6. Believing Newton converges from every x₀.
+7. Confusing quadratic convergence order with O(n²) runtime Big-O.
+8. Applying the quadratic convergence theorem to multiple roots f'(α)=0.
+9. Using small residual as proof of proximity to the root.
+10. Ignoring scale/units of fTolerance.
+11. Setting fTolerance=0 and waiting for exact f(x)==0 in double.
+12. Checking only |x_new−x| without checking f(x).
+13. Not setting maxIterations.
+14. Failing to detect NaN/Infinity.
+15. Failing to check x_new lies in the domain of f.
+16. Failing to detect x_new==x caused by rounding.
+17. Running x₀=0 for f=x²−2 and concluding the equation has no root.
+18. Ignoring the 0↔1 cycle counterexample.
+19. Seeing same-sign endpoints and declaring no root inside.
+20. Applying the Intermediate Value Theorem to discontinuous functions.
+21. Multiplying f(a)*f(b) to check signs, causing overflow or underflow.
+22. Failing to return the root when an endpoint has f=0.
+23. Updating the wrong bracket endpoint, losing the root.
+24. Allowing a Newton trial outside the bracket even when the solver promises bracketing.
+25. Clamping trial to an endpoint and getting stuck on the boundary.
+26. Using midpoint (a+b)/2 without checking overflow.
+27. Thinking stopReason=WIDTH implies tiny residual.
+28. Thinking stopReason=RESIDUAL implies tiny position error.
+29. Failing to separate absolute/relative tolerances.
+30. Using finite-difference derivative with h too small, x+h==x.
+31. Using central finite difference outside domain x>0.
+32. Confusing secant with Newton using analytical derivatives.
+33. Explicitly inverting the Jacobian when unnecessary.
+34. Failing to check for a singular Jacobian in multivariable systems.
+35. Comparing results against a similar Newton run instead of an independent oracle.
+36. Testing only √2, skipping 0/small derivative/flat root.
+37. Not testing multiple x₀ for the same f.
+38. Not ensuring pure functions when the solver calls f multiple times.
+39. Not capping f evaluation costs when f is resource-heavy.
+40. Omitting the stopping reason from the API, misleading users about reliability.
 
-## 18. Bài tập luyện tập
+## 18. Practice Exercises
 
-**Bài 1 — Tìm √5.** Với f=x²−5, f'=2x và x₀=2, tính bốn bước Newton bằng tay rồi so với Math.sqrt(5).
+**Exercise 1 — Finding √5.** With f=x²−5, f'=2x and x₀=2, compute four Newton steps by hand and compare with Math.sqrt(5).
 
-**Bài 2 — Căn bậc ba.** Dùng f=x³−7; xác định bracket [1,2] có đúng đổi dấu không, rồi chọn [1,3] và tính nghiệm ∛7.
+**Exercise 2 — Cube root.** Use f=x³−7; determine if [1,2] has a proper sign change, then pick [1,3] and compute ∛7.
 
-**Bài 3 — Chu kỳ.** Chứng minh Newton từ x₀=0 cho f=x³−2x+2 lặp 0,1,0,1. Dùng bracket [−2,0] để tìm nghiệm âm.
+**Exercise 3 — Cycle.** Prove Newton from x₀=0 on f=x³−2x+2 cycles 0,1,0,1. Use bracket [−2,0] to find the negative root.
 
-**Bài 4 — Nghiệm bội.** Chứng minh f=(x−1)² cho e_next=e/2, rồi thử Newton điều chỉnh với m=2.
+**Exercise 4 — Multiple root.** Show f=(x−1)² gives e_next=e/2, then try modified Newton with m=2.
 
-**Bài 5 — Residual và vị trí.** Cho g(x)=10⁻²⁰(x−100) và fTolerance=10⁻¹². Giải thích tại sao x₀=0 có thể được chấp nhận sai về vị trí, đề xuất cách chuẩn hóa.
+**Exercise 5 — Residual and position.** Given g(x)=10⁻²⁰(x−100) and fTolerance=10⁻¹². Explain why x₀=0 can be falsely accepted in position, and propose a normalization.
 
-**Bài 6 — Sai phân.** So đạo hàm giải tích và sai phân trung tâm của f(x)=sin x−x/2 tại x=1 với h=10⁻²,10⁻⁴,10⁻⁸,10⁻¹².
+**Exercise 6 — Finite differences.** Compare the analytical derivative and central difference of f(x)=sin x−x/2 at x=1 with h=10⁻²,10⁻⁴,10⁻⁸,10⁻¹².
 
-**Bài 7 — Bisection.** Tính số lần chia đôi cần cho bracket ban đầu [0,1] để width≤10⁻¹⁰ khi giải cos x−x=0.
+**Exercise 7 — Bisection.** Compute the number of bisections needed for initial bracket [0,1] to achieve width≤10⁻¹⁰ when solving cos x−x=0.
 
-**Bài 8 — Safeguard tùy chỉnh.** Thay ngưỡng giảm residual 20% bằng backtracking λ hoặc một trust-region 1D và thử nhiều điểm x₀.
+**Exercise 8 — Custom safeguard.** Replace the 20% residual reduction threshold with backtracking λ or a 1D trust-region and test multiple x₀ points.
 
-**Bài 9 — Test sinh nghiệm.** Sinh 5000 phương trình f=x³+cx−(r³+cr), c>0, so solver với r và bisection.
+**Exercise 9 — Root-generation test.** Generate 5000 equations f=x³+cx−(r³+cr), c>0, compare solver against r and bisection.
 
-**Bài 10 — Newton hệ.** Lập Jacobian của F₁=x²+y²−5, F₂=x−y−1; thử một bước từ (1,1), đối chiếu các nghiệm (2,1), (−1,−2).
+**Exercise 10 — System Newton.** Write the Jacobian of F₁=x²+y²−5, F₂=x−y−1; perform one step from (1,1), compare against roots (2,1), (−1,−2).
 
-## 19. Checklist trước khi sử dụng
+## 19. Checklist Before Use
 
-- Đã xác định rõ f(x)=0, **miền xác định** và nghiệm muốn tìm?
-- Đạo hàm f' đúng công thức và đúng đơn vị?
-- Đã có x₀ đủ hợp lý hoặc bracket [a,b] có đổi dấu của hàm liên tục?
-- Đã phân biệt nghiệm đơn và nghiệm bội?
-- Có kiểm f(x) trước khi chia cho f'?
-- Có bảo vệ đạo hàm bằng 0/gần 0?
-- Có phát hiện NaN, Infinity và bước bị đứng?
-- Có giới hạn số vòng lặp?
-- Có báo **lý do dừng** chứ không chỉ một số?
-- Có phân biệt residual, bước nhỏ và độ rộng bracket?
-- Có lựa chọn fTolerance/xTolerance theo thang của bài?
-- Nếu dùng safeguarded Newton, có giữ bracket đổi dấu?
-- Nếu trial không hợp lệ hoặc không cải thiện, có fallback midpoint?
-- Có kiểm endpoint là nghiệm trước khi yêu cầu đổi dấu?
-- Có đối chiếu bằng một thuật toán **không dùng đạo hàm**?
-- Có thử các ca nghiệm bội, chu kỳ, miền hẹp và dữ liệu xấu?
-- Nếu giải hệ, có dùng Jacobian và bộ giải hệ tuyến tính thích hợp?
-- Có tính cả chi phí f/df thật và số lần gọi thêm?
+- Clearly defined f(x)=0, **domain**, and target root?
+- Correct formula and units for derivative f'?
+- Reasonable x₀ or sign-changing bracket [a,b] of a continuous function?
+- Distinguished simple roots from multiple roots?
+- Checked f(x) before dividing by f'?
+- Guarded against zero/near-zero derivative?
+- Detected NaN, Infinity, and stalled steps?
+- Enforced an iteration limit?
+- Reported the **stopping reason** rather than just a number?
+- Distinguished residual, small step, and bracket width?
+- Selected fTolerance/xTolerance appropriate to problem scale?
+- If using safeguarded Newton, preserved sign-changing bracket?
+- If trial is invalid or fails to improve, fallen back to midpoint?
+- Checked if endpoints are roots before demanding opposite signs?
+- Cross-checked with a **derivative-free** algorithm?
+- Tested multiple roots, cycles, narrow domains, and bad inputs?
+- If solving systems, used Jacobian and an appropriate linear solver?
+- Accounted for real f/df cost and extra evaluation calls?
 
-**Kết luận:** Newton dùng tiếp tuyến để biến bài toán phi tuyến thành một bước hiệu chỉnh `x_next=x−f(x)/f'(x)`. Với nghiệm đơn, hàm đủ trơn và x₀ đủ gần, thuật toán có thể đạt **hội tụ bậc hai cục bộ**. Nhưng công thức không tự bảo vệ trước đạo hàm nhỏ, chu kỳ, phân kỳ, hàm phẳng hoặc ngưỡng dừng thiếu ý nghĩa. Khi có thể tìm một đoạn đổi dấu, kết hợp **Newton và chia đôi** sẽ giữ thêm thông tin về vị trí nghiệm, đồng thời tận dụng những bước Newton nhanh ở vùng thuận lợi. Một lời giải tốt phải nêu rõ **giả thiết, chất lượng xấp xỉ, điều kiện dừng và kiểm thử độc lập**, không chỉ in ra một số có nhiều chữ số thập phân.
+**Conclusion:** Newton uses tangent lines to turn a nonlinear problem into a correction step `x_next=x−f(x)/f'(x)`. For simple roots, smooth functions, and close x₀, the algorithm can achieve **local quadratic convergence**. However, the formula does not protect itself against small derivatives, cycles, divergence, flat functions, or meaningless stopping thresholds. When a sign-changing interval can be found, combining **Newton and bisection** retains root-position information while exploiting fast Newton steps in favorable regions. A good solution must state **assumptions, approximation quality, stopping criteria, and independent tests**, rather than merely printing a number with many decimal places.

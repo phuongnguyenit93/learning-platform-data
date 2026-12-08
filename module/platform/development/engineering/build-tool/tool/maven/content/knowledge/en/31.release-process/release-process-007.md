@@ -1,70 +1,70 @@
-# Giữ bí mật khóa ký và thông tin xác thực ngoài kho mã khi phát hành Maven
+# Keeping Signing Keys and Credentials Outside the Repository During Maven Releases
 
-## 1. Vì sao phát hành Maven không được đặt secrets trong Git?
+## 1. Why Must Maven Releases Never Put Secrets in Git?
 
-Một bản phát hành Maven có thể cần **ký artifact** và **đăng tải artifact**. Hai bước này sử dụng bí mật khác nhau:
+A Maven release may need to **sign artifacts** and **publish artifacts**. These two steps use different secrets:
 
-- **Khóa ký riêng (private signing key)** dùng để tạo chữ ký OpenPGP/GPG cho JAR, POM và các artifact đính kèm.
-- **Passphrase** dùng để mở khóa private key đã được bảo vệ.
-- **Repository credentials** như upload token, username/password hoặc credential tạm thời cho phép gửi artifact lên kho Maven.
-- **SCM credentials** có thể cần khi tạo tag/đẩy commit trong một release workflow; chúng không phải repository credentials.
+- **Private signing key**: used to create OpenPGP/GPG signatures for JARs, POMs, and attached artifacts.
+- **Passphrase**: used to unlock a protected private key.
+- **Repository credentials**: such as upload tokens, username/password, or temporary credentials allowing artifact uploads to a Maven repository.
+- **SCM credentials**: may be needed when creating tags/pushing commits in a release workflow; they are not repository credentials.
 
-Nếu một khóa ký riêng bị lộ, kẻ tấn công có thể ký artifact giả dưới danh tính khóa đó. Nếu token deploy bị lộ, họ có thể upload artifact theo quyền token. Nếu cả hai bị lộ, khả năng giả mạo một bản phát hành được người dùng tin tưởng tăng lên đáng kể.
+If a private signing key leaks, an attacker can sign fake artifacts under that key's identity. If a deploy token leaks, they can upload artifacts within that token's permissions. If both leak, the ability to forge a release trusted by users increases dramatically.
 
-**Nguyên tắc:** source Git giữ cấu hình có thể chia sẻ, còn secret material phải do **secret vault, keyring, HSM, gpg-agent hoặc CI protected secret** cấp cho đúng người/job vào đúng thời điểm. Không chép khóa riêng, passphrase hay token vào `pom.xml` để tiện debug.
+**Principle:** Git source holds shareable configuration, while secret material must be supplied by a **secret vault, keyring, HSM, `gpg-agent`, or CI protected secrets** to the right person/job at the right time. Never copy private keys, passphrases, or tokens into `pom.xml` for debugging convenience.
 
-Mục tiêu học tập:
+Learning objectives:
 
-1. Nhận diện đúng từng loại bí mật trong build/release.
-2. Phân biệt `distributionManagement` trong POM với `<servers>` trong Maven `settings.xml`.
-3. Dùng Maven GPG Plugin 3.2.8 với `bestPractices=true`, GnuPG keyring và passphrase an toàn.
-4. Hiểu giới hạn bảo vệ mật khẩu của Maven 3 và cơ chế Maven 4.
-5. Build project Java 17/JUnit 5 hoàn chỉnh mà **không cần secret**; chỉ bật ký ở profile phát hành.
-6. Thiết kế CI tránh lộ private key, password/token qua log, CLI, Docker layers và artifact uploads.
-7. Kiểm chữ ký bằng public key/fingerprint từ kênh đáng tin, ứng phó khi secret bị lộ.
+1. Properly identify each type of secret in builds/releases.
+2. Distinguish `distributionManagement` in the POM from `<servers>` in Maven `settings.xml`.
+3. Use Maven GPG Plugin 3.2.8 with `bestPractices=true`, GnuPG keyrings, and safe passphrases.
+4. Understand Maven 3 password encryption limits and Maven 4 mechanisms.
+5. Build a complete Java 17/JUnit 5 project **without needing any secrets**, enabling signing only in a release profile.
+6. Design CI to prevent leaking private keys or passwords/tokens via logs, CLI, Docker layers, and artifact uploads.
+7. Verify signatures using public keys/fingerprints from trusted channels and respond to secret exposure.
 
-## 2. Phân loại: bí mật và metadata được phép công bố
+## 2. Classification: Secrets vs. Publishable Metadata
 
-| Dữ liệu | Có bí mật không? | Nơi thích hợp |
+| Data | Is It Secret? | Appropriate Location |
 | --- | --- | --- |
-| `groupId`, `artifactId`, `version` | Không | `pom.xml` |
-| Maven repository `id` | Không | `pom.xml` và `settings.xml` |
-| Hosted repository URL | Thường không; có thể nội bộ | POM/cấu hình được phê duyệt |
-| GPG **public key** | Không | Trang release/keyserver/kênh công khai |
-| GPG **fingerprint** | Không | Release metadata, kênh xác minh |
-| GPG **private key** | **Có** | Keyring/HSM/secret manager, ngoài Git |
-| Passphrase của private key | **Có** | `gpg-agent`/pinentry hoặc protected CI secret |
-| Token deploy Maven | **Có** | Protected Maven settings/CI secret store |
-| SCM push token | **Có** | VCS credential manager hoặc CI scoped token |
-| Maven 3 encrypted password | **Vẫn nhạy cảm** | Protected settings + master key riêng |
-| SHA-256 checksum | Không | Release manifest, kiểm với nguồn tin cậy |
+| `groupId`, `artifactId`, `version` | No | `pom.xml` |
+| Maven repository `id` | No | `pom.xml` and `settings.xml` |
+| Hosted repository URL | Usually no; may be internal | Approved POM/configuration |
+| GPG **public key** | No | Release page/keyserver/public channel |
+| GPG **fingerprint** | No | Release metadata, verification channel |
+| GPG **private key** | **Yes** | Keyring/HSM/secret manager, outside Git |
+| Private key passphrase | **Yes** | `gpg-agent`/pinentry or protected CI secret |
+| Maven deploy token | **Yes** | Protected Maven settings/CI secret store |
+| SCM push token | **Yes** | VCS credential manager or CI scoped token |
+| Maven 3 encrypted password | **Still sensitive** | Protected settings + separate master key |
+| SHA-256 checksum | No | Release manifest, checked against trusted source |
 
-Một chữ ký `.asc` thường là **public artifact** để người tiêu thụ kiểm tra tính toàn vẹn/chủ thể ký, chứ không phải secret. Không nhầm file **detached signature** với file **private key** chỉ vì cùng có đuôi `.asc`.
+An `.asc` signature is normally a **public artifact** for consumers to verify integrity/signer identity, not a secret. Do not confuse a **detached signature** file with a **private key** file just because both end in `.asc`.
 
-### 2.1. GPG private key khác GPG passphrase
+### 2.1. GPG Private Key vs. GPG Passphrase
 
-Private key chứa khóa dùng tạo chữ ký. Passphrase bảo vệ việc mở private key đã được lưu mã hóa. Giữ riêng hai yếu tố có ích, nhưng **passphrase không biến việc commit private key thành an toàn**: Git có lịch sử và nhiều bản sao; thuật toán/passphrase/config có thể yếu hoặc bị lộ ở nơi khác.
+The private key contains the cryptographic key used to sign. The passphrase protects unlocking the encrypted private key at rest. Keeping both factors separate helps, yet **a passphrase does not make committing a private key safe**: Git keeps history and many clones; algorithms/passphrases/configs can be weak or exposed elsewhere.
 
-Public key tương ứng có thể được công bố. Người xác minh phải đối chiếu **fingerprint chính xác** qua kênh họ tin tưởng. Chữ ký hợp lệ với một public key tùy ý mới lấy từ cùng nơi không chứng minh artifact do đúng nhà phát hành tạo.
+The corresponding public key may be published. Verifiers must check the **exact fingerprint** via a channel they trust. A valid signature against an arbitrary public key fetched from the same untrusted place does not prove the artifact came from the genuine publisher.
 
-## 3. Luồng phát hành và ranh giới tin cậy
+## 3. Release Flow and Trust Boundaries
 
 ~~~text
-Git repository (không có secret)
+Git repository (no secrets)
   |
-  |-- pom.xml: GAV, plugin versions, profile ký,
-  |            repository ID/URL không nhạy cảm
+  |-- pom.xml: GAV, plugin versions, signing profile,
+  |            non-sensitive repository ID/URL
   |-- src/main, src/test
   |
   v
-Build job (JDK/Maven cố định)
+Build job (pinned JDK/Maven)
   |
   +-- compile -> test -> package -> verify
   |       artifact JAR, POM, test reports
   |
   +-- Signature step (protected release job)
   |       private key: keyring/HSM/vault
-  |       unlock: agent/pinentry hoặc CI secret env
+  |       unlock: agent/pinentry or CI secret env
   |       -> gpg:sign -> detached signatures (*.asc)
   |
   +-- Publishing step (restricted upload permission)
@@ -75,62 +75,62 @@ Build job (JDK/Maven cố định)
   |
   v
 Consumer
-  +-- lấy artifact + chữ ký
-  +-- xác minh bytes với public key/fingerprint đáng tin
+  +-- downloads artifact + signature
+  +-- verifies bytes against trusted public key/fingerprint
 ~~~
 
-**Chữ ký và quyền deploy là hai lớp riêng.** HTTPS/token bảo vệ kết nối và quyền upload; chữ ký OpenPGP giúp consumer kiểm bytes/danh tính khóa ký. Một JAR được ký **không tự an toàn về logic, malware, license hay vulnerability**.
+**Signing and deploy permissions are two separate layers.** HTTPS/tokens protect transport and upload authorization; OpenPGP signatures let consumers verify bytes/key identity. A signed JAR **is not automatically safe from logic bugs, malware, license issues, or vulnerabilities**.
 
-Nếu một CI job có thể chạy code không đáng tin với private key và deploy token đã inject, việc giữ key ngoài Git **không ngăn được code độc hại trong job lấy secrets**. Vì vậy phải bảo vệ cả trust boundary của job.
+If a CI job can run untrusted code with the private key and deploy token already injected, keeping keys out of Git **does not stop malicious code in the job from stealing secrets**. Therefore protect the job's trust boundary as well.
 
-## 4. Những anti-pattern cần tránh
+## 4. Anti-Patterns to Avoid
 
-Không đặt secret vào POM:
+Do not put secrets in the POM:
 
 ~~~xml
-<!-- PHẢN VÍ DỤ: tuyệt đối không dùng giá trị thật -->
+<!-- ANTI-PATTERN: never use real values -->
 <properties>
     <gpg.passphrase>UNSAFE_REAL_PASSPHRASE</gpg.passphrase>
     <repo.password>UNSAFE_REAL_DEPLOY_TOKEN</repo.password>
 </properties>
 ~~~
 
-Không truyền passphrase lên command line:
+Do not pass passphrases on the command line:
 
 ~~~bash
-# PHẢN VÍ DỤ: không chạy với secret thật
+# ANTI-PATTERN: never run with a real secret
 mvn -Dgpg.passphrase=UNSAFE_SECRET deploy
 ~~~
 
-Không commit những tệp sau:
+Do not commit files like:
 
 ~~~text
 private-signing-key.asc
 secret-key.gpg
 secring.gpg
-settings.xml có deploy token
-settings-security.xml hoặc settings-security4.xml nhạy cảm
-.env chứa mật khẩu/token
-.mvn/maven.config chứa -Dpassword hoặc -Dtoken
+settings.xml containing deploy tokens
+sensitive settings-security.xml or settings-security4.xml
+.env containing passwords/tokens
+.mvn/maven.config containing -Dpassword or -Dtoken
 src/main/resources/secrets.properties
-Dockerfile với ENV TOKEN=real-value hoặc COPY private-key
+Dockerfile with ENV TOKEN=real-value or COPY private-key
 ~~~
 
-Các đường rò rỉ thường gặp:
+Common leak paths:
 - Git history, pull request diffs, forks, Git caches.
-- Shell history/process command line.
-- Maven `-X` logs và test reports.
-- Debug dumps từ custom Maven plugins.
-- CI environment dumps, logs, cache và artifact uploads.
-- Docker image layers và build cache.
-- Resource filtering vô tình đóng gói một environment secret vào JAR.
-- Các runners được dùng lại giữa trusted và untrusted jobs.
+- Shell history/process command lines.
+- Maven `-X` logs and test reports.
+- Debug dumps from custom Maven plugins.
+- CI environment dumps, logs, caches, and artifact uploads.
+- Docker image layers and build caches.
+- Resource filtering accidentally packaging an environment secret into a JAR.
+- Runners shared between trusted and untrusted jobs.
 
-**`.gitignore` chỉ ngăn những tệp chưa tracked được thêm một cách thông thường.** Nó không xóa một secret đã nằm trong commit history hay CI artifacts.
+**`.gitignore` only prevents untracked files from being added casually.** It does not erase a secret already present in commit history or CI artifacts.
 
-## 5. `pom.xml` chứa repository đích, không chứa mật khẩu
+## 5. `pom.xml` Holds the Target Repository, Never Passwords
 
-Với Maven Deploy Plugin chạy qua lifecycle, cấu hình POM thường có:
+For Maven Deploy Plugin running through the lifecycle, POM config typically has:
 
 ~~~xml
 <distributionManagement>
@@ -145,28 +145,28 @@ Với Maven Deploy Plugin chạy qua lifecycle, cấu hình POM thường có:
 </distributionManagement>
 ~~~
 
-**Đây là mảnh POM minh họa**. `repo.example.invalid` là endpoint không tồn tại; không có hành động publish thực. Khi dùng thật phải thay bằng URL được administrator phê duyệt và repository đã được cấp quyền.
+**This is an illustrative POM snippet**. `repo.example.invalid` is a non-existent endpoint; no real publishing occurs. In real use, replace it with an administrator-approved URL and an authorized repository.
 
-Ba khái niệm:
+Three concepts:
 
-- `<repositories>`: nơi Maven tải project dependencies.
-- `<pluginRepositories>`: nơi Maven tải build plugins.
-- `<distributionManagement>`: nơi project artifact được publish khi `mvn deploy`.
+- `<repositories>`: where Maven downloads project dependencies.
+- `<pluginRepositories>`: where Maven downloads build plugins.
+- `<distributionManagement>`: where project artifacts are published on `mvn deploy`.
 
-**Server ID** như `internal-releases` không phải token. Nó liên kết repository tới entry auth ở Maven settings. Không đặt `https://username:token@host/...` trong URL Git vì URL có thể bị in lại trong log, exception hoặc metadata.
+A **Server ID** like `internal-releases` is not a token. It links the repository to an auth entry in Maven settings. Never place `https://username:token@host/...` inside a Git URL, as URLs can be printed in logs, exceptions, or metadata.
 
-## 6. Maven `settings.xml` theo người dùng hoặc CI
+## 6. Per-User or CI Maven `settings.xml`
 
-Maven có hai vị trí settings thông dụng:
+Maven has two standard settings locations:
 
 ~~~text
 ${maven.home}/conf/settings.xml
 ${user.home}/.m2/settings.xml
 ~~~
 
-Tệp user settings không thuộc source repository. Một CI job có thể tạo `settings.xml` **tạm** ở một vị trí protected rồi gọi Maven bằng `-s`.
+The user settings file does not belong in the source repository. A CI job can generate an **ephemeral** `settings.xml` in a protected location and invoke Maven with `-s`.
 
-Ví dụ template có **placeholder environment**, không chứa secret literal:
+Example template with **environment placeholders**, containing no literal secrets:
 
 ~~~xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0"
@@ -188,43 +188,43 @@ Ví dụ template có **placeholder environment**, không chứa secret literal:
 </settings>
 ~~~
 
-Maven đọc environment references `${env.NAME}` trong settings theo tính năng interpolation; CI phải inject giá trị thực cho process build đúng quyền. Nếu không có env var hoặc token không đủ scope, Maven không tự sinh credential.
+Maven resolves `${env.NAME}` environment references in settings via interpolation; CI must inject actual values into an appropriately authorized build process. Without the env var or sufficient token scope, Maven will not synthesize credentials.
 
-**Lưu ý:** template tham chiếu cùng token cho hai ID để minh họa cấu trúc; production nên tách **tokens theo snapshots/releases**, phạm vi quyền và thời hạn nếu repository hỗ trợ.
+**Note:** the template references the same token for both IDs to illustrate structure; production should separate **tokens for snapshots vs. releases**, scopes, and expiration if the repository supports it.
 
-Một lần triển khai hợp lệ có thể gọi:
+A valid deployment might invoke:
 
 ~~~bash
 mvn -B -s /path/to/protected-settings.xml clean deploy
 ~~~
 
-Lệnh chỉ diễn giải cú pháp. Chưa thể chạy nó để publish khi chưa có source/POM, repository URL thật, credentials hợp lệ và sự phê duyệt cần thiết.
+This command only illustrates syntax. It cannot publish without valid source/POM, a real repository URL, valid credentials, and required approvals.
 
-### 6.1. Bảo vệ quyền tệp
+### 6.1. Protecting File Permissions
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ~~~bash
 chmod 700 "$HOME/.m2"
 chmod 600 "$HOME/.m2/settings.xml"
 ~~~
 
-Trên Windows sử dụng ACL của filesystem để chỉ account được phép đọc; **không coi `chmod` là biện pháp áp dụng trực tiếp cho NTFS**. Self-hosted CI runner phải có chính sách lifecycle, cô lập và dọn secrets sau mỗi job.
+On Windows, use filesystem ACLs so only the authorized account can read; **do not treat `chmod` as directly applicable to NTFS**. Self-hosted CI runners must enforce lifecycle, isolation, and post-job secret cleanup policies.
 
-Không upload toàn bộ thư mục `.m2` như một CI artifact. Maven cache dùng để tăng tốc dependency download không nên chứa tệp settings có token hoặc secret cần bảo vệ.
+Never upload the entire `.m2` directory as a CI artifact. Maven caches used to speed up dependency downloads must not contain settings files holding tokens or protected secrets.
 
-## 7. Maven 3: “encrypted password” không phải secret vault
+## 7. Maven 3: "Encrypted Passwords" Are Not a Secret Vault
 
-Maven 3 có hỗ trợ mã hóa password bằng `settings-security.xml` và các lệnh:
+Maven 3 supports password encryption via `settings-security.xml` and the commands:
 
 ~~~bash
 mvn --encrypt-master-password
 mvn --encrypt-password
 ~~~
 
-Với bản hỗ trợ tương tác, **không đưa plaintext password vào cùng command**; để Maven hỏi trực tiếp. Kết quả mã hóa sẽ được đặt vào files bảo vệ ở user home theo tài liệu Maven 3.
+With interactive support, **do not put plaintext passwords on the command line**; let Maven prompt directly. Encrypted values go into protected files in user home per Maven 3 docs.
 
-Ví dụ biểu diễn hình dạng **không phải giá trị thực**:
+Illustrative shape representation, **not real values**:
 
 ~~~xml
 <settingsSecurity>
@@ -232,19 +232,19 @@ Ví dụ biểu diễn hình dạng **không phải giá trị thực**:
 </settingsSecurity>
 ~~~
 
-Một `settings.xml` khác có thể chứa server password đã mã hóa. **Cả hai file vẫn nhạy cảm.** Tài liệu Maven 3 cảnh báo bảo vệ này chỉ ở mức *obfuscation-grade*; không chống được người tấn công có quyền truy cập các giá trị cần thiết để giải mã.
+A separate `settings.xml` can hold the encrypted server password. **Both files remain sensitive.** Maven 3 documentation warns that this protection is only *obfuscation-grade*; it does not stop an attacker who has read access to the values needed for decryption.
 
-Không:
-- Commit `settings.xml` đã encrypt với suy nghĩ “đã an toàn”.
-- Commit cùng lúc settings và `settings-security.xml`.
-- Bỏ quyền truy cập thư mục user home.
-- Dùng một master key chung không kiểm soát trên nhiều môi trường release.
+Do not:
+- Commit an encrypted `settings.xml` thinking "it is now safe."
+- Commit both settings and `settings-security.xml` together.
+- Leave user home directory permissions open.
+- Share one uncontrolled master key across many release environments.
 
-Ưu tiên protected CI secret store hoặc credential manager hỗ trợ rotate/scope. Mã hóa local là một lớp giảm rủi ro, không thay thế các biện pháp khác.
+Prefer protected CI secret stores or credential managers supporting rotation/scoping. Local encryption is a risk-reduction layer, not a replacement for other controls.
 
-## 8. Maven 4: cơ chế bảo vệ password mới
+## 8. Maven 4: New Password Protection Mechanisms
 
-Maven 4 có **mvnenc** và các dispatcher/master-key sources mới. Theo tài liệu, cơ chế Master dùng crypto mạnh hơn Maven 3; cấu hình security mới nằm ở `settings-security4.xml`. Một số lệnh hướng dẫn là:
+Maven 4 introduces **`mvnenc`** and new dispatchers/master-key sources. Per documentation, the Master mechanism uses stronger cryptography than Maven 3; new security configuration lives in `settings-security4.xml`. Instructional commands include:
 
 ~~~bash
 mvnenc init
@@ -252,21 +252,21 @@ mvnenc diag
 mvnenc encrypt
 ~~~
 
-Khả năng của Maven 4 gồm các master key sources từ protected file, environment, gpg-agent/pinentry hoặc secret-manager integrations tùy môi trường. **Không bê nguyên `settings-security.xml` và cách thao tác Maven 3 sang Maven 4 rồi coi semantics như nhau.**
+Maven 4 capabilities include master key sources from protected files, environment variables, `gpg-agent`/pinentry, or secret-manager integrations depending on environment. **Do not copy Maven 3 `settings-security.xml` and procedures verbatim into Maven 4 assuming identical semantics.**
 
-Dù mã hóa mạnh hơn, nếu malicious build step hoặc compromised runner có quyền giải mã và gọi repository, token vẫn có thể bị lấy. **Bảo mật phụ thuộc vào cả quyền thực thi code và nguồn secrets**, không chỉ kiểu lưu chuỗi.
+Even with stronger encryption, if a malicious build step or compromised runner can decrypt and contact the repository, tokens can still be stolen. **Security depends on both code execution trust and secret storage**, not just string encoding.
 
-Luôn xem `mvn -version` và tài liệu tương ứng Maven major version của team.
+Always check `mvn -version` and the docs for your team's Maven major version.
 
-## 9. GPG private key, public key và passphrase
+## 9. GPG Private Key, Public Key, and Passphrase
 
-- **Private key** tạo chữ ký; phải nằm trong keyring được bảo vệ, HSM hoặc secret vault.
-- **Public key** dùng để xác minh chữ ký; có thể phân phối cho consumers.
-- **Fingerprint** nhận diện public key cần được xác minh qua một kênh đáng tin.
-- **Passphrase** bảo vệ việc sử dụng private key; có thể được `gpg-agent` và `pinentry` xử lý.
-- **Revocation/rotation** cần có kế hoạch trước khi key bị mất hoặc compromise.
+- **Private key** creates signatures; must reside in a protected keyring, HSM, or secret vault.
+- **Public key** verifies signatures; may be distributed to consumers.
+- **Fingerprint** identifies a public key and must be verified through a trusted channel.
+- **Passphrase** protects private key usage; can be handled by `gpg-agent` and `pinentry`.
+- **Revocation/rotation** must be planned before a key is lost or compromised.
 
-Kiểm tra GnuPG và metadata khóa trên workstation:
+Check GnuPG and key metadata on a workstation:
 
 ~~~bash
 gpg --version
@@ -274,51 +274,51 @@ gpg --list-secret-keys --keyid-format LONG
 gpg --list-keys --fingerprint
 ~~~
 
-Các lệnh này không export private signing key. Nếu chưa có key, người được phép có thể thiết lập tương tác:
+These commands do not export the private signing key. If no key exists yet, an authorized operator can set one up interactively:
 
 ~~~bash
 gpg --full-generate-key
 ~~~
 
-Chọn thuật toán, thời hạn, identity và passphrase theo chính sách. **Không dùng script ghi passphrase vào source**. Đối với release thực, key generation, backup, rotation/revocation và access cần có owner/audit.
+Choose algorithm, expiration, identity, and passphrase per policy. **Never script passphrases into source files**. For real releases, key generation, backup, rotation/revocation, and access require an owner and audit trail.
 
-Để phân phối **public key**, có thể dùng:
+To distribute the **public key**, you can run:
 
 ~~~bash
 gpg --armor --export YOUR_VERIFIED_PUBLIC_FINGERPRINT
 ~~~
 
-Thay tên đại diện bằng fingerprint được kiểm chứng. **Không thay `--export` thành `--export-secret-keys` rồi đưa output vào Git**.
+Replace the placeholder with a verified fingerprint. **Never change `--export` to `--export-secret-keys` and commit the output to Git.**
 
-## 10. Maven GPG Plugin 3.2.8 và `bestPractices`
+## 10. Maven GPG Plugin 3.2.8 and `bestPractices`
 
-Maven GPG Plugin ký project artifact, POM và các attached artifacts. Goals chính có `gpg:sign`; plugin còn có các goal cho trường hợp ký artifact đã có sẵn. Từ bản 3.2.0, plugin hỗ trợ:
+Maven GPG Plugin signs the project artifact, POM, and attached artifacts. Main goals include `gpg:sign`; the plugin also has goals for signing pre-existing artifacts. Since 3.2.0, the plugin supports:
 
 ~~~xml
 <bestPractices>true</bestPractices>
 ~~~
 
-Khi bật, một số thực hành truyền secret không an toàn sẽ làm plugin fail thay vì chỉ phát cảnh báo. Maven GPG Plugin 3.2.8 là stable release được tài liệu hóa trong phần này.
+When enabled, several unsafe secret-passing practices fail the plugin instead of only emitting warnings. Maven GPG Plugin 3.2.8 is the documented stable release in this section.
 
-### 10.1. Hai đường cung cấp passphrase phù hợp
+### 10.1. Two Appropriate Ways to Supply Passphrases
 
-**Developer workstation:** dùng `gpg-agent` và `pinentry` để người ký mở khóa tương tác; passphrase không cần xuất hiện trong POM hoặc CLI.
+**Developer workstation:** use `gpg-agent` and `pinentry` so the signer unlocks interactively; the passphrase never appears in POM or CLI.
 
-**CI batch:** passphrase từ protected secret manager qua environment variable. Tên mặc định do plugin hỗ trợ là:
+**CI batch:** passphrase from a protected secret manager via an environment variable. The plugin's default supported variable name is:
 
 ~~~text
 MAVEN_GPG_PASSPHRASE
 ~~~
 
-Không viết giá trị thật vào YAML hay log. Environment variables không tuyệt đối an toàn: mọi process chạy cùng trust boundary có thể có cơ hội đọc chúng. Release job chỉ được chạy mã đã được review và không cung cấp secrets cho untrusted PR jobs.
+Never write real values into YAML or logs. Environment variables are not infinitely safe: any process running inside the same trust boundary may be able to read them. Release jobs must run only reviewed code and never supply secrets to untrusted PR jobs.
 
-GPG signer có `gpg.keyname` để chọn khóa qua `--local-user`. **Không nhầm** tham số fingerprint environment của BC signer với cách chọn khóa của GnuPG signer mặc định; xem tài liệu plugin cho signer được dùng.
+The GPG signer has `gpg.keyname` to select a key via `--local-user`. **Do not confuse** the BC signer's fingerprint environment parameter with the default GnuPG signer's key-selection option; check plugin docs for whichever signer you use.
 
-## 11. Lab Java 17: build bình thường không cần secret
+## 11. Java 17 Lab: Regular Build Without Secrets
 
-Demo dùng một project có ba JUnit 5 tests. GPG Plugin nằm trong **profile riêng**, nên `mvn clean verify` hoạt động không cần signing key hoặc repository token.
+The demo uses a project with three JUnit 5 tests. GPG Plugin sits inside a **dedicated profile**, so `mvn clean verify` works without signing keys or repository tokens.
 
-### 11.1. Cấu trúc
+### 11.1. Structure
 
 ~~~text
 release-secret-demo/
@@ -328,7 +328,7 @@ release-secret-demo/
     └── test/java/com/example/release/ReleaseLabelTest.java
 ~~~
 
-### 11.2. `pom.xml` hoàn chỉnh
+### 11.2. Complete `pom.xml`
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -405,9 +405,9 @@ release-secret-demo/
 </project>
 ~~~
 
-`pom.xml` này **không** có `distributionManagement` vì demo không cho phép publish tới endpoint thật. GPG Plugin sẽ chỉ chạy khi profile `sign-release` active. Mọi version được pin để tránh phụ thuộc plugin defaults vô hình.
+This `pom.xml` **has no** `distributionManagement` because the demo does not authorize publishing to a real endpoint. GPG Plugin runs only when the `sign-release` profile is active. All versions are pinned to avoid invisible plugin defaults.
 
-Lệnh unsigned build có thể chạy khi Maven/JDK/repository artifacts có sẵn:
+The unsigned build commands can run wherever Maven/JDK/repository artifacts are available:
 
 ~~~bash
 mvn -version
@@ -415,17 +415,17 @@ java -version
 mvn -B clean verify
 ~~~
 
-Khi bật profile:
+When enabling the profile:
 
 ~~~bash
 mvn -Psign-release clean verify
 ~~~
 
-Maven sẽ yêu cầu một GnuPG signing key hợp lệ. Nếu không có key, pinentry/agent không mở được hoặc CI chưa cấp passphrase, **signing fail là đúng**; không tự chuyển sang `-Dgpg.skip=true` để giả mạo một signed build đã pass.
+Maven requires a valid GnuPG signing key. Without a key, if pinentry/agent cannot open, or if CI has not provided the passphrase, **a signing failure is the expected right behavior**; never pass `-Dgpg.skip=true` to fake a passing signed build.
 
 ### 11.3. `ReleaseLabel.java`
 
-Tạo `src/main/java/com/example/release/ReleaseLabel.java`:
+Create `src/main/java/com/example/release/ReleaseLabel.java`:
 
 ~~~java
 package com.example.release;
@@ -457,7 +457,7 @@ public final class ReleaseLabel {
 
 ### 11.4. `ReleaseLabelTest.java`
 
-Tạo `src/test/java/com/example/release/ReleaseLabelTest.java`:
+Create `src/test/java/com/example/release/ReleaseLabelTest.java`:
 
 ~~~java
 package com.example.release;
@@ -489,9 +489,9 @@ class ReleaseLabelTest {
 }
 ~~~
 
-Có **3 test methods**. Không có private key, token hoặc network trong Java source. Code thực hành minh họa tính chất quan trọng: **ứng dụng có thể được build/test độc lập với việc ký và publish**.
+There are **3 test methods**. No private keys, tokens, or network access appear in the Java source. The practice code demonstrates a key property: **the application can be built and tested independently of signing and publishing**.
 
-### 11.5. Build, chạy và expected stdout
+### 11.5. Build, Run, and Expected Stdout
 
 ~~~bash
 mvn -B clean verify
@@ -499,39 +499,39 @@ java -cp target/classes com.example.release.ReleaseLabel
 jar tf target/release-secret-demo-1.0.0.jar
 ~~~
 
-**Stdout chính xác từ Java main**:
+**Exact stdout from Java main**:
 
 ~~~text
 release-secret-demo:1.0
 ~~~
 
-Maven chạy JUnit với 3 tests, tạo `target/release-secret-demo-1.0.0.jar` nếu không có lỗi. Lệnh `jar tf` liệt kê compiled class `com/example/release/ReleaseLabel.class`; thứ tự và toàn bộ logs phụ thuộc JDK/plugin. Không dùng `java -jar` trực tiếp vì demo chưa thêm `Main-Class` manifest.
+Maven runs JUnit with 3 tests and creates `target/release-secret-demo-1.0.0.jar` if error-free. `jar tf` lists the compiled class `com/example/release/ReleaseLabel.class`; order and full logs depend on JDK/plugins. Do not run `java -jar` directly since the demo does not add a `Main-Class` manifest entry.
 
-## 12. Ký trên workstation bằng gpg-agent
+## 12. Signing on a Workstation with `gpg-agent`
 
-Với private key hợp lệ được lưu trong protected keyring, kiểm metadata:
+With a valid private key stored in a protected keyring, inspect metadata:
 
 ~~~bash
 gpg --list-secret-keys --keyid-format LONG
 ~~~
 
-Sau đó có thể dùng Maven interactive:
+Then you can run Maven interactively:
 
 ~~~bash
 mvn -Psign-release clean verify
 ~~~
 
-`gpg-agent`/pinentry có thể yêu cầu người ký nhập passphrase qua giao diện an toàn. Trong batch/non-interactive mode, pinentry không luôn hiển thị; theo tài liệu GPG Plugin, agent có thể cần được **prime** từ một interactive session hoặc CI inject passphrase qua protected environment.
+`gpg-agent`/pinentry can prompt the signer for the passphrase via a secure UI. In batch/non-interactive mode, pinentry does not always display; per GPG Plugin docs, the agent may need to be **primed** from an interactive session or CI must inject the passphrase via a protected environment.
 
-Không:
-- Dùng `-Dgpg.passphrase=ACTUAL_SECRET`.
-- Đặt `<passphrase>` chứa secret literal trong POM.
-- Viết passphrase vào `settings.xml` không kiểm soát.
-- In private key hoặc passphrase khi `-X` debugging.
+Do not:
+- Use `-Dgpg.passphrase=ACTUAL_SECRET`.
+- Put `<passphrase>` with a literal secret in the POM.
+- Write passphrases into an uncontrolled `settings.xml`.
+- Print private keys or passphrases during `-X` debugging.
 
-### 12.1. Chữ ký `.asc` được tạo như thế nào?
+### 12.1. How Are `.asc` Signatures Generated?
 
-GPG Plugin `gpg:sign` ký project artifact, POM và attached artifacts. Tham số `ascDirectory` mặc định của plugin là `${project.build.directory}/gpg`, nên có thể gặp:
+GPG Plugin `gpg:sign` signs the project artifact, POM, and attached artifacts. The plugin's default `ascDirectory` parameter is `${project.build.directory}/gpg`, so you may see:
 
 ~~~text
 target/release-secret-demo-1.0.0.jar
@@ -539,38 +539,38 @@ target/gpg/release-secret-demo-1.0.0.jar.asc
 target/gpg/release-secret-demo-1.0.0.pom.asc
 ~~~
 
-Tên file/đường dẫn có thể thay đổi theo cấu hình plugin; xác minh file thực sau khi chạy. Nếu project còn tạo sources/Javadoc JARs trước phase ký, plugin có thể ký chúng như attached artifacts. **GPG Plugin không tự tạo Javadoc/sources JARs**; cần cấu hình plugin tạo artifacts riêng.
+Filenames/paths can vary by plugin config; verify actual files after running. If the project also builds sources/Javadoc JARs before the signing phase, the plugin can sign them as attached artifacts. **GPG Plugin does not generate Javadoc/sources JARs by itself**; configure separate artifact plugins.
 
-### 12.2. Kiểm chữ ký bằng public key đã xác minh
+### 12.2. Verifying Signatures with a Verified Public Key
 
-Với đúng file signature và public key đáng tin:
+With the exact signature file and a trusted public key:
 
 ~~~bash
 gpg --verify target/gpg/release-secret-demo-1.0.0.jar.asc target/release-secret-demo-1.0.0.jar
 ~~~
 
-Một thông báo tương đương `Good signature` chỉ là kết quả kiểm mật mã. Phải kiểm **fingerprint** của key có đúng identity của nhà phát hành không. Nếu key tự tải từ cùng một nguồn không tin cậy với JAR, kẻ tấn công có thể thay cả artifact và public key.
+A message like `Good signature` is only a cryptographic check result. You must verify the key's **fingerprint** matches the publisher's identity. If the key was downloaded from the same untrusted source as the JAR, an attacker could replace both the artifact and the public key.
 
-Chữ ký **không mã hóa** JAR. Bất kỳ secret nào đã bị đóng gói trong JAR vẫn có thể bị đọc dù JAR có `.asc`.
+Signing **does not encrypt** the JAR. Any secret packaged inside the JAR remains readable even if the JAR has an `.asc` file.
 
-## 13. Signed build khác authenticated upload
+## 13. Signed Build vs. Authenticated Upload
 
-Hai bước cần được coi độc lập:
+The two steps must be treated independently:
 
-| Bước | Bí mật cần | Kết quả |
+| Step | Secrets Needed | Outcome |
 | --- | --- | --- |
-| `mvn -B clean verify` | Không | JAR/POM được build và test |
-| `mvn -Psign-release clean verify` | Signing private key và cách unlock | JAR/POM signatures nếu ký thành công |
-| `mvn -Psign-release clean deploy` | Signing secrets **và** repository write credentials | Ký rồi publish nếu mọi bước pass |
-| Consumer verification | Public key/fingerprint tin cậy | Xác minh provenance/integrity của bytes |
+| `mvn -B clean verify` | None | JAR/POM built and tested |
+| `mvn -Psign-release clean verify` | Signing private key and unlock method | JAR/POM signatures if signing succeeds |
+| `mvn -Psign-release clean deploy` | Signing secrets **and** repository write credentials | Signs then publishes if all steps pass |
+| Consumer verification | Trusted public key/fingerprint | Verifies provenance/integrity of bytes |
 
-`mvn -Psign-release clean deploy` là **lệnh hình mẫu cho release project được cấp quyền**. Demo POM chưa có distributionManagement thật nên không dùng lệnh ấy để tự publish. Cần repository URL và token do owner cấp, cùng policy đủ tests, signatures, legal approval.
+`mvn -Psign-release clean deploy` is a **template command for an authorized release project**. The demo POM lacks real `distributionManagement`, so do not use that command to publish on its own. An owner-provided repository URL and token are required, along with policies covering tests, signatures, and legal approval.
 
-**Đừng dùng cùng passphrase làm repository token.** Nếu repo hỗ trợ, tách quyền read vs write và snapshots vs releases. Token upload không cần có quyền admin toàn organization.
+**Never reuse the same passphrase as a repository token.** If the repo supports it, separate read vs. write and snapshots vs. releases. An upload token does not need organization-wide admin rights.
 
-## 14. CI: injection vào môi trường protected, không vào YAML literal
+## 14. CI: Inject Into Protected Environments, Never Into Literal YAML
 
-Một GitHub Actions template minh họa **chỉ ký, không publish**:
+An illustrative GitHub Actions template that **only signs, without publishing**:
 
 ~~~yaml
 name: Signed release candidate
@@ -613,25 +613,25 @@ jobs:
         run: mvn -B -Psign-release clean verify
 ~~~
 
-**Đây chưa phải workflow production hoàn chỉnh.** Nó giả định:
-- `RELEASE_GPG_KEY_B64` là private key material được cấp vào protected secret store, không ghi literal vào repository. Base64 **không phải encryption**.
-- `RELEASE_GPG_PASSPHRASE` là protected secret khác.
-- `protected-release` có approval và chỉ người được phép trigger.
-- Runner đủ GnuPG/Maven/JDK, plugin và repository artifacts.
-- Code/commit đã được review; không chạy untrusted PR code với release key.
-- Ephemeral runner sẽ được hủy. Self-hosted runner cần cleanup/segregation nghiêm ngặt.
+**This is not yet a complete production workflow.** It assumes:
+- `RELEASE_GPG_KEY_B64` is private key material stored in a protected secret store, never written literally in the repository. Base64 **is not encryption**.
+- `RELEASE_GPG_PASSPHRASE` is a separate protected secret.
+- `protected-release` enforces approvals and restricts who can trigger it.
+- The runner has GnuPG/Maven/JDK, plugins, and repository artifacts.
+- Code/commits are reviewed; untrusted PR code never runs with the release key.
+- Ephemeral runners are destroyed. Self-hosted runners require strict cleanup/segregation.
 
-Không dùng `set -x`, `env`, `printenv` hoặc in secret values để debug. Masked-logs là defense-in-depth, không thay access control.
+Never run `set -x`, `env`, `printenv`, or print secret values for debugging. Log masking is defense-in-depth, not a substitute for access control.
 
-### 14.1. Tại sao environment secrets cũng có nguy cơ?
+### 14.1. Why Do Environment Secrets Still Carry Risk?
 
-Nếu CI chạy shell script từ PR của người ngoài sau khi inject `MAVEN_GPG_PASSPHRASE`, script đó có thể đọc variable. Vì vậy protection quan trọng nhất là **không cấp secret cho untrusted code path**.
+If CI runs a shell script from an external PR after injecting `MAVEN_GPG_PASSPHRASE`, that script can read the variable. Therefore the primary protection is **never supplying secrets to untrusted code paths**.
 
-Tách PR build (tests, no secret) và protected release job (secrets sau approval). Dùng permissions tối thiểu, pinned actions theo security policy, isolated user/runner và audit.
+Separate PR builds (tests, no secrets) from protected release jobs (secrets after approval). Use least-privilege permissions, pinned actions per security policy, isolated users/runners, and auditing.
 
-## 15. Tạo settings tạm cho job upload
+## 15. Generating Ephemeral Settings for Upload Jobs
 
-Trong release job được phép publish, một tệp `settings.xml` tạm có thể chứa references:
+In a release job authorized to publish, an ephemeral `settings.xml` can contain references:
 
 ~~~xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
@@ -645,19 +645,19 @@ Trong release job được phép publish, một tệp `settings.xml` tạm có t
 </settings>
 ~~~
 
-Đây là **settings template**, chưa có real token. Một step CI cấp env vars từ protected vault và gọi:
+This is a **settings template**, containing no real token. A CI step supplies env vars from a protected vault and invokes:
 
 ~~~bash
 mvn -B -s /path/to/ephemeral-settings.xml -Psign-release clean deploy
 ~~~
 
-**Lệnh không tự đủ để chạy:** phải có POM cấu hình approved `distributionManagement`, server ID matching, real repository endpoint, protected key, token và release approval. Tránh đặt token trong URL hoặc CLI `-Dpassword`; chúng có thể rò qua logs/process list.
+**The command is not self-sufficient to run:** it requires a POM with approved `distributionManagement`, matching server ID, real repository endpoint, protected key, token, and release approval. Avoid putting tokens in URLs or CLI `-Dpassword`; they can leak via logs/process lists.
 
-Không upload settings, keyring, `$HOME/.m2`, `$HOME/.gnupg` hoặc `$RUNNER_TEMP` cả thư mục như diagnostic artifact.
+Never upload settings, keyrings, `$HOME/.m2`, `$HOME/.gnupg`, or `$RUNNER_TEMP` wholesale as diagnostic artifacts.
 
-## 16. POM và `settings.xml` có quan hệ gì khi Maven deploy?
+## 16. How Do POM and `settings.xml` Relate When Maven Deploys?
 
-Ví dụ POM:
+POM example:
 
 ~~~xml
 <distributionManagement>
@@ -668,7 +668,7 @@ Ví dụ POM:
 </distributionManagement>
 ~~~
 
-`settings.xml` cần:
+`settings.xml` needs:
 
 ~~~xml
 <server>
@@ -678,46 +678,46 @@ Ví dụ POM:
 </server>
 ~~~
 
-`id` phải khớp. URL xác định destination, server entry xác định authentication. Quyền token phải tương ứng endpoint, repository type và action.
+The `id` must match. The URL specifies the destination; the server entry specifies authentication. Token permissions must match the endpoint, repository type, and action.
 
-**`<repositories>` trong project không phải chỗ deploy.** Nó phục vụ dependency resolution. **`distributionManagement` không phải chỗ đặt credentials**.
+**`<repositories>` in the project is not for deploying.** It is for dependency resolution. **`distributionManagement` is not where credentials go**.
 
-### 16.1. Origin binding trong các Maven versions mới
+### 16.1. Origin Binding in Newer Maven Versions
 
-Maven versions mới có cơ chế ràng buộc credentials với origins của repository để giảm nguy cơ gửi token tới host khác chỉ vì repository ID giống nhau. Các phần như `repositoryOrigins` và `maven.repository.credentialScope` có hành vi phụ thuộc phiên bản; đừng coi Maven 3.9.x giống Maven 3.10.0/Maven 4 trong chi tiết này.
+Newer Maven versions include mechanisms binding credentials to repository origins to reduce the risk of sending tokens to a different host just because a repository ID matches. Features like `repositoryOrigins` and `maven.repository.credentialScope` have version-dependent behavior; do not treat Maven 3.9.x as identical to Maven 3.10.0/Maven 4 in these details.
 
-Vẫn cần **verify approved URL/host**, TLS, scope token, permissions và trust boundary của code. Một plugin đọc `settings.xml` trực tiếp không nhất thiết chịu cùng cơ chế credential binding của Maven Resolver.
+You must still **verify approved URLs/hosts**, TLS, token scopes, permissions, and code trust boundaries. A plugin reading `settings.xml` directly does not necessarily obey the same credential-binding logic as Maven Resolver.
 
-## 17. Maven Central không nhất thiết dùng quy trình deploy truyền thống
+## 17. Maven Central Does Not Necessarily Use the Traditional Deploy Flow
 
-Với internal Nexus/Artifactory/hosted Maven repository, `mvn deploy` thường dùng `distributionManagement` và server credentials.
+For internal Nexus/Artifactory/hosted Maven repositories, `mvn deploy` normally uses `distributionManagement` and server credentials.
 
-**Central Publisher Portal** có workflow và Maven plugin riêng, ví dụ `central-publishing-maven-plugin`, với yêu cầu metadata, sources, Javadoc và signatures theo hướng dẫn Sonatype hiện hành. Đừng dùng một URL OSSRH cũ được copy từ blog rồi tự coi là Maven Central endpoint hiện tại.
+**Central Publisher Portal** has its own workflow and Maven plugin, such as `central-publishing-maven-plugin`, with metadata, sources, Javadoc, and signature requirements per current Sonatype guidelines. Do not copy an old OSSRH URL from a blog post and assume it is the current Maven Central endpoint.
 
-Ở mọi môi trường, **quyền upload** không thay **quyền ký** và không thay security/legal review.
+In every environment, **upload permission** does not replace **signing permission** or security/legal review.
 
-## 18. Không để secret lọt vào JAR qua resource filtering
+## 18. Do Not Let Secrets Leak Into the JAR via Resource Filtering
 
-Một lỗi tinh vi: POM không chứa token literal, nhưng một resource template có:
+A subtle bug: the POM contains no literal token, yet a resource template has:
 
 ~~~properties
 repo.token=${env.MAVEN_REPO_TOKEN}
 ~~~
 
-nếu Maven Resources Plugin bật filtering, token từ môi trường build có thể được nội suy và **đóng gói vào JAR**.
+if Maven Resources Plugin enables filtering, the token from the build environment can be interpolated and **packaged right into the JAR**.
 
-Để tránh:
-- Không tham chiếu secrets trong resources được package.
-- Chỉ filter metadata công khai (project version, build revision).
-- Kiểm nội dung `target/classes`, JAR entries, generated resources trước release.
-- Dùng runtime secret injection nếu ứng dụng cần credential khi chạy, không bundle trong source/JAR.
-- Dùng secret scanning cả source tree và build outputs theo policy.
+To prevent this:
+- Never reference secrets in packaged resources.
+- Filter only public metadata (project version, build revision).
+- Inspect `target/classes`, JAR entries, and generated resources before releasing.
+- Use runtime secret injection if the application needs credentials at runtime, never bundling them in source/JAR.
+- Run secret scanning across both the source tree and build outputs per policy.
 
-`gpg:sign` ký JAR có secret **không che giấu secret**. Nó chỉ xác minh chính JAR ấy đã được ký.
+Signing a secret-laden JAR with `gpg:sign` **does not hide the secret**. It merely verifies that exact JAR was signed.
 
-## 19. `.gitignore` phòng ngừa nhưng không thay incident response
+## 19. `.gitignore` Is Preventive, Not Incident Response
 
-Ví dụ các patterns có thể dùng cho repository mới:
+Example patterns for a new repository:
 
 ~~~gitignore
 .env
@@ -729,29 +729,29 @@ release-secrets/
 target/
 ~~~
 
-Không ignore **tất cả** `.asc` vì detached signature `.asc` là public artifact có thể cần xuất bản. Kiểm nội dung/nguồn gốc file để phân biệt signature với exported secret material.
+Do not ignore **all** `.asc` files because detached `.asc` signatures are public artifacts that may need publishing. Inspect file contents/origin to distinguish signatures from exported secret material.
 
-Nếu secret đã bị Git track, thêm ignore **không xóa commit history**. Cần revoke/rotate secret trước, đánh giá các bản sao trong PRs/forks/cache/logs, rồi mới làm sạch source/history theo quy trình và phối hợp người có quyền.
+If a secret was already tracked by Git, adding it to ignore **does not remove commit history**. Revoke/rotate the secret first, assess copies in PRs/forks/caches/logs, and only then clean source/history per procedure with authorized personnel.
 
-## 20. Xác minh không lộ secret từ build
+## 20. Verifying No Secrets Leak from the Build
 
-Khi hoàn tất unsigned build:
+After completing the unsigned build:
 
 ~~~bash
 mvn -B clean verify
 jar tf target/release-secret-demo-1.0.0.jar
 ~~~
 
-Tìm những entries không nên có:
-- `settings.xml` chứa token.
-- Private signing key block/material.
-- `.env` bí mật.
-- Generated config chứa credential.
-- Dump môi trường hoặc log có token.
+Check for entries that must not appear:
+- `settings.xml` containing tokens.
+- Private signing key blocks/material.
+- Secret `.env` files.
+- Generated configs containing credentials.
+- Environment dumps or logs containing tokens.
 
-Đừng chỉ scan tên file, vì secret có thể nằm trong `.properties`/resources dưới tên hợp lệ. Dùng secret scanner và kiểm distribution artifact. Khi chạy `mvn -X`, logs có thể rất chi tiết; **không tự đăng chúng lên issue công khai**. `mvn help:effective-settings` cũng phải được sử dụng thận trọng vì output có thể chứa thông tin server nhạy cảm.
+Do not scan filenames alone, as a secret can sit inside `.properties`/resources under an innocent filename. Use a secret scanner and inspect distribution artifacts. With `mvn -X`, logs can be very verbose; **never post them directly to public issues**. `mvn help:effective-settings` must also be used cautiously because output may contain sensitive server details.
 
-### 20.1. Cách kiểm an toàn hơn khi debug
+### 20.1. Safer Way to Check While Debugging
 
 ~~~bash
 mvn -version
@@ -760,197 +760,197 @@ gpg --list-secret-keys --keyid-format LONG
 mvn -B clean verify
 ~~~
 
-Những lệnh này giúp phân biệt toolchain, availability của key metadata và lỗi build unsigned. Nếu không ký được, kiểm GnuPG agent/pinentry và CI secret presence qua cơ chế **không in giá trị**. Đừng “sửa 401” bằng cách echo token.
+These commands separate toolchain, key metadata availability, and unsigned build failures. If signing fails, check GnuPG agent/pinentry and CI secret presence via mechanisms **that do not print values**. Never "fix a 401" by echoing the token.
 
-## 21. Chữ ký không thay tính toàn vẹn của pipeline
+## 21. Signatures Do Not Replace Pipeline Integrity
 
-Một bản phát hành an toàn cần:
-- Build từ Git revision được review.
-- Pin Maven/JDK/plugin versions.
-- Tests/quality/security checks bắt buộc pass.
-- Source/Javadoc/POM/artifact metadata chính xác.
-- Signing key được kiểm soát và public fingerprint đáng tin.
-- Chữ ký được tạo **sau** khi artifact bytes hoàn tất.
-- Artifact publish **đúng bytes** đã ký.
-- Repository upload token có scope tối thiểu.
-- Immutable releases và audit log.
-- Consumer kiểm lại signatures/checksum từ nguồn được phép.
+A secure release requires:
+- Building from a reviewed Git revision.
+- Pinned Maven/JDK/plugin versions.
+- Mandatory tests/quality/security checks passing.
+- Accurate source/Javadoc/POM/artifact metadata.
+- Controlled signing key and trusted public fingerprint.
+- Signature created **after** artifact bytes are finalized.
+- Publishing **the exact bytes** that were signed.
+- Least-privilege repository upload token.
+- Immutable releases and audit logs.
+- Consumers verifying signatures/checksums from authorized sources.
 
-Nếu signing job và publishing job là hai jobs khác nhau, cần chuyển **chính artifact đã ký** một cách an toàn. Không rebuild rồi publish một JAR mới mà chưa đối chiếu bytes: build timestamp/resource generation có thể khiến JAR mới khác dù cùng source commit.
+If the signing job and publishing job are separate, securely transfer **the exact signed artifacts**. Never rebuild and publish a fresh JAR without comparing bytes: build timestamps/resource generation can make the new JAR differ despite the same source commit.
 
-## 22. Bảo vệ khóa ký xuyên suốt vòng đời
+## 22. Protecting Signing Keys Throughout Their Lifecycle
 
-Một khóa ký có vòng đời:
+A signing key has a lifecycle:
 
-1. Tạo bằng tham số được tổ chức phê duyệt.
-2. Ghi fingerprint/public key qua kênh tin cậy.
-3. Lưu private key trong protected keyring/HSM/vault.
-4. Cấp quyền sử dụng cho authorized signers/jobs.
-5. Dùng `gpg-agent`/CI secrets để mở khóa đúng lúc.
-6. Audit signing operations và artifacts.
-7. Giám sát expiration, rotate theo policy.
-8. Thu hồi khi key bị mất/compromised.
-9. Thông báo consumers cập nhật fingerprint/key trust khi cần.
+1. Generate using organization-approved parameters.
+2. Record fingerprint/public key via a trusted channel.
+3. Store private key in a protected keyring/HSM/secret vault.
+4. Grant usage rights to authorized signers/jobs.
+5. Use `gpg-agent`/CI secrets to unlock just in time.
+6. Audit signing operations and artifacts.
+7. Monitor expiration and rotate per policy.
+8. Revoke if the key is lost/compromised.
+9. Notify consumers to update fingerprint/key trust when needed.
 
-Trên self-hosted CI, GnuPG keyring/agent cache có thể sống lâu hơn một job. Cô lập OS user, `GNUPGHOME`, quyền directory và cleanup. Một runner chia sẻ với untrusted PR jobs **không nên đồng thời giữ signing key có quyền release**.
+On self-hosted CI, GnuPG keyring/agent caches can outlive a single job. Isolate OS users, `GNUPGHOME`, directory permissions, and cleanup. A runner shared with untrusted PR jobs **must never simultaneously hold release signing keys**.
 
-## 23. Khi secret bị lộ: hành động nào trước?
+## 23. When a Secret Leaks: What Action Comes First?
 
-**Không** xem việc `git rm` là kết thúc sự cố.
+**Do not** treat `git rm` as the end of the incident.
 
-1. Xác định loại secret và phạm vi quyền: token deploy, SCM token, private signing key hay passphrase.
-2. Hạn chế/tạm dừng release workflows có nguy cơ.
-3. **Revoke/rotate** tokens có thể dùng, và cấp lại quyền tối thiểu.
-4. Nếu private key có khả năng compromise, kích hoạt quy trình **key revocation/rotation** và thông báo users về identity mới theo policy.
-5. Kiểm repository audit logs, artifact checksums, unauthorized releases.
-6. Tìm các nơi secret có thể tồn tại: Git history, PR forks, CI artifacts/cache/logs, runner disk.
-7. Sau khi vô hiệu hóa credential, loại khỏi source/histories theo quy trình; history rewrite **không đảm bảo xóa các bản sao đã bị tải**.
-8. Rà soát build scripts có thể đã exfiltrate values.
-9. Bổ sung secret scanning, branch/environment protection và key management.
-10. Ghi incident timeline và chứng cứ **không chứa secret literal**.
+1. Identify the secret type and scope: deploy token, SCM token, private signing key, or passphrase.
+2. Restrict/pause affected release workflows.
+3. **Revoke/rotate** potentially exposed tokens, and re-issue least-privilege rights.
+4. If a private key may be compromised, trigger **key revocation/rotation** and notify users of the new identity per policy.
+5. Inspect repository audit logs, artifact checksums, and unauthorized releases.
+6. Search everywhere the secret could exist: Git history, PR forks, CI artifacts/caches/logs, runner disks.
+7. After invalidating credentials, remove from source/history per procedure; history rewrites **do not guarantee erasing already-downloaded copies**.
+8. Audit build scripts that might have exfiltrated values.
+9. Add secret scanning, branch/environment protections, and key management controls.
+10. Document the incident timeline and evidence **without literal secrets**.
 
-Nếu chỉ là **public key** xuất hiện trong repo, đó không tự là lộ private key; điều cần kiểm là tính đúng đắn/fingerprint của key được quảng bá.
+If only a **public key** appears in the repo, that is not a private key leak by itself; what needs checking is the accuracy/fingerprint of the advertised key.
 
-## 24. Các lỗi thường gặp
+## 24. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý không lộ secret |
+| Symptom | Possible Cause | Resolution Without Exposing Secrets |
 | --- | --- | --- |
-| `gpg: signing failed: No secret key` | Key chưa được import vào đúng keyring/GNUPGHOME | `gpg --list-secret-keys`; kiểm job provisioning |
-| `No pinentry` | Headless agent hoặc không có interactive prompt | Prime agent hoặc CI env theo policy |
-| Plugin GPG báo best-practices violation | Dùng `gpg.passphrase`/cách lưu secret deprecated | Dùng agent hoặc `MAVEN_GPG_PASSPHRASE` |
-| CI ký fail, workstation ký pass | CI chưa có private key/unlock | Kiểm protected secret/job permissions |
-| `mvn verify` xanh nhưng không có `.asc` | Signing profile không active | Kiểm `-Psign-release`, không tuyên bố đã ký |
-| `.asc` có nhưng `BAD signature` | Artifact bytes khác hoặc signature sai | So checksums và ký lại từ artifact đã verify |
-| `Good signature` nhưng signer không rõ | Chưa kiểm fingerprint public key | Xác minh từ trusted release channel |
-| HTTP 401 khi deploy | Token thiếu/sai/hết hạn | Kiểm server ID và secret presence, không echo |
-| HTTP 403 khi deploy | Repo permissions không đủ | Request scope phù hợp, không cấp admin mặc định |
-| HTTP 409 khi deploy | Release GAV đã tồn tại/immutable | Không overwrite, sửa version theo release process |
-| Env var có trong local nhưng không trong CI | CI secret không cấp hoặc job không trusted | Protected environment/job setup |
-| Maven 3 encrypted password bị trộm | Obfuscation-grade bị hiểu sai | Rotate và chuyển secret store chặt hơn |
-| Token lộ trong Maven logs | Debug/plugin in params | Restrict log, rotate, sửa pipeline |
-| Token xuất hiện trong JAR | Resource filtering/packaging sai | Thu hồi release, rotate và audit |
-| CI job dùng untrusted PR code với token | Trust boundary bị phá | Tách PR tests và approved release |
-| Signing key được upload như artifact | Upload cả keyring/temp dir | Revoke/rotate, allowlist uploads |
-| Deploy xong nhưng consumer không verify | Chưa công bố public key/manifest | Publish identity/verification instructions |
+| `gpg: signing failed: No secret key` | Key not imported into the right keyring/`GNUPGHOME` | `gpg --list-secret-keys`; check job provisioning |
+| `No pinentry` | Headless agent or no interactive prompt | Prime agent or CI env per policy |
+| GPG plugin reports best-practices violation | Using `gpg.passphrase`/deprecated secret passing | Use agent or `MAVEN_GPG_PASSPHRASE` |
+| CI signing fails, workstation passes | CI lacks private key/unlock | Check protected secret/job permissions |
+| `mvn verify` green yet no `.asc` | Signing profile inactive | Check `-Psign-release`; do not claim signed |
+| `.asc` exists yet `BAD signature` | Artifact bytes changed or wrong signature | Compare checksums and re-sign verified artifact |
+| `Good signature` yet unknown signer | Public key fingerprint not checked | Verify via trusted release channel |
+| HTTP 401 on deploy | Missing/wrong/expired token | Check server ID and secret presence; do not echo |
+| HTTP 403 on deploy | Insufficient repo permissions | Request appropriate scope; never grant admin by default |
+| HTTP 409 on deploy | Release GAV already exists/immutable | Do not overwrite; bump version per release process |
+| Env var works locally but not in CI | CI secret not injected or untrusted job | Protected environment/job configuration |
+| Maven 3 encrypted password stolen | Obfuscation-grade misunderstood | Rotate and migrate to stricter secret store |
+| Token leaked in Maven logs | Debug/plugin printed parameters | Restrict logs, rotate, fix pipeline |
+| Token appeared inside JAR | Bad resource filtering/packaging | Recall release, rotate, and audit |
+| CI job runs untrusted PR code with token | Trust boundary broken | Separate PR tests from approved releases |
+| Signing key uploaded as artifact | Uploaded entire keyring/temp dir | Revoke/rotate, allowlist uploads |
+| Deployed yet consumers cannot verify | Public key/manifest unpublished | Publish identity/verification instructions |
 
-Không dùng `-Dgpg.skip=true` hay `-DskipTests` chỉ để cho release pipeline xanh khi policy yêu cầu chữ ký hoặc tests bắt buộc.
+Never use `-Dgpg.skip=true` or `-DskipTests` just to turn a release pipeline green when policy mandates signatures or tests.
 
-## 25. Bài tập tự kiểm tra
+## 25. Self-Check Questions
 
-**Câu 1.** Private signing key có được commit nếu đã có passphrase không?
+**Question 1.** Can a private signing key be committed if it has a passphrase?
 
-**Đáp:** Không. Key material vẫn nhạy cảm và Git history tạo nhiều bản sao lâu dài.
+**Answer:** No. Key material remains sensitive and Git history creates persistent clones.
 
-**Câu 2.** Public key/fingerprint có phải secret không?
+**Question 2.** Are public keys/fingerprints secret?
 
-**Đáp:** Không. Nó cần được công bố qua kênh đáng tin để consumers xác minh signer.
+**Answer:** No. They must be published through trusted channels so consumers can verify the signer.
 
-**Câu 3.** `distributionManagement` có phải nơi lưu token deploy không?
+**Question 3.** Is `distributionManagement` where deploy tokens belong?
 
-**Đáp:** Không. Nó mô tả repository đích; auth thuộc settings/secret manager.
+**Answer:** No. It describes the destination repository; auth belongs in settings/secret managers.
 
-**Câu 4.** `<server><id>` trong Maven settings cần khớp gì?
+**Question 4.** What must `<server><id>` in Maven settings match?
 
-**Đáp:** Repository id được Maven sử dụng cho upload/download được xác thực.
+**Answer:** The repository ID Maven uses for authenticated uploads/downloads.
 
-**Câu 5.** Mã hóa password Maven 3 có bằng secret vault không?
+**Question 5.** Is Maven 3 password encryption equivalent to a secret vault?
 
-**Đáp:** Không. Nó ở mức obfuscation-grade theo tài liệu Maven.
+**Answer:** No. Maven documentation notes it is obfuscation-grade.
 
-**Câu 6.** Maven 4 có công cụ chuyên dụng nào cho encrypted settings?
+**Question 6.** What dedicated tool does Maven 4 have for encrypted settings?
 
-**Đáp:** `mvnenc`, với cơ chế master key source/dispatcher mới.
+**Answer:** `mvnenc`, with new master key source/dispatcher mechanisms.
 
-**Câu 7.** GPG Plugin 3.2.8 dùng environment variable mặc định nào cho passphrase batch?
+**Question 7.** Which default environment variable does GPG Plugin 3.2.8 read for batch passphrases?
 
-**Đáp:** `MAVEN_GPG_PASSPHRASE`.
+**Answer:** `MAVEN_GPG_PASSPHRASE`.
 
-**Câu 8.** `gpg:sign` có mã hóa nội dung JAR không?
+**Question 8.** Does `gpg:sign` encrypt the JAR's contents?
 
-**Đáp:** Không. Signing tạo chữ ký số; JAR vẫn đọc được.
+**Answer:** No. Signing creates a digital signature; the JAR remains readable.
 
-**Câu 9.** Có nên cấp signing key/token cho PR từ fork để test Maven build không?
+**Question 9.** Should signing keys/tokens be provided to PRs from forks to test Maven builds?
 
-**Đáp:** Không. Chạy build/test unsigned với quyền tối thiểu; chỉ approved release job mới dùng secrets.
+**Answer:** No. Run unsigned builds/tests with least privilege; only approved release jobs use secrets.
 
-**Câu 10.** `mvn -B clean verify` của demo có cần private key không?
+**Question 10.** Does the demo's `mvn -B clean verify` require a private key?
 
-**Đáp:** Không. Profile ký không active mặc định.
+**Answer:** No. The signing profile is inactive by default.
 
-**Câu 11.** `mvn -Psign-release clean verify` thiếu key thì sao?
+**Question 11.** What happens if `mvn -Psign-release clean verify` lacks a key?
 
-**Đáp:** Signing fail; không được báo release signed thành công.
+**Answer:** Signing fails; the release must not be reported as successfully signed.
 
-**Câu 12.** GPG báo Good signature có đủ để tin artifact không?
+**Question 12.** Is GPG reporting `Good signature` enough to trust an artifact?
 
-**Đáp:** Chưa. Cần kiểm fingerprint/key identity từ kênh đáng tin.
+**Answer:** Not yet. You must verify the fingerprint/key identity from a trusted channel.
 
-**Câu 13.** `.gitignore` có xóa token từng bị commit khỏi history không?
+**Question 13.** Does `.gitignore` erase tokens already committed to history?
 
-**Đáp:** Không. Revoke/rotate và incident response vẫn bắt buộc.
+**Answer:** No. Revoking/rotating and incident response remain mandatory.
 
-**Câu 14.** Environment variable trong CI có tuyệt đối bảo vệ secrets không?
+**Question 14.** Do CI environment variables completely protect secrets?
 
-**Đáp:** Không. Untrusted code trong job có thể đọc env; quan trọng là job trust boundary.
+**Answer:** No. Untrusted code in the job can read env vars; the job's trust boundary is what matters.
 
-**Câu 15.** Có nên in `MAVEN_GPG_PASSPHRASE` để debug agent không?
+**Question 15.** Should you print `MAVEN_GPG_PASSPHRASE` to debug the agent?
 
-**Đáp:** Không. Dùng non-sensitive diagnostics về keyring và tools.
+**Answer:** No. Use non-sensitive diagnostics on keyrings and tools.
 
-**Câu 16.** Repo token lộ có chứng minh private signing key cũng lộ không?
+**Question 16.** Does a leaked repo token prove the private signing key also leaked?
 
-**Đáp:** Không tự động; phải điều tra hai bí mật riêng.
+**Answer:** Not automatically; both secrets must be investigated separately.
 
-**Câu 17.** Nếu sửa JAR sau khi ký, chữ ký có nên hợp lệ không?
+**Question 17.** If a JAR is modified after signing, should the signature remain valid?
 
-**Đáp:** Không, vì bytes không còn khớp.
+**Answer:** No, because the bytes no longer match.
 
-**Câu 18.** Maven Central Portal có nhất thiết dùng `mvn deploy` truyền thống không?
+**Question 18.** Does Maven Central Portal necessarily use traditional `mvn deploy`?
 
-**Đáp:** Không. Phải theo publisher portal/plugin workflow hiện hành.
+**Answer:** No. Follow the current publisher portal/plugin workflow.
 
-**Câu 19.** GPG signature có ngăn secret bị đưa vào JAR không?
+**Question 19.** Does a GPG signature prevent secrets from being packaged into a JAR?
 
-**Đáp:** Không. Nó ký artifact ngay cả khi artifact chứa dữ liệu không nên công bố.
+**Answer:** No. It signs the artifact even if the artifact contains data that should never be published.
 
-**Câu 20.** Vì sao release token nên có expiry/scope tối thiểu?
+**Question 20.** Why should release tokens have minimal expiry/scope?
 
-**Đáp:** Giảm tác động nếu token bị lộ và giúp revoke/audit dễ hơn.
+**Answer:** Limits blast radius if leaked and makes revocation/auditing easier.
 
-## 26. Checklist trước khi ký và phát hành thật
+## 26. Checklist Before Signing and Releasing for Real
 
-1. `pom.xml` không có khóa riêng, passphrase hoặc deploy token.
-2. `.mvn/maven.config`, `.mvn/jvm.config`, CI YAML không chứa secret literal.
-3. Secret scanner chạy trên Git và release artifacts theo policy.
-4. User `settings.xml` có quyền đọc tối thiểu, nằm ngoài repo.
-5. Không coi encrypted Maven 3 password là secret storage đủ mạnh.
-6. Với Maven 4, dùng đúng `mvnenc`/dispatcher theo version.
-7. Repo URL/ID được admin xác minh và không bị untrusted POM chuyển hướng.
-8. Deployment credentials chỉ nằm trong protected CI settings/env.
-9. Token write riêng cho hosted repo/phạm vi cần thiết.
-10. Read token của PR build không có quyền release.
-11. Signing private key nằm trong keyring/HSM/secret vault.
-12. Passphrase từ agent/pinentry hoặc protected CI env.
-13. GPG Plugin version được pin, `bestPractices=true`.
-14. Signing profile chỉ active ở approved release jobs.
-15. Fail nếu thiếu private key/passphrase hoặc chữ ký bắt buộc.
-16. Public key/fingerprint được công bố qua trusted channel.
-17. Kiểm detached signatures với chính bytes dự kiến publish.
-18. Kiểm JAR/POM không mang secrets qua filtering/packaging.
-19. Không upload keyring, settings, temp directory hoặc env dump.
-20. Không chạy untrusted PR code trong job có release secrets.
-21. Protected release approvals và branch/tag restrictions có hiệu lực.
-22. Ephemeral CI runners hoặc self-hosted cleanup nghiêm ngặt.
-23. Unit/integration/quality/security checks pass trước release.
-24. Signature, POM, sources/Javadoc cần thiết được publish đầy đủ.
-25. Không overwrite immutable GAV bằng bytes mới.
-26. Repo TLS/ACL/audit logs được bật.
-27. Ghi Git commit, versions, checksum, SBOM/provenance.
-28. Có key/token rotation và incident response playbook.
-29. Consumer test từ sạch kiểm được artifact/signatures.
-30. Nếu publish Maven Central, theo đúng workflow hiện hành của Central Portal.
+1. `pom.xml` has no private keys, passphrases, or deploy tokens.
+2. `.mvn/maven.config`, `.mvn/jvm.config`, and CI YAML contain no literal secrets.
+3. Secret scanner runs on Git and release artifacts per policy.
+4. User `settings.xml` has minimal read permissions and lives outside the repo.
+5. Encrypted Maven 3 passwords are not treated as strong secret storage.
+6. For Maven 4, `mvnenc`/dispatchers are used properly per version.
+7. Repo URL/ID verified by admins and cannot be redirected by an untrusted POM.
+8. Deployment credentials exist only in protected CI settings/env.
+9. Write tokens are scoped specifically to required hosted repos.
+10. PR build read tokens have no release permissions.
+11. Signing private key lives in a keyring/HSM/secret vault.
+12. Passphrase comes from agent/pinentry or protected CI env.
+13. GPG Plugin version pinned with `bestPractices=true`.
+14. Signing profile activated only in approved release jobs.
+15. Fail if private key/passphrase or required signatures are missing.
+16. Public key/fingerprint published through a trusted channel.
+17. Detached signatures verified against exact bytes slated for publication.
+18. JAR/POM verified not to carry secrets via filtering/packaging.
+19. Never upload keyrings, settings, temp directories, or env dumps.
+20. Never run untrusted PR code in jobs holding release secrets.
+21. Protected release approvals and branch/tag restrictions are enforced.
+22. Ephemeral CI runners or strict self-hosted cleanup.
+23. Unit/integration/quality/security checks pass before release.
+24. Signatures, POM, and required sources/Javadoc published completely.
+25. Never overwrite an immutable GAV with new bytes.
+26. Repo TLS/ACL/audit logs enabled.
+27. Record Git commit, versions, checksums, SBOM/provenance.
+28. Key/token rotation and incident response playbooks in place.
+29. Clean consumer test verifies artifact/signatures.
+30. If publishing to Maven Central, follow the current Central Portal workflow.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Maven — Settings Reference](https://maven.apache.org/settings.html)
 - [Apache Maven — Security and Deployment Settings](https://maven.apache.org/guides/mini/guide-deployment-security-settings.html)
@@ -965,4 +965,3 @@ Không dùng `-Dgpg.skip=true` hay `-DskipTests` chỉ để cho release pipelin
 - [Sonatype — Central Portal publishing with Maven](https://central.sonatype.org/publish/publish-portal-maven/)
 - [GnuPG — Official Manual](https://www.gnupg.org/documentation/manuals/gnupg/)
 - [JUnit 5 — User Guide](https://docs.junit.org/5.11.4/user-guide/)
-

@@ -1,23 +1,23 @@
-# Quy ước tên cho hành động, dữ liệu nhập và dữ liệu trình bày
+# Naming Conventions for Actions, Input Data, and Presentation Data
 
-Trong module **MODEL_VIEW_CONTROLLER**, tên gọi của lớp, phương thức và trường dữ liệu giúp người đọc nhận ra trách nhiệm của từng thành phần. Một Controller có thể nhận request, một dịch vụ ứng dụng có thể thực hiện ca sử dụng, Model có thể bảo vệ quy tắc nghiệp vụ và View có thể trình bày kết quả. Nếu tất cả đều dùng những tên chung như handle, data, model hoặc result, người đọc phải mở nhiều lớp mới hiểu được luồng xử lý.
+In the **MODEL_VIEW_CONTROLLER** module, the names of classes, methods, and data fields help readers recognize each component's responsibility. A Controller may receive requests, an application service may execute a use case, the Model may protect business rules, and the View may present results. If all of them use generic names like `handle`, `data`, `model`, or `result`, readers must open multiple classes just to understand the processing flow.
 
-Bài học thuộc chương **Tổ chức mã**. Trọng tâm là quy ước đặt tên cho ba nhóm thường đi qua ranh giới MVC: **hành động**, **dữ liệu đầu vào** và **dữ liệu trình bày**. Ta sẽ xây dựng cách đặt tên nhất quán từ URL và Controller action đến command/query, request DTO, domain object, view model và response DTO; sau đó áp dụng vào một ví dụ Java Spring MVC.
+This lesson belongs to the **Code Organization** chapter. The focus is naming conventions for three groups that frequently cross MVC boundaries: **actions**, **input data**, and **presentation data**. We will establish consistent naming from URLs and Controller actions to commands/queries, request DTOs, domain objects, view models, and response DTOs, then apply them in a Java Spring MVC example.
 
-## 1. Vì sao quy ước tên quan trọng?
+## 1. Why Naming Conventions Matter
 
-Tên gọi là một phần của hợp đồng trong mã nguồn. Khi một phương thức có tên createBook, người đọc kỳ vọng nó tạo sách; khi một kiểu có tên CreateBookRequest, người đọc hiểu đó là dữ liệu nhận từ bên ngoài để yêu cầu tạo sách; khi một kiểu có tên BookDetailViewModel, người đọc hiểu nó được chuẩn bị cho một màn hình chi tiết.
+Names are part of the contract in source code. When a method is named `createBook`, readers expect it to create a book; when a type is named `CreateBookRequest`, readers understand it is data received from outside requesting book creation; when a type is named `BookDetailViewModel`, readers understand it is prepared for a detail screen.
 
-Tên rõ ràng giúp:
+Clear names help:
 
-- Nhìn ra ý định của hành động mà không cần đọc toàn bộ phần triển khai.
-- Phân biệt dữ liệu do client gửi với dữ liệu miền mà hệ thống tin cậy.
-- Nhận biết dữ liệu dành cho giao diện và dữ liệu công khai của API.
-- Tìm nhanh điểm bắt đầu của một ca sử dụng trong IDE.
-- Giảm việc truyền nhầm kiểu dữ liệu qua các tầng.
-- Hỗ trợ review, refactor và kiểm thử vì vai trò của từng thành phần dễ nhận ra.
+- Reveal the intent of an action without reading the entire implementation.
+- Distinguish client-submitted data from domain data trusted by the system.
+- Identify UI-oriented data versus public API data.
+- Quickly locate the entry point of a use case in an IDE.
+- Reduce accidentally passing the wrong data type across layers.
+- Support code review, refactoring, and testing because each component's role is easy to recognize.
 
-Ví dụ, hai phương thức sau có thể cùng gọi một dịch vụ nhưng biểu đạt mức ý nghĩa khác nhau:
+For example, the following two methods may call the same service yet express different levels of meaning:
 
 ~~~java
 public Object handle(Object data) {
@@ -32,51 +32,51 @@ public BookDetailViewModel showBook(BookId bookId) {
 }
 ~~~
 
-Tên ở ví dụ thứ hai cho biết hành động, dữ liệu đầu vào và kết quả trình bày. Người đọc vẫn cần xem phần triển khai để hiểu quy tắc chi tiết, nhưng không phải suy đoán mục đích của phương thức.
+The name in the second example indicates the action, input data, and presentation result. Readers still need to inspect the implementation to understand detailed rules, but do not have to guess the method's purpose.
 
-## 2. Nguyên tắc đặt tên chung
+## 2. General Naming Principles
 
-Một quy ước hữu ích cần nhất quán trong toàn bộ module, nhưng không nên biến thành quy tắc máy móc. Hãy bắt đầu bằng các nguyên tắc sau:
+A useful convention should be consistent across the entire module without turning into a mechanical rule. Start with these principles:
 
-1. **Dùng từ ngữ của nghiệp vụ.** Nếu người dùng và chuyên gia nghiệp vụ gọi thao tác là phát hành sách, dùng publishBook hoặc issueBook theo đúng nghĩa đã thống nhất; không đặt tên kỹ thuật mơ hồ như changeStatus.
-2. **Tên phản ánh vai trò.** Thêm hậu tố Request, Command, Query, Form, ViewModel hoặc Response khi nó giúp nhận ra ranh giới dữ liệu.
-3. **Một tên, một ý nghĩa.** Không dùng cùng một kiểu BookModel lúc là entity miền, lúc là dữ liệu form và lúc là view model.
-4. **Đặt tên cụ thể vừa đủ.** BookDetailViewModel có ích hơn Data; nhưng không cần đặt tên dài như BookDetailViewModelForBookDetailPage.
-5. **Giữ cách viết nhất quán.** Cùng một khái niệm nên dùng cùng một từ trong route, action, use case, thông báo và tài liệu.
-6. **Ưu tiên từ đầy đủ, phổ biến.** Chỉ dùng viết tắt quen thuộc và có nghĩa ổn định như id, URL, DTO hoặc API; tránh tự tạo viết tắt khó đoán.
-7. **Không mã hóa chi tiết triển khai vào tên nghiệp vụ.** Tên use case nên mô tả việc cần làm, không nên phụ thuộc vào JPA, SQL hay tên framework.
+1. **Use business terminology.** If users and domain experts call the operation publishing a book, use `publishBook` or `issueBook` as agreed; do not use vague technical names like `changeStatus`.
+2. **Names reflect roles.** Add suffixes such as `Request`, `Command`, `Query`, `Form`, `ViewModel`, or `Response` when they help recognize data boundaries.
+3. **One name, one meaning.** Do not use the same `BookModel` type sometimes as a domain entity, sometimes as form data, and sometimes as a view model.
+4. **Be specific enough, not excessive.** `BookDetailViewModel` is more useful than `Data`; however, there is no need for a long name like `BookDetailViewModelForBookDetailPage`.
+5. **Keep spelling consistent.** The same concept should use the same word in routes, actions, use cases, messages, and documentation.
+6. **Prefer full, well-known words.** Only use familiar abbreviations with stable meanings like `id`, `URL`, `DTO`, or `API`; avoid inventing hard-to-guess abbreviations.
+7. **Do not encode implementation details into business names.** Use case names should describe what needs to be done rather than depending on JPA, SQL, or framework names.
 
-Tên tốt phải giúp người đọc dự đoán được trách nhiệm. Nếu tên cần một đoạn chú thích dài mới giải thích được, hãy xem lại ranh giới hoặc cách diễn đạt.
+A good name should help readers predict the responsibility. If a name requires a long comment paragraph to explain, revisit the boundary or wording.
 
-## 3. Quy ước tên cho hành động
+## 3. Naming Conventions for Actions
 
-Tên hành động nên bắt đầu bằng động từ và chỉ rõ đối tượng hoặc kết quả mà hành động tác động đến. Với Java, phương thức thường dùng lowerCamelCase; tên lớp và record dùng UpperCamelCase.
+Action names should begin with a verb and clearly indicate the target object or result acted upon. In Java, methods typically use `lowerCamelCase`; class and record names use `UpperCamelCase`.
 
-### 3.1. Chọn động từ theo ý định
+### 3.1. Choosing Verbs by Intent
 
-| Ý định | Động từ thường dùng | Ví dụ |
+| Intent | Common Verbs | Examples |
 |---|---|---|
-| Đọc một tài nguyên | get, find, load | getBook, findBookByIsbn |
-| Đọc danh sách hoặc tìm kiếm | list, search | listBooks, searchBooks |
-| Tạo một tài nguyên | create, register | createBook, registerMember |
-| Thay đổi thông tin | update, rename, change | updateBook, renameBook |
-| Xóa hoặc ngừng sử dụng | delete, remove, archive | deleteBook, archiveBook |
-| Chuyển trạng thái nghiệp vụ | publish, approve, cancel, issue, return | publishBook, approveLoan |
-| Kiểm tra điều kiện | exists, is, has, can | existsByIsbn, canDeleteBook |
-| Tính toán | calculate, estimate, derive | calculateLateFee |
+| Read a single resource | get, find, load | getBook, findBookByIsbn |
+| Read a list or search | list, search | listBooks, searchBooks |
+| Create a resource | create, register | createBook, registerMember |
+| Modify information | update, rename, change | updateBook, renameBook |
+| Delete or retire | delete, remove, archive | deleteBook, archiveBook |
+| Business state transition | publish, approve, cancel, issue, return | publishBook, approveLoan |
+| Check a condition | exists, is, has, can | existsByIsbn, canDeleteBook |
+| Perform calculation | calculate, estimate, derive | calculateLateFee |
 
-Động từ cần phản ánh ngôn ngữ miền. Ví dụ, nếu thao tác “đóng khoản vay” có quy tắc nghiệp vụ khác với “xóa khoản vay”, không dùng deleteLoan cho cả hai. Một tên kỹ thuật chung như updateStatus cũng không diễn tả được ý định approveLoan hoặc cancelLoan.
+Verbs should reflect the domain language. For example, if "closing a loan" has different business rules from "deleting a loan," do not use `deleteLoan` for both. A generic technical name like `updateStatus` also fails to express the intent of `approveLoan` or `cancelLoan`.
 
-### 3.2. Phân biệt get, find và search
+### 3.2. Distinguishing `get`, `find`, and `search`
 
-Có thể chọn một quy ước nội bộ như:
+An internal convention can be chosen such as:
 
-- **get** khi caller yêu cầu một tài nguyên theo định danh và thiếu tài nguyên là lỗi của ca sử dụng.
-- **find** khi kết quả có thể không tồn tại và phương thức trả Optional hoặc một kiểu kết quả tương đương.
-- **search** khi caller cung cấp tiêu chí truy vấn, bộ lọc hoặc từ khóa.
-- **list** khi mục tiêu là lấy một tập hợp theo phạm vi hoặc thứ tự đã xác định.
+- **get** when the caller requests a resource by identifier and a missing resource is a use case error.
+- **find** when the result may not exist and the method returns `Optional` or an equivalent result type.
+- **search** when the caller provides query criteria, filters, or keywords.
+- **list** when the goal is retrieving a collection within a defined scope or order.
 
-Ví dụ:
+For example:
 
 ~~~java
 Book getBook(BookId bookId);
@@ -88,11 +88,11 @@ Page<BookSummary> searchBooks(SearchBooksQuery query);
 List<BookSummary> listRecentlyPublishedBooks();
 ~~~
 
-Đây là quy ước có thể lựa chọn cho dự án; điều quan trọng là toàn nhóm dùng nhất quán và kiểu trả về phù hợp với tên. Không nên có phương thức tên getBook nhưng trả null tùy ý, hoặc tên findBook nhưng ném lỗi “không tìm thấy” trong mọi trường hợp mà không có lý do.
+This is an optional convention for a project; what matters is that the entire team uses it consistently and return types match the name. Avoid having a method named `getBook` that arbitrarily returns `null`, or a method named `findBook` that throws a "not found" error in every case without reason.
 
-### 3.3. Tên action trong Controller
+### 3.3. Action Names in Controllers
 
-Controller action là điểm tiếp nhận giao thức, nên tên phương thức cần giúp người đọc hiểu endpoint đang phục vụ thao tác nào:
+Controller actions are protocol entry points, so method names should help readers understand which operation the endpoint serves:
 
 ~~~java
 @GetMapping("/{bookId}")
@@ -104,69 +104,69 @@ public BookDetailViewModel showBook(@PathVariable UUID bookId) {
 public ResponseEntity<BookResponse> createBook(
     @Valid @RequestBody CreateBookRequest request
 ) {
-    // Điều phối ca sử dụng tạo sách
+    // Orchestrate book creation use case
 }
 
 @PostMapping("/{bookId}/publish")
 public ResponseEntity<Void> publishBook(@PathVariable UUID bookId) {
-    // Điều phối ca sử dụng phát hành sách
+    // Orchestrate book publication use case
 }
 ~~~
 
-Tên phương thức Java không nhất thiết tạo ra URL. Trong Spring MVC, annotation quyết định route và HTTP method; tên action giúp tổ chức mã nguồn. Vì vậy, không cần đặt tên phương thức theo toàn bộ URL, ví dụ getApiBooksByBookId. Hãy dùng tên diễn đạt nghiệp vụ và để annotation thể hiện hợp đồng HTTP.
+Java method names do not necessarily generate URLs. In Spring MVC, annotations determine routes and HTTP methods; action names organize the source code. Therefore, do not name methods after the entire URL, such as `getApiBooksByBookId`. Use names expressing business intent and let annotations express the HTTP contract.
 
-### 3.4. Một action nên có một ý định chính
+### 3.4. One Action Should Have One Primary Intent
 
-Tránh action kiểu process, handleRequest hoặc executeAction nếu nó có thể tạo, sửa, xóa hoặc phát hành tùy một cờ mode. Một action xử lý nhiều ý định không liên quan thường làm khó phân quyền, validation và kiểm thử.
+Avoid actions like `process`, `handleRequest`, or `executeAction` if they can create, edit, delete, or publish depending on a `mode` flag. A single action handling multiple unrelated intents typically complicates authorization, validation, and testing.
 
-Thay vào đó, tách theo ý định:
+Instead, split by intent:
 
-- createBook cho việc tạo sách.
-- updateBook cho việc cập nhật thông tin.
-- publishBook cho việc phát hành.
-- archiveBook cho việc lưu trữ.
+- `createBook` for creating a book.
+- `updateBook` for updating information.
+- `publishBook` for publishing.
+- `archiveBook` for archiving.
 
-Nếu nhiều action chia sẻ bước kỹ thuật, hãy trích phần dùng chung vào một thành phần phù hợp. Không cần gom nhiều nghiệp vụ thành một phương thức chỉ để giảm số dòng code.
+If multiple actions share technical steps, extract the shared part into an appropriate component. Do not merge multiple business operations into one method just to reduce line count.
 
-## 4. Tên route và tên phương thức có liên quan nhưng không giống nhau
+## 4. Route Names and Method Names Are Related but Not Identical
 
-Route là hợp đồng giao tiếp với client; tên phương thức là cách tổ chức mã nguồn. Với REST-style API, route thường dùng danh từ biểu diễn tài nguyên, còn HTTP method thể hiện loại thao tác.
+A route is a communication contract with clients; a method name is a way to organize source code. In REST-style APIs, routes usually use nouns representing resources, while HTTP methods indicate the type of operation.
 
-| Hành động | Route minh họa | Controller action |
+| Action | Illustrative Route | Controller Action |
 |---|---|---|
-| Đọc danh sách | GET /api/books | listBooks |
-| Đọc chi tiết | GET /api/books/{bookId} | showBook |
-| Tạo sách | POST /api/books | createBook |
-| Cập nhật sách | PUT /api/books/{bookId} | updateBook |
-| Xóa sách | DELETE /api/books/{bookId} | deleteBook |
-| Phát hành sách | POST /api/books/{bookId}/publish | publishBook |
+| Read list | GET /api/books | listBooks |
+| Read details | GET /api/books/{bookId} | showBook |
+| Create book | POST /api/books | createBook |
+| Update book | PUT /api/books/{bookId} | updateBook |
+| Delete book | DELETE /api/books/{bookId} | deleteBook |
+| Publish book | POST /api/books/{bookId}/publish | publishBook |
 
-Không cần đưa động từ CRUD vào mọi URL như /getBooks hoặc /createBook nếu API đang theo quy ước tài nguyên. Một hành động nghiệp vụ có ý nghĩa riêng như publish hoặc approve có thể có endpoint hành động rõ ràng.
+There is no need to put CRUD verbs into every URL like `/getBooks` or `/createBook` if the API follows resource conventions. A business action with distinct meaning such as `publish` or `approve` can have an explicit action endpoint.
 
-Các quy tắc nên giữ nhất quán:
+Rules to keep consistent:
 
-- Dùng danh từ số nhiều cho collection nếu đó là quy ước API của dự án.
-- Dùng path variable có tên theo đối tượng, chẳng hạn bookId.
-- Dùng query parameter cho tiêu chí tìm kiếm, lọc, sắp xếp và phân trang.
-- Không dùng GET cho hành động làm thay đổi trạng thái.
-- Không đặt tên route theo tên lớp Java nội bộ nếu tên đó không thuộc ngôn ngữ API.
+- Use plural nouns for collections if that is the project's API convention.
+- Use path variables named after the object, such as `bookId`.
+- Use query parameters for search criteria, filtering, sorting, and pagination.
+- Do not use GET for actions that modify state.
+- Do not name routes after internal Java class names if those names do not belong to the API language.
 
-Nếu dự án dùng quy ước khác, hãy tuân theo quy ước đã được công bố thay vì pha trộn hai phong cách.
+If the project follows a different convention, adhere to the published convention rather than mixing two styles.
 
-## 5. Quy ước tên cho dữ liệu đầu vào
+## 5. Naming Conventions for Input Data
 
-Dữ liệu đầu vào đi từ một ranh giới bên ngoài vào ứng dụng. Trong MVC web, nó có thể đến từ path, query string, header, JSON body hoặc HTML form. Tên kiểu dữ liệu cần chỉ ra nguồn gốc hoặc mục đích của nó.
+Input data enters the application from an external boundary. In web MVC, it can come from paths, query strings, headers, JSON bodies, or HTML forms. Type names should indicate their origin or purpose.
 
 ### 5.1. Request DTO
 
-Request DTO mô tả dữ liệu client được phép gửi cho một endpoint. Nên đặt tên theo hành động hoặc truy vấn:
+A Request DTO describes the data a client is permitted to send to an endpoint. Name it after the action or query:
 
 - CreateBookRequest
 - UpdateBookRequest
 - SearchBooksRequest
 - ChangeBookStatusRequest
 
-Không nên dùng BookRequest chung nếu ứng dụng có nhiều thao tác với tập trường khác nhau. Tên theo hành động giúp người đọc biết DTO thuộc endpoint nào và tránh vô tình dùng lại dữ liệu đầu vào có quyền chỉnh sửa khác nhau.
+Do not use a generic `BookRequest` if the application has multiple operations with different field sets. Action-based names tell readers which endpoint the DTO belongs to and prevent accidentally reusing input data with different edit permissions.
 
 ~~~java
 public record CreateBookRequest(
@@ -181,21 +181,21 @@ public record UpdateBookRequest(
 ) {}
 ~~~
 
-CreateBookRequest có thể nhận ISBN lúc tạo; UpdateBookRequest không nhất thiết cho phép sửa ISBN nếu nghiệp vụ không hỗ trợ. Tách hai kiểu làm rõ hợp đồng và giảm nguy cơ mass assignment.
+`CreateBookRequest` may accept an ISBN during creation; `UpdateBookRequest` does not necessarily allow modifying the ISBN if business rules disallow it. Separating the two types clarifies the contract and reduces mass assignment risks.
 
-### 5.2. Form model
+### 5.2. Form Model
 
-Với server-rendered MVC, dữ liệu biểu mẫu có thể được đặt tên theo mục đích hiển thị và binding:
+In server-rendered MVC, form data can be named after its display and binding purpose:
 
 - CreateBookForm
 - EditBookForm
 - SearchBooksForm
 
-Form model có thể chứa giá trị nhập, lỗi validation và lựa chọn hiển thị. Nó thuộc biên giao diện và có thể khác request DTO của API. Nếu form có trường như confirmPassword hoặc một chuỗi ngày theo định dạng địa phương, không nên ép nó trở thành domain object.
+A form model may hold input values, validation errors, and display options. It belongs to the UI boundary and can differ from an API request DTO. If a form has fields like `confirmPassword` or a locale-formatted date string, do not force it to become a domain object.
 
-### 5.3. Command và Query
+### 5.3. Command and Query
 
-Command biểu diễn ý định thay đổi trạng thái; Query biểu diễn yêu cầu đọc dữ liệu. Đây là tên thường dùng ở tầng ứng dụng, không phải bắt buộc cho mọi MVC project.
+A Command represents an intent to change state; a Query represents a request to read data. These are common names in the application layer, though not mandatory for every MVC project.
 
 ~~~java
 public record CreateBookCommand(
@@ -212,92 +212,92 @@ public record SearchBooksQuery(
 ) {}
 ~~~
 
-Tên command nên bắt đầu bằng động từ nghiệp vụ, chẳng hạn CreateBookCommand, PublishBookCommand hoặc CancelLoanCommand. Tên query có thể dùng GetBookDetailsQuery, SearchBooksQuery hoặc ListActiveLoansQuery.
+Command names should start with a business verb, such as `CreateBookCommand`, `PublishBookCommand`, or `CancelLoanCommand`. Query names can use `GetBookDetailsQuery`, `SearchBooksQuery`, or `ListActiveLoansQuery`.
 
-Không đặt tên mọi đầu vào là Request nếu nó không còn thuộc giao thức HTTP. Khi DTO HTTP được chuyển thành command, tên mới giúp tách hợp đồng bên ngoài khỏi ý định mà ứng dụng thực hiện.
+Do not name every input `Request` once it no longer belongs to the HTTP protocol. When an HTTP DTO is converted into a command, the new name separates the external contract from the intent executed by the application.
 
-### 5.4. Tên trường đầu vào
+### 5.4. Input Field Names
 
-Tên field nên diễn đạt dữ liệu, không phải widget giao diện:
+Field names should express data, not UI widgets:
 
-| Nên dùng | Tránh dùng | Lý do |
+| Prefer | Avoid | Reason |
 |---|---|---|
-| title | txtTitle | Không gắn với loại control |
-| pageSize | page | Phân biệt số dòng mỗi trang với số trang |
-| publishedFrom | date1 | Nêu rõ ý nghĩa bộ lọc |
-| includeArchived | checkbox2 | Diễn đạt lựa chọn |
-| isbn | isbnTextBox | Không phụ thuộc giao diện |
-| confirmPassword | inputPasswordAgain | Thể hiện vai trò xác nhận |
+| title | txtTitle | Not tied to control type |
+| pageSize | page | Distinguishes rows per page from page number |
+| publishedFrom | date1 | States filter meaning clearly |
+| includeArchived | checkbox2 | Expresses the option |
+| isbn | isbnTextBox | UI-independent |
+| confirmPassword | inputPasswordAgain | Expresses confirmation role |
 
-Không thêm tiền tố txt, btn, ddl hoặc chk vào tên thuộc tính dữ liệu. Những tiền tố này mô tả thành phần UI và làm kiểu dữ liệu bị gắn vào cách bố trí hiện tại.
+Do not add prefixes like `txt`, `btn`, `ddl`, or `chk` to data property names. Such prefixes describe UI components and couple the data type to the current layout.
 
-Tên field phải phù hợp với kiểu và đơn vị. Nếu giá trị là số tiền, cân nhắc dùng Money hoặc đặt rõ currency; nếu là thời lượng, ưu tiên Duration hoặc nêu đơn vị như timeoutMs. Tránh field amount hoặc duration khi người đọc không thể biết đơn vị hay ý nghĩa.
+Field names must match their type and unit. If a value is a monetary amount, consider using `Money` or specifying currency clearly; if it is a duration, prefer `Duration` or state the unit like `timeoutMs`. Avoid fields like `amount` or `duration` when readers cannot tell the unit or meaning.
 
-## 6. Quy ước tên cho Model miền
+## 6. Naming Conventions for Domain Models
 
-Model miền mô tả khái niệm nghiệp vụ, nên tên thường là danh từ hoặc cụm danh từ trong ngôn ngữ miền.
+A Domain Model describes business concepts, so names are typically nouns or noun phrases in the domain language.
 
-Ví dụ:
+Examples:
 
-- Book, Member, Loan, Invoice là các khái niệm có định danh hoặc vòng đời.
-- Isbn, Money, Address, DateRange là các giá trị có ý nghĩa.
-- BookStatus, LoanState, PaymentMethod là các kiểu mô tả trạng thái hoặc phân loại.
-- PricingPolicy, LoanEligibilityPolicy là các chính sách nghiệp vụ nếu miền thực sự có khái niệm đó.
+- `Book`, `Member`, `Loan`, `Invoice` are concepts with identity or lifecycle.
+- `Isbn`, `Money`, `Address`, `DateRange` are meaningful values.
+- `BookStatus`, `LoanState`, `PaymentMethod` are types describing states or classifications.
+- `PricingPolicy`, `LoanEligibilityPolicy` are business policies if the domain genuinely has those concepts.
 
-Không đặt tên domain object theo màn hình như BookListRow hoặc BookEditModel. Đó là tên phù hợp hơn cho kiểu trình bày hoặc dữ liệu đầu vào.
+Do not name domain objects after screens such as `BookListRow` or `BookEditModel`. Those names are more appropriate for presentation or input types.
 
-### 6.1. Tên Entity và Value Object
+### 6.1. Entity and Value Object Names
 
-Entity thường có tên danh từ số ít: Book, Member, Loan. Value Object cũng dùng danh từ biểu diễn giá trị: Isbn, Money, EmailAddress.
+Entities typically have singular noun names: `Book`, `Member`, `Loan`. Value Objects also use nouns representing values: `Isbn`, `Money`, `EmailAddress`.
 
-Hành vi của Model nên dùng động từ nghiệp vụ:
+Model behaviors should use business verbs:
 
 ~~~java
 public final class Book {
     public void rename(String newTitle) {
-        // Bảo vệ quy tắc đổi tên
+        // Guard renaming rules
     }
 
     public void publish() {
-        // Kiểm tra điều kiện và chuyển trạng thái
+        // Check conditions and transition state
     }
 
     public void archive() {
-        // Áp dụng chính sách lưu trữ
+        // Apply archival policy
     }
 }
 ~~~
 
-Không dùng setStatus(String status) làm API chính cho một chuyển đổi nghiệp vụ có điều kiện. Một phương thức publish() diễn đạt rõ ý định và có thể bảo vệ bất biến bên trong đối tượng.
+Do not use `setStatus(String status)` as the primary API for a conditional business transition. A `publish()` method expresses clear intent and can protect invariants inside the object.
 
-### 6.2. Tránh tên phụ thuộc persistence
+### 6.2. Avoiding Persistence-Dependent Names
 
-Nếu Book là đối tượng miền, không nên đổi thành BookJpaEntity chỉ vì nó được lưu bằng JPA. Hậu tố Jpa hoặc Entity phù hợp với lớp adapter/persistence khi có một kiểu riêng dành cho ORM, ví dụ BookEntity hoặc BookJpaEntity.
+If `Book` is a domain object, do not rename it to `BookJpaEntity` just because it is persisted with JPA. Suffixes like `Jpa` or `Entity` are appropriate for adapter/persistence classes when there is a separate type dedicated to ORM, such as `BookEntity` or `BookJpaEntity`.
 
-Khi một kiểu vừa là domain object vừa là ORM entity trong ứng dụng nhỏ, tên Book vẫn có thể phù hợp. Đừng tạo hậu tố chỉ để mô tả công nghệ nếu nó không giúp phân biệt vai trò.
+When a single type serves as both domain object and ORM entity in a small application, the name `Book` can still be appropriate. Do not add suffixes solely to describe technology if they do not help distinguish roles.
 
-### 6.3. Đặt tên cho identifier và collection
+### 6.3. Naming Identifiers and Collections
 
-Dùng BookId thay vì id kiểu String ở những nơi cần bảo vệ kiểu định danh. Trong tham số, dùng bookId thay vì id nếu phương thức có nhiều loại ID.
+Use `BookId` instead of a `String` `id` where identifier types need protection. In parameters, use `bookId` instead of `id` if a method takes multiple ID types.
 
-Tên collection nên ở dạng số nhiều: books, activeLoans, publishedBooks. Tên một phần tử dùng số ít: book, loan. Tránh tên chung như items nếu kiểu hoặc ngữ cảnh không cho biết phần tử là gì.
+Collection names should be plural: `books`, `activeLoans`, `publishedBooks`. Single-element names use singular: `book`, `loan`. Avoid generic names like `items` when type or context does not indicate what the elements are.
 
-## 7. Quy ước tên cho dữ liệu trình bày
+## 7. Naming Conventions for Presentation Data
 
-Dữ liệu trình bày được chuẩn bị để View hiển thị. Nó có thể chứa thông tin tổng hợp, nhãn, trạng thái có thể hiển thị, quyền hiển thị nút hoặc dữ liệu đã định dạng. Tên cần phân biệt nó với Model miền và request.
+Presentation data is prepared for the View to display. It may contain aggregated information, labels, displayable statuses, button visibility permissions, or formatted data. Names should distinguish it from the Domain Model and requests.
 
 ### 7.1. ViewModel
 
-Một ViewModel thường được đặt tên theo màn hình hoặc mục đích trình bày:
+A ViewModel is typically named after the screen or presentation purpose:
 
 - BookListViewModel
 - BookDetailViewModel
 - EditBookPageViewModel
 - DashboardViewModel
 
-Với Spring MVC, ViewModel có thể được đưa vào Model của framework hoặc được trả trực tiếp từ controller theo cách tổ chức của ứng dụng. Tên ViewModel giúp tránh nhầm nó với đối tượng miền Book.
+In Spring MVC, a ViewModel can be placed into the framework's `Model` or returned directly from a controller depending on application organization. The `ViewModel` name avoids confusing it with the `Book` domain object.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record BookDetailViewModel(
@@ -311,20 +311,20 @@ public record BookDetailViewModel(
 ) {}
 ~~~
 
-ViewModel có thể chứa canEdit hoặc publicationLabel vì đó là thông tin cần để trình bày. Tuy nhiên, server vẫn phải kiểm tra quyền khi nhận request sửa hoặc lưu trữ; giá trị canEdit chỉ hỗ trợ giao diện quyết định có hiển thị nút hay không.
+A ViewModel can hold `canEdit` or `publicationLabel` because that is information needed for presentation. However, the server must still enforce permissions when receiving edit or archive requests; `canEdit` only helps the UI decide whether to display a button.
 
-### 7.2. Response DTO cho API
+### 7.2. Response DTO for APIs
 
-Response DTO là hợp đồng dữ liệu trả về cho client API. Có thể đặt tên như:
+A Response DTO is the data contract returned to an API client. It can be named such as:
 
 - BookResponse
 - BookSummaryResponse
 - BookDetailResponse
 - JobStatusResponse
 
-Không trả trực tiếp domain object hoặc ORM entity nếu điều đó làm lộ trường nội bộ, quan hệ lazy hoặc cấu trúc lưu trữ. Response DTO chỉ nên chứa trường được phép công khai.
+Do not return domain objects or ORM entities directly if doing so exposes internal fields, lazy relationships, or storage structures. A Response DTO should only contain fields allowed to be public.
 
-Một response cho màn hình danh sách có thể khác response chi tiết:
+A response for a list screen can differ from a detail response:
 
 ~~~java
 public record BookSummaryResponse(
@@ -343,28 +343,28 @@ public record BookDetailResponse(
 ) {}
 ~~~
 
-Tách kiểu khi hợp đồng đọc có phạm vi hoặc vòng đời khác nhau. Nếu hai endpoint thật sự có cùng hợp đồng và cùng ý nghĩa, có thể dùng chung một response type thay vì nhân bản vô ích.
+Split types when read contracts have different scopes or lifecycles. If two endpoints genuinely share the same contract and meaning, a single response type can be reused instead of duplicating needlessly.
 
-### 7.3. View data và tên thuộc tính
+### 7.3. View Data and Property Names
 
-Tên thuộc tính ViewModel nên diễn đạt nội dung mà template cần:
+ViewModel property names should express the content needed by the template:
 
-| Tên thuộc tính | Ý nghĩa |
+| Property Name | Meaning |
 |---|---|
-| pageTitle | Tiêu đề trang |
-| books | Danh sách sách để hiển thị |
-| emptyMessage | Thông báo khi không có dữ liệu |
-| selectedCategory | Danh mục đang chọn |
-| currentPage | Trang hiện tại |
-| totalPages | Tổng số trang |
-| canEdit | Có thể hiển thị thao tác sửa |
-| createdAtLabel | Ngày tạo đã định dạng để trình bày |
+| pageTitle | Page title |
+| books | List of books to display |
+| emptyMessage | Message when there is no data |
+| selectedCategory | Currently selected category |
+| currentPage | Current page |
+| totalPages | Total number of pages |
+| canEdit | Whether the edit action can be displayed |
+| createdAtLabel | Formatted creation date for presentation |
 
-Tránh tên như data1, object, model hoặc value nếu có thể dùng tên cụ thể. Một template chứa nhiều thuộc tính chung chung khiến người đọc phải lần ngược Controller hoặc mapper mới hiểu dữ liệu.
+Avoid names like `data1`, `object`, `model`, or `value` when specific names can be used. A template containing many generic properties forces readers to trace back through the Controller or mapper to understand the data.
 
-## 8. Quy ước cho mapper và chuyển đổi dữ liệu
+## 8. Conventions for Mappers and Data Conversion
 
-Tên mapper nên nói rõ hai phía của chuyển đổi. Các phương thức có thể dùng:
+Mapper names should clearly indicate both sides of the conversion. Methods can be named:
 
 - toCommand(CreateBookRequest request)
 - toDomain(BookEntity entity)
@@ -372,7 +372,7 @@ Tên mapper nên nói rõ hai phía của chuyển đổi. Các phương thức 
 - toDetailViewModel(Book book)
 - toResponse(Book book)
 
-Ví dụ:
+Example:
 
 ~~~java
 public final class BookViewMapper {
@@ -390,13 +390,13 @@ public final class BookViewMapper {
 }
 ~~~
 
-Trong ứng dụng thực tế, quyền hiển thị có thể cần ngữ cảnh người dùng; khi đó mapper nhận một view context hoặc application service chuẩn bị trường canEdit/canArchive. Không để mapper âm thầm truy cập database hoặc thực hiện quy tắc nghiệp vụ.
+In a real application, display permissions may need user context; in that case, the mapper receives a view context or the application service prepares the `canEdit`/`canArchive` fields. Do not let a mapper silently access the database or execute business rules.
 
-Nếu có nhiều nguồn dữ liệu, tên phương thức nên thể hiện rõ chiều chuyển đổi. Tránh map(), convert() hoặc transform() không có ngữ cảnh khi lớp có nhiều trách nhiệm.
+If there are multiple data sources, method names should clearly state the direction of conversion. Avoid contextless `map()`, `convert()`, or `transform()` when a class has multiple responsibilities.
 
-## 9. Quy tắc cho boolean, phương thức kiểm tra và giá trị đặc biệt
+## 9. Rules for Booleans, Predicate Methods, and Special Values
 
-Tên boolean nên đọc được như một câu hỏi hoặc trạng thái:
+Boolean names should read like a question or state:
 
 - isPublished
 - hasActiveLoan
@@ -404,9 +404,9 @@ Tên boolean nên đọc được như một câu hỏi hoặc trạng thái:
 - requiresApproval
 - supportsArchive
 
-Với Java record, tên component có thể là published, active hoặc archived; method truy cập sẽ là published(). Nếu dự án muốn giữ tiền tố is cho field boolean, hãy dùng nhất quán và lưu ý quy ước của framework binding/serialization.
+With Java records, component names can be `published`, `active`, or `archived`; the accessor method will be `published()`. If a project wants to keep the `is` prefix for boolean fields, use it consistently and pay attention to binding/serialization framework conventions.
 
-Tên predicate nên trả về boolean và diễn đạt điều kiện:
+Predicate names should return `boolean` and express a condition:
 
 ~~~java
 boolean isPublished();
@@ -415,63 +415,63 @@ boolean canArchive(Book book, UserId actorId);
 boolean existsByIsbn(Isbn isbn);
 ~~~
 
-Tránh tên phủ định kép như isNotUnavailable. Dùng available hoặc isAvailable để biểu đạt trạng thái tích cực. Nếu điều kiện phức tạp, có thể đặt tên theo quy tắc nghiệp vụ như isEligibleForPublication.
+Avoid double negatives like `isNotUnavailable`. Use `available` or `isAvailable` to express a positive state. If a condition is complex, name it after the business rule such as `isEligibleForPublication`.
 
-Với giá trị số, thêm đơn vị nếu tên không tự nói rõ:
+For numeric values, add units if the name does not self-explain:
 
-- timeoutMs cho số mili giây.
-- retryCount cho số lần thử.
-- pageSize cho số phần tử mỗi trang.
-- amountVnd nếu biểu diễn số tiền theo VND và chưa dùng Money type.
+- `timeoutMs` for milliseconds.
+- `retryCount` for number of attempts.
+- `pageSize` for elements per page.
+- `amountVnd` if representing an amount in VND without a `Money` type yet.
 
-Nếu có thể, dùng kiểu miền như Duration, Money hoặc PageRequest để tránh nhầm đơn vị và phạm vi.
+Where possible, use domain types like `Duration`, `Money`, or `PageRequest` to avoid confusing units and ranges.
 
-## 10. Tính nhất quán giữa các tầng
+## 10. Consistency Across Layers
 
-Cùng một ý định nghiệp vụ nên có chuỗi tên liên quan và dễ lần theo. Ví dụ thao tác tạo sách:
+The same business intent should have a related and easily traceable chain of names. Example for creating a book:
 
-| Ranh giới | Tên gợi ý | Vai trò |
+| Boundary | Suggested Name | Role |
 |---|---|---|
-| API route | POST /api/books | Hợp đồng HTTP |
-| Controller | createBook | Tiếp nhận và điều phối |
-| Request DTO | CreateBookRequest | Dữ liệu client gửi |
-| Command | CreateBookCommand | Ý định ứng dụng |
-| Application Service | createBook | Thực hiện ca sử dụng |
-| Domain Model | Book.register | Tạo đối tượng hợp lệ |
-| Repository | save | Lưu đối tượng |
-| Response DTO | BookResponse | Dữ liệu API trả về |
-| ViewModel | BookDetailViewModel | Dữ liệu cho trang chi tiết |
+| API route | POST /api/books | HTTP contract |
+| Controller | createBook | Receive and orchestrate |
+| Request DTO | CreateBookRequest | Client-submitted data |
+| Command | CreateBookCommand | Application intent |
+| Application Service | createBook | Execute use case |
+| Domain Model | Book.register | Create valid object |
+| Repository | save | Persist object |
+| Response DTO | BookResponse | API return data |
+| ViewModel | BookDetailViewModel | Data for detail page |
 
-Không nhất thiết mọi tầng phải có một lớp riêng. Bảng chỉ cho thấy cách đặt tên khi các ranh giới đó tồn tại. Nếu ứng dụng nhỏ chưa cần command riêng, Controller có thể chuyển Request DTO sang một dịch vụ ứng dụng với kiểu phù hợp. Đừng tạo lớp chỉ để tên gọi trông đầy đủ.
+Not every layer needs its own separate class. The table simply shows how to name them when those boundaries exist. If a small application does not need a separate command yet, the Controller can pass the Request DTO to an application service with an appropriate type. Do not create classes just to make naming look complete.
 
-### 10.1. Không để một tên bị dùng cho nhiều vai trò
+### 10.1. Do Not Let One Name Serve Multiple Roles
 
-Ví dụ, kiểu BookModel có thể bị hiểu là:
+For example, a `BookModel` type could be interpreted as:
 
 - Domain Model.
 - Spring MVC model attribute.
-- ViewModel của trang.
-- Entity được ORM ánh xạ.
-- Request body của API.
+- Page ViewModel.
+- ORM-mapped Entity.
+- API Request body.
 
-Khi có nhiều nghĩa, hãy dùng tên cụ thể như Book, BookEntity, CreateBookRequest hoặc BookDetailViewModel. Việc thêm hậu tố không phải mục tiêu tự thân; mục tiêu là loại bỏ sự mơ hồ tại ranh giới.
+When multiple meanings exist, use specific names such as `Book`, `BookEntity`, `CreateBookRequest`, or `BookDetailViewModel`. Adding suffixes is not a goal in itself; the goal is eliminating ambiguity at boundaries.
 
-### 10.2. Tên nghiệp vụ nhất quán hơn tên kỹ thuật
+### 10.2. Business Names Over Technical Names
 
-Giả sử giao diện có nút “Phát hành”. Hãy dùng cùng một thuật ngữ trong tài liệu, action và ca sử dụng nếu chúng mô tả cùng ý định:
+Suppose the UI has a "Publish" button. Use the same terminology in documentation, actions, and use cases if they describe the same intent:
 
 - publishBook
 - PublishBookCommand
-- publishBook trong application service
+- publishBook in the application service
 - Book.publish()
 
-Không đổi qua lại giữa activate, enable, approve và publish nếu các từ đó không có nghĩa giống nhau trong miền. Ngược lại, nếu approve là bước phê duyệt và publish là bước công khai, hãy giữ hai tên riêng để thể hiện hai hành động khác nhau.
+Do not switch back and forth between `activate`, `enable`, `approve`, and `publish` if those words do not carry the same meaning in the domain. Conversely, if `approve` is an approval step and `publish` is a public release step, keep two distinct names to represent two distinct actions.
 
-## 11. Package và tên file trong dự án Java
+## 11. Package and File Names in Java Projects
 
-Package nên viết chữ thường, theo nhóm trách nhiệm hoặc feature. Tên lớp và file Java dùng UpperCamelCase và khớp tên kiểu công khai.
+Packages should be lowercase, organized by responsibility group or feature. Java class and file names use `UpperCamelCase` and match the public type name.
 
-Một cấu trúc theo feature có thể là:
+A feature-based structure can look like:
 
 ~~~text
 book/
@@ -497,13 +497,13 @@ book/
     BookPersistenceMapper.java
 ~~~
 
-Cấu trúc thực tế có thể tổ chức theo layer hoặc feature tùy quy mô. Dù chọn cách nào, tên package nên cho biết vai trò và không nên tạo một package model chứa tất cả request, entity, response và view model không liên quan.
+The actual structure can be organized by layer or feature depending on scale. Whichever is chosen, package names should indicate roles, and you should avoid creating a single `model` package containing all unrelated requests, entities, responses, and view models.
 
-Nếu dùng tên package controller, service, repository, hãy bảo đảm nhóm lớp trong đó có phạm vi nhất quán. Với ứng dụng lớn, tổ chức theo feature có thể giúp một nhóm thay đổi liên quan nằm gần nhau; trong mỗi feature vẫn có thể chia web, application, domain và infrastructure.
+If using `controller`, `service`, `repository` package names, ensure the group of classes inside has a consistent scope. For large applications, organizing by feature can keep related changes close together; inside each feature, you can still separate `web`, `application`, `domain`, and `infrastructure`.
 
-## 12. Ví dụ hoàn chỉnh: từ form đến ViewModel
+## 12. Complete Example: From Form to ViewModel
 
-Giả sử người dùng tạo một cuốn sách trong ứng dụng quản lý thư viện. Các kiểu được đặt tên theo vai trò:
+Suppose a user creates a book in a library management application. Types are named according to their roles:
 
 ~~~java
 public record CreateBookForm(
@@ -527,7 +527,7 @@ public record BookDetailViewModel(
 ) {}
 ~~~
 
-Controller xử lý giao thức và chọn View:
+The Controller handles protocol details and chooses the View:
 
 ~~~java
 @Controller
@@ -567,7 +567,7 @@ public class BookPageController {
         );
 
         var bookId = books.createBook(command);
-        redirect.addFlashAttribute("message", "Đã tạo sách " + bookId);
+        redirect.addFlashAttribute("message", "Book created " + bookId);
         return "redirect:/books/" + bookId;
     }
 
@@ -583,72 +583,72 @@ public class BookPageController {
 }
 ~~~
 
-Ví dụ minh họa cách đặt tên và luồng chuyển đổi. Trong ứng dụng thật, cần ánh xạ lỗi nghiệp vụ, lỗi không tìm thấy và lỗi validation nhất quán. Việc tạo Isbn có thể phát sinh lỗi miền; có thể chuyển lỗi đó thành validation error phù hợp với form.
+The example illustrates naming and conversion flow. In a real application, business errors, not-found errors, and validation errors need to be mapped consistently. Creating `Isbn` can raise a domain error; that error can be translated into an appropriate form validation error.
 
-Tên thể hiện rõ các ranh giới:
+Names make boundaries explicit:
 
-- CreateBookForm thuộc giao diện HTML và model binding.
-- CreateBookCommand biểu diễn ý định của tầng ứng dụng.
-- Isbn là kiểu miền bảo vệ định dạng và ý nghĩa ISBN.
-- Book là đối tượng miền được dịch vụ ứng dụng tạo và lưu.
-- BookDetailViewModel là dữ liệu đã chuẩn bị cho template.
-- showCreateBookForm, createBook và showBook mô tả các action khác nhau.
+- `CreateBookForm` belongs to the HTML UI and model binding.
+- `CreateBookCommand` expresses the application layer's intent.
+- `Isbn` is a domain type protecting ISBN format and meaning.
+- `Book` is the domain object created and saved by the application service.
+- `BookDetailViewModel` is data prepared for the template.
+- `showCreateBookForm`, `createBook`, and `showBook` describe distinct actions.
 
-## 13. Những anti-pattern đặt tên thường gặp
+## 13. Common Naming Anti-Patterns
 
-| Tên hoặc cách đặt | Vấn đề | Cách cải thiện |
+| Name or Naming Style | Problem | Improvement |
 |---|---|---|
-| handle, process, execute | Không thể hiện ý định nghiệp vụ | Dùng createBook, publishBook hoặc searchBooks |
-| data, info, object, result | Quá chung, khó biết nội dung | Dùng CreateBookRequest, BookSummary hoặc JobStatus |
-| BookModel cho mọi tầng | Trộn domain, form, ORM và ViewModel | Đặt tên theo vai trò và ranh giới |
-| txtTitle, btnSave | Gắn dữ liệu với control giao diện | Dùng title, saveBook |
-| getBooks cho thao tác tìm kiếm có nhiều bộ lọc | Không thể hiện tiêu chí truy vấn | Dùng searchBooks |
-| updateStatus | Che giấu hành động nghiệp vụ cụ thể | Dùng publishBook, archiveBook hoặc approveBook |
-| isNotInvalid | Phủ định kép | Dùng isValid |
-| id khi có nhiều loại định danh | Dễ truyền nhầm ID | Dùng bookId, memberId hoặc kiểu BookId |
-| BookDTO cho mọi request/response | Không thể hiện chiều và mục đích | Dùng CreateBookRequest, BookResponse |
-| JpaBookService trong tầng miền | Tên gắn nghiệp vụ với công nghệ lưu trữ | Để JpaBookRepository ở infrastructure |
-| tên viết tắt tự tạo | Khó đọc và khó tìm kiếm | Dùng thuật ngữ đầy đủ đã thống nhất |
-| một action xử lý theo mode | Trộn nhiều ý định và quyền | Tách action theo hành động nghiệp vụ |
+| handle, process, execute | Does not express business intent | Use createBook, publishBook, or searchBooks |
+| data, info, object, result | Too generic, hard to know contents | Use CreateBookRequest, BookSummary, or JobStatus |
+| BookModel for all layers | Mixes domain, form, ORM, and ViewModel | Name by role and boundary |
+| txtTitle, btnSave | Ties data to UI controls | Use title, saveBook |
+| getBooks for a search operation with many filters | Does not reflect query criteria | Use searchBooks |
+| updateStatus | Hides the specific business action | Use publishBook, archiveBook, or approveBook |
+| isNotInvalid | Double negative | Use isValid |
+| id when there are multiple identifier types | Easy to pass the wrong ID | Use bookId, memberId, or a BookId type |
+| BookDTO for all requests/responses | Does not show direction and purpose | Use CreateBookRequest, BookResponse |
+| JpaBookService in the domain layer | Name couples business logic to storage technology | Keep JpaBookRepository in infrastructure |
+| custom invented abbreviations | Hard to read and hard to search | Use agreed full terms |
+| single action branching by mode | Mixes multiple intents and permissions | Split actions by business action |
 
-Tên dài không tự động là tên tốt. Một tên như processBookData có thể dài hơn createBook nhưng vẫn mơ hồ. Hãy chọn tên mang đủ ngữ nghĩa để phân biệt trách nhiệm, không thêm từ chỉ để tạo cảm giác chi tiết.
+A long name is not automatically a good name. A name like `processBookData` may be longer than `createBook` yet remain vague. Choose names carrying enough semantics to distinguish responsibilities, without adding words merely to look detailed.
 
-## 14. Kiểm tra và duy trì quy ước tên
+## 14. Reviewing and Maintaining Naming Conventions
 
-Quy ước tên cần được duy trì trong review và refactor, không chỉ ghi trong tài liệu. Có thể dùng checklist khi thêm endpoint hoặc kiểu dữ liệu:
+Naming conventions need to be upheld during code reviews and refactoring, not just written in documentation. A checklist can be used when adding an endpoint or data type:
 
-- Tên action có bắt đầu bằng động từ và diễn đạt một ý định chính không?
-- Tên route có tuân theo quy ước HTTP/API của dự án không?
-- Request DTO có chỉ chứa trường client được phép gửi không?
-- Command/Query có diễn đạt đúng ý định ứng dụng không?
-- Domain object có dùng từ ngữ của nghiệp vụ không?
-- ViewModel và Response DTO có chỉ rõ mục đích trình bày hoặc hợp đồng API không?
-- Tên field có nêu rõ ý nghĩa, kiểu và đơn vị cần thiết không?
-- Tên mapper có cho biết chiều chuyển đổi không?
-- Có kiểu hoặc phương thức nào mang tên chung chung vì nhiều trách nhiệm đang bị trộn không?
+- Does the action name start with a verb and express one primary intent?
+- Does the route name follow the project's HTTP/API convention?
+- Does the Request DTO contain only fields the client is allowed to send?
+- Does the Command/Query accurately express the application intent?
+- Does the Domain object use business terminology?
+- Do the ViewModel and Response DTO clearly indicate presentation purpose or API contract?
+- Do field names clearly state meaning, type, and required units?
+- Do mapper names show the direction of conversion?
+- Is there any type or method with a generic name because multiple responsibilities are being mixed?
 
-Có thể bổ sung kiểm tra tự động cho quy ước package, hậu tố lớp hoặc dependency giữa các nhóm mã. Tuy nhiên, công cụ không thể quyết định một động từ có đúng nghĩa nghiệp vụ hay không; phần đó cần được thống nhất qua ngôn ngữ của nhóm và review thiết kế.
+Automated checks can be added for package conventions, class suffixes, or dependencies across code groups. However, tools cannot decide whether a verb carries the right business meaning; that part must be agreed through team language and design reviews.
 
-### 14.1. Refactor tên an toàn
+### 14.1. Safe Name Refactoring
 
-Khi đổi tên, dùng chức năng Rename Symbol của IDE để cập nhật tham chiếu trong mã nguồn. Nếu tên route hoặc JSON field là hợp đồng công khai, đổi tên có thể phá vỡ client bên ngoài; cần versioning, alias hoặc kế hoạch tương thích trước khi thay đổi.
+When renaming, use the IDE's Rename Symbol feature to update references in source code. If a route name or JSON field is a public contract, renaming can break external clients; versioning, aliases, or a compatibility plan are needed before changing.
 
-Với tên trường được serialize, hãy kiểm tra cấu hình Jackson hoặc annotation liên quan. Tên thuộc tính Java và tên JSON không nhất thiết phải giống nhau nếu API cần giữ hợp đồng cũ. Tương tự, đổi tên template attribute có thể ảnh hưởng các file View dùng nó.
+For serialized field names, check Jackson configuration or related annotations. Java property names and JSON names do not have to be identical if the API needs to preserve an old contract. Similarly, renaming template attributes can affect View files using them.
 
-Nên refactor theo từng ranh giới, chạy test liên quan và tìm các tham chiếu còn sót. Đừng thay hàng loạt từ khóa chung như model hoặc data mà không xác định từng trường hợp đang mang nghĩa gì.
+Refactor boundary by boundary, run relevant tests, and search for remaining references. Do not bulk-replace generic keywords like `model` or `data` without verifying what each occurrence means.
 
-## 15. Checklist quy ước tên cho MVC
+## 15. Naming Convention Checklist for MVC
 
-- [ ] Controller action dùng động từ thể hiện ý định rõ ràng.
-- [ ] Tên route và HTTP method tuân theo một quy ước API nhất quán.
-- [ ] Request DTO/Form model có tên theo hành động hoặc truy vấn.
-- [ ] Command và Query phân biệt ý định ghi với yêu cầu đọc.
-- [ ] Domain Model dùng thuật ngữ nghiệp vụ, không phụ thuộc tên màn hình.
-- [ ] ViewModel và Response DTO thể hiện rõ mục đích trình bày hoặc hợp đồng API.
-- [ ] Boolean dùng tên có thể đọc như trạng thái hoặc câu hỏi.
-- [ ] ID, collection và đơn vị được đặt tên cụ thể.
-- [ ] Mapper thể hiện chiều chuyển đổi và không âm thầm chứa nghiệp vụ.
-- [ ] Không dùng một kiểu chung cho nhiều ranh giới có ý nghĩa khác nhau.
-- [ ] Đổi tên hợp đồng công khai có kiểm tra tương thích và kiểm thử.
+- [ ] Controller actions use verbs expressing clear intent.
+- [ ] Route names and HTTP methods follow a consistent API convention.
+- [ ] Request DTOs / Form models are named after the action or query.
+- [ ] Commands and Queries distinguish write intents from read requests.
+- [ ] Domain Models use business terminology, independent of screen names.
+- [ ] ViewModels and Response DTOs clearly express presentation purpose or API contract.
+- [ ] Booleans use names readable as a state or question.
+- [ ] IDs, collections, and units are named specifically.
+- [ ] Mappers express conversion direction and do not silently contain business logic.
+- [ ] Do not reuse one generic type across multiple boundaries with different meanings.
+- [ ] Renaming public contracts includes compatibility checks and testing.
 
-Một quy ước tên tốt giúp người đọc lần theo luồng MVC từ request đến action, từ dữ liệu đầu vào đến ca sử dụng, rồi từ kết quả nghiệp vụ đến dữ liệu trình bày. Khi tên phản ánh đúng ý định và ranh giới, mã nguồn trở nên dễ tìm, dễ review và dễ thay đổi mà không cần dựa vào những quy ước ngầm trong đầu từng thành viên.
+A good naming convention helps readers trace the MVC flow from request to action, from input data to use case, and from business result to presentation data. When names accurately reflect intent and boundaries, source code becomes easy to find, easy to review, and easy to change without relying on implicit conventions inside individual team members' heads.

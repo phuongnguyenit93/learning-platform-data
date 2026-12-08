@@ -1,28 +1,28 @@
-# Biểu diễn cây nhị phân bằng mảng và công thức chỉ số
+# Array Representation of Binary Trees and Index Formulas
 
-**Cây nhị phân** (*binary tree*) là cây có gốc mà mỗi nút có tối đa hai vị trí con được phân biệt: **con trái** và **con phải**. Nếu cây có dạng phù hợp, ta có thể lưu các giá trị trong một mảng theo thứ tự từng mức và dùng **công thức chỉ số** để tìm cha, con trái, con phải mà không cần lưu con trỏ ở từng nút. Đây là cách biểu diễn quen thuộc của **binary heap**, nhưng cũng có giới hạn rõ ràng khi cây thưa hoặc không hoàn chỉnh.
+A **binary tree** is a rooted tree in which each node has at most two distinct child positions: **left child** and **right child**. If the tree has a suitable shape, we can store values in an array in level order and use **index formulas** to locate the parent, left child, and right child without storing pointers in each node. This is the familiar representation of **binary heaps**, yet it also has clear limitations when a tree is sparse or not complete.
 
-Bài học thuộc chương **Cây cơ bản** của mô-đun cấu trúc dữ liệu. Trọng tâm là hiểu mối liên hệ giữa **hình dạng cây, vị trí mảng, bất biến chỉ số, chi phí bộ nhớ và thao tác**. Ta sẽ so sánh chỉ số bắt đầu từ 0 và từ 1, phân tích vì sao biểu diễn mảng rất hiệu quả cho cây hoàn chỉnh, và khi nào nên dùng các mảng liên kết chỉ số hoặc nút có con trỏ.
+This lesson belongs to the **Basic Trees** chapter of the data structures module. The focus is understanding the relationship among **tree shape, array positions, index invariants, memory cost, and operations**. We will compare 0-based and 1-based indexing, analyze why array representation excels for complete trees, and see when to prefer explicit child-index arrays or pointer-based nodes.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Áp dụng công thức cha/con trái/con phải cho cả quy ước **0-based** và **1-based**.
-2. Biểu diễn một cây nhị phân hoàn chỉnh bằng mảng liên tiếp theo thứ tự mức.
-3. Nhận ra khi nào bỏ qua các ô trống sẽ làm sai quan hệ trái/phải.
-4. Ước lượng bộ nhớ của cây thưa khi dùng chỉ số vị trí ngầm định.
-5. Cài đặt truy cập, duyệt và kiểm tra chỉ số an toàn trong Python/C.
-6. Chọn giữa mảng vị trí, mảng lưu chỉ số con và biểu diễn nút có liên kết.
+1. Apply parent/left-child/right-child formulas for both **0-based** and **1-based** conventions.
+2. Represent a complete binary tree using a contiguous array in level order.
+3. Recognize when omitting empty slots breaks left/right relationships.
+4. Estimate memory usage of sparse trees under implicit positional indexing.
+5. Implement safe indexed access, traversal, and bounds checking in Python/C.
+6. Choose among positional arrays, explicit child-index arrays, and linked node representations.
 
-## 1. Cây nhị phân: hai vị trí con có ý nghĩa
+## 1. Binary Trees: Two Meaningful Child Positions
 
-Một nút của cây nhị phân có thể có:
+A node in a binary tree can have:
 
-- Không có con.
-- Chỉ có con trái.
-- Chỉ có con phải.
-- Có cả con trái và con phải.
+- No children.
+- Only a left child.
+- Only a right child.
+- Both a left child and a right child.
 
-**Trái và phải là hai vị trí khác nhau.** Vì vậy, cây sau:
+**Left and right are two distinct positions.** Therefore, the trees below:
 
 ~~~text
       A                 A
@@ -30,9 +30,9 @@ Một nút của cây nhị phân có thể có:
     B                     B
 ~~~
 
-gồm hai cấu trúc khác nhau: ở cây bên trái, B là con trái của A; ở cây bên phải, B là con phải. Một biểu diễn chỉ lưu “A có một con B” mà không lưu vị trí sẽ làm mất thông tin này.
+are two different structures: in the left tree, B is the left child of A; in the right tree, B is the right child. A representation storing only "A has one child B" without position loses this information.
 
-Ví dụ một cây nhị phân:
+Example binary tree:
 
 ~~~text
               A
@@ -42,35 +42,35 @@ Ví dụ một cây nhị phân:
          D     E   F
 ~~~
 
-Ta có `left(A)=B`, `right(A)=C`, `left(B)=D`, `right(B)=null`, `left(C)=E`, `right(C)=F`. Nút B chỉ có con trái; ô con phải của B là **vắng mặt**, không được tự động kéo D sang vị trí phải.
+We have `left(A)=B`, `right(A)=C`, `left(B)=D`, `right(B)=null`, `left(C)=E`, `right(C)=F`. Node B has only a left child; B's right child slot is **absent**, and D must not be automatically shifted into the right slot.
 
-### Một số thuật ngữ hình dạng
+### Shape Terminology
 
-| Thuật ngữ | Định nghĩa |
+| Term | Definition |
 | --- | --- |
-| **Cây nhị phân đầy đủ theo nghĩa strict/full/proper** | Mỗi nút có 0 hoặc đúng 2 con; không có nút chỉ có một con |
-| **Cây nhị phân hoàn chỉnh (complete)** | Mọi mức trừ mức cuối đều đầy; mức cuối được điền từ trái sang phải, không để khoảng trống trước một nút còn tồn tại |
-| **Cây nhị phân hoàn hảo (perfect)** | Mọi nút trong có đúng 2 con và mọi lá ở cùng một mức; tất cả mức đều đầy |
-| **Cây nhị phân suy biến (skewed)** | Các nút chủ yếu nối thành một nhánh, ví dụ mỗi nút chỉ có con phải |
+| **Full / strict / proper binary tree** | Every node has 0 or 2 children; no node has only one child |
+| **Complete binary tree** | Every level except the last is full; the last level is filled from left to right, leaving no gap before any existing node |
+| **Perfect binary tree** | Every internal node has 2 children and all leaves lie at the same level; all levels are full |
+| **Skewed / degenerate binary tree** | Nodes are largely chained along one branch, e.g., every node has only a right child |
 
-Các thuật ngữ “full”, “complete” và “perfect” đôi khi được dịch khác nhau trong tài liệu. Bài này dùng tên tiếng Anh kèm định nghĩa để tránh nhầm lẫn. **Complete không đồng nghĩa với full**: cây có một nút chỉ có con trái vẫn có thể là complete nếu nó nằm đúng vị trí cuối cùng của mức cuối.
+The terms "full", "complete", and "perfect" are sometimes translated differently in textbooks. This lesson includes the English names alongside definitions to prevent confusion. **Complete is not synonymous with full**: a tree with a node having only a left child can still be complete if it sits at the very end of the last level.
 
-## 2. Ý tưởng lưu theo thứ tự mức
+## 2. The Idea of Storing in Level Order
 
-Với cây nhị phân **hoàn chỉnh**, ta đánh số các nút theo thứ tự từng mức (*level-order*): từ trên xuống dưới, trong mỗi mức đi từ trái sang phải.
+For a **complete** binary tree, we number nodes in **level order**: top to bottom, and within each level from left to right.
 
 ~~~text
-              A                 Mức 0
+              A                 Level 0
             /   \
-           B     C              Mức 1
+           B     C              Level 1
           / \   / \
-         D   E F   G            Mức 2
+         D   E F   G            Level 2
 
-Thứ tự mức: A, B, C, D, E, F, G
-Chỉ số:     0, 1, 2, 3, 4, 5, 6
+Level order: A, B, C, D, E, F, G
+Indices:     0, 1, 2, 3, 4, 5, 6
 ~~~
 
-Nếu lưu dãy trên vào mảng:
+Storing that sequence in an array:
 
 ~~~text
 index:   0    1    2    3    4    5    6
@@ -79,29 +79,29 @@ data:  │ A  │ B  │ C  │ D  │ E  │ F  │ G  │
        └────┴────┴────┴────┴────┴────┴────┘
 ~~~
 
-Không cần lưu `parent`, `left` hay `right` riêng cho từng nút: **vị trí của nút trong mảng đã mã hóa quan hệ cây**. Từ chỉ số i có thể tính trực tiếp chỉ số cha và hai con.
+No separate `parent`, `left`, or `right` pointers are needed per node: **each node's array position encodes the tree relationships**. From index i, you can compute the indices of its parent and two children directly.
 
-### Vì sao thứ tự mức tạo ra công thức đơn giản?
+### Why Does Level Order Produce Simple Formulas?
 
-Trong cây nhị phân hoàn chỉnh, các nút ở mức d chiếm một đoạn chỉ số liên tiếp. Nếu dùng chỉ số từ 0, mức d bắt đầu tại:
+In a complete binary tree, nodes at level d occupy a contiguous range of indices. Using 0-based indexing, level d starts at:
 
 \[
 2^d-1
 \]
 
-và kết thúc tại:
+and ends at:
 
 \[
 2^{d+1}-2.
 \]
 
-Mỗi nút có hai vị trí con tiềm năng, nên các vị trí của mức kế tiếp được ghép thành hai vị trí cho từng nút theo thứ tự: con trái trước, con phải sau. Vì thế các chỉ số con có biểu thức tuyến tính theo i.
+Each node has two potential child slots, so positions on the next level are paired two per node in order: left child first, right child second. Hence child indices are linear expressions in i.
 
-## 3. Công thức chỉ số với mảng bắt đầu từ 0
+## 3. Index Formulas for 0-Based Arrays
 
-Đây là quy ước thường gặp trong Python, C, C++ và nhiều ngôn ngữ khác. Gốc nằm ở `index = 0`.
+This is the standard convention in Python, C, C++, and many other languages. The root sits at `index = 0`.
 
-Với một nút ở chỉ số i:
+For a node at index i:
 
 \[
 \boxed{\operatorname{left}(i)=2i+1}
@@ -111,42 +111,42 @@ Với một nút ở chỉ số i:
 \boxed{\operatorname{right}(i)=2i+2}
 \]
 
-Nếu i khác 0, chỉ số cha là:
+If i is not 0, the parent index is:
 
 \[
 \boxed{\operatorname{parent}(i)=\left\lfloor\frac{i-1}{2}\right\rfloor}
 \]
 
-**Ví dụ:** nút ở index 2 là C:
+**Example:** node at index 2 is C:
 
-- Con trái: `2*2+1 = 5` → F.
-- Con phải: `2*2+2 = 6` → G.
-- Cha: `floor((2-1)/2) = 0` → A.
+- Left child: `2*2+1 = 5` → F.
+- Right child: `2*2+2 = 6` → G.
+- Parent: `floor((2-1)/2) = 0` → A.
 
-### Bảng tra cứu cho cây bảy nút
+### Lookup Table for the Seven-Node Tree
 
-| Chỉ số i | Giá trị | Cha `floor((i-1)/2)` | Con trái `2i+1` | Con phải `2i+2` |
+| Index i | Value | Parent `floor((i-1)/2)` | Left child `2i+1` | Right child `2i+2` |
 | ---: | --- | ---: | ---: | ---: |
-| 0 | A | Không có | 1 (B) | 2 (C) |
+| 0 | A | None | 1 (B) | 2 (C) |
 | 1 | B | 0 (A) | 3 (D) | 4 (E) |
 | 2 | C | 0 (A) | 5 (F) | 6 (G) |
-| 3 | D | 1 (B) | 7 (ngoài mảng) | 8 (ngoài mảng) |
-| 4 | E | 1 (B) | 9 (ngoài mảng) | 10 (ngoài mảng) |
-| 5 | F | 2 (C) | 11 (ngoài mảng) | 12 (ngoài mảng) |
-| 6 | G | 2 (C) | 13 (ngoài mảng) | 14 (ngoài mảng) |
+| 3 | D | 1 (B) | 7 (out of bounds) | 8 (out of bounds) |
+| 4 | E | 1 (B) | 9 (out of bounds) | 10 (out of bounds) |
+| 5 | F | 2 (C) | 11 (out of bounds) | 12 (out of bounds) |
+| 6 | G | 2 (C) | 13 (out of bounds) | 14 (out of bounds) |
 
-Với mảng có n phần tử liên tiếp và biểu diễn cây hoàn chỉnh:
+In a contiguous array of n elements representing a complete tree:
 
-- Nút i có con trái nếu `2i+1 < n`.
-- Nút i có con phải nếu `2i+2 < n`.
-- Nút i là gốc nếu `i == 0`.
-- Nút i khác gốc có cha tại `floor((i-1)/2)`.
+- Node i has a left child if `2i+1 < n`.
+- Node i has a right child if `2i+2 < n`.
+- Node i is the root if `i == 0`.
+- Non-root node i has its parent at `floor((i-1)/2)`.
 
-**Không truy cập con chỉ vì công thức trả ra một số.** Phải kiểm tra chỉ số có nằm trong vùng chứa nút hay không. Với biểu diễn có ô trống tường minh, còn phải kiểm tra ô ấy có thực sự chứa nút.
+**Do not access a child merely because the formula yields an integer.** Verify that the index lies within the occupied range. In representations with explicit empty slots, also verify that the slot actually holds a node.
 
-## 4. Công thức chỉ số với mảng bắt đầu từ 1
+## 4. Index Formulas for 1-Based Arrays
 
-Một số tài liệu thuật toán và cách cài đặt heap dành `array[0]` làm ô không dùng, để gốc ở index 1. Khi đó:
+Some algorithm texts and heap implementations leave `array[0]` unused, placing the root at index 1. Then:
 
 \[
 \boxed{\operatorname{left}(i)=2i}
@@ -159,7 +159,7 @@ Một số tài liệu thuật toán và cách cài đặt heap dành `array[0]`
 \quad (i>1).
 \]
 
-Ví dụ:
+Example:
 
 ~~~text
 index:       1
@@ -168,49 +168,49 @@ index:       1
           / \ / \
          4  5 6  7
 
-array[0] không dùng
+array[0] unused
 array[1..7] = [A, B, C, D, E, F, G]
 ~~~
 
-Hai hệ công thức là **tương đương**, chỉ khác quy ước chỉ số:
+Both formula sets are **equivalent**, differing only in index convention:
 
-| Quan hệ | 0-based | 1-based |
+| Relationship | 0-based | 1-based |
 | --- | --- | --- |
-| Gốc | 0 | 1 |
-| Cha của i | `floor((i-1)/2)`, khi i > 0 | `floor(i/2)`, khi i > 1 |
-| Con trái | `2i+1` | `2i` |
-| Con phải | `2i+2` | `2i+1` |
-| Số nút | Mảng `0..n-1` | Mảng `1..n`, ô 0 bỏ trống |
+| Root | 0 | 1 |
+| Parent of i | `floor((i-1)/2)`, for i > 0 | `floor(i/2)`, for i > 1 |
+| Left child | `2i+1` | `2i` |
+| Right child | `2i+2` | `2i+1` |
+| Node range | Array `0..n-1` | Array `1..n`, slot 0 unused |
 
-**Không trộn công thức hai quy ước.** Nếu gốc ở index 0 mà tính con trái bằng `2i`, bạn sẽ nhận sai quan hệ ngay ở nút gốc.
+**Never mix formulas from the two conventions.** If the root sits at index 0 and you compute left child as `2i`, relationships break immediately at the root.
 
-### Chuyển đổi chỉ số giữa hai quy ước
+### Converting Indices Between Conventions
 
-Với cùng một nút:
+For the same node:
 
 \[
 i_{\text{1-based}}=i_{\text{0-based}}+1.
 \]
 
-Ví dụ nút B ở index 1 trong 0-based sẽ ở index 2 trong 1-based. Đây là phép đổi vị trí mảng; giá trị và cấu trúc cây không thay đổi.
+For instance, node B at index 1 in 0-based sits at index 2 in 1-based. This is simply an array index shift; node values and tree structure remain unchanged.
 
-## 5. Tính mức và vị trí của nút
+## 5. Computing Node Level and Position
 
-Với quy ước 0-based, nút ở index i nằm tại độ sâu:
+Under 0-based indexing, a node at index i lies at depth:
 
 \[
 \boxed{\operatorname{depth}(i)=\lfloor\log_2(i+1)\rfloor.}
 \]
 
-Vì mức d bắt đầu tại `2^d-1`, ta tìm d sao cho:
+Because level d starts at `2^d-1`, we find d such that:
 
 \[
 2^d\le i+1<2^{d+1}.
 \]
 
-Ví dụ:
+Examples:
 
-| i | i+1 | `floor(log2(i+1))` | Mức |
+| i | i+1 | `floor(log2(i+1))` | Level |
 | ---: | ---: | ---: | ---: |
 | 0 | 1 | 0 | 0 |
 | 1 | 2 | 1 | 1 |
@@ -221,37 +221,37 @@ Ví dụ:
 | 6 | 7 | 2 | 2 |
 | 7 | 8 | 3 | 3 |
 
-Với chỉ số 1-based, độ sâu là `floor(log2(i))`.
+With 1-based indexing, depth is `floor(log2(i))`.
 
-### Số nút tối đa theo chiều cao
+### Maximum Nodes by Height
 
-Một cây nhị phân hoàn hảo có mức từ 0 đến h, tổng số nút:
+A perfect binary tree has levels 0 through h, with total nodes:
 
 \[
 1+2+4+\cdots+2^h=2^{h+1}-1.
 \]
 
-Một cây nhị phân hoàn chỉnh có chiều cao h có từ:
+A complete binary tree of height h has between:
 
 \[
 2^h
 \]
 
-đến:
+and:
 
 \[
 2^{h+1}-1
 \]
 
-nút. Nhờ vậy, mảng 0-based dài n đủ chứa toàn bộ cây hoàn chỉnh; **không cần ô trống ở giữa**.
+nodes. Consequently, a 0-based array of length n suffices for the entire complete tree; **no empty slots are needed in between**.
 
-Với cây chỉ có n nút, chiều cao của cây hoàn chỉnh là `floor(log2(n))` theo quy ước đếm cạnh. Công thức này **không đúng cho mọi cây nhị phân bất kỳ**: cây lệch có thể cao tới n−1 cạnh.
+For a tree with n nodes, the height of a complete tree is `floor(log2(n))` under edge counting. This formula **does not hold for arbitrary binary trees**: a skewed tree can have height up to n−1 edges.
 
-## 6. Vì sao công thức ngầm định phù hợp nhất với cây hoàn chỉnh?
+## 6. Why Do Implicit Formulas Best Fit Complete Trees?
 
-Công thức `left(i)=2i+1` và `right(i)=2i+2` gán cho mỗi nút hai **vị trí tiềm năng**. Trong một cây hoàn chỉnh, các vị trí tồn tại được điền từ trái sang phải, nên mảng có n phần tử liên tiếp là đủ. Nhưng với cây nhị phân tùy ý, có thể thiếu một con ở giữa trong khi những nút ở phía sau vẫn tồn tại.
+The formulas `left(i)=2i+1` and `right(i)=2i+2` assign each node two **potential child positions**. In a complete tree, existing positions are filled from left to right, so a contiguous n-element array suffices. In an arbitrary binary tree, however, an earlier child can be missing while later nodes exist.
 
-Xét cây:
+Consider the tree:
 
 ~~~text
               A
@@ -261,13 +261,13 @@ Xét cây:
          D     E   F
 ~~~
 
-Nếu chỉ lưu sáu giá trị thành `[A, B, C, D, E, F]`, công thức 0-based sẽ diễn giải:
+If we pack just the six values as `[A, B, C, D, E, F]`, the 0-based formulas interpret:
 
-- A ở 0: B là con trái, C là con phải — đúng.
-- B ở 1: D là con trái, **E bị hiểu thành con phải** — sai, vì B không có con phải.
-- C ở 2: F bị hiểu thành con trái — sai, vì con trái thực tế của C là E.
+- A at 0: B is left child, C is right child — correct.
+- B at 1: D is left child, **E is interpreted as right child** — wrong, because B has no right child.
+- C at 2: F is interpreted as left child — wrong, because C's actual left child is E.
 
-Muốn giữ công thức chỉ số, phải **giữ cả vị trí vắng mặt**:
+To preserve the index formulas, we must **retain absent positions**:
 
 ~~~text
 index:   0    1    2    3       4       5    6
@@ -281,11 +281,11 @@ left(C)  = index 5 = E
 right(C) = index 6 = F
 ~~~
 
-Như vậy, công thức vẫn đúng, nhưng mảng phải lưu **ô trống** để bảo toàn vị trí. Với cây càng thưa, các ô trống có thể chiếm phần lớn bộ nhớ.
+Now the formulas work, yet the array must store **empty slots** to preserve positions. The sparser the tree, the larger the fraction of memory wasted on empty slots.
 
-### Ví dụ một nhánh lệch
+### Example of a Skewed Branch
 
-Nếu mỗi nút chỉ có **con trái**, các chỉ số theo công thức 0-based là:
+If every node has only a **left child**, 0-based indices are:
 
 ~~~text
        A             index 0
@@ -296,30 +296,30 @@ Nếu mỗi nút chỉ có **con trái**, các chỉ số theo công thức 0-ba
   /
  D                   index 7
 
-Các vị trí: 0, 1, 3, 7, ...
+Positions: 0, 1, 3, 7, ...
 ~~~
 
-Ở độ sâu d, nút trên đường toàn con trái có index `2^d-1`. Mảng phải có ít nhất `2^d` ô để chứa nó, trong khi cây chỉ có `d+1` nút. Với đường toàn con phải, chỉ số là `2^{d+1}-2`, còn lớn hơn. Vì vậy, một cây chỉ có n nút có thể cần **Θ(2^n)** ô nếu dùng chỉ số vị trí ngầm định theo hình dạng trong trường hợp lệch cực đoan.
+At depth d, the node on an all-left path has index `2^d-1`. The array needs at least `2^d` slots to hold it while the tree contains only `d+1` nodes. On an all-right path, the index is `2^{d+1}-2`, even larger. Hence, a tree with only n nodes can require **Θ(2^n)** slots under implicit positional indexing in the extreme skewed case.
 
-**Kết luận:** biểu diễn vị trí bằng mảng là rất hiệu quả khi cây **complete hoặc gần complete**. Không nên dùng công thức chỉ số ngầm định làm biểu diễn tổng quát cho cây nhị phân thưa có chiều cao lớn.
+**Conclusion:** positional array representation is highly efficient when the tree is **complete or nearly complete**. Do not use implicit index formulas as a general representation for tall sparse binary trees.
 
-### Đệm ô trống không phải lúc nào cũng là giá trị None
+### Empty-Slot Markers Are Not Always None
 
-Nếu kiểu dữ liệu của nút có thể chứa `None`, `null` hoặc một giá trị đặc biệt khác, không thể dùng chính giá trị ấy để biểu diễn “không có nút”. Hãy dùng:
+If node values can legitimately be `None`, `null`, or another special value, you cannot reuse that value to represent "no node". Instead, use:
 
-- Một **sentinel riêng** không thể là giá trị hợp lệ.
-- Một mảng trạng thái/bitmap `occupied[i]` song song với mảng dữ liệu.
-- Một kiểu tùy chọn như `Optional<T>` trong ngôn ngữ hỗ trợ.
+- A **dedicated sentinel** that cannot be a valid value.
+- A parallel status/bitmap array `occupied[i]` alongside the data array.
+- An option type such as `Optional<T>` in languages that support it.
 
-Phân biệt **ô chưa có nút** với **nút có giá trị rỗng hợp lệ** là một phần của bất biến dữ liệu.
+Distinguishing an **unoccupied slot** from a **node holding a valid null value** is part of the data invariant.
 
-## 7. Ba cách lưu cây nhị phân bằng mảng
+## 7. Three Ways to Store a Binary Tree in Arrays
 
-Không phải mọi cách “lưu cây bằng mảng” đều dùng công thức `2i+1` và `2i+2`. Cần phân biệt ba thiết kế:
+Not every "array-backed tree" uses `2i+1` and `2i+2`. Distinguish three designs:
 
-### 7.1. Mảng vị trí ngầm định
+### 7.1. Implicit Positional Array
 
-Mảng lưu nút đúng vị trí level-order, công thức cha/con được suy ra trực tiếp từ index:
+The array stores nodes at level-order positions, and parent/child relationships are derived directly from indices:
 
 ~~~text
 index i:
@@ -328,11 +328,11 @@ index i:
     right  = 2*i + 2
 ~~~
 
-**Ưu điểm:** ít metadata, cha/con tính O(1), rất gọn với complete tree. **Nhược điểm:** cây thưa có thể tạo rất nhiều ô trống; chèn/xóa tùy ý có thể làm thay đổi vị trí của nhiều nút hoặc để lại khoảng trống.
+**Pros:** minimal metadata, O(1) parent/child arithmetic, very compact for complete trees. **Cons:** sparse trees can create massive empty space; arbitrary inserts/deletes can force relocating many nodes or leaving gaps.
 
-### 7.2. Mảng lưu chỉ số con tường minh
+### 7.2. Array with Explicit Child Indices
 
-Ta cấp một ID liên tiếp cho từng nút, nhưng lưu rõ chỉ số của con trái/phải:
+Assign consecutive IDs to nodes, while explicitly storing left/right child indices:
 
 ~~~text
 index | value | left_index | right_index
@@ -345,14 +345,14 @@ index | value | left_index | right_index
   5   |   F   |    -1      |     -1
 
 root_index = 0
-left_index/right_index = -1 nghĩa là không có con.
+left_index/right_index = -1 means no child.
 ~~~
 
-Ở đây các nút được đóng gói liên tiếp trong mảng, còn quan hệ trái/phải được ghi bằng **chỉ số tường minh**. Vì vậy, cây thưa không cần giữ các vị trí trống theo công thức. Mỗi nút cần thêm hai trường chỉ số con; thao tác lấy con vẫn O(1). Nếu muốn đi ngược lên cha nhanh, có thể thêm `parent_index`.
+Here nodes are packed contiguously in the array, while left/right relationships are recorded as **explicit indices**. Sparse trees therefore need no formula-induced empty slots. Each node adds two child-index fields; child access stays O(1). If fast upward navigation is needed, add `parent_index`.
 
-### 7.3. Mảng chứa bản ghi nút hoặc đối tượng Node
+### 7.3. Array of Node Records or Objects
 
-Mỗi phần tử là một bản ghi gồm giá trị và liên kết tới con:
+Each array element is a record holding a value and links to children:
 
 ~~~text
 Node:
@@ -364,45 +364,45 @@ nodes = [Node(...), Node(...), ...]
 root = nodes[0]
 ~~~
 
-Mảng chỉ là nơi lưu các đối tượng; quan hệ cây được biểu diễn bởi tham chiếu `left/right`. Nó không dùng công thức chỉ số ngầm định. Cách này dễ mở rộng sang cây động, nhưng vẫn phải quản lý vòng đời đối tượng và nguy cơ tạo chu trình/nhiều cha.
+The array merely houses the objects; tree relationships are represented by `left/right` references. It does not use implicit index formulas. This easily accommodates dynamic trees, though object lifetimes and cycle/multi-parent risks must still be managed.
 
-| Tiêu chí | Mảng vị trí ngầm định | Mảng chỉ số con tường minh | Mảng các đối tượng Node |
+| Criterion | Implicit positional array | Explicit child-index array | Array of Node objects |
 | --- | --- | --- | --- |
-| Hình dạng phù hợp | Complete/gần complete | Cây bất kỳ | Cây bất kỳ |
-| Lấy cha/con | Tính bằng công thức O(1) | Đọc chỉ số O(1) | Đọc tham chiếu O(1) |
-| Ô trống do hình dạng | Có thể rất nhiều | Không cần | Không cần |
-| Metadata mỗi nút | Ít | Hai chỉ số con, tùy chọn parent | Hai tham chiếu, tùy chọn parent |
-| Chèn/xóa tùy ý | Có thể phải tái bố trí | Sửa liên kết và quản lý slot | Sửa liên kết |
-| Phù hợp điển hình | Heap nhị phân | Cây thưa cần mảng liên tục/ID | Cây tổng quát trong ứng dụng |
+| Suitable shapes | Complete / nearly complete | Any tree | Any tree |
+| Get parent/children | Computed by O(1) formula | Read index in O(1) | Read reference in O(1) |
+| Empty slots from shape | Potentially huge | None needed | None needed |
+| Per-node metadata | Minimal | Two child indices, optional parent | Two references, optional parent |
+| Arbitrary insert/delete | May require relocation | Update links and manage slots | Update links |
+| Typical fit | Binary heaps | Sparse trees needing contiguous array/IDs | General application trees |
 
-## 8. Truy cập và duyệt cây bằng chỉ số
+## 8. Accessing and Traversing Trees via Indices
 
-Với mảng vị trí ngầm định, các thao tác cơ bản có thể viết:
+With an implicit positional array, basic operations can be written as:
 
 ~~~text
 parent_index(i):
-    nếu i == 0: không có cha
-    ngược lại: return (i - 1) // 2
+    if i == 0: no parent
+    else: return (i - 1) // 2
 
 left_index(i, n):
     candidate = 2*i + 1
-    nếu candidate < n: return candidate
-    ngược lại: không có con trái
+    if candidate < n: return candidate
+    else: no left child
 
 right_index(i, n):
     candidate = 2*i + 2
-    nếu candidate < n: return candidate
-    ngược lại: không có con phải
+    if candidate < n: return candidate
+    else: no right child
 ~~~
 
-Với cây complete được lưu liên tiếp và n là số nút, **level-order chính là thứ tự mảng**: đọc lần lượt `data[0]` tới `data[n-1]`. Không cần queue phụ để duyệt theo mức.
+For a contiguously stored complete tree of n nodes, **level-order is simply array order**: read `data[0]` through `data[n-1]` sequentially. No auxiliary queue is needed for level-order traversal.
 
-Các kiểu duyệt khác cần sử dụng quan hệ chỉ số:
+Other traversals use the index relationships:
 
-- **Preorder:** thăm nút, rồi cây con trái, rồi cây con phải.
-- **Inorder:** thăm cây con trái, nút, cây con phải.
-- **Postorder:** thăm cây con trái, cây con phải, rồi nút.
-- **Level-order:** đọc theo thứ tự chỉ số tăng dần với mảng complete.
+- **Preorder:** visit node, then left subtree, then right subtree.
+- **Inorder:** visit left subtree, node, right subtree.
+- **Postorder:** visit left subtree, right subtree, then node.
+- **Level-order:** scan ascending indices for a complete array.
 
 ~~~text
               A
@@ -417,45 +417,45 @@ Postorder:   D, E, B, F, G, C, A
 Level-order: A, B, C, D, E, F, G
 ~~~
 
-**Inorder có ý nghĩa đặc biệt với cây nhị phân** vì vị trí trái và phải được phân biệt. Với cây tổng quát có số con bất kỳ, không có inorder mặc định nếu chưa định nghĩa thêm.
+**Inorder has special significance for binary trees** because left and right slots are distinguished. General trees with arbitrary child counts have no default inorder unless defined explicitly.
 
-### Độ sâu từ chỉ số và chiều cao cây
+### Depth from Index and Tree Height
 
-Trong mảng complete, độ sâu của index i có thể tính bằng `floor(log2(i+1))`. Nếu mảng chứa n nút, chiều cao cây là:
+In a complete array, the depth of index i can be computed as `floor(log2(i+1))`. If the array contains n nodes, tree height is:
 
 \[
 h=\lfloor\log_2 n\rfloor
 \]
 
-theo quy ước chiều cao đếm số cạnh. Truy vấn độ sâu bằng công thức mất O(1) theo mô hình số nguyên từ máy có phép tìm bit/log hằng hoặc số bit giới hạn. Nếu ngôn ngữ xử lý số nguyên tùy ý và n rất lớn, chi phí thao tác số cũng cần xét.
+under edge-counting height. Depth lookup by formula takes O(1) in a machine-word integer model with constant-time bit-scan/log or bounded bit width. For arbitrary-precision integers with huge n, arithmetic bit cost also applies.
 
-## 9. Chèn và xóa trong mảng vị trí
+## 9. Inserting and Deleting in a Positional Array
 
-Với **complete tree**, hình dạng yêu cầu các vị trí từ 0 tới n−1 được lấp liên tiếp. Vì vậy, nếu ta muốn duy trì complete:
+In a **complete tree**, the shape requires indices 0 through n−1 to be filled contiguously. Therefore, to maintain completeness:
 
-- **Thêm nút:** thêm vào cuối mảng, tức index n; vị trí này là vị trí trống tiếp theo trong thứ tự level-order.
-- **Xóa nút cuối:** bỏ phần tử ở index n−1; hình dạng còn lại vẫn complete.
-- **Xóa một nút bất kỳ:** nếu chỉ đặt ô đó thành trống, có thể phá tính complete; nếu chuyển nút cuối vào vị trí bị xóa, phải cập nhật mọi liên kết/metadata liên quan theo hợp đồng cấu trúc.
+- **Insert a node:** append at the end of the array (index n), which is the next open slot in level order.
+- **Delete the last node:** drop the element at index n−1; the remaining shape stays complete.
+- **Delete an arbitrary node:** merely clearing that slot breaks completeness; if moving the last node into the vacated slot, update all relevant links/metadata per the structure's contract.
 
-Đây là lý do heap nhị phân thường thêm phần tử ở cuối rồi **sift-up**, và xóa gốc bằng cách chuyển phần tử cuối lên gốc rồi **sift-down**. Các bước điều chỉnh thứ tự khóa là một phần của heap; công thức chỉ số chỉ giải quyết **quan hệ vị trí**.
+This is why binary heaps insert at the end and **sift-up**, and delete the root by moving the last element to the root and **sift-down**. Key-reordering steps belong to heaps; index formulas handle only **positional relationships**.
 
-### Ví dụ thêm vào complete tree
+### Example: Appending to a Complete Tree
 
 ~~~text
-Trước:                    Sau khi thêm H:
+Before:                    After inserting H:
        A                         A
       / \                       / \
      B   C                     B   C
-    / \                       / \
-   D   E                     D   E
+    / \                       / \ /
+   D   E                     D  E H
 
-Mảng [A,B,C,D,E]          Mảng [A,B,C,D,E,H]
-H được thêm tại index 5, tức con trái của C.
+Array [A,B,C,D,E]          Array [A,B,C,D,E,H]
+H is added at index 5, i.e., C's left child.
 ~~~
 
-### Xóa một nút giữa mảng không phải lúc nào cũng đơn giản
+### Deleting an Interior Node Is Not Always Simple
 
-Với cây complete:
+In a complete tree:
 
 ~~~text
        A
@@ -465,14 +465,14 @@ Với cây complete:
    D  E F
 ~~~
 
-Nếu xóa B tại index 1 và chỉ để trống ô 1, các nút D, E, F vẫn còn ở những vị trí phía sau nhưng cây không còn complete. Nếu di chuyển nút cuối F lên index 1, quan hệ trái/phải của các nút con phải được cập nhật theo ý nghĩa của thao tác. Với heap, cách di chuyển này có quy tắc cụ thể và sau đó cần khôi phục thứ tự heap; với cây nhị phân tổng quát, **không thể tự suy ra** việc di chuyển ấy bảo toàn ngữ nghĩa dữ liệu.
+If B at index 1 is deleted and slot 1 is simply left blank, nodes D, E, F remain at later slots yet the tree is no longer complete. Moving the last node F up to index 1 changes child relationships semantically. For heaps, this swap has a well-defined rule followed by heap restoration; for a general binary tree, **you cannot assume** that moving F preserves data semantics.
 
-## 10. Liên hệ với binary heap
+## 10. Connection to Binary Heaps
 
-**Binary heap** thường được lưu bằng mảng vì nó luôn duy trì hình dạng **cây nhị phân hoàn chỉnh**. Nhờ không có ô trống giữa các nút, các công thức chỉ số hoạt động trực tiếp:
+A **binary heap** is normally stored in an array because it always maintains a **complete binary tree** shape. With no gaps between nodes, index formulas work directly:
 
 ~~~text
-Min-heap ví dụ:
+Example min-heap:
 
           2
         /   \
@@ -483,28 +483,28 @@ Min-heap ví dụ:
 array = [2, 5, 4, 9, 7, 8]
 ~~~
 
-Với 0-based:
+With 0-based indexing:
 
-- Gốc ở index 0 là phần tử nhỏ nhất trong min-heap.
-- Cha/con lấy bằng các công thức `(i-1)//2`, `2i+1`, `2i+2`.
-- Chèn mới ở cuối mảng, rồi **sift-up** qua các cha: O(log n) vì chiều cao complete tree là O(log n).
-- Xóa gốc: thay bằng phần tử cuối, giảm kích thước, rồi **sift-down**: O(log n).
-- Xem gốc: O(1).
+- Root at index 0 is the minimum element in a min-heap.
+- Parent/children use `(i-1)//2`, `2i+1`, `2i+2`.
+- Insert at array end, then **sift-up** through parents: O(log n) because complete tree height is O(log n).
+- Delete root: replace with last element, shrink size, then **sift-down**: O(log n).
+- Peek root: O(1).
 
-**Công thức chỉ số không phải tính chất heap.** Một mảng có thể biểu diễn complete binary tree nhưng chưa chắc là heap. Heap còn phải thỏa **heap-order property**: trong min-heap, khóa cha không lớn hơn khóa con; trong max-heap, khóa cha không nhỏ hơn khóa con.
+**Index formulas are not the heap property.** An array can represent a complete binary tree without being a heap. A heap must also satisfy the **heap-order property**: in a min-heap, parent key ≤ child keys; in a max-heap, parent key ≥ child keys.
 
-| Cấu trúc | Hình dạng | Điều kiện thứ tự |
+| Structure | Shape | Ordering condition |
 | --- | --- | --- |
-| Cây nhị phân hoàn chỉnh lưu bằng mảng | Các mức đầy, mức cuối điền trái sang phải | Không bắt buộc có thứ tự khóa |
-| Min-heap | Cây nhị phân hoàn chỉnh | Cha ≤ các con |
-| Max-heap | Cây nhị phân hoàn chỉnh | Cha ≥ các con |
-| BST | Có thể không complete | Khóa cây trái < nút < khóa cây phải theo quy ước |
+| Complete binary tree stored in array | Levels full, last level filled left to right | No key ordering required |
+| Min-heap | Complete binary tree | Parent ≤ children |
+| Max-heap | Complete binary tree | Parent ≥ children |
+| BST | Need not be complete | Left subtree keys < node < right subtree keys per convention |
 
-Không được suy ra từ việc một cây được lưu bằng mảng rằng nó tự động là **heap** hoặc **BST**.
+Do not infer from array storage that a tree is automatically a **heap** or **BST**.
 
-## 11. Cài đặt Python: truy cập mảng complete và giữ ô trống
+## 11. Python Implementation: Complete Array Access and Handling Empty Slots
 
-Ví dụ sau sử dụng một sentinel riêng để phân biệt **ô không có nút** với **giá trị nút có thể là None**. Lớp hỗ trợ cả mảng complete không có khoảng trống và cây thưa được biểu diễn bằng placeholder theo đúng công thức chỉ số.
+The example below uses a dedicated sentinel to distinguish **an empty slot** from **a valid node value that happens to be None**. The class supports both gap-free complete arrays and sparse trees represented with placeholders under the index formulas.
 
 ~~~python
 EMPTY = object()
@@ -522,25 +522,25 @@ class ArrayBinaryTree:
 
     def value_at(self, index):
         if not self._has_node(index):
-            raise IndexError("Không có nút tại vị trí này")
+            raise IndexError("No node at this position")
         return self._slots[index]
 
     def parent_index(self, index):
         if not self._has_node(index):
-            raise IndexError("Nút không tồn tại")
+            raise IndexError("Node does not exist")
         if index == 0:
             return None
         return (index - 1) // 2
 
     def left_index(self, index):
         if not self._has_node(index):
-            raise IndexError("Nút không tồn tại")
+            raise IndexError("Node does not exist")
         child = 2 * index + 1
         return child if self._has_node(child) else None
 
     def right_index(self, index):
         if not self._has_node(index):
-            raise IndexError("Nút không tồn tại")
+            raise IndexError("Node does not exist")
         child = 2 * index + 2
         return child if self._has_node(child) else None
 
@@ -571,13 +571,13 @@ class ArrayBinaryTree:
         return result
 
 
-# Complete tree: mọi ô từ 0 đến 6 đều có nút.
+# Complete tree: every slot from 0 to 6 holds a node.
 complete = ArrayBinaryTree(["A", "B", "C", "D", "E", "F", "G"])
 print(complete.parent_index(5))  # 2
 print(complete.children(2))      # [(5, 'F'), (6, 'G')]
 print(complete.preorder())       # ['A', 'B', 'D', 'E', 'C', 'F', 'G']
 
-# Cây thưa: B thiếu con phải, C vẫn có hai con.
+# Sparse tree: B lacks right child, C still has two children.
 sparse = ArrayBinaryTree([
     "A", "B", "C", "D", EMPTY, "E", "F"
 ])
@@ -585,21 +585,21 @@ print(sparse.children(1))        # [(3, 'D')]
 print(sparse.children(2))        # [(5, 'E'), (6, 'F')]
 print(sparse.preorder())         # ['A', 'B', 'D', 'C', 'E', 'F']
 
-# None là một giá trị nút hợp lệ, không phải placeholder.
+# None is a valid node value, not a placeholder.
 with_none = ArrayBinaryTree(["root", None])
 print(with_none.value_at(1) is None)  # True
 ~~~
 
-**Giới hạn quan trọng:** ví dụ cho phép cây thưa bằng placeholder, nhưng nó không giải quyết vấn đề lãng phí ô khi cây lệch sâu. `slots` vẫn phải dài tới chỉ số lớn nhất có nút cộng một. Với cây tùy ý có chiều cao lớn, nên chọn **mảng chỉ số con tường minh** hoặc đối tượng Node thay vì cố dùng mảng vị trí.
+**Important limitation:** the example allows sparse trees using placeholders, yet does not solve slot waste when trees skew deep. `slots` must still span up to the largest occupied index plus one. For arbitrary tall trees, prefer **explicit child-index arrays** or Node objects instead of forcing positional arrays.
 
-### Kiểm tra bố trí có hợp lệ không?
+### Checking Whether a Layout Is Valid
 
-Với cách biểu diễn vị trí có sentinel, một điều kiện cơ bản là **mọi nút khác gốc phải có cha tồn tại**. Với 0-based, cha của i>0 là `(i-1)//2`. Nếu ô cha là EMPTY thì ô i không thể là một nút hợp lệ trong cùng cây.
+In a sentinel-based positional representation, a basic requirement is that **every non-root node must have an existing parent**. Under 0-based indexing, the parent of i>0 is `(i-1)//2`. If the parent slot is EMPTY, slot i cannot be a valid node in the same tree.
 
 ~~~python
 def validate_position_array(slots):
     if not slots:
-        return True  # Cây rỗng được chấp nhận theo API này.
+        return True  # Empty tree accepted by this API.
     if slots[0] is EMPTY:
         return all(value is EMPTY for value in slots)
 
@@ -616,9 +616,9 @@ assert validate_position_array(["A", "B", "C", "D", EMPTY, "E", "F"])
 assert not validate_position_array(["A", EMPTY, "C", "D"])
 ~~~
 
-Điều kiện trên kiểm tra bố trí có gốc hợp lệ theo công thức vị trí, nhưng **không tự khẳng định cây là complete**. Muốn là complete, các nút phải chiếm đúng một đoạn liên tiếp từ index 0: không có EMPTY nằm trước một nút có mặt. Ví dụ mảng `["A","B","C","D"]` là complete; `["A","B","C","D",EMPTY,"E"]` là cây nhị phân hợp lệ nhưng không complete.
+This condition verifies a valid rooted layout under positional formulas, yet **does not prove the tree is complete**. To be complete, nodes must occupy a contiguous prefix from index 0: no EMPTY before any occupied slot. For example, `["A","B","C","D"]` is complete; `["A","B","C","D",EMPTY,"E"]` is a valid binary tree layout yet not complete.
 
-### Duyệt inorder và postorder bằng chỉ số
+### Inorder and Postorder Traversals via Indices
 
 ~~~python
 def inorder(slots):
@@ -655,32 +655,32 @@ print(postorder(["A", "B", "C", "D", "E", "F", "G"]))
 # ['D', 'E', 'B', 'F', 'G', 'C', 'A']
 ~~~
 
-Các hàm đệ quy này giả định cây có độ sâu vừa đủ để không vượt giới hạn lời gọi hàm của Python. Với cây rất sâu hoặc dữ liệu không đáng tin, dùng stack tường minh và xác minh cấu trúc trước khi duyệt. Với cây complete có n nút, độ sâu O(log n); với cây lệch được biểu diễn bằng placeholder, chiều sâu có thể O(n) nhưng **độ dài mảng còn có thể tăng theo hàm mũ**.
+These recursive functions assume the tree is shallow enough not to exceed Python's call limit. For very deep trees or untrusted data, use an explicit stack and validate structure before traversing. On a complete n-node tree, depth is O(log n); on a skewed tree represented with placeholders, depth can be O(n) while **array length can grow exponentially**.
 
-## 12. Cài đặt C: tính chỉ số có kiểm tra biên và tràn số
+## 12. C Implementation: Index Arithmetic with Bounds and Overflow Checks
 
-Trong C, công thức `2*i+1` có thể gây **tràn số nguyên không dấu** nếu i rất lớn. Không nên tính chỉ số trước rồi mới kiểm tra nó nhỏ hơn capacity. Hãy biến điều kiện `2*i+1 < count` thành:
+In C, `2*i+1` can cause **unsigned integer overflow** if i is very large. Never compute the index first and then check whether it is below capacity. Instead, rewrite `2*i+1 < count` as:
 
 \[
 i\le\left\lfloor\frac{count-2}{2}\right\rfloor
-\quad\text{với }count\ge2.
+\quad\text{for }count\ge2.
 \]
 
-Tương tự, điều kiện `2*i+2 < count` trở thành:
+Similarly, `2*i+2 < count` becomes:
 
 \[
 i\le\left\lfloor\frac{count-3}{2}\right\rfloor
-\quad\text{với }count\ge3.
+\quad\text{for }count\ge3.
 \]
 
-Nhờ kiểm tra trước, phép nhân và cộng sau đó nằm trong giới hạn count.
+By checking first, subsequent multiplication and addition stay within `count`.
 
 ~~~c
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdio.h>
 
-/* count là số ô được cấp trong mảng; out nhận chỉ số con. */
+/* count is the number of allocated array slots; out receives child index. */
 static bool left_child_index(size_t parent,
                              size_t count,
                              size_t *out) {
@@ -711,7 +711,7 @@ static bool parent_index(size_t child,
                          size_t count,
                          size_t *out) {
     if (out == NULL || child >= count || child == 0) {
-        return false; /* Gốc không có cha. */
+        return false; /* Root has no parent. */
     }
     *out = (child - 1) / 2;
     return true;
@@ -732,26 +732,26 @@ int main(void) {
         printf("parent(F) = %s at %zu\n", tree[index], index);
     }
     if (!right_child_index(3, count, &index)) {
-        puts("D khong co con phai trong mang nay");
+        puts("D has no right child in this array");
     }
     return 0;
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 left(C) = F at 5
 right(C) = G at 6
 parent(F) = C at 2
-D khong co con phai trong mang nay
+D has no right child in this array
 ~~~
 
-**Phạm vi mã C:** mảng ví dụ là complete và mọi ô từ 0 tới count−1 đều chứa nút. Với cây thưa có placeholder, hàm chỉ số cho biết ô có nằm trong mảng hay không; chương trình còn phải kiểm tra **trạng thái ô** trước khi đọc giá trị. `count` phải là số ô đã cấp hợp lệ, không phải một con số lấy từ dữ liệu ngoài mà chưa kiểm tra.
+**Scope of the C code:** the example array is complete and every slot from 0 to count−1 holds a node. For sparse arrays with placeholders, index functions only tell whether the slot lies inside the array; the program must also verify **slot occupancy** before reading a value. `count` must be the valid allocated slot count, not an unvalidated number from external input.
 
-### Biểu diễn thưa bằng mảng chỉ số con trong C
+### Sparse Representation Using Explicit Child Indices in C
 
-Một cách đóng gói cây thưa mà không tạo khoảng trống theo công thức là lưu từng nút liên tiếp, cùng hai chỉ số con:
+One way to pack a sparse tree without formula gaps is storing nodes contiguously alongside two child indices:
 
 ~~~c
 #include <stddef.h>
@@ -764,7 +764,7 @@ typedef struct {
 } TreeNode;
 
 int main(void) {
-    /* -1 biểu diễn không có con; các index còn lại là ID trong nodes. */
+    /* -1 indicates no child; remaining indices are IDs into nodes. */
     TreeNode nodes[] = {
         {'A', 1, 2},
         {'B', 3, -1},
@@ -791,137 +791,137 @@ int main(void) {
 }
 ~~~
 
-Đoạn mã minh họa **mảng các bản ghi với liên kết chỉ số tường minh**, không dùng công thức `2i+1`. Trong thư viện thực tế, cần kiểm tra mọi chỉ số con khi nạp dữ liệu, bảo đảm không có nút được gán hai cha và không có chu trình. Nếu `ptrdiff_t` được dùng cho sentinel −1, phải bảo đảm ID hợp lệ có thể biểu diễn trong kiểu này.
+This snippet illustrates an **array of records with explicit index links**, avoiding `2i+1` formulas. In real libraries, validate all child indices on ingestion to ensure no node gets two parents and no cycles exist. If `ptrdiff_t` is used for sentinel −1, verify that all valid IDs fit within that type.
 
-## 13. Độ phức tạp thời gian và bộ nhớ
+## 13. Time and Space Complexity
 
-Đặt n là số nút thực tế, h là chiều cao tính theo số cạnh, và C là số ô đã cấp cho mảng. Cần phân biệt **n** với **C**: ở cây complete, C thường bằng n; ở cây thưa dùng placeholder, C có thể lớn hơn n rất nhiều.
+Let n be the number of actual nodes, h be height in edges, and C be the number of allocated array slots. Distinguish **n** from **C**: in complete trees, C typically equals n; in sparse trees using placeholders, C can be vastly larger than n.
 
-| Thao tác | Mảng vị trí complete | Mảng vị trí có ô trống | Mảng chỉ số con tường minh |
+| Operation | Complete positional array | Positional array with gaps | Explicit child-index array |
 | --- | --- | --- | --- |
-| Lấy cha/con theo ID/index | **O(1)** | **O(1)** cộng kiểm tra occupancy | **O(1)** đọc trường liên kết |
-| Duyệt level-order | **O(n)** đọc mảng | **O(C)** nếu quét mọi ô; O(n) nếu dùng queue theo liên kết | **O(n)** với BFS |
-| DFS preorder/inorder/postorder | **O(n)** | **O(n)** nếu chỉ đi từ nút tồn tại tới hai chỉ số con; O(C) nếu quét toàn bộ slot | **O(n)** |
-| Bộ nhớ vị trí/slot | **O(n)** | **O(C)**, có thể là hàm mũ theo h | **O(n)** nút cộng 2 liên kết/nút |
-| Thêm nút giữ complete | Thêm cuối: **O(1) khấu hao** với mảng động | Phải tính vị trí và có thể tăng mảng rất lớn | Cấp slot và sửa liên kết; tùy allocator |
-| Xóa nút bất kỳ | Có thể phải di chuyển/định nghĩa lại vị trí | Cần cập nhật placeholder và liên kết | Gỡ liên kết, thu hồi slot; cần quản lý cha |
+| Get parent/child by ID/index | **O(1)** | **O(1)** plus occupancy check | **O(1)** reading link field |
+| Level-order traversal | **O(n)** array scan | **O(C)** scanning all slots; O(n) with linked queue | **O(n)** with BFS |
+| Preorder/inorder/postorder DFS | **O(n)** | **O(n)** following existing child indices; O(C) scanning all slots | **O(n)** |
+| Slot/position memory | **O(n)** | **O(C)**, potentially exponential in h | **O(n)** nodes plus 2 links/node |
+| Insert preserving complete | Append end: **O(1) amortized** with dynamic array | Must compute slot and may resize hugely | Allocate slot and update links; allocator-dependent |
+| Delete arbitrary node | May need relocation/redefinition | Must update placeholders and links | Unlink, reclaim slot; needs parent handling |
 
-### Vì sao truy cập O(1) không bảo đảm bộ nhớ tốt?
+### Why Does O(1) Access Not Guarantee Good Memory Usage?
 
-Với mảng vị trí, tính con phải của một nút luôn chỉ cần phép tính `2i+2`, nhưng nếu cây có chiều sâu h và các nhánh thưa, vị trí lớn nhất có thể tỷ lệ với `2^{h+1}`. **Tốc độ tính địa chỉ O(1)** không loại bỏ chi phí phải cấp phát và khởi tạo hàng triệu ô trống.
+In positional arrays, computing a node's right child always takes just `2i+2`, yet if a tree has depth h with sparse branches, the highest index can scale with `2^{h+1}`. **O(1) address arithmetic** does not eliminate the cost of allocating and initializing millions of empty slots.
 
-Ngược lại, mảng chỉ số con tường minh cần lưu thêm hai trường cho mỗi nút, nhưng chỉ dùng O(n) bản ghi. Nó đổi một ít metadata để tránh các khoảng trống theo vị trí.
+Conversely, an explicit child-index array stores two extra fields per node, yet uses only O(n) records. It trades a small amount of per-node metadata to eliminate positional gaps.
 
-### Tính cục bộ bộ nhớ
+### Memory Locality
 
-Mảng vị trí complete lưu các nút theo level-order trong một vùng liên tiếp, nên duyệt theo mức và quét mảng thường có tính cục bộ tốt. Mảng chỉ số con tường minh cũng lưu bản ghi liên tiếp, nhưng việc theo liên kết có thể nhảy tới ID khác. Đối tượng Node có thể phân tán hơn tùy allocator. Không có một kết luận hiệu năng tuyệt đối chỉ từ Big-O; cần đo trên kích thước và workload thực tế.
+Complete positional arrays pack nodes in level order within a contiguous region, so level scans and array sweeps typically have good locality. Explicit child-index arrays also pack records contiguously, though chasing links can jump to distant IDs. Node objects can be more scattered depending on the allocator. No absolute performance conclusion follows from Big-O alone; measure on realistic sizes and workloads.
 
-## 14. Lỗi thường gặp và checklist kiểm tra
+## 14. Common Mistakes and Verification Checklist
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng công thức 1-based cho mảng 0-based | Tính sai cha/con ngay từ gốc | Chốt quy ước trước khi cài đặt |
-| Giả định cây nhị phân bất kỳ luôn đóng gói được trong n ô | Mất vị trí trái/phải hoặc ghi đè quan hệ | Chỉ dùng mảng compact với complete tree; nếu thưa phải giữ ô trống hoặc lưu chỉ số con |
-| Bỏ qua ô EMPTY ở giữa khi nén mảng | Con trái bị hiểu thành con phải hoặc chuyển sang nút khác | Giữ sentinel/occupancy hoặc đổi sang liên kết tường minh |
-| Dùng None làm sentinel khi None là dữ liệu hợp lệ | Không phân biệt được nút có giá trị None và ô trống | Dùng sentinel riêng hoặc bitmap |
-| Không kiểm tra index con trước khi đọc | Truy cập ngoài mảng | Kiểm tra biên và occupancy |
-| Tính `2*i+2` trước khi kiểm tra trong C | Có thể tràn số nguyên | Kiểm tra bất đẳng thức trước phép nhân/cộng |
-| Coi cây lưu bằng mảng là heap | Thiếu điều kiện heap-order | Kiểm tra riêng quan hệ khóa cha/con |
-| Xóa nút giữa mảng mà không xác định cách giữ cây | Mất complete hoặc thay đổi ngữ nghĩa trái/phải | Đặc tả rõ di chuyển, cắt hoặc thay thế nút |
-| Dùng công thức chỉ số cho cây lệch sâu | Bộ nhớ có thể tăng theo hàm mũ | Dùng mảng liên kết chỉ số hoặc Node |
-| Quên phân biệt n với capacity | Ước lượng sai bộ nhớ và thời gian quét | Theo dõi số nút thật và số slot cấp phát riêng |
+| Using 1-based formulas on a 0-based array | Wrong parent/child right from the root | Lock down convention before coding |
+| Assuming any binary tree packs into n slots | Loses left/right slots or overwrites relationships | Use compact arrays only for complete trees; keep gaps or explicit child indices for sparse trees |
+| Skipping interior EMPTY slots when compacting | Left child gets misread as right child or shifted to another node | Keep sentinels/occupancy or switch to explicit links |
+| Using None as sentinel when None is valid data | Cannot distinguish a None-valued node from an empty slot | Use a distinct sentinel or bitmap |
+| Reading child index without bounds check | Out-of-bounds array access | Check both bounds and occupancy |
+| Computing `2*i+2` before checking bounds in C | Possible integer overflow | Check rearranged inequality before multiplying/adding |
+| Treating an array-stored tree as a heap | Missing heap-order condition | Check parent/child key order separately |
+| Deleting an interior array node without defining tree rules | Breaks completeness or left/right semantics | Specify relocation, pruning, or replacement rules |
+| Using positional index formulas on tall skewed trees | Exponential memory blowup | Use explicit index links or Node objects |
+| Failing to distinguish n from capacity | Misestimates memory and scan time | Track actual node count separately from allocated slots |
 
-Checklist trước khi dùng:
+Pre-use checklist:
 
-1. Cây có thực sự là **complete** không? Nếu không, vị trí mảng có cần giữ placeholder?
-2. Mảng dùng **0-based** hay **1-based**?
-3. `count` là số nút liên tiếp hay số slot gồm cả chỗ trống?
-4. Có cách phân biệt ô trống với giá trị nút hợp lệ như `None` không?
-5. Mọi con được kiểm tra cả **biên mảng** và **trạng thái tồn tại** chưa?
-6. Nếu thêm/xóa nút, hình dạng complete có được duy trì không?
-7. Với C/C++, phép tính index có thể tràn số nguyên không?
-8. Nếu cây thưa hoặc chiều sâu lớn, mảng vị trí có đang tiêu tốn quá nhiều slot không?
+1. Is the tree truly **complete**? If not, must positional arrays keep placeholders?
+2. Is the array **0-based** or **1-based**?
+3. Does `count` measure contiguous nodes or total slots including blanks?
+4. Is there a way to distinguish an empty slot from a valid value like `None`?
+5. Are all children checked for both **array bounds** and **occupancy state**?
+6. When inserting/deleting nodes, is completeness preserved?
+7. In C/C++, can index arithmetic overflow integers?
+8. If the tree is sparse or tall, is a positional array wasting too many slots?
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-### Bài 1 — Công thức 0-based
+### Exercise 1 — 0-Based Formulas
 
-Một nút ở index 6 trong mảng 0-based. Hãy tính index cha, con trái và con phải theo công thức. Nếu mảng có 10 phần tử, những con nào tồn tại?
+A node is at index 6 in a 0-based array. Compute its parent, left child, and right child indices by formula. If the array has 10 elements, which children exist?
 
-**Đáp án:** Cha là `(6−1)//2=2`; con trái là `2×6+1=13`; con phải là `2×6+2=14`. Vì cả 13 và 14 đều lớn hơn hoặc bằng 10 nên nút index 6 **không có con nằm trong mảng**.
+**Answer:** Parent is `(6−1)//2=2`; left child is `2×6+1=13`; right child is `2×6+2=14`. Because both 13 and 14 are greater than or equal to 10, node 6 **has no children inside the array**.
 
-### Bài 2 — Công thức 1-based
+### Exercise 2 — 1-Based Formulas
 
-Trong biểu diễn 1-based, nút index 5 có cha và hai con ở đâu?
+In a 1-based representation, where are the parent and two children of the node at index 5?
 
-**Đáp án:** Cha `5//2=2`; con trái `2×5=10`; con phải `2×5+1=11`.
+**Answer:** Parent `5//2=2`; left child `2×5=10`; right child `2×5+1=11`.
 
-### Bài 3 — Tìm vị trí theo mức
+### Exercise 3 — Finding Level by Index
 
-Trong mảng 0-based của cây complete, index 13 nằm ở mức nào?
+In a 0-based array of a complete tree, which level does index 13 lie on?
 
-**Đáp án:** `floor(log2(13+1))=floor(log2(14))=3`. Index 13 nằm ở mức 3.
+**Answer:** `floor(log2(13+1))=floor(log2(14))=3`. Index 13 lies on level 3.
 
-### Bài 4 — Nhận biết complete
+### Exercise 4 — Recognizing Complete Trees
 
-Mảng `[A,B,C,D,E]` biểu diễn theo level-order có là cây complete không? Còn `[A,B,C,D,EMPTY,E]`?
+Does level-order array `[A,B,C,D,E]` represent a complete tree? What about `[A,B,C,D,EMPTY,E]`?
 
-**Đáp án:** Mảng đầu biểu diễn cây complete vì năm vị trí đầu được điền liên tiếp. Mảng thứ hai có ô trống ở index 4 nhưng nút E ở index 5, nên **không complete**; nó vẫn có thể là cây nhị phân hợp lệ nếu cha của E ở index 2 tồn tại.
+**Answer:** The first array represents a complete tree because the first five slots are filled contiguously. The second has an empty slot at index 4 before node E at index 5, so it is **not complete**; it can still be a valid binary tree layout because E's parent at index 2 exists.
 
-### Bài 5 — Giữ ô trống
+### Exercise 5 — Keeping Empty Slots
 
-Cho cây A có B,C; B chỉ có con trái D; C có hai con E,F. Hãy viết mảng vị trí 0-based có placeholder.
+Tree A has B, C; B has only left child D; C has two children E, F. Write the 0-based positional array with placeholders.
 
-**Đáp án:** `[A,B,C,D,EMPTY,E,F]`. B ở index 1 nên con trái ở 3 và con phải ở 4 (trống); C ở index 2 nên E,F ở 5,6.
+**Answer:** `[A,B,C,D,EMPTY,E,F]`. B is at index 1 so its left child is at 3 and right child at 4 (empty); C is at index 2 so E, F are at 5, 6.
 
-### Bài 6 — Chi phí cây lệch
+### Exercise 6 — Skewed Tree Cost
 
-Một cây có n nút chỉ nối theo con trái. Nút ở độ sâu d có chỉ số nào trong mảng vị trí 0-based? Mảng cần ít nhất bao nhiêu ô?
+A tree of n nodes follows only left children. What index does the node at depth d have in a 0-based positional array? At least how many slots does the array need?
 
-**Đáp án:** Index `2^d−1`; cần ít nhất `2^d` ô. Với d=n−1, cây có n nút nhưng mảng cần `2^{n−1}` ô.
+**Answer:** Index `2^d−1`; needs at least `2^d` slots. For d=n−1, the tree has n nodes yet the array needs `2^{n−1}` slots.
 
-### Bài 7 — Duyệt cây
+### Exercise 7 — Tree Traversals
 
-Với mảng complete `[A,B,C,D,E,F,G]`, hãy cho kết quả preorder, inorder, postorder và level-order.
+For complete array `[A,B,C,D,E,F,G]`, give the preorder, inorder, postorder, and level-order sequences.
 
-**Đáp án:**
+**Answer:**
 
 - Preorder: **A, B, D, E, C, F, G**.
 - Inorder: **D, B, E, A, F, C, G**.
 - Postorder: **D, E, B, F, G, C, A**.
 - Level-order: **A, B, C, D, E, F, G**.
 
-### Bài 8 — Thêm phần tử
+### Exercise 8 — Appending an Element
 
-Một complete tree hiện có năm nút `[A,B,C,D,E]`. Phần tử mới X được thêm vào cuối mảng ở index 5. X là con trái hay con phải của nút nào?
+A complete tree currently has five nodes `[A,B,C,D,E]`. New element X is appended at the end of the array at index 5. Which node is X's parent, and is X its left or right child?
 
-**Đáp án:** Cha là `(5−1)//2=2`, tức C. Vì `5=2×2+1` nên X là **con trái của C**.
+**Answer:** Parent is `(5−1)//2=2`, which is C. Since `5=2×2+1`, X is **C's left child**.
 
-### Bài 9 — Không nhầm heap-order
+### Exercise 9 — Do Not Confuse with Heap-Order
 
-Mảng `[2,9,4,5,7]` biểu diễn một complete binary tree. Nó có tự động là min-heap không?
+Array `[2,9,4,5,7]` represents a complete binary tree. Is it automatically a min-heap?
 
-**Đáp án:** Không. Nút gốc 2 không lớn hơn các con 9,4; nút 9 có con 5,7 nhưng `9>5` và `9>7`, vi phạm min-heap. Hình dạng complete và thứ tự heap là hai điều kiện riêng.
+**Answer:** No. Root 2 is no larger than children 9, 4; yet node 9 has children 5, 7 with `9>5` and `9>7`, violating min-heap order. Complete shape and heap order are two separate conditions.
 
-### Bài 10 — Chọn biểu diễn
+### Exercise 10 — Choosing a Representation
 
-Ứng dụng lưu một cây cú pháp có thể rất lệch, thường chèn/xóa nhánh và cần phân biệt trái/phải. Nên dùng mảng vị trí ngầm định, mảng chỉ số con tường minh hay đối tượng Node?
+An application stores a syntax tree that can be very skewed, frequently inserts/deletes branches, and needs left/right distinction. Should it use an implicit positional array, an explicit child-index array, or Node objects?
 
-**Gợi ý đáp án:** **Mảng chỉ số con tường minh** hoặc **đối tượng Node** phù hợp hơn vì cây có thể thưa/lệch và thay đổi thường xuyên. Mảng vị trí ngầm định có nguy cơ lãng phí ô theo hàm mũ và khó duy trì khi xóa/chèn tùy ý.
+**Answer hint:** An **explicit child-index array** or **Node objects** fit better because the tree can be sparse/skewed and mutate frequently. An implicit positional array risks exponential slot waste and is hard to maintain under arbitrary inserts/deletes.
 
-### Bài 11 — Kiểm tra tràn số
+### Exercise 11 — Overflow Check
 
-Trong C với `size_t`, vì sao không nên tính `right = 2 * i + 2` rồi mới kiểm tra `right < count`?
+In C using `size_t`, why should you not compute `right = 2 * i + 2` before checking `right < count`?
 
-**Đáp án:** Phép nhân/cộng có thể **tràn số không dấu** trước khi so sánh, làm chỉ số quay về giá trị nhỏ và có vẻ nằm trong biên. Cần kiểm tra `count >= 3`, `i < count` và `i <= (count-3)/2` trước khi tính.
+**Answer:** Multiplication/addition can **overflow unsigned integers** before comparison, wrapping around to a small value that appears in bounds. Check `count >= 3`, `i < count`, and `i <= (count-3)/2` before computing.
 
-### Bài 12 — Mảng liên kết chỉ số
+### Exercise 12 — Index-Linked Array
 
-Với cây A có con trái B và con phải C; B có con trái D và không có con phải; C có hai con E,F, hãy mô tả `left_index` và `right_index` trong một mảng nút đóng gói liên tiếp theo ID 0..5.
+Given tree A with left child B and right child C; B with left child D and no right child; C with two children E, F, describe `left_index` and `right_index` in a contiguously packed node array with IDs 0..5.
 
-**Đáp án:** Có thể dùng bảng:
+**Answer:** You can use the table:
 
-| ID | Nút | left_index | right_index |
+| ID | Node | left_index | right_index |
 | ---: | --- | ---: | ---: |
 | 0 | A | 1 | 2 |
 | 1 | B | 3 | -1 |
@@ -930,8 +930,8 @@ Với cây A có con trái B và con phải C; B có con trái D và không có 
 | 4 | E | -1 | -1 |
 | 5 | F | -1 | -1 |
 
-Không cần slot trống ở ID 4 để biểu diễn B thiếu con phải, vì quan hệ được ghi **tường minh**.
+No empty slot at ID 4 is needed to express B lacking a right child, because relationships are recorded **explicitly**.
 
 ---
 
-**Ghi nhớ:** Với cây nhị phân lưu bằng mảng **0-based**, gốc ở 0, cha của i>0 là **(i−1)//2**, con trái là **2i+1**, con phải là **2i+2**. Với **1-based**, cha là **i//2**, con trái **2i**, con phải **2i+1**. Công thức vị trí ngầm định rất hiệu quả cho **cây hoàn chỉnh**, đặc biệt là heap; với cây thưa phải giữ ô trống, có thể tốn bộ nhớ theo hàm mũ chiều cao. Nếu cây tùy ý hoặc thay đổi thường xuyên, hãy cân nhắc **mảng chỉ số con tường minh** hay **đối tượng Node**, đồng thời luôn kiểm tra biên, trạng thái ô và tràn số trước khi truy cập.
+**Key takeaway:** In a **0-based** array-stored binary tree, the root is at 0, parent of i>0 is **(i−1)//2**, left child is **2i+1**, and right child is **2i+2**. In **1-based**, parent is **i//2**, left child **2i**, and right child **2i+1**. Implicit positional formulas are highly efficient for **complete trees**, especially heaps; for sparse trees requiring placeholders, space can grow exponentially with height. If trees are arbitrary or mutate often, consider **explicit child-index arrays** or **Node objects**, and always check bounds, occupancy state, and integer overflow before access.

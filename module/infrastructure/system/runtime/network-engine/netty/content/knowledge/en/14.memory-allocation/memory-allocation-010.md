@@ -1,27 +1,27 @@
-# Chỉ số allocator và chẩn đoán bộ nhớ ngoài heap
+# Allocator Metrics and Off-Heap Memory Diagnostics
 
-Một server Netty có thể có Java heap còn nhiều nhưng vẫn gặp lỗi thiếu direct memory, hoặc process RSS tăng dù số request đang xử lý đã giảm. Những hiện tượng này thường bị gom chung thành “memory leak”, trong khi nguyên nhân có thể khác nhau: allocator đã mở rộng pool để phục vụ peak load, buffer chưa được release, outbound write đang giữ message, callback bất đồng bộ giữ retained view, TLS/native component sử dụng bộ nhớ ngoài heap, hoặc container đang chạm memory limit.
+A Netty server may still have plenty of Java heap available yet fail with a direct-memory out-of-memory error, or process RSS may climb even after in-flight requests drop. These symptoms are commonly lumped together as a "memory leak," whereas the actual causes vary: the allocator expanded its pool to serve peak load, buffers were not released, outbound writes are holding messages, async callbacks retain views, TLS/native components use off-heap memory, or the container is hitting its memory limit.
 
-Để chẩn đoán đúng, cần quan sát **nhiều lớp số liệu**. Chỉ số của `ByteBufAllocator` mô tả bộ nhớ mà allocator Netty quản lý; `BufferPoolMXBean` phản ánh các pool NIO mà JVM công bố; heap metrics mô tả Java heap; còn RSS/cgroup cho biết process hoặc container đang chiếm bao nhiêu memory ở góc nhìn hệ điều hành. Các số liệu này **không cùng một phạm vi và không thể cộng/trừ trực tiếp**.
+Accurate diagnosis requires inspecting **multiple metric layers**. `ByteBufAllocator` metrics describe memory managed by Netty's allocator; `BufferPoolMXBean` reflects NIO pools exposed by the JVM; heap metrics describe the Java heap; while RSS/cgroup reveals how much memory the OS or container sees the process occupying. These figures **do not share the same scope and cannot be added or subtracted directly**.
 
-Bài thuộc chương **Cấp phát bộ nhớ** của module `RUNTIME_NETWORK_ENGINE_NETTY`. Mục tiêu là đọc được `ByteBufAllocatorMetric` và `PooledByteBufAllocatorMetric`, hiểu các chỉ số arena, phân biệt direct memory allocator đang giữ với payload đang sống, xây dựng dashboard và quy trình chẩn đoán, sử dụng leak detector đúng lúc, đồng thời liên hệ tới reference counting, EventLoop, backpressure và kiểm thử `EmbeddedChannel`.
+This lesson belongs to the **Memory Allocation** chapter of the `RUNTIME_NETWORK_ENGINE_NETTY` module. The goal is to read `ByteBufAllocatorMetric` and `PooledByteBufAllocatorMetric`, understand arena metrics, distinguish direct memory held by the allocator from live payloads, build dashboards and diagnostic workflows, use the leak detector appropriately, and connect these to reference counting, EventLoops, backpressure, and `EmbeddedChannel` testing.
 
-## 1. Vì sao phải đo nhiều lớp bộ nhớ?
+## 1. Why Must Multiple Memory Layers Be Measured?
 
-Trong ứng dụng Netty, byte có thể nằm trong nhiều vùng khác nhau:
+In a Netty application, bytes can live in several distinct regions:
 
-- Java heap: object ứng dụng, message DTO, một số heap-backed `ByteBuf` và metadata.
-- Direct memory do Netty allocator quản lý: pooled hoặc unpooled direct `ByteBuf`.
-- Direct/mapped NIO buffers do JVM công bố qua các buffer pools.
-- Native memory của TLS, compression, transport hoặc thư viện native khác.
-- Thread stacks, metaspace, code cache và các vùng native khác của JVM.
-- Bộ nhớ file/page cache hoặc các thành phần khác mà hệ điều hành tính vào RSS/cgroup theo cách riêng.
+- Java heap: application objects, message DTOs, some heap-backed `ByteBuf`s, and metadata.
+- Direct memory managed by Netty allocators: pooled or unpooled direct `ByteBuf`s.
+- Direct/mapped NIO buffers exposed by JVM buffer pools.
+- Native memory of TLS, compression, transports, or other native libraries.
+- Thread stacks, metaspace, code cache, and other JVM native regions.
+- File/page cache memory or other items accounted into RSS/cgroup by the OS in its own way.
 
 ~~~text
                     JVM / Process / Container
 +----------------------------------------------------------------+
 | Java heap                                                      |
-|  - object, DTO, heap ByteBuf, queue                            |
+|  - objects, DTOs, heap ByteBuf, queues                         |
 |                                                                |
 | Direct / off-heap                                              |
 |  - Netty PooledByteBufAllocator                                |
@@ -30,34 +30,34 @@ Trong ứng dụng Netty, byte có thể nằm trong nhiều vùng khác nhau:
 |  - TLS/native libraries and other native allocations           |
 |                                                                |
 | Other process memory                                           |
-|  - thread stacks, metaspace, code cache, runtime structures     |
+|  - thread stacks, metaspace, code cache, runtime structures    |
 +----------------------------------------------------------------+
                    |                         |
             JVM management APIs        OS / container metrics
             allocator metrics           RSS / cgroup usage
 ~~~
 
-Không phải mọi vùng trong sơ đồ đều được một API duy nhất nhìn thấy. Ví dụ, `PooledByteBufAllocatorMetric.usedDirectMemory()` là số liệu ở **phạm vi allocator**, còn RSS là số memory process đang resident theo hệ điều hành. Hai giá trị khác nhau không nhất thiết báo lỗi.
+Not every region in the diagram is visible to a single API. For instance, `PooledByteBufAllocatorMetric.usedDirectMemory()` is an **allocator-scoped** metric, whereas RSS is OS-reported resident memory for the process. Differing values do not necessarily indicate an error.
 
-### Bốn câu hỏi khi đọc dashboard
+### Four Questions When Reading a Dashboard
 
-1. **Heap có tăng không?** Nếu có, cần xem object retention, GC và queue ứng dụng.
-2. **Allocator direct memory có tăng không?** Nếu có, kiểm tra pool mở rộng, số buffer đang sống, retained views và direct allocation.
-3. **JVM direct buffer pool có tăng không?** Nếu có, xác định đường NIO/direct buffer nào đang tạo và giữ dữ liệu.
-4. **RSS/cgroup có tăng không?** Nếu có, đối chiếu tất cả vùng memory; RSS không phải phép đo riêng của Netty.
+1. **Is heap growing?** If so, inspect object retention, GC, and application queues.
+2. **Is allocator direct memory growing?** If so, inspect pool expansion, live buffer counts, retained views, and direct allocations.
+3. **Is the JVM direct buffer pool growing?** If so, identify which NIO/direct buffer paths are allocating and retaining data.
+4. **Are RSS/cgroup metrics growing?** If so, cross-check every memory region; RSS is not a Netty-specific measurement.
 
-**Một con số đơn lẻ không đủ để kết luận memory leak.** Cần quan sát xu hướng theo thời gian và liên hệ với request rate, số connection, payload size, in-flight tasks, pending writes và vòng đời Channel.
+**A single number is never enough to prove a memory leak.** Observe trends over time and correlate them with request rate, connection counts, payload sizes, in-flight tasks, pending writes, and Channel lifecycles.
 
-## 2. ByteBufAllocatorMetric và PooledByteBufAllocatorMetric
+## 2. ByteBufAllocatorMetric and PooledByteBufAllocatorMetric
 
-`ByteBufAllocator` là API cấp phát buffer. Nó cung cấp `metric()` để lấy số liệu allocator tổng quát.
+`ByteBufAllocator` is the buffer allocation API. It provides `metric()` to inspect general allocator figures.
 
-- `ByteBufAllocatorMetric` là interface metric cơ bản, có các giá trị như `usedHeapMemory()` và `usedDirectMemory()`.
-- `PooledByteBufAllocatorMetric` là metric cụ thể cho pooled allocator, cung cấp thêm số arena, cấu hình cache và danh sách arena metrics.
-- `PoolArenaMetric` cung cấp các số liệu allocation/deallocation và trạng thái arena.
-- Các metric này **không phải** thống kê nghiệp vụ như “số request chưa xử lý” hay “tổng payload mà client chưa nhận”.
+- `ByteBufAllocatorMetric` is the base metric interface exposing values such as `usedHeapMemory()` and `usedDirectMemory()`.
+- `PooledByteBufAllocatorMetric` is the pooled-specific metric interface providing arena counts, cache settings, and a list of arena metrics.
+- `PoolArenaMetric` provides allocation/deallocation counters and arena status.
+- These metrics **are not** business statistics such as "pending requests" or "total payload not yet received by clients."
 
-Ví dụ lấy metric từ allocator dùng chung:
+Example retrieving metrics from the shared allocator:
 
 ~~~java
 import io.netty.buffer.ByteBufAllocatorMetric;
@@ -89,36 +89,36 @@ public final class AllocatorMetricExample {
 }
 ~~~
 
-`PooledByteBufAllocator.DEFAULT` là allocator dùng chung. Trong ứng dụng thực tế, có thể dùng allocator được cấu hình ở bootstrap hoặc lấy từ `ctx.alloc()`; không tạo một allocator mới mỗi request chỉ để lấy metric.
+`PooledByteBufAllocator.DEFAULT` is a shared allocator. In real applications, inspect the allocator configured on the bootstrap or retrieved from `ctx.alloc()`; never instantiate a new allocator per request just to read metrics.
 
-### Ý nghĩa và giới hạn của các số liệu tổng quát
+### Meaning and Limits of Summary Metrics
 
-| Metric | Ý nghĩa | Không nên suy diễn thành |
+| Metric | Meaning | Do Not Interpret As |
 | --- | --- | --- |
-| `usedHeapMemory()` | Bộ nhớ heap mà allocator báo đang quản lý/sử dụng | Tổng Java heap đã dùng của toàn JVM |
-| `usedDirectMemory()` | Bộ nhớ direct mà allocator báo đang quản lý/sử dụng | Tổng mọi native memory hoặc chính xác số byte payload còn sống |
-| `numHeapArenas()` | Số heap arena của pooled allocator | Số heap buffer đang tồn tại |
-| `numDirectArenas()` | Số direct arena | Số direct ByteBuf đang được request sử dụng |
-| `chunkSize()` | Kích thước chunk theo cấu hình/implementation allocator | Số byte đang chứa payload hữu ích |
-| `smallCacheSize()/normalCacheSize()/tinyCacheSize()` | Thông tin kích thước cache theo allocator | Số byte memory cache thực tế đang chiếm tại mọi thời điểm |
+| `usedHeapMemory()` | Heap memory reported as managed/used by the allocator | Total Java heap used across the entire JVM |
+| `usedDirectMemory()` | Direct memory reported as managed/used by the allocator | Total native memory or exact live payload bytes |
+| `numHeapArenas()` | Number of heap arenas in the pooled allocator | Number of existing heap buffers |
+| `numDirectArenas()` | Number of direct arenas | Number of direct `ByteBuf`s used by requests |
+| `chunkSize()` | Chunk size per allocator configuration/implementation | Bytes containing useful payload |
+| `smallCacheSize()/normalCacheSize()/tinyCacheSize()` | Allocator cache size configuration | Exact bytes occupied by caches at all instants |
 
-Giá trị `usedDirectMemory()` có thể có giá trị đặc biệt khi allocator không quản lý direct arena hoặc implementation không cung cấp số liệu tương ứng. Hãy xử lý giá trị âm/không khả dụng theo contract của phiên bản đang chạy; **đừng đổi thành 0 rồi báo rằng direct memory đang bằng 0**.
+`usedDirectMemory()` may return a special sentinel when an allocator manages no direct arenas or when an implementation does not provide that figure. Handle negative/unavailable values per your running version's contract; **do not convert them to 0 and claim direct memory is zero**.
 
-Một pooled allocator có thể giữ chunk đã cấp phát để tái sử dụng. Vì vậy metric allocator có thể cao sau khi các request đã hoàn tất và buffer được release. Đây là lý do phải ghép metric allocator với số liệu live allocation, leak detection, queue và workload.
+A pooled allocator may retain allocated chunks for reuse. Hence allocator metrics can remain high after requests finish and buffers are released. That is why allocator metrics must be paired with live allocation counts, leak detection, queues, and workload data.
 
-## 3. Đọc metric của từng arena
+## 3. Reading Per-Arena Metrics
 
-`PooledByteBufAllocatorMetric` cho phép truy cập các heap/direct arenas. Mỗi `PoolArenaMetric` cung cấp góc nhìn về allocation và deallocation trong arena đó.
+`PooledByteBufAllocatorMetric` exposes the heap and direct arenas. Each `PoolArenaMetric` offers insight into allocations and deallocations within that arena.
 
-Các chỉ số thường hữu ích:
+Commonly useful counters/gauges:
 
-- `numAllocations()`: số lượt allocation được ghi nhận bởi arena.
-- `numDeallocations()`: số lượt deallocation được ghi nhận.
-- `numActiveAllocations()`: số allocation còn active theo cách allocator theo dõi.
-- `numActiveTinyAllocations()`, `numActiveSmallAllocations()`, `numActiveNormalAllocations()`, `numActiveHugeAllocations()`: phân loại active allocation theo nhóm kích thước.
-- `numTinySubpages()`, `numSmallSubpages()` và `numChunkLists()`: cấu trúc quản lý các vùng nhỏ/chunk list.
+- `numAllocations()`: allocation count recorded by the arena.
+- `numDeallocations()`: deallocation count recorded.
+- `numActiveAllocations()`: active allocation count as tracked by the allocator.
+- `numActiveTinyAllocations()`, `numActiveSmallAllocations()`, `numActiveNormalAllocations()`, `numActiveHugeAllocations()`: active allocations broken down by size bucket.
+- `numTinySubpages()`, `numSmallSubpages()`, and `numChunkLists()`: structures managing small regions and chunk lists.
 
-API chi tiết có thể khác theo phiên bản Netty; chỉ gọi những method được cung cấp bởi artifact đang dùng. Ví dụ sau minh họa việc tổng hợp arena metrics trong Netty 4.x:
+Exact API details can vary across Netty versions; call only methods exposed by your artifact. The example below aggregates arena metrics in Netty 4.x:
 
 ~~~java
 import io.netty.buffer.PoolArenaMetric;
@@ -150,7 +150,7 @@ public final class ArenaMetrics {
 }
 ~~~
 
-Các bộ đếm allocation/deallocation thường là **counter tích lũy** trong vòng đời arena. Khi dựng dashboard, nên tính delta/rate giữa hai lần lấy mẫu:
+Allocation/deallocation counters are generally **cumulative counters** over the arena's lifetime. On dashboards, compute deltas/rates between two samples:
 
 \[
 allocationRate = \frac{allocations_t - allocations_{t-1}}{\Delta t}
@@ -160,13 +160,13 @@ allocationRate = \frac{allocations_t - allocations_{t-1}}{\Delta t}
 deallocationRate = \frac{deallocations_t - deallocations_{t-1}}{\Delta t}
 \]
 
-Không so sánh counter tuyệt đối giữa hai process khác nhau hoặc sau khi allocator được tạo lại mà không xử lý reset. `numActiveAllocations()` là gauge tại thời điểm lấy mẫu; nó hữu ích để theo dõi xu hướng nhưng không nhất thiết bằng số request đang chạy vì một request có thể giữ nhiều buffer, còn một buffer có thể phục vụ nhiều bước pipeline.
+Do not compare raw cumulative counters across two different processes or across an allocator reset without accounting for resets. `numActiveAllocations()` is a point-in-time gauge useful for tracking trends, yet does not necessarily equal active request count because one request can hold multiple buffers or one buffer can span multiple pipeline steps.
 
-### Đọc danh sách arena có cần cộng tất cả không?
+### Should You Sum Across the Arena List?
 
-Có thể tổng hợp số active allocations để theo dõi xu hướng, nhưng vẫn nên giữ chiều phân tách heap/direct và arena. Nếu chỉ có một tổng số, một arena bất thường có thể bị che bởi các arena còn lại.
+You can sum active allocations to observe overall trends, while still preserving heap/direct and per-arena breakdowns. Summing everything into a single total can let one anomalous arena hide behind the remaining arenas.
 
-Ví dụ tổng hợp:
+Aggregation example:
 
 ~~~java
 long totalActiveDirect = metric.directArenas().stream()
@@ -178,47 +178,47 @@ long totalDirectAllocations = metric.directArenas().stream()
         .sum();
 ~~~
 
-Đây là thống kê của allocator, không phải số message hoặc connection. Không dùng nó làm quota request trực tiếp nếu chưa có mô hình chuyển đổi và giới hạn riêng của ứng dụng.
+These are allocator statistics, not message or connection counts. Do not use them directly as request quotas without an application conversion model and separate limits.
 
-## 4. Đừng nhầm allocator memory với live payload bytes
+## 4. Do Not Confuse Allocator Memory with Live Payload Bytes
 
-Một `ByteBuf` có `capacity()` 64 KiB không nhất thiết có 64 KiB payload có thể đọc. Payload hợp lệ là `readableBytes()`. Ngược lại, một retained view chỉ chứa 32 byte vẫn có thể giữ storage lớn hơn của parent.
+A `ByteBuf` with a 64 KiB `capacity()` does not necessarily hold 64 KiB of readable payload. Valid payload is `readableBytes()`. Conversely, a retained view holding only 32 bytes can still keep a larger parent storage alive.
 
 ~~~text
-Allocator direct memory (ví dụ 256 MiB)
+Allocator direct memory (e.g., 256 MiB)
 +-------------------------------------------------------+
-| Chunk / pages đã được allocator giữ                  |
+| Chunks / pages retained by allocator                  |
 |                                                       |
 |  [active allocations] [free slots] [cache/reusable]   |
 |                                                       |
 +-------------------------------------------------------+
 
-Application payload readable (ví dụ 18 MiB)
+Application readable payload (e.g., 18 MiB)
 +-------------------------------------+
-| Chỉ phần dữ liệu hiện còn đọc được  |
+| Only currently readable data        |
 +-------------------------------------+
 
-Hai vùng đo lường có phạm vi khác nhau.
+These two measurements cover different scopes.
 ~~~
 
-| Khái niệm | Đo điều gì? | Cách quan sát |
+| Concept | What Does It Measure? | How to Observe |
 | --- | --- | --- |
-| Payload readable | Byte đang có thể đọc trong từng buffer | `readableBytes()` ở điểm xử lý |
-| ByteBuf capacity | Dung lượng logic của buffer | `capacity()` |
-| Active allocation count | Số allocation allocator còn theo dõi là active | `PoolArenaMetric` |
-| Allocator used memory | Bộ nhớ allocator đang quản lý/giữ | `ByteBufAllocatorMetric` |
-| Pending outbound | Dữ liệu đã xếp để ghi nhưng chưa được xử lý hết | Channel writability, write buffer và metric ứng dụng |
-| Process RSS | Trang memory resident của process | OS/container metrics |
+| Readable payload | Bytes currently readable inside each buffer | `readableBytes()` at processing points |
+| `ByteBuf` capacity | Logical capacity of the buffer | `capacity()` |
+| Active allocation count | Allocations still tracked as active by the allocator | `PoolArenaMetric` |
+| Allocator used memory | Memory currently managed/retained by the allocator | `ByteBufAllocatorMetric` |
+| Pending outbound | Data queued for write yet not fully processed | Channel writability, write buffers, app metrics |
+| Process RSS | Resident memory pages of the process | OS/container metrics |
 
-Không có một API public duy nhất cộng mọi `readableBytes()` của toàn server mà không tự duyệt các buffer/queue do ứng dụng sở hữu. Nếu muốn đo payload đang chờ, hãy đếm tại ranh giới ứng dụng: khi enqueue tăng byte count, khi hoàn tất/loại bỏ giảm byte count. Không cố duyệt nội bộ allocator để suy ra nội dung request.
+There is no single public API that sums `readableBytes()` across the entire server without traversing application-owned buffers/queues yourself. To measure pending payloads, count at application boundaries: increment byte counts on enqueue, decrement on completion/discard. Never attempt to inspect internal allocator structures to infer request contents.
 
-## 5. Quan sát direct memory qua JVM BufferPoolMXBean
+## 5. Observing Direct Memory via JVM BufferPoolMXBean
 
-JVM cung cấp `BufferPoolMXBean` để quan sát các buffer pools như `direct` và `mapped` mà JVM công bố. Những giá trị hữu ích:
+The JVM exposes `BufferPoolMXBean` to monitor buffer pools such as `direct` and `mapped`. Useful readings:
 
-- `getCount()`: số buffer trong pool.
-- `getTotalCapacity()`: tổng capacity của các buffer.
-- `getMemoryUsed()`: memory used theo góc nhìn của buffer pool.
+- `getCount()`: number of buffers in the pool.
+- `getTotalCapacity()`: total capacity of the buffers.
+- `getMemoryUsed()`: memory used from the buffer pool's perspective.
 
 ~~~java
 import java.lang.management.BufferPoolMXBean;
@@ -243,21 +243,21 @@ public final class JvmBufferPoolMetrics {
 }
 ~~~
 
-Thông thường tên pool gồm `direct` và `mapped`, nhưng hãy đọc tên do JVM cung cấp thay vì hard-code chỉ số. `getMemoryUsed()` có thể không xác định trong một số implementation; kiểm tra giá trị trả về theo contract trước khi xuất metric.
+Pool names normally include `direct` and `mapped`, yet always read names provided by the JVM rather than hard-coding indices. `getMemoryUsed()` may be undefined in some implementations; check the returned value per contract before exporting metrics.
 
-**Không mặc định `BufferPoolMXBean` bao phủ toàn bộ Netty native memory.** Netty có thể dùng những đường allocation khác nhau tùy version, platform và cơ chế cleaner/no-cleaner; thư viện TLS/native cũng có vùng nhớ riêng. Các số JVM buffer pool là một góc nhìn bổ sung, không thay thế allocator metrics hoặc OS metrics.
+**Do not assume `BufferPoolMXBean` covers all Netty native memory.** Netty can use different allocation paths depending on version, platform, and cleaner/no-cleaner mechanics; TLS/native libraries also maintain separate memory. JVM buffer pool numbers are a complementary perspective, not a replacement for allocator metrics or OS metrics.
 
-### Đối chiếu allocator với JVM buffer pools
+### Cross-Checking the Allocator Against JVM Buffer Pools
 
-Nếu `allocator.usedDirectMemory` tăng cùng `jvm.bufferPool.direct.memoryUsed`, đó là tín hiệu đáng điều tra nhưng không phải bằng chứng hai số đo cùng một tập allocation. Nếu allocator metric ổn định nhưng JVM direct pool tăng, tìm thêm các thành phần khác đang tạo `ByteBuffer.allocateDirect`. Nếu JVM pool ổn định nhưng RSS tăng, có thể memory đến từ native library, thread stacks hoặc vùng ngoài phạm vi hai metric này.
+If `allocator.usedDirectMemory` rises alongside `jvm.bufferPool.direct.memoryUsed`, it warrants investigation without proving both count the exact same allocations. If allocator metrics stay flat while JVM direct pools climb, look for other components calling `ByteBuffer.allocateDirect`. If JVM pools stay flat while RSS climbs, memory may come from native libraries, thread stacks, or regions outside both metrics.
 
-Không cộng hai số liệu thành “tổng direct memory” nếu chưa chứng minh chúng không trùng lặp.
+Never sum the two figures into "total direct memory" unless you have proven they do not overlap.
 
-## 6. Heap, RSS và cgroup: ba góc nhìn bổ sung
+## 6. Heap, RSS, and cgroup: Three Complementary Perspectives
 
-### Java heap
+### Java Heap
 
-`MemoryMXBean` cung cấp used/committed/max heap. Heap used thường thay đổi theo chu kỳ GC; heap committed có thể lớn hơn used và được JVM giữ để cấp phát object sau đó.
+`MemoryMXBean` provides used/committed/max heap. Heap used typically fluctuates with GC cycles; heap committed can exceed used and is retained by the JVM for future object allocations.
 
 ~~~java
 import java.lang.management.ManagementFactory;
@@ -280,66 +280,66 @@ public final class HeapMetrics {
 }
 ~~~
 
-Heap committed không phải heap used. Tương tự, direct memory allocator giữ lại không nằm trong heap used. Một biểu đồ heap phẳng không chứng minh process không tăng memory.
+Heap committed is not heap used. Likewise, direct memory retained by allocators is not counted in heap used. A flat heap graph does not prove process memory is not growing.
 
-### RSS và container memory
+### RSS and Container Memory
 
-RSS (Resident Set Size) là số trang memory của process hiện đang resident theo hệ điều hành. Trong container, memory usage/cgroup có thể tính thêm một số loại memory theo cấu hình kernel/runtime. Đây là góc nhìn cần thiết khi JVM chạy trong Kubernetes hoặc container có memory limit.
+RSS (Resident Set Size) is the process's memory pages currently resident according to the OS. In containers, cgroup memory usage may include additional memory categories depending on kernel/runtime configuration. This perspective is vital when running the JVM in Kubernetes or memory-limited containers.
 
 ~~~text
 Process / container memory budget
 +---------------------------------------------------------+
-| Java heap                                                |
-| Direct / Netty allocator / NIO                           |
-| Metaspace / code cache / thread stacks                   |
-| TLS / native libraries / other native                    |
-| Kernel-accounted memory (tùy cgroup version/config)      |
+| Java heap                                               |
+| Direct / Netty allocator / NIO                          |
+| Metaspace / code cache / thread stacks                  |
+| TLS / native libraries / other native                   |
+| Kernel-accounted memory (depends on cgroup ver/config)  |
 +---------------------------------------------------------+
                       |
                   cgroup limit
                       |
-           vượt limit -> OOM kill có thể xảy ra
+           exceeding limit -> OOM kill may occur
 ~~~
 
-RSS không phải phép đo “Netty đang giữ bao nhiêu ByteBuf”. Khi RSS tăng, đối chiếu allocator, heap, JVM buffer pools, native memory và container working set. Một ứng dụng có thể bị container OOM kill dù Java heap chưa chạm `-Xmx` vì direct/native memory và các vùng khác cũng tiêu thụ budget.
+RSS does not measure "how many `ByteBuf`s Netty is holding." When RSS grows, compare allocator metrics, heap, JVM buffer pools, native memory, and container working set. An application can get container OOM-killed even while Java heap stays well below `-Xmx` because direct/native memory and other regions consume the budget too.
 
-### Giới hạn direct memory của JVM
+### JVM Direct Memory Limits
 
-`-XX:MaxDirectMemorySize` có thể đặt giới hạn cho direct buffer allocations do JVM quản lý theo đường NIO tương ứng. Tuy nhiên, không coi nó là giới hạn duy nhất cho **toàn bộ native memory của process**. Netty có thể có các đường cấp phát phụ thuộc platform/version, còn TLS/native library và thread stack có budget riêng.
+`-XX:MaxDirectMemorySize` can bound direct buffer allocations managed by the JVM through corresponding NIO paths. However, do not treat it as the sole limit on **all native memory in the process**. Netty may use platform/version-dependent allocation paths, while TLS/native libraries and thread stacks draw from their own budgets.
 
-Khi gặp lỗi dạng `OutOfMemoryError: Cannot reserve ... bytes of direct buffer memory`, hãy kiểm tra:
+When hitting errors like `OutOfMemoryError: Cannot reserve ... bytes of direct buffer memory`, check:
 
-- Kích thước và số direct allocations đang active.
-- Buffer có được release đúng mọi nhánh không.
-- Retained views có bị giữ trong queue/callback không.
-- Outbound writes và peer đọc chậm có làm buffer sống lâu không.
-- `MaxDirectMemorySize` và memory budget của container.
-- Các direct buffer pools và native library khác.
+- Size and count of active direct allocations.
+- Whether buffers are released properly on every branch.
+- Whether retained views sit inside queues/callbacks.
+- Whether outbound writes and slow peers prolong buffer lifetimes.
+- `MaxDirectMemorySize` and the container memory budget.
+- Other direct buffer pools and native libraries.
 
-Tăng giới hạn có thể chỉ dời thời điểm lỗi nếu nguyên nhân là leak hoặc backlog không giới hạn. Không dùng OutOfMemoryError làm cơ chế backpressure bình thường.
+Increasing the limit may merely postpone the failure if the root cause is a leak or unbounded backlog. Never use `OutOfMemoryError` as a normal backpressure mechanism.
 
-## 7. ResourceLeakDetector: phát hiện buffer không được release đúng
+## 7. ResourceLeakDetector: Detecting Unreleased Buffers
 
-Netty có `ResourceLeakDetector` để phát hiện một số trường hợp resource reference-counted bị mất quyền sở hữu mà không release đúng cách. Detector sử dụng cơ chế theo dõi/leak records và có thể tác động tới hiệu năng tùy mức cấu hình.
+Netty includes `ResourceLeakDetector` to flag cases where reference-counted resources lose ownership without proper release. The detector uses tracking/leak records and can impact performance depending on its configured level.
 
-Các mức thường gặp:
+Common levels:
 
-| Level | Ý nghĩa khái quát | Sử dụng |
+| Level | General Meaning | Usage |
 | --- | --- | --- |
-| `DISABLED` | Tắt leak detection | Chỉ cân nhắc khi đã hiểu trade-off và có lý do đo lường |
-| `SIMPLE` | Lấy mẫu một phần resource | Mức overhead thấp hơn, phù hợp quan sát thường xuyên tùy cấu hình/version |
-| `ADVANCED` | Thu thập thêm thông tin về access/hint | Điều tra trong môi trường test/staging |
-| `PARANOID` | Theo dõi mọi resource phù hợp detector | Test tập trung hoặc tái hiện leak; overhead cao |
+| `DISABLED` | Disables leak detection | Consider only after understanding trade-offs and measuring |
+| `SIMPLE` | Samples a subset of resources | Lower overhead, suited for routine observation depending on config/version |
+| `ADVANCED` | Collects extra access/hint information | Investigating in test/staging environments |
+| `PARANOID` | Tracks every eligible resource | Focused testing or reproducing leaks; high overhead |
 
-Mức mặc định và chi tiết lấy mẫu có thể thay đổi theo phiên bản Netty. Không giả định detector bắt được mọi lỗi ownership hoặc mọi native allocation. Nó đặc biệt hữu ích với leak `ByteBuf`, không phải profiler toàn diện cho mọi vùng native memory.
+Defaults and sampling details can vary across Netty versions. Do not assume the detector catches every ownership bug or every native allocation. It is specifically built for `ByteBuf` leaks, not as a comprehensive profiler for all native memory.
 
-Có thể cấu hình bằng system property khi khởi chạy:
+Can be configured via system property at startup:
 
 ~~~text
 -Dio.netty.leakDetection.level=advanced
 ~~~
 
-Hoặc cấu hình sớm trong code:
+Or configured early in code:
 
 ~~~java
 import io.netty.util.ResourceLeakDetector;
@@ -354,33 +354,33 @@ public final class LeakDetectionSetup {
 }
 ~~~
 
-Đặt cấu hình trước khi tạo workload cần kiểm tra; đây là cấu hình cấp process, không nên đổi qua lại tùy tiện theo từng Channel. Dùng `PARANOID` trong test/staging để tái hiện có kiểm soát, sau đó đo overhead và chọn mức phù hợp cho production.
+Configure this before generating the workload under inspection; it is a process-wide setting and should not be flipped arbitrarily per Channel. Use `PARANOID` in tests/staging for controlled reproduction, then measure overhead to pick an appropriate level for production.
 
-### Dùng touch() để thêm ngữ cảnh
+### Using touch() to Add Context
 
-Khi một buffer được chuyển qua nhiều tầng, `touch(hint)` có thể giúp leak detector ghi thêm thông tin gợi ý về nơi buffer được sử dụng:
+When a buffer passes through multiple layers, `touch(hint)` lets the leak detector record hints about where the buffer traveled:
 
 ~~~java
 ByteBuf payload = ctx.alloc().buffer(128);
 payload.writeBytes(data);
 
-// Thêm hint ngắn, không chứa payload/secret.
+// Add a short hint containing no payload or secrets.
 payload.touch("before-command-encoder");
 
 ctx.writeAndFlush(payload);
 ~~~
 
-`touch` không retain, không copy và không thay đổi ownership. Hint nên là tên bước hoặc mã kỹ thuật an toàn; **không** đưa token, thông tin cá nhân hoặc nội dung payload nhạy cảm vào leak record.
+`touch` does not retain, copy, or alter ownership. Hints should be safe stage names or technical markers; **never** embed tokens, personal information, or sensitive payloads in leak records.
 
-### Leak detector không thay thế ownership review
+### Leak Detector Does Not Replace Ownership Review
 
-Không thấy cảnh báo leak không chứng minh mọi buffer đã được release đúng. Sampling có thể bỏ qua một số trường hợp; một buffer còn được giữ trong collection/future vẫn có owner mạnh và không bị xem là leak dù memory tăng. Cần xem cả queue, retained references, timeout và lifecycle.
+Zero leak warnings does not prove every buffer was properly released. Sampling can miss cases; a buffer kept inside a collection or future still has a strong owner and will not be flagged as a leak even as memory grows. Also audit queues, retained references, timeouts, and lifecycles.
 
-## 8. Thu thập snapshot allocator định kỳ
+## 8. Collecting Periodic Allocator Snapshots
 
-Không nên in hàng nghìn dòng log cho mỗi allocation. Thay vào đó, lấy snapshot theo chu kỳ ở một nơi điều phối metrics, ví dụ mỗi 15–60 giây tùy yêu cầu vận hành. Tần suất quá dày có thể tạo overhead và làm dashboard nhiễu.
+Do not print thousands of log lines per allocation. Instead, sample snapshots periodically from a dedicated metrics coordinator, e.g., every 15–60 seconds depending on operational needs. Sampling too frequently can add overhead and clutter dashboards.
 
-Ví dụ tạo một snapshot tổng hợp:
+Example building an aggregated snapshot:
 
 ~~~java
 import io.netty.buffer.PoolArenaMetric;
@@ -445,123 +445,123 @@ public final class AllocatorSnapshotReader {
 }
 ~~~
 
-Đoạn code dùng các method arena metrics có trong API Netty 4.x tương ứng. Nếu phiên bản cụ thể không cung cấp một method, hãy đối chiếu artifact thực tế thay vì tự tạo reflection để đọc private field allocator.
+This snippet uses arena metric methods available in matching Netty 4.x APIs. If a specific version omits a method, check your actual artifact instead of using reflection on private allocator fields.
 
-### Xuất metric thành gauge/counter
+### Exporting Metrics as Gauges/Counters
 
-| Snapshot field | Loại metric nên dùng | Lưu ý |
+| Snapshot Field | Recommended Metric Type | Notes |
 | --- | --- | --- |
-| `heapBytes`, `directBytes` | Gauge bytes | Có thể tăng/giảm theo pool; không phải live payload |
-| `heapActiveAllocations`, `directActiveAllocations` | Gauge | Số active theo allocator |
-| `heapAllocations`, `directAllocations` | Counter hoặc delta | Counter có thể reset khi process restart |
-| `heapDeallocations`, `directDeallocations` | Counter hoặc delta | So sánh tốc độ với allocation |
-| JVM heap used/committed | Gauge bytes | Đọc từ MemoryMXBean |
-| JVM direct/mapped pools | Gauge count/bytes | Đọc từng BufferPoolMXBean |
-| Process RSS/cgroup | Gauge bytes | Thu từ OS/container metrics |
-| Channel writable count | Gauge/count | Metric ứng dụng tự duy trì |
-| In-flight requests/bytes | Gauge | Đếm ở ranh giới ứng dụng |
+| `heapBytes`, `directBytes` | Byte gauge | Can rise/fall with pooling; not live payload |
+| `heapActiveAllocations`, `directActiveAllocations` | Gauge | Active count per allocator |
+| `heapAllocations`, `directAllocations` | Counter or delta | Counters reset on process restart |
+| `heapDeallocations`, `directDeallocations` | Counter or delta | Compare rate against allocations |
+| JVM heap used/committed | Byte gauge | Read from `MemoryMXBean` |
+| JVM direct/mapped pools | Count/byte gauges | Read per `BufferPoolMXBean` |
+| Process RSS/cgroup | Byte gauge | Collected from OS/container metrics |
+| Channel writable count | Gauge/count | Application-maintained metric |
+| In-flight requests/bytes | Gauge | Counted at application boundaries |
 
-Giữ nhãn metric có cardinality thấp. Không dùng Channel ID, user ID, request ID hoặc payload tùy ý làm label cho hàng triệu time series. Nếu cần điều tra từng connection, dùng log/tracing có sampling và quyền truy cập phù hợp.
+Keep metric label cardinality low. Never use Channel ID, user ID, request ID, or arbitrary payloads as labels creating millions of time series. To debug individual connections, use sampled logs/traces with proper access controls.
 
-## 9. Một quy trình chẩn đoán direct memory tăng
+## 9. A Workflow for Diagnosing Rising Direct Memory
 
-Khi thấy direct memory hoặc RSS tăng, đi theo trình tự để tránh thay allocator trước khi biết nguyên nhân.
+When direct memory or RSS climbs, follow a structured sequence rather than swapping allocators before identifying the root cause.
 
 ~~~text
-Alert: direct memory / RSS tăng
+Alert: direct memory / RSS rising
               |
               v
-  Đối chiếu heap, allocator, JVM pools, RSS
+  Compare heap, allocator, JVM pools, RSS
               |
               v
-  Có tăng active allocations không?
+  Are active allocations increasing?
        /                  \
-     Có                    Không / ổn định
+     Yes                  No / steady
      |                         |
      v                         v
-Kiểm tra retain,          Pool giữ vùng rảnh?
+Audit retains,            Pool holding free space?
 pending writes,                 |
 async queues,                   v
-missing release          Đối chiếu chu kỳ tải,
-     |                   allocator metric, RSS
+missing releases         Compare load cycles,
+     |                   allocator metrics, RSS
      v                         |
-Có leak detector               v
-hoặc ownership bug?      Có plateau và tái sử dụng?
+Leak detector or               v
+ownership bug?           Plateaus and reuses?
      |                         |
      v                         v
-Fix lifecycle/limit       Kiểm tra native memory khác
+Fix lifecycle/limits     Check other native memory
      |
      v
-Chạy lại workload có kiểm soát
+Re-run controlled workload
 ~~~
 
-### Bước 1: Xác định phạm vi số liệu tăng
+### Step 1: Identify Which Metrics Are Growing
 
-- Heap used tăng?
-- Allocator `usedDirectMemory` tăng?
-- JVM `direct`/`mapped` buffer pool tăng?
-- RSS/cgroup tăng?
-- Chỉ một chỉ số hay nhiều chỉ số cùng tăng?
+- Is heap used growing?
+- Is allocator `usedDirectMemory` growing?
+- Is the JVM `direct`/`mapped` buffer pool growing?
+- Is RSS/cgroup growing?
+- Is a single metric climbing or are several climbing together?
 
-Đừng gộp tất cả thành “direct memory”. Ghi timestamp, version Netty/JDK, allocator config, process/container limit và tải tại thời điểm quan sát.
+Do not collapse everything into "direct memory." Record timestamps, Netty/JDK versions, allocator configuration, process/container limits, and traffic load at the time of observation.
 
-### Bước 2: Đối chiếu active allocation và allocation/deallocation rate
+### Step 2: Compare Active Allocations and Alloc/Dealloc Rates
 
-Nếu `numActiveAllocations()` tăng bền vững, tìm nơi giữ buffer lâu hơn dự kiến. Nếu allocation/deallocation rate đều cao nhưng active count ổn định, có thể đó là workload cấp phát nhanh và tái sử dụng bình thường. Nếu allocator bytes tăng nhưng active allocations giảm sau burst, pool có thể đang giữ vùng nhớ.
+If `numActiveAllocations()` climbs steadily, look for where buffers are held longer than expected. If allocation/deallocation rates are both high while active counts stay steady, that may simply be normal high-throughput allocation and reuse. If allocator bytes rise while active allocations fall after a burst, the pool may be retaining regions.
 
-Counter allocation/deallocation là số liệu tích lũy và phụ thuộc cách allocator tính theo arena/cache. Không yêu cầu hai counter phải bằng nhau tại mọi thời điểm hoặc dùng hiệu của chúng làm số byte live.
+Allocation/deallocation counters are cumulative and depend on how the allocator accounts across arenas/caches. Do not expect both counters to stay identical at every instant or subtract them to get live bytes.
 
-### Bước 3: Tìm các owner giữ buffer
+### Step 3: Locate Owners Retaining Buffers
 
-Rà soát các đường thường gặp:
+Audit common paths:
 
-- `SimpleChannelInboundHandler` nhận `ByteBuf` nhưng task async giữ buffer mà không copy/retain đúng.
-- `retainedSlice()`/`retainedDuplicate()` tạo thêm reference nhưng nhánh cancellation/rejection quên release.
-- Handler tự cấp phát buffer rồi exception xảy ra trước khi chuyển ownership.
-- Outbound write pending vì peer đọc chậm; write future chưa hoàn tất.
-- `ChannelGroup` broadcast tới nhiều channel, làm nhiều write giữ dữ liệu cùng lúc.
-- Queue nghiệp vụ giữ payload/ByteBuf không có giới hạn hoặc deadline.
-- Channel đóng nhưng registry/session/task không cleanup.
+- `SimpleChannelInboundHandler` receiving a `ByteBuf` while an async task retains it without proper copying/retaining.
+- `retainedSlice()`/`retainedDuplicate()` adding a reference whose cancellation/rejection branch forgets to release.
+- A handler allocating a buffer and throwing an exception before transferring ownership.
+- Pending outbound writes due to slow peers where write futures have not completed.
+- `ChannelGroup` broadcasts writing to many channels, keeping multiple writes alive concurrently.
+- Business queues holding payloads/`ByteBuf` without bounds or deadlines.
+- Closed Channels whose registries/sessions/tasks fail to clean up.
 
-### Bước 4: Kiểm tra EventLoop và backpressure
+### Step 4: Inspect EventLoop and Backpressure
 
-Một handler blocking có thể làm write không tiến triển, khiến buffer sống lâu hơn. Peer đọc chậm cũng có thể khiến Channel không writable. Kiểm tra:
+A blocking handler can stall writes, lengthening buffer lifetimes. Slow-reading peers can also turn Channels unwritable. Check:
 
-- `Channel.isWritable()` và `channelWritabilityChanged`.
-- `WriteBufferWaterMark` cấu hình thấp/cao.
-- Pending outbound bytes và thời gian write future hoàn tất.
-- In-flight request count, executor queue size, rejection/timeout.
-- EventLoop task latency/lag và thời gian handler thực thi.
+- `Channel.isWritable()` and `channelWritabilityChanged`.
+- `WriteBufferWaterMark` low/high thresholds.
+- Pending outbound bytes and write future completion latency.
+- In-flight request counts, executor queue sizes, rejections/timeouts.
+- EventLoop task latency/lag and handler execution durations.
 
-Watermark chỉ là tín hiệu. Producer phải thực sự giảm tốc, dừng đọc hoặc áp dụng drop/reject/close policy; không tiếp tục đưa dữ liệu vào một queue vô hạn.
+Watermarks are only signals. Producers must actually throttle, pause reads, or enforce drop/reject/close policies instead of pushing into an unbounded queue.
 
-### Bước 5: Bật leak detection có kiểm soát
+### Step 5: Enable Leak Detection Under Control
 
-Trong test/staging, bật `ADVANCED` hoặc `PARANOID` để tìm stack trace/hint hữu ích. Tạo lại tải có cùng pattern, đọc warning và lần theo đường ownership. Sau khi sửa, chạy lại các test thành công, lỗi, cancel, close và timeout.
+In test/staging, enable `ADVANCED` or `PARANOID` to capture helpful stack traces and hints. Replay the same traffic pattern, inspect warnings, and trace ownership paths. After fixing, re-run tests covering success, errors, cancellations, closes, and timeouts.
 
-### Bước 6: Đối chiếu native/process memory
+### Step 6: Cross-Check Native/Process Memory
 
-Nếu allocator active count ổn định nhưng RSS vẫn tăng, kiểm tra NIO pools, TLS/native libraries, thread count/stacks, metaspace/code cache và container memory. Native Memory Tracking (NMT) có thể hỗ trợ chẩn đoán một số loại memory JVM; nó không nhất thiết ghi nhận mọi allocation của thư viện bên thứ ba. Dùng công cụ OS/container thích hợp và không xem NMT là phép đo đầy đủ cho mọi native memory.
+If allocator active counts are flat while RSS keeps climbing, check NIO pools, TLS/native libraries, thread counts/stacks, metaspace/code cache, and container memory. Native Memory Tracking (NMT) can help diagnose certain JVM memory categories; it does not necessarily record all third-party native library allocations. Use appropriate OS/container tools and never treat NMT as a complete accounting of all native memory.
 
-## 10. Đọc một số mẫu biểu đồ thường gặp
+## 10. Interpreting Common Chart Patterns
 
-| Mẫu quan sát | Khả năng | Hành động tiếp theo |
+| Observed Pattern | Likely Explanation | Next Action |
 | --- | --- | --- |
-| Allocator bytes tăng trong warm-up rồi plateau; active allocations ổn định | Pool mở rộng rồi tái sử dụng | Kiểm tra qua nhiều chu kỳ tải; xác nhận memory budget chấp nhận được |
-| Allocator bytes tăng; active allocations cũng tăng liên tục | Buffer live tăng, workload tăng hoặc leak/retention | Kiểm tra owners, queues, retained views, pending writes |
-| Allocator bytes cao nhưng active allocations thấp sau peak | Pool giữ memory rảnh để reuse | Theo dõi plateau, phiên bản allocator và memory limit; không ép shrink nếu không có nhu cầu |
-| Active allocations ổn định; RSS tăng | Memory ngoài allocator hoặc các vùng không đo được | Xem JVM pools, NMT, thread count, TLS/native libraries, OS |
-| Heap tăng; direct allocator ổn định | Object graph, DTO, queue hoặc cache heap | Heap dump/GC analysis, request/session retention |
-| Direct allocator tăng; heap phẳng | Direct buffer allocation/retention hoặc pool mở rộng | Arena metrics, leak detector, direct limit |
-| Write pending tăng cùng non-writable channels | Peer chậm/backpressure chưa được xử lý | Giảm producer, bounded queue, timeout/close policy |
-| Active allocation giảm nhưng allocator bytes chưa giảm | Vùng memory rảnh vẫn được giữ | Có thể là pooling bình thường; theo dõi chu kỳ tiếp theo |
-| Cả active allocations, pending bytes và RSS cùng tăng | Pressure do workload/queue hoặc leak | Ưu tiên giảm tải, kiểm tra ownership và giới hạn in-flight |
+| Allocator bytes rise during warm-up then plateau; active allocations steady | Pool expanded and is reusing | Verify across multiple load cycles; confirm budget is acceptable |
+| Allocator bytes rise; active allocations also rise continuously | Growing live buffers, load, or leak/retention | Audit owners, queues, retained views, pending writes |
+| Allocator bytes high yet active allocations low after peak | Pool retaining free regions for reuse | Monitor plateau, allocator version, and memory limits; avoid forcing shrink needlessly |
+| Active allocations steady; RSS rises | Off-allocator memory or untracked regions | Check JVM pools, NMT, thread count, TLS/native libs, OS |
+| Heap climbs; direct allocator steady | Object graphs, DTOs, queues, or heap caches | Heap dump/GC analysis, request/session retention |
+| Direct allocator climbs; heap flat | Direct buffer allocations/retention or pool growth | Arena metrics, leak detector, direct limits |
+| Pending writes climb alongside non-writable channels | Slow peer / unhandled backpressure | Throttle producer, bounded queues, timeout/close policy |
+| Active allocations drop while allocator bytes do not | Free memory regions remain retained | Likely normal pooling; observe next cycle |
+| Active allocations, pending bytes, and RSS all climb | Workload/queue pressure or leak | Shed load first, inspect ownership and in-flight limits |
 
-Các biểu đồ là **mẫu chẩn đoán**, không phải quy tắc kết luận tự động. Ví dụ allocator bytes tăng và active allocations ổn định vẫn có thể là phân bổ chunk mới do fragmentation hoặc thay đổi kích thước workload. Cần so sánh cùng loại tải và thời gian.
+These patterns are **diagnostic heuristics**, not automatic verdicts. For example, rising allocator bytes with steady active allocations can still reflect new chunk allocations due to fragmentation or shifting payload sizes. Always compare identical loads over time.
 
-## 11. Ví dụ cấu hình server và lấy metric mà không chặn EventLoop
+## 11. Example: Server Configuration and Metric Collection Without Blocking the EventLoop
 
-Một server Netty 4.x có thể dùng cùng allocator cho parent/child channel. Lấy metric nên thực hiện ở một nơi quan sát độc lập, không in log hoặc truy vấn metric nặng trong `channelRead0`.
+A Netty 4.x server can share the same allocator across parent/child channels. Metric collection should run in an independent observer rather than logging or running heavy queries inside `channelRead0`.
 
 ~~~java
 import io.netty.bootstrap.ServerBootstrap;
@@ -603,9 +603,9 @@ public final class MemoryAwareBootstrap {
 }
 ~~~
 
-`bind()` và `sync()` trong ví dụ được gọi từ thread điều phối startup, **không** phải EventLoop callback. Trong ứng dụng thực tế, hãy quản lý lifecycle của boss/worker group và server channel ở lớp bootstrap.
+`bind()` and `sync()` in this example are invoked from the startup coordinator thread, **not** an EventLoop callback. In real applications, manage boss/worker group and server channel lifecycles in the bootstrap layer.
 
-Một thành phần metrics có thể lấy snapshot định kỳ từ scheduler/executor chuyên dụng:
+A metrics reporter can take periodic snapshots from a dedicated scheduler/executor:
 
 ~~~java
 import io.netty.buffer.PooledByteBufAllocator;
@@ -628,13 +628,13 @@ public final class MemoryMetricsReporter implements AutoCloseable {
             AllocatorSnapshot snapshot =
                     AllocatorSnapshotReader.read(allocator);
 
-            // Thay bằng Metrics backend của ứng dụng.
+            // Replace with the application's metrics backend.
             publish(snapshot);
         }, 0, 30, TimeUnit.SECONDS);
     }
 
     private void publish(AllocatorSnapshot snapshot) {
-        // Export gauge/counter; không log mỗi request.
+        // Export gauges/counters; never log per request.
     }
 
     @Override
@@ -644,11 +644,11 @@ public final class MemoryMetricsReporter implements AutoCloseable {
 }
 ~~~
 
-Đoạn code minh họa việc tách metrics khỏi EventLoop; production cần xử lý exception của reporter để một lần publish lỗi không làm task định kỳ dừng, và chờ shutdown có deadline ở lifecycle coordinator. Không dùng scheduler này để giữ buffer hoặc thực hiện thao tác chặn.
+This snippet illustrates isolating metrics from EventLoops; production requires catching exceptions in the reporter so one publish failure does not halt periodic scheduling, plus awaiting shutdown with a deadline in the lifecycle coordinator. Never use this scheduler to hold buffers or perform blocking work.
 
-## 12. Kiểm thử metric và leak behavior mà không assert RSS
+## 12. Testing Metrics and Leak Behavior Without Asserting RSS
 
-Test allocator cần xác nhận **ownership contract** và khả năng đọc metric, không nên assert rằng RSS hoặc `usedDirectMemory()` trở về 0 sau `release()`. Pool có thể giữ chunk để reuse.
+Allocator tests should verify the **ownership contract** and metric readability, rather than asserting RSS or `usedDirectMemory()` returns to 0 after `release()`. The pool may keep chunks for reuse.
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -661,7 +661,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class AllocatorMetricTest {
 
     @Test
-    void pooledBufferReleaseTraReference() {
+    void pooledBufferReleaseReturnsReference() {
         PooledByteBufAllocator allocator =
                 PooledByteBufAllocator.DEFAULT;
 
@@ -675,22 +675,22 @@ class AllocatorMetricTest {
         PooledByteBufAllocatorMetric metric = allocator.metric();
         assertNotNull(metric);
 
-        // Chỉ xác nhận metric đọc được; không yêu cầu memory bằng 0.
+        // Only confirm metric is readable; do not demand memory == 0.
         assertTrue(metric.numDirectArenas() >= 0);
     }
 }
 ~~~
 
-Test trên không khẳng định buffer đã được trả cho OS. Nó cũng không kiểm chứng leak detector bắt được mọi lỗi. Các test ownership khác cần bao phủ:
+This test does not claim the buffer returned to the OS. Nor does it verify the leak detector catches every bug. Additional ownership tests should cover:
 
-- Retain rồi release đúng số lần.
-- Retained view được giải phóng khi task success/failure/cancel.
-- Buffer được release khi executor reject.
-- Outbound write failure và Channel close.
-- Peer chậm làm pending writes tăng nhưng queue có giới hạn.
-- Server shutdown khi còn request in-flight.
+- Retaining and releasing the exact matching number of times.
+- Releasing retained views on task success/failure/cancellation.
+- Releasing buffers when the executor rejects tasks.
+- Outbound write failures and Channel close.
+- Slow peers raising pending writes while queues remain bounded.
+- Server shutdown while requests remain in-flight.
 
-### Kiểm thử pipeline bằng EmbeddedChannel
+### Testing Pipelines with EmbeddedChannel
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -718,7 +718,7 @@ class MemoryPipelineTest {
     }
 
     @Test
-    void retainedOutboundBufferDuocTestRelease() {
+    void retainedOutboundBufferIsReleasedByTest() {
         EmbeddedChannel channel = new EmbeddedChannel(
                 new LengthFieldBasedFrameDecoder(
                         1028, 0, 4, 0, 4),
@@ -745,83 +745,83 @@ class MemoryPipelineTest {
 }
 ~~~
 
-Test kiểm tra một đường đi pipeline và release buffer outbound do test nhận ownership. Nó không xác nhận direct memory allocator hoặc OS RSS. Dùng leak detection trong suite kiểm thử bổ sung và chạy integration test với transport thật để phát hiện hành vi chỉ xuất hiện khi nhiều EventLoop/Channel hoạt động đồng thời.
+This test verifies a pipeline path and releases the outbound buffer whose ownership was handed to the test. It does not verify direct allocator behavior or OS RSS. Use leak detection in additional test suites and run integration tests on real transports to uncover behaviors that appear only with concurrent EventLoops and Channels.
 
-## 13. Native Memory Tracking và công cụ chẩn đoán process
+## 13. Native Memory Tracking and Process Diagnostic Tools
 
-JVM Native Memory Tracking (NMT) có thể được bật khi khởi chạy JVM, ví dụ:
+JVM Native Memory Tracking (NMT) can be enabled at JVM startup, for example:
 
 ~~~text
 -XX:NativeMemoryTracking=summary
 ~~~
 
-Sau khi process chạy, có thể dùng công cụ JDK phù hợp để xem summary, ví dụ:
+Once the process is running, you can inspect the summary with the matching JDK tool:
 
 ~~~text
 jcmd <pid> VM.native_memory summary
 ~~~
 
-NMT có thể giúp xem các nhóm memory JVM quản lý như class, thread, code, GC và một số internal/native categories. Nhưng NMT có overhead và **không nhất thiết theo dõi mọi allocation từ thư viện native bên thứ ba**. Bật NMT thường cần cấu hình lúc khởi động; không giả định có thể bật đầy đủ sau khi process đã chạy.
+NMT reveals JVM-managed memory categories such as classes, threads, code, GC, and certain internal/native categories. However, NMT incurs overhead and **does not necessarily track all allocations from third-party native libraries**. Enabling NMT typically requires startup flags; do not assume it can be turned on fully after the process has started.
 
-Một bộ công cụ có thể phối hợp:
+A complementary toolset:
 
-| Công cụ | Góc nhìn | Giới hạn |
+| Tool | Perspective | Limitation |
 | --- | --- | --- |
-| Netty allocator metrics | Memory và arena của allocator | Không bao quát mọi native memory |
-| `BufferPoolMXBean` | Direct/mapped NIO buffer pools JVM công bố | Không nhất thiết bao phủ mọi đường Netty/native |
-| `MemoryMXBean` / GC logs | Heap và hành vi GC | Không giải thích trực tiếp direct memory |
-| NMT + `jcmd` | Một số nhóm native memory JVM | Không phải profiler đầy đủ cho mọi native allocation |
-| OS process RSS | Trang memory resident | Không phân loại chính xác owner |
-| Container/cgroup metrics | Memory tính theo giới hạn container | Phạm vi tùy cgroup/kernel/runtime |
-| Heap dump | Object retention trong Java heap | Không chụp đầy đủ nội dung direct/native memory |
-| Netty ResourceLeakDetector | Một số lỗi không release reference-counted resource | Có sampling/overhead; không phải tổng memory profiler |
+| Netty allocator metrics | Allocator memory and arenas | Does not cover all native memory |
+| `BufferPoolMXBean` | Direct/mapped NIO buffer pools exposed by JVM | Does not necessarily cover all Netty/native paths |
+| `MemoryMXBean` / GC logs | Heap and GC behavior | Does not directly explain direct memory |
+| NMT + `jcmd` | Selected JVM native memory categories | Not a complete profiler for every native allocation |
+| OS process RSS | Resident memory pages | Does not pinpoint exact owners |
+| Container/cgroup metrics | Memory accounted against container limit | Scope varies by cgroup/kernel/runtime |
+| Heap dump | Object retention in Java heap | Does not capture direct/native memory contents |
+| Netty `ResourceLeakDetector` | Selected unreleased reference-counted resources | Sampling/overhead; not an overall memory profiler |
 
-Đối chiếu timestamp giữa các công cụ là quan trọng. Một heap dump được chụp vài phút sau alert không nhất thiết giải thích được một peak direct memory ngắn đã biến mất.
+Aligning timestamps across tools is vital. A heap dump taken minutes after an alert will not necessarily explain a brief direct-memory spike that already passed.
 
-## 14. Những lỗi diễn giải metric thường gặp
+## 14. Common Metric Interpretation Mistakes
 
-| Cách kết luận sai | Vì sao sai | Cách diễn giải phù hợp |
+| Wrong Conclusion | Why It Is Wrong | Proper Interpretation |
 | --- | --- | --- |
-| “`release()` xong mà RSS không giảm, chắc chắn leak.” | Pool và JVM có thể giữ memory để tái sử dụng | So active allocations, allocator bytes, workload và RSS qua chu kỳ |
-| “`usedDirectMemory` chính là payload đang sống.” | Allocator memory và payload readable khác phạm vi | Dùng active metrics cùng ứng dụng-owned pending bytes |
-| “Heap thấp nên không thể OOM.” | Direct/native/container budget cũng hữu hạn | Theo dõi tổng process/container memory |
-| “BufferPoolMXBean direct là toàn bộ Netty direct.” | Đường allocation tùy JVM/Netty/platform | Dùng cùng allocator metrics và OS metrics |
-| “numAllocations lớn nghĩa leak.” | Counter tích lũy theo thời gian và có thể cao trong workload bình thường | Xem rate, active count và deallocation |
-| “Không có leak warning nghĩa mọi release đúng.” | Detector có sampling và phạm vi riêng | Review ownership, test nhánh lỗi/cancel/close |
-| “Tăng MaxDirectMemorySize là sửa xong.” | Có thể chỉ dời lỗi hoặc làm container OOM | Xác định owner/backlog và tổng memory budget |
-| “Tắt pooling sẽ giảm memory leak.” | Không sửa retain/queue/outbound ownership; còn tăng chi phí allocation | Sửa lifetime/limit trước rồi đo allocator |
-| “Watermark thấp nghĩa memory đã được giới hạn.” | Watermark chỉ báo writable state; producer phải phản ứng | Thực thi backpressure và bounded queues |
-| “numActiveAllocations bằng số request in-flight.” | Một request có thể dùng nhiều buffer hoặc không dùng buffer | Đếm request ở tầng ứng dụng riêng |
+| "`release()` ran and RSS did not drop, definitely a leak." | Pools and the JVM may retain memory for reuse | Compare active allocations, allocator bytes, workload, and RSS across cycles |
+| "`usedDirectMemory` equals live payload bytes." | Allocator memory and readable payloads differ in scope | Pair active metrics with app-owned pending bytes |
+| "Heap is low so OOM is impossible." | Direct/native/container budgets are finite too | Monitor total process/container memory |
+| "`BufferPoolMXBean` direct equals all Netty direct." | Allocation paths depend on JVM/Netty/platform | Use alongside allocator metrics and OS metrics |
+| "Large `numAllocations` means a leak." | Cumulative counter grows naturally during normal traffic | Inspect rates, active counts, and deallocations |
+| "No leak warnings means every release is right." | Detector has sampling and scope limits | Audit ownership, test error/cancel/close branches |
+| "Increasing `MaxDirectMemorySize` fixes it." | May just postpone errors or trigger container OOM | Fix owners/backlogs and total memory budget |
+| "Disabling pooling fixes memory leaks." | Does not fix retains/queues/outbound ownership; raises allocation cost | Fix lifetimes/limits first, then benchmark allocators |
+| "Low watermark means memory is bounded." | Watermarks only signal writable state; producers must react | Enforce backpressure and bounded queues |
+| "`numActiveAllocations` equals in-flight requests." | One request may use multiple buffers or none | Count requests separately at the app layer |
 
-## 15. Tình huống thực tế: direct memory tăng khi traffic giảm
+## 15. Real-World Scenario: Direct Memory Elevated as Traffic Drops
 
-Một gateway Netty chạy trong container có memory limit 2 GiB. Sau một đợt cao điểm, traffic giảm 70%, heap used trở lại gần baseline nhưng process RSS vẫn cao. Dashboard ghi nhận `PooledByteBufAllocator.usedDirectMemory` vẫn ở mức cao; một số connection có write pending và business executor còn task đang chạy.
+A Netty gateway runs in a container with a 2 GiB memory limit. After a peak, traffic drops 70% and heap used returns near baseline, yet process RSS stays high. Dashboards show `PooledByteBufAllocator.usedDirectMemory` remains elevated; several connections have pending writes and the business executor still has running tasks.
 
-Quy trình điều tra:
+Investigation procedure:
 
-1. Lấy snapshot cùng timestamp của heap used/committed, allocator heap/direct, arena active allocations, JVM direct/mapped pool và RSS/cgroup.
-2. Kiểm tra request in-flight, queue executor, retained view và write future còn pending. Xác định connection nào non-writable và thời gian pending.
-3. Nếu active allocation giảm nhưng allocator bytes giữ plateau, xác minh pool đang giữ chunk để reuse qua một chu kỳ tải tương đương.
-4. Nếu active allocation không giảm, bật leak detection có kiểm soát và lần theo các nhánh async success/failure/cancel, `channelInactive` và executor rejection.
-5. Nếu allocator metric ổn định mà RSS tiếp tục tăng, kiểm tra NIO pools, TLS/native libraries, thread stacks, metaspace và container metrics.
-6. Điều chỉnh frame limit, in-flight quota, bounded queue, write watermark và producer pause/drop/close policy nếu dữ liệu pending là nguyên nhân.
-7. Chạy lại workload có kiểm soát; so sánh cùng cửa sổ thời gian, không chỉ một ảnh chụp memory.
+1. Capture timestamp-aligned snapshots of heap used/committed, allocator heap/direct, arena active allocations, JVM direct/mapped pools, and RSS/cgroup.
+2. Inspect in-flight requests, executor queues, retained views, and pending write futures. Identify non-writable connections and pending durations.
+3. If active allocations dropped while allocator bytes sit on a plateau, verify via another comparable load cycle that the pool is holding chunks for reuse.
+4. If active allocations do not drop, enable controlled leak detection and trace async success/failure/cancel branches, `channelInactive`, and executor rejections.
+5. If allocator metrics stay flat while RSS keeps climbing, check NIO pools, TLS/native libraries, thread stacks, metaspace, and container metrics.
+6. Tune frame limits, in-flight quotas, bounded queues, write watermarks, and producer pause/drop/close policies if pending data is the culprit.
+7. Re-run a controlled workload; compare across the same time window rather than a single memory snapshot.
 
-Trong tình huống này, **RSS cao sau peak không tự chứng minh leak**. Nhưng nếu active allocations, pending bytes hoặc task count không trở về mức bình thường, cần tìm ownership hoặc queue chưa được dọn. Pooling hợp lệ và backlog thật có thể cùng tồn tại.
+In this case, **high RSS after a peak does not automatically prove a leak**. Yet if active allocations, pending bytes, or task counts fail to return to normal, hunt down uncleaned ownership or queues. Valid pooling and real backlogs can coexist.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. **`usedDirectMemory()` đo toàn bộ native memory process?** Không. Nó thuộc phạm vi allocator Netty.
-2. **`numAllocations()` là gauge hay counter?** Là bộ đếm tích lũy; nên xem delta/rate và lưu ý reset khi process/allocator khởi tạo lại.
-3. **`numActiveAllocations()` có bằng request in-flight?** Không. Đây là số allocation theo allocator, còn một request có thể giữ nhiều buffer.
-4. **`BufferPoolMXBean` có thể thay thế allocator metrics?** Không; hai nguồn quan sát khác phạm vi.
-5. **RSS tăng nhưng allocator direct ổn định gợi ý điều gì?** Có thể memory nằm ở JVM/native library/thread stack hoặc vùng khác; cần đối chiếu thêm.
-6. **Vì sao release không bắt buộc làm allocator bytes giảm?** Pool có thể giữ vùng nhớ đã rảnh để tái sử dụng.
-7. **Leak detector có chứng minh mọi buffer đều an toàn khi không cảnh báo?** Không; cần ownership review và test nhánh lifecycle.
-8. **Có nên bật `PARANOID` liên tục ở production?** Không mặc định; overhead cao, thường dùng có kiểm soát trong điều tra/test.
-9. **`touch(hint)` làm gì?** Thêm gợi ý cho leak tracking; không retain/copy và không thay đổi ownership.
-10. **WriteBufferWaterMark có tự ngăn direct memory tăng?** Không. Producer phải phản ứng với writable state và giới hạn queue.
-11. **`-XX:MaxDirectMemorySize` có giới hạn mọi native memory không?** Không; phạm vi phụ thuộc đường allocation và JVM.
-12. **Cần theo dõi metric nào cùng allocator?** Heap, JVM buffer pools, RSS/cgroup, connection, in-flight, pending writes, executor queue và EventLoop lag.
+1. **Does `usedDirectMemory()` measure total process native memory?** No. It is scoped to the Netty allocator.
+2. **Is `numAllocations()` a gauge or a counter?** A cumulative counter; examine deltas/rates and watch for resets when processes/allocators restart.
+3. **Does `numActiveAllocations()` equal in-flight requests?** No. It counts allocator-level allocations, while a single request can hold multiple buffers.
+4. **Can `BufferPoolMXBean` replace allocator metrics?** No; both sources observe different scopes.
+5. **What does rising RSS with steady direct allocator metrics suggest?** Memory may sit in JVM/native libraries/thread stacks or elsewhere; cross-check other layers.
+6. **Why does calling `release()` not force allocator bytes to drop?** The pool may retain freed memory for reuse.
+7. **Does the leak detector prove every buffer is safe when silent?** No; ownership reviews and lifecycle tests are still needed.
+8. **Should `PARANOID` run continuously in production?** Not by default; high overhead, normally used selectively in diagnostics/tests.
+9. **What does `touch(hint)` do?** Adds a hint for leak tracking; does not retain/copy and does not change ownership.
+10. **Does `WriteBufferWaterMark` prevent direct memory from growing on its own?** No. Producers must respond to writable state and bound queues.
+11. **Does `-XX:MaxDirectMemorySize` cap all native memory?** No; its scope depends on allocation paths and JVM behavior.
+12. **Which metrics should accompany allocator metrics?** Heap, JVM buffer pools, RSS/cgroup, connections, in-flight work, pending writes, executor queues, and EventLoop lag.
 
-**Ghi nhớ:** Chẩn đoán bộ nhớ ngoài heap của Netty cần kết hợp **allocator metrics, arena allocation/deallocation, JVM buffer pools, heap, native/process RSS và trạng thái workload**. `usedDirectMemory` không phải payload live bytes; `release()` không buộc pool trả memory về OS; leak detector không thay thế ownership review. Hãy quan sát theo thời gian, theo dõi pending writes/in-flight tasks, giới hạn queue và backpressure, rồi mới quyết định đó là pool retention, backlog hợp lệ hay memory leak thực sự.
+**Key takeaway:** Diagnosing Netty off-heap memory requires combining **allocator metrics, arena allocation/deallocation counters, JVM buffer pools, heap, native/process RSS, and workload state**. `usedDirectMemory` is not live payload bytes; `release()` does not force pools to return memory to the OS; leak detectors do not replace ownership reviews. Observe over time, track pending writes/in-flight tasks, enforce queue limits and backpressure, and only then determine whether you are seeing pool retention, valid backlogs, or an actual memory leak.

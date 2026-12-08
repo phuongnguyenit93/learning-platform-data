@@ -1,30 +1,30 @@
-# Quy tắc khớp dài nhất
+# Longest Match Rule
 
-Trong phân tích từ vựng (*lexical analysis*) của một DSL (*Domain-Specific Language* – ngôn ngữ chuyên biệt theo miền), lexer đọc văn bản nguồn và chia nó thành các token như từ khóa, tên định danh, số, chuỗi, toán tử và dấu phân cách. Một vấn đề quan trọng xuất hiện khi cùng một đoạn ký tự có thể bắt đầu nhiều loại token khác nhau hoặc khớp với nhiều token có độ dài khác nhau.
+In *lexical analysis* of a DSL (*Domain-Specific Language*), the lexer reads source text and divides it into tokens such as keywords, identifiers, numbers, strings, operators, and delimiters. An important problem arises when the same sequence of characters can start multiple different token types or match multiple tokens of different lengths.
 
-**Quy tắc khớp dài nhất** (*maximal munch* hoặc *longest-match rule*) yêu cầu lexer, tại vị trí hiện tại, chọn token hợp lệ có đoạn khớp dài nhất theo các quy tắc từ vựng của ngôn ngữ. Sau khi chọn token, lexer tiếp tục từ ký tự ngay sau token đó.
+The **longest match rule** (*maximal munch* or *longest-match rule*) requires the lexer, at the current position, to choose the valid token with the longest match according to the language's lexical rules. After choosing the token, the lexer continues from the character immediately following that token.
 
-Ví dụ, nếu DSL có các toán tử `>`, `>=`, `=`, `==` và đầu vào là:
+For example, if a DSL has operators `>`, `>=`, `=`, `==` and the input is:
 
 ```text
 total >= limit
 ```
 
-lexer phải nhận diện `>=` thành một token, thay vì tách thành `>` và `=`. Tương tự, với `==`, lexer chọn toán tử hai ký tự thay vì hai token `=` riêng lẻ.
+the lexer must recognize `>=` as a single token instead of splitting it into `>` and `=`. Similarly, for `==`, the lexer selects the two-character operator rather than two separate `=` tokens.
 
-Quy tắc này giúp việc phân chia token nhất quán và dễ dự đoán. Tuy nhiên, nó chỉ giải quyết cách chọn token tại một vị trí; nó không thay thế grammar, phân tích ngữ nghĩa hoặc các quy tắc về độ ưu tiên toán tử.
+This rule makes tokenization consistent and predictable. However, it only resolves how to choose a token at a given position; it does not replace the grammar, semantic analysis, or operator precedence rules.
 
-## 1. Token và đoạn khớp
+## 1. Tokens and Matched Slices
 
-Token là đơn vị từ vựng mà parser nhận được từ lexer. Mỗi token thường có loại, đoạn văn bản gốc (*lexeme*), giá trị đã phân tích nếu cần và vị trí nguồn.
+A token is a lexical unit that the parser receives from the lexer. Each token typically has a kind, the original text slice (*lexeme*), a parsed value if needed, and a source location.
 
-Ví dụ DSL:
+DSL example:
 
 ```text
 if score >= 90 then award = true
 ```
 
-Lexer có thể tạo chuỗi token:
+The lexer can produce the token sequence:
 
 ```text
 KEYWORD("if")
@@ -37,27 +37,27 @@ EQUALS("=")
 BOOLEAN("true")
 ```
 
-Đoạn văn bản gốc tương ứng với một token được gọi là lexeme. Ví dụ, lexeme của token `GREATER_EQUAL` là `>=`.
+The original text slice corresponding to a token is called its lexeme. For example, the lexeme of the `GREATER_EQUAL` token is `>=`.
 
-Tại một vị trí trong nguồn, có thể có nhiều quy tắc token cùng khớp một tiền tố. Lexer cần chọn một cách nhất quán để xác định ranh giới token. Maximal munch là quy tắc phổ biến để thực hiện việc đó.
+At a position in the source, multiple token rules may match a prefix simultaneously. The lexer needs a consistent way to decide token boundaries. Maximal munch is the standard rule for doing so.
 
-## 2. Phát biểu quy tắc khớp dài nhất
+## 2. Stating the Longest Match Rule
 
-Giả sử lexer đang đứng tại vị trí `i` trong chuỗi nguồn. Gọi `M` là tập các đoạn bắt đầu tại `i` và được ít nhất một quy tắc token chấp nhận. Quy tắc khớp dài nhất chọn đoạn có số ký tự hoặc đơn vị đầu vào lớn nhất theo mô hình lexer đang dùng.
+Suppose the lexer is at position `i` in the source string. Let `M` be the set of slices starting at `i` that are accepted by at least one token rule. The longest match rule picks the slice with the largest number of characters or input units according to the lexer's model.
 
-Có thể mô tả ngắn gọn:
+Briefly stated:
 
-1. Bắt đầu tại ký tự hiện tại.
-2. Tiếp tục đọc khi phần đầu vào đang xét vẫn có thể tạo thành một token hợp lệ.
-3. Ghi nhớ điểm xa nhất mà một quy tắc token chấp nhận.
-4. Khi không thể tiếp tục, phát token tương ứng với điểm chấp nhận xa nhất.
-5. Đưa con trỏ về ngay sau token vừa chọn và lặp lại.
+1. Start at the current character.
+2. Keep reading as long as the input prefix under consideration can still form a valid token.
+3. Remember the farthest point accepted by a token rule.
+4. When unable to continue, emit the token corresponding to the farthest accepting point.
+5. Advance the cursor to immediately after the chosen token and repeat.
 
-Ví dụ, nếu các toán tử hợp lệ là `:`, `::` và `::=`, đầu vào `::=` phải được nhận diện thành một token `::=` vì đó là đoạn hợp lệ dài nhất bắt đầu tại vị trí hiện tại.
+For example, if valid operators are `:`, `::`, and `::=`, the input `::=` must be recognized as a single `::=` token because that is the longest valid match starting at the current position.
 
-### 2.1. Ví dụ với toán tử so sánh
+### 2.1. Example with comparison operators
 
-Giả sử DSL định nghĩa:
+Suppose a DSL defines:
 
 | Token | Lexeme |
 |---|---|
@@ -66,28 +66,28 @@ Giả sử DSL định nghĩa:
 | `SHIFT_LEFT` | `<<` |
 | `SHIFT_LEFT_ASSIGN` | `<<=` |
 
-Các đầu vào được phân tích như sau:
+Inputs are analyzed as follows:
 
-| Đầu vào tại vị trí hiện tại | Token được chọn | Lý do |
+| Input at current position | Selected token | Reason |
 |---|---|---|
-| `<` | `LESS` | Chỉ có một ký tự hợp lệ |
-| `<=` | `LESS_EQUAL` | Dài hơn `<` |
-| `<<` | `SHIFT_LEFT` | Dài hơn `<` và khớp toàn bộ hai ký tự |
-| `<<=` | `SHIFT_LEFT_ASSIGN` | Dài nhất trong các token hợp lệ bắt đầu bằng `<<` |
+| `<` | `LESS` | Only one valid character |
+| `<=` | `LESS_EQUAL` | Longer than `<` |
+| `<<` | `SHIFT_LEFT` | Longer than `<` and matches all two characters |
+| `<<=` | `SHIFT_LEFT_ASSIGN` | Longest among valid tokens starting with `<<` |
 
-Nếu lexer chọn `<` ngay khi vừa nhận diện được, nó có thể chia `<<=` thành `<`, `<`, `=` và làm mất ý nghĩa của toán tử dài hơn.
+If the lexer immediately picks `<` as soon as it recognizes it, it could split `<<=` into `<`, `<`, `=` and lose the meaning of the longer operator.
 
-### 2.2. Lexer không nhất thiết phải đọc hết tệp
+### 2.2. The lexer does not need to read the entire file
 
-Khớp dài nhất chỉ cần xem xét đủ xa để xác định token hợp lệ dài nhất bắt đầu tại vị trí hiện tại. Lexer thường dùng trạng thái máy hữu hạn để biết còn khả năng khớp hay không. Khi đã đi qua điểm chấp nhận cuối cùng và không còn đường tiếp tục hợp lệ, lexer phát token đã ghi nhận.
+Longest match only needs to look far enough to determine the longest valid token starting at the current position. Lexers usually use finite-state machines to know whether a match can still continue. Once past the last accepting point with no valid continuation left, the lexer emits the recorded token.
 
-Trong một số trường hợp, lexer phải đọc thêm vài ký tự rồi quay lại điểm chấp nhận cuối (*last accepting position*). Đây là hành vi lookahead và backtracking có kiểm soát, không có nghĩa parser phải phân tích lại toàn bộ đầu vào.
+In some cases, the lexer must read a few extra characters and then rewind to the *last accepting position*. This is controlled lookahead and backtracking, which does not mean the parser must re-parse the entire input.
 
-## 3. Vì sao cần khớp dài nhất?
+## 3. Why Is Longest Match Needed?
 
-Nếu DSL có token mà lexeme của token này là tiền tố của token khác, lexer cần một quy tắc để tránh chọn token ngắn quá sớm.
+If a DSL has tokens whose lexemes are prefixes of other tokens, the lexer needs a rule to avoid selecting the shorter token too early.
 
-Ví dụ:
+Example:
 
 ```text
 =
@@ -98,76 +98,76 @@ Ví dụ:
 ::
 ```
 
-Các token nhiều ký tự thường được xây dựng từ những ký hiệu đơn lẻ cũng có ý nghĩa riêng. Maximal munch cho phép lexer nhận diện token dài khi toàn bộ đoạn khớp hợp lệ.
+Multi-character tokens are often built from single symbols that also carry their own meaning. Maximal munch lets the lexer recognize the longer token whenever the entire match is valid.
 
-Quy tắc này mang lại các lợi ích:
+This rule brings several benefits:
 
-- **Ranh giới token nhất quán:** cùng một chuỗi đầu vào được chia token theo một quy tắc xác định.
-- **Hỗ trợ toán tử có tiền tố chung:** `>` và `>=` hoặc `=` và `==` không bị tách nhầm.
-- **Giảm phụ thuộc vào thứ tự kiểm tra thủ công:** lexer không phải luôn kiểm tra từng token dài trước token ngắn bằng một danh sách if/else dễ sai.
-- **Phù hợp với DFA:** có thể triển khai hiệu quả bằng máy trạng thái hữu hạn được sinh từ các quy tắc từ vựng.
-- **Dễ mở rộng từ vựng:** có thể thêm token dài hơn với tiền tố chung nếu đặc tả cho phép và các quy tắc ưu tiên được xác định rõ.
+- **Consistent token boundaries:** the same input string is split into tokens according to a deterministic rule.
+- **Supports operators with common prefixes:** `>` and `>=`, or `=` and `==`, are not split erroneously.
+- **Reduces reliance on manual check ordering:** the lexer does not always have to test every long token before every short token via an error-prone if/else list.
+- **Fits DFAs well:** can be implemented efficiently via a finite-state machine generated from lexical rules.
+- **Easy lexical extensibility:** longer tokens with common prefixes can be added if allowed by the spec and precedence rules are clearly defined.
 
-Maximal munch không làm cho grammar tự động hết mơ hồ. Nó chỉ xác định cách lexer chọn lexeme; parser vẫn cần xử lý cấu trúc token theo grammar.
+Maximal munch does not automatically make a grammar unambiguous. It only determines how the lexer picks lexemes; the parser still handles token structure according to the grammar.
 
-## 4. Khớp dài nhất và từ khóa so với định danh
+## 4. Longest Match and Keywords vs. Identifiers
 
-Một trường hợp phổ biến là từ khóa cũng khớp với quy tắc định danh.
+A common case is when keywords also match the identifier rule.
 
-Giả sử định danh được mô tả bằng:
+Suppose identifiers are described by:
 
 ```regex
 [A-Za-z_][A-Za-z0-9_]*
 ```
 
-và `if` là từ khóa. Chuỗi `if` khớp cả quy tắc định danh lẫn từ khóa. Chuỗi `ifx` khớp quy tắc định danh với toàn bộ ba ký tự.
+and `if` is a keyword. The string `if` matches both the identifier rule and the keyword rule. The string `ifx` matches the identifier rule across all three characters.
 
-Một cách triển khai phổ biến là:
+A common implementation is:
 
-1. Lexer nhận diện toàn bộ chuỗi định danh dài nhất.
-2. Sau khi đọc lexeme, tra bảng từ khóa.
-3. Nếu lexeme trùng từ khóa đã dành riêng, phát token từ khóa.
-4. Nếu không, phát token định danh.
+1. The lexer recognizes the full longest identifier sequence.
+2. After reading the lexeme, look it up in a keyword table.
+3. If the lexeme matches a reserved keyword, emit the keyword token.
+4. Otherwise, emit an identifier token.
 
-Ví dụ:
+Example:
 
-| Lexeme | Kết quả |
+| Lexeme | Result |
 |---|---|
 | `if` | `IF` |
 | `ifx` | `IDENTIFIER("ifx")` |
 | `if_1` | `IDENTIFIER("if_1")` |
-| `while` | `WHILE` nếu là từ khóa |
+| `while` | `WHILE` if it is a keyword |
 | `whileCount` | `IDENTIFIER("whileCount")` |
 
-Nếu lexer tách `ifx` thành `IF` rồi `IDENTIFIER("x")`, nó đã chọn tiền tố ngắn thay vì định danh dài nhất.
+If the lexer splits `ifx` into `IF` followed by `IDENTIFIER("x")`, it chose the shorter prefix instead of the longest identifier.
 
-### 4.1. Từ khóa dành riêng
+### 4.1. Reserved keywords
 
-Với từ khóa dành riêng (*reserved keywords*), một lexeme cụ thể không thể được dùng như tên định danh thông thường. Ví dụ, `if` luôn là token `IF`.
+With *reserved keywords*, a specific lexeme cannot be used as an ordinary identifier name. For instance, `if` is always the `IF` token.
 
-Quy trình nhận diện định danh rồi tra bảng từ khóa là cách triển khai phổ biến vì từ khóa thường tuân theo cùng quy tắc ký tự với tên định danh.
+Recognizing an identifier and then looking up a keyword table is a common implementation because keywords normally follow the same character rules as identifiers.
 
-### 4.2. Từ khóa theo ngữ cảnh
+### 4.2. Contextual keywords
 
-Một số DSL dùng từ khóa theo ngữ cảnh (*contextual keywords*). Một từ như `where` có thể là tên định danh ở một vị trí nhưng là từ khóa ở vị trí khác.
+Some DSLs use *contextual keywords*. A word like `where` might be an identifier in one position yet a keyword in another.
 
-Khi đó, lexer có thể phát `IDENTIFIER("where")`, rồi parser hoặc bước xử lý tiếp theo quyết định vai trò dựa trên ngữ cảnh. Đây là quyết định thiết kế riêng; maximal munch vẫn chọn toàn bộ lexeme `where` nếu đó là đoạn định danh dài nhất.
+In that case, the lexer can emit `IDENTIFIER("where")`, and the parser or a subsequent stage decides its role based on context. This is a separate design choice; maximal munch still picks the entire lexeme `where` when it is the longest identifier match.
 
-### 4.3. Thứ tự ưu tiên khi độ dài bằng nhau
+### 4.3. Precedence when lengths are equal
 
-Maximal munch quyết định token nào có lexeme dài nhất. Nhưng nếu hai quy tắc cùng chấp nhận đúng một đoạn có cùng độ dài, lexer cần thêm quy tắc phá hòa (*tie-breaking*).
+Maximal munch decides which token has the longest lexeme. However, if two rules accept the exact same slice of the same length, the lexer needs an additional *tie-breaking* rule.
 
-Ví dụ, cả quy tắc `IDENTIFIER` và quy tắc từ khóa `IF` cùng khớp chính xác chuỗi `if`. Hai quy tắc có độ dài bằng nhau. Lexer có thể:
+For example, both the `IDENTIFIER` rule and the `IF` keyword rule match the string `if` exactly. Both rules have the same length. The lexer can:
 
-- Ưu tiên token từ khóa theo bảng từ khóa.
-- Ưu tiên quy tắc được khai báo trước trong lexer generator.
-- Phát định danh rồi phân loại lại bằng bảng từ khóa.
+- Prioritize keyword tokens via a keyword table.
+- Prioritize the rule declared earlier in the lexer generator.
+- Emit an identifier and re-classify via a keyword table.
 
-Thứ tự phá hòa phải được đặc tả hoặc tuân theo tài liệu của công cụ sinh lexer. Không nên giả định maximal munch tự giải quyết trường hợp bằng độ dài.
+Tie-breaking order must be documented or follow the lexer generator's specification. Do not assume maximal munch resolves equal-length ties on its own.
 
-## 5. Quy tắc khớp dài nhất với số và literal
+## 5. Longest Match Rule with Numbers and Literals
 
-Các literal số thường có nhiều tiền tố chung. Ví dụ DSL có thể hỗ trợ số nguyên, số thập phân và số có số mũ.
+Numeric literals often share many prefixes. For instance, a DSL might support integers, decimals, and scientific notation.
 
 ```text
 42
@@ -176,43 +176,43 @@ Các literal số thường có nhiều tiền tố chung. Ví dụ DSL có th�
 0xFF
 ```
 
-Lexer phải xác định toàn bộ literal theo grammar số mà DSL quy định. Một số tình huống cần đặc biệt chú ý:
+The lexer must identify the whole literal according to the numeric grammar defined by the DSL. Some situations require special attention:
 
-- `12.5` có thể là một số thập phân, không phải số `12`, dấu chấm và số `5`.
-- `1e10` có thể là một số có số mũ nếu DSL hỗ trợ ký pháp đó.
-- `0xFF` có thể là số hexadecimal nếu DSL hỗ trợ tiền tố `0x`.
-- `1..10` có thể là số `1`, toán tử khoảng `..`, số `10` nếu DSL dùng `..` để biểu diễn range.
+- `12.5` may be one decimal number, not `12`, a dot, and `5`.
+- `1e10` may be an exponent number if the DSL supports that notation.
+- `0xFF` may be a hexadecimal number if the DSL supports the `0x` prefix.
+- `1..10` may be number `1`, range operator `..`, and number `10` if the DSL uses `..` to represent ranges.
 
-### 5.1. Xung đột giữa số thập phân và toán tử dấu chấm
+### 5.1. Conflict between decimals and dot operators
 
-Giả sử DSL hỗ trợ cả số thập phân và toán tử khoảng `..`:
+Suppose a DSL supports both decimal numbers and the range operator `..`:
 
 ```text
 1.5
 1..10
 ```
 
-Lexer cần có quy tắc để không đọc `1..10` thành số thập phân sai hoặc các token không mong muốn. Một cách là định nghĩa rõ grammar của numeric literal, chẳng hạn dấu chấm thập phân chỉ được theo sau bởi chữ số, trong khi toán tử `..` được nhận diện riêng. Chi tiết phụ thuộc grammar số của DSL.
+The lexer needs rules so it does not read `1..10` as a malformed decimal or unexpected tokens. One approach is defining the numeric literal grammar explicitly—for example, a decimal point must be followed by a digit, while the `..` operator is recognized separately. Details depend on the DSL's numeric grammar.
 
-### 5.2. Dấu âm là toán tử hay một phần literal?
+### 5.2. Is a negative sign an operator or part of the literal?
 
-Nhiều ngôn ngữ nhận diện `-` là toán tử một ngôi riêng, còn `42` là token số:
+Many languages recognize `-` as a separate unary operator, and `42` as a number token:
 
 ```text
 -42
 ```
 
-có thể tạo token `MINUS` rồi `NUMBER(42)`. Parser kết hợp chúng thành biểu thức âm.
+can produce `MINUS` followed by `NUMBER(42)`. The parser combines them into a negative expression.
 
-Một DSL khác có thể cho phép lexer nhận số âm thành một literal duy nhất. Lựa chọn này ảnh hưởng đến tokenization và cách xử lý biểu thức như `a-42`, nên cần được định nghĩa rõ. Maximal munch không tự quyết định liệu dấu `-` thuộc token số hay là toán tử riêng; đó là lựa chọn của từ vựng.
+Another DSL may let the lexer recognize negative numbers as a single literal. This choice affects tokenization and expressions like `a-42`, so it must be clearly defined. Maximal munch does not decide on its own whether `-` belongs to the number token or is a separate operator; that is a lexical design choice.
 
-### 5.3. Số có định dạng không hợp lệ
+### 5.3. Malformed numbers
 
-Lexer cần phân biệt token hợp lệ với chuỗi gần giống literal nhưng sai định dạng. Ví dụ, nếu DSL yêu cầu chữ số sau dấu chấm, `12.` có thể được phân tích thành `NUMBER(12)` rồi `DOT`, hoặc bị báo lỗi tùy đặc tả. Không nên để quy tắc khớp dài nhất tạo ra kết quả tình cờ mà không có định nghĩa rõ.
+The lexer must distinguish valid tokens from literal-like malformed sequences. For example, if the DSL requires digits after a decimal point, `12.` might be parsed as `NUMBER(12)` followed by `DOT`, or reported as an error depending on the spec. Do not let longest match yield accidental results without an explicit definition.
 
-## 6. Khớp dài nhất với toán tử và dấu phân cách
+## 6. Longest Match with Operators and Delimiters
 
-Một DSL có thể có nhiều toán tử dùng chung tiền tố:
+A DSL may have many operators sharing prefixes:
 
 ```text
 =   +
@@ -225,23 +225,23 @@ Một DSL có thể có nhiều toán tử dùng chung tiền tố:
 ->   -
 ```
 
-Nếu đầu vào bắt đầu bằng `>=`, lexer chọn `>=` nếu đây là token hợp lệ. Nếu đầu vào chỉ có `>` hoặc ký tự tiếp theo không tạo thành toán tử dài hơn, lexer chọn `>`.
+If input starts with `>=`, the lexer selects `>=` if it is a valid token. If input only has `>` or the next character cannot form a longer operator, the lexer selects `>`.
 
-Ví dụ với họ toán tử gán:
+Example with the assignment operator family:
 
-| Đầu vào | Tokenization |
+| Input | Tokenization |
 |---|---|
 | `=` | `ASSIGN` |
 | `==` | `EQUAL_EQUAL` |
-| `===` | Phụ thuộc DSL: `STRICT_EQUAL` nếu được định nghĩa, hoặc `EQUAL_EQUAL` rồi `ASSIGN` nếu đó là cách tách hợp lệ |
+| `===` | DSL-dependent: `STRICT_EQUAL` if defined, or `EQUAL_EQUAL` then `ASSIGN` if that split is valid |
 | `+=` | `PLUS_ASSIGN` |
 | `+` | `PLUS` |
 
-Không thể suy ra cách phân tích `===` chỉ từ việc `==` tồn tại. Nếu DSL không định nghĩa token ba ký tự, maximal munch sẽ chọn token hợp lệ dài nhất theo tập quy tắc thực tế, rồi tiếp tục phân tích phần còn lại.
+You cannot deduce how `===` is parsed solely from `==` existing. If the DSL defines no three-character token, maximal munch picks the longest valid token according to the actual rule set, then continues analyzing the remainder.
 
-### 6.1. Ví dụ với toán tử mũi tên
+### 6.1. Example with arrow operators
 
-Giả sử DSL có:
+Suppose a DSL has:
 
 ```text
 ->
@@ -249,19 +249,19 @@ Giả sử DSL có:
 -
 ```
 
-Với đầu vào `-->`, lexer chọn `-->` nếu token đó được định nghĩa. Nếu chỉ có `->` và `-`, lexer chọn token hợp lệ dài nhất tại vị trí đầu rồi tiếp tục từ phần còn lại. Điều này có thể tạo ra một cách tách khác, vì vậy cần định nghĩa token theo đúng cú pháp miền.
+On input `-->`, the lexer chooses `-->` if that token is defined. If only `->` and `-` exist, the lexer picks the longest valid token at the starting position and continues from the rest. This can produce a different split, so define tokens according to domain syntax.
 
-### 6.2. Không phải token dài hơn luôn được ưu tiên nếu không hợp lệ
+### 6.2. Longer slices are not preferred if invalid
 
-Maximal munch chọn đoạn dài nhất **được chấp nhận bởi một quy tắc token**. Một chuỗi dài hơn nhưng không thuộc bất kỳ token nào không được chọn chỉ vì nó dài.
+Maximal munch selects the longest slice **accepted by a token rule**. A longer string that belongs to no valid token is not selected just because it is longer.
 
-Ví dụ, nếu DSL chỉ định nghĩa `>` và `=`, nhưng không định nghĩa `>=`, đầu vào `>=` có thể được phân tích thành hai token `GREATER` và `ASSIGN` nếu grammar cho phép. Nếu grammar không cho phép chuỗi đó, parser sẽ báo lỗi. Quy tắc khớp dài nhất không tự thêm toán tử mới vào ngôn ngữ.
+For instance, if a DSL defines only `>` and `=`, without `>=`, input `>=` can be tokenized as `GREATER` and `ASSIGN` if the grammar permits. If the grammar forbids that sequence, the parser reports an error. The longest match rule does not invent new operators in the language.
 
-## 7. Thuật toán lexer theo maximal munch
+## 7. Lexer Algorithm Following Maximal Munch
 
-Một lexer thủ công có thể triển khai maximal munch bằng cách ghi nhớ vị trí cuối cùng mà một trạng thái chấp nhận token.
+A hand-written lexer can implement maximal munch by recording the last position where a state accepted a token.
 
-Mô hình đơn giản:
+Simple model:
 
 ```text
 scanToken():
@@ -290,41 +290,41 @@ scanToken():
     emit token for lastAcceptingState and input[start:current]
 ```
 
-Đây là mã giả để minh họa nguyên tắc. Lexer thực tế còn phải xử lý trạng thái kết thúc, ưu tiên giữa các quy tắc cùng độ dài, chế độ chuỗi/comment, giá trị literal và phục hồi sau lỗi.
+This pseudocode illustrates the principle. A production lexer must also handle end-of-file states, priority among equal-length rules, string/comment modes, literal values, and error recovery.
 
-### 7.1. Ví dụ từng bước
+### 7.1. Step-by-step example
 
-Giả sử lexer có các toán tử `=`, `==` và `=>`. Đầu vào tại vị trí hiện tại là:
+Suppose the lexer has operators `=`, `==`, and `=>`. Input at the current position is:
 
 ```text
 ==>
 ```
 
-Một máy trạng thái có thể hoạt động như sau:
+A state machine can operate as follows:
 
-1. Đọc ký tự đầu `=`: trạng thái hiện tại đã chấp nhận token `=`.
-2. Đọc ký tự thứ hai `=`: trạng thái chấp nhận token `==`; đây là điểm chấp nhận xa hơn.
-3. Đọc ký tự thứ ba `>`: nếu không có token `==>` và không có chuyển tiếp hợp lệ từ trạng thái `==`, lexer dừng.
-4. Phát token `==` theo điểm chấp nhận xa nhất.
-5. Đặt con trỏ trước `>` để token tiếp theo được phân tích từ vị trí đó.
+1. Read first character `=`: the current state already accepts token `=`.
+2. Read second character `=`: state accepts token `==`; this is a farther accepting point.
+3. Read third character `>`: if there is no `==>` token and no valid transition from the `==` state, the lexer stops.
+4. Emit token `==` per the farthest accepting point.
+5. Set the cursor before `>` so the next token is scanned from that position.
 
-Nếu DSL có token `==>`, lexer sẽ tiếp tục đến ký tự thứ ba và chọn token dài hơn.
+If the DSL does have a `==>` token, the lexer continues to the third character and picks the longer token.
 
-### 7.2. Lookahead và rollback
+### 7.2. Lookahead and rollback
 
-Lexer có thể đọc qua một số ký tự chưa thuộc token cuối cùng được chọn. Khi không còn chuyển tiếp hợp lệ, nó quay lại vị trí chấp nhận cuối cùng.
+The lexer may read past characters that do not belong to the ultimately chosen token. When no valid transition remains, it rewinds to the last accepting position.
 
-Ví dụ, nếu lexer đang xét `123abc` và grammar chỉ cho phép số nguyên là chữ số liên tiếp, nó có thể nhận diện `123` rồi tiếp tục với `abc` thành định danh, hoặc báo lỗi nếu DSL yêu cầu token liền nhau phải tuân theo một quy tắc khác. Cách xử lý phụ thuộc grammar và quy tắc token liền kề.
+For example, if the lexer is scanning `123abc` and the grammar only allows integers to be consecutive digits, it can recognize `123` and continue with `abc` as an identifier, or report an error if the DSL enforces a boundary rule on adjacent tokens. Handling depends on the grammar and adjacent-token rules.
 
-Rollback nên được giới hạn và có chủ đích. Với DFA, việc ghi lại điểm chấp nhận cuối giúp triển khai hiệu quả mà không cần thử từng regex độc lập trên toàn bộ chuỗi.
+Rollback should be bounded and deliberate. With a DFA, recording the last accepting position makes implementation efficient without running every regex independently over the entire string.
 
-## 8. Cài đặt bằng thứ tự quy tắc và lexer generator
+## 8. Implementation via Rule Ordering and Lexer Generators
 
-Một lexer nhỏ có thể dùng các nhánh kiểm tra thủ công. Một lexer lớn thường dùng lexer generator hoặc một máy trạng thái được sinh từ các biểu thức token.
+A small lexer can use manual check branches. A large lexer typically uses a lexer generator or a state machine generated from token expressions.
 
-### 8.1. Kiểm tra token dài trước token ngắn
+### 8.1. Checking long tokens before short tokens
 
-Với danh sách toán tử cố định, cách đơn giản là sắp xếp theo độ dài giảm dần:
+For a fixed operator list, a simple approach is sorting by descending length:
 
 ```java
 List<String> operators = List.of(
@@ -332,18 +332,18 @@ List<String> operators = List.of(
 );
 ```
 
-Lexer thử token dài trước, rồi mới thử token ngắn. Cách này dễ hiểu cho tập ký hiệu nhỏ, nhưng cần bảo đảm:
+The lexer tries longer tokens before shorter tokens. This is easy to follow for small symbol sets, provided you ensure:
 
-- Danh sách được sắp xếp đúng.
-- Có kiểm tra ranh giới token nếu cần.
-- Không nhầm lẫn giữa toán tử và phần đầu của literal hoặc định danh.
-- Trường hợp bằng độ dài có quy tắc ưu tiên rõ.
+- The list is sorted properly.
+- Token boundaries are checked if needed.
+- Operators are not confused with prefixes of literals or identifiers.
+- Equal-length cases have clear precedence rules.
 
-Không nên dựa vào thứ tự phần tử trong `List.of` mà không có kiểm tra, vì một lần thêm toán tử mới có thể khiến thứ tự không còn đúng.
+Do not rely on element ordering in `List.of` without verification, as adding a new operator later could break the ordering.
 
-### 8.2. Trie cho tập token có tiền tố chung
+### 8.2. Trie for tokens with common prefixes
 
-Trie là cấu trúc cây ký tự dùng để lưu các chuỗi có tiền tố chung. Với các toán tử:
+A trie is a character-tree data structure used to store strings with shared prefixes. For operators:
 
 ```text
 >
@@ -352,66 +352,66 @@ Trie là cấu trúc cây ký tự dùng để lưu các chuỗi có tiền tố
 >>=
 ```
 
-Trie có thể chia sẻ các nút tiền tố `>` và `>>`, rồi ghi nhận những nút kết thúc token hợp lệ. Khi quét đầu vào, lexer đi sâu nhất có thể và lưu lại nút kết thúc hợp lệ xa nhất.
+A trie can share prefix nodes `>` and `>>`, while marking nodes that terminate valid tokens. When scanning input, the lexer descends as deep as possible and remembers the deepest valid terminating node.
 
-Ưu điểm:
+Advantages:
 
-- Tái sử dụng tiền tố chung.
-- Dễ tìm token dài nhất trong một tập ký hiệu cố định.
-- Có thể sinh tự động từ danh sách token.
+- Reuses common prefixes.
+- Easily finds the longest token in a fixed symbol set.
+- Can be auto-generated from a token list.
 
-Trie thường phù hợp với toán tử và dấu phân cách. Với tên, số và chuỗi có quy tắc phức tạp, lexer thường kết hợp nhiều máy trạng thái hoặc DFA.
+Tries work well for operators and delimiters. For names, numbers, and strings with complex rules, lexers usually combine multiple state machines or DFAs.
 
-### 8.3. DFA và lexer generator
+### 8.3. DFAs and lexer generators
 
-Nhiều công cụ lexer generator chuyển các biểu thức token thành NFA rồi DFA hoặc một dạng máy trạng thái tương đương. Trong DFA, mỗi trạng thái có các chuyển tiếp theo ký tự và một số trạng thái là trạng thái chấp nhận.
+Many lexer generators convert token expressions into an NFA and then a DFA or equivalent state machine. In a DFA, every state has transitions by character and certain states are accepting states.
 
-Khi chạy DFA, lexer có thể:
+When running a DFA, the lexer can:
 
-1. Đi từ trạng thái bắt đầu.
-2. Đọc ký tự và chuyển trạng thái.
-3. Ghi nhận mọi trạng thái chấp nhận đã đi qua.
-4. Dừng khi không còn chuyển tiếp.
-5. Chọn trạng thái chấp nhận xa nhất.
+1. Start from the start state.
+2. Read characters and transition states.
+3. Record every accepting state visited.
+4. Stop when no valid transition exists.
+5. Select the farthest accepting state.
 
-Nếu nhiều quy tắc cùng chấp nhận ở điểm xa nhất, công cụ cần quy tắc phá hòa như thứ tự khai báo hoặc độ ưu tiên token.
+If multiple rules accept at the farthest point, the tool needs a tie-breaking rule such as declaration order or token priority.
 
-## 9. Maximal munch và thứ tự ưu tiên quy tắc
+## 9. Maximal Munch and Rule Priority Order
 
-Hai quy tắc thường bị nhầm lẫn:
+Two rules are frequently confused:
 
-- **Longest match:** ưu tiên lexeme dài hơn.
-- **Rule priority:** khi nhiều quy tắc cùng khớp một đoạn có cùng độ dài, chọn quy tắc ưu tiên cao hơn.
+- **Longest match:** prefers a longer lexeme.
+- **Rule priority:** when multiple rules match a slice of the exact same length, chooses the higher-priority rule.
 
-Ví dụ:
+Example:
 
 ```text
 IF         = "if"
 IDENTIFIER = [A-Za-z_][A-Za-z0-9_]*
 ```
 
-Với `if`, cả hai quy tắc khớp hai ký tự. Độ dài bằng nhau nên lexer cần ưu tiên `IF` hoặc nhận `IDENTIFIER` rồi tra bảng từ khóa.
+For `if`, both rules match two characters. Lengths are equal, so the lexer must prioritize `IF` or match `IDENTIFIER` and look up a keyword table.
 
-Với `ifelse`, quy tắc định danh khớp sáu ký tự, dài hơn token từ khóa `if`. Lexer phải chọn `IDENTIFIER("ifelse")`, không tách thành `IF` và `IDENTIFIER("else")` trừ khi DSL cố ý định nghĩa cú pháp ghép từ khóa theo cách đó.
+For `ifelse`, the identifier rule matches six characters, which is longer than the keyword token `if`. The lexer must choose `IDENTIFIER("ifelse")`, not split into `IF` and `IDENTIFIER("else")` unless the DSL intentionally defines fused-keyword syntax that way.
 
-### 9.1. Quy tắc tổng quát
+### 9.1. General rule
 
-Một chiến lược lexer phổ biến là:
+A common lexer strategy is:
 
-1. Chọn lexeme có độ dài lớn nhất.
-2. Nếu có nhiều quy tắc cùng khớp lexeme dài nhất, chọn quy tắc ưu tiên cao nhất.
-3. Nếu vẫn hòa, dùng thứ tự khai báo hoặc báo lỗi cấu hình lexer tùy công cụ.
+1. Select the lexeme with the greatest length.
+2. If multiple rules match the longest lexeme, pick the highest-priority rule.
+3. If still tied, use declaration order or report a lexer configuration error depending on the tool.
 
-Một số lexer generator quy định thứ tự ưu tiên khác nhau. Cần đọc tài liệu công cụ đang dùng thay vì giả định mọi generator có cùng hành vi.
+Some lexer generators specify different priority rules. Read the documentation for the tool in use instead of assuming all generators behave identically.
 
-## 10. Maximal munch không phải là quy tắc phân tích cú pháp
+## 10. Maximal Munch Is Not a Parsing Rule
 
-Lexer và parser giải quyết hai lớp vấn đề khác nhau.
+The lexer and parser solve two different layers of problems.
 
-- Lexer xác định token từ chuỗi ký tự.
-- Parser xác định cấu trúc cú pháp từ chuỗi token.
+- The lexer determines tokens from a character sequence.
+- The parser determines syntactic structure from a token sequence.
 
-Ví dụ, lexer có thể nhận diện:
+For example, the lexer may recognize:
 
 ```text
 NUMBER(1)
@@ -421,108 +421,108 @@ MULTIPLY(*)
 NUMBER(3)
 ```
 
-với đầu vào:
+for the input:
 
 ```text
 1 + 2 * 3
 ```
 
-Maximal munch không quyết định phép nhân được nhóm trước phép cộng. Đó là nhiệm vụ của grammar hoặc quy tắc độ ưu tiên trong parser.
+Maximal munch does not decide that multiplication binds tighter than addition. That is the job of the grammar or parser precedence rules.
 
-Tương tự, lexer có thể nhận diện một chuỗi token hoàn toàn hợp lệ về từ vựng nhưng parser vẫn từ chối vì cấu trúc không phù hợp.
+Similarly, the lexer can recognize a completely lexically valid sequence of tokens that the parser still rejects because the structure is invalid.
 
-### 10.1. Tokenization không giải quyết ngữ nghĩa
+### 10.1. Tokenization does not resolve semantics
 
-Lexer có thể nhận diện `Customer` là một định danh, nhưng không biết kiểu `Customer` có tồn tại trong namespace hiện tại hay không. Việc đó thuộc phân giải tên.
+The lexer can recognize `Customer` as an identifier, yet it does not know whether the `Customer` type exists in the current namespace. That belongs to name resolution.
 
-Lexer có thể nhận diện `42` là số, nhưng không biết số đó có nằm trong giới hạn của thuộc tính `replicas` hay không. Việc đó thuộc kiểm tra ngữ nghĩa hoặc validation.
+The lexer can recognize `42` as a number, yet it does not know whether that number lies within the allowed bounds for the `replicas` property. That belongs to semantic checking or validation.
 
-### 10.2. Không sửa lỗi grammar bằng cách đổi luật khớp dài nhất
+### 10.2. Do not fix grammar bugs by altering longest match rules
 
-Nếu parser hiểu sai biểu thức do độ ưu tiên toán tử, thay đổi thứ tự token trong lexer không phải cách giải quyết đúng. Cần sửa grammar hoặc cấu hình precedence của parser.
+If the parser misinterprets an expression due to operator precedence, changing token ordering in the lexer is not the proper solution. Fix the grammar or the parser's precedence configuration.
 
-## 11. Những trường hợp cần xử lý đặc biệt
+## 11. Cases Requiring Special Handling
 
-Maximal munch là quy tắc hữu ích, nhưng không có nghĩa mọi token trong mọi ngữ cảnh đều được nhận diện theo cùng một chế độ.
+Maximal munch is a useful rule, yet it does not mean every token in every context is recognized under the same mode.
 
-### 11.1. Chuỗi ký tự
+### 11.1. Character strings
 
-Khi lexer đã nhận dấu mở chuỗi, nó thường chuyển sang chế độ quét chuỗi (*string mode*). Trong chế độ này, dấu cách, toán tử hoặc ký hiệu comment có thể là nội dung chuỗi chứ không phải token độc lập.
+Once the lexer receives a string opener, it usually switches to *string mode*. In this mode, spaces, operators, or comment markers are string content rather than standalone tokens.
 
-Ví dụ:
+Example:
 
 ```text
 message = "a >= b // this is text"
 ```
 
-`>=` và `//` bên trong chuỗi không được nhận diện thành toán tử hoặc comment. Lexer xử lý theo quy tắc literal chuỗi cho đến dấu đóng hợp lệ.
+`>=` and `//` inside the string must not be recognized as an operator or comment. The lexer processes according to string literal rules until a valid closing quote.
 
-### 11.2. Comment
+### 11.2. Comments
 
-Nếu DSL hỗ trợ cả comment một dòng `//` và toán tử `/`, lexer cần phân biệt:
+If a DSL supports both single-line comments `//` and the division operator `/`, the lexer needs to distinguish them:
 
 ```text
 total = amount / count
 // calculate the total
 ```
 
-Khi gặp `/`, lexer có thể cần nhìn ký tự tiếp theo để biết đó là phép chia hay bắt đầu comment `//`. Nếu comment được định nghĩa là token dài hơn, maximal munch có thể giúp chọn `//` khi cả hai ký tự tạo thành comment marker.
+Upon seeing `/`, the lexer may need to inspect the next character to know whether it is division or the start of a `//` comment. When comments are defined as a longer token, maximal munch helps select `//` whenever both characters form a comment marker.
 
-### 11.3. Chế độ từ vựng theo ngữ cảnh
+### 11.3. Context-dependent lexical modes
 
-Một số DSL dùng cú pháp đặc biệt trong chuỗi template, nội suy, biểu thức nhúng hoặc khối truy vấn. Lexer có thể chuyển giữa các lexical mode để áp dụng tập quy tắc khác nhau.
+Some DSLs use special syntax inside template strings, interpolation, embedded expressions, or query blocks. The lexer can switch between lexical modes to apply different rule sets.
 
-Ví dụ:
+Example:
 
 ```text
 template "Hello ${user.name}"
 ```
 
-Phần ngoài chuỗi, phần văn bản literal và biểu thức bên trong `${...}` có thể dùng các quy tắc token khác nhau. Maximal munch được áp dụng trong từng chế độ theo tập quy tắc đang hoạt động.
+Outside the string, literal text inside, and the expression inside `${...}` can use different token rules. Maximal munch applies within each mode according to the active rule set.
 
-### 11.4. Token phụ thuộc ngữ nghĩa
+### 11.4. Semantically dependent tokens
 
-Một số trường hợp không thể quyết định chỉ bằng số ký tự, vì vai trò token phụ thuộc vào khai báo hoặc ngữ cảnh. Ví dụ, tên kiểu có thể được phân biệt với tên biến trong một số cú pháp.
+Some cases cannot be decided by character count alone because a token's role depends on declarations or context. For example, type names may be distinguished from variable names in certain syntaxes.
 
-Thông thường, nên để lexer phát token tổng quát như `IDENTIFIER`, rồi dùng parser hoặc semantic analysis để phân loại theo ngữ cảnh. Không nên ép lexer phải biết toàn bộ symbol table nếu điều đó làm các lớp phụ thuộc chặt chẽ.
+Normally, let the lexer emit a generic token like `IDENTIFIER`, and let the parser or semantic analysis classify it by context. Avoid forcing the lexer to know the entire symbol table if doing so tightly couples the layers.
 
-## 12. Lỗi thường gặp khi áp dụng khớp dài nhất
+## 12. Common Mistakes When Applying Longest Match
 
-### 12.1. Chọn token đầu tiên khớp
+### 12.1. Picking the first matching token
 
-Nếu lexer kiểm tra `>` trước `>=` rồi dừng ngay khi tìm được token, đầu vào `>=` có thể bị tách sai. Cần tiếp tục quét để tìm điểm chấp nhận xa nhất.
+If the lexer checks `>` before `>=` and stops as soon as a token matches, input `>=` can be split incorrectly. Keep scanning to find the farthest accepting point.
 
-### 12.2. Nhầm độ dài với độ ưu tiên ngữ nghĩa
+### 12.2. Confusing length with semantic precedence
 
-Token dài hơn được chọn vì quy tắc từ vựng, không có nghĩa toán tử đó có độ ưu tiên cao hơn trong biểu thức. Precedence thuộc parser.
+A longer token is chosen due to lexical rules, not because that operator has higher precedence in expressions. Precedence belongs to the parser.
 
-### 12.3. Quên trường hợp bằng độ dài
+### 12.3. Forgetting equal-length ties
 
-Từ khóa và định danh có thể cùng khớp một lexeme. Cần có tie-breaking hoặc chiến lược tra bảng từ khóa.
+Keywords and identifiers can match the same lexeme. Include tie-breaking or a keyword table lookup strategy.
 
-### 12.4. Cho rằng mọi tiền tố đều là token độc lập
+### 12.4. Assuming every prefix is a standalone token
 
-Một token dài hơn có thể có tiền tố giống token ngắn. Khi token dài hơn được định nghĩa và khớp, lexer thường chọn token dài hơn. Nhưng nếu phần mở rộng không tạo thành token hợp lệ, lexer có thể chọn token ngắn rồi xử lý phần còn lại.
+A longer token may share a prefix with a shorter token. When the longer token is defined and matches, the lexer usually selects it. However, if the extension does not form a valid token, the lexer can pick the shorter token and process the remainder.
 
-### 12.5. Bỏ qua ranh giới token
+### 12.5. Ignoring token boundaries
 
-Nhận diện token dài nhất không đồng nghĩa bỏ qua quy tắc ranh giới. Ví dụ, nếu DSL có số và định danh, chuỗi `123abc` cần được xử lý theo quy tắc rõ: có thể tách thành số và định danh, hoặc báo lỗi literal không hợp lệ. Không nên để kết quả phụ thuộc vào chi tiết triển khai vô tình.
+Recognizing the longest token does not mean ignoring boundary rules. For instance, if a DSL has numbers and identifiers, `123abc` needs explicit handling: either split into a number and an identifier, or report an invalid literal error. Do not leave results to accidental implementation details.
 
-### 12.6. Dùng regex độc lập mà không xét tương tác
+### 12.6. Using standalone regexes without checking interactions
 
-Một regex có thể khớp đúng token khi chạy riêng, nhưng nhiều regex kết hợp lại có thể tạo xung đột. Lexer cần có chính sách toàn cục về longest match, tie-breaking và lexical mode.
+A regex may match its token accurately in isolation, yet combining multiple regexes can create conflicts. The lexer needs a global policy for longest match, tie-breaking, and lexical modes.
 
-### 12.7. Thêm token mới làm thay đổi cách tách mã cũ
+### 12.7. Adding new tokens that change how old code splits
 
-Thêm toán tử dài hơn hoặc từ khóa mới có thể thay đổi cách token hóa một chương trình cũ. DSL cần kiểm thử tương thích từ vựng khi mở rộng tập token.
+Adding a longer operator or a new keyword can change how an older program is tokenized. A DSL needs lexical compatibility tests when expanding the token set.
 
-## 13. Kiểm thử quy tắc khớp dài nhất
+## 13. Testing the Longest Match Rule
 
-Nên kiểm thử theo nhóm tiền tố chung. Với mỗi nhóm, chuẩn bị trường hợp token ngắn, token dài, chuỗi gần giống và chuỗi không hợp lệ.
+Test by common-prefix groups. For each group, prepare cases for the short token, long token, near-miss sequences, and invalid sequences.
 
-### 13.1. Kiểm thử toán tử
+### 13.1. Operator tests
 
-Nếu DSL có `=`, `==`, `=>` và `>=`, hãy kiểm tra từng token riêng, kết hợp với khoảng trắng và trong biểu thức:
+If the DSL has `=`, `==`, `=>`, and `>=`, test each token individually, combined with whitespace, and in expressions:
 
 ```text
 a = b
@@ -532,11 +532,11 @@ a >= b
 a > = b
 ```
 
-Kết quả mong đợi cần được xác định từ đặc tả token, không suy đoán theo hình thức hiển thị.
+Expected results must come from the token specification, not guesswork based on visual appearance.
 
-### 13.2. Kiểm thử từ khóa và định danh
+### 13.2. Keyword and identifier tests
 
-Với từ khóa `if`, kiểm tra:
+For keyword `if`, test:
 
 ```text
 if
@@ -545,11 +545,11 @@ if_2
 if9
 ```
 
-`if` có thể là token từ khóa, còn các chuỗi dài hơn thường là định danh nếu grammar định nghĩa như vậy.
+`if` may be a keyword token, whereas the longer sequences are typically identifiers if defined that way by the grammar.
 
-### 13.3. Kiểm thử số và dấu chấm
+### 13.3. Number and dot tests
 
-Nếu DSL có số thập phân và toán tử khoảng, kiểm tra:
+If the DSL has decimal numbers and range operators, test:
 
 ```text
 12
@@ -558,71 +558,71 @@ Nếu DSL có số thập phân và toán tử khoảng, kiểm tra:
 1.0..2.0
 ```
 
-Đảm bảo lexer không nhận nhầm dấu chấm thập phân với toán tử khoảng.
+Ensure the lexer does not confuse decimal points with the range operator.
 
-### 13.4. Kiểm thử comment và chuỗi
+### 13.4. Comment and string tests
 
-Kiểm tra ký hiệu toán tử và comment trong chuỗi, chuỗi escape, comment bắt đầu bằng tiền tố chung với toán tử và comment chưa đóng nếu DSL hỗ trợ comment nhiều dòng.
+Test operator and comment symbols inside strings, escaped strings, comments starting with a prefix shared with an operator, and unclosed comments if the DSL supports multiline comments.
 
-### 13.5. Kiểm thử vị trí nguồn và phục hồi
+### 13.5. Source position and recovery tests
 
-Khi lexer đọc thêm rồi quay lại điểm chấp nhận cuối, vị trí token vẫn phải chính xác. Sau lỗi từ vựng, con trỏ cần tiến lên hoặc áp dụng chiến lược phục hồi để tránh lặp vô hạn tại cùng ký tự.
+When the lexer reads ahead and rewinds to the last accepting point, token positions must remain accurate. After a lexical error, the cursor must advance or apply a recovery strategy to avoid an infinite loop on the same character.
 
-## 14. Ví dụ tổng hợp: thiết kế lexer cho DSL điều kiện
+## 14. Comprehensive Example: Designing a Lexer for a Condition DSL
 
-Giả sử DSL điều kiện hỗ trợ:
+Suppose a condition DSL supports:
 
 ```text
 if score >= 90 and level != "guest" then award = true
 ```
 
-Tập token liên quan:
+Relevant token set:
 
-| Nhóm | Token |
+| Group | Tokens |
 |---|---|
-| Từ khóa | `IF`, `AND`, `THEN` |
-| Định danh | `IDENTIFIER` |
-| Toán tử | `GREATER_EQUAL`, `NOT_EQUAL`, `ASSIGN`, `GREATER`, `EQUAL` |
-| Literal | `NUMBER`, `STRING`, `BOOLEAN` |
+| Keywords | `IF`, `AND`, `THEN` |
+| Identifiers | `IDENTIFIER` |
+| Operators | `GREATER_EQUAL`, `NOT_EQUAL`, `ASSIGN`, `GREATER`, `EQUAL` |
+| Literals | `NUMBER`, `STRING`, `BOOLEAN` |
 
-Lexer có thể dùng các quy tắc:
+The lexer can use the rules:
 
 ```text
 ">="  -> GREATER_EQUAL
 ">"   -> GREATER
 "!="  -> NOT_EQUAL
-"!"   -> BANG (nếu DSL có)
+"!"   -> BANG (if supported by the DSL)
 "=="  -> EQUAL_EQUAL
 "="   -> ASSIGN
 ```
 
-Khi quét `>=`, lexer đi qua trạng thái chấp nhận `>` rồi tiếp tục đến trạng thái chấp nhận `>=`. Nó chọn trạng thái chấp nhận xa hơn. Khi quét `>` đứng riêng, không có ký tự tiếp theo phù hợp để tạo toán tử dài hơn, nên token `GREATER` được phát.
+When scanning `>=`, the lexer passes through the accepting state for `>` and continues to the accepting state for `>=`. It chooses the farther accepting state. When scanning a standalone `>`, no following character matches to form a longer operator, so the `GREATER` token is emitted.
 
-Khi quét `if`, lexer nhận diện lexeme định danh dài nhất rồi tra bảng từ khóa để phát `IF`. Khi quét `ifScore`, toàn bộ chuỗi là một định danh dài hơn và không bị tách thành `IF` cùng `Score`.
+When scanning `if`, the lexer recognizes the longest identifier lexeme and checks the keyword table to emit `IF`. When scanning `ifScore`, the whole string is a longer identifier and is not split into `IF` and `Score`.
 
-Parser sau đó nhận chuỗi token và xây dựng biểu thức điều kiện. Độ ưu tiên giữa `and`, `>=` và `!=` do grammar hoặc quy tắc precedence quyết định, không phải maximal munch.
+The parser then receives the token sequence and builds the conditional expression. Precedence among `and`, `>=`, and `!=` is decided by the grammar or precedence rules, not maximal munch.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-- Quy tắc khớp dài nhất yêu cầu lexer chọn lexeme hợp lệ dài nhất bắt đầu tại vị trí hiện tại.
-- Quy tắc này đặc biệt hữu ích với toán tử và dấu phân cách có tiền tố chung như `>`, `>=`, `>>` và `>>=`.
-- Khi nhiều quy tắc cùng khớp một lexeme có cùng độ dài, cần quy tắc phá hòa như ưu tiên token hoặc bảng từ khóa.
-- Định danh thường được đọc hết trước rồi mới tra bảng từ khóa, nhờ đó `ifx` không bị tách thành `if` và `x`.
-- Maximal munch có thể được triển khai bằng DFA, trie hoặc lexer thủ công có ghi nhớ điểm chấp nhận cuối.
-- Lexer có thể cần lookahead và quay lại điểm chấp nhận cuối để phát token dài nhất.
-- Quy tắc này không quyết định độ ưu tiên toán tử, cấu trúc grammar hoặc ý nghĩa ngữ nghĩa.
-- Chuỗi, comment, literal số và lexical mode cần quy tắc riêng để tránh nhận diện sai tiền tố.
-- Khi mở rộng tập token, cần kiểm thử các tiền tố chung và khả năng tương thích của chương trình cũ.
+- The longest match rule requires the lexer to pick the longest valid lexeme starting at the current position.
+- This rule is especially helpful for operators and delimiters with common prefixes such as `>`, `>=`, `>>`, and `>>=`.
+- When multiple rules match a lexeme of the exact same length, a tie-breaking rule such as token priority or a keyword table is required.
+- Identifiers are normally read in full before consulting the keyword table, preventing `ifx` from being split into `if` and `x`.
+- Maximal munch can be implemented using a DFA, a trie, or a hand-written lexer recording the last accepting position.
+- The lexer may need lookahead and rollback to the last accepting position to emit the longest token.
+- This rule does not determine operator precedence, grammar structure, or semantic meaning.
+- Strings, comments, numeric literals, and lexical modes require separate rules to avoid misrecognizing prefixes.
+- When extending the token set, test shared prefixes and backward compatibility with existing programs.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Quy tắc khớp dài nhất là gì? Lexer chọn token dựa trên tiêu chí nào?
-2. Nếu DSL có `>`, `>=`, `>>` và `>>=`, lexer phải xử lý đầu vào `>>=` như thế nào?
-3. Vì sao chuỗi `ifx` không nên bị tách thành từ khóa `if` và định danh `x` nếu định danh dài hơn được chấp nhận?
-4. Maximal munch khác quy tắc ưu tiên giữa các token cùng độ dài như thế nào?
-5. Vì sao lexer thường nhận diện định danh trước rồi tra bảng từ khóa?
-6. Maximal munch giải quyết được điều gì và không giải quyết được điều gì trong quá trình biên dịch DSL?
-7. Mô tả cách lexer dùng trạng thái chấp nhận cuối để đọc token dài nhất.
-8. Vì sao `1..10` có thể cần quy tắc đặc biệt khi DSL hỗ trợ cả số thập phân và toán tử khoảng?
-9. Lexer cần làm gì để phân biệt `//` là comment với `/` là phép chia?
-10. Nêu các trường hợp kiểm thử quan trọng khi thêm một toán tử mới có tiền tố chung với toán tử cũ.
+1. What is the longest match rule? On what criterion does the lexer choose a token?
+2. If a DSL has `>`, `>=`, `>>`, and `>>=`, how must the lexer handle the input `>>=`?
+3. Why should the sequence `ifx` not be split into the keyword `if` and identifier `x` when a longer identifier is accepted?
+4. How does maximal munch differ from priority rules between equal-length tokens?
+5. Why do lexers typically recognize identifiers first and then look up a keyword table?
+6. What does maximal munch solve, and what does it not solve, in DSL compilation?
+7. Describe how a lexer uses the last accepting state to read the longest token.
+8. Why might `1..10` need special rules when a DSL supports both decimal numbers and a range operator?
+9. What must the lexer do to distinguish `//` as a comment from `/` as division?
+10. List key test cases when adding a new operator that shares a prefix with an older operator.

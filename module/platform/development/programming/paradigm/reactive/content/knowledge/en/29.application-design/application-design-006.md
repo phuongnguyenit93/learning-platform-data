@@ -1,51 +1,51 @@
-# Phân tách tác dụng phụ, tài nguyên và điều phối thực thi
+# Separating Side Effects, Resources, and Execution Orchestration
 
-Một ứng dụng reactive dễ trở nên khó bảo trì khi một phương thức vừa tính toán quy tắc nghiệp vụ, vừa gọi database, gửi HTTP, mở tài nguyên, chọn scheduler và tự subscribe để khởi chạy công việc. Những trách nhiệm này có vòng đời và cách kiểm thử khác nhau. Khi chúng bị trộn lẫn, ứng dụng khó xác định lỗi xảy ra ở đâu, khó hủy công việc đúng lúc và khó bảo đảm side effect chỉ được thực hiện khi có subscription.
+A reactive application quickly becomes difficult to maintain when a single method computes business rules, queries a database, makes HTTP calls, opens resources, picks schedulers, and calls `subscribe` itself to kick off work. These responsibilities have different lifecycles and testing approaches. When mixed together, it becomes hard to pinpoint where errors occur, cancel work on time, and ensure side effects run only upon subscription.
 
-Thiết kế tốt nên tách ba mối quan tâm: **tác dụng phụ** (*side effects*) thuộc về các adapter và ranh giới I/O; **tài nguyên** (*resources*) có owner và lifecycle rõ ràng; **điều phối thực thi** (*execution orchestration*) kết hợp các publisher theo thứ tự, concurrency và chính sách lỗi mà use case yêu cầu. Phần quy tắc nghiệp vụ thuần nên dễ kiểm thử và không phụ thuộc thread, database hoặc framework.
+Good design separates three concerns: **side effects** belong to adapters and I/O boundaries; **resources** have explicit owners and lifecycles; **execution orchestration** composes publishers according to the ordering, concurrency, and error policies required by the use case. Pure business rules should be easy to test and independent of threads, databases, or frameworks.
 
-Bài học thuộc chương **Thiết kế ứng dụng** của module `REACTIVE_PROGRAMMING`, nơi người học thực hành các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và backpressure của Reactive Streams; đồng thời sử dụng `Mono`, `Flux`, operator, scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java.
+This lesson belongs to the **Application Design** chapter of the `REACTIVE_PROGRAMMING` module, where learners practice asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure, while working with `Mono`, `Flux`, operators, schedulers, error handling, and pipeline testing in the Java ecosystem.
 
-## 1. Ba mối quan tâm cần được phân tách
+## 1. Three concerns that must be separated
 
-Hãy xem một use case đặt hàng. Nó cần kiểm tra đầu vào, tính tổng tiền, đọc tồn kho, lưu đơn hàng và phát sự kiện `OrderCreated`.
+Consider an order placement use case. It needs to validate inputs, calculate the total amount, check inventory, save the order, and emit an `OrderCreated` event.
 
-Ba nhóm trách nhiệm xuất hiện:
+Three groups of responsibilities emerge:
 
-| Mối quan tâm | Câu hỏi cần trả lời | Ví dụ |
+| Concern | Question to Answer | Examples |
 |---|---|---|
-| Tác dụng phụ | Hệ thống bên ngoài thay đổi hoặc cung cấp dữ liệu ở đâu? | Query database, gọi HTTP, publish message, ghi file. |
-| Tài nguyên | Ai sở hữu và giải phóng thứ được mở ra? | Connection, transaction, cursor, response body, listener. |
-| Điều phối thực thi | Các bước chạy theo thứ tự nào, đồng thời đến mức nào và lỗi được xử lý ra sao? | `flatMap`, `concatMap`, `zip`, `when`, scheduler, retry. |
+| Side effects | Where are external systems mutated or supplying data? | Database queries, HTTP calls, publishing messages, writing files. |
+| Resources | Who owns and releases what gets opened? | Connections, transactions, cursors, response bodies, listeners. |
+| Execution orchestration | In what order do steps run, how concurrent are they, and how are errors handled? | `flatMap`, `concatMap`, `zip`, `when`, schedulers, retries. |
 
-Một thiết kế có thể được hình dung như sau:
+A design can be visualized as follows:
 
 ```text
         HTTP Controller / Message Handler
                      |
                      v
               Application Use Case
-          điều phối các publisher/port
+          orchestrates publishers/ports
               /       |        \
              v        v         v
-       Domain rules  Repository  Event Publisher
-       thuần         port        port
+       Pure domain  Repository  Event Publisher
+       rules        port        port
                          |          |
                          v          v
                     R2DBC adapter  Broker adapter
                          |
                          v
                  Connection / Transaction
-                  có owner và lifecycle
+                  with owner & lifecycle
 ```
 
-Controller nhận request và chuyển nó vào use case. Use case điều phối các port, nhưng không cần biết chi tiết driver, HTTP client hoặc broker. Domain rules tính toán kết quả từ dữ liệu đầu vào. Adapter thực hiện I/O và quản lý tài nguyên tương ứng.
+The controller receives the request and forwards it to the use case. The use case orchestrates the ports without needing to know driver, HTTP client, or broker details. Domain rules compute results from input data. Adapters perform I/O and manage the corresponding resources.
 
-## 2. Giữ quy tắc nghiệp vụ thuần và dễ kiểm thử
+## 2. Keep business rules pure and easy to test
 
-Quy tắc thuần (*pure function*) nhận đầu vào và trả đầu ra mà không thay đổi trạng thái bên ngoài. Cùng đầu vào tạo cùng đầu ra. Nó không đọc đồng hồ hệ thống, không sinh ID ngẫu nhiên, không ghi database và không gọi mạng.
+A pure rule (*pure function*) takes inputs and returns outputs without mutating external state. The same inputs yield the same outputs. It does not read the system clock, generate random IDs, write to a database, or make network calls.
 
-Ví dụ tính tổng đơn hàng:
+Example calculating an order total:
 
 ```java
 record OrderLine(String sku, int quantity, BigDecimal unitPrice) {}
@@ -66,9 +66,9 @@ final class OrderPricing {
 }
 ```
 
-`OrderPricing` không biết `Mono`, `Flux`, scheduler hoặc database. Có thể kiểm thử nó bằng unit test thông thường mà không cần khởi tạo Reactor hay môi trường I/O.
+`OrderPricing` knows nothing about `Mono`, `Flux`, schedulers, or databases. It can be tested with ordinary unit tests without starting Reactor or an I/O environment.
 
-Khi một giá trị cần được tạo từ bên ngoài, hãy đưa nó vào đầu vào của quy tắc hoặc tạo ở application layer. Ví dụ, nếu thời điểm tạo đơn là dữ liệu nghiệp vụ, use case có thể nhận `Clock` và lấy thời gian một lần, sau đó truyền `Instant` vào domain logic. Khi replay hoặc kiểm thử, thời gian có thể được kiểm soát.
+When a value must come from outside, pass it into the rule as an input or generate it at the application layer. For example, if order creation time is business data, the use case can accept a `Clock`, capture the time once, and pass the `Instant` into domain logic. During replay or testing, time can be controlled.
 
 ```java
 final class CreateOrderUseCase {
@@ -84,15 +84,15 @@ final class CreateOrderUseCase {
 }
 ```
 
-Ở đây `Clock` là một dependency được tiêm vào. Domain event giữ lại timestamp đã tạo; reducer hoặc logic replay về sau không gọi lại `Instant.now()` để thay đổi kết quả lịch sử.
+Here `Clock` is an injected dependency. The domain event retains the generated timestamp; later reducers or replay logic do not call `Instant.now()` again and alter historical outcomes.
 
-## 3. Biểu diễn tác dụng phụ bằng Publisher trì hoãn
+## 3. Represent side effects with deferred Publishers
 
-Một publisher mô tả công việc có thể thực thi khi subscriber đăng ký. Để giữ được đặc tính đó, cần tạo side effect tại thời điểm subscription, không thực hiện ngay khi xây dựng biểu thức.
+A publisher describes work that executes when a subscriber subscribes. To preserve that property, side effects must be created at subscription time rather than immediately when constructing the expression.
 
-### `Mono.just` và `Mono.fromCallable`
+### `Mono.just` vs `Mono.fromCallable`
 
-Không nên:
+Avoid:
 
 ```java
 Mono<Customer> unsafe = Mono.just(
@@ -100,9 +100,9 @@ Mono<Customer> unsafe = Mono.just(
 );
 ```
 
-`findById` chạy ngay khi biểu thức được đánh giá. Nếu đây là JDBC đồng bộ, thread hiện tại bị chặn trước khi `Mono` được tạo.
+`findById` runs immediately when the expression is evaluated. If this is synchronous JDBC, the current thread is blocked before the `Mono` is even created.
 
-Nên:
+Prefer:
 
 ```java
 Mono<Customer> legacyLookup = Mono.fromCallable(
@@ -110,11 +110,11 @@ Mono<Customer> legacyLookup = Mono.fromCallable(
 ).subscribeOn(Schedulers.boundedElastic());
 ```
 
-`fromCallable` trì hoãn lời gọi đến lúc subscribe. `subscribeOn(boundedElastic())` đặt tác vụ blocking lên scheduler phù hợp. Nếu có driver reactive, hãy ưu tiên dùng API đó để không phải giữ worker trong lúc chờ I/O.
+`fromCallable` defers the call until subscription time. `subscribeOn(boundedElastic())` places the blocking task onto an appropriate scheduler. If a reactive driver is available, prefer that API so no worker thread is held while waiting on I/O.
 
-### `Mono.defer` cho publisher cần được tạo theo subscription
+### `Mono.defer` for publishers that must be created per subscription
 
-`defer` hữu ích khi chính publisher nguồn cần được tạo lại cho mỗi subscription:
+`defer` is useful when the source publisher itself must be recreated for each subscription:
 
 ```java
 Mono<PaymentResult> charge(PaymentCommand command) {
@@ -122,21 +122,21 @@ Mono<PaymentResult> charge(PaymentCommand command) {
 }
 ```
 
-Nếu `paymentClient.charge` tạo request hoặc publisher có trạng thái theo lần gọi, `defer` bảo đảm nó chỉ được tạo khi có subscription. Khi retry, supplier có thể chạy lại để tạo attempt mới. Dữ liệu định danh command, như idempotency key, phải ổn định qua các lần thử và được tạo ở bên ngoài supplier.
+If `paymentClient.charge` builds a per-call request or stateful publisher, `defer` ensures it is created only on subscription. During retries, the supplier can re-run to create a new attempt. Command identifiers, such as idempotency keys, must stay stable across attempts and be created outside the supplier.
 
-### Không đặt side effect nghiệp vụ vào `map`
+### Do not put business side effects inside `map`
 
-`map` nên biến đổi giá trị đồng bộ. Không dùng nó để gọi `subscribe()` lồng nhau hoặc khởi chạy công việc không được trả về pipeline:
+`map` should transform values synchronously. Do not use it to call nested `subscribe()` or launch work not returned to the pipeline:
 
 ```java
-// Không nên: tác vụ con nằm ngoài lifecycle của chuỗi.
+// Avoid: child task sits outside the chain's lifecycle.
 orders.map(order -> {
     notificationClient.send(order).subscribe();
     return order;
 });
 ```
 
-Hãy nối publisher con bằng `flatMap` hoặc `then`:
+Chain the child publisher using `flatMap` or `then`:
 
 ```java
 Flux<Order> notified = orders.concatMap(order ->
@@ -145,13 +145,13 @@ Flux<Order> notified = orders.concatMap(order ->
 );
 ```
 
-Giờ đây lỗi và cancellation của notification nằm trong pipeline. Use case có thể quyết định có cần chờ notification hoàn tất trước khi tiếp tục hay không.
+Now notification errors and cancellation remain inside the pipeline. The use case can decide whether to wait for notification completion before continuing.
 
-## 4. Đặt side effect sau một ranh giới port
+## 4. Place side effects behind a port boundary
 
-Application layer nên phụ thuộc vào interface mô tả nhu cầu nghiệp vụ thay vì phụ thuộc trực tiếp vào driver hoặc framework. Đây là cách áp dụng kiến trúc ports and adapters (hexagonal architecture) cho reactive application.
+The application layer should depend on interfaces describing business needs rather than depending directly on drivers or frameworks. This applies the ports and adapters (hexagonal architecture) pattern to reactive applications.
 
-Ví dụ các port:
+Example ports:
 
 ```java
 interface CustomerRepository {
@@ -171,9 +171,9 @@ interface InventoryService {
 }
 ```
 
-Các port trả về publisher vì công việc có thể bất đồng bộ. Chúng không tiết lộ `DatabaseClient`, `WebClient`, Kafka `ReceiverRecord` hoặc connection cụ thể. Adapter hiện thực interface bằng công nghệ tương ứng.
+Ports return publishers because work may be asynchronous. They do not expose `DatabaseClient`, `WebClient`, Kafka `ReceiverRecord`, or specific connections. Adapters implement the interfaces using the corresponding technology.
 
-Ví dụ adapter database:
+Example database adapter:
 
 ```java
 @Repository
@@ -204,35 +204,35 @@ final class R2dbcOrderRepository implements OrderRepository {
 }
 ```
 
-Ví dụ dùng cú pháp `RETURNING` của PostgreSQL để minh họa. SQL và kiểu ánh xạ cần được điều chỉnh theo database và driver thực tế. Điểm kiến trúc là adapter chứa chi tiết SQL, còn use case chỉ biết `OrderRepository`.
+The example uses PostgreSQL's `RETURNING` syntax for illustration. SQL and column mappings must be adjusted for the actual database and driver. The architectural point is that the adapter encapsulates SQL details while the use case only knows `OrderRepository`.
 
-### Lợi ích của port
+### Benefits of ports
 
-- Unit test use case có thể thay adapter bằng publisher giả lập.
-- Đổi driver hoặc broker không buộc domain phải thay đổi.
-- Chính sách retry, timeout và concurrency có thể được đặt tại đúng ranh giới.
-- Tài nguyên được quản lý bên trong adapter hoặc transaction scope có owner rõ ràng.
-- Application layer thể hiện thứ tự nghiệp vụ thay vì chi tiết giao thức I/O.
+- Use case unit tests can replace adapters with fake publishers.
+- Switching drivers or brokers does not force the domain to change.
+- Retry, timeout, and concurrency policies can be placed at the proper boundary.
+- Resources are managed inside the adapter or a transaction scope with a clear owner.
+- The application layer expresses business sequencing rather than I/O protocol details.
 
-Không nên tạo interface cho mọi hàm nhỏ chỉ để tăng số lượng abstraction. Hãy tạo port tại ranh giới có ý nghĩa: nơi nghiệp vụ cần một khả năng bên ngoài và nơi implementation có thể thay đổi độc lập.
+Do not create an interface for every tiny helper just to increase abstraction count. Create ports at meaningful boundaries: where business logic needs an external capability and where implementations may vary independently.
 
-## 5. Tách điều phối khỏi cách thực thi
+## 5. Separate orchestration from execution mechanics
 
-Use case quyết định các bước nghiệp vụ cần hoàn tất và quan hệ giữa chúng. Operator Reactor thể hiện cách các publisher được kết hợp.
+The use case decides which business steps must complete and how they relate. Reactor operators express how publishers are combined.
 
-Một số lựa chọn phổ biến:
+Common choices:
 
-| Operator | Ngữ nghĩa | Khi dùng |
+| Operator | Semantics | When to use |
 |---|---|---|
-| `map` | Biến đổi một giá trị đồng bộ. | Tính toán thuần, ánh xạ DTO. |
-| `flatMap` | Nối một publisher con bất đồng bộ. | Bước tiếp theo phụ thuộc kết quả bước trước. |
-| `concatMap` | Nối publisher con tuần tự, giữ thứ tự. | Ghi hoặc xử lý từng phần tử theo thứ tự. |
-| `flatMapSequential` | Chạy publisher con đồng thời nhưng phát theo thứ tự nguồn. | Cần concurrency và thứ tự đầu ra. |
-| `Mono.zip` | Kết hợp giá trị từ nhiều nguồn độc lập. | Cần tất cả kết quả để tính bước tiếp theo. |
-| `Mono.when` | Chờ nhiều publisher hoàn tất. | Nhiều side effect độc lập, không cần kết quả dữ liệu. |
-| `then` | Chờ publisher trước hoàn tất rồi chạy bước sau. | Tuần tự hóa các side effect. |
+| `map` | Transform a value synchronously. | Pure computations, DTO mapping. |
+| `flatMap` | Chain an asynchronous child publisher. | Next step depends on the result of the previous step. |
+| `concatMap` | Chain child publishers sequentially, preserving order. | Writing or processing elements in order. |
+| `flatMapSequential` | Run child publishers concurrently but emit in source order. | Need both concurrency and output ordering. |
+| `Mono.zip` | Combine values from multiple independent sources. | Need all results to compute the next step. |
+| `Mono.when` | Wait for multiple publishers to complete. | Multiple independent side effects where data values are not needed. |
+| `then` | Wait for the preceding publisher to finish, then run the next step. | Sequencing side effects. |
 
-### Dùng `zip` cho dữ liệu độc lập
+### Use `zip` for independent data
 
 ```java
 Mono<OrderPreview> preview(OrderDraft draft) {
@@ -248,9 +248,9 @@ Mono<OrderPreview> preview(OrderDraft draft) {
 }
 ```
 
-Hai nguồn không phụ thuộc nhau nên có thể được subscribe đồng thời. `zip` phát kết quả khi cả hai nguồn cung cấp giá trị. Nếu một nguồn hoàn tất rỗng, `zip` không có đủ giá trị để tạo tuple và kết quả có thể hoàn tất rỗng; hãy xử lý `Mono.empty()` rõ ràng nếu nghiệp vụ cần phân biệt trường hợp đó.
+The two sources do not depend on each other and can be subscribed to concurrently. `zip` emits the result once both sources supply values. If either source completes empty, `zip` lacks enough values to form a tuple and may complete empty; handle `Mono.empty()` explicitly if business rules need to distinguish that case.
 
-### Dùng `when` cho side effect độc lập
+### Use `when` for independent side effects
 
 ```java
 Mono<Void> refreshReadModels(Customer customer) {
@@ -262,9 +262,9 @@ Mono<Void> refreshReadModels(Customer customer) {
 }
 ```
 
-`when` chờ các publisher hoàn tất và không tạo tuple kết quả. Nếu một publisher lỗi, `Mono.when` có thể kết thúc lỗi và hủy các publisher còn lại. Nếu cần thu thập lỗi từ mọi nhánh trước khi báo lỗi, xem xét `whenDelayError` và chính sách tổng hợp lỗi phù hợp.
+`when` waits for publishers to finish without constructing a result tuple. If one publisher errors, `Mono.when` may terminate with that error and cancel the remaining publishers. If errors from all branches must be collected before failing, consider `whenDelayError` and an appropriate error-aggregation policy.
 
-### Dùng `then` khi bước sau phụ thuộc vào việc bước trước hoàn tất
+### Use `then` when the next step depends on prior completion
 
 ```java
 Mono<Void> saveThenPublish(Order order, OrderCreatedEvent event) {
@@ -273,11 +273,11 @@ Mono<Void> saveThenPublish(Order order, OrderCreatedEvent event) {
 }
 ```
 
-`then` bỏ qua giá trị của publisher trước và subscribe publisher sau khi bước trước hoàn tất bình thường. Tuy nhiên, đoạn mã này chưa bảo đảm tính nguyên tử giữa database và broker. Nếu publish thất bại sau khi database đã commit, đơn hàng tồn tại nhưng event chưa được gửi. Phần transaction/outbox bên dưới giải quyết ranh giới đó.
+`then` ignores the preceding publisher's value and subscribes to the next publisher after the first completes normally. However, this snippet does not guarantee atomicity between database and broker. If publishing fails after the database commits, the order exists without the event being sent. The transaction/outbox section below addresses that boundary.
 
-## 6. Tách orchestration thành use case dễ đọc
+## 6. Extract orchestration into readable use cases
 
-Use case nên đọc như một quy trình nghiệp vụ. Các chi tiết SQL, HTTP và broker nằm sau port. Ví dụ tạo đơn hàng:
+A use case should read like a business workflow. SQL, HTTP, and broker details stay behind ports. Example order creation:
 
 ```java
 final class CreateOrderUseCase {
@@ -330,27 +330,27 @@ final class CreateOrderUseCase {
 }
 ```
 
-Đây là skeleton minh họa điều phối và có thể được mở rộng để phát event bằng outbox. Use case không gọi `subscribe()` và không tự mở connection. Nó trả `Mono<Order>` cho caller quyết định nơi subscribe, thường là framework ở ranh giới HTTP hoặc message handler.
+This is a skeleton illustrating orchestration and can be extended to publish events via an outbox. The use case does not call `subscribe()` and does not open connections itself. It returns `Mono<Order>` so the caller decides where to subscribe, typically the framework at the HTTP boundary or a message handler.
 
-Trong ví dụ, reservation xảy ra trước khi lưu đơn. Nếu lưu thất bại sau khi tồn kho đã được giữ, cần có thao tác release/compensation hoặc một transaction/saga được thiết kế phù hợp. Không được giả định hai port khác hệ thống tự động nằm trong cùng transaction chỉ vì chúng được nối bằng `flatMap`.
+In the example, reservation happens before saving the order. If saving fails after inventory has been reserved, a release/compensation action or a properly designed transaction/saga is required. Never assume two ports backed by different systems automatically share a transaction just because they are chained with `flatMap`.
 
-## 7. Phân biệt điều phối và sở hữu tài nguyên
+## 7. Distinguish orchestration from resource ownership
 
-Use case có thể điều phối publisher nhưng không nhất thiết phải trực tiếp sở hữu connection hoặc cursor. Tài nguyên nên được mở ở nơi biết cách đóng nó và gắn cleanup với vòng đời publisher.
+A use case can orchestrate publishers without directly owning connections or cursors. Resources should be opened where closing them is known and tied to the publisher lifecycle.
 
-Một số quy tắc:
+Key rules:
 
-- Repository/adapter sở hữu connection trong phạm vi query nếu framework quản lý theo operation.
-- Transaction boundary sở hữu connection/transaction trong phạm vi transaction reactive.
-- Adapter streaming sở hữu cursor hoặc response body cho đến khi luồng hoàn tất hoặc bị hủy.
-- Component sở hữu subscription dài hạn và phải dispose khi component kết thúc.
-- Scheduler tùy chỉnh do thành phần tạo ra phải được dispose khi thành phần đó shutdown.
+- Repositories/adapters own connections for the duration of a query when the framework manages per-operation lifecycles.
+- Transaction boundaries own connections/transactions for the scope of a reactive transaction.
+- Streaming adapters own cursors or response bodies until the stream completes or is cancelled.
+- Components own long-lived subscriptions and must dispose of them on component shutdown.
+- Custom schedulers created by a component must be disposed of when that component shuts down.
 
-Không trả một connection thô ra nhiều tầng để mọi caller tự quyết định lúc đóng. Điều đó làm ownership mơ hồ và dễ tạo use-after-close hoặc rò rỉ connection.
+Do not pass a raw connection across multiple layers leaving every caller to decide when to close it. That makes ownership ambiguous and invites use-after-close or connection leaks.
 
-### Quản lý tài nguyên đồng bộ với `using`
+### Synchronous resource management with `using`
 
-Với tài nguyên có cleanup đồng bộ, Reactor có `using`:
+For resources with synchronous cleanup, Reactor provides `using`:
 
 ```java
 Flux<String> readLines(Path path) {
@@ -362,11 +362,11 @@ Flux<String> readLines(Path path) {
 }
 ```
 
-Resource supplier chỉ được gọi khi có subscription. Stream được đóng khi publisher hoàn tất, phát lỗi hoặc bị cancel. Nếu thao tác mở/đọc file là blocking, cần đặt nguồn trên scheduler phù hợp hoặc dùng API file bất đồng bộ; `using` quản lý lifecycle chứ không biến I/O đồng bộ thành non-blocking.
+The resource supplier is invoked only on subscription. The stream is closed when the publisher completes, errors, or is cancelled. If opening/reading the file is blocking, run the source on an appropriate scheduler or use an asynchronous file API; `using` manages lifecycles rather than turning synchronous I/O into non-blocking I/O.
 
-### Quản lý tài nguyên cleanup bất đồng bộ bằng `usingWhen`
+### Asynchronous resource cleanup with `usingWhen`
 
-Nếu tạo và đóng tài nguyên đều bất đồng bộ, dùng `usingWhen`:
+If both creating and closing a resource are asynchronous, use `usingWhen`:
 
 ```java
 Mono<Report> loadReport(ConnectionFactory factory, long reportId) {
@@ -380,13 +380,13 @@ Mono<Report> loadReport(ConnectionFactory factory, long reportId) {
 }
 ```
 
-`usingWhen` gắn publisher cleanup với ba kết cục: complete, error và cancel. Ví dụ đóng connection theo cùng một thao tác ở cả ba nhánh; trong ứng dụng thực tế, cleanup khi error có thể cần rollback trước khi close và cleanup khi cancel cần theo đúng hợp đồng driver.
+`usingWhen` binds cleanup publishers to three outcomes: complete, error, and cancel. The example closes the connection with the same call in all three branches; in real applications, error cleanup may need to roll back before closing, and cancel cleanup must follow the driver's exact contract.
 
-Với Spring `DatabaseClient` hoặc Spring Data R2DBC, framework thường quản lý connection cho query. Chỉ dùng `usingWhen` trực tiếp khi adapter thực sự sở hữu tài nguyên cấp thấp và cần tự quản lý lifecycle.
+With Spring `DatabaseClient` or Spring Data R2DBC, the framework normally manages query connections. Use `usingWhen` directly only when an adapter genuinely owns a low-level resource and must manage its lifecycle manually.
 
-## 8. Transaction là một resource scope có ranh giới rõ ràng
+## 8. A transaction is a clearly bounded resource scope
 
-Transaction reactive cần được gắn với cùng `ConnectionFactory` và context mà các thao tác database sử dụng. Spring cung cấp `R2dbcTransactionManager` và `TransactionalOperator` để điều phối transaction trong publisher chain.
+Reactive transactions must be bound to the same `ConnectionFactory` and context used by the database operations. Spring provides `R2dbcTransactionManager` and `TransactionalOperator` to coordinate transactions within a publisher chain.
 
 ```java
 Mono<Order> persistOrder(Order order) {
@@ -398,24 +398,24 @@ Mono<Order> persistOrder(Order order) {
 }
 ```
 
-Khi publisher hoàn tất bình thường, transaction manager commit. Khi publisher phát lỗi, transaction được rollback theo cơ chế của manager. Các repository phải tham gia cùng transaction context; một thao tác tự mở connection ngoài context có thể không nằm trong transaction.
+When the publisher completes normally, the transaction manager commits. When the publisher emits an error, the transaction is rolled back according to the manager's rules. Repositories must participate in the same transaction context; an operation opening its own connection outside that context will not be part of the transaction.
 
-Không gọi `block()` hoặc `subscribe()` lồng nhau trong transaction. Những thao tác đó tạo subscription riêng và có thể không tham gia transaction context của chuỗi hiện tại.
+Do not call `block()` or nested `subscribe()` inside a transaction. Those create separate subscriptions and may fall outside the current chain's transaction context.
 
-Transaction nên ngắn. Không giữ transaction database trong lúc gọi HTTP chậm, chờ người dùng hoặc retry dài. Nếu quy trình trải qua nhiều hệ thống, hãy cân nhắc outbox, inbox hoặc saga thay vì giữ một connection và lock trong toàn bộ quy trình.
+Transactions should be short. Do not hold a database transaction open during slow HTTP calls, user waits, or long retries. If a workflow spans multiple systems, consider outbox, inbox, or saga patterns instead of holding a connection and locks across the entire workflow.
 
-## 9. Điều phối scheduler tại ranh giới thực thi
+## 9. Coordinate schedulers at execution boundaries
 
-Scheduler trả lời câu hỏi công việc được thực thi trên nhóm thread nào. Nó không thay đổi ý nghĩa nghiệp vụ và không tự giải quyết concurrency ở dependency.
+A scheduler answers which thread pool runs the work. It does not alter business meaning and does not automatically solve concurrency in dependencies.
 
-| Scheduler | Công việc phù hợp | Điều cần tránh |
+| Scheduler | Suitable Work | What to Avoid |
 |---|---|---|
-| `Schedulers.parallel()` | Tính toán CPU-bound ngắn, không blocking. | JDBC, file I/O đồng bộ, `block()` hoặc chờ khóa. |
-| `Schedulers.boundedElastic()` | Adapter cho API blocking/legacy I/O. | Tạo vô hạn tác vụ blocking hoặc dùng làm nơi mặc định cho mọi bước. |
-| `Schedulers.single()` | Tác vụ cần một worker tuần tự trong phạm vi scheduler. | Dùng cho workload blocking dài hoặc nhiều luồng không liên quan. |
-| `Schedulers.immediate()` | Thực thi ngay trên thread hiện tại. | Nghĩ rằng nó chuyển thread hoặc bảo vệ khỏi blocking. |
+| `Schedulers.parallel()` | Short, non-blocking CPU-bound computations. | JDBC, synchronous file I/O, `block()`, or lock waiting. |
+| `Schedulers.boundedElastic()` | Adapters for blocking/legacy I/O APIs. | Spawning unbounded blocking tasks or using it by default for every step. |
+| `Schedulers.single()` | Tasks needing a single sequential worker within that scheduler. | Long blocking workloads or unrelated concurrent streams. |
+| `Schedulers.immediate()` | Execute immediately on the current thread. | Thinking it switches threads or protects against blocking. |
 
-Ví dụ tách blocking I/O và CPU transform:
+Example separating blocking I/O and CPU transforms:
 
 ```java
 Mono<Score> calculateScore(long customerId) {
@@ -426,27 +426,27 @@ Mono<Score> calculateScore(long customerId) {
 }
 ```
 
-Lời gọi DAO được trì hoãn và thực thi trên `boundedElastic`. Sau `publishOn`, phép tính CPU-bound chạy trên `parallel`. Nếu DAO đã có API R2DBC hoặc reactive HTTP, bỏ adapter blocking và không cần chuyển sang `boundedElastic`.
+The DAO call is deferred and executed on `boundedElastic`. After `publishOn`, the CPU-bound computation runs on `parallel`. If the DAO already has an R2DBC or reactive HTTP API, remove the blocking adapter and avoid switching to `boundedElastic`.
 
-### `subscribeOn` và `publishOn` có vai trò riêng
+### `subscribeOn` and `publishOn` have distinct roles
 
-- `subscribeOn` ảnh hưởng đến quá trình subscribe nguồn upstream; thường dùng để đặt nguồn blocking trên `boundedElastic`.
-- `publishOn` chuyển việc xử lý tín hiệu downstream sau vị trí operator sang scheduler chỉ định.
+- `subscribeOn` affects subscription to the upstream source; typically used to place blocking sources on `boundedElastic`.
+- `publishOn` switches downstream signal processing after that operator to the specified scheduler.
 
-Đặt `publishOn` sau một lời gọi blocking đã chạy không thể chuyển ngược lời gọi đó. Hãy đặt `subscribeOn` ngay tại adapter nguồn blocking.
+Placing `publishOn` after an already-executed blocking call cannot retroactively move that call. Place `subscribeOn` directly at the blocking source adapter.
 
-Không nên tạo scheduler mới cho mỗi request. Scheduler là tài nguyên dùng chung hoặc do component quản lý; tạo quá nhiều scheduler có thể làm tăng thread và chi phí quản lý. Dùng scheduler mặc định khi phù hợp, hoặc tạo scheduler riêng có giới hạn và lifecycle rõ ràng cho workload đặc thù.
+Do not create a new scheduler per request. Schedulers are shared or component-managed resources; creating too many increases thread counts and management overhead. Use default schedulers where appropriate, or create bounded, lifecycle-managed custom schedulers for specialized workloads.
 
-## 10. Context truyền dữ liệu theo subscription
+## 10. Context propagates data along the subscription
 
-Reactive pipeline có thể chuyển thread, vì vậy không nên dựa vào `ThreadLocal` để truyền dữ liệu xuyên suốt các operator như thể mọi bước luôn chạy trên cùng thread. Reactor Context cung cấp dữ liệu gắn với subscription, ví dụ correlation ID, tenant hoặc metadata quan sát.
+Reactive pipelines can hop across threads, so you should not rely on `ThreadLocal` to pass data through operators as if every step ran on the same thread. Reactor Context provides metadata attached to the subscription, such as correlation IDs, tenants, or observability metadata.
 
 ```java
 Mono<Order> traced = orderUseCase.execute(command)
     .contextWrite(context -> context.put("correlationId", correlationId));
 ```
 
-Đọc context bằng `deferContextual`:
+Read context with `deferContextual`:
 
 ```java
 Mono<Order> withAudit(Order order) {
@@ -458,15 +458,15 @@ Mono<Order> withAudit(Order order) {
 }
 ```
 
-Context được truyền theo subscription và có thể được đọc ở các bước downstream phù hợp. Không dùng Context làm nơi chứa object mutable lớn hoặc thay thế tham số nghiệp vụ cần được khai báo rõ. Dữ liệu bắt buộc để tính kết quả nên tiếp tục được truyền bằng kiểu dữ liệu/command.
+Context travels with the subscription and can be read at appropriate downstream steps. Do not use Context to hold large mutable objects or replace business parameters that ought to be declared explicitly. Data required to compute results should still be passed via data types/commands.
 
-Các framework tracing và transaction reactive có thể tích hợp với Reactor Context. Hãy tránh tự sao chép ThreadLocal bằng callback thủ công nếu thư viện đã có integration chính thức.
+Tracing and reactive transaction frameworks can integrate with Reactor Context. Avoid copying `ThreadLocal` manually in callbacks if a library already provides official integration.
 
-## 11. Tách chính sách lỗi khỏi adapter kỹ thuật
+## 11. Separate error policies from technical adapters
 
-Adapter nên chuyển lỗi kỹ thuật thành loại lỗi có ý nghĩa với application layer mà không xóa mất nguyên nhân gốc. Use case quyết định lỗi đó dẫn đến retry, fallback, compensation hay trả lỗi cho caller.
+Adapters should translate technical errors into errors meaningful to the application layer without erasing root causes. The use case decides whether an error leads to retry, fallback, compensation, or failure returned to the caller.
 
-Ví dụ:
+Example:
 
 ```java
 Mono<Inventory> findInventory(String sku) {
@@ -476,7 +476,7 @@ Mono<Inventory> findInventory(String sku) {
 }
 ```
 
-Use case có thể chọn retry cho lỗi tạm thời:
+The use case can choose to retry transient failures:
 
 ```java
 Mono<Inventory> loadInventory(String sku) {
@@ -487,15 +487,15 @@ Mono<Inventory> loadInventory(String sku) {
 }
 ```
 
-Không nên retry tất cả lỗi tại mọi adapter và use case. Retry lồng nhau có thể nhân số lần gọi, vượt deadline và gây retry storm. Chọn một tầng sở hữu retry cho dependency, giới hạn số lần và dùng idempotency cho thao tác có side effect.
+Do not retry every error in every adapter and use case. Nested retries multiply call counts, exceed deadlines, and trigger retry storms. Pick one layer to own retries for a dependency, cap attempts, and apply idempotency to operations with side effects.
 
-### Phân biệt fallback và che giấu lỗi
+### Distinguish fallbacks from hiding errors
 
-`onErrorResume` phù hợp khi có một kết quả thay thế được nghiệp vụ chấp nhận, ví dụ dùng cache cũ với nhãn stale. Trả `Mono.empty()` cho mọi lỗi có thể khiến caller hiểu nhầm rằng dữ liệu không tồn tại. Hãy giữ khác biệt giữa not found, unavailable và invalid input.
+`onErrorResume` is appropriate when a business-acceptable alternative exists, such as serving cached data labeled as stale. Returning `Mono.empty()` on any error can mislead callers into thinking data does not exist. Keep not found, unavailable, and invalid input distinct.
 
-## 12. Điều phối side effect có thứ tự và bù trừ
+## 12. Orchestrate ordered side effects and compensation
 
-Một use case nhiều bước có thể yêu cầu thứ tự rõ ràng. Ví dụ đặt hàng: giữ tồn kho, lưu đơn hàng, sau đó phát event. Nếu bước sau thất bại, hệ thống cần biết side effect nào đã xảy ra.
+A multi-step use case may require a clear sequence. For example, placing an order: reserve inventory, save the order, then publish an event. If a later step fails, the system must know which side effects have already occurred.
 
 ```java
 Mono<Order> placeOrder(CreateOrderCommand command) {
@@ -515,11 +515,11 @@ Mono<Order> placeOrder(CreateOrderCommand command) {
 }
 ```
 
-Ví dụ này minh họa compensation khi publish event lỗi sau khi reservation và lưu đơn đã xảy ra. Tuy nhiên, release tồn kho không xóa đơn hàng đã lưu; quy trình thực tế cần xác định trạng thái đơn hàng và cách phục hồi dữ liệu. Nếu event được ghi vào outbox trong cùng transaction với đơn hàng, ứng dụng có thể tránh phụ thuộc vào việc publish broker ngay trong request.
+This example illustrates compensation when publishing the event fails after reservation and order persistence already succeeded. However, releasing inventory does not delete the saved order; a real workflow must define the order state and data recovery steps. If the event is written to an outbox in the same transaction as the order, the application avoids depending on immediate broker publishing during the request.
 
-### Outbox tách commit database khỏi gửi message
+### Outbox decouples database commit from message delivery
 
-Khi cần bảo đảm thay đổi database và ý định phát event được lưu cùng nhau, ghi cả entity và outbox record trong một transaction:
+When database changes and the intent to publish an event must be persisted together, write both the entity and the outbox record in one transaction:
 
 ```text
 BEGIN DATABASE TRANSACTION
@@ -533,15 +533,15 @@ Background publisher:
     mark row as published
 ```
 
-Nếu service crash sau commit nhưng trước khi publish, outbox row vẫn còn để worker gửi sau. Nếu publish thành công nhưng đánh dấu outbox thất bại, message có thể được gửi lại; consumer vẫn cần idempotency. Outbox không tự tạo exactly-once xuyên database và broker, nhưng nó giữ được ý định phát event bền vững cùng transaction của dữ liệu nghiệp vụ.
+If the service crashes after commit but before publishing, the outbox row remains for a worker to send later. If publishing succeeds but marking the outbox row fails, the message may be sent again; consumers still require idempotency. An outbox does not magically create exactly-once semantics across database and broker, but it durably persists the intent to publish alongside the business data transaction.
 
-Worker outbox là một thành phần có lifecycle riêng: nó sở hữu subscription poll/tail, giới hạn số bản ghi đang xử lý, commit trạng thái gửi và dispose khi shutdown. Như vậy, side effect broker, tài nguyên database và điều phối thực thi vẫn có owner rõ ràng.
+The outbox worker is a component with its own lifecycle: it owns the poll/tail subscription, bounds in-flight records, commits delivery status, and disposes on shutdown. Thus, broker side effects, database resources, and execution orchestration still have clear owners.
 
-## 13. Hủy subscription và lifecycle của ứng dụng
+## 13. Subscription cancellation and application lifecycles
 
-Một publisher mô tả công việc; subscription bắt đầu công việc. Khi subscriber hủy, cancellation được truyền ngược upstream. Adapter cần phản ứng bằng cách dừng đọc, tháo listener hoặc giải phóng tài nguyên nếu API nguồn hỗ trợ.
+A publisher describes work; subscription starts work. When a subscriber cancels, cancellation propagates upstream. Adapters should respond by stopping reads, detaching listeners, or releasing resources if the underlying API supports it.
 
-Với một nguồn sự kiện dài hạn, service có thể giữ `Disposable`:
+For long-lived event sources, a service can hold a `Disposable`:
 
 ```java
 final class OrderEventListener {
@@ -564,26 +564,26 @@ final class OrderEventListener {
 }
 ```
 
-Đây là cách quản lý subscription bằng Reactor Core: `Disposables.composite()` tạo một `Disposable.Composite`, còn `subscribe()` trả về `Disposable` để thêm vào nhóm. Trong RxJava, kiểu container tương ứng thường là `CompositeDisposable`. Service sở hữu subscription dài hạn và phải dispose trong lifecycle shutdown. Đừng tạo subscription trong mọi request nếu công việc thực ra là một listener toàn service.
+This is how subscriptions are managed in Reactor Core: `Disposables.composite()` creates a `Disposable.Composite`, and `subscribe()` returns a `Disposable` to add to the group. In RxJava, the corresponding container is typically `CompositeDisposable`. The service owns the long-lived subscription and must dispose of it during shutdown. Do not create a new subscription per request if the work is actually a service-wide listener.
 
-Trong Spring, có thể gắn việc khởi động/dừng với lifecycle bean hoặc hook shutdown phù hợp. Hãy xác định rõ service nào sở hữu subscription, cách xử lý lỗi terminal và cách khởi động lại sau lỗi.
+In Spring, startup/shutdown can be tied to bean lifecycles or appropriate shutdown hooks. Explicitly define which service owns the subscription, how terminal errors are handled, and how recovery/restart works after errors.
 
-Cancellation không phải rollback. Một HTTP request đã đến server hoặc một lệnh database đã commit không tự bị đảo ngược khi client hủy. Side effect cần compensation hoặc idempotency theo quy tắc nghiệp vụ.
+Cancellation is not rollback. An HTTP request that already reached a server or a committed database statement is not automatically reversed when a client cancels. Side effects require compensation or idempotency per business rules.
 
-## 14. Kiểm thử từng lớp độc lập
+## 14. Test each layer independently
 
-Phân tách trách nhiệm làm cho kiểm thử rõ ràng hơn:
+Separating responsibilities makes testing much clearer:
 
-| Lớp | Kiểm thử trọng tâm | Công cụ phù hợp |
+| Layer | Testing Focus | Appropriate Tools |
 |---|---|---|
-| Domain rules thuần | Giá trị, bất biến, boundary condition. | JUnit thông thường. |
-| Application use case | Thứ tự gọi port, nhánh lỗi, empty, cancellation. | Fake/mock port, `StepVerifier`. |
-| Adapter database | SQL, mapping, transaction, resource cleanup. | R2DBC test database, Testcontainers, `StepVerifier`. |
-| Adapter HTTP/broker | Serialization, timeout, retry, acknowledgement. | Mock server hoặc broker test, integration test. |
-| Scheduler boundary | Blocking không chạy trên non-blocking thread. | BlockHound, test thread/scheduler. |
-| Lifecycle service | Subscription được hủy và resource được giải phóng. | Test lifecycle, `Disposable`, probe/fake resource. |
+| Pure domain rules | Values, invariants, boundary conditions. | Plain JUnit. |
+| Application use case | Port call ordering, error branches, empty, cancellation. | Fake/mock ports, `StepVerifier`. |
+| Database adapter | SQL, mapping, transactions, resource cleanup. | R2DBC test database, Testcontainers, `StepVerifier`. |
+| HTTP/broker adapter | Serialization, timeouts, retries, acknowledgements. | Mock server or test broker, integration tests. |
+| Scheduler boundary | Blocking does not run on non-blocking threads. | BlockHound, thread/scheduler tests. |
+| Service lifecycle | Subscriptions are cancelled and resources released. | Lifecycle tests, `Disposable`, probe/fake resources. |
 
-### Kiểm thử use case bằng fake publisher
+### Testing use cases with fake publishers
 
 ```java
 @Test
@@ -616,9 +616,9 @@ void savesOrderAfterInventoryReservation() {
 }
 ```
 
-Đây là skeleton minh họa cách kiểm tra thứ tự; các dependency còn lại được cung cấp bằng fake tương ứng. Không cần khởi tạo database thật để kiểm tra orchestration của use case.
+This skeleton illustrates how to verify ordering; the remaining dependencies are supplied via corresponding fakes. There is no need to spin up a real database just to verify use case orchestration.
 
-### Kiểm thử lỗi không kích hoạt bước tiếp theo
+### Testing that errors do not trigger subsequent steps
 
 ```java
 AtomicBoolean saved = new AtomicBoolean();
@@ -644,41 +644,41 @@ StepVerifier.create(failingUseCase.execute(command))
 assertFalse(saved.get());
 ```
 
-Test xác minh lỗi từ reservation dừng chuỗi và không gọi bước lưu. Với mỗi nhánh lỗi, hãy kiểm tra side effect nào đã xảy ra và compensation nào cần chạy.
+This test verifies that an error from reservation halts the chain and never invokes the save step. For every error branch, verify which side effects happened and which compensations must run.
 
-### Kiểm thử scheduler và cancellation
+### Testing schedulers and cancellation
 
-Đưa scheduler vào constructor hoặc adapter khi cần điều khiển trong test. Dùng `StepVerifier.withVirtualTime` cho timer và backoff; dùng BlockHound để phát hiện blocking trên thread non-blocking; dùng resource fake có cờ `closed` để xác minh cleanup khi complete, error và cancel.
+Pass schedulers into constructors or adapters when tests need control over them. Use `StepVerifier.withVirtualTime` for timers and backoffs; use BlockHound to detect blocking on non-blocking threads; use fake resources with a `closed` flag to verify cleanup on complete, error, and cancel.
 
-Không dùng `Thread.sleep()` để đồng bộ test. Hãy dùng `StepVerifier`, `TestPublisher`, `Sinks.One`, latch chỉ ở ranh giới test khi thực sự cần, hoặc scheduler ảo.
+Do not use `Thread.sleep()` to synchronize tests. Use `StepVerifier`, `TestPublisher`, `Sinks.One`, latches only at test boundaries when truly necessary, or virtual schedulers.
 
-## 15. Những dấu hiệu thiết kế đang trộn lẫn trách nhiệm
+## 15. Signs of mixed responsibilities in design
 
-- Controller gọi trực tiếp JDBC, HTTP client và broker rồi tự xử lý thứ tự.
-- Domain object import `Mono`, `Flux`, `DatabaseClient` hoặc annotation của framework dù không cần biết về I/O.
-- Repository tự `subscribe()` thay vì trả publisher cho caller.
-- Một service vừa tạo scheduler, vừa mở connection, vừa retry mọi lỗi và vừa ghi metric nghiệp vụ.
-- `doOnNext` chứa lệnh ghi dữ liệu hoặc gọi dịch vụ mà không được kết hợp vào publisher.
-- Một connection hoặc cursor được truyền qua nhiều tầng mà không xác định owner đóng.
-- Transaction giữ mở trong lúc gọi API mạng hoặc chờ timer dài.
-- Mọi bước đều được chuyển scheduler dù nguồn đã non-blocking.
-- Test use case cần broker/database thật chỉ để xác minh thứ tự operator.
-- Hủy request nhưng subscription nền vẫn chạy vì đã được subscribe riêng.
+- Controllers call JDBC, HTTP clients, and brokers directly and manage ordering themselves.
+- Domain objects import `Mono`, `Flux`, `DatabaseClient`, or framework annotations even though they have no need to know about I/O.
+- Repositories call `subscribe()` themselves instead of returning a publisher to the caller.
+- One service simultaneously creates schedulers, opens connections, retries all errors, and records business metrics.
+- `doOnNext` contains data writes or service calls that are not composed into the publisher.
+- A connection or cursor is passed across multiple layers without a clear owner responsible for closing it.
+- Transactions stay open during network API calls or long timers.
+- Every step switches schedulers even when the source is already non-blocking.
+- Use case tests require a real broker/database just to verify operator ordering.
+- Cancelling a request leaves background subscriptions running because they were subscribed separately.
 
-Khi gặp các dấu hiệu này, hãy xác định lại owner của side effect và resource, chuyển I/O vào adapter, để use case trả publisher đã được kết hợp và gắn lifecycle ở đúng ranh giới.
+When you spot these signs, reassign owners for side effects and resources, move I/O into adapters, have the use case return a composed publisher, and attach lifecycles at the right boundaries.
 
-## 16. Tình huống thực tế: thiết kế một use case đặt hàng
+## 16. Real-world scenario: designing an order placement use case
 
-Một yêu cầu đặt hàng cần:
+An order placement request needs to:
 
-1. Tìm khách hàng và xác minh khách hàng còn hoạt động.
-2. Tính tổng tiền bằng quy tắc thuần.
-3. Giữ tồn kho qua dịch vụ inventory.
-4. Lưu đơn hàng và outbox event trong một transaction R2DBC.
-5. Trả đơn hàng cho controller.
-6. Một worker riêng đọc outbox và phát event lên broker.
+1. Find the customer and verify the customer is active.
+2. Calculate the total using pure rules.
+3. Reserve inventory via the inventory service.
+4. Save the order and outbox event in a single R2DBC transaction.
+5. Return the order to the controller.
+6. Have a separate worker read the outbox and publish events to the broker.
 
-Kiến trúc đề xuất:
+Proposed architecture:
 
 ```text
 HTTP request
@@ -693,35 +693,35 @@ CreateOrderUseCase
     v
 Mono<Order>
 
-OutboxPublisher (service lifecycle riêng)
+OutboxPublisher (separate lifecycle service)
     |-- read pending rows                  (database resource)
     |-- publish event                      (broker side effect)
     |-- mark published                     (database update)
     |-- retry / backoff / idempotency
 ```
 
-Use case điều phối các bước phụ thuộc nhau bằng `flatMap` và `then`. Adapter R2DBC quản lý transaction và connection. Inventory adapter chịu trách nhiệm timeout, retry có giới hạn và idempotency key. Outbox worker sở hữu subscription dài hạn và được dispose khi service shutdown. Domain pricing có thể kiểm thử độc lập.
+The use case orchestrates dependent steps using `flatMap` and `then`. The R2DBC adapter manages transactions and connections. The inventory adapter owns timeouts, bounded retries, and idempotency keys. The outbox worker owns the long-lived subscription and disposes on service shutdown. Domain pricing can be tested independently.
 
-Nếu reservation tồn kho thành công nhưng transaction lưu đơn thất bại, use case cần gọi release/compensation hoặc một quy trình đối soát. Nếu transaction lưu đơn và outbox thành công nhưng broker đang lỗi, worker tiếp tục gửi lại sau; event consumer phải idempotent vì publish có thể lặp khi worker crash giữa publish và đánh dấu hoàn tất.
+If inventory reservation succeeds but the order persistence transaction fails, the use case must invoke release/compensation or a reconciliation process. If saving the order and outbox succeeds while the broker is down, the worker retries later; event consumers must be idempotent because publishing may repeat if the worker crashes between publishing and marking complete.
 
-Không có một operator duy nhất giải quyết các vấn đề nhất quán xuyên nhiều hệ thống. `flatMap` điều phối tín hiệu trong một pipeline; transaction bảo vệ thao tác trong một resource scope; outbox/inbox và idempotency xử lý ranh giới bền vững giữa các hệ thống.
+No single operator solves cross-system consistency problems. `flatMap` coordinates signals within a pipeline; transactions protect operations within a single resource scope; outbox/inbox and idempotency handle durable boundaries across systems.
 
-## 17. Checklist phân tách side effects, resources và orchestration
+## 17. Checklist for separating side effects, resources, and orchestration
 
-- Giữ quy tắc nghiệp vụ thuần, không phụ thuộc Reactor hoặc driver nếu không cần.
-- Đặt I/O sau port và adapter có hợp đồng rõ ràng.
-- Trả `Mono`/`Flux` từ service; để caller ở ranh giới ứng dụng sở hữu subscription.
-- Dùng `fromCallable`/`defer` để trì hoãn side effect đến subscription.
-- Không gọi `subscribe()` lồng nhau trong `map`, `doOnNext` hoặc service.
-- Chọn `map`, `flatMap`, `concatMap`, `zip`, `when` và `then` theo quan hệ nghiệp vụ.
-- Đặt owner và cleanup cho connection, cursor, response body, listener và scheduler.
-- Dùng `using`/`usingWhen` khi adapter trực tiếp quản lý resource.
-- Giữ transaction reactive ngắn và không chặn; không giả định transaction bao phủ hệ thống bên ngoài.
-- Chọn scheduler tại ranh giới blocking hoặc CPU-bound thực sự.
-- Truyền metadata theo Reactor Context khi phù hợp; không dựa vào ThreadLocal qua thread switch.
-- Đặt retry ở phạm vi nhỏ, phân loại lỗi, giới hạn attempt và bảo vệ side effect bằng idempotency.
-- Dùng outbox/inbox hoặc compensation cho quy trình xuyên nhiều hệ thống.
-- Kiểm thử domain, use case, adapter, scheduler và lifecycle ở đúng tầng.
-- Xác minh cancellation thực sự dừng nguồn hoặc giải phóng tài nguyên khi API hỗ trợ.
+- Keep business rules pure, independent of Reactor or drivers unless needed.
+- Place I/O behind ports and adapters with clear contracts.
+- Return `Mono`/`Flux` from services; let callers at application boundaries own subscriptions.
+- Use `fromCallable`/`defer` to postpone side effects until subscription.
+- Never call nested `subscribe()` inside `map`, `doOnNext`, or services.
+- Choose `map`, `flatMap`, `concatMap`, `zip`, `when`, and `then` according to business relationships.
+- Assign owners and cleanup for connections, cursors, response bodies, listeners, and schedulers.
+- Use `using`/`usingWhen` when an adapter directly manages resources.
+- Keep reactive transactions short and non-blocking; never assume a transaction covers external systems.
+- Choose schedulers only at genuine blocking or CPU-bound boundaries.
+- Pass metadata via Reactor Context when appropriate; do not rely on `ThreadLocal` across thread switches.
+- Scope retries narrowly, classify errors, bound attempts, and protect side effects with idempotency.
+- Use outbox/inbox or compensation for workflows spanning multiple systems.
+- Test domain, use cases, adapters, schedulers, and lifecycles at their respective layers.
+- Verify cancellation actually stops sources or releases resources where APIs support it.
 
-Khi side effect nằm ở adapter, tài nguyên có owner và cleanup rõ ràng, còn use case chỉ điều phối các publisher theo quy tắc nghiệp vụ, ứng dụng reactive dễ đọc và dễ kiểm thử hơn. Cách phân tách này cũng làm rõ nơi đặt concurrency, scheduler, retry, transaction và cancellation, giúp pipeline duy trì hành vi nhất quán khi tải tăng hoặc một dependency gặp lỗi.
+When side effects stay in adapters, resources have clear owners and cleanup, and use cases simply orchestrate publishers according to business rules, reactive applications become much easier to read and test. This separation also clarifies where to place concurrency, schedulers, retries, transactions, and cancellation, helping pipelines maintain consistent behavior as load rises or a dependency fails.

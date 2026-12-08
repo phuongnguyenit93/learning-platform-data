@@ -1,139 +1,139 @@
-# Chuyển yêu cầu thành hợp đồng đầu vào–đầu ra
+# Turning Requirements into an Input–Output Contract
 
-## 1. Hợp đồng đầu vào–đầu ra là gì?
+## 1. What Is an Input–Output Contract?
 
-Khi nhận một yêu cầu như “tìm phần tử x trong dãy”, người thiết kế thuật toán chưa có đủ thông tin để viết chương trình đúng: dãy có được sắp xếp không, có thể rỗng không, x xuất hiện nhiều lần thì lấy vị trí nào, không tìm thấy thì trả gì? **Hợp đồng đầu vào–đầu ra** (input/output contract) là đặc tả có thể kiểm chứng, mô tả điều kiện mà bên gọi phải đáp ứng và cam kết mà thuật toán phải thực hiện.
+When given a requirement such as "find element x in a sequence," an algorithm designer does not yet have enough information to write a correct program: is the sequence sorted, can it be empty, if x appears multiple times which position should be taken, and what should be returned if it is not found? An **input–output contract** is a verifiable specification describing the conditions the caller must satisfy and the guarantees the algorithm must fulfill.
 
-Hợp đồng trả lời ba câu hỏi: **nhận gì**, **đảm bảo gì**, **trong điều kiện nào**. Nó là ranh giới giữa yêu cầu nghiệp vụ và một cách cài đặt cụ thể. Nhiều thuật toán khác nhau có thể cùng thỏa một hợp đồng; chỉ khi hợp đồng rõ ràng mới có thể lựa chọn thuật toán, chứng minh tính đúng và thiết kế kiểm thử.
+A contract answers three questions: **what it receives**, **what it guarantees**, and **under what conditions**. It forms the boundary between business requirements and a concrete implementation. Different algorithms can satisfy the same contract; only when the contract is clear can you choose an algorithm, prove correctness, and design tests.
 
-Các thành phần thường gặp:
+Common components:
 
-| Thành phần | Câu hỏi cần chốt |
+| Component | Questions to Lock Down |
 | --- | --- |
-| Mục tiêu | Tác vụ giải quyết vấn đề nào, đối tượng nào được tính là kết quả đúng? |
-| Đầu vào | Kiểu dữ liệu, cấu trúc, đơn vị, miền giá trị, kích thước, quy ước chỉ số là gì? |
-| Tiền điều kiện (precondition) | Dữ liệu phải thỏa tính chất nào để thuật toán bảo đảm kết quả, chẳng hạn mảng đã tăng dần? |
-| Đầu ra | Kiểu trả về và ý nghĩa từng giá trị, kể cả khi không có lời giải, là gì? |
-| Hậu điều kiện (postcondition) | Quan hệ chính xác giữa đầu vào ban đầu và đầu ra là gì? |
-| Lỗi và trường hợp biên | Dữ liệu null, rỗng, không hợp lệ, quá giới hạn, không có kết quả được xử lý thế nào? |
-| Tác động phụ | Có sửa đầu vào, ghi trạng thái, I/O hay thay đổi thứ tự phần tử không? |
-| Ràng buộc chất lượng | Thời gian, bộ nhớ, tính ổn định, tính xác định cần bảo đảm ở mức nào và trên giả định nào? |
+| Goal | What problem does the task solve, and what counts as a correct result? |
+| Inputs | What are the data types, structures, units, value domains, sizes, and indexing conventions? |
+| Preconditions | What properties must the data satisfy for the algorithm to guarantee the result, such as a nondecreasingly sorted array? |
+| Outputs | What is the return type and the meaning of each value, including when no solution exists? |
+| Postconditions | What is the exact relationship between the initial input and the output? |
+| Errors and edge cases | How are null, empty, invalid, out-of-bounds, or no-result inputs handled? |
+| Side effects | Does it mutate the input, write state, perform I/O, or change element order? |
+| Quality constraints | At what level and under what assumptions must time, memory, stability, and determinism be guaranteed? |
 
-**Tiền điều kiện khác kiểm tra hợp lệ tại runtime.** Ví dụ, “mảng đã sắp xếp tăng không giảm” có thể là trách nhiệm của bên gọi; phương thức không nhất thiết quét toàn mảng để xác nhận. Nếu API muốn tự từ chối mọi mảng chưa sắp xếp, đó là một cam kết bổ sung, có chi phí kiểm tra riêng và phải ghi trong hợp đồng.
+**A precondition differs from runtime validation.** For example, "the array is sorted in nondecreasing order" may be the caller's responsibility; the method does not necessarily scan the entire array to confirm it. If the API wants to actively reject every unsorted array, that is an additional commitment with its own checking cost and must be stated in the contract.
 
-## 2. Quy trình chuyển yêu cầu tự nhiên thành hợp đồng
+## 2. Process for Turning Natural Requirements into a Contract
 
-### Bước 1 — Tách mục tiêu khỏi cách làm
+### Step 1 — Separate the Goal from the Implementation Approach
 
-Xác định động từ và đối tượng: *tìm vị trí*, *sắp xếp*, *đếm*, *chọn đường đi*, *tối ưu chi phí*. Ghi nhận tiêu chí thành công từ góc nhìn người dùng. Không mặc nhiên chọn tìm kiếm nhị phân, quy hoạch động hay cấu trúc dữ liệu cụ thể trước khi làm rõ ràng buộc.
+Identify the verb and the object: *find position*, *sort*, *count*, *choose path*, *optimize cost*. Record the success criteria from the user's perspective. Do not prematurely default to binary search, dynamic programming, or a specific data structure before clarifying the constraints.
 
-Ví dụ “tìm phần tử” là yêu cầu còn mơ hồ; “trả về chỉ số nhỏ nhất của phần tử bằng x trong mảng int đã sắp xếp tăng không giảm” là mục tiêu có thể kiểm chứng.
+For example, "find an element" is still a vague requirement; "return the smallest index of an element equal to x in an int array sorted in nondecreasing order" is a verifiable goal.
 
-### Bước 2 — Chuẩn hóa dữ liệu đầu vào
+### Step 2 — Standardize Input Data
 
-Mỗi tham số cần có tên, kiểu, miền giá trị và ý nghĩa:
+Each parameter needs a name, type, value domain, and meaning:
 
-- Kiểu: số nguyên, số thực, chuỗi, mảng, danh sách, đồ thị, tập hợp hay bản ghi.
-- Kích thước: rỗng có hợp lệ không; giới hạn n và độ dài; dữ liệu có thể có phần tử trùng không.
-- Thuộc tính cấu trúc: đã sắp xếp, các đỉnh hợp lệ, đồ thị có hướng, trọng số không âm, chuỗi đã chuẩn hóa hay chưa.
-- Quy ước: chỉ số bắt đầu từ 0 hay 1, khoảng đóng hay nửa mở, đơn vị đo và phạm vi giá trị.
-- Quyền sở hữu: đầu vào có thể bị thay đổi hay phải được giữ nguyên.
+- Type: integer, floating-point number, string, array, list, graph, set, or record.
+- Size: is empty valid; bounds on n and length; whether the data can contain duplicate elements.
+- Structural properties: sorted, valid vertices, directed graph, nonnegative weights, normalized strings or not.
+- Conventions: 0-based or 1-based indexing, closed or half-open intervals, measurement units, and value ranges.
+- Ownership: whether the input may be modified or must remain unchanged.
 
-Một điều kiện “không âm” không được ngầm gán cho dữ liệu nếu yêu cầu chưa cho phép. Những điểm còn thiếu phải được làm rõ hoặc ghi thành giả định được phê duyệt; không biến giả định thành sự thật một cách âm thầm.
+A "nonnegative" condition must not be implicitly assigned to data if the requirement has not permitted it. Missing points must be clarified or recorded as approved assumptions; do not silently turn assumptions into facts.
 
-### Bước 3 — Xác định tiền điều kiện
+### Step 3 — Define Preconditions
 
-Viết điều kiện đúng trước khi thực thi, chẳng hạn:
+Write down the conditions that hold before execution, for example:
 
-- Mảng a không phải null.
-- Với mọi i từ 0 đến n−2, a[i] ≤ a[i+1] (tăng không giảm).
-- Tham số k nằm trong khoảng 0 ≤ k ≤ n.
-- Với bài toán đường đi ngắn dùng Dijkstra, các cạnh có trọng số không âm.
+- Array a is non-null.
+- For every i from 0 to n−2, a[i] ≤ a[i+1] (nondecreasing).
+- Parameter k lies in the range 0 ≤ k ≤ n.
+- For shortest-path problems using Dijkstra, edges have nonnegative weights.
 
-Phân biệt **đầu vào hợp lệ** (thuộc miền thuật toán cam kết giải quyết) và **đầu vào không hợp lệ** (có thể bị từ chối hoặc nằm ngoài bảo đảm). Không được tùy tiện đồng nhất “dữ liệu rỗng” với “dữ liệu lỗi”: mảng rỗng hoàn toàn hợp lệ đối với nhiều thuật toán tìm kiếm.
+Distinguish between **valid inputs** (within the domain the algorithm commits to solve) and **invalid inputs** (which may be rejected or fall outside guarantees). Do not arbitrarily equate "empty data" with "invalid data": an empty array is completely valid for many search algorithms.
 
-### Bước 4 — Định nghĩa kết quả bằng hậu điều kiện
+### Step 4 — Define the Result Using Postconditions
 
-Không dừng ở câu “trả về kết quả chính xác”. Hãy chỉ rõ kết quả chứng minh được điều gì. Ví dụ, nếu trả về chỉ số r của lần xuất hiện đầu tiên:
+Do not stop at "returns the exact result." Specify what the result proves. For example, if returning the index r of the first occurrence:
 
-- Khi r ≥ 0: r là chỉ số hợp lệ, a[r] bằng x và không có chỉ số j nhỏ hơn r với a[j] bằng x.
-- Khi r = −1: không tồn tại chỉ số i có a[i] bằng x.
-- Mảng đầu vào sau lời gọi có cùng nội dung như trước lời gọi.
+- When r ≥ 0: r is a valid index, a[r] equals x, and there is no index j smaller than r with a[j] equal to x.
+- When r = −1: there exists no index i with a[i] equal to x.
+- The input array after the call has the same contents as before the call.
 
-Nếu đầu ra là một tập hợp hoặc dãy, phải nói rõ thứ tự, phần tử trùng, tính ổn định và việc có được sửa dữ liệu gốc hay không. Với bài toán có nhiều đáp án đúng, cần quyết định chấp nhận mọi đáp án thỏa điều kiện hay quy định cách phá hòa (tie-breaking).
+If the output is a set or sequence, specify ordering, duplicates, stability, and whether the original data may be modified. For problems with multiple valid answers, decide whether any answer satisfying the condition is accepted or specify a tie-breaking rule.
 
-### Bước 5 — Định nghĩa nhánh đặc biệt và lỗi
+### Step 5 — Define Special Branches and Errors
 
-Ghi thành bảng tình huống: dữ liệu rỗng, không có lời giải, nhiều lời giải, tham số bất hợp lệ, giới hạn cực trị. Phân biệt rõ **không có kết quả hợp lệ** với **không thể xử lý đầu vào**. Ví dụ, trong tìm kiếm: không thấy x trả về −1; mảng null ném ngoại lệ; mảng rỗng trả về −1.
+Record a scenario table: empty data, no solution, multiple solutions, invalid parameters, extreme bounds. Clearly distinguish **no valid result exists** from **cannot process the input**. For example, in search: not finding x returns −1; a null array throws an exception; an empty array returns −1.
 
-Nếu ngoại lệ là một phần hợp đồng, ghi đúng loại ngoại lệ và điều kiện kích hoạt. Nếu một tiền điều kiện không được kiểm tra trong mã, không tuyên bố phương thức sẽ chủ động phát hiện mọi trường hợp vi phạm.
+If exceptions are part of the contract, record the exact exception type and trigger condition. If a precondition is not checked in code, do not claim that the method will actively detect every violation.
 
-### Bước 6 — Chốt tác động phụ và ràng buộc phi chức năng
+### Step 6 — Lock Down Side Effects and Non-Functional Constraints
 
-Ghi rõ thuật toán thuần túy hay có thay đổi bên ngoài, có giữ nguyên đầu vào không, có cần kết quả xác định không. Chỉ nêu độ phức tạp khi đã ghi giả định về kích thước đầu vào và mô hình chi phí. Chẳng hạn, tìm kiếm nhị phân trên mảng truy cập ngẫu nhiên đã sắp xếp có thời gian O(log n) và bộ nhớ phụ O(1); nếu phải tự kiểm tra tính sắp xếp bằng một lượt quét, thời gian tổng thể không còn O(log n).
+Specify whether the algorithm is pure or mutates external state, whether it preserves the input, and whether deterministic results are required. Only state complexity when assumptions about input size and cost model are recorded. For instance, binary search on a sorted random-access array takes O(log n) time and O(1) auxiliary space; if it must verify sortedness itself via a scan, the overall time is no longer O(log n).
 
-### Bước 7 — Viết ví dụ đối chứng và truy vết
+### Step 7 — Write Reference Examples and Traceability
 
-Với mỗi mệnh đề quan trọng trong hợp đồng, tạo ít nhất một ví dụ hoặc phép kiểm thử có thể bác bỏ một cài đặt sai. Đặc biệt kiểm tra giá trị nhỏ nhất, lớn nhất, không tìm thấy, phần tử trùng và trạng thái rỗng. Cuối cùng đối chiếu từng câu trong yêu cầu với một điều khoản của hợp đồng hoặc một điểm cần hỏi lại.
+For every important clause in the contract, create at least one example or test capable of refuting a faulty implementation. In particular, test minimum values, maximum values, not-found cases, duplicates, and empty states. Finally, map each sentence in the requirement to a contract clause or a point requiring clarification.
 
-## 3. Mẫu hợp đồng có thể tái sử dụng
+## 3. Reusable Contract Template
 
 ~~~text
-Tên tác vụ:
-Mục tiêu quan sát được:
-Đầu vào:
-  - tên, kiểu, miền giá trị, cấu trúc, giới hạn, quy ước
-Tiền điều kiện:
-  - những tính chất bên gọi phải bảo đảm
-Đầu ra:
-  - kiểu và ý nghĩa của từng dạng giá trị
-Hậu điều kiện:
-  - quan hệ có thể kiểm chứng giữa input trước gọi và output
-Trường hợp đặc biệt:
-  - rỗng, trùng, không có lời giải, cực trị
-Đầu vào không hợp lệ:
-  - xử lý bằng ngoại lệ, mã lỗi hay ngoài phạm vi cam kết
-Tác động phụ:
-  - những thay đổi được phép và những thứ phải giữ nguyên
-Ràng buộc:
-  - thời gian/bộ nhớ/tính ổn định/tính xác định, cùng giả định
-Ví dụ và kiểm thử chấp nhận:
-  - các input, kết quả dự kiến và tính chất cần kiểm chứng
+Task name:
+Observable goal:
+Inputs:
+  - name, type, value domain, structure, bounds, conventions
+Preconditions:
+  - properties the caller must guarantee
+Outputs:
+  - type and meaning of each value form
+Postconditions:
+  - verifiable relation between pre-call input and output
+Special cases:
+  - empty, duplicates, no solution, extremes
+Invalid inputs:
+  - handled via exception, error code, or outside guaranteed scope
+Side effects:
+  - permitted mutations and what must remain unchanged
+Constraints:
+  - time/memory/stability/determinism, along with assumptions
+Examples and acceptance tests:
+  - inputs, expected results, and properties to verify
 ~~~
 
-Mẫu này độc lập với ngôn ngữ lập trình. Khi chuyển sang Java, kiểu dữ liệu, giá trị trả về và ngoại lệ nên khớp với chữ ký phương thức và tài liệu API; hợp đồng không được phụ thuộc vào tên biến vòng lặp hoặc chiến lược cài đặt.
+This template is independent of programming language. When translating to Java, data types, return values, and exceptions should match the method signature and API documentation; the contract must not depend on loop variable names or implementation strategies.
 
-## 4. Ví dụ đầy đủ: tìm vị trí đầu tiên trong mảng đã sắp xếp
+## 4. Full Example: Finding the First Position in a Sorted Array
 
-### 4.1. Từ câu yêu cầu mơ hồ đến đặc tả chính xác
+### 4.1. From a Vague Requirement to a Precise Specification
 
-Yêu cầu ban đầu: “Cho một mảng và một số nguyên x, tìm vị trí của x.”
+Initial requirement: "Given an array and an integer x, find the position of x."
 
-Các câu hỏi bắt buộc phải giải quyết: mảng có được sắp xếp không; chỉ số tính từ 0 hay 1; giá trị trùng xử lý thế nào; không thấy thì trả gì; mảng rỗng có hợp lệ không; có được sửa mảng không?
+Mandatory questions to resolve: is the array sorted; is indexing 0-based or 1-based; how are duplicates handled; what is returned if not found; is an empty array valid; may the array be modified?
 
-Hợp đồng được chốt cho ví dụ này:
+Locked-down contract for this example:
 
-| Thuộc tính | Cam kết |
+| Property | Commitment |
 | --- | --- |
-| API | firstIndexOf(int[] a, int target) trả về int |
-| Đầu vào hợp lệ | a khác null, có thể rỗng, được sắp xếp tăng không giảm |
-| Quy ước | Chỉ số bắt đầu từ 0; các phần tử có thể trùng nhau |
-| Kết quả khi tìm thấy | Chỉ số nhỏ nhất i sao cho a[i] == target |
-| Kết quả khi không thấy | −1 |
-| a == null | Ném IllegalArgumentException |
-| a chưa sắp xếp | Vi phạm tiền điều kiện; không bảo đảm kết quả và không hứa phát hiện |
-| Tác động phụ | Không sửa a |
-| Độ phức tạp | O(log n) thời gian, O(1) bộ nhớ phụ, với n = a.length và a đã sắp xếp |
+| API | firstIndexOf(int[] a, int target) returns int |
+| Valid input | a is non-null, may be empty, sorted in nondecreasing order |
+| Convention | 0-based indexing; elements may contain duplicates |
+| Result when found | Smallest index i such that a[i] == target |
+| Result when not found | −1 |
+| a == null | Throws IllegalArgumentException |
+| a is unsorted | Violates precondition; result is not guaranteed and detection is not promised |
+| Side effects | Does not modify a |
+| Complexity | O(log n) time, O(1) auxiliary space, where n = a.length and a is sorted |
 
-Viết dạng logic cho đầu vào hợp lệ:
+Written in logical form for valid inputs:
 
-- **P (tiền điều kiện):** a ≠ null và với mọi i thuộc [0, n−2], a[i] ≤ a[i+1].
-- **Q (hậu điều kiện):** nếu kết quả r = −1 thì không có phần tử nào bằng target; nếu r ≥ 0 thì 0 ≤ r < n, a[r] = target và với mọi j < r, a[j] ≠ target. Trong cả hai trường hợp, a giữ nguyên.
-- **Nhánh lỗi bổ sung:** a == null được kiểm tra và gây IllegalArgumentException.
+- **P (precondition):** a ≠ null and for every i in [0, n−2], a[i] ≤ a[i+1].
+- **Q (postcondition):** if result r = −1 then no element equals target; if r ≥ 0 then 0 ≤ r < n, a[r] = target, and for every j < r, a[j] ≠ target. In both cases, a remains unchanged.
+- **Additional error branch:** a == null is checked and triggers IllegalArgumentException.
 
-Ký pháp Hoare **{P} A {Q}** biểu thị: nếu P đúng và thuật toán A kết thúc bình thường, Q phải đúng. Đây là phát biểu về *tính đúng bộ phận*; để có tính đúng toàn phần còn phải chứng minh A kết thúc. Ngoại lệ được đặc tả ở nhánh lỗi riêng.
+Hoare notation **{P} A {Q}** expresses: if P holds and algorithm A terminates normally, Q must hold. This is a statement of *partial correctness*; for total correctness, one must also prove that A terminates. Exceptions are specified in a separate error branch.
 
-### 4.2. Cài đặt Java 17+
+### 4.2. Java 17+ Implementation
 
 ~~~java
 import java.util.Arrays;
@@ -177,14 +177,14 @@ public final class FirstOccurrenceContract {
 }
 ~~~
 
-Lưu dưới tên **FirstOccurrenceContract.java**, rồi chạy:
+Save as **FirstOccurrenceContract.java**, then run:
 
 ~~~bash
 javac FirstOccurrenceContract.java
 java FirstOccurrenceContract
 ~~~
 
-Kết quả chuẩn trên stdout:
+Standard output on stdout:
 
 ~~~text
 1
@@ -193,87 +193,87 @@ Kết quả chuẩn trên stdout:
 [1, 2, 2, 2, 5]
 ~~~
 
-Giải thích: chỉ số đầu tiên của số 2 là 1; số 4 không xuất hiện; mảng rỗng không chứa số 7; in lại mảng xác nhận ví dụ này không thay đổi dữ liệu. Kiểm tra một lần bằng in mảng chưa phải là bằng chứng tổng quát rằng hàm không sửa mọi đầu vào; thuộc tính ấy còn cần được kiểm tra hoặc suy luận từ thân hàm.
+Explanation: the first index of 2 is 1; 4 does not appear; an empty array does not contain 7; reprinting the array confirms this example does not alter the data. Checking once by printing the array is not a general proof that the function never mutates any input; that property must also be tested or deduced from the function body.
 
-**Vì sao dùng khoảng nửa mở [left, right)?** Thuật toán tìm vị trí đầu tiên mà giá trị không nhỏ hơn target (lower bound). Khởi đầu left = 0 và right = n; với mỗi bước, nếu a[mid] < target thì đáp án phải ở bên phải mid, ngược lại đáp án có thể là mid hoặc bên trái. Khi left = right, chỉ số này là vị trí lower bound; ta kiểm tra thêm xem có bằng target hay không.
+**Why use the half-open interval [left, right)?** The algorithm finds the first position where the value is not less than target (lower bound). Starting with left = 0 and right = n; at each step, if a[mid] < target then the answer must lie to the right of mid, otherwise the answer may be mid or to the left. When left = right, this index is the lower bound position; we additionally check whether it equals target.
 
-Bất biến vòng lặp:
+Loop invariant:
 
 1. 0 ≤ left ≤ right ≤ n.
-2. Mọi chỉ số i < left đều có a[i] < target.
-3. Mọi chỉ số i ≥ right đều có a[i] ≥ target.
+2. Every index i < left has a[i] < target.
+3. Every index i ≥ right has a[i] ≥ target.
 
-Ban đầu các miền bị loại đều rỗng nên bất biến đúng. Tính sắp xếp của a bảo đảm mỗi nhánh cập nhật vẫn giữ bất biến. Khi dừng, left = right nên mọi vị trí trước left nhỏ hơn target, mọi vị trí từ left trở đi lớn hơn hoặc bằng target. Vì vậy, nếu a[left] bằng target thì left là chỉ số nhỏ nhất thỏa yêu cầu; nếu không thì target không xuất hiện. Mỗi vòng lặp làm ngắn khoảng tìm kiếm, nên thuật toán kết thúc. Biểu thức **left + (right − left) / 2** tránh rủi ro cộng trực tiếp left + right làm tràn số nguyên.
+Initially the excluded regions are empty, so the invariant holds. The sortedness of a ensures each update branch preserves the invariant. Upon termination, left = right, so every position before left is less than target, and every position from left onward is greater than or equal to target. Therefore, if a[left] equals target then left is the smallest index satisfying the requirement; otherwise target does not appear. Every iteration shortens the search interval, so the algorithm terminates. The expression **left + (right − left) / 2** avoids the risk of integer overflow from directly adding left + right.
 
-### 4.3. Bộ kiểm thử từ hợp đồng
+### 4.3. Test Suite Derived from the Contract
 
-| Dữ liệu đầu vào | target | Kết quả dự kiến | Điều khoản được kiểm tra |
+| Input Data | target | Expected Result | Clause Tested |
 | --- | ---: | ---: | --- |
-| [] | 7 | −1 | Mảng rỗng là hợp lệ |
-| [4] | 4 | 0 | Một phần tử, tìm thấy |
-| [4] | 3 | −1 | Một phần tử, không thấy |
-| [1, 2, 2, 2, 5] | 2 | 1 | Nhiều phần tử trùng, lấy vị trí đầu tiên |
-| [1, 3, 5] | 4 | −1 | Giá trị nằm giữa hai phần tử |
-| [−2147483648, 0, 2147483647] | 2147483647 | 2 | Biên kiểu int |
-| null | 2 | IllegalArgumentException | Nhánh dữ liệu không hợp lệ |
+| [] | 7 | −1 | Empty array is valid |
+| [4] | 4 | 0 | Single element, found |
+| [4] | 3 | −1 | Single element, not found |
+| [1, 2, 2, 2, 5] | 2 | 1 | Multiple duplicates, takes first position |
+| [1, 3, 5] | 4 | −1 | Value lies between two elements |
+| [−2147483648, 0, 2147483647] | 2147483647 | 2 | int type boundary |
+| null | 2 | IllegalArgumentException | Invalid data branch |
 
-Ngoài bảng ví dụ, kiểm tra thuộc tính tổng quát: với mọi mảng đã sắp xếp hợp lệ, kết quả luôn là −1 hoặc chỉ số hợp lệ; nếu kết quả là chỉ số, phần tử tại đó bằng target và không có phần tử bằng target ở bên trái; đầu vào không bị thay đổi. Có thể so với một thuật toán quét tuyến tính đơn giản làm *oracle* cho các bộ dữ liệu ngẫu nhiên nhỏ. Mảng [2, 1] vi phạm tiền điều kiện nên không thể dùng để yêu cầu phương thức trả một kết quả xác định theo hợp đồng này.
+Beyond the example table, test the general property: for any valid sorted array, the result is always −1 or a valid index; if the result is an index, the element at that position equals target and no element equal to target exists to its left; the input is not modified. You can compare against a simple linear-scan algorithm as an *oracle* on small random datasets. The array [2, 1] violates the precondition and thus cannot be used to require the method to return a deterministic result under this contract.
 
-## 5. Khi hợp đồng thay đổi, thuật toán hoặc kiểm thử cũng đổi
+## 5. When the Contract Changes, the Algorithm or Tests Change Too
 
-Cùng một phát biểu “tìm x” nhưng các hợp đồng khác nhau dẫn tới cách giải khác nhau:
+The same statement "find x" under different contracts leads to different solutions:
 
-| Yêu cầu được chốt | Hệ quả thiết kế |
+| Locked-Down Requirement | Design Consequence |
 | --- | --- |
-| Mảng bất kỳ, chỉ cần một vị trí xuất hiện | Có thể quét tuyến tính, không đòi hỏi sắp xếp |
-| Mảng tăng không giảm, lấy lần xuất hiện đầu tiên | Có thể dùng lower bound như ví dụ |
-| Mảng tăng không giảm, lấy lần xuất hiện cuối cùng | Cần tìm biên phải của nhóm phần tử bằng x |
-| Mảng chưa sắp xếp, phải trả chỉ số trong mảng gốc | Không thể sắp xếp làm mất thông tin vị trí mà không lưu ánh xạ |
-| Bắt buộc phát hiện mảng chưa sắp xếp | Cần định nghĩa cách báo lỗi và tính thêm chi phí kiểm tra |
+| Arbitrary array, only one occurrence position needed | Can scan linearly, does not require sorting |
+| Nondecreasing array, take first occurrence | Can use lower bound as in the example |
+| Nondecreasing array, take last occurrence | Needs to find the right boundary of the group of elements equal to x |
+| Unsorted array, must return index in the original array | Cannot sort and lose position info without storing a mapping |
+| Must detect unsorted array | Needs to define error reporting and account for extra checking cost |
 
-Ví dụ thứ hai: “trả bản sao đã sắp xếp tăng dần của dãy số nguyên”. Hợp đồng nên nêu đầu vào có được null hay rỗng không; đầu ra là **mảng mới**, tăng không giảm, có cùng số lượng xuất hiện của từng giá trị như đầu vào; mảng gốc không đổi. Không đủ khi chỉ yêu cầu “mảng kết quả tăng dần”: một thuật toán trả mảng rỗng cho mọi đầu vào vẫn tăng dần nhưng làm mất toàn bộ phần tử! Phải có cả điều kiện **thứ tự** và **bảo toàn đa tập phần tử**. Nếu sắp xếp các bản ghi theo khóa, cần nói thêm có yêu cầu *stable sort* (giữ thứ tự tương đối của các bản ghi cùng khóa) hay không.
+Second example: "return an ascending sorted copy of an integer sequence." The contract should state whether the input can be null or empty; the output is a **new array**, nondecreasing, having the same multiplicity of each value as the input; the original array is unchanged. Requiring only "the resulting array is ascending" is insufficient: an algorithm returning an empty array for every input is still ascending yet loses all elements! Both the **ordering** condition and **multiset preservation of elements** must be included. If sorting records by key, it must also state whether a *stable sort* (preserving relative order of records with equal keys) is required.
 
-Với các yêu cầu tối ưu hóa, hậu điều kiện thường phải có hai vế: **đầu ra khả thi** (thỏa mọi ràng buộc) và **giá trị tối ưu** (không tồn tại đầu ra khả thi tốt hơn theo hàm mục tiêu). Một lời giải có chi phí thấp nhưng vi phạm ràng buộc không thỏa hợp đồng.
+For optimization requirements, postconditions usually need two parts: **a feasible output** (satisfying all constraints) and **an optimal value** (no better feasible output exists under the objective function). A low-cost solution that violates a constraint does not satisfy the contract.
 
-## 6. Từ hợp đồng đến đặc tả kiểm chứng được
+## 6. From Contract to Verifiable Specification
 
-Có ba lớp nên giữ tách bạch:
+Three layers should be kept separate:
 
-- **Điều kiện đầu vào:** bên gọi có trách nhiệm cung cấp dữ liệu trong miền cam kết; nếu API tự kiểm tra một phần thì ghi rõ phần đó.
-- **Tính chất kết quả:** kiểm thử với ví dụ cụ thể, kiểm thử thuộc tính, so sánh với lời giải đơn giản hoặc chứng minh bằng bất biến.
-- **Chi phí và tác động phụ:** đo trên dữ liệu có kích thước đại diện, phân tích độ phức tạp và xác minh những trạng thái phải giữ nguyên.
+- **Input conditions:** the caller is responsible for providing data within the committed domain; if the API checks part of it itself, state that part explicitly.
+- **Output properties:** test with concrete examples, property-based tests, comparison against a simple solution, or prove using invariants.
+- **Cost and side effects:** measure on representative input sizes, analyze complexity, and verify which states must remain unchanged.
 
-Cần phân biệt rõ: **ví dụ** giúp hiểu ý nghĩa, **kiểm thử** phát hiện nhiều sai sót, còn **chứng minh** giải thích tại sao kết quả luôn đúng khi các giả định được đáp ứng. Không một ví dụ đơn lẻ nào thay cho hậu điều kiện tổng quát.
+Distinguish clearly: **examples** help understand meaning, **tests** catch many defects, while **proofs** explain why the result is always correct when assumptions are met. No single example substitutes for a general postcondition.
 
-Để truy vết yêu cầu, có thể lập bảng nhỏ:
+To trace requirements, a small table can be built:
 
-| Phát biểu trong yêu cầu | Điều khoản hợp đồng | Kiểm tra |
+| Statement in Requirement | Contract Clause | Verification |
 | --- | --- | --- |
-| “Tìm vị trí” | Kết quả là chỉ số 0-based hoặc −1 | Một phần tử; không tìm thấy |
-| “Nếu xuất hiện nhiều lần” | Chỉ số nhỏ nhất | Mảng có phần tử trùng |
-| “Không làm mất dữ liệu” | Mảng đầu vào không đổi | So sánh trước/sau |
-| “Tìm kiếm nhanh trên dữ liệu đã sắp xếp” | P: mảng tăng không giảm; O(log n) | Bất biến, phân tích chia đôi |
+| "Find position" | Result is 0-based index or −1 | Single element; not found |
+| "If it appears multiple times" | Smallest index | Array with duplicate elements |
+| "Do not lose data" | Input array unchanged | Before/after comparison |
+| "Fast search on sorted data" | P: nondecreasing array; O(log n) | Invariant, bisection analysis |
 
-## 7. Lỗi thường gặp và cách sửa
+## 7. Common Mistakes and How to Fix Them
 
-1. **Viết thuật toán trước khi chốt hợp đồng.** Dễ chọn nhầm cách làm khi thiếu thông tin về thứ tự, phần tử trùng hoặc dữ liệu rỗng. Hãy làm rõ miền đầu vào và kết quả trước.
-2. **Hậu điều kiện quá yếu.** “Trả mảng tăng dần” thiếu yêu cầu bảo toàn phần tử; “trả một vị trí của x” không giải quyết trường hợp cần vị trí đầu tiên. Bổ sung những tính chất có thể kiểm chứng.
-3. **Đánh đồng không có đáp án với đầu vào sai.** Mảng hợp lệ nhưng không chứa target là kết quả −1; mảng null được xử lý theo nhánh ngoại lệ đã công bố.
-4. **Giấu giả định trong cài đặt.** Tìm kiếm nhị phân cần dữ liệu có thứ tự; nếu tiền điều kiện không được công bố, người gọi có thể sử dụng sai dù mã biên dịch được.
-5. **Ghi lời hứa mà mã không thực hiện.** Nếu không kiểm tra tính sắp xếp, đừng mô tả API luôn ném ngoại lệ khi mảng lộn xộn. Nếu mã sửa mảng, đừng mô tả nó là bất biến.
-6. **Bỏ qua chi phí của bước tiền xử lý.** Xác minh hoặc sắp xếp dữ liệu trước tìm kiếm làm thay đổi độ phức tạp tổng; cần tính trên cả quy trình thực tế.
-7. **Chỉ thử trường hợp điển hình.** Thiếu mảng rỗng, một phần tử, cực trị, trùng lặp và không tìm thấy sẽ che giấu những lỗi biên.
-8. **Nhầm tính đúng bộ phận với kết thúc.** Bất biến giải thích tính đúng của kết quả tại điểm dừng; vẫn cần chỉ ra tiến độ làm vòng lặp chấm dứt.
+1. **Writing the algorithm before locking down the contract.** It is easy to choose the wrong approach when lacking information on ordering, duplicates, or empty data. Clarify the input and output domains first.
+2. **Overly weak postconditions.** "Returns an ascending array" lacks element preservation; "returns a position of x" does not address the case requiring the first position. Add verifiable properties.
+3. **Equating no answer with invalid input.** A valid array not containing target yields −1; a null array is handled via the declared exception branch.
+4. **Hiding assumptions in the implementation.** Binary search requires ordered data; if the precondition is not published, callers may misuse it even though the code compiles.
+5. **Making promises the code does not fulfill.** If sortedness is not checked, do not document that the API always throws an exception on disordered arrays. If the code mutates the array, do not document it as immutable.
+6. **Ignoring preprocessing costs.** Validating or sorting data before searching changes overall complexity; it must be accounted for across the actual workflow.
+7. **Testing only typical cases.** Missing empty arrays, single elements, extremes, duplicates, and not-found cases hides boundary bugs.
+8. **Confusing partial correctness with termination.** An invariant explains result correctness at termination; you still need to show progress that causes the loop to end.
 
-## 8. Danh sách tự kiểm trước khi triển khai
+## 8. Pre-Implementation Self-Checklist
 
-- Mỗi đầu vào đã có kiểu, miền, kích thước, quy ước và điều kiện hợp lệ rõ ràng?
-- Mỗi giá trị đầu ra có ý nghĩa duy nhất, bao gồm không có lời giải và nhiều đáp án?
-- Hậu điều kiện có thể bác bỏ một đáp án sai, hay chỉ lặp lại lời yêu cầu bằng từ ngữ chung chung?
-- Trường hợp rỗng, null, trùng, cực trị và vi phạm tiền điều kiện đã được định nghĩa?
-- Tác động phụ và phần dữ liệu phải giữ nguyên đã được chốt?
-- Ràng buộc thời gian/bộ nhớ có ghi đầy đủ giả định và chi phí tiền xử lý?
-- Có ít nhất một ví dụ đối chứng cho từng nhánh chính, và có cách kiểm tra thuộc tính tổng quát?
-- Chữ ký, mã, thông báo lỗi, kiểm thử và tài liệu API có tuân thủ cùng một hợp đồng?
+- Does each input have a clear type, domain, size, conventions, and validity conditions?
+- Does each output value have a unique meaning, including no solution and multiple answers?
+- Can the postcondition reject an incorrect answer, or does it merely repeat the requirement in vague words?
+- Are empty, null, duplicate, extreme, and precondition-violation cases defined?
+- Are side effects and data that must remain unchanged locked down?
+- Do time/memory constraints state full assumptions and preprocessing costs?
+- Is there at least one reference example per main branch, and a way to check general properties?
+- Do the signature, code, error messages, tests, and API documentation adhere to the same contract?
 
-Một hợp đồng tốt là **đủ cụ thể để phát hiện kết quả sai**, **đủ rõ để bên gọi sử dụng đúng**, và **đủ độc lập với cài đặt để có thể thay thuật toán mà vẫn giữ nguyên hành vi đã hứa**.
+A good contract is **specific enough to detect wrong results**, **clear enough for callers to use correctly**, and **independent enough of implementation to allow swapping algorithms while preserving promised behavior**.

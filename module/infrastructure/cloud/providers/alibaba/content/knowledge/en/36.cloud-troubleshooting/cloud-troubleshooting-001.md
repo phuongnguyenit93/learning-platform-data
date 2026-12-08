@@ -1,49 +1,49 @@
-# Xây dựng cây chẩn đoán theo triệu chứng và lớp dịch vụ
+# Building a Diagnostic Tree by Symptom and Service Layer
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, người học thiết kế và vận hành ứng dụng trên Alibaba Cloud qua tài khoản/RAM, VPC, ECS, OSS, ApsaraDB RDS, ACK, SAE, container, serverless, sự kiện và giám sát. Bài thuộc chương **Khắc phục sự cố**, tập trung vào một kỹ năng xuyên suốt: **từ triệu chứng người dùng quan sát được, định vị đúng lớp dịch vụ gây lỗi bằng bằng chứng và phép thử có kiểm soát**.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners design and operate applications on Alibaba Cloud across accounts/RAM, VPC, ECS, OSS, ApsaraDB RDS, ACK, SAE, containers, serverless, events, and monitoring. This lesson belongs to the **Troubleshooting** chapter and focuses on one overarching skill: **from an observed user symptom, pinpointing the exact service layer causing the failure using evidence and controlled tests**.
 
-Sau bài học, người học có thể:
+After completing this lesson, learners can:
 
-1. Xây dựng **cây quyết định** dựa trên triệu chứng như không vào được ứng dụng, 502/503/504, 403, độ trễ cao, pod không chạy hoặc Java không kết nối database.
-2. Phân biệt lỗi ở **client/DNS/TLS/WAF**, **ALB**, **VPC/security group/route**, **ECS/ACK/SAE**, **JVM/Spring Boot**, **RDS/cache/MQ/OSS** và **quyền RAM/KMS**.
-3. Thu thập dấu vết bằng **CloudMonitor, Simple Log Service (SLS), Application Real-Time Monitoring Service (ARMS), ActionTrail**, access log, trace ID và log ứng dụng.
-4. Chọn phép thử **ít gây tác động** để phân biệt các giả thuyết, thay vì thay cấu hình, restart hoặc mở firewall khi chưa biết nguyên nhân.
-5. Viết một runbook với điều kiện vào, nhánh chẩn đoán, tín hiệu PASS/FAIL, điều kiện dừng, phương án giảm tác động và bằng chứng cuối.
-6. Trình bày các ca thực tế trên ECS, ACK, SAE, RDS và OSS, gồm cả lỗi kết hợp nhiều lớp.
-7. Diễn tập một cây chẩn đoán trong sandbox, ghi timeline và kiểm chứng rằng sự cố đã hết từ góc nhìn người dùng.
+1. Build a **decision tree** based on symptoms such as application unreachable, 502/503/504, 403, high latency, Pod not running, or Java failing to connect to the database.
+2. Distinguish failures at **client/DNS/TLS/WAF**, **ALB**, **VPC/security group/route**, **ECS/ACK/SAE**, **JVM/Spring Boot**, **RDS/cache/MQ/OSS**, and **RAM/KMS permissions**.
+3. Collect traces using **CloudMonitor, Simple Log Service (SLS), Application Real-Time Monitoring Service (ARMS), ActionTrail**, access logs, trace IDs, and application logs.
+4. Choose **low-impact** tests to distinguish hypotheses, rather than changing configurations, restarting, or opening firewalls before knowing the cause.
+5. Write a runbook with entry conditions, diagnostic branches, PASS/FAIL signals, stop conditions, mitigation options, and final evidence.
+6. Walk through real-world cases on ECS, ACK, SAE, RDS, and OSS, including multi-layer combined failures.
+7. Rehearse a diagnostic tree in a sandbox, record the timeline, and verify that the incident is resolved from the user's perspective.
 
-**Quy tắc:** một **triệu chứng không phải một nguyên nhân**. HTTP 504 có thể liên quan backend chậm, network timeout, pool JDBC cạn hoặc RDS đang failover. Chỉ kết luận sau khi có bằng chứng giúp phân biệt các nguyên nhân này.
+**Rule:** a **symptom is not a root cause**. HTTP 504 can involve a slow backend, network timeout, JDBC pool exhaustion, or RDS failover. Conclude only after obtaining evidence that distinguishes these causes.
 
-## 2. Bước đầu: xác nhận sự cố, phạm vi và mức độ tác động
+## 2. First Step: Confirm the Incident, Scope, and Impact Level
 
-Trước khi chạy lệnh, trả lời tối thiểu sáu câu hỏi:
+Before running commands, answer at least six questions:
 
-1. **Ai bị ảnh hưởng?** Mọi người dùng, một khu vực mạng, một tenant, một tài khoản hoặc một phiên bản ứng dụng?
-2. **Ảnh hưởng gì?** Không truy cập được, lỗi chức năng, chậm, dữ liệu không cập nhật hay chỉ cảnh báo monitoring?
-3. **Bắt đầu khi nào?** Mốc UTC hoặc múi giờ xác định, so với lần deploy, thay RAM/security group, rotate secret, maintenance/failover hoặc scale gần nhất.
-4. **Ở đâu?** Alibaba Cloud account, region, AZ, VPC, ALB listener, ACK cluster/namespace, SAE app, ECS ID và endpoint liên quan.
-5. **Đo thế nào?** Mã HTTP, error rate, request ID, trace ID, latency, request volume, thông báo exception.
-6. **Có nguy hiểm tức thời không?** Mất dữ liệu, giao dịch thanh toán trùng, lộ thông tin, toàn bộ backend mất sức khỏe hoặc chỉ một máy trong pool?
+1. **Who is affected?** All users, a specific network region, a tenant, an account, or an application version?
+2. **What is the impact?** Unreachable, functional error, slowness, stale data, or monitoring alert only?
+3. **When did it start?** Exact UTC timestamp or defined timezone, compared against the latest deploy, RAM/security group change, secret rotation, maintenance/failover, or scaling event.
+4. **Where?** Alibaba Cloud account, region, AZ, VPC, ALB listener, ACK cluster/namespace, SAE app, ECS ID, and related endpoints.
+5. **How is it measured?** HTTP status codes, error rate, request ID, trace ID, latency, request volume, exception messages.
+6. **Is there immediate danger?** Data loss, duplicate payment transactions, information disclosure, total backend unhealthiness, or only one machine in the pool?
 
-| Mức độ tham khảo | Dấu hiệu | Phản ứng |
+| Reference Severity | Signs | Response |
 | --- | --- | --- |
-| SEV-1 | Nhiều người dùng production không thể hoàn tất nghiệp vụ chính; rủi ro mất dữ liệu/bảo mật nghiêm trọng | Kích hoạt incident commander, ưu tiên khôi phục an toàn, đóng băng thay đổi không khẩn cấp |
-| SEV-2 | Một phần chức năng/tenant/region suy giảm đáng kể | Truy vết song song theo lớp, thông báo stakeholder, áp biện pháp giảm tác động có kiểm soát |
-| SEV-3 | Sự cố giới hạn, workaround có thể chấp nhận | Điều tra có kế hoạch, theo dõi cho đến khi xác minh xong |
-| Cảnh báo chưa ảnh hưởng | Dashboard bất thường nhưng không có bằng chứng tác động | Kiểm tra chất lượng telemetry rồi xác nhận nguyên nhân |
+| SEV-1 | Many production users cannot complete core business operations; severe risk of data loss/security breach | Activate incident commander, prioritize safe recovery, freeze non-emergency changes |
+| SEV-2 | Significant degradation of a subset of features/tenants/regions | Trace in parallel by layer, notify stakeholders, apply controlled mitigations |
+| SEV-3 | Limited incident with acceptable workaround | Investigate on schedule, monitor until verification is complete |
+| Alert without impact | Dashboard anomaly with no evidence of impact | Check telemetry quality, then confirm the cause |
 
-Tên SEV và SLA phản ứng là chính sách tổ chức, bảng trên chỉ minh họa. Nếu lỗi liên quan dữ liệu nhạy cảm, credential hoặc security event, tuân thủ quy trình xử lý sự cố bảo mật riêng.
+Severity names and response SLAs are organizational policies; the table above is illustrative only. If the issue involves sensitive data, credentials, or a security event, follow the dedicated security incident response procedure.
 
-### 2.1. Thu thập bằng chứng trước khi thay đổi
+### 2.1. Collect Evidence Before Making Changes
 
-Một bản mô tả ban đầu tốt:
+A good initial description:
 
 ~~~text
 Incident ID: INC-EXAMPLE-2026-0402
-Time window: 2026-11-29 03:05–03:25 UTC (minh họa)
-Impact: 37% requests /api/orders trả HTTP 504
+Time window: 2026-11-29 03:05–03:25 UTC (illustrative)
+Impact: 37% requests /api/orders return HTTP 504
 Scope: production / ap-southeast-1 / orders-api
 Entry: api.example.test -> ALB -> ACK -> RDS MySQL
 Correlation ID: req-<redacted-example>
@@ -51,23 +51,23 @@ Recent change: new version at 03:00 UTC
 ALB: client status=504; upstream_status value to inspect
 ACK: replicas ready count and pod events to inspect
 RDS: connection count / failover event to inspect
-Action: chặn rollout tiếp theo; chưa sửa security group
+Action: block further rollout; do not modify security group yet
 ~~~
 
-Không ghi plaintext password, AccessKey, token, session cookie, dữ liệu thanh toán hoặc toàn bộ request body vào ticket. Nếu cần chia sẻ evidence, dùng log được che bí mật và scope quyền phù hợp.
+Do not record plaintext passwords, AccessKeys, tokens, session cookies, payment data, or full request bodies in tickets. If evidence must be shared, use redacted logs and appropriate permission scoping.
 
-### 2.2. Thứ tự ưu tiên khi production đang lỗi
+### 2.2. Priority Order When Production Is Failing
 
-- Đầu tiên **giữ an toàn dữ liệu và người dùng**: tạm dừng rollout/migration, tránh retry ghi dữ liệu không idempotent, chặn phát hành mới.
-- Tiếp theo chọn **mitigation ít rủi ro nhất** đã được duyệt: chuyển traffic khỏi backend lỗi, rollback artifact tương thích, giới hạn request rate, cô lập batch thay đổi.
-- Song song giữ bằng chứng về lỗi trước khi mất log hoặc state biến đổi.
-- Sau khi ổn định mới làm root-cause analysis; không trộn mục tiêu khôi phục nhanh với việc tìm nguyên nhân hoàn hảo.
+- First, **protect data and users**: pause rollouts/migrations, avoid retrying non-idempotent writes, and block new releases.
+- Next, choose the **lowest-risk approved mitigation**: shift traffic away from failing backends, roll back to a compatible artifact, rate-limit requests, or isolate the change batch.
+- In parallel, preserve failure evidence before logs are lost or state changes.
+- Only after stability is restored should you conduct root-cause analysis; do not mix fast recovery goals with finding a perfect root cause.
 
-**Rollback có thể không an toàn** nếu database schema/transaction vừa thay đổi. Phải kiểm tra tính tương thích và phương án phục hồi trước khi đảo release.
+**Rollback may be unsafe** if the database schema or transactions recently changed. Check compatibility and recovery plans before reverting a release.
 
-## 3. Từ lớp dịch vụ đến cây nguyên nhân
+## 3. From Service Layers to the Cause Tree
 
-Một request HTTPS điển hình trong hệ thống Java:
+A typical HTTPS request in a Java system:
 
 ~~~mermaid
 flowchart LR
@@ -80,42 +80,42 @@ flowchart LR
     J -. "Logs + traces + metrics" .-> O["SLS / ARMS / CloudMonitor"]
     L -. "Access log + metrics" .-> O
     DB -. "Service metrics / events" .-> O
-    X["CI/CD + RAM + Config"] -. "Có thể tác động nhiều lớp" .-> J
+    X["CI/CD + RAM + Config"] -. "Can affect multiple layers" .-> J
     X -. "Audit" .-> A["ActionTrail"]
 ~~~
 
-**Không phải mọi ứng dụng đi qua tất cả các lớp.** ECS có thể nối trực tiếp qua ALB; ACK có thêm Service/Ingress, Pod và CNI; SAE có mô hình quản lý runtime khác. OSS có thể được client gọi trực tiếp bằng signed URL mà không đi qua backend Java.
+**Not every application traverses all layers.** ECS can be connected directly behind ALB; ACK adds Service/Ingress, Pods, and CNI; SAE has a different managed runtime model. OSS can be called directly by the client using a signed URL without passing through the Java backend.
 
-### 3.1. Bảng định tuyến triệu chứng sang lớp nghi vấn
+### 3.1. Symptom-to-Suspect-Layer Routing Table
 
-| Triệu chứng | Lớp cần xem trước | Bằng chứng phân biệt |
+| Symptom | Layer to Inspect First | Distinguishing Evidence |
 | --- | --- | --- |
-| `NXDOMAIN` hoặc không phân giải hostname | DNS, domain/record, client resolver | `dig`, `nslookup`, authoritative/recursive answers |
-| TLS handshake/certificate lỗi | Client → TLS listener/CDN/WAF | Certificate chain, hostname/SNI, expiry, TLS version |
-| HTTP 401/403 | AuthN/AuthZ, WAF, ALB rule, RAM, ứng dụng, OSS | Response headers, request ID, access log và mã lỗi provider |
-| HTTP 404 | Route ALB, API gateway, Spring mapping, OSS object key | URL/path, Host header, upstream status |
-| HTTP 502 | ALB/backend gateway/ứng dụng | ALB `status` và `upstream_status`, backend connection |
-| HTTP 503 | ALB throttling/không có backend hợp lệ/ứng dụng quá tải | ALB metrics, access logs, healthy targets |
-| HTTP 504 | Timeout ALB→backend hoặc backend→dependency | Timing access log, traces, JDBC/network metrics |
-| SSH tới ECS timeout | ECS state, EIP, security group, route, OS firewall | ECS self-diagnostics, Workbench, VNC |
+| `NXDOMAIN` or hostname fails to resolve | DNS, domain/record, client resolver | `dig`, `nslookup`, authoritative/recursive answers |
+| TLS handshake/certificate error | Client → TLS listener/CDN/WAF | Certificate chain, hostname/SNI, expiry, TLS version |
+| HTTP 401/403 | AuthN/AuthZ, WAF, ALB rule, RAM, application, OSS | Response headers, request ID, access log, and provider error code |
+| HTTP 404 | ALB route, API gateway, Spring mapping, OSS object key | URL/path, Host header, upstream status |
+| HTTP 502 | ALB/backend gateway/application | ALB `status` and `upstream_status`, backend connection |
+| HTTP 503 | ALB throttling/no valid backend/application overload | ALB metrics, access logs, healthy targets |
+| HTTP 504 | ALB→backend or backend→dependency timeout | Access log timings, traces, JDBC/network metrics |
+| SSH to ECS timeout | ECS state, EIP, security group, route, OS firewall | ECS self-diagnostics, Workbench, VNC |
 | Pod `Pending` | ACK scheduler, node capacity, taints/affinity, quota | Pod events `FailedScheduling`, node allocatable |
-| Pod `ImagePullBackOff` | ACR URI, auth, DNS, network, secret | `kubectl describe pod` và events |
+| Pod `ImagePullBackOff` | ACR URI, auth, DNS, network, secret | `kubectl describe pod` and events |
 | Pod `CrashLoopBackOff` | Container startup/exit, app config, OOM | `kubectl logs --previous`, exit reason |
-| JDBC `Communications link failure` | DNS, route, RDS whitelist/failover, port, pool | Endpoint resolve, TCP test, RDS events, pool metrics |
-| OSS `AccessDenied` | RAM/STS/bucket policy/ACL/KMS/signature hoặc chặn nội dung | OSS error code, request ID, bucket/key/region |
-| Độ trễ tăng không tăng 5xx | JVM, GC, pool, DB slow query, ALB, queue | p95/p99 theo service hop, CPU, heap, DB |
-| Giao dịch chạy lặp | MQ redelivery, retry, idempotency/transaction | Message ID, idempotency key, outbox/consumer logs |
+| JDBC `Communications link failure` | DNS, route, RDS whitelist/failover, port, pool | Endpoint resolution, TCP test, RDS events, pool metrics |
+| OSS `AccessDenied` | RAM/STS/bucket policy/ACL/KMS/signature or content block | OSS error code, request ID, bucket/key/region |
+| Latency rises without 5xx increase | JVM, GC, pool, DB slow query, ALB, queue | p95/p99 per service hop, CPU, heap, DB |
+| Duplicate transactions | MQ redelivery, retry, idempotency/transaction | Message ID, idempotency key, outbox/consumer logs |
 
-Bảng chỉ định **điểm bắt đầu điều tra**; từng triệu chứng có thể có nhiều nguyên nhân.
+This table indicates the **investigation starting point**; each symptom can have multiple causes.
 
-### 3.2. Ma trận tín hiệu cho các lớp
+### 3.2. Signal Matrix Across Layers
 
-| Lớp | Chỉ số hoặc log quan trọng | Đối tượng kiểm tra |
+| Layer | Key Metrics or Logs | Objects to Inspect |
 | --- | --- | --- |
 | Client/DNS | DNS response, timeout, SNI/certificate | Domain, resolver, DNS record |
 | CDN/WAF/ALB | Request status, upstream status, request_time, target health, throttle | Listener, forwarding rule, server group |
 | VPC | VPC ID, vSwitch, route, SG, NACL, DNS, NAT | ENI, security group, egress path |
-| ECS | Instance status, agent, port, systemd, CPU/mem/disk | ECS instance và process |
+| ECS | Instance status, agent, port, systemd, CPU/mem/disk | ECS instance and process |
 | ACK | Pod phase, events, nodes, Service endpoints, NetworkPolicy | Cluster, namespace, workloads |
 | SAE | Application/change order, deployed image, startup/health, logs | Region, namespace, app |
 | Java | Stack trace, trace ID, heap, GC, thread state, Hikari pool | JVM/container |
@@ -124,230 +124,230 @@ Bảng chỉ định **điểm bắt đầu điều tra**; từng triệu chứn
 | MQ/Tair | Backlog, throughput, timeout, redelivery, cache errors | Topic/queue, consumer group, cache |
 | Control plane | RAM errors, API quota, ActionTrail event | Role, policy, API calls |
 
-## 4. Cây chẩn đoán cấp cao từ triệu chứng
+## 4. High-Level Diagnostic Tree from Symptoms
 
-Cây dưới đây được thiết kế để bắt đầu từ **một request mẫu đã tái hiện** và chọn phép thử có khả năng chia đôi các giả thuyết.
+The tree below is designed to start from **one reproduced sample request** and select tests that can bisect hypotheses.
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng báo lỗi / synthetic probe đỏ"] --> B{"Request đến được<br/>HTTP endpoint?"}
-    B -->|"Không: DNS/TCP/TLS"| C["DNS → TLS → EIP/ALB → VPC/Security group"]
-    B -->|"Có phản hồi HTTP"| D{"HTTP status hoặc latency?"}
-    D -->|"401/403/404"| E["Auth/WAF/Route/App/OSS: lấy request ID + access log"]
+    A["User reports error / red synthetic probe"] --> B{"Did request reach<br/>HTTP endpoint?"}
+    B -->|"No: DNS/TCP/TLS"| C["DNS → TLS → EIP/ALB → VPC/Security group"]
+    B -->|"HTTP response received"| D{"HTTP status or latency?"}
+    D -->|"401/403/404"| E["Auth/WAF/Route/App/OSS: capture request ID + access log"]
     D -->|"502/503/504"| F["ALB status vs upstream_status + target health"]
-    D -->|"200 nhưng chậm"| G["Phân rã latency theo hop bằng ARMS/trace"]
-    D -->|"App báo 5xx"| H["Java logs/stack trace + downstream metrics"]
-    F --> I{"Backend healthy và đang listen?"}
-    I -->|"Không"| J["ECS/ACK/SAE status → port → readiness"]
-    I -->|"Có"| K["Trace downstream: RDS/OSS/Tair/MQ, CPU/pool"]
+    D -->|"200 but slow"| G["Break down latency per hop with ARMS/trace"]
+    D -->|"App reports 5xx"| H["Java logs/stack trace + downstream metrics"]
+    F --> I{"Backend healthy and listening?"}
+    I -->|"No"| J["ECS/ACK/SAE status → port → readiness"]
+    I -->|"Yes"| K["Trace downstream: RDS/OSS/Tair/MQ, CPU/pool"]
     H --> K
     G --> K
-    E --> L["Phép thử riêng từng lớp, so sánh healthy/broken"]
+    E --> L["Layer-specific test, compare healthy/broken"]
     C --> L
     J --> L
     K --> L
-    L --> M{"Giả thuyết có bằng chứng?"}
-    M -->|"Chưa"| N["Đo thêm một tín hiệu phân biệt, tránh sửa mò"]
+    L --> M{"Hypothesis supported by evidence?"}
+    M -->|"Not yet"| N["Measure one more distinguishing signal, avoid guessing fixes"]
     N --> L
-    M -->|"Rồi"| O["Mitigation được duyệt + verify từ client"]
+    M -->|"Yes"| O["Approved mitigation + verify from client"]
 ~~~
 
-**Một số nhánh có thể chạy song song:** tại SEV-1, một người xem ALB access log, người khác xem ACK events, người khác xem RDS events. Tuy vậy phải giữ chung incident timeline, trace ID và account/region để không điều tra nhầm môi trường.
+**Some branches can run in parallel:** during a SEV-1, one person inspects ALB access logs, another checks ACK events, and another checks RDS events. However, maintain a shared incident timeline, trace ID, and account/region so you do not investigate the wrong environment.
 
-### 4.1. Quy tắc chia đôi lỗi
+### 4.1. Fault Bisection Rule
 
-Khi `https://api.example.test/orders` trả 504, đặt các phép thử:
+When `https://api.example.test/orders` returns 504, structure the tests:
 
-1. **Tên miền có resolve không?** Nếu không, khoanh DNS.
-2. **TLS tới ALB có thành công không?** Nếu không, khoanh listener/certificate/network.
-3. **ALB có ghi request không?** Nếu không, kiểm tra tuyến client/CDN/WAF/rule.
-4. **ALB đã chọn backend và backend có nhận request không?** Đối chiếu `upstream_status`, backend logs và trace ID.
-5. **Gọi readiness trực tiếp từ mạng được phép của backend có thành công không?** Nếu không, kiểm tra port/process/pod.
-6. **App nhận request nhưng chậm ở đâu?** Trace time trong controller, JDBC, Redis, OSS, MQ.
-7. **Một replica lỗi hay mọi replica cùng lỗi?** Nếu một replica, xem node/config; nếu tất cả, ưu tiên dependency/changing config chung.
-8. **Lỗi chỉ xuất hiện sau release?** So version/digest, feature flag, secret và migration; tránh suy ngay "cloud bị lỗi".
+1. **Does the domain resolve?** If not, isolate DNS.
+2. **Does TLS to ALB succeed?** If not, isolate listener/certificate/network.
+3. **Does ALB record the request?** If not, check client/CDN/WAF/rule path.
+4. **Did ALB select a backend, and did the backend receive the request?** Cross-check `upstream_status`, backend logs, and trace ID.
+5. **Does calling readiness directly from an allowed backend network succeed?** If not, check port/process/Pod.
+6. **The app receives the request, but where is it slow?** Trace time in controller, JDBC, Redis, OSS, MQ.
+7. **Is one replica failing or all replicas?** If one replica, check node/config; if all, prioritize shared dependencies/config changes.
+8. **Did the error appear only after a release?** Compare version/digest, feature flags, secrets, and migrations; avoid jumping to "cloud outage".
 
-Mỗi phép thử phải ghi **kết quả dự kiến nếu giả thuyết đúng** và **kết quả thực tế**, giúp tránh sai lầm chỉ thu thập những log xác nhận suy đoán ban đầu.
+Each test must record the **expected result if the hypothesis is true** and the **actual result**, preventing confirmation bias where you only collect logs supporting your initial guess.
 
-## 5. Nhánh A: không truy cập được ứng dụng từ client
+## 5. Branch A: Application Unreachable from Client
 
-### 5.1. Không resolve hostname
+### 5.1. Hostname Fails to Resolve
 
-Triệu chứng: `Could not resolve host`, `NXDOMAIN` hoặc browser báo DNS error.
+Symptoms: `Could not resolve host`, `NXDOMAIN`, or browser reports a DNS error.
 
-**Đường kiểm tra:**
+**Inspection path:**
 
-1. Xác minh tên miền đã đúng, còn hiệu lực và không có ký tự thừa.
-2. Chạy từ client bị ảnh hưởng và một nguồn kiểm tra độc lập.
-3. Kiểm tra DNS record A/AAAA/CNAME, TTL và có thay đổi DNS gần thời điểm sự cố không.
-4. Nếu dùng CNAME ALB/CDN, đối chiếu endpoint theo console và tránh pin IP có thể thay đổi.
-5. Nếu chỉ một mạng lỗi, kiểm tra resolver/cache, split-horizon DNS hoặc VPN của mạng đó.
+1. Verify the domain name is accurate, valid, and has no extraneous characters.
+2. Run from the affected client and an independent test vantage point.
+3. Check DNS A/AAAA/CNAME records, TTL, and whether any DNS change occurred near the incident time.
+4. If using an ALB/CDN CNAME, verify the endpoint against the console and avoid pinning IPs that can change.
+5. If only one network fails, check that network's resolver/cache, split-horizon DNS, or VPN.
 
 ~~~bash
-# Chạy từ một máy có các công cụ phù hợp.
+# Run from a host with appropriate tools.
 dig +short api.example.test
 dig api.example.test CNAME
-# Nếu không có dig: nslookup api.example.test
+# If dig is unavailable: nslookup api.example.test
 ~~~
 
-DNS trả IP không chứng minh TCP/HTTPS hoạt động. Nếu phân giải bình thường, chuyển nhánh TCP/TLS.
+DNS returning an IP does not prove TCP/HTTPS works. If resolution is normal, move to the TCP/TLS branch.
 
-### 5.2. DNS đúng nhưng TCP timeout
+### 5.2. DNS Works but TCP Times Out
 
-Kiểm tra:
+Check:
 
-- Client có route tới endpoint không, có firewall/proxy/egress policy đang chặn không?
-- Endpoint là **ALB Internet-facing** hay **ALB internal**? Internal ALB không phải đích để truy cập công khai từ Internet.
-- Listener có mở đúng cổng, security group/WAF/CDN/routing có thay đổi?
-- VPC/vSwitch/route table và EIP/NAT ở các điểm cần thiết, tránh mở nhầm đường inbound và outbound.
-- So sánh request từ mạng client với request từ ECS nằm trong VPC để khoanh đường đi.
+- Does the client have a route to the endpoint, and is a firewall/proxy/egress policy blocking it?
+- Is the endpoint an **Internet-facing ALB** or **internal ALB**? An internal ALB is not meant for public Internet access.
+- Is the listener open on the right port, and did security group/WAF/CDN/routing change?
+- Check VPC/vSwitch/route tables and EIP/NAT at required points; avoid confusing inbound and outbound paths.
+- Compare a request from the client network with a request from an ECS inside the VPC to isolate the path.
 
 ~~~bash
-# Ví dụ đọc thông tin kết nối; không gửi dữ liệu ghi vào ứng dụng.
+# Example reading connection details; sends no write payload to the application.
 curl -v --connect-timeout 3 --max-time 10 \
   https://api.example.test/actuator/health/readiness
 
-# Thử port TCP, không xác nhận HTTP/TLS:
+# Test TCP port only; does not verify HTTP/TLS:
 nc -vz -w 3 api.example.test 443
 ~~~
 
-**Không dùng `curl -k` làm cách khắc phục lâu dài** cho lỗi certificate. Nếu cần xác định riêng vấn đề TLS trong lab, ghi rõ phép thử nào đang bỏ validation và không dùng kết quả đó để chứng nhận kết nối an toàn.
+**Do not use `curl -k` as a long-term workaround** for certificate errors. If you need to isolate a TLS issue in a lab, explicitly document which test skips validation and do not use that result to certify a secure connection.
 
-### 5.3. TLS handshake hoặc certificate lỗi
+### 5.3. TLS Handshake or Certificate Failure
 
-Tách:
+Separate:
 
-- Certificate hết hạn, thiếu chain hoặc hostname không khớp SAN.
-- SNI sai do client gọi IP trực tiếp thay hostname.
-- Listener TLS version/cipher suite không tương thích client.
-- WAF/CDN/ALB TLS termination có nhiều tầng và một tầng gắn certificate sai.
-- Mất khả năng liên hệ endpoint vì network, bị chẩn đoán nhầm thành TLS.
+- Expired certificate, missing chain, or hostname not matching SAN.
+- Wrong SNI because the client calls the IP directly instead of the hostname.
+- Listener TLS version/cipher suite incompatible with the client.
+- Multi-tier WAF/CDN/ALB TLS termination where one tier binds the wrong certificate.
+- Endpoint unreachable due to network issues, misdiagnosed as TLS.
 
 ~~~bash
-# Chỉ kiểm tra certificate/handshake, không gửi request ghi.
+# Inspect certificate/handshake only; sends no write request.
 openssl s_client -connect api.example.test:443 \
   -servername api.example.test -showcerts </dev/null
 ~~~
 
-Không dán private key/certificate bundle chứa bí mật vào log incident. TLS handshake thành công không chứng minh ứng dụng phía sau ALB khỏe.
+Do not paste private keys or certificate bundles containing secrets into incident logs. A successful TLS handshake does not prove the application behind ALB is healthy.
 
-### 5.4. HTTP 401/403/404: phải biết ai tạo response
+### 5.4. HTTP 401/403/404: Know Who Generates the Response
 
-HTTP 401/403 có thể đến từ JWT/auth filter Java, WAF, API gateway, ALB rule, OSS hoặc RAM. HTTP 404 có thể do URL app sai, listener route path sai, backend virtual host hoặc object key không tồn tại.
+HTTP 401/403 can originate from a Java JWT/auth filter, WAF, API gateway, ALB rule, OSS, or RAM. HTTP 404 can result from a wrong app URL, wrong listener route path, backend virtual host, or nonexistent object key.
 
-**Phép thử phân biệt:**
+**Distinguishing tests:**
 
-- Thu status, response headers và request ID; xem access log của lớp gần client nhất.
-- Với WAF, kiểm tra rule ID/block event và client IP một cách có kiểm soát.
-- Với backend Java, kiểm tra Spring Security, authentication/authorization logs đã được che thông tin.
-- Với 404, kiểm tra **Host header**, path prefix, HTTP method và target service.
-- Nếu OSS trả XML lỗi, ghi **OSS ErrorCode / RequestId**, không diễn giải theo HTTP 403 chung.
+- Capture status, response headers, and request ID; inspect access logs of the layer closest to the client.
+- For WAF, inspect the rule ID/block event and client IP in a controlled manner.
+- For the Java backend, inspect Spring Security and redacted authentication/authorization logs.
+- For 404, check **Host header**, path prefix, HTTP method, and target service.
+- If OSS returns an XML error, record the **OSS ErrorCode / RequestId** rather than interpreting it as a generic HTTP 403.
 
-Không "chữa" 403 bằng cách mở bucket public, tắt toàn bộ WAF, cấp RAM administrator hoặc bỏ xác thực cho mọi request. Hãy xác định **lớp đã từ chối** trước rồi tạo thay đổi tối thiểu.
+Do not "fix" 403 by making a bucket public, disabling the entire WAF, granting RAM administrator privileges, or disabling authentication for all requests. Identify **which layer rejected the request** first, then make the minimal change.
 
-## 6. Nhánh B: ALB trả 502, 503 hoặc 504
+## 6. Branch B: ALB Returns 502, 503, or 504
 
-### 6.1. Đọc access log trước khi quyết định
+### 6.1. Read Access Logs Before Deciding
 
-Đối với **Application Load Balancer (ALB)**, các trường có ích gồm `status` (mã trả client), `upstream_status` (mã backend), thời gian upstream và các thông tin routing/target tương ứng nếu đã bật access logging. Tài liệu ALB nêu rằng cùng một mã HTTP có thể do ALB sinh ra hoặc được **chuyển tiếp từ backend**.
+For **Application Load Balancer (ALB)**, useful fields include `status` (code returned to client), `upstream_status` (backend code), upstream timing, and corresponding routing/target details if access logging is enabled. ALB documentation notes that the same HTTP code can be generated by ALB or **forwarded from the backend**.
 
-| Triệu chứng | Ý nghĩa thường gặp | Phép thử đầu tiên |
+| Symptom | Common Meaning | First Test |
 | --- | --- | --- |
-| `502 Bad Gateway` | ALB không nhận phản hồi hợp lệ từ backend hoặc chuyển tiếp 502 do backend tạo | So `status` và `upstream_status`, kiểm tra connection/reverse proxy |
-| `503 Service Unavailable` | Backend ứng dụng trả 503; hoặc ALB thiếu backend/forward rule phù hợp hay throttling | Access log, server group, QPS và throttling indicators |
-| `504 Gateway Timeout` | Backend xử lý lâu hoặc ALB timeout khi kết nối/chờ upstream | `upstream_response_time`, trace, app/database timeouts |
-| ALB target `Unhealthy` | Health check lỗi do path, port, Host, SG/firewall hoặc backend quá tải | Health check configuration và backend probe |
-| ALB target `Healthy` nhưng request vẫn 5xx | Health endpoint nhẹ hơn nghiệp vụ hoặc lỗi chỉ trên một số route | Truy vết request nghiệp vụ và backend logs |
+| `502 Bad Gateway` | ALB did not receive a valid response from backend or forwarded a backend 502 | Compare `status` and `upstream_status`, check connection/reverse proxy |
+| `503 Service Unavailable` | Backend app returned 503; or ALB lacks valid backends/matching rule or is throttling | Access log, server group, QPS, and throttling indicators |
+| `504 Gateway Timeout` | Backend took too long or ALB timed out connecting/waiting for upstream | `upstream_response_time`, traces, app/database timeouts |
+| ALB target `Unhealthy` | Health check failed due to path, port, Host, SG/firewall, or backend overload | Health check configuration and backend probe |
+| ALB target `Healthy` yet requests 5xx | Health endpoint is lighter than business logic or error is route-specific | Trace business requests and backend logs |
 
-**Chú ý fail-open:** tài liệu ALB mô tả tình huống **tất cả backend trong server group đều fail health check**, ALB vẫn có thể phân phối request đến chúng theo thuật toán thay vì dừng toàn bộ traffic. Do đó không được mặc định rằng target Unhealthy sẽ khiến ALB không gửi bất kỳ request nào trong mọi trạng thái; cần xem hành vi cụ thể của ALB và logs. [Nguồn: ALB health checks](https://www.alibabacloud.com/help/en/slb/application-load-balancer/alb-health-check).
+**Note on fail-open:** ALB documentation describes a scenario where if **all backends in a server group fail health checks**, ALB may still distribute requests to them according to the scheduling algorithm instead of dropping all traffic. Therefore, do not assume Unhealthy targets guarantee ALB sends zero requests in every state; inspect actual ALB behavior and logs. [Source: ALB health checks](https://www.alibabacloud.com/help/en/slb/application-load-balancer/alb-health-check).
 
-### 6.2. Cây chẩn đoán ALB
+### 6.2. ALB Diagnostic Tree
 
 ~~~mermaid
 flowchart TD
-    A["HTTP 502 / 503 / 504 tại client"] --> B["Tìm request trong ALB access log"]
-    B --> C{"Có upstream_status<br/>và backend đã xử lý?"}
-    C -->|"Backend trả lỗi"| D["Tập trung Java/Nginx/Ingress và downstream"]
-    C -->|"Không tới backend / ALB timeout"| E["Listener rule, server group, health, TCP, quotas"]
+    A["HTTP 502 / 503 / 504 at client"] --> B["Find request in ALB access log"]
+    B --> C{"Has upstream_status<br/>and backend processed it?"}
+    C -->|"Backend returned error"| D["Focus on Java/Nginx/Ingress and downstream"]
+    C -->|"Did not reach backend / ALB timeout"| E["Listener rule, server group, health, TCP, quotas"]
     E --> F{"Target health?"}
     F -->|"Unhealthy"| G["Port, path, Host header, SG/route, load"]
     F -->|"Healthy"| H["Latency, throttling, wrong rule, intermittent connection"]
     D --> I["Trace ID → application logs → RDS/OSS/cache"]
     G --> I
     H --> I
-    I --> J["Đối chiếu thời điểm deploy và metrics"]
+    I --> J["Correlate with deploy time and metrics"]
 ~~~
 
-Đừng "đổ lỗi cho ALB" chỉ vì client thấy 502. Cần biết phản hồi được tạo ở ALB hay backend.
+Do not "blame ALB" solely because the client sees 502. You must know whether the response was generated at ALB or the backend.
 
-### 6.3. Kiểm tra health check cụ thể
+### 6.3. Specific Health Check Inspection
 
-Trong **ALB Console → Server Groups**, đối chiếu:
+In **ALB Console → Server Groups**, verify:
 
-- Server group có đúng ECS/IP/port đang chạy không?
-- Health check dùng HTTP/HTTPS/TCP phù hợp với listener backend không?
-- `Health Check Path` có tồn tại không, ví dụ `/actuator/health/readiness`?
-- Backend dùng virtual host cần `Host` nào, cấu hình Health Check Domain có khớp không?
-- Response 200/3xx được xem healthy theo cấu hình chưa?
-- Security group và firewall có cho phép luồng ALB tới backend theo **địa chỉ nguồn thực tế của phiên bản ALB** không?
-- Backend bị bão hòa CPU, memory, disk I/O hoặc quá nhiều socket CLOSE_WAIT không?
+- Does the server group contain the right running ECS/IP/port?
+- Does the health check use HTTP/HTTPS/TCP matching the backend listener?
+- Does `Health Check Path` exist, e.g., `/actuator/health/readiness`?
+- If the backend uses virtual hosts requiring a specific `Host`, does Health Check Domain match?
+- Are 200/3xx responses configured as healthy?
+- Do security groups and firewalls allow ALB-to-backend traffic from the **actual source addresses of the ALB instance**?
+- Is the backend saturated on CPU, memory, disk I/O, or excessive `CLOSE_WAIT` sockets?
 
-**Lưu ý hiện hành:** ALB được nâng cấp có thể dùng **private Local IP trong vSwitch của ALB** làm nguồn traffic tới backend, còn cơ chế cũ có thể dùng dải `100.64.0.0/10`. Đừng hardcode một CIDR để mở firewall nếu chưa xác nhận phiên bản ALB, vSwitch và đường đi đang dùng. [Nguồn: ALB health check troubleshooting](https://www.alibabacloud.com/help/en/slb/application-load-balancer/support/how-do-i-troubleshoot-health-check-errors).
+**Current note:** Upgraded ALBs can use **private Local IPs in ALB's vSwitch** as the source of backend traffic, while legacy mechanisms may use the `100.64.0.0/10` range. Do not hardcode a CIDR to open firewalls without verifying the ALB version, vSwitch, and active path. [Source: ALB health check troubleshooting](https://www.alibabacloud.com/help/en/slb/application-load-balancer/support/how-do-i-troubleshoot-health-check-errors).
 
-Để kiểm tra backend từ một nguồn mạng **được phép**:
+To test the backend from an **allowed network source**:
 
 ~~~bash
-# Phép thử ở trong mạng có thể truy cập private IP backend.
+# Test from a network able to reach backend private IP.
 curl -v --connect-timeout 3 --max-time 5 \
   -H 'Host: api.example.test' \
   http://10.20.10.15:8080/actuator/health/readiness
 
-# Xem service có đang listen cổng ứng dụng (chạy trên ECS).
+# Check whether service is listening on app port (run on ECS).
 ss -lntp | grep ':8080'
 ~~~
 
-Nếu direct backend test FAIL, điều tra app/port/network trước. Nếu direct test PASS nhưng ALB vẫn Unhealthy, nghi ngờ health check domain/path/method, IP nguồn và rule/port của server group.
+If the direct backend test FAILS, investigate app/port/network first. If the direct test PASSES yet ALB remains Unhealthy, suspect health check domain/path/method, source IP, and server group rules/ports.
 
-Không thêm HTTP 5xx vào dải "healthy" để che lỗi readiness. Như vậy ALB có thể tiếp tục gửi traffic vào instance hỏng.
+Do not add HTTP 5xx to the "healthy" range to mask readiness failures. Doing so lets ALB keep sending traffic to broken instances.
 
-### 6.4. Phân biệt 503 do throttling
+### 6.4. Distinguishing 503 Caused by Throttling
 
-Một 503 có thể do ALB hoặc ứng dụng. Kiểm tra `upstream_status`, QPS, response headers và access log. Tài liệu Alibaba Cloud nêu có thể có header `ALB-QPS-Limited:Limited` khi ALB hạn chế lưu lượng. Nếu không có request ở backend log, đừng vội tối ưu JDBC. Nếu upstream trả 503, kiểm tra process/app/queue/circuit breaker thay vì tăng quota ALB ngay. [Nguồn: ALB status codes](https://www.alibabacloud.com/help/en/slb/application-load-balancer/support/alb-exception-status-code-description).
+A 503 can come from ALB or the application. Check `upstream_status`, QPS, response headers, and access logs. Alibaba Cloud documentation notes the `ALB-QPS-Limited:Limited` header may appear when ALB throttles traffic. If no request appears in backend logs, do not rush to tune JDBC. If upstream returns 503, inspect process/app/queue/circuit breaker rather than immediately raising ALB quotas. [Source: ALB status codes](https://www.alibabacloud.com/help/en/slb/application-load-balancer/support/alb-exception-status-code-description).
 
-### 6.5. 504 và budget thời gian
+### 6.5. 504 and Time Budgets
 
-Tìm **độ trễ từng hop**:
+Find **per-hop latency**:
 
 ~~~text
 Client deadline
   -> DNS/TLS + ALB
-  -> request tới backend
+  -> request to backend
   -> Java controller/service
   -> JDBC pool wait + SQL
-  -> Redis/OSS/MQ hoặc API bên ngoài
+  -> Redis/OSS/MQ or external API
   -> response back through ALB
 ~~~
 
-Giả sử `upstream_response_time` gần timeout của ALB, trace Java cho thấy 8 giây chờ lấy JDBC connection và query 40 ms. Vậy **nghi vấn đầu tiên là pool starvation**, không phải SQL chậm. Ngược lại nếu backend chưa nhận request, kiểm tra route/port/security group. Không chỉnh timeout cao hàng loạt trước khi biết bottleneck vì có thể khiến thread và connection bị chiếm lâu hơn.
+Suppose `upstream_response_time` is near ALB's timeout, and a Java trace shows 8 seconds waiting to acquire a JDBC connection and 40 ms for the query. Then the **first suspect is pool starvation**, not slow SQL. Conversely, if the backend never received the request, check route/port/security group. Do not raise timeouts across the board before identifying the bottleneck, as that holds threads and connections longer.
 
-## 7. Nhánh C: ECS không truy cập được hoặc service không nghe cổng
+## 7. Branch C: ECS Unreachable or Service Not Listening on Port
 
-### 7.1. SSH timeout khác permission denied
+### 7.1. SSH Timeout Differs from Permission Denied
 
-| Triệu chứng | Nhóm nguyên nhân | Kiểm tra |
+| Symptom | Cause Group | Check |
 | --- | --- | --- |
-| `Connection timed out` | Sai IP/EIP, không có đường mạng, SG, firewall, host down, SSH không lắng nghe | ECS state, self-diagnostics, security group, route |
-| `Connection refused` | TCP tới đích nhưng không có listener hoặc chủ động từ chối | `ss -lntp`, systemd sshd, host firewall |
-| `Permission denied (publickey)` | Key/user/sshd authentication | Account đúng, keypair gắn đúng, quyền key và sshd logs |
-| `Host key verification failed` | Host key thay sau rebuild, DNS/IP trỏ host khác, MITM | Xác minh fingerprint qua nguồn tin cậy trước khi sửa known_hosts |
-| ECS `Running` nhưng web app down | Process hoặc ứng dụng chưa ready; tài nguyên host cạn | systemd, journalctl, logs, CPU/mem/disk |
+| `Connection timed out` | Wrong IP/EIP, missing network path, SG, firewall, host down, SSH not listening | ECS state, self-diagnostics, security group, route |
+| `Connection refused` | TCP reaches target but no listener or actively rejected | `ss -lntp`, systemd sshd, host firewall |
+| `Permission denied (publickey)` | Key/user/sshd authentication | Correct account, attached keypair, key permissions, and sshd logs |
+| `Host key verification failed` | Host key changed after rebuild, DNS/IP points elsewhere, MITM | Verify fingerprint from trusted source before updating known_hosts |
+| ECS `Running` yet web app down | Process or app not ready; host resources exhausted | systemd, journalctl, logs, CPU/mem/disk |
 
-Alibaba Cloud khuyến nghị dùng **ECS Self-service Troubleshooting** và **Workbench**; khi không thể kết nối qua SSH có thể dùng **VNC** theo quyền và quy trình cho phép để xem trạng thái máy. [Nguồn: ECS SSH troubleshooting](https://www.alibabacloud.com/help/en/ecs/troubleshooting-guidelines-when-you-cannot-remotely-log-on-to-a-linux-instance-through-ssh).
+Alibaba Cloud recommends **ECS Self-service Troubleshooting** and **Workbench**; when SSH cannot connect, **VNC** can be used under authorized permissions and procedures to inspect machine state. [Source: ECS SSH troubleshooting](https://www.alibabacloud.com/help/en/ecs/troubleshooting-guidelines-when-you-cannot-remotely-log-on-to-a-linux-instance-through-ssh).
 
-### 7.2. Kiểm tra an toàn từ ECS Linux
+### 7.2. Safe Checks from Linux ECS
 
 ~~~bash
-# Chạy khi đã đăng nhập hợp lệ trong lab hoặc máy được phép.
+# Run after authorized login in a lab or permitted host.
 date -Is
 hostname
 uptime
@@ -360,41 +360,41 @@ systemctl status orders-api --no-pager
 journalctl -u orders-api --since '15 minutes ago' --no-pager
 ~~~
 
-Lưu ý: `journalctl` có thể chứa PII, connection strings hoặc dữ liệu nội bộ; không gửi thẳng toàn bộ vào ticket. Các lệnh trên hầu hết chỉ đọc nhưng có thể xuất thông tin nhạy cảm; phải kiểm soát phạm vi và số dòng.
+Note: `journalctl` may contain PII, connection strings, or internal data; do not paste it verbatim into tickets. The commands above are mostly read-only but can output sensitive details; control scope and line count.
 
-Nếu service không chạy, điều tra `ExecStart`, JDK version, biến môi trường, quyền đọc secret, file/certificate, port đã bị chiếm, OOM và exception khởi động. Không mặc định restart sẽ chữa được lỗi: restart có thể xóa mất bằng chứng in-memory hoặc gây thêm downtime.
+If the service is not running, check `ExecStart`, JDK version, environment variables, secret read permissions, files/certificates, port conflicts, OOM, and startup exceptions. Do not assume a restart fixes the problem: restarting can erase in-memory evidence or cause additional downtime.
 
-### 7.3. Đường mạng ECS → RDS hoặc endpoint nội bộ
+### 7.3. Network Path ECS → RDS or Internal Endpoints
 
-Một dịch vụ Java có thể **nhận request HTTP bình thường nhưng không kết nối được RDS**. Không nên mở cổng 3306 từ Internet để kiểm tra. Thay vào đó, test từ đúng ECS/Pod trong VPC được cấp quyền.
+A Java service may **receive HTTP requests normally yet fail to connect to RDS**. Never open port 3306 to the Internet to test. Instead, test from the authorized ECS/Pod inside the VPC.
 
 ~~~bash
-# Thay giá trị bằng endpoint hợp lệ trong tài khoản/lab.
+# Replace values with valid endpoints in your account/lab.
 getent hosts rds-example.mysql.rds.aliyuncs.com
 nc -vz -w 3 rds-example.mysql.rds.aliyuncs.com 3306
 ip route get 10.20.20.5
 ~~~
 
-`nc` thành công chỉ chứng minh **TCP port reachability**, không chứng minh user DB, TLS, schema và query thành công. Nếu `nc` không cài, dùng công cụ tương đương được phê duyệt; không tự cài package trên production khi chưa có change record.
+A successful `nc` proves only **TCP port reachability**, not DB user, TLS, schema, or query success. If `nc` is not installed, use an approved equivalent tool; do not install packages directly in production without a change record.
 
-Khi timeout, kiểm tra VPC khác nhau, route/CEN, Network ACL, SG, RDS whitelist, DNS và endpoint (private/public). Nếu authentication error sau TCP connect, chuyển sang nhánh database credential/permission thay vì sửa route.
+On timeout, check cross-VPC differences, route/CEN, Network ACL, SG, RDS whitelist, DNS, and endpoint (private/public). If an authentication error occurs after TCP connect, move to the database credentials/permissions branch instead of changing routes.
 
-### 7.4. Cloud Assistant nếu SSH không dùng được
+### 7.4. Cloud Assistant When SSH Is Unavailable
 
-Cloud Assistant dùng agent trên ECS để thực thi lệnh qua console/API, hữu ích trong một số tình huống không có SSH. Nó **không** luôn khả dụng khi host mất mạng, agent offline hoặc ECS đang boot lỗi.
+Cloud Assistant uses an agent on ECS to execute commands via console/API, useful in some cases without SSH. It is **not** always available if the host loses network connectivity, the agent is offline, or ECS fails to boot.
 
-- Kiểm tra Cloud Assistant status (Normal/Not installed/abnormal) theo console.
-- Xem invocation status và exit code sau khi gửi lệnh; request thành công không có nghĩa script đã hoàn tất.
-- Chỉ chạy lệnh chẩn đoán đọc, có timeout và output giới hạn; không cấp quyền root tùy tiện cho mọi người.
-- Nếu agent không hoạt động, chuyển sang Workbench/VNC/diagnostics và quy trình recovery đã duyệt.
+- Check Cloud Assistant status (Normal/Not installed/abnormal) in the console.
+- Check invocation status and exit code after sending a command; request acceptance does not mean script completion.
+- Run only read-only diagnostic commands with timeouts and bounded output; do not grant arbitrary root permissions to everyone.
+- If the agent is unresponsive, switch to Workbench/VNC/diagnostics and approved recovery procedures.
 
-Nguồn: [Cloud Assistant troubleshooting](https://www.alibabacloud.com/help/en/ecs/user-guide/check-execution-results-and-troubleshoot-common-issues).
+Source: [Cloud Assistant troubleshooting](https://www.alibabacloud.com/help/en/ecs/user-guide/check-execution-results-and-troubleshoot-common-issues).
 
-## 8. Nhánh D: ACK hoặc SAE báo workload bất thường
+## 8. Branch D: ACK or SAE Reports Abnormal Workloads
 
-### 8.1. ACK: bắt đầu từ Pod Events
+### 8.1. ACK: Start with Pod Events
 
-Với ACK, dùng **namespace/cluster đúng**; ưu tiên lệnh chỉ đọc và không in Secret:
+For ACK, use the **correct namespace/cluster**; prefer read-only commands and do not print Secrets:
 
 ~~~bash
 kubectl -n orders-prod get deployment,pods,svc -o wide
@@ -404,47 +404,47 @@ kubectl -n orders-prod logs orders-api-pod-name --tail=100
 kubectl -n orders-prod logs orders-api-pod-name --previous --tail=100
 ~~~
 
-Trong production, giới hạn RBAC chỉ xem namespace và kiểm tra redaction của logs. Lệnh `logs --previous` hữu ích khi container đã crash/restart; không phải pod nào cũng có previous container.
+In production, restrict RBAC to namespace read access and verify log redaction. `logs --previous` is useful when a container crashed/restarted; not every Pod has a previous container.
 
-| Pod/Workload symptom | Tín hiệu ưu tiên | Nhánh nguyên nhân |
+| Pod/Workload Symptom | Priority Signal | Cause Branch |
 | --- | --- | --- |
 | `Pending / FailedScheduling` | Pod Events, `describe`, node allocatable | CPU/memory, taints, node affinity, PVC, quota, pod IP |
-| `ErrImagePull / ImagePullBackOff` | Events báo `denied`, DNS, registry timeout | Image URI/tag/digest, ACR auth, imagePullSecrets, network |
+| `ErrImagePull / ImagePullBackOff` | Events showing `denied`, DNS, registry timeout | Image URI/tag/digest, ACR auth, imagePullSecrets, network |
 | `CrashLoopBackOff` | Exit code, previous logs, OOMKilled, probe | Java startup, config, secret, memory, liveness |
-| `Running` nhưng `NotReady` | Readiness probe, logs, dependency | App chưa ready, RDS failover, sai path/port |
-| Pod `Ready` nhưng service lỗi | Service selectors, Endpoints/EndpointSlices, Ingress | Không có endpoint đúng, route/path, port mismatch |
-| Pod truy cập OSS/RDS lỗi | DNS, egress, NetworkPolicy, VPC, RAM/workload identity | Chuyển nhánh dependency theo mã lỗi |
-| Chỉ một AZ lỗi | Node distribution, vSwitch/pod IP, AZ capacity | Node pool, topology spread, routing |
+| `Running` yet `NotReady` | Readiness probe, logs, dependency | App not ready, RDS failover, wrong path/port |
+| Pod `Ready` yet service fails | Service selectors, Endpoints/EndpointSlices, Ingress | Missing valid endpoints, route/path, port mismatch |
+| Pod fails to access OSS/RDS | DNS, egress, NetworkPolicy, VPC, RAM/workload identity | Follow dependency branch by error code |
+| Only one AZ fails | Node distribution, vSwitch/pod IP, AZ capacity | Node pool, topology spread, routing |
 
-Nguồn: [ACK Pod troubleshooting](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/pod-troubleshooting-1).
+Source: [ACK Pod troubleshooting](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/pod-troubleshooting-1).
 
-### 8.2. Cây cho Pod không chạy
+### 8.2. Tree for Non-Running Pods
 
 ~~~mermaid
 flowchart TD
-    A["ACK Pod chưa phục vụ"] --> B{"Pod phase?"}
+    A["ACK Pod not serving"] --> B{"Pod phase?"}
     B -->|"Pending"| C["Events: FailedScheduling → node/taint/quota/PVC/IP"]
     B -->|"ImagePullBackOff"| D["Events: registry DNS/TCP, ACR URI/auth/secret"]
     B -->|"CrashLoopBackOff"| E["previous logs + exit reason: JVM, OOM, probe"]
     B -->|"Running NotReady"| F["Readiness path, port, downstream"]
-    B -->|"Ready nhưng API lỗi"| G["Service selector/Endpoints → Ingress/ALB → App"]
-    C --> H["Khắc phục có kiểm soát rồi verify"]
+    B -->|"Ready yet API fails"| G["Service selector/Endpoints → Ingress/ALB → App"]
+    C --> H["Controlled fix then verify"]
     D --> H
     E --> H
     F --> H
     G --> H
 ~~~
 
-**Vấn đề ACR phổ biến:** CI push image thành công không có nghĩa Pod có quyền và đường mạng pull image. Nếu event báo `denied`, kiểm tra `imagePullSecret` hoặc credential helper được ACK/ACR hỗ trợ; nếu `no such host`, kiểm tra registry hostname và DNS; nếu timeout, xem route/egress. Không công khai ACR repository chỉ để tránh cấu hình credentials.
+**Common ACR issue:** CI pushing an image successfully does not mean the Pod has permission and a network path to pull it. If events show `denied`, check `imagePullSecret` or the credential helper supported by ACK/ACR; if `no such host`, check registry hostname and DNS; if timeout, inspect route/egress. Do not make an ACR repository public just to avoid configuring credentials.
 
-### 8.3. ACK: Service Ready mà client vẫn lỗi
+### 8.3. ACK: Service Ready Yet Client Still Fails
 
-Bốn câu hỏi:
+Four questions:
 
-1. Service `selector` có khớp label của pod không?
-2. Service có `EndpointSlice`/endpoints thật và `targetPort` đúng không?
-3. Ingress/ALB controller đã reconcile đúng rule/listener/server group chưa?
-4. NetworkPolicy, SG, VPC CNI và DNS có cho phép kết nối từ nguồn tương ứng không?
+1. Does the Service `selector` match the Pod's labels?
+2. Does the Service have actual `EndpointSlice`/endpoints and the right `targetPort`?
+3. Has the Ingress/ALB controller reconciled the right rules/listeners/server groups?
+4. Do NetworkPolicy, SG, VPC CNI, and DNS allow connections from the respective source?
 
 ~~~bash
 kubectl -n orders-prod get svc orders-api -o yaml
@@ -453,125 +453,125 @@ kubectl -n orders-prod describe ingress orders-api
 kubectl -n orders-prod get pods -l app=orders-api -o wide
 ~~~
 
-`get svc -o yaml` có thể hiển thị metadata, endpoint hoặc annotation nội bộ; chia sẻ kết quả có kiểm soát. Không bật quyền cluster-admin cho CI chỉ vì Pod không kết nối được.
+`get svc -o yaml` may display internal metadata, endpoints, or annotations; share results carefully. Never grant `cluster-admin` to CI just because a Pod fails to connect.
 
-### 8.4. SAE: xác minh application và change order
+### 8.4. SAE: Verify Application and Change Order
 
-SAE là nền tảng ứng dụng được quản lý; không chẩn đoán giống một ACK cluster có API Kubernetes đầy đủ. Xem:
+SAE is a managed application platform; do not diagnose it like an ACK cluster with full Kubernetes API access. Check:
 
-- Region/namespace và application ID chính xác.
-- **Change order/deployment status**: yêu cầu publish đã được chấp nhận hay đã thực sự hoàn tất?
-- Artifact/image URL/digest và khả năng runtime pull từ ACR.
-- Start command/JDK/runtime/version, port/listener, env vars/secret mount.
-- Application health, instance count, logs, autoscaling và hạn mức.
-- Kết nối VPC/vSwitch/security group tới RDS/OSS/other endpoints.
+- Exact region/namespace and application ID.
+- **Change order/deployment status**: was the publish request merely accepted, or has it actually completed?
+- Artifact/image URL/digest and runtime ability to pull from ACR.
+- Start command/JDK/runtime/version, port/listener, env vars/secret mounts.
+- Application health, instance count, logs, autoscaling, and quotas.
+- VPC/vSwitch/security group connectivity to RDS/OSS/other endpoints.
 
-**Một API publish trả thành công không đồng nghĩa ứng dụng đã Ready.** Chờ trạng thái deployment hoàn tất và chạy smoke test qua endpoint người dùng. Khi sử dụng cơ chế `Kubectl SAE Publish`, đừng dùng giả định rằng SAE là một ACK cluster hỗ trợ mọi thao tác Helm/Kubernetes.
+**A publish API returning success does not mean the application is Ready.** Wait for deployment completion and run a smoke test through the user-facing endpoint. When using `Kubectl SAE Publish`, do not assume SAE is an ACK cluster supporting every Helm/Kubernetes operation.
 
-## 9. Nhánh E: Java không kết nối được ApsaraDB RDS
+## 9. Branch E: Java Fails to Connect to ApsaraDB RDS
 
-### 9.1. Phân loại lỗi JDBC theo giai đoạn
+### 9.1. Classify JDBC Errors by Stage
 
-Một thông báo "database connection failed" có thể xuất hiện tại DNS, TCP, TLS, authentication hoặc trong connection pool. Cần phân biệt các giai đoạn này trước khi thay RDS whitelist hoặc mật khẩu.
+A "database connection failed" message can occur at DNS, TCP, TLS, authentication, or inside the connection pool. Distinguish these stages before modifying RDS whitelists or passwords.
 
-| Tín hiệu | Giai đoạn nghi vấn | Phép thử phân biệt |
+| Signal | Suspect Stage | Distinguishing Test |
 | --- | --- | --- |
-| `UnknownHostException`, `Name or service not known` | DNS endpoint sai hoặc resolver lỗi | Resolve hostname RDS từ chính ECS/Pod |
-| `Connect timed out` / MySQL 2003 | TCP reachability, VPC/route/whitelist, RDS state | TCP test, VPC/private endpoint và instance status |
-| `Connection refused` | Host/port từ chối hoặc endpoint sai | RDS console, port, endpoint và route |
+| `UnknownHostException`, `Name or service not known` | Wrong DNS endpoint or resolver failure | Resolve RDS hostname from the ECS/Pod itself |
+| `Connect timed out` / MySQL 2003 | TCP reachability, VPC/route/whitelist, RDS state | TCP test, VPC/private endpoint, and instance status |
+| `Connection refused` | Host/port refused or wrong endpoint | RDS console, port, endpoint, and route |
 | `Access denied for user` / MySQL 1045 | User, password, host grant, auth plugin | Credential version, account status, DB grants |
-| Error `ip not in whitelist` | RDS whitelist hoặc IP nguồn không khớp | Private source IP/VPC whitelist type |
-| `SSLHandshakeException` | TLS certificate/driver/SSL flags | Trust chain, JDBC TLS config, đồng hồ |
-| `Communications link failure` sau failover | Kết nối cũ mất hoặc chuyển primary | RDS event, DNS, Hikari connection recreation |
+| Error `ip not in whitelist` | RDS whitelist or source IP mismatch | Private source IP/VPC whitelist type |
+| `SSLHandshakeException` | TLS certificate/driver/SSL flags | Trust chain, JDBC TLS config, clock |
+| `Communications link failure` after failover | Stale connection dropped or primary switched | RDS event, DNS, Hikari connection recreation |
 | `HikariPool - Connection is not available` | Pool exhausted/leak/DB slowdown | Active/idle/pending, thread dump, RDS connections |
-| SQL rất chậm | Query/index/lock, DB CPU/I/O | Slow query, RDS metrics, query plan được phép |
+| Very slow SQL | Query/index/lock, DB CPU/I/O | Slow query, RDS metrics, authorized query plan |
 | `Too many connections` | Max connections, app autoscale, pool leak | DB connections/max_connections, Hikari sizing |
 
-**Không lấy mọi exception JDBC làm bằng chứng rằng RDS ngừng hoạt động.** Một secret vừa rotate sai hoặc một Pod ở VPC khác có thể tạo triệu chứng giống lỗi backend.
+**Do not treat every JDBC exception as proof that RDS is down.** A botched secret rotation or a Pod in a different VPC can produce symptoms resembling a backend failure.
 
-### 9.2. Cây kết nối RDS
+### 9.2. RDS Connectivity Tree
 
 ~~~mermaid
 flowchart TD
-    A["Java JDBC thất bại"] --> B{"DNS resolve RDS endpoint?"}
-    B -->|Không| C["DNS / hostname / app config"]
-    B -->|Có| D{"TCP port tới RDS reachable?"}
-    D -->|Không| E["VPC, route, SG, whitelist, RDS status"]
-    D -->|Có| F{"TLS/auth thành công?"}
-    F -->|Không| G["Credential, user grants, TLS, secret version"]
-    F -->|Có| H{"Query đọc đơn giản chạy được?"}
-    H -->|Không| I["DB state, locks, privileges, resource limits"]
-    H -->|Có| J["Hikari pool, concurrency, SQL và recent deploy"]
-    C --> K["Thu bằng chứng + verify lại"]
+    A["Java JDBC failed"] --> B{"DNS resolves RDS endpoint?"}
+    B -->|No| C["DNS / hostname / app config"]
+    B -->|Yes| D{"TCP port to RDS reachable?"}
+    D -->|No| E["VPC, route, SG, whitelist, RDS status"]
+    D -->|Yes| F{"TLS/auth succeeds?"}
+    F -->|No| G["Credential, user grants, TLS, secret version"]
+    F -->|Yes| H{"Simple read query succeeds?"}
+    H -->|No| I["DB state, locks, privileges, resource limits"]
+    H -->|Yes| J["Hikari pool, concurrency, SQL, and recent deploy"]
+    C --> K["Collect evidence + re-verify"]
     E --> K
     G --> K
     I --> K
     J --> K
 ~~~
 
-Trước khi thực thi, xác định **RDS private endpoint**, VPC/region và loại tài khoản. Với kết nối private, ECS và RDS cần đường mạng VPC hợp lệ; hai VPC khác nhau cần thiết kế kết nối private thích hợp (CEN hoặc phương án dịch vụ hỗ trợ). Đừng tự chuyển ứng dụng sang public RDS endpoint nếu không có phê duyệt bảo mật.
+Before acting, identify the **RDS private endpoint**, VPC/region, and account type. For private connections, ECS and RDS need a valid VPC path; two different VPCs require proper private connectivity (CEN or a service-supported option). Do not switch the application to a public RDS endpoint without security approval.
 
-Tài liệu Alibaba Cloud phân loại connection failure theo network type, VPC, whitelist, DNS và instance state: [RDS MySQL connection troubleshooting](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/troubleshoot-failures-in-connecting-to-an-apsaradb-rds-for-mysql-instance).
+Alibaba Cloud documentation classifies connection failures by network type, VPC, whitelist, DNS, and instance state: [RDS MySQL connection troubleshooting](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/troubleshoot-failures-in-connecting-to-an-apsaradb-rds-for-mysql-instance).
 
-### 9.3. Whitelist, endpoint và secret
+### 9.3. Whitelist, Endpoint, and Secret
 
-- Kiểm tra **IP nguồn thực** của ECS/Pod trên đường kết nối, lưu ý NAT/proxy có thể thay đổi địa chỉ.
-- Khi dùng enhanced whitelist, xác minh **kiểu whitelist** phù hợp VPC/classic network và endpoint.
-- Whitelist mặc định chỉ có `127.0.0.1` có thể không cho máy khác kết nối.
-- **Không thêm `0.0.0.0/0` để xử lý nhanh trên production**; chỉ cấp CIDR/IP cần thiết, có audit.
-- **Không pin IP đã resolve** của RDS vào JDBC URL. IP có thể thay đổi sau migration/failover; dùng endpoint quản lý.
-- Sau rotate credential, xác minh secret version, thời gian sống pool connection và DB account mà không in mật khẩu vào log.
+- Check the **actual source IP** of the ECS/Pod along the connection path, noting that NAT/proxies can alter the address.
+- When using enhanced whitelists, verify the **whitelist type** matches VPC/classic network and endpoint.
+- A default whitelist containing only `127.0.0.1` will block connections from other hosts.
+- **Never add `0.0.0.0/0` as a quick fix in production**; grant only required CIDRs/IPs with auditability.
+- **Do not pin resolved IPs** of RDS into the JDBC URL. IPs can change after migration/failover; use the managed endpoint.
+- After credential rotation, verify secret version, pool connection lifetime, and DB account without logging passwords.
 
-### 9.4. Khi RDS bình thường nhưng HikariCP cạn
+### 9.4. When RDS Is Normal but HikariCP Is Exhausted
 
-Ví dụ các tín hiệu:
+Example signals:
 
 ~~~text
-RDS connection count: trong ngưỡng
+RDS connection count: within threshold
 Hikari maximumPoolSize: 20
 Hikari active: 20
 Hikari idle: 0
 Hikari pending: 140
-Application p95: tăng mạnh
-SQL execution: phần lớn dưới 30 ms
+Application p95: sharp spike
+SQL execution: mostly under 30 ms
 ~~~
 
-Các số liệu gợi ý **pool bị chiếm lâu** hoặc thiếu capacity so với concurrency, chưa chứng minh leak. Xem thread dump, transaction duration, DB lock waits và code không giải phóng resource. Tăng pool ngay có thể khiến RDS cạn `max_connections` khi nhiều Pod cùng tăng.
+These figures suggest **connections held too long** or insufficient capacity for the concurrency, without yet proving a leak. Check thread dumps, transaction duration, DB lock waits, and code failing to release resources. Raising pool size immediately can exhaust RDS `max_connections` when multiple Pods scale together.
 
-Có thể thu thread dump qua công cụ chẩn đoán đã phê duyệt; không lấy heap dump lớn trên disk sắp đầy hay công khai dump vì có thể chứa dữ liệu nhạy cảm.
+You can capture a thread dump via approved diagnostic tools; do not take large heap dumps on nearly full disks or publish dumps since they may contain sensitive data.
 
-### 9.5. Sau RDS failover
+### 9.5. After RDS Failover
 
-1. Xem event RDS để xác định thời gian chuyển primary/secondary và trạng thái.
-2. Kiểm tra DNS và endpoint từ ECS/Pod; không pin IP.
-3. Theo dõi JDBC exceptions, Hikari active/pending và số connection mới.
-4. Thử một query **đọc** và một thao tác ghi **idempotent trên dữ liệu thử nghiệm**.
-5. Với giao dịch ghi đã timeout, kiểm tra liệu thao tác trước đã commit hay chưa trước khi retry.
-6. Đo thời gian SLI phục hồi và số request lỗi từ phía client.
+1. Check RDS events to confirm primary/secondary switchover timing and status.
+2. Check DNS and endpoint from ECS/Pod; do not pin IPs.
+3. Monitor JDBC exceptions, Hikari active/pending, and new connection counts.
+4. Test one **read** query and one **idempotent write operation on test data**.
+5. For write transactions that timed out, check whether the previous operation committed before retrying.
+6. Measure SLI recovery time and client-side error counts.
 
-**Database HA không đồng nghĩa TCP/JDBC session không bị ngắt.** Cơ chế failover có thể gây thời gian kết nối lại đáng kể.
+**Database HA does not mean TCP/JDBC sessions remain unbroken.** Failover mechanisms can incur noticeable reconnection time.
 
-## 10. Nhánh F: OSS trả 403, 404 hoặc upload/download lỗi
+## 10. Branch F: OSS Returns 403, 404, or Upload/Download Failures
 
-### 10.1. Phải lưu OSS ErrorCode và RequestId
+### 10.1. Always Capture OSS ErrorCode and RequestId
 
-HTTP status chỉ là lớp ngoài. Mã lỗi OSS cụ thể giúp khoanh vùng:
+HTTP status is only the outer layer. Specific OSS error codes narrow the scope:
 
-| Tín hiệu | Nhánh nghi vấn | Kiểm tra |
+| Signal | Suspect Branch | Check |
 | --- | --- | --- |
-| `AccessDenied` | RAM/STS, bucket policy, ACL, KMS hoặc hạn chế object | Principal, action, bucket/key, policy, request ID |
-| `SignatureDoesNotMatch` | Signing, credential/region/headers/canonical request | SDK, signing algorithm, token, đồng hồ |
-| STS token hết hạn | Credential lifecycle | Expiration và cơ chế refresh |
-| `NoSuchKey` | Key sai/chưa upload hoặc version | Bucket, key case-sensitive, prefix, version |
-| `NoSuchBucket` | Bucket sai, endpoint/region khác | Tên bucket, region và DNS |
-| `InvalidAccessKeyId` | Credential ID không hợp lệ | RAM role/STS, secret version |
+| `AccessDenied` | RAM/STS, bucket policy, ACL, KMS, or object restriction | Principal, action, bucket/key, policy, request ID |
+| `SignatureDoesNotMatch` | Signing, credential/region/headers/canonical request | SDK, signing algorithm, token, clock |
+| STS token expired | Credential lifecycle | Expiration and refresh mechanism |
+| `NoSuchKey` | Wrong/un-uploaded key or version | Bucket, case-sensitive key, prefix, version |
+| `NoSuchBucket` | Wrong bucket, different endpoint/region | Bucket name, region, and DNS |
+| `InvalidAccessKeyId` | Invalid credential ID | RAM role/STS, secret version |
 | CORS browser error | Preflight Origin/Method/Header | Browser DevTools, bucket CORS |
 | Upload timeout | Network, egress, multipart retry | Endpoint, client route, per-part errors |
 | `5xx` | Provider/transient/network | Request ID, status page, bounded retry/backoff |
 
-**Không kết luận mọi OSS 403 đều do thiếu RAM.** Một số AccessDenied có thể do object bị hạn chế hoặc yếu tố khác; cần xem ErrorMessage/RequestId và tài liệu sản phẩm.
+**Do not conclude every OSS 403 is missing RAM permissions.** Some `AccessDenied` responses stem from restricted objects or other factors; inspect ErrorMessage/RequestId and product documentation.
 
-### 10.2. Cây chẩn đoán OSS
+### 10.2. OSS Diagnostic Tree
 
 ~~~mermaid
 flowchart TD
@@ -581,101 +581,101 @@ flowchart TD
     B -->|"404 NoSuchKey"| E["Bucket / key / case / object version"]
     B -->|"Browser CORS"| F["OPTIONS preflight / Origin / headers"]
     B -->|"Timeout / 5xx"| G["Network / DNS / retries / multipart"]
-    C --> H["Lưu RequestId + thời gian, kiểm tra identity"]
+    C --> H["Save RequestId + time, verify identity"]
     D --> H
     E --> H
     F --> H
     G --> H
 ~~~
 
-Trước khi sửa policy, xác định **ai gửi request**: browser tải presigned URL, ECS dùng RAM role, ACK workload, SAE runtime hoặc CI/CD dùng STS. Người tạo signed URL và người thực sự tải object có thể dùng đường xác thực khác nhau.
+Before editing policies, identify **who sends the request**: browser downloading a presigned URL, ECS using a RAM role, ACK workload, SAE runtime, or CI/CD using STS. The entity generating a signed URL and the entity downloading the object may rely on different authentication paths.
 
-- Endpoint/region phải đúng; dùng HTTPS.
-- Object key phân biệt chữ hoa/thường, cần xét URL encoding và versioning.
-- Không bật bucket public-read chỉ để xác nhận hình ảnh.
-- Nếu bucket mã hóa SSE-KMS, phải xác minh quyền KMS tương ứng.
-- CORS có thể chỉ lỗi trong browser mà không tái hiện bằng `curl GET`; xem OPTIONS preflight.
-- Với presigned URL, kiểm tra expiry, HTTP method và các signed headers có bị client/proxy sửa không.
+- Endpoint/region must be right; use HTTPS.
+- Object keys are case-sensitive; consider URL encoding and versioning.
+- Never enable bucket `public-read` just to confirm an image loads.
+- If the bucket uses SSE-KMS encryption, verify corresponding KMS permissions.
+- CORS may fail only in browsers without reproducing via `curl GET`; inspect OPTIONS preflight.
+- For presigned URLs, check expiry, HTTP method, and whether signed headers were altered by client/proxy.
 
-### 10.3. Bộ bằng chứng tối thiểu OSS
+### 10.3. Minimum OSS Evidence Bundle
 
 ~~~text
 Timestamp UTC
 HTTP status + OSS ErrorCode + RequestId
 Bucket alias / region
-Object key đã che PII
+PII-masked object key
 Principal / role alias
 SDK version / GetObject, PutObject, ListObjects...
-Nguồn request: ECS / Pod / browser
+Request source: ECS / Pod / browser
 Recent RAM / bucket policy / secret / release changes
 ~~~
 
-Không dán **nguyên presigned URL** hoặc Authorization headers vào issue tracker vì chúng có thể trao quyền truy cập tạm thời vào object.
+Never paste **raw presigned URLs** or Authorization headers into issue trackers because they grant temporary access to objects.
 
-## 11. Nhánh G: latency tăng, Java timeout hoặc message bị trùng
+## 11. Branch G: Latency Spikes, Java Timeouts, or Duplicate Messages
 
-### 11.1. Chẩn đoán latency theo critical path, không chỉ CPU
+### 11.1. Diagnose Latency Along the Critical Path, Not Just CPU
 
-Khi p95 tăng nhưng CPU thấp, có thể do:
+When p95 rises while CPU stays low, causes may include:
 
-- Chờ JDBC pool hoặc query lock.
-- Chờ HTTP downstream, Redis, OSS hay MQ.
-- Executor queue, disk I/O và network retransmission.
-- GC pause, thread contention hoặc memory pressure không thể hiện rõ ở CPU trung bình.
-- Rate limit/quota ở ALB/API hoặc một dịch vụ cloud.
+- Waiting on JDBC pool or query locks.
+- Waiting on downstream HTTP, Redis, OSS, or MQ.
+- Executor queues, disk I/O, and network retransmissions.
+- GC pauses, thread contention, or memory pressure not obvious in average CPU.
+- Rate limits/quotas at ALB/API or a cloud service.
 
-Theo dõi **traffic, errors, latency, saturation** cùng lúc, chia theo endpoint/tenant/zone.
+Track **traffic, errors, latency, saturation** together, broken down by endpoint/tenant/zone.
 
-| Dấu hiệu | Giả thuyết | Phép thử |
+| Sign | Hypothesis | Test |
 | --- | --- | --- |
-| p99 cao, CPU thấp, Hikari pending cao | Pool wait/leak/DB | Pool metrics, thread dump, DB slow query |
-| CPU cao, heap gần max, GC dài | JVM memory | GC logs, heap/CPU metrics |
-| 5xx tăng ngay sau release | Sai config/secret hoặc regression | Change timeline, logs, version |
-| Latency chỉ ở một API ngoài | External dependency/egress | Span duration, network timing |
-| Độ trễ tăng tại một AZ | Node/route/capacity theo zone | Per-AZ metrics, ALB target distribution |
-| Queue backlog tăng | Consumer chậm, retry, under-scaling | Consumer lag, DLQ, throughput |
-| Một message tạo nhiều giao dịch | Redelivery + thiếu idempotency | Message ID, unique key/outbox |
+| High p99, low CPU, high Hikari pending | Pool wait/leak/DB | Pool metrics, thread dump, DB slow query |
+| High CPU, heap near max, long GC | JVM memory | GC logs, heap/CPU metrics |
+| 5xx jumps right after release | Wrong config/secret or regression | Change timeline, logs, version |
+| Latency on only one external API | External dependency/egress | Span duration, network timing |
+| Latency rises in a single AZ | Per-zone node/route/capacity | Per-AZ metrics, ALB target distribution |
+| Queue backlog growing | Slow consumer, retries, under-scaling | Consumer lag, DLQ, throughput |
+| One message creates multiple transactions | Redelivery + missing idempotency | Message ID, unique key/outbox |
 
-### 11.2. Công cụ Java ít gây tác động
+### 11.2. Low-Impact Java Tools
 
 ~~~bash
-# Quan sát process/host, không thay runtime:
+# Observe process/host without altering runtime:
 ps -eo pid,etime,%cpu,%mem,cmd | grep '[j]ava'
 free -h
 df -h
 ss -s
 
-# Khi JDK có jcmd và đã được phê duyệt:
+# When JDK provides jcmd and approved:
 jcmd <JAVA_PID> VM.version
-# Thread dump cần đánh giá tác động và quyền:
+# Thread dump requires impact and permission assessment:
 # jcmd <JAVA_PID> Thread.print
 ~~~
 
-`jcmd` có thể cần quyền process, làm tăng tải khi thu thông tin lớn. Không lấy heap dump trên host thiếu disk hoặc công khai dump: heap có thể chứa secrets/PII.
+`jcmd` may require process permissions and adds load when collecting large outputs. Never take heap dumps on hosts low on disk or publish dumps publicly: heaps can contain secrets/PII.
 
-Với Spring Boot + Micrometer/Actuator, giám sát HTTP error/latency, JVM GC, thread states, Hikari active/idle/pending, thread/executor queue, downstream latency và SQL duration.
+With Spring Boot + Micrometer/Actuator, monitor HTTP error/latency, JVM GC, thread states, Hikari active/idle/pending, thread/executor queues, downstream latency, and SQL duration.
 
-### 11.3. Retry storm và giao dịch không idempotent
+### 11.3. Retry Storms and Non-Idempotent Transactions
 
-Nếu dependency ngừng hoạt động, retry quá nhiều không backoff có thể **nhân tải lên chính dịch vụ đang lỗi**. Dùng deadline end-to-end, số lần thử giới hạn, exponential backoff + jitter, circuit breaker và bulkhead.
+If a dependency is down, aggressive retries without backoff can **multiply load on the failing service itself**. Use end-to-end deadlines, bounded retry counts, exponential backoff + jitter, circuit breakers, and bulkheads.
 
-Với request **tạo đơn hàng hoặc thanh toán**, có thể database đã commit dù client nhận timeout. Chỉ retry an toàn khi có idempotency key/unique constraint và cơ chế kiểm tra kết quả. MQ thường có khả năng redelivery; consumer phải xử lý message lặp. Không xóa DLQ hoặc replay toàn bộ message production khi chưa kiểm tra side effects.
+For **order creation or payment** requests, the database may have already committed even though the client timed out. Retry safely only with an idempotency key/unique constraint and an outcome verification mechanism. MQ often performs redelivery; consumers must handle duplicate messages. Never purge a DLQ or replay all production messages without checking side effects.
 
-## 12. Correlation bằng CloudMonitor, SLS, ARMS và ActionTrail
+## 12. Correlation with CloudMonitor, SLS, ARMS, and ActionTrail
 
-### 12.1. CloudMonitor: health của lớp hạ tầng
+### 12.1. CloudMonitor: Infrastructure Layer Health
 
 - ALB request count, error rate, latency, healthy backends, throttling.
-- ECS CPU/memory/disk/network, instance state (một số metric cần agent).
-- ACK Pod Ready, node/pod saturation, restart và autoscaler capacity.
+- ECS CPU/memory/disk/network, instance state (some metrics require an agent).
+- ACK Pod Ready, node/pod saturation, restarts, and autoscaler capacity.
 - RDS CPU, connections, slow SQL, failover/maintenance events.
-- OSS error/latency, Tair/MQ backlog hoặc metrics sản phẩm tương ứng.
+- OSS error/latency, Tair/MQ backlog, or respective service metrics.
 
-Độ phân giải metric trung bình theo phút có thể che burst vài giây; xem access logs/traces khi cần mốc chính xác.
+Minute-averaged metric granularity can hide bursts lasting a few seconds; inspect access logs/traces when exact timestamps are needed.
 
-### 12.2. SLS: logging có trace_id và index
+### 12.2. SLS: Logging with `trace_id` and Indexes
 
-Một application log JSON minh họa:
+An illustrative JSON application log:
 
 ~~~json
 {
@@ -692,22 +692,22 @@ Một application log JSON minh họa:
 }
 ~~~
 
-Đây là format **do ứng dụng tự quy ước**, không phải format mặc định của Alibaba Cloud. Không log token, Cookie, credential, request body nhạy cảm.
+This format is **application-defined**, not a default Alibaba Cloud format. Never log tokens, Cookies, credentials, or sensitive request bodies.
 
-SLS cần **index** phù hợp cho full-text/field/SQL. Index mới tạo thường chỉ áp dụng với **log mới ingest**; dữ liệu cũ có thể cần reindex. Nếu query trả 0, xác minh **time range, project/Logstore, ingestion, index và quyền**, không vội kết luận log không tồn tại. [Nguồn: SLS indexing](https://www.alibabacloud.com/help/en/sls/create-indexes).
+SLS requires appropriate **indexes** for full-text/field/SQL queries. Newly created indexes typically apply only to **newly ingested logs**; historical data may require reindexing. If a query returns 0 results, verify **time range, project/Logstore, ingestion, index, and permissions** before concluding logs do not exist. [Source: SLS indexing](https://www.alibabacloud.com/help/en/sls/create-indexes).
 
-Ví dụ query kiểu SLS trên một Logstore đã có field index thích hợp:
+Example SLS-style query on a Logstore with appropriate field indexes:
 
 ~~~sql
--- Ví dụ khái niệm, tên field tùy schema.
+-- Conceptual example; field names depend on schema.
 * | SELECT http_status, count(*) AS requests
     GROUP BY http_status
     ORDER BY requests DESC
 ~~~
 
-### 12.3. ARMS/APM phân rã thời gian theo spans
+### 12.3. ARMS/APM Breaking Down Time by Spans
 
-Một trace có thể trông như:
+A trace might look like:
 
 ~~~text
 trace_id=example
@@ -719,26 +719,26 @@ ALB request:  10.4 s
     serialization: 12 ms
 ~~~
 
-Đây là ví dụ cho thấy **pool wait**, không phải SQL chậm. Nếu trace sampling thiếu hoặc dependency không được instrument, phải kết hợp logs, JDBC metrics và profiling được kiểm soát.
+This example demonstrates **pool wait**, not slow SQL. If trace sampling misses requests or a dependency is uninstrumented, combine logs, JDBC metrics, and controlled profiling.
 
-### 12.4. ActionTrail và change correlation
+### 12.4. ActionTrail and Change Correlation
 
-Khi sự cố xuất hiện gần một thay đổi, tra các sự kiện API/console về security group, ALB listener, ECS restart, RDS whitelist, OSS policy, RAM role và deployment. Đối chiếu **timestamp + account + region + resource ID** với metric.
+When an incident appears near a change, check API/console events for security groups, ALB listeners, ECS restarts, RDS whitelists, OSS policies, RAM roles, and deployments. Correlate **timestamp + account + region + resource ID** against metrics.
 
-Một ActionTrail event gần thời điểm lỗi chỉ là **tương quan**, chưa chứng minh nguyên nhân; cần config diff và phép thử độc lập. ActionTrail không thay thế application logs hay traces.
+An ActionTrail event near the failure time is only **correlation**, not proof of cause; confirm with config diffs and independent tests. ActionTrail does not replace application logs or traces.
 
-### 12.5. Chuẩn hóa thời gian
+### 12.5. Time Normalization
 
-Dùng UTC hoặc ghi timezone rõ ràng. Kiểm tra NTP và đồng hồ giữa máy/collector. Clock skew có thể gây STS expiry, signature failure và khiến trace/log không khớp. So sánh trên cùng khoảng và độ phân giải đủ mẫu.
+Use UTC or state timezones explicitly. Check NTP and clocks across hosts/collectors. Clock skew can cause STS expiry, signature failures, and mismatched traces/logs. Compare over identical windows with sufficient sample granularity.
 
-## 13. Viết runbook có nhánh quyết định
+## 13. Writing a Runbook with Decision Branches
 
-Runbook không nên chỉ ghi "xem log rồi restart". Nó cần **điều kiện vào, giả thuyết, phép thử, kết quả dự kiến, điều kiện dừng, mitigation và bước xác minh**. Người trực ca khác có thể chạy cùng runbook và thu được bằng chứng so sánh được.
+A runbook should not just say "check logs and restart." It needs **entry conditions, hypotheses, tests, expected results, stop conditions, mitigation, and verification steps**. Another on-call engineer must be able to execute the same runbook and collect comparable evidence.
 
-### 13.1. Mẫu runbook
+### 13.1. Runbook Template
 
 ~~~yaml
-# PSEUDOCODE MÔ TẢ QUY TRÌNH, KHÔNG PHẢI OOS TEMPLATE CHẠY ĐƯỢC
+# PSEUDOCODE DESCRIBING WORKFLOW, NOT AN EXECUTABLE OOS TEMPLATE
 name: diagnose-orders-api-504
 entry_condition:
   - "HTTP 504 rate above alert threshold"
@@ -771,245 +771,245 @@ exit:
   - "incident timeline, root cause, owner, follow-up"
 ~~~
 
-### 13.2. Hành động nào có thể dùng trong sự cố?
+### 13.2. Which Actions Are Permitted During an Incident?
 
-| Loại hành động | Ví dụ | Nguyên tắc |
+| Action Type | Examples | Principle |
 | --- | --- | --- |
-| **Chỉ đọc** | `get`, `describe`, đọc logs/metrics, DNS lookup, health GET | Dùng role read-only; không thu thập quá nhiều dữ liệu nhạy cảm |
-| **Chẩn đoán có tác động nhỏ** | Tăng log có kiểm soát, thread dump giới hạn, synthetic probe | Đánh giá phí, hiệu năng và retention |
-| **Mitigation có kiểm soát** | Rollback artifact tương thích, traffic shift, rate limit, bổ sung capacity | Theo runbook và người chỉ huy sự cố |
-| **Thay đổi rủi ro cao** | Sửa RAM/SG/ACL, restore DB, reboot host, xóa node/pod/message | Có đánh giá dữ liệu, rollback và phê duyệt |
+| **Read-only** | `get`, `describe`, reading logs/metrics, DNS lookup, health GET | Use read-only role; avoid collecting excessive sensitive data |
+| **Low-impact diagnostics** | Controlled log increase, bounded thread dump, synthetic probe | Assess cost, performance, and retention |
+| **Controlled mitigation** | Compatible artifact rollback, traffic shift, rate limit, capacity addition | Follow runbook and incident commander |
+| **High-risk changes** | Modify RAM/SG/ACL, restore DB, reboot host, delete node/Pod/message | Require data assessment, rollback plan, and approval |
 
-**Read-only không hoàn toàn đồng nghĩa không tác động:** một log query cực lớn có thể tốn phí, một lần dump có thể làm tăng tải. Giới hạn concurrency, timeouts và khối lượng thu thập.
+**Read-only does not mean zero-impact:** a huge log query can incur cost, and taking dumps can add load. Bound concurrency, timeouts, and collection volume.
 
-### 13.3. Điều kiện dừng/chuyển giao
+### 13.3. Stop / Handoff Conditions
 
-Dừng nhánh chẩn đoán khi:
+Stop a diagnostic branch when:
 
-- Phép thử đã **bác bỏ** giả thuyết: chuyển sang nhánh đúng, không tiếp tục cố chứng minh nó.
-- Đã xác định lớp lỗi nhưng cần quyền hoặc chuyên môn chủ sở hữu khác.
-- Phép thử tiếp theo đòi hỏi thay đổi nguy hiểm chưa được duyệt.
-- Hết cửa sổ an toàn; ưu tiên phục hồi dịch vụ và ghi nhận điều chưa biết.
-- Xuất hiện nguy cơ mất dữ liệu hoặc lộ bí mật, chuyển quy trình incident chuyên biệt.
+- A test **disproves** the hypothesis: switch to the right branch instead of trying to force-prove it.
+- The failing layer is identified, but fixing it requires another owner's permissions or expertise.
+- The next test requires an unapproved high-risk change.
+- The safe time window expires; prioritize restoring service and document unknowns.
+- Risk of data loss or secret exposure emerges; escalate to the specialized incident process.
 
-Ghi người nhận bàn giao, mốc thời gian, evidence và phép thử đã thực hiện để nhóm sau không lặp lại thử nghiệm nguy hiểm.
+Record the handoff recipient, timestamps, evidence, and tests already executed so the next team does not repeat risky experiments.
 
-## 14. Năm ca chẩn đoán liên tầng
+## 14. Five Cross-Layer Diagnostic Cases
 
-### 14.1. Ca A — Sau deploy, ALB 503 và Pod vẫn Ready
+### 14.1. Case A — Post-Deploy ALB 503 While Pods Remain Ready
 
-**Triệu chứng:** sau deployment mới, API `/api/orders` trả 503; Kubernetes hiển thị ba Pod `Running/Ready`.
+**Symptom:** after a new deployment, `/api/orders` returns 503; Kubernetes shows three Pods `Running/Ready`.
 
-**Cây suy luận:**
+**Reasoning tree:**
 
-1. ALB access log có request, loại trừ một số lỗi DNS.
-2. Xem ALB path rule/server group; một route mới có thể không match URL.
-3. Kiểm tra Service có Endpoints/EndpointSlices không.
-4. Đối chiếu `selector` của Service với labels pod.
-5. Nếu endpoint rỗng, không cần thay RDS whitelist hay mở port Internet.
-6. So manifest revision trước/sau từ GitOps/CI.
+1. ALB access log contains the request, ruling out several DNS issues.
+2. Inspect ALB path rule/server group; a new route might not match the URL.
+3. Check whether the Service has Endpoints/EndpointSlices.
+4. Compare the Service `selector` with Pod labels.
+5. If endpoints are empty, there is no need to touch RDS whitelists or open Internet ports.
+6. Diff before/after manifest revisions from GitOps/CI.
 
-**Nguyên nhân minh họa:** Service selector đổi thành `app=orders` nhưng Pod label vẫn là `app=orders-api` nên Service không có endpoint. Khắc phục bằng manifest/pipeline được phép; verify EndpointSlice, healthy backend và external request.
+**Illustrative cause:** the Service selector changed to `app=orders` while Pod labels remained `app=orders-api`, leaving the Service with no endpoints. Fix via the authorized manifest/pipeline; verify EndpointSlice, healthy backends, and external requests.
 
-### 14.2. Ca B — ALB 504 nhưng RDS query rất nhanh
+### 14.2. Case B — ALB 504 While RDS Queries Are Very Fast
 
-**Triệu chứng:** p95 API tăng lên 10 giây; 504 ngắt quãng, nhưng RDS slow query log hầu như không thấy SQL chậm.
+**Symptom:** API p95 spikes to 10 seconds with intermittent 504s, yet RDS slow query logs show almost no slow SQL.
 
 ~~~text
-ALB upstream duration: cao
-Spring service duration: cao
-SQL execution: thấp khi query chạy được
-Hikari active: bằng maximumPoolSize
-Hikari pending: tăng mạnh
+ALB upstream duration: high
+Spring service duration: high
+SQL execution: low when query runs
+Hikari active: equals maximumPoolSize
+Hikari pending: rising sharply
 ~~~
 
-**Giả thuyết:** request **chờ lấy connection pool** chứ không phải SQL execution chậm. Kiểm tra thread dump, transaction duration, connection leak, số Pod và DB max connections. Chỉ tăng pool sau khi đã chứng minh RDS còn capacity và tác động đã được đánh giá.
+**Hypothesis:** requests are **waiting to acquire a connection from the pool** rather than experiencing slow SQL execution. Check thread dumps, transaction duration, connection leaks, Pod count, and DB max connections. Increase pool size only after proving RDS still has capacity and evaluating the impact.
 
-### 14.3. Ca C — ACK ImagePullBackOff sau khi CI báo xanh
+### 14.3. Case C — ACK ImagePullBackOff After Green CI
 
-CI build/push ACR thành công nhưng Pod mới chưa chạy. Event `Failed to pull image ... denied` hoặc `lookup registry ... no such host`.
+CI builds and pushes to ACR successfully, yet new Pods do not start. Events report `Failed to pull image ... denied` or `lookup registry ... no such host`.
 
-- Image tag/digest có tồn tại không?
-- `denied` nghiêng về pull permission/secret/credential helper.
-- `no such host` nghiêng về hostname/DNS.
-- `i/o timeout` nghiêng về route/egress.
-- Repo Enterprise/Personal Edition và phương thức pull có tương thích ACK không?
+- Does the image tag/digest exist?
+- `denied` points toward pull permissions/secret/credential helper.
+- `no such host` points toward hostname/DNS.
+- `i/o timeout` points toward route/egress.
+- Are Enterprise/Personal Edition repo and pull mechanism compatible with ACK?
 
-Sửa image URI hoặc quyền pull trong phạm vi sandbox; **không chuyển ACR thành public**. Sau sửa, verify pod Ready và traffic qua Service/Ingress.
+Fix the image URI or pull permissions within the sandbox scope; **never make the ACR repository public**. After fixing, verify Pod Ready and traffic through Service/Ingress.
 
-### 14.4. Ca D — RDS lỗi sau rotate credential
+### 14.4. Case D — RDS Errors After Credential Rotation
 
-Một nhóm Pod mới trả authentication error, Pod cũ còn hoạt động.
+A group of new Pods returns authentication errors while old Pods continue working.
 
-1. DNS và TCP OK trên cả hai nhóm nên ít khả năng là lỗi network chung.
-2. SQL error là authentication failure, không phải TCP timeout.
-3. So secret version/refresh/cách inject giữa Pod mới và cũ, không in plaintext.
-4. Xác minh user DB/privileges, Hikari pool có giữ connection cũ không.
-5. Đối chiếu rotate mode, tránh rollback password khi dịch vụ khác đã dùng secret mới.
+1. DNS and TCP succeed on both groups, making a general network outage unlikely.
+2. The SQL error is authentication failure, not TCP timeout.
+3. Compare secret versions, refresh behavior, and injection methods between new and old Pods without printing plaintext.
+4. Verify DB user/privileges and whether Hikari pools are holding old connections.
+5. Check the rotation mode; avoid rolling back passwords if other services already use the new secret.
 
-Khắc phục cơ chế secret refresh/restart theo runbook, test login/query trên sandbox rồi theo dõi error rate. Không cấp admin DB cho ứng dụng để "thử".
+Fix secret refresh/restart mechanics per runbook, test login/queries in sandbox, and monitor error rates. Do not grant DB admin rights to the app to "test."
 
-### 14.5. Ca E — OSS 403 sau khi sửa RAM policy
+### 14.5. Case E — OSS 403 After Updating a RAM Policy
 
-Java API tạo presigned URL nhưng browser GET object nhận HTTP 403.
+The Java API generates a presigned URL, yet browser GET object requests receive HTTP 403.
 
-1. Thu OSS error code và RequestId, tránh suy chỉ từ 403.
-2. Xác định chủ thể **PutObject**, **GetObject** và principal ký URL.
-3. Xem HTTP method, URL expiry, header signing, bucket/key/region.
-4. Kiểm tra bucket policy, RAM, KMS hoặc restriction; đối chiếu thay đổi qua audit.
-5. Nếu browser báo CORS thay vì HTTP access error thực, kiểm tra OPTIONS preflight và Origin.
+1. Capture the OSS error code and RequestId; avoid guessing from 403 alone.
+2. Identify the actors performing **PutObject**, **GetObject**, and the principal signing the URL.
+3. Inspect HTTP method, URL expiry, header signing, bucket/key/region.
+4. Check bucket policy, RAM, KMS, or restrictions; correlate changes via audit logs.
+5. If the browser reports CORS rather than a true HTTP access error, inspect OPTIONS preflight and Origin.
 
-Chỉ sửa policy/URL generator tối thiểu theo phê duyệt; không bật ACL public-read.
+Apply only the minimal approved policy/URL generator fix; never enable `public-read` ACL.
 
-## 15. Bài thực hành: thiết kế và chạy cây chẩn đoán
+## 15. Hands-On Lab: Designing and Executing a Diagnostic Tree
 
-### 15.1. Môi trường lab
+### 15.1. Lab Environment
 
-Dùng **sandbox** không chứa dữ liệu production:
+Use a **sandbox** containing no production data:
 
-- Một ALB hoặc HTTP endpoint test dẫn tới Spring Boot demo trên ECS/ACK tùy tài nguyên sẵn có.
-- Ứng dụng có `/actuator/health/readiness`, `/version` và một API đọc đơn giản `/api/items`.
-- SLS hoặc hệ logging có field `trace_id`, `request_id`, `status`, `duration_ms`.
-- Quyền chỉ đọc tới logs/metrics; quyền chỉnh cấu hình chỉ dùng trong lab.
-- Dashboard success rate, p95 latency và healthy backends.
+- A test ALB or HTTP endpoint routing to a Spring Boot demo on ECS/ACK depending on available resources.
+- Application exposing `/actuator/health/readiness`, `/version`, and a simple read API `/api/items`.
+- SLS or a logging system with `trace_id`, `request_id`, `status`, `duration_ms` fields.
+- Read-only permissions for logs/metrics; config edit permissions used strictly in lab.
+- Dashboard tracking success rate, p95 latency, and healthy backends.
 
-Nếu không có ngân sách ACK/RDS/OSS, có thể dùng tình huống giả lập và log mẫu; **phải ghi rõ phần nào không được kiểm chứng trên cloud thật**.
+If budget is unavailable for ACK/RDS/OSS, simulated scenarios and sample logs may be used; **explicitly document which parts were not verified on live cloud resources**.
 
-### 15.2. Kịch bản 1 — Health check sai
+### 15.2. Scenario 1 — Misconfigured Health Check
 
-1. Ghi baseline: ALB backend healthy, `/version` và readiness trả đúng.
-2. Trên ALB **lab**, đổi health check path sang một đường không tồn tại; ghi change ID.
-3. Quan sát health check failure/request errors và timestamp.
-4. Theo cây B: port vẫn listen, direct backend readiness OK nhưng probe ALB 404.
-5. Kết luận lỗi ở health check config, không phải JVM.
-6. Phục hồi path đúng, đợi health status cập nhật rồi thử lại từ client.
+1. Record baseline: ALB backends healthy, `/version` and readiness return expected responses.
+2. On the **lab** ALB, change the health check path to a nonexistent route; record the change ID.
+3. Observe health check failures/request errors and timestamps.
+4. Following Tree B: port is still listening and direct backend readiness is OK, yet ALB probe gets 404.
+5. Conclude the fault is in health check configuration, not the JVM.
+6. Restore the correct path, wait for health status to update, and retest from client.
 
-Không thử trên ALB production. Nếu tất cả backend unhealthy, lưu ý cơ chế fail-open khi đánh giá request routing.
+Never test on a production ALB. If all backends become unhealthy, remember ALB fail-open behavior when evaluating request routing.
 
-### 15.3. Kịch bản 2 — Pod không pull được image
+### 15.3. Scenario 2 — Pod Fails to Pull Image
 
-1. Trên namespace sandbox, tạo workload demo dùng tag image không tồn tại.
-2. Chạy `kubectl describe pod`, đọc Events và mã lỗi.
-3. Rẽ nhánh ACK: Image URL/tag, ACR, DNS/credential/egress.
-4. Đổi lại image hợp lệ, kiểm tra Ready và EndpointSlice.
-5. Xác minh end-to-end nếu có Service/Ingress.
+1. In the sandbox namespace, create a demo workload using a nonexistent image tag.
+2. Run `kubectl describe pod`, read Events and error codes.
+3. Follow the ACK branch: image URL/tag, ACR, DNS/credentials/egress.
+4. Switch back to a valid image, verify Ready and EndpointSlice.
+5. Verify end-to-end if Service/Ingress is present.
 
-Không tắt credential helper/NetworkPolicy của production để tạo lỗi.
+Never disable production credential helpers or NetworkPolicies to induce faults.
 
-### 15.4. Kịch bản 3 — Java timeout hoặc auth DB lỗi
+### 15.4. Scenario 3 — Java Timeout or DB Auth Error
 
-1. Dùng DB sandbox hoặc dependency mô phỏng delay; không chặn RDS production.
-2. Thu trace/request ID; xem thời gian connection acquisition và SQL execution.
-3. Tạo một tình huống auth error bằng credential **test** không hợp lệ, không rotate password thật.
-4. Dùng cây RDS để phân biệt DNS/TCP với auth error.
-5. Phục hồi config, verify health, query đọc và error rate.
+1. Use a sandbox DB or dependency simulating delay; never block production RDS.
+2. Capture trace/request ID; inspect connection acquisition time versus SQL execution time.
+3. Trigger an auth error using an invalid **test** credential without rotating real passwords.
+4. Use the RDS tree to distinguish DNS/TCP issues from auth errors.
+5. Restore configuration, verify health, read query, and error rate.
 
-### 15.5. Bảng ghi bằng chứng
+### 15.5. Evidence Recording Table
 
-| Bước | Giả thuyết | Phép thử ít tác động | Nếu đúng sẽ thấy | Quan sát thực | Quyết định |
+| Step | Hypothesis | Low-Impact Test | Expected If True | Actual Observation | Decision |
 | --- | --- | --- | --- | --- | --- |
-| 1 | DNS lỗi | `dig` từ client | NXDOMAIN | ... | Giữ/bác bỏ |
-| 2 | ALB không tới app | Access log + health | Upstream rỗng/unhealthy | ... | Giữ/bác bỏ |
-| 3 | Java chưa ready | `curl` nội bộ + logs | Readiness fail | ... | Giữ/bác bỏ |
-| 4 | RDS timeout | TCP + RDS event | Network/failover issue | ... | Giữ/bác bỏ |
-| 5 | Fix đã phục hồi | Synthetic GET + SLI | 2xx và p95 đạt | ... | Nghiệm thu |
+| 1 | DNS error | `dig` from client | NXDOMAIN | ... | Keep/Reject |
+| 2 | ALB not reaching app | Access log + health | Empty/unhealthy upstream | ... | Keep/Reject |
+| 3 | Java not ready | Internal `curl` + logs | Readiness fails | ... | Keep/Reject |
+| 4 | RDS timeout | TCP + RDS event | Network/failover issue | ... | Keep/Reject |
+| 5 | Fix recovered service | Synthetic GET + SLI | 2xx and p95 pass | ... | Accept |
 
-Yêu cầu tối thiểu có **ít nhất một giả thuyết bị bác bỏ bằng phép thử** để chứng minh người học làm chẩn đoán thay vì chỉ đoán trúng.
+Require **at least one hypothesis disproven by a test** to demonstrate diagnostic rigor rather than lucky guessing.
 
-### 15.6. Tiêu chí nghiệm thu
+### 15.6. Acceptance Criteria
 
-- [ ] Có scope, môi trường, account/region/namespace và người phụ trách.
-- [ ] Cây quyết định có ít nhất năm lớp từ client tới dependency.
-- [ ] Mỗi nhánh có phép thử và điều kiện PASS/FAIL rõ ràng.
-- [ ] Có log/trace/request ID và timeline cho từng kịch bản.
-- [ ] Không nới RAM/SG/RDS whitelist/OSS ACL bừa bãi.
-- [ ] Chỉ thử lỗi trong sandbox, phục hồi cấu hình sau lab.
-- [ ] Đã verify từ endpoint client, không chỉ process local.
-- [ ] Thu error rate/latency/trạng thái app và tác động dữ liệu.
-- [ ] Báo cáo có root cause, contributing factors và cải tiến runbook.
-- [ ] Bằng chứng đã che secrets/PII.
+- [ ] Scope, environment, account/region/namespace, and owner are documented.
+- [ ] Decision tree covers at least five layers from client to dependencies.
+- [ ] Every branch specifies clear tests and PASS/FAIL criteria.
+- [ ] Logs/traces/request IDs and timelines exist for each scenario.
+- [ ] RAM/SG/RDS whitelists/OSS ACLs were not broadly loosened.
+- [ ] Fault injection stayed strictly in sandbox, and configurations were restored afterward.
+- [ ] Verified from client endpoints, not solely local processes.
+- [ ] Error rate, latency, app state, and data impact were captured.
+- [ ] Report includes root cause, contributing factors, and runbook improvements.
+- [ ] Evidence is redacted of secrets/PII.
 
-## 16. Các sai lầm làm chẩn đoán kéo dài
+## 16. Mistakes That Prolong Troubleshooting
 
-| Sai lầm | Vì sao nguy hiểm | Hành động đúng |
+| Mistake | Why It Is Dangerous | Correct Action |
 | --- | --- | --- |
-| Coi triệu chứng là nguyên nhân | "504 nghĩa là ALB hỏng" | So upstream status và trace downstream |
-| Restart mọi Pod/ECS khi chưa thu log | Mất dấu vết, tăng downtime | Capture evidence trước; mitigation có chủ đích |
-| Mở RDS whitelist toàn Internet | Mở rộng rủi ro tấn công | Xác minh IP nguồn, cấp quyền tối thiểu |
-| Bật OSS public ACL xử lý 403 | Có thể làm lộ object | Dùng ErrorCode/RequestId/principal |
-| Dùng `curl -k` và kết luận HTTPS an toàn | Bỏ qua certificate validation | Sửa TLS chain/SNI đúng |
-| Chỉ xem CPU trung bình | Không thấy pool wait, lock, GC | Trace và saturation metrics |
-| Không phân biệt ALB client/upstream status | Điều tra nhầm lớp | Đọc access log có correlation |
-| Coi Pod Running là Ready | Bỏ qua probes và Service endpoints | Readiness + synthetic request |
-| SLS query 0 mà không kiểm index/time | Kết luận log không tồn tại | Xem Logstore, ingestion, index |
-| Gắn lỗi với deploy gần nhất ngay | Tương quan không luôn là nhân quả | Phép thử phản chứng, so healthy/broken |
-| Tăng timeout không giới hạn | Làm cạn thread/connection lâu hơn | Đo critical path, deadline end-to-end |
-| Retry mọi POST sau timeout | Có thể xử lý ghi trùng | Idempotency và kiểm tra kết quả |
-| Dùng admin role khi test API | Che lỗi quyền và tạo rủi ro | Test bằng identity runtime thật |
-| Fix rồi chỉ thử localhost | DNS/ALB/client vẫn có thể lỗi | Synthetic test + SLO |
-| Không có owner cho từng lớp | Bàn giao lòng vòng | Ranh giới ownership và incident timeline |
+| Treating a symptom as a cause | "504 means ALB is broken" | Compare upstream status and downstream traces |
+| Restarting all Pods/ECS before collecting logs | Destroys evidence, increases downtime | Capture evidence first; apply intentional mitigation |
+| Opening RDS whitelist to the whole Internet | Expands attack surface | Verify source IP, grant least privilege |
+| Enabling OSS public ACL to fix 403 | Can expose private objects | Check ErrorCode/RequestId/principal |
+| Using `curl -k` and concluding HTTPS is safe | Skips certificate validation | Fix TLS chain/SNI properly |
+| Checking only average CPU | Misses pool wait, locks, GC | Inspect traces and saturation metrics |
+| Ignoring ALB client vs upstream status | Investigates wrong layer | Read correlated access logs |
+| Assuming Pod Running equals Ready | Ignores probes and Service endpoints | Check readiness + synthetic requests |
+| Concluding logs are missing after a 0-result SLS query | Misses index/time issues | Check Logstore, ingestion, indexes |
+| Immediately blaming the latest deploy | Correlation is not always causation | Run falsification tests, compare healthy vs broken |
+| Increasing timeouts indefinitely | Holds threads/connections longer | Measure critical path, enforce end-to-end deadlines |
+| Retrying every POST after timeout | Can create duplicate writes | Use idempotency and verify prior outcome |
+| Testing APIs with an admin role | Masks permission failures and creates risk | Test with the actual runtime identity |
+| Closing after localhost tests pass | DNS/ALB/client path can still fail | Run synthetic tests + verify SLOs |
+| Lack of layer ownership | Causes ping-pong handoffs | Define ownership boundaries and incident timeline |
 
-## 17. Checklist trực ca
+## 17. On-Call Checklist
 
-- [ ] Có incident ID, impact, SEV, thời gian UTC và phạm vi đúng.
-- [ ] Đã ghi request ID/trace ID, app release và thay đổi gần nhất.
-- [ ] Tái hiện từ client và một điểm kiểm tra độc lập.
-- [ ] Phân biệt DNS/TLS/connection với HTTP response.
-- [ ] Với ALB 502/503/504 đã so `status`, `upstream_status` và timing.
-- [ ] Listener/rule/server group/health path/Host/port đã được đối chiếu.
-- [ ] VPC/security group/route/RDS whitelist theo đúng đường đi.
-- [ ] ECS/ACK/SAE có bằng chứng instance/Pod/agent/deploy/readiness.
-- [ ] Java logs/ARMS xác định nơi phát sinh exception hoặc độ trễ.
-- [ ] RDS/OSS/Tair/MQ được kiểm tra bằng mã lỗi và principal đúng.
-- [ ] Có CloudMonitor/SLS/ActionTrail khi phù hợp, timestamp đã chuẩn hóa.
-- [ ] Có giả thuyết và phép thử xác nhận/bác bỏ.
-- [ ] Không thay cấu hình quyền, mạng hay dữ liệu khi chưa đánh giá rủi ro.
-- [ ] Mitigation và rollback tương thích với dữ liệu/schema hiện tại.
-- [ ] Sau sửa verify end-to-end, error rate, latency và nghiệp vụ.
-- [ ] Incident report có root cause, contributing factors và action owner.
+- [ ] Incident ID, impact, SEV, UTC timestamp, and scope are accurate.
+- [ ] Request ID/trace ID, app release, and recent changes are recorded.
+- [ ] Reproduced from the client and an independent vantage point.
+- [ ] DNS/TLS/connection issues separated from HTTP responses.
+- [ ] For ALB 502/503/504, `status`, `upstream_status`, and timings compared.
+- [ ] Listener/rule/server group/health path/Host/port verified.
+- [ ] VPC/security group/route/RDS whitelist checked along the actual path.
+- [ ] ECS/ACK/SAE instance/Pod/agent/deploy/readiness evidence gathered.
+- [ ] Java logs/ARMS identify where exceptions or latency originate.
+- [ ] RDS/OSS/Tair/MQ checked using exact error codes and principals.
+- [ ] CloudMonitor/SLS/ActionTrail checked where relevant, with normalized timestamps.
+- [ ] Hypotheses and confirming/disproving tests documented.
+- [ ] No unassessed changes to permissions, networking, or data.
+- [ ] Mitigation and rollback compatible with current data/schema.
+- [ ] End-to-end path, error rate, latency, and business functions verified post-fix.
+- [ ] Incident report includes root cause, contributing factors, and action owners.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Vì sao HTTP 504 không đủ để kết luận ALB có lỗi?
-2. `dig` trả kết quả DNS nhưng `curl` timeout, nên kiểm tra lớp nào?
-3. Phân biệt `status` và `upstream_status` trong ALB access log.
-4. Tại sao backend Unhealthy không chắc chắn có nghĩa ALB không gửi request khi tất cả backend đều Unhealthy?
-5. Pod `Pending` và `ImagePullBackOff` khác nhau về nhánh chẩn đoán thế nào?
-6. Pod Ready nhưng Service không có EndpointSlice: nên kiểm tra gì?
-7. Khi ECS SSH timeout, vì sao không nên mở 22 từ `0.0.0.0/0`?
-8. TCP connect RDS thành công đã chứng minh JDBC user, TLS và SQL hoạt động chưa?
-9. Hikari pending cao nhưng SQL execution nhanh gợi ý gì?
-10. Vì sao không pin IP đã resolve của RDS thay cho endpoint?
-11. OSS 403 cần bằng chứng nào ngoài HTTP status?
-12. Lỗi CORS trong browser có luôn tái hiện bằng `curl GET` không?
-13. Khi SLS query ra 0, các nguyên nhân có thể là gì?
-14. Vì sao retry request tạo đơn sau timeout mà không có idempotency key nguy hiểm?
-15. Với SEV-1, ưu tiên mitigation an toàn hay root cause hoàn hảo?
-16. ActionTrail và ARMS cung cấp hai loại thông tin khác nhau nào?
-17. SAE publish thành công nhưng app chưa Ready: phải xem trạng thái gì?
-18. Chỉ thử `curl localhost` thành công có đủ đóng incident không?
+1. Why is HTTP 504 insufficient to conclude ALB is at fault?
+2. `dig` resolves DNS, yet `curl` times out—which layers should you inspect?
+3. Distinguish `status` from `upstream_status` in ALB access logs.
+4. Why does backend Unhealthy not guarantee ALB sends zero requests when all backends are Unhealthy?
+5. How do Pod `Pending` and `ImagePullBackOff` differ in their diagnostic branches?
+6. Pod is Ready, yet the Service has no EndpointSlice: what should you inspect?
+7. When ECS SSH times out, why should you not open port 22 from `0.0.0.0/0`?
+8. Does a successful TCP connect to RDS prove JDBC user, TLS, and SQL work?
+9. What do high Hikari pending counts with fast SQL execution suggest?
+10. Why should you not pin resolved RDS IPs instead of using the endpoint?
+11. What evidence besides HTTP status is needed for OSS 403?
+12. Does a browser CORS error always reproduce with `curl GET`?
+13. What are possible causes when an SLS query returns 0 results?
+14. Why is retrying an order-creation request after a timeout without an idempotency key dangerous?
+15. During a SEV-1, do you prioritize safe mitigation or finding the perfect root cause?
+16. What two different types of information do ActionTrail and ARMS provide?
+17. SAE publish succeeded, yet the app is not Ready: what statuses must you inspect?
+18. Is a successful `curl localhost` enough to close an incident?
 
-**Gợi ý:** (1) 504 có thể do app/downstream chậm. (2) TCP/TLS/route/firewall. (3) Client response và backend response. (4) ALB có hành vi fail-open theo điều kiện. (5) Scheduling và image pull. (6) Selector/labels/targetPort. (7) Tăng bề mặt tấn công; dùng Workbench/diagnostics và giới hạn IP. (8) Chưa. (9) Pool wait/leak/concurrency. (10) Failover thay IP. (11) OSS ErrorCode/RequestId/role/policy/KMS/key. (12) Không, xem OPTIONS/Origin. (13) Time range/project/Logstore/index/ingestion. (14) Transaction có thể đã commit. (15) Mitigation an toàn, song song giữ bằng chứng. (16) Audit API và traces ứng dụng. (17) Application/change order/health. (18) Chưa, cần client path, metrics và smoke test.
+**Hints:** (1) 504 can come from slow app/downstream. (2) TCP/TLS/route/firewall. (3) Client response vs backend response. (4) ALB has conditional fail-open behavior. (5) Scheduling vs image pull. (6) Selector/labels/targetPort. (7) Expands attack surface; use Workbench/diagnostics and IP restrictions. (8) No. (9) Pool wait/leak/concurrency. (10) Failover changes IPs. (11) OSS ErrorCode/RequestId/role/policy/KMS/key. (12) No, inspect OPTIONS/Origin. (13) Time range/project/Logstore/index/ingestion. (14) Transaction may have already committed. (15) Safe mitigation while preserving evidence in parallel. (16) API audit events vs application traces. (17) Application/change order/health. (18) No; need client path, metrics, and smoke tests.
 
-## 19. Tài liệu tham khảo
+## 19. References
 
-Các nguồn chính thức dưới đây dùng để đối chiếu **sản phẩm, mã lỗi và đường chẩn đoán**. API, tính năng, region và cách hiển thị console có thể thay đổi, nên luôn xác minh theo môi trường đang vận hành.
+The official sources below serve as references for **products, error codes, and diagnostic paths**. APIs, features, regions, and console layouts can change, so always verify against your operating environment.
 
-1. [ALB — Troubleshoot health check failures](https://www.alibabacloud.com/help/en/slb/application-load-balancer/support/how-do-i-troubleshoot-health-check-errors) — path, port, SG, route và backend load.
-2. [ALB — Error status codes](https://www.alibabacloud.com/help/en/slb/application-load-balancer/support/alb-exception-status-code-description) — 502/503/504, `status` và `upstream_status`.
-3. [ALB — Configure and manage health checks](https://www.alibabacloud.com/help/en/slb/application-load-balancer/alb-health-check) — thresholds, trạng thái và fail-open.
-4. [ECS — Troubleshoot SSH connection failures](https://www.alibabacloud.com/help/en/ecs/troubleshooting-guidelines-when-you-cannot-remotely-log-on-to-a-linux-instance-through-ssh) — Workbench, security group và VNC.
-5. [ECS — Cloud Assistant execution results](https://www.alibabacloud.com/help/en/ecs/user-guide/check-execution-results-and-troubleshoot-common-issues) — Agent, invocation và errors.
-6. [ACK — Troubleshoot pod issues](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/pod-troubleshooting-1) — Pending, ImagePullBackOff và CrashLoopBackOff.
-7. [ACK — Pod troubleshooting SOP](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/support/pod-troubleshooting) — Events và các nhánh chẩn đoán.
+1. [ALB — Troubleshoot health check failures](https://www.alibabacloud.com/help/en/slb/application-load-balancer/support/how-do-i-troubleshoot-health-check-errors) — path, port, SG, route, and backend load.
+2. [ALB — Error status codes](https://www.alibabacloud.com/help/en/slb/application-load-balancer/support/alb-exception-status-code-description) — 502/503/504, `status`, and `upstream_status`.
+3. [ALB — Configure and manage health checks](https://www.alibabacloud.com/help/en/slb/application-load-balancer/alb-health-check) — thresholds, states, and fail-open.
+4. [ECS — Troubleshoot SSH connection failures](https://www.alibabacloud.com/help/en/ecs/troubleshooting-guidelines-when-you-cannot-remotely-log-on-to-a-linux-instance-through-ssh) — Workbench, security group, and VNC.
+5. [ECS — Cloud Assistant execution results](https://www.alibabacloud.com/help/en/ecs/user-guide/check-execution-results-and-troubleshoot-common-issues) — Agent, invocation, and errors.
+6. [ACK — Troubleshoot pod issues](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/pod-troubleshooting-1) — Pending, ImagePullBackOff, and CrashLoopBackOff.
+7. [ACK — Pod troubleshooting SOP](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/support/pod-troubleshooting) — Events and diagnostic branches.
 8. [RDS MySQL — Troubleshoot connection failures](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/troubleshoot-failures-in-connecting-to-an-apsaradb-rds-for-mysql-instance) — VPC, whitelist, DNS.
-9. [RDS — Troubleshoot instance connection issues](https://www.alibabacloud.com/help/en/rds/support/what-do-i-do-if-i-fail-to-connect-to-an-apsaradb-rds-instance) — lỗi MySQL và connectivity.
+9. [RDS — Troubleshoot instance connection issues](https://www.alibabacloud.com/help/en/rds/support/what-do-i-do-if-i-fail-to-connect-to-an-apsaradb-rds-instance) — MySQL errors and connectivity.
 10. [RDS — Diagnose connection issues](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/use-the-self-service-diagnostics-feature-for-an-apsaradb-rds-for-mysql-instance) — self-service connectivity.
-11. [OSS — Product documentation](https://www.alibabacloud.com/help/en/oss/) — ErrorCode, RAM/bucket policy, signature và RequestId.
-12. [SLS — Create indexes](https://www.alibabacloud.com/help/en/sls/create-indexes) — chỉ mục và dữ liệu lịch sử.
-13. [SLS — Query and analysis quick start](https://www.alibabacloud.com/help/en/sls/quick-guide-to-query-and-analysis) — index và log search.
-14. [CloudMonitor](https://www.alibabacloud.com/help/en/cms/) — metrics và alert.
+11. [OSS — Product documentation](https://www.alibabacloud.com/help/en/oss/) — ErrorCode, RAM/bucket policy, signature, and RequestId.
+12. [SLS — Create indexes](https://www.alibabacloud.com/help/en/sls/create-indexes) — indexes and historical data.
+13. [SLS — Query and analysis quick start](https://www.alibabacloud.com/help/en/sls/quick-guide-to-query-and-analysis) — index and log search.
+14. [CloudMonitor](https://www.alibabacloud.com/help/en/cms/) — metrics and alerts.
 15. [ARMS](https://www.alibabacloud.com/help/en/arms/) — application tracing.
 16. [ActionTrail](https://www.alibabacloud.com/help/en/actiontrail/) — audit API/config changes.
-17. [Kubernetes — Debug running Pods](https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/) — logs/events và chẩn đoán.
-18. [Spring Boot — Actuator endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html) — readiness, liveness và health checks.
+17. [Kubernetes — Debug running Pods](https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/) — logs/events and diagnostics.
+18. [Spring Boot — Actuator endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html) — readiness, liveness, and health checks.

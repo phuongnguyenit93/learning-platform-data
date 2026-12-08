@@ -1,45 +1,45 @@
-# Kiểm tra metadata và dùng dự án consumer để xác minh artifact trong Gradle
+# Verifying Metadata and Using a Consumer Project to Validate Artifacts in Gradle
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and goal
 
-Một thư viện Java có thể biên dịch và publish thành công, nhưng downstream project vẫn không thể sử dụng: tọa độ Maven sai, POM thiếu dependency bắc cầu, Gradle Module Metadata có variant không tương thích, JAR không chứa class mong đợi, hoặc consumer đang dùng một release cũ được cache. Vì vậy việc kiểm tra **Xuất bản artifact** không dừng ở việc nhìn thấy `BUILD SUCCESSFUL` của task `publish`.
+A Java library may compile and publish successfully, yet downstream projects still cannot use it: wrong Maven coordinates, POM missing a transitive dependency, Gradle Module Metadata carrying an incompatible variant, a JAR lacking expected classes, or consumers resolving a stale cached release. Therefore, verifying **Artifact Publishing** does not stop at seeing `BUILD SUCCESSFUL` from the `publish` task.
 
-Cần xác minh ba lớp:
+Three layers must be verified:
 
-1. **Artifact thực tế:** file JAR, sources/Javadoc, bytecode, checksums.
-2. **Metadata:** Maven POM, Gradle Module Metadata (`.module`), Maven repository layout và versions.
-3. **Hành vi consumer:** một Gradle build **độc lập** resolve module từ repository theo tọa độ `group:artifact:version`, biên dịch Java 17, chạy test và dùng đúng transitive dependencies.
+1. **Actual artifacts:** JAR files, sources/Javadoc, bytecode, checksums.
+2. **Metadata:** Maven POM, Gradle Module Metadata (`.module`), Maven repository layout, and versions.
+3. **Consumer behavior:** an **independent** Gradle build resolving the module from the repository by `group:artifact:version`, compiling on Java 17, running tests, and using the right transitive dependencies.
 
-Bài Knowledge thuộc nhóm **Xuất bản artifact** của **Build Tool Gradle**, sử dụng Gradle Kotlin DSL và Java 17. Ta tạo producer library tên `greeting-lib` và consumer application độc lập, xuất bản vào một Maven repository dạng thư mục. Producer dùng Commons Lang chỉ ở implementation; consumer không khai báo Commons Lang trực tiếp, nên kiểm tra runtime sẽ cho biết metadata bắc cầu có được publish đúng hay không.
+This Knowledge lesson belongs to the **Artifact Publishing** group of **Build Tool Gradle**, using Gradle Kotlin DSL and Java 17. We create a producer library named `greeting-lib` and a standalone consumer application, publishing to a directory-based Maven repository. The producer uses Commons Lang solely in its implementation; the consumer does not declare Commons Lang directly, so runtime verification reveals whether transitive metadata was published accurately.
 
-Sau khi học, bạn sẽ biết cách:
+After studying this lesson, you will know how to:
 
-- Cấu hình `java-library` và `maven-publish` với `MavenPublication`.
-- Dùng `from(components["java"])` để xuất bản cả JAR lẫn thông tin dependencies.
-- Xác minh groupId, artifactId, version, JAR, POM, `.module`, source/Javadoc.
-- Phân biệt POM Maven scopes `compile`/`runtime` và Gradle variants `apiElements`/`runtimeElements`.
-- Dùng `outgoingVariants`, `dependencies` và `dependencyInsight` để điều tra variant resolution.
-- Viết Gradle consumer fixture độc lập, test public API và transitive runtime classpath.
-- Phát hiện lỗi do caches, Maven local, repository URL, Java target và sai variant attributes.
-- Thiết kế staging-repository quality gate trước khi phát hành artifact chính thức.
+- Configure `java-library` and `maven-publish` with `MavenPublication`.
+- Use `from(components["java"])` to publish both the JAR and dependency information.
+- Verify `groupId`, `artifactId`, `version`, JAR, POM, `.module`, and sources/Javadoc.
+- Distinguish POM Maven scopes `compile`/`runtime` from Gradle variants `apiElements`/`runtimeElements`.
+- Use `outgoingVariants`, `dependencies`, and `dependencyInsight` to investigate variant resolution.
+- Write a standalone Gradle consumer fixture testing the public API and transitive runtime classpath.
+- Diagnose errors caused by caches, Maven local, repository URLs, Java targets, and wrong variant attributes.
+- Design a staging-repository quality gate prior to publishing an official artifact.
 
-## 2. Publication có những tệp nào?
+## 2. Which files does a publication contain?
 
-Với Java component và Maven Publish plugin, thư viện có thể tạo:
+With a Java component and the Maven Publish plugin, a library can produce:
 
-| File | Ý nghĩa | Kiểm tra chính |
+| File | Meaning | Main check |
 | --- | --- | --- |
-| `greeting-lib-1.0.0.jar` | Binary artifact chứa `.class` | Public API class/method có mặt |
-| `greeting-lib-1.0.0.pom` | Maven metadata | Coordinates, dependencies và scopes |
+| `greeting-lib-1.0.0.jar` | Binary artifact containing `.class` files | Public API classes/methods present |
+| `greeting-lib-1.0.0.pom` | Maven metadata | Coordinates, dependencies, and scopes |
 | `greeting-lib-1.0.0.module` | Gradle Module Metadata JSON | Variants, attributes, deps/capabilities |
-| `greeting-lib-1.0.0-sources.jar` | Source attachment | `.java` có trong JAR |
+| `greeting-lib-1.0.0-sources.jar` | Source attachment | `.java` files inside JAR |
 | `greeting-lib-1.0.0-javadoc.jar` | Documentation attachment | HTML API docs |
-| `.sha256`/`.sha512` sidecars | Artifact integrity data | Hash phù hợp trusted source |
-| `maven-metadata.xml` | Maven repository metadata | Versions/snapshots trong repo |
+| `.sha256`/`.sha512` sidecars | Artifact integrity data | Hashes match trusted source |
+| `maven-metadata.xml` | Maven repository metadata | Versions/snapshots in repo |
 
-**Đừng nhầm:** POM là mô tả một Maven module, `.module` là mô hình Gradle variant-aware resolution và `maven-metadata.xml` là metadata cấp repository/version listing. Chúng không thay thế cho nhau.
+**Do not confuse:** The POM describes a single Maven module, `.module` represents Gradle's variant-aware resolution model, and `maven-metadata.xml` is repository/version-listing metadata. They do not replace one another.
 
-Một Maven coordinate có ba thành phần:
+A Maven coordinate has three components:
 
 ~~~text
 groupId    = dev.example
@@ -50,7 +50,7 @@ Gradle dependency notation:
 dev.example:greeting-lib:1.0.0
 ~~~
 
-Repository layout chuyển dấu chấm của group thành đường dẫn:
+The repository layout turns dots in the group into directory paths:
 
 ~~~text
 repository/dev/example/greeting-lib/1.0.0/
@@ -61,11 +61,11 @@ repository/dev/example/greeting-lib/1.0.0/
     greeting-lib-1.0.0-javadoc.jar
 ~~~
 
-Có thể có checksum files cạnh từng artifact. File list này chỉ minh họa phần chính của một publication, không phải cam kết mọi repository đều có cùng sidecars.
+Checksum files may appear next to each artifact. This file list illustrates the core of a publication, not a promise that every repository stores identical sidecars.
 
-## 3. POM và Gradle Module Metadata khác nhau
+## 3. POM and Gradle Module Metadata differ
 
-Maven POM chứa tọa độ, dependencies, dependency scopes và các trường dự án:
+The Maven POM contains coordinates, dependencies, dependency scopes, and project fields:
 
 ~~~xml
 <groupId>dev.example</groupId>
@@ -73,27 +73,27 @@ Maven POM chứa tọa độ, dependencies, dependency scopes và các trường
 <version>1.0.0</version>
 ~~~
 
-Thông tin phụ thuộc xuất bản từ Gradle Java Library plugin thường map:
+Dependency metadata published from the Gradle Java Library plugin typically maps:
 
 - Producer `api(...)` -> Maven `compile` scope.
 - Producer `implementation(...)` -> Maven `runtime` scope.
 - Producer `runtimeOnly(...)` -> Maven `runtime` scope.
-- Producer `testImplementation(...)` -> không tự là production transitive dependency.
-- Một số trường hợp `compileOnlyApi`, constraints và feature variants cần xem mapping cụ thể.
+- Producer `testImplementation(...)` -> not automatically a production transitive dependency.
+- Special cases like `compileOnlyApi`, constraints, and feature variants require checking specific mappings.
 
-Gradle Module Metadata (`.module`) là JSON có component group/module/version và **các variants**. Gradle có thể dùng:
+Gradle Module Metadata (`.module`) is JSON containing component group/module/version and **variants**. Gradle can use:
 
-- `apiElements`: dùng cho Java compile/API consumption.
-- `runtimeElements`: dùng cho runtime consumption.
-- Các variants cho sources/Javadoc nếu component publish chúng.
-- Attributes như `org.gradle.usage`, `org.gradle.category`, `org.gradle.libraryelements`, `org.gradle.jvm.version`.
-- Dependencies, dependency constraints, capabilities hoặc rich versions.
+- `apiElements`: for Java compile/API consumption.
+- `runtimeElements`: for runtime consumption.
+- Variants for sources/Javadoc if the component publishes them.
+- Attributes such as `org.gradle.usage`, `org.gradle.category`, `org.gradle.libraryelements`, and `org.gradle.jvm.version`.
+- Dependencies, dependency constraints, capabilities, or rich versions.
 
-POM không biểu diễn đầy đủ mọi Gradle-specific feature. Vì vậy, nếu thư viện phục vụ cả Gradle và Maven, phải kiểm tra POM **và** `.module`, thậm chí dùng hai consumer fixtures riêng khi có variant/capability semantics phức tạp.
+The POM cannot fully express every Gradle-specific feature. Therefore, if a library serves both Gradle and Maven, inspect both the POM **and** `.module`—even running two separate consumer fixtures when complex variant/capability semantics exist.
 
-## 4. Thiết kế lab bằng hai build độc lập
+## 4. Designing the lab with two independent builds
 
-Ta không tạo `root settings.gradle.kts` include cả producer và consumer như subprojects. Cấu trúc:
+We do not create a `root settings.gradle.kts` including both producer and consumer as subprojects. Structure:
 
 ~~~text
 publishing-lab/
@@ -110,21 +110,21 @@ publishing-lab/
 │   ├── src/test/java/client/PublishedLibraryTest.java
 │   ├── gradlew, gradlew.bat
 │   └── gradle/wrapper/...
-└── repository/        (producer publish sẽ tạo)
+└── repository/        (created by producer publish)
 ~~~
 
-Điều kiện: Có Gradle Wrapper hợp lệ trong mỗi build, JDK 17 được Gradle tìm thấy qua toolchain hoặc resolver, và có Maven Central/mirror hợp lệ để tải Commons Lang và JUnit. Nếu tạo mới từ thư mục rỗng, trước tiên khởi tạo Wrapper theo quy trình tin cậy; không tải một `gradle-wrapper.jar` không rõ nguồn.
+Prerequisites: a valid Gradle Wrapper in each build, JDK 17 found by Gradle via toolchain or resolver, and a valid Maven Central/mirror to download Commons Lang and JUnit. If starting from empty directories, initialize the Wrapper through a trusted workflow first; never download an untrusted `gradle-wrapper.jar`.
 
-Ưu điểm của file repository `../repository`:
+Advantages of the `../repository` file repository:
 
-- Cách ly khỏi `~/.m2/repository` (Maven local) đã có artifacts từ những lần publish khác.
-- Dễ kiểm tra từng file POM/.module/JAR.
-- Consumer có thể được cấu hình chỉ dùng repo này cho group `dev.example`.
-- Trong CI có thể tạo workspace/repo tạm để test đúng candidate.
+- Isolated from `~/.m2/repository` (Maven local) which may hold artifacts from earlier publishes.
+- Easy to inspect each POM/`.module`/JAR file directly.
+- The consumer can be configured to use this repo exclusively for group `dev.example`.
+- In CI, a clean temporary workspace/repo can test the exact candidate.
 
-Với một release thật, thay file repository bằng một **staging repository** được quản lý; giữ nguyên ý tưởng consumer chỉ đọc artifacts đã publish.
+For a real release, replace the file repository with a managed **staging repository**, preserving the principle that the consumer reads only published artifacts.
 
-## 5. Producer: Gradle Java Library hoàn chỉnh
+## 5. Producer: complete Gradle Java Library
 
 **producer/settings.gradle.kts**
 
@@ -164,14 +164,14 @@ tasks.withType<JavaCompile>().configureEach {
 }
 
 dependencies {
-    // Dependency chỉ dùng bên trong method body.
+    // Dependency used only inside method bodies.
     implementation("org.apache.commons:commons-lang3:3.14.0")
 }
 
 publishing {
     publications {
         create<MavenPublication>("mavenJava") {
-            // Publish software component, không chỉ JAR rời.
+            // Publish the software component, not just a standalone JAR.
             from(components["java"])
 
             artifactId = "greeting-lib"
@@ -188,25 +188,25 @@ publishing {
     repositories {
         maven {
             name = "lab"
-            // Đường dẫn tương đối producer/../repository
+            // Relative path producer/../repository
             url = uri("../repository")
         }
     }
 }
 ~~~
 
-Các quyết định quan trọng:
+Key decisions:
 
-- `java-library` tạo Java software component với API/runtime variant separation.
-- `maven-publish` tạo các tasks generate POM/module và publish.
-- `group="dev.example"`, `artifactId="greeting-lib"`, `version="1.0.0"` tạo tọa độ Maven thật.
-- `rootProject.name="producer"` **không đồng nghĩa** artifactId `producer`, bởi publication override artifactId.
-- `from(components["java"])` lấy các artifacts/dependencies theo Java component. Nếu chỉ thêm `artifact(tasks.jar)`, POM có thể thiếu thông tin dependency contract.
-- `withSourcesJar()` và `withJavadocJar()` gắn secondary artifacts; `-sources.jar`/`-javadoc.jar` không thay primary `.jar`.
-- Java toolchain và `options.release.set(17)` quy định compiler/JVM target; consumer Java 11 không mặc định tương thích.
-- `implementation` giữ Commons Lang trong runtime dependency metadata nhưng không xuất ra compile API khi public signature không dùng type của nó.
+- `java-library` creates the Java software component with API/runtime variant separation.
+- `maven-publish` creates tasks to generate POM/module files and publish.
+- `group="dev.example"`, `artifactId="greeting-lib"`, `version="1.0.0"` form the actual Maven coordinates.
+- `rootProject.name="producer"` **does not mean** `artifactId` is `producer`, because the publication overrides `artifactId`.
+- `from(components["java"])` pulls artifacts and dependencies from the Java component. Attaching only `artifact(tasks.jar)` can leave the POM missing the dependency contract.
+- `withSourcesJar()` and `withJavadocJar()` attach secondary artifacts; `-sources.jar`/`-javadoc.jar` do not replace the primary `.jar`.
+- Java toolchain and `options.release.set(17)` specify the compiler/JVM target; a Java 11 consumer is not compatible by default.
+- `implementation` keeps Commons Lang in runtime dependency metadata without leaking it into the compile API when the public signature does not use its types.
 
-### 5.1. Producer source Java 17
+### 5.1. Producer Java 17 source
 
 **producer/src/main/java/dev/example/greeting/Greeting.java**
 
@@ -229,19 +229,19 @@ public final class Greeting {
 }
 ~~~
 
-File phải được lưu UTF-8. Public API nhận `String`, trả `String`; `StringUtils` chỉ xuất hiện **trong implementation**, không phải trong public method signature. Vì vậy `implementation("commons-lang3")` là lựa chọn hợp lý, còn runtime của consumer phải có Commons Lang nếu gọi `message()`.
+Save the file in UTF-8. The public API accepts `String` and returns `String`; `StringUtils` appears **only in the implementation**, not in the public method signature. Therefore `implementation("commons-lang3")` is appropriate, while the consumer's runtime must have Commons Lang when calling `message()`.
 
-Trong lab này producer không có unit tests riêng; một thư viện thật nên có producer tests trước publish. Consumer contract test ở phần sau kiểm tra trực tiếp JAR đã xuất bản.
+In this lab the producer lacks separate unit tests; a real library should run producer tests before publishing. The consumer contract test in a later section directly exercises the published JAR.
 
-## 6. Sinh metadata và JAR ở producer
+## 6. Generating metadata and JAR at the producer
 
-Trong thư mục `producer/`:
+Inside `producer/`:
 
 ~~~bash
 ./gradlew clean build --console=plain
 ~~~
 
-Sau đó có thể sinh hai metadata files riêng để xem:
+Then you can generate the two metadata files separately for inspection:
 
 ~~~bash
 ./gradlew \
@@ -250,7 +250,7 @@ Sau đó có thể sinh hai metadata files riêng để xem:
   --console=plain
 ~~~
 
-Các tên task được tạo từ publication tên `mavenJava`. Gradle Maven Publish plugin thường lưu output như:
+Task names are generated from the publication named `mavenJava`. The Gradle Maven Publish plugin typically stores outputs at:
 
 ~~~text
 build/publications/mavenJava/
@@ -258,35 +258,35 @@ build/publications/mavenJava/
 └── module.json
 ~~~
 
-**Đây chỉ là generated intermediate metadata**, chưa chứng minh repository đã nhận chúng. Cần kiểm tra lại file đã publish sau khi chạy task publish.
+**These are only intermediate generated metadata**, not proof that the repository received them. Re-check the published files after running the publish task.
 
-### 6.1. Xem outgoingVariants
+### 6.1. Viewing `outgoingVariants`
 
 ~~~bash
 ./gradlew outgoingVariants --console=plain
 ~~~
 
-Task in variants/attributes của producer, ví dụ `apiElements`, `runtimeElements`, `sourcesElements`, `javadocElements`. Nó hữu ích để so với `.module` ở repository khi consumer gặp **No matching variant**.
+This task prints the producer's variants and attributes, such as `apiElements`, `runtimeElements`, `sourcesElements`, and `javadocElements`. It helps compare against `.module` in the repository when a consumer encounters **No matching variant**.
 
-Đừng suy luận `outgoingVariants` tự kiểm chứng remote Maven repository; đó là view của producer component model trong build hiện tại.
+Do not assume `outgoingVariants` verifies a remote Maven repository; it is strictly a view of the producer component model in the current build.
 
-### 6.2. Kiểm tra JAR từ producer
+### 6.2. Inspecting the producer JAR
 
 ~~~bash
 jar tf build/libs/producer-1.0.0.jar
 ~~~
 
-Tên local binary JAR thường dựa vào project name `producer`, trong khi published primary artifact sẽ có tên dựa trên `artifactId` là `greeting-lib`. Nếu producer đã tùy biến archiveFileName, phải xem tên file thật.
+The local binary JAR name typically derives from project name `producer`, whereas the published primary artifact takes its name from `artifactId` (`greeting-lib`). If the producer customized `archiveFileName`, check the actual filename.
 
-Trong file listing mong đợi có:
+Expected in the file listing:
 
 ~~~text
 dev/example/greeting/Greeting.class
 ~~~
 
-## 7. Publish vào Maven file repository
+## 7. Publishing to the Maven file repository
 
-Trong `producer/`:
+Inside `producer/`:
 
 ~~~bash
 ./gradlew publishMavenJavaPublicationToLabRepository \
@@ -299,19 +299,19 @@ PowerShell:
 .\gradlew.bat publishMavenJavaPublicationToLabRepository --console=plain
 ~~~
 
-Vì publication tên `mavenJava`, repo tên `lab`, Gradle tạo task này tự động. Task được nhắm **duy nhất một publication và một repository**.
+Because the publication is named `mavenJava` and the repo is named `lab`, Gradle generates this task automatically. The task targets **exclusively one publication and one repository**.
 
-Có thể dùng:
+You can run:
 
 ~~~bash
 ./gradlew publish --console=plain
 ~~~
 
-nếu chỉ có một repository. Nhưng khi build thật thêm nhiều publishing repositories, `publish` là aggregate task có thể publish vào nhiều nơi. Vì vậy staging/CI nên chọn explicit task để tránh vô tình publish production.
+when there is only one repository. However, when real builds add multiple publishing repositories, `publish` is an aggregate task that can publish to multiple places. Therefore staging/CI should pick the explicit task to avoid accidentally publishing to production.
 
-### 7.1. Kiểm tra files tại repository
+### 7.1. Inspecting files in the repository
 
-Từ `producer/`:
+From `producer/`:
 
 ~~~bash
 find ../repository/dev/example/greeting-lib \
@@ -324,7 +324,7 @@ cat ../repository/dev/example/greeting-lib/1.0.0/greeting-lib-1.0.0.module
 jar tf ../repository/dev/example/greeting-lib/1.0.0/greeting-lib-1.0.0.jar
 ~~~
 
-PowerShell tương đương:
+PowerShell equivalent:
 
 ~~~powershell
 Get-ChildItem ..\repository\dev\example\greeting-lib -Recurse -File
@@ -336,28 +336,28 @@ Get-Content ..\repository\dev\example\greeting-lib\1.0.0\greeting-lib-1.0.0.modu
 jar tf ..\repository\dev\example\greeting-lib\1.0.0\greeting-lib-1.0.0.jar
 ~~~
 
-File repository đã xuất bản mới là nguồn quan trọng để đánh giá publication. Không chỉ đọc POM trung gian dưới `build/publications` rồi kết luận remote/local repository đã có metadata đúng.
+The published repository files are what matter when evaluating a publication. Do not read only the intermediate POM under `build/publications` and assume the remote/local repository holds accurate metadata.
 
-## 8. Đọc Maven POM sau publish
+## 8. Reading the Maven POM after publishing
 
-Kiểm tra file:
+Inspect:
 
 ~~~text
 repository/dev/example/greeting-lib/1.0.0/greeting-lib-1.0.0.pom
 ~~~
 
-Những thứ cần xác minh:
+Items to verify:
 
 1. `<groupId>dev.example</groupId>`.
 2. `<artifactId>greeting-lib</artifactId>`.
 3. `<version>1.0.0</version>`.
 4. Dependency `org.apache.commons:commons-lang3:3.14.0`.
-5. Commons Lang có Maven `<scope>runtime</scope>` bởi producer khai báo `implementation`.
-6. Không có JUnit test libraries trong production runtime dependencies.
-7. Những POM fields bắt buộc bởi publishing repository (SCM, license, developers, description) đầy đủ nếu cần.
-8. Có metadata redirection marker khi Gradle sinh `.module` và POM theo convention.
+5. Commons Lang has Maven `<scope>runtime</scope>` because the producer declared `implementation`.
+6. No JUnit test libraries appear in production runtime dependencies.
+7. POM fields required by the publishing repository (SCM, license, developers, description) are complete where needed.
+8. Metadata redirection marker exists when Gradle generates `.module` and POM by convention.
 
-**Trích đoạn POM minh họa**:
+**Illustrative POM excerpt**:
 
 ~~~xml
 <project>
@@ -377,33 +377,33 @@ Những thứ cần xác minh:
 </project>
 ~~~
 
-Đây **không phải POM hoàn chỉnh** để thay file do Gradle sinh: POM thật có thể có XML namespace, `pom.name`, `description`, comments và các trường khác.
+This is **not a complete POM** to replace the Gradle-generated file: a real POM also includes XML namespaces, `pom.name`, `description`, comments, and other fields.
 
-### 8.1. Vì sao Commons Lang nằm ở runtime scope?
+### 8.1. Why is Commons Lang in runtime scope?
 
-Public API là:
+The public API is:
 
 ~~~java
 public static String message(String name)
 ~~~
 
-Consumer compiler chỉ cần biết `Greeting` và `String`, nhưng method body của Greeting dùng `StringUtils` khi chạy. Java Library plugin biết `implementation` là implementation detail; thông tin này được phản ánh trong Gradle runtime variant và Maven POM runtime scope.
+The consumer compiler needs only `Greeting` and `String`, while `Greeting`'s method body calls `StringUtils` at runtime. The Java Library plugin understands `implementation` is an implementation detail; this is reflected in the Gradle runtime variant and Maven POM `runtime` scope.
 
-Nếu public method nhận/trả type của một external library, ví dụ `Pair<String,String>`, dependency tương ứng có thể phải được khai báo `api` để consumer compile nhận được type đó. Khi sửa API, phải publish **version mới** và thử consumer compile lại.
+If a public method accepts or returns a type from an external library, such as `Pair<String,String>`, the corresponding dependency may need to be declared `api` so consumer compilation sees that type. When changing the API, publish a **new version** and re-test consumer compilation.
 
-### 8.2. POM không tự kiểm chứng JAR
+### 8.2. A POM alone does not validate the JAR
 
-POM đúng group/version/dependencies nhưng primary JAR thiếu `Greeting.class` vẫn là publication hỏng. Vì thế sau POM còn phải đọc JAR và chạy consumer compile/test/runtime.
+A POM with accurate group/version/dependencies yet a primary JAR missing `Greeting.class` is still a broken publication. That is why after checking the POM you must still inspect the JAR and run consumer compile/test/runtime checks.
 
-## 9. Đọc Gradle Module Metadata `.module`
+## 9. Reading Gradle Module Metadata `.module`
 
-Mở:
+Open:
 
 ~~~text
 repository/dev/example/greeting-lib/1.0.0/greeting-lib-1.0.0.module
 ~~~
 
-File JSON có `component` và `variants`. Trích đoạn cấu trúc:
+The JSON file has `component` and `variants`. Structural excerpt:
 
 ~~~json
 {
@@ -439,30 +439,30 @@ File JSON có `component` và `variants`. Trích đoạn cấu trúc:
 }
 ~~~
 
-Đây chỉ là sơ đồ giản lược để đọc hiểu, **không phải metadata JSON đầy đủ để ghi đè vào repository**. Gradle sinh thêm `files`/URLs/hashes, capabilities, category, libraryelements, JVM target, sources/javadoc variants và các fields khác tùy plugin/Gradle version.
+This is merely a simplified outline for comprehension, **not full metadata JSON to overwrite into a repository**. Gradle also outputs `files`/URLs/hashes, capabilities, category, `libraryelements`, JVM target, sources/javadoc variants, and other fields depending on plugin/Gradle version.
 
 Checklist:
 
-- `component` trùng POM: `dev.example:greeting-lib:1.0.0`.
-- `apiElements` có Java API attributes, được compileClasspath chọn.
-- `runtimeElements` có Java runtime attributes, truyền Commons Lang đúng.
-- `org.gradle.jvm.version` phản ánh Java 17.
-- `files` cho biết JAR được variant publish, không trỏ sai classifier.
-- Additional variants/constraints/capabilities phù hợp nếu dự án có cấu hình nâng cao.
+- `component` matches the POM: `dev.example:greeting-lib:1.0.0`.
+- `apiElements` has Java API attributes, selected by `compileClasspath`.
+- `runtimeElements` has Java runtime attributes, propagating Commons Lang properly.
+- `org.gradle.jvm.version` reflects Java 17.
+- `files` shows the JAR published by the variant, without pointing to the wrong classifier.
+- Additional variants/constraints/capabilities match if the project uses advanced configurations.
 
-### 9.1. API variant và runtime variant
+### 9.1. API variant and runtime variant
 
-`apiElements` có thể **không chứa Commons Lang** vì producer dùng `implementation`, trong khi `runtimeElements` chứa nó. Đây chính là điều consumer sẽ kiểm tra qua hai configurations.
+`apiElements` will **omit Commons Lang** because the producer used `implementation`, whereas `runtimeElements` includes it. This is exactly what the consumer will verify across its two configurations.
 
-Không sửa `.module` bằng tay để đổi runtime deps hoặc JVM target. Source-of-truth là producer dependency declarations và publishing component model; metadata cần được Gradle sinh lại từ source rồi phát hành một version mới.
+Never hand-edit `.module` to change runtime deps or the JVM target. The source of truth is the producer's dependency declarations and publishing component model; metadata must be regenerated by Gradle from source and released as a new version.
 
 ### 9.2. No matching variant
 
-Nếu Gradle báo `No matching variant of dev.example:greeting-lib:1.0.0 was found`, các nguyên nhân có thể là consumer yêu cầu Java target/version khác, usage attributes không khớp hoặc producer thiếu variant. Đọc message Gradle về requested vs available variants, so `outgoingVariants` với **published `.module`**.
+If Gradle reports `No matching variant of dev.example:greeting-lib:1.0.0 was found`, possible causes include the consumer requesting a different Java target/version, mismatched usage attributes, or the producer missing a variant. Read Gradle's message comparing requested vs. available variants, and compare `outgoingVariants` with the **published `.module`**.
 
-Không chỉnh `org.gradle.jvm.version` từ 17 thành 11 chỉ để consumer Java 11 resolve được: binary thật vẫn target Java 17 và có thể gây `UnsupportedClassVersionError`.
+Never change `org.gradle.jvm.version` from 17 to 11 just so a Java 11 consumer can resolve it: the actual binary still targets Java 17 and may throw `UnsupportedClassVersionError`.
 
-## 10. Consumer: project độc lập tải Maven module
+## 10. Consumer: independent project resolving the Maven module
 
 **consumer/settings.gradle.kts**
 
@@ -501,7 +501,7 @@ tasks.withType<JavaCompile>().configureEach {
 }
 
 dependencies {
-    // Dependency tới publication, không phải local source project.
+    // Dependency on the publication, not a local source project.
     implementation("dev.example:greeting-lib:1.0.0")
 
     testImplementation(platform("org.junit:junit-bom:5.10.2"))
@@ -518,16 +518,16 @@ tasks.test {
 }
 ~~~
 
-Những điểm quan trọng:
+Key points:
 
-- `maven { url=uri("../repository") }` trỏ đúng Maven repository đã publish.
-- `content.includeGroup("dev.example")` chỉ cho repo đó phục vụ group test; Commons Lang/JUnit sẽ đến từ Maven Central.
-- `implementation("dev.example:greeting-lib:1.0.0")` kiểm thử module coordinates.
-- Consumer **không khai báo Commons Lang trực tiếp**: đó là phép thử cho dependency bắc cầu.
-- Consumer Java toolchain 17 tương thích với producer.
-- `application` tạo task `run`, còn `tasks.test` dùng JUnit Platform.
+- `maven { url=uri("../repository") }` points to the exact published Maven repository.
+- `content.includeGroup("dev.example")` restricts that repo to serving only the test group; Commons Lang/JUnit come from Maven Central.
+- `implementation("dev.example:greeting-lib:1.0.0")` tests the module coordinates.
+- The consumer **does not declare Commons Lang directly**: that tests transitive dependency resolution.
+- The consumer's Java 17 toolchain matches the producer.
+- `application` creates the `run` task, and `tasks.test` uses JUnit Platform.
 
-### 10.1. Java app của consumer
+### 10.1. Consumer Java app
 
 **consumer/src/main/java/client/Main.java**
 
@@ -570,9 +570,9 @@ class PublishedLibraryTest {
 }
 ~~~
 
-### 10.3. Chạy consumer
+### 10.3. Running the consumer
 
-Linux/macOS, từ `consumer/`:
+Linux/macOS, from `consumer/`:
 
 ~~~bash
 ./gradlew clean test run --console=plain
@@ -584,19 +584,19 @@ PowerShell:
 .\gradlew.bat clean test run --console=plain
 ~~~
 
-**Stdout chính xác từ `client.Main`:**
+**Exact stdout from `client.Main`:**
 
 ~~~text
 Xin chào, Gradle!
 ~~~
 
-JUnit có một test method, kỳ vọng pass. Gradle sẽ có thêm task logs tùy phiên bản, console mode và cache; không có một đoạn `BUILD SUCCESSFUL` hoặc dòng thông báo JUnit cố định giữa mọi máy.
+JUnit has one test method, expected to pass. Gradle will also emit task logs depending on version, console mode, and cache; there is no single fixed `BUILD SUCCESSFUL` or JUnit output line across every machine.
 
-Consumer compile có thể pass nếu primary JAR chứa Greeting. Consumer test/runtime còn gọi `StringUtils`, giúp xác minh Commons Lang được truyền qua metadata.
+Consumer compilation passes if the primary JAR contains `Greeting`. Consumer tests and runtime also invoke `StringUtils`, verifying that Commons Lang was propagated via metadata.
 
-## 11. Kiểm tra dependency graph từ consumer
+## 11. Inspecting the dependency graph from the consumer
 
-Trong `consumer/`:
+Inside `consumer/`:
 
 ~~~bash
 ./gradlew dependencies \
@@ -608,16 +608,16 @@ Trong `consumer/`:
   --console=plain
 ~~~
 
-### 11.1. Kỳ vọng compileClasspath
+### 11.1. Expected `compileClasspath`
 
 ~~~text
 compileClasspath
 \--- dev.example:greeting-lib:1.0.0
 ~~~
 
-Đây là trích đoạn minh họa. Commons Lang **không cần** nằm trong compileClasspath của consumer do dependency chỉ là `implementation` ở producer và public signature không lộ type từ Commons Lang.
+This is an illustrative excerpt. Commons Lang **does not need** to appear on the consumer's `compileClasspath` because the dependency is only `implementation` in the producer and the public signature exposes no Commons Lang types.
 
-### 11.2. Kỳ vọng runtimeClasspath
+### 11.2. Expected `runtimeClasspath`
 
 ~~~text
 runtimeClasspath
@@ -625,9 +625,9 @@ runtimeClasspath
      \--- org.apache.commons:commons-lang3:3.14.0
 ~~~
 
-Nếu version được nâng bởi constraints/conflict resolution khác của consumer, version actual có thể khác; điều cần xác minh là Commons Lang được kéo vào runtime graph **từ published metadata**.
+If the version is upgraded by other consumer constraints or conflict resolution, the actual version may differ; what must be verified is that Commons Lang is pulled into the runtime graph **from published metadata**.
 
-### 11.3. dependencyInsight
+### 11.3. `dependencyInsight`
 
 ~~~bash
 ./gradlew dependencyInsight \
@@ -641,25 +641,25 @@ Nếu version được nâng bởi constraints/conflict resolution khác của c
   --console=plain
 ~~~
 
-`dependencyInsight` hiển thị selected module, version/selection reasons và đường dependency. Đây là nguồn để điều tra transitive dependency bị thiếu hoặc version khác dự kiến.
+`dependencyInsight` displays the selected module, version/selection reasons, and dependency path. This is the primary tool for investigating missing transitive dependencies or unexpected versions.
 
-Đừng nhìn `build.gradle.kts` của producer rồi khẳng định consumer sẽ chọn cùng version trong mọi circumstances. BOM/platform, constraints, metadata rules và locks của consumer có thể tham gia resolution.
+Do not look at the producer's `build.gradle.kts` and assume every consumer selects the exact same version in all circumstances. A consumer's BOM/platform, constraints, metadata rules, and locks can participate in resolution.
 
-## 12. Kiểm tra binary artifact bằng JDK tools
+## 12. Inspecting the binary artifact with JDK tools
 
-Tại `producer/` sau publish:
+At `producer/` after publishing:
 
 ~~~bash
 jar tf ../repository/dev/example/greeting-lib/1.0.0/greeting-lib-1.0.0.jar
 ~~~
 
-Trong listing phải có:
+The listing must include:
 
 ~~~text
 dev/example/greeting/Greeting.class
 ~~~
 
-Để kiểm tra public API:
+To inspect the public API:
 
 ~~~bash
 javap \
@@ -667,17 +667,17 @@ javap \
   dev.example.greeting.Greeting
 ~~~
 
-Dòng method expected trong output:
+Expected method line in output:
 
 ~~~text
 public static java.lang.String message(java.lang.String);
 ~~~
 
-Đoạn trên là **dòng cần quan sát**, không phải toàn bộ stdout của `javap`, vì các dòng khác và format có thể phụ thuộc JDK.
+This is the **line to look for**, not the full stdout of `javap`, as other lines and formatting depend on the JDK.
 
-Với class target Java 17, `javap -v` có thể hiện **major version 61**. Bytecode Java 17 không chạy trên JVM Java 11; một consumer target Java 11 có thể gặp variant mismatch hoặc class version error.
+For classes targeting Java 17, `javap -v` shows **major version 61**. Java 17 bytecode cannot run on a Java 11 JVM; a consumer targeting Java 11 may hit a variant mismatch or class version error.
 
-### 12.1. Sources/Javadoc JAR
+### 12.1. Sources/Javadoc JARs
 
 ~~~bash
 jar tf ../repository/dev/example/greeting-lib/1.0.0/greeting-lib-1.0.0-sources.jar
@@ -685,37 +685,37 @@ jar tf ../repository/dev/example/greeting-lib/1.0.0/greeting-lib-1.0.0-sources.j
 jar tf ../repository/dev/example/greeting-lib/1.0.0/greeting-lib-1.0.0-javadoc.jar
 ~~~
 
-Trong sources JAR kỳ vọng có `dev/example/greeting/Greeting.java`. Javadoc JAR chứa HTML/API pages nếu Javadoc task hoàn thành. Không nhầm `sources.jar` và `javadoc.jar` với binary JAR thực thi.
+The sources JAR is expected to contain `dev/example/greeting/Greeting.java`. The Javadoc JAR contains HTML/API pages if the `javadoc` task completed. Do not confuse `sources.jar` and `javadoc.jar` with the executable binary JAR.
 
-### 12.2. Maven POM không tự chứng minh JAR đúng
+### 12.2. A Maven POM does not prove the JAR is right
 
-POM có đúng metadata nhưng JAR thiếu `Greeting.class` vẫn là publication hỏng. Cần kiểm tra **files thực tế** cùng với các contract tests ở consumer.
+A POM with valid metadata while the JAR lacks `Greeting.class` is still a broken publication. Inspect **the actual files** alongside consumer contract tests.
 
-## 13. Ba thử nghiệm âm để chứng minh consumer đang dùng publication
+## 13. Three negative tests to prove the consumer uses the publication
 
-Thực hiện trong một bản sao lab; sau thử phải khôi phục consumer dependency.
+Perform these in a copy of the lab; restore the consumer dependency afterward.
 
-### 13.1. Đổi artifactId sai
+### 13.1. Wrong `artifactId`
 
-Thay dependency thành:
+Change the dependency to:
 
 ~~~kotlin
 implementation("dev.example:producer:1.0.0")
 ~~~
 
-Nếu file repository chỉ có `greeting-lib`, Gradle không tìm thấy module. Điều này cho thấy project name và Maven artifactId không phải lúc nào cũng giống nhau.
+Because the file repository has only `greeting-lib`, Gradle cannot find the module. This shows that project name and Maven `artifactId` are not always identical.
 
-### 13.2. Đổi version chưa publish
+### 13.2. Unpublished version
 
 ~~~kotlin
 implementation("dev.example:greeting-lib:1.0.1")
 ~~~
 
-Nếu repository chỉ có `1.0.0`, consumer không resolve được. Nó chứng minh không có một project dependency ngầm cung cấp classes bất kể tọa độ.
+Because the repository has only `1.0.0`, the consumer cannot resolve it. This proves no hidden project dependency is supplying classes regardless of coordinates.
 
-### 13.3. Thêm binary JAR như file dependency
+### 13.3. Adding the binary JAR as a file dependency
 
-Trong một fixture độc lập:
+In an independent fixture:
 
 ~~~kotlin
 dependencies {
@@ -725,24 +725,24 @@ dependencies {
 }
 ~~~
 
-File dependency trực tiếp không tự đọc POM/`.module` để biết Commons Lang là transitive runtime dependency. Nếu không có Commons Lang từ nguồn khác, compile consumer vẫn có thể pass nhưng run có thể fail với:
+A direct file dependency does not read POM/`.module` to learn that Commons Lang is a transitive runtime dependency. Without Commons Lang from another source, consumer compilation can still pass, yet running fails with:
 
 ~~~text
 java.lang.NoClassDefFoundError:
   org/apache/commons/lang3/StringUtils
 ~~~
 
-Đây là symptom **nếu metadata bắc cầu không có**, không phải stdout expected của bài lab hoàn chỉnh. Nó giải thích vì sao chỉ kiểm tra JAR chưa đủ.
+This is the symptom **when transitive metadata is absent**, not expected stdout of the completed lab. It explains why inspecting only the JAR is insufficient.
 
-## 14. Maven local, cache và version bất biến
+## 14. Maven local, caching, and immutable versions
 
-`publishToMavenLocal` có thể hữu ích cho thử nghiệm thủ công:
+`publishToMavenLocal` can be useful for manual testing:
 
 ~~~bash
 ./gradlew publishToMavenLocal
 ~~~
 
-Consumer lúc ấy dùng:
+The consumer then uses:
 
 ~~~kotlin
 repositories {
@@ -751,21 +751,21 @@ repositories {
 }
 ~~~
 
-Đây là **cấu hình thay thế** cho file repo bài lab, không cần dùng đồng thời cả hai. Maven local thường ở `~/.m2/repository` và có thể lưu artifact cùng tọa độ từ lần thử trước.
+This is an **alternative configuration** to the lab's file repo—no need to use both together. Maven local normally resides at `~/.m2/repository` and may store artifacts with the same coordinates from prior attempts.
 
-Những hiểu nhầm cần tránh:
+Misconceptions to avoid:
 
-- `publish` **không tự thực hiện** `publishToMavenLocal`; chúng là các tasks khác nhau.
-- `--refresh-dependencies` có thể giúp chẩn đoán một số tình huống cache, nhưng **không phải chiến lược release versioning**.
-- Overwrite cùng release `1.0.0` bằng bytes khác làm consumers/caches có kết quả khác nhau.
-- Trong CI, dùng version candidate riêng và repository staging sạch.
-- Khi test pass, promote **cùng bytes** vào release repository; nếu rebuild lại sau test thì cần re-verify.
+- `publish` **does not automatically run** `publishToMavenLocal`; they are separate tasks.
+- `--refresh-dependencies` helps diagnose certain cache scenarios, yet **is not a release versioning strategy**.
+- Overwriting the same `1.0.0` release with different bytes leaves consumers/caches with inconsistent results.
+- In CI, use a dedicated candidate version and a clean staging repository.
+- When tests pass, promote **the exact same bytes** to the release repository; if rebuilding after tests, re-verify.
 
-Không đẩy Maven local cache của developer lên CI hoặc dùng nó làm nguồn duy nhất chứng minh release mới đã được publish.
+Never push a developer's Maven local cache to CI or use it as the sole proof that a new release was published.
 
-## 15. Version, scope và Gradle metadata là hợp đồng public API
+## 15. Versions, scopes, and Gradle metadata are part of the public API contract
 
-Giả sử một library có:
+Suppose a library has:
 
 ~~~kotlin
 dependencies {
@@ -774,145 +774,145 @@ dependencies {
 }
 ~~~
 
-Đây là các tọa độ **giả định để giải thích**, không phải dependencies cần thêm vào lab.
+These are **hypothetical coordinates for explanation**, not dependencies to add to the lab.
 
-`public-types` được lộ qua API nên consumer compile cần nó; POM thường map compile scope. `internal-tool` chỉ phục vụ method body nên consumer runtime cần nó, nhưng compile không cần; POM thường map runtime scope.
+`public-types` is exposed via the API, so consumer compilation needs it; the POM usually maps it to `compile` scope. `internal-tool` serves only method bodies, so consumer runtime needs it while compilation does not; the POM usually maps it to `runtime` scope.
 
-Nếu public method signature chứa một class của `internal-tool` mà producer vẫn khai báo `implementation`, consumer compile có thể fail vì class đó thiếu. Cách khắc phục là sửa producer thành `api`, **publish version mới**, rồi kiểm thử lại consumer. Đừng sửa từng consumer bằng cách khai báo bù dependency khi metadata contract của library sai.
+If a public method signature exposes a class from `internal-tool` while the producer declares it `implementation`, consumer compilation can fail because that class is missing. The fix is changing the producer to `api`, **publishing a new version**, and re-testing the consumer. Never patch individual consumers by manually adding missing dependencies when the library's metadata contract is wrong.
 
 ### 15.1. `runtimeOnly`, `compileOnly`, `compileOnlyApi`
 
-- `runtimeOnly`: dependency chỉ cần lúc chạy.
-- `compileOnly`: dependency cần để compile producer nhưng không tự là runtime dep.
-- `compileOnlyApi`: dependency cần compile public API consumer nhưng không cần runtime theo Java Library model.
+- `runtimeOnly`: dependency needed only at runtime.
+- `compileOnly`: dependency needed to compile the producer, not automatically a runtime dep.
+- `compileOnlyApi`: dependency needed to compile the consumer's public API, not needed at runtime under the Java Library model.
 
-Khi có dependency loại này, phải kiểm tra cả API/runtime variants và Maven POM vì mapping có giới hạn.
+When using these dependency types, inspect both API/runtime variants and the Maven POM because mapping has limitations.
 
-### 15.2. Version Mapping và BOM
+### 15.2. Version Mapping and BOMs
 
-Gradle Maven Publish có `versionMapping` cho trường hợp muốn ghi resolved versions vào POM thay declared versions. Nếu producer dùng dynamic selectors, BOM/platform hay strict constraints, POM có thể không phản ánh đầy đủ sự khác biệt của Gradle resolution.
+Gradle Maven Publish provides `versionMapping` when you want to record resolved versions in the POM instead of declared versions. If a producer uses dynamic selectors, BOMs/platforms, or strict constraints, a POM may not fully capture Gradle resolution differences.
 
-Trước release:
+Before a release:
 
-1. Xác định version thực sự muốn downstream consumers dùng.
-2. Đọc published POM và `.module`, không chỉ producer `dependencies`.
-3. Chạy consumer `dependencies`/`dependencyInsight`.
-4. Kiểm tra binary compatibility khi nâng transitive versions.
-5. Không nghĩ rằng producer `gradle.lockfile` tự được publish như lockfile của consumer.
+1. Determine the exact versions downstream consumers should receive.
+2. Read the published POM and `.module`, not just producer `dependencies`.
+3. Run consumer `dependencies`/`dependencyInsight`.
+4. Verify binary compatibility when bumping transitive versions.
+5. Do not assume the producer's `gradle.lockfile` is published automatically as a lockfile for consumers.
 
-Version Catalog giúp khai báo versions và aliases, nhưng **không thay Maven POM hoặc Gradle Module Metadata**.
+Version Catalogs help declare versions and aliases, but **do not replace the Maven POM or Gradle Module Metadata**.
 
-## 16. Các task của Maven Publish và khi nào dùng
+## 16. Maven Publish tasks and when to use them
 
-| Task | Ý nghĩa |
+| Task | Meaning |
 | --- | --- |
-| `generatePomFileForMavenJavaPublication` | Sinh Maven POM trung gian |
-| `generateMetadataFileForMavenJavaPublication` | Sinh Gradle `.module` trung gian |
-| `publishMavenJavaPublicationToLabRepository` | Gửi publication `mavenJava` đến repository `lab` |
-| `publish` | Gửi tất cả publications đến tất cả repositories được cấu hình |
-| `publishMavenJavaPublicationToMavenLocal` | Gửi một publication đến Maven local |
-| `publishToMavenLocal` | Gửi toàn bộ Maven publications đến Maven local |
-| `jar`, `sourcesJar`, `javadocJar` | Tạo các artifacts thuộc Java component |
+| `generatePomFileForMavenJavaPublication` | Generates intermediate Maven POM |
+| `generateMetadataFileForMavenJavaPublication` | Generates intermediate Gradle `.module` |
+| `publishMavenJavaPublicationToLabRepository` | Sends publication `mavenJava` to repository `lab` |
+| `publish` | Sends all publications to all configured repositories |
+| `publishMavenJavaPublicationToMavenLocal` | Sends one publication to Maven local |
+| `publishToMavenLocal` | Sends all Maven publications to Maven local |
+| `jar`, `sourcesJar`, `javadocJar` | Builds artifacts of the Java component |
 
-Một task như `publishMavenJavaPublicationToLabRepository` chỉ có nếu publication và repository names tương ứng đã được tạo. Nếu đổi `create<MavenPublication>("mavenJava")` sang tên khác, tên task cũng thay đổi.
+A task like `publishMavenJavaPublicationToLabRepository` exists only if the corresponding publication and repository names exist. If you rename `create<MavenPublication>("mavenJava")`, the task name changes too.
 
-### 16.1. Không dùng --dry-run để khẳng định upload
+### 16.1. Do not use `--dry-run` to claim an upload happened
 
 ~~~bash
 ./gradlew publishMavenJavaPublicationToLabRepository --dry-run
 ~~~
 
-Lệnh chỉ hiển thị graph, **không thực hiện publishing actions**. Hãy chạy publish thật rồi kiểm tra Maven repo.
+The command only prints the task graph and **executes no publishing actions**. Run an actual publish and inspect the Maven repo.
 
-### 16.2. Khi có nhiều repositories
+### 16.2. When multiple repositories exist
 
-Nếu `publishing.repositories` có staging và production, `publish` có thể publish cả hai. Dùng explicit `publish...To...Repository` và CI permissions để bảo đảm chỉ release job được upload production.
+If `publishing.repositories` has staging and production, `publish` can publish to both. Use explicit `publish...To...Repository` tasks and CI permissions to ensure only the release job uploads to production.
 
-## 17. Lỗi thường gặp và cách điều tra
+## 17. Common errors and how to investigate
 
-| Hiện tượng | Nguyên nhân có thể | Cách xác minh |
+| Symptom | Possible cause | How to verify |
 | --- | --- | --- |
-| Không có task publish | Chưa apply `maven-publish` | Xem plugins và `tasks --all` |
-| `components["java"]` không tìm thấy | Chưa có Java component | Dùng `java-library` hoặc component plugin phù hợp |
-| Sai tên task publish | Publication/repo không tên `mavenJava`/`lab` | So `publishing` DSL |
-| Publish xong nhưng repo không có POM | Sai URL, repo policy, task chỉ sinh metadata | Đọc repo file tree |
-| Consumer không tìm thấy module | group/artifact/version sai, repo chưa có artifact | So coordinates và repository path |
-| Consumer dùng artifact cũ | Maven local hoặc Gradle/proxy cache | Unique version, staging sạch |
-| Consumer compile pass nhưng run lỗi | Runtime transitive dependency thiếu | Kiểm tra POM scope, `.module`, runtimeClasspath |
-| POM thiếu Commons Lang | Publish JAR thủ công thay component | Dùng `from(components["java"])` |
-| POM lộ JUnit test libs | Test dependency scope sai | `testImplementation`, `testRuntimeOnly` |
-| `No matching variant` | Usage/JVM/category/capabilities mismatch | `.module`, `outgoingVariants`, consumer attributes |
-| Java 11 gặp class version error | Producer target Java 17 | Toolchain/release và javap |
-| Maven consumer fail, Gradle consumer pass | Variant semantics không đủ trong POM | Kiểm tra Maven POM và Maven fixture |
-| Gradle consumer fail, Maven consumer pass | Gradle-specific metadata mismatch | `.module` variants |
-| Sources/Javadoc jar không có | Chưa bật jar tasks hoặc task failed | `withSourcesJar`/`withJavadocJar` |
-| 401/403 khi upload remote | Auth/permissions sai | CI credentials và URL |
-| 409 Conflict | Repository không cho overwrite version | Tăng version, không overwrite |
-| Run sai artifact dù classpath có module | Composite build substitution | Bỏ `includeBuild` khỏi consumer fixture |
-| Test chạy mà không thấy Commons Lang | Runtime khác classpath đã suy đoán | `dependencyInsight`, actual `run` task |
-| Javadoc generation fail | Doclint/JDK/source docs lỗi | Sửa source/docs, chạy Javadoc lại |
-| Artifact checksum khác | Binary/cache/proxy/rebuild changed | So trusted checksums, build reproducibility |
-| `publish` thành công nhưng consumer fail | POM/.module/JAR sai hoặc repository stale | Inspect actual published files và consumer graph |
+| No publish tasks exist | `maven-publish` not applied | Check plugins and `tasks --all` |
+| `components["java"]` not found | No Java component | Use `java-library` or appropriate component plugin |
+| Wrong publish task name | Publication/repo not named `mavenJava`/`lab` | Compare `publishing` DSL |
+| Publish finishes yet repo has no POM | Wrong URL, repo policy, task only generated metadata | Read repo file tree |
+| Consumer cannot find module | Wrong group/artifact/version, artifact not in repo | Compare coordinates and repository path |
+| Consumer gets stale artifact | Maven local or Gradle/proxy cache | Unique version, clean staging |
+| Consumer compiles yet fails at runtime | Missing runtime transitive dependency | Check POM scope, `.module`, `runtimeClasspath` |
+| POM lacks Commons Lang | Manual JAR publish instead of component | Use `from(components["java"])` |
+| POM leaks JUnit test libs | Wrong test dependency scope | Use `testImplementation`, `testRuntimeOnly` |
+| `No matching variant` | Usage/JVM/category/capabilities mismatch | Inspect `.module`, `outgoingVariants`, consumer attributes |
+| Java 11 hits class version error | Producer targets Java 17 | Check toolchain/release and `javap` |
+| Maven consumer fails, Gradle passes | Variant semantics missing from POM | Inspect Maven POM and Maven fixture |
+| Gradle consumer fails, Maven passes | Gradle-specific metadata mismatch | Inspect `.module` variants |
+| Sources/Javadoc JAR missing | Jar tasks not enabled or task failed | Check `withSourcesJar`/`withJavadocJar` |
+| 401/403 on remote upload | Wrong auth/permissions | Check CI credentials and URL |
+| 409 Conflict | Repository forbids overwriting version | Bump version, do not overwrite |
+| Run uses wrong artifact despite module on classpath | Composite build substitution | Remove `includeBuild` from consumer fixture |
+| Test runs without seeing Commons Lang | Runtime classpath differs from assumed | Run `dependencyInsight`, actual `run` task |
+| Javadoc generation fails | Doclint/JDK/source doc errors | Fix source/docs, re-run Javadoc |
+| Artifact checksum differs | Binary/cache/proxy/rebuild changed | Compare trusted checksums, build reproducibility |
+| `publish` succeeds yet consumer fails | Wrong POM/`.module`/JAR or stale repository | Inspect actual published files and consumer graph |
 
-### 17.1. Quy trình xử lý một failure
+### 17.1. Failure handling workflow
 
-1. Kiểm tra producer groupId/artifactId/version.
-2. Chạy `outgoingVariants`, xem API/runtime variants.
-3. Kiểm tra `build/publications/mavenJava` generated outputs.
-4. Kiểm tra Maven repository **sau publish** có đúng artifacts.
-5. Đọc POM dependencies và `.module` attributes.
-6. Chạy consumer `dependencies` hai configurations.
-7. Chạy `dependencyInsight` cho module và dependency bắc cầu.
-8. Chạy consumer `clean test run`.
-9. Sửa nguyên nhân tại producer hoặc consumer toolchain/repo, publish version mới và re-test.
+1. Check producer `groupId`/`artifactId`/`version`.
+2. Run `outgoingVariants` and inspect API/runtime variants.
+3. Check generated outputs in `build/publications/mavenJava`.
+4. Check the Maven repository **after publishing** for the right artifacts.
+5. Read POM dependencies and `.module` attributes.
+6. Run consumer `dependencies` for both configurations.
+7. Run `dependencyInsight` for the module and transitive dependency.
+8. Run consumer `clean test run`.
+9. Fix the root cause in producer or consumer toolchain/repo, publish a new version, and re-test.
 
-Không loại bỏ dependency, force version hoặc sửa tay POM để làm CI xanh khi chưa xác định nguồn lỗi.
+Do not strip dependencies, force versions, or hand-edit the POM just to turn CI green without identifying the root cause.
 
-## 18. Cần test Maven consumer riêng khi nào?
+## 18. When should you test a separate Maven consumer?
 
-Một Gradle consumer có thể ưu tiên `.module`, còn Maven dùng POM. Nếu library phát hành để dùng cả hai công cụ, cần ít nhất:
+A Gradle consumer can prefer `.module`, whereas Maven uses the POM. If a library is published for both tools, at minimum:
 
-- Kiểm tra published POM có Maven compile/runtime scopes đúng.
-- Đảm bảo các types public API được cung cấp cho Maven compile.
-- Đảm bảo runtime dependencies có mặt cho Maven.
-- Nếu xuất bản feature variants/capabilities chỉ Gradle hiểu, tài liệu hóa giới hạn của Maven hoặc cung cấp artifacts phù hợp.
-- Chạy một Maven consumer fixture trên tọa độ staging khi đó là requirement của sản phẩm.
+- Verify the published POM has accurate Maven `compile`/`runtime` scopes.
+- Ensure public API types are supplied for Maven compile.
+- Ensure runtime dependencies are present for Maven.
+- If publishing feature variants/capabilities understood only by Gradle, document Maven limitations or supply appropriate artifacts.
+- Run a Maven consumer fixture against staging coordinates when required by the product.
 
-Việc test Gradle consumer pass không chứng minh tự động Maven consumer pass với mọi complex variants. Ngược lại, Maven consumer pass không chứng minh Gradle variant resolution đúng.
+Passing a Gradle consumer test does not automatically guarantee a Maven consumer passes for complex variants. Conversely, passing a Maven consumer test does not prove Gradle variant resolution is right.
 
-## 19. Multi-project: kiểm tra module nào được phát hành?
+## 19. Multi-project: checking which modules are published
 
-Trong monorepo `:core`, `:api`, `:app`, có thể có publication riêng cho từng library. Nếu `:api` dùng `project(":core")`, Gradle sẽ xuất bản module dependency metadata theo project publication coordinates khi configured đúng.
+In a monorepo with `:core`, `:api`, and `:app`, each library may have its own publication. If `:api` uses `project(":core")`, Gradle publishes module dependency metadata using project publication coordinates when configured properly.
 
-Những câu hỏi phải kiểm tra:
+Questions to verify:
 
-1. `:core` và `:api` có cùng repo staging không?
-2. Group/artifact/version của `:core` trong POM của `:api` có đúng không?
-3. Đã publish `:core` trước khi consumer resolve `:api` chưa?
-4. Published `.module` của `:api` có dependencies đúng trên API/runtime variants không?
-5. Consumer của `:api` có vô tình dùng included project substitution không?
+1. Do `:core` and `:api` publish to the same staging repo?
+2. Are `:core`'s group/artifact/version accurate in `:api`'s POM?
+3. Was `:core` published before the consumer resolves `:api`?
+4. Does `:api`'s published `.module` list the right dependencies on API/runtime variants?
+5. Is `:api`'s consumer accidentally using included-project substitution?
 
-Không nhầm `:app:build` (có thể dùng project dependencies) với bằng chứng đã publish POMs của mọi modules. Với mỗi publishable module quan trọng, dùng published-artifact consumer smoke test tương ứng.
+Do not confuse `:app:build` (which may use project dependencies) with proof that every module's POM was published. For each critical publishable module, run a corresponding published-artifact consumer smoke test.
 
-## 20. Security và reproducibility của publication
+## 20. Publication security and reproducibility
 
-Xuất bản là một phần của software supply chain:
+Publishing is part of the software supply chain:
 
-- **Pin Gradle Wrapper/JDK/toolchain**, kiểm tra nguồn binary build tool.
-- Dùng HTTPS repository và credentials trong secret store; không đặt secrets trong POM `description`, `url`, SCM fields hoặc log.
-- Bảo vệ release repository bằng quyền ghi và immutable version policy.
-- Dùng checksums/chữ ký theo yêu cầu để đối chiếu artifact bytes/nguồn ký.
-- Cân nhắc Dependency Verification của Gradle khi consume dependencies bên ngoài.
-- Dùng vulnerability scanning/SBOM cho module và transitive graph.
-- Không coi checksum khớp là bảo đảm API compatible hoặc không có CVE.
-- Chỉ promote **cùng bytes đã test** từ staging sang release, hoặc re-verify nếu buộc rebuild.
-- Lưu metadata/version/checksum/test report như release evidence.
+- **Pin Gradle Wrapper/JDK/toolchain**, verifying build tool binary sources.
+- Use HTTPS repositories and store credentials in a secret store; never put secrets in POM `description`, `url`, SCM fields, or logs.
+- Protect release repositories with write permissions and an immutable version policy.
+- Use checksums/signatures as required to verify artifact bytes/signing origin.
+- Consider Gradle's Dependency Verification when consuming external dependencies.
+- Run vulnerability scanning/SBOM generation for the module and its transitive graph.
+- Do not treat matching checksums as proof of API compatibility or absence of CVEs.
+- Promote **the exact tested bytes** from staging to release, or re-verify if forced to rebuild.
+- Archive metadata/version/checksum/test reports as release evidence.
 
-Một `gradle.lockfile` ở producer khóa dependency selection của build đó, **không tự biến thành lockfile áp dụng cho mọi consumer**. Consumers resolve theo published metadata, repositories, platforms, constraints và lock policies của chính họ.
+A `gradle.lockfile` in the producer locks dependency selection for that build, and **does not automatically become a lockfile enforced on every consumer**. Consumers resolve according to their own published metadata, repositories, platforms, constraints, and lock policies.
 
-## 21. CI pipeline đề xuất
+## 21. Recommended CI pipeline
 
-Một pipeline có các bước:
+A pipeline with these stages:
 
 ~~~text
 Checkout producer source
@@ -924,13 +924,13 @@ Producer compile + unit tests
 Generate JAR + POM + .module
           |
           v
-Publish candidate tới staging repository sạch
+Publish candidate to clean staging repository
           |
           v
-Kiểm tra POM/.module/JAR/sources/Javadoc/checksums
+Inspect POM/.module/JAR/sources/Javadoc/checksums
           |
           v
-Consumer độc lập resolve coordinates
+Independent consumer resolves coordinates
           |
           +-- compileClasspath -> apiElements
           +-- runtimeClasspath -> runtimeElements
@@ -941,10 +941,10 @@ Consumer độc lập resolve coordinates
 Optional Maven consumer + security checks
           |
           v
-Promote chính bytes đã test
+Promote exact tested bytes
 ~~~
 
-Shell script trong thư mục `publishing-lab/`:
+Shell script inside `publishing-lab/`:
 
 ~~~bash
 set -e
@@ -961,107 +961,107 @@ cd ../consumer
   --console=plain
 ~~~
 
-Đây là **CI lab local file repo**. Trong CI thật có thể cần job artifacts/staging URL thay vì dùng chung filesystem, và cần xử lý version uniqueness/credentials theo policy.
+This is a **local file-repo CI lab**. Real CI may need job artifacts/staging URLs instead of sharing a filesystem, and must handle version uniqueness and credentials per policy.
 
-**Điều kiện PASS** không chỉ là `publish` thành công, mà còn:
+**PASS criteria** go beyond `publish` succeeding:
 
-1. Published POM, `.module` và JAR đều tồn tại.
-2. Tọa độ module khớp consumer declaration.
-3. Primary JAR có public API class/method.
-4. API/runtime metadata dependencies/scopes đúng.
-5. Consumer độc lập compile và test/run pass.
-6. Java target tương thích.
-7. Không vô tình dùng `mavenLocal`, project dependency hay composite substitution.
-8. Release candidate immutable và checksums đúng theo chính sách.
+1. Published POM, `.module`, and JAR all exist.
+2. Module coordinates match the consumer declaration.
+3. Primary JAR contains public API classes/methods.
+4. API/runtime metadata dependencies/scopes are accurate.
+5. Standalone consumer compiles and passes tests/run.
+6. Java target is compatible.
+7. No accidental use of `mavenLocal`, project dependencies, or composite substitution.
+8. Release candidate is immutable and checksums comply with policy.
 
-## 22. Bài tập tự kiểm tra và đáp án
+## 22. Self-check exercises and answers
 
-**Câu 1.** Project tên `producer`, MavenPublication artifactId `greeting-lib`. Consumer yêu cầu gì?
+**Q1.** Project named `producer`, `MavenPublication` `artifactId` `greeting-lib`. What does the consumer request?
 
-**Đáp án:** `dev.example:greeting-lib:1.0.0`, không phải `dev.example:producer:1.0.0`.
+**A:** `dev.example:greeting-lib:1.0.0`, not `dev.example:producer:1.0.0`.
 
-**Câu 2.** Vì sao `from(components["java"])` quan trọng?
+**Q2.** Why is `from(components["java"])` important?
 
-**Đáp án:** Nó lấy Java artifacts và component dependency/variant metadata cho publication; upload một JAR rời không bảo đảm metadata bắc cầu.
+**A:** It captures Java artifacts and component dependency/variant metadata for the publication; uploading a bare JAR does not guarantee transitive metadata.
 
-**Câu 3.** Consumer compile được nhưng run fail do thiếu `StringUtils`. Phân tích gì trước?
+**Q3.** Consumer compiles yet fails at runtime missing `StringUtils`. What do you check first?
 
-**Đáp án:** Published POM `<scope>runtime</scope>`, `.module` runtimeElements và consumer runtimeClasspath; kiểm tra repository/cache, không vội thêm Commons Lang trực tiếp vào consumer.
+**A:** Published POM `<scope>runtime</scope>`, `.module` `runtimeElements`, and consumer `runtimeClasspath`; check repository/caches before hastily adding Commons Lang directly to the consumer.
 
-**Câu 4.** Maven POM và Gradle `.module` khác nhau thế nào?
+**Q4.** How do Maven POM and Gradle `.module` differ?
 
-**Đáp án:** POM là mô hình Maven dependencies/scopes; `.module` mô tả Gradle variants, attributes/capabilities và rich constraints.
+**A:** POM models Maven dependencies/scopes; `.module` describes Gradle variants, attributes/capabilities, and rich constraints.
 
-**Câu 5.** `publishToMavenLocal` có tự chạy khi gọi `publish` không?
+**Q5.** Does `publishToMavenLocal` run automatically when invoking `publish`?
 
-**Đáp án:** Không. Chúng là aggregate tasks riêng.
+**A:** No. They are separate aggregate tasks.
 
-**Câu 6.** Producer `implementation` dùng type chỉ trong method body; consumer compileClasspath có nhất thiết có dependency đó?
+**Q6.** Producer `implementation` uses a type only inside a method body; must the consumer's `compileClasspath` include that dependency?
 
-**Đáp án:** Không. Nhưng runtimeClasspath thường cần nó khi method chạy.
+**A:** No. However, `runtimeClasspath` typically needs it when the method executes.
 
-**Câu 7.** Consumer dùng `implementation(project(":producer"))` có chứng minh published POM đúng không?
+**Q7.** Does a consumer using `implementation(project(":producer"))` prove the published POM is right?
 
-**Đáp án:** Không. Project dependency có thể bỏ qua POM/.module của repository.
+**A:** No. Project dependencies bypass the repository's POM/`.module`.
 
-**Câu 8.** `--dry-run` của publish có upload artifact không?
+**Q8.** Does `publish --dry-run` upload artifacts?
 
-**Đáp án:** Không, chỉ xem task graph.
+**A:** No, it only previews the task graph.
 
-**Câu 9.** Maven consumer pass nhưng Gradle báo No matching variant. Xem gì?
+**Q9.** Maven consumer passes yet Gradle reports `No matching variant`. What do you inspect?
 
-**Đáp án:** `.module` variant attributes/capabilities/JVM target và consumer requested attributes.
+**A:** `.module` variant attributes/capabilities/JVM target and the consumer's requested attributes.
 
-**Câu 10.** Có thể sửa `org.gradle.jvm.version` trong `.module` từ 17 về 11 để Java 11 dùng JAR không?
+**Q10.** Can you edit `org.gradle.jvm.version` in `.module` from 17 to 11 so Java 11 uses the JAR?
 
-**Đáp án:** Không. Phải build binary tương thích Java 11 hoặc nâng consumer JVM.
+**A:** No. You must compile a Java 11-compatible binary or upgrade the consumer's JVM.
 
-**Câu 11.** `sources.jar` có thay primary `jar` khi chạy Java không?
+**Q11.** Does `sources.jar` replace the primary `jar` when running Java?
 
-**Đáp án:** Không. Sources chứa `.java`, primary JAR chứa `.class`.
+**A:** No. Sources contain `.java`; primary JAR contains `.class`.
 
-**Câu 12.** `gradle.lockfile` của producer có khóa consumer không?
+**Q12.** Does the producer's `gradle.lockfile` lock the consumer?
 
-**Đáp án:** Không. Consumer dùng policies/metadata và lock state của chính nó.
+**A:** No. Consumers use their own policies/metadata and lock states.
 
-**Câu 13.** Vì sao không overwrite release `1.0.0`?
+**Q13.** Why never overwrite release `1.0.0`?
 
-**Đáp án:** Cache/proxy/consumers có thể giữ bytes khác nhau cùng coordinates, làm mất tính tái hiện và audit trail.
+**A:** Caches/proxies/consumers may retain different bytes under the same coordinates, breaking reproducibility and audit trails.
 
-**Câu 14.** Kiểm chứng publication bằng hai công cụ khi hỗ trợ cả Gradle và Maven thế nào?
+**Q14.** How do you verify a publication across both tools when supporting both Gradle and Maven?
 
-**Đáp án:** Kiểm tra POM/.module và chạy Gradle consumer; dùng thêm Maven consumer fixture để kiểm thử Maven scopes.
+**A:** Inspect POM/`.module` and run a Gradle consumer; add a Maven consumer fixture to test Maven scopes.
 
-**Câu 15.** `jar tf` và `javap` giúp gì?
+**Q15.** What do `jar tf` and `javap` help verify?
 
-**Đáp án:** Xác minh JAR chứa class và public method/bytecode version như kỳ vọng.
+**A:** Confirming the JAR contains expected classes and public method/bytecode versions.
 
-**Câu 16.** Consumer test pass có chứng minh library không có lỗ hổng bảo mật không?
+**Q16.** Does a passing consumer test prove the library has no security vulnerabilities?
 
-**Đáp án:** Không. Cần security scanning, dependency verification/signing và các quality gates khác.
+**A:** No. Security scanning, dependency verification/signing, and additional quality gates are required.
 
-## 23. Checklist triển khai thực tế
+## 23. Practical implementation checklist
 
-1. Định danh module bằng groupId, artifactId, version.
-2. Dùng Java Library component và Maven Publish plugin đúng mục tiêu.
-3. Phân loại `api`/`implementation`/`runtimeOnly` phù hợp API contract.
-4. Sinh JAR, POM và Gradle Module Metadata.
-5. Kiểm tra outgoingVariants và Java target.
-6. Publish tới staging/file Maven repository sạch.
-7. Đọc **published** POM, `.module`, JAR, checksum files.
-8. Kiểm tra Maven scopes và Gradle variant dependencies.
-9. Kiểm tra sources/Javadoc nếu policy yêu cầu.
-10. Consumer độc lập chỉ dùng repository + module coordinates.
-11. Consumer compileClasspath và runtimeClasspath đúng.
-12. Consumer JUnit test và smoke run pass.
-13. Test Maven consumer nếu cần hỗ trợ Maven ecosystem.
-14. Không bypass bằng composite substitution/Maven local cache cũ.
-15. Không overwrite release version, dùng candidate version riêng.
-16. Bảo vệ credentials, repository permissions và signing.
-17. Lưu report/checksum/evidence của release.
-18. Promote đúng bytes đã kiểm thử.
+1. Identify the module with `groupId`, `artifactId`, and `version`.
+2. Use the Java Library component and Maven Publish plugin appropriately.
+3. Classify `api`/`implementation`/`runtimeOnly` to match the API contract.
+4. Generate JAR, POM, and Gradle Module Metadata.
+5. Check `outgoingVariants` and Java target.
+6. Publish to a clean staging/file Maven repository.
+7. Read **published** POM, `.module`, JAR, and checksum files.
+8. Verify Maven scopes and Gradle variant dependencies.
+9. Verify sources/Javadoc if required by policy.
+10. Standalone consumer uses only the repository + module coordinates.
+11. Consumer `compileClasspath` and `runtimeClasspath` match expectations.
+12. Consumer JUnit test and smoke run pass.
+13. Test a Maven consumer if supporting the Maven ecosystem.
+14. Do not bypass with composite substitution or stale Maven local caches.
+15. Never overwrite release versions; use dedicated candidate versions.
+16. Protect credentials, repository permissions, and signing.
+17. Store release reports/checksums/evidence.
+18. Promote the exact tested bytes.
 
-**Ghi nhớ:**
+**Remember:**
 
 ~~~text
 PRODUCER Java Component
@@ -1077,19 +1077,19 @@ Maven Repository
   JAR + POM + Gradle .module + sources/Javadoc
         |
         v
-CONSUMER độc lập
+Standalone CONSUMER
   implementation("dev.example:greeting-lib:1.0.0")
         |
-        +-- Compile bằng API variant
-        +-- Runtime có transitive implementation deps
-        +-- JUnit contract test và smoke run
+        +-- Compiles with API variant
+        +-- Runtime has transitive implementation deps
+        +-- JUnit contract test and smoke run
         |
         v
 PASS -> Release gate / Promotion
-FAIL -> Sửa producer metadata, tăng version, test lại
+FAIL -> Fix producer metadata, bump version, re-test
 ~~~
 
-## 24. Tài liệu chính thức
+## 24. Official documentation
 
 1. Gradle — Maven Publish Plugin: https://docs.gradle.org/current/userguide/publishing_maven.html
 2. Gradle — Publishing Setup: https://docs.gradle.org/current/userguide/publishing_setup.html
@@ -1104,4 +1104,4 @@ FAIL -> Sửa producer metadata, tăng version, test lại
 11. Apache Maven — POM Reference: https://maven.apache.org/pom.html
 12. Apache Maven — Repository Layout: https://maven.apache.org/repositories/layout.html
 
-**Lưu ý:** Các trang `current` phản ánh tài liệu Gradle hiện hành; khi áp dụng cho dự án thật, kiểm tra Gradle Wrapper và JDK cụ thể. XML POM và JSON `.module` rút gọn trong bài chỉ minh họa cách đọc, không thay output Gradle sinh. Điều được kiểm chứng phải là **publication đã có trong repository và được consumer dùng thật**.
+**Note:** `current` pages reflect current Gradle documentation; when applying to a real project, check your specific Gradle Wrapper and JDK. Abbreviated XML POM and JSON `.module` snippets in this lesson illustrate how to read them and do not replace Gradle-generated output. What must be verified is **the publication actually present in the repository and genuinely consumed by a consumer**.

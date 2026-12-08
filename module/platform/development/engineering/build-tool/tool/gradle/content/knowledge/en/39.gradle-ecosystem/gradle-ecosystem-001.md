@@ -1,49 +1,49 @@
-# Tích hợp Kotlin JVM và phối hợp Java, Kotlin trong một Gradle project
+# Integrating Kotlin JVM and Coordinating Java and Kotlin in a Gradle Project
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Nhiều ứng dụng JVM được viết bằng Java nhưng muốn sử dụng Kotlin cho API mới, dịch vụ, kiểm thử hoặc DSL nội bộ. Chuyển toàn bộ repository sang Kotlin trong một lần thường không cần thiết. **Gradle có thể biên dịch và đóng gói Java cùng Kotlin trong một project**, dùng chung dependency graph, Java toolchain, test lifecycle và runtime classpath.
+Many JVM applications are written in Java but want to use Kotlin for new APIs, services, tests, or internal DSLs. Migrating an entire repository to Kotlin all at once is often unnecessary. **Gradle can compile and package Java and Kotlin together in a single project**, sharing the same dependency graph, Java toolchain, test lifecycle, and runtime classpath.
 
-Tuy nhiên, “cả hai cùng chạy trên JVM” không có nghĩa chỉ cần đặt các tệp **.kt** cạnh **.java** rồi gọi javac. Kotlin và Java có compiler riêng, cách mô hình hóa nullability khác nhau, cách sinh các thành viên JVM khác nhau và các task Gradle cần được liên kết đúng.
+However, "both run on the JVM" does not mean you can just place **.kt** files next to **.java** files and invoke `javac`. Kotlin and Java have separate compilers, model nullability differently, generate JVM members differently, and require Gradle tasks to be wired properly.
 
-Bài thuộc **Build Tool Gradle**, nhóm **Hệ sinh thái Gradle**, với đề bài **“Tích hợp Kotlin JVM và phối hợp Java, Kotlin trong một project”**.
+This lesson belongs to **Build Tool Gradle**, group **Gradle Ecosystem**, with the topic **"Integrating Kotlin JVM and Coordinating Java and Kotlin in a Gradle Project"**.
 
-Sau bài học, bạn sẽ:
+After this lesson, you will:
 
-1. Phân biệt **Kotlin JVM plugin**, **Gradle Kotlin DSL** và **Kotlin Multiplatform plugin**.
-2. Áp dụng **org.jetbrains.kotlin.jvm** vào một build Groovy DSL hoặc Kotlin DSL.
-3. Hiểu mặc định **src/main/kotlin**, **src/main/java**, **src/test/kotlin**, **src/test/java**.
-4. Biết cách Gradle phối hợp **compileKotlin**, **compileJava**, **compileTestKotlin**, **compileTestJava**.
-5. Cấu hình **JDK toolchain 17**, Kotlin **jvmTarget**, Java bytecode target đồng nhất.
-6. Viết Kotlin gọi Java class và Java gọi Kotlin class, top-level function, object và default arguments.
-7. Hiểu **@file:JvmName**, **@JvmStatic**, **@JvmOverloads**, properties/getters, platform types và null safety.
-8. Tạo project hỗn hợp Java 17 + Kotlin JVM 2.4.21 có Java Main và hai test classes bằng Java/Kotlin.
-9. Chạy **Gradle Wrapper**, **test**, **run**, **jar**, **installDist**, kiểm tra stdout chính xác.
-10. Thử **javac/java** độc lập cho phần Java thuần và hiểu vì sao không thể biên dịch cả project Kotlin bằng javac.
-11. Phân biệt Kotlin stdlib, Kotlin Gradle plugin, Kotlin compiler/daemon và JUnit dependencies.
-12. Tránh lỗi **Inconsistent JVM-target compatibility**, **Unresolved reference**, **cannot find symbol**, **NoClassDefFoundError**.
-13. Phân tích dependency scope, source set, Java/Kotlin ABI, incremental compilation, build cache và CI.
-14. Biết khi nào cần **KSP**, **kapt**, Java annotationProcessor và cách di chuyển Java sang Kotlin an toàn.
-15. Đánh giá sự tương thích giữa Kotlin Gradle plugin, Gradle Wrapper, JDK và IDE, không nâng cấp chúng tùy tiện.
+1. Distinguish between the **Kotlin JVM plugin**, **Gradle Kotlin DSL**, and the **Kotlin Multiplatform plugin**.
+2. Apply **org.jetbrains.kotlin.jvm** to a Groovy DSL or Kotlin DSL build.
+3. Understand the default directories **src/main/kotlin**, **src/main/java**, **src/test/kotlin**, and **src/test/java**.
+4. Know how Gradle coordinates **compileKotlin**, **compileJava**, **compileTestKotlin**, and **compileTestJava**.
+5. Configure **JDK toolchain 17**, Kotlin **jvmTarget**, and consistent Java bytecode targets.
+6. Write Kotlin code that calls Java classes and Java code that calls Kotlin classes, top-level functions, objects, and default arguments.
+7. Understand **@file:JvmName**, **@JvmStatic**, **@JvmOverloads**, properties/getters, platform types, and null safety.
+8. Create a mixed Java 17 + Kotlin JVM 2.4.21 project with a Java Main class and two test classes in Java and Kotlin.
+9. Run the **Gradle Wrapper**, **test**, **run**, **jar**, and **installDist**, verifying exact stdout.
+10. Test standalone **javac/java** for the pure Java part and understand why the entire Kotlin project cannot be compiled with `javac`.
+11. Distinguish Kotlin stdlib, Kotlin Gradle plugin, Kotlin compiler/daemon, and JUnit dependencies.
+12. Avoid **Inconsistent JVM-target compatibility**, **Unresolved reference**, **cannot find symbol**, and **NoClassDefFoundError** errors.
+13. Analyze dependency scopes, source sets, Java/Kotlin ABI, incremental compilation, build cache, and CI.
+14. Know when **KSP**, **kapt**, or Java `annotationProcessor` is needed and how to safely migrate Java to Kotlin.
+15. Evaluate compatibility between the Kotlin Gradle plugin, Gradle Wrapper, JDK, and IDE without upgrading them arbitrarily.
 
-**Trọng tâm:** Một project có **hai ngôn ngữ nguồn** nhưng **một JVM application**, **một Gradle task graph** và **một bộ công cụ phát hành**.
+**Core focus:** A single project has **two source languages** but **one JVM application**, **one Gradle task graph**, and **one release toolchain**.
 
-## 2. Kotlin JVM plugin, Kotlin DSL và Kotlin Multiplatform là ba khái niệm khác nhau
+## 2. Kotlin JVM Plugin, Kotlin DSL, and Kotlin Multiplatform Are Three Different Concepts
 
-| Thành phần | Dùng vào việc gì? | Ví dụ |
+| Component | What is it used for? | Example |
 | --- | --- | --- |
-| **Kotlin JVM plugin** | Biên dịch file .kt thành JVM bytecode và tích hợp với Java plugin/task graph | id 'org.jetbrains.kotlin.jvm' |
-| **Gradle Kotlin DSL** | Viết Gradle build scripts bằng Kotlin thay vì Groovy | build.gradle.kts |
-| **Kotlin Multiplatform** | Tạo targets/source sets cho JVM, JS, Native, Wasm... | id 'org.jetbrains.kotlin.multiplatform' |
-| **Kotlin stdlib** | Các APIs/runtime classes Kotlin cần khi app chạy | org.jetbrains.kotlin:kotlin-stdlib |
-| **Kotlin compiler** | Dịch .kt thành .class / metadata | Kotlin compiler do plugin điều phối |
-| **Kotlin daemon** | Tiến trình compiler riêng được plugin quản lý để giảm startup | Không phải Gradle Daemon |
-| **Gradle Wrapper** | Cố định distribution Gradle cho dự án | gradlew, gradlew.bat |
-| **Java toolchain** | Chọn JDK phù hợp cho compile/test | jvmToolchain(17) |
+| **Kotlin JVM plugin** | Compiles `.kt` files into JVM bytecode and integrates with the Java plugin/task graph | `id 'org.jetbrains.kotlin.jvm'` |
+| **Gradle Kotlin DSL** | Writes Gradle build scripts in Kotlin instead of Groovy | `build.gradle.kts` |
+| **Kotlin Multiplatform** | Creates targets/source sets for JVM, JS, Native, Wasm, etc. | `id 'org.jetbrains.kotlin.multiplatform'` |
+| **Kotlin stdlib** | Runtime APIs/classes Kotlin needs when the app runs | `org.jetbrains.kotlin:kotlin-stdlib` |
+| **Kotlin compiler** | Translates `.kt` into `.class` / metadata | Kotlin compiler orchestrated by the plugin |
+| **Kotlin daemon** | Separate compiler process managed by the plugin to reduce startup overhead | Not the Gradle Daemon |
+| **Gradle Wrapper** | Pins the Gradle distribution for the project | `gradlew`, `gradlew.bat` |
+| **Java toolchain** | Selects the appropriate JDK for compile/test | `jvmToolchain(17)` |
 
-Một **build.gradle** sử dụng Groovy DSL vẫn có thể biên dịch Kotlin source. Một **build.gradle.kts** sử dụng Kotlin DSL vẫn có thể chỉ chứa Java source. Hai quyết định này độc lập.
+A **build.gradle** using Groovy DSL can still compile Kotlin sources. A **build.gradle.kts** using Kotlin DSL can still contain only Java sources. These two decisions are independent.
 
-Ví dụ Groovy DSL:
+Groovy DSL example:
 
 ~~~groovy
 plugins {
@@ -51,7 +51,7 @@ plugins {
 }
 ~~~
 
-Ví dụ Kotlin DSL tương đương, **không đặt cùng trong file Groovy**:
+Equivalent Kotlin DSL example, **do not place together in a Groovy file**:
 
 ~~~kotlin
 plugins {
@@ -59,11 +59,11 @@ plugins {
 }
 ~~~
 
-**Tên plugin Kotlin/JVM** là **org.jetbrains.kotlin.jvm**. Không dùng Kotlin Multiplatform plugin chỉ vì ứng dụng có cả Kotlin và Java; cả hai đang chạy trên **một JVM target**.
+The **Kotlin/JVM plugin ID** is **org.jetbrains.kotlin.jvm**. Do not use the Kotlin Multiplatform plugin just because the application has both Kotlin and Java; both are running on **a single JVM target**.
 
-## 3. Bức tranh cơ chế: source files tới JAR
+## 3. Mechanism Overview: Source Files to JAR
 
-Một Java/Kotlin project có thể trải qua:
+A Java/Kotlin project can go through:
 
 ~~~text
 settings.gradle
@@ -78,19 +78,19 @@ sourceSets.main
   src/main/kotlin/**/*.kt
   src/main/java/**/*.java
        |
-       +-----------------------------+
-       |                             |
-       v                             |
-  compileKotlin                      |
-  - Kotlin compiler                 |
-  - đọc declarations từ Java source |
-  - sinh .class Kotlin              |
-       |                             |
-       v                             v
+       +--------------------------------+
+       |                                |
+       v                                |
+  compileKotlin                         |
+  - Kotlin compiler                     |
+  - reads declarations from Java source |
+  - generates Kotlin .class files       |
+       |                                |
+       v                                v
   build/classes/kotlin/main      compileJava
                                  - javac
-                                 - sử dụng Kotlin compiled classes
-                                 - sinh Java .class
+                                 - uses Kotlin compiled classes
+                                 - generates Java .class files
                                      |
                           +----------+
                           |
@@ -102,13 +102,13 @@ sourceSets.main
                   Kotlin stdlib + deps
 ~~~
 
-Đây là **mô hình khái niệm** để thấy sự phối hợp. Gradle/Kotlin plugin thực tế sử dụng task dependency, compiler classpaths và source snapshots; chi tiết task graph có thể khác theo plugin version.
+This is a **conceptual model** to show the coordination. The actual Gradle/Kotlin plugin uses task dependencies, compiler classpaths, and source snapshots; task graph details may vary by plugin version.
 
-### 3.1. Kotlin nhìn thấy Java dù javac chưa tạo class files?
+### 3.1. How Does Kotlin See Java Even Though `javac` Has Not Created Class Files Yet?
 
-Kotlin Gradle plugin có thể cung cấp thông tin **Java source declarations** cho Kotlin compiler ở bước biên dịch Kotlin, nên Kotlin code có thể gọi một class Java cùng source set. Sau đó Java compiler nhìn thấy outputs của Kotlin compilation để biên dịch những Java files đang gọi Kotlin.
+The Kotlin Gradle plugin can provide **Java source declarations** to the Kotlin compiler during the Kotlin compilation step, so Kotlin code can call a Java class in the same source set. Afterward, the Java compiler sees the outputs of Kotlin compilation to compile the Java files that call Kotlin.
 
-Bạn không cần tự thêm:
+You do not need to manually add:
 
 ~~~groovy
 tasks.named('compileKotlin') {
@@ -116,30 +116,30 @@ tasks.named('compileKotlin') {
 }
 ~~~
 
-**Đây là anti-pattern** có thể gây dependency cycle khi Java phải dùng Kotlin compiled classes. Để Kotlin Gradle plugin quản lý mối quan hệ mặc định, trừ khi có kiến trúc task khác đặc biệt.
+**This is an anti-pattern** that can cause a dependency cycle when Java needs to use Kotlin compiled classes. Let the Kotlin Gradle plugin manage the default relationship unless you have a special task architecture.
 
-### 3.2. Vì sao không biên dịch tất cả bằng javac?
+### 3.2. Why Not Compile Everything with `javac`?
 
-**javac** biên dịch Java source và không tự hiểu syntax **fun**, **val**, **data class** hay Kotlin metadata. Kotlin files cần Kotlin compiler. Từ Gradle CLI, plugin điều phối cả hai rồi tập hợp **.class** thành artifact JVM.
+**`javac`** compiles Java sources and does not understand **fun**, **val**, **data class** syntax or Kotlin metadata. Kotlin files require the Kotlin compiler. From the Gradle CLI, the plugin orchestrates both compilers and then assembles the **.class** files into a JVM artifact.
 
-### 3.3. Kotlin/Java không phải hai JVM runtime khác nhau
+### 3.3. Kotlin/Java Are Not Two Different JVM Runtimes
 
-Sau khi compile, cả Java class và Kotlin class đều chạy trong JVM. Chúng chia sẻ heap, threads, GC, class loader, Java modules và dependencies; không cần “Kotlin VM”. Kotlin stdlib vẫn có thể được ứng dụng sử dụng như một dependency runtime.
+After compilation, both Java classes and Kotlin classes run in the JVM. They share the heap, threads, GC, class loader, Java modules, and dependencies; there is no "Kotlin VM". Kotlin stdlib can still be used by the application as a runtime dependency.
 
-## 4. Phiên bản mẫu và điều kiện môi trường
+## 4. Sample Versions and Environment Requirements
 
-Bài sử dụng:
+This lesson uses:
 
-- **JDK 17** để chạy compiler toolchain và source Java.
-- **Kotlin Gradle plugin 2.4.21** (bản ổn định được Kotlin documentation công bố ngày 8/10/2026).
-- **Gradle Wrapper 9.7** cho lab; chọn một tổ hợp version đã được Kotlin/Gradle docs kiểm tra tương thích.
-- **Groovy DSL build.gradle** để trình bày plugin theo đúng syntax.
-- **JUnit Jupiter 5.11.4** và **JUnit Platform Launcher 1.11.4** làm test dependencies.
-- **application plugin** để chạy một Main Java class.
+- **JDK 17** to run the compiler toolchain and Java sources.
+- **Kotlin Gradle plugin 2.4.21** (stable release published in Kotlin documentation on 2026-10-08).
+- **Gradle Wrapper 9.7** for the lab; choose a version combination tested for compatibility by Kotlin/Gradle docs.
+- **Groovy DSL build.gradle** to demonstrate the plugin with the exact syntax.
+- **JUnit Jupiter 5.11.4** and **JUnit Platform Launcher 1.11.4** as test dependencies.
+- **application plugin** to run a Java Main class.
 
-Kotlin 2.4.20 công bố mức tương thích đầy đủ với Gradle 7.6.3–9.7.0; Kotlin 2.4.21 là bản sửa lỗi trong cùng dòng 2.4. Nếu bạn dùng Gradle mới hơn hoặc cũ hơn, **hãy kiểm tra bảng compatibility chính thức theo đúng Kotlin plugin patch/version**, không mặc định mọi phiên bản đều hỗ trợ tất cả Gradle APIs. Gradle 9.x có yêu cầu tối thiểu đối với Kotlin Gradle plugin khác với Gradle 8.x.
+Kotlin 2.4.20 announced full compatibility with Gradle 7.6.3–9.7.0; Kotlin 2.4.21 is a bugfix release in the same 2.4 line. If you use a newer or older Gradle version, **check the official compatibility matrix for the exact Kotlin plugin patch/version**, and do not assume every version supports all Gradle APIs. Gradle 9.x has different minimum requirements for the Kotlin Gradle plugin compared to Gradle 8.x.
 
-Bạn có thể đọc trước:
+You can check first:
 
 ~~~bash
 java -version
@@ -147,17 +147,17 @@ javac -version
 ./gradlew --version
 ~~~
 
-Các version in thực tế phụ thuộc máy; **không bịa output** nếu chưa chạy.
+The actual printed versions depend on your machine; **do not fabricate output** if you have not run it.
 
-### 4.1. JDK chạy Gradle và JDK compile là hai việc
+### 4.1. The JDK Running Gradle and the JDK Compiling Code Are Two Separate Things
 
-Gradle Daemon có JVM riêng. Kotlin Gradle plugin còn có compiler daemon và lựa chọn Java toolchain. Một toolchain Java 17 không có nghĩa JVM đang chạy Gradle buộc phải là cùng một đường dẫn JDK.
+The Gradle Daemon has its own JVM. The Kotlin Gradle plugin also has a compiler daemon and a Java toolchain selection. A Java 17 toolchain does not mean the JVM running Gradle must be the exact same JDK path.
 
-Điều cần thiết là: dùng một phiên bản Gradle hỗ trợ JDK chạy Gradle, và cấu hình Java/Kotlin compilation cùng target 17. Khi gặp lỗi, ghi **Gradle JVM** và **toolchain** riêng biệt.
+What is required is: using a Gradle version that supports the JDK running Gradle, and configuring Java/Kotlin compilation to both target 17. When troubleshooting errors, record the **Gradle JVM** and **toolchain** separately.
 
-## 5. Cấu trúc thư mục chuẩn
+## 5. Standard Directory Structure
 
-Một project Java/Kotlin JVM thường có:
+A Kotlin/Java JVM project typically has:
 
 ~~~text
 mixed-jvm-lab/
@@ -191,15 +191,15 @@ mixed-jvm-lab/
 └── .gitignore
 ~~~
 
-Các thư mục **src/main/java** và **src/main/kotlin** là mặc định. Tương tự với **test**. Gradle Kotlin JVM plugin tự tạo/điều chỉnh Kotlin compilation gắn với Java source sets.
+The **src/main/java** and **src/main/kotlin** directories are defaults. The same applies to **test**. The Gradle Kotlin JVM plugin automatically creates/adjusts Kotlin compilations attached to Java source sets.
 
-**Lưu ý từ Kotlin documentation:** Không đặt tệp **.java** trong **src/main/kotlin** theo thói quen; Java files trong thư mục Kotlin không được xử lý như Java sources theo convention. Đặt .java trong **src/main/java** và .kt trong **src/main/kotlin**. Kotlin files có thể nằm ở nơi khác nếu source sets đã được cấu hình chính xác, nhưng cấu trúc mặc định dễ hiểu và dễ được IDE nhận diện.
+**Note from Kotlin documentation:** Do not place **.java** files inside **src/main/kotlin** out of habit; Java files in the Kotlin directory are not processed as Java sources by convention. Place `.java` in **src/main/java** and `.kt` in **src/main/kotlin**. Kotlin files can live elsewhere if source sets are properly configured, but the default structure is easy to understand and easily recognized by IDEs.
 
-### 5.1. Package không nhất thiết giống folder?
+### 5.1. Do Packages Have to Match Folders?
 
-Kotlin/Java dùng **package declarations** để xác định fully-qualified class name. Giữ path phản ánh package giúp tooling, source navigation và team conventions, nhưng JVM runtime dùng bytecode class name. Với Java source, public class name và file name phải đúng theo quy tắc Java.
+Kotlin/Java use **package declarations** to determine the fully-qualified class name. Keeping the path matching the package helps tooling, source navigation, and team conventions, though the JVM runtime uses the bytecode class name. For Java sources, the public class name and file name must follow Java rules.
 
-Ví dụ:
+Example:
 
 ~~~text
 src/main/java/demo/mixed/Main.java
@@ -207,7 +207,7 @@ package demo.mixed;
 public final class Main { ... }
 ~~~
 
-và:
+and:
 
 ~~~text
 src/main/kotlin/demo/mixed/KotlinMessage.kt
@@ -215,25 +215,25 @@ package demo.mixed
 fun greeting(...) = ...
 ~~~
 
-### 5.2. Không đưa test code vào main
+### 5.2. Do Not Put Test Code into Main
 
-Source sets **main** và **test** có classpaths/outputs riêng. JUnit chỉ khai báo ở **testImplementation** để production artifact không phải mang test engine. Test Kotlin/JVM có thể gọi Java main classes, và test Java có thể gọi Kotlin main classes nếu task wiring/visibility đúng.
+The **main** and **test** source sets have separate classpaths/outputs. JUnit is declared only in **testImplementation** so the production artifact does not carry the test engine. Kotlin/JVM tests can call Java main classes, and Java tests can call Kotlin main classes when task wiring/visibility are correct.
 
-## 6. settings.gradle
+## 6. `settings.gradle`
 
-Tạo **settings.gradle**:
+Create **settings.gradle**:
 
 ~~~groovy
 rootProject.name = 'mixed-jvm-lab'
 ~~~
 
-Trong lab, plugin **org.jetbrains.kotlin.jvm** mặc định được resolve qua Gradle Plugin Portal, còn JUnit/Kotlin runtime dependencies qua **mavenCentral()** ở build.gradle. Nếu tổ chức dùng artifact proxy/mirror, phải cấu hình pluginManagement và dependency repositories theo policy, không tự thay repo URL thiếu TLS.
+In the lab, the **org.jetbrains.kotlin.jvm** plugin is resolved by default via the Gradle Plugin Portal, while JUnit/Kotlin runtime dependencies are resolved via **mavenCentral()** in `build.gradle`. If an organization uses an artifact proxy/mirror, configure `pluginManagement` and dependency repositories according to policy, and do not arbitrarily replace repo URLs with ones lacking TLS.
 
-### 6.1. Plugin resolution khác library resolution
+### 6.1. Plugin Resolution Differs from Library Resolution
 
-Một lỗi resolve Kotlin plugin có thể xảy ra ở **plugins {}**, trước khi Gradle xử lý project dependencies. Khi đó thêm **mavenCentral()** vào **repositories {}** của build.gradle có thể **không sửa** được việc plugin marker không tìm thấy. Plugin resolution có cơ chế và repositories riêng.
+A Kotlin plugin resolution error can occur in **plugins {}**, before Gradle processes project dependencies. In that case, adding **mavenCentral()** to **repositories {}** in `build.gradle` may **not fix** a missing plugin marker. Plugin resolution has its own mechanism and repositories.
 
-Ví dụ cấu hình dạng tham khảo nếu tổ chức cần chỉ định plugin repo:
+Reference configuration example if an organization needs to specify plugin repos:
 
 ~~~groovy
 pluginManagement {
@@ -246,11 +246,11 @@ pluginManagement {
 rootProject.name = 'mixed-jvm-lab'
 ~~~
 
-Đây là **phương án thay thế toàn bộ settings.gradle**, không đặt hai file settings khác nhau trong một project. Không thêm private repository credentials trực tiếp vào script.
+This is a **full replacement for `settings.gradle`**; do not put two different settings files in one project. Do not embed private repository credentials directly in scripts.
 
-## 7. build.gradle hoàn chỉnh
+## 7. Complete `build.gradle`
 
-Tạo **build.gradle** bằng Groovy DSL:
+Create **build.gradle** using Groovy DSL:
 
 ~~~groovy
 plugins {
@@ -264,11 +264,11 @@ repositories {
 
 kotlin {
     // Kotlin Gradle plugin 2.4.21
-    // Cập nhật toolchain của Kotlin và các Java compile/test tasks.
+    // Updates the toolchain for Kotlin and Java compile/test tasks.
     jvmToolchain(17)
 
     compilerOptions {
-        // Sử dụng typed enum, không dùng chuỗi "17" kiểu cũ.
+        // Use the typed enum, not the legacy string "17".
         jvmTarget.set(
             org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
         )
@@ -298,32 +298,32 @@ tasks.named('test', Test) {
 }
 ~~~
 
-Đây là **cấu hình đủ để chạy lab** nếu Wrapper/JDK/network được chuẩn bị.
+This is a **complete configuration to run the lab** if Wrapper/JDK/network are prepared.
 
-### 7.1. Tại sao apply application và Kotlin JVM?
+### 7.1. Why Apply `application` and Kotlin JVM?
 
-- **application** áp dụng Java ecosystem, cung cấp **run**, **startScripts**, **installDist**, **distZip**, **distTar**.
-- **org.jetbrains.kotlin.jvm** thêm các Kotlin compilations, Kotlin compile tasks và hỗ trợ Java/Kotlin mixed source sets.
-- Không cần thêm **id 'java'** trong trường hợp **application** đã áp dụng Java plugin.
-- Kotlin stdlib được Kotlin Gradle plugin thêm tự động vào dependencies theo convention hiện hành. Có thể kiểm chứng bằng dependencies report; không lặp lại dependency version thủ công không cần thiết.
+- **application** applies the Java ecosystem and provides **run**, **startScripts**, **installDist**, **distZip**, and **distTar**.
+- **org.jetbrains.kotlin.jvm** adds Kotlin compilations, Kotlin compile tasks, and support for mixed Java/Kotlin source sets.
+- You do not need to add **id 'java'** when **application** already applies the Java plugin.
+- Kotlin stdlib is automatically added to dependencies by the Kotlin Gradle plugin under current conventions. You can verify this with the dependencies report; do not unnecessarily duplicate the dependency version manually.
 
-### 7.2. Vì sao jvmToolchain(17)?
+### 7.2. Why `jvmToolchain(17)`?
 
-Kotlin plugin hỗ trợ Java toolchains và **jvmToolchain(17)** là cách cấu hình ngắn, đồng bộ công cụ Java/Kotlin trong cùng project. Cũng có thể thiết lập Java toolchain qua **java { toolchain {...} }** và plugin sẽ dùng toolchain tương ứng cho Kotlin; nhưng trong lab chỉ chọn một cách chủ đạo để tránh hai nguồn cấu hình khác nhau.
+The Kotlin plugin supports Java toolchains, and **jvmToolchain(17)** is a concise way to align Java/Kotlin tools within the same project. You can also configure the Java toolchain via **java { toolchain {...} }** and the plugin will use the corresponding toolchain for Kotlin; however, the lab chooses one primary approach to avoid two separate configuration sources.
 
-### 7.3. Vì sao compilerOptions.jvmTarget dùng enum?
+### 7.3. Why Does `compilerOptions.jvmTarget` Use an Enum?
 
-Kotlin compilerOptions DSL là API được khuyến nghị thay cho **kotlinOptions** cũ (đã deprecated từ Kotlin 2.0.0). JvmTarget là typed enum; dùng **JvmTarget.JVM_17** để tránh vô tình gán một String không đúng kiểu API.
+The Kotlin `compilerOptions` DSL is the recommended API replacing the legacy **kotlinOptions** (deprecated since Kotlin 2.0.0). `JvmTarget` is a typed enum; use **JvmTarget.JVM_17** to avoid accidentally assigning a String of the wrong API type.
 
-Khi project cần target thấp hơn JDK toolchain, có thể dùng jvmTarget tương ứng **nhưng phải đồng bộ Java targetCompatibility/options.release** và bảo đảm APIs sử dụng có thể chạy trên JVM mục tiêu. Không bật chế độ bỏ qua validation để che target mismatch.
+When a project needs a lower target than the JDK toolchain, you can use the corresponding `jvmTarget` **but you must align Java `targetCompatibility`/`options.release`** and ensure the APIs used can run on the target JVM. Do not enable validation-skipping modes to hide a target mismatch.
 
-### 7.4. Java options.release và Kotlin jvmTarget không hoàn toàn giống nhau
+### 7.4. Java `options.release` and Kotlin `jvmTarget` Are Not Identical
 
-**JavaCompile.options.release** giới hạn Java language/API level và bytecode target mà javac được phép sử dụng. Kotlin **jvmTarget** điều khiển mức JVM bytecode Kotlin compiler tạo. Kotlin plugin còn sử dụng toolchain JDK. Hai cài đặt phải phù hợp, nhưng không coi JVM bytecode version là một bảo đảm rằng mọi thư viện dùng đều tương thích Java 17.
+**JavaCompile.options.release** restricts the Java language/API level and bytecode target that `javac` is allowed to use. Kotlin **jvmTarget** controls the JVM bytecode level generated by the Kotlin compiler. The Kotlin plugin also uses the JDK toolchain. Both settings must align, but do not treat the JVM bytecode version as a guarantee that every library used is Java 17 compatible.
 
-### 7.5. Cần nhớ Gradle Kotlin DSL là lựa chọn riêng
+### 7.5. Remember Gradle Kotlin DSL Is a Separate Choice
 
-Nếu dùng **build.gradle.kts**, cùng ý tưởng có dạng:
+If using **build.gradle.kts**, the same idea looks like:
 
 ~~~kotlin
 plugins {
@@ -349,11 +349,11 @@ application {
 }
 ~~~
 
-Đây là **snippet đối chiếu DSL**, không phải bản thay thế đầy đủ của lab Groovy vì chưa khai báo JUnit dependencies và test tasks. Không trộn cú pháp **mainClass.set(...)** vào mọi Groovy snippet một cách mù quáng hoặc viết **kotlin("jvm")** trong Groovy plugins block.
+This is a **DSL comparison snippet**, not a full replacement for the Groovy lab because it omits JUnit dependencies and test tasks. Do not blindly mix **mainClass.set(...)** syntax into Groovy snippets or write **kotlin("jvm")** inside a Groovy `plugins` block.
 
-## 8. JavaText.java: một Java class được Kotlin gọi
+## 8. `JavaText.java`: A Java Class Called by Kotlin
 
-Tạo **src/main/java/demo/mixed/JavaText.java**:
+Create **src/main/java/demo/mixed/JavaText.java**:
 
 ~~~java
 package demo.mixed;
@@ -380,17 +380,17 @@ public final class JavaText {
 }
 ~~~
 
-Class này hoàn toàn là Java 17-compatible (không dùng Kotlin APIs), nên **javac** có thể biên dịch nó độc lập.
+This class is completely Java 17-compatible (uses no Kotlin APIs), so **javac** can compile it standalone.
 
-Vai trò:
+Role:
 
-- **prefix()** trả phần đầu chuỗi, được Kotlin gọi.
-- **javaOnly()** là ví dụ Java function có thể gọi từ cả Java và Kotlin.
-- **maybeName()** cố tình có thể trả null để minh họa **Java platform types**. Trong API thật, nên dùng nullability annotations/Optional hoặc type contract rõ ràng nếu phù hợp.
+- **prefix()** returns the string prefix, called by Kotlin.
+- **javaOnly()** is an example Java function callable from both Java and Kotlin.
+- **maybeName()** intentionally may return null to illustrate **Java platform types**. In real APIs, use nullability annotations/Optional or explicit type contracts where appropriate.
 
-## 9. KotlinMessage.kt: Kotlin gọi Java class
+## 9. `KotlinMessage.kt`: Kotlin Calling a Java Class
 
-Tạo **src/main/kotlin/demo/mixed/KotlinMessage.kt**:
+Create **src/main/kotlin/demo/mixed/KotlinMessage.kt**:
 
 ~~~kotlin
 @file:JvmName("KotlinMessageApi")
@@ -427,57 +427,57 @@ object KotlinStatus {
 }
 ~~~
 
-Trong tệp này, Kotlin thực sự gọi Java:
+In this file, Kotlin actually calls Java:
 
 ~~~kotlin
 JavaText.prefix()
 JavaText.maybeName(available)
 ~~~
 
-Các declarations được JVM compiler chuyển thành classes/static members để Java code có thể gọi ngược lại.
+The declarations are compiled by the JVM compiler into classes/static members so Java code can call back into them.
 
-### 9.1. @file:JvmName
+### 9.1. `@file:JvmName`
 
-Kotlin top-level functions thường được biên dịch thành static methods trong class có tên dựa trên tên tệp. Nếu file tên **KotlinMessage.kt** và không có annotation, Java thường gọi qua **KotlinMessageKt.greeting(...)**.
+Kotlin top-level functions are normally compiled into static methods on a class named after the file. If the file is named **KotlinMessage.kt** and has no annotation, Java normally calls it via **KotlinMessageKt.greeting(...)**.
 
-Đặt:
+Putting:
 
 ~~~kotlin
 @file:JvmName("KotlinMessageApi")
 ~~~
 
-ở đầu tệp khiến Java gọi **KotlinMessageApi.greeting(...)**. Đây là một cách tạo API Java dễ đọc và tránh tên facade phụ thuộc filename.
+at the top of the file makes Java call **KotlinMessageApi.greeting(...)**. This is a way to create a readable Java API and avoid a facade name tied to the filename.
 
-### 9.2. @JvmOverloads
+### 9.2. `@JvmOverloads`
 
-Kotlin cho phép default parameter:
+Kotlin allows default parameters:
 
 ~~~kotlin
 fun salutation(name: String, prefix: String = "Hi"): String
 ~~~
 
-Kotlin caller có thể bỏ prefix. **Java không tự hiểu Kotlin default arguments**. Annotation **@JvmOverloads** yêu cầu sinh overloads tương ứng để Java gọi cả:
+A Kotlin caller can omit `prefix`. **Java does not automatically understand Kotlin default arguments**. The **@JvmOverloads** annotation tells the compiler to generate corresponding overloads so Java can call both:
 
 ~~~java
 KotlinMessageApi.salutation("Ada");
 KotlinMessageApi.salutation("Ada", "Hello");
 ~~~
 
-Không dùng annotation tràn lan cho mọi method nếu một API có nhiều optional parameters: overload explosion có thể tăng complexity của binary/public API.
+Do not overuse the annotation on every method if an API has many optional parameters: overload explosion can increase binary/public API complexity.
 
-### 9.3. @JvmStatic
+### 9.3. `@JvmStatic`
 
-Kotlin **object KotlinStatus** là singleton. Java thường có thể truy cập instance qua **KotlinStatus.INSTANCE**, nhưng với **@JvmStatic**, nó còn có thể gọi:
+Kotlin **object KotlinStatus** is a singleton. Java can normally access the instance via **KotlinStatus.INSTANCE**, but with **@JvmStatic**, it can also call:
 
 ~~~java
 KotlinStatus.version();
 ~~~
 
-Dùng khi một function cần Java static-friendly API. Không nhầm **@JvmStatic** với “đối tượng này trở thành class Java thuần”.
+Use this when a function needs a Java static-friendly API. Do not confuse **@JvmStatic** with "this object becomes a pure Java class".
 
-### 9.4. KotlinFormatter là Kotlin class bình thường
+### 9.4. `KotlinFormatter` Is a Normal Kotlin Class
 
-Kotlin class:
+The Kotlin class:
 
 ~~~kotlin
 class KotlinFormatter(private val label: String) {
@@ -486,30 +486,30 @@ class KotlinFormatter(private val label: String) {
 }
 ~~~
 
-có constructor và method dễ gọi từ Java:
+has a constructor and method that are easy to call from Java:
 
 ~~~java
 new KotlinFormatter("PAIR").format(" Gradle ");
 ~~~
 
-Dùng Kotlin class thay vì chỉ top-level functions giúp team Java dễ áp dụng Kotlin từng phần mà không phải refactor toàn bộ APIs.
+Using Kotlin classes rather than only top-level functions helps Java teams adopt Kotlin incrementally without refactoring all APIs.
 
-### 9.5. Nullability khi gọi Java
+### 9.5. Nullability When Calling Java
 
-Java function **maybeName(boolean)** có thể trả null, nhưng nếu không có annotation đầy đủ, Kotlin coi return type là **platform type** (thường biểu diễn như **String!** trong IDE). Kotlin có thể cho phép dùng như String hoặc String?, nhưng non-null assumption sai có thể ném exception lúc runtime.
+The Java function **maybeName(boolean)** can return null, but without complete annotations, Kotlin treats the return type as a **platform type** (usually displayed as **String!** in IDEs). Kotlin may allow using it as `String` or `String?`, but a wrong non-null assumption can throw an exception at runtime.
 
-Trong lab:
+In the lab:
 
 ~~~kotlin
 val fromJava: String? = JavaText.maybeName(available)
 return fromJava?.trim() ?: "anonymous"
 ~~~
 
-Việc chọn **String?** làm ranh giới nullability rõ ràng. Khi available=false, kết quả **anonymous**, không phải NPE.
+Choosing **String?** makes the nullability boundary explicit. When `available=false`, the result is **anonymous**, not an NPE.
 
-## 10. Main.java: Java gọi Kotlin
+## 10. `Main.java`: Java Calling Kotlin
 
-Tạo **src/main/java/demo/mixed/Main.java**:
+Create **src/main/java/demo/mixed/Main.java**:
 
 ~~~java
 package demo.mixed;
@@ -534,9 +534,9 @@ public final class Main {
 }
 ~~~
 
-Main.java phụ thuộc trực tiếp vào Kotlin declarations được biên dịch bởi Kotlin compiler. Gradle Kotlin JVM plugin điều phối **compileKotlin** và **compileJava** theo đúng task graph.
+`Main.java` depends directly on Kotlin declarations compiled by the Kotlin compiler. The Gradle Kotlin JVM plugin orchestrates **compileKotlin** and **compileJava** according to the task graph.
 
-**Stdout chính xác của Java Main:**
+**Exact stdout of Java Main:**
 
 ~~~text
 JAVA+KOTLIN:Java
@@ -545,28 +545,28 @@ Hi, Ada!
 KOTLIN_2_4
 ~~~
 
-Hãy chú ý hai hướng phụ thuộc:
+Notice the two dependency directions:
 
-- **Kotlin gọi Java:** KotlinMessage.greeting() gọi **JavaText.prefix()**.
-- **Java gọi Kotlin:** Main.main() gọi **KotlinMessageApi.greeting()**, **KotlinFormatter.format()** và **KotlinStatus.version()**.
+- **Kotlin calls Java:** `KotlinMessage.greeting()` calls **JavaText.prefix()**.
+- **Java calls Kotlin:** `Main.main()` calls **KotlinMessageApi.greeting()**, **KotlinFormatter.format()**, and **KotlinStatus.version()**.
 
-Như vậy, cùng một JVM project có interop **hai chiều**.
+Thus, a single JVM project has **bidirectional** interop.
 
-### 10.1. Vì sao không cho Java Main gọi greeting() trực tiếp?
+### 10.1. Why Can't Java Main Call `greeting()` Directly?
 
-Trong JVM bytecode, top-level Kotlin function không phải global Java function. Nó là static method của một JVM class facade. Vì dùng **@file:JvmName("KotlinMessageApi")**, Java caller cần class đó. Nếu file annotation thay đổi, Java API surface có thể đổi, gây **cannot find symbol** hoặc binary incompatibility cho consumers.
+In JVM bytecode, a top-level Kotlin function is not a global Java function. It is a static method on a JVM facade class. Because **@file:JvmName("KotlinMessageApi")** is used, the Java caller needs that class. If the file annotation changes, the Java API surface can change, causing **cannot find symbol** or binary incompatibility for consumers.
 
-### 10.2. Chạy từ Gradle, không cần tự dựng classpath
+### 10.2. Running from Gradle Without Manually Building the Classpath
 
 ~~~bash
 ./gradlew run --console=plain
 ~~~
 
-Gradle **application** plugin thiết lập runtimeClasspath gồm Kotlin classes, Java classes và Kotlin stdlib. Với project hỗn hợp, đây là cách dễ và ít lỗi hơn tự ghép hàng loạt JAR vào **java -cp**.
+The Gradle **application** plugin sets up `runtimeClasspath` containing Kotlin classes, Java classes, and Kotlin stdlib. For mixed projects, this is easier and less error-prone than manually assembling a list of JARs in **java -cp**.
 
-## 11. StandaloneCheck.java: kiểm tra Java thuần
+## 11. `StandaloneCheck.java`: Pure Java Verification
 
-Tạo **src/main/java/demo/mixed/StandaloneCheck.java**:
+Create **src/main/java/demo/mixed/StandaloneCheck.java**:
 
 ~~~java
 package demo.mixed;
@@ -582,9 +582,9 @@ public final class StandaloneCheck {
 }
 ~~~
 
-Class này chỉ gọi JavaText nên có thể chạy độc lập qua **javac/java 17**, không cần Kotlin compiler.
+This class only calls `JavaText`, so it can run standalone via **javac/java 17** without the Kotlin compiler.
 
-Linux/macOS từ root:
+Linux/macOS from root:
 
 ~~~bash
 mkdir -p out
@@ -607,17 +607,17 @@ javac --release 17 -encoding UTF-8 -d out src\main\java\demo\mixed\JavaText.java
 java -cp out demo.mixed.StandaloneCheck
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 JAVA:Gradle
 ~~~
 
-**Không dùng lệnh javac độc lập này để compile Main.java**: Main có references tới KotlinMessageApi, KotlinFormatter và KotlinStatus; raw javac chưa biết các compiled Kotlin outputs. Muốn compile toàn bộ project, dùng **./gradlew classes** hoặc compiler toolchain/classpath được cấu hình tương đương.
+**Do not use this standalone `javac` command to compile `Main.java`**: `Main` references `KotlinMessageApi`, `KotlinFormatter`, and `KotlinStatus`; raw `javac` does not know about compiled Kotlin outputs. To compile the entire project, use **./gradlew classes** or a properly configured compiler toolchain/classpath.
 
-## 12. JavaInteropTest.java
+## 12. `JavaInteropTest.java`
 
-Tạo **src/test/java/demo/mixed/JavaInteropTest.java**:
+Create **src/test/java/demo/mixed/JavaInteropTest.java**:
 
 ~~~java
 package demo.mixed;
@@ -662,13 +662,13 @@ class JavaInteropTest {
 }
 ~~~
 
-Java test compile task thấy Kotlin main compiled classes nhờ Kotlin Gradle plugin. Không cần thêm test source files vào main classpath bằng file() thủ công.
+The Java test compile task sees Kotlin main compiled classes thanks to the Kotlin Gradle plugin. You do not need to manually add test source files to the main classpath using `file()`.
 
-Tests dùng **JUnit 5** và **assertEquals** để xác minh JVM interop, không chỉ in output.
+Tests use **JUnit 5** and **assertEquals** to verify JVM interop rather than merely printing output.
 
-## 13. KotlinInteropTest.kt
+## 13. `KotlinInteropTest.kt`
 
-Tạo **src/test/kotlin/demo/mixed/KotlinInteropTest.kt**:
+Create **src/test/kotlin/demo/mixed/KotlinInteropTest.kt**:
 
 ~~~kotlin
 package demo.mixed
@@ -714,19 +714,19 @@ class KotlinInteropTest {
 }
 ~~~
 
-Có tổng cộng **sáu JUnit test methods** trong hai test classes: ba Java, ba Kotlin.
+There are **six JUnit test methods** in total across two test classes: three Java, three Kotlin.
 
-**Expected:** Cả sáu pass nếu sources/build scripts không bị thay đổi. Khi chạy lần sau, Gradle có thể báo **UP-TO-DATE**, tức tasks không cần chạy lại; đó là hành vi bình thường, không phải tests mới thực thi lần hai.
+**Expected:** All six pass if sources/build scripts are unchanged. On subsequent runs, Gradle may report **UP-TO-DATE**, meaning the tasks did not need to rerun; that is normal behavior, not the tests executing a second time.
 
-### 13.1. Tại sao không thêm kotlin("test")?
+### 13.1. Why Not Add `kotlin("test")`?
 
-Trong lab, Kotlin tests import trực tiếp **org.junit.jupiter.api.Test** và **Assertions**, nên dependencies JUnit Jupiter/Platform đã đủ. Với project thích sử dụng **kotlin.test.assertEquals** hoặc các Kotest frameworks, cần thêm dependency/runner tương ứng và bảo đảm test engine được cấu hình.
+In the lab, Kotlin tests directly import **org.junit.jupiter.api.Test** and **Assertions**, so the JUnit Jupiter/Platform dependencies are sufficient. For projects preferring **kotlin.test.assertEquals** or Kotest frameworks, add the corresponding dependency/runner and ensure the test engine is configured.
 
-Không thêm **kotlin-test** không cần thiết chỉ để Kotlin source test compile khi toàn bộ assertions đang dùng Jupiter.
+Do not unnecessarily add **kotlin-test** just to compile Kotlin test sources when all assertions use Jupiter.
 
-## 14. Chạy và kiểm tra project hoàn chỉnh
+## 14. Running and Verifying the Complete Project
 
-Lệnh Linux/macOS:
+Linux/macOS commands:
 
 ~~~bash
 ./gradlew --version
@@ -746,7 +746,7 @@ Windows PowerShell:
 .\gradlew.bat installDist --console=plain
 ~~~
 
-**Stdout của Main từ lệnh run**:
+**Stdout of Main from the `run` command**:
 
 ~~~text
 JAVA+KOTLIN:Java
@@ -755,15 +755,15 @@ Hi, Ada!
 KOTLIN_2_4
 ~~~
 
-Lệnh **test** cần phát hiện sáu JUnit test methods và exit code 0. Gradle có thể in thêm thời gian, deprecation warnings, Daemon messages hoặc task status: không đưa ra “stdout toàn build” cố định.
+The **test** command should discover six JUnit test methods and exit with code 0. Gradle may additionally print timing, deprecation warnings, Daemon messages, or task status: do not claim a fixed "full build stdout".
 
-### 14.1. Các tasks chính
+### 14.1. Key Tasks
 
 ~~~bash
 ./gradlew tasks --all --console=plain
 ~~~
 
-Trong build Kotlin/JVM có thể thấy:
+In a Kotlin/JVM build, you can see:
 
 ~~~text
 compileKotlin
@@ -781,11 +781,11 @@ distZip
 distTar
 ~~~
 
-Không coi danh sách trên là output nguyên văn; plugin versions, Gradle conventions và tasks thêm vào có thể khác. **tasks --all** giúp xác minh tên task thật.
+Do not treat the list above as verbatim output; plugin versions, Gradle conventions, and added tasks may differ. **`tasks --all`** helps verify actual task names.
 
-### 14.2. Kiểm tra outputs
+### 14.2. Checking Outputs
 
-Thông thường:
+Typically:
 
 ~~~text
 build/classes/kotlin/main/
@@ -798,21 +798,21 @@ build/test-results/test/
 build/install/mixed-jvm-lab/
 ~~~
 
-Không hardcode đường dẫn output vào source code; những paths này là layout mặc định minh họa có thể thay theo Gradle/plugin version và artifact naming conventions.
+Do not hardcode output paths in source code; these paths are illustrative default layouts that can vary by Gradle/plugin version and artifact naming conventions.
 
-### 14.3. jar chưa phải fat/uber JAR
+### 14.3. `jar` Is Not Yet a Fat/Uber JAR
 
-Task **jar** đóng gói classes/resources của project, **không tự bundle toàn bộ external Kotlin stdlib/JUnit dependencies** thành một executable fat JAR. Với Java/Kotlin app, chạy:
+The **jar** task packages the project's classes/resources and **does not automatically bundle all external Kotlin stdlib/JUnit dependencies** into an executable fat JAR. For a Java/Kotlin app, run:
 
 ~~~bash
 ./gradlew installDist
 ~~~
 
-rồi sử dụng distribution scripts và libs directory do **application plugin** tạo. Nếu dự án cần self-contained/fat JAR, dùng packaging plugin đã được duyệt và kiểm tra license, resource merging, signature/duplicate handling. Không giả rằng **java -jar build/libs/...jar** tự chạy được khi chưa cấu hình Main-Class và external classpath.
+and use the distribution scripts and `libs` directory generated by the **application plugin**. If a project needs a self-contained/fat JAR, use an approved packaging plugin and check licenses, resource merging, and signature/duplicate handling. Do not assume **java -jar build/libs/...jar** runs on its own without configuring `Main-Class` and external classpath.
 
-### 14.4. Kiểm tra distributions
+### 14.4. Checking Distributions
 
-Linux/macOS (tùy generated launcher):
+Linux/macOS (depending on generated launcher):
 
 ~~~bash
 ./build/install/mixed-jvm-lab/bin/mixed-jvm-lab
@@ -824,19 +824,19 @@ Windows:
 .\build\install\mixed-jvm-lab\bin\mixed-jvm-lab.bat
 ~~~
 
-Kỳ vọng cùng bốn dòng stdout của Main. Distribution chứa các runtime library JARs do Gradle quản lý.
+Expect the same four lines of Main stdout. The distribution includes runtime library JARs managed by Gradle.
 
-## 15. Kotlin stdlib, Kotlin compiler và Kotlin Gradle plugin khác nhau
+## 15. Kotlin stdlib, Kotlin Compiler, and Kotlin Gradle Plugin Differ
 
-Một project có thể liên quan ba thành phần với nhiệm vụ khác nhau:
+A project may involve three components with distinct roles:
 
-1. **org.jetbrains.kotlin.jvm plugin**: tích hợp Gradle task model, Kotlin compiler, source sets, incremental compilation và toolchains.
-2. **Kotlin compiler**: biến .kt thành JVM bytecode.
-3. **kotlin-stdlib**: cung cấp API/runtime classes Kotlin cho ứng dụng.
+1. **org.jetbrains.kotlin.jvm plugin**: integrates the Gradle task model, Kotlin compiler, source sets, incremental compilation, and toolchains.
+2. **Kotlin compiler**: turns `.kt` into JVM bytecode.
+3. **kotlin-stdlib**: provides Kotlin runtime APIs/classes for the application.
 
-Với Kotlin/JVM plugin hiện hành, Kotlin stdlib thông thường được thêm tự động. Kotlin version của stdlib/reflect/compiler cần phù hợp để tránh metadata/binary incompatibility.
+With current Kotlin/JVM plugins, Kotlin stdlib is normally added automatically. The Kotlin versions of stdlib/reflect/compiler must align to avoid metadata/binary incompatibility.
 
-### 15.1. Kiểm tra dependency graph
+### 15.1. Checking the Dependency Graph
 
 ~~~bash
 ./gradlew dependencies \
@@ -848,7 +848,7 @@ Với Kotlin/JVM plugin hiện hành, Kotlin stdlib thông thường được th
   --console=plain
 ~~~
 
-Quan sát Kotlin stdlib version được resolve. Nếu phải sửa mismatch:
+Observe the resolved Kotlin stdlib version. If you must fix a mismatch:
 
 ~~~bash
 ./gradlew dependencyInsight \
@@ -857,26 +857,26 @@ Quan sát Kotlin stdlib version được resolve. Nếu phải sửa mismatch:
   --console=plain
 ~~~
 
-**Không mặc định chép một dependency Kotlin stdlib version khác** vào implementation để “đè” lên compiler. Cần xem plugin version, platform/BOM/constraints và dependencyInsight trước.
+**Do not blindly copy a different Kotlin stdlib dependency version** into `implementation` to "override" the compiler. Check the plugin version, platform/BOM/constraints, and `dependencyInsight` first.
 
-### 15.2. Kotlin stdlib không phải JUnit engine
+### 15.2. Kotlin stdlib Is Not the JUnit Engine
 
-Kotlin stdlib giúp Kotlin code chạy; nó không tự cung cấp JUnit Jupiter test engine. Plugin Kotlin JVM cũng không tự kích hoạt **useJUnitPlatform()** trong mọi cấu hình. Lab khai báo JUnit test dependencies và **useJUnitPlatform()** rõ ràng.
+Kotlin stdlib lets Kotlin code run; it does not provide the JUnit Jupiter test engine. The Kotlin JVM plugin also does not automatically enable **useJUnitPlatform()** in every configuration. The lab explicitly declares JUnit test dependencies and **useJUnitPlatform()**.
 
-### 15.3. KGP version và Kotlin DSL embedded version không đồng nhất
+### 15.3. KGP Version and Embedded Kotlin DSL Version Are Not Identical
 
-Gradle tự nhúng Kotlin runtime/DSL support để biên dịch **build.gradle.kts** và một số plugins. Phiên bản Kotlin nhúng trong Gradle có thể khác **org.jetbrains.kotlin.jvm** version dùng cho **application Kotlin source**. Không suy “Gradle có Kotlin embedded” nghĩa là có thể bỏ Kotlin JVM plugin trong app.
+Gradle embeds its own Kotlin runtime/DSL support to compile **build.gradle.kts** and some plugins. The Kotlin version embedded in Gradle can differ from the **org.jetbrains.kotlin.jvm** version used for **application Kotlin sources**. Do not conclude "Gradle has embedded Kotlin" means you can omit the Kotlin JVM plugin in an app.
 
-## 16. JVM target compatibility là lỗi cần nhận diện sớm
+## 16. JVM Target Compatibility Is an Error to Catch Early
 
-Kotlin Gradle plugin kiểm tra **related compile tasks** như:
+The Kotlin Gradle plugin checks **related compile tasks** such as:
 
-- **compileKotlin** và **compileJava** trong main source set.
-- **compileTestKotlin** và **compileTestJava** trong test source set.
+- **compileKotlin** and **compileJava** in the `main` source set.
+- **compileTestKotlin** and **compileTestJava** in the `test` source set.
 
-Nếu Kotlin **jvmTarget** không khớp Java **targetCompatibility** hoặc Java compile configuration, Gradle/Kotlin plugin có thể báo lỗi **Inconsistent JVM-target compatibility detected for tasks ...**.
+If Kotlin **jvmTarget** does not match Java **targetCompatibility** or Java compile configuration, the Gradle/Kotlin plugin may report **Inconsistent JVM-target compatibility detected for tasks ...**.
 
-### 16.1. Ví dụ sai
+### 16.1. Incorrect Example
 
 ~~~groovy
 kotlin {
@@ -892,11 +892,11 @@ java {
 }
 ~~~
 
-Đây là **snippet lỗi minh họa**, không dùng trong lab hoàn chỉnh. Kotlin sinh bytecode Java 17 nhưng JavaCompile target Java 11 có thể tạo metadata/variant và runtime requirements sai lệch.
+This is an **illustrative error snippet**, not used in the complete lab. Kotlin emits Java 17 bytecode while `JavaCompile` targets Java 11, which can cause mismatched metadata/variants and runtime requirements.
 
-### 16.2. Cách đúng
+### 16.2. Correct Approach
 
-Dùng toolchain nhất quán:
+Use a consistent toolchain:
 
 ~~~groovy
 kotlin {
@@ -913,27 +913,27 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~
 
-Tổ hợp này điều khiển Kotlin JVM target và Java release target về 17. Nếu cần build cho Java 11 consumers, hãy cấu hình cả hai target thích hợp và chỉ sử dụng APIs phù hợp với Java 11.
+This combination controls both the Kotlin JVM target and Java release target to 17. If you need to build for Java 11 consumers, configure both targets accordingly and only use APIs compatible with Java 11.
 
-### 16.3. Không “sửa” bằng IGNORE
+### 16.3. Do Not "Fix" with IGNORE
 
-Có thể gặp Gradle property:
+You may encounter the Gradle property:
 
 ~~~properties
 kotlin.jvm.target.validation.mode=ignore
 ~~~
 
-Đây là **anti-pattern khi chỉ muốn giấu lỗi**. Kiểm tra target mismatch là công cụ bảo vệ compatibility. Chỉ thay validation mode khi có lý do đặc biệt và hiểu hậu quả; cách khắc phục thông thường là đồng bộ toolchains/targets.
+This is an **anti-pattern when used just to hide errors**. Target mismatch validation exists to protect compatibility. Only change the validation mode for a specific reason when you understand the consequences; the normal fix is aligning toolchains/targets.
 
-### 16.4. Vấn đề Gradle JVM vs compiler target
+### 16.4. Gradle JVM vs Compiler Target
 
-Nếu Gradle chạy trên JDK 21 nhưng Kotlin/Java target 17, điều đó **không mặc định là lỗi** nếu Gradle/KGP support và toolchain cấu hình đúng. Cái cần kiểm tra là các compile tasks liên quan có targets tương thích, và compiler/test JVM thực tế được chọn đúng.
+If Gradle runs on JDK 21 while Kotlin/Java target 17, that is **not automatically an error** if Gradle/KGP support and toolchains are properly configured. What needs checking is that the related compile tasks have compatible targets and the actual compiler/test JVM is chosen correctly.
 
-## 17. Java ↔ Kotlin interoperability ngoài lab
+## 17. Java ↔ Kotlin Interoperability Beyond the Lab
 
-Hai ngôn ngữ chia sẻ bytecode nhưng không có cùng source-level semantics.
+The two languages share bytecode but do not share identical source-level semantics.
 
-### 17.1. Java gọi Kotlin properties
+### 17.1. Java Calling Kotlin Properties
 
 Kotlin:
 
@@ -950,11 +950,11 @@ customer.setDisplayName("Grace");
 String current = customer.getDisplayName();
 ~~~
 
-Trong Kotlin, **val** thường sinh getter, **var** sinh getter/setter. Java không gọi **customer.displayName** như public Java field trừ khi field được expose bằng cơ chế phù hợp.
+In Kotlin, **val** normally generates a getter, and **var** generates a getter/setter. Java does not access **customer.displayName** as a public Java field unless the field is exposed via an appropriate mechanism.
 
-Kotlin property bắt đầu bằng **is** có quy tắc getter/setter naming riêng; khi xây Java-facing API hãy kiểm tra bytecode/JVM signatures.
+Kotlin properties starting with **is** have special getter/setter naming rules; when building a Java-facing API, inspect the generated bytecode/JVM signatures.
 
-### 17.2. @JvmField
+### 17.2. `@JvmField`
 
 Kotlin:
 
@@ -965,15 +965,15 @@ class Configuration {
 }
 ~~~
 
-Java có thể đọc:
+Java can read:
 
 ~~~java
 int n = new Configuration().answer;
 ~~~
 
-**@JvmField** expose field thay vì chỉ getter, với các hạn chế Kotlin docs (property có backing field, không private, không delegated, không open/override/const). Đừng dùng rộng rãi nếu public Java field sẽ làm API khó thay đổi.
+**@JvmField** exposes a field instead of just a getter, subject to Kotlin docs restrictions (property with backing field, not private, not delegated, not open/override/const). Do not use it broadly if public Java fields will make the API harder to evolve.
 
-### 17.3. Kotlin companion và object
+### 17.3. Kotlin `companion` and `object`
 
 Kotlin:
 
@@ -992,11 +992,11 @@ Java:
 String result = TokenFactory.create();
 ~~~
 
-Không có **@JvmStatic**, Java thường gọi qua **TokenFactory.Companion.create()**. Với Kotlin object, Java có **INSTANCE** singleton, còn @JvmStatic tạo static-call convenience.
+Without **@JvmStatic**, Java normally calls via **TokenFactory.Companion.create()**. For a Kotlin `object`, Java has the **INSTANCE** singleton, while `@JvmStatic` adds static-call convenience.
 
-### 17.4. Top-level function tên JVM class
+### 17.4. Top-Level Function JVM Class Name
 
-Nếu file **Format.kt** có:
+If file **Format.kt** has:
 
 ~~~kotlin
 package demo.api
@@ -1004,21 +1004,21 @@ package demo.api
 fun normalize(value: String): String = value.trim()
 ~~~
 
-Java thường gọi:
+Java normally calls:
 
 ~~~java
 String s = demo.api.FormatKt.normalize("  A  ");
 ~~~
 
-Nếu đặt **@file:JvmName("TextApi")**, Java sẽ gọi **demo.api.TextApi.normalize(...)**. Thay tên file khi chưa có @JvmName có thể thay binary API của một library tiêu thụ từ Java.
+If **@file:JvmName("TextApi")** is added, Java calls **demo.api.TextApi.normalize(...)**. Renaming the file when `@JvmName` is absent can break the binary API of a library consumed from Java.
 
-### 17.5. Default parameters
+### 17.5. Default Parameters
 
-Kotlin function có default values không tự sinh mọi Java overload. Dùng **@JvmOverloads** ở API cần hỗ trợ Java callers. Việc chuyển một Java overload set thành một Kotlin function có defaults có thể phá Java source/binary compatibility nếu bỏ các overloads Java đang sử dụng.
+A Kotlin function with default values does not automatically generate every Java overload. Use **@JvmOverloads** on APIs that must support Java callers. Replacing a set of Java overloads with a single Kotlin function with defaults can break Java source/binary compatibility if overloads Java relies on are removed.
 
-### 17.6. Checked exceptions và @Throws
+### 17.6. Checked Exceptions and `@Throws`
 
-Kotlin không bắt buộc khai báo checked exceptions ở source như Java. Khi Java caller cần checked exception trong method signature, Kotlin có **@Throws(...)**:
+Kotlin does not require declaring checked exceptions in source like Java. When a Java caller needs checked exceptions in the method signature, Kotlin provides **@Throws(...)**:
 
 ~~~kotlin
 @Throws(java.io.IOException::class)
@@ -1027,28 +1027,28 @@ fun loadText(): String {
 }
 ~~~
 
-Đây là **snippet minh họa**, không gọi trong Main của lab. Java callers cần catch/throws theo API signature được tạo. Không dùng raw exception message chứa secrets ở production.
+This is an **illustrative snippet**, not called in the lab's `Main`. Java callers must catch/declare throws according to the generated API signature. Do not include secrets in raw exception messages in production.
 
-### 17.7. Platform types và nullability
+### 17.7. Platform Types and Nullability
 
-Java declarations không có nullability annotations có thể xuất hiện như Kotlin platform types **String!**. Compiler cho phép xử lý chúng như nullable/non-nullable, nhưng đó không phải bảo đảm runtime không null.
+Java declarations without nullability annotations can appear as Kotlin platform types **String!**. The compiler lets you treat them as nullable or non-nullable, but that is not a runtime non-null guarantee.
 
-Nên:
-- Đưa giá trị qua boundary với **String?** khi có thể null.
-- Dùng null-aware calls **?.** và Elvis **?:**.
-- Thêm các nullability annotations chuẩn cho Java APIs khi team đã chọn một bộ annotation.
-- Viết tests cho null/empty/blank handling.
-- Không dùng **!!** chỉ để làm compiler yên lặng.
+You should:
+- Pass values across the boundary as **String?** when they may be null.
+- Use null-aware calls **?.** and Elvis **?:**.
+- Add standard nullability annotations to Java APIs once the team chooses an annotation set.
+- Write tests for null/empty/blank handling.
+- Do not use **!!** just to silence the compiler.
 
-Ngược lại, khi Java gọi Kotlin function nhận **String** non-null, passing null có thể làm Kotlin generated runtime check ném exception. Một Kotlin nullable **String?** không tự biến Java signature thành kiểu Optional.
+Conversely, when Java calls a Kotlin function taking non-null **String**, passing `null` can trigger a Kotlin-generated runtime check throwing an exception. A Kotlin nullable **String?** does not automatically turn the Java signature into `Optional`.
 
-### 17.8. Generics, variance và wildcards
+### 17.8. Generics, Variance, and Wildcards
 
-Kotlin **List<out T>**, mutable collections và Java **List<? extends T>** có semantics khác nhau. Kotlin compiler có thể sinh JVM wildcards để giữ variance, đôi khi làm Java caller API dài hoặc khó gọi.
+Kotlin **List<out T>**, mutable collections, and Java **List<? extends T>** have different semantics. The Kotlin compiler may emit JVM wildcards to preserve variance, sometimes making Java caller APIs verbose or awkward to call.
 
-**@JvmSuppressWildcards** / **@JvmWildcard** hữu ích ở một số boundaries, nhưng chỉ thêm khi đã thấy exact Java signature issue qua javap hoặc IDE. Không tùy tiện “xóa wildcards” vì có thể ảnh hưởng type safety và binary API.
+**@JvmSuppressWildcards** / **@JvmWildcard** help at certain boundaries, but add them only after checking the exact Java signature via `javap` or IDE. Do not arbitrarily "strip wildcards" as that can affect type safety and binary APIs.
 
-### 17.9. Kotlin data classes
+### 17.9. Kotlin Data Classes
 
 Kotlin:
 
@@ -1056,27 +1056,27 @@ Kotlin:
 data class User(val id: String, val active: Boolean)
 ~~~
 
-Java có thể gọi constructor/getters, **component1()**, **component2()**, **copy(...)** trong những điều kiện signature phù hợp. Không đồng nhất data class với Java record: equality, copy semantics, nullability, serialization frameworks và bytecode APIs có thể khác.
+Java can call constructors/getters, **component1()**, **component2()**, and **copy(...)** under the appropriate signature conditions. Do not equate a data class with a Java record: equality, copy semantics, nullability, serialization frameworks, and bytecode APIs can differ.
 
-### 17.10. Java records và Kotlin
+### 17.10. Java Records and Kotlin
 
-Kotlin/JVM có thể làm việc với Java records khi toolchain/target phù hợp. Java record accessors **name()**, **age()** không nhất thiết được dùng trong Kotlin như property syntax giống JavaBeans. Hãy kiểm tra Kotlin compiler/IDE behavior, và giữ Java record là immutable API rõ ràng nếu cả hai ngôn ngữ dùng.
+Kotlin/JVM can work with Java records when toolchain/targets align. Java record accessors **name()**, **age()** are not necessarily usable in Kotlin with JavaBeans property syntax. Verify Kotlin compiler/IDE behavior and keep Java records as clear immutable APIs when both languages use them.
 
-### 17.11. suspend functions từ Java
+### 17.11. `suspend` Functions from Java
 
-Kotlin **suspend fun** có JVM representation liên quan **Continuation**. Java không gọi trực tiếp suspend function như một blocking method bình thường. Để expose coroutine APIs cho Java, tạo một **Java-friendly boundary** như CompletionStage/CompletableFuture hoặc một adapter phù hợp, dùng kotlinx-coroutines version được quản lý.
+A Kotlin **suspend fun** has a JVM representation involving **Continuation**. Java cannot directly call a suspend function like a normal blocking method. To expose coroutine APIs to Java, create a **Java-friendly boundary** such as `CompletionStage`/`CompletableFuture` or an appropriate adapter using a managed `kotlinx-coroutines` version.
 
-Đừng nói “Kotlin coroutine tự động là Java Future”. Hai APIs có lifecycle, cancellation và exception propagation khác nhau.
+Do not say "a Kotlin coroutine is automatically a Java Future". The two APIs have different lifecycles, cancellation, and exception propagation.
 
-### 17.12. Kotlin value classes
+### 17.12. Kotlin Value Classes
 
-**@JvmInline value class** có thể có bytecode representation unboxed/mangled, khó gọi trực tiếp từ Java. Kotlin documentation hiện hành có cơ chế expose boxed representations theo version/opt-in. Đối với API Java phổ biến, ưu tiên một public class/DTO đơn giản hoặc wrapper được kiểm thử ABI thay vì xuất value class chưa hiểu JVM signature.
+**@JvmInline value class** can have an unboxed/mangled bytecode representation that is difficult to call directly from Java. Current Kotlin documentation provides mechanisms to expose boxed representations depending on version/opt-in. For common Java APIs, prefer a simple public class/DTO or ABI-tested wrapper rather than exposing a value class whose JVM signature you have not verified.
 
-## 18. Source sets và thư mục tùy chỉnh
+## 18. Source Sets and Custom Directories
 
-Mặc định nên dùng **src/main/kotlin** và **src/main/java**. Nếu tổ chức có legacy folders, cấu hình các source sets tương ứng.
+By default, use **src/main/kotlin** and **src/main/java**. If an organization has legacy folders, configure the corresponding source sets.
 
-Ví dụ **chỉ dùng khi thư mục thật sự tồn tại**:
+Example **only to be used when directories actually exist**:
 
 ~~~groovy
 sourceSets {
@@ -1087,43 +1087,43 @@ sourceSets {
 }
 ~~~
 
-Đây là snippet mở rộng, không thuộc lab hoàn chỉnh. Cấu hình sourceSets quá rộng có thể làm Gradle compile nhầm generated output hoặc test sources; tránh thêm thư mục **build/** làm source root bằng cách hardcode path khi task generation chưa được wiring qua providers.
+This is an extension snippet, not part of the complete lab. Overly broad `sourceSets` configurations can make Gradle accidentally compile generated outputs or test sources; avoid adding **build/** directories as source roots with hardcoded paths when task generation is not yet wired via providers.
 
-### 18.1. Generated Kotlin/Java sources
+### 18.1. Generated Kotlin/Java Sources
 
-Nếu task code generation tạo **.kt** hoặc **.java**:
+If a code-generation task produces **.kt** or **.java** files:
 
-- Khai báo input và output directory.
-- Tạo files dưới **build/generated/**.
-- Nối output provider vào source set/compiler task đúng cách.
-- Không commit generated files trừ khi dự án có chính sách rõ ràng.
-- Không cho hai tasks ghi cùng output folder.
-- Không dùng **tasks.compileKotlin.dependsOn(... )** thủ công nếu producer output có thể nối qua provider để Gradle hiểu dependency tự động.
+- Declare inputs and output directory.
+- Generate files under **build/generated/**.
+- Wire the output provider properly into the source set/compiler task.
+- Do not commit generated files unless the project has an explicit policy.
+- Do not let two tasks write to the same output folder.
+- Do not manually use **tasks.compileKotlin.dependsOn(... )** if the producer output can be wired via a provider so Gradle infers the dependency automatically.
 
-### 18.2. Test source sets
+### 18.2. Test Source Sets
 
-Gradle Java plugin cung cấp main/test mặc định. **compileTestKotlin** xử lý Kotlin tests, **compileTestJava** xử lý Java tests. Nếu tạo integrationTest source set hoặc JVM test suite mới, cần kiểm tra Kotlin plugin có tự tạo compilation tương ứng hay cần cấu hình rõ.
+The Gradle Java plugin provides `main`/`test` by default. **compileTestKotlin** processes Kotlin tests, and **compileTestJava** processes Java tests. If you create an `integrationTest` source set or a new JVM test suite, verify whether the Kotlin plugin creates the corresponding compilation automatically or needs explicit configuration.
 
-Không mong **src/integrationTest/kotlin** tự chạy chỉ vì tên folder tồn tại; phải định nghĩa test suite/source set và classpath/test task chính xác.
+Do not expect **src/integrationTest/kotlin** to run automatically just because the folder name exists; you must define the test suite/source set, classpath, and test task properly.
 
-### 18.3. Multi-project khác mixed-language single project
+### 18.3. Multi-Project vs Mixed-Language Single Project
 
-Bài này tập trung **một project chứa cả Java và Kotlin**. Nhưng trong multi-project build cũng có thể phân chia:
-- :java-core Java thuần
-- :kotlin-service Kotlin
-- :app Java/Kotlin mixed
+This lesson focuses on **a single project containing both Java and Kotlin**. However, in a multi-project build you can also split:
+- `:java-core` pure Java
+- `:kotlin-service` Kotlin
+- `:app` mixed Java/Kotlin
 
-Khi chia modules, Gradle project dependencies/variants điều phối classpath. Đừng tạo vòng phụ thuộc **:java-core -> :kotlin-service -> :java-core**. Với mixed sources cùng module, compiler plugin xử lý interop mà không cần tạo project dependency cycle.
+When splitting modules, Gradle project dependencies/variants coordinate the classpath. Do not create a dependency cycle **:java-core -> :kotlin-service -> :java-core**. With mixed sources in the same module, the compiler plugin handles interop without creating project dependency cycles.
 
-## 19. Task graph: main và test compilations
+## 19. Task Graph: Main and Test Compilations
 
-Ở mức khái niệm:
+At a conceptual level:
 
 ~~~text
 compileKotlin   + Java source declarations
       |
       v
-compileJava  (thấy Kotlin compiled classes)
+compileJava  (sees Kotlin compiled classes)
       |
       v
 classes
@@ -1142,34 +1142,34 @@ compileTestKotlin         compileTestJava
                   test
 ~~~
 
-Đây là **sơ đồ học tập**: task dependencies/classpaths do plugin quản lý và có thể thay đổi theo version. Kotlin test compilation và Java test compilation còn dùng main outputs, nên không phải hai branches hoàn toàn độc lập trong mọi build. Để xem task graph thực tế dùng Gradle **--dry-run**.
+This is a **learning diagram**: task dependencies/classpaths are managed by the plugin and may vary across versions. Kotlin test compilation and Java test compilation also consume main outputs, so they are not two completely independent branches in every build. To view the actual task graph, use Gradle **--dry-run**.
 
 ~~~bash
 ./gradlew test --dry-run --console=plain
 ~~~
 
-**--dry-run** liệt kê tasks được chọn mà không thực thi actions; không dùng kết quả này để chứng minh code đã compile hoặc tests đã pass.
+**--dry-run** lists the selected tasks without executing actions; do not use its output to prove code compiled or tests passed.
 
-### 19.1. Trạng thái task có nghĩa gì?
+### 19.1. What Do Task Outcomes Mean?
 
-| Outcome | Ý nghĩa |
+| Outcome | Meaning |
 | --- | --- |
-| **UP-TO-DATE** | Inputs/outputs hiện tại hợp lệ, task không cần action |
-| **FROM-CACHE** | Outputs khôi phục từ Gradle build cache |
-| **NO-SOURCE** | Không có source files phù hợp |
-| **SKIPPED** | Task bị skip bởi điều kiện |
-| Task không có suffix | Task có thể đang chạy action |
-| **FAILED** | Task action/validation/compilation/test không thành công |
+| **UP-TO-DATE** | Current inputs/outputs are valid; the task did not need to run its action |
+| **FROM-CACHE** | Outputs were restored from the Gradle build cache |
+| **NO-SOURCE** | No matching source files |
+| **SKIPPED** | Task skipped due to a condition |
+| Task with no suffix | Task may have executed its action |
+| **FAILED** | Task action/validation/compilation/test failed |
 
-Nếu project không có Kotlin tests, **compileTestKotlin** có thể NO-SOURCE. Nếu compileTestJava NO-SOURCE, không có nghĩa compileTestKotlin đã thất bại. Nếu test task UP-TO-DATE, không có test mới thực thi trong invocation đó.
+If a project has no Kotlin tests, **compileTestKotlin** can be `NO-SOURCE`. If `compileTestJava` is `NO-SOURCE`, that does not mean `compileTestKotlin` failed. If the `test` task is `UP-TO-DATE`, no new tests executed in that invocation.
 
-### 19.2. Không chỉnh task dependencies bằng suy đoán
+### 19.2. Do Not Guess-Edit Task Dependencies
 
-Kotlin Gradle plugin đã cấu hình các dependencies cần thiết cho main/test. Việc ép **compileJava.dependsOn(compileKotlin)** không phải luôn cần vì plugin đã quản lý; có thể làm build logic giòn. Điều nguy hiểm hơn là ép **compileKotlin.dependsOn(compileJava)** rồi sinh cycle khi Java references tới Kotlin.
+The Kotlin Gradle plugin already configures the required dependencies for `main`/`test`. Forcing **compileJava.dependsOn(compileKotlin)** is not always needed because the plugin manages it; doing so can make build logic brittle. Worse is forcing **compileKotlin.dependsOn(compileJava)** and creating a cycle when Java references Kotlin.
 
-## 20. Đọc compiler diagnostics và Gradle logs
+## 20. Reading Compiler Diagnostics and Gradle Logs
 
-Để điều tra source/kotlin compiler:
+To investigate source/Kotlin compiler issues:
 
 ~~~bash
 ./gradlew compileKotlin \
@@ -1182,84 +1182,84 @@ Kotlin Gradle plugin đã cấu hình các dependencies cần thiết cho main/t
   --console=plain --stacktrace
 ~~~
 
-**--info** làm log dài hơn; kiểm tra IDE/CI privacy policy trước khi chia sẻ. Với bug report, ghi task path, Gradle/KGP version, Java toolchain, exact error, source tối thiểu, không upload toàn **~/.gradle/** hoặc environment dump.
+**--info** produces longer logs; check IDE/CI privacy policies before sharing. In bug reports, record the task path, Gradle/KGP version, Java toolchain, exact error, and minimal reproducer source; do not upload all of **~/.gradle/** or full environment dumps.
 
-### 20.1. Kotlin errors
+### 20.1. Kotlin Errors
 
-Thông báo Kotlin compiler thường chỉ vào file **.kt** và line/column, ví dụ lỗi **Unresolved reference**. Nguyên nhân thường:
-- Sai package/import.
-- Không áp dụng Kotlin JVM plugin.
-- Source file không thuộc configured Kotlin source directory.
-- Dependency scope sai.
-- Java method/property signature không như Kotlin caller tưởng.
+Kotlin compiler messages typically point to the **.kt** file and line/column, such as **Unresolved reference**. Common causes:
+- Wrong package/import.
+- Kotlin JVM plugin not applied.
+- Source file not under a configured Kotlin source directory.
+- Wrong dependency scope.
+- Java method/property signature differs from what the Kotlin caller expects.
 - Compiler/Kotlin metadata version mismatch.
 
-### 20.2. Java errors
+### 20.2. Java Errors
 
-**cannot find symbol** khi Java Main gọi Kotlin có thể do:
-- **@file:JvmName** khác tên Java caller.
-- Kotlin file không được compile vào source set main.
-- Kotlin code compile fail trước.
-- Java đang compile bằng raw javac không có Kotlin outputs.
-- Kotlin declaration là internal/private hoặc signature bị mangled.
-- Java/Kotlin code thuộc modules với dependency relationship sai.
+**cannot find symbol** when Java `Main` calls Kotlin can result from:
+- **@file:JvmName** differing from the name used by the Java caller.
+- Kotlin file not compiled into the `main` source set.
+- Kotlin compilation failed earlier.
+- Java compiled with raw `javac` without Kotlin outputs.
+- Kotlin declaration is `internal`/`private` or has a mangled signature.
+- Java/Kotlin code belongs to modules with an incorrect dependency relationship.
 - Stale IDE cache/source model.
 
-### 20.3. JVM runtime errors
+### 20.3. JVM Runtime Errors
 
-**NoClassDefFoundError: kotlin/jvm/internal/Intrinsics** gợi ý thiếu Kotlin stdlib ở runtime classpath khi chạy trực tiếp bằng java. Sử dụng Gradle **run/installDist** hoặc classpath đúng, không copy một vài .class để tạo executable giả.
+**NoClassDefFoundError: kotlin/jvm/internal/Intrinsics** suggests Kotlin stdlib is missing from the runtime classpath when running directly via `java`. Use Gradle **run/installDist** or the proper classpath, rather than copying a few `.class` files to fake an executable.
 
-**UnsupportedClassVersionError** cho biết class được biên dịch bằng bytecode cao hơn JVM đang chạy hỗ trợ. Kiểm tra **java -version**, Java toolchain, Kotlin jvmTarget, Java options.release và runtime executor.
+**UnsupportedClassVersionError** means a class was compiled to higher bytecode than the running JVM supports. Check **java -version**, Java toolchain, Kotlin `jvmTarget`, Java `options.release`, and the runtime executor.
 
-**NoSuchMethodError/AbstractMethodError** có thể là dấu hiệu binary incompatibility sau khi thay Kotlin compiler/plugin, Java-facing function overload hoặc Kotlin library runtime version. Kiểm tra resolved dependencies và bytecode ABI thay vì vội xóa Gradle caches.
+**NoSuchMethodError/AbstractMethodError** can indicate binary incompatibility after changing the Kotlin compiler/plugin, Java-facing function overloads, or Kotlin library runtime version. Inspect resolved dependencies and bytecode ABI rather than immediately deleting Gradle caches.
 
-## 21. Dependency scopes: Java/Kotlin trong một Gradle configuration model
+## 21. Dependency Scopes: Java/Kotlin in One Gradle Configuration Model
 
-Các dependencies thường gặp:
+Common dependencies:
 
-| Configuration | Mục đích | Ví dụ |
+| Configuration | Purpose | Example |
 | --- | --- | --- |
-| **implementation** | Dependency cần compile/runtime của app nhưng không công bố như API của java-library | Kotlin library, logging implementation |
-| **api** | Public API dependency trong java-library project | DTO types trong public signatures |
-| **compileOnly** | Có ở compile, không tự nằm trên runtime classpath | Annotation APIs được runtime cung cấp khác |
-| **runtimeOnly** | Runtime cần nhưng compilation không cần | JDBC driver |
-| **testImplementation** | Dependencies cho Java/Kotlin tests | JUnit Jupiter |
+| **implementation** | Dependency needed to compile/run the app but not exposed as a `java-library` API | Kotlin library, logging implementation |
+| **api** | Public API dependency in a `java-library` project | DTO types in public signatures |
+| **compileOnly** | Present at compile time, not automatically on runtime classpath | Annotation APIs provided differently at runtime |
+| **runtimeOnly** | Needed at runtime, not compilation | JDBC driver |
+| **testImplementation** | Dependencies for Java/Kotlin tests | JUnit Jupiter |
 | **testRuntimeOnly** | Test runtime engine/launcher | JUnit Platform Launcher |
-| **annotationProcessor** | Java annotation processors | MapStruct processor cho javac |
-| **kapt** | Annotation processing bridge cho Kotlin trong project bật kapt | Processor Java annotation API được kapt hỗ trợ |
-| **ksp** | Kotlin Symbol Processing plugin configuration (khi dùng KSP) | KSP processor compatible |
+| **annotationProcessor** | Java annotation processors | MapStruct processor for `javac` |
+| **kapt** | Annotation processing bridge for Kotlin in projects with `kapt` enabled | Java annotation API processor supported by `kapt` |
+| **ksp** | Kotlin Symbol Processing plugin configuration (when using KSP) | Compatible KSP processor |
 
-Kotlin và Java source trong **cùng main source set** sử dụng chung Gradle configurations như **implementation**, **runtimeOnly** và classpaths với vai trò tương ứng. Không cần tạo **kotlinImplementation** cho trường hợp JVM project chuẩn.
+Kotlin and Java sources in **the same main source set** share the same Gradle configurations such as **implementation**, **runtimeOnly**, and classpaths with their respective roles. You do not need to invent **kotlinImplementation** for a standard JVM project.
 
-### 21.1. implementation vs api
+### 21.1. `implementation` vs `api`
 
-Nếu một mixed-language library publish Kotlin class có public signature:
+If a mixed-language library publishes a Kotlin class with a public signature:
 
 ~~~kotlin
 fun parse(input: ExternalParser): Result
 ~~~
 
-thì **ExternalParser** type thuộc API; consumer cần compile dependency thích hợp. Trong **java-library** project, việc phân biệt **api** và **implementation** giúp tránh downstream compilation thay đổi vô ích.
+then the **ExternalParser** type is part of the API; consumers need the appropriate compile dependency. In a **java-library** project, distinguishing **api** from **implementation** helps avoid unnecessary downstream recompilation.
 
-Không nên đẩy mọi dependency lên api chỉ vì Kotlin type system đòi import một số types; thiết kế API và dependency declaration nhất quán.
+Do not push every dependency to `api` just because the Kotlin type system requires importing some types; design the API and dependency declarations consistently.
 
-### 21.2. Kotlin BOM/stdlib alignment
+### 21.2. Kotlin BOM/stdlib Alignment
 
-Kotlin Gradle plugin hiện hành có quy tắc quản lý Kotlin stdlib version. Khi dependency graph có nhiều Kotlin libraries (stdlib, reflect, coroutines, serialization), dùng resolved dependency reports để kiểm tra versions. Nếu dự án cần khóa versions, cân nhắc Gradle version catalogs/platforms/constraints theo policy.
+Current Kotlin Gradle plugins have rules for managing the Kotlin stdlib version. When the dependency graph includes multiple Kotlin libraries (`stdlib`, `reflect`, `coroutines`, `serialization`), use resolved dependency reports to check versions. If a project needs locked versions, consider Gradle version catalogs/platforms/constraints per policy.
 
-Không ép tất cả artifacts mang tiền tố **org.jetbrains.kotlinx** theo đúng version của Kotlin compiler: kotlinx-coroutines/kotlinx-serialization runtime có version line riêng.
+Do not force all **org.jetbrains.kotlinx** artifacts to match the exact Kotlin compiler version: `kotlinx-coroutines`/`kotlinx-serialization` runtimes have their own version lines.
 
-### 21.3. Dependency resolution không phải compiler error
+### 21.3. Dependency Resolution Is Not a Compiler Error
 
-Nếu Gradle fail ở **Could not resolve org.jetbrains.kotlin...**, cần kiểm tra Maven/network/proxy/plugin repositories trước. Nếu resolve thành công nhưng Kotlin source báo **Unresolved reference**, có thể là dependency chưa ở đúng compile configuration hoặc API không tồn tại ở version resolved.
+If Gradle fails with **Could not resolve org.jetbrains.kotlin...**, check Maven/network/proxy/plugin repositories first. If resolution succeeds but Kotlin source reports **Unresolved reference**, the dependency may be in the wrong compile configuration or the API may not exist in the resolved version.
 
-## 22. Kotlin annotation processing: KSP, kapt và Java APT
+## 22. Kotlin Annotation Processing: KSP, `kapt`, and Java APT
 
-Một Java/Kotlin project có thể dùng MapStruct, Dagger, Room, Hibernate/JPA, validation hoặc serialization plugins.
+A Java/Kotlin project may use MapStruct, Dagger, Room, Hibernate/JPA, validation, or serialization plugins.
 
-### 22.1. Java annotationProcessor
+### 22.1. Java `annotationProcessor`
 
-Java source annotation processors chạy qua javac khi được khai báo:
+Java source annotation processors run through `javac` when declared:
 
 ~~~groovy
 dependencies {
@@ -1267,11 +1267,11 @@ dependencies {
 }
 ~~~
 
-Đây là **snippet mô tả**, group:artifact chỉ là placeholder học thuật, không phải dependency runnable. Với một processor thật, dùng coordinate/version chính thức, pin version và kiểm tra incremental annotation processing support.
+This is an **illustrative snippet**; `group:artifact` is a teaching placeholder, not a runnable dependency. For a real processor, use official coordinates/versions, pin the version, and verify incremental annotation processing support.
 
-### 22.2. kapt
+### 22.2. `kapt`
 
-**kapt** (Kotlin annotation processing tool) cho phép dùng nhiều Java annotation processors với Kotlin declarations qua generated stubs. Nó có overhead, giới hạn compatibility và cần cấu hình plugin:
+**kapt** (Kotlin annotation processing tool) lets many Java annotation processors work with Kotlin declarations via generated stubs. It has overhead, compatibility limits, and requires plugin configuration:
 
 ~~~groovy
 plugins {
@@ -1280,58 +1280,58 @@ plugins {
 }
 ~~~
 
-Đây là **snippet plugin mở rộng**, không thuộc build.gradle lab đầy đủ. Nếu dùng processor, cần thêm **kapt '...'** với dependency thật. Không cố đưa mọi processor vào **annotationProcessor** rồi kỳ vọng Kotlin source được xử lý đầy đủ.
+This is an **extension plugin snippet**, not part of the complete lab `build.gradle`. If using a processor, add **kapt '...'** with a real dependency. Do not try putting every processor in **annotationProcessor** and expect Kotlin sources to be fully processed.
 
 ### 22.3. KSP
 
-**Kotlin Symbol Processing (KSP)** thường là lựa chọn phù hợp nếu framework đã cung cấp KSP processor compatible. KSP có API riêng và phiên bản plugin phải được chọn theo KSP/Kotlin compatibility. Không tự lấy một version KSP trùng số với Kotlin plugin rồi cho rằng đúng.
+**Kotlin Symbol Processing (KSP)** is often the right choice if the framework already provides a compatible KSP processor. KSP has its own API and the plugin version must be chosen according to KSP/Kotlin compatibility. Do not just pick a KSP version matching the Kotlin plugin number and assume it is right.
 
-**KSP không tự thay tất cả annotation processors**; một số processors chỉ hỗ trợ Java APT hoặc kapt. Khi migrate, kiểm tra generated source layout, task graph và output compatibility.
+**KSP does not automatically replace all annotation processors**; some processors only support Java APT or `kapt`. When migrating, check the generated source layout, task graph, and output compatibility.
 
-### 22.4. Tác động tới task graph
+### 22.4. Impact on the Task Graph
 
-Generated sources cần được tạo trước đúng compilation task và được nối bằng provider/task dependency phù hợp. Lỗi **Unresolved reference generatedType** thường xuất phát từ:
-- Processor không chạy.
-- Processor configuration sai (kapt/ksp/annotationProcessor).
-- Generated source root không được IDE/Gradle đăng ký.
-- Processor incompatible với Kotlin compiler/plugin version.
-- Generated file của module khác không có dependency.
-- Build cache chứa output không hợp lệ hoặc plugin thiếu @Input/@Output declarations.
+Generated sources must be produced before the right compilation task and wired via appropriate providers/task dependencies. **Unresolved reference generatedType** errors often come from:
+- The processor not running.
+- Wrong processor configuration (`kapt`/`ksp`/`annotationProcessor`).
+- Generated source root not registered with IDE/Gradle.
+- Processor incompatible with Kotlin compiler/plugin version.
+- Generated file in another module lacking a dependency.
+- Build cache holding invalid output or plugin missing `@Input`/`@Output` declarations.
 
-Không ép compile order thủ công trước khi xem task graph thực sự.
+Do not manually force compile order before inspecting the actual task graph.
 
-## 23. Incremental compilation và build cache
+## 23. Incremental Compilation and Build Cache
 
-Kotlin Gradle plugin hỗ trợ incremental compilation mặc định cho Kotlin/JVM trong những điều kiện bình thường. Nó theo dõi source/classpath changes và dùng classpath snapshots để tránh recompile quá rộng.
+The Kotlin Gradle plugin enables incremental compilation by default for Kotlin/JVM under normal conditions. It tracks source/classpath changes and uses classpath snapshots to avoid overly broad recompilation.
 
-Một sequence:
+A sequence:
 
 ~~~bash
 ./gradlew clean classes --console=plain
 ./gradlew classes --console=plain
 ~~~
 
-Sau lần đầu, khi không đổi source, compileKotlin/compileJava có thể **UP-TO-DATE**. Đó không phải chứng cứ lần hai compiler chạy rất nhanh; lần hai compiler actions có thể không chạy.
+After the first run, with no source changes, `compileKotlin`/`compileJava` can be **UP-TO-DATE**. That is not proof the compiler ran very fast the second time; the second time, compiler actions may not have run at all.
 
-### 23.1. Đổi Kotlin implementation
+### 23.1. Changing a Kotlin Implementation
 
-Nếu đổi body của **greeting()** nhưng giữ Kotlin ABI/JVM method signature, Gradle/Kotlin compiler có thể chỉ recompile những source affected và không buộc mọi Java downstream compilation làm lại trong điều kiện phù hợp.
+If you change the body of **greeting()** while preserving the Kotlin ABI/JVM method signature, Gradle/Kotlin compiler can recompile only affected sources and avoid forcing every downstream Java compilation to rerun under suitable conditions.
 
-Tuy nhiên Kotlin có **inline functions**, constants, default argument implementation và metadata có thể ảnh hưởng semantic dependencies. Không đơn giản kết luận “body change không bao giờ ảnh hưởng Java”.
+However, Kotlin has **inline functions**, constants, default argument implementations, and metadata that can affect semantic dependencies. Do not naively conclude "a body change never affects Java".
 
-### 23.2. Đổi Java ABI
+### 23.2. Changing a Java ABI
 
-Nếu JavaText.prefix() đổi return type hoặc Java class public method signatures, Kotlin code gọi nó có thể cần recompile. Gradle/KGP dùng classpath snapshots để xác định phần affected. Nếu chỉ đổi private implementation Java, Kotlin tasks có thể tránh làm lại tùy ngữ cảnh.
+If `JavaText.prefix()` changes return type or a Java class changes public method signatures, Kotlin code calling it may need recompilation. Gradle/KGP uses classpath snapshots to determine what is affected. Changing only a Java private implementation may let Kotlin tasks avoid recompiling depending on context.
 
-### 23.3. Tắt incremental để điều tra, không phải cải thiện mặc định
+### 23.3. Disabling Incremental Compilation for Investigation, Not as a Default Fix
 
-Một Kotlin JVM project có thể dùng Gradle property:
+A Kotlin JVM project can use the Gradle property:
 
 ~~~properties
 kotlin.incremental=false
 ~~~
 
-hoặc command:
+or command:
 
 ~~~bash
 ./gradlew compileKotlin \
@@ -1339,59 +1339,59 @@ hoặc command:
   --console=plain
 ~~~
 
-Đây là thử nghiệm để phân biệt incremental compiler issue, **không phải đề xuất lâu dài**. Tắt incremental làm build lớn chậm hơn; kết quả đầu tiên sau đổi policy có thể không so được với warm incremental build.
+This is an experiment to isolate an incremental compiler issue, **not a long-term recommendation**. Turning off incremental compilation slows down large builds; the first run after changing policy cannot be compared fairly with a warm incremental build.
 
-### 23.4. Build cache
+### 23.4. Build Cache
 
-Kotlin compile tasks có thể dùng Gradle task output build cache. Khi task **FROM-CACHE**, Gradle restore compiled outputs thay vì compile. Đây khác **dependency cache** chứa JARs đã tải và **configuration cache** chứa configuration model.
+Kotlin compile tasks can use the Gradle task output build cache. When a task is **FROM-CACHE**, Gradle restores compiled outputs instead of compiling. This differs from the **dependency cache** storing downloaded JARs and the **configuration cache** storing the configuration model.
 
 ~~~bash
 ./gradlew classes --build-cache --console=plain
 ./gradlew clean classes --build-cache --console=plain
 ~~~
 
-Lần sau clean có thể FROM-CACHE **nếu cache entry phù hợp vẫn còn**, không phải bảo đảm. Bật build cache không tự làm mọi custom processor/task cacheable.
+The run after `clean` may be `FROM-CACHE` **if a matching cache entry exists**, which is not guaranteed. Enabling the build cache does not automatically make every custom processor/task cacheable.
 
-### 23.5. Kotlin daemon
+### 23.5. Kotlin Daemon
 
-Kotlin compiler có thể dùng một daemon process riêng để tối ưu compile sessions; nó không phải Gradle Daemon. Khi gặp build chậm hoặc memory issue, đọc Kotlin plugin build report/daemon diagnostics, kiểm tra JVM args và process count. Không xóa daemons hoặc tăng heap mà không đo.
+The Kotlin compiler can use a separate daemon process to optimize compile sessions; it is not the Gradle Daemon. When facing slow builds or memory issues, read the Kotlin plugin build report/daemon diagnostics and check JVM args and process count. Do not kill daemons or raise heap without measuring.
 
-### 23.6. Kotlin build reports
+### 23.6. Kotlin Build Reports
 
-Kotlin plugin có hỗ trợ build reports về compilation phases, thời gian và incremental compilation causes. Khi chẩn đoán performance, dùng tài liệu plugin version hiện tại để bật report đúng cách; không dựa vào một flag đã bị deprecated. Build Scan có thể xem task durations, nhưng Kotlin-specific report có thể chi tiết hơn về compiler work.
+The Kotlin plugin supports build reports showing compilation phases, timings, and incremental compilation causes. When diagnosing performance, consult current plugin version documentation to enable reports properly; do not rely on deprecated flags. Build Scans show task durations, while Kotlin-specific reports can detail compiler work more finely.
 
-## 24. IDE: IntelliJ, Android Studio, Eclipse, VS Code
+## 24. IDEs: IntelliJ, Android Studio, Eclipse, VS Code
 
 ### 24.1. IntelliJ IDEA
 
-IDE thường nhận diện **src/main/kotlin** và **src/main/java** sau khi Gradle project được import/sync. Khi code báo **Unresolved reference** chỉ trong editor:
+The IDE normally recognizes **src/main/kotlin** and **src/main/java** after importing/syncing the Gradle project. When code reports **Unresolved reference** only in the editor:
 
-- Kiểm tra Kotlin/JVM plugin ở đúng project.
-- Dùng Gradle Wrapper distribution.
-- Chọn Gradle JVM thích hợp.
-- Sync Gradle project.
-- Đối chiếu **./gradlew classes**: CLI fail là lỗi build thật, CLI pass nhưng editor fail thì điều tra IDE indexing/IDE Kotlin plugin/model.
-- Kiểm tra Kotlin source root/module model và Gradle delegated builds.
+- Verify the Kotlin/JVM plugin is in the right project.
+- Use the Gradle Wrapper distribution.
+- Choose an appropriate Gradle JVM.
+- Sync the Gradle project.
+- Compare with **./gradlew classes**: if CLI fails it is a real build error; if CLI passes but the editor fails, investigate IDE indexing/IDE Kotlin plugin/model.
+- Check Kotlin source roots/module model and Gradle-delegated builds.
 
-Không xóa toàn **~/.gradle** khi vấn đề chỉ là IDE indexing.
+Do not delete all of **~/.gradle** when the problem is just IDE indexing.
 
 ### 24.2. Android Studio
 
-Android có Kotlin Android plugin, Android Gradle Plugin và compileOptions riêng, nên build.gradle của lab JVM **không tự áp dụng nguyên xi vào Android**. Bài này giải thích plain JVM project; Android có source sets/variants/tasks và plugin compatibility khác.
+Android has the Kotlin Android plugin, Android Gradle Plugin, and separate `compileOptions`, so the JVM lab's `build.gradle` **does not apply verbatim to Android**. This lesson covers a plain JVM project; Android has different source sets/variants/tasks and plugin compatibility.
 
-### 24.3. Eclipse Buildship/VS Code
+### 24.3. Eclipse Buildship / VS Code
 
-Hỗ trợ Kotlin editor/compiler có thể phụ thuộc plugin/extension. Gradle CLI vẫn là nguồn thực thi thống nhất. Hãy đối chiếu **./gradlew test** với IDE-runner tasks và ghi rõ cái nào đang chạy JUnit Platform.
+Kotlin editor/compiler support can depend on plugins/extensions. The Gradle CLI remains the unified execution source of truth. Compare **./gradlew test** with IDE-runner tasks and note which one runs JUnit Platform.
 
-### 24.4. Kotlin IDE plugin khác Kotlin Gradle plugin
+### 24.4. Kotlin IDE Plugin vs Kotlin Gradle Plugin
 
-IDE có thể bundle Kotlin tooling/compiler analysis version riêng. Runtime build nên đi qua Gradle Wrapper và Kotlin Gradle plugin khai báo trong project. Nếu thấy cảnh báo IDE plugin không tương thích, ghi versions rồi đối chiếu release notes; không tự đổi app dependencies để giải quyết lỗi IDE indexing.
+IDEs may bundle their own Kotlin tooling/compiler analysis version. Build execution should go through the Gradle Wrapper and the Kotlin Gradle plugin declared in the project. If you see IDE plugin incompatibility warnings, record the versions and check release notes; do not alter app dependencies to work around IDE indexing issues.
 
-## 25. CI cho Java/Kotlin cùng project
+## 25. CI for Mixed Java/Kotlin Projects
 
-Một GitHub Actions workflow tối giản:
+A minimal GitHub Actions workflow:
 
-Tạo **.github/workflows/mixed-jvm.yml**:
+Create **.github/workflows/mixed-jvm.yml**:
 
 ~~~yaml
 name: Mixed Java and Kotlin JVM
@@ -1446,124 +1446,124 @@ jobs:
           retention-days: 14
 ~~~
 
-Đây là **ví dụ CI**, không phải log đã chạy. Một runner cold cần resolve Kotlin plugin/stdlib/JUnit qua internet hoặc internal Maven mirror; CI cần được cấp quyền đúng để truy cập repository được phép.
+This is a **CI example**, not an executed run log. A cold runner needs to resolve the Kotlin plugin/stdlib/JUnit via the internet or an internal Maven mirror; CI must be granted proper access to approved repositories.
 
-### 25.1. Không che test failures
+### 25.1. Do Not Mask Test Failures
 
-- Không dùng **|| true** cho ./gradlew test.
-- Nếu Java hoặc Kotlin test fail, process exit nonzero, job phải đỏ.
-- **if: always()** cho upload JUnit XML chỉ giữ diagnostics, không làm build pass.
-- Không upload Gradle User Home, credentials hoặc toàn workspace.
-- Không cấp signing/publish tokens cho untrusted PR jobs.
-- Pin JDK và Gradle Wrapper version trong repository.
+- Do not use **|| true** on `./gradlew test`.
+- If a Java or Kotlin test fails, the process exits nonzero and the job must turn red.
+- **if: always()** for uploading JUnit XML only preserves diagnostics, it does not make the build pass.
+- Do not upload Gradle User Home, credentials, or the entire workspace.
+- Do not grant signing/publish tokens to untrusted PR jobs.
+- Pin the JDK and Gradle Wrapper version in the repository.
 
-### 25.2. Reproducibility trên CI
+### 25.2. Reproducibility in CI
 
-- Không dùng dynamic versions như Kotlin plugin **2.+**.
-- Giữ Wrapper files đầy đủ.
-- Dùng dependency locking/verification nếu team yêu cầu.
-- Cẩn thận OS line endings/encoding/timezone.
-- Có ít nhất một Java caller test và một Kotlin caller test, không chỉ test ứng dụng Java thuần.
-- Đừng đánh giá compile success chỉ bằng việc task FROM-CACHE; có thể thêm clean/forced compilation trong quality jobs phù hợp.
-- Nếu dùng remote build cache, chỉ trusted jobs được push và bảo vệ cache khỏi poisoning.
+- Do not use dynamic versions like Kotlin plugin **2.+**.
+- Keep complete Wrapper files.
+- Use dependency locking/verification if required by the team.
+- Be mindful of OS line endings/encoding/timezone.
+- Have at least one Java caller test and one Kotlin caller test, not just pure Java app tests.
+- Do not judge compile success solely from a task being `FROM-CACHE`; add clean/forced compilation in appropriate quality jobs.
+- If using a remote build cache, allow only trusted jobs to push and protect the cache against poisoning.
 
-## 26. Chuyển dần Java sang Kotlin mà không làm vỡ build
+## 26. Incrementally Migrating Java to Kotlin Without Breaking the Build
 
-### Bước 1 — Thêm Kotlin JVM plugin
+### Step 1 — Add the Kotlin JVM Plugin
 
-Giữ Java source như cũ, thêm plugin và toolchain. Chạy:
+Keep Java sources unchanged, add the plugin and toolchain. Run:
 
 ~~~bash
 ./gradlew clean classes test --console=plain
 ~~~
 
-Không đổi logic business trong cùng commit nếu muốn cô lập plugin integration.
+Do not change business logic in the same commit if you want to isolate plugin integration.
 
-### Bước 2 — Thêm một Kotlin class nhỏ
+### Step 2 — Add a Small Kotlin Class
 
-Viết một class hoặc utility bằng Kotlin, đặt tại **src/main/kotlin**, để Java gọi nó. Chạy Java test và Kotlin test. Nếu team chưa sẵn sàng, bắt đầu bằng Kotlin test/helper không nằm trên public library ABI.
+Write a class or utility in Kotlin, place it in **src/main/kotlin**, and have Java call it. Run Java tests and Kotlin tests. If the team is not ready yet, start with a Kotlin test/helper outside the public library ABI.
 
-### Bước 3 — Viết Kotlin gọi Java API có sẵn
+### Step 3 — Write Kotlin Calling Existing Java APIs
 
-Tạo Kotlin facade sử dụng JavaText hoặc service Java hiện tại. Với Java nullability không annotated, thêm explicit String? khi cần. Đừng chuyển toàn bộ DTOs sang Kotlin data classes một lần.
+Create a Kotlin facade using `JavaText` or an existing Java service. For unannotated Java nullability, add explicit `String?` where needed. Do not convert all DTOs to Kotlin data classes at once.
 
-### Bước 4 — Giữ Java-facing API ổn định
+### Step 4 — Keep Java-Facing APIs Stable
 
-Nếu nhiều module/clients Java gọi functions cũ, dùng **@JvmName**, **@JvmStatic**, **@JvmOverloads** hoặc facade Java duy trì binary names/signatures. Kiểm tra bằng **javap** và tests tiêu thụ APIs từ Java.
+If multiple Java modules/clients call existing functions, use **@JvmName**, **@JvmStatic**, **@JvmOverloads**, or a Java facade to preserve binary names/signatures. Verify with **javap** and tests consuming the APIs from Java.
 
-### Bước 5 — Chuyển tests và services từng phần
+### Step 5 — Migrate Tests and Services Incrementally
 
-Mỗi module đổi Java→Kotlin theo từng tính năng. Chỉ bỏ dependencies hoặc plugins Java annotation processing sau khi xác nhận không còn processors/Java sources cần chúng.
+Convert Java to Kotlin per feature in each module. Only remove Java annotation processing dependencies or plugins after confirming no remaining processors/Java sources need them.
 
-### Bước 6 — Theo dõi performance
+### Step 6 — Monitor Performance
 
-Thêm compiler Kotlin có thể tăng configuration, JVM memory và compile times ở cold build. Đo incremental developer loops, test outcomes và CI times. Đừng chọn “viết Kotlin ngắn hơn” làm chứng cứ build luôn nhanh hơn.
+Adding the Kotlin compiler can increase configuration overhead, JVM memory, and cold build compile times. Measure incremental developer loops, test outcomes, and CI times. Do not treat "Kotlin is more concise" as proof that builds are always faster.
 
-### Bước 7 — Nâng versions riêng biệt, có kiểm chứng
+### Step 7 — Upgrade Versions Separately and with Verification
 
-Không nâng Gradle Wrapper, Kotlin plugin, JDK target, Kotlin coroutines, JUnit và IDE plugin trong cùng commit nếu không có lý do. Kiểm tra Kotlin/Gradle compatibility matrix và CI kết quả sau từng thay đổi.
+Do not upgrade Gradle Wrapper, Kotlin plugin, JDK target, Kotlin coroutines, JUnit, and IDE plugin in the same commit without reason. Check the Kotlin/Gradle compatibility matrix and CI results after each change.
 
-## 27. Chẩn đoán lỗi thường gặp
+## 27. Common Troubleshooting
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Plugin org.jetbrains.kotlin.jvm not found | Plugin marker repo/network/version | Kiểm tra plugins {} và pluginManagement |
-| Unresolved reference trong Kotlin | Sai import/package, source root hoặc dependency | Xem compileKotlin, sourceSets, dependencies |
-| cannot find symbol KotlinMessageApi | JVM facade name sai hoặc compileKotlin fail | Kiểm tra @file:JvmName, task graph |
-| Java Main không compile bằng javac đơn | Chưa có Kotlin class files/classpath | Dùng ./gradlew classes hoặc build classpath đúng |
-| Inconsistent JVM-target compatibility | Kotlin jvmTarget khác Java target | jvmToolchain, compilerOptions, options.release |
-| Kotlin source .kt không được compile | Đặt sai directory/sourceSet | src/main/kotlin hoặc sourceSets.kotlin |
-| Java source trong src/main/kotlin bị bỏ qua | Không phải Java source root | Chuyển vào src/main/java |
-| compileTestKotlin NO-SOURCE | Không có Kotlin tests | Kiểm tra test directories, không tự coi lỗi |
-| JUnit tests không được chạy | Thiếu useJUnitPlatform/JUnit deps/test sourceSet | Xem reports, test task config |
-| NoClassDefFoundError Intrinsics | Thiếu Kotlin stdlib runtime | Gradle run/installDist, runtimeClasspath |
-| Kotlin metadata version mismatch | Incompatible Kotlin library/Compiler version | dependencyInsight, align Kotlin versions |
-| UnsupportedClassVersionError | Chạy trên JVM thấp hơn compiled bytecode | Đồng bộ runtime/JDK/targets |
-| NoSuchMethodError sau refactor | Java-facing JVM signature thay đổi | ABI tests, @JvmName/@JvmOverloads |
-| NullPointerException từ platform type | Java method trả null bất ngờ | Explicit String?, Java nullability contracts |
-| Kotlin default parameter Java call fail | Thiếu Java overload | @JvmOverloads hoặc explicit overload |
-| Kotlin object static method không thấy | Thiếu @JvmStatic hoặc dùng sai INSTANCE | Kiểm tra Java-facing API |
-| Kotlin property field không thấy | property có getter/setter, không field | getX()/setX(), @JvmField khi phù hợp |
-| KSP generated class missing | Processor/plugin variant/version/source roots | Kiểm tra KSP task + compatible versions |
-| kapt processor không chạy | Chưa apply kapt hoặc wrong dependency config | kapt plugin và processor coordinate |
-| Java annotationProcessor không xử lý Kotlin | APT javac khác Kotlin processing | KSP/kapt tùy processor |
-| Gradle clean xong vẫn FROM-CACHE | Build cache entry tồn tại | --no-build-cache khi điều tra |
-| compileKotlin UP-TO-DATE | Inputs/outputs hợp lệ | Đổi source hoặc --rerun-tasks có chủ đích |
-| IDE đỏ nhưng CLI xanh | IDE indexing/SDK/Gradle model khác | Sync IDE, kiểm tra Gradle JVM |
-| Kotlin stdlib duplicate/conflict | Transitive Kotlin libraries lệch versions | dependencyInsight/runtimeClasspath |
-| Gradle 9 upgrade lỗi plugin cũ | KGP/Gradle APIs không tương thích | Chọn Kotlin plugin version được hỗ trợ |
-| Build chậm hơn sau Kotlin adoption | Kotlin daemon, cold builds, annotation processors | Build reports, đo performance A/B |
-| Runtime jar thiếu dependency | Plain jar không phải fat jar | application distribution, dependencies |
-| Kotlin coroutines khó gọi từ Java | Suspend function có Continuation signature | Tạo CompletionStage adapter |
-| Java compile version sai trên CI | Toolchain không có JDK hoặc Java settings override | ./gradlew --version, --info, toolchain resolver |
+| Plugin `org.jetbrains.kotlin.jvm` not found | Plugin marker repo/network/version | Check `plugins {}` and `pluginManagement` |
+| `Unresolved reference` in Kotlin | Wrong import/package, source root, or dependency | Inspect `compileKotlin`, `sourceSets`, `dependencies` |
+| `cannot find symbol KotlinMessageApi` | Wrong JVM facade name or `compileKotlin` failed | Check `@file:JvmName`, task graph |
+| Java Main fails to compile with standalone `javac` | Missing Kotlin class files/classpath | Use `./gradlew classes` or build proper classpath |
+| `Inconsistent JVM-target compatibility` | Kotlin `jvmTarget` differs from Java target | Align `jvmToolchain`, `compilerOptions`, `options.release` |
+| Kotlin `.kt` source not compiled | Placed in wrong directory/sourceSet | Use `src/main/kotlin` or `sourceSets.kotlin` |
+| Java source in `src/main/kotlin` ignored | Not a Java source root | Move to `src/main/java` |
+| `compileTestKotlin NO-SOURCE` | No Kotlin tests present | Check test directories; do not assume error |
+| JUnit tests not executed | Missing `useJUnitPlatform`/JUnit deps/test sourceSet | Inspect reports, test task config |
+| `NoClassDefFoundError Intrinsics` | Missing Kotlin stdlib at runtime | Use Gradle `run`/`installDist`, `runtimeClasspath` |
+| Kotlin metadata version mismatch | Incompatible Kotlin library/Compiler version | `dependencyInsight`, align Kotlin versions |
+| `UnsupportedClassVersionError` | Running on a JVM lower than compiled bytecode | Align runtime/JDK/targets |
+| `NoSuchMethodError` after refactor | Java-facing JVM signature changed | ABI tests, `@JvmName`/`@JvmOverloads` |
+| `NullPointerException` from platform type | Java method unexpectedly returned null | Explicit `String?`, Java nullability contracts |
+| Java call to Kotlin default parameter fails | Missing Java overload | `@JvmOverloads` or explicit overload |
+| Kotlin object static method not found | Missing `@JvmStatic` or wrong `INSTANCE` usage | Check Java-facing API |
+| Kotlin property field not visible | Property has getter/setter, not field | `getX()`/`setX()`, `@JvmField` when appropriate |
+| KSP generated class missing | Processor/plugin variant/version/source roots | Check KSP task + compatible versions |
+| `kapt` processor does not run | `kapt` not applied or wrong dependency config | `kapt` plugin and processor coordinates |
+| Java `annotationProcessor` does not process Kotlin | `javac` APT differs from Kotlin processing | Use KSP/`kapt` depending on processor |
+| `FROM-CACHE` even after Gradle `clean` | Build cache entry exists | Use `--no-build-cache` when investigating |
+| `compileKotlin UP-TO-DATE` | Inputs/outputs valid | Change source or use `--rerun-tasks` intentionally |
+| IDE red, CLI green | IDE indexing/SDK/Gradle model mismatch | Sync IDE, check Gradle JVM |
+| Kotlin stdlib duplicate/conflict | Transitive Kotlin libraries mismatched versions | `dependencyInsight`/`runtimeClasspath` |
+| Gradle 9 upgrade breaks old plugin | KGP/Gradle APIs incompatible | Choose a supported Kotlin plugin version |
+| Slower build after Kotlin adoption | Kotlin daemon, cold builds, annotation processors | Build reports, A/B performance measurement |
+| Runtime JAR missing dependencies | Plain JAR is not a fat JAR | Use application distribution, dependencies |
+| Kotlin coroutines hard to call from Java | `suspend` function has `Continuation` signature | Create `CompletionStage` adapter |
+| Wrong Java compile version in CI | Toolchain missing JDK or Java settings override | `./gradlew --version`, `--info`, toolchain resolver |
 
-### 27.1. Khi gặp incompatible JVM target
+### 27.1. When Facing Incompatible JVM Target
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew clean classes \
   --console=plain --info
 ~~~
 
-Xem **compileKotlin/compileJava** target values và toolchain. Không sửa bằng cách tắt validation nếu chưa điều chỉnh bytecode target thực.
+Inspect **compileKotlin/compileJava** target values and toolchain. Do not fix by disabling validation without adjusting actual bytecode targets.
 
-### 27.2. Khi gặp Kotlin unresolved reference
+### 27.2. When Facing Kotlin Unresolved Reference
 
-Xác nhận source file ở **src/main/kotlin** hoặc configured Kotlin sourceSets, package/import đúng, Java dependency có trong main compileClasspath. Không dùng **src/test/java** class làm dependency của main Kotlin class.
+Confirm the source file is in **src/main/kotlin** or configured Kotlin `sourceSets`, package/imports are correct, and Java dependencies are in main `compileClasspath`. Do not depend on classes from **src/test/java** inside main Kotlin classes.
 
-### 27.3. Khi Java Main không thấy Kotlin class
+### 27.3. When Java Main Cannot See a Kotlin Class
 
-Kiểm tra:
+Check:
 
 ~~~bash
 ./gradlew classes --console=plain
 ./gradlew -q run
 ~~~
 
-Nếu Gradle chạy được nhưng raw javac không, đây là dấu hiệu manual classpath chưa đầy đủ, không phải Kotlin plugin hỏng.
+If Gradle succeeds while raw `javac` fails, that indicates an incomplete manual classpath, not a broken Kotlin plugin.
 
-### 27.4. Khi thiếu class ở runtime
+### 27.4. When a Class Is Missing at Runtime
 
 ~~~bash
 ./gradlew dependencies \
@@ -1571,170 +1571,170 @@ Nếu Gradle chạy được nhưng raw javac không, đây là dấu hiệu man
   --console=plain
 ~~~
 
-Kotlin stdlib/other libraries có trong Gradle runtimeClasspath chưa? Nếu có, dùng **run** hoặc **installDist**; tránh copy class files ra **out/** rồi chạy với classpath thiếu Kotlin stdlib.
+Is Kotlin stdlib/other libraries on Gradle `runtimeClasspath`? If so, use **run** or **installDist**; avoid copying class files to **out/** and running with a classpath missing Kotlin stdlib.
 
-## 28. Bài tập thực hành
+## 28. Practice Exercises
 
-### Bài 1 — Groovy DSL và Kotlin DSL
+### Exercise 1 — Groovy DSL and Kotlin DSL
 
-Viết lại plugins block cho build.gradle.kts. Phân biệt việc Gradle script là Kotlin DSL với Kotlin compiler xử lý project .kt.
+Rewrite the `plugins` block for `build.gradle.kts`. Distinguish between the Gradle script being Kotlin DSL and the Kotlin compiler processing project `.kt` files.
 
-### Bài 2 — Java gọi Kotlin top-level function
+### Exercise 2 — Java Calling a Kotlin Top-Level Function
 
-Chạy Java Main trong lab, xác minh **KotlinMessageApi.greeting(" Java ")** in **JAVA+KOTLIN:Java**. Xóa @file:JvmName trong branch thử nghiệm và sửa Java caller theo tên facade được sinh; giải thích sự thay đổi ABI.
+Run Java `Main` in the lab and verify **KotlinMessageApi.greeting(" Java ")** prints **JAVA+KOTLIN:Java**. Remove `@file:JvmName` in an experimental branch and update the Java caller to the generated facade name; explain the ABI change.
 
-### Bài 3 — Kotlin gọi Java
+### Exercise 3 — Kotlin Calling Java
 
-Trong KotlinInteropTest kiểm tra JavaText.javaOnly(). Đổi JavaText.prefix() trong branch thử nghiệm rồi ghi những tasks cần chạy lại; không thay package hoặc public signatures trong cùng phép thử.
+In `KotlinInteropTest`, check `JavaText.javaOnly()`. Change `JavaText.prefix()` in an experimental branch and note which tasks need to rerun; do not change packages or public signatures in the same experiment.
 
-### Bài 4 — Kotlin property từ Java
+### Exercise 4 — Kotlin Properties from Java
 
-Tạo Kotlin class **Customer(val id: String, var displayName: String)**. Viết Java test gọi getId(), getDisplayName() và setDisplayName(). Vì sao customer.id không phải public Java field?
+Create Kotlin class **Customer(val id: String, var displayName: String)**. Write a Java test calling `getId()`, `getDisplayName()`, and `setDisplayName()`. Why is `customer.id` not a public Java field?
 
-### Bài 5 — Default parameters
+### Exercise 5 — Default Parameters
 
-Bỏ @JvmOverloads khỏi salutation() rồi compile JavaInteropTest. Ghi exact compiler error, sau đó thêm annotation trở lại. Kotlin test gọi salutation("Ada") có thay đổi không?
+Remove `@JvmOverloads` from `salutation()` and compile `JavaInteropTest`. Record the exact compiler error, then restore the annotation. Does the Kotlin test calling `salutation("Ada")` change?
 
-### Bài 6 — Singleton interop
+### Exercise 6 — Singleton Interop
 
-Bỏ @JvmStatic khỏi KotlinStatus.version(), thử Java caller KotlinStatus.version() rồi sửa thành KotlinStatus.INSTANCE.version(). Giải thích đường gọi khác nhau.
+Remove `@JvmStatic` from `KotlinStatus.version()`, test the Java caller `KotlinStatus.version()`, and then change it to `KotlinStatus.INSTANCE.version()`. Explain the different call paths.
 
-### Bài 7 — Nullability
+### Exercise 7 — Nullability
 
-Đổi safeDisplayName thành code dùng **JavaText.maybeName(false).trim()** mà không kiểm tra null (chỉ trong branch thử nghiệm). Điều gì xảy ra? Sửa bằng String? và Elvis operator.
+Change `safeDisplayName` to call **JavaText.maybeName(false).trim()** without a null check (only in an experimental branch). What happens? Fix it using `String?` and the Elvis operator.
 
-### Bài 8 — JVM target
+### Exercise 8 — JVM Target
 
-Đặt Kotlin jvmTarget 17 và Java target 11, quan sát validation error. Khôi phục target 17, không đặt validation mode IGNORE.
+Set Kotlin `jvmTarget` to 17 and Java target to 11, and observe the validation error. Restore target 17; do not set validation mode to `IGNORE`.
 
-### Bài 9 — Source directories
+### Exercise 9 — Source Directories
 
-Di chuyển KotlinMessage.kt sang src/main/java rồi xem plugin source recognition theo cấu hình hiện tại. Giải thích vì sao convention src/main/kotlin dễ quản lý hơn. Không dùng layout khác cho production khi chưa thử IDE sync/Gradle tasks.
+Move `KotlinMessage.kt` to `src/main/java` and observe plugin source recognition under the current configuration. Explain why the `src/main/kotlin` convention is easier to manage. Do not use a different layout for production without testing IDE sync/Gradle tasks.
 
-### Bài 10 — Java thuần
+### Exercise 10 — Pure Java
 
-Biên dịch JavaText và StandaloneCheck bằng **javac --release 17**. Tại sao cùng cách đó không compile Main.java khi nó đang gọi Kotlin declarations?
+Compile `JavaText` and `StandaloneCheck` with **javac --release 17**. Why does that same approach fail to compile `Main.java` when it calls Kotlin declarations?
 
-### Bài 11 — Kotlin stdlib runtime
+### Exercise 11 — Kotlin stdlib Runtime
 
-Chạy **./gradlew dependencies --configuration runtimeClasspath**. Tìm Kotlin stdlib. Vì sao Java Main trong mixed project có thể gặp NoClassDefFoundError nếu dùng raw java -cp chỉ chứa classes?
+Run **./gradlew dependencies --configuration runtimeClasspath**. Locate Kotlin stdlib. Why can Java `Main` in a mixed project hit `NoClassDefFoundError` when run with raw `java -cp` containing only compiled classes?
 
-### Bài 12 — Tests ở hai ngôn ngữ
+### Exercise 12 — Tests in Both Languages
 
-Chạy **./gradlew clean test** và kiểm tra hai test classes cùng sáu methods. Không dựa chỉ vào dòng BUILD SUCCESSFUL nếu Test task NO-SOURCE.
+Run **./gradlew clean test** and verify two test classes and six methods. Do not rely solely on `BUILD SUCCESSFUL` if the `Test` task reports `NO-SOURCE`.
 
-### Bài 13 — Incremental build
+### Exercise 13 — Incremental Build
 
-Chạy classes hai lần, quan sát UP-TO-DATE ở lần hai. Đổi Kotlin greeting implementation, quan sát tasks và giải thích vì sao không thể suy “tất cả Java files phải compile lại”.
+Run `classes` twice and observe `UP-TO-DATE` on the second run. Change the Kotlin `greeting` implementation, observe the tasks, and explain why you cannot assume "every Java file must recompile".
 
-### Bài 14 — KSP/kapt
+### Exercise 14 — KSP/kapt
 
-Lấy một annotation processor thật mà framework đang dùng; kiểm tra nó hỗ trợ KSP hay cần kapt. Thiết kế task graph code generation và không thêm processor artifacts bừa vào implementation.
+Take a real annotation processor used by your framework; check whether it supports KSP or requires `kapt`. Design the code-generation task graph and avoid dumping processor artifacts into `implementation`.
 
-### Bài 15 — ABI compatibility
+### Exercise 15 — ABI Compatibility
 
-Dùng **javap** kiểm tra KotlinMessageApi, KotlinFormatter và KotlinStatus sau compilation. Ghi names/signatures Java consumer thấy. Điều gì xảy ra nếu đổi tên @file:JvmName hoặc bỏ một overload đã publish?
+Use **javap** to inspect `KotlinMessageApi`, `KotlinFormatter`, and `KotlinStatus` after compilation. Record the names/signatures seen by Java consumers. What happens if you rename `@file:JvmName` or drop a published overload?
 
-### Bài 16 — CI
+### Exercise 16 — CI
 
-Đưa lab vào một CI job JDK 17 và chạy test/run. Ghi Kotlin plugin version và Wrapper version; kiểm tra task failures không bị che bởi || true.
+Put the lab in a JDK 17 CI job and run `test`/`run`. Record the Kotlin plugin version and Wrapper version; verify task failures are not hidden by `|| true`.
 
-### Bài 17 — Phân tách modules
+### Exercise 17 — Splitting Modules
 
-Giả sử team có Java core và Kotlin service: thiết kế :java-core -> :kotlin-service -> :app dependencies không tạo vòng. Khi nào giữ mixed sources trong một module đơn giản hơn?
+Suppose a team has a Java core and a Kotlin service: design `:java-core -> :kotlin-service -> :app` dependencies without cycles. When is keeping mixed sources in one module simpler?
 
-### Bài 18 — Coroutine boundary
+### Exercise 18 — Coroutine Boundary
 
-Giải thích vì sao Java không gọi **suspend fun** như một synchronous method bình thường. Thiết kế adapter CompletionStage cho Java API, không cần tự viết runtime coroutine scheduler.
+Explain why Java cannot call a **suspend fun** like a normal synchronous method. Design a `CompletionStage` adapter for the Java API without writing a custom coroutine runtime scheduler.
 
-## 29. Câu hỏi tự kiểm tra
+## 29. Self-Check Questions
 
-1. Kotlin JVM plugin dùng làm gì?
-2. Gradle Kotlin DSL có phải Kotlin JVM plugin không?
-3. Vì sao build.gradle Groovy vẫn compile .kt?
-4. Kotlin Multiplatform có cần cho project Java+Kotlin chỉ chạy JVM không?
-5. Những thư mục source files mặc định là gì?
-6. Vì sao không đặt Java files trong src/main/kotlin?
-7. Task nào compile .kt ở main source set?
-8. Task nào compile .java?
-9. Kotlin compiler có thể hiểu Java source declarations cùng source set không?
-10. Vì sao Java compiler cần Kotlin compiled classes khi Java gọi Kotlin?
-11. Có nên tự đặt compileKotlin.dependsOn(compileJava) không?
-12. jvmToolchain(17) ảnh hưởng gì?
-13. Kotlin compilerOptions.jvmTarget dùng type gì?
-14. JavaCompile.options.release khác Kotlin jvmTarget thế nào?
-15. Vì sao related compile tasks cần compatible JVM targets?
-16. Có nên tắt validation bằng IGNORE để build xanh không?
-17. @file:JvmName giải quyết vấn đề gì?
-18. Top-level Kotlin function mặc định có facade class tên thế nào?
-19. @JvmStatic giúp Java gọi singleton/companion thế nào?
-20. @JvmOverloads dùng cho trường hợp nào?
-21. Kotlin val/var trông như gì trong Java?
-22. @JvmField có giúp expose field không?
-23. Kotlin gọi Java method trả nullable nhưng không annotated có rủi ro gì?
-24. Platform type có luôn non-null không?
-25. Kotlin String? tương đương Java Optional<String> không?
-26. @Throws có tác dụng gì với Java caller?
-27. Vì sao Java không gọi suspend fun như Java static method thông thường?
-28. Kotlin data class có giống hệt Java record không?
-29. Kotlin stdlib khác Kotlin Gradle plugin thế nào?
-30. Kotlin Gradle plugin có thêm stdlib theo convention không?
-31. Kotlin compiler version có phải luôn bằng Kotlin embedded trong Gradle DSL không?
-32. Test classes Java/Kotlin cần JUnit runtime nào?
-33. Java Main stdout trong lab gồm mấy dòng?
-34. Java-only StandaloneCheck stdout là gì?
-35. Có thể compile toàn bộ mixed project chỉ với javac không?
-36. jar mặc định có bao gồm toàn bộ Kotlin stdlib không?
-37. run/installDist khác java -jar plain JAR thế nào?
-38. KSP và kapt khác Java annotationProcessor thế nào?
-39. compileKotlin UP-TO-DATE có compiler action chạy không?
-40. FROM-CACHE có nghĩa outputs được lấy từ đâu?
-41. Configuration cache khác build cache như thế nào?
-42. Vì sao không dùng --rerun-tasks để đo incremental compile avoidance?
-43. Khi Java Main gặp NoClassDefFoundError Intrinsics, kiểm tra gì?
-44. Khi nâng Kotlin plugin cần kiểm tra gì ngoài source syntax?
-45. Trong CI, vì sao cần tests từ cả Java và Kotlin?
+1. What is the Kotlin JVM plugin used for?
+2. Is Gradle Kotlin DSL the same as the Kotlin JVM plugin?
+3. Why does a Groovy `build.gradle` still compile `.kt` files?
+4. Is Kotlin Multiplatform needed for a Java+Kotlin project targeting only the JVM?
+5. What are the default source file directories?
+6. Why should Java files not be placed in `src/main/kotlin`?
+7. Which task compiles `.kt` files in the `main` source set?
+8. Which task compiles `.java` files?
+9. Can the Kotlin compiler understand Java source declarations in the same source set?
+10. Why does the Java compiler need Kotlin compiled classes when Java calls Kotlin?
+11. Should you manually set `compileKotlin.dependsOn(compileJava)`?
+12. What does `jvmToolchain(17)` affect?
+13. What type does Kotlin `compilerOptions.jvmTarget` take?
+14. How does `JavaCompile.options.release` differ from Kotlin `jvmTarget`?
+15. Why must related compile tasks have compatible JVM targets?
+16. Should you disable validation with `IGNORE` to make a build green?
+17. What problem does `@file:JvmName` solve?
+18. What is the default facade class name for a top-level Kotlin function?
+19. How does `@JvmStatic` help Java call a singleton/companion?
+20. When is `@JvmOverloads` used?
+21. What do Kotlin `val`/`var` properties look like in Java?
+22. Does `@JvmField` help expose a field?
+23. What is the risk when Kotlin calls a Java method that can return null without nullability annotations?
+24. Is a platform type always non-null?
+25. Is Kotlin `String?` equivalent to Java `Optional<String>`?
+26. What effect does `@Throws` have for a Java caller?
+27. Why can't Java call a `suspend fun` like a normal Java static method?
+28. Is a Kotlin `data class` identical to a Java `record`?
+29. How does Kotlin stdlib differ from the Kotlin Gradle plugin?
+30. Does the Kotlin Gradle plugin add stdlib by convention?
+31. Must the Kotlin compiler version always equal the Kotlin version embedded in Gradle DSL?
+32. Which JUnit runtime do Java/Kotlin test classes need?
+33. How many lines does Java `Main` stdout print in the lab?
+34. What is the stdout of Java-only `StandaloneCheck`?
+35. Can the entire mixed project be compiled with `javac` alone?
+36. Does `jar` include all of Kotlin stdlib by default?
+37. How do `run`/`installDist` differ from `java -jar` on a plain JAR?
+38. How do KSP and `kapt` differ from Java `annotationProcessor`?
+39. Does a compiler action run when `compileKotlin` is `UP-TO-DATE`?
+40. Where are outputs retrieved from when `FROM-CACHE` occurs?
+41. How does the configuration cache differ from the build cache?
+42. Why shouldn't you use `--rerun-tasks` to measure incremental compile avoidance?
+43. When Java `Main` encounters `NoClassDefFoundError Intrinsics`, what should you check?
+44. When upgrading the Kotlin plugin, what should be checked besides source syntax?
+45. In CI, why are tests needed from both Java and Kotlin?
 
-**Đáp án gợi ý:** (1) compiler/task integration; (2) không; (3) plugin tách biệt DSL; (4) không; (5) main/test/java/kotlin; (6) Java source root khác; (7) compileKotlin; (8) compileJava; (9) có; (10) JVM classpath; (11) không, có thể cycle; (12) align toolchain; (13) JvmTarget enum; (14) Java API/release vs Kotlin bytecode; (15) tránh mismatch; (16) không; (17) ổn định JVM facade name; (18) FileNameKt; (19) tạo static method; (20) Java overloads cho default args; (21) getters/setters; (22) có điều kiện; (23) NPE; (24) không; (25) không; (26) Java throws declaration; (27) Continuation/coroutine protocol; (28) không; (29) runtime API vs build compiler plugin; (30) có trong KGP hiện hành; (31) không; (32) Jupiter/Platform; (33) bốn; (34) JAVA:Gradle; (35) không; (36) không; (37) runtime classpath/distribution; (38) Kotlin processors vs javac processors; (39) không; (40) build cache; (41) config model vs task outputs; (42) ép tasks chạy, che avoidance; (43) runtimeClasspath/kotlin-stdlib; (44) Gradle/JDK/IDE/dependency compatibility; (45) bảo đảm hai compiler/interop directions.
+**Suggested answers:** (1) compiler/task integration; (2) no; (3) the plugin is separate from the DSL; (4) no; (5) `main`/`test`/`java`/`kotlin`; (6) Java source root is separate; (7) `compileKotlin`; (8) `compileJava`; (9) yes; (10) JVM classpath; (11) no, it can cause a cycle; (12) aligns the toolchain; (13) `JvmTarget` enum; (14) Java API/release vs Kotlin bytecode; (15) to avoid mismatches; (16) no; (17) stabilizes the JVM facade name; (18) `FileNameKt`; (19) generates a static method; (20) Java overloads for default args; (21) getters/setters; (22) conditionally; (23) NPE; (24) no; (25) no; (26) Java `throws` declaration; (27) `Continuation`/coroutine protocol; (28) no; (29) runtime API vs build compiler plugin; (30) yes, in current KGP; (31) no; (32) Jupiter/Platform; (33) four; (34) `JAVA:Gradle`; (35) no; (36) no; (37) runtime classpath/distribution; (38) Kotlin processors vs `javac` processors; (39) no; (40) build cache; (41) config model vs task outputs; (42) forces tasks to run, masking avoidance; (43) `runtimeClasspath`/`kotlin-stdlib`; (44) Gradle/JDK/IDE/dependency compatibility; (45) ensures both compiler/interop directions.
 
-## 30. Checklist trước khi đưa mixed Java/Kotlin project lên production
+## 30. Checklist Before Taking a Mixed Java/Kotlin Project to Production
 
-- [ ] Gradle Wrapper version được pin và kiểm tra compatibility.
-- [ ] Kotlin JVM plugin version được pin rõ, không dùng dynamic versions.
-- [ ] JDK runtime Gradle và Java toolchain đáp ứng compatibility matrix.
-- [ ] Kotlin jvmTarget và Java target/release được cấu hình tương thích.
-- [ ] Không dùng kotlin.jvm.target.validation.mode=ignore để giấu lỗi.
-- [ ] Kotlin sources đúng source set, ưu tiên src/main/kotlin.
-- [ ] Java sources đúng source set, ưu tiên src/main/java.
-- [ ] Không cho Kotlin main classes phụ thuộc test-only dependencies.
-- [ ] Không tự thêm task dependsOn gây cycle compileJava/compileKotlin.
-- [ ] Đã có Java→Kotlin interop tests.
-- [ ] Đã có Kotlin→Java interop tests.
-- [ ] Test runtime dùng JUnit Platform/engine và source tests được phát hiện.
-- [ ] Kotlin stdlib trên runtimeClasspath phù hợp Kotlin compiler.
-- [ ] Không ép Kotlin stdlib version khác nếu chưa kiểm tra dependency graph.
-- [ ] Default args có @JvmOverloads khi Java API thực sự cần.
-- [ ] Top-level facade class name ổn định cho Java clients.
-- [ ] Singleton API có @JvmStatic nếu thiết kế Java static calls.
-- [ ] Kotlin properties/getters/sam/callback API đã được kiểm tra từ Java.
-- [ ] Java platform types được xử lý nullability rõ ràng.
-- [ ] Exceptions từ Kotlin không làm lộ dữ liệu nhạy cảm.
-- [ ] Suspend/coroutine APIs có Java adapter khi cần.
-- [ ] API dùng data/value classes được kiểm tra JVM signature.
-- [ ] Annotation processors được đặt đúng annotationProcessor/kapt/KSP.
-- [ ] Generated sources có task ownership và dependency wiring.
-- [ ] Incremental compilation/build cache được hiểu đúng và debug được.
-- [ ] Kotlin daemon memory/process behavior được theo dõi khi build lớn.
-- [ ] Application distribution chứa runtime dependencies.
-- [ ] Không suy plain jar tự là fat/executable jar.
-- [ ] IDE Gradle JVM và CLI Wrapper build được đối chiếu.
-- [ ] CI kiểm tra Gradle test, run, Java/Kotlin source compilation.
-- [ ] CI không cung cấp release credentials cho untrusted PRs.
-- [ ] Build logs, scans và artifacts không chứa secrets.
-- [ ] Có kế hoạch nâng Gradle/Kotlin/JDK độc lập và rollback.
-- [ ] Có tests bảo vệ Java-facing binary API khi library có consumer.
+- [ ] Gradle Wrapper version is pinned and checked for compatibility.
+- [ ] Kotlin JVM plugin version is explicitly pinned; no dynamic versions.
+- [ ] Gradle JVM runtime and Java toolchain satisfy the compatibility matrix.
+- [ ] Kotlin `jvmTarget` and Java target/release are configured compatibly.
+- [ ] `kotlin.jvm.target.validation.mode=ignore` is not used to hide errors.
+- [ ] Kotlin sources are in the right source set, preferably `src/main/kotlin`.
+- [ ] Java sources are in the right source set, preferably `src/main/java`.
+- [ ] Kotlin main classes do not depend on test-only dependencies.
+- [ ] No manual task `dependsOn` creating a `compileJava`/`compileKotlin` cycle.
+- [ ] Java→Kotlin interop tests exist.
+- [ ] Kotlin→Java interop tests exist.
+- [ ] Test runtime uses JUnit Platform/engine and source tests are discovered.
+- [ ] Kotlin stdlib on `runtimeClasspath` matches the Kotlin compiler.
+- [ ] No forced override of Kotlin stdlib version without inspecting the dependency graph.
+- [ ] Default args have `@JvmOverloads` where Java APIs genuinely need them.
+- [ ] Top-level facade class names are stable for Java clients.
+- [ ] Singleton APIs have `@JvmStatic` if Java static calls are intended.
+- [ ] Kotlin properties/getters/SAM/callback APIs are verified from Java.
+- [ ] Java platform types have explicit nullability handling.
+- [ ] Exceptions from Kotlin do not leak sensitive data.
+- [ ] `suspend`/coroutine APIs have Java adapters when needed.
+- [ ] APIs using data/value classes have their JVM signatures verified.
+- [ ] Annotation processors are placed in the right `annotationProcessor`/`kapt`/`KSP` configuration.
+- [ ] Generated sources have clear task ownership and dependency wiring.
+- [ ] Incremental compilation/build cache are properly understood and debuggable.
+- [ ] Kotlin daemon memory/process behavior is monitored on large builds.
+- [ ] Application distribution contains runtime dependencies.
+- [ ] Plain JAR is not assumed to be a fat/executable JAR.
+- [ ] IDE Gradle JVM and CLI Wrapper builds are aligned.
+- [ ] CI checks Gradle test, run, and Java/Kotlin source compilation.
+- [ ] CI does not expose release credentials to untrusted PRs.
+- [ ] Build logs, scans, and artifacts contain no secrets.
+- [ ] Independent upgrade and rollback plans exist for Gradle/Kotlin/JDK.
+- [ ] Tests protect the Java-facing binary API when the library has consumers.
 
-## 31. Tài liệu chính thức
+## 31. Official Documentation
 
 - [Kotlin — Configure a Gradle project](https://kotlinlang.org/docs/gradle-configure-project.html)
 - [Kotlin — Compiler options in the Kotlin Gradle plugin](https://kotlinlang.org/docs/gradle-compiler-options.html)
@@ -1757,4 +1757,4 @@ Giải thích vì sao Java không gọi **suspend fun** như một synchronous m
 - [Gradle — Upgrade to Gradle 9](https://docs.gradle.org/current/userguide/upgrading_major_version_9.html)
 - [Gradle — Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html)
 
-**Kết luận:** Tích hợp Kotlin JVM với Java không đòi chia dự án thành hai ứng dụng. **org.jetbrains.kotlin.jvm** gắn Kotlin compiler vào Gradle Java ecosystem; **application/java** plugin cung cấp JVM tasks/runtime/distribution, còn **jvmToolchain** và **compilerOptions.jvmTarget** giữ các compiler targets thống nhất. Chia source folders theo convention, để Gradle điều phối compile tasks, viết tests từ cả hai phía và thiết kế Java-facing API bằng @file:JvmName, @JvmStatic, @JvmOverloads và nullability rõ ràng. Kết quả là một project có thể áp dụng Kotlin từng phần, vẫn sử dụng Java code hiện tại và giữ build có thể tái lập trên IDE/CI mà không phải tái cấu trúc toàn bộ repository.
+**Conclusion:** Integrating Kotlin JVM with Java does not require splitting a project into two applications. **org.jetbrains.kotlin.jvm** attaches the Kotlin compiler to the Gradle Java ecosystem; the **application/java** plugins provide JVM tasks/runtime/distribution, while **jvmToolchain** and **compilerOptions.jvmTarget** keep compiler targets aligned. Organize source folders by convention, let Gradle orchestrate compile tasks, write tests from both sides, and design Java-facing APIs with `@file:JvmName`, `@JvmStatic`, `@JvmOverloads`, and explicit nullability. The result is a project that can adopt Kotlin incrementally while still using existing Java code and maintaining reproducible builds across IDEs and CI without restructuring the whole repository.

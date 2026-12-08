@@ -1,26 +1,26 @@
-# channelRead và channelReadComplete
+# channelRead and channelReadComplete
 
-Khi Netty nhận dữ liệu từ socket, hai callback thường xuất hiện cạnh nhau trong một `ChannelInboundHandler`: **`channelRead(ctx, msg)`** và **`channelReadComplete(ctx)`**. Chúng xử lý hai việc khác nhau. `channelRead` thông báo **một message đã được chuyển đến handler**, còn `channelReadComplete` thông báo **một đợt đọc I/O hiện tại đã kết thúc**. Điều quan trọng nhất là: **kết thúc đợt đọc không đồng nghĩa đã nhận đủ một request hay một frame TCP**.
+When Netty receives data from a socket, two callbacks often appear side by side in a `ChannelInboundHandler`: **`channelRead(ctx, msg)`** and **`channelReadComplete(ctx)`**. They handle two different things. `channelRead` notifies that **a message has been passed to the handler**, whereas `channelReadComplete` notifies that **the current I/O read cycle has ended**. Most importantly: **the end of a read cycle does not mean a complete request or TCP frame has been received**.
 
-Bài thuộc chương **Channel và vòng đời** của module `RUNTIME_NETWORK_ENGINE_NETTY`. Phân biệt rõ hai callback này sẽ giúp xây dựng client/server mạng bất đồng bộ, hiểu cách `EventLoop` đưa dữ liệu qua `ChannelPipeline` và codec TCP/UDP, thiết kế flush/backpressure, quản lý vòng đời `ByteBuf` và reference counting, xử lý TLS và kiểm thử đúng bằng `EmbeddedChannel`. Những callback này phải kết thúc nhanh để không chặn các Channel cùng EventLoop.
+This lesson belongs to the **Channel and Lifecycle** chapter of the `RUNTIME_NETWORK_ENGINE_NETTY` module. Clearly distinguishing these two callbacks helps build asynchronous network clients/servers, understand how `EventLoop` delivers data through `ChannelPipeline` and TCP/UDP codecs, design flushing/backpressure, manage `ByteBuf` lifecycle and reference counting, handle TLS, and test properly with `EmbeddedChannel`. These callbacks must return quickly so they do not block other Channels sharing the same EventLoop.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Mô tả hợp đồng của `channelRead` và `channelReadComplete` và giải thích vì sao **một đợt đọc**, **một lần gọi `channelRead`**, **một frame** và **một request nghiệp vụ** là những khái niệm khác nhau.
-2. Theo dõi cách Netty chuyển dữ liệu từ socket qua frame decoder, message decoder và business handler.
-3. Biết lúc nào cần gọi `ctx.fireChannelRead(msg)` và `ctx.fireChannelReadComplete()` để chuyển tiếp sự kiện trong pipeline.
-4. Dùng `ctx.write(...)` trong `channelRead` và `ctx.flush()` tại `channelReadComplete` khi muốn gom phản hồi của một đợt đọc.
-5. Hiểu mối liên hệ giữa `AUTO_READ`, `ctx.read()`, `channelReadComplete` và việc điều tiết tải.
-6. Kiểm thử frame bị chia/gộp, số callback và outbound message bằng `EmbeddedChannel`.
-7. Nhận diện lỗi thường gặp: chờ đủ request ngay trong callback, release nhầm `ByteBuf`, coi `channelReadComplete` là EOF, flush không đúng thời điểm và chặn EventLoop.
+1. Describe the contracts of `channelRead` and `channelReadComplete` and explain why **one read cycle**, **one `channelRead` invocation**, **one frame**, and **one business request** are distinct concepts.
+2. Trace how Netty moves data from a socket through a frame decoder, message decoder, and business handler.
+3. Know when to call `ctx.fireChannelRead(msg)` and `ctx.fireChannelReadComplete()` to forward events in the pipeline.
+4. Use `ctx.write(...)` in `channelRead` and `ctx.flush()` in `channelReadComplete` when coalescing responses for one read cycle.
+5. Understand the relationship between `AUTO_READ`, `ctx.read()`, `channelReadComplete`, and load throttling.
+6. Test split/coalesced frames, callback counts, and outbound messages using `EmbeddedChannel`.
+7. Recognize common pitfalls: waiting for a complete request directly inside the callback, releasing a `ByteBuf` erroneously, treating `channelReadComplete` as EOF, flushing at the wrong time, and blocking the EventLoop.
 
-**Kiến thức nền:** Java thread/executor, TCP là dòng byte, Netty `Channel`, `EventLoop`, `ChannelPipeline` và khái niệm inbound/outbound handler. Ví dụ sử dụng các API thuộc dòng Netty 4.x.
+**Prerequisites:** Java threads/executors, TCP as a byte stream, Netty `Channel`, `EventLoop`, `ChannelPipeline`, and inbound/outbound handler concepts. Examples use APIs from the Netty 4.x line.
 
-## 2. Hai callback có ý nghĩa gì?
+## 2. What Do the Two Callbacks Mean?
 
-Trong Netty, `ChannelInboundHandler` định nghĩa các phương thức nhận sự kiện inbound. Hai phương thức trọng tâm có dạng:
+In Netty, `ChannelInboundHandler` defines methods for receiving inbound events. The two central methods have the signatures:
 
 ~~~java
 void channelRead(ChannelHandlerContext ctx, Object msg) throws Exception;
@@ -28,51 +28,51 @@ void channelRead(ChannelHandlerContext ctx, Object msg) throws Exception;
 void channelReadComplete(ChannelHandlerContext ctx) throws Exception;
 ~~~
 
-| Đặc điểm | `channelRead(ctx, msg)` | `channelReadComplete(ctx)` |
+| Characteristic | `channelRead(ctx, msg)` | `channelReadComplete(ctx)` |
 | --- | --- | --- |
-| Điều được thông báo | Một **message** đã được đưa tới vị trí handler này | **Đợt đọc hiện tại** của Channel đã kết thúc ở vị trí xử lý sự kiện |
-| Có đối số chứa dữ liệu? | Có: `msg` | Không |
-| Có thể được gọi bao nhiêu lần? | 0, 1 hoặc nhiều lần tùy dữ liệu và handler trước đó | Thường là một sự kiện hoàn tất sau một đợt đọc; không gắn 1:1 với một request |
-| Message trong handler là gì? | Có thể là `ByteBuf` thô, frame, `String`, đối tượng nghiệp vụ, `DatagramPacket`... | Không mang message; chỉ báo một mốc trong luồng inbound |
-| Bảo đảm đủ một request TCP? | **Không**, trừ khi handler trước đã bảo đảm framing | **Không** |
-| Bảo đảm peer đã đóng? | **Không** | **Không**, sự kiện đóng được phản ánh qua trạng thái/vòng đời khác |
-| Thường được dùng để | Quan sát, xử lý hoặc chuyển tiếp message | Gom flush, cập nhật số liệu theo đợt, điều phối một lần `read()` tiếp theo khi ở chế độ đọc thủ công |
-| Cần chuyển tiếp khi dùng adapter? | `ctx.fireChannelRead(msg)` nếu còn handler phải nhận message | `ctx.fireChannelReadComplete()` nếu còn handler phải nhận sự kiện hoàn tất |
+| What is notified | A **message** has been delivered to this handler's position | The **current read cycle** of the Channel has ended at this event-processing point |
+| Has a data argument? | Yes: `msg` | No |
+| How many times can it be called? | 0, 1, or more times depending on incoming data and upstream handlers | Typically one completion event after a read cycle; not tied 1:1 to a single request |
+| What is the message in the handler? | May be a raw `ByteBuf`, frame, `String`, business object, `DatagramPacket`, etc. | Carries no message; merely marks a milestone in the inbound flow |
+| Guarantees a complete TCP request? | **No**, unless upstream handlers already guaranteed framing | **No** |
+| Guarantees the peer has closed? | **No** | **No**; closing events are reflected via other lifecycle states/events |
+| Typically used for | Inspecting, processing, or forwarding messages | Coalescing flushes, updating per-batch metrics, scheduling the next `read()` in manual-read mode |
+| Needs forwarding when using adapter? | `ctx.fireChannelRead(msg)` if downstream handlers still need the message | `ctx.fireChannelReadComplete()` if downstream handlers need the completion event |
 
-Một `ChannelInboundHandlerAdapter` mặc định chuyển tiếp những callback này, còn khi bạn **override** chúng, bạn phải quyết định rõ ràng cách chuyển tiếp. Chuyển message cho handler sau thường đồng nghĩa bàn giao quyền sở hữu của message reference-counted; không đồng thời release cùng tham chiếu đó.
+`ChannelInboundHandlerAdapter` forwards these callbacks by default, whereas when you **override** them, you must decide explicitly how to forward. Passing a message to a downstream handler normally means transferring ownership of a reference-counted message; do not also release that same reference.
 
-### 2.1. “Message” không có nghĩa là “request”
+### 2.1. "Message" Does Not Mean "Request"
 
-Hãy xem pipeline sau:
+Consider the following pipeline:
 
 ~~~text
-Socket TCP
+TCP Socket
     |
     v
-RawByteObserver          -> channelRead(msg = ByteBuf thô)
+RawByteObserver          -> channelRead(msg = raw ByteBuf)
     |
     v
-LineBasedFrameDecoder    -> ghép byte tới newline
+LineBasedFrameDecoder    -> accumulates bytes up to newline
     |
     v
-StringDecoder            -> channelRead(msg = ByteBuf đã phân khung)
+StringDecoder            -> channelRead(msg = framed ByteBuf)
     |
     v
-BusinessHandler          -> channelRead(msg = String hoàn chỉnh)
+BusinessHandler          -> channelRead(msg = complete String)
 ~~~
 
-Cùng một sự kiện I/O ở socket, mỗi tầng có thể **nhìn thấy kiểu và số message khác nhau**:
+From the exact same socket I/O event, each layer can **see different message types and counts**:
 
-- `RawByteObserver` nhận những `ByteBuf` do transport phát ra, chưa chắc chứa trọn một dòng.
-- `LineBasedFrameDecoder` có thể giữ byte trong bộ đệm tích lũy, **không phát message mới** nếu chưa gặp newline; hoặc phát nhiều frame khi đủ dữ liệu.
-- `StringDecoder` chuyển từng frame thành `String`.
-- Business handler chỉ nhận String theo ranh giới do decoder xác định. Nó vẫn phải validate nội dung nghiệp vụ, quyền truy cập và kích thước cho phép.
+- `RawByteObserver` receives whatever `ByteBuf` instances the transport emits, not necessarily containing a complete line.
+- `LineBasedFrameDecoder` may retain bytes in an accumulation buffer and **emit no new message** until a newline arrives; or emit multiple frames when sufficient data is present.
+- `StringDecoder` converts each frame into a `String`.
+- The business handler only receives Strings bounded by the decoder. It must still validate business content, access permissions, and allowed sizes.
 
-Vì vậy, khi hỏi “`channelRead` chạy bao nhiêu lần?”, hãy nói rõ **ở handler nào và đang xét kiểu message nào**.
+Therefore, when asking "how many times does `channelRead` run?", specify **which handler and which message type** are being examined.
 
-## 3. Đợt đọc I/O (read cycle) khác request TCP ra sao?
+## 3. How Does an I/O Read Cycle Differ from a TCP Request?
 
-Trong Java NIO, `Selector` phát tín hiệu khi socket có khả năng đọc. `EventLoop` của Netty điều phối việc đọc dữ liệu và phát sự kiện inbound vào pipeline. Trong một lượt xử lý đọc, Netty có thể đọc một hoặc nhiều phần byte và phát nhiều `channelRead`, sau đó phát `channelReadComplete` để báo đợt đọc kết thúc.
+In Java NIO, `Selector` signals when a socket is readable. Netty's `EventLoop` coordinates reading data and dispatching inbound events down the pipeline. During one read pass, Netty may read one or multiple chunks of bytes and fire multiple `channelRead` calls, then fire `channelReadComplete` to mark the read cycle's end.
 
 ~~~mermaid
 sequenceDiagram
@@ -83,47 +83,47 @@ sequenceDiagram
     participant App as Business handler
     OS-->>Loop: Socket readable
     Loop->>Frame: channelRead(ByteBuf #1: "HE")
-    Note over Frame: Chưa có newline,<br/>tích lũy byte
+    Note over Frame: No newline yet,<br/>accumulate bytes
     Loop->>Frame: channelRead(ByteBuf #2: "LLO\n")
     Frame->>App: channelRead(String "HELLO")
     Loop->>Frame: channelReadComplete()
     Frame->>App: channelReadComplete()
-    Note over App: Complete của đợt đọc,<br/>không phải kết thúc TCP stream
+    Note over App: End of read cycle,<br/>not end of TCP stream
 ~~~
 
-Đây là **một kịch bản minh họa**, không phải cam kết rằng Netty sẽ chia byte thành đúng hai phần hay đúng một đợt. Kernel, transport, kích thước receive buffer, `RecvByteBufAllocator`, cấu hình đọc và cách decoder phát message đều có thể làm số lần gọi khác đi.
+This is **one illustrative scenario**, not a promise that Netty will split bytes into exactly two chunks or one cycle. The kernel, transport, receive buffer size, `RecvByteBufAllocator`, read configuration, and how decoders emit messages can all change invocation counts.
 
-### 3.1. Bốn mốc không đồng nhất
+### 3.1. Four Non-Identical Milestones
 
-| Mốc | Ví dụ | Có thể kết luận gì? |
+| Milestone | Example | What can be concluded? |
 | --- | --- | --- |
-| **I/O readiness** | Selector báo socket có thể đọc | Có thể thử đọc; chưa biết đã đủ frame hay chưa |
-| **Netty `channelRead` tại handler thô** | Nhận `ByteBuf` chứa `"HEL"` | Có byte; chưa biết message ứng dụng đã đủ hay chưa |
-| **`channelReadComplete`** | Đợt đọc được đánh dấu hoàn tất | Hiện tại không có thêm message được phát trong đợt đó; kết nối vẫn có thể tiếp tục đọc |
-| **Frame decoder phát message** | Nhận đủ `"HELLO\n"` | Đã đủ một frame theo giao thức; việc validate nghiệp vụ còn ở bước sau |
+| **I/O readiness** | Selector reports socket is readable | Can attempt to read; unknown whether a full frame is present yet |
+| **Netty `channelRead` at raw handler** | Receives `ByteBuf` containing `"HEL"` | Bytes arrived; unknown whether the application message is complete |
+| **`channelReadComplete`** | Read cycle marked complete | No further messages are currently being emitted in that cycle; connection can keep reading |
+| **Frame decoder emits message** | Received full `"HELLO\n"` | One protocol frame is complete; business validation happens downstream |
 
-Không có quan hệ 1:1 giữa các mốc. Một đợt đọc có thể:
+There is no 1:1 relationship among these milestones. One read cycle can:
 
-- Phát **0 message nghiệp vụ**: chỉ nhận một phần frame.
-- Phát **1 message nghiệp vụ**: đủ một frame.
-- Phát **nhiều message nghiệp vụ**: bộ đệm chứa nhiều frame.
-- Hoàn tất khi kết nối **vẫn đang mở**, sẽ tiếp tục đọc trong các đợt sau.
+- Emit **0 business messages**: only a partial frame was received.
+- Emit **1 business message**: one frame completed.
+- Emit **multiple business messages**: the buffer contained multiple frames.
+- Complete while the connection **remains open** and will continue reading in future cycles.
 
-### 3.2. Minh họa: một request trải qua nhiều readComplete
+### 3.2. Illustration: One Request Spanning Multiple readCompletes
 
-Giao thức kết thúc bằng newline; client gửi `HELLO\n` theo từng phần:
+A newline-terminated protocol; the client sends `HELLO\n` in pieces:
 
-| Đợt | Byte mới đến | Decoder đang tích lũy | `channelRead` tại business handler | `channelReadComplete` |
+| Cycle | Newly arrived bytes | Decoder accumulation | `channelRead` at business handler | `channelReadComplete` |
 | --- | --- | --- | --- | --- |
-| 1 | `"HE"` | `"HE"` | Không | Có thể có sau đợt đọc 1 |
-| 2 | `"LL"` | `"HELL"` | Không | Có thể có sau đợt đọc 2 |
-| 3 | `"O\n"` | Đủ dòng | `"HELLO"` (1 lần) | Có thể có sau đợt đọc 3 |
+| 1 | `"HE"` | `"HE"` | None | May occur after read cycle 1 |
+| 2 | `"LL"` | `"HELL"` | None | May occur after read cycle 2 |
+| 3 | `"O\n"` | Complete line | `"HELLO"` (1 time) | May occur after read cycle 3 |
 
-Nếu backend gắn nhầm “mỗi `channelReadComplete` = một request” thì sẽ xử lý ba lần, trong đó hai lần dữ liệu chưa hoàn chỉnh. Cách đúng là **để frame decoder quyết định thời điểm đủ thông điệp**, còn `channelReadComplete` dùng cho công việc gắn với ranh giới đọc I/O.
+If a backend mistakenly equates "each `channelReadComplete` = one request," it will process three times, twice with incomplete data. The right approach is **letting the frame decoder decide when a message is complete**, while using `channelReadComplete` for work tied to I/O read boundaries.
 
-### 3.3. Minh họa ngược lại: nhiều request trong một đợt
+### 3.3. Reverse Illustration: Multiple Requests in One Cycle
 
-Nếu một `ByteBuf` chứa `"ONE\nTWO\n"`, `LineBasedFrameDecoder` có thể phát hai `String` ở handler nghiệp vụ:
+If a single `ByteBuf` contains `"ONE\nTWO\n"`, `LineBasedFrameDecoder` can emit two `String`s to the business handler:
 
 ~~~text
 Transport:          channelRead(ByteBuf("ONE\nTWO\n"))
@@ -132,32 +132,32 @@ Frame decoder:      channelRead(String("ONE"))
 Read cycle end:     channelReadComplete()
 ~~~
 
-Số callback thô, số message đã decode và số `channelReadComplete` không cần bằng nhau. Đừng dùng số sự kiện `channelReadComplete` để thống kê request; đếm **message hoàn chỉnh tại tầng nghiệp vụ**.
+The count of raw callbacks, decoded messages, and `channelReadComplete` events do not have to match. Do not use `channelReadComplete` event counts to measure request volume; count **complete messages at the business layer**.
 
-## 4. Quan hệ với vòng đời Channel
+## 4. Relationship to Channel Lifecycle
 
-`channelRead` và `channelReadComplete` nằm trong nhóm inbound events, song cần phân biệt với các sự kiện vòng đời:
+`channelRead` and `channelReadComplete` belong to the inbound events group, yet must be distinguished from lifecycle events:
 
-| Sự kiện | Ý nghĩa |
+| Event | Meaning |
 | --- | --- |
-| `channelRegistered` | Channel đã được đăng ký với một `EventLoop` |
-| `channelActive` | Channel trở thành active theo transport |
-| `channelRead` | Nhận một message tại vị trí handler |
-| `channelReadComplete` | Kết thúc một đợt đọc; kết nối chưa chắc đóng |
-| `userEventTriggered` | Nhận sự kiện do handler/ứng dụng phát, ví dụ idle event |
-| `exceptionCaught` | Một exception được chuyển qua pipeline |
-| `channelInactive` | Channel không còn active |
-| `channelUnregistered` | Channel được gỡ đăng ký khỏi EventLoop |
+| `channelRegistered` | Channel has been registered with an `EventLoop` |
+| `channelActive` | Channel became active per transport |
+| `channelRead` | Received a message at the handler's position |
+| `channelReadComplete` | End of a read cycle; connection is not necessarily closed |
+| `userEventTriggered` | Received an event emitted by a handler/application, e.g., an idle event |
+| `exceptionCaught` | An exception propagated through the pipeline |
+| `channelInactive` | Channel is no longer active |
+| `channelUnregistered` | Channel has been deregistered from the EventLoop |
 
-**EOF** hoặc đóng kết nối không được biểu diễn bằng việc tự suy đoán từ `channelReadComplete`. Khi peer đóng chiều ghi của TCP, xử lý half-close/full-close phụ thuộc cấu hình Channel và transport; với chế độ đóng thông thường, ứng dụng quan sát `channelInactive` khi Channel không còn active. Nếu dùng half-closure, Netty có những sự kiện trạng thái riêng như `ChannelInputShutdownEvent`, tùy API/cấu hình. Không gắn logic “đã hết request/đóng luồng” vào `channelReadComplete`.
+**EOF** or connection closing must not be inferred from `channelReadComplete`. When a peer closes the TCP write half, half-close vs. full-close behavior depends on Channel configuration and transport; in standard close mode, the application observes `channelInactive` when the Channel stops being active. If half-closure is enabled, Netty provides dedicated status events such as `ChannelInputShutdownEvent`, depending on API/configuration. Never attach "requests finished / stream closed" logic to `channelReadComplete`.
 
-**Bắt tay TLS** cũng là một quá trình riêng: TCP `channelActive` và `channelReadComplete` không chứng minh `SslHandler.handshakeFuture()` đã thành công, không chứng minh đã có plaintext hoàn chỉnh và càng không chứng minh đã xử lý xong request nghiệp vụ.
+**TLS handshake** is also a separate process: TCP `channelActive` and `channelReadComplete` do not prove `SslHandler.handshakeFuture()` succeeded, do not prove complete plaintext has been received, and certainly do not prove business requests have finished processing.
 
-## 5. Chuyển tiếp hai sự kiện đúng cách trong pipeline
+## 5. Properly Forwarding Both Events in Pipeline
 
-Khi viết `ChannelInboundHandlerAdapter`, callback bạn override có thể ngăn handler sau nhận được sự kiện nếu không chuyển tiếp.
+When writing a `ChannelInboundHandlerAdapter`, callbacks you override can prevent downstream handlers from receiving events unless forwarded.
 
-### 5.1. Handler quan sát byte nhưng không giữ chúng
+### 5.1. Handler Observing Bytes Without Retaining Them
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -165,7 +165,7 @@ import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelInboundHandlerAdapter;
 
 final class ReadCycleTrace extends ChannelInboundHandlerAdapter {
-    // Instance riêng cho từng Channel: giữ số liệu theo đợt đọc.
+    // Per-Channel instance: holds metrics for one read cycle.
     private int rawMessagesInCycle;
     private int rawBytesInCycle;
 
@@ -177,7 +177,7 @@ final class ReadCycleTrace extends ChannelInboundHandlerAdapter {
             rawBytesInCycle += ((ByteBuf) msg).readableBytes();
         }
 
-        // Bàn giao message cho handler tiếp theo.
+        // Hand off message to the next handler.
         ctx.fireChannelRead(msg);
     }
 
@@ -194,51 +194,51 @@ final class ReadCycleTrace extends ChannelInboundHandlerAdapter {
         rawMessagesInCycle = 0;
         rawBytesInCycle = 0;
 
-        // Cho các handler phía sau biết đã kết thúc đợt đọc.
+        // Notify downstream handlers that the read cycle ended.
         ctx.fireChannelReadComplete();
     }
 }
 ~~~
 
-Handler này được đặt **trước frame decoder**, nên `rawMessagesInCycle` đếm `ByteBuf` thô của transport. Nó không đo số request. Nếu đặt sau decoder, cùng tên field sẽ đo một loại message khác, nên phải đổi tên metric cho đúng ý nghĩa.
+This handler is placed **before the frame decoder**, so `rawMessagesInCycle` counts raw transport `ByteBuf`s. It does not measure request count. If placed after the decoder, the same field name would measure a different message type, so rename the metric accordingly.
 
-Code `ctx.fireChannelRead(msg)` **chuyển quyền sở hữu** reference-counted message cho tầng sau; không thêm `msg.release()` sau lệnh đó. Nếu handler tiêu thụ hoàn toàn một `ByteBuf` mà không forward, nó phải giải phóng tham chiếu đúng cách, thường bằng `ReferenceCountUtil.release(msg)` trong `finally`. Các handler nhận `String` không cần release String theo kiểu ByteBuf.
+`ctx.fireChannelRead(msg)` **transfers ownership** of the reference-counted message downstream; do not add `msg.release()` afterward. If a handler completely consumes a `ByteBuf` without forwarding, it must release the reference properly, usually with `ReferenceCountUtil.release(msg)` in a `finally` block. Handlers receiving `String` do not release Strings like ByteBufs.
 
-**Lưu ý hiệu năng:** `System.out.printf()` là logging đồng bộ, chỉ phù hợp demo. Trong môi trường tải cao nó có thể chặn EventLoop và làm các Channel khác cùng worker chậm. Tăng metric bằng cơ chế nhẹ và điều chỉnh tần suất log.
+**Performance note:** `System.out.printf()` is synchronous logging, suitable only for demos. Under high load it can block the EventLoop and slow down other Channels on the same worker. Increment metrics using lightweight mechanisms and control log frequency.
 
-### 5.2. Điều gì xảy ra nếu quên fireChannelReadComplete?
+### 5.2. What Happens If You Forget fireChannelReadComplete?
 
-Giả sử một handler phía đầu pipeline override `channelReadComplete` nhưng không gọi `ctx.fireChannelReadComplete()`. Những handler phía sau **không nhìn thấy sự kiện hoàn tất** qua đường đó. Hậu quả có thể gồm:
+Suppose a handler early in the pipeline overrides `channelReadComplete` without calling `ctx.fireChannelReadComplete()`. Downstream handlers **will not see the completion event** via that path. Possible consequences include:
 
-- Business handler dùng `channelReadComplete` để `flush()` các write đã gom nên không flush, phản hồi bị chờ.
-- Handler đếm số liệu theo lượt đọc không reset bộ đếm.
-- Handler dùng manual read không được kích hoạt để tiếp tục đọc.
-- Các handler theo dõi lifecycle/telemetry khó quan sát tiến trình đọc.
+- Business handlers using `channelReadComplete` to `flush()` queued writes fail to flush, leaving responses stuck.
+- Handlers counting per-read-cycle metrics fail to reset counters.
+- Handlers using manual read are never triggered to continue reading.
+- Lifecycle/telemetry monitoring handlers lose visibility into read progress.
 
-Bạn chỉ nên dừng sự kiện một cách chủ động nếu giao thức và các handler sau đã được thiết kế rõ ràng cho việc đó. Với handler quan sát hoặc xử lý thông thường, hãy **forward**.
+You should only intentionally stop event propagation if the protocol and downstream handlers were explicitly designed for it. For ordinary observation or processing handlers, always **forward**.
 
-### 5.3. Vì sao không forward rồi release?
+### 5.3. Why Not Forward and Then Release?
 
-Ví dụ sau sai:
+The following example is wrong:
 
 ~~~java
 @Override
 public void channelRead(ChannelHandlerContext ctx, Object msg) {
     ctx.fireChannelRead(msg);
-    // Sai: tầng sau có thể đang dùng cùng reference-counted message.
+    // Wrong: downstream may still be using the same reference-counted message.
     ReferenceCountUtil.release(msg);
 }
 ~~~
 
-Forward và release cùng một quyền sở hữu có thể gây `IllegalReferenceCountException` hoặc dữ liệu không hợp lệ ở decoder. Nếu cần dùng message ở một task bất đồng bộ ngoài callback, hãy xác định rõ ai sở hữu; có thể **copy có giới hạn** hoặc sử dụng `retain()` trước khi chuyển ownership bổ sung, rồi release tương ứng khi task kết thúc. Đừng dùng `channelReadComplete` như lý do để release các buffer bạn không sở hữu.
+Forwarding and releasing the same ownership can trigger `IllegalReferenceCountException` or corrupt data in decoders. If you need to use the message in an asynchronous task outside the callback, clarify ownership first; perform a **bounded copy** or call `retain()` before handing over an extra ownership stake, then release correspondingly when the task ends. Never use `channelReadComplete` as an excuse to release buffers you do not own.
 
-## 6. Gom write trong channelRead, flush khi channelReadComplete
+## 6. Batching Writes in channelRead, Flushing in channelReadComplete
 
-Một ứng dụng có thể cần tạo nhiều phản hồi trong cùng đợt đọc. Gọi `ctx.writeAndFlush(...)` cho từng message có thể tạo nhiều flush riêng. Một lựa chọn là:
+An application may need to generate multiple responses within the same read cycle. Calling `ctx.writeAndFlush(...)` for each message can produce multiple separate flushes. An alternative is:
 
-1. Trong mỗi `channelRead` đã decode, **`ctx.write(reply)`** để đưa phản hồi vào outbound pipeline nhưng chưa yêu cầu flush.
-2. Khi nhận `channelReadComplete`, **`ctx.flush()`** để gửi những write còn đang chờ từ vị trí context đó.
-3. Chuyển tiếp `channelReadComplete` nếu handler sau vẫn cần sự kiện.
+1. Inside each decoded `channelRead`, call **`ctx.write(reply)`** to enqueue the response in the outbound pipeline without requesting an immediate flush.
+2. Upon receiving `channelReadComplete`, call **`ctx.flush()`** to push pending writes from that context's position.
+3. Forward `channelReadComplete` if downstream handlers still need the event.
 
 ~~~mermaid
 sequenceDiagram
@@ -254,23 +254,23 @@ sequenceDiagram
     Transport->>Decoder: channelReadComplete()
     Decoder->>Handler: channelReadComplete()
     Handler->>Encoder: ctx.flush()
-    Note over Encoder: Gửi phần write đang chờ<br/>theo đường outbound
+    Note over Encoder: Sends pending writes<br/>along outbound path
 ~~~
 
-**Phân biệt `write`, `flush` và `writeAndFlush`:**
+**Distinguishing `write`, `flush`, and `writeAndFlush`:**
 
-| API | Ý nghĩa |
+| API | Meaning |
 | --- | --- |
-| `ctx.write(msg)` | Đưa message qua outbound handlers và xếp yêu cầu ghi; không tự yêu cầu flush ngay |
-| `ctx.flush()` | Yêu cầu flush các write đã chờ trên đường outbound tương ứng |
-| `ctx.writeAndFlush(msg)` | Tương đương yêu cầu write rồi flush từ cùng context |
-| `ChannelFuture` của write | Theo dõi kết quả thao tác ghi; một write chưa flush có thể chưa hoàn tất, và success không phải ACK nghiệp vụ |
+| `ctx.write(msg)` | Passes message through outbound handlers and queues the write request; does not flush immediately |
+| `ctx.flush()` | Requests flushing pending writes on the corresponding outbound path |
+| `ctx.writeAndFlush(msg)` | Equivalent to requesting write then flush from the same context |
+| Write's `ChannelFuture` | Tracks the result of the write operation; an unflushed write may not complete yet, and success is not a business ACK |
 
-Việc **flush một lần** không bảo đảm đúng một syscall hoặc một packet TCP; Netty, kernel và TCP quyết định cách chia/gộp byte khi gửi. Mục đích chính là giảm các lần gọi flush không cần thiết, đồng thời bảo đảm write của đợt đọc có điểm được đẩy đi.
+A **single flush** does not guarantee a single syscall or a single TCP packet; Netty, the kernel, and TCP decide how bytes are split/coalesced when sent. The main goal is reducing unnecessary flush calls while ensuring the cycle's writes get pushed out.
 
-**Giới hạn quan trọng:** Nếu ứng dụng ghi phản hồi **ngoài đợt đọc**, ví dụ callback của database hoàn tất sau đó một giây, `channelReadComplete` có thể đã xảy ra từ lâu. Trong trường hợp ấy, hãy gọi `writeAndFlush()` tại lúc kết quả sẵn sàng, hoặc thiết kế cơ chế flush khác rõ ràng; **không đợi một readComplete tương lai để gửi kết quả**.
+**Important limitation:** If the application writes a response **outside the read cycle**—for example, a database callback finishing one second later—`channelReadComplete` may have happened long ago. In that case, call `writeAndFlush()` when the result is ready, or design another explicit flush mechanism; **do not wait for a future readComplete to send results**.
 
-### 6.1. Business handler gom phản hồi theo đợt
+### 6.1. Business Handler Batching Replies per Cycle
 
 ~~~java
 import io.netty.channel.ChannelFutureListener;
@@ -291,7 +291,7 @@ final class BatchReplyHandler extends SimpleChannelInboundHandler<String> {
     @Override
     public void channelReadComplete(ChannelHandlerContext ctx) {
         if (messagesInCycle > 0) {
-            // Các phản hồi đã được write trong đợt đọc này.
+            // Replies were written during this read cycle.
             ctx.flush();
         }
 
@@ -302,26 +302,26 @@ final class BatchReplyHandler extends SimpleChannelInboundHandler<String> {
     @Override
     public void exceptionCaught(
             ChannelHandlerContext ctx, Throwable cause) {
-        // Demo: log có kiểm soát ở production.
+        // Demo: use controlled logging in production.
         cause.printStackTrace();
         ctx.close();
     }
 }
 ~~~
 
-`SimpleChannelInboundHandler<String>` tiêu thụ các String đã decode. Nó mặc định hỗ trợ auto-release cho message mà nó xử lý; String không phải một `ReferenceCounted` object nên không có bộ đếm tham chiếu cần release. Nếu đổi thành `SimpleChannelInboundHandler<ByteBuf>` để echo chính buffer, phải xem lại `retain()` và ownership khi ghi outbound.
+`SimpleChannelInboundHandler<String>` consumes decoded Strings. By default it supports auto-release for the message it processes; `String` is not a `ReferenceCounted` object so it has no reference count to release. If changed to `SimpleChannelInboundHandler<ByteBuf>` to echo the buffer itself, review `retain()` and ownership when writing outbound.
 
-**Giới hạn của cách gom này:** Khi xử lý error/close/timeout trước khi tới sự kiện flush, write có thể chưa được gửi. Cần chính sách cho trường hợp close sớm hoặc event bị dừng. Không giữ hàng đợi vô hạn; kiểm soát kích thước phản hồi và backpressure.
+**Limitation of this batching approach:** If error/close/timeout handling triggers before reaching the flush event, pending writes might not have been sent yet. A policy is needed for early closes or halted events. Do not keep unbounded queues; control response sizes and backpressure.
 
-## 7. Ví dụ hoàn chỉnh: TCP line server quan sát hai callback
+## 7. Complete Example: TCP Line Server Observing Both Callbacks
 
-Server minh họa dưới đây:
+The demonstration server below:
 
-- Lắng nghe `127.0.0.1:9000`.
-- Tạo pipeline riêng cho mỗi kết nối bằng `ChannelInitializer`.
-- Quan sát `channelRead` thô và `channelReadComplete` bằng `ReadCycleTrace`.
-- Tách frame theo newline, decode UTF-8 và xử lý String.
-- Gọi `write` trong business handler, rồi `flush` khi `channelReadComplete` tới.
+- Listens on `127.0.0.1:9000`.
+- Creates a dedicated pipeline per connection via `ChannelInitializer`.
+- Observes raw `channelRead` and `channelReadComplete` using `ReadCycleTrace`.
+- Splits frames by newline, decodes UTF-8, and processes Strings.
+- Calls `write` in the business handler, then `flush` when `channelReadComplete` arrives.
 
 ~~~java
 import io.netty.bootstrap.ServerBootstrap;
@@ -354,7 +354,7 @@ public final class ReadCallbacksEchoServer {
             if (msg instanceof ByteBuf) {
                 byteCount += ((ByteBuf) msg).readableBytes();
             }
-            ctx.fireChannelRead(msg); // Không release phần sở hữu đã chuyển.
+            ctx.fireChannelRead(msg); // Do not release transferred ownership.
         }
 
         @Override
@@ -422,7 +422,7 @@ public final class ReadCallbacksEchoServer {
                 });
 
             Channel server = bootstrap.bind("127.0.0.1", 9000)
-                .sync().channel(); // Chặn main để đợi bind; không chặn I/O.
+                .sync().channel(); // Block main to wait for bind; do not block I/O.
             System.out.println("Listening at 127.0.0.1:9000");
             server.closeFuture().sync();
         } finally {
@@ -433,23 +433,23 @@ public final class ReadCallbacksEchoServer {
 }
 ~~~
 
-### 7.1. Tại sao thứ tự handler như vậy?
+### 7.1. Why This Handler Order?
 
-| Vị trí | Handler | Điều nó thấy hoặc thực hiện |
+| Position | Handler | What it sees or does |
 | --- | --- | --- |
-| 1 | `CycleTrace` | Đọc `ByteBuf` do transport phát ra, quan sát read cycle |
-| 2 | `LineBasedFrameDecoder` | Ghép byte cho đến khi đủ dòng (tối đa 1.024 byte frame) |
-| 3 | `StringDecoder` | Chuyển frame `ByteBuf` thành `String` |
-| 4 | `StringEncoder` | Outbound handler mã hóa phản hồi String thành byte; inbound đi qua vị trí này mà không bị xử lý |
-| 5 | `ReplyHandler` | Nhận String hoàn chỉnh, gọi `ctx.write` rồi `ctx.flush` ở cuối đợt |
+| 1 | `CycleTrace` | Reads `ByteBuf` emitted by transport, observes read cycle |
+| 2 | `LineBasedFrameDecoder` | Accumulates bytes until complete line (max 1,024-byte frame) |
+| 3 | `StringDecoder` | Converts frame `ByteBuf` to `String` |
+| 4 | `StringEncoder` | Outbound handler encoding String replies to bytes; inbound passes past it untouched |
+| 5 | `ReplyHandler` | Receives complete String, calls `ctx.write`, then `ctx.flush` at end of cycle |
 
-`ReplyHandler` viết từ context của chính nó; outbound sự kiện đi ngược về head nên sẽ **đi qua `StringEncoder` nằm phía trước handler**. `channel.writeAndFlush(...)` nếu gọi trực tiếp từ Channel lại bắt đầu từ cuối pipeline. Điểm xuất phát outbound là một phần quan trọng khi sắp xếp handler.
+`ReplyHandler` writes from its own context; outbound events travel backward toward head and therefore **pass through `StringEncoder` positioned ahead of the handler**. If `channel.writeAndFlush(...)` were called directly on the Channel instead, it would start from the tail of the pipeline. The outbound starting point is a key consideration when ordering handlers.
 
-### 7.2. Quan sát bằng hai TCP client
+### 7.2. Observing with a TCP Client
 
-Trong môi trường đã có Netty dependency, chạy server. Dùng client TCP hỗ trợ gửi dòng, ví dụ `nc 127.0.0.1 9000` nếu hệ điều hành có netcat.
+In an environment with the Netty dependency, run the server. Use a line-capable TCP client, such as `nc 127.0.0.1 9000` if your OS has netcat.
 
-Nhập:
+Input:
 
 ~~~text
 PING
@@ -458,87 +458,87 @@ HELLO
 ACK:HELLO
 ~~~
 
-Đây là **phiên tương tác minh họa**, không phải output đã chạy đo thực tế. Hãy lưu ý `CycleTrace` có thể ghi một hoặc nhiều read events cho các dòng này tùy kernel và cách bạn nhập; không được kỳ vọng hai dòng luôn tương ứng đúng hai `channelReadComplete`.
+This is an **illustrative interactive session**, not measured output from a live run. Note that `CycleTrace` may record one or multiple read events for these lines depending on the kernel and typing speed; never expect two lines to always equal exactly two `channelReadComplete` events.
 
-Để quan sát sự phân mảnh, dùng client tự viết gửi `"HE"`, đợi một khoảng, rồi gửi `"LLO\n"`. Handler nghiệp vụ chỉ trả `ACK:HELLO` khi frame đủ. EventLoop vẫn có thể phát `channelReadComplete` sau phần `"HE"`, nhưng decoder chưa phát String.
+To observe fragmentation, use a custom client that sends `"HE"`, waits briefly, and then sends `"LLO\n"`. The business handler only replies `ACK:HELLO` once the frame is complete. The EventLoop may still emit `channelReadComplete` after the `"HE"` chunk, even though the decoder has not emitted a String yet.
 
-**Không áp đặt thời gian:** TCP có thể gộp hai phần nếu chúng đến gần nhau. Muốn tái hiện tình huống chia/gộp một cách xác định, dùng `EmbeddedChannel` ở phần kiểm thử.
+**Do not rely on timing:** TCP can coalesce two chunks if they arrive close together. To reproduce splitting/coalescing deterministically, use `EmbeddedChannel` in the testing section.
 
-## 8. channelReadComplete và chế độ đọc thủ công
+## 8. channelReadComplete and Manual Read Mode
 
-Netty thường bật **`AUTO_READ`**, nghĩa là Channel tự tiếp tục đọc theo cơ chế transport. Nếu tắt `AUTO_READ`, ứng dụng có thể yêu cầu một đợt đọc bằng `ctx.read()` / `channel.read()`. Khi kết thúc đợt đó, `channelReadComplete` là một vị trí hữu ích để quyết định có yêu cầu đọc tiếp hay tạm dừng.
+Netty normally enables **`AUTO_READ`**, meaning the Channel automatically continues reading per transport mechanics. If `AUTO_READ` is turned off, the application can request one read cycle with `ctx.read()` / `channel.read()`. At the end of that cycle, `channelReadComplete` is a useful place to decide whether to request another read or pause.
 
 ~~~mermaid
 flowchart TD
-    Start["AUTO_READ = false"] --> Read["Application gọi ctx.read()"]
-    Read --> IO["Netty thực hiện một đợt đọc I/O"]
+    Start["AUTO_READ = false"] --> Read["Application calls ctx.read()"]
+    Read --> IO["Netty performs one I/O read cycle"]
     IO --> Messages["0..N channelRead(...)"]
     Messages --> Complete["channelReadComplete()"]
-    Complete --> Allowed{"Còn ngân sách xử lý / đọc tiếp?"}
-    Allowed -->|"Có"| Read
-    Allowed -->|"Chưa"| Pause["Không gọi read()<br/>chờ điều kiện resume"]
-    Pause --> Resume["Backend xong hoặc queue giảm"]
+    Complete --> Allowed{"Processing budget / read more?"}
+    Allowed -->|"Yes"| Read
+    Allowed -->|"Not yet"| Pause["Do not call read()<br/>wait for resume condition"]
+    Pause --> Resume["Backend finishes or queue drains"]
     Resume --> Read
 ~~~
 
-**Không nhầm `ctx.read()` với “đọc đúng một byte” hoặc “đọc đúng một request”.** Nó yêu cầu Netty khởi động một lượt đọc theo semantics của transport; số message được phát có thể khác nhau. `channelReadComplete` cũng không có nghĩa mọi peer sẽ “gửi xong request” tại thời điểm đó.
+**Do not confuse `ctx.read()` with "read exactly one byte" or "read exactly one request."** It asks Netty to initiate a read pass per transport semantics; the number of emitted messages can vary. `channelReadComplete` also does not mean every peer "finished sending requests" at that moment.
 
-### 8.1. Ví dụ ReadController (khung minh họa)
+### 8.1. ReadController Example (Illustrative Skeleton)
 
-Nếu muốn tự điều tiết số lần đọc, có thể cấu hình `AUTO_READ` cho child Channel:
+To self-throttle read cycles, configure `AUTO_READ` on child Channels:
 
 ~~~java
 bootstrap.childOption(ChannelOption.AUTO_READ, false);
 
-// Handler ở đầu pipeline của child Channel.
+// Handler near the head of the child Channel's pipeline.
 final class ReadController extends ChannelInboundHandlerAdapter {
     @Override
     public void channelActive(ChannelHandlerContext ctx) {
         ctx.fireChannelActive();
-        ctx.read(); // Bắt đầu lượt đọc đầu tiên.
+        ctx.read(); // Start the first read pass.
     }
 
     @Override
     public void channelReadComplete(ChannelHandlerContext ctx) {
         ctx.fireChannelReadComplete();
 
-        // canReadMore() do ứng dụng định nghĩa theo pending requests,
-        // queue có giới hạn, tài nguyên sẵn có và chính sách overload.
+        // canReadMore() is application-defined based on pending requests,
+        // bounded queues, available resources, and overload policy.
         if (canReadMore(ctx)) {
-            ctx.read(); // Yêu cầu lượt đọc tiếp, không chặn thread.
+            ctx.read(); // Request next read pass without blocking the thread.
         }
     }
 }
 ~~~
 
-Đoạn code này là **mẫu vị trí callback**, chưa phải class chạy độc lập: `canReadMore(ctx)` là hàm chính sách phải triển khai, có thể dựa vào số request đang xử lý. Chỉ bật lại đọc khi policy cho phép; nếu tạm dừng, cần cơ chế **resume bằng một lệnh `read()` sau này** (khi backend xong, queue giảm hoặc Channel writable trở lại), nếu không kết nối có thể đứng mãi.
+This snippet is a **callback-placement template**, not a standalone runnable class: `canReadMore(ctx)` is a policy function you must implement, possibly based on in-flight request count. Only resume reading when policy permits; if paused, you must have a mechanism to **resume via a later `read()` call** (when backend finishes, queue drains, or Channel becomes writable again), otherwise the connection can stall forever.
 
-**Điểm phân biệt backpressure:** `Channel.isWritable()` thường phản ánh khả năng ghi và mức hàng đợi outbound; nó không phải điều kiện đầy đủ để quyết định lượng công việc inbound. Khi dùng `AUTO_READ=false`, hãy cân nhắc cả số request đang chờ và năng lực xử lý nghiệp vụ. Không thể thay thế chính sách điều tiết bằng vòng `while(!isWritable())` trong EventLoop.
+**Backpressure distinction:** `Channel.isWritable()` generally reflects outbound write capacity and queue depth; it is not a sufficient condition for deciding inbound workload limits. When using `AUTO_READ=false`, consider both pending requests and business processing capacity. You cannot replace a throttling policy with a `while(!isWritable())` loop inside the EventLoop.
 
-### 8.2. Đọc thủ công và decoder
+### 8.2. Manual Read and Decoders
 
-Khi TCP frame chưa đủ, `LineBasedFrameDecoder` có thể giữ byte mà chưa phát business message, rồi `channelReadComplete` vẫn được gửi. Nếu bạn quyết định **chỉ gọi `ctx.read()` tiếp khi đã xử lý xong một business message**, kết nối có thể bị kẹt vì decoder không bao giờ nhận phần byte cuối để hoàn tất message. Chính sách manual read cần tính cả tình huống **chưa đủ frame**, timeout, client gửi chậm và số byte tích lũy. Đó là một lý do nên bắt đầu bằng `AUTO_READ` mặc định, chỉ bật manual read sau khi đã có cơ chế resume và quan sát.
+When a TCP frame is incomplete, `LineBasedFrameDecoder` may retain bytes without emitting a business message, while `channelReadComplete` still fires. If you decide to **call `ctx.read()` next only after processing a business message**, the connection can deadlock because the decoder never receives the remaining bytes to finish the message. Manual read policies must account for **incomplete frames**, timeouts, slow clients, and accumulated bytes. That is one reason to start with default `AUTO_READ` and only enable manual read once resume logic and observability are in place.
 
-## 9. ByteBuf ownership và xử lý lỗi ở hai callback
+## 9. ByteBuf Ownership and Error Handling in Both Callbacks
 
-### 9.1. Khi nhận ByteBuf
+### 9.1. When Receiving a ByteBuf
 
-Với `ChannelInboundHandlerAdapter`, bạn chịu trách nhiệm về message nếu tiêu thụ nó. Hai lựa chọn cơ bản:
+With `ChannelInboundHandlerAdapter`, you are responsible for the message if you consume it. Two basic choices:
 
 ~~~java
 @Override
 public void channelRead(ChannelHandlerContext ctx, Object msg) {
-    // Lựa chọn 1: chuyển tiếp sang handler khác.
-    ctx.fireChannelRead(msg); // Không release cùng ownership đã chuyển.
+    // Choice 1: forward to another handler.
+    ctx.fireChannelRead(msg); // Do not release ownership that was transferred.
 }
 ~~~
 
-Hoặc:
+Or:
 
 ~~~java
 @Override
 public void channelRead(ChannelHandlerContext ctx, Object msg) {
-    // Lựa chọn 2: tiêu thụ message tại đây, không chuyển tiếp.
+    // Choice 2: consume the message here without forwarding.
     try {
         consumeMessage(msg);
     } finally {
@@ -547,33 +547,33 @@ public void channelRead(ChannelHandlerContext ctx, Object msg) {
 }
 ~~~
 
-Ở lựa chọn thứ hai, `consumeMessage` là hàm ứng dụng tự định nghĩa. Import `io.netty.util.ReferenceCountUtil` và xử lý cả lỗi/đóng Channel phù hợp. Nếu là `SimpleChannelInboundHandler<ByteBuf>`, mặc định handler tự auto-release sau `channelRead0()`; không tự gọi `release()` lần nữa trừ khi bạn chủ động thay đổi cơ chế sở hữu.
+In the second choice, `consumeMessage` is an application-defined function. Import `io.netty.util.ReferenceCountUtil` and also handle errors/Channel closes properly. With `SimpleChannelInboundHandler<ByteBuf>`, the handler auto-releases by default after `channelRead0()`; do not call `release()` again unless you explicitly changed the ownership mechanism.
 
-### 9.2. channelReadComplete không mang buffer
+### 9.2. channelReadComplete Carries No Buffer
 
-Không có đối số `msg` ở `channelReadComplete`. Vì thế **không dùng callback này để “release buffer cuối cùng Netty vừa đọc”** nếu bạn không tự sở hữu một tham chiếu rõ ràng. Trường hợp decoder tích lũy partial frame, byte tích lũy thuộc vòng đời decoder; việc bạn thấy một `channelReadComplete` không cho phép truy cập hoặc giải phóng nó tùy tiện.
+There is no `msg` parameter in `channelReadComplete`. Thus **never use this callback to "release the last buffer Netty just read"** unless you explicitly own a reference. When a decoder accumulates a partial frame, the accumulated bytes belong to the decoder's lifecycle; seeing `channelReadComplete` does not entitle you to access or release them arbitrarily.
 
-Nếu cần giữ `ByteBuf` trong một field của handler hoặc chuyển qua executor để xử lý sau callback, thiết kế quyền sở hữu và đường `release()` khi hoàn tất, hủy, timeout, ngoại lệ hoặc Channel đóng. Một `ChannelHandler` có state cho từng kết nối nên được tạo riêng trong `ChannelInitializer`, tránh share không an toàn giữa nhiều Channel.
+If a `ByteBuf` must be kept in a handler field or handed off to an executor for processing after the callback, design ownership and `release()` paths across completion, cancellation, timeout, exception, and Channel close. A stateful `ChannelHandler` per connection should be instantiated fresh in `ChannelInitializer`, avoiding unsafe sharing across multiple Channels.
 
-### 9.3. Khi có exception trước readComplete
+### 9.3. When an Exception Occurs Before readComplete
 
-Nếu handler ném exception giữa đợt xử lý, hoặc Channel đóng, ứng dụng phải có cơ chế xử lý write/flush, lỗi và cleanup phù hợp; **đừng dựa tuyệt đối vào giả định một callback thành công luôn chắc chắn được theo sau bởi `channelReadComplete` đúng như mình mong đợi**. Gửi phản hồi lỗi hoặc đóng kết nối là một chính sách nghiệp vụ riêng; các write chưa flush có thể chưa được chuyển đi.
+If a handler throws an exception mid-cycle, or the Channel closes, the application must have proper write/flush, error, and cleanup handling; **do not rely unconditionally on the assumption that a successful callback is always followed by `channelReadComplete` as expected**. Sending an error response or closing the connection is a separate business policy; unflushed writes might never be transmitted.
 
-Một handler có thể dùng `exceptionCaught` để ghi nhận lỗi, hủy tác vụ còn lại và đóng Channel khi thích hợp. Với `ChannelFuture`, dùng listener để theo dõi kết quả bất đồng bộ; **không gọi `future.sync()` trong EventLoop** để chờ phản hồi.
+A handler can use `exceptionCaught` to log the error, cancel remaining tasks, and close the Channel when appropriate. With `ChannelFuture`, use listeners to track asynchronous results; **never call `future.sync()` inside the EventLoop** to wait for a response.
 
-## 10. Kiểm thử bằng EmbeddedChannel
+## 10. Testing with EmbeddedChannel
 
-`EmbeddedChannel` cho phép phát sự kiện inbound vào pipeline bằng `writeInbound(...)` và quan sát outbound bằng `readOutbound()` mà không cần socket thật. Đây là cách kiểm tra rõ ràng:
+`EmbeddedChannel` lets you push inbound events into the pipeline with `writeInbound(...)` and inspect outbound data with `readOutbound()` without real sockets. This gives clear verification of:
 
-- Một message chia làm nhiều lần `writeInbound` có thể tạo nhiều sự kiện `channelReadComplete` nhưng **chỉ một** business message khi đủ frame.
-- Hai frame được truyền trong **một lần `writeInbound` có nhiều input** có thể tạo hai business message và một sự kiện readComplete do API mô phỏng.
-- Handler gom write và flush tại readComplete có thực sự tạo đúng phản hồi đã mã hóa hay không.
+- One message split across multiple `writeInbound` calls generating multiple `channelReadComplete` events but **only one** business message when the frame completes.
+- Two frames passed in **one `writeInbound` call with multiple inputs** generating two business messages and one simulated readComplete event.
+- Whether a handler batching writes and flushing on readComplete actually emits the properly encoded replies.
 
-Lưu ý: số readComplete trong `EmbeddedChannel` phản ánh **cách test phát sự kiện**, không đại diện cho số lần đọc của kernel hoặc số packet TCP thực tế.
+Note: readComplete counts in `EmbeddedChannel` reflect **how the test injects events**, not actual kernel read counts or TCP packet counts.
 
-### 10.1. Test callback và flush với JUnit 5
+### 10.1. Testing Callbacks and Flushing with JUnit 5
 
-Ví dụ hoàn chỉnh dưới đây dùng một business handler đếm số message và số lượt `channelReadComplete`. Mỗi `writeInbound(...)` của `EmbeddedChannel` mô phỏng một đợt event (các đối số được truyền qua pipeline trước khi phát readComplete).
+The complete example below uses a business handler counting messages and `channelReadComplete` passes. Each `EmbeddedChannel.writeInbound(...)` call simulates one event batch (all arguments are pushed through the pipeline before firing readComplete).
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -688,89 +688,89 @@ class ReadCallbacksTest {
 }
 ~~~
 
-**Giải thích các assertion:**
+**Explanation of assertions:**
 
-- `writeInbound(...)` trả `false` ở đây vì không còn message nào nằm trong **inbound queue của EmbeddedChannel**: `CountingHandler` đã tiêu thụ toàn bộ String. Giá trị `false` **không có nghĩa không tạo outbound reply**.
-- Sau `bytes("HE")`, decoder giữ partial frame và business handler chưa nhận String. Tuy nhiên `completedReadCycles` tăng theo sự kiện hoàn tất do test phát.
-- Sau `bytes("LLO\n")`, decoder phát một String và handler ghi phản hồi; `channelReadComplete` gọi flush để xuất outbound.
-- Khi truyền hai `ByteBuf` trong **cùng một lời gọi** `writeInbound`, test mô phỏng việc phát hai message thô trước một readComplete; business handler nhận hai String.
-- `readOutbound()` trả các `ByteBuf` do encoder tạo. Test là bên nhận ownership và phải `release()` chúng. `finishAndReleaseAll()` giải phóng message còn giữ lại trong Channel giả lập.
+- `writeInbound(...)` returns `false` here because no messages remain in the **EmbeddedChannel's inbound queue**: `CountingHandler` consumed every String. Returning `false` **does not mean no outbound replies were produced**.
+- After `bytes("HE")`, the decoder holds the partial frame and the business handler has not received a String yet. Yet `completedReadCycles` increments from the completion event emitted by the test.
+- After `bytes("LLO\n")`, the decoder emits a String and the handler writes a reply; `channelReadComplete` calls flush to emit outbound data.
+- Passing two `ByteBuf`s in the **same** `writeInbound` call simulates emitting two raw messages before one readComplete; the business handler receives two Strings.
+- `readOutbound()` returns `ByteBuf`s produced by the encoder. The test receives ownership and must `release()` them. `finishAndReleaseAll()` frees any remaining messages held in the simulated Channel.
 
-Trong dự án thật, cần cấu hình Netty và JUnit 5 tương thích. Đoạn test minh họa hợp đồng pipeline; không phải phép đo thời gian của I/O thực.
+In a real project, configure compatible Netty and JUnit 5 versions. This test snippet illustrates pipeline contracts; it is not a timing measurement of real I/O.
 
-### 10.2. Các test mở rộng
+### 10.2. Extended Tests
 
-| Kịch bản | Điều cần xác nhận |
+| Scenario | What to verify |
 | --- | --- |
-| Không có newline qua nhiều `writeInbound` | Có thể nhận readComplete nhưng chưa có business message |
-| Hai dòng cùng một buffer `"A\nB\n"` | Có hai business message, không coi một read là một request |
-| Một dòng dài hơn `maxFrameLength` | Decoder báo lỗi hoặc xử lý theo chính sách, không tích lũy vô hạn |
-| Business handler quên `fireChannelReadComplete` | Handler sau không thấy readComplete; nếu phụ thuộc vào nó, flush/read bị ảnh hưởng |
-| `AUTO_READ=false` | Không có bước đọc tiếp nếu không gọi read; cần test resume cho trường hợp frame thiếu |
-| Handler chuyển tiếp ByteBuf | Không release lại phần ownership đã forward |
-| Echo ByteBuf trong `SimpleChannelInboundHandler<ByteBuf>` | Retain khi giao thêm ownership cho outbound; không double-release |
-| Backend hoàn tất sau readComplete | Reply được flush bằng callback kết quả, không chờ đợt đọc mới |
-| Client đóng trong lúc task async đang chạy | Không ghi vào Channel đã đóng, không rò rỉ buffer |
-| Backpressure | Queue và producer giảm tải khi `Channel.isWritable()==false` |
+| No newline across multiple `writeInbound` calls | Can receive readComplete without any business message |
+| Two lines in one buffer `"A\nB\n"` | Produces two business messages; do not treat one read as one request |
+| A line longer than `maxFrameLength` | Decoder reports an error or handles per policy, without unbounded accumulation |
+| Upstream handler forgets `fireChannelReadComplete` | Downstream handlers miss readComplete; if they depend on it, flush/read break |
+| `AUTO_READ=false` | No subsequent read occurs unless read is called; test resume for partial frames |
+| Handler forwards ByteBuf | Does not release forwarded ownership again |
+| Echoing ByteBuf in `SimpleChannelInboundHandler<ByteBuf>` | Retain when granting extra ownership to outbound; no double-release |
+| Backend completes after readComplete | Reply is flushed in the result callback rather than waiting for a new read cycle |
+| Client closes while async task runs | Does not write to closed Channel, no buffer leaks |
+| Backpressure | Queues and producers throttle when `Channel.isWritable()==false` |
 
-Để chứng minh cách Netty phân chia một **read cycle thật trên NIO transport**, cần integration test bằng socket thật, quan sát log của handler trước/ sau decoder và xác nhận dưới nhiều cách chia byte. `EmbeddedChannel` chỉ kiểm tra sự kiện mà test chủ động phát.
+To demonstrate how Netty splits a **real read cycle on NIO transport**, you need an integration test with real sockets, inspecting logs before/after the decoder and verifying under various byte splits. `EmbeddedChannel` only tests events explicitly injected by the test.
 
-## 11. channelReadComplete, UDP và TLS: những bối cảnh dễ nhầm
+## 11. channelReadComplete, UDP, and TLS: Easily Confused Contexts
 
-### 11.1. UDP datagram
+### 11.1. UDP Datagrams
 
-UDP **giữ ranh giới datagram**. `NioDatagramChannel` có thể nhận các `DatagramPacket`, mỗi packet chứa nội dung `ByteBuf` và địa chỉ người gửi/nhận. Với một đợt đọc, Netty có thể chuyển một hoặc nhiều datagram qua handler, sau đó phát `channelReadComplete`.
+UDP **preserves datagram boundaries**. `NioDatagramChannel` can receive `DatagramPacket` instances, each holding a `ByteBuf` payload and sender/recipient addresses. Within one read cycle, Netty may pass one or multiple datagrams through the handler, then emit `channelReadComplete`.
 
-Đừng suy ra `channelReadComplete` nghĩa là “đã nhận xong phiên UDP của peer”: UDP không có phiên kết nối như TCP và một giao dịch ứng dụng có thể cần nhiều datagram. Ngoài ra, `DatagramPacket` là reference-counted; `SimpleChannelInboundHandler<DatagramPacket>` thường auto-release packet sau callback, còn handler forward phải bàn giao ownership đúng cách.
+Do not infer that `channelReadComplete` means "the peer's UDP session is finished": UDP has no connection session like TCP, and an application transaction may require multiple datagrams. Also, `DatagramPacket` is reference-counted; `SimpleChannelInboundHandler<DatagramPacket>` usually auto-releases the packet after the callback, while handlers forwarding it must hand off ownership properly.
 
-### 11.2. TCP có TLS
+### 11.2. TCP with TLS
 
-Với pipeline có `SslHandler`, byte thô có thể là **TLS ciphertext**. `SslHandler` giải mã và phát plaintext xuống các handler sau, sau đó frame decoder mới xác định message ứng dụng. Một `channelReadComplete` phía sau TLS vẫn **không chứng minh** đã hoàn thành TLS handshake hay request nghiệp vụ.
+In a pipeline containing `SslHandler`, raw bytes may be **TLS ciphertext**. `SslHandler` decrypts and passes plaintext to downstream handlers, after which frame decoders determine application messages. A `channelReadComplete` behind TLS still **does not prove** the TLS handshake or a business request has finished.
 
-Để kiểm tra TLS sẵn sàng, dùng `SslHandler.handshakeFuture()` hoặc sự kiện handshake tương ứng. Không lấy `channelReadComplete` làm dấu xác nhận bảo mật hoặc authentication.
+To verify TLS readiness, use `SslHandler.handshakeFuture()` or the corresponding handshake event. Never treat `channelReadComplete` as confirmation of security or authentication.
 
-### 11.3. Channel vừa active hoặc vừa inactive
+### 11.3. Channel Just Became Active or Just Became Inactive
 
-Một Channel có thể nhận `channelActive` trước khi bất kỳ request nào đến. Một read cycle có thể có rất ít byte, thậm chí không tạo message ở handler nghiệp vụ. Khi Channel inactive, phần frame chưa hoàn chỉnh có thể được xử lý theo logic decoder và chính sách protocol; không được dùng “đã có readComplete” làm bằng chứng frame hợp lệ.
+A Channel can receive `channelActive` before any request arrives. A read cycle can carry very few bytes and produce no message at the business handler at all. When the Channel becomes inactive, any incomplete frame fragment is handled according to decoder logic and protocol policy; never use "readComplete occurred" as evidence of a valid frame.
 
-## 12. Những lỗi thường gặp khi dùng hai callback
+## 12. Common Mistakes When Using Both Callbacks
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách sửa |
+| Symptom | Common cause | Fix |
 | --- | --- | --- |
-| Request TCP bị mất một phần | Mỗi `channelRead` bị coi là nguyên request | Có framing decoder trước business handler |
-| Một request bị xử lý nhiều lần | `channelReadComplete` được hiểu như kết thúc request | Đếm message đã decode, không đếm read cycles |
-| Client không thấy phản hồi dù `ctx.write` đã được gọi | Quên flush hoặc chặn `fireChannelReadComplete` trên đường pipeline | Flush đúng đường outbound; forward readComplete khi cần |
-| Một callback ghi sau backend xong nhưng reply không gửi | Chỉ flush trong readComplete đã xảy ra từ trước | Dùng `writeAndFlush` khi kết quả async hoàn tất |
-| `IllegalReferenceCountException` | Forward rồi release, hoặc dùng buffer sau auto-release | Xác định ownership; retain/release đúng nhánh |
-| CPU cao trong lúc chờ đủ frame | Spin trong `channelRead` thay vì đợi sự kiện tiếp theo | Decoder tích lũy byte và callback trả về EventLoop |
-| Client khác chậm dù request rất nhỏ | Handler gọi DB sync, `sleep` hoặc logger chặn | Offload có giới hạn, API async và đo EventLoop lag |
-| `AUTO_READ=false` làm connection đứng im | Không gọi `read()` lần đầu hoặc sau khi tạm dừng | Có chính sách read/resume tại những thời điểm thích hợp |
-| Một handler “không nhận readComplete” | Handler trước override nhưng không forward | Kiểm tra `ctx.fireChannelReadComplete()` |
-| Phần read cycle log không khớp số message | Đếm ở hai vị trí pipeline khác nhau | Gắn metric với kiểu message và vị trí handler |
-| Timeout bất thường khi đọc request | Đợi request hoàn chỉnh trong EventLoop hoặc client gửi chậm | Frame decoder, read timeout, giới hạn frame và thời gian |
-| `channelReadComplete` đến nhưng TLS vẫn chưa hợp lệ | Nhầm ranh giới I/O và trạng thái handshake | Theo dõi `SslHandler.handshakeFuture()` |
+| TCP request partially lost | Each `channelRead` treated as a whole request | Place a framing decoder before the business handler |
+| One request processed multiple times | `channelReadComplete` interpreted as request end | Count decoded messages, not read cycles |
+| Client sees no reply despite `ctx.write` being called | Forgot flush or blocked `fireChannelReadComplete` in pipeline | Flush on the right outbound path; forward readComplete when needed |
+| Callback writes after backend finishes but reply is never sent | Only flushing in a readComplete that already happened earlier | Use `writeAndFlush` when async result completes |
+| `IllegalReferenceCountException` | Forward then release, or use buffer after auto-release | Define ownership; retain/release on the right branches |
+| High CPU while waiting for complete frame | Spinning inside `channelRead` instead of waiting for next event | Let decoder accumulate bytes and return from callback to EventLoop |
+| Other clients slow down despite tiny requests | Handler runs sync DB calls, `sleep`, or blocking logger | Bounded offload, async APIs, and monitor EventLoop lag |
+| `AUTO_READ=false` stalls connection | Never called initial `read()` or never resumed after pause | Add read/resume policy at appropriate points |
+| A handler "never receives readComplete" | Upstream handler overrode without forwarding | Check `ctx.fireChannelReadComplete()` |
+| Logged read cycles do not match message counts | Counting at two different pipeline positions | Tie metrics to message type and handler position |
+| Unusual timeouts reading requests | Waiting for complete request in EventLoop or slow client | Frame decoder, read timeout, frame/time limits |
+| `channelReadComplete` arrives while TLS is still invalid | Confusing I/O boundaries with handshake status | Track `SslHandler.handshakeFuture()` |
 
-## 13. Quan sát để gỡ lỗi và tối ưu
+## 13. Observability for Debugging and Optimization
 
-Cùng một Channel, nên đo các con số **theo vị trí pipeline**, ví dụ:
+On the same Channel, measure metrics **by pipeline position**, for example:
 
-- `rawReadEvents` / `rawBytes`: ở handler quan sát **trước frame decoder**.
-- `framesDecoded`: sau frame decoder.
-- `businessMessages`: trong business handler.
-- `readCycles`: từ `channelReadComplete` ở vị trí tương ứng.
-- `outboundQueuedBytes`, `Channel.isWritable()`: áp lực khi ghi.
-- `eventLoopLag`, `handlerDuration`: thời gian chờ được chạy và thời gian callback giữ thread.
-- `invalidFrames`, `idleTimeouts`, `closedChannels`: lỗi và vòng đời.
+- `rawReadEvents` / `rawBytes`: in an observer handler **before the frame decoder**.
+- `framesDecoded`: after the frame decoder.
+- `businessMessages`: inside the business handler.
+- `readCycles`: from `channelReadComplete` at the corresponding position.
+- `outboundQueuedBytes`, `Channel.isWritable()`: write pressure.
+- `eventLoopLag`, `handlerDuration`: wait time to run and time callbacks hold the thread.
+- `invalidFrames`, `idleTimeouts`, `closedChannels`: errors and lifecycle.
 
-Số `readCycles` **không phải** số request hoặc packet TCP. Số `rawBytes` ở trước `SslHandler` cũng không bằng số byte plaintext được xử lý. Trong ứng dụng thực, log nên chứa Channel ID và tên handler khi cần, nhưng tránh ghi log đồng bộ cho từng byte trên EventLoop.
+`readCycles` is **not** request count or TCP packet count. `rawBytes` before `SslHandler` also does not equal plaintext bytes processed. In real applications, logs should include Channel ID and handler name when needed, while avoiding synchronous logging per byte on the EventLoop.
 
-### 13.1. Backpressure không nằm trong tên callback
+### 13.1. Backpressure Is Not Inside the Callback Name
 
-`channelReadComplete` có thể là một **điểm quyết định** việc đọc tiếp khi dùng `AUTO_READ=false`, còn `channelWritabilityChanged()` là một **tín hiệu quan trọng** về trạng thái outbound queue. Hai cơ chế bổ trợ nhau:
+`channelReadComplete` can be a **decision point** for continuing reads when using `AUTO_READ=false`, while `channelWritabilityChanged()` is an **important signal** about outbound queue status. The two mechanisms complement each other:
 
 ~~~text
               inbound                         business                outbound
-TCP bytes -> frame decoder -> request queue có giới hạn -> handler -> write/flush
+TCP bytes -> frame decoder -> bounded request queue -> handler -> write/flush
                                   ^                                |
                                   |                                v
                            pause/resume read            Channel.isWritable()
@@ -778,47 +778,47 @@ TCP bytes -> frame decoder -> request queue có giới hạn -> handler -> write
                                   +----------- policy -------------+
 ~~~
 
-Không có một callback nào tự động bảo đảm toàn bộ queue được giới hạn. Ứng dụng phải thiết kế nguồn sinh công việc, budget theo Channel, timeout, cách tạm dừng và cơ chế tiếp tục.
+No single callback automatically keeps every queue bounded. The application must design work generation, per-Channel budgets, timeouts, pause mechanisms, and resume mechanisms.
 
-## 14. Bài tập thực hành và câu hỏi tự đánh giá
+## 14. Practice Exercises and Self-Assessment Questions
 
-**Bài A — Vẽ lại đợt đọc.** Một client gửi `"AB"`, rồi `"CD\nEF\n"` trên TCP. Vẽ các sự kiện ở handler trước frame decoder và handler sau `StringDecoder`. Kể hai khả năng hợp lệ về số lần read cycle. Vì sao không thể đoán chính xác từ số lần `write` của client?
+**Exercise A — Trace the Read Cycle.** A client sends `"AB"`, then `"CD\nEF\n"` over TCP. Draw the events at a handler before the frame decoder and a handler after `StringDecoder`. Name two valid possibilities for the number of read cycles. Why can you not predict them accurately from the client's `write` calls?
 
-**Bài B — Gom phản hồi.** Viết `SimpleChannelInboundHandler<String>` dùng `ctx.write` khi nhận String và `ctx.flush` ở `channelReadComplete`. Dùng `EmbeddedChannel` gửi hai dòng cùng một lần `writeInbound`; kiểm tra hai phản hồi và chỉ một readComplete được mô phỏng trong lượt gọi ấy.
+**Exercise B — Coalesce Replies.** Write a `SimpleChannelInboundHandler<String>` that calls `ctx.write` upon receiving a String and `ctx.flush` in `channelReadComplete`. Use `EmbeddedChannel` to send two lines in a single `writeInbound` call; verify two replies and only one simulated readComplete in that call.
 
-**Bài C — Bỏ sự kiện.** Chèn một `ChannelInboundHandlerAdapter` override `channelReadComplete` nhưng bỏ `fireChannelReadComplete`. Đặt một handler đếm readComplete ngay sau đó. Quan sát điều gì xảy ra rồi sửa. Giải thích vì sao phản hồi có thể bị giữ nếu handler cuối chỉ flush ở readComplete.
+**Exercise C — Dropped Event.** Insert a `ChannelInboundHandlerAdapter` overriding `channelReadComplete` but omitting `fireChannelReadComplete`. Put a handler counting readComplete right after it. Observe what happens and then fix it. Explain why replies can get stuck if the final handler only flushes on readComplete.
 
-**Bài D — Điều khiển đọc.** Tắt `AUTO_READ`, gọi `ctx.read()` khi active, rồi chỉ đọc tiếp nếu còn dung lượng xử lý. Khi decoder mới nhận prefix chưa đủ frame, điều kiện nào sẽ kích hoạt read tiếp? Khi queue tạm đầy, ai và khi nào gọi read để resume?
+**Exercise D — Controlling Reads.** Disable `AUTO_READ`, call `ctx.read()` on active, and continue reading only while processing capacity remains. When the decoder has only received an incomplete frame prefix, what condition triggers the next read? When the queue is temporarily full, who calls read to resume and when?
 
-**Bài E — Callback bất đồng bộ.** Handler nhận request và gửi truy vấn database async. ReadComplete diễn ra trước khi database trả lời. Chỉ ra vì sao phải `writeAndFlush` lúc callback kết quả hoàn tất hoặc dùng cơ chế flush độc lập, thay vì đợi readComplete tiếp theo.
+**Exercise E — Asynchronous Callback.** A handler receives a request and dispatches an async database query. ReadComplete happens before the database responds. Show why you must call `writeAndFlush` when the result callback completes or use an independent flush mechanism, rather than waiting for the next readComplete.
 
-**Bài F — Theo dấu ownership.** Đặt handler quan sát `ByteBuf` trước decoder, handler xử lý String sau decoder, và handler trả phản hồi. Ghi ai sở hữu `ByteBuf` trước/sau `fireChannelRead(msg)`, vì sao `SimpleChannelInboundHandler<ByteBuf>` auto-release có thể gây lỗi khi echo mà không retain.
+**Exercise F — Track Ownership.** Place an observer handler for `ByteBuf` before the decoder, a String handler after the decoder, and a reply handler. Document who owns `ByteBuf` before/after `fireChannelRead(msg)`, and why `SimpleChannelInboundHandler<ByteBuf>` auto-release can cause errors when echoing without retaining.
 
-Tự trả lời:
+Self-check answers:
 
-1. `channelReadComplete` có phải EOF hoặc kết thúc request TCP không?
-2. Có thể nhận nhiều `channelRead` nhưng một `channelReadComplete` không?
-3. Có thể có `channelReadComplete` ở business handler khi chưa có business message không?
-4. Quên `fireChannelReadComplete` gây ảnh hưởng gì nếu handler sau flush ở callback ấy?
-5. Khác biệt giữa `ctx.write` và `ctx.writeAndFlush` về thời điểm ghi là gì?
-6. Vì sao `AUTO_READ=false` phải có lối resume khi frame chưa đủ?
-7. `ByteBuf.isReadable()` và “frame đã đủ” có tương đương không?
-8. Kết quả `ChannelFuture` ghi thành công chứng minh được điều gì, và chưa chứng minh client đã làm gì?
-9. `EmbeddedChannel` mô phỏng được gì và không thay thế được loại kiểm thử nào?
-10. Tại sao một callback `channelRead` chạy lâu có thể làm Channel khác bị chậm?
+1. Is `channelReadComplete` EOF or the end of a TCP request?
+2. Can you receive multiple `channelRead` calls with only one `channelReadComplete`?
+3. Can `channelReadComplete` fire at the business handler when no business message has been emitted?
+4. What is the impact of forgetting `fireChannelReadComplete` if a downstream handler flushes in that callback?
+5. How do `ctx.write` and `ctx.writeAndFlush` differ in write timing?
+6. Why must `AUTO_READ=false` have a resume path when a frame is incomplete?
+7. Are `ByteBuf.isReadable()` and "complete frame" equivalent?
+8. What does a successful write `ChannelFuture` prove, and what does it not prove about what the client has done?
+9. What can `EmbeddedChannel` simulate and what kinds of testing can it not replace?
+10. Why can a slow `channelRead` callback slow down other Channels?
 
-**Tiêu chí đạt:** Bạn dựng được pipeline có framing, chứng minh bằng test rằng partial frame và readComplete có thể cùng xuất hiện, viết được handler forward đúng sự kiện, flush đúng thời điểm và thiết kế manual read không làm kẹt kết nối.
+**Passing Criteria:** You can construct a pipeline with framing, prove by tests that partial frames and readComplete can occur together, write handlers that forward events properly, flush at the right moment, and design manual reads without stalling connections.
 
-## 15. Tài liệu tham khảo chính thức
+## 15. Official References
 
-- [Netty User Guide for 4.x](https://netty.io/wiki/user-guide-for-4.x.html) — tổng quan EventLoop, Channel và pipeline.
-- [`ChannelInboundHandler` API](https://netty.io/4.1/api/io/netty/channel/ChannelInboundHandler.html) — hợp đồng `channelRead`, `channelReadComplete` và callback vòng đời.
-- [`ChannelInboundHandlerAdapter` API](https://netty.io/4.1/api/io/netty/channel/ChannelInboundHandlerAdapter.html) — cơ chế chuyển tiếp inbound events.
+- [Netty User Guide for 4.x](https://netty.io/wiki/user-guide-for-4.x.html) — overview of EventLoop, Channel, and pipeline.
+- [`ChannelInboundHandler` API](https://netty.io/4.1/api/io/netty/channel/ChannelInboundHandler.html) — contracts of `channelRead`, `channelReadComplete`, and lifecycle callbacks.
+- [`ChannelInboundHandlerAdapter` API](https://netty.io/4.1/api/io/netty/channel/ChannelInboundHandlerAdapter.html) — mechanism for forwarding inbound events.
 - [`ChannelHandlerContext` API](https://netty.io/4.1/api/io/netty/channel/ChannelHandlerContext.html) — `fireChannelRead`, `fireChannelReadComplete`, `write`, `flush`, `read`.
-- [`ChannelPipeline` API](https://netty.io/4.1/api/io/netty/channel/ChannelPipeline.html) — thứ tự và chiều lan truyền inbound/outbound.
-- [`ByteToMessageDecoder` API](https://netty.io/4.1/api/io/netty/handler/codec/ByteToMessageDecoder.html) — tích lũy byte và phát frame khi đủ.
-- [`LineBasedFrameDecoder` API](https://netty.io/4.1/api/io/netty/handler/codec/LineBasedFrameDecoder.html) — phân khung theo dòng với giới hạn kích thước.
-- [`EmbeddedChannel` API](https://netty.io/4.1/api/io/netty/channel/embedded/EmbeddedChannel.html) — unit test pipeline và sự kiện giả lập.
+- [`ChannelPipeline` API](https://netty.io/4.1/api/io/netty/channel/ChannelPipeline.html) — ordering and inbound/outbound propagation direction.
+- [`ByteToMessageDecoder` API](https://netty.io/4.1/api/io/netty/handler/codec/ByteToMessageDecoder.html) — accumulating bytes and emitting complete frames.
+- [`LineBasedFrameDecoder` API](https://netty.io/4.1/api/io/netty/handler/codec/LineBasedFrameDecoder.html) — line-based framing with size limits.
+- [`EmbeddedChannel` API](https://netty.io/4.1/api/io/netty/channel/embedded/EmbeddedChannel.html) — unit testing pipelines and simulated events.
 - [Netty Reference-counted objects](https://netty.io/wiki/reference-counted-objects.html) — `ByteBuf` ownership, retain/release.
 
-*Lưu ý phạm vi:* Bài minh họa các API thuộc dòng Netty 4.x. Thứ tự, số lượng sự kiện đọc thực tế chịu tác động của transport, read allocator, pipeline và phiên bản Netty; không nên đặt logic nghiệp vụ dựa vào một giả định về ranh giới `channelReadComplete` hay số gói TCP. Vòng Content QA chuyên sâu và kiểm chứng tích hợp sẽ thuộc bước đánh giá tiếp theo của quy trình.
+*Scope note:* This lesson illustrates APIs from the Netty 4.x line. Actual ordering and counts of read events are affected by the transport, read allocator, pipeline, and Netty version; never build business logic on assumptions about `channelReadComplete` boundaries or TCP packet counts. In-depth Content QA and integration verification belong to the next step of the workflow.

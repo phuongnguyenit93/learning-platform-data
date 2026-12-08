@@ -1,35 +1,35 @@
-# Service Locator, container toàn cục và phụ thuộc ẩn
+# Service Locator, global containers, and hidden dependencies
 
-**Dependency Injection (DI)** tách việc **sử dụng một phụ thuộc** khỏi việc **chọn, tạo và lắp ghép phụ thuộc đó**. Với constructor injection, một lớp nghiệp vụ khai báo những collaborator bắt buộc ngay trong chữ ký constructor; composition root tạo và truyền các đối tượng cụ thể từ bên ngoài.
+**Dependency Injection (DI)** separates **using a dependency** from **selecting, creating, and wiring that dependency**. With constructor injection, a business class declares its required collaborators right in the constructor signature; the composition root instantiates and passes concrete objects from the outside.
 
-**Service Locator** dễ gây nhầm lẫn vì nó cũng có thể trả về đối tượng qua interface. Thay vì nhận phụ thuộc, lớp nghiệp vụ chủ động gọi một registry hoặc container để **tìm** phụ thuộc khi cần. Nếu registry ấy nằm trong biến `static` toàn cục, vấn đề còn lan sang vòng đời ứng dụng, khả năng kiểm thử và việc xử lý nhiều request cùng lúc.
+**Service Locator** causes confusion because it can also return objects behind interfaces. Rather than receiving dependencies, the business class actively queries a registry or container to **look up** dependencies when needed. If that registry sits in a global `static` variable, the problems also spill into application lifecycle, testability, and handling concurrent requests.
 
-Bài học thuộc chương **Lỗi thiết kế** của module **DEPENDENCY_INJECTION**. Ta sẽ phân tích vì sao *một chương trình dùng interface và có container* chưa chắc đang áp dụng DI đúng ranh giới, cách nhận diện **phụ thuộc ẩn**, cùng cách chuyển dần từ service locator sang **constructor injection + composition root**. Toàn bộ ví dụ thực hành dùng **Java thuần** trước khi cân nhắc DI container của framework.
+This lesson belongs to the **Design Errors** chapter of the **DEPENDENCY_INJECTION** module. We will analyze why *a program using interfaces and having a container* is not necessarily applying DI at the right boundary, how to recognize **hidden dependencies**, and how to migrate incrementally from a service locator to **constructor injection + composition root**. All hands-on examples use **plain Java** before considering framework DI containers.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **Service Locator** với **Dependency Injection**, kể cả khi cùng sử dụng một API container.
-- Nhận diện container toàn cục, mutable static registry và các cách giấu phụ thuộc khỏi chữ ký constructor.
-- Giải thích tác động đến tính đúng khi khởi tạo, khả năng thay thế adapter, vòng đời/scope, đồng thời và kiểm thử.
-- Xác định **đâu là chỗ hợp lệ để gọi container** và đâu là việc tra cứu dependency đang rò vào nghiệp vụ.
-- Refactor từng bước để khai báo các hợp đồng cần dùng và tập trung việc lắp ghép ở composition root.
-- Kiểm thử service trực tiếp bằng fake mà không phải thiết lập hoặc reset trạng thái toàn cục.
+- Distinguish **Service Locator** from **Dependency Injection**, even when both use a container API.
+- Identify global containers, mutable static registries, and patterns that hide dependencies from constructor signatures.
+- Explain impacts on initialization correctness, adapter substitutability, lifecycle/scope, concurrency, and testing.
+- Determine **where calling the container is legitimate** versus where dependency lookup is leaking into business logic.
+- Refactor step by step to declare needed contracts and centralize wiring at the composition root.
+- Test services directly using fakes without setting up or resetting global state.
 
-## 1. Service Locator là gì?
+## 1. What is a Service Locator?
 
-**Service Locator** là mẫu mà một đối tượng **chủ động truy vấn một nguồn dịch vụ** để lấy các dependency của mình, thường bằng khóa kiểu, tên hoặc chuỗi:
+**Service Locator** is a pattern where an object **actively queries a service source** to obtain its dependencies, typically by type key, name, or string:
 
 ~~~java
-// Minh họa API lookup; tên lớp chỉ dùng để giải thích.
+// Illustrative lookup API; class names are for explanation only.
 OrderRepository orders =
         ServiceRegistry.get(OrderRepository.class);
 ~~~
 
-Một registry có thể cung cấp đúng một `OrderRepository` cụ thể. Tuy nhiên, **từ góc nhìn người sử dụng lớp nghiệp vụ**, dependency có thể không hề xuất hiện ở nơi tạo lớp ấy.
+A registry can supply an exact concrete `OrderRepository`. However, **from the perspective of someone using the business class**, the dependency may not appear anywhere where the class is instantiated.
 
 ~~~java
 final class CheckoutService {
-    // Không có tham số constructor.
+    // No constructor parameters.
     void checkout(Order order) {
         OrderRepository orders =
                 GlobalServices.get(OrderRepository.class);
@@ -37,13 +37,13 @@ final class CheckoutService {
     }
 }
 
-// Nhìn vào đây không biết CheckoutService cần OrderRepository.
+// Looking here does not tell you CheckoutService needs OrderRepository.
 CheckoutService checkout = new CheckoutService();
 ~~~
 
-Nếu registry chưa đăng ký `OrderRepository`, việc tạo `CheckoutService` vẫn có thể thành công; lỗi chỉ xảy ra khi `checkout()` được gọi. Đó là một biểu hiện điển hình của **phụ thuộc ẩn** (*hidden dependency*).
+If the registry has not registered `OrderRepository`, constructing `CheckoutService` can still succeed; failure happens only when `checkout()` runs. That is a classic symptom of a **hidden dependency**.
 
-So sánh với constructor injection:
+Compare with constructor injection:
 
 ~~~java
 final class CheckoutService {
@@ -59,9 +59,9 @@ final class CheckoutService {
 }
 ~~~
 
-Trong phiên bản sau, muốn có `CheckoutService` hợp lệ phải cấp một `OrderRepository`. Điểm khác biệt không nằm ở chuyện có dùng interface hay không; nó nằm ở **ai quyết định và ai chủ động lấy dependency**.
+In the latter version, getting a valid `CheckoutService` requires supplying an `OrderRepository`. The difference is not whether an interface is used; it lies in **who decides and who actively fetches the dependency**.
 
-### Sơ đồ luồng phụ thuộc
+### Dependency flow diagram
 
 ~~~mermaid
 flowchart LR
@@ -71,75 +71,75 @@ flowchart LR
         Registry --> AdapterA["Repository adapter"]
     end
     subgraph DI["Constructor injection"]
-        Root["Composition root"] -->|"tạo"| AdapterB["Repository adapter"]
+        Root["Composition root"] -->|"creates"| AdapterB["Repository adapter"]
         Root -->|"new CheckoutService(adapter)"| ServiceB["CheckoutService"]
-        ServiceB -->|"gọi qua interface"| AdapterB
+        ServiceB -->|"calls via interface"| AdapterB
     end
 ~~~
 
-Ở mô hình Service Locator, mã nghiệp vụ có **cạnh phụ thuộc đến cơ chế tra cứu**. Ở mô hình constructor DI, mã lắp ghép nằm ở ranh giới ngoài; mã nghiệp vụ dùng dependency đã được cung cấp.
+In the Service Locator model, business code has a **dependency edge to the lookup mechanism**. In the constructor DI model, wiring code sits at the outer boundary; business code uses the dependencies supplied to it.
 
-## 2. So sánh theo những điều lập trình viên thực sự cần
+## 2. Comparing what developers actually need
 
-| Tiêu chí | Service Locator trong mã nghiệp vụ | Constructor injection |
+| Criterion | Service Locator in business code | Constructor injection |
 | --- | --- | --- |
-| Phụ thuộc bắt buộc thể hiện ở đâu? | Trong thân phương thức hoặc lời gọi locator | Trong tham số constructor |
-| Tạo đối tượng thiếu dependency | Có thể thành công, lỗi xuất hiện khi lookup | Có thể từ chối ngay tại constructor nếu dependency thiếu |
-| Muốn thay adapter trong unit test | Cần cài đặt/giả lập registry hoặc container | Truyền fake trực tiếp |
-| Mức độ gắn với cơ chế DI | Class phải biết lookup API hoặc global holder | Class chỉ cần biết interface nghiệp vụ |
-| Đọc object graph từ composition root | Không thấy đủ các cạnh bị lookup ở runtime | Thấy rõ các constructor và cách lắp ghép |
-| Scope và vòng đời | Dễ tra cứu ngoài scope hoặc giữ instance nhầm | Vẫn cần thiết kế scope, nhưng dependency được cấp ở ranh giới rõ |
-| Refactor khi thêm dependency | Có thể chỉ thêm lookup trong thân code | Constructor thay đổi; các nơi tạo class buộc phải xem lại |
-| Nguy cơ phụ thuộc ẩn | Cao nếu lookup nằm trong logic nghiệp vụ | Thấp hơn với các collaborator bắt buộc |
+| Where do required dependencies show? | Inside method bodies or locator calls | In constructor parameters |
+| Creating an object missing a dependency | Can succeed; failure appears at lookup time | Can reject immediately in the constructor if missing |
+| Swapping adapters in unit tests | Requires configuring/mocking a registry or container | Pass fakes directly |
+| Coupling to the DI mechanism | Class must know the lookup API or global holder | Class only needs to know business interfaces |
+| Reading the object graph from the composition root | Edges looked up at runtime are not all visible | Constructors and wiring are clearly visible |
+| Scope and lifecycle | Easy to look up out of scope or cache wrong instances | Still needs scope design, but dependencies are supplied at clear boundaries |
+| Refactoring when adding a dependency | Can just add a lookup inside code | Constructor changes; instantiation sites are forced to be reviewed |
+| Risk of hidden dependencies | High if lookups live inside business logic | Lower for required collaborators |
 
-Constructor injection **không tự bảo đảm toàn bộ kiến trúc đúng**. Vẫn có thể truyền một abstraction quá rộng, dùng singleton mutable sai hoặc tạo một vòng phụ thuộc. Nhưng nó làm **các nhu cầu của class hiển thị ở ranh giới khởi tạo**, hỗ trợ phát hiện vấn đề sớm hơn.
+Constructor injection **does not automatically guarantee the entire architecture is sound**. You can still pass an overly broad abstraction, misuse a mutable singleton, or create a circular dependency. However, it surfaces **the class's needs at the initialization boundary**, helping catch problems earlier.
 
-### Dấu hiệu quan trọng: dependency chưa được khai báo ở API
+### Key sign: dependency not declared in the API
 
-Hãy thử đưa constructor của service cho một đồng nghiệp chưa đọc thân class. Họ có biết những hệ thống nào cần có để sử dụng service không?
+Try showing a service's constructor to a colleague who has not read the class body. Can they tell which systems must exist to use the service?
 
-Với:
+With:
 
 ~~~java
 new PaymentService();
 ~~~
 
-không thể biết bên trong service có tự lấy `PaymentGateway`, `AuditTrail` và `Clock` hay không.
+it is impossible to tell whether the service internally fetches `PaymentGateway`, `AuditTrail`, and `Clock`.
 
-Với:
+With:
 
 ~~~java
 new PaymentService(gateway, audit, clock);
 ~~~
 
-điều kiện tạo hợp lệ hiện rõ. Composition root hoặc DI container cũng có một **danh sách dependency có kiểu** để lắp ghép thay vì phải biết mỗi phương thức nghiệp vụ sẽ lookup gì.
+the valid construction requirements are clear. The composition root or DI container also gets a **typed dependency list** to wire rather than having to know what each business method will look up.
 
-## 3. Container toàn cục là phiên bản đặc biệt rủi ro
+## 3. Global containers are a particularly risky variant
 
-Một biến `static` có thể khiến một registry truy cập được từ mọi nơi:
+A `static` field can make a registry accessible from anywhere:
 
 ~~~java
-// Minh họa kiểu thiết kế dễ gây rủi ro.
+// Illustrates a risk-prone design style.
 public final class GlobalContainer {
     public static Object get(String name) {
-        // Trả về đối tượng đã đăng ký trước đó.
+        // Returns a previously registered object.
         throw new UnsupportedOperationException();
     }
 }
 ~~~
 
-Vấn đề không chỉ là sử dụng `static`. Những hệ quả đáng lưu ý khi registry **mutable, toàn cục và được gọi từ nhiều service** là:
+The issue is not simply the `static` keyword. Notable consequences when a registry is **mutable, global, and called across multiple services** include:
 
-- **Thứ tự khởi tạo ngầm:** class hoạt động hay không tùy có ai đã đăng ký đúng dịch vụ trước đó.
-- **Trạng thái giữa các bài test:** test A thay binding, test B quên reset và dùng nhầm fake.
-- **Nhiều ứng dụng/context trong một JVM:** một registry có thể trộn các graph lắp ghép lẽ ra độc lập.
-- **Lỗi đa luồng:** đăng ký hoặc thay binding khi các thread đang lookup có thể gây race; thêm `ConcurrentHashMap` chưa sửa được lỗi về ý nghĩa scope.
-- **Quyền sở hữu không rõ:** đối tượng trả về thuộc container, request hay caller? Ai được đóng nó?
-- **Khó tìm nơi sử dụng:** API `get(String)` hoặc `get(Class<?>)` có thể xuất hiện ở nhiều nơi, làm object graph khó truy vết.
+- **Implicit initialization ordering:** whether a class works depends on whether someone registered the right service beforehand.
+- **Cross-test state leakage:** test A alters a binding; test B forgets to reset and gets the wrong fake.
+- **Multiple apps/contexts in one JVM:** a single registry can mix wiring graphs that ought to remain independent.
+- **Concurrency bugs:** registering or swapping bindings while threads perform lookups can race; adding `ConcurrentHashMap` does not fix semantic scope bugs.
+- **Unclear ownership:** does the returned object belong to the container, request, or caller? Who is allowed to close it?
+- **Hard to find usages:** `get(String)` or `get(Class<?>)` calls can appear everywhere, making the object graph hard to trace.
 
-Không phải mọi dữ liệu `static` đều là Service Locator. **Hằng số bất biến** hoặc hàm tiện ích không tra cứu collaborator không có vấn đề này. Mẫu đáng cảnh giác là một **điểm truy cập toàn cục chứa hoặc giải quyết những dịch vụ đang thay đổi theo cấu hình và vòng đời**.
+Not all `static` data is a Service Locator. **Immutable constants** or pure utility functions that do not look up collaborators do not have this issue. The pattern to watch out for is a **global access point holding or resolving services that vary with configuration and lifecycle**.
 
-### Hai cấu hình test có thể ảnh hưởng nhau
+### Two test configurations can interfere with each other
 
 ~~~text
 Test A:
@@ -150,33 +150,33 @@ Test B:
   GlobalContainer.register(PaymentGateway, FakeGatewayB)
   new PaymentService().pay(...)  -> FakeGatewayB
 
-Nếu hai test chạy song song hoặc reset không đúng:
-  A có thể sử dụng FakeGatewayB, hoặc B dùng binding của A.
+If both tests run in parallel or reset improperly:
+  A may use FakeGatewayB, or B may use A's binding.
 ~~~
 
-Đây là ví dụ về *test contamination*. Khi service được inject trực tiếp, mỗi bài test có thể tạo **đồ thị riêng**:
+This is an example of *test contamination*. When services receive injections directly, each test can build **its own graph**:
 
 ~~~java
 PaymentService serviceA = new PaymentService(fakeGatewayA);
 PaymentService serviceB = new PaymentService(fakeGatewayB);
 ~~~
 
-Hai service không phải tranh giành một registry toàn cục. Tuy nhiên, các fake dùng chung một nguồn dữ liệu static hoặc tài nguyên hạ tầng vẫn có thể làm test nhiễu; DI làm ranh giới rõ hơn, chứ không tự cô lập mọi trạng thái.
+The two services do not contend over a global registry. Still, fakes sharing a static data source or infrastructure resource can interfere with tests; DI clarifies boundaries, rather than automatically isolating all state.
 
-## 4. Service Locator không đồng nghĩa DI container
+## 4. Service Locator is not synonymous with a DI container
 
-Một **DI container** có thể có API `getBean(...)`, `resolve(...)` hoặc tương tự. **API ấy được gọi ở đâu** quyết định nó đang phục vụ composition root hay đang bị sử dụng như service locator trong nghiệp vụ.
+A **DI container** may offer a `getBean(...)`, `resolve(...)`, or similar API. **Where that API is called** determines whether it serves the composition root or is being misused as a service locator inside business logic.
 
 ~~~java
-// HỢP LÝ: entry point / composition root lấy service đã lắp ghép.
+// APPROPRIATE: entry point / composition root retrieves a wired service.
 CheckoutService checkout = container.resolve(CheckoutService.class);
 checkout.checkout(order);
 ~~~
 
-Ở đây, việc lấy một **entry service** tại bootstrap hoặc ranh giới tích hợp là một cách giao phần wiring cho container. `CheckoutService` không biết container tồn tại và nhận dependency qua constructor.
+Here, fetching an **entry service** at bootstrap or an integration boundary delegates wiring to the container. `CheckoutService` has no knowledge of the container and receives its dependencies via constructor.
 
 ~~~java
-// KHÔNG KHUYẾN KHÍCH: service nghiệp vụ chủ động tìm dependency.
+// DISCOURAGED: business service actively looks up dependencies.
 final class CheckoutService {
     private final Container container;
 
@@ -192,41 +192,41 @@ final class CheckoutService {
 }
 ~~~
 
-Dù `Container` đã được **inject qua constructor**, phần nghiệp vụ vẫn chứa **hành vi Service Locator**: nó phụ thuộc vào **cơ chế truy vấn động**, còn `OrderRepository` cần dùng vẫn không hiện trong chữ ký. “Inject container” không tương đương “inject các dependency thực sự cần thiết”.
+Even though `Container` was **injected via constructor**, the business code still exhibits **Service Locator behavior**: it depends on a **dynamic lookup mechanism**, and the `OrderRepository` it needs remains absent from the signature. "Injecting the container" is not equivalent to "injecting the actually required dependencies."
 
-### Ranh giới sử dụng container phù hợp
+### Appropriate boundaries for using a container
 
-| Nơi sử dụng | Đánh giá | Lý do |
+| Call site | Assessment | Reason |
 | --- | --- | --- |
-| `main`, bootstrap hoặc composition root | Thường phù hợp | Đây là nơi xây/lấy object graph để chạy ứng dụng |
-| Framework adapter ở ranh giới request/job | Có thể phù hợp | Adapter nhận entry service từ container và chuyển dữ liệu vào nghiệp vụ |
-| Module cấu hình/registration | Phù hợp khi có chủ đích | Nơi khai báo binding, scope, lifecycle |
-| Service nghiệp vụ, domain object | Nên tránh | Dependency ẩn, ghép nối với cơ chế tra cứu |
-| Factory có kiểu, được inject rõ ràng | Có thể phù hợp | Hợp đồng tạo đối tượng cần thiết hiện ở constructor |
-| Static global holder cho mọi class gọi `get(...)` | Nên tránh | Trộn scope và che các cạnh trong object graph |
+| `main`, bootstrap, or composition root | Usually appropriate | This is where the object graph is built/fetched to run the application |
+| Framework adapter at request/job boundary | Can be appropriate | Adapter obtains the entry service from the container and forwards data into business logic |
+| Configuration/registration module | Appropriate when deliberate | Place to declare bindings, scopes, and lifecycles |
+| Business services, domain objects | Should be avoided | Hidden dependencies, coupling to lookup mechanism |
+| Typed factory, explicitly injected | Can be appropriate | The contract to create needed objects appears in the constructor |
+| Static global holder called with `get(...)` everywhere | Should be avoided | Mixes scopes and hides edges in the object graph |
 
-**Service Locator là vấn đề ở *mẫu sử dụng*, không nhất thiết ở bản thân một lớp có tên Registry hoặc Container.** Một registry có thể là chi tiết bên trong composition root; nó trở thành nguồn phụ thuộc ẩn khi consumer tự dùng nó để tìm collaborator.
+**Service Locator is an issue with the *usage pattern*, not necessarily with a class named Registry or Container itself.** A registry may be an internal detail of the composition root; it becomes a source of hidden dependencies when consumers use it themselves to find collaborators.
 
-## 5. Các dạng phụ thuộc ẩn ngoài `GlobalContainer.get()`
+## 5. Forms of hidden dependencies beyond `GlobalContainer.get()`
 
-Không phải mọi phụ thuộc ẩn đều được viết thành một lời gọi `get` dễ nhìn:
+Not every hidden dependency is written as an obvious `get` call:
 
-| Dạng | Biểu hiện | Tác động |
+| Form | Manifestation | Impact |
 | --- | --- | --- |
-| **Static holder** | `Services.repository()` | Mã nghiệp vụ dựa vào object được thiết lập toàn cục |
-| **Thread-local locator** | `CurrentContext.repository()` | Phụ thuộc vào thread/scope ngầm; async có thể mất hoặc rò context |
-| **Service locator qua interface** | Inject `ServiceResolver` rồi gọi `resolver.get(OrderRepository.class)` | Constructor cho thấy resolver, không cho thấy repository thật |
-| **Container injection** | Inject `ApplicationContext` hoặc `BeanFactory` để gọi `getBean` mọi nơi | Domain logic bị ràng buộc với framework |
-| **Tên chuỗi/khóa động** | `registry.get("payment")` rồi ép kiểu | Sai tên/kiểu thường lộ lúc chạy |
-| **Constructor tự đọc environment** | `new PaymentService()` rồi gọi `System.getenv()` và tự dựng adapter | Ẩn chính sách cấu hình và lắp ghép |
-| **Factory vạn năng** | `factory.create(Class<T>)` dùng từ mọi service | Có thể chỉ là locator đổi tên |
-| **Field injection không tường minh** | Một field được framework gán sau constructor | Phụ thuộc bắt buộc khó thấy tại điểm tạo bằng Java thuần |
+| **Static holder** | `Services.repository()` | Business code relies on globally configured objects |
+| **Thread-local locator** | `CurrentContext.repository()` | Depends on implicit thread/scope; async hops may lose or leak context |
+| **Interface-wrapped service locator** | Inject `ServiceResolver` and call `resolver.get(OrderRepository.class)` | Constructor shows the resolver, not the real repository |
+| **Container injection** | Inject `ApplicationContext` or `BeanFactory` to call `getBean` everywhere | Domain logic becomes bound to the framework |
+| **String keys / dynamic keys** | `registry.get("payment")` then cast | Misnamed keys or wrong types usually surface only at runtime |
+| **Constructor reading environment itself** | `new PaymentService()` calls `System.getenv()` and builds adapters itself | Hides configuration and wiring policy |
+| **Universal factory** | `factory.create(Class<T>)` called from every service | May simply be a renamed locator |
+| **Implicit field injection** | A field populated by the framework after construction | Required dependencies are hard to see at plain Java creation sites |
 
-Không phải mọi hình thức lấy giá trị từ ambient context đều sai theo cùng cách. Chẳng hạn, thư viện logging/tracing có thể có cơ chế ambient context riêng với ràng buộc rõ; nhưng nếu **quy tắc nghiệp vụ cần một collaborator quan trọng**, hãy ưu tiên **hợp đồng và tham số tường minh**. Đặc biệt, request/tenant data không nên được lấy ngầm từ một singleton mutable khi chuyển qua thread khác.
+Not all ways of reading values from ambient context are wrong in the same manner. For instance, logging/tracing libraries may have dedicated ambient contexts with strict rules; however, when **business rules need an important collaborator**, prefer **explicit contracts and parameters**. In particular, request/tenant data must not be read implicitly from a mutable singleton across thread switches.
 
-## 6. Rủi ro về thiết kế, thời điểm lỗi và khả năng thay thế
+## 6. Risks to design, failure timing, and substitutability
 
-Một service lookup dependency trong phương thức có thể biên dịch thành công dù không có binding nào:
+A service looking up dependencies inside a method can compile cleanly even with no bindings present:
 
 ~~~java
 final class InvoiceService {
@@ -238,9 +238,9 @@ final class InvoiceService {
 }
 ~~~
 
-Ở đây, lời gọi `new InvoiceService()` không có cơ hội xác nhận rằng `InvoiceRepository` tồn tại. Lỗi có thể xuất hiện ở một nhánh hiếm khi `issue()` chạy.
+Here, calling `new InvoiceService()` has no chance to confirm that `InvoiceRepository` exists. Failure may emerge in a rare branch only when `issue()` runs.
 
-Constructor injection thể hiện điều kiện ngay lúc lắp ghép:
+Constructor injection states the precondition right at wiring time:
 
 ~~~java
 final class InvoiceService {
@@ -257,15 +257,15 @@ final class InvoiceService {
 }
 ~~~
 
-Nếu code gọi `new InvoiceService()` mà không truyền tham số, **trình biên dịch phát hiện không có constructor tương ứng**. Nếu truyền `null`, constructor có thể từ chối sớm. Tuy nhiên, Java không tự kiểm tra rằng một adapter thực thi hợp đồng nghiệp vụ đúng; điều đó vẫn cần tài liệu và contract/integration tests.
+If code calls `new InvoiceService()` without arguments, **the compiler catches that no matching constructor exists**. If `null` is passed, the constructor can reject early. Still, Java does not automatically verify that an adapter satisfies the business contract properly; that still requires documentation and contract/integration tests.
 
-### Hướng phụ thuộc bị đảo sai
+### Inverted dependency direction done wrong
 
-Về mặt Dependency Inversion Principle (DIP), nghiệp vụ nên phụ thuộc vào **abstraction ổn định do nhu cầu nghiệp vụ quyết định**. Khi service import API container, nó đang phụ thuộc vào **hạ tầng lắp ghép** để lấy một abstraction khác.
+Under the Dependency Inversion Principle (DIP), business logic should depend on **stable abstractions driven by business needs**. When a service imports the container API, it depends on **wiring infrastructure** just to retrieve another abstraction.
 
 ~~~mermaid
 flowchart LR
-    subgraph Hidden["Locator trong nghiệp vụ"]
+    subgraph Hidden["Locator inside business logic"]
         BusinessA["Business service"] --> Resolver["Global container / resolver"]
         Resolver --> ConcreteA["Concrete adapter"]
     end
@@ -277,15 +277,15 @@ flowchart LR
     end
 ~~~
 
-Điểm quan trọng không phải “cấm service biết một kiểu nào đó từ thư viện”, mà là giữ **quyết định tạo, chọn và tìm collaborator** ở ranh giới phù hợp. Một cổng `OrderRepository` do use case cần thường có ý nghĩa hơn một `GlobalServiceRegistry` chỉ cung cấp khả năng tìm bất kỳ thứ gì.
+The key point is not "forbidding services from ever knowing a library type," but keeping **decisions about creating, choosing, and locating collaborators** at the appropriate boundary. An `OrderRepository` port needed by a use case is far more meaningful than a `GlobalServiceRegistry` providing the ability to fetch anything.
 
-## 7. Ví dụ Java 17: so sánh service locator với constructor injection
+## 7. Java 17 example: comparing service locator with constructor injection
 
-Chương trình dưới đây dùng **Java 17+**, không cần thư viện ngoài. Nó chứa một registry toàn cục **cố ý sai về mặt thiết kế** để quan sát phụ thuộc ẩn, và phiên bản service đúng hơn nhận repository cùng sender qua constructor.
+The program below uses **Java 17+**, with no external libraries. It contains a global registry that is **intentionally flawed by design** to observe hidden dependencies, alongside a cleaner service version receiving its repository and sender via constructor.
 
-Registry này chỉ là công cụ minh họa; nó không có cơ chế scope, shutdown hay đồng bộ, **không được sử dụng làm DI container production**.
+This registry is purely an educational tool; it has no scope, shutdown, or synchronization mechanisms and **must not be used as a production DI container**.
 
-Lưu vào `Main.java`:
+Save to `Main.java`:
 
 ~~~java
 import java.util.HashMap;
@@ -308,7 +308,7 @@ interface ReceiptSender {
     void send(Order order);
 }
 
-// Adapter cụ thể; logic chi tiết không thuộc service.
+// Concrete adapter; implementation details do not belong in the service.
 final class InMemoryOrderRepository implements OrderRepository {
     private final Map<String, Order> orders = new HashMap<>();
 
@@ -330,8 +330,8 @@ final class ConsoleReceiptSender implements ReceiptSender {
     }
 }
 
-// CHỈ ĐỂ MINH HỌA ANTI-PATTERN.
-// Mutable global registry, không được thiết kế cho nhiều thread.
+// FOR ANTI-PATTERN DEMONSTRATION ONLY.
+// Mutable global registry, not designed for multiple threads.
 final class GlobalServices {
     private static final Map<Class<?>, Object> VALUES = new HashMap<>();
 
@@ -357,7 +357,7 @@ final class GlobalServices {
     }
 }
 
-// Có phụ thuộc ẩn: không nhận repository/sender tại constructor.
+// Has hidden dependencies: does not accept repository/sender in constructor.
 final class HiddenCheckout {
     void checkout(Order order) {
         Objects.requireNonNull(order, "order");
@@ -370,7 +370,7 @@ final class HiddenCheckout {
     }
 }
 
-// Constructor DI: hợp đồng bắt buộc nhìn thấy tại nơi tạo class.
+// Constructor DI: required contracts are visible at instantiation site.
 final class CheckoutService {
     private final OrderRepository orders;
     private final ReceiptSender sender;
@@ -387,20 +387,20 @@ final class CheckoutService {
     }
 }
 
-// Composition root: lựa chọn và lắp ghép object graph.
+// Composition root: selects implementations and wires the object graph.
 public class Main {
     public static void main(String[] args) {
         GlobalServices.clear();
         HiddenCheckout hidden = new HiddenCheckout();
 
-        // Lỗi chỉ xuất hiện khi phương thức dùng dependency được gọi.
+        // Failure appears only when the method using the dependency is called.
         try {
             hidden.checkout(new Order("MISSING", 1_000));
         } catch (IllegalStateException expected) {
             System.out.println("Hidden failure: " + expected.getMessage());
         }
 
-        // Cần thiết lập state toàn cục trước khi service ẩn hoạt động.
+        // Global state must be set up before the hidden service works.
         GlobalServices.install(
                 OrderRepository.class, new InMemoryOrderRepository());
         GlobalServices.install(
@@ -408,7 +408,7 @@ public class Main {
 
         hidden.checkout(new Order("BAD-01", 10_000));
 
-        // Cách rõ hơn: tạo các collaborator tại composition root.
+        // Clearer approach: create collaborators at the composition root.
         OrderRepository repository = new InMemoryOrderRepository();
         ReceiptSender sender = new ConsoleReceiptSender();
 
@@ -416,19 +416,19 @@ public class Main {
                 new CheckoutService(repository, sender);
         explicit.checkout(new Order("GOOD-01", 20_000));
 
-        GlobalServices.clear(); // chỉ dọn dữ liệu minh họa
+        GlobalServices.clear(); // clean up demo data only
     }
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac Main.java
 java Main
 ~~~
 
-Đầu ra dự kiến:
+Expected output:
 
 ~~~text
 Hidden failure: Missing binding: OrderRepository
@@ -438,21 +438,21 @@ STORE: GOOD-01
 RECEIPT: GOOD-01
 ~~~
 
-### Điều gì được quan sát?
+### What is observed?
 
-1. **`HiddenCheckout` tạo được dù thiếu dependency.** Lỗi “Missing binding” xuất hiện khi `checkout()` mới thực hiện lookup.
-2. **Registry toàn cục là điều kiện tiên quyết ngầm.** Không thể chỉ nhìn constructor của `HiddenCheckout` để biết phải cài `OrderRepository` và `ReceiptSender`.
-3. **`CheckoutService` nhận dependency bằng constructor.** Không cần truy cập `GlobalServices` để xây hoặc chạy service.
-4. **Cùng một hợp đồng nghiệp vụ vẫn được sử dụng.** Sự khác biệt là cách cấp dependency, không phải `OrderRepository` có còn là interface hay không.
-5. **Composition root là điểm lựa chọn adapter.** Nó có thể chuyển từ repository trong RAM sang JDBC mà không cần thay logic `CheckoutService` nếu adapter giữ đúng hợp đồng.
+1. **`HiddenCheckout` can be constructed even when dependencies are missing.** The "Missing binding" error surfaces only when `checkout()` performs the lookup.
+2. **The global registry is an implicit prerequisite.** Looking solely at `HiddenCheckout`'s constructor does not tell you that `OrderRepository` and `ReceiptSender` must be installed.
+3. **`CheckoutService` receives dependencies via its constructor.** There is no need to access `GlobalServices` to construct or run the service.
+4. **The exact same business contracts are still used.** The difference is how dependencies are supplied, not whether `OrderRepository` remains an interface.
+5. **The composition root is the point of adapter selection.** It can switch from an in-memory repository to JDBC without changing `CheckoutService` logic as long as the adapter preserves the contract.
 
-**Giới hạn ví dụ:** `HashMap` trong cả registry và repository chỉ dành cho chương trình console đơn luồng. Đối với server nhiều thread, phải thiết kế tính đồng thời riêng. Ngoài ra, `save()` thành công rồi `send()` thất bại có thể để lại trạng thái đã lưu mà chưa gửi biên nhận; DI không tự thêm transaction hoặc bảo đảm gửi đúng một lần.
+**Example limitations:** `HashMap` in both the registry and repository is only for a single-threaded console program. Multi-threaded servers require separate concurrency design. Also, `save()` succeeding followed by `send()` failing can leave persisted state without a sent receipt; DI does not automatically add transactions or guarantee exactly-once delivery.
 
-## 8. Kiểm thử service không cần khởi tạo registry
+## 8. Testing the service without initializing a registry
 
-Với constructor DI, test có thể thay adapter bằng fake chỉ dùng Java thuần. Mỗi lần kiểm thử dựng một service và danh sách lời gọi riêng; không cần `GlobalServices.clear()` hay thứ tự khởi chạy đặc biệt.
+With constructor DI, tests can swap adapters with fakes using plain Java alone. Each test constructs its own service and call list; there is no need for `GlobalServices.clear()` or special execution ordering.
 
-Lưu `CheckoutServiceTest.java` cùng thư mục với `Main.java`:
+Save `CheckoutServiceTest.java` in the same directory as `Main.java`:
 
 ~~~java
 import java.util.ArrayList;
@@ -468,7 +468,7 @@ public class CheckoutServiceTest {
     public static void main(String[] args) {
         List<String> calls = new ArrayList<>();
 
-        // Cả hai interface chỉ có một phương thức.
+        // Both interfaces have only a single method.
         OrderRepository repository =
                 order -> calls.add("save:" + order.id());
         ReceiptSender sender =
@@ -484,7 +484,7 @@ public class CheckoutServiceTest {
                 "send:TEST-01")),
                 "Checkout must save before sending receipt");
 
-        // Nếu lưu thất bại, không được gửi biên nhận.
+        // If saving fails, the receipt must not be sent.
         OrderRepository failingRepository = order -> {
             throw new IllegalStateException("Store unavailable");
         };
@@ -503,7 +503,7 @@ public class CheckoutServiceTest {
         }
         check(expectedFailure, "Storage failure must be visible");
 
-        // Phụ thuộc bắt buộc được kiểm tra ngay khi tạo.
+        // Required dependencies are checked at creation time.
         boolean missingRepositoryRejected = false;
         try {
             new CheckoutService(null, sender);
@@ -527,62 +527,62 @@ public class CheckoutServiceTest {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac Main.java CheckoutServiceTest.java
 java CheckoutServiceTest
 ~~~
 
-Kết quả dự kiến: `PASS`.
+Expected output: `PASS`.
 
-Bài test chỉ chứng minh **điều phối của `CheckoutService` với các fake**, không chứng minh repository/JDBC thật bền vững hoặc sender thật gửi thành công. Test adapter và tích hợp cần được viết riêng theo hợp đồng tương ứng.
+The test only proves **how `CheckoutService` coordinates with fakes**; it does not prove a real JDBC repository is durable or a real sender delivers successfully. Adapter and integration tests must be written separately against their respective contracts.
 
-### Nếu phải test `HiddenCheckout` thì sao?
+### What if you have to test `HiddenCheckout`?
 
-Test buộc phải làm thêm các bước không xuất hiện trong constructor:
+Tests are forced to perform extra steps absent from the constructor:
 
 ~~~java
-// Minh họa tác động của hidden dependency.
+// Illustrates the impact of hidden dependencies.
 GlobalServices.clear();
 GlobalServices.install(OrderRepository.class, fakeRepository);
 GlobalServices.install(ReceiptSender.class, fakeSender);
 
 new HiddenCheckout().checkout(order);
 
-GlobalServices.clear(); // dễ quên nếu test thất bại giữa chừng
+GlobalServices.clear(); // easy to miss if the test fails mid-way
 ~~~
 
-Nếu vẫn tạm duy trì code cũ, nên dùng `try/finally` để reset trạng thái test hoặc chạy test trong môi trường cách ly. Nhưng cleanup chỉ là **biện pháp giảm thiểu trong giai đoạn chuyển đổi**, không làm dependency trở nên tường minh. Test chạy song song trên cùng mutable global registry vẫn có nguy cơ can thiệp nhau.
+While temporarily maintaining legacy code, you should use `try/finally` to reset test state or run tests in isolated environments. Still, cleanup is only a **transitional mitigation**, not something that makes dependencies explicit. Tests running in parallel against the same mutable global registry still risk interfering with one another.
 
-## 9. Container và tính nhất quán scope: “lookup lúc nào” không phải chuyện nhỏ
+## 9. Containers and scope consistency: "when lookup happens" is no small matter
 
-Một locator động có thể trả:
+A dynamic locator may return:
 
-- **Singleton:** nhiều lần lookup nhận cùng một instance trong phạm vi container.
-- **Transient/prototype:** nhiều lần lookup có thể tạo những instance khác nhau.
-- **Request-scoped:** kết quả phụ thuộc request context hiện tại.
-- **Unit-of-work context:** kết quả được tái sử dụng theo công việc hiện hành.
+- **Singleton:** multiple lookups receive the same instance within the container's scope.
+- **Transient/prototype:** multiple lookups may create distinct instances.
+- **Request-scoped:** the result depends on the current request context.
+- **Unit-of-work context:** the result is reused across the current unit of work.
 
-Nếu service tự gọi `locator.get(Session.class)` nhiều lần, nó đang ngầm quyết định **thời điểm resolve** và có thể vô tình đổi session giữa các bước thuộc cùng một đơn vị công việc.
+If a service calls `locator.get(Session.class)` multiple times itself, it implicitly decides **resolution timing** and can inadvertently switch sessions between steps within the same unit of work.
 
 ~~~java
-// Minh họa lỗi ngữ nghĩa khi provider tạo mới mỗi lần.
+// Illustrates a semantic bug when the provider creates a new instance each time.
 void processOrder(String id) {
     WorkUnit first = globalLocator.get(WorkUnit.class);
     first.modify(id);
 
     WorkUnit second = globalLocator.get(WorkUnit.class);
-    second.commit(); // có thể không quản lý thay đổi của first
+    second.commit(); // may not cover changes made on first
 }
 ~~~
 
-Trong đoạn trên, nếu locator trả cùng một unit thì hành vi khác; nếu trả unit mới thì sai. **Hợp đồng phải cho biết các bước có cần một instance chung hay không**. Tự lookup nhiều lần che quyết định ấy khỏi ranh giới use case và khiến lỗi khó phát hiện.
+In the snippet above, if the locator returns the same unit, behavior differs; if it returns a new unit, it is broken. **The contract must specify whether steps need a shared instance.** Looking up repeatedly hides that decision from the use-case boundary and makes bugs hard to spot.
 
-Cách rõ hơn: **composition root hoặc application coordinator** tạo một unit rồi truyền đúng instance vào toàn bộ bước xử lý:
+A clearer approach: **the composition root or application coordinator** creates one unit and passes that exact instance to all processing steps:
 
 ~~~java
-// Mã khái niệm; WorkUnit và các service được giả định đã khai báo.
+// Conceptual code; WorkUnit and services are assumed declared.
 try (WorkUnit unit = factory.open()) {
     DiscountService discount = new DiscountService(unit);
     ApprovalService approval = new ApprovalService(unit);
@@ -593,19 +593,19 @@ try (WorkUnit unit = factory.open()) {
 }
 ~~~
 
-Đoạn này chưa phải chương trình Java độc lập. Nó minh họa **quyền sở hữu unit of work** và sự nhất quán danh tính đối tượng trong một thao tác.
+This snippet is not a standalone Java program. It illustrates **unit-of-work ownership** and object identity consistency within a single operation.
 
-### Container toàn cục không giải quyết scope request
+### Global containers do not solve request scope
 
-Một singleton global registry không tự chuyển thành request scope khi có nhiều HTTP request. Nó có thể cung cấp một scoped proxy do framework tạo, nhưng khi đó ứng dụng **phụ thuộc vào cơ chế scope và proxy cụ thể**. Nếu service giữ **target request A** trong field dùng chung rồi dùng lại ở request B, data có thể rò dù locator đã resolve thành công ban đầu.
+A singleton global registry does not automatically become request-scoped when multiple HTTP requests arrive. It might supply a framework-generated scoped proxy, but then the application **depends on specific scoping and proxy mechanics**. If a service stores **request A's target** in a shared field and reuses it during request B, data can leak even though the initial locator resolution succeeded.
 
-Cần tách **thời điểm resolve**, **lifetime của object** và **quyền sở hữu tài nguyên**. Container không tự làm một dependency mutable trở nên thread-safe hoặc hợp lệ sau khi scope kết thúc.
+You must separate **resolution timing**, **object lifetime**, and **resource ownership**. A container does not automatically make a mutable dependency thread-safe or valid after its scope expires.
 
-## 10. Factory và Provider: trường hợp lookup gián tiếp vẫn có lý do đúng
+## 10. Factories and Providers: cases where indirect lookup still has a valid reason
 
-Không nên hiểu bài này thành “mọi provider đều là Service Locator sai”. Một **typed factory/provider được inject tường minh** có thể là abstraction phù hợp khi mỗi lời gọi cần tạo một collaborator mới hoặc lấy một object theo scope.
+Do not take this lesson to mean "every provider is a flawed Service Locator." An **explicitly injected typed factory/provider** can be the right abstraction when each call needs a fresh collaborator or a scoped object.
 
-Ví dụ, mỗi lần xuất tệp phải mở một session mới thuộc quyền sở hữu của lần xuất:
+For example, each file export must open a new session owned by that export call:
 
 ~~~java
 interface ExportSession extends AutoCloseable {
@@ -616,7 +616,7 @@ interface ExportSession extends AutoCloseable {
 }
 
 interface ExportSessionFactory {
-    // Mỗi lần gọi trả một session mới do caller sở hữu.
+    // Each call returns a new session owned by the caller.
     ExportSession open();
 }
 
@@ -635,29 +635,29 @@ final class ExportService {
 }
 ~~~
 
-Điều gì khác với Service Locator?
+What makes this different from a Service Locator?
 
-- Constructor của `ExportService` **khai báo cụ thể khả năng cần dùng** là tạo `ExportSession`.
-- `ExportSessionFactory` có **hợp đồng chuyên biệt**, không phải API lấy bất kỳ dịch vụ nào theo tên/kiểu.
-- Composition root chọn cách tạo session, timeout, client và scope.
-- Unit test có thể truyền một fake factory, kiểm tra số session được tạo và đóng.
-- Nghĩa vụ ownership “caller đóng session” được mô tả rõ, không phụ thuộc vào đoán scope của container.
+- `ExportService`'s constructor **declares the exact capability needed**: creating an `ExportSession`.
+- `ExportSessionFactory` has a **specialized contract**, not an API for fetching any service by name or type.
+- The composition root chooses how sessions, timeouts, clients, and scopes are created.
+- Unit tests can supply a fake factory and verify how many sessions are created and closed.
+- The ownership obligation ("caller closes the session") is stated explicitly instead of guessing container scopes.
 
-Nếu thay `ExportSessionFactory` bằng một `ServiceResolver` có phương thức `<T> T get(Class<T> type)` rồi dùng từ mọi service, đó vẫn có thể là **Service Locator được inject**, chỉ đổi nơi chứa registry.
+If you replace `ExportSessionFactory` with a `ServiceResolver` having `<T> T get(Class<T> type)` and use it from every service, that can still be an **injected Service Locator**, merely relocating where the registry lives.
 
-### Khi nào `Supplier<T>` hợp lý?
+### When does `Supplier<T>` make sense?
 
-Một `Supplier<ExportSession>` có thể thay cho factory chuyên biệt nếu không cần tham số và **hợp đồng tạo mới/ownership đã rõ**. Nhưng kiểu `Supplier<T>` tự thân **không bảo đảm** `get()` luôn tạo mới: có thể trả singleton, lazy-memoized instance hoặc đối tượng theo scope.
+A `Supplier<ExportSession>` can substitute for a specialized factory if no arguments are needed and **the creation/ownership contract is clear**. However, `Supplier<T>` itself **does not guarantee** `get()` always creates a fresh object: it could return a singleton, a lazy-memoized instance, or a scoped object.
 
-Do đó, factory/provider chỉ nên xuất hiện khi consumer thật sự cần **quyết định thời điểm lấy hoặc tạo collaborator**. Nếu luôn dùng cùng một repository trong suốt vòng đời service, truyền `OrderRepository` trực tiếp thường đơn giản và tường minh hơn.
+Therefore, factories/providers should appear only when the consumer truly needs to **control when a collaborator is acquired or created**. If the same repository is always used throughout the service's lifetime, passing `OrderRepository` directly is simpler and clearer.
 
-## 11. Nhận diện và refactor trong codebase thật
+## 11. Identifying and refactoring in a real codebase
 
-Đổi toàn bộ service locator sang constructor injection trong một lần có thể gây rủi ro nếu nhiều entry point và scope phụ thuộc vào registry hiện tại. Có thể refactor **theo từng lát dọc của nghiệp vụ**, không cần đập bỏ mọi thứ cùng lúc.
+Switching every service locator to constructor injection all at once can be risky when many entry points and scopes depend on the existing registry. You can refactor **one vertical business slice at a time**, without tearing everything apart simultaneously.
 
-### Bước 1: lập bản đồ lookup và chủ sở hữu
+### Step 1: map lookups and owners
 
-Tìm những API như:
+Search for APIs such as:
 
 ~~~text
 GlobalServices.get(...)
@@ -668,20 +668,20 @@ CurrentContext.service(...)
 System.getenv(...) + new Adapter(...)
 ~~~
 
-Với mỗi nơi, ghi lại:
+For each site, note:
 
-| Câu hỏi | Mục đích |
+| Question | Purpose |
 | --- | --- |
-| Consumer đang cần **khả năng** nào? | Tìm interface/hợp đồng nghiệp vụ thực sự |
-| Dependency có bắt buộc không? | Quyết định constructor, optional policy hay factory |
-| Nó được tạo mới hay dùng chung? | Xác định scope và identity |
-| Ai đóng tài nguyên? | Xác định lifecycle owner |
-| Lookup có xảy ra trong request/job/async callback không? | Kiểm tra thread context và phạm vi hợp lệ |
-| Có bao nhiêu entry point tạo consumer? | Dự đoán nơi cần cập nhật wiring và test |
+| Which **capability** does the consumer actually need? | Find the real business interface/contract |
+| Is the dependency required? | Decide between constructor, optional policy, or factory |
+| Is it created fresh or shared? | Determine scope and identity |
+| Who closes the resource? | Identify the lifecycle owner |
+| Does the lookup happen inside a request/job/async callback? | Check thread context and valid lifetime |
+| How many entry points construct the consumer? | Estimate where wiring and tests need updating |
 
-### Bước 2: khai báo dependency cụ thể ở constructor
+### Step 2: declare specific dependencies in the constructor
 
-Trước:
+Before:
 
 ~~~java
 final class ReportService {
@@ -693,7 +693,7 @@ final class ReportService {
 }
 ~~~
 
-Sau (minh họa kiểu và hợp đồng phù hợp):
+After (illustrating appropriate types and contracts):
 
 ~~~java
 final class ReportService {
@@ -709,60 +709,60 @@ final class ReportService {
 }
 ~~~
 
-Các đoạn này mô tả trước/sau, **không phải file chạy độc lập** vì `Report` và `toOrder()` được giả định tồn tại. Vấn đề cần sửa là **hướng cung cấp collaborator**, không phải làm thay đổi ngữ nghĩa gửi thông báo.
+These snippets illustrate before/after and are **not standalone runnable files**, since `Report` and `toOrder()` are assumed to exist. What is being fixed is **the direction collaborators are supplied**, without altering notification-sending semantics.
 
-### Bước 3: chuyển việc chọn và tạo sang composition root
+### Step 3: move selection and creation to the composition root
 
 ~~~java
 NotificationSender sender = new SmtpNotificationSender(config);
 ReportService reports = new ReportService(sender);
 ~~~
 
-Đoạn wiring thuộc bootstrap; nó có thể được chia thành các hàm assembly nếu graph lớn. Nếu ứng dụng dùng container, có thể đăng ký `NotificationSender` và để container gọi constructor `ReportService`.
+Wiring belongs in bootstrap; it can be split into assembly functions if the graph is large. If the application uses a container, register `NotificationSender` and let the container invoke `ReportService`'s constructor.
 
-**Tránh thêm constructor không tham số để vẫn lookup ngầm**:
+**Avoid adding a no-arg constructor that still performs an implicit lookup**:
 
 ~~~java
-// Dễ kéo dài anti-pattern trong lúc migration.
+// Tends to prolong the anti-pattern during migration.
 ReportService() {
     this(GlobalServices.get(NotificationSender.class));
 }
 ~~~
 
-Cách đó giữ lại một đường khởi tạo có phụ thuộc ẩn. Nếu cần tương thích ngược, chỉ nên dùng adapter/facade ở **ranh giới legacy được kiểm soát**, có kế hoạch loại bỏ và kiểm thử riêng; đừng nhân bản đường tắt sang các service mới.
+That leaves an initialization path with a hidden dependency in place. If backward compatibility is needed, use an adapter/facade only at a **controlled legacy boundary**, with a removal plan and dedicated tests; never replicate shortcuts into new services.
 
-### Bước 4: test bằng fake trước khi thay hết wiring
+### Step 4: test with fakes before changing all wiring
 
-Tạo service với fake repository/sender để khóa hành vi mong muốn. Sau đó sửa composition root của mỗi entry point để truyền đúng dependency.
+Instantiate the service with fake repositories/senders to lock down expected behavior. Then update each entry point's composition root to supply the proper dependencies.
 
-Nếu service đang có **hành vi fallback** sang global registry khi null, hãy loại bỏ fallback và xác định rõ optional dependency bằng một hợp đồng phù hợp. “Không tìm thấy trong container” không nên tự động được xem là “không cần collaborator”.
+If a service currently has a **fallback behavior** to the global registry on `null`, remove the fallback and express optional dependencies explicitly with a fitting contract. "Not found in the container" should not automatically be treated as "collaborator not needed."
 
-### Bước 5: bỏ đường global và xác minh scope/lifecycle
+### Step 5: remove global paths and verify scope/lifecycle
 
-Khi không còn consumer nghiệp vụ gọi global locator, xóa hoặc thu hẹp registry về vùng bootstrap được phép dùng. Kiểm tra:
+Once no business consumers call the global locator, remove or restrict the registry to the permitted bootstrap zone. Verify:
 
-- Các test không cần `GlobalServices.clear()`.
-- Không còn đường code âm thầm lấy dependency khác với instance đã inject.
-- Mỗi request/job dùng đúng scope, không giữ đối tượng đã hết hạn.
-- Resource được đóng bởi owner đúng, không bị consumer đóng sớm.
-- Có test khởi động/wiring cho những entry point quan trọng.
-- Nếu container được sử dụng, các bean được đăng ký không mơ hồ và không có vòng phụ thuộc bị che bằng dynamic lookup.
+- Tests no longer need `GlobalServices.clear()`.
+- No code path silently fetches a different dependency than the injected instance.
+- Each request/job uses the right scope without retaining expired objects.
+- Resources are closed by the right owner, not prematurely closed by consumers.
+- Startup/wiring tests exist for critical entry points.
+- If a container is used, registered beans are unambiguous and no circular dependencies are hidden via dynamic lookup.
 
-### Lưu ý về việc “tiêm cả container để khỏi sửa nhiều constructor”
+### Note on "injecting the container so we don't have to edit constructors"
 
-Việc inject container vào mọi service có vẻ giảm số dòng wiring, nhưng biến **một dependency lớn và không giới hạn** thành lối thoát chung. Mỗi lần thêm collaborator mới, người viết chỉ cần thêm `container.get(...)` trong thân phương thức, bỏ qua hợp đồng của constructor. Đây là dấu hiệu cần ưu tiên refactor, không phải mục tiêu cuối cùng.
+Injecting the container into every service appears to reduce wiring lines, yet turns **one huge, unbounded dependency** into an escape hatch. Whenever a new collaborator is needed, developers simply add `container.get(...)` inside a method body, bypassing the constructor contract. This is a warning sign prioritizing refactoring, not an end goal.
 
-## 12. Trường hợp ngoại lệ: discovery và extensibility cần thiết kế riêng
+## 12. Exceptions: discovery and extensibility require dedicated design
 
-Có hệ thống thực sự cần phát hiện plugin, adapter hoặc handler theo tên tại runtime. Khi đó một registry **có thể là chi tiết hợp lệ**, nhưng cần ranh giới và hợp đồng rõ:
+Some systems genuinely need to discover plugins, adapters, or handlers by name at runtime. There, a registry **can be a legitimate detail**, provided boundaries and contracts are clear:
 
-- Tại bootstrap, plugin registry có thể được dùng để **chọn và lắp một tập handler** theo cấu hình đã được kiểm tra.
-- Một **typed factory** có thể cung cấp handler theo khóa nghiệp vụ, ví dụ `Handler create(HandlerType type)`, thay vì cho consumer nhận toàn bộ container.
-- Các lựa chọn phụ thuộc dữ liệu runtime có thể thuộc về **Strategy** hoặc một dispatcher có hợp đồng rõ, được inject qua constructor.
-- Nếu plugin có vòng đời riêng, registry/factory cần mô tả **ai tạo, cache, đóng và cách xử lý plugin lỗi**.
-- Không cho domain object tự resolve hàng loạt service chỉ vì kiến trúc có plugin.
+- At bootstrap, a plugin registry can be used to **select and wire a set of handlers** per validated configuration.
+- A **typed factory** can provide handlers by business key, such as `Handler create(HandlerType type)`, rather than giving consumers the entire container.
+- Choices depending on runtime data can belong to **Strategy** or a dispatcher with a clear contract injected via constructor.
+- If plugins have lifecycles, the registry/factory must document **who creates, caches, closes, and handles failing plugins**.
+- Do not let domain objects resolve arbitrary services just because the architecture supports plugins.
 
-Chẳng hạn:
+For example:
 
 ~~~java
 interface PaymentProcessor {
@@ -774,74 +774,74 @@ interface PaymentProcessorFactory {
 }
 ~~~
 
-Đây là **mã thiết kế**, chưa phải chương trình độc lập vì các kiểu `Receipt`, `PaymentRequest` và `PaymentChannel` được giả định. Hợp đồng `forChannel` có phạm vi rõ ràng; nó không cung cấp mọi loại object trong ứng dụng.
+This is **design code**, not a standalone program, as `Receipt`, `PaymentRequest`, and `PaymentChannel` are assumed. The `forChannel` contract has a clear scope; it does not provide every object type in the application.
 
-**Điều quan trọng là mức độ quyền truy cập mà abstraction trao cho consumer.** Một factory chuyên biệt nêu rõ nhu cầu; một generic service locator có khả năng trả bất kỳ service nào có thể khiến ranh giới trách nhiệm mất ý nghĩa.
+**What matters is the level of access the abstraction grants to the consumer.** A specialized factory states its need explicitly; a generic service locator capable of returning any service can render responsibility boundaries meaningless.
 
-## 13. Bảng chẩn đoán lỗi thường gặp
+## 13. Common troubleshooting diagnostic table
 
-| Triệu chứng | Khả năng nguyên nhân | Hướng sửa |
+| Symptom | Likely cause | Fix direction |
 | --- | --- | --- |
-| `new Service()` thành công, nhưng một phương thức hiếm gặp lỗi “No bean” | Phụ thuộc bị lookup muộn | Chuyển collaborator bắt buộc sang constructor |
-| Unit test chỉ chạy nếu một test khác đã đăng ký fake | Mutable global container và thứ tự test | Tạo graph/fake riêng trong từng test |
-| Hai test song song nhận sai adapter | Ghi đè binding toàn cục | Tránh shared mutable registry giữa test; inject instance riêng |
-| Service import thẳng API container | Service Locator lẫn vào nghiệp vụ | Truyền interface/factory có kiểu qua constructor |
-| Container trả object sai scope | Quyết định lifetime bị ẩn trong lookup | Tạo scope rõ tại ranh giới request/job |
-| Registry dùng `String` key và cast `Object` | Không được kiểm tra kiểu tại biên dịch | Dùng typed registration/factory hoặc constructor injection |
-| Mỗi method tự resolve một session khác nhau | Không chia sẻ đúng unit of work | Lấy/tạo context một lần cho công việc |
-| Service tự đóng client lấy từ container | Ownership không rõ | Để owner của client quản lý lifecycle |
-| Circular dependency được “chữa” bằng lookup sau | Vòng bị trì hoãn, không được loại bỏ | Tách trách nhiệm hoặc chuyển dữ liệu qua phương thức |
-| Thay cấu hình nhưng service dùng object cũ | Snapshot và lifecycle không rõ | Định nghĩa cơ chế reload/rebuild graph |
-| Constructor nhận `ObjectProvider<Object>` rồi cast tùy ý | Generic locator được bọc trong provider | Chuyển sang provider/factory chuyên biệt |
-| Quá nhiều constructor parameters | Lớp có thể đang ôm nhiều trách nhiệm | Đánh giá cohesion; không tự động chuyển sang locator |
+| `new Service()` succeeds, yet a rare method fails with "No bean" | Dependency looked up lazily/late | Move required collaborator to the constructor |
+| Unit test passes only if another test registered a fake first | Mutable global container and test ordering | Build isolated graphs/fakes in each test |
+| Two parallel tests receive the wrong adapter | Overwriting global bindings | Avoid shared mutable registries across tests; inject separate instances |
+| Service directly imports container API | Service Locator leaked into business logic | Pass typed interfaces/factories via constructor |
+| Container returns objects in the wrong scope | Lifetime decision hidden in lookup | Establish clear scopes at request/job boundaries |
+| Registry uses `String` keys and casts `Object` | Not type-checked at compile time | Use typed registration/factories or constructor injection |
+| Each method resolves a different session | Unit of work not shared properly | Acquire/create context once per unit of work |
+| Service closes a client fetched from container itself | Ownership is unclear | Let the client's owner manage its lifecycle |
+| Circular dependency "fixed" by deferred lookup | Cycle delayed, not eliminated | Split responsibilities or pass data via methods |
+| Configuration changes yet service keeps using old object | Snapshot and lifecycle unclear | Define reload/graph-rebuild mechanics |
+| Constructor accepts `ObjectProvider<Object>` and casts arbitrarily | Generic locator wrapped in a provider | Switch to specialized providers/factories |
+| Too many constructor parameters | Class may be carrying multiple responsibilities | Evaluate cohesion; do not switch to a locator automatically |
 
-### “Constructor có quá nhiều tham số” không phải lý do đủ để giấu chúng
+### "Too many constructor parameters" is not enough reason to hide them
 
-Nếu một service cần 12 collaborator, việc chuyển tất cả sang `GlobalContainer.get(...)` làm constructor ngắn hơn nhưng **không giảm số dependency thật**. Đây có thể là dấu hiệu service đang đảm nhiệm nhiều use case hoặc thiếu một abstraction có ý nghĩa. Hãy xem lại trách nhiệm và hướng phụ thuộc, rồi mới chọn tổ chức lắp ghép phù hợp.
+If a service needs 12 collaborators, moving them all into `GlobalContainer.get(...)` shortens the constructor without **reducing the true number of dependencies**. That can signal the service handles multiple use cases or lacks a meaningful abstraction. Review responsibilities and dependency direction first, then choose an appropriate wiring structure.
 
-## 14. Checklist review thiết kế DI
+## 14. DI design review checklist
 
-Trước khi merge một service mới hoặc chuyển sang framework, hãy tự hỏi:
+Before merging a new service or migrating to a framework, ask:
 
-1. **Constructor có khai báo tất cả collaborator bắt buộc không?** Có lookup trong thân service không?
-2. **Có chỗ nào service trực tiếp gọi `container.resolve`, `getBean` hoặc static registry không?**
-3. **Code nghiệp vụ có import một kiểu registry/framework chỉ để lấy adapter không?**
-4. **Việc chọn implementation nằm ở composition root/assembly hay bị rải trong các use case?**
-5. **Có phụ thuộc ngầm vào thứ tự bootstrapping, unit test hoặc biến môi trường không?**
-6. **Có thể tạo service với fake trong Java thuần mà không khởi động container không?**
-7. **Provider/factory được inject có hợp đồng chuyên biệt không, hay chỉ là locator vạn năng?**
-8. **Scope của mỗi dependency có phù hợp với vòng đời consumer không?** Có giữ request state trong singleton không?
-9. **Ai sở hữu và đóng tài nguyên?** Nếu resolve muộn, trách nhiệm đóng có được nêu rõ không?
-10. **Container startup/wiring test đã kiểm tra thiếu binding và lỗi cấu hình chưa?**
-11. **Các tình huống đồng thời có dùng chung registry mutable không?** Có thể tạo hai object graph độc lập không?
-12. **Nếu có plugin/runtime selection, ranh giới discovery có được giới hạn và kiểm thử không?**
+1. **Does the constructor declare all required collaborators?** Are there lookups inside the service body?
+2. **Does the service directly call `container.resolve`, `getBean`, or a static registry anywhere?**
+3. **Does business code import a registry/framework type solely to obtain adapters?**
+4. **Is implementation selection centralized at the composition root/assembly or scattered across use cases?**
+5. **Are there implicit dependencies on bootstrapping order, unit test order, or environment variables?**
+6. **Can the service be instantiated with fakes in plain Java without starting a container?**
+7. **Do injected providers/factories have specialized contracts, or are they universal locators?**
+8. **Does each dependency's scope match the consumer's lifetime?** Is request state held inside a singleton?
+9. **Who owns and closes resources?** If resolved lazily, is closing responsibility explicitly defined?
+10. **Do container startup/wiring tests catch missing bindings and misconfigurations?**
+11. **Do concurrent scenarios share a mutable registry?** Can two independent object graphs be created?
+12. **If plugins/runtime selection exist, are discovery boundaries constrained and tested?**
 
-### Tự kiểm tra
+### Self-check
 
-**Tình huống A:** `OrderService` nhận `ApplicationContext` qua constructor, sau đó gọi `context.getBean(OrderRepository.class)` trong từng phương thức. Đây có phải constructor injection đầy đủ cho `OrderRepository` không?
+**Scenario A:** `OrderService` accepts `ApplicationContext` via its constructor, then calls `context.getBean(OrderRepository.class)` inside each method. Is this proper constructor injection for `OrderRepository`?
 
-**Không.** Container được inject, nhưng `OrderRepository` vẫn bị lookup ẩn trong thân phương thức. Đây là hành vi Service Locator. Hãy inject `OrderRepository` trực tiếp nếu đó là dependency bắt buộc.
+**No.** The container is injected, yet `OrderRepository` is still looked up invisibly inside method bodies. This is Service Locator behavior. Inject `OrderRepository` directly if it is a required dependency.
 
-**Tình huống B:** `Main` gọi `container.resolve(CheckoutService.class)` rồi chuyển service cho HTTP server. Có phải cứ gọi `resolve` là anti-pattern không?
+**Scenario B:** `Main` calls `container.resolve(CheckoutService.class)` and passes the service to an HTTP server. Is every call to `resolve` an anti-pattern?
 
-**Không.** Composition root và integration boundary cần lấy entry service để khởi chạy ứng dụng. Đánh giá dựa vào **vị trí và trách nhiệm của lời gọi**, không chỉ tên API.
+**No.** The composition root and integration boundary need to retrieve the entry service to start the application. Judge by **where the call sits and its responsibility**, not merely the API name.
 
-**Tình huống C:** Một registry toàn cục dùng `ConcurrentHashMap`. Như vậy đã xử lý mọi vấn đề Service Locator chưa?
+**Scenario C:** A global registry uses `ConcurrentHashMap`. Does that address all Service Locator problems?
 
-**Chưa.** Map có thể hỗ trợ truy cập đồng thời theo quy tắc của nó, nhưng dependency vẫn ẩn; scope/ownership vẫn có thể sai; test và application graph vẫn có nguy cơ phụ thuộc vào trạng thái toàn cục.
+**Not yet.** The map may support concurrent access under its rules, yet dependencies remain hidden; scopes/ownership can still be wrong; tests and application graphs still risk relying on global state.
 
-**Tình huống D:** `ExportService` nhận `ExportSessionFactory`, mỗi lần xuất gọi `open()` để tạo session mới và đóng bằng `try-with-resources`. Đây có phải Service Locator không?
+**Scenario D:** `ExportService` accepts `ExportSessionFactory`, calling `open()` on each export to create a new session and closing it with `try-with-resources`. Is this a Service Locator?
 
-**Không nhất thiết.** Đây là **typed factory** có trách nhiệm cụ thể, được khai báo ở constructor; nếu contract tạo mới và ownership đúng, nó là lựa chọn DI hợp lý.
+**Not necessarily.** This is a **typed factory** with a specific responsibility declared in the constructor; provided creation and ownership contracts are accurate, it is a sound DI choice.
 
-**Tình huống E:** Một service có nhiều tham số constructor. Nhóm đổi sang `GlobalServices.get(...)` để constructor rỗng. Thiết kế đã đơn giản hơn chưa?
+**Scenario E:** A service has many constructor parameters. The team switches to `GlobalServices.get(...)` so the constructor is empty. Has the design become simpler?
 
-**Chưa về mặt phụ thuộc thật.** Nhu cầu collaborator vẫn tồn tại, chỉ bị giấu đi. Nên đánh giá cohesion, tách trách nhiệm và tổ chức composition root trước.
+**Not in terms of real dependencies.** Collaborator needs remain; they are merely hidden. Evaluate cohesion, split responsibilities, and structure the composition root first.
 
-**Tình huống F:** Hai test thay binding trong một static container khi chạy song song, thi thoảng nhận sai fake. Có phải do Java generic không kiểm tra được `Class<T>`?
+**Scenario F:** Two tests swap bindings in a static container while running in parallel and occasionally get the wrong fake. Is this because Java generics cannot check `Class<T>`?
 
-**Không phải nguyên nhân chính.** Đây là **trạng thái lắp ghép toàn cục dùng chung**. Cách tốt hơn là mỗi test tự tạo service với fake của mình hoặc có graph/container tách biệt; chỉ thêm type check không tạo isolation.
+**That is not the primary cause.** This is **shared global wiring state**. A better approach is having each test construct its own service with its own fakes or isolated graphs/containers; adding type checks alone creates no isolation.
 
-## Ghi nhớ
+## Takeaways
 
-**Service Locator khiến đối tượng chủ động tìm dependency; Dependency Injection khiến dependency được cung cấp từ bên ngoài.** Một container hoặc registry có thể hợp lệ ở **composition root**, nhưng khi service nghiệp vụ gọi container toàn cục để tìm collaborator, nó tạo **phụ thuộc ẩn**, làm mờ object graph, scope và ownership. Để sửa, hãy nêu rõ những hợp đồng cần dùng trong constructor, chọn adapter ở bootstrap, giữ factory/provider có trách nhiệm chuyên biệt khi cần tạo theo từng công việc, và kiểm thử service với fake bằng Java thuần. DI container giúp tự động hóa wiring; nó không biến Service Locator nằm trong nghiệp vụ thành một thiết kế tường minh.
+**Service Locator makes an object actively search for dependencies; Dependency Injection provides dependencies from the outside.** A container or registry can be valid at the **composition root**, yet when business services call a global container to find collaborators, it creates **hidden dependencies**, obscuring the object graph, scopes, and ownership. To fix this, state required contracts explicitly in constructors, pick adapters at bootstrap, keep specialized factories/providers when per-task creation is needed, and test services with fakes in plain Java. A DI container automates wiring; it does not turn a Service Locator embedded in business logic into an explicit design.

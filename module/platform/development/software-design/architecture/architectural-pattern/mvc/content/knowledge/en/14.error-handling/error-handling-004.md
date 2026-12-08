@@ -1,167 +1,167 @@
-# Ánh xạ lỗi tới trạng thái HTTP trong ứng dụng web
+# Mapping Errors to HTTP Statuses in Web Applications
 
-## 1. Vì sao cần ánh xạ lỗi đúng?
+## 1. Why Accurate Error Mapping Matters
 
-Trong ứng dụng MVC, một request có thể thất bại ở nhiều nơi: request không đúng định dạng, người dùng chưa đăng nhập, người dùng không có quyền, tài nguyên không tồn tại, thao tác vi phạm quy tắc nghiệp vụ hoặc hệ thống gặp sự cố kỹ thuật. Mỗi tình huống có ý nghĩa khác nhau đối với client.
+In an MVC application, a request can fail in many places: a malformed request, an unauthenticated user, an unauthorized user, a missing resource, an action violating business rules, or a technical failure in the system. Each situation carries a different meaning for the client.
 
-**HTTP status code** là một phần của hợp đồng giữa máy chủ và client. Nó cho biết request đã được xử lý như thế nào và giúp trình duyệt, ứng dụng di động, API client, proxy hoặc hệ thống giám sát quyết định bước tiếp theo.
+An **HTTP status code** is part of the contract between the server and the client. It indicates how the request was handled and helps browsers, mobile apps, API clients, proxies, or monitoring systems decide what to do next.
 
-Nếu mọi lỗi đều trả `500 Internal Server Error`, client không thể phân biệt dữ liệu sai với sự cố máy chủ. Nếu mọi lỗi đều trả `200 OK` kèm một trường `success: false`, công cụ HTTP, cache, monitoring và client có thể hiểu nhầm request đã thành công. Ánh xạ status đúng giúp phản hồi nhất quán, dễ xử lý và dễ vận hành.
+If every error returns `500 Internal Server Error`, clients cannot tell bad input from server outages. If every error returns `200 OK` with a `success: false` field, HTTP tools, caches, monitoring, and clients may mistakenly treat the request as successful. Accurate status mapping keeps responses consistent, easy to handle, and easy to operate.
 
-Trong MVC, trách nhiệm thường được chia như sau:
+In MVC, responsibilities are typically divided as follows:
 
-- **Model / Domain Model** xác định quy tắc nghiệp vụ và có thể từ chối một hành động.
-- **Application Service** điều phối use case, quyền truy cập, transaction và kết quả.
-- **Controller hoặc exception handler** ánh xạ kết quả sang HTTP status và định dạng response.
-- **View** trình bày lỗi theo cách người dùng hiểu được.
+- **Model / Domain Model** defines business rules and can reject an action.
+- **Application Service** orchestrates use cases, access control, transactions, and outcomes.
+- **Controller or exception handler** maps outcomes to HTTP status codes and response formats.
+- **View** presents errors in a way users can understand.
 
-Domain Model không nên phụ thuộc vào HTTP status hoặc tên trang lỗi. Một quy tắc như “đơn đã giao không thể hủy” vẫn phải đúng khi use case được gọi từ HTML, REST API hoặc tác vụ nền.
+The Domain Model should not depend on HTTP status codes or error page names. A rule like "a shipped order cannot be cancelled" must still hold when the use case is invoked from HTML, a REST API, or a background job.
 
-## 2. Phân loại lỗi trước khi chọn status
+## 2. Classify Errors Before Choosing a Status
 
-Không nên chọn mã HTTP chỉ dựa vào tên exception. Trước tiên, xác định lỗi thuộc nhóm nào và client cần biết điều gì.
+Do not choose an HTTP code solely from an exception name. First, identify which category the error belongs to and what the client needs to know.
 
-| Nhóm lỗi | Ví dụ | Nơi phát hiện thường gặp |
+| Error Category | Example | Where Typically Detected |
 |---|---|---|
-| Lỗi cú pháp hoặc cấu trúc request | JSON sai định dạng, thiếu tham số bắt buộc, ID không chuyển được thành số | HTTP parser, message converter, binding, Controller |
-| Lỗi validation đầu vào | Email sai định dạng, số lượng âm, trường vượt giới hạn | Request DTO, form validation |
-| Lỗi xác thực (authentication) | Chưa đăng nhập, token hết hạn hoặc không hợp lệ | Security filter, authentication layer |
-| Lỗi phân quyền (authorization) | Đã đăng nhập nhưng không được sửa tài nguyên | Security layer, Application Service, policy |
-| Tài nguyên không tồn tại | Không tìm thấy đơn hàng hoặc sản phẩm | Application Service, repository |
-| Từ chối nghiệp vụ | Đơn đã giao nên không thể hủy; hạn mức không đủ | Domain Model, Domain Service |
-| Xung đột trạng thái hoặc đồng thời | Version đã thay đổi, request khác vừa cập nhật tài nguyên | Domain/application layer, persistence |
-| Lỗi hạ tầng hoặc hệ thống | Database lỗi, dịch vụ ngoài không phản hồi | Infrastructure adapter, runtime |
+| Request syntax or structural error | Malformed JSON, missing required parameter, ID unconvertible to number | HTTP parser, message converter, binding, Controller |
+| Input validation error | Malformed email, negative quantity, field exceeding limits | Request DTO, form validation |
+| Authentication error | Not logged in, expired or invalid token | Security filter, authentication layer |
+| Authorization error | Logged in but not permitted to edit resource | Security layer, Application Service, policy |
+| Resource not found | Order or product not found | Application Service, repository |
+| Business rejection | Shipped order cannot be cancelled; insufficient quota | Domain Model, Domain Service |
+| State or concurrency conflict | Version changed, another request just updated the resource | Domain/application layer, persistence |
+| Infrastructure or system failure | Database error, external service unresponsive | Infrastructure adapter, runtime |
 
-Một lỗi có thể được phát hiện ở nhiều lớp. Ví dụ, thiếu quyền có thể bị chặn bởi security filter trước khi Controller chạy, hoặc được phát hiện trong Application Service khi kiểm tra quyền trên một đơn hàng cụ thể. Dù phát hiện ở đâu, hợp đồng HTTP nên nhất quán.
+An error may be detected across multiple layers. For example, insufficient permission may be blocked by a security filter before the Controller runs, or detected inside the Application Service when checking permission on a specific order. Wherever detected, the HTTP contract should remain consistent.
 
-## 3. Các HTTP status thường dùng
+## 3. Common HTTP Statuses
 
-### 3.1. Lỗi phía client và định tuyến
+### 3.1. Client and Routing Errors
 
-| Status | Tên | Khi nào dùng |
+| Status | Name | When to Use |
 |---|---|---|
-| `400 Bad Request` | Request không hợp lệ | JSON sai cú pháp, tham số không chuyển đổi được hoặc request vi phạm cấu trúc đầu vào |
-| `404 Not Found` | Không tìm thấy | Route hoặc tài nguyên không tồn tại; đôi khi dùng để che giấu tài nguyên mà người gọi không được phép biết |
-| `405 Method Not Allowed` | Method không được hỗ trợ | Có tài nguyên/route nhưng HTTP method gửi đến không được cho phép; response cần có header `Allow` |
-| `406 Not Acceptable` | Không có biểu diễn phù hợp | Máy chủ không thể tạo response theo các media type client khai báo trong `Accept` |
-| `408 Request Timeout` | Request quá thời gian | Máy chủ không nhận đủ request trong thời hạn cho phép |
-| `413 Content Too Large` | Nội dung quá lớn | Body hoặc file upload vượt giới hạn |
-| `415 Unsupported Media Type` | Media type không hỗ trợ | Client gửi `Content-Type` mà endpoint không thể đọc, ví dụ gửi XML khi chỉ nhận JSON |
-| `422 Unprocessable Content` | Nội dung không thể xử lý theo ngữ nghĩa | Cú pháp request hợp lệ nhưng dữ liệu không đáp ứng quy tắc hoặc ngữ nghĩa được API quy định |
-| `429 Too Many Requests` | Quá nhiều request | Người dùng hoặc client vượt giới hạn rate limit |
+| `400 Bad Request` | Invalid request | Malformed JSON, unconvertible parameters, or request violating input structure |
+| `404 Not Found` | Not found | Route or resource does not exist; sometimes used to hide resources the caller is not allowed to know about |
+| `405 Method Not Allowed` | Unsupported method | Route/resource exists but the sent HTTP method is not allowed; response should include `Allow` header |
+| `406 Not Acceptable` | No suitable representation | Server cannot produce a response matching the media types declared in `Accept` |
+| `408 Request Timeout` | Request timed out | Server did not receive the full request within the allowed time |
+| `413 Content Too Large` | Payload too large | Request body or uploaded file exceeds limits |
+| `415 Unsupported Media Type` | Unsupported media type | Client sent a `Content-Type` the endpoint cannot read, e.g., sending XML when only JSON is accepted |
+| `422 Unprocessable Content` | Semantically unprocessable content | Request syntax is valid but data does not meet rules or semantics defined by the API |
+| `429 Too Many Requests` | Too many requests | User or client exceeded rate limit |
 
-`400` và `422` có thể được dùng theo các quy ước khác nhau. Nhiều API dùng `400` cho cả lỗi cú pháp và validation; một số API dành `422` cho nội dung hợp lệ về cú pháp nhưng không thể xử lý theo ngữ nghĩa. Điều quan trọng là tài liệu API phải định nghĩa nhất quán.
+`400` and `422` can be used under different conventions. Many APIs use `400` for both syntax and validation errors; some APIs reserve `422` for syntactically valid content that cannot be processed semantically. What matters is that API documentation defines it consistently.
 
-### 3.2. Xác thực và phân quyền
+### 3.2. Authentication and Authorization
 
-| Status | Tên | Khi nào dùng |
+| Status | Name | When to Use |
 |---|---|---|
-| `401 Unauthorized` | Chưa xác thực hoặc thông tin xác thực không hợp lệ | Người dùng chưa đăng nhập, token hết hạn hoặc credential không hợp lệ |
-| `403 Forbidden` | Không được phép | Người dùng đã được xác thực nhưng không có quyền thực hiện hành động |
+| `401 Unauthorized` | Unauthenticated or invalid credentials | User is not logged in, token expired, or credentials invalid |
+| `403 Forbidden` | Not permitted | User is authenticated but lacks permission to perform the action |
 
-Tên `401 Unauthorized` dễ gây nhầm: trong ngữ nghĩa HTTP, nó thường có nghĩa client cần cung cấp hoặc làm mới thông tin xác thực. Với cơ chế HTTP authentication, response `401` cần có header `WWW-Authenticate` phù hợp.
+The name `401 Unauthorized` can be misleading: in HTTP semantics, it means the client must supply or refresh authentication credentials. With HTTP authentication schemes, a `401` response requires an appropriate `WWW-Authenticate` header.
 
-`403` biểu thị máy chủ hiểu request nhưng từ chối thực hiện vì quyền của người gọi không đủ. Trong một số hệ thống, có thể trả `404` thay cho `403` để không tiết lộ tài nguyên có tồn tại hay không. Đây là quyết định bảo mật cần được áp dụng nhất quán.
+`403` indicates the server understood the request but refuses to fulfill it because the caller lacks sufficient privileges. In some systems, `404` may be returned instead of `403` to avoid disclosing whether a resource exists. That is a security policy decision that must be applied consistently.
 
-### 3.3. Xung đột nghiệp vụ và trạng thái tài nguyên
+### 3.3. Business Conflicts and Resource State
 
-| Status | Tên | Khi nào dùng |
+| Status | Name | When to Use |
 |---|---|---|
-| `409 Conflict` | Xung đột với trạng thái hiện tại | Đơn đã giao nên không thể hủy; thao tác xung đột với một cập nhật vừa xảy ra; tài nguyên đã ở trạng thái không cho phép hành động |
-| `412 Precondition Failed` | Điều kiện request không đạt | Client gửi `If-Match` hoặc điều kiện tương tự nhưng version/ETag hiện tại không khớp |
-| `422 Unprocessable Content` | Dữ liệu có ý nghĩa nhưng không được chấp nhận | Giá trị hợp lệ về cú pháp nhưng vi phạm quy tắc nội dung theo hợp đồng API |
+| `409 Conflict` | Conflicts with current state | Shipped order cannot be cancelled; action conflicts with a concurrent update; resource is in a state disallowing the action |
+| `412 Precondition Failed` | Request precondition not met | Client sent `If-Match` or similar condition, and the current version/ETag does not match |
+| `422 Unprocessable Content` | Meaningful data not accepted | Values are syntactically valid but violate content rules under the API contract |
 
-Không có một status bắt buộc cho mọi từ chối nghiệp vụ. Chẳng hạn, `409` phù hợp khi trạng thái hiện tại của tài nguyên gây xung đột; `422` có thể phù hợp khi nội dung request không được chấp nhận theo ngữ nghĩa. Chọn theo bản chất lỗi và giữ quy ước ổn định.
+There is no single mandatory status for every business rejection. For instance, `409` fits when the resource's current state causes a conflict; `422` can fit when request content is semantically rejected. Choose based on the nature of the error and maintain a stable convention.
 
-### 3.4. Lỗi phía máy chủ và dịch vụ phụ thuộc
+### 3.4. Server and Dependency Failures
 
-| Status | Tên | Khi nào dùng |
+| Status | Name | When to Use |
 |---|---|---|
-| `500 Internal Server Error` | Lỗi không dự kiến | Exception không được xử lý, lỗi lập trình hoặc trạng thái nội bộ bất thường |
-| `502 Bad Gateway` | Gateway nhận phản hồi không hợp lệ | Proxy/gateway nhận phản hồi lỗi hoặc không hợp lệ từ upstream |
-| `503 Service Unavailable` | Dịch vụ tạm thời không sẵn sàng | Ứng dụng quá tải, đang bảo trì hoặc không thể phục vụ tạm thời |
-| `504 Gateway Timeout` | Gateway chờ upstream quá lâu | Gateway/proxy không nhận được phản hồi đúng hạn từ dịch vụ upstream |
+| `500 Internal Server Error` | Unexpected error | Unhandled exception, programming bug, or abnormal internal state |
+| `502 Bad Gateway` | Invalid upstream response | Proxy/gateway received an error or invalid response from upstream |
+| `503 Service Unavailable` | Service temporarily unavailable | Application overloaded, under maintenance, or temporarily unable to serve |
+| `504 Gateway Timeout` | Gateway timed out waiting for upstream | Gateway/proxy did not receive a timely response from an upstream service |
 
-Nếu ứng dụng gọi một dịch vụ ngoài bị timeout, status trả về phụ thuộc vai trò của ứng dụng và hợp đồng API. Một gateway có thể trả `504`; một API trực tiếp có thể dùng `503` hoặc một mã phù hợp khác theo chính sách. Không ánh xạ mọi timeout thành `500` một cách máy móc.
+If the application calls an external service that times out, the returned status depends on the application's role and API contract. A gateway may return `504`; a direct API may use `503` or another policy-defined code. Do not mechanically map every timeout to `500`.
 
-## 4. Luồng ánh xạ lỗi trong Web MVC
+## 4. Error Mapping Flow in Web MVC
 
-Một lỗi có thể phát sinh trước Controller, trong Controller, trong use case hoặc khi render response.
+An error may occur before the Controller, inside the Controller, within a use case, or while rendering the response.
 
 ```mermaid
 flowchart TD
     A[HTTP request] --> B[Filter / Security]
-    B -->|Chưa xác thực hoặc CSRF sai| E[Error mapping]
+    B -->|Unauthenticated or invalid CSRF| E[Error mapping]
     B --> C[Router / Data binding]
-    C -->|Route, method, body hoặc kiểu dữ liệu sai| E
+    C -->|Wrong route, method, body, or type| E
     C --> D[Controller]
     D --> F[Application Service]
     F --> G[Domain Model / Repository / Adapter]
-    G -->|Từ chối nghiệp vụ hoặc lỗi kỹ thuật| E
-    G -->|Thành công| H[Controller chọn response]
+    G -->|Business rejection or technical error| E
+    G -->|Success| H[Controller selects response]
     E --> I[HTTP status + HTML/Problem Details]
     H --> J[HTTP success response]
 ```
 
-Trong Spring MVC, các cơ chế thường tham gia gồm:
+In Spring MVC, typical participating mechanisms include:
 
-- Security filter chain xử lý authentication, authorization và CSRF trước khi handler được gọi.
-- `DispatcherServlet` và handler mapping tìm Controller phù hợp.
-- Argument resolver, message converter và data binder chuyển request thành tham số.
-- `@ExceptionHandler`, `@ControllerAdvice` hoặc `@RestControllerAdvice` ánh xạ exception thành response.
-- Error handling của Servlet container hoặc Spring Boot xử lý các lỗi chưa được xử lý ở tầng MVC.
+- Security filter chain handling authentication, authorization, and CSRF before the handler is called.
+- `DispatcherServlet` and handler mapping locating the matching Controller.
+- Argument resolvers, message converters, and data binders converting the request into parameters.
+- `@ExceptionHandler`, `@ControllerAdvice`, or `@RestControllerAdvice` mapping exceptions into responses.
+- Servlet container or Spring Boot error handling capturing errors unhandled at the MVC layer.
 
-Không phải mọi lỗi đều đi qua cùng một `@ControllerAdvice`. Một số lỗi phát sinh trước khi Spring MVC chọn handler, hoặc do reverse proxy/web server từ chối request. Vì vậy, cần kiểm thử cả các lớp biên quan trọng.
+Not every error passes through the same `@ControllerAdvice`. Some errors occur before Spring MVC selects a handler, or are rejected by a reverse proxy or web server. Therefore, test across all critical boundary layers.
 
-## 5. Chọn response HTML hay API error
+## 5. Choosing HTML or API Error Responses
 
-Một ứng dụng MVC có thể phục vụ cả trang HTML và REST API. Cùng một lỗi nghiệp vụ có thể cần cách trình bày khác nhau tùy client.
+An MVC application can serve both HTML pages and REST APIs. The same business error may require different presentations depending on the client.
 
-| Client | Cách phản hồi thường dùng |
+| Client | Common Response Approach |
 |---|---|
-| Trình duyệt tải trang HTML | Render trang lỗi với status phù hợp hoặc redirect đến trang an toàn kèm flash message |
-| Biểu mẫu HTML có lỗi validation | Trả lại form cùng lỗi gắn với trường; thường giữ lại dữ liệu đã nhập |
-| REST API | Trả status code và body lỗi có cấu trúc như Problem Details |
-| AJAX/fetch client | Trả JSON lỗi; component cập nhật trạng thái lỗi tại vùng tương ứng |
-| Webhook hoặc service-to-service | Trả status và body theo hợp đồng tích hợp; có thể kèm retry guidance |
+| Browser loading HTML page | Render error page with appropriate status or redirect to a safe page with flash message |
+| HTML form with validation errors | Return form with field-attached errors; usually preserve entered data |
+| REST API | Return status code and structured error body such as Problem Details |
+| AJAX/fetch client | Return JSON error; component updates error state in the corresponding region |
+| Webhook or service-to-service | Return status and body per integration contract; may include retry guidance |
 
-Không nên trả HTML login page cho một API client đang chờ JSON. API thường cần `401` hoặc `403` với body lỗi phù hợp; ứng dụng trình duyệt truyền thống có thể redirect đến trang đăng nhập theo thiết kế. Hãy phân biệt các route và loại client.
+Do not return an HTML login page to an API client expecting JSON. APIs generally need `401` or `403` with an appropriate error body; traditional browser apps may redirect to a login page by design. Separate routes and client types clearly.
 
-## 6. Chuẩn hóa body lỗi với Problem Details
+## 6. Standardizing Error Bodies with Problem Details
 
-Với REST API, có thể dùng **Problem Details** theo RFC 9457, thường được gửi với media type `application/problem+json`. Định dạng này cung cấp cấu trúc thống nhất cho lỗi HTTP.
+For REST APIs, **Problem Details** per RFC 9457 can be used, typically sent with media type `application/problem+json`. This format provides a uniform structure for HTTP errors.
 
-Các trường chuẩn thường dùng:
+Commonly used standard fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `type` | URI định danh loại vấn đề; nếu không có thông tin cụ thể có thể dùng `about:blank` |
-| `title` | Tiêu đề ngắn mô tả loại lỗi |
+| `type` | URI identifying the problem type; if none specific, `about:blank` may be used |
+| `title` | Short summary describing the error type |
 | `status` | HTTP status code |
-| `detail` | Giải thích cụ thể cho lần xảy ra lỗi này, an toàn để gửi client |
-| `instance` | URI định danh lần xảy ra lỗi hoặc request cụ thể |
+| `detail` | Specific explanation for this occurrence, safe to send to clients |
+| `instance` | URI identifying this specific occurrence or request |
 
-Ứng dụng có thể thêm extension member như `code`, `traceId` hoặc `errors`. Các mã này cần ổn định và được tài liệu hóa.
+Applications can add extension members such as `code`, `traceId`, or `errors`. These codes should be stable and documented.
 
-Ví dụ lỗi xung đột đơn hàng:
+Order conflict error example:
 
 ```json
 {
   "type": "https://api.example.test/problems/order-state-conflict",
-  "title": "Không thể hủy đơn hàng",
+  "title": "Unable to cancel order",
   "status": 409,
-  "detail": "Đơn hàng đã được bàn giao cho đơn vị vận chuyển.",
+  "detail": "The order has already been handed over to the shipping carrier.",
   "instance": "/api/orders/42/cancel",
   "code": "ORDER_ALREADY_SHIPPED",
   "traceId": "01J8EXAMPLE7Q9"
 }
 ```
 
-`type` trong ví dụ là địa chỉ minh họa; sản phẩm thực tế nên dùng URI định danh do tổ chức kiểm soát hoặc giá trị phù hợp với hợp đồng. Không đưa stack trace, SQL, đường dẫn nội bộ, credential hoặc dữ liệu cá nhân của người khác vào `detail`.
+The `type` in this example is illustrative; production systems should use an organization-controlled identifier URI or a contract-appropriate value. Do not place stack traces, SQL, internal paths, credentials, or another user's personal data in `detail`.
 
-## 7. Ví dụ Spring: ánh xạ exception bằng `@RestControllerAdvice`
+## 7. Spring Example: Mapping Exceptions with `@RestControllerAdvice`
 
-Giả sử ứng dụng có các exception nghiệp vụ riêng:
+Suppose the application has domain-specific exceptions:
 
 ```java
 public class ProductNotFoundException extends RuntimeException {
@@ -177,9 +177,9 @@ public class OrderStateConflictException extends RuntimeException {
 }
 ```
 
-Exception nội bộ có thể chứa thông tin để chẩn đoán, nhưng không nên trả nguyên văn message đó cho client.
+Internal exceptions may contain diagnostic details, but that raw message should not be returned verbatim to clients.
 
-Một exception handler tập trung có thể ánh xạ chúng:
+A centralized exception handler can map them:
 
 ```java
 @RestControllerAdvice
@@ -190,8 +190,8 @@ public class ApiExceptionHandler {
             ProductNotFoundException exception) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
                 HttpStatus.NOT_FOUND,
-                "Không tìm thấy sản phẩm được yêu cầu.");
-        problem.setTitle("Không tìm thấy tài nguyên");
+                "The requested product was not found.");
+        problem.setTitle("Resource not found");
         problem.setProperty("code", "PRODUCT_NOT_FOUND");
         return ResponseEntity.status(HttpStatus.NOT_FOUND).body(problem);
     }
@@ -201,19 +201,19 @@ public class ApiExceptionHandler {
             OrderStateConflictException exception) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
                 HttpStatus.CONFLICT,
-                "Đơn hàng không thể hủy ở trạng thái hiện tại.");
-        problem.setTitle("Xung đột trạng thái đơn hàng");
+                "The order cannot be cancelled in its current state.");
+        problem.setTitle("Order state conflict");
         problem.setProperty("code", "ORDER_STATE_CONFLICT");
         return ResponseEntity.status(HttpStatus.CONFLICT).body(problem);
     }
 }
 ```
 
-`ProblemDetail` được Spring Framework hỗ trợ trong các phiên bản Spring 6 trở lên. Với phiên bản cũ hơn, có thể dùng error DTO riêng hoặc thư viện phù hợp. Các method trên chỉ minh họa hai trường hợp; ứng dụng cần định nghĩa thêm cách xử lý validation, authentication, authorization và lỗi không dự kiến.
+`ProblemDetail` is supported by Spring Framework in Spring 6 and later. For older versions, a custom error DTO or compatible library can be used. The methods above illustrate only two cases; the application also needs handling for validation, authentication, authorization, and unexpected errors.
 
-### 7.1. Ánh xạ lỗi validation
+### 7.1. Mapping Validation Errors
 
-Ví dụ khi `@Valid @RequestBody` thất bại, Spring MVC có thể ném `MethodArgumentNotValidException`. Handler có thể trả danh sách lỗi theo trường:
+For example, when `@Valid @RequestBody` fails, Spring MVC can throw `MethodArgumentNotValidException`. The handler can return a list of field-level errors:
 
 ```java
 @ExceptionHandler(MethodArgumentNotValidException.class)
@@ -230,8 +230,8 @@ public ResponseEntity<ProblemDetail> handleValidation(
 
     ProblemDetail problem = ProblemDetail.forStatusAndDetail(
             HttpStatus.BAD_REQUEST,
-            "Một hoặc nhiều trường đầu vào không hợp lệ.");
-    problem.setTitle("Dữ liệu đầu vào không hợp lệ");
+            "One or more input fields are invalid.");
+    problem.setTitle("Invalid input data");
     problem.setProperty("code", "VALIDATION_FAILED");
     problem.setProperty("errors", errors);
 
@@ -239,11 +239,11 @@ public ResponseEntity<ProblemDetail> handleValidation(
 }
 ```
 
-Ví dụ dùng `400`; API có thể chọn `422` theo hợp đồng đã công bố. Nên trả mã lỗi trường ổn định thay vì phụ thuộc hoàn toàn vào câu message do validator tạo ra. Câu thông báo có thể được bản địa hóa ở client hoặc lớp trình bày.
+This example uses `400`; an API may choose `422` according to its published contract. Prefer returning stable field error codes rather than relying entirely on validator-generated message prose. Messages can be localized on the client or in the presentation layer.
 
-## 8. Xử lý lỗi cho biểu mẫu HTML
+## 8. Handling Errors for HTML Forms
 
-Với server-rendered MVC, lỗi validation thường được trả lại chính View biểu mẫu để người dùng sửa dữ liệu. Ví dụ:
+In server-rendered MVC, validation errors are usually returned to the form View itself so the user can fix the data. Example:
 
 ```java
 @PostMapping("/products")
@@ -253,7 +253,7 @@ public String create(
         Model model) {
 
     if (errors.hasErrors()) {
-        model.addAttribute("pageTitle", "Tạo sản phẩm");
+        model.addAttribute("pageTitle", "Create product");
         return "products/new";
     }
 
@@ -262,17 +262,17 @@ public String create(
 }
 ```
 
-Khi trả lại View, Spring giữ `BindingResult` để template có thể hiển thị lỗi theo trường. Với lỗi nghiệp vụ ở cấp toàn thao tác, có thể thêm thông báo tổng quát vào Model hoặc dùng Post/Redirect/Get cùng flash attribute.
+When returning the View, Spring retains `BindingResult` so the template can display per-field errors. For action-wide business errors, a general message can be added to `Model`, or Post/Redirect/Get with a flash attribute can be used.
 
-Với một trang lỗi như 404 hoặc 500, cần bảo đảm HTTP response thực sự mang status tương ứng. Chỉ trả tên template `error/404` không tự động bảo đảm status là `404`; cách đặt status phụ thuộc controller, exception handler và cấu hình framework.
+For an error page such as 404 or 500, ensure the HTTP response actually carries the corresponding status code. Merely returning template name `error/404` does not automatically guarantee a `404` status; setting the status depends on the controller, exception handler, and framework configuration.
 
-Thông báo cho người dùng nên nói rõ điều gì có thể làm tiếp theo, ví dụ tải lại dữ liệu nếu có xung đột hoặc liên hệ hỗ trợ nếu thao tác không được phép. Không hiển thị tên exception hoặc stack trace.
+User messages should state clearly what can be done next, such as reloading data on conflict or contacting support if an action is disallowed. Never display exception names or stack traces.
 
-## 9. Xử lý lỗi không dự kiến
+## 9. Handling Unexpected Errors
 
-Không phải mọi exception đều nên được chuyển thành lỗi validation hoặc từ chối nghiệp vụ. Lỗi lập trình, database mất kết nối hoặc trạng thái nội bộ bất thường cần được ghi nhận và trả phản hồi tổng quát.
+Not every exception should be converted into a validation error or business rejection. Programming bugs, lost database connections, or abnormal internal states should be logged and given a generic response.
 
-Ví dụ handler cuối cùng:
+Final fallback handler example:
 
 ```java
 @ExceptionHandler(Exception.class)
@@ -282,8 +282,8 @@ public ResponseEntity<ProblemDetail> handleUnexpected(Exception exception) {
 
     ProblemDetail problem = ProblemDetail.forStatusAndDetail(
             HttpStatus.INTERNAL_SERVER_ERROR,
-            "Hệ thống chưa thể hoàn thành yêu cầu. Vui lòng thử lại sau.");
-    problem.setTitle("Lỗi máy chủ");
+            "The system could not complete the request. Please try again later.");
+    problem.setTitle("Server error");
     problem.setProperty("code", "INTERNAL_ERROR");
     if (traceId != null) {
         problem.setProperty("traceId", traceId);
@@ -293,111 +293,111 @@ public ResponseEntity<ProblemDetail> handleUnexpected(Exception exception) {
 }
 ```
 
-Đoạn mã giả định ứng dụng đã cấu hình logger và correlation ID trong MDC. Không ghi log cùng một exception ở mọi lớp nếu điều đó tạo nhiều bản ghi trùng lặp. Log cần có quyền truy cập phù hợp và tránh lưu secret hoặc dữ liệu nhạy cảm không cần thiết.
+This snippet assumes the application has configured a logger and correlation ID in MDC. Do not log the same exception at every layer if that produces duplicate entries. Logs must have proper access controls and avoid storing secrets or unnecessary sensitive data.
 
-Không dùng `catch (Exception)` để biến mọi lỗi thành `400 Bad Request`. Một lỗi máy chủ không phải lỗi do client gửi request; ánh xạ sai sẽ làm sai số liệu giám sát và khiến client xử lý retry không phù hợp.
+Do not use `catch (Exception)` to convert every error into `400 Bad Request`. A server error is not a client-request error; wrong mapping distorts monitoring metrics and causes clients to mishandle retries.
 
-## 10. Quy tắc cho một số tình huống cụ thể
+## 10. Rules for Specific Scenarios
 
-### 10.1. Không tìm thấy tài nguyên và không có quyền
+### 10.1. Resource Not Found vs. Unauthorized
 
-Giả sử người dùng truy cập `/orders/42`:
+Suppose a user accesses `/orders/42`:
 
-- Nếu đơn không tồn tại, có thể trả `404`.
-- Nếu đơn tồn tại nhưng người dùng không có quyền xem, có thể trả `403`.
-- Nếu chính sách bảo mật không muốn tiết lộ sự tồn tại của đơn, có thể trả `404` cho cả hai trường hợp.
+- If the order does not exist, return `404`.
+- If the order exists but the user lacks permission to view it, return `403`.
+- If security policy prohibits disclosing whether the order exists, return `404` in both cases.
 
-Điều quan trọng là không để response, thời gian xử lý hoặc thông báo làm lộ thông tin ngoài chính sách.
+Crucially, do not let the response, processing time, or message leak information beyond policy.
 
-### 10.2. Tài nguyên đã thay đổi đồng thời
+### 10.2. Resource Modified Concurrently
 
-Nếu client đọc một tài nguyên với ETag/version rồi gửi cập nhật kèm `If-Match`, máy chủ có thể trả `412 Precondition Failed` khi version không còn khớp. Nếu API không dùng precondition header mà phát hiện xung đột trạng thái trong use case, `409 Conflict` thường phù hợp.
+If a client reads a resource with an ETag/version and sends an update with `If-Match`, the server can return `412 Precondition Failed` when the version no longer matches. If the API does not use precondition headers and detects a state conflict inside the use case, `409 Conflict` is usually appropriate.
 
-### 10.3. Rate limit
+### 10.3. Rate Limiting
 
-Khi client vượt giới hạn, trả `429 Too Many Requests`. Nếu biết thời điểm có thể thử lại, có thể gửi header `Retry-After`. Không nên trả `500` cho giới hạn được áp dụng có chủ đích.
+When a client exceeds limits, return `429 Too Many Requests`. If the retry time is known, include a `Retry-After` header. Do not return `500` for intentionally enforced limits.
 
-### 10.4. Dịch vụ ngoài không sẵn sàng
+### 10.4. External Service Unavailable
 
-Nếu ứng dụng không thể hoàn tất request vì dịch vụ phụ thuộc tạm thời không sẵn sàng, có thể trả `503 Service Unavailable`. Gateway chờ upstream quá thời gian có thể trả `504 Gateway Timeout`; gateway nhận phản hồi upstream không hợp lệ có thể trả `502 Bad Gateway`. Cần tránh để client retry ngay lập tức theo cách làm hệ thống quá tải thêm.
+If the application cannot complete a request because a dependency is temporarily unavailable, return `503 Service Unavailable`. A gateway timing out on an upstream may return `504 Gateway Timeout`; a gateway receiving an invalid upstream response may return `502 Bad Gateway`. Avoid encouraging clients to retry immediately in ways that further overload the system.
 
-## 11. Bảo mật của response lỗi
+## 11. Security of Error Responses
 
-Response lỗi vẫn là dữ liệu gửi ra ngoài và phải tuân thủ cùng yêu cầu bảo mật như response thành công.
+Error responses are still outbound data and must follow the same security requirements as successful responses.
 
-- Không trả stack trace, câu SQL, tên class nội bộ, đường dẫn máy chủ hoặc cấu hình kết nối.
-- Không trả token, cookie, password, thông tin thanh toán hoặc dữ liệu của người dùng khác.
-- Escape nội dung động khi render HTML để tránh XSS.
-- Dùng mã lỗi ổn định, không mã hóa dữ liệu bí mật vào mã lỗi.
-- Chỉ cung cấp `detail` mà người gọi được phép biết.
-- Với lỗi không dự kiến, trả thông báo chung và một `traceId` để hỗ trợ điều tra.
-- Không đưa dữ liệu nhạy cảm vào URL hoặc header tùy tiện khi redirect.
+- Do not return stack traces, SQL queries, internal class names, server paths, or connection configurations.
+- Do not return tokens, cookies, passwords, payment data, or another user's data.
+- Escape dynamic content when rendering HTML to prevent XSS.
+- Use stable error codes; do not encode secret data into error codes.
+- Only expose `detail` that the caller is authorized to know.
+- For unexpected errors, return a generic message and a `traceId` to assist investigation.
+- Do not place sensitive data into URLs or arbitrary headers during redirects.
 
-Thông tin chi tiết để chẩn đoán nên nằm trong log phía máy chủ với chính sách lưu giữ và phân quyền phù hợp. Client chỉ cần đủ thông tin để hiểu kết quả và quyết định bước tiếp theo.
+Detailed diagnostic information belongs in server-side logs with proper retention and access policies. Clients only need enough information to understand the outcome and decide the next step.
 
-## 12. Content negotiation và tính nhất quán của lỗi
+## 12. Content Negotiation and Error Consistency
 
-Nếu cùng một ứng dụng hỗ trợ HTML và JSON, cần định nghĩa rõ cách chọn định dạng lỗi:
+If the same application supports both HTML and JSON, clearly define how error formats are selected:
 
-- Route `/api/**` có thể luôn trả JSON hoặc Problem Details.
-- Route trang web có thể trả template HTML.
-- Nếu dùng `Accept`, handler cần tôn trọng media type mà client yêu cầu.
-- Không để một API endpoint trả trang HTML mặc định khi exception xảy ra.
-- Response lỗi cần có `Content-Type` đúng với body thực tế.
+- `/api/**` routes can always return JSON or Problem Details.
+- Web page routes can return HTML templates.
+- If using `Accept`, handlers must honor the media type requested by the client.
+- Never let an API endpoint return a default HTML page when an exception occurs.
+- Error responses must have a `Content-Type` matching the actual body.
 
-Một API client nhận HTML login page thay vì JSON có thể không parse được response và báo lỗi khó hiểu. Hãy kiểm thử trường hợp lỗi với đúng header `Accept` của từng loại client.
+An API client receiving an HTML login page instead of JSON may fail to parse the response and report confusing errors. Test error cases with each client type's exact `Accept` header.
 
-## 13. Kiểm thử ánh xạ lỗi
+## 13. Testing Error Mapping
 
-Kiểm thử cần xác minh cả nguyên nhân, status, body, headers và dữ liệu có bị thay đổi hay không.
+Tests should verify cause, status, body, headers, and whether data remained unchanged.
 
-| Trường hợp | Status mong đợi thường gặp | Điều cần xác minh |
+| Scenario | Common Expected Status | What to Verify |
 |---|---:|---|
-| JSON sai cú pháp | 400 | Response có định dạng lỗi thống nhất; Controller/use case không chạy |
-| Validation thất bại | 400 hoặc 422 theo hợp đồng | Mã lỗi trường rõ ràng; không lưu dữ liệu |
-| Chưa xác thực | 401 hoặc redirect đăng nhập cho HTML | API không nhận HTML ngoài ý muốn; header xác thực phù hợp nếu áp dụng |
-| Không đủ quyền | 403 hoặc 404 theo chính sách | Không thay đổi dữ liệu; không lộ tài nguyên trái phép |
-| Không tìm thấy tài nguyên | 404 | Body lỗi ổn định, không tiết lộ dữ liệu nội bộ |
-| Từ chối nghiệp vụ | 409 hoặc 422 theo ngữ nghĩa | Mã lỗi đúng; trạng thái nghiệp vụ không đổi |
-| Version/ETag không khớp | 412 | Client có thể tải lại và giải quyết xung đột |
-| Method không hỗ trợ | 405 | Có header `Allow` phù hợp |
-| Media type không hỗ trợ | 415 | Body lỗi và status đúng hợp đồng |
-| Rate limit | 429 | Có `Retry-After` nếu được cung cấp |
-| Lỗi không dự kiến | 500 | Không lộ stack trace; có trace ID; log phía máy chủ được ghi |
-| Upstream timeout | 503 hoặc 504 tùy vai trò | Phân biệt lỗi phụ thuộc với lỗi validation/nghiệp vụ |
+| Malformed JSON | 400 | Unified error format; Controller/use case did not execute |
+| Validation failure | 400 or 422 per contract | Clear field error codes; no data persisted |
+| Unauthenticated | 401 or login redirect for HTML | API does not receive unintended HTML; appropriate auth headers if applicable |
+| Insufficient permissions | 403 or 404 per policy | No data modified; unauthorized resource not leaked |
+| Resource not found | 404 | Stable error body, no internal details leaked |
+| Business rejection | 409 or 422 semantically | Right error code; business state unchanged |
+| Version/ETag mismatch | 412 | Client can reload and resolve conflict |
+| Unsupported method | 405 | Appropriate `Allow` header present |
+| Unsupported media type | 415 | Error body and status match contract |
+| Rate limit | 429 | `Retry-After` present if provided |
+| Unexpected error | 500 | No stack trace leaked; trace ID present; server log recorded |
+| Upstream timeout | 503 or 504 depending on role | Dependency error distinguished from validation/business errors |
 
-Với Spring, có thể dùng `MockMvc` để kiểm tra status, header và body của Controller/advice. Cần thêm integration test cho security filter, exception phát sinh trước Controller và lỗi do infrastructure adapter. Không chỉ kiểm tra response: hãy xác minh transaction rollback hoặc không có thay đổi dữ liệu khi request thất bại.
+With Spring, `MockMvc` can verify Controller/advice status, headers, and bodies. Add integration tests for security filters, exceptions thrown before the Controller, and infrastructure adapter errors. Do not test only the response: also verify transaction rollback or that no data changes occurred when a request fails.
 
-## 14. Các lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-1. **Trả `200 OK` cho mọi lỗi:** client và monitoring không thể phân biệt thành công với thất bại.
-2. **Trả `500` cho validation hoặc từ chối nghiệp vụ:** biến lỗi dự kiến thành lỗi máy chủ và làm sai chính sách retry.
-3. **Dùng `401` cho mọi trường hợp thiếu quyền:** nhầm lẫn xác thực với phân quyền.
-4. **Dùng `404` và `403` tùy tiện:** có thể làm lộ tài nguyên hoặc khiến client không hiểu hợp đồng.
-5. **Trả nguyên exception message:** có thể làm lộ SQL, cấu trúc hệ thống hoặc dữ liệu nhạy cảm.
-6. **Ánh xạ mọi exception vào một status:** làm mất ngữ nghĩa giữa lỗi client, nghiệp vụ và hạ tầng.
-7. **Để Domain Model phụ thuộc HTTP:** khiến quy tắc nghiệp vụ khó tái sử dụng ngoài web.
-8. **Chỉ kiểm tra lỗi ở Controller:** bỏ sót lỗi từ security filter, routing, binding hoặc reverse proxy.
-9. **Không thống nhất body lỗi:** mỗi endpoint dùng một cấu trúc khác nhau, làm client phải xử lý nhiều trường hợp riêng.
-10. **Không kiểm tra status của trang lỗi HTML:** template hiển thị đúng nhưng response vẫn mang `200 OK`.
+1. **Returning `200 OK` for every error:** clients and monitoring cannot distinguish success from failure.
+2. **Returning `500` for validation or business rejections:** turns expected errors into server errors and breaks retry policies.
+3. **Using `401` for every lack of permission:** confuses authentication with authorization.
+4. **Using `404` and `403` inconsistently:** can leak resources or confuse clients about the contract.
+5. **Returning raw exception messages:** can leak SQL, system structure, or sensitive data.
+6. **Mapping all exceptions to a single status:** erases the semantic distinction between client, business, and infrastructure errors.
+7. **Letting the Domain Model depend on HTTP:** makes business rules hard to reuse outside the web layer.
+8. **Testing errors only in the Controller:** misses failures from security filters, routing, binding, or reverse proxies.
+9. **Inconsistent error bodies:** each endpoint uses a different structure, forcing clients to handle many special cases.
+10. **Not checking the HTTP status of HTML error pages:** template renders properly while the response still carries `200 OK`.
 
-## 15. Quy trình chọn HTTP status
+## 15. Process for Choosing an HTTP Status
 
-Khi một use case phát sinh lỗi, có thể thực hiện theo trình tự:
+When a use case raises an error, follow this sequence:
 
-1. Xác định request có được phân tích và bind thành công không.
-2. Xác định người gọi đã được xác thực chưa.
-3. Xác định người gọi có quyền trên tài nguyên và hành động không.
-4. Xác định tài nguyên có tồn tại và trạng thái hiện tại có cho phép hành động không.
-5. Phân biệt từ chối nghiệp vụ với xung đột đồng thời và lỗi kỹ thuật.
-6. Chọn status theo ngữ nghĩa HTTP và hợp đồng đã công bố.
-7. Chọn định dạng HTML hoặc JSON phù hợp với client.
-8. Trả mã lỗi ổn định, thông báo an toàn và thông tin truy vết phù hợp.
-9. Kiểm tra dữ liệu có giữ được tính nhất quán sau thất bại không.
-10. Viết test cho status, body, headers và side effect của use case.
+1. Determine whether the request was parsed and bound successfully.
+2. Determine whether the caller is authenticated.
+3. Determine whether the caller has permission for the resource and action.
+4. Determine whether the resource exists and its current state allows the action.
+5. Distinguish business rejections from concurrency conflicts and technical failures.
+6. Select the status code according to HTTP semantics and the published contract.
+7. Select HTML or JSON formatting matching the client.
+8. Return a stable error code, safe message, and appropriate trace identifier.
+9. Verify data remains consistent after failure.
+10. Write tests for status, body, headers, and use-case side effects.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Ánh xạ lỗi sang HTTP status là một phần của thiết kế hợp đồng Web MVC. Hãy phân biệt lỗi request, validation, authentication, authorization, tài nguyên không tồn tại, từ chối nghiệp vụ, xung đột đồng thời và lỗi hạ tầng trước khi chọn mã phản hồi. `400`, `401`, `403`, `404`, `409`, `422`, `500`, `503` và các mã liên quan có ngữ nghĩa riêng, không nên dùng thay thế tùy tiện.
+Mapping errors to HTTP status codes is part of designing a Web MVC contract. Distinguish request errors, validation, authentication, authorization, missing resources, business rejections, concurrency conflicts, and infrastructure failures before choosing a response code. `400`, `401`, `403`, `404`, `409`, `422`, `500`, `503`, and related codes have specific semantics and should not be swapped arbitrarily.
 
-Giữ quy tắc nghiệp vụ độc lập với HTTP; ánh xạ lỗi ở Controller hoặc exception handler; trả Problem Details hoặc HTML phù hợp; không làm lộ thông tin nội bộ; và kiểm thử cả response lẫn trạng thái dữ liệu. Nhờ đó, client có thể xử lý lỗi đúng cách, người dùng hiểu bước tiếp theo và hệ thống vận hành dễ quan sát hơn.
+Keep business rules independent of HTTP; map errors in the Controller or exception handler; return appropriate Problem Details or HTML; avoid leaking internal information; and test both the response and data state. As a result, clients can handle errors properly, users understand the next step, and the system becomes easier to observe in operation.

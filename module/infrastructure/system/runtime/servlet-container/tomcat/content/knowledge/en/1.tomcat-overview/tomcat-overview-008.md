@@ -1,51 +1,51 @@
-# Phân biệt Tomcat với Apache HTTP Server, Jetty và Netty
+# Distinguishing Tomcat from Apache HTTP Server, Jetty, and Netty
 
-Trong chương **Tổng quan Tomcat**, cần phân biệt bốn công nghệ thường xuất hiện trong kiến trúc web Java: Apache Tomcat, Apache HTTP Server, Eclipse Jetty và Netty. Chúng có thể cùng tham gia xử lý một yêu cầu HTTP, nhưng đảm nhiệm những vai trò khác nhau. Tomcat và Jetty cung cấp môi trường chạy ứng dụng theo Servlet API; Apache HTTP Server là web server đa dụng thường đứng ở lớp biên; Netty là framework mạng bất đồng bộ để xây dựng dịch vụ giao thức.
+In the **Tomcat Overview** chapter, it is important to distinguish four technologies that frequently appear in Java web architectures: Apache Tomcat, Apache HTTP Server, Eclipse Jetty, and Netty. They can participate together in handling an HTTP request, yet they perform different roles. Tomcat and Jetty provide runtime environments for applications under the Servlet API; Apache HTTP Server is a general-purpose web server that usually sits at the edge; Netty is an asynchronous networking framework for building protocol services.
 
-Điểm phân biệt quan trọng nhất là **ứng dụng cần một servlet container, một web server phía trước hay một framework để tự xây dựng tầng mạng**. Tên gọi “server” hoặc khả năng nhận HTTP không đủ để kết luận hai sản phẩm thay thế trực tiếp cho nhau.
+The most important distinction is **whether the application needs a servlet container, a front-end web server, or a framework to build the network layer directly**. Sharing the name "server" or the ability to accept HTTP is not enough to conclude two products directly replace each other.
 
-## 1. Nhìn nhanh bốn công nghệ
+## 1. Quick overview of the four technologies
 
-| Công nghệ | Vai trò chính | Chạy ứng dụng Servlet/Jakarta Servlet? | Cách sử dụng thường gặp |
+| Technology | Primary role | Runs Servlet/Jakarta Servlet apps? | Common usage |
 |---|---|---|---|
-| **Apache Tomcat** | HTTP server và servlet container cho ứng dụng Java web | Có | Triển khai ứng dụng WAR, chạy ứng dụng Spring MVC hoặc ứng dụng dùng Servlet API |
-| **Apache HTTP Server (httpd)** | Web server đa dụng, reverse proxy và điểm kết thúc TLS | Không trực tiếp | Phục vụ nội dung tĩnh, định tuyến và chuyển tiếp yêu cầu tới Tomcat hoặc dịch vụ phía sau |
-| **Eclipse Jetty** | HTTP server và servlet container viết bằng Java | Có | Chạy ứng dụng Servlet, triển khai WAR hoặc nhúng server vào ứng dụng Java |
-| **Netty** | Framework mạng bất đồng bộ, hướng sự kiện | Không mặc định | Xây dựng HTTP server chuyên biệt, TCP/UDP service, gateway hoặc giao thức tùy chỉnh |
+| **Apache Tomcat** | HTTP server and servlet container for Java web applications | Yes | Deploying WAR applications, running Spring MVC apps or Servlet API apps |
+| **Apache HTTP Server (httpd)** | General-purpose web server, reverse proxy, and TLS termination point | Not directly | Serving static content, routing, and forwarding requests to Tomcat or downstream services |
+| **Eclipse Jetty** | HTTP server and servlet container written in Java | Yes | Running Servlet applications, deploying WARs, or embedding a server in Java apps |
+| **Netty** | Asynchronous, event-driven networking framework | Not by default | Building specialized HTTP servers, TCP/UDP services, gateways, or custom protocols |
 
-Bảng trên mô tả vai trò cốt lõi. Một sản phẩm có thể cung cấp thêm tính năng hoặc được tích hợp với thư viện khác, nhưng điều đó không làm thay đổi lớp kiến trúc mà nó được thiết kế để giải quyết.
+The table describes core roles. A product can add extra features or be integrated with other libraries, but that does not change the architectural layer it was designed to address.
 
-## 2. Apache Tomcat: môi trường chạy ứng dụng Servlet
+## 2. Apache Tomcat: runtime environment for Servlet applications
 
-Tomcat là một servlet container cho ứng dụng web Java. Nó nhận kết nối HTTP thông qua connector, chuyển yêu cầu tới thành phần xử lý Servlet, quản lý vòng đời servlet và các đối tượng liên quan như request, response, session, filter và listener. Tomcat cũng có thể phục vụ nội dung tĩnh và cung cấp một HTTP connector để ứng dụng truy cập trực tiếp.
+Tomcat is a servlet container for Java web applications. It accepts HTTP connections through connectors, passes requests to Servlet handlers, and manages servlet lifecycles and related objects such as request, response, session, filters, and listeners. Tomcat can also serve static content and provides an HTTP connector for direct application access.
 
-Khi triển khai một ứng dụng WAR, Tomcat nạp ứng dụng vào một web context, tạo môi trường thực thi và ánh xạ URL tới servlet tương ứng. Ứng dụng có thể dùng Servlet API trực tiếp hoặc dựa trên framework như Spring MVC. Framework đảm nhiệm phần cấu trúc ứng dụng; Tomcat cung cấp môi trường Servlet mà framework cần.
+When deploying a WAR application, Tomcat loads the application into a web context, creates the execution environment, and maps URLs to matching servlets. Applications can use the Servlet API directly or build on frameworks such as Spring MVC. The framework handles application structure; Tomcat provides the Servlet environment the framework needs.
 
-Một số thành phần thường được nhắc đến trong kiến trúc Tomcat:
+Several components commonly mentioned in Tomcat's architecture:
 
-- **Catalina** quản lý servlet container, engine, host, context và vòng đời ứng dụng.
-- **Coyote** cung cấp connector và xử lý giao tiếp mạng với các giao thức được cấu hình.
-- **Jasper** xử lý JavaServer Pages khi ứng dụng sử dụng JSP.
+- **Catalina** manages the servlet container, engine, host, context, and application lifecycle.
+- **Coyote** provides connectors and handles network communication for configured protocols.
+- **Jasper** processes JavaServer Pages when the application uses JSP.
 
-Tomcat phù hợp khi ứng dụng cần môi trường Servlet tiêu chuẩn, cách triển khai WAR quen thuộc, quản lý session và tích hợp với hệ sinh thái Java web. Tomcat không phải một máy chủ triển khai đầy đủ toàn bộ nền tảng Jakarta EE; cần kiểm tra API mà ứng dụng yêu cầu trước khi chọn runtime.
+Tomcat fits when an application needs a standard Servlet environment, familiar WAR deployment, session management, and integration with the Java web ecosystem. Tomcat is not a full implementation of the entire Jakarta EE platform; check the APIs the application requires before choosing a runtime.
 
-## 3. Apache HTTP Server: web server và reverse proxy
+## 3. Apache HTTP Server: web server and reverse proxy
 
-Apache HTTP Server, thường được gọi là **httpd**, là web server đa dụng của Apache Software Foundation. Nó được sử dụng để tiếp nhận kết nối từ trình duyệt, phục vụ file tĩnh, cấu hình virtual host, xử lý TLS và chuyển tiếp yêu cầu tới các dịch vụ phía sau thông qua các module.
+Apache HTTP Server, commonly known as **httpd**, is a general-purpose web server from the Apache Software Foundation. It is used to accept browser connections, serve static files, configure virtual hosts, handle TLS, and forward requests to backend services through modules.
 
-httpd không cung cấp servlet container và không thực thi trực tiếp vòng đời Servlet. Vì vậy, đặt một file WAR vào thư mục của httpd không làm ứng dụng Java web chạy được. Nếu ứng dụng cần Servlet API, một runtime như Tomcat hoặc Jetty vẫn phải đảm nhiệm phần đó.
+httpd does not provide a servlet container and does not execute the Servlet lifecycle directly. Therefore, dropping a WAR file into httpd's directory will not run a Java web application. If the application requires the Servlet API, a runtime such as Tomcat or Jetty is still needed for that part.
 
-Một cách triển khai phổ biến là đặt httpd phía trước Tomcat:
+A common deployment pattern places httpd in front of Tomcat:
 
-1. Trình duyệt kết nối tới httpd bằng HTTPS.
-2. httpd chọn virtual host và áp dụng chính sách ở lớp biên.
-3. Module proxy chuyển tiếp yêu cầu tới connector HTTP nội bộ của Tomcat.
-4. Tomcat định tuyến yêu cầu tới ứng dụng web và trả response.
-5. httpd chuyển response về trình duyệt.
+1. The browser connects to httpd over HTTPS.
+2. httpd selects the virtual host and enforces edge policies.
+3. A proxy module forwards the request to Tomcat's internal HTTP connector.
+4. Tomcat routes the request to the web application and returns a response.
+5. httpd forwards the response back to the browser.
 
-Mô hình này có thể hữu ích khi muốn tập trung cấu hình TLS, phục vụ một phần nội dung tĩnh, áp dụng quy tắc định tuyến hoặc kết hợp nhiều backend. Nó cũng tạo thêm một hop mạng và một thành phần cần cấu hình, giám sát, cập nhật. Nếu Tomcat đã đáp ứng đầy đủ yêu cầu về kết nối, TLS và vận hành, hệ thống có thể cho phép client kết nối trực tiếp tới Tomcat.
+This pattern is useful when you want to centralize TLS configuration, serve part of the static content, enforce routing rules, or combine multiple backends. It also adds a network hop and an extra component to configure, monitor, and patch. If Tomcat already satisfies connection, TLS, and operational requirements, a system can allow clients to connect directly to Tomcat.
 
-Ví dụ cấu hình reverse proxy HTTP tối giản (giả sử các module proxy cần thiết đã được nạp):
+Example of a minimal HTTP reverse proxy configuration (assuming required proxy modules are loaded):
 
 ~~~apache
 <VirtualHost *:443>
@@ -57,83 +57,83 @@ Ví dụ cấu hình reverse proxy HTTP tối giản (giả sử các module pro
 </VirtualHost>
 ~~~
 
-Đây là ví dụ minh họa luồng chuyển tiếp, chưa phải cấu hình HTTPS hoàn chỉnh: triển khai thực tế còn cần cấu hình chứng chỉ, khóa, phiên bản TLS, quyền truy cập, timeout, giới hạn kích thước request và chính sách log. Backend cũng cần được giới hạn truy cập phù hợp để người dùng không thể bỏ qua lớp proxy nếu kiến trúc yêu cầu mọi request phải đi qua httpd.
+This example illustrates forwarding flow and is not a complete HTTPS configuration: real deployments still need certificates, keys, TLS versions, access controls, timeouts, request size limits, and logging policies. Backend access should also be appropriately restricted so users cannot bypass the proxy layer if the architecture requires all requests to go through httpd.
 
-## 4. Eclipse Jetty: servlet container Java thay thế Tomcat
+## 4. Eclipse Jetty: a Java servlet container alternative to Tomcat
 
-Jetty là HTTP server và servlet container viết bằng Java. Ở cấp độ kiến trúc, Jetty gần Tomcat hơn Apache HTTP Server và Netty: cả Jetty lẫn Tomcat đều có thể cung cấp Servlet API để chạy ứng dụng Java web.
+Jetty is an HTTP server and servlet container written in Java. Architecturally, Jetty is closer to Tomcat than to Apache HTTP Server or Netty: both Jetty and Tomcat can provide the Servlet API to run Java web applications.
 
-Jetty có thể chạy độc lập hoặc được nhúng vào một ứng dụng Java. Cách nhúng cho phép ứng dụng khởi tạo server, cấu hình connector, context và handler bằng code hoặc cấu hình đi kèm ứng dụng. Jetty cũng hỗ trợ triển khai ứng dụng web theo mô hình server độc lập; khả năng cụ thể phụ thuộc phiên bản và các module được bật.
+Jetty can run standalone or be embedded inside a Java application. Embedding lets the application instantiate the server and configure connectors, contexts, and handlers via code or bundled configuration. Jetty also supports deploying web applications in a standalone server model; exact capabilities depend on the version and enabled modules.
 
-Những điểm thường khiến đội phát triển cân nhắc Jetty:
+Points that often lead teams to consider Jetty:
 
-- **Thiết kế module:** chỉ bật các thành phần cần thiết, giúp cấu hình runtime theo nhu cầu ứng dụng.
-- **Khả năng nhúng:** thuận tiện khi một ứng dụng cần đóng gói và điều khiển vòng đời HTTP server cùng tiến trình.
-- **Hệ sinh thái Servlet:** phù hợp với ứng dụng dùng Servlet API, nếu phiên bản Jetty được chọn tương thích với phiên bản API mà ứng dụng yêu cầu.
-- **Tích hợp giao thức web:** có thể cấu hình các tính năng HTTP và WebSocket theo module, phiên bản và nhu cầu triển khai.
+- **Modular design:** enable only the components needed, helping tailor the runtime to application needs.
+- **Embeddability:** convenient when an application needs to package and control the HTTP server lifecycle within the same process.
+- **Servlet ecosystem:** fits applications using the Servlet API, provided the chosen Jetty version matches the API version the application requires.
+- **Web protocol integration:** HTTP and WebSocket features can be configured according to modules, versions, and deployment needs.
 
-Tomcat và Jetty không nên được phân biệt bằng một khẳng định chung như “một cái nhanh hơn” hoặc “một cái nhẹ hơn”. Hiệu năng và mức tiêu thụ tài nguyên phụ thuộc vào phiên bản, cấu hình, thư viện, mô hình tải, cách xử lý I/O, ứng dụng và môi trường chạy. Cần benchmark trên workload đại diện nếu hiệu năng là tiêu chí quyết định.
+Tomcat and Jetty should not be distinguished by sweeping claims such as "one is faster" or "one is lighter." Performance and resource consumption depend on version, configuration, libraries, workload patterns, I/O handling, application code, and execution environment. Benchmark on a representative workload if performance is a deciding criterion.
 
-Khi chuyển ứng dụng từ Tomcat sang Jetty, hãy kiểm tra phiên bản Servlet/Jakarta Servlet, cách đóng gói và triển khai, JSP nếu có, WebSocket, cấu hình bảo mật, session, JNDI, classloader, logging và các extension phụ thuộc riêng vào Tomcat. Cùng triển khai được Servlet API không có nghĩa mọi cấu hình hoặc hành vi đặc thù của hai runtime đều giống nhau.
+When migrating an application from Tomcat to Jetty, check Servlet/Jakarta Servlet versions, packaging and deployment methods, JSP if used, WebSocket, security configuration, sessions, JNDI, classloaders, logging, and extensions tied specifically to Tomcat. Supporting the same Servlet API does not mean every configuration or runtime-specific behavior is identical.
 
-## 5. Netty: framework mạng bất đồng bộ
+## 5. Netty: asynchronous networking framework
 
-Netty là framework mạng hướng sự kiện dành cho Java. Nó cung cấp các abstraction để quản lý kết nối, byte buffer, pipeline xử lý và I/O bất đồng bộ dựa trên event loop. Nhà phát triển có thể xây dựng server hoặc client cho TCP, UDP, HTTP và giao thức tùy chỉnh.
+Netty is an event-driven networking framework for Java. It provides abstractions for managing connections, byte buffers, processing pipelines, and event-loop-based asynchronous I/O. Developers can build servers or clients for TCP, UDP, HTTP, and custom protocols.
 
-Netty không phải servlet container. Một ứng dụng Netty thông thường không tự có ServletContext, HttpServletRequest, HttpServletResponse, cơ chế triển khai WAR hay vòng đời Servlet. Nếu muốn cung cấp một HTTP endpoint bằng Netty, nhà phát triển cần xây dựng pipeline xử lý HTTP hoặc sử dụng một framework ở tầng cao hơn được thiết kế trên Netty.
+Netty is not a servlet container. A typical Netty application does not automatically have `ServletContext`, `HttpServletRequest`, `HttpServletResponse`, WAR deployment, or Servlet lifecycles. To expose an HTTP endpoint with Netty, developers must build an HTTP processing pipeline or use a higher-level framework designed on top of Netty.
 
-Ví dụ, một pipeline Netty có thể gồm các bước:
+For example, a Netty pipeline might consist of these steps:
 
-1. Giải mã byte nhận được thành thông điệp của giao thức.
-2. Xử lý thông điệp qua các handler trong pipeline.
-3. Gọi logic nghiệp vụ hoặc chuyển tiếp sang một dịch vụ khác.
-4. Mã hóa kết quả thành byte và ghi bất đồng bộ về kết nối.
+1. Decode incoming bytes into protocol messages.
+2. Process messages through handlers in the pipeline.
+3. Invoke business logic or forward to another service.
+4. Encode the result into bytes and write it asynchronously back to the connection.
 
-Netty phù hợp khi hệ thống cần kiểm soát chi tiết luồng I/O, hỗ trợ nhiều kết nối đồng thời, xây dựng gateway, proxy, messaging service hoặc giao thức riêng. Đổi lại, đội phát triển phải tự quyết định nhiều vấn đề mà servlet container thường cung cấp sẵn, chẳng hạn routing, quản lý request scope, session web, tích hợp filter/interceptor, bảo mật endpoint và quy ước triển khai.
+Netty fits when a system needs fine-grained control over I/O flows, high concurrency across connections, or custom gateways, proxies, messaging services, or protocols. In return, the development team must explicitly decide many concerns a servlet container typically provides out of the box, such as routing, request-scoped management, web sessions, filter/interceptor integration, endpoint security, and deployment conventions.
 
-Một ứng dụng Spring WebFlux có thể sử dụng Reactor Netty làm runtime mạng. Trong trường hợp đó, cần phân biệt framework web, runtime mạng và Servlet API: ứng dụng reactive chạy trên Netty không vì thế trở thành ứng dụng Servlet chạy trên Tomcat.
+A Spring WebFlux application can use Reactor Netty as its network runtime. In that case, distinguish the web framework, network runtime, and Servlet API: a reactive application running on Netty does not thereby become a Servlet application running on Tomcat.
 
-## 6. So sánh theo lớp kiến trúc
+## 6. Comparison by architectural layer
 
-| Tiêu chí | Tomcat | Apache HTTP Server | Jetty | Netty |
+| Criterion | Tomcat | Apache HTTP Server | Jetty | Netty |
 |---|---|---|---|---|
-| Lớp chính | Servlet container | Web server / reverse proxy | Servlet container / HTTP server | Network framework |
-| Ngôn ngữ triển khai cốt lõi | Java | C | Java | Java |
-| Nhận HTTP | Có, qua connector | Có | Có | Có thể xây dựng qua pipeline/handler |
-| Servlet API | Có | Không | Có | Không mặc định |
-| Chạy WAR | Có | Không | Có, tùy cấu hình và module | Không theo cơ chế servlet container |
-| Quản lý vòng đời Servlet | Có | Không | Có | Không |
-| Phục vụ file tĩnh | Có | Có, là một chức năng phổ biến | Có thể cấu hình | Do ứng dụng/handler triển khai |
-| Reverse proxy | Có thể tham gia kiến trúc proxy qua cấu hình hoặc thành phần bổ sung; không phải vai trò phổ biến nhất | Là vai trò phổ biến | Có thể xây dựng qua module/handler phù hợp | Có thể lập trình thành proxy |
-| Nhúng vào ứng dụng Java | Có thể nhúng | Không phải mô hình nhúng Java | Là một thế mạnh phổ biến | Là framework được nhúng trong ứng dụng Java |
-| Mức trừu tượng | Cao cho ứng dụng Servlet | Cao cho web server và proxy | Cao cho ứng dụng Servlet/HTTP | Thấp hơn; kiểm soát chi tiết pipeline mạng |
+| Primary layer | Servlet container | Web server / reverse proxy | Servlet container / HTTP server | Network framework |
+| Core implementation language | Java | C | Java | Java |
+| Accepts HTTP | Yes, via connector | Yes | Yes | Can be built via pipeline/handlers |
+| Servlet API | Yes | No | Yes | Not by default |
+| Runs WARs | Yes | No | Yes, depending on config and modules | Not via servlet container mechanism |
+| Manages Servlet lifecycle | Yes | No | Yes | No |
+| Serves static files | Yes | Yes, a common function | Configurable | Implemented by application/handlers |
+| Reverse proxy | Can participate in proxy setups via config or add-ons; not its most common role | A common role | Can be built via appropriate modules/handlers | Can be programmed as a proxy |
+| Embeddable in Java apps | Embeddable | Not a Java embedding model | A common strength | A framework embedded in Java apps |
+| Abstraction level | High for Servlet applications | High for web servers and proxies | High for Servlet/HTTP applications | Lower; fine-grained network pipeline control |
 
-Không nên đọc cột “Có” như một cam kết rằng mọi tính năng đều bật mặc định. Tính năng thực tế còn phụ thuộc phiên bản, module, connector, thư viện và cấu hình triển khai.
+Do not read a "Yes" column as a guarantee that every feature is enabled by default. Actual behavior still depends on version, modules, connectors, libraries, and deployment configuration.
 
-## 7. Các mô hình triển khai thường gặp
+## 7. Common deployment patterns
 
-### 7.1. Client kết nối trực tiếp tới Tomcat
+### 7.1. Client connects directly to Tomcat
 
 ~~~mermaid
 flowchart LR
-    C[Browser / API client] -->|HTTP hoặc HTTPS| T[Tomcat connector]
+    C[Browser / API client] -->|HTTP or HTTPS| T[Tomcat connector]
     T --> A[Java web application]
 ~~~
 
-Mô hình này đơn giản, ít thành phần và phù hợp với hệ thống nhỏ hoặc môi trường mà Tomcat có thể trực tiếp đảm nhiệm các yêu cầu mạng. Cần cấu hình connector, TLS, giới hạn kết nối, logging và bề mặt truy cập phù hợp với môi trường triển khai.
+This pattern is simple, has few components, and suits small systems or environments where Tomcat can directly handle network requirements. Configure connectors, TLS, connection limits, logging, and access exposure appropriately for the deployment environment.
 
-### 7.2. Apache HTTP Server đứng trước Tomcat
+### 7.2. Apache HTTP Server in front of Tomcat
 
 ~~~mermaid
 flowchart LR
     C[Browser / API client] -->|HTTPS| H[Apache HTTP Server]
-    H -->|Reverse proxy HTTP| T[Tomcat]
+    H -->|HTTP reverse proxy| T[Tomcat]
     T --> A[Java web application]
 ~~~
 
-httpd xử lý kết nối ở lớp biên và chuyển request tới Tomcat. Cách này hữu ích khi tổ chức muốn tập trung TLS, virtual host, chính sách truy cập, nội dung tĩnh hoặc định tuyến ở một web server chung. Cần đồng bộ timeout, header, giới hạn request và log correlation giữa hai tầng.
+httpd handles connections at the edge and forwards requests to Tomcat. This helps when an organization wants to centralize TLS, virtual hosts, access policies, static content, or routing in one shared web server. Synchronize timeouts, headers, request limits, and log correlation across the two layers.
 
-### 7.3. Ứng dụng Servlet chạy trên Jetty
+### 7.3. Servlet application running on Jetty
 
 ~~~mermaid
 flowchart LR
@@ -142,9 +142,9 @@ flowchart LR
     S --> A[Java web application]
 ~~~
 
-Jetty đảm nhiệm vai trò tương tự Tomcat trong luồng này. Lựa chọn giữa hai runtime dựa trên mức tương thích API, cách triển khai, khả năng nhúng, module cần dùng, kinh nghiệm vận hành và kết quả kiểm thử của ứng dụng.
+Jetty plays a role similar to Tomcat in this flow. Choosing between the two runtimes depends on API compatibility, deployment approach, embedding needs, required modules, operational experience, and application test results.
 
-### 7.4. Dịch vụ mạng xây dựng bằng Netty
+### 7.4. Network service built with Netty
 
 ~~~mermaid
 flowchart LR
@@ -154,49 +154,49 @@ flowchart LR
     H --> D[Database / downstream services]
 ~~~
 
-Netty cung cấp nền tảng I/O và pipeline; logic xử lý giao thức và nghiệp vụ thuộc về ứng dụng hoặc framework xây dựng trên Netty. Đây là cách tiếp cận phù hợp cho dịch vụ chuyên biệt, nhưng cần thiết kế rõ quản lý tài nguyên, backpressure, timeout, xử lý lỗi và quan sát hệ thống.
+Netty provides the I/O foundation and pipeline; protocol handling and business logic belong to the application or framework built on Netty. This approach suits specialized services, though resource management, backpressure, timeouts, error handling, and observability must be explicitly designed.
 
-## 8. Chọn công nghệ theo yêu cầu
+## 8. Choosing technology by requirement
 
-| Nhu cầu | Lựa chọn thường phù hợp | Lý do |
+| Need | Usually appropriate choice | Reason |
 |---|---|---|
-| Chạy ứng dụng Java web sử dụng Servlet API và WAR | Tomcat hoặc Jetty | Cả hai cung cấp servlet container |
-| Cần web server chung để phục vụ file tĩnh, virtual host và reverse proxy | Apache HTTP Server | Được thiết kế cho vai trò web server đa dụng |
-| Muốn nhúng servlet container vào ứng dụng Java | Jetty hoặc Tomcat nhúng | Cho phép điều khiển server từ tiến trình ứng dụng; cần cân nhắc mô hình vận hành |
-| Xây dựng gateway hoặc dịch vụ TCP/UDP/giao thức riêng | Netty | Cung cấp pipeline và I/O bất đồng bộ ở tầng mạng |
-| Ứng dụng Spring MVC truyền thống | Tomcat hoặc Jetty | Ứng dụng chạy trên Servlet API |
-| Ứng dụng Spring WebFlux dùng Reactor Netty | Netty thông qua Reactor Netty | Runtime mạng phục vụ mô hình reactive, không phải Servlet container |
-| Muốn đặt một lớp proxy phía trước nhiều ứng dụng Java | Apache HTTP Server hoặc một reverse proxy phù hợp khác | Tách lớp tiếp nhận request khỏi runtime ứng dụng |
+| Running Java web apps using Servlet API and WARs | Tomcat or Jetty | Both provide a servlet container |
+| Needing a general web server for static files, virtual hosts, and reverse proxying | Apache HTTP Server | Designed for general-purpose web server roles |
+| Wanting to embed a servlet container in a Java app | Jetty or embedded Tomcat | Lets the application process control the server; evaluate operational model |
+| Building a gateway or TCP/UDP/custom protocol service | Netty | Provides network-layer pipelines and asynchronous I/O |
+| Traditional Spring MVC application | Tomcat or Jetty | Application runs on the Servlet API |
+| Spring WebFlux application using Reactor Netty | Netty via Reactor Netty | Network runtime serving reactive model, not a Servlet container |
+| Wanting a proxy layer in front of multiple Java apps | Apache HTTP Server or another suitable reverse proxy | Separates request reception from application runtimes |
 
-Trước khi chọn, hãy trả lời các câu hỏi sau:
+Before choosing, answer these questions:
 
-1. Ứng dụng có phụ thuộc Servlet API, JSP, WAR hoặc thư viện yêu cầu một servlet container cụ thể không?
-2. Có cần một web server độc lập ở lớp biên để phục vụ file tĩnh, kết thúc TLS, virtual host hay reverse proxy không?
-3. Ứng dụng cần chạy độc lập hay muốn nhúng HTTP server vào tiến trình Java?
-4. Đội ngũ có cần kiểm soát trực tiếp event loop, channel và pipeline mạng không?
-5. Phiên bản runtime có tương thích với Java, Servlet/Jakarta Servlet, framework và thư viện của ứng dụng không?
-6. Ai chịu trách nhiệm cập nhật bảo mật, cấu hình TLS, quản lý chứng chỉ, log, metrics, tracing và xử lý sự cố cho từng thành phần?
+1. Does the application depend on the Servlet API, JSP, WAR packaging, or libraries requiring a specific servlet container?
+2. Is a standalone edge web server needed for static files, TLS termination, virtual hosts, or reverse proxying?
+3. Should the application run standalone or embed the HTTP server inside the Java process?
+4. Does the team need direct control over event loops, channels, and network pipelines?
+5. Is the runtime version compatible with Java, Servlet/Jakarta Servlet, frameworks, and application libraries?
+6. Who is responsible for security updates, TLS configuration, certificate management, logs, metrics, tracing, and troubleshooting for each component?
 
-## 9. Những nhầm lẫn thường gặp
+## 9. Common misconceptions
 
-**“Apache Tomcat và Apache HTTP Server là cùng một sản phẩm.”** Hai sản phẩm cùng thuộc hệ sinh thái Apache nhưng có mục tiêu khác nhau. Tomcat chạy ứng dụng Servlet; httpd là web server đa dụng. Chúng có thể phối hợp trong một kiến trúc.
+**"Apache Tomcat and Apache HTTP Server are the same product."** Both belong to the Apache ecosystem, yet they have different goals. Tomcat runs Servlet applications; httpd is a general-purpose web server. They can work together in one architecture.
 
-**“Apache HTTP Server có thể chạy WAR vì nó là web server.”** HTTP server nhận và phục vụ HTTP không đồng nghĩa với việc thực thi Servlet. WAR cần một servlet container như Tomcat hoặc Jetty.
+**"Apache HTTP Server can run WAR files because it is a web server."** Accepting and serving HTTP does not mean executing Servlets. A WAR requires a servlet container such as Tomcat or Jetty.
 
-**“Jetty chỉ là thư viện nhúng, còn Tomcat mới là server.”** Jetty có thể chạy độc lập và triển khai ứng dụng web; khả năng nhúng là một lựa chọn sử dụng quan trọng của Jetty.
+**"Jetty is only an embedded library, whereas Tomcat is a server."** Jetty can run standalone and deploy web applications; embedding is simply an important usage option for Jetty.
 
-**“Netty là một servlet container nhanh hơn Tomcat.”** Netty và Tomcat ở các lớp trừu tượng khác nhau. Netty là framework mạng; Tomcat cung cấp môi trường Servlet. Muốn so sánh phải xác định cùng loại workload và cùng chức năng ứng dụng cần thực hiện.
+**"Netty is a servlet container that is faster than Tomcat."** Netty and Tomcat sit at different abstraction layers. Netty is a networking framework; Tomcat provides a Servlet environment. Any comparison must define the exact same workload and application functionality.
 
-**“Dùng Apache HTTP Server trước Tomcat luôn làm hệ thống tốt hơn.”** Thêm proxy có thể giải quyết yêu cầu về TLS, định tuyến hoặc chính sách lớp biên, nhưng cũng tăng số thành phần, độ trễ và công việc vận hành. Chỉ nên thêm khi kiến trúc có nhu cầu rõ ràng.
+**"Putting Apache HTTP Server in front of Tomcat always makes a system better."** Adding a proxy can solve TLS, routing, or edge-policy needs, but it also adds components, latency, and operational work. Add it only when the architecture has a clear need.
 
-**“Cứ hỗ trợ HTTP là có thể thay thế nhau.”** HTTP chỉ là giao thức trao đổi. Khả năng chạy Servlet, triển khai WAR, quản lý session, định tuyến, xử lý I/O và vận hành ứng dụng là những năng lực khác nhau.
+**"Anything supporting HTTP can replace anything else."** HTTP is only the transport protocol. Running Servlets, deploying WARs, managing sessions, routing, handling I/O, and operating applications are distinct capabilities.
 
-## 10. Kết luận về vai trò trong kiến trúc Java web
+## 10. Architectural takeaway in Java web systems
 
-Hãy nhớ mối quan hệ theo lớp:
+Keep the layered relationship in mind:
 
-- **Tomcat và Jetty** là hai lựa chọn servlet container để chạy ứng dụng Java web dựa trên Servlet API.
-- **Apache HTTP Server** thường đứng ở lớp web server hoặc reverse proxy, có thể chuyển tiếp yêu cầu tới Tomcat hay Jetty.
-- **Netty** cung cấp nền tảng I/O bất đồng bộ để xây dựng dịch vụ mạng; ứng dụng tự định nghĩa pipeline và cách xử lý giao thức.
+- **Tomcat and Jetty** are two servlet container choices for running Java web applications built on the Servlet API.
+- **Apache HTTP Server** typically sits at the web server or reverse proxy layer and can forward requests to Tomcat or Jetty.
+- **Netty** provides an asynchronous I/O foundation for building network services; the application defines the pipeline and protocol handling itself.
 
-Khi đọc một sơ đồ kiến trúc, hãy xác định thành phần nào nhận kết nối từ client, thành phần nào thực thi Servlet, và thành phần nào triển khai logic giao thức ở mức thấp. Phân biệt được ba trách nhiệm đó giúp chọn đúng runtime, tránh cấu hình trùng chức năng và khoanh vùng sự cố nhanh hơn.
+When reading an architecture diagram, identify which component accepts client connections, which executes Servlets, and which implements low-level protocol logic. Separating those three responsibilities helps choose the right runtime, avoid duplicating functionality, and narrow down incidents faster.

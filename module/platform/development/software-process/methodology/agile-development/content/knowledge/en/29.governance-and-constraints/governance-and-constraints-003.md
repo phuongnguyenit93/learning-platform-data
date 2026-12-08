@@ -1,808 +1,808 @@
-# Quản lý rủi ro bằng bàn giao nhỏ cùng phản hồi sớm
+# Managing Risk Through Small Deliveries and Early Feedback
 
-Một nhóm phát triển nền tảng học Java được giao xây tính năng **thi trực tuyến và cấp chứng nhận hoàn thành khóa học**. Kế hoạch ban đầu kéo dài ba tháng: nhóm thiết kế toàn bộ ngân hàng câu hỏi, hệ thống chấm điểm, phát hành chứng nhận, phân quyền giảng viên, báo cáo và tích hợp nhà cung cấp gửi email, rồi mới cho học viên dùng. Đến tháng cuối, nhóm mới phát hiện ba vấn đề: học viên hiểu nhầm trạng thái nộp bài, việc gửi sự kiện hoàn thành bị lặp làm cấp hai chứng nhận, và một số tài khoản có thể truy cập kết quả của người khác.
+A team building a Java learning platform was tasked with creating an **online exam and course-completion certification** feature. The initial plan spanned three months: the team designed the full question bank, grading engine, certificate issuance, instructor permissions, reports, and email-provider integration before letting learners touch anything. In the final month, they discovered three problems: learners misunderstood submission status, duplicate completion events issued two certificates, and certain accounts could access other learners' results.
 
-Một cách ứng phó phản xạ là thêm nhiều cuộc họp phê duyệt, biểu mẫu và cổng kiểm tra cuối dự án. Những biện pháp đó có thể phát hiện một số lỗi, nhưng **không thay thế được việc kiểm chứng giả định khi còn dễ thay đổi**.
+A reflexive reaction is adding more sign-off meetings, forms, and end-of-project inspection gates. Those measures catch some defects, yet **cannot replace validating assumptions while changes are still cheap**.
 
-Nhóm có thể chọn cách khác: trước tiên giao một **lát nhỏ nhưng trọn vẹn** — học viên được phép làm một bài kiểm tra ngắn, nộp, nhận kết quả đúng và được bảo vệ dữ liệu — rồi thử trong phạm vi an toàn. Sau đó nhóm kiểm chứng luồng cấp chứng nhận qua một trường hợp thật, kiểm thử bản tin gửi trùng, mở dần nhóm học viên và theo dõi tỷ lệ lỗi, thời gian xử lý cùng trải nghiệm. Mỗi bước vừa tạo giá trị, vừa **làm rõ hoặc giảm một tập rủi ro cụ thể**.
+The team could choose another route: first deliver a **small yet complete vertical slice**—allowing authorized learners to take a short quiz, submit it, receive an accurate result with data protection—and test it within a safe scope. Next, they validate certificate issuance for a single real case, test duplicate event handling, expand learner cohorts gradually, and track error rates, processing time, and user experience. Each step delivers value while **clarifying or reducing a concrete set of risks**.
 
-Điểm then chốt: **bàn giao nhỏ không tự động giảm mọi rủi ro**. Một lỗi phân quyền nghiêm trọng có thể gây hại dù chỉ mở cho một người. Một hệ thống kiểm thử chưa đạt DoD không được hợp thức hóa chỉ vì muốn lấy phản hồi sớm. Quản lý rủi ro theo Agile là **xác định điều chưa biết, đưa bằng chứng đến sớm, giới hạn phạm vi tác động và duy trì những ràng buộc an toàn bắt buộc**.
+The key insight: **small deliveries do not automatically reduce all risks**. A severe authorization flaw can cause harm even if opened to a single user. An insufficiently tested system does not become acceptable merely because the team wanted early feedback. Agile risk management means **identifying unknowns, bringing evidence forward, limiting blast radius, and upholding mandatory safety constraints**.
 
-Bài **“Quản lý rủi ro bằng bàn giao nhỏ cùng phản hồi sớm”** thuộc chương **Quản trị và ràng buộc** của module **AGILE_DEVELOPMENT**. Định hướng module là hiểu giá trị, nguyên tắc Agile qua phản hồi sớm, giao sản phẩm tăng dần và cải tiến liên tục; thực hành user story, backlog, Scrum, Kanban, XP và đo lường dòng công việc để lựa chọn cách phối hợp phù hợp. Trong bối cảnh đó, quản trị tốt không phải đối lập với Agile: **ràng buộc minh bạch và phản hồi nhanh là cách bảo vệ người dùng, ngân sách và giá trị khi điều kiện thay đổi**.
+The lesson **"Managing Risk Through Small Deliveries and Early Feedback"** belongs to the **Governance and Constraints** chapter of **AGILE_DEVELOPMENT**. The module centers on understanding Agile values and principles via early feedback, incremental delivery, and continuous improvement; practicing user stories, backlogs, Scrum, Kanban, XP, and flow metrics to choose effective collaboration models. In this context, sound governance does not oppose Agile: **transparent constraints and fast feedback protect users, budgets, and value when conditions shift**.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích **rủi ro là sự bất định có thể ảnh hưởng mục tiêu**, khác với sự cố đã xảy ra, một giả định chưa kiểm chứng và một phụ thuộc.
-2. Phân loại rủi ro **giá trị, khả năng sử dụng, kỹ thuật, chất lượng, bảo mật, dữ liệu, tuân thủ, tích hợp, vận hành và giao hàng**.
-3. Chọn các **lát dọc nhỏ có thể sử dụng** để tạo Increment, giảm mức độ phơi nhiễm và học trước khi mở rộng đầu tư.
-4. Phân biệt **prototype, spike, MVP, Increment đạt Definition of Done, deploy và release**, để không báo cáo sai mức độ hoàn tất.
-5. Liên kết từng rủi ro với **giả thuyết, phương pháp kiểm chứng, bằng chứng mong muốn, người chịu trách nhiệm và quyết định tiếp theo**.
-6. Thiết kế **release theo giai đoạn** với guardrails, feature flag, nhóm dùng thử, điều kiện dừng và kế hoạch phục hồi phù hợp.
-7. Tích hợp kiểm soát **phân quyền, chất lượng, riêng tư, tương thích và truy vết** vào từng Increment, không đợi “giai đoạn tuân thủ cuối”.
-8. Duy trì một **risk register/decision log gọn nhẹ**, cập nhật qua dữ liệu thật và phân biệt xử lý, chấp nhận rủi ro còn lại hoặc chuyển cấp.
-9. Dùng Scrum, Kanban, XP và flow metrics để **giảm thời gian đến bằng chứng và xử lý điểm nghẽn**, không tối ưu số story points bằng mọi giá.
-10. Thực hành thiết kế một lộ trình giao nhỏ, nhận phản hồi và báo cáo rủi ro cho sản phẩm cụ thể.
+1. Explain **risk as uncertainty that can affect objectives**, distinct from an active issue, an unverified assumption, and a dependency.
+2. Classify risks across **value, usability, technical, quality, security, data, compliance, integration, operations, and delivery**.
+3. Select **small usable vertical slices** to build Increments, reduce exposure, and learn before scaling investment.
+4. Distinguish **prototype, spike, MVP, Increment meeting Definition of Done, deploy, and release**, avoiding inaccurate completion reporting.
+5. Link each risk to its **hypothesis, verification method, expected evidence, owner, and next decision**.
+6. Design **phased releases** with guardrails, feature flags, trial cohorts, stop conditions, and recovery plans.
+7. Build **authorization, quality, privacy, compatibility, and traceability** controls into every Increment instead of waiting for a "final compliance phase."
+8. Maintain a **lightweight risk register / decision log**, updated with real data, distinguishing mitigation, residual risk acceptance, and escalation.
+9. Use Scrum, Kanban, XP, and flow metrics to **shorten time-to-evidence and resolve bottlenecks**, rather than maximizing story points at all costs.
+10. Practice designing a small-delivery, feedback, and risk-reporting roadmap for a concrete product.
 
-## 1. Rủi ro trong phát triển phần mềm là gì?
+## 1. What Is Risk in Software Development?
 
-**Rủi ro (risk)** là ảnh hưởng không chắc chắn lên một hoặc nhiều mục tiêu. Nó có thể liên quan tới cơ hội cũng như tác động bất lợi; trong quản trị phát triển phần mềm, ta thường tập trung vào khả năng **không đạt giá trị, chất lượng, an toàn, thời điểm hoặc nghĩa vụ đã xác định**.
+**Risk** is an uncertain effect on one or more objectives. It can involve upside opportunities as well as adverse impacts; in software governance, focus typically lands on the chance of **missing defined value, quality, safety, timing, or obligations**.
 
-Ví dụ với nền tảng học:
+Learning platform examples:
 
-- Học viên **có thể không cần** bảng xếp hạng dù nhóm đầu tư lớn.
-- Hệ thống **có thể chấm sai** khi một lần làm bài được gửi lại.
-- Dịch vụ email bên ngoài **có thể chậm hoặc mất kết nối** lúc cấp chứng nhận.
-- Một thay đổi API **có thể làm gãy consumer** chưa được nâng cấp.
-- Dữ liệu kết quả **có thể lộ** qua yêu cầu không được kiểm tra quyền.
-- Mốc khai giảng **có thể không đủ thời gian** cho toàn bộ phạm vi mong muốn.
+- Learners **may not need** a leaderboard despite heavy investment.
+- The system **might misgrade** when a submission is retried.
+- An external email service **might slow down or disconnect** during certificate issuance.
+- An API change **might break consumers** that have not upgraded yet.
+- Result data **might leak** through an unchecked request path.
+- The cohort launch date **may leave insufficient time** for the full desired scope.
 
-Rủi ro **không phải** câu khẳng định “sự cố chắc chắn sẽ xảy ra”. Cần nói rõ:
+Risk is **not** a certainty statement that "the incident will definitely happen." Clarify:
 
-- **Nguyên nhân/điều kiện:** điều gì tạo ra bất định?
-- **Sự kiện có thể xảy ra:** chuyện gì có thể xảy ra?
-- **Hệ quả:** nếu xảy ra, mục tiêu nào bị ảnh hưởng?
-- **Dấu hiệu sớm:** làm sao biết mức rủi ro đang tăng?
-- **Cách ứng phó:** làm gì để giảm xác suất, tác động hoặc phát hiện sớm?
+- **Cause / condition:** What creates the uncertainty?
+- **Potential event:** What might happen?
+- **Consequence:** If it occurs, which objective suffers?
+- **Early signals:** How do we know risk exposure is rising?
+- **Response:** What reduces likelihood, impact, or detection lag?
 
-### 1.1. Risk khác issue, assumption và dependency
+### 1.1. Risk vs. Issue, Assumption, and Dependency
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| **Risk — rủi ro** | Điều gì *có thể* xảy ra và gây ảnh hưởng? | “Nếu event được giao trùng, học viên có thể nhận hai chứng nhận.” |
-| **Issue — vấn đề/sự cố hiện hữu** | Điều gì *đã* xảy ra và cần xử lý? | “Trong test, consumer thực sự cấp hai chứng nhận.” |
-| **Assumption — giả định** | Điều ta đang tin nhưng chưa có bằng chứng đủ? | “Học viên cần chứng nhận gửi qua email ngay sau khi thi.” |
-| **Dependency — phụ thuộc** | Việc nào cần dữ liệu, công việc hoặc quyết định từ nơi khác? | “Phải có hợp đồng API của nhà cung cấp email.” |
-| **Constraint — ràng buộc** | Điều kiện nào phải tuân thủ? | “Không được tiết lộ kết quả của học viên khác.” |
-| **Decision — quyết định** | Đã chọn gì trong phạm vi thẩm quyền? | “Consumer phải idempotent theo certificateRequestId.” |
+| **Risk** | What *might* happen and cause impact? | "If events arrive twice, learners might receive two certificates." |
+| **Issue** | What *has already* happened and needs action? | "In testing, the consumer actually issued two certificates." |
+| **Assumption** | What do we believe without sufficient evidence yet? | "Learners need emailed certificates immediately after the exam." |
+| **Dependency** | Which item needs data, work, or a decision from elsewhere? | "Requires the email vendor's API contract." |
+| **Constraint** | Which condition must be respected? | "Must never expose another learner's results." |
+| **Decision** | What was chosen within authority? | "Consumer must be idempotent on certificateRequestId." |
 
-Một phụ thuộc chưa giải quyết có thể **tạo rủi ro chậm bàn giao**, nhưng hai khái niệm không đồng nghĩa. Một issue vừa xảy ra cần quản lý theo quy trình xử lý vấn đề/sự cố, không chỉ được ghi vào danh sách rủi ro rồi chờ Sprint tới.
+An unresolved dependency can **create schedule risk**, yet the two concepts are not identical. An active issue needs immediate problem/incident handling, not just sitting on a risk list until next Sprint.
 
-### 1.2. Cấu trúc câu rủi ro dễ hành động
+### 1.2. An Actionable Risk Statement Structure
 
-> “Vì **[nguyên nhân chưa chắc]**, **[sự kiện]** có thể xảy ra, dẫn tới **[tác động lên mục tiêu]**; tín hiệu cần theo dõi là **[bằng chứng]**.”
+> "Because of **[uncertain condition]**, **[event]** may occur, causing **[impact on objective]**; the signal to watch is **[evidence]**."
 
-**Mơ hồ:** “Có rủi ro hệ thống.”
+**Vague:** "There is system risk."
 
-**Rõ hơn:** “Vì chưa kiểm chứng retry của dịch vụ gửi chứng nhận, cùng một yêu cầu có thể xử lý nhiều lần, gây cấp chứng nhận trùng; theo dõi số lần xử lý lặp và kiểm thử idempotency trước khi release.”
+**Clearer:** "Because certificate email retries have not been tested, a single request may be processed twice and issue duplicate certificates; track duplicate-processing counts and test idempotency before release."
 
-Mục đích không phải câu chữ cầu kỳ. Một câu rõ khiến nhóm biết **phải thử gì sớm**.
+The point is not fancy phrasing. Clear framing tells the team **what to verify early**.
 
-## 2. Vì sao giao trọn một gói lớn làm rủi ro tích tụ?
+## 2. Why Big-Batch Delivery Accumulates Risk
 
-Khi mọi chức năng được xây xong rồi mới tích hợp hoặc kiểm tra với người dùng, nhóm có thể có **nhiều đầu việc đã thực hiện nhưng ít giả định đã được xác nhận**.
+When all features are built before integrating or checking with users, teams end up with **many completed tasks yet few validated assumptions**.
 
-### Những rủi ro của lô công việc lớn
+### Risks of Large Work Batches
 
-1. **Rủi ro giá trị:** nhiều tuần xây thứ người dùng ít cần.
-2. **Rủi ro tích hợp:** các phần được hiểu khác về hợp đồng, lỗi xuất hiện khi ghép.
-3. **Rủi ro chất lượng:** kiểm thử quan trọng bị dồn cuối, khó chẩn đoán nguyên nhân.
-4. **Rủi ro phối hợp:** phụ thuộc và quyết định chưa rõ được phát hiện khi đã gần deadline.
-5. **Rủi ro tài chính:** chi phí đã phát sinh lớn trước khi biết hướng đi có đúng.
-6. **Rủi ro vận hành:** hệ thống chạy được ở môi trường thử nhưng chưa được quan sát tải, lỗi và phục hồi phù hợp.
-7. **Rủi ro tuân thủ:** kiến trúc hoặc dữ liệu được thiết kế mà chưa tính đến nghĩa vụ bắt buộc, dẫn tới làm lại.
+1. **Value risk:** Weeks spent building capabilities users barely need.
+2. **Integration risk:** Teams interpret contracts differently; bugs surface during late assembly.
+3. **Quality risk:** Crucial testing crowds into the end, making root causes hard to isolate.
+4. **Coordination risk:** Unclear dependencies and decisions surface right before the deadline.
+5. **Financial risk:** Large spend incurred before knowing whether the direction works.
+6. **Operational risk:** Software passes test environments without proper load, failure, and recovery observation.
+7. **Compliance risk:** Architecture or data flows get built without mandatory obligations, causing rework.
 
-### So sánh hai cách làm
+### Comparing Two Approaches
 
-| Góc nhìn | Bàn giao toàn bộ một lần | Bàn giao các lát nhỏ có chất lượng |
+| Perspective | Big-Bang Single Delivery | Quality Small-Slice Delivery |
 | --- | --- | --- |
-| **Phản hồi người dùng** | Đến sau khi nhiều giả định được xây thành sản phẩm. | Có thể quan sát sau từng lát đủ điều kiện. |
-| **Kiểm thử tích hợp** | Tập trung vào cuối, nhiều lỗi chồng nhau. | Tích hợp dần, dễ xác định thay đổi gây vấn đề. |
-| **Chi phí đổi hướng** | Có thể cao vì kiến trúc và nội dung đã mở rộng. | Có thể dừng hoặc đổi trước khi triển khai phần lớn phạm vi. |
-| **Phạm vi khi lỗi xuất hiện** | Nhiều chức năng cùng thay đổi. | Thường dễ giới hạn nếu lát nhỏ và rollout có kiểm soát. |
-| **Kiểm soát an toàn** | Dễ trở thành cổng kiểm cuối. | Có thể đưa thành DoD, CI và điều kiện release lặp lại. |
-| **Chi phí phối hợp** | Nhiều bàn giao lớn và đợi ghép. | Cần kỷ luật liên tục, contract và quan sát; không tự miễn phí. |
+| **User feedback** | Arrives after many assumptions are baked into code. | Observed after each eligible slice. |
+| **Integration testing** | Concentrated at the end with overlapping defects. | Integrated continuously; easier to isolate fault-inducing changes. |
+| **Cost of pivoting** | High because architecture and content already expanded. | Can stop or pivot before building most of the scope. |
+| **Blast radius on failure** | Many features change at once. | Easier to bound with small slices and controlled rollouts. |
+| **Safety controls** | Easily becomes a late inspection gate. | Built into DoD, CI, and repeatable release criteria. |
+| **Coordination overhead** | Large handoffs and merge waits. | Demands continuous discipline, contracts, and observability; not free. |
 
-**Quan hệ không tuyệt đối.** Một lát nhỏ nhưng thiết kế sai ranh giới dữ liệu có thể gây rủi ro lớn. Một giải pháp nhiều thành phần có thể cần một số quyết định kiến trúc quan trọng ngay từ đầu. Điều Agile khuyến khích là **đưa bằng chứng và các quyết định quan trọng đến đúng thời điểm, đồng thời không khóa toàn bộ tương lai bằng giả định yếu**.
+**This trade-off is not absolute.** A small slice with flawed data boundaries can still cause severe harm. Multi-component solutions may still require key upfront architectural decisions. Agile encourages **bringing evidence and key decisions forward to the right moment, without locking the entire future on weak assumptions**.
 
-## 3. Hai chiều của rủi ro: điều chưa biết và mức tác động
+## 3. Two Dimensions of Risk: Uncertainty and Impact
 
-Để chọn việc cần học sớm, cần xét cả:
+To pick what to learn early, examine both:
 
-- **Mức bất định:** nhóm có bằng chứng gì, còn bao nhiêu điều chưa hiểu?
-- **Mức tác động nếu sai:** người dùng, dữ liệu, mục tiêu và chi phí chịu hậu quả lớn đến đâu?
+- **Uncertainty:** What evidence does the team have, and how much remains unknown?
+- **Impact if wrong:** How severely are users, data, goals, and costs affected?
 
-Một giả định có tác động rất lớn nhưng đã được xác nhận qua bằng chứng đáng tin có thể cần giám sát khác với một giả định ít tốn kém nhưng chưa rõ.
+A high-impact assumption already backed by strong evidence requires different oversight than a cheap-to-test unknown.
 
-### Ma trận định tính minh họa
+### Illustrative Qualitative Matrix
 
-| | **Tác động thấp** | **Tác động cao** |
+| | **Low Impact** | **High Impact** |
 | --- | --- | --- |
-| **Bất định thấp** | Duy trì kiểm soát thông thường. | Bảo đảm guardrail, theo dõi vì hậu quả nghiêm trọng. |
-| **Bất định cao** | Thử nhanh, chi phí thấp và học sớm. | Ưu tiên giảm rủi ro: bằng chứng, kiểm chứng chuyên môn, lát nhỏ an toàn. |
+| **Low Uncertainty** | Maintain routine controls. | Protect guardrails and monitor due to severe consequences. |
+| **High Uncertainty** | Test fast, cheaply, and learn early. | Prioritize risk reduction: evidence, specialist checks, safe small slices. |
 
-Các mức **cao/thấp** phải có định nghĩa theo bối cảnh. **Không nên dùng màu “đỏ/vàng/xanh” thay cho việc giải thích tác động và cách xử lý**.
+**High/low** tiers must be defined in context. **Never use "red/amber/green" colors as a substitute for explaining impact and mitigation.**
 
-### 3.1. Ví dụ phân loại giả định
+### 3.1. Example Classification of Assumptions
 
-| Giả định hoặc nguy cơ | Bất định | Tác động nếu sai | Phép kiểm tra sớm |
+| Assumption or Hazard | Uncertainty | Impact If Wrong | Early Check |
 | --- | --- | --- | --- |
-| Học viên hiểu thông báo “Đã nộp thành công”. | Cao nếu chưa thử. | Trung bình đến cao vì có thể mất niềm tin. | Thử tác vụ trên giao diện và hành vi nộp thật. |
-| Chứng nhận sẽ không được cấp trùng khi retry. | Cao nếu chưa kiểm thử. | Cao vì tính đúng đắn và vận hành. | Integration test duplicate/retry và đối soát. |
-| Người học muốn huy hiệu trước lời giải đáp án. | Cao. | Thường thấp hơn rủi ro dữ liệu. | Phỏng vấn/prototype để hiểu nhu cầu. |
-| Mọi đường đọc kết quả đều kiểm tra quyền. | Phải được kiểm chứng, không dựa vào niềm tin. | Rất cao trong dữ liệu riêng tư. | Threat review và negative authorization tests. |
-| Nhà cung cấp email đáp ứng ngay mọi lúc. | Tùy bằng chứng vận hành. | Có thể cao khi cấp chứng nhận phụ thuộc trực tiếp. | Thử timeout/retry; thiết kế trải nghiệm khi email trễ. |
+| Learners understand "Submitted successfully." | High if untested. | Medium to high due to trust loss. | Task test on UI and real submit flows. |
+| Certificates won't duplicate on retry. | High if untested. | High for correctness and operations. | Integration duplicate/retry tests and reconciliation. |
+| Learners want badges before answer explanations. | High. | Usually lower than data risk. | Interviews/prototypes to test demand. |
+| Every result-read path checks authorization. | Must be verified, never assumed. | Very high for private data. | Threat review and negative authorization tests. |
+| Email vendor responds instantly at all times. | Depends on operational evidence. | High if issuance depends directly on it. | Timeout/retry tests; design delayed-email UX. |
 
-### 3.2. Không để trung bình che sự cố nghiêm trọng
+### 3.2. Do Not Let Averages Mask Severe Incidents
 
-Một thí nghiệm đạt 95% lượt thao tác tốt vẫn **không chấp nhận được** nếu 5% còn lại có thể lộ dữ liệu cá nhân trái quyền. Rủi ro an toàn và tuân thủ thường cần **giới hạn bắt buộc**, không thể được “bù” bằng số click hoặc doanh thu tốt.
+An experiment succeeding on 95% of actions is **unacceptable** if the remaining 5% exposes private personal data without authorization. Safety and compliance risks typically need **hard guardrails** that good click rates or revenue cannot "offset."
 
-## 4. Phân loại rủi ro để chọn loại phản hồi đúng
+## 4. Classifying Risks to Pick the Right Feedback Loop
 
-Không có một phép thử nào trả lời mọi rủi ro. Có những vấn đề cần người dùng thử, vấn đề khác cần test tự động, chuyên gia bảo mật hoặc diễn tập sự cố.
+No single test answers every risk. Some risks need user observation; others need automated tests, security reviews, or failure drills.
 
-| Nhóm rủi ro | Câu hỏi chính | Kênh phản hồi phù hợp |
+| Risk Category | Key Question | Suitable Feedback Channel |
 | --- | --- | --- |
-| **Nhu cầu/giá trị** | Có thực sự cần tính năng; nó giải quyết vấn đề không? | Phỏng vấn, quan sát, thử lát nhỏ với người dùng phù hợp. |
-| **Usability/khả năng tiếp cận** | Người dùng hiểu và thao tác được không? | Usability test, accessibility review, quan sát nhiệm vụ. |
-| **Nghiệp vụ/tính đúng đắn** | Quy tắc chấm điểm, hoàn thành, cấp chứng nhận có đúng không? | Ví dụ nghiệp vụ, acceptance tests, kiểm thử trường hợp biên. |
-| **Kỹ thuật/kiến trúc** | Có tích hợp, thay đổi và mở rộng an toàn được không? | Spike, contract tests, thử thay đổi tương thích. |
-| **Bảo mật/dữ liệu** | Có truy cập trái quyền, lộ dữ liệu, mất toàn vẹn không? | Threat modeling, negative tests, review chuyên môn. |
-| **Tuân thủ** | Nghĩa vụ áp dụng có được đáp ứng và chứng minh không? | Làm rõ với người có thẩm quyền; kiểm soát và bằng chứng được lưu. |
-| **Vận hành/độ tin cậy** | Lỗi, tải, retry, khôi phục có vận hành được không? | Load/resilience tests, telemetry, diễn tập thích hợp. |
-| **Bên thứ ba/phụ thuộc** | Hợp đồng và API đối tác có ổn định không? | Contract/integration tests, thử timeout, thỏa thuận fallback. |
-| **Delivery/tiến độ** | Có đủ capacity và thứ tự phạm vi cho mốc thật không? | Flow metrics, forecast có giả định, slicing và cập nhật backlog. |
-| **Thay đổi tổ chức** | Những người triển khai có cùng mục tiêu và thẩm quyền không? | Working agreement, decision log, kiểm tra blocked time. |
+| **Desirability / value** | Is the feature genuinely needed; does it solve the problem? | Interviews, observation, small-slice trials with target users. |
+| **Usability / accessibility** | Do users understand and complete the task? | Usability tests, accessibility reviews, task observation. |
+| **Business / correctness** | Are grading, completion, and certificate rules right? | Business examples, acceptance tests, boundary testing. |
+| **Technical / architecture** | Can we integrate, evolve, and scale safely? | Spikes, contract tests, compatibility checks. |
+| **Security / data** | Is there unauthorized access, data leaks, or integrity loss? | Threat modeling, negative tests, specialist review. |
+| **Compliance** | Are applicable obligations met and provable? | Clarify with authorities; retain controls and evidence. |
+| **Operations / reliability** | Can errors, load, retries, and recovery be handled? | Load/resilience tests, telemetry, targeted drills. |
+| **Third-party / dependencies** | Are partner contracts and APIs stable? | Contract/integration tests, timeout tests, fallback agreements. |
+| **Delivery / schedule** | Are capacity and scope order realistic for real dates? | Flow metrics, assumption-backed forecasts, slicing, backlog updates. |
+| **Organizational alignment** | Do implementers share goals and decision rights? | Working agreements, decision logs, blocked-time tracking. |
 
-**Phản hồi sớm không chỉ là thu ý kiến khách hàng.** Dữ liệu từ CI, contract tests, thử lỗi mạng, kiểm tra quyền và người hỗ trợ sản phẩm đều có thể là phản hồi có giá trị về rủi ro cụ thể.
+**Early feedback is not limited to customer opinions.** Signals from CI, contract tests, network-fault tests, access audits, and product support all provide critical risk feedback.
 
-## 5. Phân biệt các loại bàn giao và thí nghiệm
+## 5. Distinguishing Delivery and Experiment Types
 
-Nếu gọi mọi prototype là “Increment đã Done”, nhóm đánh mất khả năng nhìn rủi ro thực sự.
+Calling every prototype a "Done Increment" blinds the team to real risk.
 
-| Khái niệm | Mục đích | Có nhất thiết đủ điều kiện vận hành cho người dùng? |
+| Concept | Purpose | Must It Be Operable for Users? |
 | --- | --- | --- |
-| **User story/PBI** | Diễn đạt nhu cầu và công việc để tạo giá trị. | Không; là công việc cần thực hiện. |
-| **Task** | Một phần triển khai như viết API hoặc cấu hình CI. | Không; task xong có thể chưa có hành vi. |
-| **Prototype** | Thử hiểu nhu cầu hoặc tương tác, có thể mô phỏng. | Không; phải nói rõ giới hạn. |
-| **Spike** | Giảm bất định kỹ thuật có thời hạn. | Không nhất thiết; kết quả có thể là bằng chứng và quyết định. |
-| **MVP** | Phiên bản/phép thử tối thiểu để kiểm chứng giả thuyết giá trị quan trọng. | Tùy hình thức, đối tượng và điều kiện an toàn. |
-| **Increment trong Scrum** | Bước tiến cụ thể hướng Product Goal, tích hợp với các Increment trước, đáp ứng Definition of Done. | **Phải có thể sử dụng** trong phạm vi đã định nghĩa. |
-| **Deployment** | Đưa mã lên môi trường. | Có thể chưa mở cho người dùng. |
-| **Release** | Mở khả năng cho một nhóm người dùng cụ thể. | Có, trong phạm vi được mở và đủ điều kiện. |
-| **Experiment** | Quy trình kiểm tra một giả thuyết với bằng chứng. | Có thể dùng phỏng vấn, prototype hoặc Increment. |
+| **User story / PBI** | Expresses a need and work to create value. | No; it is planned work. |
+| **Task** | An implementation step like writing an API or configuring CI. | No; a finished task may lack usable behavior. |
+| **Prototype** | Explores needs or interactions; may be simulated. | No; state its limits explicitly. |
+| **Spike** | Timeboxed technical uncertainty reduction. | Not necessarily; output may be evidence and a decision. |
+| **MVP** | Minimum version/test to validate a major value hypothesis. | Depends on format, audience, and safety conditions. |
+| **Scrum Increment** | Concrete step toward Product Goal, integrated with prior Increments, meeting Definition of Done. | **Must be usable** within defined scope. |
+| **Deployment** | Placing code into an environment. | May not yet be exposed to users. |
+| **Release** | Enabling capability for a defined user group. | Yes, within enabled scope and met criteria. |
+| **Experiment** | Structured test of a hypothesis using evidence. | Can use interviews, prototypes, or Increments. |
 
-### Một ví dụ
+### An Example
 
-- **Prototype** giao diện chứng nhận: quan sát xem học viên hiểu các thông báo.
-- **Spike** thử retry của nhà cung cấp email: biết khả năng kỹ thuật, chưa cấp chứng nhận thật.
-- **Increment I1:** học viên có quyền nộp một bài kiểm tra ngắn và nhận kết quả đúng, tích hợp và đạt DoD.
-- **Increment I2:** sau khi đạt quy tắc hoàn thành, tạo một chứng nhận đúng và kiểm soát cấp trùng.
-- **Release:** mở I1 cho nhóm lớp thử khi đủ điều kiện, chứ không phải khi bản mock chạy.
+- **Prototype** of certificate UI: observe whether learners understand messages.
+- **Spike** testing email vendor retries: learn technical behavior without issuing real certificates.
+- **Increment I1:** Authorized learner submits a short quiz and receives an accurate score, integrated and meeting DoD.
+- **Increment I2:** Once completion rules are met, generate one valid certificate with duplicate prevention.
+- **Release:** Enable I1 for a trial class once criteria hold—not when a mock screen runs.
 
-Không nên cố định rằng một MVP phải là một Sprint hoặc chỉ một Increment. Một giả thuyết cần kiểm chứng có thể đòi hỏi nhiều Increment, hoặc có thể kiểm tra trước bằng nghiên cứu không cần code.
+Never insist an MVP must fit one Sprint or one Increment. Validating a hypothesis can take multiple Increments or non-code research first.
 
-## 6. Bàn giao nhỏ là “lát dọc có giá trị”, không chỉ một task kỹ thuật
+## 6. Small Delivery Means a "Valuable Vertical Slice," Not Just a Technical Task
 
-Một yêu cầu lớn thường dễ bị chia ngang theo chuyên môn:
+Large requests are easily split horizontally by specialty:
 
 > Database → Backend → Frontend → QA → Security → Integration.
 
-Mỗi đội có thể xong phần mình nhưng **chưa ai sử dụng được hành vi trọn vẹn**. Rủi ro tích hợp và tính đúng đắn vẫn nằm ở cuối.
+Each team finishes its piece, yet **no one can use a complete behavior**. Integration and correctness risks pile up at the end.
 
-**Vertical slicing (chia lát dọc)** nghĩa là chọn **một hành vi người dùng hoặc năng lực sản phẩm hoàn chỉnh trong phạm vi nhỏ**, đi qua các lớp cần thiết và đạt điều kiện chất lượng.
+**Vertical slicing** selects **one complete user behavior or product capability in a small scope**, cutting across needed layers and meeting quality criteria.
 
 ~~~mermaid
 flowchart LR
-    subgraph H["Chia ngang: rủi ro tích hợp dồn cuối"]
-      DB["Toàn bộ database"] --> API["Toàn bộ API"] --> UI["Toàn bộ giao diện"] --> QA["Kiểm thử cuối"]
+    subgraph H["Horizontal slicing: integration risk piles up at the end"]
+      DB["Full database"] --> API["Full APIs"] --> UI["Full UI"] --> QA["End testing"]
     end
-    subgraph V["Chia dọc: phản hồi theo lát"]
-      S1["Lát 1: làm một bài, nhận kết quả đúng"] --> S2["Lát 2: lưu kết quả, xem lại"]
-      S2 --> S3["Lát 3: cấp một chứng nhận an toàn"]
+    subgraph V["Vertical slicing: slice-by-slice feedback"]
+      S1["Slice 1: take one quiz, get right score"] --> S2["Slice 2: save score, review it"]
+      S2 --> S3["Slice 3: issue one safe certificate"]
     end
 ~~~
 
-Sơ đồ mang tính minh họa; trong thực tế các công việc bên trong lát vẫn có thể thực hiện song song.
+The diagram is illustrative; inside each slice, tasks can still run in parallel.
 
-### Sáu tiêu chí của lát nhỏ có ích
+### Six Criteria for a Useful Small Slice
 
-1. **Người nhận giá trị rõ:** học viên/giảng viên/đội vận hành có khả năng cụ thể.
-2. **Tích hợp thật:** UI, nghiệp vụ, dữ liệu và phụ thuộc cần thiết hoạt động cùng nhau.
-3. **Phạm vi nhỏ:** đủ để hoàn tất, kiểm tra và học trước khi làm phần lớn roadmap.
-4. **Chất lượng không bị hạ:** DoD, quyền, tính đúng đắn và an toàn áp dụng được giữ.
-5. **Có câu hỏi kiểm chứng:** biết muốn học điều gì và thu bằng chứng ra sao.
-6. **Có lựa chọn tiếp theo:** giữ, mở rộng, sửa hoặc dừng hướng đầu tư.
+1. **Clear beneficiary:** Learners, instructors, or ops gain a concrete capability.
+2. **Real integration:** UI, business logic, data, and needed dependencies work together.
+3. **Small scope:** Finish, verify, and learn before building most of the roadmap.
+4. **Uncompromised quality:** DoD, permissions, correctness, and safety hold.
+5. **Explicit learning question:** Know what to learn and how evidence is gathered.
+6. **Clear next option:** Keep, expand, fix, or stop the investment path.
 
-**Lát nhỏ không có nghĩa tính năng dở dang.** Giới hạn số loại bài kiểm tra được hỗ trợ là hợp lý nếu được công bố rõ; bỏ kiểm tra quyền rồi hứa làm Sprint sau thì không.
+**A small slice is not a half-baked feature.** Limiting supported quiz types is fine if stated clearly; skipping authorization checks "until next Sprint" is not.
 
-## 7. Từ bản đồ rủi ro tới thứ tự lát bàn giao
+## 7. From Risk Map to Delivery Slice Order
 
-Một lộ trình Agile tốt không chỉ sắp tính năng theo độ hấp dẫn. Nó có thể **chọn lát giúp giảm rủi ro lớn trước khi đầu tư tiếp**.
+A strong Agile roadmap does not just rank features by appeal. It **orders slices to retire major risks before deeper investment**.
 
-### Tình huống: thi Java và chứng nhận
+### Scenario: Java Exam and Certification
 
-| Lát | Hành vi có thể sử dụng sau khi Done | Rủi ro muốn giảm | Phản hồi/bằng chứng |
+| Slice | Usable Behavior Once Done | Risk Targeted | Feedback / Evidence |
 | --- | --- | --- | --- |
-| **I1: Một bài trắc nghiệm ngắn** | Học viên có quyền trả lời, nộp và xem đúng/sai rõ. | Usability, chấm điểm, kiểm tra quyền, lỗi nộp. | Acceptance + negative tests, usability test với nhóm phù hợp. |
-| **I2: Lưu và xem lại một kết quả** | Học viên xem đúng kết quả đã ghi qua phiên. | Toàn vẹn dữ liệu, riêng tư, truy vấn sai người. | Integration tests, quyền, retry, phản hồi người học. |
-| **I3: Cấp một chứng nhận** | Học viên đủ điều kiện nhận một chứng nhận hợp lệ. | Quy tắc nghiệp vụ, duplicate, dữ liệu chứng nhận. | Tests idempotency, đối soát, review nghiệp vụ. |
-| **I4: Thông báo chứng nhận** | Học viên nhận thông báo, có đường xem lại dù email trễ. | Phụ thuộc nhà cung cấp, timeout, retry, vận hành. | Contract/resilience tests, telemetry và trải nghiệm chờ. |
-| **I5: Mở rộng quy tắc/đối tượng** | Nhiều loại bài/khóa theo nhu cầu đã xác nhận. | Scaling, chi phí nội dung, công bằng trải nghiệm. | Rollout dần, chất lượng và outcome theo nhóm. |
+| **I1: One short quiz** | Authorized learner answers, submits, and sees clear pass/fail. | Usability, grading, access checks, submit errors. | Acceptance + negative tests, task usability tests. |
+| **I2: Persist and review one result** | Learner accurately retrieves saved result across sessions. | Data integrity, privacy, wrong-user queries. | Integration tests, authorization, retries, learner feedback. |
+| **I3: Issue one certificate** | Eligible learner receives one valid certificate. | Business rules, duplicates, certificate data. | Idempotency tests, reconciliation, domain review. |
+| **I4: Certificate notification** | Learner receives notice, with web fallback if email lags. | Vendor dependency, timeouts, retries, ops. | Contract/resilience tests, telemetry, wait experience. |
+| **I5: Expand rules / audience** | More quiz/course types based on validated demand. | Scaling, content cost, equitable UX. | Gradual rollout, quality and outcomes by segment. |
 
-**Chuỗi trên là ứng viên**, không phải kế hoạch bất biến. Nếu I1 cho thấy học viên cần lời giải sau khi nộp sai hơn là chứng nhận, PO có thể ưu tiên một lát giải thích trước I3, trong khi vẫn giữ các nghĩa vụ chất lượng.
+**This sequence is a candidate**, not a rigid plan. If I1 shows learners need answer explanations after wrong submissions more than certificates, the PO can prioritize an explanation slice before I3 while keeping quality duties intact.
 
-### 7.1. “Risk-first” không có nghĩa lúc nào cũng làm kỹ thuật khó nhất trước
+### 7.1. "Risk-First" Does Not Always Mean Hardest Tech First
 
-Một spike công nghệ có thể có giá trị nếu bỏ qua sẽ khóa hướng kiến trúc tốn kém. Nhưng nếu rủi ro lớn nhất là **không ai cần tính năng**, làm kiến trúc phức tạp trước khi hỏi người dùng là lãng phí.
+A tech spike pays off if skipping it locks in costly architecture. Yet if the biggest risk is **nobody wants the feature**, building complex architecture before asking users is waste.
 
-Hãy hỏi **bằng chứng nào làm thay đổi quyết định đầu tư nhiều nhất**, rồi chọn cách rẻ và an toàn nhất để có bằng chứng đó.
+Ask **what evidence changes the investment decision most**, then choose the cheapest safe way to get it.
 
-### 7.2. Nếu lát đầu còn quá lớn?
+### 7.2. What If the First Slice Is Still Too Big?
 
-Có thể chia theo:
+Slice further by:
 
-- Quy trình: nộp và xem kết quả trước, xem lịch sử sau.
-- Biến thể: một câu một đáp án trước, loại nhiều đáp án sau.
-- Quy tắc: một điều kiện cấp chứng nhận trước, chính sách phức tạp sau.
-- Nhóm người dùng: lớp được cấp quyền thử trước, mở rộng sau.
-- Nội dung: khóa Java cơ bản trước, khóa khác sau.
-- Mức tự động hóa: kiểm duyệt nội dung thủ công trong phạm vi nhỏ trước AI.
-- Phụ thuộc: thử một hợp đồng tích hợp thật trước khi mở nhiều đối tác.
+- Workflow step: submit and view score first, score history later.
+- Variant: single-choice questions first, multi-select later.
+- Rule: one certificate rule first, complex exceptions later.
+- User segment: authorized pilot class first, wider rollout later.
+- Content: intro Java course first, other courses later.
+- Automation level: manual content moderation at small scale before AI.
+- Dependency: verify one real integration contract before onboarding multiple partners.
 
-**Không được chia** bằng cách đẩy rủi ro mất dữ liệu, kiểm tra quyền hoặc các nghĩa vụ bắt buộc thành “tính năng sau”.
+**Never slice** by deferring data-loss protection, authorization checks, or mandatory duties to "later features."
 
-## 8. Biến giả thuyết thành thí nghiệm có thể quyết định
+## 8. Turning Hypotheses into Decision-Ready Experiments
 
-Một vòng quản lý rủi ro bằng phản hồi gồm:
+A feedback-driven risk loop includes:
 
-1. **Nêu rủi ro/giả định:** điều gì chưa biết ảnh hưởng mục tiêu?
-2. **Chọn phương pháp kiểm chứng:** phỏng vấn, prototype, spike, test hoặc Increment.
-3. **Định nghĩa tiêu chí và guardrail:** bằng chứng thế nào đủ cho quyết định, điều gì không được đánh đổi?
-4. **Giảm phạm vi:** chọn lát hoặc đối tượng nhỏ nhất an toàn và có ý nghĩa.
-5. **Thực hiện/quan sát:** kiểm tra dữ liệu thật, test, lỗi và phản hồi định tính.
-6. **Đánh giá mức tin cậy:** bằng chứng có đại diện, đo đúng và đủ chưa?
-7. **Chọn hành động:** tiếp tục, điều chỉnh, tăng kiểm soát, thay phương án hoặc dừng.
-8. **Cập nhật risk register/backlog/decision log:** không để bài học nằm trong chat rồi biến mất.
+1. **State risk/assumption:** What unknown affects the objective?
+2. **Pick verification method:** Interview, prototype, spike, test, or Increment.
+3. **Define criteria and guardrails:** What evidence suffices, and what cannot be traded?
+4. **Reduce scope:** Pick the smallest safe, meaningful slice or cohort.
+5. **Execute / observe:** Inspect real data, tests, errors, and qualitative feedback.
+6. **Assess confidence:** Is evidence representative, accurate, and sufficient?
+7. **Choose action:** Continue, adjust, tighten controls, switch approach, or stop.
+8. **Update risk register / backlog / decision log:** Do not let lessons vanish in chat.
 
 ~~~mermaid
 flowchart TD
-    A["Product Goal + ràng buộc"] --> B["Rủi ro hoặc giả thuyết chưa rõ"]
-    B --> C["Phép kiểm chứng / lát dọc nhỏ"]
-    C --> D["Tạo Increment và bằng chứng chất lượng"]
-    D --> E{"Đạt DoD và điều kiện thử/release?"}
-    E -->|"Không"| F["Khắc phục hoặc đổi phạm vi an toàn"]
+    A["Product Goal + constraints"] --> B["Unclear risk or hypothesis"]
+    B --> C["Verification test / small vertical slice"]
+    C --> D["Create Increment and quality evidence"]
+    D --> E{"Meets DoD and trial/release criteria?"}
+    E -->|"No"| F["Remediate or narrow scope safely"]
     F --> E
-    E -->|"Có"| G["Thử trong phạm vi phù hợp"]
-    G --> H["Kiểm tra hành vi, lỗi, chất lượng, chi phí"]
-    H --> I{"Bằng chứng cho thấy điều gì?"}
-    I -->|"Đủ tốt"| J["Mở rộng có kiểm soát"]
-    I -->|"Chưa rõ"| K["Đổi phép thử, giảm bất định"]
-    I -->|"Rủi ro cao / giả định sai"| L["Sửa, dừng hoặc chuyển cấp"]
-    J --> M["Cập nhật backlog, risk, decision"]
+    E -->|"Yes"| G["Trial within appropriate scope"]
+    G --> H["Inspect behavior, defects, quality, cost"]
+    H --> I{"What does evidence show?"}
+    I -->|"Strong enough"| J["Scale with controls"]
+    I -->|"Unclear"| K["Refine test, reduce uncertainty"]
+    I -->|"High risk / false assumption"| L["Fix, stop, or escalate"]
+    J --> M["Update backlog, risks, decisions"]
     K --> M
     L --> M
     M --> B
 ~~~
 
-**Không bắt mọi rủi ro phải được thử trên người dùng thật.** Ví dụ rò rỉ dữ liệu hoặc lỗi cấp chứng nhận trùng cần kiểm thử, review và điều kiện an toàn trước khi có bất kỳ rollout nào.
+**Not every risk should be tested on real users.** Data leaks or duplicate certificates require testing, review, and safety checks before any rollout.
 
-## 9. Bảng liên kết rủi ro — thí nghiệm — quyết định
+## 9. Risk – Experiment – Decision Linking Table
 
-Thay vì tách risk register khỏi Product Backlog, có thể ghi một bảng quan hệ ngắn:
+Rather than isolating the risk register from the Product Backlog, keep a compact linking table:
 
-| Rủi ro/giả thuyết | Lát hoặc phép thử | Điều quan sát | Guardrail | Quyết định nếu không đạt |
+| Risk / Hypothesis | Slice or Test | What to Observe | Guardrail | Decision If Failed |
 | --- | --- | --- | --- | --- |
-| Người học không hiểu đã nộp hay chưa. | I1 và usability test theo tác vụ. | Người học có mô tả đúng trạng thái và thao tác tiếp không? | Không xác nhận sai thành công. | Sửa phản hồi/giao diện trước khi thêm tính năng. |
-| Kết quả có thể lộ cho tài khoản khác. | I1/I2 với negative authorization tests. | Mọi đường đọc/ghi liên quan từ chối trái quyền. | Không có vi phạm phân quyền. | **Chặn release**, sửa và kiểm chứng lại. |
-| Retry gây cấp chứng nhận trùng. | I3 với duplicate/replay tests. | Một yêu cầu hợp lệ chỉ tạo một chứng nhận theo quy tắc. | Không tạo bản ghi trùng trái quy tắc. | Sửa idempotency, dữ liệu và đối soát. |
-| Email nhà cung cấp chậm. | I4 và thử timeout/hỏng kết nối. | Người học có đường xem chứng nhận, backlog xử lý ổn? | Không mất trạng thái cấp chứng nhận. | Thiết kế fallback/retry hoặc đổi phương án. |
-| Học viên ít cần chứng nhận email. | Prototype/phỏng vấn, sau đó lát nhỏ an toàn. | Nhu cầu, hành vi sử dụng và phản hồi. | Không thu dữ liệu thừa. | Giảm ưu tiên email, chọn giá trị khác. |
-| Mốc khai giảng không đủ toàn bộ phạm vi. | Forecast theo lát và review định kỳ. | Throughput/cycle time, blockers, mức ưu tiên. | DoD và điều kiện phát hành giữ nguyên. | Thương lượng phạm vi, không ép hạ chất lượng. |
+| Learners aren't sure if submission succeeded. | I1 and task-based usability test. | Can learners accurately state status and next step? | Never falsely confirm success. | Fix UX/feedback before adding features. |
+| Results leak to other accounts. | I1/I2 with negative authorization tests. | All read/write paths reject unauthorized access. | Zero authorization breaches. | **Block release**, fix, and re-verify. |
+| Retries issue duplicate certificates. | I3 with duplicate/replay tests. | One valid request produces one certificate per rules. | No rule-violating duplicates. | Fix idempotency, data constraints, reconciliation. |
+| Email vendor is slow. | I4 and timeout/disconnect tests. | Can learners still view certificates; does queue cope? | No lost issuance state. | Design fallback/retry or change vendor/method. |
+| Learners barely value email certificates. | Prototype/interviews, then safe small slice. | Demand, usage, and feedback. | Avoid collecting excess data. | Deprioritize email; pick higher value. |
+| Launch date can't fit full scope. | Slice-based forecast and periodic review. | Throughput/cycle time, blockers, priorities. | Keep DoD and release criteria intact. | Negotiate scope; never lower quality. |
 
-Mỗi hàng nên liên kết tới **PBI, test, dữ liệu và quyết định** khi có; risk register không thay backlog, và backlog không thay việc ghi rủi ro có chủ sở hữu.
+Each row should link to **PBIs, tests, data, and decisions** where available; a risk register does not replace the backlog, and the backlog does not replace owned risk tracking.
 
-## 10. Acceptance criteria và DoD bảo vệ lát nhỏ
+## 10. Acceptance Criteria and DoD Protect Small Slices
 
-**Acceptance criteria** mô tả hành vi mong đợi của một PBI; **Definition of Done (DoD)** mô tả tiêu chuẩn chất lượng để Increment được xem là hoàn tất trong Scrum.
+**Acceptance criteria** describe expected behavior for a PBI; **Definition of Done (DoD)** defines the quality bar for an Increment to be considered complete in Scrum.
 
-Theo Scrum Guide 2020, Increment phải **có thể sử dụng**, được tích hợp với các Increment trước và đáp ứng DoD. Có thể có nhiều Increment trong một Sprint. PBI chưa đáp ứng DoD **không thể được coi là một phần của Increment**.
+Per the Scrum Guide 2020, an Increment must be **usable**, integrated with prior Increments, and meet DoD. Multiple Increments can occur within a Sprint. A PBI failing DoD **cannot be counted as part of an Increment**.
 
-### DoD minh họa cho bài thi Java
+### Illustrative DoD for the Java Exam Feature
 
-| Mảng | Điều kiện chất lượng |
+| Area | Quality Condition |
 | --- | --- |
-| **Nghiệp vụ** | Chấm điểm theo quy tắc đã thống nhất; không nộp thành công giả. |
-| **Tích hợp** | UI/API/dữ liệu chạy cùng phiên bản sản phẩm hiện tại. |
-| **Quyền truy cập** | Học viên không được đọc/sửa kết quả của người khác trái quyền. |
-| **Toàn vẹn** | Xử lý retry/duplicate và giao dịch phù hợp với phạm vi đã hỗ trợ. |
-| **Kiểm thử** | Acceptance, integration, security negative cases và hồi quy phù hợp đạt. |
-| **Vận hành** | Có log/telemetry và khả năng xử lý lỗi tương xứng, không lộ dữ liệu riêng. |
-| **Hỗ trợ** | Nội dung thông báo lỗi, hướng dẫn và hạn chế sản phẩm được công bố đúng. |
-| **Tương thích** | Không phá Increment trước hoặc hợp đồng với consumer đang sử dụng. |
+| **Business logic** | Grades per agreed rules; never fakes submission success. |
+| **Integration** | UI/API/data work together on the current product version. |
+| **Access control** | Learners cannot read/modify another learner's results unlawfully. |
+| **Integrity** | Handles retries, duplicates, and transactions for supported scope. |
+| **Testing** | Acceptance, integration, security negative cases, and regressions pass. |
+| **Operations** | Appropriate logging/telemetry and error handling without leaking private data. |
+| **Support** | Error messages, guidance, and known product limits published accurately. |
+| **Compatibility** | Does not break prior Increments or active consumer contracts. |
 
-Đây là **bộ ví dụ**, không phải DoD bắt buộc cho mọi dự án. Tiêu chuẩn tổ chức áp dụng phải được tuân thủ; nhóm chỉ có thể mở rộng DoD phù hợp chứ không được âm thầm hạ mức an toàn.
+This is an **illustrative set**, not a mandatory DoD for all projects. Organizational standards must be respected; teams may strengthen DoD appropriately but never quietly weaken safety thresholds.
 
-### 10.1. Những việc không được hoãn sang lát sau
+### 10.1. Items Never Deferred to a Later Slice
 
-- Phân quyền khi truy cập kết quả học viên.
-- Tính đúng đắn cơ bản của điểm và trạng thái nộp bài.
-- Ngăn truy cập dữ liệu nhạy cảm qua ID người dùng tự gửi.
-- Không cấp chứng nhận trùng trái quy tắc ở lát cấp chứng nhận.
-- Không tuyên bố lưu thành công khi giao dịch chưa được xác nhận.
-- Những kiểm soát bảo mật/tuân thủ bắt buộc theo chính sách áp dụng.
+- Authorization on accessing learner results.
+- Basic correctness of scores and submission state.
+- Blocking sensitive data access via user-supplied IDs.
+- Preventing rule-violating duplicate certificates in the issuance slice.
+- Never claiming save success before transaction confirmation.
+- Mandatory security/compliance controls under applicable policy.
 
-**Giảm tính năng, không giảm sự đúng đắn của tính năng đang giao.**
+**Reduce features, never reduce correctness of the features shipped.**
 
-## 11. Gherkin cho rủi ro nộp bài và cấp chứng nhận
+## 11. Gherkin for Submission and Certification Risks
 
-Ví dụ hành vi được xác định như sau:
-
-~~~gherkin
-Feature: Nộp bài kiểm tra và nhận kết quả đúng
-
-Scenario: Học viên nộp bài hợp lệ
-  Given học viên đã đăng nhập và được phép làm bài "Java căn bản"
-  And bài kiểm tra chỉ chứa các loại câu hỏi được hỗ trợ
-  When học viên nộp đáp án hợp lệ
-  Then hệ thống chấm theo quy tắc đã thống nhất
-  And ghi nhận một kết quả hợp lệ
-  And hiển thị phản hồi nộp bài chính xác
-
-Scenario: Yêu cầu bị gửi lại sau khi đã ghi kết quả
-  Given một yêu cầu nộp bài có mã nhận diện đã được xử lý thành công
-  When cùng yêu cầu đó được gửi lại
-  Then hệ thống áp dụng chính sách idempotency hoặc lần nộp đã thống nhất
-  And không tạo dữ liệu trùng trái quy tắc nghiệp vụ
-  And không báo thành công cho thao tác thực tế thất bại
-
-Scenario: Không có quyền đọc kết quả người khác
-  Given tài khoản không có quyền xem kết quả của học viên khác
-  When tài khoản đó yêu cầu kết quả theo một ID học viên khác
-  Then hệ thống từ chối theo chính sách
-  And không tiết lộ điểm hoặc đáp án riêng tư
-
-Scenario: Chưa thể lưu kết quả
-  Given học viên được phép nộp bài
-  And dịch vụ lưu dữ liệu tạm thời không thể hoàn tất
-  When học viên gửi bài
-  Then hệ thống không xác nhận đã lưu thành công sai sự thật
-  And cung cấp trạng thái và hướng xử lý phù hợp
-~~~
-
-Ví dụ cho lát cấp chứng nhận:
+Example behavioral specifications:
 
 ~~~gherkin
-Feature: Cấp chứng nhận một lần theo điều kiện hợp lệ
+Feature: Submit exam and receive accurate result
 
-Scenario: Học viên đủ điều kiện được cấp chứng nhận
-  Given học viên đáp ứng quy tắc hoàn thành khóa học
-  And chưa có chứng nhận hợp lệ cho cùng lần đủ điều kiện
-  When hệ thống xử lý yêu cầu cấp chứng nhận
-  Then một chứng nhận hợp lệ được ghi nhận
-  And học viên có thể xem chứng nhận theo quyền của mình
+Scenario: Learner submits a valid attempt
+  Given the learner is signed in and authorized for the "Java Basics" exam
+  And the exam contains only supported question types
+  When the learner submits valid answers
+  Then the system grades according to agreed rules
+  And records one valid result
+  And displays accurate submission feedback
 
-Scenario: Bản tin cấp chứng nhận đến trùng
-  Given yêu cầu cấp chứng nhận "cert-request-42" đã được xử lý
-  When cùng yêu cầu "cert-request-42" được giao lại
-  Then hệ thống không tạo thêm chứng nhận trùng trái quy tắc
-  And trạng thái vẫn có thể đối soát với kết quả ban đầu
+Scenario: Request is resent after result was already recorded
+  Given a submission request with an identifier was already processed
+  When the same request is sent again
+  Then the system applies the agreed idempotency or attempt policy
+  And does not create duplicate data violating business rules
+  And does not report success for an operation that actually failed
 
-Scenario: Chứng nhận bị từ chối vì chưa đủ điều kiện
-  Given học viên chưa đáp ứng quy tắc hoàn thành đã thống nhất
-  When hệ thống nhận yêu cầu cấp chứng nhận
-  Then hệ thống không cấp chứng nhận
-  And ghi trạng thái từ chối phù hợp, không lộ dữ liệu trái quyền
+Scenario: Unauthorized user cannot read another's result
+  Given an account lacks permission to view another learner's results
+  When that account requests results using another learner's ID
+  Then the system denies access per policy
+  And does not expose private scores or answers
+
+Scenario: Persistence temporarily unavailable
+  Given the learner is authorized to submit
+  And the persistence service temporarily cannot complete writes
+  When the learner submits the exam
+  Then the system does not falsely confirm a successful save
+  And provides appropriate status and recovery guidance
 ~~~
 
-Những kịch bản là **mẫu thảo luận và kiểm thử**. Sản phẩm thực phải xác định quy tắc lần nộp, điều kiện cấp lại/chỉnh sửa chứng nhận, giao dịch dữ liệu và chính sách quyền cụ thể. Chúng không thay thế mọi kiểm thử bảo mật, vận hành hoặc phê duyệt bắt buộc.
+Example for the certification slice:
 
-## 12. Đo rủi ro bằng bằng chứng, không chỉ bằng cảm giác
+~~~gherkin
+Feature: Issue certificate once upon meeting eligibility rules
 
-Một risk register có thể dùng mức **khả năng xảy ra** và **tác động** theo thang định tính. Nhưng khi chỉ có nhãn 1–5, phép nhân điểm không tự trở thành xác suất hoặc chi phí thực.
+Scenario: Eligible learner receives a certificate
+  Given the learner meets course completion rules
+  And no valid certificate exists yet for that eligibility
+  When the system processes the issuance request
+  Then one valid certificate is recorded
+  And the learner can view the certificate per their permissions
 
-### 12.1. Đánh giá định tính có hiệu quả hơn khi định nghĩa mức
+Scenario: Duplicate certificate issuance message arrives
+  Given issuance request "cert-request-42" was already processed
+  When the same request "cert-request-42" is delivered again
+  Then the system does not create an unauthorized duplicate certificate
+  And status remains reconcilable with the original outcome
 
-Ví dụ:
+Scenario: Certificate denied when ineligible
+  Given the learner does not meet agreed completion rules
+  When the system receives an issuance request
+  Then the system does not issue a certificate
+  And records an appropriate denial status without leaking unauthorized data
+~~~
 
-- **Khả năng thấp:** đã có kiểm soát và dữ liệu hỗ trợ rằng sự kiện khó xảy ra trong phạm vi tương ứng; vẫn cần xem lại.
-- **Khả năng trung bình:** có điều kiện khiến nó có thể xảy ra, bằng chứng chưa đủ.
-- **Khả năng cao:** nhiều tín hiệu lỗi hoặc giả định quan trọng chưa kiểm chứng trong một luồng thường gặp.
+These scenarios are **discussion and test examples**. Real products must specify attempt limits, re-issuance/revocation rules, data transactions, and exact authorization policies. They do not replace all security, operational, or mandatory approval checks.
 
-Về tác động:
+## 12. Measuring Risk with Evidence, Not Gut Feel
 
-- **Thấp:** ảnh hưởng giới hạn, phục hồi đơn giản, ít người dùng.
-- **Trung bình:** làm gián đoạn một luồng giá trị hoặc cần rework đáng kể.
-- **Cao/nghiêm trọng:** ảnh hưởng quyền, mất dữ liệu, nghĩa vụ hoặc khả năng vận hành lớn.
+A risk register may use qualitative **likelihood** and **impact** scales. Yet multiplying 1–5 ordinal ratings does not produce real probability or cost.
 
-Các mức này **không phải tiêu chuẩn thống nhất toàn ngành**; tổ chức phải xác định phù hợp sản phẩm và nghĩa vụ.
+### 12.1. Qualitative Ratings Work Better with Explicit Definitions
 
-### 12.2. Ví dụ bảng risk register giản lược
+For example:
 
-| ID | Rủi ro | Khả năng | Tác động | Owner | Phép kiểm chứng/đáp ứng | Trạng thái |
+- **Low likelihood:** Controls and data support that the event is unlikely in scope; still requires periodic review.
+- **Medium likelihood:** Conditions allow occurrence; evidence remains insufficient.
+- **High likelihood:** Multiple error signals or major untested assumptions in a frequent flow.
+
+For impact:
+
+- **Low:** Limited effect, easy recovery, few users.
+- **Medium:** Disrupts a value stream or requires notable rework.
+- **High / critical:** Breaches permissions, loses data, violates obligations, or severely impairs operations.
+
+These levels are **not universal industry standards**; each organization defines them for its product and obligations.
+
+### 12.2. Simplified Risk Register Example
+
+| ID | Risk | Likelihood | Impact | Owner | Verification / Response | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| **R-01** | Kết quả nộp bài bị lưu trùng. | Chưa rõ | Cao | Assessment Developers | Test retry, constraint dữ liệu, quan sát duplicate. | Open |
-| **R-02** | Học viên hiểu nhầm đã nộp thành công. | Trung bình | Trung bình | PO/UX và nhóm thực hiện | Thử tác vụ I1, kiểm tra thông điệp lỗi. | Testing |
-| **R-03** | Xem được điểm người khác. | Chưa rõ, không được suy là an toàn | Nghiêm trọng | Nhóm sở hữu luồng + Security | Negative tests, review quyền, chặn release khi chưa đạt. | Open |
-| **R-04** | Dịch vụ email chậm hoặc không sẵn sàng. | Trung bình | Trung bình | Integration/Operations | Thử timeout, retry, giám sát và fallback. | Mitigating |
-| **R-05** | Phạm vi trước khai giảng quá lớn. | Trung bình | Cao | PO với Developers | Chia lát, forecast và kiểm tra sau mỗi Increment. | Monitoring |
+| **R-01** | Exam submission saved twice. | Unknown | High | Assessment Developers | Retry tests, DB constraints, duplicate monitoring. | Open |
+| **R-02** | Learners mistake failed submit for success. | Medium | Medium | PO/UX and delivery team | I1 task tests, error-message verification. | Testing |
+| **R-03** | Another user's score is readable. | Unknown; never assume safe | Critical | Flow team + Security | Negative tests, auth review, block release until passed. | Open |
+| **R-04** | Email provider slow or unavailable. | Medium | Medium | Integration / Operations | Timeout, retry, monitoring, and fallback tests. | Mitigating |
+| **R-05** | Pre-launch scope too large. | Medium | High | PO with Developers | Slicing, forecasting, inspect after every Increment. | Monitoring |
 
-Chữ **Owner** ở đây là người chịu trách nhiệm **theo dõi, kích hoạt cách xử lý và truyền thông**, không nhất thiết là người có thẩm quyền **chấp nhận mọi mức rủi ro**. Với bảo mật hoặc tuân thủ, quyền chấp nhận rủi ro còn lại thường được định nghĩa riêng theo tổ chức.
+Here **Owner** is responsible for **tracking, triggering mitigation, and communicating**, not necessarily holding authority to **accept all residual risks**. Security or compliance residual risk acceptance is typically governed separately by organizational policy.
 
-### 12.3. Khi có dữ liệu xác suất và tác động thực
+### 12.3. When Real Probability and Loss Data Exist
 
-Trong một số bối cảnh, có thể sử dụng phép tính **tổn thất kỳ vọng**:
+In some contexts, **expected loss** applies:
 
 \[
-E[L] = P(\text{sự kiện}) \times L(\text{nếu xảy ra})
+E[L] = P(\text{event}) \times L(\text{if it occurs})
 \]
 
-Nếu có cơ sở thực tế rằng một lỗi ít nghiêm trọng có xác suất khoảng 10% trong một đợt và tổn thất quy đổi theo cùng đơn vị là 20 đơn vị chi phí, giá trị kỳ vọng minh họa là **2 đơn vị**. Nhưng phép nhân chỉ có ý nghĩa khi **đầu vào là ước lượng xác suất/tổn thất có cơ sở**, không phải lấy điểm “3/5 × 4/5” rồi gọi là tiền dự kiến mất.
+If grounded data shows a minor bug has roughly 10% probability per cycle and loss in consistent units is 20 cost units, illustrative expected loss is **2 units**. Yet multiplication is only meaningful when **inputs are grounded probability and loss estimates**—not multiplying "3/5 × 4/5" and calling it projected financial loss.
 
-**Rủi ro hiếm nhưng hậu quả nghiêm trọng** có thể cần guardrails bắt buộc dù giá trị kỳ vọng trung bình nhỏ.
+**Rare, severe-consequence risks** may require mandatory guardrails even when average expected loss looks small.
 
-## 13. Bàn giao và phát hành nhỏ: giảm bán kính ảnh hưởng, không bỏ kiểm soát
+## 13. Small Deliveries and Releases: Shrink Blast Radius Without Dropping Controls
 
-Một Increment nhỏ đã đạt DoD có thể được **release theo giai đoạn** để kiểm soát phạm vi ảnh hưởng và nhận phản hồi trước khi mở rộng.
+A small Increment meeting DoD can be **released in stages** to limit exposure and gather feedback before broad rollout.
 
-Các phương thức thường gặp:
+Common techniques:
 
-| Phương thức | Giá trị | Giới hạn |
+| Technique | Value | Limitation |
 | --- | --- | --- |
-| **Thử nội bộ** | Phát hiện lỗi cơ bản, hiểu giao diện. | Người nội bộ có thể không đại diện người học. |
-| **Nhóm học viên thử được cấp quyền** | Phản hồi hành vi thật, giới hạn số người bị ảnh hưởng. | Vẫn phải giữ quyền riêng tư và điều kiện chất lượng. |
-| **Canary rollout** | Quan sát một phần lưu lượng trước mở rộng. | Không thay test bắt buộc; mẫu nhỏ có thể bỏ sót vấn đề. |
-| **Feature flag** | Tách deployment khỏi mở chức năng. | Không khôi phục dữ liệu đã hỏng hoặc sự kiện đã phát. |
-| **Blue/green hoặc rolling deployment** | Hỗ trợ chuyển phiên bản có kế hoạch. | Cần tương thích schema, session và data migration. |
-| **Prototype/usability test** | Học nhu cầu trước khi xây production. | Không thay bằng chứng vận hành thật. |
-| **Gradual enablement theo quyền** | Mở cho nhóm người dùng có điều kiện rõ. | Cần kiểm soát target và đo lường đúng cohort. |
+| **Internal trial** | Catches basic bugs, validates UI clarity. | Internal staff may not represent learners. |
+| **Authorized pilot cohort** | Real behavioral feedback, bounded user count. | Must still uphold privacy and quality standards. |
+| **Canary rollout** | Observe a slice of traffic before expanding. | Never replaces mandatory tests; small samples miss rare bugs. |
+| **Feature flag** | Decouples deployment from user activation. | Does not undo corrupted data or emitted events. |
+| **Blue/green or rolling deploy** | Supports planned version transitions. | Requires schema, session, and migration compatibility. |
+| **Prototype / usability test** | Tests demand before production build. | Never replaces real operational proof. |
+| **Gradual entitlement enablement** | Opens to cohorts with explicit eligibility. | Needs accurate targeting and cohort measurement. |
 
-### Điều kiện release minh bạch
+### Transparent Release Criteria
 
-Trước khi bật cho lớp học thử, xác minh:
+Before enabling for a pilot class, verify:
 
-1. **Increment đã đạt DoD** và không có lỗi chất lượng bắt buộc còn mở?
-2. **Thẩm quyền phát hành** theo chính sách tổ chức đã được xác nhận?
-3. **Đối tượng** được mở có rõ, có quyền và được thông tin đúng phạm vi?
-4. **Telemetry** theo dõi lỗi, độ trễ, dữ liệu và hành vi cần thiết đã đủ?
-5. **Điều kiện dừng/rollback/khôi phục** có phù hợp rủi ro dữ liệu và bên thứ ba?
-6. **Người xử lý sự cố và kênh hỗ trợ** có rõ trong giai đoạn thử?
-7. **Điều kiện mở rộng** dựa trên bằng chứng gì, ai quyết?
-8. **Các nghĩa vụ bảo mật và riêng tư** có được bảo vệ ngay ở nhóm nhỏ?
+1. Does the **Increment meet DoD** with no open blocking quality defects?
+2. Is **release authority** confirmed per organizational policy?
+3. Is the **target audience** clear, authorized, and accurately informed of scope?
+4. Is **telemetry** for errors, latency, data, and key behavior ready?
+5. Are **stop/rollback/recovery conditions** suited to data and third-party risks?
+6. Are **incident responders and support channels** clear for the trial?
+7. What evidence governs **expansion criteria**, and who decides?
+8. Are **security and privacy duties** protected even at small scale?
 
-Không nên cho rằng “mở cho 1% người dùng” hợp thức hóa một lỗ hổng phân quyền có thể dự kiến hoặc đã biết.
+Never assume "opening to 1% of users" excuses a known or foreseeable authorization flaw.
 
-### Sơ đồ rollout có kiểm soát
+### Controlled Rollout Flow
 
 ~~~mermaid
 flowchart TD
-    A["Increment đạt DoD + kiểm tra điều kiện release"] --> B{"Rủi ro/an toàn được kiểm soát?"}
-    B -->|"Không"| C["Dừng, sửa hoặc đổi phương án"]
+    A["Increment meets DoD + release readiness check"] --> B{"Risks/safety controlled?"}
+    B -->|"No"| C["Halt, fix, or change plan"]
     C --> A
-    B -->|"Có"| D["Mở cohort nhỏ được phép"]
-    D --> E["Quan sát guardrails + outcome"]
-    E --> F{"Có tín hiệu phải dừng?"}
-    F -->|"Có"| G["Dừng rollout, xử lý sự cố, phục hồi dữ liệu nếu cần"]
-    F -->|"Không"| H{"Đủ bằng chứng mở rộng?"}
-    H -->|"Chưa"| I["Quan sát thêm / cải thiện phép đo"]
+    B -->|"Yes"| D["Enable for small authorized cohort"]
+    D --> E["Monitor guardrails + outcomes"]
+    E --> F{"Stop signal triggered?"}
+    F -->|"Yes"| G["Halt rollout, run incident response, recover data if needed"]
+    F -->|"No"| H{"Enough evidence to expand?"}
+    H -->|"Not yet"| I["Observe longer / improve instrumentation"]
     I --> E
-    H -->|"Có"| J["Mở rộng dần theo quyền và capacity"]
+    H -->|"Yes"| J["Expand gradually within rights and capacity"]
     J --> E
-    G --> K["Post-incident learning + cập nhật risk/decision"]
+    G --> K["Post-incident learning + update risk/decision logs"]
 ~~~
 
-**Quy trình minh họa**; thứ tự cụ thể phụ thuộc hạ tầng, chính sách và loại sản phẩm. Với rủi ro nghiêm trọng, không thể chờ telemetry production chứng minh vấn đề rồi mới xử lý: phải kiểm thử và ngăn chặn ngay từ trước.
+**This flow is illustrative**; exact sequence depends on infrastructure, policies, and product type. For severe risks, never wait for production telemetry to confirm harm—test and prevent upfront.
 
-## 14. Guardrails: điều tuyệt đối không đem ra đánh đổi để “học nhanh”
+## 14. Guardrails: Non-Negotiables Never Traded for "Fast Learning"
 
-Trong quản trị Agile, **ràng buộc tốt** giải thích điều gì cần bảo vệ và cách kiểm chứng, không đơn giản là một bước ký duyệt không có tiêu chí.
+In Agile governance, **good guardrails** explain what must be protected and how it is verified, rather than acting as arbitrary sign-off stamps.
 
-| Guardrail minh họa | Bảo vệ điều gì? | Bằng chứng trước hoặc trong release |
+| Illustrative Guardrail | What It Protects | Evidence Before or During Release |
 | --- | --- | --- |
-| **Không truy cập kết quả trái quyền** | Quyền riêng tư và bảo mật. | Negative authorization tests, review chính sách quyền. |
-| **Không cấp chứng nhận trùng trái quy tắc** | Tính đúng đắn nghiệp vụ/toàn vẹn. | Idempotency, uniqueness, duplicate/replay tests. |
-| **Không xác nhận sai trạng thái đã nộp** | Niềm tin, khả năng tiếp tục học. | Acceptance tests trong trường hợp lỗi mạng. |
-| **Không ghi dữ liệu nhạy cảm không cần thiết** | Giới hạn mục đích, giảm lộ thông tin. | Review telemetry, log masking và quyền truy cập. |
-| **Hợp đồng thay đổi có kế hoạch tương thích** | An toàn tích hợp liên nhóm. | Schema/contract tests, kiểm tra consumer. |
-| **Quan sát được luồng quan trọng** | Phát hiện và chẩn đoán sự cố. | Kiểm tra tracing, errors, alerts, runbooks cần thiết. |
-| **Increment đáp ứng DoD** | Chất lượng bền vững. | CI/test/review và tiêu chuẩn tổ chức. |
-| **Ngoại lệ theo đúng thẩm quyền** | Tuân thủ và trách nhiệm giải trình. | Decision/approval có scope, owner và thời hạn. |
+| **No unauthorized result access** | Privacy and security. | Negative authorization tests, access-policy review. |
+| **No rule-violating duplicate certificates** | Business correctness and integrity. | Idempotency, uniqueness, duplicate/replay tests. |
+| **No false submission confirmations** | Learner trust and continuity. | Acceptance tests under network-failure cases. |
+| **No unnecessary sensitive data in logs** | Purpose limitation, reduced exposure. | Telemetry review, log masking, log access controls. |
+| **Compatible contract transitions** | Cross-team integration safety. | Schema/contract tests, consumer verification. |
+| **Observable critical flows** | Incident detection and diagnosis. | Verified tracing, error metrics, alerts, runbooks. |
+| **Increment meets DoD** | Sustainable quality. | CI/tests/reviews and organizational standards. |
+| **Exceptions only by valid authority** | Compliance and accountability. | Documented decision/approval with scope, owner, expiry. |
 
-### Không biến guardrail thành khóa công nghệ không cần thiết
+### Do Not Turn Guardrails into Unnecessary Tech Lock-In
 
-“Phải dùng thư viện X trong mọi service” chỉ hợp lý nếu đó là một chuẩn bắt buộc có cơ sở. Thường hữu ích hơn là đặt mục tiêu **“Mọi dịch vụ cần mang được trace context theo hợp đồng thống nhất”**, cùng phép kiểm chứng, để Developers chọn triển khai phù hợp trong ranh giới đã chấp nhận.
+"Every service must use library X" only makes sense as a justified mandatory standard. Better to state **"Every service must propagate trace context per the agreed contract"**, paired with verification, letting Developers choose suitable implementations within bounds.
 
-### Với nghĩa vụ bắt buộc, phương án đúng là giảm phạm vi
+### For Mandatory Obligations, Narrow Scope Instead
 
-Nếu I3 chưa đạt kiểm thử cấp chứng nhận trùng, không nên cho chạy production “để lấy dữ liệu thực” rồi sửa sau. Hãy giảm phạm vi release về **I1/I2 đã an toàn**, hoặc thực hiện thử nghiệm kỹ thuật trong môi trường phù hợp không gây hại.
+If I3 fails duplicate-issuance tests, never ship it to production "to get real data" and fix later. Narrow the release to **safe I1/I2**, or conduct technical testing in safe non-harmful environments.
 
-## 15. Đưa kiểm soát và bằng chứng vào từng Increment
+## 15. Embedding Controls and Evidence Into Every Increment
 
-Một mô hình “làm xong sản phẩm rồi mới kiểm bảo mật và tuân thủ” thường đẩy vấn đề sang cuối. Trong Agile, có thể đưa nhiều kiểm soát **gần nơi thay đổi phát sinh**:
+A "build first, check security and compliance at the end" model pushes surprises to the finish line. In Agile, many controls belong **close to where changes occur**:
 
-| Kiểm soát | Thực hành đưa phản hồi sớm |
+| Control | Early-Feedback Practice |
 | --- | --- |
-| **Chất lượng logic** | Unit/acceptance tests, review và CI trên thay đổi. |
-| **Phân quyền** | Negative tests ở các ranh giới đọc/ghi và review quyền. |
-| **Hợp đồng tích hợp** | Contract tests theo phiên bản producer/consumer. |
-| **Toàn vẹn dữ liệu** | Constraints giao dịch, retry/duplicate/replay tests. |
-| **Thư viện/phụ thuộc** | Kiểm tra lỗ hổng và chính sách theo quy mô, ưu tiên rủi ro thực tế. |
-| **Hạ tầng cấu hình** | Review cấu hình/IaC, secret handling và kiểm tra môi trường. |
-| **Vận hành** | Observability, alerts, runbook và diễn tập lỗi tương xứng. |
-| **Nghĩa vụ tổ chức** | Evidence link tới kiểm soát, owner, thời điểm và phê duyệt khi áp dụng. |
+| **Logic quality** | Unit/acceptance tests, reviews, CI on every change. |
+| **Authorization** | Negative tests at read/write boundaries and access reviews. |
+| **Integration contracts** | Versioned producer/consumer contract tests. |
+| **Data integrity** | Transaction constraints, retry/duplicate/replay tests. |
+| **Dependencies** | Vulnerability and policy checks scaled to real risk. |
+| **Infra configuration** | IaC/config review, secret handling, environment checks. |
+| **Operations** | Observability, alerts, runbooks, proportionate failure drills. |
+| **Organizational duties** | Evidence linked to controls, owners, timestamps, approvals where needed. |
 
-**Continuous compliance** ở đây là cách làm **duy trì bằng chứng đáp ứng kiểm soát liên tục**, không phải tuyên bố mọi tổ chức phải triển khai một công cụ cố định hay mọi yêu cầu pháp lý đều có thể tự động hóa.
+**Continuous compliance** here means **maintaining control evidence continuously**, not claiming every organization needs one specific tool or that all legal rules can be automated.
 
-### Ví dụ pipeline phản hồi
+### Example Feedback Pipeline
 
 ~~~text
-Pull request tạo/cập nhật PBI:
-  - Lint / static checks phù hợp
-  - Unit + integration tests cần thiết
+Pull request creates/updates PBI:
+  - Appropriate lint / static checks
+  - Required unit + integration tests
   - Authorization negative tests
   - API/event contract checks
-  - Build artifact & kiểm tra cấu hình/secret
-  - Review theo rủi ro và tiêu chuẩn nhóm
+  - Build artifact & config/secret checks
+  - Risk- and standard-based peer review
 
-Nếu bắt buộc có phê duyệt chuyên môn:
-  - Ghi rõ người có thẩm quyền, tiêu chí và bằng chứng
-  - Không dùng merge Green để thay phê duyệt chính thức
+If specialist approval is mandatory:
+  - Name authorized approver, criteria, and evidence
+  - Do not use a green merge to replace formal sign-off
 
-Sau triển khai thử:
-  - Kiểm tra telemetry, chất lượng, truy cập và rollback readiness
-  - Lưu evidence liên quan release/risk
+After trial deployment:
+  - Check telemetry, quality, access, and rollback readiness
+  - Archive release/risk evidence
 ~~~
 
-Cần chọn mức kiểm soát **tương xứng loại thay đổi**. Một sửa typo không nhất thiết cần hội đồng kiến trúc; một thay đổi quyền truy cập dữ liệu riêng tư cần review nghiêm túc. Nhưng **không có mức “rủi ro thấp” cho việc cố ý bỏ yêu cầu bắt buộc đã biết**.
+Match control depth **to the type of change**. A typo fix rarely needs an architecture board; changing private data permissions requires serious review. Yet there is **no "low risk" excuse for deliberately skipping a known mandatory requirement**.
 
-## 16. Rủi ro bên thứ ba và phụ thuộc liên nhóm: thử đường tích hợp thật sớm
+## 16. Third-Party Risks and Cross-Team Dependencies: Test Real Integration Early
 
-Tính năng cấp chứng nhận có thể cần dịch vụ email, kho file, chữ ký số hoặc hệ thống quản lý học tập ngoài. Nếu chỉ giả lập toàn bộ cho tới ngày gần release, nhóm có thể phát hiện hạn chế hợp đồng quá muộn.
+Certification may require external email, file storage, digital signatures, or an external LMS. Mocking everything until release week risks uncovering fatal contract limits too late.
 
-### Những câu hỏi cần xác minh
+### Questions to Verify
 
-- Hợp đồng API và SLA/SLO thực tế nói gì?
-- Hệ thống ngoài có timeout, retry, giới hạn tốc độ hoặc lỗi tạm thời ra sao?
-- Tính nhất quán dữ liệu và thứ tự sự kiện được bảo đảm ở mức nào?
-- Khi gửi email thất bại, chứng nhận đã cấp vẫn có thể xem được không?
-- Nếu yêu cầu gửi trùng, hệ thống có phát sinh tác dụng phụ trùng?
-- Dữ liệu nào gửi ra ngoài, có được phép theo chính sách?
-- Ai được quyền quyết định đổi nhà cung cấp, chấp nhận rủi ro hoặc chi phí?
-- Có môi trường sandbox/bản hợp đồng thử đáng tin không?
+- What do actual API contracts and SLAs/SLOs specify?
+- How does the external system behave under timeouts, retries, rate limits, and transient errors?
+- What data consistency and event ordering guarantees exist?
+- If email fails, can the issued certificate still be viewed directly?
+- If send requests duplicate, does the vendor trigger duplicate side effects?
+- What data leaves the boundary, and is it policy-approved?
+- Who holds authority to switch vendors, accept risk, or approve spend?
+- Is there a trustworthy sandbox or test contract?
 
-### Các bước bàn giao nhỏ giảm rủi ro tích hợp
+### Small Delivery Steps to Reduce Integration Risk
 
-| Bước | Điều cần làm | Bằng chứng |
+| Step | Action | Evidence |
 | --- | --- | --- |
-| **1. Làm rõ hợp đồng** | Thống nhất payload tối thiểu, lỗi, quyền, retry, version. | Contract/document có owner và consumer. |
-| **2. Spike có giới hạn** | Thử một yêu cầu trong sandbox với trường hợp thành công và lỗi. | Kết quả kiểm thử, quyết định về khả thi. |
-| **3. Tích hợp lát đầu** | Một luồng cấp chứng nhận có thể dùng được theo DoD. | End-to-end tests, dữ liệu không trùng. |
-| **4. Thử hỏng kết nối** | Timeout, retry, duplicate, mất mạng và đối soát. | Logs/metrics, runbook, test. |
-| **5. Release có điều kiện** | Mở nhóm nhỏ, quan sát lỗi và phản hồi. | Telemetry và bằng chứng quyền/chi phí. |
-| **6. Mở rộng hoặc đổi hướng** | Quyết định theo kết quả và mức rủi ro còn lại. | Risk/ADR/backlog được cập nhật. |
+| **1. Clarify contract** | Align minimal payload, errors, auth, retries, versioning. | Contract/doc with provider and consumer owners. |
+| **2. Bounded spike** | Send one sandbox request covering success and error paths. | Test output and feasibility decision. |
+| **3. Integrate first slice** | One usable certification flow meeting DoD. | End-to-end tests, no duplicate records. |
+| **4. Test connection faults** | Timeouts, retries, duplicates, outages, reconciliation. | Logs/metrics, runbooks, test runs. |
+| **5. Conditional release** | Enable small cohort; monitor errors and feedback. | Telemetry plus auth/cost verification. |
+| **6. Scale or pivot** | Decide based on findings and residual risk. | Updated risk register, ADR, and backlog. |
 
-**Mock là công cụ học**, không phải bằng chứng duy nhất rằng đối tác thật hoạt động. Cần tích hợp một đường thật đủ sớm trong điều kiện được phép và an toàn.
+**Mocks are learning tools**, never sole proof that the real partner works. Integrate one real path early within safe, authorized conditions.
 
-## 17. Risk owner, decision owner và thẩm quyền chấp nhận rủi ro
+## 17. Risk Owner, Decision Owner, and Risk Acceptance Authority
 
-Một tổ chức có thể có các vai trò Scrum, quản lý dự án, bảo mật, pháp lý, vận hành và nhóm kỹ thuật. Cần phân biệt ba loại trách nhiệm:
+Organizations may span Scrum roles, project management, security, legal, operations, and engineering. Distinguish three responsibilities:
 
-1. **Người theo dõi rủi ro (risk owner):** giữ rủi ro hiển thị, thu bằng chứng, đề xuất và theo dõi hành động.
-2. **Người thực hiện kiểm soát (action/control owner):** triển khai test, thay đổi kiến trúc, tài liệu hoặc bước bảo vệ.
-3. **Người có quyền quyết định/chấp nhận rủi ro còn lại (decision/risk acceptance authority):** chấp thuận phương án hoặc ngoại lệ theo chính sách.
+1. **Risk owner:** Keeps the risk visible, gathers evidence, proposes and tracks mitigations.
+2. **Action / control owner:** Implements tests, architectural changes, docs, or safeguards.
+3. **Decision / risk acceptance authority:** Approves solutions or exceptions under policy.
 
-Một người có thể mang nhiều vai trong tổ chức nhỏ, nhưng **không nên tự suy rằng Product Owner được miễn kiểm soát pháp lý hoặc Developers có quyền chấp nhận mọi rủi ro bảo mật**.
+One person may wear multiple hats in a small organization, yet **never assume the Product Owner is exempt from legal controls or Developers can accept all security risks**.
 
-### Scrum và quyền quản trị
+### Scrum and Governance Authority
 
-- **Product Owner** chịu trách nhiệm tối đa hóa giá trị, thứ tự Product Backlog. Rủi ro sản phẩm và tác động tới người dùng cần đi vào lựa chọn ưu tiên.
-- **Developers** chịu trách nhiệm tạo Increment đạt DoD, kế hoạch kỹ thuật và chất lượng thực thi.
-- **Scrum Master** giúp Scrum Team/tổ chức áp dụng Scrum hiệu quả và tháo trở ngại, không phải kiểm toán viên ký thay cơ quan có quyền.
-- **Thẩm quyền pháp lý, bảo mật, hợp đồng, ngân sách, release** cần được xác định theo chính sách tổ chức, không tự phát sinh chỉ vì một vai trò Scrum.
+- **Product Owner** owns value maximization and Product Backlog ordering. Product risks and user impact inform prioritization.
+- **Developers** own creating Increments meeting DoD, technical planning, and execution quality.
+- **Scrum Master** supports Scrum effectiveness and impediment removal—not signing audits on behalf of authorities.
+- **Legal, security, contract, budget, and release authorities** come from organizational governance, not automatically from Scrum role titles.
 
-### Ví dụ bảng quyền quyết định
+### Example Decision-Rights Table
 
-| Quyết định | Đầu mối chịu trách nhiệm | Người cần tham vấn |
+| Decision | Primary Point of Accountability | Consulted Parties |
 | --- | --- | --- |
-| Thứ tự PBI để giảm rủi ro giá trị | Product Owner trong Scrum. | Developers, người dùng/stakeholders, chuyên gia rủi ro. |
-| Chọn test và cách chia lát kỹ thuật | Developers. | PO, QA/security/ops theo tác động. |
-| Thay đổi API cấp chứng nhận | Owner hợp đồng theo cơ chế tổ chức. | Consumers, bảo mật, vận hành. |
-| Release cho cohort thật | Người có thẩm quyền phát hành. | PO, Developers, ops/security. |
-| Ngoại lệ điều khoản hợp đồng | Người có thẩm quyền hợp đồng/pháp lý. | PO, người triển khai, đối tác. |
-| Chấp nhận rủi ro dữ liệu còn lại | Người được giao thẩm quyền theo chính sách, nếu được phép. | Security/privacy và các bên chịu tác động. |
-| Chuyển cấp sự cố nghiêm trọng | Incident owner/commander theo quy trình. | Nhóm dịch vụ, hỗ trợ, chuyên gia liên quan. |
+| Ordering PBIs to retire value risk | Product Owner in Scrum. | Developers, users/stakeholders, risk specialists. |
+| Selecting tests and technical slicing | Developers. | PO, QA/security/ops based on impact. |
+| Changing certificate API contract | Contract owner per org governance. | Consumers, security, operations. |
+| Releasing to a real cohort | Release authority. | PO, Developers, ops/security. |
+| Contract term exceptions | Contractual/legal authority. | PO, delivery team, partner. |
+| Accepting residual data risk | Policy-designated authority, if permissible. | Security/privacy and impacted parties. |
+| Escalating severe incidents | Incident owner/commander per incident process. | Service team, support, relevant specialists. |
 
-**Một risk register có owner mà không có người được quyền quyết là chưa đủ.** Nếu một rủi ro nghiêm trọng bị treo vì không rõ ai có thẩm quyền, chính **cơ chế quản trị** đã trở thành một điểm nghẽn cần giải quyết.
+**A risk register with an owner but no authorized decider is incomplete.** When a critical risk stalls because authority is unclear, **governance itself is the bottleneck**.
 
-## 18. Các chiến lược ứng phó rủi ro: tránh, giảm, chuyển, chấp nhận và chuẩn bị
+## 18. Risk Response Strategies: Avoid, Mitigate, Transfer, Accept, and Contingency
 
-Không phải mọi rủi ro đều cần cùng hành động. Sau khi đã rõ **mục tiêu, tác động và nguồn bất định**, nhóm cân nhắc những chiến lược phù hợp.
+Not every risk calls for the same response. Once **goals, impact, and uncertainty sources** are clear, weigh options:
 
-| Chiến lược | Ý nghĩa | Ví dụ trong nền tảng học | Lưu ý |
+| Strategy | Meaning | Learning Platform Example | Caution |
 | --- | --- | --- | --- |
-| **Tránh (avoid)** | Thay phạm vi hoặc cách tiếp cận để loại bỏ một nguồn rủi ro. | Không đưa tính năng chấm code chưa an toàn vào đợt thử đầu. | Có thể từ bỏ giá trị; cần PO và thẩm quyền liên quan quyết định. |
-| **Giảm (mitigate)** | Giảm khả năng xảy ra hoặc tác động bằng kiểm soát, thiết kế và phản hồi. | Kiểm thử quyền, idempotency và tích hợp sớm. | Kiểm soát cần được kiểm chứng, không chỉ ghi trong tài liệu. |
-| **Chuyển/chia sẻ (transfer/share)** | Phân bổ hậu quả/trách nhiệm qua hợp đồng, bảo hiểm hoặc đối tác phù hợp. | Có thỏa thuận hỗ trợ với nhà cung cấp email. | **Không chuyển được mọi nghĩa vụ hay trách nhiệm bảo vệ người dùng**. |
-| **Chấp nhận có ý thức (accept)** | Chấp nhận phần rủi ro còn lại trong giới hạn/thẩm quyền với lý do rõ. | Chấp nhận email có thể tới trễ nếu chứng nhận vẫn xem được trên hệ thống. | Không có nghĩa được bỏ yêu cầu an toàn/tuân thủ bắt buộc. |
-| **Dự phòng (contingency)** | Chuẩn bị hành động khi rủi ro thành sự cố. | Queue và cơ chế gửi lại; hỗ trợ xem chứng nhận trên web khi email lỗi. | Có owner, điều kiện kích hoạt, thử nghiệm phục hồi. |
-| **Theo dõi (monitor)** | Quan sát tín hiệu khi chi phí xử lý ngay chưa hợp lý. | Theo dõi thời gian phản hồi nhà cung cấp trước khi mở rộng. | Phải có trigger rõ; “theo dõi” không phải để quên. |
+| **Avoid** | Alter scope or approach to remove a risk source. | Exclude unsafe code-execution grading from initial pilot. | May forgo value; requires PO and relevant authority. |
+| **Mitigate** | Lower likelihood or impact via controls, design, and feedback. | Auth tests, idempotency, early integration. | Controls must be verified, not just written down. |
+| **Transfer / share** | Shift impact/liability via contracts, insurance, or partners. | Support SLA with the email vendor. | **Never fully transfers user-protection duties or accountability.** |
+| **Consciously accept** | Accept residual risk within policy limits with clear rationale. | Accept delayed email if certificate stays viewable on web. | Never allows skipping mandatory safety/compliance rules. |
+| **Contingency** | Prepare fallback action if risk triggers. | Retry queue plus web certificate lookup if email fails. | Needs owner, trigger, and recovery testing. |
+| **Monitor** | Track signals when immediate mitigation isn't justified. | Watch vendor latency before expanding. | Must have clear triggers; "monitor" is not "forget." |
 
-### 18.1. Rủi ro còn lại phải được gọi đúng tên
+### 18.1. Name Residual Risk Explicitly
 
-Sau khi có kiểm thử retry, vẫn có khả năng nhà cung cấp email bị gián đoạn kéo dài. Đó là **rủi ro còn lại (residual risk)**. Nhóm nên biết:
+Even after retry testing, an email vendor can still suffer prolonged outages. That is **residual risk**. Know:
 
-- Rủi ro còn lại là gì, khác rủi ro ban đầu ra sao?
-- Có phù hợp ngưỡng chấp nhận và nghĩa vụ áp dụng?
-- Ai có thẩm quyền chấp nhận?
-- Trường hợp nào buộc dừng/mở lại quyết định?
-- Phương án dự phòng có được thử không?
+- What is the residual risk, and how does it differ from raw risk?
+- Does it sit within risk tolerance and obligations?
+- Who has authority to accept it?
+- What trigger forces halting or revisiting the decision?
+- Has the contingency plan been tested?
 
-Không nên biến “CI Green” thành “không còn rủi ro”. Kiểm thử cung cấp bằng chứng cho một tập tình huống, không chứng minh an toàn tuyệt đối.
+Never equate "CI green" with "zero risk." Tests verify a bounded set of scenarios, never absolute safety.
 
-### 18.2. Một quyết định chấp nhận rủi ro có điều kiện
+### 18.2. Example Conditional Risk Acceptance
 
-> “Trong nhóm dùng thử được phép, tính năng cho phép học viên xem chứng nhận ngay trên web, dù thông báo email có thể bị trễ. Chúng tôi chấp nhận độ trễ email theo tiêu chí sản phẩm vì dữ liệu chứng nhận được ghi và kiểm chứng riêng, có hàng đợi retry và kênh hỗ trợ. Không chấp nhận cấp chứng nhận trùng hoặc truy cập trái quyền. Quyết định được xem lại khi tỷ lệ email chậm vượt ngưỡng đã thống nhất hoặc khi nhà cung cấp thay hợp đồng.”
+> "Within the authorized trial group, learners can view certificates immediately on the web even if email delivery lags. We accept email latency per product criteria because certificate records are saved and verified separately, backed by a retry queue and support channel. Duplicate issuance or unauthorized access remains unacceptable. This decision will be reviewed if email delays exceed agreed thresholds or the vendor contract changes."
 
-Đây là **ví dụ**, không tự thay phê duyệt có thẩm quyền của sản phẩm thật.
+This is an **example**, not a substitute for formal product risk sign-off.
 
-## 19. Trigger, checkpoint và escalation: rủi ro phải có hành động khi thay đổi
+## 19. Triggers, Checkpoints, and Escalation: Risks Need Action When Signals Shift
 
-Một risk register không hữu ích nếu chỉ được cập nhật trước buổi báo cáo tháng. Mỗi rủi ro đáng kể nên có **tín hiệu kích hoạt (trigger)** và **mốc kiểm tra lại (checkpoint)**.
+A risk register updated only before monthly reviews has little value. Significant risks need **triggers** and **review checkpoints**.
 
-### Mẫu trigger theo từng loại
+### Example Triggers by Risk Type
 
-| Rủi ro | Trigger | Hành động dự kiến |
+| Risk | Trigger | Planned Action |
 | --- | --- | --- |
-| **Lộ dữ liệu kết quả** | Một negative test quyền thất bại hoặc phát hiện truy cập sai. | Dừng release/giới hạn ảnh hưởng, xử lý theo chính sách security/incident. |
-| **Cấp chứng nhận trùng** | Integration test duplicate thất bại hoặc có bản ghi trùng thực tế. | Chặn đường cấp trùng, đối soát, sửa idempotency trước mở rộng. |
-| **Lỗi nhà cung cấp email** | Timeout/retry hoặc queue lag vượt ngưỡng đã định nghĩa. | Kích hoạt fallback, cảnh báo owner, điều tra và cập nhật rollout. |
-| **Scope trượt mốc khai giảng** | Forecast cho lát cốt lõi vượt thời gian còn lại. | PO cùng Developers điều chỉnh phạm vi, nêu lựa chọn và tác động. |
-| **Không đủ phản hồi giá trị** | Nhóm thử quá nhỏ hoặc hành vi/khảo sát không rõ. | Bổ sung quan sát định tính, cải thiện cách đo hoặc đổi thí nghiệm. |
-| **Rủi ro tích hợp bị treo** | Chủ sở hữu contract không trả lời theo checkpoint. | Chuyển cấp đúng thẩm quyền; chọn lát ít phụ thuộc nếu phù hợp. |
+| **Result data leak** | Negative auth test fails or wrong access detected. | Halt release/limit blast radius; follow security/incident policy. |
+| **Duplicate certificates** | Duplicate integration test fails or real duplicate observed. | Block issuance path, reconcile, fix idempotency before scaling. |
+| **Email vendor failure** | Timeouts/retries or queue lag exceed threshold. | Activate fallback, alert owner, investigate, adjust rollout. |
+| **Scope slips launch date** | Core-slice forecast exceeds remaining time. | PO and Developers adjust scope, present options and impacts. |
+| **Weak value feedback** | Pilot sample too small or survey/behavior unclear. | Add qualitative observation, refine metrics, or pivot experiment. |
+| **Stalled integration risk** | Contract owner misses checkpoint response. | Escalate per authority; choose low-dependency slice if viable. |
 
-### 19.1. Đường chuyển cấp không nên mơ hồ
+### 19.1. Keep Escalation Paths Clear
 
-Một quy trình đơn giản:
+A simple flow:
 
-1. **Người phát hiện** cập nhật bằng chứng và tác động.
-2. **Risk owner** xác nhận mức nghiêm trọng và hành động gần nhất.
-3. **Action owner** thực hiện kiểm soát/điều tra.
-4. Nếu **ngoài thẩm quyền hoặc mức chấp nhận**, chuyển tới người có quyền quyết định; không tự thay chính sách.
-5. Nếu là **issue/sự cố đang diễn ra**, dùng quy trình incident hoặc khôi phục phù hợp, không chỉ hẹn Sprint Review.
-6. Sau xử lý, cập nhật **risk register, decision log, Product Backlog và bài học**.
+1. **Discoverer** logs evidence and impact.
+2. **Risk owner** confirms severity and immediate action.
+3. **Action owner** executes controls or investigation.
+4. If **beyond authority or tolerance**, escalate to decision-makers; never alter policy unilaterally.
+5. If an **active issue/incident**, run incident or recovery procedures immediately rather than waiting for Sprint Review.
+6. Afterward, update **risk register, decision log, Product Backlog, and lessons learned**.
 
-### 19.2. Đừng chờ cuộc họp định kỳ để xử lý nguy cơ đã rõ
+### 19.2. Never Wait for Scheduled Meetings on Known Hazards
 
-Nếu test phân quyền thất bại hôm nay, đợi cuộc họp quản trị tháng sau mới quyết định có release hay không là không phù hợp. Cần **cơ chế phản ứng theo mức độ rủi ro**, với quyền rõ và thời gian phản hồi tương xứng.
+If authorization tests fail today, waiting for next month's governance board to decide on release is irresponsible. Run **risk-proportionate response loops** with clear authority and response times.
 
-Ngược lại, không biến mọi chỉnh sửa giao diện nhỏ thành sự cố cần họp khẩn. **Governance theo rủi ro** bảo vệ thời gian tập trung của nhóm.
+Conversely, do not turn tiny UI edits into emergency war rooms. **Risk-based governance** protects team focus.
 
-## 20. Phản hồi sớm phải đủ đáng tin để thay đổi quyết định
+## 20. Early Feedback Must Be Trustworthy Enough to Change Decisions
 
-Một phép thử nhanh nhưng sai thiết kế có thể khiến nhóm **tự tin hơn vào một kết luận không đúng**.
+A fast yet poorly designed test can make teams **more confident in a wrong conclusion**.
 
-### 20.1. Phản hồi định tính và định lượng bổ trợ nhau
+### 20.1. Qualitative and Quantitative Evidence Complement Each Other
 
-| Loại bằng chứng | Giúp hiểu | Giới hạn |
+| Evidence Type | Reveals | Limitation |
 | --- | --- | --- |
-| **Phỏng vấn người học** | Nhu cầu, ngôn ngữ, bối cảnh, động cơ. | Người dùng có thể nói khác với hành vi thật. |
-| **Quan sát làm tác vụ** | Có tìm, hiểu và thực hiện được thao tác? | Mẫu nhỏ có thể chưa đại diện đa dạng. |
-| **Telemetry hành vi** | Người dùng thực sự làm gì, ở bước nào bỏ dở? | Cần định nghĩa sự kiện đúng và tuân thủ riêng tư. |
-| **Acceptance/integration tests** | Quy tắc và giao tiếp được mã hóa có đúng trong trường hợp kiểm? | Không tự chứng minh nhu cầu sản phẩm. |
-| **Security/quality review** | Rủi ro và thiếu sót kỹ thuật có thể dự báo. | Phụ thuộc vào phạm vi, chuyên môn, bằng chứng. |
-| **Production SLIs/SLOs** | Độ trễ, lỗi và vận hành theo thời gian. | Không nói nguyên nhân hoặc giá trị nếu thiếu ngữ cảnh. |
-| **Đối soát dữ liệu** | Trạng thái giữa các hệ có nhất quán? | Cần quy tắc so sánh và thời điểm rõ. |
+| **Learner interviews** | Needs, mental models, context, motivation. | Stated preference can differ from behavior. |
+| **Task observation** | Can users find, understand, and complete actions? | Small samples may lack diversity. |
+| **Behavioral telemetry** | What users actually do and where they drop off. | Requires clean event definitions and privacy compliance. |
+| **Acceptance/integration tests** | Whether encoded rules and contracts work as tested. | Does not prove market demand. |
+| **Security/quality reviews** | Foreseeable technical risks and gaps. | Depends on scope, expertise, and evidence. |
+| **Production SLIs/SLOs** | Latency, errors, and runtime health over time. | Lacks cause or value context alone. |
+| **Data reconciliation** | Whether state stays consistent across systems. | Needs clear comparison rules and timing. |
 
-### 20.2. Đừng nhầm “nhiều click” với giá trị
+### 20.2. Do Not Mistake "More Clicks" for Value
 
-Sau I1, số lượt nộp bài tăng có thể vì giao diện tốt hơn, hoặc vì học viên phải nộp lại nhiều lần do lỗi. Vì vậy cần phân biệt sự kiện:
+After I1, submission attempts might rise because UX improved—or because errors forced learners to resubmit repeatedly. Distinguish events:
 
-- **SubmissionAttempted:** người dùng/ứng dụng gửi yêu cầu.
-- **SubmissionSucceeded:** kết quả được ghi hợp lệ.
-- **SubmissionFailed:** lỗi được phân loại theo nguyên nhân.
-- **FeedbackViewed:** phản hồi được hiển thị cho người có quyền.
-- **NextPracticeStarted:** học viên bắt đầu hoạt động tiếp theo.
+- **SubmissionAttempted:** User/client sends request.
+- **SubmissionSucceeded:** Result persisted validly.
+- **SubmissionFailed:** Error classified by cause.
+- **FeedbackViewed:** Result displayed to authorized user.
+- **NextPracticeStarted:** Learner begins next activity.
 
-Một event tên “Submitted” cho cả **bấm nút** và **ghi thành công** tạo số liệu có thể đánh lừa.
+A single "Submitted" event covering both **button clicks** and **confirmed saves** produces misleading data.
 
-### 20.3. Định nghĩa phép đo
+### 20.3. Define Measurement Precisely
 
-Một chỉ số hữu ích phải có:
+Every useful metric specifies:
 
-1. **Đối tượng:** ai được tính vào mẫu?
-2. **Hành vi:** điều gì được coi là thành công?
-3. **Đơn vị:** người học, phiên, attempt hay request?
-4. **Cửa sổ thời gian:** tính theo ngày, giờ, hay sau một sự kiện nào?
-5. **Loại trừ hợp lệ:** bot, dữ liệu thử, request trùng xử lý ra sao?
-6. **Nguồn:** telemetry, phỏng vấn, CI hay hệ thống ghi nhận?
-7. **Giới hạn:** sai lệch mẫu, dữ liệu thiếu, ảnh hưởng mùa thi/giảng viên?
-8. **Quyền riêng tư:** cần thu những thuộc tính nào, ai được xem?
+1. **Population:** Who counts in the sample?
+2. **Behavior:** What counts as success?
+3. **Unit:** Learner, session, attempt, or request?
+4. **Time window:** Days, hours, or post-event span?
+5. **Valid exclusions:** How bots, test data, and retries are filtered?
+6. **Source:** Telemetry, interviews, CI, or system of record?
+7. **Limitations:** Sample bias, missing events, exam-season or instructor effects?
+8. **Privacy:** Which attributes are collected, and who sees them?
 
-### 20.4. Dữ liệu thí nghiệm không tự chứng minh nhân quả
+### 20.4. Trial Data Alone Does Not Prove Causality
 
-Giả sử với hai nhóm thử, tỷ lệ hoàn tất luồng nộp bài lần lượt là **76%** và **87%**. Chênh lệch quan sát là **11 điểm phần trăm**. Nhưng nếu nhóm sau học viên quen nền tảng hơn, bài dễ hơn hoặc thiết bị khác, chưa thể kết luận cải tiến UI **gây ra** toàn bộ mức tăng.
+Suppose two pilot groups complete submissions at **76%** and **87%**. The observed difference is **11 percentage points**. Yet if the second group knew the platform better, had an easier quiz, or used newer devices, you cannot credit the UI change with the full lift.
 
-Nếu cần đánh giá tác động nhân quả, có thể dùng thử nghiệm có đối chứng, phân nhóm và phương pháp phân tích phù hợp. Với lỗi usability hiển nhiên, một lần quan sát nhóm nhỏ **có thể đủ để sửa lỗi**, không cần chờ phân tích thống kê phức tạp trước khi cải thiện.
+To evaluate causal impact, use controlled designs, proper segmentation, and valid analysis. For obvious usability bugs, observing a small group **can justify fixing immediately** without waiting for complex statistics.
 
-### 20.5. Thí nghiệm phải có điều kiện an toàn và đạo đức
+### 20.5. Experiments Must Uphold Safety and Ethics
 
-Không nên cố ý mở một phiên bản có lỗ hổng truy cập dữ liệu để “so sánh tỉ lệ lỗi”, không đánh lừa người học về điểm hoặc chứng nhận, và không thu dữ liệu nhạy cảm không cần thiết.
+Never ship a deliberately vulnerable version to "compare defect rates," deceive learners about grades or certificates, or collect unnecessary sensitive data.
 
-Phản hồi sớm phải diễn ra **trong quyền tham gia, phạm vi và nghĩa vụ áp dụng**. Những điều kiện này cần được làm rõ với người có thẩm quyền, không suy diễn rằng mọi thử nghiệm Agile đều được miễn thủ tục.
+Early feedback must occur **within valid consent, scope, and applicable obligations**. Verify conditions with authorized owners rather than assuming "Agile experiments" bypass rules.
 
-## 21. Quản lý rủi ro tiến độ bằng phạm vi nhỏ và dự báo trung thực
+## 21. Managing Schedule Risk Through Small Scope and Honest Forecasting
 
-Agile không xóa những mốc có thật như **ngày khai giảng, nghĩa vụ hợp đồng hoặc thay đổi hệ thống bên thứ ba**. Nhưng estimate không trở thành sự thật chỉ vì quản lý đặt một ngày trên kế hoạch.
+Agile does not erase real dates like **cohort launches, contractual commitments, or third-party cutovers**. Yet estimates never become reality simply because a manager puts a date on a chart.
 
-Một cách làm có ích:
+A helpful approach:
 
-1. Xác định **mốc và lý do**: cố định do sự kiện, luật, hợp đồng hay chỉ là mong muốn?
-2. Đặt **kết quả tối thiểu có giá trị và an toàn** trước mốc.
-3. Chia thành **lát dọc** và xác định phụ thuộc/nghĩa vụ.
-4. Dùng dữ liệu gần đây của **chính nhóm**: throughput, cycle time, velocity nếu quy ước phù hợp.
-5. Nêu giả định về **capacity, phạm vi và bất định**.
-6. Cập nhật forecast khi có Increment và bằng chứng mới.
-7. Khi rủi ro tăng, đưa **lựa chọn đổi phạm vi hoặc cách phát hành** ra sớm.
-8. Không hạ DoD hoặc bỏ kiểm soát để làm biểu đồ đẹp.
+1. Verify **the milestone and its source**: fixed by event, law, contract, or mere wish?
+2. Define the **minimum valuable, safe outcome** before that date.
+3. Slice into **vertical Increments** and map dependencies/obligations.
+4. Use recent data from **this team**: throughput, cycle time, or velocity if consistently defined.
+5. State assumptions on **capacity, scope, and uncertainty**.
+6. Update forecasts as Increments and new evidence arrive.
+7. When risk rises, surface **scope or release alternatives** early.
+8. Never drop DoD or skip controls to make charts look good.
 
-### 21.1. Ví dụ scope trước khai giảng
+### 21.1. Example Pre-Launch Scope
 
-| Mức độ | Hành vi | Quyết định dựa trên rủi ro |
+| Tier | Behavior | Risk-Based Decision |
 | --- | --- | --- |
-| **Cốt lõi** | Học viên có quyền thi một bài và xem kết quả đúng. | Là lát tạo giá trị cần hoàn tất đúng chuẩn. |
-| **Cốt lõi nếu chính sách yêu cầu** | Không cấp chứng nhận sai/trùng hoặc truy cập trái quyền. | Là điều kiện an toàn bắt buộc của lát có chứng nhận. |
-| **Có giá trị cao** | Xem chứng nhận đã cấp trên trang tài khoản. | Có thể ưu tiên trước email bên thứ ba. |
-| **Có thể phát hành sau** | Email thông báo, nhiều mẫu chứng nhận, thống kê nâng cao. | Cân nhắc giá trị và sự phụ thuộc đối tác. |
-| **Khám phá sau** | Chứng nhận dùng một mô hình AI phức tạp để đánh giá tự động. | Cần kiểm chứng giá trị, khả thi và rủi ro riêng. |
+| **Core** | Authorized learner takes one quiz and sees accurate score. | Essential value slice meeting full standards. |
+| **Core if policy requires** | Zero wrong/duplicate certificates or unauthorized access. | Mandatory safety conditions for certificate slice. |
+| **High value** | View issued certificates on account page. | Can precede third-party email notifications. |
+| **Can release later** | Email alerts, multiple certificate templates, advanced stats. | Weigh value against partner dependencies. |
+| **Explore later** | Complex AI grading model for automated assessment. | Needs separate value, feasibility, and risk validation. |
 
-**Giảm scope** khác hoàn toàn với **bỏ an toàn**. Nếu chỉ có thời gian làm I1 đúng, có thể release I1 cho đúng đối tượng mà không công bố tính năng cấp chứng nhận chưa có.
+**Cutting scope** differs completely from **cutting safety**. If time only allows building I1 properly, release I1 to the target group without announcing unbuilt certification.
 
-### 21.2. Velocity và story points không phải hạn chót
+### 21.2. Velocity and Story Points Are Not Hard Deadlines
 
-Một nhóm dùng Scrum có thể ước lượng bằng points và xem velocity lịch sử của chính mình. Nhưng **points không phải giờ**, không có thang chung giữa nhóm, và velocity không là KPI năng suất cá nhân.
+Scrum teams may estimate in points and inspect their own historical velocity. Yet **points are not hours**, lack any cross-team unit, and velocity is never an individual productivity KPI.
 
-Nếu cần forecast phức tạp hơn, có thể dùng lịch sử throughput/cycle time, dự báo kịch bản hoặc Monte Carlo **khi dữ liệu và giả định phù hợp**. Công cụ thống kê không cứu được dữ liệu không đồng dạng hoặc backlog thiếu rõ.
+For richer forecasts, use historical throughput/cycle time, scenario forecasting, or Monte Carlo **when data and assumptions fit**. Statistics cannot rescue inconsistent item sizing or fuzzy backlogs.
 
-### 21.3. Dự báo phải công bố giới hạn
+### 21.3. Forecasts Must State Their Limits
 
-Ví dụ:
+Example:
 
-> “Với phạm vi I1/I2 đã được làm rõ và capacity hiện tại, nhóm dự kiến có thể giao lát đầu để thử trước mốc khai giảng. I3 còn rủi ro idempotency, I4 phụ thuộc hợp đồng email; chúng tôi chưa thể hứa ngày phát hành hai lát này. Sau mỗi Sprint hoặc khi test tích hợp có kết quả, PO cùng nhóm sẽ xem lại phạm vi và cập nhật mức rủi ro.”
+> "Given clarified I1/I2 scope and current capacity, we expect to deliver the first slice for trial before launch. I3 carries idempotency risk and I4 depends on the email vendor contract; we cannot commit to dates for those two slices yet. After each Sprint or integration test milestone, the PO and team will review scope and update risk levels."
 
-Báo cáo này có giá trị hơn việc nói “mọi thứ 80% và sẽ xong đúng hạn” khi chưa có Increment đạt DoD.
+This beats claiming "everything is 80% done and on track" with zero Increments meeting DoD.
 
-## 22. Scrum: kiểm tra và thích ứng rủi ro qua mục tiêu, Sprint và Increment
+## 22. Scrum: Inspecting and Adapting Risk via Goals, Sprints, and Increments
 
-Trong Scrum, **minh bạch, kiểm tra và thích ứng** giúp các thành viên nhìn bằng chứng thường xuyên. Scrum **không bắt buộc một risk register, ma trận xác suất hay bộ story points** cụ thể; nhóm có thể chọn công cụ quản trị để phục vụ công việc.
+In Scrum, **transparency, inspection, and adaptation** surface evidence regularly. Scrum **does not mandate a specific risk register, probability matrix, or story points**; teams pick governance tools that serve the work.
 
-### 22.1. Kết nối risk với ba commitments
+### 22.1. Connecting Risk to Scrum's Three Commitments
 
-| Commitment | Câu hỏi về rủi ro |
+| Commitment | Risk Question |
 | --- | --- |
-| **Product Goal** | Rủi ro nào khiến sản phẩm không tạo giá trị hoặc mất niềm tin của người học? |
-| **Sprint Goal** | Trong Sprint này, điều chưa biết nào có thể ngăn hoàn tất lát giá trị? |
-| **Definition of Done** | Những điều kiện nào đảm bảo Increment có thể sử dụng và không che rủi ro chất lượng? |
+| **Product Goal** | Which risks could prevent the product from creating value or keep learner trust? |
+| **Sprint Goal** | This Sprint, what unknowns could block finishing the value slice? |
+| **Definition of Done** | What standards ensure the Increment is usable and hides no quality risk? |
 
 ### 22.2. Product Backlog Refinement
 
-Refinement giúp chia PBI, làm rõ hành vi, độ lớn, thứ tự và các rủi ro phụ thuộc. Một epic “Toàn bộ hệ thống chứng nhận” có thể được chia thành các lát nhỏ. PO có thể cân nhắc thứ tự không chỉ theo “tính năng hấp dẫn”, mà còn theo **rủi ro giá trị và kỹ thuật**.
+Refinement breaks down PBIs, clarifies behavior, sizing, ordering, and dependency risks. An epic like "Full certification system" becomes small slices. The PO can order items not just by "flashy features," but also to **retire value and technical risks early**.
 
 ### 22.3. Sprint Planning
 
-- **Product Owner** làm rõ giá trị, thứ tự và Product Goal liên quan.
-- **Developers** đánh giá khả năng hoàn tất, DoD, phụ thuộc và kế hoạch kỹ thuật, chọn PBIs phù hợp để hướng Sprint Goal.
-- Cả Scrum Team xây **Sprint Goal** có ý nghĩa.
-- Nếu một PBI có bất định lớn, có thể chia lát hoặc làm spike phù hợp; không buộc kéo cả khối chưa hiểu vào Sprint.
+- **Product Owner** clarifies value, ordering, and relevant Product Goal.
+- **Developers** assess feasibility, DoD, dependencies, and technical plan, selecting PBIs toward the Sprint Goal.
+- The **Scrum Team** crafts a meaningful **Sprint Goal**.
+- For high-uncertainty PBIs, split slices or run bounded spikes rather than pulling opaque blocks into the Sprint.
 
 ### 22.4. Daily Scrum
 
-Daily Scrum là sự kiện **15 phút của Developers** để kiểm tra tiến độ hướng Sprint Goal và điều chỉnh Sprint Backlog. Một risk đang tăng hoặc blocker liên nhóm nên được làm rõ ở mức ảnh hưởng tới mục tiêu, không biến sự kiện thành báo cáo “ai làm được bao nhiêu điểm”.
+Daily Scrum is a **15-minute event for Developers** to inspect progress toward the Sprint Goal and adapt the Sprint Backlog. Escalating risks or cross-team blockers are raised in terms of goal impact—never turning it into a status roll-call of "who burned how many points."
 
-Vấn đề khẩn có thể cần xử lý ngay **ngoài sự kiện** theo quyền và quy trình phù hợp, không chờ Daily Scrum.
+Urgent issues need immediate action **outside the event** per process, without waiting for Daily Scrum.
 
-### 22.5. Sprint Review và Retrospective
+### 22.5. Sprint Review and Retrospective
 
-- **Sprint Review:** xem kết quả Sprint, Increment, phản hồi và bối cảnh thay đổi, rồi thích ứng Product Backlog. Không phải cổng bắt buộc để release.
-- **Sprint Retrospective:** cải tiến chất lượng và hiệu quả, chẳng hạn điều chỉnh cách phát hiện rủi ro tích hợp hoặc đưa contract tests chạy sớm.
+- **Sprint Review:** Inspect Sprint outcomes, Increments, feedback, and changed context, then adapt the Product Backlog. Not a mandatory release gate.
+- **Sprint Retrospective:** Improve quality and effectiveness—such as catching integration risks sooner or shifting contract tests earlier.
 
-Một Sprint có thể tạo **nhiều Increment**, giúp kiểm tra những lát an toàn sớm hơn ngày cuối Sprint.
+A single Sprint can yield **multiple Increments**, letting teams verify safe slices before the final day.
 
-## 23. Kanban, XP và Lean: quản lý rủi ro trong dòng công việc
+## 23. Kanban, XP, and Lean: Managing Risk Inside the Flow
 
-### 23.1. Kanban phơi bày sự chờ đợi
+### 23.1. Kanban Exposes Wait Queues
 
-Một bảng ví dụ:
+Example board:
 
 ~~~text
 Ready -> Develop (WIP <= 3) -> Review (WIP <= 2)
@@ -816,661 +816,661 @@ Risk / blocked:
   ASMT-12  Waiting for authorization review
 ~~~
 
-Những WIP limits là **minh họa**, không phải thông số tiêu chuẩn. Điều quan trọng là **Definition of Workflow**, chính sách blocked, ngưỡng WIP và khả năng nhìn công việc quá tuổi.
+These WIP limits are **illustrative**, not universal defaults. What matters is a clear **Definition of Workflow**, blocked-item policy, WIP bounds, and visibility into aging work.
 
-Khi thấy nhiều mục chờ contract, nhóm có thể chuyển sang **làm rõ API và test tương thích trước khi mở thêm feature**.
+When many cards queue on contracts, the team can shift to **clarifying APIs and compatibility tests before starting more features**.
 
-### 23.2. XP giúp rủi ro kỹ thuật lộ sớm
+### 23.2. XP Surfaces Technical Risk Early
 
-- **TDD:** viết kiểm thử hành vi trước, triển khai vừa đủ, refactor.
-- **Continuous Integration:** tích hợp thường xuyên để phát hiện lỗi sớm.
-- **Pair programming/review:** chia sẻ hiểu biết về quy tắc quan trọng và giảm phụ thuộc một người.
-- **Refactoring:** giảm độ khó thay đổi khi phản hồi khiến cần đổi thiết kế.
-- **Simple design:** không xây kiến trúc tương lai lớn khi một lát nhỏ đủ kiểm chứng giả định.
-- **Small releases:** tạo cơ hội phản hồi sớm khi đã đạt DoD và điều kiện phát hành.
+- **TDD:** Write behavioral tests first, implement minimally, refactor.
+- **Continuous Integration:** Integrate frequently to catch errors early.
+- **Pair programming / review:** Spread knowledge of critical rules and reduce single-person bottlenecks.
+- **Refactoring:** Keep design easy to change when feedback prompts adjustments.
+- **Simple design:** Avoid building elaborate future architecture when a small slice validates the assumption.
+- **Small releases:** Create early feedback loops once DoD and release rules are met.
 
-**Refactoring và CI không tự chứng minh tính năng có giá trị**; chúng giúp thử, sửa và tích hợp an toàn hơn.
+**Refactoring and CI do not prove a feature is valuable**; they make testing, fixing, and integrating safer.
 
-### 23.3. Lean tập trung vào chi phí chờ và công việc dở
+### 23.3. Lean Focuses on Wait Cost and WIP
 
-Một luồng có thể đi:
+A value flow might run:
 
-> Nhu cầu → quyết định backlog → làm rõ rủi ro → phát triển → test/DoD → release → feedback → quyết định mới.
+> Need → backlog decision → risk clarification → development → test/DoD → release → feedback → next decision.
 
-Nếu thời gian xây chỉ hai ngày nhưng chờ hợp đồng, review và release ba tuần, tối ưu mỗi người code nhanh hơn có thể ít tác dụng. Cần nhìn **toàn bộ thời gian đến bằng chứng**, giới hạn WIP và loại bỏ bàn giao không tạo giá trị.
+If coding takes two days while waiting on contracts, reviews, and release takes three weeks, making developers code faster achieves little. Optimize **total time-to-evidence**, limit WIP, and eliminate non-value handoffs.
 
-### 23.4. Không dùng flow metrics làm KPI cá nhân
+### 23.4. Never Turn Flow Metrics into Individual KPIs
 
-Nếu thưởng theo số ticket Done, nhóm có thể chia ticket vụn. Nếu thưởng theo cycle time, có thể trì hoãn việc chuyển trạng thái Started. Hãy đo **hệ thống và kết quả**, cùng chất lượng và outcome để giảm động cơ “làm đẹp số”.
+Rewarding Done ticket counts causes artificial ticket splitting. Rewarding short cycle time tempts delaying "Started" timestamps. Measure **the system and outcomes**, alongside quality and user value, to curb metric gaming.
 
-## 24. Những số đo nào báo hiệu quản lý rủi ro đang tốt lên?
+## 24. Metrics Signaling Risk Management Is Improving
 
-Một dashboard hữu ích nên có ít chỉ số **liên kết với quyết định** và **rõ ranh giới đo**, không phải càng nhiều biểu đồ càng tốt.
+A useful dashboard tracks a small set of **decision-linked metrics** with **clear measurement boundaries**, not as many charts as possible.
 
-| Nhóm | Số đo minh họa | Cách diễn giải có ích |
+| Category | Illustrative Metric | Helpful Interpretation |
 | --- | --- | --- |
-| **Học hỏi/giá trị** | Thời gian từ giả thuyết đến bằng chứng đủ để quyết định. | Có biết cần đổi hướng trước khi đầu tư lớn? |
-| **Khả năng sử dụng** | Tỷ lệ hoàn thành tác vụ nộp bài hợp lệ trong mẫu thử. | Người học có thực hiện được hành vi dự định? |
-| **Chất lượng** | Lỗi chấm sai, cấp chứng nhận trùng, lỗi hồi quy. | Increment có làm tăng rủi ro sai dữ liệu? |
-| **Bảo mật** | Negative tests không đạt; sự cố quyền/truy cập. | Có đường chưa bảo vệ? Số sự cố 0 chưa tự chứng minh an toàn. |
-| **Vận hành** | Error rate, latency, retry lag, thời gian phục hồi. | Có đạt điều kiện phục vụ đã xác định? |
-| **Flow** | WIP, cycle time, throughput, work item age. | Việc có hoàn tất đều hay đang chờ? |
-| **Phụ thuộc** | Blocked time theo nguyên nhân, số contract chưa rõ. | Nút thắt ở đâu cần cải tiến? |
-| **Rủi ro** | Rủi ro lớn chưa có kiểm chứng/owner, ngày quá hạn trigger. | Các bất định quan trọng có được xử lý kịp không? |
-| **Quản trị** | Thời gian chờ quyết định có thẩm quyền, bằng chứng kiểm soát còn thiếu. | Cổng kiểm có cần phân tầng hay tự động hóa không? |
+| **Learning / value** | Time from hypothesis to decision-grade evidence. | Do we pivot before heavy spend? |
+| **Usability** | Valid submission task-completion rate in trials. | Can learners execute the intended flow? |
+| **Quality** | Misgrading bugs, duplicate certificates, regressions. | Are Increments increasing data-error risk? |
+| **Security** | Failed negative tests; auth/access incidents. | Are paths unprotected? Zero incidents alone never proves safety. |
+| **Operations** | Error rate, latency, retry lag, recovery time. | Are defined service levels met? |
+| **Flow** | WIP, cycle time, throughput, work item age. | Is work finishing steadily or queuing? |
+| **Dependencies** | Blocked time by cause, unclarified contracts. | Where do bottlenecks need fixing? |
+| **Risk** | High risks lacking verification/owner, overdue triggers. | Are critical unknowns addressed timely? |
+| **Governance** | Wait time for authorized decisions, missing control evidence. | Do gates need tiering or automation? |
 
-### 24.1. Chỉ số đầu vào, tín hiệu sớm và kết quả trễ
+### 24.1. Input Metrics, Leading Signals, and Lagging Outcomes
 
-- **Hành động:** đã viết contract tests, đã có telemetry, đã chia lát.
-- **Tín hiệu sớm:** số case lỗi được phát hiện trước merge, blocked time, độ trễ sự kiện.
-- **Kết quả:** tỷ lệ nộp bài đúng, số lỗi sau release, người học tiếp tục làm bài, mức phục hồi sự cố.
+- **Activities:** Contract tests written, telemetry added, slices split.
+- **Leading signals:** Defects caught pre-merge, blocked time, event lag.
+- **Outcomes:** Accurate submission rate, post-release defects, study continuation, incident recovery.
 
-Không nên chỉ đếm số tests hoặc số risk log entries như bằng chứng thành công. Một bộ test có thể nhiều nhưng không kiểm tra **đúng thuộc tính rủi ro cao**.
+Never count test counts or risk-log entries as proof of success. A huge test suite can still miss **high-risk failure modes**.
 
-### 24.2. Ví dụ tính tốc độ phản hồi
+### 24.2. Example Feedback-Speed Calculation
 
-Một lát I1 có thời gian minh họa:
+An illustrative timeline for slice I1:
 
-| Hoạt động | Thời gian làm việc (ngày) |
+| Activity | Elapsed Days |
 | --- | ---: |
-| Làm rõ quy tắc và chia lát | 0,5 |
-| Chờ quyết định nội dung | 1,0 |
-| Code và test | 1,5 |
-| Chờ review | 1,0 |
-| Tích hợp và DoD | 0,5 |
-| Chờ release cho cohort thử | 0,5 |
-| Quan sát tác vụ và tổng hợp phản hồi | 1,0 |
-| **Tổng** | **6,0** |
+| Clarify rules and slice | 0.5 |
+| Wait for content decision | 1.0 |
+| Coding and tests | 1.5 |
+| Wait for review | 1.0 |
+| Integration and DoD | 0.5 |
+| Wait for trial-cohort release | 0.5 |
+| Observe tasks and synthesize feedback | 1.0 |
+| **Total** | **6.0** |
 
-Phần **thời gian chờ** ở đây là:
+**Wait time** here is:
 
 \[
-1{,}0+1{,}0+0{,}5=2{,}5\ \text{ngày}
+1.0 + 1.0 + 0.5 = 2.5\ \text{days}
 \]
 
-Nếu giảm code từ 1,5 xuống 1 ngày nhưng không thay các hàng chờ, thời gian đến phản hồi chỉ giảm **0,5 ngày**. Nhóm có thể ưu tiên **làm rõ quyết định sớm, review thường xuyên và tạo đường release có kiểm soát**.
+Cutting coding from 1.5 to 1 day without touching queues only trims time-to-feedback by **0.5 days**. Better leverage lies in **early decisions, frequent reviews, and streamlined safe releases**.
 
-Đây là các số liệu **giả định**, không phải chuẩn năng lực hoặc dữ liệu thực của tổ chức.
+These numbers are **fictionalized**, not organizational benchmarks or real team data.
 
-### 24.3. SLO phải có ngữ nghĩa đo
+### 24.3. SLOs Need Measurement Semantics
 
-Một SLO minh họa:
+An illustrative SLO:
 
-> “Trong điều kiện tải đã định nghĩa, 95% yêu cầu nộp bài hợp lệ hoàn tất xử lý trong dưới 1 giây, đo tại API theo cửa sổ giám sát đã thống nhất, đồng thời không có lỗi phân quyền được biết chưa khắc phục.”
+> "Under defined load conditions, 95% of valid submission requests complete within 1 second, measured at the API over the agreed monitoring window, with zero known unresolved authorization defects."
 
-Ngưỡng và percentile trên chỉ là **ví dụ thiết kế**. Phải làm rõ endpoint, phân loại request, cửa sổ thời gian, lỗi nào tính, và mức rủi ro nào đòi dừng. Không nên cộng các p95 của từng service rồi coi kết quả là p95 end-to-end.
+Thresholds and percentiles here are **design examples**. Clarify exact endpoints, request classes, time windows, counted errors, and breach actions. Never sum per-service p95s and treat that sum as end-to-end p95.
 
-## 25. Đánh giá rủi ro cần nhìn xu hướng và bối cảnh, không chỉ số điểm màu đỏ
+## 25. Risk Reviews Must Inspect Trends and Context, Not Just Red Scores
 
-Một buổi review risk nên hỏi:
+In a risk review, ask:
 
-1. Những **giả định quan trọng nhất** hiện đã có bằng chứng gì?
-2. Có rủi ro nào chuyển từ “có thể xảy ra” sang **issue thực sự**?
-3. Kiểm soát hiện tại có phát hiện/sửa lỗi sớm hơn không?
-4. Có tạo **rủi ro mới** khi giảm rủi ro cũ không?
-5. Rủi ro còn lại có người được quyền chấp nhận và trigger rõ?
-6. Có lát nào phát hành được để **học có giá trị hơn** trước khi mở rộng?
-7. Có thay đổi scope, nhà cung cấp, luật áp dụng hoặc điều kiện vận hành?
-8. Dữ liệu và cách đo có còn nhất quán với giai đoạn trước?
-9. Quyết định nào cần thay thế, ngoại lệ nào hết hạn?
-10. Hành động cụ thể tới lần kiểm tra tiếp theo là gì?
+1. What evidence now supports our **most critical assumptions**?
+2. Has any risk crossed from "possible" into an **active issue**?
+3. Are current controls catching/fixing defects earlier?
+4. Did mitigating an old risk introduce **new risks**?
+5. Do residual risks have authorized acceptors and clear triggers?
+6. Is there a releasable slice that enables **higher-value learning** before scaling?
+7. Did scope, vendors, applicable laws, or operational conditions change?
+8. Are data and definitions still consistent with prior periods?
+9. Which decisions need superseding, and which exceptions expired?
+10. What concrete actions run before the next check?
 
-### 25.1. Lỗi “risk register toàn màu xanh”
+### 25.1. The "All-Green Risk Register" Failure Mode
 
-Nếu mọi hàng đều xanh trước ngày audit nhưng integration tests vẫn thất bại và người dùng phản ánh lỗi, **tín hiệu thực mới là điều cần xử lý**. Trạng thái risk phải thay đổi theo bằng chứng, không theo nhu cầu trình bày đẹp.
+If every row turns green before an audit while integration tests fail and users report defects, **real signals dictate action**. Risk status must reflect evidence, never cosmetic reporting needs.
 
-### 25.2. Risk register không nên trở thành danh sách mọi điều có thể sai
+### 25.2. A Risk Register Is Not a Catalog of Everything That Could Go Wrong
 
-Nếu một nhóm nhỏ có 200 mục rủi ro không có owner hoặc hành động, danh sách có thể che những vấn đề quan trọng nhất. Nên ưu tiên **rủi ro có tác động đến quyết định gần**, lưu chi tiết nơi phù hợp và rà soát định kỳ các giả định đã lỗi thời.
+A small team tracking 200 unowned, actionless items buries the risks that matter. Prioritize **risks governing near-term decisions**, link details where appropriate, and prune obsolete assumptions regularly.
 
-### 25.3. Bằng chứng không có nghĩa chắc chắn tuyệt đối
+### 25.3. Evidence Does Not Equal Absolute Certainty
 
-Không ai có thể kiểm thử tất cả trạng thái production. Mục tiêu quản trị là **hiểu giới hạn bằng chứng, áp dụng guardrails tương xứng và đưa ra quyết định chịu trách nhiệm**, không hứa sẽ loại bỏ 100% rủi ro.
+No one can test every production state. Governance aims to **understand evidence limits, enforce proportionate guardrails, and make accountable decisions**—not promise 100% risk elimination.
 
-## 26. Tình huống hoàn chỉnh: nền tảng học Java cấp chứng nhận trong sáu tuần
+## 26. Complete Scenario: Java Certification Platform in Six Weeks
 
-Một nhóm sản phẩm có mốc mở chương trình học mới sau **sáu tuần**. Các bên liên quan đề xuất: thi trắc nghiệm, tự chấm, lưu lịch sử, cấp chứng nhận PDF, gửi email, phân quyền giảng viên, bảng xếp hạng và thống kê.
+A product team faces a new program launch in **six weeks**. Stakeholders propose: multiple-choice exams, auto-grading, score history, PDF certificates, email delivery, instructor permissions, leaderboards, and analytics.
 
-Nhóm chưa biết:
+Unknowns:
 
-- Người học có cần email chứng nhận ngay hay chỉ cần trang tải chứng nhận?
-- Đáp án và trạng thái nộp có rõ khi mạng không ổn định?
-- Kết quả có bị lưu hai lần khi request retry?
-- API email đối tác có giới hạn nào?
-- Ai có quyền xem, sửa hoặc thu hồi chứng nhận?
-- Kiểm soát dữ liệu nào là nghĩa vụ bắt buộc?
-- Có thể phát hành **một lát an toàn** trước khi toàn bộ tính năng hoàn tất?
+- Do learners need emailed certificates immediately, or just a download page?
+- Are answers and submission states clear on flaky networks?
+- Could scores save twice on retried requests?
+- What limits apply to the email vendor's API?
+- Who may view, edit, or revoke certificates?
+- Which data controls are mandatory obligations?
+- Can **one safe slice** release before the full suite finishes?
 
-### 26.1. Product Goal ứng viên
+### 26.1. Candidate Product Goal
 
-> “Học viên đủ điều kiện có thể hoàn tất một bài đánh giá Java và nhận bằng chứng hoàn thành chính xác, dễ truy cập, trong khi dữ liệu và quyền được bảo vệ.”
+> "Eligible learners can complete a Java assessment and receive accurate, accessible proof of completion, while data and permissions remain protected."
 
-Đây là mục tiêu sản phẩm minh họa, chưa là lời hứa chắc rằng mọi chức năng nâng cao sẽ có trong sáu tuần.
+This illustrative goal does not promise every advanced feature will ship within six weeks.
 
-### 26.2. Bản đồ rủi ro và phương án
+### 26.2. Risk and Response Map
 
-| Rủi ro | Tác động | Kiểm chứng sớm | Quyết định/ứng phó |
+| Risk | Impact | Early Verification | Decision / Response |
 | --- | --- | --- | --- |
-| **R1:** học viên không hiểu trạng thái nộp. | Nộp lặp, mất niềm tin. | I1 và usability test. | Sửa UX/lỗi trước mở rộng. |
-| **R2:** kết quả bị ghi trùng/sai. | Chứng nhận sai, rework. | Retry/idempotency tests ở I1/I2. | Chặn release nếu tính đúng đắn chưa đạt. |
-| **R3:** đọc điểm người khác. | Lộ dữ liệu riêng tư. | Negative tests, security review. | Guardrail bắt buộc, chuyển cấp nếu phát hiện. |
-| **R4:** điều kiện chứng nhận chưa thống nhất. | Cấp sai đối tượng. | Example mapping và acceptance tests. | PO làm rõ quy tắc, owner nghiệp vụ xác nhận. |
-| **R5:** email vendor không đáng tin. | Chứng nhận chậm, hỗ trợ tăng. | Spike/contract/resilience tests. | Giữ chứng nhận xem được trên web, email là kênh bổ sung nếu được chấp nhận. |
-| **R6:** phạm vi lớn trước mốc. | Chưa có Increment dùng được. | Chia lát, theo dõi Done/cycle time. | Ưu tiên I1–I3, thương lượng phần còn lại. |
+| **R1:** Learners misunderstand submission state. | Resubmissions, lost trust. | I1 and usability tests. | Fix UX/errors before expanding. |
+| **R2:** Scores saved twice or wrongly. | Wrong certificates, rework. | Retry/idempotency tests in I1/I2. | Block release if correctness fails. |
+| **R3:** Reading another learner's score. | Private data leak. | Negative tests, security review. | Mandatory guardrail; escalate if triggered. |
+| **R4:** Unclear certification rules. | Wrongful issuance. | Example mapping and acceptance tests. | PO clarifies rules; business owner confirms. |
+| **R5:** Unreliable email vendor. | Delayed notices, support spikes. | Sandbox spike, contract/resilience tests. | Keep certificates viewable on web; treat email as secondary if accepted. |
+| **R6:** Excessive scope before launch. | No usable Increment. | Vertical slicing, track Done/cycle time. | Prioritize I1–I3, negotiate remaining scope. |
 
-### 26.3. Lộ trình bàn giao an toàn
+### 26.3. Safe Delivery Roadmap
 
-| Giai đoạn ứng viên | Increment hoặc phép thử | Bằng chứng cần đạt trước bước kế |
+| Candidate Stage | Increment or Test | Evidence Needed Before Next Step |
 | --- | --- | --- |
-| **Tuần đầu** | Phỏng vấn/prototype cho trạng thái nộp; spike API email nếu cần. | Hiểu bất định và giới hạn, chưa gọi prototype là Increment Done. |
-| **Giai đoạn 1** | **I1:** nộp một bài ngắn và xem kết quả đúng, tích hợp thật. | DoD, phân quyền, lỗi mạng, quan sát tác vụ. |
-| **Giai đoạn 2** | **I2:** xem lại kết quả đã lưu qua phiên. | Toàn vẹn/riêng tư, retry và test tích hợp. |
-| **Giai đoạn 3** | **I3:** cấp và xem một chứng nhận hợp lệ. | Quy tắc nghiệp vụ, idempotency, không trùng, review thẩm quyền. |
-| **Giai đoạn 4** | **I4:** thông báo qua email nếu hợp đồng và giá trị được xác nhận. | Vendor tests, retry/fallback, chi phí và telemetry. |
-| **Sau phản hồi** | Mở rộng câu hỏi, dashboard, huy hiệu nếu ưu tiên. | Bằng chứng người dùng, forecast, rủi ro còn lại. |
+| **Week 1** | Interviews/prototype on submission status; email API spike if needed. | Understand unknowns and bounds; never call prototype Done. |
+| **Stage 1** | **I1:** Submit one short quiz and view accurate score, integrated end-to-end. | DoD, authorization, network error handling, task observation. |
+| **Stage 2** | **I2:** Review persisted results across sessions. | Data integrity/privacy, retries, integration tests. |
+| **Stage 3** | **I3:** Issue and view one valid certificate. | Business rules, idempotency, zero duplicates, authorized review. |
+| **Stage 4** | **I4:** Email notification if contract and value are confirmed. | Vendor tests, retry/fallback, cost, telemetry. |
+| **Post-feedback** | Expand question types, dashboards, badges if prioritized. | User evidence, forecasts, residual risk check. |
 
-**Thứ tự có thể thay đổi.** Nếu test I1 chưa an toàn hoặc người dùng hiểu sai trạng thái, nhóm **không thể chỉ tiếp tục chạy lịch I2–I4 và bỏ qua tín hiệu**.
+**Order can adapt.** If I1 fails safety tests or learners misread status, the team **cannot blindly march through I2–I4 while ignoring signals**.
 
-### 26.4. Luồng rủi ro được xử lý trong quá trình làm
+### 26.4. Risk Flow Handled During Execution
 
 ~~~mermaid
 sequenceDiagram
-    actor Learner as Học viên
-    participant UI as Giao diện
+    actor Learner
+    participant UI
     participant Exam as Assessment
     participant Cert as Certificate
     participant Email as Email provider
 
-    Learner->>UI: Nộp bài đánh giá Java
-    UI->>Exam: Submit attempt với quyền hợp lệ
-    Exam->>Exam: Kiểm tra quyền, dữ liệu, idempotency
-    Exam-->>UI: Kết quả hoặc trạng thái lỗi rõ
-    Exam->>Cert: Yêu cầu chứng nhận khi đủ điều kiện
-    Cert->>Cert: Kiểm tra điều kiện, chống trùng và lưu dữ liệu
-    Cert-->>UI: Chứng nhận có thể xem theo quyền
-    Cert->>Email: Thử gửi thông báo nếu được bật
-    alt Email thành công
-       Email-->>Cert: Xác nhận nhận yêu cầu
-    else Email timeout/lỗi
-       Email-->>Cert: Lỗi hoặc chưa xác nhận
-       Cert->>Cert: Ghi trạng thái retry và cảnh báo phù hợp
+    Learner->>UI: Submit Java assessment
+    UI->>Exam: Submit attempt with valid permissions
+    Exam->>Exam: Check permissions, data, idempotency
+    Exam-->>UI: Accurate score or clear error state
+    Exam->>Cert: Request certificate if eligible
+    Cert->>Cert: Check rules, prevent duplicates, persist data
+    Cert-->>UI: Certificate viewable per permissions
+    Cert->>Email: Attempt notification if enabled
+    alt Email succeeds
+       Email-->>Cert: Acknowledge request receipt
+    else Email timeout/error
+       Email-->>Cert: Error or unconfirmed
+       Cert->>Cert: Record retry state and trigger alert
     end
 ~~~
 
-Sơ đồ chỉ minh họa kiến trúc có thể có. Trong một hệ thống thực, đường gửi email có thể bất đồng bộ sau commit, phải xử lý outbox, bản tin trùng, thứ tự, quyền truy cập và các tác dụng phụ. **Không giả định mọi lần gọi HTTP phải đi tuần tự như sơ đồ**, và không coi thông báo email là nguồn xác nhận cấp chứng nhận duy nhất.
+This diagram illustrates one possible architecture. In production, email dispatch may be asynchronous post-commit, requiring outbox patterns, duplicate handling, ordering, access checks, and side-effect controls. **Do not assume synchronous HTTP chaining as drawn**, and never treat email delivery as the sole source of truth for certificate issuance.
 
-### 26.5. Sprint Review kiểm tra điều gì?
+### 26.5. What Does Sprint Review Inspect?
 
-Ở mỗi Sprint, các bên xem:
+Every Sprint, inspect:
 
-- Increment nào **thực sự Done**, có thể dùng được?
-- Giá trị cho học viên nào đã được kiểm chứng?
-- Rủi ro lớn nào đã được giảm bởi **bằng chứng**, rủi ro nào còn mở?
-- Những giả định nào đã sai hoặc thay đổi?
-- Nếu sáu tuần không đủ toàn bộ phạm vi, nên ưu tiên **lát nào**?
-- Những điều kiện release bắt buộc và quyền quyết định đã rõ chưa?
+- Which Increments are **truly Done** and usable?
+- What learner value was validated?
+- Which major risks dropped based on **evidence**, and which stay open?
+- Which assumptions proved wrong or shifted?
+- If six weeks cannot hold full scope, which **slices** take priority?
+- Are mandatory release conditions and decision rights clear?
 
-**Không dùng Sprint Review để hợp thức hóa việc hạ DoD** hoặc coi bản demo prototype là chứng cứ sản phẩm đã an toàn.
+**Never use Sprint Review to excuse lowering DoD** or treat a prototype demo as safety proof.
 
-### 26.6. Phản hồi dẫn đến đổi hướng
+### 26.6. Feedback Leading to a Pivot
 
-Giả sử I1 cho thấy học viên hiểu trạng thái nộp nhưng **nhiều người không biết vì sao họ sai**. PO có thể ưu tiên một lát lời giải do giảng viên biên soạn trước bảng xếp hạng. Nếu I3 an toàn và chứng nhận có thể xem trên web, nhưng email vendor chậm và người học không thật sự quan tâm email, nhóm có thể hoãn I4.
+Suppose I1 shows learners understand submission status, yet **many cannot see why their answers failed**. The PO can prioritize instructor-written explanations ahead of leaderboards. If I3 works safely on the web while the email vendor lags and learners rarely care about email, the team can defer I4.
 
-**Đây là rủi ro giá trị được giảm bằng học hỏi**, không phải “lệch kế hoạch” cần che khỏi stakeholder.
+**That is value risk retired through learning**, not "plan deviation" to hide from stakeholders.
 
-### 26.7. Đường xử lý khi test phát hiện sai quyền
+### 26.7. Response Path When Tests Catch an Authorization Flaw
 
-Nếu negative test cho thấy học viên có thể truy cập kết quả người khác, rủi ro **không còn là suy đoán**. Nhóm phải:
+If negative tests reveal learners can access someone else's results, the risk is **no longer hypothetical**. The team must:
 
-1. Đánh dấu kết quả kiểm thử và ảnh hưởng rõ.
-2. Chặn release phần bị ảnh hưởng; nếu đã production, dùng quy trình sự cố.
-3. Xác định phạm vi lỗ hổng và dữ liệu bị tác động theo thẩm quyền.
-4. Sửa, bổ sung regression tests và xác minh độc lập phù hợp.
-5. Cập nhật risk/issue log, quyết định và người cần thông báo theo chính sách.
-6. Chỉ mở lại khi điều kiện an toàn và phê duyệt áp dụng được đáp ứng.
+1. Log test evidence and exact impact clearly.
+2. Block release of the affected path; if in production, trigger incident response.
+3. Bound the flaw and affected data per authority.
+4. Fix, add regression tests, and run appropriate independent verification.
+5. Update risk/issue logs, decisions, and required notifications per policy.
+6. Re-enable only once safety criteria and approvals hold.
 
-Không có cơ chế “cho 10 người dùng thử” hợp lệ nếu đã biết đường truy cập trái quyền.
+There is no valid excuse to "trial with 10 users" once an unauthorized access path is known.
 
-## 27. Tình huống biên: khi bàn giao nhỏ không đơn giản
+## 27. Edge Cases: When Small Deliveries Are Not Simple
 
-### 27.1. Thay đổi dữ liệu khó đảo ngược
+### 27.1. Hard-to-Reverse Data Changes
 
-Giả sử nhóm đổi khóa định danh chứng nhận. Nếu đã ghi dữ liệu mới, **rollback mã** chưa chắc hoàn tác dữ liệu hay tương thích với phiên bản cũ. Một kế hoạch an toàn có thể dùng **expand–migrate–contract**:
+Suppose the team changes the certificate key identifier. Once new records are written, **code rollback** may neither undo data nor stay compatible with old code. A safer plan uses **expand–migrate–contract**:
 
-1. Mở đường hỗ trợ cả dữ liệu cũ và mới.
-2. Chuyển consumer dần theo hợp đồng tương thích.
-3. Đối soát dữ liệu trong quá trình migration.
-4. Chuyển hướng đọc/ghi khi kiểm chứng đạt.
-5. Chỉ bỏ hỗ trợ cũ khi không còn phụ thuộc hợp lệ.
+1. Open paths supporting both old and new data.
+2. Migrate consumers gradually via compatible contracts.
+3. Reconcile data during migration.
+4. Switch reads/writes once verified.
+5. Remove legacy support only when valid dependencies reach zero.
 
-Với dữ liệu đã tác động bên ngoài, có thể cần **compensating action**, không giả định luôn có nút hoàn tác hoàn hảo.
+For external side effects, **compensating actions** may be required; never assume a clean undo button exists.
 
-### 27.2. Sự kiện có thể đến trùng hoặc sai thứ tự
+### 27.2. Duplicate or Out-of-Order Events
 
-Ở hệ thống giao nhận bản tin có thể lặp, consumer cần **idempotency** và quy tắc xử lý sự kiện trùng, tới muộn hoặc sai thứ tự. Không nên hứa “exactly once trong mọi điều kiện” chỉ vì thư viện có tùy chọn tên như vậy.
+On at-least-once messaging systems, consumers need **idempotency** and rules for duplicates, late arrivals, and reordering. Never promise "exactly once under all conditions" simply because a library offers a flag with that name.
 
-Kiểm thử với duplicate, replay, mất kết nối và đối soát dữ liệu giúp **giảm rủi ro sớm** trước rollout nhiều người.
+Testing duplicates, replays, disconnects, and data reconciliation **retires risks early** before broad rollout.
 
-### 27.3. Một dependency khiến Increment chưa thể đứng riêng
+### 27.3. Dependencies Preventing a Standalone Increment
 
-Nếu chứng nhận cần chữ ký bên thứ ba, nhóm có thể làm prototype hoặc spike để học trước, nhưng không nên báo Increment cấp chứng nhận **đã Done** khi hợp đồng ký thực tế chưa hoạt động và điều đó là điều kiện của sản phẩm.
+If certificates require third-party digital signatures, the team can prototype or spike early, yet must not mark the issuance Increment **Done** if real signing contracts do not work yet and remain required.
 
-Có thể chọn **lát khác có giá trị thật** ít phụ thuộc hơn, hoặc làm rõ phụ thuộc trước. Bàn giao nhỏ không có nghĩa giả mạo trạng thái hoàn tất.
+Pick **another independent valuable slice** or resolve the dependency first. Small delivery never means faking completion.
 
-### 27.4. Sản phẩm có ràng buộc nghiêm ngặt
+### 27.4. Heavily Regulated Products
 
-Trong môi trường điều chỉnh bởi hợp đồng, dữ liệu hoặc quy định đặc biệt, một số kiểm tra và phê duyệt có thể không được rút ngắn tùy tiện. Agile có thể **rút ngắn chu kỳ chuẩn bị bằng chứng**, tích hợp kiểm soát vào CI và phát hiện sai sớm; **không được thay thẩm quyền hợp pháp bằng vote trong Sprint**.
+In settings governed by strict contracts, data rules, or regulations, certain reviews and approvals cannot be shortened arbitrarily. Agile **accelerates evidence readiness**, embeds checks in CI, and catches errors early; **it never replaces legal authority with a Sprint vote**.
 
-### 27.5. Thử nghiệm gây ảnh hưởng không công bằng
+### 27.5. Biased Trial Cohorts
 
-Nếu chỉ thử trên học viên dùng thiết bị cao cấp, phản hồi có thể bỏ sót người học dùng thiết bị phổ thông hoặc công nghệ hỗ trợ. Chọn cohort phải cân nhắc **mục tiêu, khả năng tiếp cận, quyền tham gia và bias**.
+Testing only with learners on high-end devices can miss issues affecting everyday devices or assistive technologies. Choose cohorts considering **goals, accessibility, consent, and bias**.
 
-### 27.6. Khủng hoảng sản phẩm làm thay đổi thứ tự
+### 27.6. Product Crises Reordering Priorities
 
-Nếu production phát hiện lỗi phân quyền, nhóm có thể cần ưu tiên xử lý issue trước tính năng mới. Velocity giảm không tự động là thất bại, vì **bảo vệ người dùng và giảm rủi ro hệ thống** có thể tạo giá trị rất lớn dù không tăng số điểm Sprint.
+If production reveals an authorization flaw, fixing the incident takes priority over new features. Lower velocity here is not failure—**protecting users and reducing systemic risk** delivers massive value even without adding Sprint points.
 
-## 28. Anti-patterns khi gọi “Agile” nhưng quản lý rủi ro kém
+## 28. Anti-Patterns: Calling It "Agile" with Weak Risk Management
 
-| Anti-pattern | Vì sao gây hại | Cách thay |
+| Anti-Pattern | Why It Harms | Better Practice |
 | --- | --- | --- |
-| **Risk register chỉ cập nhật trước audit** | Rủi ro không được theo dõi khi quyết định còn rẻ. | Link risk với PBI, trigger, DoD và release. |
-| **Mọi thứ đều ghi risk mức trung bình** | Che rủi ro cao, không tạo thứ tự xử lý. | Xác định tác động, bất định và bằng chứng cụ thể. |
-| **Chia việc theo tầng rồi gọi là Increment** | Chưa có hành vi đầu cuối, phản hồi tích hợp muộn. | Chia lát dọc có thể sử dụng. |
-| **Prototype được báo “Done production”** | Stakeholder tưởng phần mềm đã kiểm chứng chất lượng. | Phân biệt prototype/spike và Increment đạt DoD. |
-| **“MVP” là bản bỏ kiểm tra quyền** | Rủi ro mất niềm tin, dữ liệu và nghĩa vụ. | Giảm tính năng, không hạ an toàn. |
-| **Release nhanh bằng cách bỏ CI** | Lỗi hồi quy và rework tăng. | Giữ DoD, tự động hóa kiểm tra phù hợp. |
-| **Một lần thử nhỏ rồi khẳng định thành công** | Mẫu không đại diện hoặc kết quả bị confounding. | Kết hợp định tính, định lượng và bối cảnh. |
-| **Chỉ dùng điểm rủi ro 1–5 để tính xác suất** | Tạo độ chính xác giả. | Dùng thang định tính có giải thích; số học khi có cơ sở. |
-| **Không có risk owner** | Không ai theo dõi bằng chứng và hành động. | Gán owner và checkpoint. |
-| **Owner tự cấp mọi ngoại lệ** | Quyền chấp nhận rủi ro có thể không đúng. | Phân định action owner và risk acceptance authority. |
-| **Người dùng thử chịu rủi ro đã biết** | Vi phạm an toàn dù cohort nhỏ. | Chặn release, kiểm chứng trước. |
-| **Coi feature flag là rollback dữ liệu** | Dữ liệu/sự kiện đã phát không tự hoàn tác. | Kế hoạch migration, đối soát, compensation. |
-| **Chọn toàn event-driven vì “hiện đại”** | Có thể thêm lag/retry/chi phí vận hành không cần thiết. | Chọn theo yêu cầu nhất quán, rủi ro và năng lực. |
-| **Chỉ nhìn velocity** | Bỏ qua chất lượng, WIP, sự cố và giá trị. | Dùng flow, guardrails và outcome. |
-| **Họp duyệt mọi thay đổi nhỏ** | Hàng chờ quyết định lớn, phản hồi chậm. | Phân tầng quyền và kiểm soát theo rủi ro. |
-| **Không có đường chuyển cấp** | Issue/risk nghiêm trọng bị treo. | Trigger, owner, incident process. |
-| **Đặt deadline thay estimate** | Ép hạ DoD và che bất định. | Forecast có điều kiện, thương lượng scope. |
-| **Không thay backlog dù giả thuyết sai** | Nhận phản hồi nhưng vẫn xây thứ ít giá trị. | PO và nhóm kiểm tra lại thứ tự đầu tư. |
-| **Lẫn Done với Released** | Báo giá trị đã đến người dùng khi còn tắt flag. | Tách trạng thái và kế hoạch feedback. |
-| **Chỉ tối ưu số bug được phát hiện** | Có thể khuyến khích tạo/đếm lỗi thay vì giảm hậu quả. | Theo dõi mức nghiêm trọng, phòng ngừa và kết quả. |
-| **Ghi “risk closed” sau một test Green** | Che giới hạn của phép kiểm và rủi ro còn lại. | Ghi bằng chứng, phạm vi và residual risk. |
-| **Giữ mọi ngoại lệ vô thời hạn** | Guardrail bị vô hiệu trong thực tế. | Scope, owner, expiry/review. |
+| **Risk register updated only pre-audit** | Risks go untracked while changes are cheap. | Link risks to PBIs, triggers, DoD, and releases. |
+| **Everything rated "medium" risk** | Hides severe risks, kills prioritization. | State impact, uncertainty, and concrete evidence. |
+| **Horizontal tasks called an Increment** | No end-to-end behavior, late integration feedback. | Slice vertically into usable Increments. |
+| **Prototype reported as "production Done"** | Stakeholders think quality is verified. | Separate prototypes/spikes from DoD-compliant Increments. |
+| **"MVP" skips access checks** | Erodes trust, exposes data, breaches duties. | Cut features, never cut safety. |
+| **Ship faster by skipping CI** | Increases regressions and rework. | Protect DoD; automate checks appropriately. |
+| **Declare broad success from one tiny test** | Unrepresentative sample or confounded results. | Combine qualitative, quantitative, and context checks. |
+| **Multiply 1–5 risk scores as probability** | Creates false mathematical precision. | Define qualitative levels; quantify only with real basis. |
+| **No risk owner** | Nobody tracks evidence or actions. | Assign owners and checkpoints. |
+| **Owner approves every exception alone** | Risk-acceptance authority may be invalid. | Separate action owners from acceptance authorities. |
+| **Expose trial users to known flaws** | Breaches safety regardless of cohort size. | Block release; verify before exposure. |
+| **Treat feature flag as data rollback** | Emitted events and data writes remain. | Plan migrations, reconciliation, compensation. |
+| **Go fully event-driven just because "modern"** | Adds lag, retries, and ops burden unnecessarily. | Choose architecture by consistency needs, risk, and capacity. |
+| **Watch only velocity** | Ignores quality, WIP, incidents, and value. | Track flow, guardrails, and outcomes. |
+| **Board meeting for every tiny edit** | Long decision queues, slow feedback. | Tier authority and controls by risk. |
+| **No escalation path** | Severe issues/risks stall. | Define triggers, owners, and incident paths. |
+| **Use deadlines instead of estimates** | Pressures dropping DoD, hides uncertainty. | Forecast conditionally; negotiate scope. |
+| **Keep backlog static despite disproven bets** | Feedback ignored; low-value work continues. | PO and team re-order investment based on learnings. |
+| **Confuse Done with Released** | Claims users receive value behind dark flags. | Track states and feedback plans separately. |
+| **Optimize count of bugs found** | Incentivizes creating/splitting bugs over preventing harm. | Track severity, prevention, and outcomes. |
+| **Mark "risk closed" after one green test** | Masks test limits and residual risk. | Record evidence, scope, and residual risk. |
+| **Keep exceptions forever** | Guardrails erode silently. | Enforce scope, owner, and expiry/review dates. |
 
-## 29. Mẫu kế hoạch bàn giao theo rủi ro — dùng được ngay
+## 29. Risk-Based Increment Plan Template — Ready to Use
 
-Mẫu dưới đây có thể là một trang ngắn liên kết tới backlog và decision log. Không phải hiện vật bắt buộc của Scrum.
+This lightweight one-pager can link to the backlog and decision log. It is not a mandatory Scrum artifact.
 
 ~~~text
 RISK-BASED INCREMENT PLAN
 
-SẢN PHẨM / PRODUCT GOAL:
-  Ai được phục vụ và kết quả gì cần đạt?
+PRODUCT / PRODUCT GOAL:
+  Who is served and what outcome is needed?
 
-PHẠM VI LÁT HIỆN TẠI:
-  Người dùng có thể làm hành vi cụ thể nào?
-  Điều gì chưa làm nhưng không ảnh hưởng tính đúng đắn trong phạm vi?
+CURRENT SLICE SCOPE:
+  What specific behavior can users perform?
+  What is deferred without harming correctness in scope?
 
-RỦI RO QUAN TRỌNG:
+KEY RISKS:
   ID:
-  Nguyên nhân / sự kiện / tác động:
-  Bất định hiện tại và bằng chứng đang có:
-  Risk owner / action owner / người có thẩm quyền quyết định:
+  Cause / event / impact:
+  Current uncertainty and existing evidence:
+  Risk owner / action owner / decision authority:
 
-GIẢ THUYẾT CẦN KIỂM CHỨNG:
-  Nếu làm X cho nhóm Y, chúng ta kỳ vọng quan sát điều Z.
-  Điều gì có thể khiến giả thuyết sai?
+HYPOTHESIS TO VERIFY:
+  If we do X for group Y, we expect to observe Z.
+  What could disprove this hypothesis?
 
-PHÉP KIỂM:
+VERIFICATION TESTS:
   Prototype, spike, acceptance test, security test,
-  contract test, integration, usability test hay rollout?
+  contract test, integration, usability test, or rollout?
 
-TIÊU CHÍ HOÀN TẤT:
+COMPLETION CRITERIA:
   Acceptance criteria:
   Definition of Done:
-  Guardrails chất lượng, quyền, dữ liệu, vận hành:
+  Quality, access, data, and ops guardrails:
 
-PHÁT HÀNH:
-  Phạm vi cohort và điều kiện mở:
-  Quyền quyết định:
-  Telemetry/feedback:
-  Điều kiện dừng, rollback, khôi phục/đối soát:
-  Người xử lý sự cố:
+RELEASE:
+  Cohort scope and enablement conditions:
+  Decision authority:
+  Telemetry / feedback:
+  Stop conditions, rollback, recovery / reconciliation:
+  Incident responder:
 
-RỦI RO CÒN LẠI:
-  Còn điều gì chưa được loại bỏ?
-  Ai có quyền chấp nhận trong phạm vi nào?
-  Trigger/checkpoint xem lại:
+RESIDUAL RISK:
+  What remains uneliminated?
+  Who holds acceptance authority within what scope?
+  Review trigger / checkpoint:
 
-QUYẾT ĐỊNH TIẾP:
-  Tiếp tục, sửa, giới hạn, mở rộng, dừng?
-  PBI/ADR/decision nào cần cập nhật?
+NEXT DECISION:
+  Continue, fix, restrict, expand, stop?
+  Which PBIs / ADRs / decisions need updates?
 ~~~
 
-### Tại sao mẫu ngắn hữu ích?
+### Why a Short Template Helps
 
-- Giúp nhìn rõ **rủi ro nào đang được xử lý bởi lát nào**.
-- Ngăn nhầm prototype với Increment.
-- Kết nối acceptance criteria, DoD, release và thẩm quyền.
-- Buộc nhóm nói về **rủi ro còn lại và phản hồi** sau thử nghiệm.
-- Tránh lập một bảng risk độc lập không bao giờ ảnh hưởng thứ tự Product Backlog.
+- Makes clear **which slice retires which risk**.
+- Prevents mistaking prototypes for Increments.
+- Connects acceptance criteria, DoD, release, and authority.
+- Forces discussion of **residual risk and feedback** post-test.
+- Prevents disconnected risk spreadsheets that never influence Product Backlog order.
 
-Nếu mỗi PBI nhỏ đã có thông tin đầy đủ trong công cụ chung, chỉ cần liên kết thay vì sao chép lại biểu mẫu.
+If small PBIs already hold this data in shared tooling, link instead of duplicating forms.
 
-## 30. Workshop: từ epic lớn thành chuỗi rủi ro giảm dần
+## 30. Workshop: Turning a Large Epic into a Risk-Reducing Sequence
 
-Một workshop có thể gồm Product Owner, Developers, người hiểu nghiệp vụ, QA và những chuyên gia rủi ro liên quan. Scrum Master hoặc người hỗ trợ phối hợp có thể giúp cuộc trao đổi tập trung.
+A workshop can involve the Product Owner, Developers, domain experts, QA, and relevant risk specialists. A Scrum Master or facilitator helps keep discussion focused.
 
-### Bước 1 — Chọn kết quả người dùng
+### Step 1 — Pick the User Outcome
 
-Viết:
+Write:
 
-> “Chúng ta muốn **[nhóm người dùng]** đạt được **[kết quả]** vì hiện họ gặp **[vấn đề quan sát]**.”
+> "We want **[user group]** to achieve **[outcome]** because they currently face **[observed problem]**."
 
-Tránh mở bằng “triển khai toàn bộ hệ thống công nghệ X”.
+Avoid starting with "implement full technology stack X."
 
-### Bước 2 — Viết giả định và rủi ro lớn nhất
+### Step 2 — Capture Top Assumptions and Risks
 
-Mỗi người ghi:
+List across:
 
-- Rủi ro giá trị/nhu cầu.
-- Rủi ro sử dụng và khả năng tiếp cận.
-- Rủi ro nghiệp vụ/tính đúng đắn.
-- Bảo mật/dữ liệu/tuân thủ.
-- Tích hợp/đối tác và vận hành.
-- Giao hàng/capacity/điểm nghẽn tổ chức.
+- Value/demand risk.
+- Usability and accessibility risk.
+- Business/correctness risk.
+- Security/data/compliance.
+- Integration/vendor and operations.
+- Delivery/capacity/organizational bottlenecks.
 
-Gom nhóm, chọn **ít mục tác động lớn và chưa đủ bằng chứng** trước, không cố chấm điểm mọi khả năng trong vũ trụ.
+Cluster and pick **a few high-impact, low-evidence items** first rather than scoring every conceivable scenario.
 
-### Bước 3 — Gắn bằng chứng cho mỗi rủi ro
+### Step 3 — Match Evidence to Each Risk
 
-Hỏi: **“Bằng chứng rẻ nhất đủ đáng tin để thay đổi quyết định là gì?”** Với giá trị có thể phỏng vấn trước khi code; với tính đúng đắn phải kiểm thử; với quyền riêng tư phải đáp ứng kiểm soát chính thức.
+Ask: **"What is the cheapest credible evidence that would change our decision?"** For value, interview before coding; for correctness, test; for privacy, meet formal controls.
 
-### Bước 4 — Vẽ hành trình người dùng
+### Step 4 — Map the User Journey
 
-Ví dụ:
+Example:
 
-> Mở bài → nộp → xem kết quả → hiểu điều kiện hoàn thành → nhận chứng nhận → xem lại.
+> Open quiz → submit → view score → understand completion rules → receive certificate → review.
 
-Tìm **lát đầu cuối nhỏ nhất có thể hoàn tất và dùng được**, không chia cơ học theo DB/API/UI.
+Find the **smallest end-to-end usable slice**, avoiding mechanical DB/API/UI splits.
 
-### Bước 5 — Định nghĩa guardrail và DoD
+### Step 5 — Define Guardrails and DoD
 
-Từng lát cần trả lời: điều gì bắt buộc đúng ngay? Điều gì chưa làm nhưng có thể bỏ khỏi phạm vi mà không gây hiểu nhầm hoặc mất an toàn?
+For each slice ask: what must be right immediately? What can wait out of scope without misleading users or risking safety?
 
-### Bước 6 — Chọn release và kênh phản hồi
+### Step 6 — Select Release and Feedback Channels
 
-Làm rõ đối tượng, thẩm quyền, môi trường, telemetry, điều kiện dừng/khôi phục và người xem kết quả.
+Clarify target cohort, authority, environment, telemetry, stop/recovery rules, and who reviews results.
 
-### Bước 7 — Ghi quyết định và rủi ro còn lại
+### Step 7 — Record Decisions and Residual Risks
 
-Mỗi lát/experiment phải có:
+Every slice/experiment needs:
 
-- Owner của hành động/rủi ro.
-- Bằng chứng cần thu.
-- Trigger và checkpoint.
-- Lựa chọn tiếp tục/sửa/mở rộng/dừng.
-- Liên kết tới backlog, test và decision record.
+- Action/risk owner.
+- Evidence to gather.
+- Triggers and checkpoints.
+- Continue/fix/expand/stop options.
+- Links to backlog, tests, and decision records.
 
-### Bước 8 — Xem lại sau Increment, không đợi kết thúc roadmap
+### Step 8 — Review After Each Increment, Not Roadmap End
 
-Nếu bằng chứng mới làm thay ưu tiên, PO cập nhật thứ tự backlog trong Scrum, Developers điều chỉnh cách triển khai và nhóm giữ các ràng buộc cần thiết.
+When new evidence shifts priorities, the PO reorders the Product Backlog in Scrum, Developers adapt implementation, and the team upholds essential constraints.
 
-## 31. Bài tập tình huống: mở tính năng nộp bài và chứng nhận cho ba trường
+## 31. Scenario Exercise: Launching Exams and Certificates for Three Schools
 
-Một công ty cung cấp nền tảng học Java chuẩn bị mở tính năng thi cuối khóa cho **ba trường học**. Mốc khai giảng còn **năm tuần**. Product Owner muốn có một trải nghiệm đáng tin; quản lý hợp đồng muốn báo cáo đúng thời hạn; Developers muốn giảm rủi ro tích hợp.
+A company providing a Java learning platform is launching final exams for **three schools**. Launch is **five weeks away**. The Product Owner wants a trustworthy experience; the contract manager needs timely reporting; Developers want to lower integration risk.
 
-### Dữ liệu bài tập
+### Exercise Facts
 
-1. Epic gồm nộp bài trắc nghiệm, chấm tự động, lưu điểm, cấp PDF chứng nhận, gửi email, dashboard giáo viên và xác minh chứng nhận.
-2. API của nhà cung cấp email chưa có sandbox đáng tin; tài liệu retry chưa rõ.
-3. Hai nhóm dùng cùng dữ liệu điểm nhưng chưa xác định ai có quyền ghi và sửa.
-4. Người học có thể nộp lại do mạng chập chờn; hiện chưa có kiểm thử duplicate.
-5. Trang kết quả cho phép truyền learnerId qua URL; chưa có negative authorization test.
-6. Trước đây hệ thống từng báo “Nộp thành công” dù request lưu điểm timeout.
-7. Một nhóm nhỏ học viên phản ánh khó hiểu điều kiện để có chứng nhận; chưa có thử nghiệm theo tác vụ.
-8. CI có unit tests, nhưng integration suite cho luồng nộp chưa được chạy trong mỗi merge.
-9. Quản lý muốn mọi PBI được ghi “80% Done” để chứng minh tiến độ.
-10. Nhóm có một cuộc họp phê duyệt release duy nhất vào tuần thứ năm, không có tiêu chí rõ.
-11. Một deadline với ba trường là nghĩa vụ hợp đồng thật, nhưng chưa có định nghĩa “phạm vi tối thiểu phải có” cho mốc này.
-12. Có người đề xuất bật tính năng cho 5% học viên dù test quyền chưa đạt, vì “canary sẽ giới hạn thiệt hại”.
-13. Product Owner đã xếp dashboard giáo viên trước chức năng xử lý lỗi nộp bài vì stakeholder cấp cao yêu cầu.
-14. Chưa có owner rõ cho những rủi ro bảo mật và quyết định chấp nhận rủi ro còn lại.
+1. The epic covers multiple-choice exams, auto-grading, score storage, PDF certificates, email delivery, instructor dashboards, and certificate verification.
+2. The email vendor's API lacks a reliable sandbox; retry behavior is undocumented.
+3. Two teams share score data without agreeing who owns writes and edits.
+4. Learners may resubmit on spotty networks; duplicate testing does not exist yet.
+5. The results page passes `learnerId` in the URL; no negative authorization tests exist.
+6. Previously, the system reported "Submitted successfully" even when the save request timed out.
+7. Several learners report confusion over certificate eligibility; no task-based usability tests have run.
+8. CI runs unit tests, yet the submission integration suite does not run on every merge.
+9. A manager wants every PBI marked "80% Done" to show progress.
+10. There is a single release-approval meeting in week five with no clear criteria.
+11. The five-week date for the three schools is a real contractual obligation, yet "minimum required scope" is undefined.
+12. Someone proposes enabling the feature for 5% of learners despite failing auth tests because "canary limits damage."
+13. The Product Owner ranked the instructor dashboard ahead of submission-error fixes because a senior stakeholder asked for it.
+14. Security risks and residual-risk acceptance have no clear owners.
 
-### Nhiệm vụ
+### Tasks
 
-1. Phân biệt **risk, issue, assumption, dependency và constraint** từ những dữ kiện trên; mỗi loại ít nhất một ví dụ.
-2. Viết **Product Goal** có thể kiểm tra, gắn với học viên và độ tin cậy.
-3. Chọn **năm rủi ro lớn**, nêu nguyên nhân, tác động và phương án kiểm chứng.
-4. Chia epic thành **bốn Increment dọc** và ít nhất một spike/prototype; mô tả hành vi sau mỗi Increment.
-5. Chỉ ra những điều **không được để sang Increment sau** vì là điều kiện an toàn của lát hiện tại.
-6. Viết **ba acceptance scenarios**, bao gồm retry/duplicate, quyền truy cập và timeout.
-7. Chọn cách xử lý nhà cung cấp email khi chưa rõ hợp đồng; nêu fallback và tiêu chí không phụ thuộc vendor.
-8. Thiết kế **release theo giai đoạn** với stop conditions và người có quyền quyết định.
-9. Đề xuất cấu trúc **risk register** có owner và trigger; chỉ rõ ai có quyền chấp nhận rủi ro.
-10. Nếu mốc năm tuần không đủ toàn bộ epic, chọn phương án **giảm phạm vi an toàn**.
-11. Nêu hai số đo flow, hai số đo chất lượng, một outcome giá trị và một cách thu phản hồi định tính.
-12. Trả lời đề xuất “80% Done” và “mở 5% dù chưa đạt test quyền” bằng lập luận Agile.
-13. Mô tả cách đưa rủi ro vào Sprint Planning, Daily Scrum, Sprint Review và Retrospective mà không biến các sự kiện thành cổng hành chính.
-14. Viết một cập nhật cho stakeholder gồm bằng chứng, điều chưa biết, lựa chọn và quyết định cần chốt.
+1. Classify **risk, issue, assumption, dependency, and constraint** from these facts; give at least one example each.
+2. Write a verifiable **Product Goal** tied to learners and reliability.
+3. Pick the **top five risks**, stating cause, impact, and verification method.
+4. Split the epic into **four vertical Increments** and at least one spike/prototype; describe behavior after each Increment.
+5. Identify items **that cannot wait for a later Increment** because they are safety requirements of the current slice.
+6. Write **three acceptance scenarios** covering retry/duplicates, access control, and timeouts.
+7. Handle the unclear email vendor contract; state a fallback and criteria independent of the vendor.
+8. Design a **phased release** with stop conditions and decision authority.
+9. Propose a **risk register** structure with owners and triggers; specify who can accept risks.
+10. If five weeks cannot fit the full epic, choose a **safe scope reduction**.
+11. Name two flow metrics, two quality metrics, one value outcome, and one qualitative feedback method.
+12. Respond to "80% Done" and "release to 5% despite failing auth tests" using Agile principles.
+13. Explain how to weave risk into Sprint Planning, Daily Scrum, Sprint Review, and Retrospective without creating bureaucracy.
+14. Write a stakeholder update covering evidence, unknowns, options, and decisions needed.
 
-## 32. Hướng giải tham khảo cho bài tập
+## 32. Reference Solution for the Exercise
 
-### 32.1. Phân loại sự kiện và mục tiêu
+### 32.1. Classifying Events and Setting the Goal
 
-| Dữ kiện | Cách phân loại phù hợp |
+| Fact | Appropriate Classification |
 | --- | --- |
-| Retry chưa được kiểm chứng có thể lưu điểm trùng. | **Risk** về toàn vẹn dữ liệu. |
-| Hệ thống từng báo nộp thành công trong khi lưu timeout, nếu lỗi vẫn tồn tại. | **Issue/defect** cần xác minh và xử lý. |
-| Học viên chắc chắn muốn email ngay lập tức. | **Assumption** về giá trị chưa có bằng chứng. |
-| Nhà cung cấp email chưa rõ API và sandbox. | **Dependency** đồng thời tạo risk tích hợp. |
-| Không được để người không có quyền xem điểm người khác. | **Constraint/guardrail** bảo mật. |
-| Mốc năm tuần theo hợp đồng. | **Constraint** về thời gian, tạo risk nếu scope không khả thi. |
+| Unverified retries could save duplicate scores. | Data-integrity **risk**. |
+| System reported submit success during save timeout, if still present. | **Issue / defect** needing verification and fix. |
+| Learners definitely want instant emails. | Unproven value **assumption**. |
+| Email vendor API and sandbox unclear. | **Dependency** creating integration risk. |
+| Unauthorized users must not view others' scores. | Security **constraint / guardrail**. |
+| Five-week contractual milestone. | Time **constraint**, creating risk if scope is unfeasible. |
 
-**Product Goal minh họa:**
+**Illustrative Product Goal:**
 
-> “Học viên của các trường tham gia có thể nộp bài đánh giá Java và nhận kết quả chính xác, được bảo vệ; những người đủ điều kiện có thể truy cập chứng nhận hợp lệ với trạng thái minh bạch.”
+> "Learners at participating schools can submit Java assessments and receive accurate, protected results; eligible learners can access valid certificates with transparent status."
 
-Không cần ép mọi tính năng dashboard, email và xác minh nâng cao nằm trong Product Goal đầu nếu chưa được xác nhận là giá trị cốt lõi.
+Not every dashboard, email, and advanced verification feature belongs in the initial Product Goal unless confirmed as core value.
 
-### 32.2. Năm rủi ro và phép kiểm chứng
+### 32.2. Five Risks and Verification Methods
 
-| Rủi ro | Tác động | Kiểm chứng/hành động |
+| Risk | Impact | Verification / Action |
 | --- | --- | --- |
-| **R1 — lỗi phân quyền qua learnerId** | Lộ điểm và thông tin riêng tư. | Negative tests, review chính sách, chặn release khi chưa đạt. |
-| **R2 — duplicate khi retry** | Lưu điểm hoặc cấp chứng nhận trùng. | Idempotency/transaction tests, đối soát. |
-| **R3 — trạng thái nộp sai khi timeout** | Người học mất niềm tin và nộp lại. | Acceptance/integration tests lỗi mạng, thiết kế UI trạng thái. |
-| **R4 — email vendor không đáng tin** | Thông báo trễ, hỗ trợ tăng. | Spike sandbox, contract/resilience tests, fallback. |
-| **R5 — scope quá lớn trước mốc** | Không có Increment dùng được, ảnh hưởng hợp đồng. | Chia lát, forecast cập nhật, làm rõ scope bắt buộc. |
+| **R1 — authorization flaw via learnerId** | Exposed scores and privacy breach. | Negative tests, policy review, block release until passed. |
+| **R2 — duplicates on retry** | Duplicate scores or certificates. | Idempotency/transaction tests, reconciliation. |
+| **R3 — wrong status on timeout** | Learner distrust and resubmissions. | Network-fault acceptance/integration tests, status UI design. |
+| **R4 — unreliable email vendor** | Delayed notices, support spikes. | Sandbox spike, contract/resilience tests, fallback. |
+| **R5 — excessive scope before deadline** | Zero usable Increments, contract impact. | Vertical slicing, updated forecasts, clarify minimum scope. |
 
-Nên xem thêm rủi ro quy tắc chứng nhận chưa rõ và chủ sở hữu dữ liệu điểm; năm mục chỉ là **bài tập ưu tiên**, không có nghĩa các rủi ro khác được bỏ qua.
+Also watch unclear certification rules and score data ownership; five risks reflect **exercise prioritization**, not ignoring the rest.
 
-### 32.3. Lát dọc và khám phá
+### 32.3. Vertical Slices and Discovery
 
-- **Prototype:** màn hình trạng thái nộp, cho học viên thực hiện tác vụ và diễn đạt hiểu biết; chưa gọi là Increment Done.
-- **Spike:** kết nối vendor sandbox/contract và thử timeout, giới hạn thời gian, có quyết định sau thử.
-- **I1:** học viên có quyền nộp một bài trắc nghiệm ngắn, được chấm và xem phản hồi đúng, xử lý timeout/duplicate/permission trong phạm vi.
-- **I2:** học viên xem lại kết quả đã ghi qua phiên; quyền và toàn vẹn được bảo vệ.
-- **I3:** người đủ điều kiện được cấp và xem **một chứng nhận hợp lệ**, không trùng và có cơ chế kiểm tra/thu hồi trong phạm vi chính sách bắt buộc.
-- **I4:** nếu giá trị/hợp đồng phù hợp, gửi thông báo email hoặc mở rộng trải nghiệm, có retry/quan sát và fallback.
+- **Prototype:** Submission-status screens tested with learners for comprehension; not called an Increment Done.
+- **Spike:** Timeboxed vendor sandbox/contract and timeout check leading to a clear decision.
+- **I1:** Authorized learner submits a short quiz, gets graded, sees accurate feedback covering timeout/duplicate/permission in scope.
+- **I2:** Learner retrieves persisted results across sessions with authorization and integrity protected.
+- **I3:** Eligible learners receive and view **one valid certificate**, duplicate-free, with policy-required verification/revocation.
+- **I4:** If value/contract warrants, add email alerts or UX enhancements with retries, observability, and fallback.
 
-Một câu trả lời khác có thể được chấp nhận nếu **mỗi lát thật sự có thể sử dụng, đạt DoD, an toàn và giảm rủi ro quan trọng**.
+Alternative sequences work if **every slice is genuinely usable, meets DoD, stays safe, and retires key risk**.
 
-### 32.4. Gherkin cho ba rủi ro
+### 32.4. Gherkin for Three Risks
 
 ~~~gherkin
-Feature: Nộp bài thi Java đáng tin và riêng tư
+Feature: Reliable and private Java exam submission
 
-Scenario: Một yêu cầu nộp bài bị gửi lại
-  Given học viên có quyền và đã nộp hợp lệ request "req-42"
-  And hệ thống đã ghi kết quả của request đó
-  When request "req-42" được gửi lại do retry
-  Then hệ thống tuân thủ chính sách idempotency đã thống nhất
-  And không tạo dữ liệu kết quả trùng trái quy tắc
+Scenario: A submission request is resent
+  Given an authorized learner validly submitted request "req-42"
+  And the system recorded the result for that request
+  When request "req-42" is resent due to a retry
+  Then the system enforces the agreed idempotency policy
+  And does not create rule-violating duplicate results
 
-Scenario: Không được xem điểm người khác
-  Given tài khoản không có quyền xem kết quả của học viên khác
-  When tài khoản đó yêu cầu điểm bằng learnerId của người khác
-  Then hệ thống từ chối theo chính sách
-  And không tiết lộ điểm hoặc đáp án riêng tư
+Scenario: Cannot view another learner's score
+  Given an account lacks permission to view another learner's results
+  When that account requests scores using another person's learnerId
+  Then the system denies access per policy
+  And does not disclose private scores or answers
 
-Scenario: Timeout khi nộp bài
-  Given học viên được phép làm bài
-  And hệ thống chưa thể xác nhận đã ghi kết quả
-  When request nộp bài bị timeout
-  Then giao diện không báo sai rằng bài đã nộp thành công
-  And cung cấp trạng thái và hướng thử lại hoặc kiểm tra kết quả phù hợp
+Scenario: Timeout during submission
+  Given the learner is authorized to take the exam
+  And the system has not confirmed persistence
+  When the submission request times out
+  Then the interface does not falsely claim submission succeeded
+  And provides accurate status and retry or status-check guidance
 ~~~
 
-### 32.5. Vendor, release và quyền quyết định
+### 32.5. Vendor, Release, and Decision Rights
 
-**Vendor:** không chặn toàn bộ giá trị người học vào email nếu có đường xem chứng nhận trên web được chấp nhận. Làm spike và xác minh hợp đồng, thử lỗi mạng, retry, giới hạn tốc độ, đối soát; chỉ đưa email vào scope bắt buộc nếu hợp đồng/giá trị thật yêu cầu.
+**Vendor:** Do not block all learner value on email if web-based certificate access is acceptable. Run a spike to verify the contract, test network faults, retries, rate limits, and reconciliation; keep email in mandatory scope only if contracts or real value require it.
 
-**Release theo giai đoạn:** sau khi Increment đạt DoD và điều kiện tổ chức, mở cho cohort nhỏ được phép, theo dõi lỗi, quyền, kết quả và phản hồi. **Dừng release** khi có lỗi phân quyền, tính đúng đắn, chứng nhận trùng hoặc vi phạm guardrail đã thống nhất. Người có thẩm quyền phát hành và risk acceptance được chỉ định theo tổ chức; PO quản lý giá trị/thứ tự backlog, Developers bảo đảm chất lượng Increment.
+**Phased release:** Once an Increment meets DoD and organizational rules, open to a small authorized cohort and monitor errors, permissions, outcomes, and feedback. **Halt release** on any authorization flaw, correctness bug, duplicate certificate, or guardrail breach. Release and risk-acceptance authorities come from organizational governance; the PO manages backlog value/ordering, while Developers uphold Increment quality.
 
-**Mốc năm tuần:** làm rõ phạm vi tối thiểu theo hợp đồng với người có quyền, ưu tiên nộp bài đúng và truy cập kết quả/chứng nhận hợp lệ, xem email/dashboard là ứng viên có thể tách nếu không bắt buộc. Nếu cả phạm vi tối thiểu không khả thi an toàn, **báo sớm và thương lượng lựa chọn**, không hứa theo cảm giác.
+**Five-week date:** Confirm minimum contractual scope with authorized owners, prioritize accurate submission and valid result/certificate access, and treat email/dashboards as candidates to decouple if non-mandatory. If even minimum scope is unfeasible safely, **escalate early and negotiate options** instead of guessing.
 
-### 32.6. Dữ liệu và phản hồi
+### 32.6. Data and Feedback
 
-- **Flow:** cycle time Started → Done; blocked time chờ quyền/hợp đồng vendor.
-- **Chất lượng:** lỗi chấm/lưu sai hoặc cấp trùng; thất bại negative authorization tests/sự cố quyền.
-- **Outcome:** tỷ lệ học viên hoàn tất nộp bài hợp lệ và hiểu trạng thái trong tác vụ được định nghĩa, không suy từ số click.
-- **Định tính:** quan sát học viên thực hiện luồng nộp trong phạm vi được phép; hỏi họ hiểu “Đã nộp” và bước tiếp theo thế nào.
+- **Flow:** Cycle time Started → Done; blocked time awaiting permissions or vendor contract.
+- **Quality:** Grading/saving errors or duplicate issuances; failed negative authorization tests or access incidents.
+- **Outcome:** Share of learners completing valid submissions and accurately understanding status in defined task checks—not inferred from click counts.
+- **Qualitative:** Observe learners running the submission flow within permitted bounds; ask what "Submitted" and next steps mean to them.
 
-**“80% Done”** có thể diễn đạt tiến bộ nội bộ nhưng **không được thay DoD**, không phải cơ sở ghi Increment. **Mở 5% dù biết test quyền thất bại** là không phù hợp: quy mô nhỏ không cho phép làm hại dữ liệu và quyền người học.
+**"80% Done"** may describe internal progress yet **cannot replace DoD** or count as an Increment. **Enabling 5% despite failed auth tests** is invalid: small scale never justifies harming learner data and privacy.
 
-### 32.7. Báo cáo stakeholder mẫu
+### 32.7. Sample Stakeholder Update
 
-> “Mục tiêu mốc năm tuần là người học nộp bài đúng và xem kết quả/chứng nhận hợp lệ theo quyền. Chúng tôi đã xác định các rủi ro ưu tiên: phân quyền learnerId, retry/duplicate, trạng thái nộp khi timeout, phụ thuộc email và phạm vi. Chưa chấp nhận release khi kiểm thử quyền chưa đạt. Nhóm đang thực hiện I1 kèm kiểm thử và spike vendor; chúng tôi đề xuất chốt phạm vi hợp đồng tối thiểu, cân nhắc dời email/dashboard nếu không bắt buộc, rồi cập nhật forecast khi có kết quả tích hợp. Quyết định cần người có thẩm quyền xác nhận là phạm vi release theo hợp đồng và cách xử lý residual risk vendor.”
+> "The five-week milestone targets learners submitting exams accurately and accessing valid results/certificates per permissions. We prioritized key risks: learnerId authorization, retry/duplicates, timeout status, email dependency, and scope. Releases are blocked until authorization tests pass. The team is building I1 with tests and running the vendor spike; we recommend confirming minimum contractual scope, deferring email/dashboards if non-mandatory, and updating forecasts after integration testing. Decisions needed from authorized owners are contractual release scope and vendor residual-risk handling."
 
-Đó là một báo cáo **có bằng chứng, điều chưa biết, lựa chọn và quyết định**, không biến rủi ro thành phần trăm tiến độ giả.
+This update delivers **evidence, unknowns, options, and decisions**, avoiding fake progress percentages.
 
-## 33. Tự kiểm tra kiến thức
+## 33. Self-Check Questions
 
-**Câu 1.** Vì sao một Increment nhỏ có thể giảm rủi ro hơn gói chức năng lớn?
+**Q1.** Why can a small Increment reduce risk better than a large feature package?
 
-**Đáp án:** Nó cho phép tích hợp, kiểm thử, giao giá trị và kiểm chứng giả định khi chi phí thay đổi còn thấp; tuy nhiên chỉ có ích nếu lát có thể sử dụng và đáp ứng chất lượng.
+**A:** It enables integration, testing, value delivery, and hypothesis validation while change costs are still low—provided each slice is usable and meets quality standards.
 
-**Câu 2.** Bàn giao nhỏ có nghĩa có thể hoãn phân quyền tới Sprint sau không?
+**Q2.** Does small delivery allow deferring authorization to the next Sprint?
 
-**Đáp án:** Không. Ràng buộc an toàn và DoD áp dụng cho lát hiện tại không được hạ vì muốn nhanh.
+**A:** No. Safety constraints and DoD for the current slice cannot be lowered for speed.
 
-**Câu 3.** Một prototype giao diện đẹp đã chạy có được coi là Increment Done?
+**Q3.** Does a working, polished UI prototype count as an Increment Done?
 
-**Đáp án:** Không tự động. Prototype chủ yếu giúp khám phá; Increment phải tích hợp, có thể sử dụng và đạt Definition of Done.
+**A:** Not automatically. Prototypes mainly aid discovery; an Increment must be integrated, usable, and meet the Definition of Done.
 
-**Câu 4.** Risk khác issue ở điểm nào?
+**Q4.** How does a risk differ from an issue?
 
-**Đáp án:** Risk là điều không chắc có thể ảnh hưởng mục tiêu; issue là vấn đề đã xảy ra cần xử lý. Risk được hiện thực hóa có thể trở thành issue/incident.
+**A:** A risk is uncertainty that may affect objectives; an issue has already occurred and needs action. A materialized risk becomes an issue or incident.
 
-**Câu 5.** Vì sao risk owner không tự động là người có quyền chấp nhận mọi rủi ro còn lại?
+**Q5.** Why isn't a risk owner automatically authorized to accept all residual risks?
 
-**Đáp án:** Theo dõi và xử lý là trách nhiệm khác với quyền phê duyệt an toàn, hợp đồng hoặc tuân thủ. Cần cơ chế thẩm quyền của tổ chức.
+**A:** Tracking and mitigating differs from organizational authority to sign off on safety, contractual, or compliance exposure.
 
-**Câu 6.** Nếu rollout 1% vẫn có khả năng lộ dữ liệu trái quyền đã biết, có nên mở không?
+**Q6.** If a 1% rollout still carries a known unauthorized data-exposure path, should it proceed?
 
-**Đáp án:** Không. Canary chỉ giảm số người tiếp xúc, không hợp thức hóa vi phạm quyền hoặc thiếu DoD bắt buộc.
+**A:** No. Canaries limit user count, never excuse authorization breaches or missing mandatory DoD checks.
 
-**Câu 7.** Có thể khẳng định “nguy cơ bằng 3 × 4 = 12” là xác suất 12% không?
+**Q7.** Does "risk = 3 × 4 = 12" mean a 12% probability?
 
-**Đáp án:** Không. Điểm ordinal định tính không tự có đơn vị xác suất hay tiền. Cần giải thích mức và bằng chứng; định lượng thật phải có cơ sở.
+**A:** No. Qualitative ordinal ratings carry no probability or currency units. Explain tiers and evidence explicitly; quantify only with grounded data.
 
-**Câu 8.** Phản hồi của 20 học viên có thể chứng minh tính năng tăng hiệu quả học tập toàn bộ sản phẩm không?
+**Q8.** Can feedback from 20 learners prove a feature improves learning outcomes product-wide?
 
-**Đáp án:** Không tự động. Cần xem cách chọn mẫu, hành vi thực, độ khó, ngữ cảnh và phương pháp đánh giá; dữ liệu nhỏ có thể đủ phát hiện lỗi usability nhưng chưa chứng minh nhân quả rộng.
+**A:** Not automatically. Examine sampling, real behavior, difficulty, context, and evaluation methods; small samples catch usability bugs without proving broad causality.
 
-**Câu 9.** Vì sao cần phân biệt Done với Released?
+**Q9.** Why separate Done from Released?
 
-**Đáp án:** Done cho biết Increment đạt DoD; Released cho biết chức năng đã mở tới người dùng. Không thể suy người học đã nhận giá trị chỉ từ trạng thái Done.
+**A:** Done shows the Increment meets DoD; Released shows users have access. You cannot infer users received value from Done status alone.
 
-**Câu 10.** Rủi ro đối tác email nên kiểm chứng bằng gì?
+**Q10.** How should email-vendor risk be verified?
 
-**Đáp án:** Hợp đồng, integration/sandbox tests, timeout/retry, hạn mức, khả năng đối soát, giám sát vận hành; đồng thời xem đường fallback và giá trị email đối với người học.
+**A:** Contracts, integration/sandbox tests, timeouts/retries, rate limits, reconciliation, operational monitoring, plus fallback paths and real learner value.
 
-**Câu 11.** Nếu có deadline hợp đồng thật, Agile nên làm gì?
+**Q11.** When facing a real contractual deadline, what should Agile teams do?
 
-**Đáp án:** Làm rõ mốc và phạm vi bắt buộc, chia lát giá trị, forecast có điều kiện, kiểm chứng rủi ro sớm và thương lượng phạm vi/giải pháp; không bỏ an toàn hoặc gọi estimate thành lời hứa chắc chắn.
+**A:** Clarify date and mandatory scope, slice value, forecast conditionally, test risks early, and negotiate scope/solutions—never drop safety or treat estimates as guarantees.
 
-**Câu 12.** Có phải mọi risk cần một cuộc họp hội đồng kiến trúc?
+**Q12.** Does every risk need an architecture review board?
 
-**Đáp án:** Không. Phân tầng quyết định theo tác động, thẩm quyền và khả năng đảo ngược; local risk có thể xử lý bằng test/CI, high-risk cần tham vấn/phê duyệt tương ứng.
+**A:** No. Tier decisions by impact, authority, and reversibility; handle local risks with tests/CI and escalate high risks appropriately.
 
-**Câu 13.** Tại sao “CI Green” không đồng nghĩa rủi ro đã biến mất?
+**Q13.** Why doesn't "CI green" mean risk is gone?
 
-**Đáp án:** Kiểm thử có phạm vi và giới hạn; còn rủi ro chưa thử, vận hành thật, dữ liệu và các điều kiện thay đổi. Cần nêu residual risk, trigger và giám sát.
+**A:** Tests cover bounded scenarios; unverified areas, live operations, data quirks, and shifting conditions remain. Track residual risk, triggers, and monitoring.
 
-**Câu 14.** Kanban giúp giảm rủi ro bằng cách nào?
+**Q14.** How does Kanban reduce risk?
 
-**Đáp án:** Làm rõ WIP, blocked, cycle time và tuổi công việc; phát hiện hàng chờ để ưu tiên hoàn tất/integrate thay vì bắt đầu thêm nhiều việc.
+**A:** By surfacing WIP, blocked items, cycle time, and item age—exposing queues so teams finish and integrate rather than starting more work.
 
-**Câu 15.** Tại sao Product Backlog phải thay đổi sau phản hồi?
+**Q15.** Why must the Product Backlog change after feedback?
 
-**Đáp án:** Bằng chứng mới có thể thay giả định về giá trị và rủi ro. PO cần cân nhắc thứ tự mới để tối đa hóa giá trị và thích ứng, không chỉ thực hiện roadmap ban đầu.
+**A:** New evidence shifts assumptions on value and risk. The PO must re-evaluate ordering to maximize value and adapt rather than executing an outdated plan blindly.
 
-**Câu 16.** Đo nhiều lỗi trong CI hơn có chắc chứng minh chất lượng tệ đi không?
+**Q16.** Does catching more bugs in CI necessarily mean quality got worse?
 
-**Đáp án:** Không. Có thể kiểm soát mới phát hiện lỗi sớm hơn. Cần xem mức nghiêm trọng, lỗi sau release, loại việc và xu hướng cùng bối cảnh.
+**A:** No. New checks may simply catch defects earlier. Evaluate severity, post-release escapes, work types, and trends in context.
 
-## 34. Checklist quản lý rủi ro theo Increment
+## 34. Increment Risk-Management Checklist
 
-### Vấn đề, mục tiêu và giả định
+### Problem, Goals, and Assumptions
 
-- [ ] Product Goal và người dùng chịu ảnh hưởng được mô tả rõ.
-- [ ] Rủi ro ưu tiên có nguyên nhân, sự kiện, tác động và bằng chứng hiện tại.
-- [ ] Risk, issue, assumption, dependency và constraint không bị trộn lẫn.
-- [ ] Có chủ sở hữu rủi ro, hành động, trigger và checkpoint.
-- [ ] Các nghĩa vụ và thẩm quyền bắt buộc được xác định.
-- [ ] Biết giả thuyết nào nếu sai sẽ làm đổi quyết định đầu tư.
+- [ ] Product Goal and affected users are clearly described.
+- [ ] Top risks state cause, event, impact, and current evidence.
+- [ ] Risks, issues, assumptions, dependencies, and constraints are kept distinct.
+- [ ] Risks have owners, actions, triggers, and checkpoints.
+- [ ] Mandatory obligations and authorities are identified.
+- [ ] Hypotheses whose disproof would change investment decisions are explicit.
 
-### Chia lát và kiểm soát chất lượng
+### Slicing and Quality Controls
 
-- [ ] Lát là hành vi đầu cuối có thể dùng, không chỉ một task kỹ thuật.
-- [ ] Phạm vi được giới hạn rõ, không gây hiểu nhầm hoặc mất an toàn.
-- [ ] Acceptance criteria có trường hợp chính, lỗi và rủi ro quan trọng.
-- [ ] DoD được áp dụng đầy đủ; không dùng “gần xong” thành Done.
-- [ ] Phân quyền, dữ liệu, retry, hợp đồng và vận hành được kiểm chứng theo rủi ro.
-- [ ] Prototype/spike được gọi đúng tên, không báo Increment production giả.
-- [ ] Contract với đối tác và phụ thuộc được thử đủ sớm.
-- [ ] Increment mới tích hợp được với những phần đã Done trước.
+- [ ] Slices deliver end-to-end usable behavior, not isolated technical tasks.
+- [ ] Scope limits are explicit, preventing confusion or safety gaps.
+- [ ] Acceptance criteria cover main paths, errors, and critical risks.
+- [ ] DoD is enforced fully; "almost done" never counts as Done.
+- [ ] Permissions, data, retries, contracts, and operations are tested per risk.
+- [ ] Prototypes/spikes are labeled honestly, never reported as production Increments.
+- [ ] Partner contracts and dependencies are tested early enough.
+- [ ] New Increments integrate cleanly with previously Done work.
 
-### Release và phản hồi
+### Release and Feedback
 
-- [ ] Có quyền quyết định release và điều kiện chất lượng minh bạch.
-- [ ] Đối tượng dùng thử được xác định, có quyền và thông tin phù hợp.
-- [ ] Có telemetry và cách hỏi/quan sát đáp ứng câu hỏi cần học.
-- [ ] Có stop conditions, owner và đường xử lý incident.
-- [ ] Tắt flag/rollback không bị hiểu nhầm là đã phục hồi dữ liệu.
-- [ ] Không đưa rủi ro đã biết về quyền/riêng tư tới production chỉ để “học”.
-- [ ] Phản hồi có được liên kết và dùng để đổi thứ tự Product Backlog?
-- [ ] Cách đo có nguồn, đơn vị, cửa sổ và giới hạn suy diễn rõ.
+- [ ] Release authority and quality gates are transparent.
+- [ ] Trial cohorts are defined, authorized, and accurately informed.
+- [ ] Telemetry and observation methods answer the target learning questions.
+- [ ] Stop conditions, owners, and incident paths are ready.
+- [ ] Flag toggling or rollback is never mistaken for data recovery.
+- [ ] Known access/privacy risks are never pushed to production "just to learn."
+- [ ] Feedback links back to and informs Product Backlog ordering.
+- [ ] Metrics state data source, unit, window, and inference limits.
 
-### Quản trị và cải tiến
+### Governance and Improvement
 
-- [ ] Người giữ risk log khác quyền chấp nhận rủi ro nếu chính sách quy định.
-- [ ] Residual risk có lý do, thẩm quyền và điều kiện xem lại.
-- [ ] Không phải mọi thay đổi đều chờ hội đồng phê duyệt nếu rủi ro nhỏ.
-- [ ] Vấn đề nghiêm trọng được chuyển cấp tức thời theo quy trình.
-- [ ] Có forecast theo scope/capacity/bằng chứng, không ép points thành deadline.
-- [ ] Theo dõi flow, blocked time, chất lượng và outcome ở cấp hệ thống.
-- [ ] Thử một cải tiến nhỏ rồi kiểm tra hiệu quả, không chỉ ghi trong Retrospective.
-- [ ] Ngoại lệ hết hạn hoặc quyết định cũ được thay thế có lưu dấu vết.
+- [ ] Risk-log owners stay distinct from risk-acceptance authorities where policy requires.
+- [ ] Residual risks state rationale, authority, and review conditions.
+- [ ] Low-risk changes do not wait on heavy boards unnecessarily.
+- [ ] Severe issues escalate immediately via proper channels.
+- [ ] Forecasts match scope, capacity, and evidence instead of forcing points into deadlines.
+- [ ] Flow, blocked time, quality, and outcomes are monitored system-wide.
+- [ ] Small improvements are tested and verified for effect, not just listed in Retrospective.
+- [ ] Expired exceptions or superseded decisions leave a clear audit trail.
 
-Checklist là **công cụ thảo luận và quyết định**, không phải quy trình điền biểu mẫu mới cho mọi sửa đổi nhỏ. Những kiểm soát bắt buộc vẫn phải giữ, còn phần thủ tục có thể tinh gọn dựa trên tác động.
+This checklist is a **discussion and decision aid**, not a call to invent heavy paperwork for minor edits. Keep mandatory controls intact while streamlining steps based on impact.
 
-## 35. Ghi nhớ trọng tâm
+## 35. Key Takeaways
 
-- **Rủi ro là bất định có tác động tới mục tiêu**, khác issue đã xảy ra, giả định, phụ thuộc và ràng buộc.
-- **Bàn giao nhỏ giảm chi phí phát hiện sai muộn** khi mỗi lát thật sự tích hợp, có thể dùng và đạt DoD.
-- **Phản hồi sớm không chỉ từ người dùng**: acceptance tests, security reviews, contract tests, dữ liệu vận hành và đối soát đều giúp giảm bất định.
-- **Ưu tiên giả định tác động lớn, chưa đủ bằng chứng**, nhưng không đem nghĩa vụ an toàn bắt buộc ra thử trên người dùng.
-- **Prototype, spike, MVP, Increment, deployment và release không đồng nghĩa**; phải báo cáo đúng mức độ hoàn tất.
-- **Chia lát dọc theo hành vi**, không chỉ chia DB/API/UI rồi dồn tích hợp cuối.
-- **Guardrails bảo vệ quyền, dữ liệu, chất lượng và tuân thủ ngay ở lát đầu**, không hạ DoD để tăng velocity.
-- **Release theo giai đoạn giới hạn mức phơi nhiễm**, nhưng không thay bảo mật, kiểm thử hoặc thẩm quyền.
-- **Risk register cần owner, evidence, action, trigger và checkpoint**, không phải danh sách màu được làm đẹp trước audit.
-- **Thẩm quyền quyết định và chấp nhận residual risk phải rõ**; PO/Developers/SM giữ accountabilities của Scrum nhưng không tự vượt luật hoặc chính sách tổ chức.
-- **Deadline thật cần thương lượng phạm vi và forecast trung thực**, không biến estimate thành lời hứa tuyệt đối.
-- **Kanban nhìn thấy WIP và hàng chờ; XP tạo phản hồi kỹ thuật sớm; Scrum kiểm tra Increment và thích ứng backlog; Lean tối ưu toàn bộ thời gian tới bằng chứng**.
-- **Đo hiệu quả bằng chất lượng, flow và giá trị cho người dùng**, không chỉ điểm story, số release hoặc số rủi ro đã được đóng.
-- **Quản trị tốt không phải nhiều cổng duyệt**, mà là kiểm soát có lý do, bằng chứng sớm và quyết định đúng thẩm quyền tại đúng thời điểm.
+- **Risk is uncertainty affecting objectives**, distinct from active issues, assumptions, dependencies, and constraints.
+- **Small deliveries cut the cost of late surprises** when each slice truly integrates, is usable, and meets DoD.
+- **Early feedback goes beyond users**: acceptance tests, security reviews, contract tests, operational telemetry, and reconciliation all retire uncertainty.
+- **Prioritize high-impact, low-evidence assumptions**, yet never test mandatory safety duties on live users.
+- **Prototype, spike, MVP, Increment, deployment, and release are distinct**; report true completion accurately.
+- **Slice vertically by behavior**, not DB/API/UI layers that pile integration into the end.
+- **Guardrails protect access, data, quality, and compliance from the first slice**; never drop DoD to inflate velocity.
+- **Phased releases limit blast radius**, yet never replace security, testing, or authority.
+- **Risk registers need owners, evidence, actions, triggers, and checkpoints**, not traffic-light tables polished before audits.
+- **Decision and residual-risk acceptance authority must be clear**; PO/Developers/SM keep Scrum accountabilities without overriding law or policy.
+- **Real deadlines demand scope negotiation and honest forecasts**, never turning estimates into hard promises.
+- **Kanban reveals WIP and queues; XP speeds technical feedback; Scrum inspects Increments and adapts backlogs; Lean optimizes total time-to-evidence**.
+- **Judge effectiveness by quality, flow, and user value**, not story points, release counts, or closed-risk counts.
+- **Good governance is not extra approval gates**, but justified controls, early evidence, and timely decisions by authorized roles.
 
-Khi đứng trước một yêu cầu lớn, hãy hỏi: **“Rủi ro quan trọng nhất nếu chúng ta đang hiểu sai là gì, và phần nhỏ nhất có thể giao hoặc thử một cách an toàn để sớm có bằng chứng là phần nào?”**. Câu trả lời nối **rủi ro, giá trị, trách nhiệm và học hỏi** thành một dòng làm việc. Nhóm có thể thay đổi hướng sớm khi giả định sai, bảo vệ tiêu chuẩn cần thiết và tạo phần mềm tăng dần mà không dồn mọi bất ngờ đến cuối dự án.
+When facing a large request, ask: **"What is the biggest risk if our understanding is wrong, and what is the smallest safe slice we can deliver or test to get evidence early?"** Answering that links **risk, value, accountability, and learning** into one continuous flow—letting the team pivot early when assumptions fail, uphold vital standards, and build incrementally without leaving surprises for the finish line.

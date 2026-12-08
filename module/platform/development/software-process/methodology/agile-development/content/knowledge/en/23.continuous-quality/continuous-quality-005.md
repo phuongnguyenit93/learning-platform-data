@@ -1,402 +1,402 @@
-# Kết hợp kiểm thử tự động với kiểm thử khám phá
+# Combining Automated Testing With Exploratory Testing
 
-Một nhóm phát triển nền tảng học trực tuyến có bộ kiểm thử tự động chạy xanh sau mỗi lần tích hợp mã. API lưu tiến độ trả đúng dữ liệu mẫu, giao diện có nút “Học tiếp”, và bài kiểm thử end-to-end bấm nút thành công. Nhưng khi một học viên thật mở hai tab, đổi khóa học, bị mất kết nối trong lúc lưu rồi quay lại bằng điện thoại, hệ thống có lúc mở sai bài hoặc báo đã lưu dù dữ liệu chưa được ghi. **Tất cả bài kiểm thử đã biết đều qua, nhưng sản phẩm vẫn có vấn đề**.
+An online learning platform team has an automated test suite that runs green after every code integration. The progress-saving API returns expected sample data, the UI displays a "Resume" button, and the end-to-end test clicks the button successfully. Yet when a real learner opens two tabs, switches courses, loses connectivity mid-save, and returns on a phone, the system occasionally opens the wrong lesson or reports saved even though data was never persisted. **All known tests pass, yet the product still has problems.**
 
-Trường hợp này cho thấy **kiểm thử tự động và kiểm thử khám phá giải quyết hai nhu cầu bổ sung nhau**. Kiểm thử tự động giúp nhóm kiểm tra lại nhanh và nhất quán những điều đã được xác định. Kiểm thử khám phá giúp con người chủ động tìm hiểu sản phẩm, nhận ra những giả định chưa được thử thách, thiết kế phép thử ngay khi có phát hiện mới và tìm các rủi ro mà bộ kiểm thử hiện tại có thể chưa nhận biết.
+This case shows that **automated testing and exploratory testing address two complementary needs**. Automated testing lets the team verify quickly and consistently what has already been defined. Exploratory testing empowers humans to actively investigate the product, uncover unchallenged assumptions, design new experiments as discoveries emerge, and detect risks the current test suite may not recognize.
 
-Mục tiêu của bài không phải so tài “máy tốt hơn người” hay “kiểm thử thủ công tốt hơn tự động”, mà là xây **vòng phản hồi chất lượng liên tục**: hiểu rủi ro → kiểm tra điều đã biết → khám phá điều chưa biết → sửa và bổ sung bằng chứng → tự động hóa những phát hiện thích hợp → quan sát sản phẩm thật → cải tiến cách làm.
+This lesson does not pit "machines vs. humans" or "manual vs. automated testing." Its goal is building a **continuous quality feedback loop**: understand risks → verify what is known → explore what is unknown → fix and add evidence → automate fitting discoveries → observe real product usage → improve ways of working.
 
-Bài thuộc chương **Chất lượng liên tục** của module **AGILE_DEVELOPMENT**. Cách phối hợp này gắn với các giá trị Agile: giao phần mềm tăng dần, nhận phản hồi sớm, cộng tác quanh user story và backlog, kết hợp các thực hành Scrum, Kanban, Extreme Programming (XP) và số đo dòng công việc để bảo vệ chất lượng khi thường xuyên thay đổi.
+This lesson belongs to the **Continuous Quality** chapter of **AGILE_DEVELOPMENT**. This coordination links directly to Agile values: delivering software incrementally, getting early feedback, collaborating around user stories and backlogs, and combining Scrum, Kanban, Extreme Programming (XP), and flow metrics to protect quality during frequent change.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **kiểm tra tự động (automated checks)**, **kiểm thử theo kịch bản** và **kiểm thử khám phá (exploratory testing)** mà không đánh đồng khám phá với thử ngẫu nhiên.
-2. Nêu điểm mạnh, giới hạn và loại rủi ro phù hợp của từng cách tiếp cận.
-3. Tạo **test charter** có mục tiêu, phạm vi, giả thuyết, dữ liệu, timebox và cách ghi nhận bằng chứng.
-4. Dùng các heuristic về luồng người dùng, trạng thái, dữ liệu, ranh giới, thời gian và quyền truy cập để thiết kế phép thử khám phá.
-5. Lựa chọn bài kiểm tra nên tự động hóa ở cấp **unit, component/API, integration, contract, end-to-end** theo hiệu quả phản hồi và chi phí bảo trì.
-6. Biến một phát hiện từ phiên khám phá thành **ví dụ nghiệp vụ, kiểm thử hồi quy phù hợp và quyết định sản phẩm**.
-7. Tổ chức vòng phản hồi cùng Developers, người kiểm thử, Product Owner và các bên hiểu nghiệp vụ trong Scrum, Kanban và XP.
-8. Đọc các tín hiệu như lỗi lọt production, flaky tests, thời gian phản hồi, độ bao phủ rủi ro mà không dùng số lượng test như bằng chứng tuyệt đối về chất lượng.
-9. Xây kế hoạch kết hợp hai hình thức kiểm thử cho một user story thực tế, có Definition of Done và cơ chế thu phản hồi sau phát hành.
+1. Distinguish **automated checks**, **scripted testing**, and **exploratory testing** without equating exploration with random clicking.
+2. Explain the strengths, limits, and fitting risk types for each approach.
+3. Craft a **test charter** with mission, scope, hypotheses, data, timebox, and evidence logging.
+4. Apply heuristics across user flows, state, data, boundaries, timing, and access control to design exploratory experiments.
+5. Select which tests to automate at **unit, component/API, integration, contract, and end-to-end** levels based on feedback effectiveness and maintenance cost.
+6. Turn an exploratory finding into **business examples, appropriate regression checks, and product decisions**.
+7. Organize feedback loops among Developers, testers, Product Owner, and domain experts across Scrum, Kanban, and XP.
+8. Interpret signals like escaped defects, flaky tests, feedback duration, and risk coverage without treating test count as absolute proof of quality.
+9. Build a combined testing plan for a real user story, backed by Definition of Done and post-release feedback mechanisms.
 
-## 2. Hai cách kiểm thử: bổ sung thay vì thay thế
+## 2. Two Approaches to Testing: Complementary Rather Than Substitutes
 
-Một phép kiểm tra tự động thường có **đầu vào, thao tác và kết quả mong đợi được xác định trước**. Chương trình thực hiện các bước và so sánh kết quả thực với điều kiện đã được mã hóa.
+An automated check usually has **predefined inputs, actions, and expected results**. The program runs the steps and compares actual output against encoded assertions.
 
-Trong kiểm thử khám phá, người thực hiện **đồng thời học về sản phẩm, thiết kế phép thử, thực hiện, quan sát và điều chỉnh hướng kiểm tra** dựa trên thông tin vừa xuất hiện. Người thực hiện có thể dùng script, công cụ tự động, query dữ liệu và log để hỗ trợ; “khám phá” không đồng nghĩa mọi thao tác phải bằng tay.
+In exploratory testing, the tester **simultaneously learns about the product, designs tests, executes, observes, and adapts investigation** based on emerging clues. Testers may use scripts, automated tools, database queries, and logs to assist; "exploratory" does not mean every action must be manual.
 
-| Tiêu chí | Kiểm thử tự động | Kiểm thử khám phá |
-| --- | --- | --- |
-| **Câu hỏi chính** | Hành vi đã định nghĩa còn đúng không? | Chúng ta đang bỏ sót rủi ro, giả định hoặc hành vi nào? |
-| **Cách xác định phép thử** | Thiết kế trước; kết quả mong đợi thường được mã hóa | Thiết kế và điều chỉnh ngay trong phiên học hỏi |
-| **Ưu thế** | Lặp lại nhanh, nhất quán, mở rộng trên nhiều thay đổi, phát hiện hồi quy sớm | Linh hoạt trước thông tin mới, tìm hành vi bất ngờ, đánh giá tính hợp lý và khả dụng |
-| **Hạn chế** | Không tự phát hiện kỳ vọng sai hoặc những tình huống chưa được mô tả; có chi phí bảo trì | Tốn tư duy và thời gian người có chuyên môn; khó lặp y nguyên mọi quan sát |
-| **Bằng chứng tạo ra** | Kết quả pass/fail, dữ liệu chạy, log, ảnh chụp/trace khi phù hợp | Ghi chú, giả thuyết, tình huống tái hiện, lỗi, câu hỏi và gợi ý thiết kế |
-| **Khi thay đổi** | Chạy lại bộ kiểm tra liên quan để phát hiện điều đã biết bị hỏng | Mở rộng điều cần hỏi và khám phá những vùng tác động chưa hiểu |
-| **Nguy cơ lạm dụng** | Tăng số lượng bài test mà vẫn bỏ trống rủi ro chính | Thử tùy hứng không mục tiêu, không ghi bằng chứng, lặp thao tác cũ |
+| Criterion | Automated Testing | Exploratory Testing |
+|---|---|---|
+| **Primary question** | Does already-defined behavior still hold? | Which risks, assumptions, or behaviors are we missing? |
+| **Test design** | Designed upfront; expectations are encoded | Designed and adapted live during learning sessions |
+| **Strengths** | Fast, consistent repetition; scales across changes; catches regressions early | Flexible before new info; uncovers surprises; evaluates sanity and usability |
+| **Limitations** | Cannot catch wrong expectations or undescribed cases alone; carries maintenance cost | Takes skilled human thought and time; harder to replay identically for every observation |
+| **Evidence produced** | Pass/fail verdicts, run data, logs, screenshots/traces where fitting | Notes, hypotheses, reproduction scenarios, defects, questions, design ideas |
+| **When things change** | Rerun related checks to catch regressions in known rules | Expand questions and explore newly impacted areas |
+| **Misuse risk** | Inflating test count while leaving top risks uncovered | Unfocused tinkering without goals, evidence, or novelty |
 
-**Không phải mọi kiểm thử thủ công đều là kiểm thử khám phá.** Nếu một người làm theo checklist từng bước có kết quả mong đợi cố định và không chủ động thay đổi hướng tìm hiểu, đó chủ yếu là kiểm thử theo kịch bản thủ công. Nó vẫn có thể hữu ích, nhưng không đồng nghĩa với exploratory testing có tính khám phá mạnh.
+**Not all manual testing is exploratory testing.** Following a fixed step-by-step checklist with rigid expected results and never adapting the probe is primarily manual scripted testing. It can still be useful, yet is not equivalent to strongly investigative exploratory testing.
 
-**Không phải mọi phát hiện chỉ đến từ con người.** Property-based testing, fuzzing, model-based testing hoặc các công cụ quan sát có thể tự sinh tình huống và làm lộ hành vi chưa dự kiến. Tuy nhiên, vẫn cần con người đánh giá ý nghĩa, rủi ro và điều kiện đúng theo miền nghiệp vụ.
+**Not all discoveries come only from humans.** Property-based testing, fuzzing, model-based testing, or observability tools can auto-generate cases and expose unexpected behavior. Still, humans must evaluate meaning, risk, and business correctness.
 
-## 3. Vì sao kiểm thử tự động chạy xanh vẫn chưa đủ?
+## 3. Why Green Automated Tests Are Still Insufficient
 
-Một bộ kiểm tra tự động chỉ xác nhận **những điều đã được chọn để kiểm tra** trong những điều kiện đã được dựng. Có ít nhất sáu khoảng trống thường gặp.
+An automated suite confirms only **what was chosen to be checked** under constructed conditions. At least six common gaps exist.
 
-| Khoảng trống | Ví dụ | Cách tiếp cận bổ trợ |
-| --- | --- | --- |
-| **Kỳ vọng sai** | Test khẳng định “luôn mở bài đầu” nhưng học viên cần bài đang dở | Trao đổi với người dùng, khám phá hành trình thật, cập nhật tiêu chí chấp nhận |
-| **Đường đi chưa được mô tả** | Người học đổi khóa học, quay lại từ thông báo, dùng nút Back | Khám phá luồng thay thế và trạng thái chuyển tiếp |
-| **Trạng thái dữ liệu khó lường** | Checkpoint cũ, bài bị xóa, quyền đã hết, đồng bộ chậm | Khám phá bằng dữ liệu biên và trạng thái thực tế an toàn |
-| **Tương tác thời gian/đồng thời** | Hai tab ghi tiến độ gần cùng lúc | Khám phá race condition rồi tự động hóa phép kiểm chứng thích hợp |
-| **Khả dụng và hiểu biết người dùng** | Nút hiện ra nhưng tên và vị trí gây nhầm | Quan sát thao tác, đánh giá khả dụng và accessibility |
-| **Điều kiện môi trường** | Mạng chập chờn, cache lỗi, session hết hạn, giờ hệ thống lệch | Thử ngắt kết nối, refresh, retry và quan sát phản ứng |
+| Gap | Example | Complementary Approach |
+|---|---|---|
+| **Wrong expectations** | Tests assert "always open lesson 1" when learners need their in-progress lesson | Talk with users, explore real journeys, update acceptance criteria |
+| **Undescribed paths** | Learner switches courses, returns from a notification, hits Back button | Explore alternative flows and transition states |
+| **Unpredictable data states** | Stale checkpoints, deleted lessons, expired access, delayed sync | Explore using boundary data and safe realistic states |
+| **Timing/concurrency interactions** | Two tabs write progress nearly simultaneously | Explore race conditions, then automate fitting checks |
+| **Usability and comprehension** | Button exists yet label and placement confuse learners | Observe task execution; evaluate usability and accessibility |
+| **Environment conditions** | Flaky network, bad cache, expired session, clock skew | Test network drops, refreshes, retries, and observe behavior |
 
-Ví dụ, automation có thể xác nhận:
+For example, automation might confirm:
 
 ~~~text
-Given: Học viên A có checkpoint hợp lệ ở bài B
-When:  A nhấn "Học tiếp"
-Then:  Hệ thống mở đúng bài B tại vị trí đã lưu
+Given: Learner A has a valid checkpoint at lesson B
+When:  A clicks "Resume"
+Then:  The system opens lesson B at the saved position
 ~~~
 
-Nhưng câu hỏi khám phá có thể là: **“Điều gì xảy ra nếu người học đang ở bài B, mở bài C ở tab khác, rồi mạng mất ngay trước khi request lưu của B trả về?”** Nếu nhóm chưa bao giờ nghĩ tới tình huống đó, một nghìn lần chạy happy-path test cũng khó tìm ra lỗi.
+Yet an exploratory question asks: **"What happens if the learner is in lesson B, opens lesson C in another tab, and loses connectivity right before B's save request returns?"** If the team never imagined that scenario, a thousand runs of happy-path tests are unlikely to find the bug.
 
-### Sản phẩm đúng kỹ thuật chưa chắc đúng nhu cầu
+### Technically Correct Does Not Guarantee Right for Users
 
-Một tính năng có thể tuân thủ API contract nhưng thiếu khả dụng thực tế. Ví dụ API trả chính xác checkpoint, nhưng giao diện đặt “Học tiếp” ở vị trí khó nhận thấy với người dùng màn hình nhỏ. Cần kiểm tra cả **đúng chức năng, đáng tin và có ích với người sử dụng**, chứ không chỉ một loại bằng chứng.
+A feature may honor its API contract yet fail real usability. For instance, the API returns the exact checkpoint, while the UI hides "Resume" where mobile users miss it. Teams must verify **functional accuracy, reliability, and practical usefulness**, not rely on a single proof type.
 
-## 4. Kiểm thử khám phá không phải “bấm thử lung tung”
+## 4. Exploratory Testing Is Not "Random Clicking"
 
-Exploratory testing có tính kỷ luật: xác định **điều cần học**, dùng heuristic để tìm tình huống, thu thập bằng chứng, thay đổi hướng điều tra và diễn giải kết quả.
+Exploratory testing is disciplined: identify **what needs to be learned**, apply heuristics to craft experiments, gather evidence, pivot investigation, and interpret findings.
 
 ~~~mermaid
 flowchart TD
-    A["Mục tiêu và rủi ro cần tìm hiểu"] --> B["Lập charter<br/>phạm vi, dữ liệu, thời gian"]
-    B --> C["Thực hiện phép thử và quan sát"]
-    C --> D{"Có thông tin mới?"}
-    D -->|Có| E["Đặt giả thuyết mới<br/>thay đổi phép thử"]
+    A["Goal and risks to investigate"] --> B["Draft charter<br/>scope, data, timebox"]
+    B --> C["Execute experiment and observe"]
+    C --> D{"New information?"}
+    D -->|Yes| E["Form new hypothesis<br/>adapt experiments"]
     E --> C
-    D -->|Chưa| F["Đánh giá vùng chưa kiểm tra"]
+    D -->|No| F["Assess uncovered areas"]
     F --> C
-    C --> G["Ghi nhận lỗi, câu hỏi<br/>và bằng chứng"]
-    G --> H["Debrief và quyết định<br/>sửa, làm rõ, tự động hóa"]
+    C --> G["Log defects, questions,<br/>and evidence"]
+    G --> H["Debrief and decide<br/>fix, clarify, automate"]
 ~~~
 
-Mô hình diễn tả **tư duy trong phiên**, không đòi người thực hiện phải dừng hẳn ở một bước trước khi sang bước khác. Ghi chú và trao đổi có thể diễn ra ngay trong quá trình khám phá.
+This model illustrates **thinking during a session**, not strict gates blocking notes or conversation until the end.
 
-Một phiên tốt thường có:
+A strong session typically has:
 
-- **Mục tiêu có ý nghĩa:** rủi ro hoặc giả thuyết nào cần kiểm chứng?
-- **Phạm vi rõ:** tính năng, phiên bản, môi trường, đối tượng và điều kiện dữ liệu.
-- **Timebox phù hợp:** tránh khám phá không hồi kết; có thể gia hạn có chủ đích.
-- **Heuristic và quan sát:** thay đổi dữ liệu, trạng thái, môi trường và luồng theo cách có lý do.
-- **Bằng chứng:** request/response phù hợp, log đã khử dữ liệu nhạy cảm, ảnh chụp, kịch bản tái hiện, timestamp.
-- **Kết luận trung thực:** điều đã thấy, điều chưa kiểm chứng, mức độ tin cậy, rủi ro còn lại và bước tiếp theo.
+- **Meaningful mission:** which risk or hypothesis needs testing?
+- **Clear scope:** feature, build, environment, persona, and data setup.
+- **Fitting timebox:** prevents endless wandering; extendable intentionally.
+- **Heuristics and observation:** systematically varying data, state, environment, and flow.
+- **Evidence:** relevant request/response payloads, scrubbed logs, screenshots, reproduction steps, timestamps.
+- **Honest conclusion:** what was observed, what stayed untested, confidence level, residual risks, and next steps.
 
-### Sự khác nhau giữa lỗi và câu hỏi
+### Difference Between Defects and Questions
 
-Không phải phát hiện nào cũng là bug. Có thể xuất hiện:
+Not every discovery is a bug. Findings may be:
 
-1. **Defect:** kết quả trái với quy tắc đã thống nhất.
-2. **Ambiguity:** hai bên chưa thống nhất quy tắc.
-3. **Usability concern:** người dùng gặp khó dù chương trình làm đúng theo mô tả.
-4. **Risk:** chưa thấy lỗi nhưng điều kiện có thể gây hậu quả nghiêm trọng.
-5. **Opportunity:** một phương án đơn giản hơn có thể giúp người dùng tốt hơn.
+1. **Defect:** actual result breaks an agreed rule.
+2. **Ambiguity:** stakeholders never agreed on the rule.
+3. **Usability concern:** users struggle even though software follows the spec.
+4. **Risk:** no bug seen yet, though conditions could cause severe harm.
+5. **Opportunity:** a simpler approach could serve users better.
 
-Gắn nhãn đúng giúp Product Owner và Developers quyết định phù hợp, thay vì chuyển mọi câu hỏi thành một “bug blocker” hoặc bỏ qua vì “chưa tái hiện được”.
+Labeling findings accurately helps the Product Owner and Developers decide properly, instead of turning every question into a "blocker bug" or dismissing it as "cannot reproduce."
 
-## 5. Bắt đầu từ rủi ro và giá trị sản phẩm
+## 5. Starting From Risk and Product Value
 
-Không thể kiểm thử mọi tổ hợp đầu vào, trạng thái, môi trường và hành vi người dùng. Vì vậy, trước khi chia thời gian giữa automation và exploration, hãy xác định **rủi ro nào có hậu quả cao, dễ xảy ra hoặc khó phát hiện**.
+It is impossible to test every combination of inputs, states, environments, and user actions. Before splitting time between automation and exploration, identify **which risks have high consequence, high likelihood, or low detectability**.
 
-Một khung đánh giá:
+An evaluation frame:
 
-| Chiều đánh giá | Câu hỏi | Ví dụ |
-| --- | --- | --- |
-| **Tác động** | Sai thì ai bị ảnh hưởng và nghiêm trọng ra sao? | Lộ dữ liệu tiến độ học viên là tác động cao |
-| **Khả năng xuất hiện** | Điều kiện này phổ biến tới mức nào hoặc có bằng chứng gì? | Nhiều học viên dùng điện thoại và mạng kém |
-| **Khả năng phát hiện trước khi gây hại** | Monitoring, test và phản hồi có thấy nhanh không? | Ghi checkpoint sai có thể không tạo lỗi HTTP |
-| **Độ bất định** | Chúng ta hiểu quy tắc và môi trường đến đâu? | Retry và đồng bộ hai thiết bị chưa rõ |
-| **Độ mới / phạm vi thay đổi** | Thay đổi chạm những thành phần nào? | Migration cấu trúc tiến độ ảnh hưởng cả web/mobile |
-| **Khả năng phục hồi** | Nếu sai, có đảo tác động được không? | Mất tiến độ thật khó sửa chỉ bằng rollback code |
+| Assessment Dimension | Question | Example |
+|---|---|---|
+| **Impact** | If broken, who suffers and how badly? | Exposing learner progress data is high impact |
+| **Likelihood** | How common is the condition or what evidence exists? | Many learners study on phones over poor networks |
+| **Pre-harm detectability** | Do monitoring, tests, and feedback catch it fast? | Writing wrong checkpoints might return no HTTP error |
+| **Uncertainty** | How well do we understand rules and environment? | Retries and two-device sync remain unclear |
+| **Novelty / change scope** | Which components did the change touch? | Progress schema migration impacts web and mobile |
+| **Recoverability** | If wrong, can damage be reversed? | Lost real progress is hard to restore via code rollback alone |
 
-### Bản đồ rủi ro minh họa
+### Illustrative Risk Map
 
-| Rủi ro | Tác động | Cách kiểm tra tự động | Hướng khám phá |
-| --- | --- | --- | --- |
-| Người A đọc tiến độ người B | Rất cao | API authorization tests, test ID khác tài khoản, kiểm soát backend | Đổi session/tài khoản/đường dẫn, tìm lộ dữ liệu qua cache và thông báo lỗi |
-| Retry làm ghi đè checkpoint mới | Cao | Integration/concurrency tests, kiểm tra idempotency theo thiết kế | Thử mạng chậm, gửi lại request, hai tab, chuyển thiết bị |
-| Học viên không thấy nút “Học tiếp” | Trung bình về chức năng, có thể cao về outcome | Kiểm tra UI hiển thị, nhãn accessible và interaction cơ bản | Quan sát tác vụ trên màn hình nhỏ, dùng bàn phím/đọc màn hình |
-| Nút mở sai bài khi bài đã hoàn tất | Trung bình–cao | Rule-based unit/API tests cho trạng thái bài | Kết hợp trạng thái khóa học, chuyển bài, Back/Forward |
-| Giao diện lỗi ở mạng chập chờn | Tùy mức ảnh hưởng | E2E smoke cho timeout/error state đã biết | Thử offline/online, chậm, refresh và phản ứng của người dùng |
+| Risk | Impact | Automated Checks | Exploration Direction |
+|---|---|---|---|
+| A reads B's progress | Very high | API authorization tests, cross-account ID tests, backend checks | Switch sessions/accounts/paths; hunt leaks in cache and error messages |
+| Retry overwrites newer checkpoint | High | Integration/concurrency tests, idempotency checks per design | Slow network, resend requests, two tabs, device switching |
+| Learner misses "Resume" button | Medium functionally, potentially high on outcome | UI visibility, accessible labels, basic interaction checks | Observe tasks on small screens, keyboard-only and screen reader |
+| Button opens wrong lesson when one finished | Medium–high | Rule-based unit/API tests for lesson states | Combine course states, switching lessons, Back/Forward |
+| UI breaks on flaky networks | Varies by impact | E2E smoke for known timeout/error states | Offline/online toggling, throttling, refresh, user reactions |
 
-**Không cần giả vờ có con số xác suất chính xác khi chưa có dữ liệu.** Mục đích của đánh giá là quyết định **nên tập trung tìm hiểu và phòng ngừa rủi ro nào trước**, chứ không tạo một ma trận điểm số trông khoa học nhưng vô căn cứ.
+**Never pretend to hold exact probability numbers without data.** Risk assessment exists to prioritize **which risks to probe and prevent first**, not to fabricate scientific-looking scorecards.
 
-### Kết hợp test dựa trên rủi ro với user story
+### Pairing Risk-Based Testing With User Stories
 
-Với user story “Học viên tiếp tục bài đang dở”, acceptance criteria cần mô tả những hành vi bắt buộc. Ngoài ra, danh sách rủi ro giúp nhóm thiết kế **kiểm thử bảo vệ** mà tiêu chí chấp nhận ngắn có thể chưa mô tả hết, ví dụ điều kiện cạnh tranh, dữ liệu riêng tư hoặc migration.
+For the user story "Learner resumes an in-progress lesson", acceptance criteria state mandatory behaviors. Beyond them, a risk list guides **protective tests** short criteria may omit, such as concurrency, privacy, or migration edge cases.
 
-## 6. Một chiến lược kiểm thử cân bằng theo nhiều lớp
+## 6. A Balanced Multi-Layer Testing Strategy
 
-Không phải phép kiểm tra nào cũng cần thực hiện qua giao diện trình duyệt. Những quy tắc ổn định có thể được xác nhận nhanh ở unit/API; một số hành trình quan trọng vẫn cần end-to-end. Kiểm thử khám phá đi **xuyên các lớp** để tìm những rủi ro khó nhìn từ một test đã định nghĩa.
+Not every check needs a browser UI. Stable rules verify fastest at unit/API layers; critical journeys still deserve end-to-end checks. Exploratory testing cuts **across layers** to uncover risks invisible to scripted tests.
 
-| Cấp / loại kiểm tra | Giá trị điển hình | Điểm cần thận trọng |
-| --- | --- | --- |
-| **Unit tests** | Nhanh, kiểm tra quy tắc và điều kiện biên của đơn vị nhỏ | Không chứng minh nhiều hệ thống tương tác đúng |
-| **Component/service tests** | Kiểm tra hành vi một dịch vụ với phụ thuộc được kiểm soát | Mock quá nhiều có thể che lỗi tích hợp thật |
-| **API/contract tests** | Phân quyền, schema, business rules và tương thích giữa consumer/provider | Contract đúng chưa chứng minh luồng người dùng dễ sử dụng |
-| **Integration tests** | Kiểm tra ứng dụng, database, message broker và các phụ thuộc thật có phối hợp | Cần quản lý dữ liệu, môi trường và thời gian chạy |
-| **End-to-end tests** | Kiểm tra đường đi giá trị xuyên các thành phần chính | Chậm, dễ flaky nếu quá nhiều, khó định vị nguyên nhân |
-| **Kiểm thử khám phá** | Tìm những câu hỏi/hành vi chưa được mã hóa; đánh giá trải nghiệm và rủi ro | Cần mục tiêu, kỹ năng, dữ liệu, ghi chú và debrief |
-| **Kiểm thử sau phát hành/quan sát** | Phát hiện tình huống thực về tải, thiết bị, dữ liệu và sử dụng | Không thay thế kiểm tra phòng ngừa hay cho phép thử nghiệm nguy hiểm trên người dùng |
+| Level / Test Type | Typical Value | Caution |
+|---|---|---|
+| **Unit tests** | Fast; checks small rules and boundaries | Does not prove multiple systems cooperate |
+| **Component/service tests** | Checks service behavior with controlled dependencies | Over-mocking can hide real integration flaws |
+| **API/contract tests** | Authorization, schemas, business rules, consumer/provider compatibility | Valid contract does not prove usable user flow |
+| **Integration tests** | Real app, database, message broker, and dependencies cooperating | Requires data, environment, and runtime management |
+| **End-to-end tests** | Checks value paths across key components | Slow, flaky if overused, hard to pinpoint faults |
+| **Exploratory testing** | Uncovers unscripted questions/behaviors; evaluates UX and risks | Needs mission, skill, data, notes, and debrief |
+| **Post-release testing / observation** | Detects real traffic, devices, data, and usage patterns | Never replaces preventive checks or allows reckless live testing |
 
-### Test pyramid là heuristic, không phải luật về phần trăm
+### The Test Pyramid Is a Heuristic, Not a Percentage Law
 
-Nhiều nhóm sử dụng **test pyramid**: nhiều bài kiểm tra nhanh ở cấp thấp, ít bài E2E hơn vì tốc độ và chi phí duy trì. Nhưng không có tỷ lệ “70% unit, 20% integration, 10% UI” bắt buộc cho mọi sản phẩm.
+Many teams apply the **test pyramid**: abundant fast low-level tests, fewer E2E tests for speed and lower maintenance. Yet there is no mandatory "70% unit, 20% integration, 10% UI" rule for all products.
 
-Một dịch vụ xử lý quy tắc thuần có thể phù hợp với nhiều unit tests; một hệ thống có nhiều giao tiếp và rủi ro cấu hình cần integration/contract tests mạnh. **Chọn cấp kiểm tra dựa trên loại lỗi cần phát hiện, tốc độ phản hồi và độ tin cậy của bằng chứng**, không theo tỷ lệ mặc định.
+A pure rules service suits heavy unit testing; an integration-heavy system with config risks needs strong integration/contract suites. **Choose layers by defect type, feedback speed, and evidence reliability**, not fixed ratios.
 
-### Đừng “dịch” mọi ca kiểm thử khám phá thành E2E
+### Never "Translate" Every Exploratory Finding Into an E2E Test
 
-Khi phát hiện lỗi do quy tắc chọn checkpoint, test hồi quy tốt nhất có thể là **unit test** ở domain service. Nếu lỗi do transaction hoặc tương tác dữ liệu, cần **integration test**. Chỉ giữ E2E khi muốn bảo vệ hành trình xuyên hệ thống. Tự động hóa ở cấp thấp nhất vẫn **kiểm chứng đúng rủi ro**, không tự động hóa ở UI chỉ vì lỗi được tìm thấy qua UI.
+When exploration exposes a checkpoint-selection rule bug, the best regression test may be a **unit test** on the domain service. If caused by transactions or data interaction, write an **integration test**. Reserve E2E for protecting cross-system journeys. Automate at the lowest layer that **verifies the actual risk**, rather than automating in UI merely because the bug was spotted through UI.
 
-## 7. Viết test charter để việc khám phá có mục tiêu
+## 7. Writing Test Charters to Keep Exploration Purposeful
 
-**Test charter** là định hướng ngắn cho một phiên khám phá, không phải một danh sách bước cứng. Nó giúp người thực hiện tự do thiết kế phép thử mà vẫn biết **đang tìm điều gì**.
+A **test charter** gives brief direction for an exploratory session without locking into rigid steps. It leaves testers free to design probes while keeping focus on **what to learn**.
 
-### Mẫu charter có thể sử dụng ngay
+### Ready-to-Use Charter Template
 
 ~~~text
-CHARTER ID / PHIÊN BẢN:
-  Tên tính năng, build/digest, môi trường thử.
+CHARTER ID / BUILD:
+  Feature name, build/digest, test environment.
 
 MISSION:
-  Điều gì cần khám phá và vì sao?
+  What needs exploring and why?
 
 SCOPE:
-  Luồng, đối tượng người dùng, hệ thống và trạng thái cần xem.
+  Flows, user personas, systems, and states to examine.
 
 RISKS / HYPOTHESES:
-  Những sai lệch hoặc điều chưa biết có hậu quả đáng kể.
+  Potential deviations or unknowns with significant consequences.
 
 TEST DATA & ACCESS:
-  Dữ liệu mô phỏng, tài khoản thử, quyền hợp lệ,
-  cách dọn dẹp và bảo vệ thông tin.
+  Simulated data, test accounts, valid permissions,
+  cleanup and privacy protection.
 
 HEURISTICS / EXPERIMENTS:
-  Các biến thể dữ liệu, trạng thái, thời gian, thiết bị, môi trường.
+  Variations in data, state, timing, device, and environment.
 
 TIMEBOX & PARTICIPANTS:
-  Ví dụ 40 phút; người thực hiện và người có thể trao đổi.
+  E.g., 40 minutes; tester and available collaborators.
 
 ORACLES & EVIDENCE:
-  Dựa vào quy tắc nào biết đúng/sai?
-  Ghi log/timestamp/video nếu được phép và cần thiết.
+  Which rules define pass/fail?
+  Record logs/timestamps/video where permitted and needed.
 
 DEBRIEF & NEXT ACTIONS:
-  Lỗi, câu hỏi, giả định mới, rủi ro chưa phủ,
-  test hồi quy đề xuất, ai quyết định tiếp.
+  Bugs, questions, new assumptions, uncovered risks,
+  proposed regression tests, and decision owners.
 ~~~
 
-**Oracle** trong kiểm thử là nguồn hoặc nguyên tắc giúp đánh giá kết quả, ví dụ acceptance criteria, quy tắc nghiệp vụ, mô hình trạng thái, tài liệu bảo mật hoặc so sánh với hành vi đã được công nhận. Nếu không có oracle rõ, phát hiện vẫn có thể là vấn đề đáng tìm hiểu, nhưng cần trao đổi để tránh báo lỗi dựa trên suy đoán.
+An **oracle** in testing is a source or principle for evaluating outcomes—such as acceptance criteria, business rules, state models, security policies, or recognized behavior. Without a clear oracle, a finding may still merit discussion, yet ask before logging speculative bugs.
 
-### Charter ví dụ: học tiếp khi phiên và kết nối thay đổi
+### Example Charter: Resuming Amid Session and Connectivity Changes
 
-> **Mission:** Tìm rủi ro mở sai bài hoặc mất checkpoint khi học viên chuyển tab, mất kết nối rồi đăng nhập lại.  
-> **Scope:** Tài khoản học viên thử, khóa học K, bài B/C, web trên trình duyệt hỗ trợ; không dùng dữ liệu thật.  
-> **Giả thuyết:** Request lưu chậm có thể ghi đè tiến độ mới; UI có thể báo “đã lưu” dù request thất bại.  
-> **Timebox:** 45 phút, có Developer hỗ trợ kiểm tra log/trace nếu phát hiện bất thường.  
-> **Oracle:** Quy tắc chọn checkpoint, không truy cập sai tài khoản, không báo lưu thành công giả.  
-> **Bằng chứng:** Chuỗi thao tác, thời gian và trạng thái mạng, request IDs đã khử thông tin nhạy cảm, kết quả backend.  
-> **Debrief:** Lỗi có thể tái hiện, câu hỏi về chính sách xung đột và ứng viên kiểm thử hồi quy.
+> **Mission:** Hunt risks of opening the wrong lesson or losing checkpoints when learners switch tabs, lose connectivity, and log back in.  
+> **Scope:** Test learner accounts, course K, lessons B/C, web on supported browsers; no real user data.  
+> **Hypotheses:** Slow save requests might overwrite newer progress; UI might display "saved" despite request failure.  
+> **Timebox:** 45 minutes, with a Developer on hand to inspect logs/traces if anomalies appear.  
+> **Oracle:** Checkpoint selection rules, zero cross-account leaks, no false save confirmations.  
+> **Evidence:** Action sequence, timestamps, network states, scrubbed request IDs, backend state.  
+> **Debrief:** Reproducible bugs, conflict-policy questions, regression test candidates.
 
-Charter này **không bắt buộc** người thực hiện phải thử đúng một chuỗi thao tác. Nếu xuất hiện dấu hiệu session expiry, người thực hiện có thể dành một phần phiên để điều tra theo rủi ro mới.
+This charter **does not force** one rigid action sequence. If signs of session expiry appear, the tester can pivot part of the session to probe that emerging risk.
 
-## 8. Một phiên kiểm thử khám phá: chuẩn bị, thực hiện, debrief
+## 8. An Exploratory Session: Prepare, Execute, Debrief
 
-Các nhóm có thể sử dụng kỹ thuật **session-based test management (SBTM)** để timebox phiên khám phá và lưu kết quả. Đây là một cách hỗ trợ quản lý, **không phải nghi thức bắt buộc** cho mọi nhóm.
+Teams can use **session-based test management (SBTM)** to timebox sessions and archive outcomes. It is a helpful management aid, **not a mandatory ritual** for every team.
 
-### Trước phiên
+### Before the Session
 
-1. Chọn charter có **rủi ro ưu tiên**, không chỉ “test màn hình mới”.
-2. Xác nhận phiên bản phần mềm, môi trường, feature flags và cấu hình.
-3. Chuẩn bị dữ liệu và tài khoản thử với các trạng thái cụ thể.
-4. Biết cách ghi bằng chứng **không làm lộ dữ liệu cá nhân**.
-5. Có người biết nghiệp vụ hoặc kỹ thuật để trao đổi khi gặp kết quả mơ hồ.
+1. Pick a charter targeting **priority risks**, not merely "test new screen."
+2. Verify build version, environment, feature flags, and configs.
+3. Prepare test data and accounts in concrete states.
+4. Know how to capture evidence **without leaking personal data**.
+5. Have domain or technical peers reachable when ambiguous outcomes arise.
 
-### Trong phiên
+### During the Session
 
-- Bắt đầu từ một luồng hợp lệ để hiểu trạng thái bình thường.
-- Thay từng biến quan trọng: quyền, dữ liệu, thời điểm, thiết bị, trạng thái bài, mạng.
-- Quan sát **cả giao diện và hệ thống phía sau**, không chỉ văn bản hiển thị.
-- Nếu kết quả lạ xuất hiện, **dừng ghi lại bối cảnh và dữ liệu tái hiện**, sau đó thử thay đổi một điều kiện để thu hẹp nguyên nhân.
-- Phân biệt **lỗi**, **giả định chưa rõ** và **ý tưởng cải tiến**.
-- Khi phát hiện nghiêm trọng như rò rỉ dữ liệu hoặc mất tiến độ, thông báo ngay theo chính sách; không đợi hết timebox.
+- Start with a valid path to establish baseline behavior.
+- Vary one key factor at a time: permissions, data, timing, device, lesson state, network.
+- Watch **both the UI and backend state**, not just rendered text.
+- When oddities appear, **pause to capture context and reproduction data**, then tweak one condition to narrow the cause.
+- Separate **defects**, **unclear assumptions**, and **improvement ideas**.
+- For severe issues like data leaks or progress loss, escalate immediately per policy; do not wait for the timebox to end.
 
-### Sau phiên: debrief
+### After the Session: Debrief
 
-Một cuộc debrief ngắn có thể hỏi:
+A short debrief can ask:
 
-| Câu hỏi | Kết quả cần ghi |
-| --- | --- |
-| Chúng ta đã học được gì? | Hành vi mới thấy, những giả định được xác nhận/bác bỏ |
-| Có lỗi nào tái hiện được? | Bước, dữ liệu, kỳ vọng, kết quả thực, mức ảnh hưởng |
-| Điều gì còn chưa biết? | Vùng chưa thử, rủi ro chưa có oracle, phụ thuộc |
-| Cần làm rõ với ai? | Product Owner, domain expert, Developers, bảo mật, vận hành |
-| Điều gì nên tự động hóa? | Quy tắc ổn định, lỗi hồi quy có thể tái hiện, cấp test phù hợp |
-| Có cần sửa backlog/Definition of Done? | Chính sách chất lượng và ưu tiên thực tế thay đổi gì |
+| Question | What to Record |
+|---|---|
+| What did we learn? | Newly observed behavior; assumptions confirmed or refuted |
+| Any reproducible defects? | Steps, data, expected vs. actual results, impact level |
+| What stays unknown? | Untested areas, risks lacking an oracle, dependencies |
+| Who needs clarification? | Product Owner, domain expert, Developers, security, operations |
+| What should be automated? | Stable rules, reproducible regression bugs, fitting test layer |
+| Should backlog/DoD change? | Updates to quality policies and practical priorities |
 
-### Báo cáo một phiên ≠ đánh giá năng suất cá nhân
+### Session Reports ≠ Individual Productivity Ratings
 
-Số bug mỗi giờ hoặc số charter hoàn tất không phản ánh đầy đủ chất lượng của tư duy kiểm thử. Một phiên có thể **bác bỏ một rủi ro lớn bằng bằng chứng tốt** mà không tạo bug nào. Một phiên khác tìm lỗi nghiêm trọng trong vài phút. Đánh giá theo **thông tin hữu ích và quyết định tốt hơn**, không chỉ số thẻ bug.
+Bugs per hour or completed charters poorly measure testing quality. One session can **disprove a major risk with strong evidence** while logging zero bugs. Another finds a critical flaw in minutes. Evaluate by **useful information and better decisions**, not bug ticket counts.
 
-## 9. Heuristic khám phá: thay đổi có phương pháp
+## 9. Exploratory Heuristics: Varying Systematically
 
-Heuristic là **gợi ý tìm tình huống đáng thử**, không phải danh sách tất cả lỗi có thể xảy ra. Người thử lựa chọn dựa trên đặc điểm sản phẩm.
+Heuristics are **prompts for worthwhile probes**, not exhaustive bug catalogs. Testers pick them based on product context.
 
-### 9.1. Hành trình và thứ tự thao tác
+### 9.1. Journeys and Action Ordering
 
-- Đi đúng luồng chính, rồi bỏ qua hoặc quay lại một bước.
-- Dùng Back/Forward, refresh, mở deep link, mở cùng tính năng từ thông báo.
-- Bấm hai lần, nhấn liên tiếp, đóng tab giữa thao tác.
-- Đổi khóa học hoặc đổi bài ngay trước/ sau khi lưu checkpoint.
-- Thực hiện hành động ở thứ tự không thường thấy.
+- Walk the main flow, then skip or step backward.
+- Use Back/Forward, refresh, deep links, or launch from notifications.
+- Double-click, click rapidly, close tabs mid-operation.
+- Switch courses or lessons immediately before/after saving checkpoints.
+- Perform actions in uncommon sequences.
 
-### 9.2. Trạng thái và vòng đời dữ liệu
+### 9.2. State and Data Lifecycle
 
-- Chưa có checkpoint, đang học, đã hoàn thành, đã xóa bài.
-- Quyền học sắp hết, vừa hết hoặc được cấp lại.
-- Dữ liệu cũ sau migration, dữ liệu bị trùng hoặc thiếu trường tùy chọn.
-- Cùng tài khoản đăng nhập nhiều thiết bị hoặc hai tab.
-- Cache chứa trạng thái không còn hợp lệ.
+- No checkpoint yet, in progress, completed, deleted lesson.
+- Course access expiring soon, just expired, or re-granted.
+- Legacy migrated records, duplicates, or missing optional fields.
+- Same account logged into multiple devices or two tabs.
+- Cache holding stale invalid states.
 
-### 9.3. Ranh giới và đầu vào
+### 9.3. Boundaries and Inputs
 
-- Vị trí học bằng 0, đúng độ dài video, âm, vượt thời lượng.
-- Khóa học có 1 bài, rất nhiều bài hoặc không có bài hợp lệ.
-- Tên bài dài, Unicode, ký tự đặc biệt; định dạng ngày/giờ theo múi giờ.
-- Thay đổi giá trị ở ranh giới của quyền truy cập hoặc quy tắc hoàn thành.
-- Phân biệt dữ liệu thiếu với dữ liệu rỗng và dữ liệu không hợp lệ.
+- Position at 0, exact video length, negative, or exceeding duration.
+- Courses with 1 lesson, hundreds of lessons, or zero eligible lessons.
+- Long lesson titles, Unicode, special characters; timezone date formatting.
+- Boundary values around access permissions or completion rules.
+- Distinguish missing data vs. empty values vs. invalid values.
 
-### 9.4. Thời gian, kết nối và đồng thời
+### 9.4. Timing, Connectivity, and Concurrency
 
-- Mạng chậm, ngắt đúng lúc gửi request, kết nối lại.
-- Retry, duplicate request, response tới không theo thứ tự.
-- Token hết hạn trong khi trình phát đang chạy.
-- Đồng hồ client lệch, thay đổi múi giờ hoặc thời điểm qua nửa đêm.
-- Nhiều thao tác cùng cập nhật một bản ghi theo những phiên bản khác nhau.
+- Slow network, drop right at request dispatch, reconnect.
+- Retries, duplicate requests, out-of-order responses.
+- Token expires while video player runs.
+- Client clock skew, timezone changes, midnight crossings.
+- Multiple operations updating one record across differing versions.
 
-### 9.5. Người dùng và quyền truy cập
+### 9.5. Users and Access Control
 
-- Học viên chưa đăng nhập, đăng nhập lại hoặc đổi tài khoản.
-- Có quyền khóa học A nhưng không có quyền khóa học B.
-- Vai trò học viên, giảng viên, quản trị; truy cập theo API trực tiếp.
-- Thử ID tài nguyên khác, cookie/session cũ hoặc URL chia sẻ.
-- Kiểm tra **authorization tại server**, không dựa trên nút đã bị ẩn ở UI.
+- Unauthenticated, re-authenticated, or switched accounts.
+- Access to course A without access to course B.
+- Learner, instructor, admin roles; direct API calls.
+- Different resource IDs, stale cookies/sessions, shared URLs.
+- Verify **server-side authorization**, never trusting hidden UI buttons.
 
-### 9.6. Khả dụng và accessibility
+### 9.6. Usability and Accessibility
 
-- Màn hình nhỏ, phóng to chữ, tương phản màu, chuyển chế độ sáng/tối.
-- Chỉ dùng bàn phím, vị trí focus, thứ tự tab, nhãn cho trình đọc màn hình.
-- Trạng thái loading, lỗi, retry và các thông báo có dễ hiểu không?
-- Người dùng không biết thuật ngữ kỹ thuật như checkpoint có hiểu được hành vi không?
-- Giao diện hoạt động với tốc độ mạng và thiết bị trong phạm vi hỗ trợ không?
+- Small screens, zoomed text, color contrast, light/dark modes.
+- Keyboard-only navigation, focus placement, tab order, screen-reader labels.
+- Are loading, error, retry states, and messages easy to understand?
+- Do non-technical users grasp terms without jargon like "checkpoint"?
+- Does the UI perform within supported networks and devices?
 
-**Không thử bằng thông tin cá nhân thật hoặc truy cập trái phép.** Các phép thử bảo mật và phân quyền phải nằm trong **môi trường được cấp quyền, dữ liệu giả lập và phạm vi thử nghiệm được phê duyệt**.
+**Never test using real personal info or unauthorized access.** Security and authorization probes must stay inside **authorized test environments, synthetic data, and approved testing scope**.
 
-## 10. Lựa chọn điều nên tự động hóa
+## 10. Choosing What to Automate
 
-Không phải trường hợp nào con người vừa khám phá cũng đáng đưa thành test tự động. Một quyết định tốt phải xét **khả năng lặp lại, rủi ro, giá trị phản hồi, chi phí viết/chạy/bảo trì, oracle và cấp kiểm thử phù hợp**.
+Not every human discovery merits automation. Sound choices weigh **repeatability, risk, feedback value, build/run/maintenance cost, oracle clarity, and fitting test layer**.
 
-### Ứng viên tốt cho kiểm thử tự động
+### Strong Candidates for Automation
 
-- Quy tắc nghiệp vụ **rõ và quan trọng**, chẳng hạn không mở bài khi không có quyền.
-- Lỗi đã tái hiện và có khả năng **tái xuất** qua thay đổi tương lai.
-- Các điều kiện ranh giới có thể sinh nhiều dữ liệu đầu vào.
-- Hợp đồng API hoặc schema được nhiều consumer sử dụng.
-- Luồng cốt lõi phải hoạt động sau mỗi lần triển khai.
-- Những kiểm tra thủ công lặp đi lặp lại, tốn công nhưng có oracle rõ.
-- Những kiểm tra an toàn cần chạy đều đặn trên nhiều phiên bản.
+- **Clear, high-stakes** business rules, such as denying unauthorized lesson opens.
+- Reproducible bugs likely to **regress** in future changes.
+- Boundary rules generating many input permutations.
+- API contracts or schemas shared across consumers.
+- Core flows that must survive every deployment.
+- Repetitive, tedious manual checks with crisp oracles.
+- Safety checks needing regular execution across builds.
 
-### Trường hợp thường cần giữ khám phá của con người
+### Cases Typically Requiring Human Exploration
 
-- Khả dụng, mức dễ hiểu, hành vi bất ngờ trong hành trình người dùng.
-- Kỳ vọng nghiệp vụ chưa thống nhất.
-- Rủi ro mới chưa biết phải mã hóa thành điều kiện kiểm tra nào.
-- Tình huống nhiều yếu tố cần người thực hiện điều chỉnh giả thuyết liên tục.
-- Đánh giá trải nghiệm và chất lượng mang nhiều yếu tố ngữ cảnh.
+- Usability, clarity, and surprising behaviors along user journeys.
+- Unsettled business expectations.
+- Emerging risks without clear assertions yet.
+- Multi-factor scenarios needing live hypothesis adjustments.
+- Context-rich quality and experience judgments.
 
-**Không nên dùng “khó tự động hóa” làm lý do bỏ qua rủi ro.** Có thể kết hợp: dùng automation thiết lập trạng thái/dữ liệu, rồi dành thời gian con người cho phần quan sát và học hỏi; sau phiên, chỉ tự động hóa những điều đã rõ và có giá trị hồi quy.
+**Never use "hard to automate" as an excuse to ignore a risk.** Combine approaches: automate state/data setup so humans invest time in observation and inquiry, then automate settled regression checks afterward.
 
-### Ma trận quyết định
+### Decision Matrix
 
-| Tình huống | Ưu tiên cách kiểm tra | Lý do |
-| --- | --- | --- |
-| Quy tắc chọn bài chưa học khi checkpoint đã hoàn thành | **Unit/domain tests** + vài ví dụ nghiệp vụ | Quy tắc ổn định, cần kiểm tra nhiều biến thể nhanh |
-| Truy cập tiến độ tài khoản khác bằng API | **API/integration security tests** + khám phá theo vai trò | Phân quyền có oracle bắt buộc và nhiều đường tấn công |
-| Hai tab ghi tiến độ gần đồng thời | **Concurrency/integration tests** + phiên khám phá mạng và UI | Cần kiểm chứng kỹ thuật cùng hành vi người dùng |
-| Nút “Học tiếp” có dễ tìm không? | **Khám phá khả dụng/nghiên cứu người dùng** + một ít accessibility checks tự động | Sự hiện diện DOM không chứng minh người dùng hiểu |
-| UI chính không mở được sau deploy | **E2E smoke tự động** | Hành trình quan trọng, cần tín hiệu nhanh |
-| Lỗi hiếm trong dữ liệu migration | **Integration/migration tests** + exploratory sampling có mục tiêu | Có rủi ro dữ liệu và không thể chỉ dùng vài happy-path examples |
-| Hệ thống hoạt động khi mạng chuyển offline/online | **Fault-injection tests có kiểm soát** + khám phá trạng thái và thông báo | Vừa có điều kiện kỹ thuật vừa có trải nghiệm khó đo bằng assertion đơn giản |
+| Situation | Priority Verification | Rationale |
+|---|---|---|
+| Rule choosing next unstudied lesson after completion | **Unit/domain tests** + few business examples | Stable rule needing fast coverage of variants |
+| Reading another account's progress via API | **API/integration security tests** + role-based exploration | Authorization has strict oracles and diverse attack paths |
+| Two tabs writing progress near-simultaneously | **Concurrency/integration tests** + network/UI exploration | Needs both technical concurrency proof and UX insight |
+| Is the "Resume" button easy to notice? | **Usability exploration / user research** + minimal a11y checks | DOM presence does not prove user comprehension |
+| Main UI fails to load post-deploy | **Automated E2E smoke** | Critical journey needing rapid signal |
+| Rare migration data bugs | **Integration/migration tests** + targeted exploratory sampling | Data risk beyond a few happy-path examples |
+| Behavior during offline/online transitions | **Controlled fault-injection tests** + state/message exploration | Combines technical conditions with hard-to-assert UX |
 
-## 11. Chuyển user story thành ví dụ có thể kiểm chứng
+## 11. Turning User Stories Into Verifiable Examples
 
 **User story:**
 
-> “Là học viên đang học một khóa, tôi muốn nhấn ‘Học tiếp’ để mở lại đúng bài đang dở mà không phải tìm thủ công.”
+> "As an enrolled learner, I want to click 'Resume' to jump straight back to my in-progress lesson without searching manually."
 
-Đây là **lời mời trao đổi** về hành vi, không phải đặc tả đầy đủ. Product Owner, Developers và người kiểm thử cần làm rõ các quy tắc:
+This is an **invitation to converse** about behavior, not a complete specification. Product Owner, Developers, and testers must clarify rules:
 
-- Người dùng phải đăng nhập và còn quyền học.
-- Nếu có checkpoint hợp lệ, mở đúng bài và vị trí được phép.
-- Nếu chưa có checkpoint, hiển thị hành động bắt đầu hợp lệ.
-- Nếu checkpoint đã cũ hoặc bài bị xóa, không tự động mở nội dung không còn hợp lệ.
-- Nếu yêu cầu lưu thất bại, không thông báo “đã lưu” sai.
-- Không đọc hoặc sửa tiến độ của tài khoản khác.
+- Users must be logged in and hold active course access.
+- With a valid checkpoint, open the right authorized lesson and position.
+- With no checkpoint, display a valid start action.
+- If a checkpoint is stale or its lesson deleted, never open invalid content automatically.
+- If saving fails, never falsely announce "saved."
+- Never read or modify another account's progress.
 
-### Ví dụ BDD/Gherkin
+### BDD/Gherkin Examples
 
 ~~~gherkin
-Feature: Tiếp tục bài đang học
+Feature: Resume in-progress lesson
 
-  Scenario: Mở lại vị trí hợp lệ
-    Given học viên A đã đăng nhập và có quyền vào khóa học K
-      And A có checkpoint hợp lệ tại bài B ở vị trí 120 giây
-    When A chọn "Học tiếp" từ trang khóa học K
-    Then hệ thống mở bài B tại vị trí 120 giây
-      And chỉ sử dụng dữ liệu tiến độ thuộc A
+  Scenario: Reopen valid saved position
+    Given learner A is logged in with access to course K
+      And A has a valid checkpoint at lesson B at 120 seconds
+    When A selects "Resume" from course K's page
+    Then the system opens lesson B at 120 seconds
+      And uses only progress data belonging to A
 
-  Scenario: Không còn quyền học
-    Given học viên A không còn quyền truy cập khóa học K
-      And A từng có checkpoint trong khóa học K
-    When A yêu cầu mở lại bài B
-    Then hệ thống không trả nội dung được bảo vệ của bài B
-      And hiển thị kết quả từ chối truy cập phù hợp
+  Scenario: Access expired
+    Given learner A no longer has access to course K
+      And A previously held a checkpoint in course K
+    When A requests to reopen lesson B
+    Then the system withholds protected content of lesson B
+      And displays an appropriate access-denied outcome
 
-  Scenario: Chưa có tiến độ
-    Given học viên A có quyền vào khóa học K
-      And chưa có checkpoint cho khóa học K
-    When A mở trang khóa học K
-    Then hệ thống gợi ý hành động bắt đầu tại bài hợp lệ theo quy tắc
+  Scenario: No progress yet
+    Given learner A has access to course K
+      And no checkpoint exists for course K
+    When A opens course K's page
+    Then the system suggests starting at the eligible lesson per rules
 ~~~
 
-Các kịch bản này là **ví dụ đã biết** phù hợp để tự động hóa ở cấp thích hợp. Kiểm thử khám phá tiếp tục hỏi:
+These scenarios represent **known examples** suited for automation at fitting layers. Exploratory testing keeps probing:
 
-> “Điều gì xảy ra nếu A có checkpoint từ khóa học bị thu hồi, nhưng cache của trình duyệt vẫn hiển thị nút? Nếu A chuyển tài khoản ngay khi request đang chạy? Nếu vị trí đã lưu vượt thời lượng hiện tại do bài học bị chỉnh sửa?”
+> "What if A had a checkpoint from a revoked course, yet browser cache still shows the button? What if A switches accounts mid-request? What if the saved position exceeds current video duration after lesson edits?"
 
-Một câu hỏi có thể được chuyển thành acceptance criteria mới hoặc bug hồi quy **sau khi quy tắc được làm rõ**. Không nên viết assertion dựa trên một quyết định nghiệp vụ tự suy đoán.
+Questions can become new acceptance criteria or regression bugs **once rules are clarified**. Never encode assertions on guessed business rules.
 
-## 12. Ví dụ Java: tự động kiểm tra một quy tắc ở cấp unit
+## 12. Java Example: Automated Unit Checks for One Rule
 
-Giả sử miền nghiệp vụ quy định: **vị trí học phải nằm trong khoảng từ 0 đến thời lượng bài, tính bằng giây**. Một kiểm tra cấp unit cho giá trị ranh giới có thể đơn giản và nhanh.
+Suppose the business specifies: **study position must fall between 0 and lesson duration in seconds**. A unit check for boundary values can be simple and fast.
 
 ~~~java
-// Ví dụ minh họa JUnit 5 cho logic nghiệp vụ tự chứa
+// Illustrative JUnit 5 example for self-contained business logic
 import static org.junit.jupiter.api.Assertions.*;
 import org.junit.jupiter.api.Test;
 
@@ -431,209 +431,209 @@ class CheckpointValidatorTest {
 }
 ~~~
 
-Đoạn mã minh họa **một quy tắc giả định**. Trong sản phẩm thực, cần hỏi domain expert liệu vị trí đúng cuối video có được lưu là “300 giây” hay phải chuyển trạng thái sang “hoàn thành”; phép kiểm tra không nên tự quyết định quy tắc thay nghiệp vụ.
+This code illustrates **one hypothetical rule**. In a real product, ask the domain expert whether reaching exact video end saves "300 seconds" or transitions state to "completed"; checks must never decide business rules on their own.
 
-Đơn vị kiểm thử này **không chứng minh** API bảo mật đúng, dữ liệu được commit xuống storage, nhiều request đồng thời an toàn hoặc UI hiển thị hữu ích. Nó bảo vệ một quy tắc rõ ràng để Developers có thể refactor mà ít sợ lỗi hồi quy.
+This unit test **does not prove** API authorization, database durability, concurrent request safety, or helpful UI display. It shields one clear rule so Developers refactor with low regression fear.
 
-### Từ phiên khám phá sang unit test
+### From Exploratory Session to Unit Test
 
-Nếu một phiên khám phá phát hiện giá trị vị trí âm trong bản ghi cũ làm trình phát lỗi, Developers cần:
+If exploration discovers negative positions in legacy records crash the player, Developers should:
 
-1. Xác minh trường hợp và quy tắc mong muốn: từ chối, sửa dữ liệu hay khôi phục về điểm an toàn.
-2. Viết kiểm tra ở cấp nhỏ nhất phản ánh quyết định đã chốt.
-3. Sửa logic và kiểm tra lại đường đi end-to-end nếu cần.
-4. Cập nhật phạm vi khám phá cho các trường dữ liệu tương tự.
+1. Verify the case and desired rule: reject, sanitize, or recover to a safe default.
+2. Write a test at the lowest layer reflecting the confirmed decision.
+3. Fix the logic and re-verify the end-to-end flow if needed.
+4. Broaden exploratory focus across similar data fields.
 
-**Không chỉ chép lại các bước bấm UI** nếu nguyên nhân và điều kiện đúng nằm ở logic miền.
+**Never simply record UI click steps** when root cause and invariants belong in domain logic.
 
-## 13. API, integration và end-to-end: đặt kiểm tra ở đâu?
+## 13. API, Integration, and End-to-End: Where Should Checks Live?
 
-Một lỗi được phát hiện trên trình duyệt có thể nằm ở nhiều lớp. Chọn cấp kiểm tra thích hợp giúp **phản hồi nhanh và dễ chẩn đoán**.
+A bug spotted in a browser can originate across layers. Picking the right check level delivers **fast feedback and crisp diagnosis**.
 
-| Lỗi/rủi ro | Cấp kiểm tra ưu tiên | Vì sao? |
-| --- | --- | --- |
-| Thuật toán chọn checkpoint sai với bài đã hoàn tất | Unit/domain | Có thể kiểm tra nhiều biến thể, độc lập hạ tầng |
-| API trả tiến độ của tài khoản khác | API/integration security | Phải kiểm tra authorization server-side với dữ liệu và danh tính thật của môi trường thử |
-| Hai request ghi checkpoint bị đảo thứ tự | Integration/concurrency | Cần database/transaction hoặc cơ chế versioning thật để kiểm chứng |
-| Consumer mới không đọc được response API | Contract + integration | Xác minh tương thích schema và hành vi giao tiếp |
-| Giao diện hiển thị “đã lưu” trước khi server xác nhận | Component/UI + E2E trọng yếu | Cần kiểm tra trạng thái bất đồng bộ và luồng người dùng |
-| Từ trang khóa học không thể mở bài dù API hoạt động | E2E smoke | Bảo vệ kết nối những thành phần chính trong hành trình |
+| Defect / Risk | Priority Check Level | Why? |
+|---|---|---|
+| Wrong checkpoint selection algorithm on completed lessons | Unit/domain | Easily tests many variants independent of infra |
+| API leaks another account's progress | API/integration security | Must test server-side authz with real test identities and data |
+| Two save requests overwrite checkpoints out of order | Integration/concurrency | Needs real database/transactions or versioning to prove |
+| New consumer cannot parse API response | Contract + integration | Verifies schema compatibility and wire semantics |
+| UI displays "saved" before server confirms | Component/UI + selective E2E | Must test async states and user flow |
+| Course page fails to open lesson even though API works | E2E smoke | Guards critical cross-component wiring |
 
-### Ví dụ API test dạng giả mã
+### API Test Pseudocode Example
 
 ~~~text
 SETUP:
-  Tạo tài khoản A và B hợp lệ trong môi trường thử.
-  Chỉ A có checkpoint P ở khóa học K.
+  Create valid test accounts A and B in test environment.
+  Only A holds checkpoint P in course K.
 
 ACT:
-  Đăng nhập bằng token của B.
-  Gọi GET /courses/K/continue với tham số chỉ đến P.
+  Authenticate with B's token.
+  Call GET /courses/K/continue referencing P.
 
 ASSERT:
-  Server từ chối truy cập trái quyền theo contract.
-  Response không tiết lộ checkpoint hoặc nội dung riêng của A.
-  Không có thay đổi dữ liệu của A/B do request bị từ chối.
+  Server denies unauthorized access per contract.
+  Response leaks no checkpoint or private data of A.
+  No data for A or B mutates from the rejected call.
 
 CLEANUP:
-  Thu hồi token thử, dọn dữ liệu theo chính sách.
+  Revoke test tokens and clean data per policy.
 ~~~
 
-**Đây là kiểm tra an toàn có kiểm soát**. Không dùng tài khoản hoặc dữ liệu cá nhân của người dùng thật nếu chưa có quyền và quy trình bảo vệ phù hợp.
+**This is a controlled safety check.** Never use real user accounts or personal data without proper authorization and safeguards.
 
-### Khi nào cần UI E2E?
+### When Is UI E2E Needed?
 
-Một số hành trình người dùng quan trọng đáng có **một ít kiểm tra end-to-end ổn định**, ví dụ học viên mở trang khóa học và thực sự tiếp tục bài. Nhưng nếu mỗi quy tắc dữ liệu đều được kiểm tra qua E2E, suite dễ chậm và khó bảo trì. Hãy phân tách: **quy tắc ở unit/API, tích hợp ở integration/contract, hành trình cốt lõi ở E2E**.
+Key user journeys merit **a few stable end-to-end checks**, such as opening a course page and actually resuming a lesson. Yet pushing every data rule through E2E makes suites slow and brittle. Divide cleanly: **rules in unit/API, wiring in integration/contract, core journeys in E2E**.
 
-## 14. Kịch bản kiểm thử khám phá chi tiết cho tính năng “Học tiếp”
+## 14. Detailed Exploratory Charter Walkthrough for "Resume"
 
-Giả sử nhóm có bộ kiểm thử tự động xanh cho kịch bản đăng nhập, lưu checkpoint, mở đúng bài. Mục tiêu phiên khám phá là **tìm nguy cơ mất tiến độ và thông báo sai về trạng thái lưu**.
+Suppose automated suites pass login, checkpoint saving, and opening the right lesson. Our exploratory charter aims to **hunt progress loss and false save-status notifications**.
 
-### Chuẩn bị
+### Preparation
 
-- Tài khoản thử learnerA, learnerB với quyền khác nhau; không dùng dữ liệu thật.
-- Một khóa học K có bài B và C, checkpoint hợp lệ và một số bản ghi biên đã được tạo an toàn.
-- Hai tab trình duyệt và công cụ mô phỏng mạng chậm/ngắt kết nối.
-- Khả năng xem trạng thái lưu ở backend và request IDs không chứa bí mật.
-- Quy tắc: người học không được mất checkpoint mới hơn do request cũ; khi lưu chưa thành công UI không được báo đã lưu.
+- Test accounts learnerA and learnerB with distinct permissions; zero real user data.
+- Course K with lessons B and C, valid checkpoints, and safe boundary records.
+- Two browser tabs plus network throttling/offline tools.
+- Visibility into backend save state and non-sensitive request IDs.
+- Rule: learners must never lose a newer checkpoint to a stale request; UI must never report saved before persistence succeeds.
 
-### Phiên khám phá minh họa
+### Illustrative Exploration Log
 
-| Bước | Thao tác / thay đổi biến | Điều quan sát | Câu hỏi mới |
-| --- | --- | --- | --- |
-| **1** | A mở bài B và lưu vị trí 60 giây | UI và backend nhất quán | Điều gì xảy ra khi hai lần lưu gần nhau? |
-| **2** | A mở tab thứ hai, chuyển tới 180 giây | Backend nhận checkpoint mới | Request cũ của tab đầu có thể đến muộn? |
-| **3** | Giảm tốc mạng ở tab đầu, gửi checkpoint 90 giây | Một response đến sau response 180 giây | Server dùng chính sách thứ tự hay ghi đè cuối cùng? |
-| **4** | Ngắt mạng ngay sau khi UI bắt đầu lưu | UI vẫn có thể hiện trạng thái cũ | Người học có bị báo thành công giả không? |
-| **5** | Kết nối lại, refresh trang khóa học | Có thể xuất hiện vị trí khác kỳ vọng | Tài khoản được ưu tiên theo sự kiện hay timestamp nào? |
-| **6** | Đổi sang tài khoản B trên cùng trình duyệt | Cache có thể hiển thị dữ liệu cũ | UI/API đã xóa và phân quyền mọi dữ liệu cục bộ chưa? |
+| Step | Action / Variable Change | Observation | New Question |
+|---|---|---|---|
+| **1** | A opens lesson B and saves 60s | UI and backend match | What happens when two saves fire close together? |
+| **2** | A opens tab 2, advances to 180s | Backend stores newer checkpoint | Can tab 1's older request arrive late? |
+| **3** | Throttle tab 1, send 90s checkpoint | Response arrives after 180s save | Does server enforce ordering or last-write-wins? |
+| **4** | Drop network right as UI initiates save | UI might still show prior state | Does learner receive a false success message? |
+| **5** | Reconnect and refresh course page | Position might differ from expectation | Does account resolve by sequence or which timestamp? |
+| **6** | Switch to account B in same browser | Cache might leak stale details | Did UI/API clear and authorize all local data? |
 
-Đây là **chuỗi tình huống để học**, không phải khẳng định sản phẩm thật có lỗi. Mỗi bước cần có oracle và dữ liệu quan sát. Khi có hiện tượng lạ, người thử ghi thời điểm, trình duyệt, điều kiện mạng và trạng thái backend để Developers có thể tái hiện.
+This is a **learning scenario sequence**, not proof a real product is buggy. Every step needs an oracle and recorded data. When anomalies occur, capture timestamps, browser, network profile, and backend state so Developers can reproduce.
 
-### Ví dụ một phát hiện có chất lượng
+### Example of a High-Quality Finding
 
-> **Quan sát:** Request lưu vị trí 90 giây từ tab 1 đến server sau request 180 giây từ tab 2; bản ghi cuối cùng quay về 90 giây.  
-> **Bằng chứng:** Hai request IDs, thời điểm gửi/nhận và version của checkpoint, chạy trên dữ liệu thử.  
-> **Rủi ro:** Học viên có thể mất vị trí mới nhất trong phạm vi hỗ trợ hai tab.  
-> **Chưa rõ:** Chính sách đúng là ưu tiên timestamp server, version, hay một mô hình tiến độ khác?  
-> **Tiếp theo:** Thống nhất quy tắc với người hiểu nghiệp vụ; bổ sung integration/concurrency regression test, rồi sửa cơ chế ghi có kiểm soát.
+> **Observation:** Save request for 90s from tab 1 reached server after 180s request from tab 2; final stored checkpoint reverted to 90s.  
+> **Evidence:** Two request IDs, send/receive timestamps, and checkpoint version on test data.  
+> **Risk:** Learners lose latest position within supported two-tab usage.  
+> **Unclear:** Should rules prioritize server timestamps, version numbers, or another progress model?  
+> **Next:** Confirm policy with domain owner; add integration/concurrency regression test, then implement controlled write protection.
 
-Nếu sản phẩm cố ý chỉ hỗ trợ một phiên hoặc có chính sách chọn checkpoint khác, điều cần làm trước là **làm rõ kỳ vọng**. Không ghi lỗi “sai” dựa trên thuật toán mà người thử tự tưởng tượng.
+If the product intentionally supports single sessions only or uses another selection rule, first **clarify expectations**. Never file a "bug" against an invented rule.
 
-## 15. Từ phát hiện khám phá đến vòng hồi quy tự động
+## 15. From Exploratory Discovery to Automated Regression Loop
 
-Giá trị của khám phá không dừng ở một bug ticket. Khi có kết quả mới, hãy biến hiểu biết đó thành **quy tắc, test, theo dõi hoặc thay đổi ưu tiên phù hợp**.
+Exploration value goes beyond filing a bug ticket. Convert discoveries into **updated rules, checks, monitoring, or backlog priorities**.
 
 ~~~mermaid
 flowchart TD
-    A["Phiên khám phá có mục tiêu"] --> B{"Phát hiện thuộc loại nào?"}
-    B -->|Bug với hành vi rõ| C["Tái hiện, xác định oracle<br/>và mức ảnh hưởng"]
-    B -->|Quy tắc chưa rõ| D["Trao đổi Product Owner<br/>hoặc domain expert"]
-    B -->|Nhu cầu/khả dụng mới| E["Cập nhật Product Backlog<br/>và giả thuyết giá trị"]
-    C --> F["Chọn cấp regression test<br/>nhỏ nhất phù hợp"]
+    A["Purposeful exploratory session"] --> B{"Finding category?"}
+    B -->|Bug with clear rule| C["Reproduce, confirm oracle,<br/>and assess impact"]
+    B -->|Unclear rule| D["Discuss with Product Owner<br/>or domain expert"]
+    B -->|New need / usability| E["Update Product Backlog<br/>and value hypotheses"]
+    C --> F["Pick lowest fitting<br/>regression test level"]
     D --> F
-    F --> G["Viết kiểm tra tự động<br/>và sửa sản phẩm"]
-    G --> H["CI chạy lại thường xuyên"]
-    H --> I["Khám phá những vùng<br/>rủi ro chưa biết tiếp theo"]
+    F --> G["Write automated check<br/>and fix product"]
+    G --> H["CI reruns regularly"]
+    H --> I["Explore next uncharted<br/>risk areas"]
     E --> I
 ~~~
 
-### Quy trình quyết định sau một phát hiện
+### Decision Process After a Discovery
 
-1. **Tái hiện và khoanh phạm vi:** lỗi có xảy ra nhiều lần không; môi trường/phiên bản nào?
-2. **Kiểm tra oracle:** đã có quy tắc xác định đúng/sai chưa; cần người nghiệp vụ quyết định gì?
-3. **Đánh giá ảnh hưởng:** dữ liệu, quyền riêng tư, tài chính, khả dụng hay chỉ thẩm mỹ?
-4. **Xem có đáng tự động hóa không:** khả năng tái xuất, độ ổn định, chi phí và tốc độ kiểm tra.
-5. **Đặt đúng lớp kiểm thử:** unit, API, integration, contract, E2E hoặc một công cụ fault-injection.
-6. **Sửa và chứng minh:** chạy test lỗi trước/sau sửa khi có thể, xác nhận hệ thống và các kiểm tra liên quan.
-7. **Phòng ngừa:** cập nhật acceptance criteria, Definition of Done, charter hoặc chính sách dữ liệu khi cần.
-8. **Tiếp tục khám phá:** tìm các trường hợp cùng nguyên nhân, không dừng ở việc sửa đúng một biểu hiện.
+1. **Reproduce and scope:** does it repeat; which environments/versions?
+2. **Check oracle:** is right/wrong settled, or must business decide?
+3. **Assess impact:** data, privacy, financial, usability, or merely cosmetic?
+4. **Decide automation value:** recurrence risk, stability, cost, and check speed.
+5. **Place at right layer:** unit, API, integration, contract, E2E, or fault-injection tool.
+6. **Fix and prove:** run failing test before/after fix where possible; verify system and related checks.
+7. **Prevent:** update acceptance criteria, Definition of Done, charters, or data policies where needed.
+8. **Keep exploring:** check sibling cases sharing the root cause rather than patching one symptom.
 
-### Khi nào không nên tự động hóa?
+### When Should You Not Automate?
 
-Một nhận xét như “nút này có vẻ khó hiểu với người lần đầu dùng” cần được **quan sát và kiểm chứng bằng người dùng**. Có thể tự động hóa kiểm tra nhãn accessible, vùng bấm hoặc trạng thái focus, nhưng không thể kết luận sự hiểu biết của người dùng chỉ bằng một assertion rằng nút tồn tại.
+Observations like "this button confuses first-time users" require **user observation and validation**. You can automate accessible labels, click targets, or focus states, yet cannot prove user comprehension by asserting a button exists.
 
-Mục tiêu là tạo **hệ thống học hỏi lũy tiến**: kiểm tra đã biết chạy nhanh hơn, giải phóng thời gian con người để tìm câu hỏi chưa biết.
+The goal is a **compounding learning system**: known checks run faster, freeing human attention to hunt unknown questions.
 
-## 16. Automation có thể hỗ trợ khám phá, không chỉ chạy regression
+## 16. Automation Can Assist Exploration, Not Just Run Regression
 
-Một cách kết hợp rất hiệu quả là **tự động hóa những phần việc lặp lại để con người dành thời gian cho việc quan sát và đặt câu hỏi**. Không cần chọn một trong hai thái cực “mọi thứ đều tự động” hoặc “khám phá là làm thủ công hoàn toàn”.
+A highly effective blend **automates setup and repetitive probes so humans invest time observing and questioning**. Avoid false extremes of "automate 100%" or "exploration must be purely manual."
 
-### Các việc có thể tự động hỗ trợ
+### Tasks Automation Can Support
 
-| Công cụ / kỹ thuật | Giảm chi phí nào? | Phần con người vẫn cần quyết định |
-| --- | --- | --- |
-| **Data fixtures / seed scripts** | Tạo tài khoản, khóa học, checkpoint với trạng thái xác định | Kết hợp trạng thái nào có rủi ro đáng điều tra? |
-| **API clients / scripts** | Gửi request, thay header, so sánh response nhanh | Dấu hiệu nào là lỗi thực, quy tắc nào cần làm rõ? |
-| **Network shaping / fault injection** | Mô phỏng chậm, timeout, ngắt kết nối, retry | Người dùng bị ảnh hưởng thế nào, cần thử tiếp gì? |
-| **Property-based tests** | Sinh nhiều đầu vào để kiểm tra bất biến đã biết | Bất biến nào thực sự đúng với nghiệp vụ? |
-| **Fuzzing có kiểm soát** | Thăm dò xử lý đầu vào lạ trong phạm vi được phép | Phân tích crash, lỗi và mức ảnh hưởng thực tế |
-| **Screenshots / tracing / logs** | Lưu trạng thái và chuỗi sự kiện để so sánh | Điều gì đáng nghi, bằng chứng đã đủ chưa? |
-| **Accessibility scanners** | Tìm nhanh một số vi phạm kỹ thuật phổ biến | Trải nghiệm bàn phím, đọc màn hình và khả năng hiểu có thực sự tốt? |
-| **Browser/device matrices** | Lặp các ca đã biết trên nhiều môi trường | Những kết hợp môi trường nào cần khám phá sâu? |
+| Tool / Technique | What Effort Does It Cut? | What Humans Still Decide |
+|---|---|---|
+| **Data fixtures / seed scripts** | Provision accounts, courses, checkpoints in exact states | Which state combinations pose risks worth probing? |
+| **API clients / scripts** | Fire requests, tweak headers, diff responses rapidly | Which signals are true bugs; which rules need clarifying? |
+| **Network shaping / fault injection** | Simulate lag, timeouts, disconnects, retries | How are users impacted; what to probe next? |
+| **Property-based tests** | Generate diverse inputs against known invariants | Which invariants truly hold in the domain? |
+| **Controlled fuzzing** | Probe weird input handling within authorized bounds | Analyze crashes, errors, and real impact |
+| **Screenshots / tracing / logs** | Capture state and event chains for inspection | What looks suspicious; is evidence sufficient? |
+| **Accessibility scanners** | Quickly flag common technical violations | Are keyboard, screen reader, and comprehension truly good? |
+| **Browser/device matrices** | Replay known checks across environments | Which environment combos merit deep exploration? |
 
-### Ví dụ: tự động khởi tạo dữ liệu rồi khám phá bằng người
+### Example: Automated Setup Followed by Human Exploration
 
 ~~~text
-Script chuẩn bị:
-  Tạo học viên A và B, khóa học K có bài B/C.
-  A có checkpoint tại B:60, B không có quyền vào K.
-  Tạo thêm một checkpoint cũ đã được đánh dấu.
-  Bật ghi log thử nghiệm đã loại bỏ thông tin nhạy cảm.
+Prep script:
+  Create learners A and B, course K with lessons B/C.
+  Give A checkpoint at B:60, deny B access to K.
+  Seed an older marked checkpoint.
+  Enable sanitized test logging.
 
-Người thực hiện:
-  Thử hai tab, thay đổi tốc độ mạng, đăng xuất rồi đăng nhập.
-  Quan sát UI, API và dữ liệu sau từng chuỗi hành động.
-  Thay hướng khám phá nếu phát hiện điều bất thường.
+Human tester:
+  Probe two tabs, throttle network, log out and log in.
+  Observe UI, API, and data after each sequence.
+  Pivot exploration upon anomalies.
 
-Script dọn dẹp:
-  Xóa dữ liệu thử đúng phạm vi và thu hồi quyền thử.
+Cleanup script:
+  Delete scoped test data and revoke test permissions.
 ~~~
 
-Automation ở đây **không thay phần tư duy khám phá**; nó giảm thời gian chuẩn bị và tăng khả năng tái hiện. Khi thấy lỗi, script còn giúp dựng lại trạng thái khởi đầu để kiểm chứng nguyên nhân.
+Here automation **never replaces exploratory thinking**; it cuts prep time and boosts reproducibility. When a bug emerges, the script helps recreate the starting state to prove root cause.
 
-## 17. Đưa kiểm tra tự động và khám phá vào vòng CI/CD
+## 17. Weaving Automated and Exploratory Checks Into CI/CD
 
-**CI** có thể tự động chạy kiểm tra mỗi khi thay đổi được tích hợp; **Continuous Delivery** giúp phần mềm được kiểm chứng và sẵn sàng đưa tới môi trường đích khi cần. Kiểm thử khám phá nên được bố trí theo **rủi ro và thời điểm có thông tin hữu ích**, không phải thành một “cổng người” mặc định kiểm tra lại toàn bộ sau mọi commit.
+**CI** automatically runs checks upon code integration; **Continuous Delivery** keeps software verified and ready to deploy when needed. Schedule exploratory testing by **risk and availability of useful context**, rather than making humans a manual gate rechecking everything after every commit.
 
-### Một chiến lược phân tầng
+### A Layered Strategy
 
 ~~~mermaid
 flowchart TD
-    A["Story + ví dụ nghiệp vụ<br/>và rủi ro"] --> B["Developers xây lát cắt nhỏ"]
+    A["Story + business examples<br/>and risks"] --> B["Developers build small slice"]
     B --> C["CI: unit/component<br/>static/security checks"]
-    C --> D{"Checks đạt?"}
-    D -->|Không| E["Sửa và chạy lại"]
+    C --> D{"Checks pass?"}
+    D -->|No| E["Fix and rerun"]
     E --> B
-    D -->|Có| F["Integration/contract<br/>và E2E thiết yếu"]
-    F --> G["Build có thể dùng để thử"]
-    G --> H["Khám phá theo charter<br/>và rủi ro chưa biết"]
-    H --> I{"Học được gì?"}
-    I -->|Defect hoặc rule mới| J["Trao đổi, sửa và thêm<br/>regression check phù hợp"]
+    D -->|Yes| F["Integration/contract<br/>and core E2E"]
+    F --> G["Testable integrated build"]
+    G --> H["Explore by charter<br/>and unknown risks"]
+    H --> I{"What was learned?"}
+    I -->|Defect or new rule| J["Discuss, fix, and add<br/>fitting regression check"]
     J --> B
-    I -->|Đủ bằng chứng cho phạm vi| K["Đánh giá Definition of Done<br/>và điều kiện release"]
-    K --> L["Triển khai/phát hành an toàn<br/>với monitoring"]
-    L --> M["Phản hồi production<br/>và Product Backlog"]
+    I -->|Sufficient evidence for scope| K["Assess Definition of Done<br/>and release criteria"]
+    K --> L["Safe deploy/release<br/>with monitoring"]
+    L --> M["Production feedback<br/>and Product Backlog"]
     M -.-> A
 ~~~
 
-Sơ đồ chỉ là một **vòng phản hồi điển hình**, không bắt buộc mọi phiên khám phá phải chờ hết pipeline hay mọi thay đổi đều phải tổ chức họp thủ công. Có thể khám phá **trước khi code** bằng prototype và ví dụ nghiệp vụ, **trong khi code** trên lát cắt đang hoạt động và **sau khi code** trên bản tích hợp.
+This diagram shows a **typical feedback loop**, not a mandate that exploration wait for full pipelines or every change require manual meetings. Teams can explore **before coding** via prototypes and examples, **while coding** on working slices, and **after coding** on integrated builds.
 
-### Những việc nên xảy ra sớm
+### Activities That Should Happen Early
 
-- Khi refinement: Product Owner, Developers và người kiểm thử nêu các giả định và rủi ro chất lượng.
-- Khi thiết kế: review ví dụ nghiệp vụ và test charters cho hành vi chưa rõ.
-- Khi lập trình: unit/API tests cho quy tắc đã biết, pairing và test-first khi phù hợp.
-- Khi tích hợp: contract/integration tests và khám phá hành vi bất ngờ ở luồng đầu-cuối.
-- Trước phát hành: đánh giá rủi ro còn lại, những kiểm tra bắt buộc, độ tin cậy của dữ liệu, khả năng quan sát và phương án xử lý.
-- Sau phát hành: quan sát lỗi thực, tiếp xúc người dùng và cập nhật backlog.
+- Refinement: Product Owner, Developers, and testers surface quality assumptions and risks.
+- Design: review business examples and draft charters for unclear behaviors.
+- Coding: unit/API tests for known rules, pairing, and test-first where fitting.
+- Integration: contract/integration tests and exploring surprises across end-to-end flows.
+- Pre-release: weigh residual risks, mandatory checks, data reliability, observability, and mitigation plans.
+- Post-release: watch real errors, engage users, and update backlog.
 
-**Không mặc định rằng một “test phase” cuối Sprint phải gánh toàn bộ chất lượng.** Tính liên tục có nghĩa học và sửa sớm, không dồn lỗi tới một người hoặc một tuần cuối.
+**Never assume a Sprint-end "test phase" carries all quality.** Continuous means learning and fixing early, not piling defects onto one person or the final week.
 
-### Một ví dụ pipeline giả lập
+### Illustrative Pseudocode Pipeline
 
 ~~~yaml
-# MÔ HÌNH MINH HỌA, KHÔNG PHẢI CẤU HÌNH CI CÓ THỂ CHẠY NGAY
+# ILLUSTRATIVE MODEL, NOT EXECUTABLE CI CONFIG
 on_change:
   - build
   - static_checks
@@ -654,570 +654,570 @@ after_safe_deployment:
   - feed_findings_into_product_and_quality_backlogs
 ~~~
 
-Kiểm thử khám phá **có thể diễn ra song song** với pipeline và được kích hoạt theo rủi ro; nó không biến thành bước tự động chỉ vì được nêu trong một định nghĩa quy trình.
+Exploratory testing **can run alongside** the pipeline triggered by risk; mentioning it in a process diagram never turns exploration into an automated step.
 
-## 18. Dữ liệu và môi trường thử: điều kiện để có bằng chứng đáng tin
+## 18. Test Data and Environments: Conditions for Trustworthy Evidence
 
-Kiểm thử tốt không thể chỉ dựa vào **một tài khoản mẫu sạch và một database trống**. Sản phẩm thật có dữ liệu cũ, quyền thay đổi, cache, bản ghi trùng, lịch sử nhiều năm và thao tác đồng thời. Nhưng đưa dữ liệu thật thiếu kiểm soát vào môi trường thử lại có nguy cơ riêng tư.
+Effective testing cannot rely solely on **one clean sample account and an empty database**. Real products hold legacy records, shifting permissions, caches, duplicates, multi-year histories, and concurrent traffic. Yet copying real user data carelessly creates privacy hazards.
 
-### Chính sách dữ liệu thử có trách nhiệm
+### Responsible Test Data Policy
 
-| Nhu cầu | Cách làm phù hợp |
-| --- | --- |
-| **Trạng thái rõ ràng** | Tạo fixtures mô tả học viên, bài học, checkpoint và quyền có thể tái tạo |
-| **Độc lập giữa tests** | Dữ liệu được cách ly, reset/dọn dẹp để tests không vô tình ảnh hưởng lẫn nhau |
-| **Dữ liệu biên** | Có bản ghi cũ, thiếu trường, trùng, giới hạn và trạng thái kết hợp theo rủi ro |
-| **Tương tự production** | Tái hiện những đặc trưng cấu trúc/khối lượng cần thiết bằng dữ liệu tổng hợp hoặc đã được xử lý an toàn |
-| **Quyền truy cập** | Test role khác nhau bằng tài khoản được cấp phép, không tái sử dụng token production |
-| **Bảo vệ bí mật** | Không hardcode credential, không ghi dữ liệu nhạy cảm vào test log hoặc ảnh chụp |
-| **Tính tái hiện** | Ghi phiên bản ứng dụng, schema, feature flags, locale, thời gian và cấu hình quan trọng |
+| Need | Fitting Practice |
+|---|---|
+| **Explicit states** | Build reproducible fixtures for learners, lessons, checkpoints, and permissions |
+| **Cross-test isolation** | Partition and reset/clean data so tests never interfere silently |
+| **Boundary data** | Include legacy records, missing fields, duplicates, limits, and risky combinations |
+| **Production-like scale/shape** | Mirror needed structural/volume traits using synthetic or safely sanitized data |
+| **Access permissions** | Test distinct roles with dedicated test accounts; never reuse production tokens |
+| **Secret protection** | Never hardcode credentials or log sensitive data in test logs or screenshots |
+| **Reproducibility** | Record app build, schema, feature flags, locale, timestamps, and key configs |
 
-### Dữ liệu giống production không có nghĩa sao chép production
+### Production-Like Data Does Not Mean Copying Production
 
-Khi test một lỗi migration, nhóm cần kiểm chứng **hình dạng dữ liệu và các ngoại lệ**; có thể dùng dữ liệu tổng hợp mô phỏng đặc tính quan trọng. Nếu thật sự có nhu cầu sử dụng dữ liệu nhạy cảm, phải có phê duyệt, chính sách an toàn và biện pháp bảo vệ phù hợp, không mặc định tải database thật về máy cá nhân.
+When testing a migration bug, verify **data shapes and anomalies**; synthetic datasets can emulate key characteristics. Whenever sensitive real data is genuinely required, enforce approvals, safety policies, and protections—never casually download real databases to developer laptops.
 
-### Môi trường “giống production” có giới hạn
+### "Production-Like" Environments Have Limits
 
-Staging có thể không tái tạo đầy đủ tải, độ trễ, tổ hợp trình duyệt hoặc sự bất thường của dữ liệu thật. Do đó:
+Staging rarely mirrors real production traffic, latency, browser diversity, or messy data completely. Therefore:
 
-1. Kiểm tra trước production theo rủi ro với môi trường hợp lý.
-2. Với rủi ro chưa thể mô phỏng hết, thiết kế **canary/rollout hạn chế, quan sát và khả năng dừng**.
-3. Không sử dụng người dùng làm đối tượng thử nghiệm nguy hiểm khi có thể phòng ngừa bằng test phù hợp.
+1. Test pre-production proportionally to risk on reasonable environments.
+2. For risks impossible to simulate fully, design **canaries/limited rollouts, monitoring, and kill switches**.
+3. Never treat users as guinea pigs for dangerous experiments when pre-release tests could prevent harm.
 
-Kết quả “đã qua staging” là **một bằng chứng**, không phải bảo đảm tuyệt đối.
+"Passed staging" is **one piece of evidence**, not an ironclad guarantee.
 
-## 19. Chất lượng của chính bộ kiểm thử tự động
+## 19. Quality of the Automated Test Suite Itself
 
-Một test suite kém tin cậy khiến nhóm **không dám đổi mã** hoặc dần phớt lờ tín hiệu lỗi. Cần quản lý chất lượng của tests như quản lý mã production.
+An unreliable suite makes teams **afraid to touch code** or gradually ignore red alarms. Manage test quality like production code.
 
-### Flaky test
+### Flaky Tests
 
-**Flaky test** là bài test có thể pass hoặc fail khi code không thay đổi theo nguyên nhân mà bài test định kiểm chứng. Nguồn gốc có thể là:
+A **flaky test** passes or fails without relevant code changes affecting what the test aims to verify. Causes include:
 
-- Chờ bằng số giây cứng thay vì điều kiện thực.
-- Dùng chung dữ liệu hoặc phụ thuộc thứ tự chạy.
-- Race condition, request bất đồng bộ chưa được đồng bộ đúng.
-- Môi trường, network hoặc dịch vụ ngoài không ổn định.
-- Timestamp, múi giờ hoặc ID ngẫu nhiên không được kiểm soát.
-- Assertion quá phụ thuộc vào nội dung giao diện không liên quan đến hành vi cần bảo vệ.
+- Hardcoded second waits instead of real state conditions.
+- Shared data or test execution order coupling.
+- Race conditions and unsynchronized async requests.
+- Unstable environments, networks, or external services.
+- Uncontrolled timestamps, timezones, or random IDs.
+- Assertions coupled to UI copy unrelated to protected behavior.
 
-**Không nên chỉ retry đến khi pass rồi bỏ qua.** Retry có thể tạm cho thông tin chẩn đoán, nhưng nếu mọi lỗi thất thường đều bị che bằng chạy lại, pipeline mất ý nghĩa. Cần thu thập bằng chứng, phân loại nguyên nhân, sửa đồng bộ dữ liệu hoặc thiết kế test. Nếu phải cách ly tạm một test, nhóm cần theo dõi rủi ro còn lại và kế hoạch khôi phục, không mặc định bỏ kiểm tra bắt buộc.
+**Never just retry until green and move on.** Retries can yield diagnostic clues, yet masking recurring failures with reruns destroys pipeline meaning. Capture evidence, classify cause, fix data sync or test design. If temporarily quarantined, track residual risk and a restoration plan—never drop mandatory gates silently.
 
-### Test coverage có nói lên điều gì?
+### What Does Test Coverage Actually Say?
 
-**Line/branch coverage** cho biết phần mã nào được thực thi khi chạy tests theo cách đo đã chọn; nó **không chứng minh assertion đúng**, yêu cầu nghiệp vụ đã được kiểm tra hay dữ liệu an toàn. Một test chỉ gọi hàm mà không xác nhận kết quả vẫn có thể tăng coverage.
+**Line/branch coverage** shows which code paths executed under chosen instrumentation; it **never proves assertions are right**, business rules were checked, or data is safe. Calling a method without assertions still raises coverage.
 
-**Mutation testing** có thể đánh giá một phần năng lực phát hiện lỗi của tests bằng cách tạo thay đổi nhỏ có kiểm soát trong mã và xem tests có bắt được không. Đây là công cụ bổ trợ, không phải công thức bảo đảm chất lượng: hiệu quả phụ thuộc loại mutation, phạm vi, chi phí chạy và đặc điểm mã.
+**Mutation testing** gauges parts of a suite's fault-detection power by injecting small controlled code mutations and checking if tests fail. It is a helpful supplement, not a quality guarantee: effectiveness depends on mutation operators, scope, runtime cost, and code traits.
 
-### Các tiêu chí đánh giá test có ích
+### Criteria for Evaluating Useful Tests
 
-| Tiêu chí | Câu hỏi |
-| --- | --- |
-| **Ý nghĩa của assertion** | Test có bảo vệ một quy tắc/rủi ro đáng quan tâm không? |
-| **Độ tin cậy** | Kết quả có ổn định khi điều kiện không đổi không? |
-| **Thời gian phản hồi** | Người sửa mã có nhận tín hiệu đủ nhanh để hành động không? |
-| **Khả năng chẩn đoán** | Khi fail, log chỉ ra điều sai hay chỉ báo “timeout”? |
-| **Chi phí bảo trì** | Test có phụ thuộc quá chặt vào chi tiết giao diện không cần thiết không? |
-| **Độ bao phủ rủi ro** | Test có chạm các trường hợp nghiêm trọng, không chỉ happy path không? |
-| **Khả năng tái hiện** | Dữ liệu và phiên bản có được kiểm soát đủ không? |
+| Criterion | Question |
+|---|---|
+| **Assertion value** | Does the test protect a meaningful rule or risk? |
+| **Reliability** | Do outcomes stay consistent when conditions stay fixed? |
+| **Feedback speed** | Do code authors get signals fast enough to act? |
+| **Diagnosability** | When failing, do logs point to the bug or just say "timeout"? |
+| **Maintenance cost** | Is the test tightly coupled to trivial UI details? |
+| **Risk coverage** | Does it probe critical edge cases beyond happy paths? |
+| **Reproducibility** | Are data and build versions tightly controlled? |
 
-Chạy 10.000 tests yếu không tự tốt hơn 1.000 tests nhắm đúng rủi ro. **Tối ưu chất lượng phản hồi, không tối ưu số lượng bài test.**
+Running 10,000 weak tests is not automatically better than 1,000 risk-targeted tests. **Optimize feedback quality, not test count.**
 
-## 20. Khám phá khả dụng, accessibility và trải nghiệm người dùng
+## 20. Exploring Usability, Accessibility, and User Experience
 
-Một giao diện có thể **đúng chức năng** nhưng không **dễ dùng**. Automation có thể kiểm tra một số quy tắc khả dụng kỹ thuật, còn người dùng và người thử nghiệm có thể phát hiện sự khó hiểu không được diễn đạt bằng assertion đơn giản.
+A UI can be **functionally accurate** yet **hard to use**. Automation checks certain technical usability rules, while users and testers spot confusion no simple assertion expresses.
 
-### Ví dụ khám phá nút “Học tiếp”
+### Example: Exploring the "Resume" Button
 
-| Khía cạnh | Kiểm tra tự động có thể làm | Khám phá/quan sát cần bổ sung |
-| --- | --- | --- |
-| **Nút tồn tại** | Test DOM/component xác nhận hiển thị với người có quyền | Người dùng có nhìn thấy nút khi tìm bài không? |
-| **Nhãn accessible** | Kiểm tra tên truy cập và role của phần tử | Người dùng trình đọc màn hình hiểu nút mở tới đâu không? |
-| **Bàn phím** | Một số E2E có thể xác nhận tab/focus và kích hoạt | Thứ tự focus có thực tế và dễ theo dõi không? |
-| **Thông báo lỗi** | Xác nhận có error state khi API fail | Nội dung thông báo có giúp người học biết phải làm gì? |
-| **Mobile layout** | Kiểm tra responsive, lỗi overflow điển hình | Nút có nằm ở vị trí thuận tiện trong hành trình thực không? |
-| **Tiến độ đang lưu** | UI tests xác minh các state loading/saved/error | Người học có hiểu sự khác nhau, có lo mất dữ liệu không? |
+| Aspect | What Automation Can Check | Exploration / Observation Needed |
+|---|---|---|
+| **Button exists** | DOM/component test checks visibility for authorized users | Do users actually notice the button when looking? |
+| **Accessible label** | Check accessible name and element role | Do screen-reader users grasp where the button leads? |
+| **Keyboard** | Selected E2E tests verify tab/focus and activation | Is focus order natural and easy to follow? |
+| **Error messages** | Assert error state renders on API failure | Does the message tell learners what to do next? |
+| **Mobile layout** | Check responsive styles and overflow bugs | Does placement feel natural in real phone flows? |
+| **Saving status** | UI tests check loading/saved/error states | Do learners grasp differences or worry about lost work? |
 
-### Khám phá accessibility có mục tiêu
+### Focused Accessibility Exploration
 
-Một charter có thể yêu cầu:
+A charter might specify:
 
-> “Khám phá hành trình quay lại bài đang học bằng **chỉ bàn phím và trình đọc màn hình trong phạm vi hỗ trợ**. Tìm vị trí focus bị mất, nhãn không mô tả hành động, thông báo trạng thái lưu không được công bố và khả năng kẹt trong dialog.”
+> "Explore the resume-lesson journey using **only keyboard and supported screen readers**. Hunt lost focus, unlabeled actions, unannounced save statuses, and dialog keyboard traps."
 
-Các công cụ kiểm tra accessibility tự động có thể phát hiện **một phần lỗi theo quy tắc**, nhưng không thay toàn bộ tương tác bằng thiết bị trợ năng và sự hiểu của người dùng. Khi cần đánh giá phù hợp một tiêu chuẩn như WCAG, nhóm phải xem **tiêu chí áp dụng và phương pháp kiểm tra phù hợp**, không dựa duy nhất vào số lỗi scanner.
+Automated accessibility scanners catch **a slice of rule-based flaws**, yet cannot replace real assistive-technology interaction and human comprehension. When targeting a standard like WCAG, inspect **applicable success criteria and fitting test methods**, never relying solely on zero scanner warnings.
 
-### Phản hồi người dùng không giống kiểm thử kỹ thuật
+### User Feedback Differs From Technical Testing
 
-Nếu ba học viên thử không tìm thấy nút, đó là **tín hiệu định tính cần điều tra**, không tự chứng minh tỷ lệ người dùng toàn sản phẩm là bao nhiêu. Nhóm có thể sửa thiết kế theo bằng chứng phù hợp, rồi tiếp tục theo dõi hành vi trên nhóm người dùng rộng hơn khi an toàn.
+If three trial learners fail to spot the button, that is a **qualitative signal worth investigating**, not statistical proof of product-wide rates. Fix the design based on sound evidence, then watch broader user behavior safely.
 
-## 21. Bảo mật, hiệu năng và khả năng phục hồi cần cả kiểm tra lẫn khám phá
+## 21. Security, Performance, and Resilience Need Both Checks and Exploration
 
-Không nên thu hẹp “chất lượng liên tục” thành logic chức năng. Những đặc tính phi chức năng có thể gây hậu quả lớn ngay cả khi mọi user story đều có nút hoạt động.
+Continuous quality must not shrink to functional logic alone. Non-functional traits can cause severe damage even when every story button works.
 
-| Thuộc tính | Kiểm tra tự động | Hướng khám phá bổ sung |
-| --- | --- | --- |
-| **Security/authorization** | Test kiểm soát quyền, dependency scan, static checks, API contracts | Thử chuỗi trạng thái xác thực/phiên, cache, URL trực tiếp trong phạm vi được phép |
-| **Performance** | Load/latency checks với dữ liệu và tải mô phỏng phù hợp | Quan sát luồng trên thiết bị yếu, mạng chậm, dữ liệu lớn và thao tác người dùng |
-| **Reliability** | Chaos/fault injection có kiểm soát, retry/idempotency tests, health checks | Khám phá sự cố xảy ra đúng thời điểm chuyển trạng thái hoặc nhiều hành động gần nhau |
-| **Data integrity** | Migration/concurrency/integration tests | So sánh dữ liệu trước/sau lỗi, thử bản ghi cũ và trạng thái mâu thuẫn |
-| **Accessibility** | Scanner, component checks và E2E bàn phím đã biết | Đánh giá với thiết bị trợ năng, người dùng phù hợp, khả năng hiểu |
-| **Observability** | Kiểm tra log/metric/tracing có tín hiệu quan trọng | Điều tra xem nhóm có đủ thông tin để hiểu lỗi bất ngờ không |
+| Attribute | Automated Checks | Complementary Exploration |
+|---|---|---|
+| **Security/authorization** | Permission tests, dependency scans, static checks, API contracts | Probe auth/session sequences, caches, direct URLs within authorized scope |
+| **Performance** | Load/latency checks with fitting simulated data and traffic | Observe flows on weak devices, slow networks, huge histories, real clicks |
+| **Reliability** | Controlled chaos/fault injection, retry/idempotency tests, health checks | Explore failures hitting mid-transition or concurrent actions |
+| **Data integrity** | Migration/concurrency/integration tests | Diff data before/after faults; probe legacy records and conflicting states |
+| **Accessibility** | Scanners, component checks, known keyboard E2E | Evaluate with assistive tools, target users, comprehension checks |
+| **Observability** | Verify logs/metrics/traces emit key signals | Investigate whether signals suffice to diagnose surprise bugs |
 
-### Không thử nghiệm nguy hiểm ngoài phạm vi được cho phép
+### Never Run Hazardous Experiments Outside Authorized Scope
 
-Exploratory testing có thể chạm vào security hoặc khả năng phục hồi, nhưng **phạm vi quyền hạn, môi trường và dữ liệu** phải rõ ràng. Không chạy stress test hoặc fault injection lên production khi chưa có quy trình kiểm soát thích hợp; không khai thác dữ liệu khách hàng thật để chứng minh thiếu phân quyền.
+Exploratory testing touches security or resilience, yet **authorization, environment, and data bounds** must stay explicit. Never fire stress tests or fault injection at production without proper controls; never exploit real customer data to prove missing authorization.
 
-### Kiểm tra độ an toàn của đường lỗi
+### Verifying Safe Failure Paths
 
-Với “Học tiếp”, khi dịch vụ tiến độ không khả dụng, sản phẩm có thể cần:
+For "Resume", when the progress service is down, the product may need to:
 
-1. Không báo “đã lưu” nếu chưa có xác nhận phù hợp.
-2. Không trả checkpoint thuộc tài khoản khác.
-3. Giải thích được trạng thái chưa lưu/chờ thử lại theo phạm vi hỗ trợ.
-4. Tránh retry gây ghi đè sai.
-5. Có log/metric cho sự cố mà không lưu dữ liệu nhạy cảm quá mức.
+1. Never report "saved" without valid confirmation.
+2. Never return another account's checkpoint.
+3. Explain unsaved/pending-retry state within supported scope.
+4. Avoid retries that overwrite newer state.
+5. Log/meter incidents without storing excessive sensitive data.
 
-Đây là ví dụ về **kỳ vọng cần được làm rõ với người chịu trách nhiệm sản phẩm và kỹ thuật** trước khi viết mọi assertion. Người thử khám phá các điều kiện làm kỳ vọng ấy trở nên mong manh.
+These are **expectations needing product and engineering alignment** before writing assertions. Testers explore conditions that make those expectations fragile.
 
-## 22. Vai trò của cả nhóm trong chất lượng liên tục
+## 22. Whole-Team Roles in Continuous Quality
 
-Chất lượng không nên bị chuyển thành trách nhiệm cuối cùng của một nhóm “QA” đứng riêng. Người có chuyên môn kiểm thử rất quan trọng, nhưng **khả năng tạo sản phẩm đúng và đáng tin là trách nhiệm hợp tác của cả nhóm phát triển sản phẩm**.
+Quality should never become the last-minute burden of an isolated "QA" silo. Dedicated testing specialists matter greatly, yet **building an accurate, trustworthy product is a collaborative responsibility of the whole product team**.
 
-| Người/nhóm tham gia | Đóng góp nổi bật | Điều không nên làm |
-| --- | --- | --- |
-| **Product Owner / người phụ trách giá trị** | Làm rõ nhu cầu, ưu tiên rủi ro giá trị, lựa chọn outcome và các quy tắc nghiệp vụ | Chỉ giao danh sách chức năng rồi đợi cuối Sprint mới xác nhận điều cần có |
-| **Developers** | Thiết kế, viết unit/integration tests, xử lý lỗi, quan sát sản phẩm và làm việc với kiểm thử khám phá | Chuyển tất cả kiểm thử sang một người khác sau khi code “xong” |
-| **Test specialist / QA engineer** | Tư duy rủi ro, charters, kỹ thuật khám phá, automation strategy, hỗ trợ điều tra lỗi | Trở thành “cổng duyệt thủ công” duy nhất khiến mọi thay đổi phải chờ |
-| **Thiết kế/UX** | Hiểu hành trình và khả dụng; tham gia khám phá vấn đề người dùng | Chỉ đánh giá giao diện qua ảnh tĩnh mà không xem hành vi thật |
-| **Vận hành/SRE/bảo mật** | Hệ thống kiểm chứng, reliability, an toàn, log/metrics và xử lý sự cố | Chỉ xuất hiện sau khi production có lỗi |
-| **Scrum Master (nếu dùng Scrum)** | Hỗ trợ nhóm cải tiến cách cộng tác và loại bỏ trở ngại hệ thống | Biến số bug từng cá nhân thành công cụ kiểm soát năng suất |
+| Role / Participant | Key Contribution | What to Avoid |
+|---|---|---|
+| **Product Owner / value owner** | Clarifies needs, prioritizes value risks, selects outcomes and business rules | Handing over a feature list and waiting until Sprint end to clarify expectations |
+| **Developers** | Designs, writes unit/integration tests, handles errors, monitors product, pairs on exploration | Tossing all testing to someone else once code looks "done" |
+| **Test specialist / QA engineer** | Risk thinking, charters, exploratory techniques, automation strategy, defect investigation | Becoming a lone "manual approval gate" blocking every change |
+| **Design / UX** | Understands journeys and usability; explores user friction | Reviewing only static mockups without watching real behavior |
+| **Operations / SRE / security** | Verification infrastructure, reliability, safety, logs/metrics, incident handling | Showing up only after production breaks |
+| **Scrum Master (if using Scrum)** | Helps team improve collaboration and remove systemic impediments | Turning individual bug counts into productivity surveillance |
 
-### Kỹ thuật “three amigos”
+### The "Three Amigos" Technique
 
-Một cuộc trao đổi ngắn giữa **người hiểu nghiệp vụ, Developers và người có chuyên môn kiểm thử** có thể:
+A short chat among **business, Developers, and testing specialists** can:
 
-1. Chọn một user story và giá trị mong muốn.
-2. Nêu ví dụ đúng/sai và quy tắc quan trọng.
-3. Xác định điều có thể kiểm tra tự động.
-4. Nêu giả định cần charter khám phá.
-5. Chốt cách xác nhận Done và phản hồi sản phẩm.
+1. Pick a user story and desired value.
+2. List positive/negative examples and key rules.
+3. Decide what can be verified automatically.
+4. Flag assumptions needing exploratory charters.
+5. Agree how to confirm Done and product feedback.
 
-“Three amigos” là **mẫu cộng tác**, không phải quy định luôn phải có đúng ba cá nhân hoặc ba chức danh riêng. Trong nhóm nhỏ, một người có thể đóng góp nhiều năng lực nhưng vẫn cần **đa dạng góc nhìn**.
+"Three amigos" is a **collaboration pattern**, not a rule forcing exactly three people or three job titles. On small teams, one person may wear multiple hats while still seeking **diverse perspectives**.
 
-## 23. Kết hợp với Scrum, Kanban và XP
+## 23. Integrating With Scrum, Kanban, and XP
 
-Các framework và thực hành có điểm nhấn riêng, có thể hỗ trợ cùng một mục tiêu chất lượng.
+Frameworks and practices bring distinct strengths toward the same quality goal.
 
-### Scrum: Definition of Done, Sprint Goal và kiểm tra liên tục
+### Scrum: Definition of Done, Sprint Goal, and Continuous Inspection
 
-Trong Scrum, **Increment phải đáp ứng Definition of Done**. Một Product Backlog Item chưa đạt Definition of Done **không được coi là Increment hoàn tất** dù đã viết mã xong. Scrum không yêu cầu đợi Sprint Review mới được phát hành Increment đạt chuẩn.
+In Scrum, **an Increment must meet the Definition of Done**. A Product Backlog Item failing DoD **cannot be considered a completed Increment** even when code is written. Scrum does not require waiting for Sprint Review to release a compliant Increment.
 
-Một Sprint hai tuần có thể thực hiện:
+A two-week Sprint can operate like this:
 
-- Trong **refinement/Sprint Planning:** làm rõ rủi ro và các ví dụ chấp nhận của PBIs được chọn; dự báo đủ thời gian cho kiểm thử và khám phá quan trọng.
-- Trong **Sprint:** Developers liên tục tích hợp, chạy kiểm tra, khám phá các lát cắt nhỏ; khi học thêm quy tắc, trao đổi với Product Owner và cập nhật Sprint Backlog đúng trách nhiệm.
-- Ở **Daily Scrum:** xem trở ngại đối với Sprint Goal và Done, không chỉ hỏi “QA đã test xong chưa?”.
-- Ở **Sprint Review:** xem Increment thật và phản hồi của bên liên quan, cập nhật Product Backlog.
-- Ở **Sprint Retrospective:** học về test suite, việc chờ, phát hiện lỗi muộn và cải tiến cách hợp tác.
+- **Refinement / Sprint Planning:** clarify risks and acceptance examples for selected PBIs; forecast sufficient time for vital testing and exploration.
+- **During Sprint:** Developers continuously integrate, run checks, explore small slices; upon learning new rules, consult Product Owner and adapt Sprint Backlog responsibly.
+- **Daily Scrum:** inspect impediments to the Sprint Goal and Done, rather than asking "Is QA done testing yet?"
+- **Sprint Review:** inspect the real Increment and stakeholder feedback; adapt Product Backlog.
+- **Sprint Retrospective:** examine slow suites, queuing, late bug discovery, and improve collaboration.
 
-**Không giảm Definition of Done để tuyên bố một Sprint thành công.** Nếu rủi ro bắt buộc chưa được kiểm chứng, nhóm phải minh bạch và xem lại phạm vi/dự báo.
+**Never lower Definition of Done just to declare a Sprint successful.** If mandatory risks remain unverified, be transparent and revisit scope/forecast.
 
-### Kanban: quản lý flow của việc kiểm chứng
+### Kanban: Managing Verification Flow
 
-Một bảng workflow có thể gồm:
+A workflow board might show:
 
 ~~~text
 Ready → Developing → Review/Verify → Done
                    \                /
-                    Blocked (đánh dấu trạng thái, không giấu WIP)
+                    Blocked (mark state visibly, never hide WIP)
 ~~~
 
-Nếu nhiều story dồn vào Review/Verify, giải pháp không phải chỉ tuyển thêm người kiểm thử hoặc mở thêm story. Nhóm cần xem **WIP, work item age, cycle time và throughput**, chuyển năng lực tới điểm nghẽn, tự động hóa những bước lặp hoặc thay đổi cách làm để kiểm tra xảy ra sớm hơn.
+When stories pile up in Review/Verify, the answer is not just hiring testers or pulling more stories. Inspect **WIP, work item age, cycle time, and throughput**; swarm capacity to bottlenecks, automate repetitive steps, or shift checks earlier.
 
-**Blocked vẫn cần được nhìn thấy** trong ranh giới WIP, trừ khi Definition of Workflow có quy tắc khác rõ ràng. Một thẻ gắn nhãn “đang chờ QA” không phải bằng chứng đã đạt Done.
+**Blocked items stay visible** inside WIP bounds unless the Definition of Workflow explicitly states otherwise. A card labeled "waiting for QA" is not Done.
 
-### XP: kiểm thử chủ động và phản hồi kỹ thuật ngắn
+### XP: Proactive Testing and Short Technical Loops
 
-XP đóng góp **test-first/TDD, continuous integration, refactoring, pair programming, simple design và small releases**. Các thực hành này tạo nền để tự động hóa kiểm tra hồi quy nhanh và đáng tin. Kiểm thử khám phá bổ sung những câu hỏi và hành vi chưa được mô tả trong tests.
+XP contributes **test-first/TDD, continuous integration, refactoring, pair programming, simple design, and small releases**. These establish fast, trustworthy automated regression. Exploratory testing adds the unscripted questions and edge behaviors tests omitted.
 
-Một vòng có ích:
+A helpful rhythm:
 
 ~~~text
-Trao đổi ví dụ nghiệp vụ
-  → TDD/kiểm tra tự động cho quy tắc đã biết
-  → Lát cắt nhỏ được tích hợp
-  → Khám phá rủi ro ở hành vi đầu-cuối
-  → Phát hiện/rà giả định
-  → Thêm test hồi quy phù hợp và refactor
-  → Increment đạt chuẩn, nhận phản hồi người dùng
+Discuss business examples
+  → TDD/automated checks for known rules
+  → Integrate small slice
+  → Explore risks in end-to-end behavior
+  → Uncover/challenge assumptions
+  → Add fitting regression tests and refactor
+  → Compliant Increment, gather user feedback
 ~~~
 
-**TDD không thay thế exploratory testing**: TDD giúp thiết kế và bảo vệ hành vi mà Developers đã hiểu; khám phá giúp đặt câu hỏi liệu hành vi và mô hình đang được hiểu có đủ hay chưa.
+**TDD never replaces exploratory testing**: TDD shapes and shields behavior Developers already understand; exploration questions whether understood behavior and models suffice.
 
-## 24. Chất lượng không phải bước “ký duyệt” sau cùng
+## 24. Quality Is Not a Final "Sign-Off" Step
 
-Một hệ thống có thể yêu cầu quality gates, nhưng nếu mọi việc đều được đẩy sang cuối Sprint, nhóm sẽ phát hiện lỗi khi chi phí sửa đã cao. Chất lượng liên tục cần **phản hồi nhiều thời điểm**.
+A system may require quality gates, yet pushing everything to Sprint end forces late discovery when fixes cost most. Continuous quality demands **multi-point feedback**.
 
-| Thời điểm | Điều cần học/kiểm tra | Quyết định có thể đưa ra |
-| --- | --- | --- |
-| **Trước code** | Nhu cầu, ví dụ, dữ liệu, quy tắc, rủi ro nghiệp vụ | Chia user story, làm rõ acceptance criteria, đổi ưu tiên |
-| **Khi code** | Logic, interface, thành phần, kiểm thử tự động nhanh | Sửa/điều chỉnh thiết kế trước khi tích hợp lớn |
-| **Khi tích hợp** | Quy tắc xuyên thành phần, dữ liệu, E2E thiết yếu, khám phá | Sửa sai, bổ sung test, điều chỉnh phạm vi |
-| **Trước release** | Definition of Done, rủi ro còn lại, rollout/monitoring, chính sách | Go/no-go theo trách nhiệm và điều kiện an toàn |
-| **Sau release** | Người dùng thật, lỗi production, dữ liệu outcome | Thử tiếp, cải thiện, rollback/roll-forward, cập nhật backlog |
+| Timing | What to Learn / Check | Decisions Enabled |
+|---|---|---|
+| **Before coding** | Needs, examples, data, rules, business risks | Split stories, refine acceptance criteria, re-order |
+| **While coding** | Logic, interfaces, components, fast automated checks | Adjust design before large integration |
+| **At integration** | Cross-component rules, data, core E2E, exploration | Fix bugs, add tests, trim scope |
+| **Before release** | Definition of Done, residual risks, rollout/monitoring, policy | Authorized go/no-go under safety conditions |
+| **After release** | Real users, production bugs, outcome data | Continue rollout, improve, roll back/forward, update backlog |
 
-### Rủi ro còn lại phải minh bạch
+### Residual Risks Must Stay Transparent
 
-Không tồn tại bằng chứng rằng đã kiểm tra hết mọi trường hợp. Một quyết định release có trách nhiệm cần ghi:
+No test proves every case was checked. A responsible release decision records:
 
-- Những hành vi và loại rủi ro đã được kiểm tra bằng gì?
-- Vùng nào **chưa đủ bằng chứng**, vì lý do gì?
-- Có ràng buộc nào **không được vi phạm**?
-- Phạm vi người dùng, khả năng dừng/khôi phục và monitoring có phù hợp rủi ro?
-- Ai chịu trách nhiệm quyết định và theo dõi sau phát hành?
+- Which behaviors and risk types were checked and how?
+- Which areas **lack sufficient evidence** and why?
+- Which constraints **must never be broken**?
+- Do user exposure, stop/recovery controls, and monitoring match risk?
+- Who owns the decision and post-release watch?
 
-**Không dùng “đã khám phá 2 giờ” làm giấy phép phát hành khi một lỗi phân quyền nghiêm trọng vẫn tồn tại.** Thời lượng là dữ liệu về nỗ lực, không phải kết quả chất lượng.
+**Never treat "explored for 2 hours" as a release ticket while a serious authorization bug remains open.** Time spent measures effort, not quality outcomes.
 
-### Tự động hóa cho tốc độ, khám phá cho bất định
+### Automate for Speed, Explore for Uncertainty
 
-Một cách diễn đạt đơn giản:
+Put simply:
 
-> “Những điều đã hiểu và cần đúng lặp lại được tự động kiểm tra đủ thường xuyên; những điều chưa hiểu hoặc có rủi ro mới được chủ động khám phá; cả hai tạo bằng chứng cho quyết định giao hàng.”
+> "What is understood and must repeatedly hold is checked automatically often enough; what is unclear or newly risky is actively explored; both feed evidence into delivery decisions."
 
-Đây là phương châm điều hành, **không phải tỷ lệ phân bổ thời gian cứng**.
+This is a guiding principle, **not a rigid time-split ratio**.
 
-## 25. Case study: một Sprint hai tuần với chức năng “Học tiếp”
+## 25. Case Study: A Two-Week Sprint on "Resume"
 
-Tình huống dưới đây là **ví dụ giả định để thực hành**, không phải số liệu của một đội phần mềm thực.
+The scenario below is a **hypothetical teaching example**, not actual data from a real software team.
 
-### 25.1. Bối cảnh và Sprint Goal
+### 25.1. Context and Sprint Goal
 
-**Product Goal:** Giúp học viên quay lại lộ trình học thuận tiện, tin cậy.
+**Product Goal:** Help learners return to their study path conveniently and reliably.
 
-**Sprint Goal:** “Học viên đã đăng nhập và còn quyền học có thể từ trang khóa học tiếp tục đúng bài đang dở trên cùng thiết bị, với dữ liệu tiến độ của mình được bảo vệ.”
+**Sprint Goal:** "Logged-in learners with active access can resume their exact in-progress lesson from the course page on the same device, with progress data protected."
 
-Các PBIs đã chọn gồm hành vi đọc/lưu checkpoint hợp lệ, hiển thị hành động “Học tiếp” và những điều kiện đo/giám sát cần thiết. Phần đồng bộ nhiều thiết bị chưa phải khả năng được hứa cho người dùng, nhưng **các rủi ro dữ liệu vẫn phải được quản lý** trong phạm vi phiên hoặc tab mà ứng dụng thực sự hỗ trợ.
+Selected PBIs cover valid checkpoint reads/writes, showing the "Resume" action, and needed telemetry/monitoring. Multi-device sync is not promised yet, yet **data risks must still be controlled** across supported tabs or sessions.
 
-### 25.2. Ngày đầu: lập bản đồ kiểm thử
+### 25.2. Day One: Mapping the Testing Approach
 
-Product Owner, Developers và người kiểm thử cùng làm rõ:
+Product Owner, Developers, and testers align:
 
-| Quy tắc / rủi ro | Kiểm tra tự động được chọn | Hướng khám phá |
-| --- | --- | --- |
-| Checkpoint hợp lệ theo thời lượng | Unit tests cho vị trí 0, hợp lệ, vượt biên | Bài bị thay đổi thời lượng hoặc bị xóa |
-| Quyền theo tài khoản và Enrollment | API/integration tests với 2 tài khoản | Đổi phiên, deep link, cache khi hết quyền |
-| Luồng UI–API mở bài | Một E2E smoke ổn định | Trình duyệt Back/Forward, hai tab, mạng chậm |
-| Hiển thị trạng thái lưu | Component tests cho success/error/loading | Ngắt mạng đúng thời điểm, retry, refresh |
-| Người học hiểu “Học tiếp” | Accessibility checks cơ bản | Quan sát thao tác trên màn hình nhỏ, đọc màn hình |
+| Rule / Risk | Automated Checks Chosen | Exploration Direction |
+|---|---|---|
+| Checkpoint valid within duration | Unit tests for 0, valid, out-of-bounds | Lesson duration edits or deleted lessons |
+| Account and Enrollment access | API/integration tests across 2 accounts | Session switch, deep links, stale cache after revocation |
+| UI–API open-lesson flow | One stable E2E smoke test | Browser Back/Forward, two tabs, slow network |
+| Save-status display | Component tests for success/error/loading | Dropping network mid-save, retries, refresh |
+| Learners understand "Resume" | Basic accessibility checks | Observe tasks on small screens and screen reader |
 
-Nhóm không bắt đầu bằng cách viết hàng trăm E2E tests trước khi hiểu sản phẩm.
+The team does not start by writing hundreds of E2E tests before understanding the product.
 
-### 25.3. Giữa Sprint: CI xanh, nhưng khám phá thấy rủi ro
+### 25.3. Mid-Sprint: CI Green, Yet Exploration Finds a Risk
 
-Developers đã chạy unit/API tests xanh và một luồng E2E. Một phiên charter về **ngắt kết nối khi lưu** phát hiện UI thông báo “Đã lưu” trước khi server xác nhận.
+Developers have green unit/API tests and one E2E flow. An exploratory charter on **disconnect while saving** spots the UI showing "Saved" before server confirmation.
 
-**Hành động:**
+**Actions:**
 
-1. Ghi điều kiện mạng, timestamp, response và bằng chứng UI.
-2. Trao đổi với Product Owner về thông báo phù hợp và giới hạn hỗ trợ offline.
-3. Developers sửa trạng thái bất đồng bộ, chỉ báo thành công sau bằng chứng lưu theo contract.
-4. Thêm component/integration regression test cho request thất bại/chậm; giữ một ca E2E quan trọng nếu cần.
-5. Kiểm thử khám phá lại tình huống retry, double-click và refresh để tìm tác động liên quan.
+1. Log network conditions, timestamps, responses, and UI evidence.
+2. Consult Product Owner on fitting messages and offline support boundaries.
+3. Developers fix async state, announcing success only upon confirmed save per contract.
+4. Add component/integration regression tests for slow/failed requests; retain one key E2E if needed.
+5. Re-explore retries, double-clicks, and refreshes for related impact.
 
-Việc sửa không phải “scope creep tùy ý”: **không báo lưu thành công giả** là điều kiện để luồng đang giao đáng tin. Nếu phát hiện ảnh hưởng dự báo, nhóm cần làm rõ phạm vi khác cùng Product Owner mà vẫn giữ chất lượng.
+Fixing this is not "arbitrary scope creep": **preventing false save confirmations** is essential to making the delivered flow trustworthy. If forecasts shift, discuss remaining scope with the Product Owner while holding quality steady.
 
-### 25.4. Gần cuối Sprint: phân biệt Done và gần Done
+### 25.4. Late Sprint: Separating Done From Almost Done
 
-Giả sử các automated checks đều xanh, nhưng phiên khám phá mới cho thấy trình duyệt có thể giữ cache của tài khoản A sau khi đăng nhập bằng B. Nhóm xác định đây là rủi ro dữ liệu cá nhân đáng kể.
+Suppose automated checks all pass, yet a new exploratory session shows the browser can retain account A's cache after logging in as B. The team flags a major personal-data risk.
 
-**Quyết định đúng:** không gọi Increment đã đạt Definition of Done nếu luồng còn vi phạm điều kiện bắt buộc. Developers làm rõ nguyên nhân, sửa và kiểm chứng. Nếu chưa đủ thời gian, nêu đúng trạng thái và xử lý phần chưa Done theo Product Backlog; không âm thầm tắt ca test để đóng ticket.
+**Right decision:** never declare the Increment meets Definition of Done while violating mandatory criteria. Developers trace root cause, fix, and re-verify. If time runs out, report true status and return undone work to the Product Backlog; never silently disable checks to close tickets.
 
-### 25.5. Sau khi giao phần đạt chuẩn
+### 25.5. After Delivering Compliant Work
 
-Khi Increment an toàn, nhóm có thể phát hành cho nhóm người dùng phù hợp, quan sát:
+Once the Increment is safe, release to an appropriate cohort and watch:
 
-- Học viên có tìm và mở đúng bài không?
-- Tỷ lệ lỗi đọc/lưu checkpoint có tăng không?
-- Có sự cố phân quyền hoặc dữ liệu bất thường không?
-- Người học có hiểu khi tiến độ chưa lưu thành công không?
-- Những thiết bị/môi trường nào xuất hiện nhiều vấn đề cần khám phá thêm?
+- Do learners find and open the right lesson?
+- Do checkpoint read/save error rates rise?
+- Are there any anomalous authorization or data incidents?
+- Do learners understand when progress has not saved?
+- Which devices/environments show issues needing deeper exploration?
 
-Phản hồi kỹ thuật tạo **kiểm tra mới hoặc sửa cơ chế vận hành**; phản hồi người dùng tạo **câu hỏi sản phẩm và điều chỉnh Product Backlog**. Không suy từ “tất cả test pass” rằng tỷ lệ tiếp tục học đã tăng.
+Technical feedback drives **new checks or operational fixes**; user feedback drives **product questions and Product Backlog adjustments**. Never infer from "all tests pass" that lesson-resumption rates rose.
 
-### 25.6. Cái gì được cải tiến ở Retrospective?
+### 25.6. What Gets Improved at Retrospective?
 
-Nhóm có thể nhận thấy lỗi bị phát hiện muộn vì chỉ chạy happy-path E2E, thiếu charter về trạng thái mạng. Một thử nghiệm cải tiến hợp lý:
+The team notices the bug surfaced late because only happy-path E2E ran without network-state charters. A sound improvement experiment:
 
-> “Trong hai Sprint tới, khi story có lưu dữ liệu bất đồng bộ, chúng ta sẽ trao đổi các trạng thái success/pending/error ngay khi refinement, có component tests cho lỗi mạng và thực hiện một charter ngắn về retry/trạng thái biên trước khi gọi Done. Sau đó xem lại lỗi lọt, thời gian chờ test và độ ổn định CI.”
+> "Over the next two Sprints, for stories with async saves, we will align success/pending/error states during refinement, include component tests for network errors, and run a brief retry/boundary charter before declaring Done. Then we will review escaped bugs, test wait times, and CI stability."
 
-Đây là **giả thuyết cải tiến có thể kiểm chứng**, không phải áp một checklist mới quá nặng cho mọi story không liên quan.
+This is a **testable improvement hypothesis**, not a heavy new checklist forced onto unrelated stories.
 
-## 26. Đo chất lượng liên tục mà không tạo chỉ tiêu sai
+## 26. Measuring Continuous Quality Without Gaming Metrics
 
-Muốn cải tiến, nhóm cần quan sát **chất lượng bằng chứng, tốc độ phản hồi, dòng công việc và tác động lỗi**. Không có một chỉ số đơn lẻ khẳng định sản phẩm “99% chất lượng”.
+To improve, teams must observe **evidence quality, feedback speed, workflow, and defect impact**. No single metric certifies a product as "99% quality."
 
-| Nhóm tín hiệu | Có thể theo dõi | Cách đọc có trách nhiệm |
-| --- | --- | --- |
-| **Tốc độ phản hồi** | Thời gian CI/test suite, thời gian từ phát hiện đến sửa | Nhanh là tốt khi tín hiệu đáng tin và không cắt bảo vệ quan trọng |
-| **Độ tin cậy kiểm thử** | Tỷ lệ flaky, test bị cách ly, lỗi môi trường thử | Cần lý do và hành động, không dùng retry để che tất cả |
-| **Lỗi phát hiện** | Defects theo mức ảnh hưởng, nguồn phát hiện, lỗi tái xuất | Số bug nhiều có thể phản ánh khám phá tốt hơn, không tự nói nhóm tệ hơn |
-| **Lỗi lọt production** | Sự cố dữ liệu/quyền, lỗi nghiêm trọng, thời gian phát hiện và phục hồi | Xem hậu quả, bối cảnh thay đổi và mức độ quan sát |
-| **Độ bao phủ rủi ro** | Danh mục rủi ro cao có bằng chứng kiểm tra, charter còn thiếu | Có giá trị hơn đếm tổng số test không phân loại |
-| **Dòng công việc** | WIP, cycle time, work item age, thời gian chờ Review/Verify | Tìm nút thắt hệ thống, không đánh giá từng người theo số ticket |
-| **Chất lượng giá trị** | Hoàn thành tác vụ, người dùng hiểu hành vi, phản hồi định tính | Không suy ra outcome chỉ từ pipeline xanh |
+| Signal Group | What to Track | Responsible Interpretation |
+|---|---|---|
+| **Feedback speed** | CI/suite duration, time from detection to fix | Fast helps only when signals stay reliable and key guards stay intact |
+| **Test reliability** | Flaky rate, quarantined tests, test environment failures | Requires root-cause action, not retrying to hide flakiness |
+| **Bugs found** | Defects by impact, detection stage, regressions | Higher bug counts may reflect sharper exploration, not worse teams |
+| **Escaped production bugs** | Data/permission incidents, severe bugs, time to detect/restore | Weigh impact, change context, and observability depth |
+| **Risk coverage** | High-risk items backed by verification evidence, missing charters | Far more meaningful than raw untagged test counts |
+| **Workflow** | WIP, cycle time, work item age, wait times in Review/Verify | Spot systemic bottlenecks; never rank individuals by ticket counts |
+| **Value quality** | Task completion, user comprehension, qualitative feedback | Never deduce outcomes purely from green pipelines |
 
-### Ví dụ đọc số liệu
+### Example Metric Reading
 
-Một Sprint trước nhóm có **40 bài E2E**, chạy mất 80 phút; Sprint sau chuyển một phần kiểm tra quy tắc xuống cấp unit/API, còn **12 bài E2E cốt lõi**, chạy 15 phút. Đồng thời, nhóm thêm charter về rủi ro dữ liệu.
+One Sprint, a team runs **40 E2E tests** taking 80 minutes; next Sprint, they move rule checks down to unit/API, keeping **12 core E2E tests** taking 15 minutes while adding data-risk charters.
 
-Điều này **có thể là cải tiến** nếu bằng chứng bảo vệ rủi ro vẫn đầy đủ, suite ổn định hơn và lỗi lọt không tăng. Không thể kết luận chất lượng giảm chỉ vì số test UI ít đi, hay chất lượng tăng chỉ vì pipeline nhanh hơn.
+This **may be an improvement** if risk coverage stays solid, suites stabilize, and escapes do not rise. Never conclude quality dropped because UI test count shrank, nor that quality rose purely because CI got faster.
 
-### Tỷ lệ lỗi lọt không phải phép đo tuyệt đối
+### Escape Rate Is Not an Absolute Yardstick
 
-Nếu sau một đợt phát hành số lỗi được báo tăng, có thể do:
+If reported post-release bugs climb, possible reasons include:
 
-- Bản phát hành thực sự nhiều lỗi hơn.
-- Nhóm mở rộng đối tượng người dùng hoặc thêm monitoring.
-- Người dùng có cách báo lỗi dễ hơn.
-- Khối lượng/loại công việc và dữ liệu đã thay đổi.
+- The release truly contained more bugs.
+- The team expanded user reach or added monitoring.
+- Users gained easier bug-reporting paths.
+- Work volume/type and data complexity shifted.
 
-Cần xem **mức ảnh hưởng, xu hướng theo thời gian, độ quan sát và tính đại diện**, thay vì quy toàn bộ thay đổi của một con số cho một cá nhân.
+Examine **impact severity, multi-period trends, observability, and representativeness**, rather than blaming an individual for a shifting number.
 
-### Một báo cáo chất lượng hữu ích
+### A Useful Quality Report
 
-> “Đối với luồng Học tiếp, các quy tắc phân quyền và checkpoint đã có unit/API/integration checks ở CI. Đã thực hiện hai charter về mạng chậm và đổi tài khoản; tìm một lỗi báo lưu thành công giả, hiện đã sửa và có regression test. Còn chưa kiểm chứng đầy đủ hành vi trên một trình duyệt cũ ngoài phạm vi hỗ trợ chính; Product Owner và Developers đã ghi nhận ranh giới release, cùng phương án theo dõi sau phát hành.”
+> "For the Resume flow, authorization and checkpoint rules have CI unit/API/integration checks. Two charters ran on slow networks and account switching; one false save-success bug was caught, fixed, and covered by regression tests. Behavior on an older browser outside primary support remains partly unverified; Product Owner and Developers logged the release boundary and post-release monitoring plan."
 
-Báo cáo nêu **bằng chứng, rủi ro và quyết định**; không đơn thuần là “500/500 tests xanh, chất lượng 100%”.
+This report states **evidence, risks, and decisions**—not merely "500/500 tests green, 100% quality."
 
-## 27. Phản mẫu thường gặp
+## 27. Common Anti-Patterns
 
-### 27.1. “Đã có automation nên không cần tester khám phá”
+### 27.1. "We have automation, so we don't need exploratory testers"
 
-Automation bảo vệ những điều đã được mã hóa. Nó không tự thay việc đặt câu hỏi mới về giá trị, dữ liệu thật, luồng bất thường và khả dụng. **Cải tiến:** giữ thời gian học hỏi có mục tiêu cho những rủi ro chưa biết.
+Automation guards encoded checks. It cannot invent fresh questions about value, messy real data, odd flows, and usability. **Remedy:** protect purposeful learning time for unknown risks.
 
-### 27.2. “Exploratory testing là bấm ngẫu nhiên không cần tài liệu”
+### 27.2. "Exploratory testing means random clicking without notes"
 
-Không có charter, ghi chú, bằng chứng và debrief khiến phát hiện khó tái hiện, thông tin bị mất. **Cải tiến:** charter ngắn, timebox và kết luận có hành động, nhưng không biến charter thành script cứng.
+Lacking charters, notes, evidence, and debriefs makes findings unreproducible and lost. **Remedy:** short charters, timeboxes, and actionable debriefs—without turning charters into rigid scripts.
 
-### 27.3. “Càng nhiều test case càng an toàn”
+### 27.3. "More test cases automatically mean safer software"
 
-Hàng nghìn happy-path assertions có thể bỏ trống bảo mật, dữ liệu biên và concurrency. **Cải tiến:** đánh giá rủi ro được bảo vệ, oracle, tốc độ và độ tin cậy thay vì đếm test.
+Thousands of happy-path assertions can still miss security, boundaries, and concurrency. **Remedy:** evaluate covered risks, oracles, speed, and reliability instead of counting tests.
 
-### 27.4. “Mọi lỗi tìm bằng UI phải tạo một E2E test”
+### 27.4. "Every bug found in UI needs a new E2E test"
 
-Suite trở nên chậm và flaky, khó xác định nguyên nhân. **Cải tiến:** đưa regression check vào **cấp thấp nhất vẫn kiểm chứng đúng lỗi**, thêm E2E cho hành trình cần bảo vệ.
+Suites turn slow, flaky, and hard to diagnose. **Remedy:** put regression checks at the **lowest level still proving the bug**, keeping E2E for core journeys.
 
-### 27.5. “Thêm test tới 100% coverage là đủ”
+### 27.5. "Just push tests to 100% coverage"
 
-Coverage có thể cao trong khi thiếu assertion hoặc quy tắc an toàn quan trọng. **Cải tiến:** kết hợp review risk, mutation testing có chọn lọc, khám phá và dữ liệu người dùng.
+Coverage can hit 100% while lacking meaningful assertions or safety rules. **Remedy:** pair risk reviews, selective mutation testing, exploration, and user data.
 
-### 27.6. “Chạy lại đến khi xanh”
+### 27.6. "Rerun until green"
 
-Retry vô điều kiện che flaky tests và lỗi race condition. **Cải tiến:** thu bằng chứng, cách ly nguyên nhân và sửa độ tin cậy; ghi rõ rủi ro nếu có kiểm tra bị vô hiệu hóa tạm.
+Unconditional retries mask flaky tests and real race conditions. **Remedy:** collect evidence, isolate causes, fix reliability; log explicit risk if temporarily disabling checks.
 
-### 27.7. “Cuối Sprint mới bắt đầu kiểm thử”
+### 27.7. "Start testing at the end of the Sprint"
 
-Lỗi đến muộn, việc dồn ở Review/Verify và khó đạt Done. **Cải tiến:** cùng xây ví dụ trước code, kiểm tra sớm trên lát cắt nhỏ, khám phá trong lúc phát triển.
+Bugs surface late, work jams in Review/Verify, and Done becomes elusive. **Remedy:** co-create examples pre-coding, verify small slices early, explore during development.
 
-### 27.8. “QA là người duy nhất chịu trách nhiệm chất lượng”
+### 27.8. "QA alone is accountable for quality"
 
-Developers có thể coi “code complete” là kết thúc trách nhiệm, còn QA biến thành hàng đợi. **Cải tiến:** cả nhóm cùng sở hữu chất lượng; người kiểm thử đóng góp chuyên môn, không làm thay mọi trách nhiệm kỹ thuật và nghiệp vụ.
+Developers treat "code complete" as finished while QA becomes a queue. **Remedy:** whole team owns quality; testers bring specialty skills rather than absorbing every engineering and business duty.
 
-### 27.9. “Mỗi phát hiện khám phá đều là bug”
+### 27.9. "Every exploratory finding is a bug"
 
-Nhiều phát hiện chỉ là câu hỏi, giả định chưa thống nhất hoặc ý tưởng UX. **Cải tiến:** phân loại rồi hỏi đúng người có thẩm quyền, không mặc định gắn trạng thái defect.
+Many findings are questions, unsettled rules, or UX ideas. **Remedy:** triage and ask the proper authority rather than defaulting to defect status.
 
-### 27.10. “Báo cáo bug là năng suất của một tester”
+### 27.10. "Bugs logged per hour measures tester productivity"
 
-Khuyến khích tìm lỗi vặt, né khám phá rủi ro lớn nhưng khó tái hiện. **Cải tiến:** đánh giá giá trị thông tin, chất lượng tái hiện và khả năng phòng ngừa.
+Incentivizes shallow bug hunting while avoiding hard-to-reproduce high risks. **Remedy:** value insight quality, reproduction clarity, and defect prevention.
 
-### 27.11. “Dùng dữ liệu production thật để có test thực tế hơn”
+### 27.11. "Use real production data for realistic testing"
 
-Nguy cơ rò rỉ dữ liệu và vi phạm quyền riêng tư. **Cải tiến:** dữ liệu tổng hợp hoặc xử lý an toàn, quyền và môi trường thử rõ ràng.
+Data leak and privacy breach risks. **Remedy:** synthetic or safely sanitized data, strict test permissions and environments.
 
-### 27.12. “Exploratory testing thay cho kiểm thử bảo mật bắt buộc”
+### 27.12. "Exploratory testing replaces mandatory security checks"
 
-Một người thử vài đường đi không đủ chứng minh quyền và dữ liệu được bảo vệ. **Cải tiến:** có tests tự động và kiểm tra chuyên sâu phù hợp rủi ro, khám phá chỉ bổ sung.
+One person probing a few paths cannot prove data and access protection. **Remedy:** maintain automated and specialist risk-based security checks; exploration only supplements.
 
-### 27.13. “Không thể tự động hóa kiểm thử UX nên bỏ qua”
+### 27.13. "UX testing can't be automated so skip it"
 
-Khả dụng cần quan sát và phản hồi từ người dùng, không chỉ assertions. **Cải tiến:** kết hợp scanner, checklist, thử bàn phím, thiết bị trợ năng và nghiên cứu phù hợp.
+Usability needs user observation and feedback, not just assertions. **Remedy:** blend scanners, checklists, keyboard trials, assistive devices, and fitting research.
 
-### 27.14. “Pass hết test nghĩa là giá trị sản phẩm đã được chứng minh”
+### 27.14. "All tests passed = product value proven"
 
-Kiểm tra kỹ thuật không trực tiếp chứng minh outcome. **Cải tiến:** sau khi giao Increment đáng tin, đo hành vi và lắng nghe người dùng để điều chỉnh backlog.
+Technical checks do not directly prove outcomes. **Remedy:** after delivering a trustworthy Increment, measure real behavior and user feedback to adapt the backlog.
 
-### 27.15. “Không còn thời gian nên bỏ kiểm thử quan trọng”
+### 27.15. "Out of time so skip critical checks"
 
-Đánh đổi chất lượng bắt buộc để giữ deadline có thể gây hại. **Cải tiến:** thương lượng phạm vi, làm rõ dự báo, không tuyên bố Done khi chưa đạt điều kiện an toàn.
+Trading mandatory quality for deadlines invites harm. **Remedy:** negotiate scope, update forecasts, never declare Done when safety conditions fail.
 
-## 28. Workshop 60–75 phút: xây chiến lược kết hợp cho một user story
+## 28. 60–75 Minute Workshop: Building a Combined Strategy for a User Story
 
-Đây là **bài tập mô phỏng**, không phải timebox bắt buộc của Scrum hoặc một tiêu chuẩn kiểm thử.
+This is a **simulation exercise**, not a mandatory Scrum timebox or testing standard.
 
-| Giai đoạn | Thời lượng gợi ý | Hoạt động | Đầu ra |
-| --- | ---: | --- | --- |
-| **1. Nhu cầu và quy tắc** | 10 phút | Người hiểu nghiệp vụ trình bày story, giá trị và trường hợp quan trọng | User story, acceptance criteria sơ bộ |
-| **2. Bản đồ rủi ro** | 10 phút | Developers và tester nêu tác động, bất định, dữ liệu và quyền | 3–5 rủi ro cần ưu tiên |
-| **3. Chọn automation** | 15 phút | Quyết định unit, API, integration, E2E cho từng quy tắc | Danh sách checks có mục tiêu và oracle |
-| **4. Viết charter** | 10 phút | Chọn một vùng chưa biết, xác định heuristic và dữ liệu | Test charter khám phá có timebox |
-| **5. Mô phỏng phiên** | 10–15 phút | Thử trên prototype hoặc thảo luận chuỗi tình huống | Phát hiện, câu hỏi và bằng chứng cần thu |
-| **6. Debrief và cải tiến** | 5–15 phút | Chọn test hồi quy, sửa backlog, xác định Done/monitoring | Quyết định và hành động tiếp theo |
+| Phase | Suggested Time | Activity | Output |
+|---|---|---|---|
+| **1. Needs & rules** | 10 min | Business owner presents story, value, key scenarios | User story, draft acceptance criteria |
+| **2. Risk map** | 10 min | Developers and tester list impact, unknowns, data, permissions | 3–5 priority risks |
+| **3. Select automation** | 15 min | Assign unit, API, integration, E2E per rule | Targeted checks with oracles |
+| **4. Draft charter** | 10 min | Pick an unknown area; specify heuristics and data | Timeboxed exploratory charter |
+| **5. Simulate session** | 10–15 min | Probe prototype or walk through scenario variations | Findings, questions, evidence needed |
+| **6. Debrief & improve** | 5–15 min | Pick regression checks, update backlog, confirm Done/monitoring | Decisions and next actions |
 
-### Bài toán dùng cho workshop
+### Workshop Problem
 
-> “Học viên đã đăng nhập có thể lưu vị trí đang học và quay lại bài học sau khi đóng trình duyệt.”
+> "Logged-in learners can save their current lesson position and return to the lesson after closing the browser."
 
-Đội phải xử lý ít nhất:
+The team must address at least:
 
-- Đọc và ghi checkpoint hợp lệ, bảo vệ đúng tài khoản.
-- Không báo lưu thành công giả khi request thất bại.
-- Trường hợp hai tab có thể ghi cùng bài.
-- Quyền học hết hạn sau khi đã có checkpoint.
-- Khả dụng trên màn hình nhỏ hoặc chỉ dùng bàn phím.
+- Valid checkpoint read/write protected per account.
+- No false save confirmation when requests fail.
+- Two tabs potentially writing to the same lesson.
+- Course access expiring after a checkpoint already exists.
+- Usability on small screens or keyboard-only.
 
-### Tiêu chí đánh giá sản phẩm workshop
+### Criteria for Evaluating Workshop Output
 
-1. **Có rủi ro nào bị bỏ sót vì mọi người chỉ nghĩ tới happy path không?**
-2. **Mỗi kiểm tra tự động có oracle và cấp kiểm tra phù hợp không?**
-3. **Charter có câu hỏi và không trói người thử vào script cứng không?**
-4. **Đã làm rõ dữ liệu thử, quyền truy cập và cách lưu bằng chứng chưa?**
-5. **Khi phát hiện sai, nhóm biết cần quyết định, sửa và bổ sung test ở đâu không?**
-6. **Nhóm biết điều kiện nào bắt buộc trước khi gọi Done và phát hành không?**
+1. **Were any risks missed from happy-path tunnel vision?**
+2. **Does each automated check have a sound oracle and fitting test level?**
+3. **Does the charter ask sharp questions without trapping testers in a rigid script?**
+4. **Are test data, access bounds, and evidence capture clear?**
+5. **When bugs surface, does the team know who decides, where to fix, and where to add tests?**
+6. **Does the team know which mandatory conditions precede Done and release?**
 
-Không đánh giá bằng số lượng sticky notes hoặc số bug giả định; đánh giá bằng **khả năng lý giải rủi ro, thu bằng chứng và tạo vòng học hỏi liên tục**.
+Never judge by sticky-note counts or imaginary bug tallies; judge by **risk reasoning, evidence quality, and continuous learning loops**.
 
-## 29. Bài tập tự kiểm tra và gợi ý
+## 29. Self-Check Exercises and Guides
 
-### Bài tập A — Kiểm tra tự động hay khám phá?
+### Exercise A — Automated Check or Exploration?
 
-Phân loại các tình huống và giải thích:
+Classify each case and explain:
 
-1. Một JUnit test xác nhận checkpoint âm bị từ chối.
-2. Người thử có charter “đánh giá hành vi khi mạng chậm”, lần lượt thay tốc độ và theo dấu response, đổi phép thử sau khi thấy UI báo sai.
-3. Một tester đọc kịch bản có sẵn và bấm đúng năm bước, không thay đổi cách thử.
-4. Một fuzzing job tự sinh dữ liệu API bất thường và phát hiện crash.
-5. Một người dùng thử không tìm được nút “Học tiếp”, dù E2E test bấm nút thành công.
+1. A JUnit test confirms negative checkpoints are rejected.
+2. A tester with a "slow-network behavior" charter varies throttling, watches responses, and shifts experiments after spotting a wrong UI message.
+3. A tester reads a pre-written script and clicks five fixed steps without deviating.
+4. A fuzzing job generates weird API inputs and catches a crash.
+5. A test user struggles to find the "Resume" button even though the E2E test clicks it cleanly.
 
-**Gợi ý:** (1) kiểm tra tự động; (2) khám phá có mục tiêu; (3) kiểm thử theo kịch bản thủ công; (4) tự động hóa tìm kiếm lỗi, vẫn cần phân tích; (5) tín hiệu khả dụng cần điều tra.
+**Guide:** (1) automated check; (2) purposeful exploration; (3) manual scripted testing; (4) automated fault hunting still requiring human analysis; (5) usability signal needing investigation.
 
-### Bài tập B — Tạo charter
+### Exercise B — Drafting a Charter
 
-Hãy viết charter 40 phút cho trường hợp:
+Write a 40-minute charter for:
 
-> “Người dùng có thể chuyển giữa hai thiết bị khi đang học và phải không bị mất tiến độ.”
+> "Users can switch between two devices mid-lesson without losing progress."
 
-Charter phải nêu **mission, phạm vi, giả thuyết, môi trường, dữ liệu, oracle, heuristic, bằng chứng và debrief**. Nếu sản phẩm chưa hứa hỗ trợ đồng bộ nhiều thiết bị, hãy giải thích cách chuyển charter sang **kiểm chứng rủi ro trước khi quyết định mở rộng phạm vi**, thay vì tự coi đó là lỗi phải sửa trong bản đầu.
+Include **mission, scope, hypotheses, environment, data, oracles, heuristics, evidence, and debrief**. If multi-device sync is not yet promised, explain how the charter shifts to **probing risks before deciding scope expansion**, rather than assuming every finding is an immediate v1 defect.
 
-### Bài tập C — Chọn cấp kiểm thử hồi quy
+### Exercise C — Choosing Regression Test Levels
 
-Một phiên khám phá tìm thấy:
+An exploratory session uncovers:
 
-| Phát hiện | Cấp kiểm thử nên cân nhắc |
-| --- | --- |
-| Vị trí lớn hơn thời lượng bài được lưu | Unit/domain + API nếu cần |
-| Token tài khoản B đọc dữ liệu tài khoản A | API/integration security |
-| Hai request cùng lưu làm mất checkpoint mới | Integration/concurrency |
-| Nút bị mất focus khi đóng dialog | Component/E2E có accessibility checks |
-| Người học không hiểu nhãn “Tiếp tục” | Khám phá/quan sát người dùng; tự động hóa các yêu cầu kỹ thuật đã rõ |
+| Finding | Test Level to Consider |
+|---|---|
+| Saved position exceeds lesson duration | Unit/domain + API if needed |
+| Account B token reads account A data | API/integration security |
+| Concurrent save requests drop newer checkpoint | Integration/concurrency |
+| Focus disappears when closing dialog | Component/E2E with accessibility checks |
+| Learners misunderstand "Continue" label | User observation/exploration; automate settled technical requirements |
 
-Giải thích vì sao **không nên tạo một UI E2E riêng cho mọi phát hiện**.
+Explain why **you should not build a separate UI E2E test for every finding**.
 
-### Bài tập D — Khi pipeline xanh nhưng chưa được giao
+### Exercise D — Green Pipeline Yet Unreleasable
 
-Nhóm có CI xanh, nhưng kiểm thử khám phá phát hiện có thể đọc tiến độ tài khoản khác bằng một ID trực tiếp. Product Owner muốn phát hành trong ngày.
+CI is green, yet exploratory testing discovers another account's progress can be read via a direct ID. The Product Owner wants to ship today.
 
-1. Rủi ro này thuộc loại nào?
-2. Có nên gọi Increment đã Done khi lỗi còn tồn tại không?
-3. Kiểm tra nào nên được thêm để phòng tái xuất?
-4. Ai cần phối hợp làm rõ phạm vi và ảnh hưởng dự báo?
-5. Nếu chưa thể sửa ngay, nên nói gì với bên liên quan?
+1. What category of risk is this?
+2. May the Increment be called Done while this bug remains?
+3. Which checks should be added to prevent recurrence?
+4. Who must align on scope and forecast impact?
+5. If unfixable immediately, what should be communicated to stakeholders?
 
-**Gợi ý:** Đây là rủi ro bảo vệ dữ liệu nghiêm trọng; không được che lỗi bằng CI xanh hay đổi label. Nhóm cần xử lý hoặc giữ phần không an toàn chưa phát hành, minh bạch ảnh hưởng.
+**Guide:** Severe data-protection risk; never hide it behind green CI or label tricks. Resolve or hold unsafe scope unreleased while keeping impact transparent.
 
-### Bài tập E — Nhận diện flaky test
+### Exercise E — Fixing a Flaky Test
 
-Một E2E test dùng lệnh “chờ 2 giây” trước khi kiểm tra thông báo “đã lưu”. Test thường pass trên máy người viết nhưng fail ở CI khi hệ thống chậm.
+An E2E test runs "wait 2 seconds" before asserting "Saved." It passes locally yet fails on slower CI runners.
 
-Hãy đề xuất:
+Propose:
 
-- Cách đồng bộ test theo **điều kiện thực** thay vì thời gian cố định.
-- Dữ liệu và trạng thái nào cần reset.
-- Assertion nào nên chuyển xuống component/API.
-- Cách thu bằng chứng khi fail.
-- Có nên xóa test ngay để pipeline xanh không?
+- How to synchronize on **real state conditions** instead of fixed delays.
+- Which data and states need resetting.
+- Which assertions belong down in component/API layers.
+- What evidence to collect on failure.
+- Whether deleting the test immediately to get green CI is acceptable.
 
-**Gợi ý:** Tập trung vào nguyên nhân và đúng cấp kiểm tra; không che lỗi bằng retry liên tục hoặc bỏ qua kiểm tra bắt buộc.
+**Guide:** Fix root cause and pick the right layer; never mask failures with endless retries or skip mandatory checks.
 
-### Bài tập F — Lập kế hoạch một Sprint
+### Exercise F — Planning a Sprint
 
-Một Scrum Team có Sprint Goal về luồng “Học tiếp”. Developers chọn ba PBIs, thời gian kiểm thử bị dồn vào ba ngày cuối, bảng Kanban có tám item đang Doing và hai item ở trạng thái chờ kiểm tra.
+A Scrum Team has a Sprint Goal around the "Resume" flow. Developers pull three PBIs; testing piles into the final three days, with eight items in Doing and two waiting in Verify on the Kanban board.
 
-Hãy đề xuất:
+Propose:
 
-1. Hai cải tiến giúp đưa kiểm tra đến **sớm hơn trong Sprint**.
-2. Một charter khám phá cần ưu tiên vì rủi ro dữ liệu.
-3. Hai checks tự động ở cấp phù hợp.
-4. Một thay đổi WIP/flow để giúp nhóm hoàn tất việc.
-5. Những tín hiệu nào sẽ chứng minh cải tiến có ích mà không giảm Definition of Done.
+1. Two improvements to bring checks **earlier in the Sprint**.
+2. One priority exploratory charter for data risk.
+3. Two automated checks at appropriate levels.
+4. One WIP/flow adjustment to help items finish.
+5. Signals proving the improvement works without lowering Definition of Done.
 
-**Gợi ý:** Làm rõ ví dụ trước code, test-first, tích hợp lát cắt nhỏ, phối hợp Developers với tester, giảm WIP và quan sát cycle time/work item age.
+**Guide:** Clarify examples pre-coding, test-first, integrate small slices, pair Developers with testers, lower WIP, and track cycle time/work item age.
 
-### Bài tập G — Đọc chỉ số chất lượng
+### Exercise G — Interpreting Quality Signals
 
-Tuần 1 có 300 tests xanh, tuần 2 có 400 tests xanh nhưng production phát sinh thêm lỗi checkpoint nghiêm trọng.
+Week 1 had 300 green tests; Week 2 has 400 green tests yet production hits more severe checkpoint bugs.
 
-Hãy phân tích:
+Analyze:
 
-- Vì sao **số test tăng** không chứng minh rủi ro đã giảm?
-- Những rủi ro nào chưa có kiểm tra hoặc monitoring?
-- Charter nào giúp điều tra sâu hơn?
-- Có nên dùng số bug/giờ để đánh giá năng suất tester?
-- Nên báo cáo chất lượng ra sao để quyết định bước tiếp theo?
+- Why **higher test count** does not prove lower risk.
+- Which risks lack checks or monitoring.
+- Which charter would investigate deeper.
+- Whether bugs/hour should rate tester productivity.
+- How to report quality to guide next decisions.
 
-**Gợi ý:** Tập trung vào độ bao phủ rủi ro, độ tin cậy test, tác động người dùng và chất lượng bằng chứng hơn là số lượng.
+**Guide:** Focus on risk coverage, test reliability, user impact, and evidence quality over counts.
 
-## 30. Checklist triển khai kết hợp hai cách kiểm thử
+## 30. Checklist for Combining Both Approaches
 
-- [ ] Nhóm có một định nghĩa chung về **kiểm tra tự động, kiểm thử theo kịch bản và khám phá**.
-- [ ] User story có **giá trị, ví dụ nghiệp vụ và quy tắc quan trọng** đủ rõ.
-- [ ] Rủi ro chất lượng được đánh giá **trước và trong khi phát triển**, không chỉ cuối Sprint.
-- [ ] Có kiểm tra tự động cho các quy tắc cốt lõi, dữ liệu biên và bảo mật bắt buộc.
-- [ ] Mỗi kiểm tra có oracle có căn cứ, không mã hóa kỳ vọng tự suy đoán.
-- [ ] Unit/API/integration/E2E được dùng ở cấp phù hợp với loại lỗi cần bảo vệ.
-- [ ] Không cố tự động hóa tất cả kiểm tra bằng UI khi cấp thấp hơn đủ bằng chứng.
-- [ ] Có **charter khám phá** cho những vùng rủi ro/bất định quan trọng.
-- [ ] Phiên khám phá có mục tiêu, timebox, heuristic, dữ liệu thử và ghi chú phù hợp.
-- [ ] Người thực hiện có công cụ quan sát UI, API, backend và môi trường ở mức cần thiết.
-- [ ] Dữ liệu và tài khoản thử được quản lý an toàn, không lộ thông tin người dùng.
-- [ ] Phát hiện được phân loại: bug, câu hỏi nghiệp vụ, UX, rủi ro hay cơ hội.
-- [ ] Những bug đã rõ được biến thành **regression tests phù hợp** khi có giá trị.
-- [ ] Những vùng khó tự động hóa vẫn có kế hoạch quan sát/khám phá, không bị bỏ qua.
-- [ ] CI có tín hiệu nhanh, đáng tin, không che flaky tests hoặc bỏ test để chạy xanh.
-- [ ] Test suite có quản lý dữ liệu, thời gian chạy, khả năng chẩn đoán và chi phí bảo trì.
-- [ ] Product Owner, Developers, người thử nghiệm và bên liên quan trao đổi theo đúng trách nhiệm.
-- [ ] Nếu dùng Scrum, **Definition of Done** không bị hạ vì Sprint gần hết thời gian.
-- [ ] Nếu dùng Kanban, công việc chờ review/verify được nhìn thấy và không làm WIP tăng không kiểm soát.
-- [ ] Nếu dùng XP, TDD/CI/refactoring bổ trợ cho khám phá chứ không thay thế việc học về nhu cầu.
-- [ ] Trước release, các rủi ro chưa kiểm chứng và điều kiện bắt buộc được minh bạch.
-- [ ] Sau release, nhóm quan sát cả **lỗi kỹ thuật, dữ liệu và outcome người dùng**.
-- [ ] Các số đo không được dùng để thưởng/phạt cá nhân dựa trên số bug hoặc số test.
-- [ ] Nhóm có thể chỉ ra một **bài học từ khám phá** đã làm thay đổi test tự động, thiết kế hoặc Product Backlog.
+- [ ] Team shares clear definitions of **automated checks, scripted testing, and exploratory testing**.
+- [ ] User stories specify **value, business examples, and key rules** clearly.
+- [ ] Quality risks are evaluated **before and during development**, not solely at Sprint end.
+- [ ] Automated checks guard core rules, boundaries, and mandatory security.
+- [ ] Every check rests on a grounded oracle rather than guessed expectations.
+- [ ] Unit/API/integration/E2E target layers suited to each failure mode.
+- [ ] Not trying to automate everything in UI when lower layers give clearer proof.
+- [ ] **Exploratory charters** target major risks and high-uncertainty areas.
+- [ ] Exploratory sessions have missions, timeboxes, heuristics, test data, and notes.
+- [ ] Testers have access to inspect UI, API, backend, and environments as needed.
+- [ ] Test data and accounts stay safe without leaking user info.
+- [ ] Findings are classified: bug, business question, UX, risk, or opportunity.
+- [ ] Confirmed bugs become **fitting regression tests** where valuable.
+- [ ] Hard-to-automate areas still receive observation/exploration plans, never ignored.
+- [ ] CI stays fast and reliable, never hiding flaky tests or skipping checks to pass.
+- [ ] Test suite manages data, runtime, diagnosability, and maintenance cost.
+- [ ] Product Owner, Developers, testers, and stakeholders communicate per accountability.
+- [ ] If using Scrum, **Definition of Done** is never lowered near Sprint end.
+- [ ] If using Kanban, work awaiting review/verify is visible without unchecked WIP growth.
+- [ ] If using XP, TDD/CI/refactoring complement exploration rather than replacing need discovery.
+- [ ] Before release, unverified risks and mandatory conditions are transparent.
+- [ ] Post-release, the team watches **technical errors, data, and user outcomes**.
+- [ ] Metrics never reward or penalize individuals based on bug or test counts.
+- [ ] The team can point to an **exploratory lesson** that improved automated checks, design, or Product Backlog.
 
-## 31. Tài liệu đọc thêm và tổng kết
+## 31. Further Reading and Summary
 
-- [Agile Manifesto](https://agilemanifesto.org/): giá trị giao phần mềm hoạt động, hợp tác và thích ứng bằng phản hồi sớm.
-- [The Scrum Guide](https://scrumguides.org/): Sprint Goal, Increment, Definition of Done và các sự kiện kiểm tra/thích ứng.
-- [The Kanban Guide](https://kanbanguides.org/): Definition of Workflow, WIP, throughput, cycle time, work item age và cải tiến dòng công việc.
-- Kent Beck và Cynthia Andres, *Extreme Programming Explained: Embrace Change*, ấn bản 2 (2004): test-first, continuous integration, refactoring và small releases.
-- Lisa Crispin và Janet Gregory, *Agile Testing: A Practical Guide for Testers and Agile Teams* (2009): cộng tác giữa người làm sản phẩm, Developers và testers trong Agile.
-- Lisa Crispin và Janet Gregory, *More Agile Testing: Learning Journeys for the Whole Team* (2014): các cách mở rộng năng lực kiểm thử của cả nhóm.
-- James Bach và Michael Bolton, các bài viết về **exploratory testing, testing vs checking và session-based test management**: nguồn tìm hiểu tư duy khám phá, oracle và kiểm thử có mục tiêu.
-- Elisabeth Hendrickson, *Explore It!: Reduce Risk and Increase Confidence with Exploratory Testing* (2013): charters, heuristic và cách dùng khám phá để giảm rủi ro.
-- [Martin Fowler — Test Pyramid](https://martinfowler.com/articles/practical-test-pyramid.html): hướng dẫn lựa chọn cấp kiểm tra và cân đối chi phí phản hồi.
-- [OWASP Web Security Testing Guide](https://owasp.org/www-project-web-security-testing-guide/): nguyên tắc kiểm tra bảo mật trong phạm vi được phép và quản lý rủi ro ứng dụng web.
-- [W3C Web Accessibility Initiative](https://www.w3.org/WAI/): hướng dẫn về khả năng tiếp cận, bao gồm kiểm tra tự động và đánh giá có con người.
+- [Agile Manifesto](https://agilemanifesto.org/): values working software, collaboration, and adapting via early feedback.
+- [The Scrum Guide](https://scrumguides.org/): Sprint Goal, Increment, Definition of Done, and inspect/adapt events.
+- [The Kanban Guide](https://kanbanguides.org/): Definition of Workflow, WIP, throughput, cycle time, work item age, and flow improvement.
+- Kent Beck and Cynthia Andres, *Extreme Programming Explained: Embrace Change*, 2nd ed. (2004): test-first, continuous integration, refactoring, and small releases.
+- Lisa Crispin and Janet Gregory, *Agile Testing: A Practical Guide for Testers and Agile Teams* (2009): quality collaboration across product, Developers, and testers in Agile.
+- Lisa Crispin and Janet Gregory, *More Agile Testing: Learning Journeys for the Whole Team* (2014): expanding whole-team testing capability.
+- James Bach and Michael Bolton, articles on **exploratory testing, testing vs. checking, and session-based test management**: exploratory mindset, oracles, and purposeful testing.
+- Elisabeth Hendrickson, *Explore It!: Reduce Risk and Increase Confidence with Exploratory Testing* (2013): charters, heuristics, and reducing risk through exploration.
+- [Martin Fowler — Test Pyramid](https://martinfowler.com/articles/practical-test-pyramid.html): guidance on choosing test layers and balancing feedback costs.
+- [OWASP Web Security Testing Guide](https://owasp.org/www-project-web-security-testing-guide/): authorized security testing principles and web risk management.
+- [W3C Web Accessibility Initiative](https://www.w3.org/WAI/): accessibility guidance combining automated checks and human evaluation.
 
-**Điểm cốt lõi:** **Kiểm thử tự động bảo vệ những điều đã biết cần đúng; kiểm thử khám phá giúp tìm điều chưa biết, điều chưa rõ và những rủi ro chưa được kiểm tra.** Chúng không cạnh tranh mà tạo thành một vòng học hỏi: **khám phá → làm rõ quy tắc và phát hiện rủi ro → tự động hóa hồi quy thích hợp → tích hợp và giao an toàn → nhận phản hồi mới → tiếp tục khám phá**.
+**Core takeaway:** **Automated testing guards what we already know must stay right; exploratory testing discovers what we didn't know, what stayed unclear, and what escaped verification.** They never compete—they form one learning cycle: **explore → clarify rules and uncover risks → automate fitting regression → integrate and deliver safely → gather new feedback → keep exploring**.
 
-Trong Agile, mục tiêu không phải nhiều tests nhất, nhiều bug nhất hay kiểm tra thật nhanh bất chấp hậu quả. Mục tiêu là **tạo Increment có chất lượng đáng tin, đưa giá trị đến người dùng sớm, minh bạch về rủi ro và liên tục cải tiến nhờ bằng chứng**. Khi cả Developers, Product Owner và người có chuyên môn kiểm thử cùng tham gia từ đầu, chất lượng trở thành **một phần của quá trình phát triển**, không còn là một chặng kiểm tra bị dồn xuống cuối.
+In Agile, the goal is neither the most tests, the most bugs, nor reckless speed. The goal is **building reliable Increments, delivering user value early, staying transparent about risk, and improving continuously from evidence**. When Developers, Product Owner, and testing specialists collaborate from day one, quality becomes **part of building the product**, never a bottleneck piled at the end.

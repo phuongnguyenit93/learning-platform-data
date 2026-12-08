@@ -1,25 +1,25 @@
-# Phân chia kiểm thử đơn vị, thành phần, tích hợp và đầu cuối trong microservices
+# Splitting Unit, Component, Integration, and End-to-End Tests in Microservices
 
-## 1. Vấn đề cần giải quyết
+## 1. Problem to Solve
 
-Một hệ thống microservices không chỉ có các hàm Java riêng lẻ. Yêu cầu người dùng có thể đi qua API Gateway, nhiều service, database, message broker, cache và API của đối tác. Một hàm tính tiền có thể đúng trong unit test nhưng endpoint trả JSON sai; endpoint đúng với mock nhưng lỗi khi chạy PostgreSQL; tất cả service chạy tốt khi đứng riêng nhưng người dùng vẫn không thể hoàn tất checkout vì contract hoặc quyền truy cập giữa chúng không tương thích.
+A microservices system is not just isolated Java methods. A user request may traverse an API Gateway, multiple services, databases, message brokers, caches, and partner APIs. A pricing calculation function may be right in a unit test while the endpoint returns incorrect JSON; the endpoint may pass with mocks while failing on PostgreSQL; all services may run fine individually yet users still cannot complete checkout because contracts or permissions between them are incompatible.
 
-Nếu dồn toàn bộ kiểm chứng vào một bộ end-to-end (E2E) khổng lồ, pipeline dễ chậm, không ổn định và rất khó xác định dịch vụ gây lỗi. Nếu chỉ viết unit test, các ranh giới mạng, cấu hình framework, schema, giao dịch và quá trình deploy lại không được kiểm chứng.
+If you cram all verification into a huge end-to-end (E2E) suite, the pipeline easily becomes slow, flaky, and very hard to pinpoint which service caused a failure. If you only write unit tests, network boundaries, framework configuration, schemas, transactions, and the deployment process go unverified.
 
-Bài học này xây dựng một **chiến lược phân chia trách nhiệm kiểm thử theo phạm vi và rủi ro**:
+This lesson builds a **strategy for dividing testing responsibilities by scope and risk**:
 
-- **Unit test:** chứng minh quy tắc và hành vi nhỏ, cô lập, chạy rất nhanh.
-- **Component test:** chứng minh một service hoàn chỉnh ở ranh giới vào/ra của chính nó, thường thay các phụ thuộc ngoài service bằng stub/fake.
-- **Integration test:** chứng minh sự tương tác thật tại một hoặc vài ranh giới kỹ thuật như PostgreSQL, Kafka, HTTP client, authentication hoặc schema migration.
-- **End-to-end test:** chứng minh một luồng nghiệp vụ quan trọng chạy xuyên nhiều thành phần trong môi trường đã triển khai.
+- **Unit test:** proves small, isolated rules and behaviors, running very fast.
+- **Component test:** proves a complete service at its own ingress/egress boundaries, usually replacing dependencies outside the service with stubs/fakes.
+- **Integration test:** proves real interaction at one or a few technical boundaries such as PostgreSQL, Kafka, an HTTP client, authentication, or schema migration.
+- **End-to-end test:** proves a critical business flow running across multiple components in a deployed environment.
 
-Không có quy ước đặt tên tuyệt đối chung cho mọi tổ chức: có nơi gọi kiểm tra HTTP controller là integration test, có nơi gọi component test. Trong bài này, **phạm vi và các phụ thuộc thực/simulated** mới là định nghĩa có ý nghĩa. Tên lớp test chỉ nên phản ánh rõ quy ước đã thống nhất.
+There is no single absolute naming convention across every organization: some places call HTTP controller checks integration tests, while others call them component tests. In this article, **the scope and which dependencies are real vs. simulated** form the meaningful definition. Test class names should simply reflect the agreed convention clearly.
 
-Sau bài học, bạn có thể đặt một lỗi vào cấp kiểm thử phù hợp, xác định test nào phải chạy trong pull request hay trước release, và thiết kế tổ hợp test có độ tin cậy cao mà không lặp lại cùng một kịch bản ở tất cả các tầng.
+After this lesson, you will be able to place a defect at the appropriate test level, determine which tests must run on a pull request vs. before release, and design a high-confidence test portfolio without repeating the same scenario at every layer.
 
-## 2. Bản đồ các cấp kiểm thử
+## 2. Map of Testing Levels
 
-Ví dụ một luồng đặt hàng:
+Example of an order placement flow:
 
 ```text
                        Client
@@ -35,47 +35,47 @@ Ví dụ một luồng đặt hàng:
                               Payment Provider
 ```
 
-Mỗi cấp quan sát một phần khác nhau:
+Each level observes a different part:
 
 ```text
 UNIT
   OrderPricingPolicy.calculateTotal(...)
-  [không HTTP, không DB, không broker]
+  [no HTTP, no DB, no broker]
 
 COMPONENT
   HTTP request → Order Service → HTTP response
-  [service thực; payment/DB/broker có thể dùng fake có kiểm soát]
+  [real service; payment/DB/broker can use controlled fakes]
 
 INTEGRATION
-  Order Repository ↔ PostgreSQL thật
-  Event Publisher ↔ Kafka thật
-  HTTP Adapter ↔ API mock server xác minh protocol/contract
+  Order Repository ↔ real PostgreSQL
+  Event Publisher ↔ real Kafka
+  HTTP Adapter ↔ API mock server verifying protocol/contract
 
 END-TO-END
-  Client → Gateway → Orders → Payments → DB/broker → kết quả nghiệp vụ
-  [các service trọng yếu đã triển khai; mô phỏng phần bên ngoài nếu cần]
+  Client → Gateway → Orders → Payments → DB/broker → business outcome
+  [critical deployed services; external parts simulated if needed]
 ```
 
-Hình kim tự tháp thường minh họa **nhiều test nhỏ ở đáy, ít test xuyên hệ thống ở đỉnh**, nhưng không bắt buộc tỷ lệ cố định. Chiến lược thực tế phải dựa vào cấu trúc service, chi phí thiết lập môi trường và rủi ro. Một service CRUD đơn giản cần nhiều kiểm tra persistence/HTTP hơn một thư viện tính toán; một luồng thanh toán cần thêm kiểm tra idempotency và xử lý kết quả không xác định.
+The pyramid shape usually illustrates **many small tests at the base, few cross-system tests at the top**, though a fixed ratio is not mandatory. A practical strategy must be based on service structure, environment setup cost, and risk. A simple CRUD service needs more persistence/HTTP checks than a calculation library; a payment flow needs extra checks for idempotency and handling unknown outcomes.
 
-## 3. So sánh phạm vi, tốc độ và loại lỗi
+## 3. Comparing Scope, Speed, and Defect Types
 
-| Cấp | Ranh giới quan sát | Phụ thuộc thường dùng | Phát hiện tốt nhất | Hạn chế |
+| Level | Observed Boundary | Commonly Used Dependencies | Best at Catching | Limitations |
 | --- | --- | --- | --- | --- |
-| **Unit** | Hàm, class hoặc domain rule | Giá trị thật; mock/fake ở port | Logic tính toán, nhánh nghiệp vụ, edge cases | Không chứng minh wiring, SQL, HTTP hay deploy |
-| **Component** | Một service như một khối | Application thật, phụ thuộc ngoài dùng fake/stub tùy thiết kế | Routing, serialization, validation, security filter, cấu hình trong service | Stub có thể khác hệ thống thật |
-| **Integration** | Một ranh giới kết nối thật | DB, broker, container, API sandbox, protocol test server | SQL, transaction, migration, serialization mạng, cấu hình client | Chậm và phức tạp hơn unit; không chứng minh toàn bộ hành trình |
-| **E2E** | Luồng qua các service đã triển khai | Nhiều service và hạ tầng chạy thật | Tương thích triển khai, quyền, cấu hình, orchestration, hành vi người dùng | Dễ chậm/flaky, khó khoanh lỗi, tốn dữ liệu và môi trường |
+| **Unit** | Function, class, or domain rule | Real values; mocks/fakes at ports | Calculation logic, business branches, edge cases | Does not prove wiring, SQL, HTTP, or deployment |
+| **Component** | A single service as a whole | Real application, external dependencies faked/stubbed by design | Routing, serialization, validation, security filters, in-service config | Stubs can diverge from real systems |
+| **Integration** | A real connection boundary | DB, broker, containers, API sandbox, protocol test server | SQL, transactions, migrations, network serialization, client config | Slower and more complex than unit; does not prove the entire journey |
+| **E2E** | Flow across deployed services | Multiple real running services and infrastructure | Deployment compatibility, permissions, config, orchestration, user behavior | Slow/flaky, hard to isolate faults, consumes data and environments |
 
-Một phép thử có thể thuộc nhiều góc nhìn. Ví dụ `@SpringBootTest` kết nối PostgreSQL Testcontainers vừa kiểm tra component wiring vừa kiểm tra integration với DB. Để giao tiếp rõ ràng, hãy ghi **“Order API component test với DB fake”** hoặc **“Order repository integration test với PostgreSQL thật”** thay vì chỉ ghi chung chung “integration test”.
+A single test can span multiple perspectives. For example, a `@SpringBootTest` connecting to a PostgreSQL Testcontainer tests both component wiring and DB integration. To communicate clearly, write **"Order API component test with fake DB"** or **"Order repository integration test with real PostgreSQL"** instead of just writing "integration test" generically.
 
-**Nguyên tắc đặt test:** đẩy kiểm chứng xuống cấp thấp nhất mà vẫn có thể chứng minh được rủi ro cần kiểm tra. Nâng cấp phạm vi khi hành vi nằm tại ranh giới mà cấp thấp không thể quan sát.
+**Test placement principle:** push verification down to the lowest level that can still prove the risk under test. Escalate the scope when behavior resides at a boundary that lower levels cannot observe.
 
-## 4. Unit test: cô lập quy tắc và quyết định
+## 4. Unit Tests: Isolating Rules and Decisions
 
-Unit test nên kiểm tra **input → rule → output/state** của một đơn vị logic. Nó không cần khởi động Spring Context, container DB hay broker. Một domain rule có thể nhận các giá trị đầu vào thuần và trả kết quả xác định.
+Unit tests should test **input → rule → output/state** of a unit of logic. They do not need to start a Spring Context, DB container, or broker. A domain rule can take pure inputs and return a deterministic result.
 
-Ví dụ quy tắc chiết khấu:
+Example of a discount rule:
 
 ```java
 import java.math.BigDecimal;
@@ -93,7 +93,7 @@ public final class DiscountPolicy {
 }
 ```
 
-Unit test bằng JUnit Jupiter:
+Unit test with JUnit Jupiter:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -125,32 +125,32 @@ class DiscountPolicyTest {
 }
 ```
 
-Các test này không cần Mockito vì logic là thuần. Mock chỉ hữu ích khi dependency không thể hoặc không nên thực thi thật ở cấp unit, chẳng hạn cổng lấy tỷ giá, clock hoặc client gửi thông báo.
+These tests do not need Mockito because the logic is pure. Mocks are only useful when a dependency cannot or should not execute for real at the unit level, such as an exchange-rate gateway, a clock, or a notification client.
 
-Ví dụ nghiệp vụ thanh toán quyết định gọi repository và publisher có thể dùng mock của các **port**. Nhưng một test chỉ có `verify(mock).save(...)` mà không kiểm tra outcome có ý nghĩa thường dễ bám quá chặt vào chi tiết triển khai; refactor hợp lệ có thể khiến nó hỏng dù hành vi không đổi.
+For example, payment business logic that decides to call a repository and publisher can use mocks of those **ports**. However, a test that only has `verify(mock).save(...)` without checking a meaningful outcome often couples too tightly to implementation details; a valid refactor can break it even when behavior has not changed.
 
-### Nên kiểm tra ở unit
+### What should be tested in unit tests
 
-- Quy tắc giảm giá, trạng thái đơn hàng, giới hạn số lượng, phát hiện xung đột.
-- Validation nghiệp vụ độc lập với HTTP framework.
-- Mapping dữ liệu cần chính xác: tiền tệ, timezone, rounding, nullability.
-- Xử lý idempotency ở domain/use-case nếu có logic lựa chọn trạng thái.
-- Chính sách retry/backoff/deadline ở dạng hàm quyết định với clock giả kiểm soát.
-- Trường hợp biên và invariants, không chỉ happy path.
+- Discount rules, order states, quantity limits, conflict detection.
+- Business validation independent of the HTTP framework.
+- Data mappings requiring precision: currency, timezone, rounding, nullability.
+- Domain/use-case idempotency handling if state selection logic is involved.
+- Retry/backoff/deadline policies as decision functions with a controlled fake clock.
+- Edge cases and invariants, not just the happy path.
 
-### Không nên kỳ vọng unit chứng minh
+### What should not be expected from unit tests
 
-- `@Transactional` đã commit/rollback đúng trên database.
-- Spring Security filter thật đã xác thực request đúng.
-- JSON serializer tạo body tương thích với contract.
-- Kafka partitioning/consumer group và retry/redelivery hoạt động đúng.
-- DNS, TLS, network timeout và cấu hình deployment chính xác.
+- `@Transactional` commits/rolls back properly on the database.
+- Real Spring Security filters authenticate requests properly.
+- The JSON serializer produces a contract-compatible body.
+- Kafka partitioning/consumer groups and retry/redelivery work properly.
+- DNS, TLS, network timeouts, and deployment configuration are correct.
 
-Những rủi ro đó thuộc component, integration hoặc E2E.
+Those risks belong to component, integration, or E2E tests.
 
-## 5. Component test: coi một microservice là đơn vị kiểm chứng
+## 5. Component Tests: Treating a Microservice as the Unit Under Test
 
-**Component** ở đây là một service với entrypoint thật (HTTP, message handler, scheduler) và đường xử lý application/domain thực. Các hệ thống ngoài ranh giới service có thể được thay bằng fake/stub để kịch bản chạy độc lập, nhanh và có thể tái lập.
+A **component** here is a service with real entrypoints (HTTP, message handler, scheduler) and real application/domain processing paths. Systems outside the service boundary can be replaced with fakes/stubs so scenarios run independently, fast, and reproducibly.
 
 ```text
                HTTP request
@@ -168,54 +168,54 @@ Những rủi ro đó thuộc component, integration hoặc E2E.
                Fake backend
 ```
 
-Component test giúp trả lời:
-- HTTP status, header, JSON, schema và error mapping có đúng không?
-- Controller có gọi use case với dữ liệu đã validate không?
-- Spring bean/wiring và cấu hình của service có làm ứng dụng khởi động không?
-- Request không có quyền có bị từ chối trước khi vào domain không?
-- Một sự kiện đầu vào có kích hoạt handler, state transition và output mong đợi không?
-- Mọi dependency cần thiết có được fake/stub rõ ràng để test độc lập không?
+Component tests help answer:
+- Are HTTP status codes, headers, JSON, schemas, and error mappings correct?
+- Does the controller invoke the use case with validated data?
+- Do the service's Spring beans/wiring and configuration allow the application to start?
+- Are unauthorized requests rejected before reaching the domain?
+- Does an incoming event trigger the expected handler, state transition, and output?
+- Are all necessary dependencies cleanly faked/stubbed so tests remain independent?
 
-### Các cách triển khai trong Spring Boot
+### Implementation approaches in Spring Boot
 
-**Slice test** như `@WebMvcTest` tập trung vào MVC, serializer, validation và filter liên quan. Khi mock các collaborator của controller, đây là một bài kiểm tra ranh giới HTTP mỏng; nó không chứng minh toàn bộ luồng nghiệp vụ của service.
+**Slice tests** like `@WebMvcTest` focus on MVC, serializers, validation, and related filters. When mocking the controller's collaborators, this is a thin HTTP boundary check; it does not prove the service's full business flow.
 
-**Full context component test** như `@SpringBootTest` với `@AutoConfigureMockMvc` hoặc WebTestClient tạo context ứng dụng rộng hơn. Các adapter bên ngoài có thể được thay ở port bằng fake có kiểm soát. Nếu dùng mock server HTTP, kiểm tra cả request mà adapter gửi đi, không chỉ stub response.
+**Full context component tests** like `@SpringBootTest` with `@AutoConfigureMockMvc` or WebTestClient create a broader application context. External adapters can be replaced at ports with controlled fakes. If using an HTTP mock server, verify the outgoing requests the adapter sends as well, not just stubbed responses.
 
-Ví dụ hướng kiểm tra component cho một API:
+Example component test direction for an API:
 
 ```text
 Given:
-  Payment Port trả APPROVED cho operationId=op-42
+  Payment Port returns APPROVED for operationId=op-42
 
 When:
-  POST /checkout với item hợp lệ và credential phù hợp
+  POST /checkout with valid items and appropriate credentials
 
 Then:
   HTTP 201
-  JSON có orderId, status=CONFIRMED
-  response không rò dữ liệu payment credential
-  application tạo operation và phát sự kiện đúng một lần
+  JSON has orderId, status=CONFIRMED
+  response does not leak payment credential data
+  application creates the operation and emits the event exactly once
 ```
 
-Sau đó kiểm tra biến thể:
-- Body thiếu field → `400` hoặc lỗi theo contract.
-- User thiếu scope → `403`, không tạo đơn.
-- Payment Port trả từ chối → status nghiệp vụ phù hợp, không tạo đơn đã thanh toán.
-- Payment timeout → response/command ở trạng thái không xác định được xử lý theo hợp đồng.
-- Cùng idempotency key lặp lại → không nhân đôi tác dụng phụ.
+Then test variants:
+- Body missing field → `400` or contract-defined error.
+- User missing scope → `403`, no order created.
+- Payment Port returns declined → appropriate business status, no paid order created.
+- Payment timeout → unknown-state response/command handled per contract.
+- Same idempotency key repeated → does not duplicate side effects.
 
-Component test tốt có thể chạy song song và không cần chờ service khác triển khai. Tuy vậy, fake chỉ chứng minh **giả định của service**; nếu fake tự tạo format thuận lợi nhưng provider thật dùng format khác, cần contract hoặc integration test bổ sung.
+Good component tests can run in parallel and do not need to wait for other services to be deployed. However, fakes only prove **the service's assumptions**; if a fake fabricates a convenient format while the real provider uses a different format, supplementary contract or integration tests are needed.
 
-## 6. Integration test: xác minh những ranh giới kỹ thuật thật
+## 6. Integration Tests: Verifying Real Technical Boundaries
 
-Integration test tập trung vào việc **hai hoặc vài thành phần thật tương tác đúng**, đặc biệt các nơi nhiều giả định không thể đảm bảo chỉ bằng mock.
+Integration tests focus on **two or a few real components interacting correctly**, especially where assumptions cannot be guaranteed by mocks alone.
 
-### 6.1 Database thật với Testcontainers
+### 6.1 Real Database with Testcontainers
 
-Một repository có thể đúng khi gọi mock nhưng SQL sai trên PostgreSQL: kiểu dữ liệu, index unique, optimistic locking, timestamp, transaction isolation, migration hoặc constraint đều có thể là nguyên nhân.
+A repository may pass when calling mocks yet fail SQL on PostgreSQL: data types, unique indexes, optimistic locking, timestamps, transaction isolation, migrations, or constraints can all be the cause.
 
-Dùng PostgreSQL container cô lập theo test suite hoặc test class, tạo schema bằng migration như trong ứng dụng. Ví dụ khung JUnit/Testcontainers:
+Use an isolated PostgreSQL container per test suite or test class, creating the schema via migrations just like in the application. Example JUnit/Testcontainers skeleton:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -246,47 +246,47 @@ class OrderRepositoryIT {
 
     @Test
     void enforcesUniqueBusinessId() {
-        // Chuẩn bị hai bản ghi cùng businessId; xác nhận
-        // unique constraint thật của PostgreSQL chặn bản ghi thứ hai.
-        // Cần flush/commit để phát sinh lỗi database tại thời điểm kiểm tra.
+        // Prepare two records with the same businessId; verify
+        // PostgreSQL's real unique constraint blocks the second record.
+        // Need flush/commit to trigger the database error at assertion time.
     }
 }
 ```
 
-Đây là **khung minh họa**, phần assert và entity phụ thuộc repository thực tế. Chạy được cần dependency Testcontainers/JUnit/PostgreSQL và runtime Docker tương ứng; `@DataJpaTest` không tự đảm bảo mọi migration của production đã chạy. Hãy cấu hình migration giống production và chú ý transaction rollback của test có thể che lỗi chỉ xuất hiện lúc commit.
+This is an **illustrative skeleton**; the assertions and entities depend on the actual repository. Running it requires Testcontainers/JUnit/PostgreSQL dependencies and a corresponding Docker runtime; `@DataJpaTest` does not automatically guarantee all production migrations have run. Configure migrations to match production and note that test transaction rollbacks can hide errors that only surface at commit time.
 
-Những trường hợp nên kiểm tra với DB thật:
-- Migration từ phiên bản schema trước và schema đang triển khai.
-- Unique constraint, foreign key, phân vùng tenant, optimistic locking.
-- Transaction commit/rollback, outbox write cùng nghiệp vụ, deadlock policy.
-- Query có thứ tự ổn định, pagination, index/collation, dữ liệu Unicode.
-- JSONB, timestamp/timezone và các kiểu đặc trưng DBMS.
+Cases to test against a real DB:
+- Migrations from previous schema versions and the deployed schema.
+- Unique constraints, foreign keys, tenant partitioning, optimistic locking.
+- Transaction commit/rollback, outbox writes alongside business writes, deadlock policies.
+- Queries with deterministic ordering, pagination, indexes/collation, Unicode data.
+- JSONB, timestamp/timezone, and DBMS-specific types.
 
-### 6.2 Broker và event integration
+### 6.2 Broker and Event Integration
 
-Với Kafka/RabbitMQ, fake publisher không chứng minh:
-- Serializer/deserializer đọc cùng schema.
-- Topic/queue, partition key, routing và consumer group đúng.
+With Kafka/RabbitMQ, a fake publisher does not prove:
+- Serializer/deserializer read the same schema.
+- Topic/queue, partition key, routing, and consumer group are right.
 - Ack, redelivery, retry, dead-letter, idempotent consumer.
-- Outbox relay đã publish và không làm mất event khi lỗi.
-- Ordering thực tế trong một partition hoặc per-key.
+- Outbox relay publishes and does not lose events on failure.
+- Actual ordering within a partition or per key.
 
-Integration test dùng broker thật (thường trong container) nên kiểm tra cả thông điệp trên broker và state của consumer. Kết quả bất đồng bộ cần chờ một **điều kiện xác định**, có deadline tối đa, không dùng `Thread.sleep(5000)` như một lời bảo đảm.
+Integration tests using a real broker (usually in a container) should check both messages on the broker and consumer state. Asynchronous outcomes need to wait for a **deterministic condition** with a maximum deadline, never using `Thread.sleep(5000)` as a guarantee.
 
-### 6.3 HTTP client và dịch vụ bên ngoài
+### 6.3 HTTP Client and External Services
 
-Có thể dùng stub HTTP server thực, chẳng hạn WireMock/MockWebServer, để kiểm tra request mà adapter gửi:
-- Method, path, query, header, body, media type và timeout.
-- Mapping `200`, `400`, `429`, `503`, error payload.
-- Authentication header đúng nơi, không lộ credential vào log.
-- Retry có giới hạn, backoff, jitter và idempotency key.
-- TLS verification khi cần thử riêng kết nối TLS.
+A real stub HTTP server such as WireMock/MockWebServer can be used to inspect requests sent by the adapter:
+- Method, path, query, headers, body, media type, and timeout.
+- Mapping `200`, `400`, `429`, `503`, error payloads.
+- Authentication headers in the right place, no credentials leaked into logs.
+- Bounded retries, backoff, jitter, and idempotency keys.
+- TLS verification when the TLS connection needs separate testing.
 
-Mock server chứng minh client nói đúng **giao thức mà test mô tả**. Nó không xác nhận provider thật đang triển khai đúng contract. Với đối tác, bổ sung contract verification, sandbox hoặc kiểm tra kết nối được phép có kiểm soát.
+A mock server proves the client speaks **the protocol described by the test**. It does not verify that the real provider implements the contract correctly. For partners, supplement with contract verification, a sandbox, or controlled permitted connectivity checks.
 
-## 7. End-to-end test: hành trình xuyên các service đã triển khai
+## 7. End-to-End Tests: Journeys Across Deployed Services
 
-E2E kiểm chứng một luồng nghiệp vụ từ điểm vào gần người dùng nhất đến kết quả có thể quan sát, qua nhiều dịch vụ và hạ tầng. Ví dụ:
+E2E tests verify a business flow from an entrypoint closest to the user to an observable outcome, traversing multiple services and infrastructure. For example:
 
 ```text
 Test client
@@ -297,38 +297,38 @@ Gateway → Checkout → Orders → Inventory → Payment
                        DB        broker      DB
    |
    v
-GET /orders/{id} → trạng thái CONFIRMED sau các bước xử lý
+GET /orders/{id} → CONFIRMED status after processing steps
 ```
 
-Một E2E có ý nghĩa cần xác minh **kết quả nghiệp vụ**, không chỉ tất cả service trả health `200`. Ví dụ:
-1. Tạo dữ liệu sản phẩm và account test cô lập.
-2. Xác thực user test, tạo checkout request với operation ID riêng.
-3. Chờ luồng bất đồng bộ đi tới trạng thái terminal trong deadline kiểm soát.
-4. Đọc lại order và payment status qua API công khai hoặc giao diện nghiệp vụ.
-5. Xác minh tồn kho, trạng thái đơn và tổng tiền nhất quán.
-6. Dọn dữ liệu bằng cơ chế an toàn, tránh phụ thuộc thứ tự các test.
+A meaningful E2E test must verify **business outcomes**, not merely that all services return health `200`. For example:
+1. Create isolated product data and test account.
+2. Authenticate test user, submit checkout request with a distinct operation ID.
+3. Wait for the async flow to reach a terminal state within a controlled deadline.
+4. Read back order and payment status via public API or business interface.
+5. Verify inventory, order status, and total amount are consistent.
+6. Clean up data safely, avoiding ordering dependencies across tests.
 
-Nên có **ít E2E hơn unit/component/integration**, tập trung vào:
-- Luồng tạo đơn, thanh toán, hoàn tiền hoặc nghiệp vụ cốt lõi.
-- Đường đi qua authentication, Gateway, routing, TLS, config và migration.
-- Một vài failure path liên dịch vụ rất quan trọng.
-- Tương thích sau deployment và những hành vi chỉ môi trường triển khai mới bộc lộ.
+There should be **fewer E2E tests than unit/component/integration tests**, focusing on:
+- Core flows such as order creation, payment, refund, or critical business processes.
+- Paths traversing authentication, Gateway, routing, TLS, config, and migrations.
+- A few very important cross-service failure paths.
+- Post-deployment compatibility and behaviors that only a deployed environment reveals.
 
-Nếu bên ngoài là payment provider thật, E2E có thể sử dụng sandbox hoặc fake ở ranh giới bên ngoài phạm vi hệ thống. Hãy ghi rõ ranh giới được mô phỏng; gọi một luồng dùng fake provider là “E2E nội bộ” thay vì khẳng định nó chứng minh kết nối production với provider.
+If the external party is a real payment provider, E2E can use a sandbox or fake at the boundary outside system scope. Clearly document the simulated boundary; call a flow using a fake provider an "internal E2E" rather than claiming it proves production connectivity with the provider.
 
-Không dùng một E2E để thử hàng trăm biến thể validation và logic tính toán. Những nhánh đó nhanh, ổn định và dễ chẩn đoán hơn ở unit hoặc component.
+Do not use an E2E test to try hundreds of validation and calculation variants. Those branches are faster, more stable, and easier to diagnose in unit or component tests.
 
-## 8. Contract test: lớp bảo vệ độc lập giữa hai service
+## 8. Contract Tests: Independent Protection Between Two Services
 
-Microservices triển khai độc lập dễ **lệch hợp đồng**: producer đổi field, enum, kiểu dữ liệu hoặc cách xử lý lỗi trong khi consumer chưa cập nhật.
+Independently deployed microservices easily suffer **contract drift**: a producer changes a field, enum, data type, or error handling while the consumer has not yet updated.
 
-**Contract testing** là một chiều bổ sung cho bốn cấp trên:
-- Consumer mô tả yêu cầu mà nó thực sự sử dụng.
-- Provider xác minh có thể đáp ứng hợp đồng đó.
-- Contract có thể bao gồm HTTP request/response, event schema và những quy ước version.
-- Kiểm tra compatibility trước khi cho hai bản service không tương thích cùng triển khai.
+**Contract testing** is an orthogonal dimension complementing the four levels above:
+- The consumer describes the requirements it actually uses.
+- The provider verifies it can satisfy that contract.
+- Contracts can cover HTTP request/response, event schemas, and versioning conventions.
+- Check compatibility before deploying two incompatible service versions together.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -339,159 +339,159 @@ Ví dụ:
 }
 ```
 
-Nếu consumer chỉ cần `orderId` và `status`, nó không nên đòi mọi field không sử dụng xuất hiện và trùng giá trị cứng trong mỗi test. Nhưng nếu producer đổi `status` thành object, consumer contract phải phát hiện thay đổi không tương thích.
+If the consumer only needs `orderId` and `status`, it should not require every unused field to be present and match hardcoded values in every test. But if the producer changes `status` into an object, the consumer contract must catch the breaking change.
 
-**Contract test không thay E2E:** provider có thể thỏa schema nhưng luồng đặt hàng vẫn thất bại vì DNS, auth, phiên bản config hoặc orchestration. **E2E cũng không thay contract:** nếu mọi thay đổi nhỏ đều phải chạy qua E2E mới phát hiện bất tương thích, phản hồi cho các nhóm sẽ chậm.
+**Contract tests do not replace E2E:** a provider may satisfy the schema yet the order flow still fails due to DNS, auth, config versions, or orchestration. **E2E does not replace contracts either:** if every minor change had to run through E2E to catch incompatibilities, feedback to teams would be slow.
 
-Với event-driven, cần kiểm tra schema evolution: field mới optional, field bị xóa/đổi tên, default, enum unknown, consumer cũ đọc event mới và consumer mới đọc event cũ.
+For event-driven systems, check schema evolution: new optional fields, deleted/renamed fields, defaults, unknown enums, old consumers reading new events, and new consumers reading old events.
 
-## 9. Phân chia trách nhiệm theo từng rủi ro
+## 9. Dividing Responsibilities by Risk
 
-| Rủi ro / hành vi | Cấp kiểm thử chính | Cấp bổ sung khi cần |
+| Risk / Behavior | Primary Test Level | Supplementary Level When Needed |
 | --- | --- | --- |
-| Tính tiền, làm tròn, business rule | Unit | Component kiểm tra HTTP mapping |
-| Validation request và lỗi trả về | Component | E2E một số tình huống quan trọng |
-| Quyền truy cập tài nguyên theo user/tenant | Unit policy + Component security | Integration DB/RLS, E2E auth path |
-| Serialization HTTP và API compatibility | Component + Contract | Integration HTTP adapter |
-| Mapping entity, SQL, transaction, migration | Integration với DB thật | E2E đường nghiệp vụ quan trọng |
-| Publish/consume Kafka, redelivery, outbox | Integration với broker thật | E2E async workflow |
-| Timeout/retry/circuit breaker policy | Unit quyết định + Component failure behavior | Integration với mock server/chaos có kiểm soát |
-| Idempotency theo operation ID | Unit + Integration constraint/transaction | E2E lặp cùng request trong luồng quan trọng |
-| Service discovery, Gateway route, TLS, IAM | E2E/smoke triển khai | Integration cấu hình/handshake |
-| Data consistency xuyên nhiều service | Integration của các bước riêng | E2E nghiệp vụ cuối |
-| Load, latency, saturation và capacity | Performance/load test riêng | E2E smoke sau deploy |
-| Secret/certificate rotation | Integration với credential thật trong env kiểm soát | Deployment/E2E canary |
+| Pricing, rounding, business rules | Unit | Component checks HTTP mapping |
+| Request validation and returned errors | Component | E2E for a few critical scenarios |
+| Resource access permissions by user/tenant | Unit policy + Component security | Integration DB/RLS, E2E auth path |
+| HTTP serialization and API compatibility | Component + Contract | Integration HTTP adapter |
+| Entity mapping, SQL, transactions, migrations | Integration with real DB | E2E critical business path |
+| Kafka publish/consume, redelivery, outbox | Integration with real broker | E2E async workflow |
+| Timeout/retry/circuit breaker policies | Unit decisions + Component failure behavior | Integration with mock server/controlled chaos |
+| Idempotency by operation ID | Unit + Integration constraint/transaction | E2E repeating same request in critical flow |
+| Service discovery, Gateway route, TLS, IAM | Deployment E2E/smoke | Integration config/handshake |
+| Data consistency across services | Integration of individual steps | E2E final business outcome |
+| Load, latency, saturation, and capacity | Separate performance/load tests | Post-deploy E2E smoke |
+| Secret/certificate rotation | Integration with real credentials in controlled env | Deployment/canary E2E |
 
-Bảng này là điểm khởi đầu, không phải lịch chạy cứng. Khi lỗi sản xuất xảy ra, hãy tạo regression test ở **cấp thấp nhất thực sự phát hiện lỗi** và một kiểm tra cao hơn nếu lỗi còn liên quan ranh giới triển khai chưa được bao phủ.
+This table is a starting point, not a rigid run schedule. When a production bug occurs, add a regression test at **the lowest level that actually detects the bug** plus a higher-level check if the defect also involves an uncovered deployment boundary.
 
-## 10. Thiết kế tổ hợp test cho một tính năng checkout
+## 10. Designing a Test Portfolio for a Checkout Feature
 
-Giả sử tính năng: người dùng gửi request checkout; hệ thống tạo đơn, giữ tồn kho, yêu cầu thanh toán và cuối cùng xác nhận.
+Suppose the feature: a user submits a checkout request; the system creates an order, reserves inventory, requests payment, and finally confirms.
 
-**Unit — nhanh và nhiều trường hợp:**
-- Giá 100.000 VND, giảm giá đúng quy tắc.
-- Không cho checkout giỏ rỗng.
-- Trạng thái `NEW → RESERVED → CONFIRMED` hợp lệ; không thể `CANCELLED → CONFIRMED` tùy hợp đồng.
-- Một operation ID đã xử lý không tạo command thứ hai.
-- Deadline retry không cho retry sau khi đã hết thời gian.
+**Unit — fast and numerous cases:**
+- Price 100,000 VND, discount applied per rules.
+- Disallow checking out an empty cart.
+- Transitions `NEW → RESERVED → CONFIRMED` valid; cannot do `CANCELLED → CONFIRMED` depending on contract.
+- An already processed operation ID does not create a second command.
+- Retry deadline prevents retrying once time has expired.
 
-**Component — kiểm tra Order/Checkout Service:**
-- `POST /checkout` với body hợp lệ trả kết quả theo contract.
-- Token không đủ quyền bị chặn.
-- JSON không có field nhạy cảm, validation trả lỗi chuẩn.
-- Payment port trả trạng thái không xác định được biểu diễn thành `PENDING_RECONCILIATION` hoặc trạng thái tương ứng.
-- Broker port fake nhận event có order ID và correlation ID đúng.
+**Component — testing Order/Checkout Service:**
+- `POST /checkout` with valid body returns contract-compliant result.
+- Token with insufficient permissions is blocked.
+- JSON contains no sensitive fields; validation returns standard errors.
+- Payment port returning unknown status is represented as `PENDING_RECONCILIATION` or the corresponding status.
+- Fake broker port receives an event with the correct order ID and correlation ID.
 
-**Integration — một ranh giới thật tại một thời điểm:**
-- Lưu order và outbox trong cùng transaction PostgreSQL.
-- Unique key/idempotency constraint chặn tạo đơn trùng khi hai request cạnh tranh.
-- Outbox relay gửi event thật lên Kafka; consumer xử lý được.
-- Payment HTTP adapter xử lý timeout, 429, 503 qua test server đúng retry budget.
-- Migration mới vẫn đọc được dữ liệu tạo ở phiên bản schema trước.
+**Integration — one real boundary at a time:**
+- Save order and outbox in the same PostgreSQL transaction.
+- Unique key/idempotency constraint prevents duplicate order creation on two racing requests.
+- Outbox relay sends real events to Kafka; consumer processes them.
+- Payment HTTP adapter handles timeout, 429, 503 via test server within retry budget.
+- New migration still reads data created under the previous schema version.
 
-**E2E — ít kịch bản nhưng có giá trị cao:**
-- Người dùng hợp lệ checkout và nhìn thấy order xác nhận.
-- Cùng idempotency key gửi lại sau timeout không gây đơn/thanh toán trùng.
-- Người dùng tenant A không xem được order của tenant B qua Gateway.
-- Sau triển khai, một smoke test chứng minh dữ liệu đi xuyên API, DB và broker đúng.
+**E2E — few scenarios, high value:**
+- Authorized user checks out and sees confirmed order.
+- Resending the same idempotency key after a timeout does not duplicate order/payment.
+- Tenant A user cannot view Tenant B's order through the Gateway.
+- Post-deployment smoke test proves data flows cleanly through API, DB, and broker.
 
-Điểm then chốt là **không chép nguyên toàn bộ test case vào bốn cấp**. Mỗi cấp nhận phần bằng chứng mà nó có khả năng cung cấp mạnh nhất.
+The key point is **do not copy every test case verbatim into all four levels**. Each level takes the piece of evidence it is best suited to provide.
 
-## 11. Mock, stub, fake và container nên dùng thế nào?
+## 11. How Should Mocks, Stubs, Fakes, and Containers Be Used?
 
-| Công cụ | Ý nghĩa | Nơi thường hữu ích |
+| Tool | Meaning | Where Commonly Useful |
 | --- | --- | --- |
-| Mock | Đối tượng giả theo dõi tương tác/expectation | Unit test port/collaborator |
-| Stub | Phụ thuộc trả kết quả định trước | Component hoặc HTTP client tests |
-| Fake | Triển khai đơn giản nhưng có hành vi, ví dụ repository in-memory | Component test workflow của một service |
-| Emulator | Mô phỏng hệ thống ngoài theo giao thức | Integration có giới hạn; cần hiểu fidelity |
-| Testcontainer | Chạy phần mềm thật trong container tạm | Integration với DB, broker, cache |
-| Sandbox service | Môi trường provider cung cấp để tích hợp | Kiểm tra hợp đồng với bên ngoài |
-| Real deployed environment | Nhiều service thật cùng vận hành | E2E, smoke, resilience |
+| Mock | Test double tracking interactions/expectations | Unit tests for ports/collaborators |
+| Stub | Dependency returning preconfigured results | Component or HTTP client tests |
+| Fake | Simple working implementation, e.g., in-memory repository | Component tests of a single service's workflow |
+| Emulator | Simulates an external system at the protocol level | Limited integration; requires understanding fidelity |
+| Testcontainer | Runs real software in an ephemeral container | Integration with DB, broker, cache |
+| Sandbox service | Provider-supplied environment for integration | External contract verification |
+| Real deployed environment | Multiple real services operating together | E2E, smoke, resilience |
 
-Có thể dùng fake repository để tăng tốc component test, nhưng fake thường không có unique constraint, isolation, collation hoặc transaction như DB thật. Vì vậy vẫn cần integration test cho các rủi ro persistence.
+You can use a fake repository to speed up component tests, but fakes usually lack unique constraints, isolation, collation, or transactions like a real DB. Thus, integration tests are still needed for persistence risks.
 
-Ngược lại, sử dụng PostgreSQL thật cho mọi phép thử của một hàm tính giá không thêm nhiều bằng chứng, nhưng làm pipeline chậm.
+Conversely, using real PostgreSQL for every test of a pricing calculation function adds little extra evidence while slowing down the pipeline.
 
-Một nguyên tắc kiểm chứng: **dependency nào đang giả thì bài test không thể khẳng định hành vi thật của dependency đó**. Đây là lý do phải chọn tên và scope test rõ ràng.
+A verification principle: **for any dependency that is faked, the test cannot assert the real behavior of that dependency**. This is why test names and scopes must be chosen explicitly.
 
-## 12. Kiểm thử hệ thống bất đồng bộ không dựa vào giấc ngủ cố định
+## 12. Testing Asynchronous Systems Without Fixed Sleeps
 
-Một hành trình phát sự kiện có thể mất thời gian do queue, consumer group, backoff hoặc eventual consistency. Kiểm tra ngay sau khi publish có thể đọc trạng thái cũ dù hệ thống đúng; `Thread.sleep(3000)` có thể pass trên laptop và fail trên CI.
+An event-driven journey can take time due to queues, consumer groups, backoff, or eventual consistency. Checking immediately after publishing may read stale state even when the system is correct; `Thread.sleep(3000)` may pass on a laptop and fail on CI.
 
-Hướng làm tốt:
+Good approach:
 
-1. Tạo `operationId` duy nhất cho mỗi test.
-2. Publish command/event vào broker test thực hoặc gọi endpoint tương ứng.
-3. Poll trạng thái cuối bằng điều kiện cụ thể trong deadline giới hạn.
-4. Khi quá hạn, xuất thông tin có ích: trace ID, topic, partition, consumer offset, state hiện tại, timeout.
-5. Dọn tài nguyên test, tránh ảnh hưởng test khác.
+1. Generate a unique `operationId` per test.
+2. Publish the command/event to a real test broker or call the corresponding endpoint.
+3. Poll the final state against a specific condition within a bounded deadline.
+4. On timeout, output useful diagnostics: trace ID, topic, partition, consumer offset, current state, timeout.
+5. Clean up test resources to avoid affecting other tests.
 
 ```text
-Given: order-42 đang PENDING
-When:  OrderConfirmed event được publish
-Then:  chờ đến khi order-42 == CONFIRMED
-       với deadline tối đa đã định
+Given: order-42 is PENDING
+When:  OrderConfirmed event is published
+Then:  wait until order-42 == CONFIRMED
+       with a defined maximum deadline
 
-Không khẳng định:
-       "đợi 3 giây thì chắc chắn thành công"
+Do not assert:
+       "wait 3 seconds and it will surely succeed"
 ```
 
-Cũng cần thử:
-- Event trùng và xử lý idempotent.
-- Consumer restart giữa lúc xử lý.
-- Message sai schema vào dead-letter hoặc quy trình xử lý lỗi.
-- Out-of-order event nếu domain phải hỗ trợ.
-- Broker unavailable, retry có giới hạn và không mất nghiệp vụ.
-- Không kỳ vọng thứ tự toàn cục nếu broker chỉ bảo đảm ordering theo partition/key.
+Also test:
+- Duplicate events and idempotent handling.
+- Consumer restart mid-processing.
+- Schema-invalid messages routed to dead-letter or error-handling flow.
+- Out-of-order events if the domain must support them.
+- Broker unavailable, bounded retries, and no lost business state.
+- Do not expect global ordering if the broker only guarantees ordering per partition/key.
 
-## 13. Dữ liệu test, môi trường và tính độc lập
+## 13. Test Data, Environments, and Independence
 
-Một test tốt phải có thể chạy lại, chạy song song và có kết quả nhất quán trên CI. Để đạt được:
+A good test must be repeatable, parallelizable, and yield consistent results in CI. To achieve this:
 
-- Tạo dữ liệu có tên/ID riêng, có thể liên kết theo `testRunId` hoặc prefix.
-- Không phụ thuộc bản ghi “có sẵn” của staging hoặc thứ tự test suite.
-- Reset database/container hoặc quản lý transaction/cleanup đúng phạm vi.
-- Không chia sẻ mutable global fake giữa các test chạy song song.
-- Giữ clock và random seed có thể điều khiển khi kiểm tra hạn dùng, retry hoặc time-window.
-- Dùng credential test có quyền tối thiểu; không sao chép production secrets vào CI.
-- Không gửi email/thanh toán/notification thật từ E2E nếu không có môi trường sandbox an toàn.
-- Trong multi-tenant, kiểm tra cả trường hợp người dùng hợp lệ nhưng truy cập nhầm tenant.
-- Với DB, chỉ rollback transaction test khi hiểu rằng một số lỗi chỉ bộc lộ ở commit thật.
+- Create data with unique names/IDs, associable via `testRunId` or a prefix.
+- Do not depend on "pre-existing" staging records or test suite execution order.
+- Reset database/containers or manage transaction/cleanup scopes properly.
+- Do not share mutable global fakes across parallel tests.
+- Keep clocks and random seeds controllable when testing expirations, retries, or time windows.
+- Use least-privilege test credentials; never copy production secrets into CI.
+- Do not send real emails/payments/notifications from E2E without a safe sandbox environment.
+- In multi-tenant systems, also test valid users attempting cross-tenant access.
+- With a DB, only roll back test transactions when you understand that certain errors only surface on a real commit.
 
-**Dọn dữ liệu E2E** có thể phức tạp khi nhiều service giữ bản sao eventual consistent. Ưu tiên namespace/tenant test biệt lập, dữ liệu hết hạn theo TTL và cleanup có thể chạy lại, thay vì xóa tùy tiện dữ liệu người dùng.
+**E2E data cleanup** can be complex when multiple services maintain eventually consistent copies. Prefer isolated test namespaces/tenants, TTL-expiring data, and idempotent cleanup over arbitrarily deleting user data.
 
-Một test luôn thành công khi chạy riêng nhưng thất bại khi chạy cả suite là dấu hiệu của shared state, thứ tự ngầm, race condition hoặc sự phụ thuộc môi trường cần được điều tra.
+A test that always passes in isolation but fails when running the full suite signals shared state, implicit ordering, a race condition, or an environment dependency that needs investigation.
 
-## 14. Kiểm thử lỗi mạng và khả năng chịu lỗi
+## 14. Testing Network Faults and Resilience
 
-Microservices phải đối mặt với timeout, lỗi một phần, kết quả không xác định và retry storm. Những hành vi này cần test ở cấp phù hợp:
+Microservices must cope with timeouts, partial failures, unknown outcomes, and retry storms. These behaviors need testing at the appropriate level:
 
 **Unit:**
-- Hàm `shouldRetry(error, attempt, deadlineRemaining)` trả đúng quyết định.
-- Backoff/jitter nằm trong giới hạn; cancellation được tôn trọng.
-- State machine không ghi nhận payment failed khi kết quả thực tế chưa biết.
+- `shouldRetry(error, attempt, deadlineRemaining)` returns the right decision.
+- Backoff/jitter stay within bounds; cancellation is respected.
+- State machine does not record payment failed when the actual outcome is unknown.
 
 **Component:**
-- Downstream stub trả `503`, service trả trạng thái/fallback đúng.
-- Circuit breaker mở sau chuỗi lỗi mô phỏng; request tiếp theo fail fast.
-- Request bị hủy không kéo theo tác vụ thừa theo chính sách được thiết kế.
+- Downstream stub returns `503`; service returns the right status/fallback.
+- Circuit breaker opens after a simulated failure sequence; subsequent requests fail fast.
+- Cancelled requests do not trigger extra work per the designed policy.
 
 **Integration:**
-- HTTP client thật xử lý connection reset, timeouts, `Retry-After`.
-- Connection pool hồi phục sau database restart trong giới hạn cho phép.
-- Kafka consumer redeliver không tạo thao tác nghiệp vụ trùng.
+- Real HTTP client handles connection reset, timeouts, `Retry-After`.
+- Connection pool recovers after database restart within allowed limits.
+- Kafka consumer redelivery does not create duplicate business operations.
 
-**E2E hoặc chaos test có giới hạn:**
-- Một downstream bị vô hiệu trong môi trường kiểm soát; hành trình người dùng suy giảm đúng hợp đồng.
-- Sau hồi phục, service tiếp tục nhận traffic mà không tạo bão reconnect.
-- Alerting và dashboard ghi nhận ảnh hưởng thực.
+**E2E or bounded chaos testing:**
+- One downstream is disabled in a controlled environment; the user journey degrades per contract.
+- After recovery, the service resumes handling traffic without causing a reconnect storm.
+- Alerting and dashboards record the actual impact.
 
-Fault injection phải dùng môi trường được phép và giới hạn tài nguyên; không đưa thí nghiệm phá kết nối vào production nếu chưa có quy trình an toàn. Không dùng các kịch bản phá mạng nặng như điều kiện mặc định của mọi pull request.
+Fault injection must use authorized environments with bounded resources; never introduce connection-breaking experiments into production without a safe process. Do not make heavy network-fault scenarios a default gate on every pull request.
 
-## 15. Tổ chức pipeline CI/CD và thời điểm chạy
+## 15. Organizing the CI/CD Pipeline and Execution Timing
 
-Một pipeline minh họa:
+An illustrative pipeline:
 
 ```text
 Pull request
@@ -522,147 +522,147 @@ Production deployment
   +--> Monitor SLO and rollback signals
 ```
 
-Nhịp chạy tùy năng lực CI và rủi ro. Nếu integration suite chỉ mất vài phút và bắt được lỗi SQL nghiêm trọng, nên chạy trên PR thay vì chờ merge. Nếu E2E đòi môi trường nhiều service và rất chậm, chỉ nên chạy bộ critical path trên mỗi release, thêm bộ đầy đủ theo lịch hoặc trước các thay đổi quan trọng.
+Execution cadence depends on CI capacity and risk. If the integration suite takes only a few minutes and catches severe SQL bugs, run it on PRs instead of waiting for merge. If E2E requires a multi-service environment and is very slow, run only the critical-path suite per release, with the full suite on a schedule or before major changes.
 
-Nên phân loại các test theo tags/naming để pipeline có thể chọn:
-- Unit: `*Test` hoặc tag `unit`.
-- Integration: `*IT` hoặc tag `integration`.
-- E2E: tag `e2e`, chạy bằng môi trường đã chuẩn bị.
+Categorize tests by tags/naming so the pipeline can select them:
+- Unit: `*Test` or tag `unit`.
+- Integration: `*IT` or tag `integration`.
+- E2E: tag `e2e`, run against a prepared environment.
 
-Tên chỉ là quy ước; cấu hình Gradle/JUnit thực tế phải được thiết lập để suite được phát hiện và chạy. Không coi sự tồn tại của file `*IT.java` là bằng chứng nó đã được CI thực thi.
+Names are only conventions; actual Gradle/JUnit configuration must be set up so the suites are discovered and executed. Never treat the mere existence of an `*IT.java` file as proof that CI ran it.
 
-### Các gate nên có
+### Recommended gates
 
-Mỗi gate xác nhận một điều kiện có thể hành động:
-- Unit/Component thất bại → cần sửa behavior trong service.
-- Contract thất bại → có nguy cơ bất tương thích provider/consumer.
-- Integration thất bại → DB/schema/protocol/adapter có thể không tương thích.
-- E2E thất bại → chưa chứng minh hành trình triển khai an toàn; cần triage theo trace và service logs.
+Each gate confirms an actionable condition:
+- Unit/Component failure → fix behavior inside the service.
+- Contract failure → risk of provider/consumer incompatibility.
+- Integration failure → DB/schema/protocol/adapter may be incompatible.
+- E2E failure → deployment journey not yet proven safe; triage using traces and service logs.
 
-Tránh biến E2E flaky thành “luôn retry test 5 lần rồi coi là pass”. Retry một test hỏng có thể hỗ trợ chẩn đoán, nhưng phải đo và xử lý flakiness; kết quả pass sau retry không xóa được nguy cơ race condition.
+Avoid turning flaky E2E tests into "always retry tests 5 times and count as pass." Retrying a failing test can aid diagnostics, but flakiness must be measured and fixed; passing on retry does not eliminate race condition risk.
 
-## 16. Chi phí, tốc độ phản hồi và độ tin cậy
+## 16. Cost, Feedback Speed, and Confidence
 
-Một tổ hợp kiểm thử có ba nguồn chi phí:
+A test portfolio has three cost sources:
 
-1. **Thời gian chạy:** unit thường tính bằng mili giây đến giây; component nhanh hơn test xuyên nhiều service; E2E phụ thuộc deploy, hạ tầng và xử lý async.
-2. **Chi phí bảo trì:** E2E phụ thuộc nhiều team/schema/data nên dễ bị ảnh hưởng bởi thay đổi không liên quan.
-3. **Chi phí chẩn đoán:** unit thường chỉ ra rule hỏng; E2E chỉ báo hành trình thất bại, sau đó cần trace/log để khoanh vùng.
+1. **Execution time:** unit runs in milliseconds to seconds; component is faster than multi-service tests; E2E depends on deployment, infrastructure, and async processing.
+2. **Maintenance cost:** E2E depends on multiple teams/schemas/data, making it sensitive to unrelated changes.
+3. **Diagnostic cost:** unit usually pinpoints the broken rule; E2E only reports a failed journey, requiring traces/logs to narrow down.
 
-Không cố đạt tỷ lệ “70% unit, 20% integration, 10% E2E” như một chỉ tiêu bắt buộc. Số lượng test có thể bị thao túng bằng cách chia nhỏ assertions; thứ cần đo là **mức bao phủ rủi ro** và khả năng phát hiện lỗi có giá trị.
+Do not chase a "70% unit, 20% integration, 10% E2E" ratio as a mandatory quota. Test counts can be gamed by splitting assertions; what matters is **risk coverage** and the ability to catch valuable bugs.
 
-Các chỉ số vận hành test hữu ích:
-- Median/p95 thời gian CI, thời gian nhận tín hiệu lỗi đầu tiên.
-- Tỷ lệ test flaky và số lần phải retry test.
-- Lỗi lọt lên staging/production theo loại ranh giới.
-- Số lần hỏng do môi trường và do ứng dụng.
-- Số test chỉ tồn tại nhưng không được chạy ở pipeline phù hợp.
-- Thời gian trung bình khoanh vùng một test E2E thất bại.
+Useful test operations metrics:
+- Median/p95 CI duration, time to first failure signal.
+- Flaky test rate and test retry count.
+- Defects escaping to staging/production by boundary type.
+- Failures due to environment vs. application.
+- Tests that exist in the repo but are not executed in the appropriate pipeline.
+- Mean time to isolate an E2E test failure.
 
-**Coverage dòng code** là chỉ số bổ sung, không đồng nghĩa hành vi đã được chứng minh. Một test gọi vào tất cả nhánh nhưng assert sai hoặc không kiểm tra outcome có thể tạo coverage cao mà giá trị thấp.
+**Code line coverage** is a supplementary metric, not proof that behavior is verified. A test that hits every branch with wrong assertions or no outcome checks can produce high coverage with low value.
 
-## 17. Đặc thù test cho microservices triển khai độc lập
+## 17. Testing Specifics for Independently Deployed Microservices
 
-Khi các service deploy riêng, câu hỏi quan trọng là: **một phiên bản consumer có hoạt động với nhiều phiên bản provider đang tồn tại đồng thời không?**
+When services deploy independently, the critical question is: **does a consumer version work with multiple simultaneously live provider versions?**
 
-Ví dụ Orders phiên bản mới muốn đọc `paymentStatus`, trong khi Payments cũ chỉ trả `status`. Dù đơn vị Orders đúng, E2E với hai phiên bản mới nhất vẫn chưa chứng minh rolling deployment có an toàn, vì production có thể chứa tổ hợp mới/cũ trong một khoảng thời gian.
+For example, a new Orders version expects `paymentStatus`, while an older Payments version only returns `status`. Even if Orders unit tests pass, an E2E run against the two latest versions still does not prove a rolling deployment is safe, because production may contain old/new combinations for a period of time.
 
-Cần xây chiến lược compatibility:
-- API/event schema thay đổi theo hướng backward/forward compatible khi thiết kế cho phép.
-- Consumer-driven contract test kiểm tra nhu cầu hiện tại của từng consumer.
-- Provider verify contract của những consumer version đang được hỗ trợ.
-- Kiểm thử migration schema theo kiểu expand/contract khi có rolling deployment.
-- Duy trì bộ smoke với những tổ hợp phiên bản có thể cùng hoạt động.
-- Dọn support cho field cũ khi có bằng chứng consumer đã chuyển.
+Build a compatibility strategy:
+- Evolve API/event schemas backward/forward compatibly when the design allows.
+- Consumer-driven contract tests verify each consumer's current needs.
+- Providers verify contracts of currently supported consumer versions.
+- Test expand/contract schema migrations during rolling deployments.
+- Maintain a smoke suite covering version combinations that can coexist.
+- Retire old field support once evidence shows consumers have migrated.
 
-Đối với dữ liệu phân tán, E2E không chứng minh “toàn bộ hệ thống luôn nhất quán tức thời”. Hãy định nghĩa các trạng thái được phép, thời gian eventual consistency dự kiến và điều kiện kết thúc/compensation.
+For distributed data, E2E does not prove "the entire system is always instantaneously consistent." Define permitted states, expected eventual consistency windows, and completion/compensation conditions.
 
-## 18. Phân quyền sở hữu test giữa các nhóm
+## 18. Dividing Test Ownership Across Teams
 
-| Nhóm / vai trò | Trách nhiệm chính |
+| Team / Role | Primary Responsibility |
 | --- | --- |
-| Team sở hữu service | Unit, component, integration của service; contract cung cấp/tiêu thụ; sửa khi test thất bại |
-| Team sở hữu database/schema | Migration compatibility, permissions và rủi ro dữ liệu; hỗ trợ test repository |
-| Platform/Infrastructure | Test harness, ephemeral environment, network, secrets, observability |
-| Team sở hữu hành trình nghiệp vụ | Xác định critical journeys E2E và kết quả nghiệp vụ phải kiểm chứng |
-| CI/Release owner | Bảo đảm test suite được chạy, gate có tín hiệu rõ, deployment canary |
-| Security team hoặc security owner | Chính sách test authn/authz, tenant isolation, credential và threat scenarios |
+| Service-owning team | Service unit, component, integration tests; provided/consumed contracts; fixing test failures |
+| Database/schema-owning team | Migration compatibility, permissions, and data risks; supporting repository tests |
+| Platform/Infrastructure | Test harnesses, ephemeral environments, networking, secrets, observability |
+| Business-journey-owning team | Defining E2E critical journeys and business outcomes to verify |
+| CI/Release owner | Ensuring test suites run, clear gate signals, canary deployments |
+| Security team or security owner | Authn/authz testing policies, tenant isolation, credentials, and threat scenarios |
 
-Quyền sở hữu có thể khác theo tổ chức, nhưng mọi test phải có người chịu trách nhiệm khi fail. Tránh tình huống một “E2E team” chung ôm toàn bộ lỗi từ nhiều service mà không có đường phân công cụ thể.
+Ownership varies by organization, but every test must have someone accountable when it fails. Avoid a shared "E2E team" absorbing failures from every service with no clear triage/assignment path.
 
-Khi phát hiện một bug production, ghi rõ:
-- Nguyên nhân thuộc rule, serialization, schema, async hay deployment?
-- Cấp test thấp nhất có thể tái hiện bug?
-- Contract hoặc E2E nào còn cần để ngăn lỗi kết hợp?
-- Ai là owner của kiểm chứng và cảnh báo lâu dài?
+When a production bug is found, record:
+- Is the root cause in a rule, serialization, schema, async behavior, or deployment?
+- What is the lowest test level that can reproduce the bug?
+- What contract or E2E check is still needed to prevent combined failures?
+- Who owns the verification and long-term alerting?
 
 ## 19. Anti-patterns
 
-**Chỉ dùng unit test rồi tuyên bố service sẵn sàng:** thiếu kiểm tra HTTP, migration, DB thật, broker và cấu hình deploy.
+**Using only unit tests and declaring the service ready:** misses HTTP, migrations, real DB, broker, and deployment configuration checks.
 
-**Dùng E2E cho mọi nhánh logic:** chậm, flaky, cần dữ liệu khó quản lý; khi lỗi không biết đặt breakpoint ở đâu.
+**Using E2E for every logic branch:** slow, flaky, hard-to-manage data; when it fails, you do not know where to put a breakpoint.
 
-**Mock mọi thứ ở integration test:** không chứng minh integration; đặt tên đúng là component/unit hoặc bổ sung dependency thật.
+**Mocking everything in integration tests:** does not prove integration; name it component/unit properly or add real dependencies.
 
-**Đòi service thật ở mọi component test:** biến component thành E2E, khiến team không chạy độc lập được.
+**Requiring real services in every component test:** turns component tests into E2E, preventing teams from running independently.
 
-**Kiểm tra SQL trên H2 rồi khẳng định tương thích PostgreSQL:** khác biệt về dialect, constraint và transaction có thể bỏ lọt bug. Dùng đúng DBMS cho rủi ro cần chứng minh.
+**Testing SQL on H2 and claiming PostgreSQL compatibility:** dialect, constraint, and transaction differences can let bugs slip through. Use the right DBMS for the risk being proven.
 
-**Dùng `Thread.sleep` để đồng bộ async:** test phụ thuộc tốc độ máy và tải CI; chờ điều kiện với deadline.
+**Using `Thread.sleep` for async synchronization:** makes tests dependent on machine speed and CI load; wait on a condition with a deadline.
 
-**Không kiểm tra authentication/tenant:** happy path có thể pass trong khi user khác đọc được dữ liệu qua IDOR.
+**Skipping authentication/tenant checks:** happy paths can pass while another user reads data via IDOR.
 
-**Dùng chung dữ liệu staging:** test tương tác lẫn nhau, cleanup có thể ảnh hưởng nghiệp vụ, kết quả không thể lặp lại.
+**Sharing staging data:** tests interfere with one another, cleanup can affect business state, results are irreproducible.
 
-**Quarantine test flaky vô thời hạn:** biến một dấu hiệu race thành vùng không ai chịu trách nhiệm; cần owner và lịch xử lý rõ.
+**Quarantining flaky tests indefinitely:** turns a race signal into an unowned zone; require a clear owner and remediation timeline.
 
-**Chỉ test từng service trên phiên bản mới nhất:** bỏ sót tương thích khi rolling deployment và phiên bản cũ/mới cùng tồn tại.
+**Only testing each service on its latest version:** misses compatibility during rolling deployments when old and new versions coexist.
 
-## 20. Ví dụ lập ma trận cho Order Service
+## 20. Example Matrix for Order Service
 
-Giả sử service có các endpoint `POST /orders`, `GET /orders/{id}` và event `OrderPlaced`:
+Suppose the service has `POST /orders`, `GET /orders/{id}` endpoints and an `OrderPlaced` event:
 
-| Kịch bản | Unit | Component | Integration | E2E |
+| Scenario | Unit | Component | Integration | E2E |
 | --- | :---: | :---: | :---: | :---: |
-| Tính tổng tiền và chiết khấu | ✓ |  |  |  |
-| Chặn item số lượng âm, HTTP 400 | ✓ | ✓ |  |  |
-| User thiếu quyền tạo đơn |  | ✓ |  | Một kịch bản đại diện |
-| Query order phải lọc tenant | ✓ policy | ✓ | ✓ DB constraint/query | Một kịch bản đại diện |
-| Unique order operation ID | ✓ rule |  | ✓ concurrent transaction | Một flow cần thiết |
-| Serialize `OrderPlaced` đúng schema |  | ✓ | ✓ broker |  |
-| Retry khi Kafka tạm unavailable | ✓ policy | ✓ | ✓ adapter |  |
-| Gateway routing sau deploy |  |  |  | ✓ |
-| Checkout xác nhận đơn xuyên services |  |  |  | ✓ |
-| Migration từ schema trước |  |  | ✓ | Smoke sau deploy |
+| Calculate total and discounts | ✓ |  |  |  |
+| Reject negative item quantity, HTTP 400 | ✓ | ✓ |  |  |
+| User lacks permission to create order |  | ✓ |  | One representative scenario |
+| Order query must filter by tenant | ✓ policy | ✓ | ✓ DB constraint/query | One representative scenario |
+| Unique order operation ID | ✓ rule |  | ✓ concurrent transaction | One required flow |
+| Serialize `OrderPlaced` to right schema |  | ✓ | ✓ broker |  |
+| Retry when Kafka temporarily unavailable | ✓ policy | ✓ | ✓ adapter |  |
+| Gateway routing after deploy |  |  |  | ✓ |
+| Checkout confirms order across services |  |  |  | ✓ |
+| Migration from previous schema |  |  | ✓ | Post-deploy smoke |
 
-Dấu ✓ không yêu cầu cùng một assertion được sao chép y hệt. Chẳng hạn unit test kiểm tra quy tắc tenant, integration test kiểm tra query thực không trả dữ liệu tenant khác, còn E2E đại diện kiểm tra toàn chuỗi identity propagation.
+A ✓ does not require copying the exact same assertion. For instance, unit tests check tenant rules, integration tests verify the real query returns no other tenant's data, and a representative E2E verifies full identity propagation.
 
-## 21. Bài tập thực hành
+## 21. Practice Exercises
 
-**Bài 1 — Phân cấp đúng.** Với bug “giảm giá VIP làm tròn sai 1 đồng”, “JSON thiếu currency”, “unique index không hoạt động trên PostgreSQL” và “Gateway định tuyến sai sau deploy”, hãy chọn cấp test thấp nhất phát hiện được từng bug và giải thích.
+**Exercise 1 — Right level placement.** Given the bugs "VIP discount rounds off by 1 VND," "JSON missing currency," "unique index not working on PostgreSQL," and "Gateway misrouting after deploy," choose the lowest test level that detects each bug and explain why.
 
-**Bài 2 — Thiết kế component test.** Viết kịch bản HTTP cho `POST /orders` khi Payment Port lần đầu timeout. Chỉ rõ đâu là xử lý thật trong service, đâu là stub, và assert kết quả nghiệp vụ nào.
+**Exercise 2 — Design a component test.** Write an HTTP scenario for `POST /orders` when Payment Port times out on the first call. Specify what is real processing in the service, what is stubbed, and what business outcome to assert.
 
-**Bài 3 — Tạo DB integration test.** Dùng Testcontainers PostgreSQL và migration thật; kiểm tra hai transaction đồng thời không thể tạo hai order có cùng idempotency key. Lưu ý thời điểm commit/flush.
+**Exercise 3 — Build a DB integration test.** Using Testcontainers PostgreSQL and real migrations, verify two concurrent transactions cannot create two orders with the same idempotency key. Note the timing of commit/flush.
 
-**Bài 4 — Async test.** Một consumer cập nhật trạng thái đơn sau event Kafka. Thiết kế chờ điều kiện tối đa 10 giây bằng polling, xác minh duplicate delivery không cập nhật hai lần và cleanup test data.
+**Exercise 4 — Async test.** A consumer updates order status after a Kafka event. Design waiting up to 10 seconds via polling, verify duplicate delivery does not update twice, and clean up test data.
 
-**Bài 5 — Contract compatibility.** Orders tiêu thụ JSON từ Payments. Lập hợp đồng cho field đang dùng, thử producer thêm field optional, xóa field bắt buộc và đổi enum. Chỉ ra khi nào provider verification phải fail.
+**Exercise 5 — Contract compatibility.** Orders consumes JSON from Payments. Define a contract for used fields, then test the producer adding an optional field, removing a required field, and changing an enum. Show when provider verification must fail.
 
-**Bài 6 — Tinh gọn pipeline.** Bộ E2E hiện có 300 test, mất 40 phút và thường flaky. Chọn những kịch bản nên chuyển xuống unit/component/integration, giữ lại các critical journeys và đề xuất gate theo pull request, staging, release.
+**Exercise 6 — Slim down the pipeline.** The current E2E suite has 300 tests, takes 40 minutes, and is frequently flaky. Select scenarios to push down to unit/component/integration, retain critical journeys, and propose gates for pull request, staging, and release.
 
-## 22. Ghi nhớ
+## 22. Key Takeaways
 
-- **Unit chứng minh logic nhỏ; component chứng minh một service; integration chứng minh ranh giới thật; E2E chứng minh hành trình xuyên hệ thống.**
-- Một test chỉ có thể xác nhận hành vi của những thành phần **thật** trong phạm vi nó quan sát.
-- **Contract testing** bảo vệ khả năng triển khai độc lập và tương thích phiên bản; nó bổ sung cho các cấp khác.
-- Đặt test ở **cấp thấp nhất vẫn đủ bằng chứng**, rồi chỉ nâng phạm vi cho rủi ro mạng, hạ tầng, phối hợp hoặc triển khai.
-- Với DB và broker, dùng implementation thật khi cần chứng minh constraint, transaction, schema và redelivery.
-- Với async, chờ **điều kiện cuối** trong deadline thay vì ngủ một khoảng cố định.
-- E2E nên ít nhưng đại diện cho những **hành trình nghiệp vụ quan trọng**, có dữ liệu độc lập và trace đủ để chẩn đoán.
-- Mục tiêu là **thời gian phản hồi nhanh, khả năng phát hiện lỗi thực và chi phí bảo trì hợp lý**, không phải một tỷ lệ test hình thức.
+- **Unit proves small logic; component proves a single service; integration proves real boundaries; E2E proves cross-system journeys.**
+- A test can only confirm the behavior of the **real** components within its observed scope.
+- **Contract testing** protects independent deployment and version compatibility; it complements the other levels.
+- Place tests at **the lowest level that still provides sufficient evidence**, escalating scope only for network, infrastructure, coordination, or deployment risks.
+- For DBs and brokers, use real implementations when proving constraints, transactions, schemas, and redelivery.
+- For async flows, wait on **final conditions** within a deadline rather than sleeping for a fixed interval.
+- E2E tests should be few but representative of **critical business journeys**, with isolated data and sufficient traces for diagnosis.
+- The goal is **fast feedback, real defect detection, and reasonable maintenance cost**, not a cosmetic test ratio.
 
-### Tham khảo
+### References
 
 - JUnit Jupiter User Guide: https://docs.junit.org/current/user-guide/
 - Spring Boot Testing Documentation: https://docs.spring.io/spring-boot/reference/testing/index.html
@@ -670,4 +670,4 @@ Dấu ✓ không yêu cầu cùng một assertion được sao chép y hệt. Ch
 - Consumer-Driven Contracts (Pact): https://docs.pact.io/
 - Google SRE — Testing for Reliability: https://sre.google/sre-book/testing-reliability/
 
-Tài liệu và ví dụ Spring Boot/JUnit trong bài mô tả các cách tiếp cận; khi áp dụng phải khớp phiên bản framework, dependency, cấu hình Gradle và hợp đồng thực tế của module.
+The Spring Boot/JUnit documentation and examples in this lesson illustrate general approaches; when applying them, match your module's actual framework version, dependencies, Gradle configuration, and contracts.

@@ -1,21 +1,21 @@
-# Xây heap từ dưới lên với chi phí tuyến tính
+# Bottom-Up Heap Construction in Linear Time
 
-Khi đã có một mảng chưa sắp xếp gồm n phần tử và muốn biến nó thành heap, có hai cách thường gặp: chèn từng phần tử vào heap đang rỗng, hoặc **xây heap từ dưới lên** (*bottom-up heap construction*). Cách thứ hai bắt đầu ở các nút cha cuối cùng, sửa từng cây con để thành heap, rồi đi ngược dần về gốc. Dù một lần sift-down có thể tốn O(log n), tổng chi phí của toàn bộ quá trình chỉ là **O(n)**.
+When given an unsorted array of n elements to turn into a heap, there are two common ways: insert each element into an initially empty heap, or **build the heap bottom-up** (*bottom-up heap construction*). The second method starts at the last parent nodes, repairs each subtree into a heap, and walks backward toward the root. Even though a single sift-down can take O(log n), the total cost of the entire process is only **O(n)**.
 
-Điểm dễ nhầm là: “n nút, mỗi nút có thể đi xuống O(log n)” không có nghĩa tổng thời gian là O(n log n). Hầu hết nút nằm gần lá nên chỉ có thể đi xuống một hoặc vài mức; chỉ một số rất ít nút gần gốc mới có thể đi xa. Khi cộng chi phí theo chiều cao từng nút, tổng là tuyến tính.
+A common pitfall is thinking "n nodes, each can move down O(log n), so total time is O(n log n)." Most nodes lie near the leaves and can move down only one or a few levels; only very few nodes near the root can travel far. Summing the cost by each node's height gives a linear total.
 
-Bài thuộc chương **Heap và hàng đợi ưu tiên** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; trọng tâm là **bất biến, thao tác và độ phức tạp thời gian/bộ nhớ**. Bài này giải thích biểu diễn heap bằng mảng, thuật toán bottom-up, chứng minh tính đúng, phân tích O(n), so sánh với chèn lặp và triển khai bằng Python.
+This lesson belongs to the **Heaps and Priority Queues** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds data-structure foundations through arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs; the focus is on **invariants, operations, and time/space complexity**. This lesson explains array representation of heaps, the bottom-up algorithm, correctness proofs, the O(n) analysis, comparison with repeated insertion, and Python implementation.
 
-## 1. Heap nhị phân và bất biến cần giữ
+## 1. Binary Heaps and the Invariants to Maintain
 
-Heap nhị phân (*binary heap*) là cây nhị phân hoàn chỉnh (*complete binary tree*) thỏa bất biến thứ tự giữa cha và con.
+A **binary heap** is a complete binary tree satisfying an ordering invariant between parent and children.
 
-Có hai dạng phổ biến:
+There are two common kinds:
 
-- **Max-heap:** khóa của mỗi nút cha lớn hơn hoặc bằng khóa của từng con. Gốc chứa phần tử lớn nhất.
-- **Min-heap:** khóa của mỗi nút cha nhỏ hơn hoặc bằng khóa của từng con. Gốc chứa phần tử nhỏ nhất.
+- **Max-heap:** each parent node's key is greater than or equal to each child's key. The root holds the largest element.
+- **Min-heap:** each parent node's key is less than or equal to each child's key. The root holds the smallest element.
 
-Ví dụ max-heap:
+Max-heap example:
 
 ~~~text
              90
@@ -25,37 +25,37 @@ Ví dụ max-heap:
        20  50  60  30
 ~~~
 
-Mỗi cạnh cha–con thỏa cha >= con. Tuy nhiên, heap **không phải mảng đã sắp xếp**: không có yêu cầu mọi phần tử bên trái nhỏ hơn hoặc lớn hơn mọi phần tử bên phải. Ta chỉ biết quan hệ ưu tiên cục bộ giữa cha và con.
+Every parent–child edge satisfies parent >= child. However, a heap **is not a sorted array**: there is no requirement that every element on the left be smaller or larger than every element on the right. We only know the local priority relationship between parent and child.
 
-### 1.1. Hai bất biến độc lập
+### 1.1. Two Independent Invariants
 
-Một binary heap phải giữ đồng thời:
+A binary heap must preserve simultaneously:
 
-1. **Shape invariant:** cây là complete binary tree; mọi mức trước mức cuối đầy, mức cuối được lấp từ trái sang phải.
-2. **Heap-order invariant:** max-heap có cha >= con; min-heap có cha <= con.
+1. **Shape invariant:** the tree is a complete binary tree; all levels before the last are full, and the last level is filled from left to right.
+2. **Heap-order invariant:** max-heap has parent >= child; min-heap has parent <= child.
 
-Khi biểu diễn bằng mảng liên tục, shape invariant được bảo đảm tự nhiên: các nút được đặt theo thứ tự level-order và không có lỗ ở giữa. Thuật toán heapify chủ yếu phải khôi phục heap-order.
+When represented in a contiguous array, the shape invariant is naturally satisfied: nodes are placed in level order with no gaps in between. The heapify algorithm primarily restores heap-order.
 
-## 2. Biểu diễn heap bằng mảng
+## 2. Array Representation of a Heap
 
-Với mảng đánh chỉ số từ 0, nút tại index i có:
+For a 0-based array, a node at index i has:
 
 \[
 left(i)=2i+1,\qquad right(i)=2i+2.
 \]
 
-Nếu i > 0, chỉ số cha là:
+If i > 0, the parent index is:
 
 \[
 parent(i)=\left\lfloor\frac{i-1}{2}\right\rfloor.
 \]
 
-Ví dụ:
+Example:
 
 ~~~text
-Mảng: [90, 70, 80, 20, 50, 60, 30]
+Array: [90, 70, 80, 20, 50, 60, 30]
 
-Chỉ số:  0   1   2   3   4   5   6
+Index:   0   1   2   3   4   5   6
 
                   90 (0)
                 /        \
@@ -64,84 +64,84 @@ Chỉ số:  0   1   2   3   4   5   6
           20 (3) 50 (4) 60 (5) 30 (6)
 ~~~
 
-Nhờ complete shape, ta không cần lưu con trỏ trái/phải cho từng nút. Quan hệ cha/con được tính bằng phép toán chỉ số O(1).
+Because of the complete shape, we do not need left/right pointers per node. Parent/child relations are computed via O(1) index arithmetic.
 
-### 2.1. Nút lá và nút trong cuối cùng
+### 2.1. Leaf Nodes and Last Internal Node
 
-Với mảng có n phần tử, các lá nằm ở những chỉ số từ:
+For an array of n elements, leaves occupy indices from:
 
 \[
 \left\lfloor\frac{n}{2}\right\rfloor
 \]
 
-đến n-1.
+to n-1.
 
-Vì vậy, nút trong cuối cùng có chỉ số:
+Therefore, the last internal node has index:
 
 \[
 last\_parent=\left\lfloor\frac{n}{2}\right\rfloor-1.
 \]
 
-Nếu n < 2, biểu thức này nhỏ hơn 0 và vòng lặp xây heap không chạy; mảng rỗng hoặc chỉ có một phần tử đã là heap.
+If n < 2, this expression is negative and the heap-building loop does not run; an empty or single-element array is already a heap.
 
-## 3. Ý tưởng xây heap từ dưới lên
+## 3. Bottom-Up Heap Construction Idea
 
-Giả sử mảng ban đầu chứa các phần tử bất kỳ:
+Suppose the initial array contains arbitrary elements:
 
 ~~~text
 [4, 10, 3, 5, 1]
 ~~~
 
-Ta không chèn từng phần tử từ đầu. Thay vào đó:
+Instead of inserting elements one by one from the start:
 
-1. Xem tất cả nút lá là heap hợp lệ một phần tử.
-2. Bắt đầu từ nút cha cuối cùng.
-3. Dùng sift-down để biến cây con gốc tại nút đó thành heap.
-4. Đi lùi về các nút cha trước đó cho tới gốc.
+1. Treat all leaf nodes as valid one-element heaps.
+2. Start from the last parent node.
+3. Use sift-down to turn the subtree rooted at that node into a heap.
+4. Walk backward through earlier parent nodes up to the root.
 
-Với mảng 0-based có n phần tử:
+For a 0-based array with n elements:
 
 ~~~text
 for i = floor(n / 2) - 1 downto 0:
     sift_down(i)
 ~~~
 
-Tại thời điểm xử lý index i, các cây con của i đã được xử lý trước đó. Vì thế chỉ cần đẩy giá trị tại i xuống đúng vị trí để khôi phục heap-order của cây con gốc i.
+When processing index i, i's subtrees have already been processed. Thus we only need to push the value at i down to its right place to restore heap-order for the subtree rooted at i.
 
-### 3.1. Ví dụ theo từng bước
+### 3.1. Step-by-Step Example
 
-Mảng đầu vào:
+Input array:
 
 ~~~text
 Index:  0   1   2   3   4
 Value: [4, 10, 3, 5, 1]
 ~~~
 
-Với n = 5, nút cha cuối cùng là floor(5/2)-1 = 1. Ta xử lý i = 1 trước, rồi i = 0.
+With n = 5, the last parent is `floor(5/2)-1 = 1`. We process `i = 1` first, then `i = 0`.
 
-**Bước 1 — i = 1**
+**Step 1 — i = 1**
 
-Nút 10 có hai con 5 và 1. Trong max-heap, 10 đã lớn hơn cả hai con, nên không cần đổi chỗ.
+Node 10 has two children 5 and 1. In a max-heap, 10 is already larger than both children, so no swap is needed.
 
 ~~~text
 [4, 10, 3, 5, 1]
 ~~~
 
-**Bước 2 — i = 0**
+**Step 2 — i = 0**
 
-Nút 4 có hai con 10 và 3. Chọn con lớn hơn là 10 rồi đổi chỗ:
+Node 4 has two children 10 and 3. Pick the larger child 10 and swap:
 
 ~~~text
 [10, 4, 3, 5, 1]
 ~~~
 
-Giá trị 4 đi xuống index 1. Tại đó, hai con là 5 và 1; chọn 5 và đổi chỗ:
+Value 4 moves down to index 1. There, its two children are 5 and 1; pick 5 and swap:
 
 ~~~text
 [10, 5, 3, 4, 1]
 ~~~
 
-Mảng cuối là max-heap:
+The final array is a max-heap:
 
 ~~~text
              10
@@ -151,60 +151,60 @@ Mảng cuối là max-heap:
         4   1
 ~~~
 
-Mỗi nút cha đều lớn hơn hoặc bằng các con.
+Every parent node is greater than or equal to its children.
 
-## 4. Sift-down: đưa một nút xuống vị trí hợp lệ
+## 4. Sift-Down: Moving a Node to a Valid Position
 
-Với max-heap, sift-down tại index i giả định hai cây con trái/phải đã là max-heap. Ta cần sửa quan hệ giữa nút i và các con.
+For a max-heap, sift-down at index i assumes the left and right subtrees are already max-heaps. We need to repair the relation between node i and its children.
 
-Quy tắc:
+Rule:
 
-1. Tìm con lớn nhất trong các con tồn tại.
-2. Nếu nút hiện tại >= con lớn nhất, dừng.
-3. Nếu không, đổi chỗ nút hiện tại với con lớn nhất.
-4. Tiếp tục sift-down ở vị trí mới của nút vừa đi xuống.
+1. Find the largest among existing children.
+2. If the current node >= largest child, stop.
+3. Otherwise, swap the current node with the largest child.
+4. Continue sift-down at the new position of the descending node.
 
 Pseudocode:
 
 ~~~text
 sift_down_max(a, i, n):
-    while i có ít nhất một con:
+    while i has at least one child:
         left = 2*i + 1
         right = left + 1
         largest = i
 
-        nếu left < n và a[left] > a[largest]:
+        if left < n and a[left] > a[largest]:
             largest = left
 
-        nếu right < n và a[right] > a[largest]:
+        if right < n and a[right] > a[largest]:
             largest = right
 
-        nếu largest == i:
-            dừng
+        if largest == i:
+            stop
 
         swap(a[i], a[largest])
         i = largest
 ~~~
 
-Trong mỗi vòng, nút đi xuống đúng một mức. Vì chiều cao binary heap là O(log n), một lần sift-down tốn O(log n) trong trường hợp xấu nhất.
+In each iteration, the node moves down one level. Since a binary heap has height O(log n), a single sift-down takes O(log n) in the worst case.
 
-### 4.1. Vì sao phải đổi với con lớn nhất?
+### 4.1. Why Must We Swap with the Largest Child?
 
-Giả sử max-heap có nút cha x và hai cây con đã là heap. Nếu x nhỏ hơn một hoặc cả hai con, ta cần đưa giá trị lớn nhất trong ba giá trị lên vị trí cha.
+Suppose a max-heap has parent node x and two subtrees that are already heaps. If x is smaller than one or both children, we must promote the largest of the three values to the parent position.
 
-Nếu đổi x với con nhỏ hơn trong khi con còn lại lớn hơn, nút cha mới vẫn nhỏ hơn con còn lại và heap-order tiếp tục sai. Đổi với con lớn nhất bảo đảm nút vừa đưa lên lớn hơn hoặc bằng cả hai con ở mức đó.
+Swapping x with the smaller child while the other child is larger leaves the new parent still smaller than the remaining child, keeping heap-order broken. Swapping with the largest child guarantees the promoted value is greater than or equal to both children at that level.
 
-Sau phép đổi, cây con ở vị trí cũ của x có thể chưa là heap vì x vừa được đưa xuống. Ta tiếp tục sửa đúng cây con ấy. Các cây con còn lại không bị thay đổi.
+After the swap, the subtree at x's new position may no longer be a heap because x just moved down into it. We continue repairing that single subtree. The other subtree is untouched.
 
-Với min-heap, quy tắc đối xứng: chọn con nhỏ nhất và đổi khi cha lớn hơn con đó.
+For a min-heap, the rule is symmetric: pick the smallest child and swap when the parent is larger than that child.
 
-## 5. Thuật toán build max-heap bottom-up
+## 5. Bottom-Up Build Max-Heap Algorithm
 
-Cài đặt lặp:
+Iterative implementation:
 
 ~~~python
 def sift_down_max(a, start, end):
-    # end là cận trên exclusive của vùng heap.
+    # end is the exclusive upper bound of the heap region.
     root = start
 
     while True:
@@ -228,18 +228,18 @@ def sift_down_max(a, start, end):
 def build_max_heap(a):
     n = len(a)
 
-    # Các nút từ n//2 tới n-1 là lá.
+    # Nodes from n//2 to n-1 are leaves.
     for start in range(n // 2 - 1, -1, -1):
         sift_down_max(a, start, n)
 
     return a
 ~~~
 
-Hàm sửa trực tiếp mảng đầu vào (*in-place*) và trả lại chính mảng đó. Nếu caller cần giữ nguyên mảng ban đầu, hãy truyền một bản sao.
+The function mutates the input array in place (*in-place*) and returns that same array. If the caller needs to preserve the original array, pass a copy.
 
-### 5.1. Cài đặt min-heap
+### 5.1. Min-Heap Implementation
 
-Min-heap chọn con nhỏ hơn thay vì con lớn hơn:
+A min-heap chooses the smaller child instead of the larger child:
 
 ~~~python
 def sift_down_min(a, start, end):
@@ -272,113 +272,113 @@ def build_min_heap(a):
     return a
 ~~~
 
-Cả hai thuật toán có cùng độ phức tạp O(n). Khác biệt chỉ là hướng so sánh và loại cực trị được đưa lên gốc.
+Both algorithms share the same O(n) complexity. The only differences are comparison direction and which extremum rises to the root.
 
-## 6. Vì sao phải đi từ dưới lên?
+## 6. Why Must We Go Bottom-Up?
 
-Giả sử ta xử lý gốc trước. Khi sift-down gốc, các cây con bên dưới có thể chưa là heap; đổi chỗ một nút xuống cây con chưa được sửa không bảo đảm kết thúc với một heap hợp lệ.
+Suppose we process the root first. When sifting down the root, the subtrees below may not yet be heaps; swapping a node into an unrepaired subtree does not guarantee ending with a valid heap.
 
-Bottom-up dùng thứ tự ngược level-order:
+Bottom-up uses reverse level-order:
 
-- Lá đã là heap vì cây chỉ có một nút.
-- Cha của lá được sửa sau khi các con đã là heap.
-- Cha của các cây con đã hợp lệ được sửa tiếp.
-- Cuối cùng gốc được sửa khi toàn bộ cây con trái/phải đã là heap.
+- Leaves are already heaps because a single-node tree is valid.
+- Parents of leaves are repaired after their children are heaps.
+- Parents of valid subtrees are repaired next.
+- Finally the root is repaired once both left and right subtrees are heaps.
 
-Đây là một lập luận quy nạp theo thứ tự xử lý.
+This is an inductive argument over processing order.
 
-### 6.1. Bất biến vòng lặp
+### 6.1. Loop Invariant
 
-Khi vòng lặp đang chuẩn bị xử lý index i, mọi nút có chỉ số lớn hơn i đã được xử lý nếu chúng là nút trong; các lá vốn đã là heap. Vì các con của i luôn có index lớn hơn i, hai cây con gốc tại left(i) và right(i) đều đã là heap.
+Right before the loop processes index i, every node with index greater than i has already been processed if it is an internal node; leaves are already heaps. Because i's children always have indices greater than i, both subtrees rooted at `left(i)` and `right(i)` are already heaps.
 
-Sau khi sift-down(i), cây con gốc tại i trở thành heap. Khi vòng lặp tiếp tục sang i-1, bất biến này vẫn đúng.
+After `sift_down(i)`, the subtree rooted at i becomes a heap. As the loop moves to `i-1`, this invariant continues to hold.
 
-Khi i = 0 được xử lý xong, toàn bộ mảng là max-heap.
+When `i = 0` finishes, the entire array is a max-heap.
 
-## 7. Chứng minh tính đúng đắn
+## 7. Proof of Correctness
 
-Có thể tách chứng minh thành hai phần: sift-down đúng khi các cây con đã là heap, và thứ tự bottom-up bảo đảm tiền đề đó.
+The proof splits into two parts: sift-down is correct when subtrees are already heaps, and bottom-up order guarantees that precondition.
 
-### 7.1. Sift-down khôi phục heap-order
+### 7.1. Sift-Down Restores Heap-Order
 
-Giả sử hai cây con của nút i đã là max-heap.
+Assume both subtrees of node i are already max-heaps.
 
-- Nếu a[i] >= cả hai con, quan hệ cha–con tại i đã đúng; hai cây con vẫn đúng, nên toàn cây con gốc i là heap.
-- Nếu a[i] nhỏ hơn con lớn nhất, đổi a[i] với con lớn nhất. Giá trị đưa lên vị trí i >= cả hai con, nên quan hệ ở i đúng.
-- Hai cây con vốn hợp lệ; sau đổi, chỉ cây con chứa giá trị a[i] có thể bị sai tại gốc mới. Tiếp tục sift-down ở đó.
-- Khi thuật toán dừng, nút đang xét không nhỏ hơn bất kỳ con nào. Các mức phía trên đã đúng và các cây con không bị ảnh hưởng đều hợp lệ.
+- If `a[i] >=` both children, the parent–child relation at i is already valid; both subtrees remain valid, so the entire subtree rooted at i is a heap.
+- If `a[i]` is smaller than the largest child, swap `a[i]` with the largest child. The promoted value at position i is `>=` both children, so the relation at i holds.
+- Both subtrees were valid; after swapping, only the subtree receiving `a[i]` can fail at its new root. Continue sifting down there.
+- When the algorithm stops, the current node is no smaller than any child. Levels above are already valid and untouched subtrees remain valid.
 
-Vì vậy, sau sift-down, cây con gốc tại i là max-heap.
+Therefore, after sift-down, the subtree rooted at i is a max-heap.
 
-### 7.2. Bottom-up cung cấp các cây con hợp lệ
+### 7.2. Bottom-Up Supplies Valid Subtrees
 
-Các nút lá không có con nên tự động là heap. Vòng lặp đi từ chỉ số lớn về nhỏ; con của i luôn có chỉ số lớn hơn i và đã được xử lý hoặc là lá. Do đó tiền đề của sift-down luôn đúng.
+Leaf nodes have no children, so they are automatically heaps. The loop runs from larger indices to smaller indices; children of i always have indices larger than i and have already been processed or are leaves. Thus the precondition of sift-down always holds.
 
-Khi xử lý xong gốc index 0, cây con gốc tại 0 là toàn bộ heap. Thuật toán đúng.
+When root index 0 finishes, the subtree rooted at 0 is the entire heap. The algorithm is correct.
 
-## 8. Vì sao tổng thời gian là O(n), không phải O(n log n)?
+## 8. Why Is Total Time O(n) Rather Than O(n log n)?
 
-Một lần sift-down có thể tốn O(log n), nhưng không phải mọi nút đều có thể đi xuống log n mức.
+A single sift-down can cost O(log n), yet not every node can travel down log n levels.
 
-- Gần một nửa số nút là lá: không cần sift-down.
-- Khoảng một phần tư số nút ở độ cao tối đa 1: chỉ có thể đi xuống một mức.
-- Khoảng một phần tám số nút ở độ cao tối đa 2.
-- Càng gần gốc, số nút càng ít dù mỗi nút có thể đi xa hơn.
+- Nearly half the nodes are leaves: zero sift-down work.
+- About a quarter of the nodes have height at most 1: can move down at most one level.
+- About an eighth of the nodes have height at most 2.
+- Closer to the root, fewer nodes exist even though each can travel farther.
 
-Gọi height(v) là số cạnh từ nút v tới lá sâu nhất trong cây con của nó. Chi phí sift-down tại v là O(height(v)+1). Tổng công việc:
+Let `height(v)` be the number of edges from node v to the deepest leaf in its subtree. Sift-down cost at v is `O(height(v)+1)`. Total work:
 
 \[
 T(n)=O\left(\sum_{v} (height(v)+1)\right).
 \]
 
-Trong complete binary tree, số nút có chiều cao h giảm theo cấp số nhân khi h tăng. Có thể chặn số nút chiều cao h bởi O(n/2^h). Vì thế:
+In a complete binary tree, the number of nodes of height h drops exponentially as h grows. We can bound the number of height-h nodes by `O(n/2^h)`. Therefore:
 
 \[
 T(n)=O\left(n\sum_{h\ge 0}\frac{h+1}{2^h}\right).
 \]
 
-Chuỗi:
+The series:
 
 \[
 \sum_{h\ge 0}\frac{h+1}{2^h}
 \]
 
-hội tụ về một hằng số. Do đó:
+converges to a constant. Hence:
 
 \[
 \boxed{T(n)=O(n)}.
 \]
 
-Đây là lý do cốt lõi của chi phí tuyến tính.
+This is the core reason for linear time.
 
-### 8.1. Cách nhìn bằng tổng chiều cao
+### 8.1. Total-Height Perspective
 
-Có một cách diễn giải tương đương: thay vì cộng số tầng theo từng lần gọi sift-down, hãy cộng tổng số mức mà mọi nút có thể bị đẩy xuống. Nút ở gần lá đóng góp rất ít; số nút ở gần gốc ít hơn theo cấp số nhân. Tổng chiều cao của các nút trong complete binary tree là O(n).
+There is an equivalent view: instead of summing levels per sift-down call, sum the total number of levels every node can possibly be pushed down. Nodes near leaves contribute very little; nodes near the root are exponentially fewer. The sum of node heights in a complete binary tree is O(n).
 
-Điều này không mâu thuẫn với chiều cao heap là O(log n). Chiều cao O(log n) là đường đi dài nhất; heapify làm việc trên **tất cả nút trong**, nhưng phần lớn nút có đường đi xuống rất ngắn.
+This does not contradict heap height being O(log n). Height O(log n) is the longest path; heapify runs over **all internal nodes**, most of which have very short downward paths.
 
-### 8.2. So sánh với chèn từng phần tử
+### 8.2. Comparison with Repeated Insertion
 
-Nếu bắt đầu từ heap rỗng và chèn n phần tử một lần:
+If starting from an empty heap and inserting n elements one at a time:
 
-- Mỗi lần push có thể sift-up O(log n).
-- Tổng worst-case là O(n log n).
+- Each push can sift up O(log n).
+- Worst-case total is O(n log n).
 
-Nếu mảng đã có sẵn và dùng bottom-up heapify:
+If the array is already present and bottom-up heapify is used:
 
-- Mỗi nút được xử lý tối đa một lần làm gốc sift-down.
-- Phần lớn nút chỉ đi xuống ít mức.
-- Tổng là O(n).
+- Each node is processed at most once as the root of a sift-down.
+- Most nodes move down only a few levels.
+- Total is O(n).
 
-| Cách xây heap | Tổng thời gian worst-case | Bộ nhớ phụ |
+| Build Method | Worst-Case Total Time | Auxiliary Space |
 | --- | --- | --- |
-| Chèn lần lượt n phần tử | O(n log n) | O(1) nếu in-place |
-| Bottom-up heapify | O(n) | O(1) với sift-down lặp |
-| Bottom-up heapify đệ quy | O(n) | O(log n) call stack tối đa |
+| Insert n elements sequentially | O(n log n) | O(1) if in-place |
+| Bottom-up heapify | O(n) | O(1) with iterative sift-down |
+| Recursive bottom-up heapify | O(n) | O(log n) max call stack |
 
-Chèn từng phần tử vẫn hữu ích khi dữ liệu đến từng phần tử theo thời gian và cần duy trì heap sau mỗi lần nhận. Bottom-up phù hợp khi đã có toàn bộ mảng và muốn xây heap một lần.
+Sequential insertion remains useful when data arrives one element at a time and the heap must stay valid after each arrival. Bottom-up fits when the whole array is ready and we want to build a heap once.
 
-## 9. Ví dụ đầy đủ: từ mảng bất kỳ tới max-heap
+## 9. Complete Example: Arbitrary Array to Max-Heap
 
 ~~~python
 data = [4, 10, 3, 5, 1]
@@ -390,7 +390,7 @@ assert all(heap[(i - 1) // 2] >= heap[i]
            for i in range(1, len(heap)))
 ~~~
 
-Kiểm tra bất biến bằng vòng lặp:
+Checking the invariant with a loop:
 
 ~~~python
 def is_max_heap(a):
@@ -409,22 +409,22 @@ def is_min_heap(a):
     return True
 ~~~
 
-Validator kiểm tra từng cạnh cha–con. Với heap nhị phân, điều kiện cục bộ này chính là heap-order invariant; không cần kiểm tra mọi cặp nút.
+The validator checks each parent–child edge. For a binary heap, this local condition is the heap-order invariant; there is no need to check every pair of nodes.
 
-### 9.1. Kiểm tra shape khi biểu diễn bằng mảng
+### 9.1. Checking Shape in an Array Representation
 
-Nếu heap được lưu bằng một list liên tục không có lỗ, shape invariant được thỏa tự nhiên. Nếu implementation dùng cấu trúc node hoặc mảng có capacity và size riêng, cần xác minh:
+When the heap is stored as a contiguous list without gaps, the shape invariant holds naturally. If an implementation uses node objects or an array with separate capacity and size, verify:
 
-- Mọi index logic từ 0 đến size-1 đều chứa đúng một nút.
-- Không có child index hợp lệ nằm ngoài size.
-- Không có node bị tham chiếu từ nhiều vị trí.
-- Nếu có parent pointer, chỉ số cha phải khớp công thức.
+- Every logical index from 0 to size-1 contains exactly one node.
+- No valid child index lies outside size.
+- No node is referenced from multiple positions.
+- If parent pointers exist, parent indices match the formula.
 
-## 10. Heapify tổng quát và xử lý khóa bằng nhau
+## 10. General Heapify and Handling Equal Keys
 
-Ví dụ trước dùng số nguyên có thể so sánh. Với object, cần một khóa ưu tiên hoặc comparator ổn định.
+The previous examples use comparable integers. For objects, a priority key or stable comparator is needed.
 
-Ví dụ task có trường priority:
+For example, tasks with a `priority` field:
 
 ~~~python
 tasks = [
@@ -434,17 +434,17 @@ tasks = [
 ]
 ~~~
 
-Có thể heapify trên một mảng tuple (priority, sequence, task) để xác định thứ tự khi priority bằng nhau. Nếu payload không so sánh được, sequence là tie-breaker an toàn.
+You can heapify an array of `(priority, sequence, task)` tuples to define ordering when priorities tie. If payloads are incomparable, `sequence` is a safe tie-breaker.
 
-Heap thường cho phép phần tử có priority bằng nhau. Bất biến max-heap là cha >= con, không nhất thiết nghiêm ngặt. Nếu hai phần tử bằng nhau, không cần đổi chỗ chỉ vì bằng nhau.
+Heaps generally allow elements with equal priority. The max-heap invariant is `parent >= child`, not necessarily strict. When two elements are equal, no swap is needed solely for equality.
 
-### 10.1. Không giả định heapify ổn định
+### 10.1. Do Not Assume Heapify Is Stable
 
-Bottom-up heapify không bảo đảm giữ thứ tự ban đầu giữa các phần tử có khóa ưu tiên bằng nhau. Nếu cần FIFO trong cùng mức ưu tiên, phải đưa sequence number vào khóa so sánh. Không thể dựa vào vị trí ban đầu để mong heap tự giữ ổn định.
+Bottom-up heapify does not guarantee preserving initial order among elements with equal priority keys. If FIFO order within the same priority level is required, include a sequence number in the comparison key. Do not rely on initial positions hoping the heap will preserve stability automatically.
 
-## 11. Dùng heapify trong Python heapq
+## 11. Using heapify in Python heapq
 
-Thư viện chuẩn Python cung cấp heapq.heapify(list), biến list thành **min-heap tại chỗ** với chi phí tuyến tính O(n).
+The Python standard library provides `heapq.heapify(list)`, converting a list into a **min-heap in place** in linear O(n) time.
 
 ~~~python
 import heapq
@@ -457,70 +457,70 @@ assert all(values[(i - 1) // 2] <= values[i]
            for i in range(1, len(values)))
 ~~~
 
-Sau đó:
+Afterward:
 
-- heap[0] là phần tử nhỏ nhất.
-- heapq.heappush(heap, x) thêm phần tử.
-- heapq.heappop(heap) lấy phần tử nhỏ nhất.
-- heapq.heappushpop và heapq.heapreplace kết hợp thao tác thêm/lấy theo semantics riêng.
+- `heap[0]` is the smallest element.
+- `heapq.heappush(heap, x)` adds an element.
+- `heapq.heappop(heap)` extracts the smallest element.
+- `heapq.heappushpop` and `heapq.heapreplace` combine push/pop with distinct semantics.
 
-Không nên kiểm tra rằng list sau heapify đã được sắp tăng dần. Chỉ cần mỗi cha <= con. Nhiều mảng khác nhau đều có thể là biểu diễn hợp lệ của cùng một tập phần tử.
+Do not assert that the list after `heapify` is sorted ascending. It only needs every parent `<=` child. Many distinct arrays can validly represent the same collection of elements.
 
-### 11.1. Max-heap với heapq
+### 11.1. Max-Heap with heapq
 
-Các phiên bản Python truyền thống dùng min-heap. Một cách phổ biến để mô phỏng max-heap với số có thể đổi dấu là lưu -priority. Với object hoặc khóa phức tạp, dùng wrapper comparator hoặc API max-heap nếu phiên bản Python đang dùng cung cấp. Không nên giả định mọi phiên bản runtime đều có cùng API max-heap.
+Traditional Python versions use a min-heap. A common way to simulate a max-heap with negatable numbers is storing `-priority`. For objects or complex keys, use a comparator wrapper or max-heap API if your Python version provides one. Do not assume every runtime version provides the same max-heap API.
 
-## 12. Độ phức tạp thời gian và bộ nhớ
+## 12. Time and Space Complexity
 
-| Công việc | Thời gian | Bộ nhớ phụ |
+| Task | Time | Auxiliary Space |
 | --- | --- | --- |
-| Tìm nút trong mảng heap | O(n) nếu tìm khóa tùy ý | O(1) |
-| Sift-down một nút | O(log n) worst-case | O(1) bản lặp |
-| Bottom-up build heap | O(n) | O(1) bản lặp |
-| Chèn lần lượt n phần tử | O(n log n) worst-case | O(1) nếu in-place |
-| Kiểm tra heap-order | O(n) | O(1) |
-| Pop phần tử gốc | O(log n) | O(1) |
-| Peek phần tử gốc | O(1) | O(1) |
+| Search node in heap array | O(n) for arbitrary key search | O(1) |
+| Sift-down one node | O(log n) worst-case | O(1) iterative |
+| Bottom-up build heap | O(n) | O(1) iterative |
+| Sequentially insert n elements | O(n log n) worst-case | O(1) if in-place |
+| Check heap-order | O(n) | O(1) |
+| Pop root element | O(log n) | O(1) |
+| Peek root element | O(1) | O(1) |
 
-Heapify in-place không cần tạo node mới hoặc mảng phụ; chỉ đổi chỗ các phần tử trong mảng. Nếu tạo bản sao để giữ nguyên input, bộ nhớ phụ tăng lên O(n) cho bản sao.
+In-place heapify needs no new nodes or auxiliary arrays; it only swaps elements inside the array. If a copy is made to keep the input intact, auxiliary space grows to O(n) for the copy.
 
-### 12.1. Chi phí so sánh và chi phí di chuyển
+### 12.1. Comparison Cost and Move Cost
 
-O(n) giả định phép so sánh và phép đổi chỗ là O(1). Nếu khóa là object lớn, comparator tốn chi phí hoặc thao tác swap phải di chuyển payload lớn, thời gian thực tế còn phụ thuộc các chi phí đó. Có thể heapify trên các chỉ số hoặc tuple khóa gọn để giảm di chuyển dữ liệu lớn.
+O(n) assumes comparisons and swaps are O(1). If keys are large objects, comparators are expensive, or swaps move heavy payloads, actual runtime also depends on those costs. You can heapify indices or compact key tuples to reduce moving large payloads.
 
-## 13. Các lỗi thường gặp
+## 13. Common Mistakes
 
-1. **Bắt đầu từ gốc rồi đi xuống.** Các cây con chưa phải heap, nên tiền đề của sift-down không đúng.
-2. **Dùng sai chỉ số nút cha cuối cùng.** Với 0-based, phải bắt đầu ở n//2 - 1.
-3. **Xử lý cả lá như nút trong.** Không cần; lá tự động là heap.
-4. **Chọn con nhỏ hơn khi xây max-heap.** Phải đổi với con lớn nhất để đưa cực đại lên.
-5. **Chọn con lớn hơn khi xây min-heap.** Phải đổi với con nhỏ nhất.
-6. **Dừng sau một lần swap.** Nút vừa đi xuống có thể vẫn vi phạm với các con mới.
-7. **Quên kiểm tra right < n.** Nút cuối có thể chỉ có con trái.
-8. **Dùng điều kiện dừng sai khi hai khóa bằng nhau.** Heap cho phép cha bằng con; không cần đổi chỗ.
-9. **Nhầm heap-order với mảng đã sắp xếp.** Các nút cùng tầng hoặc hai nhánh không có thứ tự toàn cục.
-10. **Kết luận heapify là O(n log n) vì có n lần sift-down.** Mỗi lần có chi phí theo chiều cao nút, phần lớn là hằng số nhỏ; tổng O(n).
-11. **Dùng heapify khi dữ liệu vẫn đang đến từng phần tử.** Nếu cần heap hợp lệ sau mỗi lần nhận, push từng phần tử phù hợp hơn.
-12. **Quên heapify sau khi thay đổi trực tiếp nhiều phần tử.** Nếu sửa giá trị trong mảng tùy ý, heap-order có thể bị phá; cần sửa lại hoặc xây lại heap.
-13. **Giả định heapify ổn định với khóa bằng nhau.** Cần tie-breaker nếu thứ tự bằng ưu tiên có ý nghĩa.
-14. **Dùng heapq rồi kiểm tra list tăng dần.** Chỉ heap-order mới được bảo đảm.
+1. **Starting at the root and moving down.** Subtrees are not yet heaps, so sift-down's precondition fails.
+2. **Wrong index for the last parent.** With 0-based indexing, start at `n//2 - 1`.
+3. **Processing leaves as internal nodes.** Unnecessary; leaves are automatically heaps.
+4. **Picking the smaller child when building a max-heap.** Must swap with the largest child to bring the maximum upward.
+5. **Picking the larger child when building a min-heap.** Must swap with the smallest child.
+6. **Stopping after one swap.** The descending node may still violate order with its new children.
+7. **Forgetting to check `right < n`.** The last internal node may have only a left child.
+8. **Wrong stopping condition on equal keys.** Heaps permit parent equal to child; no swap needed.
+9. **Confusing heap-order with a sorted array.** Nodes on the same level or across two branches have no global order.
+10. **Concluding heapify is O(n log n) because there are n sift-downs.** Each call's cost depends on node height, which is a small constant for most nodes; total is O(n).
+11. **Using heapify when data arrives one element at a time.** If a valid heap is needed after every arrival, pushing element by element fits better.
+12. **Forgetting to re-heapify after directly mutating many elements.** Arbitrary in-array edits can break heap-order; repair or rebuild the heap.
+13. **Assuming heapify is stable on equal keys.** Add a tie-breaker if equal-priority order matters.
+14. **Calling `heapq.heapify` and asserting the list is ascending.** Only heap-order is guaranteed.
 
-## 14. Kiểm thử với các trường hợp biên
+## 14. Testing with Edge Cases
 
-Nên kiểm thử:
+Test:
 
-- Mảng rỗng.
-- Mảng một phần tử.
-- Hai phần tử theo cả hai thứ tự.
-- Mảng đã là heap.
-- Mảng đã sắp tăng hoặc giảm.
-- Nhiều phần tử bằng nhau.
-- Giá trị âm và dương.
-- Kích thước lẻ và chẵn.
-- Nút cuối chỉ có con trái.
-- Dữ liệu lớn có phân bố ngẫu nhiên.
+- Empty array.
+- Single-element array.
+- Two elements in both orders.
+- Array already forming a heap.
+- Array already sorted ascending or descending.
+- Many equal elements.
+- Negative and positive values.
+- Odd and even lengths.
+- Last internal node having only a left child.
+- Large randomly distributed data.
 
-Một helper kiểm thử cả heap-order và bảo toàn phần tử:
+A test helper checking both heap-order and element preservation:
 
 ~~~python
 def test_build_max_heap(build_max_heap):
@@ -544,11 +544,11 @@ def test_build_max_heap(build_max_heap):
         assert len(result) == len(original)
 ~~~
 
-Điều kiện sorted(result) == sorted(original) xác nhận không mất hoặc nhân đôi phần tử. Nó không kiểm tra thứ tự heap; is_max_heap kiểm tra riêng bất biến cha–con.
+The condition `sorted(result) == sorted(original)` confirms no elements were lost or duplicated. It does not check heap order; `is_max_heap` checks the parent–child invariant separately.
 
-### 14.1. Kiểm tra tính đúng với mô hình tham chiếu
+### 14.1. Verifying Correctness Against a Reference Model
 
-Một cách khác là sau heapify, liên tục pop max và so sánh với danh sách đã sắp giảm dần:
+Another approach is to heapify, repeatedly pop max, and compare with a descending sorted list:
 
 ~~~python
 def drain_max_heap(heap):
@@ -568,79 +568,79 @@ heap = build_max_heap(original.copy())
 assert drain_max_heap(heap) == sorted(original, reverse=True)
 ~~~
 
-Đây là kiểm tra tích hợp heapify với pop. Phần pop ở đây dùng chính hàm sift-down max đã xây dựng.
+This serves as an integration test of heapify with pop. The pop step here uses the same max sift-down function built earlier.
 
-## 15. Khi nào nên dùng bottom-up heapify?
+## 15. When Should You Use Bottom-Up Heapify?
 
-Dùng bottom-up khi:
+Use bottom-up when:
 
-- Toàn bộ dữ liệu đã có trong một mảng.
-- Cần tạo priority queue ban đầu từ batch dữ liệu.
-- Cần biến một list chưa sắp xếp thành heap tại chỗ.
-- Cần khởi tạo heap cho heap sort.
-- Cần dựng heap từ dữ liệu đọc theo lô.
+- All data is already in an array.
+- Creating an initial priority queue from a batch of data.
+- Turning an unsorted list into a heap in place.
+- Initializing the heap for heapsort.
+- Building a heap from batch-loaded data.
 
-Dùng push từng phần tử khi:
+Use element-by-element push when:
 
-- Dữ liệu đến từng phần tử và cần heap hợp lệ sau mỗi lần nhận.
-- Mỗi lần thêm cần phản hồi ngay.
-- Không có sẵn toàn bộ batch để heapify.
+- Data arrives one element at a time and a valid heap is needed after every arrival.
+- Each insertion requires immediate response.
+- The full batch is not available to heapify at once.
 
-Nếu nhận một batch mới sau khi heap đã tồn tại, có thể cân nhắc append cả batch rồi heapify lại O(n+m), hoặc push từng phần tử O(m log(n+m)). Lựa chọn phụ thuộc kích thước batch và tần suất cập nhật.
+If a new batch arrives after a heap already exists, consider appending the whole batch and re-heapifying in O(n+m), or pushing each item in O(m log(n+m)). The choice depends on batch size and update frequency.
 
-## 16. Bài tập tự luyện và gợi ý
+## 16. Practice Exercises and Hints
 
-**Bài 1.** Với mảng 0-based có 11 phần tử, nút cha cuối cùng có index nào? Những index nào là lá?
+**Exercise 1.** In a 0-based array of 11 elements, what is the index of the last parent node? Which indices are leaves?
 
-*Gợi ý:* last_parent = 11//2 - 1 = 4; các lá nằm từ index 5 tới 10.
+*Hint:* `last_parent = 11//2 - 1 = 4`; leaves run from index 5 to 10.
 
-**Bài 2.** Vì sao bottom-up xử lý index giảm dần từ n//2-1 về 0?
+**Exercise 2.** Why does bottom-up process indices downward from `n//2-1` to `0`?
 
-*Gợi ý:* Con luôn có index lớn hơn cha. Khi xử lý cha, các cây con đã là heap hoặc là lá.
+*Hint:* Children always have larger indices than their parent. When processing a parent, its subtrees are already heaps or leaves.
 
-**Bài 3.** Sift-down max-heap có nút cha 4, hai con 9 và 7. Nên đổi với nút nào? Vì sao?
+**Exercise 3.** Sift-down a max-heap node with parent 4 and children 9 and 7. Which node should swap, and why?
 
-*Gợi ý:* Đổi với 9. Nếu đổi với 7, cha mới 7 vẫn nhỏ hơn con 9 và bất biến tiếp tục sai.
+*Hint:* Swap with 9. Swapping with 7 leaves the new parent 7 still smaller than child 9, keeping the invariant broken.
 
-**Bài 4.** Vì sao heapify một mảng 1 triệu phần tử vẫn có thể O(n) dù sift-down ở gốc có thể O(log n)?
+**Exercise 4.** Why can heapifying a 1-million-element array still be O(n) even though sift-down at the root can be O(log n)?
 
-*Gợi ý:* Chỉ một số rất ít nút ở gần gốc có chiều cao lớn; đa số nút gần lá chỉ đi xuống 0 hoặc vài mức.
+*Hint:* Very few nodes near the root have large height; most nodes near the leaves move down 0 or only a few levels.
 
-**Bài 5.** So sánh O(n) của bottom-up với O(n log n) của chèn n phần tử. Khi nào mỗi cách phù hợp?
+**Exercise 5.** Compare O(n) of bottom-up with O(n log n) of inserting n elements. When does each fit?
 
-*Gợi ý:* Bottom-up khi có toàn bộ batch; repeated push khi dữ liệu đến dần và cần duy trì heap sau mỗi lần thêm.
+*Hint:* Bottom-up when the entire batch is available; repeated push when data arrives incrementally and the heap must stay valid after each addition.
 
-**Bài 6.** Mảng sau heapify có bắt buộc tăng dần hoặc giảm dần không?
+**Exercise 6.** Must an array after heapify be ascending or descending?
 
-*Gợi ý:* Không. Nó chỉ phải thỏa quan hệ cha–con của min-heap hoặc max-heap.
+*Hint:* No. It only needs to satisfy the parent–child relationship of a min-heap or max-heap.
 
-**Bài 7.** Nếu hai con bằng nhau và cùng lớn nhất trong max-heap, có bắt buộc chọn con trái không?
+**Exercise 7.** If two children are equal and tied for largest in a max-heap, must we pick the left child?
 
-*Gợi ý:* Không. Chọn trái hoặc phải đều hợp lệ nếu comparator coi chúng bằng nhau; kết quả hình dạng có thể khác nhưng heap-order vẫn đúng.
+*Hint:* No. Picking left or right is equally valid if the comparator treats them as equal; the resulting layout may differ while heap-order remains valid.
 
-**Bài 8.** Vì sao phải kiểm tra right < n trước khi đọc a[right]?
+**Exercise 8.** Why must we check `right < n` before reading `a[right]`?
 
-*Gợi ý:* Nút cuối có thể chỉ có con trái; index right có thể vượt vùng mảng hợp lệ.
+*Hint:* The last parent may have only a left child; `right` may exceed the valid array range.
 
-**Bài 9.** Viết bất biến vòng lặp của build_max_heap trước khi xử lý index i.
+**Exercise 9.** State the loop invariant of `build_max_heap` right before processing index i.
 
-*Gợi ý:* Mọi cây con có gốc tại nút có index lớn hơn i đã là max-heap; lá tự động thỏa.
+*Hint:* Every subtree rooted at a node with index greater than i is already a max-heap; leaves satisfy this automatically.
 
-**Bài 10.** Nếu cần FIFO giữa các task cùng priority, heapify có bảo đảm giữ thứ tự đầu vào không? Cần làm gì?
+**Exercise 10.** If FIFO order is needed among tasks with equal priority, does heapify guarantee preserving input order? What should you do?
 
-*Gợi ý:* Không. Thêm sequence number vào khóa so sánh để tạo thứ tự xác định giữa các task cùng priority.
+*Hint:* No. Add a sequence number to the comparison key to establish deterministic order among equal-priority tasks.
 
-## 17. Ghi nhớ trọng tâm
+## 17. Key Takeaways
 
-- Binary heap giữ **complete shape** và **heap-order**; max-heap đặt cực đại ở gốc, min-heap đặt cực tiểu ở gốc.
-- Với mảng 0-based, left = 2i+1, right = 2i+2, parent = floor((i-1)/2).
-- Các lá bắt đầu từ index n//2; nút trong cuối cùng là n//2-1.
-- Bottom-up heapify xử lý các nút cha từ n//2-1 về 0, dùng sift-down để sửa từng cây con.
-- Khi xử lý một nút, hai cây con đã là heap; chọn con ưu tiên hơn để đổi chỗ và tiếp tục đi xuống.
-- Một lần sift-down có thể O(log n), nhưng tổng chiều cao của các nút trong complete tree là O(n), nên xây heap bottom-up là **O(n)**.
-- Chèn lần lượt n phần tử có worst-case O(n log n); bottom-up phù hợp khi toàn bộ mảng đã sẵn.
-- Bản lặp in-place dùng O(1) bộ nhớ phụ; bản đệ quy dùng stack O(log n).
-- Heapify không sắp xếp mảng và không bảo đảm ổn định với phần tử bằng ưu tiên; dùng sequence tie-breaker nếu cần FIFO.
-- Kiểm thử cần xác minh cả heap-order và bảo toàn tập phần tử, không so sánh kết quả với một mảng đã sắp như thể heap là sorted array.
+- A binary heap maintains **complete shape** and **heap-order**; a max-heap puts the maximum at the root, a min-heap puts the minimum at the root.
+- For a 0-based array, `left = 2i+1`, `right = 2i+2`, `parent = floor((i-1)/2)`.
+- Leaves start at index `n//2`; the last internal node is `n//2-1`.
+- Bottom-up heapify processes parent nodes from `n//2-1` down to `0`, using sift-down to repair each subtree.
+- When processing a node, both subtrees are already heaps; swap with the higher-priority child and continue downward.
+- A single sift-down can take O(log n), yet total node height in a complete tree is O(n), so bottom-up heap construction is **O(n)**.
+- Sequential insertion of n elements takes O(n log n) worst-case; bottom-up fits when the whole array is already available.
+- Iterative in-place build uses O(1) auxiliary space; recursive build uses O(log n) stack space.
+- Heapify neither sorts the array nor preserves stability among equal-priority items; use a sequence tie-breaker if FIFO is required.
+- Tests should verify both heap-order and element preservation, never comparing the result to a sorted array as if a heap were sorted.
 
-Khi cần xây priority queue từ một batch dữ liệu, hãy nhìn vào vị trí các lá và nút cha cuối cùng: bắt đầu ở nút cha cuối, sửa các cây con nhỏ trước rồi mới tới gốc. Thứ tự bottom-up bảo đảm mỗi lần sift-down làm việc trên các cây con đã hợp lệ; tổng công việc tuyến tính vì phần lớn nút chỉ cách lá một vài bước.
+When building a priority queue from a batch of data, look to the leaf boundary and last parent: start at the last parent, repair small subtrees first, and work up to the root. Bottom-up order guarantees every sift-down operates on valid subtrees; total work is linear because most nodes are only a few steps from the leaves.

@@ -1,34 +1,34 @@
-# Nhận diện mã nguồn, tài nguyên và cấu hình làm đầu vào build
+# Identifying Source Code, Resources, and Configuration as Build Inputs
 
-Một build chỉ có thể tạo ra kết quả đáng tin cậy khi Gradle biết những dữ liệu nào tham gia tạo nên kết quả đó. Với một dự án Java, các dữ liệu này thường gồm mã nguồn, tài nguyên, tệp cấu hình, dependency, phiên bản công cụ và một số giá trị môi trường. Nếu bỏ sót một đầu vào, build có thể không chạy lại khi dữ liệu thay đổi, tạo artifact cũ hoặc cho kết quả khác nhau giữa máy lập trình viên và CI.
+A build can only produce reliable results when Gradle knows which data participates in creating those results. For a Java project, this data typically includes source code, resources, configuration files, dependencies, tool versions, and certain environment values. If an input is missed, the build may fail to re-run when data changes, produce stale artifacts, or yield different results between a developer's machine and CI.
 
-Vì vậy, trước khi tối ưu build hoặc viết custom task, cần nhận diện đúng **đầu vào build (build inputs)**. Đây là những dữ liệu có ảnh hưởng đến việc Gradle cấu hình build, thực thi task hoặc tạo artifact. Mỗi loại đầu vào có vị trí, vai trò và cách theo dõi khác nhau.
+Therefore, before optimizing a build or writing a custom task, it is necessary to properly identify **build inputs**. These are the data that affect how Gradle configures the build, executes tasks, or produces artifacts. Each type of input has a different location, role, and tracking mechanism.
 
-## 1. Đầu vào build là gì?
+## 1. What Are Build Inputs?
 
-Đầu vào build là dữ liệu mà quá trình build đọc hoặc sử dụng để quyết định công việc cần thực hiện và tạo ra kết quả. Có thể chia chúng thành hai nhóm lớn:
+Build inputs are the data that the build process reads or uses to decide what work needs to be performed and to produce outputs. They can be divided into two broad groups:
 
-- **Đầu vào cấu hình build:** ảnh hưởng đến cách Gradle cấu hình project, đăng ký task, tạo task graph, chọn plugin, dependency, toolchain hoặc quy tắc build.
-- **Đầu vào của task:** dữ liệu mà một task cụ thể đọc để thực hiện công việc và tạo output.
+- **Build configuration inputs:** affect how Gradle configures the project, registers tasks, constructs the task graph, and selects plugins, dependencies, toolchains, or build rules.
+- **Task inputs:** data that a specific task reads to perform its work and produce outputs.
 
-Hai nhóm có liên hệ với nhau nhưng không hoàn toàn giống nhau. Ví dụ, `build.gradle` có thể cấu hình task `compileJava`, source set và dependency. Đây là đầu vào cấu hình. Những tệp `.java` trong source directory là đầu vào trực tiếp của task biên dịch. Gradle cần theo dõi cả cấu hình lẫn dữ liệu nguồn để quyết định build phải làm gì.
+The two groups are related, though not entirely identical. For example, `build.gradle` can configure the `compileJava` task, source sets, and dependencies. That is a configuration input. The `.java` files in the source directory are direct inputs of the compilation task. Gradle needs to track both configuration and source data to determine what the build must do.
 
-Một ví dụ đơn giản:
+A simple example:
 
 ```text
-Mã nguồn Java ───────────────┐
-Tài nguyên ──────────────────┤
-Dependency ──────────────────┤
-JDK / compiler options ──────┼──> Gradle tasks ───> class files / JAR
-Build scripts / properties ─┤
-Gradle và plugin versions ───┘
+Java source code ─────────────┐
+Resources ────────────────────┤
+Dependencies ─────────────────┤
+JDK / compiler options ───────┼──> Gradle tasks ───> class files / JAR
+Build scripts / properties ───┤
+Gradle and plugin versions ───┘
 ```
 
-Đầu vào không chỉ là tệp nằm trong `src/`. Một giá trị cấu hình, một dependency đã khai báo, phiên bản JDK hoặc một biến môi trường cũng có thể ảnh hưởng kết quả build.
+Inputs are not just files located inside `src/`. A configuration value, a declared dependency, a JDK version, or an environment variable can also affect the build result.
 
-## 2. Mã nguồn là đầu vào trực tiếp của quá trình biên dịch
+## 2. Source Code as a Direct Input to Compilation
 
-Trong một dự án Java thông thường, mã nguồn chính nằm trong `src/main/java`, còn mã nguồn kiểm thử nằm trong `src/test/java`.
+In a typical Java project, main source code resides in `src/main/java`, while test source code resides in `src/test/java`.
 
 ```text
 project/
@@ -45,20 +45,20 @@ project/
 └── settings.gradle
 ```
 
-Java Plugin tạo các source set mặc định:
+The Java Plugin creates default source sets:
 
-- `main` chứa mã nguồn và tài nguyên dùng để tạo ứng dụng hoặc thư viện chính.
-- `test` chứa mã nguồn và tài nguyên phục vụ kiểm thử, đồng thời sử dụng output và dependency phù hợp của source set chính.
+- `main` contains the source code and resources used to build the main application or library.
+- `test` contains the source code and resources for testing, while using the appropriate outputs and dependencies of the main source set.
 
-Các tệp `.java` trong source directory là đầu vào của task biên dịch tương ứng. Khi một tệp nguồn thay đổi, Gradle có thể xác định task biên dịch cần thực hiện lại. Với incremental compilation, compiler và Gradle có thể giới hạn phạm vi biên dịch lại tùy loại thay đổi và quan hệ giữa các lớp.
+The `.java` files in a source directory are inputs to the corresponding compilation task. When a source file changes, Gradle can determine that the compilation task needs to re-run. With incremental compilation, the compiler and Gradle can limit the scope of recompilation depending on the kind of change and relationships between classes.
 
-Không phải mọi tệp trong repository đều là mã nguồn Java. Markdown, ảnh, tệp cấu hình ứng dụng hoặc SQL thường là tài nguyên hay dữ liệu khác. Đặt tệp đúng source directory giúp plugin áp dụng đúng cách xử lý.
+Not every file in a repository is Java source code. Markdown, images, application configuration files, or SQL are usually resources or other data. Placing files in the right source directory helps plugins apply the appropriate processing.
 
-### Source set tùy chỉnh
+### Custom Source Sets
 
-Một dự án có thể có thêm mã nguồn cho integration test, công cụ nội bộ hoặc một biến thể ứng dụng. Khi đó, nhóm có thể định nghĩa source set riêng thay vì đặt mọi tệp vào `src/main/java`.
+A project may have additional source code for integration tests, internal tools, or an application variant. In that case, the team can define a separate source set rather than placing every file into `src/main/java`.
 
-Ví dụ Groovy DSL:
+Groovy DSL example:
 
 ```groovy
 sourceSets {
@@ -71,21 +71,21 @@ sourceSets {
 }
 ```
 
-Đoạn cấu hình khai báo một source set tên `integrationTest` với vùng mã nguồn và tài nguyên riêng. Các task biên dịch, xử lý tài nguyên và classpath tương ứng được tạo theo quy tắc của Java Plugin. Dự án thường cần cấu hình thêm dependency và task kiểm thử để thực thi source set này.
+This configuration declares a source set named `integrationTest` with its own source and resource locations. The corresponding compilation, resource processing, and classpath configurations are created according to the Java Plugin's conventions. Projects typically also need to configure dependencies and a test task to execute this source set.
 
-Khi nhận diện mã nguồn, hãy kiểm tra source set thực tế của dự án. Đừng giả định tất cả mã nguồn đều nằm trong hai thư mục mặc định nếu build đã mở rộng cấu trúc.
+When identifying source code, inspect the project's actual source sets. Do not assume all source code lives in the two default directories if the build has extended the structure.
 
-## 3. Tài nguyên là đầu vào song song với mã nguồn
+## 3. Resources as Parallel Inputs Alongside Source Code
 
-Tài nguyên (resources) là các tệp mà ứng dụng cần sử dụng nhưng không được biên dịch như mã Java. Ví dụ:
+Resources are files that the application needs to use at runtime or build time, but which are not compiled like Java code. Examples include:
 
-- `application.yml`, `application.properties` và các tệp cấu hình mặc định được đóng gói cùng ứng dụng.
-- Tệp `.sql` dùng để khởi tạo schema hoặc dữ liệu mẫu.
-- Template HTML, email template và tệp nội dung.
-- Ảnh, font, biểu tượng, tệp JSON hoặc XML.
-- Tệp metadata và các tài nguyên khác mà ứng dụng đọc khi chạy.
+- `application.yml`, `application.properties`, and default configuration files packaged with the application.
+- `.sql` files used to initialize schemas or seed data.
+- HTML templates, email templates, and content files.
+- Images, fonts, icons, JSON, or XML files.
+- Metadata files and other resources that the application reads at runtime.
 
-Với Java Plugin, tài nguyên chính thường nằm trong `src/main/resources`, còn tài nguyên kiểm thử nằm trong `src/test/resources`.
+With the Java Plugin, main resources typically live in `src/main/resources`, and test resources live in `src/test/resources`.
 
 ```text
 src/
@@ -103,15 +103,15 @@ src/
             └── sample.json
 ```
 
-Task `processResources` xử lý và sao chép tài nguyên của source set chính vào output tương ứng; `processTestResources` làm việc tương tự với tài nguyên kiểm thử. Khi đóng gói JAR, tài nguyên chính thường được đưa vào archive cùng class files.
+The `processResources` task processes and copies the resources of the main source set to its corresponding output; `processTestResources` does the same for test resources. When packaging a JAR, main resources are typically included in the archive alongside class files.
 
-Ví dụ, nếu `application.yml` thay đổi nhưng task tạo artifact không nhận diện được tệp đó là đầu vào, ứng dụng có thể tiếp tục được đóng gói với cấu hình cũ. Với source set chuẩn, Java Plugin đã thiết lập quan hệ cần thiết giữa resource processing và các task sử dụng output. Với custom task hoặc custom source set, người viết build cần đảm bảo khai báo đúng file collection và quan hệ đầu vào/đầu ra.
+For example, if `application.yml` changes but the packaging task does not recognize that file as an input, the application may continue to be packaged with stale configuration. For standard source sets, the Java Plugin already wires the necessary relationships between resource processing and downstream tasks that consume its output. For custom tasks or custom source sets, the build author must ensure that the proper file collections and input/output relationships are declared.
 
-### Tài nguyên được lọc hoặc biến đổi
+### Filtered or Transformed Resources
 
-Một số dự án thay placeholder trong tài nguyên khi build, chẳng hạn đưa phiên bản ứng dụng vào tệp metadata. Khi đó, cả tệp gốc lẫn giá trị thay thế đều ảnh hưởng output.
+Some projects substitute placeholders in resources during the build, such as injecting the application version into a metadata file. In that case, both the original file and the replacement values affect the output.
 
-Ví dụ:
+Example:
 
 ```groovy
 tasks.named('processResources') {
@@ -121,17 +121,17 @@ tasks.named('processResources') {
 }
 ```
 
-Trong ví dụ này, nội dung `build-info.properties` và giá trị `project.version` cùng ảnh hưởng tệp đã xử lý. Nếu dùng filtering, cần xác định những giá trị nào thực sự thay đổi output và đảm bảo chúng được cung cấp ổn định, minh bạch. Không đưa mật khẩu hoặc token vào tài nguyên được đóng gói.
+In this example, both the contents of `build-info.properties` and the value of `project.version` affect the processed file. If filtering is used, identify which values actually alter the output and ensure they are provided consistently and transparently. Never place passwords or tokens into packaged resources.
 
-## 4. Tệp cấu hình build quyết định cách Gradle làm việc
+## 4. Build Configuration Files Determine How Gradle Works
 
-Tệp cấu hình build không nhất thiết được đưa vào JAR, nhưng có thể thay đổi task graph hoặc kết quả của các task. Đây là nhóm đầu vào cấu hình rất quan trọng.
+Build configuration files are not necessarily included in the JAR, but they can alter the task graph or task outputs. This is a critical group of configuration inputs.
 
-### `settings.gradle` hoặc `settings.gradle.kts`
+### `settings.gradle` or `settings.gradle.kts`
 
-Settings file xác định cấu trúc build, tên root project, các project con và một số cấu hình ở cấp build như plugin management và repository cho plugin.
+The settings file defines the build structure, the root project name, subprojects, and build-level settings such as plugin management and plugin repositories.
 
-Ví dụ:
+Example:
 
 ```groovy
 rootProject.name = 'inventory-system'
@@ -140,11 +140,11 @@ include 'inventory-api'
 include 'inventory-core'
 ```
 
-Nếu thay đổi project được include hoặc cách tổ chức build, Gradle có thể cấu hình một tập project và quan hệ khác. Vì vậy, settings file là đầu vào cấu hình của toàn build.
+If included projects or the build layout change, Gradle may configure a different set of projects and relationships. Therefore, the settings file is a configuration input for the entire build.
 
-### `build.gradle` hoặc `build.gradle.kts`
+### `build.gradle` or `build.gradle.kts`
 
-Build script khai báo plugin, dependency, repository, source set, task, compiler options và nhiều quy tắc khác.
+Build scripts declare plugins, dependencies, repositories, source sets, tasks, compiler options, and many other rules.
 
 ```groovy
 plugins {
@@ -167,11 +167,11 @@ tasks.named('test') {
 }
 ```
 
-Thay đổi plugin, phiên bản dependency, compiler options hoặc cấu hình test có thể làm thay đổi graph, classpath hay kết quả build. Các build script và script/plugin được áp dụng cần được quản lý như mã cấu hình có ảnh hưởng tới build.
+Changing plugins, dependency versions, compiler options, or test configuration can change the task graph, classpath, or build results. Build scripts and applied scripts/plugins should be managed as configuration code that affects the build.
 
 ### `gradle.properties`
 
-Tệp này có thể chứa các thuộc tính Gradle hoặc thuộc tính dự án, ví dụ:
+This file can contain Gradle properties or project properties, for example:
 
 ```properties
 org.gradle.parallel=true
@@ -180,13 +180,13 @@ org.gradle.jvmargs=-Xmx2g
 appProfile=local
 ```
 
-Thuộc tính có thể ảnh hưởng đến hiệu năng, cách cấu hình hoặc logic build nếu build script đọc chúng. Cần phân biệt thuộc tính điều khiển Gradle với project property mà build script sử dụng. Một giá trị chỉ ảnh hưởng đến kết quả task khi task hoặc cấu hình liên quan thực sự đọc giá trị đó.
+Properties can affect performance, configuration behavior, or build logic if build scripts read them. Distinguish between properties that control Gradle itself and project properties read by build scripts. A value only affects a task's output when the relevant task or configuration actually reads that value.
 
-Không nên đặt mật khẩu, access token hoặc secret trực tiếp trong `gradle.properties` được commit. Hãy dùng cơ chế quản lý secret phù hợp của máy phát triển hoặc CI.
+Do not place passwords, access tokens, or secrets directly into a committed `gradle.properties`. Use an appropriate secret management mechanism for developer machines or CI.
 
-### Version catalog và cấu hình dependency
+### Version Catalogs and Dependency Configuration
 
-Version catalog thường được lưu trong `gradle/libs.versions.toml`. Nó gom alias plugin và dependency để build script tham chiếu thống nhất.
+A version catalog is typically stored in `gradle/libs.versions.toml`. It centralizes plugin and dependency aliases so build scripts can reference them consistently.
 
 ```toml
 [versions]
@@ -196,11 +196,11 @@ junit = "5.10.2"
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter", version.ref = "junit" }
 ```
 
-Khi thay đổi version catalog, dependency hoặc plugin được chọn có thể thay đổi. Các tệp dependency lock và dependency verification metadata (nếu dự án sử dụng) cũng là đầu vào quan trọng để xác định phiên bản đã khóa và kiểm chứng artifact được tải về.
+When the version catalog changes, the selected dependencies or plugins may change. Dependency lockfiles and dependency verification metadata (if used by the project) are also important inputs for determining locked versions and verifying downloaded artifacts.
 
-## 5. Dependency và repository cũng ảnh hưởng build
+## 5. Dependencies and Repositories Also Affect the Build
 
-Mã nguồn thường tham chiếu tới các lớp trong thư viện bên ngoài. Những thư viện đó được khai báo trong dependency configuration và được Gradle phân giải từ repository.
+Source code often references classes from external libraries. Those libraries are declared in dependency configurations and resolved by Gradle from repositories.
 
 ```groovy
 repositories {
@@ -213,33 +213,33 @@ dependencies {
 }
 ```
 
-Dependency ảnh hưởng classpath của compiler, runtime và test. Thay đổi version có thể làm thay đổi API có sẵn, hành vi thư viện hoặc nội dung được đóng gói.
+Dependencies affect the compiler, runtime, and test classpaths. Changing a version can change available APIs, library behavior, or packaged contents.
 
-Khi kiểm tra dependency, cần xem:
+When inspecting dependencies, check:
 
-- Tọa độ dependency như group, artifact và version.
-- Configuration mà dependency được khai báo, ví dụ `implementation`, `runtimeOnly`, `testImplementation`.
-- Repository dùng để phân giải dependency.
-- Dependency transitives được kéo vào từ thư viện khác.
-- Version catalog, dependency constraints, lockfiles và verification metadata nếu có.
+- Dependency coordinates such as group, artifact, and version.
+- The configuration in which the dependency is declared, such as `implementation`, `runtimeOnly`, or `testImplementation`.
+- The repositories used to resolve dependencies.
+- Transitive dependencies pulled in by other libraries.
+- Version catalogs, dependency constraints, lockfiles, and verification metadata if present.
 
-Một khai báo version động như `1.+` hoặc `latest.release` có thể phân giải thành phiên bản khác ở những thời điểm khác nhau. Điều này làm build khó tái lập. Với build cần tính ổn định, nên dùng phiên bản xác định và cân nhắc dependency locking cùng dependency verification.
+A dynamic version declaration such as `1.+` or `latest.release` can resolve to different versions at different times. This makes builds difficult to reproduce. For builds requiring stability, use explicit deterministic versions and consider dependency locking and dependency verification.
 
-Repository URL và trạng thái dịch vụ bên ngoài có thể ảnh hưởng khả năng tải dependency. Tuy nhiên, một khi dependency đã được phân giải và cache, Gradle có thể không cần tải lại trong mỗi lần build. Cache tải dependency không thay thế việc khai báo phiên bản và xác minh nguồn gốc dependency.
+Repository URLs and the state of external services can affect dependency resolution. However, once a dependency has been resolved and cached, Gradle may not need to download it again on every build. The dependency download cache is not a substitute for declaring versions and verifying dependency origins.
 
-## 6. Phiên bản công cụ và môi trường build
+## 6. Tool Versions and the Build Environment
 
-Ngay cả khi mã nguồn và cấu hình giống nhau, kết quả build vẫn có thể khác nếu sử dụng phiên bản công cụ khác nhau hoặc môi trường khác nhau.
+Even when source code and configuration are identical, build results can still differ if different tool versions or environments are used.
 
-Các thành phần thường cần nhận diện gồm:
+Components that commonly need to be identified include:
 
-- **Gradle Wrapper:** `gradlew`, `gradlew.bat` và `gradle/wrapper/gradle-wrapper.properties` xác định cách dự án chọn phiên bản Gradle.
-- **JDK/Java toolchain:** phiên bản Java dùng để chạy Gradle và phiên bản compiler/runtime được chọn cho các task.
-- **Plugin versions:** plugin Gradle có thể thay đổi cách cấu hình task, compiler, đóng gói hoặc kiểm tra.
-- **Compiler options:** source/target compatibility, release level, encoding và các cờ compiler.
-- **Hệ điều hành và công cụ ngoài:** có thể ảnh hưởng task gọi native executable, shell script, Docker hoặc công cụ xử lý tài nguyên.
+- **Gradle Wrapper:** `gradlew`, `gradlew.bat`, and `gradle/wrapper/gradle-wrapper.properties` determine how the project selects its Gradle version.
+- **JDK / Java toolchain:** the Java version used to run Gradle and the compiler/runtime version selected for tasks.
+- **Plugin versions:** Gradle plugins can change how tasks, compilation, packaging, or verification are configured.
+- **Compiler options:** source/target compatibility, release level, encoding, and compiler flags.
+- **Operating system and external tools:** can affect tasks that invoke native executables, shell scripts, Docker, or resource-processing tools.
 
-Ví dụ cấu hình Java toolchain:
+Example Java toolchain configuration:
 
 ```groovy
 java {
@@ -249,13 +249,13 @@ java {
 }
 ```
 
-Toolchain giúp dự án khai báo rõ phiên bản Java cần dùng cho các task Java phù hợp. Nó không có nghĩa mọi tác vụ trong build đều chạy trong cùng một JVM hoặc hệ điều hành; các plugin và công cụ ngoài có thể có yêu cầu riêng.
+Toolchains allow a project to explicitly declare the Java version required for compatible Java tasks. This does not mean every operation in the build runs in the same JVM or on the same OS; plugins and external tools may have their own requirements.
 
-Để build trên máy cá nhân và CI nhất quán hơn, hãy commit Gradle Wrapper, cố định phiên bản plugin/dependency phù hợp và khai báo toolchain. Đồng thời, tài liệu hóa những công cụ ngoài cần có trong môi trường build.
+To keep builds more consistent between local machines and CI, commit the Gradle Wrapper, pin plugin and dependency versions appropriately, and declare a toolchain. At the same time, document any external tools required in the build environment.
 
-## 7. Biến môi trường và tham số dòng lệnh
+## 7. Environment Variables and Command-Line Parameters
 
-Build script có thể đọc project property, system property hoặc environment variable. Ví dụ:
+Build scripts can read project properties, system properties, or environment variables. For example:
 
 ```groovy
 def targetEnvironment = providers.gradleProperty('targetEnvironment')
@@ -269,51 +269,51 @@ tasks.register('printTargetEnvironment') {
 }
 ```
 
-Có thể truyền giá trị khi chạy:
+A value can be passed at execution time:
 
 ```bash
 ./gradlew printTargetEnvironment -PtargetEnvironment=staging
 ```
 
-Nếu một property thay đổi nội dung output, task cần khai báo property đó là input. Nếu build script đọc một biến môi trường để chọn cấu hình, cần xác định rõ biến đó ảnh hưởng tới cấu hình build hay output task nào.
+If a property changes output content, the task must declare that property as an input. If a build script reads an environment variable to choose configuration, clearly identify which build configuration or task output that variable affects.
 
-Ví dụ đọc biến môi trường:
+Example of reading an environment variable:
 
 ```groovy
 def deploymentRegion = providers.environmentVariable('DEPLOYMENT_REGION')
     .orElse('local')
 ```
 
-Không nên đọc biến môi trường rải rác bên trong action rồi bỏ qua việc mô tả nó như một đầu vào. Khi dữ liệu ảnh hưởng output nhưng không được khai báo, Gradle có thể coi output cũ vẫn hợp lệ dù giá trị thực tế đã thay đổi.
+Avoid reading environment variables ad hoc inside a task action without modeling them as inputs. When data affects output without being declared, Gradle may treat stale output as still valid even though the actual value has changed.
 
-Credentials là trường hợp cần xử lý riêng. Token và mật khẩu thường chỉ cấp quyền truy cập repository hoặc dịch vụ; không nên ghi chúng vào log, artifact, cache chia sẻ hoặc build file. Nếu một secret thực sự làm thay đổi nội dung output, hãy xem lại thiết kế để tránh output phụ thuộc vào secret. Với thao tác upload, thường cần credentials để xác thực nhưng giá trị bí mật không nên trở thành dữ liệu được công bố.
+Credentials are a special case that must be handled carefully. Tokens and passwords typically only grant access to repositories or services; they should not be written to logs, artifacts, shared caches, or build files. If a secret actually alters output content, reconsider the design to avoid making output depend on secrets. For upload operations, credentials are usually needed for authentication, but secret values should never become published data.
 
-## 8. Phân biệt đầu vào cấu hình với đầu vào task
+## 8. Distinguishing Configuration Inputs from Task Inputs
 
-Để biết một thay đổi có thể làm build chạy lại hay không, cần xác định thay đổi đó tác động ở tầng nào.
+To know whether a change can trigger a rebuild, determine which layer the change affects.
 
-| Dữ liệu | Vai trò thường gặp | Ví dụ |
+| Data | Typical role | Example |
 |---|---|---|
-| `settings.gradle` | Đầu vào cấu hình build | Include project, plugin management |
-| `build.gradle` | Đầu vào cấu hình project và task | Plugin, dependency, task configuration |
-| `gradle.properties` | Cấu hình Gradle/project | Project property, JVM args |
-| `src/main/java/**/*.java` | Đầu vào task biên dịch | Lớp Java chính |
-| `src/main/resources/**` | Đầu vào task xử lý tài nguyên | YAML, SQL, template |
-| `src/test/java/**/*.java` | Đầu vào task biên dịch test | Unit test, integration test nếu thuộc source set |
-| Dependency đã phân giải | Classpath/runtime input | JAR từ Maven repository |
-| Java toolchain | Cấu hình công cụ thực thi task | JDK 21 |
-| Project property được task sử dụng | Đầu vào giá trị của task | `-PtargetEnvironment=staging` |
-| Environment variable được task sử dụng | Đầu vào môi trường | `DEPLOYMENT_REGION` |
+| `settings.gradle` | Build configuration input | Project includes, plugin management |
+| `build.gradle` | Project and task configuration input | Plugins, dependencies, task configuration |
+| `gradle.properties` | Gradle/project configuration | Project properties, JVM args |
+| `src/main/java/**/*.java` | Compilation task input | Main Java classes |
+| `src/main/resources/**` | Resource processing task input | YAML, SQL, templates |
+| `src/test/java/**/*.java` | Test compilation task input | Unit tests, integration tests if in source set |
+| Resolved dependencies | Classpath/runtime input | JARs from a Maven repository |
+| Java toolchain | Task execution tool configuration | JDK 21 |
+| Project property used by a task | Task value input | `-PtargetEnvironment=staging` |
+| Environment variable used by a task | Environment input | `DEPLOYMENT_REGION` |
 
-Không phải mọi tệp cấu hình đều phải được thêm thủ công vào `inputs` của mọi task. Plugin Gradle chuẩn đã khai báo input/output cho các task mà plugin quản lý. Người viết custom task cần khai báo dữ liệu mà action của task thực sự đọc. Đối với build configuration, Gradle cũng có cơ chế theo dõi các tệp và script cấu hình để xác định khi nào cần cấu hình lại build.
+Not every configuration file needs to be manually added to `inputs` on every task. Standard Gradle plugins already declare inputs and outputs for the tasks they manage. Custom task authors must declare the data that the task action actually reads. For build configuration, Gradle also has mechanisms that track configuration files and scripts to decide when the build needs to be reconfigured.
 
-Điểm cần tránh là nhầm lẫn giữa “tệp tồn tại trong repository” với “tệp là input của mọi task”. Ví dụ, README có thể nằm trong repository nhưng không ảnh hưởng `compileJava`. Nếu một task sinh tài liệu đọc README, lúc đó README là input của task sinh tài liệu đó.
+An important pitfall to avoid is confusing "a file exists in the repository" with "the file is an input to every task." For instance, a README may sit in the repository without affecting `compileJava`. If a documentation-generation task reads the README, then the README is an input to that documentation task.
 
-## 9. Khai báo đầu vào cho custom task
+## 9. Declaring Inputs for Custom Tasks
 
-Khi tự viết task, hãy mô tả rõ dữ liệu mà task đọc bằng các property phù hợp. Gradle dùng thông tin này để kiểm tra trạng thái task, incremental build và build cache khi các điều kiện khác cũng được đáp ứng.
+When writing a custom task, clearly describe the data the task reads using appropriate properties. Gradle uses this information for task up-to-date checks, incremental builds, and the build cache when other conditions are also met.
 
-Ví dụ task tạo danh sách tên tài nguyên từ một thư mục:
+Example of a task that generates a list of resource names from a directory:
 
 ```groovy
 abstract class ListResourcesTask extends DefaultTask {
@@ -354,122 +354,122 @@ tasks.register('listMainResources', ListResourcesTask) {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- Thư mục tài nguyên là input dạng directory.
-- `applicationName` là input dạng giá trị đơn.
-- Tệp báo cáo là output của task.
-- Nếu tên ứng dụng hoặc nội dung thư mục thay đổi, Gradle có thông tin để xác định task cần thực hiện lại.
+- The resources directory is a directory input.
+- `applicationName` is a scalar value input.
+- The report file is the task output.
+- If the application name or directory contents change, Gradle has the information needed to determine that the task must re-run.
 
-Đây là ví dụ minh họa cho việc mô tả input/output; trong build thực tế, nên cân nhắc dùng API Gradle phù hợp để tránh đọc trạng thái project tùy tiện bên trong task action. Với task có thể cache, cần thiết kế action xác định, khai báo đủ input/output và tuân thủ yêu cầu về cacheability.
+This example illustrates how to model inputs and outputs; in real builds, prefer appropriate Gradle APIs to avoid reading arbitrary project state inside a task action. For cacheable tasks, ensure the action is deterministic, declare all inputs and outputs, and satisfy cacheability requirements.
 
-Các annotation thường gặp:
+Common annotations:
 
-| Annotation / property | Công dụng |
+| Annotation / property | Purpose |
 |---|---|
-| `@Input` | Giá trị đơn ảnh hưởng kết quả |
-| `@InputFile` | Một tệp đầu vào |
-| `@InputFiles` | Tập hợp tệp đầu vào |
-| `@InputDirectory` | Thư mục đầu vào |
-| `@Classpath` | Tập hợp tệp classpath, với cách chuẩn hóa phù hợp cho classpath |
-| `@CompileClasspath` | Classpath đầu vào được chuẩn hóa cho mục đích biên dịch |
-| `@Nested` | Nhóm property lồng nhau có input được mô tả |
-| `@OutputFile` | Một tệp đầu ra |
-| `@OutputDirectory` | Thư mục đầu ra |
+| `@Input` | Scalar value affecting the output |
+| `@InputFile` | A single input file |
+| `@InputFiles` | A collection of input files |
+| `@InputDirectory` | An input directory |
+| `@Classpath` | Classpath file collection, with classpath-appropriate normalization |
+| `@CompileClasspath` | Input classpath normalized for compilation purposes |
+| `@Nested` | Nested group of properties with declared inputs |
+| `@OutputFile` | A single output file |
+| `@OutputDirectory` | An output directory |
 
-Chọn annotation dựa trên bản chất dữ liệu. Không khai báo một thư mục output như input chỉ để buộc task chạy; hãy mô tả đúng luồng dữ liệu và quan hệ giữa task.
+Choose annotations based on the nature of the data. Never declare an output directory as an input just to force a task to run; accurately describe the data flow and relationships between tasks.
 
-## 10. Đầu vào ẩn và hậu quả khi khai báo thiếu
+## 10. Implicit Inputs and the Consequences of Missing Declarations
 
-**Đầu vào ẩn (implicit/undeclared input)** là dữ liệu task sử dụng nhưng Gradle không biết hoặc không theo dõi đúng cách. Ví dụ:
+An **implicit (undeclared) input** is data a task uses that Gradle does not know about or properly track. Examples:
 
-- Task đọc một tệp JSON bằng đường dẫn cố định trong action nhưng không khai báo nó là input.
-- Task gọi `System.getenv('APP_VERSION')` để ghi phiên bản vào output nhưng không khai báo giá trị đó.
-- Task chạy một công cụ ngoài có phiên bản thay đổi nhưng build không kiểm soát phiên bản công cụ.
-- Task tải dữ liệu mới nhất từ URL không cố định mà không xác định checksum hoặc version.
-- Task phụ thuộc vào thư mục hiện tại, đồng hồ hệ thống hoặc locale của máy mà không mô tả ảnh hưởng.
+- A task reads a JSON file via a hardcoded path in its action without declaring it as an input.
+- A task calls `System.getenv('APP_VERSION')` to write a version into the output without declaring that value.
+- A task runs an external tool whose version changes without the build controlling the tool version.
+- A task downloads the latest data from an unpinned URL without verifying a checksum or version.
+- A task depends on the current working directory, system clock, or machine locale without modeling its effect.
 
-Khi đầu vào ẩn thay đổi, Gradle có thể không nhận ra output cần được tạo lại. Điều này gây ra các biểu hiện như:
+When an implicit input changes, Gradle may fail to recognize that the output needs to be regenerated. This causes symptoms such as:
 
-- Build báo `UP-TO-DATE` dù kết quả đáng lẽ phải thay đổi.
-- Máy cá nhân tạo artifact khác với CI dù cùng commit.
-- Build cache trả về output không phù hợp với môi trường hoặc dữ liệu hiện tại.
-- Một bước build chỉ chạy đúng khi người thực hiện nhớ thao tác thủ công trước đó.
+- The build reports `UP-TO-DATE` even though the output should have changed.
+- A local machine produces a different artifact than CI from the same commit.
+- The build cache returns output incompatible with the current environment or data.
+- A build step only works when someone remembers to run a manual step beforehand.
 
-Không phải mọi yếu tố môi trường đều cần đưa vào mọi task. Chỉ dữ liệu thực sự ảnh hưởng kết quả của task mới là input của task đó. Tuy nhiên, khi một giá trị ảnh hưởng output, cần khai báo hoặc kiểm soát nó bằng cơ chế thích hợp.
+Not every environmental factor needs to be fed into every task. Only data that genuinely affects a task's result is an input to that task. However, whenever a value affects the output, it must be declared or controlled through an appropriate mechanism.
 
-## 11. Xây dựng build có thể tái lập
+## 11. Building Reproducible Builds
 
-Build có thể tái lập (reproducible build) hướng tới việc cùng một tập đầu vào được kiểm soát sẽ tạo ra kết quả tương đương, bất kể build chạy trên máy nào trong các môi trường được hỗ trợ.
+A reproducible build aims to ensure that the same controlled set of inputs produces equivalent results regardless of which machine runs the build across supported environments.
 
-Một số thực hành giúp đạt mục tiêu này:
+Practices that help achieve this goal include:
 
-1. Dùng Gradle Wrapper để thống nhất phiên bản Gradle.
-2. Khai báo Java toolchain và phiên bản plugin rõ ràng.
-3. Dùng dependency version xác định; cân nhắc dependency locking và verification.
-4. Commit build scripts, version catalog và những metadata cấu hình cần thiết.
-5. Đặt mã nguồn và tài nguyên đúng source set; tránh phụ thuộc vào tệp nằm ngoài repository mà không khai báo.
-6. Khai báo input/output của custom task đầy đủ.
-7. Tránh dùng dữ liệu thay đổi theo thời gian hoặc trạng thái máy cá nhân nếu không có chủ đích.
-8. Kiểm soát encoding, locale, timezone và công cụ ngoài khi chúng có thể ảnh hưởng output.
-9. Không ghi credentials vào mã nguồn, artifact hoặc log.
-10. Kiểm tra output trên CI trong môi trường được định nghĩa rõ.
+1. Use the Gradle Wrapper to standardize the Gradle version.
+2. Explicitly declare the Java toolchain and plugin versions.
+3. Use deterministic dependency versions; consider dependency locking and verification.
+4. Commit build scripts, version catalogs, and required configuration metadata.
+5. Place source code and resources in proper source sets; avoid undeclared dependencies on files outside the repository.
+6. Fully declare inputs and outputs for custom tasks.
+7. Avoid relying on time-varying data or local machine state unless intentional.
+8. Control encoding, locale, timezone, and external tools when they can affect outputs.
+9. Never write credentials into source code, artifacts, or logs.
+10. Verify outputs on CI in a well-defined environment.
 
-Reproducibility không chỉ là chạy lại cùng một lệnh. Nó đòi hỏi nhận diện và kiểm soát tập dữ liệu ảnh hưởng kết quả. Nếu một dependency hoặc công cụ ngoài được cập nhật ngầm, hai lần build có thể khác nhau dù mã nguồn không thay đổi.
+Reproducibility is not just running the same command again. It requires identifying and controlling the dataset that affects the outcome. If a dependency or external tool is silently updated, two builds can differ even though the source code has not changed.
 
-## 12. Cách lần theo đầu vào khi kết quả build bất ngờ
+## 12. Tracing Inputs When Build Results Are Unexpected
 
-Khi artifact không phản ánh thay đổi mới nhất hoặc build trên CI khác máy cá nhân, hãy lần theo dữ liệu theo thứ tự:
+When an artifact does not reflect the latest changes, or a CI build differs from a local build, trace the data systematically:
 
-1. Xác định task tạo output sai, ví dụ `compileJava`, `processResources`, custom code generation hoặc `jar`.
-2. Liệt kê các tệp, giá trị và dependency mà task đó đọc.
-3. Kiểm tra dữ liệu nào thay đổi kể từ lần build trước.
-4. Xác nhận task/plugin đã khai báo những dữ liệu đó là input đúng cách.
-5. Kiểm tra build script, source set, toolchain, dependency resolution và biến môi trường liên quan.
-6. Dùng `--info` hoặc `--scan` nếu tổ chức cho phép để hiểu lý do task chạy, bị bỏ qua hoặc được lấy từ cache.
-7. Chạy lại task trong điều kiện được kiểm soát và kiểm tra output được tạo.
+1. Identify the task producing the wrong output, such as `compileJava`, `processResources`, custom code generation, or `jar`.
+2. List the files, values, and dependencies that the task reads.
+3. Check which data changed since the previous build.
+4. Confirm that the task/plugin properly declares those data items as inputs.
+5. Inspect relevant build scripts, source sets, toolchains, dependency resolution, and environment variables.
+6. Use `--info` or `--scan` (if permitted by your organization) to understand why a task ran, was skipped, or was loaded from cache.
+7. Re-run the task under controlled conditions and inspect the generated output.
 
-Một số tình huống điển hình:
+Typical scenarios:
 
-| Tình huống | Đầu vào nên kiểm tra |
+| Scenario | Inputs to inspect |
 |---|---|
-| Sửa Java nhưng class file không đổi | Source directory, source set, task compile và trạng thái incremental |
-| Sửa `application.yml` nhưng JAR vẫn chứa cấu hình cũ | `src/main/resources`, `processResources`, resource filtering và task đóng gói |
-| Đổi dependency nhưng kết quả không như mong đợi | Dependency configuration, version catalog, lockfile, repository và resolved classpath |
-| CI dùng JDK khác máy local | Gradle Wrapper, Java toolchain và môi trường CI |
-| Đổi `-PtargetEnvironment` nhưng báo cáo không đổi | Property có được đọc và khai báo là input của task tạo báo cáo hay không |
-| Task luôn `UP-TO-DATE` dù tệp cấu hình thay đổi | Tệp cấu hình có được khai báo là input của custom task hay không |
+| Edited Java file but class files did not change | Source directory, source set, compile task, and incremental state |
+| Edited `application.yml` but JAR still contains old config | `src/main/resources`, `processResources`, resource filtering, and packaging task |
+| Changed dependency but outcome is unexpected | Dependency configuration, version catalog, lockfile, repositories, and resolved classpath |
+| CI uses a different JDK than local machine | Gradle Wrapper, Java toolchain, and CI environment |
+| Changed `-PtargetEnvironment` but report did not change | Whether the property is read and declared as an input on the report task |
+| Task stays `UP-TO-DATE` even when config file changed | Whether the config file is declared as an input on the custom task |
 
-Lệnh `./gradlew tasks --all` giúp nhận diện task; `./gradlew <task> --info` cung cấp thêm thông tin thực thi; `--dry-run` cho thấy task graph mà không chạy action. Những lệnh này hỗ trợ chẩn đoán, nhưng vẫn cần đọc cấu hình và kiểm tra output để xác định đầu vào bị thiếu.
+Running `./gradlew tasks --all` helps identify tasks; `./gradlew <task> --info` provides additional execution details; `--dry-run` shows the task graph without running actions. These commands assist diagnosis, but you still need to read the configuration and inspect outputs to pinpoint missing inputs.
 
-## 13. Quy trình nhận diện đầu vào cho một dự án Java
+## 13. A Workflow for Identifying Inputs in a Java Project
 
-Khi tiếp nhận một dự án hoặc thiết kế build mới, có thể lập bản đồ đầu vào theo các bước sau:
+When onboarding onto a project or designing a new build, you can map out inputs step by step:
 
-1. **Khảo sát cấu trúc thư mục:** tìm `src/main/java`, `src/main/resources`, `src/test/java`, `src/test/resources` và các source set tùy chỉnh.
-2. **Đọc settings và build scripts:** xác định project, plugin, task, dependency, repository và compiler options.
-3. **Đọc cấu hình Gradle:** kiểm tra Wrapper, `gradle.properties`, version catalog, lockfiles và verification metadata.
-4. **Xác định công cụ:** phiên bản Gradle, JDK/toolchain và các công cụ ngoài được gọi trong build.
-5. **Tìm dữ liệu môi trường:** project property, system property và environment variable được dùng trong cấu hình hoặc task action.
-6. **Theo từng task:** xác định task đọc dữ liệu nào, tạo output nào và task sau sử dụng output đó ra sao.
-7. **Kiểm tra đầu vào ẩn:** tìm đường dẫn cố định, file đọc trực tiếp, network request, thời gian hệ thống và trạng thái máy không được khai báo.
-8. **Ghi lại nguồn và cách kiểm soát:** nêu vị trí dữ liệu, chủ sở hữu, phiên bản hoặc checksum nếu cần, và cách cung cấp nhất quán cho local/CI.
+1. **Survey the directory layout:** locate `src/main/java`, `src/main/resources`, `src/test/java`, `src/test/resources`, and any custom source sets.
+2. **Read settings and build scripts:** identify projects, plugins, tasks, dependencies, repositories, and compiler options.
+3. **Read Gradle configuration:** check the Wrapper, `gradle.properties`, version catalog, lockfiles, and verification metadata.
+4. **Identify tooling:** Gradle version, JDK/toolchain, and external tools invoked during the build.
+5. **Find environment data:** project properties, system properties, and environment variables used in configuration or task actions.
+6. **Inspect task by task:** determine what data each task reads, what outputs it produces, and how downstream tasks consume those outputs.
+7. **Check for implicit inputs:** look for hardcoded paths, direct file reads, network requests, system time, and undeclared machine state.
+8. **Document sources and controls:** record data locations, owners, versions or checksums if needed, and how they are supplied consistently for local and CI builds.
 
-Một bảng kiểm kê đầu vào đơn giản có thể trông như sau:
+A simple input inventory table might look like this:
 
-| Nhóm | Ví dụ | Nơi khai báo/kiểm soát | Task hoặc giai đoạn bị ảnh hưởng |
+| Category | Example | Where declared/controlled | Affected task or phase |
 |---|---|---|---|
-| Mã nguồn chính | `src/main/java` | Source set `main` | `compileJava` |
-| Tài nguyên chính | `src/main/resources` | Source set `main` | `processResources`, `jar` |
-| Mã kiểm thử | `src/test/java` | Source set `test` | `compileTestJava`, `test` |
-| Tài nguyên test | `src/test/resources` | Source set `test` | `processTestResources`, `test` |
-| Dependency | Maven coordinates | `dependencies`, repository, lockfile | Compile, test, runtime, package |
-| Cấu hình build | Settings, build scripts, properties | Gradle configuration | Build configuration và nhiều task |
+| Main source code | `src/main/java` | `main` source set | `compileJava` |
+| Main resources | `src/main/resources` | `main` source set | `processResources`, `jar` |
+| Test source code | `src/test/java` | `test` source set | `compileTestJava`, `test` |
+| Test resources | `src/test/resources` | `test` source set | `processTestResources`, `test` |
+| Dependencies | Maven coordinates | `dependencies`, repositories, lockfile | Compile, test, runtime, package |
+| Build configuration | Settings, build scripts, properties | Gradle configuration | Build configuration and multiple tasks |
 | Toolchain | JDK/Gradle/plugin versions | Wrapper, plugin DSL, Java toolchain | Compile, test, plugin tasks |
-| Môi trường | Project properties, environment | CI variables hoặc local config | Những task thực sự đọc giá trị |
+| Environment | Project properties, environment | CI variables or local config | Tasks that actually read the values |
 
-## 14. Nguyên tắc cần ghi nhớ
+## 14. Key Principles to Remember
 
-Mã nguồn, tài nguyên và cấu hình đều có thể là đầu vào build, nhưng chúng đi vào build ở những tầng khác nhau. Mã Java thường được compiler xử lý; tài nguyên thường được sao chép hoặc lọc; build scripts và settings quyết định cách Gradle cấu hình project và task; dependency cung cấp classpath; toolchain và môi trường xác định công cụ cùng điều kiện thực thi.
+Source code, resources, and configuration can all be build inputs, but they enter the build at different layers. Java code is typically processed by the compiler; resources are typically copied or filtered; build scripts and settings govern how Gradle configures projects and tasks; dependencies supply the classpath; toolchains and environment settings determine the tools and execution conditions.
 
-Khi một task tự đọc thêm dữ liệu, dữ liệu đó cần được mô tả như input phù hợp. Khi một task tạo ra dữ liệu cho task khác, hãy nối output và input qua cơ chế của Gradle để quan hệ được thể hiện rõ. Việc nhận diện đúng đầu vào giúp Gradle biết khi nào cần thực hiện lại công việc, hỗ trợ incremental build và build cache, đồng thời làm cho kết quả giữa máy phát triển và CI nhất quán hơn.
+Whenever a task reads additional data on its own, that data must be modeled as an appropriate input. Whenever one task produces data for another task, connect the output and input through Gradle's mechanisms so the relationship is explicit. Properly identifying inputs enables Gradle to know when work must re-run, supports incremental builds and build caching, and makes results between developer machines and CI far more consistent.

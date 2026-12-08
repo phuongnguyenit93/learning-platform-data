@@ -1,88 +1,88 @@
-# RESP2, RESP3 và cách biểu diễn yêu cầu–phản hồi trong Redis
+# RESP2, RESP3, and Request–Response Representation in Redis
 
-Ứng dụng Java gọi `GET`, `SET`, `HGETALL` hay `XADD` thông qua Redis client, nhưng bên dưới là một cuộc trao đổi byte giữa client và Redis server. Giao thức dùng cho cuộc trao đổi đó là **RESP (REdis Serialization Protocol)**. Redis hỗ trợ **RESP2** và **RESP3**: cả hai mô tả cách đóng gói lệnh, giá trị, lỗi và phản hồi trên kết nối; RESP3 bổ sung nhiều kiểu dữ liệu để biểu diễn kết quả rõ nghĩa hơn.
+A Java application calls `GET`, `SET`, `HGETALL`, or `XADD` through a Redis client, but underneath is an exchange of bytes between the client and the Redis server. The protocol used for that exchange is **RESP (REdis Serialization Protocol)**. Redis supports **RESP2** and **RESP3**: both describe how commands, values, errors, and replies are framed over a connection; RESP3 adds more data types to represent results with clearer semantics.
 
-Trong chương **Giao thức và kết nối** của module `DATABASE_ENGINE_KEY_VALUE_REDIS`, hiểu RESP là nền tảng để đọc lưu lượng Redis, giải thích hành vi client Java, chẩn đoán lỗi giao thức, pipelining và Pub/Sub. RESP không quy định cách key được lưu trong RAM hoặc cách RDB/AOF ghi dữ liệu xuống ổ đĩa.
+In the **Protocols and Connections** chapter of the `DATABASE_ENGINE_KEY_VALUE_REDIS` module, understanding RESP is the foundation for reading Redis traffic, explaining Java client behavior, diagnosing protocol errors, pipelining, and Pub/Sub. RESP does not specify how keys are stored in RAM or how RDB/AOF writes data to disk.
 
-**Sau bài này, bạn cần làm được:**
+**After this lesson, you should be able to:**
 
-1. Phân biệt RESP2 và RESP3, xác định ý nghĩa các byte đánh dấu kiểu dữ liệu.
-2. Tự đọc được thông điệp `GET`, `SET` và phản hồi có giá trị, rỗng, `null` hoặc lỗi.
-3. Giải thích khác biệt giữa chuỗi byte truyền qua TCP và cách `redis-cli` hoặc thư viện Java hiển thị kết quả.
-4. Hiểu việc chọn RESP phiên bản nào diễn ra **theo từng kết nối**, cùng ảnh hưởng tới pipelining và thông điệp chủ động từ server.
+1. Distinguish between RESP2 and RESP3 and identify the meaning of the data type marker bytes.
+2. Read `GET` and `SET` messages as well as replies containing values, empty values, `null`, or errors on your own.
+3. Explain the difference between the byte stream transmitted over TCP and how `redis-cli` or a Java library displays results.
+4. Understand that choosing which RESP version to use happens **per connection**, along with its impact on pipelining and server-initiated push messages.
 
-## 1. RESP nằm ở đâu trong kiến trúc Redis?
+## 1. Where does RESP sit in Redis architecture?
 
-Redis giữ các cấu trúc String, Hash, Set, Sorted Set và Streams trong bộ nhớ để thực thi lệnh nhanh. Client phải gửi tên lệnh và các đối số cho server; Redis cần trả lại dữ liệu hoặc thông báo lỗi. RESP giải quyết phần **định dạng thông điệp** này.
+Redis keeps String, Hash, Set, Sorted Set, and Streams structures in memory to execute commands quickly. The client must send the command name and arguments to the server; Redis needs to return data or an error message. RESP solves this **message formatting** part.
 
 ```mermaid
 sequenceDiagram
-    participant App as Ứng dụng Java
+    participant App as Java Application
     participant Lib as Redis client
     participant Net as TCP/TLS
     participant Redis as Redis server
     App->>Lib: get("product:42")
-    Lib->>Net: Mã hóa GET product:42 theo RESP
-    Net->>Redis: Chuyển chuỗi byte
-    Redis->>Redis: Thực thi GET trên keyspace
-    Redis-->>Net: Phản hồi RESP
-    Net-->>Lib: Chuỗi byte phản hồi
-    Lib-->>App: Giá trị Java / null / exception
+    Lib->>Net: Encode GET product:42 in RESP
+    Net->>Redis: Transmit byte stream
+    Redis->>Redis: Execute GET on keyspace
+    Redis-->>Net: RESP reply
+    Net-->>Lib: Reply byte stream
+    Lib-->>App: Java value / null / exception
 ```
 
-Từ sơ đồ này có ba điều đáng nhớ:
+From this diagram, there are three things worth remembering:
 
-- **TCP là một luồng byte**, không giữ ranh giới giữa các lệnh Redis. Một khung RESP có thể đến trong nhiều lần đọc socket; nhiều khung cũng có thể đến trong cùng một lần đọc.
-- **RESP là giao thức biểu diễn dữ liệu**, không phải giao thức lưu bền. Bật AOF, RDB, TTL hoặc replication không thay đổi cấu trúc cơ bản của lệnh `GET` trên dây.
-- **Redis client là bộ mã hóa/giải mã**. Một thư viện Java có thể chuyển phản hồi map, số nguyên hoặc lỗi Redis sang kiểu dữ liệu Java, khiến người dùng không nhìn thấy byte RESP trực tiếp.
+- **TCP is a byte stream** and does not preserve boundaries between Redis commands. One RESP frame may arrive across multiple socket reads; multiple frames may also arrive in a single read.
+- **RESP is a data representation protocol**, not a persistence protocol. Enabling AOF, RDB, TTL, or replication does not change the basic structure of a `GET` command on the wire.
+- **The Redis client is an encoder/decoder**. A Java library can convert a Redis map, integer, or error reply into Java data types, so the user does not see the raw RESP bytes directly.
 
-Redis có thể nhận lệnh dạng *inline* đơn giản trong một số tình huống tương tác, nhưng dạng chuẩn để client gửi lệnh một cách an toàn với dữ liệu chứa dấu cách, xuống dòng hoặc byte nhị phân là **mảng chứa các chuỗi có độ dài xác định**.
+Redis can accept simple *inline* commands in certain interactive situations, but the standard format for clients to send commands safely with data containing spaces, newlines, or binary bytes is an **array of length-prefixed strings**.
 
-## 2. Quy tắc chung: byte đầu tiên, độ dài và CRLF
+## 2. General rules: first byte, length, and CRLF
 
-Trong RESP, byte mở đầu của một phần tử cho biết **kiểu dữ liệu**. Nhiều phần tử theo sau bằng nội dung và cặp kết thúc dòng **CRLF**:
+In RESP, the leading byte of an element indicates its **data type**. Many elements are followed by their content and the line terminator pair **CRLF**:
 
-- `\r` là carriage return, byte `0x0D`.
-- `\n` là line feed, byte `0x0A`.
-- Kết hợp `\r\n` là **hai byte kết thúc dòng**, không phải ký tự xuống dòng đơn `\n`.
+- `\r` is carriage return, byte `0x0D`.
+- `\n` is line feed, byte `0x0A`.
+- The `\r\n` combination is **two line-ending bytes**, not a single newline character `\n`.
 
-Trong mọi khối minh họa wire format của bài này, chuỗi `\r\n` được **viết dưới dạng ký hiệu dễ đọc cho hai byte thực tế**. Mỗi dòng trong các khối minh họa chỉ được tách ra để dễ quan sát; dấu xuống dòng hiển thị giữa các dòng **không phải byte bổ sung** của thông điệp. Khi tạo gói tin, client phải gửi byte `0x0D 0x0A`; không gửi nguyên bốn ký tự dấu gạch chéo, `r`, dấu gạch chéo, `n`.
+In all wire-format illustration blocks in this lesson, the string `\r\n` is **written as a human-readable notation for the actual two bytes**. Each line in the illustration blocks is separated only for readability; the line breaks displayed between lines **are not extra bytes** of the message. When constructing packets, the client must send the bytes `0x0D 0x0A`; do not send the literal four characters backslash, `r`, backslash, `n`.
 
-Đối với chuỗi có chiều dài định trước:
+For a length-prefixed string:
 
 ```text
 $5\r\n
 hello\r\n
 ```
 
-Đây là **một** giá trị kiểu Bulk String có nội dung `hello` dài 5 byte:
+This is **one** Bulk String value with the content `hello`, 5 bytes long:
 
-1. `$` cho biết một chuỗi có chiều dài.
-2. `5\r\n` thông báo server/client cần đọc đúng 5 byte dữ liệu.
-3. `hello` là nội dung.
-4. `\r\n` kết thúc phần dữ liệu của chuỗi.
+1. `$` indicates a length-prefixed string.
+2. `5\r\n` informs the server/client to read exactly 5 bytes of data.
+3. `hello` is the payload.
+4. `\r\n` terminates the string's data section.
 
-Không được đọc chuỗi Bulk String bằng cách “tìm CRLF đầu tiên trong nội dung”: dữ liệu có thể **tự chứa CR, LF, byte `0x00` hoặc bất kỳ byte nhị phân nào**. Bộ giải mã phải dựa vào con số chiều dài.
+You must not read a Bulk String by "finding the first CRLF in the content": the data can **itself contain CR, LF, the byte `0x00`, or any binary byte**. The decoder must rely on the length number.
 
-**Chiều dài là số byte, không phải số ký tự Unicode.** Ví dụ từ `cà` trong UTF-8 thường chiếm 3 byte (chữ `c` một byte, `à` hai byte), nên nếu gửi dưới dạng Bulk String UTF-8 thì chiều dài là `$3`.
+**The length is the number of bytes, not the number of Unicode characters.** For example, the word `cà` in UTF-8 normally occupies 3 bytes (the letter `c` is one byte, `à` is two bytes), so if sent as a UTF-8 Bulk String, the length is `$3`.
 
-## 3. RESP2: năm kiểu cơ bản
+## 3. RESP2: the five basic types
 
-RESP2 dùng năm kiểu dữ liệu với byte đánh dấu như sau:
+RESP2 uses five data types with the following marker bytes:
 
-| Byte đầu | Tên kiểu | Ví dụ biểu diễn trên dây | Ý nghĩa |
+| First byte | Type name | Example on-the-wire representation | Meaning |
 | --- | --- | --- | --- |
-| `+` | Simple String | `+OK\r\n` | Chuỗi ngắn, không chứa CR/LF bên trong |
-| `-` | Simple Error | `-ERR invalid argument\r\n` | Phản hồi lỗi Redis |
-| `:` | Integer | `:42\r\n` | Số nguyên có dấu, biểu diễn dưới dạng ASCII |
-| `$` | Bulk String | `$3\r\nhey\r\n` | Chuỗi byte có độ dài xác định |
-| `*` | Array | `*2\r\n...` | Dãy gồm nhiều phần tử RESP, có thể lồng nhau |
+| `+` | Simple String | `+OK\r\n` | Short string, containing no internal CR/LF |
+| `-` | Simple Error | `-ERR invalid argument\r\n` | Redis error reply |
+| `:` | Integer | `:42\r\n` | Signed integer, represented in ASCII |
+| `$` | Bulk String | `$3\r\nhey\r\n` | Byte string with a specified length |
+| `*` | Array | `*2\r\n...` | Sequence of multiple RESP elements, which can be nested |
 
-Chú ý: dấu `+` trong `+OK` chỉ là byte mở đầu của Simple String; nó **không phải** toán tử nối chuỗi. Dấu `-` mở đầu khung lỗi, còn số nguyên có dấu dùng `:` (ví dụ `:-1\r\n`).
+Note: the `+` sign in `+OK` is only the leading byte of a Simple String; it is **not** a string concatenation operator. The `-` sign opens an error frame, while signed integers use `:` (for example `:-1\r\n`).
 
-### 3.1. Simple String, Error và Integer
+### 3.1. Simple String, Error, and Integer
 
-Ba phản hồi minh họa:
+Three illustrative replies:
 
 ```text
 +PONG\r\n
@@ -90,13 +90,13 @@ Ba phản hồi minh họa:
 :3\r\n
 ```
 
-- `PING` thường trả Simple String `PONG`.
-- Dùng sai kiểu dữ liệu có thể nhận một Error mang mã `WRONGTYPE`.
-- `INCR` trả về một Integer chứa giá trị mới.
+- `PING` typically returns the Simple String `PONG`.
+- Using the wrong data type can yield an Error carrying the `WRONGTYPE` code.
+- `INCR` returns an Integer containing the new value.
 
-**Lỗi RESP là phản hồi có cấu trúc**, không mặc định là kết nối TCP bị đóng. Client thường chuyển nó thành exception hoặc kết quả báo lỗi. Tên, nội dung và hình thức thông báo lỗi chi tiết có thể khác theo lệnh hoặc phiên bản Redis.
+**A RESP error is a structured reply**, not a default indication that the TCP connection has been closed. Clients typically convert it into an exception or an error result. The exact name, content, and wording of error messages may vary by command or Redis version.
 
-### 3.2. Bulk String và ba trường hợp dễ nhầm
+### 3.2. Bulk String and three easily confused cases
 
 ```text
 $3\r\n
@@ -108,15 +108,15 @@ $0\r\n
 $-1\r\n
 ```
 
-Đây lần lượt là:
+These are, respectively:
 
-1. Chuỗi chứa ba byte `Lan`.
-2. **Chuỗi rỗng** dài 0 byte; vẫn có CRLF kết thúc phần nội dung.
-3. **Null Bulk String**, thường dùng cho khóa hoặc trường không tồn tại.
+1. A string containing the three bytes `Lan`.
+2. An **empty string** of 0 bytes; it still has a CRLF terminating the content section.
+3. A **Null Bulk String**, commonly used for a nonexistent key or field.
 
-`$-1\r\n` hoàn toàn khác với `$0\r\n\r\n`. Với `GET`, một key có giá trị chuỗi rỗng và một key không tồn tại không phải một trạng thái.
+`$-1\r\n` is completely different from `$0\r\n\r\n`. With `GET`, a key holding an empty string value and a nonexistent key are not the same state.
 
-### 3.3. Array, mảng rỗng và mảng null
+### 3.3. Array, empty array, and null array
 
 ```text
 *2\r\n
@@ -126,39 +126,39 @@ $7\r\n
 user:42\r\n
 ```
 
-Array này có hai phần tử: `GET` và `user:42`. RESP array có thể chứa những kiểu RESP khác, bao gồm các array lồng nhau trong **phản hồi**.
+This Array has two elements: `GET` and `user:42`. A RESP array can contain other RESP types, including nested arrays in **replies**.
 
 ```text
 *0\r\n
 *-1\r\n
 ```
 
-`*0` là **mảng có 0 phần tử**; `*-1` là **null array** trong RESP2. Không được tự coi chúng là cùng một giá trị.
+`*0` is an **array with 0 elements**; `*-1` is a **null array** in RESP2. Do not assume they are the same value.
 
-## 4. Yêu cầu Redis được mã hóa như thế nào?
+## 4. How are Redis requests encoded?
 
-Đối với các client thông dụng, lệnh gửi đi dưới dạng:
+For common clients, commands are sent in the form:
 
 ```text
-*<số_đối_số_tính_cả_tên_lệnh>\r\n
-$<độ_dài_tên_lệnh>\r\n
-<tên_lệnh>\r\n
-$<độ_dài_đối_số_1>\r\n
-<đối_số_1>\r\n
+*<argument_count_including_command_name>\r\n
+$<command_name_length>\r\n
+<command_name>\r\n
+$<argument_1_length>\r\n
+<argument_1>\r\n
 ...
 ```
 
-Đó là **Array gồm các Bulk String**. Tên lệnh là phần tử đầu tiên. Cách mã hóa này hoạt động tốt khi value là dữ liệu nhị phân và không phụ thuộc vào việc tách bằng dấu cách.
+This is an **Array of Bulk Strings**. The command name is the first element. This encoding works well when values are binary data and does not depend on whitespace splitting.
 
-### 4.1. Ví dụ `SET cart:42 ok`
+### 4.1. Example `SET cart:42 ok`
 
-Lệnh ở giao diện CLI:
+Command at the CLI interface:
 
 ```redis
 SET cart:42 ok
 ```
 
-Thông điệp RESP (trình bày ký hiệu CRLF):
+RESP message (showing CRLF notation):
 
 ```text
 *3\r\n
@@ -170,13 +170,13 @@ $2\r\n
 ok\r\n
 ```
 
-Mảng có **3 phần tử**: `SET` dài 3 byte, `cart:42` dài 7 byte và `ok` dài 2 byte. Nếu thành công, phản hồi thường là:
+The array has **3 elements**: `SET` (3 bytes), `cart:42` (7 bytes), and `ok` (2 bytes). On success, the reply is typically:
 
 ```text
 +OK\r\n
 ```
 
-### 4.2. Ví dụ `GET cart:42`
+### 4.2. Example `GET cart:42`
 
 ```text
 *2\r\n
@@ -186,24 +186,24 @@ $7\r\n
 cart:42\r\n
 ```
 
-Nếu key chứa `ok`, phản hồi:
+If the key holds `ok`, the reply is:
 
 ```text
 $2\r\n
 ok\r\n
 ```
 
-Nếu key không tồn tại, RESP2 thường trả:
+If the key does not exist, RESP2 typically returns:
 
 ```text
 $-1\r\n
 ```
 
-Nếu key tồn tại nhưng không phải kiểu String phù hợp với `GET`, Redis trả khung Error tương ứng, ví dụ `-WRONGTYPE ...\r\n`.
+If the key exists but is not a String type compatible with `GET`, Redis returns the corresponding Error frame, for example `-WRONGTYPE ...\r\n`.
 
-### 4.3. Ví dụ số nguyên và nhiều kết quả
+### 4.3. Example of integers and multiple results
 
-Gửi `INCR views:42`:
+Sending `INCR views:42`:
 
 ```text
 *2\r\n
@@ -213,13 +213,13 @@ $8\r\n
 views:42\r\n
 ```
 
-`views:42` dài 8 byte. Nếu kết quả sau tăng là 12, server trả:
+`views:42` is 8 bytes long. If the incremented result is 12, the server returns:
 
 ```text
 :12\r\n
 ```
 
-Với `MGET`, Redis trả mảng và có thể chứa cả giá trị lẫn null:
+With `MGET`, Redis returns an array that can contain both values and nulls:
 
 ```text
 *3\r\n
@@ -230,28 +230,28 @@ $0\r\n
 \r\n
 ```
 
-Array trên biểu diễn ba kết quả theo thứ tự: `"A"`, `null` và chuỗi rỗng. Chỉ nhìn số phần tử không đủ để biết giá trị của từng phần tử; cần đọc **byte kiểu** ở từng vị trí.
+The Array above represents three results in order: `"A"`, `null`, and an empty string. Looking only at the element count is not enough to know the value of each element; you must read the **type byte** at each position.
 
-## 5. RESP3 mở rộng hệ kiểu dữ liệu
+## 5. RESP3 expands the data type system
 
-RESP3 ra đời để server diễn đạt những khái niệm mà RESP2 phải mô phỏng bằng array hoặc quy ước của từng lệnh. Các kiểu RESP2 quen thuộc như Simple String, Error, Integer, Bulk String và Array vẫn được sử dụng trong RESP3.
+RESP3 was introduced so the server can express concepts that RESP2 had to simulate using arrays or per-command conventions. Familiar RESP2 types such as Simple String, Error, Integer, Bulk String, and Array continue to be used in RESP3.
 
-| Byte đầu RESP3 | Kiểu | Minh họa ngắn | Ý nghĩa |
+| RESP3 leading byte | Type | Short example | Meaning |
 | --- | --- | --- | --- |
-| `_` | Null | `_\r\n` | Giá trị null riêng biệt |
-| `#` | Boolean | `#t\r\n`, `#f\r\n` | Đúng hoặc sai |
-| `,` | Double | `,3.14\r\n` | Số thực |
-| `(` | Big Number | `(349289032840923850932485\r\n` | Số nguyên có thể vượt phạm vi integer 64-bit |
-| `%` | Map | `%2\r\n...` | Tập cặp khóa–giá trị |
-| `~` | Set | `~2\r\n...` | Tập phần tử |
-| `>` | Push | `>3\r\n...` | Thông điệp server chủ động gửi |
-| `\|` | Attribute | `\|1\r\n...` | Metadata gắn với phản hồi tiếp theo |
-| `!` | Blob Error | `!<len>\r\n...\r\n` | Thông báo lỗi có độ dài |
-| `=` | Verbatim String | `=<len>\r\nfmt:...\r\n` | Chuỗi đi kèm dấu định dạng, chẳng hạn `txt:` |
+| `_` | Null | `_\r\n` | Dedicated null value |
+| `#` | Boolean | `#t\r\n`, `#f\r\n` | True or false |
+| `,` | Double | `,3.14\r\n` | Floating-point number |
+| `(` | Big Number | `(349289032840923850932485\r\n` | Integer that may exceed the 64-bit integer range |
+| `%` | Map | `%2\r\n...` | Collection of key–value pairs |
+| `~` | Set | `~2\r\n...` | Set of elements |
+| `>` | Push | `>3\r\n...` | Server-initiated push message |
+| `\|` | Attribute | `\|1\r\n...` | Metadata attached to the following reply |
+| `!` | Blob Error | `!<len>\r\n...\r\n` | Length-prefixed error message |
+| `=` | Verbatim String | `=<len>\r\nfmt:...\r\n` | String accompanied by a format indicator, such as `txt:` |
 
-RESP3 còn mô tả **chunked/streamed string** và **streamed aggregate** cho những dữ liệu không khai báo trước tổng độ dài/số phần tử. Đây là cơ chế của đặc tả RESP3, không có nghĩa mọi lệnh Redis thông thường đều phát ra dạng streaming.
+RESP3 also specifies **chunked/streamed strings** and **streamed aggregates** for data whose total length or element count is not declared upfront. This is a mechanism in the RESP3 specification and does not mean that all regular Redis commands emit streaming formats.
 
-### 5.1. Null, Boolean và Double
+### 5.1. Null, Boolean, and Double
 
 ```text
 _\r\n
@@ -260,18 +260,18 @@ _\r\n
 ,3.14\r\n
 ```
 
-Trong RESP2, một kết quả không tồn tại có thể dùng `$-1\r\n` hoặc `*-1\r\n` tùy ngữ cảnh. RESP3 có kiểu Null riêng `_\r\n`. Tuy nhiên, **kiểu mà một lệnh cụ thể trả về vẫn được quy định bởi lệnh đó**: không phải cứ kết quả có ý nghĩa đúng/sai là server tự trả RESP3 Boolean; ví dụ `EXISTS` vẫn thường trả Integer đếm số key tồn tại.
+In RESP2, a nonexistent result may use `$-1\r\n` or `*-1\r\n` depending on context. RESP3 has a dedicated Null type `_\r\n`. However, **the type returned by a specific command is still defined by that command**: a server does not automatically return a RESP3 Boolean just because a result has a true/false meaning; for example, `EXISTS` still typically returns an Integer counting existing keys.
 
-### 5.2. Map: khác biệt rõ nhất khi đọc Hash
+### 5.2. Map: the clearest difference when reading a Hash
 
-Giả sử Hash `user:42` có hai field:
+Suppose Hash `user:42` has two fields:
 
 ```redis
 HSET user:42 name Lan age 29
 HGETALL user:42
 ```
 
-RESP2 biểu diễn kết quả `HGETALL` như một mảng phẳng gồm các cặp field/value:
+RESP2 represents the `HGETALL` result as a flat array of field/value pairs:
 
 ```text
 *4\r\n
@@ -285,7 +285,7 @@ $2\r\n
 29\r\n
 ```
 
-RESP3 có thể biểu diễn cùng nội dung bằng **Map**, thể hiện rõ quan hệ key–value:
+RESP3 can represent the same content using a **Map**, clearly expressing the key–value relationship:
 
 ```text
 %2\r\n
@@ -299,11 +299,11 @@ $2\r\n
 29\r\n
 ```
 
-`%2` có nghĩa **2 cặp** key–value, tức có 4 phần tử con cần giải mã. Với RESP2 `*4`, client phải biết theo ngữ nghĩa `HGETALL` rằng phần tử chẵn là field và phần tử lẻ là value. Không nên giả định tất cả array RESP2 đều chứa cặp.
+`%2` means **2 key–value pairs**, meaning there are 4 child elements to decode. With RESP2 `*4`, the client must know from `HGETALL` semantics that even-indexed elements are fields and odd-indexed elements are values. You should not assume all RESP2 arrays contain pairs.
 
-### 5.3. Set và Push
+### 5.3. Set and Push
 
-Một tập hai phần tử biểu diễn theo RESP3 có dạng:
+A two-element set represented in RESP3 looks like:
 
 ```text
 ~2\r\n
@@ -313,13 +313,13 @@ $1\r\n
 y\r\n
 ```
 
-Trong các lệnh phù hợp, RESP3 có thể dùng Set thay vì Array để diễn đạt tập phần tử. Thứ tự phần tử của tập không phải hợp đồng dữ liệu mà ứng dụng nên phụ thuộc.
+In appropriate commands, RESP3 can use a Set instead of an Array to express a set of elements. The element order of a set is not a data contract that applications should depend on.
 
-**Push** khác với phản hồi thông thường: server có thể gửi thông điệp chủ động, chẳng hạn khi client nhận sự kiện Pub/Sub, mà không tương ứng trực tiếp với lệnh mới đang chờ một câu trả lời. Bộ giải mã RESP3 phải nhận ra byte `>` và điều phối message đó tới subscriber hoặc listener thích hợp.
+**Push** differs from a normal reply: the server can send unsolicited messages, such as when a client receives a Pub/Sub event, without directly corresponding to a newly sent command waiting for a single answer. A RESP3 decoder must recognize the `>` byte and dispatch that message to the appropriate subscriber or listener.
 
-### 5.4. Attribute, Verbatim String và Blob Error
+### 5.4. Attribute, Verbatim String, and Blob Error
 
-Các kiểu bổ sung phục vụ trường hợp cần truyền metadata, dữ liệu gắn định dạng hoặc lỗi chứa nội dung có độ dài:
+The additional types serve cases that require passing metadata, format-tagged data, or length-prefixed error contents:
 
 ```text
 |1\r\n
@@ -328,47 +328,47 @@ Các kiểu bổ sung phục vụ trường hợp cần truyền metadata, dữ 
 +OK\r\n
 ```
 
-Ví dụ minh họa này có một **Attribute** gồm metadata `source=cache`, theo sau là một phản hồi Simple String `OK`. Attribute bổ sung thông tin cho phản hồi đi sau; nó không phải phản hồi hoàn chỉnh độc lập với dữ liệu tiếp theo. Không nên trông đợi mỗi lệnh Redis sẽ có attribute.
+This illustrative example has an **Attribute** containing the metadata `source=cache`, followed by a Simple String reply `OK`. An Attribute supplements information for the reply that follows it; it is not an independent complete reply separate from the next data item. You should not expect every Redis command to include attributes.
 
 ```text
 =9\r\n
 txt:hello\r\n
 ```
 
-`=` là Verbatim String, trong đó `txt:` là tiền tố định dạng; độ dài 9 byte tính cả `txt:`.
+`=` is a Verbatim String, where `txt:` is the format prefix; the 9-byte length includes `txt:`.
 
 ```text
 !21\r\n
 SYNTAX invalid option\r\n
 ```
 
-`!` là Blob Error. Nội dung minh họa dài 21 byte. Các kiểu này có thể không xuất hiện trong kịch bản dùng `GET`/`SET` thông thường nhưng quan trọng đối với bộ giải mã RESP3 đầy đủ.
+`!` is a Blob Error. The illustrative content is 21 bytes long. These types may not appear in typical `GET`/`SET` scenarios, but they are important for a complete RESP3 decoder.
 
-## 6. So sánh yêu cầu và phản hồi giữa RESP2 với RESP3
+## 6. Comparing requests and replies between RESP2 and RESP3
 
-| Khía cạnh | RESP2 | RESP3 |
+| Aspect | RESP2 | RESP3 |
 | --- | --- | --- |
-| Đóng gói lệnh thông dụng từ client | Array các Bulk String | Vẫn thường dùng Array các Bulk String |
-| Giá trị chuỗi | Simple/Bulk String | Tiếp tục hỗ trợ Simple/Bulk String |
-| Không có giá trị | Thường là Null Bulk/Null Array | Có Null riêng `_` |
-| Hash trả từ `HGETALL` | Mảng phẳng field/value | Map biểu diễn trực tiếp cặp field/value |
-| Tập hợp trả từ một số lệnh | Thường dùng Array | Có kiểu Set |
-| Số thực, Boolean, số nguyên rất lớn | Thường phải biểu diễn bằng kiểu khác hoặc dựa vào ngữ nghĩa lệnh | Có Double, Boolean, Big Number riêng |
-| Thông điệp chủ động | Cách xử lý Pub/Sub riêng, thường dạng Array | Có Push frame tường minh |
-| Metadata gắn với phản hồi | Không có kiểu Attribute chung | Có Attribute |
-| Hỗ trợ thư viện/client | Rộng, phổ biến lâu năm | Cần client/phiên bản hỗ trợ và đàm phán tương ứng |
+| Common command encoding from client | Array of Bulk Strings | Still commonly uses Array of Bulk Strings |
+| String values | Simple/Bulk String | Continues to support Simple/Bulk String |
+| Absent value | Usually Null Bulk/Null Array | Has dedicated Null `_` |
+| Hash returned from `HGETALL` | Flat array of fields/values | Map directly representing field/value pairs |
+| Set returned from certain commands | Usually uses Array | Has Set type |
+| Floating-point, Boolean, very large integers | Usually represented using other types or inferred from command semantics | Has dedicated Double, Boolean, Big Number |
+| Server-initiated messages | Dedicated Pub/Sub handling, usually Array format | Has explicit Push frame |
+| Metadata attached to replies | No general Attribute type | Has Attribute |
+| Library/client support | Broad, long-standing ubiquity | Requires supporting client/version and corresponding negotiation |
 
-**Điều không đổi:** RESP3 không tự làm lệnh `GET` nhanh hơn hay thay đổi cấu trúc lưu trữ String/Hash/Stream bên trong Redis. Khác biệt chính là **cách dữ liệu được biểu diễn và giải mã**, từ đó có thể giảm nhu cầu suy đoán kiểu dựa vào ngữ nghĩa lệnh.
+**What stays the same:** RESP3 does not inherently make `GET` faster or change how String/Hash/Stream structures are stored inside Redis. The main difference is **how data is represented and decoded**, which can reduce the need to infer types based on command semantics.
 
-## 7. Chọn phiên bản RESP bằng HELLO
+## 7. Selecting the RESP version with HELLO
 
-Một kết nối Redis thường bắt đầu với **RESP2** để tương thích. Client có thể yêu cầu chuyển sang RESP3 bằng lệnh:
+A Redis connection typically starts in **RESP2** for compatibility. A client can request switching to RESP3 using the command:
 
 ```redis
 HELLO 3
 ```
 
-Lệnh này cũng có thể được gửi dưới dạng RESP array của Bulk String:
+This command can also be sent as a RESP array of Bulk Strings:
 
 ```text
 *2\r\n
@@ -378,30 +378,30 @@ $1\r\n
 3\r\n
 ```
 
-Nếu server hỗ trợ và yêu cầu thành công, kết nối được chuyển sang RESP3; `HELLO` trả về thông tin về server và phiên bản giao thức, ở dạng Map trong RESP3. Có thể yêu cầu RESP2 bằng `HELLO 2`. Lệnh `HELLO` còn hỗ trợ một số tùy chọn xác thực/đặt tên client theo cú pháp của Redis.
+If the server supports it and the request succeeds, the connection switches to RESP3; `HELLO` returns information about the server and protocol version, in Map format in RESP3. You can request RESP2 with `HELLO 2`. The `HELLO` command also supports authentication and client-naming options according to Redis syntax.
 
-**Đàm phán là theo kết nối.** Chạy `HELLO 3` trên kết nối A không chuyển kết nối B sang RESP3. Khi client reconnect hoặc pool tạo connection mới, thư viện cần thực hiện lại handshake theo cách nó hỗ trợ. Do đó:
+**Negotiation is per connection.** Running `HELLO 3` on connection A does not switch connection B to RESP3. When a client reconnects or a pool creates a new connection, the library needs to perform the handshake again in the way it supports. Therefore:
 
-- Một lệnh `redis-cli HELLO 3` chạy độc lập **không** làm cho lần gọi `redis-cli` tiếp theo tự dùng RESP3.
-- Redis server không đổi toàn bộ cluster sang RESP3 chỉ vì một client đã gọi `HELLO 3`.
-- Thư viện Java có thể tự đàm phán giao thức hoặc dùng mặc định riêng; kiểm tra cấu hình và phiên bản của client đang dùng.
+- Running a standalone `redis-cli HELLO 3` command **does not** make the next `redis-cli` invocation automatically use RESP3.
+- The Redis server does not switch the entire cluster to RESP3 just because one client called `HELLO 3`.
+- A Java library may negotiate the protocol automatically or use its own default; check the configuration and version of the client you are using.
 
-### 7.1. Thực hành với redis-cli
+### 7.1. Practicing with redis-cli
 
 ```bash
-# Kiểm tra kết nối RESP2, thực thi lệnh và hiển thị kết quả
+# Test a RESP2 connection, execute commands, and display results
 redis-cli -2 PING
 redis-cli -2 HGETALL user:42
 
-# Tạo kết nối mới dùng RESP3
+# Open a new connection using RESP3
 redis-cli -3 PING
 redis-cli -3 HGETALL user:42
 
-# Mở phiên tương tác; HELLO 3 và các lệnh sau dùng chung kết nối
+# Open an interactive session; HELLO 3 and subsequent commands share the connection
 redis-cli
 ```
 
-Trong phiên tương tác trên, lần lượt nhập:
+In the interactive session above, enter sequentially:
 
 ```redis
 HELLO 3
@@ -411,15 +411,15 @@ HELLO 2
 HGETALL user:42
 ```
 
-Kết quả hiển thị của `redis-cli` phụ thuộc chế độ format, bản CLI và giao thức; các mục `HGETALL` có thể trông giống nhau khi đã được CLI format. **Khác biệt trên dây** nằm ở byte đầu `*` hoặc `%` của phản hồi, không nhất thiết lộ rõ trên màn hình.
+The output displayed by `redis-cli` depends on the output format mode, CLI version, and protocol; `HGETALL` items may look identical once formatted by the CLI. **The difference on the wire** lies in the leading byte `*` or `%` of the reply, which is not necessarily exposed on screen.
 
-Tùy chọn `--raw` yêu cầu CLI hiển thị giá trị đơn giản hơn, nhưng chính vì mất nhãn kiểu trong trình bày nên nó **không phải công cụ đáng tin cậy để phân biệt mọi RESP type**. Muốn kiểm chứng wire format chính xác, cần quan sát/giải mã giao thức bằng công cụ phù hợp trong môi trường test.
+The `--raw` option tells the CLI to display values more simply, but precisely because it strips type labels in presentation, it is **not a reliable tool for distinguishing every RESP type**. To verify exact wire formats, inspect or decode the protocol using an appropriate tool in a test environment.
 
-## 8. Pipelining và thứ tự phản hồi
+## 8. Pipelining and reply ordering
 
-RESP cho phép client gửi nhiều lệnh liên tiếp mà chưa cần chờ từng phản hồi. Đây là **pipelining**: giảm số lần chờ theo RTT và tận dụng tốt hơn một kết nối TCP.
+RESP allows a client to send multiple consecutive commands without waiting for each individual reply. This is **pipelining**: reducing RTT wait cycles and making better use of a single TCP connection.
 
-Ví dụ client gửi liên tiếp:
+For example, a client sends consecutively:
 
 ```redis
 SET k:1 first
@@ -427,7 +427,7 @@ INCR counter
 GET k:1
 ```
 
-Trên một kết nối tuần tự thông thường, server trả phản hồi tương ứng theo thứ tự xử lý lệnh:
+On a standard sequential connection, the server returns the corresponding replies in the order the commands were processed:
 
 ```text
 +OK\r\n
@@ -436,70 +436,70 @@ $5\r\n
 first\r\n
 ```
 
-Để đọc đúng, client phải biết `+OK` thuộc về `SET`, `:1` thuộc về `INCR` và Bulk String `first` thuộc về `GET`. Đây là minh họa với giả định `counter` trước đó chưa tồn tại và không có writer khác cập nhật nó.
+To read them properly, the client must know that `+OK` belongs to `SET`, `:1` belongs to `INCR`, and the Bulk String `first` belongs to `GET`. This illustration assumes `counter` did not previously exist and no other writer is updating it.
 
-**Pipelining khác giao dịch `MULTI`/`EXEC`**:
+**Pipelining differs from `MULTI`/`EXEC` transactions**:
 
-- Pipelining tối ưu việc gửi và nhận lệnh; nó **không tự biến nhiều lệnh thành một transaction**.
-- `MULTI`/`EXEC` có ngữ nghĩa nhóm thực thi của Redis; khi dùng, nhiều lệnh được queue và kết quả nằm trong array của `EXEC`.
-- Pipelining trên RESP3 còn phải xử lý **Push frames** có thể đến không theo quy tắc “mỗi lệnh ứng với đúng một frame tiếp theo”.
+- Pipelining optimizes sending and receiving commands; it **does not automatically turn multiple commands into a transaction**.
+- `MULTI`/`EXEC` has Redis execution-grouping semantics; when used, multiple commands are queued and the results appear inside the array returned by `EXEC`.
+- Pipelining over RESP3 must also handle **Push frames** that may arrive outside the "one command corresponds to the exact next frame" rule.
 
-Ví dụ khái quát `EXEC` thành công có thể trả một array gồm các kết quả của những lệnh đã queue. Một parser không thể chỉ phân tách dữ liệu theo dòng `\n`; nó phải đọc đủ cấu trúc lồng nhau trước khi kết luận phản hồi đã hoàn thành.
+For a general example, a successful `EXEC` can return an array containing the results of the queued commands. A parser cannot simply split data by `\n` lines; it must read the full nested structure before concluding a reply is complete.
 
-### 8.1. TCP có thể cắt hoặc gộp khung dữ liệu
+### 8.1. TCP can split or coalesce data frames
 
-Giả sử server gửi `$5\r\nhello\r\n`. Trong một lần đọc socket, ứng dụng có thể chỉ nhận `$5\r\nhe`, sau đó nhận `llo\r\n` ở lần đọc khác. Cũng có thể một lần đọc nhận cả hai phản hồi liên tiếp `+OK\r\n:1\r\n`.
+Suppose the server sends `$5\r\nhello\r\n`. In one socket read, the application might receive only `$5\r\nhe`, and then receive `llo\r\n` on another read. It is also possible for one read to receive two consecutive replies `+OK\r\n:1\r\n`.
 
-Một parser đúng cần duy trì **buffer và trạng thái giải mã**:
+A proper parser needs to maintain a **buffer and decoding state**:
 
-1. Đọc byte marker và phần metadata tới CRLF.
-2. Với Bulk String, đọc đúng số byte đã khai báo và hai byte CRLF cuối.
-3. Với Array/Map/Set, tiếp tục đọc đủ số phần tử hoặc cặp.
-4. Giữ phần byte còn dư trong buffer để giải mã khung kế tiếp.
-5. Khi gặp Push (RESP3), chuyển vào kênh xử lý thông điệp chủ động.
+1. Read the marker byte and metadata up to CRLF.
+2. For Bulk String, read the exact declared number of bytes and the trailing two CRLF bytes.
+3. For Array/Map/Set, continue reading the full number of elements or pairs.
+4. Keep any remaining bytes in the buffer to decode the next frame.
+5. When encountering a Push (RESP3), route it to the server-initiated message handler channel.
 
-Không nên dùng một lần gọi `read()` hoặc một lần `readLine()` rồi giả định đã có nguyên một phản hồi.
+Do not make a single `read()` or `readLine()` call and assume you already have a complete reply.
 
-## 9. Pub/Sub, thông điệp chủ động và kết nối dài
+## 9. Pub/Sub, server-initiated messages, and long-lived connections
 
-Khi client `SUBSCRIBE` một channel, Redis cần đẩy thông điệp đến client **khi có publisher**, không phải chỉ trả lời một lệnh `GET`. Điều này làm kết nối Pub/Sub khác kênh request–response đơn giản.
+When a client `SUBSCRIBE`s to a channel, Redis needs to push messages to the client **when a publisher sends them**, rather than just answering a `GET` command. This makes a Pub/Sub connection different from a simple request–response channel.
 
-| Trường hợp | RESP2 | RESP3 |
+| Case | RESP2 | RESP3 |
 | --- | --- | --- |
-| Phản hồi cho lệnh bình thường | Thông thường một reply theo thứ tự lệnh | Reply theo lệnh, cùng kiểu phong phú hơn |
-| Nhận sự kiện Pub/Sub | Thông điệp thường biểu diễn bằng Array; kết nối đã subscribe có hạn chế nhóm lệnh được phép | Có Push frame, rõ ràng với client |
-| Client xử lý frame không thuộc yêu cầu đang chờ | Cần xử lý riêng chế độ Pub/Sub | Phải tách riêng Push khỏi reply của các lệnh |
+| Reply to normal command | Typically one reply in command order | Reply per command, with richer types |
+| Receiving Pub/Sub events | Messages usually represented as Arrays; subscribed connections restrict which commands are allowed | Has Push frames, unambiguous to the client |
+| Client handling frames not belonging to a pending request | Requires special handling for Pub/Sub mode | Must separate Push frames from command replies |
 
-Trên kết nối RESP2 đã vào chế độ subscribe, Redis giới hạn những lệnh thông thường được phép thực hiện. Với RESP3, client có thể gửi các lệnh thông thường trong khi vẫn nhận Push message trên kết nối đã subscribe, miễn là thư viện có cơ chế multiplex và điều phối đúng.
+On a RESP2 connection that has entered subscribed mode, Redis restricts which normal commands are permitted. With RESP3, a client can send normal commands while still receiving Push messages on the subscribed connection, provided the library implements proper multiplexing and dispatching.
 
-Điều đó **không có nghĩa Pub/Sub tự lưu thông điệp**. Subscriber ngắt kết nối thường không nhận lại những thông điệp đã phát trong lúc offline. Nếu cần lưu lịch sử, consumer group và xử lý lại, hãy đánh giá **Redis Streams** với các đặc tính retention và persistence riêng.
+That **does not mean Pub/Sub persists messages**. A disconnected subscriber normally does not receive messages published while it was offline. If you need history retention, consumer groups, and reprocessing, evaluate **Redis Streams** with its dedicated retention and persistence characteristics.
 
-## 10. Từ RESP sang kiểu dữ liệu trong Java
+## 10. From RESP to data types in Java
 
-Redis client cho Java như Lettuce hoặc Jedis giúp ứng dụng gọi API cấp cao. Thư viện thường thực hiện:
+Java Redis clients such as Lettuce or Jedis let applications call high-level APIs. The library typically performs:
 
-1. Kết nối TCP hoặc TLS, xác thực và chọn phiên bản giao thức nếu hỗ trợ.
-2. Mã hóa tên lệnh và các đối số thành byte RESP.
-3. Gửi lệnh, ghép phản hồi đúng với request/promise tương ứng.
-4. Giải mã RESP thành `String`, `byte[]`, `Long`, `List`, `Map`, kết quả khác hoặc exception tùy API.
-5. Quản lý timeout, reconnect, pipeline và Pub/Sub/Push.
+1. Connecting via TCP or TLS, authenticating, and selecting the protocol version if supported.
+2. Encoding the command name and arguments into RESP bytes.
+3. Sending commands and matching replies to the corresponding request/promise.
+4. Decoding RESP into `String`, `byte[]`, `Long`, `List`, `Map`, another result, or an exception depending on the API.
+5. Managing timeouts, reconnects, pipelines, and Pub/Sub/Push.
 
-**Bảng liên hệ gần đúng** (không phải hợp đồng kiểu Java của mọi API):
+**Approximate mapping table** (not a Java type contract across all APIs):
 
-| Giá trị trên dây | Kiểu Java hay được client biểu diễn | Cần chú ý |
+| Value on the wire | Java type commonly returned by clients | Things to watch out for |
 | --- | --- | --- |
-| RESP Bulk String | `String` hoặc `byte[]` | Phụ thuộc codec và encoding |
-| RESP Integer | `Long` hoặc số theo API | Không tự động là Java `boolean` |
-| RESP Null | `null` hoặc Optional/trạng thái chuyên biệt | Phân biệt với chuỗi rỗng |
-| RESP Array | `List`, mảng hoặc kiểu chuyên biệt | Array có thể lồng nhau |
-| RESP3 Map | `Map` hoặc domain object | Key/value có thể là binary |
-| RESP3 Set | `Set` hoặc collection tương ứng | Không phụ thuộc thứ tự phần tử |
-| RESP Error | Exception / lỗi API | Không nên coi là giá trị String thông thường |
-| RESP3 Push | Callback, listener, stream sự kiện | Không ghép vào hàng chờ response theo lệnh |
+| RESP Bulk String | `String` or `byte[]` | Depends on codec and encoding |
+| RESP Integer | `Long` or numeric type per API | Does not automatically become a Java `boolean` |
+| RESP Null | `null` or Optional/specialized state | Distinguish from an empty string |
+| RESP Array | `List`, array, or specialized type | Arrays can be nested |
+| RESP3 Map | `Map` or domain object | Keys/values may be binary |
+| RESP3 Set | `Set` or corresponding collection | Do not depend on element ordering |
+| RESP Error | Exception / API error | Should not be treated as a normal String value |
+| RESP3 Push | Callback, listener, event stream | Do not match into the command response queue |
 
-### 10.1. Minh họa encoder RESP cho lệnh Java
+### 10.1. Illustrative RESP command encoder in Java
 
-Ví dụ Java dưới đây chỉ minh họa **đóng gói lệnh dạng Array of Bulk Strings** từ các đối số UTF-8. Nó không thay thế một Redis client hoàn chỉnh:
+The Java example below only illustrates **encoding a command as an Array of Bulk Strings** from UTF-8 arguments. It is not a replacement for a full Redis client:
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -531,30 +531,30 @@ public final class RespCommandEncoder {
 }
 ```
 
-Ý quan trọng là `bytes.length`, **không phải** `arg.length()`. Trong Java, `String.length()` đếm đơn vị UTF-16, có thể khác số byte UTF-8. Để hỗ trợ value nhị phân tùy ý, một encoder đầy đủ phải chấp nhận `byte[]` thay vì ép mọi dữ liệu qua `String`.
+The key point is `bytes.length`, **not** `arg.length()`. In Java, `String.length()` counts UTF-16 code units, which can differ from the UTF-8 byte count. To support arbitrary binary values, a full encoder must accept `byte[]` instead of forcing all data through `String`.
 
-Mẫu trên chưa kết nối socket, giải mã phản hồi, xử lý byte thiếu, RESP3, timeout, Pub/Sub hoặc lỗi giao thức. Trong ứng dụng Java/Spring thực tế, hãy dùng một Redis client đã được kiểm thử thay vì tự viết parser, trừ khi mục tiêu là học tập hoặc xây thư viện giao thức.
+The sample above does not connect a socket, decode replies, handle partial bytes, RESP3, timeouts, Pub/Sub, or protocol errors. In real Java/Spring applications, use a tested Redis client rather than writing your own parser, unless the goal is learning or building a protocol library.
 
-## 11. Các lỗi giao thức thường gặp và cách chẩn đoán
+## 11. Common protocol errors and how to diagnose them
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| Parser báo dữ liệu chưa hoàn chỉnh | TCP chỉ chuyển một phần frame, hoặc chưa nhận đủ số byte khai báo | Kiểm tra buffer và quy tắc đọc đúng length |
-| Kết quả bị lệch sau một lệnh | Đếm sai byte UTF-8, thiếu CRLF hoặc sai độ dài Array | So sánh số byte thực gửi với metadata RESP |
-| `GET` trả `null` nhưng app tưởng chuỗi rỗng | Không phân biệt `$-1`/`_` với `$0` | Kiểm tra giá trị key và parser null |
-| Client mong Array nhưng nhận Map | Server/client đã đàm phán RESP3; lệnh như `HGETALL` trả kiểu mới | Kiểm tra `HELLO` và hỗ trợ RESP3 của client |
-| Parser báo byte `>` không hợp lệ | Không hỗ trợ RESP3 Push nhưng kết nối nhận Pub/Sub/message | Cập nhật parser hoặc xử lý Push riêng |
-| Lỗi `-NOAUTH`, `-NOPERM` hoặc `-WRONGTYPE` | Redis trả khung lỗi hợp lệ ở mức giao thức | Kiểm tra ACL/auth và lệnh/kiểu dữ liệu, không “sửa” RESP |
-| Chậm dù parser hoạt động đúng | RTT, nhiều round trip, phản hồi lớn, lệnh nặng hoặc client blocking | Đo p95/p99, payload size, pipelining, `SLOWLOG` và network |
-| Sau reconnect kiểu phản hồi thay đổi | Connection mới chưa đàm phán cùng RESP version | Kiểm tra handshake trên từng connection/pool |
+| Parser reports incomplete data | TCP delivered only part of a frame, or fewer bytes than declared were received | Inspect buffer and exact-length reading rules |
+| Results become misaligned after a command | Miscounted UTF-8 bytes, missing CRLF, or wrong Array length | Compare actual bytes sent against RESP metadata |
+| `GET` returns `null` but app expects empty string | Not distinguishing `$-1`/`_` from `$0` | Check the key's value and null parser handling |
+| Client expects Array but receives Map | Server/client negotiated RESP3; commands like `HGETALL` return the new type | Check `HELLO` and client RESP3 support |
+| Parser reports invalid `>` byte | RESP3 Push is unsupported while the connection receives Pub/Sub/messages | Update parser or handle Push separately |
+| `-NOAUTH`, `-NOPERM`, or `-WRONGTYPE` errors | Redis returned a valid protocol-level error frame | Check ACL/auth and command/data type; do not "fix" RESP |
+| Slow even though the parser works properly | RTT, multiple round trips, large replies, heavy commands, or client blocking | Measure p95/p99, payload size, pipelining, `SLOWLOG`, and network |
+| Reply type changes after reconnect | New connection has not negotiated the same RESP version | Check handshake on each connection/pool |
 
-Đặc biệt, dữ liệu Redis thường xuyên là chuỗi byte nhưng client có thể **tự giải mã thành UTF-8**. Nếu ứng dụng lưu ảnh, protobuf hay dữ liệu nén trong value, cần dùng codec binary-safe; không thể suy rằng mọi payload hợp lệ đều là văn bản.
+In particular, Redis data is often a byte string, yet clients may **automatically decode it as UTF-8**. If an application stores images, protobufs, or compressed data in values, use a binary-safe codec; you cannot assume every valid payload is text.
 
-## 12. Thực hành đọc và phân tích khung RESP
+## 12. Practice reading and analyzing RESP frames
 
-### Bài thực hành A — Đếm số byte
+### Practice A — Counting bytes
 
-Hãy kiểm tra thông điệp:
+Examine the message:
 
 ```text
 *3\r\n
@@ -566,9 +566,9 @@ $3\r\n
 cà\r\n
 ```
 
-Giả định dùng UTF-8. `cà` có hai ký tự Unicode nhưng ba byte. Vì vậy `$3` là đúng; nếu ghi `$2`, parser sẽ đọc thiếu một byte rồi gặp dữ liệu sai tại phần CRLF, dẫn đến lỗi đồng bộ khung.
+Assume UTF-8. `cà` has two Unicode characters but three bytes. Therefore `$3` is correct; if you wrote `$2`, the parser would read one byte short and encounter invalid data at the CRLF section, causing a frame desynchronization error.
 
-### Bài thực hành B — Đọc array kết quả
+### Practice B — Reading a result array
 
 ```text
 *4\r\n
@@ -579,21 +579,21 @@ $-1\r\n
 +OK\r\n
 ```
 
-Hãy liệt kê từng giá trị cùng kiểu: Integer 7, Bulk String rỗng, Null Bulk String, Simple String `OK`. Đây là ví dụ về một Array pha trộn các kiểu, thường gặp ở những phản hồi tổng hợp hoặc nested.
+List each value along with its type: Integer 7, empty Bulk String, Null Bulk String, Simple String `OK`. This is an example of a mixed-type Array, commonly seen in aggregate or nested replies.
 
-### Bài thực hành C — Chuyển từ RESP2 sang RESP3
+### Practice C — Switching from RESP2 to RESP3
 
-Một người dùng chạy `HGETALL` và nhận mảng 4 phần tử ở RESP2. Khi chuyển kết nối sang RESP3, có thể nhận Map 2 cặp. Hãy giải thích vì sao **dữ liệu Redis không hề đổi**, nhưng parser và kiểu trả về ở thư viện cần hỗ trợ Map.
+A user runs `HGETALL` and receives a 4-element array in RESP2. When switching the connection to RESP3, they may receive a 2-pair Map. Explain why **the Redis data did not change at all**, yet the library's parser and return type need to support Map.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Vì sao khi truyền giá trị nhị phân qua Redis, Bulk String an toàn hơn cách tự tách đối số theo khoảng trắng?
-2. `$-1\r\n`, `$0\r\n\r\n` và `_\r\n` khác nhau như thế nào?
-3. Khi gửi `GET user:42`, vì sao Array bắt đầu bằng `*2` và độ dài `user:42` phải là `$7`?
-4. RESP3 Map giải quyết hạn chế nào của phản hồi `HGETALL` trên RESP2?
-5. Tại sao một kết nối mới không tự dùng RESP3 chỉ vì một kết nối khác đã chạy `HELLO 3`?
-6. Pipelining có làm các lệnh `SET`/`INCR`/`GET` trở thành một giao dịch nguyên tử không?
-7. Parser xử lý RESP3 Push khác gì với parser chỉ ghép mỗi phản hồi vào một lệnh đã gửi?
-8. Vì sao đọc một lần từ TCP socket có thể chưa đủ để giải mã hoàn chỉnh một RESP Bulk String?
+1. Why is Bulk String safer than splitting arguments by whitespace when transmitting binary values to Redis?
+2. How do `$-1\r\n`, `$0\r\n\r\n`, and `_\r\n` differ?
+3. When sending `GET user:42`, why does the Array start with `*2` and why must the length of `user:42` be `$7`?
+4. What limitation of RESP2 `HGETALL` replies does RESP3 Map solve?
+5. Why doesn't a new connection automatically use RESP3 just because another connection ran `HELLO 3`?
+6. Does pipelining make `SET`/`INCR`/`GET` commands an atomic transaction?
+7. How does a parser handling RESP3 Push differ from a parser that simply pairs each reply with one sent command?
+8. Why might a single read from a TCP socket not be enough to completely decode a RESP Bulk String?
 
-**Ghi nhớ:** RESP là ngôn ngữ trao đổi byte giữa Redis client và server. RESP2 có năm kiểu cơ bản; RESP3 giữ khả năng biểu diễn quen thuộc và bổ sung Null, Boolean, Double, Map, Set, Push cùng các kiểu khác. Client thường gửi lệnh dưới dạng Array của Bulk String; server trả khung tương ứng với kết quả. Hiểu marker, CRLF, độ dài byte và cơ chế chọn giao thức theo kết nối sẽ giúp triển khai client Java, pipelining và Pub/Sub đúng cách, đồng thời chẩn đoán sự cố mà không nhầm lỗi giao thức với lỗi dữ liệu hoặc persistence.
+**Takeaway:** RESP is the byte-exchange language between a Redis client and server. RESP2 has five basic types; RESP3 preserves familiar representations and adds Null, Boolean, Double, Map, Set, Push, and other types. Clients typically send commands as an Array of Bulk Strings; the server returns a frame matching the result. Understanding marker bytes, CRLF, byte length, and per-connection protocol selection helps you implement Java clients, pipelining, and Pub/Sub properly, while diagnosing issues without confusing protocol errors with data or persistence errors.

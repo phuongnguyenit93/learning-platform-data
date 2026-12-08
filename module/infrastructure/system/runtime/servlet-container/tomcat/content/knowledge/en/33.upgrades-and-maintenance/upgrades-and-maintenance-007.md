@@ -1,96 +1,96 @@
-# Không sao chép nguyên thư mục conf cũ sang bản Apache Tomcat mới
+# Do Not Copy the Entire Old conf Directory to a New Apache Tomcat Version
 
-## 1. Mục tiêu và nguyên tắc nâng cấp cấu hình
+## 1. Objectives and Configuration Upgrade Principles
 
-Khi nâng cấp **Apache Tomcat**, một cách làm tưởng như nhanh là cài bản mới rồi chép toàn bộ thư mục `conf` từ bản đang chạy sang bản mới. Cách làm này có thể giữ lại cấu hình cũ chưa còn phù hợp, bỏ qua thiết lập mặc định mới và làm phát sinh lỗi khó phát hiện: Connector không khởi động, TLS không bắt tay được, ứng dụng nhận sai session/cookie, classloader khác dự kiến hoặc cấu hình logging không còn tương thích.
+When upgrading **Apache Tomcat**, a seemingly quick shortcut is to install the new version and copy the entire `conf` directory from the running version into the new one. This approach can retain outdated settings that are no longer suitable, discard new default settings, and introduce subtle failures: Connectors fail to start, TLS handshakes fail, applications receive incorrect sessions/cookies, classloaders behave unexpectedly, or logging configurations become incompatible.
 
-Thư mục `conf` chứa cấu hình gắn với **phiên bản Tomcat**, **Java runtime**, cách triển khai và các tùy chỉnh của hệ thống. Một bản Tomcat mới có thể bổ sung thuộc tính, đổi giá trị mặc định, thay đổi cách xử lý một thành phần hoặc loại bỏ cấu hình cũ. Vì vậy, nâng cấp đúng cách cần bắt đầu từ bộ cấu hình mặc định của bản mới, xác định tùy chỉnh thực sự cần giữ, rồi chuyển từng thay đổi sang cấu trúc mới và kiểm thử.
+The `conf` directory holds configuration tied to the **Tomcat version**, **Java runtime**, deployment layout, and system customizations. A new Tomcat release may add attributes, change default values, alter how a component behaves, or remove old settings. Therefore, upgrading properly means starting from the new version's default configuration, identifying customizations that genuinely need to be kept, migrating each change into the new structure, and testing.
 
-Bài học thuộc chương **Nâng cấp và bảo trì** của module `RUNTIME_SERVLET_CONTAINER_TOMCAT`. Sau bài này, người học có thể:
+This lesson belongs to the **Upgrades and Maintenance** chapter of the `RUNTIME_SERVLET_CONTAINER_TOMCAT` module. After this lesson, learners will be able to:
 
-- Giải thích vì sao thư mục `conf` không phải một gói cấu hình bất biến giữa các phiên bản.
-- Nhận diện vai trò của `server.xml`, `web.xml`, `context.xml`, `catalina.properties`, `logging.properties` và các file liên quan.
-- Phân biệt cấu hình mặc định do bản phân phối cung cấp với cấu hình tùy chỉnh của hệ thống.
-- Đối chiếu cấu hình cũ và mới, chuyển các thay đổi cần thiết có kiểm soát.
-- Quản lý đường dẫn, chứng thư TLS, thông tin bí mật và khác biệt giữa `CATALINA_HOME` với `CATALINA_BASE`.
-- Xây dựng kế hoạch kiểm thử, cutover và rollback cho lần nâng cấp Tomcat.
+- Explain why the `conf` directory is not an immutable configuration bundle across versions.
+- Identify the roles of `server.xml`, `web.xml`, `context.xml`, `catalina.properties`, `logging.properties`, and related files.
+- Distinguish default configurations provided by the distribution from system-specific customizations.
+- Diff old and new configurations and migrate necessary changes in a controlled manner.
+- Manage paths, TLS certificates, secrets, and differences between `CATALINA_HOME` and `CATALINA_BASE`.
+- Build a testing, cutover, and rollback plan for a Tomcat upgrade.
 
-Nguyên tắc xuyên suốt là **giữ lại ý nghĩa của những tùy chỉnh còn cần thiết, đồng thời dùng cấu trúc và mặc định của phiên bản mới làm nền**. Không coi toàn bộ file cũ là tài sản phải mang sang nguyên trạng.
+The overarching principle is to **preserve the intent of still-needed customizations while using the structure and defaults of the new version as the baseline**. Do not treat every old file as an asset that must be carried over verbatim.
 
-## 2. Vì sao copy nguyên thư mục conf gây rủi ro?
+## 2. Why Does Copying the Entire conf Directory Create Risk?
 
-Mỗi bản phân phối Tomcat cung cấp bộ file cấu hình phù hợp với phiên bản đó. Khi nâng cấp, các file mẫu có thể đã thay đổi:
+Each Tomcat distribution ships configuration files tailored to that version. During an upgrade, sample files may have changed:
 
-- Thêm thuộc tính để bật tính năng mới hoặc kiểm soát hành vi mới.
-- Đổi mặc định nhằm cải thiện bảo mật, hiệu năng hoặc tính tương thích.
-- Thay đổi tên, kiểu dữ liệu, phạm vi hay ý nghĩa của thuộc tính.
-- Bỏ thành phần đã lỗi thời, thay bằng API hoặc cấu hình khác.
-- Cập nhật schema XML, cấu trúc ví dụ và cách khai báo thành phần.
-- Điều chỉnh cấu hình liên quan tới Java runtime mà phiên bản Tomcat mới yêu cầu.
+- Added attributes to enable new features or control new behavior.
+- Changed defaults to improve security, performance, or compatibility.
+- Changed attribute names, data types, scopes, or semantics.
+- Removed obsolete components, replacing them with other APIs or settings.
+- Updated XML schemas, sample structures, and component declarations.
+- Adjusted settings related to the Java runtime required by the new Tomcat version.
 
-Nếu chép nguyên `conf` cũ sang bản mới, cấu hình mới do nhà phát hành cung cấp có thể bị ghi đè. Hệ thống khi đó tiếp tục chạy theo giả định cũ, hoặc khởi động với một cấu hình không còn hợp lệ. Có những trường hợp Tomcat vẫn khởi động nhưng sử dụng giá trị mặc định khác dự kiến, nên lỗi chỉ xuất hiện dưới tải hoặc trong một tình huống ít gặp.
+If you copy the old `conf` verbatim into the new release, the new vendor-supplied defaults can be overwritten. The system then continues running under old assumptions or starts with an invalid configuration. In some cases, Tomcat still starts yet uses different default values than expected, causing bugs to appear only under load or in rare scenarios.
 
-### 2.1. Các loại rủi ro thường gặp
+### 2.1. Common Types of Risk
 
-| Rủi ro | Biểu hiện | Hệ quả |
+| Risk | Symptom | Consequence |
 |---|---|---|
-| Mất cấu hình mặc định mới | File mặc định mới bị ghi đè | Bỏ lỡ cải tiến bảo mật hoặc tính năng |
-| Thuộc tính không còn hợp lệ | Log cảnh báo, lỗi parse hoặc component không khởi tạo | Tomcat không khởi động hoặc cấu hình không có tác dụng |
-| Giá trị mặc định đổi | Ứng dụng chạy nhưng hành vi khác | Lỗi timeout, cookie, session hoặc kết nối |
-| Đường dẫn cũ không còn đúng | Không tìm thấy keystore, log, resource hoặc thư mục | Connector/app không khởi động |
-| Cấu hình trùng hoặc xung đột | Hai Connector, Realm, Valve hoặc resource khai báo không phù hợp | Port conflict hoặc hành vi khó đoán |
-| Thông tin bí mật bị sao chép | Password, token hoặc private key đi kèm bản config cũ | Mở rộng phạm vi lộ bí mật và khó luân chuyển |
-| Cấu hình không theo phiên bản Java mới | Class/API/option không còn tương thích | Lỗi startup hoặc runtime |
-| Không thể tái hiện nâng cấp | Không biết tùy chỉnh nào được giữ | Rollback và kiểm toán khó khăn |
+| Loss of new defaults | New default files are overwritten | Missed security improvements or features |
+| Obsolete attributes | Warning logs, parse errors, or component fails to initialize | Tomcat fails to start or setting has no effect |
+| Changed default values | Application runs but behaves differently | Timeout, cookie, session, or connection failures |
+| Old paths no longer valid | Cannot find keystore, logs, resources, or directories | Connector or app fails to start |
+| Duplicate or conflicting settings | Two Connectors, Realms, Valves, or resources declared improperly | Port conflicts or unpredictable behavior |
+| Secrets copied over | Passwords, tokens, or private keys carried with old configs | Broader secret exposure and harder rotation |
+| Config incompatible with new Java | Classes, APIs, or options no longer compatible | Startup or runtime errors |
+| Unreproducible upgrade | Unknown which customizations were retained | Difficult rollback and auditing |
 
-Không phải mọi thay đổi trong file mặc định đều ảnh hưởng trực tiếp đến hệ thống. Tuy nhiên, nếu không đối chiếu, người vận hành không thể phân biệt được thay đổi nào quan trọng, thay đổi nào chỉ là ví dụ và thay đổi nào phải được chủ động chấp nhận.
+Not every change in default files directly impacts your system. However, without comparing them, operators cannot tell which changes are critical, which are merely examples, and which must be explicitly accepted.
 
-## 3. Hiểu cấu trúc cấu hình và ownership
+## 3. Understanding Configuration Structure and Ownership
 
-### 3.1. Các file chính trong conf
+### 3.1. Main Files in conf
 
-| File/thư mục | Vai trò | Điều cần rà soát khi nâng cấp |
+| File/Directory | Role | What to Review on Upgrade |
 |---|---|---|
-| `server.xml` | Cấu hình Server, Service, Engine, Host, Connector, Realm, Valve, Listener và Resource tùy bố trí | Connector, TLS, port, proxy, Host, access log, thread pool, resource |
-| `web.xml` | Deployment descriptor mặc định áp dụng ở cấp container cho web application | MIME mapping, welcome file, session config, servlet/filter mặc định và security constraint |
-| `context.xml` | Cấu hình Context mặc định cho ứng dụng | Resource, watched resource, cookie, reload và các thuộc tính context |
-| `catalina.properties` | Thuộc tính hệ thống/container, package/classloader và cơ chế scanning | Common loader, shared loader, package list, JAR scanning |
-| `logging.properties` | Cấu hình JULI logging của Tomcat | Handler, level, formatter, đường dẫn và rotation |
-| `tomcat-users.xml` | User, role cho các thành phần như Manager/Host Manager khi được cấu hình | Tài khoản quản trị, role và chính sách truy cập |
-| `catalina.policy` | Policy cho Java Security Manager trong môi trường/phiên bản còn sử dụng cơ chế này | Chỉ chuyển nếu hệ thống thực sự dùng và phiên bản Java/Tomcat còn hỗ trợ |
-| `Catalina/localhost/*.xml` | Context descriptor riêng từng ứng dụng theo Host mặc định phổ biến | Context path, Resource, docBase và override |
-| `jaspic-providers.xml` | Cấu hình provider JASPIC khi ứng dụng sử dụng | Provider, classpath và tương thích thư viện |
+| `server.xml` | Configures Server, Service, Engine, Host, Connector, Realm, Valve, Listener, and Resources depending on layout | Connector, TLS, ports, proxy, Host, access log, thread pool, resources |
+| `web.xml` | Container-level default deployment descriptor applied to web applications | MIME mappings, welcome files, session config, default servlets/filters, and security constraints |
+| `context.xml` | Default Context configuration for applications | Resources, watched resources, cookies, reload, and context attributes |
+| `catalina.properties` | System/container properties, package/classloader settings, and scanning behavior | Common loader, shared loader, package lists, JAR scanning |
+| `logging.properties` | Tomcat JULI logging configuration | Handlers, levels, formatters, paths, and rotation |
+| `tomcat-users.xml` | Users and roles for components like Manager/Host Manager when configured | Admin accounts, roles, and access policy |
+| `catalina.policy` | Policy for Java Security Manager in environments/versions still using it | Migrate only if the system actually uses it and the Java/Tomcat version still supports it |
+| `Catalina/localhost/*.xml` | Per-application Context descriptors for the common default Host | Context path, Resource, `docBase`, and overrides |
+| `jaspic-providers.xml` | JASPIC provider configuration when used by applications | Providers, classpath, and library compatibility |
 
-Danh sách trên là các thành phần thường gặp, không phải mọi cài đặt đều có đủ tất cả file. Cấu trúc và vai trò cụ thể cần đối chiếu với tài liệu của phiên bản đích. Không tự tạo file chỉ vì thấy nó trong một bản phân phối khác.
+This list covers common components; not every installation has all files. Exact structure and roles must be checked against the target version's documentation. Do not create a file merely because you saw it in another distribution.
 
-### 3.2. Cấu hình mặc định và cấu hình tùy chỉnh
+### 3.2. Default Configuration vs. Custom Configuration
 
-Hãy phân loại từng giá trị trước khi chuyển:
+Classify each setting before migrating it:
 
-1. **Mặc định chưa chỉnh:** giống file mẫu của phiên bản cũ và không có yêu cầu riêng. Thường nên để bản mới giữ giá trị mặc định của nó.
-2. **Tùy chỉnh còn cần:** thay đổi có mục đích như cổng, bind address, TLS, proxy, access log, JNDI hoặc giới hạn request. Cần chuyển có chọn lọc và ghi rõ lý do.
-3. **Tùy chỉnh đã lỗi thời:** thiết lập chỉ phục vụ hệ thống cũ, thành phần đã bỏ hoặc không còn được sử dụng. Không chuyển sang nếu không có yêu cầu tương thích được xác nhận.
-4. **Tùy chỉnh chưa rõ nguồn gốc:** không biết ai thêm và vì sao. Cần điều tra qua lịch sử thay đổi, cấu hình vận hành hoặc owner ứng dụng trước khi quyết định.
+1. **Unmodified defaults:** matches the old sample file and has no custom requirement. Usually let the new version keep its own default.
+2. **Still-needed customizations:** intentional changes such as ports, bind addresses, TLS, proxy, access logs, JNDI, or request limits. Migrate selectively and document the rationale.
+3. **Obsolete customizations:** settings serving only legacy systems, removed components, or unused features. Do not carry over without a confirmed compatibility requirement.
+4. **Customizations of unknown origin:** nobody knows who added them or why. Investigate change history, operational configs, or application owners before deciding.
 
-Không nên dùng việc “khác file mặc định” làm lý do tự động giữ một dòng. Một thay đổi có thể là workaround tạm thời từ nhiều năm trước; chuyển nguyên nó sang bản mới có thể duy trì lỗi hoặc tạo rủi ro mới.
+Do not use "differs from the default file" as an automatic reason to keep a line. A change may have been a temporary workaround from years ago; carrying it verbatim into the new release can preserve a bug or introduce a new risk.
 
-### 3.3. CATALINA_HOME và CATALINA_BASE
+### 3.3. CATALINA_HOME and CATALINA_BASE
 
-Tomcat hỗ trợ tách:
+Tomcat supports separating:
 
-- `CATALINA_HOME`: thư mục chứa bản cài đặt/runtime Tomcat, gồm các file chương trình và thư viện phân phối.
-- `CATALINA_BASE`: thư mục chứa cấu hình, log, web applications, work và các dữ liệu thuộc instance.
+- `CATALINA_HOME`: directory holding the Tomcat installation/runtime, including distributed binaries and libraries.
+- `CATALINA_BASE`: directory holding instance-specific configuration, logs, web applications, work, and data.
 
-Một số cài đặt dùng chung một HOME cho nhiều instance BASE. Trong mô hình này, cấu hình của instance nằm dưới `CATALINA_BASE/conf`. Khi nâng cấp runtime, không trộn file cấu hình instance cũ vào HOME mới một cách tùy tiện.
+Some installations share one HOME across multiple BASE instances. In that model, instance configuration lives under `CATALINA_BASE/conf`. When upgrading the runtime, do not arbitrarily mix old instance config files into the new HOME.
 
-Ví dụ:
+Example:
 
 ```text
 /opt/tomcat/
-├── tomcat-9.0.x/              # CATALINA_HOME cũ
-├── tomcat-10.1.x/             # CATALINA_HOME mới
+├── tomcat-9.0.x/              # Old CATALINA_HOME
+├── tomcat-10.1.x/             # New CATALINA_HOME
 └── instances/
-    └── inventory/             # CATALINA_BASE của instance
+    └── inventory/             # Instance CATALINA_BASE
         ├── conf/
         ├── logs/
         ├── temp/
@@ -98,45 +98,45 @@ Ví dụ:
         └── work/
 ```
 
-Khi nâng cấp, có thể thay HOME sang bản mới trong khi giữ BASE, nhưng **conf trong BASE vẫn cần được rà soát và merge theo phiên bản**. Giữ nguyên BASE không đồng nghĩa giữ nguyên toàn bộ cấu hình. Với mô hình triển khai khác, hãy xác định rõ đường dẫn runtime và instance đang thực sự dùng bằng service definition, environment và process command line.
+During an upgrade, you can switch HOME to the new release while keeping BASE, but **`conf` inside BASE must still be reviewed and merged per version**. Keeping BASE intact does not mean keeping every setting verbatim. For other deployment models, verify the exact runtime and instance paths used by inspecting service definitions, environment variables, and process command lines.
 
-## 4. Quy trình nâng cấp cấu hình có kiểm soát
+## 4. Controlled Configuration Upgrade Process
 
-Một quy trình thực tế gồm các giai đoạn:
+A practical process consists of the following phases:
 
 ```mermaid
 flowchart TD
-    A["Xác định phiên bản nguồn và đích"] --> B["Backup và đóng băng cấu hình hiện tại"]
-    B --> C["Chuẩn bị conf mặc định của bản mới"]
-    C --> D["Diff từng file và phân loại thay đổi"]
-    D --> E["Chuyển tùy chỉnh còn cần sang cấu trúc mới"]
-    E --> F["Kiểm tra đường dẫn, secret và quyền file"]
-    F --> G["Validate XML và khởi động staging"]
-    G --> H{"Test chức năng và vận hành đạt?"}
-    H -- "Không" --> I["Điều tra, sửa hoặc rollback"]
+    A["Identify source and target versions"] --> B["Back up and freeze current configuration"]
+    B --> C["Prepare default conf of new release"]
+    C --> D["Diff each file and classify changes"]
+    D --> E["Migrate needed customizations into new structure"]
+    E --> F["Verify paths, secrets, and file permissions"]
+    F --> G["Validate XML and start staging"]
+    G --> H{"Functional and operational tests pass?"}
+    H -- "No" --> I["Investigate, fix, or roll back"]
     I --> E
-    H -- "Có" --> J["Phê duyệt cutover và triển khai"]
-    J --> K["Theo dõi, lưu cấu hình và bằng chứng"]
+    H -- "Yes" --> J["Approve cutover and deploy"]
+    J --> K["Monitor, save configuration, and record evidence"]
 ```
 
-### 4.1. Ghi lại phiên bản và cấu hình thực tế
+### 4.1. Record Actual Versions and Running Configuration
 
-Trước khi sửa, thu thập:
+Before editing, gather:
 
-- Phiên bản Tomcat nguồn và phiên bản đích, phiên bản Java đang chạy và Java yêu cầu của bản đích.
-- Giá trị thực tế của `CATALINA_HOME`, `CATALINA_BASE`, biến môi trường và command line.
-- Danh sách file cấu hình có chỉnh sửa, file Context descriptor và các đường dẫn bên ngoài được tham chiếu.
-- Cổng, Connector, TLS, proxy, Realm, JNDI, logging, access log, session và resource.
-- Cấu hình service manager, startup options, JVM options và các secret được inject từ môi trường.
-- Các kiểm tra health, smoke test, SLO và quy trình rollback đang dùng.
+- Source and target Tomcat versions, current Java version, and target Java requirement.
+- Actual values of `CATALINA_HOME`, `CATALINA_BASE`, environment variables, and command line.
+- List of modified config files, Context descriptors, and referenced external paths.
+- Ports, Connectors, TLS, proxy, Realm, JNDI, logging, access log, sessions, and resources.
+- Service manager configuration, startup options, JVM options, and environment-injected secrets.
+- Active health checks, smoke tests, SLOs, and rollback procedures.
 
-Đừng giả định file trên ổ đĩa chính là file process đang đọc. Một service có thể chạy bằng BASE khác, dùng file môi trường khác hoặc được quản lý bởi container/orchestrator.
+Do not assume the file on disk is the one the process reads. A service may run with a different BASE, use a different environment file, or be managed by a container/orchestrator.
 
-### 4.2. Sao lưu và tạo baseline có thể khôi phục
+### 4.2. Back Up and Create a Restorable Baseline
 
-Sao lưu toàn bộ cấu hình hiện tại, ghi nhận owner/permission và lưu checksum hoặc version control. Backup phải được bảo vệ như dữ liệu nhạy cảm vì có thể chứa password, đường dẫn private key hoặc thông tin nội bộ.
+Back up the entire current configuration, record owner/permissions, and save checksums or commit to version control. Protect backups as sensitive data because they may contain passwords, private key paths, or internal details.
 
-Ví dụ trên Linux, thay các đường dẫn mẫu bằng thư mục đã xác định trong inventory:
+Example on Linux, replacing sample paths with the directories identified in your inventory:
 
 ```bash
 cp -a /srv/tomcat-instance/conf /secure-backup/conf-before-upgrade
@@ -145,21 +145,21 @@ find /srv/tomcat-instance/conf -type f -print0 \
   | xargs -0 sha256sum > /secure-backup/conf-before-upgrade.sha256
 ```
 
-Ví dụ này minh họa lưu baseline; trong production cần xác nhận filesystem, ACL, ownership và chính sách backup thực tế. Không đưa file backup có secret lên repository công khai.
+This example illustrates saving a baseline; in production, verify the actual filesystem, ACLs, ownership, and backup policy. Never push backups containing secrets to public repositories.
 
-### 4.3. Cài bản mới và giữ bộ conf nguyên bản
+### 4.3. Install the New Release and Preserve Its Clean conf
 
-Giải nén/cài đặt bản Tomcat mới vào thư mục riêng. Giữ nguyên `conf` do bản phân phối mới cung cấp để làm **baseline đích**. Không ghi đè baseline này bằng toàn bộ thư mục cũ.
+Extract/install the new Tomcat release into a separate directory. Keep the `conf` provided by the new distribution intact as the **target baseline**. Do not overwrite this baseline with the entire old directory.
 
-Nếu dùng CATALINA_BASE tách biệt, tạo hoặc cập nhật BASE theo cách hỗ trợ của bản Tomcat mới và giữ bản conf mặc định tương ứng. Có thể dùng một BASE staging riêng để thử nghiệm, nhờ đó không làm thay đổi instance hiện tại.
+If using a separate `CATALINA_BASE`, create or update BASE in the manner supported by the new Tomcat release and retain its matching default `conf`. You can use a separate staging BASE for testing so the existing instance remains untouched.
 
-Không lấy một file cấu hình từ bản mới hơn hoặc cũ hơn ngẫu nhiên rồi trộn vào. Phiên bản đích phải khớp chính xác với bộ runtime sẽ chạy.
+Do not pull a random config file from an older or newer version and mix it in. The target configuration must match the exact runtime that will execute.
 
-### 4.4. Diff từng file và giải thích mỗi thay đổi
+### 4.4. Diff Each File and Explain Every Change
 
-So sánh file cùng vai trò giữa bản cũ và bản mới, đồng thời đối chiếu với cấu hình đang chạy. Có thể dùng công cụ diff văn bản, XML-aware diff hoặc hệ thống quản lý cấu hình. Không chỉ so sánh tên file; một số cấu hình được include hoặc tham chiếu từ file khác.
+Compare files with matching roles between the old and new versions, and cross-check against the running configuration. Use text diff, XML-aware diff, or configuration management tools. Do not compare only filenames; some settings are included or referenced from other files.
 
-Ví dụ:
+Example:
 
 ```bash
 diff -u old-conf/server.xml new-conf/server.xml
@@ -169,31 +169,31 @@ diff -u old-conf/catalina.properties new-conf/catalina.properties
 diff -u old-conf/logging.properties new-conf/logging.properties
 ```
 
-Mỗi khác biệt cần trả lời ba câu hỏi:
+For each difference, answer three questions:
 
-1. Ai hoặc thành phần nào cần thay đổi này?
-2. Nó còn cần trên phiên bản mới không, và có cách cấu hình mới nào thay thế?
-3. Test nào chứng minh việc giữ, đổi hoặc bỏ thiết lập là đúng?
+1. Who or which component needs this change?
+2. Is it still required on the new version, and is there a new way to configure it?
+3. Which test proves that keeping, changing, or removing the setting is correct?
 
-Không đưa các file cũ chưa chỉnh vào bản mới chỉ để “đủ bộ”. Với file không có tùy chỉnh cần giữ, để nguyên bản mặc định mới là lựa chọn rõ ràng và dễ bảo trì.
+Do not bring over unmodified old files just to "have a complete set." For files without customizations to keep, leaving the new default untouched is cleaner and easier to maintain.
 
-## 5. Chuyển từng loại cấu hình
+## 5. Migrating Each Type of Configuration
 
-### 5.1. server.xml: Connector, Engine, Host và thành phần server
+### 5.1. server.xml: Connector, Engine, Host, and Server Components
 
-`server.xml` thường là file quan trọng nhất vì chứa cấu trúc Server/Service và Connector. Khi chuyển, tập trung vào các giá trị thực sự tùy chỉnh:
+`server.xml` is usually the most important file because it defines the Server/Service structure and Connectors. When migrating, focus on genuinely customized values:
 
-- Port, address/bind address, protocol handler và scheme.
-- TLS certificate/keystore, alias, protocol/cipher policy và client authentication nếu dùng.
-- Proxy attributes như `proxyName`, `proxyPort`, `scheme`, `secure` hoặc cấu hình tương ứng của phiên bản.
-- Giới hạn kết nối, thread, request body, timeout và keep-alive.
-- Engine/Host, default host, appBase, deploy behavior và Valve.
-- Realm, JNDI Resource, naming factory và resource link.
-- AccessLogValve, pattern, directory và rotation.
+- Ports, `address`/bind address, protocol handler, and scheme.
+- TLS certificate/keystore, alias, protocol/cipher policy, and client authentication if used.
+- Proxy attributes such as `proxyName`, `proxyPort`, `scheme`, `secure`, or version-appropriate configuration.
+- Connection limits, threads, request body limits, timeouts, and keep-alive.
+- Engine/Host, default host, `appBase`, deploy behavior, and Valves.
+- Realms, JNDI Resources, naming factories, and resource links.
+- `AccessLogValve`, pattern, directory, and rotation.
 
-Chuyển những phần này vào cấu trúc `server.xml` mới; không thay toàn bộ file mới bằng file cũ. Xác nhận mỗi thuộc tính tồn tại và có cùng ý nghĩa trong phiên bản đích. Nếu có thuộc tính đã bị loại bỏ hoặc đổi, tìm cấu hình thay thế từ tài liệu migration/changelog chính thức của phiên bản.
+Migrate these sections into the new `server.xml` structure; do not replace the new file with the old file. Verify every attribute exists and keeps the same semantics in the target version. If an attribute was removed or renamed, look up the replacement in the official migration guide/changelog for that release.
 
-Ví dụ Connector HTTP đơn giản (chỉ minh họa, không phải cấu hình production đầy đủ):
+Simple HTTP Connector example (illustrative only, not a complete production config):
 
 ```xml
 <Connector
@@ -203,110 +203,110 @@ Ví dụ Connector HTTP đơn giản (chỉ minh họa, không phải cấu hìn
     redirectPort="8443" />
 ```
 
-Khi chuyển Connector cũ, đừng chỉ giữ các dòng có vẻ quan trọng. Đối chiếu cả những thuộc tính vắng mặt vì bản mới có thể đã đổi default. Kiểm tra Connector có khởi động, port có bind đúng interface và request có đi qua đúng proxy path hay không.
+When migrating an old Connector, do not copy only lines that look important. Check omitted attributes as well, because the new version may have changed defaults. Verify the Connector starts, binds to the intended interface, and routes requests properly through the proxy path.
 
-### 5.2. TLS và keystore
+### 5.2. TLS and Keystores
 
-TLS là khu vực có rủi ro cao vì cấu hình có thể tham chiếu keystore, certificate chain, private key và mật khẩu. Khi nâng cấp:
+TLS is high-risk because configuration can reference keystores, certificate chains, private keys, and passwords. When upgrading:
 
-- Xác nhận format keystore/truststore, provider, alias và certificate chain được Java/Tomcat mới hỗ trợ.
-- Xác nhận đường dẫn file được phân giải theo runtime/BASE thực tế; đường dẫn tương đối có thể đổi nghĩa khi working directory khác.
-- Xác nhận service account có quyền đọc file, nhưng không mở quyền rộng hơn cần thiết.
-- Kiểm tra certificate còn hạn, SAN phù hợp hostname và private key đúng với certificate.
-- Xem lại protocol/cipher và client authentication theo policy bảo mật hiện hành.
-- Lấy secret từ secret manager hoặc cơ chế inject an toàn; tránh hard-code mật khẩu vào file được commit.
+- Confirm keystore/truststore format, provider, alias, and certificate chain are supported by the new Java/Tomcat.
+- Confirm file paths resolve under the actual runtime/BASE; relative paths can change meaning if the working directory differs.
+- Confirm the service account has read permission without granting broader access than necessary.
+- Check certificate expiration, SAN match for hostnames, and private key match with the certificate.
+- Review protocols/ciphers and client authentication against current security policy.
+- Pull secrets from a secret manager or secure injection mechanism; avoid hard-coding passwords in committed files.
 
-Không copy nguyên keystore cũ sang thư mục conf mới chỉ vì đường dẫn trong XML đang trỏ tới đó. Có thể giữ kho chứng thư ở vị trí quản lý riêng, cập nhật đường dẫn và quyền truy cập rõ ràng. Nếu phải chuyển file, dùng kênh bảo mật, kiểm tra checksum và giới hạn người có quyền đọc.
+Do not copy an old keystore into the new `conf` directory merely because an XML path pointed there. You can keep certificates in a dedicated managed location with explicit paths and permissions. When transferring files, use a secure channel, verify checksums, and restrict read access.
 
-Sau khi nâng cấp, kiểm tra cả handshake thành công lẫn trường hợp certificate không hợp lệ/hostname không khớp theo chính sách test. Một trang HTTP hoạt động không chứng minh TLS Connector đã được cấu hình đúng.
+After upgrading, test both valid handshakes and invalid certificate/hostname mismatch cases per test policy. An HTTP page loading does not prove the TLS Connector is configured correctly.
 
-### 5.3. web.xml và cấu hình mặc định của web application
+### 5.3. web.xml and Default Web Application Settings
 
-`conf/web.xml` áp dụng các thiết lập mặc định ở cấp container cho web application. Nó có thể chứa servlet mapping, MIME mapping, welcome files, session configuration, error page hoặc security constraint tùy phiên bản.
+`conf/web.xml` applies container-level default settings to web applications. Depending on the version, it may hold servlet mappings, MIME mappings, welcome files, session configuration, error pages, or security constraints.
 
-Nếu file cũ được tùy chỉnh, hãy xác định phần nào là yêu cầu toàn container và phần nào nên chuyển vào `WEB-INF/web.xml` của từng ứng dụng. Tránh dùng file mặc định toàn cục để sửa một vấn đề riêng của một WAR.
+If the old file was customized, determine which parts are container-wide requirements and which should move into each application's `WEB-INF/web.xml`. Avoid using the global defaults file to patch a problem specific to one WAR.
 
-Khi chuyển:
+When migrating:
 
-- So sánh mapping mặc định và cách ứng dụng khai báo Servlet/JSP.
-- Xác nhận welcome file và MIME type vẫn phù hợp.
-- Kiểm tra session cookie, timeout và tracking mode nếu có tùy chỉnh.
-- Xác nhận error page/security constraint không làm thay đổi phạm vi bảo vệ ngoài dự kiến.
-- Không mang các khai báo mặc định cũ sang nếu phiên bản mới đã cung cấp hành vi đó hoặc đã thay đổi cách cấu hình.
+- Compare default mappings and how applications declare Servlets/JSPs.
+- Verify welcome files and MIME types remain appropriate.
+- Check session cookies, timeouts, and tracking modes if customized.
+- Verify error pages and security constraints do not unexpectedly alter protection scope.
+- Do not carry over old default declarations if the new version already provides that behavior or changed how it is configured.
 
-### 5.4. context.xml và context descriptor theo ứng dụng
+### 5.4. context.xml and Per-Application Context Descriptors
 
-`conf/context.xml` thường cung cấp default Context cho các web application. Context descriptor riêng theo Host, ví dụ `conf/Catalina/localhost/inventory.xml`, có thể override hoặc khai báo resource riêng.
+`conf/context.xml` typically provides the default Context for web applications. Per-Host descriptors such as `conf/Catalina/localhost/inventory.xml` can override settings or declare application-specific resources.
 
-Phân biệt:
+Distinguish:
 
-- Thiết lập chung cho tất cả ứng dụng: cân nhắc `conf/context.xml`.
-- Thiết lập chỉ dành cho một ứng dụng: cân nhắc Context descriptor của ứng dụng hoặc cấu hình triển khai phù hợp.
-- Thiết lập thuộc chính ứng dụng: ưu tiên cấu hình trong WAR nếu cần đóng gói và version cùng ứng dụng.
+- Settings shared by all applications: consider `conf/context.xml`.
+- Settings for one application only: consider the application's Context descriptor or appropriate deployment configuration.
+- Settings belonging to the application itself: prefer packaging in the WAR if they should be versioned with the application.
 
-Rà soát `docBase`, Resource, JNDI, watched resources, session cookie và thuộc tính reload/override. Đường dẫn tuyệt đối cũ có thể trỏ tới thư mục không còn tồn tại ở môi trường mới. Không chuyển một Resource toàn cục sang cấu hình từng app nếu điều đó làm thay đổi ownership hoặc vòng đời pool.
+Review `docBase`, Resources, JNDI, watched resources, session cookies, and reload/override attributes. Old absolute paths may point to directories that do not exist in the new environment. Do not move a global Resource into per-app configuration if doing so changes ownership or connection pool lifecycle.
 
-### 5.5. catalina.properties và classloader/scanning
+### 5.5. catalina.properties and Classloader/Scanning
 
-File `catalina.properties` có thể ảnh hưởng common/shared loader, danh sách package, JAR scanning và các thuộc tính container. Đây là nơi thay đổi có thể làm ứng dụng nhìn thấy hoặc không nhìn thấy thư viện, hoặc thay đổi thời gian startup.
+`catalina.properties` can affect common/shared loaders, package lists, JAR scanning, and container properties. Changes here can expose or hide libraries from applications or change startup time.
 
-Trước khi chuyển:
+Before migrating:
 
-- Xác định ứng dụng/thư viện nào phụ thuộc vào classloader path tùy chỉnh.
-- Kiểm tra thư viện có bị đóng gói trùng giữa `CATALINA_HOME/lib`, `CATALINA_BASE/lib` và `WEB-INF/lib` hay không.
-- Xác nhận danh sách package/JAR scan vẫn cần thiết trên phiên bản mới.
-- Đánh giá tác động của việc thay đổi common/shared loader lên tất cả webapp trong cùng instance.
-- Không thêm toàn bộ thư viện ứng dụng vào common classloader chỉ để giải quyết lỗi class loading riêng của một WAR.
+- Identify which applications/libraries rely on custom classloader paths.
+- Check for duplicate libraries across `CATALINA_HOME/lib`, `CATALINA_BASE/lib`, and `WEB-INF/lib`.
+- Confirm package/JAR scan lists are still needed on the new version.
+- Assess the impact of common/shared loader changes across all webapps sharing the instance.
+- Do not add all application libraries to the common classloader just to solve a single WAR's classloading error.
 
-Một thay đổi classloader có thể khiến một ứng dụng chạy được nhưng gây xung đột dependency ở ứng dụng khác. Kiểm thử nhiều webapp trong cùng Tomcat nếu dùng chung runtime.
+A classloader change can make one application work while breaking another with dependency conflicts. Test multiple webapps in the same Tomcat if they share a runtime.
 
-### 5.6. logging.properties và access log
+### 5.6. logging.properties and Access Logs
 
-`logging.properties` cấu hình JULI logger/handler của Tomcat; `AccessLogValve` thường được khai báo trong `server.xml` hoặc cấu hình Host. Hai cơ chế có liên quan nhưng không thay thế nhau.
+`logging.properties` configures Tomcat's JULI loggers/handlers; `AccessLogValve` is typically declared in `server.xml` or Host configuration. The two mechanisms are related but do not replace each other.
 
-Khi nâng cấp, rà soát:
+During upgrade, review:
 
-- Logger name và level, handler được gắn vào logger nào.
-- Formatter, encoding, timestamp và timezone.
-- Thư mục log, rotation, retention và quyền ghi của service account.
-- Access log pattern, request ID, response status, thời lượng và bytes.
-- Dung lượng filesystem và hệ thống thu thập log bên ngoài.
+- Logger names and levels, and which handlers attach to which loggers.
+- Formatters, encoding, timestamps, and timezone.
+- Log directory, rotation, retention, and service account write permissions.
+- Access log pattern, request ID, response status, duration, and bytes.
+- Filesystem capacity and external log collectors.
 
-Không để mọi logger ở DEBUG/TRACE trong production chỉ để kiểm tra nâng cấp; lượng log có thể tăng nhanh và che khuất lỗi quan trọng. Sau cutover, xác nhận log startup, access log và log ứng dụng đều được ghi tới nơi mong đợi.
+Do not leave all loggers at DEBUG/TRACE in production just to monitor an upgrade; log volume can spike rapidly and hide critical errors. After cutover, verify startup logs, access logs, and application logs all reach their intended destinations.
 
-### 5.7. tomcat-users.xml, Realm và tài khoản quản trị
+### 5.7. tomcat-users.xml, Realms, and Admin Accounts
 
-Nếu dùng Tomcat Manager/Host Manager, rà soát role, user và phương thức xác thực. Không copy danh sách user cũ nếu tài khoản không còn cần hoặc secret đã quá hạn. Giới hạn Manager vào mạng quản trị, yêu cầu xác thực mạnh và phân quyền tối thiểu.
+If using Tomcat Manager/Host Manager, review roles, users, and authentication methods. Do not copy old user lists if accounts are no longer needed or secrets have expired. Restrict Manager to management networks, require strong authentication, and enforce least privilege.
 
-Một file `tomcat-users.xml` không có user/role cần thiết có thể làm automation deploy thất bại; ngược lại, copy file cũ có thể giữ lại tài khoản có quyền cao mà không ai còn quản lý. Cần có owner, vòng đời tài khoản và cách luân chuyển secret.
+A `tomcat-users.xml` missing required users/roles can break automated deployments; conversely, copying the old file can retain high-privilege accounts nobody manages anymore. Maintain ownership, account lifecycles, and secret rotation.
 
-Nếu Realm lấy dữ liệu từ LDAP/JDBC hoặc hệ thống ngoài, kiểm tra URL, TLS trust, credential, timeout và mapping role. Kiểm thử cả đăng nhập thành công, thất bại và từ chối quyền.
+If a Realm reads from LDAP/JDBC or an external system, check URLs, TLS trust, credentials, timeouts, and role mappings. Test successful logins, failed logins, and authorization denials.
 
-### 5.8. catalina.policy và cấu hình bảo mật cũ
+### 5.8. catalina.policy and Legacy Security Configuration
 
-Chỉ chuyển `catalina.policy` khi runtime thực sự sử dụng cơ chế Security Manager tương ứng và phiên bản Java/Tomcat đích còn hỗ trợ cấu hình đó. Mô hình bảo mật của Java đã thay đổi theo các phiên bản; không mặc định rằng một policy file cũ vẫn có tác dụng hoặc còn được hỗ trợ.
+Migrate `catalina.policy` only when the runtime actively uses the corresponding Security Manager mechanism and the target Java/Tomcat version still supports it. Java's security model has evolved across releases; do not assume an old policy file still takes effect or remains supported.
 
-Nếu môi trường không dùng cơ chế này, không sao chép policy cũ chỉ vì file có trong thư mục conf. Đánh giá thay thế bằng quyền hệ điều hành, container isolation, secret management, network policy và quyền truy cập file phù hợp.
+If the environment does not use this mechanism, do not copy the old policy just because the file existed in `conf`. Evaluate replacing it with OS permissions, container isolation, secret management, network policies, and proper file permissions.
 
-### 5.9. Phân biệt chuyển cấu hình với migration ứng dụng
+### 5.9. Distinguishing Config Migration from Application Migration
 
-Chuyển `conf` không tự động chuyển đổi mã nguồn hoặc dependency của WAR. Một bước nâng cấp lớn có thể đồng thời thay đổi phiên bản Servlet/Jakarta EE và yêu cầu Java tối thiểu. Ví dụ, Tomcat 10 chuyển namespace API từ `javax.servlet` sang `jakarta.servlet`; WAR biên dịch cho Tomcat 9 không mặc định chạy nguyên trạng trên Tomcat 10.1. Cần lập kế hoạch migration ứng dụng, dependency và kiểm thử riêng, sau đó mới xác nhận tổ hợp runtime, cấu hình và artifact tương thích.
+Migrating `conf` does not automatically migrate WAR source code or dependencies. A major upgrade can simultaneously change Servlet/Jakarta EE versions and minimum Java requirements. For example, Tomcat 10 changes the API namespace from `javax.servlet` to `jakarta.servlet`; a WAR compiled for Tomcat 9 will not run as-is on Tomcat 10.1 by default. Plan application migration, dependency updates, and testing separately, then verify that runtime, configuration, and artifact work together.
 
-Không cố khắc phục lỗi namespace hoặc API bằng cách thêm JAR ngẫu nhiên vào `CATALINA_HOME/lib` hay sửa `server.xml`. Đó là vấn đề tương thích ứng dụng, có thể cần cập nhật mã nguồn, thư viện và quy trình build.
+Do not try to fix namespace or API errors by dropping random JARs into `CATALINA_HOME/lib` or editing `server.xml`. Those are application compatibility issues requiring source, library, and build pipeline updates.
 
-## 6. Đường dẫn, biến môi trường và quyền truy cập
+## 6. Paths, Environment Variables, and Permissions
 
-Nhiều lỗi sau nâng cấp đến từ đường dẫn tương đối hoặc giả định thư mục làm việc. Hãy ghi rõ:
+Many post-upgrade errors stem from relative paths or working directory assumptions. Explicitly document:
 
-- File cấu hình nào đang được đọc từ `CATALINA_BASE`.
-- Đường dẫn log, temp, work, appBase, docBase và keystore.
-- Biến môi trường được service manager truyền vào process.
-- User/group chạy Tomcat và quyền đọc/ghi từng thư mục.
-- Mount, symlink, volume và path khác nhau giữa máy cũ/mới.
+- Which config files are being read from `CATALINA_BASE`.
+- Paths for logs, temp, work, `appBase`, `docBase`, and keystores.
+- Environment variables passed to the process by the service manager.
+- User/group running Tomcat and read/write permissions on each directory.
+- Mounts, symlinks, volumes, and path differences between old and new hosts.
 
-Ưu tiên đường dẫn rõ ràng, ổn định và quản lý theo môi trường. Tránh hard-code đường dẫn máy phát triển hoặc dùng symlink trỏ tới thư mục của bản cài cũ sau khi bản cũ đã bị xóa.
+Prefer explicit, stable paths managed per environment. Avoid hard-coding developer machine paths or symlinks pointing into the old installation directory after the old version is removed.
 
-Ví dụ kiểm tra trên Linux (thay đường dẫn mẫu bằng BASE thực tế):
+Example check on Linux (replace sample paths with your actual BASE):
 
 ```bash
 id
@@ -314,41 +314,41 @@ ls -ld /srv/tomcat-instance /srv/tomcat-instance/conf /srv/tomcat-instance/logs
 find /srv/tomcat-instance/conf -type f -print
 ```
 
-Chạy kiểm tra dưới đúng user/service account của Tomcat. Kết quả từ tài khoản quản trị có thể truy cập được file mà service account không đọc được. Đối chiếu thêm environment và command line của process để xác định HOME/BASE mà service thực sự dùng.
+Run checks as the actual Tomcat user/service account. An admin account might read files that the service account cannot access. Cross-check the process environment and command line to confirm which HOME and BASE the service actually uses.
 
-## 7. Quản lý secret và chứng thư trong quá trình nâng cấp
+## 7. Managing Secrets and Certificates During Upgrade
 
-Các file cấu hình có thể chứa hoặc tham chiếu:
+Configuration files may contain or reference:
 
-- Password cho JNDI Resource, JDBC pool, LDAP hoặc SMTP.
-- User/role của Manager.
-- Keystore/truststore password, private key và certificate.
-- Token hoặc credential của hệ thống log/monitoring.
+- Passwords for JNDI Resources, JDBC pools, LDAP, or SMTP.
+- Manager users/roles.
+- Keystore/truststore passwords, private keys, and certificates.
+- Tokens or credentials for logging/monitoring systems.
 
-Khi sao lưu, diff hoặc review cấu hình, tránh đưa secret dạng rõ vào log CI, pull request hoặc tài liệu. Có thể dùng biến môi trường, secret store, file được mount với permission chặt hoặc cơ chế credential injection được nền tảng hỗ trợ. Cách tham chiếu phải tương thích với cách Tomcat/ứng dụng đọc cấu hình; không giả định mọi thuộc tính XML tự động expand environment variable.
+When backing up, diffing, or reviewing configurations, avoid exposing plaintext secrets in CI logs, pull requests, or docs. Use environment variables, secret stores, tightly permissioned mounted files, or platform-supported credential injection. Ensure reference syntax works with how Tomcat/the application reads configuration; do not assume every XML attribute automatically expands environment variables.
 
-Nếu secret cũ phải được giữ để đảm bảo rollback, quản lý nó trong kho secret với quyền hạn và thời hạn rõ ràng. Nếu đã lộ trong repository/log hoặc được sao chép ra ngoài phạm vi tin cậy, thực hiện luân chuyển theo quy trình bảo mật. Xóa file backup không thay thế việc rotate secret đã bị lộ.
+If an old secret must be retained for rollback, store it in a secret vault with explicit permissions and expiration. If exposed in a repository/log or copied outside trusted boundaries, rotate it per security policy. Deleting a backup file does not replace rotating a leaked secret.
 
-## 8. So sánh cấu hình có thể lặp lại
+## 8. Repeatable Configuration Comparison
 
-### 8.1. Tạo bảng inventory
+### 8.1. Create an Inventory Table
 
-Trước khi merge, lập danh mục:
+Before merging, build a catalog:
 
-| File | Có tùy chỉnh? | Owner | Mục đích | Quyết định |
+| File | Customized? | Owner | Purpose | Decision |
 |---|---|---|---|---|
-| server.xml | Có | Platform | HTTP/HTTPS Connector và proxy | Chuyển có chọn lọc |
-| context.xml | Có | Platform | JNDI Resource dùng chung | Đánh giá tương thích |
-| Catalina/localhost/inventory.xml | Có | App team | Resource riêng ứng dụng | Chuyển và test WAR |
-| logging.properties | Có | Operations | JULI handlers | Merge theo format mới |
-| tomcat-users.xml | Có | Security/Platform | Manager account | Rà soát user/role |
-| catalina.properties | Không | Platform | Chưa thay mặc định | Giữ bản mới |
+| server.xml | Yes | Platform | HTTP/HTTPS Connectors and proxy | Migrate selectively |
+| context.xml | Yes | Platform | Shared JNDI Resource | Assess compatibility |
+| Catalina/localhost/inventory.xml | Yes | App team | App-specific Resource | Migrate and test WAR |
+| logging.properties | Yes | Operations | JULI handlers | Merge into new format |
+| tomcat-users.xml | Yes | Security/Platform | Manager account | Audit users/roles |
+| catalina.properties | No | Platform | Unmodified defaults | Keep new version |
 
-Đây là bảng ví dụ. Inventory thật phải được tạo từ cấu hình instance đang chạy và người sở hữu thực tế.
+This is an example table. Real inventories must come from the running instance configuration and actual owners.
 
-### 8.2. Dùng diff và version control
+### 8.2. Use Diff and Version Control
 
-Một cách đơn giản:
+A straightforward approach:
 
 ```bash
 diff -u old-conf/server.xml new-conf/server.xml
@@ -358,21 +358,21 @@ diff -u old-conf/catalina.properties new-conf/catalina.properties
 diff -u old-conf/logging.properties new-conf/logging.properties
 ```
 
-Với XML, nên dùng công cụ hiểu cấu trúc để phân biệt thay đổi thứ tự/format với thay đổi giá trị. Dù công cụ diff hiển thị khác biệt, quyết định giữ/bỏ vẫn cần người hiểu chức năng xác nhận.
+For XML, use structure-aware tools to separate ordering/formatting changes from value changes. Even when a diff tool highlights differences, a person who understands the functionality must confirm keep/drop decisions.
 
-Đưa cấu hình đã merge vào version control riêng tư hoặc hệ thống quản lý cấu hình có kiểm soát quyền. Mỗi commit nên ghi:
+Store merged configs in private version control or an access-controlled configuration management system. Each commit should record:
 
-- Phiên bản Tomcat nguồn và đích.
-- File/setting thay đổi.
-- Lý do và owner.
-- Test đã chạy và kết quả.
-- Cách rollback.
+- Source and target Tomcat versions.
+- Changed files/settings.
+- Reason and owner.
+- Tests executed and results.
+- Rollback procedure.
 
-Không commit password, private key hoặc secret thật. Nếu cần mẫu cấu hình, dùng placeholder rõ ràng và ghi cơ chế inject secret.
+Never commit real passwords, private keys, or secrets. If templates are needed, use explicit placeholders and document the secret injection mechanism.
 
-### 8.3. Ví dụ quyết định merge
+### 8.3. Merge Decision Example
 
-Giả sử `server.xml` cũ có Connector:
+Suppose the old `server.xml` has a Connector:
 
 ```xml
 <Connector
@@ -382,72 +382,72 @@ Giả sử `server.xml` cũ có Connector:
     connectionTimeout="20000" />
 ```
 
-Bản mới có cấu trúc mẫu khác và bổ sung thuộc tính mới. Đừng thay file mới bằng đoạn cũ. Hãy xác định yêu cầu còn tồn tại:
+The new version has a different sample structure and adds new attributes. Do not replace the new file with the old snippet. Determine which requirements still apply:
 
-- Port 8080 còn là port mong muốn không?
-- Protocol handler cũ có còn phù hợp?
-- URI encoding hiện đã là mặc định hoặc cần giữ rõ ràng vì tương thích?
-- Timeout có phù hợp với proxy và SLA hiện tại?
-- Có giới hạn body, thread hoặc TLS nào cần cấu hình theo phiên bản mới?
+- Is port 8080 still the desired port?
+- Is the old protocol handler still appropriate?
+- Is URI encoding now default, or must it remain explicit for compatibility?
+- Is the timeout appropriate for current proxies and SLAs?
+- Are there body, thread, or TLS limits to configure under the new version?
 
-Sau đó chỉ thêm các thiết lập đã xác nhận vào Connector của bản mới. Ví dụ minh họa này không khẳng định mọi thuộc tính đều cần khai báo tường minh; hãy dùng tài liệu của phiên bản đích để quyết định.
+Then add only the confirmed settings onto the new version's Connector. This illustrative example does not imply every attribute must be explicitly declared; consult target version documentation to decide.
 
-## 9. Kiểm tra tính hợp lệ trước khi khởi động
+## 9. Pre-Startup Validation
 
-Không có một lệnh XML validation chung có thể chứng minh toàn bộ cấu hình Tomcat đúng. Cần kết hợp nhiều tầng:
+No single XML validation command proves an entire Tomcat configuration is valid. Combine multiple verification layers:
 
-1. Kiểm tra XML well-formed và encoding.
-2. Kiểm tra cấu trúc/thuộc tính theo phiên bản Tomcat đích.
-3. Kiểm tra file/keystore/secret tham chiếu tồn tại và service account có quyền.
-4. Kiểm tra port không bị tiến trình khác chiếm.
-5. Khởi động staging bằng đúng Java, HOME, BASE và service definition dự kiến.
-6. Đọc toàn bộ log startup để phát hiện warning, property không nhận biết, resource không khởi tạo và lỗi TLS.
-7. Thử health endpoint, deploy WAR, JNDI, authentication, logging và kết nối downstream.
+1. Check XML well-formedness and encoding.
+2. Check structure and attributes against the target Tomcat version.
+3. Verify referenced files, keystores, and secrets exist and are readable by the service account.
+4. Confirm ports are not occupied by another process.
+5. Start staging using the exact planned Java, HOME, BASE, and service definition.
+6. Read all startup logs for warnings, unrecognized properties, uninitialized resources, and TLS errors.
+7. Test health endpoints, WAR deployment, JNDI, authentication, logging, and downstream connections.
 
-Một XML parser chỉ xác nhận cú pháp XML. Nó không xác nhận Connector có thuộc tính hợp lệ, keystore có password đúng hoặc JNDI Resource kết nối được.
+An XML parser only verifies XML syntax. It does not confirm Connector attributes are valid, keystore passwords are right, or JNDI Resources can connect.
 
-Ví dụ kiểm tra XML well-formed với Python có sẵn trên máy vận hành:
+Example checking XML well-formedness with Python available on an ops host:
 
 ```bash
 python -c "import xml.etree.ElementTree as E; E.parse('conf/server.xml'); print('XML OK')"
 ```
 
-Lệnh này chỉ kiểm tra XML parse được, không phải validator schema hay validator cấu hình Tomcat. Có thể kiểm tra các file XML khác tương tự; sau đó vẫn phải khởi động Tomcat bản đích trong staging.
+This checks only that the XML parses, not schema validity or Tomcat config correctness. Check other XML files similarly, then start target Tomcat in staging.
 
-### 9.1. Kiểm tra TLS và network
+### 9.1. Verifying TLS and Networking
 
-Sau khi staging khởi động:
+After staging starts:
 
 ```bash
 curl -vk https://127.0.0.1:8443/
 ```
 
-Lệnh `-k` chỉ hữu ích cho phép thử chẩn đoán ban đầu vì bỏ qua xác minh certificate; không dùng làm tiêu chí PASS cuối. Kiểm tra hostname/SAN và trust chain bằng hostname thực tế, cấu hình CA phù hợp. Dùng `openssl s_client` hoặc công cụ tương đương để xem certificate chain, protocol và handshake khi cần.
+The `-k` flag is only useful for initial diagnostics because it skips certificate verification; never use it as a final PASS criterion. Verify hostname/SAN and trust chain using the real hostname and proper CA configuration. Use `openssl s_client` or equivalent tools to inspect the certificate chain, protocol, and handshake when needed.
 
-Kiểm tra port bằng công cụ hệ điều hành, xác nhận Connector bind đúng địa chỉ và firewall/load balancer route tới instance mới. Một Connector khởi động trên loopback nhưng production yêu cầu bind interface khác vẫn có thể làm dịch vụ không truy cập được.
+Check ports using OS tools, confirming Connectors bind to the right addresses and firewalls/load balancers route to the new instance. A Connector starting on loopback when production requires a different interface will still make the service unreachable.
 
-## 10. Kiểm thử chức năng và vận hành sau nâng cấp
+## 10. Post-Upgrade Functional and Operational Testing
 
-Kiểm thử không chỉ tập trung vào trang chủ. Cấu hình Tomcat ảnh hưởng nhiều hành vi dùng chung:
+Testing must not stop at the home page. Tomcat configuration governs many shared behaviors:
 
-| Nhóm | Kiểm tra |
+| Area | Checks |
 |---|---|
-| Connector/HTTP | Port, bind address, HTTP method, keep-alive, redirect và timeout |
-| TLS | Handshake, certificate chain, hostname, protocol và client auth nếu có |
-| Virtual host/proxy | Host routing, forwarded headers, context prefix và remote IP |
-| WAR/context | Deploy, undeploy, reload, context path và startup listener |
-| Servlet/JSP | Mapping, welcome file, error page và encoding |
-| Session/cookie | Cookie name/path/domain, Secure, HttpOnly, SameSite và timeout |
-| JNDI/resource | Datasource, pool, transaction, credentials và connection cleanup |
-| Authentication | Realm, LDAP/JDBC, role mapping và quyền truy cập |
-| Logging | Catalina log, application log, access log, rotation và collector |
-| Classloader/scanning | Dependency visibility, startup time, JAR scan và leak warning |
-| Shutdown | Graceful stop, thread cleanup và thời gian thoát JVM |
-| Capacity | Thread pool, connection, memory, file descriptor và response latency |
+| Connector/HTTP | Ports, bind addresses, HTTP methods, keep-alive, redirects, and timeouts |
+| TLS | Handshake, certificate chain, hostname, protocols, and client auth if used |
+| Virtual host/proxy | Host routing, forwarded headers, context prefix, and remote IP |
+| WAR/context | Deploy, undeploy, reload, context path, and startup listeners |
+| Servlet/JSP | Mappings, welcome files, error pages, and encoding |
+| Session/cookie | Cookie name/path/domain, `Secure`, `HttpOnly`, `SameSite`, and timeout |
+| JNDI/resource | Datasource, pool, transactions, credentials, and connection cleanup |
+| Authentication | Realm, LDAP/JDBC, role mappings, and access control |
+| Logging | Catalina log, application log, access log, rotation, and collector |
+| Classloader/scanning | Dependency visibility, startup time, JAR scan, and leak warnings |
+| Shutdown | Graceful stop, thread cleanup, and JVM exit time |
+| Capacity | Thread pool, connections, memory, file descriptors, and response latency |
 
-So sánh với baseline trước nâng cấp bằng cùng test, dữ liệu và tải. Nếu có thay đổi hành vi mặc định, ghi rõ thay đổi đó là chấp nhận được hay phải cấu hình tương thích.
+Compare against the pre-upgrade baseline using identical tests, data, and load. If default behavior changed, document whether the change is acceptable or requires compatibility configuration.
 
-### 10.1. Smoke test ví dụ
+### 10.1. Smoke Test Examples
 
 ```bash
 curl -fsS http://127.0.0.1:8080/inventory/health
@@ -455,118 +455,118 @@ curl -fsS https://inventory.example.test/inventory/api/health
 curl -sS -o /dev/null https://inventory.example.test/inventory/assets/app.css
 ```
 
-Thay URL bằng endpoint thực tế. Không dùng tùy chọn bỏ qua kiểm tra certificate trong test TLS chính thức; cấu hình trust store hoặc CA đúng để xác minh certificate. Kiểm tra status, body, response headers và log, không chỉ exit code của lệnh.
+Replace URLs with real endpoints. Do not skip certificate verification in formal TLS tests; configure the proper trust store or CA to validate certificates. Check status codes, bodies, response headers, and logs—not just command exit codes.
 
-## 11. Kế hoạch cutover và rollback
+## 11. Cutover and Rollback Plan
 
-### 11.1. Trước cutover
+### 11.1. Before Cutover
 
-- Hoàn tất staging với đúng artifact, cấu hình và Java version dự kiến.
-- Lưu backup config cũ, artifact cũ, service definition và dữ liệu cần khôi phục.
-- Xác nhận database/schema compatibility và migration ứng dụng nằm trong kế hoạch riêng.
-- Chuẩn bị health check, smoke test, metrics, log dashboard và người chịu trách nhiệm.
-- Xác nhận rollback có thể thực hiện trong thời gian cho phép và không phụ thuộc một secret đã bị thay đổi không thể khôi phục.
+- Complete staging validation with the exact planned artifact, configuration, and Java version.
+- Save backups of old configuration, old artifact, service definition, and recoverable data.
+- Confirm database/schema compatibility and application migration are covered in separate plans.
+- Prepare health checks, smoke tests, metrics, log dashboards, and assigned owners.
+- Confirm rollback can be executed within the allowed window and does not depend on an irrecoverably changed secret.
 
-### 11.2. Triển khai
+### 11.2. Deployment
 
-Một phương án ít rủi ro là chạy song song instance mới ở port/host riêng, kiểm tra nội bộ rồi chuyển traffic. Nếu hạ tầng không hỗ trợ blue/green, dùng cửa sổ bảo trì và drain request trước khi dừng instance cũ.
+A low-risk approach runs the new instance in parallel on a separate port/host, runs internal checks, and then shifts traffic. Where infrastructure does not support blue/green, use a maintenance window and drain requests before stopping the old instance.
 
-Trong cutover, theo dõi:
+During cutover, monitor:
 
-- Startup/deploy error và warning.
-- Tỷ lệ HTTP 4xx/5xx, latency, connection reset và timeout.
-- TLS handshake và lỗi xác thực.
-- JNDI/database pool và downstream connection.
-- Heap, GC, thread count, open file descriptor.
-- Access log và application log.
+- Startup/deployment errors and warnings.
+- HTTP 4xx/5xx rates, latency, connection resets, and timeouts.
+- TLS handshakes and authentication errors.
+- JNDI/database pools and downstream connections.
+- Heap, GC, thread count, and open file descriptors.
+- Access logs and application logs.
 
-### 11.3. Điều kiện rollback
+### 11.3. Rollback Triggers
 
-Rollback khi có một trong các tình huống đã định trước, ví dụ:
+Roll back when predefined conditions occur, such as:
 
-- Tomcat mới không khởi động ổn định hoặc không deploy được ứng dụng.
-- TLS, authentication, JNDI hoặc route chính không hoạt động.
-- Lỗi 5xx/timeout vượt ngưỡng hoặc latency vượt SLO.
-- Log cho thấy lỗi cấu hình có ảnh hưởng dữ liệu hoặc bảo mật.
-- Không thể hoàn thành smoke test trong cửa sổ cutover.
+- New Tomcat fails to start stably or fails to deploy the application.
+- TLS, authentication, JNDI, or critical routes fail.
+- 5xx/timeout rates exceed thresholds or latency breaches SLOs.
+- Logs show misconfigurations impacting data or security.
+- Smoke tests cannot pass within the cutover window.
 
-Rollback phải khôi phục đồng bộ **runtime, cấu hình, artifact và service definition** về một tổ hợp đã biết hoạt động. Không chỉ thay symlink HOME về bản cũ rồi giữ một bộ conf đã được sửa cho bản mới. Kiểm tra migration database hoặc dữ liệu có thể làm rollback phức tạp; xử lý theo kế hoạch tương thích dữ liệu riêng.
+Rollback must restore **runtime, configuration, artifact, and service definition** together to a known-working combination. Do not merely repoint the HOME symlink to the old version while leaving a `conf` edited for the new version. Watch for database or data migrations that complicate rollback; handle them via a dedicated data compatibility plan.
 
-## 12. Các lỗi nâng cấp cấu hình thường gặp
+## 12. Common Configuration Upgrade Mistakes
 
-**Chép đè server.xml mới bằng server.xml cũ.** Cách làm này có thể loại bỏ thuộc tính mới, giữ cấu hình lỗi thời và làm khó phát hiện khác biệt. Hãy merge các Connector/Host/Resource tùy chỉnh vào file đích.
+**Overwriting the new `server.xml` with the old `server.xml`.** This can drop new attributes, preserve obsolete settings, and obscure differences. Merge customized Connectors/Hosts/Resources into the target file.
 
-**Giữ toàn bộ context.xml vì có một JNDI Resource cần thiết.** Resource đó có thể cần chuyển, nhưng các default khác không nhất thiết còn phù hợp. Tách từng khai báo và xác định scope.
+**Keeping the entire `context.xml` because of one needed JNDI Resource.** That Resource may need migrating, while other defaults may no longer fit. Isolate each declaration and verify its scope.
 
-**Đổi CATALINA_HOME nhưng quên CATALINA_BASE.** Service tiếp tục đọc cấu hình instance cũ hoặc một BASE khác với dự kiến. Kiểm tra environment và process command line.
+**Changing `CATALINA_HOME` while forgetting `CATALINA_BASE`.** The service keeps reading the old instance configuration or an unexpected BASE. Inspect process environment and command line.
 
-**Copy keystore vào conf mới rồi commit cả password.** Secret bị nhân bản và mở rộng phạm vi lộ. Quản lý certificate và password riêng, giới hạn permission và rotate khi cần.
+**Copying the keystore into the new `conf` and committing the password too.** Secrets get duplicated and exposure widens. Manage certificates and passwords separately, tighten permissions, and rotate as needed.
 
-**Đưa mọi thư viện vào common loader để sửa lỗi ClassNotFoundException.** Điều này có thể tạo xung đột giữa các WAR. Xác định dependency owner và classloader phù hợp.
+**Putting all libraries into the common loader to fix `ClassNotFoundException`.** This can cause conflicts across WARs. Identify the dependency owner and appropriate classloader.
 
-**Chỉ kiểm tra Tomcat có khởi động.** Startup thành công không chứng minh TLS, JNDI, session, logging, proxy và shutdown đúng. Dùng ma trận smoke test.
+**Checking only whether Tomcat starts.** Startup success does not prove TLS, JNDI, sessions, logging, proxy, and shutdown work. Use a smoke test matrix.
 
-**Dùng cấu hình từ một phiên bản trung gian không đúng bản đích.** Các file mẫu và thuộc tính phải khớp chính xác runtime đích; đối chiếu migration notes cho mọi bước nhảy phiên bản.
+**Using configs from an intermediate version rather than the exact target.** Sample files and attributes must match the exact target runtime; cross-reference migration notes for every version hop.
 
-**Rollback không đồng bộ.** Runtime cũ chạy với cấu hình mới hoặc ngược lại có thể tiếp tục lỗi. Chuẩn bị một bộ runtime/config/artifact đã kiểm chứng để rollback cùng nhau.
+**Unsynchronized rollback.** Running the old runtime with new configs or vice versa can keep failing. Stage a verified runtime/config/artifact bundle to roll back together.
 
-## 13. Checklist nâng cấp conf
+## 13. conf Upgrade Checklist
 
-| Hạng mục | Câu hỏi xác nhận |
+| Item | Verification Question |
 |---|---|
-| Phiên bản | Đã xác định rõ Tomcat/Java nguồn và đích? |
-| Runtime path | Đã biết HOME, BASE và service thực sự dùng? |
-| Backup | Đã lưu conf, permission, owner và baseline an toàn? |
-| Defaults | Đã giữ nguyên bộ conf mặc định của bản mới? |
-| Diff | Mọi thay đổi được phân loại và có owner/lý do? |
-| server.xml | Connector, TLS, Host, Valve, Realm và Resource được rà soát? |
-| web.xml/context | Thiết lập toàn cục và từng ứng dụng có đúng scope? |
-| Classloader | Common/shared loader và scanning không gây xung đột? |
-| Logging | Handler, access log, path, rotation và collector hoạt động? |
-| Secrets | Password/private key không bị commit hoặc copy không kiểm soát? |
-| Permissions | Service account đọc/ghi đúng file và thư mục? |
-| Staging | Khởi động bằng đúng runtime/config/artifact đích? |
-| Regression | API, TLS, session, JNDI, logging và shutdown đã test? |
-| Rollback | Có thể phục hồi cả runtime, config, artifact và service? |
+| Versions | Are source and target Tomcat/Java versions explicitly identified? |
+| Runtime paths | Are actual HOME, BASE, and service paths known? |
+| Backups | Are `conf`, permissions, owners, and baseline stored securely? |
+| Defaults | Is the new release's default `conf` preserved as the base? |
+| Diffs | Is every difference classified with an owner and rationale? |
+| `server.xml` | Are Connectors, TLS, Hosts, Valves, Realms, and Resources reviewed? |
+| `web.xml`/`context` | Are global and per-app settings scoped properly? |
+| Classloaders | Do common/shared loaders and scanning avoid conflicts? |
+| Logging | Do handlers, access logs, paths, rotation, and collectors work? |
+| Secrets | Are passwords/private keys kept out of commits and uncontrolled copies? |
+| Permissions | Does the service account have proper read/write access to files/directories? |
+| Staging | Does staging start with the exact target runtime/config/artifact? |
+| Regression | Are APIs, TLS, sessions, JNDI, logging, and shutdown tested? |
+| Rollback | Can runtime, config, artifact, and service be restored together? |
 
-## 14. Bài thực hành
+## 14. Hands-On Exercise
 
-**Bối cảnh:** Một instance Tomcat đang chạy ứng dụng `inventory.war`. Hệ thống chuẩn bị nâng cấp từ một bản Tomcat cũ lên bản đích được tổ chức phê duyệt. Instance hiện có tùy chỉnh HTTP/HTTPS Connector, access log, JNDI datasource và context path.
+**Scenario:** A Tomcat instance runs the `inventory.war` application. The system is preparing to upgrade from an older Tomcat release to an organization-approved target release. The instance currently has customized HTTP/HTTPS Connectors, access logs, a JNDI datasource, and a context path.
 
-Thực hiện trong môi trường lab:
+Perform in a lab environment:
 
-1. Ghi lại phiên bản Tomcat, Java, `CATALINA_HOME`, `CATALINA_BASE` và service definition.
-2. Sao lưu `conf` hiện tại, ghi checksum và tạo inventory file/setting có tùy chỉnh.
-3. Cài bản Tomcat đích riêng, giữ nguyên bộ conf mặc định của nó.
-4. Diff các file liên quan; lập bảng từng thay đổi gồm giá trị cũ, giá trị mới, lý do, owner và quyết định.
-5. Chuyển Connector, TLS, JNDI và logging cần thiết vào cấu trúc mới; kiểm tra đường dẫn và secret.
-6. Khởi động staging bằng đúng Java và BASE; đọc log, xác minh port, TLS, context, datasource và access log.
-7. Chạy smoke/regression test, thử graceful shutdown và redeploy.
-8. Giả lập một lỗi cấu hình trong staging để thực hành rollback; xác nhận bộ cũ hoạt động với cấu hình cũ.
+1. Record the Tomcat version, Java, `CATALINA_HOME`, `CATALINA_BASE`, and service definition.
+2. Back up the current `conf`, record checksums, and inventory customized files/settings.
+3. Install the target Tomcat separately, keeping its default `conf` intact.
+4. Diff relevant files; tabulate each change with old value, new value, rationale, owner, and decision.
+5. Migrate required Connector, TLS, JNDI, and logging settings into the new structure; check paths and secrets.
+6. Start staging with the right Java and BASE; read logs and verify ports, TLS, context, datasource, and access logs.
+7. Run smoke/regression tests, and test graceful shutdown and redeployment.
+8. Simulate a config error in staging to practice rollback; verify the old bundle works with the old config.
 
-Mẫu bảng ghi quyết định:
+Decision log template:
 
-| File/setting | Giá trị nguồn | Giá trị mặc định đích | Quyết định | Lý do/test |
+| File/Setting | Source Value | Target Default | Decision | Rationale/Test |
 |---|---|---|---|---|
-| server.xml / port | 8080 | Giá trị mẫu bản mới | Giữ 8080 | Port do proxy upstream đang dùng |
-| server.xml / TLS | Keystore cũ | Connector TLS mẫu mới | Chuyển có điều chỉnh | Kiểm tra cert và handshake |
-| context.xml / JNDI | Datasource inventory | Chưa khai báo | Chuyển resource | Test lấy connection và query |
-| logging.properties | Handler tùy chỉnh | Handler mới | Merge có chọn lọc | Test log và rotation |
-| catalina.properties | Không sửa | Mặc định mới | Giữ mặc định mới | Không có dependency custom |
+| `server.xml` / port | 8080 | New sample value | Keep 8080 | Port used by upstream proxy |
+| `server.xml` / TLS | Legacy keystore | New sample TLS Connector | Migrate with adjustments | Verify cert and handshake |
+| `context.xml` / JNDI | `inventory` datasource | Not declared | Migrate resource | Test borrowing connection and querying |
+| `logging.properties` | Custom handler | New handler | Merge selectively | Test logging and rotation |
+| `catalina.properties` | Unmodified | New default | Keep new default | No custom dependencies |
 
-Các giá trị trong bảng là minh họa, không phải cấu hình áp dụng cho mọi hệ thống. Chỉ đánh dấu hoàn tất khi có kết quả thực tế và log/test làm bằng chứng.
+Values in this table are illustrative, not universal configurations. Mark items complete only with real results and log/test evidence.
 
-## 15. Tiêu chí hoàn thành
+## 15. Completion Criteria
 
-Một lần nâng cấp cấu hình được xem là sẵn sàng khi:
+A configuration upgrade is ready when:
 
-- Đã xác định đúng phiên bản nguồn/đích, Java runtime và cấu hình instance đang hoạt động.
-- Đã bảo toàn bộ conf mặc định của bản mới và chỉ chuyển những tùy chỉnh còn cần thiết.
-- Mỗi thay đổi có lý do, owner, scope và kiểm thử tương ứng.
-- Đã rà soát server.xml, context/web defaults, classloader, logging, TLS, Realm và resource theo mức sử dụng thực tế.
-- Đường dẫn, permission, secret và chứng thư phù hợp môi trường mới.
-- Tomcat staging khởi động sạch, deploy WAR và vượt qua smoke/regression test.
-- Graceful shutdown và rollback đã được thực hành.
-- Cấu hình đã merge được lưu versioned, có backup và có thể tái tạo.
+- Exact source/target versions, Java runtime, and active instance configuration are identified.
+- The new version's default `conf` is preserved as the baseline and only still-needed customizations are migrated.
+- Every change has a rationale, owner, scope, and corresponding test.
+- `server.xml`, context/web defaults, classloaders, logging, TLS, Realms, and resources are reviewed according to actual usage.
+- Paths, permissions, secrets, and certificates fit the new environment.
+- Staging Tomcat starts cleanly, deploys the WAR, and passes smoke/regression tests.
+- Graceful shutdown and rollback have been rehearsed.
+- Merged configurations are versioned, backed up, and reproducible.
 
-Nâng cấp Tomcat là cơ hội để xem lại cấu hình đang chạy và loại bỏ những tùy chỉnh không còn cần thiết. Dùng bộ cấu hình mới làm nền, chuyển từng thay đổi có chủ đích và kiểm chứng bằng staging sẽ giúp hệ thống tận dụng được cải tiến của phiên bản mới mà vẫn giữ các yêu cầu vận hành đã được xác nhận.
+Upgrading Tomcat is an opportunity to review running configuration and eliminate unnecessary customizations. Using the new configuration set as your foundation, migrating each change intentionally, and validating in staging lets the system benefit from new release improvements while preserving verified operational requirements.

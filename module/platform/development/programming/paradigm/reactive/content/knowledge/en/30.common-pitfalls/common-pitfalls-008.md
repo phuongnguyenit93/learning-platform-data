@@ -1,56 +1,56 @@
-# Gom nguồn vô hạn hoặc tạo bộ đệm không có giới hạn
+# Collecting Infinite Sources or Creating Unbounded Buffers
 
-Trong **REACTIVE_PROGRAMMING**, `Mono` và `Flux` biểu diễn dữ liệu bất đồng bộ theo hợp đồng `Publisher–Subscriber`. Một `Flux` có thể hữu hạn và hoàn tất, hoặc có thể phát liên tục mà không có tín hiệu `onComplete` tự nhiên. Khi ứng dụng gom toàn bộ dữ liệu của nguồn vô hạn, giữ lịch sử không giới hạn hoặc đặt một queue không có giới hạn giữa producer và consumer, bộ nhớ sẽ tăng theo thời gian.
+In **REACTIVE_PROGRAMMING**, `Mono` and `Flux` represent asynchronous data under the `Publisher–Subscriber` contract. A `Flux` may be finite and complete, or it may emit continuously without a natural `onComplete` signal. When an application collects all elements of an infinite source, retains unbounded history, or places an unbounded queue between producer and consumer, memory grows over time.
 
-Đây là lỗi thiết kế phổ biến trong pipeline reactive: code vẫn không block thread nhưng có thể giữ vô hạn phần tử trong heap, direct memory hoặc queue của thư viện. Reactive không đồng nghĩa với bộ nhớ tự giới hạn. Muốn hệ thống ổn định, cần xác định rõ dữ liệu nào phải giữ, giữ tối đa bao nhiêu, khi đầy thì làm gì và điều kiện nào kết thúc việc thu thập.
+This is a common design flaw in reactive pipelines: the code does not block threads, yet it can accumulate unbounded elements on the heap, in direct memory, or inside library queues. Reactive does not mean memory is automatically bounded. For system stability, you must explicitly specify what data must be kept, how much at most, what happens when full, and what condition terminates collection.
 
-## 1. Nguồn vô hạn không tự hoàn tất
+## 1. Infinite Sources Do Not Complete on Their Own
 
-Một Publisher hữu hạn thường phát một số phần tử rồi gửi `onComplete`. Nguồn vô hạn có thể tiếp tục phát cho đến khi bị cancel hoặc lỗi:
+A finite Publisher typically emits some elements and then sends `onComplete`. An infinite source can keep emitting until cancelled or errored:
 
 ```java
 Flux<Long> ticks = Flux.interval(Duration.ofSeconds(1));
 ```
 
-`Flux.interval` phát số tăng dần theo chu kỳ. Nếu không có toán tử giới hạn hoặc điều kiện dừng, nguồn tiếp tục chạy và không hoàn tất bình thường.
+`Flux.interval` emits incrementing numbers periodically. Without a limiting operator or stop condition, the source keeps running and does not terminate normally.
 
-Các nguồn có thể hoạt động vô hạn gồm:
+Sources that can run indefinitely include:
 
-- Timer, heartbeat và polling định kỳ.
-- Server-Sent Events, WebSocket hoặc event stream.
-- Message broker consumer đọc liên tục.
-- Watcher theo dõi file hoặc thay đổi hệ thống.
-- Callback từ thiết bị, cảm biến hoặc API push.
-- Stream metrics, log hoặc telemetry.
+- Timers, heartbeats, and periodic polling.
+- Server-Sent Events, WebSockets, or event streams.
+- Message broker consumers reading continuously.
+- Watchers monitoring files or system changes.
+- Callbacks from devices, sensors, or push APIs.
+- Metric, log, or telemetry streams.
 
-Nguồn vô hạn thường là hợp lệ. Lỗi xuất hiện khi pipeline xử lý nó như thể nguồn sẽ sớm hoàn tất, hoặc khi lưu mọi phần tử mà không có giới hạn.
+Infinite sources are completely normal. The bug occurs when a pipeline treats them as if they will complete soon, or stores every element without a bound.
 
-## 2. Gom toàn bộ nguồn vô hạn sẽ không phát kết quả
+## 2. Collecting an Entire Infinite Source Never Emits a Result
 
-Các operator như `collectList()` cần đợi nguồn hoàn tất để trả danh sách cuối cùng. Với nguồn không bao giờ hoàn tất, danh sách không được phát ra; các phần tử tiếp tục được giữ trong bộ nhớ:
+Operators like `collectList()` must wait for the source to complete before returning the final list. With a source that never completes, the list is never emitted; elements simply accumulate in memory:
 
 ```java
 Mono<List<Long>> allTicks = Flux.interval(Duration.ofMillis(100))
     .collectList();
 ```
 
-`collectList()` không phát một danh sách từng phần theo thời gian. Nó giữ các phần tử cho đến `onComplete`. Vì `interval` không hoàn tất tự nhiên, `Mono<List<Long>>` không phát kết quả và danh sách tiếp tục tăng cho đến khi bị hủy hoặc tiến trình hết bộ nhớ.
+`collectList()` does not emit partial lists over time. It holds elements until `onComplete`. Because `interval` does not complete naturally, `Mono<List<Long>>` never emits a result and the list keeps growing until cancelled or the process runs out of memory.
 
-Những operator cần đặc biệt chú ý với nguồn vô hạn:
+Operators requiring special caution with infinite sources:
 
-| Operator | Hành vi | Rủi ro với nguồn vô hạn |
+| Operator | Behavior | Risk with Infinite Sources |
 |---|---|---|
-| `collectList()` | Gom mọi phần tử thành một `List` khi nguồn hoàn tất | Danh sách tăng mãi và không phát kết quả cuối |
-| `collectMap()` / `collectMultimap()` | Gom phần tử vào map | Map tăng theo số khóa/giá trị và chờ nguồn hoàn tất |
-| `buffer()` không giới hạn theo kích thước/thời gian | Gom phần tử thành buffer cho đến khi có điều kiện phát | Buffer có thể không bao giờ được phát nếu chờ complete |
-| `sort()` | Thu thập phần tử rồi sắp xếp | Không thể phát thứ tự toàn cục khi nguồn không hoàn tất |
-| `reduce()` với accumulator tăng không giới hạn | Tích lũy vào một cấu trúc lớn | Accumulator có thể tăng mãi dù chỉ phát một kết quả cuối |
+| `collectList()` | Collects all elements into a `List` on completion | List grows forever and never emits the final result |
+| `collectMap()` / `collectMultimap()` | Collects elements into a map | Map grows with keys/values and waits for source completion |
+| Unbounded `buffer()` (no size/time limit) | Buffers elements until an emit condition occurs | Buffer may never emit if waiting for completion |
+| `sort()` | Collects elements and sorts them | Cannot emit a global sort when the source never completes |
+| `reduce()` with an unboundedly growing accumulator | Accumulates into a large structure | Accumulator can grow forever even though only one final result would emit |
 
-`reduce` không phải lúc nào cũng nguy hiểm. Ví dụ, cộng các số vào một `long` có kích thước cố định không giữ toàn bộ lịch sử, dù với nguồn vô hạn nó vẫn không phát kết quả cuối. Rủi ro bộ nhớ phụ thuộc vào kích thước accumulator, không chỉ tên operator.
+`reduce` is not always dangerous. For example, summing numbers into a fixed-size `long` does not retain full history, even though on an infinite source it still never emits a final result. Memory risk depends on accumulator growth, not merely the operator's name.
 
-## 3. Giới hạn thời gian hoặc số phần tử trước khi aggregate
+## 3. Bound Time or Element Count Before Aggregating
 
-Nếu nghiệp vụ chỉ cần một khoảng dữ liệu hữu hạn, hãy đặt điều kiện kết thúc trước operator gom:
+If the business requirement only needs a finite slice of data, place a termination condition before the collecting operator:
 
 ```java
 Mono<List<Long>> firstTenTicks = Flux.interval(Duration.ofMillis(100))
@@ -58,9 +58,9 @@ Mono<List<Long>> firstTenTicks = Flux.interval(Duration.ofMillis(100))
     .collectList();
 ```
 
-`take(10)` nhận tối đa mười phần tử, sau đó hoàn tất downstream và cancel upstream. `collectList()` lúc này có thể phát danh sách hữu hạn.
+`take(10)` accepts at most ten elements, then completes downstream and cancels upstream. `collectList()` can now emit a finite list.
 
-Có thể giới hạn theo thời gian:
+You can also bound by time:
 
 ```java
 Mono<List<Event>> eventsInWindow = eventSource()
@@ -68,80 +68,80 @@ Mono<List<Event>> eventsInWindow = eventSource()
     .collectList();
 ```
 
-Nguồn bị dừng sau khoảng thời gian đã chọn và danh sách chỉ chứa những phần tử đến trong khoảng đó. Cần lưu ý `take(Duration)` tạo một cửa sổ thời gian hữu hạn; nó không phù hợp nếu yêu cầu là theo dõi liên tục mãi mãi.
+The source stops after the chosen duration, and the list contains only elements that arrived during that interval. Note that `take(Duration)` creates a single finite time window; it is not appropriate if the requirement is continuous indefinite monitoring.
 
-Nếu cần kết quả định kỳ, dùng `bufferTimeout` hoặc một cơ chế cửa sổ thay vì chờ toàn bộ nguồn hoàn tất:
+If you need periodic results, use `bufferTimeout` or a windowing mechanism instead of waiting for the whole source to complete:
 
 ```java
 Flux<List<Event>> batches = eventSource()
     .bufferTimeout(100, Duration.ofSeconds(1));
 ```
 
-Mỗi batch phát khi đủ 100 phần tử hoặc khi hết một giây theo semantics của operator. Kích thước tối đa của batch được giới hạn, và consumer có thể xử lý từng batch trong khi nguồn tiếp tục hoạt động.
+Each batch emits when 100 elements arrive or when one second elapses, per the operator's semantics. Maximum batch size is bounded, and the consumer can process each batch while the source keeps running.
 
-## 4. Phân biệt buffer hữu hạn và không giới hạn
+## 4. Distinguishing Bounded vs. Unbounded Buffers
 
-Buffer tạo ranh giới giữa producer và consumer. Nếu consumer chậm, phần tử chưa được xử lý có thể được giữ trong queue.
+A buffer forms a boundary between producer and consumer. If the consumer is slow, unprocessed elements can wait inside a queue.
 
 ```text
-Producer nhanh
+Fast Producer
      |
      v
-  [ Buffer ] -----> Consumer chậm
+  [ Buffer ] -----> Slow Consumer
      |
-     +-- dung lượng hữu hạn: có điểm đầy và chính sách overflow
-     +-- không giới hạn: backlog có thể tăng theo thời gian
+     +-- bounded capacity: has a full point and overflow policy
+     +-- unbounded: backlog can grow over time
 ```
 
-Buffer không giới hạn có thể hấp thụ burst ngắn, nhưng không giải quyết tình trạng producer nhanh hơn consumer kéo dài. Khi chênh lệch tốc độ duy trì, queue tăng mãi.
+An unbounded buffer can absorb short bursts, but it does not solve a sustained producer-faster-than-consumer imbalance. When the rate mismatch persists, the queue grows endlessly.
 
-Reactor có các cách tạo buffer với ngữ nghĩa khác nhau:
+Reactor provides buffer operators with different semantics:
 
 ```java
-// Không giới hạn: không phù hợp nếu producer có thể vượt consumer lâu dài.
+// Unbounded: unsuitable if producer can outpace consumer long-term.
 Flux<Event> unsafe = source.onBackpressureBuffer();
 
-// Giới hạn số phần tử đang chờ; khi vượt giới hạn, luồng báo overflow.
+// Bounded number of pending elements; emits overflow error when exceeded.
 Flux<Event> bounded = source.onBackpressureBuffer(512);
 ```
 
-`onBackpressureBuffer()` không tham số có thể giữ số phần tử chưa tiêu thụ mà không đặt giới hạn kích thước. Overload có `maxSize` giới hạn số phần tử; khi vượt ngưỡng, mặc định phát lỗi overflow. Đây là cách phát hiện quá tải thay vì âm thầm giữ thêm dữ liệu.
+Parameterless `onBackpressureBuffer()` can hold unconsumed elements with no size cap. The overload accepting `maxSize` bounds element count; when exceeded, it emits an overflow error by default. That surfaces overload rather than silently retaining more data.
 
-Một buffer hữu hạn vẫn cần chính sách khi đầy. Báo lỗi, bỏ phần tử mới, bỏ phần tử cũ hay giữ giá trị mới nhất là các quyết định nghiệp vụ khác nhau.
+A bounded buffer still needs a policy for when it fills up. Failing with an error, dropping new elements, dropping old elements, or keeping only the latest value are distinct business decisions.
 
-## 5. Chọn chính sách overflow theo ý nghĩa dữ liệu
+## 5. Choosing an Overflow Policy by Data Meaning
 
-Không có một chiến lược backpressure phù hợp cho mọi luồng:
+No single backpressure strategy fits every stream:
 
-| Chiến lược | Hành vi | Phù hợp khi |
+| Strategy | Behavior | Appropriate When |
 |---|---|---|
-| Buffer có giới hạn và báo lỗi | Giữ phần tử đến khi đầy; khi vượt ngưỡng, phát lỗi | Mất dữ liệu không được phép và ứng dụng cần biết quá tải |
-| `onBackpressureDrop()` | Bỏ phần tử đến khi downstream chưa có demand | Dữ liệu mẫu có thể mất, như telemetry phụ |
-| `onBackpressureLatest()` | Giữ giá trị mới nhất, thay thế giá trị đang chờ cũ hơn | Trạng thái hiện tại quan trọng hơn lịch sử trung gian |
-| `onBackpressureBuffer(maxSize)` | Giữ tối đa số phần tử đã cấu hình, sau đó báo overflow | Cần hấp thụ burst ngắn và có thể xử lý lỗi quá tải |
-| Rate limit / admission control | Giảm hoặc từ chối lượng công việc mới theo chính sách | Cần bảo vệ dependency và giới hạn tải theo thời gian |
+| Bounded buffer with error | Retains elements until full; emits error on overflow | Data loss is unacceptable and the app must detect overload |
+| `onBackpressureDrop()` | Drops incoming elements when downstream has no demand | Sampled data can be lost, such as secondary telemetry |
+| `onBackpressureLatest()` | Keeps only the latest value, replacing older pending values | Current state matters more than intermediate history |
+| `onBackpressureBuffer(maxSize)` | Retains up to configured count, then signals overflow | Need to absorb short bursts and can handle overload errors |
+| Rate limit / admission control | Reduces or rejects new incoming work per policy | Need to protect dependencies and cap load over time |
 
-Ví dụ bỏ tick cũ khi downstream chậm:
+Example dropping old ticks when downstream is slow:
 
 ```java
 Flux<Long> ticks = Flux.interval(Duration.ofMillis(10))
     .onBackpressureDrop();
 ```
 
-Ví dụ chỉ quan tâm trạng thái mới nhất:
+Example caring only about the latest state:
 
 ```java
 Flux<DeviceState> latestStates = deviceStateSource()
     .onBackpressureLatest();
 ```
 
-Không dùng `DROP` hoặc `LATEST` cho lệnh thanh toán, event kiểm toán hoặc dữ liệu cần xử lý đủ từng phần tử. Mất một phần tử có thể làm sai trạng thái nghiệp vụ.
+Never use `DROP` or `LATEST` for payment commands, audit events, or data requiring every element to be processed. Losing a single element can corrupt business state.
 
-## 6. Backpressure không phải rate limiting
+## 6. Backpressure Is Not Rate Limiting
 
-Reactive Streams demand biểu diễn số phần tử Subscriber cho phép upstream phát. Nó không đặt giới hạn số phần tử mỗi giây.
+Reactive Streams demand represents the number of elements a Subscriber allows upstream to emit. It does not place a limit on elements per second.
 
-`limitRate` chia demand thành các đợt request nhỏ hơn:
+`limitRate` splits demand into smaller request batches:
 
 ```java
 Flux<Record> records = source
@@ -149,53 +149,53 @@ Flux<Record> records = source
     .map(this::process);
 ```
 
-Operator này điều chỉnh cách yêu cầu phần tử từ upstream. Nó không bảo đảm tối đa 64 record/giây, không phải quota và không tự làm chậm một nguồn push không thể điều tiết.
+This operator tunes how elements are requested from upstream. It does not guarantee at most 64 records/second, is not a quota, and cannot automatically slow down an uncontrollable push source.
 
-Nếu cần giới hạn theo thời gian, dùng rate limiter hoặc operator thời gian phù hợp. Ví dụ `delayElements` có thể giãn nhịp phát nhưng cũng làm tăng thời gian xử lý và có thể tạo backlog ở nguồn nếu nguồn không hỗ trợ demand. Với API có quota, nên dùng token bucket hoặc cơ chế rate limit ở tầng ứng dụng/gateway.
+If you need time-based throttling, use a rate limiter or an appropriate time operator. For instance, `delayElements` can space out emissions, though it increases processing time and may build a backlog at the source if the source does not honor demand. For quota-constrained APIs, use a token bucket or application/gateway-level rate limiting.
 
-## 7. Nguồn push không thể giảm tốc vẫn cần chính sách
+## 7. Uncontrollable Push Sources Still Need a Policy
 
-Một số nguồn phát callback độc lập với demand của Subscriber. Ví dụ cảm biến hoặc listener sự kiện có thể tiếp tục gọi callback trong khi downstream đang bận.
+Some sources emit callbacks independently of Subscriber demand. For example, sensors or event listeners may keep invoking callbacks while downstream is busy.
 
-Khi chuyển nguồn push sang Reactor, cần chọn cách xử lý rõ ràng:
+When bridging a push source into Reactor, choose an explicit handling policy:
 
-- Giữ tối đa một số phần tử rồi báo overflow.
-- Bỏ phần tử mới khi consumer chưa sẵn sàng.
-- Chỉ giữ phần tử mới nhất.
-- Ghi dữ liệu vào broker hoặc kho bền vững để consumer xử lý sau.
-- Tạm dừng nguồn nếu API thiết bị hoặc thư viện cho phép.
+- Buffer at most a fixed number of elements and then signal overflow.
+- Drop new elements when the consumer is not ready.
+- Retain only the latest element.
+- Persist data into a broker or durable store for later consumption.
+- Pause the source if the device or library API supports it.
 
-Không thể tạo backpressure thật sự chỉ bằng cách bọc callback vào `Flux`. Nếu nguồn không có API pause/resume hoặc demand, ứng dụng chỉ có thể quản lý dữ liệu đã nhận bằng buffer/drop/error/persist.
+You cannot create genuine backpressure merely by wrapping a callback inside a `Flux`. If the source lacks a pause/resume API or demand control, the application can only manage already-received data via buffer/drop/error/persist.
 
-## 8. Các nơi khác có thể giữ dữ liệu không giới hạn
+## 8. Other Places That Can Hold Data Unboundedly
 
-Không phải chỉ `onBackpressureBuffer()` mới có thể giữ vô hạn dữ liệu. Cần xem toàn bộ pipeline:
+`onBackpressureBuffer()` is not the only operator capable of holding unbounded data. Inspect the entire pipeline:
 
-### Cache và replay
+### Cache and Replay
 
 ```java
 Flux<Event> cachedHistory = eventSource().cache();
 ```
 
-`cache()` có thể giữ lại lịch sử tín hiệu để subscriber đến sau nhận lại dữ liệu. Với một nguồn dài hạn hoặc vô hạn, lịch sử được giữ có thể tăng mãi. Nếu chỉ cần một số phần tử gần nhất, dùng overload giới hạn history phù hợp, ví dụ `cache(1000)`, và xác minh semantics của phiên bản Reactor đang dùng.
+`cache()` can retain signal history so late subscribers can replay data. With a long-lived or infinite source, retained history can grow endlessly. If only a recent slice of elements is needed, use a history-bounded overload such as `cache(1000)` and check the semantics of your Reactor version.
 
-`replay()` cũng có thể giữ lịch sử để phát lại. Chọn giới hạn theo số phần tử hoặc thời gian nếu nghiệp vụ không cần toàn bộ lịch sử. `share()` không tương đương replay toàn bộ lịch sử; nó chia sẻ subscription giữa các subscriber trong khi được kết nối.
+`replay()` can also retain history for replay. Choose element-count or duration limits if the business does not need full history. `share()` is not equivalent to replaying full history; it shares an active subscription among connected subscribers.
 
-### Grouping có cardinality lớn
+### High-Cardinality Grouping
 
-`groupBy` tạo một `GroupedFlux` cho mỗi key. Nếu nguồn có số key không giới hạn hoặc consumer không subscribe/tiêu thụ các group kịp thời, group và dữ liệu chờ có thể tích tụ. Hãy kiểm soát cardinality của key, giới hạn concurrency tiêu thụ group và bảo đảm các group được drain.
+`groupBy` creates a `GroupedFlux` per key. If the source has unbounded keys or the consumer does not subscribe to and drain groups promptly, groups and pending data can accumulate. Control key cardinality, bound group-consumption concurrency, and ensure groups are drained.
 
-### Window và buffer lồng nhau
+### Nested Windows and Buffers
 
-`window` tạo các Publisher con đại diện cho cửa sổ dữ liệu. Nếu downstream không subscribe hoặc tiêu thụ các window kịp thời, dữ liệu vẫn có thể chờ trong cấu trúc trung gian. `buffer` giữ phần tử thành collection; cần giới hạn kích thước hoặc thời gian của mỗi buffer.
+`window` produces inner Publishers representing data windows. If downstream does not subscribe to or consume windows promptly, data can still queue in intermediate structures. `buffer` holds elements in collections; bound each buffer by size or time.
 
-### Queue ở scheduler và dependency
+### Queues in Schedulers and Dependencies
 
-`publishOn`, `flatMap`, connection pool, HTTP client, broker consumer và executor đều có thể giữ công việc hoặc dữ liệu chờ. Một pipeline có backpressure vẫn có thể dùng nhiều bộ đệm ở các ranh giới khác nhau.
+`publishOn`, `flatMap`, connection pools, HTTP clients, broker consumers, and executors can all queue pending work or data. A pipeline with backpressure can still maintain multiple buffers across various boundaries.
 
-## 9. Đừng gom toàn bộ lịch sử khi chỉ cần trạng thái hiện tại
+## 9. Do Not Collect Full History When You Only Need Current State
 
-Một số ứng dụng lưu mọi event để tính trạng thái mới nhất:
+Some applications retain every event to compute the latest state:
 
 ```java
 Mono<DeviceState> state = deviceEvents
@@ -203,7 +203,7 @@ Mono<DeviceState> state = deviceEvents
     .map(this::rebuildState);
 ```
 
-Với event stream dài hạn, cách này giữ toàn bộ lịch sử và chờ nguồn hoàn tất. Nếu chỉ cần trạng thái hiện tại, hãy dùng accumulator có kích thước cố định hoặc lưu trạng thái vào store:
+For long-lived event streams, this retains full history and waits for source completion. If you only need the current state, use a fixed-size accumulator or persist state into a store:
 
 ```java
 Flux<DeviceState> states = deviceEvents
@@ -213,38 +213,38 @@ Flux<DeviceState> states = deviceEvents
     );
 ```
 
-`scanWith` phát trạng thái sau mỗi event. Nếu `DeviceState` chỉ giữ các trường trạng thái hiện tại với kích thước giới hạn, bộ nhớ không tăng theo toàn bộ lịch sử. Nếu accumulator giữ một `List` hoặc `Map` tăng mãi, `scanWith` vẫn có thể gây tăng bộ nhớ; hãy xem cấu trúc dữ liệu bên trong accumulator.
+`scanWith` emits the state after each event. If `DeviceState` holds only bounded current-state fields, memory does not grow with total event history. If the accumulator holds an unboundedly growing `List` or `Map`, `scanWith` can still grow memory; inspect the accumulator's internal data structures.
 
-Nếu cần lịch sử phục vụ audit hoặc replay, lưu vào kho chuyên dụng có retention và chính sách lưu trữ. Không dùng heap của một subscription dài hạn làm event store.
+If history is needed for audit or replay, persist it to a dedicated store with retention and storage policies. Never use the heap of a long-lived subscription as an event store.
 
-## 10. Tính ngân sách bộ nhớ cho buffer
+## 10. Budgeting Memory for Buffers
 
-Giới hạn buffer theo số phần tử chưa chắc giới hạn đủ chặt bộ nhớ nếu kích thước phần tử thay đổi lớn.
+Bounding a buffer by element count may not tightly bound memory if element sizes vary widely.
 
-Ước lượng đơn giản:
+A simple estimate:
 
 \[
 M \approx N \times (S + O)
 \]
 
-Trong đó:
+Where:
 
-- \(M\) là bộ nhớ ước tính cho buffer.
-- \(N\) là số phần tử tối đa đang chờ.
-- \(S\) là kích thước payload trung bình.
-- \(O\) là overhead trung bình cho object/queue reference.
+- \(M\) is the estimated buffer memory.
+- \(N\) is the maximum number of pending elements.
+- \(S\) is the average payload size.
+- \(O\) is the average overhead for objects/queue references.
 
-Ví dụ, buffer 1.000 phần tử với payload trung bình 64 KiB có thể giữ khoảng 62,5 MiB payload, chưa tính object, queue node, metadata, direct buffer và bản sao trong codec. Nếu có nhiều subscription đồng thời, lượng bộ nhớ tổng cộng có thể nhân lên.
+For example, a 1,000-element buffer with an average 64 KiB payload holds about 62.5 MiB of payload alone, before counting objects, queue nodes, metadata, direct buffers, and codec copies. With multiple concurrent subscriptions, total memory multiplies.
 
-Đây chỉ là ước lượng để thiết kế ngân sách. Payload có thể có phân phối kích thước lệch mạnh; hãy đo p95/p99 kích thước và tính tổng số buffer có thể tồn tại ở mọi ranh giới.
+This is only a budgeting estimate. Payloads may have heavily skewed size distributions; measure p95/p99 sizes and sum all buffers that can exist across all boundaries.
 
-Với dữ liệu có kích thước không đồng đều, nên giới hạn cả số phần tử lẫn tổng byte. Có thể cần một weighted semaphore, byte budget hoặc cơ chế admission control ở tầng ứng dụng thay vì chỉ dựa trên `maxSize` theo phần tử.
+For variable-sized data, bound both element count and total bytes. You may need a weighted semaphore, byte budget, or application-level admission control instead of relying solely on element-count `maxSize`.
 
-## 11. Cancellation phải giải phóng queue và tài nguyên phần tử
+## 11. Cancellation Must Release Queues and Element Resources
 
-Khi downstream không còn cần dữ liệu, cancellation nên truyền ngược upstream để dừng nguồn nếu có thể. Nhưng phần tử đã nằm trong queue có thể cần cleanup, nhất là khi chúng giữ `DataBuffer`, `ByteBuf`, file handle hoặc tài nguyên có reference count.
+When downstream no longer needs data, cancellation should propagate upstream to stop the source if possible. However, elements already sitting in a queue may require cleanup, especially if they hold `DataBuffer`, `ByteBuf`, file handles, or reference-counted resources.
 
-Với các operator hỗ trợ discard, có thể đăng ký cleanup:
+For operators that support discard hooks, register cleanup:
 
 ```java
 Flux<Message> messages = pooledFrames
@@ -253,24 +253,24 @@ Flux<Message> messages = pooledFrames
     .map(this::decodeAndCopy);
 ```
 
-`doOnDiscard` cần đặt ở downstream của operator có thể loại bỏ phần tử và chỉ hoạt động với operator hỗ trợ discard. Phần tử được tiêu thụ bình thường cần được giải phóng trong đường xử lý tương ứng. Không được giải phóng hai lần cùng một buffer.
+`doOnDiscard` must be placed downstream of operators that may discard elements and works only with operators that support discard. Normally consumed elements must be released along their regular processing path. Never release the same buffer twice.
 
-Với resource gắn với toàn bộ subscription như cursor hoặc connection, dùng `using` hoặc `usingWhen` để cleanup khi complete, error và cancel. Không chỉ dựa vào `doOnComplete`, vì cancellation không phát `onComplete`.
+For subscription-scoped resources such as cursors or connections, use `using` or `usingWhen` to clean up on complete, error, and cancel. Do not rely solely on `doOnComplete`, since cancellation does not emit `onComplete`.
 
-## 12. Xử lý overflow thay vì để bộ nhớ tự tăng
+## 12. Handle Overflow Instead of Letting Memory Grow Unchecked
 
-Một queue hữu hạn cần định nghĩa điều gì xảy ra khi đầy. Các lựa chọn thường là:
+A bounded queue must define what happens when full. Common options include:
 
-- **Fail fast:** phát lỗi overflow để upstream hoặc caller biết hệ thống không nhận thêm.
-- **Drop newest:** bỏ phần tử mới đến.
-- **Drop oldest:** loại phần tử cũ đang chờ để nhường chỗ cho dữ liệu mới.
-- **Keep latest:** chỉ giữ trạng thái mới nhất.
-- **Persist:** ghi dữ liệu vào broker/log/database để xử lý sau.
-- **Pause producer:** tạm dừng nguồn nếu giao thức hoặc API hỗ trợ.
+- **Fail fast:** Emit an overflow error so upstream or the caller knows the system cannot accept more.
+- **Drop newest:** Discard newly arriving elements.
+- **Drop oldest:** Evict older pending elements to make room for new data.
+- **Keep latest:** Retain only the latest state.
+- **Persist:** Write data to a broker/log/database for later processing.
+- **Pause producer:** Pause the source if the protocol or API supports it.
 
-Với dữ liệu quan trọng, fail fast hoặc persist thường dễ bảo toàn semantics hơn việc âm thầm drop. Với telemetry không quan trọng hoặc trạng thái hiện tại, drop/latest có thể hợp lý.
+For critical data, fail fast or persist usually preserves semantics better than silent dropping. For non-critical telemetry or current state, drop/latest may be reasonable.
 
-Nếu dùng `onBackpressureBuffer(maxSize)`, overflow mặc định sẽ trở thành lỗi. Có thể xử lý lỗi ở ranh giới phù hợp:
+If using `onBackpressureBuffer(maxSize)`, overflow defaults to an error. You can handle that error at the appropriate boundary:
 
 ```java
 Flux<Event> bounded = source
@@ -281,21 +281,21 @@ Flux<Event> bounded = source
     });
 ```
 
-Trong mã thực tế, hãy dùng đúng kiểu exception overflow của phiên bản Reactor đang dùng hoặc kiểm tra nguyên nhân theo API đã cấu hình. Không bắt mọi lỗi rồi thay bằng empty stream, vì điều đó có thể làm mất dữ liệu và che giấu sự cố.
+In production code, match the exact overflow exception type for your Reactor version or check the cause according to the configured API. Do not catch all errors and replace them with an empty stream, as that can silently drop data and hide incidents.
 
-## 13. Retry không phải cách xử lý queue đầy
+## 13. Retry Is Not the Fix for a Full Queue
 
-Khi queue overflow, retry ngay toàn bộ pipeline có thể tạo thêm subscription và thêm tải vào nguồn vốn đã quá tải. Nếu nguồn phát lại dữ liệu từ đầu, retry còn có thể tạo phần tử trùng hoặc lặp lại side effect.
+When a queue overflows, immediately retrying the entire pipeline can spawn additional subscriptions and add load to an already overloaded source. If the source re-emits from the beginning, retries can also duplicate elements or repeat side effects.
 
-Chỉ retry khi lỗi có khả năng tạm thời, có giới hạn số lần, backoff/jitter và thao tác có tính idempotent. Với overflow do consumer chậm kéo dài, cần giảm tải đầu vào, tăng năng lực xử lý trong giới hạn dependency hoặc từ chối công việc mới.
+Retry only when the error is likely transient, with bounded attempts, backoff/jitter, and idempotent operations. For overflow caused by a persistently slow consumer, shed input load, scale processing capacity within dependency limits, or reject new work.
 
-Không nên dùng retry vô hạn cho `onBackpressureBuffer()` không giới hạn hoặc một queue đã đầy. Retry không làm tăng tốc độ tiêu thụ và có thể khiến backlog tăng nhanh hơn.
+Do not attach unbounded retries to an unbounded `onBackpressureBuffer()` or a full queue. Retrying does not speed up consumption and can accelerate backlog growth.
 
-## 14. Kiểm thử nguồn vô hạn và giới hạn buffer
+## 14. Testing Infinite Sources and Buffer Bounds
 
-Kiểm thử cần xác minh nguồn được giới hạn, queue có hành vi overflow đúng và cancellation dừng việc giữ dữ liệu.
+Tests should verify that sources are bounded, queues behave properly on overflow, and cancellation stops data retention.
 
-### Xác minh nguồn vô hạn được giới hạn bằng take
+### Verifying an Infinite Source Bounded with take
 
 ```java
 StepVerifier.withVirtualTime(() ->
@@ -306,9 +306,9 @@ StepVerifier.withVirtualTime(() ->
     .verifyComplete();
 ```
 
-Virtual time giúp kiểm thử timer mà không phải chờ ba giây thực. `take(3)` bảo đảm pipeline hoàn tất sau ba phần tử.
+Virtual time lets you test timers without waiting three real seconds. `take(3)` ensures the pipeline completes after three elements.
 
-### Kiểm thử buffer hữu hạn bị overflow
+### Testing Bounded Buffer Overflow
 
 ```java
 TestPublisher<Integer> source = TestPublisher.create();
@@ -319,9 +319,9 @@ StepVerifier.create(source.flux().onBackpressureBuffer(2), 0)
     .verify();
 ```
 
-Subscriber bắt đầu với demand bằng 0. Buffer chỉ giữ tối đa hai phần tử; phần tử thứ ba vượt giới hạn và pipeline phát lỗi overflow. Test này xác minh giới hạn phần tử, không đo chính xác byte được cấp phát.
+The subscriber starts with zero demand. The buffer retains at most two elements; the third element exceeds the bound and the pipeline emits an overflow error. This test verifies element count bounds, not exact allocated bytes.
 
-### Kiểm thử cancellation
+### Testing Cancellation
 
 ```java
 AtomicInteger cancelled = new AtomicInteger();
@@ -338,51 +338,51 @@ StepVerifier.withVirtualTime(() ->
 assertEquals(1, cancelled.get());
 ```
 
-Test xác nhận cancellation được truyền đến nguồn interval. Với queue chứa tài nguyên, cần bổ sung assertion cleanup/discard để xác nhận phần tử chờ đã được giải phóng.
+The test confirms cancellation propagates to the `interval` source. For queues holding resources, add cleanup/discard assertions to confirm pending elements were released.
 
-## 15. Theo dõi dấu hiệu bộ đệm không giới hạn
+## 15. Monitoring Signs of Unbounded Buffering
 
-Các chỉ số nên quan sát:
+Key metrics to watch:
 
-1. Heap used, old-generation occupancy và tốc độ garbage collection.
-2. Direct memory và pooled buffer usage.
-3. Queue depth, số phần tử đang chờ và số lần overflow.
-4. Số phần tử bị drop hoặc thay thế theo chính sách.
-5. Tốc độ phần tử đến so với tốc độ xử lý.
-6. Consumer lag và tuổi của phần tử cũ nhất đang chờ.
-7. Số subscription dài hạn, cache/replay size và số group đang mở.
-8. Số request đang hoạt động, pending acquire và cancellation.
+1. Heap used, old-generation occupancy, and garbage collection rate.
+2. Direct memory and pooled buffer usage.
+3. Queue depth, pending element count, and overflow counts.
+4. Elements dropped or replaced per policy.
+5. Incoming element rate versus processing rate.
+6. Consumer lag and age of the oldest pending element.
+7. Long-lived subscription count, cache/replay size, and open group count.
+8. Active request count, pending acquires, and cancellations.
 
-Nếu heap tăng tuyến tính theo thời gian trong khi số request đồng thời ổn định, hãy tìm cấu trúc giữ lịch sử hoặc queue không giới hạn. Nếu heap ổn định nhưng direct memory tăng, kiểm tra DataBuffer/ByteBuf và vòng đời release. Nếu queue tăng rồi giảm sau burst, buffer có thể đang hoạt động đúng; nếu queue không giảm, consumer có thể không theo kịp hoặc không còn drain dữ liệu.
+If heap grows linearly over time while concurrent requests remain steady, look for history-retaining structures or unbounded queues. If heap is steady while direct memory grows, inspect `DataBuffer`/`ByteBuf` handling and release lifecycles. If a queue rises and drains after a burst, the buffer is likely doing its job; if the queue never drains, the consumer cannot keep up or has stopped draining data.
 
-## 16. Những lỗi thường gặp
+## 16. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| `collectList()` trên nguồn vô hạn | Giữ mọi phần tử và không phát danh sách cuối | Dùng `take`, window, bufferTimeout hoặc accumulator hữu hạn |
-| `onBackpressureBuffer()` không giới hạn | Queue tăng theo chênh lệch producer/consumer | Dùng maxSize và chính sách overflow |
-| `cache()`/`replay()` giữ toàn bộ lịch sử | Bộ nhớ tăng theo số phần tử đã phát | Giới hạn history hoặc dùng store bền vững |
-| `groupBy` với key không giới hạn | Tạo quá nhiều group và dữ liệu chờ | Giới hạn cardinality, concurrency và drain group |
-| `buffer()` chờ nguồn complete | Buffer có thể không phát với nguồn vô hạn | Dùng giới hạn kích thước hoặc thời gian |
-| Nghĩ `limitRate` là rate limit | Không giới hạn phần tử mỗi giây | Dùng rate limiter theo thời gian |
-| Chỉ giới hạn số phần tử, bỏ qua kích thước payload | Một queue nhỏ vẫn có thể chiếm nhiều bộ nhớ | Tính byte budget và giới hạn payload |
-| Retry khi queue overflow | Tạo thêm tải và có thể xử lý trùng | Giảm tải, persist, fail fast hoặc điều chỉnh capacity |
-| Không cleanup phần tử bị discard | Rò rỉ pooled buffer hoặc resource | Dùng discard hook và cleanup theo ownership |
+| `collectList()` on an infinite source | Retains all elements and never emits final list | Use `take`, windows, `bufferTimeout`, or bounded accumulators |
+| Unbounded `onBackpressureBuffer()` | Queue grows with producer/consumer mismatch | Set `maxSize` and an overflow policy |
+| `cache()`/`replay()` retaining full history | Memory grows with emitted elements | Bound history or use a durable store |
+| `groupBy` with unbounded keys | Creates too many groups and pending data | Bound key cardinality, concurrency, and drain groups |
+| `buffer()` waiting for source completion | Buffer may never emit on infinite sources | Bound by size or duration |
+| Treating `limitRate` as a rate limit | Does not cap elements per second | Use a time-based rate limiter |
+| Bounding only element count, ignoring payload size | Even a small queue can consume huge memory | Calculate byte budget and limit payload size |
+| Retrying on queue overflow | Adds load and may duplicate processing | Shed load, persist, fail fast, or tune capacity |
+| Failing to clean up discarded elements | Leaks pooled buffers or resources | Use discard hooks and ownership-based cleanup |
 
-## 17. Checklist trước khi triển khai stream dài hạn
+## 17. Checklist Before Deploying Long-Lived Streams
 
-Trước khi đưa một `Flux` chạy lâu dài vào production, hãy trả lời:
+Before putting a long-lived `Flux` into production, answer:
 
-1. Nguồn có hoàn tất không, hay cần được xem là vô hạn?
-2. Có operator nào gom toàn bộ dữ liệu hoặc chờ `onComplete` không?
-3. Cache, replay, group và window có giữ lịch sử hoặc queue tăng không giới hạn không?
-4. Mọi buffer có `maxSize`, thời gian hoặc byte budget rõ ràng chưa?
-5. Khi đầy, hệ thống fail, drop, latest, persist hay pause producer?
-6. Producer có thực sự hỗ trợ demand/pause, hay chỉ là nguồn push?
-7. `flatMap` concurrency và prefetch có giới hạn phù hợp không?
-8. Cancellation có dừng nguồn và cleanup phần tử đang chờ không?
-9. Retry có giới hạn, backoff và idempotency không?
-10. Metrics có theo dõi queue depth, lag, drop, overflow và memory không?
-11. Test có bao phủ nguồn vô hạn, overflow, cancellation và cleanup không?
+1. Does the source complete, or should it be treated as infinite?
+2. Does any operator collect all data or wait for `onComplete`?
+3. Can `cache`, `replay`, `groupBy`, or `window` retain unbounded history or queues?
+4. Does every buffer have an explicit `maxSize`, duration, or byte budget?
+5. When full, does the system fail, drop, keep latest, persist, or pause the producer?
+6. Does the producer actually support demand/pause, or is it a push source?
+7. Are `flatMap` concurrency and prefetch appropriately bounded?
+8. Does cancellation stop the source and clean up pending elements?
+9. Do retries have bounded attempts, backoff, and idempotency?
+10. Do metrics track queue depth, lag, drops, overflows, and memory?
+11. Do tests cover infinite sources, overflow, cancellation, and cleanup?
 
-Nguồn vô hạn là mô hình hợp lệ cho event stream, timer và message consumer; điều nguy hiểm là gom toàn bộ lịch sử hoặc để backlog tăng mà không có giới hạn. Hãy dùng `take` khi cần phạm vi hữu hạn, window/buffer có kích thước hoặc thời gian khi cần xử lý theo lô, accumulator hữu hạn khi chỉ cần trạng thái hiện tại, và queue có giới hạn cùng overflow policy khi consumer có thể chậm. Kết hợp byte budget, cancellation, cleanup và metrics giúp pipeline reactive duy trì bộ nhớ có thể dự đoán ngay cả khi nguồn hoạt động liên tục.
+Infinite sources are a valid model for event streams, timers, and message consumers; what is dangerous is collecting full history or allowing backlogs to grow without bounds. Use `take` when a finite scope is needed, size- or time-bounded windows/buffers for batching, bounded accumulators when only current state is needed, and bounded queues with explicit overflow policies when consumers can fall behind. Combining byte budgets, cancellation, cleanup, and metrics keeps memory usage predictable even when sources run continuously.

@@ -1,87 +1,87 @@
-# Xử lý bất đồng dựa trên hợp đồng, quy ước và bằng chứng
+# Resolving Disagreements Based on Contracts, Conventions, and Evidence
 
-Trong một pull request, người viết muốn dùng `>` vì “ngưỡng phải vượt qua mới được áp dụng”; người review đọc đặc tả thấy “từ 500.000 trở lên” và cho rằng phải dùng `>=`. Một người thích trả `null` để biểu thị không tìm thấy; người khác muốn dùng `Optional`. Hai người cùng có kinh nghiệm, đều muốn bảo vệ chất lượng, nhưng cuộc trao đổi bắt đầu biến thành tranh luận về phong cách cá nhân.
+In a pull request, the author wants to use `>` because “a threshold must be exceeded to apply”; the reviewer reads the spec saying “from 500,000 and up” and argues `>=` is required. One person prefers returning `null` to indicate not found; another wants `Optional`. Both are experienced, both want to protect quality, yet the exchange begins turning into an argument over personal style.
 
-Code review có giá trị khi bất đồng được đưa về **hợp đồng cần giữ, quy ước đã thống nhất và bằng chứng có thể kiểm tra**. Mục tiêu không phải chứng minh ai đúng bằng thâm niên hay cách diễn đạt mạnh hơn; mục tiêu là đưa ra quyết định giúp mã nguồn đáng tin cậy, dễ hiểu và dễ thay đổi.
+Code review adds value when disagreements are grounded in **contracts to preserve, agreed conventions, and verifiable evidence**. The goal is not proving who is right through seniority or stronger wording; the goal is making decisions that keep source code reliable, understandable, and easy to change.
 
-Trong chương **Rà soát mã** của **CODE_QUALITY_FUNDAMENTALS**, bài học này tập trung vào cách xử lý bất đồng trong review. Nội dung gắn với mục tiêu module: hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi hay không**.
+In the **Code Review** chapter of **CODE_QUALITY_FUNDAMENTALS**, this lesson focuses on resolving disagreements during review. The material aligns with the module's objective: understanding the attributes that determine whether source code is **reliable, understandable, and easy to change**.
 
-Một review tốt không có nghĩa mọi người luôn đồng ý. Nó có nghĩa bất đồng được làm rõ, đánh giá đúng mức rủi ro, giải quyết bởi người có trách nhiệm và ghi lại khi quyết định có ảnh hưởng lâu dài.
+A good review does not mean everyone always agrees. It means disagreements are clarified, weighed accurately for risk, resolved by the accountable owner, and documented when decisions have lasting impact.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt bất đồng về hợp đồng, tính đúng đắn, quy ước, khả năng bảo trì, hiệu năng và bảo mật.
-2. Xác định nguồn có thẩm quyền cho một quyết định thay vì dựa vào ý kiến cá nhân.
-3. Chuyển nhận xét mơ hồ thành câu hỏi hoặc yêu cầu có thể kiểm chứng.
-4. Dùng test, ví dụ tái hiện, đặc tả, analyzer và phép đo phù hợp với loại bất đồng.
-5. Phản hồi review một cách chuyên nghiệp, bảo vệ quan điểm bằng lập luận và tiếp nhận bằng chứng mới.
-6. Phân loại mức độ, xác định người quyết định và xử lý bất đồng chưa được giải quyết.
-7. Ghi lại quyết định quan trọng để tránh lặp lại cùng tranh luận trong những thay đổi sau.
+1. Distinguish disagreements over contracts, correctness, conventions, maintainability, performance, and security.
+2. Identify the authoritative source for a decision instead of relying on personal opinion.
+3. Turn vague remarks into verifiable questions or requirements.
+4. Use tests, minimal reproductions, specs, analyzers, and measurements fitting the kind of disagreement.
+5. Respond to reviews professionally, defending positions with reasoning while remaining open to new evidence.
+6. Classify severity, identify decision owners, and handle unresolved disagreements.
+7. Record important decisions to avoid repeating the same debate in future changes.
 
-## 1. Bất đồng trong code review thường thuộc loại nào?
+## 1. What Kinds of Disagreements Happen in Code Review?
 
-Trước khi tranh luận, hãy xác định **hai bên đang bất đồng về điều gì**. Cùng một comment “nên sửa cách này” có thể chứa nhiều loại vấn đề khác nhau.
+Before debating, identify **what the two sides actually disagree on**. The same comment “we should do it this way” can contain very different kinds of issues.
 
-| Loại bất đồng | Câu hỏi cần trả lời | Nguồn xác minh thường phù hợp |
+| Disagreement Type | Question to Answer | Usually Appropriate Verification Source |
 | --- | --- | --- |
-| **Hợp đồng / tính đúng đắn** | Hành vi nào đã được cam kết? Input và output nào là hợp lệ? | Đặc tả được duyệt, API contract, quy tắc nghiệp vụ, test có oracle đúng. |
-| **Tương thích** | Caller hoặc dữ liệu cũ có tiếp tục hoạt động? | Chính sách versioning, schema, compatibility test, inventory consumer. |
-| **Quy ước** | Nhóm đã thống nhất cách viết hoặc cấu trúc nào? | Formatter, linter, coding standard, ADR hoặc guideline của dự án. |
-| **Khả năng bảo trì** | Cách nào làm trách nhiệm và thay đổi tương lai rõ hơn? | Ví dụ sử dụng, phạm vi phụ thuộc, lịch sử thay đổi, mô hình miền. |
-| **Hiệu năng** | Phương án nào nhanh hơn trong workload cần hỗ trợ? | Benchmark tái lập, profiler, production metrics và giới hạn tài nguyên. |
-| **Bảo mật / độ tin cậy** | Đường đi nào có thể gây lộ dữ liệu, mất dữ liệu hoặc trạng thái sai? | Threat model, security policy, reproduction, kiểm thử và phân tích luồng. |
-| **Sở thích cá nhân** | Người review thích cách viết nào hơn? | Chưa có bằng chứng bắt buộc; cần xem lợi ích thực tế và quy ước hiện hành. |
+| **Contract / correctness** | Which behavior was promised? Which inputs and outputs are valid? | Approved spec, API contract, business rules, tests with valid oracles. |
+| **Compatibility** | Will existing callers or legacy data keep working? | Versioning policy, schemas, compatibility tests, consumer inventory. |
+| **Convention** | Which style or structure has the team agreed on? | Formatter, linter, coding standard, ADR, or project guidelines. |
+| **Maintainability** | Which option clarifies responsibilities and future changes? | Usage examples, dependency scope, change history, domain model. |
+| **Performance** | Which option is faster for the workload needing support? | Reproducible benchmarks, profilers, production metrics, and resource limits. |
+| **Security / reliability** | Which path could leak data, lose data, or leave invalid state? | Threat model, security policy, reproduction, tests, and flow analysis. |
+| **Personal preference** | Which writing style does the reviewer prefer? | No mandatory evidence yet; weigh practical benefit and current conventions. |
 
-Một bất đồng có thể thuộc nhiều loại. Ví dụ, đổi `null` thành `Optional.empty()` vừa là thay đổi chữ ký Java, vừa ảnh hưởng source compatibility và hợp đồng của caller. Nếu chỉ tranh luận “Optional sạch hơn” thì chưa giải quyết các tác động đó.
+A disagreement can span multiple categories. For instance, changing `null` to `Optional.empty()` both alters a Java signature and affects source compatibility and caller contracts. Debating only “`Optional` is cleaner” fails to address those impacts.
 
-### Đừng dùng một tiêu chuẩn cho mọi loại bất đồng
+### Do Not Apply One Standard to Every Kind of Disagreement
 
-- Lỗi làm sai tiền, quyền truy cập hoặc trạng thái dữ liệu cần bằng chứng về **hợp đồng và tác động**.
-- Vi phạm format đã được tự động hóa nên để formatter xử lý, không biến thành cuộc tranh luận thẩm mỹ.
-- Một đề xuất tối ưu cần số liệu từ workload phù hợp; trực giác có thể giúp nêu giả thuyết, không đủ để kết luận.
-- Một lựa chọn đặt tên có nhiều phương án chấp nhận được có thể giải quyết theo quy ước nhóm, không cần chứng minh một tên là “đúng duy nhất”.
+- Defects distorting money, access control, or data state require evidence on **contracts and impact**.
+- Automated formatting violations should be handled by formatters, not turned into aesthetic debates.
+- Optimization proposals need measurements from a fitting workload; intuition can generate hypotheses, not conclusions.
+- Naming choices with multiple acceptable options can be settled by team conventions without proving one name is “the sole right one.”
 
-## 2. Xác định nguồn có thẩm quyền: hợp đồng trước ý thích
+## 2. Identifying the Authoritative Source: Contracts Before Taste
 
-Khi hai người diễn giải khác nhau, câu hỏi đầu tiên không nên là “ai có nhiều kinh nghiệm hơn?” mà là **quyết định này đang phục vụ lời hứa nào, và ai có quyền xác nhận lời hứa đó?**
+When two people interpret differently, the first question should not be “who has more seniority?” but **which promise is this decision serving, and who has authority to confirm that promise?**
 
-### Những nguồn thường cần đối chiếu
+### Sources Commonly Checked
 
-1. **Quy định và ràng buộc bắt buộc:** chính sách bảo mật, pháp lý, quyền riêng tư, yêu cầu an toàn hoặc cam kết đã ký với khách hàng.
-2. **Hợp đồng bên ngoài:** API schema, giao thức, định dạng dữ liệu, hành vi đã công bố và chính sách tương thích.
-3. **Yêu cầu nghiệp vụ đã được phê duyệt:** quy tắc, trường hợp biên, định nghĩa hoàn tất và các ngoại lệ.
-4. **Quyết định kiến trúc/thiết kế đang có hiệu lực:** ADR, tiêu chuẩn module, quyết định về ownership hoặc vận hành.
-5. **Kiểm thử và bằng chứng thực thi:** contract test, regression test, reproduction, log/trace đã loại bỏ dữ liệu nhạy cảm.
-6. **Quy ước của nhóm:** naming, format, cấu trúc package, cách dùng API và tiêu chuẩn review.
-7. **Lý do kỹ thuật và sở thích:** tính dễ đọc, sự quen thuộc, cảm nhận về độ đơn giản.
+1. **Mandatory rules and constraints:** security policies, legal/compliance, privacy, safety requirements, or customer-signed SLAs.
+2. **External contracts:** API schemas, protocols, data formats, published behaviors, and compatibility policies.
+3. **Approved business requirements:** rules, boundary cases, definitions of done, and exceptions.
+4. **Active architecture/design decisions:** ADRs, module standards, ownership or operational decisions.
+5. **Tests and execution evidence:** contract tests, regression tests, reproductions, sanitized logs/traces.
+6. **Team conventions:** naming, formatting, package layout, API usage, and review standards.
+7. **Technical rationale and taste:** readability, familiarity, perceived simplicity.
 
-Đây là **danh sách nguồn cần tìm**, không phải thứ tự máy móc cho mọi tình huống. Ví dụ, một test cũ có thể sai so với hợp đồng mới; một ADR có thể đã bị thay thế; một guideline nội bộ không thể ghi đè yêu cầu bảo mật bắt buộc. Hãy xác minh **nguồn còn hiệu lực, phạm vi áp dụng và chủ sở hữu**.
+This is a **checklist of sources to consult**, not a rigid mechanical order for every situation. For instance, an old test may conflict with a new contract; an ADR may have been superseded; an internal guideline cannot override mandatory security requirements. Verify **the active source, applicable scope, and owner**.
 
-### Nếu nguồn mâu thuẫn thì sao?
+### What If Sources Conflict?
 
-Giả sử API spec nói trường `preferredName` là bắt buộc, nhưng ví dụ trong README lại bỏ trường này. Không thể chọn ngẫu nhiên một nguồn. Cần xác định:
+Suppose the API spec says `preferredName` is required, while the README example omits it. You cannot pick one randomly. Determine:
 
-- Spec có đúng version đang được hỗ trợ không?
-- README là ví dụ cũ hay dành cho một endpoint khác?
-- Consumer thực tế đang dựa vào hợp đồng nào?
-- Ai sở hữu API và có quyền xác nhận thay đổi?
-- Nếu phải thay hợp đồng, cần version mới hay giai đoạn chuyển tiếp?
+- Does the spec match the supported version?
+- Is the README an outdated example or meant for another endpoint?
+- Which contract do real consumers rely on?
+- Who owns the API and has authority to confirm changes?
+- If the contract must change, is a new version or transition phase needed?
 
-Nếu chưa có câu trả lời, ghi nhận đây là **điểm chưa rõ của hợp đồng** và yêu cầu chủ sở hữu xác nhận. Không nên lặng lẽ biến cách implementation hiện tại thành đặc tả mới.
+If no answer exists yet, mark this as an **open contract ambiguity** and ask the owner to confirm. Never quietly treat the current implementation as the new specification.
 
-## 3. Ví dụ xuyên suốt: bất đồng về điều kiện biên
+## 3. Running Example: Disagreement Over a Boundary Condition
 
-Giả sử hợp đồng phí vận chuyển đã được xác nhận:
+Suppose the confirmed shipping-fee contract states:
 
-- Tổng tiền giỏ hàng không âm.
-- Giỏ hàng có tổng tiền **từ 500.000 đơn vị tiền trở lên** được miễn phí.
-- Dưới ngưỡng, phí tiêu chuẩn là 30.000.
+- Basket subtotal is non-negative.
+- Baskets totaling **from 500,000 currency units and up** get free shipping.
+- Below the threshold, the standard fee is 30,000.
 
-Đây là quy tắc minh họa, không phải biểu phí thật.
+This is an illustrative rule, not a real tariff table.
 
-Implementation trong pull request:
+Implementation in the pull request:
 
 ```java
 public final class ShippingFeePolicy {
@@ -98,19 +98,19 @@ public final class ShippingFeePolicy {
 }
 ```
 
-Người viết giải thích: “Đơn hàng phải vượt 500.000 mới miễn phí.” Người review nói: “Đặc tả ghi **từ 500.000**, nên giá trị đúng bằng ngưỡng cũng phải miễn phí.”
+The author explains: “Orders must exceed 500,000 for free shipping.” The reviewer says: “The spec says **from 500,000**, so right at the threshold must also be free.”
 
-Đây không còn là tranh luận về phong cách. Hai cách viết tạo ra kết quả khác nhau tại đúng một giá trị:
+This is no longer a debate over style. The two expressions produce different results at one exact value:
 
-| `basketMinor` | Hợp đồng “từ 500.000” | Code hiện tại dùng `>` |
+| `basketMinor` | Contract “from 500,000” | Current Code Using `>` |
 | ---: | ---: | ---: |
-| 499.999 | 30.000 | 30.000 |
-| 500.000 | 0 | 30.000 |
-| 500.001 | 0 | 0 |
+| 499,999 | 30,000 | 30,000 |
+| 500,000 | 0 | 30,000 |
+| 500,001 | 0 | 0 |
 
-### Bằng chứng nào giải quyết được?
+### What Evidence Resolves This?
 
-Đầu tiên là **nguồn hợp đồng đã được phê duyệt**. Nếu câu chữ “từ 500.000” có hiệu lực và được hiểu là bao gồm ngưỡng, code cần dùng `>=`. Sau đó thêm test ranh giới để biến hợp đồng thành bằng chứng có thể chạy:
+First is the **approved contract source**. If “from 500,000” is authoritative and inclusive of the threshold, the code needs `>=`. Then add boundary tests turning the contract into executable evidence:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -142,52 +142,52 @@ class ShippingFeePolicyTest {
 }
 ```
 
-Implementation tương ứng:
+Corresponding implementation:
 
 ```java
 return basketMinor >= FREE_FROM ? 0L : STANDARD_FEE;
 ```
 
-Test không phải nguồn chân lý tự thân: nó được viết **từ hợp đồng đã xác nhận**. Nếu yêu cầu thực sự được đổi thành “lớn hơn 500.000”, test phải thay theo quyết định đó. Không nên để một test cũ ép hệ thống tiếp tục thực hiện một quy tắc đã bị thay thế hợp lệ.
+Tests are not a self-standing source of truth: they are written **from the confirmed contract**. If the requirement genuinely changes to “greater than 500,000,” tests must update to match that decision. Do not let an old test force the system to keep running a validly replaced rule.
 
-### Khi đặc tả chưa rõ
+### When the Specification Is Unclear
 
-Nếu tài liệu chỉ ghi “đạt ngưỡng” mà không nói có bao gồm 500.000, review nên đặt câu hỏi:
+If docs only say “meets the threshold” without stating whether 500,000 is included, the review should ask:
 
-> “Ở đúng 500.000, khách hàng có được miễn phí không? Mình cần xác nhận quy tắc biên trước khi chốt `>` hay `>=`.”
+> “At exactly 500,000, does the customer get free shipping? We need to confirm the boundary rule before locking in `>` vs. `>=`.”
 
-Trong lúc chờ xác nhận, không nên biến phỏng đoán của một bên thành quyết định. Nếu thay đổi đang chặn phát hành, hãy xác định owner nghiệp vụ và thời điểm cần phản hồi.
+While awaiting confirmation, do not turn either side's guess into a decision. If the change blocks release, identify the business owner and when a response is needed.
 
-## 4. Dùng đúng loại bằng chứng cho đúng câu hỏi
+## 4. Matching the Right Kind of Evidence to the Right Question
 
-Một comment có thể viện dẫn “test xanh”, “analyzer báo”, “benchmark nhanh hơn” hoặc “production đang chạy”. Nhưng **bằng chứng chỉ có giá trị trong phạm vi điều nó đo hoặc kiểm tra**.
+A comment may cite “tests are green,” “analyzer flagged,” “benchmark is faster,” or “running in production.” Yet **evidence is valid only within the scope of what it measures or checks**.
 
-| Loại bằng chứng | Hữu ích để xác minh | Giới hạn cần nhớ |
+| Evidence Type | Useful for Verifying | Limitations to Remember |
 | --- | --- | --- |
-| Đặc tả/contract được duyệt | Hành vi phải đáp ứng. | Có thể lỗi thời hoặc diễn đạt chưa rõ; cần xác nhận version/owner. |
-| Unit test với expected độc lập | Quy tắc thuần, giá trị biên, ngoại lệ. | Không tự xác minh DB, mạng hoặc consumer thật. |
-| Integration/contract test | Tương tác giữa thành phần và giao thức. | Chỉ bao phủ cấu hình và kịch bản đã chạy. |
-| Reproduction tối thiểu | Một lỗi có thể tái hiện với input cụ thể. | Một reproduction chưa mô tả mọi trường hợp. |
-| Compiler/type checker | Lỗi cú pháp, kiểu, một số ràng buộc ngôn ngữ. | Không chứng minh logic nghiệp vụ đúng. |
-| Static analyzer | Mẫu lỗi và một số đường đi dữ liệu. | Có false positive/negative, phụ thuộc rule và mô hình. |
-| Benchmark/profiler | Chi phí trong workload, môi trường và cấu hình đã đo. | Không suy rộng sang workload khác nếu chưa có căn cứ. |
-| Production metrics/log/trace | Hành vi đã quan sát trong môi trường cụ thể. | Cần xem sampling, thời gian, cấu hình, privacy và tính đại diện. |
-| Coding convention/formatter | Cách trình bày và quy tắc nhóm đã thống nhất. | Không quyết định thay hợp đồng hoặc sửa lỗi nghiệp vụ. |
+| Approved spec/contract | Behavior that must be met. | May be outdated or ambiguously phrased; confirm version/owner. |
+| Unit tests with independent expecteds | Pure rules, boundaries, exceptions. | Does not verify DB, network, or real consumers on its own. |
+| Integration/contract tests | Component interactions and protocols. | Covers only configured environments and tested scenarios. |
+| Minimal reproduction | A defect reproducible with specific inputs. | One reproduction does not cover every case. |
+| Compiler/type checker | Syntax errors, type errors, some language constraints. | Does not prove business logic is right. |
+| Static analyzer | Bug patterns and some data-flow paths. | Has false positives/negatives; depends on rules and models. |
+| Benchmark/profiler | Cost on measured workload, environment, and config. | Do not extrapolate to other workloads without grounds. |
+| Production metrics/logs/traces | Observed behavior in a concrete environment. | Inspect sampling, timeframe, config, privacy, and representativeness. |
+| Coding conventions/formatters | Presentation and agreed team rules. | Cannot decide contracts or fix business bugs. |
 
-### Bằng chứng phải trả lời được câu hỏi cụ thể
+### Evidence Must Answer the Specific Question
 
-Ví dụ:
+Examples:
 
-- “Nhánh này có thể dereference `null` không?” → theo đường đi, annotation, analyzer và test input null phù hợp.
-- “Có phá API V1 không?” → so sánh schema/behavior với contract và chạy consumer/provider tests.
-- “Cách mới có nhanh hơn không?” → benchmark tái lập trên workload đại diện hoặc đo production có kiểm soát.
-- “Có nên đổi tên biến không?” → đọc ngữ cảnh, convention và mức độ rõ ở caller; có thể không cần benchmark hay test.
+- “Can this branch dereference `null`?” → trace paths, annotations, analyzer output, and suitable null-input tests.
+- “Does this break V1 API?” → compare schema/behavior against contract and run consumer/provider tests.
+- “Is the new way faster?” → reproducible benchmark on representative workload or controlled production measurement.
+- “Should this variable be renamed?” → read context, conventions, and clarity at callers; benchmarks or tests may not be needed.
 
-Không cần gom thật nhiều link hoặc screenshot. Một reproduction ngắn, đúng phạm vi và dễ chạy thường thuyết phục hơn một đoạn tranh luận dài.
+There is no need to pile on links or screenshots. A short, well-scoped, easy-to-run reproduction beats a long debate paragraph.
 
-## 5. Phân biệt quy ước nhóm với sở thích cá nhân
+## 5. Distinguishing Team Conventions from Personal Preferences
 
-Không phải bất đồng nào cũng cần một test. Ví dụ hai cách viết:
+Not every disagreement needs a test. Compare two snippets:
 
 ```java
 if (request == null) {
@@ -195,351 +195,351 @@ if (request == null) {
 }
 ```
 
-và:
+and:
 
 ```java
 Objects.requireNonNull(request, "request");
 ```
 
-Trong một ngữ cảnh, chúng có thể thể hiện cùng một mục đích; nhưng loại exception và thông điệp có thể khác, nên **không được mặc định tương đương** nếu caller dựa vào hợp đồng lỗi. Nếu chỉ đang tranh luận cách trình bày trong một private helper không có ràng buộc đặc biệt, convention của nhóm hoặc lựa chọn dễ đọc hơn có thể đủ để quyết định.
+In one context, they express the same intent; yet the exception type and message differ, so **they must not be treated as equivalent by default** if callers rely on the error contract. If debating presentation inside a private helper with no special constraints, team conventions or whichever reads more clearly may decide.
 
-### Công cụ nên giải quyết những gì có thể tự động hóa
+### Tools Should Settle What Can Be Automated
 
-- Formatter có thể quyết định indentation, khoảng trắng, dấu ngoặc và thứ tự import theo cấu hình.
-- Linter có thể kiểm tra quy tắc naming, độ phức tạp hoặc những pattern đã thống nhất.
-- Compiler và build có thể phát hiện API không tương thích ở compile time.
-- Test/contract check có thể bảo vệ hành vi quan trọng.
+- Formatters decide indentation, spacing, braces, and import order per config.
+- Linters check naming rules, complexity, or agreed patterns.
+- Compilers and builds catch API incompatibilities at compile time.
+- Test/contract checks guard critical behaviors.
 
-Khi formatter đã là chuẩn của repository, comment review kiểu “tôi thích dấu ngoặc ở dòng kế tiếp” không nên lặp lại. Hãy để công cụ áp dụng thống nhất. Review của con người dành cho **ngữ nghĩa, thiết kế, rủi ro và những điều công cụ không hiểu được**.
+Once a formatter is the repository standard, review comments like “I prefer braces on the next line” should not recur. Let tooling enforce consistency. Human reviews belong to **semantics, design, risks, and things tools cannot understand**.
 
-### Khi convention chưa tồn tại
+### When No Convention Exists Yet
 
-Đừng biến sở thích của reviewer thành “quy định của nhóm” ngay trong một PR. Có thể:
+Do not turn a reviewer's preference into a “team rule” mid-PR. You can:
 
-1. Nêu lợi ích cụ thể của cách viết đề xuất.
-2. Hỏi nhóm có cần một quy ước thống nhất không.
-3. Nếu quyết định có tác động rộng, ghi vào guideline/ADR và áp dụng nhất quán trong thay đổi phù hợp.
-4. Không yêu cầu sửa toàn bộ code cũ trong PR không liên quan nếu chưa có kế hoạch migration.
+1. State concrete benefits of the proposed style.
+2. Ask whether the team needs an agreed convention.
+3. If the decision has broad impact, document it in guidelines/ADRs and apply consistently in appropriate changes.
+4. Do not demand fixing all legacy code in an unrelated PR without a migration plan.
 
-Một convention có ích khi giảm số quyết định lặp lại và giúp code dễ đọc; nó trở thành gánh nặng nếu được áp dụng máy móc dù bối cảnh khác.
+A convention helps when it reduces repetitive decisions and improves readability; it becomes baggage when applied mechanically across differing contexts.
 
-## 6. Cách viết comment review có thể hành động
+## 6. How to Write Actionable Review Comments
 
-Một nhận xét tốt giúp người nhận hiểu **điều gì đang xảy ra, vì sao cần quan tâm và bước tiếp theo là gì**.
+A good comment helps the recipient see **what is happening, why it matters, and what the next step is**.
 
-### Cấu trúc gợi ý
+### Suggested Structure
 
-1. **Quan sát:** chỉ ra đoạn mã hoặc hành vi cụ thể.
-2. **Căn cứ:** hợp đồng, quy ước, dữ liệu hoặc reproduction nào liên quan?
-3. **Tác động:** nếu giữ nguyên thì điều gì có thể xảy ra?
-4. **Đề nghị:** cần sửa, thêm test, xác nhận hay ghi lại quyết định nào?
+1. **Observation:** point to the specific snippet or behavior.
+2. **Basis:** which contract, convention, data, or reproduction applies?
+3. **Impact:** if unchanged, what could happen?
+4. **Proposal:** what fix, test, confirmation, or recorded decision is needed?
 
-Ví dụ comment có tính xây dựng:
+Example of a constructive comment:
 
-> **Blocking —** Đặc tả phí vận chuyển ghi “từ 500.000”, nên giá trị đúng bằng ngưỡng phải được miễn phí. Với `>` hiện tại, `500_000` vẫn bị tính 30.000. Đề nghị đổi thành `>=` và thêm test cho giá trị đúng ngưỡng để giữ hợp đồng này.
+> **Blocking —** The shipping-fee spec says “from 500,000,” so exact threshold values must be free. With `>` currently, `500_000` still gets charged 30,000. Suggest switching to `>=` and adding an exact-threshold test to preserve this contract.
 
-Comment này nêu rõ mức độ, căn cứ, đầu vào tái hiện, kết quả sai và thay đổi cần thiết.
+This comment specifies severity, basis, reproducing input, wrong output, and required change.
 
-Comment mơ hồ:
+Vague comment:
 
-> “Logic này sai. Sửa lại đi.”
+> “This logic is wrong. Fix it.”
 
-Người nhận không biết sai ở hợp đồng, cách triển khai, style hay kỳ vọng cá nhân. Nếu reviewer chưa chắc, nên hỏi câu hỏi thay vì khẳng định.
+The recipient cannot tell if the error is in the contract, implementation, style, or personal expectations. When unsure, ask a question rather than asserting.
 
-### Một comment nên chứa một vấn đề chính
+### One Comment Should Hold One Main Issue
 
-Tránh gom trong một comment:
+Avoid packing into a single comment:
 
-- Sai điều kiện biên.
-- Đổi tên biến.
-- Tách phương thức.
-- Viết lại toàn bộ test.
-- Nâng thư viện.
+- Boundary condition bug.
+- Variable rename.
+- Extract method.
+- Rewrite all tests.
+- Upgrade library.
 
-Khi nhiều yêu cầu được trộn, người viết khó biết điều gì đang chặn merge và reviewer khó xác nhận phần nào đã được giải quyết. Có thể tách comment hoặc tạo follow-up issue nếu một đề xuất không thuộc phạm vi thay đổi hiện tại.
+When demands mix, authors struggle to tell what blocks merge and reviewers struggle to confirm what is resolved. Split comments or file a follow-up issue if a suggestion lies outside the current change scope.
 
-### Dùng câu hỏi khi bằng chứng chưa đầy đủ
+### Use Questions When Evidence Is Incomplete
 
-Ví dụ:
+Example:
 
-> “Mình chưa thấy test cho trường hợp provider timeout sau khi đã nhận yêu cầu. Hợp đồng retry hiện tại có bảo đảm idempotency không? Nếu chưa, mình nghĩ nên xác nhận điều này trước khi thêm retry tự động.”
+> “I don't see a test yet for provider timeout after receiving the request. Does the current retry contract guarantee idempotency? If not, I think we should confirm that before adding automatic retries.”
 
-Đây là cách nêu rủi ro và yêu cầu làm rõ mà không giả định người viết đã bỏ sót một quy tắc chắc chắn.
+This surfaces risk and asks for clarity without assuming the author missed a guaranteed rule.
 
-## 7. Mức độ comment: điều gì thực sự chặn merge?
+## 7. Comment Severity: What Actually Blocks Merge?
 
-Nếu mọi nhận xét đều được gọi là “blocking”, nhóm khó phân biệt lỗi nguy hiểm với đề xuất cải thiện. Nếu không comment nào được đánh dấu mức độ, người viết có thể vô tình bỏ qua một vấn đề nghiêm trọng.
+If every comment is labeled “blocking,” the team cannot tell dangerous bugs from improvement ideas. If no comment is marked with severity, an author may overlook a critical issue.
 
-Một cách phân loại đơn giản:
+A simple classification:
 
-| Mức | Ý nghĩa | Ví dụ |
+| Severity | Meaning | Example |
 | --- | --- | --- |
-| **Blocker** | Có lỗi hoặc rủi ro nghiêm trọng; cần giải quyết trước khi merge/phát hành theo chính sách nhóm. | Sai tiền, phá API được hỗ trợ, lộ secret, mất dữ liệu, race gây trạng thái không hợp lệ. |
-| **Major** | Ảnh hưởng đáng kể đến tính đúng, khả năng bảo trì hoặc khả năng vận hành; cần xử lý hoặc có quyết định rõ. | Thiếu test cho nhánh lỗi quan trọng, dependency thay đổi không tương thích. |
-| **Suggestion** | Có cách cải thiện đáng cân nhắc nhưng không nhất thiết chặn thay đổi. | Tách helper để giảm lặp hoặc đổi tên cho rõ nghĩa. |
-| **Nit / style** | Chi tiết nhỏ, thường được formatter hoặc convention xử lý. | Khoảng trắng, dòng trống, wording không ảnh hưởng ngữ nghĩa. |
+| **Blocker** | Severe defect or risk; must be resolved before merge/release per team policy. | Wrong money, breaking supported API, leaked secrets, data loss, race creating invalid state. |
+| **Major** | Significantly impacts correctness, maintainability, or operability; needs resolution or explicit decision. | Missing test for critical error branch, incompatible dependency change. |
+| **Suggestion** | Worthwhile improvement option that need not block the change. | Extracting a helper to reduce duplication or clarifying a name. |
+| **Nit / style** | Minor detail usually handled by formatters or conventions. | Whitespace, blank lines, wording with no semantic impact. |
 
-Tên mức độ và quyền chặn merge tùy chính sách repository. Một comment blocker cần nêu **tác động và điều kiện để được gỡ**. Không dùng mức độ cao chỉ để ép người khác chấp nhận một sở thích.
+Exact severity names and merge-blocking authority depend on repository policy. A blocker comment must state **impact and conditions to clear it**. Never use high severity merely to force personal preference.
 
-### Severity không phải thứ tự ưu tiên duy nhất
+### Severity Is Not the Sole Priority Order
 
-Một vấn đề có thể nghiêm trọng nhưng ít khả năng xảy ra; vấn đề khác thường xuyên xảy ra nhưng tác động nhỏ. Review cần xem cả **xác suất, tác động, khả năng phát hiện và phạm vi**. Tuy nhiên, các ràng buộc bảo mật, pháp lý hoặc an toàn có thể yêu cầu xử lý ngay bất kể tần suất.
+One issue may be severe yet unlikely; another frequent yet low-impact. Review considers **probability, impact, detectability, and scope**. Still, security, legal, or safety constraints can require immediate fixes regardless of frequency.
 
-Nếu comment không chặn merge, người review nên nói rõ có thể xử lý trong PR hay tạo issue follow-up. Tránh để một suggestion biến thành nghĩa vụ ngầm sau khi PR đã được approve.
+If a comment does not block merge, clarify whether it can be handled in this PR or filed as a follow-up issue. Avoid letting a suggestion turn into an implicit obligation after approval.
 
-## 8. Người viết phản hồi bất đồng thế nào?
+## 8. How Authors Respond to Disagreements
 
-Người viết không cần đồng ý với mọi comment, nhưng cần **phản hồi nội dung** và cho biết comment đã được xử lý ra sao.
+Authors do not have to agree with every comment, yet must **address the substance** and show how the comment was handled.
 
-### Một phản hồi hữu ích thường gồm
+### A Helpful Reply Typically Includes
 
-- Trạng thái: đã sửa, chưa sửa, cần làm rõ hoặc đề xuất follow-up.
-- Căn cứ: link/spec/test/reproduction hoặc giải thích kỹ thuật ngắn.
-- Phạm vi thay đổi: commit hoặc vị trí đã sửa nếu có.
-- Phần còn lại: rủi ro nào vẫn tồn tại và ai cần quyết định.
+- Status: fixed, not fixed, needs clarification, or follow-up proposed.
+- Basis: link/spec/test/reproduction or brief technical explanation.
+- Change scope: commit or location updated if applicable.
+- Residual items: what risks remain and who needs to decide.
 
-Ví dụ:
+Example:
 
-> “Đã đổi sang `>=` và thêm test tại 500.000 theo mục 3.2 của hợp đồng phí. Các ca 499.999 và 500.001 cũng được giữ để bảo vệ hai phía của ngưỡng.”
+> “Switched to `>=` and added a test at 500,000 per section 3.2 of the fee contract. Cases 499,999 and 500,001 are also kept to guard both sides of the threshold.”
 
-Nếu không đồng ý:
+When disagreeing:
 
-> “Mình hiểu đề xuất dùng `Optional` để thể hiện trường hợp không có dữ liệu. Tuy nhiên đây là phương thức public đã được SDK V1 gọi và hiện hợp đồng trả `null`. Đổi kiểu trả về sẽ phá source compatibility. Mình đề xuất thêm phương thức mới trả `Optional`, giữ phương thức cũ trong thời gian deprecation. Nếu mục tiêu là thay hợp đồng ngay, mình cần xác nhận versioning với owner API.”
+> “I understand the suggestion to use `Optional` for missing data. However, this is a public method called by SDK V1 whose contract currently returns `null`. Changing the return type would break source compatibility. I suggest adding a new method returning `Optional` and keeping the old one during deprecation. If the goal is changing the contract immediately, I'll need versioning confirmation from the API owner.”
 
-Đây là phản hồi có lý do và phương án; nó không đóng cuộc trao đổi bằng câu “tôi đã làm vậy từ trước”.
+This reply gives reasons and options; it does not shut down discussion with “I've always done it this way.”
 
-### Tránh phản hồi gây bế tắc
+### Avoid Dead-End Replies
 
-- “Máy tôi chạy được” không thay cho reproduction trên môi trường/phiên bản được hỗ trợ.
-- “Test đã xanh” không giải quyết được nếu test chưa kiểm tra đúng hành vi đang tranh luận.
-- “Đây là code của tôi” không phải lý do từ chối review.
-- “Anh/chị có kinh nghiệm hơn nên tôi làm theo” không xác nhận được hợp đồng.
-- Im lặng rồi resolve comment không cho biết vấn đề đã được xử lý hay chỉ bị bỏ qua.
+- “Works on my machine” does not substitute for reproducing in supported environments/versions.
+- “Tests are green” settles nothing if tests do not exercise the debated behavior.
+- “It's my code” is not a reason to refuse review.
+- “You're more senior so I'll follow you” does not confirm a contract.
+- Silently clicking resolve gives no indication whether the issue was fixed or ignored.
 
-## 9. Quy trình xử lý một bất đồng từ đầu đến cuối
+## 9. End-to-End Disagreement Resolution Workflow
 
 ```mermaid
 flowchart TD
-    A["Comment nêu vấn đề cụ thể"] --> B["Phân loại: contract, convention, risk hay preference"]
-    B --> C["Tìm nguồn có hiệu lực và bằng chứng"]
-    C --> D{"Đã đủ rõ để quyết định?"}
-    D -->|Có| E["Chọn phương án và ghi lý do"]
-    D -->|Chưa| F["Tái hiện / thêm test / hỏi owner"]
+    A["Comment states specific issue"] --> B["Classify: contract, convention, risk, or preference"]
+    B --> C["Find authoritative source and evidence"]
+    C --> D{"Clear enough to decide?"}
+    D -->|Yes| E["Choose option and document rationale"]
+    D -->|No| F["Reproduce / add test / ask owner"]
     F --> C
-    E --> G["Người viết cập nhật hoặc ghi follow-up"]
-    G --> H["Reviewer xác nhận vấn đề đã được xử lý"]
-    H --> I["Resolve comment / cập nhật quyết định lâu dài"]
+    E --> G["Author updates code or logs follow-up"]
+    G --> H["Reviewer confirms issue is resolved"]
+    H --> I["Resolve comment / record long-term decision"]
 ```
 
-### Bước 1 — Nêu bất đồng bằng một phát biểu có thể kiểm tra
+### Step 1 — State the Disagreement as a Testable Claim
 
-Thay vì “thiết kế này không tốt”, hãy nêu điều cụ thể: “service đang phụ thuộc trực tiếp vào HTTP client, vì vậy unit test cần mạng và không thể thay provider độc lập”.
+Instead of “this design is bad,” state specifics: “the service depends directly on the HTTP client, so unit tests require network access and cannot swap providers independently.”
 
-### Bước 2 — Phân loại
+### Step 2 — Classify
 
-Đây là lỗi hợp đồng, rủi ro bảo mật, vi phạm convention, hay chỉ là đề xuất maintainability? Phân loại giúp chọn bằng chứng và mức độ phù hợp.
+Is this a contract defect, security risk, convention violation, or maintainability suggestion? Classification determines appropriate evidence and severity.
 
-### Bước 3 — Kiểm tra nguồn và phạm vi
+### Step 3 — Verify Source and Scope
 
-Xác nhận version của đặc tả, phạm vi API, convention, JDK, cấu hình hoặc workload. Đừng trích một tài liệu không còn áp dụng.
+Confirm spec version, API scope, conventions, JDK, configs, or workload. Never cite an obsolete document.
 
-### Bước 4 — Tạo bằng chứng tối thiểu
+### Step 4 — Produce Minimal Evidence
 
-Nếu tranh luận về logic, thêm test nhỏ. Nếu về performance, benchmark đúng workload. Nếu về API, chạy contract test. Nếu về code style, chạy formatter. Chỉ tạo phép đo đủ để phân biệt hai phương án.
+If debating logic, add a small test. If performance, benchmark the right workload. If API, run contract tests. If style, run the formatter. Create only the measurement needed to distinguish the two options.
 
-### Bước 5 — Quyết định và ghi lại
+### Step 5 — Decide and Document
 
-Người sở hữu hợp đồng xác nhận quy tắc; người phụ trách API quyết định versioning; owner bảo mật xác nhận rủi ro security; nhóm có thể thống nhất convention. Một người review không tự động có quyền thay đổi chính sách sản phẩm hoặc cam kết công khai.
+The contract owner confirms rules; the API owner decides versioning; security owners confirm security risks; the team aligns on conventions. A single reviewer does not automatically hold authority to change product policies or public promises.
 
-### Bước 6 — Xác nhận việc giải quyết
+### Step 6 — Confirm Resolution
 
-Reviewer kiểm tra thay đổi hoặc bằng chứng mới, rồi resolve comment theo quy trình. Nếu còn phần việc ngoài phạm vi, tạo follow-up có owner và điều kiện hoàn tất; không để vấn đề blocker biến mất khỏi review mà không có quyết định.
+Reviewers verify the new edit or evidence, then resolve the comment per process. If out-of-scope work remains, create a tracked follow-up with owner and completion criteria; never let a blocker vanish from review without a decision.
 
-## 10. Khi hai bên có bằng chứng trái ngược
+## 10. When Two Sides Have Conflicting Evidence
 
-Không phải cứ có test hoặc log là bất đồng tự kết thúc. Bằng chứng có thể khác nhau do:
+Having tests or logs does not automatically end disagreement. Evidence can differ because:
 
-- Test đang kiểm một version khác.
-- Môi trường local và CI dùng cấu hình khác.
-- Feature flag, timezone, dữ liệu hoặc quyền truy cập khác nhau.
-- Test mock một dependency nhưng production gọi provider thật.
-- Log bị sampling, metric có độ trễ hoặc reproduction không tái hiện cùng trạng thái.
-- Đặc tả đã được cập nhật nhưng test/README chưa cập nhật.
+- Tests target a different version.
+- Local and CI environments use different configurations.
+- Feature flags, timezones, data, or permissions differ.
+- Tests mock a dependency while production hits a real provider.
+- Logs are sampled, metrics lag, or reproductions do not match the same state.
+- The spec was updated yet tests/README were not.
 
-### Cách xử lý
+### How to Resolve
 
-1. Viết rõ **điều kiện tạo ra từng kết quả**: commit, version, môi trường, input, flag, thời điểm.
-2. Tái hiện trên cùng một cấu hình hoặc tạo fixture có thể chia sẻ.
-3. Kiểm tra test đang khẳng định điều gì; expected có nguồn độc lập không?
-4. Xác định bằng chứng nào trực tiếp trả lời hợp đồng đang tranh luận.
-5. Nếu nguồn chuẩn mâu thuẫn, mời owner của hợp đồng/thiết kế xác nhận và cập nhật nguồn chuẩn.
-6. Ghi lại kết luận, giới hạn và test cần bổ sung.
+1. State **conditions producing each result**: commit, version, environment, inputs, flags, timestamps.
+2. Reproduce under identical configuration or build a shared fixture.
+3. Inspect what tests assert; do expected values have an independent source?
+4. Determine which evidence directly answers the contested contract.
+5. If canonical sources conflict, invite the contract/design owner to confirm and update the source.
+6. Record the conclusion, limits, and tests to add.
 
-Không chọn bằng chứng chỉ vì nó ủng hộ phương án mình thích. Nếu production quan sát hành vi khác spec, đó có thể là **bug production**, không phải lý do tự động viết lại spec.
+Never cherry-pick evidence just because it supports your favorite approach. If production exhibits behavior differing from the spec, that may be a **production bug**, not an automatic reason to rewrite the spec.
 
-### Ví dụ về benchmark không thống nhất
+### Example of Conflicting Benchmarks
 
-Người viết nói cách A nhanh hơn vì đo local được 20 ns; reviewer nói cách B nhanh hơn theo profiler production. Trước khi tranh luận:
+The author says Option A is faster at 20 ns locally; the reviewer says Option B is faster in production profiling. Before arguing:
 
-- Hai phép đo có cùng workload, input distribution và JDK không?
-- Benchmark có warm-up, fork và tiêu thụ kết quả đúng cách không?
-- Profiler có đo đoạn mã này hay tổng thời gian của I/O và queue?
-- Khác biệt có ý nghĩa với latency/throughput của hệ thống không?
-- Có chi phí memory, allocation hoặc độ phức tạp mới nào không?
+- Do both measurements share the same workload, input distribution, and JDK?
+- Did the benchmark warm up, fork, and consume results properly?
+- Did the profiler measure this snippet or overall I/O and queue time?
+- Does the difference matter to system latency/throughput?
+- Are there new memory, allocation, or complexity costs?
 
-Nếu khác biệt không ảnh hưởng mục tiêu vận hành, hãy chọn phương án đơn giản hơn theo convention. Nếu ảnh hưởng SLO, thiết kế benchmark/experiment đại diện rồi quyết định dựa trên kết quả.
+If the difference does not affect operational targets, pick the simpler option per convention. If it affects SLOs, design a representative benchmark/experiment and decide from results.
 
-## 11. Khi nào cần trao đổi trực tiếp hoặc chuyển cấp?
+## 11. When to Talk Synchronously or Escalate
 
-Phần lớn bất đồng nhỏ có thể giải quyết trong thread review. Nhưng trao đổi đồng bộ hoặc nhờ owner quyết định là hợp lý khi:
+Most small disagreements resolve inside review threads. Synchronous discussion or owner escalation makes sense when:
 
-- Hai bên đang diễn giải khác nhau một hợp đồng quan trọng.
-- Comment qua lại nhiều vòng nhưng không tạo thêm bằng chứng.
-- Cần đánh giá rủi ro bảo mật, dữ liệu hoặc tương thích ngoài phạm vi reviewer.
-- Quyết định ảnh hưởng nhiều module/nhóm hoặc tạo convention mới.
-- Thời gian phát hành buộc phải có người chịu trách nhiệm chấp nhận rủi ro.
+- Both sides interpret a critical contract differently.
+- Comments bounce back and forth multiple rounds without generating new evidence.
+- Security, data, or compatibility risks lie beyond the reviewer's scope.
+- The decision spans multiple modules/teams or sets a new convention.
+- Release timelines demand someone accountable for accepting risk.
 
-### Một buổi trao đổi ngắn nên có đầu ra
+### A Brief Meeting Should Yield Clear Outputs
 
-1. Phát biểu bất đồng trong một câu.
-2. Liệt kê nguồn và bằng chứng mỗi bên đang dùng.
-3. Chỉ ra điểm chưa thống nhất: hợp đồng, dữ kiện hay trade-off.
-4. Xác định người có thẩm quyền quyết định nếu cần.
-5. Ghi kết luận, người thực hiện và điều kiện kiểm chứng vào PR/ADR/issue.
+1. State the disagreement in one sentence.
+2. List sources and evidence each side uses.
+3. Pinpoint where agreement breaks down: contract, facts, or trade-offs.
+4. Identify the authorized decision maker if needed.
+5. Record decision, assignee, and verification conditions in the PR/ADR/issue.
 
-Escalation không phải “đưa người có chức danh cao hơn vào để thắng”. Mục tiêu là **đưa quyết định đến đúng người sở hữu rủi ro hoặc hợp đồng**. Người được mời cần có thông tin và câu hỏi cụ thể, không chỉ một chuỗi tranh luận dài.
+Escalation is not “bringing in someone higher up to win.” The goal is **routing the decision to the owner of the risk or contract**. Whoever is invited needs concise context and concrete questions, not just a huge debate thread.
 
-### Nếu chưa thể thống nhất trước hạn
+### If Unresolved Before the Deadline
 
-- Với blocker về tính đúng, bảo mật, dữ liệu hoặc tương thích: giữ trạng thái chưa được chấp thuận theo chính sách nhóm cho đến khi có quyết định có trách nhiệm.
-- Với suggestion không ảnh hưởng hợp đồng: có thể ghi follow-up và tiếp tục nếu nhóm chấp nhận.
-- Với rủi ro được chấp nhận có chủ đích: ghi người chấp thuận, phạm vi, biện pháp giảm thiểu và thời điểm xem lại.
+- For blockers on correctness, security, data, or compatibility: keep unapproved status per team policy until an accountable decision is made.
+- For suggestions not affecting contracts: log follow-up and proceed if the team agrees.
+- For intentionally accepted risks: record who accepted, scope, mitigations, and review date.
 
-Không dùng việc “reviewer mệt rồi” hoặc “deadline sắp tới” làm bằng chứng rằng rủi ro đã biến mất.
+Never treat “reviewer got tired” or “deadline is near” as evidence that a risk disappeared.
 
-## 12. Ghi lại quyết định để không tranh luận lại
+## 12. Recording Decisions to Prevent Repeat Debates
 
-Không phải mọi comment đều cần ADR. Nhưng quyết định có tác động nhiều module, API công khai, dữ liệu hoặc vận hành nên được ghi ở nơi dễ tìm.
+Not every comment needs an ADR. Yet decisions affecting multiple modules, public APIs, data, or operations should be recorded somewhere discoverable.
 
-Ví dụ ADR ngắn:
+Short ADR example:
 
 ```markdown
-# ADR-012: Giữ hợp đồng phí miễn phí tại ngưỡng
+# ADR-012: Preserve free-shipping contract at threshold
 
-Trạng thái: Accepted
+Status: Accepted
 
-## Bối cảnh
-API báo giá đã công bố đơn hàng từ 500.000 trở lên
-được miễn phí vận chuyển. Một PR dùng điều kiện > 500.000.
+## Context
+The quoting API specifies orders from 500,000 and up receive
+free shipping. A PR used the condition > 500,000.
 
-## Quyết định
-Điều kiện nghiệp vụ là basketMinor >= 500_000.
+## Decision
+The business condition is basketMinor >= 500_000.
 
-## Bằng chứng
-Đặc tả giá được owner nghiệp vụ xác nhận.
-JUnit test kiểm 499_999, 500_000 và 500_001.
+## Evidence
+Pricing spec confirmed by business owner.
+JUnit tests verify 499_999, 500_000, and 500_001.
 
-## Hệ quả
-Các adapter/API phải giữ cùng ngữ nghĩa.
-Thay đổi ngưỡng cần review với owner chính sách giá.
+## Consequences
+All adapters/APIs must preserve identical semantics.
+Threshold changes require review with pricing policy owner.
 ```
 
-Đây là ADR **minh họa**, không phải quyết định thật của một dự án. ADR cần trạng thái, ngày, owner và liên kết bản thay thế khi quyết định đổi. Không nên sao chép một ví dụ rồi xem nó là nguồn hợp đồng của sản phẩm.
+This is an **illustrative** ADR, not a real project decision. ADRs need status, date, owner, and links to superseding records when decisions change. Do not copy an example and treat it as a real product contract source.
 
-### Comment giải quyết xong không cần thành tài liệu dài
+### Settled Comments Do Not Need Long Documents
 
-Nếu vấn đề chỉ là cách đặt tên private helper và nhóm đã có convention, resolve trong PR là đủ. Nếu quyết định làm thay đổi API, schema, chính sách retry hoặc quy tắc nghiệp vụ, hãy ghi lại ở tài liệu hợp đồng/ADR phù hợp để consumer sau không phải suy luận từ lịch sử comment.
+If an issue is merely naming a private helper and the team has conventions, resolving in the PR suffices. If a decision changes APIs, schemas, retry policies, or business rules, document it in the appropriate contract doc/ADR so future consumers do not have to mine comment history.
 
-## 13. Những anti-pattern trong bất đồng review
+## 13. Anti-Patterns in Review Disagreements
 
-**Dùng thâm niên thay bằng chứng.** “Tôi làm Java mười năm nên cách này đúng” không giải thích hành vi, hợp đồng hoặc trade-off. Kinh nghiệm giúp nêu giả thuyết, nhưng vẫn cần căn cứ.
+**Using seniority instead of evidence.** “I've written Java for ten years so this is right” explains neither behavior, contracts, nor trade-offs. Experience helps form hypotheses, yet grounding is still required.
 
-**Biến sở thích thành blocker.** Một cách đặt tên khác ý reviewer chưa chắc làm code sai. Nếu không có convention hoặc ảnh hưởng rõ, hãy ghi suggestion hoặc thảo luận guideline riêng.
+**Turning preferences into blockers.** A naming choice differing from the reviewer's taste does not make code wrong. Without conventions or clear impact, leave a suggestion or discuss guidelines separately.
 
-**Nói “best practice” mà không có bối cảnh.** Best practice cho thư viện, workload và tổ chức này có thể không phù hợp nơi khác. Nêu vấn đề cụ thể và điều kiện áp dụng.
+**Citing “best practice” without context.** Best practices for one library, workload, and organization may not fit elsewhere. State the concrete problem and applicability conditions.
 
-**Chỉ viện dẫn test xanh.** Test có thể thiếu ca, dùng mock sai hoặc expected được sao chép từ implementation. Hãy xem test bảo vệ hợp đồng nào.
+**Citing only green tests.** Tests can miss cases, use flawed mocks, or copy expected values from implementation. Inspect which contract tests protect.
 
-**Đổi tiêu chí giữa cuộc trao đổi.** Ban đầu yêu cầu sửa correctness, sau khi sửa lại đòi rewrite toàn bộ kiến trúc. Yêu cầu mới cần lý do và phạm vi riêng.
+**Moving goalposts mid-discussion.** First asking to fix correctness, then demanding a full architectural rewrite after fixes arrive. New requirements need separate rationale and scope.
 
-**Gom nhiều yêu cầu vào một comment.** Người nhận khó biết việc nào bắt buộc và reviewer khó xác nhận hoàn tất.
+**Bundling multiple requests into one comment.** Recipients struggle to see what is mandatory and reviewers struggle to verify completion.
 
-**Resolve comment khi chưa có phản hồi.** Làm mất dấu vết của rủi ro mà không giải quyết bất đồng.
+**Resolving comments without a reply.** Erases risk tracking without resolving the disagreement.
 
-**Review lại cùng vấn đề sau khi đã có quyết định.** Nếu không có bằng chứng hoặc yêu cầu mới, hãy tôn trọng quyết định còn hiệu lực; nếu có, nêu rõ điều gì đã thay đổi.
+**Re-reviewing settled points after a decision.** Without new evidence or requirements, respect active decisions; if new info exists, state what changed.
 
-**Dùng review để yêu cầu rewrite ngoài phạm vi.** Nếu đề xuất không cần thiết để bảo vệ hợp đồng của PR, tạo issue riêng và ưu tiên theo rủi ro.
+**Using review to demand out-of-scope rewrites.** If a suggestion is unnecessary to guard the PR's contract, file a separate issue and prioritize by risk.
 
-**Công kích người thay vì đánh giá mã.** “Bạn không hiểu hệ thống” không giúp xác định lỗi. Hãy mô tả đường đi, dữ kiện và tác động.
+**Attacking people instead of evaluating code.** “You don't understand the system” does not locate bugs. Describe paths, facts, and impacts.
 
-## 14. Checklist cho reviewer và author
+## 14. Checklist for Reviewers and Authors
 
 ### Reviewer
 
-1. Tôi đã xác định đây là vấn đề hợp đồng, convention, rủi ro hay preference chưa?
-2. Tôi có thể chỉ ra dòng mã, input, đường đi hoặc hành vi cụ thể không?
-3. Nguồn tôi viện dẫn còn hiệu lực và đúng version không?
-4. Bằng chứng có trực tiếp trả lời điều tôi đang khẳng định không?
-5. Mức độ blocker có tương xứng tác động và chính sách nhóm không?
-6. Comment có nêu đề nghị hoặc câu hỏi rõ ràng không?
-7. Tôi có đang yêu cầu thay đổi ngoài phạm vi mà không giải thích lý do không?
-8. Nếu đây là quyết định lâu dài, có cần ghi lại ở ADR/contract không?
+1. Have I identified whether this is contract, convention, risk, or preference?
+2. Can I point to a specific line, input, path, or behavior?
+3. Is the source I cite still active and the right version?
+4. Does my evidence directly address what I am asserting?
+5. Is the blocker level proportional to impact and team policy?
+6. Does my comment state a clear proposal or question?
+7. Am I asking for out-of-scope edits without explaining why?
+8. If this is a long-term decision, should it be recorded in an ADR/contract?
 
 ### Author
 
-1. Tôi đã hiểu comment và loại bất đồng chưa?
-2. Tôi có thể tái hiện hoặc dẫn nguồn hợp đồng liên quan không?
-3. Nếu không đồng ý, tôi đã giải thích tác động và trade-off chưa?
-4. Test có expected độc lập và bao phủ trường hợp đang tranh luận không?
-5. Tôi đã nêu rõ đã sửa, chưa sửa hay cần owner quyết định chưa?
-6. Comment đã được reviewer xác nhận trước khi resolve chưa?
-7. Rủi ro còn lại có được ghi thành follow-up với owner không?
+1. Have I understood the comment and disagreement type?
+2. Can I reproduce or cite the relevant contract source?
+3. If disagreeing, have I explained impacts and trade-offs?
+4. Do tests have independent expecteds covering the contested case?
+5. Have I clearly stated fixed, unfixed, or needing owner decision?
+6. Has the reviewer confirmed the comment before resolving?
+7. Are residual risks tracked as follow-ups with owners?
 
-### Cả hai bên
+### Both Sides
 
-- Tập trung vào **hành vi và bằng chứng**, không gán động cơ cho người khác.
-- Tách vấn đề blocker khỏi suggestion.
-- Dùng cùng version, môi trường và giả định khi kiểm chứng.
-- Chấp nhận sửa quan điểm khi có bằng chứng tốt hơn.
-- Ghi quyết định đủ để người đến sau hiểu vì sao chọn phương án đó.
+- Focus on **behavior and evidence**, not attributing motives to people.
+- Separate blockers from suggestions.
+- Use the same version, environment, and assumptions when verifying.
+- Be willing to update views when stronger evidence appears.
+- Record decisions clearly enough that future readers understand why the option was chosen.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**Câu 1.** Reviewer yêu cầu dùng `>=` vì spec ghi “từ 500.000”, author muốn dùng `>` vì hiểu “vượt ngưỡng”. Nên bắt đầu từ đâu?
+**Question 1.** The reviewer asks for `>=` because the spec says “from 500,000,” while the author wants `>` reading it as “exceeding threshold.” Where should they start?
 
-*Gợi ý:* Xác nhận nguồn hợp đồng và ý nghĩa giá trị đúng ngưỡng; sau đó tạo test 499.999, 500.000 và 500.001. Không giải quyết bằng thâm niên.
+*Hint:* Confirm the contract source and meaning right at the threshold; then write tests for 499,999, 500,000, and 500,001. Do not settle by seniority.
 
-**Câu 2.** Một formatter đã được cấu hình trong CI nhưng reviewer vẫn chặn PR vì dấu ngoặc không đúng sở thích. Cách xử lý nào phù hợp?
+**Question 2.** A formatter is configured in CI yet the reviewer still blocks the PR because braces do not match personal preference. What is an appropriate handling?
 
-*Gợi ý:* Để formatter và convention đã thống nhất quyết định. Chỉ tạo tranh luận mới nếu có vấn đề thực sự về readability hoặc nhóm muốn thay đổi chuẩn chung.
+*Hint:* Let the formatter and agreed conventions decide. Start a separate discussion only if a real readability issue exists or the team wants to change shared standards.
 
-**Câu 3.** Author nói “tất cả test đều xanh”, reviewer cho rằng chưa có test cho timeout sau khi upstream đã nhận giao dịch. Ai cần đưa thêm bằng chứng gì?
+**Question 3.** The author says “all tests are green,” while the reviewer notes there is no test for timeout after upstream accepted a transaction. Who needs to supply what evidence?
 
-*Gợi ý:* Reviewer nêu hợp đồng và rủi ro retry/trùng giao dịch; author cùng reviewer kiểm tra contract, tạo test lỗi ở đúng tầng và xác nhận idempotency. Test hiện tại xanh không tự trả lời trường hợp chưa được chạy.
+*Hint:* The reviewer states the contract and retry/duplicate risk; author and reviewer inspect the contract, add an error-path test at the right layer, and verify idempotency. Passing existing tests does not answer an unexecuted case.
 
-**Câu 4.** Hai benchmark cho kết quả trái ngược. Có nên chọn kết quả có lợi cho phương án mình thích?
+**Question 4.** Two benchmarks yield opposite results. Should you pick the result favoring your preferred option?
 
-*Gợi ý:* Không. So sánh workload, JDK, warm-up, fork, môi trường, input distribution và cách đo; thiết kế lại phép đo có thể tái lập nếu performance thực sự quan trọng.
+*Hint:* No. Compare workloads, JDKs, warm-up, forks, environments, input distributions, and measurement setup; redesign a reproducible benchmark if performance truly matters.
 
-**Câu 5.** Một comment đề nghị đổi tên private method và một comment chỉ ra response API vi phạm schema. Có nên đánh dấu cả hai là blocker?
+**Question 5.** One comment suggests renaming a private method and one comment flags an API response violating schema. Should both be marked blockers?
 
-*Gợi ý:* Thường không. Lỗi schema có thể phá consumer và cần được xử lý theo hợp đồng; đổi tên private method thường là suggestion trừ khi có tác động rõ khác.
+*Hint:* Usually not. Schema violations can break consumers and must follow contract; renaming a private method is typically a suggestion unless clear impact dictates otherwise.
 
-**Câu 6.** Reviewer và author đều có test riêng cho hai kết quả khác nhau. Điều gì cần kiểm tra?
+**Question 6.** Reviewer and author each have tests showing different outcomes. What should be checked?
 
-*Gợi ý:* Expected của mỗi test đến từ đâu, version/fixture/config có giống nhau không, test có dùng mock hay implementation khác nhau, và hợp đồng được owner xác nhận là gì.
+*Hint:* Where each test's expected values come from, whether versions/fixtures/configs match, whether tests use different mocks or implementations, and what contract the owner confirmed.
 
-**Câu 7.** Một quyết định API được giải quyết trong PR nhưng sẽ ảnh hưởng nhiều consumer về sau. Có cần ghi ADR không?
+**Question 7.** An API decision is settled inside a PR yet will affect many consumers going forward. Should an ADR be written?
 
-*Gợi ý:* Nếu quyết định có tính lâu dài hoặc ảnh hưởng tương thích, nên ghi ở contract/ADR và liên kết PR; không cần ADR cho mọi comment nhỏ.
+*Hint:* If the decision is long-lived or impacts compatibility, record it in contracts/ADRs and link the PR; not every small comment needs an ADR.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Bất đồng cần được phân loại trước khi giải quyết.** Hợp đồng, quy ước, maintainability, performance và preference cần loại bằng chứng khác nhau.
-- **Nguồn có hiệu lực quyết định điều phải giữ.** Test và implementation cần đối chiếu với yêu cầu, version và owner; chúng không tự động trở thành chân lý.
-- **Comment tốt chỉ ra quan sát, căn cứ, tác động và đề nghị.** Khi chưa chắc, đặt câu hỏi có thể kiểm tra thay vì khẳng định mơ hồ.
-- **Mức độ phải phản ánh rủi ro.** Blocker dành cho vấn đề cần giải quyết trước khi merge theo chính sách; suggestion không nên bị biến thành nghĩa vụ ngầm.
-- **Author và reviewer cùng chịu trách nhiệm làm rõ.** Phản hồi bằng bằng chứng, xác nhận quyết định và chỉ resolve khi vấn đề đã được xử lý hoặc có quyết định chấp nhận rủi ro.
-- **Ghi lại quyết định dài hạn ở đúng nơi.** ADR, API contract và test giúp những người đến sau không phải lặp lại cùng tranh luận.
+- **Disagreements must be classified before resolution.** Contracts, conventions, maintainability, performance, and preferences require different kinds of evidence.
+- **Authoritative sources determine what must hold.** Tests and implementations must be verified against requirements, versions, and owners; they do not automatically become truth.
+- **Good comments state observations, basis, impact, and proposals.** When unsure, ask verifiable questions instead of making vague assertions.
+- **Severity must reflect risk.** Blockers are for issues requiring resolution before merge per policy; suggestions must not become hidden mandates.
+- **Authors and reviewers share responsibility for clarity.** Reply with evidence, confirm decisions, and resolve only once issues are addressed or risks are formally accepted.
+- **Record long-term decisions in the right place.** ADRs, API contracts, and tests save future contributors from repeating the same debates.
 
-**Câu hỏi trước khi yêu cầu sửa:** “Tôi đang bảo vệ hợp đồng hoặc quy ước nào, bằng chứng nào cho thấy thay đổi hiện tại vi phạm nó, và người viết có thể làm gì cụ thể để xác minh hoặc giải quyết vấn đề?”
+**Question before asking for a fix:** “Which contract or convention am I protecting, what evidence shows the current change violates it, and what concrete step can the author take to verify or resolve the issue?”

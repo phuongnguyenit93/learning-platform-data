@@ -1,29 +1,29 @@
-# onlyIf, enabled, điều kiện bỏ qua và xử lý lỗi task trong Gradle
+# `onlyIf`, `enabled`, Skip Conditions, and Task Failure Handling in Gradle
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Một task trong Gradle có thể **được chọn vào task graph** nhưng không chạy phần việc của chính nó. Ngược lại, khi một task gặp lỗi, Gradle có thể dừng build, chạy tác vụ dọn dẹp hoặc tiếp tục những task độc lập theo cách được yêu cầu. Hai câu hỏi “có chạy hay không?” và “nếu chạy thất bại thì xử lý ra sao?” cần được giải quyết riêng.
+A Gradle task can be **selected into the task graph** without executing its own work. Conversely, when a task encounters an error, Gradle can stop the build, run a cleanup task, or continue independent tasks as requested. The two questions "should it run?" and "if it fails, how should it be handled?" must be addressed separately.
 
-Bài học thuộc chủ đề **Task và đồ thị**, tập trung vào:
+This lesson belongs to the **Tasks and Graph** topic, focusing on:
 
-- Dùng **onlyIf { ... }** để đặt điều kiện chạy task; hiểu thời điểm đánh giá và trạng thái **SKIPPED**.
-- Dùng **enabled = false** để vô hiệu hóa task và hiểu sự khác biệt với **onlyIf**.
-- Phân biệt **SKIPPED**, **UP-TO-DATE**, **FROM-CACHE**, **NO-SOURCE**, **FAILED** và task không được đưa vào graph.
-- Hiểu tác động lên **dependsOn**, **mustRunAfter**, **finalizedBy** và những task dùng output của task bị bỏ qua.
-- Phân biệt **StopActionException**, **StopExecutionException**, lỗi thực sự và lựa chọn **--continue**.
-- Xây dựng ví dụ Java 17 và Gradle Groovy DSL có thể chạy, thử từng trường hợp và giải thích stdout/exit status.
-- Áp dụng các nguyên tắc thực tế cho unit test, CI và phát hành mà không che giấu lỗi.
+- Using **`onlyIf { ... }`** to set task execution conditions; understanding evaluation timing and the **`SKIPPED`** status.
+- Using **`enabled = false`** to disable a task and understanding how it differs from **`onlyIf`**.
+- Distinguishing **`SKIPPED`**, **`UP-TO-DATE`**, **`FROM-CACHE`**, **`NO-SOURCE`**, **`FAILED`**, and tasks not included in the graph.
+- Understanding the impact on **`dependsOn`**, **`mustRunAfter`**, **`finalizedBy`**, and tasks consuming outputs of a skipped task.
+- Distinguishing **`StopActionException`**, **`StopExecutionException`**, real errors, and the **`--continue`** option.
+- Building a runnable Java 17 and Gradle Groovy DSL example, testing each case, and explaining stdout/exit status.
+- Applying practical rules for unit tests, CI, and releases without masking failures.
 
-## 2. Task graph được xác định trước khi xét nhiều điều kiện bỏ qua
+## 2. The Task Graph Is Determined Before Evaluating Many Skip Conditions
 
-Gradle đọc settings/build scripts, nhận các task được yêu cầu và lập **đồ thị phụ thuộc** (task graph). Mỗi task có thể có quan hệ:
+Gradle reads settings/build scripts, receives the requested tasks, and constructs the **dependency graph** (task graph). Each task can have relationships:
 
-- **dependsOn(X)**: task hiện tại yêu cầu X hoàn thành trước.
-- **mustRunAfter(X)**: khi cả hai task cùng có mặt trong graph, task hiện tại phải chạy sau X; quan hệ này **không** tự đưa X vào graph.
-- **shouldRunAfter(X)**: ưu tiên thứ tự mềm khi khả thi, không tạo dependency và có thể không áp dụng trong một số tình huống.
-- **finalizedBy(X)**: bổ sung task X để làm công việc cuối cùng khi task chính được lên lịch, hữu ích cho dọn dẹp tài nguyên.
+- **`dependsOn(X)`**: the current task requires X to finish first.
+- **`mustRunAfter(X)`**: when both tasks are present in the graph, the current task must run after X; this relationship **does not** pull X into the graph automatically.
+- **`shouldRunAfter(X)`**: soft ordering preference when feasible; creates no dependency and may not be applied in some situations.
+- **`finalizedBy(X)`**: adds task X to perform finalization work when the main task is scheduled, useful for resource cleanup.
 
-Ví dụ:
+Example:
 
 ~~~groovy
 def prepare = tasks.register('prepare') {
@@ -36,41 +36,41 @@ tasks.register('packageReport') {
 }
 ~~~
 
-Khi chạy **./gradlew -q packageReport**, Gradle chạy **prepare** trước **packageReport**:
+When running **`./gradlew -q packageReport`**, Gradle runs **`prepare`** before **`packageReport`**:
 
 ~~~text
 PREPARED
 PACKAGED
 ~~~
 
-Thêm **onlyIf { false }** vào **packageReport** sẽ bỏ qua action của chính task này khi đến lượt kiểm tra; việc **prepare** đã được đưa vào graph bằng quan hệ **dependsOn** không tự biến mất. Điều kiện chạy task khác với điều kiện **tạo graph**. Đây là nguồn gốc của nhiều nhầm lẫn: “Tôi đã skip task đích, sao dependency vẫn chạy?”.
+Adding **`onlyIf { false }`** to **`packageReport`** skips the actions of that task when its turn comes for evaluation; the fact that **`prepare`** was already added to the graph via **`dependsOn`** does not disappear automatically. Task execution conditions differ from **graph construction** conditions. This is a source of much confusion: "I skipped the target task, why did its dependency still run?".
 
-Mô hình khái niệm:
+Conceptual model:
 
 ~~~text
-Yêu cầu packageReport
+Request packageReport
         |
         v
-Graph chứa prepare -> packageReport
+Graph contains prepare -> packageReport
         |
         v
-prepare được xử lý
+prepare is processed
         |
         v
-Đến lượt packageReport
+Turn reaches packageReport
         |
-        +-- onlyIf false / enabled=false --> SKIPPED, bỏ qua actions
+        +-- onlyIf false / enabled=false --> SKIPPED, skip actions
         |
-        +-- điều kiện cho phép --> xét trạng thái input/output, thực thi nếu cần
+        +-- condition allows --> evaluate input/output state, execute if needed
 ~~~
 
-Sơ đồ đã lược bớt các bước tối ưu và kiểm tra đặc thù của Gradle. **Điều quan trọng:** điều kiện skip không phải cơ chế dựng lại graph để loại tất cả các task phụ thuộc đã được chọn.
+The diagram omits Gradle's internal optimizations and task-specific checks. **Key point:** skip conditions are not a mechanism that rebuilds the graph to strip out all selected dependencies.
 
-## 3. onlyIf: điều kiện chạy được đánh giá khi đến lượt task
+## 3. `onlyIf`: Execution Condition Evaluated When the Task's Turn Arrives
 
-### 3.1. Cú pháp cơ bản
+### 3.1. Basic Syntax
 
-**onlyIf** là API trên task, nhận một predicate. Khi predicate trả **true**, task được phép đi tiếp; khi trả **false**, các action của task không chạy và kết quả có thể hiển thị **SKIPPED**.
+**`onlyIf`** is an API on a task that accepts a predicate. When the predicate returns **`true`**, the task is allowed to proceed; when it returns **`false`**, the task's actions do not run and the outcome may display **`SKIPPED`**.
 
 ~~~groovy
 tasks.register('conditionalReport') {
@@ -81,29 +81,29 @@ tasks.register('conditionalReport') {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew conditionalReport
 ~~~
 
-Kỳ vọng thấy dòng trạng thái tương tự:
+Expect to see a status line similar to:
 
 ~~~text
 > Task :conditionalReport SKIPPED
 ~~~
 
-Không thấy **REPORT** vì action không được thực thi. Build vẫn có thể kết thúc thành công vì đây là một quyết định bỏ qua có chủ đích, không phải lỗi task.
+**`REPORT`** does not appear because the action was not executed. The build can still finish successfully because this is an intentional skip decision, not a task failure.
 
-Predicate được Gradle kiểm tra **ngay trước khi task cần được thực thi**, không phải ngay khi đăng ký trong configuration phase. Vì vậy nó phù hợp với quyết định “task có thực sự nên làm công việc này trong lần chạy hiện tại hay không?”.
+The predicate is checked by Gradle **right before the task needs to execute**, not immediately upon registration in the configuration phase. Therefore it fits the decision "should this task actually do its work in the current run?".
 
-### 3.2. Đưa lý do vào onlyIf
+### 3.2. Providing a Reason to `onlyIf`
 
-Trong Gradle hiện đại, có thể truyền một chuỗi mô tả:
+In modern Gradle, you can pass a descriptive reason string:
 
 ~~~groovy
 tasks.register('report') {
-    onlyIf('demo.report=true mới tạo báo cáo') {
+    onlyIf('Only generate report when demo.report=true') {
         true
     }
     doLast {
@@ -112,18 +112,18 @@ tasks.register('report') {
 }
 ~~~
 
-Ở đây predicate luôn true, chỉ minh họa chữ ký API. Một ví dụ có điều kiện thực tế:
+Here the predicate is always true, merely illustrating the API signature. A realistic conditional example:
 
 ~~~groovy
 def reportFlag = providers.gradleProperty('demo.report').map { raw ->
     if (raw != 'true' && raw != 'false') {
-        throw new GradleException('demo.report chỉ nhận true hoặc false')
+        throw new GradleException('demo.report only accepts true or false')
     }
     raw == 'true'
 }.orElse(false)
 
 tasks.register('report') {
-    onlyIf('demo.report phải bằng true') {
+    onlyIf('demo.report must equal true') {
         reportFlag.get()
     }
     doLast {
@@ -132,19 +132,19 @@ tasks.register('report') {
 }
 ~~~
 
-Nếu không truyền **-Pdemo.report=true**, action không chạy. Nếu truyền **-Pdemo.report=true**, action chạy. **reportFlag** là **Provider<Boolean>**, được khai báo ở configuration rồi đọc tại thời điểm predicate được đánh giá.
+Without **`-Pdemo.report=true`**, the action does not run. With **`-Pdemo.report=true`**, the action runs. **`reportFlag`** is a **`Provider<Boolean>`**, declared at configuration and read when the predicate is evaluated.
 
-Trong log, chạy:
+In the logs, run:
 
 ~~~bash
 ./gradlew report --info
 ~~~
 
-Khi predicate false, Gradle có thể in nguyên nhân tương ứng với chuỗi mô tả của **onlyIf**, giúp phân biệt một lần skip có chủ đích với lỗi input khác.
+When the predicate is false, Gradle can print the reason matching the **`onlyIf`** description string, helping distinguish an intentional skip from other input issues.
 
-### 3.3. Nhiều onlyIf có quan hệ AND
+### 3.3. Multiple `onlyIf` Calls Combine with AND
 
-Một task có thể được cấu hình nhiều predicate qua những lời gọi **onlyIf** riêng:
+A task can be configured with multiple predicates across separate **`onlyIf`** calls:
 
 ~~~groovy
 tasks.register('protectedTask') {
@@ -154,29 +154,29 @@ tasks.register('protectedTask') {
 }
 ~~~
 
-Gradle chỉ cho phép task chạy nếu **tất cả predicate đều thỏa**. Chỉ cần một predicate trả false, task bị bỏ qua. Quy tắc này hữu ích khi nhiều plugin/convention cùng thêm điều kiện, nhưng cũng làm khó debug nếu bạn chỉ nhìn điều kiện gần nhất.
+Gradle allows the task to run only if **all predicates are satisfied**. A single predicate returning false causes the task to be skipped. This rule is useful when multiple plugins/conventions attach conditions, yet it can also make debugging harder if you look only at the nearest condition.
 
-Nếu một task bất ngờ **SKIPPED**, hãy kiểm tra mọi nơi cấu hình **onlyIf**, không chỉ block trong **build.gradle** hiện tại. Có thể có plugin hoặc convention plugin gắn thêm điều kiện.
+If a task is unexpectedly **`SKIPPED`**, inspect every place that configures **`onlyIf`**, not just the block in the current **`build.gradle`**. A plugin or convention plugin may have attached an extra condition.
 
-### 3.4. Điều kiện nên nhỏ, dễ hiểu và không có side effect
+### 3.4. Conditions Should Be Small, Clear, and Side-Effect-Free
 
-Predicate nên biểu diễn một quyết định boolean, ví dụ “cờ báo cáo được bật” hoặc “môi trường có hỗ trợ công cụ này”. Tránh đặt vào predicate một lệnh xóa file, gọi mạng, xuất bản artifact hay sửa task khác. Một predicate có side effect có thể gây lỗi khi build được chạy lại hoặc sử dụng configuration cache.
+A predicate should express a boolean decision, such as "report flag is enabled" or "environment supports this tool". Avoid putting file deletions, network calls, artifact publishing, or mutations to other tasks inside a predicate. A predicate with side effects can break reruns or configuration cache compatibility.
 
-Với điều kiện lấy từ Gradle property, parse rõ ràng giá trị **String**. Ví dụ **-Pdemo.report=false** tạo chuỗi **'false'**, là chuỗi không rỗng và được Groovy xem như true trong kiểm tra truthiness; đừng viết:
+For conditions read from Gradle properties, parse **`String`** values explicitly. For example, **`-Pdemo.report=false`** produces the string **`'false'`**, which is a non-empty string and evaluated as truthy in Groovy truthiness checks; do not write:
 
 ~~~groovy
 onlyIf {
-    providers.gradleProperty('demo.report').get() // String 'false' vẫn truthy
+    providers.gradleProperty('demo.report').get() // String 'false' is still truthy
 }
 ~~~
 
-Hãy chuyển sang boolean đúng nghĩa như **raw == 'true'** hoặc validate cả hai lựa chọn như trên.
+Convert to a proper boolean such as **`raw == 'true'`** or validate both choices as shown above.
 
-**Nếu điều kiện bắt buộc phải có kết quả trước khi lập task graph**, chỉ dùng **onlyIf** là chưa đủ. Khi đó cần thiết kế lifecycle task/graph hoặc tạo task theo điều kiện ở thời điểm cấu hình một cách rõ ràng, đảm bảo configuration cache và việc chọn task được kiểm soát.
+**If a condition must be resolved before constructing the task graph**, using **`onlyIf`** alone is insufficient. In that case, explicitly design lifecycle tasks/graph wiring or conditional task creation at configuration time while keeping configuration cache and task selection under control.
 
-## 4. enabled: bật hoặc tắt cả task
+## 4. `enabled`: Turning an Entire Task On or Off
 
-Mỗi Task có thuộc tính **enabled**, mặc định true. Đặt **enabled = false** khiến Gradle không chạy action của task; task được ghi nhận là **SKIPPED** khi được chọn.
+Every `Task` has an **`enabled`** property, defaulting to true. Setting **`enabled = false`** tells Gradle not to run the task's actions; the task is recorded as **`SKIPPED`** when selected.
 
 ~~~groovy
 tasks.register('disabledReport') {
@@ -187,26 +187,26 @@ tasks.register('disabledReport') {
 }
 ~~~
 
-Chạy **./gradlew disabledReport**:
+Running **`./gradlew disabledReport`**:
 
 ~~~text
 > Task :disabledReport SKIPPED
 ~~~
 
-Điểm khác biệt với **onlyIf**:
+Differences compared to **`onlyIf`**:
 
-| Góc nhìn | **onlyIf { predicate }** | **enabled = false** |
+| Aspect | **`onlyIf { predicate }`** | **`enabled = false`** |
 | --- | --- | --- |
-| Mục đích | Chạy có điều kiện theo predicate | Vô hiệu hóa task |
-| Kiểu quyết định | Boolean được đánh giá khi task đến lượt | Thuộc tính trạng thái của Task, thường đặt trong configuration |
-| Mô tả lý do | Có overload **onlyIf('lý do') { ... }**, quan sát qua **--info** | Không tự có lý do predicate; nên tài liệu hóa tại điểm đặt |
-| Kết quả khi task được chọn | **SKIPPED** nếu predicate false | **SKIPPED** khi disabled |
-| Tác động tới dependency | Không tự loại toàn bộ task dependency khỏi graph | Cũng không phải cách tự cắt toàn bộ graph |
-| Phù hợp | Job tùy chọn có chính sách rõ ràng | Vô hiệu hóa một task không được sử dụng trong build cụ thể |
+| Purpose | Conditional execution via a predicate | Disabling a task |
+| Decision style | Boolean evaluated when the task's turn arrives | Status property on `Task`, usually set during configuration |
+| Reason description | Has **`onlyIf('reason') { ... }`** overload, observable via **`--info`** | No built-in predicate reason; document at the assignment site |
+| Outcome when selected | **`SKIPPED`** if predicate is false | **`SKIPPED`** when disabled |
+| Impact on dependencies | Does not automatically strip all task dependencies from the graph | Also not a way to prune the entire graph |
+| Best suited for | Optional jobs with explicit runtime/policy conditions | Disabling a task not used in a specific build |
 
-Trong thực tế, nên dùng **onlyIf** cho một task hợp lệ nhưng chỉ thực hiện ở vài môi trường; dùng **enabled = false** khi muốn tắt hẳn một task do plugin cung cấp, chẳng hạn vì module không có nhu cầu chạy task đó. Trước khi vô hiệu hóa task mặc định của Java/QA/publishing plugin, kiểm tra xem những task khác có phụ thuộc vào đầu ra của nó không.
+In practice, use **`onlyIf`** for a valid task that only executes in certain environments; use **`enabled = false`** when turning off a plugin-provided task outright, for instance because a module has no need for that task. Before disabling a default task from Java/QA/publishing plugins, check whether other tasks depend on its outputs.
 
-Ví dụ cấu hình một task plugin được tạo sẵn:
+Example configuring a plugin-created task:
 
 ~~~groovy
 plugins {
@@ -218,49 +218,49 @@ tasks.named('jar', Jar) {
 }
 ~~~
 
-Đây là **đoạn minh họa có chủ đích**: tắt **jar** có thể làm hỏng các quy trình phụ thuộc artifact của module. Không áp dụng bừa bãi trong một dự án cần publish JAR. Hãy xem **enabled** là chính sách vô hiệu hóa một task cụ thể, không phải mẹo tăng tốc build vô điều kiện.
+This is an **intentional illustration**: disabling **`jar`** can break workflows depending on the module's artifact. Do not apply it indiscriminately in a project that needs to publish a JAR. Treat **`enabled`** as a policy to disable a specific task, not an unconditional build-speedup trick.
 
-## 5. SKIPPED khác những trạng thái không chạy khác
+## 5. `SKIPPED` Differs from Other Non-Executing Outcomes
 
-Khi quan sát output Gradle, cần phân biệt những trạng thái sau:
+When reading Gradle output, distinguish these statuses:
 
-| Trạng thái | Ý nghĩa khái quát | Hướng điều tra |
+| Status | General Meaning | Investigation Direction |
 | --- | --- | --- |
-| **EXECUTED** hoặc không có nhãn | Task có action được thực thi bình thường | Kiểm tra stdout, output, report |
-| **SKIPPED** | Task được đưa vào graph nhưng action không chạy vì điều kiện/disabled/cách skip khác | Xem **onlyIf**, **enabled**, **--info** |
-| **UP-TO-DATE** | Gradle xác định task không cần làm lại công việc vì trạng thái input/output phù hợp | Xem khai báo input/output, incremental build |
-| **FROM-CACHE** | Output của task đủ điều kiện được tái sử dụng từ build cache | Xem build cache và tính đúng đắn input/output |
-| **NO-SOURCE** | Task có loại input nguồn cần xử lý nhưng không tìm thấy nguồn cần thiết | Kiểm tra source set, include/exclude, đường dẫn |
-| **FAILED** | Task gặp lỗi, exception hoặc một kiểm tra bắt buộc không đạt | Đọc lỗi đầu tiên, stacktrace và report |
-| **Không xuất hiện trong graph** | Task không được chọn, không là dependency/finalizer cần thiết hoặc đã bị loại khỏi graph | Xem task path, task graph, **-x** và lifecycle |
+| **`EXECUTED`** or no label | Task ran its actions normally | Inspect stdout, outputs, reports |
+| **`SKIPPED`** | Task was included in the graph yet actions did not run due to condition/disabled/other skip mechanism | Check **`onlyIf`**, **`enabled`**, **`--info`** |
+| **`UP-TO-DATE`** | Gradle determined the task does not need to redo work because input/output state matches | Check input/output declarations, incremental build |
+| **`FROM-CACHE`** | Eligible task output was reused from the build cache | Check build cache and input/output correctness |
+| **`NO-SOURCE`** | Task takes source inputs to process yet found no matching sources | Check source sets, include/exclude, paths |
+| **`FAILED`** | Task encountered an error, exception, or failed mandatory check | Read the first error, stacktrace, and report |
+| **Absent from graph** | Task was not selected, not a required dependency/finalizer, or excluded from the graph | Check task path, task graph, **`-x`**, and lifecycle |
 
-Ví dụ khi lệnh **./gradlew build** cho thấy **:compileJava NO-SOURCE**, đó không có nghĩa có một predicate **onlyIf** từ chối chạy. Nếu thấy **:test UP-TO-DATE**, cũng không tương đương task test bị vô hiệu hóa. Với CI, **SKIPPED** và **UP-TO-DATE** có ý nghĩa chất lượng khác nhau; cần kiểm tra bằng chứng test/report, không chỉ nhìn **BUILD SUCCESSFUL**.
+For example, when **`./gradlew build`** shows **`:compileJava NO-SOURCE`**, that does not mean an **`onlyIf`** predicate refused to run it. Seeing **`:test UP-TO-DATE`** is likewise not equivalent to the test task being disabled. For CI, **`SKIPPED`** and **`UP-TO-DATE`** have different quality meanings; inspect test/report evidence rather than looking only at **`BUILD SUCCESSFUL`**.
 
-### 5.1. Vì sao -x test khác onlyIf?
+### 5.1. Why Is `-x test` Different from `onlyIf`?
 
-Lệnh:
+The command:
 
 ~~~bash
 ./gradlew build -x test
 ~~~
 
-chủ động **loại task test khỏi tập task cần chạy** theo cơ chế exclude-task. Task **test** và những dependency chỉ riêng nó cần có thể không xuất hiện trong graph. Ngược lại, task có **onlyIf { false }** có thể vẫn được lên lịch cùng các dependency của nó rồi mới bị ghi **SKIPPED**.
+actively **excludes the `test` task from the set of tasks to run** via the task-exclusion mechanism. The **`test`** task and dependencies needed solely by it may be omitted from the graph altogether. By contrast, a task with **`onlyIf { false }`** can still be scheduled along with its dependencies before being recorded as **`SKIPPED`**.
 
-Điều này giải thích vì sao **-x test** đôi khi nhanh hơn theo một cách khác, nhưng cũng nguy hiểm hơn: nó có thể cắt bỏ cả những kiểm tra chất lượng hoặc output được task khác mong đợi. Gradle khuyến nghị thiết kế lifecycle task phù hợp thay vì thường xuyên dùng **-x** để né những kiểm tra quan trọng.
+This explains why **`-x test`** can be faster in a different way, yet also riskier: it can cut out quality checks or outputs expected by other tasks. Gradle recommends designing proper lifecycle tasks rather than routinely using **`-x`** to bypass important checks.
 
-### 5.2. --rerun-tasks không phá điều kiện false
+### 5.2. `--rerun-tasks` Does Not Override a False Condition
 
 ~~~bash
 ./gradlew report --rerun-tasks
 ~~~
 
-**--rerun-tasks** yêu cầu thực thi lại những task có thể được chạy, bỏ qua cơ chế up-to-date; nó **không biến một predicate onlyIf false thành true**. Nếu task vẫn SKIPPED, đừng cố xóa cache hoặc clean liên tục; hãy kiểm tra điều kiện chạy.
+**`--rerun-tasks`** asks Gradle to re-execute eligible tasks by bypassing up-to-date checks; it **does not turn a false `onlyIf` predicate into true**. If a task remains `SKIPPED`, do not keep clearing caches or running `clean`; inspect its execution conditions.
 
-## 6. Tác động lên dependency, consumer và graph
+## 6. Impact on Dependencies, Consumers, and the Graph
 
-### 6.1. Task dependency có thể chạy dù task đích bị skip
+### 6.1. A Task's Dependencies Can Run Even When the Target Task Is Skipped
 
-Ví dụ:
+Example:
 
 ~~~groovy
 def prepare = tasks.register('prepareData') {
@@ -274,27 +274,27 @@ tasks.register('publishData') {
 }
 ~~~
 
-Khi gọi **./gradlew -q publishData**, dòng in từ các action:
+When invoking **`./gradlew -q publishData`**, the line printed by the actions is:
 
 ~~~text
 PREPARE DATA
 ~~~
 
-**PUBLISH DATA** không được in. Điều này bình thường: Gradle đã lập graph chứa **prepareData** vì **publishData** phụ thuộc nó, sau đó mới đánh giá skip của task đích.
+**`PUBLISH DATA`** is not printed. This is normal: Gradle built the graph containing **`prepareData`** because **`publishData`** depends on it, and only afterward evaluated the target task's skip condition.
 
-### 6.2. Task consumer có thể lỗi nếu producer bị skip
+### 6.2. A Consumer Task Can Fail If Its Producer Is Skipped
 
-Giả sử **generateFile** tạo **build/generated/config.json**, còn **processFile** phụ thuộc vào file đó. Nếu **generateFile** bị skip nhưng consumer vẫn cố đọc file, hành vi có thể là:
+Suppose **`generateFile`** creates **`build/generated/config.json`**, and **`processFile`** depends on that file. If **`generateFile`** is skipped while the consumer still tries to read the file, possible behaviors include:
 
-- Consumer báo file không tồn tại.
-- Consumer vô tình đọc một file cũ còn lại từ lần chạy trước.
-- Consumer sử dụng fallback không được kiểm soát, dẫn đến kết quả sai.
+- The consumer fails reporting the file does not exist.
+- The consumer accidentally reads a stale file left over from a previous run.
+- The consumer uses an uncontrolled fallback, producing wrong results.
 
-**Không coi SKIPPED như một bằng chứng output đã được tạo.** Nếu hai task chỉ hợp lệ khi bật cùng tính năng, hãy đặt điều kiện nhất quán lên cả hai task hoặc thiết kế consumer có input tùy chọn và kiểm tra trạng thái file đúng API. Tốt hơn nữa, dùng **RegularFileProperty/Provider** để mô tả producer–consumer, khai báo input/output và dependency; không đọc file output trong configuration phase.
+**Do not treat `SKIPPED` as proof an output was created.** If two tasks are only valid when the same feature is enabled, apply consistent conditions to both tasks or design the consumer with an optional input and check file state via proper APIs. Better yet, use **`RegularFileProperty`/`Provider`** to model producer-consumer relationships, declaring inputs/outputs and dependencies; do not read output files in the configuration phase.
 
-Nếu một task producer không làm công việc của nó, bạn phải quyết định **consumer có nên chạy hay không**. Gradle không thể tự suy luận tất cả nghiệp vụ của ứng dụng từ **onlyIf false**.
+If a producer task does not do its work, you must decide **whether the consumer should run**. Gradle cannot infer all application business rules from **`onlyIf false`**.
 
-### 6.3. mustRunAfter không phải dependsOn
+### 6.3. `mustRunAfter` Is Not `dependsOn`
 
 ~~~groovy
 def first = tasks.register('first') {
@@ -307,22 +307,22 @@ tasks.register('second') {
 }
 ~~~
 
-Chạy **./gradlew -q second** chỉ cần in **SECOND**; **first** không được thêm vào graph bằng **mustRunAfter**. Khi cả hai cùng được chọn, Gradle tôn trọng thứ tự **FIRST** trước **SECOND**.
+Running **`./gradlew -q second`** only prints **`SECOND`**; **`first`** is not added to the graph by **`mustRunAfter`**. When both are selected, Gradle respects the order **`FIRST`** before **`SECOND`**.
 
-Trong các ví dụ dọn dẹp hoặc dữ liệu bắt buộc, dùng **dependsOn** hay **finalizedBy** khi thực sự cần task khác tham gia, đừng dùng **mustRunAfter** như cách thay cho dependency.
+In cleanup or mandatory-data scenarios, use **`dependsOn`** or **`finalizedBy`** when the other task truly must participate; do not use **`mustRunAfter`** as a substitute for a dependency.
 
-## 7. StopActionException và StopExecutionException: bỏ qua khi task đã bắt đầu
+## 7. `StopActionException` and `StopExecutionException`: Skipping Once a Task Has Started
 
-Gradle cung cấp hai loại exception đặc biệt cho chuỗi task actions:
+Gradle provides two special exceptions for task action sequences:
 
-- **StopActionException**: dừng action hiện tại và tiếp tục với action kế tiếp của **cùng task**.
-- **StopExecutionException**: dừng action hiện tại và bỏ qua các action còn lại của **task hiện tại**, rồi tiếp tục các task khác theo graph.
+- **`StopActionException`**: stops the current action and proceeds to the next action of the **same task**.
+- **`StopExecutionException`**: stops the current action, skips remaining actions of the **current task**, and continues with other tasks in the graph.
 
-Chúng là cơ chế điều khiển luồng chuyên biệt, **khác với GradleException hoặc một lỗi Java thông thường**. Dùng **onlyIf** nếu có thể biểu diễn điều kiện trước khi thực thi; chỉ dùng các exception này khi cần quyết định trong quá trình action đang chạy, hoặc muốn ngắt các action có sẵn của task plugin.
+These are specialized control-flow mechanisms, **different from `GradleException` or a regular Java error**. Use **`onlyIf`** whenever the condition can be expressed before execution; only use these exceptions when a decision must be made mid-action, or when interrupting built-in actions of a plugin task.
 
-### 7.1. StopActionException
+### 7.1. `StopActionException`
 
-Đoạn minh họa Groovy DSL:
+Groovy DSL illustration:
 
 ~~~groovy
 tasks.register('partialAction') {
@@ -336,16 +336,16 @@ tasks.register('partialAction') {
 }
 ~~~
 
-Chạy **./gradlew -q partialAction**. Các dòng do ví dụ in:
+Run **`./gradlew -q partialAction`**. Lines printed by the example:
 
 ~~~text
 ACTION 1
 ACTION 2
 ~~~
 
-Exception đã dừng phần còn lại của action thứ nhất, nhưng action thứ hai vẫn chạy. Nếu action đầu có câu lệnh sau chỗ throw, câu lệnh ấy sẽ không chạy.
+The exception stopped the rest of the first action, yet the second action still ran. If the first action had statements after the `throw`, those statements would not execute.
 
-### 7.2. StopExecutionException
+### 7.2. `StopExecutionException`
 
 ~~~groovy
 tasks.register('stopCurrentTask') {
@@ -366,49 +366,49 @@ tasks.register('nextTask') {
 }
 ~~~
 
-Chạy **./gradlew -q nextTask**. Các dòng do hai task in:
+Run **`./gradlew -q nextTask`**. Lines printed by the two tasks:
 
 ~~~text
 CHECK
 NEXT TASK
 ~~~
 
-**NOT EXECUTED** không xuất hiện vì các action còn lại của **stopCurrentTask** bị bỏ qua. Build có thể tiếp tục mà không coi chính exception đặc biệt này là lỗi build.
+**`NOT EXECUTED`** does not appear because the remaining actions of **`stopCurrentTask`** are skipped. The build can continue without treating this special exception itself as a build failure.
 
-Chú ý: **StopExecutionException không quay ngược công việc đã thực hiện** trước lúc throw. Nếu action đã tạo file hoặc tác động hệ thống bên ngoài, các thay đổi đó không tự được rollback. Với điều kiện đơn giản, **onlyIf** đặt trước actions giúp tránh phần việc dở dang.
+Note: **`StopExecutionException` does not roll back work already performed** before the throw. If the action already created files or modified external state, those changes are not automatically undone. For simple conditions, placing **`onlyIf`** before actions avoids half-finished work.
 
-## 8. Task thất bại thật: lỗi, exit status và --continue
+## 8. Real Task Failures: Errors, Exit Status, and `--continue`
 
-### 8.1. Exception thông thường làm task FAILED
+### 8.1. Regular Exceptions Mark a Task `FAILED`
 
 ~~~groovy
 tasks.register('failingDemo') {
     doLast {
         println 'START FAILING TASK'
-        throw new GradleException('Lỗi minh họa có chủ đích')
+        throw new GradleException('Intentional demo error')
     }
 }
 ~~~
 
-Khi gọi **./gradlew failingDemo**, task thất bại và Gradle báo **BUILD FAILED** với exit code khác 0. Đây là kết quả đúng: ta đã ném **GradleException** thông thường, không phải một exception điều khiển luồng bỏ qua task.
+When invoking **`./gradlew failingDemo`**, the task fails and Gradle reports **`BUILD FAILED`** with a non-zero exit code. This is the right result: we threw a normal **`GradleException`**, not a skip control-flow exception.
 
-Trong Java plugin, một lỗi biên dịch, lỗi test hoặc lỗi xử lý artifact cũng có thể làm task thất bại. Đừng biến **FAILED** thành **SKIPPED** chỉ để pipeline có dấu xanh; cần đọc nguyên nhân.
+In the Java plugin, compilation errors, test failures, or artifact-processing errors can also fail tasks. Do not turn **`FAILED`** into **`SKIPPED`** just to make a pipeline green; read the root cause.
 
-### 8.2. --continue chạy thêm task độc lập nhưng build vẫn FAILED
+### 8.2. `--continue` Runs Additional Independent Tasks, Yet the Build Still Fails (`FAILED`)
 
-Khi gặp task lỗi, hành vi mặc định là ngừng các task tiếp theo theo đường thực thi đang được xử lý. Tùy chọn:
+When encountering a failing task, the default behavior is stopping downstream work along affected execution paths. The option:
 
 ~~~bash
 ./gradlew failingDemo unrelatedDemo --continue
 ~~~
 
-cho phép Gradle tiếp tục những task mà **toàn bộ dependency bắt buộc của chúng đã hoàn thành thành công**. Những task có dependency thất bại **không được phép chạy** chỉ vì có **--continue**. Cuối cùng Gradle vẫn tổng hợp lỗi và trả build status **FAILED** nếu có lỗi chưa xử lý.
+allows Gradle to proceed with tasks whose **mandatory dependencies have all completed successfully**. Tasks with a failed dependency are **not allowed to run** merely because **`--continue`** is passed. In the end, Gradle still aggregates errors and returns build status **`FAILED`** if any error remains unresolved.
 
-**--continue** hữu ích cho CI muốn thu thập nhiều lỗi độc lập trong một lượt, chẳng hạn test nhiều module. Nó không phải “ignore errors” hay công tắc bắt mọi task tiếp tục bất kể dữ liệu có hợp lệ hay không.
+**`--continue`** is useful in CI for collecting multiple independent failures in a single pass, such as testing multiple modules. It is not "ignore errors" or a switch forcing all tasks to run regardless of valid data.
 
-### 8.3. finalizedBy để chạy dọn dẹp khi task chính lỗi
+### 8.3. `finalizedBy` to Run Cleanup When the Main Task Fails
 
-Ví dụ dùng finalizer task:
+Example using a finalizer task:
 
 ~~~groovy
 def cleanup = tasks.register('cleanupDemo') {
@@ -426,19 +426,19 @@ tasks.register('failingDemo') {
 }
 ~~~
 
-Chạy **./gradlew failingDemo**: task chính in **FAIL START** rồi thất bại; finalizer được chạy và in **CLEANUP**, nhưng trạng thái build cuối cùng vẫn **FAILED**. Finalizer cũng được Gradle chạy nếu task đã hoàn thành ở trạng thái **UP-TO-DATE** theo quy tắc của finalizer.
+Run **`./gradlew failingDemo`**: the main task prints **`FAIL START`** then fails; the finalizer runs and prints **`CLEANUP`**, yet the final build status remains **`FAILED`**. Gradle also runs the finalizer if the task finishes in **`UP-TO-DATE`** state according to finalizer rules.
 
-Dùng finalizer khi cần **đóng server thử nghiệm, giải phóng tài nguyên, dọn môi trường** ngay cả khi integration test thất bại. Đừng dùng finalizer để xóa bằng chứng lỗi (logs/report) mà CI còn cần.
+Use a finalizer when you need to **shut down test servers, release resources, or clean environments** even if integration tests fail. Do not use a finalizer to delete failure evidence (logs/reports) that CI still needs.
 
-### 8.4. Task không được bỏ qua lỗi tùy tiện
+### 8.4. Tasks Must Not Arbitrarily Swallow Errors
 
-Một antipattern:
+An anti-pattern:
 
 ~~~groovy
 tasks.register('deploy') {
     doLast {
         try {
-            throw new GradleException('deploy thất bại')
+            throw new GradleException('deploy failed')
         } catch (Exception ignored) {
             println 'DEPLOY OK'
         }
@@ -446,21 +446,21 @@ tasks.register('deploy') {
 }
 ~~~
 
-Đoạn này cố ý sai về nghiệp vụ: nó nuốt lỗi rồi in **DEPLOY OK**, dẫn đến CI có thể hiểu thành công dù triển khai thất bại. Khi lỗi phải làm build thất bại, hãy để exception đi lên hoặc ném **GradleException** có thông tin rõ ràng. Chỉ catch một lỗi khi có **phương án phục hồi đúng và có thể chứng minh**.
+This snippet is intentionally wrong in business logic: it swallows the error and prints **`DEPLOY OK`**, causing CI to think deployment succeeded even though it failed. When an error should fail the build, let the exception propagate or throw a **`GradleException`** with clear context. Only catch an error when there is a **proper, demonstrable recovery path**.
 
-Với môi trường sản xuất, tách trạng thái **build**, **test**, **publish** và **deploy**. Không sử dụng **onlyIf** hoặc **enabled=false** như cách làm một đợt phát hành thất bại “biến mất”.
+For production environments, separate **`build`**, **`test`**, **`publish`**, and **`deploy`** states. Do not use **`onlyIf`** or **`enabled=false`** as a way to make a failed release "disappear".
 
-## 9. Xử lý lỗi kiểm thử: ignoreFailures, failFast và quality gate
+## 9. Handling Test Failures: `ignoreFailures`, `failFast`, and Quality Gates
 
-Task kiểu **Test** trong Gradle có các property riêng:
+Tasks of type **`Test`** in Gradle have dedicated properties:
 
-- **ignoreFailures** (mặc định false với Java plugin): khi true, kiểm thử có thể thất bại nhưng task không chặn toàn build; báo cáo test vẫn cần được đọc.
-- **failFast**: dừng sớm trong quá trình test sau khi gặp test thất bại, thích hợp khi tiết kiệm thời gian quan trọng.
-- **onlyIf** trên task Test: có thể bỏ qua **toàn bộ quá trình chạy test** theo điều kiện.
-- **enabled = false** trên task Test: vô hiệu hóa task test đã cấu hình.
-- **--continue**: giữ lỗi test là lỗi nhưng tiếp tục các task độc lập khác đủ điều kiện.
+- **`ignoreFailures`** (default false in the Java plugin): when true, tests can fail without the task blocking the entire build; test reports still need to be inspected.
+- **`failFast`**: stops test execution early after encountering a test failure, useful when saving time matters.
+- **`onlyIf`** on the `Test` task: can conditionally skip **the entire test execution**.
+- **`enabled = false`** on the `Test` task: disables the configured test task.
+- **`--continue`**: keeps test failures as failures while continuing other eligible independent tasks.
 
-**Đoạn minh họa**, chỉ dùng trong project đã áp dụng Java plugin:
+**Illustrative snippet**, only for projects that already apply the Java plugin:
 
 ~~~groovy
 plugins {
@@ -473,25 +473,25 @@ tasks.named('test', Test) {
 }
 ~~~
 
-Với JUnit 5, còn cần dependency test phù hợp và **useJUnitPlatform()**. Không thay **ignoreFailures = true** vào cấu hình CI chỉ vì muốn tạo report sau khi test fail: thường có thể dùng **--continue**, **finalizedBy** hoặc cơ chế lưu report của CI mà vẫn giữ kết quả quality gate là lỗi.
+For JUnit 5, appropriate test dependencies and **`useJUnitPlatform()`** are also needed. Do not set **`ignoreFailures = true`** in CI config merely to publish reports after test failures: you can usually use **`--continue`**, **`finalizedBy`**, or CI's artifact-archiving rules while keeping the quality gate outcome as failed.
 
-### 9.1. Tình huống CI thực tế
+### 9.1. Practical CI Scenario
 
-Giả sử hai module **:core:test** và **:api:test** độc lập. Chạy:
+Suppose two modules **`:core:test`** and **`:api:test`** are independent. Run:
 
 ~~~bash
 ./gradlew :core:test :api:test --continue
 ~~~
 
-Nếu **:core:test** thất bại nhưng **:api:test** không phụ thuộc task lỗi đó, Gradle có thể tiếp tục kiểm thử **:api** và sau cùng vẫn báo **BUILD FAILED**. Với bản phát hành, kết quả này phải chặn publish nếu test là quality gate bắt buộc.
+If **`:core:test`** fails while **`:api:test`** does not depend on that failing task, Gradle can proceed with testing **`:api`** and ultimately still report **`BUILD FAILED`**. For a release, this result must block publishing if tests are a mandatory quality gate.
 
-Ngược lại, nếu dùng **ignoreFailures = true** ở task Test, pipeline có thể hoàn tất như thành công dù báo cáo ghi nhận test thất bại. Chỉ dùng lựa chọn này trong trường hợp đã được thiết kế rõ để thu thập hoặc quan sát test không chặn build, và hiển thị rủi ro của kết quả đó.
+Conversely, if **`ignoreFailures = true`** is used on the `Test` task, the pipeline might complete as successful even though reports record failed tests. Only use this option in explicitly designed scenarios for collecting or observing non-blocking tests, and surface the risk of that outcome clearly.
 
-## 10. Bài thực hành Java 17 độc lập: skip, enable, error, cleanup
+## 10. Standalone Java 17 Hands-On Lab: Skip, Enable, Error, Cleanup
 
-Ví dụ sau có thể dựng lại bằng các file được liệt kê. Nó dùng **Gradle Groovy DSL** với plugin **application** và chương trình Java thuần, thêm các task kiểm tra điều kiện và lỗi. Phần lỗi có chủ đích tách riêng để không làm hỏng lệnh build mặc định.
+The following example can be recreated with the listed files. It uses **Gradle Groovy DSL** with the **`application`** plugin and a pure Java program, adding tasks to test conditions and failures. Failure tasks are intentionally kept separate so they do not break default build commands.
 
-### 10.1. Cấu trúc thư mục
+### 10.1. Directory Structure
 
 ~~~text
 task-conditions-lab/
@@ -503,15 +503,15 @@ task-conditions-lab/
 └── src/main/java/demo/TaskConditionsApp.java
 ~~~
 
-Các file Wrapper có thể được sinh một lần bằng **gradle wrapper** nếu máy đã cài Gradle phù hợp, sau đó commit Wrapper và sử dụng **./gradlew** hoặc **.\gradlew.bat**. Cần JDK đáp ứng bản Gradle đã chọn và Java 17 toolchain có sẵn hoặc được cấu hình để cung cấp.
+Wrapper files can be generated once using **`gradle wrapper`** if a compatible Gradle is installed on the machine, then committed and invoked via **`./gradlew`** or **`.\gradlew.bat`**. You need a JDK compatible with the chosen Gradle version and a Java 17 toolchain available or configured for provisioning.
 
-**settings.gradle**:
+**`settings.gradle`**:
 
 ~~~groovy
 rootProject.name = 'task-conditions-lab'
 ~~~
 
-**build.gradle**:
+**`build.gradle`**:
 
 ~~~groovy
 plugins {
@@ -533,7 +533,7 @@ application {
 
 def reportFlag = providers.gradleProperty('demo.report').map { raw ->
     if (raw != 'true' && raw != 'false') {
-        throw new GradleException('demo.report chỉ nhận true hoặc false')
+        throw new GradleException('demo.report only accepts true or false')
     }
     raw == 'true'
 }.orElse(false)
@@ -548,7 +548,7 @@ def prepare = tasks.register('prepareReport') {
 tasks.register('generateReport') {
     group = 'demo'
     dependsOn(prepare)
-    onlyIf('demo.report phải bằng true') {
+    onlyIf('demo.report must equal true') {
         reportFlag.get()
     }
     doLast {
@@ -618,7 +618,7 @@ tasks.register('unrelatedDemo') {
 }
 ~~~
 
-**src/main/java/demo/TaskConditionsApp.java**:
+**`src/main/java/demo/TaskConditionsApp.java`**:
 
 ~~~java
 package demo;
@@ -633,18 +633,18 @@ public final class TaskConditionsApp {
 }
 ~~~
 
-Giải thích thiết kế:
+Design notes:
 
-1. **application** tạo task Java **run**, thiết lập main class.
-2. **reportFlag** là Provider có parse boolean nghiêm ngặt: chỉ **true** hoặc **false**, mặc định false.
-3. **generateReport** có **dependsOn(prepare)** nên **prepareReport** được chạy ngay cả khi **generateReport** SKIPPED.
-4. **disabledDemo** luôn bị vô hiệu hóa.
-5. **partialAction** cho phép action thứ hai chạy sau **StopActionException**.
-6. **stoppedTask** dừng phần còn lại của chính task qua **StopExecutionException** nhưng **afterStoppedTask** vẫn có thể chạy.
-7. **failingDemo** luôn ném lỗi thông thường; **cleanupDemo** được nối bằng **finalizedBy**.
-8. **unrelatedDemo** không phụ thuộc task lỗi nên có thể chạy khi dùng **--continue**.
+1. **`application`** creates the Java **`run`** task and sets the main class.
+2. **`reportFlag`** is a `Provider` with strict boolean parsing: only **`true`** or **`false`**, defaulting to false.
+3. **`generateReport`** has **`dependsOn(prepare)`**, so **`prepareReport`** runs even when **`generateReport`** is `SKIPPED`.
+4. **`disabledDemo`** is always disabled.
+5. **`partialAction`** lets the second action run after **`StopActionException`**.
+6. **`stoppedTask`** halts the rest of itself via **`StopExecutionException`**, yet **`afterStoppedTask`** can still run.
+7. **`failingDemo`** always throws a normal error; **`cleanupDemo`** is attached via **`finalizedBy`**.
+8. **`unrelatedDemo`** does not depend on the failing task, so it can run when using **`--continue`**.
 
-### 10.2. Chạy các trường hợp thành công
+### 10.2. Running the Successful Cases
 
 **Linux/macOS:**
 
@@ -668,32 +668,32 @@ Giải thích thiết kế:
 .\gradlew.bat -q afterStoppedTask
 ~~~
 
-Kết quả mong đợi **chỉ đối với các dòng do code/task chủ động in**, không bao gồm log Gradle:
+Expected results **only for lines actively printed by the code/tasks**, excluding Gradle logs:
 
-| Lệnh | Những dòng stdout do ví dụ in | Quan sát |
+| Command | Stdout Lines Printed by the Example | Observation |
 | --- | --- | --- |
-| **run** | **Java 17: task demo OK** | Main class Java chạy được |
-| **generateReport** không có cờ | **PREPARE** | **generateReport SKIPPED**, dependency vẫn đã chạy |
-| **generateReport -Pdemo.report=true** | **PREPARE**, rồi **GENERATE** | Predicate true, action chạy |
-| **disabledDemo** | Không có dòng từ action | Task báo **SKIPPED** trong log thường |
-| **partialAction** | **FIRST ACTION**, rồi **SECOND ACTION** | StopActionException chỉ dừng action hiện tại |
-| **afterStoppedTask** | **BEFORE STOP**, rồi **NEXT** | StopExecutionException bỏ các action còn lại của stoppedTask |
+| **`run`** | **`Java 17: task demo OK`** | Java main class runs properly |
+| **`generateReport`** without flag | **`PREPARE`** | **`generateReport SKIPPED`**, dependency still ran |
+| **`generateReport -Pdemo.report=true`** | **`PREPARE`**, then **`GENERATE`** | Predicate true, action runs |
+| **`disabledDemo`** | No lines from action | Task reports **`SKIPPED`** in normal log |
+| **`partialAction`** | **`FIRST ACTION`**, then **`SECOND ACTION`** | `StopActionException` only stops current action |
+| **`afterStoppedTask`** | **`BEFORE STOP`**, then **`NEXT`** | `StopExecutionException` skips remaining actions of `stoppedTask` |
 
-Khi không có cờ report, chạy:
+Without the report flag, run:
 
 ~~~bash
 ./gradlew generateReport --info
 ~~~
 
-Đọc phần log liên quan **onlyIf**. Nếu truyền giá trị không hợp lệ:
+Read the log lines related to **`onlyIf`**. If you pass an invalid value:
 
 ~~~bash
 ./gradlew generateReport -Pdemo.report=maybe
 ~~~
 
-Provider ném GradleException với thông điệp **demo.report chỉ nhận true hoặc false** khi điều kiện được đọc. Đây là lỗi cấu hình tham số, không nên bị chuyển thành skip im lặng.
+The `Provider` throws a `GradleException` with the message **`demo.report only accepts true or false`** when the condition is read. This is an invalid parameter configuration error and should not be turned into a silent skip.
 
-### 10.3. Thử task thất bại và cleanup
+### 10.3. Trying Failing Tasks and Cleanup
 
 **Linux/macOS:**
 
@@ -709,13 +709,13 @@ Provider ném GradleException với thông điệp **demo.report chỉ nhận tr
 .\gradlew.bat failingDemo unrelatedDemo --continue
 ~~~
 
-Cả hai lệnh **được thiết kế để thất bại** và báo **BUILD FAILED**. Với lần đầu, dòng do ví dụ in bao gồm **FAIL START** và **CLEANUP**. Với lần sau, **--continue** cho phép task độc lập **unrelatedDemo** chạy, vì vậy cũng có dòng **UNRELATED**. Thứ tự tuyệt đối của log có thể khác theo task scheduling, nhưng finalizer phải chạy sau task chính.
+Both commands are **designed to fail** and report **`BUILD FAILED`**. On the first one, lines printed by the example include **`FAIL START`** and **`CLEANUP`**. On the second, **`--continue`** allows the independent task **`unrelatedDemo`** to run, so **`UNRELATED`** also appears. Absolute log ordering can vary by task scheduling, yet the finalizer must run after the main task.
 
-Trong shell script CI, mã thoát khác 0 của những lệnh này là dự kiến khi đang học; **không dùng lệnh failingDemo** trong lifecycle build production. Task lỗi được đặt riêng có chủ đích.
+In CI shell scripts, non-zero exit codes from these commands are expected while learning; **do not invoke `failingDemo`** in production build lifecycles. The failing task was separated on purpose.
 
-### 10.4. Xác minh riêng Java bằng javac/java
+### 10.4. Verifying Java Independently with `javac`/`java`
 
-Mã Java không phụ thuộc Gradle API nên có thể kiểm tra độc lập:
+The Java code has no dependency on the Gradle API, so it can be verified standalone:
 
 **Linux/macOS:**
 
@@ -733,17 +733,17 @@ javac --release 17 -d out src\main\java\demo\TaskConditionsApp.java
 java -cp out demo.TaskConditionsApp
 ~~~
 
-Dòng stdout của chương trình Java:
+Exact stdout line from the Java program:
 
 ~~~text
 Java 17: task demo OK
 ~~~
 
-Biên dịch bằng **javac** xác minh Java source; chạy các lệnh **gradlew** mới chứng minh cách xử lý task graph, predicate, trạng thái SKIPPED và lỗi trong Gradle.
+Compiling with **`javac`** verifies the Java source; running the **`gradlew`** commands verifies how Gradle handles the task graph, predicates, `SKIPPED` status, and failures.
 
-## 11. Những trường hợp dễ làm CI báo xanh sai
+## 11. Scenarios That Easily Cause False-Green CI Builds
 
-### 11.1. Tắt task test nhưng vẫn chạy build
+### 11.1. Disabling the `test` Task While Still Running `build`
 
 ~~~groovy
 tasks.named('test', Test) {
@@ -751,11 +751,11 @@ tasks.named('test', Test) {
 }
 ~~~
 
-Khi test bị disabled, phần kiểm thử trong task ấy **không chạy**. Nếu các bước khác thành công, build có thể hiển thị **BUILD SUCCESSFUL**, nhưng đó không chứng minh các test đã qua. Cần thể hiện điều kiện một cách công khai trong pipeline, không gắn success với chất lượng khi test không thực hiện.
+When `test` is disabled, the tests in that task **do not run**. If other steps succeed, the build can display **`BUILD SUCCESSFUL`**, yet that does not prove tests passed. Expose such conditions explicitly in the pipeline rather than equating build success with quality when tests did not execute.
 
-### 11.2. Skip vì file đã tồn tại
+### 11.2. Skipping Because a File Already Exists
 
-Một điều kiện kiểu:
+A condition like:
 
 ~~~groovy
 onlyIf {
@@ -763,23 +763,23 @@ onlyIf {
 }
 ~~~
 
-có thể tạo logic ngược: file output chưa tồn tại nên task cần tạo nó lại bị skip. Ngoài ra, việc truy cập **Project.file** trong task execution-time predicate có thể không tương thích configuration cache. Nếu task cần tạo output, hãy khai báo **inputs/outputs** cho Gradle dùng up-to-date checks. Nếu muốn tùy chọn kiểm tra file input, lấy đường dẫn qua provider phù hợp, xác định policy thiếu input rõ ràng và cân nhắc tác động configuration cache.
+can create inverted logic: the output file does not exist yet, so the task meant to generate it gets skipped. Furthermore, accessing **`Project.file`** inside a task execution-time predicate may be incompatible with configuration cache. If a task produces output, declare **`inputs`/`outputs`** so Gradle uses up-to-date checks. If you want optional input-file checks, obtain paths via an appropriate provider, define an explicit policy for missing inputs, and consider configuration cache implications.
 
-### 11.3. Skip vì chưa có dependency tải về
+### 11.3. Skipping When Dependencies Fail to Download
 
-Một task bị skip không giúp sửa lỗi **Could not resolve dependencies** trong giai đoạn configuration hoặc task khác. Nếu lỗi xảy ra **trước lúc Gradle đánh giá onlyIf**, predicate không có cơ hội bỏ qua lỗi. Hãy sửa repository, proxy, version plugin/dependency hoặc tách configuration chỉ cần khi task thực sự dùng.
+A skipped task will not fix **`Could not resolve dependencies`** errors occurring during configuration or another task. If the error happens **before Gradle evaluates `onlyIf`**, the predicate has no chance to bypass the failure. Fix repositories, proxies, plugin/dependency versions, or isolate configurations needed only when a task is actually used.
 
-### 11.4. Dùng --continue để che giấu lỗi
+### 11.4. Using `--continue` to Mask Failures
 
-**--continue** giúp thu thập lỗi ở nhiều nhánh; nó không xóa lỗi. Nếu pipeline bỏ qua exit code cuối cùng, đó là lỗi của shell/pipeline hoặc cách bắt exception, không phải bảo đảm của Gradle. CI cần giữ mã thoát và báo cáo những task thất bại.
+**`--continue`** helps gather errors across multiple branches; it does not erase failures. If a pipeline ignores the final exit code, that is a bug in the shell/pipeline or exception handling, not a Gradle guarantee. CI must preserve exit codes and report failed tasks.
 
-### 11.5. Dùng doLast catch Exception rồi im lặng
+### 11.5. Catching Exceptions Silently Inside `doLast`
 
 ~~~groovy
 tasks.register('badCheck') {
     doLast {
         try {
-            throw new IllegalStateException('Bị lỗi')
+            throw new IllegalStateException('Failed')
         } catch (Exception ignored) {
             println 'CHECK PASSED'
         }
@@ -787,21 +787,21 @@ tasks.register('badCheck') {
 }
 ~~~
 
-Đây là **đoạn minh họa anti-pattern**, không được đưa vào quality gate: đã có lỗi nhưng task in thông báo thành công. Nếu lỗi có thể phục hồi, phải thể hiện phục hồi thật sự, giữ bằng chứng và chỉ chuyển thành success khi hậu điều kiện nghiệp vụ vẫn đúng.
+This is an **anti-pattern illustration** and must never enter a quality gate: an error occurred, yet the task printed a success message. If an error is recoverable, implement genuine recovery, retain evidence, and only report success when business postconditions still hold.
 
-## 12. Quy trình chẩn đoán task không chạy hoặc bị lỗi
+## 12. Diagnostic Workflow for Skipped or Failing Tasks
 
-### 12.1. Trường hợp task hiện SKIPPED
+### 12.1. When a Task Shows `SKIPPED`
 
-1. Chạy lại cùng task với **--info** để tìm lý do skip được Gradle log.
-2. Kiểm tra **enabled** ở nơi khai báo task, convention plugin và plugin bên ngoài.
-3. Tìm mọi điều kiện **onlyIf**, bao gồm các predicate do plugin khác thêm.
-4. Kiểm tra giá trị từ **-P**, **gradle.properties** và environment có được parse đúng kiểu không; chuỗi **'false'** không phải boolean false.
-5. Xem task graph để phân biệt task có mặt nhưng SKIPPED với task không được chọn.
-6. Đối chiếu **UP-TO-DATE**, **FROM-CACHE**, **NO-SOURCE**; không kết luận mọi task không có output mới đều SKIPPED.
-7. Nếu dependencies vẫn chạy, xem có quan hệ **dependsOn** hay **finalizedBy** nào chủ động thêm chúng hay không.
+1. Re-run the same task with **`--info`** to find the skip reason logged by Gradle.
+2. Check **`enabled`** at task declaration, convention plugins, and external plugins.
+3. Search for all **`onlyIf`** conditions, including predicates added by other plugins.
+4. Verify values from **`-P`**, **`gradle.properties`**, and environment variables are parsed into the right type; the string **`'false'`** is not boolean false.
+5. Inspect the task graph to distinguish a task present yet `SKIPPED` from a task never selected.
+6. Compare **`UP-TO-DATE`**, **`FROM-CACHE`**, and **`NO-SOURCE`**; do not assume every task with no new output was `SKIPPED`.
+7. If dependencies still ran, check whether **`dependsOn`** or **`finalizedBy`** actively included them.
 
-Lệnh hữu ích:
+Useful commands:
 
 ~~~bash
 ./gradlew generateReport --info
@@ -810,86 +810,86 @@ Lệnh hữu ích:
 ./gradlew tasks --all
 ~~~
 
-Chọn task phù hợp với dự án; **generateReport** thuộc ví dụ lab, không tự có trong mọi build.
+Choose tasks matching your project; **`generateReport`** belongs to the lab example and does not automatically exist in every build.
 
-### 12.2. Trường hợp task FAILED
+### 12.2. When a Task Shows `FAILED`
 
-1. Xác định câu báo **Execution failed for task ':... '** và lỗi gốc theo stacktrace.
-2. Nếu lỗi từ **GradleException**, **Java compilation**, **Test** hoặc process exit, khắc phục nguyên nhân theo layer tương ứng.
-3. Dùng **--stacktrace** khi cần nguồn lỗi chi tiết, **--info** để xem hành vi task và lý do skip; thận trọng với **--debug** vì log có thể chứa dữ liệu môi trường nhạy cảm.
-4. Kiểm tra task thất bại có **finalizedBy** để bảo đảm tài nguyên được dọn, nhưng không phá log hoặc report.
-5. Nếu cần biết thêm lỗi độc lập trong một lần CI, chạy **--continue**, vẫn giữ build status FAILED.
-6. Đánh giá chất lượng: có nên cho bước publish/deploy tiếp tục không? Với quality gate bắt buộc, câu trả lời thường là **không**.
+1. Identify the **`Execution failed for task ':...'`** message and the root error from the stacktrace.
+2. If the error comes from **`GradleException`**, **Java compilation**, **`Test`**, or process exit, fix the cause in the corresponding layer.
+3. Use **`--stacktrace`** when you need detailed error origins, and **`--info`** for task behavior and skip reasons; be cautious with **`--debug`** since logs may contain sensitive environment data.
+4. Check whether the failing task has **`finalizedBy`** to ensure resources are cleaned up without destroying logs or reports.
+5. If you need to discover additional independent errors in one CI run, use **`--continue`**, while keeping the build status `FAILED`.
+6. Evaluate quality: should publish/deploy steps proceed? For mandatory quality gates, the answer is normally **no**.
 
-### 12.3. Bảng chẩn đoán ngắn
+### 12.3. Quick Diagnostic Table
 
-| Hiện tượng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| **Task :x SKIPPED** | **onlyIf** false, **enabled=false** hoặc cơ chế skip | **--info**, kiểm tra predicate/flag |
-| **Task :x UP-TO-DATE** | Input/output không thay đổi | Kiểm tra khai báo input/output, không vội sửa onlyIf |
-| **Task :x FROM-CACHE** | Output được khôi phục từ cache | Xác minh build cache và task inputs |
-| **Task :x NO-SOURCE** | Không có source/input phù hợp | Xem source sets, đường dẫn, include/exclude |
-| Không thấy task trong log | Không nằm trong graph hoặc bị **-x** loại | Kiểm tra task path, graph, dependencies |
-| Skip task đích nhưng dependency vẫn chạy | **dependsOn** tạo graph trước khi skip | Thiết kế lại graph/gate nếu muốn bỏ cả nhánh |
-| Consumer đọc file cũ khi producer skip | Output không được tạo mới, state không hợp lệ | Chỉnh input/output và logic tùy chọn |
-| Chạy **-Pflag=false** mà task vẫn chạy | Dùng truthiness của String | Parse boolean thật |
-| **--continue** nhưng task phụ thuộc không chạy | Dependency đã FAILED | Đây là đúng; chỉ task độc lập đủ điều kiện được chạy |
-| Build xanh nhưng test chưa chạy | **enabled=false**, **onlyIf** false, **-x test** hoặc ignoreFailures | Điều chỉnh quality gate, ghi rõ lý do skip |
-| Exception trong **doLast** khiến BUILD FAILED | Lỗi thực sự của task action | Đọc stacktrace, sửa nguyên nhân, không catch im lặng |
-| Cleanup không chạy khi task lỗi | Chưa nối bằng finalizer, task không được lên lịch | Dùng **finalizedBy** cho tài nguyên cần dọn |
-| Predicate ném exception | Input không hợp lệ hoặc logic predicate lỗi | Validate và báo lỗi rõ; đừng coi exception là skip |
+| **`Task :x SKIPPED`** | **`onlyIf`** false, **`enabled=false`**, or skip mechanism | **`--info`**, check predicate/flag |
+| **`Task :x UP-TO-DATE`** | Inputs/outputs unchanged | Check input/output declarations before touching `onlyIf` |
+| **`Task :x FROM-CACHE`** | Output restored from cache | Verify build cache and task inputs |
+| **`Task :x NO-SOURCE`** | No matching sources/inputs | Inspect source sets, paths, include/exclude |
+| Task absent from logs | Not in graph or excluded via **`-x`** | Check task path, graph, dependencies |
+| Target task skipped yet dependencies still ran | **`dependsOn`** builds the graph before skipping | Redesign graph/gate if you want to skip the whole branch |
+| Consumer reads stale file when producer skips | Output not regenerated, invalid state | Fix input/output and conditional logic |
+| Running **`-Pflag=false`** yet task still runs | Relied on String truthiness | Parse real boolean |
+| **`--continue`** yet dependent task did not run | Dependency **`FAILED`** | Expected; only eligible independent tasks run |
+| Build green yet tests never ran | **`enabled=false`**, **`onlyIf`** false, **`-x test`**, or `ignoreFailures` | Fix quality gate; record skip reasons explicitly |
+| Exception in **`doLast`** causes `BUILD FAILED` | Real task action failure | Read stacktrace, fix root cause, do not catch silently |
+| Cleanup did not run when task failed | Not wired as a finalizer, or task never scheduled | Use **`finalizedBy`** for resources needing cleanup |
+| Predicate throws exception | Invalid input or buggy predicate logic | Validate and report clear errors; do not treat exceptions as skips |
 
-## 13. Bài tập củng cố
+## 13. Reinforcement Exercises
 
-**Bài tập 1 — Quan sát skip:** Với lab ở mục 10, chạy **generateReport** khi không có cờ và khi có **-Pdemo.report=true**. Ghi rõ task nào in **PREPARE**, task nào in **GENERATE**, và vì sao dependency vẫn chạy khi task đích SKIPPED.
+**Exercise 1 — Observing Skip:** With the lab in section 10, run **`generateReport`** without flags and with **`-Pdemo.report=true`**. Note which task prints **`PREPARE`**, which prints **`GENERATE`**, and why the dependency still runs when the target task is `SKIPPED`.
 
-**Bài tập 2 — Mở rộng onlyIf:** Thêm một predicate thứ hai, ví dụ **onlyIf { false }**, vào **generateReport** rồi chạy với cờ **true**. Đưa ra quy tắc kết hợp của các predicate.
+**Exercise 2 — Extending `onlyIf`:** Add a second predicate, e.g., **`onlyIf { false }`**, to **`generateReport`** and run with flag **`true`**. State the combination rule for multiple predicates.
 
-**Bài tập 3 — enabled:** Đổi **disabledDemo** thành **enabled = true**, chạy lại và so với trạng thái cũ. Sau đó đưa về disabled và giải thích khi nào nên dùng cách này thay cho onlyIf.
+**Exercise 3 — `enabled`:** Change **`disabledDemo`** to **`enabled = true`**, re-run, and compare with its previous state. Then switch it back to disabled and explain when to use this instead of `onlyIf`.
 
-**Bài tập 4 — Exception đặc biệt:** Chạy **partialAction** và **afterStoppedTask**. Vì sao **SECOND ACTION** được in nhưng **AFTER STOP** không được in?
+**Exercise 4 — Special Exceptions:** Run **`partialAction`** and **`afterStoppedTask`**. Why does **`SECOND ACTION`** print while **`AFTER STOP`** does not?
 
-**Bài tập 5 — Lỗi độc lập:** Chạy **failingDemo unrelatedDemo --continue**. Ghi các dòng **FAIL START**, **CLEANUP**, **UNRELATED** và trạng thái build cuối cùng. Thử thêm task phụ thuộc **failingDemo** để xem vì sao nó không chạy.
+**Exercise 5 — Independent Failures:** Run **`failingDemo unrelatedDemo --continue`**. Record **`FAIL START`**, **`CLEANUP`**, **`UNRELATED`**, and the final build status. Try adding a task that depends on **`failingDemo`** to see why it does not run.
 
-**Bài tập 6 — Chất lượng CI:** Một pipeline dùng **build -x test** rồi publish bản release. Giải thích những rủi ro và đề xuất cách quản lý quality gate/test report sao cho có thể phân biệt **test passed**, **test skipped** và **test failed**.
+**Exercise 6 — CI Quality:** A pipeline uses **`build -x test`** and then publishes a release. Explain the risks and propose how to manage quality gates/test reports so that **test passed**, **test skipped**, and **test failed** can be clearly distinguished.
 
-**Câu hỏi tự kiểm tra:**
+**Self-Check Questions:**
 
-1. **onlyIf** được đánh giá khi nào?
-2. **enabled = false** khác **onlyIf false** về mục đích sử dụng thế nào?
-3. **SKIPPED** khác **UP-TO-DATE** và **NO-SOURCE** ở điểm nào?
-4. Có phải task skip thì mọi task dependency được bỏ qua?
-5. Vì sao **-x test** không tương đương **onlyIf false**?
-6. **StopActionException** khác **StopExecutionException**?
-7. **GradleException** thường tác động ra sao lên task và build?
-8. **--continue** có làm build thành công khi một task thất bại không?
-9. **finalizedBy** dùng khi nào và có xóa lỗi gốc không?
-10. **ignoreFailures = true** trên Test có rủi ro gì với phát hành?
+1. When is **`onlyIf`** evaluated?
+2. How does **`enabled = false`** differ in intended use from **`onlyIf false`**?
+3. How does **`SKIPPED`** differ from **`UP-TO-DATE`** and **`NO-SOURCE`**?
+4. When a task is skipped, are all of its task dependencies automatically skipped?
+5. Why is **`-x test`** not equivalent to **`onlyIf false`**?
+6. How does **`StopActionException`** differ from **`StopExecutionException`**?
+7. How does **`GradleException`** typically affect a task and the build?
+8. Does **`--continue`** make a build succeed when a task fails?
+9. When is **`finalizedBy`** used, and does it erase the original failure?
+10. What release risk does **`ignoreFailures = true`** on `Test` introduce?
 
-**Đáp án gợi ý:** (1) khi task đến lượt xử lý trong execution; (2) điều kiện runtime so với vô hiệu hóa task; (3) nguyên nhân không thực thi khác nhau; (4) không; (5) -x loại task khỏi graph; (6) dừng action hiện tại so với dừng các action còn lại của task; (7) task FAILED, build thường FAILED; (8) không, chỉ tiếp tục task độc lập và vẫn báo lỗi; (9) dọn dẹp kể cả task lỗi, không biến lỗi thành success; (10) test có thể fail nhưng pipeline vẫn báo xanh nếu không có quality gate bổ sung.
+**Suggested Answers:** (1) when the task's turn arrives during execution; (2) runtime condition vs. disabling a task; (3) different reasons for not executing; (4) no; (5) `-x` removes the task from the graph; (6) stops current action vs. stops remaining actions of the task; (7) task `FAILED`, build usually `FAILED`; (8) no, only continues independent tasks and still reports failure; (9) cleanup even on task failure, does not turn error into success; (10) tests can fail while the pipeline still reports green unless an extra quality gate exists.
 
-## 14. Checklist áp dụng vào dự án thật
+## 14. Checklist for Applying in Real Projects
 
-Trước khi thêm điều kiện skip hoặc xử lý lỗi cho một task, hãy xác nhận:
+Before adding skip conditions or failure handling to a task, confirm:
 
-- **Điều kiện nghiệp vụ** được diễn đạt rõ ràng: task nào được chạy, task nào được bỏ qua, lý do cụ thể.
-- **Đối tượng phù hợp:** chọn **onlyIf** nếu task hợp lệ nhưng phụ thuộc một điều kiện; chọn **enabled** khi muốn vô hiệu hóa task rõ ràng; tránh dùng cả hai tùy tiện.
-- **Thời điểm:** predicate không có side effect, không đòi dữ liệu chưa tồn tại hoặc tạo phụ thuộc vào Project state không an toàn cho configuration cache.
-- **Task graph:** kiểm tra dependencies, producer/consumer, finalizers và task order; skip một task không tự giải quyết toàn bộ graph.
-- **Trạng thái:** phân biệt **SKIPPED**, **UP-TO-DATE**, **FROM-CACHE**, **NO-SOURCE** và **FAILED** bằng log thực.
-- **Xử lý lỗi:** không nuốt lỗi build/test/deploy; dùng **--continue** để thu thập lỗi độc lập và **finalizedBy** cho cleanup khi cần.
-- **Kiểm thử:** chạy các nhánh true/false, giá trị đầu vào không hợp lệ, lỗi thực sự và cleanup; lưu report làm bằng chứng.
-- **CI:** quality gate có trạng thái rõ ràng; task test bị skip phải được coi là một quyết định công khai, không tự động hiểu là PASS.
+- **Business condition** is stated clearly: which tasks run, which are skipped, and exact rationale.
+- **Right mechanism:** choose **`onlyIf`** when a task is valid yet conditional; choose **`enabled`** when explicitly disabling a task; avoid using either arbitrarily.
+- **Timing:** predicates have no side effects, do not demand non-existent data, and do not introduce unsafe `Project`-state dependencies for configuration cache.
+- **Task graph:** check dependencies, producer/consumer wiring, finalizers, and task order; skipping one task does not resolve the whole graph.
+- **Outcomes:** distinguish **`SKIPPED`**, **`UP-TO-DATE`**, **`FROM-CACHE`**, **`NO-SOURCE`**, and **`FAILED`** using actual logs.
+- **Failure handling:** never swallow build/test/deploy errors; use **`--continue`** to gather independent failures and **`finalizedBy`** for cleanup when needed.
+- **Testing:** exercise both true/false branches, invalid input values, real errors, and cleanup; keep reports as evidence.
+- **CI:** quality gates report clear statuses; a skipped test task must be an explicit, visible decision, never silently treated as PASS.
 
-## 15. Tài liệu Gradle chính thức
+## 15. Official Gradle Documentation
 
 - [Controlling Task Execution](https://docs.gradle.org/current/userguide/controlling_task_execution.html)
-- [Task API — onlyIf, enabled, finalizedBy, StopActionException, StopExecutionException](https://docs.gradle.org/current/javadoc/org/gradle/api/Task.html)
+- [Task API — `onlyIf`, `enabled`, `finalizedBy`, `StopActionException`, `StopExecutionException`](https://docs.gradle.org/current/javadoc/org/gradle/api/Task.html)
 - [Understanding Tasks — Task Outcomes](https://docs.gradle.org/current/userguide/more_about_tasks.html)
 - [Build Lifecycle](https://docs.gradle.org/current/userguide/build_lifecycle.html)
-- [Gradle Command-Line Interface — --continue, -x, --rerun-tasks](https://docs.gradle.org/current/userguide/command_line_interface.html)
-- [Testing in Java & JVM Projects — ignoreFailures, failFast, task skipping](https://docs.gradle.org/current/userguide/java_testing.html)
+- [Gradle Command-Line Interface — `--continue`, `-x`, `--rerun-tasks`](https://docs.gradle.org/current/userguide/command_line_interface.html)
+- [Testing in Java & JVM Projects — `ignoreFailures`, `failFast`, task skipping](https://docs.gradle.org/current/userguide/java_testing.html)
 - [Avoiding Unnecessary Task Configuration](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html)
 - [Properties and Providers](https://docs.gradle.org/current/userguide/properties_providers.html)
 
-**Kết luận:** **onlyIf** và **enabled** kiểm soát việc thực thi actions của một task, nhưng không phải cách thay thế thiết kế task graph. **SKIPPED** là quyết định không làm việc; **FAILED** báo công việc không hoàn thành đúng yêu cầu. **--continue** giữ thêm task độc lập được chạy, còn **finalizedBy** giúp bảo đảm công việc dọn dẹp sau lỗi. Khi sử dụng các cơ chế này với quan hệ input/output rõ ràng và quality gate nghiêm túc, Gradle build vừa linh hoạt theo môi trường vừa cung cấp tín hiệu thành công/thất bại đáng tin cậy.
+**Conclusion:** **`onlyIf`** and **`enabled`** control execution of a task's actions, not a replacement for task graph design. **`SKIPPED`** is a decision not to perform work; **`FAILED`** signals work did not complete as required. **`--continue`** keeps additional independent tasks running, while **`finalizedBy`** helps ensure cleanup work runs after failures. When used alongside clear input/output relationships and strict quality gates, Gradle builds remain both environment-flexible and trustworthy in their pass/fail signals.

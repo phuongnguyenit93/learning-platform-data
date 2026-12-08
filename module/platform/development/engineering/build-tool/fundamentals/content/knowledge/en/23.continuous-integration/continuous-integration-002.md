@@ -1,21 +1,21 @@
-# Chuỗi checkout, chuẩn bị môi trường, build và thu thập kết quả
+# The Pipeline of Checkout, Environment Setup, Build, and Result Collection
 
-Một pipeline CI (Continuous Integration) nhận mã nguồn từ một revision cụ thể, chuẩn bị môi trường cần thiết, chạy các bước kiểm tra và build, sau đó thu thập kết quả để nhóm biết thay đổi có đạt yêu cầu hay không. Nếu pipeline chỉ chạy lệnh build mà không quản lý checkout, JDK, dependency, test report và artifact, kết quả có thể khó tái lập hoặc không đủ thông tin để điều tra khi thất bại.
+A CI (Continuous Integration) pipeline receives source code from a specific revision, prepares the required environment, runs verification and build steps, and then collects the results so the team knows whether the change meets requirements. If a pipeline only runs build commands without managing checkout, JDK, dependencies, test reports, and artifacts, results can be difficult to reproduce or lack sufficient information to investigate failures.
 
-Một chuỗi CI đáng tin cậy cần làm rõ bốn giai đoạn chính:
+A reliable CI pipeline needs to make four main stages explicit:
 
-1. **Checkout:** lấy đúng repository, branch, commit và các thành phần mã nguồn liên quan.
-2. **Chuẩn bị môi trường:** chọn JDK, build tool, cấu hình, credentials và dependency cache.
-3. **Build và kiểm chứng:** compile, test, phân tích, đóng gói và xác nhận đầu ra.
-4. **Thu thập kết quả:** lưu log, test report, artifact, metadata và trạng thái pipeline.
+1. **Checkout:** retrieve the exact repository, branch, commit, and related source components.
+2. **Environment setup:** select the JDK, build tool, configuration, credentials, and dependency cache.
+3. **Build and verification:** compile, test, analyze, package, and verify outputs.
+4. **Result collection:** store logs, test reports, artifacts, metadata, and pipeline status.
 
-Các giai đoạn cần chạy theo đúng thứ tự và có quan hệ phụ thuộc rõ ràng. Nếu một bước bắt buộc thất bại, pipeline phải thể hiện trạng thái thất bại thay vì tạo cảm giác rằng sản phẩm đã sẵn sàng.
+The stages must run in the proper order with clear dependency relationships. If a mandatory step fails, the pipeline must reflect a failed status rather than creating the impression that the product is ready.
 
-## 1. CI pipeline là gì?
+## 1. What Is a CI Pipeline?
 
-CI pipeline là chuỗi công việc tự động được kích hoạt khi có sự kiện như push commit, mở pull request, tạo tag hoặc chạy theo lịch. Với dự án Java, pipeline thường kiểm tra mã nguồn, biên dịch, chạy test và tạo artifact.
+A CI pipeline is an automated sequence of jobs triggered by events such as pushing commits, opening pull requests, creating tags, or running on a schedule. For Java projects, pipelines typically check source code, compile, run tests, and produce artifacts.
 
-Một pipeline cơ bản:
+A basic pipeline:
 
 ```mermaid
 flowchart TD
@@ -29,128 +29,128 @@ flowchart TD
     H --> I["Publish status"]
 ```
 
-Mỗi bước tạo đầu vào cho bước tiếp theo. Ví dụ, bước package cần class file đã compile; bước thu thập test report cần test task đã chạy; bước upload artifact cần file đầu ra tồn tại và đã được xác định đúng.
+Each step produces inputs for the next. For example, the package step needs compiled class files; collecting test reports requires test tasks to have run; uploading artifacts requires output files to exist and be properly identified.
 
-### 1.1. CI khác CD như thế nào?
+### 1.1. How Does CI Differ from CD?
 
-CI tập trung tích hợp thay đổi thường xuyên và xác nhận chúng không phá vỡ dự án. CD có thể chỉ Continuous Delivery hoặc Continuous Deployment tùy cách dùng:
+CI focuses on integrating changes frequently and confirming they do not break the project. CD can refer to Continuous Delivery or Continuous Deployment depending on usage:
 
-- Continuous Delivery: chuẩn bị phần mềm ở trạng thái có thể phát hành, việc phát hành có thể cần phê duyệt.
-- Continuous Deployment: tự động đưa thay đổi đã đạt điều kiện vào môi trường triển khai.
+- Continuous Delivery: preparing software in a releasable state, where releasing may require approval.
+- Continuous Deployment: automatically deploying qualifying changes into the deployment environment.
 
-Một pipeline có thể dừng sau khi tạo artifact và lưu kết quả CI. Triển khai production là giai đoạn khác, cần quyền, điều kiện và kiểm soát riêng.
+A pipeline can stop after creating artifacts and storing CI results. Production deployment is a separate stage requiring its own permissions, conditions, and controls.
 
-### 1.2. Pipeline cần có đầu ra rõ ràng
+### 1.2. Pipelines Need Clear Outputs
 
-Một lần chạy CI nên trả lời được:
+A CI run should be able to answer:
 
-- Commit nào đã được kiểm tra?
-- Build dùng JDK và build tool phiên bản nào?
-- Lệnh hoặc task nào đã chạy?
-- Compile và test có thành công không?
-- Có bao nhiêu test pass, fail, skip?
-- Artifact nào được tạo và lưu ở đâu?
-- Nếu thất bại, bước nào và lý do nào?
-- Có thể tải log, report và artifact để điều tra không?
+- Which commit was checked?
+- Which JDK and build tool versions were used for the build?
+- Which commands or tasks ran?
+- Did compilation and tests succeed?
+- How many tests passed, failed, or were skipped?
+- Which artifacts were produced and where are they stored?
+- If it failed, which step failed and why?
+- Can logs, reports, and artifacts be downloaded for investigation?
 
-Nếu không thu thập các thông tin này, trạng thái xanh hoặc đỏ của pipeline có thể không đủ để ra quyết định.
+Without collecting this information, a green or red pipeline status may not be enough to make decisions.
 
-## 2. Giai đoạn 1: Checkout đúng revision
+## 2. Stage 1: Checking Out the Exact Revision
 
-Checkout là bước đưa mã nguồn từ hệ thống quản lý phiên bản vào workspace của runner.
+Checkout is the step of bringing source code from the version control system into the runner's workspace.
 
-Với Git, cần xác định chính xác:
+With Git, you need to specify precisely:
 
-- Repository cần checkout.
-- Branch, tag hoặc commit.
-- Revision của pull request cần kiểm tra.
-- Submodule và Git LFS nếu dự án sử dụng.
-- Quyền truy cập repository riêng.
-- Quy tắc fetch depth và lịch sử cần thiết.
+- The repository to check out.
+- The branch, tag, or commit.
+- The pull request revision to verify.
+- Submodules and Git LFS if used by the project.
+- Access permissions for private repositories.
+- Fetch depth rules and required history.
 
-### 2.1. Build từ commit cụ thể
+### 2.1. Building from a Specific Commit
 
-Một build có thể tái lập cần biết chính xác source revision. Trong log CI, nên ghi commit SHA:
+A reproducible build needs to know the exact source revision. In CI logs, record the commit SHA:
 
 ```bash
 git rev-parse HEAD
 git status --short
 ```
 
-Commit SHA giúp liên kết artifact với mã nguồn đã tạo ra nó. Tên branch có thể thay đổi theo thời gian; SHA xác định một revision cụ thể.
+The commit SHA links the artifact to the source code that produced it. Branch names can move over time; a SHA identifies a specific revision.
 
-Đối với pull request, nền tảng CI có thể checkout merge commit tạm thời hoặc head commit của nhánh đóng góp. Cần biết pipeline đang kiểm tra loại revision nào để kết quả phản ánh đúng quy tắc merge của dự án.
+For pull requests, CI platforms may check out a temporary merge commit or the head commit of the contributing branch. You need to know which type of revision the pipeline is verifying so results accurately reflect the project's merge rules.
 
-### 2.2. Fetch depth và lịch sử Git
+### 2.2. Fetch Depth and Git History
 
-Checkout nông (shallow checkout) chỉ lấy một phần lịch sử để tiết kiệm thời gian và băng thông. Điều này thường đủ cho compile và test, nhưng một số tác vụ cần lịch sử sâu hơn:
+A shallow checkout fetches only partial history to save time and bandwidth. This is usually sufficient for compiling and testing, though some tasks require deeper history:
 
-- Tính version từ Git tags.
-- Tạo changelog.
-- Tìm commit gần nhất.
-- Tạo metadata release.
-- Chạy công cụ phân tích thay đổi giữa các revision.
+- Computing versions from Git tags.
+- Generating changelogs.
+- Finding the most recent commit.
+- Generating release metadata.
+- Running tools that analyze changes between revisions.
 
-Nếu một task cần tags hoặc lịch sử nhưng checkout không lấy chúng, build có thể thất bại hoặc tạo version không chính xác. Khi đó cần điều chỉnh fetch depth hoặc fetch tags theo nhu cầu.
+If a task needs tags or history that the checkout did not fetch, the build may fail or produce an incorrect version. Adjust fetch depth or fetch tags as needed.
 
-### 2.3. Submodule và Git LFS
+### 2.3. Submodules and Git LFS
 
-Nếu repository sử dụng Git submodule, pipeline phải khởi tạo và cập nhật chúng trước khi build. Nếu dùng Git LFS, runner cần lấy nội dung file thực tế thay vì chỉ checkout pointer.
+If the repository uses Git submodules, the pipeline must initialize and update them before building. If using Git LFS, the runner must fetch actual file contents rather than only checking out pointers.
 
-Nếu bỏ qua bước này, build có thể gặp file thiếu hoặc nhận dữ liệu không đúng. Các dependency ngoài repository cần được chuẩn bị rõ ràng trong pipeline.
+Skipping this step can leave the build with missing files or incorrect data. External repository dependencies must be prepared explicitly in the pipeline.
 
-### 2.4. Checkout sạch
+### 2.4. Clean Checkout
 
-Runner có thể tái sử dụng workspace hoặc tạo workspace mới. Nếu dùng lại workspace, file còn sót từ lần chạy trước có thể ảnh hưởng đến build.
+A runner may reuse a workspace or create a fresh one. If reusing a workspace, leftover files from a previous run can affect the build.
 
-Một pipeline nên đảm bảo workspace bắt đầu từ trạng thái được kiểm soát:
+A pipeline should ensure the workspace starts in a controlled state:
 
-- Checkout đúng revision.
-- Không dùng file output cũ ngoài ý muốn.
-- Không để file local hoặc credentials từ job khác tồn tại.
-- Dùng clean task khi cần làm sạch output.
-- Cô lập workspace giữa các job không tin cậy.
+- Check out the exact revision.
+- Avoid unintended reuse of old output files.
+- Leave no local files or credentials from other jobs behind.
+- Use clean tasks when outputs need clearing.
+- Isolate workspaces between untrusted jobs.
 
-Không nhất thiết phải xóa mọi cache dependency. Dependency cache là dữ liệu tái sử dụng có thể hữu ích; cần phân biệt nó với output dự án có thể chứa trạng thái cũ.
+It is not always necessary to delete all dependency caches. Dependency caches are reusable data that can be beneficial; distinguish them from project outputs that may hold stale state.
 
-## 3. Giai đoạn 2: Chuẩn bị môi trường
+## 3. Stage 2: Environment Setup
 
-Sau checkout, pipeline chuẩn bị công cụ và cấu hình để build chạy nhất quán.
+After checkout, the pipeline prepares tools and configurations so the build runs consistently.
 
-### 3.1. Chọn JDK
+### 3.1. Selecting the JDK
 
-Xác định:
+Identify:
 
-- JDK dùng để khởi động Maven hoặc Gradle.
-- JDK/toolchain dùng để biên dịch.
-- Java release đích của artifact.
-- JDK dùng để chạy test.
-- Vendor và phiên bản JDK nếu yêu cầu nghiêm ngặt.
+- The JDK used to launch Maven or Gradle.
+- The JDK/toolchain used for compilation.
+- The target Java release of the artifact.
+- The JDK used to run tests.
+- The JDK vendor and version if strict requirements apply.
 
-Ví dụ kiểm tra:
+Verification example:
 
 ```bash
 java -version
 javac -version
 ```
 
-Với Gradle:
+With Gradle:
 
 ```bash
 ./gradlew --version
 ```
 
-Với Maven:
+With Maven:
 
 ```bash
 ./mvnw -version
 ```
 
-Các lệnh này giúp ghi nhận runtime thực tế. Không nên chỉ dựa vào cấu hình trên máy phát triển vì runner có thể dùng JDK khác.
+These commands record the actual runtime. Do not rely solely on developer machine configurations because the runner may use a different JDK.
 
-### 3.2. Dùng Maven Wrapper hoặc Gradle Wrapper
+### 3.2. Using the Maven Wrapper or Gradle Wrapper
 
-Wrapper giúp pipeline chạy phiên bản build tool do repository quy định.
+Wrappers ensure the pipeline runs the build tool version specified by the repository.
 
 Gradle:
 
@@ -164,27 +164,27 @@ Maven:
 ./mvnw clean verify
 ```
 
-Trên Windows, dùng script tương ứng gradlew.bat hoặc mvnw.cmd. Trong CI Linux, wrapper script thường cần quyền thực thi.
+On Windows, use the corresponding script `gradlew.bat` or `mvnw.cmd`. On Linux CI, wrapper scripts typically need executable permissions.
 
-Wrapper không tự cố định JDK, plugin, dependency hay hệ điều hành. Những thành phần đó cần được quản lý riêng.
+A wrapper does not automatically pin the JDK, plugins, dependencies, or operating system. Those components must be managed separately.
 
-### 3.3. Cố định môi trường runner
+### 3.3. Pinning the Runner Environment
 
-Môi trường có thể ảnh hưởng kết quả build:
+The environment can affect build results:
 
-- Hệ điều hành và kiến trúc CPU.
-- JDK vendor và patch level.
-- Locale, timezone và encoding.
-- Shell và công cụ hệ thống.
-- Biến môi trường.
-- Thư mục làm việc.
-- Quyền file.
+- Operating system and CPU architecture.
+- JDK vendor and patch level.
+- Locale, timezone, and encoding.
+- Shell and system utilities.
+- Environment variables.
+- Working directory.
+- File permissions.
 - Container image.
-- Cấu hình mạng và proxy.
+- Network and proxy configuration.
 
-Nếu dự án cần build nhất quán, nên chọn runner image có phiên bản rõ ràng hoặc digest bất biến theo chính sách CI. Tránh dùng image tag trôi nổi như latest khi cần truy vết và tái lập.
+If the project needs consistent builds, select a runner image with an explicit version or immutable digest per CI policy. Avoid floating image tags like `latest` when traceability and reproducibility are required.
 
-Có thể ghi nhận môi trường đầu pipeline:
+You can record the environment at the start of the pipeline:
 
 ```bash
 git rev-parse HEAD
@@ -192,115 +192,115 @@ java -version
 ./gradlew --version
 ```
 
-Với Maven, thay lệnh Gradle bằng ./mvnw -version.
+For Maven, replace the Gradle command with `./mvnw -version`.
 
-### 3.4. Chuẩn bị biến môi trường và cấu hình
+### 3.4. Preparing Environment Variables and Configuration
 
-Build có thể cần các biến như:
+Builds may require variables such as:
 
-- JAVA_HOME.
-- CI hoặc BUILD_NUMBER.
-- Profile hoặc feature flag.
-- URL repository nội bộ.
-- Cấu hình test.
-- Đường dẫn cache hoặc thư mục tạm.
+- `JAVA_HOME`.
+- `CI` or `BUILD_NUMBER`.
+- Profiles or feature flags.
+- Internal repository URLs.
+- Test configuration.
+- Cache paths or temporary directories.
 
-Giá trị ảnh hưởng đến output cần được khai báo và kiểm soát. Không để build phụ thuộc vào biến môi trường cá nhân không được ghi nhận.
+Values affecting output must be declared and controlled. Do not let builds depend on undocumented personal environment variables.
 
-Không đưa mật khẩu, token hoặc private key vào source code, build log hay artifact. Dùng secret store của CI và chỉ inject secret vào job cần chúng.
+Never place passwords, tokens, or private keys in source code, build logs, or artifacts. Use the CI secret store and inject secrets only into jobs that need them.
 
-### 3.5. Quyền thực thi và công cụ phụ trợ
+### 3.5. Execution Permissions and Supporting Tools
 
-Một số pipeline cần:
+Some pipelines require:
 
-- Shell script.
-- Docker hoặc container runtime.
+- Shell scripts.
+- Docker or a container runtime.
 - Zip/unzip.
-- Native compiler.
-- Công cụ ký artifact.
-- Browser hoặc service phục vụ integration test.
+- Native compilers.
+- Artifact signing tools.
+- Browsers or services for integration tests.
 
-Cần cài hoặc chọn runner image có các công cụ đó. Nếu thiếu, pipeline nên thất bại ở bước chuẩn bị môi trường với thông báo dễ hiểu.
+Install or choose a runner image that includes these tools. If missing, the pipeline should fail during the environment setup step with a clear message.
 
-## 4. Giai đoạn 2: Dependency cache và repository
+## 4. Stage 2: Dependency Cache and Repositories
 
-Sau khi môi trường sẵn sàng, build tool cần resolve dependency và plugin.
+Once the environment is ready, the build tool needs to resolve dependencies and plugins.
 
-### 4.1. Gradle dependency cache
+### 4.1. Gradle Dependency Cache
 
-Gradle lưu dependency cache trong Gradle User Home. Có thể bật cache task riêng và cache dependency qua runner hoặc action tương ứng của CI.
+Gradle stores its dependency cache in Gradle User Home. You can enable task caching separately and cache dependencies via the runner or appropriate CI action.
 
-Một pipeline không nên cache toàn bộ workspace một cách tùy tiện. Nên xác định cache nào được chia sẻ:
+A pipeline should not arbitrarily cache the entire workspace. Define which caches are shared:
 
-- Gradle User Home hoặc vùng dependency cache phù hợp.
+- Gradle User Home or the appropriate dependency cache area.
 - Maven local repository.
-- Build cache local/remote.
-- Không dùng output dự án cũ thay thế bước build nếu không có chính sách rõ.
+- Local/remote build cache.
+- Do not use stale project outputs in place of a build step without an explicit policy.
 
-Cache dependency giúp giảm thời gian tải JAR và metadata. Build cache giúp tái sử dụng output task; hai cơ chế có mục đích khác nhau.
+Dependency caching reduces JAR and metadata download times. Build caching reuses task outputs; the two mechanisms serve different purposes.
 
-### 4.2. Maven local repository
+### 4.2. Maven Local Repository
 
-Maven mặc định lưu dependency và plugin trong local repository, thường ở thư mục .m2/repository dưới home của runner.
+By default, Maven stores dependencies and plugins in the local repository, typically under `.m2/repository` in the runner's home directory.
 
-CI có thể cache thư mục này theo hệ điều hành, JDK hoặc cấu hình phù hợp. Khi cache bị miss, Maven tải lại dependency từ repository được cấu hình.
+CI can cache this directory keyed by OS, JDK, or appropriate configuration. On a cache miss, Maven re-downloads dependencies from configured repositories.
 
-### 4.3. Cache key cần phản ánh cấu hình
+### 4.3. Cache Keys Must Reflect Configuration
 
-Nếu cache key quá rộng, một cache cũ có thể được dùng trong môi trường không tương thích. Nếu cache key quá hẹp, cache miss thường xuyên.
+If a cache key is too broad, an old cache might be restored in an incompatible environment. If a cache key is too narrow, cache misses occur frequently.
 
-Các thành phần có thể ảnh hưởng key:
+Factors that can affect the key:
 
-- Hệ điều hành và kiến trúc.
+- Operating system and architecture.
 - JDK version.
 - Gradle/Maven wrapper version.
-- Build file hoặc dependency lockfile.
-- Version catalog hoặc BOM.
-- Cấu hình repository.
-- File checksum dùng để nhận diện dependency declarations.
+- Build files or dependency lockfiles.
+- Version catalogs or BOMs.
+- Repository configuration.
+- File checksums used to identify dependency declarations.
 
-Không cần đưa mọi file source vào dependency cache key nếu mục tiêu chỉ là cache thư viện. Build cache task-level có logic cache key riêng do build tool quản lý.
+There is no need to include every source file in the dependency cache key if the goal is solely caching libraries. Task-level build caches have their own cache key logic managed by the build tool.
 
-### 4.4. Cache không được thay thế dependency declaration
+### 4.4. Caching Must Not Replace Dependency Declarations
 
-Cache chỉ là nơi lưu dữ liệu đã tải hoặc output đã tạo. Build phải vẫn xác định dependency từ build file, lockfile, BOM hoặc cấu hình được quản lý.
+A cache is only storage for downloaded data or generated outputs. The build must still resolve dependencies from managed build files, lockfiles, BOMs, or configurations.
 
-Nếu cache bị xóa, build vẫn phải có khả năng tải đúng dependency từ repository. Nếu dùng offline build, cần chuẩn bị đầy đủ cache trước đó và kiểm tra chính lệnh offline.
+If the cache is cleared, the build must still be able to download the correct dependencies from repositories. If using offline builds, pre-populate the cache completely and test the exact offline command.
 
-### 4.5. Repository tin cậy
+### 4.5. Trusted Repositories
 
-Nên dùng repository được nhóm phê duyệt. Nếu sử dụng mirror nội bộ, pipeline phải có URL và credentials phù hợp.
+Use repositories approved by the team. If using an internal mirror, the pipeline must have the appropriate URL and credentials.
 
-Không đưa credentials vào URL hoặc in ra log. Secret chỉ nên được cấp cho job cần truy cập repository riêng, với quyền đọc tối thiểu.
+Do not embed credentials in URLs or print them to logs. Secrets should only be granted to jobs that need private repository access, with minimum read permissions.
 
-## 5. Giai đoạn 3: Chạy các bước kiểm tra và build
+## 5. Stage 3: Running Verification and Build Steps
 
-Sau khi checkout và chuẩn bị môi trường, pipeline thực hiện các bước xác nhận chất lượng và tạo sản phẩm.
+After checkout and environment setup, the pipeline performs quality verification and artifact creation steps.
 
-Thứ tự thường gặp:
+Typical order:
 
-1. Kiểm tra cấu hình và định dạng.
+1. Configuration and format checks.
 2. Compile.
-3. Unit test.
-4. Integration test nếu phù hợp.
-5. Static analysis hoặc coverage.
+3. Unit tests.
+4. Integration tests if applicable.
+5. Static analysis or coverage.
 6. Package.
-7. Kiểm tra artifact.
-8. Tạo metadata build.
+7. Artifact verification.
+8. Build metadata generation.
 
-Tùy dự án, một số bước có thể chạy song song nếu không phụ thuộc output của nhau. Nhưng không nên tạo artifact phát hành trước khi các điều kiện bắt buộc đã đạt.
+Depending on the project, independent steps can run in parallel if they do not rely on each other's outputs. However, release artifacts should not be created before mandatory conditions pass.
 
-### 5.1. Gradle pipeline command
+### 5.1. Gradle Pipeline Command
 
-Ví dụ đơn giản:
+Simple example:
 
 ```bash
 ./gradlew clean check build
 ```
 
-Java plugin cung cấp các task như compileJava, processResources, classes, test, check và build. Plugin khác có thể bổ sung task riêng.
+The Java plugin provides tasks such as `compileJava`, `processResources`, `classes`, `test`, `check`, and `build`. Other plugins can add their own tasks.
 
-Nếu muốn chạy các bước riêng để thu thập log rõ hơn:
+If you want to run steps separately for clearer logs:
 
 ```bash
 ./gradlew clean
@@ -308,48 +308,48 @@ Nếu muốn chạy các bước riêng để thu thập log rõ hơn:
 ./gradlew build
 ```
 
-Trong pipeline thực tế, không phải lúc nào cũng cần chạy test hai lần. Chọn task graph sao cho test chỉ chạy một lần và artifact được tạo từ cùng trạng thái source.
+In real pipelines, running tests twice is not always necessary. Choose a task graph so tests run once and the artifact is produced from the same source state.
 
-### 5.2. Maven pipeline command
+### 5.2. Maven Pipeline Command
 
-Ví dụ:
+Example:
 
 ```bash
 ./mvnw clean verify
 ```
 
-Maven lifecycle verify bao gồm các phase trước đó như validate, compile, test, package và các bước verification được cấu hình. Plugin gắn vào lifecycle sẽ chạy theo thứ tự phase.
+Maven's `verify` lifecycle includes earlier phases such as `validate`, `compile`, `test`, `package`, and configured verification steps. Plugins bound to the lifecycle execute in phase order.
 
-Nếu chỉ chạy package, một số bước verification hoặc integration test có thể chưa được thực hiện. Hãy chọn lifecycle phù hợp với chính sách dự án.
+If only `package` is run, certain verification steps or integration tests may not execute. Choose the lifecycle suited to project policy.
 
-### 5.3. Phân biệt check, test, package và verify
+### 5.3. Distinguishing check, test, package, and verify
 
-Các task hoặc phase có mục tiêu khác nhau:
+Tasks and phases have different goals:
 
-| Bước | Mục đích |
+| Step | Purpose |
 |---|---|
-| Compile | Kiểm tra mã nguồn và tạo bytecode |
-| Unit test | Kiểm tra hành vi của thành phần nhỏ |
-| Integration test | Kiểm tra tương tác giữa nhiều thành phần |
-| Static analysis | Tìm lỗi hoặc vi phạm quy tắc mà không cần chạy ứng dụng đầy đủ |
-| Package | Tạo JAR, WAR hoặc distribution |
-| Verify | Chạy các kiểm tra bổ sung theo lifecycle hoặc build configuration |
+| Compile | Check source code and produce bytecode |
+| Unit test | Verify behavior of small components |
+| Integration test | Verify interaction across multiple components |
+| Static analysis | Find bugs or rule violations without running the full application |
+| Package | Produce JAR, WAR, or distribution |
+| Verify | Run additional checks per lifecycle or build configuration |
 
-Build thành công chỉ có nghĩa các bước được pipeline yêu cầu đã hoàn thành. Nếu integration test không được cấu hình trong lifecycle, trạng thái xanh không chứng minh integration test đã chạy.
+A successful build only means the steps requested by the pipeline completed. If integration tests are not configured in the lifecycle, a green status does not prove integration tests ran.
 
-## 6. Tách job và stage theo quan hệ phụ thuộc
+## 6. Splitting Jobs and Stages by Dependencies
 
-Pipeline lớn có thể chia thành nhiều job hoặc stage:
+Large pipelines can be split into multiple jobs or stages:
 
-- Checkout và prepare.
+- Checkout and prepare.
 - Compile/test.
 - Static analysis.
 - Package.
-- Publish artifacts hoặc báo cáo.
+- Publish artifacts or reports.
 
-Có thể chạy các kiểm tra độc lập song song để tiết kiệm thời gian. Nhưng mỗi job cần có checkout, toolchain và artifact input rõ ràng.
+Independent checks can run in parallel to save time. However, each job needs explicit checkout, toolchain, and artifact inputs.
 
-Ví dụ:
+Example:
 
 ```mermaid
 flowchart TD
@@ -365,231 +365,231 @@ flowchart TD
     I --> J
 ```
 
-Nếu static analysis và unit test không phụ thuộc lẫn nhau, chúng có thể chạy song song sau compile. Package có thể chờ test đạt nếu chính sách yêu cầu chỉ tạo artifact sau khi test pass.
+If static analysis and unit tests do not depend on each other, they can run in parallel after compilation. Packaging can wait for tests to pass if policy requires building artifacts only after test success.
 
-### 6.1. Truyền artifact giữa các job
+### 6.1. Passing Artifacts Between Jobs
 
-Mỗi job thường có workspace riêng. Nếu job package cần class output từ job compile, cần truyền artifact hoặc checkout và build lại theo thiết kế pipeline.
+Each job typically has its own workspace. If the package job needs class outputs from the compile job, artifacts must be transferred or checked out and rebuilt per the pipeline design.
 
-Không nên giả định file tạo trong workspace của job A tự xuất hiện ở job B. Dùng cơ chế artifact transfer hoặc build lại có kiểm soát.
+Do not assume files created in job A's workspace automatically appear in job B. Use an artifact transfer mechanism or a controlled rebuild.
 
-Khi truyền artifact:
+When transferring artifacts:
 
-- Dùng tên và đường dẫn rõ.
-- Ghi lại commit và job tạo ra artifact.
-- Kiểm tra checksum.
-- Không truyền file bí mật hoặc cache không tin cậy.
-- Đảm bảo job nhận artifact đúng revision.
+- Use clear names and paths.
+- Record the commit and job that produced the artifact.
+- Verify checksums.
+- Do not transfer secret files or untrusted caches.
+- Ensure the receiving job gets the artifact for the exact revision.
 
-## 7. Xử lý lỗi và điều kiện dừng
+## 7. Error Handling and Stop Conditions
 
-Pipeline cần phân biệt lỗi bắt buộc và bước phụ trợ.
+Pipelines need to distinguish mandatory failures from auxiliary steps.
 
-### 7.1. Lỗi bắt buộc
+### 7.1. Mandatory Failures
 
-Ví dụ:
+Examples:
 
-- Checkout thất bại.
-- JDK không đúng.
-- Dependency không resolve được.
-- Compile lỗi.
-- Unit test thất bại.
-- Package không tạo được artifact.
+- Checkout failure.
+- Wrong JDK.
+- Unresolved dependencies.
+- Compilation error.
+- Unit test failure.
+- Packaging failure to produce an artifact.
 
-Các lỗi này thường phải làm pipeline thất bại. Không được tiếp tục publish artifact như thể build đã đạt yêu cầu.
+These errors must normally fail the pipeline. Never proceed to publish an artifact as if the build passed requirements.
 
-### 7.2. Bước thu thập kết quả sau khi test thất bại
+### 7.2. Collecting Results After Test Failures
 
-Ngay cả khi test thất bại, pipeline vẫn nên thu thập test report và log để người phát triển điều tra. Đây là trường hợp dùng cơ chế always/finally/post step của nền tảng CI.
+Even when tests fail, the pipeline should still collect test reports and logs for developers to investigate. This is where the CI platform's `always`/`finally`/`post` step mechanism is used.
 
-Điều này không có nghĩa bỏ qua lỗi test. Pipeline vẫn phải giữ trạng thái failed, nhưng bước thu thập báo cáo cần được thực hiện ngay cả khi bước trước thất bại.
+This does not mean ignoring test errors. The pipeline must still keep its failed status, while the report collection step runs even when the preceding step failed.
 
-### 7.3. Bước không bắt buộc
+### 7.3. Non-Mandatory Steps
 
-Một số bước như benchmark, báo cáo phụ hoặc kiểm tra nightly có thể được cấu hình không chặn pull request. Hãy thể hiện rõ chúng là non-blocking và không gộp trạng thái của chúng với các điều kiện phát hành bắt buộc.
+Some steps such as benchmarks, supplementary reports, or nightly checks may be configured not to block pull requests. Explicitly mark them as non-blocking and do not merge their status with mandatory release conditions.
 
-### 7.4. Không che giấu exit code
+### 7.4. Never Mask Exit Codes
 
-Nếu script gọi nhiều lệnh, cần bảo đảm lỗi của lệnh quan trọng được truyền về pipeline. Tránh dùng cách chạy lệnh khiến shell luôn trả về mã 0 dù build đã thất bại.
+If a script invokes multiple commands, ensure errors from critical commands propagate to the pipeline. Avoid running commands in a way where the shell always returns exit code 0 even when the build failed.
 
-Ví dụ bash:
+Bash example:
 
 ```bash
 set -euo pipefail
 ./gradlew clean check build
 ```
 
-Với PowerShell, cần kiểm tra exit code của chương trình native và trả về trạng thái lỗi thích hợp. Cách xử lý chính xác phụ thuộc shell và runner.
+With PowerShell, check the exit code of native executables and return an appropriate error status. Exact handling depends on the shell and runner.
 
-## 8. Giai đoạn 4: Thu thập test report và log
+## 8. Stage 4: Collecting Test Reports and Logs
 
-Khi task test chạy, build tool thường tạo report trong thư mục build output.
+When test tasks run, build tools usually generate reports in the build output directory.
 
-Gradle Java plugin thường tạo XML và HTML test report trong build/reports/tests/test, tùy cấu hình.
+The Gradle Java plugin typically writes XML and HTML test reports under `build/reports/tests/test`, depending on configuration.
 
-Maven Surefire thường tạo report trong target/surefire-reports. Maven Failsafe thường dùng target/failsafe-reports cho integration test.
+Maven Surefire typically writes reports under `target/surefire-reports`. Maven Failsafe typically uses `target/failsafe-reports` for integration tests.
 
-Các report cần được lưu ngay cả khi pipeline thất bại để tránh mất bằng chứng.
+Reports must be preserved even when the pipeline fails to avoid losing evidence.
 
-### 8.1. Test report nên thể hiện gì?
+### 8.1. What Should a Test Report Show?
 
-Một báo cáo hữu ích cho biết:
+A useful report indicates:
 
-- Tổng số test.
-- Số pass.
-- Số fail.
-- Số skipped.
-- Tên test suite và test case.
-- Stack trace hoặc thông tin lỗi.
-- Thời gian chạy.
-- Module xảy ra lỗi.
+- Total tests.
+- Passed count.
+- Failed count.
+- Skipped count.
+- Test suite and test case names.
+- Stack traces or error messages.
+- Execution duration.
+- Module where the failure occurred.
 
-Nếu dùng JUnit XML, nền tảng CI có thể hiển thị test result trực tiếp trong giao diện pull request hoặc job.
+When using JUnit XML, CI platforms can display test results directly in the pull request or job UI.
 
-### 8.2. Lưu log
+### 8.2. Storing Logs
 
-Log cần đủ thông tin để truy vết nhưng không chứa secret.
+Logs need enough information for traceability without containing secrets.
 
-Nên lưu:
+Record:
 
 - Commit SHA.
-- Build tool và JDK version.
-- Lệnh/task đã chạy.
-- Profile hoặc build variant.
-- Dependency resolution failure nếu có.
-- Stack trace và test failure.
-- Thời gian và mã job.
+- Build tool and JDK versions.
+- Executed commands/tasks.
+- Profiles or build variants.
+- Dependency resolution failures if any.
+- Stack traces and test failures.
+- Timestamps and job IDs.
 
-Không nên in toàn bộ environment variables vì có thể làm lộ credentials. Nếu cần chẩn đoán, chỉ in các biến không nhạy cảm đã được chọn trước.
+Do not print all environment variables, as doing so can expose credentials. If diagnostics are needed, print only pre-selected non-sensitive variables.
 
-### 8.3. Lưu report kể cả khi job thất bại
+### 8.3. Saving Reports Even When Jobs Fail
 
-Cấu hình upload report nên chạy trong bước post/always/finally phù hợp của CI. Nếu upload chỉ chạy khi mọi bước trước thành công, nhóm có thể mất đúng báo cáo cần để điều tra.
+Report upload configurations should run in the appropriate `post`/`always`/`finally` step of the CI system. If uploads only run when all prior steps succeed, the team may lose the exact reports needed for investigation.
 
-Pipeline vẫn phải trả trạng thái thất bại nếu test hoặc build lỗi. Thu thập report là bước hậu xử lý.
+The pipeline must still return a failed status if tests or builds fail. Collecting reports is a post-processing step.
 
-## 9. Thu thập và lưu artifact
+## 9. Collecting and Storing Artifacts
 
-Artifact là file được tạo ra để dùng ở bước sau, tải xuống, kiểm thử tiếp hoặc phát hành.
+An artifact is a file produced for use in a subsequent step, downloading, further testing, or releasing.
 
-Ví dụ:
+Examples:
 
-- JAR hoặc WAR.
+- JAR or WAR.
 - ZIP/TAR distribution.
-- Test report.
-- Coverage report.
+- Test reports.
+- Coverage reports.
 - SBOM.
-- Metadata build.
-- Log chẩn đoán.
-- File checksum.
+- Build metadata.
+- Diagnostic logs.
+- Checksum files.
 
-Không phải mọi file trong workspace đều là artifact cần lưu. Hãy chọn rõ đường dẫn và thời gian lưu.
+Not every file in the workspace is an artifact worth saving. Explicitly choose paths and retention periods.
 
-### 9.1. Xác định artifact đầu ra
+### 9.1. Identifying Output Artifacts
 
-Gradle thường tạo JAR trong:
+Gradle typically creates JARs in:
 
 ```text
 build/libs/
 ```
 
-Maven thường tạo artifact trong:
+Maven typically creates artifacts in:
 
 ```text
 target/
 ```
 
-Tên file có thể phụ thuộc project name, version, classifier hoặc cấu hình plugin. Không nên giả định một tên file duy nhất nếu build tạo nhiều artifact.
+Filenames may depend on project name, version, classifier, or plugin configuration. Do not assume a single filename if the build generates multiple artifacts.
 
-Có thể liệt kê trước khi upload:
+You can list outputs before uploading:
 
 ```powershell
 Get-ChildItem -Recurse build/libs
 ```
 
-Lệnh trên dành cho PowerShell. Trong Bash có thể dùng find hoặc ls theo cấu trúc dự án.
+The command above is for PowerShell. In Bash, use `find` or `ls` depending on the project layout.
 
-### 9.2. Chỉ upload artifact khi đạt điều kiện
+### 9.2. Upload Release Artifacts Only When Conditions Pass
 
-Artifact phát hành nên được upload sau khi các bước bắt buộc đạt:
+Release artifacts should be uploaded after mandatory steps succeed:
 
-- Compile thành công.
-- Test bắt buộc thành công.
-- Static analysis hoặc quality gate đạt nếu là điều kiện.
-- Packaging thành công.
-- Artifact tồn tại và có kích thước hợp lý.
-- Không chứa file cấu hình local hoặc secret ngoài ý muốn.
+- Compilation succeeds.
+- Mandatory tests succeed.
+- Static analysis or quality gates pass if required.
+- Packaging succeeds.
+- Artifact exists and has a reasonable size.
+- Contains no unintended local config files or secrets.
 
-Nếu build thất bại, có thể vẫn lưu artifact chẩn đoán hoặc output tạm, nhưng phải đánh dấu rõ là artifact của build failed và không được xem như bản phát hành đạt yêu cầu.
+If a build fails, diagnostic artifacts or temporary outputs can still be saved, but they must be clearly marked as failed-build artifacts and must not be treated as a qualifying release.
 
-### 9.3. Gắn metadata cho artifact
+### 9.3. Attaching Metadata to Artifacts
 
-Nên lưu thông tin liên kết artifact với build:
+Store information linking the artifact to the build:
 
 - Repository.
 - Commit SHA.
-- Branch hoặc tag.
+- Branch or tag.
 - Build number/job ID.
-- Version ứng dụng.
-- JDK và build tool.
-- Thời điểm tạo.
-- Checksum SHA-256.
+- Application version.
+- JDK and build tool.
+- Creation timestamp.
+- SHA-256 checksum.
 
-Ví dụ tạo checksum:
+Example of generating a checksum:
 
 ```bash
 sha256sum build/libs/my-app.jar
 ```
 
-Trên PowerShell:
+On PowerShell:
 
 ```powershell
 Get-FileHash build/libs/my-app.jar -Algorithm SHA256
 ```
 
-Checksum giúp kiểm tra file có bị thay đổi khi truyền hoặc lưu trữ. Nó không tự xác minh nguồn phát hành; cần liên kết checksum với metadata và hệ thống CI đáng tin cậy.
+Checksums help detect whether a file was altered during transfer or storage. They do not by themselves authenticate the release origin; checksums must be tied to metadata and a trusted CI system.
 
-## 10. Kiểm tra artifact trước khi lưu
+## 10. Inspecting Artifacts Before Storing
 
-Không nên chỉ dựa vào exit code của task package. Hãy xác nhận artifact có nội dung dự kiến.
+Do not rely solely on the exit code of the package task. Verify that the artifact has the expected contents.
 
-Các kiểm tra có thể gồm:
+Checks may include:
 
-- File tồn tại.
-- Kích thước lớn hơn 0.
-- Đúng định dạng.
-- Có Main-Class nếu cần executable JAR.
-- Có dependency hoặc distribution theo thiết kế.
-- Không chứa secret.
-- Không chứa file local.
-- Class file phù hợp Java release.
-- Tên/version đúng với commit hoặc release.
+- File exists.
+- Size greater than 0.
+- Valid format.
+- Contains `Main-Class` if an executable JAR is needed.
+- Contains dependencies or distributions as designed.
+- Contains no secrets.
+- Contains no local files.
+- Class files match the target Java release.
+- Name/version matches the commit or release.
 
-Liệt kê nội dung JAR:
+Listing JAR contents:
 
 ```bash
 jar --list --file build/libs/my-app.jar
 ```
 
-Kiểm tra manifest:
+Checking the manifest:
 
 ```bash
 unzip -p build/libs/my-app.jar META-INF/MANIFEST.MF
 ```
 
-Nếu hệ thống không có unzip, có thể dùng công cụ JDK phù hợp hoặc giải nén bằng tiện ích có sẵn.
+If the system lacks `unzip`, use an appropriate JDK tool or available extraction utility.
 
-Kiểm tra class file:
+Inspecting a class file:
 
 ```bash
 javap -verbose path/to/Main.class
 ```
 
-Tìm major version để xác nhận bytecode phù hợp release đích.
+Look up the major version to confirm the bytecode matches the target release.
 
-## 11. Ví dụ chuỗi CI cho Gradle
+## 11. Example Gradle CI Pipeline
 
-Một pipeline GitHub Actions đơn giản có thể minh họa thứ tự checkout, chọn JDK, chạy wrapper, thu thập report và upload artifact.
+A simple GitHub Actions pipeline can illustrate the sequence of checkout, selecting a JDK, running the wrapper, collecting reports, and uploading artifacts.
 
 ```yaml
 name: Java CI
@@ -638,21 +638,21 @@ jobs:
           if-no-files-found: error
 ```
 
-Đây là ví dụ cấu trúc. Trong dự án thật, cần kiểm tra phiên bản action theo chính sách bảo mật của tổ chức, có thể pin action bằng commit SHA, cấu hình Gradle cache, thiết lập permissions tối thiểu và chọn runner image phù hợp.
+This is a structural example. In real projects, check action versions per organizational security policy, pin actions by commit SHA where appropriate, configure Gradle caching, set least-privilege permissions, and pick suitable runner images.
 
-Điểm đáng chú ý:
+Notable points:
 
-- Checkout xảy ra trước mọi bước build.
-- JDK được chọn tường minh.
-- Wrapper được dùng thay vì Gradle cài toàn cục.
-- Test report được upload kể cả khi build thất bại.
-- Artifact ứng dụng chỉ upload khi job thành công.
+- Checkout occurs before any build steps.
+- JDK is explicitly selected.
+- Wrapper is used instead of a globally installed Gradle.
+- Test reports are uploaded even when the build fails.
+- The application artifact is uploaded only when the job succeeds.
 
-Nếu project dùng multi-module hoặc tạo nhiều artifact, hãy điều chỉnh đường dẫn và tên artifact.
+If the project uses multiple modules or produces multiple artifacts, adjust paths and artifact names accordingly.
 
-## 12. Ví dụ chuỗi CI cho Maven
+## 12. Example Maven CI Pipeline
 
-Một pipeline Maven có thể dùng Maven Wrapper và JDK cố định:
+A Maven pipeline can use the Maven Wrapper and a pinned JDK:
 
 ```yaml
 name: Maven CI
@@ -706,181 +706,180 @@ jobs:
           if-no-files-found: error
 ```
 
-Đây cũng là ví dụ minh họa. Với Maven multi-module, cần tránh upload JAR phụ hoặc artifact trung gian ngoài ý muốn. Có thể giới hạn đường dẫn vào module phát hành.
+This is also an illustrative example. With multi-module Maven builds, avoid uploading unintended auxiliary JARs or intermediate artifacts. You can restrict paths to the release module.
 
-## 13. Bảo vệ secret và dữ liệu trong pipeline
+## 13. Protecting Secrets and Data in Pipelines
 
-Pipeline thường có quyền truy cập repository, registry, signing service hoặc môi trường triển khai. Vì vậy, dữ liệu nhạy cảm cần được quản lý cẩn thận.
+Pipelines often have access to repositories, registries, signing services, or deployment environments. Therefore, sensitive data must be managed carefully.
 
-Nguyên tắc:
+Principles:
 
-- Lưu credentials trong secret store của CI.
-- Chỉ cấp secret cho job thực sự cần.
-- Dùng token có quyền tối thiểu và thời hạn phù hợp.
-- Không in secret ra log.
-- Không lưu secret vào test report hoặc artifact.
-- Không đưa runtime secret vào JAR.
-- Tách job chạy code không tin cậy khỏi job có quyền publish hoặc deploy.
-- Kiểm soát ai có thể đọc artifact và log.
-- Xoay vòng secret khi nghi ngờ bị lộ.
+- Store credentials in the CI secret store.
+- Grant secrets only to jobs that genuinely need them.
+- Use tokens with least privilege and appropriate expiration.
+- Never print secrets to logs.
+- Never store secrets in test reports or artifacts.
+- Never embed runtime secrets into JARs.
+- Separate jobs running untrusted code from jobs with publish or deploy permissions.
+- Control who can read artifacts and logs.
+- Rotate secrets if exposure is suspected.
 
-Pull request từ fork hoặc nguồn đóng góp không tin cậy thường không nên nhận secrets có quyền publish artifact hoặc triển khai. Cần cấu hình quyền theo cơ chế bảo vệ của nền tảng CI.
+Pull requests from forks or untrusted contributors should generally not receive secrets with permissions to publish artifacts or deploy. Configure permissions according to the CI platform's protection mechanisms.
 
-## 14. Artifact retention và truy vết
+## 14. Artifact Retention and Traceability
 
-Artifact và report thường có thời hạn lưu trữ. Cần chọn retention phù hợp:
+Artifacts and reports usually have retention periods. Choose appropriate retention:
 
-- Test report của pull request có thể lưu ngắn hơn.
-- Artifact release cần lưu theo chính sách phát hành.
-- Log phục vụ audit có thể cần thời hạn dài hơn.
-- Artifact chứa dữ liệu nhạy cảm cần giới hạn quyền và thời gian lưu.
+- Pull request test reports can be retained for a shorter period.
+- Release artifacts must be retained according to release policy.
+- Audit logs may require longer retention.
+- Artifacts containing sensitive data require restricted access and retention.
 
-Để truy vết, mỗi artifact nên liên kết với job và commit tạo ra nó. Không nên chỉ đặt tên file theo version nếu version có thể được build lại nhiều lần với nội dung khác nhau.
+For traceability, each artifact should link to the job and commit that created it. Do not name files solely by version if a version can be rebuilt multiple times with different contents.
 
-Có thể dùng tên chứa build number hoặc commit short SHA, đồng thời giữ version sản phẩm trong metadata.
+You can include the build number or short commit SHA in the filename while keeping the product version in metadata.
 
-Ví dụ tên artifact:
+Example artifact names:
 
 ```text
 sample-app-1.4.0+build.182.jar
 sample-app-1.4.0-4f2a91c.jar
 ```
 
-Tên chỉ là một phần nhận diện. Metadata của CI và checksum mới giúp liên kết artifact với nguồn và quá trình tạo.
+The name is only part of the identification. CI metadata and checksums are what link an artifact to its source and creation process.
 
-## 15. Phân biệt log, report, artifact và cache
+## 15. Distinguishing Logs, Reports, Artifacts, and Caches
 
-Các loại dữ liệu này có mục đích khác nhau:
+These data types serve different purposes:
 
-| Loại | Ví dụ | Dùng để làm gì? |
+| Type | Examples | What Is It Used For? |
 |---|---|---|
-| Log | Console output, stack trace | Điều tra tiến trình và lỗi |
-| Test report | JUnit XML, HTML report | Xem test pass/fail/skip |
-| Artifact | JAR, WAR, ZIP | Chạy, kiểm thử tiếp hoặc phát hành |
-| Build cache | Task output đã lưu | Tái sử dụng kết quả build |
-| Dependency cache | JAR thư viện và metadata | Tránh tải dependency nhiều lần |
-| Metadata | Commit SHA, version, checksum | Truy vết nguồn và đầu ra |
+| Log | Console output, stack trace | Investigating execution progress and errors |
+| Test report | JUnit XML, HTML report | Viewing passed/failed/skipped tests |
+| Artifact | JAR, WAR, ZIP | Running, further testing, or releasing |
+| Build cache | Stored task outputs | Reusing build results |
+| Dependency cache | Library JARs and metadata | Avoiding repeated dependency downloads |
+| Metadata | Commit SHA, version, checksum | Tracing source and outputs |
 
-Không nên upload cache như thể đó là artifact phát hành. Cũng không nên xóa report sau khi upload artifact nếu nhóm cần report để xác nhận chất lượng.
+Do not upload a cache as if it were a release artifact. Nor should you delete reports after uploading artifacts if the team needs reports to confirm quality.
 
-## 16. Thiết kế pipeline cho pull request, main và release
+## 16. Designing Pipelines for Pull Requests, Main, and Releases
 
-Không phải mọi trigger đều cần chạy cùng một tập bước.
+Not every trigger needs to run the same set of steps.
 
-### Pull request
+### Pull Request
 
-Mục tiêu là phản hồi nhanh và phát hiện lỗi trước khi merge:
+The goal is fast feedback and catching errors before merging:
 
-- Checkout revision cần kiểm tra.
-- Chuẩn bị JDK và build tool.
+- Check out the revision to verify.
+- Set up JDK and build tool.
 - Compile.
-- Unit test.
-- Static analysis bắt buộc.
-- Lưu report.
-- Không cấp quyền publish/deploy không cần thiết.
+- Unit tests.
+- Mandatory static analysis.
+- Save reports.
+- Do not grant unnecessary publish/deploy permissions.
 
-### Main branch
+### Main Branch
 
-Sau khi merge:
+After merging:
 
-- Chạy lại bộ kiểm tra tích hợp phù hợp.
-- Tạo artifact có metadata commit.
-- Lưu artifact để kiểm thử hoặc triển khai tiếp.
-- Có thể tạo SBOM hoặc báo cáo bảo mật theo chính sách.
+- Re-run appropriate integration checks.
+- Produce artifacts with commit metadata.
+- Store artifacts for further testing or deployment.
+- Optionally generate SBOMs or security reports per policy.
 
-### Release tag
+### Release Tag
 
-Khi tạo release:
+When creating a release:
 
-- Checkout tag hoặc commit được xác định.
-- Xác nhận version sản phẩm.
-- Build từ môi trường được kiểm soát.
-- Chạy toàn bộ kiểm tra phát hành.
-- Tạo artifact và checksum.
-- Ký artifact nếu quy trình yêu cầu.
-- Lưu artifact trong registry/repository phát hành.
-- Ghi lại metadata và nguồn tạo.
+- Check out the designated tag or commit.
+- Verify the product version.
+- Build in a controlled environment.
+- Run all release checks.
+- Generate artifacts and checksums.
+- Sign artifacts if required by the process.
+- Store artifacts in the release registry/repository.
+- Record metadata and provenance.
 
-Tách pipeline theo trigger giúp giảm quyền không cần thiết và làm rõ artifact nào được phép phát hành.
+Separating pipelines by trigger reduces unnecessary permissions and clarifies which artifacts are eligible for release.
 
-## 17. Khi build thất bại, thu thập gì để điều tra?
+## 17. When a Build Fails, What Should Be Collected for Investigation?
 
-Một báo cáo lỗi hữu ích nên có:
+A useful failure report should include:
 
-1. Repository và commit SHA.
-2. Trigger và branch/pull request.
-3. Runner image, OS và architecture.
-4. JDK version và build tool version.
-5. Command/task/lifecycle đã chạy.
-6. Build log có stack trace liên quan.
-7. Test report.
-8. Dependency resolution output nếu lỗi liên quan dependency.
-9. Danh sách artifact đã tạo trước khi thất bại.
-10. Thời gian và job ID.
+1. Repository and commit SHA.
+2. Trigger and branch/pull request.
+3. Runner image, OS, and architecture.
+4. JDK version and build tool version.
+5. Executed command/task/lifecycle.
+6. Build log with relevant stack traces.
+7. Test reports.
+8. Dependency resolution output if the failure relates to dependencies.
+9. List of artifacts produced before failure.
+10. Timestamp and job ID.
 
-Không đưa credentials, token hoặc dữ liệu cá nhân vào báo cáo. Nếu cần chia sẻ log ra ngoài nhóm, hãy kiểm tra và loại bỏ thông tin nhạy cảm.
+Do not include credentials, tokens, or personal data in reports. If logs need to be shared outside the team, inspect and redact sensitive information.
 
-## 18. Một quy trình tham chiếu từ đầu đến cuối
+## 18. An End-to-End Reference Workflow
 
 ```mermaid
 flowchart TD
-    A["CI trigger"] --> B["Checkout commit chính xác"]
-    B --> C["Lấy submodule/LFS nếu cần"]
-    C --> D["Chọn runner và JDK"]
-    D --> E["Khởi chạy Maven/Gradle Wrapper"]
-    E --> F["Kiểm tra version và cấu hình"]
+    A["CI trigger"] --> B["Checkout exact commit"]
+    B --> C["Fetch submodules/LFS if needed"]
+    C --> D["Select runner and JDK"]
+    D --> E["Launch Maven/Gradle Wrapper"]
+    E --> F["Verify versions and configuration"]
     F --> G["Restore dependency cache"]
     G --> H["Resolve dependencies"]
     H --> I["Compile"]
-    I --> J["Unit và integration tests"]
+    I --> J["Unit and integration tests"]
     J --> K["Static analysis / quality gates"]
     K --> L["Package"]
-    L --> M["Kiểm tra artifact"]
-    M --> N["Tạo checksum và metadata"]
-    N --> O["Upload reports và artifacts"]
-    O --> P["Publish trạng thái CI"]
+    L --> M["Inspect artifact"]
+    M --> N["Generate checksum and metadata"]
+    N --> O["Upload reports and artifacts"]
+    O --> P["Publish CI status"]
 ```
 
-Nếu một bước bắt buộc thất bại, pipeline cần:
+If a mandatory step fails, the pipeline needs to:
 
-- Dừng những bước phụ thuộc vào kết quả thất bại.
-- Vẫn thu thập log và report đã tạo.
-- Giữ trạng thái failed.
-- Không publish artifact như bản phát hành đạt yêu cầu.
-- Ghi rõ bước và lý do thất bại.
+- Stop steps that depend on the failed result.
+- Still collect generated logs and reports.
+- Preserve the failed status.
+- Not publish artifacts as qualifying releases.
+- Clearly record the failed step and reason.
 
-## 19. Ghi nhớ
+## 19. Takeaways
 
-- CI pipeline nên thể hiện rõ checkout, chuẩn bị môi trường, build/kiểm chứng và thu thập kết quả.
-- Checkout cần lấy đúng commit và các thành phần phụ như submodule hoặc Git LFS nếu dự án dùng.
-- JDK, build tool, plugin và môi trường runner phải được kiểm soát.
-- Maven Wrapper và Gradle Wrapper giúp cố định build tool version.
-- Dependency cache, build cache, log, report và artifact là các loại dữ liệu khác nhau.
-- Chọn task hoặc lifecycle phù hợp; build pass không chứng minh những kiểm tra chưa chạy đã đạt.
-- Thu thập test report kể cả khi pipeline thất bại, nhưng giữ trạng thái pipeline failed.
-- Chỉ upload release artifact khi các điều kiện bắt buộc đạt.
-- Artifact nên gắn với commit SHA, job ID, version và checksum.
-- Không đưa secret vào source, log, report hoặc artifact.
-- Workspace giữa các job không tự chia sẻ file; cần cơ chế artifact transfer.
-- Pipeline pull request, main và release có thể có quyền và bước khác nhau.
-- Kết quả CI cần đủ thông tin để truy vết và tái lập.
+- A CI pipeline should explicitly express checkout, environment setup, build/verification, and result collection.
+- Checkout must retrieve the exact commit and secondary components such as submodules or Git LFS if used by the project.
+- JDK, build tool, plugins, and runner environment must be controlled.
+- Maven Wrapper and Gradle Wrapper pin the build tool version.
+- Dependency caches, build caches, logs, reports, and artifacts are distinct data types.
+- Choose the appropriate task or lifecycle; a passing build does not prove unrun checks passed.
+- Collect test reports even when the pipeline fails, while keeping the pipeline status failed.
+- Upload release artifacts only when mandatory conditions pass.
+- Artifacts should be tied to commit SHA, job ID, version, and checksum.
+- Never place secrets in source, logs, reports, or artifacts.
+- Workspaces across jobs do not automatically share files; an artifact transfer mechanism is needed.
+- Pull request, main, and release pipelines can have different permissions and steps.
+- CI results must contain enough information for traceability and reproducibility.
 
-## 20. Tự kiểm tra
+## 20. Self-Check
 
-1. Bốn giai đoạn chính của một chuỗi CI Java là gì?
-2. Vì sao cần ghi lại commit SHA thay vì chỉ branch name?
-3. Khi nào shallow checkout có thể gây lỗi?
-4. JDK chạy build tool khác Java toolchain ở điểm nào?
-5. Wrapper giúp kiểm soát thành phần nào và không kiểm soát thành phần nào?
-6. Dependency cache khác build cache ra sao?
-7. Gradle check/build và Maven verify có mục tiêu gì?
-8. Vì sao cần thu thập test report ngay cả khi pipeline thất bại?
-9. Khi nào artifact ứng dụng được phép upload như đầu ra đạt yêu cầu?
-10. Vì sao job sau không tự thấy file được tạo trong workspace của job trước?
-11. Metadata nào giúp truy vết một artifact về đúng source commit?
-12. Làm thế nào để tránh secret xuất hiện trong log và artifact?
-13. Pipeline pull request khác pipeline release ở những điểm nào?
-14. Nếu test fail nhưng report upload thành công, trạng thái cuối của pipeline nên là gì?
+1. What are the four main stages of a Java CI pipeline?
+2. Why record the commit SHA instead of only the branch name?
+3. When can a shallow checkout cause errors?
+4. How does the JDK running the build tool differ from the Java toolchain?
+5. Which components do Wrappers control and which do they not?
+6. How does a dependency cache differ from a build cache?
+7. What are the goals of Gradle `check`/`build` and Maven `verify`?
+8. Why collect test reports even when a pipeline fails?
+9. When is an application artifact allowed to be uploaded as a qualifying output?
+10. Why does a downstream job not automatically see files created in an upstream job's workspace?
+11. Which metadata helps trace an artifact back to the exact source commit?
+12. How can you prevent secrets from appearing in logs and artifacts?
+13. In what ways do pull request pipelines differ from release pipelines?
+14. If tests fail but report upload succeeds, what should the final pipeline status be?
 
-Khi có thể theo dõi một revision từ lúc checkout, chuẩn bị đúng môi trường, chạy đầy đủ bước build và kiểm chứng, rồi thu thập report cùng artifact có metadata rõ ràng, bạn đã nắm được cấu trúc cơ bản của một chuỗi CI Java đáng tin cậy.
-
+When you can trace a revision from checkout, through proper environment setup, running full build and verification steps, to collecting reports and clearly metadata-tagged artifacts, you understand the foundational structure of a reliable Java CI pipeline.

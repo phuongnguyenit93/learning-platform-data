@@ -1,36 +1,36 @@
-# Cho rằng chuyển sang bất đồng bộ sẽ tự giải quyết tính nhất quán
+# Assuming Going Asynchronous Automatically Solves Consistency
 
-> **Chủ đề:** Software Design Architecture → System Architecture → Microservices → Sai lầm thiết kế.
+> **Topic:** Software Design Architecture → System Architecture → Microservices → Design Pitfalls.
 >
-> **Thông điệp:** Chuyển một lời gọi đồng bộ thành message hoặc event có thể giảm sự phụ thuộc về thời gian giữa producer và consumer, hấp thụ tải và giúp các thành phần tiếp tục hoạt động khi một consumer tạm thời gián đoạn. Nhưng **bất đồng bộ không tự làm dữ liệu nhất quán, không loại bỏ race condition, không bảo đảm đúng thứ tự, không ngăn duplicate và không biến nhiều database thành một transaction nguyên tử**. Nó thay đổi cách hệ thống phối hợp; vì vậy phải thiết kế rõ semantics, trạng thái trung gian, delivery guarantees, idempotency, ordering, reconciliation và trải nghiệm người dùng.
+> **Key message:** Turning a synchronous call into a message or event can reduce temporal coupling between producer and consumer, absorb traffic spikes, and let components keep operating when a consumer is temporarily unavailable. However, **asynchrony does not automatically make data consistent, eliminate race conditions, guarantee ordering, prevent duplicates, or turn multiple databases into an atomic transaction**. It changes how the system coordinates; therefore, you must explicitly design semantics, intermediate states, delivery guarantees, idempotency, ordering, reconciliation, and user experience.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt synchronous request/response, asynchronous command, domain event, message queue, event stream và background job.
-2. Giải thích vì sao asynchronous communication thường tạo hoặc làm lộ ra eventual consistency, nhưng không tự bảo đảm tính nhất quán nghiệp vụ.
-3. Phân biệt consistency, atomicity, isolation, durability, ordering, delivery semantics và freshness.
-4. Nhận diện duplicate delivery, out-of-order events, lost updates, stale reads, concurrent writes và partial failures.
-5. Thiết kế consumer idempotent và version-aware để xử lý message lặp hoặc đến trễ.
-6. Sử dụng transactional outbox/inbox để giảm lỗi giữa commit database và publish/consume event.
-7. Chọn partition key, aggregate version, sequence và concurrency control theo business invariant.
-8. Thiết kế saga/orchestration/choreography và compensating actions cho workflow nhiều service.
-9. Định nghĩa read-your-writes, monotonic reads, freshness SLO và trạng thái PENDING/UNKNOWN/COMPLETED cho sản phẩm.
-10. Biết khi nào cần request/response, khi nào event/queue phù hợp và khi nào nên kết hợp cả hai.
-11. Kiểm chứng bằng fault injection, replay, concurrency tests, reconciliation và telemetry.
-12. Tránh các tuyên bố thiếu chính xác như “Kafka bảo đảm exactly-once cho toàn bộ hệ thống” hoặc “event đã được publish nghĩa là mọi service đã cập nhật”.
+1. Distinguish synchronous request/response, asynchronous commands, domain events, message queues, event streams, and background jobs.
+2. Explain why asynchronous communication often introduces or exposes eventual consistency, without automatically guaranteeing business consistency.
+3. Distinguish consistency, atomicity, isolation, durability, ordering, delivery semantics, and freshness.
+4. Identify duplicate delivery, out-of-order events, lost updates, stale reads, concurrent writes, and partial failures.
+5. Design idempotent and version-aware consumers to handle repeated or late messages.
+6. Use transactional outbox/inbox to close failure gaps between database commits and event publishing/consuming.
+7. Choose partition keys, aggregate versions, sequences, and concurrency controls aligned with business invariants.
+8. Design sagas/orchestration/choreography and compensating actions for multi-service workflows.
+9. Define read-your-writes, monotonic reads, freshness SLOs, and `PENDING`/`UNKNOWN`/`COMPLETED` states for products.
+10. Know when request/response is required, when events/queues fit, and when to combine both.
+11. Verify correctness using fault injection, replay, concurrency tests, reconciliation, and telemetry.
+12. Avoid inaccurate claims such as "Kafka guarantees system-wide exactly-once" or "publishing an event means all services are updated."
 
-Các đoạn mã, thời gian, ngưỡng và số liệu trong bài là ví dụ. Delivery semantics thực tế phải dựa trên broker, database, connector, cấu hình và cách ứng dụng sử dụng chúng.
+Code snippets, durations, thresholds, and numbers in this lesson are examples. Actual delivery semantics depend on your broker, database, connectors, configuration, and how the application uses them.
 
-## 2. Sai lầm: dùng message queue là dữ liệu sẽ tự nhất quán
+## 2. The Pitfall: Thinking a Message Queue Makes Data Consistent on Its Own
 
-Xét luồng đặt hàng:
+Consider an order placement flow:
 
 ~~~text
 Order Service
    │
-   ├── ghi Order DB
+   ├── write Order DB
    │
    └── publish OrderCreated
               │
@@ -44,199 +44,199 @@ Order Service
          Inventory DB
 ~~~
 
-Đội phát triển thay lời gọi HTTP trực tiếp từ Order sang Inventory bằng event OrderCreated. Order API trả về nhanh hơn, producer không phải đợi Inventory và broker có thể giữ message khi consumer offline.
+The team replaces a direct HTTP call from Order to Inventory with an `OrderCreated` event. The Order API responds faster, the producer does not wait for Inventory, and the broker buffers messages when the consumer is offline.
 
-Nhưng nhiều câu hỏi mới xuất hiện:
+Yet new questions arise:
 
-- Order DB commit thành công nhưng publish event thất bại thì sao?
-- Broker gửi event hai lần thì Inventory có reserve hàng hai lần không?
-- Event của Order version 8 đến sau version 9 thì consumer xử lý thế nào?
-- Inventory xử lý xong nhưng crash trước khi ack thì sao?
-- Order đã báo thành công cho người dùng nhưng reservation chưa hoàn tất thì UI hiển thị gì?
-- Hai checkout đồng thời cùng mua SKU cuối cùng thì ai quyết định còn hàng?
-- Consumer lag 20 phút, dữ liệu tồn kho trên màn hình có được coi là hiện tại không?
-- Một event bị đưa vào dead-letter queue thì workflow có tự hoàn thành không?
+- What if the Order DB commit succeeds, but publishing the event fails?
+- If the broker delivers the event twice, does Inventory reserve stock twice?
+- If Order version 8 arrives after version 9, how does the consumer handle it?
+- What if Inventory finishes processing and crashes before sending an ack?
+- If Order reported success to the user while reservation is incomplete, what does the UI display?
+- If two concurrent checkouts buy the last SKU, who decides availability?
+- If consumer lag hits 20 minutes, is on-screen inventory data considered current?
+- If an event lands in a dead-letter queue, does the workflow complete by itself?
 
-**Bất đồng bộ giải quyết một phần coupling về thời gian.** Nó không tự trả lời những câu hỏi về tính đúng đắn và trạng thái nghiệp vụ.
+**Asynchrony partially solves temporal coupling.** It does not automatically answer questions of correctness and business state.
 
-## 3. Phân biệt các khái niệm dễ bị trộn lẫn
+## 3. Distinguishing Easily Confused Concepts
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Synchronous | Caller chờ response trong cùng interaction | Order gọi Payment API |
-| Asynchronous | Caller gửi công việc/message và tiếp tục; kết quả đến sau hoặc được truy vấn | Order phát OrderCreated |
-| Atomicity | Một nhóm thay đổi cùng thành công hoặc cùng thất bại trong transaction boundary | Update Order + insert Outbox |
-| Consistency | Trạng thái trước/sau tuân thủ invariants và rules đã định nghĩa | Không bán vượt tồn kho |
-| Isolation | Các thao tác đồng thời không tạo trạng thái sai theo isolation rules | Hai checkout tranh SKU cuối |
-| Durability | Commit được giữ theo guarantees của storage | DB transaction đã commit |
-| Delivery guarantee | Broker/consumer có thể nhận và xử lý message theo semantics nào | At-least-once |
-| Ordering | Những message nào được bảo đảm thứ tự và trong phạm vi nào | Theo partition/key |
-| Idempotency | Lặp cùng một operation không tạo thêm tác động nghiệp vụ | Cùng payment idempotency key |
-| Freshness | Dữ liệu bản sao mới đến đâu so với nguồn | Projection trễ 3 giây |
-| Reconciliation | Đối chiếu và sửa sai lệch theo authoritative source | So khớp Payment với Order |
+| Synchronous | Caller waits for response within the same interaction | Order calls Payment API |
+| Asynchronous | Caller dispatches work/message and proceeds; outcome arrives later or is queried | Order emits `OrderCreated` |
+| Atomicity | A group of changes all succeed or all fail within a transaction boundary | Update Order + insert Outbox |
+| Consistency | Before/after state obeys defined invariants and rules | Never sell beyond stock |
+| Isolation | Concurrent operations do not produce invalid states per isolation rules | Two checkouts racing for the last SKU |
+| Durability | Committed changes survive per storage guarantees | Committed DB transaction |
+| Delivery guarantee | Semantics under which broker/consumer may receive and process messages | At-least-once |
+| Ordering | Which messages have guaranteed order and within what scope | Per partition/key |
+| Idempotency | Repeating the same operation produces no extra business effect | Same payment idempotency key |
+| Freshness | How up to date a replica is compared to the source | Projection lagging 3 seconds |
+| Reconciliation | Comparing and repairing discrepancies against the authoritative source | Matching Payment against Order |
 
-Một hệ thống có thể truyền message đúng một lần theo một phạm vi kỹ thuật mà vẫn có business data sai. Ngược lại, một hệ thống nhận message nhiều lần vẫn có thể giữ kết quả nghiệp vụ đúng nếu consumer idempotent.
+A system can deliver a message once within one technical scope and still end up with corrupted business data. Conversely, a system that delivers messages multiple times can maintain accurate business outcomes if consumers are idempotent.
 
-## 4. Synchronous cũng không tự bảo đảm consistency
+## 4. Synchronous Does Not Guarantee Consistency Either
 
-Một hiểu nhầm khác là đồng bộ luôn nhất quán còn bất đồng bộ mới gây eventual consistency.
+Another misconception is that synchronous calls are always consistent while only asynchronous calls bring eventual consistency.
 
-Ví dụ:
+Example:
 
 ~~~text
 Order ──HTTP──► Payment
    │                │
    │                └── Payment DB commit
    │
-   └── timeout trước khi nhận response
+   └── timeout before receiving response
 ~~~
 
-Payment có thể đã authorize thành công nhưng response bị mất trên mạng. Order không biết giao dịch đã thành công hay chưa. Nếu retry không có idempotency, có thể tạo authorization thứ hai.
+Payment may have authorized successfully while the response was lost on the network. Order does not know whether the transaction succeeded. Retrying without idempotency can create a second authorization.
 
-HTTP response thành công cũng không bảo đảm Order DB và Payment DB cùng commit nguyên tử. Nếu Payment trả 200 rồi Order crash trước khi lưu trạng thái, hai hệ thống vẫn lệch.
+A successful HTTP response does not guarantee Order DB and Payment DB committed atomically either. If Payment returns 200 and Order crashes before saving state, the two systems still diverge.
 
-**Synchronous giúp caller nhận phản hồi ngay**, nhưng không tạo distributed transaction hoặc atomic commit qua nhiều service. Tính đúng đắn phụ thuộc vào transaction boundary, idempotency, state machine và recovery.
+**Synchronous calls give the caller immediate feedback**, yet they do not create a distributed transaction or atomic commit across services. Correctness depends on transaction boundaries, idempotency, state machines, and recovery.
 
-## 5. Eventual consistency thực sự có nghĩa gì?
+## 5. What Does Eventual Consistency Actually Mean?
 
-**Eventual consistency** là mô hình trong đó các bản sao có thể tạm thời khác nhau sau một thay đổi, nhưng nếu không có thay đổi mới và quá trình truyền/áp dụng tiếp tục thành công, chúng sẽ hội tụ về trạng thái phù hợp.
+**Eventual consistency** is a model in which replicas may temporarily differ after a change, yet if no new changes arrive and propagation/application continues successfully, they converge to an appropriate state.
 
-Ví dụ:
+Example:
 
 ~~~text
 t0: Customer DB: email = old@example.test
-t1: Customer đổi email thành new@example.test
-t2: Event được publish
-t3: Notification nhận event
-t4: Notification projection cập nhật email mới
+t1: Customer changes email to new@example.test
+t2: Event is published
+t3: Notification receives event
+t4: Notification projection updates to new email
 ~~~
 
-Trong khoảng t1–t4:
+Between `t1` and `t4`:
 
-- Customer API trả email mới.
-- Notification projection có thể vẫn chứa email cũ.
-- Search hoặc Analytics có thể cập nhật ở thời điểm khác.
+- Customer API returns the new email.
+- Notification's projection may still hold the old email.
+- Search or Analytics may update at different times.
 
-Đây có thể là trạng thái được thiết kế chấp nhận nếu consumer biết dữ liệu có thể stale và hành vi nghiệp vụ phù hợp.
+This is an acceptable designed state if consumers know data can be stale and business behavior accounts for it.
 
-### 5.1. Eventually cần điều kiện và giới hạn
+### 5.1. "Eventually" requires conditions and bounds
 
-Không thể chỉ nói “rồi dữ liệu sẽ nhất quán”. Phải xác định:
+You cannot simply say "data will become consistent eventually." Specify:
 
-- Producer có phát event bền vững không?
-- Broker có giữ message đủ lâu không?
-- Consumer có hoạt động trở lại không?
-- Poison message có bị mắc ở retry/DLQ không?
-- Schema có còn tương thích không?
-- Consumer có áp dụng event thành công không?
-- Có event bị bỏ qua do offset/checkpoint sai không?
-- Có ai tiếp tục ghi đè bằng nguồn cũ không?
-- Có quy trình replay/reconciliation không?
+- Does the producer emit events durably?
+- Does the broker retain messages long enough?
+- Will the consumer recover and resume?
+- Can poison messages get stuck in retries/DLQ?
+- Are schemas still compatible?
+- Can the consumer apply the event successfully?
+- Could events be skipped due to bad offsets/checkpoints?
+- Could something else overwrite with stale data?
+- Is there a replay/reconciliation process?
 
-Nếu một message bị dead-letter vĩnh viễn và không có người xử lý, dữ liệu **không tự hội tụ**.
+If a message sits in a dead-letter queue forever with nobody acting on it, data **never converges automatically**.
 
-### 5.2. Định nghĩa convergence theo nghiệp vụ
+### 5.2. Defining convergence by business semantics
 
-Không phải mọi bản sao phải có byte giống nhau. Order snapshot giá tại thời điểm checkout khác Catalog price hiện tại là hợp lệ. Customer projection có thể chỉ chứa contact reference, trong khi nguồn có đầy đủ profile.
+Not every replica must match byte-for-byte. Order's price snapshot at checkout legitimately differs from Catalog's current price. A Customer projection might store only a contact reference while the source holds the full profile.
 
-Hội tụ có nghĩa các bản sao phản ánh đúng semantics, version và freshness đã thỏa thuận.
+Convergence means replicas reflect the agreed semantics, versions, and freshness.
 
-## 6. Message broker bảo đảm điều gì?
+## 6. What Do Message Brokers Guarantee?
 
-Broker thường cung cấp các cơ chế:
+Brokers typically provide:
 
-- Buffer message khi consumer chậm hoặc tạm offline.
-- Acknowledgement/offset.
-- Retry hoặc redelivery theo cấu hình.
-- Persistence/replication theo durability settings.
-- Partitioning và ordering trong phạm vi nhất định.
-- Consumer groups hoặc subscriptions.
-- Dead-letter handling tùy sản phẩm/cấu hình.
-- Retention/replay với event streaming.
+- Message buffering when consumers are slow or temporarily offline.
+- Acknowledgements and offsets.
+- Configurable retries or redelivery.
+- Persistence and replication per durability settings.
+- Partitioning and ordering within defined scopes.
+- Consumer groups or subscriptions.
+- Dead-letter handling depending on product/configuration.
+- Retention and replay for event streaming.
 
-Broker không tự bảo đảm:
+Brokers do not automatically guarantee:
 
-- Producer đã commit database cùng với publish.
-- Consumer xử lý business logic thành công.
-- Consumer không tạo duplicate side effects.
-- Nhiều database commit nguyên tử.
-- Events luôn đến đúng thứ tự toàn cục.
-- Consumer áp dụng event mới nhất.
-- Projection phản ánh đúng nghiệp vụ.
-- Mọi message được xử lý trong deadline mong muốn.
+- That the producer committed its database alongside publishing.
+- That consumers execute business logic successfully.
+- That consumers avoid duplicate side effects.
+- Atomic commits across multiple databases.
+- Global ordering across all events.
+- That consumers apply the newest event.
+- That projections remain business-accurate.
+- That every message finishes within desired deadlines.
 
-### 6.1. Acknowledgement khác business completion
+### 6.1. Acknowledgement differs from business completion
 
-Consumer có thể ack sau khi lưu một message vào local processing queue, nhưng business action còn chưa hoàn tất. Cần quy định ack tại boundary nào và trạng thái nào được coi là processed.
+A consumer might acknowledge a message after putting it into a local processing queue before the business action finishes. Define the exact boundary for acknowledgement and what constitutes processed state.
 
-### 6.2. Producer confirmation khác consumer completion
+### 6.2. Producer confirmation differs from consumer completion
 
-Publisher confirm cho biết broker đã nhận/persist message theo guarantee của broker. Nó không nói Notification, Inventory hoặc Analytics đã xử lý xong.
+A publisher confirm indicates the broker received/persisted the message per broker guarantees. It does not mean Notification, Inventory, or Analytics have finished processing it.
 
-### 6.3. Broker durability cần cấu hình đúng
+### 6.3. Broker durability requires proper configuration
 
-Replication factor, acknowledgements, persistence, quorum, retention, disk capacity và failure recovery đều ảnh hưởng. Không thể nói “đã dùng Kafka/RabbitMQ nên message không mất” mà bỏ qua cấu hình và failure modes.
+Replication factors, acknowledgements, persistence, quorums, retention, disk capacity, and failure recovery all matter. Never claim "we use Kafka/RabbitMQ so messages cannot be lost" while ignoring configuration and failure modes.
 
-## 7. Delivery semantics: at-most-once, at-least-once và exactly-once
+## 7. Delivery Semantics: At-Most-Once, At-Least-Once, and Exactly-Once
 
 ### 7.1. At-most-once
 
-Message có thể được xử lý không quá một lần, nhưng có thể mất nếu failure xảy ra ở một số thời điểm.
+A message is processed at most one time, but can be lost if failures strike in certain windows.
 
-Ưu điểm: tránh duplicate theo semantics đã chọn. Nhược điểm: có thể bỏ lỡ công việc.
+Advantage: avoids duplicates under the chosen semantics. Drawback: work can be dropped.
 
-Phù hợp với một số telemetry/notification không critical hoặc dữ liệu có thể tái tạo, nếu business chấp nhận loss.
+Suitable for non-critical telemetry/notifications or regenerable data where the business accepts loss.
 
 ### 7.2. At-least-once
 
-Message được retry/redeliver cho tới khi được xác nhận theo policy, nhưng consumer có thể nhận nhiều lần.
+Messages are retried/redelivered until acknowledged per policy, meaning consumers may receive them more than once.
 
-Ưu điểm: giảm nguy cơ mất message khi lỗi tạm thời. Nhược điểm: cần idempotency/dedup.
+Advantage: reduces message loss on transient failures. Drawback: requires idempotency/deduplication.
 
-Đây là mô hình thường gặp trong hệ thống phân tán thực tế.
+This is the typical model in real-world distributed systems.
 
 ### 7.3. Exactly-once
 
-“Exactly-once” chỉ có ý nghĩa khi nói rõ **phạm vi**: broker processing, transactional consume-produce trong một hệ sinh thái, hay business side effect xuyên database/provider.
+"Exactly-once" is meaningful only when stating the **scope**: broker processing, transactional consume-produce within one ecosystem, or business side effects across databases and external providers.
 
-Ví dụ một broker có transaction semantics cho consume và produce trong cùng hệ thống không tự làm cho lệnh trừ tiền ở external provider chỉ chạy đúng một lần. Cần idempotency key và contract phía provider.
+For example, a broker offering transactional consume-and-produce within its own cluster does not make a charge call to an external payment provider execute only once. You still need idempotency keys and provider-side contracts.
 
-### 7.4. Bảng so sánh
+### 7.4. Comparison table
 
-| Guarantee | Có thể mất message? | Có thể duplicate? | Yêu cầu consumer |
+| Guarantee | Can lose messages? | Can duplicate? | Consumer requirement |
 | --- | --- | --- | --- |
-| At-most-once | Có, tùy failure window | Theo semantics không redeliver | Chấp nhận loss hoặc có nguồn tái tạo |
-| At-least-once | Giảm nguy cơ mất qua retry, tùy retention/config | Có | Idempotency/dedup |
-| Exactly-once trong phạm vi broker | Theo transaction/durability guarantees cụ thể | Có thể không lặp trong phạm vi đó | Tuân thủ transaction/offset protocol |
-| Business exactly-once end-to-end | Không thể mặc định suy ra từ broker | Không thể mặc định suy ra | Domain idempotency, durable state, reconciliation |
+| At-most-once | Yes, depending on failure windows | No redelivery per semantics | Tolerate loss or have rebuild source |
+| At-least-once | Minimized via retries, depending on retention/config | Yes | Idempotency/deduplication |
+| Broker-scoped exactly-once | Subject to specific transaction/durability guarantees | No duplicates within that scope | Follow transaction/offset protocol |
+| End-to-end business exactly-once | Cannot be inferred solely from the broker | Cannot be inferred solely | Domain idempotency, durable state, reconciliation |
 
-## 8. Duplicate delivery và idempotency
+## 8. Duplicate Delivery and Idempotency
 
-Một tình huống phổ biến:
+A common scenario:
 
 ~~~text
-1. Consumer nhận PaymentAuthorized
-2. Consumer cập nhật Order DB thành PAID
-3. Consumer crash trước khi ack
-4. Broker gửi lại PaymentAuthorized
-5. Consumer xử lý lần nữa
+1. Consumer receives PaymentAuthorized
+2. Consumer updates Order DB to PAID
+3. Consumer crashes before ACK
+4. Broker redelivers PaymentAuthorized
+5. Consumer processes again
 ~~~
 
-Nếu lần xử lý thứ hai gửi thêm email, tạo thêm invoice hoặc trừ thêm tồn kho, hệ thống có duplicate side effect.
+If the second run sends another email, generates a second invoice, or deducts stock again, the system produces duplicate side effects.
 
-### 8.1. Idempotent operation
+### 8.1. Idempotent operations
 
-Một operation idempotent có kết quả nghiệp vụ tương đương khi được thực hiện lặp với cùng identity/input theo contract.
+An idempotent operation yields an equivalent business result when repeated with the same identity/input per contract.
 
-Ví dụ:
+Examples:
 
-- setOrderPaymentState(PAID, paymentId) có thể idempotent nếu kiểm tra version và payment reference.
-- incrementStockReservedBy(1) không idempotent nếu thực hiện lại.
-- reserve(orderId, sku, qty) có thể idempotent nếu owner enforce unique reservation key.
+- `setOrderPaymentState(PAID, paymentId)` can be idempotent if checking version and payment reference.
+- `incrementStockReservedBy(1)` is not idempotent if executed again.
+- `reserve(orderId, sku, qty)` can be idempotent if the owner enforces a unique reservation key.
 
-### 8.2. Dùng event ID để deduplicate
+### 8.2. Using event IDs for deduplication
 
-Ví dụ bảng inbox:
+Example inbox table:
 
 ~~~sql
 CREATE TABLE processed_messages (
@@ -247,9 +247,9 @@ CREATE TABLE processed_messages (
 );
 ~~~
 
-Consumer lưu message ID đã xử lý. Unique constraint giúp hai worker đồng thời không cùng ghi nhận một message như mới, nhưng **dedup record và business update phải được commit nguyên tử**.
+The consumer records processed message IDs. The unique constraint stops two concurrent workers from treating the same message as new, provided **the dedup record and business update commit atomically**.
 
-### 8.3. Transaction local cho dedup và side effect
+### 8.3. Local transaction for dedup and side effects
 
 ~~~text
 BEGIN
@@ -261,21 +261,21 @@ COMMIT
 ACK message
 ~~~
 
-Nếu transaction rollback, message có thể được redelivered và xử lý lại. Nếu transaction commit nhưng ack thất bại, lần nhận tiếp theo bị dedup. Outbox tách việc gửi side effect ra khỏi local transaction.
+If the transaction rolls back, the message can be redelivered and reprocessed. If the transaction commits and the ack fails, the next delivery gets deduplicated. The outbox decouples emitting downstream side effects from the local transaction.
 
 ### 8.4. Dedup retention
 
-Không xóa processed-message records quá sớm nếu broker có thể replay message cũ. Retention phải liên quan tới message retention, replay windows, business idempotency và chi phí storage.
+Do not purge `processed_messages` records too early if the broker can replay older messages. Retention must align with message retention, replay windows, business idempotency, and storage cost.
 
-### 8.5. Idempotency key tại domain owner
+### 8.5. Idempotency keys at the domain owner
 
-Với Payment API, caller gửi idempotency key ổn định cho một business attempt. Payment Service lưu key và kết quả; retry cùng key trả lại kết quả đã có thay vì tạo giao dịch mới.
+For a Payment API, the caller sends a stable idempotency key for a business attempt. Payment Service stores the key and outcome; retries with the same key return the stored result instead of creating a new charge.
 
-Key phải có scope, retention và conflict semantics rõ. Không tạo key mới mỗi lần retry.
+Keys must have clear scope, retention, and conflict semantics. Never generate a fresh key on each retry.
 
-## 9. Ordering: message đến sau chưa chắc mới hơn
+## 9. Ordering: Later Arrival Does Not Mean Newer Data
 
-Giả sử một Customer thay đổi trạng thái:
+Suppose a Customer changes state:
 
 ~~~text
 Version 7: email = old@example.test
@@ -283,19 +283,19 @@ Version 8: email = new@example.test
 Version 9: emailVerified = true
 ~~~
 
-Consumer nhận theo thứ tự 9, 8, 7 vì retry hoặc nhiều partitions. Nếu áp dụng mù, projection có thể quay lại email cũ.
+A consumer receives them in order `9, 8, 7` due to retries or multiple partitions. Applying them blindly reverts the projection to the old email.
 
-### 9.1. Không có global ordering mặc định
+### 9.1. No global ordering by default
 
-Broker thường chỉ cung cấp ordering trong một phạm vi cụ thể như partition hoặc queue, phụ thuộc cấu hình và consumer concurrency. Nhiều partitions có thể xử lý song song và không có một thứ tự toàn cục giữa tất cả keys.
+Brokers usually guarantee order only within a scope such as a partition or queue, depending on configuration and consumer concurrency. Multiple partitions process in parallel with no global order across all keys.
 
-### 9.2. Partition key
+### 9.2. Partition keys
 
-Nếu cần thứ tự cho một aggregate, thường dùng aggregate ID làm key để các event của cùng aggregate đi vào cùng partition (tùy broker). Điều này vẫn cần kiểm tra producer concurrency, retries và consumer processing order.
+If per-aggregate ordering is needed, use the aggregate ID as the partition key so events for that aggregate land in the same partition (broker permitting). You still must check producer concurrency, retries, and consumer processing order.
 
-### 9.3. Aggregate version
+### 9.3. Aggregate versions
 
-Event mang version tăng dần:
+Events carry monotonically increasing versions:
 
 ~~~json
 {
@@ -306,35 +306,35 @@ Event mang version tăng dần:
 }
 ~~~
 
-Consumer có thể:
+Consumers can:
 
-- Áp dụng nếu version lớn hơn version hiện tại và semantics cho phép.
-- Bỏ qua duplicate/cũ.
-- Buffer hoặc retry nếu thiếu version trước đó mà business cần đầy đủ transition.
-- Gọi owner API hoặc rebuild projection khi phát hiện gap.
+- Apply if version exceeds current version and semantics permit.
+- Ignore duplicates/older versions.
+- Buffer or retry if an earlier version is missing and the business requires every transition.
+- Query the owner API or rebuild the projection when detecting a gap.
 
-Không phải mọi projection đều cần xử lý tất cả transition; một số chỉ cần latest state. Nhưng điều đó phải là quyết định rõ.
+Not every projection needs every transition; some only need latest state. Make that an explicit decision.
 
-### 9.4. Version không thay thế concurrency control
+### 9.4. Versions do not replace concurrency control
 
-Hai command cùng đọc version 7 và cùng ghi version 8 có thể race. Owner cần optimistic locking, compare-and-set, serializable transaction hoặc cơ chế khóa phù hợp.
+Two commands both reading version 7 and attempting to write version 8 can race. The owner needs optimistic locking, compare-and-set, serializable transactions, or appropriate locks.
 
-## 10. Lost update và concurrent writes
+## 10. Lost Updates and Concurrent Writes
 
-Hai consumer xử lý cùng một entity:
+Two consumers handle the same entity:
 
 ~~~text
-Consumer A đọc balance = 100
-Consumer B đọc balance = 100
-Consumer A ghi balance = 90
-Consumer B ghi balance = 80
+Consumer A reads balance = 100
+Consumer B reads balance = 100
+Consumer A writes balance = 90
+Consumer B writes balance = 80
 ~~~
 
-Nếu B tính dựa trên dữ liệu cũ, cập nhật của A có thể bị ghi đè. Bất đồng bộ có thể làm concurrency tăng vì nhiều message được xử lý song song.
+Because B calculated on stale data, A's update is overwritten. Asynchrony often increases concurrency since many messages execute in parallel.
 
 ### 10.1. Optimistic concurrency
 
-Dùng version:
+Use a version check:
 
 ~~~sql
 UPDATE accounts
@@ -344,15 +344,15 @@ WHERE account_id = :id
   AND version = :expected_version;
 ~~~
 
-Nếu số rows updated bằng 0, dữ liệu đã đổi; cần đọc lại và áp dụng lại business rule hoặc từ chối command.
+If zero rows updated, the data changed; re-read and re-apply the business rule or reject the command.
 
 ### 10.2. Pessimistic locking
 
-Có thể khóa row/aggregate trong transaction ngắn khi invariant cần tuần tự hóa. Cần tránh giữ lock trong khi gọi remote service hoặc chờ message vì có thể tạo contention/deadlock.
+Rows/aggregates can be locked inside short transactions when invariants require serialization. Avoid holding locks across remote calls or message waits, as this creates contention and deadlocks.
 
-### 10.3. Atomic conditional update
+### 10.3. Atomic conditional updates
 
-Một số invariant có thể enforce trong DB:
+Some invariants can be enforced directly in the DB:
 
 ~~~sql
 UPDATE inventory
@@ -361,15 +361,15 @@ WHERE sku = :sku
   AND available >= :qty;
 ~~~
 
-Kiểm tra row count để biết reservation thành công. DB transaction là nơi quyết định authoritative quantity; event chỉ thông báo kết quả sau commit.
+Inspect the updated row count to determine whether the reservation succeeded. The DB transaction decides authoritative quantity; events merely announce the outcome after commit.
 
-### 10.4. Serialize theo aggregate
+### 10.4. Serialize per aggregate
 
-Một partition/queue per key hoặc actor-like processing có thể tuần tự hóa updates cho cùng aggregate. Cần cân bằng throughput và hot keys; partitioning không thay business validation.
+A partition/queue per key or actor-style processing can serialize updates for the same aggregate. Balance throughput against hot keys; partitioning never replaces business validation.
 
-## 11. Transactional outbox: không để DB commit và publish rời nhau
+## 11. Transactional Outbox: Never Separate DB Commits from Publishing
 
-Lỗi kinh điển:
+Classic bug:
 
 ~~~text
 Application:
@@ -378,11 +378,11 @@ Application:
   3. Publish OrderConfirmed
 ~~~
 
-Nếu bước 2 thành công nhưng bước 3 lỗi, database có trạng thái mới mà consumers không biết. Nếu publish trước rồi DB rollback, consumers thấy event cho thay đổi chưa từng commit.
+If step 2 succeeds and step 3 fails, the database holds new state unknown to consumers. If publishing happens first and the DB rolls back, consumers see an event for a change that never committed.
 
 ### 11.1. Outbox pattern
 
-Trong cùng một local DB transaction:
+Inside one local DB transaction:
 
 ~~~text
 BEGIN
@@ -391,7 +391,7 @@ BEGIN
 COMMIT
 ~~~
 
-Sau đó một publisher đọc outbox và gửi message:
+Then a publisher reads the outbox and dispatches messages:
 
 ~~~text
 Order DB + Outbox
@@ -406,34 +406,34 @@ Broker
 Consumers
 ~~~
 
-### 11.2. Điều outbox giải quyết
+### 11.2. What the outbox solves
 
-- Business state và intent-to-publish được commit nguyên tử trong một database.
-- Nếu publisher offline, outbox vẫn còn để gửi sau.
-- Có thể retry publish.
-- Có audit/recovery path cho event chưa gửi.
+- Business state and intent-to-publish commit atomically inside one database.
+- If the publisher is offline, the outbox retains events to send later.
+- Publishing can be retried safely.
+- Provides an audit/recovery path for unsent events.
 
-### 11.3. Điều outbox không giải quyết
+### 11.3. What the outbox does not solve
 
-- Publisher có thể gửi trùng nếu crash sau send trước khi đánh dấu published.
-- Consumer có thể lỗi hoặc xử lý sai event.
-- Broker/consumer ordering không tự được giải quyết.
-- Nhiều databases vẫn không có một transaction chung.
-- Event payload vẫn có thể sai semantics.
+- The publisher can emit duplicates if it crashes after sending and before marking published.
+- Consumers can fail or misprocess events.
+- Broker/consumer ordering is not solved automatically.
+- Multiple databases still lack a single shared transaction.
+- Event payloads can still carry flawed semantics.
 
-Consumer cần idempotency; outbox cần monitoring backlog, retry và retention.
+Consumers still need idempotency; the outbox needs monitoring for backlog, retries, and retention.
 
 ### 11.4. Outbox publisher
 
-Publisher có thể poll theo batch hoặc dùng CDC. Nếu nhiều publisher cùng đọc outbox, cần claim/locking hoặc cơ chế lease phù hợp. Không giữ transaction/row lock quá lâu khi gửi mạng.
+The publisher can poll in batches or use CDC. If multiple publisher instances read the outbox, use proper claiming/locking or leases. Avoid holding database transactions or row locks open during network sends.
 
 ### 11.5. Outbox cleanup
 
-Chỉ xóa/archival event sau khi policy đảm bảo đã publish và retention/replay requirements được đáp ứng. Cần xử lý event poison và publisher offset.
+Delete or archive outbox rows only after policy guarantees publishing succeeded and retention/replay needs are met. Handle poison events and publisher offsets explicitly.
 
-## 12. Inbox pattern: làm rõ ranh giới xử lý message
+## 12. Inbox Pattern: Clarifying Message Processing Boundaries
 
-Consumer inbox lưu message IDs đã nhận/áp dụng trong local transaction.
+A consumer inbox records received/applied message IDs inside a local transaction.
 
 ~~~text
 Broker
@@ -453,15 +453,15 @@ COMMIT
 ACK
 ~~~
 
-Inbox giúp deduplicate message và kết hợp việc ghi nhận đã xử lý với thay đổi local. Nếu consumer gọi external provider, side effect đó vẫn không nằm trong local DB transaction; cần idempotency key hoặc outbox + provider contract.
+The inbox deduplicates messages and binds recording processed status with local state changes. If the consumer calls an external provider, that side effect still sits outside the local DB transaction; pair with idempotency keys or an outbox plus provider contract.
 
-### 12.1. Inbox không thay thế business idempotency
+### 12.1. An inbox does not replace business idempotency
 
-Hai event ID khác nhau có thể đại diện cùng một business action. Ví dụ producer phát lại cùng ý nghĩa dưới một event ID mới. Cần domain key/idempotency key theo operation, không chỉ message ID.
+Two different event IDs can represent the same business action—for example, a producer re-emitting the same intent under a fresh event ID. Enforce domain/idempotency keys per operation, not solely per message ID.
 
-## 13. Saga: transaction nhiều service không tự trở thành atomic
+## 13. Sagas: Multi-Service Workflows Do Not Become Atomic Automatically
 
-Ví dụ checkout cần Order, Inventory và Payment:
+Suppose checkout spans Order, Inventory, and Payment:
 
 ~~~text
 Order: create PENDING
@@ -476,52 +476,52 @@ Payment: authorize
 Order: confirm
 ~~~
 
-Mỗi service commit transaction cục bộ. Trong thời gian workflow, trạng thái trung gian là bình thường. Nếu một bước thất bại, saga thực hiện hành động bù trừ hoặc chuyển sang trạng thái cần xử lý.
+Each service commits a local transaction. Intermediate states are normal during execution. If a step fails, the saga executes compensating actions or transitions to a state needing resolution.
 
 ### 13.1. Compensation
 
-Nếu Payment bị decline sau khi Inventory reserve:
+If Payment is declined after Inventory reserved stock:
 
-- Inventory release reservation.
-- Order chuyển PAYMENT_FAILED hoặc CANCELLED.
-- Notification gửi thông tin phù hợp.
+- Inventory releases the reservation.
+- Order transitions to `PAYMENT_FAILED` or `CANCELLED`.
+- Notification sends an appropriate message.
 
-Nếu Payment timeout và kết quả không rõ, không release stock hoặc tạo payment mới ngay một cách mù quáng. Trước tiên cần query/reconcile Payment bằng idempotency key.
+If Payment times out with an unknown outcome, do not blindly release stock or create a fresh payment immediately. Query/reconcile Payment using the idempotency key first.
 
-### 13.2. Compensation không phải rollback database
+### 13.2. Compensation is not a database rollback
 
-Rollback local transaction chỉ áp dụng trước khi transaction commit. Compensation là một hành động nghiệp vụ mới, có thể thất bại và cần retry.
+Rolling back a local transaction applies only before commit. Compensation is a new business action that can fail and require retries.
 
-Ví dụ refund là một giao dịch mới; nó không xóa được lịch sử capture.
+For example, a refund is a new transaction; it never erases the history of the capture.
 
 ### 13.3. Orchestration
 
-Một coordinator lưu workflow state, gửi commands và xử lý responses/timeouts. Ưu điểm là trạng thái process dễ nhìn và policy tập trung. Rủi ro là coordinator có thể thành bottleneck hoặc chứa quá nhiều domain logic.
+A coordinator stores workflow state, sends commands, and handles responses/timeouts. Advantage: process state is easy to inspect and policy is centralized. Risk: the coordinator can become a bottleneck or absorb too much domain logic.
 
 ### 13.4. Choreography
 
-Các service phát và tiêu thụ domain events. Ưu điểm là producer ít biết consumers. Rủi ro là workflow phân tán, khó theo dõi event cycles và điều tra trạng thái bị kẹt.
+Services emit and consume domain events. Advantage: producers know little about consumers. Risk: workflows disperse across services, making cycles and stuck states harder to trace.
 
-### 13.5. Saga cần durable state
+### 13.5. Sagas require durable state
 
-Một saga dài phải lưu:
+A long-running saga must persist:
 
-- Saga ID và business correlation.
+- Saga ID and business correlation.
 - Current step/state.
 - Command/event IDs.
-- Deadline/timeout.
-- Retry count.
+- Deadlines/timeouts.
+- Retry counts.
 - Compensation state.
-- Last error và owner.
+- Last error and owner.
 - Manual intervention status.
 
-Không giữ toàn bộ workflow chỉ trong memory của một process.
+Never keep an entire workflow solely in one process's memory.
 
-## 14. Trạng thái UNKNOWN và timeout
+## 14. The `UNKNOWN` State and Timeouts
 
-Một request timeout không chứng minh thao tác thất bại. Ví dụ Payment provider đã xử lý nhưng response bị mất.
+A request timeout does not prove an operation failed. For example, the Payment provider may have processed the charge while the response was dropped.
 
-Một state machine thực dụng:
+A practical state machine:
 
 ~~~text
 CREATED
@@ -538,92 +538,92 @@ SUBMITTED
                        └── still unknown ───────► PENDING_REVIEW
 ~~~
 
-### 14.1. Không biến UNKNOWN thành FAILED quá sớm
+### 14.1. Do not turn `UNKNOWN` into `FAILED` prematurely
 
-Nếu Order đánh dấu payment failed rồi retry với key mới, có thể charge hai lần. Giữ state UNKNOWN/PENDING cho tới khi có bằng chứng hoặc deadline/policy quyết định.
+If Order marks payment failed and retries with a new key, it may double-charge. Hold `UNKNOWN`/`PENDING` until evidence arrives or policy/deadlines resolve it.
 
-### 14.2. Query status
+### 14.2. Status queries
 
-Owner service có endpoint/operation tra cứu theo idempotency key hoặc payment reference. Đây là cách giải quyết ambiguity sau timeout, không cần giả định caller luôn nhận được response đầu tiên.
+Owner services should expose a lookup endpoint/operation by idempotency key or payment reference. This resolves ambiguity after timeouts without assuming the caller always receives the first response.
 
-### 14.3. Reconciliation job
+### 14.3. Reconciliation jobs
 
-Một job có thể đối chiếu Payment Service với provider settlement/status APIs, tìm giao dịch UNKNOWN quá lâu và cập nhật state theo owner contract. Job phải idempotent, audit và có alert khi không thể reconcile.
+A job can cross-check Payment Service against provider settlement/status APIs, find transactions stuck in `UNKNOWN` too long, and update state per owner contract. Jobs must be idempotent, audited, and alert when reconciliation fails.
 
-## 15. Read-your-writes và trải nghiệm người dùng
+## 15. Read-Your-Writes and User Experience
 
-Sau khi người dùng đổi profile, họ refresh trang nhưng projection chưa cập nhật. Người dùng thấy dữ liệu cũ và nghĩ thao tác thất bại.
+After a user updates their profile, they refresh the page before the projection updates. Seeing old data, they assume the update failed.
 
-Cần xác định consistency expectation:
+Define consistency expectations:
 
 ### 15.1. Read-your-writes
 
-Sau khi một user ghi thành công, lần đọc tiếp theo trong cùng session có thể được bảo đảm nhìn thấy thay đổi vừa ghi. Có thể thực hiện bằng cách:
+After a user write succeeds, subsequent reads in the same session can be guaranteed to reflect that write. Achieve this by:
 
-- Trả authoritative result từ owner trong response.
-- Trả version/ETag và query projection tới version tối thiểu.
-- Đọc trực tiếp owner trong khoảng ngắn.
-- Cập nhật local UI optimistically với trạng thái pending rõ.
+- Returning the authoritative result from the owner in the response.
+- Returning a version/ETag and querying projections gated on that minimum version.
+- Reading directly from the owner for a brief window.
+- Updating local UI optimistically with an explicit pending status.
 
 ### 15.2. Monotonic reads
 
-Người dùng không nên thấy version mới rồi sau đó lại thấy version cũ do request được route tới replicas/projections khác nhau. Version tokens hoặc session consistency có thể giúp.
+Users should not see a newer version and then revert to an older version when requests route across replicas/projections. Version tokens or session consistency help prevent this.
 
-### 15.3. Eventual consistency có UX rõ
+### 15.3. Eventual consistency with clear UX
 
-Ví dụ:
+Examples:
 
-- “Đơn hàng đã được tạo, đang chờ xác nhận thanh toán.”
-- “Yêu cầu cập nhật đang được xử lý.”
-- “Thông tin có thể mất tối đa vài giây để xuất hiện trong báo cáo.”
-- “Thanh toán đang được xác minh; vui lòng không gửi lại giao dịch.”
+- "Order created; awaiting payment confirmation."
+- "Update request is being processed."
+- "Details may take a few seconds to appear in reports."
+- "Payment is being verified; please do not resubmit."
 
-Không báo “thành công hoàn toàn” khi chỉ mới enqueue message nếu business operation chưa hoàn thành.
+Never report "fully completed" when only a message enqueue succeeded and the business operation is still underway.
 
 ### 15.4. Optimistic UI
 
-UI có thể hiển thị trạng thái tạm thời trước khi backend workflow hoàn tất. Phải có cơ chế reconcile, rollback visual state hoặc thông báo thất bại. Optimistic UI không thay transaction guarantees.
+UI can show temporary state before the backend workflow finishes. Provide reconciliation, visual rollback, or failure notices. Optimistic UI never replaces transaction guarantees.
 
-## 16. Định nghĩa consistency/freshness SLO
+## 16. Defining Consistency and Freshness SLOs
 
-Không nên để “eventually” không có deadline.
+Never leave "eventually" unbounded.
 
-Ví dụ cho Customer projection:
+Example for a Customer projection:
 
-> 99% CustomerUpdated events được áp dụng vào Notification projection trong vòng 30 giây; 99,9% trong vòng 5 phút.
+> 99% of `CustomerUpdated` events are applied to the Notification projection within 30 seconds; 99.9% within 5 minutes.
 
-Đây là ví dụ mục tiêu; phải chọn theo nhu cầu sản phẩm.
+These targets are illustrative; choose them based on product requirements.
 
-### 16.1. Các chỉ số hữu ích
+### 16.1. Useful metrics
 
 - Event publish latency.
 - Broker enqueue-to-consume lag.
 - Oldest message age.
 - Consumer processing duration.
-- Retry/DLQ rate.
+- Retry/DLQ rates.
 - Projection applied version.
 - Source-to-projection freshness.
 - Reconciliation mismatch count/age.
 - Workflow completion time.
-- UNKNOWN/PENDING state age.
+- `UNKNOWN`/`PENDING` state age.
 
-### 16.2. Đo đúng boundary
+### 16.2. Measure the right boundary
 
-Nếu broker lag thấp nhưng consumer áp dụng projection chậm do DB locks, chỉ đo broker lag sẽ bỏ sót. Đo từ source event occurred/committed time tới thời điểm projection được apply.
+If broker lag is low yet the consumer updates its projection slowly due to DB locks, watching broker lag alone misses the delay. Measure from source event occurred/committed time to projection application time.
 
-### 16.3. Không dùng average để che tail
+### 16.3. Do not let averages hide tail lag
 
-P50 lag 1 giây có thể đi cùng P99 lag 30 phút. SLO cần percentile hoặc tỷ lệ records hoàn thành trong deadline, tùy semantics.
+A 1-second p50 lag can coexist with a 30-minute p99 lag. SLOs need percentiles or the percentage of records meeting deadlines, depending on semantics.
 
-### 16.4. Freshness khác correctness
+### 16.4. Freshness differs from correctness
 
-Projection có thể cập nhật trong 1 giây nhưng sai mapping. Cần quality checks/reconciliation để đo correctness riêng.
+A projection can update within 1 second while applying wrong mappings. Run quality checks/reconciliation to measure correctness separately.
 
-## 17. Event schema và semantic versioning
+## 17. Event Schemas and Semantic Versioning
 
-Consumer không thể xử lý đúng nếu event không nói rõ semantics.
+Consumers cannot process events accurately if semantics are unclear.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -643,101 +643,101 @@ Ví dụ:
 }
 ~~~
 
-### 17.1. Phân biệt event facts và commands
+### 17.1. Distinguish event facts from commands
 
-- **Command:** yêu cầu điều gì đó xảy ra, ví dụ ReserveInventory.
-- **Event:** thông báo điều gì đã xảy ra, ví dụ InventoryReserved.
+- **Command:** requests something to happen, e.g., `ReserveInventory`.
+- **Event:** announces something has happened, e.g., `InventoryReserved`.
 
-Command có thể bị từ chối. Event nên phản ánh fact đã commit theo semantics owner. Đặt tên lẫn lộn dễ khiến consumer giả định một yêu cầu đã thành công.
+Commands can be rejected. Events should reflect committed facts per the owner's semantics. Confusing names cause consumers to assume a request succeeded when it has not.
 
-### 17.2. Event payload tối thiểu
+### 17.2. Minimal event payloads
 
-Chỉ gửi field cần cho consumer. Tránh raw PII/secrets hoặc toàn bộ aggregate nếu không cần. Reference ID có thể được dùng để consumer truy vấn owner API với quyền phù hợp.
+Include only fields needed by consumers. Avoid raw PII/secrets or dumping entire aggregates unnecessarily. Reference IDs allow authorized consumers to query the owner API if needed.
 
 ### 17.3. Schema compatibility
 
-Thêm optional field không phải lúc nào cũng safe với strict consumers. Enum mới có thể làm parser lỗi. Đổi đơn vị hoặc ý nghĩa field có thể gây sai dữ liệu mà không có exception.
+Adding optional fields is not always safe for strict consumers. New enums can break parsers. Changing units or field meanings silently corrupts data without raising exceptions.
 
-Cần schema registry/contract tests, compatibility mode, deprecation window và kế hoạch xử lý replay events cũ.
+Maintain a schema registry/contract tests, compatibility modes, deprecation windows, and plans for replaying old events.
 
-### 17.4. Event identity khác aggregate identity
+### 17.4. Event identity differs from aggregate identity
 
-- eventId: nhận diện một message/fact cụ thể.
-- aggregateId: nhận diện entity/aggregate.
-- aggregateVersion: thứ tự state của aggregate.
-- correlationId: nối các bước trong workflow.
-- causationId: chỉ ra command/event gây ra event hiện tại.
+- `eventId`: identifies a specific message/fact.
+- `aggregateId`: identifies the entity/aggregate.
+- `aggregateVersion`: state sequence of the aggregate.
+- `correlationId`: links steps across a workflow.
+- `causationId`: identifies the command/event that triggered this event.
 
-Không dùng một ID thay cho mọi mục đích.
+Never overload one ID for all purposes.
 
-## 18. Chọn partition key và consumer concurrency
+## 18. Choosing Partition Keys and Consumer Concurrency
 
-Một event stream có thể partition để xử lý song song. Nhưng partitioning ảnh hưởng ordering và load.
+An event stream can be partitioned for parallel processing, but partitioning shapes ordering and load.
 
-### 18.1. Key theo aggregate
+### 18.1. Key by aggregate
 
-Dùng orderId/customerId/reservationId nếu cần ordering theo aggregate đó. Các event cùng key thường vào cùng partition trong broker hỗ trợ key-based partitioning.
+Use `orderId`/`customerId`/`reservationId` when ordering per aggregate matters. Events sharing a key route to the same partition on brokers supporting key-based partitioning.
 
 ### 18.2. Hot partitions
 
-Nếu một key xuất hiện quá nhiều hoặc partition strategy phân bố không đều, một consumer có thể bị nghẽn. Tăng số consumers không giúp nếu ordering bắt buộc tuần tự trên cùng key.
+If one key generates heavy traffic or keys distribute unevenly, one consumer can bottleneck. Adding consumers will not help when strict per-key ordering requires sequential processing.
 
 ### 18.3. Parallel processing
 
-Có thể xử lý nhiều aggregates song song nhưng serialize từng aggregate. Cần bảo đảm DB update có optimistic version hoặc unique constraints để bảo vệ race.
+Many aggregates can process in parallel while serializing within each aggregate. Still enforce optimistic versions or unique constraints on DB writes to guard against races.
 
 ### 18.4. Partition count changes
 
-Tăng số partitions có thể thay đổi mapping key→partition ở một số hệ thống, làm ordering giữa event cũ/mới phức tạp. Phải kiểm tra semantics trước khi thay đổi partition count trong migration.
+Increasing partition counts can remap key→partition assignments in some systems, complicating ordering between old and new events. Check semantics before altering partition counts during migrations.
 
-## 19. Retry, backoff và poison messages
+## 19. Retries, Backoff, and Poison Messages
 
-Consumer có thể thất bại vì:
+Consumers can fail due to:
 
-- Network tạm thời.
-- DB unavailable.
-- Rate limit từ provider.
-- Schema không tương thích.
-- Payload sai.
-- Business validation từ chối.
-- Bug deterministic.
+- Transient network glitches.
+- DB unavailability.
+- Provider rate limits.
+- Incompatible schemas.
+- Malformed payloads.
+- Business validation rejections.
+- Deterministic bugs.
 
-Không phải mọi lỗi đều nên retry giống nhau.
+Not all failures should be retried identically.
 
-### 19.1. Phân loại lỗi
+### 19.1. Error classification
 
-| Lỗi | Hành động thường cân nhắc |
+| Error | Typical action to consider |
 | --- | --- |
-| Network timeout tạm thời | Retry có backoff/jitter và giới hạn |
-| DB transient failure | Retry transaction local |
-| Provider 429 | Respect Retry-After, rate limit |
-| Invalid schema/payload | Quarantine/DLQ và cảnh báo |
-| Business rule rejection | Ghi kết quả rejected; không retry mù |
-| Stale aggregate version | Reload/reconcile hoặc bỏ event cũ theo contract |
-| Permission denied | Dừng retry nhanh, cảnh báo cấu hình/security |
-| Missing prerequisite | Retry bounded hoặc chờ event prerequisite theo workflow |
+| Transient network timeout | Bounded retry with backoff/jitter |
+| DB transient failure | Retry local transaction |
+| Provider 429 | Honor `Retry-After`, rate limit |
+| Invalid schema/payload | Quarantine/DLQ and alert |
+| Business rule rejection | Record rejected outcome; do not blindly retry |
+| Stale aggregate version | Reload/reconcile or drop stale event per contract |
+| Permission denied | Stop retrying quickly, alert config/security |
+| Missing prerequisite | Bounded retry or wait for prerequisite event per workflow |
 
-### 19.2. Exponential backoff và jitter
+### 19.2. Exponential backoff and jitter
 
-Retry dồn dập có thể làm dependency đang lỗi quá tải hơn. Backoff tăng dần và jitter giúp phân tán attempts. Cần có maximum attempts, maximum age và deadline.
+Aggressive retries overwhelm an already struggling dependency. Increasing backoff with jitter spreads attempts out. Enforce maximum attempts, maximum age, and deadlines.
 
-### 19.3. DLQ không phải thùng rác
+### 19.3. A DLQ is not a trash bin
 
-Dead-letter queue giữ message không thể xử lý theo policy. Phải có:
+A dead-letter queue holds messages that cannot be processed under policy. Require:
 
-- Owner.
-- Alert khi count/age vượt ngưỡng.
-- Error reason và correlation.
-- Tool xem/replay có kiểm soát.
-- Quy trình sửa schema/data trước replay.
-- Audit và idempotency.
-- Chính sách retention.
+- An owner.
+- Alerts when count/age crosses thresholds.
+- Error reason and correlation metadata.
+- Controlled inspection/replay tooling.
+- Procedures to fix schemas/data before replay.
+- Auditing and idempotency.
+- Retention policies.
 
-Message vào DLQ thường là workflow chưa hoàn tất; cần trạng thái nghiệp vụ phản ánh điều đó.
+A message entering a DLQ usually means an incomplete workflow; reflect that in business state.
 
-## 20. Out-of-order events và cách xử lý
+## 20. Out-of-Order Events and How to Handle Them
 
-Giả sử Inventory phát:
+Suppose Inventory emits:
 
 ~~~text
 v10: ReservationCreated
@@ -745,57 +745,57 @@ v11: ReservationConfirmed
 v12: ReservationReleased
 ~~~
 
-Consumer nhận v12 trước v11. Có một số chiến lược:
+The consumer receives `v12` before `v11`. Strategies:
 
-1. **Latest-state projection:** áp dụng version cao nhất nếu payload là snapshot đầy đủ và không cần xử lý mọi transition.
-2. **Transition processing:** yêu cầu đúng version kế tiếp; nếu thiếu version thì buffer/retry hoặc lấy state từ owner.
-3. **Event sourcing:** cần giữ sequence và replay tất cả facts theo contract.
-4. **Timestamp last-write-wins:** chỉ dùng nếu business semantics chấp nhận và clock/ordering assumptions được kiểm soát; không dùng mặc định cho tài chính/tồn kho.
+1. **Latest-state projection:** apply the highest version if payloads are full snapshots and intermediate transitions are unneeded.
+2. **Transition processing:** require exact sequential versions; buffer/retry or fetch state from the owner if a version is missing.
+3. **Event sourcing:** preserve sequences and replay all facts per contract.
+4. **Timestamp last-write-wins:** use only if business semantics allow it and clock/ordering assumptions are controlled; never default to this for finance or inventory.
 
-### 20.1. Version gap
+### 20.1. Version gaps
 
-Nếu current version là 10 nhưng nhận 12, consumer có thể:
+If current version is 10 and version 12 arrives, the consumer can:
 
-- Không áp dụng và yêu cầu version 11.
-- Gọi owner API lấy snapshot hiện tại rồi cập nhật.
-- Đưa message vào retry/deferred queue.
-- Ghi gap metric và cảnh báo.
+- Hold off applying and request version 11.
+- Call the owner API for the current snapshot and update.
+- Route the message to a retry/deferred queue.
+- Emit a gap metric and alert.
 
-Chọn cách dựa trên việc consumer cần mọi transition hay chỉ current state.
+Choose based on whether the consumer needs every transition or only current state.
 
-### 20.2. Event time và processing time
+### 20.2. Event time vs. processing time
 
-occurredAt là thời điểm business event xảy ra; processing time là lúc consumer xử lý. Hai giá trị khác nhau khi backlog/retry. Không dùng processing time để giả định thứ tự nghiệp vụ.
+`occurredAt` is when the business event occurred; processing time is when the consumer handles it. The two diverge under backlog or retries. Never use processing time to infer business order.
 
-## 21. Concurrency và invariant phải được bảo vệ ở owner
+## 21. Concurrency and Invariants Must Be Protected at the Owner
 
-Ví dụ inventory còn 1 sản phẩm, hai checkout đồng thời gửi ReserveInventory.
+Suppose inventory has 1 unit left and two concurrent checkouts send `ReserveInventory`.
 
-Nếu cả hai consumer đọc available=1 rồi ghi reservation, có thể tạo hai reservations cho cùng một sản phẩm. Queue không tự ngăn điều này nếu hai messages được xử lý song song hoặc đi qua các partitions khác nhau.
+If two consumer workers both read `available=1` and then write reservations, two reservations may be created for the same single unit. A queue does not prevent this if messages process concurrently or across different partitions.
 
-### 21.1. Owner quyết định
+### 21.1. The owner decides
 
-Inventory Service cần enforce invariant tại transaction boundary:
+Inventory Service must enforce invariants at its transaction boundary:
 
-- Conditional update.
-- Row lock/serializable transaction.
-- Unique reservation constraint.
+- Conditional updates.
+- Row locks or serializable transactions.
+- Unique reservation constraints.
 - Atomic compare-and-set.
-- Per-SKU serialization khi phù hợp.
+- Per-SKU serialization where appropriate.
 
-Event chỉ thông báo InventoryReserved hoặc ReservationRejected sau khi kết quả được commit.
+Events announce `InventoryReserved` or `ReservationRejected` only after the outcome commits.
 
-### 21.2. Không giao invariant cho projection
+### 21.2. Never delegate invariants to projections
 
-Order hoặc Search có thể giữ stock snapshot để hiển thị, nhưng không dùng bản sao stale để quyết định reservation cuối cùng.
+Order or Search may cache stock snapshots for display, but must never rely on stale copies to make final reservation decisions.
 
-### 21.3. Overselling và business policy
+### 21.3. Overselling and business policy
 
-Một số hệ thống cho phép oversell có kiểm soát/backorder. Đó là business policy phải được mô hình hóa, không phải tác dụng phụ của eventual consistency.
+Some businesses permit controlled overselling/backorders. That is a business policy that must be modeled explicitly, not an accidental side effect of eventual consistency.
 
-## 22. Saga state và trạng thái trung gian
+## 22. Saga State and Intermediate States
 
-Một checkout có thể đi qua:
+A checkout may pass through:
 
 ~~~text
 PENDING
@@ -813,29 +813,29 @@ PAYMENT_PENDING
   └──► PAYMENT_UNKNOWN ─────► RECONCILIATION
 ~~~
 
-Mỗi trạng thái cần:
+Each state needs:
 
-- Điều kiện vào/ra.
-- Owner quyết định.
-- Deadline.
-- Retry/compensation.
+- Entry and exit conditions.
+- Authoritative owner.
+- Deadlines.
+- Retry/compensation rules.
 - User-visible meaning.
 - Audit events.
-- Recovery action.
+- Recovery actions.
 
-Không dùng một boolean success=true quá sớm cho workflow nhiều bước.
+Do not set a premature `success=true` boolean for multi-step workflows.
 
-### 22.1. Durable workflow
+### 22.1. Durable workflows
 
-Lưu saga state trong database hoặc workflow engine có persistence. Sau restart, coordinator phải biết step cuối, command đã gửi và compensation nào còn pending.
+Persist saga state in a database or durable workflow engine. After a restart, the coordinator must know the last step, dispatched commands, and pending compensations.
 
-### 22.2. Timeout không đồng nghĩa compensation ngay
+### 22.2. Timeouts do not mean immediate compensation
 
-Nếu Payment request timeout, có thể provider đã xử lý. Cần query/reconcile trước khi void/retry. Compensation sai có thể tạo double refund hoặc release stock của một order đã thanh toán.
+If a Payment request times out, the provider may have already processed it. Query/reconcile before voiding or retrying. Wrong compensation can double-refund or release stock for a paid order.
 
-## 23. CQRS và read model không tự bảo đảm consistency
+## 23. CQRS and Read Models Do Not Automatically Guarantee Consistency
 
-CQRS tách command model và query model. Query model thường được cập nhật bất đồng bộ:
+CQRS separates command models from query models. Query models usually update asynchronously:
 
 ~~~text
 Command → Order Service → Order DB
@@ -853,65 +853,65 @@ Command → Order Service → Order DB
                          UI
 ~~~
 
-Điều này cho phép tối ưu query và giảm coupling, nhưng read model có thể stale hoặc bị lỗi projection.
+This optimizes queries and reduces coupling, yet read models can be stale or encounter projection bugs.
 
-### 23.1. Cần version/watermark
+### 23.1. Watermarks/versions are needed
 
-Read model có thể trả appliedVersion=42. Client có thể yêu cầu version tối thiểu hoặc hiển thị trạng thái đang cập nhật.
+The read model can return `appliedVersion=42`. Clients can request a minimum version or display an updating indicator.
 
-### 23.2. Rebuild projection
+### 23.2. Rebuilding projections
 
-Nếu projector bug đã áp dụng sai event, cần biết cách rebuild từ authoritative source/event history, xử lý tombstones và không lặp side effects.
+If a projector bug misapplied events, you must know how to rebuild from authoritative sources/event history while handling tombstones and avoiding re-emitting side effects.
 
-### 23.3. Projection không phải SoR
+### 23.3. Projections are not sources of truth
 
-Không nhận command nghiệp vụ bằng cách cập nhật read model trực tiếp. Command đi đến domain owner; projection chỉ phục vụ query.
+Never handle business commands by directly mutating a read model. Commands go to the domain owner; projections serve queries only.
 
-## 24. Khi nào dùng đồng bộ?
+## 24. When to Use Synchronous Communication
 
-Dùng request/response khi caller cần kết quả để quyết định ngay và dependency nằm trong latency budget:
+Use request/response when the caller needs an immediate result to decide next steps and the dependency fits within latency budgets:
 
-- Kiểm tra authorization.
-- Xác minh một reservation được tạo hay từ chối.
-- Tính giá cần xác nhận trước khi chốt đơn.
-- Tra cứu current state khi bản sao stale không chấp nhận được.
-- Thao tác có response contract ngắn và rõ.
+- Authorization checks.
+- Confirming whether a reservation succeeded or was rejected.
+- Price calculation requiring confirmation before locking an order.
+- Looking up current state when stale copies are unacceptable.
+- Operations with short, clear response contracts.
 
-Cần thiết kế timeout, deadline, bulkhead, retry policy, idempotency và fallback.
+Design timeouts, deadlines, bulkheads, retry policies, idempotency, and fallbacks.
 
-### 24.1. Không giữ request mở cho workflow quá dài
+### 24.1. Never hold requests open for long workflows
 
-Nếu operation có thể kéo dài vài phút hoặc cần nhiều human/external steps, trả 202 Accepted cùng operation ID và status endpoint/event subscription có thể phù hợp hơn.
+If an operation can span minutes or involve human/external steps, returning `202 Accepted` with an operation ID and status endpoint/event subscription is often more suitable.
 
-### 24.2. Đồng bộ không có nghĩa transaction xuyên service
+### 24.2. Synchronous does not mean cross-service transactions
 
-API trả 200 từ Payment không làm Order và Payment DB commit nguyên tử. Saga/state machine vẫn cần nếu nhiều domain thay đổi.
+A `200` response from Payment does not atomically commit Order DB and Payment DB. Sagas/state machines are still necessary when multiple domains change.
 
-## 25. Khi nào dùng bất đồng bộ?
+## 25. When to Use Asynchronous Communication
 
-Async phù hợp khi:
+Async fits when:
 
-- Producer không cần đợi consumer.
-- Consumer có thể xử lý sau.
-- Cần fan-out nhiều consumers.
-- Có burst traffic và muốn buffer.
-- Workload dài hoặc phụ thuộc provider chậm.
-- Consumer cần replay/reprocess.
-- Workflow có trạng thái và deadline rõ.
+- The producer does not need to wait for the consumer.
+- Consumers can process later.
+- Fan-out to multiple consumers is needed.
+- Traffic bursts require buffering.
+- Workloads are long-running or rely on slow providers.
+- Consumers need replay/reprocessing.
+- Workflows have explicit states and deadlines.
 
-Ví dụ: gửi email, cập nhật analytics, tạo search projection, đồng bộ CRM, xử lý document hoặc webhook.
+Examples: sending emails, updating analytics, building search projections, CRM syncing, document processing, or webhooks.
 
-### 25.1. Không dùng async để che một API contract yếu
+### 25.1. Do not use async to mask a weak API contract
 
-Nếu consumer cần dữ liệu ngay để xác nhận nghiệp vụ, phát event rồi giả định đã thành công sẽ tạo trạng thái mơ hồ. Hãy xác định command response hoặc pending workflow.
+If a consumer needs data immediately to confirm a business operation, firing an event and assuming success creates ambiguous state. Define a command response or explicit pending workflow.
 
-### 25.2. Async vẫn cần availability và capacity
+### 25.2. Async still requires availability and capacity
 
-Broker có thể đầy disk, quota, partition unavailable hoặc consumer lag. Producer cần backpressure/queue limits và policy khi không enqueue được.
+Brokers can fill disks, hit quotas, lose partitions, or face consumer lag. Producers need backpressure/queue limits and policies for enqueue failures.
 
-## 26. Hybrid workflow: command đồng bộ, event bất đồng bộ
+## 26. Hybrid Workflows: Synchronous Commands, Asynchronous Events
 
-Ví dụ checkout:
+Checkout example:
 
 ~~~text
 Client
@@ -937,114 +937,114 @@ Workflow / consumers
            └──► Analytics
 ~~~
 
-API xác nhận đã tiếp nhận và tạo operation bền vững. Workflow tiếp tục bất đồng bộ. User có thể query order status hoặc nhận update. Nếu business yêu cầu xác nhận payment ngay trước khi trả response, có thể đồng bộ một phần rồi dùng event cho hậu xử lý.
+The API acknowledges receipt and creates a durable operation. The workflow proceeds asynchronously. Users can poll order status or receive updates. If the business requires immediate payment confirmation before responding, handle that synchronously and emit events for post-processing.
 
-## 27. Consistency models và lựa chọn theo use case
+## 27. Consistency Models and Choices by Use Case
 
-| Use case | Consistency expectation | Thiết kế có thể phù hợp |
+| Use case | Consistency expectation | Suitable design |
 | --- | --- | --- |
-| Số dư tài khoản/ledger | Invariant chặt, không double spend | Transaction ở owner, concurrency control, idempotency |
-| Tồn kho reservation | Không vượt rule capacity | Atomic conditional update/locking ở Inventory |
-| Search product index | Chấp nhận trễ ngắn | Event projection + freshness SLO |
-| Email notification | Có thể gửi sau | Queue + retry + DLQ + idempotency |
-| Analytics dashboard | Chấp nhận batch/lag được công bố | Warehouse pipeline + watermark |
-| Order status UI | Có thể pending nhưng không lùi version | Owner status + version-aware projection |
-| Payment provider result | Timeout có thể unknown | Idempotency + query/reconciliation |
-| Customer profile | Read-your-writes mong muốn | Owner read hoặc version-aware projection |
+| Account balance/ledger | Strict invariants, no double spend | Owner transactions, concurrency control, idempotency |
+| Inventory reservations | Never exceed capacity rules | Atomic conditional updates/locking in Inventory |
+| Product search index | Short lag acceptable | Event projections + freshness SLO |
+| Email notifications | Can send later | Queue + retry + DLQ + idempotency |
+| Analytics dashboard | Published batch/lag acceptable | Warehouse pipeline + watermarks |
+| Order status UI | Can show pending, never regress versions | Owner status + version-aware projection |
+| Payment provider outcome | Timeouts can be unknown | Idempotency + query/reconciliation |
+| Customer profile | Read-your-writes desired | Owner reads or version-aware projection |
 
-Không cần strong consistency cho mọi bản sao. Cần **strong guarantee ở nơi invariant yêu cầu**, và freshness/consistency contract rõ cho những bản sao còn lại.
+Not every replica needs strong consistency. Enforce **strong guarantees where invariants require them**, and establish clear freshness/consistency contracts everywhere else.
 
-## 28. Ví dụ: Payment và Order bị lệch
+## 28. Example: Payment and Order Out of Sync
 
-### 28.1. Tình huống
+### 28.1. Scenario
 
-1. Order tạo PENDING.
-2. Payment nhận authorize và commit AUTHORIZED.
-3. Payment publish PaymentAuthorized.
-4. Broker nhận event.
-5. Order consumer lỗi do schema parse.
-6. Order vẫn PENDING.
+1. Order creates `PENDING`.
+2. Payment receives authorization and commits `AUTHORIZED`.
+3. Payment publishes `PaymentAuthorized`.
+4. Broker receives the event.
+5. Order's consumer fails due to a schema parsing error.
+6. Order remains `PENDING`.
 
-Async đã tách thời gian, nhưng không tự hoàn tất workflow.
+Asynchrony decoupled timing, yet failed to complete the workflow automatically.
 
-### 28.2. Cách điều tra
+### 28.2. Investigation steps
 
-- Payment SoR có authorization không?
-- Outbox/publisher đã publish event chưa?
-- Broker offset/retention và consumer lag?
-- DLQ có event lỗi?
-- Schema version có tương thích?
-- Order consumer đã commit inbox/order update chưa?
-- Event có bị duplicate/out-of-order?
-- Có status reconciliation job không?
+- Does Payment's source of truth hold an authorization?
+- Did the outbox/publisher emit the event?
+- What are broker offsets/retention and consumer lag?
+- Is the failed event in the DLQ?
+- Are schema versions compatible?
+- Did the Order consumer commit its inbox/order update?
+- Was the event duplicated or out of order?
+- Does a status reconciliation job exist?
 
-### 28.3. Cách khôi phục
+### 28.3. Recovery
 
-- Sửa consumer/schema compatibility.
-- Replay message theo idempotency.
-- Query Payment owner để xác nhận state.
-- Order thực hiện transition hợp lệ.
-- Kiểm tra invoice/notification/fulfillment side effects.
-- Đối soát payment references và order states.
+- Fix consumer/schema compatibility.
+- Replay the message idempotently.
+- Query the Payment owner to confirm state.
+- Execute valid state transitions in Order.
+- Verify invoice/notification/fulfillment side effects.
+- Reconcile payment references against order states.
 
-Không cập nhật trực tiếp Order DB bằng SQL để che symptom nếu state machine/audit/event không được thực hiện.
+Never patch Order DB with direct SQL to mask symptoms if state machines, audit records, or downstream events would be bypassed.
 
-## 29. Ví dụ: Event cũ ghi đè projection mới
+## 29. Example: Old Event Overwrites a Newer Projection
 
-### 29.1. Tình huống
+### 29.1. Scenario
 
-- CustomerUpdated v12 được xử lý trước.
-- CustomerUpdated v11 được retry và đến sau.
-- Projection áp dụng v11, dữ liệu lùi.
+- `CustomerUpdated v12` is processed first.
+- `CustomerUpdated v11` retries and arrives later.
+- Projection applies `v11`, regressing the data.
 
-### 29.2. Biện pháp
+### 29.2. Mitigations
 
-- Lưu aggregate version trong projection.
-- Chỉ apply nếu incoming version lớn hơn current version khi event là full snapshot.
-- Với delta events, phát hiện gap và xử lý theo sequence.
-- Dùng key partition theo aggregate nếu ordering per entity cần thiết.
-- Có replay/rebuild nếu projector đã sai.
-- Ghi metric stale-event dropped và version gaps.
+- Store `aggregateVersion` inside the projection.
+- Apply only when incoming version exceeds current version for full-snapshot events.
+- For delta events, detect gaps and enforce sequential ordering.
+- Partition by aggregate key when per-entity ordering is needed.
+- Support replay/rebuild if a projector already corrupted data.
+- Emit metrics for `stale-event dropped` and `version gaps`.
 
-Không dùng timestamp đơn thuần nếu clocks hoặc concurrent updates có thể gây thứ tự không đúng.
+Do not rely on timestamps alone when clock skew or concurrent updates can scramble ordering.
 
-## 30. Ví dụ: Consumer chạy xong nhưng ack thất bại
+## 30. Example: Consumer Finishes Work, Then ACK Fails
 
-### 30.1. Tình huống
+### 30.1. Scenario
 
-Notification gửi email thành công. Process crash trước khi ack message. Broker redeliver và email được gửi lần hai.
+Notification sends an email successfully. The process crashes before acknowledging the message. The broker redelivers and the email is sent a second time.
 
-### 30.2. Cách giải quyết
+### 30.2. Resolution
 
-- Tạo notification operation ID ổn định từ business event/recipient/template purpose.
-- Lưu trạng thái send và provider reference.
-- Dùng provider idempotency nếu có.
-- Nếu provider không hỗ trợ idempotency, thiết kế dedup và reconciliation theo khả năng, chấp nhận/giảm rủi ro duplicate.
-- Ack sau khi local processing state bền vững theo protocol.
+- Derive a stable notification operation ID from the business event, recipient, and template purpose.
+- Persist send state and provider references.
+- Use provider idempotency where available.
+- If the provider lacks idempotency, design best-effort deduplication and reconciliation while acknowledging/mitigating residual duplicate risk.
+- Acknowledge only after local processing state is durable per protocol.
 
-Không thể đảm bảo external side effect exactly-once chỉ bằng cách thêm một inbox table nếu email provider không tham gia transaction.
+Adding an inbox table alone cannot guarantee an external side effect executes exactly once when the email provider does not participate in your transaction.
 
-## 31. Ví dụ: Async inventory tạo oversell
+## 31. Example: Async Inventory Causes Overselling
 
-### 31.1. Tình huống
+### 31.1. Scenario
 
-Order phát ReserveRequested cho SKU còn một sản phẩm. Hai consumer workers nhận hai requests cùng lúc. Cả hai đọc available=1 trước khi ghi reservation.
+Order emits `ReserveRequested` for a SKU with 1 item left. Two consumer workers pull two requests concurrently. Both read `available=1` before writing reservations.
 
-### 31.2. Lỗi thiết kế
+### 31.2. Design flaw
 
-Đội cho rằng queue đảm bảo tuần tự nhưng requests có thể đi qua hai partitions hoặc hai worker concurrency. Không có atomic condition ở Inventory DB.
+The team assumed a queue enforces sequentiality, ignoring multiple partitions or worker concurrency, and omitted atomic conditions in Inventory DB.
 
-### 31.3. Sửa
+### 31.3. Fix
 
-Inventory owner dùng transaction/conditional update hoặc serialization theo SKU, unique reservation keys và trả event InventoryReserved hoặc ReservationRejected sau commit. Order chờ kết quả và hiển thị pending.
+The Inventory owner enforces transactions/conditional updates or per-SKU serialization, unique reservation keys, and emits `InventoryReserved` or `ReservationRejected` post-commit. Order waits for the outcome and shows `pending`.
 
-## 32. Backpressure và queue growth
+## 32. Backpressure and Queue Growth
 
-Async có thể đẩy backlog ra sau broker, làm API producer trông khỏe trong khi workflow ngày càng chậm.
+Asynchrony can hide backlogs behind a broker, making producer APIs look healthy while workflows fall further behind.
 
-Ví dụ producer phát 1.000 messages/giây, consumer xử lý 700 messages/giây. Backlog tăng khoảng 300 messages/giây trong điều kiện đơn giản.
+For example, producers emit 1,000 messages/second while consumers process 700 messages/second. Under simple conditions, the backlog grows by ~300 messages/second.
 
-Cần theo dõi:
+Monitor:
 
 - Queue depth.
 - Oldest message age.
@@ -1052,42 +1052,42 @@ Cần theo dõi:
 - Processing duration.
 - Retry rate.
 - DLQ count/age.
-- Provider quota/429.
-- Storage capacity và retention.
+- Provider quotas/429s.
+- Storage capacity and retention.
 
-### 32.1. Scale consumer không phải luôn là giải pháp
+### 32.1. Scaling consumers is not always the answer
 
-Nếu consumer bị giới hạn bởi DB hoặc external API quota, thêm workers có thể làm dependency quá tải. Phải xác định bottleneck trước khi scale.
+If consumers are bottlenecked by DB locks or external API quotas, adding workers can overload the dependency. Identify the bottleneck before scaling.
 
-### 32.2. Queue limit và admission control
+### 32.2. Queue limits and admission control
 
-Nếu queue đầy hoặc message age vượt deadline, cần policy: reject, defer, degrade, shed load hoặc chuyển trạng thái. Không thể nhận vô hạn công việc và giả định nó sẽ xử lý xong.
+If queues saturate or message age exceeds deadlines, apply policy: reject, defer, degrade, shed load, or transition state. You cannot accept unbounded work and assume it will finish.
 
 ### 32.3. Deadline propagation
 
-Mỗi business operation có deadline. Consumer cần biết message còn hữu ích không. Ví dụ email giao dịch có thể cần gửi trong vài phút; một recommendation refresh cũ có thể bỏ qua nếu đã có version mới hơn.
+Every business operation has a deadline. Consumers must check whether a message is still relevant. Transactional emails may expire after minutes; stale recommendation refreshes can be dropped if a newer version exists.
 
-## 33. Retry amplification và poison message
+## 33. Retry Amplification and Poison Messages
 
-Retry nhiều tầng có thể tạo tải tăng mạnh:
+Multi-tier retries amplify load:
 
 ~~~text
-Gateway retry Order
+Gateway retries Order
     ↓
-Order retry Payment
+Order retries Payment
     ↓
-Payment retry Provider
+Payment retries Provider
 ~~~
 
-Một request người dùng có thể tạo nhiều attempts ở từng tầng. Cần một retry budget/deadline tổng thể, backoff/jitter và idempotency.
+One user request can spawn many attempts at each tier. Enforce an overall retry budget/deadline, backoff/jitter, and idempotency.
 
-Poison message có thể làm consumer retry mãi một partition hoặc chặn progress tùy broker/consumer model. Cần phân loại lỗi, bounded retries, DLQ và quy trình repair/replay.
+Poison messages can trap a consumer in endless retries on a partition or stall progress depending on broker/consumer models. Classify errors, bound retries, route to DLQ, and establish repair/replay workflows.
 
-## 34. Reconciliation là một phần của thiết kế
+## 34. Reconciliation Is Part of the Design
 
-Event delivery không thay thế reconciliation cho các domain critical.
+Event delivery does not replace reconciliation for critical domains.
 
-Ví dụ đối soát Order và Payment:
+Example reconciling Order and Payment:
 
 ~~~text
 Order records
@@ -1101,54 +1101,54 @@ Reconciliation job
    └── Provider settlement/status
 ~~~
 
-Tìm:
+Detect:
 
-- Order PENDING quá deadline nhưng Payment đã AUTHORIZED.
-- Payment CAPTURED không có Order reference hợp lệ.
-- Amount/currency không khớp.
-- Duplicate authorization.
-- Refund đã settle nhưng Order chưa cập nhật.
-- Event bị mất/consumer DLQ.
+- Orders stuck `PENDING` past deadline when Payment is `AUTHORIZED`.
+- `CAPTURED` payments lacking valid Order references.
+- Amount/currency mismatches.
+- Duplicate authorizations.
+- Settled refunds not yet reflected on Orders.
+- Dropped events/consumer DLQs.
 
-### 34.1. Reconciliation không nên ghi bừa
+### 34.1. Reconciliation must not write recklessly
 
-Job xác định mismatch và gọi owner API/command hoặc tạo review item. Mọi correction cần audit, idempotency và rule nghiệp vụ.
+Jobs detect mismatches and invoke owner APIs/commands or create review items. Every correction requires auditing, idempotency, and business rules.
 
-### 34.2. Frequency theo rủi ro
+### 34.2. Frequency matched to risk
 
-Payment/ledger có thể cần đối soát thường xuyên; search index có thể rebuild theo nhu cầu. Không áp cùng cadence cho mọi dataset.
+Payment/ledgers may require frequent reconciliation; search indexes can rebuild on demand. Do not apply the same cadence to every dataset.
 
-### 34.3. Reconciliation SLO
+### 34.3. Reconciliation SLOs
 
-Định nghĩa thời gian tối đa một mismatch critical được phát hiện và giải quyết, cùng số lượng/age mismatch được phép. Đây là một phần của business correctness.
+Define the maximum allowed time to detect and resolve critical mismatches, plus acceptable mismatch counts/ages. This is part of business correctness.
 
-## 35. Observability cho async workflow
+## 35. Observability for Async Workflows
 
-Cần theo dõi từ producer tới business completion:
+Track from producer through business completion:
 
 - Event ID, correlation ID, causation ID.
 - Aggregate ID/version.
-- Producer commit/publish timestamp.
-- Broker enqueue/consume time.
+- Producer commit/publish timestamps.
+- Broker enqueue/consume times.
 - Consumer start/end/ack.
-- Retry attempt và error class.
+- Retry attempts and error classes.
 - Projection applied version.
 - Workflow/saga state.
-- Completion deadline và final outcome.
+- Completion deadlines and final outcomes.
 
 ### 35.1. Trace context
 
-Propagate W3C Trace Context hoặc cơ chế tương đương qua message headers. Consumer tạo span liên kết với producer trace; workflow dài có thể cần span links thay vì giữ một trace cực dài.
+Propagate W3C Trace Context or equivalent in message headers. Consumers start spans linked to producer traces; long workflows may use span links rather than keeping one giant trace open.
 
-### 35.2. Metrics không dùng high-cardinality IDs
+### 35.2. Avoid high-cardinality IDs in metrics
 
-Không đưa eventId/orderId/customerId vào metric labels. Dùng logs/traces có kiểm soát để correlation; metrics dùng labels hữu hạn như service, operation, topic, outcome, region.
+Never put `eventId`, `orderId`, or `customerId` into metric labels. Use controlled logs/traces for correlation; keep metric labels bounded (service, operation, topic, outcome, region).
 
-### 35.3. Dashboard theo business outcome
+### 35.3. Business-outcome dashboards
 
-Một dashboard queue xanh không có nghĩa checkout đã hoàn tất. Cần đo tỷ lệ Order chuyển PENDING→CONFIRMED trong deadline, cùng Payment/Inventory consistency.
+A green queue dashboard does not mean checkouts are finishing. Measure the percentage of orders moving `PENDING`→`CONFIRMED` within deadlines alongside Payment/Inventory consistency.
 
-## 36. Testing để chứng minh tính đúng đắn
+## 36. Testing to Prove Correctness
 
 ### 36.1. Unit/domain tests
 
@@ -1162,330 +1162,330 @@ Một dashboard queue xanh không có nghĩa checkout đã hoàn tất. Cần đ
 ### 36.2. Integration tests
 
 - DB transaction + outbox atomicity.
-- Inbox dedup và concurrent delivery.
+- Inbox deduplication and concurrent delivery.
 - Broker redelivery.
 - Schema compatibility.
-- Retry/DLQ.
-- Consumer restart.
+- Retries/DLQs.
+- Consumer restarts.
 - Offset/checkpoint behavior.
 
 ### 36.3. Concurrency tests
 
-- Hai reservations tranh SKU cuối.
-- Hai updates cùng aggregate version.
-- Consumer xử lý duplicate đồng thời.
-- Producer retry trong lúc timeout.
-- Out-of-order event và version gap.
+- Two reservations racing for the last SKU.
+- Two updates targeting the same aggregate version.
+- Consumers processing duplicate deliveries concurrently.
+- Producer retries during timeouts.
+- Out-of-order events and version gaps.
 
 ### 36.4. Failure injection
 
-Giả lập:
+Simulate:
 
-1. DB commit thành công nhưng publisher bị kill.
-2. Broker nhận event nhưng response bị mất.
-3. Consumer commit DB nhưng ack thất bại.
-4. Provider trả 429/503/timeout.
-5. Message đến sai thứ tự.
-6. Consumer bị dừng đủ lâu để queue backlog.
-7. Schema producer đổi trước consumer.
-8. DLQ replay sau khi fix.
-9. Database restore về checkpoint cũ.
-10. Duplicate webhook từ provider.
+1. DB commit succeeds, then publisher is killed.
+2. Broker persists event, then response drops.
+3. Consumer commits DB, then ack fails.
+4. Provider returns 429/503/timeout.
+5. Messages arrive out of order.
+6. Consumer halts long enough to build queue backlog.
+7. Producer schema changes ahead of consumers.
+8. DLQ replay after fixes.
+9. Database restores to an older checkpoint.
+10. Duplicate webhooks from providers.
 
-### 36.5. Kiểm tra end-to-end
+### 36.5. End-to-end verification
 
-Xác nhận business invariants và user-facing SLI sau mỗi fault. Một test chỉ xác nhận HTTP 202 hoặc broker enqueue không chứng minh workflow đã hoàn thành.
+Verify business invariants and user-facing SLIs after every fault. A test asserting only `HTTP 202` or broker enqueue never proves workflow completion.
 
-## 37. Những câu hỏi khi thiết kế một async flow
+## 37. Questions When Designing an Async Flow
 
-Trước khi publish event/command, trả lời:
+Before publishing an event or command, answer:
 
-1. Message là command hay fact?
-2. Ai là authoritative owner của trạng thái?
-3. Producer commit và publish được liên kết thế nào?
-4. Delivery guarantee thực tế là gì?
-5. Duplicate có thể xảy ra ở đâu?
-6. Consumer idempotency key là gì?
-7. Ordering cần ở mức nào: global, partition, aggregate hay không cần?
-8. Concurrent updates được bảo vệ tại đâu?
-9. Event version và schema compatibility ra sao?
-10. Timeout/unknown/pending states được biểu diễn thế nào?
-11. Retry, backoff, DLQ và replay do ai sở hữu?
-12. Freshness/completion deadline là bao lâu?
-13. User nhìn thấy trạng thái gì trong thời gian chờ?
-14. Có reconciliation cho mismatch critical không?
-15. Có cách rebuild projection và restore sau disaster không?
-16. PII/secret nào đi trong payload và retention bao lâu?
-17. Ai nhận alert khi consumer lag hoặc workflow kẹt?
-18. Có test chứng minh duplicate, out-of-order và partial failure không?
+1. Is the message a command or a fact?
+2. Who is the authoritative owner of state?
+3. How are producer commits and publishing tied together?
+4. What is the actual delivery guarantee?
+5. Where can duplicates arise?
+6. What is the consumer's idempotency key?
+7. What ordering scope is required: global, partition, aggregate, or none?
+8. Where are concurrent writes on the same aggregate guarded?
+9. How are event versions and schema compatibility handled?
+10. How are `timeout`/`unknown`/`pending` states modeled?
+11. Who owns retries, backoff, DLQ, and replay?
+12. What are freshness and completion deadlines?
+13. What status do users see while waiting?
+14. Is reconciliation in place for critical mismatches?
+15. How do you rebuild projections and recover from disasters?
+16. What PII/secrets travel in payloads, and what is retention?
+17. Who gets alerted on consumer lag or stuck workflows?
+18. Are there tests proving duplicate, out-of-order, and partial-failure behavior?
 
-## 38. Anti-patterns thường gặp
+## 38. Common Anti-Patterns
 
-**1. Publish sau commit mà không outbox.**  
-DB có thể commit nhưng event không bao giờ được publish.
+**1. Publishing after commit without an outbox.**  
+DB can commit while the event is never published.
 
-**2. Publish trước commit.**  
-Consumer có thể thấy fact của transaction bị rollback.
+**2. Publishing before commit.**  
+Consumers may act on facts from a transaction that later rolls back.
 
-**3. Cho rằng broker nhận message nghĩa là business action hoàn tất.**  
-Producer acknowledgement và consumer completion là hai mốc khác nhau.
+**3. Assuming broker receipt means business completion.**  
+Producer acknowledgement and consumer completion are separate milestones.
 
-**4. Consumer không idempotent.**  
-Redelivery tạo payment, reservation hoặc email trùng.
+**4. Non-idempotent consumers.**  
+Redeliveries create duplicate payments, reservations, or emails.
 
-**5. Dùng timestamp làm ordering tuyệt đối.**  
-Clock skew, retries và concurrent writes có thể làm sai thứ tự.
+**5. Using timestamps for absolute ordering.**  
+Clock skew, retries, and concurrent writes scramble order.
 
-**6. Dùng một global partition/queue để giả định ordering toàn hệ thống.**  
-Throughput và hot-key bottlenecks tăng; ordering vẫn cần semantics cụ thể.
+**6. Using one global partition/queue to assume global ordering.**  
+Creates throughput and hot-key bottlenecks; ordering still requires explicit semantics.
 
-**7. Retry vô hạn.**  
-Một dependency lỗi làm backlog và tải tăng không giới hạn.
+**7. Infinite retries.**  
+A failing dependency causes unbounded backlogs and load.
 
-**8. DLQ không có owner.**  
-Message bị bỏ quên khiến dữ liệu không hội tụ.
+**8. Unowned DLQs.**  
+Forgotten messages prevent data from ever converging.
 
-**9. Chuyển mọi API sang event.**  
-Caller cần kết quả ngay nhưng chỉ nhận một thông báo đã enqueue.
+**9. Turning every API into an event.**  
+Callers needing immediate answers only receive an enqueue confirmation.
 
-**10. Dùng 202 như business success.**  
-Request đã tiếp nhận không có nghĩa workflow hoàn tất.
+**10. Treating `202` as business success.**  
+Request acceptance does not mean the workflow succeeded.
 
-**11. Không có UNKNOWN state.**  
-Timeout bị coi là thất bại, dẫn tới duplicate side effects.
+**11. Lacking an `UNKNOWN` state.**  
+Timeouts get misclassified as failures, causing duplicate side effects.
 
-**12. Projection được dùng làm source of truth.**  
-Bản sao stale quyết định giao dịch quan trọng.
+**12. Using projections as sources of truth.**  
+Stale copies drive critical transactions.
 
-**13. Event snapshot và delta bị xem như nhau.**  
-Snapshot có thể bỏ qua version cũ; delta cần xử lý đầy đủ thứ tự/gap.
+**13. Treating snapshot and delta events identically.**  
+Snapshots can skip older versions; deltas require handling full sequence/gaps.
 
-**14. Chỉ test happy path.**  
-Không phát hiện crash giữa commit/ack, duplicate, lag hoặc schema mismatch.
+**14. Testing only the happy path.**  
+Misses commit/ack crashes, duplicates, lag, and schema mismatches.
 
-**15. Không có reconciliation.**  
-Một số mismatch hiếm có thể tồn tại vô hạn.
+**15. Omitting reconciliation.**  
+Rare mismatches persist indefinitely.
 
-**16. Cho rằng async luôn tăng reliability.**  
-Broker, consumer và workflow state trở thành các dependencies mới.
+**16. Assuming async always improves reliability.**  
+Brokers, consumers, and workflow state introduce new dependencies.
 
-**17. Chuyển consistency complexity cho frontend.**  
-UI không nên tự đoán trạng thái nghiệp vụ từ nhiều bản sao không có contract.
+**17. Pushing consistency complexity to the frontend.**  
+UIs should not guess business state from uncontracted replicas.
 
-**18. Không định nghĩa retention/replay.**  
-Message hết hạn hoặc replay ngoài dự kiến làm workflow thiếu/sai dữ liệu.
+**18. Leaving retention/replay undefined.**  
+Expired messages or unexpected replays leave missing or corrupted data.
 
-## 39. Checklist triển khai async flow
+## 39. Async Flow Implementation Checklist
 
-### Semantics và ownership
+### Semantics and ownership
 
-- [ ] Phân biệt command và domain event.
-- [ ] Có authoritative owner cho mỗi business state.
-- [ ] Định nghĩa trạng thái PENDING/UNKNOWN/COMPLETED/FAILED nếu workflow dài.
-- [ ] Có contract về freshness và completion deadline.
-- [ ] Snapshot/projection được phân biệt với SoR.
+- [ ] Distinguish commands from domain events.
+- [ ] Assign an authoritative owner for every business state.
+- [ ] Define `PENDING`/`UNKNOWN`/`COMPLETED`/`FAILED` states for long workflows.
+- [ ] Establish freshness and completion deadline contracts.
+- [ ] Keep snapshots/projections distinct from sources of truth.
 
 ### Producer
 
-- [ ] State change và outbox record commit nguyên tử.
-- [ ] Event ID, aggregate ID/version, correlation/causation rõ.
-- [ ] Payload tối thiểu và schema versioned.
-- [ ] Publish retry/confirm và retention có policy.
-- [ ] Không publish fact trước khi business change durable.
+- [ ] State changes and outbox records commit atomically.
+- [ ] Event ID, aggregate ID/version, correlation/causation are explicit.
+- [ ] Payloads are minimal and schemas are versioned.
+- [ ] Publish retries/confirms and retention follow policy.
+- [ ] Facts are never published before business changes are durable.
 
 ### Broker
 
-- [ ] Delivery guarantee và durability settings đã hiểu.
-- [ ] Partition/key strategy phù hợp ordering.
-- [ ] Retention/capacity/quota/HA được thiết kế.
-- [ ] DLQ và replay có owner/runbook.
-- [ ] Backpressure/admission control có policy.
+- [ ] Delivery guarantees and durability settings are understood.
+- [ ] Partition/key strategies match ordering needs.
+- [ ] Retention, capacity, quotas, and HA are designed.
+- [ ] DLQ and replay have owners and runbooks.
+- [ ] Backpressure and admission control have policies.
 
 ### Consumer
 
-- [ ] Idempotency/dedup tại boundary phù hợp.
-- [ ] Inbox/state update atomic khi cần.
-- [ ] Version/order/gap được xử lý theo contract.
-- [ ] Retry bounded, backoff/jitter và error classification.
-- [ ] Poison message được quarantine và alert.
-- [ ] Side effects ngoài DB có idempotency/reconciliation.
+- [ ] Idempotency/deduplication enforced at appropriate boundaries.
+- [ ] Inbox and state updates are atomic where required.
+- [ ] Versions, ordering, and gaps are handled per contract.
+- [ ] Retries are bounded with backoff/jitter and error classification.
+- [ ] Poison messages are quarantined and alerted.
+- [ ] External side effects use idempotency and reconciliation.
 
-### Workflow và trải nghiệm
+### Workflow and UX
 
-- [ ] Saga state durable nếu process dài.
-- [ ] Compensation và UNKNOWN handling rõ.
-- [ ] UI phản ánh trạng thái thực, không báo hoàn tất quá sớm.
-- [ ] Read-your-writes/freshness expectations được xác định.
-- [ ] Business SLI đo completion end-to-end.
+- [ ] Long-running saga state is durable.
+- [ ] Compensations and `UNKNOWN` handling are explicit.
+- [ ] UI reflects actual state without claiming premature completion.
+- [ ] Read-your-writes and freshness expectations are defined.
+- [ ] Business SLIs measure end-to-end completion.
 
-### Vận hành và kiểm chứng
+### Operations and verification
 
-- [ ] Theo dõi outbox age, consumer lag, oldest message age, retries, DLQ.
-- [ ] Trace context xuyên message.
-- [ ] Có reconciliation cho data critical.
-- [ ] Test duplicate, out-of-order, concurrency và crash windows.
-- [ ] Có replay/rebuild/restore procedure.
-- [ ] Security, PII, retention và audit được xử lý.
+- [ ] Monitor outbox age, consumer lag, oldest message age, retries, and DLQ.
+- [ ] Propagate trace context across messages.
+- [ ] Reconciliation covers critical data.
+- [ ] Tests cover duplicates, out-of-order delivery, concurrency, and crash windows.
+- [ ] Replay, rebuild, and restore procedures exist.
+- [ ] Security, PII, retention, and auditing are enforced.
 
-## 40. Bài tập tình huống
+## 40. Scenario Exercises
 
-### Bài A — Event publish thành công nhưng dữ liệu chưa đổi
+### Exercise A — Event published successfully, yet data has not changed
 
-Order DB đã commit PENDING; broker báo nhận OrderCreated; Inventory vẫn chưa reserve.
+Order DB committed `PENDING`; broker acknowledged `OrderCreated`; Inventory has not reserved yet.
 
-**Câu hỏi:** đây có phải lỗi consistency ngay lập tức?
+**Question:** is this immediately a consistency bug?
 
-**Gợi ý:** có thể là trạng thái trung gian hợp lệ. Cần biết workflow deadline, consumer lag, completion SLI và trạng thái Order. Nếu vượt deadline hoặc message DLQ thì cần điều tra/reconcile.
+**Hint:** this may be a valid intermediate state. Check workflow deadlines, consumer lag, completion SLIs, and Order state. If deadlines are breached or the message landed in DLQ, investigate/reconcile.
 
-### Bài B — Consumer nhận message hai lần
+### Exercise B — Consumer receives a message twice
 
-Consumer gửi email, commit local state nhưng crash trước ack. Broker redeliver.
+Consumer sends an email, commits local state, and crashes before ack. The broker redelivers.
 
-**Câu hỏi:** làm sao giảm email duplicate?
+**Question:** how do you reduce duplicate emails?
 
-**Gợi ý:** notification operation key ổn định, inbox/dedup và provider idempotency nếu hỗ trợ. Local DB transaction không thể tự atomic với external email provider.
+**Hint:** stable notification operation key, inbox/dedup, and provider idempotency if supported. A local DB transaction cannot span atomically across an external email provider.
 
-### Bài C — Out-of-order Customer events
+### Exercise C — Out-of-order Customer events
 
-Projection nhận version 12 rồi version 11.
+Projection receives version 12, then version 11.
 
-**Câu hỏi:** có nên áp dụng version 11?
+**Question:** should version 11 be applied?
 
-**Gợi ý:** nếu payload là full snapshot và projection chỉ cần latest state, bỏ version cũ. Nếu event là delta cần mọi transition, phát hiện gap và fetch/replay theo contract.
+**Hint:** if payloads are full snapshots and the projection only needs latest state, discard the stale version. If events are deltas needing every transition, detect the gap and fetch/replay per contract.
 
-### Bài D — Hai checkout tranh sản phẩm cuối
+### Exercise D — Two checkouts racing for the last item
 
-Hai ReserveRequested được xử lý đồng thời ở hai workers.
+Two `ReserveRequested` messages run concurrently on separate workers.
 
-**Câu hỏi:** queue có bảo đảm không oversell?
+**Question:** does a queue prevent overselling?
 
-**Gợi ý:** không. Inventory owner phải enforce atomic reservation/concurrency control ở DB/domain boundary, dùng idempotency key.
+**Hint:** no. The Inventory owner must enforce atomic reservations/concurrency control at the DB/domain boundary using idempotency keys.
 
-### Bài E — Payment timeout
+### Exercise E — Payment timeout
 
-Order gọi Payment, timeout; Payment đã authorize nhưng response không tới.
+Order calls Payment and times out; Payment already authorized, yet the response was lost.
 
-**Câu hỏi:** có nên retry với key mới?
+**Question:** should Order retry with a new key?
 
-**Gợi ý:** không. Giữ UNKNOWN/PENDING, dùng cùng idempotency key và query/reconcile Payment owner trước khi tạo attempt mới.
+**Hint:** no. Keep `UNKNOWN`/`PENDING`, reuse the same idempotency key, and query/reconcile with the Payment owner before initiating any new attempt.
 
-### Bài F — Queue lag tăng nhưng API vẫn khỏe
+### Exercise F — Queue lag grows while API stays healthy
 
-Producer trả 202, consumer chỉ xử lý 50% tốc độ publish.
+Producer returns `202`, while consumers process at 50% of the publish rate.
 
-**Câu hỏi:** có thể tuyên bố hệ thống khỏe vì HTTP 5xx thấp không?
+**Question:** can the system be declared healthy because HTTP 5xx is low?
 
-**Gợi ý:** không. Đo oldest message age, workflow completion SLO và backlog; scale chỉ khi downstream capacity cho phép.
+**Hint:** no. Measure oldest message age, workflow completion SLOs, and backlog; scale only if downstream capacity allows.
 
-### Bài G — DLQ chứa event schema mới
+### Exercise G — DLQ contains new schema events
 
-Producer thêm enum PARTIALLY_REFUNDED; consumer cũ parse fail.
+Producer adds `PARTIALLY_REFUNDED`; old consumers fail parsing.
 
-**Câu hỏi:** xử lý thế nào?
+**Question:** how should this be handled?
 
-**Gợi ý:** dừng retry vô hạn, xác định contract compatibility, nâng consumer hoặc adapter, replay có idempotency, kiểm tra projection và business outcomes.
+**Hint:** stop infinite retries, check contract compatibility, upgrade consumers or adapters, replay idempotently, and verify projections and business outcomes.
 
-### Bài H — Event cũ ghi đè dữ liệu mới
+### Exercise H — Old event overwrites new data
 
-Consumer áp dụng snapshot cũ sau khi nhận snapshot mới.
+Consumer applies an older snapshot after receiving a newer snapshot.
 
-**Câu hỏi:** cần metadata gì?
+**Question:** what metadata is required?
 
-**Gợi ý:** aggregate version/sequence, event ID và semantics snapshot/delta; consumer chỉ apply theo policy version.
+**Hint:** aggregate version/sequence, event ID, and snapshot/delta semantics; consumers apply strictly by version policy.
 
-### Bài I — Async không giải quyết transaction
+### Exercise I — Async does not solve transactions
 
-Order, Payment và Inventory cần cùng thành công hoặc cùng thất bại.
+Order, Payment, and Inventory must all succeed or all fail together.
 
-**Câu hỏi:** có thể chỉ phát ba events không?
+**Question:** can you simply emit three events?
 
-**Gợi ý:** cần saga/state machine và compensation. Nếu invariant thực sự cần atomic transaction, xem lại domain boundary/data ownership trước khi phân tán.
+**Hint:** you need a saga/state machine and compensation. If invariants truly require atomic transactions, revisit domain boundaries and data ownership before distributing.
 
-### Bài J — User thấy trạng thái cũ sau khi cập nhật
+### Exercise J — User sees stale state after updating
 
-Customer API trả email mới nhưng profile page đọc projection cũ.
-
-**Câu hỏi:** lựa chọn nào?
-
-**Gợi ý:** read-your-writes bằng owner read/version token hoặc UI pending/optimistic update; đặt freshness SLO cho projection.
-
-### Bài K — Broker báo exactly-once
-
-Payment consumer xử lý event trong transaction broker nhưng gọi external payment provider.
-
-**Câu hỏi:** điều gì vẫn có thể bị duplicate?
-
-**Gợi ý:** external side effect nằm ngoài broker transaction. Cần idempotency key/provider lookup và reconciliation.
-
-### Bài L — Restore database sau sự cố
-
-Order DB restore về version cũ, consumer offsets vẫn ở thời điểm mới.
-
-**Câu hỏi:** có thể tiếp tục consume từ offset hiện tại?
-
-**Gợi ý:** không mặc định. Cần xác định checkpoint/state, replay hoặc rebuild projection, dedup và reconcile để không mất events cần thiết.
-
-## 41. Runbook: async workflow bị kẹt
-
-1. Xác định business operation ID, event ID, aggregate ID và thời điểm bắt đầu.
-2. Xem user-facing status và deadline của workflow.
-3. Kiểm tra authoritative source đã commit state gì.
-4. Kiểm tra outbox/publisher status.
-5. Kiểm tra broker enqueue, partition, retention và offset.
-6. Kiểm tra consumer lag, retries, DLQ và error class.
-7. Kiểm tra consumer DB transaction/inbox/projection version.
-8. Kiểm tra downstream provider/DB capacity và rate limit.
-9. Xác định message có thể replay an toàn không, idempotency key nào được dùng.
-10. Nếu kết quả side effect chưa rõ, query/reconcile owner trước khi retry.
-11. Thực hiện repair/replay theo runbook và ghi audit.
-12. Xác nhận business state cuối, freshness SLO và user experience.
-
-## 42. Runbook: phát hiện dữ liệu không nhất quán
-
-1. Xác định hai bản sao đang khác nhau và semantics của từng bản.
-2. Xác định authoritative owner và version/watermark.
-3. Kiểm tra event history, outbox/inbox, broker offsets và DLQ.
-4. Phân loại duplicate, missing, stale, out-of-order, transformation error hay concurrent update.
-5. Tìm những consumers khác có thể bị ảnh hưởng.
-6. Đưa correction/replay qua owner-controlled command.
-7. Không sửa trực tiếp projection nếu chưa hiểu nguyên nhân và replay effects.
-8. Chạy reconciliation theo business invariant.
-9. Kiểm tra downstream projections và external side effects.
-10. Cập nhật alert/runbook/test để ngăn tái phát.
-
-## 43. Câu hỏi cho architecture review
-
-1. Async đang giải quyết coupling cụ thể nào?
-2. Business operation được coi là hoàn thành ở mốc nào?
-3. Ai sở hữu trạng thái authoritative?
-4. Producer commit và publish có atomic không?
-5. Consumer có thể nhận duplicate không?
-6. Ordering cần ở phạm vi nào?
-7. Có concurrent writes lên cùng aggregate không?
-8. Timeout có thể tạo UNKNOWN result không?
-9. Retry có giới hạn và deadline không?
-10. DLQ ai theo dõi và ai quyết định replay?
-11. Projection freshness SLO là gì?
-12. Có read-your-writes requirement không?
-13. Side effects bên ngoài có idempotency không?
-14. Có reconciliation khi event bị mất/consumer lỗi không?
-15. Broker/consumer outage ảnh hưởng user journey thế nào?
-16. Có test crash giữa commit, publish, consume và ack không?
-17. Có kế hoạch replay/rebuild sau restore không?
-18. Payload có PII/secret và retention phù hợp không?
-
-## 44. Tổng kết
-
-Chuyển sang bất đồng bộ có thể giúp producer và consumer hoạt động độc lập về thời gian, hấp thụ burst, fan-out và xử lý công việc dài. Nhưng message queue chỉ là một phần của hệ thống phân tán. **Tính nhất quán phải được thiết kế ở business state, transaction boundary, event semantics, concurrency control và recovery process.**
-
-Một thiết kế đáng tin cậy cần:
-
-1. **Rõ ownership:** domain nào quyết định giá trị chuẩn và ai được ghi.
-2. **Publish đáng tin:** outbox hoặc cơ chế liên kết commit với event.
-3. **Consumer an toàn:** idempotency, inbox/dedup và version/order handling.
-4. **Workflow có trạng thái:** saga, pending/unknown, deadline và compensation.
-5. **Dữ liệu bản sao có hợp đồng:** freshness, read-your-writes, rebuild và retention.
-6. **Phát hiện sai lệch:** metrics, tracing, DLQ, reconciliation và runbooks.
-7. **Kiểm chứng failure modes:** duplicate, out-of-order, concurrent writes, timeout và crash windows.
-
-Hãy dùng đồng bộ khi caller cần kết quả để ra quyết định ngay, bất đồng bộ khi công việc có thể hoàn thành sau và cần tách thời gian, hoặc kết hợp hai cách theo từng bước. **Không giao tính đúng đắn cho transport layer**: broker chuyển message; domain owner và consumer phải cùng thực hiện các quy tắc để trạng thái nghiệp vụ cuối cùng đúng.
+Customer API returns the new email, yet the profile page reads a stale projection.
+
+**Question:** what are the options?
+
+**Hint:** read-your-writes via owner reads or version tokens, or pending/optimistic UI updates; define a projection freshness SLO.
+
+### Exercise K — Broker claims exactly-once
+
+Payment consumer processes events inside a broker transaction yet calls an external payment provider.
+
+**Question:** what can still be duplicated?
+
+**Hint:** external side effects sit outside the broker transaction. You need idempotency keys/provider lookups and reconciliation.
+
+### Exercise L — Database restore after an incident
+
+Order DB is restored to an older snapshot while consumer offsets remain at newer positions.
+
+**Question:** can consumption simply resume from current offsets?
+
+**Hint:** not by default. Realign checkpoints/state, replay or rebuild projections, deduplicate, and reconcile so required events are not lost.
+
+## 41. Runbook: Stuck Async Workflow
+
+1. Identify the business operation ID, event ID, aggregate ID, and start time.
+2. Check the user-facing status and workflow deadline.
+3. Inspect what state the authoritative source committed.
+4. Check outbox/publisher status.
+5. Check broker enqueue, partition, retention, and offsets.
+6. Check consumer lag, retries, DLQ, and error classes.
+7. Inspect consumer DB transactions, inbox records, and projection versions.
+8. Check downstream provider/DB capacity and rate limits.
+9. Determine whether the message can be safely replayed and which idempotency key applies.
+10. If side-effect status is unclear, query/reconcile the owner before retrying.
+11. Execute repairs/replays per runbook and log audits.
+12. Verify final business state, freshness SLOs, and user experience.
+
+## 42. Runbook: Detecting Inconsistent Data
+
+1. Identify the two diverging replicas and each one's semantics.
+2. Identify the authoritative owner and version/watermark.
+3. Inspect event history, outbox/inbox, broker offsets, and DLQs.
+4. Classify the cause: duplicate, missing, stale, out-of-order, transformation bug, or concurrent update.
+5. Identify other consumers that may be affected.
+6. Apply corrections/replays via owner-controlled commands.
+7. Never patch projections directly before understanding root causes and replay impacts.
+8. Run reconciliation against business invariants.
+9. Verify downstream projections and external side effects.
+10. Update alerts, runbooks, and tests to prevent recurrence.
+
+## 43. Questions for Architecture Reviews
+
+1. What specific coupling is asynchrony solving?
+2. At what milestone is the business operation considered complete?
+3. Who owns authoritative state?
+4. Are producer commits and publishing atomic?
+5. Can consumers receive duplicates?
+6. What ordering scope is needed?
+7. Are there concurrent writes to the same aggregate?
+8. Can timeouts create `UNKNOWN` results?
+9. Are retries bounded with deadlines?
+10. Who monitors the DLQ and authorizes replays?
+11. What is the projection freshness SLO?
+12. Is there a read-your-writes requirement?
+13. Are external side effects idempotent?
+14. Is reconciliation in place when events drop or consumers fail?
+15. How do broker/consumer outages affect user journeys?
+16. Are crash windows between commit, publish, consume, and ack tested?
+17. Is there a replay/rebuild plan after restores?
+18. Do payloads carry PII/secrets, and is retention appropriate?
+
+## 44. Summary
+
+Moving to asynchronous processing lets producers and consumers operate independently in time, absorb bursts, fan out, and handle long-running work. Yet message queues are only one piece of a distributed system. **Consistency must be engineered across business states, transaction boundaries, event semantics, concurrency controls, and recovery processes.**
+
+A reliable design requires:
+
+1. **Clear ownership:** which domain decides authoritative values and who may write.
+2. **Reliable publishing:** outbox or mechanisms binding commits to events.
+3. **Safe consumers:** idempotency, inbox/deduplication, and version/order handling.
+4. **Stateful workflows:** sagas, pending/unknown states, deadlines, and compensation.
+5. **Contracted replicas:** freshness, read-your-writes, rebuilds, and retention.
+6. **Discrepancy detection:** metrics, tracing, DLQs, reconciliation, and runbooks.
+7. **Failure verification:** testing duplicates, out-of-order events, concurrent writes, timeouts, and crash windows.
+
+Use synchronous calls when callers need immediate results to decide next steps, asynchronous flows when work can finish later to decouple timing, or combine both step by step. **Never delegate correctness to the transport layer**: brokers move messages; domain owners and consumers must enforce the rules that keep final business state accurate.

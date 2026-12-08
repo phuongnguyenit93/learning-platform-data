@@ -1,93 +1,93 @@
-# Phân vùng storage
+# Storage partitioning
 
-> **Chương:** Storage  
-> **Bài học:** Phân vùng storage — hiểu dữ liệu của nội dung nhúng và xin quyền truy cập storage trong ngữ cảnh third-party  
-> **Phạm vi module:** **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY** — phân tích ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web để hiểu Same-Origin Policy (SOP), CORS và các cơ chế cách ly; thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types, security headers và kiểm chứng thực tế.
+> **Chapter:** Storage  
+> **Lesson:** Storage partitioning — understanding embedded content data and requesting storage access in third-party contexts  
+> **Module scope:** **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY** — analyzing security boundaries between the browser, origins, cookies, and web applications to understand the Same-Origin Policy (SOP), CORS, and isolation mechanisms; practicing XSS, CSRF, and clickjacking defenses using CSP, Trusted Types, security headers, and verifying real-world behavior.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích storage partitioning và lý do browser phân vùng trạng thái của nội dung third-party.
-2. Phân biệt origin, site và top-level site trong việc xác định partition key.
-3. Mô tả cách localStorage, IndexedDB, Cache Storage, service worker và cookie có thể bị phân vùng trong embedded contexts.
-4. Phân biệt cookie third-party bị chặn với cookie được phân vùng qua CHIPS.
-5. Giải thích mục đích, điều kiện và giới hạn của Storage Access API.
-6. Dùng `document.hasStorageAccess()` và `document.requestStorageAccess()` trong một iframe.
-7. Kết hợp Permissions Policy, iframe `allow` và sandbox token khi delegate quyền.
-8. Xử lý user activation, permission prompt, browser heuristics và lỗi request.
-9. Thiết kế luồng đăng nhập/nhúng nội dung không phụ thuộc mặc định vào third-party storage.
-10. Đánh giá tác động bảo mật, quyền riêng tư và khả năng tương thích khi cấp unpartitioned storage access.
+1. Explain storage partitioning and why browsers partition the state of third-party content.
+2. Distinguish origin, site, and top-level site when determining partition keys.
+3. Describe how `localStorage`, IndexedDB, Cache Storage, service workers, and cookies can be partitioned in embedded contexts.
+4. Distinguish blocked third-party cookies from cookies partitioned via CHIPS.
+5. Explain the purpose, conditions, and limitations of the Storage Access API.
+6. Use `document.hasStorageAccess()` and `document.requestStorageAccess()` inside an iframe.
+7. Combine Permissions Policy, iframe `allow`, and sandbox tokens when delegating permissions.
+8. Handle user activation, permission prompts, browser heuristics, and request errors.
+9. Design login/embedded content flows that do not rely by default on unpartitioned third-party storage.
+10. Evaluate security, privacy, and compatibility impacts when granting unpartitioned storage access.
 
-## 1. Storage partitioning là gì?
+## 1. What is storage partitioning?
 
-Một website có thể nhúng nội dung từ website khác bằng iframe, script, ảnh, widget hoặc các tài nguyên khác. Trước đây, một số browser cho phép website third-party dùng chung trạng thái lưu trữ của nó giữa nhiều website top-level. Điều này giúp các luồng đăng nhập và widget hoạt động thuận tiện, nhưng cũng cho phép bên thứ ba liên kết hoạt động của cùng một trình duyệt trên nhiều website.
+A website can embed content from another website via iframes, scripts, images, widgets, or other resources. Historically, browsers allowed third-party websites to share their stored state across multiple top-level websites. This made login flows and widgets convenient, but also allowed third parties to correlate activity from the same browser across multiple websites.
 
-**Storage partitioning** là cách browser tách trạng thái lưu trữ theo ngữ cảnh top-level, thường kết hợp site đang mở với origin của nội dung nhúng. Vì vậy, cùng một dịch vụ third-party được nhúng trên hai website khác nhau có thể nhìn thấy hai vùng storage độc lập.
+**Storage partitioning** is how browsers separate storage state by top-level context, typically combining the top-level site currently open with the origin of the embedded content. Consequently, the same third-party service embedded on two different websites can see two independent storage areas.
 
-Ví dụ:
+For example:
 
-- `https://news.example` nhúng widget từ `https://comments.vendor`.
-- `https://shop.example` cũng nhúng widget từ `https://comments.vendor`.
-- Trong mô hình phân vùng, widget ở trang news và widget ở trang shop có thể nhận hai partition storage khác nhau.
+- `https://news.example` embeds a widget from `https://comments.vendor`.
+- `https://shop.example` also embeds the widget from `https://comments.vendor`.
+- Under a partitioned model, the widget on the news site and the widget on the shop site may receive two distinct storage partitions.
 
-Widget không còn mặc nhiên đọc cùng một trạng thái third-party chỉ vì hai trang đều nhúng cùng một origin.
+The widget can no longer automatically read the same third-party state simply because both pages embed the same origin.
 
-### 1.1. Vì sao browser phân vùng storage?
+### 1.1. Why do browsers partition storage?
 
-Phân vùng giúp giảm khả năng một dịch vụ third-party theo dõi người dùng bằng cách đọc cùng một định danh lưu trữ trên nhiều website. Nó cũng giới hạn một số tác động giữa các site: trạng thái do widget tạo trong một top-level site không nhất thiết được chia sẻ với widget đó ở top-level site khác.
+Partitioning reduces the ability of a third-party service to track users by reading the same stored identifier across multiple websites. It also limits certain cross-site side effects: state created by a widget in one top-level site is not necessarily shared with that widget in another top-level site.
 
-Các mục tiêu chính:
+Main goals:
 
-- Giảm theo dõi cross-site thông qua cookie và các kho lưu trữ phía client.
-- Cô lập trạng thái của iframe và tài nguyên third-party theo ngữ cảnh nhúng.
-- Giảm khả năng một website suy ra người dùng đã truy cập website khác thông qua trạng thái dùng chung.
-- Tạo ranh giới rõ hơn giữa first-party context và embedded third-party context.
+- Reduce cross-site tracking through cookies and client-side stores.
+- Isolate the state of iframes and third-party resources by embedding context.
+- Reduce the ability of one website to infer whether a user visited another website via shared state.
+- Establish clearer boundaries between first-party contexts and embedded third-party contexts.
 
-Cách phân vùng cụ thể khác nhau theo browser, phiên bản và loại API. Không nên giả định mọi browser đều dùng cùng một partition key hoặc cùng phạm vi storage.
+Exact partitioning behavior varies by browser, version, and API type. Do not assume all browsers use the exact same partition key or storage scope.
 
-### 1.2. Trước và sau khi phân vùng
+### 1.2. Before and after partitioning
 
 ```mermaid
 flowchart TD
-    A["Trước: browser có trạng thái third-party dùng chung"] --> B["vendor.example được nhúng trên news.example"]
-    A --> C["vendor.example được nhúng trên shop.example"]
-    B --> D["Có thể nhìn thấy cùng trạng thái"]
+    A["Before: browser with shared third-party state"] --> B["vendor.example embedded on news.example"]
+    A --> C["vendor.example embedded on shop.example"]
+    B --> D["Could observe the same state"]
     C --> D
-    E["Sau: storage partitioning"] --> F["Partition: top-level site news.example"]
+    E["After: storage partitioning"] --> F["Partition: top-level site news.example"]
     E --> G["Partition: top-level site shop.example"]
-    F --> H["Storage riêng cho widget trên news"]
-    G --> I["Storage riêng cho widget trên shop"]
-    H -.->|Không tự chia sẻ| I
+    F --> H["Separate storage for widget on news"]
+    G --> I["Separate storage for widget on shop"]
+    H -.->|Not automatically shared| I
 ```
 
-Sơ đồ minh họa nguyên tắc phân vùng. Browser có thể dùng key chi tiết hơn và áp dụng quy tắc riêng cho từng API.
+The diagram illustrates the partitioning principle. Browsers may use more detailed keys and apply API-specific rules.
 
-### 1.3. Storage partitioning không phải Same-Origin Policy
+### 1.3. Storage partitioning is not the Same-Origin Policy
 
-Same-Origin Policy (SOP) kiểm soát việc một document truy cập DOM và một số dữ liệu của document khác origin. Storage partitioning kiểm soát cách browser phân chia trạng thái lưu trữ theo ngữ cảnh.
+The Same-Origin Policy (SOP) controls whether a document can access the DOM and certain data of another origin's document. Storage partitioning controls how the browser divides storage state by context.
 
-Hai cơ chế bổ sung cho nhau:
+The two mechanisms complement each other:
 
-- SOP trả lời: document này có thể đọc DOM hoặc storage thuộc origin khác không?
-- Storage partitioning trả lời: cùng một origin được nhúng ở các top-level site khác nhau có nhìn thấy cùng vùng trạng thái hay không?
-- CORS trả lời: JavaScript có được đọc response cross-origin theo policy của server không?
+- SOP answers: can this document read the DOM or storage belonging to another origin?
+- Storage partitioning answers: does the same origin embedded on different top-level sites see the same state area?
+- CORS answers: can JavaScript read a cross-origin response according to the server's policy?
 
-Một iframe có thể cùng origin với một iframe khác nhưng vẫn nhận partition khác do top-level site khác nhau.
+An iframe can be same-origin with another iframe yet still receive a different partition because the top-level sites differ.
 
-## 2. Origin, site và top-level site
+## 2. Origin, site, and top-level site
 
-Để hiểu partitioning, cần phân biệt ba khái niệm thường bị nhầm lẫn.
+To understand partitioning, distinguish three frequently confused concepts.
 
 ### 2.1. Origin
 
-Origin thông thường được tạo từ:
+A standard origin is formed from:
 
-- Scheme, ví dụ `https`.
-- Host, ví dụ `app.example.com`.
-- Port, ví dụ `443` hoặc `8443`.
+- Scheme, e.g., `https`.
+- Host, e.g., `app.example.com`.
+- Port, e.g., `443` or `8443`.
 
-Ví dụ:
+Examples:
 
 | URL | Origin |
 |---|---|
@@ -96,272 +96,272 @@ Ví dụ:
 | `https://app.example.com:8443` | `https://app.example.com:8443` |
 | `http://app.example.com` | `http://app.example.com` |
 
-Khác scheme, host hoặc port có thể tạo origin khác.
+A different scheme, host, or port produces a different origin.
 
 ### 2.2. Site
 
-Trong nhiều quy tắc cookie và browser privacy, khái niệm site dựa trên scheme và registrable domain (thường là eTLD+1), chứ không phải toàn bộ origin.
+In many cookie and browser privacy rules, the concept of site is based on the scheme and registrable domain (typically eTLD+1), rather than the full origin.
 
-Ví dụ:
+For example:
 
-- `https://app.example.com` và `https://api.example.com` khác origin nhưng thường cùng schemeful site `https://example.com`.
-- `http://app.example.com` và `https://app.example.com` khác schemeful site vì scheme khác.
-- `https://example.net` là site khác `https://example.com`.
+- `https://app.example.com` and `https://api.example.com` are different origins but typically share the schemeful site `https://example.com`.
+- `http://app.example.com` and `https://app.example.com` are different schemeful sites because the schemes differ.
+- `https://example.net` is a different site from `https://example.com`.
 
-Quy tắc tính site có liên quan public suffix list và browser implementation. Không tự tách registrable domain bằng cách lấy hai nhãn cuối của hostname.
+Site calculation rules involve the Public Suffix List and browser implementations. Do not manually extract the registrable domain by taking the last two hostname labels.
 
 ### 2.3. Top-level site
 
-**Top-level site** là site của trang đang chiếm top-level browsing context — thường là website người dùng nhìn thấy trên thanh địa chỉ.
+The **top-level site** is the site of the page occupying the top-level browsing context — typically the website the user sees in the address bar.
 
-Khi `https://news.example` nhúng `https://comments.vendor`, site top-level là `https://news.example`, còn origin của embedded document là `https://comments.vendor`.
+When `https://news.example` embeds `https://comments.vendor`, the top-level site is `https://news.example`, while the embedded document's origin is `https://comments.vendor`.
 
-Browser có thể dùng cặp thông tin tương tự top-level site và embedded origin làm partition key cho một số kho lưu trữ. Nhờ vậy, cùng `comments.vendor` được nhúng trên `news.example` và `shop.example` có thể nhận vùng storage khác nhau.
+The browser may use a tuple similar to top-level site and embedded origin as the partition key for certain stores. Thus, the same `comments.vendor` embedded on `news.example` and `shop.example` can receive different storage areas.
 
-### 2.4. Bảng ví dụ
+### 2.4. Example table
 
-| Trang top-level | Embedded document | Quan hệ | Kết quả partition thường gặp |
+| Top-level page | Embedded document | Relationship | Typical partition result |
 |---|---|---|---|
-| `https://news.example` | `https://comments.vendor` | Cross-site | Partition theo ngữ cảnh news |
-| `https://shop.example` | `https://comments.vendor` | Cross-site | Partition khác ngữ cảnh shop |
-| `https://app.example.com` | `https://api.example.com` | Cross-origin nhưng thường same-site | Phụ thuộc API và browser |
-| `https://app.example` | `https://app.example/widget` | Same-origin | Dùng storage của origin trong cùng ngữ cảnh |
+| `https://news.example` | `https://comments.vendor` | Cross-site | Partitioned by news context |
+| `https://shop.example` | `https://comments.vendor` | Cross-site | Different partition for shop context |
+| `https://app.example.com` | `https://api.example.com` | Cross-origin yet typically same-site | Depends on API and browser |
+| `https://app.example` | `https://app.example/widget` | Same-origin | Uses origin storage in the same context |
 
-Đây là mô hình khái quát, không phải bảng cam kết chính xác cho mọi API/browser.
+This is a conceptual model, not an exact guarantee table for every API/browser.
 
-## 3. Những loại storage có thể bị phân vùng
+## 3. Types of storage that can be partitioned
 
-Browser privacy không chỉ liên quan đến cookie. Nhiều API có thể tạo trạng thái lâu dài hoặc trạng thái có thể quan sát được giữa các lần truy cập.
+Browser privacy goes beyond cookies. Many APIs can create persistent state or observable state across visits.
 
-| API / trạng thái | Ví dụ dữ liệu | Tác động của partitioning |
+| API / state | Example data | Impact of partitioning |
 |---|---|---|
-| Cookies | Session ID, preference | Cookie third-party có thể bị chặn hoặc phân vùng theo top-level site |
-| localStorage | Cấu hình widget, trạng thái đăng nhập phía client | Embedded origin có thể có vùng riêng cho từng top-level site |
-| IndexedDB | Cache dữ liệu, offline records | Database có thể được đặt trong storage partition của context |
-| Cache Storage | Response được cache bởi ứng dụng | Cache có thể không được chia sẻ giữa các top-level site |
-| Service Worker | Offline handler, background fetch | Registration và storage liên quan có thể chịu partitioning |
-| BroadcastChannel | Đồng bộ tab/frame | Các context khác partition có thể không cùng kênh |
-| SharedWorker | Worker dùng chung giữa document | Khả năng chia sẻ bị giới hạn bởi storage key/context |
-| Network state/cache | Một số cache và trạng thái mạng | Có thể được partition để giảm cross-site tracking |
+| Cookies | Session IDs, preferences | Third-party cookies may be blocked or partitioned by top-level site |
+| localStorage | Widget settings, client-side login state | Embedded origin may receive separate areas per top-level site |
+| IndexedDB | Cached data, offline records | Databases may be placed inside the context's storage partition |
+| Cache Storage | Application-cached responses | Caches may not be shared across top-level sites |
+| Service Worker | Offline handlers, background fetch | Registrations and related storage may be subject to partitioning |
+| BroadcastChannel | Tab/frame synchronization | Contexts in different partitions may not share channels |
+| SharedWorker | Worker shared across documents | Sharing capability is restricted by storage key/context |
+| Network state/cache | Certain caches and network state | May be partitioned to reduce cross-site tracking |
 
-Mức độ và phạm vi áp dụng khác nhau theo browser. Đặc biệt, không nên suy ra rằng Storage Access API sẽ mở unpartitioned access cho tất cả các API trong bảng. API cốt lõi phổ biến nhất tập trung vào quyền truy cập cookie không phân vùng; các phần mở rộng cho loại storage khác phụ thuộc hỗ trợ browser.
+Extent and enforcement vary by browser. In particular, do not assume the Storage Access API unlocks unpartitioned access for every API in this table. The most common core API focuses on unpartitioned cookie access; extensions for other storage types depend on browser support.
 
-### 3.1. Ví dụ localStorage trong iframe
+### 3.1. Example of localStorage in an iframe
 
-Giả sử widget ở `https://widget.vendor` chạy trên hai trang:
+Suppose a widget at `https://widget.vendor` runs on two pages:
 
 ```js
-// Chạy bên trong iframe widget
+// Running inside the widget iframe
 localStorage.setItem('theme', 'dark');
 console.log(localStorage.getItem('theme'));
 ```
 
-Trong mô hình partitioned storage:
+In a partitioned storage model:
 
-- Iframe trên `https://news.example` ghi vào partition của news.
-- Iframe trên `https://shop.example` ghi vào partition của shop.
-- Widget không mặc nhiên đọc được giá trị `theme` của partition còn lại.
+- The iframe on `https://news.example` writes to news's partition.
+- The iframe on `https://shop.example` writes to shop's partition.
+- The widget does not automatically read the `theme` value from the other partition.
 
-Không dùng ví dụ này để khẳng định mọi browser luôn phân vùng localStorage theo cùng một key. Hãy kiểm tra hành vi trên browser mục tiêu.
+Do not use this example to claim every browser always partitions `localStorage` under the exact same key. Verify behavior on target browsers.
 
-### 3.2. Partitioning và eviction
+### 3.2. Partitioning and eviction
 
-Storage partitioning không có nghĩa browser bảo đảm giữ dữ liệu vô thời hạn. Browser vẫn có thể xóa dữ liệu vì quota, eviction, người dùng xóa site data, chế độ riêng tư hoặc chính sách chống tracking.
+Storage partitioning does not mean the browser guarantees keeping data indefinitely. Browsers can still delete data due to quotas, eviction, users clearing site data, private browsing modes, or anti-tracking policies.
 
-Ứng dụng cần xem client storage là dữ liệu có thể mất:
+Applications should treat client storage as data that can be lost:
 
-- Có thể đồng bộ trạng thái quan trọng về server.
-- Có thể phục hồi session theo quy trình đăng nhập.
-- Không lưu secret lâu dài trong storage chỉ vì vùng đó đã được phân vùng.
-- Không dựa vào localStorage/IndexedDB như nguồn dữ liệu authorization.
+- Sync critical state back to the server where applicable.
+- Recover sessions via proper login workflows.
+- Do not store long-lived secrets in storage merely because that area is partitioned.
+- Do not rely on `localStorage`/IndexedDB as authorization data sources.
 
-## 4. Cookie third-party và CHIPS
+## 4. Third-party cookies and CHIPS
 
-Cookie là phần quan trọng của embedded storage vì nhiều widget và luồng đăng nhập cũ dựa vào cookie của origin third-party.
+Cookies are a crucial part of embedded storage because many legacy widgets and login flows rely on third-party origin cookies.
 
-### 4.1. SameSite=None không bảo đảm cookie sẽ được gửi
+### 4.1. SameSite=None does not guarantee cookies will be sent
 
-Một cookie cross-site thường được khai báo:
+A cross-site cookie is typically declared as:
 
 ```http
 Set-Cookie: widget_session=abc; SameSite=None; Secure; Path=/
 ```
 
-`SameSite=None; Secure` cho phép cookie tham gia các ngữ cảnh cross-site theo quy tắc SameSite, nhưng không buộc browser phải cho phép third-party cookie. Browser có thể chặn third-party cookie theo thiết lập người dùng hoặc chính sách privacy.
+`SameSite=None; Secure` permits the cookie to participate in cross-site contexts under SameSite rules, but does not force the browser to allow third-party cookies. Browsers may block third-party cookies based on user settings or privacy policies.
 
-Do đó, cookie có thể không được gửi dù header `Set-Cookie` hợp lệ.
+Therefore, cookies may not be sent even when the `Set-Cookie` header is valid.
 
-### 4.2. CHIPS và thuộc tính Partitioned
+### 4.2. CHIPS and the Partitioned attribute
 
-**Cookies Having Independent Partitioned State (CHIPS)** cho phép website tạo cookie third-party được phân vùng theo top-level site.
+**Cookies Having Independent Partitioned State (CHIPS)** allows websites to create third-party cookies partitioned by top-level site.
 
-Ví dụ:
+Example:
 
 ```http
 Set-Cookie: __Host-widget_session=opaque-id; Secure; HttpOnly; SameSite=None; Path=/; Partitioned
 ```
 
-Các điểm chính:
+Key points:
 
-- `Partitioned` yêu cầu browser lưu cookie trong partition riêng.
-- `Secure` là điều kiện quan trọng của cookie partitioned.
-- `SameSite=None` thường cần khi cookie phải được gửi trong iframe cross-site.
-- Prefix `__Host-` yêu cầu `Secure`, `Path=/` và không có `Domain`.
-- Cookie của widget trong partition `news.example` tách biệt cookie của widget trong partition `shop.example`.
+- `Partitioned` instructs the browser to store the cookie in a separate partition.
+- `Secure` is an important requirement for partitioned cookies.
+- `SameSite=None` is typically needed when the cookie must be sent in cross-site iframes.
+- The `__Host-` prefix requires `Secure`, `Path=/`, and no `Domain`.
+- The widget's cookie in the `news.example` partition is isolated from the widget's cookie in the `shop.example` partition.
 
-CHIPS hữu ích khi widget cần trạng thái riêng trên từng website nhúng, chẳng hạn giỏ hàng nhúng, widget hỗ trợ hoặc cài đặt của một thành phần bên thứ ba.
+CHIPS is useful when a widget needs independent state on each embedding website, such as an embedded shopping cart, support widget, or settings for a third-party component.
 
-### 4.3. CHIPS khác Storage Access API
+### 4.3. CHIPS differs from the Storage Access API
 
-| Cơ chế | Mục tiêu |
+| Mechanism | Goal |
 |---|---|
-| Partitioned cookie / CHIPS | Cho third-party lưu trạng thái độc lập trong từng top-level site |
-| Storage Access API | Xin ngoại lệ để embedded document truy cập cookie không phân vùng trong các điều kiện browser cho phép |
-| First-party cookie | Cookie được dùng trong ngữ cảnh first-party của chính site |
+| Partitioned cookie / CHIPS | Lets a third party store independent state per top-level site |
+| Storage Access API | Requests an exception for an embedded document to access unpartitioned cookies under browser-permitted conditions |
+| First-party cookie | Cookie used within the site's own first-party context |
 
-Nếu widget chỉ cần một session riêng trên mỗi website nhúng, CHIPS có thể phù hợp hơn. Nếu nhà cung cấp cần nhận diện cùng một phiên first-party đã tạo trước đó — ví dụ luồng đăng nhập SSO — Storage Access API có thể cần thiết.
+If a widget only needs a separate session on each embedding website, CHIPS may be more suitable. If the provider needs to recognize the same previously created first-party session — such as an SSO login flow — the Storage Access API may be necessary.
 
-## 5. Storage Access API là gì?
+## 5. What is the Storage Access API?
 
-**Storage Access API** cho phép một document đang được nhúng trong ngữ cảnh third-party yêu cầu browser cấp quyền truy cập storage không phân vùng, phổ biến nhất là cookie first-party của chính origin embedded đó.
+The **Storage Access API** allows a document embedded in a third-party context to request browser permission to access unpartitioned storage, most commonly the embedded origin's own first-party cookies.
 
-Ví dụ, người dùng đã đăng nhập tại `https://identity.example` trong một tab riêng. Sau đó, cùng origin `https://identity.example` được nhúng trong iframe của `https://app.example`. Do storage partitioning hoặc third-party cookie restrictions, iframe có thể không đọc được cookie đăng nhập first-party của identity provider.
+For example, a user has already logged in at `https://identity.example` in a separate tab. Later, the same origin `https://identity.example` is embedded in an iframe on `https://app.example`. Due to storage partitioning or third-party cookie restrictions, the iframe may not be able to read the identity provider's first-party login cookie.
 
-Storage Access API cung cấp một luồng có kiểm soát để iframe yêu cầu browser cho phép truy cập cookie không phân vùng. Browser có thể tự quyết định, hiển thị prompt hoặc từ chối theo policy, lịch sử tương tác, cài đặt người dùng và quy tắc riêng của implementation.
+The Storage Access API provides a controlled flow for the iframe to ask the browser to allow unpartitioned cookie access. The browser may decide automatically, display a prompt, or reject based on policy, interaction history, user settings, and implementation-specific rules.
 
-### 5.1. Hai phương thức cốt lõi
+### 5.1. Two core methods
 
-| API | Mục đích |
+| API | Purpose |
 |---|---|
-| `document.hasStorageAccess()` | Kiểm tra document hiện có quyền truy cập cookie không phân vùng hay không |
-| `document.requestStorageAccess()` | Yêu cầu browser cấp quyền truy cập đó |
+| `document.hasStorageAccess()` | Checks whether the document currently has access to unpartitioned cookies |
+| `document.requestStorageAccess()` | Requests the browser to grant that access |
 
-`hasStorageAccess()` trả về Promise<boolean>. `requestStorageAccess()` trả về Promise và có thể resolve khi quyền được cấp hoặc reject nếu request không được chấp nhận.
+`hasStorageAccess()` returns `Promise<boolean>`. `requestStorageAccess()` returns a Promise that resolves if access is granted or rejects if the request is denied.
 
-API cốt lõi này không phải nút mở khóa toàn bộ localStorage, IndexedDB, Cache Storage và mọi trạng thái browser. Một số browser/phiên bản có phần mở rộng cho các loại storage khác; cần xác minh hỗ trợ cụ thể và không giả định quyền cookie đồng nghĩa mọi API đã được mở.
+This core API is not a master switch unlocking all of `localStorage`, IndexedDB, Cache Storage, and every browser state. Some browsers/versions offer extensions for other storage types; verify specific support and do not assume cookie access means all APIs are unlocked.
 
-### 5.2. Storage Access API không phải CORS
+### 5.2. Storage Access API is not CORS
 
-CORS cho phép JavaScript ở origin này đọc response từ origin khác theo response headers của server. Storage Access API xử lý quyền truy cập storage/cookie trong embedded context.
+CORS allows JavaScript on one origin to read responses from another origin according to server response headers. The Storage Access API handles storage/cookie access permissions within embedded contexts.
 
-Ví dụ:
+For example:
 
-- `Access-Control-Allow-Origin` không tự cấp cookie third-party.
-- `document.requestStorageAccess()` không tự cấp quyền đọc JSON response cross-origin.
-- Nếu iframe cần cả cookie và gọi API cross-origin, ứng dụng có thể cần Storage Access API, CORS, credentials mode và authorization phía server cùng lúc.
+- `Access-Control-Allow-Origin` does not automatically grant third-party cookies.
+- `document.requestStorageAccess()` does not automatically grant permission to read cross-origin JSON responses.
+- If an iframe needs both cookies and cross-origin API calls, the application may need the Storage Access API, CORS, credentials mode, and server-side authorization together.
 
-### 5.3. API chỉ áp dụng trong một ngữ cảnh phù hợp
+### 5.3. The API only applies in an appropriate context
 
-Luồng phổ biến là document cross-site được nhúng trong iframe. Nếu người dùng truy cập trực tiếp origin của provider ở top-level, đó là first-party context và không cần xin ngoại lệ third-party theo cùng cách.
+The common flow is a cross-site document embedded inside an iframe. If the user visits the provider's origin directly at top-level, that is a first-party context and does not need to request a third-party exception in the same way.
 
-Không gọi API trên trang top-level với kỳ vọng nó sẽ cấp quyền cho một iframe bất kỳ. Hãy gọi từ document embedded cần quyền và kiểm tra browser support.
+Do not call the API on a top-level page expecting it to grant permissions to an arbitrary iframe. Call it from the embedded document that needs access and verify browser support.
 
-## 6. Điều kiện để requestStorageAccess được chấp nhận
+## 6. Conditions for requestStorageAccess to succeed
 
-Storage Access API là một ngoại lệ có kiểm soát đối với mô hình phân vùng/chặn third-party storage. Vì vậy, browser áp dụng điều kiện chặt và có thể khác nhau giữa các implementation.
+The Storage Access API is a controlled exception to the partitioning/blocking model for third-party storage. Therefore, browsers enforce strict conditions that may vary across implementations.
 
-Các điều kiện thường cần xem xét:
+Common conditions to consider:
 
-- Document phải ở secure context theo yêu cầu của browser/API.
-- Request thường cần transient user activation, chẳng hạn click/tap trực tiếp.
-- Document phải nằm trong ngữ cảnh embedded phù hợp và đang yêu cầu quyền cho chính origin của nó.
-- Browser có thể yêu cầu người dùng từng tương tác với provider khi provider được mở ở first-party context.
-- Permissions Policy của ancestor không được chặn feature `storage-access`.
-- Nếu iframe dùng sandbox, cần token sandbox phù hợp.
-- Người dùng hoặc browser settings không được từ chối quyền theo một policy ưu tiên cao hơn.
+- The document must be in a secure context as required by the browser/API.
+- The request typically requires transient user activation, such as a direct click or tap.
+- The document must be in an eligible embedded context and requesting access for its own origin.
+- The browser may require prior user interaction with the provider when the provider was opened in a first-party context.
+- Ancestor Permissions Policy must not block the `storage-access` feature.
+- If the iframe uses `sandbox`, appropriate sandbox tokens are required.
+- User or browser settings must not deny access under a higher-priority policy.
 
-Không có một quy tắc tương thích duy nhất cho mọi browser. Có browser dùng heuristic hoặc permission prompt; browser khác có thể tự cấp trong một số trường hợp, yêu cầu first-party interaction hoặc từ chối hoàn toàn nếu third-party access bị vô hiệu hóa.
+There is no single compatibility rule across all browsers. Some browsers use heuristics or permission prompts; others may auto-grant in certain cases, require first-party interaction, or reject outright if third-party access is disabled.
 
 ### 6.1. User activation
 
-Gọi `requestStorageAccess()` khi trang vừa tải hoặc từ một timer có thể bị từ chối vì không có user activation hợp lệ.
+Calling `requestStorageAccess()` immediately on page load or from a timer can be rejected due to lacking valid user activation.
 
-Thiết kế tốt là giải thích rõ chức năng cần cookie và để người dùng bấm một nút chủ động:
+Good design explains why cookies are needed and lets the user click an explicit button:
 
-- “Kết nối tài khoản đã đăng nhập”.
-- “Tiếp tục với tài khoản của nhà cung cấp”.
-- “Cho phép tải phiên đăng nhập từ dịch vụ identity”.
+- "Connect signed-in account".
+- "Continue with provider account".
+- "Allow loading login session from identity service".
 
-Không gọi request liên tục, không tạo vòng lặp prompt và không giả lập click để vượt qua yêu cầu user activation.
+Do not call the request repeatedly, do not create prompt loops, and do not simulate clicks to bypass the user activation requirement.
 
-### 6.2. First-party interaction và browser heuristics
+### 6.2. First-party interaction and browser heuristics
 
-Một số browser có thể yêu cầu người dùng đã từng tương tác với website provider khi provider được mở trực tiếp ở top-level. Ví dụ người dùng đã mở trang đăng nhập của provider và đăng nhập trước đó.
+Some browsers may require the user to have previously interacted with the provider website when it was opened directly at top-level. For example, the user previously opened the provider's login page and signed in.
 
-Đây là biện pháp chống tracking: một iframe third-party mới xuất hiện trên một website không thể tùy tiện xin quyền đọc định danh first-party của provider mà người dùng chưa từng sử dụng.
+This is an anti-tracking measure: a newly encountered third-party iframe on a website cannot arbitrarily request permission to read first-party identifiers of a provider the user has never used.
 
-Chi tiết về thời gian tương tác, cách ghi nhận và việc cần prompt là browser-specific. Ứng dụng nên xử lý trường hợp request bị từ chối và cung cấp luồng redirect/top-level fallback.
+Details regarding interaction recency, tracking criteria, and prompting are browser-specific. Applications should handle rejected requests and provide redirect/top-level fallback flows.
 
-### 6.3. Permission không nhất thiết tồn tại vĩnh viễn
+### 6.3. Permissions do not necessarily persist forever
 
-Quyền được cấp có thể có thời hạn hoặc phạm vi khác nhau theo browser, profile, session, cặp top-level/provider và lựa chọn người dùng. Người dùng có thể thay đổi site settings hoặc xóa dữ liệu.
+Granted permissions may vary in duration or scope by browser, profile, session, top-level/provider pair, and user choice. Users can change site settings or clear data.
 
-Hãy kiểm tra lại bằng `hasStorageAccess()` khi document cần biết trạng thái. Không lưu một boolean vào localStorage rồi coi đó là bằng chứng quyền vẫn còn hiệu lực ở lần truy cập sau.
+Re-check with `hasStorageAccess()` whenever the document needs to know its state. Do not store a boolean in `localStorage` and treat it as proof that permission remains valid on subsequent visits.
 
-## 7. Permissions Policy, iframe allow và sandbox
+## 7. Permissions Policy, iframe allow, and sandbox
 
-Có ba lớp cấu hình thường xuất hiện cùng Storage Access API. Chúng có mục đích khác nhau.
+Three configuration layers frequently appear alongside the Storage Access API. They serve distinct purposes.
 
 ### 7.1. Permissions Policy feature storage-access
 
-Feature `storage-access` trong Permissions Policy có thể được dùng để kiểm soát document nào được phép gọi Storage Access API.
+The `storage-access` feature in Permissions Policy can be used to control which documents are permitted to call the Storage Access API.
 
-Ví dụ response header của parent:
+Example parent response header:
 
 ```http
 Permissions-Policy: storage-access=(self "https://identity.example")
 ```
 
-Header này đưa origin identity vào allowlist của feature. Nếu policy hiện tại đã chặn feature, việc child tự gọi API hoặc parent chỉ thêm thuộc tính iframe không thể vượt qua giới hạn đó.
+This header puts the identity origin into the feature's allowlist. If the active policy already blocks the feature, neither the child calling the API nor the parent merely adding an iframe attribute can override that restriction.
 
-Cần kiểm tra default allowlist và hỗ trợ của browser mục tiêu trước khi triển khai. Không nên đoán rằng feature luôn được phép hoặc luôn bị chặn khi header không có.
+Verify default allowlists and target browser support before deploying. Do not guess that the feature is always allowed or always blocked when the header is absent.
 
-### 7.2. Delegate feature qua iframe allow
+### 7.2. Delegating the feature via iframe allow
 
-Parent có thể khai báo:
+The parent can declare:
 
 ```html
 <iframe
   src="https://identity.example/embed"
-  title="Đăng nhập"
+  title="Sign in"
   allow="storage-access https://identity.example"
 ></iframe>
 ```
 
-Thuộc tính `allow` delegate feature cho browsing context con theo policy của parent. Origin trong allowlist phải khớp origin thực của frame sau redirect.
+The `allow` attribute delegates the feature to the child browsing context subject to the parent's policy. The origin in the allowlist must match the frame's actual origin after redirects.
 
-Nếu iframe nằm nhiều cấp sâu, hãy kiểm tra policy và delegation từ top-level xuống từng ancestor. Một cấp đã chặn feature thì frame con không thể tự mở lại.
+If the iframe is nested multiple levels deep, verify policy and delegation from the top-level down through every ancestor. Once any ancestor blocks the feature, a child frame cannot re-enable it.
 
-### 7.3. Iframe sandbox và allow-storage-access-by-user-activation
+### 7.3. Iframe sandbox and allow-storage-access-by-user-activation
 
-Nếu iframe có thuộc tính sandbox, cần thêm token `allow-storage-access-by-user-activation` để cho phép document yêu cầu Storage Access API sau user activation.
+If the iframe has a `sandbox` attribute, add the `allow-storage-access-by-user-activation` token to permit the document to call the Storage Access API after user activation.
 
-Ví dụ:
+Example:
 
 ```html
 <iframe
   src="https://identity.example/embed"
-  title="Đăng nhập"
+  title="Sign in"
   sandbox="allow-scripts allow-same-origin allow-storage-access-by-user-activation"
   allow="storage-access https://identity.example"
 ></iframe>
 ```
 
-Token sandbox `allow-storage-access-by-user-activation` không giống feature `storage-access` của Permissions Policy:
+The sandbox token `allow-storage-access-by-user-activation` is not the same as the Permissions Policy `storage-access` feature:
 
-- `allow-storage-access-by-user-activation` nới một hạn chế do sandbox áp dụng.
-- `allow="storage-access ..."` delegate feature qua Permissions Policy.
-- Cả hai vẫn không tự cấp permission; browser tiếp tục xét user activation, heuristic và lựa chọn người dùng.
+- `allow-storage-access-by-user-activation` relaxes a restriction imposed by the sandbox.
+- `allow="storage-access ..."` delegates the feature via Permissions Policy.
+- Neither grants permission automatically; the browser still evaluates user activation, heuristics, and user choices.
 
-Chỉ thêm token sandbox khi thật sự cần Storage Access API. Đánh giá riêng rủi ro khi kết hợp `allow-scripts` và `allow-same-origin`, đặc biệt nếu nội dung nhúng cùng origin với parent hoặc không đáng tin cậy.
+Only add the sandbox token when the Storage Access API is genuinely needed. Separately evaluate the risks of combining `allow-scripts` and `allow-same-origin`, especially if the embedded content is same-origin with the parent or untrusted.
 
-## 8. Triển khai Storage Access API trong iframe
+## 8. Implementing the Storage Access API in an iframe
 
-Luồng triển khai nên kiểm tra trạng thái hiện tại, giải thích lý do cần quyền và chỉ gọi request sau thao tác rõ ràng của người dùng.
+Implementation flows should check current status, explain why permission is needed, and only invoke the request after an explicit user action.
 
-### 8.1. Kiểm tra API có được hỗ trợ
+### 8.1. Checking API support
 
-Trong document embedded:
+Inside the embedded document:
 
 ```js
 const supportsStorageAccess =
@@ -371,9 +371,9 @@ const supportsStorageAccess =
 console.log({ supportsStorageAccess });
 ```
 
-Nếu API không được hỗ trợ, ứng dụng cần dùng một luồng thay thế như top-level redirect hoặc đăng nhập qua server. Không giả định mọi browser cung cấp cùng một API hoặc cùng hành vi.
+If the API is unsupported, the application must use an alternative flow such as top-level redirect or server-mediated login. Do not assume all browsers provide the same API or identical behavior.
 
-### 8.2. Kiểm tra trạng thái hiện tại
+### 8.2. Checking current state
 
 ```js
 async function checkStorageAccess() {
@@ -400,15 +400,15 @@ checkStorageAccess().then((result) => {
 });
 ```
 
-`hasStorageAccess()` là bước kiểm tra. Nó không tự mở prompt và không yêu cầu người dùng cấp quyền.
+`hasStorageAccess()` is a status check. It does not trigger a prompt and does not ask the user to grant permission.
 
-### 8.3. Gọi request trong thao tác người dùng
+### 8.3. Calling request inside a user action
 
-Ví dụ HTML:
+HTML example:
 
 ```html
 <button id="connect-account" type="button">
-  Kết nối tài khoản
+  Connect account
 </button>
 <p id="status" role="status"></p>
 ```
@@ -421,384 +421,384 @@ const status = document.querySelector('#status');
 
 button.addEventListener('click', () => {
   if (typeof document.requestStorageAccess !== 'function') {
-    status.textContent = 'Browser không hỗ trợ Storage Access API.';
+    status.textContent = 'Browser does not support Storage Access API.';
     return;
   }
 
-  // Gọi trực tiếp trong click handler để giữ user activation.
+  // Call directly inside the click handler to preserve user activation.
   document.requestStorageAccess()
     .then(() => {
-      status.textContent = 'Browser đã cấp storage access cho document này.';
+      status.textContent = 'Browser granted storage access for this document.';
       button.disabled = true;
     })
     .catch((error) => {
       status.textContent =
-        'Không được cấp storage access: ' + error.name;
+        'Storage access denied: ' + error.name;
     });
 });
 ```
 
-Điểm quan trọng là lời gọi `requestStorageAccess()` nằm trực tiếp trong click handler. Không trì hoãn request bằng timer hoặc một chuỗi công việc bất đồng bộ dài trước khi gọi API, vì transient user activation có thể hết hạn.
+Crucially, `requestStorageAccess()` is called directly inside the click handler. Do not delay the request with timers or long asynchronous chains before invoking the API, as transient user activation may expire.
 
-Trong sản phẩm, chỉ hiển thị nút này khi chức năng thực sự cần cookie first-party của provider. Nêu rõ provider nào sẽ được kết nối và mục đích sử dụng.
+In production, display this button only when the feature actually needs the provider's first-party cookies. Clearly state which provider is being connected and for what purpose.
 
-### 8.4. Kiểm tra cookie sau khi được cấp quyền
+### 8.4. Checking cookies after permission is granted
 
-Sau khi Promise resolve, document có thể truy cập cookie không phân vùng theo quyền browser vừa cấp. Tuy nhiên:
+After the Promise resolves, the document can access unpartitioned cookies per the granted browser permission. However:
 
-- `document.cookie` không hiển thị cookie có `HttpOnly`.
-- Cookie vẫn chịu `Secure`, `SameSite`, `Domain`, `Path`, expiry và browser cookie policy.
-- Request tới server vẫn cần credentials phù hợp.
-- API không bỏ qua authorization hoặc CSRF protection ở server.
+- `document.cookie` does not show cookies marked `HttpOnly`.
+- Cookies remain subject to `Secure`, `SameSite`, `Domain`, `Path`, expiry, and browser cookie policies.
+- Requests to the server still require appropriate credentials.
+- The API does not bypass server-side authorization or CSRF protection.
 
-Để xác minh session cookie `HttpOnly`, hãy gọi endpoint kiểm tra session của chính provider và quan sát request/response ở server hoặc DevTools. Không in giá trị session cookie ra Console.
+To verify an `HttpOnly` session cookie, call the provider's own session-check endpoint and observe requests/responses on the server or in DevTools. Do not print session cookie values to the Console.
 
-### 8.5. Xử lý lỗi và fallback
+### 8.5. Handling errors and fallbacks
 
-| Kết quả | Hướng xử lý |
+| Outcome | Handling approach |
 |---|---|
-| API không tồn tại | Dùng redirect/top-level flow hoặc phương án tương thích |
-| Promise resolve | Cập nhật trạng thái UI và tiếp tục thao tác cần session |
-| `NotAllowedError` | Hiển thị hướng dẫn hoặc fallback; không lặp prompt |
-| Permission bị browser policy chặn | Kiểm tra Permissions Policy, iframe `allow` và sandbox |
-| Không có user activation | Yêu cầu người dùng bấm nút rõ ràng |
-| Third-party cookie bị chặn theo policy | Tôn trọng quyết định browser và dùng luồng đăng nhập khác |
+| API does not exist | Use redirect/top-level flow or compatible alternative |
+| Promise resolves | Update UI state and proceed with session-dependent operation |
+| `NotAllowedError` | Show guidance or fallback; do not repeatedly prompt |
+| Permission blocked by browser policy | Check Permissions Policy, iframe `allow`, and sandbox |
+| Missing user activation | Ask the user to click an explicit button |
+| Third-party cookies blocked by policy | Respect browser decision and use another login flow |
 
-Không hiển thị thông báo “đăng nhập thất bại” cho mọi lỗi. Hãy phân biệt người dùng từ chối, browser không hỗ trợ, policy chặn và lỗi mạng.
+Do not display "login failed" for every error. Distinguish user denial, unsupported browser, blocked policy, and network errors.
 
-## 9. Request storage access ảnh hưởng đến luồng ứng dụng thế nào?
+## 9. How does requesting storage access affect application flows?
 
-Một iframe có thể cần cookie không phân vùng để nhận diện session đã tạo khi người dùng truy cập provider trực tiếp. Ví dụ SSO:
+An iframe may need unpartitioned cookies to recognize a session created when the user visited the provider directly. SSO example:
 
-1. Người dùng mở `https://identity.example` ở top-level và đăng nhập.
-2. Người dùng truy cập `https://app.example`.
-3. Ứng dụng nhúng iframe từ `https://identity.example`.
-4. Cookie first-party của identity provider có thể không được gửi trong iframe do third-party cookie policy.
-5. Iframe giải thích vì sao cần liên kết session và gọi Storage Access API sau click.
-6. Nếu browser cấp quyền, iframe tiếp tục kiểm tra session với identity provider.
-7. Nếu browser từ chối, ứng dụng chuyển sang top-level redirect hoặc yêu cầu người dùng đăng nhập theo luồng khác.
+1. User opens `https://identity.example` at top-level and logs in.
+2. User visits `https://app.example`.
+3. The application embeds an iframe from `https://identity.example`.
+4. The identity provider's first-party cookie may not be sent inside the iframe due to third-party cookie policies.
+5. The iframe explains why linking the session is needed and invokes the Storage Access API upon click.
+6. If the browser grants access, the iframe verifies the session with the identity provider.
+7. If the browser denies access, the application switches to a top-level redirect or asks the user to sign in via an alternative flow.
 
-### 9.1. Không dùng storage access làm bằng chứng đã đăng nhập
+### 9.1. Do not use storage access as proof of login
 
-Quyền truy cập cookie không đồng nghĩa người dùng đã đăng nhập. Cookie có thể hết hạn, bị thu hồi hoặc không đại diện cho session hợp lệ.
+Cookie access does not mean the user is logged in. Cookies can be expired, revoked, or not represent a valid session.
 
-Sau khi được cấp access:
+After access is granted:
 
-- Gọi endpoint session của provider.
-- Xác minh session ở server.
-- Kiểm tra CSRF token hoặc cơ chế bảo vệ tương ứng.
-- Chỉ sau khi server xác nhận mới cập nhật trạng thái đăng nhập trong ứng dụng.
+- Call the provider's session endpoint.
+- Verify the session on the server.
+- Check CSRF tokens or corresponding protections.
+- Only after server confirmation should the app update logged-in UI state.
 
-### 9.2. Cân nhắc top-level redirect
+### 9.2. Consider top-level redirects
 
-Nếu browser không cấp storage access, có thể mở provider ở top-level:
+If the browser denies storage access, you can open the provider at top-level:
 
-- Dùng redirect tới trang đăng nhập/ủy quyền của provider.
-- Hoàn tất xác thực trên top-level origin.
-- Trả về ứng dụng bằng redirect URI đã đăng ký.
-- Xác minh `state`, PKCE và kết quả callback ở server.
+- Redirect to the provider's login/authorization page.
+- Complete authentication on the top-level origin.
+- Return to the application via a registered redirect URI.
+- Verify `state`, PKCE, and callback results on the server.
 
-Redirect flow thường tương thích hơn với browser privacy controls và không yêu cầu iframe đọc cookie third-party.
+Redirect flows are generally more compatible with browser privacy controls and do not require iframes to read third-party cookies.
 
-### 9.3. Tránh phụ thuộc vào iframe login vô hình
+### 9.3. Avoid relying on invisible login iframes
 
-Một iframe ẩn cố đọc cookie provider khi trang tải có thể thất bại vì partitioning, third-party cookie blocking hoặc thiếu user activation. Việc thử lại liên tục cũng tạo trải nghiệm khó hiểu và có thể bị xem là hành vi xin quyền không minh bạch.
+A hidden iframe attempting to read provider cookies on page load can fail due to partitioning, third-party cookie blocking, or missing user activation. Repeated retries also create confusing experiences and may be viewed as deceptive permission prompting.
 
-Hãy thiết kế giao diện để người dùng biết khi nào họ cần kết nối tài khoản, và cho phép họ tiếp tục bằng luồng top-level nếu browser từ chối.
+Design the UI so users know when they need to connect an account, and allow them to continue via a top-level flow if the browser declines.
 
-## 10. Tác động bảo mật khi cấp unpartitioned storage access
+## 10. Security impacts of granting unpartitioned storage access
 
-Storage Access API có thể làm một embedded document tiếp cận cookie first-party mà trước đó browser không gửi trong ngữ cảnh third-party. Đây là thay đổi có ý nghĩa bảo mật và quyền riêng tư, không chỉ là sửa lỗi đăng nhập.
+The Storage Access API can allow an embedded document to access first-party cookies that the browser previously withheld in third-party contexts. This is a security- and privacy-significant change, not merely a login bug fix.
 
-### 10.1. Có thể khôi phục liên kết hoạt động cross-site
+### 10.1. Cross-site activity linkage can be restored
 
-Khi provider nhận lại cookie first-party trong iframe, nó có thể nhận diện cùng một session trên website đang nhúng nó. Đây là mục tiêu hợp lệ với SSO hoặc tích hợp tài khoản, nhưng cũng có thể làm tăng khả năng liên kết hoạt động giữa nhiều site.
+Once a provider receives its first-party cookie in an iframe again, it can recognize the same session across embedding websites. This is a legitimate goal for SSO or account integrations, but can also increase the ability to correlate activity across sites.
 
-Chỉ yêu cầu quyền khi chức năng thực sự cần. Không dùng Storage Access API để phục hồi analytics, quảng cáo hoặc tracking chỉ vì dữ liệu third-party trước đây đã bị phân vùng.
+Only request access when the feature genuinely needs it. Do not use the Storage Access API to restore analytics, advertising, or tracking simply because third-party data was previously partitioned.
 
-### 10.2. Cookie có thể được gửi cùng request
+### 10.2. Cookies can be sent with requests
 
-Sau khi quyền được cấp, request phù hợp tới provider có thể mang cookie không phân vùng. Vì vậy, server phải tiếp tục bảo vệ các thao tác thay đổi trạng thái:
+Once permission is granted, matching requests to the provider can carry unpartitioned cookies. Therefore, the server must continue protecting state-changing operations:
 
-- Dùng CSRF token hoặc cơ chế chống CSRF tương đương.
-- Kiểm tra Origin/Referer theo thiết kế ứng dụng.
-- Dùng SameSite phù hợp; không xem Storage Access API là lý do bỏ các flag cookie.
-- Xác minh authorization cho từng tài nguyên và hành động.
-- Không thực hiện giao dịch nhạy cảm chỉ vì request đến từ iframe đã được cấp storage access.
+- Use CSRF tokens or equivalent anti-CSRF mechanisms.
+- Check `Origin`/`Referer` per application design.
+- Use appropriate `SameSite`; do not treat the Storage Access API as a reason to drop cookie flags.
+- Verify authorization for every resource and action.
+- Do not perform sensitive transactions solely because a request came from an iframe with granted storage access.
 
-Storage access không đồng nghĩa user intent cho mọi hành động. Một iframe được cấp quyền vẫn có thể bị khai thác qua XSS hoặc nội dung độc hại.
+Storage access does not equate to user intent for every action. A privileged iframe can still be exploited via XSS or malicious content.
 
-### 10.3. HttpOnly và XSS
+### 10.3. HttpOnly and XSS
 
-Cookie session có `HttpOnly` vẫn không đọc được trực tiếp qua `document.cookie`, kể cả khi iframe có storage access. Tuy nhiên, JavaScript chạy trong document vẫn có thể gửi request mà browser tự đính kèm cookie phù hợp.
+Session cookies with `HttpOnly` remain unreadable directly via `document.cookie`, even when the iframe has storage access. However, JavaScript running in the document can still send requests to which the browser automatically attaches matching cookies.
 
-Vì vậy:
+Therefore:
 
-- Tiếp tục phòng XSS bằng output encoding, sanitization, CSP và Trusted Types khi phù hợp.
-- Giới hạn script third-party và kiểm soát dependency.
-- Không render dữ liệu message hoặc response không tin cậy vào HTML sink.
-- Không cấp quyền storage cho iframe có nội dung hoặc owner chưa được xác minh.
+- Continue preventing XSS with output encoding, sanitization, CSP, and Trusted Types where appropriate.
+- Restrict third-party scripts and control dependencies.
+- Never render untrusted message data or responses into HTML sinks.
+- Do not grant storage access to iframes containing unverified content or owners.
 
-### 10.4. Đừng biến prompt thành một dark pattern
+### 10.4. Do not turn prompts into dark patterns
 
-Thông báo xin storage access cần nêu:
+A prompt requesting storage access should clearly state:
 
-- Website/provider nào sẽ được kết nối.
-- Vì sao chức năng cần cookie hoặc session.
-- Người dùng sẽ nhận được lợi ích gì.
-- Điều gì xảy ra nếu họ từ chối.
-- Cách tiếp tục bằng redirect hoặc đăng nhập riêng.
+- Which website/provider will be connected.
+- Why the feature needs cookies or session access.
+- What benefit the user receives.
+- What happens if they decline.
+- How to proceed via redirect or separate sign-in.
 
-Không che nút từ chối, không gọi API lặp lại, không xin quyền khi chưa có hành động rõ ràng và không gắn quyền truy cập với một chức năng không liên quan.
+Do not hide the decline button, do not repeatedly call the API, do not request access without clear user action, and do not tie access to an unrelated feature.
 
-## 11. Chọn giải pháp phù hợp cho embedded storage
+## 11. Choosing the right solution for embedded storage
 
-Không phải widget nào cũng cần unpartitioned storage. Hãy chọn theo loại trạng thái mà sản phẩm cần.
+Not every widget needs unpartitioned storage. Choose based on the kind of state the product requires.
 
-| Nhu cầu | Giải pháp nên xem xét | Lý do |
+| Need | Solution to consider | Reason |
 |---|---|---|
-| Widget chỉ cần nhớ cài đặt riêng trên từng site nhúng | Partitioned local storage hoặc CHIPS | Không cần liên kết trạng thái giữa các site |
-| Widget cần cookie/session riêng theo từng top-level site | CHIPS | Cookie được phân vùng, vẫn dùng được trong iframe cross-site ở browser hỗ trợ |
-| SSO cần nhận diện session first-party hiện có | Storage Access API hoặc top-level redirect | Cho phép luồng đăng nhập có chủ đích |
-| Đăng nhập liên kết hiện đại | FedCM nếu phù hợp với provider/browser | Thiết kế cho identity federation mà không dựa vào third-party cookie tùy tiện |
-| Ứng dụng không cần trạng thái trong iframe | Không lưu state ở third-party context | Giảm phụ thuộc vào browser storage behavior |
-| Cần dữ liệu nghiệp vụ bền vững | Server-side storage gắn với user/session | Không phụ thuộc quota hoặc eviction phía client |
+| Widget only needs per-site settings on each embedder | Partitioned local storage or CHIPS | No need to link state across sites |
+| Widget needs per-top-level-site cookies/sessions | CHIPS | Cookies are partitioned and still work in cross-site iframes on supporting browsers |
+| SSO needs to recognize existing first-party sessions | Storage Access API or top-level redirect | Enables intentional login flows |
+| Modern federated login | FedCM if suitable for provider/browser | Designed for identity federation without arbitrary third-party cookies |
+| App needs no state inside iframe | Store no state in third-party contexts | Reduces dependence on browser storage behavior |
+| Durable business data needed | User/session-bound server-side storage | Independent of client-side quotas or eviction |
 
-### 11.1. CHIPS cho trạng thái riêng theo site
+### 11.1. CHIPS for per-site state
 
-Dùng cookie `Partitioned` khi provider cần nhớ trạng thái trong phạm vi từng website nhúng. Ví dụ widget hỗ trợ có thể nhớ phiên widget riêng trên news và shop mà không dùng một định danh third-party chung.
+Use `Partitioned` cookies when a provider needs to remember state scoped to each embedding website. For example, a support widget can remember separate widget sessions on news and shop without sharing a global third-party identifier.
 
-CHIPS không khôi phục cookie first-party unpartitioned đã tạo khi người dùng truy cập provider trực tiếp. Nó giải quyết bài toán khác: cookie third-party nhưng có partition riêng.
+CHIPS does not restore unpartitioned first-party cookies created when the user visited the provider directly. It solves a different problem: third-party cookies with separate partitions.
 
-### 11.2. Top-level redirect cho đăng nhập
+### 11.2. Top-level redirect for sign-in
 
-Redirect đưa provider lên top-level, nơi cookie của provider được sử dụng trong first-party context. Sau xác thực, provider chuyển người dùng về callback đã đăng ký.
+Redirects bring the provider to the top level, where the provider's cookies operate in a first-party context. After authentication, the provider redirects the user back to a registered callback.
 
-Với OAuth/OIDC, dùng authorization code flow và PKCE, xác minh state/nonce và đổi code ở backend theo thiết kế. Không đưa access token dài hạn vào URL hoặc fragment để truyền tùy tiện.
+With OAuth/OIDC, use the authorization code flow and PKCE, verify `state`/`nonce`, and exchange codes on the backend as designed. Do not pass long-lived access tokens arbitrarily in URLs or fragments.
 
-### 11.3. FedCM cho identity federation
+### 11.3. FedCM for identity federation
 
-Federated Credential Management (FedCM) là một API browser hỗ trợ luồng đăng nhập liên kết trong những môi trường và provider tương thích. Nó có thể là lựa chọn phù hợp hơn cho một số trải nghiệm identity thay thế việc nhúng iframe chỉ để đọc third-party cookie.
+Federated Credential Management (FedCM) is a browser API supporting federated sign-in flows in compatible environments and providers. It can be a better fit for certain identity experiences instead of embedding iframes solely to read third-party cookies.
 
-FedCM có điều kiện triển khai và mức hỗ trợ riêng. Hãy xác minh provider, browser và yêu cầu sản phẩm trước khi chọn.
+FedCM has specific deployment conditions and support levels. Verify provider, browser, and product requirements before choosing it.
 
-### 11.4. Token ngắn hạn qua giao thức có kiểm soát
+### 11.4. Short-lived tokens over controlled protocols
 
-Trong một số kiến trúc, parent có thể xác thực với backend rồi truyền một token ngắn hạn, giới hạn audience và scope cho embedded app qua kênh message đã xác thực.
+In some architectures, the parent authenticates with the backend and then passes a short-lived token with restricted audience and scope to the embedded app over an authenticated message channel.
 
-Nếu dùng `postMessage`:
+If using `postMessage`:
 
-- So sánh `event.origin` với origin chính xác.
-- So sánh `event.source` với đúng iframe.
-- Validate schema, nonce, expiry và loại message.
-- Chỉ gửi token tối thiểu, thời hạn ngắn và audience cụ thể.
-- Không gửi refresh token hoặc session cookie.
-- Server vẫn phải xác minh token và authorization.
+- Compare `event.origin` against the exact expected origin.
+- Compare `event.source` against the exact iframe.
+- Validate schema, nonce, expiry, and message type.
+- Only send minimal, short-lived, audience-specific tokens.
+- Never send refresh tokens or session cookies.
+- The server must still verify tokens and authorization.
 
-Không dùng wildcard target origin khi đã biết origin đích.
+Do not use a wildcard target origin when the destination origin is known.
 
-## 12. Kiểm tra storage partitioning trong DevTools
+## 12. Inspecting storage partitioning in DevTools
 
-Hành vi partitioning khó xác định nếu chỉ nhìn vào một iframe. Cần so sánh cùng một embedded origin trên ít nhất hai top-level site.
+Partitioning behavior is hard to verify by looking at a single iframe. Compare the same embedded origin across at least two top-level sites.
 
-### 12.1. Kiểm tra cookie
+### 12.1. Inspecting cookies
 
-Trong DevTools → Application/Storage → Cookies (tên menu tùy browser):
+In DevTools -> Application/Storage -> Cookies (menu names vary by browser):
 
-- Chọn cookie của provider.
-- Kiểm tra thuộc tính `Partitioned` nếu browser hiển thị.
-- Xem partition key hoặc top-level site nếu DevTools có hỗ trợ.
-- Kiểm tra cột blocked reason trong Network nếu cookie không được gửi.
-- Phân biệt cookie bị chặn hoàn toàn với cookie được gửi trong partition riêng.
+- Select the provider's cookie.
+- Check the `Partitioned` attribute if displayed by the browser.
+- Inspect the partition key or top-level site if supported by DevTools.
+- Check the blocked reason column in Network if cookies were not sent.
+- Distinguish completely blocked cookies from cookies sent within a separate partition.
 
-Không phải browser nào cũng hiển thị partition key giống nhau.
+Not all browsers display partition keys identically.
 
-### 12.2. Kiểm tra localStorage và IndexedDB
+### 12.2. Inspecting localStorage and IndexedDB
 
-Mở execution context của iframe trong DevTools:
+Select the iframe's execution context in DevTools:
 
-1. Chọn frame cần kiểm tra.
-2. Xem origin và context hiện tại.
-3. Ghi một giá trị test trong localStorage.
-4. Mở cùng widget trên một top-level site khác.
-5. So sánh giá trị trong context thứ hai.
-6. Kiểm tra IndexedDB database và Cache Storage tương ứng.
+1. Choose the frame to inspect.
+2. Check the current origin and context.
+3. Write a test value in `localStorage`.
+4. Open the same widget on a different top-level site.
+5. Compare the value in the second context.
+6. Check IndexedDB databases and Cache Storage accordingly.
 
-Chỉ dùng dữ liệu test. Không đưa session identifier hoặc dữ liệu người dùng thật vào Console.
+Use test data only. Do not enter real session identifiers or user data into the Console.
 
-### 12.3. Kiểm tra request cookie
+### 12.3. Inspecting request cookies
 
-Trong Network:
+In Network:
 
-- Chọn request tới provider.
-- Xem Request Headers và cookie được gửi nếu DevTools cho phép.
-- Xem phần Cookies hoặc blocked reasons.
-- So sánh trước và sau khi cấp storage access.
-- Kiểm tra response server có xác nhận session hợp lệ hay không.
+- Select requests to the provider.
+- Inspect Request Headers and sent cookies if permitted by DevTools.
+- Check the Cookies section or blocked reasons.
+- Compare before and after granting storage access.
+- Verify whether the server response confirms a valid session.
 
-Cookie `HttpOnly` không hiện trong `document.cookie`, nhưng có thể được gửi trong request. Không dùng JavaScript cookie visibility làm phép thử duy nhất.
+`HttpOnly` cookies do not appear in `document.cookie`, yet may still be sent in requests. Do not use JavaScript cookie visibility as the sole test.
 
 ## 13. Troubleshooting Storage Access API
 
-### 13.1. requestStorageAccess bị reject
+### 13.1. requestStorageAccess rejects
 
-Kiểm tra theo thứ tự:
+Check in order:
 
-1. API có tồn tại trong browser không?
-2. Code có chạy bên trong đúng embedded document không?
-3. Request có được gọi trực tiếp từ user activation không?
-4. Permissions Policy `storage-access` có chặn không?
-5. Iframe có bị sandbox và thiếu token cần thiết không?
-6. Provider có đáp ứng first-party interaction hoặc heuristic của browser không?
-7. Site settings hoặc privacy mode có chặn quyền không?
-8. Người dùng đã từ chối trước đó chưa?
+1. Does the API exist in the browser?
+2. Is the code running inside the intended embedded document?
+3. Was the request called directly from user activation?
+4. Is the `storage-access` Permissions Policy blocking it?
+5. Is the iframe sandboxed and missing the required token?
+6. Does the provider satisfy first-party interaction or browser heuristics?
+7. Do site settings or privacy modes block the permission?
+8. Did the user previously deny access?
 
-Không chuyển thẳng sang wildcard hoặc nới policy toàn ứng dụng khi chưa xác định nguyên nhân.
+Do not switch immediately to wildcards or relax app-wide policies without identifying the root cause.
 
-### 13.2. hasStorageAccess trả false
+### 13.2. hasStorageAccess returns false
 
-`false` có nghĩa document chưa có quyền truy cập cookie không phân vùng theo trạng thái API quan sát được. Nó không nhất thiết có nghĩa mọi storage đều trống hoặc cookie partitioned không tồn tại.
+`false` means the document does not currently have access to unpartitioned cookies according to observable API state. It does not necessarily mean all storage is empty or that partitioned cookies do not exist.
 
-Widget vẫn có thể dùng partition storage riêng của nó. Hãy phân biệt dữ liệu partitioned với cookie first-party mà widget đang xin truy cập.
+The widget may still be using its own partitioned storage. Distinguish partitioned data from the first-party cookies the widget is requesting access to.
 
-### 13.3. API resolve nhưng session vẫn không hoạt động
+### 13.3. API resolves but session still does not work
 
-Kiểm tra:
+Check:
 
-- Cookie có còn hạn và đúng `Domain`/`Path` không?
-- Cookie có `Secure` khi dùng HTTPS không?
-- `SameSite` có phù hợp với request không?
-- Request có credentials mode phù hợp không?
-- Response có bị CORS chặn nếu JavaScript cần đọc không?
-- Backend có nhận cookie và xác minh session không?
-- Cookie có bị browser policy hoặc user settings giới hạn riêng không?
+- Is the cookie unexpired and matching `Domain`/`Path`?
+- Does the cookie have `Secure` when using HTTPS?
+- Is `SameSite` appropriate for the request?
+- Does the request have the proper credentials mode?
+- Is the response blocked by CORS if JavaScript needs to read it?
+- Does the backend receive the cookie and verify the session?
+- Is the cookie restricted separately by browser policy or user settings?
 
-Storage access chỉ xử lý một phần của luồng. Nó không bảo đảm server sẽ chấp nhận session.
+Storage access handles only part of the flow. It does not guarantee the server will accept the session.
 
-### 13.4. localStorage vẫn khác giữa các website
+### 13.4. localStorage still differs across websites
 
-Đây có thể là hành vi đúng. Storage Access API cốt lõi thường tập trung vào cookie không phân vùng. Đừng giả định cấp quyền API sẽ hợp nhất localStorage hoặc IndexedDB của các partition.
+This may be expected behavior. The core Storage Access API typically focuses on unpartitioned cookies. Do not assume granting the API will merge `localStorage` or IndexedDB across partitions.
 
-Nếu ứng dụng cần đồng bộ dữ liệu, dùng API server hoặc một cơ chế chia sẻ dữ liệu có chủ đích.
+If the application needs synchronized data, use a server API or an explicit data-sharing mechanism.
 
-## 14. Thực hành A — Quan sát partition giữa hai top-level site
+## 14. Lab A — Observing partitions across two top-level sites
 
-Thực hiện trong môi trường test với hai website top-level và một embedded origin do bạn kiểm soát.
+Perform this in a test environment with two top-level websites and one embedded origin you control.
 
-### Bước 1: Tạo widget
+### Step 1: Create the widget
 
-Trong widget, ghi một giá trị test:
+Inside the widget, write a test value:
 
 ```js
 localStorage.setItem('partition-demo', location.hostname + '-' + Date.now());
 console.log(localStorage.getItem('partition-demo'));
 ```
 
-### Bước 2: Nhúng widget trên hai site
+### Step 2: Embed the widget on two sites
 
-- Nhúng cùng widget vào `https://news.dev.example`.
-- Nhúng cùng widget vào `https://shop.dev.example`.
+- Embed the same widget on `https://news.dev.example`.
+- Embed the same widget on `https://shop.dev.example`.
 
-### Bước 3: So sánh
+### Step 3: Compare
 
-1. Mở news và ghi giá trị localStorage.
-2. Mở shop và kiểm tra giá trị tương ứng.
-3. Quay lại news và xác minh trạng thái của news vẫn riêng.
-4. Kiểm tra cookie/IndexedDB nếu browser hỗ trợ quan sát partition.
-5. Ghi nhận browser và phiên bản vì phạm vi partition có thể khác.
+1. Open news and write the `localStorage` value.
+2. Open shop and check the corresponding value.
+3. Return to news and verify news's state remains separate.
+4. Check cookies/IndexedDB if the browser supports observing partitions.
+5. Record the browser and version, as partition scope may differ.
 
-Kết quả mong đợi trong browser có partitioning tương ứng: trạng thái widget ở hai top-level site không mặc nhiên được chia sẻ.
+Expected result in browsers with corresponding partitioning: widget state across the two top-level sites is not automatically shared.
 
-## 15. Thực hành B — Kiểm tra Storage Access API
+## 15. Lab B — Testing the Storage Access API
 
-Dùng provider test có cookie first-party không nhạy cảm và iframe cross-site.
+Use a test provider with a non-sensitive first-party cookie and a cross-site iframe.
 
-1. Mở provider trực tiếp ở top-level, tạo một cookie test.
-2. Mở website khác có nhúng provider trong iframe.
-3. Kiểm tra `document.hasStorageAccess()` trong iframe.
-4. Hiển thị nút “Kết nối tài khoản test”.
-5. Gọi `document.requestStorageAccess()` từ click handler.
-6. Nếu browser cấp quyền, gọi endpoint test của provider để xác minh session.
-7. Nếu browser từ chối, ghi nhận lỗi và dùng redirect fallback.
-8. Kiểm tra lại trên browser/profile khác.
+1. Open the provider directly at top-level and create a test cookie.
+2. Open another website embedding the provider in an iframe.
+3. Check `document.hasStorageAccess()` inside the iframe.
+4. Display a "Connect test account" button.
+5. Call `document.requestStorageAccess()` from the click handler.
+6. If the browser grants access, call the provider's test endpoint to verify the session.
+7. If the browser denies access, record the error and use the redirect fallback.
+8. Re-test on other browsers/profiles.
 
-Không sử dụng tài khoản production hoặc cookie session thật cho lab.
+Do not use production accounts or real session cookies for the lab.
 
-## 16. Thực hành C — Kiểm tra Permissions Policy và sandbox
+## 16. Lab C — Testing Permissions Policy and sandbox
 
-Trong môi trường test, lần lượt thử:
+In a test environment, test sequentially:
 
-- Parent response không giới hạn `storage-access`.
-- Parent response có `Permissions-Policy: storage-access=()`.
-- Iframe có `allow="storage-access https://identity.dev.example"`.
-- Iframe bị sandbox nhưng thiếu `allow-storage-access-by-user-activation`.
-- Iframe được thêm token sandbox phù hợp.
+- Parent response without restricting `storage-access`.
+- Parent response with `Permissions-Policy: storage-access=()`.
+- Iframe with `allow="storage-access https://identity.dev.example"`.
+- Sandboxed iframe missing `allow-storage-access-by-user-activation`.
+- Iframe with the appropriate sandbox token added.
 
-Quan sát Console và kết quả Promise. Ghi lại lớp nào đã chặn request. Chỉ thử trên iframe do bạn kiểm soát và dùng provider test.
+Observe the Console and Promise outcomes. Record which layer blocked the request. Only test on iframes you control using a test provider.
 
-## 17. Checklist review embedded storage
+## 17. Embedded storage review checklist
 
-| Hạng mục | Câu hỏi cần trả lời |
+| Item | Question to answer |
 |---|---|
-| Context | Trang nào là top-level site? Origin nào được nhúng? |
-| Partition | Browser đang phân vùng loại storage nào? |
-| Data need | Widget cần trạng thái riêng theo site hay cần cookie first-party dùng chung? |
-| CHIPS | Cookie `Partitioned` có giải quyết được nhu cầu không? |
-| Storage Access | Có thật sự cần unpartitioned cookie access không? |
-| User activation | Request có xuất phát từ thao tác người dùng rõ ràng không? |
-| Permission | Có xử lý prompt, từ chối và quyền hết hạn không? |
-| Policy | `storage-access` có bị Permissions Policy giới hạn không? |
-| iframe | Thuộc tính `allow` có delegate đúng origin không? |
-| Sandbox | Có cần `allow-storage-access-by-user-activation` không? |
-| Browser | Đã kiểm thử browser, version và privacy settings mục tiêu chưa? |
-| CSRF | Request có cookie sau khi cấp access được bảo vệ không? |
-| XSS | Embedded code có được tin cậy và giới hạn không? |
-| Fallback | Có redirect, FedCM hoặc flow đăng nhập thay thế không? |
-| Server | Backend có xác minh session và authorization độc lập không? |
-| Privacy | Người dùng có hiểu lý do và phạm vi xin quyền không? |
-| Testing | Đã so sánh cùng widget trên hai top-level site chưa? |
-| Operations | Có theo dõi lỗi request, cookie blocked và tỷ lệ fallback không? |
+| Context | Which page is the top-level site? Which origin is embedded? |
+| Partition | Which storage types is the browser partitioning? |
+| Data need | Does the widget need per-site state or shared first-party cookies? |
+| CHIPS | Does a `Partitioned` cookie satisfy the requirement? |
+| Storage Access | Is unpartitioned cookie access truly necessary? |
+| User activation | Does the request originate from an explicit user action? |
+| Permission | Are prompts, denials, and expired permissions handled? |
+| Policy | Is `storage-access` restricted by Permissions Policy? |
+| iframe | Does the `allow` attribute delegate to the correct origin? |
+| Sandbox | Is `allow-storage-access-by-user-activation` needed? |
+| Browser | Have target browsers, versions, and privacy settings been tested? |
+| CSRF | Are cookie-bearing requests after access is granted protected? |
+| XSS | Is embedded code trusted and constrained? |
+| Fallback | Is there a redirect, FedCM, or alternative login flow? |
+| Server | Does the backend verify sessions and authorization independently? |
+| Privacy | Do users understand the reason and scope of the permission request? |
+| Testing | Has the same widget been compared across two top-level sites? |
+| Operations | Are request errors, blocked cookies, and fallback rates monitored? |
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-check questions
 
-**1.** Storage partitioning giải quyết vấn đề gì?  
-**Đáp án:** Tách trạng thái lưu trữ của embedded/third-party context theo top-level site để giảm việc dùng chung định danh và theo dõi cross-site.
+**1.** What problem does storage partitioning solve?  
+**Answer:** It separates storage state of embedded/third-party contexts by top-level site to reduce shared identifiers and cross-site tracking.
 
-**2.** Origin và site có giống nhau không?  
-**Đáp án:** Không. Origin dựa trên scheme, host và port; site thường dựa trên scheme và registrable domain theo quy tắc browser.
+**2.** Are origin and site the same?  
+**Answer:** No. Origin is based on scheme, host, and port; site is typically based on scheme and registrable domain per browser rules.
 
-**3.** Cùng một widget được nhúng trên hai website có thể dùng chung localStorage không?  
-**Đáp án:** Trong browser có storage partitioning tương ứng, hai embedded context có thể nhận partition riêng và không thấy cùng trạng thái.
+**3.** Can the same widget embedded on two websites share `localStorage`?  
+**Answer:** In browsers with corresponding storage partitioning, the two embedded contexts can receive separate partitions and not see the same state.
 
-**4.** SameSite=None; Secure có bảo đảm third-party cookie được gửi không?  
-**Đáp án:** Không. Browser vẫn có thể chặn third-party cookie theo privacy policy hoặc thiết lập người dùng.
+**4.** Does `SameSite=None; Secure` guarantee third-party cookies will be sent?  
+**Answer:** No. Browsers may still block third-party cookies based on privacy policies or user settings.
 
-**5.** CHIPS làm gì?  
-**Đáp án:** Cho phép cookie third-party được phân vùng theo top-level site thay vì dùng chung một cookie cross-site.
+**5.** What does CHIPS do?  
+**Answer:** It allows third-party cookies to be partitioned by top-level site instead of sharing a single cross-site cookie.
 
-**6.** Storage Access API cốt lõi thường cấp quyền gì?  
-**Đáp án:** Quyền truy cập cookie không phân vùng cho embedded document khi browser chấp thuận; không mặc định mở mọi loại storage.
+**6.** What permission does the core Storage Access API typically grant?  
+**Answer:** Permission for an embedded document to access unpartitioned cookies when approved by the browser; it does not unlock all storage types by default.
 
-**7.** hasStorageAccess() có xin quyền không?  
-**Đáp án:** Không. Nó chỉ kiểm tra trạng thái truy cập hiện tại.
+**7.** Does `hasStorageAccess()` request permission?  
+**Answer:** No. It only checks the current access status.
 
-**8.** Vì sao requestStorageAccess nên được gọi từ click handler?  
-**Đáp án:** Browser thường yêu cầu transient user activation và có thể từ chối request không gắn với thao tác người dùng.
+**8.** Why should `requestStorageAccess` be called from a click handler?  
+**Answer:** Browsers typically require transient user activation and may reject requests not tied to a user action.
 
-**9.** Permissions Policy storage-access khác sandbox token thế nào?  
-**Đáp án:** Permissions Policy giới hạn/delegate feature; sandbox token `allow-storage-access-by-user-activation` nới hạn chế sandbox liên quan tới API.
+**9.** How does the Permissions Policy `storage-access` feature differ from the sandbox token?  
+**Answer:** Permissions Policy restricts/delegates the feature; the `allow-storage-access-by-user-activation` sandbox token relaxes sandbox restrictions related to the API.
 
-**10.** Cấp storage access có nghĩa người dùng đã đăng nhập không?  
-**Đáp án:** Không. Backend vẫn phải xác minh session và quyền của người dùng.
+**10.** Does granting storage access mean the user is logged in?  
+**Answer:** No. The backend must still verify the user's session and permissions.
 
-**11.** Vì sao phải giữ CSRF protection sau khi cấp storage access?  
-**Đáp án:** Cookie có thể được gửi lại cùng request trong embedded context; server vẫn phải xác minh ý định và quyền thực hiện hành động.
+**11.** Why must CSRF protection be maintained after granting storage access?  
+**Answer:** Cookies can be sent again with requests in embedded contexts; the server must still verify intent and authorization to perform the action.
 
-**12.** Khi browser từ chối Storage Access API, có phương án nào?  
-**Đáp án:** Dùng top-level redirect, FedCM nếu phù hợp, hoặc thiết kế lại widget để dùng partitioned state như CHIPS.
+**12.** When the browser denies the Storage Access API, what alternatives exist?  
+**Answer:** Use a top-level redirect, FedCM if suitable, or redesign the widget to use partitioned state such as CHIPS.
 
-## Ghi nhớ
+## Key takeaways
 
-**Storage partitioning tách trạng thái của embedded context theo top-level site để giảm việc dùng chung định danh third-party.** Origin, site và top-level site là các khái niệm khác nhau; cookie, localStorage, IndexedDB và các API liên quan có thể chịu partitioning theo quy tắc riêng của browser.
+**Storage partitioning isolates embedded context state by top-level site to curb third-party identifier sharing.** Origin, site, and top-level site are distinct concepts; cookies, `localStorage`, IndexedDB, and related APIs can be subject to browser-specific partitioning rules.
 
-Storage Access API cho embedded document một cách có kiểm soát để yêu cầu cookie không phân vùng, thường sau user activation và có thể cần permission hoặc first-party interaction. Hãy phân biệt `hasStorageAccess()` với `requestStorageAccess()`, cấu hình Permissions Policy/iframe `allow`/sandbox đúng cách và không giả định API mở mọi loại storage. Ưu tiên CHIPS khi widget chỉ cần trạng thái riêng theo từng site; dùng redirect hoặc FedCM khi phù hợp cho đăng nhập. Sau khi cấp access, vẫn giữ CSRF, XSS protection, session validation và server authorization.
+The Storage Access API gives embedded documents a controlled way to request unpartitioned cookies, typically after user activation and potentially requiring permissions or prior first-party interaction. Distinguish `hasStorageAccess()` from `requestStorageAccess()`, configure Permissions Policy/iframe `allow`/sandbox properly, and do not assume the API unlocks every storage type. Prefer CHIPS when a widget only needs per-site state; use redirects or FedCM where appropriate for login. After access is granted, maintain CSRF and XSS protections, session validation, and server authorization.

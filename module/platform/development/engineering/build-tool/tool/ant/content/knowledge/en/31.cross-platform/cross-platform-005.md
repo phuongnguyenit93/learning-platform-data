@@ -1,33 +1,33 @@
-# Kiểm soát quyền thực thi, liên kết tượng trưng và xuống dòng khi build đa nền tảng bằng Apache Ant
+# Controlling Execute Permissions, Symbolic Links, and Line Endings in Cross-Platform Builds with Apache Ant
 
-Một bản build Apache Ant chạy tốt trên Linux có thể hỏng ngay khi chuyển sang Windows, hoặc vẫn tạo được gói ZIP nhưng người dùng Linux không chạy được script sau khi giải nén. Nguyên nhân đôi khi không nằm ở mã Java mà ở ba thuộc tính của tệp:
+An Apache Ant build that runs smoothly on Linux can fail immediately on Windows, or produce a ZIP package whose scripts Linux users cannot run after extraction. Sometimes the root cause is not Java code at all, but three file properties:
 
-1. **Quyền thực thi** (*executable permission*): tệp có được hệ điều hành cho phép chạy như một chương trình/script hay không.
-2. **Liên kết tượng trưng** (*symbolic link, symlink*): một đường dẫn tham chiếu đến đường dẫn khác, có thể nằm trong hoặc ngoài thư mục đang đóng gói.
-3. **Kiểu xuống dòng** (*line endings*): dùng LF hay CRLF, ảnh hưởng đáng kể đến shell script và một số công cụ dòng lệnh.
+1. **Execute permission**: whether the operating system permits a file to be run as a program or script.
+2. **Symbolic link (symlink)**: a path that references another path, which may reside inside or outside the directory being packaged.
+3. **Line endings**: LF versus CRLF, which significantly affects shell scripts and several command-line tools.
 
-Trong module **Build Tool Ant**, chủ đề **Đa nền tảng**, bài này hướng dẫn cách nhận diện và kiểm soát cả ba vấn đề trong quá trình chuẩn bị, sao chép và đóng gói bản phân phối. Các ví dụ ưu tiên cơ chế chuẩn của Ant, đồng thời chỉ rõ giới hạn do hệ điều hành, hệ thống tệp và công cụ giải nén quyết định.
+In the **Build Tool Ant** module, **Cross-Platform** topic, this lesson explains how to identify and control all three properties while preparing, copying, and packaging distributions. The examples prioritize standard Ant mechanisms while highlighting boundaries imposed by the operating system, filesystem, and extraction tools.
 
-## 1. Vì sao cùng một tệp lại hoạt động khác nhau?
+## 1. Why Does the Same File Behave Differently?
 
-### 1.1. Quyền thực thi không giống nội dung tệp
+### 1.1. Execute Permissions Differ from File Contents
 
-Trên các hệ thống Unix như Linux và macOS, quyền truy cập thường được thể hiện bằng ba nhóm người dùng: owner, group và others. Mỗi nhóm có thể có quyền đọc (`r`), ghi (`w`), thực thi (`x`).
+On Unix-like systems such as Linux and macOS, access permissions are commonly expressed across three user classes: owner, group, and others. Each class can have read (`r`), write (`w`), and execute (`x`) permissions.
 
-Ví dụ:
+Example:
 
 ~~~text
--rw-r--r--  run.sh     # 644: doc/ghi cho owner, doc cho group va others
--rwxr-xr-x  run.sh     # 755: owner co rwx, group va others co r-x
+-rw-r--r--  run.sh     # 644: read/write for owner, read for group and others
+-rwxr-xr-x  run.sh     # 755: rwx for owner, r-x for group and others
 ~~~
 
-Nếu `run.sh` có nội dung hợp lệ nhưng thiếu quyền `x`, lệnh `./run.sh` thường thất bại với `Permission denied`. Lệnh `sh run.sh` hoặc `bash run.sh` có thể vẫn chạy nếu shell có quyền đọc nội dung, bởi lúc này **shell** là chương trình được thực thi trực tiếp.
+If `run.sh` has valid contents but lacks the `x` permission, running `./run.sh` typically fails with `Permission denied`. Running `sh run.sh` or `bash run.sh` may still succeed if the shell has read permission, because in that case the **shell** is the program being executed directly.
 
-Trên Windows, NTFS chủ yếu sử dụng ACL và các quy tắc khởi chạy khác. Thuộc tính POSIX `755` không ánh xạ trực tiếp thành quyền thực thi của một tệp `.cmd`/`.bat` như trên Unix. Vì vậy thao tác `chmod` có ý nghĩa chủ yếu ở môi trường Unix hoặc trong metadata của một số định dạng gói.
+On Windows, NTFS primarily uses ACLs and different launch rules. POSIX mode `755` does not map directly to execute permissions for a `.cmd`/`.bat` file the way it does on Unix. Consequently, `chmod` operations are mainly meaningful in Unix environments or inside metadata of certain archive formats.
 
-### 1.2. Symlink là một đường dẫn, không phải bản sao
+### 1.2. A Symlink Is a Pointer, Not a Copy
 
-Ví dụ trên Unix:
+Example on Unix:
 
 ~~~text
 releases/
@@ -36,70 +36,70 @@ releases/
 current -> releases/app-1.3.0
 ~~~
 
-`current` là đường dẫn liên kết. Khi truy cập `current`, hệ thống cố truy cập tài nguyên được trỏ đến. Nếu `releases/app-1.3.0` bị xóa hoặc di chuyển, `current` có thể trở thành **liên kết gãy** (*dangling symlink*).
+`current` is a link path. When accessing `current`, the system resolves the target resource it points to. If `releases/app-1.3.0` is deleted or moved, `current` becomes a **dangling symlink** (*broken link*).
 
-Trong một bản phân phối, hành vi của symlink còn phụ thuộc vào cách sao chép và đóng gói:
+In a distribution package, symlink behavior also depends on how files are copied and archived:
 
-- Giữ nguyên symlink: bản phân phối cần chứa thông tin liên kết và đường dẫn đích phải có nghĩa sau khi giải nén.
-- Sao chép nội dung đích: liên kết bị chuyển thành tệp/thư mục thông thường; có thể tăng kích thước gói.
-- Bỏ qua liên kết: dữ liệu được liên kết có thể biến mất khỏi artifact.
+- Preserving symlinks: the distribution must store link metadata, and the target path must remain valid after extraction.
+- Copying target contents: links are dereferenced into regular files or directories, which can increase package size.
+- Skipping symlinks: linked data may disappear from the artifact.
 
-Không nên mặc định rằng mọi task của Ant, hệ thống kiểm soát phiên bản hay phần mềm giải nén sẽ xử lý symlink giống nhau.
+Never assume that all Ant tasks, version control systems, and archive extractors handle symlinks identically.
 
-### 1.3. LF và CRLF khác nhau ở cấp byte
+### 1.3. LF and CRLF Differ at the Byte Level
 
-Một dòng văn bản có thể kết thúc bằng:
+A line of text can end with:
 
-| Kiểu | Ký tự | Dạng byte | Hay gặp ở |
+| Style | Characters | Bytes | Commonly Seen In |
 |---|---|---|---|
-| **LF** | `\n` | `0A` | Unix, Linux, macOS hiện đại, shell script |
-| **CRLF** | `\r\n` | `0D 0A` | Nhiều tệp văn bản trên Windows, script `.bat`/`.cmd` |
-| **CR** | `\r` | `0D` | Định dạng cũ, hiếm dùng trong dự án hiện đại |
+| **LF** | `\n` | `0A` | Unix, Linux, modern macOS, shell scripts |
+| **CRLF** | `\r\n` | `0D 0A` | Many Windows text files, `.bat`/`.cmd` scripts |
+| **CR** | `\r` | `0D` | Legacy formats, rare in modern projects |
 
-Một file shell có dòng đầu `#!/bin/sh` nhưng lưu bằng CRLF có thể khiến Unix cố tìm trình thông dịch `/bin/sh\r`. Triệu chứng thường thấy là `bad interpreter` hoặc `/bin/sh^M: no such file or directory`. Chỉ thêm quyền `+x` **không sửa được** lỗi xuống dòng đó.
+A shell script starting with `#!/bin/sh` but saved with CRLF can cause Unix to search for an interpreter named `/bin/sh\r`. Typical symptoms are `bad interpreter` or `/bin/sh^M: no such file or directory`. Simply adding `+x` **will not fix** that line-ending error.
 
-Ngược lại, một số công cụ Windows xử lý LF tốt; tuy vậy script batch truyền thống thường được phân phối ở dạng CRLF để tránh khác biệt giữa các phiên bản công cụ.
+Conversely, many Windows tools handle LF fine; however, traditional batch scripts are commonly distributed with CRLF to avoid edge-case differences across tool versions.
 
-## 2. Bản đồ trách nhiệm trong quy trình Ant
+## 2. Responsibility Map in an Ant Pipeline
 
-Một quy trình đa nền tảng nên phân biệt **nội dung source** và **tệp xuất bản**:
+A cross-platform pipeline should separate **source files** from **published artifacts**:
 
 ~~~text
-src/ va scripts/                Git checkout tren moi he dieu hanh
+src/ and scripts/               Git checkout on each OS
        |
        v
-<copy> vao build/staging/       Tao ban sao de dong goi
+<copy> into build/staging/      Create a staging copy for packaging
        |
        v
-<fixcrlf>                     Chuan hoa xuong dong cua tap tin van ban
+<fixcrlf>                       Normalize line endings of text files
        |
        v
-<chmod> (Unix)                 Cap quyen chay cho script trong staging
+<chmod> (Unix)                  Grant execute permissions to scripts in staging
        |
        v
-<zip> / <tar>                  Dong goi, khai bao metadata quyen neu ho tro
+<zip> / <tar>                   Package and declare permission metadata if supported
        |
        v
-Kiem tra tren he dich         Giai nen, kiem tra lien ket, chay script
+Verify on target system         Extract, inspect links, and run scripts
 ~~~
 
-Thứ tự này quan trọng: một thao tác sửa nội dung như `<fixcrlf>` có thể ghi lại tệp, vì thế nên thiết lập quyền thực thi **sau khi** chuẩn hóa văn bản nếu có thể. Đặt các biến đổi vào thư mục staging giúp bản sao trong gói nhất quán mà không thay đổi tệp nguồn do Git quản lý.
+Order matters: a content-rewriting operation such as `<fixcrlf>` may recreate the file, so set execute permissions **after** normalizing text whenever possible. Applying transformations in a staging directory keeps packaged copies consistent without modifying source files tracked by Git.
 
-Một bảng định hướng nhanh:
+Quick reference table:
 
-| Vấn đề cần xử lý | Cơ chế phù hợp | Giới hạn cần nhớ |
+| Concern | Appropriate Mechanism | Limitations to Remember |
 |---|---|---|
-| Cấp quyền chạy cho `.sh` trên Unix | Task `<chmod>` hoặc quy ước file mode trong Git | Phụ thuộc hệ điều hành và hệ thống tệp; quyền sau giải nén có thể thay đổi |
-| Khai báo mode bên trong ZIP/TAR | `<zipfileset filemode="...">` hoặc `<tarfileset mode="...">` | Metadata trong gói không bảo đảm công cụ giải nén ở mọi nền tảng sẽ áp dụng |
-| Tạo symlink | `<symlink>`, hoặc bước triển khai chuyên biệt của hệ điều hành | Phụ thuộc hỗ trợ và quyền tạo liên kết của môi trường |
-| Chuẩn hóa EOL | `<fixcrlf>`, `.gitattributes` | Chỉ áp dụng cho tệp văn bản; không sửa nhị phân |
-| Kiểm chứng bản phân phối | Kiểm tra sau giải nén trên hệ điều hành mục tiêu | Phải dùng đúng phiên bản/cấu hình môi trường phát hành |
+| Grant execute permission to `.sh` on Unix | `<chmod>` task or Git file mode convention | Depends on OS and filesystem; post-extraction permissions may differ |
+| Declare modes inside ZIP/TAR | `<zipfileset filemode="...">` or `<tarfileset mode="...">` | Archive metadata does not guarantee every extractor on every platform applies it |
+| Create symlinks | `<symlink>`, or an OS-specific deployment step | Depends on environment support and link-creation privileges |
+| Normalize EOL | `<fixcrlf>`, `.gitattributes` | Apply only to text files; never alter binaries |
+| Verify distribution | Post-extraction tests on target operating systems | Must match the actual release environment version and configuration |
 
-## 3. Quản lý quyền thực thi bằng `<chmod>`
+## 3. Managing Execute Permissions with `<chmod>`
 
-Ant cung cấp task `<chmod>` để thay đổi permission trên hệ điều hành hỗ trợ lệnh `chmod`, thường là các hệ Unix.
+Ant provides the `<chmod>` task to change permissions on operating systems that support the `chmod` command, typically Unix-like systems.
 
-Ví dụ đơn giản:
+Simple example:
 
 ~~~xml
 <target name="make-script-executable">
@@ -109,13 +109,13 @@ Ví dụ đơn giản:
 </target>
 ~~~
 
-Ở ví dụ trên:
+In this example:
 
-- `file` chỉ đường dẫn tệp cần xử lý.
-- `perm="755"` yêu cầu quyền `rwxr-xr-x`.
-- `osfamily="unix"` giới hạn thao tác ở hệ điều hành phù hợp; không kỳ vọng tác dụng POSIX tương đương trên Windows.
+- `file` specifies the target file path.
+- `perm="755"` sets `rwxr-xr-x` permissions.
+- `osfamily="unix"` scopes the operation to compatible OSes; do not expect an equivalent POSIX effect on Windows.
 
-Có thể áp dụng cho nhiều script trong một thư mục:
+You can target multiple scripts inside a directory:
 
 ~~~xml
 <target name="set-unix-permissions">
@@ -126,27 +126,27 @@ Có thể áp dụng cho nhiều script trong một thư mục:
 </target>
 ~~~
 
-Nếu thư mục đầu vào có cả mã nguồn và dữ liệu, hãy chọn pattern chính xác. Không nên cấp `755` bừa bãi cho file cấu hình, private key, báo cáo hay file chứa dữ liệu nhạy cảm. Với một script chỉ dùng trong nội bộ, quyền `700` hoặc `750` có thể phù hợp hơn; mode phải dựa trên nhu cầu truy cập thực tế.
+If the input directory contains both code and data, choose precise patterns. Never grant `755` indiscriminately to configuration files, private keys, reports, or sensitive files. For an internal-only script, `700` or `750` may be more appropriate; permissions must reflect actual access needs.
 
-### Permission của file khác permission của thư mục
+### File Permissions vs. Directory Permissions
 
-Đối với thư mục trên Unix, quyền `x` cho phép **truy cập/đi qua** đường dẫn khi đã biết tên phần tử. Quyền `r` cho phép liệt kê nội dung, tùy các quyền và điều kiện khác. Một thư mục đóng gói có mode `644` có thể khiến người dùng không vào được, dù file bên trong có vẻ đọc được.
+For directories on Unix, the `x` permission grants **traversal/access** to entries when their names are known. The `r` permission allows listing directory contents, subject to other permissions and conditions. A packaged directory with mode `644` can prevent users from entering it even if files inside appear readable.
 
-Với bản phân phối thông thường:
+In a typical distribution:
 
 ~~~text
-build/staging/          755 (thu muc)
-build/staging/bin/      755 (thu muc)
-build/staging/bin/run.sh 755 (script)
-build/staging/config/   755 (thu muc)
-build/staging/config/app.properties 644 (file cau hinh)
+build/staging/                      755 (directory)
+build/staging/bin/                  755 (directory)
+build/staging/bin/run.sh            755 (script)
+build/staging/config/               755 (directory)
+build/staging/config/app.properties 644 (config file)
 ~~~
 
-Các giá trị này là **ví dụ**, không phải chính sách an toàn cho mọi loại dữ liệu. File chứa khóa bí mật có thể cần mode hạn chế hơn nhiều và thường không nên đưa vào gói phân phối.
+These values are **examples**, not a universal security policy for all data types. Files holding secret keys may require far stricter modes and generally should not be bundled in distribution archives at all.
 
-### Git có thể lưu executable bit
+### Git Can Track the Executable Bit
 
-Trong repository Git, trạng thái file thông thường thường xuất hiện là `100644` hoặc `100755`. Trên hệ Unix, có thể dùng:
+In a Git repository, regular file modes normally appear as `100644` or `100755`. On Unix systems, you can run:
 
 ~~~bash
 chmod +x scripts/start.sh
@@ -154,33 +154,33 @@ git add scripts/start.sh
 git ls-files --stage scripts/start.sh
 ~~~
 
-Nếu làm việc trong môi trường không quản lý executable bit theo kiểu POSIX, có thể đặt bit trong chỉ mục Git:
+When working in an environment that does not manage POSIX executable bits directly, you can set the bit in the Git index:
 
 ~~~bash
 git update-index --chmod=+x scripts/start.sh
 git ls-files --stage scripts/start.sh
 ~~~
 
-Kết quả được mong đợi cho script là mode `100755` trong chỉ mục. Đây là metadata mà Git lưu; trên Windows, việc checkout file không bảo đảm tệp nhận được quyền POSIX như trên Linux. Vì vậy vẫn cần kiểm tra trên môi trường đích hoặc cấu hình mode khi tạo archive.
+The expected mode for an executable script in the index is `100755`. This is metadata stored by Git; on Windows, checking out the file does not guarantee it receives POSIX permissions as on Linux. Therefore, still verify on the target environment or set modes explicitly when building archives.
 
-## 4. Ghi mode vào tệp ZIP/TAR khi đóng gói
+## 4. Recording Modes in ZIP/TAR Archives During Packaging
 
-Chỉ gọi `chmod` trước khi tạo ZIP có thể chưa đủ, bởi bước copy, zip và extract có thể xử lý metadata khác nhau. Apache Ant có thể ghi file mode Unix vào các entry của ZIP thông qua `<zipfileset>`.
+Running `chmod` before creating a ZIP may not be enough on its own, because copying, zipping, and extracting handle metadata differently. Apache Ant can record Unix file modes on ZIP entries using `<zipfileset>`.
 
-Ví dụ chia file thường và script thực thi thành hai nhóm **không trùng file**:
+Example separating regular files and executable scripts into two **non-overlapping groups**:
 
 ~~~xml
 <target name="package-zip">
     <mkdir dir="dist"/>
 
     <zip destfile="dist/application.zip">
-        <!-- File thuong: 644. Thu muc: 755. -->
+        <!-- Regular files: 644. Directories: 755. -->
         <zipfileset dir="build/staging"
                     excludes="bin/**/*.sh"
                     filemode="644"
                     dirmode="755"/>
 
-        <!-- Script shell: 755. -->
+        <!-- Shell scripts: 755. -->
         <zipfileset dir="build/staging"
                     includes="bin/**/*.sh"
                     filemode="755"
@@ -189,9 +189,9 @@ Ví dụ chia file thường và script thực thi thành hai nhóm **không tr�
 </target>
 ~~~
 
-`filemode` và `dirmode` là các giá trị mode Unix dạng bát phân. Ở đây file thường nhận `644`, thư mục nhận `755`, script shell nhận `755`. Cách phân nhóm giúp không vô tình cho tất cả file quyền thực thi.
+`filemode` and `dirmode` are octal Unix permission modes. Here, regular files receive `644`, directories receive `755`, and shell scripts receive `755`. Splitting into disjoint sets avoids accidentally marking every file executable.
 
-Với gói TAR, `<tarfileset>` cũng có khả năng khai báo mode:
+For TAR archives, `<tarfileset>` also supports declaring modes:
 
 ~~~xml
 <target name="package-tar">
@@ -209,15 +209,15 @@ Với gói TAR, `<tarfileset>` cũng có khả năng khai báo mode:
 </target>
 ~~~
 
-Mode của **entry thư mục** và cách xử lý symlink có thể chịu ảnh hưởng của task, version Ant và định dạng lưu trữ; khi dùng TAR để phân phối trên Unix, hãy kiểm tra cả mode thư mục sau khi giải nén. Đừng suy diễn rằng một archive chứa metadata đúng thì Windows hoặc một công cụ giải nén bất kỳ sẽ phục hồi metadata đó y hệt.
+**Directory entry** modes and symlink handling can depend on the task, Ant version, and archive format; when using TAR for Unix distribution, verify directory modes after extraction as well. Do not assume that because an archive holds proper metadata, Windows or any arbitrary extractor will restore that metadata identically.
 
-Lưu ý: khả năng thực thi vẫn cần các điều kiện khác, ví dụ hệ thống tệp không bị mount với tùy chọn `noexec` và đường dẫn chứa script có đủ quyền truy cập.
+Note: actual execution still depends on other conditions, such as the filesystem not being mounted with `noexec` and parent directories having sufficient traversal permissions.
 
-## 5. Tạo và quản lý liên kết tượng trưng
+## 5. Creating and Managing Symbolic Links
 
-### 5.1. Symlink tuyệt đối và tương đối
+### 5.1. Absolute vs. Relative Symlinks
 
-Giả sử thư mục phát hành:
+Suppose a release directory has:
 
 ~~~text
 dist/
@@ -226,19 +226,19 @@ dist/
   current -> releases/app-1.3.0
 ~~~
 
-Đường dẫn `releases/app-1.3.0` là ví dụ **tương đối** theo vị trí link `dist/current`. Khi di chuyển cả thư mục `dist` sang một máy khác, link tương đối có cơ hội tiếp tục dùng được nếu cấu trúc bên trong được giữ nguyên.
+`releases/app-1.3.0` is **relative** to the location of `dist/current`. When moving the entire `dist` folder to another machine, a relative link can remain functional if the internal structure stays intact.
 
-Trái lại, một link như:
+By contrast, a link such as:
 
 ~~~text
 current -> /home/developer/builds/app-1.3.0
 ~~~
 
-là link tuyệt đối gắn với máy xây dựng, thường không phù hợp để phân phối. Một đường dẫn tuyệt đối trên Linux cũng không có nghĩa tương đương trên Windows.
+is an absolute link tied to the build machine and is generally unsuitable for distribution. A Linux absolute path also has no equivalent meaning on Windows.
 
-### 5.2. Task `<symlink>` trong Ant
+### 5.2. The `<symlink>` Task in Ant
 
-Ant có task `<symlink>` để thao tác với symbolic link ở hệ thống hỗ trợ. Ví dụ tạo tên `current` trỏ tới bản phát hành:
+Ant provides `<symlink>` to manage symbolic links on supported systems. Example creating `current` pointing to a release:
 
 ~~~xml
 <target name="link-current" depends="stage"
@@ -250,7 +250,7 @@ Ant có task `<symlink>` để thao tác với symbolic link ở hệ thống h�
 </target>
 ~~~
 
-Để sử dụng điều kiện `if="is.unix"`, cần xác định property trước đó:
+To use `if="is.unix"`, define the property beforehand:
 
 ~~~xml
 <condition property="is.unix">
@@ -258,42 +258,42 @@ Ant có task `<symlink>` để thao tác với symbolic link ở hệ thống h�
 </condition>
 ~~~
 
-Đây là **mẫu cấu hình cho môi trường có hỗ trợ symlink**, không phải đảm bảo tất cả máy đều tạo được link. Cách resolve `resource` và hỗ trợ link đích tương đối cần được kiểm tra theo phiên bản Ant/JDK và hệ thống tệp. Với môi trường đóng gói thực tế, hãy chọn đường dẫn đích có nghĩa trong bố cục cuối cùng.
+This is a **configuration pattern for environments supporting symlinks**, not a guarantee that every machine can create links. How `resource` is resolved and whether relative link targets are preserved must be verified for your Ant/JDK version and filesystem. In real packaging pipelines, choose a target path that makes sense in the final deployed layout.
 
-Trên Windows, việc tạo symlink có thể phụ thuộc quyền của tiến trình, chế độ Developer Mode, loại file system và cách công cụ thao tác với filesystem. Nếu bản phân phối phải chạy được trên mọi hệ, việc thay symlink bằng file cấu hình chỉ phiên bản hiện tại hoặc một cơ chế chọn thư mục sau khi cài đặt có thể dễ kiểm soát hơn.
+On Windows, creating symlinks can depend on process privileges, Developer Mode, filesystem type, and how tools interact with the filesystem. If a distribution must run across all platforms, replacing symlinks with a configuration file pointing to the current version or a post-install directory selector is often easier to maintain.
 
-### 5.3. Sao chép symlink không giống sao chép tệp thường
+### 5.3. Copying Symlinks Is Not Like Copying Regular Files
 
-Task `<copy>` hoặc các cơ chế quét FileSet có thể xử lý link theo cách khác nhau tùy nền tảng và cấu hình. Các tình huống thường gặp:
+`<copy>` and FileSet scanners can treat links differently depending on platform and settings. Common outcomes:
 
-- **Đi theo liên kết** rồi sao chép nội dung đích.
-- **Không đi theo** và bỏ qua liên kết trong tập tệp.
-- **Giữ nguyên liên kết** nếu cơ chế và định dạng đích thực sự hỗ trợ.
+- **Follow the link** and copy the target's contents.
+- **Do not follow** and omit the link from the file set.
+- **Preserve the link** if the underlying mechanism and target format genuinely support it.
 
-Không mặc định rằng `<copy>` bảo toàn symlink. Thuộc tính `followsymlinks` ở một số loại FileSet hoặc DirectoryScanner quyết định việc quét theo liên kết, nhưng **không đồng nghĩa** với một cam kết lưu lại symlink như symlink trong artifact.
+Do not assume `<copy>` preserves symlinks. The `followsymlinks` attribute on certain FileSets or DirectoryScanners controls whether scanning traverses links, which is **not** a guarantee that symlinks are stored as symlinks in the artifact.
 
-Nếu đóng gói bằng ZIP, hãy kiểm tra công cụ tạo gói có lưu đúng loại entry liên kết không và công cụ giải nén trên máy đích có khôi phục được hay không. Nếu workflow buộc phải bảo toàn symlink, TAR cùng quy trình tạo/giải nén được kiểm soát trên Unix thường là ứng viên để cân nhắc, nhưng vẫn cần xác minh hành vi thực tế.
+When packaging as ZIP, verify whether the packager stores symlink entry types properly and whether the target extractor restores them. If a workflow strictly requires preserving symlinks, TAR with controlled creation/extraction on Unix is typically a candidate to consider, though real behavior must still be verified.
 
-### 5.4. Bốn rủi ro cần nhận biết
+### 5.4. Four Risks to Watch For
 
-| Rủi ro | Triệu chứng | Cách xử lý |
+| Risk | Symptom | Mitigation |
 |---|---|---|
-| Link gãy | `No such file or directory` khi truy cập `current` | Kiểm tra đường dẫn đích sau khi copy/giải nén và thứ tự tạo link. |
-| Link vòng | Các đường dẫn trỏ lẫn nhau, quét thư mục thất bại hoặc lặp | Tránh cấu trúc tự tham chiếu; chọn phạm vi quét rõ ràng. |
-| Link ra ngoài thư mục build | Bản gói vô tình chứa file từ nơi khác hoặc thay đổi theo máy build | Không đi theo link ngoài staging; duyệt các nguồn được phép đưa vào artifact. |
-| Thiếu hỗ trợ trên Windows | Checkout link thành file thường, hoặc không thể tạo symlink | Dùng môi trường có hỗ trợ, hoặc cung cấp phương án không phụ thuộc symlink. |
+| Broken link | `No such file or directory` when accessing `current` | Check target path after copying/extracting and verify link-creation order. |
+| Link cycle | Paths point to each other; directory scans fail or loop | Avoid self-referential structures; scope scans explicitly. |
+| Link pointing outside build dir | Package accidentally bundles external files or varies by build machine | Do not follow links outside staging; scan only approved sources for artifacts. |
+| Lack of Windows support | Checkout turns link into a plain file, or symlink creation fails | Use a supported environment, or provide a symlink-free alternative. |
 
-Symlink và hard link là hai khái niệm khác nhau. Hard link tham chiếu tới cùng đối tượng dữ liệu trong cùng filesystem theo cơ chế riêng; các hướng dẫn ở đây dành cho **symbolic link**.
+Symlinks and hard links are two distinct concepts. Hard links reference the same underlying data object within a single filesystem via a different mechanism; the guidance here applies to **symbolic links**.
 
-## 6. Chuẩn hóa xuống dòng với `<fixcrlf>`
+## 6. Normalizing Line Endings with `<fixcrlf>`
 
-Ant cung cấp task `<fixcrlf>` để biến đổi kết thúc dòng của **tệp văn bản**. Đây là giải pháp thích hợp khi script trong repository được checkout trên nhiều nền tảng nhưng bản phân phối cần kiểu EOL nhất định.
+Ant provides `<fixcrlf>` to convert line endings in **text files**. This is appropriate when scripts in a repository are checked out across different platforms yet the distribution requires a specific EOL format.
 
-### 6.1. Chỉ định EOL theo loại script
+### 6.1. Specifying EOL by Script Type
 
 ~~~xml
 <target name="normalize-line-endings">
-    <!-- Shell script: LF. -->
+    <!-- Shell scripts: LF. -->
     <fixcrlf srcdir="build/staging/bin"
              includes="**/*.sh"
              eol="lf"
@@ -313,25 +313,25 @@ Ant cung cấp task `<fixcrlf>` để biến đổi kết thúc dòng của **t�
 </target>
 ~~~
 
-Ý nghĩa các thuộc tính:
+Meaning of each attribute:
 
-| Thuộc tính | Vai trò |
+| Attribute | Role |
 |---|---|
-| `srcdir` | Thư mục nguồn chứa các tệp cần xử lý |
-| `includes` | Chỉ chọn các tệp thuộc nhóm mong muốn |
-| `eol="lf"` | Chuyển kết thúc dòng sang LF |
-| `eol="crlf"` | Chuyển kết thúc dòng sang CRLF |
-| `eol="asis"` | Giữ nguyên kiểu kết thúc dòng hiện tại |
-| `eof="remove"` | Loại bỏ ký tự kết thúc file kiểu cũ nếu có (khác với dấu xuống dòng cuối file) |
-| `tab="asis"` | Giữ nguyên tab, tránh các biến đổi không cần thiết |
-| `fixlast="true"` | Thêm dấu xuống dòng ở cuối dòng cuối khi thiếu |
-| `encoding="UTF-8"` | Đọc nội dung theo encoding đã chỉ định |
+| `srcdir` | Source directory containing the files to process |
+| `includes` | Selects only files matching the desired group |
+| `eol="lf"` | Converts line endings to LF |
+| `eol="crlf"` | Converts line endings to CRLF |
+| `eol="asis"` | Preserves existing line endings |
+| `eof="remove"` | Removes legacy end-of-file markers if present (distinct from the trailing newline) |
+| `tab="asis"` | Preserves tabs, avoiding unnecessary rewrites |
+| `fixlast="true"` | Appends a line ending after the final line if missing |
+| `encoding="UTF-8"` | Reads contents using the specified encoding |
 
-`eof` ở đây liên quan đến ký tự EOF truyền thống như `Ctrl+Z`, **không** có nghĩa xóa toàn bộ dấu xuống dòng cuối file. Với tệp có encoding khác UTF-8, cần dùng encoding thật sự của nguồn thay vì giả định UTF-8.
+Here `eof` refers to legacy EOF characters such as `Ctrl+Z`, **not** stripping the final newline at the end of a file. For files using an encoding other than UTF-8, specify the actual source encoding instead of assuming UTF-8.
 
-Chỉ dùng `<fixcrlf>` cho văn bản. Không chạy nó trên `.jar`, `.zip`, `.class`, ảnh, font, file chứng chỉ nhị phân hay mọi file trong thư mục bằng một pattern quá rộng. Chuyển byte trong tệp nhị phân có thể làm hỏng dữ liệu mà tác vụ đóng gói vẫn không báo lỗi rõ ràng.
+Use `<fixcrlf>` **only on text files**. Never run it on `.jar`, `.zip`, `.class`, images, fonts, binary certificates, or every file in a directory via an overly broad pattern. Modifying bytes in a binary file can corrupt data without the packaging task raising an obvious error.
 
-### 6.2. Ví dụ một lỗi từ CRLF trong shell script
+### 6.2. Example of a CRLF Failure in a Shell Script
 
 File `scripts/start.sh`:
 
@@ -340,13 +340,13 @@ File `scripts/start.sh`:
 echo "Starting application"
 ~~~
 
-Nếu nội dung có byte `0D 0A` và chạy trực tiếp trên Linux, thông báo có thể như:
+If the file contains `0D 0A` bytes and is run directly on Linux, the error may look like:
 
 ~~~text
 ./start.sh: /bin/sh^M: bad interpreter: No such file or directory
 ~~~
 
-Để xử lý, thực hiện chuẩn hóa EOL ở staging rồi cấp executable bit:
+To fix this, normalize EOL in staging and then grant the executable bit:
 
 ~~~xml
 <target name="prepare-shell-script">
@@ -365,26 +365,26 @@ Nếu nội dung có byte `0D 0A` và chạy trực tiếp trên Linux, thông b
 </target>
 ~~~
 
-Hai thao tác này giải quyết **hai nguyên nhân khác nhau**: `fixcrlf` làm sạch ký tự `\r` trong shebang; `chmod` cho phép chạy trực tiếp trên Unix.
+These two operations address **two separate causes**: `fixcrlf` removes `\r` from the shebang line; `chmod` enables direct execution on Unix.
 
-## 7. Kết hợp Git `.gitattributes` với Ant
+## 7. Combining Git `.gitattributes` with Ant
 
-Git có thể tự chuẩn hóa line ending khi lưu/checkout file, nhưng behavior còn phụ thuộc cấu hình và nội dung repository. Dùng `.gitattributes` để mô tả rõ quy ước theo loại file:
+Git can normalize line endings on commit/checkout, though behavior also depends on user configuration and repository contents. Use `.gitattributes` to state conventions explicitly by file type:
 
 ~~~gitattributes
-# De Git phan biet van ban/nhị phan khi phu hop.
+# Let Git detect text vs. binary files where appropriate.
 * text=auto
 
-# Script Unix va file xau hinh text phan phoi theo LF.
+# Unix scripts and text config files distributed with LF.
 *.sh text eol=lf
 *.xml text eol=lf
 *.properties text eol=lf
 
-# Script Windows.
+# Windows scripts.
 *.bat text eol=crlf
 *.cmd text eol=crlf
 
-# Khong chuyen line ending cua file nhi phan.
+# Do not convert line endings on binary files.
 *.jar binary
 *.zip binary
 *.png binary
@@ -392,18 +392,18 @@ Git có thể tự chuẩn hóa line ending khi lưu/checkout file, nhưng behav
 *.class binary
 ~~~
 
-Quy ước này giảm nguy cơ nội dung thay đổi ngoài ý muốn giữa hai máy. Tuy nhiên:
+This convention reduces accidental content drift between machines. However:
 
-- `.gitattributes` tác động thông qua quá trình Git checkout/add; nó không tự sửa các tệp đã được copy hoặc generate bởi các công cụ khác.
-- Những tệp đã được thêm vào repository trước khi đặt quy ước có thể cần một lần chuẩn hóa index có chủ đích và review diff.
-- Ant `<fixcrlf>` vẫn hữu ích để đảm bảo đầu ra staging đúng chuẩn bất kể trạng thái checkout.
-- Line ending trong repository và permission trong archive là hai trục độc lập. Một file có LF đúng nhưng thiếu executable bit vẫn có thể không chạy được.
+- `.gitattributes` acts during Git checkout/add operations; it does not automatically fix files copied or generated by other tools.
+- Files added to the repository before the rules were introduced may require an intentional index normalization pass and diff review.
+- Ant `<fixcrlf>` remains useful to guarantee staging outputs match expectations regardless of checkout state.
+- Line endings in the repository and permissions inside an archive are independent axes. A file with proper LF endings yet missing its executable bit still may not run.
 
-Không nên dùng `git config --global core.autocrlf` làm giải pháp duy nhất cho một repository dùng chung vì nó phụ thuộc cấu hình cá nhân và có thể không diễn đạt chính xác quy ước theo đuôi tệp.
+Do not rely on `git config --global core.autocrlf` as the sole solution for a shared repository, as it depends on per-user configuration and cannot express extension-specific rules cleanly.
 
-## 8. Một `build.xml` minh họa toàn bộ quy trình
+## 8. Complete `build.xml` Illustrating the End-to-End Workflow
 
-Giả sử dự án chỉ cần phân phối hai script và một file cấu hình:
+Suppose a project distributes two scripts and one configuration file:
 
 ~~~text
 portable-demo/
@@ -413,10 +413,10 @@ portable-demo/
 │   └── start.cmd
 ├── config/
 │   └── app.properties
-└── build/                      # Tao khi build
+└── build/                      # Created during build
 ~~~
 
-Nội dung mẫu của các file:
+Sample file contents:
 
 `scripts/start.sh`:
 
@@ -438,7 +438,7 @@ echo Application started on Windows
 app.name=portable-demo
 ~~~
 
-File `build.xml`:
+`build.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -455,7 +455,7 @@ File `build.xml`:
     </target>
 
     <target name="stage" depends="prepare">
-        <!-- Ban sao chuan bi phan phoi, khong bien doi source. -->
+        <!-- Staging copy for distribution without altering source files. -->
         <copy todir="${stage.dir}/bin">
             <fileset dir="scripts"
                      includes="*.sh,*.cmd"/>
@@ -486,7 +486,7 @@ File `build.xml`:
     </target>
 
     <target name="unix-permissions" depends="normalize-eol">
-        <!-- Co tac dung POSIX tren he dieu hanh phu hop. -->
+        <!-- Applies POSIX permissions on compatible operating systems. -->
         <chmod file="${stage.dir}/bin/start.sh"
                perm="755"
                osfamily="unix"/>
@@ -494,32 +494,32 @@ File `build.xml`:
 
     <target name="dist" depends="unix-permissions">
         <zip destfile="${dist.dir}/portable-demo.zip">
-            <!-- Dinh nghia mode cua archive cho file thuong. -->
+            <!-- Set archive mode for regular files. -->
             <zipfileset dir="${stage.dir}"
                         excludes="bin/**/*.sh"
                         filemode="644"
                         dirmode="755"/>
 
-            <!-- Ghi mode thuc thi cho shell script trong ZIP. -->
+            <!-- Record execute mode for shell scripts in ZIP. -->
             <zipfileset dir="${stage.dir}"
                         includes="bin/**/*.sh"
                         filemode="755"
                         dirmode="755"/>
         </zip>
 
-        <echo message="Da tao: ${dist.dir}/portable-demo.zip"/>
+        <echo message="Created: ${dist.dir}/portable-demo.zip"/>
     </target>
 
 </project>
 ~~~
 
-Đứng tại thư mục `portable-demo`, chạy:
+From the `portable-demo` directory, run:
 
 ~~~bash
 ant dist
 ~~~
 
-Khi dự án thay đổi source hoặc script, Ant tạo/cập nhật staging và ZIP theo cơ chế của các task liên quan. Để đảm bảo không lấy nhầm sản phẩm cũ trong lần kiểm tra phát hành, có thể dọn đầu ra trước:
+When sources or scripts change, Ant creates or updates staging and the ZIP according to each task's up-to-date logic. To avoid accidentally reusing stale artifacts during release verification, clean outputs first:
 
 ~~~xml
 <target name="clean">
@@ -528,19 +528,19 @@ Khi dự án thay đổi source hoặc script, Ant tạo/cập nhật staging v�
 </target>
 ~~~
 
-Sau đó:
+Then run:
 
 ~~~bash
 ant clean dist
 ~~~
 
-Ví dụ này **không tạo symlink** vì yêu cầu hỗ trợ trên nhiều hệ điều hành khác nhau. Khi một target Unix cần symlink để triển khai, hãy tạo link ở bước riêng phù hợp môi trường và kiểm tra link sau bước triển khai. Điều này tránh buộc cả gói ZIP đa nền tảng phụ thuộc khả năng khôi phục symbolic link của công cụ giải nén trên máy đích.
+This example **does not create symlinks** because it targets multiple operating systems. When a Unix target requires symlinks for deployment, create the link in an environment-appropriate step and verify the link afterward. That avoids making a cross-platform ZIP depend on the target extractor's ability to restore symbolic links.
 
-## 9. Cách kiểm tra sau build trên các hệ điều hành
+## 9. Post-Build Verification Across Operating Systems
 
-### Trên Linux hoặc macOS
+### On Linux or macOS
 
-Kiểm tra quyền và trạng thái symlink:
+Inspect permissions and symlink status:
 
 ~~~bash
 ls -l build/staging/bin/start.sh
@@ -549,31 +549,31 @@ test -L build/current && echo "is symlink"
 readlink build/current
 ~~~
 
-Để xem liệu tệp có CRLF hay không, có thể dùng công cụ kiểm tra byte:
+To check whether a file contains CRLF, inspect the raw bytes:
 
 ~~~bash
 od -An -tx1 build/staging/bin/start.sh
 ~~~
 
-Trong kết quả, cuối dòng LF chứa byte `0a`; CRLF chứa `0d 0a`. Trên môi trường có `file`, lệnh dưới đây cũng thường nhận diện dạng kết thúc dòng:
+In the output, LF endings show byte `0a`; CRLF endings show `0d 0a`. Where `file` is available, this command also typically identifies line-ending styles:
 
 ~~~bash
 file build/staging/bin/start.sh
 ~~~
 
-Kiểm tra script:
+Test the script:
 
 ~~~bash
 ./build/staging/bin/start.sh
 ~~~
 
-Nếu lỗi `Permission denied`, xác minh `x` bit và quyền trên các thư mục cha; nếu lỗi interpreter có ký tự `^M`, kiểm tra EOL; nếu script chạy nhưng báo `command not found`, kiểm tra logic script và môi trường chạy thay vì mặc định cho rằng lỗi file mode.
+On `Permission denied`, check the `x` bit and parent directory permissions; on interpreter errors with `^M`, check EOL; if the script runs yet reports `command not found`, inspect script logic and runtime environment instead of assuming a file-mode bug.
 
-Để đánh giá gói, cần **giải nén vào thư mục sạch** và kiểm tra lại permission, EOL và liên kết ở bản đã giải nén. Quyền trong thư mục staging không đủ để đảm bảo quyền ở thư mục đích sau bước extract.
+To evaluate the archive, **extract it into a clean directory** and re-check permissions, EOL, and links on the extracted files. Permissions in staging do not guarantee permissions at the extracted destination.
 
-### Trên Windows PowerShell
+### On Windows PowerShell
 
-Kiểm tra file và nơi lưu sản phẩm:
+Inspect files and output location:
 
 ~~~powershell
 Get-ChildItem .\build\staging\bin
@@ -581,47 +581,47 @@ Get-Item .\dist\portable-demo.zip
 cmd /c .\build\staging\bin\start.cmd
 ~~~
 
-Với symlink mà Windows thực sự nhận diện, có thể xem thông tin link:
+For a symlink recognized by Windows, view link details:
 
 ~~~powershell
 Get-Item .\build\current | Format-List FullName,LinkType,Target
 ~~~
 
-Nếu đường dẫn không tồn tại hoặc checkout link bị chuyển thành nội dung khác, kết quả truy vấn có thể khác. Khi gặp lỗi quyền truy cập trên Windows, cần xem ACL và chính sách hệ thống; không áp công thức `chmod 755` của Unix vào mọi trường hợp.
+If the path does not exist or checkout converted the link into plain contents, query results will differ. When encountering access-denied errors on Windows, inspect ACLs and system policies rather than applying Unix `chmod 755` assumptions everywhere.
 
-Để phát hiện EOL, hãy kiểm tra byte hoặc dùng trình biên tập có chế độ hiển thị LF/CRLF. Không mở file nhị phân bằng công cụ tự thay line ending.
+To inspect EOL, check raw bytes or use an editor showing LF/CRLF indicators. Never open binary files in an editor configured to rewrite line endings automatically.
 
-### Kiểm tra ZIP ở phía nhận
+### Inspecting a ZIP on the Receiving End
 
-Có thể liệt kê tệp bằng công cụ ZIP/JDK:
+You can list entries using JDK/ZIP tools:
 
 ~~~bash
 jar tf dist/portable-demo.zip
 ~~~
 
-Lệnh `jar tf` chủ yếu liệt kê **tên entry**; nó không chứng minh executable mode đã được khôi phục hay symlink đã được bảo toàn. Để kiểm tra permission, cần dùng công cụ xem metadata archive hoặc giải nén bằng công cụ thực sự được người dùng sử dụng và đo lại quyền sau giải nén.
+`jar tf` primarily lists **entry names**; it does not prove executable modes were restored or symlinks preserved. To verify permissions, inspect archive metadata with an appropriate tool or extract using the exact tool end users run and measure permissions afterward.
 
-## 10. Khi gặp lỗi, khoanh vùng nguyên nhân như thế nào?
+## 10. Isolating Root Causes When Errors Occur
 
-| Thông báo/triệu chứng | Nguyên nhân thường gặp | Điều cần làm |
+| Message / Symptom | Common Cause | Action to Take |
 |---|---|---|
-| `./start.sh: Permission denied` | Thiếu bit `x`, thiếu quyền đi qua thư mục cha hoặc filesystem có `noexec` | Xem `ls -l`, thư mục cha, tùy chọn mount; áp dụng mode phù hợp. |
-| `/bin/sh^M: bad interpreter` | Script dùng CRLF | Chuẩn hóa về LF bằng `fixcrlf` hoặc quy ước Git. |
-| `start.cmd` chạy khác trên Windows | Dòng kết thúc/encoding hoặc lệnh batch không phù hợp | Kiểm tra CRLF, encoding và phiên bản shell. |
-| `current: No such file or directory` dù thấy link | Symlink gãy hoặc đích không có sau khi copy | Kiểm tra `readlink` và vị trí đích trong bản phân phối. |
-| Symlink biến thành file thường | Công cụ checkout/copy/archive không giữ symlink | Xác định bước làm thay đổi loại tệp; điều chỉnh quy trình hoặc tránh phụ thuộc link. |
-| `<symlink>` thất bại trên Windows | Thiếu quyền/tính năng hỗ trợ symlink | Xem quyền của tiến trình, chính sách hệ điều hành và phương án thay thế. |
-| Script chạy trong staging nhưng không chạy sau unzip | Mode không được lưu hoặc không được giải nén bảo toàn | Khai báo `filemode`, thử công cụ extract đích, hoặc có bước cấp quyền sau cài đặt. |
-| Artifact bị hỏng sau xử lý EOL | `fixcrlf` áp lên file nhị phân hoặc sai encoding | Giới hạn `includes` chỉ cho văn bản và khôi phục artifact từ nguồn sạch. |
-| Máy này build được, máy kia lỗi | Khác hệ điều hành, shell, Git checkout, JDK, filesystem, extractor | So sánh byte EOL, file mode và link trên hai máy trước khi sửa mã Java. |
+| `./start.sh: Permission denied` | Missing `x` bit, missing parent directory traversal permission, or `noexec` mount | Check `ls -l`, parent directories, and mount options; apply proper mode. |
+| `/bin/sh^M: bad interpreter` | Script uses CRLF | Normalize to LF with `fixcrlf` or Git rules. |
+| `start.cmd` behaves differently on Windows | Wrong line endings/encoding or incompatible batch command | Check CRLF, encoding, and shell version. |
+| `current: No such file or directory` even though link is visible | Dangling symlink or missing target after copy | Check `readlink` and target location in the distribution. |
+| Symlink turned into a regular file | Checkout/copy/archive tool did not preserve symlinks | Identify which step altered the file type; adjust pipeline or avoid relying on links. |
+| `<symlink>` fails on Windows | Insufficient privileges or missing symlink support | Check process privileges, OS policy, and non-symlink alternatives. |
+| Script works in staging but fails after unzip | Mode was not stored or not preserved during extraction | Declare `filemode`, test with the target extractor, or set permissions post-install. |
+| Artifact corrupted after EOL processing | `fixcrlf` applied to binary files or wrong encoding | Restrict `includes` strictly to text files and restore artifact from clean source. |
+| Works on one machine, fails on another | Differences in OS, shell, Git checkout, JDK, filesystem, or extractor | Compare EOL bytes, file modes, and links on both machines before touching Java code. |
 
-Một số lỗi có thể xảy ra cùng lúc. Ví dụ file `start.sh` vừa thiếu quyền `x`, vừa có CRLF. Sửa một vấn đề rồi chạy lại có thể làm lộ vấn đề còn lại. Hãy kiểm tra từng thuộc tính riêng thay vì chỉ đổi tên file hoặc chạy lại build liên tục.
+Multiple errors can occur simultaneously. For example, `start.sh` may both lack the `x` bit and have CRLF endings. Fixing one issue and rerunning will expose the remaining one. Inspect each property systematically rather than renaming files or blindly rerunning builds.
 
-## 11. Hướng tổ chức repository và CI để ít phát sinh lỗi
+## 11. Organizing Repositories and CI to Prevent Issues
 
-### Tách script theo nền tảng
+### Separate Scripts by Platform
 
-Một cấu trúc dễ quản lý:
+A clean layout:
 
 ~~~text
 scripts/
@@ -638,38 +638,38 @@ build/
 dist/
 ~~~
 
-Đặt EOL rõ ràng cho từng nhóm và chỉ chạy task dành riêng cho nền tảng khi phù hợp. Không cần ép script Windows có quyền POSIX `755` nếu nó không được chạy như shell script Unix.
+Define explicit EOL rules for each group and execute platform-specific tasks only where appropriate. There is no need to force POSIX `755` permissions on a Windows script that is never run as a Unix shell script.
 
-### Đừng phụ thuộc vào symlink khi không cần thiết
+### Avoid Depending on Symlinks Unnecessarily
 
-Ví dụ chọn phiên bản hiện hành có thể thực hiện qua file cấu hình `current-version.properties` thay vì link `current` khi muốn phân phối qua các nền tảng có khả năng quản lý symlink khác nhau. Nếu symlink là yêu cầu triển khai thực sự, hãy ghi rõ bước tạo nó trong môi trường đích.
+For instance, selecting a current version can be handled through a `current-version.properties` config file rather than a `current` symlink when distributing across platforms with varying symlink support. If symlinks are genuinely required at deployment, document the creation step explicitly in the target environment.
 
-### Chuẩn hóa ở cả source và artifact
+### Normalize at Both Source and Artifact Layers
 
-Một lớp bảo vệ từ Git và một lớp từ build bổ trợ cho nhau:
+Git protections and build protections complement each other:
 
-- `.gitattributes` định nghĩa quy ước nội dung lưu và checkout của repository.
-- `<fixcrlf>` đảm bảo script được đưa vào staging có EOL mong muốn.
-- `<chmod>` xử lý bit thực thi ở Unix.
-- `<zipfileset>`/`<tarfileset>` mô tả metadata khi đóng gói.
-- Kiểm tra sau extract xác nhận hành vi mà người dùng nhận được.
+- `.gitattributes` defines repository storage and checkout conventions.
+- `<fixcrlf>` guarantees staged scripts have the expected EOL.
+- `<chmod>` handles execute bits on Unix.
+- `<zipfileset>`/`<tarfileset>` record packaging metadata.
+- Post-extraction checks verify what users actually receive.
 
-### Chạy kiểm tra trên hệ điều hành đích
+### Run Verification on Target Operating Systems
 
-Đối với dự án cần hỗ trợ Linux và Windows, chỉ build trên một máy không đủ để kết luận toàn bộ pipeline đa nền tảng hoạt động. Kiểm tra tối thiểu nên chạy script thực tế sau khi lấy artifact từ bản build và giải nén trên hệ tương ứng. Với macOS hoặc các môi trường Unix khác, chú ý thêm sự khác biệt về hệ thống tệp, công cụ `stat`, lệnh shell và chính sách thực thi.
+For projects supporting both Linux and Windows, building successfully on one machine is not enough to prove the cross-platform pipeline works. At a minimum, run the actual scripts after fetching the build artifact and extracting it on each corresponding OS. On macOS or other Unix environments, also watch for differences in filesystem behavior, `stat` tools, shell builtins, and execution policies.
 
-## 12. Bài thực hành
+## 12. Practice Exercises
 
-### Bài 1 — Thiếu quyền thực thi
+### Exercise 1 — Missing Execute Permission
 
-Trên Linux/macOS, tạo một file `run.sh` có nội dung:
+On Linux/macOS, create a file `run.sh` containing:
 
 ~~~sh
 #!/bin/sh
 echo "OK"
 ~~~
 
-Quan sát sự khác biệt giữa:
+Observe the difference between:
 
 ~~~bash
 chmod 644 run.sh
@@ -679,15 +679,15 @@ chmod 755 run.sh
 ./run.sh
 ~~~
 
-Sau đó, cấu hình target Ant dùng `<chmod>` để áp `755` trong staging. Giải thích vì sao `sh run.sh` có thể chạy ngay cả khi `./run.sh` không chạy được.
+Next, configure an Ant target using `<chmod>` to apply `755` in staging. Explain why `sh run.sh` can succeed even when `./run.sh` fails.
 
-### Bài 2 — Sai kiểu xuống dòng
+### Exercise 2 — Wrong Line Endings
 
-Tạo bản sao `run.sh` có CRLF. Quan sát cách shell Unix xử lý dòng shebang. Thêm `<fixcrlf eol="lf">` và chạy lại. Kết luận xem nguyên nhân là permission hay EOL, hoặc cả hai.
+Create a copy of `run.sh` with CRLF endings. Observe how the Unix shell handles the shebang line. Add `<fixcrlf eol="lf">` and rerun. Determine whether the failure was caused by permissions, EOL, or both.
 
-### Bài 3 — Liên kết tương đối
+### Exercise 3 — Relative Symlinks
 
-Trên môi trường hỗ trợ symlink, tạo:
+In an environment supporting symlinks, create:
 
 ~~~text
 dist/
@@ -697,17 +697,17 @@ dist/
   current -> releases/1.0
 ~~~
 
-Di chuyển cả thư mục `dist` sang đường dẫn khác rồi kiểm tra `current`. Đổi link sang đường dẫn tuyệt đối của máy ban đầu và so sánh hành vi. Ghi lại thời điểm link gãy.
+Move the entire `dist` directory to another path and inspect `current`. Change the link to point to an absolute path from the original location and compare behaviors. Note when the link breaks.
 
-### Bài 4 — Giải nén trên nền tảng đích
+### Exercise 4 — Extracting on the Target Platform
 
-Đóng gói file `run.sh` với `<zipfileset filemode="755">`. Giải nén bằng công cụ thực sự được dùng trong dự án, sau đó kiểm tra `ls -l` và chạy file. So sánh với gói không đặt mode. Quan sát sự khác nhau giữa *metadata chứa trong archive* và *quyền trên file sau khi giải nén*.
+Package `run.sh` using `<zipfileset filemode="755">`. Extract it with the actual tool used in your project, then run `ls -l` and execute the file. Compare against a package without `filemode` set. Observe the distinction between *metadata stored inside an archive* and *file permissions after extraction*.
 
-## 13. Kết luận
+## 13. Conclusion
 
-Khi xây dựng bản phân phối đa nền tảng bằng Apache Ant, cần quản lý **nội dung** và **metadata của file** như hai phần riêng. Quyền thực thi giúp script chạy đúng trên Unix; symlink cần cấu trúc đường dẫn và khả năng hỗ trợ của filesystem; còn LF/CRLF phải phù hợp với loại script và công cụ đọc nó. Quy trình bền vững là: chọn file nguồn rõ ràng, đưa vào staging, chuẩn hóa EOL, đặt permission phù hợp, đóng gói với metadata cần thiết, rồi kiểm chứng trên môi trường đích.
+When building cross-platform distributions with Apache Ant, treat **file contents** and **file metadata** as separate concerns. Execute permissions let scripts run cleanly on Unix; symlinks require careful relative paths and filesystem support; and LF/CRLF must match each script type and consumer. A durable workflow is: pick clean source files, copy to staging, normalize EOL, apply appropriate permissions, package with explicit metadata, and verify on target environments.
 
-### Tài liệu tham khảo
+### References
 
 - [Apache Ant Manual — Chmod task](https://ant.apache.org/manual/Tasks/chmod.html)
 - [Apache Ant Manual — FixCRLF task](https://ant.apache.org/manual/Tasks/fixcrlf.html)

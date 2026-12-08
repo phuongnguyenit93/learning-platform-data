@@ -1,52 +1,52 @@
-# So sánh MVC và luồng dữ liệu một chiều
+# Comparing MVC and Unidirectional Data Flow
 
-## Mục tiêu
+## Objectives
 
-Model–View–Controller (MVC) và luồng dữ liệu một chiều (Unidirectional Data Flow – UDF) đều giúp tổ chức ứng dụng giao diện, nhưng chúng nhấn mạnh hai khía cạnh khác nhau. MVC phân chia trách nhiệm giữa Model, View và Controller. UDF quy định cách sự kiện, trạng thái và giao diện thay đổi theo một hướng có thể theo dõi.
+Model–View–Controller (MVC) and Unidirectional Data Flow (UDF) both help structure UI applications, yet they emphasize two different aspects. MVC divides responsibilities among Model, View, and Controller. UDF prescribes how events, state, and the UI change in a single traceable direction.
 
-Trong ứng dụng web, MVC thường xuất hiện ở server: request đi vào Controller, Controller gọi nghiệp vụ và lấy dữ liệu, sau đó View tạo HTML trả về trình duyệt. UDF thường được dùng ở giao diện tương tác nhiều trạng thái: người dùng phát sinh action, logic cập nhật state, rồi View render từ state mới. Hai cách tiếp cận có thể kết hợp trong cùng một hệ thống.
+In web applications, MVC typically appears on the server: a request enters the Controller, the Controller calls business logic and fetches data, and the View generates HTML to return to the browser. UDF is commonly used in multi-state interactive UIs: the user emits an action, update logic produces new state, and the View renders from the new state. Both approaches can be combined within the same system.
 
-Bài học này so sánh mô hình trách nhiệm, luồng request và state, cách xử lý sự kiện và tác dụng phụ, khả năng kiểm thử, độ phức tạp và trường hợp sử dụng. Ví dụ sử dụng Spring MVC ở phía server và reducer ở phía trình duyệt.
+This lesson compares responsibility models, request and state flows, event and side-effect handling, testability, complexity, and use cases. Examples use Spring MVC on the server and reducers in the browser.
 
-Sau khi học, người học có thể:
+After completing this lesson, learners can:
 
-- Phân biệt MVC và UDF theo mục tiêu thiết kế.
-- Mô tả luồng request trong MVC và luồng action–state–view trong UDF.
-- Giải thích vị trí của Controller, Model, View, action, reducer và store.
-- Nhận diện điểm mạnh, giới hạn và chi phí của từng cách tiếp cận.
-- Tránh nhầm MVC với two-way data binding.
-- Kết hợp MVC ở backend với UDF trong frontend.
-- Chọn cách tổ chức phù hợp với quy mô và mức độ tương tác của ứng dụng.
+- Distinguish MVC and UDF by design goal.
+- Describe the request flow in MVC and the action–state–view flow in UDF.
+- Explain the roles of Controller, Model, View, action, reducer, and store.
+- Identify the strengths, limitations, and costs of each approach.
+- Avoid confusing MVC with two-way data binding.
+- Combine MVC on the backend with UDF on the frontend.
+- Choose an organization suited to the scale and interactivity of an application.
 
-## 1. Hai cách tiếp cận giải quyết hai câu hỏi khác nhau
+## 1. Two Approaches Answering Two Different Questions
 
-MVC trả lời câu hỏi: **ứng dụng nên chia trách nhiệm giao diện và nghiệp vụ thành những thành phần nào?**
+MVC answers the question: **Into which components should an application split UI and business responsibilities?**
 
-UDF trả lời câu hỏi: **một sự kiện làm thay đổi trạng thái và giao diện theo trình tự nào?**
+UDF answers the question: **In what sequence does an event change state and update the UI?**
 
-Hai câu hỏi liên quan nhưng không đồng nhất. Một hệ thống có thể dùng MVC để tổ chức server-side và đồng thời dùng UDF để quản lý state trong một SPA. Vì vậy, không nên xem hai khái niệm như hai framework loại trừ nhau.
+The two questions are related, not identical. A system can use MVC to organize the server side while using UDF to manage state in an SPA. Therefore, do not treat the two concepts as mutually exclusive frameworks.
 
-### MVC: phân chia trách nhiệm
+### MVC: Separation of Responsibilities
 
-MVC tổ chức ứng dụng quanh ba vai trò:
+MVC organizes an application around three roles:
 
-- **Model** quản lý dữ liệu, trạng thái và hành vi nghiệp vụ.
-- **View** trình bày dữ liệu cho người dùng.
-- **Controller** tiếp nhận tương tác hoặc request, điều phối xử lý và chọn phản hồi.
+- **Model** manages data, state, and business behavior.
+- **View** presents data to the user.
+- **Controller** receives interactions or requests, coordinates processing, and selects a response.
 
-Trong ứng dụng web server-rendered, request thường đi qua Controller, gọi application service hoặc Model, sau đó trả dữ liệu cho template. View tạo HTML và gửi về browser.
+In a server-rendered web app, a request typically passes through a Controller, invokes an application service or Model, and passes data to a template. The View generates HTML and sends it back to the browser.
 
-### UDF: quy định hướng cập nhật state
+### UDF: Prescribing State Update Direction
 
-UDF tổ chức việc cập nhật giao diện thành một chu trình rõ:
+UDF structures UI updates as an explicit cycle:
 
-1. Người dùng tạo sự kiện.
-2. Sự kiện được biểu diễn thành action hoặc message.
-3. Logic cập nhật xử lý action và tạo state mới.
-4. View render từ state mới.
-5. Tương tác tiếp theo phát sinh action mới.
+1. The user generates an event.
+2. The event is represented as an action or message.
+3. Update logic processes the action and produces a new state.
+4. The View renders from the new state.
+5. Subsequent interactions emit new actions.
 
-State được truyền xuống View; View phát sự kiện lên logic cập nhật. Dữ liệu trạng thái không bị thay đổi tùy tiện từ nhiều nơi.
+State flows down to the View; the View emits events up to update logic. State data is not mutated arbitrarily from multiple places.
 
     User event
         |
@@ -64,13 +64,13 @@ State được truyền xuống View; View phát sự kiện lên logic cập nh
         |
         +---- render UI
         |
-        +---- user event mới ----> Action tiếp theo
+        +---- new user event ----> Next action
 
-UDF thường làm cho nguồn thay đổi state dễ xác định hơn. Khi giao diện hiển thị sai, nhóm phát triển có thể xem state hiện tại và action đã tạo ra state đó.
+UDF usually makes the source of state changes easier to pinpoint. When the UI displays incorrect data, the team can inspect the current state and the action that produced it.
 
-## 2. Luồng MVC trong ứng dụng web
+## 2. MVC Flow in a Web Application
 
-Một ứng dụng Spring MVC server-side thường có luồng request–response:
+A server-side Spring MVC application typically follows a request–response flow:
 
     Browser
        |
@@ -100,20 +100,20 @@ Một ứng dụng Spring MVC server-side thường có luồng request–respon
        v
     Browser
 
-Ví dụ người dùng gửi form cập nhật hồ sơ:
+For example, when a user submits a profile update form:
 
-1. Browser gửi POST /profiles.
-2. Spring Security kiểm tra authentication, authorization và CSRF theo cấu hình.
-3. DispatcherServlet định tuyến đến Controller.
-4. Controller nhận dữ liệu form và validation result.
-5. Controller gọi application service để cập nhật hồ sơ.
-6. Service gọi domain model và repository.
-7. Controller chọn redirect hoặc View.
-8. Template render kết quả thành HTML.
+1. The browser sends `POST /profiles`.
+2. Spring Security checks authentication, authorization, and CSRF according to configuration.
+3. `DispatcherServlet` routes to the Controller.
+4. The Controller receives form data and validation results.
+5. The Controller calls the application service to update the profile.
+6. The service invokes the domain model and repository.
+7. The Controller selects a redirect or View.
+8. The template renders the result into HTML.
 
-Controller là nơi tiếp nhận request và điều phối, nhưng không nên chứa toàn bộ quy tắc nghiệp vụ. Model/domain bảo vệ bất biến; application service tổ chức use case; repository xử lý lưu trữ.
+The Controller is the place to receive requests and coordinate, not to hold all business rules. The Model/domain protects invariants; the application service orchestrates use cases; the repository handles persistence.
 
-### Một ví dụ Controller
+### A Controller Example
 
     @Controller
     @RequestMapping("/profiles")
@@ -143,15 +143,15 @@ Controller là nơi tiếp nhận request và điều phối, nhưng không nên
         }
     }
 
-Ví dụ cho thấy Controller nhận input, xử lý lỗi binding và gọi use case. Quy tắc ai được cập nhật hồ sơ và cách thay đổi trạng thái thuộc application/domain layer. View template không trực tiếp ghi database.
+The example shows the Controller receiving input, handling binding errors, and calling the use case. Rules governing who may update a profile and how state changes belong in the application/domain layer. View templates do not write directly to the database.
 
-### Request–response không có nghĩa toàn bộ Model phải được gửi về browser
+### Request–Response Does Not Mean Sending the Entire Model to the Browser
 
-Server thường chỉ gửi một View Model hoặc DTO chứa dữ liệu cần hiển thị. Entity nội bộ có thể có thông tin không nên công khai. View không cần biết toàn bộ cấu trúc persistence.
+The server typically sends only a View Model or DTO containing the data needed for display. Internal entities may contain information that should not be exposed. The View does not need to know the full persistence structure.
 
-## 3. Luồng UDF trong giao diện tương tác
+## 3. UDF Flow in Interactive UIs
 
-Trong UDF, View không tự ý sửa state dùng chung. View phát action thể hiện ý định; một reducer hoặc hàm update nhận state hiện tại cùng action và trả state mới.
+In UDF, the View does not mutate shared state directly. The View dispatches an action expressing intent; a reducer or update function takes the current state and the action and returns a new state.
 
     View
       |
@@ -167,14 +167,14 @@ Trong UDF, View không tự ý sửa state dùng chung. View phát action thể 
       v
     View
 
-Ví dụ giỏ hàng có số lượng sản phẩm. Người dùng nhấn nút tăng số lượng:
+For example, a shopping cart with item quantities. The user clicks the increase quantity button:
 
-- View phát action INCREASE_QUANTITY với productId.
-- Reducer tìm sản phẩm và tạo state mới có quantity tăng một.
-- Store công bố state mới.
-- View render lại số lượng.
+- The View dispatches an `INCREASE_QUANTITY` action with `productId`.
+- The reducer finds the item and returns a new state with `quantity` incremented by one.
+- The store publishes the new state.
+- The View re-renders the quantity.
 
-### Một reducer đơn giản
+### A Simple Reducer
 
     const initialState = {
       items: [
@@ -209,9 +209,9 @@ Ví dụ giỏ hàng có số lượng sản phẩm. Người dùng nhấn nút 
       }
     }
 
-Reducer nhận state và action, rồi trả một state mới. Nó không gọi API, không ghi local storage và không sửa trực tiếp state cũ. Những tác dụng phụ này được tổ chức ở một cơ chế effect hoặc middleware riêng.
+The reducer takes `state` and `action`, then returns a new state. It does not call APIs, write to local storage, or mutate the old state in place. Such side effects are organized in a separate effect or middleware mechanism.
 
-### View render từ state
+### View Renders from State
 
     function Cart({ state, dispatch }) {
       return state.items.map(item => (
@@ -230,98 +230,98 @@ Reducer nhận state và action, rồi trả một state mới. Nó không gọi
       ));
     }
 
-View đọc state và phát action. Nó không tự tính toán rồi ghi trực tiếp vào một biến state dùng chung. Khi state thay đổi, framework render lại phần giao diện phụ thuộc state đó.
+The View reads state and dispatches actions. It does not compute and write directly into a shared state variable. When state changes, the framework re-renders the UI parts depending on that state.
 
-## 4. So sánh luồng thay đổi trong MVC và UDF
+## 4. Comparing Change Flows in MVC and UDF
 
-Cùng một thao tác “tăng số lượng sản phẩm” có thể được tổ chức theo hai cách.
+The same "increase item quantity" action can be organized in two ways.
 
-### Trong MVC server-side
+### In Server-Side MVC
 
-1. Người dùng nhấn nút tăng.
-2. Browser gửi POST đến server.
-3. Controller nhận product ID và số lượng hoặc ý định tăng.
-4. Application service tải giỏ hàng và kiểm tra quyền.
-5. Domain model tăng quantity theo quy tắc.
-6. Repository lưu trạng thái.
-7. Controller redirect hoặc render View mới.
-8. Browser nhận HTML mới.
+1. The user clicks the increase button.
+2. The browser sends a POST to the server.
+3. The Controller receives the product ID and quantity or increment intent.
+4. The application service loads the cart and checks permissions.
+5. The domain model increments quantity according to rules.
+6. The repository saves state.
+7. The Controller redirects or renders a new View.
+8. The browser receives new HTML.
 
-### Trong UDF phía client
+### In Client-Side UDF
 
-1. Người dùng nhấn nút tăng.
-2. View dispatch action.
-3. Reducer tạo state giỏ hàng mới.
-4. View render số lượng mới ngay trong browser.
-5. Nếu cần lưu server, effect gửi command/API request.
-6. Kết quả từ server trở thành action tiếp theo để cập nhật state.
+1. The user clicks the increase button.
+2. The View dispatches an action.
+3. The reducer produces the new cart state.
+4. The View renders the new quantity immediately in the browser.
+5. If server persistence is required, an effect sends a command/API request.
+6. The result from the server becomes a subsequent action to update state.
 
-| Khía cạnh | MVC server-rendered | UDF ở client |
+| Aspect | Server-Rendered MVC | Client-Side UDF |
 |---|---|---|
-| Sự kiện đầu vào | HTTP request | UI event/action |
-| Nơi điều phối | Controller và application service | Store, reducer/update và effect |
-| State chính | Thường nằm ở server/database hoặc session | Thường có bản state trong client store |
-| Cập nhật giao diện | Server render HTML rồi trả response | View render lại từ state mới |
-| Giao tiếp | Request–response | Action–state–view; có thể gọi API |
-| Tính tương tác | Thường có round trip đến server | Có thể cập nhật tức thời ở client |
-| Kiểm soát nghiệp vụ | Server/domain là nguồn quyết định | Client có thể dự đoán UI; server vẫn xác nhận nghiệp vụ |
-| Phù hợp | Form, trang nội dung, quy trình server-driven | Giao diện nhiều state, tương tác liên tục |
+| Input event | HTTP request | UI event/action |
+| Coordination site | Controller and application service | Store, reducer/update, and effect |
+| Primary state | Typically lives on server/database or session | Typically has a state copy in client store |
+| UI update | Server renders HTML and returns response | View re-renders from new state |
+| Communication | Request–response | Action–state–view; may call APIs |
+| Interactivity | Usually involves a round trip to the server | Can update immediately on the client |
+| Business control | Server/domain is authoritative | Client may predict UI; server still confirms business rules |
+| Best suited for | Forms, content pages, server-driven workflows | Multi-state UIs, continuous interaction |
 
-Bảng này so sánh hai cách tổ chức phổ biến, không có nghĩa MVC bắt buộc phải round trip cho mọi tương tác hoặc UDF bắt buộc phải chạy hoàn toàn ở client.
+This table compares two common arrangements; it does not imply MVC requires a round trip for every interaction or that UDF must run entirely on the client.
 
-## 5. MVC không đồng nghĩa với two-way data binding
+## 5. MVC Does Not Mean Two-Way Data Binding
 
-Một nhầm lẫn thường gặp là cho rằng MVC luôn có luồng dữ liệu hai chiều. Điều đó không chính xác.
+A common misconception is that MVC always has two-way data flow. That is inaccurate.
 
-MVC mô tả vai trò và quan hệ giữa Model, View và Controller. Tùy framework, View có thể quan sát Model, Controller nhận sự kiện từ View, hoặc framework cung cấp binding tự động. Những cơ chế này là lựa chọn triển khai, không phải định nghĩa bắt buộc của MVC.
+MVC describes the roles and relationships of Model, View, and Controller. Depending on the framework, the View may observe the Model, the Controller may receive events from the View, or the framework may provide automatic binding. Those mechanisms are implementation choices, not mandatory definitions of MVC.
 
-### Two-way binding là gì?
+### What Is Two-Way Binding?
 
-Two-way data binding đồng bộ giá trị giữa một control giao diện và một biến/model:
+Two-way data binding synchronizes a value between a UI control and a variable/model:
 
-- Model đổi thì control hiển thị giá trị mới.
-- Người dùng sửa control thì model được cập nhật theo binding.
+- When the model changes, the control displays the new value.
+- When the user edits the control, the model updates via binding.
 
-Cơ chế này thuận tiện cho form đơn giản, nhưng nếu nhiều control và thành phần cùng sửa một state dùng chung, việc xác định nguồn thay đổi có thể khó hơn.
+This mechanism is convenient for simple forms, but if many controls and components mutate the same shared state, identifying the source of a change can become harder.
 
-### MVC có thể dùng UDF
+### MVC Can Use UDF
 
-Controller có thể nhận một event, gọi hành vi Model, sau đó View render state mới. Đó là một luồng cập nhật có hướng rõ ràng bên trong một ứng dụng MVC.
+A Controller can receive an event, invoke Model behavior, and then the View renders the new state. That is an explicitly directed update flow inside an MVC application.
 
-Ngược lại, một ứng dụng UDF vẫn có thể chia code thành model/state, view và controller-like event handlers. Vì vậy, không nên kết luận rằng một ứng dụng có Controller thì không thể dùng UDF.
+Conversely, a UDF application can still split code into model/state, view, and controller-like event handlers. Therefore, you should not conclude that an application with a Controller cannot use UDF.
 
-## 6. So sánh quyền sở hữu và vị trí của state
+## 6. Comparing State Ownership and Placement
 
-State là dữ liệu có thể thay đổi và ảnh hưởng đến giao diện hoặc hành vi.
+State is data that can change and affect the UI or behavior.
 
-Trong ứng dụng MVC server-side, nguồn dữ liệu có thẩm quyền thường nằm ở server: database, domain model, session hoặc application service. Browser gửi ý định và dữ liệu đầu vào; server kiểm tra rồi trả kết quả. Một số state tạm thời như trạng thái mở menu có thể nằm ở browser.
+In a server-side MVC application, the authoritative data source usually lives on the server: database, domain model, session, or application service. The browser sends intent and input data; the server validates and returns the result. Some transient state like menu open/closed state can live in the browser.
 
-Trong UDF client-side, store hoặc component state giữ bản state mà giao diện đang render. Server vẫn là nguồn có thẩm quyền cho dữ liệu nghiệp vụ quan trọng. Client store có thể chứa bản sao hoặc projection của dữ liệu server để giao diện phản hồi nhanh.
+In client-side UDF, the store or component state holds the state copy the UI is rendering. The server remains the authoritative source for important business data. The client store may hold a copy or projection of server data for responsive UI feedback.
 
-| Loại state | Vị trí thường phù hợp | Ví dụ |
+| State Type | Typically Appropriate Location | Examples |
 |---|---|---|
-| Nghiệp vụ có thẩm quyền | Server/domain/database | Số dư, quyền sở hữu, trạng thái đơn hàng |
-| Session/authentication | Server session hoặc identity provider; browser giữ credential theo cơ chế an toàn | Danh tính đăng nhập |
-| State giao diện tạm thời | Component hoặc client store | Tab đang chọn, modal đang mở |
-| Form draft | Form state phía client hoặc server session tùy nhu cầu | Nội dung chưa lưu |
-| Server data cache | Query cache/client store hoặc cache server | Danh sách sản phẩm vừa tải |
+| Authoritative business state | Server/domain/database | Balances, ownership, order status |
+| Session/authentication | Server session or identity provider; browser holds credentials safely | Logged-in identity |
+| Transient UI state | Component or client store | Selected tab, open modal |
+| Form draft | Client form state or server session depending on needs | Unsaved input |
+| Server data cache | Query cache/client store or server cache | Recently fetched product list |
 
-### Tránh hai nguồn sự thật cùng ghi
+### Avoiding Two Competing Writers
 
-Nếu client tự coi quantity là kết quả cuối cùng trong khi server có quy tắc tồn kho, hai phía có thể lệch nhau. Client có thể hiển thị dự đoán trước, nhưng server phải xác nhận kết quả nghiệp vụ và trả state đã được chấp nhận.
+If the client treats `quantity` as final while the server enforces inventory rules, the two sides can diverge. The client can show an optimistic preview, but the server must confirm the business result and return accepted state.
 
-Một nguyên tắc hữu ích là phân biệt:
+A useful principle is distinguishing:
 
-- **Optimistic state:** trạng thái tạm thời để giao diện phản hồi nhanh.
-- **Confirmed state:** trạng thái server đã chấp nhận.
+- **Optimistic state:** temporary state for immediate UI responsiveness.
+- **Confirmed state:** state accepted by the server.
 
-Nếu request thất bại, client cần rollback hoặc đồng bộ lại từ server.
+If the request fails, the client must roll back or resynchronize from the server.
 
-## 7. Xử lý tác dụng phụ trong UDF
+## 7. Handling Side Effects in UDF
 
-Reducer nên là hàm xác định: cùng state và action thì trả cùng kết quả, không gọi mạng hoặc thay đổi hệ thống bên ngoài. Tác dụng phụ như HTTP request, timer, local storage hoặc analytics nên được xử lý riêng.
+Reducers should be deterministic functions: given the same state and action, they return the same result without making network calls or mutating external systems. Side effects such as HTTP requests, timers, local storage, or analytics should be handled separately.
 
-Một luồng tải dữ liệu có thể là:
+A data-loading flow might look like:
 
     User clicks Refresh
            |
@@ -341,7 +341,7 @@ Một luồng tải dữ liệu có thể là:
                                   v
                                  View
 
-State có thể biểu diễn trạng thái tải:
+State can represent loading status:
 
     const initialState = {
       items: [],
@@ -377,68 +377,68 @@ State có thể biểu diễn trạng thái tải:
       }
     }
 
-Effect thực hiện fetch và dispatch action kết quả. Reducer không tự gọi fetch. Nhờ vậy, state transition có thể được kiểm thử độc lập với mạng.
+The effect performs the fetch and dispatches outcome actions. The reducer does not call `fetch` itself. Thus, state transitions can be tested independently of the network.
 
-### Xử lý request đến sai thứ tự
+### Handling Out-of-Order Requests
 
-Nếu người dùng gửi hai yêu cầu tìm kiếm liên tiếp, response của yêu cầu cũ có thể về sau response mới. Nếu reducer chấp nhận mọi response, kết quả cũ có thể ghi đè dữ liệu mới.
+If the user fires two search requests in quick succession, the response for the older request may arrive after the newer one. If the reducer accepts every response blindly, stale results can overwrite fresh data.
 
-Có thể dùng request ID hoặc query key:
+A `requestId` or query key can help:
 
-- Action LOAD_STARTED chứa requestId.
-- Action LOAD_SUCCEEDED chứa cùng requestId.
-- Reducer chỉ áp dụng kết quả nếu requestId còn là request hiện hành.
+- `LOAD_STARTED` action carries `requestId`.
+- `LOAD_SUCCEEDED` action carries the same `requestId`.
+- The reducer applies the result only if `requestId` still matches the active request.
 
-Cách này giúp state không bị cập nhật bởi response đã lỗi thời.
+This prevents state from being updated by outdated responses.
 
-## 8. Xử lý tác dụng phụ trong MVC
+## 8. Handling Side Effects in MVC
 
-MVC server-side cũng có tác dụng phụ, nhưng chúng thường được điều phối trong Controller/application service và tầng hạ tầng.
+Server-side MVC also involves side effects, typically coordinated inside the Controller/application service and infrastructure layer.
 
-Ví dụ một request đặt hàng có thể:
+For instance, a place-order request might:
 
-1. Controller nhận command.
-2. Application service kiểm tra quyền và điều phối use case.
-3. Domain model tính toán và bảo vệ bất biến.
-4. Repository lưu đơn hàng trong transaction.
-5. Outbox ghi event trong cùng transaction.
-6. Worker gửi thông báo sau commit.
-7. Controller trả redirect hoặc response.
+1. Controller receives the command.
+2. Application service checks permissions and orchestrates the use case.
+3. Domain model calculates values and enforces invariants.
+4. Repository persists the order inside a transaction.
+5. Outbox records an event in the same transaction.
+6. A worker sends notifications after commit.
+7. Controller returns a redirect or response.
 
-Controller không nên gọi email provider trước khi lưu thành công hoặc tự chứa toàn bộ transaction. Tác dụng phụ cần được đặt ở ranh giới phù hợp để bảo đảm độ tin cậy.
+The Controller should not call an email provider before persistence succeeds or hold the entire transaction itself. Side effects must sit at proper boundaries to ensure reliability.
 
-### Khác biệt chính
+### Key Difference
 
-UDF tách side effect khỏi reducer để giữ state transition thuần và dễ kiểm thử. MVC thường tách side effect khỏi View/Controller thông qua application service, gateway, repository và event handling.
+UDF separates side effects from reducers to keep state transitions pure and testable. MVC typically separates side effects from the View/Controller via application services, gateways, repositories, and event handling.
 
-Cả hai đều có thể kiểm soát tác dụng phụ tốt nếu ranh giới được thiết kế rõ. Không nên cho rằng UDF không có side effect hoặc MVC luôn thực hiện side effect trực tiếp trong Controller.
+Both can manage side effects cleanly when boundaries are well designed. Do not assume UDF has no side effects or that MVC always runs side effects directly inside Controllers.
 
-## 9. So sánh khả năng kiểm thử và gỡ lỗi
+## 9. Comparing Testability and Debugging
 
-### Kiểm thử MVC
+### Testing MVC
 
-Có thể kiểm thử theo từng lớp:
+Testing can be layered:
 
-- Unit test cho domain rule và application service.
-- Controller/MVC test cho binding, validation, route và response.
-- Template test cho nội dung render.
-- Integration test cho repository, transaction và security.
-- End-to-end test cho luồng browser hoàn chỉnh.
+- Unit tests for domain rules and application services.
+- Controller/MVC tests for binding, validation, routing, and responses.
+- Template tests for rendered output.
+- Integration tests for repositories, transactions, and security.
+- End-to-end tests for complete browser flows.
 
-Một test Controller có thể xác nhận request POST hợp lệ gọi use case và redirect đến trang chi tiết. Một unit test riêng xác nhận domain từ chối thao tác khi điều kiện không đáp ứng.
+A Controller test can verify that a valid POST calls the use case and redirects to the detail page. A separate unit test verifies that the domain rejects the action when conditions are unmet.
 
-### Kiểm thử UDF
+### Testing UDF
 
-Có thể kiểm thử:
+You can test:
 
-- Reducer với cặp state/action.
-- Selector hoặc derived state.
-- Effect với API giả lập.
-- Component render theo state.
-- Tương tác dispatch action.
-- Luồng tích hợp từ event đến API result và state mới.
+- Reducers with state/action pairs.
+- Selectors or derived state.
+- Effects with mocked APIs.
+- Components rendering given state.
+- Interactions dispatching actions.
+- Integrated flows from event to API result and new state.
 
-Ví dụ reducer test:
+Example reducer test:
 
     test("increases quantity for the selected item", () => {
       const next = cartReducer(initialState, {
@@ -450,56 +450,56 @@ Ví dụ reducer test:
       expect(initialState.items[0].quantity).toBe(1);
     });
 
-Test xác nhận state mới được tạo và state cũ không bị sửa trực tiếp.
+The test confirms that a new state is produced and the old state is not mutated in place.
 
-### Gỡ lỗi
+### Debugging
 
-Trong MVC, có thể lần theo request ID qua Controller, service, repository và response. Lỗi thường được tìm bằng cách xác định request nào, use case nào và tầng nào thất bại.
+In MVC, you can trace a request ID through the Controller, service, repository, and response. Bugs are usually found by identifying which request, use case, and layer failed.
 
-Trong UDF, có thể xem action history, state trước/sau và reducer đã áp dụng. Nếu state transition được ghi nhận rõ, việc tái hiện lỗi UI thường dễ hơn.
+In UDF, you can inspect the action history, before/after state, and applied reducers. When state transitions are recorded clearly, reproducing UI bugs is often easier.
 
-| Tiêu chí | MVC | UDF |
+| Criterion | MVC | UDF |
 |---|---|---|
-| Đơn vị test quan trọng | Controller, use case, domain, repository, View | Reducer, effect, selector, component |
-| Dữ liệu đầu vào | HTTP request, principal, Model | State và action |
-| Quan sát luồng | Request trace/log | Action history/state transition |
-| Test nghiệp vụ | Thường tập trung server/domain | Client test không thay thế server test |
-| Lỗi tích hợp | Binding, routing, persistence, rendering | Async effect, stale response, state synchronization |
+| Key test units | Controller, use case, domain, repository, View | Reducer, effect, selector, component |
+| Inputs | HTTP request, principal, Model | State and action |
+| Flow observability | Request trace/logs | Action history/state transitions |
+| Business testing | Usually concentrated on server/domain | Client tests do not replace server tests |
+| Integration pitfalls | Binding, routing, persistence, rendering | Async effects, stale responses, state synchronization |
 
-## 10. Độ phức tạp và chi phí tổ chức
+## 10. Complexity and Organizational Cost
 
-MVC có thể rất gọn cho ứng dụng server-rendered. Một Controller nhận form, gọi use case và render template. Nếu trang có ít state tương tác, không cần store toàn cục hoặc hệ thống action phức tạp.
+MVC can be very concise for server-rendered applications. A Controller receives a form, invokes a use case, and renders a template. If a page has minimal interactive state, a global store or complex action system is unnecessary.
 
-UDF có thể giúp ứng dụng nhiều state trở nên dễ dự đoán hơn, nhưng thêm khái niệm action, reducer, store, selector và effect. Với form đơn giản, những lớp này có thể làm code dài hơn mà không mang lại lợi ích tương xứng.
+UDF can make multi-state apps more predictable, yet introduces concepts like actions, reducers, stores, selectors, and effects. For simple forms, those layers can lengthen code without proportional benefit.
 
-### Khi MVC trở nên khó quản lý
+### When MVC Becomes Hard to Manage
 
-Một ứng dụng MVC có thể gặp vấn đề nếu:
+An MVC application can run into trouble if:
 
-- Controller chứa quá nhiều logic.
-- View truy cập repository hoặc sửa dữ liệu trực tiếp.
-- Model bị chia sẻ mutable state mà không có quy tắc.
-- Nhiều lớp cùng cập nhật một trạng thái.
-- Quy tắc nghiệp vụ bị lặp ở nhiều Controller.
+- Controllers contain too much logic.
+- Views access repositories or mutate data directly.
+- Models share mutable state without rules.
+- Multiple layers mutate the same state.
+- Business rules are duplicated across Controllers.
 
-Giải pháp thường là làm rõ application service, domain model, DTO và ranh giới persistence. Không nhất thiết phải thay toàn bộ ứng dụng bằng UDF.
+The fix is usually clarifying application services, domain models, DTOs, and persistence boundaries—not necessarily replacing the entire application with UDF.
 
-### Khi UDF trở nên khó quản lý
+### When UDF Becomes Hard to Manage
 
-Một ứng dụng UDF có thể gặp vấn đề nếu:
+A UDF application can run into trouble if:
 
-- Mọi state nhỏ đều được đưa vào global store.
-- Action và reducer bị chia quá vụn.
-- Side effect nằm trong reducer.
-- Nhiều store giữ bản sao cùng một dữ liệu nhưng không đồng bộ.
-- State được cập nhật qua quá nhiều lớp trung gian.
-- Reducer chứa logic nghiệp vụ mà server cũng phải thực thi.
+- Every tiny piece of state is pushed into a global store.
+- Actions and reducers are split too granularly.
+- Side effects sit inside reducers.
+- Multiple stores hold copies of the same data out of sync.
+- State updates pass through too many intermediate layers.
+- Reducers contain business logic that the server must also enforce.
 
-Giải pháp là xác định đúng phạm vi state, nhóm action theo use case và giữ nghiệp vụ có thẩm quyền ở server.
+The fix is properly scoping state, grouping actions by use case, and keeping authoritative business logic on the server.
 
-## 11. Ví dụ kết hợp MVC ở backend và UDF ở frontend
+## 11. Example Combining Backend MVC and Frontend UDF
 
-Một ứng dụng quản lý đơn hàng có thể dùng Spring MVC để cung cấp REST API và React reducer để quản lý state giao diện.
+An order management application can use Spring MVC to expose a REST API and a React reducer to manage UI state.
 
     Browser UI
        |
@@ -542,16 +542,16 @@ Một ứng dụng quản lý đơn hàng có thể dùng Spring MVC để cung 
                   v
              New UI state
 
-Hai phía có trách nhiệm khác nhau:
+Both sides have distinct responsibilities:
 
-- UDF quản lý trạng thái giao diện và chu trình tương tác trong browser.
-- Spring MVC tiếp nhận request và tổ chức use case ở server.
-- Domain model thực thi quy tắc nghiệp vụ có thẩm quyền.
-- Database lưu trạng thái bền vững.
-- API response đưa kết quả server về client.
-- Reducer cập nhật client state từ kết quả đã xác nhận.
+- UDF manages UI state and the interaction cycle in the browser.
+- Spring MVC receives requests and orchestrates use cases on the server.
+- The domain model enforces authoritative business rules.
+- The database stores durable state.
+- API responses bring server outcomes back to the client.
+- The reducer updates client state from confirmed results.
 
-### Ví dụ API phía Spring MVC
+### Spring MVC API Example
 
     @RestController
     @RequestMapping("/api/cart")
@@ -578,9 +578,9 @@ Hai phía có trách nhiệm khác nhau:
         }
     }
 
-Server lấy user ID từ principal, không tin user ID do client tự gửi. Application service kiểm tra quyền, tồn kho và quy tắc giỏ hàng rồi trả kết quả đã xác nhận.
+The server reads the user ID from the principal, never trusting a user ID sent by the client. The application service checks permissions, inventory, and cart rules before returning the confirmed result.
 
-### Ví dụ action phía client
+### Client-Side Action Example
 
     const action = {
       type: "CHANGE_QUANTITY_REQUESTED",
@@ -589,7 +589,7 @@ Server lấy user ID từ principal, không tin user ID do client tự gửi. Ap
       requestId: "req-100"
     };
 
-Effect gọi API:
+Effect calling the API:
 
     async function changeQuantityEffect(action, dispatch) {
       dispatch({
@@ -612,147 +612,147 @@ Effect gọi API:
         dispatch({
           type: "CHANGE_QUANTITY_FAILED",
           requestId: action.requestId,
-          message: "Không thể cập nhật giỏ hàng."
+          message: "Unable to update cart."
         });
       }
     }
 
-Reducer cập nhật state từ kết quả server. Nếu server từ chối vì hết hàng hoặc quyền không hợp lệ, client hiển thị lỗi và đồng bộ lại state. Không xem giá, quyền sở hữu hoặc tồn kho do browser gửi là dữ liệu đáng tin cậy.
+The reducer updates state from the server result. If the server rejects due to out-of-stock or invalid permissions, the client displays an error and resynchronizes state. Never treat prices, ownership, or inventory sent by the browser as trustworthy data.
 
-### Vì sao kết hợp này hữu ích?
+### Why Is This Combination Useful?
 
-Người dùng có thể tương tác nhanh mà không cần server render toàn bộ trang sau mỗi thao tác. Server vẫn giữ quy tắc nghiệp vụ và dữ liệu có thẩm quyền. Mỗi phía có ranh giới rõ và có thể kiểm thử riêng.
+Users get responsive interactions without full-page server re-renders after every action. The server still retains business rules and authoritative data. Each side has clear boundaries and can be tested independently.
 
-## 12. So sánh khi chọn cho từng loại ứng dụng
+## 12. Comparing Choices Across Application Types
 
-| Tình huống | MVC server-rendered | UDF client-side |
+| Scenario | Server-Rendered MVC | Client-Side UDF |
 |---|---|---|
-| Trang nội dung, bài viết, trang giới thiệu | Phù hợp, đơn giản và dễ render từ server | Có thể dư thừa nếu ít tương tác |
-| Form quản trị cơ bản | Phù hợp với binding, validation và redirect | Hữu ích nếu form có nhiều state động |
-| Dashboard cập nhật liên tục | Có thể cần thêm AJAX hoặc polling | Phù hợp khi nhiều widget chia sẻ state |
-| Trình chỉnh sửa nhiều bước | Có thể dùng session và server workflow | Phù hợp để quản lý draft, undo và step state |
-| Giỏ hàng tương tác tức thời | Có thể xử lý bằng request/response | Phù hợp cho optimistic UI, nhưng server vẫn xác nhận |
-| Ứng dụng offline-first | Cần bổ sung cơ chế client state và đồng bộ | Thường phù hợp hơn với state local và sync |
-| Ứng dụng có SEO và nội dung server-driven | Thường thuận lợi | Có thể kết hợp server rendering/hydration |
+| Content pages, articles, landing pages | Suitable, simple, easy to render on server | Often overkill if interactivity is low |
+| Basic admin forms | Suitable with binding, validation, and redirects | Useful if forms have lots of dynamic state |
+| Continuously updating dashboards | May require added AJAX or polling | Well-suited when multiple widgets share state |
+| Multi-step editors | Can use sessions and server workflows | Well-suited for drafts, undo, and step state |
+| Instant interactive shopping cart | Can be handled with request/response | Great for optimistic UI, though server confirms |
+| Offline-first applications | Requires added client state and sync mechanisms | Usually better suited to local state and sync |
+| Apps with SEO and server-driven content | Often advantageous | Can combine with server rendering/hydration |
 
-Không có lựa chọn nào luôn tốt hơn. Hãy cân nhắc độ phức tạp của state, mức tương tác, yêu cầu SEO, khả năng offline, năng lực đội ngũ và cách hệ thống quản lý dữ liệu có thẩm quyền.
+No option is universally superior. Consider state complexity, interactivity level, SEO needs, offline capabilities, team skill set, and how the system manages authoritative data.
 
-## 13. Những hiểu lầm cần tránh
+## 13. Misconceptions to Avoid
 
-### “MVC là luồng dữ liệu hai chiều”
+### "MVC Is Two-Way Data Flow"
 
-MVC xác định trách nhiệm Model, View và Controller. Một framework có thể hỗ trợ binding hai chiều, nhưng đó không phải yêu cầu bắt buộc của MVC.
+MVC defines Model, View, and Controller responsibilities. A framework may support two-way binding, but that is not a mandatory requirement of MVC.
 
-### “UDF là một framework cụ thể”
+### "UDF Is a Specific Framework"
 
-UDF là một cách tổ chức luồng sự kiện và state. Redux, reducer pattern hoặc kiến trúc MVI có thể áp dụng nguyên tắc tương tự theo những cách khác nhau.
+UDF is a way to organize event and state flow. Redux, reducer patterns, or MVI architectures apply similar principles in different ways.
 
-### “UDF không cần backend kiểm tra”
+### "UDF Needs No Backend Checks"
 
-Client state có thể bị sửa bởi người dùng hoặc script. Server vẫn phải kiểm tra authentication, authorization, validation, concurrency và quy tắc nghiệp vụ.
+Client state can be tampered with by users or scripts. The server must still enforce authentication, authorization, validation, concurrency, and business rules.
 
-### “MVC không thể làm giao diện tương tác”
+### "MVC Cannot Build Interactive UIs"
 
-MVC có thể kết hợp JavaScript, AJAX, WebSocket hoặc frontend component. Vấn đề là chọn cách quản lý state phù hợp, không phải MVC cấm tương tác động.
+MVC can combine JavaScript, AJAX, WebSockets, or frontend components. The question is choosing an appropriate state-management strategy, not that MVC forbids dynamic interaction.
 
-### “Dùng store toàn cục sẽ làm ứng dụng dễ quản lý hơn”
+### "Using a Global Store Always Makes Apps Easier to Maintain"
 
-Global store chỉ hữu ích khi state thực sự được chia sẻ hoặc cần quan sát tập trung. State cục bộ của một component không nhất thiết phải đưa vào store toàn ứng dụng.
+A global store is only helpful when state is genuinely shared or needs centralized observation. Local state belonging to one component does not belong in an app-wide store.
 
-### “Reducer có thể gọi API trực tiếp”
+### "Reducers Can Call APIs Directly"
 
-Nếu reducer gọi mạng hoặc thay đổi hệ thống bên ngoài, kết quả không còn thuần và khó kiểm thử. Hãy đặt tác dụng phụ trong effect hoặc middleware.
+If a reducer performs network calls or mutates external systems, results are no longer pure and become hard to test. Place side effects in effects or middleware.
 
-### “Client và server phải giữ state giống hệt nhau”
+### "Client and Server Must Keep Identical State"
 
-Client thường giữ một bản chiếu phục vụ giao diện. Server có thể có dữ liệu đầy đủ hơn và là nguồn có thẩm quyền. Cần quy tắc đồng bộ, xử lý conflict và trạng thái stale thay vì giả định hai bản luôn giống nhau.
+The client typically keeps a projection tailored for UI rendering. The server may hold fuller data and is the authoritative source. You need sync rules, conflict handling, and stale-state management rather than assuming both copies always match.
 
-## 14. Cách kết hợp hai cách tiếp cận mà không làm rối trách nhiệm
+## 14. Combining Both Approaches Without Tangling Responsibilities
 
-Một kiến trúc kết hợp có thể chia thành ba vùng:
+A combined architecture can be divided into three zones:
 
 **Backend MVC/application layer**
 
-- Nhận HTTP request.
-- Xác thực và phân quyền.
-- Chuyển input thành command/query.
-- Thực hiện use case và quy tắc domain.
-- Lưu dữ liệu và trả response.
+- Receives HTTP requests.
+- Authenticates and authorizes.
+- Converts inputs into commands/queries.
+- Executes use cases and domain rules.
+- Persists data and returns responses.
 
 **Frontend UDF**
 
-- Nhận event từ người dùng.
-- Dispatch action.
-- Quản lý state giao diện.
-- Điều phối request bất đồng bộ qua effect.
-- Render View từ state.
+- Receives events from users.
+- Dispatches actions.
+- Manages UI state.
+- Coordinates async requests through effects.
+- Renders Views from state.
 
-**Hợp đồng API**
+**API Contract**
 
-- Định nghĩa request/response DTO.
-- Dùng error code ổn định.
-- Xác định semantics của thao tác và idempotency.
-- Quy định pagination, versioning và conflict.
-- Không để client tự quyết định dữ liệu đặc quyền.
+- Defines request/response DTOs.
+- Uses stable error codes.
+- Specifies operation semantics and idempotency.
+- Defines pagination, versioning, and conflicts.
+- Never lets the client dictate privileged data.
 
-### Quy tắc thực tế
+### Practical Rules
 
-- Backend là nguồn có thẩm quyền cho dữ liệu nghiệp vụ quan trọng.
-- Frontend store quản lý trạng thái cần cho trải nghiệm giao diện.
-- Controller không trở thành nơi chứa mọi quy tắc.
-- Reducer không trở thành nơi thực hiện I/O.
-- View chỉ trình bày state và phát sự kiện.
-- API contract phải đủ rõ để hai phía phát triển độc lập.
-- Khi server từ chối hoặc trả phiên bản mới hơn, client phải đồng bộ state theo response.
+- The backend is the authoritative source for critical business data.
+- The frontend store manages state needed for the UI experience.
+- Controllers do not become containers for all business rules.
+- Reducers do not become places to perform I/O.
+- Views only present state and emit events.
+- API contracts must be clear enough for both sides to evolve independently.
+- When the server rejects or returns a newer version, the client must synchronize state with the response.
 
-## 15. Quy trình lựa chọn
+## 15. Selection Process
 
-Khi thiết kế một chức năng mới, có thể đặt các câu hỏi theo trình tự:
+When designing a new feature, ask these questions in order:
 
-1. Chức năng có chủ yếu là hiển thị nội dung và xử lý form request–response không?
-2. Có nhiều thành phần giao diện cần chia sẻ state không?
-3. Người dùng cần cập nhật UI tức thời trước khi server phản hồi không?
-4. Có yêu cầu offline, undo/redo, optimistic update hoặc đồng bộ nhiều nguồn không?
-5. Quy tắc nào phải được server xác nhận?
-6. State nào chỉ thuộc giao diện và state nào là dữ liệu nghiệp vụ?
-7. Có thể kiểm thử luồng thay đổi state độc lập với giao diện không?
-8. Chi phí store/action/effect có xứng đáng với độ phức tạp thực tế không?
+1. Is the feature mainly displaying content and handling request–response forms?
+2. Do multiple UI components need to share state?
+3. Do users need immediate UI updates before the server responds?
+4. Are there requirements for offline mode, undo/redo, optimistic updates, or multi-source synchronization?
+5. Which rules must be confirmed by the server?
+6. Which state belongs solely to the UI and which state is business data?
+7. Can state-change flows be tested independently of the UI?
+8. Is the cost of stores/actions/effects justified by actual complexity?
 
-Nếu ứng dụng chủ yếu là form và trang nội dung, MVC server-rendered thường là điểm bắt đầu hợp lý. Nếu giao diện có nhiều state tương tác và nhiều thành phần cần phản ứng đồng bộ, UDF có thể làm luồng cập nhật dễ hiểu hơn. Với ứng dụng lớn, dùng MVC ở backend và UDF ở frontend thường là lựa chọn tự nhiên.
+If the app consists mostly of forms and content pages, server-rendered MVC is usually a reasonable starting point. If the UI has rich interactive state and multiple components reacting in sync, UDF can make update flows easier to reason about. For larger apps, MVC on the backend with UDF on the frontend is often a natural choice.
 
-## 16. Checklist thiết kế và kiểm thử
+## 16. Design and Testing Checklist
 
-### Với MVC
+### For MVC
 
-- Controller nhận request và điều phối use case.
-- Quy tắc nghiệp vụ nằm trong domain/application layer phù hợp.
-- View chỉ trình bày dữ liệu được cung cấp.
-- View Model/DTO giới hạn dữ liệu công khai.
-- Authentication, authorization và validation được kiểm tra ở server.
-- Side effect và transaction có ranh giới rõ.
-- Controller, use case, View và persistence có test phù hợp.
+- Controllers receive requests and coordinate use cases.
+- Business rules live in the appropriate domain/application layer.
+- Views only render supplied data.
+- View Models/DTOs restrict exposed data.
+- Authentication, authorization, and validation are enforced on the server.
+- Side effects and transactions have clear boundaries.
+- Controllers, use cases, Views, and persistence have appropriate tests.
 
-### Với UDF
+### For UDF
 
-- State có nguồn sở hữu rõ ràng.
-- View phát action thay vì sửa shared state tùy tiện.
-- Reducer/update tạo state mới và có tính xác định.
-- Side effect nằm trong effect hoặc middleware.
-- Async response có cơ chế xử lý stale request và lỗi.
-- State cục bộ không bị đưa vào global store không cần thiết.
-- Reducer, effect và component được kiểm thử riêng.
+- State has clear ownership.
+- Views dispatch actions instead of mutating shared state arbitrarily.
+- Reducers/updates produce new state deterministically.
+- Side effects reside in effects or middleware.
+- Async responses handle stale requests and errors.
+- Local state is not pushed into a global store unnecessarily.
+- Reducers, effects, and components are tested separately.
 
-### Với kiến trúc kết hợp
+### For Combined Architectures
 
-- Backend vẫn là nguồn có thẩm quyền cho nghiệp vụ.
-- API contract có request, response và error semantics rõ.
-- Client xử lý optimistic state và rollback khi server từ chối.
-- Không tin ID, role, price hoặc tenant do client tự khai báo.
-- Client state được đồng bộ sau conflict hoặc response mới.
-- Log/trace có thể liên kết action phía client với request phía server mà không ghi dữ liệu nhạy cảm.
+- The backend remains the authoritative source for business logic.
+- API contracts have clear request, response, and error semantics.
+- The client handles optimistic state and rolls back on server rejection.
+- Never trust client-supplied IDs, roles, prices, or tenants.
+- Client state is synchronized after conflicts or newer responses.
+- Logs/traces can correlate client actions with server requests without logging sensitive data.
 
-## Kết luận
+## Conclusion
 
-MVC và luồng dữ liệu một chiều giải quyết hai khía cạnh bổ sung. MVC chia trách nhiệm giữa Model, View và Controller; UDF quy định một chu trình cập nhật state từ action đến state mới rồi render View. MVC server-side thường phù hợp với request–response, form và trang nội dung. UDF hữu ích khi giao diện có nhiều trạng thái tương tác, cập nhật bất đồng bộ hoặc cần theo dõi lịch sử thay đổi state.
+MVC and Unidirectional Data Flow address complementary concerns. MVC divides responsibilities among Model, View, and Controller; UDF prescribes a state-update cycle from action to new state and then View rendering. Server-side MVC usually fits request–response flows, forms, and content pages. UDF is valuable when UIs have rich interactive state, asynchronous updates, or need traceable state history.
 
-Hai cách tiếp cận có thể cùng tồn tại. Một frontend dùng UDF có thể gọi backend Spring MVC; backend tiếp tục xác thực, phân quyền, thực hiện use case và lưu dữ liệu có thẩm quyền. Khi mỗi phía giữ đúng trách nhiệm, giao diện có thể phản hồi tốt mà quy tắc nghiệp vụ vẫn được bảo vệ và kiểm thử rõ ràng.
+The two approaches can coexist. A UDF frontend can call a Spring MVC backend; the backend continues to authenticate, authorize, execute use cases, and persist authoritative data. When each side keeps its proper responsibilities, the UI remains responsive while business rules stay protected and clearly testable.

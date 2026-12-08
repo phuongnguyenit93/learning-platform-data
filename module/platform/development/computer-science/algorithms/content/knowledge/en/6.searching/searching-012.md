@@ -1,35 +1,35 @@
-# Tìm kiếm trên ma trận có cấu trúc thứ tự
+# Searching in Ordered Matrices
 
-Tìm kiếm một giá trị trong ma trận có thể đơn giản là kiểm tra từng ô, nhưng **nếu ma trận có quy luật thứ tự đã được bảo đảm**, ta có thể loại bỏ nhiều ô mà không cần đọc chúng. Điều khó nhất không phải viết vòng lặp, mà là hiểu chính xác **ma trận được sắp xếp theo cách nào**. Ba phát biểu “mỗi hàng đã sắp xếp”, “mỗi hàng và mỗi cột đều đã sắp xếp” và “toàn bộ ma trận đã sắp xếp theo thứ tự hàng” **không tương đương**; dùng thuật toán dành cho cấu trúc mạnh hơn khi đề bài chỉ bảo đảm cấu trúc yếu hơn sẽ dẫn đến kết quả sai.
+Searching for a value in a matrix can be as simple as checking every cell, yet **when the matrix has a guaranteed ordering property**, we can eliminate many cells without reading them. The hardest part is not writing the loop, but understanding precisely **how the matrix is sorted**. The three statements "each row is sorted", "each row and each column are sorted", and "the whole matrix is sorted in row-major order" are **not equivalent**; applying an algorithm designed for a stronger structure when a problem guarantees only a weaker one leads to wrong answers.
 
-Bài học trình bày các chiến lược tìm kiếm phù hợp với mỗi dạng thứ tự, bất biến chứng minh tính đúng, độ phức tạp theo số hàng và số cột, các trường hợp biên, phần tử trùng nhau và ví dụ Java 17+ chạy độc lập.
+This lesson covers search strategies matching each ordering form, invariants proving correctness, complexity in terms of rows and columns, edge cases, duplicates, and a standalone Java 17+ example.
 
-**Mục tiêu học tập:** nhận diện đúng cấu trúc thứ tự qua đặc tả và phản ví dụ; chọn duyệt toàn bộ, tìm kiếm nhị phân từng hàng, tìm kiếm từ góc hoặc tìm kiếm nhị phân trên chỉ số ảo; hiểu khi nào kết quả chỉ là “một vị trí bất kỳ” và khi nào có thể tìm vị trí đầu tiên; không dùng tìm kiếm nhị phân dạng làm phẳng cho ma trận chỉ có từng hàng/từng cột tăng dần.
+**Learning objectives:** identify the exact ordering structure from specifications and counterexamples; choose full scan, per-row binary search, corner staircase search, or virtual-index binary search; understand when results give only "any valid position" versus when the first position can be found; avoid flattened binary search on matrices sorted only by row and column.
 
-## 1. Bài toán, chỉ số và hợp đồng đầu vào
+## 1. Problem, indexing, and input contract
 
-Cho ma trận chữ nhật có `m` hàng và `n` cột, mỗi ô chứa một số nguyên `a[r][c]`, với chỉ số **0-based**:
+Given a rectangular matrix with `m` rows and `n` columns, where each cell holds an integer `a[r][c]` using **0-based** indexing:
 
-- `0 ≤ r < m` là chỉ số hàng.
-- `0 ≤ c < n` là chỉ số cột.
-- Mục tiêu cơ bản là xác định liệu `target` có xuất hiện trong ma trận không; nếu có, trả lại **một cặp tọa độ hợp lệ** `(r,c)`, nếu không có thì trả `(-1,-1)`.
-- Nếu cần **tọa độ đầu tiên theo thứ tự hàng** (row-major), nghĩa là chọn cặp có `r` nhỏ nhất, rồi trong hàng đó chọn `c` nhỏ nhất. Đây là mục tiêu khác với “một vị trí bất kỳ”, đặc biệt khi phần tử trùng nhau.
+- `0 ≤ r < m` is the row index.
+- `0 ≤ c < n` is the column index.
+- The basic goal is determining whether `target` appears in the matrix; if present, return **a valid coordinate pair** `(r,c)`, otherwise return `(-1,-1)`.
+- Requiring the **first coordinate in row-major order** means picking the pair with smallest `r`, and within that row the smallest `c`. That is a different goal from "any valid position", especially with duplicates.
 
-Ma trận **chữ nhật** có nghĩa tất cả hàng đều tồn tại, không phải `null`, và cùng số cột. Mảng hai chiều Java `int[][]` có thể là **jagged array** (các hàng dài khác nhau), nên các thuật toán sử dụng `n = a[0].length` và giả định mọi hàng cùng dài đòi hỏi tiền điều kiện chữ nhật. Một ma trận rỗng theo nghĩa có 0 hàng hoặc 0 cột không chứa phần tử nào.
+A **rectangular** matrix means all rows exist, are non-null, and share the same column count. A Java 2D array `int[][]` can be a **jagged array** (rows of differing lengths), so algorithms using `n = a[0].length` and assuming uniform row lengths require the rectangular precondition. An empty matrix—having 0 rows or 0 columns—contains no elements.
 
-Nếu không có bất kỳ bảo đảm thứ tự nào, cách đúng là kiểm tra tất cả ô từ trên xuống dưới, trái sang phải rồi dừng khi tìm thấy. Trường hợp xấu cần kiểm tra `m·n` ô, tức **Θ(mn)** thời gian, O(1) bộ nhớ phụ; chỉ tìm thấy sớm khi phần tử may mắn nằm gần đầu.
+Without any ordering guarantee, the right method is inspecting all cells top-to-bottom, left-to-right and stopping when found. The worst case inspects `m·n` cells, i.e., **Θ(mn)** time and O(1) auxiliary space; it finishes early only when the element happens to sit near the start.
 
-**Chọn thuật toán bằng cách đọc tiền điều kiện:** không được tự giả định ma trận đã sắp xếp vì các hàng trông có vẻ tăng ở vài ví dụ. Tính đúng đắn phải dựa trên **mọi đầu vào được đề bài cho phép**.
+**Choose the algorithm by reading the preconditions:** never assume a matrix is sorted merely because rows look ascending in a few examples. Correctness must hold for **all inputs permitted by the problem statement**.
 
-## 2. Ba dạng ma trận có cấu trúc thứ tự
+## 2. Three ordered matrix forms
 
-### 2.1. Chỉ từng hàng được sắp xếp
+### 2.1. Only each row is sorted
 
-Với mọi hàng r và mọi cột kề nhau:
+For every row `r` and adjacent columns:
 
 `a[r][c] ≤ a[r][c+1]`.
 
-Không có giả thiết về thứ tự giữa hai hàng hay giữa hai ô cùng cột khác hàng. Ví dụ:
+No assumption is made about ordering between two rows or between two cells in the same column across rows. Example:
 
 ~~~text
  1   4   9  13
@@ -37,17 +37,17 @@ Không có giả thiết về thứ tự giữa hai hàng hay giữa hai ô cùn
 -5   0   7  20
 ~~~
 
-Mỗi hàng đều không giảm. Nhưng cột đầu là `1,2,-5`, không tăng, và nếu đọc hết hàng đầu rồi qua hàng thứ hai, dãy `1,4,9,13,2,3,...` cũng không tăng.
+Each row is nondecreasing. Yet the first column is `1,2,-5`, not ascending, and reading row by row gives `1,4,9,13,2,3,...`, also not ascending.
 
-**Chiến lược hợp lệ:** tìm kiếm nhị phân riêng trên từng hàng, hoặc quét từng hàng. Với `m` hàng, mỗi hàng có `n` phần tử, tìm kiếm nhị phân từng hàng cho thời gian xấu nhất **O(m log(n+1))**, bộ nhớ phụ O(1) nếu viết vòng lặp. Có thể bỏ qua một hàng khi `target < a[r][0]` hoặc `target > a[r][n-1]`, vì toàn bộ giá trị hàng đó nằm giữa hai biên; việc loại trừ **chỉ áp dụng cho chính hàng ấy**.
+**Valid strategy:** binary search each row individually, or scan each row. With `m` rows of `n` elements each, per-row binary search takes **O(m log(n+1))** worst-case time and O(1) auxiliary space when written iteratively. You can skip a row when `target < a[r][0]` or `target > a[r][n-1]`, since all values in that row fall between those two endpoints; that exclusion **applies only to that individual row**.
 
-### 2.2. Từng hàng và từng cột đều được sắp xếp không giảm
+### 2.2. Each row and each column are sorted nondecreasingly
 
-Ngoài hàng tăng, còn có điều kiện:
+In addition to nondecreasing rows, the following holds:
 
-`a[r][c] ≤ a[r+1][c]` cho mọi chỉ số có nghĩa.
+`a[r][c] ≤ a[r+1][c]` for all valid indices.
 
-Ví dụ ma trận 5×5:
+Example 5×5 matrix:
 
 ~~~text
  1   4   7  11  15
@@ -57,18 +57,18 @@ Ví dụ ma trận 5×5:
 18  21  23  26  30
 ~~~
 
-Mỗi hàng tăng từ trái sang phải, mỗi cột tăng từ trên xuống dưới. Nhưng **toàn bộ dãy theo thứ tự hàng không tăng**: giá trị cuối hàng đầu `15` lớn hơn giá trị đầu hàng hai `2`.
+Each row increases left to right, and each column increases top to bottom. However, **the entire sequence in row-major order is not ascending**: the end of row 0 (`15`) exceeds the start of row 1 (`2`).
 
-**Chiến lược đặc trưng:** bắt đầu ở **góc trên bên phải** và mỗi bước loại bỏ một hàng hoặc một cột, gọi là *staircase search* (tìm kiếm bậc thang). Trường hợp xấu **O(m+n)** thời gian, O(1) bộ nhớ phụ. Ma trận không cần có các giá trị phân biệt; ký hiệu `≤` đã cho phép trùng nhau.
+**Signature strategy:** start at the **top-right corner** and eliminate one row or one column at each step, called *staircase search*. Worst-case time is **O(m+n)** with O(1) auxiliary space. The matrix does not need distinct values; `≤` allows duplicates.
 
-### 2.3. Toàn bộ phần tử tăng theo thứ tự hàng (row-major sorted)
+### 2.3. All elements increase in row-major order (row-major sorted)
 
-Ma trận thỏa cả hai điều kiện:
+The matrix satisfies both conditions:
 
-1. Mỗi hàng được sắp xếp không giảm.
-2. Với hai hàng liên tiếp: `a[r][n−1] ≤ a[r+1][0]`.
+1. Each row is sorted nondecreasingly.
+2. For adjacent rows: `a[r][n−1] ≤ a[r+1][0]`.
 
-Ví dụ:
+Example:
 
 ~~~text
  1   3   5   7
@@ -76,40 +76,40 @@ Ví dụ:
 23  30  34  60
 ~~~
 
-Nếu đọc từ trái sang phải, hết hàng này đến hàng khác, ta có:
+Reading left to right, row after row, yields:
 
 `[1,3,5,7,10,11,16,20,23,30,34,60]`,
 
-là một dãy không giảm. Vì vậy có thể tưởng tượng ma trận như **một mảng ảo đã sắp xếp gồm `m·n` phần tử**, rồi tìm kiếm nhị phân mà không cần sao chép dữ liệu. Thời gian **O(log(mn))**, bộ nhớ phụ O(1) theo mô hình RAM.
+which is a nondecreasing sequence. Thus we can view the matrix as **a virtual sorted 1D array of `m·n` elements** and binary search it without copying data. Time is **O(log(mn))** and auxiliary space is O(1) in the RAM model.
 
-Từ tính chất này suy ra từng hàng và từng cột cũng không giảm, nhưng chiều ngược lại **không đúng**.
+This property implies each row and each column are nondecreasing, though the converse is **false**.
 
-### 2.4. Bảng quyết định nhanh
+### 2.4. Quick decision table
 
-| Bảo đảm được nêu trong đề | Thuật toán hợp lệ | Thời gian tìm một giá trị, trường hợp xấu |
+| Guarantee stated in the problem | Valid algorithm | Worst-case time to find one value |
 |---|---|---|
-| Không có thứ tự | Quét tất cả ô | O(mn) |
-| Chỉ mỗi hàng không giảm | Tìm nhị phân trên từng hàng | O(m log(n+1)) |
-| Cả hàng và cột đều không giảm | Tìm từ góc trên-phải hoặc dưới-trái | O(m+n) |
-| Mỗi hàng không giảm **và** cuối hàng trước không lớn hơn đầu hàng sau | Tìm nhị phân trên chỉ số row-major ảo | O(log(mn)) |
+| No ordering | Scan all cells | O(mn) |
+| Only each row nondecreasing | Binary search per row | O(m log(n+1)) |
+| Both rows and columns nondecreasing | Search from top-right or bottom-left corner | O(m+n) |
+| Each row nondecreasing **and** end of each row ≤ start of next row | Binary search on virtual row-major index | O(log(mn)) |
 
-Các cận trên xét phép so sánh và truy cập `int` có chi phí O(1). Với `m,n>0`, tìm kiếm nhị phân có chi phí O(log(mn)); để biểu diễn cả trường hợp chỉ một phần tử, có thể viết O(log(mn+1)). Không nên cộng phí xác minh dữ liệu đã sắp xếp vào thuật toán nếu **đề bài cho sẵn** bất biến thứ tự. Nếu phải tự sắp xếp hoặc kiểm tra từng ô, chi phí tiền xử lý cần được cộng riêng.
+These bounds count `int` comparisons and accesses at O(1) cost. For `m,n>0`, binary search costs O(log(mn)); to cover the single-element case too, write O(log(mn+1)). Do not fold sortedness verification into the algorithm's complexity if the **problem already grants** the ordering invariant. If you must sort or validate every cell yourself, add preprocessing cost separately.
 
-## 3. Tìm kiếm nhị phân trên từng hàng
+## 3. Per-row binary search
 
-Giả sử chỉ biết mỗi hàng đã sắp xếp. Ta cần tránh thuật toán nhị phân “toàn ma trận” vì thứ tự giữa các hàng không được đảm bảo.
+Suppose only each row is known to be sorted. Avoid "whole-matrix" binary search because cross-row ordering is not guaranteed.
 
-Với mỗi hàng `r = 0..m−1`:
+For each row `r = 0..m−1`:
 
-1. Nếu hàng rỗng, bỏ qua; trong ma trận chữ nhật có `n=0` thì tất cả hàng đều rỗng.
-2. Nếu `target` nhỏ hơn phần tử đầu hoặc lớn hơn phần tử cuối, toàn bộ hàng không thể chứa `target` nên bỏ qua.
-3. Tìm kiếm nhị phân trong đoạn chỉ số của hàng để tìm vị trí đầu tiên có giá trị `≥ target` (*lower bound*).
-4. Nếu vị trí tìm được nằm trong hàng và có giá trị bằng `target`, trả tọa độ; nếu không, chuyển sang hàng kế tiếp.
+1. If the row is empty, skip it; in a rectangular matrix with `n=0`, every row is empty.
+2. If `target` is smaller than the first element or larger than the last element, that entire row cannot hold `target`, so skip it.
+3. Binary search within the row's index span for the first position with value `≥ target` (*lower bound*).
+4. If the returned position lies within the row and equals `target`, return the coordinates; otherwise move to the next row.
 
-Thuật toán lower bound 0-based cho một hàng:
+0-based lower bound algorithm for one row:
 
 ~~~java
-// Minh họa phương thức, cần đặt trong lớp Java để chạy độc lập.
+// Illustrative method; must be placed in a Java class to run standalone.
 static int lowerBound(int[] row, int target) {
     int low = 0;
     int high = row.length; // [low, high)
@@ -121,39 +121,39 @@ static int lowerBound(int[] row, int target) {
             high = mid;
         }
     }
-    return low; // Chỉ số đầu tiên >= target; có thể bằng row.length.
+    return low; // First index >= target; may equal row.length.
 }
 ~~~
 
-**Bất biến:** tại mỗi bước, mọi vị trí nhỏ hơn `low` đều có giá trị nhỏ hơn target, và mọi vị trí từ `high` trở đi (nếu có) đều lớn hơn hoặc bằng target. Sau khi `low==high`, đó chính là vị trí đầu tiên không nhỏ hơn target. Kiểm tra thêm `row[low]==target` là bắt buộc: lower bound có thể trỏ tới giá trị **lớn hơn** target hoặc tới vị trí `row.length`.
+**Invariant:** at each step, all indices below `low` have values smaller than `target`, and all indices from `high` onward (if any) are at least `target`. When `low==high`, that is the first position not smaller than `target`. Checking `row[low]==target` afterward is mandatory: lower bound can point to a value **greater than** `target` or to `row.length`.
 
-Quét các hàng theo thứ tự tăng dần và dùng lower bound trả **tọa độ xuất hiện đầu tiên theo row-major**, ngay cả khi chỉ có từng hàng được sắp xếp. Vì vậy thuật toán cũng xử lý phần tử trùng nhau một cách rõ ràng.
+Scanning rows in ascending order and using lower bound returns **the first occurrence coordinate in row-major order**, even when only individual rows are sorted. Thus it also handles duplicate values cleanly.
 
-**Chi phí:** giả sử có m hàng, mỗi hàng có n phần tử và n≥1. Mỗi hàng cần O(1) thao tác kiểm tra biên và O(log(n+1)) cho lower bound; tổng O(m log(n+1)) thời gian, O(1) bộ nhớ phụ. Nếu n=0, chỉ cần xét cấu trúc rỗng. Nếu chiều dài từng hàng thay đổi, có thể dùng cách tìm trên từng hàng độc lập, nhưng phải định nghĩa lại hợp đồng chỉ số và chi phí theo từng chiều dài; các thuật toán ở các phần sau yêu cầu ma trận chữ nhật.
+**Cost:** suppose there are `m` rows of `n` elements each with `n≥1`. Each row uses O(1) boundary checks and O(log(n+1)) for lower bound; total O(m log(n+1)) time and O(1) auxiliary space. If `n=0`, simply handle empty structure. If row lengths vary, per-row search still works using each row's own length, though the index contract and per-row cost must be defined individually; algorithms in later sections require rectangular matrices.
 
-**Ví dụ:** với ma trận chỉ sắp xếp theo hàng ở `2.1` và target `7`: hai hàng đầu không chứa 7; hàng thứ ba `[-5,0,7,20]` có 7 ở cột 2, nên trả `(2,2)`. Target `11` xuất hiện ở `(1,3)`.
+**Example:** on the row-sorted matrix in `2.1` and target `7`: the first two rows do not contain 7; the third row `[-5,0,7,20]` has 7 at column 2, returning `(2,2)`. Target `11` appears at `(1,3)`.
 
-## 4. Tìm kiếm bậc thang trên ma trận có hàng và cột không giảm
+## 4. Staircase search on a matrix with nondecreasing rows and columns
 
-Đây là thuật toán quan trọng nhất khi đề bài bảo đảm **cả hai chiều** được sắp xếp nhưng **không bảo đảm row-major toàn cục**.
+This is the key algorithm when a problem guarantees **both dimensions** are sorted without guaranteeing **global row-major order**.
 
-### 4.1. Bắt đầu từ góc trên bên phải
+### 4.1. Starting from the top-right corner
 
-Đặt:
+Set:
 
 `r=0, c=n−1`.
 
-Khi vị trí `(r,c)` còn nằm trong ma trận:
+While `(r,c)` remains inside the matrix:
 
-- Nếu `a[r][c] == target`: tìm thấy, trả `(r,c)`.
-- Nếu `a[r][c] > target`: do cột c không giảm từ trên xuống, **mọi ô bên dưới trong cột c** đều ≥ `a[r][c]` > target. Toàn bộ **cột c của vùng đang xét** có thể bị loại, nên giảm `c` một đơn vị.
-- Nếu `a[r][c] < target`: do hàng r không giảm từ trái sang phải, **mọi ô bên trái trong hàng r** đều ≤ `a[r][c]` < target. Toàn bộ **hàng r của vùng đang xét** có thể bị loại, nên tăng `r` một đơn vị.
+- If `a[r][c] == target`: found, return `(r,c)`.
+- If `a[r][c] > target`: since column `c` is nondecreasing top to bottom, **all cells below in column `c`** are ≥ `a[r][c]` > target. The entire **column `c` of the active region** can be eliminated, so decrement `c` by one.
+- If `a[r][c] < target`: since row `r` is nondecreasing left to right, **all cells to the left in row `r`** are ≤ `a[r][c]` < target. The entire **row `r` of the active region** can be eliminated, so increment `r` by one.
 
-Mã ý tưởng:
+Conceptual code:
 
 ~~~java
-// Mã minh họa; điều kiện tiên quyết:
-// a là ma trận chữ nhật, cả hàng và cột đều không giảm.
+// Illustrative snippet; precondition:
+// a is rectangular, both rows and columns are nondecreasing.
 int r = 0;
 int c = columns - 1;
 while (r < rows && c >= 0) {
@@ -170,86 +170,86 @@ while (r < rows && c >= 0) {
 return new Cell(-1, -1);
 ~~~
 
-Đoạn trên cần được đặt vào một phương thức Java với `rows`, `columns`, `a`, `target` và kiểu `Cell` được khai báo; chương trình chạy hoàn chỉnh ở `7`.
+This snippet must be placed inside a Java method where `rows`, `columns`, `a`, `target`, and `Cell` are declared; the complete runnable program is in Section `7`.
 
-### 4.2. Minh họa đường đi
+### 4.2. Tracing the path
 
-Dùng ma trận 5×5 ở `2.2` và `target=5`:
+Using the 5×5 matrix in `2.2` and `target=5`:
 
-1. `(0,4)=15 > 5` ⇒ bỏ cột 4 trong vùng đang xét, đi sang trái.
-2. `(0,3)=11 > 5` ⇒ bỏ cột 3, đi sang trái.
-3. `(0,2)=7 > 5` ⇒ bỏ cột 2, đi sang trái.
-4. `(0,1)=4 < 5` ⇒ bỏ hàng 0 trong vùng đang xét, đi xuống.
-5. `(1,1)=5` ⇒ tìm thấy.
+1. `(0,4)=15 > 5` ⇒ drop column 4 from active region, move left.
+2. `(0,3)=11 > 5` ⇒ drop column 3, move left.
+3. `(0,2)=7 > 5` ⇒ drop column 2, move left.
+4. `(0,1)=4 < 5` ⇒ drop row 0 from active region, move down.
+5. `(1,1)=5` ⇒ found.
 
-Đường đi là `(0,4)→(0,3)→(0,2)→(0,1)→(1,1)`. Ta chỉ kiểm tra **5 ô**, thay vì tối đa 25 ô của cách quét toàn bộ.
+The path is `(0,4)→(0,3)→(0,2)→(0,1)→(1,1)`. We checked only **5 cells**, instead of up to 25 in a full scan.
 
-Với `target=20`, ma trận không chứa 20. Đường đi lần lượt đọc `15,19,22,16,17,26,23,21,18`, rồi đi ra ngoài đáy ma trận và trả “không tìm thấy”. Mọi ô chưa xét đã bị loại theo bất biến thứ tự.
+With `target=20`, the matrix does not contain 20. The path reads `15,19,22,16,17,26,23,21,18`, then steps past the bottom of the matrix and returns "not found". Every unvisited cell was eliminated by the ordering invariant.
 
-### 4.3. Chứng minh đúng bằng vùng ứng viên
+### 4.3. Proving correctness via the candidate rectangle
 
-Ban đầu vùng có khả năng chứa target là toàn bộ ma trận. Trong quá trình chạy, duy trì bất biến:
+Initially, the region potentially containing `target` is the entire matrix. During execution, maintain the invariant:
 
-**Nếu target còn tồn tại trong các ô chưa loại, thì nó nằm trong hình chữ nhật gồm các hàng `r..m−1` và các cột `0..c`.**
+**If `target` still exists among uneliminated cells, it lies inside the rectangle spanning rows `r..m−1` and columns `0..c`.**
 
-- **Cơ sở:** tại `r=0, c=n−1`, vùng ứng viên chính là toàn bộ ma trận.
-- **Nếu `value > target`:** các phần tử ở cột c và hàng từ r trở xuống đều ≥ value; không phần tử nào ở đó bằng target. Loại cột c bằng `c--` vẫn giữ mọi đáp án có thể có trong vùng còn lại.
-- **Nếu `value < target`:** các phần tử ở hàng r và cột 0..c đều ≤ value; không phần tử nào ở đó bằng target. Loại hàng r bằng `r++` vẫn giữ mọi đáp án có thể có trong vùng còn lại.
-- **Nếu bằng nhau:** tọa độ hiện tại là một đáp án đúng.
-- **Nếu `r==m` hoặc `c<0`:** hình chữ nhật ứng viên rỗng. Theo bất biến, target không xuất hiện ở nơi nào có thể còn phù hợp; trả không tìm thấy là đúng.
+- **Base case:** at `r=0, c=n−1`, the candidate region is the entire matrix.
+- **If `value > target`:** elements in column `c` from row `r` downward are all ≥ value; none can equal `target`. Dropping column `c` via `c--` preserves every possible solution in the remaining region.
+- **If `value < target`:** elements in row `r` across columns `0..c` are all ≤ value; none can equal `target`. Dropping row `r` via `r++` preserves every possible solution in the remaining region.
+- **If equal:** the current coordinates are a valid answer.
+- **If `r==m` or `c<0`:** the candidate rectangle is empty. By the invariant, `target` appears nowhere viable; returning not found is right.
 
-Lập luận dùng cả **thứ tự trong hàng** và **thứ tự trong cột**, không dựa trên hình dáng hoặc vị trí “có vẻ gần” của target.
+The argument uses both **row order** and **column order**, not visual shape or "looking close" to `target`.
 
-### 4.4. Vì sao O(m+n), không phải O(mn)?
+### 4.4. Why O(m+n) and not O(mn)?
 
-Mỗi lần so sánh không thành công, thuật toán làm đúng **một** trong hai việc: tăng r hoặc giảm c. Giá trị r chỉ tăng từ 0 tới m; c chỉ giảm từ n−1 tới -1. Vì không có bước đi ngược, thuật toán thăm nhiều nhất `m+n−1` ô khi `m,n≥1`, nên thời gian O(m+n), bộ nhớ phụ O(1).
+On every non-matching comparison, the algorithm does **one** of two things: increment `r` or decrement `c`. `r` can only increase from 0 to `m`; `c` can only decrease from `n−1` to `-1`. Since there is no backtracking, the algorithm visits at most `m+n−1` cells when `m,n≥1`, so time is O(m+n) and auxiliary space is O(1).
 
-Có ma trận và target khiến đường đi dài tỉ lệ với m+n; do đó cận xấu nhất Θ(m+n) là chặt cho chiến lược này. Nhưng một truy vấn cụ thể có thể kết thúc ngay ô đầu tiên, nên không phải mọi lần gọi đều tốn m+n bước.
+There exist matrices and targets forcing path length proportional to `m+n`; thus Θ(m+n) worst-case bound is tight for this strategy. Still, a specific query can terminate on the very first cell, so not every call takes `m+n` steps.
 
-**Phương án đối xứng:** bắt đầu ở góc **dưới bên trái** `(m−1,0)`. Nếu `value > target` thì đi **lên** vì các ô bên phải trong hàng hiện tại đều ≥ value; nếu `value < target` thì đi **sang phải** vì các ô phía trên trong cột hiện tại đều ≤ value. Góc trên-trái và dưới-phải không cho hai hướng loại trừ tương tự bằng quy tắc đơn giản này; lựa chọn góc là một phần của chứng minh.
+**Symmetric alternative:** start at the **bottom-left** corner `(m−1,0)`. If `value > target`, move **up** since cells to the right in that row are ≥ value; if `value < target`, move **right** since cells above in that column are ≤ value. The top-left and bottom-right corners do not yield two clean elimination moves via this simple rule; the choice of corner is part of the proof.
 
-## 5. Tìm kiếm nhị phân trên ma trận row-major toàn cục
+## 5. Binary search on a globally row-major sorted matrix
 
-Nếu **toàn bộ** ma trận được sắp xếp theo thứ tự hàng (không chỉ mỗi hàng và mỗi cột), ta có thể ánh xạ một chỉ số tuyến tính `k` tới tọa độ:
+If the **entire** matrix is sorted in row-major order (not just rows and columns individually), we can map a linear index `k` to coordinates:
 
-- `r = k / n`, lấy phần nguyên.
-- `c = k % n`, lấy phần dư.
+- `r = k / n`, integer quotient.
+- `c = k % n`, integer remainder.
 - `0 ≤ k < m·n`.
 
-Khi đó giá trị thứ k trong dãy ảo là `a[k/n][k%n]`. Không cần tạo mảng một chiều mới, nên vẫn dùng O(1) bộ nhớ phụ.
+Then the `k`-th value in the virtual sequence is `a[k/n][k%n]`. No 1D copy is needed, keeping auxiliary space at O(1).
 
-Ví dụ ma trận 3×4 ở `2.3` có `m·n=12`. Chỉ số `k=6` tương ứng `r=6/4=1`, `c=6%4=2`, chứa `a[1][2]=16`.
+For example, the 3×4 matrix in `2.3` has `m·n=12`. Index `k=6` maps to `r=6/4=1`, `c=6%4=2`, holding `a[1][2]=16`.
 
-### 5.1. Dùng lower bound để xử lý phần tử trùng nhau
+### 5.1. Using lower bound to handle duplicates
 
-Đặt khoảng tìm kiếm nửa mở `[low,high)=[0,mn)`. Trong mỗi vòng:
+Set the half-open search interval `[low,high)=[0,mn)`. In each iteration:
 
 1. `mid=low+(high−low)/2`.
-2. Đọc `value=a[mid/n][mid%n]`.
-3. Nếu `value < target` thì mọi phần tử ở trước hoặc tại mid đều nhỏ hơn target; đặt `low=mid+1`.
-4. Ngược lại đặt `high=mid`, vì vị trí đầu tiên có giá trị ≥ target có thể là mid hoặc nằm bên trái.
+2. Read `value=a[mid/n][mid%n]`.
+3. If `value < target`, all elements before or at `mid` are less than `target`; set `low=mid+1`.
+4. Otherwise set `high=mid`, because the first index with value `≥ target` could be `mid` or to its left.
 
-Khi `low==high`, low là chỉ số đầu tiên có giá trị **≥ target** nếu tồn tại. Chỉ trả tọa độ khi `low<mn` và giá trị tại low thực sự **bằng target**; nếu không thì trả `(-1,-1)`.
+When `low==high`, `low` is the first index with value **≥ target** if one exists. Return the coordinates only if `low<mn` and the value at `low` actually **equals target**; otherwise return `(-1,-1)`.
 
-Kỹ thuật này không chỉ tìm “một ô bất kỳ” mà tìm đúng **ô đầu tiên theo row-major** khi nhiều ô có giá trị target. Ví dụ:
+This technique finds not merely "an arbitrary cell", but the exact **first cell in row-major order** when multiple cells hold `target`. Example:
 
 ~~~text
 1  2  2
 2  2  4
 ~~~
 
-Với target 2, lower bound trên dãy ảo `[1,2,2,2,2,4]` trả `k=1` tương ứng `(0,1)`. Ngược lại, tìm bậc thang từ góc trên bên phải có thể gặp `(0,2)` trước: cả hai đều là đáp án hợp lệ nếu đề chỉ yêu cầu **một vị trí**, nhưng không tương đương nếu cần **vị trí đầu tiên**.
+For target 2, lower bound on the virtual sequence `[1,2,2,2,2,4]` returns `k=1`, corresponding to `(0,1)`. Conversely, staircase search from the top-right corner hits `(0,2)` first: both are valid answers if the problem asks for **any position**, yet they are not equivalent if **first row-major position** is required.
 
-### 5.2. Bất biến và tính đúng
+### 5.2. Invariant and correctness
 
-Đối với dãy ảo **đã sắp xếp không giảm**, invariant lower bound là:
+For a **nondecreasing** virtual sequence, the lower-bound invariant is:
 
-- Mọi chỉ số `k < low` có giá trị nhỏ hơn target.
-- Mọi chỉ số `k ≥ high` có giá trị lớn hơn hoặc bằng target.
+- Every index `k < low` has value smaller than `target`.
+- Every index `k ≥ high` has value greater than or equal to `target`.
 
-Khởi tạo `low=0, high=mn` thỏa bất biến rỗng ở hai phía. Quy tắc cập nhật `low` hoặc `high` bảo toàn bất biến nhờ **tính tăng của toàn bộ dãy ảo**, không chỉ của từng hàng. Khi hai biên gặp nhau, đó là vị trí chuyển từ nhỏ hơn target sang lớn hơn hoặc bằng target. Kiểm tra bằng nhau giúp quyết định có tồn tại target hay không.
+Initialization `low=0, high=mn` trivially satisfies empty excluded sides. Updating `low` or `high` preserves the invariant thanks to **ascending order of the entire virtual sequence**, not just individual rows. When both bounds meet, that is the transition point from `< target` to `≥ target`. Checking equality determines whether `target` exists.
 
-**Vì sao cần điều kiện giữa hai hàng?** Với ma trận chỉ có hàng và cột không giảm:
+**Why is the cross-row condition needed?** Consider a matrix with only nondecreasing rows and columns:
 
 ~~~text
 1  4  7
@@ -257,66 +257,66 @@ Khởi tạo `low=0, high=mn` thỏa bất biến rỗng ở hai phía. Quy tắ
 3  6  9
 ~~~
 
-Dãy theo row-major là `[1,4,7,2,5,8,3,6,9]`, không tăng vì có bước `7→2` và `8→3`. Binary search toàn cục không còn bất biến; có thể bỏ qua giá trị có thật và báo sai. Ma trận này **hợp lệ cho staircase search**, nhưng **không hợp lệ cho binary search trên chỉ số ảo**.
+Its row-major sequence is `[1,4,7,2,5,8,3,6,9]`, which is not ascending because of drops `7→2` and `8→3`. Global binary search loses its invariant; it can skip existing values and report a false negative. This matrix is **valid for staircase search**, yet **invalid for virtual-index binary search**.
 
-### 5.3. Tràn số khi tính chỉ số ảo
+### 5.3. Integer overflow when computing virtual indices
 
-Tránh tính `int total = rows * cols` nếu tích có thể vượt miền `int`. Trong Java, phép nhân hai `int` được thực hiện trong `int` trước khi gán kết quả, kể cả khi biến đích là `long`:
+Avoid `int total = rows * cols` when the product can exceed `int` range. In Java, multiplying two `int`s evaluates in `int` before assignment, even when the target variable is `long`:
 
 ~~~java
-long unsafe = rows * cols;      // Có thể tràn int trước khi gán.
-long safe = (long) rows * cols; // Ép kiểu trước phép nhân.
+long unsafe = rows * cols;      // Can overflow int before assignment.
+long safe = (long) rows * cols; // Cast before multiplying.
 ~~~
 
-Dùng `long low, high, mid` và tính `mid = low + (high-low)/2` để tránh cộng hai chỉ số lớn trực tiếp. Khi `mid < (long)rows*cols` và `cols>0`, phép chia/lấy dư khôi phục hàng/cột hợp lệ; có thể ép hai kết quả về `int` để truy cập mảng Java.
+Use `long low, high, mid` and compute `mid = low + (high-low)/2` to avoid adding two large indices directly. When `mid < (long)rows*cols` and `cols>0`, division/modulo recover valid row/column indices; casting both results back to `int` is safe for Java array indexing.
 
-Chi phí theo mô hình RAM với thao tác `long` có độ rộng cố định: **O(log(mn))** thời gian, O(1) bộ nhớ phụ, nếu dữ liệu đã được bảo đảm sắp xếp row-major. **Không cần** tạo mảng ảo `int[m*n]`; việc thật sự làm phẳng bằng cách sao chép sẽ tốn O(mn) thời gian và bộ nhớ bổ sung.
+Cost in the RAM model with fixed-width `long` operations: **O(log(mn))** time and O(1) auxiliary space when row-major sortedness is guaranteed. **Never** allocate a flattened `int[m*n]` array; physically flattening via copying costs O(mn) time and extra space.
 
-## 6. Lựa chọn thuật toán và cách phân tích đúng
+## 6. Algorithm selection and proper analysis
 
-### 6.1. Độ phức tạp theo hai chiều
+### 6.1. Two-dimensional complexity
 
-Kích thước ma trận thường phải mô tả bằng **hai tham số m và n**, không chỉ “N”. Ví dụ:
+Matrix dimensions should usually be stated with **two parameters `m` and `n`**, not just "N". For example:
 
-- **Quét toàn bộ:** O(mn).
-- **Tìm nhị phân trên từng hàng:** O(m log(n+1)).
+- **Full scan:** O(mn).
+- **Per-row binary search:** O(m log(n+1)).
 - **Staircase:** O(m+n).
-- **Nhị phân row-major toàn cục:** O(log(mn+1)).
+- **Global row-major binary search:** O(log(mn+1)).
 
-Nếu `m=1` và `n` rất lớn, tìm nhị phân trên một hàng có thể nhanh hơn staircase chạy từ góc; nếu `m` và `n` đều lớn, staircase thường hơn hẳn quét toàn bộ. Do đó không nói “staircase luôn nhanh hơn tìm nhị phân từng hàng” chỉ dựa vào tên thuật toán. Các cận khác nhau còn phụ thuộc vào hình dáng ma trận.
+If `m=1` and `n` is huge, binary searching that single row can be faster than staircase from a corner; if both `m` and `n` are large, staircase drastically beats a full scan. Thus never claim "staircase is always faster than per-row binary search" solely by algorithm name. Bounds also depend on matrix shape.
 
-Nếu đề bài **bảo đảm thứ tự row-major toàn cục**, ta có thể dùng binary search O(log(mn)) thay vì staircase O(m+n). Nếu chỉ bảo đảm hàng/cột tăng, ưu tiên chiến lược đúng với bảo đảm đó; không được tự nâng giả thiết.
+When a problem **guarantees global row-major order**, we can use binary search O(log(mn)) instead of staircase O(m+n). When only row/column order is guaranteed, pick the strategy valid under that guarantee; never strengthen assumptions on your own.
 
-### 6.2. Tiền xử lý không miễn phí
+### 6.2. Preprocessing is not free
 
-Khi đầu vào **chưa** được sắp xếp mà ta quyết định sắp xếp dữ liệu:
+When input is **not yet** sorted and we decide to sort it:
 
-- Sắp xếp từng hàng tốn chi phí riêng cho từng hàng và có thể làm thay đổi vị trí phần tử, nên chỉ số trả về sau khi sắp xếp không còn là chỉ số gốc.
-- Sắp xếp toàn bộ `mn` phần tử rồi phân bố lại theo row-major có thể tốn O(mn log(mn)) phép so sánh theo thuật toán so sánh thông thường, cộng chi phí sao chép hoặc cấp phát nếu có.
-- Chỉ với một truy vấn, quét O(mn) thường đơn giản hơn sắp xếp trước. Với rất nhiều truy vấn trên dữ liệu tĩnh, đầu tư tiền xử lý có thể có giá trị, nhưng phải cộng vào tổng chi phí.
+- Sorting each row incurs per-row sorting cost and alters element positions, so post-sort indices are no longer original indices.
+- Sorting all `mn` elements and redistributing them row-major can take O(mn log(mn)) comparisons under standard comparison sorting, plus copy or allocation costs if any.
+- For a single query, an O(mn) scan is usually simpler than sorting upfront. For many queries on static data, upfront preprocessing can pay off, provided it is included in total cost.
 
-Nếu đầu vào đã được **bảo đảm** có cấu trúc thứ tự, không cần kiểm tra lại từng ô cho mỗi truy vấn. Nếu muốn tự xác minh ma trận chữ nhật, một lần đi qua các m hàng tốn O(m). Nếu muốn tự kiểm tra mọi hàng và cột đã sắp xếp, thông thường phải xem O(mn) dữ liệu. Nếu chèn các bước kiểm tra này **vào bên trong** mỗi hàm tìm kiếm, độ phức tạp toàn hàm phải cộng thêm chi phí kiểm tra; bảng ở trên chỉ tính **bước tìm kiếm trên dữ liệu đã thỏa tiền điều kiện**.
+If input is already **guaranteed** to have an ordered structure, do not re-verify every cell per query. If you want to verify rectangular shape, iterating `m` rows takes O(m). If you want to verify every row and column is actually nondecreasing, you generally must inspect O(mn) data. If these checks are placed **inside** every search call, total function complexity must include them; the table earlier counts **only the search step on precondition-compliant data**.
 
-### 6.3. Cần tìm kết quả nào?
+### 6.3. Which output is needed?
 
-- **Tồn tại hay không / một tọa độ bất kỳ:** staircase đủ dùng cho ma trận có hàng và cột không giảm; binary search đủ dùng cho row-major toàn cục.
-- **Tọa độ đầu tiên theo thứ tự hàng trong ma trận row-major:** dùng lower bound toàn cục.
-- **Tọa độ đầu tiên theo thứ tự hàng khi chỉ mỗi hàng được sắp xếp:** quét hàng từ trên xuống và lấy lower bound trong hàng đầu có target.
-- **Đếm tất cả bản sao của target trong row-major toàn cục:** tìm vị trí lower bound target và upper bound (vị trí đầu tiên > target) trên dãy ảo rồi lấy hiệu hai vị trí; O(log(mn)).
-- **Đếm tất cả bản sao với hàng/cột không giảm nhưng không row-major:** không dùng hiệu hai ranh giới trên dãy ảo chưa sắp xếp. Có thể xem xét đếm qua từng hàng bằng hai binary search rồi cộng lại; thời gian O(m log(n+1)).
-- **Tìm kiếm theo nhiều loại truy vấn/cập nhật:** nếu ma trận thay đổi, phải duy trì bất biến thứ tự hoặc dùng cấu trúc dữ liệu khác. Khi cập nhật phá thứ tự, kết luận cắt bỏ hàng/cột không còn được bảo đảm.
+- **Existence / any coordinate:** staircase suffices for row/column nondecreasing matrices; binary search suffices for global row-major order.
+- **First row-major coordinate in a row-major matrix:** use global lower bound.
+- **First row-major coordinate when only rows are sorted:** scan rows top-down and return lower bound in the first row containing `target`.
+- **Count all copies of `target` in global row-major order:** find lower bound and upper bound (first index `> target`) on the virtual sequence and subtract; O(log(mn)).
+- **Count all copies with row/column nondecreasing but not row-major:** do not subtract bounds on an unsorted virtual sequence. Consider counting per row via two binary searches and summing; O(m log(n+1)) time.
+- **Mixed query/update workloads:** mutating cells can break row, column, or row-major invariants. After updates, order-based pruning is no longer guaranteed unless the invariant is maintained or another structure is used.
 
-## 7. Chương trình Java 17+ đầy đủ: ba dạng thứ tự
+## 7. Full Java 17+ program: three ordering forms
 
-Chương trình sau triển khai ba phương thức theo ba tiền điều kiện khác nhau:
+The program below implements three methods under three different preconditions:
 
-1. `findEachRowSorted`: chỉ yêu cầu mỗi hàng không giảm; trả tọa độ đầu tiên theo row-major.
-2. `findStaircase`: yêu cầu cả hàng và cột đều không giảm; trả một tọa độ khớp bất kỳ.
-3. `findFlatBinary`: yêu cầu toàn bộ row-major không giảm; dùng lower bound và trả tọa độ đầu tiên theo row-major.
+1. `findEachRowSorted`: requires only each row nondecreasing; returns first row-major coordinate.
+2. `findStaircase`: requires both rows and columns nondecreasing; returns any matching coordinate.
+3. `findFlatBinary`: requires global row-major nondecreasing; uses lower bound and returns first row-major coordinate.
 
-**Tiền điều kiện chung:** mỗi ma trận truyền vào là mảng `int[][]` không null, các hàng không null và cùng chiều dài. Các hàm không quét để kiểm tra cấu trúc chữ nhật hoặc thứ tự, nhằm giữ nguyên độ phức tạp của riêng bước tìm kiếm. Nếu nhận dữ liệu không tin cậy, hãy kiểm tra hợp đồng tại đầu vào một lần trước khi thực hiện truy vấn; không sử dụng các hàm trên dữ liệu sai tiền điều kiện.
+**Shared precondition:** every matrix passed in is a non-null `int[][]` with non-null rows of equal length. The methods do not scan to verify rectangularity or sortedness, preserving the search step's own complexity. On untrusted input, validate the contract once at ingress before running queries; never run these methods on precondition-violating inputs.
 
-Lưu thành **`OrderedMatrixSearchDemo.java`**:
+Save to **`OrderedMatrixSearchDemo.java`**:
 
 ~~~java
 public final class OrderedMatrixSearchDemo {
@@ -324,7 +324,7 @@ public final class OrderedMatrixSearchDemo {
 
     private static final Cell NOT_FOUND = new Cell(-1, -1);
 
-    // Tiền điều kiện: ma trận chữ nhật; từng hàng không giảm.
+    // Precondition: rectangular matrix; each row nondecreasing.
     static Cell findEachRowSorted(int[][] matrix, int target) {
         for (int r = 0; r < matrix.length; r++) {
             int[] current = matrix[r];
@@ -352,7 +352,7 @@ public final class OrderedMatrixSearchDemo {
         return NOT_FOUND;
     }
 
-    // Tiền điều kiện: ma trận chữ nhật; hàng và cột đều không giảm.
+    // Precondition: rectangular matrix; rows and columns nondecreasing.
     static Cell findStaircase(int[][] matrix, int target) {
         int m = matrix.length;
         if (m == 0) {
@@ -379,7 +379,7 @@ public final class OrderedMatrixSearchDemo {
         return NOT_FOUND;
     }
 
-    // Tiền điều kiện: ma trận chữ nhật; row-major không giảm.
+    // Precondition: rectangular matrix; row-major nondecreasing.
     static Cell findFlatBinary(int[][] matrix, int target) {
         int m = matrix.length;
         if (m == 0) {
@@ -394,7 +394,7 @@ public final class OrderedMatrixSearchDemo {
         long low = 0;
         long high = total;
 
-        // Lower bound trên dãy row-major ảo [0, total).
+        // Lower bound on virtual row-major sequence [0, total).
         while (low < high) {
             long mid = low + (high - low) / 2;
             int r = (int) (mid / n);
@@ -470,14 +470,14 @@ public final class OrderedMatrixSearchDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or newer:
 
 ~~~bash
 javac OrderedMatrixSearchDemo.java
 java OrderedMatrixSearchDemo
 ~~~
 
-Kết quả chuẩn chính xác:
+Exact output:
 
 ~~~text
 Row/column 5: (1,1)
@@ -491,32 +491,32 @@ Duplicates staircase 2: (0,2)
 Empty: not found
 ~~~
 
-**Giải thích kết quả:**
+**Result explanation:**
 
-- `rowColumn` có hàng/cột không giảm nhưng không row-major toàn cục. Staircase tìm số 5 ở hàng 1 cột 1; số 20 vắng mặt nên trả not found.
-- `global` là row-major sorted. Binary search ánh xạ chỉ số ảo sang hàng/cột để tìm số 3 ở `(0,1)`; số 13 không xuất hiện.
-- `rowsOnly` chỉ cần mỗi hàng tăng. Tìm 7 ở `(2,2)`, số 11 ở `(1,3)`.
-- `duplicates` thỏa cả hai dạng thứ tự. Lower bound row-major xác định bản sao số 2 đầu tiên tại `(0,1)`; staircase trả ngay số 2 tại `(0,2)`. Cả hai đều hợp lệ cho yêu cầu “tìm một vị trí”; chỉ cách đầu tiên thỏa yêu cầu “vị trí đầu tiên theo row-major”.
-- `new int[0][0]` có 0 hàng, nên không chứa giá trị nào. Với `new int[3][0]`, mỗi hàng có 0 cột và kết quả tìm kiếm cũng không tìm thấy.
+- `rowColumn` has nondecreasing rows/columns without global row-major order. Staircase finds 5 at row 1 column 1; 20 is absent so it returns not found.
+- `global` is row-major sorted. Binary search maps the virtual index to row/column to find 3 at `(0,1)`; 13 does not appear.
+- `rowsOnly` requires only each row ascending. Finds 7 at `(2,2)` and 11 at `(1,3)`.
+- `duplicates` satisfies both ordering forms. Row-major lower bound locates the first copy of 2 at `(0,1)`; staircase immediately returns 2 at `(0,2)`. Both are valid for "find one position"; only the first meets "first row-major position".
+- `new int[0][0]` has 0 rows, so it holds no values. For `new int[3][0]`, each row has 0 columns and searches likewise return not found.
 
-**Bảo đảm hiệu năng của ba hàm trên:** chỉ tính thao tác tìm kiếm trên đầu vào thỏa hợp đồng; `findEachRowSorted` có O(m log(n+1)) cho n>0, `findStaircase` O(m+n), `findFlatBinary` O(log(mn+1)), đều O(1) bộ nhớ phụ. Việc in kết quả, xây dựng ma trận từ mã nguồn, xác minh cấu trúc và xác minh thứ tự nếu bổ sung là các chi phí riêng.
+**Performance guarantees of the three functions:** counting only search operations on contract-compliant inputs, `findEachRowSorted` takes O(m log(n+1)) for n>0, `findStaircase` takes O(m+n), `findFlatBinary` takes O(log(mn+1)), all in O(1) auxiliary space. Printing output, building matrices in code, and any added structural or ordering verification are separate costs.
 
-## 8. Ma trận rỗng, jagged array, trùng lặp và kiểm tra hợp đồng
+## 8. Empty matrices, jagged arrays, duplicates, and contract checks
 
-### 8.1. Không nhầm ma trận 0 hàng với 0 cột
+### 8.1. Do not confuse 0 rows with 0 columns
 
-Java cho phép:
+Java permits:
 
 ~~~java
 int[][] noRows = new int[0][0]; // m=0
 int[][] noColumns = new int[3][0]; // m=3, n=0
 ~~~
 
-Cả hai không có ô dữ liệu. Hàm cần kiểm tra số hàng trước khi đọc `matrix[0]`, và kiểm tra số cột trước khi tính `c=n-1` hoặc lấy `mid/n`. Chia cho n khi n=0 gây lỗi `ArithmeticException`; truy cập `matrix[0]` khi m=0 gây `ArrayIndexOutOfBoundsException`.
+Neither has any data cells. Functions must check the row count before reading `matrix[0]`, and check the column count before setting `c=n-1` or evaluating `mid/n`. Dividing by `n` when `n=0` throws `ArithmeticException`; accessing `matrix[0]` when `m=0` throws `ArrayIndexOutOfBoundsException`.
 
-### 8.2. Ma trận không chữ nhật cần hợp đồng riêng
+### 8.2. Non-rectangular matrices require a separate contract
 
-Ví dụ:
+Example:
 
 ~~~java
 int[][] jagged = {
@@ -526,12 +526,12 @@ int[][] jagged = {
 };
 ~~~
 
-Đây là một `int[][]` Java hợp lệ nhưng **không phải ma trận chữ nhật**. Công thức `r = k/n` và `c = k%n` với n chung không còn biểu diễn đúng mọi ô. Staircase từ cột `n-1` cũng có thể truy cập ra ngoài giới hạn ở hàng ngắn hơn.
+This is a valid Java `int[][]`, yet **not a rectangular matrix**. Formulas `r = k/n` and `c = k%n` with a shared `n` no longer map every cell properly. Staircase starting at column `n-1` can also go out of bounds on shorter rows.
 
-Nếu đầu vào có thể sai dạng, có thể kiểm tra một lần khi tiếp nhận dữ liệu:
+If inputs may be malformed, validate once upon ingestion:
 
 ~~~java
-// Mã minh họa: đặt vào một lớp Java nếu cần sử dụng độc lập.
+// Illustrative code: place in a Java class if used standalone.
 static void requireRectangular(int[][] matrix) {
     if (matrix == null) {
         throw new IllegalArgumentException("null matrix");
@@ -551,29 +551,29 @@ static void requireRectangular(int[][] matrix) {
 }
 ~~~
 
-Kiểm tra độ dài hàng trên m hàng mất O(m) thời gian. Nếu cần kiểm tra từng hàng/cột thật sự không giảm, phải duyệt các phần tử liên quan, thường O(mn). Không khẳng định toàn hàm “O(log(mn))” nếu mỗi lần truy vấn đều tự quét O(mn) để kiểm tra giả thiết trước khi tìm.
+Checking row lengths across `m` rows takes O(m) time. Verifying that every row/column is truly nondecreasing normally requires inspecting relevant elements, typically O(mn). Never report a function as "O(log(mn))" if every query scans O(mn) to check preconditions before searching.
 
-Với jagged array mà **mỗi hàng độc lập đã sắp xếp**, vẫn có thể áp dụng tìm kiếm nhị phân từng hàng bằng chiều dài riêng của từng hàng. Nhưng quy ước ma trận chữ nhật, xử lý theo góc và ánh xạ chỉ số ảo phải được thiết kế lại.
+With a jagged array where **each row is independently sorted**, per-row binary search still works using each row's own length. However, rectangular conventions, corner traversal, and virtual-index mapping must be redesigned.
 
-### 8.3. Phần tử trùng nhau có hợp lệ không?
+### 8.3. Are duplicate elements valid?
 
-Có. Thứ tự **không giảm** cho phép các phần tử bằng nhau. Khi gặp `a[r][c] == target`, staircase có thể trả ngay vì tìm được **một vị trí hợp lệ**, nhưng không bảo đảm là vị trí nhỏ nhất theo hàng/cột.
+Yes. **Nondecreasing** order allows equal elements. When encountering `a[r][c] == target`, staircase can return immediately because it found **a valid position**, though it does not guarantee the smallest row/column coordinate.
 
-Lower bound trên dãy ảo được bảo đảm row-major không giảm cho vị trí xuất hiện **đầu tiên**. Nếu cần **cuối cùng**, có thể tìm upper bound (vị trí đầu tiên lớn hơn target) rồi lấy chỉ số đứng trước, sau khi xác nhận target thực sự xuất hiện.
+Lower bound on a guaranteed row-major nondecreasing sequence gives the **first** occurrence. If the **last** is needed, find upper bound (first index greater than `target`) and step back by one, after confirming `target` actually appears.
 
-Nếu đề bảo đảm mọi giá trị **phân biệt** thì không có vấn đề nhiều tọa độ; tuy nhiên không được tự thêm giả thiết này khi chỉ được nói “tăng dần” trong ngôn ngữ tự nhiên mà chưa rõ là tăng nghiêm ngặt hay không giảm.
+If a problem guarantees all values are **distinct**, multiple coordinates do not arise; however, do not add that assumption yourself when natural language merely says "ascending" without clarifying strictly increasing vs. nondecreasing.
 
-### 8.4. Thứ tự sắp xếp và bộ so sánh
+### 8.4. Sort order and comparators
 
-Với các giá trị `int`, dùng `<`, `>` và `==` có ý nghĩa trực tiếp. Với đối tượng, chuỗi hoặc khóa ghép, phép so sánh dùng để xác định thứ tự của ma trận phải nhất quán với phép xác định có khớp hay không. Không áp dụng điều kiện cắt tỉa theo `Comparator` A nhưng lại quyết định mục tiêu bằng một quan hệ bằng nhau khác mà không có chứng minh.
+For `int` values, `<`, `>`, and `==` have direct meaning. For objects, strings, or composite keys, the comparison used to order the matrix must match the comparison used to detect a match. Never prune via `Comparator` A while testing target equality with a different relation without a proof.
 
-Đối với các ô có giá trị rất lớn hoặc là chuỗi dài, một lần so sánh có thể không còn O(1) theo mô hình chi phí bit/ký tự. Khi ấy công thức số lượt so sánh vẫn đúng, nhưng thời gian phải nhân hoặc cộng thêm chi phí xử lý khóa.
+For cells with huge numbers or long strings, a single comparison may no longer be O(1) under bit/character cost models. The comparison count formulas stay valid, yet runtime must multiply or add the key-comparison cost.
 
-## 9. Vì sao chiến lược sai có thể bỏ lỡ phần tử?
+## 9. Why can the wrong strategy miss elements?
 
-### 9.1. Dùng binary search toàn cục trên ma trận chỉ có hàng/cột tăng
+### 9.1. Using global binary search on a matrix sorted only by rows/columns
 
-Ma trận:
+Matrix:
 
 ~~~text
 1  4  7
@@ -581,11 +581,11 @@ Ma trận:
 3  6  9
 ~~~
 
-là hợp lệ khi mỗi hàng và cột không giảm. Nhưng dãy row-major `[1,4,7,2,5,8,3,6,9]` không tăng. Khi target=2, binary search trên dãy ảo có thể bỏ qua vị trí có 2; cụ thể lower bound chuẩn với target = 2 trả chỉ số k = 1, trỏ tới giá trị 4 ở ô (0,1) chứ không phải giá trị 2 ở (1,0), nên báo “không thấy” nếu chỉ kiểm tra ô đó. Lỗi nằm ở **tiền điều kiện không thỏa**, không phải ở phép chia `k/n`.
+satisfies nondecreasing rows and columns. Yet the row-major sequence `[1,4,7,2,5,8,3,6,9]` is not ascending. For `target=2`, virtual-array binary search can skip over `2`; specifically, standard lower bound for `target = 2` returns `k = 1`, pointing to `4` at `(0,1)` rather than `2` at `(1,0)`, thus reporting "not found" when checking only that cell. The bug lies in the **unmet precondition**, not in `k/n`.
 
-### 9.2. Dùng staircase khi chỉ từng hàng tăng
+### 9.2. Using staircase when only rows are sorted
 
-Ma trận:
+Matrix:
 
 ~~~text
 1  4  9  13
@@ -593,84 +593,84 @@ Ma trận:
 -5  0  7  20
 ~~~
 
-có mỗi hàng tăng nhưng cột đầu không tăng. Tại một góc, phép suy luận loại trừ một cột dựa trên việc “những ô phía dưới đều lớn hơn ô hiện tại” có thể sai. Ví dụ nếu target `8`, tại `(0,3)=13` có thể sang trái, nhưng việc bỏ các cột ở những bước khác không được bảo đảm đúng do cột không có trật tự. **Không sử dụng staircase** nếu chỉ đề cho sorted rows.
+has ascending rows, but its first column is not ascending. At a corner, concluding a column can be eliminated because "everything below is larger than the current cell" can fail. For example, with target `8`, at `(0,3)=13` moving left works, yet eliminating columns at other steps is unsound because columns are unordered. **Do not use staircase** if only sorted rows are given.
 
-### 9.3. Chỉ kiểm tra đường chéo hoặc hình dáng giá trị
+### 9.3. Checking only the diagonal or overall value shape
 
-Một ma trận có góc trên trái là nhỏ nhất và góc dưới phải là lớn nhất **không đủ** để suy ra mỗi hàng/cột đều tăng. Không thể chỉ dựa vào bốn góc hoặc một vài ví dụ minh họa rồi khẳng định tính đơn điệu của mọi hàng/cột. Bất biến phải được đề bài quy định hoặc được kiểm tra một cách hợp lệ.
+A matrix whose top-left corner is minimum and bottom-right corner is maximum is **insufficient** to imply every row/column is sorted. Never infer row/column monotonicity from four corners or a handful of examples. The invariant must be guaranteed by the specification or validly verified.
 
-## 10. Phân tích thêm: nhiều truy vấn, cập nhật và hình dáng ma trận
+## 10. Further analysis: multiple queries, updates, and matrix shape
 
-Nếu có `q` truy vấn độc lập trên cùng một ma trận **không thay đổi**, không cần xây dựng cấu trúc mới cho các cách tìm kiếm ở trên:
+If there are `q` independent queries on the same **unmodified** matrix, no new data structure is needed for the searches above:
 
-- Ma trận row-major đã sắp xếp: **O(q log(mn+1))** thời gian cho q lần binary search.
-- Ma trận có hàng/cột không giảm: **O(q(m+n))** thời gian cho q lần staircase.
-- Ma trận chỉ có từng hàng không giảm: **O(qm log(n+1))** trong trường hợp xấu cho q lần tìm nhị phân theo từng hàng.
+- Row-major sorted matrix: **O(q log(mn+1))** time for `q` binary searches.
+- Row/column nondecreasing matrix: **O(q(m+n))** time for `q` staircase searches.
+- Row-only nondecreasing matrix: **O(qm log(n+1))** worst-case time for `q` per-row binary searches.
 
-Các kết quả đó bỏ qua chi phí **đọc đầu vào** O(mn), xây dựng ma trận và xuất q đáp án. Nếu tính tất cả từ đầu, cộng các chi phí tương ứng.
+These exclude the O(mn) cost of **reading the input**, building the matrix, and outputting `q` answers. If accounting end-to-end, include those costs.
 
-Nếu số truy vấn rất lớn hoặc bài có dạng hỏi khác (đếm số phần tử ≤ x, tìm k phần tử nhỏ nhất, tọa độ đầu tiên, thay đổi giá trị...), có thể cân nhắc phương pháp tiền xử lý, chỉ mục hoặc khai thác cấu trúc đặc biệt. Nhưng không nên tạo một cấu trúc bổ sung chỉ vì một truy vấn đơn giản.
+If `q` is very large or the problem asks different questions (counting elements `≤ x`, finding `k` smallest elements, first coordinate, updating values...), consider preprocessing, indexing, or exploiting special structure. Avoid building extra structures for just a single simple query.
 
-**Khi cập nhật một ô:** thay đổi `a[r][c]` có thể phá thứ tự hàng, cột hoặc row-major. Sau cập nhật, không thể tiếp tục dùng thuật toán dựa trên thứ tự nếu không chứng minh rằng tính chất đó vẫn được giữ. Ví dụ thay một phần tử giữa hàng bằng giá trị quá lớn có thể khiến chính hàng không còn không giảm; thay giá trị cuối hàng lên trên đầu hàng tiếp theo có thể phá điều kiện row-major dù các hàng riêng lẻ vẫn được sắp xếp.
+**When updating a cell:** modifying `a[r][c]` can break row, column, or row-major order. After an update, order-based algorithms cannot continue unless you prove the property still holds. For example, replacing a mid-row element with a huge number breaks row sortedness; moving a row-end value above the next row's start breaks row-major order even if individual rows stay sorted.
 
-**Ma trận rất dẹt hoặc rất cao:** với `m=1`, tìm nhị phân trên một hàng là O(log n); staircase từ góc có thể tốn O(n). Với `n=1`, tìm nhị phân toàn cục cho dãy một cột đã sắp xếp row-major là O(log m), trong khi staircase có thể tốn O(m). Vì vậy nên chọn phương pháp tận dụng **bảo đảm mạnh nhất thực sự có** và phù hợp với kích thước hai chiều.
+**Very flat or very tall matrices:** with `m=1`, binary search on one row is O(log n), whereas staircase from a corner can take O(n). With `n=1`, global binary search on a single row-major sorted column is O(log m), whereas staircase can take O(m). Always pick the method matching the **strongest guarantee actually present** and suited to both dimensions.
 
-## 11. Kiểm thử biên và bộ thử phản ví dụ
+## 11. Boundary tests and counterexample test suite
 
-| Tình huống | Dữ liệu | Kết quả / điều kiện cần kiểm tra |
+| Case | Data | Expected result / check |
 |---|---|---|
-| Không có hàng | `new int[0][0]` | Không tìm thấy, không đọc `a[0]` |
-| Có hàng nhưng 0 cột | `new int[3][0]` | Không tìm thấy, tránh chia cho 0 |
-| Một ô khớp | `[[5]]`, target 5 | `(0,0)` |
-| Một ô không khớp | `[[5]]`, target 6 | `(-1,-1)` |
-| Một hàng đã sắp xếp | `[[1,3,5,9]]`, target 5 | `(0,2)`; binary search hợp lệ |
-| Một cột đã sắp xếp | `[[1],[4],[7]]`, target 4 | `(1,0)` |
-| Mảng có số âm và 0 | `[[-5,-1,0],[3,4,9]]` | So sánh nguyên thông thường |
-| Trùng lặp row-major | `[[1,2,2],[2,2,4]]`, target 2 | Lower bound trả `(0,1)` |
-| Hàng/cột không giảm nhưng không row-major | `[[1,4,7],[2,5,8],[3,6,9]]` | Chỉ staircase hoặc tìm từng hàng được bảo đảm |
-| Chỉ từng hàng tăng | `[[1,4,9,13],[2,3,8,11],[-5,0,7,20]]` | Tìm từng hàng, không dùng staircase/binary toàn cục |
-| Không có target, nhỏ hơn toàn ma trận | Ma trận tăng bất kỳ, target rất nhỏ | Trả không tìm thấy và không đọc ngoài biên |
-| Không có target, lớn hơn toàn ma trận | Ma trận tăng bất kỳ, target rất lớn | Trả không tìm thấy |
-| Target nằm ở góc | Ma trận có hàng/cột tăng, target ở góc trên phải | Staircase có thể trả ngay bước đầu |
-| Ma trận có các hàng khác chiều dài | `[[1,3],[2],[4,6,8]]` | Không thỏa hợp đồng chữ nhật cho staircase/binary ảo |
-| Kích thước khiến `m*n` vượt `int` | Ma trận lý thuyết lớn | Dùng phép nhân ép `long` trước |
+| Zero rows | `new int[0][0]` | Not found, do not read `a[0]` |
+| Rows present, zero columns | `new int[3][0]` | Not found, avoid division by 0 |
+| Single matching cell | `[[5]]`, target 5 | `(0,0)` |
+| Single non-matching cell | `[[5]]`, target 6 | `(-1,-1)` |
+| One sorted row | `[[1,3,5,9]]`, target 5 | `(0,2)`; binary search valid |
+| One sorted column | `[[1],[4],[7]]`, target 4 | `(1,0)` |
+| Negative numbers and 0 | `[[-5,-1,0],[3,4,9]]` | Standard integer comparison |
+| Row-major duplicates | `[[1,2,2],[2,2,4]]`, target 2 | Lower bound returns `(0,1)` |
+| Row/col nondecreasing, not row-major | `[[1,4,7],[2,5,8],[3,6,9]]` | Only staircase or per-row search guaranteed |
+| Only rows ascending | `[[1,4,9,13],[2,3,8,11],[-5,0,7,20]]` | Per-row search; no staircase or global binary |
+| Absent target, smaller than entire matrix | Any sorted matrix, tiny target | Returns not found without out-of-bounds reads |
+| Absent target, larger than entire matrix | Any sorted matrix, huge target | Returns not found |
+| Target at corner | Row/col ascending matrix, target at top-right | Staircase can return on step 1 |
+| Matrix with uneven row lengths | `[[1,3],[2],[4,6,8]]` | Violates rectangular contract for staircase/virtual binary |
+| Dimensions where `m*n` overflows `int` | Large theoretical matrix | Cast to `long` before multiplying |
 
-**Kiểm thử theo tính chất (property-based idea):** với các ma trận nhỏ, hãy dùng quét toàn bộ làm lời giải tham chiếu cho bài toán **tồn tại**. Sinh dữ liệu thỏa từng bảo đảm thứ tự, chạy thuật toán tương ứng với nhiều target (trong và ngoài tập giá trị). Nếu thuật toán trả tọa độ, xác nhận tọa độ nằm trong giới hạn và ô đó bằng target; nếu trả không tìm thấy, xác nhận quét toàn bộ cũng không tìm thấy. Với lower bound, kiểm tra thêm không có tọa độ khớp nào đứng trước nó theo row-major.
+**Property-based testing idea:** on small matrices, use a full scan as a reference oracle for **existence**. Generate inputs meeting each ordering guarantee and run the matching algorithm across many targets (present and absent). If a coordinate is returned, verify it is within bounds and equals `target`; if not found is returned, verify the full scan also misses it. For lower bound, also check that no matching coordinate precedes it in row-major order.
 
-Cách sinh ma trận kiểm thử cần giữ đúng bất biến:
+Test-matrix generators should preserve exact invariants:
 
-- **Chỉ hàng tăng:** sinh độc lập từng hàng rồi sắp xếp riêng; cố ý tạo cột không tăng để bắt lỗi giả định quá mạnh.
-- **Hàng và cột tăng:** có thể tạo mỗi ô không nhỏ hơn ô trên và ô trái, thêm bước tăng không âm; cố ý tạo ví dụ không row-major.
-- **Row-major tăng:** sinh dãy tăng không giảm rồi phân phối liên tiếp vào từng hàng.
+- **Rows only sorted:** generate and sort each row independently; intentionally make columns non-monotonic to catch overly strong assumptions.
+- **Rows and columns sorted:** generate each cell at least the max of top and left neighbors plus a nonnegative delta; intentionally create non-row-major cases.
+- **Row-major sorted:** generate one nondecreasing sequence and distribute it row by row.
 
-Nếu dùng ma trận **sai tiền điều kiện** để kiểm thử thuật toán đã tuyên bố chỉ nhận ma trận đã sắp xếp, đó là phép kiểm thử hợp đồng đầu vào, không phải phản chứng tính đúng của thuật toán trên miền hợp lệ. Tuy nhiên, phản ví dụ sai tiền điều kiện rất hữu ích để hiểu tại sao không được chọn thuật toán đó.
+Testing an algorithm on a matrix **violating its preconditions** tests the input contract, not a counterexample disproving the algorithm on valid inputs. Nonetheless, precondition-violating counterexamples are great for showing why that algorithm must not be picked.
 
-## 12. Lỗi phổ biến và cách tránh
+## 12. Common pitfalls and how to avoid them
 
-1. **Đồng nhất “cả hàng và cột tăng” với “row-major tăng”.** Sự đảo thứ tự giữa cuối một hàng và đầu hàng tiếp theo khiến binary search toàn cục sai. Hãy kiểm tra điều kiện biên hàng nếu muốn áp dụng binary ảo.
-2. **Dùng staircase trên ma trận chỉ tăng theo hàng.** Khi thiếu tính tăng trong cột, phép loại cả cột không có chứng minh.
-3. **Bắt đầu sai góc rồi đi sai hướng.** Quy tắc trên-phải là `value>target → trái`, `value<target → xuống`; dưới-trái dùng `value>target → lên`, `value<target → phải`.
-4. **Nhầm chỉ số của dãy ảo.** Đúng là `r=k/n` và `c=k%n` với n là **số cột**, không phải số hàng.
-5. **Tràn số khi tính số ô.** `long total = m*n` vẫn có thể tràn int trước khi gán. Phải viết `(long)m*n`.
-6. **Bỏ qua ma trận rỗng.** Đọc `matrix[0]` khi không có hàng, hoặc chia cho n khi n=0, gây lỗi chạy.
-7. **Bỏ qua phần tử trùng.** Staircase trả một vị trí, không nhất thiết vị trí đầu tiên. Nếu cần đầu tiên theo row-major, dùng lower bound trên dữ liệu row-major hoặc tìm từng hàng đúng thứ tự.
-8. **Nhầm tìm thấy với lower bound.** Vị trí đầu tiên có giá trị ≥ target không bảo đảm bằng target; cần kiểm tra equality.
-9. **Dùng mảng Java bị lệch hàng.** `int[][]` không tự đảm bảo mọi hàng có cùng chiều dài. Kiểm tra/đặt hợp đồng rõ ràng.
-10. **Gộp chi phí xác minh cấu trúc vào cận tìm kiếm rồi vẫn báo O(log(mn)).** Nếu mỗi truy vấn quét toàn ma trận để kiểm tra sorted, toàn bộ một truy vấn đã có O(mn) bước.
-11. **Tự ý sắp xếp và quên tọa độ gốc.** Sau khi sắp xếp, vị trí phần tử có thể thay đổi; phải biết đề yêu cầu tọa độ trong ma trận nào.
-12. **Dùng khái niệm “tăng dần” mơ hồ.** Hãy xác định tăng nghiêm ngặt hay không giảm, vì phần tử trùng ảnh hưởng cách trả kết quả.
-13. **Tìm kiếm tuyến tính thay cho quy tắc loại trừ đã được chứng minh.** Quét toàn bộ vẫn đúng nhưng bỏ lỡ lợi thế khi ma trận có thứ tự; hãy đọc đặc tả để chọn cách nhanh hơn mà vẫn đúng.
+1. **Equating "rows and columns ascending" with "row-major ascending".** An order inversion between one row's end and the next row's start breaks global binary search. Verify the row-boundary condition before using virtual binary search.
+2. **Using staircase on a row-only sorted matrix.** Without column ordering, eliminating a column lacks proof.
+3. **Starting at the wrong corner or stepping the wrong way.** Top-right rules are `value>target → left`, `value<target → down`; bottom-left uses `value>target → up`, `value<target → right`.
+4. **Mixing up virtual-sequence indices.** Correctly use `r=k/n` and `c=k%n` where `n` is the **column count**, not row count.
+5. **Overflow when computing cell count.** `long total = m*n` still overflows `int` before assignment. Write `(long)m*n`.
+6. **Forgetting empty matrices.** Reading `matrix[0]` with 0 rows, or dividing by `n` when `n=0`, causes runtime errors.
+7. **Overlooking duplicates.** Staircase returns one position, not necessarily the first. For first row-major position, use lower bound on row-major data or search rows in order.
+8. **Confusing found with lower bound.** The first position `≥ target` is not guaranteed to equal `target`; check equality explicitly.
+9. **Passing jagged Java arrays.** `int[][]` does not automatically enforce uniform row lengths. Validate or document the contract clearly.
+10. **Folding structural verification into search and still claiming O(log(mn)).** If every query scans the whole matrix to verify sortedness, each query costs O(mn).
+11. **Sorting arbitrarily and forgetting original coordinates.** Sorting changes cell coordinates; stay clear on which matrix the coordinates belong to.
+12. **Using vague "ascending" terminology.** Clarify strictly increasing vs. nondecreasing, since duplicates affect return semantics.
+13. **Using linear search instead of a proven pruning rule.** Full scan stays right yet misses the speedup when the matrix is ordered; read the spec to choose a faster valid strategy.
 
-### Checklist giải bài
+### Problem-solving checklist
 
-- Ma trận có bao nhiêu hàng `m`, cột `n`, có chữ nhật và không null không?
-- Đề bài **bảo đảm** mỗi hàng tăng, cả hàng/cột tăng hay toàn bộ row-major tăng?
-- Cần một tọa độ bất kỳ, vị trí đầu tiên, số lần xuất hiện hay chỉ giá trị boolean?
-- Có phần tử trùng không, quy tắc so sánh có nhất quán với thứ tự không?
-- Khi loại bỏ một hàng/cột/nửa dãy ảo, bất biến nào chứng minh các ô bị loại không thể chứa đáp án?
-- Công thức ánh xạ `k/n`, `k%n` và điều kiện biên `low<high` đã đúng chưa?
-- Có xử lý `m=0`, `n=0`, một ô, không thấy target, target ở biên và phần tử trùng chưa?
-- `m*n` có tràn `int` không, có ép `long` trước khi nhân không?
-- Chi phí kiểm tra/sắp xếp đầu vào và nhiều truy vấn đã được tính riêng chưa?
+- How many rows `m` and columns `n` does the matrix have; is it rectangular and non-null?
+- Does the problem **guarantee** rows sorted, rows/columns sorted, or global row-major sorted?
+- Do you need any coordinate, the first coordinate, occurrence count, or just a boolean?
+- Are duplicates allowed, and is the comparison consistent with the ordering?
+- When discarding a row, column, or virtual half, what invariant proves discarded cells cannot contain the answer?
+- Are `k/n`, `k%n`, and boundary condition `low<high` correct?
+- Have you handled `m=0`, `n=0`, single cell, missing target, boundary target, and duplicates?
+- Can `m*n` overflow `int`, and is `(long)` cast before multiplying?
+- Are input validation/sorting and multiple-query costs accounted for separately?
 
-**Kết luận:** “Ma trận có thứ tự” không tự xác định một thuật toán. **Chỉ hàng tăng** cho phép tìm nhị phân từng hàng; **hàng và cột tăng** cho phép cắt tỉa từ góc trong O(m+n); **toàn bộ row-major tăng** mới cho phép tìm nhị phân trên dãy ảo trong O(log(mn)). Lựa chọn đúng đến từ **tiền điều kiện và bất biến loại trừ**, không đến từ hình thức hai chiều của dữ liệu.
+**Conclusion:** "An ordered matrix" does not uniquely determine one algorithm. **Sorted rows alone** allow per-row binary search; **sorted rows and columns** allow corner pruning in O(m+n); **global row-major order** allows virtual-index binary search in O(log(mn)). The right choice comes from **preconditions and elimination invariants**, not the 2D shape of the data.

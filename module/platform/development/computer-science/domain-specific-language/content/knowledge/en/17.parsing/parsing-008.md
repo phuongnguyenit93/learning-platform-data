@@ -1,16 +1,16 @@
-# Khôi phục sau lỗi
+# Error Recovery
 
-Trong quá trình phân tích cú pháp (parsing) một ngôn ngữ chuyên biệt miền (Domain-Specific Language, DSL), parser có thể gặp đầu vào không tuân theo ngữ pháp. Người viết có thể quên dấu `}`, thiếu toán hạng, đặt từ khóa sai vị trí hoặc nhập nhầm tên cấu trúc. Nếu parser dừng ngay tại lỗi đầu tiên, người dùng phải sửa từng lỗi rồi chạy phân tích lại nhiều lần. Điều này gây khó chịu, đặc biệt khi DSL được dùng trong IDE, trình soạn thảo cấu hình hoặc công cụ thiết kế mô hình.
+During the parsing of a Domain-Specific Language (DSL), a parser may encounter input that does not conform to the grammar. Authors might forget a closing `}`, omit an operand, place a keyword in the wrong position, or mistype a construct name. If the parser stops immediately at the first error, users have to fix errors one by one and re-run parsing repeatedly. This is frustrating, especially when the DSL is used in an IDE, configuration editor, or model design tool.
 
-**Khôi phục sau lỗi (error recovery)** là tập hợp kỹ thuật giúp parser tiếp tục phân tích sau khi phát hiện lỗi cú pháp, nhằm tìm thêm lỗi hoặc tạo ra một cấu trúc cú pháp một phần đủ hữu ích cho các bước tiếp theo. Khôi phục tốt giúp người dùng nhận được nhiều chẩn đoán có liên quan trong một lần phân tích, đồng thời giữ được vị trí và ngữ cảnh của những phần chương trình vẫn hợp lệ.
+**Error recovery** is the set of techniques that allow a parser to continue parsing after detecting a syntax error, in order to find additional errors or construct a partial syntactic structure useful enough for subsequent stages. Good recovery helps users receive multiple relevant diagnostics in a single parse pass while preserving the positions and context of program parts that remain valid.
 
-Khôi phục không có nghĩa là coi chương trình sai cú pháp như chương trình hợp lệ. Parser phải đánh dấu vùng lỗi, ghi nhận token bị thiếu hoặc thừa nếu có sửa chữa giả định, và tránh tạo ra kết quả khiến compiler hiểu nhầm rằng đầu vào đã hoàn toàn đúng. Một DSL có thể chấp nhận mô hình cú pháp một phần trong editor, nhưng bước build hoặc thực thi vẫn cần từ chối chương trình có lỗi nghiêm trọng.
+Recovery does not mean treating a syntactically invalid program as valid. The parser must mark erroneous regions, record missing or extra tokens if speculative repairs are made, and avoid producing output that tricks the compiler into thinking the input is completely correct. A DSL may accept a partial syntactic model in an editor, but the build or execution step must still reject programs with serious errors.
 
-## 1. Khôi phục sau lỗi là gì?
+## 1. What Is Error Recovery?
 
-Parser thường đọc token stream và áp dụng grammar để tạo parse tree hoặc AST. Khi token hiện tại không phù hợp với token hoặc production mà parser mong đợi, parser phát hiện lỗi cú pháp. **Khôi phục** là cách đưa parser trở lại một trạng thái mà nó có thể tiếp tục phân tích phần còn lại.
+A parser typically reads a token stream and applies a grammar to build a parse tree or AST. When the current token does not match the token or production the parser expects, the parser detects a syntax error. **Recovery** is how the parser brings itself back to a state where it can continue parsing the remainder of the input.
 
-Ví dụ, một DSL khai báo chính sách có đoạn:
+For example, a policy DSL snippet has:
 
 ```text
 policy giao_hang {
@@ -19,9 +19,9 @@ policy giao_hang {
     area = NOI_THANH
 ```
 
-Tệp thiếu dấu `}` đóng khối. Parser có thể phát hiện lỗi khi gặp EOF, báo rằng nó đang mong đợi `RBRACE`, sau đó tạo một token đóng khối giả định để hoàn tất cấu trúc một phần. Nhờ vậy, AST vẫn có thể chứa khai báo `policy` và các thành viên bên trong.
+The file is missing the closing `}` brace. The parser can detect the error upon reaching EOF, report that it was expecting `RBRACE`, and then synthesize a closing brace token to complete the partial structure. As a result, the AST can still contain the `policy` declaration and its inner members.
 
-Trong ví dụ khác:
+In another example:
 
 ```text
 base_fee = 30000 VND;
@@ -29,116 +29,116 @@ free_when tong_tien >= 500000 VND;
 area = NOI_THANH;
 ```
 
-Nếu grammar không dùng dấu chấm phẩy sau mỗi thành viên, parser có thể gặp dấu `;` không mong đợi. Nó có thể bỏ token đó và tiếp tục ở `free_when`, thay vì dừng cả tệp.
+If the grammar does not use semicolons after each member, the parser may encounter an unexpected `;`. It can skip that token and resume at `free_when` instead of aborting the whole file.
 
-### 1.1. Ba mục tiêu của khôi phục
+### 1.1. Three goals of recovery
 
-Khôi phục sau lỗi thường cân bằng ba mục tiêu:
+Error recovery typically balances three goals:
 
-- **Tiến triển:** Parser cần tiếp tục đọc đầu vào để tránh mắc kẹt tại cùng token.
-- **Định vị lỗi:** Parser cần chỉ ra vùng gây lỗi và giải thích token mong đợi hoặc cấu trúc bị vi phạm.
-- **Giữ cấu trúc hữu ích:** Những phần hợp lệ trước và sau lỗi nên được giữ để IDE, validator hoặc công cụ khác có thể tiếp tục làm việc.
+- **Progress:** The parser must keep advancing through input to avoid getting stuck on the same token.
+- **Error localization:** The parser must pinpoint the offending region and explain the expected token or violated rule.
+- **Preserving useful structure:** Valid portions before and after the error should be retained so IDEs, validators, or other tools can continue operating.
 
-Không có thuật toán nào luôn đạt cả ba mục tiêu hoàn hảo. Khôi phục quá mạnh có thể đoán sai ý định và tạo nhiều lỗi dây chuyền; khôi phục quá thận trọng có thể bỏ qua phần lớn tệp sau một lỗi nhỏ.
+No algorithm achieves all three goals perfectly in every case. Overly aggressive recovery can guess intent wrongly and generate cascading errors; overly cautious recovery can skip most of the file after a minor mistake.
 
-### 1.2. Khôi phục khác với sửa mã nguồn
+### 1.2. Recovery differs from editing source code
 
-Parser có thể giả định rằng một token bị thiếu hoặc thừa để tiếp tục phân tích, nhưng điều đó không nhất thiết có nghĩa nó đã sửa văn bản gốc. Ví dụ, parser có thể tạo một token `}` tổng hợp trong parse tree mà không chèn ký tự vào tệp.
+The parser may assume a token is missing or extra in order to continue parsing, but that does not mean it modified the original text. For instance, the parser can create a synthetic `}` token in the parse tree without inserting characters into the file.
 
-Việc áp dụng sửa đổi thật vào mã nguồn là một hành động riêng của IDE hoặc công cụ sửa lỗi. Nó cần sự đồng ý của người dùng hoặc một chính sách tự động sửa được xác định rõ. Phân biệt này giúp tránh việc parser âm thầm thay đổi nội dung mà người dùng đã viết.
+Applying real edits to source code is a separate action of the IDE or a quick-fix tool. It requires user confirmation or a clearly defined auto-fix policy. Keeping this distinction clear prevents the parser from silently altering text written by the user.
 
-## 2. Vòng đời xử lý lỗi cú pháp
+## 2. Syntax Error Handling Lifecycle
 
-Khôi phục là một phần của quy trình phân tích cú pháp. Một pipeline phổ biến có thể gồm các bước:
+Recovery is part of the parsing workflow. A common pipeline may include these steps:
 
-1. Lexer chuyển ký tự thành token và báo lỗi từ vựng nếu cần.
-2. Parser nhận token stream và áp dụng grammar.
-3. Khi token không phù hợp, parser tạo chẩn đoán cú pháp.
-4. Recovery strategy chọn cách đồng bộ hoặc sửa lỗi cục bộ.
-5. Parser tiếp tục phân tích phần còn lại.
-6. Parse tree hoặc AST đánh dấu các vùng lỗi và token tổng hợp.
-7. Các bước ngữ nghĩa quyết định phần nào có thể kiểm tra an toàn.
+1. The lexer turns characters into tokens and reports lexical errors if needed.
+2. The parser receives the token stream and applies the grammar.
+3. When a token does not fit, the parser creates a syntax diagnostic.
+4. The recovery strategy chooses how to synchronize or perform a local repair.
+5. The parser continues parsing the remaining input.
+6. The parse tree or AST marks erroneous regions and synthetic tokens.
+7. Semantic steps decide which parts can be checked safely.
 
 ```mermaid
 flowchart TD
-    A[Token stream] --> B[Parser áp dụng grammar]
-    B --> C{Token có phù hợp?}
-    C -->|Có| D[Tiếp tục parse]
-    C -->|Không| E[Phát hiện lỗi cú pháp]
-    E --> F[Tạo diagnostic]
-    F --> G[Chọn chiến lược recovery]
-    G --> H[Chèn, xóa hoặc đồng bộ token]
-    H --> I[Tạo node lỗi / cấu trúc một phần]
+    A[Token stream] --> B[Parser applies grammar]
+    B --> C{Does token match?}
+    C -->|Yes| D[Continue parsing]
+    C -->|No| E[Detect syntax error]
+    E --> F[Create diagnostic]
+    F --> G[Select recovery strategy]
+    G --> H[Insert, delete, or synchronize tokens]
+    H --> I[Build error node / partial structure]
     I --> D
-    D --> J[Parse tree hoặc AST]
+    D --> J[Parse tree or AST]
 ```
 
-Sơ đồ thể hiện luồng khái niệm. Một parser thực tế có thể thực hiện chẩn đoán, recovery và xây dựng node lỗi trong cùng một hàm hoặc thông qua các callback.
+The diagram shows the conceptual flow. An actual parser may perform diagnostics, recovery, and error-node construction within the same function or via callbacks.
 
-### 2.1. Phát hiện lỗi
+### 2.1. Error detection
 
-Lỗi được phát hiện khi parser không thể áp dụng production phù hợp với token hiện tại, hoặc khi kết thúc một production nhưng token tiếp theo không thuộc tập token hợp lệ.
+An error is detected when the parser cannot apply a matching production for the current token, or when finishing a production leaves the next token outside the valid token set.
 
-Parser có thể biết token mong đợi từ grammar, tập FIRST/FOLLOW, trạng thái automaton hoặc lookahead. Chất lượng thông báo phụ thuộc việc parser giữ được thông tin về ngữ cảnh và các lựa chọn cú pháp có thể có.
+The parser can know expected tokens from the grammar, FIRST/FOLLOW sets, automaton states, or lookahead. Message quality depends on whether the parser preserves context and possible syntactic alternatives.
 
-### 2.2. Báo lỗi
+### 2.2. Error reporting
 
-Chẩn đoán nên được tạo tại nơi parser có đủ thông tin để mô tả lỗi. Một chẩn đoán cần vị trí nguồn, token thực tế, token hoặc cấu trúc mong đợi và ngữ cảnh cú pháp đang được phân tích.
+A diagnostic should be created where the parser has enough context to describe the mistake. A diagnostic needs the source position, actual token, expected token or construct, and the syntactic context currently being parsed.
 
-### 2.3. Chọn cách khôi phục
+### 2.3. Choosing a recovery method
 
-Parser có thể sửa một lỗi cục bộ bằng cách chèn hoặc xóa token, bỏ qua token đến một điểm đồng bộ, hoặc sử dụng production lỗi được thiết kế trước. Chiến lược phù hợp phụ thuộc loại lỗi và vị trí trong grammar.
+The parser can repair a local mistake by inserting or deleting a token, skipping tokens until a synchronization point, or using pre-designed error productions. The right strategy depends on the error kind and its position in the grammar.
 
-### 2.4. Tiếp tục có kiểm soát
+### 2.4. Controlled continuation
 
-Sau recovery, parser cần bảo đảm đã tiêu thụ token, thay đổi trạng thái hoặc chuyển sang một ngữ cảnh mới. Nếu không, parser có thể lặp vô hạn tại cùng vị trí. Cần có điều kiện dừng và giới hạn để xử lý các trường hợp đầu vào hỏng nặng.
+After recovery, the parser must ensure it consumed a token, changed state, or moved into a new context. Otherwise, the parser can loop infinitely at the same position. Termination conditions and bounds are needed to handle severely corrupted inputs.
 
-## 3. Các loại lỗi liên quan đến parsing
+## 3. Types of Errors Related to Parsing
 
-Không phải lỗi nào xuất hiện trong lúc phân tích DSL cũng là lỗi cú pháp. Việc phân loại giúp chọn đúng thành phần xử lý.
+Not every error encountered while analyzing a DSL is a syntax error. Categorizing them helps assign the right component to handle each.
 
-| Loại lỗi | Ví dụ | Thành phần thường xử lý |
+| Error type | Example | Typical handling component |
 |---|---|---|
-| Lỗi từ vựng | Chuỗi không đóng dấu nháy, ký tự không hợp lệ | Lexer |
-| Lỗi cú pháp | Thiếu `}`, đặt `ELSE` sai vị trí | Parser |
-| Lỗi phân giải tên | Dùng biến chưa khai báo | Name resolver |
-| Lỗi kiểu | Cộng `Money` với `Date` | Type checker |
-| Lỗi ràng buộc miền | Khối lượng âm khi miền yêu cầu dương | Domain validator |
-| Lỗi thực thi | Chia cho 0 khi chạy | Runtime |
+| Lexical error | Unclosed string literal, invalid character | Lexer |
+| Syntax error | Missing `}`, `ELSE` in wrong position | Parser |
+| Name resolution error | Using an undeclared variable | Name resolver |
+| Type error | Adding `Money` and `Date` | Type checker |
+| Domain constraint error | Negative weight when domain requires positive | Domain validator |
+| Runtime error | Division by zero at execution | Runtime |
 
-Khôi phục parser tập trung vào cấu trúc cú pháp. Lexer có thể có cơ chế phục hồi riêng, ví dụ bỏ qua ký tự không hợp lệ và tiếp tục lexing, nhưng parser cần nhận được thông tin về lỗi đó để không coi token stream là hoàn toàn đáng tin cậy.
+Parser recovery focuses on syntactic structure. The lexer may have its own recovery mechanism, such as skipping invalid characters and continuing lexing, yet the parser must be informed of those errors so it does not treat the token stream as completely reliable.
 
-### 3.1. Lỗi từ vựng ảnh hưởng đến parser
+### 3.1. Lexical errors affecting the parser
 
-Nếu lexer không nhận diện được một đoạn ký tự, nó có thể phát chẩn đoán và bỏ qua ký tự, tạo token lỗi hoặc dừng lexing. Nếu lexer bỏ qua ký tự mà không ghi nhận lỗi, parser có thể thấy một dãy token có vẻ hợp lệ nhưng thiếu dữ liệu quan trọng.
+If the lexer cannot recognize a character sequence, it can emit a diagnostic and skip characters, emit an error token, or stop lexing. If the lexer skips characters without recording an error, the parser may see a token sequence that looks valid yet lacks critical data.
 
-Ví dụ:
+Example:
 
 ```text
 name = "Lan
 ```
 
-Nếu chuỗi không có dấu nháy đóng, lexer cần báo lỗi tại vị trí bắt đầu chuỗi. Parser có thể tiếp tục với token lỗi hoặc token tổng hợp tùy thiết kế, nhưng không nên che mất lỗi từ vựng ban đầu.
+If the string lacks a closing quote, the lexer must report an error at the start of the string. The parser can continue with an error token or synthetic token depending on design, but must not hide the original lexical error.
 
-### 3.2. Lỗi cú pháp cục bộ và lỗi cấu trúc lớn
+### 3.2. Local syntax errors vs. major structural errors
 
-Thiếu dấu phẩy trong danh sách thường là lỗi cục bộ. Thiếu dấu ngoặc khối có thể làm parser mất ranh giới giữa nhiều khai báo và gây lỗi dây chuyền. Recovery nên cân nhắc mức độ ảnh hưởng của lỗi đến cấu trúc phía sau.
+A missing comma in a list is usually a local error. A missing block brace can cause the parser to lose boundaries across multiple declarations and trigger cascading errors. Recovery should weigh how severely an error affects subsequent structure.
 
-## 4. Tập đồng bộ (synchronization set)
+## 4. Synchronization Sets
 
-Một kỹ thuật cơ bản là bỏ qua token cho đến khi gặp một token có khả năng đánh dấu điểm bắt đầu hoặc ranh giới của cấu trúc hợp lệ. Những token này tạo thành **tập đồng bộ (synchronization set)**.
+A basic technique is skipping tokens until encountering a token likely to mark the start or boundary of a valid construct. These tokens form a **synchronization set**.
 
-Ví dụ, trong DSL có các khai báo kết thúc bằng dấu `;` và khối được đóng bằng `}`, parser có thể đồng bộ tại:
+For instance, in a DSL with declarations ending in `;` and blocks closed by `}`, the parser can synchronize at:
 
 ```text
 ;   }   EOF
 ```
 
-Khi gặp lỗi trong một khai báo, parser bỏ qua token cho đến khi gặp một trong các dấu mốc này, rồi tiếp tục ở cấu trúc kế tiếp.
+When an error occurs inside a declaration, the parser skips tokens until hitting one of these landmarks, then resumes at the next construct.
 
-### 4.1. Đồng bộ theo dấu kết thúc câu lệnh
+### 4.1. Synchronizing at statement terminators
 
-Với DSL dạng câu lệnh:
+For a statement-based DSL:
 
 ```text
 set quota = 10;
@@ -146,31 +146,31 @@ set timeout = 30;
 set retries = 3;
 ```
 
-Nếu câu lệnh thứ hai sai cú pháp, dấu `;` có thể là điểm đồng bộ để parser bắt đầu câu lệnh thứ ba.
+If the second statement has a syntax error, `;` can act as a synchronization point for the parser to begin the third statement.
 
-### 4.2. Đồng bộ theo dấu đóng khối
+### 4.2. Synchronizing at block closers
 
-Trong cấu trúc lồng nhau, `}` thường là điểm đồng bộ quan trọng. Nếu một thành viên bên trong khối bị lỗi, parser có thể bỏ qua đến `;` hoặc `}` để tránh nuốt mất phần còn lại của khối.
+In nested structures, `}` is often an important synchronization point. If a member inside a block has an error, the parser can skip to `;` or `}` to avoid swallowing the rest of the block.
 
-Tuy nhiên, `}` cũng có thể đóng một khối lồng sâu hơn. Parser cần biết ngữ cảnh hiện tại để không đồng bộ nhầm vào dấu đóng thuộc cấp khác.
+However, `}` can also close a deeper nested block. The parser must track its current context so it does not synchronize prematurely onto a closing brace from another nesting level.
 
-### 4.3. Đồng bộ theo từ khóa bắt đầu cấu trúc
+### 4.3. Synchronizing at construct-opening keywords
 
-DSL có thể dùng từ khóa như `policy`, `resource`, `rule`, `function` để bắt đầu khai báo. Khi lỗi xảy ra ở cấp tệp, các từ khóa này có thể là điểm đồng bộ phù hợp.
+A DSL may use keywords like `policy`, `resource`, `rule`, or `function` to start declarations. When an error occurs at file scope, these keywords make suitable synchronization points.
 
-Ví dụ, nếu một khai báo `policy` bị hỏng, parser có thể bỏ phần còn lại đến khi gặp `policy` tiếp theo hoặc EOF. Cách này giúp giữ được các khai báo độc lập ở phía sau.
+For example, if a `policy` declaration is malformed, the parser can skip the remainder until the next `policy` or EOF. This preserves independent declarations that follow.
 
-### 4.4. Đồng bộ theo ngữ cảnh grammar
+### 4.4. Grammar-context synchronization
 
-Không nên dùng một tập đồng bộ toàn cục cho mọi vị trí. Bên trong danh sách tham số, dấu phẩy hoặc `)` có thể là điểm đồng bộ; bên trong biểu thức, dấu `;`, `)` hoặc `}` có thể phù hợp; ở cấp tệp, từ khóa khai báo mới có thể hữu ích.
+Do not use a single global synchronization set everywhere. Inside a parameter list, comma or `)` can synchronize; inside an expression, `;`, `)`, or `}` may fit; at file level, new declaration keywords can be useful.
 
-Tập đồng bộ càng gắn với ngữ cảnh grammar thì parser càng ít có nguy cơ bỏ qua phần hợp lệ.
+The closer the synchronization set ties to grammar context, the less risk there is of skipping valid code.
 
-## 5. Panic-mode recovery
+## 5. Panic-Mode Recovery
 
-**Panic-mode recovery** là chiến lược đơn giản, phổ biến: khi gặp lỗi, parser bỏ qua token cho đến khi tìm được một token đồng bộ, sau đó tiếp tục phân tích.
+**Panic-mode recovery** is a simple, widely used strategy: upon encountering an error, the parser discards tokens until finding a synchronization token, then resumes parsing.
 
-Ví dụ:
+Example:
 
 ```text
 policy giao_hang {
@@ -180,11 +180,11 @@ policy giao_hang {
 }
 ```
 
-Trong `free_when >= 500000 VND`, biểu thức thiếu toán hạng trái. Parser có thể bỏ qua phần lỗi đến dấu xuống dòng hoặc ranh giới thành viên tiếp theo, rồi tiếp tục phân tích `area = NOI_THANH`.
+In `free_when >= 500000 VND`, the expression lacks a left operand. The parser can skip the broken part up to the newline or next member boundary, then continue parsing `area = NOI_THANH`.
 
-### 5.1. Các bước cơ bản
+### 5.1. Basic steps
 
-Một thuật toán panic-mode giản lược:
+A simplified panic-mode algorithm:
 
 ```text
 function recover(syncSet):
@@ -197,42 +197,42 @@ function recover(syncSet):
     return toParser
 ```
 
-Đây là pseudocode. Parser thực tế cần xem xét token đồng bộ có nên được tiêu thụ hay để lại cho production bên ngoài xử lý.
+This is pseudocode. A real parser must decide whether the synchronization token itself should be consumed or left for an enclosing production to handle.
 
-### 5.2. Ưu điểm
+### 5.2. Advantages
 
-- Dễ triển khai và dễ hiểu.
-- Có thể phục hồi sau lỗi lớn mà không cần đoán chính xác token bị thiếu.
-- Tránh một số lỗi dây chuyền bằng cách bỏ qua cả vùng không thể phân tích.
-- Phù hợp với parser cần báo nhiều lỗi trong một lần.
+- Easy to implement and understand.
+- Can recover from major errors without guessing the exact missing token.
+- Avoids some cascading errors by skipping unparseable regions.
+- Fits parsers that need to report multiple errors in one pass.
 
-### 5.3. Hạn chế
+### 5.3. Limitations
 
-- Có thể bỏ qua nhiều token hợp lệ.
-- Có thể mất cả một khai báo hoặc biểu thức chỉ vì một lỗi nhỏ.
-- Chất lượng phụ thuộc vào tập đồng bộ.
-- Nếu tập đồng bộ quá rộng, parser có thể tiếp tục ở vị trí không phù hợp.
+- Can discard many valid tokens.
+- Can lose an entire declaration or expression over a minor typo.
+- Quality depends heavily on the synchronization set.
+- If the synchronization set is too broad, the parser can resume at an unsuitable position.
 
-### 5.4. Chọn điểm đồng bộ
+### 5.4. Choosing synchronization points
 
-Một số điểm đồng bộ thường gặp:
+Some common synchronization points:
 
-| Ngữ cảnh | Token đồng bộ có thể dùng |
+| Context | Usable synchronization tokens |
 |---|---|
-| Danh sách tham số | `,`, `)`, EOF |
-| Danh sách phần tử | `,`, `]`, EOF |
-| Khối câu lệnh | `;`, `}`, EOF |
-| Khai báo thành viên | Từ khóa thành viên, `}`, EOF |
-| Cấp tệp | Từ khóa khai báo, EOF |
-| Biểu thức trong ngoặc | `)`, `;`, `}`, EOF |
+| Parameter list | `,`, `)`, EOF |
+| Element list | `,`, `]`, EOF |
+| Statement block | `;`, `}`, EOF |
+| Member declaration | Member keywords, `}`, EOF |
+| File level | Declaration keywords, EOF |
+| Parenthesized expression | `)`, `;`, `}`, EOF |
 
-Các tập này chỉ là ví dụ. Grammar cụ thể phải xác định điểm đồng bộ dựa trên FIRST/FOLLOW và cấu trúc lồng nhau.
+These sets are only examples. A specific grammar must determine synchronization points from FIRST/FOLLOW sets and nesting structure.
 
-## 6. Phrase-level recovery
+## 6. Phrase-Level Recovery
 
-**Phrase-level recovery** cố gắng sửa một lỗi nhỏ ngay tại vị trí phát hiện thay vì bỏ qua cả vùng token. Parser có thể chèn, xóa hoặc thay thế một token để tiếp tục.
+**Phrase-level recovery** tries to repair a small mistake right where it is detected instead of skipping a whole span of tokens. The parser can insert, delete, or replace a token to continue.
 
-Ví dụ, người viết quên dấu `)`:
+For example, the author forgets `)`:
 
 ```text
 check(total >= 500000 VND {
@@ -240,13 +240,13 @@ check(total >= 500000 VND {
 }
 ```
 
-Nếu parser đang mong đợi `)` nhưng thấy `{`, nó có thể giả định dấu `)` bị thiếu, chèn một token `)` tổng hợp rồi tiếp tục phân tích khối.
+If the parser expects `)` yet sees `{`, it can assume `)` is missing, insert a synthetic `)` token, and continue parsing the block.
 
-### 6.1. Chèn token giả định
+### 6.1. Inserting a speculative token
 
-Nếu token hiện tại có vẻ hợp lệ trong ngữ cảnh sau token đang thiếu, parser có thể chèn token mong đợi mà không tiêu thụ token hiện tại.
+If the current token looks valid in the context immediately following a missing token, the parser can insert the expected token without consuming the current token.
 
-Ví dụ:
+Example:
 
 ```text
 policy giao_hang {
@@ -254,107 +254,107 @@ policy giao_hang {
     area = NOI_THANH
 ```
 
-Khi gặp EOF mà đang mong `}`, parser có thể chèn `}` tổng hợp để hoàn tất cấu trúc.
+Upon reaching EOF while expecting `}`, the parser can insert a synthetic `}` to complete the construct.
 
-### 6.2. Xóa token thừa
+### 6.2. Deleting an extra token
 
-Nếu token hiện tại không mong đợi nhưng token kế tiếp phù hợp, parser có thể xóa token hiện tại khỏi quá trình phân tích.
+If the current token is unexpected while the following token fits, the parser can drop the current token from parsing.
 
-Ví dụ:
+Example:
 
 ```text
 base_fee = = 30000 VND
 ```
 
-Nếu grammar mong `ASSIGN NUMBER` và token thứ hai là `=`, parser có thể giả định dấu `=` đầu tiên là thừa hoặc token thứ hai là thừa, tùy ngữ cảnh và thuật toán. Cần tránh xóa tùy tiện khi có nhiều cách hiểu.
+If the grammar expects `ASSIGN NUMBER` and the second token is `=`, the parser can treat the first `=` or the second token as redundant depending on context and algorithm. Avoid deleting tokens arbitrarily when multiple interpretations exist.
 
-### 6.3. Thay thế token
+### 6.3. Replacing a token
 
-Thay thế có thể được xem như kết hợp xóa token hiện tại và chèn token mong đợi. Một số parser không thực hiện thao tác thay thế trực tiếp mà biểu diễn nó qua hai bước.
+Replacement can be viewed as deleting the current token and inserting the expected token. Some parsers do not implement direct replacement, instead expressing it in two steps.
 
-Ví dụ, nếu grammar cần `)` nhưng đầu vào có `]`, parser có thể báo token đóng không đúng loại. Tự thay `]` bằng `)` chỉ hợp lý khi ngữ cảnh rất rõ; nếu không, nên báo lỗi và dùng recovery rộng hơn.
+For example, if the grammar requires `)` but input has `]`, the parser can report the wrong closing delimiter kind. Silently swapping `]` for `)` is only sensible when context is unambiguous; otherwise, report the error and fall back to broader recovery.
 
-### 6.4. Giới hạn số token sửa
+### 6.4. Limiting the number of repaired tokens
 
-Parser nên giới hạn số thao tác sửa cục bộ cho mỗi lỗi. Nếu phải chèn hoặc xóa quá nhiều token, có thể đầu vào đã sai cấu trúc lớn và panic-mode sẽ an toàn hơn.
+Parsers should limit how many local repairs are attempted per error. If too many tokens must be inserted or deleted, the input likely has a larger structural error and panic-mode is safer.
 
-### 6.5. Ghi nhận token tổng hợp
+### 6.5. Recording synthetic tokens
 
-Token được chèn giả định nên có cờ hoặc metadata cho biết nó không tồn tại trong nguồn. Điều này giúp IDE không hiển thị token như thể người dùng đã viết và giúp chẩn đoán chỉ đúng nơi cần sửa.
+Speculatively inserted tokens should carry a flag or metadata showing they do not exist in the source text. This keeps IDEs from displaying the token as user-written and helps diagnostics point accurately to where a fix is needed.
 
-## 7. Dự đoán lỗi và lookahead
+## 7. Error Prediction and Lookahead
 
-Một số parser dùng lookahead để xem token tiếp theo trước khi quyết định sửa lỗi. Việc dự đoán giúp tránh phục hồi quá sớm.
+Some parsers use lookahead to inspect upcoming tokens before deciding how to repair an error. Prediction helps prevent premature recovery.
 
 ### 7.1. Single-token deletion
 
-Nếu token hiện tại không mong đợi nhưng token kế tiếp đúng với token mong đợi, parser có thể bỏ token hiện tại.
+If the current token is unexpected but the next token matches what is expected, the parser can discard the current token.
 
-Ví dụ, parser cần `IDENTIFIER` nhưng gặp `; IDENTIFIER`. Nếu dấu `;` không thể hợp lệ tại vị trí đó và token kế tiếp là identifier, có thể báo dấu `;` thừa rồi tiếp tục.
+For instance, the parser wants `IDENTIFIER` yet encounters `; IDENTIFIER`. If `;` cannot be valid at that spot and the next token is an identifier, it can report an extra `;` and continue.
 
 ### 7.2. Single-token insertion
 
-Nếu token hiện tại có thể hợp lệ sau một token đang thiếu, parser có thể chèn token mong đợi. Ví dụ, khi đang mong `)` và thấy `{`, có thể chèn `)` để bắt đầu khối.
+If the current token can validly follow a missing token, the parser can insert the expected token. For example, when expecting `)` and seeing `{`, insert `)` to start the block.
 
-### 7.3. Lookahead nhiều token
+### 7.3. Multi-token lookahead
 
-Với grammar phức tạp, parser có thể nhìn trước nhiều token để đánh giá phương án sửa nào ít phá vỡ cấu trúc hơn. Lookahead dài hơn có thể tăng chi phí và không bảo đảm tìm ra ý định của người viết.
+In complex grammars, the parser can look ahead several tokens to evaluate which repair disrupts the structure least. Deeper lookahead can raise cost and still does not guarantee recovering the author's true intent.
 
-### 7.4. Sửa tối thiểu không đồng nghĩa với sửa đúng ý định
+### 7.4. Minimal edit does not equal intended edit
 
-Một chỉnh sửa có số token thay đổi ít nhất chưa chắc là điều người viết muốn. Ví dụ `>` có thể bị nhập nhầm thành `>=`, nhưng parser không thể biết ý nghĩa nghiệp vụ nếu không có thêm ngữ cảnh. Recovery nên ưu tiên tiếp tục phân tích và báo lỗi; gợi ý sửa cần thể hiện là đề xuất, không phải sự thật chắc chắn.
+An edit changing the fewest tokens is not necessarily what the author meant. For example, `>` might be mistyped as `>=`, yet the parser cannot know business intent without broader context. Recovery should prioritize continuing parsing and reporting errors; fix suggestions should be presented as proposals, not certainties.
 
-## 8. Error productions và grammar dành cho lỗi
+## 8. Error Productions and Error Grammars
 
-Một số grammar định nghĩa trước những dạng sai phổ biến để parser nhận diện và đưa ra thông báo chuyên biệt. Cách này thường gọi là **error productions** hoặc error rules.
+Some grammars predefine common mistake patterns so the parser recognizes them and emits tailored messages. This technique is called **error productions** or error rules.
 
-Ví dụ, nếu DSL yêu cầu `=` giữa tên thuộc tính và giá trị, parser có thể có một nhánh nhận diện trường hợp thiếu dấu gán:
+For example, if a DSL requires `=` between a property name and value, the parser can include a branch recognizing a missing equals sign:
 
 ```ebnf
 Assignment
     = Identifier, "=", Expression
-    | Identifier, Expression        (* dạng lỗi: thiếu dấu = *)
+    | Identifier, Expression        (* error form: missing = *)
     ;
 ```
 
-Nhánh thứ hai không biểu diễn cú pháp hợp lệ của DSL; nó giúp parser nhận ra lỗi cụ thể và báo “thiếu dấu `=` sau tên thuộc tính”. Cú pháp error production phụ thuộc notation và parser generator.
+The second branch does not represent valid DSL syntax; it helps the parser recognize the specific error and report "missing `=` after property name". Error production syntax depends on the notation and parser generator.
 
-### 8.1. Lỗi phổ biến có thể dự đoán
+### 8.1. Predictable common errors
 
-Error production phù hợp với lỗi lặp lại và dễ nhận diện, chẳng hạn:
+Error productions work well for recurring, easily recognized mistakes such as:
 
-- Thiếu dấu phân cách giữa các phần tử.
-- Thiếu từ khóa bắt buộc.
-- Dùng sai cặp dấu ngoặc.
-- Viết nhầm thứ tự hai thành phần quen thuộc.
-- Bỏ quên một phần bắt buộc trong khai báo.
+- Missing delimiters between elements.
+- Missing required keywords.
+- Mismatched bracket pairs.
+- Swapping the order of two familiar components.
+- Omitting a mandatory clause in a declaration.
 
-### 8.2. Ưu điểm
+### 8.2. Advantages
 
-- Thông báo lỗi có thể cụ thể và gần với cách người dùng nghĩ.
-- Parser có thể phục hồi chính xác hơn so với bỏ qua token đến điểm đồng bộ.
-- Có thể giữ lại nhiều cấu trúc xung quanh vùng lỗi.
+- Error messages can be specific and aligned with how users think.
+- The parser can recover more accurately than skipping tokens to a synchronization point.
+- Preserves more surrounding structure near the error.
 
-### 8.3. Hạn chế
+### 8.3. Limitations
 
-- Grammar có thể phình to nếu thêm mọi dạng lỗi có thể xảy ra.
-- Error production có thể xung đột với production hợp lệ.
-- Cần đánh dấu rõ nhánh lỗi để không coi kết quả là chương trình hợp lệ.
-- Không thể bao phủ mọi cách người dùng có thể viết sai.
+- The grammar can bloat if every possible mistake is added.
+- Error productions can conflict with valid productions.
+- Error branches must be clearly marked so output is not treated as a valid program.
+- Cannot cover every way a user might write invalid syntax.
 
-### 8.4. Tách grammar hợp lệ và grammar lỗi
+### 8.4. Separating valid grammar from error grammar
 
-Trong một số kiến trúc, grammar hợp lệ được giữ gọn, còn các pattern lỗi được nhận diện trong recovery strategy hoặc một lớp chẩn đoán riêng. Cách tách này giúp tránh việc grammar chính trở thành danh sách dài các biến thể sai.
+In some architectures, the valid grammar stays concise while error patterns are detected in a recovery strategy or a separate diagnostic layer. This separation prevents the main grammar from turning into a long list of invalid variants.
 
-## 9. Error node và parse tree một phần
+## 9. Error Nodes and Partial Parse Trees
 
-Sau recovery, parser có thể tạo một cây cú pháp không hoàn chỉnh. Để biểu diễn vùng lỗi, hệ thống có thể dùng **error node**, **missing token node** hoặc metadata lỗi gắn với node hiện có.
+After recovery, the parser can produce an incomplete syntax tree. To represent erroneous regions, the system can use **error nodes**, **missing token nodes**, or error metadata attached to existing nodes.
 
-### 9.1. Error node
+### 9.1. Error nodes
 
-Error node biểu diễn một đoạn đầu vào không thể phân tích theo grammar. Node có thể chứa token nguồn, vị trí và thông tin chẩn đoán.
+An error node represents an input segment that could not be parsed according to the grammar. The node can hold source tokens, position, and diagnostic info.
 
-Ví dụ:
+Example:
 
 ```text
 PolicyDeclaration
@@ -365,45 +365,45 @@ PolicyDeclaration
     AreaDeclaration
 ```
 
-Parser giữ được hai thành viên hợp lệ và đánh dấu vùng ở giữa bị lỗi.
+The parser kept the two valid members and marked the middle region as erroneous.
 
-### 9.2. Missing token node
+### 9.2. Missing token nodes
 
-Nếu parser giả định một token bị thiếu, nó có thể tạo token tổng hợp và gắn cờ `synthetic` hoặc `missing`. Ví dụ node `RBRACE` được tạo tại EOF để đóng khối.
+If the parser assumes a token is missing, it can create a synthetic token flagged as `synthetic` or `missing`. For example, an `RBRACE` node synthesized at EOF to close a block.
 
-### 9.3. Unknown hoặc incomplete node
+### 9.3. Unknown or incomplete nodes
 
-Trong IDE, người dùng thường đang gõ dở. Parser có thể tạo node chưa hoàn chỉnh như `IncompleteExpression` hoặc `MissingIdentifier`, thay vì coi mọi trạng thái đang gõ là lỗi nghiêm trọng.
+In an IDE, users are often mid-typing. The parser can emit incomplete nodes like `IncompleteExpression` or `MissingIdentifier` rather than treating every mid-edit state as a fatal error.
 
-Node chưa hoàn chỉnh giúp autocomplete và outline vẫn hoạt động khi chương trình chưa hoàn tất.
+Incomplete nodes keep autocomplete and document outlines working before a program is finished.
 
-### 9.4. Giữ source span
+### 9.4. Preserving source spans
 
-Node lỗi cần giữ vị trí nguồn để editor tô sáng đúng vùng. Với token bị thiếu, vị trí có thể là điểm chèn giả định; với token thừa, vị trí bao phủ đoạn token thực tế.
+Error nodes must keep source locations so the editor highlights the right range. For a missing token, the position can be the speculative insertion point; for an extra token, the span covers the actual offending tokens.
 
-### 9.5. AST không nên che mất lỗi
+### 9.5. ASTs must not conceal errors
 
-Nếu AST chỉ chứa node hợp lệ và bỏ hết thông tin lỗi, bước sau có thể không biết rằng parser đã phục hồi. Nên giữ diagnostics hoặc trạng thái lỗi đi cùng kết quả parse để compiler quyết định có tiếp tục type checking, sinh mã hay thực thi hay không.
+If the AST contains only valid nodes and drops all error information, subsequent steps may not know the parser recovered from errors. Keep diagnostics or an error status alongside the parse result so the compiler can decide whether to proceed with type checking, code generation, or execution.
 
-## 10. Khôi phục trong parser LL và recursive descent
+## 10. Recovery in LL and Recursive Descent Parsers
 
-Parser LL hoặc recursive descent thường có cấu trúc hàm tương ứng với nonterminal trong grammar. Recovery có thể được triển khai tại mỗi hàm hoặc thông qua một bộ xử lý lỗi dùng chung.
+LL or recursive descent parsers typically mirror grammar nonterminals with functions. Recovery can be implemented per function or through a shared error handler.
 
-### 10.1. Đồng bộ theo FOLLOW set
+### 10.1. Synchronizing via FOLLOW sets
 
-Khi một production không thể hoàn tất, parser có thể bỏ token đến khi gặp một token thuộc FOLLOW set của production. FOLLOW set chứa token có thể xuất hiện sau cấu trúc hiện tại trong một derivation hợp lệ.
+When a production cannot finish, the parser can skip tokens until reaching a token in the production's FOLLOW set. The FOLLOW set holds tokens that can appear after the current construct in a valid derivation.
 
-Ví dụ, nếu parser đang đọc biểu thức bên trong ngoặc, `)` có thể nằm trong FOLLOW của biểu thức. Khi biểu thức sai, đồng bộ tại `)` giúp parser tiếp tục với phần bên ngoài.
+For example, if the parser is reading an expression inside parentheses, `)` may be in the expression's FOLLOW set. When the expression is malformed, synchronizing at `)` allows the parser to continue with the enclosing construct.
 
-### 10.2. FIRST set và lựa chọn production
+### 10.2. FIRST sets and production selection
 
-FIRST set giúp xác định token nào có thể bắt đầu một production. Nếu token hiện tại không thuộc FIRST của bất kỳ lựa chọn nào, parser cần báo lỗi và phục hồi.
+FIRST sets determine which tokens can begin a production. If the current token is not in the FIRST set of any alternative, the parser must report an error and recover.
 
-Trong parser dự đoán, FIRST/FOLLOW cũng hỗ trợ quyết định token nào nên được giữ lại để production bên ngoài tiếp tục.
+In predictive parsers, FIRST/FOLLOW also help decide which tokens to retain so outer productions can proceed.
 
-### 10.3. Hàm consume và match
+### 10.3. `consume` and `match` functions
 
-Một recursive descent parser thường có hàm `match(expectedToken)` để xác nhận token hiện tại. Nếu không khớp, hàm có thể gọi error handler.
+A recursive descent parser often has a `match(expectedToken)` function to verify the current token. If it does not match, the function can invoke the error handler.
 
 Pseudocode:
 
@@ -415,52 +415,52 @@ function match(expected):
     report(expected, current)
 
     if lookahead(2).type == expected:
-        discard(current)       // token thừa
+        discard(current)       // extra token
         return consume()
 
     if current can follow expected:
-        return synthetic(expected)  // token thiếu
+        return synthetic(expected)  // missing token
 
     synchronize(followSet(expected))
     return syntheticOrFailure(expected)
 ```
 
-Đây là mô tả khái niệm. Một parser thực tế cần phân biệt token được tiêu thụ, token tổng hợp và trạng thái lỗi để tránh làm sai vị trí token.
+This is a conceptual outline. An actual parser must distinguish consumed tokens, synthetic tokens, and error state to avoid misaligning token positions.
 
-### 10.4. Tránh vòng lặp không tiến triển
+### 10.4. Avoiding non-progressing loops
 
-Nếu một hàm parser trả về mà không tiêu thụ token và caller lại gọi chính nó ở cùng trạng thái, parser có thể lặp vô hạn. Mỗi nhánh recovery cần bảo đảm một trong các điều kiện:
+If a parser function returns without consuming a token and the caller invokes it again in the same state, the parser can loop infinitely. Every recovery branch must ensure one of these conditions:
 
-- Token stream đã tiến lên.
-- Parser đã thoát khỏi production hiện tại.
-- Trạng thái parser đã thay đổi theo cách bảo đảm lần gọi sau có thể tiến triển.
-- Parser đã kết thúc do EOF hoặc lỗi không thể phục hồi.
+- The token stream advanced.
+- The parser exited the current production.
+- Parser state changed in a way guaranteeing the next call makes progress.
+- The parser terminated due to EOF or an unrecoverable error.
 
-## 11. Khôi phục trong parser LR và parser sinh tự động
+## 11. Recovery in LR and Generated Parsers
 
-Parser LR thường được sinh từ grammar và sử dụng bảng trạng thái để quyết định shift, reduce hoặc error. Recovery có thể tận dụng trạng thái parser và các token được phép tiếp tục.
+LR parsers are typically generated from grammars and use state tables to decide shift, reduce, or error. Recovery can leverage parser states and tokens allowed to continue.
 
-### 11.1. Error token hoặc error symbol
+### 11.1. Error tokens or error symbols
 
-Một số parser generator hỗ trợ ký hiệu lỗi trong grammar. Khi gặp lỗi, parser có thể pop trạng thái stack cho đến khi tìm được trạng thái chấp nhận error symbol, sau đó bỏ token đến một điểm có thể tiếp tục.
+Some parser generators support an error symbol in the grammar. Upon hitting an error, the parser can pop stack states until finding a state accepting the error symbol, then discard tokens up to a point where parsing can continue.
 
-### 11.2. Bỏ trạng thái trên stack
+### 11.2. Popping states from the stack
 
-Parser có thể loại bỏ một số trạng thái hoặc symbol đã được parse để quay về ngữ cảnh hợp lệ gần nhất. Cách này có thể làm mất cấu trúc trước đó, nên cần tạo chẩn đoán và node lỗi phù hợp.
+The parser can pop some already-parsed states or symbols to return to the nearest valid context. This can discard prior structure, so appropriate diagnostics and error nodes must be emitted.
 
-### 11.3. Token đồng bộ
+### 11.3. Synchronization tokens
 
-Parser có thể bỏ token đầu vào đến khi gặp token có thể được xử lý ở trạng thái hiện tại. Việc chọn token đồng bộ cần dựa trên grammar và cấu trúc lồng nhau.
+The parser can skip input tokens until hitting a token valid in the current state. Selecting synchronization tokens should be guided by the grammar and nesting structure.
 
-### 11.4. Cơ chế của công cụ
+### 11.4. Tool-specific mechanisms
 
-Các parser generator như ANTLR, Bison hoặc JavaCC có cơ chế recovery riêng. Tên API, quy tắc và khả năng tùy chỉnh khác nhau theo công cụ và phiên bản. Khi triển khai DSL, cần dựa vào tài liệu của phiên bản đang sử dụng và kiểm thử hành vi thực tế thay vì giả định mọi công cụ có cùng thuật toán.
+Parser generators like ANTLR, Bison, or JavaCC each have their own recovery mechanisms. API names, rules, and customization hooks differ by tool and version. When implementing a DSL, consult the documentation for your exact tool version and test actual behavior rather than assuming all tools share the same algorithm.
 
-## 12. Ví dụ recovery trong ANTLR
+## 12. Recovery Example in ANTLR
 
-ANTLR cung cấp cơ chế báo lỗi và phục hồi mặc định, đồng thời cho phép tùy chỉnh error strategy. Parser thường sử dụng `DefaultErrorStrategy`; nếu cần hành vi khác, có thể kế thừa hoặc triển khai `ANTLRErrorStrategy`.
+ANTLR provides default error reporting and recovery, while permitting custom error strategies. Parsers typically use `DefaultErrorStrategy`; when different behavior is needed, you can subclass or implement `ANTLRErrorStrategy`.
 
-### 12.1. Grammar đơn giản
+### 12.1. Simple grammar
 
 ```antlr
 grammar ShippingPolicy;
@@ -484,11 +484,11 @@ CURRENCY   : 'VND' | 'USD';
 WS         : [ \t\r\n]+ -> skip;
 ```
 
-Grammar này định nghĩa hai dạng thành viên chính. Nếu người dùng viết sai một thành viên, parser có thể báo lỗi và cố gắng đồng bộ để phân tích thành viên kế tiếp.
+This grammar defines two primary member forms. If a user writes one member incorrectly, the parser can report the error and attempt to synchronize to parse the next member.
 
-### 12.2. Sử dụng error listener
+### 12.2. Using an error listener
 
-Trong ANTLR, error listener nhận thông báo khi lexer hoặc parser phát hiện lỗi. Một listener tùy chỉnh có thể lưu vị trí, thông điệp và loại nguồn lỗi:
+In ANTLR, error listeners receive notifications when the lexer or parser detects an error. A custom listener can record position, message, and error source:
 
 ```java
 public final class DslErrorListener extends BaseErrorListener {
@@ -511,11 +511,11 @@ public final class DslErrorListener extends BaseErrorListener {
 }
 ```
 
-Đây là ví dụ rút gọn; `diagnostics` cần được cung cấp qua trường hoặc dịch vụ phù hợp trong lớp listener. Listener nhận chẩn đoán, còn chính sách tiếp tục parse thuộc error strategy.
+This is a simplified example; `diagnostics` must be provided via a suitable field or service in the listener class. The listener receives diagnostics, while continuation policy belongs to the error strategy.
 
-### 12.3. Thay error strategy
+### 12.3. Replacing the error strategy
 
-Parser có thể được cấu hình với strategy tùy chỉnh:
+The parser can be configured with a custom strategy:
 
 ```java
 ShippingPolicyParser parser = new ShippingPolicyParser(tokens);
@@ -524,78 +524,78 @@ parser.addErrorListener(new DslErrorListener());
 parser.setErrorHandler(new DefaultErrorStrategy());
 ```
 
-Ví dụ trên vẫn dùng strategy mặc định nhưng thay listener. Nếu cần thay thuật toán recovery, có thể cung cấp một implementation riêng. Không nên viết strategy tùy chỉnh nếu cơ chế mặc định đáp ứng yêu cầu, vì việc thay đổi có thể làm parser khó tương thích với grammar.
+The example above keeps the default strategy while swapping the listener. If you need a different recovery algorithm, provide a custom implementation. Avoid writing a custom strategy if the default mechanism meets requirements, because changing it can affect grammar compatibility.
 
 ### 12.4. Bail strategy
 
-ANTLR cũng có `BailErrorStrategy`, thường dùng khi muốn parser dừng ngay khi gặp lỗi thay vì cố gắng phục hồi. Nó phù hợp với một số tình huống như kiểm tra đầu vào cần fail-fast hoặc parser phụ trợ mà không cần nhiều chẩn đoán.
+ANTLR also provides `BailErrorStrategy`, often used when you want the parser to stop immediately on the first error instead of attempting recovery. It fits scenarios like fail-fast input checks or auxiliary parsers that do not need multiple diagnostics.
 
-Đối với IDE cần nhiều lỗi trong một lần phân tích, fail-fast thường không phải lựa chọn phù hợp. Có thể dùng strategy phục hồi để tạo parse tree một phần.
+For IDEs needing multiple errors in one parse pass, fail-fast is usually unsuitable. A recovering strategy can be used to produce a partial parse tree.
 
-### 12.5. Missing và unwanted token
+### 12.5. Missing and unwanted tokens
 
-Recovery mặc định của ANTLR có thể thực hiện chiến lược single-token insertion hoặc deletion trong những trường hợp xác định. Parser có thể báo token thiếu hoặc token không mong đợi rồi tiếp tục. Cách cụ thể phụ thuộc trạng thái parser và phiên bản runtime.
+ANTLR's default recovery can perform single-token insertion or deletion in specific cases. The parser can report a missing or extraneous token and continue. Exact behavior depends on parser state and runtime version.
 
-## 13. Khôi phục trong parser PEG
+## 13. Recovery in PEG Parsers
 
-PEG (Parsing Expression Grammar) dùng lựa chọn có thứ tự. Khi một nhánh thất bại, parser có thể thử nhánh khác. Vì vậy, recovery trong PEG cần chú ý đến backtracking và điểm mà parser quyết định một lỗi là lỗi thật sự.
+PEG (Parsing Expression Grammar) uses ordered choice. When one branch fails, the parser can try another branch. Consequently, recovery in PEG must account for backtracking and the point where the parser decides an error is a true error.
 
 ### 13.1. Ordered choice
 
-Trong PEG, `A / B` có nghĩa thử `A` trước; nếu `A` thất bại theo quy tắc PEG thì thử `B`. Đây không hoàn toàn giống lựa chọn không thứ tự trong EBNF.
+In PEG, `A / B` means try `A` first; if `A` fails under PEG rules, try `B`. This is not quite the same as unordered alternatives in EBNF.
 
-### 13.2. Lỗi có thể bị che bởi nhánh khác
+### 13.2. Errors masked by another branch
 
-Nếu một nhánh bắt đầu đúng nhưng thất bại ở sâu bên trong, parser có thể quay lại và thử nhánh sau. Nếu grammar không thiết kế điểm commit hoặc cut phù hợp, thông báo cuối có thể kém cụ thể.
+If a branch starts matching but fails deep inside, the parser may rewind and try a later branch. If the grammar lacks suitable commit or cut points, the final error message may be less specific.
 
-### 13.3. Recovery bằng điểm đồng bộ
+### 13.3. Recovery via synchronization points
 
-Một PEG parser có thể định nghĩa recovery expression để tiêu thụ token đến dấu kết thúc câu lệnh hoặc dấu đóng khối. Cần bảo đảm recovery không làm lựa chọn có thứ tự nhận một đoạn sai thành cấu trúc hợp lệ.
+A PEG parser can define a recovery expression that consumes tokens up to a statement terminator or block closer. Ensure recovery does not cause ordered choice to accept a malformed segment as a valid construct.
 
-### 13.4. Parser combinator
+### 13.4. Parser combinators
 
-Trong parser combinator, recovery có thể được xây dựng như combinator dùng chung: khi parser con thất bại, combinator tìm token đồng bộ và trả về node lỗi. Việc kết hợp các combinator cần bảo đảm vị trí đầu vào và thông tin lỗi được giữ nhất quán.
+In parser combinators, recovery can be built as a reusable combinator: when the inner parser fails, the combinator scans to a synchronization token and returns an error node. Composing combinators must keep input positions and error info consistent.
 
-## 14. Khôi phục khi người dùng đang gõ trong IDE
+## 14. Recovery While Typing in an IDE
 
-IDE thường phân tích mã khi người dùng chưa gõ xong. Một trạng thái như `if (x >` là bình thường trong lúc chỉnh sửa, dù nó không phải chương trình hoàn chỉnh.
+IDEs constantly parse code before the user finishes typing. A state such as `if (x >` is normal during editing, even though it is not a complete program.
 
 ### 14.1. Incomplete input
 
-Parser cho IDE cần phân biệt:
+An IDE parser should distinguish:
 
-- Lỗi cú pháp trong một chương trình đã hoàn tất.
-- Cấu trúc chưa hoàn tất vì người dùng đang nhập.
-- Token tạm thời chưa đủ để xác định loại.
-- Lỗi thật sự cần người dùng sửa.
+- Syntax errors in a completed program.
+- Incomplete constructs because the user is actively typing.
+- Temporary tokens not yet complete enough to classify.
+- Real errors that the user must fix.
 
-Ví dụ, nếu con trỏ đang ở cuối `base_fee =`, parser có thể tạo `IncompleteExpression` và gợi ý giá trị hợp lệ thay vì báo một lỗi nghiêm trọng khiến toàn bộ editor mất cấu trúc.
+For instance, if the cursor sits at the end of `base_fee =`, the parser can emit `IncompleteExpression` and suggest valid values instead of emitting a severe error that breaks structure across the whole editor.
 
-### 14.2. Partial parse tree
+### 14.2. Partial parse trees
 
-Partial parse tree giữ những node có thể phân tích và đánh dấu phần chưa hoàn chỉnh. Outline, navigation và autocomplete có thể sử dụng những node hợp lệ này.
+A partial parse tree keeps parseable nodes and marks incomplete parts. Outlines, navigation, and autocomplete can all rely on those valid nodes.
 
-### 14.3. Autocomplete dựa trên trạng thái parser
+### 14.3. Parser-state-driven autocomplete
 
-Nếu parser biết vị trí hiện tại đang mong `NUMBER`, `CURRENCY` hoặc `IDENTIFIER`, IDE có thể gợi ý đúng loại token. Recovery vì vậy không chỉ phục vụ báo lỗi mà còn hỗ trợ hoàn thành mã.
+If the parser knows the current position expects `NUMBER`, `CURRENCY`, or `IDENTIFIER`, the IDE can suggest the right token types. Recovery therefore supports code completion as well as error reporting.
 
 ### 14.4. Incremental parsing
 
-Incremental parser chỉ phân tích lại vùng bị thay đổi và những vùng phụ thuộc. Khi người dùng sửa một dòng, hệ thống có thể tái sử dụng các node trước đó nếu chúng không bị ảnh hưởng.
+An incremental parser re-parses only the modified region and dependent regions. When the user edits a single line, the system can reuse prior nodes if unaffected.
 
-Recovery cần giữ source range và trạng thái node ổn định để parser có thể cập nhật cây một cách hiệu quả. Nếu lỗi làm thay đổi cấu trúc lồng nhau, phạm vi cần phân tích lại có thể rộng hơn.
+Recovery must keep source ranges and node states stable so the parser can update the tree efficiently. If an error alters nested structure, the region needing re-parsing may be wider.
 
-### 14.5. Diagnostic không nên nhấp nháy
+### 14.5. Diagnostics should not flicker
 
-Trong editor, parser chạy liên tục khi người dùng nhập. Nếu recovery tạo lỗi khác nhau ở mỗi ký tự tạm thời, dấu gạch đỏ có thể nhấp nháy. Có thể trì hoãn một số chẩn đoán, phân loại lỗi chưa hoàn tất hoặc giữ ổn định lỗi gốc trong thời gian ngắn.
+In an editor, the parser runs continuously as the user types. If recovery produces different errors on every transient keystroke, red squiggles can flicker. You can debounce certain diagnostics, categorize incomplete-input errors, or stabilize root errors briefly.
 
-## 15. Recovery cho cấu trúc lồng nhau
+## 15. Recovery for Nested Structures
 
-Các DSL thường có khối lồng nhau, danh sách, biểu thức trong ngoặc và khai báo bên trong khai báo. Recovery cần giữ đúng ranh giới lồng nhau.
+DSLs frequently have nested blocks, lists, parenthesized expressions, and nested declarations. Recovery must respect nesting boundaries.
 
-### 15.1. Thiếu dấu đóng
+### 15.1. Missing closing delimiters
 
-Ví dụ:
+Example:
 
 ```text
 workflow giao_hang {
@@ -607,124 +607,124 @@ workflow giao_hang {
 }
 ```
 
-Khối `tiep_nhan` thiếu dấu `}` trước `step dong_goi`. Nếu parser chỉ đồng bộ tại dấu đóng cuối cùng, nó có thể hiểu nhầm `step dong_goi` là thành viên của khối đầu. Recovery tốt cần nhận ra từ khóa `step` có thể mở một thành viên mới và chèn dấu đóng bị thiếu nếu ngữ cảnh đủ rõ.
+The `tiep_nhan` block lacks `}` before `step dong_goi`. If the parser synchronizes only on the final closing brace, it could misinterpret `step dong_goi` as a member of the first block. Good recovery recognizes that the `step` keyword opens a new member and synthesizes the missing closing brace when context is clear enough.
 
-### 15.2. Ngăn xếp dấu phân cách
+### 15.2. Delimiter stacks
 
-Một parser hoặc lexer có thể theo dõi độ sâu của ngoặc `()`, `[]`, `{}` để tránh đồng bộ ở dấu đóng thuộc cấp lồng nhau khác.
+A parser or lexer can track the depth of `()`, `[]`, and `{}` delimiters to avoid synchronizing on a closing delimiter from a different nesting level.
 
-Ví dụ, dấu `)` bên trong biểu thức lồng không nên khiến parser thoát khỏi một khối `policy`. Tuy nhiên, chỉ theo dõi số lượng ngoặc không đủ nếu các loại delimiter có thể trộn sai; cần kiểm tra đúng cặp.
+For example, a `)` inside a nested expression should not cause the parser to exit a `policy` block. Still, counting delimiters alone is insufficient if delimiter kinds can be mismatched; pair matching must be checked.
 
-### 15.3. Đồng bộ ở cấp gần nhất
+### 15.3. Synchronize at the nearest level
 
-Khi lỗi xảy ra trong một danh sách con, ưu tiên tìm điểm đồng bộ của danh sách đó trước. Nếu không tìm được, mới mở rộng ra khối cha hoặc cấp tệp.
+When an error happens inside a sublist, look for a synchronization point in that list first. Only widen to the parent block or file level if none is found.
 
-### 15.4. Không nuốt cấu trúc kế tiếp
+### 15.4. Do not swallow the next construct
 
-Một lỗi thiếu dấu đóng có thể khiến parser tiêu thụ toàn bộ khai báo tiếp theo. Những từ khóa bắt đầu khai báo ở cấp cha nên được xem là điểm dừng có thể phục hồi, miễn là parser xác định được ngữ cảnh phù hợp.
+A missing closing delimiter can cause the parser to consume the entire following declaration. Keywords opening parent-level declarations should be treated as potential recovery stopping points, provided the parser determines the context matches.
 
-## 16. Chẩn đoán lỗi và thông điệp thân thiện
+## 16. Error Diagnostics and User-Friendly Messages
 
-Recovery chỉ hữu ích khi người dùng hiểu điều gì đã xảy ra. Chẩn đoán cần chính xác, ngắn gọn và gắn với vị trí nguồn.
+Recovery is only useful if users understand what went wrong. Diagnostics must be accurate, concise, and anchored to source locations.
 
-### 16.1. Thành phần của diagnostic
+### 16.1. Components of a diagnostic
 
-Một diagnostic có thể gồm:
+A diagnostic may contain:
 
-- Mã lỗi ổn định.
-- Mức độ: error, warning hoặc info.
-- Thông điệp chính.
-- Vị trí bắt đầu và kết thúc.
-- Token thực tế.
-- Token hoặc cấu trúc mong đợi.
-- Ngữ cảnh grammar hoặc khai báo hiện tại.
-- Gợi ý sửa hoặc quick fix nếu có căn cứ.
-- Thông tin liên kết đến lỗi gốc nếu đây là lỗi dây chuyền.
+- A stable error code.
+- Severity: error, warning, or info.
+- Main message.
+- Start and end positions.
+- Actual token.
+- Expected token or construct.
+- Current grammar or declaration context.
+- A fix suggestion or quick fix when well-founded.
+- A link to the root error if this is a cascading error.
 
-### 16.2. Thông báo cụ thể
+### 16.2. Specific messages
 
-Thông báo chung như `mismatched input` có thể hữu ích với người phát triển parser nhưng không đủ thân thiện với người dùng miền.
+Generic messages like `mismatched input` may suffice for parser developers but are not friendly enough for domain users.
 
-Ví dụ tốt hơn:
+Better example:
 
 ```text
-DSL-PARSE-014: Thiếu dấu '=' sau tên thuộc tính.
-Tệp: shipping.dsl
-Dòng: 8, cột: 14
-Đang đọc: base_fee 30000 VND
-Mong đợi: '=' trước giá trị phí.
-Gợi ý: Viết `base_fee = 30000 VND`.
+DSL-PARSE-014: Missing '=' after property name.
+File: shipping.dsl
+Line: 8, column: 14
+Reading: base_fee 30000 VND
+Expected: '=' before fee value.
+Suggestion: Write `base_fee = 30000 VND`.
 ```
 
-### 16.3. Nêu rõ token thừa hoặc thiếu
+### 16.3. Clearly state missing or extra tokens
 
-Nếu parser đã chèn token giả định, diagnostic nên nói “thiếu `}` trước `policy tiep_theo`”. Nếu parser bỏ token, nên nói “token `,` không mong đợi tại vị trí này”.
+If the parser inserted a synthetic token, the diagnostic should say "missing `}` before `policy tiep_theo`". If the parser dropped a token, it should say "unexpected token `,` at this position".
 
-### 16.4. Tránh đoán quá mức
+### 16.4. Avoid over-guessing
 
-Gợi ý chỉ nên đưa ra khi có một cách sửa có khả năng cao. Nếu có nhiều cách hiểu, thông báo nên mô tả vấn đề và cho phép người dùng tự quyết định.
+Suggestions should be offered only when one fix is highly likely. If multiple interpretations exist, describe the issue and let the user decide.
 
-### 16.5. Liên kết lỗi dây chuyền
+### 16.5. Linking cascading errors
 
-Một lỗi thiếu `}` có thể làm hàng loạt token sau đó bị phân tích sai. Parser hoặc diagnostic engine nên đánh dấu các lỗi có thể bắt nguồn từ cùng một lỗi cấu trúc, tránh khiến người dùng tưởng rằng mỗi dòng đều độc lập sai.
+A single missing `}` can cause a series of subsequent tokens to parse wrongly. The parser or diagnostic engine should mark errors likely stemming from the same structural issue, preventing users from thinking every line is independently broken.
 
-## 17. Recovery và các bước sau parsing
+## 17. Recovery and Post-Parsing Stages
 
-Parser phục hồi có thể tạo AST một phần, nhưng không phải mọi bước sau đều có thể chạy an toàn trên cây đó.
+A recovering parser can produce a partial AST, yet not every downstream step can run safely on that tree.
 
 ### 17.1. Name resolution
 
-Nếu một khai báo bị lỗi, các tham chiếu đến tên được khai báo trong vùng đó có thể không phân giải được. Name resolver cần biết node nào bị lỗi để tránh tạo quá nhiều lỗi “không tìm thấy tên” thứ cấp.
+If a declaration is malformed, references to names declared inside that region may fail to resolve. The name resolver needs to know which nodes are erroneous to avoid emitting floods of secondary "name not found" errors.
 
 ### 17.2. Type checking
 
-Node lỗi có thể được gán một kiểu đặc biệt như `ErrorType` để type checker tiếp tục kiểm tra những phần độc lập. Cách này giúp phát hiện thêm lỗi kiểu mà không lặp lại chẩn đoán cho cùng một vùng cú pháp.
+Error nodes can be assigned a special type such as `ErrorType` so the type checker continues checking independent parts. This uncovers additional type errors without repeating diagnostics on the same broken syntax region.
 
 ### 17.3. Domain validation
 
-Validator chỉ nên kiểm tra những thuộc tính và quan hệ đã được phân tích đủ tin cậy. Nếu node chứa token giả định hoặc thiếu trường bắt buộc do recovery, validator có thể bỏ qua một số kiểm tra và ghi nhận trạng thái chưa xác định.
+Validators should only check properties and relationships parsed reliably enough. If a node contains synthetic tokens or lacks required fields due to recovery, the validator can skip certain checks and record an unknown status.
 
-### 17.4. Code generation và execution
+### 17.4. Code generation and execution
 
-Thông thường không nên sinh mã hoặc thực thi một chương trình có lỗi cú pháp nghiêm trọng. IDE có thể dùng AST một phần cho gợi ý và hiển thị, nhưng build hoặc runtime cần một điều kiện chấp nhận nghiêm ngặt hơn.
+Generally, you should not generate code or execute a program with serious syntax errors. An IDE may use a partial AST for suggestions and display, while the build or runtime requires a stricter acceptance threshold.
 
-### 17.5. Phân biệt parse success và parse completion
+### 17.5. Distinguishing parse success from parse completion
 
-Một API parse có thể trả về cây dù có lỗi. Vì vậy, kết quả nên bao gồm cả cây và danh sách diagnostic hoặc một trạng thái như `hasErrors`. Việc có cây không đồng nghĩa parse thành công hoàn toàn.
+A parse API may return a tree even when errors exist. Therefore, the result should include both the tree and a diagnostics list or a flag such as `hasErrors`. Having a tree does not mean parsing succeeded cleanly.
 
-## 18. Thiết kế recovery cho DSL miền
+## 18. Designing Recovery for Domain DSLs
 
-DSL nên chọn chiến lược recovery dựa trên cấu trúc và người dùng mục tiêu.
+A DSL should select recovery strategies based on its structure and target users.
 
-### 18.1. Ưu tiên ranh giới miền rõ ràng
+### 18.1. Prefer clear domain boundaries
 
-Các cấu trúc như `policy`, `resource`, `rule`, `step` hoặc `entity` thường tạo ranh giới tốt để đồng bộ. Từ khóa mở đầu khai báo giúp parser tìm lại vị trí có ý nghĩa sau lỗi.
+Constructs like `policy`, `resource`, `rule`, `step`, or `entity` usually form strong synchronization boundaries. Keywords starting declarations help the parser find a meaningful position after an error.
 
-### 18.2. Định nghĩa terminator nhất quán
+### 18.2. Define consistent terminators
 
-Nếu mỗi loại khai báo có quy tắc kết thúc khác nhau, recovery khó dự đoán. Dùng dấu kết thúc hoặc cấu trúc khối nhất quán giúp xây dựng synchronization set hiệu quả.
+If every declaration kind has a different termination rule, recovery becomes unpredictable. Consistent terminators or block structures make building effective synchronization sets much easier.
 
-### 18.3. Thiết kế grammar thân thiện với lỗi
+### 18.3. Design error-friendly grammars
 
-Một grammar có cấu trúc rõ, ít mơ hồ và có điểm kết thúc dễ nhận diện thường dễ phục hồi hơn. Có thể cân nhắc:
+A grammar with clear structure, low ambiguity, and recognizable endpoints recovers more cleanly. Consider:
 
-- Dùng keyword mở đầu cho cấu trúc quan trọng.
-- Dùng dấu phân cách nhất quán.
-- Hạn chế production có tiền tố chồng lấn khó phân biệt.
-- Giữ biểu thức có delimiter rõ.
-- Tránh cú pháp mà một token có thể mở nhiều cấu trúc không liên quan.
+- Using opening keywords for major constructs.
+- Using consistent delimiters.
+- Limiting productions with hard-to-distinguish overlapping prefixes.
+- Giving expressions clear delimiters.
+- Avoiding syntax where a single token can start many unrelated constructs.
 
-### 18.4. Phân biệt chế độ editor và chế độ build
+### 18.4. Separate editor mode from build mode
 
-Editor cần giữ cây một phần và tiếp tục báo lỗi. Build thường cần từ chối chương trình không hợp lệ. Hai chế độ có thể dùng cùng parser nhưng khác chính sách xử lý kết quả.
+Editors need partial trees and continued error reporting. Builds usually need to reject invalid programs. Both modes can share the same parser while applying different result-handling policies.
 
-### 18.5. Recovery có thể cấu hình theo ngữ cảnh
+### 18.5. Context-configurable recovery
 
-Một DSL lớn có thể có các vùng cú pháp khác nhau: biểu thức, khai báo, truy vấn và workflow. Mỗi vùng có thể cần synchronization set và diagnostic riêng. Tuy nhiên, quy tắc chung nên được tập trung để tránh mỗi module phục hồi theo cách khó đoán.
+A large DSL may have distinct syntactic regions: expressions, declarations, queries, and workflows. Each region may require its own synchronization set and diagnostics. Still, common rules should be centralized so modules do not recover unpredictably.
 
-## 19. Ví dụ tổng hợp: phục hồi trong DSL chính sách
+## 19. Comprehensive Example: Recovery in a Policy DSL
 
-Xét chương trình có một số lỗi:
+Consider a program with several errors:
 
 ```text
 policy giao_hang {
@@ -738,31 +738,31 @@ policy uu_tien {
 }
 ```
 
-Lỗi thứ nhất là thiếu dấu `=` sau `base_fee`. Lỗi thứ hai là khối `giao_hang` thiếu dấu `}` trước khai báo `policy uu_tien`.
+The first error is a missing `=` after `base_fee`. The second error is that the `giao_hang` block lacks `}` before the `policy uu_tien` declaration.
 
-### 19.1. Phát hiện lỗi thứ nhất
+### 19.1. Detecting the first error
 
-Parser đang phân tích `BaseFeeDeclaration` và mong `=` sau identifier `base_fee`, nhưng gặp `30000`. Có thể dùng phrase-level recovery để chèn `=` giả định.
+The parser is parsing `BaseFeeDeclaration` and expects `=` after the identifier `base_fee`, yet sees `30000`. Phrase-level recovery can insert a speculative `=`.
 
-Parser ghi nhận diagnostic:
+The parser records the diagnostic:
 
 ```text
-Thiếu '=' sau tên thuộc tính 'base_fee'.
+Missing '=' after property name 'base_fee'.
 ```
 
-### 19.2. Phát hiện thiếu dấu đóng khối
+### 19.2. Detecting the missing block closer
 
-Khi parser gặp `policy uu_tien` trong khi vẫn đang ở khối `giao_hang`, từ khóa `policy` có thể là điểm bắt đầu khai báo cấp tệp. Parser có thể giả định `}` bị thiếu trước token này, hoàn tất khối đầu và tiếp tục phân tích khai báo thứ hai.
+When the parser encounters `policy uu_tien` while still inside the `giao_hang` block, the `policy` keyword signals the start of a file-level declaration. The parser can assume `}` is missing before this token, finish the first block, and proceed to parse the second declaration.
 
 Diagnostic:
 
 ```text
-Thiếu '}' để đóng policy 'giao_hang' trước khai báo 'policy uu_tien'.
+Missing '}' to close policy 'giao_hang' before declaration 'policy uu_tien'.
 ```
 
-### 19.3. Cây cú pháp một phần
+### 19.3. Partial syntax tree
 
-Kết quả có thể được biểu diễn:
+The result can be represented as:
 
 ```text
 PolicyFile
@@ -780,123 +780,123 @@ PolicyFile
     AreaDeclaration
 ```
 
-### 19.4. Chẩn đoán và trạng thái kết quả
+### 19.4. Diagnostics and result state
 
-Parser trả về cây một phần cùng hai diagnostic. IDE có thể hiển thị cả hai chính xác. Bộ build đánh dấu chương trình không hợp lệ vì có lỗi cú pháp, dù parser đã khôi phục và phân tích được khai báo thứ hai.
+The parser returns a partial tree along with two diagnostics. The IDE can display both accurately. The build system marks the program invalid due to syntax errors, even though the parser recovered and parsed the second declaration.
 
-## 20. Kiểm thử khôi phục sau lỗi
+## 20. Testing Error Recovery
 
-Recovery cần được kiểm thử riêng vì parser có thể tạo cây nhưng vẫn bỏ sót cấu trúc hoặc báo lỗi không chính xác.
+Recovery must be tested explicitly because a parser might produce a tree yet still drop constructs or report inaccurate errors.
 
-### 20.1. Kiểm thử một lỗi đơn lẻ
+### 20.1. Single-error tests
 
-Tạo một chương trình chỉ có một lỗi: thiếu dấu phân cách, thừa token, thiếu dấu đóng hoặc sai thứ tự từ khóa. Kiểm tra vị trí diagnostic và phần chương trình còn được parse.
+Create a program with a single error: missing delimiter, extra token, missing closing brace, or wrong keyword order. Verify diagnostic location and the portion of the program still parsed.
 
-### 20.2. Kiểm thử nhiều lỗi độc lập
+### 20.2. Multiple independent errors
 
-Đặt nhiều lỗi ở các khai báo khác nhau. Xác nhận parser tiếp tục sau lỗi thứ nhất và phát hiện lỗi tiếp theo mà không tạo quá nhiều lỗi dây chuyền.
+Place errors in separate declarations. Confirm the parser continues past the first error and detects subsequent errors without emitting excessive cascading errors.
 
-### 20.3. Kiểm thử lỗi trong cấu trúc lồng nhau
+### 20.3. Errors in nested structures
 
-Thử thiếu hoặc thừa ngoặc trong danh sách, biểu thức lồng, khối workflow và khai báo con. Kiểm tra recovery không thoát nhầm khỏi khối cha.
+Test missing or extra delimiters in lists, nested expressions, workflow blocks, and child declarations. Verify recovery does not prematurely escape parent blocks.
 
-### 20.4. Kiểm thử EOF
+### 20.4. EOF tests
 
-Kiểm tra các trường hợp tệp kết thúc giữa chuỗi, biểu thức, danh sách hoặc khối. Parser cần báo token hoặc cấu trúc đang thiếu và không lặp vô hạn.
+Test cases where the file ends mid-string, mid-expression, mid-list, or mid-block. The parser must report the missing token or construct and never loop infinitely.
 
-### 20.5. Kiểm thử tiến triển
+### 20.5. Progress tests
 
-Với đầu vào hỏng nặng như nhiều ký tự ngẫu nhiên hoặc chuỗi token không thể phân tích, parser phải kết thúc trong thời gian hữu hạn. Cần bảo đảm mỗi nhánh recovery tiêu thụ token hoặc thoát khỏi ngữ cảnh.
+On severely corrupted input such as random characters or unparseable token sequences, the parser must terminate in finite time. Verify every recovery branch consumes tokens or exits context.
 
-### 20.6. Kiểm thử AST một phần
+### 20.6. Partial AST tests
 
-Kiểm tra node lỗi, token tổng hợp và source span được gắn đúng. Các khai báo hợp lệ trước và sau lỗi phải còn trong cây khi chiến lược recovery cho phép.
+Check that error nodes, synthetic tokens, and source spans are attached properly. Valid declarations before and after errors must remain in the tree when permitted by the recovery strategy.
 
-### 20.7. Kiểm thử IDE
+### 20.7. IDE tests
 
-Kiểm tra các trạng thái đang gõ dở, autocomplete, diagnostic ổn định và khả năng cập nhật cây sau chỉnh sửa. Chương trình chưa hoàn tất không nên làm editor mất toàn bộ cấu trúc có thể suy ra.
+Test mid-typing states, autocomplete, diagnostic stability, and tree updates after edits. Incomplete programs should not cause the editor to lose all inferable structure.
 
-### 20.8. Kiểm thử không thực thi mã lỗi
+### 20.8. Non-execution tests for broken code
 
-Xác nhận pipeline build hoặc runtime từ chối chương trình có lỗi cú pháp nghiêm trọng, dù parser đã tạo được cây một phần.
+Verify the build pipeline or runtime rejects programs with serious syntax errors, even if the parser produced a partial tree.
 
-## 21. Hiệu năng và an toàn của recovery
+## 21. Performance and Safety of Recovery
 
-Đầu vào lỗi có thể kích hoạt nhiều lần thử parser, backtracking hoặc đồng bộ. Recovery cần có giới hạn để không làm công cụ chậm hoặc tiêu tốn tài nguyên quá mức.
+Malformed input can trigger repeated parser attempts, backtracking, or synchronization. Recovery must have bounds so it does not slow down tools or exhaust resources.
 
-### 21.1. Giới hạn số lần thử sửa
+### 21.1. Limit repair attempts
 
-Giới hạn số token được chèn hoặc xóa cho một lỗi. Nếu không tìm được phương án cục bộ nhanh, chuyển sang điểm đồng bộ rộng hơn.
+Cap how many tokens can be inserted or deleted for a single error. If no quick local fix is found, fall back to a broader synchronization point.
 
-### 21.2. Tránh quadratic behavior
+### 21.2. Avoid quadratic behavior
 
-Nếu parser lặp lại việc quét cùng một đoạn token sau mỗi lỗi, tổng chi phí có thể tăng mạnh. Có thể ghi nhận vị trí đã đồng bộ, tránh thử lại cùng một phương án hoặc giới hạn số diagnostic trên một vùng.
+If the parser repeatedly re-scans the same token span after every error, total cost can surge. Record synchronized positions, avoid retrying identical fixes, or cap diagnostics per region.
 
-### 21.3. Giới hạn chẩn đoán
+### 21.3. Cap diagnostics
 
-Một tệp hỏng có thể tạo hàng nghìn lỗi dây chuyền. Công cụ có thể đặt giới hạn số diagnostic, nhóm lỗi và ưu tiên lỗi gốc để bảo vệ hiệu năng cũng như khả năng đọc.
+A corrupted file can produce thousands of cascading errors. Tools can enforce a maximum diagnostic count, group errors, and prioritize root errors to protect performance and readability.
 
-### 21.4. Đầu vào đối kháng
+### 21.4. Adversarial inputs
 
-DSL có thể được phân tích từ tệp không đáng tin cậy. Recovery không nên tạo vòng lặp vô hạn, stack overflow hoặc tiêu tốn bộ nhớ không giới hạn khi gặp chuỗi token bất thường.
+DSLs may parse untrusted files. Recovery must not trigger infinite loops, stack overflows, or unbounded memory growth when given unusual token sequences.
 
-### 21.5. Không dùng recovery để che đầu vào độc hại
+### 21.5. Do not use recovery to mask malicious input
 
-Parser cần giữ lại và báo các token bất hợp lệ. Không nên âm thầm bỏ qua nội dung không hiểu được nếu nó có thể chứa chỉ thị hoặc dữ liệu mà hệ thống phía sau cần kiểm tra.
+The parser must preserve and report invalid tokens. Do not silently skip unrecognized content if it might carry directives or data that downstream systems need to inspect.
 
-## 22. Những sai lầm thường gặp
+## 22. Common Mistakes
 
-### 22.1. Dừng parser ở lỗi đầu tiên trong mọi chế độ
+### 22.1. Stopping at the first error in every mode
 
-Fail-fast phù hợp với một số pipeline nhưng gây khó cho IDE. Nếu mục tiêu là hỗ trợ biên tập, cần có recovery và parse tree một phần.
+Fail-fast suits some pipelines but hurts IDE usability. If interactive editing is a goal, support recovery and partial parse trees.
 
-### 22.2. Đồng bộ bằng một tập token toàn cục
+### 22.2. Synchronizing with a single global token set
 
-Một tập đồng bộ dùng ở mọi production có thể bỏ quá nhiều token hoặc tiếp tục sai cấp lồng nhau. Nên xây dựng tập theo ngữ cảnh.
+One synchronization set shared across all productions can skip too many tokens or resume at the wrong nesting depth. Build context-specific sets.
 
-### 22.3. Bỏ token quá rộng
+### 22.3. Skipping too broadly
 
-Một lỗi nhỏ không nên khiến parser bỏ toàn bộ khai báo tiếp theo. Hãy thử sửa cục bộ khi có căn cứ và dùng panic-mode khi cấu trúc đã mất.
+A minor typo should not cause the parser to discard an entire following declaration. Prefer local repair when well-founded and panic-mode when structure is lost.
 
-### 22.4. Chèn token mà không đánh dấu tổng hợp
+### 22.4. Inserting tokens without marking them synthetic
 
-Nếu token giả định được xem như token thật, IDE có thể hiển thị sai và bước sau có thể coi chương trình hợp lệ. Cần giữ metadata missing/synthetic.
+If speculative tokens look like real tokens, IDEs may display things inaccurately and later stages may treat the program as valid. Keep missing/synthetic metadata.
 
-### 22.5. Không giữ node lỗi
+### 22.5. Dropping error nodes
 
-Bỏ vùng lỗi khỏi cây khiến công cụ không biết phần nào đã bị hỏng. Error node hoặc diagnostic gắn với source span giúp các bước sau xử lý có kiểm soát.
+Omitting broken regions from the tree leaves tools unaware of what failed. Error nodes or span-linked diagnostics let downstream stages handle partial trees safely.
 
-### 22.6. Báo lỗi dây chuyền như lỗi độc lập
+### 22.6. Reporting cascading errors as independent errors
 
-Một dấu ngoặc thiếu có thể gây nhiều lỗi tiếp theo. Cần liên kết lỗi thứ cấp với lỗi gốc hoặc giảm chẩn đoán trùng lặp.
+One missing brace can cause many downstream errors. Link secondary errors to the root error or suppress redundant diagnostics.
 
-### 22.7. Không kiểm tra tiến triển
+### 22.7. Failing to verify progress
 
-Recovery không tiêu thụ token và không thoát production có thể làm parser lặp vô hạn. Mỗi nhánh cần có điều kiện tiến triển rõ.
+Recovery that neither consumes a token nor exits a production can trap the parser in an infinite loop. Every branch needs an explicit progress guarantee.
 
-### 22.8. Cho chạy chương trình chỉ vì parser đã trả cây
+### 22.8. Executing a program just because the parser returned a tree
 
-Parser có thể trả partial tree để IDE sử dụng. Build và runtime vẫn phải kiểm tra diagnostics và từ chối chương trình sai cú pháp.
+A parser may return a partial tree for IDE usage. Builds and runtimes must still inspect diagnostics and reject syntactically invalid programs.
 
-## 23. Thuật ngữ cần nhớ
+## 23. Key Terms to Remember
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| Error Recovery | Khôi phục parser sau khi phát hiện lỗi cú pháp |
-| Panic-mode Recovery | Bỏ token đến một điểm đồng bộ rồi tiếp tục |
-| Phrase-level Recovery | Sửa lỗi cục bộ bằng cách chèn, xóa hoặc thay token giả định |
-| Synchronization Set | Tập token dùng làm điểm tiếp tục phân tích |
-| FIRST Set | Tập token có thể bắt đầu một cấu trúc grammar |
-| FOLLOW Set | Tập token có thể xuất hiện sau một cấu trúc grammar |
-| Single-token Insertion | Giả định một token bị thiếu và chèn token tổng hợp |
-| Single-token Deletion | Bỏ qua token thừa để tiếp tục phân tích |
-| Error Production | Production nhận diện một dạng cú pháp sai phổ biến |
-| Error Node | Node biểu diễn vùng đầu vào không phân tích được |
-| Synthetic Token | Token được parser tạo giả định, không có trong văn bản nguồn |
-| Partial Parse Tree | Cây cú pháp một phần được tạo dù đầu vào có lỗi |
-| Stuck Parser | Parser không thể tiến triển hoặc lặp tại cùng trạng thái |
-| Error Strategy | Chính sách quyết định cách parser báo và phục hồi lỗi |
-| Incremental Parsing | Phân tích lại phần bị thay đổi thay vì toàn bộ tệp |
-| Diagnostic | Thông tin chẩn đoán lỗi hoặc cảnh báo gắn với vị trí nguồn |
+| Error Recovery | Recovering the parser after detecting a syntax error |
+| Panic-mode Recovery | Skipping tokens up to a synchronization point and continuing |
+| Phrase-level Recovery | Locally repairing an error by inserting, deleting, or replacing speculative tokens |
+| Synchronization Set | Set of tokens used as resumption landmarks |
+| FIRST Set | Set of tokens that can begin a grammar construct |
+| FOLLOW Set | Set of tokens that can appear after a grammar construct |
+| Single-token Insertion | Assuming a token is missing and inserting a synthetic token |
+| Single-token Deletion | Skipping an extra token to continue parsing |
+| Error Production | A production recognizing a common erroneous syntactic form |
+| Error Node | A node representing an unparseable input region |
+| Synthetic Token | A token speculatively created by the parser, absent from source text |
+| Partial Parse Tree | A parse tree produced despite errors in the input |
+| Stuck Parser | A parser unable to advance or looping in the same state |
+| Error Strategy | Policy governing how the parser reports and recovers from errors |
+| Incremental Parsing | Re-parsing changed portions rather than the entire file |
+| Diagnostic | Error or warning information anchored to a source location |
 
-Khôi phục sau lỗi giúp parser tiếp tục làm việc trên chương trình chưa hoàn chỉnh hoặc có sai sót, đồng thời giữ lại cấu trúc hữu ích cho người dùng và công cụ. Một thiết kế tốt kết hợp phát hiện lỗi chính xác, điểm đồng bộ theo ngữ cảnh, sửa token có giới hạn, node lỗi có source span và chẩn đoán dễ hiểu. Quan trọng hơn, parser phải phân biệt rõ cây một phần phục vụ biên tập với chương trình hợp lệ được phép build hoặc thực thi. Nhờ vậy, DSL có thể cung cấp trải nghiệm phát triển thân thiện mà vẫn giữ được tính đúng đắn của ngữ pháp.
+Error recovery enables parsers to keep working on incomplete or erroneous programs while preserving useful structure for users and tools. A sound design combines accurate error detection, context-aware synchronization points, bounded token repairs, span-bearing error nodes, and clear diagnostics. Above all, the parser must clearly separate partial trees meant for editing from valid programs cleared for building or execution. That way, a DSL delivers a friendly developer experience while safeguarding syntactic correctness.

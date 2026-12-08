@@ -1,22 +1,22 @@
-# Giữ tương thích và phát triển hợp đồng theo thời gian
+# Preserving Compatibility and Evolving Contracts Over Time
 
-> **Chương:** Hợp đồng API  
-> **Học phần:** Code Quality Fundamentals (`CODE_QUALITY_FUNDAMENTALS`) — hiểu những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không.
+> **Chapter:** API Contracts  
+> **Module:** Code Quality Fundamentals (`CODE_QUALITY_FUNDAMENTALS`) — understanding the properties that determine whether source code is reliable, understandable, and easy to change.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **hợp đồng API** gồm cả cấu trúc dữ liệu, ý nghĩa hành vi, lỗi, quyền truy cập và các bảo đảm mà bên gọi đang dựa vào.
-2. Phân biệt tính tương thích theo **hướng nâng cấp bên cung cấp** và **hướng nâng cấp bên tiêu thụ**, thay vì chỉ nhìn vào thay đổi tên trường.
-3. Đánh giá các thay đổi thường gặp: thêm hoặc xóa trường, đổi kiểu, mở rộng enum, thay giá trị mặc định, siết validation và thay đổi ý nghĩa của kết quả.
-4. Xây dựng kế hoạch phát triển hợp đồng qua các giai đoạn **mở rộng → di chuyển bên dùng → thu hẹp**, có thể triển khai nhiều phiên bản ứng dụng cùng lúc.
-5. Biết khi nào cần phiên bản API mới, tài liệu ngừng hỗ trợ, kiểm thử hợp đồng và giám sát mức sử dụng.
-6. Áp dụng các quyết định trên vào ví dụ API Java trả thông tin đơn hàng mà không làm các client cũ ngừng hoạt động ngoài ý muốn.
+1. Explain how an **API contract** encompasses data structures, behavioral semantics, errors, access permissions, and guarantees callers rely on.
+2. Distinguish compatibility from the **provider-upgrade direction** versus the **consumer-upgrade direction**, rather than looking solely at field renames.
+3. Evaluate common changes: adding or removing fields, changing types, extending enums, changing defaults, tightening validation, and altering result semantics.
+4. Build a contract evolution plan across **expand → migrate consumers → contract**, supporting multiple application versions running simultaneously.
+5. Know when a new API version, deprecation documentation, contract tests, and usage monitoring are needed.
+6. Apply these decisions to a Java API example returning order details without unintentionally breaking older clients.
 
-## 1. Hợp đồng API là lời hứa giữa những thành phần triển khai độc lập
+## 1. An API Contract Is a Promise Between Independently Deployed Components
 
-Giả sử ứng dụng điện thoại gọi:
+Suppose a mobile app calls:
 
 ~~~http
 GET /orders/OD-123 HTTP/1.1
@@ -24,7 +24,7 @@ Accept: application/json
 Authorization: Bearer <access-token>
 ~~~
 
-và nhận:
+and receives:
 
 ~~~json
 {
@@ -34,129 +34,129 @@ và nhận:
 }
 ~~~
 
-Nếu người phát triển backend quyết định đổi `totalVnd` thành `amountDueVnd` vì tên mới rõ nghĩa hơn, mã backend có thể được cải thiện khả năng đọc. Nhưng ứng dụng điện thoại đã phát hành trước đó vẫn đọc `totalVnd` và có thể nhận `null` hoặc lỗi khi trường cũ biến mất. **Một thay đổi tốt bên trong mã chưa chắc là thay đổi tương thích ở ranh giới API.**
+If a backend developer decides to rename `totalVnd` to `amountDueVnd` because the new name is clearer, backend code readability may improve. Yet mobile apps released earlier still read `totalVnd` and may receive `null` or fail when the old field disappears. **A good internal code change is not necessarily a compatible change at the API boundary.**
 
-**Hợp đồng API (API contract)** là tập những điều bên cung cấp (provider) cam kết và bên tiêu thụ (consumer) có thể dựa vào khi trao đổi. Nó rộng hơn danh sách URL hoặc một file OpenAPI.
+An **API contract** is the set of commitments a provider makes and consumers can rely on when exchanging data. It is broader than a list of URLs or an OpenAPI file.
 
-| Thành phần hợp đồng | Ví dụ câu hỏi cần thống nhất |
+| Contract Component | Example Questions to Align On |
 | --- | --- |
-| Điểm truy cập và thao tác | `GET /orders/{id}` trả gì? `POST` có tạo trùng khi retry không? |
-| Đầu vào | Tham số nào bắt buộc, định dạng nào hợp lệ, giới hạn ra sao? |
-| Đầu ra | Trường nào luôn có, trường nào có thể thiếu hoặc `null`? |
-| Kiểu và đơn vị | `totalVnd` là đồng nguyên hay phần nhỏ nhất, `createdAt` dùng UTC hay giờ địa phương? |
-| Ý nghĩa nghiệp vụ | Tổng tiền trước hay sau giảm giá? `PAID` nghĩa là đã nhận tiền hay chỉ đã gửi yêu cầu? |
-| Lỗi và trạng thái | Không tìm thấy là 404; sai input là 400/422 theo hợp đồng nào? |
-| Xác thực và phân quyền | Ai được xem/sửa tài nguyên nào? |
-| Phân trang, sắp xếp và giới hạn | Trang kết quả ổn định thế nào, có cursor không, giới hạn kích thước bao nhiêu? |
-| Khả năng thử lại | Timeout có an toàn để gọi lại? Có idempotency key không? |
-| Vòng đời | Phiên bản nào còn được hỗ trợ, bao giờ trường hoặc endpoint cũ bị loại bỏ? |
+| Endpoints and operations | What does `GET /orders/{id}` return? Does `POST` create duplicates on retry? |
+| Inputs | Which parameters are required, what formats are valid, what are the limits? |
+| Outputs | Which fields are always present, which may be omitted or `null`? |
+| Types and units | Is `totalVnd` whole dong or minor units; is `createdAt` UTC or local time? |
+| Business semantics | Is total before or after discount? Does `PAID` mean funds received or merely request sent? |
+| Errors and statuses | Is not found 404; is invalid input 400/422 per which contract? |
+| Authentication and authorization | Who may view/modify which resources? |
+| Pagination, sorting, and limits | How stable are result pages, is there a cursor, what is the size limit? |
+| Retryability | Is retrying after a timeout safe? Is there an idempotency key? |
+| Lifecycle | Which versions remain supported, and when are old fields or endpoints removed? |
 
-Hợp đồng có thể được ghi bằng OpenAPI, tài liệu, ví dụ, schema sự kiện, mã client sinh tự động và kiểm thử. **Không một nguồn riêng lẻ nào tự chứng minh hệ thống đang tuân thủ hợp đồng**: phải đối chiếu tài liệu với request/response thực tế.
+Contracts can be recorded in OpenAPI, documentation, examples, event schemas, generated client code, and tests. **No single artifact by itself proves the system adheres to the contract**: documentation must be verified against actual requests and responses.
 
-### Vì sao đây là vấn đề của chất lượng mã nguồn?
+### Why Is This a Source Code Quality Issue?
 
-Trong `CODE_QUALITY_FUNDAMENTALS`, mục tiêu là hiểu những thuộc tính khiến mã **đáng tin cậy, dễ hiểu và dễ thay đổi**. Hợp đồng rõ ràng giúp bên gọi không phải đoán ý nghĩa của trường; hợp đồng tương thích cho phép thay đổi triển khai và triển khai độc lập mà giảm nguy cơ gián đoạn; kiểm thử hợp đồng giúp phát hiện hồi quy trước khi phát hành.
+In `CODE_QUALITY_FUNDAMENTALS`, the goal is to understand the properties that make code **reliable, understandable, and easy to change**. Clear contracts keep callers from guessing field meanings; compatible contracts enable implementation changes and independent deployments with lower outage risk; contract tests catch regressions before release.
 
-Với hệ thống có nhiều client, chi phí thay đổi không chỉ nằm trong repository backend. Nó còn bao gồm ứng dụng di động chưa cập nhật, hệ thống đối tác, batch job, báo cáo và những client có vòng đời phát hành khác nhau.
+In systems with multiple clients, the cost of change does not live solely in the backend repository. It includes un-updated mobile apps, partner systems, batch jobs, reports, and clients with different release lifecycles.
 
-## 2. “Tương thích” luôn cần chỉ rõ phiên bản nào nói chuyện với phiên bản nào
+## 2. "Compatibility" Always Requires Specifying Which Version Talks to Which
 
-Gọi **P1** là provider cũ, **P2** là provider mới; **C1** là consumer cũ, **C2** là consumer mới. Có ít nhất bốn tổ hợp:
+Let **P1** be the old provider, **P2** the new provider; **C1** the old consumer, **C2** the new consumer. There are at least four combinations:
 
-| Provider | Consumer | Điều cần kiểm tra |
+| Provider | Consumer | What to Verify |
 | --- | --- | --- |
-| P1 | C1 | Hệ thống hiện tại hoạt động theo hợp đồng đã công bố |
-| **P2** | **C1** | Client cũ có tiếp tục hoạt động khi backend đã nâng cấp? |
-| **P1** | **C2** | Client mới có chịu được backend chưa nâng cấp trong lúc triển khai? |
-| P2 | C2 | Hành vi mới hoạt động như dự kiến |
+| P1 | C1 | Current system operates per the published contract |
+| **P2** | **C1** | Do old clients keep working after the backend upgrades? |
+| **P1** | **C2** | Can new clients tolerate a not-yet-upgraded backend during rollout? |
+| P2 | C2 | New behavior works as intended |
 
-Trong giao tiếp bất đồng bộ, tên gọi *backward compatibility* và *forward compatibility* đôi khi được dùng theo quy ước schema writer/reader khác nhau. Để tránh nhập nhằng, khi review hãy nói rõ: **“provider mới phục vụ consumer cũ”** hay **“consumer mới đọc dữ liệu từ provider cũ”**.
+In asynchronous communication, *backward compatibility* and *forward compatibility* are sometimes used with differing schema writer/reader conventions. To avoid ambiguity during reviews, state explicitly: **"new provider serving old consumer"** or **"new consumer reading data from old provider."**
 
-Ví dụ:
+Examples:
 
-- **Backend trả thêm một trường:** C1 có thể vẫn chạy nếu nó bỏ qua trường không biết. Nhưng client được cấu hình từ chối trường lạ có thể lỗi.
-- **Backend ngừng trả trường cũ:** C1 đang sử dụng trường đó có thể lỗi ngay.
-- **Client mới bắt đầu gửi trường mới:** P1 chỉ xử lý được nếu hợp đồng cũ cho phép và bỏ qua/hiểu trường ấy đúng cách.
-- **Client mới bắt buộc trường mới trong response:** P1 có thể không cung cấp, làm C2 lỗi trong giai đoạn hai phiên bản cùng tồn tại.
+- **Backend returns an extra field:** C1 may keep working if it ignores unknown fields. Yet clients configured to reject unknown fields can fail.
+- **Backend stops returning an old field:** C1 using that field may fail immediately.
+- **New client starts sending a new field:** P1 can handle it only if the old contract permits and properly ignores/understands it.
+- **New client requires a new field in response:** P1 may not provide it, breaking C2 while both versions coexist.
 
-Tương thích cũng phụ thuộc **dữ liệu thực tế**. Schema có thể cho phép giá trị mới, nhưng client có thể chứa một `switch` chỉ xử lý ba trạng thái đã biết. Vì vậy, “schema vẫn hợp lệ” chưa chắc “hành vi người dùng vẫn đúng”.
+Compatibility also depends on **actual data**. A schema might allow a new value, yet a client might contain a `switch` handling only three known statuses. Hence, "schema is still valid" does not ensure "user behavior is still right."
 
-### Ai chịu trách nhiệm về điều gì?
+### Who Is Responsible for What?
 
-- **Provider:** giữ các cam kết đã công bố, xác định thay đổi, thông báo vòng đời, kiểm tra các tổ hợp client còn được hỗ trợ.
-- **Consumer:** chỉ dựa vào những cam kết thực sự được định nghĩa, xử lý trường tùy chọn và giá trị lạ theo chính sách an toàn.
-- **Nhóm sở hữu nền tảng/API:** hỗ trợ tài liệu và quy trình kiểm thử, theo dõi phiên bản, thỏa thuận thời hạn chuyển đổi khi có bên thứ ba.
+- **Provider:** uphold published commitments, identify changes, communicate lifecycle timelines, test supported client combinations.
+- **Consumer:** rely only on explicitly defined commitments, handle optional fields and unknown values with safe policies.
+- **Platform/API owners:** support documentation and testing workflows, track versions, negotiate transition timelines when third parties are involved.
 
-“Consumer phải linh hoạt” không phải lý do để provider tùy tiện đổi nghĩa của dữ liệu. Ngược lại, một client tự đặt giả định chưa từng có trong hợp đồng có thể bị phá vỡ ngay cả khi provider không làm sai đặc tả; cần kiểm tra thực tế các client đang tồn tại.
+"Consumers must be flexible" is no excuse for a provider to arbitrarily alter data meanings. Conversely, a client making assumptions never stated in the contract can break even when the provider followed the specification; inspect real existing clients.
 
-## 3. Phân loại thay đổi có thể ảnh hưởng đến tương thích
+## 3. Categorizing Changes That Can Affect Compatibility
 
-Không có bảng nào đúng tuyệt đối cho mọi API, nhưng các trường hợp sau là điểm xuất phát tốt:
+No table holds universally for every API, yet these cases are a solid starting point:
 
-| Thay đổi ở provider | Đánh giá ban đầu | Điều kiện và rủi ro |
+| Change at Provider | Initial Assessment | Conditions and Risks |
 | --- | --- | --- |
-| Thêm **trường tùy chọn** vào JSON response | Thường tương thích | Client cũ không được từ chối trường lạ hoặc giả định đúng một tập field |
-| Thêm **trường bắt buộc** vào request | Thường phá vỡ | Client cũ không gửi được; cần default hoặc phiên bản mới |
-| Thêm trường request tùy chọn có mặc định hợp lý | Thường tương thích | Nếu vắng phải giữ được hành vi cũ; validator cũ/client mới phải xét tương thích hai chiều |
-| Xóa hoặc đổi tên trường response cũ | Thường phá vỡ | Consumer đọc trường cũ không còn dữ liệu |
-| Đổi kiểu `number` → `string` hoặc đổi định dạng ngày | Có nguy cơ phá vỡ cao | Parser, client sinh tự động hoặc logic tính toán có thể lỗi |
-| Đổi trường từ luôn có sang có thể `null` | Thường phá vỡ | Consumer có thể không xử lý null |
-| Thêm giá trị mới vào enum response | Có nguy cơ phá vỡ | `switch` toàn diện, validator hoặc UI có thể từ chối |
-| Siết giới hạn ký tự hoặc định dạng request | Thường phá vỡ | Request trước đây hợp lệ giờ bị từ chối |
-| Mở rộng request được chấp nhận | Có thể tương thích | Cần kiểm tra tác dụng phụ và bảo đảm dữ liệu |
-| Đổi mã HTTP hoặc mã lỗi | Có thể phá vỡ | Client thường rẽ nhánh theo status/error code |
-| Đổi thứ tự mặc định của danh sách | Có thể phá vỡ ngữ nghĩa | Consumer có thể dựa vào thứ tự cũ để phân trang/hiển thị |
-| Đổi ý nghĩa một trường nhưng giữ tên/kiểu | Có thể phá vỡ nghiêm trọng | Kiểm tra schema vẫn qua, quyết định nghiệp vụ có thể sai |
-| Thêm quy tắc phân quyền hoặc yêu cầu scope mới | Có thể phá vỡ | Client có quyền cũ không gọi được, cần chuyển đổi có chủ đích |
+| Adding an **optional field** to JSON response | Usually compatible | Old clients must not reject unknown fields or assume an exact fixed field set |
+| Adding a **required field** to request | Usually breaking | Old clients cannot send it; requires default or new version |
+| Adding an optional request field with sensible default | Usually compatible | When absent, old behavior must hold; old validator/new client need two-way checks |
+| Removing or renaming an old response field | Usually breaking | Consumers reading the old field lose data |
+| Changing type `number` → `string` or changing date format | High breaking risk | Parsers, generated clients, or calculation logic may fail |
+| Changing a field from always present to nullable | Usually breaking | Consumers may not handle `null` |
+| Adding a new value to a response enum | High breaking risk | Exhaustive `switch`, validators, or UI may reject it |
+| Tightening character limits or request formats | Usually breaking | Previously valid requests are now rejected |
+| Widening accepted requests | Potentially compatible | Must check side effects and data guarantees |
+| Changing HTTP status or error codes | Potentially breaking | Clients commonly branch on status/error codes |
+| Changing default ordering of a list | Can break semantics | Consumers may rely on old order for pagination/display |
+| Changing a field's meaning while keeping name/type | Severely breaking risk | Schema checks still pass, yet business decisions go wrong |
+| Adding authorization rules or requiring new scopes | Potentially breaking | Clients with old permissions fail; requires deliberate migration |
 
-Điểm cần nhớ là **rủi ro được đánh giá từ hành vi consumer đang được hỗ trợ**, không chỉ từ sự khác biệt văn bản trong tài liệu. Thêm một thuộc tính đôi khi an toàn; thêm một enum value vào dữ liệu quyết định thanh toán có thể nguy hiểm hơn đổi một đường dẫn ít được sử dụng.
+Remember that **risk is evaluated from the behavior of supported consumers**, not solely from textual diffs in docs. Adding an attribute can sometimes be safe; adding an enum value to payment-deciding data can be far riskier than changing a rarely used path.
 
-## 4. Tương thích cấu trúc chưa đủ: ý nghĩa nghiệp vụ phải giữ ổn định
+## 4. Structural Compatibility Is Not Enough: Business Meaning Must Stay Stable
 
-Giả sử response cũ có:
+Suppose the old response had:
 
 ~~~json
 { "totalVnd": 240000 }
 ~~~
 
-Trong hợp đồng ban đầu, `totalVnd` là **số tiền cuối cùng cần thanh toán, sau khuyến mãi**. Một phiên bản mới vẫn trả cùng kiểu số nhưng thay nghĩa thành **tổng trước khuyến mãi**:
+In the initial contract, `totalVnd` was **the final amount payable, after promotions**. A new version returns the exact same numeric type yet changes the meaning to **subtotal before promotions**:
 
 ~~~json
 { "totalVnd": 300000 }
 ~~~
 
-Schema không thay đổi, JSON vẫn hợp lệ, ứng dụng cũ không crash. Nhưng nếu client dùng trường đó để hiển thị “Cần thanh toán”, người mua thấy giá sai. Đây là **semantic breaking change**, có thể nghiêm trọng hơn lỗi parse dễ nhìn thấy.
+The schema did not change, JSON is still valid, and the old app does not crash. Yet if the client uses that field to display "Amount Due," buyers see the wrong price. This is a **semantic breaking change**, which can be worse than a visible parse error.
 
-Những thay đổi ý nghĩa cần chú ý:
+Meaning changes to watch out for:
 
-- **Tiền tệ:** VND nguyên hay đơn vị nhỏ nhất? Đã gồm thuế, phí, giảm giá và khoản hoàn chưa?
-- **Thời gian:** `createdAt` là thời điểm UTC, giờ địa phương có offset hay chuỗi không có múi giờ?
-- **Trạng thái:** `PAID` là đã xác nhận thanh toán hay mới gửi yêu cầu? Có thể chuyển ngược trạng thái không?
-- **Định danh:** `orderId` có phân biệt chữ hoa/thường? Có thể tái sử dụng hoặc thay đổi không?
-- **Số lượng:** `count` đếm tổng bản ghi hay số phần tử trang hiện tại?
-- **Danh sách:** thứ tự mặc định, có bao gồm bản ghi đã xóa, có bảo đảm không trùng không?
-- **Giá trị vắng mặt:** `null` nghĩa là chưa biết, chưa cung cấp hay không áp dụng?
+- **Currency:** whole VND or minor units? Does it include taxes, fees, discounts, and refunds?
+- **Time:** is `createdAt` a UTC instant, local time with offset, or a timezone-less string?
+- **Status:** does `PAID` mean payment confirmed or request merely submitted? Can states transition backward?
+- **Identifiers:** is `orderId` case-sensitive? Can it be reused or mutated?
+- **Counts:** does `count` count total records or elements on the current page?
+- **Lists:** default ordering, whether deleted records are included, whether uniqueness is guaranteed?
+- **Absent values:** does `null` mean unknown, not provided, or not applicable?
 
-Nếu phải đổi ý nghĩa, thường nên tạo **trường hoặc phiên bản mới với tên, đơn vị, mô tả rõ**, rồi lập kế hoạch chuyển đổi. Không nên âm thầm giữ tên cũ và hy vọng các consumer “hiểu theo ngữ cảnh”.
+If meaning must change, it is usually better to create a **new field or version with clear name, unit, and description**, then plan migration. Do not silently keep the old name and hope consumers "understand from context."
 
-### Nguyên tắc thiết kế kiểu dữ liệu rõ nghĩa
+### Principles for Designing Clear Data Types
 
-Một contract đáng tin cậy phải nêu ít nhất:
+A reliable contract must state at least:
 
-1. Kiểu và miền giá trị: số không âm, độ dài tối đa, tập mã hợp lệ.
-2. Đơn vị và độ chính xác: `amountDueVnd` là số nguyên VND; thời gian theo ISO 8601 kèm offset hoặc UTC.
-3. Trạng thái tùy chọn: thiếu trường, `null`, chuỗi rỗng và giá trị 0 khác nhau như thế nào.
-4. Điều kiện chuyển trạng thái: khi nào từ `PENDING` sang `PAID`, có thể bị đảo ngược không.
-5. Cách phản hồi lỗi và hành vi retry.
-6. Quy tắc bảo mật: trường nào được phép xuất cho đối tượng nào.
+1. Types and value ranges: non-negative numbers, max lengths, valid code sets.
+2. Units and precision: `amountDueVnd` is whole integer VND; timestamps in ISO 8601 with offset or UTC.
+3. Optional states: how omitted field, `null`, empty string, and `0` differ.
+4. State transition conditions: when `PENDING` moves to `PAID`, and whether it can be reversed.
+5. Error responses and retry behavior.
+6. Security rules: which fields may be exposed to which actors.
 
-Hệ thống có Java `long` ở server nhưng client JavaScript sử dụng `Number` cần chú ý giá trị nguyên vượt phạm vi chính xác an toàn của client. Chọn định dạng JSON theo dải giá trị thực tế; nếu dùng chuỗi số để tránh mất chính xác, phải **ghi rõ trong hợp đồng**, tránh đổi ngầm khi dữ liệu lớn hơn.
+Systems with Java `long` on the server and JavaScript `Number` on the client must watch out for integers exceeding the client's safe precision range. Choose JSON formats according to real value ranges; if using numeric strings to prevent precision loss, **specify it in the contract**, and avoid switching implicitly once data grows larger.
 
-## 5. Mở rộng request và response: trường bắt buộc, tùy chọn, thiếu và null
+## 5. Extending Requests and Responses: Required, Optional, Missing, and Null
 
-Một quy tắc hữu ích: **provider mới nên tiếp tục đọc được request cũ** trong các phiên bản vẫn được hỗ trợ. Ví dụ muốn thêm `promotionCode` vào `POST /orders`:
+A useful rule: **the new provider should continue accepting old requests** across still-supported versions. For instance, adding `promotionCode` to `POST /orders`:
 
-**Request cũ:**
+**Old request:**
 
 ~~~json
 {
@@ -165,7 +165,7 @@ Một quy tắc hữu ích: **provider mới nên tiếp tục đọc được r
 }
 ~~~
 
-**Request mới:**
+**New request:**
 
 ~~~json
 {
@@ -175,32 +175,32 @@ Một quy tắc hữu ích: **provider mới nên tiếp tục đọc được r
 }
 ~~~
 
-Nếu `promotionCode` là tùy chọn và **vắng mặt nghĩa là không áp dụng khuyến mãi**, provider mới có thể xử lý request cũ đúng như trước. Ngược lại, nếu provider bắt buộc mọi request có `promotionCode` thì client cũ sẽ bị từ chối.
+If `promotionCode` is optional and **absence means no promotion applied**, the new provider can process old requests just as before. Conversely, if the provider requires every request to include `promotionCode`, old clients will be rejected.
 
-Đừng tự động đồng nhất:
+Do not automatically equate:
 
-| Dữ liệu client gửi | Ý nghĩa có thể có |
+| Data Client Sends | Possible Meaning |
 | --- | --- |
-| Không có khóa `promotionCode` | Không cung cấp mã; dùng chính sách mặc định đã nêu |
-| `"promotionCode": null` | Cố ý gửi null; chấp nhận hay từ chối phải được định nghĩa |
-| `"promotionCode": ""` | Chuỗi rỗng, có thể không hợp lệ hoặc được xem là không dùng |
-| `"promotionCode": "SAVE50"` | Mã được cung cấp; cần kiểm tra tính hợp lệ và quyền sử dụng |
+| No `promotionCode` key | No code supplied; use stated default policy |
+| `"promotionCode": null` | Intentionally sent null; acceptance or rejection must be defined |
+| `"promotionCode": ""` | Empty string, may be invalid or treated as unused |
+| `"promotionCode": "SAVE50"` | Code provided; validate validity and usage rights |
 
-Với `PATCH`, trường **không được gửi** có thể nghĩa là “giữ nguyên”, còn **gửi null** có thể nghĩa là “xóa”. DTO deserialize cả hai về `null` sẽ làm mất khác biệt này nếu không giữ thông tin trường có hiện diện. Cách hiểu cụ thể còn phụ thuộc loại PATCH và media type, chẳng hạn JSON Merge Patch khác JSON Patch.
+With `PATCH`, an **omitted** field can mean "keep unchanged," whereas **sending null** can mean "clear." A DTO deserializing both to `null` loses that distinction unless field presence is preserved. Exact interpretation also depends on PATCH flavor and media type, e.g., JSON Merge Patch differs from JSON Patch.
 
-### Consumer nên xử lý trường lạ như thế nào?
+### How Should Consumers Handle Unknown Fields?
 
-Ở **response**, bỏ qua một trường mới không cần dùng có thể giúp client cũ tiếp tục hoạt động. Nhưng các trường được dùng để quyết định quyền, tiền hoặc trạng thái quan trọng không nên có mặc định “thành công” khi không hiểu dữ liệu.
+In **responses**, ignoring a new unneeded field can keep old clients running. Yet fields governing permissions, money, or critical states must not default to "success" when data is not understood.
 
-Ở **request**, chấp nhận mọi trường không biết có thể che lỗi đánh máy (`amountVdn` thay vì `amountVnd`) hoặc tạo chênh lệch giữa validation và xử lý. Có thể chọn policy nghiêm ngặt với request, miễn là provider không thay đổi đột ngột hành vi đã công bố.
+In **requests**, accepting every unknown field can mask typos (`amountVdn` instead of `amountVnd`) or create discrepancies between validation and processing. A strict request policy can be chosen, provided the provider does not abruptly alter published behavior.
 
-Sự linh hoạt phải có **ranh giới an toàn**: bỏ qua dữ liệu phụ chưa hiểu khác với bỏ qua điều kiện bắt buộc để quyết định thanh toán.
+Flexibility needs a **safety boundary**: ignoring unfamiliar auxiliary data differs from ignoring mandatory conditions that decide payment.
 
-## 6. Lỗi, mã HTTP và hành vi thử lại cũng là hợp đồng
+## 6. Errors, HTTP Codes, and Retry Behavior Are Also Contracts
 
-Hai response cùng mã 200 có thể khác nhau hoàn toàn về ý nghĩa. Hai lỗi cùng nhóm 4xx/5xx cũng không nhất thiết khiến client xử lý giống nhau.
+Two responses with status 200 can differ entirely in meaning. Two errors in the same 4xx/5xx class do not necessarily trigger identical client handling either.
 
-Ví dụ API công bố rằng không tìm thấy đơn trả:
+For example, an API publishes that a missing order returns:
 
 ~~~http
 HTTP/1.1 404 Not Found
@@ -210,96 +210,96 @@ Content-Type: application/json
 ~~~json
 {
   "code": "ORDER_NOT_FOUND",
-  "message": "Không tìm thấy đơn hàng",
+  "message": "Order not found",
   "requestId": "req-abc"
 }
 ~~~
 
-Nếu bản mới trả 200 với `{"order":null}`, client cũ đang kiểm tra 404 để hiển thị trang trống có thể coi nhầm là thành công. Nếu backend đổi mã lỗi `ORDER_NOT_FOUND` thành `MISSING_ORDER`, những consumer dùng error code để quyết định xử lý cũng cần cập nhật.
+If a new version returns 200 with `{"order":null}`, old clients checking 404 to show an empty page may mistake it for success. If the backend renames error code `ORDER_NOT_FOUND` to `MISSING_ORDER`, consumers branching on error code also need updating.
 
-Những phần nên mô tả ổn định:
+Parts that should be documented stably:
 
-- Nhóm HTTP status, mã lỗi có cấu trúc, cách phân biệt lỗi đầu vào, phân quyền, không tìm thấy và lỗi tạm thời.
-- Trường nào trong lỗi luôn có; `message` có phải chỉ để con người đọc hay là giá trị ổn định cho máy xử lý.
-- Khi nào retry được và khoảng thời gian nên chờ; có dùng `Retry-After` hay cơ chế tương đương không.
-- Với thao tác ghi, có hỗ trợ **idempotency key** không, key tồn tại trong phạm vi bao lâu và điều gì xảy ra khi gửi lại cùng key với payload khác.
-- Khi client timeout hoặc mất kết nối, cách tra cứu trạng thái thực của thao tác đã gửi.
+- HTTP status groups, structured error codes, and how input errors, authorization failures, not-found, and transient failures are separated.
+- Which fields are always present in errors; whether `message` is only human-readable or a stable machine-parsed value.
+- When retries are permitted and how long to wait; whether `Retry-After` or equivalent is used.
+- For write operations, whether **idempotency keys** are supported, how long keys persist, and what happens when reusing a key with a different payload.
+- When a client times out or loses connection, how to look up the real state of the submitted operation.
 
-**Timeout phía client không chứng minh server chưa xử lý.** Nếu lệnh `POST` đã tạo đơn hoặc gửi thanh toán, retry thiếu quy tắc có thể nhân đôi tác dụng phụ. Khả năng retry/idempotency là phần quan trọng của tính đúng đắn hợp đồng, không chỉ là chi tiết vận hành nội bộ.
+**Client-side timeouts do not prove the server did not process the request.** If a `POST` command already created an order or triggered a payment, unguided retries can double side effects. Retry/idempotency capability is central to contract correctness, not merely an internal ops detail.
 
-## 7. Phát triển enum, danh sách và kiểu thời gian
+## 7. Evolving Enums, Lists, and Time Types
 
-### 7.1. Giá trị enum mới có thể phá vỡ consumer cũ
+### 7.1. New Enum Values Can Break Old Consumers
 
-Ban đầu API chỉ trả `PENDING`, `PAID`, `CANCELLED`. Bản mới thêm `REFUND_PENDING`. Client cũ dùng `switch` toàn diện mà không xử lý giá trị lạ có thể lỗi parse hoặc quyết định sai.
+Initially, an API only returned `PENDING`, `PAID`, `CANCELLED`. A new version adds `REFUND_PENDING`. Old clients with exhaustive `switch` logic lacking unknown-value handling may fail parsing or make wrong decisions.
 
-Ví dụ Java cho **hiển thị**:
+Java example for **display**:
 
 ~~~java
 static String statusLabel(String status) {
     return switch (status) {
-        case "PENDING" -> "Đang chờ";
-        case "PAID" -> "Đã thanh toán";
-        case "CANCELLED" -> "Đã hủy";
-        default -> "Trạng thái chưa được hỗ trợ";
+        case "PENDING" -> "Pending";
+        case "PAID" -> "Paid";
+        case "CANCELLED" -> "Cancelled";
+        default -> "Unsupported status";
     };
 }
 ~~~
 
-Cách dự phòng này có thể chấp nhận được với **nhãn hiển thị**, nhưng với quyết định cho phép hoàn tiền, một trạng thái không biết phải được xử lý theo hướng an toàn hoặc được đưa ra thành lỗi rõ ràng. Không nên xem giá trị lạ là `PAID` chỉ để tránh lỗi.
+This fallback may be acceptable for **display labels**, yet for deciding whether to allow a refund, an unknown status must be handled safely or surfaced as an explicit error. Never treat an unknown value as `PAID` just to avoid an error.
 
-Có thể cần thiết kế enum dưới dạng **tập mở** ở client khi hợp đồng hứa sẽ thêm trạng thái, hoặc đặt phiên bản mới khi thêm trạng thái làm thay đổi quy trình nghiệp vụ.
+Enums may need to be modeled as **open sets** on the client when the contract promises new statuses over time, or placed under a new version when a new status alters the business workflow.
 
-### 7.2. Phân trang và sắp xếp là hành vi có thể dựa vào
+### 7.2. Pagination and Sorting Are Relied-Upon Behaviors
 
-Thay từ offset pagination sang cursor pagination hoặc đổi cách sắp xếp mặc định có thể khiến client lặp hoặc bỏ sót đơn hàng nếu nó dựa vào hành vi cũ. Hợp đồng nên nêu:
+Switching from offset pagination to cursor pagination or changing default sorting can make clients duplicate or miss orders if they rely on prior behavior. Contracts should state:
 
-- Thứ tự ổn định theo khóa nào (ví dụ `createdAt DESC, orderId DESC`).
-- Ý nghĩa của `page`, `size`, `cursor` và tổng số phần tử.
-- Có thể xuất hiện/xóa bản ghi giữa hai lần tải trang không, và mô hình nhất quán đang bảo đảm điều gì.
-- Cách biểu diễn trang cuối và giới hạn `size`.
+- Which keys define a stable sort order (e.g., `createdAt DESC, orderId DESC`).
+- Meaning of `page`, `size`, `cursor`, and total element count.
+- Whether records can appear/disappear between two page fetches, and what consistency model applies.
+- How the last page and `size` limits are represented.
 
-Thay đổi ngầm mặc định từ 20 lên 100 phần tử mỗi trang có thể làm tăng thời gian tải và chi phí xử lý của client cũ.
+Silently raising default page size from 20 to 100 items can increase load times and processing costs for old clients.
 
-### 7.3. Thời gian và giá trị số cần quy ước cố định
+### 7.3. Timestamps and Numeric Values Need Fixed Conventions
 
-Chuỗi thời gian `2026-11-16T09:00:00` thiếu offset có thể bị client diễn giải theo múi giờ máy. Với **thời điểm tuyệt đối**, nên thống nhất biểu diễn có offset/UTC. Với **lịch hẹn theo giờ địa phương**, có thể cần cả ngày giờ và tên vùng (`ZoneId`) vì offset cố định không phản ánh đầy đủ quy tắc lịch.
+A timestamp string `2026-11-16T09:00:00` lacking an offset can be interpreted by clients in local machine time. For **absolute instants**, standardize on representations with offset/UTC. For **appointments in local wall time**, both date-time and region name (`ZoneId`) may be needed because fixed offsets do not reflect full calendar rules.
 
-Khi đổi đơn vị số từ đồng sang nghìn đồng, hoặc thay quy tắc làm tròn tiền, đừng giữ nguyên tên và kiểu trường. Kiểu hợp lệ mà đơn vị sai vẫn là lỗi nghiêm trọng.
+When changing numeric units from dong to thousands of dong, or changing money-rounding rules, never keep the same field name and type. Valid types with wrong units remain serious bugs.
 
-## 8. Phiên bản hóa API: một công cụ, không phải lời giải tự động
+## 8. API Versioning: A Tool, Not an Automatic Fix
 
-Có thể chọn những chiến lược phiên bản khác nhau:
+Different versioning strategies can be chosen:
 
-| Chiến lược | Ví dụ | Ưu điểm | Chi phí và giới hạn |
+| Strategy | Example | Advantages | Costs and Limitations |
 | --- | --- | --- | --- |
-| Đường dẫn | `/v1/orders`, `/v2/orders` | Dễ nhìn, dễ định tuyến và tài liệu hóa | Dễ nhân đôi endpoint, cần vận hành song song |
-| Header/media type | `Accept: application/vnd.example.v2+json` | Giữ URI tài nguyên ổn định | Client và công cụ gateway/cache phải cấu hình đúng |
-| Ngày hoặc phiên bản hợp đồng rõ ràng | Header hoặc metadata theo phiên bản cụ thể | Rõ thời điểm/hợp đồng được lựa chọn | Cần quy tắc hỗ trợ và ánh xạ hành vi nhất quán |
-| Phát triển tại chỗ với thay đổi bổ sung | Giữ `/orders`, thêm trường tùy chọn | Ít gánh nặng đổi client nếu thật sự tương thích | Không phù hợp để âm thầm thay nghĩa hoặc xóa trường đang dùng |
+| Path | `/v1/orders`, `/v2/orders` | Visible, easy to route and document | Easy to duplicate endpoints, requires parallel operation |
+| Header/media type | `Accept: application/vnd.example.v2+json` | Keeps resource URIs stable | Clients and gateway/cache tools must configure properly |
+| Explicit date or contract version | Specific version header or metadata | Clear point-in-time/contract selected | Needs consistent support rules and behavior mapping |
+| In-place evolution with additive changes | Keep `/orders`, add optional fields | Low client burden if genuinely compatible | Unsuitable for silently changing meanings or removing active fields |
 
-**Không có lựa chọn luôn tối ưu.** Điều quan trọng là phiên bản nào được hỗ trợ, client chọn phiên bản ra sao, và cách kiểm tra mỗi phiên bản vẫn làm đúng điều đã hứa.
+**No single choice is always optimal.** What matters is which versions are supported, how clients select a version, and how each version is tested to ensure it still honors what it promised.
 
-Một số nhóm dùng số phiên bản kiểu `1.2`, nhưng không nên tự suy rằng Semantic Versioning của package áp dụng nguyên vẹn cho mọi thay đổi HTTP API. Quy tắc tăng version và khả năng tương thích phải được nhóm công bố rõ.
+Some teams use `1.2`-style version numbers, yet should not assume package Semantic Versioning maps directly to every HTTP API change. Version-bump rules and compatibility promises must be published clearly by the team.
 
-### Khi nào cần một phiên bản mới?
+### When Is a New Version Needed?
 
-Có thể cân nhắc phiên bản mới khi không thể giữ đồng thời hành vi cũ và mới một cách rõ nghĩa, chẳng hạn:
+Consider a new version when old and new behaviors cannot cleanly coexist in one contract, for example:
 
-- Đổi trường từ tiền sau giảm sang tiền trước giảm.
-- Đổi định dạng dữ liệu mà parser cũ không hiểu.
-- Đổi điều kiện phân quyền hoặc luồng nghiệp vụ khiến client cũ không còn xử lý được theo hợp đồng.
-- Loại bỏ trường/endpoint cần thiết hoặc thay đổi mô hình trạng thái đáng kể.
+- Changing a field from post-discount amount to pre-discount amount.
+- Changing data formats that old parsers cannot understand.
+- Changing authorization conditions or business flows such that old clients can no longer operate under the old contract.
+- Removing essential fields/endpoints or substantially altering the state model.
 
-Tạo `v2` không giải quyết được vấn đề nếu client cũ vẫn phụ thuộc `v1` và `v1` bị tắt ngay. Phiên bản hóa phải đi kèm **thời gian chuyển đổi, hỗ trợ vận hành và thông báo rõ ràng**.
+Creating `v2` solves nothing if old clients still rely on `v1` and `v1` is shut off immediately. Versioning must come with **transition windows, operational support, and clear communication**.
 
-## 9. Ví dụ xuyên suốt: đổi `totalVnd` thành `amountDueVnd`
+## 9. Running Example: Renaming `totalVnd` to `amountDueVnd`
 
-Giả sử API cũ trả `totalVnd` với ý nghĩa **số tiền cuối cùng cần thanh toán, bằng VND nguyên**. Tên mới `amountDueVnd` biểu đạt ý nghĩa tốt hơn. Mục tiêu là client mới dùng tên rõ ràng, còn client cũ vẫn đọc được dữ liệu trong giai đoạn chuyển đổi.
+Suppose the legacy API returns `totalVnd` meaning **final payable amount in whole VND**. The new name `amountDueVnd` conveys intent better. The goal is for new clients to use the clearer name while old clients still read data during transition.
 
-### 9.1. Giai đoạn A — mở rộng provider
+### 9.1. Phase A — Expand Provider
 
-Giữ trường cũ và **thêm** trường mới, cả hai dùng cùng một giá trị tại cùng thời điểm:
+Keep the old field and **add** the new field, both carrying the exact same value at the same time:
 
 ~~~json
 {
@@ -310,17 +310,17 @@ Giữ trường cũ và **thêm** trường mới, cả hai dùng cùng một gi
 }
 ~~~
 
-Nếu client cũ có khả năng bỏ qua thuộc tính mới, nó vẫn đọc `totalVnd` như trước. Client mới đọc `amountDueVnd`. **Hai tên không được tính từ hai chính sách khác nhau**, vì như vậy có thể lệch dữ liệu sau khi thay đổi khuyến mãi.
+If old clients ignore new properties, they keep reading `totalVnd` as before. New clients read `amountDueVnd`. **The two names must never be computed from two different policies**, as that could cause discrepancies after promotion changes.
 
-Ví dụ Java 17:
+Java 17 example:
 
 ~~~java
 record OrderSnapshot(String orderId, long amountDueVnd, String status) {}
 
 record OrderResponse(
         String orderId,
-        long totalVnd,     // Tên cũ, giữ trong giai đoạn chuyển đổi.
-        long amountDueVnd, // Tên được khuyến nghị.
+        long totalVnd,     // Legacy name, kept during transition.
+        long amountDueVnd, // Recommended name.
         String status
 ) {}
 
@@ -335,37 +335,37 @@ final class OrderResponseMapper {
 }
 ~~~
 
-Đây là **mã ánh xạ dữ liệu**, chưa phải HTTP controller hay cơ chế xác thực. Kết quả phụ thuộc serializer; cần kiểm thử JSON thực tế của framework để chắc chắn hai tên trường được xuất ra đúng như hợp đồng.
+This is **data-mapping code**, not an HTTP controller or authentication mechanism. Output depends on the serializer; test the framework's actual JSON output to ensure both field names emit according to contract.
 
-### 9.2. Giai đoạn B — di chuyển consumer
+### 9.2. Phase B — Migrate Consumers
 
-1. Công bố trường mới trong tài liệu, ví dụ request/response và SDK tương ứng.
-2. Đánh dấu `totalVnd` là **deprecated** (vẫn hoạt động, nhưng có kế hoạch ngừng hỗ trợ).
-3. Nâng cấp những consumer đã biết để đọc `amountDueVnd`; trong giai đoạn backend P1/P2 cùng tồn tại, client mới có thể cần fallback tương thích có kiểm soát.
-4. Với client di động hoặc tích hợp bên thứ ba, tính đến những phiên bản không thể nâng cấp ngay; kiểm tra thực tế mức sử dụng theo cách tuân thủ quy định dữ liệu.
-5. Theo dõi lỗi parse, số lượng request theo phiên bản, tỷ lệ response bất thường và phản hồi từ consumer.
+1. Publish the new field in docs, request/response examples, and corresponding SDKs.
+2. Mark `totalVnd` as **deprecated** (still functional, scheduled for sunset).
+3. Upgrade known consumers to read `amountDueVnd`; while P1/P2 backends coexist, new clients may need controlled compatibility fallbacks.
+4. For mobile clients or third-party integrations, account for versions unable to upgrade immediately; measure real usage in compliance with data regulations.
+5. Monitor parse errors, request counts by version, abnormal response rates, and consumer feedback.
 
-**Deprecated không có nghĩa đã bị xóa.** Phải ghi ngày/thời hạn, kênh thông báo, lựa chọn thay thế và chính sách hỗ trợ phù hợp.
+**Deprecated does not mean removed.** Document sunset dates/deadlines, communication channels, migration alternatives, and appropriate support policies.
 
-### 9.3. Giai đoạn C — thu hẹp khi an toàn
+### 9.3. Phase C — Contract When Safe
 
-Chỉ loại bỏ `totalVnd` sau khi phạm vi hỗ trợ đã được cập nhật và các consumer bị ảnh hưởng đã chuyển đổi hoặc có đường sử dụng phiên bản cũ. Nếu không thể bảo đảm, có thể phải giữ cả hai trường lâu hơn hoặc duy trì hai hợp đồng/phiên bản song song.
+Remove `totalVnd` only after the support scope has updated and affected consumers have migrated or have a path on a legacy version. If that cannot be guaranteed, you may need to keep both fields longer or maintain two parallel contracts/versions.
 
 ~~~mermaid
 flowchart LR
-    A["P1: chỉ totalVnd"] --> B["P2: totalVnd + amountDueVnd"]
-    B --> C["Client mới chuyển sang amountDueVnd"]
-    C --> D{"Consumer còn dùng tên cũ?"}
-    D -->|"Có"| E["Duy trì trường/phiên bản cũ"]
+    A["P1: totalVnd only"] --> B["P2: totalVnd + amountDueVnd"]
+    B --> C["New clients switch to amountDueVnd"]
+    C --> D{"Consumers still using old name?"}
+    D -->|"Yes"| E["Keep old field/version"]
     E --> C
-    D -->|"Không, hết thời hạn hỗ trợ"| F["Hợp đồng mới bỏ totalVnd"]
+    D -->|"No, support window ended"| F["New contract removes totalVnd"]
 ~~~
 
-Đây là cách phát triển **expand → migrate → contract**. Quy tắc tương tự có thể áp dụng cho tên tham số, enum, endpoint và sự kiện, nhưng thứ tự triển khai cụ thể phải xét từng hướng dữ liệu. Với **request mới có trường bắt buộc**, provider thường phải chấp nhận cả request cũ trong một giai đoạn trước khi mọi consumer đều gửi trường mới.
+This is **expand → migrate → contract** evolution. Similar principles apply to parameter names, enums, endpoints, and events, though exact rollout order depends on data direction. For **new requests with required fields**, providers typically must accept old requests for a period before all consumers send the new field.
 
-## 10. Mô tả hợp đồng bằng OpenAPI và ví dụ có ý nghĩa
+## 10. Describing Contracts With OpenAPI and Meaningful Examples
 
-Một đoạn OpenAPI 3.1 rút gọn cho giai đoạn mở rộng có thể là:
+An abbreviated OpenAPI 3.1 snippet for the expansion phase might look like:
 
 ~~~yaml
 openapi: 3.1.0
@@ -375,7 +375,7 @@ info:
 paths:
   /orders/{orderId}:
     get:
-      summary: Xem đơn hàng
+      summary: View order
       parameters:
         - name: orderId
           in: path
@@ -384,7 +384,7 @@ paths:
             type: string
       responses:
         "200":
-          description: Trả thông tin đơn hàng
+          description: Returns order details
           content:
             application/json:
               schema:
@@ -398,37 +398,37 @@ paths:
                     format: int64
                     deprecated: true
                     description: |
-                      Số tiền cuối cùng phải trả (VND nguyên).
-                      Trường cũ, sẽ ngừng hỗ trợ theo lộ trình.
+                      Final payable amount (whole VND).
+                      Legacy field, scheduled for deprecation per roadmap.
                   amountDueVnd:
                     type: integer
                     format: int64
-                    description: Số tiền cuối cùng phải trả (VND nguyên).
+                    description: Final payable amount (whole VND).
                   status:
                     type: string
-                    description: Trạng thái đơn theo hợp đồng phiên bản này.
+                    description: Order status under this contract version.
         "404":
-          description: Không tìm thấy đơn hàng
+          description: Order not found
 ~~~
 
-Ví dụ này chỉ minh họa trường hợp thành công và một lỗi. Hợp đồng thực tế cần mô tả xác thực/phân quyền, error schema, trạng thái, định dạng dữ liệu, ví dụ trường hợp biên và các giới hạn cần thiết. `info.version` là phiên bản của **tài liệu API**; nó không tự khiến runtime chọn `v1` hay `v2`.
+This example only illustrates success and one error. Real contracts must specify authentication/authorization, error schemas, statuses, data formats, edge-case examples, and necessary limits. `info.version` is the version of the **API documentation**; it does not make runtime choose `v1` or `v2` automatically.
 
-Đặt `totalVnd` vào danh sách `required` trong giai đoạn mở rộng nghĩa là provider vẫn cam kết luôn trả trường này cho consumer cũ. Muốn bỏ nó khỏi `required` hoặc xóa hẳn, phải coi đây là một thay đổi cần đánh giá tương thích.
+Keeping `totalVnd` in `required` during the expansion phase means the provider still commits to always returning that field for old consumers. Removing it from `required` or deleting it altogether must be treated as a change requiring compatibility evaluation.
 
-Một nguồn đặc tả tốt cần có **chủ sở hữu, lịch sử thay đổi và quy trình đối chiếu** với hệ thống chạy. Tài liệu đầy đủ nhưng không phản ánh mã đang triển khai còn nguy hiểm hơn ghi rõ “chưa hỗ trợ” ở phần chưa hoàn thiện.
+A good specification source needs an **owner, changelog, and verification process** against the running system. Thorough documentation that fails to reflect deployed code is more dangerous than explicitly marking unfinished parts "not yet supported."
 
-## 11. Kiểm thử hợp đồng ở nhiều cấp
+## 11. Multi-Level Contract Testing
 
-Không thể chỉ nhìn diff của OpenAPI để biết mọi consumer sẽ hoạt động đúng. Cần phối hợp:
+Looking at an OpenAPI diff alone cannot tell you whether every consumer will keep working. Combine:
 
-1. **Schema validation:** request/response thực tế có đúng field, kiểu, nullability và ràng buộc đã công bố không?
-2. **Provider contract tests:** server mới vẫn đáp ứng các trường hợp quan trọng mà consumer cũ đang dựa vào không?
-3. **Consumer contract tests:** client mới có đọc được phiên bản server còn hỗ trợ trong giai đoạn triển khai không?
-4. **Consumer-driven contracts (khi phù hợp):** consumer mô tả những tương tác thực sự sử dụng, provider xác minh các tương tác đó trước khi phát hành.
-5. **Integration/end-to-end tests:** lỗi, phân quyền, dữ liệu thực, retry và side effect có đúng không?
-6. **Kiểm thử tương thích theo kịch bản:** chạy các tổ hợp P1/C1, P2/C1, P1/C2 và P2/C2 còn được yêu cầu, không chỉ phiên bản mới nhất.
+1. **Schema validation:** do actual requests/responses match published fields, types, nullability, and constraints?
+2. **Provider contract tests:** does the new server still satisfy critical scenarios old consumers rely on?
+3. **Consumer contract tests:** can new clients read server versions still supported during rollout?
+4. **Consumer-driven contracts (when appropriate):** consumers describe interactions they truly use, and providers verify those interactions before release.
+5. **Integration/end-to-end tests:** are errors, permissions, real data, retries, and side effects right?
+6. **Scenario-based compatibility testing:** run required P1/C1, P2/C1, P1/C2, and P2/C2 combinations, not only the latest versions.
 
-Ví dụ JUnit 5 kiểm tra **mã ánh xạ** ở phần 9:
+JUnit 5 example testing the **mapping code** from section 9:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -450,56 +450,56 @@ class OrderResponseMapperTest {
 }
 ~~~
 
-Test này **không thay thế** bài kiểm thử HTTP/serialization. Với API thực, cần gọi endpoint, giải mã JSON và kiểm tra cả hai trường, mã trạng thái, error response và quyền truy cập. Đồng thời phải thử consumer cũ với response có trường mới, vì một số parser nghiêm ngặt có thể từ chối dữ liệu lạ.
+This test **does not replace** HTTP/serialization tests. For a real API, call the endpoint, decode JSON, and verify both fields, status codes, error responses, and access permissions. Also test old consumers against responses containing the new field, because strict parsers can reject unknown data.
 
-### Kịch bản kiểm thử cần có cho thay đổi `totalVnd`
+### Required Test Scenarios for the `totalVnd` Change
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Result |
 | --- | --- |
-| C1 đọc P2 | Client cũ vẫn đọc được `totalVnd` |
-| C2 đọc P2 | Client mới đọc được `amountDueVnd` |
-| C2 đọc P1 trong giai đoạn hỗ trợ chéo | Client xử lý trường mới vắng theo chính sách fallback rõ ràng |
-| Đơn hàng có khuyến mãi | Hai trường cùng biểu thị **số cuối cùng** theo hợp đồng cũ |
-| Giá trị 0 và giá trị lớn hợp lệ | Không chuyển thành null, mất chính xác hoặc đổi đơn vị |
-| JSON response thực tế | Tên trường và kiểu giữ nguyên, không phụ thuộc cấu hình serializer ngoài dự kiến |
-| Trường/thông tin không được phép | Không vô tình lộ dữ liệu nhạy cảm do mở rộng response |
-| Error 404, 401/403, timeout | Client vẫn phân biệt đúng kết quả tra cứu và lỗi |
-| Tạo lại request ghi | Không làm nhân đôi giao dịch nếu hợp đồng retry/idempotency yêu cầu |
+| C1 reads P2 | Old client still reads `totalVnd` |
+| C2 reads P2 | New client reads `amountDueVnd` |
+| C2 reads P1 during cross-support phase | Client handles missing new field via clear fallback policy |
+| Order with promotion | Both fields express the **final amount** per legacy contract |
+| Zero and valid large values | Not converted to null, losing precision, or changing units |
+| Actual JSON response | Field names and types preserved, independent of unexpected serializer config |
+| Unauthorized fields/data | Does not accidentally leak sensitive data via response expansion |
+| 404, 401/403, timeout errors | Clients still distinguish lookup results and errors properly |
+| Retried write request | Does not duplicate transactions if retry/idempotency contract requires |
 
-Các test trong bảng phải được lựa chọn theo **hợp đồng thực tế**. Không nên viết test kiểm tra một chi tiết nội bộ mà consumer không thể quan sát, rồi coi nó là bằng chứng tương thích API.
+Tests in this table must be chosen based on the **real contract**. Do not write a test checking an internal detail consumers cannot observe and treat it as proof of API compatibility.
 
-## 12. Triển khai an toàn khi provider và consumer không cùng nâng cấp
+## 12. Safe Deployment When Provider and Consumer Do Not Upgrade Together
 
-Một thay đổi có thể đúng về mã nhưng vẫn lỗi do thứ tự rollout. Ví dụ nhiều instance backend P1/P2 cùng phục vụ lưu lượng; client C2 được phát hành trước khi mọi instance hỗ trợ trường mới. C2 chỉ đọc `amountDueVnd` sẽ lỗi trên P1.
+A change can be code-correct yet still fail due to rollout order. For example, multiple P1/P2 backend instances serve traffic concurrently; client C2 releases before all instances support the new field. C2 reading only `amountDueVnd` fails on P1.
 
-### Một trình tự thường hợp lý cho việc thêm trường response
+### A Typically Sound Rollout Sequence for Adding a Response Field
 
-1. **Chuẩn bị hợp đồng:** xác nhận ý nghĩa, quyền truy cập, giới hạn dữ liệu, consumer cần hỗ trợ.
-2. **Mở rộng provider:** phát hành P2 có cả trường cũ và mới.
-3. **Kiểm tra khi rollout:** giám sát lỗi, thời gian đáp ứng, tương thích client cũ; bảo đảm các instance còn trong cụm đủ khả năng phục vụ client định phát hành.
-4. **Phát hành consumer mới:** dùng trường mới, xử lý fallback trong phạm vi phiên bản còn hỗ trợ nếu cần.
-5. **Quan sát và thông báo ngừng dùng:** xác nhận các consumer cần chuyển đã chuyển, tránh kết luận từ một nguồn telemetry không đầy đủ.
-6. **Loại bỏ trường cũ theo lộ trình hỗ trợ:** triển khai trên hợp đồng/phiên bản phù hợp, có phương án quay lại nếu xuất hiện consumer chưa được nhận diện.
+1. **Prepare contract:** confirm meaning, access permissions, data limits, supported consumers.
+2. **Expand provider:** release P2 with both old and new fields.
+3. **Verify during rollout:** monitor errors, latency, old-client compatibility; ensure remaining cluster instances can serve clients being released.
+4. **Release new consumer:** use new field, handle fallback within supported version range if needed.
+5. **Observe and announce deprecation:** confirm target consumers migrated, avoiding conclusions from incomplete telemetry.
+6. **Remove old field per support roadmap:** deploy on appropriate contract/version, with rollback plans if unidentified consumers appear.
 
-Đối với **thêm field request**, **thay endpoint** hoặc **chuyển định dạng sự kiện**, thứ tự triển khai có thể khác. Cần xác định trước phiên bản nào **đọc được** và **ghi ra** dữ liệu gì trong từng giai đoạn.
+For **adding request fields**, **changing endpoints**, or **changing event formats**, rollout order can differ. Determine upfront which version **reads** and **writes** which data at each stage.
 
-### Giám sát và khả năng quay lại
+### Monitoring and Rollback Readiness
 
-Các chỉ báo có ích:
+Useful indicators:
 
-- Tỷ lệ 4xx/5xx theo endpoint, phiên bản, nhóm client được phép theo dõi.
-- Lỗi deserialize/validation và mã lỗi mới phát sinh sau triển khai.
-- Tỷ lệ request dùng trường/endpoint cũ nếu đo được mà không thu thập dữ liệu nhạy cảm vượt nhu cầu.
-- Dữ liệu bị mất hoặc sai đơn vị, trạng thái không xác định, tăng retry/duplicate.
-- Sai khác kết quả giữa phiên bản cũ và mới trên các trường hợp có thể so sánh.
+- 4xx/5xx rates by endpoint, version, and permitted client group.
+- Deserialization/validation errors and newly emerging error codes post-deploy.
+- Request share using old fields/endpoints if measurable without collecting excessive sensitive data.
+- Missing data or wrong units, indeterminate states, rising retries/duplicates.
+- Output discrepancies between old and new versions on comparable cases.
 
-**Rollback code không luôn rollback dữ liệu.** Nếu bản mới đã ghi giá trị hoặc trạng thái mà bản cũ không hiểu, việc quay lại P1 có thể gây lỗi. Với thay đổi đồng thời database hoặc event schema, cần thử cả hướng **bản cũ đọc dữ liệu do bản mới tạo** trước khi coi rollback là an toàn.
+**Code rollback does not always roll back data.** If the new version already wrote values or statuses the old version cannot understand, rolling back to P1 can fail. With concurrent database or event schema changes, test **old code reading data produced by new code** before considering rollback safe.
 
-## 13. Hợp đồng sự kiện và dữ liệu lưu bền vững
+## 13. Event Contracts and Durably Stored Data
 
-Ngoài HTTP API, hợp đồng còn nằm trong message queue, event stream và dữ liệu lưu giữa các lần phát hành. Producer mới có thể ghi sự kiện trong khi consumer cũ vẫn đang đọc. Một consumer có thể xử lý lại **sự kiện lịch sử** nhiều tháng sau, ngay cả khi provider HTTP hiện tại đã đổi.
+Beyond HTTP APIs, contracts also live in message queues, event streams, and data persisted across releases. A new producer can emit events while old consumers are still reading. A consumer may replay **historical events** months later, even after current HTTP providers have changed.
 
-Ví dụ sự kiện cũ:
+Legacy event example:
 
 ~~~json
 {
@@ -509,76 +509,76 @@ Ví dụ sự kiện cũ:
 }
 ~~~
 
-Producer muốn thêm `amountDueVnd` có thể phát cả hai trường trong giai đoạn chuyển đổi, nhưng cần xét:
+A producer wanting to add `amountDueVnd` can emit both fields during transition, yet must examine:
 
-- **Schema của event đã được ghi bền:** các bản cũ sẽ còn được đọc lại bao lâu?
-- **Quy tắc schema registry/serialization:** định dạng JSON, Avro, Protobuf... có khả năng bỏ qua field lạ, default hoặc số field tương thích khác nhau.
-- **Ý nghĩa bất biến của sự kiện:** `OrderPaid` biểu diễn điều đã xảy ra; không nên đổi nghĩa hồi tố chỉ vì hệ thống hiện tại đổi quy tắc.
-- **Consumer mới xử lý sự kiện cũ:** có fallback, transform hoặc versioned deserializer khi cần.
-- **Trùng lặp và thứ tự:** thay đổi dữ liệu không loại bỏ yêu cầu idempotency, partition/order và xử lý phát lại.
+- **Schemas of durably persisted events:** how long will older records continue to be read?
+- **Schema registry/serialization rules:** JSON, Avro, Protobuf, etc. differ in ignoring unknown fields, defaults, and compatible field numbers.
+- **Immutable meaning of events:** `OrderPaid` represents what already occurred; never retroactively change its meaning merely because current rules changed.
+- **New consumers handling old events:** fallbacks, transforms, or versioned deserializers when needed.
+- **Duplicates and ordering:** data changes do not remove requirements for idempotency, partitioning/ordering, and replay handling.
 
-Không nên giả định quy tắc “thêm trường tùy chọn luôn an toàn” áp dụng giống hệt cho mọi hệ mã hóa và mọi schema registry. Cần kiểm tra **chế độ tương thích cụ thể của định dạng và nền tảng đang sử dụng**.
+Do not assume "adding an optional field is always safe" applies identically to every encoding format and every schema registry. Check the **concrete compatibility mode of the format and platform in use**.
 
-## 14. Quy trình review một thay đổi hợp đồng
+## 14. Process for Reviewing a Contract Change
 
-Khi có một pull request sửa API, có thể thực hiện theo trình tự:
+When a pull request modifies an API, follow this sequence:
 
-1. **Xác định hành vi đang cam kết:** phiên bản, endpoint, request/response, lỗi, quyền, ngữ nghĩa trường.
-2. **Liệt kê các consumer có thể bị ảnh hưởng:** web, mobile, SDK, đối tác, cron/batch, event processor; chỉ suy từ repository backend thường chưa đủ.
-3. **Phân loại thay đổi:** thêm, xóa, đổi kiểu, đổi nghĩa, thay validation hoặc thay hành vi runtime.
-4. **Vẽ ma trận tương thích:** P2/C1 và P1/C2 có cần chạy đồng thời không? Những tổ hợp nào đang được hỗ trợ?
-5. **Đề xuất lộ trình phát hành:** giữ trường cũ, thêm default, triển khai song song, tạo phiên bản mới hoặc phương án khác.
-6. **Xác định dữ liệu và vận hành:** lịch sử sự kiện, dữ liệu mới, cache, API gateway, khả năng rollback.
-7. **Viết kiểm thử có ý nghĩa:** schema, contract, hành vi thực và các trường hợp lỗi/biên.
-8. **Cập nhật tài liệu và thông báo:** trường thay thế, trạng thái deprecation, thời hạn hỗ trợ và hướng chuyển đổi.
-9. **Giám sát sau triển khai:** phát hiện consumer chưa biết, lỗi parse, kết quả sai và hành vi retry bất thường.
+1. **Identify committed behavior:** versions, endpoints, requests/responses, errors, permissions, field semantics.
+2. **List potentially affected consumers:** web, mobile, SDKs, partners, cron/batch, event processors; inferring solely from the backend repo is usually insufficient.
+3. **Classify the change:** addition, removal, type change, meaning change, validation change, or runtime behavior change.
+4. **Draw the compatibility matrix:** must P2/C1 and P1/C2 run simultaneously? Which combinations are supported?
+5. **Propose a rollout path:** keep legacy field, add defaults, parallel deployment, new version, or other options.
+6. **Identify data and operational concerns:** event history, new data, caches, API gateways, rollback readiness.
+7. **Write meaningful tests:** schema, contract, real behavior, and error/boundary cases.
+8. **Update documentation and notices:** replacement fields, deprecation status, support deadlines, and migration guides.
+9. **Monitor post-deployment:** spot unknown consumers, parse errors, wrong outcomes, and abnormal retry behavior.
 
-### Checklist ngắn
+### Short Checklist
 
-- [ ] Tôi biết provider và consumer nào đang được hỗ trợ.
-- [ ] Tôi xác nhận thay đổi có giữ **nghĩa của dữ liệu**, đơn vị, nullability và hành vi lỗi không.
-- [ ] Tôi đã kiểm tra ảnh hưởng tới client nghiêm ngặt với trường/enum mới.
-- [ ] Tôi biết request cũ còn được chấp nhận và response cũ còn được trả theo hợp đồng nào.
-- [ ] Tôi không dùng “thêm trường” làm lý do bỏ qua quyền truy cập hoặc rò rỉ dữ liệu.
-- [ ] Tôi đã xét mã trạng thái, mã lỗi, phân trang, retry và idempotency nếu bị ảnh hưởng.
-- [ ] Tôi có chiến lược triển khai cho giai đoạn nhiều phiên bản cùng hoạt động.
-- [ ] Tôi có kiểm thử tại ranh giới JSON/HTTP hoặc serialization thực, không chỉ unit test nội bộ.
-- [ ] Tôi có tài liệu deprecation và phương án hỗ trợ consumer chưa chuyển.
-- [ ] Tôi đã đánh giá khả năng rollback cả mã và dữ liệu.
+- [ ] I know which providers and consumers are supported.
+- [ ] I confirmed whether the change preserves **data meaning**, units, nullability, and error behavior.
+- [ ] I checked impact on strict clients regarding new fields/enums.
+- [ ] I know which old requests remain accepted and old responses returned under which contract.
+- [ ] I did not use "adding a field" to bypass access control or leak data.
+- [ ] I considered status codes, error codes, pagination, retries, and idempotency if affected.
+- [ ] I have a deployment strategy for when multiple versions operate concurrently.
+- [ ] I have tests at the real JSON/HTTP or serialization boundary, not only internal unit tests.
+- [ ] I have deprecation documentation and support options for unmigrated consumers.
+- [ ] I assessed rollback readiness for both code and data.
 
-## 15. Những ngộ nhận cần tránh
+## 15. Misconceptions to Avoid
 
-**“Chỉ cần OpenAPI diff không báo breaking là an toàn.”** Diff cấu trúc không phát hiện hết thay đổi nghĩa, default, quyền và hành vi runtime.
+**"As long as OpenAPI diff reports no breaking change, it is safe."** Structural diffs miss changes in meaning, defaults, permissions, and runtime behavior.
 
-**“Thêm field vào response luôn không ảnh hưởng.”** Consumer nghiêm ngặt hoặc schema validator cũ có thể từ chối field lạ.
+**"Adding a field to a response never impacts anything."** Strict consumers or old schema validators may reject unknown fields.
 
-**“Không đổi tên trường thì không có breaking change.”** Đổi đơn vị, thứ tự, cách làm tròn hoặc ý nghĩa là thay đổi hợp đồng dù tên và kiểu giữ nguyên.
+**"Not renaming a field means no breaking change."** Changing units, ordering, rounding rules, or meaning is a contract change even when name and type stay unchanged.
 
-**“Tạo `/v2` là xong vấn đề tương thích.”** Cần vận hành và hỗ trợ `/v1` cho consumer vẫn được cam kết, cùng lộ trình di chuyển.
+**"Creating `/v2` solves compatibility."** You still need to run and support `/v1` for committed consumers, with a migration roadmap.
 
-**“Deprecated đồng nghĩa có thể xóa ngay.”** Deprecated là tín hiệu về tương lai; loại bỏ cần quy trình và thời hạn hỗ trợ rõ.
+**"Deprecated means it can be deleted immediately."** Deprecated is a signal about the future; removal requires a clear process and support window.
 
-**“Client mới luôn được deploy sau server mới.”** Trong hệ thống nhiều instance, CDN, ứng dụng offline và phiên bản mobile cũ, thứ tự có thể không được kiểm soát hoàn toàn.
+**"New clients always deploy after the new server."** With multi-instance clusters, CDNs, offline apps, and old mobile versions, order cannot be fully controlled.
 
-**“Chỉ cần test phiên bản mới nhất.”** Nhiều lỗi chỉ xuất hiện trong tổ hợp provider mới với client cũ hoặc ngược lại.
+**"Only test the latest version."** Many bugs appear only in combinations of new provider with old client or vice versa.
 
-**“Consumer bỏ qua trường không hiểu nghĩa là luôn an toàn.”** Với thông tin quyết định quyền hoặc giao dịch, giá trị không biết cần được xử lý cẩn trọng, có thể từ chối thay vì đoán.
+**"Consumers ignoring unknown fields is always safe."** For information deciding permissions or transactions, unknown values must be handled cautiously, potentially rejecting rather than guessing.
 
-**“Rollback backend nghĩa là mọi thứ đã về trạng thái cũ.”** Dữ liệu hoặc event do phiên bản mới ghi có thể không tương thích với ứng dụng cũ.
+**"Rolling back the backend puts everything back in the old state."** Data or events written by the new version may be incompatible with the old application.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Backend đổi response `totalVnd` thành `amountDueVnd` và xóa trường cũ ngay. Vì sao đây là thay đổi có nguy cơ phá vỡ hợp đồng?
-2. Thêm trường response tùy chọn có an toàn với mọi consumer không? Hãy nêu trường hợp client cũ vẫn có thể lỗi.
-3. Phân biệt việc provider mới phục vụ client cũ và client mới gọi provider cũ. Mỗi hướng cần kiểm thử gì?
-4. Một trường `amount` vẫn là số nguyên nhưng chuyển từ VND sang nghìn VND. Vì sao schema validation chưa đủ phát hiện lỗi?
-5. Vì sao thêm `REFUND_PENDING` vào enum có thể ảnh hưởng đến ứng dụng cũ? Xử lý giá trị lạ khác nhau thế nào giữa hiển thị và quyết định hoàn tiền?
-6. Trong API cập nhật một phần, việc bỏ trường và gửi trường bằng `null` có thể có ý nghĩa gì? Chúng cần được biểu diễn ra sao ở server?
-7. Khi client timeout sau `POST` thanh toán, tại sao không nên retry ngay nếu chưa biết chính sách idempotency?
-8. Hãy mô tả ba giai đoạn để đổi tên trường API mà client mobile cũ vẫn được hỗ trợ.
-9. Vì sao rollback provider sau khi đã ghi sự kiện có schema mới cần xét cả consumer xử lý sự kiện lịch sử?
-10. Hãy viết một bảng kiểm thử ngắn cho một thay đổi từ `/v1/orders` sang `/v2/orders` có thêm trường bắt buộc và thay error code.
+1. The backend renames response `totalVnd` to `amountDueVnd` and removes the old field immediately. Why is this a contract-breaking risk?
+2. Is adding an optional response field safe for every consumer? Give a scenario where an old client can still fail.
+3. Distinguish a new provider serving an old client from a new client calling an old provider. What must be tested in each direction?
+4. An `amount` field remains an integer yet switches from VND to thousands of VND. Why is schema validation insufficient to catch the bug?
+5. Why can adding `REFUND_PENDING` to an enum affect old applications? How should unknown-value handling differ between UI display and refund decisions?
+6. In a partial-update API, what can omitting a field vs. sending `null` mean? How must they be represented on the server?
+7. When a client times out after a payment `POST`, why should it not immediately retry without knowing the idempotency policy?
+8. Describe the three phases to rename an API field while keeping old mobile clients supported.
+9. Why does rolling back a provider after writing events with a new schema require considering consumers replaying historical events?
+10. Write a short test table for changing from `/v1/orders` to `/v2/orders` with an added required field and changed error codes.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Hợp đồng API là những cam kết có thể quan sát từ bên ngoài và được nhiều phiên bản phần mềm dựa vào.** Giữ tương thích đòi hỏi xem xét cả cấu trúc **và** ý nghĩa dữ liệu, cả request **và** response, cả hành vi thành công **và** lỗi. Khi phải thay đổi, hãy xác định rõ các consumer bị ảnh hưởng, mở rộng hợp đồng có kiểm soát, chuyển đổi theo lộ trình, kiểm thử các tổ hợp phiên bản đang hỗ trợ và chỉ loại bỏ phần cũ khi điều kiện hỗ trợ cho phép.
+**API contracts are externally observable commitments relied upon by multiple software versions.** Preserving compatibility requires examining both structure **and** data meaning, both requests **and** responses, and both success **and** failure behaviors. When changes are necessary, identify affected consumers, expand contracts deliberately, migrate on a roadmap, test supported version combinations, and remove legacy support only when support conditions permit.

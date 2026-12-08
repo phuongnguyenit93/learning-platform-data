@@ -1,71 +1,71 @@
-# x-fast trie, y-fast trie và ý tưởng kết hợp tiền tố với bảng băm
+# x-Fast Tries, y-Fast Tries, and Combining Prefixes with Hash Tables
 
-**x-fast trie** và **y-fast trie** là các cấu trúc dữ liệu cho khóa số nguyên trong một miền hữu hạn, đặc biệt hữu ích khi cần tìm **predecessor** hoặc **successor** nhanh. x-fast trie lưu các tiền tố của khóa trong bảng băm theo từng độ sâu. Nhờ tính đơn điệu của tiền tố, nó tìm được tiền tố dài nhất của khóa truy vấn bằng tìm kiếm nhị phân trong O(log w) lần tra bảng băm kỳ vọng, với w là số bit của khóa. Đổi lại, mỗi khóa có thể đóng góp tới w tiền tố nên bộ nhớ là O(nw). y-fast trie giảm bộ nhớ bằng cách chỉ lưu một tập đại diện thưa trong x-fast trie, còn các khóa được giữ trong những bucket nhỏ dùng cây tìm kiếm cân bằng; từ đó đạt O(n) bộ nhớ kỳ vọng trong khi giữ thời gian predecessor/successor O(log w) kỳ vọng.
+**x-fast tries** and **y-fast tries** are data structures for integer keys in a finite universe, particularly useful when fast **predecessor** or **successor** queries are needed. An x-fast trie stores key prefixes in hash tables grouped by depth. Using the monotonicity of prefixes, it locates the longest matching prefix of a query key via binary search in O(log w) expected hash table lookups, where w is the bit width of keys. In return, each key can contribute up to w prefixes, so space is O(nw). A y-fast trie reduces memory by storing only a sparse set of representatives in the x-fast trie while keeping actual keys inside small buckets backed by balanced search trees; this achieves O(n) expected space while keeping O(log w) expected predecessor/successor time.
 
-Bài thuộc chương **Khóa số nguyên** của module **COMPUTER_SCIENCE_DATA_STRUCTURES**. Module xây nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị, đồng thời phân tích bất biến cùng chi phí thời gian/bộ nhớ để chọn cấu trúc phù hợp. Trong bài này, ta đi từ binary trie đến bảng băm tiền tố của x-fast trie, tìm hiểu jump pointers và danh sách lá có thứ tự, sau đó kết hợp x-fast trie với bucket để tạo y-fast trie. Ví dụ Python minh họa một chỉ mục tiền tố tĩnh và cách phân bucket; phần cập nhật động được giải thích bằng thuật toán và các bất biến cần duy trì.
+This lesson belongs to the **Integer Keys** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds foundations in arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, while analyzing invariants and time/space costs to choose suitable structures. In this lesson, we progress from binary tries to the prefix hash tables of x-fast tries, examine jump pointers and ordered leaf lists, and combine an x-fast trie with buckets to form a y-fast trie. The Python examples illustrate a static prefix index and bucket partitioning; dynamic updates are explained via algorithms and the invariants to maintain.
 
-## 1. Bài toán predecessor và successor
+## 1. The Predecessor and Successor Problem
 
-Cho tập S gồm các khóa số nguyên phân biệt. Ngoài việc hỏi một khóa có thuộc tập hay không, nhiều thuật toán cần tìm phần tử gần nhất theo thứ tự:
+Given a set S of distinct integer keys, beyond asking whether a key belongs to the set, many algorithms need the nearest elements in order:
 
-- **Predecessor(x):** khóa lớn nhất trong S nhỏ hơn x.
-- **Successor(x):** khóa nhỏ nhất trong S lớn hơn x.
-- **Minimum:** khóa nhỏ nhất trong S.
-- **Maximum:** khóa lớn nhất trong S.
+- **Predecessor(x):** the largest key in S strictly less than x.
+- **Successor(x):** the smallest key in S strictly greater than x.
+- **Minimum:** the smallest key in S.
+- **Maximum:** the largest key in S.
 
-Ví dụ với S = {3, 8, 14, 21, 27}:
+Example with S = {3, 8, 14, 21, 27}:
 
-| Truy vấn | Kết quả |
+| Query | Result |
 | --- | --- |
 | predecessor(14) | 8 |
 | successor(14) | 21 |
 | predecessor(4) | 3 |
 | successor(25) | 27 |
-| predecessor(3) | Không có |
-| successor(27) | Không có |
+| predecessor(3) | None |
+| successor(27) | None |
 
-Balanced BST trả lời predecessor/successor trong O(log n), với n là số khóa. Khi khóa là số nguyên trong miền U = 2^w, x-fast và y-fast trie khai thác trực tiếp w bit của khóa để đạt O(log w), tương đương O(log log U), theo kỳ vọng.
+A balanced BST answers predecessor/successor in O(log n), where n is the number of keys. When keys are integers in the universe U = 2^w, x-fast and y-fast tries directly exploit the w bits of keys to achieve O(log w), equivalent to O(log log U), in expectation.
 
-Các truy vấn này xuất hiện trong lập lịch, quản lý khoảng số, định vị giá trị gần nhất, chỉ mục dữ liệu nguyên và các thuật toán cần tìm phần tử đứng ngay trước hoặc sau một khóa.
+These queries appear in scheduling, interval management, nearest-value lookup, integer data indexing, and algorithms needing the element immediately preceding or following a key.
 
-## 2. Miền khóa và biểu diễn bằng w bit
+## 2. Key Universe and w-Bit Representation
 
-Giả sử miền khóa là:
+Suppose the key universe is:
 
 \[
 U=\{0,1,\ldots,2^w-1\}.
 \]
 
-Mỗi khóa có biểu diễn nhị phân đúng w bit, kể cả các bit 0 ở đầu. Ta gọi w là độ rộng khóa và U là số giá trị có thể biểu diễn.
+Every key has an exact w-bit binary representation, including leading zeros. We call w the key width and U the number of representable values.
 
-Ví dụ w = 4:
+Example with w = 4:
 
-| Khóa | Biểu diễn 4-bit |
+| Key | 4-Bit Representation |
 | ---: | --- |
 | 3 | 0011 |
 | 5 | 0101 |
 | 10 | 1010 |
 | 14 | 1110 |
 
-Nếu khóa thuộc miền [L,H], có thể đổi sang miền không dấu bằng offset:
+If keys belong to [L,H], they can be converted to an unsigned universe via an offset:
 
 \[
 x'=x-L,\qquad U=H-L+1,\qquad w=\lceil\log_2 U\rceil.
 \]
 
-Phải kiểm tra x nằm trong [L,H] trước khi lấy offset. Việc mã hóa cần bảo toàn thứ tự số: nếu khóa âm hoặc dùng biểu diễn signed cố định, hãy chọn một phép biến đổi nhất quán để thứ tự bit tương ứng với thứ tự số nguyên.
+Check that x lies in [L,H] before taking the offset. Encoding must preserve numeric order: if keys can be negative or use a fixed signed representation, choose a consistent transformation so that bit order matches integer order.
 
-Trong phân tích, n là số khóa đang lưu, còn w là số bit của miền. Hai đại lượng khác nhau: tập có thể chỉ chứa vài trăm khóa nhưng khóa vẫn rộng 64 bit.
+In analysis, n is the number of stored keys, while w is the bit width of the universe. These two quantities are distinct: a set may hold only a few hundred keys while keys remain 64 bits wide.
 
-## 3. Binary trie: cây theo từng bit
+## 3. Binary Trie: A Tree Bit by Bit
 
-Binary trie biểu diễn mỗi khóa bằng một đường đi từ gốc xuống lá. Mỗi mức đọc một bit:
+A binary trie represents each key as a path from root to leaf. Each level reads one bit:
 
-- Bit 0 đi theo nhánh 0.
-- Bit 1 đi theo nhánh 1.
-- Sau w mức, ta đến lá đại diện cho khóa.
+- Bit 0 follows branch 0.
+- Bit 1 follows branch 1.
+- After w levels, we reach the leaf representing the key.
 
-Ví dụ với w = 3 và tập {1, 3, 4, 6}:
+Example with w = 3 and set {1, 3, 4, 6}:
 
 ~~~text
                     root
@@ -79,115 +79,115 @@ Ví dụ với w = 3 và tập {1, 3, 4, 6}:
                  1   3   4   6
 ~~~
 
-Các khóa chia sẻ những tiền tố giống nhau sẽ đi chung một đoạn đường. Trie chỉ cần tạo một node cho mỗi tiền tố phân biệt, không tạo lại node chung cho từng khóa.
+Keys sharing identical prefixes share a path prefix. The trie needs to create only one node per distinct prefix rather than duplicating shared nodes for each key.
 
-Tìm kiếm một khóa đi qua tối đa w mức nên tốn O(w). Chèn và xóa cũng phải cập nhật đường đi tối đa w mức. x-fast trie giữ ý tưởng trie nhưng bổ sung bảng băm để kiểm tra nhanh sự tồn tại của tiền tố ở một độ sâu bất kỳ.
+Searching for a key traverses at most w levels, costing O(w). Insertion and deletion must likewise update paths of up to w levels. An x-fast trie retains the trie structure while adding hash tables to test prefix existence quickly at any depth.
 
-## 4. Tiền tố và tính đơn điệu theo độ sâu
+## 4. Prefixes and Monotonicity by Depth
 
-Với khóa x có biểu diễn w bit, tiền tố độ dài d là d bit đầu tiên, trong đó 0 <= d <= w. Có thể biểu diễn tiền tố dưới dạng số nguyên:
+For a key x with a w-bit representation, the prefix of length d consists of the first d bits, where 0 <= d <= w. A prefix can be represented as an integer:
 
 \[
 prefix_d(x)=x\gg(w-d).
 \]
 
-Quy ước d = 0 là tiền tố rỗng của root; d = w là toàn bộ khóa.
+By convention, d = 0 is the empty prefix at the root; d = w is the full key.
 
-Ví dụ x = 13, w = 4, biểu diễn 1101:
+Example with x = 13, w = 4, representation `1101`:
 
-| Độ sâu d | Tiền tố | Giá trị |
+| Depth d | Prefix | Value |
 | ---: | --- | ---: |
-| 0 | Rỗng | 0 |
+| 0 | Empty | 0 |
 | 1 | 1 | 1 |
 | 2 | 11 | 3 |
 | 3 | 110 | 6 |
 | 4 | 1101 | 13 |
 
-Nếu tiền tố độ dài d tồn tại trong trie thì mọi tiền tố ngắn hơn của nó cũng tồn tại. Ngược lại, nếu tiền tố độ dài d không tồn tại, không thể có khóa nào mang một tiền tố dài hơn bắt đầu bằng đúng chuỗi bit đó.
+If a prefix of length d exists in the trie, then every shorter prefix of it also exists. Conversely, if a prefix of length d does not exist, no key can have any longer prefix starting with that exact bit string.
 
-Do đó, với một khóa truy vấn x, predicate “tiền tố d bit của x tồn tại” có dạng đúng liên tiếp rồi sai liên tiếp khi d tăng. Tính đơn điệu này cho phép dùng binary search trên độ sâu thay vì kiểm tra tuần tự cả w mức.
+Therefore, for a query key x, the predicate "the d-bit prefix of x exists" consists of consecutive true values followed by consecutive false values as d increases. This monotonicity enables binary search over depth instead of scanning all w levels sequentially.
 
-## 5. x-fast trie lưu bảng băm theo từng độ sâu
+## 5. x-Fast Trie Stores Hash Tables by Depth
 
-x-fast trie duy trì một bảng băm cho mỗi độ sâu:
+An x-fast trie maintains one hash table per depth:
 
 \[
 T[0],T[1],\ldots,T[w].
 \]
 
-T[d] chứa tất cả tiền tố độ dài d đang xuất hiện trên đường tới ít nhất một khóa trong tập. Mỗi khóa đóng góp tối đa một tiền tố ở mỗi mức.
+`T[d]` stores all prefixes of length d appearing on the path to at least one key in the set. Each key contributes at most one prefix per level.
 
-Ví dụ thêm khóa 1101:
+Example adding key `1101`:
 
-| Bảng | Tiền tố được lưu |
+| Table | Stored Prefix |
 | --- | --- |
-| T[0] | Rỗng (root) |
+| T[0] | Empty (root) |
 | T[1] | 1 |
 | T[2] | 11 |
 | T[3] | 110 |
 | T[4] | 1101 |
 
-Nếu một tiền tố đã được khóa khác sử dụng, nó chỉ xuất hiện một lần trong bảng tương ứng. Entry của bảng băm trỏ tới node trie đại diện cho tiền tố đó.
+If a prefix is already used by another key, it appears only once in the corresponding table. Each hash table entry points to the trie node representing that prefix.
 
-Có thể triển khai bằng một hash table cho mỗi độ sâu hoặc một hash table chung với khóa ghép (d, prefix). Điều quan trọng là độ sâu phải là một phần của định danh: cùng giá trị số nhưng khác độ dài bit là hai tiền tố khác nhau.
+This can be implemented with one hash table per depth or one shared hash table keyed by `(d, prefix)`. Crucially, depth must be part of the identifier: the same numeric value at different bit lengths represents two distinct prefixes.
 
-Tra cứu một tiền tố trong bảng băm tốn O(1) kỳ vọng. Tuy nhiên, kiểm tra lần lượt tất cả w độ sâu vẫn tốn O(w). x-fast trie dùng binary search để giảm số lần tra bảng xuống O(log w).
+Looking up a prefix in a hash table takes O(1) expected time. However, checking all w depths sequentially still takes O(w). An x-fast trie uses binary search to cut table lookups down to O(log w).
 
-## 6. Tìm tiền tố dài nhất bằng binary search
+## 6. Finding the Longest Prefix via Binary Search
 
-Với khóa truy vấn x, định nghĩa:
+For a query key x, define:
 
 \[
-P(d)=\text{“prefix}_d(x)\text{ có trong }T[d]\text{”}.
+P(d)=\text{“prefix}_d(x)\text{ is in }T[d]\text{”}.
 \]
 
-Nếu P(d) đúng thì P(j) đúng với mọi j < d. Nếu P(d) sai thì P(j) sai với mọi j > d. Ví dụ:
+If P(d) is true, then P(j) is true for all j < d. If P(d) is false, then P(j) is false for all j > d. Example:
 
 ~~~text
-Độ sâu:  0  1  2  3  4  5  6  7  8
+Depth:   0  1  2  3  4  5  6  7  8
 P(d):    1  1  1  1  0  0  0  0  0
                   ^
-          tiền tố dài nhất tồn tại ở d = 3
+          longest existing prefix at d = 3
 ~~~
 
-Binary search tìm ranh giới giữa mức tồn tại và mức không tồn tại bằng O(log w) lần tra bảng băm. Mỗi lần tra là O(1) kỳ vọng, nên tổng thời gian kỳ vọng là O(log w).
+Binary search finds the boundary between existing and non-existing levels in O(log w) hash table lookups. Each lookup is O(1) expected, so total expected time is O(log w).
 
-Nếu mức dài nhất là d = w, toàn bộ khóa x tồn tại. Nếu d < w, tiền tố tiếp theo của x không tồn tại; x không phải khóa đã lưu. Với truy vấn predecessor/successor, node ở tiền tố dài nhất cho biết nhánh nào bị thiếu và nhánh anh em nào chứa các khóa gần x.
+If the deepest level is d = w, the full key x exists. If d < w, the next prefix of x does not exist; x is not a stored key. For predecessor/successor queries, the node at the longest matching prefix reveals which branch is missing and which sibling branch holds the keys closest to x.
 
-## 7. Lá có thứ tự và jump pointers
+## 7. Ordered Leaves and Jump Pointers
 
-Để tìm predecessor/successor sau khi xác định tiền tố dài nhất, x-fast trie thường giữ thêm:
+To locate predecessor/successor after identifying the longest matching prefix, an x-fast trie typically maintains:
 
-- Danh sách liên kết đôi giữa các lá theo thứ tự khóa tăng dần.
-- Với mỗi node nội bộ, con trỏ tới lá nhỏ nhất và lá lớn nhất trong cây con.
-- Các con trỏ này thường được gọi là min-leaf/max-leaf hoặc jump pointers.
+- A doubly linked list of leaves in ascending key order.
+- At each internal node, pointers to the minimum leaf and maximum leaf in its subtree.
+- These pointers are often called min-leaf/max-leaf or jump pointers.
 
 ~~~text
-Các lá theo thứ tự khóa:
+Leaves in key order:
 
 3 <-> 5 <-> 10 <-> 14 <-> 21
 
-Mỗi node nội bộ:
-- min_leaf: lá nhỏ nhất trong cây con
-- max_leaf: lá lớn nhất trong cây con
+Each internal node:
+- min_leaf: smallest leaf in the subtree
+- max_leaf: largest leaf in the subtree
 ~~~
 
-Danh sách liên kết giúp lấy lá đứng trước hoặc sau một lá đã biết trong O(1). Min/max leaf giúp nhảy trực tiếp tới biên của một cây con mà không phải đi tiếp từng bit.
+The linked list gives the leaf immediately before or after a known leaf in O(1). Min/max leaf pointers allow jumping directly to a subtree's boundary without stepping bit by bit.
 
-Khi chèn hoặc xóa, các con trỏ min/max và liên kết lá phải được cập nhật cùng với các bảng tiền tố. Nếu chỉ cập nhật hash table mà quên jump pointers, truy vấn predecessor/successor có thể trả kết quả sai hoặc phải duyệt nhiều node.
+When inserting or deleting, min/max pointers and leaf links must be updated alongside the prefix hash tables. Updating only the hash tables while forgetting jump pointers causes predecessor/successor queries to return wrong results or require traversing many nodes.
 
-## 8. Truy vấn predecessor và successor trong x-fast trie
+## 8. Predecessor and Successor Queries in an x-Fast Trie
 
-Giả sử x không có trong trie. Tìm tiền tố dài nhất p của x ở độ sâu d < w. Nhánh ứng với bit tiếp theo của x bị thiếu; nhánh đối diện phải tồn tại vì node p có ít nhất một khóa bên dưới.
+Suppose x is absent from the trie. Locate the longest matching prefix p of x at depth d < w. The branch for the next bit of x is missing; the opposite branch must exist because node p has at least one key below it.
 
-Có hai trường hợp:
+There are two cases:
 
-1. Bit tiếp theo của x là 0: nhánh 0 bị thiếu, nhánh 1 tồn tại. Mọi khóa trong nhánh 1 đều lớn hơn x. Lá nhỏ nhất của nhánh 1 là successor gần nhất; predecessor là lá đứng ngay trước nó trong danh sách liên kết.
-2. Bit tiếp theo của x là 1: nhánh 1 bị thiếu, nhánh 0 tồn tại. Mọi khóa trong nhánh 0 đều nhỏ hơn x. Lá lớn nhất của nhánh 0 là predecessor gần nhất; successor là lá đứng ngay sau nó.
+1. The next bit of x is 0: branch 0 is missing, branch 1 exists. Every key in branch 1 is greater than x. The minimum leaf of branch 1 is the nearest successor; the predecessor is the leaf immediately before it in the linked list.
+2. The next bit of x is 1: branch 1 is missing, branch 0 exists. Every key in branch 0 is less than x. The maximum leaf of branch 0 is the nearest predecessor; the successor is the leaf immediately after it in the linked list.
 
-Nếu x đã tồn tại, ta đến lá x và lấy predecessor/successor trực tiếp từ hai liên kết lá. Nếu x nhỏ hơn khóa nhỏ nhất hoặc lớn hơn khóa lớn nhất, một phía của kết quả là không có.
+If x already exists, go directly to leaf x and read predecessor/successor from its two adjacent list links. If x is smaller than the minimum key or larger than the maximum key, one side of the result is None.
 
-Ví dụ với S = {2, 5, 9, 14} và truy vấn x = 7:
+Example with S = {2, 5, 9, 14} and query x = 7:
 
 ~~~text
 2 <-> 5 <-> 9 <-> 14
@@ -196,83 +196,83 @@ predecessor(7) = 5
 successor(7)   = 9
 ~~~
 
-Việc tìm tiền tố tốn O(log w) kỳ vọng; lấy nhánh đối diện, min/max leaf và lá kề tốn O(1). Vì vậy predecessor/successor có O(log w) thời gian kỳ vọng.
+Finding the prefix takes O(log w) expected time; taking the opposite branch, min/max leaf, and adjacent leaf takes O(1). Thus predecessor/successor take O(log w) expected time.
 
-## 9. Chèn và xóa trong x-fast trie
+## 9. Insertion and Deletion in an x-Fast Trie
 
-Khi chèn khóa x:
+When inserting key x:
 
-1. Kiểm tra x chưa tồn tại.
-2. Tạo các node tiền tố còn thiếu trên đường từ độ sâu 1 tới w.
-3. Thêm mỗi tiền tố vào bảng băm ở độ sâu tương ứng.
-4. Tạo lá cho x và nối lá vào danh sách lá có thứ tự.
-5. Cập nhật min-leaf/max-leaf trên các node thuộc đường đi và các node bị ảnh hưởng.
+1. Check that x does not already exist.
+2. Create any missing prefix nodes along the path from depth 1 to w.
+3. Add each prefix to the hash table at its corresponding depth.
+4. Create the leaf for x and splice it into the ordered leaf list.
+5. Update min-leaf/max-leaf on path nodes and affected ancestors.
 
-Có tối đa w tiền tố, nên số lần cập nhật bảng băm và node là O(w) kỳ vọng.
+There are at most w prefixes, so hash table and node updates take O(w) expected time.
 
-Khi xóa khóa x:
+When deleting key x:
 
-1. Tìm lá x và gỡ nó khỏi danh sách liên kết.
-2. Đi ngược đường từ lá lên root.
-3. Xóa tiền tố ở một độ sâu chỉ khi node tương ứng không còn khóa nào bên dưới.
-4. Prune các node rỗng và cập nhật min-leaf/max-leaf của các tổ tiên.
+1. Locate leaf x and unlink it from the doubly linked list.
+2. Walk backward from the leaf toward the root.
+3. Remove the prefix at a depth only when the corresponding node has no remaining keys beneath it.
+4. Prune empty nodes and update min-leaf/max-leaf on ancestors.
 
-Xóa cũng chạm tối đa w mức nên có O(w) thời gian kỳ vọng. Bảng băm phải loại bỏ đúng những tiền tố không còn được khóa nào sử dụng; nếu xóa tiền tố dùng chung, các khóa còn lại sẽ không thể tìm thấy.
+Deletion also touches at most w levels and takes O(w) expected time. Hash tables must remove only prefixes no longer used by any key; deleting a shared prefix makes remaining keys unreachable.
 
-Các bất biến chính:
+Core invariants:
 
-- Mỗi khóa đang có có đúng một lá.
-- T[d] chứa chính xác các tiền tố độ dài d của những khóa đang có.
-- Tiền tố tồn tại kéo theo mọi tiền tố ngắn hơn tồn tại.
-- Mọi node nội bộ có min-leaf/max-leaf đúng.
-- Danh sách lá chứa tất cả khóa đúng một lần theo thứ tự tăng dần.
+- Each present key has exactly one leaf.
+- `T[d]` contains the exact set of length-d prefixes of present keys.
+- Existence of a prefix implies existence of all shorter prefixes.
+- Every internal node has accurate min-leaf/max-leaf pointers.
+- The leaf list contains every present key exactly once in ascending order.
 
-## 10. Độ phức tạp và giới hạn bộ nhớ của x-fast trie
+## 10. Complexity and Space Limits of an x-Fast Trie
 
-Gọi n là số khóa và w là số bit mỗi khóa.
+Let n be the number of keys and w be the number of bits per key.
 
-| Thao tác | Chi phí |
+| Operation | Cost |
 | --- | --- |
-| Membership qua bảng lá | O(1) kỳ vọng |
-| Tìm tiền tố dài nhất | O(log w) kỳ vọng |
-| Predecessor/successor | O(log w) kỳ vọng |
-| Insert | O(w) kỳ vọng |
-| Delete | O(w) kỳ vọng |
-| Bộ nhớ | O(nw) |
+| Membership via leaf table | O(1) expected |
+| Longest prefix lookup | O(log w) expected |
+| Predecessor/successor | O(log w) expected |
+| Insert | O(w) expected |
+| Delete | O(w) expected |
+| Space | O(nw) |
 
-Mỗi khóa có tối đa w tiền tố. Vì vậy số entry tiền tố tối đa O(nw); các lá và liên kết lá chỉ cần thêm O(n) bộ nhớ.
+Each key has at most w prefixes. Thus the number of prefix entries is at most O(nw); leaves and leaf links add only O(n) space.
 
-Bộ nhớ O(nw) là nhược điểm lớn. Với n = 1.000.000 khóa và w = 64, có thể có hàng chục triệu entry tiền tố, chưa tính overhead của hash table, node và con trỏ. x-fast trie phù hợp khi thời gian predecessor quan trọng và bộ nhớ phụ cho tiền tố chấp nhận được.
+O(nw) space is a major drawback. With n = 1,000,000 keys and w = 64, there can be tens of millions of prefix entries, before counting hash table, node, and pointer overhead. An x-fast trie fits when predecessor speed is critical and the auxiliary prefix memory is acceptable.
 
-Các cận thời gian là kỳ vọng vì thao tác bảng băm có O(1) kỳ vọng. Nếu hash table suy giảm do va chạm bất lợi, thời gian thực tế có thể cao hơn.
+Time bounds are expected because hash table operations take O(1) expected time. If a hash table degrades due to adverse collisions, actual runtimes can be higher.
 
-## 11. Vì sao y-fast trie ra đời?
+## 11. Why Was the y-Fast Trie Invented?
 
-y-fast trie giữ tốc độ truy vấn của x-fast trie nhưng giảm số khóa phải đưa vào bảng tiền tố.
+A y-fast trie keeps the query speed of an x-fast trie while reducing how many keys enter the prefix tables.
 
-Ý tưởng:
+Idea:
 
-- Chọn một tập khóa đại diện thưa từ tập dữ liệu.
-- Chỉ lưu các đại diện trong x-fast trie.
-- Phân chia các khóa còn lại thành những bucket theo thứ tự giữa các đại diện.
-- Mỗi bucket lưu khóa thật trong balanced BST hoặc cấu trúc có thứ tự tương đương.
+- Select a sparse set of representative keys from the dataset.
+- Store only the representatives in the x-fast trie.
+- Partition all remaining keys into ordered buckets between the representatives.
+- Each bucket stores its actual keys in a balanced BST or equivalent ordered structure.
 
-Nếu chỉ lưu khoảng n/w đại diện, số entry tiền tố của x-fast trie là:
+If only about n/w representatives are stored, the number of prefix entries in the x-fast trie is:
 
 \[
 O((n/w)\cdot w)=O(n).
 \]
 
-Các bucket chứa tổng cộng O(n) khóa, nên tổng bộ nhớ kỳ vọng là O(n), thay vì O(nw) như x-fast trie lưu mọi khóa.
+The buckets collectively hold O(n) keys, so total expected space is O(n), instead of O(nw) as in an x-fast trie storing every key.
 
-Đổi lại, một truy vấn sau khi tìm được bucket còn phải tìm bên trong bucket. Nếu bucket có kích thước kỳ vọng O(w), balanced BST xử lý bước này trong O(log w).
+In return, once a query locates the right bucket, it must search inside that bucket. If buckets have expected size O(w), a balanced BST handles this step in O(log w).
 
-## 12. Bucket và đại diện trong y-fast trie
+## 12. Buckets and Representatives in a y-Fast Trie
 
-Một cách hình dung là mỗi bucket chứa một đoạn khóa liên tiếp theo thứ tự. Đại diện có thể được chọn là khóa lớn nhất của bucket trong mô hình minh họa:
+One way to picture this is that each bucket holds a contiguous slice of keys in sorted order. In an illustrative model, the representative can be chosen as the largest key of each bucket:
 
 ~~~text
-X-fast trie lưu các đại diện:
+X-fast trie stores representatives:
 
        rep 18             rep 31
           |                  |
@@ -281,109 +281,109 @@ Bucket A: 3, 5, 10, 14, 18
 Bucket B: 21, 27, 31
 ~~~
 
-Trong thiết kế ngẫu nhiên tiêu biểu, mỗi khóa được chọn làm đại diện với xác suất xấp xỉ 1/w. Khoảng cách giữa các đại diện có phân phối hình học, nên kích thước bucket kỳ vọng là O(w).
+In a typical randomized design, each key is chosen as a representative with probability roughly 1/w. Gaps between representatives follow a geometric distribution, giving an expected bucket size of O(w).
 
-Bucket thường dùng balanced BST để hỗ trợ tìm kiếm, chèn và xóa. X-fast trie chỉ giữ các đại diện, giúp tìm bucket có thể chứa khóa truy vấn.
+Buckets typically use balanced BSTs to support lookup, insertion, and deletion. The x-fast trie holds only the representatives, locating the bucket that can contain the query key.
 
-Cần phân biệt mô hình minh họa và triển khai động: việc chọn mẫu ngẫu nhiên, xử lý khóa đại diện và tái cân bằng bucket phải được thiết kế nhất quán. Không thể chỉ bỏ bớt khóa khỏi x-fast trie mà không có cấu trúc bucket thay thế.
+Distinguish the illustrative model from dynamic implementations: randomized sampling, handling representative keys, and rebalancing buckets must be designed consistently. You cannot simply omit keys from an x-fast trie without an accompanying bucket structure.
 
-## 13. Truy vấn predecessor và successor trong y-fast trie
+## 13. Predecessor and Successor Queries in a y-Fast Trie
 
-Với khóa truy vấn x:
+For a query key x:
 
-1. Dùng x-fast trie trên các đại diện để tìm đại diện đầu tiên không nhỏ hơn x, hoặc đại diện gần x ở phía trước.
-2. Xác định bucket chứa khoảng khóa tương ứng.
-3. Tìm vị trí của x trong balanced BST của bucket.
-4. Nếu bucket có predecessor/successor cục bộ, trả kết quả đó.
-5. Nếu truy vấn nằm ngoài biên bucket, lấy phần tử lớn nhất của bucket trước hoặc nhỏ nhất của bucket sau.
+1. Use the x-fast trie of representatives to find the first representative not smaller than x, or the closest preceding representative.
+2. Identify the bucket covering that key interval.
+3. Locate x inside the bucket's balanced BST.
+4. If the bucket holds a local predecessor/successor, return it.
+5. If the query hits a bucket boundary, take the maximum of the preceding bucket or minimum of the following bucket.
 
-x-fast trie dùng O(log w) kỳ vọng để tìm đại diện. Bucket có O(w) khóa kỳ vọng nên balanced BST tìm trong O(log w). Tổng thời gian predecessor/successor vẫn là:
+The x-fast trie takes O(log w) expected time to find the representative. Since a bucket holds O(w) keys in expectation, its balanced BST searches in O(log w). Total predecessor/successor time remains:
 
 \[
 O(\log w)=O(\log\log U)
 \]
 
-kỳ vọng, với U = 2^w.
+in expectation, with U = 2^w.
 
-Nếu dùng mảng đã sắp xếp cho bucket tĩnh, binary search cũng mất O(log w), nhưng chèn/xóa giữa mảng có thể tốn O(w) do dịch phần tử. y-fast trie động thường dùng cây tìm kiếm cân bằng để giữ chi phí cập nhật logarithmic.
+If a static bucket uses a sorted array, binary search also takes O(log w), yet mid-array insert/delete can cost O(w) due to shifting elements. Dynamic y-fast tries typically use balanced search trees to keep update costs logarithmic.
 
-## 14. Chèn, xóa và tái cân bằng bucket trong y-fast trie
+## 14. Insertion, Deletion, and Bucket Rebalancing in a y-Fast Trie
 
-Khi chèn khóa x:
+When inserting key x:
 
-1. Dùng x-fast trie của đại diện để tìm bucket liên quan.
-2. Chèn x vào balanced BST của bucket.
-3. Theo quy tắc lấy mẫu, quyết định x có trở thành đại diện hay không.
-4. Nếu bucket bị chia, tạo bucket mới và cập nhật các đại diện tương ứng trong x-fast trie.
+1. Use the x-fast trie of representatives to find the relevant bucket.
+2. Insert x into that bucket's balanced BST.
+3. By the sampling rule, decide whether x becomes a representative.
+4. If a bucket splits, create a new bucket and update the corresponding representatives in the x-fast trie.
 
-Khi xóa:
+When deleting:
 
-1. Tìm bucket chứa x và xóa x khỏi cây cục bộ.
-2. Nếu x là đại diện, cập nhật hoặc chọn đại diện thay thế.
-3. Nếu bucket quá nhỏ theo quy tắc tái cân bằng, gộp với bucket lân cận hoặc điều chỉnh ranh giới.
-4. Cập nhật x-fast trie nếu tập đại diện thay đổi.
+1. Find the bucket containing x and remove x from its local tree.
+2. If x was a representative, update or select a replacement representative.
+3. If a bucket becomes too small under the rebalancing rule, merge it with an adjacent bucket or adjust boundaries.
+4. Update the x-fast trie if the representative set changed.
 
-Bất biến cần duy trì:
+Invariants to maintain:
 
-- Các bucket phân hoạch tập khóa theo thứ tự; một khóa thuộc đúng một bucket.
-- Các khóa trong mỗi bucket được lưu theo thứ tự.
-- Đại diện trong x-fast trie khớp với ranh giới bucket theo quy ước đã chọn.
-- Kích thước bucket có kỳ vọng O(w) theo cơ chế lấy mẫu.
-- Mọi thay đổi đại diện đều được phản ánh trong x-fast trie.
+- Buckets partition the key set in order; every key belongs to exactly one bucket.
+- Keys inside each bucket are stored in order.
+- Representatives in the x-fast trie match bucket boundaries according to the chosen convention.
+- Bucket size has expectation O(w) under the sampling mechanism.
+- Every representative change is reflected in the x-fast trie.
 
-Các chi tiết split/merge và cách xử lý đại diện phụ thuộc biến thể y-fast trie. Bảo đảm O(log w) kỳ vọng dựa trên quy tắc lấy mẫu và phân phối kích thước bucket, không phải do mọi bucket luôn có đúng w khóa.
+Exact split/merge details and representative handling depend on the y-fast trie variant. The O(log w) expected guarantee relies on the sampling rule and bucket-size distribution, not on every bucket always holding exactly w keys.
 
-## 15. Độ phức tạp của y-fast trie
+## 15. Complexity of a y-Fast Trie
 
-| Thao tác | Thời gian kỳ vọng |
+| Operation | Expected Time |
 | --- | --- |
-| Membership | O(log w) qua đại diện và bucket |
+| Membership | O(log w) via representative and bucket |
 | Predecessor | O(log w) |
 | Successor | O(log w) |
 | Insert | O(log w) |
 | Delete | O(log w) |
-| Bộ nhớ | O(n) |
+| Space | O(n) |
 
-Vì chỉ khoảng n/w khóa được lưu trong x-fast trie, số tiền tố là O(n). Các bucket giữ n khóa và cần O(n) bộ nhớ. Do đó tổng bộ nhớ kỳ vọng O(n).
+Because only about n/w keys are stored in the x-fast trie, the prefix count is O(n). The buckets hold n keys and require O(n) space. Thus total expected space is O(n).
 
-So sánh:
+Comparison:
 
-| Tiêu chí | x-fast trie | y-fast trie |
+| Criterion | x-Fast Trie | y-Fast Trie |
 | --- | --- | --- |
-| Khóa lưu trong x-fast trie | Tất cả n khóa | Khoảng n/w đại diện |
-| Số entry tiền tố | O(nw) | O(n) kỳ vọng |
-| Cấu trúc bucket | Không cần | Balanced BST cỡ O(w) kỳ vọng |
-| Predecessor/successor | O(log w) kỳ vọng | O(log w) kỳ vọng |
-| Insert/delete | O(w) kỳ vọng | O(log w) kỳ vọng |
-| Bộ nhớ | O(nw) | O(n) kỳ vọng |
+| Keys stored in x-fast trie | All n keys | Roughly n/w representatives |
+| Number of prefix entries | O(nw) | O(n) expected |
+| Bucket structure | Not needed | Balanced BST of expected size O(w) |
+| Predecessor/successor | O(log w) expected | O(log w) expected |
+| Insert/delete | O(w) expected | O(log w) expected |
+| Space | O(nw) | O(n) expected |
 
-## 16. Ví dụ Python: chỉ mục tiền tố x-fast tĩnh
+## 16. Python Example: Static x-Fast Prefix Index
 
-Đoạn mã sau minh họa các thành phần cốt lõi của một chỉ mục tiền tố tĩnh:
+The code below illustrates the core components of a static prefix index:
 
-- Một dict cho mỗi độ sâu.
-- Mỗi tiền tố lưu khóa nhỏ nhất/lớn nhất trong nhóm và khóa lân cận bên ngoài nhóm.
-- Binary search trên độ sâu để tìm tiền tố dài nhất.
-- Khi nhánh tiếp theo bị thiếu, dùng biên của nhóm tiền tố để trả predecessor/successor.
+- One dict per depth level.
+- Each prefix stores the smallest/largest key in its group and the adjacent keys outside the group.
+- Binary search over depth to find the longest prefix.
+- When the next branch is missing, use the prefix group's boundary info to return predecessor/successor.
 
-Đây là mô hình tĩnh để học cách tổ chức tiền tố và truy vấn. Nó không triển khai insert/delete động, node trie có con trỏ min/max cập nhật tăng dần hay danh sách liên kết mutable của một thư viện x-fast trie hoàn chỉnh.
+This is a static model for learning how prefixes and queries are organized. It does not implement dynamic insert/delete, trie nodes with incrementally updated min/max pointers, or the mutable doubly linked list of a full x-fast trie library.
 
 ~~~python
 class StaticXFastIndex:
     def __init__(self, keys, width):
         if type(width) is not int or width < 1:
-            raise ValueError("width phải là số nguyên >= 1")
+            raise ValueError("width must be an integer >= 1")
 
         raw = list(keys)
         if any(type(key) is not int for key in raw):
-            raise TypeError("Khóa phải là số nguyên")
+            raise TypeError("Keys must be integers")
 
         self.width = width
         self.universe_size = 1 << width
         self.keys = sorted(set(raw))
 
         if any(not 0 <= key < self.universe_size for key in self.keys):
-            raise ValueError("Khóa nằm ngoài miền biểu diễn")
+            raise ValueError("Key is outside the representable universe")
 
         # levels[d][prefix] = (min_key, max_key, before, after)
         self.levels = [{} for _ in range(width + 1)]
@@ -429,7 +429,7 @@ class StaticXFastIndex:
 
     def predecessor_successor(self, key):
         if type(key) is not int:
-            raise TypeError("Khóa truy vấn phải là số nguyên")
+            raise TypeError("Query key must be an integer")
         if not self.keys:
             return None, None
         if key < 0:
@@ -441,17 +441,17 @@ class StaticXFastIndex:
         prefix = 0 if depth == 0 else key >> (self.width - depth)
         minimum, maximum, before, after = self.levels[depth][prefix]
 
-        # Tiền tố đủ w bit nghĩa là khóa đã tồn tại.
+        # Full w-bit prefix means the key already exists.
         if depth == self.width:
             return before, after
 
         next_bit = (key >> (self.width - depth - 1)) & 1
 
         if next_bit == 0:
-            # Nhánh 0 bị thiếu: nhóm hiện tại nằm hoàn toàn bên phải key.
+            # Branch 0 is missing: current group lies completely to the right of key.
             return before, minimum
 
-        # Nhánh 1 bị thiếu: nhóm hiện tại nằm hoàn toàn bên trái key.
+        # Branch 1 is missing: current group lies completely to the left of key.
         return maximum, after
 
 
@@ -464,17 +464,17 @@ assert xfast.predecessor_successor(0) == (None, 3)
 assert xfast.predecessor_successor(15) == (14, None)
 ~~~
 
-Với n khóa, việc tạo các bảng tiền tố cần tối đa O(nw) bản ghi và O(nw) thời gian sau khi sắp xếp khóa. Mỗi truy vấn predecessor/successor thực hiện O(log w) lần tra dict kỳ vọng. Bản tĩnh dùng thông tin biên nhóm đã dựng trước để minh họa jump tới lá lân cận.
+With n keys, building the prefix tables takes at most O(nw) entries and O(nw) time after sorting the keys. Each predecessor/successor query performs O(log w) expected dict lookups. The static version uses precomputed group-boundary info to illustrate jumping to adjacent leaves.
 
-## 17. Ví dụ Python: mô hình y-fast tĩnh với bucket
+## 17. Python Example: Static y-Fast Model with Buckets
 
-Ta có thể minh họa cách y-fast giảm số tiền tố bằng cách chia khóa đã sắp xếp thành bucket kích thước tối đa w, lấy khóa cuối mỗi bucket làm đại diện, rồi xây chỉ mục x-fast trên các đại diện.
+We can illustrate how y-fast reduces prefix count by splitting sorted keys into buckets of maximum size w, taking each bucket's last key as its representative, and building an x-fast index over those representatives.
 
-Khi truy vấn:
-- Tìm đại diện đầu tiên không nhỏ hơn khóa cần tìm.
-- Chọn bucket tương ứng.
-- Binary search bên trong bucket.
-- Nếu vị trí nằm ngoài bucket, lấy phần tử ở bucket liền trước hoặc liền sau.
+When querying:
+- Find the first representative not smaller than the query key.
+- Select the corresponding bucket.
+- Binary search inside the bucket.
+- If the position hits a bucket boundary, read the element from the previous or next bucket.
 
 ~~~python
 from bisect import bisect_left
@@ -483,16 +483,16 @@ from bisect import bisect_left
 class StaticYFastIndex:
     def __init__(self, keys, width):
         if type(width) is not int or width < 1:
-            raise ValueError("width phải là số nguyên >= 1")
+            raise ValueError("width must be an integer >= 1")
 
         raw = list(keys)
         if any(type(key) is not int for key in raw):
-            raise TypeError("Khóa phải là số nguyên")
+            raise TypeError("Keys must be integers")
 
         universe_size = 1 << width
         self.keys = sorted(set(raw))
         if any(not 0 <= key < universe_size for key in self.keys):
-            raise ValueError("Khóa nằm ngoài miền biểu diễn")
+            raise ValueError("Key is outside the representable universe")
 
         self.width = width
         self.universe_size = universe_size
@@ -535,7 +535,7 @@ class StaticYFastIndex:
 
     def predecessor_successor(self, key):
         if type(key) is not int:
-            raise TypeError("Khóa truy vấn phải là số nguyên")
+            raise TypeError("Query key must be an integer")
         if not self.keys:
             return None, None
         if key < 0:
@@ -561,7 +561,7 @@ class StaticYFastIndex:
         else:
             successor = None
 
-        # Nếu key đúng bằng một phần tử, trả láng giềng nghiêm ngặt.
+        # If key matches an element exactly, return strict neighbors.
         if position < len(bucket) and bucket[position] == key:
             position += 1
             if position < len(bucket):
@@ -591,73 +591,72 @@ assert not empty_yfast.contains(0)
 assert empty_yfast.predecessor_successor(0) == (None, None)
 ~~~
 
-Đây là mô hình tĩnh dùng mảng đã sắp xếp trong bucket để dễ quan sát việc giảm số đại diện. Nó không cài đặt random sampling hoặc insert/delete động; một y-fast trie động dùng balanced BST cho bucket và cập nhật đại diện khi bucket split/merge. Trong mô hình tĩnh này, bucket có tối đa w khóa, số đại diện O(n/w), và chỉ mục tiền tố trên đại diện dùng O(n) bản ghi.
+This is a static model using sorted arrays in buckets to clearly demonstrate reducing the representative count. It does not implement random sampling or dynamic insert/delete; a dynamic y-fast trie uses balanced BSTs for buckets and updates representatives when buckets split or merge. In this static model, buckets hold at most w keys, there are O(n/w) representatives, and the prefix index over representatives uses O(n) entries.
 
-## 18. So sánh với balanced BST, van Emde Boas và giả định word-RAM
+## 18. Comparison with Balanced BSTs, van Emde Boas, and Word-RAM Assumptions
 
-| Cấu trúc | Predecessor/successor | Insert/delete | Bộ nhớ | Ghi chú |
+| Structure | Predecessor/Successor | Insert/Delete | Space | Notes |
 | --- | --- | --- | --- | --- |
-| Sorted array | O(log n) | O(n) | O(n) | Tốt cho tập tĩnh |
-| Balanced BST | O(log n) | O(log n) | O(n) | Tổng quát, dễ dùng |
-| x-fast trie | O(log w) kỳ vọng | O(w) kỳ vọng | O(nw) | Truy vấn nhanh, tốn tiền tố |
-| y-fast trie | O(log w) kỳ vọng | O(log w) kỳ vọng | O(n) kỳ vọng | Giảm bộ nhớ bằng bucket |
-| van Emde Boas | O(log w) | O(log w) | O(U) bản chuẩn | Có thể quá tốn miền |
+| Sorted array | O(log n) | O(n) | O(n) | Good for static sets |
+| Balanced BST | O(log n) | O(log n) | O(n) | General-purpose, easy to use |
+| x-fast trie | O(log w) expected | O(w) expected | O(nw) | Fast queries, heavy prefix memory |
+| y-fast trie | O(log w) expected | O(log w) expected | O(n) expected | Cuts memory via buckets |
+| van Emde Boas | O(log w) | O(log w) | O(U) standard version | Can be too costly on wide universes |
 
-vEB tree cũng khai thác miền khóa nguyên và đạt O(log w) cho các thao tác có thứ tự, nhưng bản chuẩn dùng O(U) bộ nhớ. x-fast/y-fast thay đổi trade-off bằng cách dùng bảng băm tiền tố và bucket để phụ thuộc nhiều hơn vào n.
+A vEB tree also exploits integer key universes to achieve O(log w) for ordered operations, yet the standard version uses O(U) space. x-fast/y-fast shift that trade-off by using prefix hash tables and buckets to depend more on n.
 
-Các cận O(1) kỳ vọng của hash table và O(log w) của x-fast/y-fast thường dựa trên mô hình word-RAM: khóa w-bit vừa trong một từ máy hoặc một số từ cố định, phép dịch bit/mask được xem là O(1), và hash table có thời gian tra cứu O(1) kỳ vọng. Nếu w lớn hơn word size W, tạo hoặc hash một tiền tố có thể cần O(ceil(w/W)) thời gian. Khi đó cần cộng chi phí xử lý khóa nhiều từ thay vì áp dụng nguyên xi cận word-RAM.
+The O(1) expected bounds of hash tables and O(log w) bounds of x-fast/y-fast typically rest on the word-RAM model: a w-bit key fits in one machine word or a constant number of words, bit shifts/masks are O(1), and hash table lookups take O(1) expected time. If w exceeds the machine word size W, constructing or hashing a prefix may take O(ceil(w/W)) time. In that case, include the multi-word key processing cost rather than applying word-RAM bounds verbatim.
 
-## 19. Lỗi thường gặp và cách kiểm tra
+## 19. Common Mistakes and How to Verify
 
-| Sai lầm | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to Avoid |
 | --- | --- | --- |
-| Nhầm w với U | Phân tích sai số mức và bộ nhớ | U = 2^w; w là số bit |
-| Chỉ tạo một hash table nhưng không phân biệt độ sâu | Hai tiền tố khác độ dài có thể bị coi là một | Dùng T[d] hoặc khóa ghép (d,prefix) |
-| Quên tính đơn điệu của tiền tố | Không biết vì sao binary search hợp lệ | Chứng minh tiền tố dài kéo theo tiền tố ngắn |
-| Tìm tiền tố xong nhưng không lưu min/max leaf | Không nhảy nhanh tới predecessor/successor | Duy trì jump pointers và danh sách lá |
-| Không cập nhật prefix khi insert/delete | Bảng băm phản ánh sai tập khóa | Cập nhật tối đa w mức |
-| Xóa prefix còn được khóa khác dùng | Khóa còn lại không tìm thấy | Chỉ prune node khi subtree rỗng |
-| Dùng x-fast cho n lớn mà bỏ qua O(nw) space | Bộ nhớ tăng mạnh | Ước lượng n*w entry trước khi chọn |
-| Đưa mọi khóa vào x-fast trong y-fast | Mất lợi ích giảm bộ nhớ | Chỉ lưu mẫu đại diện |
-| Bucket tăng không giới hạn | Truy vấn cục bộ không còn O(log w) | Duy trì bucket cỡ O(w) kỳ vọng |
-| Không xử lý biên bucket | Predecessor/successor bị thiếu | Kiểm tra bucket trước/sau |
-| Coi ví dụ bucket tĩnh là y-fast động hoàn chỉnh | Hiểu nhầm bảo đảm cập nhật | Phân biệt demo tĩnh với sampling/split/merge động |
-| Bỏ qua word size | Đánh giá thấp chi phí big integer | Tính số từ cần cho khóa và tiền tố |
+| Confusing w with U | Miscalculating depth levels and space | U = 2^w; w is the bit count |
+| Using one hash table without distinguishing depth | Two prefixes of different bit lengths collide | Use `T[d]` or composite key `(d, prefix)` |
+| Forgetting prefix monotonicity | Unclear why binary search is valid | Prove longer prefix existence implies shorter prefix existence |
+| Finding prefix without storing min/max leaf | Cannot jump quickly to predecessor/successor | Maintain jump pointers and the leaf list |
+| Failing to update prefixes on insert/delete | Hash tables reflect stale key sets | Update up to w levels |
+| Deleting a prefix still used by other keys | Remaining keys become unreachable | Prune a node only when its subtree is empty |
+| Using x-fast for large n ignoring O(nw) space | Memory grows sharply | Estimate `n * w` entries before choosing |
+| Inserting every key into x-fast inside y-fast | Loses memory savings | Store only representative samples |
+| Allowing buckets to grow unbounded | Local queries cease to be O(log w) | Keep buckets at O(w) expected size |
+| Mishandling bucket boundaries | Predecessor/successor misses cross-bucket neighbors | Check preceding/following buckets |
+| Treating static bucket examples as full dynamic y-fast | Misunderstands update guarantees | Distinguish static demos from dynamic sampling/split/merge |
+| Ignoring word size | Underestimates big-integer costs | Count words needed for keys and prefixes |
 
-Kiểm thử nên bao gồm tập rỗng, tập một khóa, truy vấn ngoài min/max, truy vấn đúng khóa, truy vấn nằm giữa hai khóa, các khóa chia sẻ tiền tố dài, xóa làm một tiền tố biến mất, và split/merge bucket. Với tập nhỏ, hãy dùng sorted list làm oracle để so sánh kết quả predecessor/successor sau mỗi thao tác.
+Tests should cover empty sets, single-key sets, queries outside min/max, queries matching an exact key, queries between two keys, keys sharing long prefixes, deletions causing a prefix to vanish, and bucket splits/merges. On small sets, use a sorted list as an oracle to compare predecessor/successor results after every operation.
 
-## 20. Quy trình lựa chọn và câu hỏi tự kiểm tra
+## 20. Selection Workflow and Self-Check Questions
 
-Khi chọn cấu trúc predecessor cho khóa số nguyên:
+When choosing a predecessor structure for integer keys:
 
-1. **Xác định miền:** khóa nằm trong [0,2^w) hay cần offset từ [L,H]?
-2. **Đo n và w:** tính cả số khóa thực tế và số bit của miền.
-3. **Xác định truy vấn:** chỉ membership hay cần predecessor/successor thường xuyên?
-4. **Đánh giá x-fast:** O(log w) query, O(w) update và O(nw) bộ nhớ kỳ vọng.
-5. **Đánh giá y-fast:** O(log w) query/update và O(n) bộ nhớ kỳ vọng nhờ bucket cỡ O(w).
-6. **Duy trì tiền tố:** mọi khóa phải có các prefix cần thiết ở từng độ sâu.
-7. **Duy trì lá:** cập nhật min/max leaf và danh sách liên kết khi thay đổi tập.
-8. **Duy trì bucket:** mỗi khóa thuộc đúng một bucket; đại diện trong x-fast trie phải khớp với ranh giới bucket.
-9. **Kiểm tra word size:** nếu khóa lớn hơn một từ máy, cộng chi phí tạo và hash tiền tố.
-10. **Đối chiếu baseline:** so sánh với balanced BST hoặc sorted array trên workload thật.
+1. **Identify the universe:** do keys lie in [0,2^w) or need an offset from [L,H]?
+2. **Measure n and w:** account for both actual key count and universe bit width.
+3. **Identify queries:** membership only, or frequent predecessor/successor?
+4. **Evaluate x-fast:** O(log w) query, O(w) update, and O(nw) expected space.
+5. **Evaluate y-fast:** O(log w) query/update and O(n) expected space via O(w)-sized buckets.
+6. **Maintain prefixes:** every key must have its required prefixes at every depth.
+7. **Maintain leaves:** update min/max leaf pointers and the linked list on set changes.
+8. **Maintain buckets:** each key belongs to one bucket; representatives in the x-fast trie must match bucket boundaries.
+9. **Check word size:** if keys exceed one machine word, add prefix-building and hashing costs.
+10. **Compare baselines:** benchmark against a balanced BST or sorted array on realistic workloads.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Predecessor và successor được định nghĩa thế nào?
-2. Vì sao x-fast trie cần biểu diễn khóa bằng w bit cố định?
-3. T[d] lưu loại thông tin gì?
-4. Vì sao sự tồn tại của tiền tố có tính đơn điệu theo độ sâu?
-5. Binary search trên độ sâu giúp giảm số lần tra bảng từ O(w) xuống O(log w) thế nào?
-6. Jump pointer và danh sách lá giải quyết vấn đề gì?
-7. Vì sao x-fast trie dùng O(nw) bộ nhớ?
-8. Insert/delete trong x-fast trie phải cập nhật những thành phần nào?
-9. y-fast trie giảm số tiền tố phải lưu bằng cách nào?
-10. Vì sao bucket của y-fast trie cần kích thước O(w) kỳ vọng?
-11. Truy vấn predecessor trong y-fast trie kết hợp x-fast trie và bucket ra sao?
-12. Vì sao y-fast trie đạt O(n) bộ nhớ kỳ vọng?
-13. Khi nào balanced BST phù hợp hơn x-fast/y-fast trie?
-14. Word-RAM giả định điều gì về kích thước khóa và hash?
-15. Nếu w lớn hơn word size, chi phí hash tiền tố thay đổi thế nào?
+1. How are predecessor and successor defined?
+2. Why does an x-fast trie require fixed w-bit key representations?
+3. What information does `T[d]` store?
+4. Why is prefix existence monotonic with respect to depth?
+5. How does binary search over depth reduce table lookups from O(w) to O(log w)?
+6. What problem do jump pointers and the leaf list solve?
+7. Why does an x-fast trie use O(nw) space?
+8. Which components must be updated during insert/delete in an x-fast trie?
+9. How does a y-fast trie reduce the number of stored prefixes?
+10. Why must y-fast trie buckets have O(w) expected size?
+11. How does a predecessor query in a y-fast trie combine the x-fast trie and buckets?
+12. Why does a y-fast trie achieve O(n) expected space?
+13. When is a balanced BST more suitable than x-fast/y-fast tries?
+14. What does the word-RAM model assume about key size and hashing?
+15. If w exceeds the machine word size, how does prefix hashing cost change?
 
-**Ghi nhớ:** x-fast trie hash các tiền tố ở từng độ sâu và dùng binary search để tìm tiền tố dài nhất, từ đó hỗ trợ predecessor/successor O(log w) kỳ vọng với bộ nhớ O(nw). y-fast trie chỉ đưa khoảng n/w đại diện vào x-fast trie, còn giữ khóa thật trong các bucket balanced BST cỡ O(w) kỳ vọng; nhờ vậy bộ nhớ giảm còn O(n) kỳ vọng trong khi truy vấn và cập nhật vẫn O(log w) kỳ vọng. Với U = 2^w, O(log w) tương đương O(log log U). Các cận này dựa trên giả định word-RAM và hiệu năng kỳ vọng của bảng băm, đồng thời y-fast trie cần duy trì quy tắc lấy mẫu và tái cân bằng bucket.
-
+**Key Takeaways:** an x-fast trie hashes prefixes at each depth and uses binary search to find the longest matching prefix, supporting predecessor/successor in O(log w) expected time with O(nw) space. A y-fast trie inserts only roughly n/w representatives into the x-fast trie while storing actual keys in balanced-BST buckets of O(w) expected size; this cuts space to O(n) expected while keeping queries and updates at O(log w) expected. With U = 2^w, O(log w) equals O(log log U). These bounds rely on word-RAM assumptions and expected hash table performance, and y-fast tries require maintaining sampling and bucket-rebalancing rules.

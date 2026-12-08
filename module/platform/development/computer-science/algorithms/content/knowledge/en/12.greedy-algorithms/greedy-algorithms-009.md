@@ -1,37 +1,37 @@
-# Đổi tiền tham lam và phản ví dụ trên hệ mệnh giá
+# Greedy Coin Change and Counterexamples on Coin Systems
 
-**Đổi tiền tối thiểu (minimum coin change)** là bài toán tìm **ít đồng tiền nhất** để tạo đúng số tiền mục tiêu từ một hệ mệnh giá. Một cách giải dễ nghĩ đến là **tham lam (greedy)**: lấy đồng tiền có giá trị lớn nhất còn vừa với phần tiền chưa đổi, rồi lặp lại. Nhưng đồng có giá trị lớn nhất **không phải lúc nào cũng là lựa chọn xuất hiện trong một phương án tối ưu**.
+**Minimum coin change** is the problem of finding the **fewest coins** that sum to an exact target amount from a denomination system. A natural approach to think of is **greedy**: take the coin with the largest value that still fits within the remaining amount, and repeat. However, the coin with the largest value **is not always a choice that appears in an optimal solution**.
 
-Ví dụ then chốt: với hệ mệnh giá **{1, 3, 4}**, số tiền **6**, tham lam lấy `4+1+1` (3 đồng), còn phương án `3+3` chỉ dùng **2 đồng**. Đây là phản ví dụ chứng minh tham lam **không luôn đúng** đối với các hệ mệnh giá tùy ý.
+The key example: with denomination system **{1, 3, 4}** and amount **6**, greedy takes `4+1+1` (3 coins), whereas `3+3` uses only **2 coins**. This is a counterexample proving greedy **is not always correct** for arbitrary coin systems.
 
-Bài học này phân tích đặc tả, cách hoạt động của tham lam, chứng minh khi nào nó đúng, cách tìm phản ví dụ và phương pháp **quy hoạch động** để đối chiếu nghiệm tối ưu. Ví dụ Java 17+ có thể biên dịch và chạy với đầu ra xác định.
+This lesson analyzes the specification, how greedy works, proves when it is correct, how to find counterexamples, and **dynamic programming** to cross-check optimal solutions. The Java 17+ example compiles and runs with deterministic output.
 
-## 1. Đặc tả bài toán
+## 1. Problem Specification
 
-Cho hệ mệnh giá nguyên dương phân biệt `D={d1,d2,...,dm}` và số tiền nguyên không âm `A`. Trong biến thể cơ bản:
+Given a system of distinct positive integer denominations `D={d1,d2,...,dm}` and a non-negative integer amount `A`. In the basic variant:
 
-- Mỗi mệnh giá được sử dụng **không giới hạn số đồng (unbounded)**.
-- Cần tạo **đúng tổng A**, không trả thiếu hoặc vượt.
-- Mục tiêu là **tối thiểu tổng số đồng**; thứ tự lấy đồng không ảnh hưởng giá trị phương án.
-- Nếu không có cách tạo tổng A, kết quả là **không có nghiệm**.
-- Với `A=0`, phương án rỗng (0 đồng) là một nghiệm tối ưu.
+- Each denomination may be used an **unlimited number of times (unbounded)**.
+- We must form the **exact sum A**, neither underpaying nor overpaying.
+- The goal is to **minimize the total number of coins**; the order in which coins are picked does not affect the solution's value.
+- If there is no way to form total A, the result is **no solution**.
+- For `A=0`, the empty solution (0 coins) is optimal.
 
-Viết dưới dạng tối ưu nguyên: tìm `x1,...,xm` nguyên không âm để tối thiểu `x1+...+xm`, với ràng buộc `d1*x1+...+dm*xm=A`.
+Written as integer optimization: find non-negative integers `x1,...,xm` minimizing `x1+...+xm`, subject to `d1*x1+...+dm*xm=A`.
 
-**Phân biệt:** yêu cầu “ít đồng nhất” khác “ít loại mệnh giá nhất”, “ít phí giao dịch nhất” hay “có bao nhiêu cách đổi”. Nếu số lượng từng mệnh giá bị giới hạn, bài toán trở thành **bounded coin change** và cần xét thêm ràng buộc về số đồng tồn kho.
+**Distinction:** minimizing "coin count" differs from minimizing "number of distinct denominations used," "transaction fee," or "counting the number of ways to make change." If the quantity of each denomination is limited, the problem becomes **bounded coin change** and requires tracking inventory constraints.
 
-Nếu có đồng mệnh giá **1**, mọi số tiền nguyên không âm đều đổi được. Nhưng điều này chỉ bảo đảm **tồn tại nghiệm**, chưa bảo đảm tham lam tìm nghiệm **ít đồng nhất**.
+If a denomination **1** exists, every non-negative integer amount can be represented. Yet that only guarantees **existence of a solution**, not that greedy finds the **fewest coins**.
 
-## 2. Thuật toán đổi tiền tham lam
+## 2. The Greedy Coin Change Algorithm
 
-Sắp mệnh giá từ lớn xuống nhỏ. Với mỗi mệnh giá `d`, lấy nhiều đồng `d` nhất mà phần tiền còn lại cho phép. Gọi `remaining` là tiền chưa đổi:
+Sort denominations from largest to smallest. For each denomination `d`, take as many `d`-coins as the remaining amount allows. Let `remaining` be the unpaid remainder:
 
 ```text
 take = floor(remaining / d)
 remaining = remaining - take * d
 ```
 
-Khi kết thúc, nếu `remaining=0` thì danh sách đã chọn là một **cách đổi hợp lệ**. Nếu `remaining>0`, **riêng cách chọn tham lam đã thất bại**; bài toán gốc vẫn có thể có nghiệm.
+At termination, if `remaining=0`, the selected list is a **valid way to make change**. If `remaining>0`, **the greedy selection specifically failed**; the original problem might still have a solution.
 
 ```text
 ALGORITHM GREEDY_CHANGE(D, A)
@@ -53,107 +53,107 @@ ALGORITHM GREEDY_CHANGE(D, A)
 END ALGORITHM
 ```
 
-**Bất biến:** `sum(chosen)+remaining=A` và `remaining>=0`. Vì `take*d<=remaining`, mỗi lần cập nhật giữ đúng bất biến. Khi `remaining=0`, tổng các đồng được chọn bằng A.
+**Invariant:** `sum(chosen)+remaining=A` and `remaining>=0`. Since `take*d<=remaining`, every update preserves the invariant. When `remaining=0`, the sum of chosen coins equals A.
 
-Bất biến này **chỉ chứng minh tính hợp lệ**, không chứng minh **tối ưu số đồng**. Đây là chỗ cần thêm lập luận lựa chọn tham lam.
+This invariant **only proves validity**, not **coin-count optimality**. That is where a greedy-choice argument is still required.
 
-### Ví dụ đổi 63 với {1, 5, 10, 25}
+### Example: Changing 63 with {1, 5, 10, 25}
 
-| Mệnh giá | Tiền trước bước | Số đồng lấy | Còn lại |
+| Denomination | Amount before step | Coins taken | Remaining |
 | ---: | ---: | ---: | ---: |
 | 25 | 63 | 2 | 13 |
 | 10 | 13 | 1 | 3 |
 | 5 | 3 | 0 | 3 |
 | 1 | 3 | 3 | 0 |
 
-Kết quả `[25,25,10,1,1,1]`: tổng tiền 63, dùng **6 đồng**. Với số tiền này, kết quả cũng tối ưu. Tuy nhiên, **một ví dụ thành công không chứng minh mọi số tiền trên hệ đó đều thành công**, càng không phải chứng minh cho mọi hệ mệnh giá.
+Result `[25,25,10,1,1,1]`: total amount 63, using **6 coins**. For this amount, the result is also optimal. However, **one successful example does not prove greedy succeeds for all amounts on that system**, much less for all coin systems.
 
-## 3. Phản ví dụ thứ nhất: {1, 3, 4} và số tiền 6
+## 3. First Counterexample: {1, 3, 4} and Amount 6
 
 ```text
 D = {1, 3, 4}, A = 6
 
-Tham lam:
-6 -> lấy 4, còn 2
-2 -> lấy 1, còn 1
-1 -> lấy 1, còn 0
-Kết quả: 4 + 1 + 1 = 6, dùng 3 đồng.
+Greedy:
+6 -> take 4, 2 remaining
+2 -> take 1, 1 remaining
+1 -> take 1, 0 remaining
+Result: 4 + 1 + 1 = 6, uses 3 coins.
 
-Tối ưu:
-6 = 3 + 3, dùng 2 đồng.
+Optimal:
+6 = 3 + 3, uses 2 coins.
 ```
 
-Phương án hai đồng thực sự **tối ưu** vì không có mệnh giá 6 để dùng chỉ một đồng. Chọn 4 ngay từ đầu buộc phải trả phần dư 2 bằng hai đồng 1, trong khi chọn 3 cho phép hoàn tất bằng một đồng 3.
+The two-coin solution is genuinely **optimal** because there is no denomination 6 to pay with 1 coin. Picking 4 up front forces paying the remainder 2 with two 1-coins, whereas picking 3 allows finishing with one 3-coin.
 
-**Ý nghĩa thuật toán:** tham lam đã thực hiện lựa chọn **cục bộ hợp lệ**, nhưng lựa chọn đó loại bỏ phương án tốt nhất của bài toán toàn cục.
+**Algorithmic significance:** greedy made a **locally valid** choice, yet that choice eliminated the best solution to the global problem.
 
-Với cùng hệ mệnh giá nhưng `A=8`, tham lam lại chọn `4+4` (2 đồng) và **tối ưu**. Điều này cho thấy một hệ **không chuẩn tắc** vẫn có những số tiền mà greedy trả đúng. Để bác bỏ khẳng định “luôn tối ưu”, chỉ cần **một phản ví dụ**; để chứng minh “luôn tối ưu”, cần lập luận đúng cho **mọi số tiền thuộc phạm vi bài toán**.
+With the same coin system and `A=8`, greedy picks `4+4` (2 coins) and **is optimal**. This shows a **non-canonical** system still has amounts where greedy returns the optimal answer. Refuting "always optimal" takes only **one counterexample**; proving "always optimal" requires an argument valid for **all amounts in the problem domain**.
 
-## 4. Phản ví dụ thứ hai: có nghiệm nhưng tham lam báo thất bại
+## 4. Second Counterexample: A Solution Exists Yet Greedy Reports Failure
 
-Xét `D={4,6}`, `A=8`:
+Consider `D={4,6}`, `A=8`:
 
 ```text
 Greedy:
-    Lấy 6, còn 2.
-    Không còn mệnh giá nào <= 2.
-    Trả NONE.
+    Take 6, 2 remaining.
+    No denomination <= 2 remains.
+    Returns NONE.
 
-Cách đổi đúng:
-    4 + 4 = 8, dùng 2 đồng.
+Correct change:
+    4 + 4 = 8, uses 2 coins.
 ```
 
-Vì không có đồng 1, tham lam có thể **kẹt phần dư**. Nhưng bài toán vẫn có nghiệm. Trả `NONE` từ tham lam **không đủ** để kết luận toàn hệ mệnh giá không đổi được số tiền đã cho.
+Because there is no 1-coin, greedy can **get stuck on a remainder**. Yet the problem still has a solution. Returning `NONE` from greedy **is insufficient** to conclude the coin system cannot represent the given amount.
 
-Với cùng hệ và `A=5`, thực sự **không có nghiệm**: mọi đồng đều chẵn, không thể tạo tổng lẻ 5. Điều kiện `gcd(D)` phải chia hết A là điều kiện **cần**. Nhưng nó **không phải điều kiện đủ** cho các tổng không âm: `gcd(4,6)=2` chia hết 2, song không thể đổi số tiền 2 bằng các đồng 4 và 6.
+With the same system and `A=5`, there truly is **no solution**: every coin is even, so an odd sum 5 is impossible. Having `gcd(D)` divide A is a **necessary** condition. Yet it is **not a sufficient condition** for non-negative sums: `gcd(4,6)=2` divides 2, yet amount 2 cannot be formed using coins 4 and 6.
 
-**Ba trường hợp phải tách biệt:** greedy tìm đúng tối ưu; greedy cho nghiệm kém tối ưu hoặc mắc kẹt dù có nghiệm; và bài toán thực sự vô nghiệm.
+**Three cases must be kept separate:** greedy finds the true optimum; greedy yields a suboptimal solution or gets stuck despite a solution existing; and the problem is genuinely infeasible.
 
-## 5. Khi nào hệ mệnh giá được gọi là chuẩn tắc?
+## 5. When Is a Coin System Called Canonical?
 
-Một hệ mệnh giá **chuẩn tắc (canonical coin system)** đối với bài toán đổi tiền tối thiểu khi lựa chọn đồng lớn nhất vừa với phần dư **luôn** dẫn đến số đồng tối thiểu trên mọi số tiền trong phạm vi mà hệ được định nghĩa.
+A coin system is **canonical** for minimum coin change when picking the largest denomination fitting within the remainder **always** leads to the minimum number of coins for every amount in the domain on which the system is defined.
 
-- `{1,3,4}` không chuẩn tắc vì số tiền 6.
-- `{1,2,4,8}` thuộc lớp hệ chuẩn tắc có chứng minh rõ ràng.
-- Việc các mệnh giá đã sắp tăng hoặc có mệnh giá 1 **không đủ** để kết luận hệ chuẩn tắc.
+- `{1,3,4}` is non-canonical because of amount 6.
+- `{1,2,4,8}` belongs to a class of canonical systems with a clean proof.
+- Having denominations sorted ascending or containing a 1-coin is **insufficient** to conclude a system is canonical.
 
-### Chứng minh cho hệ lũy thừa
+### Proof for Power Systems
 
-Cho `b` là số nguyên từ 2 trở lên và hệ `D={1,b,b²,...,b^k}`. Mỗi mệnh giá có số lượng vô hạn.
+Let `b` be an integer at least 2 and consider `D={1,b,b²,...,b^k}`. Each denomination has unlimited supply.
 
-**Lập luận trao đổi (exchange argument):** nếu một lời giải chứa ít nhất `b` đồng mệnh giá `b^i` với `i<k`, có thể thay `b` đồng ấy bằng **một đồng `b^(i+1)`** mà không đổi tổng tiền:
+**Exchange argument:** if a solution contains at least `b` coins of denomination `b^i` with `i<k`, we can replace those `b` coins with **one coin `b^(i+1)`** without changing the total amount:
 
 ```text
 b copies of b^i = 1 copy of b^(i+1)
 Number of coins decreases by b - 1 > 0.
 ```
 
-Do đó trong một lời giải tối ưu, với mỗi mệnh giá **thấp hơn mệnh giá lớn nhất**, số đồng phải nằm trong `0..b-1`; nếu nhiều hơn, có thể trao đổi để dùng ít đồng hơn.
+Hence in an optimal solution, for every denomination **smaller than the largest denomination**, the count of coins must lie in `0..b-1`; if more were used, an exchange would reduce the coin count.
 
-Những số lượng ấy chính là **các chữ số trong biểu diễn cơ số b** của số tiền, nên được xác định duy nhất bởi phần dư sau khi trừ các đồng lớn nhất. Thuật toán greedy cũng lấy nhiều đồng `b^k` nhất, rồi lần lượt lấy các chữ số của phần dư ở các lũy thừa thấp hơn. Nó trùng với dạng chuẩn của mọi lời giải tối ưu, nên **greedy tối ưu cho mọi A≥0** trên hệ này.
+Those counts are precisely the **digits in the base-b representation** of the amount, so they are uniquely determined by the remainder after subtracting the largest coins. The greedy algorithm also takes as many `b^k` coins as possible, then takes the digits of the remainder at lower powers. It matches the canonical form of every optimal solution, so **greedy is optimal for all A≥0** on this system.
 
-Ví dụ `b=2`, `D={1,2,4,8}`, `A=14`: biểu diễn nhị phân `1110` cho `14=8+4+2`, tức **3 đồng**.
+Example `b=2`, `D={1,2,4,8}`, `A=14`: binary representation `1110` gives `14=8+4+2`, i.e., **3 coins**.
 
-**Không suy rộng tùy tiện.** Chứng minh này phụ thuộc chặt vào việc mỗi mệnh giá liên tiếp **gấp b lần** mệnh giá trước. Nó không tự động chứng minh tính chuẩn tắc của `{1,5,10,25}` hoặc hệ mệnh giá tùy ý.
+**Do not generalize carelessly.** This proof relies strictly on each successive denomination being **b times** the previous one. It does not automatically prove canonicity for `{1,5,10,25}` or arbitrary coin systems.
 
-## 6. Greedy-choice property khác optimal substructure
+## 6. Greedy-Choice Property vs. Optimal Substructure
 
-Hai thuộc tính thường được sử dụng khi chứng minh thuật toán tối ưu:
+Two properties are commonly used when proving algorithm optimality:
 
-1. **Cấu trúc con tối ưu (optimal substructure):** nếu một phương án tối ưu cho số tiền A có chọn đồng d, thì những đồng còn lại phải tạo cách đổi tối ưu cho A-d. Nếu phần còn lại chưa tối ưu, thay nó bằng phương án tốt hơn sẽ giảm tổng số đồng.
-2. **Tính chất lựa chọn tham lam (greedy-choice property):** tồn tại một phương án tối ưu mà **lựa chọn đầu tiên** chính là đồng **lớn nhất hiện có không vượt phần tiền còn lại**.
+1. **Optimal substructure:** if an optimal solution for amount A chooses coin d, the remaining coins must form an optimal change for A-d. If the remainder were suboptimal, replacing it with a better plan would reduce total coin count.
+2. **Greedy-choice property:** there exists an optimal solution whose **first choice** is the **largest available coin not exceeding the remaining amount**.
 
-Thuộc tính thứ nhất đúng với bài đổi tiền không giới hạn nói chung; nhưng thuộc tính thứ hai **không đúng** cho mọi hệ.
+The first property holds for unbounded coin change in general; the second property **does not hold** for every system.
 
-Với `D={1,3,4},A=6`, phần dư sau khi lấy 4 là 2. Cách đổi tối ưu cho phần dư 2 là `1+1`, nhưng tổng số đồng của lựa chọn `4+(1+1)` vẫn là **3**, nhiều hơn `3+3` (2 đồng). Như vậy, dù phần dư được giải tối ưu, **lựa chọn đồng đầu tiên đã sai**.
+With `D={1,3,4}, A=6`, the remainder after taking 4 is 2. Optimal change for remainder 2 is `1+1`, yet the total coin count of `4+(1+1)` is still **3**, more than `3+3` (2 coins). Thus, even though the remainder was solved optimally, the **first coin choice was wrong**.
 
-Khi xây dựng một thuật toán greedy, cần chứng minh có thể **trao đổi** một lời giải tối ưu bất kỳ thành lời giải dùng lựa chọn greedy mà **không làm tăng chi phí**. Với hệ lũy thừa, phép đổi `b` đồng nhỏ thành một đồng lớn làm được điều này. Với hệ tùy ý, phép trao đổi tương tự có thể không tồn tại.
+When designing a greedy algorithm, one must prove any optimal solution can be **exchanged** into one using the greedy choice **without increasing cost**. For power systems, swapping `b` small coins for one larger coin achieves this. For arbitrary systems, no analogous swap may exist.
 
-## 7. Quy hoạch động: giải đúng cho hệ mệnh giá tùy ý
+## 7. Dynamic Programming: Exact Solution for Arbitrary Coin Systems
 
-Đặt `dp[s]` là **số đồng ít nhất** để tạo đúng tổng s hoặc `UNREACHABLE` nếu không có cách đổi.
+Let `dp[s]` be the **minimum number of coins** to form exact sum s, or `UNREACHABLE` if no way exists.
 
-`dp[0]=0`. Với `s≥1`, một cách đổi không rỗng phải dùng một đồng cuối d. Phần còn lại là `s-d`. Vì vậy:
+`dp[0]=0`. For `s≥1`, any non-empty way to make s must use some last coin d. The remainder is `s-d`. Therefore:
 
 ```text
 dp[s] = 1 + MIN(dp[s-d])
@@ -164,7 +164,7 @@ If none is reachable:
     dp[s] = UNREACHABLE
 ```
 
-Giả mã:
+Pseudocode:
 
 ```text
 ALGORITHM OPTIMAL_CHANGE_DP(D, A)
@@ -193,37 +193,37 @@ ALGORITHM OPTIMAL_CHANGE_DP(D, A)
 END ALGORITHM
 ```
 
-### Vì sao DP tối ưu?
+### Why Is DP Optimal?
 
-Chứng minh bằng quy nạp theo s. Với s=0, dùng 0 đồng là đúng. Giả sử mọi trạng thái nhỏ hơn s đã tối ưu hoặc được ghi nhận vô nghiệm chính xác. Mọi phương án đổi s khác rỗng có một đồng cuối d; phần còn lại đổi s-d. Theo giả thuyết, cần ít nhất `dp[s-d]` đồng cho phần còn lại. Duyệt **tất cả** mệnh giá d hợp lệ và lấy giá trị nhỏ nhất chính là xét đủ mọi khả năng của đồng cuối. Vì vậy dp[s] tối ưu; nếu không có trạng thái trước nào đạt được thì s vô nghiệm.
+Prove by induction on s. For s=0, using 0 coins is right. Assume all states smaller than s are already optimal or accurately marked unreachable. Every non-empty way to form s has some last coin d; the remainder forms s-d. By the inductive hypothesis, at least `dp[s-d]` coins are needed for the remainder. Inspecting **all** valid denominations d and taking the minimum covers every possible last coin. Hence dp[s] is optimal; if no prior state is reachable, s has no solution.
 
-Với m mệnh giá và mục tiêu A, DP một chiều có **O(A·m) thời gian**, **O(A) bộ nhớ** cho trạng thái và phục dựng, ngoài danh sách đồng được xuất ra. Đây là thời gian **giả đa thức (pseudo-polynomial)**: phụ thuộc vào **giá trị số A**, không chỉ số chữ số biểu diễn A. Nếu A rất lớn, mảng dp có thể không khả thi về RAM dù thuật toán đúng.
+With m denominations and target A, 1D DP takes **O(A·m) time** and **O(A) space** for states and reconstruction, plus the output coin list. This is **pseudo-polynomial time**: it depends on the **numeric value A**, not only the number of digits representing A. If A is very large, the dp array may not fit in RAM even though the algorithm is exact.
 
-## 8. So sánh trên các trường hợp quan trọng
+## 8. Comparison Across Important Cases
 
-| Mệnh giá | Mục tiêu | Tham lam | Tối ưu thật |
+| Denominations | Target | Greedy | True optimum |
 | --- | ---: | --- | --- |
-| `{1,2,4,8}` | 14 | `8+4+2` = 3 đồng | 3 đồng; có chứng minh hệ lũy thừa. |
-| `{1,3,4}` | 6 | `4+1+1` = 3 đồng | `3+3` = 2 đồng. |
-| `{1,3,4}` | 8 | `4+4` = 2 đồng | 2 đồng. |
-| `{4,6}` | 8 | Kẹt ở phần dư 2, trả NONE | `4+4` = 2 đồng. |
-| `{4,6}` | 5 | Trả NONE | Vô nghiệm thật. |
-| `{1,5,10,25}` | 63 | `25+25+10+1+1+1` = 6 đồng | 6 đồng đối với mục tiêu này. |
-| Hệ mệnh giá hợp lệ bất kỳ | 0 | Danh sách rỗng | 0 đồng. |
+| `{1,2,4,8}` | 14 | `8+4+2` = 3 coins | 3 coins; proved for power system. |
+| `{1,3,4}` | 6 | `4+1+1` = 3 coins | `3+3` = 2 coins. |
+| `{1,3,4}` | 8 | `4+4` = 2 coins | 2 coins. |
+| `{4,6}` | 8 | Stuck at remainder 2, returns NONE | `4+4` = 2 coins. |
+| `{4,6}` | 5 | Returns NONE | Genuinely infeasible. |
+| `{1,5,10,25}` | 63 | `25+25+10+1+1+1` = 6 coins | 6 coins for this target. |
+| Any valid system | 0 | Empty list | 0 coins. |
 
-Trong các bài mà chỉ cần **số lượng đồng**, greedy có thể tính số đồng mỗi loại bằng phép chia nguyên, không cần xuất từng đồng. Khi mệnh giá đã sắp, phần tính toán cần **O(m)** thời gian và **O(1)** bộ nhớ phụ. Nếu phải sắp mệnh giá trước, thêm O(m log m) thời gian; nếu xuất K đồng trong một danh sách, phải tính thêm **O(K)** thời gian và bộ nhớ đầu ra. Đừng đánh đồng chi phí tính số lượng mỗi loại với chi phí **in hoặc lưu toàn bộ lời giải**.
+In problems requiring only the **number of coins**, greedy can compute the count of each type by integer division without emitting every coin individually. When denominations are already sorted, the calculation needs **O(m)** time and **O(1)** extra memory. If denominations must be sorted first, add O(m log m) time; if emitting K coins into a list, add **O(K)** time and output memory. Do not conflate the cost of counting per denomination with the cost of **printing or storing the entire solution**.
 
-## 9. Java 17+: chạy và so sánh hai thuật toán
+## 9. Java 17+: Running and Comparing Both Algorithms
 
-Chương trình cài đặt riêng:
+The program implements separately:
 
-- `greedy`: sắp các mệnh giá tăng trên một bản sao, duyệt ngược từ lớn tới nhỏ, chọn tối đa số đồng hiện tại; không quay lui.
-- `optimalDP`: xét mọi mệnh giá làm đồng cuối cho từng tổng s và phục dựng một nghiệm tối ưu bằng mảng `pick`.
-- `Optional<Change>`: phân biệt có nghiệm và không tìm được nghiệm. `Change` chứa số đồng và danh sách từng đồng.
+- `greedy`: sorts denominations ascending on a copy, iterates backward from largest to smallest, picks the maximum count of the current coin; no backtracking.
+- `optimalDP`: evaluates every denomination as the last coin for each sum s and reconstructs an optimal solution via the `pick` array.
+- `Optional<Change>`: distinguishes having a solution from finding none. `Change` holds the coin count and the list of coins.
 
-Mã từ chối mệnh giá 0, âm, trùng lặp, mảng mệnh giá rỗng, số tiền âm. DP còn từ chối `amount=Integer.MAX_VALUE` vì `amount+1` sẽ tràn `int`. Với các số tiền rất lớn khác, cần bảo đảm có đủ RAM trước khi cấp mảng DP.
+The code rejects zero or negative denominations, duplicates, an empty denomination array, and negative amounts. DP also rejects `amount=Integer.MAX_VALUE` because `amount+1` would overflow `int`. For other very large amounts, ensure sufficient RAM before allocating DP arrays.
 
-Tạo tệp **`GreedyCoinChangeDemo.java`**:
+Create file **`GreedyCoinChangeDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -361,14 +361,14 @@ public class GreedyCoinChangeDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or newer:
 
 ```bash
 javac GreedyCoinChangeDemo.java
 java GreedyCoinChangeDemo
 ```
 
-**Đầu ra chính xác:**
+**Exact output:**
 
 ```text
 powersGreedy=3 [8, 4, 2]
@@ -387,23 +387,23 @@ zeroGreedy=0 []
 zeroOptimal=0 []
 ```
 
-**Giải thích các ca chạy:**
+**Explanation of test runs:**
 
-- `powers`: hai thuật toán cùng trả 3 đồng; hệ lũy thừa có chứng minh tính đúng tổng quát.
-- `counter`: greedy sai tối ưu với `{1,3,4}` và 6; DP trả `3+3`.
-- `eight`: cùng hệ không chuẩn tắc nhưng ở mục tiêu 8 greedy vẫn tối ưu.
-- `gap`: greedy không tìm được vì đã lấy 6; DP vẫn tìm `4+4`.
-- `impossible`: hai thuật toán đều trả `none`; chỉ kết quả DP có cơ sở kết luận vô nghiệm cho bài toán không giới hạn.
-- `common`: cả hai trả 6 đồng ở số tiền 63; kết quả này không thay thế chứng minh cho mọi số tiền.
-- `zero`: kết quả 0 đồng, danh sách rỗng là đúng.
+- `powers`: both algorithms return 3 coins; the power system has a general correctness proof.
+- `counter`: greedy is suboptimal for `{1,3,4}` and 6; DP returns `3+3`.
+- `eight`: the same non-canonical system, yet at target 8 greedy is still optimal.
+- `gap`: greedy fails to find a solution because it took 6; DP still finds `4+4`.
+- `impossible`: both return `none`; only DP's result proves infeasibility for the unbounded problem.
+- `common`: both return 6 coins for amount 63; this single result does not replace a proof for all amounts.
+- `zero`: returning 0 coins and an empty list is correct.
 
-**Chi phí thật của mã:** `normalized` sao chép và sort m mệnh giá nên dùng O(m) bộ nhớ và O(m log m) thời gian. `greedy` còn cần O(K) để chứa K đồng đầu ra. `optimalDP` dùng hai mảng dài A+1 và danh sách nghiệm, nên cần O(A+K) bộ nhớ; phần chuyển trạng thái mất O(A·m) thời gian. Danh sách đồng trong `main` chỉ dành cho minh họa, không nên tạo nếu ứng dụng chỉ cần số lượng.
+**Actual code costs:** `normalized` clones and sorts m denominations, using O(m) memory and O(m log m) time. `greedy` also needs O(K) to store K output coins. `optimalDP` uses two arrays of length A+1 and the solution list, needing O(A+K) memory; state transitions take O(A·m) time. Building the coin list in `main` is for illustration and should be skipped if an application only needs the count.
 
-Mảng `denominations` ban đầu **không bị sắp lại** vì hàm làm việc trên `clone()`. Với `amount=0`, DP chỉ có trạng thái gốc, việc phục dựng không chạy và trả 0 đồng. Giá trị `-1` chỉ là trạng thái **không thể đổi** của bảng dp, không phải số lượng đồng hợp lệ.
+The original `denominations` array **is not reordered** because the function works on `clone()`. For `amount=0`, DP has only the base state, reconstruction skips looping, and returns 0 coins. The value `-1` is merely the **unreachable** sentinel in the dp table, not a valid coin count.
 
-## 10. Cách kiểm thử một hệ mệnh giá có chuẩn tắc không
+## 10. How to Test Whether a Coin System Is Canonical
 
-Để **tìm phản ví dụ**, dùng DP làm phép đối chiếu cho nhiều số tiền trong một miền hữu hạn:
+To **find counterexamples**, use DP as the reference across many amounts in a finite range:
 
 ```text
 ALGORITHM FIND_COUNTEREXAMPLE(D, LIMIT)
@@ -423,73 +423,73 @@ ALGORITHM FIND_COUNTEREXAMPLE(D, LIMIT)
 END ALGORITHM
 ```
 
-**Kết luận phải đúng phạm vi:** nếu tìm được một số tiền mà greedy dùng nhiều đồng hơn DP (hoặc greedy không đổi được nhưng DP có nghiệm), hệ đó **không chuẩn tắc**. Nếu **không** tìm được phản ví dụ trong một miền hữu hạn, ta chỉ biết greedy đúng trong miền đã thử; muốn chứng minh đúng với **mọi A** cần một định lý hoặc tiêu chuẩn kiểm định đủ mạnh.
+**Keep the conclusion within scope:** if an amount is found where greedy uses more coins than DP (or greedy fails while DP succeeds), the system is **non-canonical**. If **no** counterexample is found in a finite range, we only know greedy agrees within the tested range; proving correctness for **all A** requires a theorem or a sufficiently strong characterization criterion.
 
-Một bài kiểm thử tốt cần cả các số tiền ngay trước/sau mệnh giá lớn, những trường hợp cần nhiều đồng nhỏ, hệ không có đồng 1, số tiền 0 và đầu vào sai mệnh giá.
+A solid test suite should include amounts just before/after large denominations, cases needing multiple small coins, systems without a 1-coin, amount 0, and invalid denomination inputs.
 
-## 11. Các biến thể và lựa chọn giải pháp
+## 11. Variants and Solution Choices
 
-| Bài toán | Đặc điểm | Hướng giải |
+| Problem | Characteristics | Solution approach |
 | --- | --- | --- |
-| Đổi tiền tối thiểu với số lượng đồng không hạn chế | Có thể dùng một mệnh giá nhiều lần | Greedy **nếu đã chứng minh đúng với hệ**, hoặc DP O(A·m). |
-| Số lượng từng đồng có giới hạn | Không được lấy quá số đồng tồn kho | DP/truy tìm có trạng thái giới hạn, không áp dụng nguyên xi unbounded DP. |
-| Mỗi đồng dùng tối đa một lần (0/1) | Mỗi đồng là một đối tượng riêng | Quy hoạch động 0/1, cần chiều cập nhật phù hợp. |
-| Đếm số cách đổi | Tối đa hóa/đếm số tổ hợp thay vì tối thiểu đồng | Công thức DP cộng cách, không lấy min. |
-| Đổi tiền với phí hoặc trọng số | Chi phí mỗi đồng có thể khác 1 | Tối ưu **tổng chi phí**; chọn mệnh giá lớn không còn cùng mục tiêu. |
-| Số tiền có phần thập phân | Sai số floating-point có thể gây lệch phép so sánh | Quy về đơn vị tiền nhỏ nhất nguyên hoặc dùng số học thập phân chính xác. |
+| Minimum coins with unlimited supply | Each denomination usable any number of times | Greedy **only if proved for the system**, or O(A·m) DP. |
+| Limited supply per denomination | Cannot exceed stocked coin counts | DP/search with bounded-supply state; do not apply unbounded DP directly. |
+| Each coin usable at most once (0/1) | Each coin is a distinct individual object | 0/1 DP with descending capacity updates. |
+| Count number of ways to make change | Maximize/count combinations instead of minimizing coins | DP summing counts rather than taking min. |
+| Coins with fees or weights | Cost per coin need not equal 1 | Optimize **total cost**; picking largest denomination loses alignment with objective. |
+| Amounts with decimal fractions | Floating-point errors can skew comparisons | Convert to integer smallest currency units or use exact decimal arithmetic. |
 
-Với mục tiêu rất lớn, DP dạng mảng O(A) có thể hết bộ nhớ, dù đáp án nhỏ. Khi đó cần tìm cấu trúc đặc biệt của mệnh giá, dùng một thuật toán khác phù hợp hoặc điều chỉnh giới hạn bài toán. **Tính đúng của DP không đồng nghĩa nó luôn đủ hiệu quả về tài nguyên.**
+For huge targets, O(A) array DP can exhaust memory even when the answer is small. Then one must exploit special denomination structure, switch algorithms, or adjust problem limits. **Correctness of DP does not imply it is always resource-efficient.**
 
-## 12. Các lỗi thường gặp
+## 12. Common Mistakes
 
-1. **“Lấy đồng lớn nhất chắc chắn ít đồng nhất.”** Sai với `{1,3,4}`, A=6.
-2. **“Có đồng 1 nên greedy luôn đúng.”** Đồng 1 chỉ bảo đảm luôn đổi được A.
-3. **“Greedy trả NONE nghĩa là không có cách đổi.”** Sai với `{4,6}`, A=8.
-4. **“Tổng đúng thì nghiệm tối ưu.”** Tổng đúng chứng minh hợp lệ, chưa chứng minh số đồng ít nhất.
-5. **“Cấu trúc con tối ưu là đủ để greedy đúng.”** Còn cần chứng minh lựa chọn greedy an toàn.
-6. **Quên ràng buộc số đồng.** Nếu mỗi mệnh giá có giới hạn tồn kho, có thể không dùng lại đồng tùy ý.
-7. **Không xử lý A=0.** Nghiệm tối ưu là danh sách rỗng và 0 đồng, không phải NONE.
-8. **Chấp nhận mệnh giá 0 hoặc âm.** Phép chia cho 0 sai; giá trị âm có thể phá điều kiện giảm phần dư.
-9. **Dùng `double` để đổi số tiền có phần thập phân chính xác.** Sai số có thể làm lệch phép so sánh; quy đổi sang đơn vị nguyên nếu phù hợp.
-10. **Dùng `dp[s]=0` để đánh dấu vô nghiệm.** Số 0 là số đồng hợp lệ duy nhất cho tổng 0; dùng sentinel riêng.
-11. **Quên `pick` khi muốn phục dựng lời giải.** Bảng số đồng tối thiểu không tự mang thông tin đồng nào được chọn nếu không lưu/truy lại.
-12. **Báo O(m) cho chương trình còn sắp mệnh giá và in K đồng.** Phải tính thêm O(m log m) và O(K).
-13. **Nói “đã kiểm thử đến 100 nên hệ chuẩn tắc”.** Kiểm thử hữu hạn không mặc nhiên chứng minh mọi số tiền.
-14. **Không phân biệt vô nghiệm với không tối ưu.** Greedy có thể tìm được một nghiệm nhưng sai số đồng, hoặc mắc kẹt dù có nghiệm khác.
+1. **"Taking the largest coin always uses the fewest coins."** False for `{1,3,4}`, A=6.
+2. **"Having a 1-coin makes greedy always right."** A 1-coin only ensures A can always be represented.
+3. **"Greedy returning NONE means no solution exists."** False for `{4,6}`, A=8.
+4. **"If the sum matches, the solution is optimal."** Matching the sum proves validity, not minimum coin count.
+5. **"Optimal substructure suffices for greedy."** You still need to prove the greedy choice is safe.
+6. **Forgetting supply limits.** When denominations have finite stock, coins cannot be reused arbitrarily.
+7. **Mishandling A=0.** The optimal solution is an empty list and 0 coins, not NONE.
+8. **Accepting 0 or negative denominations.** Division by 0 breaks; negative values break remainder reduction.
+9. **Using `double` for exact fractional currency.** Precision error can corrupt comparisons; convert to integer minor units when appropriate.
+10. **Using `dp[s]=0` to mark unreachable.** 0 is the valid coin count for sum 0; use a dedicated sentinel.
+11. **Forgetting `pick` when reconstructing the solution.** The minimum-count table alone does not record which coins were chosen without backtracking/storing choices.
+12. **Reporting O(m) for code that also sorts denominations and emits K coins.** Include O(m log m) and O(K).
+13. **Saying "tested up to 100 so the system is canonical."** Finite testing does not automatically prove all amounts.
+14. **Confusing infeasibility with suboptimality.** Greedy can find a valid yet suboptimal solution, or get stuck despite another solution existing.
 
-## 13. Bài tập có lời giải
+## 13. Exercises with Answers
 
-**Bài 1.** Với `D={1,3,4}`, A=6, vì sao greedy sai? **Đáp án:** greedy chọn `4+1+1` (3 đồng), còn `3+3` chỉ 2 đồng, và không có đồng 6 nên 2 đồng là tối ưu.
+**Exercise 1.** With `D={1,3,4}`, A=6, why does greedy fail? **Answer:** greedy picks `4+1+1` (3 coins), whereas `3+3` is 2 coins, and no 6-coin exists so 2 coins is optimal.
 
-**Bài 2.** Với cùng D nhưng A=8, greedy có sai không? **Đáp án:** không; `4+4` dùng 2 đồng, không có đồng 8 nên là tối ưu.
+**Exercise 2.** With the same D and A=8, does greedy fail? **Answer:** no; `4+4` uses 2 coins, and no 8-coin exists so it is optimal.
 
-**Bài 3.** Với `D={4,6}`, A=8, greedy báo NONE. Kết luận bài toán vô nghiệm có đúng không? **Đáp án:** không; dùng `4+4`.
+**Exercise 3.** With `D={4,6}`, A=8, greedy reports NONE. Is concluding infeasibility correct? **Answer:** no; `4+4` works.
 
-**Bài 4.** Với `D={1,7,10}`, A=14, so sánh greedy với tối ưu. **Đáp án:** greedy lấy `10+1+1+1+1` (5 đồng), tối ưu là `7+7` (2 đồng).
+**Exercise 4.** With `D={1,7,10}`, A=14, compare greedy and optimal. **Answer:** greedy takes `10+1+1+1+1` (5 coins), optimal is `7+7` (2 coins).
 
-**Bài 5.** Vì sao hệ `D={1,2,4,8}` dùng greedy luôn đúng? **Đáp án:** các mệnh giá là lũy thừa của 2; mọi cặp đồng cùng mệnh giá nhỏ có thể đổi thành một đồng lớn để giảm số đồng. Biểu diễn nhị phân của số tiền cho số đồng greedy tối ưu.
+**Exercise 5.** Why is `D={1,2,4,8}` always optimal with greedy? **Answer:** denominations are powers of 2; any pair of equal smaller coins can be exchanged for one larger coin to reduce coin count. The binary representation of the amount matches the optimal greedy coin count.
 
-**Bài 6.** Với A=0, kết quả tối ưu là gì? **Đáp án:** dùng 0 đồng; danh sách rỗng là **một nghiệm**, không phải vô nghiệm.
+**Exercise 6.** For A=0, what is the optimal result? **Answer:** 0 coins; the empty list is **a valid solution**, not infeasible.
 
-**Bài 7.** Nếu gcd của các mệnh giá chia hết A, có chắc tồn tại cách đổi A không? **Đáp án:** không. `D={4,6}`, A=2 có gcd bằng 2 nhưng không thể đổi 2.
+**Exercise 7.** If the gcd of denominations divides A, is a solution guaranteed to exist? **Answer:** no. `D={4,6}`, A=2 has gcd 2, yet 2 cannot be represented.
 
-**Bài 8.** Tại sao DP có công thức `dp[s]=1+min dp[s-d]`? **Đáp án:** một phương án không rỗng cho s dùng một đồng d; phần còn lại phải đổi s-d. Xét toàn bộ d hợp lệ và lấy số đồng ít nhất không bỏ sót nghiệm tối ưu.
+**Exercise 8.** Why does DP have recurrence `dp[s]=1+min dp[s-d]`? **Answer:** any non-empty solution for s uses one coin d; the remainder must form s-d. Checking every valid d and taking the minimum misses no optimal solution.
 
-**Bài 9.** Nếu chỉ có **một đồng 3** trong hệ `{1,3,4}`, còn lại tùy ý, có thể coi phương án `3+3` hợp lệ không? **Đáp án:** không; đó là biến thể giới hạn số lượng, không phải unbounded coin change.
+**Exercise 9.** If there is only **one 3-coin** in `{1,3,4}`, with unlimited others, is `3+3` valid? **Answer:** no; that is the bounded-supply variant, not unbounded coin change.
 
-**Bài 10.** Chạy thử greedy và DP bằng nhau cho mọi A từ 0 đến 100 có chứng minh hệ chuẩn tắc không? **Đáp án:** chưa; chỉ xác nhận miền đã thử. Cần một chứng minh hoặc tiêu chuẩn đủ cho mọi A.
+**Exercise 10.** Does matching greedy and DP for every A from 0 to 100 prove the system is canonical? **Answer:** no; it only confirms the tested range. A proof or sufficiency criterion for all A is still required.
 
-## 14. Checklist trước khi dùng greedy đổi tiền
+## 14. Pre-Usage Checklist for Greedy Coin Change
 
-1. Mục tiêu là **ít đồng nhất** hay một hàm chi phí khác?
-2. Mỗi mệnh giá có **vô hạn đồng** hay có giới hạn?
-3. Tổng phải **đúng A** hay được phép trả thiếu/thừa?
-4. Có mệnh giá 1 không? Nếu không có, làm sao phân biệt **vô nghiệm thật** với greedy mắc kẹt?
-5. Có chứng minh **greedy-choice property** cho hệ đang xét chưa?
-6. Đã thử phản ví dụ `{1,3,4}` với A=6 và `{4,6}` với A=8 chưa?
-7. Có thể dùng **DP** làm chuẩn đối chiếu trong miền A phù hợp không?
-8. Có tính đủ O(m log m) khi sort mệnh giá, O(K) khi xuất đồng và O(A·m) với DP không?
-9. Đã kiểm tra A=0, mệnh giá sai, số tiền lớn, độ chính xác số học và lỗi tràn số chưa?
-10. Nếu tuyên bố “luôn tối ưu”, **đâu là chứng minh cho mọi đầu vào**, không chỉ một vài ví dụ?
+1. Is the goal **fewest coins** or a different cost function?
+2. Does each denomination have **unlimited supply** or bounded stock?
+3. Must the sum **equal A exactly**, or are underpayment/change allowed?
+4. Is there a 1-coin? If not, how do you distinguish **true infeasibility** from greedy getting stuck?
+5. Has the **greedy-choice property** been proved for the system under study?
+6. Have you tested counterexamples `{1,3,4}` with A=6 and `{4,6}` with A=8?
+7. Can **DP** serve as an exact reference within a suitable range of A?
+8. Did you account for O(m log m) to sort denominations, O(K) to emit coins, and O(A·m) for DP?
+9. Have you checked A=0, invalid denominations, large amounts, arithmetic precision, and overflow?
+10. When claiming "always optimal," **where is the proof for all inputs**, not just a few examples?
 
-**Ghi nhớ:** tham lam đổi tiền là một chiến lược **cục bộ**; nó tạo được tổng đúng nếu phần dư cuối là 0, nhưng chỉ tối ưu trên hệ mệnh giá có cấu trúc phù hợp. Phản ví dụ `{1,3,4}` đổi 6 cho thấy việc chọn đồng lớn nhất không luôn an toàn. Hãy chứng minh tính chuẩn tắc khi có thể, hoặc dùng quy hoạch động để tìm và xác minh lời giải tối ưu.
+**Takeaway:** greedy coin change is a **local** strategy; it reaches the target sum if the final remainder is 0, yet it is optimal only on coin systems with the right structure. The counterexample `{1,3,4}` for amount 6 proves picking the largest coin is not always safe. Prove canonicity whenever possible, or use dynamic programming to compute and verify optimal solutions.

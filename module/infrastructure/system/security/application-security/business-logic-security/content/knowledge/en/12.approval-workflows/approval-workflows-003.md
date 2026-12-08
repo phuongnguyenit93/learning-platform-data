@@ -1,102 +1,102 @@
-# Approval evidence requirements: yêu cầu bằng chứng cho quyết định phê duyệt
+# Approval evidence requirements: evidence requirements for approval decisions
 
-## 1. Quyết định phê duyệt phải chứng minh được điều gì?
+## 1. What must an approval decision prove?
 
-Một đề nghị mua hàng có hóa đơn đính kèm, hai lượt nhấn nút duyệt và một dòng log ghi `APPROVED`. Sau đó, tài khoản ngân hàng của nhà cung cấp bị thay đổi. Hệ thống vẫn cho chi trả vì cờ `approved = true` còn nguyên.
+A purchase request has an attached invoice, two clicks of the approve button, and a log line saying `APPROVED`. Afterward, the supplier's bank account is changed. The system still authorizes payout because the `approved = true` flag remains set.
 
-Vấn đề không chỉ là thiếu một kiểm tra quyền. Quyết định duyệt đã bị tách khỏi nội dung mà người duyệt thực sự chấp nhận. Nếu tệp hóa đơn cũng có thể bị ghi đè tại cùng đường dẫn, ngay cả việc mở lại hồ sơ sau này cũng không cho biết lúc duyệt đã có bằng chứng gì.
+The flaw is not merely a missing permission check. The approval decision was detached from the content the reviewer actually accepted. If the invoice file can also be overwritten at the same path, even reopening the record later reveals nothing about what evidence existed at approval time.
 
-**Approval evidence requirements** là tập yêu cầu quy định bằng chứng nào phải có, từ nguồn nào, cho phiên bản hồ sơ nào, được kiểm tra ra sao và còn có hiệu lực vào thời điểm nào để một quyết định phê duyệt được chấp nhận theo chính sách nghiệp vụ.
+**Approval evidence requirements** are the set of rules specifying what evidence must exist, from which source, for which record version, how it is verified, and until when it remains valid for an approval decision to be accepted under business policy.
 
-Một thiết kế cần trả lời được:
+A design must answer:
 
-- Ai đã quyết định, với quyền và phạm vi nào?
-- Họ quyết định cho đối tượng, phiên bản và vòng duyệt nào?
-- Những dữ kiện, tài liệu và kết quả xác minh nào là căn cứ?
-- Các bằng chứng đó có đầy đủ, đúng đối tượng, còn hiệu lực và không bị thay thế không?
-- Quyết định có đáp ứng yêu cầu về hạn mức, vai trò và người duyệt độc lập không?
-- Khi thực thi hành động sau duyệt, căn cứ đang dùng có còn phù hợp với quyết định đó không?
+- Who decided, under what authority and scope?
+- Which object, version, and review round did they decide on?
+- Which facts, documents, and verification results served as the basis?
+- Is that evidence complete, bound to the right object, still valid, and unreplaced?
+- Does the decision satisfy limits, roles, and independent-reviewer rules?
+- When executing post-approval actions, does the basis being used still match that decision?
 
-Mục tiêu là bảo vệ các bất biến nghiệp vụ trước hành vi như dùng tài liệu giả, tái sử dụng xác minh cũ, tráo bằng chứng sau duyệt, giả mạo người duyệt hoặc dùng phê duyệt của một hồ sơ cho hồ sơ khác.
+The goal is to protect business invariants against behaviors such as using forged documents, reusing stale verifications, swapping evidence post-approval, spoofing approvers, or applying one record's approval to another record.
 
-## 2. Bằng chứng không chỉ là tệp đính kèm
+## 2. Evidence is more than file attachments
 
-Bằng chứng có thể là dữ liệu có cấu trúc, kết quả đối chiếu, thông tin xác thực hoặc tài liệu. Giá trị của nó phụ thuộc vào mệnh đề mà nó được dùng để chứng minh.
+Evidence may be structured data, reconciliation results, authentication data, or documents. Its value depends on the proposition it is used to prove.
 
-| Nhóm bằng chứng | Mệnh đề cần hỗ trợ | Ví dụ |
+| Evidence group | Proposition to support | Example |
 |---|---|---|
-| Căn cứ nghiệp vụ | Đang duyệt chính nội dung nào? | Dòng hàng, số lượng, đơn giá, thuế, tổng tiền, loại tiền, người nhận |
-| Nguồn và xác minh | Dữ kiện có nguồn đáng tin và đã được kiểm tra theo yêu cầu chưa? | Kết quả đối chiếu đơn mua, biên nhận hàng, thông tin nhà cung cấp |
-| Danh tính và quyền | Ai thực hiện và có quyền với hồ sơ này không? | Chủ thể đã xác thực, phân công, hạn mức, căn cứ ủy quyền |
-| Ý định quyết định | Chủ thể đã chấp nhận hành động gì trên căn cứ nào? | Lệnh duyệt gắn với phiên bản hồ sơ và nội dung xác nhận |
-| Tính đầy đủ của quy trình | Các điều kiện và cấp duyệt bắt buộc đã đủ chưa? | Kết quả kiểm tra yêu cầu bằng chứng, các quyết định của người độc lập |
-| Truy vết | Có thể dựng lại quyết định và các thay đổi liên quan không? | Vòng duyệt, version trước/sau, thời điểm server, mã tương quan |
+| Business basis | What exact content is being approved? | Line items, quantity, unit price, tax, total, currency, payee |
+| Source and verification | Do facts come from a trusted source and pass required checks? | PO matching result, goods receipt, supplier details |
+| Identity and authority | Who acts and do they hold rights on this record? | Authenticated subject, assignment, limit, delegation basis |
+| Decision intent | What action did the subject accept on what basis? | Approval command bound to record version and confirmed content |
+| Process completeness | Are mandatory conditions and approval tiers met? | Evidence requirement check result, independent decisions |
+| Traceability | Can the decision and related changes be reconstructed? | Review round, before/after versions, server timestamp, correlation ID |
 
-Một hóa đơn có thể hỗ trợ việc đối chiếu chi phí, nhưng không tự chứng minh người bấm nút có quyền duyệt. Một phiên đăng nhập hợp lệ chứng minh danh tính theo cơ chế xác thực đang dùng, nhưng không chứng minh hóa đơn là thật. Hai dòng log không tự chứng minh có hai người độc lập đã duyệt.
+An invoice can support cost reconciliation, but does not itself prove the button-clicker has approval authority. A valid login session proves identity under the active authentication mechanism, but does not prove the invoice is genuine. Two log lines do not themselves prove two independent people approved.
 
-### 2.1. Ba khái niệm dễ bị trộn lẫn
+### 2.1. Three concepts often conflated
 
-**Bằng chứng đầu vào** hỗ trợ việc ra quyết định: hồ sơ, tài liệu, kết quả xác minh và các dữ kiện liên quan.
+**Input evidence** supports decision-making: records, documents, verification results, and related facts.
 
-**Bản ghi quyết định** ghi nhận ai chấp nhận hoặc từ chối, cho căn cứ nào, trong vòng duyệt nào và theo yêu cầu nào.
+**Decision records** capture who accepted or rejected, for what basis, in which review round, and against which requirements.
 
-**Audit trail** ghi lại diễn tiến: tạo hồ sơ, thay căn cứ, bổ sung bằng chứng, duyệt, từ chối, thu hồi và thực thi.
+**Audit trails** record the timeline: record creation, basis changes, added evidence, approvals, rejections, revocations, and execution.
 
-Cả ba bổ sung cho nhau. Không thể chỉ có audit “đã duyệt” mà thiếu căn cứ, hoặc chỉ có tài liệu đính kèm mà thiếu bản ghi quyết định.
+All three complement one another. One cannot rely solely on an "approved" audit entry lacking basis, or solely on attached files lacking a decision record.
 
-### 2.2. Băm, chữ ký và xác thực có giới hạn khác nhau
+### 2.2. Hashes, signatures, and authentication have distinct limits
 
-| Cơ chế | Hỗ trợ điều gì? | Không tự chứng minh điều gì? |
+| Mechanism | What it supports | What it does not prove on its own |
 |---|---|---|
-| Hash của nội dung | Phát hiện nội dung khác với digest tin cậy đã ghi | Nội dung đúng sự thật hoặc do đúng nhà cung cấp tạo |
-| Chữ ký mật mã | Kiểm tra dữ liệu được ký bằng khóa tương ứng và không bị sửa theo cơ chế đó | Người thực tế đã đọc, hiểu và tự nguyện chấp nhận nội dung |
-| Xác thực bổ sung | Tăng độ tin cậy về chủ thể thực hiện trong một ngữ cảnh | Hồ sơ đúng nghiệp vụ hoặc chủ thể có đủ quyền trên đối tượng |
-| Lưu trữ hạn chế sửa/xóa | Giảm khả năng thay đổi hoặc làm mất dấu vết trong phạm vi bảo vệ | Dữ liệu ban đầu được ghi là đúng |
+| Content hash | Detecting content differing from a trusted stored digest | That content is truthful or originated from the real supplier |
+| Cryptographic signature | Verifying data signed with a matching key and unaltered under that scheme | That a human actually read, understood, and willingly accepted the content |
+| Step-up authentication | Raising confidence in the acting subject within a context | That the record is business-valid or the subject holds object rights |
+| Tamper-resistant storage | Reducing unauthorized alteration or erasure within its protection boundary | That initially written data was correct |
 
-Không mặc định mọi phê duyệt đều cần chữ ký mật mã. Mức bảo đảm phải phù hợp rủi ro và chính sách. Cũng không nên tuyên bố rằng chỉ thêm hash hoặc OTP là đã có bằng chứng không thể chối bỏ trong mọi hoàn cảnh.
+Do not assume every approval requires cryptographic signatures. Assurance levels must match risk and policy. Nor should one claim that adding a hash or OTP establishes non-repudiation under all circumstances.
 
-## 3. Định nghĩa yêu cầu bằng chứng bằng chính sách rõ ràng
+## 3. Defining evidence requirements via explicit policy
 
-Trước khi viết code, hãy biến câu “cần đủ chứng từ” thành các điều kiện có thể kiểm tra.
+Before writing code, turn "must have sufficient supporting documents" into verifiable conditions.
 
-Ví dụ chính sách nội bộ cho đề nghị mua hàng:
+Example internal policy for a purchase request:
 
-| Điều kiện | Bằng chứng hoặc kiểm tra bắt buộc |
+| Condition | Mandatory evidence or check |
 |---|---|
-| Mọi đề nghị | Căn cứ mua hàng có phiên bản; tổng tiền phía server; nhà cung cấp xác định được |
-| Hàng đã được nhận | Tham chiếu biên nhận phù hợp với mặt hàng và số lượng cần đối chiếu |
-| Số tiền vượt ngưỡng đã quy định | Đủ các vai trò duyệt và số người độc lập theo chính sách |
-| Thay đổi tài khoản nhận tiền | Kết quả xác minh cho đúng tài khoản mới, từ quy trình được phép |
-| Có ủy quyền duyệt | Bản ghi ủy quyền đúng hành động, phạm vi, hạn mức và còn hiệu lực |
-| Hành động có rủi ro cao | Bằng chứng xác thực bổ sung gắn với ý định cần xác nhận nếu chính sách yêu cầu |
+| Every request | Versioned purchase basis; server-computed total; identifiable supplier |
+| Goods received | Receipt reference matching line items and quantities to reconcile |
+| Amount above defined threshold | Sufficient approval roles and independent reviewers per policy |
+| Receiving bank account changed | Verification result for the exact new account from an authorized process |
+| Delegated approval | Valid delegation record matching action, scope, limit, and time window |
+| High-risk action | Step-up authentication evidence bound to the intent to confirm if policy requires |
 
-Đây là ví dụ thiết kế, không phải yêu cầu mặc định cho mọi tổ chức.
+This is a design illustration, not a default requirement for all organizations.
 
-### 3.1. Mỗi yêu cầu cần đủ ngữ nghĩa
+### 3.1. Each requirement needs full semantics
 
-Một requirement nên mô tả được:
+A requirement should specify:
 
-1. Khi nào áp dụng: loại hồ sơ, khoảng tiền, nhóm hàng, thay đổi nào hoặc mức rủi ro nào.
-2. Mệnh đề cần chứng minh: đã nhận hàng, tài khoản được xác minh, có người duyệt đủ hạn mức.
-3. Loại nguồn được chấp nhận và cách gắn nguồn với đối tượng.
-4. Điều kiện về tính đầy đủ, đối chiếu và độ mới.
-5. Chủ thể hoặc thành phần nào được xác minh requirement.
-6. Requirement được kiểm tra ở lúc gửi, lúc duyệt, lúc thực thi hay nhiều thời điểm.
-7. Quy tắc khi thiếu, hết hạn, bị thu hồi hoặc không thể kiểm tra.
+1. When it applies: record type, amount range, item category, type of change, or risk level.
+2. Proposition to prove: goods received, account verified, approver holds sufficient limit.
+3. Accepted source types and how sources bind to the object.
+4. Completeness, matching, and freshness conditions.
+5. Which actor or component may verify the requirement.
+6. Whether it is checked at submission, approval, execution, or multiple points.
+7. Rules when missing, expired, revoked, or unverifiable.
 
-Ví dụ “có tệp PDF” là yêu cầu quá yếu. “Có hóa đơn thuộc nhà cung cấp của hồ sơ, đã đối chiếu số tham chiếu, loại tiền và tổng tiền theo quy tắc được chọn, tham chiếu đúng phiên bản nội dung lưu trữ” có ý nghĩa nghiệp vụ rõ hơn.
+For instance, "has a PDF file" is too weak. "Has an invoice belonging to the record's supplier, reconciled on reference number, currency, and total per defined rules, referencing an immutable stored content version" carries clear business meaning.
 
-### 3.2. Điều kiện đầy đủ không thay thế quyết định duyệt
+### 3.2. Satisfied prerequisites do not replace an approval decision
 
-Một bộ kiểm tra báo `REQUIREMENTS_MET` chỉ chứng minh các điều kiện đã cấu hình đạt theo dữ liệu đầu vào. Nó không tự cấp quyền duyệt hoặc thay thế sự chấp nhận của người có trách nhiệm.
+A validator reporting `REQUIREMENTS_MET` only proves configured conditions hold for the input data. It does not itself grant approval rights or replace acceptance by an accountable person.
 
-Ngược lại, việc một người có quyền nhấn nút không cho phép hệ thống bỏ qua requirement bắt buộc. Luồng đúng cần cả quyền, căn cứ đầy đủ, ý định quyết định và điều kiện chuyển trạng thái.
+Conversely, an authorized person clicking approve does not allow the system to skip mandatory requirements. The proper flow requires authority, sufficient basis, decision intent, and state-transition conditions.
 
-Nếu nghiệp vụ cho phép miễn một requirement, hãy mô hình hóa ngoại lệ: ai được cho phép miễn, phạm vi, lý do, thời hạn và bằng chứng thay thế. Không để người duyệt tự đặt `evidenceRequired = false` trong request hoặc dùng ghi chú tự do để âm thầm vô hiệu hóa kiểm tra.
+If business rules allow waiving a requirement, model exceptions explicitly: who may grant waivers, scope, reason, expiration, and compensating evidence. Never let an approver pass `evidenceRequired = false` in a request or use free-text notes to silently disable checks.
 
-## 4. Gắn bằng chứng với một gói căn cứ bất biến
+## 4. Binding evidence to an immutable basis package
 
-Một cách thiết kế là tạo **gói căn cứ duyệt** gồm snapshot nghiệp vụ, danh mục bằng chứng và tham chiếu yêu cầu áp dụng. Sau khi đóng gói để trình duyệt, các thành phần đó không bị ghi đè tại chỗ.
+One design pattern is creating an **approval basis package** containing the business snapshot, evidence manifest, and applicable requirement references. Once packaged for review, those components are not overwritten in place.
 
 ```mermaid
 flowchart TD
@@ -112,21 +112,21 @@ flowchart TD
     J --> K[Execution with current guards]
 ```
 
-### 4.1. Snapshot nghiệp vụ cần chứa những gì?
+### 4.1. What should the business snapshot contain?
 
-Snapshot phải bao phủ dữ liệu mà việc thay đổi có thể làm thay đổi quyết định, chẳng hạn:
+The snapshot must cover data whose modification could alter the decision, such as:
 
-- Tenant, định danh hồ sơ, người yêu cầu và đơn vị chịu chi phí.
-- Dòng hàng, số lượng, đơn giá, khoản giảm, thuế và tổng tiền.
-- Loại tiền và quy tắc tính/rounding liên quan.
-- Nhà cung cấp, người nhận và tham chiếu tài khoản nhận tiền khi thuộc căn cứ duyệt.
-- Mục đích, loại chi phí hoặc thuộc tính dùng để chọn chính sách.
+- Tenant, record ID, requester, and cost center.
+- Line items, quantities, unit prices, discounts, taxes, and total amount.
+- Currency and relevant calculation/rounding rules.
+- Supplier, payee, and receiving account reference when part of the approval basis.
+- Purpose, expense type, or attributes used to select policy.
 
-Không chỉ băm trường `total` rồi cho sửa nhà cung cấp hoặc tài khoản ngân hàng mà vẫn coi căn cứ không đổi.
+Do not hash only the `total` field and allow editing supplier or bank account while treating the basis as unchanged.
 
-### 4.2. Manifest phải định danh đúng phiên bản bằng chứng
+### 4.2. The manifest must identify exact evidence versions
 
-Một manifest có thể tham chiếu từng artifact bằng:
+A manifest can reference each artifact by:
 
 ```json
 {
@@ -140,7 +140,7 @@ Một manifest có thể tham chiếu từng artifact bằng:
     {
       "evidenceId": "ev-91",
       "objectVersionId": "object-version-6",
-      "contentSha256": "<digest-do-server-tinh>",
+      "contentSha256": "<server-computed-digest>",
       "verificationRecordId": "verification-55",
       "purpose": "SUPPLIER_INVOICE"
     }
@@ -148,150 +148,150 @@ Một manifest có thể tham chiếu từng artifact bằng:
 }
 ```
 
-Các giá trị chỉ để minh họa cấu trúc. Một URL tải tệp tạm thời không phải định danh bền vững của bằng chứng. Tên tệp như `invoice.pdf` cũng không bảo đảm lần mở sau có cùng nội dung.
+Values illustrate structure only. A temporary download URL is not a durable identifier for evidence. A filename like `invoice.pdf` likewise does not guarantee subsequent reads see identical content.
 
-`verificationRecordId` nên trỏ tới một kết quả xác minh xác định được phiên bản, thay vì một hàng có thể bị đổi từ “chưa đạt” sang “đạt” rồi làm thay đổi ý nghĩa của quyết định cũ.
+`verificationRecordId` should point to a version-specific verification result rather than a mutable row that can flip from "failed" to "passed" and retroactively alter the meaning of past decisions.
 
-### 4.3. Digest của gói căn cứ
+### 4.3. Basis package digest
 
-Nếu dùng digest, máy chủ cần tính từ biểu diễn chuẩn hóa đã định nghĩa, bao gồm snapshot và các tham chiếu phiên bản/digest liên quan. Cần quy định cách biểu diễn số tiền, thứ tự phần tử, chuỗi, trường tùy chọn và phiên bản schema.
+If digests are used, the server must compute them over a defined canonical representation covering the snapshot and relevant version/digest references. Specify formatting for monetary numbers, element ordering, strings, optional fields, and schema version.
 
-Chỉ sắp xếp một mảng nếu thứ tự của nó không mang ý nghĩa nghiệp vụ. Không để hai cách serialize tương đương về nghĩa sinh kết quả không kiểm soát, hoặc loại bỏ nhầm trường có ý nghĩa khỏi dữ liệu được băm.
+Sort an array only if its order carries no business meaning. Never let two semantically equivalent serializations produce uncontrolled results, nor accidentally omit meaningful fields from hashed data.
 
-Digest client gửi lên chỉ có thể là giá trị cần đối chiếu với gói phía server. Máy chủ không được nhận một digest bất kỳ rồi coi đó là bằng chứng đã kiểm tra nội dung tương ứng.
+A digest sent by a client can only be checked against the server-side package. The server must never accept an arbitrary digest and treat it as proof that the underlying content was verified.
 
-## 5. Nguồn gốc, xác minh và độ mới của bằng chứng
+## 5. Provenance, verification, and freshness of evidence
 
-### 5.1. Nguồn tải lên không đồng nghĩa nguồn phát hành
+### 5.1. Upload source does not equal issuing source
 
-Một nhân viên tải lên hóa đơn không chứng minh nhà cung cấp đã phát hành hóa đơn đó. Metadata như `issuer`, `verifiedBy` hoặc `issuedAt` do người tải tự khai cần được phân biệt với dữ liệu do một nguồn được xác thực cung cấp hoặc do quy trình xác minh ghi nhận.
+An employee uploading an invoice does not prove the supplier issued it. Uploader-supplied metadata such as `issuer`, `verifiedBy`, or `issuedAt` must be separated from facts provided by an authenticated source or recorded by a verification workflow.
 
-Tùy requirement, hệ thống có thể đối chiếu dữ liệu với hồ sơ nhà cung cấp, đơn mua, biên nhận hoặc kết quả từ tích hợp được phép. Kết quả cần giữ tham chiếu nguồn, phương pháp và phiên bản bộ kiểm tra đủ để giải thích quyết định.
+Depending on the requirement, the system may reconcile data against supplier records, purchase orders, receipts, or authorized integration results. Results must retain source references, methods, and verifier versions sufficient to explain the decision.
 
-Một tài liệu an toàn để mở chưa chắc đúng nghiệp vụ. Quét nội dung nguy hiểm, đọc OCR thành công và đối chiếu hóa đơn là ba loại kiểm tra khác nhau; không dùng một trạng thái `verified` chung để ngầm khẳng định cả ba.
+A file safe to open is not necessarily business-valid. Malware scanning, successful OCR parsing, and invoice reconciliation are three distinct checks; never collapse them into a single `verified` flag implying all three.
 
-### 5.2. Bằng chứng phải đúng đối tượng và mục đích
+### 5.2. Evidence must match object and purpose
 
-Một kết quả xác minh tài khoản nhà cung cấp A không được dùng cho B. Kết quả cho tài khoản cũ không tự có giá trị với tài khoản mới. Một lần xác thực bổ sung để thay email không tự được dùng làm xác nhận chi trả.
+A bank account verification result for supplier A must not be used for B. Results for an old account do not apply to a new account. A step-up authentication for changing an email does not authorize a payout.
 
-Tối thiểu cần đối chiếu các liên kết mà requirement yêu cầu:
-
-```text
-tenant + đối tượng + loại bằng chứng + mục đích
-+ phiên bản hoặc thuộc tính được xác minh
-```
-
-Đối với dữ liệu dùng chung hợp lệ, phải có mô hình chia sẻ và quyền rõ ràng; không bỏ qua ranh giới tenant chỉ vì evidence ID tồn tại.
-
-### 5.3. Độ mới phụ thuộc loại bằng chứng
-
-Không nên áp một TTL giống nhau cho mọi tài liệu. Một hóa đơn lịch sử và quyền ủy quyền hiện hành có cách đánh giá thời gian khác nhau.
-
-Phân biệt các mốc:
-
-- `sourceOccurredAt` hoặc thời điểm tài liệu được phát hành.
-- `receivedAt`: lúc hệ thống nhận dữ liệu.
-- `verifiedAt`: lúc thực hiện kiểm tra.
-- `validUntil`: giới hạn hiệu lực nếu requirement có quy định.
-- `decisionAt`: lúc hệ thống ghi nhận quyết định.
-
-Thời gian client khai không tự chứng minh bằng chứng còn hiệu lực. Cũng không được lấy thời điểm vừa upload một tài liệu cũ làm thời điểm tài liệu đó được phát hành.
-
-Requirement phải nói rõ cần hợp lệ khi duyệt, khi thực thi hay cả hai. Việc một bằng chứng hết hiệu lực sau này không làm mất sự thật rằng nó đã được dùng tại thời điểm trước; nhưng có thể chặn một hành động chưa thực hiện nếu chính sách đòi hỏi kiểm tra lại.
-
-### 5.4. Thiếu khả năng kiểm tra không phải là đã đạt
-
-Khi dịch vụ xác minh lỗi, tài liệu chưa được xử lý hoặc nguồn bị thu hồi, hệ thống cần thể hiện trạng thái chưa đủ căn cứ hay cần xử lý riêng. Không đổi exception thành `true` để tránh chặn người dùng.
-
-Các kiểm tra tốn thời gian nên được xử lý trước transaction ghi quyết định, tạo kết quả có phiên bản và phạm vi rõ. Transaction quyết định sau đó kiểm tra đúng kết quả, thời hạn và trạng thái cần thiết; không giữ khóa cơ sở dữ liệu trong suốt một tác vụ phân tích tệp hoặc lời gọi mạng dài.
-
-## 6. Bằng chứng về người duyệt và tính độc lập
-
-Một quyết định nên liên kết tới chủ thể được xác thực phía server, không lấy `approvedBy`, role hoặc hạn mức từ body.
-
-Ngữ cảnh cần ghi nhận có thể gồm:
-
-- Danh tính thực hiện, tenant và loại chủ thể: người dùng hay service identity.
-- Phân công hoặc quan hệ cho phép xử lý hồ sơ.
-- Quyền hành động, hạn mức và phạm vi có hiệu lực lúc quyết định.
-- Căn cứ ủy quyền nếu có, gồm người thực hiện thực tế và người được đại diện.
-- Tham chiếu xác thực bổ sung nếu chính sách yêu cầu, với phạm vi và thời hạn tương ứng.
-
-Ghi lại quyền lúc duyệt phục vụ truy vết. Nó không có nghĩa token hoặc authority snapshot cũ được dùng vô thời hạn để cấp quyền cho hành động mới.
-
-### 6.1. Không tự duyệt và không đếm trùng người
-
-Nếu chính sách cấm tự duyệt, kiểm tra một role chung như `APPROVER` là chưa đủ. Cần xét quan hệ của người thực hiện với hồ sơ và ngữ cảnh đại diện/ủy quyền để không biến ủy quyền thành đường vòng tự duyệt.
-
-Nếu cần hai người độc lập, hai request hoặc hai dòng quyết định không đủ. Hai tài khoản khác nhau cũng chưa chắc là hai người khác nhau. Hệ thống cần một định danh người duyệt đáng tin theo mô hình tổ chức, hoặc phải thừa nhận giới hạn nhận diện của mình.
-
-Trong mô hình có `reviewerIdentityId` được quản lý tập trung, một vòng duyệt có thể cấm đếm hai lần cùng danh tính đó. Các điều kiện khác như vai trò, cấp duyệt và phân tách nhiệm vụ vẫn cần kiểm tra riêng.
-
-Tính độc lập không thể được suy ra chỉ từ hai IP hoặc hai trình duyệt. Những tín hiệu đó có thể phục vụ phát hiện bất thường, không thay thế quy tắc nghiệp vụ và dữ liệu danh tính.
-
-### 6.2. Đủ số lượng chưa chắc đủ quorum
-
-Ví dụ policy yêu cầu một người phụ trách ngân sách và một người thuộc tài chính. Hai người phụ trách ngân sách không thay được hai vai trò đó, dù `COUNT(approvals) = 2`.
-
-Quorum cần xét đồng thời:
+At minimum, validate the bindings required by the requirement:
 
 ```text
-đúng vòng duyệt
-AND đúng gói căn cứ
-AND các quyết định được chấp nhận
-AND đủ danh tính độc lập
-AND đủ vai trò/cấp/hạn mức theo policy
-AND không có điều kiện chặn còn hiệu lực
+tenant + object + evidence type + purpose
++ verified version or attributes
 ```
 
-Việc xử lý quyết định từ chối, rút quyết định hoặc yêu cầu bổ sung cũng phải được định nghĩa. Không đếm mọi dòng có chữ `APPROVE` trong lịch sử, kể cả dòng đã bị thay thế hoặc thuộc vòng cũ.
+For legitimately shared data, maintain explicit sharing models and permissions; never cross tenant boundaries merely because an evidence ID exists.
 
-## 7. Vòng đời bằng chứng và hiệu lực quyết định
+### 5.3. Freshness depends on evidence type
 
-### 7.1. Từ tiếp nhận đến đủ điều kiện sử dụng
+Do not apply one uniform TTL across all documents. A historical invoice and an active delegation have different time-evaluation rules.
 
-Một vòng đời artifact có thể gồm tiếp nhận, cách ly/xử lý, xác minh, chấp nhận hoặc từ chối. Khi có phát hiện mới, bằng chứng có thể bị đánh dấu thu hồi bằng một sự kiện hoặc bản ghi mới.
+Distinguish these timestamps:
 
-Không nên coi upload thành công là đã đủ điều kiện duyệt. Sự hiện diện của file, kiểm tra an toàn nội dung và kiểm tra nghiệp vụ cần có trạng thái rõ nếu cùng tham gia requirement.
+- `sourceOccurredAt` or when the document was issued.
+- `receivedAt`: when the system received the data.
+- `verifiedAt`: when checks ran.
+- `validUntil`: expiration limit if specified by requirement.
+- `decisionAt`: when the system recorded the decision.
 
-Chỉ công bố một artifact để gắn vào gói căn cứ khi nội dung đã được lưu theo cơ chế phù hợp và các thuộc tính cần dùng đã xác định. Với object storage và cơ sở dữ liệu tách rời, phải xử lý upload dở dang, bản ghi mồ côi và đối soát tham chiếu; transaction cơ sở dữ liệu không tự bao trùm object storage.
+Client-asserted timestamps do not prove evidence remains valid. Nor may the upload timestamp of an old document be treated as its issue date.
 
-### 7.2. Thay đổi căn cứ sau khi đã có quyết định
+Requirements must specify whether validity is needed at approval, at execution, or both. Evidence expiring later does not erase the fact that it was valid when previously used; however, it can block an unexecuted action if policy mandates re-checking.
 
-Giả sử người duyệt chấp nhận gói `basis-812`, gồm tổng tiền và manifest phiên bản 3. Nếu bổ sung hóa đơn thay thế hoặc đổi tài khoản nhận tiền, không được sửa gói đó tại chỗ rồi giữ nguyên ý nghĩa của các quyết định đã ghi.
+### 5.4. Inability to verify is not a pass
 
-Một mô hình đơn giản là:
+When a verification service fails, a document is unprocessed, or a source is revoked, the system must reflect an insufficient-basis or manual-handling state. Never turn exceptions into `true` to avoid blocking users.
 
-1. Tạo revision nghiệp vụ hoặc manifest mới khi nội dung ảnh hưởng căn cứ thay đổi.
-2. Đóng gói thành basis mới.
-3. Mở vòng duyệt mới khi policy yêu cầu duyệt lại.
-4. Giữ quyết định cũ trong lịch sử, đánh dấu chúng không được tính cho vòng mới.
+Slow checks should run prior to the decision-writing transaction, producing versioned and scoped results. The decision transaction then verifies the exact result, expiration, and required state; never hold database locks across lengthy file parsing or network calls.
 
-Nếu nghiệp vụ cho phép giữ một phần quyết định sau thay đổi, phải mô hình hóa phạm vi mà từng quyết định bao phủ và quy tắc phụ thuộc. Không suy luận ngầm rằng một thay đổi “có vẻ nhỏ” luôn được thừa hưởng mọi phê duyệt cũ.
+## 6. Evidence of the approver and independence
 
-### 7.3. Thay đổi policy và thu hồi bằng chứng
+A decision must bind to the server-authenticated subject, never taking `approvedBy`, role, or limit from the request body.
 
-Cần ghi phiên bản tập requirement áp dụng cho vòng duyệt. Khi policy đổi giữa chừng, tổ chức có thể cho hoàn tất theo tập cũ, yêu cầu bổ sung hoặc bắt đầu vòng mới, tùy loại thay đổi và chính sách đã định.
+Recorded context may include:
 
-Không trộn các phiếu theo requirement cũ và mới mà không xác định chúng có còn đáp ứng cùng một điều kiện chấp nhận hay không. Các điều kiện thu hồi khẩn cấp hoặc quyền hiện hành cũng không được tự bỏ qua chỉ vì đã ghim một phiên bản workflow cũ.
+- Acting identity, tenant, and subject type: human user or service identity.
+- Assignment or relationship authorizing handling of the record.
+- Action permission, limits, and scope effective at decision time.
+- Delegation basis if applicable, covering both actual actor and represented principal.
+- Step-up authentication reference if required by policy, with corresponding scope and time limit.
 
-Nếu phát hiện bằng chứng gian lận hoặc không còn đáng tin, hãy ghi nhận thu hồi và xác định các quyết định/hành động bị ảnh hưởng. Với bước chưa thực thi có thể cần chặn và xét lại; với bước đã thực thi có thể cần điều tra hoặc quy trình khắc phục. Không xóa lịch sử để làm như bằng chứng chưa từng được sử dụng.
+Recording authority at approval time serves traceability. It does not mean an old token or authority snapshot remains valid indefinitely to authorize new actions.
 
-## 8. Thực thi kiểm tra bằng chứng trong transaction quyết định
+### 6.1. No self-approval and no double-counting
 
-Một luồng duyệt mới thường cần:
+If policy forbids self-approval, checking a generic role like `APPROVER` is insufficient. Evaluate the actor's relationship to the record and any representation/delegation context so delegation cannot become a self-approval bypass.
 
-1. Xác thực người gọi và kiểm tra cấu trúc lệnh.
-2. Nạp hồ sơ/vòng duyệt với cơ chế kiểm soát cạnh tranh phù hợp.
-3. Kiểm tra quyền hiện tại trên đối tượng.
-4. Đối chiếu phiên bản, vòng duyệt và gói căn cứ mà người dùng xác nhận.
-5. Đánh giá tập requirement bằng đúng snapshot và các kết quả xác minh được tham chiếu.
-6. Ghi báo cáo đánh giá, quyết định và kết quả quorum.
-7. Cập nhật tiến trình, audit và sự kiện cần nguyên tử trong cùng transaction.
+When two independent people are required, two requests or two decision rows do not suffice. Two distinct accounts are likewise not guaranteed to be two distinct people. The system needs a trusted approver identity under the org model, or must acknowledge its identity-resolution limits.
 
-### 8.1. Minh họa Java ở lớp ứng dụng
+In a model with centrally managed `reviewerIdentityId`, a round can forbid counting the same identity twice. Other rules such as role, tier, and separation of duties still require separate checks.
 
-Ví dụ dưới đây minh họa các hợp đồng của service, không phải một ứng dụng hoàn chỉnh. Nhánh idempotency đã xác định đây là **lệnh mới**; các dependency là thành phần do ứng dụng triển khai.
+Independence cannot be inferred merely from two IPs or two browsers. Those signals aid anomaly detection, not replace business rules and identity data.
+
+### 6.2. Meeting headcount does not guarantee meeting quorum
+
+Suppose policy requires one budget manager and one finance member. Two budget managers cannot substitute for those two roles, even if `COUNT(approvals) = 2`.
+
+Quorum must evaluate simultaneously:
+
+```text
+exact review round
+AND exact basis package
+AND accepted decisions
+AND sufficient independent identities
+AND required roles/tiers/limits per policy
+AND no active blocking condition
+```
+
+Handling of rejections, decision withdrawals, or change requests must also be defined. Never count every historical row labeled `APPROVE`, including superseded rows or rows from prior rounds.
+
+## 7. Evidence lifecycle and decision validity
+
+### 7.1. From intake to eligibility for use
+
+An artifact lifecycle may include intake, quarantine/processing, verification, acceptance, or rejection. When new findings emerge, evidence may be marked revoked via a new event or record.
+
+Successful upload must not be treated as ready for approval. File presence, content-safety checks, and business checks need distinct states if all participate in requirements.
+
+Publish an artifact for attachment to a basis package only after content is durably stored and required attributes are resolved. With separate object storage and databases, handle incomplete uploads, orphan records, and reference reconciliation; database transactions do not span object storage.
+
+### 7.2. Basis changes after decisions exist
+
+Suppose reviewers accepted `basis-812`, covering total amount and manifest version 3. If a replacement invoice is added or the receiving account changes, that package must not be mutated in place while keeping prior decisions valid.
+
+A straightforward pattern is:
+
+1. Create a new business revision or manifest when basis-affecting content changes.
+2. Freeze it into a new basis package.
+3. Open a new review round when policy requires re-approval.
+4. Keep old decisions in history, marking them uncounted for the new round.
+
+If business rules allow carrying over partial decisions after a change, model the exact scope covered by each decision and dependency rules. Never silently assume a "seemingly minor" edit inherits all prior approvals.
+
+### 7.3. Policy changes and evidence revocation
+
+Record the requirement-set version applied to each review round. When policy changes mid-flight, the organization may finish under the old set, require supplemental checks, or restart the round depending on change type and defined rules.
+
+Never mix votes evaluated under old and new requirement sets without establishing they satisfy the same acceptance criteria. Emergency revocations or current-authority rules must also not be bypassed merely because an old workflow version was pinned.
+
+If evidence is found fraudulent or untrustworthy, record the revocation and identify affected decisions and actions. Unexecuted steps may need blocking and review; already executed steps may require investigation or remediation workflows. Never delete history to pretend the evidence was never used.
+
+## 8. Enforcing evidence checks inside the decision transaction
+
+A new approval flow typically needs to:
+
+1. Authenticate the caller and validate command structure.
+2. Load the record/round with appropriate concurrency control.
+3. Verify current object-level permission.
+4. Match version, review round, and basis package confirmed by the user.
+5. Evaluate the requirement set using the exact snapshot and referenced verification results.
+6. Persist the evaluation report, decision, and quorum result.
+7. Update progress, audit, and events atomically within the same transaction.
+
+### 8.1. Java illustration at the application layer
+
+The example below illustrates service contracts, not a complete application. The idempotency branch has already determined this is a **new command**; dependencies are application-implemented components.
 
 ```java
 record ApproveCommand(
@@ -347,30 +347,30 @@ ApprovalResult approve(UUID requestId, ApproveCommand command) {
 }
 ```
 
-Các hợp đồng quan trọng:
+Key contracts:
 
-- `requireOpenFor` kiểm tra cả trạng thái hồ sơ và vòng duyệt; không mở lại vòng cũ để nhận thêm phiếu.
-- `requireCurrentPermission` kiểm tra tenant, phạm vi, phân tách nhiệm vụ, hạn mức và ủy quyền cần thiết.
-- `requireFrozen` chỉ trả gói bất biến đã sẵn sàng dùng, thuộc đúng hồ sơ/vòng duyệt.
-- `resolveFor` trả tập requirement có phiên bản xác định theo quy tắc chuyển policy của hệ thống; các điều kiện hiện hành bắt buộc không được âm thầm bỏ qua.
-- `evaluate` kiểm tra manifest, liên kết đối tượng, kết quả xác minh, thời hạn và các điều kiện của requirement; báo cáo giữ các tham chiếu đã thực sự dùng.
-- `appendUniqueApproval` không cho cùng một danh tính được tính nhiều lần trái policy.
-- `advanceReview` kiểm tra điều kiện cập nhật và tăng version cả khi mới nhận một phiếu mà chưa đủ quorum; không đánh dấu `APPROVED` nếu còn thiếu điều kiện.
-- Các ghi bắt buộc phải cùng transaction và rollback khi thất bại. Nếu outbox chỉ là thông báo tiến trình, không được coi sự kiện đó tự tạo thêm quyền thực thi.
+- `requireOpenFor` verifies both record and round states; never reopen a closed round to accept more votes.
+- `requireCurrentPermission` verifies tenant, scope, separation of duties, limits, and required delegations.
+- `requireFrozen` returns only a ready immutable package belonging to the right record and round.
+- `resolveFor` returns a versioned requirement set per the system's policy-transition rules; mandatory current rules must not be silently skipped.
+- `evaluate` verifies manifest, object links, verification results, expirations, and requirement conditions; the report preserves the exact references used.
+- `appendUniqueApproval` prevents the same identity from counting multiple times against policy.
+- `advanceReview` checks update predicates and increments version even when receiving a single vote short of quorum; never mark `APPROVED` while conditions remain unmet.
+- Mandatory writes share the transaction and roll back on failure. If outbox emits only progress notifications, that event must not itself confer execution rights.
 
-`presentedBasisDigest` giúp phát hiện người dùng xác nhận phiên bản khác với server đang xử lý. Nó không chứng minh họ đã đọc hoặc hiểu nội dung. Ý nghĩa xác nhận đến từ hợp đồng hành động và ngữ cảnh được bảo vệ, không phải chỉ từ một chuỗi hash trong request.
+`presentedBasisDigest` detects when the user confirmed a version different from what the server is processing. It does not prove they read or understood the content. Confirmation semantics come from the action contract and protected context, not merely a hash string in the request.
 
-### 8.2. Constraint và cập nhật có điều kiện
+### 8.2. Constraints and conditional updates
 
-Với mô hình một danh tính chỉ được ghi một quyết định có hiệu lực trong một vòng duyệt, có thể dùng ràng buộc tương ứng, chẳng hạn:
+In a model where one identity may record only one valid decision per round, an appropriate constraint can be used, such as:
 
 ```sql
 UNIQUE (tenant_id, approval_round_id, reviewer_identity_id)
 ```
 
-Nếu có nhiều bước hoặc cho phép thay đổi quyết định bằng sự kiện nối tiếp, schema và cách xác định bản ghi hiệu lực cần phù hợp mô hình đó. Dù ràng buộc theo bước, quorum vẫn phải kiểm tra độc lập giữa những vai trò mà policy yêu cầu không cùng người.
+If there are multiple steps or sequential decision amendments, schema and effective-record rules must match that model. Even when constrained per step, quorum must still check independence across roles where policy requires distinct individuals.
 
-Khi đủ điều kiện, phần cập nhật kết quả có thể ràng buộc:
+When conditions are met, the outcome update can enforce:
 
 ```sql
 UPDATE purchase_request
@@ -386,190 +386,190 @@ WHERE tenant_id = :authorized_tenant_id
   AND version = :expected_version;
 ```
 
-Phải kiểm tra số dòng cập nhật. Câu lệnh này không tự tính quorum hoặc xác minh bằng chứng; đó là các điều kiện phải được kiểm tra trên dữ liệu được bảo vệ trong cùng thiết kế.
+Verify the updated row count. This statement does not itself compute quorum or verify evidence; those conditions must be validated against protected data within the same design.
 
-### 8.3. Chống khoảng hở kiểm tra và sử dụng
+### 8.3. Closing time-of-check to time-of-use gaps
 
-Đóng băng basis loại bỏ việc nội dung của chính gói đó bị sửa, nhưng không tự bảo vệ mọi dữ liệu khác. Một bằng chứng có thể bị thu hồi hoặc quyền duyệt bị thay đổi trong lúc transaction đang chạy.
+Freezing the basis prevents edits to the package's own content, but does not automatically protect all other data. Evidence can be revoked or approval authority altered while a transaction is running.
 
-Nếu yêu cầu nhất quán đòi hỏi các thay đổi này ngăn commit đang diễn ra, đường thu hồi và đường quyết định cần cùng giao thức khóa hoặc phiên bản được kiểm tra một cách đồng bộ. Chỉ đọc lại trạng thái thêm một lần rồi cập nhật vẫn có thể có khoảng hở.
+If consistency requirements dictate such changes block an in-flight commit, revocation and decision paths must share the same locking protocol or synchronously checked versions. Simply re-reading state once before updating can still leave a gap.
 
-Với nguồn xác minh bên ngoài, transaction cục bộ không đóng băng nguồn đó. Cần xác định thời điểm kiểm tra, thời hạn chấp nhận và cơ chế thông báo thu hồi/đối soát theo mức bảo đảm thực tế đạt được.
+For external verification sources, local transactions do not freeze those sources. Define evaluation timing, acceptance windows, and revocation/reconciliation notifications matching the assurance actually achieved.
 
-## 9. Trải nghiệm duyệt và bằng chứng về ý định
+## 9. Review experience and evidence of intent
 
-Giao diện nên giúp người duyệt biết rõ mình chấp nhận điều gì:
+The UI should make clear to reviewers what they are accepting:
 
-- Hồ sơ, tổng tiền, loại tiền, người nhận và thay đổi quan trọng.
-- Phiên bản căn cứ/vòng duyệt đang xem.
-- Tài liệu và kết quả kiểm tra có liên quan, với dấu hiệu thiếu hoặc chưa hoàn tất.
-- Hành động có hiệu lực gì và lý do cần nhập nếu có.
+- Record, total amount, currency, payee, and material changes.
+- Basis version and review round currently viewed.
+- Relevant documents and check results, clearly flagging missing or incomplete items.
+- What effect the action has and any required reason input.
 
-Không dùng giao diện để thay kiểm tra server. Ngược lại, kiểm tra server đúng cũng không bù được một màn hình cố tình che phần thay đổi quan trọng khiến người duyệt dễ chấp nhận nhầm.
+Never use the UI as a substitute for server checks. Conversely, correct server checks do not excuse a screen that obscures material changes and tricks reviewers into accidental approvals.
 
-### 9.1. Phiên xem phải gắn với phiên bản quyết định
+### 9.1. Viewing session must bind to decision version
 
-Nếu hồ sơ đổi sau khi người duyệt mở trang, lệnh duyệt phải phát hiện version hoặc digest không còn khớp. Không tự chuyển người duyệt sang gói mới và ghi nhận là họ đã chấp nhận gói đó.
+If the record changes after a reviewer opens the page, the approve command must detect that version or digest no longer matches. Never automatically migrate the reviewer onto the new package and record them as having accepted it.
 
-Một log “đã mở tệp” hoặc “đã cuộn đến cuối” chỉ ghi nhận sự kiện giao diện theo cơ chế thu thập. Nó không chứng minh người dùng hiểu tài liệu và không thay thế requirement về chất lượng bằng chứng.
+A log entry of "opened file" or "scrolled to bottom" only records UI telemetry per collection mechanism. It does not prove comprehension and does not replace evidence quality requirements.
 
-### 9.2. Xác thực bổ sung cần đúng phạm vi
+### 9.2. Step-up authentication must be scoped
 
-Nếu policy yêu cầu xác thực bổ sung, bằng chứng nên gắn với chủ thể, mục đích, thời hạn và căn cứ giao dịch cần thiết. Không coi cờ `mfaPassed = true` không có ngữ cảnh là đủ cho mọi lần duyệt sau đó.
+If policy mandates step-up authentication, evidence must bind to subject, purpose, expiration, and required transaction basis. Never treat a contextless `mfaPassed = true` flag as sufficient for subsequent approvals.
 
-Một assertion đúng chữ ký nhưng dành cho đối tượng khác, số tiền khác hoặc mục đích khác vẫn không đáp ứng requirement của quyết định hiện tại. Việc tiêu thụ assertion một lần, nếu có, phải tham gia cơ chế nhất quán với việc ghi nhận lệnh và idempotency.
+A validly signed assertion issued for a different object, amount, or purpose still fails current decision requirements. One-time assertion consumption, if used, must participate consistently with command persistence and idempotency.
 
-### 9.3. Gửi lại lệnh không tạo thêm bằng chứng độc lập
+### 9.3. Retrying commands does not create extra independent evidence
 
-Client có thể gửi lại khi mất response. Idempotency cần trả đúng kết quả cũ cho cùng lệnh theo chính sách quyền nhận kết quả hiện tại, thay vì tạo một phiếu mới.
+Clients may retry after losing a response. Idempotency must return the exact prior result for the same command per current result-viewing permissions, rather than adding a new vote.
 
-Cùng key nhưng khác nội dung phải bị phát hiện. Khác key nhưng cùng người duyệt/vòng duyệt cũng không được tính thêm một người. Idempotency bảo vệ việc gửi lại lệnh; ràng buộc nghiệp vụ và quorum bảo vệ ý nghĩa của quyết định.
+Same key with altered content must be detected. Different keys from the same reviewer/round must likewise not count as an extra person. Idempotency protects command retries; business constraints and quorum protect decision semantics.
 
-## 10. Từ phê duyệt sang thực thi
+## 10. From approval to execution
 
-Một kết quả duyệt không phải quyền chung cho mọi hành động sau đó. Khi tạo đơn, giải ngân hoặc chi trả, hệ thống phải xác định quyết định nào cho phép thực thi và quyết định đó bao phủ căn cứ nào.
+An approval result is not a blanket permit for arbitrary later actions. When creating orders, disbursing funds, or paying out, the system must verify which decision authorizes execution and which basis it covers.
 
-Ví dụ trước khi khởi tạo chi trả:
+Example prior to initiating payout:
 
 ```text
-đúng hồ sơ và tenant
-AND có kết quả duyệt đáp ứng policy
-AND approvedBasisPackageId khớp căn cứ dùng để chi
-AND người nhận, số tiền và loại tiền khớp căn cứ được duyệt
-AND các điều kiện hiện hành bắt buộc còn đạt
-AND chưa có operation xung đột hoặc nghĩa vụ đã thực hiện
+exact record and tenant
+AND approval outcome satisfies policy
+AND approvedBasisPackageId matches basis used for payout
+AND payee, amount, and currency match approved basis
+AND mandatory current conditions still hold
+AND no conflicting operation or fulfilled obligation exists
 ```
 
-Đừng chỉ kiểm tra `state == APPROVED`. Nếu đã sửa tài khoản nhận tiền ngoài đường kiểm soát, trạng thái đó có thể không còn chứng minh hành động sắp làm đã được chấp nhận.
+Never check `state == APPROVED` alone. If the receiving bank account was altered outside controlled paths, that status may no longer prove the impending action was authorized.
 
-### 10.1. Bằng chứng tại lúc duyệt và lúc thực thi
+### 10.1. Evidence at approval time vs. execution time
 
-Một số requirement chỉ cần được đáp ứng khi ghi nhận quyết định. Một số khác phải được kiểm tra lại khi hành động được thực hiện, như trạng thái hoạt động của người nhận hoặc hiệu lực một điều kiện được policy quy định.
+Some requirements only need to hold when recording a decision. Others must be re-verified when the action executes, such as active recipient status or ongoing validity of a policy-mandated condition.
 
-Phải ghi rõ sự khác biệt để tránh hai lỗi:
+Document the distinction explicitly to avoid two mistakes:
 
-- Bỏ qua kiểm tra hiện hành bằng cách viện dẫn approval cũ.
-- Tự động hủy ý nghĩa lịch sử của mọi approval chỉ vì thời gian đã trôi qua.
+- Skipping current checks by citing an old approval.
+- Automatically erasing the historical meaning of every approval merely because time passed.
 
-Nếu hành động bên ngoài đã được khởi tạo, việc bằng chứng hết hạn sau đó không cho phép quên operation đang chờ hoặc tạo operation mới tùy ý. Cần giải quyết kết quả và, nếu cần, xử lý bù trừ theo workflow riêng.
+If an external action has already been initiated, later evidence expiration does not permit forgetting the pending operation or freely starting a new one. Resolve the outcome and, if needed, compensate via a separate workflow.
 
-### 10.2. Không dùng audit làm lệnh thực thi
+### 10.2. Never use audit logs as execution commands
 
-Một sự kiện `ApprovalRecorded` hoặc dòng audit không nên tự được mọi consumer hiểu thành “được chi tiền”. Consumer cần hợp đồng sự kiện rõ, nguồn được phép và kiểm tra trạng thái/căn cứ tương ứng.
+An `ApprovalRecorded` event or audit row should not automatically be treated by consumers as "disburse funds". Consumers need clear event contracts, authorized sources, and state/basis verification.
 
-Đối với tác động bên ngoài, cần operation ổn định, outbox/inbox hoặc cơ chế tương đương và idempotency. Bộ bằng chứng đầy đủ không tự ngăn thanh toán hai lần nếu tầng thực thi không kiểm soát gửi lại và cạnh tranh.
+For external side effects, maintain durable operations, outbox/inbox or equivalent patterns, and idempotency. Complete evidence does not prevent double payouts if the execution layer fails to control retries and concurrency.
 
-## 11. Lưu trữ, toàn vẹn, truy cập và thời hạn lưu
+## 11. Storage, integrity, access, and retention
 
-### 11.1. Không cho thay nội dung dưới cùng định danh
+### 11.1. Disallow content overwrite under the same identifier
 
-Tệp thuộc manifest đã dùng để duyệt cần được tham chiếu bằng phiên bản nội dung bất biến hoặc cơ chế tương đương. Khi thay tệp, tạo artifact/version mới và áp dụng quy tắc đổi căn cứ, thay vì ghi đè nội dung cũ.
+Files in a manifest used for approval must be referenced via immutable content versions or equivalent. When replacing a file, create a new artifact/version and apply basis-change rules rather than overwriting prior content.
 
-Hash phải được tính hoặc kiểm tra từ nội dung thực tế qua đường xử lý đáng tin. Không chỉ lưu hash client khai rồi coi nội dung đã được xác minh.
+Hashes must be computed or verified from actual content along a trusted processing path. Never merely store a client-supplied hash and treat content as verified.
 
-Nếu đối tượng lưu trữ bị mất hoặc không khớp digest, cần cảnh báo và xử lý theo policy về khả năng kiểm chứng/khả dụng. Không tự bỏ qua requirement hoặc tạo một tệp mới có cùng tên để giả lập lịch sử.
+If a stored object is missing or mismatches its digest, alert and handle per verifiability/availability policy. Never silently drop the requirement or upload a new file with the same name to fake history.
 
-### 11.2. Bảo vệ cả dữ liệu và tham chiếu toàn vẹn
+### 11.2. Protecting both data and integrity references
 
-Lưu hash trong cùng nơi mà người tấn công có thể sửa cả tệp lẫn hash không tạo bảo đảm mạnh trước chính kẻ đó. Nếu mô hình đe dọa bao gồm quản trị viên lưu trữ hoặc người có quyền sửa cơ sở dữ liệu, cần đánh giá lớp bảo vệ độc lập hơn: phân quyền tách biệt, lưu trữ hạn chế sửa/xóa, bản sao kiểm chứng hoặc cơ chế ký/neo phù hợp.
+Storing hashes in the same place where an attacker can alter both files and hashes offers weak protection against that attacker. If the threat model includes storage administrators or users with database write privileges, evaluate stronger independent controls: separated permissions, append/immutability-restricted storage, verification replicas, or appropriate signing/anchoring mechanisms.
 
-Một chuỗi hash có thể giúp phát hiện thay đổi khi có điểm kiểm chứng đáng tin; nếu toàn bộ chuỗi và điểm gốc đều bị thay mà không ai biết, bản thân cấu trúc chuỗi không giải quyết được vấn đề.
+A hash chain helps detect tampering given a trusted anchor; if an attacker can rewrite the entire chain and root unobserved, the chain structure alone does not solve the problem.
 
-### 11.3. Quyền xem bằng chứng có thể hẹp hơn quyền xem hồ sơ
+### 11.3. Access to evidence may be narrower than access to the record
 
-Tài liệu có thể chứa thông tin nhạy cảm của nhà cung cấp hoặc người lao động. Không mặc định ai thấy dòng tổng tiền cũng được tải mọi tệp gốc.
+Documents may contain sensitive supplier or employee details. Never assume anyone viewing a total amount line may download every raw file.
 
-Tải xuống cần kiểm tra quyền trên bằng chứng và đối tượng liên quan. Nếu dùng URL có thời hạn, giới hạn phạm vi và thời gian phù hợp; không biến bucket công khai hoặc URL khó đoán thành cơ chế phân quyền.
+Downloads require authorization checks against both the evidence and linked object. When using time-limited URLs, restrict scope and lifetime appropriately; never turn public buckets or unguessable URLs into an authorization mechanism.
 
-Tách quyền upload, xác minh, duyệt, sửa policy và quản trị lưu trữ khi rủi ro yêu cầu. Người bổ sung chứng từ không nên có thể tự ghi `businessVerified = true` chỉ vì họ có quyền upload.
+Separate permissions for uploading, verifying, approving, editing policy, and administering storage as risk warrants. Someone adding documents should not be able to self-mark `businessVerified = true` solely because they can upload.
 
-### 11.4. Lưu đủ để kiểm chứng, không thu thập vô hạn
+### 11.4. Retain enough to verify, do not collect endlessly
 
-Thời hạn lưu và cách hủy cần dựa trên chính sách áp dụng cho loại dữ liệu. Không có một thời hạn chung phù hợp mọi loại hồ sơ.
+Retention periods and disposal methods must follow policies applicable to the data type. No single retention period fits all record types.
 
-Cần phối hợp việc xóa artifact với các manifest và quyết định còn phải giữ. Dọn tệp “không còn xuất hiện ở màn hình hiện tại” có thể xóa căn cứ của vòng duyệt cũ.
+Coordinate artifact deletion with manifests and decisions that must still be retained. Purging files "no longer visible on the current screen" can destroy the basis of older review rounds.
 
-Nếu chủ động không còn giữ một phần dữ liệu theo chính sách, phải thể hiện khả năng kiểm chứng còn lại và dấu vết xử lý. Không tiếp tục khẳng định có thể dựng lại đầy đủ một quyết định khi bằng chứng cần thiết đã bị hủy.
+If parts of data are intentionally purged per policy, clearly reflect remaining verifiability and disposal trails. Do not keep claiming full decision reconstructability after required evidence has been destroyed.
 
-## 12. Báo cáo đánh giá và audit có thể giải thích
+## 12. Evaluation reports and explainable audits
 
-Một báo cáo kiểm tra bằng chứng nên trả lời từng requirement được đáp ứng bằng gì, không chỉ có một cờ `complete = true`.
+An evidence check report should state what satisfied each requirement, rather than just returning a `complete = true` flag.
 
-Các trường hữu ích gồm:
+Useful fields include:
 
-- Định danh và phiên bản tập requirement.
-- Basis package, manifest/digest và vòng duyệt được đánh giá.
-- Requirement nào áp dụng, bằng chứng/kết quả xác minh nào được dùng.
-- Kết quả đạt, thiếu, không khớp, hết hạn, bị thu hồi hoặc chưa thể kiểm tra.
-- Thời điểm đánh giá, phiên bản bộ kiểm tra và ngoại lệ được cấp phép nếu có.
+- Requirement-set identifier and version.
+- Basis package, manifest/digest, and review round evaluated.
+- Which requirements applied and which evidence/verification results were used.
+- Outcome: met, missing, mismatched, expired, revoked, or unverifiable.
+- Evaluation timestamp, evaluator version, and any approved exceptions.
 
-Giữ bản báo cáo tương ứng với quyết định để thay đổi bộ kiểm tra sau này không âm thầm viết lại lý do của quá khứ. Một lần đánh giá mới có thể cho kết quả khác và cần được ghi như sự kiện mới.
+Retain the report alongside the decision so future evaluator updates do not silently rewrite past reasoning. A fresh evaluation may yield a different outcome and should be recorded as a new event.
 
-Audit quyết định thành công nên liên kết chủ thể, căn cứ, báo cáo, quorum và version trước/sau. Không log credential, token xác thực hoặc toàn bộ tệp nhạy cảm chỉ để làm “bằng chứng”.
+Successful decision audits should link actor, basis, report, quorum, and before/after versions. Never log credentials, auth tokens, or full sensitive files just as "evidence".
 
-Audit từ chối cần cơ chế riêng phù hợp: nếu chèn nó vào transaction rồi rollback vì thiếu quyền hoặc thiếu bằng chứng, bản ghi từ chối cũng có thể mất. Sự cố ghi log không được trở thành lý do tự cho phép duyệt.
+Rejection audits require an appropriate separate mechanism: if inserted into a transaction that rolls back due to missing rights or evidence, the rejection record may also disappear. Logging failures must never become a reason to permit approvals.
 
-Thông tin lỗi cho người dùng phải đúng phạm vi. Có thể cho người được phép xử lý biết thiếu requirement nào, nhưng không tiết lộ chi tiết tài liệu của hồ sơ tenant khác chỉ để giải thích vì sao họ bị từ chối.
+Error details returned to users must respect scope. Authorized handlers can be told which requirement is missing, without leaking document details of another tenant's records to explain why access was denied.
 
-## 13. Kiểm thử các cách lạm dụng bằng chứng
+## 13. Testing evidence abuse scenarios
 
-### 13.1. Ma trận tình huống
+### 13.1. Scenario matrix
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expected outcome |
 |---|---|
-| Body gửi `evidenceComplete = true` hoặc `verifiedBy` giả | Không thay thế kết quả kiểm tra phía server |
-| Có đủ số lượng tệp nhưng sai loại hoặc sai đối tượng | Không đáp ứng requirement tương ứng |
-| File hợp lệ để mở nhưng chưa đối chiếu nghiệp vụ | Không được coi là đã xác minh nghiệp vụ |
-| Hash client khai không khớp nội dung thực tế | Từ chối sử dụng artifact theo policy |
-| Thay nội dung tệp tại cùng đường dẫn sau duyệt | Không thay được phiên bản đã dùng hoặc phát hiện sai toàn vẹn |
-| Evidence ID thuộc tenant/hồ sơ khác | Không truy cập hoặc dùng làm căn cứ trái phạm vi |
-| Bằng chứng tài khoản cũ được dùng cho người nhận mới | Không đạt requirement cho tài khoản mới |
-| Tài liệu hết hạn được upload lại để có `receivedAt` mới | Không làm mới hiệu lực nguồn một cách giả tạo |
-| Xác thực bổ sung dành cho mục đích khác | Không đáp ứng yêu cầu của hành động duyệt |
-| Cùng người gửi hai lệnh hoặc dùng hai tài khoản đã liên kết cùng danh tính | Không được đếm thành hai người độc lập trái policy |
-| Hai người cùng vai trò trong khi cần hai vai trò khác nhau | Chưa đủ quorum |
-| Người yêu cầu tự duyệt qua đường ủy quyền | Bị chặn theo quy tắc phân tách nhiệm vụ |
-| Bổ sung bằng chứng hoặc đổi số tiền sau phiếu đầu tiên | Tạo căn cứ/vòng mới hoặc vô hiệu hóa đúng các quyết định phụ thuộc |
-| Trộn phiếu của hai basis hoặc hai vòng | Không đạt quorum cho vòng hiện tại |
-| Gửi lại lệnh sau timeout | Trả kết quả phù hợp, không thêm một phiếu độc lập |
-| Thu hồi bằng chứng hoặc quyền đồng thời với quyết định | Hành vi đúng cam kết nhất quán và thứ tự thu hồi |
-| Policy đổi khi hồ sơ đang chờ | Áp dụng đúng quy tắc chuyển policy; không trộn điều kiện tùy ý |
-| Đủ bằng chứng nhưng cập nhật audit/outbox bắt buộc lỗi | Không commit một phần trái hợp đồng transaction |
-| Đã duyệt rồi đổi người nhận ở đường admin/import | Không dùng approval cũ để thực thi căn cứ mới |
-| Bằng chứng lưu trữ bị mất nhưng manifest còn | Phát hiện/xử lý theo policy; không tự coi là đầy đủ như trước |
+| Body sends fake `evidenceComplete = true` or `verifiedBy` | Never replaces server-side evaluation results |
+| Correct file count but wrong type or wrong object | Fails corresponding requirement |
+| File safely opens but lacks business reconciliation | Not treated as business-verified |
+| Client-supplied hash mismatches actual content | Rejects artifact usage per policy |
+| Overwriting file content at same path post-approval | Cannot alter used version or triggers integrity mismatch detection |
+| Evidence ID belongs to another tenant/record | Cannot access or use out-of-scope basis |
+| Evidence for old bank account used for new payee | Fails requirement for new account |
+| Expired document re-uploaded to get fresh `receivedAt` | Does not artificially refresh source validity |
+| Step-up authentication issued for another purpose | Fails current approval action requirement |
+| Same person sends two commands or uses two accounts linked to one identity | Not counted as two independent people against policy |
+| Two people with the same role when two distinct roles are required | Quorum not met |
+| Requester self-approves via delegation | Blocked by separation-of-duties rules |
+| Adding evidence or changing amount after first vote | Creates new basis/round or properly invalidates dependent decisions |
+| Mixing votes across two bases or rounds | Fails quorum for current round |
+| Retrying command after timeout | Returns appropriate result, adds no independent vote |
+| Revoking evidence or authority concurrently with decision | Behavior matches consistency guarantees and revocation order |
+| Policy changes while record is pending | Applies exact transition rules; never mixes conditions arbitrarily |
+| Evidence sufficient but mandatory audit/outbox update fails | No partial commit violating transaction contract |
+| Approved, then payee changed via admin/import path | Old approval cannot execute against new basis |
+| Stored evidence missing while manifest remains | Detected/handled per policy; not silently treated as intact |
 
-### 13.2. Kiểm tra cả dữ liệu và tác động
+### 13.2. Checking both data and side effects
 
-Với lệnh bị từ chối, xác nhận không có quyết định có hiệu lực mới, không tăng quorum, không đổi trạng thái sang đã duyệt và không phát sinh operation thực thi ngoài ý muốn. Response lỗi không đủ chứng minh transaction chưa commit một phần.
+For rejected commands, confirm no new valid decision exists, quorum did not increase, status did not switch to approved, and no unintended execution operations were created. Error responses alone do not prove a transaction did not partially commit.
 
-Với lệnh thành công, kiểm tra quyết định tham chiếu đúng gói căn cứ, report, danh tính và vòng duyệt. Sau đó thử thay đổi dữ liệu qua API khác, import, job nền và đường quản trị để xác nhận không có đường sửa làm mất liên kết đó.
+For successful commands, verify the decision references the right basis package, report, identity, and round. Then test modifying data via other APIs, imports, background jobs, and admin paths to confirm no edit path breaks that binding.
 
-### 13.3. Kiểm thử cạnh tranh và vòng đời
+### 13.3. Concurrency and lifecycle testing
 
-Các kiểm thử giá trị cao gồm:
+High-value tests include:
 
-1. Hai người duyệt cùng version, đồng thời thay căn cứ hoặc đóng vòng duyệt.
-2. Một người gửi lại cùng lệnh ngay sau commit nhưng trước khi nhận response.
-3. Job thu hồi kết quả xác minh chạy trong lúc quyết định đang được kiểm tra.
-4. Dọn object storage trong khi artifact vẫn được manifest cũ tham chiếu.
-5. Khôi phục dữ liệu từ bản sao lưu rồi kiểm tra liên kết giữa artifact, manifest, report và quyết định.
+1. Two reviewers approving the same version concurrently with altering basis or closing the round.
+2. Retrying the same command right after commit before receiving the response.
+3. Verification revocation job running while a decision is being evaluated.
+4. Purging object storage while an artifact is still referenced by an old manifest.
+5. Restoring data from backup and verifying links between artifacts, manifests, reports, and decisions.
 
-Với khóa, version và constraint, nên kiểm thử trên loại cơ sở dữ liệu triển khai. Mock repository không chứng minh được ràng buộc duy nhất hoặc thứ tự commit thực tế.
+For locks, versions, and constraints, test against the deployment database type. Mock repositories do not prove uniqueness constraints or real commit ordering.
 
-Không cần kiểm thử bằng cách chỉ đếm số lần gọi một hàm mang tên `validateEvidence`. Điều cần chứng minh là không thể ghi nhận hay sử dụng một phê duyệt khi thiếu căn cứ theo chính sách.
+Do not test simply by counting calls to a function named `validateEvidence`. What must be proven is that an approval cannot be recorded or used when policy-required basis is missing.
 
-## 14. Tự rà soát yêu cầu bằng chứng
+## 14. Self-review checklist for evidence requirements
 
-Trước khi triển khai một loại phê duyệt, hãy viết câu trả lời rõ cho các điểm sau:
+Before deploying an approval type, write explicit answers to the following:
 
-1. Mỗi requirement chứng minh mệnh đề nghiệp vụ nào và áp dụng khi nào?
-2. Nguồn, phương pháp xác minh và mức bảo đảm của từng bằng chứng là gì?
-3. Snapshot bao phủ đầy đủ số tiền, người nhận và các thuộc tính có thể làm thay đổi quyết định chưa?
-4. Manifest tham chiếu phiên bản bất biến hay chỉ một tên tệp/URL có thể đổi?
-5. Bằng chứng có gắn đúng tenant, đối tượng, mục đích, revision và thời hạn không?
-6. Người duyệt có đúng quyền, hạn mức, vai trò và tính độc lập cần thiết không?
-7. Thay căn cứ, đổi policy, thu hồi bằng chứng và gửi lại lệnh được xử lý thế nào?
-8. Hành động sau duyệt có đối chiếu căn cứ đã được chấp nhận và kiểm tra điều kiện hiện hành cần thiết không?
-9. Có thể dựng lại quyết định từ dữ liệu còn lưu, với quyền truy cập và khả năng kiểm chứng thực tế không?
+1. Which business proposition does each requirement prove, and when does it apply?
+2. What are the source, verification method, and assurance level of each piece of evidence?
+3. Does the snapshot fully cover amount, payee, and attributes capable of changing the decision?
+4. Does the manifest reference immutable versions rather than mutable filenames or URLs?
+5. Is evidence bound to the right tenant, object, purpose, revision, and time window?
+6. Does the approver hold proper permission, limit, role, and required independence?
+7. How are basis edits, policy changes, evidence revocations, and retries handled?
+8. Do post-approval actions verify the accepted basis and check necessary current conditions?
+9. Can decisions be reconstructed from retained data with actual access controls and verifiability?
 
-Một quyết định đáng tin cần nhiều hơn trạng thái `APPROVED` và vài tệp đính kèm. Nó cần liên kết kiểm chứng được giữa người có quyền, ý định quyết định, căn cứ có phiên bản, yêu cầu áp dụng và hành động được phép thực thi. Liên kết đó phải còn đúng khi có chỉnh sửa, gửi lại yêu cầu, thay đổi quyền hoặc xử lý đồng thời.
+A trustworthy decision requires more than an `APPROVED` status and a few attachments. It demands a verifiable link between an authorized person, decision intent, versioned basis, applicable requirements, and permitted execution action. That link must hold under edits, retries, authority changes, and concurrent processing.

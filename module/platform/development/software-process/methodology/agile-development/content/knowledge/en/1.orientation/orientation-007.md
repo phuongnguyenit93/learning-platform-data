@@ -1,289 +1,289 @@
-# Quan hệ giữa Agile, Scrum, Kanban, Lean và Extreme Programming
+# Relationship Between Agile, Scrum, Kanban, Lean, and Extreme Programming
 
-Trong phát triển phần mềm, năm thuật ngữ **Agile, Scrum, Kanban, Lean và Extreme Programming (XP)** thường xuất hiện cùng nhau. Chúng chia sẻ nhiều mục tiêu nhưng không đồng nghĩa, không nằm trên một cây phân cấp đơn giản và cũng không nhất thiết loại trừ nhau. Một nhóm có thể tư duy theo Agile và Lean, vận hành bằng Scrum, dùng Kanban để nhìn thấy dòng công việc, đồng thời áp dụng các thực hành kỹ thuật của XP.
+In software development, five terms—**Agile, Scrum, Kanban, Lean, and Extreme Programming (XP)**—frequently appear together. They share many goals, yet they are not synonymous, do not sit in a simple hierarchy, and are not mutually exclusive. A team can think in Agile and Lean terms, operate with Scrum, use Kanban to visualize workflow, and apply XP engineering practices at the same time.
 
-Bài học thuộc phần **Định hướng** của module **AGILE_DEVELOPMENT**. Mục tiêu là đặt các cách tiếp cận này vào đúng vị trí trước khi đi sâu vào user story, backlog, Scrum, Kanban, XP và các chỉ số dòng công việc. Điểm chung cần ghi nhớ là **tạo giá trị qua những phần sản phẩm sử dụng được, nhận phản hồi sớm, thích ứng với điều đã học và cải tiến liên tục**.
+This lesson belongs to the **Orientation** chapter of the **AGILE_DEVELOPMENT** module. Its goal is to put these approaches in their proper places before diving into user stories, backlogs, Scrum, Kanban, XP, and flow metrics. The common thread to remember is **delivering value through usable product increments, gathering early feedback, adapting to what was learned, and improving continuously**.
 
-## 1. Sau bài học, bạn có thể làm gì?
+## 1. After This Lesson, What Will You Be Able to Do?
 
-- Phân biệt hệ giá trị, triết lý quản trị, khung làm việc, phương pháp quản lý dòng công việc và phương pháp phát triển phần mềm.
-- Giải thích quan hệ và các vùng giao thoa giữa Agile, Lean, Scrum, Kanban và XP mà không đồng nhất chúng.
-- Nhận ra mỗi cách tiếp cận giải quyết vấn đề gì, cung cấp cơ chế nào và để ngỏ quyết định nào cho nhóm.
-- Minh họa cách phối hợp Scrum, Kanban và XP trong một sản phẩm được giao tăng dần.
-- Chọn điểm khởi đầu phù hợp theo tính chất công việc, khả năng phản hồi, chất lượng kỹ thuật và các ràng buộc thực tế.
+- Distinguish value systems, management philosophies, frameworks, workflow management methods, and software development methods.
+- Explain relationships and overlaps among Agile, Lean, Scrum, Kanban, and XP without conflating them.
+- Recognize what problem each approach solves, what mechanisms it provides, and which decisions it leaves open to the team.
+- Illustrate how Scrum, Kanban, and XP can work together in an incrementally delivered product.
+- Choose an appropriate starting point based on work nature, feedback capability, technical quality, and practical constraints.
 
-## 2. Phân biệt năm khái niệm ở cấp độ phù hợp
+## 2. Distinguishing the Five Concepts at the Right Level
 
-| Khái niệm | Bản chất | Câu hỏi trọng tâm | Cơ chế hoặc ví dụ tiêu biểu |
+| Concept | Nature | Core question | Representative mechanisms or examples |
 | --- | --- | --- | --- |
-| **Agile** | Hệ giá trị và nguyên tắc phát triển thích ứng | Chúng ta cộng tác, học từ phản hồi và tạo giá trị như thế nào? | Giao sản phẩm tăng dần, trao đổi thường xuyên, chấp nhận điều chỉnh kế hoạch |
-| **Lean** | Triết lý quản trị tập trung vào giá trị và hiệu quả của toàn hệ thống | Điều gì tạo giá trị, lãng phí nằm ở đâu, luồng tạo giá trị bị tắc tại đâu? | Nhìn toàn dòng giá trị, giảm chờ đợi và việc dở dang, cải tiến liên tục |
-| **Scrum** | Khung làm việc nhẹ cho công việc phức tạp, dựa trên kinh nghiệm thực tế | Nhóm tổ chức trách nhiệm, mục tiêu, nhịp kiểm tra và thích ứng như thế nào? | Scrum Team, Product Backlog, Sprint, Sprint Review, Sprint Retrospective |
-| **Kanban** | Phương pháp quản lý và cải tiến công việc dựa trên dòng chảy | Công việc đang ở đâu, tồn đọng bao nhiêu và làm sao hoàn thành đều đặn hơn? | Trực quan hóa workflow, giới hạn WIP, quản lý luồng, chính sách rõ ràng |
-| **Extreme Programming (XP)** | Phương pháp phát triển phần mềm đề cao phản hồi nhanh và kỷ luật kỹ thuật | Làm sao thay đổi mã thường xuyên mà vẫn giữ chất lượng? | TDD, lập trình cặp, tích hợp liên tục, tái cấu trúc, phát hành nhỏ |
+| **Agile** | System of values and principles for adaptive development | How do we collaborate, learn from feedback, and create value? | Incremental delivery, frequent communication, willingness to adapt plans |
+| **Lean** | Management philosophy focused on value and whole-system efficiency | What creates value, where is waste, and where is the value stream blocked? | End-to-end value-stream view, reducing waiting and WIP, continuous improvement |
+| **Scrum** | Lightweight framework for complex work, grounded in empiricism | How does the team organize accountabilities, goals, and inspect-and-adapt cadence? | Scrum Team, Product Backlog, Sprint, Sprint Review, Sprint Retrospective |
+| **Kanban** | Flow-based method for managing and improving work | Where is work right now, how much is piled up, and how do we finish more steadily? | Workflow visualization, WIP limits, flow management, explicit policies |
+| **Extreme Programming (XP)** | Software development method emphasizing fast feedback and engineering discipline | How do we change code frequently while preserving quality? | TDD, pair programming, continuous integration, refactoring, small releases |
 
-**Lưu ý về phạm vi:** Scrum và Kanban không chỉ là bảng công việc; XP cũng không chỉ là một tập hợp mẹo viết mã. Mỗi cách tiếp cận có triết lý và thực hành riêng. Bảng trên nêu trọng tâm dễ phân biệt nhất, không cố đóng khung tuyệt đối.
+**Scope note:** Scrum and Kanban are not merely task boards; XP is not just a bag of coding tips. Each approach carries its own philosophy and practices. The table highlights the clearest distinctions rather than enforcing rigid boundaries.
 
-### Một bản đồ quan hệ, không phải sơ đồ cấp trên–cấp dưới
+### A Relationship Map, Not a Superior–Subordinate Hierarchy
 
 ~~~mermaid
 flowchart TB
-    A["Agile<br/>Giá trị, nguyên tắc thích ứng"]
-    L["Lean<br/>Giá trị, dòng chảy, cải tiến hệ thống"]
-    S["Scrum<br/>Khung làm việc theo Sprint"]
-    K["Kanban<br/>Phương pháp quản lý dòng công việc"]
-    X["XP<br/>Phương pháp và thực hành phát triển phần mềm"]
+    A["Agile<br/>Values, adaptive principles"]
+    L["Lean<br/>Value, flow, whole-system improvement"]
+    S["Scrum<br/>Sprint-based framework"]
+    K["Kanban<br/>Workflow management method"]
+    X["XP<br/>Software development method and practices"]
 
-    A <-->|"Chung mối quan tâm về giá trị,<br/>học hỏi và cải tiến"| L
-    A -. "Có thể thể hiện qua" .-> S
-    A -. "Có thể thể hiện qua" .-> K
-    A -. "Có thể thể hiện qua" .-> X
-    L -. "Ảnh hưởng mạnh đến tư duy dòng chảy" .-> K
-    S <-. "Có thể phối hợp" .-> K
-    S <-. "Có thể phối hợp" .-> X
-    K <-. "Có thể phối hợp" .-> X
+    A <-->|"Shared focus on value,<br/>learning, and improvement"| L
+    A -. "Can be expressed via" .-> S
+    A -. "Can be expressed via" .-> K
+    A -. "Can be expressed via" .-> X
+    L -. "Strongly shapes flow thinking" .-> K
+    S <-. "Can be combined" .-> K
+    S <-. "Can be combined" .-> X
+    K <-. "Can be combined" .-> X
 ~~~
 
-Sơ đồ cho biết **những quan hệ thực hành có thể có**, không khẳng định Agile sở hữu Scrum, Lean bao trùm Kanban, hay phải áp dụng tất cả để được xem là Agile. Một nhóm có thể dùng một phương pháp mà chưa thực sự sống theo những giá trị nó hướng tới; ngược lại, nhóm có thể thực hành tinh thần Agile mà không theo Scrum.
+The diagram illustrates **possible practical relationships**, not that Agile owns Scrum, Lean encompasses Kanban, or all must be used to count as Agile. A team can use a method without living its intended values; conversely, a team can embody Agile spirit without using Scrum.
 
-## 3. Agile là hướng tư duy: tạo giá trị và học qua phản hồi
+## 3. Agile Is a Mindset Orientation: Creating Value and Learning Through Feedback
 
-Agile phát triển từ nhận thức rằng trong công việc phức tạp, nhu cầu khách hàng, bối cảnh kinh doanh và giải pháp kỹ thuật có thể thay đổi. **Agile Manifesto (2001)** nêu bốn ưu tiên: con người và tương tác; phần mềm hoạt động được; hợp tác với khách hàng; và khả năng đáp ứng thay đổi. Những ưu tiên này không loại bỏ quy trình, tài liệu, hợp đồng hay kế hoạch, mà nhấn mạnh điều cần coi trọng hơn khi xảy ra đánh đổi.
+Agile grew out of the recognition that in complex work, customer needs, business context, and technical solutions evolve. The **Agile Manifesto (2001)** states four priorities: individuals and interactions; working software; customer collaboration; and responding to change. These priorities do not discard processes, documentation, contracts, or plans—they highlight what carries greater weight when trade-offs occur.
 
-Các nguyên tắc Agile thường dẫn đến cách làm sau:
+Agile principles typically lead to these behaviors:
 
-1. Chia sản phẩm thành những phần nhỏ **có thể kiểm thử và đem lại giá trị**, thay vì chờ hoàn tất toàn bộ mới tìm hiểu người dùng có cần hay không.
-2. Hợp tác thường xuyên giữa người hiểu vấn đề kinh doanh, người xây sản phẩm và các bên liên quan.
-3. Đón nhận thông tin mới; điều chỉnh ưu tiên và giải pháp dựa trên bằng chứng, thay vì cố giữ nguyên kế hoạch đã không còn phù hợp.
-4. Xây dựng chất lượng kỹ thuật và nhịp làm việc bền vững để còn có thể thích ứng ở những lần tiếp theo.
-5. Định kỳ xem xét kết quả và cách phối hợp, sau đó thay đổi cụ thể để làm tốt hơn.
+1. Divide the product into small parts that **can be tested and deliver value**, rather than waiting until everything is finished to discover whether users need it.
+2. Collaborate frequently among people who understand the business problem, builders, and stakeholders.
+3. Welcome new information; adjust priorities and solutions from evidence rather than sticking to an outdated plan.
+4. Build technical quality and a sustainable pace so the team remains able to adapt in future cycles.
+5. Periodically inspect outcomes and collaboration, then make concrete changes to improve.
 
-**Lặp (iterative)** và **tăng dần (incremental)** là hai ý khác nhau nhưng thường đi cùng. Tăng dần nghĩa là mỗi đợt thêm một phần chức năng sử dụng được; lặp nghĩa là quay lại một ý tưởng hoặc tính năng để cải thiện theo điều đã học. Ví dụ: trước tiên cho học viên lưu tiến độ bài học (tăng dần), sau khi quan sát hành vi lại đơn giản hóa nút “Học tiếp” (lặp).
+**Iterative** and **incremental** are distinct ideas that often travel together. Incremental means each batch adds usable functionality; iterative means revisiting an idea or feature to improve it from what was learned. For example: first let learners save lesson progress (incremental), then simplify the "Continue learning" button after observing behavior (iterative).
 
-Agile **không quy định** phải có Sprint hai tuần, bảng cột, Daily Scrum hay TDD. Đó là những lựa chọn ở các mức cụ thể hơn.
+Agile **does not prescribe** two-week Sprints, column boards, Daily Scrums, or TDD. Those are choices at more specific levels.
 
-## 4. Lean là tư duy tối ưu giá trị và toàn bộ dòng công việc
+## 4. Lean Is a Mindset Optimizing Value and the Whole Workflow
 
-Lean có nguồn gốc trong tư duy quản trị sản xuất và được vận dụng vào phát triển phần mềm. Trong ngữ cảnh phần mềm, Lean đặt câu hỏi: **Đâu là giá trị khách hàng thực sự nhận được? Những bước nào làm chậm việc mang giá trị đó đến khách hàng?**
+Lean originated in manufacturing management thinking and was adapted to software development. In software, Lean asks: **What value does the customer actually receive? Which steps slow down getting that value to the customer?**
 
-Một số góc nhìn quan trọng:
+Key perspectives include:
 
-- **Xác định giá trị:** một tính năng được lập trình xong chưa đủ; cần xem nó có giải quyết được nhu cầu người dùng hay không.
-- **Nhìn toàn dòng giá trị:** theo dõi từ lúc nhận nhu cầu, làm rõ, thiết kế, viết mã, kiểm thử, triển khai đến khi có thể sử dụng. Tối ưu riêng tốc độ lập trình có thể không giúp giao hàng nhanh hơn nếu việc kiểm thử chờ quá lâu.
-- **Giảm lãng phí:** hạn chế chờ duyệt, bàn giao nhiều lần, làm chức năng chưa cần, chuyển đổi ngữ cảnh liên tục, sửa lỗi lặp lại và lượng công việc dở dang quá lớn.
-- **Khuyến khích dòng chảy và cơ chế kéo:** hoàn thành công việc đang làm và nhận việc mới theo năng lực thực tế, thay vì đẩy thật nhiều nhiệm vụ vào hệ thống.
-- **Tôn trọng con người và cải tiến liên tục:** người trực tiếp làm việc cần được tham gia nhận diện vấn đề, thử thay đổi và đánh giá kết quả.
+- **Define value:** finishing code for a feature is not enough; check whether it solves a user need.
+- **View the whole value stream:** trace from intake, clarification, design, coding, testing, and deployment through to actual use. Optimizing coding speed alone may fail to speed up delivery if testing waits too long.
+- **Eliminate waste:** curb approval queues, excessive handoffs, unneeded features, constant context switching, rework from defects, and oversized work in progress.
+- **Enable flow and pull:** finish active work and pull new work only as real capacity allows, rather than pushing excess tasks into the system.
+- **Respect people and improve continuously:** those doing the work should participate in spotting issues, testing changes, and evaluating results.
 
-Ví dụ: nhóm mất ba ngày để viết một thay đổi nhỏ nhưng mất mười ngày chờ kiểm thử và phê duyệt. Chỉ yêu cầu lập trình viên làm nhanh hơn không xử lý điểm nghẽn chính. Nhìn theo Lean, nhóm cần làm rõ tiêu chí kiểm thử sớm, giảm hàng đợi bàn giao hoặc tự động hóa kiểm tra phù hợp.
+Example: a team takes three days to code a small change yet waits ten days for testing and approval. Simply telling developers to code faster misses the primary bottleneck. Seen through Lean, the team should clarify test criteria earlier, shrink handoff queues, or automate suitable checks.
 
-Lean và Agile có vùng giao nhau rộng: đều coi trọng học hỏi, giá trị và cải tiến. Tuy vậy, **Lean không phải tên khác của Agile**; Lean còn áp dụng ở vận hành, dịch vụ và quản trị ngoài phát triển phần mềm. Cũng không nên hiểu “loại bỏ lãng phí” là cắt bỏ mọi hoạt động chưa tạo ra mã: nghiên cứu nhu cầu, đào tạo và kiểm thử có thể là những đầu tư thiết yếu.
+Lean and Agile overlap heavily: both value learning, value delivery, and improvement. Still, **Lean is not another name for Agile**; Lean also applies to operations, services, and management outside software development. Nor should "eliminating waste" mean cutting every activity that does not directly produce code: discovery research, training, and testing can be essential investments.
 
-## 5. Scrum đưa ra khung phối hợp để kiểm tra và thích ứng
+## 5. Scrum Provides a Coordination Framework to Inspect and Adapt
 
-Scrum là một **framework** dựa trên thực nghiệm (empiricism) và các trụ cột **minh bạch, kiểm tra, thích ứng**. Scrum hữu ích khi nhóm phải giải quyết công việc phức tạp, nơi chỉ có thể học rõ hơn bằng cách tạo ra sản phẩm và kiểm tra kết quả.
+Scrum is a **framework** grounded in empiricism and the pillars of **transparency, inspection, and adaptation**. Scrum is useful when teams tackle complex work where clarity emerges only by building product increments and inspecting results.
 
-### Những thành phần cốt lõi
+### Core Components
 
-| Thành phần | Vai trò trong Scrum |
+| Component | Role in Scrum |
 | --- | --- |
-| **Scrum Team** | Một nhóm nhỏ, liên chức năng, tự quản, cùng chịu trách nhiệm tạo ra Increment có giá trị; gồm Product Owner, Scrum Master và Developers |
-| **Product Owner** | Chịu trách nhiệm tối đa hóa giá trị sản phẩm và quản lý Product Backlog hiệu quả |
-| **Scrum Master** | Chịu trách nhiệm về hiệu quả Scrum, hỗ trợ nhóm và tổ chức hiểu, áp dụng Scrum |
-| **Developers** | Những người trong Scrum Team cam kết tạo ra Increment sử dụng được mỗi Sprint; không chỉ giới hạn ở chức danh lập trình viên |
-| **Product Backlog** | Danh sách được sắp xếp thứ tự về những gì cần cải thiện sản phẩm; gắn với **Product Goal** |
-| **Sprint** | Chu kỳ có độ dài cố định, tối đa một tháng, chứa các sự kiện Scrum và tạo nhịp kiểm tra, thích ứng |
-| **Sprint Planning** | Làm rõ vì sao Sprint có giá trị, có thể hoàn thành những gì và sẽ làm như thế nào; tạo **Sprint Goal** và Sprint Backlog |
-| **Daily Scrum** | Sự kiện 15 phút để Developers kiểm tra tiến độ tới Sprint Goal và điều chỉnh kế hoạch |
-| **Sprint Review** | Cùng các bên liên quan kiểm tra kết quả Sprint và thảo luận hướng thích ứng sản phẩm |
-| **Sprint Retrospective** | Kiểm tra và cải thiện chất lượng, hiệu quả cách làm việc của Scrum Team |
-| **Increment** | Phần sản phẩm đã đạt **Definition of Done**, có thể sử dụng và tích lũy với các Increment trước |
+| **Scrum Team** | A small, cross-functional, self-managing team collectively accountable for creating valuable Increments; consists of Product Owner, Scrum Master, and Developers |
+| **Product Owner** | Accountable for maximizing product value and effective Product Backlog management |
+| **Scrum Master** | Accountable for Scrum's effectiveness, helping the team and organization understand and apply Scrum |
+| **Developers** | People in the Scrum Team committed to creating a usable Increment each Sprint; not restricted to the programmer job title |
+| **Product Backlog** | Ordered list of what is needed to improve the product; anchored to the **Product Goal** |
+| **Sprint** | Fixed-length cycle of one month or less, containing Scrum events and creating a rhythm of inspection and adaptation |
+| **Sprint Planning** | Clarifies why the Sprint is valuable, what can be done, and how it will be done; produces the **Sprint Goal** and Sprint Backlog |
+| **Daily Scrum** | A 15-minute event for Developers to inspect progress toward the Sprint Goal and adjust plans |
+| **Sprint Review** | Inspects Sprint outcomes with stakeholders and discusses product adaptations |
+| **Sprint Retrospective** | Inspects and improves quality and effectiveness of the Scrum Team's way of working |
+| **Increment** | Product work meeting the **Definition of Done**, usable and cumulative with prior Increments |
 
-Ba **commitment** gắn với ba artifact trong Scrum là **Product Goal** (Product Backlog), **Sprint Goal** (Sprint Backlog) và **Definition of Done** (Increment). Chúng giúp nhóm minh bạch về đích đến, mục tiêu ngắn hạn và tiêu chuẩn chất lượng.
+The three **commitments** tied to Scrum's three artifacts are **Product Goal** (Product Backlog), **Sprint Goal** (Sprint Backlog), and **Definition of Done** (Increment). They provide transparency on destination, near-term focus, and quality standards.
 
-Scrum **không quy định** ngôn ngữ lập trình, kỹ thuật kiểm thử, cách viết user story hay mô hình bảng Kanban phải dùng. Đây là những quyết định nhóm cần đưa ra. Sprint Review cũng không chỉ là buổi biểu diễn hay xin ký duyệt; đó là lúc học từ kết quả và phản hồi. Increment có thể phát hành ngay khi sẵn sàng, không buộc phải đợi cuối Sprint.
+Scrum **does not dictate** programming languages, testing techniques, user story syntax, or Kanban board layouts. Those are team decisions. The Sprint Review is also not just a demo or sign-off gate; it is a working session to learn from outcomes and feedback. Increments can be released whenever ready without waiting for Sprint end.
 
-### Ví dụ Scrum
+### Scrum Example
 
-Một nhóm phát triển nền tảng học trực tuyến chọn Sprint hai tuần. Product Goal là giúp học viên hoàn thành lộ trình tự học dễ dàng hơn. Nhóm xác định Sprint Goal: **“Học viên quay lại đúng bài đang học chỉ với một thao tác.”**
+A team building an online learning platform selects two-week Sprints. The Product Goal is helping learners finish self-paced paths more easily. The team sets a Sprint Goal: **"Learners resume their active lesson in one action."**
 
-Product Owner sắp xếp ưu tiên các mục như lưu tiến độ và hiển thị nút “Học tiếp”. Developers chọn phạm vi phù hợp để tạo Increment đạt Definition of Done, gồm kiểm thử và khả năng sử dụng thực tế. Trong Sprint, nhóm cập nhật Sprint Backlog khi phát hiện điều mới mà vẫn giữ mục tiêu Sprint. Ở Sprint Review, phản hồi chỉ ra người học muốn nhìn thấy tên bài sẽ tiếp tục; nhóm đưa thông tin đó trở lại Product Backlog. Ở Retrospective, nhóm cải tiến cách phối hợp kiểm thử với thiết kế.
+The Product Owner orders items such as saving progress and displaying a "Continue learning" button. Developers scope the work to deliver an Increment meeting the Definition of Done, including tests and realistic usability. Mid-Sprint, the team updates the Sprint Backlog as discoveries arise while keeping the Sprint Goal intact. At the Sprint Review, feedback shows learners want to see the lesson title they will resume; the team brings that back into the Product Backlog. At the Retrospective, the team improves test–design handoffs.
 
-Đây là vòng **lập kế hoạch → làm sản phẩm → kiểm tra → thích ứng** được Scrum tạo nhịp rõ ràng.
+This establishes a clear **plan → build → inspect → adapt** rhythm through Scrum.
 
-## 6. Kanban làm rõ luồng công việc và giới hạn việc dở dang
+## 6. Kanban Makes Workflow Explicit and Limits Work in Progress
 
-**Kanban** trong môi trường tri thức thường chỉ **Kanban Method**: cách bắt đầu từ quy trình hiện tại rồi từng bước quản lý, cải tiến dịch vụ thông qua dữ liệu về **dòng chảy (flow)**. Một bảng có các cột “To do / Doing / Done” chỉ là công cụ trực quan hóa; chỉ dựng bảng chưa có nghĩa đã quản lý theo Kanban.
+In knowledge work, **Kanban** usually refers to the **Kanban Method**: starting from the current process and evolutionarily managing and improving service delivery using **flow** data. A board with "To do / Doing / Done" columns is merely a visualization tool; putting up a board does not yet mean managing with Kanban.
 
-Các thực hành phổ biến của Kanban Method bao gồm:
+Common practices of the Kanban Method include:
 
-1. **Trực quan hóa công việc và workflow:** làm rõ từng loại công việc, điểm bắt đầu, các bước và trạng thái hoàn thành.
-2. **Giới hạn work in progress (WIP):** giới hạn số mục đang được thực hiện để giảm chuyển đổi ngữ cảnh, tồn đọng và việc bị bỏ dở.
-3. **Quản lý dòng chảy:** quan sát nơi tắc nghẽn, hỗ trợ công việc hoàn tất thay vì liên tục khởi động việc mới.
-4. **Công khai chính sách:** thống nhất điều kiện để nhận việc, chuyển cột, xử lý khẩn cấp và xem là hoàn thành.
-5. **Tạo vòng phản hồi:** tổ chức những buổi trao đổi cần thiết về ưu tiên, khả năng đáp ứng và luồng công việc.
-6. **Cải tiến cộng tác bằng thử nghiệm:** thay đổi có kiểm soát, quan sát hệ quả rồi giữ hoặc điều chỉnh.
+1. **Visualize work and workflow:** clarify work types, start points, steps, and completion states.
+2. **Limit work in progress (WIP):** cap active items to cut context switching, backlog buildup, and abandoned tasks.
+3. **Manage flow:** spot bottlenecks and help active work finish rather than constantly starting new items.
+4. **Make policies explicit:** agree on criteria for pulling work, moving columns, handling urgent items, and considering work done.
+5. **Implement feedback loops:** hold necessary conversations on priorities, delivery capability, and workflow.
+6. **Improve collaboratively through experiments:** make controlled changes, observe effects, then keep or adjust.
 
-Ví dụ một bảng mô tả dòng công việc:
+Example of a board describing workflow:
 
-| Chờ ưu tiên | Sẵn sàng | Đang phát triển — WIP 2 | Đang kiểm tra — WIP 2 | Hoàn tất |
+| Awaiting priority | Ready | Developing — WIP 2 | Verifying — WIP 2 | Done |
 | --- | --- | --- | --- | --- |
-| Yêu cầu mới | Việc đã rõ điều kiện bắt đầu | Tối đa 2 việc cùng lúc | Tối đa 2 việc cùng lúc | Đạt điều kiện hoàn tất |
+| New requests | Clear start criteria | At most 2 items at once | At most 2 items at once | Meets completion criteria |
 
-Giả sử cột “Đang kiểm tra” đã đủ hai việc và một việc bị chặn vì thiếu môi trường thử nghiệm. Thay vì mở thêm một tính năng, nhóm có thể cùng tháo gỡ trở ngại, hoàn thành việc đang kiểm tra và chỉ kéo nhiệm vụ mới khi có chỗ. **Giới hạn WIP nhằm tăng khả năng hoàn thành ổn định, không nhằm buộc mọi người lúc nào cũng bận 100%.**
+Suppose "Verifying" already holds two items and one is blocked lacking a test environment. Rather than opening another feature, the team collaborates to clear the blocker, finish verification, and pull new work only when capacity opens. **WIP limits aim for steady completion, not forcing everyone to stay 100% busy.**
 
-### Nhìn dòng công việc bằng số liệu
+### Seeing Workflow Through Metrics
 
-| Chỉ số | Cách hiểu thực tế | Câu hỏi hỗ trợ |
+| Metric | Practical meaning | Supporting question |
 | --- | --- | --- |
-| **WIP** | Số mục đã bắt đầu nhưng chưa xong tại một thời điểm, theo ranh giới được thống nhất | Có quá nhiều việc đang dở dang không? |
-| **Throughput** | Số mục hoàn tất trong một khoảng thời gian | Nhóm đang hoàn thành được bao nhiêu việc mỗi tuần? |
-| **Cycle time** | Thời gian một mục đi từ điểm **bắt đầu xử lý** đến điểm **hoàn tất** đã định nghĩa | Mất bao lâu để xử lý một việc đã nhận làm? |
-| **Lead time** | Thời gian từ điểm **nhận yêu cầu/đặt hàng** đến lúc giao xong, tùy ranh giới được công bố | Người yêu cầu phải chờ bao lâu? |
-| **Work item age** | Thời gian một mục đang mở đã ở trong hệ thống kể từ điểm bắt đầu đo | Việc nào đang già đi và có nguy cơ chậm? |
+| **WIP** | Number of items started yet unfinished at a moment in time, within agreed boundaries | Is too much work in progress? |
+| **Throughput** | Number of items completed within a time window | How many items is the team finishing per week? |
+| **Cycle time** | Time an item takes from **active start** to **defined completion** | How long does an item take once picked up? |
+| **Lead time** | Time from **request intake/commitment** to delivery, per published boundaries | How long does the requester wait? |
+| **Work item age** | Elapsed time an open item has spent in the system since measurement began | Which item is aging and at risk of slipping? |
 
-Cycle time và lead time dễ bị dùng lẫn nhau; hãy **ghi rõ điểm bắt đầu và kết thúc** trước khi so sánh số liệu. Một nhóm có thể dùng phân bố cycle time lịch sử để dự báo khả năng hoàn thành, kèm mức độ tin cậy thay vì hứa một con số chính xác tuyệt đối. Khi hệ thống tương đối ổn định, quan hệ trung bình **WIP ≈ throughput × cycle time** (Định luật Little) giúp nhận ra ảnh hưởng của tồn đọng; không nên áp dụng máy móc khi công việc đến theo đợt mạnh, nhóm thường xuyên bị gián đoạn hoặc ranh giới đo không nhất quán.
+Cycle time and lead time are often mixed up; **state start and end boundaries explicitly** before comparing numbers. A team can use historical cycle time distributions to forecast completion with confidence levels rather than promising a single exact date. When a system is relatively stable, the average relationship **WIP ≈ throughput × cycle time** (Little's Law) highlights the impact of excess WIP; avoid applying it mechanically when arrivals are spiky, teams face heavy interruptions, or measurement boundaries shift.
 
-Kanban **không bắt buộc** Sprint có thời lượng cố định, các vai trò của Scrum hoặc một nhịp phát hành duy nhất. Nhóm vẫn cần lập kế hoạch năng lực, xử lý ưu tiên và phản hồi với khách hàng; luồng liên tục không đồng nghĩa “cứ lấy việc bất kỳ trên bảng”.
+Kanban **does not require** fixed-length Sprints, Scrum roles, or a single release cadence. Teams still must manage capacity, prioritization, and customer feedback; continuous flow never means "just grab any ticket off the board."
 
-## 7. Extreme Programming (XP) giữ khả năng thay đổi nhờ kỷ luật kỹ thuật
+## 7. Extreme Programming (XP) Preserves Changeability Through Engineering Discipline
 
-**Extreme Programming** là một phương pháp phát triển phần mềm Agile, nhấn mạnh chu kỳ phản hồi ngắn, cộng tác và chất lượng mã để nhóm có thể đổi hướng thường xuyên với chi phí hợp lý. XP gắn với các giá trị **giao tiếp, đơn giản, phản hồi, can đảm và tôn trọng**.
+**Extreme Programming** is an Agile software development method emphasizing short feedback cycles, collaboration, and code quality so teams can change direction frequently at sustainable cost. XP centers on the values of **communication, simplicity, feedback, courage, and respect**.
 
-Các thực hành XP tiêu biểu gồm:
+Representative XP practices include:
 
-| Thực hành | Mục đích | Minh họa |
+| Practice | Purpose | Illustration |
 | --- | --- | --- |
-| **Test-Driven Development (TDD)** | Dùng bài kiểm thử để dẫn dắt những bước thiết kế và lập trình nhỏ | Viết kiểm thử cho quy tắc lưu tiến độ, thấy kiểm thử thất bại, viết mã vừa đủ để qua rồi cải thiện thiết kế |
-| **Refactoring** | Cải thiện cấu trúc mã mà không đổi hành vi bên ngoài | Tách logic lưu tiến độ khỏi giao diện khi kiểm thử đã bảo vệ hành vi |
-| **Pair programming** | Cùng giải quyết vấn đề và chia sẻ hiểu biết liên tục | Hai người luân phiên viết và xem xét mã cho chức năng khó |
-| **Continuous Integration (CI)** | Tích hợp thay đổi thường xuyên và phát hiện xung đột, lỗi sớm | Mỗi thay đổi được kiểm tra tự động trên nhánh chung hoặc quy trình tích hợp phù hợp |
-| **Small releases** | Đưa phần giá trị nhỏ đến người dùng sớm để lấy phản hồi | Phát hành nút “Học tiếp” cơ bản trước khi bổ sung gợi ý nâng cao |
-| **Simple design, collective code ownership** | Giữ thiết kế đủ đơn giản và tránh nút thắt kiến thức ở một cá nhân | Nhiều thành viên có thể cải thiện khu vực mã khi tuân thủ kiểm thử và quy ước chung |
-| **Sustainable pace, close collaboration** | Duy trì tốc độ có thể lặp lại và giảm hiểu sai nhu cầu | Làm rõ tiêu chí chấp nhận cùng người hiểu sản phẩm, tránh dựa vào tăng ca kéo dài |
+| **Test-Driven Development (TDD)** | Use tests to guide small design and coding steps | Write a test for progress-saving rules, see it fail, write minimal code to pass, then refine design |
+| **Refactoring** | Improve code structure without changing external behavior | Separate progress persistence logic from UI once tests protect behavior |
+| **Pair programming** | Solve problems together and share knowledge continuously | Two engineers alternate writing and reviewing code for complex logic |
+| **Continuous Integration (CI)** | Integrate changes frequently and catch conflicts/bugs early | Every change runs automated checks on the shared branch or integration pipeline |
+| **Small releases** | Put small pieces of value in front of users early for feedback | Ship a basic "Continue learning" button before adding smart recommendations |
+| **Simple design, collective code ownership** | Keep design straightforward and avoid single-person knowledge bottlenecks | Multiple team members can improve any area while respecting shared tests and conventions |
+| **Sustainable pace, close collaboration** | Maintain repeatable speed and reduce requirement misunderstandings | Clarify acceptance criteria with product partners and avoid relying on chronic overtime |
 
-Vòng **red → green → refactor** của TDD có thể mô tả như sau:
+The TDD **red → green → refactor** loop can be illustrated as:
 
 ~~~text
-Viết một kiểm thử nhỏ đang thất bại (Red)
+Write one small failing test (Red)
              ↓
-Viết lượng mã tối thiểu để kiểm thử chạy qua (Green)
+Write minimal code to make it pass (Green)
              ↓
-Cải thiện thiết kế trong khi các kiểm thử vẫn chạy qua (Refactor)
+Improve design while tests keep passing (Refactor)
              ↓
-Tiếp tục với hành vi kế tiếp
+Proceed to the next behavior
 ~~~
 
-TDD không thay thế kiểm thử tích hợp, kiểm thử hiệu năng hay việc hiểu yêu cầu; nó là một lớp phản hồi kỹ thuật. Tương tự, lập trình cặp không buộc hai người cùng gõ trên một bàn phím mọi lúc, còn CI hiệu quả cần bộ kiểm thử đáng tin và thời gian phản hồi phù hợp.
+TDD does not replace integration tests, performance tests, or understanding requirements; it is one layer of technical feedback. Similarly, pair programming does not force two people onto one keyboard at all hours, and effective CI relies on trustworthy tests and reasonable feedback speed.
 
-Scrum mô tả **khi nào** nhóm kiểm tra mục tiêu và sản phẩm, nhưng cố ý không cung cấp đầy đủ cách tạo mã có thể thay đổi an toàn. XP có thể bổ sung năng lực đó. XP cũng có thể được áp dụng trong nhóm quản lý việc theo Kanban; không phải có Scrum thì mới dùng được XP.
+Scrum specifies **when** the team inspects goals and the product, yet intentionally leaves out full guidance on building safely changeable code. XP fills that gap. XP can also be practiced inside a Kanban-managed team; Scrum is not a prerequisite for XP.
 
-## 8. So sánh theo vấn đề cần giải quyết
+## 8. Comparing by the Problem to Be Solved
 
-| Góc nhìn | Agile | Lean | Scrum | Kanban | XP |
+| Perspective | Agile | Lean | Scrum | Kanban | XP |
 | --- | --- | --- | --- | --- | --- |
-| Trọng tâm | Giá trị và khả năng thích ứng | Giá trị và hiệu quả toàn hệ thống | Mục tiêu, trách nhiệm, nhịp thực nghiệm | Dòng chảy, giới hạn việc dở dang | Phản hồi kỹ thuật và chất lượng khi thay đổi |
-| Đơn vị quan sát thường thấy | Sản phẩm và giá trị cho khách hàng | Dòng giá trị đầu cuối | Product Goal, Sprint Goal, Increment | Work item, workflow, thời gian chờ | Mã, kiểm thử, bản phát hành nhỏ, cộng tác |
-| Nhịp làm việc bắt buộc | Không quy định | Không quy định | Sprint tối đa một tháng | Không bắt buộc Sprint; dùng các nhịp phản hồi phù hợp | Khuyến khích chu kỳ phản hồi và phát hành ngắn |
-| Vai trò bắt buộc | Không | Không | Ba trách nhiệm: Product Owner, Scrum Master, Developers | Không bắt buộc sao chép vai trò Scrum | Có các cách cộng tác và trách nhiệm theo ngữ cảnh XP |
-| Câu hỏi khi có vấn đề | Chúng ta học gì, cần thích ứng ra sao? | Điểm nghẽn của cả hệ thống ở đâu? | Mục tiêu Sprint/sản phẩm thay đổi thế nào? | Việc nào đang kẹt, giới hạn WIP có hợp lý không? | Thay đổi này có được kiểm thử và tích hợp an toàn không? |
+| Primary focus | Value and adaptability | Value and whole-system efficiency | Goals, accountabilities, empirical cadence | Flow and limiting unfinished work | Technical feedback and quality under change |
+| Common unit of observation | Product and customer value | End-to-end value stream | Product Goal, Sprint Goal, Increment | Work items, workflow, wait time | Code, tests, small releases, collaboration |
+| Mandatory cadence | None prescribed | None prescribed | Sprints of one month or less | Sprints not required; use suitable feedback loops | Encourages short feedback and release cycles |
+| Mandatory roles | None | None | Three accountabilities: Product Owner, Scrum Master, Developers | No requirement to copy Scrum roles | Collaboration roles tailored to XP context |
+| Question when issues arise | What did we learn, and how should we adapt? | Where is the system-wide bottleneck? | How have Sprint/product goals shifted? | What is stuck, and are WIP limits appropriate? | Is this change safely tested and integrated? |
 
-Không nên chọn cách làm chỉ từ tên gọi. Một tổ chức có thể có đầy đủ Sprint, backlog và Daily Scrum nhưng vẫn giao phần mềm rất muộn, ít phản hồi và thường xuyên làm lại. Sự hiện diện của nghi thức chưa chứng minh sản phẩm đang được phát triển thích ứng.
+Never select an approach by name alone. An organization can run Sprints, keep a backlog, and hold Daily Scrums while still shipping software very late, gathering minimal feedback, and constantly reworking. Performing ceremonies does not prove adaptive product development.
 
-## 9. Chúng có thể kết hợp như thế nào?
+## 9. How Can They Combine?
 
-Hãy xét nhóm sáu người đang phát triển chức năng **“Tiếp tục học”** cho nền tảng học trực tuyến. Nhiều học viên bỏ dở khóa học vì khó tìm lại bài đang xem. Nhóm cần giải pháp sớm nhưng chưa biết vị trí nút nào thực sự hữu ích.
+Consider a six-person team building a **"Continue learning"** feature for an online learning platform. Many learners abandon courses because finding where they left off is cumbersome. The team needs an early solution yet does not know which button placement truly helps.
 
-### Bước 1 — Agile: đặt giả thuyết giá trị và lấy phản hồi
+### Step 1 — Agile: Set a Value Hypothesis and Gather Feedback
 
-Nhóm nêu giả thuyết: “Nếu học viên nhìn thấy bài gần nhất và có thể mở lại bằng một thao tác, tỷ lệ quay lại học sẽ tăng”. Thay vì thiết kế toàn bộ hệ thống gợi ý học tập, nhóm chọn lát cắt nhỏ: lưu tiến độ và đặt nút “Học tiếp” trên trang khóa học. Sau khi có người dùng thực, nhóm quan sát cách sử dụng rồi quyết định có cần cải thiện hay không.
+The team states a hypothesis: "If learners see their latest lesson and can reopen it in one action, return-to-study rates will increase." Instead of designing a complete learning-recommendation engine, the team picks a thin slice: save progress and place a "Continue learning" button on the course page. Once real users try it, the team observes usage before deciding whether further tweaks are needed.
 
-Ví dụ user story:
+Example user story:
 
-> **Là** học viên đang học dở một khóa, **tôi muốn** mở lại bài chưa hoàn thành **để** tiếp tục học mà không phải tìm thủ công.
+> **As a** learner partway through a course, **I want** to reopen my unfinished lesson **so that** I can resume studying without searching manually.
 
-Tiêu chí chấp nhận minh họa: khi học viên đã xem một phần của bài và quay lại trang khóa học, hệ thống hiển thị đúng bài đang học; khi nhấn “Học tiếp”, bài đó mở tại tiến độ đã lưu. Nhóm còn phải làm rõ các trường hợp như bài đã hoàn tất, nhiều thiết bị hoặc kết nối bị ngắt.
+Sample acceptance criteria: when a learner has viewed part of a lesson and returns to the course page, the system displays the active lesson; clicking "Continue learning" opens it at the saved position. The team must still clarify edge cases like completed lessons, multiple devices, or dropped connections.
 
-### Bước 2 — Scrum: tạo nhịp giao sản phẩm và học hỏi
+### Step 2 — Scrum: Create a Rhythm of Delivery and Learning
 
-Product Owner sắp xếp các nhu cầu theo giá trị; Scrum Team chọn Sprint Goal “Khôi phục hành trình học dở trong một thao tác”. Developers chia nhỏ công việc để tạo Increment hoàn chỉnh, bao gồm kiểm thử phù hợp và triển khai được. Tại Sprint Review, nhóm mời người dùng/bên liên quan xem kết quả, hỏi trải nghiệm thực tế và điều chỉnh Product Backlog. Tại Retrospective, nhóm tìm cách giảm thời gian chờ phản hồi thiết kế.
+The Product Owner orders needs by value; the Scrum Team picks the Sprint Goal "Restore an interrupted study session in one action." Developers slice the work to create a complete Increment, including appropriate tests and deployment readiness. At the Sprint Review, the team invites users/stakeholders to inspect the result, ask about real experience, and adapt the Product Backlog. At the Retrospective, the team looks for ways to shorten design-feedback wait times.
 
-Scrum mang lại **nhịp kiểm tra mục tiêu**; nó không tự động bảo đảm giao hàng tốt nếu các yêu cầu chưa rõ hoặc mã khó kiểm thử.
+Scrum provides a **goal-inspection cadence**; it does not automatically ensure smooth delivery if requirements remain vague or code resists testing.
 
-### Bước 3 — Kanban: thấy hàng đợi và hoàn thành trước khi nhận thêm
+### Step 3 — Kanban: Spot Queues and Finish Before Pulling More
 
-Nhóm dùng workflow **Ready → Developing → Review/Test → Done** ngay trong Sprint Backlog và đặt giới hạn WIP cho các bước đang xử lý. Nếu nhiều thẻ dồn ở Review/Test, nhóm cùng hỗ trợ kiểm thử, sửa lỗi hoặc cải thiện môi trường trước khi kéo thêm việc. Nhóm quan sát cycle time và work item age để nhìn ra nơi tắc nghẽn.
+The team uses a **Ready → Developing → Review/Test → Done** workflow right inside the Sprint Backlog and places WIP limits on active stages. When cards pile up in Review/Test, members swarm on testing, bug fixes, or environment issues before pulling new items. They monitor cycle time and work item age to spot bottlenecks.
 
-**Scrum và Kanban có thể cùng tồn tại:** Sprint vẫn cung cấp mục tiêu và các sự kiện Scrum; Kanban làm rõ dòng chảy bên trong hoặc xuyên qua các Sprint. Việc bổ sung một bảng và giới hạn WIP không tự động thay thế các trách nhiệm, artifact hoặc mục tiêu của Scrum.
+**Scrum and Kanban can coexist:** Sprints still provide goals and Scrum events; Kanban exposes flow within or across Sprints. Adding a board and WIP limits does not automatically replace Scrum accountabilities, artifacts, or goals.
 
-### Bước 4 — XP: giữ thay đổi nhỏ và an toàn
+### Step 4 — XP: Keep Changes Small and Safe
 
-Khi viết dịch vụ lưu tiến độ, Developers dùng kiểm thử tự động để kiểm tra hành vi quan trọng, tích hợp thường xuyên và tái cấu trúc phần mã khó hiểu. Với đoạn xử lý nhiều trường hợp biên, hai người có thể lập trình cặp. Chất lượng kỹ thuật giúp nhóm dễ sửa nút “Học tiếp” theo phản hồi mà không liên tục làm hỏng chức năng cũ.
+While building the progress-saving service, Developers write automated tests for critical behavior, integrate frequently, and refactor confusing code. On tricky edge-case logic, two engineers pair program. Engineering quality allows the team to tweak the "Continue learning" behavior from feedback without repeatedly breaking existing functionality.
 
-### Bước 5 — Lean: đánh giá toàn bộ thời gian từ ý tưởng đến giá trị
+### Step 5 — Lean: Evaluate Total Time from Idea to Value
 
-Sau lần phát hành đầu, nhóm phát hiện việc chờ xác nhận dữ liệu và chờ môi trường kiểm thử chiếm nhiều thời gian hơn khâu viết mã. Nhóm thử làm rõ dữ liệu mẫu sớm, tự động hóa bước kiểm tra và giảm số mục mở đồng thời. Nhóm đánh giá hiệu quả bằng thời gian hoàn thành và phản hồi người dùng, đồng thời giữ chất lượng.
+After the first release, the team notices waiting for sample data confirmation and test environments takes longer than writing code. They try clarifying sample data early, automating checks, and lowering concurrent open items. They evaluate results by completion time and user feedback while protecting quality.
 
-Qua ví dụ này, năm khái niệm đóng những vai trò **bổ sung, có giao thoa**: Agile định hướng học hỏi; Lean giúp nhìn toàn luồng giá trị; Scrum tạo khuôn khổ cộng tác; Kanban cải thiện dòng công việc; XP tăng khả năng thay đổi phần mềm an toàn.
+In this example, the five concepts play **complementary, overlapping roles**: Agile guides learning; Lean focuses on the full value stream; Scrum provides a collaboration framework; Kanban improves workflow; XP raises the ability to change software safely.
 
-## 10. Chọn điểm khởi đầu theo tình huống
+## 10. Picking a Starting Point by Situation
 
-| Bối cảnh quan sát được | Cách tiếp cận đáng thử | Điều cần xác nhận |
+| Observed context | Approach worth trying | What to confirm |
 | --- | --- | --- |
-| Sản phẩm mới, nhiều điều chưa chắc về nhu cầu, nhóm liên chức năng có thể cùng hướng đến mục tiêu | Dùng tư duy Agile, cân nhắc Scrum để có mục tiêu và nhịp học rõ | Có Product Owner thực sự quyết định ưu tiên và bên liên quan cung cấp phản hồi không? |
-| Nhóm vận hành, hỗ trợ, bảo trì; việc đến không đều và khó gom thành Sprint Goal ổn định | Cân nhắc Kanban, công khai chính sách xử lý và giới hạn WIP | Đã xác định điểm bắt đầu/kết thúc và quy tắc ưu tiên việc khẩn cấp chưa? |
-| Nhóm giao chậm do chờ bàn giao, xếp hàng duyệt, kiểm thử thủ công | Dùng góc nhìn Lean kết hợp số liệu flow từ Kanban | Điểm nghẽn nằm ở toàn hệ thống hay chỉ là cảm giác của từng bộ phận? |
-| Sản phẩm thay đổi liên tục nhưng lỗi hồi quy tăng, triển khai đáng sợ | Bổ sung XP: kiểm thử tự động, TDD phù hợp, CI, refactoring, phát hành nhỏ | Bộ kiểm thử có đáng tin, nhóm có thời gian cải thiện thiết kế không? |
-| Nhóm đã dùng Scrum nhưng nhiều việc dang dở cuối Sprint | Giữ mục tiêu Scrum, thử trực quan hóa workflow và giới hạn WIP theo Kanban | Các mục backlog có đủ nhỏ, Definition of Done có áp dụng thực sự không? |
-| Công việc có quy định, yêu cầu bảo mật hay kiểm toán | Kết hợp phương pháp phù hợp, đưa tiêu chuẩn tuân thủ vào quy trình và Definition of Done | Có bằng chứng kiểm tra, truy vết, phê duyệt cần thiết trong mỗi Increment không? |
+| New product, high uncertainty around needs, cross-functional team able to align on goals | Agile mindset; consider Scrum for clear goals and learning cadence | Is there a real Product Owner making priority calls and stakeholders giving feedback? |
+| Operations, support, maintenance; irregular arrivals hard to bundle into stable Sprint Goals | Consider Kanban, explicit handling policies, and WIP limits | Are start/end boundaries and urgent-work priority rules defined? |
+| Slow delivery due to handoff waits, approval queues, manual testing | Lean perspective combined with Kanban flow metrics | Is the bottleneck system-wide or just a local department perception? |
+| Product changes constantly yet regressions rise and deploys feel risky | Add XP: automated tests, suitable TDD, CI, refactoring, small releases | Is the test suite reliable and does the team have room to improve design? |
+| Team uses Scrum yet ends Sprints with lots of half-done work | Keep Scrum goals; try visualizing workflow and limiting WIP via Kanban | Are backlog items small enough and is the Definition of Done genuinely enforced? |
+| Work involves regulations, security, or audit requirements | Combine suitable methods, embedding compliance checks into process and DoD | Is required verification, traceability, and approval evidence produced in every Increment? |
 
-Một vài quy tắc ra quyết định hữu ích:
+Several helpful decision rules:
 
-1. **Bắt đầu từ vấn đề hiện có.** Cần khắc phục lỗi hồi quy, trễ do hàng đợi hay thiếu phản hồi khách hàng? Mỗi vấn đề cần cơ chế khác nhau.
-2. **Phân biệt nguyên tắc và công cụ.** Có thể dùng user story mà không cần Scrum, dùng bảng trực quan mà chưa áp dụng đủ Kanban, hoặc có Sprint mà vẫn thiếu tính Agile.
-3. **Không áp dụng tất cả nghi thức cùng lúc.** Chọn thử nghiệm nhỏ, xác định dấu hiệu thành công, kiểm tra sau vài chu kỳ và điều chỉnh.
-4. **Đánh giá cả kết quả lẫn dòng công việc.** Số lượng thẻ xong nhiều chưa chắc tạo giá trị; tính năng có giá trị nhưng thường lỗi cũng không bền vững.
-5. **Tôn trọng ràng buộc và năng lực đội ngũ.** Một framework không thay thế kỹ năng kỹ thuật, quyền quyết định sản phẩm hay sự hỗ trợ của tổ chức.
+1. **Start from the current problem.** Do you need to curb regressions, queue delays, or missing customer feedback? Each problem calls for a different mechanism.
+2. **Distinguish principles from tools.** You can use user stories without Scrum, a visual board without full Kanban, or run Sprints while still lacking agility.
+3. **Do not adopt every ceremony at once.** Pick a small experiment, define success signals, inspect after a few cycles, and adjust.
+4. **Evaluate both outcomes and workflow.** Finishing many cards does not prove value; valuable features full of bugs are not sustainable either.
+5. **Respect constraints and team capability.** A framework cannot replace engineering skill, product decision authority, or organizational support.
 
-## 11. Những nhầm lẫn phổ biến cần tránh
+## 11. Common Misconceptions to Avoid
 
-**“Agile = Scrum.”** Scrum là một cách hiện thực hóa một số nguyên tắc Agile. Agile không yêu cầu mọi nhóm phải dùng Scrum, còn Scrum có thể được áp dụng hình thức mà không tạo phản hồi thực chất.
+**"Agile = Scrum."** Scrum is one way to realize some Agile principles. Agile does not mandate Scrum for every team, and Scrum can be practiced mechanically without real feedback.
 
-**“Scrum là chạy Sprint hai tuần và họp Daily.”** Sprint có thể dài tối đa một tháng; giá trị của Scrum đến từ mục tiêu, Increment đạt Done, minh bạch, kiểm tra và thích ứng. Chỉ tổ chức các cuộc họp không đủ.
+**"Scrum means two-week Sprints and Daily meetings."** Sprints can last up to one month; Scrum's value comes from goals, Done Increments, transparency, inspection, and adaptation. Holding meetings alone is insufficient.
 
-**“Kanban chỉ là bảng To do / Doing / Done.”** Bảng là điểm khởi đầu để nhìn thấy công việc. Quản lý flow còn cần ranh giới rõ, WIP, chính sách xử lý, phản hồi và cải tiến.
+**"Kanban is just a To do / Doing / Done board."** A board is a starting point to see work. Managing flow also requires clear boundaries, WIP limits, policies, feedback, and improvement.
 
-**“Kanban không cần kế hoạch và không thể dự báo.”** Kanban vẫn cần sắp xếp ưu tiên, quản lý năng lực và hẹn kỳ vọng phục vụ; dữ liệu lịch sử giúp dự báo theo xác suất.
+**"Kanban needs no planning and cannot forecast."** Kanban still requires prioritization, capacity management, and service expectations; historical data supports probabilistic forecasting.
 
-**“Lean đồng nghĩa cắt giảm nhân sự hoặc bỏ hết tài liệu.”** Lean tìm cách giảm hoạt động không tạo giá trị trong toàn hệ thống. Việc đầu tư vào năng lực, tài liệu cần thiết, kiểm thử và an toàn có thể giảm chi phí tổng thể.
+**"Lean means cutting headcount or deleting all documentation."** Lean seeks to reduce non-value-adding activities across the whole system. Investing in skills, necessary docs, testing, and safety can reduce total cost.
 
-**“XP nghĩa là cứ viết mã thật nhanh, không cần thiết kế.”** XP đề cao thiết kế đơn giản và cải tiến thường xuyên dựa trên phản hồi từ kiểm thử, tích hợp và cộng tác. Kỷ luật kỹ thuật là điều kiện để thay đổi bền vững.
+**"XP means coding fast with no design."** XP prizes simple design and frequent refinement driven by feedback from tests, integration, and collaboration. Engineering discipline enables sustainable change.
 
-**“Scrum và Kanban đối lập, chỉ được chọn một.”** Có thể áp dụng thực hành Kanban trong Scrum hoặc chọn Kanban làm phương pháp vận hành chính. Quan trọng là các quy tắc không mâu thuẫn và nhóm hiểu mục đích từng cơ chế.
+**"Scrum and Kanban are opposites; you can only pick one."** Teams can apply Kanban practices inside Scrum or choose Kanban as their primary operating method. What matters is keeping rules coherent and understanding each mechanism's purpose.
 
-**“Velocity hay số ticket là năng suất của từng người.”** Velocity chủ yếu hữu ích cho việc lập kế hoạch nội bộ của một nhóm Scrum nếu nhóm dùng ước lượng. Throughput và cycle time mô tả dòng công việc; tất cả đều cần bối cảnh. Không nên dùng các chỉ số này để xếp hạng con người hoặc thay thế kết quả sản phẩm.
+**"Velocity or ticket count is individual productivity."** Velocity is mainly useful for internal planning within one Scrum team if estimation is used. Throughput and cycle time describe workflow; all require context. Never use these figures to rank people or substitute for product outcomes.
 
-**“Agile có nghĩa là được đổi mọi thứ bất kỳ lúc nào.”** Thích ứng đòi hỏi minh bạch về chi phí và mục tiêu. Trong Scrum, phạm vi Sprint có thể được làm rõ, điều chỉnh cùng Product Owner khi học được điều mới, nhưng cần bảo vệ Sprint Goal và Definition of Done.
+**"Agile means changing anything at any time."** Adaptation requires transparency on cost and goals. In Scrum, Sprint scope may be clarified and adjusted with the Product Owner as new learning emerges, while protecting the Sprint Goal and Definition of Done.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. Một nhóm tổ chức Sprint đều đặn nhưng đến cuối quý mới có phần mềm sử dụng được. Nhóm đã có những dấu hiệu Scrum nào, và thiếu dấu hiệu Agile nào?
-2. Một nhóm hỗ trợ có hàng chục yêu cầu chờ Review dù lập trình viên liên tục bắt đầu việc mới. Thực hành Kanban và góc nhìn Lean nào có thể hữu ích?
-3. Nhóm nhận phản hồi người dùng nhanh nhưng mỗi thay đổi đều gây lỗi hồi quy. Những thực hành XP nào nên được cân nhắc?
-4. Vì sao Scrum Team có thể dùng bảng Kanban và WIP limit mà vẫn giữ Sprint Goal, Sprint Review và Sprint Retrospective?
-5. Khi giảm cycle time, vì sao vẫn phải kiểm tra chất lượng và giá trị người dùng thay vì chỉ đếm việc hoàn thành?
+1. A team runs Sprints regularly yet only delivers usable software at the end of the quarter. Which Scrum signs does the team have, and which Agile signs are missing?
+2. A support team has dozens of requests stuck waiting for Review while developers keep starting new items. Which Kanban practices and Lean perspectives could help?
+3. A team gets rapid user feedback yet every change causes regression bugs. Which XP practices should be considered?
+4. Why can a Scrum Team use a Kanban board and WIP limits while keeping the Sprint Goal, Sprint Review, and Sprint Retrospective?
+5. When reducing cycle time, why must the team still verify quality and user value rather than merely counting completed items?
 
-**Gợi ý đối chiếu:** (1) Nghi thức Scrum chưa đủ; cần Increment dùng được và phản hồi sớm. (2) Trực quan hóa hàng đợi, giới hạn WIP, hỗ trợ Review/Test, tìm điểm nghẽn toàn luồng. (3) Kiểm thử tự động phù hợp, TDD, CI, refactoring, cộng tác kỹ thuật. (4) Scrum và Kanban nhắm vào những cơ chế bổ trợ, miễn không làm mất các cam kết Scrum. (5) Hoàn thành nhanh việc ít giá trị hoặc có nhiều lỗi không làm sản phẩm tốt hơn.
+**Reference answers:** (1) Scrum ceremonies alone are insufficient; usable Increments and early feedback are missing. (2) Visualize queues, limit WIP, swarm on Review/Test, inspect system-wide bottlenecks. (3) Appropriate automated tests, TDD, CI, refactoring, technical collaboration. (4) Scrum and Kanban target complementary mechanisms as long as Scrum commitments remain intact. (5) Finishing low-value or buggy work quickly does not improve the product.
 
-## 13. Thuật ngữ và tài liệu đọc tiếp
+## 13. Glossary and Further Reading
 
-- **Increment:** phần sản phẩm tích lũy, sử dụng được và đáp ứng Definition of Done.
-- **Sprint Goal:** mục tiêu đơn nhất tạo định hướng cho Sprint, giúp nhóm đưa ra quyết định khi phạm vi chi tiết thay đổi.
-- **Backlog:** danh sách công việc hoặc nhu cầu đã ghi nhận; trong Scrum, Product Backlog và Sprint Backlog có ý nghĩa, người chịu trách nhiệm và commitment cụ thể.
-- **Flow:** cách công việc dịch chuyển qua các bước từ khi bắt đầu đến khi hoàn thành.
-- **WIP (Work in Progress):** lượng công việc đã bắt đầu nhưng chưa hoàn tất.
-- **Feedback loop:** cơ chế quan sát kết quả, trao đổi và điều chỉnh dựa trên điều đã học.
-- **Definition of Done:** mô tả chính thức về trạng thái Increment khi đáp ứng các tiêu chí chất lượng cần thiết.
+- **Increment:** a cumulative, usable piece of product meeting the Definition of Done.
+- **Sprint Goal:** the single objective providing direction for a Sprint, guiding decisions when detailed scope shifts.
+- **Backlog:** a recorded list of work or needs; in Scrum, Product Backlog and Sprint Backlog carry specific meanings, accountabilities, and commitments.
+- **Flow:** how work moves through steps from start to completion.
+- **WIP (Work in Progress):** the amount of work started yet not finished.
+- **Feedback loop:** a mechanism for observing results, discussing, and adapting based on what was learned.
+- **Definition of Done:** a formal description of the state of the Increment when it meets required quality measures.
 
-Để đọc định nghĩa gốc và đối chiếu những phần dễ nhầm, xem [Agile Manifesto](https://agilemanifesto.org/), [Scrum Guide](https://scrumguides.org/), [Kanban Guides](https://kanbanguides.org/) và các tài liệu về **Extreme Programming** của Kent Beck. Các tài liệu này tập trung vào những phạm vi khác nhau; khi áp dụng trong nhóm thực tế, nên giải thích rõ thuật ngữ và các quy tắc đang sử dụng.
+For original definitions and to verify easily confused points, consult the [Agile Manifesto](https://agilemanifesto.org/), [Scrum Guide](https://scrumguides.org/), [Kanban Guides](https://kanbanguides.org/), and Kent Beck's works on **Extreme Programming**. These sources focus on different scopes; when applying them in a real team, define terminology and active rules explicitly.
 
-**Điều cần mang sang các bài tiếp theo:** Agile giúp xác định *vì sao* cần phản hồi và thích ứng; Lean đặt câu hỏi về *giá trị và toàn hệ thống*; Scrum cung cấp *khung cộng tác và kiểm tra theo Sprint*; Kanban cho thấy *công việc đang chảy thế nào*; XP giúp *phần mềm có thể thay đổi liên tục mà vẫn giữ chất lượng*. Chọn và kết hợp chúng theo vấn đề cần giải quyết, sau đó đo lường, học hỏi và cải tiến.
+**Carry forward to upcoming lessons:** Agile explains *why* feedback and adaptation matter; Lean asks about *value and the whole system*; Scrum supplies a *Sprint-based framework for collaboration and inspection*; Kanban reveals *how work flows*; XP keeps *software safely changeable while preserving quality*. Select and combine them around the problem at hand, then measure, learn, and improve.

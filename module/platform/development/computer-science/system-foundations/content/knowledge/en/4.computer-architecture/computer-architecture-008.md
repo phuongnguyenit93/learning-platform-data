@@ -1,54 +1,54 @@
-# Máy đơn lõi, đa lõi, đa bộ xử lý và cấu trúc NUMA
+# Single-Core, Multi-Core, Multiprocessor Systems, and NUMA Architecture
 
-Một máy tính có thể có một lõi xử lý, nhiều lõi trong cùng một bộ xử lý, hoặc nhiều bộ xử lý vật lý cùng tham gia thực thi. Khi số lõi tăng, hệ thống có thêm khả năng chạy song song, nhưng hiệu năng không tự động tăng theo số lõi. Các lõi có thể tranh chấp cache, bộ nhớ, băng thông liên kết và tài nguyên I/O. Trong máy nhiều socket, khoảng cách từ lõi tới vùng RAM cũng có thể khác nhau.
+A computer can have a single processing core, multiple cores inside one processor, or multiple physical processors participating in execution. As core counts grow, a system gains parallel execution capacity, yet performance does not scale automatically with core count. Cores can contend for caches, memory, interconnect bandwidth, and I/O resources. In multi-socket machines, the distance from a core to RAM regions can also differ.
 
-**NUMA (Non-Uniform Memory Access)** là kiến trúc trong đó thời gian truy cập bộ nhớ phụ thuộc vào vị trí của lõi và vùng RAM. Lõi thường truy cập RAM gắn với node của nó nhanh hơn RAM ở node khác. Vì vậy, hệ điều hành và ứng dụng cần quan tâm cả nơi luồng chạy lẫn nơi trang bộ nhớ được đặt.
+**NUMA (Non-Uniform Memory Access)** is an architecture in which memory access time depends on the location of the core and the RAM region. A core typically accesses RAM attached to its own node faster than RAM on another node. Consequently, both the OS and applications must care where threads run and where memory pages are placed.
 
-Bài này thuộc chương **Kiến trúc máy tính** trong lộ trình nền tảng hệ thống. Người học sẽ phân biệt lõi, bộ xử lý, socket và luồng phần cứng; so sánh máy đơn lõi, đa lõi, đa bộ xử lý; hiểu UMA, NUMA và cache coherence; rồi quan sát topology, CPU affinity và memory locality bằng công cụ Linux.
+This lesson belongs to the **Computer Architecture** chapter in the System Foundations track. Learners will distinguish cores, processors, sockets, and hardware threads; compare single-core, multi-core, and multiprocessor machines; understand UMA, NUMA, and cache coherence; and observe topology, CPU affinity, and memory locality using Linux tools.
 
-## 1. Những thuật ngữ cần phân biệt
+## 1. Terms to Distinguish
 
-Trong hội thoại hằng ngày, từ CPU có thể chỉ chip xử lý, lõi xử lý hoặc toàn bộ hệ thống. Khi phân tích kiến trúc, cần dùng thuật ngữ chính xác:
+In everyday speech, "CPU" may refer to a processor chip, a processing core, or the whole system. When analyzing architecture, use precise terminology:
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| Core (lõi) | Đơn vị xử lý có pipeline và tài nguyên thực thi để chạy luồng lệnh |
-| Logical CPU / hardware thread | Luồng phần cứng mà hệ điều hành có thể lập lịch; có thể là một context SMT trên một core |
-| CPU package | Gói chip vật lý được lắp trên bo mạch; có thể chứa một hoặc nhiều die/chiplet |
-| Socket | Vị trí kết nối một package/bộ xử lý với bo mạch chủ |
-| Processor | Thuật ngữ có thể chỉ package hoặc bộ xử lý; cần xem ngữ cảnh |
-| NUMA node | Nhóm CPU và vùng bộ nhớ có khoảng cách truy cập tương đối gần nhau |
-| Multiprocessor system | Hệ thống có nhiều bộ xử lý cùng tham gia thực thi |
+| Core | Processing unit with its own pipeline and execution resources to run an instruction stream |
+| Logical CPU / hardware thread | Hardware thread context schedulable by the OS; may be an SMT context on a core |
+| CPU package | Physical chip package mounted on a board; may contain one or more dies/chiplets |
+| Socket | Connector site attaching a package/processor to the motherboard |
+| Processor | Term that may mean package or processing unit; check context |
+| NUMA node | Group of CPUs and memory regions with relatively close access distance |
+| Multiprocessor system | System with multiple processors participating in execution |
 
-Một package có thể chứa nhiều core. Một core có thể cung cấp nhiều logical CPU nhờ simultaneous multithreading (SMT). Một máy nhiều socket có thể có nhiều package, mỗi package lại có nhiều core. Vì vậy, số logical CPU hiển thị trong hệ điều hành không nhất thiết bằng số core vật lý.
+A package can contain many cores. A core can expose multiple logical CPUs via simultaneous multithreading (SMT). A multi-socket machine can have multiple packages, each with multiple cores. Thus, the number of logical CPUs shown by the OS does not necessarily equal the physical core count.
 
-## 2. Máy đơn lõi (single-core)
+## 2. Single-Core Machines
 
-Máy đơn lõi có một core thực thi lệnh. Nếu core không hỗ trợ SMT, tại một thời điểm nó thực thi một luồng lệnh; scheduler có thể chuyển đổi giữa nhiều process/thread. Nếu core hỗ trợ SMT, nhiều hardware thread context có thể cùng phát hành lệnh nhưng chia sẻ tài nguyên thực thi của cùng một core.
+A single-core machine has one core executing instructions. If the core does not support SMT, it executes one instruction stream at a time; the scheduler switches between multiple processes/threads. If the core supports SMT, multiple hardware thread contexts can issue instructions concurrently while sharing the execution resources of that single core.
 
 ~~~mermaid
 flowchart TB
-    OS["Hệ điều hành"] --> CORE["Một core xử lý"]
+    OS["Operating System"] --> CORE["One processing core"]
     CORE --> REG["Registers"]
     CORE --> EXEC["Execution units"]
     CORE --> CACHE["Cache"]
     CACHE --> RAM["RAM"]
 ~~~
 
-Đặc điểm:
+Characteristics:
 
-- Kiến trúc đơn giản hơn để hình dung và điều phối.
-- Nhiều tiến trình vẫn có thể cùng tồn tại; scheduler chia thời gian CPU giữa chúng.
-- Tác vụ CPU-bound cạnh tranh cùng một core.
-- Tăng số process không tạo thêm năng lực thực thi song song trên core đó.
+- Simpler architecture to reason about and coordinate.
+- Multiple processes can still coexist; the scheduler time-slices the CPU among them.
+- CPU-bound tasks compete for the same core.
+- Adding processes creates no additional parallel execution capacity on that core.
 
-Máy đơn lõi vẫn có thể dùng I/O overlap: trong khi một tiến trình chờ đĩa hoặc mạng, CPU chạy tiến trình khác. Đây là concurrency nhờ xen kẽ thực thi, không phải parallelism trên nhiều core.
+A single-core machine can still use I/O overlap: while one process waits on disk or network, the CPU runs another process. That is concurrency via interleaved execution, not parallelism across multiple cores.
 
-Một số bộ xử lý đơn lõi có SMT. Khi đó hệ điều hành có thể thấy nhiều logical CPU, nhưng các hardware thread vẫn chia sẻ nhiều tài nguyên của cùng một core. SMT không biến một core vật lý thành hai core độc lập.
+Some single-core processors have SMT. The OS then sees multiple logical CPUs, yet those hardware threads still share many resources of the same core. SMT does not turn one physical core into two independent cores.
 
-## 3. Máy đa lõi (multi-core)
+## 3. Multi-Core Machines
 
-Máy đa lõi có từ hai core trở lên trong một package hoặc một cụm chip xử lý. Các core có thể thực thi nhiều luồng song song, thường chia sẻ một số tài nguyên như last-level cache, memory controller hoặc liên kết tới RAM.
+A multi-core machine has two or more cores inside one package or processing chip cluster. Cores can execute multiple threads in parallel, often sharing resources such as last-level cache, memory controllers, or paths to RAM.
 
 ~~~mermaid
 flowchart TB
@@ -69,44 +69,44 @@ flowchart TB
     MC --> RAM["Main memory"]
 ~~~
 
-Hình minh họa là một cấu hình thường gặp, không phải sơ đồ bắt buộc cho mọi CPU. Một số kiến trúc có cache dùng chung theo nhóm core, nhiều die, nhiều memory controller hoặc cache topology phức tạp hơn.
+The diagram shows a common layout, not a mandatory design for all CPUs. Some architectures share caches by core groups, have multiple dies, multiple memory controllers, or more complex cache topologies.
 
-Ưu điểm:
+Advantages:
 
-- Có thể chạy nhiều thread thực sự đồng thời.
-- Tăng throughput cho workload có thể chia nhỏ.
-- Giữ nhiều tác vụ tương tác cùng phản hồi mà ít phải chờ một core.
-- Chia sẻ không gian địa chỉ và dữ liệu trong cùng hệ thống bộ nhớ.
+- Can run multiple threads truly simultaneously.
+- Increases throughput for parallelizable workloads.
+- Keeps multiple interactive tasks responsive with less contention for a single core.
+- Shares address space and data within the same memory system.
 
-Giới hạn:
+Limitations:
 
-- Các thread có thể tranh chấp cache, memory bandwidth và execution resources.
-- Đồng bộ hóa giữa thread có chi phí.
-- Phần tuần tự của chương trình không tự tăng tốc khi thêm core.
-- Nhiều core có thể tiêu thụ thêm điện năng và tạo nhiệt.
+- Threads can contend for caches, memory bandwidth, and execution resources.
+- Inter-thread synchronization incurs overhead.
+- Sequential portions of a program do not automatically speed up when adding cores.
+- More cores can draw more power and generate more heat.
 
-## 4. SMT không đồng nghĩa với thêm core
+## 4. SMT Is Not the Same as Adding Cores
 
-Simultaneous Multithreading cho phép một core duy trì nhiều hardware thread context. Khi một thread bị stall, core có thể sử dụng một số slot thực thi cho thread khác; khi có tài nguyên phù hợp, các thread có thể cùng phát hành lệnh.
+Simultaneous Multithreading allows one core to maintain multiple hardware thread contexts. When one thread stalls, the core can allocate execution slots to another thread; when resources permit, threads can issue instructions together.
 
-Ví dụ, một core hỗ trợ hai-way SMT có thể xuất hiện như hai logical CPU trong hệ điều hành. Hai logical CPU này vẫn chia sẻ một phần front-end, execution units, cache và băng thông core. Mức tăng throughput phụ thuộc workload; không mặc định gấp đôi.
+For example, a core supporting two-way SMT appears as two logical CPUs to the OS. Those two logical CPUs still share parts of the front-end, execution units, caches, and core bandwidth. Throughput gains depend on the workload and do not double by default.
 
-| Cấu hình | Core vật lý | Logical CPU có thể thấy |
+| Configuration | Physical cores | Visible logical CPUs |
 |---|---:|---:|
-| 1 core, không SMT | 1 | 1 |
+| 1 core, no SMT | 1 | 1 |
 | 1 core, 2-way SMT | 1 | 2 |
-| 4 core, không SMT | 4 | 4 |
-| 4 core, 2-way SMT | 4 | 8 |
+| 4 cores, no SMT | 4 | 4 |
+| 4 cores, 2-way SMT | 4 | 8 |
 
-Số logical CPU cũng có thể bị giới hạn bởi BIOS, firmware, hypervisor hoặc cấu hình hệ điều hành. Hãy xem topology thực tế thay vì suy ra số core từ một con số duy nhất.
+Visible logical CPU counts can also be restricted by BIOS, firmware, hypervisor, or OS configuration. Inspect actual topology rather than inferring core count from a single number.
 
-## 5. Máy đa bộ xử lý (multiprocessor)
+## 5. Multiprocessor Machines
 
-Hệ đa bộ xử lý có nhiều bộ xử lý vật lý cùng hoạt động trong một hệ thống. Theo cách dùng truyền thống, mỗi processor có thể là một package/socket riêng; mỗi package hiện đại thường chứa nhiều core.
+A multiprocessor system has multiple physical processors operating together in one system. Traditionally, each processor may be a separate package/socket; modern packages typically contain multiple cores.
 
 ~~~mermaid
 flowchart TB
-    OS["Hệ điều hành / scheduler"]
+    OS["OS / scheduler"]
     OS --> S0["Socket 0"]
     OS --> S1["Socket 1"]
     S0 --> C00["Core 0"]
@@ -119,28 +119,28 @@ flowchart TB
     LINK <--> S1
 ~~~
 
-Hệ nhiều socket thường được dùng trong máy chủ cần nhiều core, dung lượng RAM lớn và băng thông bộ nhớ cao. Các socket phải phối hợp qua interconnect để duy trì cache coherence và trao đổi dữ liệu.
+Multi-socket systems are commonly used in servers needing many cores, large RAM capacities, and high memory bandwidth. Sockets must coordinate across an interconnect to maintain cache coherence and exchange data.
 
-Không nên hiểu “đa bộ xử lý” luôn có nghĩa “nhiều core”. Một hệ thống có thể có nhiều package, mỗi package đơn lõi hoặc đa lõi. Ngược lại, một package đa lõi vẫn là máy đa lõi dù chỉ có một socket.
+Do not equate "multiprocessor" solely with "multi-core." A system can have multiple packages, each single-core or multi-core. Conversely, a single multi-core package is still a multi-core machine even with one socket.
 
-| Cấu hình | Đơn vị thực thi | Mô hình bộ nhớ thường gặp |
+| Configuration | Execution units | Common memory model |
 |---|---|---|
-| Đơn lõi | Một core | Một miền bộ nhớ |
-| Đa lõi một package | Nhiều core trong một package | Shared memory; có thể UMA hoặc có nhiều miền locality nội bộ |
-| Đa bộ xử lý nhiều socket | Nhiều package, mỗi package có thể có nhiều core | Thường là shared-memory NUMA/ccNUMA ở máy chủ hiện đại |
-| Cluster nhiều máy | Nhiều node độc lập | Distributed memory; trao đổi qua mạng |
+| Single-core | One core | Single memory domain |
+| Single-package multi-core | Multiple cores in one package | Shared memory; may be UMA or have internal locality domains |
+| Multi-socket multiprocessor | Multiple packages, each possibly multi-core | Typically shared-memory NUMA/ccNUMA on modern servers |
+| Multi-machine cluster | Multiple independent nodes | Distributed memory; communicates over network |
 
-## 6. SMP và shared-memory multiprocessor
+## 6. SMP and Shared-Memory Multiprocessors
 
-**Symmetric Multiprocessing (SMP)** mô tả hệ thống trong đó nhiều processor/core cùng chia sẻ một không gian bộ nhớ chính và hệ điều hành có thể lập lịch công việc trên các CPU đó theo mô hình đối xứng.
+**Symmetric Multiprocessing (SMP)** describes a system in which multiple processors/cores share a single main memory space and the OS schedules work across those CPUs symmetrically.
 
-Trong hệ SMP cổ điển, các processor có quyền truy cập tương tự tới bộ nhớ dùng chung. Một số hệ nhiều socket hiện đại vẫn cung cấp shared-memory programming model nhưng thời gian truy cập RAM không đồng nhất; đó là hệ shared-memory NUMA hoặc ccNUMA.
+In classical SMP systems, processors had uniform access to shared memory. Many modern multi-socket systems still provide a shared-memory programming model while RAM access times are non-uniform; those are shared-memory NUMA or ccNUMA systems.
 
-SMP nói về mô hình nhiều bộ xử lý cùng hoạt động và cách hệ điều hành quản lý chúng. UMA/NUMA mô tả đặc tính truy cập bộ nhớ. Hai cách phân loại này liên quan nhưng không đồng nghĩa.
+SMP describes the model of multiple processors operating together and how the OS manages them. UMA/NUMA describes memory-access characteristics. These classifications are related but not synonymous.
 
-## 7. UMA — truy cập bộ nhớ đồng nhất
+## 7. UMA — Uniform Memory Access
 
-**UMA (Uniform Memory Access)** là mô hình trong đó các processor có thời gian truy cập bộ nhớ chính tương đối đồng nhất, không phụ thuộc vùng RAM nằm gần processor nào.
+**UMA (Uniform Memory Access)** is a model where processors experience relatively uniform access times to main memory, independent of which processor a RAM region sits near.
 
 ~~~mermaid
 flowchart TB
@@ -150,31 +150,31 @@ flowchart TB
     FABRIC --> MEM["Shared memory"]
 ~~~
 
-UMA giúp mô hình lập trình đơn giản hơn vì một địa chỉ RAM không có “node gần” và “node xa” theo cách NUMA. Tuy vậy, nhiều processor vẫn có thể tranh chấp memory controller và băng thông dùng chung.
+UMA simplifies the programming model because a RAM address has no "near node" or "far node" in the NUMA sense. Still, multiple processors can contend for shared memory controllers and bandwidth.
 
-UMA không có nghĩa mọi truy cập có độ trễ bằng nhau tuyệt đối. Cache hit/miss, hàng đợi bộ nhớ, tranh chấp và trạng thái hệ thống vẫn làm latency thay đổi. “Uniform” nói về tính tương đối đồng nhất theo vị trí trong topology.
+UMA does not mean every access has strictly identical latency. Cache hits/misses, memory queues, contention, and system state still cause latency variation. "Uniform" refers to relative uniformity by location in the topology.
 
-| Tiêu chí | UMA | NUMA |
+| Criterion | UMA | NUMA |
 |---|---|---|
-| Độ trễ theo vị trí RAM | Tương đối đồng nhất | Local thường nhanh hơn remote |
-| Bố trí bộ nhớ | Một miền truy cập đồng nhất về mặt logic | Nhiều node với RAM local |
-| Tối ưu locality | Ít phụ thuộc vị trí node | Cần quan tâm nơi thread chạy và trang được đặt |
-| Khả năng mở rộng | Có thể bị giới hạn bởi tài nguyên dùng chung | Có thể mở rộng tổng băng thông qua nhiều node |
-| Độ phức tạp vận hành | Đơn giản hơn | Cần theo dõi placement, affinity và remote access |
+| Latency by RAM location | Relatively uniform | Local is typically faster than remote |
+| Memory layout | Logically one uniform access domain | Multiple nodes with local RAM |
+| Locality optimization | Less node-location dependent | Must mind where threads run and pages are placed |
+| Scalability | Can be bottlenecked by shared resources | Can scale aggregate bandwidth across nodes |
+| Operational complexity | Simpler | Must monitor placement, affinity, and remote accesses |
 
-## 8. NUMA — truy cập bộ nhớ không đồng nhất
+## 8. NUMA — Non-Uniform Memory Access
 
-Trong **NUMA**, hệ thống chia thành các node. Mỗi node có một nhóm core và vùng RAM local. Một core có thể truy cập RAM local với độ trễ thấp hơn RAM thuộc node khác; truy cập remote phải đi qua interconnect.
+In **NUMA**, the system is partitioned into nodes. Each node has a group of cores and local RAM. A core can access local RAM with lower latency than RAM belonging to another node; remote accesses traverse an interconnect.
 
 ~~~mermaid
 flowchart LR
     subgraph N0["NUMA node 0"]
-        C0["Các core của node 0"]
+        C0["Node 0 cores"]
         M0["Local RAM 0"]
         C0 <--> M0
     end
     subgraph N1["NUMA node 1"]
-        C1["Các core của node 1"]
+        C1["Node 1 cores"]
         M1["Local RAM 1"]
         C1 <--> M1
     end
@@ -184,70 +184,70 @@ flowchart LR
     LINK <--> M0
 ~~~
 
-NUMA thường xuất hiện trong máy nhiều socket, nhưng ranh giới NUMA node không phải lúc nào cũng trùng đúng với socket. Một socket có thể được chia thành nhiều NUMA node; một số hệ thống có topology phức tạp do chiplet, memory controller hoặc chế độ firmware.
+NUMA commonly appears in multi-socket machines, though NUMA node boundaries do not always align 1:1 with sockets. One socket can be split into multiple NUMA nodes; some systems have complex topologies due to chiplets, memory controllers, or firmware modes.
 
-NUMA vẫn là shared-memory architecture: các CPU có thể truy cập cùng không gian địa chỉ bộ nhớ dùng chung, trong khi các trang RAM vật lý được đặt tại những node khác nhau. Khác biệt nằm ở chi phí truy cập và vị trí vật lý của trang RAM.
+NUMA remains a shared-memory architecture: CPUs can access the same shared memory address space while physical RAM pages reside on different nodes. The difference lies in access cost and physical RAM page placement.
 
-## 9. Local memory và remote memory
+## 9. Local Memory and Remote Memory
 
-Với một thread chạy trên node 0:
+For a thread running on node 0:
 
-- Truy cập trang RAM đặt tại node 0 là local access.
-- Truy cập trang RAM đặt tại node 1 là remote access.
+- Accessing a RAM page placed on node 0 is a local access.
+- Accessing a RAM page placed on node 1 is a remote access.
 
-Remote access thường có độ trễ cao hơn và sử dụng băng thông của liên kết giữa các node. Tỷ lệ chênh lệch phụ thuộc CPU, số node, tải interconnect, loại truy cập và chính sách bộ nhớ.
+Remote accesses typically incur higher latency and consume inter-node interconnect bandwidth. The difference ratio depends on the CPU, node count, interconnect load, access pattern, and memory policies.
 
-| Khía cạnh | Local access | Remote access |
+| Aspect | Local access | Remote access |
 |---|---|---|
-| Đường đi | Core tới memory controller local | Qua interconnect tới node khác |
-| Độ trễ | Thường thấp hơn | Thường cao hơn |
-| Băng thông | Dùng băng thông local node | Có thể chia sẻ liên kết liên node |
-| Tranh chấp | Tranh chấp trong node | Tranh chấp cả liên kết và node đích |
-| Tối ưu | Giữ thread gần dữ liệu | Giảm truy cập remote hoặc phân bố dữ liệu hợp lý |
+| Path | Core to local memory controller | Across interconnect to another node |
+| Latency | Typically lower | Typically higher |
+| Bandwidth | Uses local node bandwidth | May share inter-node links |
+| Contention | Contention within the node | Contention on both interconnect and target node |
+| Optimization | Keep threads near data | Reduce remote accesses or distribute data appropriately |
 
-Remote không có nghĩa truy cập thất bại hay không hợp lệ. Phần cứng và hệ điều hành hỗ trợ truy cập đó; nó chỉ có chi phí hiệu năng khác.
+Remote does not mean an access fails or is invalid. Hardware and the OS support remote accesses; they simply carry a different performance cost.
 
-## 10. NUMA node và interconnect
+## 10. NUMA Nodes and Interconnects
 
-Một NUMA node là miền gần nhau về mặt truy cập bộ nhớ. Nó thường có:
+A NUMA node is a locality domain for memory access. It typically includes:
 
-- Một nhóm logical CPU/core.
-- Một hoặc nhiều memory controller hoặc vùng RAM local.
-- Cache hierarchy riêng hoặc một phần cache dùng chung.
-- Liên kết tới các node khác.
+- A group of logical CPUs/cores.
+- One or more memory controllers or local RAM regions.
+- Private cache hierarchy or partially shared caches.
+- Links to other nodes.
 
-Interconnect mang request đọc/ghi, dữ liệu cache line và thông điệp coherence giữa các node. Các nền tảng khác nhau có công nghệ liên kết khác nhau; ví dụ có thể gặp các liên kết giữa socket của nhà sản xuất CPU, nhưng tên giao thức không quan trọng bằng đặc tính latency, bandwidth và coherence.
+Interconnects carry read/write requests, cache-line data, and coherence messages across nodes. Different platforms use different link technologies (such as vendor-specific inter-socket links), though protocol names matter less than latency, bandwidth, and coherence characteristics.
 
-Số node và khoảng cách giữa node do firmware, BIOS và kernel phát hiện. Không nên suy ra topology chỉ từ số socket hoặc số thanh RAM.
+Node counts and inter-node distances are discovered via firmware, BIOS, and the kernel. Do not deduce topology solely from socket count or DIMM count.
 
-Khoảng cách NUMA giữa các node có thể khác nhau trong hệ nhiều node; remote access tới một node không nhất thiết có cùng chi phí với remote access tới node khác. Trên Linux, numactl --hardware thường hiển thị ma trận khoảng cách để quan sát quan hệ này.
+NUMA distances between nodes can vary in multi-node systems; remote access to one node does not necessarily cost the same as remote access to another. On Linux, `numactl --hardware` commonly displays a distance matrix showing this relationship.
 
-## 11. ccNUMA và cache coherence
+## 11. ccNUMA and Cache Coherence
 
-Nhiều hệ NUMA hiện đại là **ccNUMA (cache-coherent NUMA)**. Các core có cache riêng nhưng phần cứng phối hợp để các bản sao cache line không tạo ra giá trị xung đột khi nhiều core đọc/ghi cùng vùng nhớ.
+Many modern NUMA systems are **ccNUMA (cache-coherent NUMA)**. Cores have private caches, yet hardware coordinates so cached copies of a cache line do not yield conflicting values when multiple cores read/write the same memory region.
 
-Một giao thức coherence có thể theo dõi trạng thái cache line như Modified, Exclusive, Shared và Invalid. MESI là một ví dụ giao thức phổ biến trong giáo trình, dù triển khai thực tế có thể dùng biến thể hoặc giao thức khác.
+A coherence protocol tracks cache-line states such as Modified, Exclusive, Shared, and Invalid. MESI is a common textbook example, though real implementations may use variants or different protocols.
 
 ~~~mermaid
 sequenceDiagram
-    participant C0 as Core node 0
+    participant C0 as Node 0 Core
     participant I as Coherence interconnect
-    participant C1 as Core node 1
-    C0->>C0: Ghi cache line X
-    C0->>I: Yêu cầu quyền sở hữu độc quyền
-    I->>C1: Invalidate bản sao X
-    C1-->>I: Xác nhận coherence
-    I-->>C0: Cho phép ghi
-    Note over C0,C1: Core khác không tiếp tục dùng bản sao cũ như dữ liệu hợp lệ
+    participant C1 as Node 1 Core
+    C0->>C0: Write cache line X
+    C0->>I: Request exclusive ownership
+    I->>C1: Invalidate copy of X
+    C1-->>I: Coherence acknowledgment
+    I-->>C0: Grant write permission
+    Note over C0,C1: Other cores do not continue using stale copy as valid data
 ~~~
 
-Cache coherence giải quyết tính nhất quán của các bản sao cache line. Nó không tự giải quyết mọi race condition trong chương trình. Ứng dụng vẫn cần mutex, atomic operation hoặc quy tắc đồng bộ để bảo đảm thứ tự và tính đúng đắn của truy cập chia sẻ.
+Cache coherence ensures consistency across cache-line copies. It does not automatically prevent race conditions in programs. Applications still require mutexes, atomic operations, or synchronization rules to ensure ordering and correctness of shared accesses.
 
-## 12. False sharing
+## 12. False Sharing
 
-False sharing xảy ra khi hai core cập nhật các biến khác nhau nhưng các biến nằm trên cùng cache line. Phần cứng coherence quản lý quyền sở hữu theo cache line, không theo biến riêng lẻ. Vì vậy, các core có thể liên tục làm mất hiệu lực bản sao cache line của nhau dù không truy cập cùng biến logic.
+False sharing occurs when two cores update different variables that happen to reside on the same cache line. Coherence hardware manages ownership at cache-line granularity, not per individual variable. Thus, cores can repeatedly invalidate each other's cache-line copies even without touching the same logical variable.
 
-Ví dụ hai thread tăng hai bộ đếm nằm cạnh nhau trong một struct:
+Example where two threads increment adjacent counters in a struct:
 
 ~~~c
 struct counters {
@@ -256,16 +256,16 @@ struct counters {
 };
 ~~~
 
-Nếu count_a và count_b cùng nằm trên một cache line, cập nhật đồng thời có thể tạo cache-line bouncing. Padding hoặc bố trí dữ liệu theo thread có thể giảm false sharing, nhưng cần đo trước khi tối ưu vì padding cũng làm tăng footprint bộ nhớ.
+If `count_a` and `count_b` sit on the same cache line, concurrent updates can cause cache-line bouncing. Padding or per-thread data layouts can reduce false sharing, though you should measure before optimizing because padding also increases memory footprint.
 
-Ví dụ này giả định mỗi thread sở hữu một counter riêng và không có thread khác đọc/ghi cùng biến khi chưa đồng bộ. False sharing khác với data race: hai thread có thể cập nhật hai biến riêng biệt, không vi phạm quyền truy cập logic, nhưng hiệu năng vẫn giảm do coherence traffic.
+This example assumes each thread owns its own counter and no other thread reads/writes them without synchronization. False sharing differs from a data race: two threads update separate variables without violating logical access rules, yet performance degrades due to coherence traffic.
 
-## 13. Shared memory và distributed memory
+## 13. Shared Memory and Distributed Memory
 
-Hai mô hình thường dùng để lập trình song song:
+Two common models for parallel programming:
 
-- **Shared memory:** các thread truy cập vùng địa chỉ chung; đồng bộ bằng mutex, atomic, semaphore hoặc primitive khác.
-- **Distributed memory:** mỗi process/node có không gian bộ nhớ riêng; trao đổi dữ liệu qua message passing hoặc network.
+- **Shared memory:** threads access a common address space; synchronized via mutexes, atomics, semaphores, or other primitives.
+- **Distributed memory:** each process/node has its own memory space; data is exchanged via message passing or networking.
 
 ~~~mermaid
 flowchart TB
@@ -279,144 +279,144 @@ flowchart TB
     P0 <-->|"Messages"| P1
 ~~~
 
-NUMA là shared-memory model về mặt lập trình, dù RAM được chia theo node và có chi phí truy cập khác nhau. Distributed-memory cluster không tự trở thành NUMA chỉ vì các máy được kết nối qua mạng; mỗi máy vẫn có bộ nhớ riêng và phải trao đổi message.
+NUMA is a shared-memory model at the programming level, even though RAM is split across nodes with non-uniform access costs. A distributed-memory cluster does not become NUMA simply because machines are networked together; each machine still has separate memory and must exchange messages.
 
-## 14. Scheduler và CPU affinity
+## 14. Scheduler and CPU Affinity
 
-Hệ điều hành lập lịch thread lên logical CPU. Trong hệ NUMA, scheduler có thể cố giữ thread gần node chứa dữ liệu mà thread thường truy cập. Điều này được gọi là NUMA-aware scheduling hoặc locality-aware scheduling.
+The OS schedules threads onto logical CPUs. On NUMA systems, the scheduler may try to keep threads near the node holding data they frequently access. This is called NUMA-aware scheduling or locality-aware scheduling.
 
-**CPU affinity** giới hạn những CPU mà một thread/process có thể chạy. Affinity có thể:
+**CPU affinity** restricts which CPUs a thread/process can run on. Affinity can:
 
-- Giảm migration giữa các core hoặc node.
-- Giữ cache nóng và dữ liệu gần CPU.
-- Giúp benchmark ổn định hơn.
-- Nhưng cũng có thể làm mất cân bằng tải nếu giới hạn quá chặt.
+- Reduce migrations across cores or nodes.
+- Keep caches warm and data close to the CPU.
+- Make benchmarks more reproducible.
+- Risk load imbalance if restricted too tightly.
 
-Không nên pin mọi thread một cách máy móc. Scheduler có thông tin về tải hệ thống; pin sai có thể khiến một nhóm core quá tải trong khi core khác nhàn rỗi. Cần đo latency, throughput và CPU utilization trước/sau khi đặt affinity.
+Do not pin every thread blindly. The scheduler has visibility into system load; poor pinning can overload one group of cores while others sit idle. Measure latency, throughput, and CPU utilization before and after setting affinity.
 
-## 15. Memory placement và first-touch policy
+## 15. Memory Placement and First-Touch Policy
 
-Trên Linux, chính sách NUMA mặc định thường ưu tiên cấp trang bộ nhớ tại node local với CPU đang xử lý page fault đầu tiên, trong điều kiện chính sách và tài nguyên cho phép. Cách phân bố theo lần chạm đầu tiên này thường được gọi là **first touch**.
+On Linux, the default NUMA policy typically favors allocating a memory page on the node local to the CPU handling its first page fault, subject to policy and available resources. This allocation-on-first-access behavior is commonly called **first touch**.
 
-Điều này có hệ quả quan trọng:
+This has important consequences:
 
-1. Thread 0 cấp phát vùng nhớ ảo, nhưng malloc chưa chắc đã làm tất cả trang vật lý được cấp ngay.
-2. Thread nào ghi vào một trang lần đầu có thể gây page fault.
-3. Kernel chọn node vật lý theo NUMA policy và trạng thái hệ thống.
-4. Nếu một thread duy nhất khởi tạo toàn bộ mảng, nhiều trang có thể tập trung tại node của thread đó.
-5. Các thread khác chạy trên node khác sẽ truy cập remote khi xử lý phần dữ liệu của mình.
+1. Thread 0 allocates a virtual region, yet `malloc` may not immediately back all physical pages.
+2. Whichever thread writes to a page first triggers the page fault.
+3. The kernel selects a physical node according to NUMA policy and system state.
+4. If a single thread initializes an entire array, many pages may concentrate on that thread's node.
+5. Other threads running on other nodes will make remote accesses when processing their portions of the data.
 
-First touch là quy tắc thường gặp, không phải bảo đảm tuyệt đối trong mọi cấu hình. Memory policy, cpuset, thiếu bộ nhớ local và automatic NUMA balancing có thể thay đổi placement hoặc di chuyển trang.
+First touch is a common default rule, not an absolute guarantee in every configuration. Memory policies, cpusets, local memory exhaustion, and automatic NUMA balancing can alter placement or migrate pages.
 
-Đơn vị placement thường là page, không phải từng biến hoặc từng phần tử mảng. Nếu hệ thống dùng transparent huge pages hoặc huge pages tường minh, kích thước đơn vị và hành vi placement có thể khác page cơ sở.
+The placement unit is typically a page, not an individual variable or array element. When systems use transparent huge pages or explicit huge pages, unit sizes and placement behavior may differ from base pages.
 
-## 16. Chính sách đặt bộ nhớ NUMA
+## 16. NUMA Memory Placement Policies
 
-Các hệ Linux cung cấp công cụ và API để điều khiển memory placement:
+Linux provides tools and APIs to control memory placement:
 
-| Chính sách | Ý nghĩa khái quát |
+| Policy | High-level meaning |
 |---|---|
-| Default/local | Theo chính sách mặc định, thường ưu tiên node local |
-| Bind | Yêu cầu cấp phát trong một tập node được chỉ định |
-| Preferred | Ưu tiên một node; có thể dùng node khác nếu cần theo policy |
-| Interleave | Phân bố trang luân phiên qua tập node để chia băng thông |
+| Default/local | Follows default policy, typically preferring the local node |
+| Bind | Requires allocation within a specified set of nodes |
+| Preferred | Prefers one node; may fall back to others if needed per policy |
+| Interleave | Distributes pages round-robin across a set of nodes to spread bandwidth |
 
-Interleave có thể hữu ích khi nhiều thread đọc/ghi một tập dữ liệu lớn từ nhiều node. Nhưng nếu mỗi thread chủ yếu xử lý dữ liệu riêng, đặt dữ liệu local theo thread có thể tốt hơn. Bind một process vào node có ít RAM có thể gây áp lực hoặc thất bại cấp phát.
+Interleave can help when many threads read/write a large dataset across multiple nodes. Conversely, if each thread mainly processes private data, keeping data local per thread can be better. Binding a process to a node with too little RAM can cause memory pressure or allocation failures.
 
-## 17. Automatic NUMA balancing
+## 17. Automatic NUMA Balancing
 
-Linux có cơ chế automatic NUMA balancing trên các cấu hình hỗ trợ. Kernel có thể theo dõi truy cập trang, phát hiện thread thường chạy ở node khác với trang bộ nhớ, rồi cân nhắc di chuyển task hoặc page để cải thiện locality.
+Linux includes automatic NUMA balancing on supported configurations. The kernel can track page accesses, detect when a thread frequently runs on a different node from its memory pages, and consider migrating tasks or pages to improve locality.
 
-Việc di chuyển có chi phí:
+Migration has costs:
 
-- Phải di chuyển nội dung trang qua interconnect.
-- Có thể làm mất hoặc làm mới cache state.
-- Trong lúc migration có thể phát sinh độ trễ.
-- Nếu workload thay đổi nhanh, quyết định placement có thể không còn phù hợp.
+- Page contents must be copied over the interconnect.
+- Cache state may be invalidated or disrupted.
+- Latency spikes can occur during migration.
+- If workload patterns shift rapidly, placement decisions may lag behind.
 
-Vì vậy, automatic balancing không bảo đảm mọi trang luôn local và không thay thế việc đo. Trước khi tắt/bật hoặc can thiệp policy ở cấp hệ thống, cần hiểu workload và cấu hình kernel.
+Thus, automatic balancing does not guarantee every page stays local and does not replace measurement. Understand your workload and kernel settings before toggling system-wide policies.
 
-## 18. Hiệu năng song song: speedup và efficiency
+## 18. Parallel Performance: Speedup and Efficiency
 
-Với cùng một công việc:
+For the same workload:
 
 \[
 Speedup(N)=\frac{T(1)}{T(N)}
 \]
 
-Trong đó \(T(1)\) là thời gian chạy với một đơn vị xử lý và \(T(N)\) là thời gian khi dùng N core/processor theo phép đo.
+Where \(T(1)\) is execution time with one processing unit and \(T(N)\) is measured time using \(N\) cores/processors.
 
-Hiệu suất song song:
+Parallel efficiency:
 
 \[
 Efficiency(N)=\frac{Speedup(N)}{N}.
 \]
 
-Nếu dùng 8 core và đạt speedup 6 lần, efficiency là 75%. Phần chênh lệch có thể đến từ phần tuần tự, đồng bộ, tranh chấp tài nguyên, memory bandwidth, cache miss hoặc mất cân bằng tải.
+If 8 cores yield a 6x speedup, efficiency is 75%. The gap can come from sequential sections, synchronization, resource contention, memory bandwidth, cache misses, or load imbalance.
 
-**Throughput** là số công việc hoàn tất trong một đơn vị thời gian; **latency** là thời gian hoàn tất một công việc. Thêm core có thể tăng throughput của nhiều request độc lập mà không làm latency của một request đơn lẻ giảm tương ứng. Với workload NUMA, remote access và contention còn có thể làm latency đuôi tăng dù throughput tổng tăng.
+**Throughput** is work completed per unit time; **latency** is time to complete a single unit of work. Adding cores can boost throughput for many independent requests without reducing single-request latency proportionately. On NUMA workloads, remote accesses and contention can even raise tail latency while aggregate throughput rises.
 
-## 19. Định luật Amdahl
+## 19. Amdahl's Law
 
-Định luật Amdahl ước lượng giới hạn tăng tốc khi một phần chương trình không thể song song hóa. Nếu tỷ lệ phần tuần tự là \(S\), phần song song là \(1-S\), số core là \(N\):
+Amdahl's Law estimates the speedup limit when part of a program cannot be parallelized. If the sequential fraction is \(S\), the parallelizable fraction is \(1-S\), and the core count is \(N\):
 
 \[
 Speedup(N)=\frac{1}{S+\frac{1-S}{N}}.
 \]
 
-Ví dụ 10% công việc là tuần tự và 90% có thể chia đều:
+For example, if 10% of work is sequential and 90% divides evenly:
 
 \[
-Speedup(8)=\frac{1}{0,1+\frac{0,9}{8}}
-\approx 4,71.
+Speedup(8)=\frac{1}{0{,}1+\frac{0{,}9}{8}}
+\approx 4{,}71.
 \]
 
-Tăng từ 8 lên 16 core:
+Scaling from 8 to 16 cores:
 
 \[
-Speedup(16)=\frac{1}{0,1+\frac{0,9}{16}}
-\approx 6,40.
+Speedup(16)=\frac{1}{0{,}1+\frac{0{,}9}{16}}
+\approx 6{,}40.
 \]
 
-Số core tăng gấp đôi nhưng speedup chỉ tăng từ khoảng 4,71 lên 6,40. Trong hệ NUMA, truy cập remote memory và đồng bộ có thể làm kết quả thực tế thấp hơn mô hình Amdahl lý tưởng.
+Core count doubles, yet speedup rises only from about 4.71 to 6.40. On NUMA systems, remote memory accesses and synchronization can push real results below the ideal Amdahl model.
 
-## 20. Memory bandwidth và giới hạn mở rộng
+## 20. Memory Bandwidth and Scaling Limits
 
-Một chương trình có thể chạy nhiều thread hơn nhưng không nhanh hơn nếu tất cả thread đã bão hòa băng thông RAM. Khi đó thêm core chỉ làm tăng số request tranh chấp cùng memory controller.
+A program can run more threads without running faster if all threads already saturate RAM bandwidth. Adding cores then simply adds requests contending for the same memory controllers.
 
-Phân biệt:
+Distinguish:
 
-- **Compute-bound:** thời gian chủ yếu dùng cho phép tính; thêm core có thể giúp nếu phần việc song song.
-- **Memory-bound:** thời gian bị giới hạn bởi độ trễ hoặc băng thông bộ nhớ.
-- **Synchronization-bound:** thread dành nhiều thời gian chờ lock, barrier hoặc atomic contention.
-- **Communication-bound:** dữ liệu phải trao đổi nhiều qua interconnect hoặc mạng.
+- **Compute-bound:** time is spent mainly on computation; adding cores helps if work is parallelizable.
+- **Memory-bound:** time is limited by memory latency or bandwidth.
+- **Synchronization-bound:** threads spend significant time waiting on locks, barriers, or atomic contention.
+- **Communication-bound:** heavy data exchange over interconnects or networks.
 
-NUMA có thể tăng tổng băng thông bộ nhớ bằng cách phân bố truy cập qua nhiều node. Nhưng nếu thread trên node 0 liên tục truy cập RAM node 1, interconnect có thể thành bottleneck và làm giảm lợi ích.
+NUMA can increase aggregate memory bandwidth by spreading accesses across multiple nodes. Yet if threads on node 0 repeatedly hit node 1 RAM, the interconnect can become the bottleneck and erode those gains.
 
-## 21. Ví dụ thực tế: máy chủ hai socket
+## 21. Practical Example: A Dual-Socket Server
 
-Giả sử máy chủ có hai socket, mỗi socket 16 core và RAM gắn gần socket tương ứng. Hệ thống có thể biểu diễn thành hai NUMA node:
+Suppose a server has two sockets, each with 16 cores and locally attached RAM. The system can be represented as two NUMA nodes:
 
-| Thành phần | Node 0 | Node 1 | Tổng |
+| Component | Node 0 | Node 1 | Total |
 |---|---:|---:|---:|
-| Core vật lý | 16 | 16 | 32 |
-| RAM local | 128 GiB | 128 GiB | 256 GiB |
+| Physical cores | 16 | 16 | 32 |
+| Local RAM | 128 GiB | 128 GiB | 256 GiB |
 
-Một service có 32 worker thread và dữ liệu 200 GiB. Nếu tất cả trang được khởi tạo bởi một worker ở node 0, phần lớn dữ liệu có thể nằm ở node 0 theo first-touch mặc định. Worker ở node 1 sẽ tạo nhiều remote access.
+A service runs 32 worker threads with 200 GiB of data. If all pages are initialized by one worker on node 0, most data may end up on node 0 under default first-touch. Workers on node 1 will generate heavy remote accesses.
 
-Một thiết kế tốt hơn có thể:
+A better design could:
 
-- Khởi tạo từng vùng dữ liệu bằng thread sẽ xử lý vùng đó.
-- Đặt worker gần node chứa dữ liệu.
-- Chia partition theo NUMA node nếu workload có locality.
-- Dùng interleave nếu tất cả node cùng quét toàn bộ tập dữ liệu và phép đo cho thấy lợi ích.
-- Theo dõi memory bandwidth và remote access để xác định bottleneck.
+- Initialize each data partition using the thread that will process it.
+- Place workers close to the node holding their data.
+- Partition by NUMA node when the workload has locality.
+- Use interleaving if all nodes scan the entire dataset and measurements show a benefit.
+- Monitor memory bandwidth and remote accesses to locate bottlenecks.
 
-Đây là ví dụ minh họa. Cần kiểm tra topology và chính sách thực tế trước khi kết luận số socket tương ứng chính xác hai node.
+This is an illustrative example. Verify real topology and policies rather than assuming socket count always maps 1:1 to two nodes.
 
-## 22. Quan sát topology trên Linux
+## 22. Observing Topology on Linux
 
-Các công cụ sau giúp xác định CPU, socket, core và NUMA node:
+The following tools help inspect CPUs, sockets, cores, and NUMA nodes:
 
 ~~~bash
 lscpu
@@ -424,13 +424,13 @@ lscpu -e=CPU,CORE,SOCKET,NODE,ONLINE
 numactl --hardware
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- lscpu tóm tắt kiến trúc CPU mà kernel nhìn thấy.
-- lscpu -e hiển thị từng logical CPU và quan hệ core/socket/node nếu các cột được hỗ trợ.
-- numactl --hardware liệt kê node, CPU thuộc node và dung lượng bộ nhớ theo node.
+- `lscpu` summarizes CPU architecture as seen by the kernel.
+- `lscpu -e` shows each logical CPU and its core/socket/node relationships if supported.
+- `numactl --hardware` lists nodes, CPUs per node, and memory capacity per node.
 
-Có thể xem trực tiếp sysfs:
+You can also inspect sysfs directly:
 
 ~~~bash
 cat /sys/devices/system/node/node0/cpulist
@@ -439,11 +439,11 @@ cat /sys/devices/system/node/node1/cpulist
 cat /sys/devices/system/node/online
 ~~~
 
-Tên node và số lượng node phụ thuộc máy. Không giả định mọi hệ thống đều có node0 và node1; hãy liệt kê các thư mục node có thật trước khi chạy lệnh.
+Node names and counts depend on the machine. Do not assume every machine has `node0` and `node1`; list actual node directories before running commands.
 
-## 23. Theo dõi placement và affinity
+## 23. Monitoring Placement and Affinity
 
-Một số lệnh hữu ích:
+Useful commands:
 
 ~~~bash
 numactl --show
@@ -453,36 +453,36 @@ numastat -p PID
 taskset -cp PID
 ~~~
 
-- numactl --show hiển thị policy NUMA hiện hành của process.
-- numastat hiển thị các bộ đếm hoạt động cấp phát NUMA ở mức hệ thống; đây không phải bộ đếm trực tiếp cho từng lần load/store remote.
-- numastat -p PID hiển thị lượng bộ nhớ của process theo node nếu kernel cung cấp.
-- taskset -cp PID cho biết CPU affinity của process/thread theo PID được chọn.
-- /proc/PID/numa_maps cho biết placement theo từng memory mapping trên Linux.
+- `numactl --show` displays the current process's active NUMA policy.
+- `numastat` displays system-wide NUMA allocation counters; it is not a direct counter of individual remote loads/stores.
+- `numastat -p PID` shows per-node memory usage for a process if provided by the kernel.
+- `taskset -cp PID` shows CPU affinity of the selected process/thread PID.
+- `/proc/PID/numa_maps` shows placement per memory mapping on Linux.
 
-Các số liệu này cần được đọc cùng nhau. Một process có nhiều trang ở node0 chưa chắc sai nếu thread chủ yếu chạy node0. Cần so sánh vị trí CPU, placement bộ nhớ, remote access và workload thực tế.
+Read these metrics together. A process having many pages on `node0` is not wrong if its threads mainly run on `node0`. Compare CPU placement, memory placement, remote accesses, and actual workload behavior.
 
-## 24. Điều khiển placement bằng numactl
+## 24. Controlling Placement with numactl
 
-numactl có thể áp dụng CPU binding và memory policy cho một tiến trình:
+`numactl` can apply CPU binding and memory policies to a process:
 
 ~~~bash
-# Chạy trên CPU thuộc node 0 và ưu tiên cấp RAM từ node 0
+# Run on CPUs of node 0 and bind RAM allocations to node 0
 numactl --cpunodebind=0 --membind=0 ./program
 
-# Chạy trên node 0 và ưu tiên node 0 cho cấp phát
+# Run on node 0 and prefer node 0 for allocations
 numactl --cpunodebind=0 --preferred=0 ./program
 
-# Cho phép CPU trên node 0 và 1, phân bố trang qua cả hai node
+# Allow CPUs on nodes 0 and 1, interleave pages across both nodes
 numactl --cpunodebind=0,1 --interleave=0,1 ./program
 ~~~
 
-Các ví dụ giả định máy có node 0 và node 1, đồng thời numactl được cài đặt. --membind chặt hơn --preferred: nếu node được bind không đủ bộ nhớ, cấp phát có thể thất bại thay vì tự do dùng node khác. Interleave phân bố trang theo node được chỉ định; nó không tự bảo đảm thread truy cập local.
+Examples assume the machine has nodes 0 and 1 and `numactl` is installed. `--membind` is stricter than `--preferred`: if a bound node lacks free memory, allocation may fail instead of falling back to another node. Interleave distributes pages across specified nodes; it does not by itself ensure threads access memory locally.
 
-Không dùng lệnh bind trên máy sản xuất khi chưa hiểu tác động lên RAM và workload. Thử trong môi trường lab hoặc với một tiến trình benchmark riêng.
+Do not apply binding commands in production without understanding RAM and workload effects. Test in a lab environment or with an isolated benchmark process.
 
-## 25. Ví dụ first-touch với OpenMP
+## 25. First-Touch Example with OpenMP
 
-Chương trình sau cấp phát một mảng lớn, khởi tạo song song và tính tổng song song. Trên Linux với policy mặc định, các thread ghi trang lần đầu có thể ảnh hưởng node chứa trang đó. Phân bố thực tế còn phụ thuộc OpenMP runtime, CPU affinity, memory policy và automatic NUMA balancing.
+The following program allocates a large array, initializes it in parallel, and computes a parallel sum. On Linux with default policy, whichever threads first write to pages can influence which nodes hold those pages. Actual placement also depends on the OpenMP runtime, CPU affinity, memory policy, and automatic NUMA balancing.
 
 ~~~c
 #include <omp.h>
@@ -504,13 +504,13 @@ int main(void) {
         return 1;
     }
 
-    /* First-touch: các thread khởi tạo những phần tử được chia cho mình. */
+    /* First-touch: threads initialize the elements assigned to them. */
     #pragma omp parallel for schedule(static)
     for (size_t i = 0; i < n; i++) {
         values[i] = (double)i * 0.5;
     }
 
-    /* Chi bat pause khi can quan sat placement trong lab. */
+    /* Enable pause only when inspecting placement in a lab. */
     if (getenv("NUMA_LAB_PAUSE") != NULL)
         sleep(10);
 
@@ -526,15 +526,15 @@ int main(void) {
 }
 ~~~
 
-Biên dịch, sau đó mở hai terminal để quan sát placement:
+Compile, then open two terminals to observe placement:
 
 ~~~bash
 gcc -O2 -Wall -Wextra -fopenmp numa_first_touch.c -o numa_first_touch
-# Terminal A: giữ process 10 giây sau khi khởi tạo trang
+# Terminal A: hold process for 10 seconds after page initialization
 NUMA_LAB_PAUSE=1 OMP_NUM_THREADS=16 OMP_PLACES=cores OMP_PROC_BIND=spread ./numa_first_touch
 ~~~
 
-Trong terminal B, lấy PID đang chạy rồi xem phân bố trang:
+In Terminal B, retrieve the running PID and inspect page distribution:
 
 ~~~bash
 pgrep -n numa_first_touch
@@ -542,73 +542,73 @@ numastat -p PID
 cat /proc/PID/numa_maps
 ~~~
 
-Thay PID bằng kết quả của lệnh pgrep. Không bật NUMA_LAB_PAUSE khi đo thời gian benchmark. OMP_PROC_BIND=spread yêu cầu runtime phân bố thread qua các place có sẵn; không bảo đảm place map đúng một thread cho mỗi NUMA node. Hãy kiểm tra topology và affinity thay vì suy đoán.
+Replace `PID` with the `pgrep` output. Disable `NUMA_LAB_PAUSE` when timing benchmarks. `OMP_PROC_BIND=spread` asks the runtime to spread threads across available places; it does not guarantee places map 1:1 to NUMA nodes. Check topology and affinity rather than guessing.
 
-## 26. NUMA trong môi trường ảo hóa
+## 26. NUMA in Virtualized Environments
 
-Máy ảo có thể được cấp một topology vCPU và vNUMA để guest OS nhìn thấy nhiều node. Hypervisor ánh xạ vCPU và trang RAM của guest lên CPU vật lý và node vật lý.
+Virtual machines can be exposed a vCPU and vNUMA topology so the guest OS sees multiple nodes. The hypervisor maps vCPUs and guest RAM pages onto physical CPUs and physical nodes.
 
-Nếu topology guest không khớp với host:
+If guest topology mismatches the host:
 
-- Guest có thể nghĩ RAM là local nhưng hypervisor đặt trang ở node xa.
-- vCPU có thể bị scheduler di chuyển giữa các node host.
-- Guest NUMA policy có thể không phản ánh chính xác placement vật lý.
-- Overcommit CPU/RAM có thể tạo thêm contention.
+- The guest may assume RAM is local while the hypervisor places pages on a remote node.
+- vCPUs may be migrated across host nodes by the scheduler.
+- Guest NUMA policies may not reflect physical placement accurately.
+- CPU/RAM overcommit can create extra contention.
 
-Khi chạy workload NUMA-sensitive trong VM, cần xem cả topology guest lẫn cấu hình host/hypervisor. Pin vCPU hoặc cấu hình vNUMA không đúng có thể làm locality xấu hơn.
+When running NUMA-sensitive workloads in a VM, inspect both guest topology and host/hypervisor configuration. Improper vCPU pinning or vNUMA configuration can worsen locality.
 
-## 27. Chọn kiến trúc và cách lập trình theo workload
+## 27. Choosing Architecture and Programming Style by Workload
 
-| Workload | Điều cần quan tâm |
+| Workload | What to focus on |
 |---|---|
-| Một tác vụ tuần tự, latency thấp | Hiệu năng một core, cache và clock behavior |
-| Nhiều request độc lập | Số core, SMT, scheduler và contention |
-| Tính toán song song lớn | Khả năng chia việc, memory bandwidth, synchronization |
-| Database in-memory lớn | NUMA placement, locality, remote access và allocator |
-| Phân tích mảng lớn | First-touch, interleave, cache locality và bandwidth |
-| Nhiều process trao đổi message | IPC/network, CPU affinity và chi phí copy |
-| Workload đa socket | NUMA-aware scheduling và partition theo node |
+| Single sequential, low-latency task | Single-core performance, caches, and clock behavior |
+| Many independent requests | Core count, SMT, scheduler, and contention |
+| Large parallel computation | Work partitioning, memory bandwidth, synchronization |
+| Large in-memory database | NUMA placement, locality, remote accesses, and allocator |
+| Large array analytics | First-touch, interleave, cache locality, and bandwidth |
+| Multi-process message passing | IPC/network, CPU affinity, and copy overhead |
+| Multi-socket workloads | NUMA-aware scheduling and per-node partitioning |
 
-Không có lựa chọn “nhiều core luôn tốt hơn” cho mọi bài toán. Một workload tuần tự có thể hưởng lợi từ core nhanh hơn; một workload song song có thể cần nhiều core; một workload memory-bound có thể bị giới hạn bởi RAM trước khi dùng hết core.
+There is no universal "more cores is always better" rule for every problem. A sequential workload may benefit from a faster core; a parallel workload may need more cores; a memory-bound workload may hit RAM limits before saturating cores.
 
-## 28. Quy trình phân tích một hệ thống NUMA
+## 28. Workflow for Analyzing a NUMA System
 
-Khi điều tra hiệu năng:
+When investigating performance:
 
-1. Xác định số package/socket, core vật lý, logical CPU và NUMA node.
-2. Xem node nào có CPU và dung lượng RAM nào.
-3. Đo CPU affinity và vị trí chạy thực tế của thread.
-4. Xem phân bố trang bộ nhớ theo node.
-5. Đo throughput, latency, CPU utilization và memory bandwidth.
-6. Xác định workload compute-bound, memory-bound hay synchronization-bound.
-7. Thử first-touch, binding, preferred hoặc interleave trên bản benchmark.
-8. So sánh với cấu hình mặc định bằng cùng đầu vào và số lần chạy.
-9. Kiểm tra cả p95/p99 latency, không chỉ throughput trung bình.
-10. Chỉ triển khai policy cố định khi kết quả ổn định qua các điều kiện tải đại diện.
+1. Identify socket/package count, physical cores, logical CPUs, and NUMA nodes.
+2. Check which nodes have which CPUs and RAM capacities.
+3. Measure CPU affinity and where threads actually execute.
+4. Inspect memory page distribution across nodes.
+5. Measure throughput, latency, CPU utilization, and memory bandwidth.
+6. Determine whether the workload is compute-bound, memory-bound, or synchronization-bound.
+7. Test first-touch, binding, preferred, or interleave on benchmarks.
+8. Compare against the default configuration using identical inputs and run counts.
+9. Check p95/p99 tail latency, not just average throughput.
+10. Deploy fixed policies only after results stabilize across representative load conditions.
 
-Không kết luận remote access là nguyên nhân chỉ từ một con số numastat. Cần kết hợp placement, CPU topology, counters và benchmark để tìm quan hệ nhân quả.
+Do not conclude remote access is the root cause from a single `numastat` number. Combine placement, CPU topology, counters, and benchmarks to establish causality.
 
-## 29. Những nhầm lẫn thường gặp
+## 29. Common Misconceptions
 
-1. **Một socket bằng một core:** socket chứa package, package có thể có nhiều core.
-2. **Logical CPU bằng core vật lý:** SMT có thể tạo nhiều logical CPU trên một core.
-3. **Đa lõi luôn nhanh gấp số core:** phần tuần tự và tranh chấp tài nguyên giới hạn speedup.
-4. **Máy nhiều socket luôn là UMA:** nhiều hệ nhiều socket là NUMA/ccNUMA.
-5. **NUMA là bộ nhớ riêng biệt như cluster:** NUMA vẫn cung cấp mô hình shared-memory.
-6. **Mọi NUMA node tương ứng một socket:** topology có thể chia một socket thành nhiều node.
-7. **Remote memory không truy cập được:** remote access hợp lệ nhưng thường có chi phí cao hơn.
-8. **Cache coherence bảo đảm chương trình không có race:** coherence không thay thế synchronization và memory-ordering rules.
-9. **First-touch luôn quyết định placement cuối cùng:** memory policy, balancing và áp lực tài nguyên có thể thay đổi kết quả.
-10. **Pin thread luôn tăng tốc:** affinity sai có thể làm mất cân bằng tải.
-11. **Interleave luôn tốt nhất:** nó có thể tăng băng thông tổng nhưng làm tăng remote access cho workload có locality.
-12. **Số logical CPU là đủ để đánh giá máy:** cần xem socket, core, SMT, node và memory topology.
-13. **Máy ảo thấy NUMA giống host:** vNUMA và placement host có thể khác nhau.
+1. **One socket equals one core:** a socket holds a package, and a package can have many cores.
+2. **Logical CPUs equal physical cores:** SMT can expose multiple logical CPUs per core.
+3. **Multi-core is always faster by a factor of core count:** sequential sections and resource contention limit speedup.
+4. **Multi-socket machines are always UMA:** many multi-socket systems are NUMA/ccNUMA.
+5. **NUMA is isolated memory like a cluster:** NUMA still provides a shared-memory programming model.
+6. **Every NUMA node corresponds to one socket:** topologies can split one socket into multiple nodes.
+7. **Remote memory is inaccessible:** remote accesses are valid, just typically costlier.
+8. **Cache coherence guarantees race-free programs:** coherence does not replace synchronization and memory-ordering rules.
+9. **First-touch always determines final placement:** memory policies, balancing, and memory pressure can alter outcomes.
+10. **Pinning threads always speeds things up:** bad affinity can create load imbalance.
+11. **Interleave is always best:** it can increase aggregate bandwidth while increasing remote accesses for workloads with locality.
+12. **Logical CPU count alone is enough to evaluate a machine:** consider sockets, cores, SMT, nodes, and memory topology.
+13. **VMs see NUMA identically to the host:** vNUMA and host placement can differ.
 
-## 30. Bài thực hành
+## 30. Hands-On Lab
 
-Thực hiện trên một máy Linux có hỗ trợ NUMA. Nếu máy chỉ có một node, vẫn có thể hoàn thành phần khảo sát topology và giải thích giới hạn của môi trường.
+Run on a Linux machine with NUMA support. If the machine has only one node, you can still complete the topology survey and explain the environment's constraints.
 
-### Khảo sát topology
+### Topology Survey
 
 ~~~bash
 lscpu
@@ -616,18 +616,18 @@ lscpu -e=CPU,CORE,SOCKET,NODE,ONLINE
 numactl --hardware
 ~~~
 
-Ghi lại:
+Record:
 
-- Số socket.
-- Số core mỗi socket nếu topology cung cấp.
-- Số logical CPU.
-- Số NUMA node.
-- Dung lượng RAM mỗi node.
-- CPU list thuộc mỗi node.
+- Number of sockets.
+- Cores per socket if reported by topology.
+- Number of logical CPUs.
+- Number of NUMA nodes.
+- RAM capacity per node.
+- CPU list belonging to each node.
 
-### Quan sát placement
+### Observing Placement
 
-Chạy chương trình OpenMP ở mục 25. So sánh ba cách chạy nếu máy có ít nhất hai NUMA node:
+Run the OpenMP program from section 25. Compare three runs if the machine has at least two NUMA nodes:
 
 ~~~bash
 ./numa_first_touch
@@ -635,23 +635,23 @@ numactl --cpunodebind=0 --membind=0 ./numa_first_touch
 numactl --cpunodebind=0,1 --interleave=0,1 ./numa_first_touch
 ~~~
 
-Quan sát thời gian, CPU utilization và numastat -p trong lúc tiến trình chạy. Nếu chương trình kết thúc quá nhanh, tăng kích thước dữ liệu hoặc thêm thời gian chờ chỉ trong bản lab. Không so sánh các lần chạy với số thread hoặc đầu vào khác nhau.
+Observe execution time, CPU utilization, and `numastat -p` while the process runs. If the program finishes too quickly, increase data size or enable the pause only in the lab run. Never compare runs with different thread counts or inputs.
 
-### Câu hỏi phân tích
+### Analysis Questions
 
-1. Vì sao máy có 32 logical CPU chưa chắc có 32 core vật lý?
-2. Một thread ở node 0 đọc trang nằm ở node 1 phải đi qua thành phần nào?
-3. Vì sao khởi tạo toàn bộ mảng trên một thread có thể làm các thread khác truy cập remote?
-4. Khi nào interleave có thể tốt hơn first-touch local?
-5. Tại sao tăng số core không giúp nhiều nếu workload đã bão hòa memory bandwidth?
-6. False sharing khác data race như thế nào?
-7. CPU affinity có thể cải thiện locality nhưng cũng gây bất lợi trong trường hợp nào?
-8. Vì sao topology vNUMA trong guest cần được đối chiếu với host?
+1. Why does a machine with 32 logical CPUs not necessarily have 32 physical cores?
+2. What components must a thread on node 0 traverse when reading a page located on node 1?
+3. Why can initializing an entire array on a single thread cause other threads to make remote accesses?
+4. When can interleave outperform local first-touch?
+5. Why does adding cores help little if the workload has already saturated memory bandwidth?
+6. How does false sharing differ from a data race?
+7. In what cases can CPU affinity improve locality yet also hurt performance?
+8. Why must guest vNUMA topology be checked against the host?
 
-## 31. Ghi nhớ
+## 31. Key Takeaways
 
-Máy đơn lõi có một core thực thi; máy đa lõi có nhiều core, thường trong một package; hệ đa bộ xử lý có nhiều processor/package cùng hoạt động. SMT tạo nhiều logical CPU context trên một core và không tương đương thêm core vật lý. SMP mô tả mô hình nhiều processor cùng chia sẻ bộ nhớ; UMA và NUMA mô tả đặc tính truy cập bộ nhớ theo vị trí.
+Single-core machines have one execution core; multi-core machines have multiple cores, typically in one package; multiprocessor systems have multiple processors/packages operating together. SMT creates multiple logical CPU contexts on one core and is not equivalent to adding physical cores. SMP describes multiple processors sharing memory; UMA and NUMA describe memory-access characteristics by location.
 
-Trong NUMA, mỗi node có CPU và RAM local; truy cập remote qua interconnect thường có độ trễ cao hơn và có thể tranh chấp băng thông. ccNUMA phối hợp cache coherence giữa các node nhưng ứng dụng vẫn cần đồng bộ đúng. Scheduler, CPU affinity, first-touch và memory policy ảnh hưởng locality; Linux cung cấp lscpu, numactl, numastat và taskset để quan sát, thử nghiệm.
+In NUMA, each node has CPUs and local RAM; remote accesses across the interconnect typically incur higher latency and can contend for bandwidth. ccNUMA coordinates cache coherence across nodes, though applications still need proper synchronization. Schedulers, CPU affinity, first-touch, and memory policies affect locality; Linux provides `lscpu`, `numactl`, `numastat`, and `taskset` for inspection and experimentation.
 
-Hiệu năng đa lõi bị giới hạn bởi phần tuần tự, đồng bộ, cache coherence, memory bandwidth và remote access. **Hãy xác định topology trước, đặt thread gần dữ liệu phù hợp, đo trên workload thực tế rồi mới chọn policy NUMA hoặc pin CPU.**
+Multi-core performance is bounded by sequential fractions, synchronization, cache coherence, memory bandwidth, and remote accesses. **Inspect topology first, place threads near data appropriately, measure on real workloads, and only then choose NUMA policies or CPU pinning.**

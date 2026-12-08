@@ -1,46 +1,46 @@
-# Configuration avoidance và loại bỏ công việc không cần thiết trong Gradle
+# Configuration Avoidance and Eliminating Unnecessary Work in Gradle
 
-## 1. Mục tiêu: build nhanh bằng cách không làm việc không cần làm
+## 1. Goal: Faster Builds by Not Doing Work You Don't Need
 
-Một Gradle build có hàng trăm tasks không nhất thiết phải chậm. Vấn đề thường không nằm ở **số task được định nghĩa**, mà ở số task bị **tạo và cấu hình quá sớm**, việc **resolve dependencies** hoặc chạy I/O không cần thiết, và các **task actions** đáng lẽ được bỏ qua nhờ up-to-date checking.
+A Gradle build with hundreds of tasks does not have to be slow. The problem is rarely **how many tasks are defined**, but rather how many tasks are **created and configured prematurely**, unnecessary **dependency resolution** or I/O, and **task actions** that should have been skipped via up-to-date checking.
 
-Ví dụ: developer chỉ muốn xem `./gradlew help`, nhưng build script lại:
+For instance, a developer only wants to run `./gradlew help`, yet the build script:
 
-- Tạo và cấu hình 300 custom tasks ngay lập tức.
-- Quét mọi thư mục source của tất cả modules.
-- Resolve toàn bộ `runtimeClasspath` để in tên JARs.
-- Đọc một JSON config lớn dù không có task nào cần nó.
-- Gọi HTTP để tra version mới, kể cả khi chỉ chạy `clean`.
-- Tự cấu hình mọi `Test`, `Javadoc`, `Jar` thông qua API eager.
-- Chạy cả integration tests, packaging và publishing khi developer chỉ muốn compile.
+- Creates and configures 300 custom tasks immediately.
+- Scans every source directory across all modules.
+- Resolves the entire `runtimeClasspath` just to print JAR names.
+- Reads a large JSON config even though no task needs it.
+- Makes an HTTP request to check for a new version, even when only running `clean`.
+- Configures every `Test`, `Javadoc`, and `Jar` task via eager APIs.
+- Runs integration tests, packaging, and publishing when the developer only wants to compile.
 
-Đó là **công việc không cần thiết** mà Gradle có cơ chế tránh được, nếu build logic được thiết kế đúng.
+That is **unnecessary work** that Gradle provides mechanisms to avoid, provided build logic is designed properly.
 
-Bài học này tập trung hai lớp:
+This lesson focuses on two layers:
 
-1. **Configuration avoidance:** không hiện thực hóa/cấu hình một task cho đến khi task đó thực sự cần thiết để lập execution graph.
-2. **Work avoidance:** không thực thi việc không cần thiết nhờ task graph chính xác, inputs/outputs, `UP-TO-DATE`, `NO-SOURCE`, build cache, selective task invocation và configuration cache.
+1. **Configuration avoidance:** do not instantiate/configure a task until it is actually required for the execution graph.
+2. **Work avoidance:** avoid executing unnecessary work through an accurate task graph, declared inputs/outputs, `UP-TO-DATE`, `NO-SOURCE`, build cache, selective task invocation, and configuration cache.
 
-Bài sẽ giải thích các API như `tasks.register`, `TaskProvider`, `tasks.named`, `configureEach`; cách tránh `tasks.create`, `getByName` và `all { }`; đồng thời đưa ra **demo độc lập Gradle Kotlin DSL + Java 17** và cách đọc logs để kiểm chứng.
+We will cover APIs such as `tasks.register`, `TaskProvider`, `tasks.named`, and `configureEach`; how to avoid `tasks.create`, `getByName`, and `all { }`; and walk through a **standalone Gradle Kotlin DSL + Java 17 demo** along with how to verify behavior from logs.
 
-Sau khi học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **task registration**, **task realization/configuration** và **task execution**.
-- Giải thích tại sao `register` chưa đủ nếu code khác gọi `get()` hoặc `all { }`.
-- Dùng `TaskProvider` để nối task dependencies và output Providers mà không ép cấu hình sớm.
-- Cấu hình tasks hiện có bằng `named`/`configureEach` theo cách lazy.
-- Tránh resolve dependencies, đọc files hoặc gọi HTTP trong configuration phase.
-- Phân biệt `onlyIf`, `enabled=false`, `NO-SOURCE` và việc không đưa task vào task graph.
-- Thiết kế inputs/outputs để Gradle tự bỏ qua công việc lặp lại.
-- Đo hiệu năng đúng: tách configuration time, task execution time, up-to-date/cache outcomes.
-- Nêu khi nào configuration cache, build cache, configuration-on-demand, compile avoidance và parallelism hữu ích.
-- Kiểm bằng một baseline và thay đúng một biến, thay vì tuyên bố nhanh hơn bằng cảm giác.
+- Distinguish **task registration**, **task realization/configuration**, and **task execution**.
+- Explain why `register` alone is not enough if other code calls `get()` or `all { }`.
+- Use `TaskProvider` to wire task dependencies and output Providers without forcing eager configuration.
+- Configure existing tasks lazily with `named`/`configureEach`.
+- Avoid resolving dependencies, reading files, or making HTTP calls during the configuration phase.
+- Distinguish `onlyIf`, `enabled=false`, `NO-SOURCE`, and excluding a task from the task graph.
+- Model inputs/outputs so Gradle automatically skips repeated work.
+- Measure performance properly: separate configuration time, task execution time, and up-to-date/cache outcomes.
+- State when configuration cache, build cache, configuration-on-demand, compile avoidance, and parallelism help.
+- Verify with a baseline and single-variable changes rather than claiming speedups by intuition.
 
-**Nguyên tắc:** đừng tối ưu bằng cách “tắt đại tasks quan trọng”; hãy tạo **task graph đúng, values lazy và inputs/outputs đầy đủ**, để Gradle có thể bỏ qua công việc mà **không bỏ mất kết quả cần có**.
+**Principle:** do not optimize by “blindly disabling important tasks”; build an **accurate task graph, lazy values, and complete inputs/outputs** so Gradle can skip work **without dropping required results**.
 
-## 2. Ba pha Gradle và bốn vị trí có thể tiết kiệm công việc
+## 2. Three Gradle Phases and Four Places to Save Work
 
-Gradle có ba pha chính:
+Gradle has three main phases:
 
 ```text
 Initialization
@@ -65,65 +65,65 @@ Execution phase
 Results / artifacts / reports
 ```
 
-Trong một build lớn, có **ít nhất bốn câu hỏi hiệu năng độc lập**:
+In a large build, there are **at least four independent performance questions**:
 
-| Câu hỏi | Cơ chế phù hợp | Một dấu hiệu |
+| Question | Appropriate mechanism | Typical indicator |
 | --- | --- | --- |
-| Có cần **cấu hình task này** không? | Configuration avoidance | Task không liên quan không bị realize |
-| Có cần **cấu hình build này lại** không? | Configuration cache | Reused configuration cache entry |
-| Task đã được chọn có cần **thực thi action** không? | Up-to-date checking, `NO-SOURCE`, `onlyIf` | `UP-TO-DATE`, `NO-SOURCE`, `SKIPPED` |
-| Output task có thể lấy từ kết quả trước không? | Build cache | `FROM-CACHE` |
+| Does this task need to be **configured**? | Configuration avoidance | Unrelated tasks are not realized |
+| Does this build need to be **configured again**? | Configuration cache | Reused configuration cache entry |
+| Does a selected task need to **execute its action**? | Up-to-date checking, `NO-SOURCE`, `onlyIf` | `UP-TO-DATE`, `NO-SOURCE`, `SKIPPED` |
+| Can the task output come from a previous build? | Build cache | `FROM-CACHE` |
 
-**Không đánh đồng:**
+**Do not conflate:**
 
-- Một task được **registered** chưa chắc đã được **realized**.
-- Một task được **realized/configured** chưa chắc **executed**.
-- Một task **không executed** có thể do `UP-TO-DATE`, `FROM-CACHE`, `NO-SOURCE` hoặc `SKIPPED` — các ý nghĩa khác nhau.
-- Một task **không có trong graph** không phải là task `SKIPPED`. Nó đơn giản không được yêu cầu, hoặc không có dependency nào kéo nó vào graph.
-- Configuration cache tái sử dụng **configured graph**, không phải binary artifacts của build cache.
-- `--parallel` có thể giảm elapsed time nhưng không phải cơ chế **loại bỏ việc**, vì cùng số lượng work có thể chạy đồng thời.
+- A **registered** task is not necessarily **realized**.
+- A **realized/configured** task is not necessarily **executed**.
+- A task that **did not execute** could be `UP-TO-DATE`, `FROM-CACHE`, `NO-SOURCE`, or `SKIPPED` — each has a distinct meaning.
+- A task **not in the graph** is not a `SKIPPED` task. It simply was not requested, nor pulled in by any dependency.
+- The configuration cache reuses the **configured graph**, not the binary artifacts of the build cache.
+- `--parallel` can lower elapsed time, but it is not a **work elimination** mechanism, since the same amount of work runs concurrently.
 
-Một build tối ưu vẫn phải đúng thứ tự và hợp đồng của tasks: bỏ `test` để nhanh có thể giảm thời gian, nhưng không phải tối ưu đúng nếu gate của CI yêu cầu tests.
+An optimized build must still preserve task ordering and contracts: skipping `test` may cut runtime, but it is not a valid optimization if CI gates require tests.
 
-## 3. Đăng ký task khác với tạo task
+## 3. Registering vs. Creating a Task
 
-Với Gradle Kotlin DSL, so sánh:
+In Gradle Kotlin DSL, compare:
 
 ```kotlin
-// Eager: task được tạo/cấu hình ngay khi DSL đến dòng này.
+// Eager: the task is created/configured immediately when DSL reaches this line.
 tasks.create("generateDocs") {
     group = "documentation"
-    // Configuration action chạy ngay trong configuration phase.
+    // Configuration action runs immediately during the configuration phase.
 }
 ```
 
 ```kotlin
-// Lazy: tạo registration và cấu hình sau khi task cần được realized.
+// Lazy: creates a registration and configures only when the task needs realization.
 val docsTask = tasks.register("generateDocs") {
     group = "documentation"
-    // Configuration action chỉ chạy khi Gradle cần task instance.
+    // Configuration action runs only when Gradle needs the task instance.
 }
 ```
 
-`tasks.register` trả về **`TaskProvider<Task>`**, chứ chưa trả về instance `Task`. Gradle biết task name/type và có thể tham chiếu provider trong task relationships nhưng chưa phải trả toàn bộ chi phí instantiate/configure.
+`tasks.register` returns a **`TaskProvider<Task>`**, not the `Task` instance itself. Gradle knows the task name and type and can reference the provider in task relationships without paying the full cost of instantiating/configuring it upfront.
 
-**Quan sát quan trọng:** lệnh `./gradlew help` thường không cần custom `generateDocs`. Nếu task được register lazily và không có code nào ép realize, configuration action của nó không chạy. Nhưng nếu dùng `create`, action sẽ chạy dù chỉ gọi `help`.
+**Key observation:** `./gradlew help` normally does not need a custom `generateDocs` task. If the task is registered lazily and nothing forces realization, its configuration action does not run. With `create`, the action runs even for `help`.
 
-Task **được register** không có nghĩa code trong `tasks.register("...") { ... }` không bao giờ chạy. Nó sẽ chạy khi task cần cho graph, khi một API eager yêu cầu instance, hoặc khi task bị realized bởi logic khác.
+A task being **registered** does not mean code inside `tasks.register("...") { ... }` never runs. It runs when the task is needed in the graph, when an eager API requests the instance, or when another piece of logic forces realization.
 
-### 3.1. Registration, realization, execution là ba sự kiện
+### 3.1. Registration, realization, and execution are three distinct events
 
 ```text
 BUILD SCRIPT:
 tasks.register("generateDocs") { configAction }
        |
-       | registration, không gọi configAction ngay
+       | registration, does not call configAction immediately
        v
 TaskProvider<...>
        |
-       +--- ./gradlew help ----------> chưa cần task instance
+       +--- ./gradlew help ----------> task instance not needed
        |
-       +--- ./gradlew generateDocs --> realize task, chạy configAction
+       +--- ./gradlew generateDocs --> realize task, run configAction
                                            |
                                            v
                                       execution graph
@@ -132,48 +132,48 @@ TaskProvider<...>
                                       doLast / @TaskAction
 ```
 
-Với một task có action và output, sau khi đã được realized vẫn có thể `UP-TO-DATE` và **không thực thi** action ở lần 2. Log `CONFIGURE ...` nằm ở configuration phase; log `EXECUTE ...` nằm trong task action. Bài demo sẽ in hai loại log khác nhau để thấy ranh giới này.
+For a task with an action and output, even after being realized it can still be `UP-TO-DATE` and **skip executing** its action on the second run. `CONFIGURE ...` logs occur during configuration; `EXECUTE ...` logs occur inside the task action. Our demo prints both types of logs to make this boundary visible.
 
-### 3.2. Gradle có thể realize task ngay cả khi cuối cùng task không làm việc
+### 3.2. Gradle may realize a task even if it ends up doing no work
 
-Task được kéo vào graph (do CLI gọi trực tiếp hoặc dependency) thường phải được realize/configure để Gradle biết inputs, outputs, predicates và task relationships. Sau đó task có thể kết thúc `NO-SOURCE` hoặc `UP-TO-DATE`.
+A task pulled into the graph (requested directly via CLI or as a dependency) usually must be realized/configured so Gradle knows its inputs, outputs, predicates, and task relationships. Afterward, the task can still finish as `NO-SOURCE` or `UP-TO-DATE`.
 
-Vì vậy **configuration avoidance không có nghĩa các tasks trong graph không bao giờ cần configuration**. Nó giúp tránh chi phí cho **tasks không cần trong invocation hiện tại**.
+Thus **configuration avoidance does not mean tasks in the graph never need configuration**. It avoids the cost for **tasks not needed in the current invocation**.
 
-## 4. Bảng API: lazy nên dùng và eager cần tránh
+## 4. API Reference: Lazy APIs to Use vs. Eager APIs to Avoid
 
-| Mục đích | API lazy nên dùng | API eager hoặc dễ làm hỏng avoidance |
+| Purpose | Lazy API to use | Eager API or avoidance-breaking pattern |
 | --- | --- | --- |
-| Thêm task | `tasks.register("name")` | `tasks.create("name")`, task shorthand |
-| Thêm task với type | `tasks.register<MyTask>("name")` | `tasks.create("name", MyTask::class.java)` |
-| Cấu hình task theo tên | `tasks.named("test").configure { ... }` | `tasks.getByName("test").apply { ... }` |
-| Cấu hình mọi task của một type | `tasks.withType<Test>().configureEach { ... }` | `tasks.withType<Test>().all { ... }` |
-| Cấu hình mọi task khi cần | `tasks.configureEach { ... }` | `tasks.all { ... }` |
-| Tham chiếu task trong graph | `TaskProvider` | `tasks.named("x").get()` trong configuration |
-| Nối outputs giữa tasks | `taskProvider.flatMap { it.outputFile }` | Hardcode file path rồi gọi `taskProvider.get()` |
-| Tạo derived value | `provider.map { ... }` | `provider.get()` ngay trong `apply()`/build script |
-| Cấu hình configuration theo tên | `configurations.named("runtimeClasspath")` | `configurations.getByName("runtimeClasspath")` khi không cần instance |
-| Cấu hình nhiều configurations | `configurations.configureEach { ... }` | `configurations.all { ... }` |
+| Add a task | `tasks.register("name")` | `tasks.create("name")`, task shorthand |
+| Add a typed task | `tasks.register<MyTask>("name")` | `tasks.create("name", MyTask::class.java)` |
+| Configure a task by name | `tasks.named("test").configure { ... }` | `tasks.getByName("test").apply { ... }` |
+| Configure all tasks of a type | `tasks.withType<Test>().configureEach { ... }` | `tasks.withType<Test>().all { ... }` |
+| Configure all tasks as needed | `tasks.configureEach { ... }` | `tasks.all { ... }` |
+| Reference a task in the graph | `TaskProvider` | `tasks.named("x").get()` during configuration |
+| Wire outputs between tasks | `taskProvider.flatMap { it.outputFile }` | Hardcode file path and call `taskProvider.get()` |
+| Create a derived value | `provider.map { ... }` | `provider.get()` directly inside `apply()`/build script |
+| Configure a configuration by name | `configurations.named("runtimeClasspath")` | `configurations.getByName("runtimeClasspath")` when instance not needed |
+| Configure multiple configurations | `configurations.configureEach { ... }` | `configurations.all { ... }` |
 
-**Lưu ý 1:** `tasks.withType<Test>()` là **một collection view lazy**, nhưng gọi `all { }` hoặc overload `withType(Test::class.java) { ... }` dạng eager có thể realize các tasks hiện có. Cách rõ ràng là `withType<Test>().configureEach { ... }`.
+**Note 1:** `tasks.withType<Test>()` returns a **lazy collection view**, but calling `all { }` or the eager overload `withType(Test::class.java) { ... }` can realize existing tasks. The clearest pattern is `withType<Test>().configureEach { ... }`.
 
-**Lưu ý 2:** `TaskProvider.get()` không bị cấm về cú pháp; nó là API hợp lệ khi thật sự cần instance. Nhưng trong **configuration phase**, gọi nó không cần thiết là nguyên nhân phá lazy task configuration.
+**Note 2:** `TaskProvider.get()` is not syntactically forbidden; it is a valid API when you genuinely need the instance. However, calling it unnecessarily during the **configuration phase** breaks lazy task configuration.
 
-**Lưu ý 3:** các versions/plugins cũ có thể còn APIs không hỗ trợ avoidance. Khi sửa shared build logic nên ưu tiên migrate từng plugin/task có bằng chứng hiệu năng, không viết lại mọi thứ mà thiếu tests.
+**Note 3:** Older versions/plugins may still use APIs that lack avoidance support. When refactoring shared build logic, prioritize migrating plugins/tasks one by one with performance evidence rather than rewriting everything without tests.
 
-## 5. Demo độc lập Java 17 + Gradle Kotlin DSL
+## 5. Standalone Java 17 + Gradle Kotlin DSL Demo
 
-Ta xây một Gradle project có:
+We will build a Gradle project containing:
 
-- Một task tự tạo `generateMessage`, sử dụng managed properties, khai báo inputs/outputs.
-- Một task `messageZip` chỉ cần khi packaging, lấy output của `generateMessage` theo `TaskProvider`.
-- Một Java 17 source file và `runApp` để kiểm compilation/JavaExec.
-- Logs `CONFIGURE ...` và `EXECUTE ...` giúp xác định task bị realized hay thực thi.
-- Không có third-party dependencies, không cần Maven Central.
+- A custom task `generateMessage` using managed properties and declared inputs/outputs.
+- A task `messageZip` needed only for packaging, consuming `generateMessage`'s output via `TaskProvider`.
+- A Java 17 source file and `runApp` to verify compilation/`JavaExec`.
+- `CONFIGURE ...` and `EXECUTE ...` logs to observe whether a task was realized or executed.
+- Zero third-party dependencies; no Maven Central needed.
 
-**Yêu cầu:** JDK 17 và một Gradle Wrapper hỗ trợ Java 17. Nếu bắt đầu từ thư mục trắng và chưa có Wrapper, cần cài Gradle tạm để tạo `gradle wrapper`, rồi dùng Wrapper để lặp lại kết quả. Không coi việc vắng Gradle Wrapper là lỗi của configuration avoidance.
+**Requirements:** JDK 17 and a Gradle Wrapper supporting Java 17. If starting from an empty directory without a Wrapper, temporarily use an installed Gradle to run `gradle wrapper`, then use the Wrapper for reproducible runs. Do not treat a missing Gradle Wrapper as a configuration-avoidance error.
 
-### 5.1. Cấu trúc thư mục
+### 5.1. Directory structure
 
 ```text
 avoidance-lab/
@@ -189,7 +189,7 @@ avoidance-lab/
     └── gradle-wrapper.properties
 ```
 
-Bắt đầu với **một workspace riêng** để không bị IDE, CI, formatting tools hoặc process khác sửa file khi thực nghiệm.
+Start in a **clean dedicated workspace** so IDEs, CI, formatting tools, or other processes do not modify files during experiments.
 
 ### 5.2. `settings.gradle.kts`
 
@@ -203,7 +203,7 @@ rootProject.name = "avoidance-lab"
 hello gradle
 ```
 
-File có thể kết thúc bằng LF hoặc CRLF. Task trong demo dùng `trimEnd('\r', '\n')` để kiểm soát output text, nhưng **file bytes khác vẫn có thể làm task invalidated**. Đó là điều đúng vì Gradle fingerprint file input bytes.
+The file may end with LF or CRLF. The demo task uses `trimEnd('\r', '\n')` to keep output text consistent, though **different file bytes can still invalidate the task**. That is expected because Gradle fingerprints file input bytes.
 
 ### 5.4. File `src/main/java/demo/Main.java`
 
@@ -220,7 +220,7 @@ public final class Main {
 }
 ```
 
-Có thể compile và chạy riêng bằng Java 17 (sau khi tạo output directory):
+You can compile and run it standalone with Java 17 (after creating the output directory):
 
 Linux/macOS:
 
@@ -238,15 +238,15 @@ javac --release 17 -d build\manual-classes src\main\java\demo\Main.java
 java -cp build\manual-classes demo.Main
 ```
 
-Stdout **chính xác của chương trình Java**:
+**Exact stdout of the Java program:**
 
 ```text
 JAVA_17_OK
 ```
 
-Lệnh `javac/java` chứng minh Java source độc lập hợp lệ; nó **không** thay thế kiểm việc Gradle tasks được cấu hình lazy.
+The `javac`/`java` commands prove the standalone Java source is valid; they do **not** verify that Gradle tasks are configured lazily.
 
-### 5.5. Toàn bộ `build.gradle.kts`
+### 5.5. Complete `build.gradle.kts`
 
 ```kotlin
 import java.nio.charset.StandardCharsets
@@ -277,8 +277,8 @@ java {
     }
 }
 
-// Class ở build script dành cho demo. Có thể chuyển sang build-logic
-// nếu dùng chung nhiều modules.
+// Class in the build script for demo purposes. Can be moved to build-logic
+// if shared across multiple modules.
 abstract class GenerateMessageTask : DefaultTask() {
 
     @get:InputFile
@@ -308,7 +308,7 @@ abstract class GenerateMessageTask : DefaultTask() {
     }
 }
 
-// 1) Task cần khi developer yêu cầu tạo file text.
+// 1) Task needed when the developer requests generating the text file.
 val generated = tasks.register<GenerateMessageTask>("generateMessage") {
     group = "build"
     description = "Generate one reproducible text file"
@@ -324,7 +324,7 @@ val generated = tasks.register<GenerateMessageTask>("generateMessage") {
     )
 }
 
-// 2) Task chỉ dành cho packaging; không thêm vào build lifecycle.
+// 2) Task for packaging only; not wired into the build lifecycle.
 tasks.register<Zip>("messageZip") {
     group = "distribution"
     description = "Package generated text only when requested"
@@ -335,13 +335,13 @@ tasks.register<Zip>("messageZip") {
     archiveVersion.set("1.0")
     destinationDirectory.set(layout.buildDirectory.dir("bundles"))
 
-    // Provider nối nguồn output và producer task lazy.
+    // Provider lazily wires the output source and producer task.
     from(generated.flatMap { it.outputText }) {
         into("payload")
     }
 }
 
-// 3) JavaExec chỉ dành cho yêu cầu chạy Java app.
+// 3) JavaExec only for running the Java app.
 tasks.register<JavaExec>("runApp") {
     group = "application"
     description = "Run Java 17 application"
@@ -352,34 +352,34 @@ tasks.register<JavaExec>("runApp") {
     classpath = sourceSets.main.get().runtimeClasspath
 }
 
-// 4) Cấu hình task JavaCompile theo type mà không realize toàn bộ.
+// 4) Configure JavaCompile tasks by type without realizing everything.
 tasks.withType<JavaCompile>().configureEach {
     options.encoding = "UTF-8"
 }
 ```
 
-**Giải thích những chi tiết có ảnh hưởng hiệu năng:**
+**Explanation of details affecting performance:**
 
-1. `plugins { java }` đăng ký nhiều Java-related tasks, nhưng không có lý do tự ép tất cả tasks được realized khi chỉ gọi `help`.
-2. `GenerateMessageTask` dùng `@InputFile`, `@Input` và `@OutputFile`, để Gradle theo dõi trạng thái. Đánh dấu `@InputFile` không tự làm task cacheable; nó hỗ trợ **up-to-date checking**, và build cache đòi thêm khả năng cacheability.
-3. `PathSensitivity.NONE` hợp lý vì output không chứa source filename/path, chỉ đọc nội dung.
-4. `label.convention(providers.gradleProperty(...).orElse("MESSAGE"))` tạo lazy relationship; không gọi `get()` trong configuration block.
-5. `logger.lifecycle("CONFIGURE ...")` nằm trong configuration action của task. Với `tasks.register`, block này **không nhất thiết chạy** trong invocation không cần task.
-6. `logger.lifecycle("EXECUTE ...")` nằm trong `@TaskAction` và chỉ xuất hiện nếu action thực thi.
-7. `generated` là `TaskProvider<GenerateMessageTask>`; biến tham chiếu này **không tự là task instance**.
-8. `generated.flatMap { it.outputText }` mô tả output provider của producer. `Zip.from(...)` dùng nó làm input file; Gradle có thể suy ra task dependency.
-9. `messageZip` **không** được nối vào `assemble` hoặc `build` ở baseline. Developer cần gọi `messageZip` trực tiếp; nhờ vậy `./gradlew compileJava` không phải đóng gói custom ZIP.
-10. `runApp` chỉ được realize khi bạn gọi nó (hoặc có dependency thật tới nó). Nó sử dụng `sourceSets.main.runtimeClasspath`, không resolve một external dependency khi `help`.
-11. `withType<JavaCompile>().configureEach` cài encoding khi JavaCompile task được realized, không ép mọi JavaCompile task configure ngay.
-12. `get()` trong `@TaskAction` là hợp lý vì đây là thời điểm action cần giá trị thực; `get()` tại build configuration để quyết định tasks ngẫu nhiên có thể phá lazy wiring.
-13. Plugin Java đã có `classes`, `jar`, `build`, `check`, `clean`; không cần tự viết lại lifecycle tasks.
-14. Không có `println`, file reads hoặc network calls ở root của script trừ các cấu hình Gradle ngắn.
+1. `plugins { java }` registers many Java-related tasks, with no reason to force all of them to realize when only `help` is invoked.
+2. `GenerateMessageTask` uses `@InputFile`, `@Input`, and `@OutputFile` so Gradle tracks state. Annotating `@InputFile` alone does not make a task cacheable; it enables **up-to-date checking**, while build caching additionally requires cacheability.
+3. `PathSensitivity.NONE` is appropriate because the output does not include the source filename/path, only its contents.
+4. `label.convention(providers.gradleProperty(...).orElse("MESSAGE"))` sets up a lazy relationship; `get()` is not called inside the configuration block.
+5. `logger.lifecycle("CONFIGURE ...")` sits inside the task's configuration action. With `tasks.register`, this block **does not necessarily run** in invocations that do not need the task.
+6. `logger.lifecycle("EXECUTE ...")` sits inside `@TaskAction` and only appears if the action executes.
+7. `generated` is a `TaskProvider<GenerateMessageTask>`; this reference **is not the task instance itself**.
+8. `generated.flatMap { it.outputText }` describes the producer's output provider. `Zip.from(...)` consumes it as an input file; Gradle infers the task dependency automatically.
+9. `messageZip` is **not** wired to `assemble` or `build` in the baseline. Developers invoke `messageZip` directly; thus `./gradlew compileJava` does not spend time packaging a custom ZIP.
+10. `runApp` is realized only when invoked (or depended upon). It uses `sourceSets.main.runtimeClasspath` and does not resolve external dependencies during `help`.
+11. `withType<JavaCompile>().configureEach` configures encoding when a `JavaCompile` task is realized, without forcing every `JavaCompile` task to configure immediately.
+12. Calling `get()` inside `@TaskAction` is proper because that is when the action needs actual values; calling `get()` during build configuration to make arbitrary task decisions can break lazy wiring.
+13. The Java plugin already provides `classes`, `jar`, `build`, `check`, and `clean`; no need to reinvent lifecycle tasks.
+14. There are no `println` calls, file reads, or network requests at the root of the script aside from brief Gradle configurations.
 
-**Quan trọng:** Kotlin DSL có thể tự import các Gradle API phổ biến, nhưng trong ví dụ vẫn ghi imports tường minh cho task annotations/Zip/JavaExec để giảm phụ thuộc vào implicit imports. Không cần thêm `mavenCentral()` vì demo dùng Gradle core plugin và JDK.
+**Important:** Kotlin DSL auto-imports common Gradle APIs, but the example includes explicit imports for task annotations/`Zip`/`JavaExec` to reduce reliance on implicit imports. No `mavenCentral()` is needed because the demo uses Gradle core plugins and the JDK.
 
-## 6. Thực nghiệm 1: `help` không cần custom tasks
+## 6. Experiment 1: `help` Does Not Need Custom Tasks
 
-Trong thư mục `avoidance-lab`, Linux/macOS:
+In the `avoidance-lab` directory, Linux/macOS:
 
 ```bash
 ./gradlew help --no-configuration-cache --console=plain
@@ -391,23 +391,23 @@ PowerShell:
 .\gradlew.bat help --no-configuration-cache --console=plain
 ```
 
-**Kỳ vọng với baseline demo không có plugin khác ép task realization:**
+**Expected behavior with the baseline demo (no other plugins forcing task realization):**
 
-- Có task `:help` được thực thi hoặc nhận outcome phù hợp.
-- **Không xuất hiện** `CONFIGURE generateMessage`.
-- **Không xuất hiện** `CONFIGURE messageZip`.
-- **Không xuất hiện** `CONFIGURE runApp`.
-- **Không xuất hiện** `EXECUTE generateMessage`.
-- Không xuất hiện `build/generated/message.txt` **mới được tạo bởi task**.
-- Không có `messages-1.0.zip` mới được tạo bởi task.
+- `:help` executes or receives an appropriate outcome.
+- `CONFIGURE generateMessage` **does not appear**.
+- `CONFIGURE messageZip` **does not appear**.
+- `CONFIGURE runApp` **does not appear**.
+- `EXECUTE generateMessage` **does not appear**.
+- No new `build/generated/message.txt` **is created by the task**.
+- No new `messages-1.0.zip` is created by the task.
 
-Nếu file output cũ còn trong `build/`, đừng coi nó là bằng chứng `help` vừa tạo file. Dùng một sandbox sạch hoặc quan sát timestamps/task outcomes.
+If an old output file already exists in `build/`, do not treat it as proof that `help` just created it. Use a clean sandbox or inspect timestamps/task outcomes.
 
-**Tại sao dùng `--no-configuration-cache`?** Nếu configuration cache được bật, Gradle có thể bỏ qua hẳn configuration phase trong lượt sau. Để nghiên cứu **task configuration avoidance**, ta tắt configuration cache trước, tránh nhập nhằng lý do không thấy log configuration.
+**Why pass `--no-configuration-cache`?** If the configuration cache is enabled, Gradle can skip the entire configuration phase on subsequent runs. To study **task configuration avoidance**, disable the configuration cache first so you do not confuse why configuration logs are absent.
 
-**Không dùng `./gradlew tasks --all` làm phép đo thay thế `help`.** Task inventory/inspection có thể cần realize hoặc cấu hình thêm tasks để hiển thị chi tiết; đó là một yêu cầu khác. Mục tiêu là quan sát invocation `help` không cần các task của ứng dụng.
+**Do not use `./gradlew tasks --all` as a substitute measurement for `help`.** Task inventory/inspection may realize or configure additional tasks to display details; that is a different request. The goal here is observing a `help` invocation that does not need application tasks.
 
-## 7. Thực nghiệm 2: chỉ yêu cầu `generateMessage`
+## 7. Experiment 2: Requesting Only `generateMessage`
 
 Linux/macOS:
 
@@ -424,7 +424,7 @@ PowerShell:
 Get-Content build\generated\message.txt
 ```
 
-Các dòng được kỳ vọng có trong Gradle logs:
+Expected lines in Gradle logs:
 
 ```text
 CONFIGURE generateMessage
@@ -432,45 +432,45 @@ CONFIGURE generateMessage
 EXECUTE generateMessage
 ```
 
-Đây là **trích đoạn ý nghĩa**, không cam kết thứ tự của các messages không liên quan, không phải toàn bộ console output. Đặc biệt không nên đòi task `compileJava`, `runApp` hoặc `messageZip` chạy cho yêu cầu này.
+This is a **representative excerpt**, not a guarantee on the order of unrelated messages or the full console output. In particular, `compileJava`, `runApp`, or `messageZip` should not run for this request.
 
-Nội dung **chính xác** của `build/generated/message.txt` (một dòng có newline cuối):
+**Exact** contents of `build/generated/message.txt` (single line with trailing newline):
 
 ```text
 MESSAGE:HELLO GRADLE
 ```
 
-**Những điều quan sát được:**
+**What to observe:**
 
-- `generateMessage` đã được realize/configure vì request trực tiếp.
-- Task action đọc đúng file input và property label.
-- Gradle tạo một file output đã được khai báo.
-- Không cần resolve Java dependencies hay compile Main.java.
-- `messageZip` chưa cần thiết nên không bị cấu hình hoặc thực thi.
-- Task config được giữ ngắn, còn file I/O thực sự ở `@TaskAction`.
+- `generateMessage` was realized/configured because it was directly requested.
+- The task action read the input file and label property correctly.
+- Gradle produced the declared output file.
+- No Java dependency resolution or `Main.java` compilation was needed.
+- `messageZip` was not needed, so it was neither configured nor executed.
+- Task configuration stayed minimal while actual file I/O ran inside `@TaskAction`.
 
-### 7.1. Chạy lần thứ hai không đổi
+### 7.1. Running a second time with no changes
 
 ```bash
 ./gradlew generateMessage --no-configuration-cache \
   --no-build-cache --console=plain
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 CONFIGURE generateMessage
 > Task :generateMessage UP-TO-DATE
 ```
 
-Ở lần thứ hai, **configuration action vẫn chạy** vì ta chủ động tắt configuration cache và `generateMessage` là task được request. Nhưng **task action không chạy**, nên **không có** `EXECUTE generateMessage`. Đây là hai loại công việc khác nhau:
+On the second run, **the configuration action still runs** because we explicitly disabled the configuration cache and `generateMessage` was requested. However, **the task action does not run**, so **there is no** `EXECUTE generateMessage`. These are two different kinds of work avoided:
 
-- Configuration avoidance bỏ configuration của những task **không liên quan**.
-- Up-to-date checking bỏ execution action của task **có trong graph** nhưng không cần xử lý lại.
+- Configuration avoidance skips configuring **unrelated** tasks.
+- Up-to-date checking skips executing the action of a task **that is in the graph** but needs no re-processing.
 
-Nếu task không `UP-TO-DATE`, xem `--info` để tìm lý do: input đổi, output mất, task implementation thay đổi, việc write bị IDE can thiệp hay không có previous execution history.
+If the task is not `UP-TO-DATE`, check `--info` to see why: changed input, missing output, changed task implementation, an IDE touching outputs, or missing execution history.
 
-### 7.2. Thay đúng một input value
+### 7.2. Changing a single input value
 
 ```bash
 ./gradlew generateMessage -PmessageLabel=NOTE \
@@ -478,17 +478,17 @@ Nếu task không `UP-TO-DATE`, xem `--info` để tìm lý do: input đổi, ou
 cat build/generated/message.txt
 ```
 
-File phải là:
+The file should be:
 
 ```text
 NOTE:HELLO GRADLE
 ```
 
-Đây là một controlled change của `@Input`, không cần sửa source file. Task action cần chạy lại khi label đổi. Nếu tiếp tục chạy **cùng** `-PmessageLabel=NOTE` và không thay files, task lại thường `UP-TO-DATE`.
+This is a controlled change of `@Input` without editing any source file. The task action must re-run when the label changes. Running again with the **same** `-PmessageLabel=NOTE` and unchanged files typically returns `UP-TO-DATE`.
 
-Bỏ flag `-PmessageLabel` sẽ quay về default `MESSAGE` và có thể kích hoạt task lại, vì input value thay đổi.
+Dropping `-PmessageLabel` reverts to the default `MESSAGE` and triggers the task again because the input value changed.
 
-## 8. Thực nghiệm 3: `messageZip` chỉ xuất hiện khi cần
+## 8. Experiment 3: `messageZip` Appears Only When Needed
 
 Linux/macOS:
 
@@ -503,7 +503,7 @@ PowerShell:
 .\gradlew.bat messageZip --no-configuration-cache --no-build-cache --console=plain
 ```
 
-Vì `messageZip` khai báo:
+Because `messageZip` declares:
 
 ```kotlin
 from(generated.flatMap { it.outputText }) {
@@ -511,34 +511,34 @@ from(generated.flatMap { it.outputText }) {
 }
 ```
 
-Gradle hiểu file source của Zip đến từ task `generateMessage`. Khi `messageZip` được chọn, task producer có thể phải được realize để tạo dependency graph, và output phải có trước lúc Zip đóng gói.
+Gradle knows the Zip's source file comes from `generateMessage`. When `messageZip` is selected, the producer task must be realized to build the dependency graph, and its output must exist before Zip packaging.
 
-Kết quả ở một workspace với input đã ổn định:
+Result in a workspace with stable inputs:
 
-- `CONFIGURE messageZip` xuất hiện.
-- `CONFIGURE generateMessage` cũng có thể xuất hiện do producer cần cho graph.
-- `generateMessage` thường `UP-TO-DATE` nếu output đã hợp lệ.
-- `messageZip` tạo `build/bundles/messages-1.0.zip` nếu chưa có hoặc contents/metadata đổi.
-- `runApp` không cần thiết.
-- Source file bên trong Zip: `payload/message.txt`.
+- `CONFIGURE messageZip` appears.
+- `CONFIGURE generateMessage` can also appear because the producer is needed for the graph.
+- `generateMessage` is typically `UP-TO-DATE` if the output is already valid.
+- `messageZip` builds `build/bundles/messages-1.0.zip` if missing or if contents/metadata changed.
+- `runApp` is not needed.
+- Source file inside the Zip: `payload/message.txt`.
 
-Kiểm ZIP contents bằng một công cụ phù hợp:
+Inspect the ZIP contents with an appropriate tool:
 
 ```bash
 unzip -l build/bundles/messages-1.0.zip
 ```
 
-Hoặc nếu không có `unzip` nhưng có JDK:
+Or if `unzip` is unavailable but you have a JDK:
 
 ```bash
 jar tf build/bundles/messages-1.0.zip
 ```
 
-**Kỳ vọng:** archive chứa entry `payload/message.txt`. Tên file archive theo `archiveBaseName=messages` và `archiveVersion=1.0`. `Zip` chỉ có nội dung được cấu hình; đây không phải một Application distribution có start scripts/runtime JARs.
+**Expected:** the archive contains `payload/message.txt`. The archive filename follows `archiveBaseName=messages` and `archiveVersion=1.0`. The `Zip` contains only its configured contents; it is not an Application distribution with start scripts or runtime JARs.
 
-### 8.1. Không ép producer bằng `get()`
+### 8.1. Do not force the producer with `get()`
 
-Tránh:
+Avoid:
 
 ```kotlin
 val generatedTask = tasks.named<GenerateMessageTask>("generateMessage").get()
@@ -548,9 +548,9 @@ tasks.register<Zip>("messageZip") {
 }
 ```
 
-`get()` ở top-level buộc producer task được realized ngay cả khi chỉ chạy `help`. Lời giải đúng là **giữ `TaskProvider`**, lấy provider output qua `flatMap` và để Gradle suy dependency.
+Calling `get()` at top level forces the producer task to realize even when running `help`. The right solution is to **keep the `TaskProvider`**, derive its output provider via `flatMap`, and let Gradle infer the dependency.
 
-### 8.2. Không hardcode output path nếu có Provider
+### 8.2. Do not hardcode output paths when a Provider is available
 
 ```kotlin
 tasks.register<Zip>("messageZip") {
@@ -558,11 +558,11 @@ tasks.register<Zip>("messageZip") {
 }
 ```
 
-Đoạn này có thể tìm được file nếu task đã chạy, nhưng không mang thông tin **task nào tạo file**; task `messageZip` có thể đọc file cũ, thiếu hoặc báo implicit dependency validation. Dùng Provider gắn với producer output là đúng hơn và tránh hỏng khi build directory/output name thay đổi.
+This might find the file if the task already ran, but it carries no information about **which task produces the file**; `messageZip` may read a stale file, fail with missing file, or trigger implicit dependency validation errors. Using a Provider tied to the producer output is cleaner and survives changes to the build directory or output filename.
 
-## 9. Thực nghiệm 4: Java code chạy mà không đóng ZIP
+## 9. Experiment 4: Java Code Runs Without Building the ZIP
 
-`src/main/java/demo/Main.java` đã được tạo. Chạy:
+`src/main/java/demo/Main.java` is already in place. Run:
 
 Linux/macOS:
 
@@ -583,18 +583,18 @@ Expected program stdout:
 JAVA_17_OK
 ```
 
-`runApp` là `JavaExec` task, sử dụng Java runtimeClasspath. Gradle có thể cần `compileJava` và `processResources`/`classes` outputs, nhưng **không** cần `generateMessage` hay `messageZip`.
+`runApp` is a `JavaExec` task using Java `runtimeClasspath`. Gradle may need `compileJava` and `processResources`/`classes` outputs, but **does not** need `generateMessage` or `messageZip`.
 
-Đây là minh họa **loại bỏ tasks không liên quan khỏi execution graph**: không tạo custom report/ZIP nếu Java application không phụ thuộc chúng.
+This illustrates **omitting unrelated tasks from the execution graph**: do not build custom reports or ZIPs if the Java application does not depend on them.
 
-**Chỉ gọi `./gradlew compileJava`** khi muốn compile. Gọi `./gradlew build` khi muốn cả assemble và verification. Không dùng một lifecycle task rộng cho mọi vòng lặp local nếu mục tiêu hiện tại chỉ là chạy một unit test hoặc compile một module.
+**Invoke only `./gradlew compileJava`** when you want to compile. Invoke `./gradlew build` when you want both assembly and verification. Avoid using a broad lifecycle task for every local loop when your current goal is running a single unit test or compiling one module.
 
-## 10. Khi muốn cải tiến eager task cũ: kiểm một thay đổi một lần
+## 10. Refactoring Legacy Eager Tasks: Test One Change at a Time
 
-Một task cũ có thể viết:
+A legacy task might be written as:
 
 ```kotlin
-// CÁCH CŨ: demo phản ví dụ, không đặt cạnh tasks.register cùng tên.
+// OLD STYLE: anti-pattern demo; do not place alongside tasks.register of the same name.
 tasks.create("legacyReport") {
     logger.lifecycle("CONFIGURE legacyReport")
     doLast {
@@ -603,15 +603,15 @@ tasks.create("legacyReport") {
 }
 ```
 
-Với `tasks.create`, cấu hình task chạy khi build script được evaluate. Vì vậy `./gradlew help --no-configuration-cache` có thể in:
+With `tasks.create`, task configuration runs when the build script is evaluated. Thus `./gradlew help --no-configuration-cache` can print:
 
 ```text
 CONFIGURE legacyReport
 ```
 
-nhưng không in `EXECUTE legacyReport`, vì task không được yêu cầu.
+without printing `EXECUTE legacyReport`, because the task was not requested.
 
-**Sửa đúng** bằng `tasks.register`:
+**Proper fix** using `tasks.register`:
 
 ```kotlin
 tasks.register("legacyReport") {
@@ -622,13 +622,13 @@ tasks.register("legacyReport") {
 }
 ```
 
-Sau khi sửa, `./gradlew help --no-configuration-cache` không cần realize `legacyReport` nên thường không in cấu hình đó.
+After the fix, `./gradlew help --no-configuration-cache` does not need to realize `legacyReport` and normally will not print that configuration message.
 
-**Tính chính xác của phép thử:** dùng hai phiên bản build script **ở hai lượt riêng**, không để cả hai khai báo task cùng tên. Cần tắt configuration cache để logs phản ánh configuration hiện tại và kiểm task không bị code khác gọi `getByName` hay `all { }`.
+**Test accuracy:** test the two build script versions **in separate runs** without declaring two tasks with the same name simultaneously. Keep the configuration cache disabled so logs reflect current configuration, and check that no other code calls `getByName` or `all { }` on the task.
 
-### 10.1. Vì sao đổi `create` sang `register` có thể chưa đủ?
+### 10.1. Why changing `create` to `register` may not be enough
 
-Giả sử project đã chuyển sang `register` nhưng vẫn có:
+Suppose a project switched to `register` but still contains:
 
 ```kotlin
 tasks.all {
@@ -636,7 +636,7 @@ tasks.all {
 }
 ```
 
-`tasks.all { ... }` là eager collection configuration action: nó có thể làm nhiều registered tasks được realized, làm mất lợi ích của `register`. Hãy chuyển sang:
+`tasks.all { ... }` is an eager collection configuration action: it can cause many registered tasks to realize, negating the benefits of `register`. Switch to:
 
 ```kotlin
 tasks.configureEach {
@@ -644,11 +644,11 @@ tasks.configureEach {
 }
 ```
 
-**Nhưng đừng đặt log này vào production**: nó chỉ là instrumentation trong sandbox; khi cần đo hệ thống lớn hãy dùng build profiling/scan hoặc tracing phù hợp.
+**Do not put this logging in production**: it is purely sandbox instrumentation; in large systems, use appropriate build profiling/scans or tracing.
 
-## 11. `tasks.named`: cấu hình một task hiện có mà không lấy instance ngay
+## 11. `tasks.named`: Configuring an Existing Task Without Fetching Its Instance Immediately
 
-Với Java plugin, task `jar` đã được đăng ký. Một custom convention nên cấu hình qua:
+With the Java plugin, the `jar` task is already registered. Custom conventions should configure it via:
 
 ```kotlin
 import org.gradle.jvm.tasks.Jar
@@ -658,19 +658,19 @@ tasks.named<Jar>("jar") {
 }
 ```
 
-Đây là một **mẫu riêng**, không nằm trong baseline demo vì đổi classifier sẽ đổi tên JAR artifact. Cách gọi `named<Jar>` trả provider và đăng ký configuration action lazy.
+This is a **separate example**, not part of the baseline demo because changing the classifier changes the JAR filename. `named<Jar>` returns a provider and registers a lazy configuration action.
 
-Không nên:
+Avoid:
 
 ```kotlin
 tasks.getByName("jar").apply {
-    // Tìm task instance ngay tại configuration time.
+    // Resolves the task instance immediately at configuration time.
 }
 ```
 
-Vấn đề của `getByName` là **forcing task realization**, kể cả khi người dùng chỉ chạy `help`. Còn `tasks.named("jar").configure { ... }` defer configuration action cho đến khi Jar task cần được realized.
+The problem with `getByName` is **forcing task realization**, even when the user only runs `help`. In contrast, `tasks.named("jar").configure { ... }` defers the configuration action until the `Jar` task needs to be realized.
 
-### 11.1. Có thể cấu hình theo TaskProvider ngay khi tạo
+### 11.1. Configuring via TaskProvider after registration
 
 ```kotlin
 val report = tasks.register("report") {
@@ -681,11 +681,11 @@ report.configure {
 }
 ```
 
-`report.configure { ... }` vẫn là lazy task configuration. Nhưng việc tạo nhiều configuration actions rải rác có thể khiến code khó theo dõi; ưu tiên đặt config cạnh task registration khi hợp lý.
+`report.configure { ... }` remains lazy task configuration. However, scattering multiple configuration blocks can make code harder to follow; prefer placing configuration inside the registration block where practical.
 
 ### 11.2. `tasks.withType<JavaCompile>().configureEach`
 
-Một convention phổ biến:
+A common convention:
 
 ```kotlin
 tasks.withType<JavaCompile>().configureEach {
@@ -693,7 +693,7 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ```
 
-`configureEach` đăng ký action chỉ chạy cho các task JavaCompile **được realized**, trong khi:
+`configureEach` registers an action that runs only for `JavaCompile` tasks **that get realized**, whereas:
 
 ```kotlin
 tasks.withType<JavaCompile>().all {
@@ -701,26 +701,26 @@ tasks.withType<JavaCompile>().all {
 }
 ```
 
-là eager và có thể khiến nhiều JavaCompile tasks hiện có được created/configured. Trong multi-project với hàng trăm tests/source sets, khác biệt có thể lớn.
+is eager and can cause many existing `JavaCompile` tasks to be created/configured. In a multi-project build with hundreds of tests/source sets, the difference can be substantial.
 
-### 11.3. Đừng hiểu nhầm việc gọi `withType` một mình
+### 11.3. Do not misunderstand calling `withType` alone
 
-`tasks.withType<JavaCompile>()` tạo collection view; bản thân nó không tương đương `all { }`. Vấn đề xuất hiện khi **duyệt/eagerly query** hoặc gọi callback có semantics eager. Đọc chính xác API Gradle thay vì suy rằng chữ `withType` tự động chậm.
+`tasks.withType<JavaCompile>()` creates a collection view; by itself it is not equivalent to `all { }`. The issue arises when **iterating/eagerly querying** or attaching a callback with eager semantics. Read the exact Gradle API rather than assuming `withType` is automatically slow.
 
-## 12. `TaskProvider` và quan hệ task: không phải quan hệ nào cũng kéo việc
+## 12. `TaskProvider` and Task Relationships: Not Every Relationship Pulls Work
 
-Gradle có nhiều cách mô tả quan hệ:
+Gradle has multiple ways to express relationships:
 
-| Quan hệ | Ý nghĩa | Có đưa task kia vào graph không? |
+| Relationship | Meaning | Pulls the other task into the graph? |
 | --- | --- | --- |
-| `dependsOn(other)` | Task này cần task kia hoàn tất trước | **Có**, khi task này được yêu cầu |
-| `finalizedBy(other)` | Chạy finalizer sau task chính | **Có**, nếu task chính có trong graph theo quy tắc Gradle |
-| `mustRunAfter(other)` | Nếu cả hai có trong graph, bắt buộc thứ tự | **Không tự thêm task kia** |
-| `shouldRunAfter(other)` | Nếu cả hai có trong graph, ưu tiên thứ tự | **Không tự thêm task kia** |
-| Provider-derived file dependency | Consumer cần file output của producer | **Có thể tự suy ra producer task** |
-| `onlyIf { false }` | Bỏ qua action của task được chọn | **Không loại task khỏi cấu hình/graph** |
+| `dependsOn(other)` | This task needs the other task to finish first | **Yes**, when this task is requested |
+| `finalizedBy(other)` | Run finalizer after the main task | **Yes**, if the main task is in the graph per Gradle rules |
+| `mustRunAfter(other)` | If both are in the graph, enforce ordering | **Does not add the other task** |
+| `shouldRunAfter(other)` | If both are in the graph, prefer ordering | **Does not add the other task** |
+| Provider-derived file dependency | Consumer needs the producer's output file | **Can automatically infer the producer task** |
+| `onlyIf { false }` | Skip the selected task's action | **Does not remove the task from configuration/graph** |
 
-**Một nhầm lẫn đắt giá:** thêm:
+**A costly mistake:** adding:
 
 ```kotlin
 tasks.named("compileJava") {
@@ -728,28 +728,28 @@ tasks.named("compileJava") {
 }
 ```
 
-chỉ để bảo đảm báo cáo luôn mới. Điều này khiến mọi lần compile kéo thêm reporting, có thể rất chậm và không đúng dependency của Java compilation. Nếu report không phải compile input, đừng nối vào `compileJava`.
+just to make sure reports stay fresh. This forces every compilation to pull in reporting, which can be slow and is not a true dependency of Java compilation. If a report is not a compile input, do not wire it into `compileJava`.
 
-Ngược lại, khi một task thật sự **tiêu thụ output** của task khác, cần dependency/Provider đúng; bỏ `dependsOn` để “tối ưu” có thể khiến output stale, missing file hoặc race condition.
+Conversely, when a task truly **consumes the output** of another task, a proper dependency/Provider is mandatory; dropping `dependsOn` to “optimize” can lead to stale outputs, missing files, or race conditions.
 
-### 12.1. Chọn task graph theo workflow
+### 12.1. Choosing the task graph by workflow
 
-| Công việc developer muốn | Task phù hợp | Thường không cần |
+| What the developer wants | Appropriate task | Usually unnecessary |
 | --- | --- | --- |
-| Kiểm Java compile | `compileJava` | `test`, `distZip`, integration tests |
-| Chạy unit tests | `test` | Maven publish hoặc deployment |
-| Chạy một test class | `test --tests "...Test"` | Toàn bộ test suite khác |
-| Kiểm chất lượng trước merge | `check` | Publish artifact |
-| Tạo JAR | `jar` hoặc `assemble` | Remote upload |
-| Tạo ZIP theo nhu cầu | `messageZip` | `runApp` |
-| Publish Maven module | `publish...To...Repository` | Tasks unrelated, nếu publishing không yêu cầu chúng |
-| Đọc help | `help` | Compile, package, tests, network calls |
+| Check Java compilation | `compileJava` | `test`, `distZip`, integration tests |
+| Run unit tests | `test` | Maven publish or deployment |
+| Run one test class | `test --tests "...Test"` | All other test suites |
+| Pre-merge quality checks | `check` | Publishing artifacts |
+| Build a JAR | `jar` or `assemble` | Remote upload |
+| Build a ZIP on demand | `messageZip` | `runApp` |
+| Publish a Maven module | `publish...To...Repository` | Unrelated tasks not required by publishing |
+| Read help | `help` | Compilation, packaging, tests, network calls |
 
-Không coi `-x test` là giải pháp hiệu năng vĩnh viễn cho `build`. Nó có thể bỏ verification bắt buộc. Hãy tạo workflow/lifecycle tasks riêng có mục đích đúng hoặc gọi trực tiếp task cần thiết.
+Do not treat `-x test` as a permanent performance solution for `build`. It skips required verification. Create dedicated workflow/lifecycle tasks with clear scope or invoke the exact task needed.
 
-## 13. `onlyIf`, `enabled` và `NO-SOURCE`: bỏ qua action, không phải bỏ cấu hình
+## 13. `onlyIf`, `enabled`, and `NO-SOURCE`: Skipping Actions, Not Configuration
 
-Một cách bỏ qua task action theo điều kiện là:
+One way to conditionally skip a task action is:
 
 ```kotlin
 val diagnosticsRequested =
@@ -770,42 +770,42 @@ tasks.register("diagnostics") {
 }
 ```
 
-Đây là **mẫu bổ sung** có thể dùng riêng trong build script. Khi gọi:
+This is an **optional snippet** you can test independently in a build script. When invoked:
 
 ```bash
 ./gradlew diagnostics --no-configuration-cache --console=plain
 ```
 
-Task có thể báo:
+The task can report:
 
 ```text
 > Task :diagnostics SKIPPED
 ```
 
-Khi gọi:
+When invoked with:
 
 ```bash
 ./gradlew diagnostics -PrunDiagnostics=true \
   --no-configuration-cache --console=plain
 ```
 
-task action được phép chạy và in `DIAGNOSTICS EXECUTED`.
+the task action is allowed to run and prints `DIAGNOSTICS EXECUTED`.
 
-**Đừng hiểu sai:** `onlyIf` được evaluate ngay trước execution. Gradle vẫn phải biết task properties/dependencies và thường phải realize/configure task được chọn; dependencies cần thiết của task có thể đã chạy trước khi predicate của task được kiểm. Nếu mục tiêu là **không đưa một task đắt tiền vào graph**, cân nhắc conditional registration/lifecycle wiring thích hợp, thay vì thêm `onlyIf` ở cuối đường dây.
+**Do not misunderstand:** `onlyIf` is evaluated right before execution. Gradle still needs task properties/dependencies and normally realizes/configures the selected task; its required dependencies may already have run before the task's predicate is checked. If the goal is **keeping an expensive task out of the graph**, consider conditional registration or appropriate lifecycle wiring instead of tacking `onlyIf` onto the end of the chain.
 
-### 13.1. `enabled=false` có những giới hạn tương tự
+### 13.1. `enabled=false` has similar limitations
 
-`tasks.named("diagnostics") { enabled = false }` khiến action không chạy, thường outcome `SKIPPED`. Nhưng task vẫn tồn tại và có thể được realize. Nó cũng có thể gây downstream failures nếu task tạo output được consumer bắt buộc sử dụng. Không dùng `enabled=false` để xóa một producer khỏi graph khi output vẫn được cần.
+`tasks.named("diagnostics") { enabled = false }` prevents the action from running, typically resulting in `SKIPPED`. However, the task still exists and can be realized. It can also cause downstream failures if the task produces an output required by a consumer. Never use `enabled=false` to drop a producer from the graph when downstream tasks still need its output.
 
-### 13.2. `NO-SOURCE` là cơ chế khác
+### 13.2. `NO-SOURCE` is a different mechanism
 
-Với Java plugin, nếu source set không có Java file nào, `compileJava` có thể kết thúc `NO-SOURCE`. Gradle không compile vì không có sources. Đây là skip theo source inputs, không phải do `tasks.register` và cũng không có nghĩa một project với Java sources sẽ luôn được compile nhanh.
+With the Java plugin, if a source set contains no Java files, `compileJava` can finish as `NO-SOURCE`. Gradle skips compiling because there are no sources. This is input-based skipping, not a result of `tasks.register`, nor does it mean a project with Java sources will always compile quickly.
 
-Custom tasks có `@SkipWhenEmpty` trên file inputs có thể dùng semantics tương tự khi phù hợp. Tuy nhiên nếu task cần xóa stale outputs khi input set trở nên rỗng, hãy kiểm contract/Gradle behavior thay vì áp `@SkipWhenEmpty` mù.
+Custom tasks using `@SkipWhenEmpty` on file inputs follow similar semantics where appropriate. However, if a task needs to remove stale outputs when its input set becomes empty, check the contract/Gradle behavior instead of applying `@SkipWhenEmpty` blindly.
 
-### 13.3. Trường hợp nên điều kiện hóa registration
+### 13.3. When conditional registration makes sense
 
-Nếu feature chỉ tồn tại cho một số modules:
+If a feature applies only to certain modules:
 
 ```kotlin
 val needsApiDocs =
@@ -821,13 +821,13 @@ if (needsApiDocs) {
 }
 ```
 
-Đây chỉ là **mẫu API quyết định registration tại configuration phase**: đọc một Gradle property nhẹ là một phép quyết định có chủ đích, không phải cùng vấn đề với đọc file lớn/network hay realize hundreds of tasks. Nhưng việc task có tồn tại hay không thay đổi theo property, nên CLI/CI phải biết contract rõ. Nếu developer cần `generateApiDocs` luôn là task có tên ổn định, có thể register luôn và dùng `onlyIf`, hoặc thiết kế convention plugin với typed extension.
+This is merely an **API pattern deciding registration at configuration time**: reading one lightweight Gradle property is an intentional decision, unlike reading huge files/network or realizing hundreds of tasks. Because whether the task exists changes based on the property, CLI/CI must keep the contract clear. If developers expect `generateApiDocs` to always exist as a stable task name, register it unconditionally and use `onlyIf`, or design a convention plugin with a typed extension.
 
-**Không dùng conditional registration để che một mandatory check**: nếu CI quên `-PpublicApi=true`, task biến mất và release gate có thể bị bỏ qua. Chính sách bắt buộc phải có nguồn sự thật được quản lý.
+**Never use conditional registration to hide a mandatory check**: if CI forgets `-PpublicApi=true`, the task vanishes and a release gate could be bypassed. Mandatory policies must have a managed source of truth.
 
-## 14. Lazy value resolution: `Provider` và `Property`
+## 14. Lazy Value Resolution: `Provider` and `Property`
 
-Task configuration avoidance giải quyết task objects. Nhưng **giá trị đầu vào của task** cũng có thể tốn công để tính. Gradle Provider API giúp trì hoãn giá trị:
+Task configuration avoidance addresses task objects. However, **task input values** can also be expensive to compute. Gradle's Provider API defers value computation:
 
 ```kotlin
 val prefixProvider =
@@ -838,15 +838,15 @@ tasks.register<GenerateMessageTask>("generateMessage") {
 }
 ```
 
-`Property<T>` vừa là configurable holder vừa là Provider. Nó có thể nhận:
+`Property<T>` is both a configurable holder and a `Provider`. It supports:
 
-- `convention(default)`: default khi không override.
+- `convention(default)`: default value when not overridden.
 - `set(value)`: explicit value.
-- `set(provider)`: giữ lazy relation.
-- `map { ... }`: tạo derived Provider.
-- `flatMap { ... }`: nối Provider trả về Provider.
-- `orElse(...)`: fallback.
-- `get()`: resolve giá trị ngay thời điểm gọi.
+- `set(provider)`: preserves a lazy relationship.
+- `map { ... }`: creates a derived `Provider`.
+- `flatMap { ... }`: chains a `Provider` returning another `Provider`.
+- `orElse(...)`: fallback value.
+- `get()`: resolves the value at the moment of the call.
 
 **Anti-pattern:**
 
@@ -860,60 +860,60 @@ tasks.register<GenerateMessageTask>("generateMessage") {
 }
 ```
 
-Không phải lỗi chức năng trong ví dụ prefix rất rẻ, nhưng nó ép đọc property khi build script được evaluate kể cả `help` không cần task. Nếu value tính từ JSON/remote metadata hoặc file system scan thì chi phí tăng rõ ràng. Giữ Provider tới task inputs giúp Gradle tự quyết định thời điểm cần.
+While not a functional bug for a cheap prefix example, it forces reading the property during build script evaluation even when `help` does not need the task. If the value came from JSON, remote metadata, or a filesystem scan, the cost becomes obvious. Passing the `Provider` through to task inputs lets Gradle decide when resolution is required.
 
-### 14.1. Không dùng Provider transformations để gây side effects
+### 14.1. Do not use Provider transformations for side effects
 
-`Provider.map { ... }` nên dùng cho biến đổi dữ liệu thuần. Đừng giấu trong đó:
+`Provider.map { ... }` should be used for pure data transformations. Do not hide inside it:
 
-- HTTP requests để upload artifacts.
-- Ghi file vào `build/`.
-- Chạy `git` hoặc `npm`.
-- Xóa/copy thư mục.
-- Xuất log chứa secrets.
-- Gọi external process không được mô hình hóa như task.
+- HTTP requests to upload artifacts.
+- Writing files into `build/`.
+- Running `git` or `npm`.
+- Deleting/copying directories.
+- Logging secrets.
+- Invoking external processes not modeled as tasks.
 
-Gradle có thể resolve Provider nhiều lần hoặc ở các thời điểm khác nhau; side effects khiến task graph không đáng tin và phá configuration-cache assumptions. Đặt công việc thực sự vào `@TaskAction`, exec/Worker API hoặc dedicated plugin task đúng loại.
+Gradle may evaluate a `Provider` multiple times or at different phases; side effects make the task graph unreliable and break configuration-cache assumptions. Put real work inside `@TaskAction`, exec/Worker APIs, or properly typed plugin tasks.
 
-### 14.2. Dùng typed file properties
+### 14.2. Use typed file properties
 
-`RegularFileProperty` và `DirectoryProperty` giúp task nhận paths được Gradle hiểu, và khi derived từ output property của task khác, mang thông tin implicit producer dependency.
+`RegularFileProperty` and `DirectoryProperty` give tasks Gradle-managed paths and, when derived from another task's output property, carry implicit producer dependency information.
 
 ```kotlin
-// Mẫu đúng khi producer có @OutputFile.
+// Proper pattern when producer declares @OutputFile.
 from(generated.flatMap { it.outputText })
 ```
 
-Không giải phẳng thành raw path string sớm rồi bỏ thông tin producer:
+Do not flatten to a raw path string early and lose producer tracking:
 
 ```kotlin
-// Anti-pattern: sai khi Gradle cần producer task dependency.
+// Anti-pattern: breaks down when Gradle needs the producer task dependency.
 from(generated.get().outputText.get().asFile)
 ```
 
-Nếu task output thay tên/directory, cách Provider tự thích ứng; cách eager file get có thể ép realization và làm mất tính linh hoạt.
+If the task output changes its filename or directory, the `Provider` approach adapts automatically; eager file `.get()` forces realization and loses flexibility.
 
-## 15. Bỏ việc nặng khỏi configuration phase
+## 15. Keeping Heavy Work Out of the Configuration Phase
 
-Những thao tác thường gặp gây chậm:
+Common culprits that slow down configuration:
 
-### 15.1. Resolve dependencies ngay khi cấu hình
+### 15.1. Resolving dependencies during configuration
 
-**Không nên:**
+**Avoid:**
 
 ```kotlin
-// Anti-pattern: resolution xảy ra khi build script được evaluate.
+// Anti-pattern: resolution occurs when the build script is evaluated.
 val runtimeFiles = configurations.getByName("runtimeClasspath").files
 println("Found " + runtimeFiles.size + " runtime files")
 ```
 
-`.files`/`asPath`/`toList()`/`isEmpty()` trên Gradle FileCollection/Configuration có thể buộc resolve dependencies, kích hoạt repositories, metadata reads, downloads và I/O ngay cả khi chỉ chạy `help`.
+Calling `.files`/`asPath`/`toList()`/`isEmpty()` on a Gradle `FileCollection`/`Configuration` can force dependency resolution, triggering repository lookups, metadata reads, downloads, and I/O even during `help`.
 
-**Hướng tốt hơn:** task nhận Gradle file collection dưới dạng declared input, rồi thực hiện việc cần thiết khi task thực sự được gọi:
+**Better approach:** have the task accept the Gradle file collection as a declared input, then perform the work only when the task runs:
 
 ```kotlin
-// Ví dụ task in dependency files cho hoạt động chẩn đoán.
-// Snippet đơn giản; không phải một cacheable production task.
+// Example task printing dependency files for diagnostics.
+// Simple snippet; not a cacheable production task.
 tasks.register("printRuntimeFiles") {
     val runtimeFiles = configurations.named("runtimeClasspath")
 
@@ -926,97 +926,97 @@ tasks.register("printRuntimeFiles") {
 }
 ```
 
-**Giới hạn của snippet:** `doLast` đang truy cập configuration/project model gián tiếp ở execution time; nó là demo debug nhanh, **không** được xem là configuration-cache-compatible production pattern. Với custom task dùng lâu dài, khai báo `ConfigurableFileCollection` làm `@Classpath`/`@InputFiles` trong task type rồi cung cấp `configurations.runtimeClasspath` từ configuration phase; task action chỉ đọc task properties. Cách này vừa lazy vừa có khả năng tương thích tốt hơn.
+**Limitation of this snippet:** `doLast` is indirectly accessing configuration/project model state at execution time; it is a quick debugging demo, **not** a configuration-cache-compatible production pattern. For a long-lived custom task, declare a `ConfigurableFileCollection` annotated with `@Classpath`/`@InputFiles` on the task class and wire `configurations.runtimeClasspath` during configuration; the task action then reads only task properties. That approach is both lazy and far more compatible.
 
-### 15.2. Quét tất cả files khi apply plugin
+### 15.2. Scanning all files during plugin application
 
 ```kotlin
-// Anti-pattern: chạy ngay tại configuration time.
+// Anti-pattern: executes immediately at configuration time.
 val documents = fileTree("docs").files
     .filter { it.extension == "md" }
     .map { it.readText() }
 ```
 
-Một module có hàng nghìn files sẽ chịu phí ngay cả khi chỉ chạy `help`. Nếu task cần documents, chuyển FileTree làm `@InputFiles`, đọc bytes trong `@TaskAction`. Nếu chỉ muốn kiểm tra một manifest nhỏ ảnh hưởng **build configuration**, dùng Provider API và Gradle configuration-input tracking chính xác theo policy, không đọc qua global side effect.
+A module with thousands of files pays this cost even on `help`. If a task needs documents, pass the `FileTree` as `@InputFiles` and read bytes inside `@TaskAction`. If you only need to check a small manifest that affects **build configuration**, use the Provider API and Gradle's proper configuration-input tracking per policy rather than global side effects.
 
-### 15.3. Gọi HTTP, process hoặc database trong `apply()`
+### 15.3. Calling HTTP, external processes, or databases in `apply()`
 
-Tối ưu tệ:
+Bad practice:
 
 ```kotlin
-// Anti-pattern: luôn gọi network trong configuration phase.
+// Anti-pattern: always performs a network call in the configuration phase.
 val latestVersion = java.net.URL(
     "https://example.invalid/version.json"
 ).readText()
 ```
 
-`example.invalid` là domain tài liệu, không phải endpoint chạy thật. Đối với build reproducible, pin versions và dependency management thay vì tra “latest” trên mỗi invocation. Nếu thật sự cần download external metadata, dùng task riêng với inputs/outputs/caching và credentials policy. Không gọi network để quyết định build tasks chỉ bằng một lệnh `help`.
+`example.invalid` is a documentation domain, not a live endpoint. For reproducible builds, pin versions and manage dependencies explicitly instead of querying “latest” on every invocation. If you genuinely need to fetch external metadata, use a dedicated task with inputs/outputs/caching and a credentials policy. Never make network calls just to decide tasks on a `help` command.
 
-### 15.4. Điều kiện ở top-level không làm công việc I/O được lazy
+### 15.4. Top-level conditionals do not make I/O lazy
 
 ```kotlin
-// Sai khi expensiveOperation() thật sự tính dữ liệu nặng ngay:
+// Wrong if expensiveOperation() computes heavy data immediately:
 val data = expensiveOperation()
 
 tasks.register("report") {
     doLast {
-        // data đã được tính khi cấu hình, kể cả không gọi report.
+        // data was already computed at configuration time, even if report isn't called.
     }
 }
 ```
 
-Di chuyển `expensiveOperation()` vào task action **và mô hình hóa mọi input tác động đến nó**. Tránh che công việc nặng bằng helper functions chạy lúc apply plugin.
+Move `expensiveOperation()` into the task action **and model every input affecting it**. Avoid hiding heavy work behind helper functions invoked during plugin application.
 
-## 16. Task execution work avoidance: inputs/outputs quyết định correctness
+## 16. Task Execution Work Avoidance: Inputs/Outputs Govern Correctness
 
-Dù task được configure lazily, khi nó nằm trong graph Gradle vẫn cần xem có phải thực thi hay không.
+Even when a task is configured lazily, once it is in the graph Gradle must decide whether to execute it.
 
-Trong demo, `GenerateMessageTask` có:
+In the demo, `GenerateMessageTask` declares:
 
 - `@InputFile`: source text file.
 - `@Input`: message label.
 - `@OutputFile`: generated result.
-- `@TaskAction`: action tạo output.
+- `@TaskAction`: action producing the output.
 
-**Thí nghiệm tối thiểu:**
+**Minimal experiment:**
 
-1. Chạy `./gradlew generateMessage --no-build-cache` lần đầu: action tạo output.
-2. Chạy lại cùng lệnh không sửa gì: task `UP-TO-DATE`; action không chạy.
-3. Chỉ thay `data/message.txt` từ `hello gradle` sang `hello java`: action chạy lại.
-4. File output phải thành `MESSAGE:HELLO JAVA`.
-5. Chạy lại không đổi: `UP-TO-DATE`.
+1. Run `./gradlew generateMessage --no-build-cache` the first time: action produces the output.
+2. Run the exact same command without changes: task is `UP-TO-DATE`; action does not run.
+3. Change only `data/message.txt` from `hello gradle` to `hello java`: action re-runs.
+4. Output file must become `MESSAGE:HELLO JAVA`.
+5. Run again unchanged: `UP-TO-DATE`.
 
-Gradle bỏ execution nhờ **task state tracking**, không phải vì provider không được realized.
+Gradle skips execution via **task state tracking**, not because the provider wasn't realized.
 
-### 16.1. Outcomes quan trọng
+### 16.1. Key outcomes
 
-| Outcome | Ý nghĩa |
+| Outcome | Meaning |
 | --- | --- |
-| Không có suffix đặc biệt | Task action đã thực thi thành công |
-| `UP-TO-DATE` | Inputs/outputs không đổi; action bỏ qua |
-| `FROM-CACHE` | Outputs được lấy lại từ build cache |
-| `NO-SOURCE` | File inputs/sources rỗng theo task rules |
-| `SKIPPED` | Task actions bị predicate/flag/logic skip |
-| `FAILED` | Task thất bại; không được kết luận tối ưu thành công |
+| No special suffix | Task action executed successfully |
+| `UP-TO-DATE` | Inputs/outputs unchanged; action skipped |
+| `FROM-CACHE` | Outputs restored from the build cache |
+| `NO-SOURCE` | File inputs/sources are empty per task rules |
+| `SKIPPED` | Task actions skipped by predicate/flag/logic |
+| `FAILED` | Task failed; optimization cannot be considered successful |
 
-**Không dùng elapsed time làm oracle duy nhất.** Một task chậm có thể do môi trường/daemon/JDK warm-up; một task nhanh có thể đang tạo stale output. Phải kiểm cả task outcomes và nội dung outputs.
+**Do not use elapsed time as the sole oracle.** A slow task might stem from environment/daemon/JDK warm-up; a fast task might be returning stale outputs. Always inspect both task outcomes and output contents.
 
-### 16.2. Build cache không giống configuration cache
+### 16.2. Build cache is not the same as configuration cache
 
 | | Build cache | Configuration cache |
 | --- | --- | --- |
-| Lưu thứ gì? | Task outputs/transform results | Configured task graph và state |
-| Giúp tránh? | Thực thi task action khi có cache hit | Cấu hình lại build trên cache hit |
-| Outcome dễ thấy | `FROM-CACHE` | Message configuration cache reused |
-| Phụ thuộc gì? | Declared inputs, implementation, cacheability | Build scripts, settings, configuration inputs, plugin compatibility |
-| Có tự thay thế task registration lazy không? | Không | Không |
-| Có thể bật cùng nhau? | Có | Có |
+| What does it store? | Task outputs / transform results | Configured task graph and state |
+| What does it avoid? | Executing the task action on cache hit | Reconfiguring the build on cache hit |
+| Visible indicator | `FROM-CACHE` | Configuration cache reused message |
+| What does it depend on? | Declared inputs, implementation, cacheability | Build scripts, settings, configuration inputs, plugin compatibility |
+| Replaces lazy task registration? | No | No |
+| Can both be enabled together? | Yes | Yes |
 
-Không bật `--configuration-cache` trong thí nghiệm đếm task configuration actions trước khi hiểu hành vi; cache hit có thể khiến mọi configuration action logs biến mất, gây cảm giác mọi tasks đều lazy dù build còn eager code.
+Do not enable `--configuration-cache` during an experiment counting task configuration actions before understanding how it behaves; a cache hit suppresses all configuration action logs, creating the illusion that all tasks are lazy even if eager code remains.
 
-## 17. Configuration cache: giảm lặp lại toàn bộ configuration phase
+## 17. Configuration Cache: Reducing Repeated Configuration Phases
 
-Khi build logic hỗ trợ, chạy:
+When build logic supports it, run:
 
 ```bash
 ./gradlew generateMessage --configuration-cache \
@@ -1025,23 +1025,23 @@ Khi build logic hỗ trợ, chạy:
   --no-build-cache --console=plain
 ```
 
-Lần đầu có thể ghi configuration cache entry; lần sau, nếu không có configuration inputs thay đổi, Gradle có thể **reuse** entry. Ở cache hit, configuration code không chạy lại; vì vậy `CONFIGURE generateMessage` có thể không xuất hiện lần sau.
+The first run stores a configuration cache entry; on the second run, if no configuration inputs changed, Gradle can **reuse** the entry. On a cache hit, configuration code does not re-run, so `CONFIGURE generateMessage` may not appear on the second run.
 
-**Các điều kiện/giới hạn:**
+**Conditions/limitations:**
 
-- Configuration cache khác task output cache.
-- Buildscript/plugin code phải tương thích; không truy cập `Project`/configuration model từ task action một cách không được hỗ trợ.
-- Environment/system properties, settings/build scripts và configuration input tracking ảnh hưởng cache key/invalidation.
-- Plugin có global listeners, cross-project mutation hoặc side effects có thể cần refactor.
-- IDE import/sync không nhất thiết có cùng configuration-cache behavior như CLI build.
-- Dynamic/changing versions có thể làm invalidation khi dependency metadata hết hạn.
-- Configuration cache không chứng minh task outputs đúng nếu task bỏ sót inputs.
+- Configuration cache differs from the task output cache.
+- Buildscript/plugin code must be compatible; do not access `Project`/configuration models from task actions in unsupported ways.
+- Environment/system properties, settings/build scripts, and configuration input tracking affect cache keys and invalidation.
+- Plugins with global listeners, cross-project mutation, or side effects may require refactoring.
+- IDE import/sync does not necessarily share identical configuration-cache behavior with CLI builds.
+- Dynamic/changing versions can trigger invalidation when dependency metadata expires.
+- Configuration cache does not guarantee correct task outputs if a task omits declared inputs.
 
-**Đừng bật vội `--configuration-cache-problems=warn` rồi coi build đã tương thích.** Nếu có problems, sửa plugin/task model và chạy lại theo yêu cầu version đang dùng. Chế độ warning chỉ phục vụ quá trình migration có kiểm soát.
+**Do not rush to enable `--configuration-cache-problems=warn` and treat the build as compatible.** If problems appear, fix the plugin/task model and re-test per your Gradle version's requirements. Warning mode is strictly for controlled migration.
 
-## 18. Multi-project: tránh cấu hình chéo gây chậm toàn bộ
+## 18. Multi-Project Builds: Avoiding Cross-Project Configuration Slowdowns
 
-Giả sử:
+Suppose:
 
 ```text
 root/
@@ -1052,21 +1052,21 @@ root/
 └── build-logic/
 ```
 
-Một anti-pattern dễ gặp ở root:
+A common anti-pattern at the root:
 
 ```kotlin
 subprojects {
     tasks.withType<Test>().all {
-        // Cấu hình ngay mọi Test task ở nhiều modules.
+        // Eagerly configures every Test task across many modules.
     }
 }
 ```
 
-Nó kết hợp **cross-project configuration** và **eager task configuration**. Khi developer chỉ muốn `:api:compileJava`, Gradle có thể tốn công chạm nhiều project/task không liên quan.
+This combines **cross-project configuration** with **eager task configuration**. When a developer only wants `:api:compileJava`, Gradle may spend time touching unrelated projects and tasks.
 
-Hướng tốt hơn cho monorepo là **convention plugins** đặt ở included `build-logic`; modules áp đúng plugin cần. Trong plugin, dùng `tasks.withType<Test>().configureEach`/`tasks.named` và Provider-based properties.
+A better approach for monorepos is placing **convention plugins** in an included `build-logic` build; modules apply only the plugins they need. Inside plugins, use `tasks.withType<Test>().configureEach`/`tasks.named` and Provider-based properties.
 
-Ví dụ module:
+Example module:
 
 ```kotlin
 plugins {
@@ -1074,34 +1074,34 @@ plugins {
 }
 ```
 
-Đây là **ý tưởng kiến trúc**, không phải plugin có sẵn trong Gradle; muốn chạy phải tự định nghĩa plugin ID và implementation. Mục tiêu là tránh root script biết mọi chi tiết của subprojects.
+This is an **architectural illustration**, not a built-in Gradle plugin; to run it, you must define the plugin ID and implementation yourself. The goal is avoiding a root script that knows every detail of all subprojects.
 
-**Cẩn thận:** chỉ chuyển `subprojects { ... }` thành function khác nhưng vẫn mutate mọi project ở configuration phase thì hiệu năng và coupling chưa được giải quyết. Phải đổi **mô hình ownership**: mỗi project tự áp plugin, configuration chỉ tạo khi cần, cross-project data đi qua declared dependencies/variants.
+**Be careful:** simply moving `subprojects { ... }` into a helper function that still mutates every project during configuration does not solve performance or coupling. You must change the **ownership model**: each project applies its plugins, configuration is created lazily, and cross-project data flows through declared dependencies/variants.
 
-### 18.1. Configuration-on-demand không phải configuration avoidance
+### 18.1. Configuration-on-demand is not configuration avoidance
 
-Gradle có cờ incubating `--configure-on-demand` để **cấu hình các projects liên quan**, chứ không chỉ những task instances liên quan. Nó là mức granularity khác:
+Gradle has an incubating flag `--configure-on-demand` aimed at **configuring only relevant projects**, rather than only relevant task instances. It operates at a different granularity:
 
-- Configuration avoidance: trì hoãn **task realization/configuration**.
-- Configuration-on-demand: cố gắng không configure **unrelated projects**.
-- Configuration cache: reuse **task graph configuration** giữa invocations.
-- Build cache/up-to-date: tránh **task action execution**.
+- Configuration avoidance: defers **task realization/configuration**.
+- Configuration-on-demand: attempts to skip configuring **unrelated projects**.
+- Configuration cache: reuses **task graph configuration** across invocations.
+- Build cache/up-to-date: avoids **task action execution**.
 
-Configuration-on-demand có các giới hạn khi projects bị coupling qua `allprojects`/`subprojects` hoặc logic tham chiếu cross-project mutable state. Không bật đại trên monorepo rồi bỏ qua tests; ưu tiên tách projects và conventions đúng trước.
+Configuration-on-demand has limitations when projects are coupled via `allprojects`/`subprojects` or share cross-project mutable state. Do not turn it on blindly in a monorepo without testing; fix project decoupling and conventions first.
 
-### 18.2. Composite build và build-logic
+### 18.2. Composite builds and build-logic
 
-Một `build-logic` included build có thể được biên dịch/configure để cung cấp plugins, nhưng không có nghĩa mọi tasks thuộc build đó luôn phải chạy. Tránh các plugin `apply()` thực hiện network scans hoặc resolve configurations sớm. Module chỉ cần khai báo capability, còn plugin dùng `tasks.register` và Provider wiring để tạo work khi tương ứng được request.
+An included `build-logic` build may be compiled/configured to supply plugins, but that does not mean all of its tasks must run every time. Avoid plugins whose `apply()` performs network scans or eager configuration resolution. Modules simply declare capabilities, while plugins use `tasks.register` and Provider wiring to create work only when requested.
 
-## 19. Compile avoidance, incremental compilation và test selection
+## 19. Compile Avoidance, Incremental Compilation, and Test Selection
 
-Không cần compile mọi module chỉ vì một module có thay đổi.
+You do not need to recompile every module just because one module changed.
 
 ### 19.1. Java compile avoidance
 
-Khi Java library thay đổi **method body** nhưng **public ABI** không đổi, Gradle có thể tránh recompiling downstream modules nhờ compile avoidance (tùy inputs, Java plugin/toolchain/annotation processors). Đó là tối ưu khác task registration.
+When a Java library changes a **method body** while keeping its **public ABI** intact, Gradle can skip recompiling downstream modules via compile avoidance (subject to inputs, Java plugin/toolchain/annotation processors). This is a separate optimization from task registration.
 
-Ví dụ:
+Example:
 
 ```java
 package example.api;
@@ -1115,63 +1115,63 @@ public final class Maths {
 }
 ```
 
-Nếu sửa implementation `return a + b` thành `return Math.addExact(a, b)` mà method signature không đổi, consumer compile classpath ABI có thể vẫn không thay đổi đáng kể. Nếu sửa public method signature hoặc public class/interface, downstream projects có thể phải compile lại.
+Changing `return a + b` to `return Math.addExact(a, b)` keeps the method signature unchanged, so the consumer compile classpath ABI may remain effectively unchanged. Changing a public method signature or public class/interface forces downstream projects to recompile.
 
-**Đừng tuyên bố mọi method-body change luôn được bỏ qua:** annotation processors, compiler options, constant inlining, inline/reified language semantics, ABI snapshots và dependency graph có thể tác động. Đọc task outcomes thật.
+**Do not claim every method-body change is always skipped:** annotation processors, compiler options, constant inlining, inline/reified language semantics, ABI snapshots, and the dependency graph all affect outcomes. Inspect real task outcomes.
 
 ### 19.2. Java incremental compilation
 
-Khi `compileJava` bắt buộc chạy, Gradle vẫn có thể compile chỉ những classes bị ảnh hưởng, thay vì toàn bộ source set. Đó là **incremental work bên trong một task**, khác với `compileJava UP-TO-DATE` (task action hoàn toàn không chạy).
+When `compileJava` must run, Gradle can recompile only the affected classes rather than the entire source set. This is **incremental work inside a task**, distinct from `compileJava UP-TO-DATE` (where the task action does not run at all).
 
 ### 19.3. Test selection
 
-Khi cần chạy một test class:
+When you need to run a single test class:
 
 ```bash
 ./gradlew test --tests "example.CalculatorTest" --console=plain
 ```
 
-Chỉ chạy đúng class khi dự án thực sự có `example.CalculatorTest` và test framework đã được cấu hình. Đây là ví dụ CLI selection, **không phải runnable command của avoidance-lab baseline** (baseline chưa có test source/test engine).
+Runs only that class when the project actually contains `example.CalculatorTest` and a configured test framework. This is a CLI selection example, **not a runnable command for the avoidance-lab baseline** (which has no test sources or test engine).
 
-Đừng dùng `-x test` trong CI build release nếu quality gate bắt buộc tests. Local development workflow có thể gọi đúng `test`/`compileJava`/`check` theo nhu cầu, và CI giữ full verification trước merge/release.
+Do not use `-x test` in release CI builds if quality gates require tests. Local development loops can call `test`/`compileJava`/`check` selectively as needed, while CI enforces full verification prior to merge/release.
 
-## 20. Đo cấu hình task chứ không chỉ đo total build time
+## 20. Measure Task Configuration, Not Just Total Build Time
 
-Muốn chứng minh optimization, cần tách:
+To prove an optimization works, separate:
 
 1. **Configuration time**: script evaluation, plugin application, task realization.
-2. **Task graph size**: tasks nào được chọn và dependencies.
-3. **Execution time**: task actions thực thi bao lâu.
-4. **Cache/up-to-date outcomes**: bao nhiêu task không phải chạy.
-5. **Dependency resolution time/network**: có làm I/O không cần thiết không.
-6. **End-to-end time**: thời gian developer chờ thật sự, bao gồm JVM/Daemon/warm-up.
+2. **Task graph size**: which tasks are selected and their dependencies.
+3. **Execution time**: how long task actions take.
+4. **Cache/up-to-date outcomes**: how many tasks did not have to run.
+5. **Dependency resolution time/network**: whether unnecessary I/O occurred.
+6. **End-to-end time**: actual developer wait time, including JVM/Daemon/warm-up.
 
-Trong demo, hai loại log:
+In the demo, the two log lines:
 
 ```text
 CONFIGURE generateMessage
 EXECUTE generateMessage
 ```
 
-chỉ là **instrumentation kỹ thuật để quan sát**, không phải một profiler chính xác. Trong project lớn, dùng profile/Build Scan đã được tổ chức chấp thuận; Gradle docs có hướng dẫn xem task realization/configuration counts, task execution, dependency downloads và build performance.
+are **observational instrumentation**, not a precise profiler. In large projects, use profiles/Build Scans permitted by policy; Gradle docs explain how to inspect task realization/configuration counts, task execution, dependency downloads, and build performance.
 
-### 20.1. Quy trình đo trước/sau hợp lý
+### 20.1. Reasonable before/after measurement procedure
 
-- Pin Gradle Wrapper và Java toolchain.
-- Chọn cùng command, ví dụ `./gradlew help --no-configuration-cache` để đo configuration overhead.
-- Chọn task thật, ví dụ `./gradlew :api:compileJava`, để đo developer workflow.
-- Warm up Daemon; chạy nhiều lần, ghi median/p95 nếu cần.
-- Không trộn hai runs có Gradle caches/network trạng thái hoàn toàn khác.
-- Ghi máy, OS, core count, disk, memory và daemon settings khi so hai environments.
-- Đếm tasks **realized/configured**, không chỉ số task registered.
-- Đọc task outcomes/Build Scan để biết execution vs cached work.
-- Thay **một thứ**: `create` → `register`, `all` → `configureEach`, eager resolution → Provider.
-- Chạy tests/verify outputs sau tối ưu để bảo đảm correctness.
-- Nếu cải thiện không đo được, kiểm lại giả thuyết và bottleneck; đừng giữ tối ưu phức tạp vô ích.
+- Pin the Gradle Wrapper and Java toolchain.
+- Pick a consistent command, e.g., `./gradlew help --no-configuration-cache` to measure configuration overhead.
+- Pick a real task, e.g., `./gradlew :api:compileJava`, to measure developer workflows.
+- Warm up the Daemon; run multiple iterations and record median/p95 as needed.
+- Never mix two runs with completely different Gradle cache/network states.
+- Record machine, OS, core count, disk, memory, and daemon settings when comparing environments.
+- Count **realized/configured** tasks, not just registered tasks.
+- Read task outcomes / Build Scan to distinguish execution from cached work.
+- Change **one thing**: `create` → `register`, `all` → `configureEach`, eager resolution → `Provider`.
+- Run tests and verify outputs after optimizing to confirm correctness.
+- If no measurable improvement appears, re-examine your hypothesis and bottlenecks; do not keep pointless complexity.
 
-**Không nên** so tổng thời gian của `./gradlew clean build --no-daemon` với `./gradlew help` rồi gọi chênh lệch là lợi ích của task avoidance. Hai commands làm những công việc khác nhau.
+**Do not** compare `./gradlew clean build --no-daemon` against `./gradlew help` and call the difference the benefit of task avoidance. Those two commands perform completely different work.
 
-### 20.2. Dùng Gradle logging một cách có chủ đích
+### 20.2. Using Gradle logging purposefully
 
 ```bash
 ./gradlew help --no-configuration-cache --console=plain
@@ -1179,34 +1179,34 @@ chỉ là **instrumentation kỹ thuật để quan sát**, không phải một 
 ./gradlew messageZip --no-configuration-cache --dry-run --console=plain
 ```
 
-- `--info` cho thêm lý do task không up to date và dependency resolution thông tin.
-- `--dry-run` chỉ cho biết **task graph dự kiến**, không thực thi actions; có thể vẫn configure tasks cần để lập graph.
-- `--console=plain` dễ lưu console output vào CI logs.
-- `--scan` chỉ dùng khi build scan/upload được policy tổ chức cho phép; scans có thể chứa environment và build metadata.
-- Profile/scan nên được so **cùng task request và cùng toolchain/environment**.
+- `--info` gives details on why a task is not up to date and dependency resolution steps.
+- `--dry-run` shows only the **planned task graph** without running actions; it still configures tasks needed to build the graph.
+- `--console=plain` produces clean output for CI logs.
+- `--scan` should only be used when build scan uploads are allowed by company policy; scans may include environment and build metadata.
+- Profiles/scans should be compared for **the same task request and the same toolchain/environment**.
 
-## 21. Khi nào `register` chưa giúp được hiệu năng?
+## 21. When `register` Alone Doesn't Improve Performance
 
-Một project đã dùng `tasks.register` khắp nơi nhưng `./gradlew help` vẫn chậm. Hãy kiểm theo thứ tự:
+Suppose a project uses `tasks.register` everywhere, yet `./gradlew help` is still slow. Check in order:
 
-1. Có `tasks.all { ... }`/`tasks.withType<T> { ... }` khiến registered tasks bị realized không?
-2. Có `tasks.getByName(...)`, `TaskProvider.get()` hoặc iteration toàn bộ tasks tại configuration time?
-3. Có plugin `apply()` đọc file rất lớn, gọi network hoặc spawn process?
-4. Có dependency resolution qua `configuration.files`/`asPath` khi không chạy task tiêu thụ?
-5. Có root `subprojects`/`allprojects` config toàn bộ multi-project?
-6. Có công cụ tạo thousands of tasks dù chỉ vài tasks dùng trong workflow?
-7. Có `dependsOn` quá rộng kéo tests/docs/publish vào compilation tasks?
-8. Có `afterEvaluate`/task callbacks tạo side effects hoặc eager transitive realization?
-9. Có mandatory plugins không tương thích với configuration cache?
-10. Có một bottleneck nằm ở Java compile/test execution, không nằm ở configuration?
-11. Có Gradle Daemon bị tắt hay phải download dependencies mỗi invocation?
-12. Có dynamic/changing versions ép metadata refresh và invalidate cache không?
+1. Are `tasks.all { ... }` / `tasks.withType<T> { ... }` realizing registered tasks?
+2. Are there calls to `tasks.getByName(...)`, `TaskProvider.get()`, or full task iteration during configuration?
+3. Is a plugin's `apply()` reading huge files, hitting the network, or spawning processes?
+4. Is dependency resolution happening via `configuration.files`/`asPath` when the consuming task isn't running?
+5. Is root `subprojects`/`allprojects` configuring the entire multi-project tree?
+6. Is some tool generating thousands of tasks even though workflows only use a few?
+7. Is an overly broad `dependsOn` pulling tests/docs/publishing into compilation tasks?
+8. Are `afterEvaluate`/task callbacks causing side effects or eager transitive realization?
+9. Are mandatory plugins incompatible with the configuration cache?
+10. Is the bottleneck actually in Java compilation/test execution rather than configuration?
+11. Is the Gradle Daemon disabled or downloading dependencies on every invocation?
+12. Are dynamic/changing versions forcing metadata refreshes and cache invalidation?
 
-**Đừng sửa tất cả một lượt.** Chọn một bottleneck có evidence và dùng targeted refactor.
+**Do not fix everything at once.** Pick one bottleneck backed by evidence and apply a targeted refactor.
 
-### 21.1. Eager task callback gây cascade
+### 21.1. Eager task callbacks causing a cascade
 
-Giả sử:
+Suppose:
 
 ```kotlin
 val a = tasks.register("taskA")
@@ -1217,29 +1217,29 @@ tasks.all {
 }
 ```
 
-Mẫu này sai về thiết kế vì tự thêm dependencies rộng và dùng eager collection callback. Một task không liên quan có thể kéo `taskA`/`taskB` hoặc gây cycle tùy graph. Không sửa bằng cách thay `all` thành `configureEach` mà giữ dependency mọi task: lazy configuration có thể cải thiện chi phí nhưng **task graph vẫn sai**.
+This pattern is flawed by design because it attaches broad dependencies everywhere and uses an eager collection callback. An unrelated task ends up pulling `taskA`/`taskB` or even creating cycles depending on the graph. Do not “fix” it by replacing `all` with `configureEach` while still attaching dependencies to every task: lazy configuration may reduce configuration cost, yet **the task graph remains wrong**.
 
-**Tách hai câu hỏi:** có cần cấu hình task? và task có thật sự phụ thuộc công việc của hai task kia không? Chỉ tạo `dependsOn` khi có business/build dependency thật.
+**Separate two questions:** does the task need configuration, and does it actually depend on the work of those other tasks? Only add `dependsOn` when a real business/build dependency exists.
 
-## 22. Task lifecycle, `check` và `assemble`: chọn scope đúng
+## 22. Task Lifecycles, `check`, and `assemble`: Choosing the Right Scope
 
-Các lifecycle tasks thường có ý nghĩa:
+Typical lifecycle tasks:
 
-- `classes`: compile/process main sources/resources theo Java plugin.
-- `jar`: đóng gói Java artifact.
-- `assemble`: tập hợp artifacts cần tạo.
-- `test`: chạy unit tests.
-- `check`: verification lifecycle, bao gồm tests và checks được plugins nối vào.
-- `build`: assemble + check.
-- `publish`: công bố artifacts theo publishing configuration, không phải luôn cần trong local iteration.
+- `classes`: compiles/processes main sources/resources per the Java plugin.
+- `jar`: packages the Java artifact.
+- `assemble`: builds all required artifacts.
+- `test`: runs unit tests.
+- `check`: verification lifecycle, including tests and plugin checks.
+- `build`: `assemble` + `check`.
+- `publish`: publishes artifacts per publishing config; not usually needed during local iteration.
 
-**Một sai lầm phổ biến:** gắn một expensive static analysis task vào `compileJava.dependsOn(...)` chỉ để “đảm bảo được chạy”. Developer compile code mỗi lần sẽ mất thời gian cho static analysis, dù output của analysis không phải input của Java compilation.
+**A common mistake:** attaching an expensive static analysis task to `compileJava.dependsOn(...)` just to “ensure it runs”. Every compile then pays for static analysis, even though analysis output is not an input to Java compilation.
 
-Nếu analysis là **quality gate**, có thể gắn nó vào `check`, còn developer chạy `compileJava` riêng. CI chạy `check` hay `build` theo policy.
+If analysis is a **quality gate**, attach it to `check`, letting developers run `compileJava` on its own. CI runs `check` or `build` according to policy.
 
-Nếu output của code generator **thực sự là input của compiler**, thì phải nối generator vào compile task bằng Provider/generated source directory, không phải loại generator để compile nhanh. **Correctness thắng tốc độ**.
+If a code generator's output **truly is an input to the compiler**, wire the generator into the compile task using a `Provider`/generated source directory—do not drop the generator just to compile faster. **Correctness beats speed.**
 
-### 22.1. `mustRunAfter` không phải `dependsOn`
+### 22.1. `mustRunAfter` is not `dependsOn`
 
 ```kotlin
 tasks.named("test") {
@@ -1247,37 +1247,37 @@ tasks.named("test") {
 }
 ```
 
-Một ordering rule như trên không tự yêu cầu `compileJava`; nó chỉ áp thứ tự khi cả hai tasks đã thuộc graph. Trong Java plugin, `test` có producer dependencies riêng; đừng thay producer dependency bằng `mustRunAfter` để giảm task count. Nếu cần outputs, phải dùng `dependsOn` hoặc input/output Provider relationship đúng.
+An ordering rule like this does not pull `compileJava` into the graph; it only enforces order if both tasks are already present. In the Java plugin, `test` has its own producer dependencies; never replace a producer dependency with `mustRunAfter` to shrink the task count. When outputs are needed, use `dependsOn` or a proper input/output `Provider` relationship.
 
-### 22.2. `finalizedBy` cũng có thể tăng công việc
+### 22.2. `finalizedBy` can also increase work
 
-`finalizedBy(cleanupTask)` có ích cho resource cleanup, nhưng finalizer là quan hệ mạnh, có thể thêm task vào graph khi task chính được chọn. Đừng gắn một task tổng hợp reporting đắt tiền vào finalizer của mọi compile task. Đặt cleanup/report tasks nơi semantics thật sự yêu cầu.
+`finalizedBy(cleanupTask)` is useful for resource cleanup, but a finalizer is a strong relationship that adds the finalizer task to the graph whenever the primary task is selected. Do not attach an expensive reporting aggregation task as a finalizer on every compile task. Place cleanup/reporting tasks where semantics truly call for them.
 
-## 23. CI và shared convention plugins
+## 23. CI and Shared Convention Plugins
 
-Trong monorepo, tốt nhất các modules áp **convention plugin** phù hợp, ví dụ:
+In a monorepo, modules should ideally apply targeted **convention plugins**, for example:
 
 ```kotlin
-// api/build.gradle.kts — ví dụ khi tổ chức đã tự xây plugin.
+// api/build.gradle.kts — example when an organization has built custom plugins.
 plugins {
     id("company.java-library")
 }
 ```
 
-Plugin `company.java-library` có thể:
+The `company.java-library` plugin can:
 
-- Apply Java Library plugin khi module phù hợp.
-- Đặt Java toolchain convention.
-- Cấu hình `Test` và `JavaCompile` lazily bằng `configureEach`.
-- Register optional reporting tasks bằng `TaskProvider`.
-- Nối đúng `check` và `assemble` tasks.
-- Dùng managed extension để module khai báo nhu cầu, không sửa task internals.
-- Định nghĩa cacheable task types với đầy đủ inputs/outputs.
-- Không gọi external services/network khi apply plugin.
+- Apply the Java Library plugin to appropriate modules.
+- Set the Java toolchain convention.
+- Configure `Test` and `JavaCompile` lazily with `configureEach`.
+- Register optional reporting tasks using `TaskProvider`.
+- Wire `check` and `assemble` tasks properly.
+- Use a managed extension so modules declare needs rather than mutating task internals.
+- Define cacheable task types with complete inputs/outputs.
+- Avoid external service/network calls during plugin application.
 
-**Tương thích:** `company.java-library` là plugin doanh nghiệp giả định, không tồn tại trong Gradle core. Nó cần code ở included build, `buildSrc` hoặc published plugin artifact.
+**Compatibility:** `company.java-library` is a hypothetical organization plugin, not built into Gradle core. It must live in an included build, `buildSrc`, or a published plugin artifact.
 
-Một CI workflow đúng:
+A sound CI workflow:
 
 ```text
 Pull request
@@ -1285,60 +1285,60 @@ Pull request
    +--- Gradle Wrapper / JDK setup
    |
    +--- Quick compile/test workflow
-   |      (task graph được chọn chính xác)
+   |      (accurately scoped task graph)
    |
    +--- Full check / static analysis job
-   |      (không bỏ quality gate)
+   |      (no skipped quality gates)
    |
-   +--- Build cache + configuration cache nếu tương thích
+   +--- Build cache + configuration cache where compatible
    |
    +--- Merge gate pass
    |
-   +--- Release job: package / publish khi được phép
+   +--- Release job: package / publish when authorized
 ```
 
-Tách **fast feedback** và **release verification** theo job/task scope, không để `onlyIf` trên một task quality-critical được developer thay đổi tùy ý. Nếu CI bắt buộc chạy security scans, chỉ một script `-x securityScan` để tiết kiệm thời gian là vi phạm policy.
+Separate **fast feedback** from **release verification** by job/task scope, rather than letting `onlyIf` on quality-critical tasks be toggled arbitrarily. If CI requires security scans, adding `-x securityScan` in a script to save time violates policy.
 
-## 24. Các lỗi thường gặp và cách sửa
+## 24. Common Issues and Fixes
 
-| Triệu chứng | Nguyên nhân có thể | Chẩn đoán/khắc phục |
+| Symptom | Possible cause | Diagnosis / fix |
 | --- | --- | --- |
-| `help` in hàng trăm `CONFIGURE ...` | `tasks.create`, `all { }`, `getByName` | Chuyển sang `register`, `named`, `configureEach` |
-| Đã dùng `register` nhưng vẫn configure mọi task | Một plugin khác eager iterate/tasks query | Kiểm `all`, `withType(...) { }`, `TaskProvider.get` |
-| `:api:compileJava` kéo cả docs/ZIP | `dependsOn` rộng/sai | Chỉ nối actual inputs/producers; dành reporting cho `check` |
-| `messageZip` không tạo được file source | Hardcode output path, thiếu producer dependency | Dùng `generated.flatMap { it.outputText }` |
-| Task generator chạy ở `help` | Đọc file/HTTP ở root script hoặc plugin apply | Dời I/O vào declared task action |
-| `register` block không in log khi gọi `help` | Task chưa được realized | Đúng configuration avoidance |
-| `register` block có log khi gọi task | Task đã được realized vì nằm trong graph | Hành vi đúng |
-| `generateMessage` action không chạy lần 2 | `UP-TO-DATE` | Kiểm file output vẫn đúng |
-| `messageZip` chạy sau sửa input | Generated output/archive bytes đổi | Expected invalidation, không phải failure |
-| `generateMessage` vẫn chạy mọi lần | Inputs/outputs thiếu hoặc external process đổi file | Xem `--info`, output fingerprints |
-| `generateMessage FROM-CACHE` | Cache hit khi có cacheable task/output | Không phải `UP-TO-DATE` |
-| `onlyIf=false` vẫn làm build configure | Predicate là execution skip | Không dùng nó thay registration avoidance |
-| `onlyIf=false` nhưng dependency đã chạy | Dependencies trong graph trước task predicate | Cân nhắc task graph không kéo dependency khi không cần |
-| `task.enabled=false` nhưng consumer thiếu output | Đã tắt producer cần thiết | Không disable producer khi downstream cần nó |
-| `compileJava NO-SOURCE` | Không có Java files trong source set | Bình thường nếu module không có Java source |
-| `build` chạy lâu nhưng `test` không đổi | Test task action/inputs, test forks hoặc overhead | Đọc Task outcomes và profile; kiểm chính sách tests |
-| `runtimeClasspath.files` làm help chậm | Dependency resolution ở configuration phase | Giữ configuration/FileCollection lazy, resolve khi task cần |
-| `Provider.get()` quá sớm | Force value resolution/realization | Dùng Provider mapping và task properties |
-| `afterEvaluate` gây mutation too late | Trì hoãn logic theo lifecycle sai | Dùng `pluginManager.withPlugin`, task providers |
-| `subprojects` config quá nhiều modules | Cross-project configuration/coupling | Convention plugins và module-local configuration |
-| Configuration cache không reuse | Build scripts/env/config inputs đổi hoặc plugin không tương thích | Đọc Gradle problems report, sửa hidden config inputs |
-| Config cache reused nhưng task thực thi | Outputs/input task changed | Hai cơ chế khác nhau, không mâu thuẫn |
-| `--dry-run` cho ít tasks nhưng build vẫn chậm | Configuration logic/IO vẫn xảy ra; dry-run không đo execution | Kiểm profile và configuration time |
-| `--parallel` làm thời gian không cải thiện | CPU/I/O bottleneck, dependency graph tuần tự | Profile critical path, task parallel safety |
-| Build nhanh nhưng bỏ tests | Dùng `-x test` hoặc skip quality gates | Khôi phục correctness và workflow phù hợp |
-| Cache hit từ máy khác tạo output sai | Hidden inputs, non-deterministic custom task | Sửa @Input/@Output, tắt caching tới khi đúng |
-| CI chậm hơn máy local | Daemon/cold cache/network/JDK khác | So cùng environment, warm/cold states và worker counts |
-| Task `jar` vẫn configure khi chạy `jar` | Task được yêu cầu | Configuration avoidance không bỏ task cần thiết |
-| Duplicate task registration error | Đăng ký cùng tên hai lần | Dùng `named` để cấu hình task có sẵn |
-| Không thấy `messageZip` sau `build` | Custom Zip chưa nối lifecycle | Gọi trực tiếp hoặc nối đúng `assemble` khi release cần |
+| `help` prints hundreds of `CONFIGURE ...` lines | `tasks.create`, `all { }`, `getByName` | Switch to `register`, `named`, `configureEach` |
+| Already using `register` yet all tasks configure | Another plugin eagerly iterates/queries tasks | Audit `all`, `withType(...) { }`, `TaskProvider.get` |
+| `:api:compileJava` pulls docs/ZIP | Overly broad/wrong `dependsOn` | Wire only actual inputs/producers; move reporting to `check` |
+| `messageZip` fails to find source file | Hardcoded output path, missing producer dependency | Use `generated.flatMap { it.outputText }` |
+| Generator task runs during `help` | File read/HTTP in root script or plugin `apply` | Move I/O into declared task action |
+| `register` block logs nothing on `help` | Task was not realized | Expected configuration avoidance behavior |
+| `register` block logs on task invocation | Task was realized because it is in the graph | Expected behavior |
+| `generateMessage` action skips on 2nd run | `UP-TO-DATE` | Verify output file remains valid |
+| `messageZip` runs after editing input | Generated output/archive bytes changed | Expected invalidation, not a failure |
+| `generateMessage` runs every time | Missing inputs/outputs or external process alters file | Inspect `--info` and output fingerprints |
+| `generateMessage FROM-CACHE` | Cache hit with cacheable task/output | Distinct from `UP-TO-DATE` |
+| `onlyIf=false` still configures build | Predicate skips execution, not configuration | Do not use it in place of registration avoidance |
+| `onlyIf=false` yet dependencies ran | Dependencies ran in graph before task predicate | Avoid pulling unnecessary dependencies into graph |
+| `task.enabled=false` breaks consumer | Disabled a required producer | Do not disable producers needed downstream |
+| `compileJava NO-SOURCE` | No Java files in the source set | Normal when module has no Java sources |
+| `build` slow even with unchanged `test` | Test task action/inputs, test forks, or overhead | Inspect task outcomes and profile; check test policy |
+| `runtimeClasspath.files` slows `help` | Configuration-phase dependency resolution | Keep configuration/`FileCollection` lazy; resolve in task |
+| Premature `Provider.get()` | Forces value resolution/realization | Use `Provider` mapping and task properties |
+| `afterEvaluate` mutates too late | Wrong lifecycle deferral | Use `pluginManager.withPlugin`, task providers |
+| `subprojects` configures too many modules | Cross-project configuration/coupling | Convention plugins and module-local configuration |
+| Configuration cache never reuses | Build scripts/env/config inputs change or incompatible plugin | Read Gradle problems report, fix hidden config inputs |
+| Config cache reused yet task executes | Task inputs/outputs changed | Separate mechanisms, no contradiction |
+| `--dry-run` shows few tasks yet still slow | Configuration logic/I/O still runs; dry-run skips execution | Inspect profile and configuration time |
+| `--parallel` gives no speedup | CPU/I/O bottleneck, sequential dependency graph | Profile critical path, task parallel safety |
+| Fast build skips tests | Using `-x test` or bypassing quality gates | Restore correctness and proper workflows |
+| Cache hit from another machine gives wrong output | Hidden inputs, nondeterministic custom task | Fix `@Input`/`@Output`, disable caching until fixed |
+| CI slower than local | Different daemon/cold cache/network/JDK | Compare identical environment, warm/cold states, workers |
+| `jar` task still configures when running `jar` | Task was requested | Configuration avoidance does not skip needed tasks |
+| Duplicate task registration error | Registered same name twice | Use `named` to configure an existing task |
+| `messageZip` missing after `build` | Custom Zip not wired to lifecycle | Invoke directly or wire to `assemble` if release needs it |
 
-## 25. Kịch bản kiểm thử ngắn để áp dụng cho một build thật
+## 25. Short Testing Playbook for a Real Build
 
-Đừng tối ưu vì “thấy Gradle nhiều tasks”. Áp dụng lần lượt:
+Do not optimize just because “Gradle seems to have lots of tasks”. Proceed step by step:
 
-**Bước 1 — ghi baseline:**
+**Step 1 — capture baseline:**
 
 ```bash
 ./gradlew --version
@@ -1346,168 +1346,168 @@ Tách **fast feedback** và **release verification** theo job/task scope, không
 ./gradlew compileJava --no-configuration-cache --console=plain
 ```
 
-Ghi Gradle/JDK versions, thời gian và task outcomes. Nếu có build scans được policy cho phép, ghi configuration time/task realization counts.
+Record Gradle/JDK versions, timings, and task outcomes. If policy permits Build Scans, note configuration time and task realization counts.
 
-**Bước 2 — xác định eager APIs:**
+**Step 2 — locate eager APIs:**
 
-Tìm trong build scripts/convention plugins: `tasks.create`, `tasks.all`, `getByName`, `TaskProvider.get`, `withType<T> { ... }` và file collection eager methods. Một hit không tự là bug; đánh giá có thật sự ép realization/IO ở đúng workflow đang chậm không.
+Search build scripts and convention plugins for `tasks.create`, `tasks.all`, `getByName`, `TaskProvider.get`, `withType<T> { ... }`, and eager file-collection calls. A match is not automatically a bug; evaluate whether it actually forces realization/I/O in the slow workflow.
 
-**Bước 3 — thay nhỏ:**
+**Step 3 — make a small edit:**
 
 ```kotlin
-// Trước:
+// Before:
 tasks.create("report") { /* config */ }
 
-// Sau:
+// After:
 tasks.register("report") { /* config */ }
 ```
 
-Đảm bảo không có một dòng khác lấy task instance bằng `get()`.
+Verify no other line immediately calls `get()` on the task instance.
 
-**Bước 4 — test output correctness:**
+**Step 4 — test output correctness:**
 
-Chạy đúng task report, kiểm output/result. Nếu nó là producer, kiểm consumer task đã có implicit/explicit dependency đúng.
+Run the `report` task directly and verify its output/result. If it is a producer, confirm consumers still have proper implicit/explicit dependencies.
 
-**Bước 5 — so kết quả:**
+**Step 5 — compare results:**
 
-Chạy lại `help` với configuration cache tắt, so xem config action của report còn chạy không. Sau đó chạy report lần 1/lần 2, xem `UP-TO-DATE` và output nội dung.
+Re-run `help` with configuration cache off and check whether `report`'s configuration action still runs. Then run `report` once and twice, verifying `UP-TO-DATE` and output contents.
 
-**Bước 6 — kiểm một thay đổi input:**
+**Step 6 — verify a controlled input change:**
 
-Đổi một file/property, chạy lại, output cập nhật đúng. Không tối ưu theo kiểu làm tasks không chạy ngay cả khi input thay đổi.
+Modify one input file/property, re-run, and confirm the output updates properly. Never optimize in a way that prevents tasks from running when inputs change.
 
-**Bước 7 — áp dụng trên CI:**
+**Step 7 — validate on CI:**
 
-Chạy full tests, integration checks, release packaging theo policy. Nếu chỉ local `help` nhanh hơn nhưng build release bị thiếu artifacts, thay đổi chưa đạt yêu cầu.
+Run full tests, integration checks, and release packaging per policy. If local `help` got faster while release builds lost artifacts, the change is invalid.
 
-**Bước 8 — tiếp tục với bottleneck khác:**
+**Step 8 — move to the next bottleneck:**
 
-Chỉ sau khi baseline tốt, kiểm configuration cache, dependency resolution, cross-project configuration, remote caches, Java compile avoidance và test selection. Mỗi tối ưu cần một phép đo độc lập.
+Only after establishing a solid baseline should you test configuration cache, dependency resolution, cross-project configuration, remote caches, Java compile avoidance, and test selection. Every optimization deserves an independent measurement.
 
-## 26. Bài tập tự luyện
+## 26. Practice Exercises
 
-### Bài 1 — phân biệt config và execution logs
+### Exercise 1 — Separate config and execution logs
 
-Chạy `help`, `generateMessage` và `messageZip` với `--no-configuration-cache`. Ghi lại task nào in `CONFIGURE`, task nào in `EXECUTE` và vì sao.
+Run `help`, `generateMessage`, and `messageZip` with `--no-configuration-cache`. Record which tasks print `CONFIGURE`, which print `EXECUTE`, and why.
 
-**Kết quả mong đợi:** `help` không cần custom tasks; `generateMessage` realize/execute producer; `messageZip` cần producer output nhưng không cần `runApp`.
+**Expected result:** `help` needs no custom tasks; `generateMessage` realizes/executes the producer; `messageZip` needs the producer's output but does not need `runApp`.
 
-### Bài 2 — tạo một eager task rồi refactor
+### Exercise 2 — Create an eager task and refactor it
 
-Tạo task `legacyReport` bằng `tasks.create`; xác nhận `help` in `CONFIGURE legacyReport`. Thay nó bằng `tasks.register` và chạy `help` lại. Không để cả hai definitions cùng tên.
+Create `legacyReport` with `tasks.create`; verify `help` prints `CONFIGURE legacyReport`. Switch it to `tasks.register` and re-run `help`. Do not keep two definitions with the same name.
 
-### Bài 3 — phá avoidance bằng `all { }`
+### Exercise 3 — Break avoidance with `all { }`
 
-Thêm `tasks.all { logger.lifecycle("EAGER " + name) }` trong bản thử nghiệm, gọi `help` và quan sát log. Thay bằng `tasks.configureEach { ... }`. Chỉ làm trong sandbox vì in logs của tất cả tasks làm output dài và có thể ảnh hưởng performance measurements.
+Temporarily add `tasks.all { logger.lifecycle("EAGER " + name) }`, run `help`, and observe the logs. Replace it with `tasks.configureEach { ... }`. Only do this in a sandbox, since logging all tasks inflates output and skews performance measurements.
 
-### Bài 4 — dùng `get()` sai chỗ
+### Exercise 4 — Misusing `get()`
 
-Tạm thêm `generated.get()` sau `tasks.register` ở root script. Chạy `help`, thấy generator bị realized dù không cần. Xóa dòng đó và giữ TaskProvider.
+Temporarily add `generated.get()` after `tasks.register` in the root script. Run `help` and observe that the generator realizes unnecessarily. Remove that line and keep the `TaskProvider`.
 
-### Bài 5 — thử `onlyIf` khác configuration avoidance
+### Exercise 5 — Contrast `onlyIf` with configuration avoidance
 
-Thêm snippet `diagnostics` ở phần 13. Gọi không có flag `runDiagnostics`, xem `SKIPPED`. Giải thích vì sao task vẫn phải có mặt trong graph và có thể được cấu hình.
+Add the `diagnostics` snippet from section 13. Run without `runDiagnostics` and observe `SKIPPED`. Explain why the task still enters the graph and may be configured.
 
-### Bài 6 — Up-to-date và input change
+### Exercise 6 — Up-to-date and input changes
 
-Chạy `generateMessage` hai lần với `--no-build-cache`; lần thứ hai `UP-TO-DATE`. Sửa `data/message.txt` sang `hello java`; chạy lại và xác nhận `MESSAGE:HELLO JAVA`. Không dùng `clean` giữa hai baseline.
+Run `generateMessage` twice with `--no-build-cache`; the second run is `UP-TO-DATE`. Edit `data/message.txt` to `hello java`; re-run and confirm `MESSAGE:HELLO JAVA`. Do not run `clean` between the two runs.
 
-### Bài 7 — Java task isolation
+### Exercise 7 — Java task isolation
 
-Chạy `runApp` và kiểm `JAVA_17_OK`. Quan sát không có `EXECUTE generateMessage`. Sau đó chạy `messageZip` và kiểm ZIP được tạo. Đề bài là chọn task scope đúng, không ép một task phụ thuộc task không cần.
+Run `runApp` and verify `JAVA_17_OK`. Observe that `EXECUTE generateMessage` does not run. Then run `messageZip` and check the generated ZIP. The lesson is choosing proper task scope rather than adding unnecessary dependencies.
 
-### Bài 8 — mở rộng sang multi-project
+### Exercise 8 — Scale to multi-project
 
-Thêm `:api` và `:service`, tạo shared convention plugin thay cho root `subprojects { tasks.all { ... } }`. Kiểm `:api:compileJava` không realize unrelated `:service:test` nếu không có cross-project dependency thật.
+Add `:api` and `:service`, and create a shared convention plugin instead of root `subprojects { tasks.all { ... } }`. Verify `:api:compileJava` does not realize unrelated `:service:test` when there is no real cross-project dependency.
 
-### Bài 9 — đo trước/sau với configuration cache
+### Exercise 9 — Before/after with configuration cache
 
-Sau khi đã kiểm lazy task behavior với `--no-configuration-cache`, thử hai lần `--configuration-cache`. Ghi cache reused vs configuration actions. Nếu Gradle báo problems, sửa hoặc giới hạn claim; không coi cache hit thay thế correctness tests.
+After verifying lazy task behavior with `--no-configuration-cache`, run twice with `--configuration-cache`. Record cache reuse vs. configuration actions. If Gradle reports problems, fix them or qualify your claims; never treat a cache hit as a substitute for correctness tests.
 
-### Bài 10 — tìm chi phí dependency resolution
+### Exercise 10 — Spot dependency resolution cost
 
-Trong sandbox, thêm một anti-pattern đọc `configurations.runtimeClasspath.files` tại top-level, quan sát `help` chậm hoặc có dependency resolution. Chuyển sang task type khai báo `ConfigurableFileCollection` và chỉ resolve khi task được request. Không ép tải dependencies thật từ remote nếu bạn đang ở offline CI.
+In a sandbox, add an anti-pattern reading `configurations.runtimeClasspath.files` at top level, and observe `help` slowing down or resolving dependencies. Refactor to a custom task declaring `ConfigurableFileCollection` so resolution happens only when the task is requested. Do not force real remote downloads if working in offline CI.
 
-## 27. Câu hỏi tự kiểm tra
+## 27. Self-Check Questions
 
-1. **`tasks.register` khác `tasks.create` ở đâu?** `register` giữ task lazily; `create` eager tạo/cấu hình task.
-2. **`TaskProvider` là task instance chưa?** Chưa. Nó là handle đến một task được đăng ký.
-3. **`TaskProvider.get()` ở configuration time có tác động gì?** Có thể force realization, phá avoidance.
-4. **`tasks.named` khác `getByName` thế nào?** `named` lấy lazy provider; `getByName` lấy instance eager.
-5. **`withType<T>().configureEach` khác `withType<T>().all` thế nào?** `configureEach` defer action tới task realized; `all` có semantics eager.
-6. **Task không được thực thi nhưng có thể được cấu hình không?** Có, khi nằm trong graph rồi up-to-date/skipped.
-7. **`onlyIf=false` có bỏ task khỏi graph không?** Không; nó bỏ qua action trước execution.
-8. **`mustRunAfter` có đưa task kia vào graph không?** Không, chỉ điều khiển thứ tự nếu cả hai được chọn.
-9. **`dependsOn` có kéo task dependency vào graph không?** Có, khi task dependent được yêu cầu.
-10. **Vì sao dùng output Provider của task khác?** Giữ lazy value và implicit producer dependency.
-11. **`@InputFile`/`@OutputFile` giúp gì?** Cho Gradle theo dõi state, tránh action thừa và kiểm correctness.
-12. **`UP-TO-DATE` có giống `FROM-CACHE` không?** Không; một dùng state hiện có, một phục hồi output từ cache.
-13. **`configuration cache reused` có chứng minh task `UP-TO-DATE` không?** Không; hai cơ chế khác nhau.
-14. **`NO-SOURCE` nghĩa là gì?** Task không có source files cần xử lý theo semantics của task.
-15. **Đọc `runtimeClasspath.files` trong configuration phase có vấn đề gì?** Có thể force dependency resolution/IO khi không cần.
-16. **Gọi HTTP trong plugin `apply()` có tốt cho `help` không?** Không; đó là chi phí luôn xảy ra.
-17. **Thêm `-x test` vào release CI là tối ưu hợp lệ?** Không nếu CI cần tests.
-18. **`runApp` nên phụ thuộc `messageZip`?** Không trong demo, vì chạy Java không cần ZIP.
-19. **Java method-body change có luôn buộc compile downstream module?** Không; Gradle có thể dùng compile avoidance khi ABI không đổi.
-20. **Tại sao nên đo tasks realized mà không chỉ tasks registered?** Registration rẻ; chi phí đến từ creation/configuration.
-21. **Dùng `--dry-run` đo execution speed được không?** Không; không chạy task actions.
-22. **Root `subprojects { ... }` luôn sai?** Không phải mọi đoạn đều sai, nhưng cross-project coupling/eager config làm giảm khả năng tối ưu; convention plugin thường phù hợp hơn.
-23. **Nếu `help` không in `CONFIGURE generateMessage` có đủ chứng minh toàn bộ build nhanh?** Không, chỉ chứng minh một task không bị realized trong invocation đó.
-24. **Khi nào một task nên ở `check` thay vì `compileJava`?** Khi nó là quality/verification gate, không phải compile input.
-25. **Thế nào là tối ưu đúng?** Giảm work thực tế mà không thay đổi correctness và contracts của tasks/outputs.
+1. **How does `tasks.register` differ from `tasks.create`?** `register` keeps the task lazy; `create` eagerly creates/configures it.
+2. **Is `TaskProvider` already a task instance?** No. It is a handle to a registered task.
+3. **What is the effect of calling `TaskProvider.get()` during configuration?** It can force realization, breaking avoidance.
+4. **How does `tasks.named` differ from `getByName`?** `named` returns a lazy provider; `getByName` eagerly fetches the instance.
+5. **How does `withType<T>().configureEach` differ from `withType<T>().all`?** `configureEach` defers the action until a task is realized; `all` has eager semantics.
+6. **Can a task be configured even if it never executes?** Yes, when it is in the graph and ends up up-to-date or skipped.
+7. **Does `onlyIf=false` remove a task from the graph?** No; it skips the action right before execution.
+8. **Does `mustRunAfter` pull the other task into the graph?** No, it only controls ordering if both tasks are selected.
+9. **Does `dependsOn` pull a task dependency into the graph?** Yes, when the dependent task is requested.
+10. **Why use another task's output Provider?** It preserves lazy evaluation and an implicit producer dependency.
+11. **What do `@InputFile`/`@OutputFile` enable?** They let Gradle track state, skip redundant actions, and ensure correctness.
+12. **Is `UP-TO-DATE` the same as `FROM-CACHE`?** No; one uses existing workspace state, the other restores outputs from the cache.
+13. **Does `configuration cache reused` prove tasks are `UP-TO-DATE`?** No; they are separate mechanisms.
+14. **What does `NO-SOURCE` mean?** The task has no source files to process per the task's rules.
+15. **What is wrong with reading `runtimeClasspath.files` during configuration?** It forces dependency resolution/I/O even when not needed.
+16. **Is making HTTP calls in plugin `apply()` good for `help`?** No; that cost is paid on every invocation.
+17. **Is adding `-x test` to release CI a valid optimization?** Not if CI requires tests.
+18. **Should `runApp` depend on `messageZip`?** Not in the demo, because running the Java app does not need the ZIP.
+19. **Does a Java method-body change always force downstream modules to recompile?** No; Gradle can apply compile avoidance when the ABI is unchanged.
+20. **Why measure realized tasks rather than only registered tasks?** Registration is cheap; real cost comes from creation/configuration.
+21. **Can `--dry-run` measure execution speed?** No; it does not run task actions.
+22. **Is root `subprojects { ... }` always wrong?** Not every snippet is broken, but cross-project coupling and eager config hinder optimization; convention plugins are generally cleaner.
+23. **If `help` doesn't print `CONFIGURE generateMessage`, does that prove the whole build is fast?** No, it only proves that task wasn't realized in that invocation.
+24. **When does a task belong in `check` instead of `compileJava`?** When it is a quality/verification gate rather than a compile input.
+25. **What defines a proper optimization?** Reducing actual work without compromising correctness or task/output contracts.
 
-## 28. Checklist trước khi chốt hiệu năng build
+## 28. Pre-Sign-Off Build Performance Checklist
 
-- [ ] Đo baseline với Gradle/JDK versions và commands nhất quán.
-- [ ] Không dùng `--configuration-cache` khi thử riêng task configuration avoidance.
-- [ ] Chuyển task creation mới sang `tasks.register`/`register<T>`.
-- [ ] Cấu hình tasks hiện có bằng `tasks.named`.
-- [ ] Dùng `withType<T>().configureEach` thay các eager collection callbacks.
-- [ ] Không gọi `TaskProvider.get()` trong configuration nếu không cần.
-- [ ] Dùng Provider/Property để nối values và task outputs lazy.
-- [ ] File đầu ra do producer được tiêu thụ qua Provider thay hardcoded path.
-- [ ] Không resolve Gradle configurations tại top-level nếu task chưa cần.
-- [ ] Không quét files, gọi HTTP hay spawn process trong plugin `apply()`.
-- [ ] Task actions nằm ở execution phase, không ẩn side effects trong provider map.
-- [ ] Inputs/outputs của custom tasks chính xác để `UP-TO-DATE` hoạt động.
-- [ ] Chọn task CLI phù hợp workflow, không gọi `build` cho mọi thao tác.
-- [ ] Không thêm `dependsOn` quá rộng kéo docs/tests/publish vào compile.
-- [ ] Không dùng `onlyIf`/`enabled=false` để che dependency graph sai.
-- [ ] Không bỏ quality gates chỉ để có thời gian chạy đẹp.
-- [ ] Với multi-project, cân nhắc convention plugins thay cross-project mutation.
-- [ ] Chỉ bật configuration-on-demand khi đã kiểm correctness và compatibility.
-- [ ] Test configuration cache riêng với plugins/tasks tương thích.
-- [ ] Phân biệt `UP-TO-DATE`, `FROM-CACHE`, `NO-SOURCE`, `SKIPPED` và executed.
-- [ ] Thử controlled input change, xác nhận outputs cập nhật đúng.
-- [ ] Kiểm build artifact/ABI/test correctness sau khi refactor.
-- [ ] Ghi performance wins theo cùng workload/host, không dựa cảm giác.
-- [ ] Nếu CI deploy/release, giữ full verification/signing/publishing policy.
-- [ ] Có task graph/performance evidence để reviewer hiểu lý do thay đổi.
+- [ ] Measured baseline with consistent Gradle/JDK versions and commands.
+- [ ] Disabled `--configuration-cache` when isolating task configuration avoidance.
+- [ ] Switched new task creation to `tasks.register`/`register<T>`.
+- [ ] Configured existing tasks using `tasks.named`.
+- [ ] Used `withType<T>().configureEach` instead of eager collection callbacks.
+- [ ] Avoided calling `TaskProvider.get()` during configuration when unnecessary.
+- [ ] Used `Provider`/`Property` to wire values and task outputs lazily.
+- [ ] Consumed producer output files via Providers instead of hardcoded paths.
+- [ ] Avoided resolving Gradle configurations at top level when tasks don't need them.
+- [ ] Kept file scans, HTTP calls, and process spawning out of plugin `apply()`.
+- [ ] Kept task actions in execution phase without hiding side effects in provider maps.
+- [ ] Verified custom task inputs/outputs are complete so `UP-TO-DATE` works properly.
+- [ ] Selected appropriate CLI tasks for each workflow instead of running `build` for everything.
+- [ ] Avoided overly broad `dependsOn` pulling docs/tests/publishing into compilation.
+- [ ] Did not use `onlyIf`/`enabled=false` to mask a broken dependency graph.
+- [ ] Preserved all mandatory quality gates rather than trading them for pretty timings.
+- [ ] Considered convention plugins instead of cross-project mutation in multi-project builds.
+- [ ] Enabled configuration-on-demand only after verifying correctness and compatibility.
+- [ ] Tested configuration cache separately with compatible plugins/tasks.
+- [ ] Distinguished `UP-TO-DATE`, `FROM-CACHE`, `NO-SOURCE`, `SKIPPED`, and executed outcomes.
+- [ ] Tested controlled input changes and confirmed outputs update properly.
+- [ ] Verified build artifacts, ABI, and test correctness after refactoring.
+- [ ] Recorded performance gains on identical workloads/hosts rather than relying on intuition.
+- [ ] Kept full verification/signing/publishing policies intact for CI release/deploy.
+- [ ] Provided task graph and performance evidence so reviewers understand the change.
 
-## 29. Ghi nhớ
+## 29. Key Takeaways
 
-- **`tasks.register` và `TaskProvider` tránh tạo/configure task chưa cần**, khác `tasks.create` và `getByName`.
-- **`tasks.named`, `configureEach` giữ cấu hình lazy**, còn `all { }` và eager iterations có thể phá tránh cấu hình.
-- **`TaskProvider.get()` không phải cách nối task**: dùng provider trực tiếp trong `dependsOn`/file inputs.
-- **Configuration avoidance không bảo đảm task action bị skip**; task được chọn có thể chạy, `UP-TO-DATE` hoặc `FROM-CACHE`.
-- **`onlyIf` và `enabled=false` bỏ execution**, không loại bỏ task registration/configuration hay mọi dependency work.
-- **`Provider`/`Property` trì hoãn giá trị đầu vào**, còn `@Input`/`@Output` cho phép Gradle tránh chạy lại.
-- **Không làm expensive I/O ở configuration phase** — đặc biệt dependency resolution, filesystem scans, HTTP và process execution.
-- **Không thêm dependencies vào task graph khi không có quan hệ thật**, không tối ưu bằng cách bỏ kiểm thử bắt buộc.
-- **Configuration cache, build cache, compile avoidance, parallelism** giải quyết những bottlenecks khác nhau; cần đo và kiểm riêng.
-- **Build đúng trước, nhanh sau**: mọi tối ưu phải giữ output correctness, Gradle task relationships và CI quality gates.
+- **`tasks.register` and `TaskProvider` avoid creating/configuring unneeded tasks**, unlike `tasks.create` and `getByName`.
+- **`tasks.named` and `configureEach` keep configuration lazy**, while `all { }` and eager iterations defeat avoidance.
+- **`TaskProvider.get()` is not how you wire tasks**: pass providers directly into `dependsOn`/file inputs.
+- **Configuration avoidance does not guarantee a task action is skipped**; a selected task may execute, report `UP-TO-DATE`, or restore `FROM-CACHE`.
+- **`onlyIf` and `enabled=false` skip execution**, not task registration/configuration or upstream dependency work.
+- **`Provider`/`Property` defer input values**, while `@Input`/`@Output` let Gradle skip redundant executions.
+- **Keep expensive I/O out of the configuration phase** — especially dependency resolution, filesystem scans, HTTP calls, and process execution.
+- **Do not add dependencies to the task graph without a true relationship**, and do not optimize by skipping mandatory tests.
+- **Configuration cache, build cache, compile avoidance, and parallelism** target different bottlenecks; measure and verify each independently.
+- **Correctness first, speed second**: every optimization must preserve output correctness, Gradle task contracts, and CI quality gates.
 
-## Tài liệu chính thức
+## Official Documentation
 
 - [Gradle — Avoiding Unnecessary Task Configuration](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): registration, realization, `TaskProvider`, `named`, `configureEach`, lazy/eager APIs, migration pitfalls.
 - [Gradle — Configuring Tasks Lazily](https://docs.gradle.org/current/userguide/lazy_configuration.html): `Provider`, `Property`, `convention`, `map`/`flatMap`, task output wiring.
-- [Gradle — Best Practices for Performance](https://docs.gradle.org/current/userguide/best_practices_performance.html): tránh công việc nặng trong configuration phase, configuration cache.
-- [Gradle — Improving Performance](https://docs.gradle.org/current/userguide/performance.html): profiling, cache, build scans, dependency resolution, compilation optimizations, Java projects.
-- [Gradle — Best Practices for Tasks](https://docs.gradle.org/current/userguide/best_practices_tasks.html): avoiding eager Gradle file collection/dependency queries, correct task inputs/outputs.
-- [Gradle — Writing Tasks](https://docs.gradle.org/current/userguide/writing_tasks.html): task registration, task work and lifecycle task distinctions.
+- [Gradle — Best Practices for Performance](https://docs.gradle.org/current/userguide/best_practices_performance.html): avoiding heavy work in the configuration phase, configuration cache.
+- [Gradle — Improving Performance](https://docs.gradle.org/current/userguide/performance.html): profiling, caching, build scans, dependency resolution, compilation optimizations, Java projects.
+- [Gradle — Best Practices for Tasks](https://docs.gradle.org/current/userguide/best_practices_tasks.html): avoiding eager Gradle file-collection/dependency queries, accurate task inputs/outputs.
+- [Gradle — Writing Tasks](https://docs.gradle.org/current/userguide/writing_tasks.html): task registration, task work, and lifecycle task distinctions.
 - [Gradle — Controlling Task Execution](https://docs.gradle.org/current/userguide/controlling_task_execution.html): `dependsOn`, ordering rules, `finalizedBy`, `onlyIf`, disabled tasks, exclusions.
 - [Gradle — Incremental Builds and Build Caching](https://docs.gradle.org/current/userguide/gradle_optimizations.html): `UP-TO-DATE`, `FROM-CACHE`, `NO-SOURCE`, `SKIPPED` outcomes.
-- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): configuration-model reuse, lifecycle, serialization and task compatibility.
+- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): configuration-model reuse, lifecycle, serialization, and task compatibility.
 - [Gradle — Configuration-on-Demand](https://docs.gradle.org/current/userguide/configuration_on_demand.html): incubating multi-project selective configuration.
-- [Gradle — Sharing Build Logic](https://docs.gradle.org/current/userguide/sharing_build_logic_between_subprojects.html): convention plugins thay cross-project configuration.
+- [Gradle — Sharing Build Logic](https://docs.gradle.org/current/userguide/sharing_build_logic_between_subprojects.html): convention plugins instead of cross-project configuration.
 - [Gradle — CLI Performance Options](https://docs.gradle.org/current/userguide/command_line_interface.html): `--build-cache`, `--no-build-cache`, `--configuration-cache`, `--configure-on-demand`, `--dry-run`, `--info`.

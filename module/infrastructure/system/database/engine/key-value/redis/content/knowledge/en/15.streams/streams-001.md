@@ -1,27 +1,27 @@
-# Mô hình nhật ký sự kiện và cấu trúc Stream ID trong Redis
+# Event Log Model and Stream ID Structure in Redis
 
-## 1. Vì sao Redis Streams phù hợp với nhật ký sự kiện?
+## 1. Why Are Redis Streams Suitable for Event Logs?
 
-Trong một hệ thống có nhiều thành phần, một hành động như “đơn hàng được tạo”, “thanh toán thành công” hoặc “thiết bị phát cảnh báo” thường cần được nhiều dịch vụ tiếp nhận. Chúng ta muốn **ghi nhận sự kiện theo thứ tự**, đọc các sự kiện mới, và có khả năng **đọc lại** khi client bị gián đoạn.
+In a multi-component system, an action such as "order created", "payment succeeded", or "device triggered an alert" often needs to be received by multiple services. We want to **record events in order**, read new events, and be able to **re-read** them when a client is interrupted.
 
-**Redis Streams** cung cấp cấu trúc dữ liệu có thứ tự để lưu các bản ghi sự kiện (*entries*). Một Stream có thể coi như một **nhật ký sự kiện được nối thêm** (*append-oriented event log*): producer thêm entry bằng `XADD`, client đọc bằng `XRANGE` hoặc `XREAD`, và nhiều consumer có thể phối hợp bằng consumer group. Các entry được nhận diện bằng **Stream ID** tăng dần.
+**Redis Streams** provide an ordered data structure for storing event records (*entries*). A Stream can be viewed as an **append-oriented event log**: producers add entries with `XADD`, clients read with `XRANGE` or `XREAD`, and multiple consumers can coordinate using a consumer group. Entries are identified by monotonically increasing **Stream IDs**.
 
-Đây là nền tảng của chương **Streams** trong module học Redis: sau khi đã biết String, Hash, Set, Sorted Set và TTL, ta có thể chọn Streams khi bài toán cần một chuỗi bản ghi có thứ tự, lưu lại được trong Redis và đọc tiếp từ một vị trí xác định. Bài học này tập trung vào **mô hình log** và **cấu trúc Stream ID**, trước khi đào sâu các cơ chế điều phối consumer hoặc tối ưu vận hành.
+This is the foundation of the **Streams** chapter in the Redis learning module: after learning String, Hash, Set, Sorted Set, and TTL, we can choose Streams when a problem requires an ordered sequence of records that can be retained in Redis and resumed from a specific position. This lesson focuses on the **log model** and **Stream ID structure** before diving into consumer coordination mechanisms or operational optimization.
 
-Sau khi học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Mô tả được quan hệ giữa Stream key, entry ID và các cặp field–value.
-2. Giải thích vì sao Stream khác List và Pub/Sub.
-3. Đọc và phân tích ID dạng `milliseconds-sequence`, hiểu quy tắc tăng đơn điệu trong một Stream.
-4. Phân biệt ID tự sinh `*`, ID chỉ định thủ công và ý nghĩa của `0-0`, `$`, `>` trong **đúng ngữ cảnh lệnh**.
-5. Đọc lịch sử theo ID với `XRANGE` và đọc tiếp theo offset với `XREAD`.
-6. Nhận biết giới hạn của timestamp trong Stream ID, chính sách retention và những rủi ro khi dùng Streams làm hàng đợi sự kiện.
+1. Describe the relationship between a Stream key, entry IDs, and field–value pairs.
+2. Explain why a Stream differs from a List and Pub/Sub.
+3. Read and parse IDs in the `milliseconds-sequence` format, and understand the monotonic ordering rules within a Stream.
+4. Distinguish auto-generated IDs (`*`), manually specified IDs, and the meanings of `0-0`, `$`, and `>` in **the proper command context**.
+5. Read history by ID with `XRANGE` and continue reading by offset with `XREAD`.
+6. Recognize the limitations of timestamps in Stream IDs, retention policies, and the risks of using Streams as an event queue.
 
-> **Nguyên tắc nền tảng:** Redis Stream là một cấu trúc dữ liệu **có lưu lịch sử cho đến khi bị xóa/trim hoặc key hết hạn**; nó không tự bảo đảm lưu bền tuyệt đối, “exactly once” hay thứ tự toàn cục giữa nhiều Stream khác nhau.
+> **Foundational principle:** A Redis Stream is a data structure that **retains history until deleted/trimmed or the key expires**; it does not automatically guarantee absolute durability, "exactly once" processing, or global ordering across different Streams.
 
-## 2. Mô hình nhật ký sự kiện: producer, Stream, consumer
+## 2. Event Log Model: Producer, Stream, Consumer
 
-Sơ đồ minh họa một dịch vụ thương mại điện tử:
+Diagram illustrating an e-commerce service:
 
 ```text
   Checkout service                     Redis
@@ -38,36 +38,36 @@ Sơ đồ minh họa một dịch vụ thương mại điện tử:
        | XRANGE / XREAD          | type=order_paid          |
        +------------------------ | orderId=o101             |
                                  +---------------------------+
-                                 | ... các entry tiếp theo  |
+                                 | ... subsequent entries   |
                                  +---------------------------+
 
-                   Theo thứ tự Stream ID tăng dần
+                   In ascending Stream ID order
 ```
 
-**Producer** ghi các bản ghi vào Stream. **Consumer** có thể đọc lịch sử hoặc đợi bản ghi mới. Việc đọc thông thường **không tự xóa entry**, nên một consumer khác vẫn có thể đọc lại những entry đó nếu chúng còn được giữ trong Redis.
+**Producers** write records into the Stream. **Consumers** can read history or wait for new records. Normal reads **do not automatically delete entries**, so another consumer can still read those same entries as long as they remain retained in Redis.
 
-### 2.1. Stream là log có thể chỉnh vòng đời, không phải dữ liệu bất biến tuyệt đối
+### 2.1. A Stream Is a Log with a Manageable Lifecycle, Not Strictly Immutable Data
 
-Khi dùng `XADD` theo cách thông thường, mỗi bản ghi mới được **nối ở cuối**, với ID lớn hơn bản ghi đã được phát hành trước trong cùng Stream. Nhưng Redis cũng cung cấp `XDEL` để xóa entry theo ID và `XTRIM` để cắt bớt lịch sử.
+When using `XADD` normally, each new record is **appended at the end**, with an ID greater than any previously issued record in the same Stream. However, Redis also provides `XDEL` to delete entries by ID and `XTRIM` to trim history.
 
-Vì vậy, gọi Streams là “append-only log” là mô hình tư duy **cho đường ghi sự kiện bình thường**, không có nghĩa Redis không bao giờ xóa hoặc làm mất bản ghi. Sau khi trim, một consumer rất chậm có thể không còn đọc được các entry cũ.
+Therefore, calling Streams an "append-only log" is a mental model **for the normal event write path**; it does not mean Redis never deletes or loses records. After trimming, a very slow consumer may no longer be able to read older entries.
 
-### 2.2. Một key Stream khác một entry
+### 2.2. A Stream Key Differs from an Entry
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Component | Example | Meaning |
 | --- | --- | --- |
-| Stream key | `prod:shop:orders:events` | Tên key Redis, kiểu dữ liệu là `stream` |
-| Entry ID | `1700000000000-0` | Định danh có thứ tự của một entry trong Stream |
-| Field | `type`, `orderId` | Tên thuộc tính trong entry |
-| Value | `order_created`, `o101` | Nội dung thuộc tính |
-| Entry | ID + danh sách field–value | Một bản ghi sự kiện hoàn chỉnh tại vị trí trong log |
-| Read offset | ID entry đã xử lý/đọc gần nhất | Điểm tiếp tục đọc lịch sử |
+| Stream key | `prod:shop:orders:events` | Redis key name, with data type `stream` |
+| Entry ID | `1700000000000-0` | Ordered identifier of an entry within a Stream |
+| Field | `type`, `orderId` | Attribute name inside an entry |
+| Value | `order_created`, `o101` | Attribute content |
+| Entry | ID + list of field–value pairs | A complete event record at a position in the log |
+| Read offset | ID of the most recently processed/read entry | Resumption point for reading history |
 
-Không nên nhầm tên Stream key với ID: **một key chứa nhiều entry**, mỗi entry có ID riêng. ID là duy nhất **trong phạm vi một Stream**, không phải mã định danh nghiệp vụ toàn hệ thống.
+Do not confuse the Stream key name with an ID: **one key holds many entries**, each with its own ID. An ID is unique **within the scope of a single Stream**, not a system-wide business identifier.
 
-## 3. Tạo và quan sát Stream đầu tiên
+## 3. Creating and Inspecting Your First Stream
 
-Trên Redis phục vụ thực hành, chạy:
+On a Redis instance for practice, run:
 
 ```redis
 DEL demo:stream:orders
@@ -80,40 +80,40 @@ XLEN demo:stream:orders
 XRANGE demo:stream:orders - +
 ```
 
-Mỗi `XADD` trả về một ID, ví dụ dạng `1795900000000-0`. **Không dự đoán cứng ID cụ thể** khi dùng `*`, vì Redis quyết định ID khi xử lý lệnh. `TYPE` trả `stream`, `XLEN` trả `3` nếu không có client khác sửa hoặc cắt key. `XRANGE` trả ba bản ghi theo ID tăng dần.
+Each `XADD` returns an ID, for example of the form `1795900000000-0`. **Do not hardcode expectations for a specific ID** when using `*`, because Redis decides the ID when processing the command. `TYPE` returns `stream`, and `XLEN` returns `3` if no other client modifies or trims the key. `XRANGE` returns the three records in ascending ID order.
 
-### 3.1. Cú pháp cơ bản của XADD
+### 3.1. Basic Syntax of XADD
 
 ```redis
 XADD key id field value [field value ...]
 ```
 
-Trong đó:
+Where:
 
-- `key` là tên Stream; nếu chưa tồn tại, Redis tạo Stream khi thêm entry hợp lệ.
-- `id` có thể là `*` để Redis tự cấp ID, hoặc một ID thủ công tuân thủ quy tắc thứ tự.
-- Mỗi entry có một hay nhiều **cặp field–value**.
-- Giá trị của field được lưu như dữ liệu chuỗi byte; Redis **không tự kiểm tra schema JSON hoặc kiểu số nghiệp vụ**.
-- Một entry có thể mang nhiều field; ví dụ `type`, `orderId`, `tenantId`, `occurredAt`, `schemaVersion`.
+- `key` is the Stream name; if it does not exist yet, Redis creates the Stream when adding a valid entry.
+- `id` can be `*` so Redis auto-assigns an ID, or a manual ID that obeys the ordering rules.
+- Each entry has one or more **field–value pairs**.
+- Field values are stored as byte-string data; Redis **does not automatically validate JSON schemas or business numeric types**.
+- An entry can carry multiple fields; for example `type`, `orderId`, `tenantId`, `occurredAt`, `schemaVersion`.
 
-Lệnh `XADD` được xử lý nguyên tử như một lệnh Redis. Tuy nhiên, việc gọi `XADD` sau khi lưu đơn hàng trong cơ sở dữ liệu khác **không tự tạo giao dịch phân tán** giữa Redis và cơ sở dữ liệu đó.
+The `XADD` command is processed atomically as a single Redis command. However, calling `XADD` after saving an order in another database **does not automatically create a distributed transaction** between Redis and that database.
 
-### 3.2. Field–value là payload của sự kiện
+### 3.2. Field–Value Pairs Are the Event Payload
 
-Hai entry sau được Redis xem là hai bản ghi khác nhau dù có chung `orderId`:
+The following two entries are treated by Redis as two distinct records even though they share the same `orderId`:
 
 ```redis
 XADD demo:stream:orders * type order_created orderId o103
 XADD demo:stream:orders * type order_created orderId o103
 ```
 
-Redis Stream **không tự khử trùng lặp theo payload**. Mỗi lần `XADD` thành công có thể tạo một entry mới với ID mới. Nếu cùng một yêu cầu mạng bị gửi lại sau timeout mà ứng dụng không biết lệnh trước đã thành công hay chưa, sự kiện nghiệp vụ có thể bị ghi **hai lần**.
+Redis Streams **do not automatically deduplicate by payload**. Every successful `XADD` can create a new entry with a new ID. If the same network request is retried after a timeout when the application does not know whether the previous command succeeded, the business event may be recorded **twice**.
 
-Để xử lý retry an toàn, hãy thiết kế **event ID nghiệp vụ** hoặc idempotency key riêng, kết hợp với cơ chế kiểm tra/giao dịch phù hợp. Stream ID không thay thế event ID do nghiệp vụ quản lý.
+To handle retries safely, design a separate **business event ID** or idempotency key, combined with appropriate checks or transactions. A Stream ID does not replace an application-managed event ID.
 
-## 4. Cấu trúc Stream ID: milliseconds-sequence
+## 4. Stream ID Structure: milliseconds-sequence
 
-Một ID chuẩn thường được hiển thị theo định dạng:
+A standard ID is typically displayed in the format:
 
 ```text
 1700000000000-0
@@ -121,14 +121,14 @@ Một ID chuẩn thường được hiển thị theo định dạng:
 milliseconds sequence
 ```
 
-Mỗi ID gồm **hai thành phần số nguyên không dấu**:
+Each ID consists of **two unsigned integer components**:
 
-1. **Milliseconds time**: phần số bên trái dấu `-`, thường biểu diễn mốc thời gian Unix tính bằng mili giây.
-2. **Sequence number**: phần số bên phải, dùng để phân biệt và sắp thứ tự các entry có cùng phần milliseconds.
+1. **Milliseconds time**: the numeric part to the left of `-`, usually representing a Unix timestamp in milliseconds.
+2. **Sequence number**: the numeric part to the right, used to distinguish and order entries that share the same milliseconds part.
 
-Redis lưu và so sánh hai phần ID như các số nguyên, không đơn giản so sánh hai chuỗi ký tự thô. Phần thời gian và phần sequence được biểu diễn dưới dạng số nguyên không dấu 64 bit trong cấu trúc ID của Redis. Vì thế một chương trình Java nên giữ ID ở dạng chuỗi nguyên vẹn hoặc kiểu chuyên dụng của client; nếu phải phân tích, cần tránh giả định mọi giá trị có thể biểu diễn bằng một `int` 32 bit.
+Redis stores and compares both ID components as integers, rather than simply comparing raw character strings. Both the time component and the sequence component are represented as 64-bit unsigned integers in Redis's ID structure. Therefore, a Java program should keep the ID as an intact string or a client-specific ID type; if parsing is required, avoid assuming every value fits inside a 32-bit `int`.
 
-### 4.1. Các ví dụ cùng timestamp
+### 4.1. Examples with the Same Timestamp
 
 ```text
 1700000000000-0
@@ -137,17 +137,17 @@ Redis lưu và so sánh hai phần ID như các số nguyên, không đơn giả
 1700000000001-0
 ```
 
-Thứ tự tăng dần là như trên:
+The ascending order is as shown above:
 
-- Cùng `1700000000000` mili giây, phần sequence `0`, `1`, `2` quyết định thứ tự.
-- Khi phần milliseconds tăng lên `1700000000001`, sequence có thể trở về `0`.
-- Mỗi ID phải lớn hơn ID được cấp trước đó trong **cùng một Stream** đối với thao tác thêm mới thông thường.
+- For the same `1700000000000` milliseconds, the sequence part `0`, `1`, `2` determines the order.
+- When the milliseconds part increases to `1700000000001`, the sequence can reset to `0`.
+- Each ID must be greater than the previously issued ID in the **same Stream** for normal append operations.
 
-Hãy coi ID là **tọa độ trong log**: từ ID nào, client có thể tiếp tục đọc các entry xuất hiện sau nó. Không nên coi ID tự động là định danh đơn hàng, mã nghiệp vụ hay chứng cứ tuyệt đối cho thời điểm sự kiện thực sự xảy ra.
+Treat the ID as a **coordinate in the log**: starting from which ID a client can continue reading entries that appear after it. Do not treat an auto-generated ID as an order identifier, business code, or absolute proof of when an event actually occurred.
 
-### 4.2. Minh họa bằng ID thủ công trên key thử nghiệm
+### 4.2. Demonstration Using Manual IDs on a Test Key
 
-Để nhìn được thứ tự cố định, tạo một key mới hoàn toàn:
+To observe a fixed order, create a brand-new key:
 
 ```redis
 DEL demo:stream:manual-id
@@ -157,7 +157,7 @@ XADD demo:stream:manual-id 1001-0 type gamma
 XRANGE demo:stream:manual-id - +
 ```
 
-Các ID trong ví dụ là số đơn giản để dễ học, **không đại diện cho thời gian hiện tại**. Các lệnh thành công vì ID tăng dần. Redis trả về chính ID đã được yêu cầu:
+The IDs in this example are simple numbers for ease of learning and **do not represent the current time**. The commands succeed because the IDs increase. Redis returns the exact IDs that were requested:
 
 ```text
 1000-0   -> type=alpha
@@ -165,65 +165,65 @@ Các ID trong ví dụ là số đơn giản để dễ học, **không đại d
 1001-0   -> type=gamma
 ```
 
-Thử thêm lại một ID đã dùng:
+Try adding an already used ID again:
 
 ```redis
 XADD demo:stream:manual-id 1000-1 type duplicate
 ```
 
-Lệnh phải **báo lỗi** vì ID không lớn hơn ID hiện tại cao nhất đã được phát hành (`1001-0`). Redis không dùng trùng một ID để thay thế entry cũ.
+The command must **return an error** because the ID is not greater than the highest ID currently issued (`1001-0`). Redis does not reuse the same ID to replace an old entry.
 
-### 4.3. ID không phải một timestamp tin cậy cho mọi mục đích
+### 4.3. An ID Is Not a Reliable Timestamp for All Purposes
 
-Với `XADD key * ...`, Redis thường lấy phần milliseconds từ thời gian trên máy chủ, đồng thời giữ quy tắc ID tăng. Nhưng:
+With `XADD key * ...`, Redis typically derives the milliseconds part from the server clock while preserving the increasing-ID rule. However:
 
-- Đồng hồ server có thể lệch hoặc bị điều chỉnh.
-- Nhiều sự kiện phát sinh cùng mili giây có thể nhận các sequence khác nhau.
-- Producer có thể tự chỉ định ID hợp lệ, làm phần milliseconds **khác thời điểm thực sự xảy ra sự kiện**.
-- Sự kiện có thể được tạo ở hệ thống nguồn trước khi Redis nhận và ghi nó.
-- Thứ tự trong **hai Stream khác nhau** không tự tạo thành một thứ tự giao dịch toàn cục.
+- The server clock can drift or be adjusted.
+- Multiple events occurring in the same millisecond can receive different sequence numbers.
+- A producer can manually specify a valid ID, making the milliseconds part **differ from when the event actually happened**.
+- An event may be created at a source system before Redis receives and writes it.
+- Ordering across **two different Streams** does not automatically form a global transaction order.
 
-Nếu nghiệp vụ cần phân biệt **event time** với **ingest time**, hãy lưu thêm field như `occurredAt` hoặc `sourceTimestamp` do ứng dụng cung cấp, kèm quy tắc xác thực và timezone. Không nên dựa hoàn toàn vào 13 chữ số đầu ID để lập báo cáo tài chính, SLA hay audit.
+If the business needs to distinguish **event time** from **ingest time**, store an additional field such as `occurredAt` or `sourceTimestamp` supplied by the application, along with validation rules and timezone handling. Do not rely solely on the first 13 digits of the ID for financial reports, SLAs, or audits.
 
-## 5. Tạo ID tự động và quy tắc tăng đơn điệu
+## 5. Auto-Generated IDs and the Monotonic Increase Rule
 
-### 5.1. Dấu * khi thêm entry
+### 5.1. Using `*` When Adding Entries
 
-Cách phổ biến nhất là để Redis cấp ID:
+The most common approach is to let Redis assign the ID:
 
 ```redis
 XADD demo:stream:auto * type order_created orderId o201
 XADD demo:stream:auto * type order_paid orderId o201
 ```
 
-Khi nhận `*`, Redis xác định ID mới tuân thủ quy tắc tăng trong Stream. Ứng dụng **nên lưu lại ID mà lệnh XADD trả về** nếu cần tra cứu/đối soát. Không tự tính ID bằng `System.currentTimeMillis()` rồi giả định nó sẽ khớp với ID Redis đã cấp.
+Upon receiving `*`, Redis determines a new ID that obeys the increasing-ID rule within the Stream. The application **should store the ID returned by the XADD command** if lookup or reconciliation is needed. Do not compute an ID yourself with `System.currentTimeMillis()` and assume it will match the ID assigned by Redis.
 
-### 5.2. Một ID thủ công phải lớn hơn ID cuối
+### 5.2. A Manual ID Must Be Greater Than the Last ID
 
-Với Stream đã có các entry tới `1001-0`, ví dụ:
+For a Stream that already has entries up to `1001-0`, for example:
 
 ```redis
 XADD demo:stream:manual-id 1001-1 type delta
 XADD demo:stream:manual-id 1002-0 type epsilon
 ```
 
-Hai lệnh này hợp lệ nếu không có client khác chen vào với ID lớn hơn trước đó. Ngược lại, `XADD key 1000-9 ...` là không hợp lệ trên Stream đang có ID cuối lớn hơn, dù số sequence 9 trông có vẻ “lớn”.
+These two commands are valid as long as no other client inserts a larger ID beforehand. Conversely, `XADD key 1000-9 ...` is invalid on a Stream whose last ID is already greater, even though the sequence number 9 looks "large".
 
-**Quy tắc so sánh là theo cặp:** ưu tiên so phần milliseconds; nếu bằng nhau mới so phần sequence. Bởi vậy `1002-0` lớn hơn `1001-999999`.
+**The comparison rule is pairwise:** compare the milliseconds part first; only if they are equal do you compare the sequence part. Thus `1002-0` is greater than `1001-999999`.
 
-### 5.3. ID 0-0 có vai trò đặc biệt
+### 5.3. ID `0-0` Has a Special Role
 
-`0-0` là ID **tối thiểu** và được dùng phổ biến làm mốc bắt đầu lịch sử. Redis không cho thêm một entry có ID `0-0` bằng `XADD`. Nó thường xuất hiện trong lệnh đọc:
+`0-0` is the **minimum** ID and is commonly used as the starting point of history. Redis does not allow adding an entry with ID `0-0` via `XADD`. It typically appears in read commands:
 
 ```redis
 XREAD STREAMS demo:stream:manual-id 0-0
 ```
 
-Lệnh này yêu cầu đọc những entry có ID **lớn hơn `0-0`**, tức mọi entry còn được lưu trong ví dụ. `0-0` ở đây là **cursor**, không phải một entry đã được ghi.
+This command requests entries with IDs **greater than `0-0`**, meaning all retained entries in the example. Here `0-0` is a **cursor**, not a recorded entry.
 
-### 5.4. Chỉ định phần milliseconds và sinh sequence
+### 5.4. Specifying the Milliseconds Part and Generating the Sequence
 
-Từ Redis **7.0**, `XADD` còn hỗ trợ dạng `milliseconds-*` để Redis tự chọn phần sequence hợp lệ khi ứng dụng cung cấp phần milliseconds:
+Starting in Redis **7.0**, `XADD` also supports the `milliseconds-*` form so Redis automatically chooses a valid sequence when the application provides the milliseconds part:
 
 ```redis
 DEL demo:stream:partial-auto
@@ -232,62 +232,62 @@ XADD demo:stream:partial-auto 1000-* type second
 XRANGE demo:stream:partial-auto - +
 ```
 
-Trong một Stream mới, với mốc milliseconds khác 0, kết quả minh họa thường là `1000-0` rồi `1000-1`. Không dùng tính năng này để vượt qua quy tắc tăng ID: nếu phần milliseconds đề xuất nhỏ hơn ID cuối theo thứ tự, Redis không thể tự tạo một ID hợp lệ bằng cách chỉ đổi sequence.
+In a new Stream, with a non-zero milliseconds value, the illustrative output is typically `1000-0` and then `1000-1`. Do not use this feature to bypass the increasing-ID rule: if the proposed milliseconds part is smaller than the last ID's order, Redis cannot automatically generate a valid ID merely by changing the sequence.
 
-Nếu hệ thống chạy Redis cũ hơn 7.0, cú pháp `milliseconds-*` không khả dụng; dùng `*` hoặc ID đầy đủ tương thích với phiên bản đang triển khai.
+If the system runs a Redis version older than 7.0, the `milliseconds-*` syntax is unavailable; use `*` or a full ID compatible with the deployed version.
 
-### 5.5. Xóa entry không cho phép tùy tiện tái sử dụng ID
+### 5.5. Deleting Entries Does Not Allow Arbitrary ID Reuse
 
-Ngay cả khi một entry bị `XDEL` hoặc `XTRIM` loại bỏ, Stream vẫn có metadata về tiến trình cấp ID. Việc xóa một entry không có nghĩa sau đó có thể gọi `XADD` với ID cũ để “điền lại lỗ trống” trong lịch sử. Muốn làm mới hoàn toàn một Stream key là một quyết định vận hành khác và có thể ảnh hưởng tới tất cả cursor/consumer group đang tham chiếu key.
+Even when an entry is removed by `XDEL` or `XTRIM`, the Stream still keeps metadata about ID generation progress. Deleting an entry does not mean you can subsequently call `XADD` with an old ID to "fill the gap" in history. Completely resetting a Stream key is a separate operational decision and can affect all cursors and consumer groups referencing that key.
 
-## 6. Thứ tự: ID, entry và thời gian nghiệp vụ
+## 6. Ordering: ID, Entry, and Business Time
 
-Một hệ thống có ba thời điểm có thể khác nhau:
+A system has three timestamps that can differ:
 
 ```text
-12:00:00.010  Đơn hàng được tạo tại ứng dụng
-12:00:00.070  Ứng dụng gửi XADD qua mạng
-12:00:00.075  Redis xử lý XADD và cấp Stream ID
+12:00:00.010  Order created in the application
+12:00:00.070  Application sends XADD over the network
+12:00:00.075  Redis processes XADD and assigns the Stream ID
 ```
 
-Vì vậy:
+Therefore:
 
-- **Thời điểm nghiệp vụ** có thể nằm trong field `occurredAt`.
-- **Thời điểm ghi vào Redis** có thể tương quan với phần milliseconds của ID tự động.
-- **Thứ tự Stream** dựa trên **ID**, phản ánh thứ tự entry trong log của key đó.
+- **Business time** may live in an `occurredAt` field.
+- **Redis write time** may correlate with the milliseconds part of an auto-generated ID.
+- **Stream order** is based on the **ID**, reflecting the order of entries in that key's log.
 
-Đối với một Stream, Redis duy trì ID có thứ tự tăng; nhưng khi các producer đến từ nhiều máy khác nhau, việc một event phát sinh sớm hơn **không bảo đảm** nó được append sớm hơn. Độ trễ mạng, retry, backpressure và các pipeline bất đồng bộ có thể làm các event tới Redis không trùng thứ tự nghiệp vụ.
+Within a single Stream, Redis maintains increasing IDs; however, when producers come from multiple machines, an event occurring earlier **does not guarantee** it is appended earlier. Network latency, retries, backpressure, and asynchronous pipelines can cause events to arrive at Redis out of business order.
 
-### 6.1. Đọc nhiều Stream không sinh ra một log toàn cục
+### 6.1. Reading Multiple Streams Does Not Produce a Global Log
 
-Ví dụ:
+For example:
 
 ```text
 Stream A: 1000-0, 1002-0
 Stream B: 1001-0, 1003-0
 ```
 
-Mỗi Stream duy trì thứ tự riêng. Không thể chỉ ghép hai danh sách theo ID rồi khẳng định đó là **thứ tự thực sự của mọi sự kiện trong toàn hệ thống**, đặc biệt khi các Stream hoặc producer dùng đồng hồ khác nhau. Nếu cần một thứ tự tổng duy nhất, kiến trúc phải xác định một sequencer hoặc cơ chế đồng bộ có thẩm quyền.
+Each Stream maintains its own order. You cannot simply merge two lists by ID and claim that is the **true order of all events across the entire system**, especially when Streams or producers use different clocks. If a single total order is required, the architecture must define an authoritative sequencer or synchronization mechanism.
 
-### 6.2. Đọc ID dưới dạng chuỗi hay số?
+### 6.2. Comparing IDs as Strings or Numbers?
 
-Không sắp xếp các chuỗi ID bằng phép so sánh chuỗi thô:
+Do not sort ID strings using raw string comparison:
 
 ```text
-"9-0" và "10-0"
+"9-0" and "10-0"
 ```
 
-Về số, `9-0 < 10-0`; so sánh từ điển của chuỗi có thể cho kết quả ngược vì ký tự `'9'` đứng sau `'1'`. Redis xử lý ID theo cấu trúc số. Nếu ứng dụng cần so sánh ở client, hãy dùng kiểu Stream ID của thư viện hoặc tách hai thành phần và so sánh số có kiểm soát.
+Numerically, `9-0 < 10-0`; lexicographical string comparison can give the opposite result because the character `'9'` comes after `'1'`. Redis processes IDs according to their numeric structure. If an application needs to compare IDs on the client side, use the library's Stream ID type or split the two components and perform a controlled numeric comparison.
 
-## 7. Đọc lịch sử bằng XRANGE và XREVRANGE
+## 7. Reading History with XRANGE and XREVRANGE
 
-### 7.1. XRANGE theo thứ tự tăng
+### 7.1. XRANGE in Ascending Order
 
 ```redis
 XRANGE key start end [COUNT count]
 ```
 
-Ví dụ với Stream ID thủ công đã tạo:
+Example with the manually created ID Stream:
 
 ```redis
 XRANGE demo:stream:manual-id - +
@@ -295,56 +295,56 @@ XRANGE demo:stream:manual-id 1000-0 1001-0
 XRANGE demo:stream:manual-id - + COUNT 2
 ```
 
-Trong lệnh `XRANGE`:
+In the `XRANGE` command:
 
-- `-` nghĩa là cận ID nhỏ nhất có thể.
-- `+` nghĩa là cận ID lớn nhất có thể.
-- `start` và `end` **mặc định bao gồm** ID ở cận.
-- `COUNT` giới hạn số entry trả về trong một lần gọi.
+- `-` means the lowest possible ID bound.
+- `+` means the highest possible ID bound.
+- `start` and `end` are **inclusive by default**.
+- `COUNT` limits the number of entries returned in a single call.
 
-Lệnh đầu đọc toàn bộ entry **còn được giữ lại**; lệnh thứ hai đọc khoảng từ `1000-0` đến `1001-0`; lệnh thứ ba lấy tối đa hai entry đầu theo thứ tự tăng.
+The first command reads all **retained** entries; the second reads the range from `1000-0` to `1001-0`; the third fetches at most the first two entries in ascending order.
 
-Vì thao tác này trả payload của từng entry, không nên gọi `XRANGE key - +` thường xuyên trên Stream lớn chỉ để đếm bản ghi. Dùng `XLEN` hoặc các truy vấn có `COUNT` khi chỉ cần số lượng hoặc một cửa sổ nhỏ.
+Because this operation returns each entry's payload, avoid calling `XRANGE key - +` frequently on large Streams just to count records. Use `XLEN` or queries with `COUNT` when you only need a count or a small window.
 
-### 7.2. Cận mở để phân trang không trùng
+### 7.2. Exclusive Bounds for Non-Overlapping Pagination
 
-Với phiên bản Redis hỗ trợ cận ID mở, thêm `(` trước ID để **loại trừ** ID đó:
+On Redis versions supporting exclusive ID bounds, prepend `(` before an ID to **exclude** that ID:
 
 ```redis
 XRANGE demo:stream:manual-id (1000-0 + COUNT 2
 ```
 
-Lệnh lấy tối đa hai entry có ID **lớn hơn `1000-0`**. Cách này hữu ích cho phân trang:
+This command fetches at most two entries with IDs **greater than `1000-0`**. This is useful for pagination:
 
-1. Lấy trang đầu bằng `XRANGE key - + COUNT n`.
-2. Ghi nhớ ID của entry cuối trang.
-3. Lấy trang tiếp bằng `XRANGE key (lastId + COUNT n`.
+1. Fetch the first page with `XRANGE key - + COUNT n`.
+2. Record the ID of the last entry on the page.
+3. Fetch the next page with `XRANGE key (lastId + COUNT n`.
 
-Nếu không loại trừ `lastId`, entry cuối của trang trước sẽ xuất hiện lại trong trang sau vì `XRANGE` mặc định gồm cả cận dưới.
+Without excluding `lastId`, the last entry of the previous page would reappear on the next page because `XRANGE` includes the lower bound by default.
 
-### 7.3. XREVRANGE đọc theo chiều giảm
+### 7.3. XREVRANGE for Reading in Descending Order
 
 ```redis
 XREVRANGE key end start [COUNT count]
 ```
 
-Ví dụ:
+Example:
 
 ```redis
 XREVRANGE demo:stream:manual-id + - COUNT 2
 ```
 
-Lệnh trả tối đa hai entry có ID cao nhất trước. `XREVRANGE` thích hợp để xem “sự kiện mới nhất” cho một công cụ chẩn đoán, trong khi `XRANGE` thuận tiện để phát lại lịch sử từ cũ đến mới.
+This command returns at most two entries with the highest IDs first. `XREVRANGE` is suitable for viewing the "latest events" in a diagnostic tool, while `XRANGE` is convenient for replaying history from oldest to newest.
 
-## 8. XREAD: đọc tiếp theo offset trong mô hình log
+## 8. XREAD: Reading Forward by Offset in the Log Model
 
-### 8.1. XREAD trả các entry có ID lớn hơn cursor
+### 8.1. XREAD Returns Entries with IDs Greater Than the Cursor
 
 ```redis
 XREAD [COUNT count] [BLOCK milliseconds] STREAMS key id
 ```
 
-Giả sử Stream chứa các entry:
+Suppose the Stream contains these entries:
 
 ```text
 1000-0  alpha
@@ -353,82 +353,82 @@ Giả sử Stream chứa các entry:
 1001-1  delta
 ```
 
-Khi gọi:
+When calling:
 
 ```redis
 XREAD COUNT 2 STREAMS demo:stream:manual-id 1000-0
 ```
 
-Redis trả những entry **có ID lớn hơn `1000-0`**, tối đa hai entry. Với dữ liệu trong ví dụ, hai entry kế tiếp là `1000-1` và `1001-0`.
+Redis returns entries **with IDs greater than `1000-0`**, up to two entries. With the example data, the next two entries are `1000-1` and `1001-0`.
 
-**Khác biệt quan trọng:** `XRANGE key 1000-0 +` có thể gồm entry `1000-0`, còn `XREAD STREAMS key 1000-0` trả **những entry sau ID đó**. Cơ chế cursor này làm cho `XREAD` thuận tiện với consumer đọc tiếp tục theo từng đợt.
+**Key difference:** `XRANGE key 1000-0 +` can include entry `1000-0`, whereas `XREAD STREAMS key 1000-0` returns **entries after that ID**. This cursor behavior makes `XREAD` convenient for consumers that continuously read in batches.
 
-### 8.2. Lưu lastId để tiếp tục sau khi khởi động lại
+### 8.2. Saving lastId to Resume After a Restart
 
-Một consumer đơn giản có thể vận hành như sau:
+A simple consumer can operate as follows:
 
 ```text
 lastId = "0-0"
 
 loop:
     entries = XREAD COUNT 100 STREAMS eventStream lastId
-    for entry in entries theo thứ tự ID:
-        xử lý entry
-        nếu xử lý thành công:
+    for entry in entries in ID order:
+        process entry
+        if processing succeeds:
             lastId = entry.id
-            lưu checkpoint theo chính sách ứng dụng
+            save checkpoint according to application policy
 ```
 
-Nếu Stream còn lịch sử, `0-0` bắt đầu từ entry cũ nhất còn được lưu. Sau khi xử lý `1000-1`, lưu `lastId = "1000-1"` và lần đọc sau chỉ lấy ID lớn hơn.
+If the Stream still retains history, `0-0` starts from the oldest retained entry. After processing `1000-1`, save `lastId = "1000-1"`, and the next read fetches only greater IDs.
 
-**Ranh giới lỗi:** nếu consumer xử lý thành công một entry rồi chết trước khi lưu checkpoint, khi khởi động lại nó có thể xử lý entry đó lần nữa. Nếu lưu checkpoint quá sớm (trước khi xử lý thành công), nó có thể **bỏ qua** entry chưa được xử lý. Vì vậy, checkpoint và idempotency phải được thiết kế theo yêu cầu nghiệp vụ; `XREAD` tự nó không cung cấp acknowledgement hay exactly-once.
+**Failure boundary:** if the consumer successfully processes an entry and crashes before saving the checkpoint, on restart it may process that entry again. If it saves the checkpoint too early (before processing succeeds), it may **skip** an unprocessed entry. Therefore, checkpointing and idempotency must be designed according to business requirements; `XREAD` itself does not provide acknowledgement or exactly-once guarantees.
 
-### 8.3. BLOCK chờ sự kiện mới
+### 8.3. BLOCK to Wait for New Events
 
-`XREAD` là lệnh đọc không chặn khi không có `BLOCK`. Để chờ entry mới đến tối đa 5 giây:
+`XREAD` is a non-blocking read when `BLOCK` is omitted. To wait up to 5 seconds for new entries:
 
 ```redis
 XREAD BLOCK 5000 STREAMS demo:stream:orders $
 ```
 
-Khi `$` được dùng với `XREAD`, Redis hiểu đó là **ID mới nhất hiện tại** để chỉ chờ những entry được thêm sau thời điểm lệnh bắt đầu. Đây là lựa chọn dành cho consumer chỉ muốn nhận **sự kiện tương lai**, không cần lịch sử đã có.
+When `$` is used with `XREAD`, Redis interprets it as the **current latest ID** so it waits only for entries added after the command starts. This is the choice for a consumer that only wants **future events** and does not need existing history.
 
-`BLOCK 0` nghĩa là **chờ vô thời hạn** cho tới khi có dữ liệu hoặc kết nối bị ngắt; khi không có entry nào đến trong khoảng `BLOCK 5000`, Redis có thể trả nil.
+`BLOCK 0` means **wait indefinitely** until data arrives or the connection is closed; when no entry arrives within `BLOCK 5000`, Redis can return nil.
 
-**Bẫy quan trọng:** không dùng lại `$` cho mọi lần polling sau khi đã có dữ liệu. Nếu một consumer lấy một loạt entry, xử lý một lúc rồi lại gửi `XREAD ... $`, nó có thể bỏ qua những entry được ghi trong lúc xử lý. Sau lần nhận đầu tiên, hãy cập nhật cursor bằng **ID cuối đã nhận/xử lý** theo chính sách thích hợp.
+**Critical pitfall:** do not reuse `$` on every polling iteration after receiving data. If a consumer fetches a batch of entries, spends time processing them, and sends `XREAD ... $` again, it can miss entries written during processing. After the first read, update the cursor with the **last received/processed ID** according to the appropriate policy.
 
-### 8.4. $ không có nghĩa giống 0-0
+### 8.4. `$` Does Not Mean the Same Thing as `0-0`
 
-| Giá trị cursor trong `XREAD` | Ý nghĩa |
+| Cursor value in `XREAD` | Meaning |
 | --- | --- |
-| `0-0` | Đọc từ lịch sử còn lưu, vì các entry hợp lệ có ID lớn hơn 0-0 |
-| ID cụ thể, ví dụ `1000-1` | Đọc những entry có ID **lớn hơn** ID đã biết |
-| `$` | Chỉ lấy entry **mới xuất hiện sau** khi thiết lập lần đọc đó |
+| `0-0` | Read from retained history, since valid entries have IDs greater than 0-0 |
+| Specific ID, e.g. `1000-1` | Read entries with IDs **greater than** the known ID |
+| `$` | Fetch only entries **newly appearing after** that read is issued |
 
-Khi dịch vụ cần không bỏ lỡ sự kiện, nên dùng checkpoint bền và cơ chế đọc tiếp thay vì chỉ luôn đọc từ `$`.
+When a service must not miss events, use durable checkpoints and forward-reading cursors rather than always reading from `$`.
 
-## 9. Các ký hiệu ID đặc biệt và ngữ cảnh của lệnh
+## 9. Special ID Symbols and Command Context
 
-Cùng một ký hiệu có thể có ý nghĩa khác nhau giữa các lệnh. Không áp dụng máy móc một giá trị đặc biệt cho mọi API.
+The same symbol can mean different things across commands. Never apply a special value mechanically across every API.
 
-| Ký hiệu | Ngữ cảnh | Ý nghĩa |
+| Symbol | Context | Meaning |
 | --- | --- | --- |
-| `*` | `XADD key * ...` | Redis tự cấp toàn bộ ID |
-| `milliseconds-*` | `XADD` trên Redis 7.0+ | Redis tự cấp sequence theo phần milliseconds được chọn |
-| `0-0` | `XREAD STREAMS key 0-0` | Cursor ở đầu lịch sử |
-| `-` và `+` | `XRANGE`/`XREVRANGE` | Cận ID tối thiểu/tối đa |
-| `(some-id` | `XRANGE`/`XREVRANGE` hỗ trợ cận mở | Không bao gồm ID ở cận đó |
-| `$` | `XREAD` | Chỉ đọc entry được thêm mới sau thời điểm lệnh bắt đầu |
-| `$` | `XGROUP CREATE` | Tạo group bắt đầu tại cuối Stream hiện có |
-| `>` | `XREADGROUP ... STREAMS key >` | Nhận các entry chưa từng được giao cho consumer group đó |
+| `*` | `XADD key * ...` | Redis auto-generates the entire ID |
+| `milliseconds-*` | `XADD` on Redis 7.0+ | Redis auto-generates the sequence for the chosen milliseconds part |
+| `0-0` | `XREAD STREAMS key 0-0` | Cursor at the start of history |
+| `-` and `+` | `XRANGE`/`XREVRANGE` | Minimum/maximum ID bounds |
+| `(some-id` | `XRANGE`/`XREVRANGE` supporting exclusive bounds | Excludes that bound ID |
+| `$` | `XREAD` | Read only entries newly added after the command begins |
+| `$` | `XGROUP CREATE` | Create the group starting at the current end of the Stream |
+| `>` | `XREADGROUP ... STREAMS key >` | Receive entries never yet delivered to that consumer group |
 
-Ký hiệu `>` **không phải** cursor thông thường của `XREAD`. Nó có ý nghĩa riêng trong mô hình consumer group; đừng thay `lastId` bằng `>` khi dùng `XREAD` độc lập.
+The `>` symbol is **not** a normal `XREAD` cursor. It has a specific meaning in the consumer group model; do not replace `lastId` with `>` when using standalone `XREAD`.
 
-## 10. Consumer group và Stream ID: liên hệ nền tảng
+## 10. Consumer Groups and Stream IDs: Foundational Connection
 
-Một điểm mạnh của Streams là nhiều worker có thể phối hợp xử lý một Stream bằng **consumer group**. Group quản lý vị trí đã giao, danh sách entry đang chờ xác nhận (*Pending Entries List*, PEL) và trạng thái consumer.
+A major strength of Streams is that multiple workers can coordinate processing a Stream using a **consumer group**. The group manages the delivered position, the **Pending Entries List** (*PEL*), and consumer state.
 
-Tạo một group trên Stream mới trong môi trường thử nghiệm:
+Create a group on a new Stream in a test environment:
 
 ```redis
 XGROUP CREATE demo:stream:group-example demo-group 0 MKSTREAM
@@ -437,16 +437,16 @@ XADD demo:stream:group-example * type order_paid orderId o301
 XREADGROUP GROUP demo-group worker-1 COUNT 10 STREAMS demo:stream:group-example >
 ```
 
-Giải thích:
+Explanation:
 
-- `XGROUP CREATE key group 0 MKSTREAM` tạo group và cho phép bắt đầu từ lịch sử hiện có; `MKSTREAM` tạo một key Stream rỗng nếu chưa tồn tại.
-- `XREADGROUP ... >` yêu cầu những entry **chưa được giao trước đó cho group**.
-- Các entry đã được giao cho consumer có thể nằm trong **PEL** cho đến khi được xác nhận.
-- `XACK key group id` đánh dấu một ID đã được xử lý xong trong group, **không xóa entry khỏi Stream log**.
+- `XGROUP CREATE key group 0 MKSTREAM` creates the group and allows starting from existing history; `MKSTREAM` creates an empty Stream key if it does not exist yet.
+- `XREADGROUP ... >` requests entries **not previously delivered to the group**.
+- Entries delivered to a consumer remain in the **PEL** until acknowledged.
+- `XACK key group id` marks an ID as finished within the group and **does not delete the entry from the Stream log**.
 
-Nếu tạo group bằng `$` trên một Stream đã có dữ liệu, group bắt đầu tại cuối hiện tại và bình thường chỉ nhận entry **mới** trong các lần đọc với `>`. Chọn `0` hay `$` khi tạo group là một quyết định quan trọng về việc có muốn xử lý backlog cũ hay không.
+If you create a group with `$` on a Stream that already has data, the group starts at the current end and normally receives only **new** entries on `>` reads. Choosing `0` vs `$` when creating a group is an important decision about whether to process old backlog.
 
-### 10.1. Lịch sử log và tiến độ của consumer là hai thứ khác nhau
+### 10.1. Log History and Consumer Progress Are Two Separate Things
 
 ```text
 Stream log:
@@ -462,49 +462,49 @@ Group "analytics":
   id-B: ACK
   id-C: PENDING
 
-Các entry vẫn có thể tồn tại trong Stream sau ACK.
+Entries can still exist in the Stream after ACK.
 ```
 
-Một Stream có thể có nhiều consumer group với tiến độ và PEL riêng. Việc một group xác nhận `id-B` không khiến group khác tự động xem `id-B` là đã xử lý.
+A single Stream can have multiple consumer groups with independent progress and PELs. One group acknowledging `id-B` does not cause another group to automatically treat `id-B` as processed.
 
-Khi consumer lỗi sau khi nhận nhưng trước `XACK`, entry có thể được phục hồi/nhận lại theo cơ chế pending và các lệnh hỗ trợ như `XPENDING`, `XCLAIM`, `XAUTOCLAIM`. Vì có thể xử lý lặp lại trong trường hợp retry, thiết kế nên theo hướng **at-least-once có idempotency** thay vì giả định exactly-once.
+When a consumer fails after receiving an entry but before `XACK`, the entry can be recovered/reclaimed via pending mechanisms and supporting commands such as `XPENDING`, `XCLAIM`, and `XAUTOCLAIM`. Because duplicate processing can occur during retries, designs should aim for **at-least-once with idempotency** rather than assuming exactly-once.
 
-### 10.2. Retention có thể ảnh hưởng pending
+### 10.2. Retention Can Affect Pending Entries
 
-Nếu một entry còn trong PEL nhưng đã bị `XDEL` hoặc `XTRIM` xóa khỏi Stream, trạng thái group và payload lưu trong log có thể không còn đồng nhất. Consumer có thể gặp entry pending không còn payload để xử lý lại.
+If an entry is still in the PEL but has been deleted from the Stream by `XDEL` or `XTRIM`, group state and the payload stored in the log may no longer align. A consumer may encounter a pending entry whose payload is no longer available for reprocessing.
 
-Vì vậy, chọn chính sách xóa/trim cần xét **consumer chậm nhất**, thời hạn retry và yêu cầu đối soát, không chỉ xét lượng bộ nhớ của Stream. Consumer group không biến một log đã bị xóa payload thành dữ liệu có thể khôi phục đầy đủ.
+Therefore, choosing a deletion/trimming policy must account for the **slowest consumer**, retry windows, and reconciliation requirements—not just Stream memory usage. A consumer group does not turn a log whose payloads were deleted into fully recoverable data.
 
-## 11. Retention: XTRIM, XDEL và giới hạn log
+## 11. Retention: XTRIM, XDEL, and Bounding the Log
 
-### 11.1. Stream có thể tăng kích thước vô hạn nếu không được quản lý
+### 11.1. A Stream Can Grow Unbounded If Unmanaged
 
-`XADD` không tự dọn lịch sử khi không được yêu cầu. Một producer ghi hàng nghìn event mỗi giây có thể khiến Stream dùng nhiều RAM, tăng kích thước persistence và gây áp lực vận hành.
+`XADD` does not automatically clean up history unless instructed. A producer writing thousands of events per second can cause a Stream to consume large amounts of RAM, increase persistence size, and create operational pressure.
 
-Có thể giới hạn chiều dài gần đúng khi ghi:
+You can cap the approximate length while writing:
 
 ```redis
 XADD demo:stream:bounded MAXLEN ~ 1000 * type inventory_changed productId p104
 ```
 
-Hoặc chủ động cắt log:
+Or actively trim the log:
 
 ```redis
 XTRIM demo:stream:bounded MAXLEN ~ 1000
 ```
 
-`MAXLEN ~ 1000` yêu cầu **trim xấp xỉ** để Redis có thể tối ưu việc loại bỏ các node/chunk nội bộ, nên không bảo đảm sau mỗi lệnh số entry chính xác bằng 1000. Khi nghiệp vụ cần giới hạn chính xác, cần hiểu tùy chọn exact tương ứng và chấp nhận chi phí thực thi có thể cao hơn.
+`MAXLEN ~ 1000` requests **approximate trimming** so Redis can optimize removing internal nodes/chunks, which means it does not guarantee the entry count is exactly 1000 after every command. When the business requires an exact limit, understand the corresponding exact option and accept the potentially higher execution cost.
 
-Redis cũng hỗ trợ chiến lược trim theo **MINID** ở các phiên bản hỗ trợ, giúp giữ lại entry có ID đạt ngưỡng. Tuy nhiên, nếu ID thủ công khác thời gian thực hoặc đồng hồ lệch, `MINID` không tự tương đương một chính sách “giữ N ngày theo event time”.
+Redis also supports trimming by **MINID** in supported versions, retaining entries whose IDs meet a threshold. However, if manual IDs differ from real time or clocks drift, `MINID` is not automatically equivalent to a "keep N days by event time" policy.
 
-### 11.2. XDEL xóa một entry theo ID
+### 11.2. XDEL Deletes an Entry by ID
 
 ```redis
 XDEL demo:stream:manual-id 1000-1
 XRANGE demo:stream:manual-id - +
 ```
 
-Nếu `1000-1` đang có, `XDEL` trả về số entry đã xóa. Khoảng ID sẽ có thể bị **khuyết**:
+If `1000-1` exists, `XDEL` returns the number of deleted entries. The ID sequence may now have a **gap**:
 
 ```text
 1000-0
@@ -513,40 +513,40 @@ Nếu `1000-1` đang có, `XDEL` trả về số entry đã xóa. Khoảng ID s�
 1002-0
 ```
 
-Khi xóa entry, Redis không đánh số lại các ID còn lại. Stream vẫn có thể tồn tại dưới dạng một key Stream kể cả khi không còn entry nào (khác với nhiều cấu trúc tập hợp như List/Set thường xóa key khi hết phần tử). Khi cần xóa **toàn bộ key cùng metadata**, đó là phạm vi của `DEL key`, không phải một lời gọi `XDEL`.
+When entries are deleted, Redis does not renumber remaining IDs. A Stream can still exist as a Stream key even when it has zero entries left (unlike many collection structures such as List/Set that typically delete the key when empty). When you need to delete the **entire key along with its metadata**, that is the scope of `DEL key`, not an `XDEL` call.
 
-### 11.3. Trim làm đứt lịch sử
+### 11.3. Trimming Breaks History
 
-Nếu một client lưu cursor `1000-0`, sau đó Stream đã bị trim hết các entry từ `1000-0` tới `1200-0`, client không thể dùng `XREAD` để lấy lại những payload đã bị xóa chỉ bằng cursor cũ. Nó chỉ đọc được những entry **còn tồn tại** với ID lớn hơn cursor.
+If a client stores cursor `1000-0`, and the Stream is later trimmed of all entries from `1000-0` through `1200-0`, the client cannot use `XREAD` to recover those deleted payloads using just the old cursor. It will only read **existing** entries with IDs greater than the cursor.
 
-Do đó:
+Therefore:
 
-- Xác định thời gian giữ dữ liệu theo yêu cầu xử lý lại, audit và vận hành.
-- Theo dõi độ trễ của các consumer/group, kích thước PEL và tốc độ ghi.
-- Lưu trữ dữ liệu cần giữ lâu trong hệ thống bền vững phù hợp thay vì dựa hoàn toàn vào RAM Redis.
-- Kiểm soát việc xóa/trim trên môi trường production bằng quyền lệnh thích hợp.
+- Define retention duration based on reprocessing, audit, and operational needs.
+- Monitor consumer/group lag, PEL size, and write rate.
+- Store data requiring long-term retention in an appropriate durable system rather than relying solely on Redis RAM.
+- Control delete/trim operations in production using appropriate command permissions.
 
-## 12. So sánh Streams với List và Pub/Sub
+## 12. Comparing Streams with List and Pub/Sub
 
-| Tiêu chí | Redis Streams | Redis List | Redis Pub/Sub |
+| Criterion | Redis Streams | Redis List | Redis Pub/Sub |
 | --- | --- | --- | --- |
-| Mô hình chính | Nhật ký entry có ID tăng dần | Danh sách phần tử có thứ tự vị trí | Kênh phát thông điệp trực tiếp |
-| Đọc có tự xóa dữ liệu? | Thông thường **không** | `LPOP`/`RPOP` **có** xóa phần tử | Không lưu lịch sử để đọc lại |
-| Đọc lại lịch sử | `XRANGE`/`XREAD` nếu entry còn lưu | Không có cursor log tương đương | Không có replay cho subscriber đã bỏ lỡ |
-| Định danh bản ghi | **Stream ID** | Không có ID riêng cho từng phần tử | Không có ID log mặc định |
-| Chia việc giữa consumer | Consumer group | Phải tự thiết kế nếu cần ack/retry | Subscriber đang kết nối nhận theo cơ chế pub/sub |
-| Retention | `XTRIM`, `XDEL`, chính sách key | `LTRIM`, thao tác pop, TTL key | Không có log retention mặc định |
-| Bảo đảm xử lý nghiệp vụ | Cần ack, retry, idempotency và thiết kế persistence | Cần cơ chế bổ sung | Không phải cơ chế lưu trữ bền tin nhắn |
+| Primary model | Log of entries with increasing IDs | Position-ordered list of elements | Live message broadcast channel |
+| Does reading auto-delete data? | Normally **no** | `LPOP`/`RPOP` **does** remove elements | No history retained for re-reading |
+| History replay | `XRANGE`/`XREAD` while entries remain | No equivalent log cursor | No replay for missed subscribers |
+| Record identifier | **Stream ID** | No per-element ID | No default log ID |
+| Work sharing among consumers | Consumer groups | Must self-design if ack/retry is needed | Connected subscribers receive via pub/sub |
+| Retention | `XTRIM`, `XDEL`, key policies | `LTRIM`, pop operations, key TTL | No default log retention |
+| Business processing guarantees | Requires ack, retry, idempotency, and persistence design | Requires additional mechanisms | Not a durable message storage mechanism |
 
-Streams phù hợp khi cần **có log và cursor**, đặc biệt nếu consumer phải đọc tiếp sau gián đoạn. List có thể đơn giản hơn cho deque/FIFO nhẹ. Pub/Sub phù hợp cho thông báo thời gian thực nơi subscriber có thể chấp nhận việc bỏ lỡ thông điệp lúc offline.
+Streams are suitable when you need **a log and cursors**, especially if consumers must resume after an interruption. List can be simpler for lightweight deque/FIFO queues. Pub/Sub is suitable for real-time notifications where subscribers can tolerate missing messages while offline.
 
-Không nên mặc định Streams luôn tối ưu hơn: nó có chi phí metadata, quản lý group, retention và vận hành. Hãy chọn theo mục tiêu: phát thông báo, xử lý công việc, đọc lại lịch sử, throughput và chính sách thất bại.
+Do not assume Streams are always optimal: they carry metadata, group management, retention, and operational overhead. Choose based on your goal: broadcasting notifications, job processing, history replay, throughput, and failure policies.
 
-## 13. Java: ghi sự kiện và xử lý Stream ID
+## 13. Java: Writing Events and Handling Stream IDs
 
-Trong Java, cần đối xử với Stream ID như **một giá trị opaque có cấu trúc**, giữ nguyên ID Redis trả về để đọc tiếp hoặc ghi vào log/metadata. Với Jedis, một số phiên bản cung cấp `StreamEntryID` và các phương thức `xadd`/`xrange`/`xread`, nhưng tên overload có thể khác nhau giữa các bản.
+In Java, treat a Stream ID as **a structured opaque value**, preserving the exact ID returned by Redis for subsequent reads or logging/metadata. With Jedis, some versions provide `StreamEntryID` and `xadd`/`xrange`/`xread` methods, though overload signatures may vary across versions.
 
-Ví dụ minh họa cách thêm entry bằng **Jedis** trong môi trường thực hành:
+Example demonstrating how to add an entry with **Jedis** in a practice environment:
 
 ```java
 import java.util.LinkedHashMap;
@@ -565,7 +565,7 @@ public class RedisStreamProducerDemo {
             event.put("orderId", "o401");
             event.put("schemaVersion", "1");
 
-            // Jedis: StreamEntryID.NEW_ENTRY tuong ung XADD key *
+            // Jedis: StreamEntryID.NEW_ENTRY corresponds to XADD key *
             StreamEntryID redisId =
                 jedis.xadd(streamKey, StreamEntryID.NEW_ENTRY, event);
 
@@ -576,11 +576,11 @@ public class RedisStreamProducerDemo {
 }
 ```
 
-Ví dụ giả định phiên bản Jedis có overload `xadd(String, StreamEntryID, Map)` và hằng `StreamEntryID.NEW_ENTRY` tương ứng; cần kiểm tra API cụ thể của dependency đang dùng trước khi biên dịch. Khi kết nối Redis production, cấu hình xác thực, TLS, pooling, timeout và retry có kiểm soát; không ghi ID do ứng dụng tự đoán thay cho ID trả về.
+This example assumes a Jedis version that has the `xadd(String, StreamEntryID, Map)` overload and the corresponding `StreamEntryID.NEW_ENTRY` constant; verify the exact API of your dependency before compiling. When connecting to production Redis, configure authentication, TLS, pooling, timeouts, and controlled retries; do not record a client-guessed ID instead of the returned ID.
 
-### 13.1. Parser/so sánh ID theo cấu trúc số
+### 13.1. Parsing and Comparing IDs by Numeric Structure
 
-Để giải thích phần milliseconds và sequence mà không phụ thuộc một bản Jedis, có thể viết helper Java độc lập. Dùng `BigInteger` để không vô tình làm tràn `long` khi phân tích số nguyên không dấu lớn:
+To illustrate the milliseconds and sequence components without depending on a specific Jedis version, you can write a standalone Java helper. Use `BigInteger` so you do not accidentally overflow `long` when parsing large unsigned integers:
 
 ```java
 import java.math.BigInteger;
@@ -629,50 +629,50 @@ public final class StreamId {
         StreamId example = StreamId.parse("1700000000000-2");
         System.out.println(Instant.ofEpochMilli(
             example.milliseconds.longValueExact()
-        )); // chi minh hoa mốc milliseconds tren mien cua Instant/long
+        )); // only illustrates the milliseconds timestamp within Instant/long range
     }
 }
 ```
 
-Helper trên dành cho **minh họa so sánh cặp số**, không thay thế parser chính thức của Redis client. `Instant.ofEpochMilli` chỉ thích hợp khi phần milliseconds nằm trong miền thời gian Java hỗ trợ; với ID do ứng dụng chỉ định tùy ý, không bắt buộc chuyển sang `Instant`. Nếu chỉ cần lưu offset, cách đơn giản và an toàn là giữ nguyên chuỗi ID từ Redis.
+The helper above is for **demonstrating pairwise numeric comparison**, not replacing a Redis client's official parser. `Instant.ofEpochMilli` is only appropriate when the milliseconds component falls within Java's supported time range; for arbitrary application-specified IDs, converting to `Instant` is unnecessary. If you only need to store an offset, keeping the raw ID string from Redis is simple and safe.
 
-### 13.2. Thiết kế payload và event ID nghiệp vụ
+### 13.2. Payload Design and Business Event ID
 
-Trong một service Java, nên tách ít nhất ba khái niệm:
+In a Java service, separate at least three concepts:
 
 ```text
 streamKey = "prod:shop:orders:events"
-streamId  = "1700000000000-2"      // ID do Redis cấp trong Stream
-eventId   = "evt-9f3a..."          // ID nghiệp vụ để chống xử lý lặp
-orderId   = "o401"                 // Định danh đơn hàng
+streamId  = "1700000000000-2"      // ID assigned by Redis inside the Stream
+eventId   = "evt-9f3a..."          // Business ID to prevent duplicate processing
+orderId   = "o401"                 // Business entity identifier
 ```
 
-`streamId` dùng làm cursor trong log; `eventId` có thể phục vụ idempotency/đối soát; `orderId` là thực thể nghiệp vụ. Không gộp ba khái niệm thành một nếu cần các cơ chế retry, replay và audit khác nhau.
+`streamId` serves as the cursor in the log; `eventId` supports idempotency/reconciliation; `orderId` is the business entity. Do not merge these three concepts into one if you need distinct retry, replay, and audit mechanisms.
 
-## 14. Những lỗi thường gặp
+## 14. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách làm đúng |
+| Mistake | Consequence | Correct Approach |
 | --- | --- | --- |
-| Coi ID là một số mili giây đơn | Bỏ qua sequence, không biểu diễn được nhiều entry cùng ms | Lưu đủ hai thành phần `milliseconds-sequence` |
-| So sánh ID bằng chuỗi thô | Sai thứ tự, ví dụ `9-0` so với `10-0` | Dùng kiểu ID của client hoặc so sánh hai phần số |
-| Coi timestamp trong ID là thời điểm nghiệp vụ tuyệt đối | Báo cáo sai do retry, đồng hồ và ID thủ công | Lưu field `occurredAt` độc lập |
-| Cố thêm ID nhỏ hơn/ bằng ID mới nhất | `XADD` báo lỗi | Để Redis tự cấp `*` hoặc bảo đảm ID tăng |
-| Tưởng `0-0` là ID hợp lệ để ghi entry | `XADD` với ID này bị từ chối | Dùng `0-0` làm cursor lịch sử |
-| Luôn dùng `$` cho mọi lần `XREAD` | Có thể bỏ qua entry phát sinh giữa các lần đọc | Dùng lastId sau lần đọc đầu |
-| Nhầm `XRANGE` và `XREAD` về tính bao gồm cận | Lặp hoặc bỏ mất entry phân trang | `XRANGE` thường gồm cận, `XREAD` đọc ID lớn hơn cursor |
-| Nhầm `>` của consumer group với XREAD cursor | Cú pháp/ý nghĩa không đúng | `>` chỉ có ngữ nghĩa đặc biệt trong `XREADGROUP` |
-| Coi `XACK` là xóa entry log | Hiểu sai retention | `XACK` gỡ khỏi PEL; `XDEL`/`XTRIM` mới xóa lịch sử |
-| Coi mỗi lần XADD là sự kiện nghiệp vụ duy nhất | Retry có thể tạo duplicate event | Dùng eventId/idempotency và xử lý lặp |
-| Nghĩ XREAD tự bảo đảm exactly-once | Consumer có thể xử lý lại hoặc bỏ qua do checkpoint sai | Thiết kế checkpoint, ack và giao dịch nghiệp vụ |
-| Trim log quá sớm | Consumer chậm không đọc lại được payload | Đặt retention theo backlog, retry và audit |
-| Tin rằng Stream luôn bền sau restart/failover | Có thể mất entry theo cấu hình lưu bền/replication | Kiểm tra AOF/RDB, fsync, replication, failover |
-| Dùng một Stream làm thứ tự duy nhất giữa mọi hệ thống | Không có tổng thứ tự xuyên nhiều Stream | Thiết kế sequencer/tọa độ nghiệp vụ khi cần |
+| Treating an ID as a single millisecond number | Drops the sequence, cannot represent multiple entries in the same ms | Store both `milliseconds-sequence` components |
+| Comparing IDs as raw strings | Wrong order, e.g. `"9-0"` vs `"10-0"` | Use the client's ID type or compare both numeric parts |
+| Treating the ID timestamp as absolute business time | Wrong reports due to retries, clock skew, and manual IDs | Store an independent `occurredAt` field |
+| Trying to add an ID less than or equal to the latest ID | `XADD` returns an error | Let Redis auto-assign `*` or ensure IDs increase |
+| Assuming `0-0` is a valid ID for adding an entry | `XADD` with this ID is rejected | Use `0-0` as a history cursor |
+| Always using `$` on every `XREAD` call | Can miss entries produced between reads | Use `lastId` after the first read |
+| Confusing `XRANGE` and `XREAD` bound inclusivity | Duplicate or skipped entries during pagination | `XRANGE` is usually inclusive; `XREAD` reads IDs greater than the cursor |
+| Confusing consumer group `>` with an `XREAD` cursor | Incorrect syntax or semantics | `>` only has special semantics in `XREADGROUP` |
+| Thinking `XACK` deletes the log entry | Misunderstanding retention | `XACK` removes from the PEL; `XDEL`/`XTRIM` delete history |
+| Treating each `XADD` as a unique business event | Retries can create duplicate events | Use `eventId`/idempotency and deduplicate |
+| Assuming `XREAD` guarantees exactly-once | Consumers can reprocess or skip due to faulty checkpoints | Design checkpoints, acks, and business transactions |
+| Trimming the log too early | Slow consumers cannot re-read payloads | Set retention based on backlog, retries, and audit needs |
+| Assuming Streams are always durable across restarts/failovers | Entries can be lost depending on persistence/replication config | Check AOF/RDB, fsync, replication, and failover |
+| Using one Stream as a global order across all systems | No total order across multiple Streams | Design a sequencer or business coordinates when needed |
 
-## 15. Bài thực hành Redis CLI
+## 15. Redis CLI Practice Exercises
 
-Sử dụng Redis trong môi trường học tập. Mọi ví dụ chỉ thao tác trên key có prefix `demo:stream:lab:`, không đụng vào log production.
+Use Redis in a learning environment. All examples operate only on keys with the prefix `demo:stream:lab:`—do not touch production logs.
 
-### Bài 1. Tạo Stream với ID tự sinh
+### Exercise 1. Create a Stream with Auto-Generated IDs
 
 ```redis
 DEL demo:stream:lab:auto
@@ -682,9 +682,9 @@ XLEN demo:stream:lab:auto
 XRANGE demo:stream:lab:auto - +
 ```
 
-**Kỳ vọng:** có 2 entry; cả hai có ID khác nhau, ID sau lớn hơn ID trước. Không kiểm tra giá trị milliseconds cụ thể.
+**Expected:** 2 entries; both have different IDs, with the second ID greater than the first. Do not check for exact hardcoded millisecond values.
 
-### Bài 2. ID thủ công cùng milliseconds
+### Exercise 2. Manual IDs with the Same Milliseconds
 
 ```redis
 DEL demo:stream:lab:manual
@@ -694,19 +694,19 @@ XADD demo:stream:lab:manual 1001-0 type C
 XRANGE demo:stream:lab:manual - +
 ```
 
-**Kỳ vọng:** ba ID `1000-0`, `1000-1`, `1001-0` được giữ theo thứ tự tăng. Vì sao sequence phải tăng khi phần milliseconds không đổi?
+**Expected:** the three IDs `1000-0`, `1000-1`, `1001-0` are preserved in ascending order. Why must the sequence increase when the milliseconds part stays the same?
 
-### Bài 3. Từ chối ID không tăng
+### Exercise 3. Rejecting Non-Increasing IDs
 
-Trên key của Bài 2:
+On the key from Exercise 2:
 
 ```redis
 XADD demo:stream:lab:manual 1000-9 type invalid
 ```
 
-**Kỳ vọng:** lỗi vì `1000-9` nhỏ hơn ID mới nhất `1001-0` dù sequence là 9. Hãy mô tả cách Redis so sánh ID.
+**Expected:** error because `1000-9` is less than the latest ID `1001-0` even though the sequence is 9. Describe how Redis compares IDs.
 
-### Bài 4. XRANGE bao gồm cận và phân trang
+### Exercise 4. Inclusive Bounds and Pagination with XRANGE
 
 ```redis
 XRANGE demo:stream:lab:manual 1000-0 1001-0
@@ -714,9 +714,9 @@ XRANGE demo:stream:lab:manual - + COUNT 2
 XRANGE demo:stream:lab:manual (1000-1 + COUNT 2
 ```
 
-**Kỳ vọng:** lệnh đầu bao gồm ba ID từ `1000-0` tới `1001-0`; lệnh thứ hai cho hai ID đầu; lệnh cuối chỉ trả `1001-0` nếu chưa có entry mới. Vì sao dấu `(` tránh lặp entry khi phân trang?
+**Expected:** the first command includes all three IDs from `1000-0` to `1001-0`; the second returns the first two IDs; the last returns only `1001-0` if no new entries have been added. Why does `(` prevent duplicate entries when paginating?
 
-### Bài 5. XREAD dùng cursor
+### Exercise 5. XREAD Using a Cursor
 
 ```redis
 XREAD COUNT 2 STREAMS demo:stream:lab:manual 0-0
@@ -724,25 +724,25 @@ XREAD COUNT 2 STREAMS demo:stream:lab:manual 1000-0
 XREAD COUNT 2 STREAMS demo:stream:lab:manual 1000-1
 ```
 
-**Kỳ vọng:** lần lượt nhận các entry có ID **lớn hơn** cursor được truyền; không lấy lại đúng cursor đó.
+**Expected:** sequentially receive entries with IDs **greater than** the supplied cursor; never re-receive the exact cursor entry.
 
-### Bài 6. XREAD từ hiện tại
+### Exercise 6. XREAD from Present Time
 
-Mở hai terminal Redis CLI trên môi trường học tập. Ở terminal A:
+Open two Redis CLI terminals in the learning environment. In terminal A:
 
 ```redis
 XREAD BLOCK 5000 STREAMS demo:stream:lab:auto $
 ```
 
-Trong khoảng thời gian chờ, ở terminal B:
+During the wait window, in terminal B:
 
 ```redis
 XADD demo:stream:lab:auto * type new_event orderId o102
 ```
 
-**Kỳ vọng:** nếu sự kiện được thêm trước khi thời gian BLOCK hết, terminal A nhận entry mới. Nếu lệnh chờ hết hạn trước, A nhận nil; cần chạy lại với **cursor thích hợp** thay vì mặc định luôn dùng `$` trong một consumer cần bảo đảm không bỏ lỡ.
+**Expected:** if the event is added before the BLOCK timeout expires, terminal A receives the new entry. If the wait expires first, A receives nil; rerun with an **appropriate cursor** rather than defaulting to `$` in a consumer that must guarantee no missed events.
 
-### Bài 7. Xóa entry và nhìn khoảng trống ID
+### Exercise 7. Deleting an Entry and Observing the ID Gap
 
 ```redis
 XDEL demo:stream:lab:manual 1000-1
@@ -750,9 +750,9 @@ XRANGE demo:stream:lab:manual - +
 XLEN demo:stream:lab:manual
 ```
 
-**Kỳ vọng:** ID `1000-1` bị xóa, các ID còn lại không bị đánh số lại; `XLEN` giảm đi 1 nếu ID đó còn tồn tại khi xóa.
+**Expected:** ID `1000-1` is deleted, remaining IDs are not renumbered; `XLEN` decreases by 1 if that ID existed at deletion time.
 
-### Bài 8. Consumer group và ACK
+### Exercise 8. Consumer Group and ACK
 
 ```redis
 DEL demo:stream:lab:group
@@ -762,86 +762,86 @@ XREADGROUP GROUP lab-group worker-a COUNT 1 STREAMS demo:stream:lab:group >
 XPENDING demo:stream:lab:group lab-group
 ```
 
-Ghi lại **ID thực tế** được trả về ở bước đọc, rồi thay vào câu lệnh:
+Record the **actual ID** returned by the read step, then substitute it into the command:
 
 ```text
 XACK demo:stream:lab:group lab-group <actual-entry-id>
 ```
 
-**Kỳ vọng:** trước ACK, entry đã giao có thể nằm trong PEL; sau ACK, pending giảm, nhưng entry log vẫn còn cho các thao tác đọc lịch sử khi chưa bị trim/xóa. Placeholder `<actual-entry-id>` phải được thay bằng ID thực tế, không gửi nguyên dấu ngoặc nhọn vào CLI.
+**Expected:** before ACK, the delivered entry appears in the PEL; after ACK, pending decreases, while the log entry remains available for history reads as long as it has not been trimmed/deleted. Replace the placeholder `<actual-entry-id>` with the real ID—do not send the literal angle brackets to the CLI.
 
-## 16. Tình huống thiết kế: nhật ký sự kiện đơn hàng
+## 16. Design Scenario: Order Event Log
 
-Một nền tảng thương mại điện tử cần phát các sự kiện:
+An e-commerce platform needs to emit events:
 
-- `order_created`: đơn hàng mới được tạo.
-- `payment_authorized`: thanh toán được cấp phép.
-- `order_cancelled`: đơn hàng bị hủy.
+- `order_created`: a new order is created.
+- `payment_authorized`: payment is authorized.
+- `order_cancelled`: the order is cancelled.
 
-Đề xuất một Stream key theo domain:
+Propose a domain-scoped Stream key:
 
 ```text
 prod:shop:orders:events
 ```
 
-Với mỗi entry, xác định schema tối thiểu:
+For each entry, define a minimal schema:
 
-| Field | Vai trò | Ví dụ |
+| Field | Role | Example |
 | --- | --- | --- |
-| `eventId` | ID nghiệp vụ duy nhất để hỗ trợ idempotency | `evt-4f91` |
-| `type` | Loại sự kiện | `order_created` |
-| `orderId` | Thực thể liên quan | `o401` |
-| `occurredAt` | Thời điểm sự kiện tại nguồn | `2026-11-29T08:00:00+07:00` |
-| `schemaVersion` | Version payload | `1` |
-| `tenantId` | Định danh tenant nếu cần phân vùng dữ liệu | `tenant-7` |
+| `eventId` | Unique business ID to support idempotency | `evt-4f91` |
+| `type` | Event type | `order_created` |
+| `orderId` | Related entity | `o401` |
+| `occurredAt` | Event timestamp at the source | `2026-11-29T08:00:00+07:00` |
+| `schemaVersion` | Payload version | `1` |
+| `tenantId` | Tenant identifier if data partitioning is needed | `tenant-7` |
 
-Ví dụ ghi sự kiện:
+Example event write:
 
 ```redis
 XADD prod:shop:orders:events * eventId evt-4f91 type order_created orderId o401 schemaVersion 1
 ```
 
-Để đọc lịch sử từ đầu (nếu lịch sử vẫn còn):
+To read history from the beginning (if history is still retained):
 
 ```redis
 XREAD COUNT 100 STREAMS prod:shop:orders:events 0-0
 ```
 
-Để một nhóm worker phân phối việc xử lý:
+To have a worker group distribute processing:
 
 ```redis
 XGROUP CREATE prod:shop:orders:events order-workers 0
 XREADGROUP GROUP order-workers worker-1 COUNT 10 STREAMS prod:shop:orders:events >
 ```
 
-Trong trường hợp Stream đã tồn tại, `XGROUP CREATE` cần được chạy **một lần** cho mỗi group; chạy lại với cùng tên group có thể báo `BUSYGROUP`. Group được tạo tại offset `0` nếu cần xử lý backlog, hoặc `$` nếu chỉ muốn các sự kiện sau thời điểm tạo group.
+If the Stream already exists, `XGROUP CREATE` needs to be run **once** per group; running it again with the same group name can report `BUSYGROUP`. The group is created at offset `0` if backlog needs to be processed, or `$` if only events after group creation time are wanted.
 
-### 16.1. Bốn câu hỏi bắt buộc của kiến trúc
+### 16.1. Four Mandatory Architecture Questions
 
-1. **Nguồn sự thật nằm ở đâu?** Redis là log ngắn hạn hay là phần của hệ lưu trữ chính? Nếu database đơn hàng được cập nhật riêng, làm sao ngăn trạng thái DB có đơn hàng nhưng Stream chưa có event hoặc ngược lại? Cân nhắc transactional outbox nếu cần đồng bộ sự kiện với giao dịch database.
-2. **Consumer có thể xử lý lại không?** Khi worker lỗi hoặc được giao lại pending, cùng một `eventId` có thể được xử lý nhiều lần. Thiết kế thao tác idempotent.
-3. **Giữ lịch sử bao lâu?** Retention cần dài hơn cửa sổ retry, độ trễ của consumer chậm và yêu cầu điều tra sự cố; nếu cần audit dài hạn, lưu trữ phù hợp ngoài Redis.
-4. **Sự kiện có thứ tự gì?** Stream ID cho thứ tự append trên một key, nhưng các sự kiện theo cùng `orderId` có thể đến từ nhiều dịch vụ/luồng. Khi cần chuyển trạng thái hợp lệ, phải kiểm tra version, trình tự nghiệp vụ và điều kiện cập nhật.
+1. **Where is the source of truth?** Is Redis a short-term log or part of the primary storage system? If the orders database is updated separately, how do you prevent a state where the DB has an order but the Stream lacks the event, or vice versa? Consider a transactional outbox if events must stay synchronized with database transactions.
+2. **Can consumers reprocess events?** When a worker fails or is reassigned pending entries, the same `eventId` may be processed multiple times. Design idempotent operations.
+3. **How long is history kept?** Retention must exceed the retry window, slow-consumer lag, and incident investigation needs; if long-term auditing is needed, persist appropriately outside Redis.
+4. **What ordering do events have?** Stream IDs provide append order on one key, but events for the same `orderId` may arrive from different services or threads. When valid state transitions are required, check version, business sequence, and update preconditions.
 
-### 16.2. Đừng nhầm thứ tự log với đúng nghiệp vụ
+### 16.2. Do Not Confuse Log Order with Business Validity
 
-Giả sử ứng dụng nhận `order_cancelled` trước `payment_authorized` do các hệ thống nguồn có độ trễ khác nhau. Redis vẫn append các entry theo thứ tự nhận được. Consumer không được mặc định sự kiện đến sau **luôn** có nghĩa trạng thái nghiệp vụ phải tiến đến một trạng thái hợp lệ. Cần có máy trạng thái (*state machine*) và quy tắc xử lý sự kiện trễ/lặp phù hợp.
+Suppose the application receives `order_cancelled` before `payment_authorized` due to differing latencies in source systems. Redis still appends entries in the order received. Consumers must not assume a later-arriving event **always** means business state should advance to a valid state. A *state machine* and rules for handling late or duplicate events are required.
 
-## 17. Checklist trước khi dùng Redis Streams
+## 17. Checklist Before Using Redis Streams
 
-1. **Phân biệt key và entry:** một key Stream chứa nhiều entry, mỗi entry có ID và payload field–value.
-2. **Giữ nguyên Stream ID:** lưu ID dạng `milliseconds-sequence` do Redis trả về; không tự suy đoán.
-3. **Đọc đúng thứ tự:** ID được so sánh theo hai phần số trong phạm vi **một Stream**, không theo chuỗi ký tự hoặc timestamp đơn giản.
-4. **Chọn cursor đúng mục tiêu:** `0-0` cho lịch sử, ID đã đọc để tiếp tục, `$` chỉ khi muốn đợi sự kiện mới từ hiện tại.
-5. **Phân biệt XRANGE/XREAD:** `XRANGE` mặc định gồm cận, `XREAD` trả ID lớn hơn cursor.
-6. **Không nhầm ký hiệu:** `*` để tự cấp ID khi XADD; `>` là ký hiệu của XREADGROUP, không phải XREAD.
-7. **Tách event time và log time:** ghi field thời gian nghiệp vụ khi cần; không dùng ID làm bằng chứng tuyệt đối về đồng hồ nguồn.
-8. **Không giả định event là duy nhất:** retry có thể append trùng payload; dùng eventId/idempotency.
-9. **Quản lý retention:** dùng XTRIM/XDEL theo chính sách, đồng thời kiểm tra độ trễ consumer, pending và nhu cầu replay.
-10. **Chọn bảo đảm xử lý:** XREAD không có ACK; consumer group có PEL/XACK nhưng vẫn cần retry và idempotency.
-11. **Xem xét persistence/failover:** RDB/AOF, replication và eviction quyết định khả năng giữ log khi sự cố; không mặc định bền vững tuyệt đối.
-12. **Giới hạn dữ liệu và quyền:** đặt namespace rõ ràng, kiểm soát kích thước payload, bảo vệ quyền XADD/XDEL/XTRIM và tránh đưa thông tin nhạy cảm vào log thiếu kiểm soát.
-13. **Quan sát vận hành:** đo `XLEN`, tuổi entry cũ nhất, tốc độ producer/consumer, PEL và độ trễ truy vấn.
-14. **Xác định đơn vị ID khi tích hợp Java:** không coi milliseconds trong ID là seconds; nếu phải so sánh, dùng cấu trúc số hoặc kiểu ID của client.
+1. **Distinguish key and entry:** one Stream key holds many entries, each with an ID and field–value payload.
+2. **Preserve the Stream ID:** store the `milliseconds-sequence` ID returned by Redis; do not guess it.
+3. **Read order properly:** IDs are compared by their two numeric parts within **one Stream**, not by character string or simple timestamp.
+4. **Pick the right cursor for the goal:** `0-0` for history, last-read ID to resume, `$` only when waiting for new events from now on.
+5. **Distinguish XRANGE/XREAD:** `XRANGE` includes bounds by default; `XREAD` returns IDs greater than the cursor.
+6. **Do not mix up symbols:** `*` auto-assigns an ID in `XADD`; `>` is a `XREADGROUP` symbol, not `XREAD`.
+7. **Separate event time and log time:** record a business timestamp field when needed; do not use the ID as absolute proof of source clock time.
+8. **Do not assume events are unique:** retries can append duplicate payloads; use `eventId`/idempotency.
+9. **Manage retention:** use `XTRIM`/`XDEL` by policy while checking consumer lag, pending entries, and replay needs.
+10. **Choose processing guarantees:** `XREAD` has no ACK; consumer groups provide PEL/`XACK` but still require retries and idempotency.
+11. **Review persistence/failover:** RDB/AOF, replication, and eviction determine log retention across failures; do not assume absolute durability.
+12. **Bound data and permissions:** use clear namespaces, control payload size, protect `XADD`/`XDEL`/`XTRIM` permissions, and avoid putting sensitive data into unguarded logs.
+13. **Monitor operations:** track `XLEN`, age of oldest entry, producer/consumer rates, PEL, and query latency.
+14. **Verify ID units in Java integration:** do not treat milliseconds in the ID as seconds; if comparing, use a numeric structure or the client's ID type.
 
-**Kết luận:** Redis Streams cung cấp một **nhật ký sự kiện có thứ tự theo ID**, cho phép ghi nối thêm, đọc lịch sử và tiếp tục bằng cursor. Stream ID gồm **milliseconds** và **sequence**, tăng trong phạm vi từng Stream nhưng không thay thế thời điểm nghiệp vụ hay ID chống trùng. Hiểu đúng ID, cách đọc và giới hạn của retention/ACK là nền tảng để triển khai pipeline sự kiện Redis và các consumer Java có khả năng khôi phục.
+**Conclusion:** Redis Streams provide an **ID-ordered event log** supporting append writes, history reads, and cursor-based resumption. A Stream ID consists of **milliseconds** and **sequence**, increasing within each Stream, without replacing business timestamps or deduplication IDs. Understanding IDs, read semantics, and the limits of retention and ACK is the foundation for building Redis event pipelines and recoverable Java consumers.

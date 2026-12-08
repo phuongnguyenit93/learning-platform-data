@@ -1,130 +1,130 @@
-# Phân biệt truy vấn không gây tác dụng phụ với lệnh thay đổi trạng thái
+# Separating Side-Effect-Free Queries from State-Changing Commands
 
-Trong Domain-Driven Design (DDD), một ứng dụng vừa cung cấp thông tin để người dùng ra quyết định, vừa thực hiện những hành động làm thay đổi trạng thái nghiệp vụ. Nhân viên có thể xem chi tiết đơn hàng, tìm các đơn đang chờ xử lý, xác nhận một đơn hoặc đánh dấu thông báo đã đọc. Những thao tác này có thể xuất hiện cạnh nhau trên cùng giao diện, nhưng có ngữ nghĩa khác nhau đối với hệ thống.
+In Domain-Driven Design (DDD), an application both provides information for users to make decisions and executes actions that change business state. Staff may view order details, search for pending orders, confirm an order, or mark a notification as read. These operations may appear side by side on the same screen, yet they carry different semantics for the system.
 
-**Query (truy vấn)** yêu cầu hệ thống cung cấp thông tin và không làm thay đổi trạng thái nghiệp vụ. **Command (lệnh)** diễn đạt ý định yêu cầu hệ thống thực hiện một hành động có thể làm thay đổi trạng thái hoặc tạo tác động nghiệp vụ. Phân biệt rõ hai loại giúp API dễ hiểu, cache và retry an toàn hơn, đồng thời giữ các quy tắc thay đổi trạng thái ở đúng nơi.
+A **Query** asks the system for information and does not change business state. A **Command** expresses the intent for the system to perform an action that may change state or produce a business impact. Distinguishing the two makes APIs easier to understand, makes caching and retrying safer, and keeps state-transition rules in the right place.
 
-Một query vẫn có thể tạo tác động kỹ thuật như ghi log, cập nhật cache hoặc metric. Điều quan trọng là nó không âm thầm thay đổi sự thật nghiệp vụ mà caller đang đọc. Nếu thao tác “xem thông báo” làm trạng thái chuyển từ chưa đọc sang đã đọc, đó là một hành động nghiệp vụ riêng và nên được biểu diễn như command `MarkNotificationAsRead`.
+A query can still produce technical effects such as writing logs, updating caches, or recording metrics. What matters is that it does not silently alter the business truth the caller is reading. If "viewing a notification" changes its status from unread to read, that is a separate business action and should be modeled as a command such as `MarkNotificationAsRead`.
 
-## Sau bài học này
+## After this lesson
 
-Bạn có thể:
+You will be able to:
 
-- Phân biệt query, command và event theo ý nghĩa của chúng.
-- Nhận diện side effect nghiệp vụ ẩn trong thao tác tưởng như chỉ đọc.
-- Thiết kế query handler trả dữ liệu mà không sửa domain state.
-- Thiết kế command handler tải aggregate, gọi hành vi miền và lưu thay đổi.
-- Đặt logic đọc, ghi và tác động phụ ở đúng layer.
-- Hiểu liên hệ giữa query/command với HTTP method, cache, retry và idempotency.
-- Chọn mức CQRS phù hợp mà không triển khai thêm hạ tầng không cần thiết.
-- Xử lý audit truy cập, lượt xem, thông báo đã đọc và các trường hợp đọc có ghi nhận.
-- Kiểm thử rằng query không gây thay đổi nghiệp vụ và command tuân thủ invariant.
+- Distinguish queries, commands, and events by their meaning.
+- Identify hidden business side effects in operations that appear read-only.
+- Design query handlers that return data without mutating domain state.
+- Design command handlers that load an aggregate, invoke domain behavior, and persist changes.
+- Place reading, writing, and side effects in the appropriate layers.
+- Understand how queries and commands relate to HTTP methods, caching, retries, and idempotency.
+- Choose an appropriate level of CQRS without introducing unnecessary infrastructure.
+- Handle access auditing, view counts, read notifications, and reads that require recording.
+- Test that queries cause no business state changes and that commands enforce invariants.
 
-## 1. Query và Command trả lời hai câu hỏi khác nhau
+## 1. Queries and Commands answer two different questions
 
-Query trả lời: “Thông tin hiện tại là gì?” hoặc “Những đối tượng nào thỏa điều kiện này?”. Ví dụ:
+A Query answers: "What is the current information?" or "Which items match these criteria?". For example:
 
-- Lấy chi tiết đơn hàng theo mã.
-- Tìm các đơn đang chờ thanh toán.
-- Xem số dư tài khoản.
-- Tra cứu lịch sử giao dịch.
-- Tính trước một báo giá để hiển thị.
+- Retrieve order details by code.
+- Find orders awaiting payment.
+- View account balance.
+- Look up transaction history.
+- Preview a price quote for display.
 
-Command trả lời: “Tôi muốn hệ thống thực hiện điều gì?”. Ví dụ:
+A Command answers: "What do I want the system to do?". For example:
 
-- Xác nhận đơn hàng.
-- Hủy đơn.
-- Giữ hàng trong kho.
-- Ghi nhận thanh toán.
-- Đánh dấu thông báo đã đọc.
-- Đăng ký một lượt tham gia.
+- Confirm an order.
+- Cancel an order.
+- Reserve inventory stock.
+- Record a payment.
+- Mark a notification as read.
+- Register a participation entry.
 
-| Khía cạnh | Query | Command |
+| Aspect | Query | Command |
 | --- | --- | --- |
-| Ý định | Đọc thông tin | Yêu cầu hành động |
-| Thay đổi trạng thái nghiệp vụ | Không | Có thể có; phải qua quy tắc miền |
-| Kết quả | Dữ liệu/projection | Kết quả thực hiện hoặc trạng thái xử lý |
-| Tác động thường gặp | Đọc database, cache, metrics, access log | Thay đổi aggregate, ghi event, tạo tác vụ |
-| Cache | Thường có thể cache nếu chính sách cho phép | Không nên cache như một response đọc thông thường |
-| Retry | Thường an toàn về mặt tác động nghiệp vụ | Cần xem xét idempotency và tác động đã xảy ra |
-| Ví dụ | `GetOrderDetails` | `ConfirmOrder` |
+| Intent | Read information | Request an action |
+| Changes business state | No | May do so; must go through domain rules |
+| Result | Data/projection | Execution outcome or processing status |
+| Typical effects | Database reads, cache, metrics, access logs | Mutate aggregate, record events, schedule tasks |
+| Caching | Often cacheable if policy permits | Should not be cached like an ordinary read response |
+| Retry | Generally safe regarding business impact | Requires consideration of idempotency and prior effects |
+| Example | `GetOrderDetails` | `ConfirmOrder` |
 
-### Query không phải là một method có chữ get
+### A Query is not simply a method with "get" in its name
 
-Tên method không quyết định ngữ nghĩa. Một method tên `getAndMarkAsRead()` vừa đọc vừa thay đổi trạng thái. Một endpoint `GET /notifications/{id}` mà âm thầm đánh dấu thông báo đã đọc cũng đang làm thay đổi nghiệp vụ dù dùng HTTP GET.
+Method names do not dictate semantics. A method named `getAndMarkAsRead()` both reads and mutates state. An endpoint `GET /notifications/{id}` that silently marks a notification as read is still mutating business state despite using HTTP GET.
 
-Ngược lại, command không nhất thiết phải có tên bắt đầu bằng `create`, `update` hoặc `delete`. `ApproveRefund`, `ReserveSeat`, `PublishArticle` và `MarkNotificationAsRead` diễn đạt ý định nghiệp vụ rõ ràng hơn một tên CRUD chung.
+Conversely, commands do not have to start with `create`, `update`, or `delete`. `ApproveRefund`, `ReserveSeat`, `PublishArticle`, and `MarkNotificationAsRead` express business intent far more clearly than generic CRUD names.
 
-## 2. Side effect là gì?
+## 2. What is a side effect?
 
-Side effect (tác dụng phụ) là thay đổi hoặc tác động xảy ra ngoài giá trị mà một biểu thức/hàm trả về. Trong thiết kế ứng dụng nghiệp vụ, cần phân biệt side effect kỹ thuật và side effect nghiệp vụ.
+A side effect is a change or impact occurring outside the value returned by an expression or function. In business application design, distinguish between technical side effects and business side effects.
 
-**Side effect nghiệp vụ** làm thay đổi sự thật hoặc trạng thái mà domain quan tâm:
+**Business side effects** change facts or state that the domain cares about:
 
-- Chuyển đơn từ ACCEPTED sang CONFIRMED.
-- Giảm số lượng khả dụng hoặc tạo reservation.
-- Đánh dấu thông báo đã đọc.
-- Ghi nhận người dùng đã chấp thuận điều khoản.
-- Tạo lượt sử dụng coupon.
-- Ghi nhận một khoản thanh toán.
+- Transitioning an order from ACCEPTED to CONFIRMED.
+- Reducing available quantity or creating a reservation.
+- Marking a notification as read.
+- Recording that a user accepted terms and conditions.
+- Consuming a coupon usage.
+- Recording a payment.
 
-**Side effect kỹ thuật/vận hành** hỗ trợ hệ thống hoạt động:
+**Technical/operational side effects** support system operation:
 
-- Ghi access log hoặc diagnostic log.
-- Tăng metric phục vụ quan sát.
-- Đọc/ghi cache.
-- Ghi trace hoặc telemetry.
-- Cập nhật thống kê truy cập không có ý nghĩa quyết định nghiệp vụ.
+- Writing access logs or diagnostic logs.
+- Incrementing observability metrics.
+- Reading from or writing to a cache.
+- Recording traces or telemetry.
+- Updating access statistics that carry no business decision significance.
 
-Ranh giới không phải lúc nào cũng tuyệt đối. Ví dụ, lượt xem bài viết có thể chỉ là metric phân tích, nhưng trong hệ thống tính phí theo lượt xem hoặc xếp hạng dựa trên lượt xem, nó có thể trở thành dữ liệu nghiệp vụ. Cần hỏi: “Nếu tác động này không xảy ra, nghiệp vụ có cho rằng một điều gì đó đã không được thực hiện không?”
+The boundary is not always absolute. For example, article view counts may be purely analytical metrics, but in a pay-per-view system or view-based ranking system, they can become business data. Ask: "If this effect did not happen, would the business consider that something failed to be performed?"
 
-### Query có thể có tác động kỹ thuật
+### Queries may have technical effects
 
-Một query có thể ghi log truy cập để bảo mật, tăng metric hoặc làm nóng cache. Điều đó không tự động biến nó thành command. Tuy nhiên, các tác động kỹ thuật này phải được kiểm soát để query vẫn an toàn khi cache, retry, prefetch hoặc gọi lặp.
+A query may write an access log for security, increment a metric, or warm a cache. That does not automatically turn it into a command. However, these technical effects must be controlled so the query remains safe under caching, retries, prefetching, or repeated calls.
 
-Nếu việc ghi nhận truy cập là một yêu cầu nghiệp vụ có hậu quả như tính phí, cấp điểm, tăng lượt sử dụng hoặc thay đổi quyền lợi, hãy mô hình hóa nó thành command riêng hoặc một bước có chủ đích.
+If recording an access is a business requirement with consequences—such as billing, awarding points, incrementing usage limits, or altering entitlements—model it as a dedicated command or an explicit operation.
 
-## 3. Vì sao query nên không thay đổi trạng thái nghiệp vụ?
+## 3. Why should queries not alter business state?
 
-Một query thuần về mặt nghiệp vụ có nhiều lợi ích.
+A query that is pure with respect to business state offers several benefits.
 
-### Có thể gọi lặp mà không tạo thêm tác động nghiệp vụ
+### Safe to call repeatedly without creating extra business impact
 
-UI có thể tải lại trang, trình duyệt có thể retry request, proxy có thể prefetch hoặc người dùng có thể mở cùng màn hình nhiều lần. Nếu query chỉ đọc, các lần gọi này không vô tình xác nhận đơn, tiêu thụ coupon hoặc thay đổi trạng thái thông báo.
+The UI may reload a page, a browser may retry a request, a proxy may prefetch, or a user may open the same screen multiple times. If the query is read-only, repeated calls will not accidentally confirm an order, consume a coupon, or change notification state.
 
-### Dễ cache
+### Easy to cache
 
-Query có thể được cache trong thời gian phù hợp vì việc trả lại dữ liệu đã đọc không làm mất một hành động cần thực hiện. Cache vẫn cần chính sách freshness, quyền truy cập và invalidation, nhưng ngữ nghĩa đọc giúp việc đó rõ ràng hơn.
+Queries can be cached for an appropriate duration because returning already-read data does not skip an action that needed to execute. Caching still requires freshness, access-control, and invalidation policies, but read-only semantics make those policies much clearer.
 
-### Dễ scale và tối ưu riêng
+### Easy to scale and optimize independently
 
-Query có thể dùng projection, index, replica hoặc read model phù hợp với màn hình. Nó không nhất thiết phải tải toàn bộ aggregate để hiển thị một vài trường.
+Queries can use projections, indexes, read replicas, or screen-specific read models. They do not necessarily have to load an entire aggregate just to display a few fields.
 
-### Dễ kiểm thử
+### Easy to test
 
-Có thể xác nhận query trả dữ liệu đúng và không gọi repository ghi hoặc hành vi làm thay đổi aggregate. Điều này giúp phát hiện side effect vô tình bị thêm vào trong quá trình phát triển.
+You can verify that a query returns accurate data and never invokes write repositories or aggregate-mutating behaviors. This helps catch unintended side effects introduced during development.
 
-### Giảm coupling giữa giao diện và vòng đời domain
+### Reduced coupling between UI and domain lifecycle
 
-Giao diện có thể đọc dữ liệu qua DTO/projection. Nó không cần biết aggregate được lưu như thế nào hoặc phải gọi những hành vi nào để lấy thông tin.
+The UI can read data via DTOs/projections. It does not need to know how aggregates are persisted or which behaviors must be invoked to gather display data.
 
-## 4. Command không chỉ là câu lệnh SQL ghi dữ liệu
+## 4. A Command is not just a SQL write statement
 
-Command thể hiện một ý định nghiệp vụ. Nó không nên chỉ là một yêu cầu cập nhật field tùy ý.
+A Command expresses a business intent. It should not simply be a request to update arbitrary fields.
 
-Thay vì:
+Instead of:
 
 ~~~java
 updateOrderStatus(orderId, "CONFIRMED");
 ~~~
 
-hãy dùng:
+use:
 
 ~~~java
 confirmOrder(new ConfirmOrder(orderId, actorId));
 ~~~
 
-Application Service tải aggregate và gọi hành vi miền:
+The Application Service loads the aggregate and invokes domain behavior:
 
 ~~~java
 public void handle(ConfirmOrder command) {
@@ -139,21 +139,21 @@ public void handle(ConfirmOrder command) {
 }
 ~~~
 
-Ví dụ lược giản constructor và event/outbox. `Order.confirm()` phải kiểm tra invariant như trạng thái hiện tại, điều kiện dòng hàng và các quy tắc khác. Application Service điều phối, còn aggregate quyết định hành vi có hợp lệ hay không.
+This example omits constructors and event/outbox handling for brevity. `Order.confirm()` must check invariants such as current state, line-item conditions, and other rules. The Application Service orchestrates, while the aggregate decides whether the behavior is valid.
 
-### Command có thể bị từ chối
+### Commands can be rejected
 
-Gửi command không có nghĩa hành động đã xảy ra. `ConfirmOrder` có thể bị từ chối vì đơn đã hủy hoặc caller không có quyền. Event `OrderConfirmed` chỉ nên được ghi nhận sau khi hành vi xác nhận thành công.
+Sending a command does not mean the action has happened. `ConfirmOrder` may be rejected because the order is already cancelled or the caller lacks permission. An `OrderConfirmed` event should only be recorded after the confirmation behavior succeeds.
 
-Điểm này giúp phân biệt:
+This distinction clarifies:
 
-- Command: yêu cầu thực hiện hành động.
-- Kết quả command: hành động thành công, bị từ chối hoặc đang chờ.
-- Event: sự thật đã xảy ra sau khi hành động thành công.
+- Command: a request to perform an action.
+- Command outcome: the action succeeded, was rejected, or is pending.
+- Event: a fact that occurred after the action succeeded.
 
-## 5. Thiết kế query handler không gây thay đổi domain state
+## 5. Designing side-effect-free query handlers
 
-Query handler nhận tiêu chí đọc, gọi query port và trả read model/DTO:
+A query handler receives read criteria, invokes a query port, and returns a read model/DTO:
 
 ~~~java
 public record GetOrderDetails(OrderId orderId, UserId actorId) {}
@@ -177,7 +177,7 @@ public final class GetOrderDetailsHandler {
 }
 ~~~
 
-Query handler có thể kiểm tra quyền đọc, nhưng không gọi `orders.save()`, không gọi `order.confirm()` và không phát event nghiệp vụ. Query adapter có thể thực hiện SQL projection:
+The query handler can enforce read authorization, but it does not call `orders.save()`, does not call `order.confirm()`, and does not emit business events. The query adapter can execute a SQL projection:
 
 ~~~sql
 SELECT
@@ -192,99 +192,99 @@ JOIN customers c ON c.id = o.customer_id
 WHERE o.id = :order_id;
 ~~~
 
-Kết quả được map thành `OrderDetailsView`. Đây là read model, không phải aggregate cần được lưu trở lại.
+The result is mapped to `OrderDetailsView`. This is a read model, not an aggregate meant to be persisted back.
 
-### Không tải aggregate chỉ để đọc
+### Do not load an aggregate just to read
 
-Nếu query chỉ cần mã đơn, tên khách hàng và trạng thái, tải toàn bộ `Order` cùng các association có thể gây nhiều truy vấn hoặc N+1. Projection có thể hiệu quả hơn.
+If a query only needs the order number, customer name, and status, loading the entire `Order` along with its associations can trigger extra queries or N+1 issues. A projection can be much more efficient.
 
-Tuy nhiên, nếu query cần tính toán dựa trên hành vi miền phức tạp hoặc cần bảo đảm một quyết định theo trạng thái có thẩm quyền, hãy xác định rõ liệu đó thực sự là query hay là một bước trong command/use case.
+However, if a query requires calculations grounded in complex domain behavior or must guarantee an authoritative state-based decision, clarify whether it is truly a query or actually a step within a command/use case.
 
-## 6. Những thao tác tưởng như đọc nhưng thực ra là command
+## 6. Operations that look like reads but are actually commands
 
-Một số thao tác thường bị thiết kế nhầm thành query:
+Several operations are commonly misdesigned as queries:
 
-| Thao tác | Vì sao có side effect? | Cách mô hình hóa phù hợp |
+| Operation | Why does it have a side effect? | Appropriate modeling |
 | --- | --- | --- |
-| Đánh dấu thông báo đã đọc | Thay đổi trạng thái Notification | `MarkNotificationAsRead` |
-| Tiêu thụ token đăng nhập một lần | Token không còn dùng được | `ConsumeLoginToken` |
-| Redeem coupon khi mở trang ưu đãi | Ghi nhận quyền lợi đã dùng | `RedeemCoupon` |
-| Ghi nhận người dùng chấp thuận điều khoản | Tạo bằng chứng chấp thuận | `AcceptTerms` |
-| Đặt chỗ khi xem lịch | Giữ chỗ và ảnh hưởng người khác | `ReserveSeat` |
-| Tạo báo cáo và lưu bản phát hành chính thức | Tạo một artifact nghiệp vụ có vòng đời | `GenerateOfficialReport` |
-| Tính phí cho một lần tra cứu | Tạo khoản sử dụng có thể tính tiền | `RecordBillableLookup` |
+| Mark notification as read | Mutates Notification state | `MarkNotificationAsRead` |
+| Consume single-use login token | Token can no longer be reused | `ConsumeLoginToken` |
+| Redeem coupon when opening promo page | Records that an entitlement was used | `RedeemCoupon` |
+| Record user acceptance of terms | Creates evidence of consent | `AcceptTerms` |
+| Hold a seat while viewing schedule | Reserves capacity and affects others | `ReserveSeat` |
+| Generate and save an official report release | Creates a business artifact with a lifecycle | `GenerateOfficialReport` |
+| Bill for a lookup | Creates a billable usage record | `RecordBillableLookup` |
 
-### Trường hợp đánh dấu đã đọc
+### The mark-as-read case
 
-Nếu mở trang thông báo làm trạng thái chuyển sang READ, có thể tách:
+If opening a notification page transitions its status to READ, split it into:
 
-1. `GET /notifications/{id}` đọc nội dung.
-2. `POST /notifications/{id}/read` thực hiện command đánh dấu đã đọc.
+1. `GET /notifications/{id}` to read the content.
+2. `POST /notifications/{id}/read` to execute the mark-as-read command.
 
-Hoặc UI có thể gọi một command riêng sau khi người dùng thực sự mở thông báo. Nhờ vậy, prefetch của trình duyệt không vô tình tiêu thụ trạng thái.
+Or the UI can invoke a separate command after the user actually opens the notification. That way, browser prefetching will not accidentally consume the state.
 
-### Trường hợp lượt xem
+### The view-count case
 
-Nếu lượt xem chỉ phục vụ analytics, có thể ghi một telemetry event riêng và xử lý bất đồng bộ. Nếu lượt xem tạo điểm thưởng hoặc tính phí, cần command có định danh/idempotency rõ ràng để tránh ghi nhận trùng khi client retry.
+If view counts are purely for analytics, emit a separate telemetry event and process it asynchronously. If views award loyalty points or incur billing, use a command with clear identity/idempotency to prevent duplicate recording when clients retry.
 
-## 7. HTTP method và ngữ nghĩa Query/Command
+## 7. HTTP methods and Query/Command semantics
 
-HTTP cung cấp các method với ngữ nghĩa chuẩn. Thiết kế API nên tôn trọng chúng:
+HTTP provides methods with standard semantics. API design should respect them:
 
-| HTTP method | Ngữ nghĩa HTTP thường dùng | Cách dùng phổ biến |
+| HTTP method | Standard HTTP semantics | Common usage |
 | --- | --- | --- |
-| GET | Safe: không yêu cầu thay đổi trạng thái tài nguyên | Đọc chi tiết, tìm kiếm, tải danh sách |
-| HEAD | Safe, tương tự GET nhưng không trả body | Kiểm tra metadata |
-| OPTIONS | Safe, hỏi khả năng giao tiếp | Khám phá method/headers |
-| POST | Thực hiện xử lý theo resource; không mặc định idempotent | Tạo resource hoặc command |
-| PUT | Thay thế representation; idempotent theo ngữ nghĩa HTTP | Cập nhật resource theo trạng thái mong muốn |
-| PATCH | Thay đổi một phần representation; không mặc định idempotent | Cập nhật một phần |
-| DELETE | Yêu cầu xóa resource; idempotent theo ngữ nghĩa HTTP | Xóa/hủy resource theo hợp đồng API |
+| GET | Safe: does not request resource state modification | Read details, search, load lists |
+| HEAD | Safe, similar to GET without returning a body | Check metadata |
+| OPTIONS | Safe, queries communication capabilities | Discover supported methods/headers |
+| POST | Performs resource-specific processing; not idempotent by default | Create resource or execute command |
+| PUT | Replaces representation; idempotent per HTTP semantics | Update resource to desired state |
+| PATCH | Partial modification of representation; not idempotent by default | Partial update |
+| DELETE | Requests resource deletion; idempotent per HTTP semantics | Delete/cancel resource per API contract |
 
-GET không nên gây thay đổi trạng thái nghiệp vụ. Ví dụ, không nên dùng GET để xác nhận đơn hoặc đánh dấu thông báo đã đọc.
+GET should not trigger business state changes. For example, never use GET to confirm an order or mark a notification as read.
 
-### HTTP method không tự quyết định thiết kế domain
+### HTTP methods do not dictate domain design
 
-Một endpoint POST có thể chỉ tạo yêu cầu tính toán không làm thay đổi domain state, nhưng vẫn là POST vì hợp đồng giao thức hoặc payload. Một thao tác PUT có thể được thiết kế idempotent ở cấp API. Cần giữ đúng semantics HTTP và đồng thời đặt tên command/query theo ngôn ngữ nghiệp vụ.
+A POST endpoint might only request a calculation that does not mutate domain state, yet still use POST due to protocol contracts or payload size. A PUT operation can be designed as idempotent at the API level. Preserve proper HTTP semantics while naming commands and queries according to the business language.
 
-### Safe và idempotent là hai thuộc tính khác nhau
+### Safe and idempotent are two different properties
 
-- **Safe:** client không yêu cầu server thay đổi trạng thái tài nguyên; tác động phụ kỹ thuật như log/metrics vẫn có thể xảy ra.
-- **Idempotent:** thực hiện cùng một request nhiều lần có cùng hiệu quả dự kiến lên trạng thái như thực hiện một lần.
+- **Safe:** the client is not asking the server to change resource state; technical side effects such as logs or metrics may still occur.
+- **Idempotent:** making the same request multiple times has the same intended effect on state as making it once.
 
-GET thường vừa safe vừa idempotent. PUT và DELETE được định nghĩa là idempotent theo semantics HTTP nhưng không phải safe. POST không mặc định idempotent. Một command POST có thể được làm idempotent bằng idempotency key hoặc định danh operation.
+GET is normally both safe and idempotent. PUT and DELETE are defined as idempotent by HTTP semantics, though not safe. POST is not idempotent by default. A POST command can be made idempotent using an idempotency key or operation identifier.
 
-Không nên nhầm “command không idempotent” với “command luôn không được retry”. Có thể retry an toàn nếu command có idempotency contract và server thực hiện deduplication đúng.
+Do not confuse "non-idempotent command" with "command that can never be retried." A command can be retried safely if it has an idempotency contract and the server performs proper deduplication.
 
-## 8. Cache, prefetch và retry
+## 8. Caching, prefetching, and retries
 
-Query thuần giúp hệ thống tận dụng cache và prefetch mà không tạo hành động nghiệp vụ ngoài ý muốn.
+Pure queries let the system leverage caching and prefetching without triggering unintended business actions.
 
-### Cache
+### Caching
 
-Query có thể được cache ở browser, CDN, API gateway hoặc application. Nhưng cần xem xét:
+Queries can be cached in browsers, CDNs, API gateways, or the application. However, consider:
 
-- Dữ liệu có nhạy cảm không?
-- Cache key có bao gồm tenant, user hoặc quyền truy cập cần thiết không?
-- TTL có phù hợp độ mới của dữ liệu không?
-- Khi command thành công, cache nào cần invalidation?
-- Có read model bất đồng bộ khiến cache đã mới nhưng nguồn vẫn trễ không?
+- Is the data sensitive?
+- Does the cache key include the required tenant, user, or access scope?
+- Does the TTL match data freshness requirements?
+- When a command succeeds, which caches need invalidation?
+- Is there an asynchronous read model where the cache is fresh while the source still lags?
 
-Không cache dữ liệu riêng tư ở shared cache nếu cache key và policy không cô lập người dùng. Không dùng cache như nguồn có thẩm quyền cho quyết định ghi quan trọng.
+Never cache private data in a shared cache unless cache keys and policies isolate users. Never use a cache as the authoritative source for critical write decisions.
 
-### Prefetch
+### Prefetching
 
-Browser có thể tải trước link hoặc query để cải thiện tốc độ. Nếu GET làm thay đổi trạng thái nghiệp vụ, prefetch có thể thực hiện hành động mà người dùng chưa chủ ý. Đây là một lý do quan trọng để giữ GET safe.
+Browsers may preload links or queries to improve perceived speed. If GET alters business state, prefetching can trigger actions the user never intended. This is a major reason to keep GET safe.
 
-### Retry
+### Retries
 
-Query có thể được retry khi lỗi mạng vì việc đọc lặp không tạo thêm tác động nghiệp vụ. Kết quả có thể khác nếu trạng thái nguồn thay đổi giữa các lần đọc, nhưng không có command nào bị thực hiện lặp.
+Queries can be retried on network errors because repeated reads cause no additional business effects. Results may differ if underlying state changes between reads, but no command is executed twice.
 
-Command cần chính sách retry riêng. Ví dụ, nếu request xác nhận đơn timeout sau khi server commit nhưng response bị mất, client không biết hành động đã thành công hay chưa. Dùng command ID/idempotency key giúp truy vấn kết quả hoặc gửi lại cùng yêu cầu mà không xác nhận hai lần.
+Commands require dedicated retry policies. For example, if an order-confirmation request times out after the server commits and the response is lost, the client does not know whether the action succeeded. Using a command ID or idempotency key lets the client query the result or resend the same request without confirming twice.
 
-## 9. CQRS ở mức phù hợp
+## 9. CQRS at the right level
 
-CQRS (Command Query Responsibility Segregation) tách trách nhiệm đọc và ghi. Ở mức đơn giản, có thể chỉ cần hai handler và hai interface khác nhau trong cùng ứng dụng, dùng chung database.
+CQRS (Command Query Responsibility Segregation) separates reading and writing responsibilities. At a simple level, this may just mean two distinct handlers and interfaces within the same application sharing one database.
 
 ~~~mermaid
 flowchart TD
@@ -301,27 +301,27 @@ flowchart TD
     D --> P
 ~~~
 
-Query side có thể trả DTO hoặc projection. Command side tải aggregate, gọi hành vi và lưu trạng thái. Không bắt buộc phải có hai database, broker hay Event Sourcing.
+The query side can return DTOs or projections. The command side loads the aggregate, invokes behavior, and persists state. Two separate databases, a message broker, or Event Sourcing are not mandatory.
 
-### Khi nào tách query và command thành handler riêng?
+### When to separate query and command into distinct handlers?
 
-- Khi trách nhiệm đọc và ghi đã khác nhau rõ.
-- Khi query cần projection hoặc truy vấn nhiều bảng.
-- Khi command cần transaction và aggregate behavior.
-- Khi muốn kiểm thử side effect và quyền truy cập độc lập.
-- Khi nhiều adapter cần gọi cùng use case.
+- When read and write responsibilities clearly diverge.
+- When queries require projections or multi-table joins.
+- When commands require transactions and aggregate behavior.
+- When you want to test side effects and access permissions independently.
+- When multiple adapters need to invoke the same use case.
 
-### Khi nào không cần CQRS riêng biệt?
+### When is separate CQRS unnecessary?
 
-Với CRUD đơn giản, một service nhỏ có thể đủ nếu mỗi method vẫn thể hiện rõ query hay command. Không nên tạo nhiều interface và lớp trung gian chỉ để theo một khuôn mẫu khi chúng không giúp code dễ hiểu hơn.
+For simple CRUD, a small service may suffice as long as each method clearly conveys whether it is a query or a command. Do not introduce extra interfaces and indirection layers just to follow a pattern when they do not make the code easier to understand.
 
-### CQRS không đồng nghĩa Event Sourcing
+### CQRS does not mean Event Sourcing
 
-Có thể tách query/command nhưng vẫn lưu trạng thái hiện tại trong database quan hệ. Event Sourcing là một lựa chọn lưu trữ khác, trong đó event history là nguồn dữ liệu có thẩm quyền. Không cần triển khai Event Sourcing chỉ để bảo đảm query không sửa trạng thái.
+You can separate queries and commands while still storing current state in a relational database. Event Sourcing is an alternative persistence choice where the event history is the authoritative source of truth. You do not need to adopt Event Sourcing just to keep queries from mutating state.
 
-## 10. Query và command có thể dùng cùng một aggregate nhưng trách nhiệm khác nhau
+## 10. Queries and commands can share an aggregate with different responsibilities
 
-Một aggregate có thể cung cấp dữ liệu để query trong domain/application, nhưng query không nên gọi các hành vi làm thay đổi trạng thái. Ví dụ:
+An aggregate can provide data for querying within the domain/application, but queries should not invoke state-changing behaviors. For example:
 
 ~~~java
 public final class Subscription {
@@ -339,94 +339,94 @@ public final class Subscription {
             throw new SubscriptionCannotBeCancelledException(id, status);
         }
         status = SubscriptionStatus.CANCELLED;
-        // Ghi nhận SubscriptionCancelled.
+        // Record SubscriptionCancelled.
     }
 }
 ~~~
 
-`isActiveAt(...)` là phép hỏi về trạng thái, không thay đổi aggregate. `cancel(...)` là hành vi thay đổi và bảo vệ invariant. Tuy nhiên, không nhất thiết mọi query phải tải aggregate; query service có thể đọc projection phù hợp.
+`isActiveAt(...)` is a state inquiry that does not modify the aggregate. `cancel(...)` is a mutating behavior that enforces invariants. Still, not every query needs to load the aggregate; query services can read an appropriate projection.
 
-### Getter cũng cần giữ ngữ nghĩa đơn giản
+### Keep getters semantically simple as well
 
-Getter không nên có hành vi ẩn như tự gia hạn subscription, đánh dấu đã xem hoặc cập nhật thời gian truy cập có ý nghĩa nghiệp vụ. Nếu một phương thức có tên `getCurrentBalance()` nhưng tự ghi phí tra cứu, tên và ranh giới của nó đang che giấu command.
+Getters should not hide behaviors like auto-renewing a subscription, marking an item as viewed, or updating a business-significant access timestamp. If a method named `getCurrentBalance()` records a lookup fee behind the scenes, its name and boundary are disguising a command.
 
-## 11. Phân biệt validation của Query và Command
+## 11. Distinguishing Query validation from Command validation
 
-Query và command có thể cùng cần validation, nhưng mục tiêu khác nhau.
+Queries and commands may both need validation, but their objectives differ.
 
-**Query validation** kiểm tra tiêu chí đọc:
+**Query validation** checks read criteria:
 
-- ID có đúng định dạng không?
-- Khoảng thời gian có hợp lệ không?
-- Page size có nằm trong giới hạn không?
-- Bộ lọc/sort có nằm trong allowlist không?
-- Caller có quyền xem dữ liệu không?
+- Is the ID formatted validly?
+- Is the date range valid?
+- Is the page size within allowed limits?
+- Are filters and sort fields on the allowlist?
+- Does the caller have permission to view the data?
 
-**Command validation** kiểm tra yêu cầu hành động:
+**Command validation** checks an action request:
 
-- Dữ liệu đầu vào có đủ để diễn đạt ý định không?
-- Caller có quyền thực hiện use case không?
-- Aggregate có tồn tại không?
-- Trạng thái hiện tại có cho phép hành vi không?
-- Invariant có được bảo vệ dưới cập nhật đồng thời không?
+- Is the input sufficient to express the intent?
+- Is the caller authorized to execute the use case?
+- Does the aggregate exist?
+- Does the current state permit the behavior?
+- Are invariants protected under concurrent updates?
 
-Không nên coi validation request là thay thế cho domain invariant. Client có thể gửi một command có cấu trúc hợp lệ nhưng hành động vẫn không được phép trong trạng thái hiện tại.
+Do not treat request validation as a substitute for domain invariants. A client can send a structurally valid command whose action is still disallowed in the current state.
 
-## 12. Audit truy cập và query có ghi nhận
+## 12. Access auditing and queries that record access
 
-Một số hệ thống cần ghi lại ai đã xem dữ liệu nhạy cảm. Ví dụ, nhân viên y tế xem hồ sơ bệnh nhân hoặc nhân viên hỗ trợ xem thông tin tài khoản. Đây là yêu cầu audit quan trọng nhưng không có nghĩa query phải thay đổi domain aggregate.
+Some systems must record who viewed sensitive data—for instance, medical staff viewing patient records or support staff viewing account details. This is an important audit requirement, but it does not mean the query must mutate the domain aggregate.
 
-Có thể tách:
+You can separate them:
 
-- Query handler kiểm tra quyền và trả dữ liệu được phép.
-- Audit infrastructure ghi access record với actor, resource, thời điểm và mục đích.
-- Audit record được lưu ở một boundary riêng, không sửa aggregate chỉ vì có lượt xem.
+- The query handler checks authorization and returns the permitted data.
+- Audit infrastructure writes an access record with actor, resource, timestamp, and purpose.
+- The audit record is stored in a separate boundary without mutating the aggregate just because a view occurred.
 
-Nếu việc xem dữ liệu tạo ra hậu quả nghiệp vụ (ví dụ tính phí mỗi lần tra cứu hoặc tiêu thụ một lượt truy cập), hãy biểu diễn tác động đó bằng command hoặc một operation có hợp đồng rõ.
+If viewing data causes business consequences (such as charging per lookup or consuming an access quota), express that impact as a command or an operation with an explicit contract.
 
-### Audit không nên làm lộ dữ liệu trong log
+### Auditing should not leak sensitive data in logs
 
-Access log thường chỉ cần định danh actor/resource, thời gian, kết quả authorization và correlation ID. Tránh ghi toàn bộ payload nhạy cảm hoặc nội dung hồ sơ vào log chỉ để chứng minh đã truy cập.
+Access logs typically only need actor/resource identifiers, timestamp, authorization outcome, and correlation ID. Avoid dumping entire sensitive payloads or record contents into logs solely to prove access occurred.
 
-### Query và audit cần xử lý lỗi thế nào?
+### How should queries and audits handle failures?
 
-Nếu audit là yêu cầu pháp lý bắt buộc, cần xác định điều gì xảy ra khi ghi audit thất bại: từ chối đọc, ghi vào durable queue hay dùng cơ chế khác. Không nên để quyết định này ngầm phụ thuộc vào một log statement. Đây là chính sách bảo mật/compliance cần được thiết kế và kiểm thử riêng.
+If auditing is a mandatory legal compliance requirement, define what happens when audit recording fails: reject the read, write to a durable queue, or use another mechanism. Do not leave this decision implicitly dependent on a log statement. It is a security/compliance policy that must be explicitly designed and tested.
 
-## 13. Các trường hợp đặc biệt: preview, validation và tính toán
+## 13. Special cases: previews, checks, and expensive calculations
 
-Không phải mọi thao tác trả về kết quả đều là query đơn giản, và không phải mọi thao tác có tính toán đều là command.
+Not every operation returning a value is a simple query, and not every operation performing computation is a command.
 
-### Preview báo giá
+### Price quote previews
 
-Một query có thể tính báo giá dự kiến dựa trên dữ liệu hiện tại mà không giữ giá hoặc tạo đơn. Kết quả chỉ mang tính tham khảo. Khi người dùng xác nhận, command `PlaceOrder` phải tính hoặc xác nhận lại giá theo chính sách có thẩm quyền.
+A query can compute an estimated quote based on current data without locking the price or creating an order. The result is purely informational. When the user confirms, the `PlaceOrder` command must recalculate or verify the price under the authoritative policy.
 
-Nếu doanh nghiệp muốn khóa giá trong một khoảng thời gian, thao tác preview có thể thực sự tạo một quote/reservation có vòng đời. Khi đó nên mô hình hóa thành command `CreateQuote` hoặc `ReservePrice`, không giả vờ nó chỉ là query.
+If the business wants to lock a price for a period of time, the preview operation may actually create a quote/reservation with a lifecycle. In that case, model it as a command such as `CreateQuote` or `ReservePrice`, rather than pretending it is just a query.
 
-### Kiểm tra khả năng thực hiện
+### Capability checks
 
-Query `CanCancelOrder` có thể trả lời dựa trên trạng thái hiện tại để UI bật/tắt nút. Nhưng kết quả có thể cũ khi command thật được gửi. `CancelOrder` vẫn phải kiểm tra lại điều kiện bên trong aggregate/transaction.
+A `CanCancelOrder` query can answer based on current state so the UI can enable or disable a button. However, that result may become stale by the time the real command arrives. `CancelOrder` must still recheck the condition inside the aggregate and transaction.
 
-Query kiểm tra trước không phải là sự bảo đảm rằng command sau đó sẽ thành công.
+A pre-check query is never a guarantee that the subsequent command will succeed.
 
-### Tính toán có tốn tài nguyên
+### Resource-intensive computations
 
-Một query có thể tốn CPU nhưng không thay đổi domain state. Có thể cần rate limit, timeout, cache hoặc job bất đồng bộ. Nếu yêu cầu tính toán tạo một artifact chính thức, tính phí hoặc chiếm tài nguyên có giới hạn, cần xác định phần nào là query và phần nào là command.
+A query may be CPU-intensive without altering domain state. It may require rate limits, timeouts, caching, or asynchronous jobs. If a computation request produces an official artifact, incurs a charge, or claims limited resources, clarify which part is a query and which part is a command.
 
-## 14. Đặt tên và thiết kế hợp đồng
+## 14. Naming and contract design
 
-Tên rõ giúp người gọi hiểu thao tác có thay đổi trạng thái không.
+Clear names help callers understand whether an operation modifies state.
 
-| Tên mơ hồ | Query rõ nghĩa | Command rõ nghĩa |
+| Ambiguous name | Clear Query | Clear Command |
 | --- | --- | --- |
 | `processOrder(id)` | `GetOrderDetails(id)` | `ConfirmOrder(id)` |
 | `viewNotification(id)` | `GetNotification(id)` | `MarkNotificationAsRead(id)` |
 | `checkCoupon(code)` | `GetCouponEligibility(code)` | `RedeemCoupon(code)` |
 | `getSeat(id)` | `GetSeatAvailability(id)` | `ReserveSeat(id)` |
-| `calculateReport(...)` | `PreviewReport(...)` | `GenerateOfficialReport(...)` nếu tạo artifact chính thức |
+| `calculateReport(...)` | `PreviewReport(...)` | `GenerateOfficialReport(...)` if it creates an official artifact |
 
-### Query thường trả projection/DTO
+### Queries usually return projections/DTOs
 
-Query contract nên chỉ ra tiêu chí, phân trang và kiểu dữ liệu trả về. Ví dụ:
+A query contract should specify criteria, pagination, and return type. For example:
 
 ~~~java
 public interface OrderQueries {
@@ -435,7 +435,7 @@ public interface OrderQueries {
 }
 ~~~
 
-### Command diễn đạt ý định, không phải patch tùy ý
+### Commands express intent, not arbitrary patches
 
 ~~~java
 public record CancelOrder(
@@ -446,89 +446,89 @@ public record CancelOrder(
 ) {}
 ~~~
 
-Command nêu rõ hành động, actor, lý do và định danh request. Không nên nhận một DTO có mọi field của entity rồi cho phép client gửi tùy ý trạng thái, tổng tiền, version hoặc người phê duyệt.
+The command states the action, actor, reason, and request identifier explicitly. It should not accept a DTO containing every entity field that lets clients arbitrarily supply status, total amount, version, or approver.
 
-## 15. Kiểm thử query và command
+## 15. Testing queries and commands
 
-Kiểm thử nên xác nhận ngữ nghĩa của từng loại thao tác.
+Tests should verify the semantics of each type of operation.
 
-### Query test
+### Query tests
 
-- Trả đúng projection với dữ liệu hiện tại.
-- Áp dụng đúng filter, sort và pagination.
-- Kiểm tra quyền trước khi trả dữ liệu.
-- Không gọi repository ghi hoặc hành vi thay đổi aggregate.
-- Không phát domain event do đọc.
-- Không làm thay đổi trạng thái nghiệp vụ sau nhiều lần gọi.
-- Cache không trộn dữ liệu giữa user/tenant.
+- Returns the correct projection for current data.
+- Applies filtering, sorting, and pagination properly.
+- Checks authorization before returning data.
+- Does not invoke write repositories or aggregate-mutating behaviors.
+- Does not emit domain events as a result of reading.
+- Leaves business state unchanged across repeated invocations.
+- Does not mix cached data across users or tenants.
 
-Ví dụ, gọi `GetOrderDetails` nhiều lần không được làm thay đổi `Order.status`, tổng tiền hoặc event history.
+For example, calling `GetOrderDetails` multiple times must never alter `Order.status`, total amount, or event history.
 
-### Command test
+### Command tests
 
-- Command hợp lệ gọi đúng hành vi aggregate.
-- Invariant được kiểm tra trong domain.
-- Command bị từ chối không lưu thay đổi hoặc phát event thành công.
-- Authorization được kiểm tra trên resource cụ thể.
-- Transaction và outbox được xử lý đúng.
-- Request lặp theo cùng idempotency key không tạo tác động lặp.
-- Cập nhật đồng thời được phát hiện hoặc xử lý theo chính sách.
+- Valid commands invoke the appropriate aggregate behavior.
+- Invariants are enforced inside the domain.
+- Rejected commands neither persist changes nor emit success events.
+- Authorization is verified on the specific resource.
+- Transactions and outbox records are handled properly.
+- Repeated requests with the same idempotency key do not cause duplicate effects.
+- Concurrent updates are detected or handled according to policy.
 
-### Test side effect ẩn
+### Testing for hidden side effects
 
-Với query, có thể dùng fake repository và spy cho event publisher để xác nhận không có lệnh ghi. Integration test có thể đọc trạng thái trước/sau để xác nhận query không thay đổi domain state. Với audit/metrics, kiểm thử riêng rằng tác động kỹ thuật không thay đổi nghiệp vụ và không làm lộ dữ liệu nhạy cảm.
+For queries, you can use fake repositories and spies on event publishers to confirm no write commands occur. Integration tests can read state before and after to verify queries leave domain state untouched. For audits/metrics, test separately that technical effects do not alter business state or leak sensitive data.
 
-## 16. Những sai lầm thường gặp
+## 16. Common mistakes
 
-- **Dùng GET để thực hiện command:** prefetch, cache hoặc retry có thể kích hoạt hành động ngoài ý muốn.
-- **Gộp đọc và ghi trong một method:** caller không biết thao tác có side effect hay không.
-- **Ẩn mutation trong getter:** đọc object làm thay đổi trạng thái hoặc phát event.
-- **Để query cập nhật lastViewedAt có ý nghĩa nghiệp vụ:** biến một thao tác đọc thành command không rõ ràng.
-- **Dùng query preview làm cam kết:** dữ liệu có thể thay đổi trước lúc command thật được thực hiện.
-- **Dựa vào query kiểm tra trước để bảo đảm command:** trạng thái có thể thay đổi giữa lần đọc và lần ghi.
-- **Cho phép client gửi toàn bộ entity để cập nhật:** có thể sửa field ngoài quyền và bỏ qua hành vi miền.
-- **Dùng repository ghi cho mọi truy vấn:** tải aggregate không cần thiết và dễ tạo N+1.
-- **Coi audit log là lý do để query sửa aggregate:** audit truy cập nên có boundary và chính sách riêng.
-- **Cache query nhạy cảm không đúng key:** có thể trả dữ liệu của user/tenant khác.
-- **Retry command mà không idempotency:** có thể tạo thanh toán, reservation hoặc lượt sử dụng lặp.
-- **Đồng nhất command với event:** command là yêu cầu; event là sự thật đã xảy ra.
-- **Áp dụng CQRS quá mức:** tạo nhiều lớp và hạ tầng mà không có nhu cầu.
-- **Cho rằng query luôn không có bất kỳ side effect kỹ thuật nào:** log, metric và cache có thể thay đổi; điều cần bảo vệ là ngữ nghĩa nghiệp vụ và hợp đồng safe.
+- **Using GET to execute a command:** prefetching, caching, or retries can trigger unintended actions.
+- **Combining reads and writes in one method:** callers do not know whether the operation has side effects.
+- **Hiding mutations inside getters:** reading an object changes state or emits events.
+- **Letting queries update a business-significant `lastViewedAt`:** turns a read operation into an implicit command.
+- **Treating a preview query as a commitment:** data can change before the real command executes.
+- **Relying on a pre-check query to guarantee command success:** state can change between the read and the write.
+- **Allowing clients to submit an entire entity for updates:** enables unauthorized field edits and bypasses domain behavior.
+- **Using write repositories for all queries:** loads aggregates unnecessarily and easily causes N+1 queries.
+- **Using audit logging as an excuse for queries to mutate aggregates:** access auditing should have its own boundary and policy.
+- **Caching sensitive queries with inadequate keys:** risks serving another user's or tenant's data.
+- **Retrying commands without idempotency:** can cause duplicate payments, reservations, or usage counts.
+- **Equating commands with events:** a command is a request; an event is a fact that has already happened.
+- **Over-applying CQRS:** creating unnecessary layers and infrastructure without real need.
+- **Assuming queries can never have any technical side effects:** logs, metrics, and caches may change; what must be protected is business semantics and safe contracts.
 
-## 17. Quy trình phân loại một thao tác
+## 17. Process for classifying an operation
 
-Khi thiết kế một endpoint, method hoặc use case mới, hãy đặt các câu hỏi:
+When designing a new endpoint, method, or use case, ask:
 
-1. **Caller muốn biết điều gì hay muốn hệ thống làm điều gì?**
-2. **Sau thao tác, có sự thật nghiệp vụ nào thay đổi không?**
-3. **Có tạo reservation, token consumption, fee, audit evidence hoặc quyền lợi mới không?**
-4. **Nếu browser gọi lại hoặc prefetch, có gây hậu quả không?**
-5. **Nếu request timeout rồi retry, có thể lặp tác động không?**
-6. **Query có thể trả projection/DTO mà không tải aggregate không?**
-7. **Command cần aggregate nào bảo vệ invariant?**
-8. **Có side effect kỹ thuật như audit/metrics không, và nó thuộc policy nào?**
-9. **HTTP method có đúng semantics safe/idempotent không?**
-10. **Có cần tách command/query handler hay chỉ cần method rõ ràng trong cùng service?**
-11. **Kết quả preview có thể cũ trước lúc command thực hiện không?**
-12. **Có test chứng minh query không sửa domain state và command không bỏ qua invariant không?**
+1. **Does the caller want to know something or want the system to do something?**
+2. **After the operation, does any business fact change?**
+3. **Does it create a reservation, token consumption, fee, audit evidence, or new entitlement?**
+4. **If a browser repeats or prefetches the call, are there unwanted consequences?**
+5. **If the request times out and retries, could its effect be duplicated?**
+6. **Can the query return a projection/DTO without loading the aggregate?**
+7. **Which aggregate does the command need to protect invariants?**
+8. **Are there technical side effects like audit/metrics, and which policy governs them?**
+9. **Does the HTTP method match safe/idempotent semantics?**
+10. **Should command and query handlers be separated, or are clear methods in the same service sufficient?**
+11. **Could a preview result go stale before the command executes?**
+12. **Are there tests proving queries do not mutate domain state and commands do not bypass invariants?**
 
-## Checklist rà soát
+## Review checklist
 
-- [ ] Query chỉ cung cấp thông tin, không thay đổi sự thật nghiệp vụ.
-- [ ] Command diễn đạt một ý định hành động cụ thể.
-- [ ] Event chỉ được ghi nhận sau khi sự thật tương ứng đã xảy ra.
-- [ ] Side effect nghiệp vụ không bị ẩn trong getter, query handler hoặc GET endpoint.
-- [ ] Query dùng read model/projection phù hợp và trả DTO rõ ràng.
-- [ ] Command tải aggregate root và gọi hành vi miền.
-- [ ] Query và command có validation, authorization phù hợp.
-- [ ] Preview/check query không bị xem là bảo đảm cho command sau đó.
-- [ ] HTTP GET/HEAD/OPTIONS được giữ safe theo semantics.
-- [ ] Command retry có idempotency khi cần.
-- [ ] Cache có freshness, authorization và invalidation policy rõ.
-- [ ] Audit/metrics được tách khỏi mutation nghiệp vụ và không log dữ liệu thừa.
-- [ ] CQRS chỉ được áp dụng ở mức mang lại lợi ích thực tế.
-- [ ] Có test query không thay đổi domain state và command bảo vệ invariant.
+- [ ] Queries only provide information and do not alter business facts.
+- [ ] Commands express a specific action intent.
+- [ ] Events are recorded only after the corresponding fact has occurred.
+- [ ] Business side effects are not hidden in getters, query handlers, or GET endpoints.
+- [ ] Queries use appropriate read models/projections and return clear DTOs.
+- [ ] Commands load the aggregate root and invoke domain behavior.
+- [ ] Both queries and commands have appropriate validation and authorization.
+- [ ] Preview/check queries are not treated as guarantees for subsequent commands.
+- [ ] HTTP GET/HEAD/OPTIONS are kept safe according to their semantics.
+- [ ] Command retries support idempotency when required.
+- [ ] Caches have clear freshness, authorization, and invalidation policies.
+- [ ] Auditing/metrics are separated from business mutations and do not log excessive data.
+- [ ] CQRS is applied only to the degree that yields practical value.
+- [ ] Tests verify that queries leave domain state unchanged and commands protect invariants.
 
-## Kết luận
+## Conclusion
 
-Query trả lời câu hỏi về thông tin và không làm thay đổi trạng thái nghiệp vụ; command diễn đạt ý định thực hiện một hành động có thể thay đổi trạng thái. Giữ hai ngữ nghĩa riêng giúp hệ thống tận dụng cache, prefetch và retry cho thao tác đọc, đồng thời buộc mọi thay đổi đi qua application use case và domain behavior phù hợp. Những tác động kỹ thuật như log, metric hoặc audit truy cập vẫn có thể xảy ra khi đọc, nhưng cần được phân biệt với side effect nghiệp vụ. Khi một thao tác đọc thực sự tiêu thụ quyền lợi, thay đổi trạng thái hoặc tạo nghĩa vụ, hãy mô hình hóa phần đó thành command rõ ràng. Sự phân biệt này làm API dễ hiểu, kiểm thử dễ hơn và giúp mô hình DDD tiến hóa mà không che giấu tác động của mỗi thao tác.
+Queries answer questions about information without altering business state; commands express the intent to perform an action that may change state. Keeping these two semantics distinct allows the system to leverage caching, prefetching, and retries for reads while forcing every state change through the appropriate application use case and domain behavior. Technical effects such as logging, metrics, or access auditing can still happen during reads, but they must be separated from business side effects. When a read operation genuinely consumes an entitlement, changes state, or creates an obligation, model that part explicitly as a command. This distinction makes APIs easier to understand, easier to test, and helps the DDD model evolve without hiding the impact of each operation.

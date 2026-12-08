@@ -1,117 +1,117 @@
-# Hàng đợi vòng bằng mảng và chỉ số quay vòng
+# Circular Queues Using Arrays and Wrap-Around Indexing
 
-Giả sử một hàng đợi nhận năm tác vụ `A, B, C, D, E`. Khi lấy `A` ra, liệu có cần chuyển cả bốn tác vụ còn lại sang trái một ô? **Không.** Nếu biểu diễn bằng **mảng vòng** (*circular array/ring buffer*), ta giữ nguyên các phần tử trong mảng, chỉ dời **chỉ số đầu hàng đợi** tới ô kế tiếp. Khi chạm cuối mảng, chỉ số quay về `0`, tận dụng lại các ô đã được giải phóng ở đầu.
+Suppose a queue receives five tasks `A, B, C, D, E`. When `A` is removed, do all four remaining tasks need to shift left by one slot? **No.** If represented using a **circular array / ring buffer**, we leave the elements where they are in the array and simply advance the **queue front index** to the next slot. Upon reaching the end of the array, the index wraps back to `0`, reusing the freed slots at the beginning.
 
-Bài thuộc chương **Hàng đợi và deque** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Trong lộ trình về mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị, ta cần nắm **bất biến, thao tác và chi phí thời gian/bộ nhớ** để chọn cách biểu diễn phù hợp. Trọng tâm bài này là xây dựng hàng đợi **FIFO** (*First In, First Out*) trên mảng vòng, chứng minh công thức chỉ số quay vòng, xử lý đúng trạng thái rỗng/đầy, phân tích cách mở rộng và liên hệ với deque hai đầu.
+This lesson belongs to the **Queues and Deques** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. Across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, we need to understand **invariants, operations, and time/space costs** to pick the right representation. This lesson focuses on building a **FIFO** (*First In, First Out*) queue on a circular array, proving the wrap-around index formulas, properly handling empty/full states, analyzing resizing, and connecting to double-ended deques.
 
-## 1. Vì sao cần biến mảng thành một vòng logic?
+## 1. Why Turn an Array into a Logical Ring?
 
-Hàng đợi FIFO có hai thao tác chính:
+A FIFO queue has two primary operations:
 
-- **`enqueue(x)`**: thêm `x` vào **cuối** hàng đợi.
-- **`dequeue()`**: lấy phần tử ở **đầu** hàng đợi, chính là phần tử được thêm sớm nhất trong số các phần tử còn lại.
+- **`enqueue(x)`**: add `x` to the **rear** of the queue.
+- **`dequeue()`**: retrieve the element at the **front** of the queue—the one added earliest among remaining elements.
 
-Nếu lưu hàng đợi trong mảng liên tiếp, luôn cố giữ đầu ở chỉ số `0` và sau mỗi lần `dequeue` dịch mọi phần tử còn lại sang trái, một lần lấy đầu có thể mất **`O(n)`** thời gian.
+If a queue is stored in a contiguous array with its front forced to stay at index `0`, shifting all remaining elements left after every `dequeue` makes a single front removal take **`O(n)`** time.
 
 ```text
-Mảng thường, luôn ép đầu ở vị trí 0:
+Ordinary array, always forcing front to position 0:
 
-Trước: [A, B, C, D, _]
+Before: [A, B, C, D, _]
 dequeue A
-Sau:   [B, C, D, _, _]   ← phải dịch B, C, D
+After:  [B, C, D, _, _]   ← must shift B, C, D
 
-Mảng vòng, giữ nguyên các ô đang sử dụng:
+Circular array, keeping active slots in place:
 
-Chỉ số:  0  1  2  3  4
-Trước:  [A, B, C, D, _], head=0
+Index:   0  1  2  3  4
+Before: [A, B, C, D, _], head=0
 dequeue A
-Sau:    [_, B, C, D, _], head=1   ← chỉ dời head
+After:  [_, B, C, D, _], head=1   ← only head moves
 ```
 
-Một queue vòng dùng mảng làm **vùng lưu trữ vật lý**, nhưng hiểu thứ tự FIFO theo một **vòng chỉ số logic**. Các phần tử đang thuộc queue có thể nằm trên **hai đoạn vật lý**: cuối mảng rồi quay về đầu mảng. Điều đó không có nghĩa thứ tự FIFO thay đổi.
+A circular queue uses an array as its **physical storage**, while interpreting FIFO order along a **logical index ring**. Active queue elements may span **two physical segments**: the end of the array wrapping back to the beginning. That does not alter FIFO order.
 
-Đừng nhầm:
+Do not confuse:
 
-- **Hàng đợi vòng** mô tả **cách lưu trữ** các phần tử.
-- **Queue** mô tả **giao diện FIFO**.
-- **Deque** (*double-ended queue*) cho phép thêm và lấy ở **cả hai đầu**; có thể cài deque bằng cùng kỹ thuật mảng vòng.
-- **Ring buffer ghi đè dữ liệu cũ** là một chính sách khi đầy **khác** queue FIFO thông thường; chỉ dùng khi bài toán công khai cho phép bỏ dữ liệu cũ.
+- **Circular queue** describes **how elements are stored**.
+- **Queue** describes the **FIFO interface**.
+- **Deque** (*double-ended queue*) allows adding and removing at **both ends**; a deque can be implemented using the same circular-array technique.
+- **Overwriting ring buffer** is a full-buffer policy **different** from an ordinary FIFO queue; use it only when the problem explicitly permits dropping old data.
 
-## 2. Bốn đại lượng: `capacity`, `head`, `size` và `tail`
+## 2. Four Quantities: `capacity`, `head`, `size`, and `tail`
 
-Giả sử mảng `buffer` có dung lượng cố định `C > 0`. Ta lưu:
+Suppose `buffer` is an array with fixed capacity `C > 0`. We track:
 
-- `capacity = C`: tổng số ô của mảng vật lý.
-- `head`: chỉ số vật lý của **phần tử đầu tiên** khi queue không rỗng; khi rỗng, nó vẫn là một chỉ số hợp lệ dùng cho lần thêm kế tiếp.
-- `size = n`: số phần tử **đang thuộc queue**.
-- `tail`: trong bài này, **vị trí trống kế tiếp để ghi khi chưa đầy**, được **tính** từ `head` và `size`, thay vì lưu thành một biến độc lập.
+- `capacity = C`: total number of slots in the physical array.
+- `head`: physical index of the **first element** when non-empty; when empty, it remains a valid index for the next insertion.
+- `size = n`: number of elements **currently in the queue**.
+- `tail`: in this lesson, the **next free slot to write into when not full**, **computed** from `head` and `size` rather than stored as an independent variable.
 
-Công thức:
+Formula:
 
 \[
 \operatorname{tail}=(\operatorname{head}+\operatorname{size})\bmod C.
 \]
 
-Phần tử thứ `i` theo thứ tự FIFO, với `0 <= i < size`, nằm ở:
+The `i`-th element in FIFO order, for `0 <= i < size`, sits at:
 
 \[
 \operatorname{physical}(i)=(\operatorname{head}+i)\bmod C.
 \]
 
-Ví dụ `C = 5`, `head = 3`, `size = 4` và bốn phần tử logic `A, B, C, D`:
+Example with `C = 5`, `head = 3`, `size = 4`, and four logical elements `A, B, C, D`:
 
 ```text
-Chỉ số vật lý:  0    1    2    3    4
-buffer:        [C,   D,   _,   A,   B]
+Physical index:  0    1    2    3    4
+buffer:         [C,   D,   _,   A,   B]
 head=3, size=4, tail=(3+4)%5=2
 
-Thứ tự FIFO: A → B → C → D
-Vị trí:      3   4   0   1
-Vị trí ghi kế tiếp khi chưa đầy: 2
+FIFO order: A → B → C → D
+Positions:  3   4   0   1
+Next write slot when not full: 2
 ```
 
-Ở ví dụ này, mảng vật lý bắt đầu bằng `C`, nhưng **đầu hàng đợi là `A` ở ô 3**. Không được suy ra thứ tự FIFO bằng cách duyệt `buffer[0]` đến `buffer[C-1]`.
+In this example, the physical array starts with `C`, yet the **front of the queue is `A` at slot 3**. Never deduce FIFO order by scanning `buffer[0]` through `buffer[C-1]`.
 
-### 2.1. Các bất biến cần đúng sau mọi thao tác
+### 2.1. Invariants That Must Hold After Every Operation
 
-Với queue vòng không sử dụng ô đệm giả:
+For a circular queue without a dummy spare slot:
 
 1. `C > 0`.
 2. `0 <= head < C`.
 3. `0 <= size <= C`.
-4. Các phần tử logic theo thứ tự FIFO nằm tại `buffer[(head+i)%C]` với mọi `0 <= i < size`.
-5. Nếu `size > 0`, phần tử đầu là `buffer[head]`, phần tử cuối là `buffer[(head+size-1)%C]`.
-6. Nếu `size < C`, ô `buffer[(head+size)%C]` **không thuộc tập ô đang chứa phần tử logic**, nên có thể dùng cho lần `enqueue` tiếp theo.
+4. Logical elements in FIFO order reside at `buffer[(head+i)%C]` for all `0 <= i < size`.
+5. If `size > 0`, the front element is `buffer[head]` and the last element is `buffer[(head+size-1)%C]`.
+6. If `size < C`, slot `buffer[(head+size)%C]` **does not belong to the set of active logical slots**, so it can be used for the next `enqueue`.
 
-Ta có:
+Therefore:
 
 ```text
-Rỗng: size == 0
-Đầy:  size == C
+Empty: size == 0
+Full:  size == C
 ```
 
-**Không phải** `head == tail` tự nó chứng minh queue rỗng. Theo công thức `tail=(head+size)%C`, **cả khi rỗng** (`size=0`) lẫn **khi đầy** (`size=C`) đều có `tail == head`. Biến `size` giúp phân biệt hai trạng thái này.
+**`head == tail` by itself does not prove the queue is empty.** By `tail=(head+size)%C`, **both empty** (`size=0`) and **full** (`size=C`) satisfy `tail == head`. The `size` variable distinguishes these two states.
 
-### 2.2. Quy ước `tail` phải được nói rõ
+### 2.2. The `tail` Convention Must Be Explicit
 
-Một số tài liệu định nghĩa `tail` là **chỉ số phần tử cuối** thay vì **ô ghi tiếp theo**. Hai quy ước này khác nhau:
+Some references define `tail` as the **index of the last element** rather than the **next write slot**. These two conventions differ:
 
-| Quy ước | Khi không rỗng | Dùng để thêm mới |
+| Convention | When non-empty | Used for new insertion |
 | --- | --- | --- |
-| `tail` là ô ghi kế tiếp (bài này) | `tail=(head+size)%C` | Ghi ở `tail`, rồi tăng `size` |
-| `tail` là chỉ số phần tử cuối | `last=(head+size-1)%C` | Ghi vào ô ngay **sau** `last` |
+| `tail` is next write slot (this lesson) | `tail=(head+size)%C` | Write at `tail`, then increment `size` |
+| `tail` is last element index | `last=(head+size-1)%C` | Write into the slot immediately **after** `last` |
 
-Không được lấy thuật toán theo quy ước thứ nhất rồi gắn vào biến `tail` được quản lý theo quy ước thứ hai. Cách dễ tránh lỗi là đặt tên rõ **`next_write`** cho chỉ số ghi tiếp theo và **`last_index`** cho phần tử cuối.
+Never mix algorithms written for the first convention with a `tail` variable maintained under the second. A simple way to avoid bugs is naming them explicitly **`next_write`** for the next write index and **`last_index`** for the last element.
 
-## 3. Phép quay vòng bằng modulo
+## 3. Wrap-Around via Modulo Arithmetic
 
-Để tăng chỉ số `i` trong mảng dài `C`:
+To advance index `i` in an array of length `C`:
 
 \[
 \operatorname{next}(i)=(i+1)\bmod C.
 \]
 
-Với `C=5`:
+For `C=5`:
 
 ```text
 0 → 1 → 2 → 3 → 4
@@ -119,109 +119,109 @@ Với `C=5`:
 └───────────────┘
 ```
 
-Những phép tính thường dùng:
+Commonly used index expressions:
 
 ```text
 next(i)       = (i + 1) % C
 previous(i)   = (i - 1 + C) % C
 index(i)      = (head + i) % C
 next_write    = (head + size) % C
-last_index    = (head + size - 1) % C    # chỉ khi size > 0
+last_index    = (head + size - 1) % C    # only when size > 0
 ```
 
-Vì `C > 0`, phép chia lấy dư được xác định. Trong Python, các biểu thức trên không gặp tràn số nguyên thông thường. Với C/C++ và số nguyên độ rộng cố định, cần tính toán để **`head + size` không bị tràn trước khi lấy modulo**, và phải cẩn thận với số âm hoặc kiểu unsigned khi tính `i-1`. Có thể dùng các nhánh `i == C-1 ? 0 : i+1` và `i == 0 ? C-1 : i-1` để tránh một số rủi ro tràn số.
+Since `C > 0`, modulo division is well-defined. In Python, these expressions do not suffer from ordinary integer overflow. In C/C++ with fixed-width integers, compute carefully so **`head + size` does not overflow before taking modulo**, and watch out for negative numbers or unsigned types when computing `i-1`. Branching like `i == C-1 ? 0 : i+1` and `i == 0 ? C-1 : i-1` can avoid several overflow pitfalls.
 
-### 3.1. Vì sao modulo không đồng nghĩa “mảng có kích thước lũy thừa của hai”?
+### 3.1. Why Modulo Does Not Mean "Array Size Must Be a Power of Two"
 
-Modulo dùng được với **mọi** `C > 0`, ví dụ `C=5`, `C=10` hay `C=1024`. Trong một số triển khai tối ưu hóa thấp cấp, khi `C` là lũy thừa của hai và các giá trị chỉ số là số nguyên không dấu không âm, có thể tính `i % C` bằng `i & (C-1)`. Nhưng công thức dùng **bitmask không đúng với dung lượng tùy ý**; trong bài học nền tảng, hãy ưu tiên modulo rõ nghĩa rồi chỉ tối ưu khi thực sự cần và đã đo đạc.
+Modulo works for **any** `C > 0`, such as `C=5`, `C=10`, or `C=1024`. In low-level optimizations, when `C` is a power of two and indices are non-negative unsigned integers, `i % C` can be written as `i & (C-1)`. However, **bitmasking fails for arbitrary capacities**; in foundational code, prefer clear modulo arithmetic and optimize only when genuinely needed and measured.
 
-## 4. Theo dõi một chuỗi thao tác có quay vòng
+## 4. Tracing a Sequence of Operations with Wrap-Around
 
-Lấy `C = 5`, bắt đầu bằng queue rỗng. Ký hiệu `-` là ô **không chứa phần tử logic**; `tail` là **vị trí ghi kế tiếp**, kể cả khi queue đang đầy (lúc ấy không được ghi vào đó).
+Take `C = 5`, starting from an empty queue. Let `-` denote a slot **not holding a logical element**; `tail` is the **next write slot**, even when full (though no write is permitted then).
 
-| Bước | Thao tác | `buffer[0..4]` | `head` | `size` | `tail` | Thứ tự FIFO |
+| Step | Operation | `buffer[0..4]` | `head` | `size` | `tail` | FIFO order |
 | ---: | --- | --- | ---: | ---: | ---: | --- |
-| 0 | Bắt đầu | `[-, -, -, -, -]` | 0 | 0 | 0 | `[]` |
+| 0 | Start | `[-, -, -, -, -]` | 0 | 0 | 0 | `[]` |
 | 1 | `enqueue(A)` | `[A, -, -, -, -]` | 0 | 1 | 1 | `[A]` |
 | 2 | `enqueue(B)` | `[A, B, -, -, -]` | 0 | 2 | 2 | `[A, B]` |
 | 3 | `enqueue(C), enqueue(D)` | `[A, B, C, D, -]` | 0 | 4 | 4 | `[A, B, C, D]` |
-| 4 | `dequeue()` trả A | `[-, B, C, D, -]` | 1 | 3 | 4 | `[B, C, D]` |
-| 5 | `dequeue()` trả B | `[-, -, C, D, -]` | 2 | 2 | 4 | `[C, D]` |
+| 4 | `dequeue()` returns A | `[-, B, C, D, -]` | 1 | 3 | 4 | `[B, C, D]` |
+| 5 | `dequeue()` returns B | `[-, -, C, D, -]` | 2 | 2 | 4 | `[C, D]` |
 | 6 | `enqueue(E)` | `[-, -, C, D, E]` | 2 | 3 | 0 | `[C, D, E]` |
 | 7 | `enqueue(F)` | `[F, -, C, D, E]` | 2 | 4 | 1 | `[C, D, E, F]` |
 | 8 | `enqueue(G)` | `[F, G, C, D, E]` | 2 | 5 | 2 | `[C, D, E, F, G]` |
-| 9 | `enqueue(H)` | **Từ chối vì đầy**, không đổi | 2 | 5 | 2 | `[C, D, E, F, G]` |
-| 10 | `dequeue()` trả C | `[F, G, -, D, E]` | 3 | 4 | 2 | `[D, E, F, G]` |
+| 9 | `enqueue(H)` | **Rejected because full**, unchanged | 2 | 5 | 2 | `[C, D, E, F, G]` |
+| 10 | `dequeue()` returns C | `[F, G, -, D, E]` | 3 | 4 | 2 | `[D, E, F, G]` |
 | 11 | `enqueue(H)` | `[F, G, H, D, E]` | 3 | 5 | 3 | `[D, E, F, G, H]` |
 
-Điểm quan trọng ở bước 6: `tail` đang là `4` trước khi thêm `E`. Sau khi thêm, ô kế tiếp để ghi là **`0`**, không phải `5`. Ở bước 8, `head == tail == 2` nhưng queue đang **đầy**, không phải rỗng.
+Key observation at Step 6: `tail` was `4` before adding `E`. After adding, the next write slot is **`0`**, not `5`. At Step 8, `head == tail == 2`, yet the queue is **full**, not empty.
 
-### 4.1. Khi queue trở về rỗng
+### 4.1. When the Queue Becomes Empty Again
 
-Nếu lấy tiếp `D, E, F, G, H`, `size` sẽ về `0`. `head` có thể là một chỉ số bất kỳ từ `0` đến `C-1`; **không bắt buộc phải đặt lại `head=0`**. Ở trạng thái rỗng, `tail=(head+0)%C=head`, vì vậy lần `enqueue` kế tiếp vẫn ghi đúng ô.
+If `D, E, F, G, H` are subsequently removed, `size` returns to `0`. `head` may hold any index from `0` to `C-1`; **it is not mandatory to reset `head=0`**. In the empty state, `tail=(head+0)%C=head`, so the next `enqueue` still writes to the right slot.
 
-Chọn reset `head=0` khi queue rỗng có thể giúp dễ quan sát, nhưng nếu không reset thì thuật toán cũng đúng. Điều cần nhất quán là **công thức chỉ số**, không phải “queue rỗng thì `head` phải bằng 0”.
+Resetting `head=0` when empty can make debugging easier to read, but the algorithm remains correct without resetting. What must stay consistent is the **index formula**, not "an empty queue must have `head=0`."
 
-## 5. Thuật toán enqueue, dequeue và peek
+## 5. Algorithms for Enqueue, Dequeue, and Peek
 
-Giả sử lưu `head`, `size` và một mảng `buffer` dài `C`.
+Assume `head`, `size`, and an array `buffer` of length `C` are stored.
 
-### 5.1. Thêm cuối: `enqueue(x)`
+### 5.1. Add to Rear: `enqueue(x)`
 
 ```text
 enqueue(x):
     if size == C:
-        báo FULL, không thay đổi queue
+        signal FULL, leave queue unchanged
 
     write_index = (head + size) % C
     buffer[write_index] = x
     size = size + 1
 ```
 
-**Thứ tự thao tác:** phải kiểm tra `size < C` trước khi ghi, vì khi đầy, `write_index == head` và thao tác ghi sẽ **đè lên phần tử đầu**. Sau khi ghi thành công mới tăng `size`. Nhờ đó, thao tác thêm thành công bảo toàn thứ tự FIFO cũ rồi gắn `x` ở cuối.
+**Operation order:** always check `size < C` before writing, because when full, `write_index == head` and writing would **overwrite the front element**. Increment `size` only after writing. Thus a successful enqueue preserves the existing FIFO order and appends `x` at the end.
 
-### 5.2. Lấy đầu: `dequeue()`
+### 5.2. Remove from Front: `dequeue()`
 
 ```text
 dequeue():
     if size == 0:
-        báo EMPTY, không thay đổi queue
+        signal EMPTY, leave queue unchanged
 
     value = buffer[head]
-    buffer[head] = EMPTY_SLOT   # nếu lưu đối tượng, bỏ tham chiếu cũ
+    buffer[head] = EMPTY_SLOT   # if storing objects, drop old reference
     head = (head + 1) % C
     size = size - 1
     return value
 ```
 
-Khi `size=1`, thao tác này đưa queue về rỗng. Không cần tìm hoặc dịch phần tử khác. Trường `buffer[head]` cũ được **xóa tham chiếu** nếu môi trường quản lý đối tượng cần điều đó, tránh giữ các đối tượng lớn đã lấy ra.
+When `size=1`, this returns the queue to empty without searching or shifting other elements. The old `buffer[head]` slot has its **reference cleared** if object lifecycle management warrants it, avoiding retaining large removed objects.
 
-**Cảnh báo về `EMPTY_SLOT`:** đây là mô tả về **trạng thái ô lưu trữ**, không phải giá trị trả ra cho người dùng. Nếu `None/null` là dữ liệu hợp lệ, không được chỉ nhìn một ô chứa `None` để kết luận queue rỗng; phải căn cứ vào `size`.
+**Warning about `EMPTY_SLOT`:** this describes **storage slot state**, not a value returned to callers. If `None/null` is valid data, never inspect a slot holding `None` to conclude the queue is empty; always rely on `size`.
 
-### 5.3. Đọc đầu/cuối mà không lấy: `front()`, `back()`
+### 5.3. Inspect Front/Rear Without Removal: `front()`, `back()`
 
 ```text
 front():
-    if size == 0: báo EMPTY
+    if size == 0: signal EMPTY
     return buffer[head]
 
 back():
-    if size == 0: báo EMPTY
+    if size == 0: signal EMPTY
     last = (head + size - 1) % C
     return buffer[last]
 ```
 
-Hai phép đọc không làm thay đổi bất biến hay thứ tự FIFO. Cả ba phép `enqueue`, `dequeue` và `front` chỉ truy cập một số ô cố định, nên là **`O(1)`** trong mô hình RAM khi dung lượng cố định.
+Both read operations leave invariants and FIFO order intact. All three operations `enqueue`, `dequeue`, and `front` touch only a fixed number of slots, so they are **`O(1)`** in the RAM model under fixed capacity.
 
-## 6. Cài đặt hoàn chỉnh bằng Python
+## 6. Complete Python Implementation
 
-Đoạn mã sau dùng queue vòng **cố định dung lượng**. Chúng ta chọn policy: `enqueue` khi đầy ném `OverflowError`; `dequeue` hoặc `front/back` khi rỗng ném `IndexError`. Khi lỗi, queue không đổi.
+The code below implements a **fixed-capacity** circular queue. Policy choice: `enqueue` when full raises `OverflowError`; `dequeue` or `front/back` when empty raises `IndexError`. On error, the queue remains unchanged.
 
 ```python
 class RingQueue:
     def __init__(self, capacity: int):
         if type(capacity) is not int or capacity <= 0:
-            raise ValueError("capacity phải là số nguyên dương")
+            raise ValueError("capacity must be a positive integer")
 
         self._buffer = [None] * capacity
         self._head = 0
@@ -245,7 +245,7 @@ class RingQueue:
 
     def enqueue(self, value):
         if self.is_full():
-            raise OverflowError("hàng đợi đã đầy")
+            raise OverflowError("queue is full")
 
         index = self._next_write()
         self._buffer[index] = value
@@ -253,7 +253,7 @@ class RingQueue:
 
     def dequeue(self):
         if self.is_empty():
-            raise IndexError("không thể dequeue hàng đợi rỗng")
+            raise IndexError("cannot dequeue an empty queue")
 
         value = self._buffer[self._head]
         self._buffer[self._head] = None
@@ -263,34 +263,34 @@ class RingQueue:
 
     def front(self):
         if self.is_empty():
-            raise IndexError("không có phần tử đầu")
+            raise IndexError("no front element")
         return self._buffer[self._head]
 
     def back(self):
         if self.is_empty():
-            raise IndexError("không có phần tử cuối")
+            raise IndexError("no rear element")
         index = (self._head + self._size - 1) % self.capacity
         return self._buffer[index]
 
     def to_list(self):
-        """Xuất phần tử theo thứ tự FIFO; dùng O(n) thời gian."""
+        """Export elements in FIFO order; takes O(n) time."""
         return [
             self._buffer[(self._head + i) % self.capacity]
             for i in range(self._size)
         ]
 ```
 
-Ví dụ sử dụng và phân biệt dữ liệu `None` với ô rỗng:
+Usage example distinguishing `None` data from empty slots:
 
 ```python
 q = RingQueue(3)
-q.enqueue(None)             # None là phần tử thật
+q.enqueue(None)             # None is a real element
 q.enqueue("A")
 assert q.front() is None
 assert q.back() == "A"
 assert q.to_list() == [None, "A"]
 
-assert q.dequeue() is None  # Lấy phần tử None hợp lệ
+assert q.dequeue() is None  # Retrieve valid None element
 q.enqueue("B")
 q.enqueue("C")
 assert q.is_full()
@@ -314,120 +314,120 @@ except IndexError:
 assert q.to_list() == []
 ```
 
-**Độ phức tạp của mã mẫu:** khởi tạo `RingQueue(C)` dùng `O(C)` thời gian và bộ nhớ vì tạo mảng `C` ô. `enqueue/dequeue/front/back/is_empty/is_full` mất `O(1)` thời gian; `to_list` tạo kết quả dài `n`, nên `O(n)` thời gian và bộ nhớ phụ.
+**Complexity of the sample code:** initializing `RingQueue(C)` takes `O(C)` time and memory to allocate `C` slots. `enqueue/dequeue/front/back/is_empty/is_full` take `O(1)` time; `to_list` builds a list of length `n`, taking `O(n)` time and auxiliary space.
 
-Lưu ý: `self._buffer` là danh sách Python chứa tham chiếu đến đối tượng, không phải một mảng byte thô. Việc gán ô sau `dequeue` thành `None` giúp GC không còn bị queue giữ đối tượng đã loại, nhưng đối tượng có thể tiếp tục tồn tại nếu nơi khác vẫn giữ tham chiếu.
+Note: `self._buffer` is a Python list storing object references, not a raw byte array. Setting a popped slot to `None` prevents the queue from keeping removed objects alive for GC, though an object may still stay alive if referenced elsewhere.
 
-### 6.1. Vì sao không dùng `None` để đánh dấu ô đang trống?
+### 6.1. Why Not Use `None` to Mark Empty Slots?
 
-Nếu queue được phép chứa `None`, các ô **đang có dữ liệu thật `None`** và ô chưa dùng đều có giá trị vật lý `None`. Điều này **không phá bất biến** vì tập vị trí đang hoạt động được xác định bằng `head` và `size`. Cụ thể:
+If the queue permits storing `None`, both slots **holding real `None` data** and unused slots physically hold `None`. This **does not violate any invariant** because active positions are tracked by `head` and `size`. Specifically:
 
 ```text
 capacity=3, head=0, size=1
 buffer=[None, None, None]
 
-Về mặt logic: queue = [None] (có đúng một phần tử)
-Không thể kết luận rỗng bằng cách đếm ô khác None.
+Logically: queue = [None] (exactly one element)
+You cannot conclude emptiness by counting non-None slots.
 ```
 
-Đây là lý do nên **tách metadata cấu trúc khỏi dữ liệu người dùng**. Cũng không nên dùng `dequeue() -> None` để báo rỗng nếu `None` là phần tử hợp lệ; hãy ném ngoại lệ hoặc dùng kiểu `Result`/tuple `(success, value)`.
+This is why **structural metadata must stay separate from user data**. Also avoid using `dequeue() -> None` to indicate emptiness if `None` is a valid element; raise an exception or return a `Result`/tuple `(success, value)`.
 
-## 7. Chứng minh đúng bằng bất biến và quy nạp
+## 7. Proof of Correctness via Invariants and Induction
 
-Ta chứng minh sau mỗi thao tác hợp lệ, thứ tự FIFO và các chỉ số đều đúng.
+We show that after every valid operation, FIFO order and all indices remain correct.
 
-**Cơ sở:** khi khởi tạo, `head=0`, `size=0`, `C>0`. Không có phần tử logic, bất biến `0<=head<C`, `0<=size<=C` và công thức vị trí đều đúng.
+**Base case:** upon initialization, `head=0`, `size=0`, `C>0`. There are no logical elements; `0<=head<C`, `0<=size<=C`, and the position formula all hold.
 
-**Bước `enqueue(x)` khi chưa đầy:** giả sử trước thao tác, các phần tử logic là `Q=[q0,q1,...,q(n-1)]`, nằm lần lượt ở `(head+i)%C` với `0<=i<n`. Vì `n<C`, ô `(head+n)%C` không trùng vị trí của bất kỳ phần tử logic nào: các phần dư `(head+i)%C` với `i=0..n` là phân biệt khi có tối đa `C` giá trị. Ghi `x` vào ô này và tăng `size` cho kết quả `[q0,...,q(n-1),x]`, không làm đổi phần tử cũ.
+**Step `enqueue(x)` when not full:** assume before the operation the logical elements are `Q=[q0,q1,...,q(n-1)]`, stored respectively at `(head+i)%C` for `0<=i<n`. Since `n<C`, slot `(head+n)%C` does not collide with any existing logical element: the remainders `(head+i)%C` for `i=0..n` are distinct whenever there are at most `C` values. Writing `x` there and incrementing `size` yields `[q0,...,q(n-1),x]` without altering older elements.
 
-**Bước `dequeue()` khi không rỗng:** phần tử đầu ở `buffer[head]` nên giá trị trả ra đúng `q0`. Sau khi tăng `head` một vị trí theo modulo và giảm `size`, phần tử logic thứ `j` mới nằm tại:
+**Step `dequeue()` when non-empty:** the front element sits at `buffer[head]`, so the returned value is `q0`. After advancing `head` by one modulo `C` and decrementing `size`, the new `j`-th logical element sits at:
 
 \[
 ((head+1)+j)\bmod C
 = (head+(j+1))\bmod C.
 \]
 
-Đó chính là vị trí cũ của `q(j+1)`. Vì thế hàng đợi mới là `[q1,q2,...]` như FIFO yêu cầu. Nếu chỉ có một phần tử, `size` mới bằng `0` và queue rỗng hợp lệ.
+That is precisely the previous position of `q(j+1)`. Hence the new queue is `[q1,q2,...]` as FIFO requires. If only one element existed, the new `size` is `0` and the queue is validly empty.
 
-**Bước lỗi:** nếu `enqueue` gặp đầy hoặc `dequeue` gặp rỗng, phương thức kiểm tra trước khi sửa, nên nội dung và chỉ số không đổi. Do đó các bất biến tiếp tục đúng.
+**Error steps:** if `enqueue` hits full or `dequeue` hits empty, checks happen before mutation, leaving contents and indices unchanged. Thus invariants continue to hold.
 
-Vậy theo quy nạp, mọi chuỗi `enqueue/dequeue` hợp lệ giữ nguyên **thứ tự FIFO**, **giới hạn dung lượng** và **công thức địa chỉ quay vòng**.
+By induction, any valid sequence of `enqueue/dequeue` operations preserves **FIFO order**, **capacity bounds**, and the **circular address formula**.
 
-### 7.1. Những bất biến dễ bị kiểm tra thiếu
+### 7.1. Invariants Often Under-Tested
 
-Chỉ kiểm tra `size<=C` **chưa đủ**. Một cài đặt có thể có `size` đúng nhưng ghi sai chỉ số và trả dữ liệu lệch thứ tự. Một phép kiểm tra khi phát triển nên so sánh **dãy logic từ đầu đến cuối** với một mô hình tham chiếu, không chỉ nhìn vào số lượng.
+Checking only `size<=C` is **not enough**. An implementation can track `size` properly while writing to the wrong index and returning elements out of order. Development tests should compare the **entire logical sequence from front to rear** against a reference model, not merely check element counts.
 
-Với phiên bản tối ưu, không nên duyệt toàn bộ queue để kiểm tra bất biến sau mỗi lần thêm: làm vậy biến một `enqueue` vốn `O(1)` thành `O(n)` nếu tính cả kiểm tra.
+In production code, do not scan the entire queue to check invariants after every insertion: doing so turns an `O(1)` `enqueue` into `O(n)` if checking time is counted.
 
-## 8. Ba cách phân biệt trạng thái rỗng và đầy
+## 8. Three Ways to Distinguish Empty and Full States
 
-Những cài đặt mảng vòng khác nhau có thể dùng metadata khác nhau, nhưng **phải nêu chính xác hợp đồng**.
+Different circular buffer implementations can use different metadata, provided they **state the contract accurately**.
 
-### 8.1. Cách A: `head + size` (bài này)
+### 8.1. Approach A: `head + size` (This Lesson)
 
-Lưu `head`, `size`, `C`, tính `next_write=(head+size)%C`.
+Store `head`, `size`, `C`, and compute `next_write=(head+size)%C`.
 
 ```text
-Rỗng ⇔ size == 0
-Đầy  ⇔ size == C
+Empty ⇔ size == 0
+Full  ⇔ size == C
 ```
 
-Ưu điểm: tận dụng **đủ `C` ô**; số phần tử luôn biết trực tiếp; ít rủi ro hai con trỏ bị cập nhật lệch vì không lưu riêng `tail`. Nhược điểm: tính `tail` từ `head+size` và phải duy trì `size` đúng.
+Pros: utilizes **all `C` slots**; element count is always directly known; low risk of two pointers drifting out of sync since `tail` is not stored separately. Cons: must compute `tail` from `head+size` and maintain `size` accurately.
 
-### 8.2. Cách B: lưu `head`, `tail` và `size`
+### 8.2. Approach B: Store `head`, `tail`, and `size`
 
-`head` là ô đọc, `tail` là ô ghi kế tiếp:
+`head` is the read slot, `tail` is the next write slot:
 
 ```text
 enqueue(x): buffer[tail] = x; tail = (tail+1)%C; size++
 dequeue():  value = buffer[head]; head = (head+1)%C; size--
 ```
 
-Vẫn dùng `size==0` để rỗng và `size==C` để đầy. `tail` được cập nhật độc lập, nên có thêm bất biến `tail == (head+size)%C`. Nếu quên cập nhật `tail` ở một nhánh, lỗi có thể xuất hiện sau nhiều lần quay vòng.
+Still uses `size==0` for empty and `size==C` for full. Since `tail` is updated independently, there is an additional invariant `tail == (head+size)%C`. Forgetting to update `tail` on one branch may produce bugs only after several wrap-arounds.
 
-### 8.3. Cách C: cố ý chừa một ô trống
+### 8.3. Approach C: Intentionally Reserve One Empty Slot
 
-Một cách phổ biến là chỉ lưu **hai chỉ số** `head` (ô đọc) và `tail` (ô ghi kế tiếp), rồi quy ước **luôn chừa một ô không dùng**:
+A classic technique stores only **two indices** `head` (read slot) and `tail` (next write slot), adopting the convention to **always leave one slot unused**:
 
 ```text
-Rỗng ⇔ head == tail
-Đầy  ⇔ (tail+1)%N == head
+Empty ⇔ head == tail
+Full  ⇔ (tail+1)%N == head
 ```
 
-Với mảng vật lý dài `N`, cách này chỉ chứa tối đa **`N-1` phần tử**. Nếu yêu cầu chứa tối đa `C` phần tử, phải cấp phát **`N=C+1` ô**. Ưu điểm là phân biệt rỗng/đầy chỉ qua hai con trỏ; đánh đổi là không dùng một ô, và công thức `size` có thể cần tính từ chênh lệch modulo.
+With a physical array of length `N`, this holds at most **`N-1` elements**. To store up to `C` elements, you must allocate **`N=C+1` slots**. Pros: empty/full is distinguished purely by the two pointers; trade-off: one slot goes unused, and `size` must be computed via modulo difference if needed.
 
-| Cách biểu diễn | Dữ liệu giữ thêm | Dung lượng logic tối đa | Điều kiện rỗng/đầy |
+| Representation | Extra metadata | Max logical capacity | Empty / full conditions |
 | --- | --- | --- | --- |
-| `head + size` | Hai số `head, size` | `C` trên `C` ô | `size=0` / `size=C` |
-| `head + tail + size` | Ba số | `C` trên `C` ô | `size=0` / `size=C` |
-| Một ô dự phòng | Hai số `head, tail` | `N-1` trên `N` ô | `head=tail` / `next(tail)=head` |
+| `head + size` | Two numbers `head, size` | `C` on `C` slots | `size=0` / `size=C` |
+| `head + tail + size` | Three numbers | `C` on `C` slots | `size=0` / `size=C` |
+| One spare slot | Two numbers `head, tail` | `N-1` on `N` slots | `head=tail` / `next(tail)=head` |
 
-Cũng có cách dùng **bộ đếm đọc/ghi tăng đơn điệu** rồi lấy modulo khi truy cập mảng. Khi đó `write_count - read_count` cho biết số phần tử nếu số đếm không bị tràn hoặc được quản lý đúng. Kỹ thuật này hữu ích trong một số ring buffer đồng thời, nhưng mang theo yêu cầu riêng về **tràn bộ đếm, đồng bộ và thứ tự bộ nhớ**; nó không tự biến queue thường thành lock-free.
+Another technique uses **monotonically increasing read/write counters**, taking modulo when indexing into the array. Then `write_count - read_count` gives the element count if counters do not overflow or are handled properly. This is useful in certain concurrent ring buffers, though it brings requirements on **counter wrap-around, synchronization, and memory ordering**; it does not automatically make an ordinary queue lock-free.
 
-## 9. Tăng dung lượng mảng vòng mà không đảo thứ tự FIFO
+## 9. Growing a Circular Array Without Breaking FIFO Order
 
-Một queue vòng có dung lượng **tự mở rộng** phải giữ nguyên thứ tự logic ngay cả khi dữ liệu đang bị chia thành hai đoạn vật lý. Đây là chỗ dễ mắc lỗi nếu sao chép thẳng `buffer[0:C]` sang mảng mới rồi đặt `head=0`.
+A **self-growing** circular queue must preserve logical order even when data splits across two physical segments. This is a common bug if you naively copy `buffer[0:C]` into the new array and set `head=0`.
 
-Giả sử:
+Suppose:
 
 ```text
-Cũ: capacity=5, head=3, size=5
-Vị trí:  0  1  2  3  4
+Old: capacity=5, head=3, size=5
+Index:   0  1  2  3  4
 buffer: [C, D, E, A, B]
 
-Thứ tự logic: [A, B, C, D, E]
+Logical order: [A, B, C, D, E]
 ```
 
-Khi mở rộng thành `newC=10`, phải **sao chép theo thứ tự logic**:
+When growing to `newC=10`, you must **copy in logical order**:
 
 ```text
-Mới:
-Vị trí:  0  1  2  3  4  5  6  7  8  9
+New:
+Index:   0  1  2  3  4  5  6  7  8  9
 buffer: [A, B, C, D, E, -, -, -, -, -]
 head=0, size=5, tail=5
 ```
 
-Giả mã:
+Pseudocode:
 
 ```text
 grow():
@@ -441,47 +441,47 @@ grow():
     buffer = newBuffer
     capacity = newC
     head = 0
-    # size giữ nguyên
+    # size stays unchanged
 ```
 
-Sau đó `enqueue(x)` bình thường ghi tại `tail=size`. Vòng sao chép mất **`O(n)`** thời gian nếu có `n` phần tử, và cần thêm vùng nhớ `O(newC)` khi cấp phát. Tuy nhiên, nếu mảng tăng gấp đôi mỗi khi đầy, tổng các phần tử phải sao chép qua `m` lần thêm liên tục có giới hạn tuyến tính theo `m` (tổng hình học `1+2+4+...<2m`), nên **`enqueue` có chi phí khấu hao `O(1)`** trong mô hình phần tử chi phí hằng số.
+Afterward, `enqueue(x)` writes normally at `tail=size`. The copy loop takes **`O(n)`** time for `n` elements and requires `O(newC)` temporary extra memory during allocation. However, if the array doubles whenever full, total elements copied across `m` consecutive insertions are bounded linearly in `m` (geometric series `1+2+4+...<2m`), giving **`enqueue` an amortized cost of `O(1)`** under the constant-cost-element model.
 
-Điểm cần phân biệt:
+Key distinctions:
 
-- **Queue cố định dung lượng:** `enqueue/dequeue` có thời gian liên kết/chỉ số **`O(1)` cho từng thao tác**, nhưng `enqueue` có thể bị từ chối khi đầy.
-- **Queue tự tăng dung lượng:** `enqueue` thường **`O(1)` khấu hao**, riêng lần mở rộng có thể là **`O(n)`**.
-- **Bộ nhớ:** mảng động có `capacity >= size`; không phải lúc nào chỉ dùng đúng `O(size)` byte ngay sau một chuỗi xóa, trừ khi có chính sách thu nhỏ phù hợp.
+- **Fixed-capacity queue:** `enqueue/dequeue` take **`O(1)` per operation** in index/link steps, though `enqueue` may reject when full.
+- **Dynamically growing queue:** `enqueue` is typically **amortized `O(1)`**, while individual resize steps can take **`O(n)`**.
+- **Memory:** a dynamic array keeps `capacity >= size`; it does not always occupy only `O(size)` bytes immediately after a series of removals unless a shrinking policy is applied.
 
-### 9.1. Khi thu nhỏ dung lượng
+### 9.1. Shrinking Capacity
 
-Không nên giảm dung lượng xuống một nửa **ngay khi `size=C/2`** rồi lại tăng gấp đôi khi thêm một phần tử: các thao tác gần ngưỡng có thể gây **co/giãn liên tục** (*thrashing*).
+Do not halve capacity **immediately when `size=C/2`** only to double again upon adding one more element: operations hovering around the threshold can trigger **repeated grow/shrink thrashing**.
 
-Một chính sách thông dụng là tăng gấp đôi khi đầy nhưng chỉ giảm xuống một nửa khi số phần tử giảm còn khoảng **một phần tư capacity**, đồng thời giữ một **dung lượng tối thiểu**. Khi thay kích thước, vẫn phải sao chép theo thứ tự FIFO và đặt `head=0`. Chính sách này có thể hỗ trợ phân tích khấu hao tốt cho cả chuỗi thêm/xóa, nhưng cần xử lý đúng trường hợp rỗng, ngân sách bộ nhớ và chi phí dọn dẹp đối tượng.
+A common policy doubles when full and halves only when element count drops to roughly **one quarter of capacity**, while maintaining a **minimum capacity**. On resize, elements must still be copied in FIFO order with `head=0`. This supports good amortized bounds across mixed insert/remove sequences, though empty edge cases, memory budgets, and object cleanup costs must be handled properly.
 
-### 9.2. Không giữ con trỏ vật lý cũ sau khi tái cấp phát
+### 9.2. Never Retain Old Physical Pointers After Reallocation
 
-Nếu cài bằng `std::vector` trong C++, việc mở rộng có thể di chuyển vùng nhớ. Những con trỏ/iterator cũ vào ô `buffer[i]` có thể bị **vô hiệu hóa**. Hơn nữa, ngay cả khi không di chuyển bộ nhớ, một chỉ số vật lý `i` có thể được tái sử dụng cho **phần tử logic khác** sau nhiều lần quay vòng. Nếu ứng dụng cần định danh ổn định, phải có lớp ID/handle riêng và quy tắc kiểm tra vòng đời; **không dùng chỉ số vòng như ID lâu dài**.
+If implemented over `std::vector` in C++, resizing may relocate memory. Old pointers/iterators into `buffer[i]` become **invalidated**. Even without reallocation, a physical index `i` can be reused for a **different logical element** after wrap-around. If an application needs stable handles, introduce a separate ID/handle layer with lifecycle checks; **never use circular indices as long-lived IDs**.
 
-## 10. Mở rộng thành deque: thêm và lấy ở cả hai đầu
+## 10. Extending to a Deque: Adding and Removing at Both Ends
 
-**Deque** (phát âm gần “deck”) dùng cùng mảng vòng nhưng hỗ trợ bốn thao tác:
+A **deque** (pronounced like "deck") uses the same circular array to support four operations:
 
-- `push_back(x)`: thêm ở cuối, như `enqueue`.
-- `pop_front()`: lấy ở đầu, như `dequeue`.
-- `push_front(x)`: thêm ở đầu.
-- `pop_back()`: lấy ở cuối.
+- `push_back(x)`: add at rear, like `enqueue`.
+- `pop_front()`: remove from front, like `dequeue`.
+- `push_front(x)`: add at front.
+- `pop_back()`: remove from rear.
 
-Với `head` là vị trí phần tử đầu và `size` là số phần tử, hai thao tác mới có thể viết:
+With `head` as the front element's position and `size` as element count, the two new operations are:
 
 ```text
 push_front(x):
-    if size == C: báo FULL
+    if size == C: signal FULL
     head = (head - 1 + C) % C
     buffer[head] = x
     size = size + 1
 
 pop_back():
-    if size == 0: báo EMPTY
+    if size == 0: signal EMPTY
     last = (head + size - 1) % C
     value = buffer[last]
     buffer[last] = EMPTY_SLOT
@@ -489,7 +489,7 @@ pop_back():
     return value
 ```
 
-Ví dụ `C=4`, `head=0`, `size=0`:
+Example with `C=4`, `head=0`, `size=0`:
 
 ```text
 push_front(A):
@@ -502,131 +502,131 @@ push_front(C):
   head=2, size=3, buffer=[B, _, C, A], FIFO=[C, A, B]
 
 pop_back():
-  trả B; head=2, size=2, buffer=[_, _, C, A], FIFO=[C, A]
+  returns B; head=2, size=2, buffer=[_, _, C, A], FIFO=[C, A]
 ```
 
-Trong deque mảng vòng cố định, **cả bốn thao tác ở hai đầu đều `O(1)`**, không cần dời toàn bộ mảng. Đổi lại, truy cập và chèn/xóa ở **giữa** deque vẫn có thể cần di chuyển nhiều phần tử, nên đừng suy ra mọi thao tác đều `O(1)`.
+In a fixed-capacity circular deque, **all four end operations run in `O(1)`**, without shifting the entire array. In return, accessing or inserting/deleting in the **middle** of a deque can still move many elements, so do not infer that every operation is `O(1)`.
 
-Một queue FIFO thuần túy chỉ cho **thêm cuối, lấy đầu**. Nếu dùng `push_front` để chen việc khẩn cấp lên trước, dữ liệu sẽ không còn tuân thủ FIFO theo thời gian đến; đây là một thay đổi **chính sách xếp lịch**, cần được mô tả rõ.
+A pure FIFO queue only allows **add at rear, remove from front**. Using `push_front` to jump urgent jobs ahead means data no longer follows arrival-time FIFO; that is a **scheduling policy change** and must be documented explicitly.
 
-## 11. So sánh độ phức tạp với các cấu trúc khác
+## 11. Complexity Comparison with Other Structures
 
-Đặt `n` là số phần tử hiện có, `C` là dung lượng mảng. Bảng dưới mô tả mô hình thông dụng, chưa tính chi phí xử lý payload lớn hoặc đồng bộ đa luồng.
+Let `n` be the current element count and `C` the array capacity. The table assumes standard models without heavy payload copying or multi-threaded synchronization.
 
-| Cấu trúc | Thêm cuối | Lấy đầu | Xem đầu | Bộ nhớ cấu trúc | Nhận xét |
+| Structure | Add at rear | Remove at front | Peek front | Structural space | Notes |
 | --- | --- | --- | --- | --- | --- |
-| Mảng thường, dịch trái sau lấy đầu | `O(1)` khấu hao nếu mảng động | `O(n)` | `O(1)` | `O(C)` | Chậm vì phải dịch phần tử |
-| Mảng vòng cố định có `head,size` | `O(1)` hoặc từ chối khi đầy | `O(1)` | `O(1)` | `O(C)` | Bố trí liên tiếp, quản lý chỉ số quay vòng |
-| Mảng vòng tự tăng gấp đôi | `O(1)` khấu hao, xấu nhất `O(n)` | `O(1)` khi không co | `O(1)` | `O(C)` | Phải sao chép đúng thứ tự logic khi resize |
-| Danh sách liên kết đơn lưu `head,tail` | `O(1)` | `O(1)` | `O(1)` | `O(n)` | Thêm con trỏ trên mỗi nút, cấp phát từng nút |
-| Deque mảng vòng cố định | `O(1)` | `O(1)` | `O(1)` | `O(C)` | Hỗ trợ thêm/lấy cả hai đầu |
+| Ordinary array, shift left after front removal | Amortized `O(1)` if dynamic | `O(n)` | `O(1)` | `O(C)` | Slow due to element shifting |
+| Fixed circular array with `head,size` | `O(1)` or reject when full | `O(1)` | `O(1)` | `O(C)` | Contiguous layout; manages wrap-around indices |
+| Doubling circular array | Amortized `O(1)`, worst-case `O(n)` | `O(1)` if not shrinking | `O(1)` | `O(C)` | Must copy in logical order on resize |
+| Singly linked list with `head,tail` | `O(1)` | `O(1)` | `O(1)` | `O(n)` | Per-node pointer overhead and allocation |
+| Fixed circular-array deque | `O(1)` | `O(1)` | `O(1)` | `O(C)` | Supports insertion/removal at both ends |
 
-Mảng vòng thường có **tính cục bộ bộ nhớ** tốt hơn danh sách liên kết vì các ô của mảng nằm gần nhau; danh sách liên kết phải đi theo con trỏ giữa những nút có thể được cấp phát rải rác. Tuy nhiên, queue vòng **không cam kết mọi phần tử logic nằm thành một đoạn vật lý liên tiếp**; khi quay vòng, chúng có thể nằm trong hai đoạn. Một số thuật toán batch có thể xử lý **tối đa hai đoạn liên tiếp** thay vì bắt buộc sao chép toàn queue.
+Circular arrays typically offer better **memory locality** than linked lists because array slots sit adjacent in memory; linked lists follow pointers across potentially scattered heap nodes. However, a circular queue **does not guarantee all logical elements lie in a single contiguous physical slice**; when wrapped around, they occupy two segments. Some batch algorithms can process **up to two contiguous spans** instead of copying the entire queue.
 
-Trong Python, `list.pop(0)` cần dịch các tham chiếu còn lại nên thường **`O(n)`**. Nếu cần queue/deque để sử dụng trong ứng dụng, thư viện chuẩn cung cấp `collections.deque` với `append`, `appendleft`, `pop`, `popleft` hiệu quả ở hai đầu. Không nên giả định chi tiết biểu diễn nội bộ của mọi triển khai `deque` giống hệt một mảng vòng đơn như bài học này.
+In Python, `list.pop(0)` shifts remaining references and is typically **`O(n)`**. When an application needs a queue/deque, the standard library provides `collections.deque` with efficient `append`, `appendleft`, `pop`, and `popleft` at both ends. Do not assume every `deque` implementation uses the exact same single circular buffer layout as this lesson.
 
-## 12. Ứng dụng thực tế và chính sách khi queue đầy
+## 12. Real-World Applications and Full-Queue Policies
 
-### 12.1. BFS trên đồ thị
+### 12.1. BFS on Graphs
 
-Tìm kiếm theo chiều rộng (*Breadth-First Search, BFS*) sử dụng FIFO:
+Breadth-First Search (*BFS*) relies on FIFO:
 
 ```text
 enqueue(start)
-while queue không rỗng:
+while queue is not empty:
     u = dequeue()
-    for mỗi v kề u chưa được thăm:
-        đánh dấu v đã được thăm
+    for each unvisited neighbor v of u:
+        mark v as visited
         enqueue(v)
 ```
 
-Queue vòng phù hợp vì thêm cuối và lấy đầu đều `O(1)`. Với đồ thị `V` đỉnh, nếu đánh dấu lúc đưa vào queue để **không đưa trùng**, số phần tử chờ không vượt `V`. Khi chọn queue cố định, dung lượng phải đủ theo giới hạn bài toán; nếu không biết trước giới hạn, dùng queue tự mở rộng hoặc chính sách lỗi rõ ràng. Bản thân BFS vẫn có độ phức tạp **`O(V+E)`** khi biểu diễn danh sách kề và thao tác queue `O(1)`.
+A circular queue fits well because rear enqueue and front dequeue are both `O(1)`. For a graph of `V` vertices, marking upon enqueue prevents **duplicate insertions**, bounding queued vertices by `V`. With a fixed queue, capacity must cover the problem bound; if no bound is known upfront, use a dynamically growing queue or an explicit error policy. BFS itself runs in **`O(V+E)`** with an adjacency list and `O(1)` queue operations.
 
-### 12.2. Hàng đợi sự kiện, luồng dữ liệu và gói mạng
+### 12.2. Event Queues, Data Streams, and Network Packets
 
-Một producer đưa sự kiện vào cuối, consumer lấy sự kiện ở đầu. Mảng vòng giúp sử dụng lại bộ đệm mà không cấp phát lại cho mỗi sự kiện. Nhưng một queue có dung lượng hữu hạn phải có chính sách khi đầy:
+A producer enqueues events at the rear; a consumer dequeues from the front. Circular buffers allow buffer reuse without per-event allocations. However, a finite-capacity queue must define its full policy:
 
-| Chính sách | Hành vi | Trường hợp sử dụng |
+| Policy | Behavior | Use case |
 | --- | --- | --- |
-| **Từ chối thêm** | Trả `Full`/ném ngoại lệ, giữ nguyên dữ liệu cũ | Tác vụ không được tự ý mất |
-| **Backpressure/chờ** | Producer tạm dừng hoặc đợi tới khi có ô trống | Pipeline có khả năng điều tiết tốc độ |
-| **Bỏ bản ghi mới** | Không nhận sự kiện mới, báo rõ việc mất dữ liệu | Telemetry cho phép mất mẫu |
-| **Ghi đè bản ghi cũ nhất** | Bỏ đầu để nhường chỗ cho dữ liệu mới | Lưu “K mẫu gần nhất”, log vòng |
-| **Tăng dung lượng** | Cấp phát mảng lớn hơn khi cần | Tải biến động và còn ngân sách RAM |
+| **Reject insertion** | Return `Full`/raise exception; keep existing data | Tasks must never be silently dropped |
+| **Backpressure / wait** | Producer pauses or waits until a slot opens | Pipelines capable of throttling upstream |
+| **Drop newest** | Reject incoming event; clearly report data loss | Telemetry where sample loss is acceptable |
+| **Overwrite oldest** | Evict front element to make room for new data | Retaining "latest K samples," ring logs |
+| **Grow capacity** | Allocate a larger array when needed | Bursty load with available RAM budget |
 
-**Ghi đè khi đầy không phải là `enqueue` FIFO không mất dữ liệu.** Nếu muốn giữ `C` mẫu mới nhất, cần nói rõ thao tác có thể loại mẫu cũ nhất, đồng thời điều chỉnh `head` và `size` theo đúng hợp đồng. Với hệ thống chấm bài hoặc thanh toán, âm thầm mất tác vụ thường không thể chấp nhận.
+**Overwriting when full is not lossless FIFO `enqueue`.** If you want to keep the `C` most recent samples, state explicitly that the operation evicts the oldest sample and updates `head` and `size` per contract. In grading or payment systems, silently dropping tasks is normally unacceptable.
 
-### 12.3. Buffer vòng và xử lý theo lô
+### 12.3. Ring Buffers and Batch Processing
 
-Khi đọc nhiều phần tử cùng lúc, dãy logic của một ring buffer có thể bị chia thành:
+When reading multiple elements at once, the logical sequence of a ring buffer may split across:
 
 ```text
-buffer vật lý: [D, E, -, A, B, C]
+physical buffer: [D, E, -, A, B, C]
 head=3, size=5, C=6
 FIFO: [A, B, C, D, E]
 
-Đoạn 1: buffer[3:6] = [A, B, C]
-Đoạn 2: buffer[0:2] = [D, E]
+Segment 1: buffer[3:6] = [A, B, C]
+Segment 2: buffer[0:2] = [D, E]
 ```
 
-Trong ví dụ, số phần tử của đoạn thứ nhất là `min(size, C-head) = min(5,3)=3`; đoạn thứ hai có `size-3=2` phần tử. Thiết kế API trả tối đa hai đoạn (*spans*) có thể tránh một lần sao chép để tạo dãy liên tiếp. Tuy nhiên, nếu một thao tác `enqueue/dequeue/resize` diễn ra trong khi client đang giữ span tới buffer, các địa chỉ hoặc ranh giới logic có thể mất hiệu lực; cần quy định vòng đời của span.
+Here, the first segment has `min(size, C-head) = min(5,3)=3` elements; the second has `size-3=2` elements. Designing an API that returns at most two slices (*spans*) avoids copying into a contiguous temporary array. However, if an `enqueue/dequeue/resize` occurs while a client holds a span into the buffer, pointers or logical boundaries can become invalid; span lifetimes must be clearly specified.
 
-## 13. Mảng vòng không tự động an toàn đa luồng
+## 13. Circular Arrays Are Not Automatically Thread-Safe
 
-Ví dụ Python ở mục 6 giả định sử dụng tuần tự hoặc có lớp đồng bộ bên ngoài. Nếu nhiều luồng cùng gọi `enqueue/dequeue`, các biến `head`, `size` và ô `buffer` có thể bị đọc/ghi xen kẽ.
+The Python example in Section 6 assumes sequential usage or external synchronization. If multiple threads invoke `enqueue/dequeue` concurrently, `head`, `size`, and `buffer` slots can interleave reads and writes:
 
 ```text
 capacity=1, size=0
 
-Producer P1: kiểm tra chưa đầy
-Producer P2: kiểm tra chưa đầy
-P1 và P2 cùng ghi một ô, cùng cập nhật size
-→ có thể mất dữ liệu hoặc hỏng bất biến
+Producer P1: checks not full
+Producer P2: checks not full
+P1 and P2 both write to the same slot and update size
+→ data loss or broken invariants
 ```
 
-Để triển khai **queue đồng thời** cần bổ sung thiết kế riêng:
+Implementing a **concurrent queue** requires dedicated design:
 
-- **Khóa/mutex** bảo vệ kiểm tra và cập nhật trạng thái trong cùng thao tác; nếu hỗ trợ chờ khi đầy/rỗng có thể thêm condition variable và timeout/cancellation.
-- Với **SPSC** (*single producer, single consumer*), một số thuật toán dùng head/tail atomics và quy tắc công bố dữ liệu, đọc dữ liệu, thứ tự bộ nhớ (*memory ordering*).
-- Với **MPSC/MPMC**, cần xử lý nhiều producer/consumer tranh chấp các vị trí và khả năng tái sử dụng ô; không thể chỉ thay `int` bằng atomic rồi coi như thuật toán đã đúng.
+- **Locks/mutexes** guarding both condition checks and state updates together; condition variables and timeouts/cancellation can support blocking when full/empty.
+- For **SPSC** (*single producer, single consumer*), specialized algorithms use atomic head/tail indices with strict publication, reading, and *memory ordering* rules.
+- For **MPSC/MPMC**, multiple producers/consumers contending for slots and slot-reuse must be handled carefully; simply replacing `int` with atomics does not make an algorithm correct.
 
-**`is_empty()` rồi `dequeue()` là hai thao tác riêng**: giữa chúng, luồng khác có thể lấy hết dữ liệu. Nếu muốn hành vi nguyên tử, API `try_dequeue()` phải kiểm tra và lấy trong **cùng vùng đồng bộ**. Không nên suy ra một ring buffer là lock-free hoặc thread-safe chỉ từ việc dùng modulo.
+**`is_empty()` followed by `dequeue()` are two separate operations**: between them, another thread may drain the queue. For atomic behavior, a `try_dequeue()` API must check and remove within the **same synchronization scope**. Never assume a ring buffer is lock-free or thread-safe just because it uses modulo indexing.
 
-## 14. Lỗi thường gặp và cách tránh
+## 14. Common Mistakes and How to Avoid Them
 
-1. **Quên modulo:** khi `head=C-1`, tăng `head++` thành `C` sẽ vượt phạm vi mảng; cần quay về `0`.
-2. **Nhầm `tail` là phần tử cuối với ô trống kế tiếp:** dùng sai công thức dẫn đến ghi đè hoặc bỏ trống ô.
-3. **Xem `head==tail` là rỗng mà không biết quy ước:** trong biểu diễn dùng đủ `C` ô, điều đó cũng xảy ra khi đầy.
-4. **Không kiểm tra đầy trước khi thêm:** lần `enqueue` tiếp theo có thể đè lên phần tử đầu còn hợp lệ, gây mất dữ liệu.
-5. **Không kiểm tra rỗng trước khi lấy:** đọc một ô chưa chứa dữ liệu logic hoặc trả giá trị cũ.
-6. **Quên xóa tham chiếu ở ô vừa `dequeue`:** về mặt logic đã lấy phần tử, nhưng bộ đệm vẫn có thể giữ đối tượng sống không cần thiết.
-7. **Dùng `None/null` làm bằng chứng ô không chứa phần tử:** sai nếu dữ liệu được phép là `None/null`; phải dùng `head, size` hoặc metadata hợp lệ.
-8. **Sao chép mảng vật lý khi resize mà không chuẩn hóa thứ tự:** đặt `head=0` sau khi copy thẳng toàn buffer sẽ đảo thứ tự FIFO trong trường hợp đã quay vòng.
-9. **Quên cập nhật `size` hoặc `tail`:** lần thêm/xóa sau có thể ghi sai ô, dù thao tác vừa rồi trông có vẻ thành công.
-10. **Bắt buộc `head=0` khi rỗng:** không cần; có thể che giấu lỗi hiểu sai chỉ số quay vòng.
-11. **Dùng phép `& (C-1)` với `C` không phải lũy thừa của hai:** không tương đương phép modulo tổng quát.
-12. **Coi queue tự mở rộng luôn `O(1)` worst-case:** lần mở rộng phải sao chép `O(n)` phần tử.
-13. **Giả định kiểm tra đầy/rỗng trước thao tác là đủ trong đa luồng:** có thể bị *check-then-act race* nếu không có đồng bộ.
-14. **Nhầm vị trí vật lý thành định danh cố định:** ô `buffer[i]` có thể được dùng nhiều lần cho các đối tượng logic khác nhau.
+1. **Forgetting modulo:** when `head=C-1`, incrementing `head++` to `C` goes out of bounds; wrap back to `0`.
+2. **Confusing `tail` as last element vs. next write slot:** mismatched formulas cause overwrites or skipped slots.
+3. **Treating `head==tail` as empty without checking convention:** in representations using all `C` slots, that condition also holds when full.
+4. **Failing to check full before inserting:** the next `enqueue` can overwrite the still-valid front element, causing data loss.
+5. **Failing to check empty before removing:** reading an unpopulated slot or returning stale data.
+6. **Forgetting to clear references in dequeued slots:** logically removed elements remain retained in the buffer unnecessarily.
+7. **Using `None/null` as proof of an empty slot:** wrong if `None/null` is valid data; rely on `head, size`, or valid metadata.
+8. **Copying the physical array directly on resize without normalizing order:** setting `head=0` after copying `[0..C)` scrambles FIFO order when wrapped around.
+9. **Forgetting to update `size` or `tail`:** subsequent insertions/removals write to wrong slots even if the current operation appears to succeed.
+10. **Forcing `head=0` when empty:** unnecessary; doing so can mask wrap-around indexing misunderstandings.
+11. **Using `& (C-1)` when `C` is not a power of two:** not equivalent to general modulo.
+12. **Assuming dynamically growing queues are `O(1)` worst-case:** resizing must copy `O(n)` elements.
+13. **Assuming pre-operation checks are enough under multithreading:** vulnerable to *check-then-act races* without synchronization.
+14. **Confusing physical index with stable identity:** `buffer[i]` gets reused for different logical objects over time.
 
-## 15. Kiểm thử các ranh giới quan trọng
+## 15. Testing Critical Boundaries
 
-Một cài đặt queue vòng nên được thử ở **rỗng, một phần tử, đầy, vừa quay vòng, quay vòng nhiều lần và resize** (nếu có). Đặc biệt, dung lượng `C=1` giúp lộ nhiều lỗi về sự trùng nhau giữa `head` và vị trí ghi.
+A circular queue implementation should be tested on **empty, single-element, full, immediate wrap-around, repeated wrap-around, and resize** (if supported). In particular, `C=1` exposes bugs where `head` and the write position coincide.
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Queue rỗng, gọi `dequeue/front/back` | Báo `EMPTY`, không sửa chỉ số |
-| Queue `C=1`, thêm một phần tử | Đầy; `head == tail` theo công thức nhưng vẫn có một phần tử |
-| Queue đầy, `enqueue` thêm | Báo `FULL`, giữ nguyên FIFO và metadata |
-| Queue đã `dequeue` vài lần rồi thêm tiếp | Tái dùng ô đầu, không dịch mảng |
-| Thêm `None` là giá trị hợp lệ | `size` vẫn tăng, `dequeue` trả `None` như dữ liệu |
-| Lấy hết phần tử rồi thêm lại | Không mắc kẹt ở chỉ số khác `0` |
-| Có nhiều chu kỳ thêm/lấy | Thứ tự `to_list()` khớp FIFO tham chiếu |
-| Resize khi `head != 0` và dữ liệu chia hai đoạn | Sao chép đúng thứ tự, đặt `head=0` |
+| Empty queue, call `dequeue/front/back` | Signal `EMPTY`, leave indices unchanged |
+| `C=1` queue, add one element | Full; formula yields `head == tail` yet one element exists |
+| Full queue, call `enqueue` | Signal `FULL`, preserve FIFO and metadata |
+| Dequeue a few times then enqueue | Reuses leading slots without shifting array |
+| Enqueue valid `None` value | `size` still increments, `dequeue` returns `None` as data |
+| Drain completely then re-enqueue | Does not get stuck at non-zero indices |
+| Many add/remove cycles | `to_list()` order matches reference FIFO |
+| Resize when `head != 0` and data wraps | Copies in logical order, sets `head=0` |
 
-### 15.1. Ví dụ kiểm tra với một mô hình tham chiếu
+### 15.1. Testing Against a Reference Model
 
-Đoạn mã tiếp tục sử dụng lớp `RingQueue` ở mục 6:
+This snippet continues using the `RingQueue` class from Section 6:
 
 ```python
 from collections import deque
@@ -639,7 +639,7 @@ operations = [
     ("put", "B"),
     ("get", None),
     ("put", "C"),
-    ("put", "D"),  # Quay vòng vào ô 0 và đầy
+    ("put", "D"),  # Wraps to slot 0 and becomes full
     ("get", None),
     ("put", "E"),
     ("get", None),
@@ -662,51 +662,51 @@ for action, value in operations:
 assert q.is_empty()
 ```
 
-Phép so sánh mô hình này kiểm tra **thứ tự logic và số phần tử** sau mọi thao tác. Với kiểm thử lớn hơn, có thể sinh các chuỗi `enqueue/dequeue` ngẫu nhiên, tự quản lý điều kiện đầy/rỗng, rồi so với `collections.deque`. Không cần lạm dụng `to_list()` trong đường chạy nóng: nó là phép duyệt `O(n)` dùng cho kiểm thử và quan sát.
+This model comparison checks **logical order and element count** after every step. For deeper testing, generate random `enqueue/dequeue` sequences, track full/empty conditions, and compare against `collections.deque`. Avoid calling `to_list()` on hot paths in production: it is an `O(n)` traversal meant for testing and inspection.
 
-## 16. Bài tập tự luyện
+## 16. Self-Practice Exercises
 
-**Bài 1.** Mảng vòng có `C=6`, `head=4`, `size=3` và FIFO là `[A,B,C]`. Hãy xác định vị trí vật lý của từng phần tử và chỉ số `tail`.
+**Exercise 1.** A circular array has `C=6`, `head=4`, `size=3`, and FIFO `[A,B,C]`. Find the physical position of each element and the `tail` index.
 
-*Gợi ý:* Vị trí của `A, B, C` lần lượt là `4,5,0`; `tail=(4+3)%6=1`. Phần tử tiếp theo sẽ được ghi vào ô `1` nếu chưa đầy.
+*Hint:* Positions of `A, B, C` are `4,5,0` respectively; `tail=(4+3)%6=1`. The next element will be written at slot `1` if not full.
 
-**Bài 2.** Với `C=3`, queue rỗng có `head=2`. Lần lượt `enqueue(10)`, `enqueue(20)`, `dequeue()`, `enqueue(30)`. Ghi `head`, `size`, `tail` và FIFO sau từng bước.
+**Exercise 2.** With `C=3`, an empty queue has `head=2`. Perform `enqueue(10)`, `enqueue(20)`, `dequeue()`, `enqueue(30)`. Record `head`, `size`, `tail`, and FIFO after each step.
 
-*Gợi ý:* Ban đầu `(h,n,t)=(2,0,2)`. Sau hai lần thêm, FIFO `[10,20]`; sau lấy đầu `head=0, size=1`, còn `[20]`; sau thêm `30`, FIFO `[20,30]`, `head=0, size=2, tail=2`.
+*Hint:* Initially `(h,n,t)=(2,0,2)`. After two additions, FIFO `[10,20]`; after dequeue, `head=0, size=1`, leaving `[20]`; after adding `30`, FIFO `[20,30]`, `head=0, size=2, tail=2`.
 
-**Bài 3.** Vì sao `head==tail` không đủ để xác định queue rỗng trong mô hình `tail=(head+size)%C`?
+**Exercise 3.** Why is `head==tail` insufficient to tell whether a queue is empty under `tail=(head+size)%C`?
 
-*Gợi ý:* Vì `size=0` và `size=C` cùng khiến `tail=head`. Hãy dùng `size` hoặc thiết kế “chừa một ô” với điều kiện full riêng.
+*Hint:* Because both `size=0` and `size=C` yield `tail=head`. Use `size` or a "reserve one slot" design with its own full condition.
 
-**Bài 4.** Một queue vòng có `C=5`, `head=3`, `size=4`, FIFO `[A,B,C,D]`. Khi chuyển sang mảng `C=10`, vì sao không được copy `buffer[0:5]` sang `newBuffer[0:5]` rồi đặt `head=0`?
+**Exercise 4.** A circular queue has `C=5`, `head=3`, `size=4`, FIFO `[A,B,C,D]`. When growing to `C=10`, why can't you copy `buffer[0:5]` to `newBuffer[0:5]` and set `head=0`?
 
-*Gợi ý:* Mảng vật lý cũ có thể là `[C,D,_,A,B]`; sao chép tuần tự sẽ đặt `C,D` trước `A,B`, phá FIFO. Phải copy bằng `old[(head+i)%oldC]` vào `new[i]`.
+*Hint:* The old physical array can be `[C,D,_,A,B]`; linear copying puts `C,D` ahead of `A,B`, breaking FIFO. Must copy `old[(head+i)%oldC]` into `new[i]`.
 
-**Bài 5.** Hãy viết `push_front` và `pop_back` cho deque có `head,size,C`, lưu ý điều kiện rỗng/đầy và việc xóa tham chiếu sau lấy.
+**Exercise 5.** Write `push_front` and `pop_back` for a deque with `head,size,C`, noting empty/full checks and reference clearing on removal.
 
-*Gợi ý:* Thêm đầu giảm `head` theo modulo rồi ghi; lấy cuối đọc ô `(head+size-1)%C`, xóa ô đó rồi giảm `size`.
+*Hint:* Front addition decrements `head` modulo `C` then writes; rear removal reads `(head+size-1)%C`, clears that slot, then decrements `size`.
 
-**Bài 6.** Một hệ thống cần giữ tối đa `100` mẫu cảm biến **mới nhất**, chấp nhận bỏ mẫu cũ. Còn một hệ thống xử lý thanh toán phải giữ **mọi** tác vụ. Hai hệ thống nên dùng cùng chính sách khi ring buffer đầy không?
+**Exercise 6.** System A needs to keep at most the `100` **most recent** sensor readings, allowing old readings to be dropped. System B processes payments and must preserve **every** job. Should both systems use the same full-buffer policy?
 
-*Gợi ý:* Không. Bộ đệm mẫu cảm biến có thể ghi đè mẫu cũ theo hợp đồng. Hệ thống thanh toán phải từ chối/chờ/mở rộng hoặc lưu bền vững, tránh âm thầm làm mất tác vụ.
+*Hint:* No. The sensor buffer can overwrite old samples per contract. The payment system must reject/wait/grow or persist durably to avoid silently losing tasks.
 
-**Bài 7.** Giả sử queue vòng mảng động tăng gấp đôi khi đầy. Vì sao `enqueue` là `O(1)` khấu hao nhưng không phải `O(1)` trường hợp xấu nhất? Chi phí copy khác gì với queue cố định?
+**Exercise 7.** Suppose a dynamic circular queue doubles capacity when full. Why is `enqueue` amortized `O(1)` rather than `O(1)` worst-case? How does its copy cost differ from a fixed queue?
 
-*Gợi ý:* Một lần tăng dung lượng phải copy `n` phần tử theo **thứ tự FIFO**, mất `O(n)`. Nhưng tổng các lần copy trong `m` thao tác thêm được chặn bởi tổng hình học `O(m)`. Queue cố định không resize nên thao tác chỉ số là `O(1)` hoặc trả full.
+*Hint:* A single capacity increase copies `n` elements in **FIFO order**, taking `O(n)`. However, total copies across `m` insertions are bounded by the geometric sum `O(m)`. A fixed queue never resizes, so index operations are `O(1)` or return full.
 
-**Bài 8.** Nêu một chuỗi thao tác nhỏ có thể phát hiện cài đặt quên modulo, một chuỗi phát hiện quên kiểm tra đầy và một chuỗi phát hiện quên xóa tham chiếu khi lấy phần tử.
+**Exercise 8.** Give a short operation sequence that catches forgetting modulo, one that catches forgetting the full check, and one that catches forgetting reference clearing upon removal.
 
-*Gợi ý:* Dùng `C=1` hoặc `2`, thực hiện nhiều vòng `enqueue/dequeue`; thử `enqueue` lần nữa khi đã đầy; và quan sát các ô nội bộ còn giữ đối tượng sau khi queue rỗng. Để kiểm tra giữ đối tượng trong môi trường GC, cần kiểm soát mọi tham chiếu bên ngoài.
+*Hint:* Use `C=1` or `2` and perform several `enqueue/dequeue` cycles; attempt another `enqueue` when full; inspect internal slots for lingering object references after the queue is empty. In GC environments, ensure no external references remain during testing.
 
-## 17. Ghi nhớ trọng tâm
+## 17. Key Takeaways
 
-- **Queue FIFO** lấy phần tử **vào trước ra trước**; mảng vòng chỉ thay cách bố trí vật lý, không thay thứ tự logic.
-- Dùng `head` và `size` với `C>0`: phần tử logic thứ `i` ở `(head+i)%C`; vị trí ghi tiếp theo là `(head+size)%C`.
-- **Bất biến:** `0<=head<C`, `0<=size<=C`; rỗng khi `size=0`, đầy khi `size=C`.
-- Khi `dequeue`, **không dịch mảng**: lấy `buffer[head]`, bỏ tham chiếu cũ, quay `head` sang ô kế tiếp và giảm `size`.
-- Khi `enqueue`, phải kiểm tra chưa đầy **trước khi ghi**; việc `head==tail` tự nó không phân biệt được đầy/rỗng trong cách dùng đủ `C` ô.
-- Queue vòng cố định hỗ trợ thêm cuối/lấy đầu **`O(1)`**; queue động tăng gấp đôi có **`O(1)` khấu hao** cho thao tác thêm nhưng có lần resize **`O(n)`**.
-- **Deque** mở rộng cùng ý tưởng để thêm/lấy ở **cả hai đầu** trong `O(1)`; chèn/xóa ở giữa không tự được `O(1)`.
-- Policy khi đầy, vòng đời tham chiếu, đồng bộ đa luồng và xử lý resize đều là **một phần đặc tả**, không phải chi tiết phụ.
+- A **FIFO queue** retrieves elements **first in, first out**; a circular array changes physical placement, not logical order.
+- Using `head` and `size` with `C>0`: logical element `i` is at `(head+i)%C`; the next write position is `(head+size)%C`.
+- **Invariants:** `0<=head<C`, `0<=size<=C`; empty when `size=0`, full when `size=C`.
+- On `dequeue`, **do not shift the array**: read `buffer[head]`, clear the old reference, advance `head` to the next slot, and decrement `size`.
+- On `enqueue`, check not-full **before writing**; `head==tail` alone does not distinguish full from empty when using all `C` slots.
+- Fixed circular queues support **`O(1)`** rear enqueue and front dequeue; doubling dynamic queues achieve **amortized `O(1)`** for additions with occasional **`O(n)`** resizes.
+- A **deque** extends the same idea to add/remove at **both ends** in `O(1)`; middle insertions/deletions do not automatically become `O(1)`.
+- Full-buffer policies, reference lifetimes, thread synchronization, and resizing behavior are **part of the specification**, not minor implementation details.
 
-Khi cài một hàng đợi vòng, hãy thử ngay ba trạng thái **rỗng, một phần tử, đầy**, rồi thực hiện đủ thao tác để **chỉ số vượt cuối mảng và quay về đầu**. Nếu công thức vị trí, thứ tự FIFO và điều kiện rỗng/đầy vẫn đúng trong những tình huống đó, bạn đã có nền tảng vững chắc để sử dụng queue vòng trong BFS, xử lý tác vụ, streaming và deque.
+When implementing a circular queue, test the three boundary states—**empty, one element, full**—immediately, then run enough operations so **indices cross the end of the array and wrap back to the start**. If position formulas, FIFO order, and empty/full conditions remain intact across those cases, you have a solid foundation for using circular queues in BFS, task scheduling, streaming, and deques.

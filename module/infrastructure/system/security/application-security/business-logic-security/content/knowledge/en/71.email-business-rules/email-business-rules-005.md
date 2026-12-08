@@ -1,230 +1,230 @@
-# Email link action scope — Giới hạn quyền thực hiện hành động qua liên kết email
+# Email link action scope — Limiting Action Authority via Email Links
 
-## 1. Một liên kết có thể mang theo quyền nghiệp vụ
+## 1. A Link Can Carry Business Authority
 
-Liên kết trong email có thể đưa người dùng đến trang xem đơn hàng, xác minh địa chỉ, đặt lại mật khẩu hoặc phê duyệt một đề nghị chi. Những hành động này có mức rủi ro và điều kiện thẩm quyền khác nhau.
+Links in emails can take users to order details, address verification, password resets, or approving an expense request. These actions carry different risk levels and authorization requirements.
 
-Một lỗi thường gặp là tạo token có chữ ký hợp lệ rồi cho phép token đó dùng ở nhiều endpoint. Ví dụ, token xem đề nghị chi được dùng để phê duyệt; token xác minh email được dùng để đổi địa chỉ nhận tiền; hoặc token phê duyệt vẫn hoạt động sau khi người nhận đã mất quyền trên đối tượng.
+A common flaw is creating a validly signed token and allowing it to be used across multiple endpoints. For example, a token for viewing an expense request is used to approve it; an email verification token is used to change a payout address; or an approval token keeps working after the recipient lost authority over the object.
 
-Trong chương Email Business Rules của module bảo vệ logic nghiệp vụ, **email link action scope** là phạm vi chính xác mà một liên kết email được phép hỗ trợ: hành động gì, với tài nguyên nào, cho chủ thể nào, trong tenant nào, trong thời gian nào và với điều kiện nghiệp vụ nào.
+In the Email Business Rules chapter of the business logic security module, **email link action scope** is the exact boundary an email link is permitted to support: which action, on which resource, for which principal, in which tenant, during what time window, and under what business conditions.
 
-Mục tiêu của bài học:
+Lesson objectives:
 
-- Phân biệt đường dẫn đến tài nguyên với bằng chứng cho phép thực hiện hành động.
-- Thiết kế token hẹp theo mục đích, đối tượng, chủ thể và trạng thái.
-- Giữ quyền hiện tại, phân tách nhiệm vụ và invariant khi người dùng bấm link.
-- Tiêu thụ quyền một lần trong transaction, đồng thời xử lý retry an toàn.
-- Kiểm thử chuyển tiếp email, quét link, dùng lại token và thay đổi đối tượng sau khi phát hành.
+- Distinguish a link locating a resource from evidence authorizing an action.
+- Design narrow tokens scoped by purpose, object, principal, and state.
+- Enforce current permissions, separation of duties, and invariants when the user clicks the link.
+- Consume authority once inside a transaction while handling retries safely.
+- Test email forwarding, link scanning, token reuse, and object mutations after issuance.
 
-## 2. Phân biệt link định vị, link mang capability và danh tính người mở
+## 2. Distinguishing Locator Links, Capability Links, and Opener Identity
 
-### 2.1. Ba khái niệm không thay thế nhau
+### 2.1. Three Non-Interchangeable Concepts
 
-| Khái niệm | Vai trò | Điều chưa chứng minh được |
-|---|---|---|
-| Đường dẫn có ID tài nguyên | Chỉ ra đối tượng cần xem hoặc thao tác | Người mở có quyền trên đối tượng đó |
-| Token mang capability | Chứng minh người cầm có một quyền hẹp theo thiết kế | Người cầm là đúng cá nhân đã được gửi email |
-| Phiên đăng nhập đã xác thực | Xác định chủ thể đang sử dụng ứng dụng | Chủ thể có quyền thực hiện mọi hành động trong link |
+| Concept | Role | What It Does Not Prove |
+| --- | --- | --- |
+| URL with resource ID | Identifies the object to view or act on | That the opener has permission on that object |
+| Capability-bearing token | Proves the bearer holds a narrow designed right | That the bearer is the exact individual emailed |
+| Authenticated login session | Identifies the principal using the application | That the principal is authorized for every action in the link |
 
-Một URL khó đoán không phải cơ chế quyền đầy đủ. Một claim `subject=user-17` trong token cũng không tự xác thực người đang mở link là `user-17` nếu endpoint chỉ yêu cầu ai có token thì được dùng.
+An unguessable URL is not a complete authorization mechanism. A `subject=user-17` claim inside a token also does not authenticate the opener as `user-17` if the endpoint lets anyone holding the token use it.
 
-Nếu link là bearer capability, người được chuyển tiếp email có thể nắm quyền mà link mang theo. Đây là thuộc tính cần được chấp nhận và giới hạn có chủ đích, không phải được loại bỏ chỉ bằng cách thêm chữ ký.
+If a link is a bearer capability, anyone forwarded the email can exercise the authority it carries. This property must be intentionally accepted and bounded, not dismissed merely by adding a signature.
 
-### 2.2. Chọn mô hình phù hợp với hành động
+### 2.2. Choosing the Right Model for the Action
 
-| Hành động | Link nên hỗ trợ | Kiểm tra bổ sung cần thiết |
-|---|---|---|
-| Xem hóa đơn trong tài khoản | Định vị tài nguyên sau đăng nhập | Quyền đọc hiện tại trên đúng tenant và hóa đơn |
-| Xác minh địa chỉ email đang chờ | Capability hẹp cho một challenge | Đúng địa chỉ chờ, thế hệ challenge, thời hạn và trạng thái |
-| Đặt lại mật khẩu | Capability hẹp cho luồng khôi phục | Mục đích, tài khoản, hiệu lực, chống dùng lại và chính sách khôi phục |
-| Phê duyệt đề nghị chi | Đưa đến trang phê duyệt đã xác thực | Quyền hiện tại, đúng người phê duyệt, nội dung đã xem và phân tách nhiệm vụ |
-| Chấp nhận lời mời vào tổ chức | Nhận diện một lời mời cụ thể | Danh tính đủ điều kiện, tổ chức, vai trò được cấp và hiệu lực lời mời |
-| Ngừng một loại email ít rủi ro | Capability hẹp cho đăng ký tương ứng nếu chính sách cho phép | Đúng tenant, chủ thể, kênh và loại đăng ký; không mở rộng sang hành động khác |
+| Action | What the Link Should Support | Additional Checks Required |
+| --- | --- | --- |
+| View an invoice in account | Resource locator after login | Current read permission on exact tenant and invoice |
+| Verify a pending email address | Narrow capability for one challenge | Exact pending address, challenge generation, expiry, and state |
+| Reset password | Narrow capability for recovery flow | Purpose, account, validity, anti-reuse, and recovery policy |
+| Approve an expense request | Navigate to authenticated approval page | Current permission, right approver, reviewed content, and separation of duties |
+| Accept organization invitation | Identify a specific invitation | Eligible identity, organization, granted roles, and invitation validity |
+| Unsubscribe from low-risk email type | Narrow capability for that subscription if policy permits | Exact tenant, principal, channel, and subscription type; never expand to other actions |
 
-Không yêu cầu người đang quên mật khẩu phải có phiên đăng nhập cũ chỉ vì mọi link khác đều cần đăng nhập. Luồng khôi phục phải có mô hình quyền riêng. Ngược lại, không dùng cách xử lý của link ít rủi ro để bỏ bước xác thực của một lệnh phê duyệt tài chính.
+Do not require a user resetting a forgotten password to hold an old login session just because other links require login. Recovery flows need their own authority model. Conversely, never apply low-risk link handling to skip authentication on a financial approval command.
 
-## 3. Invariant của hành động qua email
+## 3. Invariants for Email-Initiated Actions
 
-1. Token cho mục đích A không dùng được cho mục đích B.
-2. Token chỉ tác động lên đối tượng và tenant đã được ràng buộc.
-3. Khi cần danh tính cá nhân, người thực hiện phải được xác thực đúng; việc có email không thay thế điều kiện này.
-4. Quyền và điều kiện nghiệp vụ còn hiệu lực tại điểm thực hiện, không chỉ tại lúc gửi thư.
-5. Không phê duyệt nội dung khác với nội dung được token hoặc phiên xác nhận ràng buộc.
-6. Mở trang hoặc xem trước liên kết không tự tạo tác dụng nhạy cảm.
-7. Một quyền dùng một lần không tạo nhiều tác dụng khi có request đồng thời hoặc retry.
-8. Token hết hạn, thu hồi, đã dùng hoặc thuộc thế hệ cũ không tự được phục hồi.
-9. Lỗi gửi thư không đồng nghĩa xác minh, phê duyệt hay hoàn tất hành động.
+1. A token for purpose A cannot be used for purpose B.
+2. A token acts only on the bound object and tenant.
+3. When individual identity is required, the actor must be properly authenticated; possessing the email does not replace this requirement.
+4. Permissions and business conditions remain valid at execution time, not merely when the email was sent.
+5. Never approve content different from what the token or confirmation session bound.
+6. Opening the page or prefetching the link never triggers sensitive side effects.
+7. A single-use right never produces multiple effects under concurrent requests or retries.
+8. Expired, revoked, consumed, or old-generation tokens cannot be resurrected.
+9. Email delivery failures never mean verification, approval, or action completion.
 
-Các invariant này phải được giữ qua web, ứng dụng di động, endpoint cũ, công cụ vận hành và worker. Một đường dẫn khác có thể parse được cùng token không được trở thành cách bỏ qua kiểm tra mục đích.
+These invariants must hold across web, mobile apps, legacy endpoints, ops tools, and workers. An alternate path capable of parsing the same token must never become a bypass around purpose checks.
 
-## 4. Thiết kế scope của token hoặc action ticket
+## 4. Designing Token or Action Ticket Scope
 
-Một **action ticket** là bản ghi phía máy chủ mô tả quyền hẹp của link. Token trong URL có thể chỉ là một bí mật ngẫu nhiên để tra ticket, thay vì chứa toàn bộ dữ liệu.
+An **action ticket** is a server-side record describing a link's narrow authority. The URL token can simply be a random secret used to look up the ticket rather than carrying all data inside the token.
 
-| Thuộc tính | Vai trò |
-|---|---|
-| `ticketId` | Định danh nội bộ, liên kết audit và kết quả xử lý |
-| `tokenDigest` | Giá trị tra cứu của bí mật có entropy cao; không lưu token thô nếu không cần |
-| `purpose` | Mục đích duy nhất như `EXPENSE_APPROVE` hoặc `EMAIL_VERIFY` |
-| `audience`, `environment` | Ứng dụng nhận và môi trường được phép sử dụng |
-| `tenantId`, `subjectId` | Ranh giới tổ chức và chủ thể được ràng buộc |
-| `resourceType`, `resourceId` | Đối tượng duy nhất hoặc tập đối tượng hẹp đã định |
-| `expectedBusinessVersion`, `snapshotDigest` | Nội dung nghiệp vụ mà hành động áp dụng |
-| `issuedAt`, `expiresAt` | Khoảng hiệu lực theo thời gian máy chủ |
-| `generation` hoặc `challengeId` | Vòng đời hiện hành, dùng khi phát hành lại/thu hồi |
-| `status`, `consumedAt`, `resultReference` | Trạng thái và kết quả bền vững sau khi dùng |
-| `issuedUnderPolicyRevision` | Bằng chứng chính sách lúc phát hành, không tự đóng băng quyền hiện tại |
+| Attribute | Role |
+| --- | --- |
+| `ticketId` | Internal identifier linking audits and execution results |
+| `tokenDigest` | Lookup value for a high-entropy secret; avoid storing raw tokens unnecessarily |
+| `purpose` | Single purpose such as `EXPENSE_APPROVE` or `EMAIL_VERIFY` |
+| `audience`, `environment` | Target application and allowed environment |
+| `tenantId`, `subjectId` | Bound organization and principal boundaries |
+| `resourceType`, `resourceId` | Single object or narrow defined object set |
+| `expectedBusinessVersion`, `snapshotDigest` | Business content to which the action applies |
+| `issuedAt`, `expiresAt` | Validity window per server time |
+| `generation` or `challengeId` | Current lifecycle generation for re-issuance/revocation |
+| `status`, `consumedAt`, `resultReference` | State and durable result after use |
+| `issuedUnderPolicyRevision` | Evidence of policy at issuance; never freezes current permissions |
 
-Không phải mọi luồng cần mọi thuộc tính, nhưng thuộc tính nào quyết định thẩm quyền hoặc ý nghĩa hành động phải được biểu diễn và kiểm tra rõ ràng.
+Not every flow needs every attribute, but any attribute determining authority or action semantics must be explicitly represented and verified.
 
-Token không được là số thứ tự dễ đoán hoặc được tạo từ email và timestamp. Một lựa chọn thường dùng là bí mật ngẫu nhiên đủ mạnh từ bộ sinh số ngẫu nhiên mật mã, biểu diễn an toàn trong URL và lưu digest phía máy chủ. Nếu dùng token có chữ ký, cần cơ chế xác minh chuẩn và vẫn phải giải quyết thu hồi, một lần dùng và quyền hiện tại theo yêu cầu.
+Tokens must not be predictable sequences or derived from email and timestamp. A common choice is a strong random secret from a cryptographic random generator, URL-safely encoded, with its digest stored server-side. If using signed tokens, standard signature verification is required alongside solutions for revocation, single-use, and current authority checks.
 
-Chữ ký bảo vệ tính xác thực của nội dung token; nó không chứng minh grant chưa bị thu hồi, tài nguyên chưa đổi hoặc chủ thể chưa mất vai trò.
+A signature protects token-content integrity; it does not prove the grant has not been revoked, the resource has not changed, or the principal has not lost their role.
 
-## 5. Tình huống xuyên suốt: phê duyệt đề nghị chi
+## 5. Running Scenario: Approving an Expense Request
 
-Giả sử một nhân viên tạo đề nghị chi 2.000.000 VND cho nhà cung cấp A. Người quản lý nhận email có nút “Xem và phê duyệt”.
+Suppose an employee submits an expense request of 2,000,000 VND for Vendor A. The manager receives an email with a "Review and approve" button.
 
-Phạm vi được thiết kế:
+Designed scope:
 
 ```text
 Purpose: EXPENSE_APPROVE
 Tenant: tenant-1
 Subject: manager-17
 Resource: expense-91
-Nội dung: số tiền, tiền tệ, bên nhận, chứng từ và phiên bản nghiệp vụ cụ thể
-Hành động: ghi nhận một quyết định phê duyệt hợp lệ
-Không bao gồm: sửa đề nghị, thay bên nhận hoặc phê duyệt đề nghị khác
+Content: specific amount, currency, beneficiary, attachments, and business version
+Action: record one valid approval decision
+Excludes: editing the request, changing the beneficiary, or approving another request
 ```
 
-Link chỉ đưa người quản lý tới trang xem nội dung và xác nhận. Domain service kiểm tra quyền hiện tại trên đề nghị, giới hạn phê duyệt và quy tắc người tạo không tự phê duyệt.
+The link only brings the manager to a page to review content and confirm. The domain service verifies current permissions on the expense, approval limits, and the rule that creators cannot self-approve.
 
-Nếu nhân viên đổi số tiền thành 20.000.000 VND sau khi email được tạo, token cũ không được phê duyệt phiên bản mới. Nếu người quản lý chuyển sang bộ phận khác và mất quyền, token còn hạn cũng không đủ để tiếp tục.
+If the employee edits the amount to 20,000,000 VND after the email is generated, the old token cannot approve the new version. If the manager transfers to another department and loses authority, an unexpired token is still insufficient to proceed.
 
-Phê duyệt là một quyết định nghiệp vụ riêng. Việc thực hiện thanh toán sau đó phải tuân thủ quy trình thực thi, quyền, transaction và idempotency tương ứng; không suy ra rằng mọi link phê duyệt trực tiếp mang quyền chuyển tiền.
+Approval is a separate business decision. Executing payment afterward must follow its own execution workflow, permissions, transactions, and idempotency; never infer that every approval link directly carries money-transfer authority.
 
-## 6. Ràng buộc hành động với đúng nội dung
+## 6. Binding the Action to the Exact Content
 
-### 6.1. Snapshot cần bao phủ ý nghĩa nghiệp vụ
+### 6.1. Snapshots Must Cover Business Meaning
 
-Đối với đề nghị chi, snapshot hoặc business version có thể phải bao phủ:
+For an expense request, a snapshot or business version may need to cover:
 
-- Tenant, đề nghị và chủ thể tạo đề nghị.
-- Số tiền, tiền tệ và cách tính liên quan.
-- Bên nhận và thông tin đích thanh toán đã được xác định hợp lệ.
-- Chứng từ hoặc các điều kiện làm cơ sở phê duyệt.
-- Các thành phần khác mà thay đổi sẽ làm quyết định khác nghĩa.
+- Tenant, request, and creating principal.
+- Amount, currency, and related calculations.
+- Beneficiary and validated payment destination details.
+- Supporting documents or conditions forming the approval basis.
+- Other components whose change would alter the decision's meaning.
 
-Không chỉ gắn token với `expenseId` rồi đọc mọi trường mới nhất để thực hiện. Cách đó cho phép một đề nghị đã được trình bày ở mức rủi ro thấp biến thành một giao dịch khác trước lúc bấm xác nhận.
+Never bind the token solely to `expenseId` and then read all latest fields at execution. That allows a request presented as low-risk to mutate into a different transaction before confirmation.
 
-Nếu dùng `recordVersion` chung, một thay đổi không liên quan cũng có thể làm link hết phù hợp. Đó có thể là lựa chọn bảo thủ chấp nhận được; nếu muốn tinh chỉnh, cần business version hoặc snapshot được định nghĩa rõ, không tự bỏ qua trường quan trọng để giảm lỗi xác nhận.
+If using a generic `recordVersion`, an unrelated change might invalidate the link. That can be an acceptable conservative choice; if finer granularity is desired, define an explicit business version or snapshot rather than skipping critical fields to reduce confirmation failures.
 
-### 6.2. Không nhận lại dữ liệu nhạy cảm từ link hoặc body
+### 6.2. Never Re-Accept Sensitive Data from Links or Bodies
 
-Thiết kế nguy hiểm:
+Dangerous design:
 
 ```text
 POST /email-actions/approve
-token = token hợp lệ cho expense-91
+token = valid token for expense-91
 expenseId = expense-92
 amount = 20000000
-beneficiary = tài khoản khác
+beneficiary = another-account
 ```
 
-Server không được dùng token như một cờ `isTrusted` rồi tin các trường còn lại. Đích và ý nghĩa hành động phải lấy từ ticket và dữ liệu nghiệp vụ đã kiểm tra. Nếu body có đối tượng đích thì phải khớp chính xác, hoặc không cho phép client gửi trường đó.
+The server must never treat the token as an `isTrusted` flag and trust the remaining fields. The target and action semantics must come from the ticket and verified domain data. If the body includes target identifiers, they must match strictly, or the client should not be allowed to send them at all.
 
-Tương tự, token `EXPENSE_APPROVE` không được gọi được endpoint từ chối, xóa hoặc sửa đề nghị chỉ vì các endpoint dùng chung một hàm kiểm tra chữ ký. Endpoint phải khai báo mục đích mong đợi như một hằng phía máy chủ.
+Similarly, an `EXPENSE_APPROVE` token must not be accepted by reject, delete, or edit endpoints merely because those endpoints share a signature-verification helper. Endpoints must declare their expected purpose as a server-side constant.
 
-## 7. Mở link, xác thực và xác nhận là các bước khác nhau
+## 7. Opening Links, Authenticating, and Confirming Are Separate Steps
 
 ```mermaid
 sequenceDiagram
-    participant M as Email hoặc trình quét link
-    participant W as Trang hành động
-    participant U as Người dùng đã xác thực
+    participant M as Email or link scanner
+    participant W as Action page
+    participant U as Authenticated user
     participant D as Domain service
-    participant DB as Cơ sở dữ liệu
-    M->>W: GET liên kết
-    W-->>M: Trang an toàn, không phê duyệt và không tiêu thụ quyền
-    U->>W: Xem đúng nội dung, xác nhận hành động
-    W->>D: Lệnh thay đổi với ticket và ngữ cảnh xác thực
-    D->>DB: Khóa/kiểm tra ticket, quyền, phiên bản, invariant
-    DB-->>D: Kết quả kiểm tra trong transaction
-    D->>DB: Ghi quyết định, tiêu thụ ticket, lưu kết quả và outbox
-    D-->>U: Biên nhận hành động
+    participant DB as Database
+    M->>W: GET link
+    W-->>M: Safe page, no approval and no right consumed
+    U->>W: Review exact content, confirm action
+    W->>D: Change command with ticket and auth context
+    D->>DB: Lock/verify ticket, permissions, version, invariants
+    DB-->>D: Check results in transaction
+    D->>DB: Write decision, consume ticket, save result and outbox
+    D-->>U: Action receipt
 ```
 
-### 7.1. GET không thực hiện tác dụng nhạy cảm
+### 7.1. GET Does Not Perform Sensitive Side Effects
 
-Ứng dụng email, công cụ chống lừa đảo hoặc chức năng xem trước có thể mở URL trước người dùng. Nếu GET phê duyệt ngay hoặc tiêu thụ token, trình quét có thể tạo quyết định ngoài ý muốn hoặc làm link của người nhận mất hiệu lực.
+Email apps, anti-phishing tools, or previewers may open URLs ahead of the user. If GET approves immediately or consumes the token, a scanner can trigger unintended decisions or invalidate the recipient's link.
 
-GET có thể hiển thị trang trung gian phù hợp với quyền hoặc yêu cầu đăng nhập. Nó không được đánh dấu đã phê duyệt, đặt lại mật khẩu hoặc tiêu thụ capability thay đổi chỉ vì URL được truy cập.
+GET may display an authorization-appropriate intermediate page or prompt for sign-in. It must never mark approved, reset passwords, or consume a state-changing capability merely because the URL was visited.
 
-### 7.2. POST vẫn cần ý định và bảo vệ phù hợp
+### 7.2. POST Still Requires Intent and Appropriate Protections
 
-Đổi GET thành POST chỉ giải quyết một phần vấn đề. Luồng nhạy cảm vẫn cần xác thực chủ thể, quyền hiện tại, chống giả mạo yêu cầu theo thiết kế phiên, thông tin hành động rõ ràng và xác nhận có chủ đích.
+Changing GET to POST solves only part of the problem. Sensitive flows still require principal authentication, current permissions, request-forgery protection matching the session design, clear action summary, and intentional confirmation.
 
-Nếu người đang đăng nhập khác với chủ thể được ràng buộc, không tự chuyển danh tính, không cho họ dùng quyền của người nhận và không tiêu thụ ticket như một lần thất bại của chủ thể đúng. Có thể hướng dẫn chuyển tài khoản qua luồng rõ ràng, tránh tiết lộ chi tiết tài nguyên cho người không có quyền.
+If the currently logged-in user differs from the bound principal, never switch identities automatically, never grant them the recipient's permissions, and never consume the ticket as a failed attempt of the rightful principal. You can offer a clear account-switch flow while avoiding leaking resource details to unauthorized users.
 
-Không dùng địa chỉ IP như bằng chứng danh tính duy nhất. Thay mạng hoặc cơ chế quét email có thể làm IP khác; các tín hiệu rủi ro bổ sung không thay thế quyền và xác thực cần thiết.
+Never use an IP address as sole identity proof. Network changes or email scanners can change IPs; supplemental risk signals do not replace required authorization and authentication.
 
-## 8. Kiểm tra quyền hiện tại tại điểm thực hiện
+## 8. Checking Current Permissions at Execution Time
 
-Ticket được phát hành lúc người nhận có quyền không có nghĩa quyền đó tồn tại đến hết thời hạn ticket.
+Issuing a ticket when the recipient held permissions does not guarantee those permissions persist until the ticket expires.
 
-Cần kiểm tra những điều kiện có thể thay đổi:
+Mutable conditions that must be verified:
 
-- Người dùng và membership trong tenant còn hoạt động.
-- Vai trò, hạn mức và phạm vi đối tượng hiện tại.
-- Người nhận không phải người tạo nếu quy trình yêu cầu phân tách nhiệm vụ.
-- Đề nghị còn ở trạng thái cho phép phê duyệt.
-- Nội dung vẫn khớp snapshot và phiên bản đã trình bày.
-- Chính sách hiện hành có yêu cầu thêm người duyệt hoặc xác thực bổ sung không.
-- Ticket chưa thu hồi, chưa hết hạn và đúng thế hệ hiện hành.
+- User and tenant membership remain active.
+- Current roles, limits, and object scope.
+- Recipient is not the creator if separation of duties applies.
+- Request remains in an approvable state.
+- Content still matches the presented snapshot and version.
+- Current policy requires additional approvers or step-up auth.
+- Ticket is unrevoked, unexpired, and belongs to the current generation.
 
-Nếu chính sách thay đổi, revision cũ trong ticket chỉ giúp giải thích lúc phát hành. Không được chọn lại chính sách cũ từ token để tránh quy tắc mới. Khi không thể tiếp tục an toàn, yêu cầu thẩm định lại hoặc phát hành quyền mới theo quy trình.
+If policy changes, the old revision in the ticket only explains the issuance context. Never select the old policy from the token to bypass newer rules. When continuing safely is not possible, require re-evaluation or re-issuance per workflow.
 
-Việc thu hồi quyền và thực hiện hành động đồng thời cần cơ chế nhất quán. Có thể dùng khóa, kiểm tra revision có điều kiện hoặc một cơ quan quyết định có thẩm quyền. Không tuyên bố thu hồi tức thì nếu endpoint vẫn tiếp tục theo cache quyền lỗi thời.
+Concurrent permission revocation and action execution require a consistency mechanism. Locks, conditional revision checks, or an authoritative decision service can be used. Never claim immediate revocation if endpoints keep honoring stale permission caches.
 
-## 9. Tiêu thụ một lần và idempotency trong transaction
+## 9. Single-Use Consumption and Transactional Idempotency
 
-### 9.1. Không tách kiểm tra và tiêu thụ thành hai bước độc lập
+### 9.1. Never Separate Check and Consumption into Two Independent Steps
 
-Thiết kế nguy hiểm:
+Dangerous design:
 
 ```text
-if ticket chưa dùng:
-    phê duyệt đề nghị
-    đánh dấu ticket đã dùng
+if ticket unused:
+    approve request
+    mark ticket used
 ```
 
-Hai request đồng thời có thể cùng thấy ticket chưa dùng. Một crash sau phê duyệt nhưng trước đánh dấu cũng làm ticket trông như chưa được tiêu thụ.
+Two concurrent requests can both observe the ticket as unused. A crash after approval but before marking used also leaves the ticket looking unconsumed.
 
-Cần phối hợp trong cùng transaction hoặc giao thức nhất quán:
+Coordinate inside a single transaction or consistent protocol:
 
 ```text
-Khóa/kiểm tra ticket và tài nguyên
-  → kiểm tra scope, quyền hiện tại và invariant
-  → ghi quyết định nghiệp vụ
-  → tiêu thụ ticket
-  → lưu tham chiếu kết quả
-  → ghi outbox nếu có
+Lock/verify ticket and resource
+  → verify scope, current permissions, and invariants
+  → record business decision
+  → consume ticket
+  → save result reference
+  → write outbox if applicable
   → commit
 ```
 
-Ràng buộc duy nhất của quyết định hoặc thao tác nghiệp vụ phải phù hợp với mô hình thực tế. Ticket một lần không thay thế invariant trên đối tượng, vì có thể có nhiều ticket khác nhau cùng trỏ tới một đề nghị.
+Uniqueness constraints on the decision or business operation must match the real domain model. A single-use ticket does not replace object-level invariants, because multiple distinct tickets can point to the same request.
 
-### 9.2. Retry không phải một lần phê duyệt mới
+### 9.2. Retries Are Not New Approvals
 
-Nếu response bị mất sau commit, người dùng có thể bấm lại. Hệ thống cần nhận diện kết quả đã có, không thực hiện lại tác dụng.
+If a response is lost after commit, the user may click again. The system must recognize the existing result and not re-execute the effect.
 
-Một chính sách hợp lệ cho luồng đã đăng nhập là cho người thực hiện xem biên nhận cũ khi còn quyền đọc, dựa trên ticket đã tiêu thụ và kết quả đã lưu. Token đã dùng không cấp lại quyền hành động hoặc tự tạo quyền đọc; quyền đọc được kiểm tra bằng danh tính hiện tại. Hệ thống cũng có thể cung cấp endpoint tra cứu riêng sau đăng nhập.
+A valid policy for authenticated flows is letting the actor read the prior receipt while still holding read permission, based on the consumed ticket and stored result. A consumed token neither re-grants action authority nor creates read authority by itself; read permission is checked against current identity. The system may also provide a separate post-login lookup endpoint.
 
-Không yêu cầu một retry đã hoàn tất phải thỏa lại trạng thái nguồn “chưa phê duyệt”, vì lần đầu chính là lần đã thay đổi trạng thái đó. Tuy nhiên, mọi lần thực hiện mới vẫn phải chạy đầy đủ điều kiện hiện hành.
+Never require a completed retry to re-satisfy the "awaiting approval" source state, since the first execution changed that state. However, every fresh execution must still pass all current conditions.
 
-## 10. Luồng Java minh họa cho phê duyệt qua email
+## 10. Illustrative Java Flow for Email Approval
 
-Đây là mã giả theo phong cách Java. Các repository, khóa và transaction là giao diện khái niệm, không phải một ứng dụng hoàn chỉnh.
+This is Java-style pseudocode. Repositories, locks, and transactions are conceptual interfaces, not a complete application.
 
 ```java
 ApprovalReceipt approveFromEmail(VerifiedActor actor, String rawToken) {
@@ -232,7 +232,7 @@ ApprovalReceipt approveFromEmail(VerifiedActor actor, String rawToken) {
     TicketReference reference = tickets.findReferenceByDigest(digest);
 
     return transaction.required(() -> {
-        // Giữ thứ tự lấy khóa thống nhất với các luồng sửa/thu hồi liên quan.
+        // Keep lock ordering consistent with related edit/revoke flows.
         Expense expense = expenses.lockWithinTenant(
                 reference.resourceId(), reference.tenantId());
         ActionTicket ticket = tickets.lockByDigest(digest);
@@ -268,151 +268,151 @@ ApprovalReceipt approveFromEmail(VerifiedActor actor, String rawToken) {
 }
 ```
 
-Điểm cần giữ khi triển khai:
+Key points to preserve in implementation:
 
-- Nếu không tìm được ticket hoặc scope sai, trả lỗi phù hợp mà không tiết lộ tài nguyên ngoài quyền.
-- Bản tham chiếu dùng để định vị không cấp quyền. Ticket và quan hệ tài nguyên phải được đối chiếu lại trong phần xử lý nhất quán.
-- Membership, grant, generation và policy liên quan cần được bảo vệ trước thay đổi đồng thời theo yêu cầu nghiệp vụ, không chỉ khóa riêng hàng ticket.
-- Phân biệt kiểm tra quyền hành động mới với quyền đọc kết quả đã hoàn tất. Nhánh retry không được tạo thêm quyết định.
-- Tiêu thụ ticket, quyết định, receipt và outbox cùng commit hoặc cùng rollback khi nằm trong cùng database.
-- Worker thực hiện bước tiếp theo vẫn kiểm tra điều kiện riêng; email approval không tự biến thành quyền thanh toán không giới hạn.
+- If no ticket is found or scope is wrong, return an appropriate error without leaking out-of-scope resources.
+- The lookup reference grants no permissions. The ticket and resource relationship must be re-verified inside the consistent processing block.
+- Related memberships, grants, generations, and policies must be protected against concurrent changes as required by the business, not just locking the ticket row alone.
+- Distinguish checking permission for a new action from reading a completed result. The retry branch must never create another decision.
+- Ticket consumption, decision, receipt, and outbox commit or roll back together when in the same database.
+- Workers executing subsequent steps still perform their own checks; email approval does not automatically turn into unlimited payment authority.
 
-Không gọi dịch vụ thanh toán hoặc gửi email đồng bộ trong khi đang giữ các khóa này. Hệ thống ghi ý định bền vững và thực hiện tác dụng ngoài theo giao thức riêng có idempotency, trạng thái chưa rõ và đối soát nếu cần.
+Never call payment services or send emails synchronously while holding these locks. Persist the durable intent and execute external side effects via a dedicated protocol with idempotency, unknown-outcome handling, and reconciliation if needed.
 
-## 11. Vòng đời token, phát hành lại và thay đổi địa chỉ
+## 11. Token Lifecycle, Re-Issuance, and Address Changes
 
-### 11.1. Thời hạn và thu hồi
+### 11.1. Expiration and Revocation
 
-Thời hạn phải phù hợp với mức rủi ro và quy trình, thay vì dùng một TTL duy nhất cho mọi mục đích. Dùng thời gian máy chủ có thẩm quyền; timestamp client không quyết định token còn hiệu lực.
+Lifetimes must match risk and workflow rather than applying one TTL to every purpose. Use authoritative server time; client timestamps never determine token validity.
 
-Các sự kiện có thể làm token mất hiệu lực gồm:
+Events that can invalidate a token include:
 
-- Tài nguyên bị hủy, nội dung thay đổi hoặc đã được xử lý qua một kênh khác.
-- Người nhận mất quyền hoặc rời tổ chức.
-- Challenge được thay thế, đã dùng hoặc bị thu hồi.
-- Địa chỉ chờ xác minh được thay bằng một địa chỉ khác.
-- Phát hiện credential hoặc thông tin khôi phục liên quan bị xâm phạm theo chính sách.
+- The resource is cancelled, modified, or already handled via another channel.
+- The recipient loses permissions or leaves the organization.
+- The challenge is superseded, already used, or revoked.
+- A pending verification address is replaced with another address.
+- Related credentials or recovery factors are detected as compromised per policy.
 
-Không chỉ dựa vào `expiresAt` nếu nghiệp vụ cần thu hồi trước hạn. Với token tự chứa có chữ ký, vẫn cần một cơ chế trạng thái hoặc kiểm tra phiên bản phù hợp để thực thi yêu cầu đó.
+Do not rely solely on `expiresAt` when the business requires early revocation. Even with signed self-contained tokens, a state mechanism or version check is required to enforce revocation.
 
-### 11.2. Phát hành lại phải có thế hệ rõ ràng
+### 11.2. Re-Issuance Must Have Explicit Generations
 
-Nếu phát hành link mới và chính sách yêu cầu vô hiệu link cũ, tăng generation trong cơ chế đồng bộ với tạo ticket mới. Hai request gửi lại đồng thời không được làm cả hai link trông như thế hệ hiện hành nếu mô hình chỉ cho một link hoạt động.
+If issuing a new link and policy requires invalidating the old one, increment generation in a mechanism synchronized with creating the new ticket. Two concurrent resend requests must not leave both links looking like the current generation when only one active link is allowed.
 
-Generation nên có phạm vi phù hợp như chủ thể, mục đích và tài nguyên/challenge. Một lần gửi lại link xác minh email không nên vô tình cấp lại quyền cho link phê duyệt hoặc làm sống lại token đặt lại mật khẩu cũ.
+Generation should be appropriately scoped by principal, purpose, and resource/challenge. Resending an email verification link must not accidentally re-authorize an approval link or revive an old password-reset token.
 
-Worker email phải kiểm tra ticket còn đủ điều kiện trước gửi. Retry delivery không tự tạo ticket mới, kéo dài hiệu lực hoặc khôi phục một challenge đã dùng.
+The email worker must verify the ticket remains eligible before sending. Delivery retries must never create a new ticket, extend validity, or resurrect a used challenge.
 
-### 11.3. Xác minh đúng địa chỉ đang chờ
+### 11.3. Verifying the Exact Pending Address
 
-Giả sử người dùng yêu cầu đổi email sang địa chỉ A rồi tiếp tục yêu cầu đổi sang B. Link được tạo cho A không được xác minh B chỉ vì endpoint lấy trường `pendingEmail` mới nhất.
+Suppose a user requests changing email to address A and then requests changing to B. A link generated for A must not verify B merely because the endpoint reads the latest `pendingEmail` field.
 
-Token phải gắn với challenge, địa chỉ chờ hoặc revision tương ứng. Khi dùng, đối chiếu đúng nội dung đã phát hành. Chứng minh truy cập A không tạo bằng chứng truy cập B.
+Tokens must bind to the corresponding challenge, pending address, or revision. On redemption, match against the exact issued content. Proving access to A creates no proof of access to B.
 
-Tương tự, một email đã từng được xác minh không tự chứng minh danh tính hay quyền tổ chức mãi mãi. Chính sách membership và quyền trên đối tượng vẫn độc lập với một bằng chứng sở hữu hộp thư trong quá khứ.
+Similarly, an email verified once does not permanently prove identity or organizational authority. Membership policies and object permissions remain independent of past mailbox-ownership proof.
 
-## 12. Bảo vệ bí mật trong URL và đích chuyển hướng
+## 12. Protecting Secrets in URLs and Redirect Targets
 
-Token trong link có thể bị lộ qua log, lịch sử trình duyệt, thư chuyển tiếp, công cụ phân tích hoặc đích chuyển hướng. Cần giảm phạm vi ảnh hưởng bằng cả thiết kế quyền hẹp và kiểm soát xử lý link.
+Tokens in links can leak via logs, browser history, forwarded emails, analytics tools, or redirect targets. Minimize blast radius through both narrow authority design and link-handling controls.
 
-Các biện pháp thực tế:
+Practical measures:
 
-- Tạo URL từ origin và route do hệ thống quản lý; không lấy host tùy ý từ request để tạo thư khôi phục.
-- Không đưa số tiền, thông tin đích thanh toán hay dữ liệu cá nhân đầy đủ vào query string khi không cần.
-- Che token khỏi access log, telemetry, lỗi và các bản ghi hỗ trợ.
-- Hạn chế nội dung bên thứ ba trên trang xử lý capability và kiểm soát dữ liệu có thể bị truyền qua referrer.
-- Nếu trao đổi token URL sang một ngữ cảnh xử lý phía máy chủ ngắn hạn, phải thiết kế quyền, hiệu lực và khả năng dùng lại của ngữ cảnh mới rõ ràng.
-- Chỉ cho phép đích quay về trong tập route/origin đã được quản lý; không chuyển tiếp token sang `returnTo` tùy ý.
-- Không hiển thị token thô trong preview vận hành hoặc response cho người không có quyền.
+- Build URLs from server-managed origins and routes; never take arbitrary hosts from requests to build recovery emails.
+- Avoid placing amounts, payment destinations, or full personal data in query strings unnecessarily.
+- Redact tokens from access logs, telemetry, errors, and support records.
+- Restrict third-party content on capability-handling pages and control data passed via referrer.
+- When exchanging a URL token for a short-lived server-side processing context, explicitly design the new context's permissions, lifetime, and reusability.
+- Allow return targets only within managed routes/origins; never forward tokens to an arbitrary `returnTo`.
+- Never display raw tokens in operational previews or responses to unauthorized viewers.
 
-Ví dụ URL minh họa:
+Illustrative URL example:
 
 ```text
 https://app.example.invalid/email-actions/expense-approval?t=<opaque-secret>
 ```
 
-Server phải tự biết đây là endpoint cho `EXPENSE_APPROVE`; không để query string đổi thành `purpose=PASSWORD_RESET` hoặc chọn một handler có quyền rộng hơn.
+The server must know inherently that this is the endpoint for `EXPENSE_APPROVE`; never let a query string switch it to `purpose=PASSWORD_RESET` or select a broader handler.
 
-Các kiểm soát URL không biến bearer link thành bằng chứng cá nhân. Nếu hành động cần đúng người quản lý, vẫn phải xác thực và kiểm tra subject cùng quyền hiện tại.
+URL controls do not turn a bearer link into personal identity proof. When an action requires the right manager, still authenticate and verify the exact subject and current permissions.
 
-## 13. Những cách lạm dụng logic thường gặp
+## 13. Common Logic-Abuse Patterns
 
-| Cách lạm dụng | Sai sót thiết kế | Kiểm soát cần giữ |
-|---|---|---|
-| Dùng token xem chi tiết để phê duyệt | Chỉ kiểm tra chữ ký chung | Purpose và action chính xác tại endpoint/domain |
-| Thay ID đối tượng hoặc tenant | Token chỉ đánh dấu request là đáng tin | Scope ràng buộc tài nguyên và quan hệ tenant |
-| Chuyển tiếp email cho người khác | Bearer token bị coi là danh tính cá nhân | Xác thực subject với hành động cần đúng người |
-| Thay số tiền/bên nhận trước lúc bấm | Ticket không gắn snapshot | Business version và kiểm tra nội dung đã trình bày |
-| Bấm link sau khi mất vai trò | Quyền chỉ kiểm tra lúc gửi thư | Kiểm tra grant, membership và policy hiện tại |
-| Hai request dùng cùng token | Check-then-act không nguyên tử | Transaction, khóa/cập nhật có điều kiện và kết quả bền vững |
-| Dùng hai ticket cho cùng đề nghị | Chỉ chống dùng lại từng token | Invariant trạng thái và quyết định trên đối tượng |
-| Trình quét email mở URL | GET tạo thay đổi hoặc tiêu thụ quyền | Trang an toàn và luồng xác nhận riêng |
-| Dùng link cũ sau khi gửi lại | Không có generation/thu hồi | Kiểm tra challenge hiện hành |
-| Xác minh địa chỉ B bằng link của A | Endpoint đọc dữ liệu mới nhất mà không đối chiếu | Ràng buộc địa chỉ/revision trong challenge |
-| Dùng link ngừng email để thay đổi tài khoản | Token nhiều mục đích | Capability riêng theo đăng ký, kênh và phạm vi |
-| Tạo URL khôi phục trỏ sang host khác | Tin host hoặc redirect do người gọi kiểm soát | Origin tin cậy và giới hạn đích chuyển hướng |
+| Abuse Vector | Design Flaw | Control to Maintain |
+| --- | --- | --- |
+| Using detail-view token to approve | Checking only a generic signature | Exact purpose and action at endpoint/domain |
+| Swapping object ID or tenant | Token merely marks request trusted | Scope binding resource and tenant relationship |
+| Forwarding email to someone else | Bearer token treated as personal identity | Subject authentication for actions needing the right person |
+| Changing amount/beneficiary before click | Ticket unbound to snapshot | Business version and checking presented content |
+| Clicking link after losing role | Permissions checked only at send time | Check current grant, membership, and policy |
+| Two requests using the same token | Non-atomic check-then-act | Transactions, locks/conditional updates, durable outcome |
+| Using two tickets for the same request | Preventing reuse only per token | State and decision invariants on the object |
+| Email scanner opens URL | GET triggers changes or consumes rights | Safe landing page and dedicated confirmation flow |
+| Using old link after resend | Missing generation/revocation | Check current challenge generation |
+| Verifying B with A's link | Endpoint reads latest field without matching | Bind address/revision in challenge |
+| Using unsubscribe link to edit account | Multi-purpose token | Narrow capability scoped by subscription, channel, and target |
+| Generating recovery URL pointing to another host | Trusting caller-controlled host or redirect | Trusted origin and redirect-target restrictions |
 
-Hạn mức phát hành và thử token giúp giảm lạm dụng nhưng không thay thế kiểm tra scope. Một token hợp lệ nhưng quá rộng có thể gây hại ngay trong lần sử dụng đầu tiên.
+Issuance and token-attempt rate limits reduce abuse but do not replace scope checks. A valid yet overly broad token can cause harm on its very first use.
 
-## 14. Kiểm thử theo phạm vi hành động và tranh chấp
+## 14. Testing Action Scope and Contention
 
-Tạo bộ dữ liệu có hai tenant, hai người quản lý, người tạo đề nghị và nhiều trạng thái tài nguyên. Có token đúng, hết hạn, thu hồi, đã dùng, thế hệ cũ và token cho mục đích khác.
+Create test data with two tenants, two managers, a request creator, and multiple resource states. Include valid, expired, revoked, consumed, stale-generation, and wrong-purpose tokens.
 
-| Tình huống | Kết quả phải quan sát |
-|---|---|
-| Đúng người, đúng đối tượng, còn quyền và đúng snapshot | Một quyết định hợp lệ, ticket được tiêu thụ cùng kết quả |
-| Token xác minh email gọi endpoint phê duyệt | Từ chối, không có thay đổi nghiệp vụ |
-| Thay đối tượng/tenant trong URL hoặc body | Không xử lý tài nguyên ngoài scope |
-| Người khác đăng nhập rồi mở link được chuyển tiếp | Không dùng quyền của người nhận, không làm ticket mất hiệu lực ngoài ý muốn |
-| Người tạo mở link phê duyệt của mình | Quy tắc phân tách nhiệm vụ vẫn được giữ |
-| Số tiền, bên nhận hoặc nội dung quan trọng thay đổi | Token không phê duyệt nội dung mới |
-| Vai trò hoặc hạn mức bị thu hồi trước commit | Kết quả tuân thủ cơ chế hiệu lực quyền đã định |
-| GET từ trình quét hoặc preview | Không phê duyệt, không reset và không tiêu thụ quyền hành động |
-| POST thiếu ý định/xác thực/bảo vệ phiên bắt buộc | Không thực hiện tác dụng |
-| Hai request đồng thời dùng một ticket | Một tác dụng và một kết quả nghiệp vụ |
-| Hai ticket khác nhau cùng nhắm một đề nghị | Không vượt invariant trạng thái hoặc số quyết định được phép |
-| Response bị mất sau commit rồi retry | Không thực hiện lại; biên nhận chỉ đọc được với quyền hiện tại |
-| Link thế hệ cũ được dùng sau phát hành lại | Không thực hiện hành động mới |
-| Link xác minh A được dùng sau khi địa chỉ chờ đổi sang B | Không xác minh B |
-| Email báo đã giao nhưng người dùng chưa xác minh | Không chuyển tài khoản thành đã xác minh |
-| Token production dùng ở môi trường/dịch vụ khác | Bị từ chối theo audience và environment |
-| `returnTo` trỏ ra ngoài hoặc mang thêm token | Không chuyển bí mật sang đích không được phép |
-| Delivery retry sau khi ticket đã dùng/hết hạn | Không phục hồi token hoặc tự tăng thời hạn |
+| Scenario | Outcome to Observe |
+| --- | --- |
+| Right person, right object, valid permissions, matching snapshot | One valid decision; ticket consumed with result |
+| Email verification token calls approval endpoint | Rejected; no business state change |
+| Swapping object/tenant in URL or body | Out-of-scope resource is not processed |
+| Different user logs in and opens forwarded link | Does not exercise recipient's authority; does not unintentionally invalidate ticket |
+| Creator opens their own approval link | Separation-of-duties rule holds |
+| Amount, beneficiary, or critical content changed | Token cannot approve the new content |
+| Role or limit revoked before commit | Outcome obeys defined permission-effectivity mechanism |
+| GET from scanner or preview | Does not approve, reset, or consume action rights |
+| POST lacking required intent/auth/session protection | Effect is not executed |
+| Two concurrent requests using one ticket | One effect and one business outcome |
+| Two distinct tickets targeting one request | Does not violate state invariants or allowed decision count |
+| Response lost after commit then retry | Not re-executed; receipt readable only with current permission |
+| Old-generation link used after re-issuance | No new action executed |
+| Verification link for A used after pending address changed to B | Does not verify B |
+| Email reported delivered while user hasn't verified | Does not mark account verified |
+| Production token used in another environment/service | Rejected by audience and environment |
+| `returnTo` pointing externally or carrying token | Does not leak secret to unauthorized destination |
+| Delivery retry after ticket consumed/expired | Does not resurrect token or extend lifetime |
 
-Kiểm thử đồng thời phải tạo tranh chấp thật trên ticket, tài nguyên hoặc generation. Mock hàm trả `isValid=true` không chứng minh được tiêu thụ nguyên tử hay chống hai lần phê duyệt.
+Concurrency tests must create real contention on the ticket, resource, or generation. Mocking a function to return `isValid=true` does not prove atomic consumption or protection against double approval.
 
-Sau mỗi phép thử, kiểm tra quyết định domain, trạng thái ticket, generation, receipt và outbox. Kiểm tra thêm không có lệnh thanh toán hoặc thay đổi tài nguyên khác phát sinh ngoài scope. Mã HTTP từ chối chưa đủ nếu một tác dụng đã commit trước khi trả lỗi.
+After each test, inspect domain decisions, ticket state, generation, receipt, and outbox. Also verify no out-of-scope payment commands or resource mutations were emitted. A rejection HTTP code is insufficient if an effect already committed before returning the error.
 
-## 15. Audit và vận hành mà không phát tán token
+## 15. Auditing and Operations Without Spreading Tokens
 
-Audit nên liên kết được:
+Audit logs should link:
 
-- Ticket ID, purpose, audience, tenant và tài nguyên.
-- Chủ thể được ràng buộc và chủ thể thực hiện đã xác thực, khi áp dụng.
-- Generation, thời hạn và revision chính sách liên quan.
-- Business version/snapshot của nội dung được xác nhận.
-- Quyết định cho phép hoặc từ chối với mã lý do ổn định.
-- Thời điểm tiêu thụ, kết quả và correlation ID xuyên domain/outbox.
+- Ticket ID, purpose, audience, tenant, and resource.
+- Bound principal and authenticated acting principal, where applicable.
+- Generation, expiration, and relevant policy revision.
+- Business version/snapshot of the confirmed content.
+- Allow or deny decision with a stable reason code.
+- Consumption timestamp, outcome, and correlation ID across domain/outbox.
 
-Không ghi token thô, mật khẩu mới hoặc bí mật khôi phục vào log. Lỗi trả cho người dùng không nên cho phép dò sự tồn tại của tài nguyên ngoài quyền. Các giới hạn thử, dấu hiệu dùng sai mục đích và thử nhiều tenant cần được theo dõi theo ngữ cảnh an toàn.
+Never log raw tokens, new passwords, or recovery secrets. User-facing errors should not allow enumerating out-of-scope resources. Attempt limits, wrong-purpose indicators, and cross-tenant attempts should be monitored in a secure context.
 
-Quyền vận hành để thu hồi hoặc phát hành lại ticket phải được phân biệt với quyền thực hiện hành động trong ticket. Nhân sự hỗ trợ không tự phê duyệt thay người dùng chỉ vì có thể gửi lại email.
+Operational permissions to revoke or re-issue tickets must be separated from authority to perform the ticket's action. Support staff must never approve on a user's behalf merely because they can resend emails.
 
-Nếu nghi ngờ link bị lộ, cần thu hồi đúng phạm vi, kiểm tra các tác dụng đã xảy ra và phát hành lại theo quy trình. Thu hồi không làm biến mất một quyết định đã commit; quyết định đó cần được đánh giá và xử lý bằng nghiệp vụ có thẩm quyền riêng.
+If a link is suspected leaked, revoke the appropriate scope, inspect any effects that occurred, and re-issue per workflow. Revocation does not erase an already committed decision; that decision must be assessed and handled by separate authorized business processes.
 
-## 16. Checklist trước khi triển khai
+## 16. Pre-Deployment Checklist
 
-- [ ] Mỗi link có mục đích, đối tượng, tenant và mô hình danh tính rõ ràng.
-- [ ] Endpoint kiểm tra action mong đợi, audience và environment bằng giá trị phía máy chủ.
-- [ ] Hành động nhạy cảm không dựa riêng vào việc người mở có token.
-- [ ] Quyền hiện tại, hạn mức, phân tách nhiệm vụ và trạng thái domain được kiểm tra tại điểm thực hiện.
-- [ ] Token ràng buộc nội dung quan trọng và không phê duyệt phiên bản khác.
-- [ ] GET/preview không thực hiện hoặc tiêu thụ quyền thay đổi nhạy cảm.
-- [ ] Luồng xác nhận có kiểm tra ý định và bảo vệ phù hợp với cơ chế xác thực.
-- [ ] Tiêu thụ ticket và quyết định nghiệp vụ nhất quán; retry không tạo tác dụng mới.
-- [ ] Nhiều ticket cho cùng đối tượng vẫn chịu invariant của đối tượng.
-- [ ] Expiry, thu hồi, generation và phát hành lại có cơ chế thực thi bền vững.
-- [ ] Origin, redirect, log và trang trung gian không phát tán bí mật.
-- [ ] Kiểm thử bao phủ chuyển tiếp link, thay nội dung, quyền bị thu hồi và request đồng thời.
+- [ ] Every link has a clear purpose, object, tenant, and identity model.
+- [ ] Endpoints verify expected action, audience, and environment against server-side constants.
+- [ ] Sensitive actions never rely solely on the opener holding a token.
+- [ ] Current permissions, limits, separation of duties, and domain state are checked at execution time.
+- [ ] Tokens bind critical content and never approve a different version.
+- [ ] GET/preview never executes or consumes sensitive state-changing rights.
+- [ ] Confirmation flows verify intent and include protections matching the auth mechanism.
+- [ ] Ticket consumption and business decisions are consistent; retries create no new effects.
+- [ ] Multiple tickets targeting one object still obey object invariants.
+- [ ] Expiry, revocation, generation, and re-issuance have durable enforcement mechanisms.
+- [ ] Origins, redirects, logs, and intermediate pages never leak secrets.
+- [ ] Tests cover link forwarding, content edits, revoked permissions, and concurrent requests.
 
-Liên kết email an toàn phải mang đúng lượng quyền cần thiết cho một mục đích cụ thể, đồng thời giữ lại các kiểm tra mà nghiệp vụ yêu cầu tại lúc thực hiện. Token giúp ràng buộc ý định; danh tính, quyền hiện tại, state machine và transaction quyết định hành động đó có được phép xảy ra và có được ghi nhận đúng một lần trong hệ thống hay không.
+A secure email link must carry just the authority needed for one specific purpose while preserving every check the business requires at execution time. The token binds intent; identity, current permissions, the state machine, and transactions decide whether the action is permitted and recorded exactly once in the system.

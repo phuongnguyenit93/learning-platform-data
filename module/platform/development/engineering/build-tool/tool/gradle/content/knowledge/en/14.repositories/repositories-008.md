@@ -1,24 +1,24 @@
-# Cấu hình proxy, TLS và chẩn đoán lỗi kết nối repository trong Gradle
+# Configuring Proxies, TLS, and Diagnosing Repository Connection Errors in Gradle
 
-## 1. Vì sao Gradle không tải được dependency dù trình duyệt vẫn vào mạng?
+## 1. Why Does Gradle Fail to Download Dependencies Even When a Browser Can Access the Network?
 
-Gradle cần truy cập mạng ở nhiều thời điểm: tải **Gradle distribution** nếu Wrapper chưa có, tìm **plugin** cho build script, tìm **dependency** của ứng dụng, tải **Java toolchain** khi được cấu hình thích hợp, và **publish** artifact lên repository. Trên mạng doanh nghiệp, các kết nối có thể phải đi qua HTTP/HTTPS proxy, hệ thống xác thực tập trung, firewall, DNS nội bộ hoặc thiết bị kiểm tra TLS (TLS inspection).
+Gradle needs network access at multiple stages: downloading the **Gradle distribution** if the Wrapper does not have it yet, looking up **plugins** for build scripts, fetching application **dependencies**, downloading **Java toolchains** when configured, and **publishing** artifacts to a repository. On corporate networks, connections may have to traverse HTTP/HTTPS proxies, centralized authentication systems, firewalls, internal DNS, or TLS inspection appliances.
 
-Bởi vậy, thông báo như `Could not resolve ...` hoặc `Could not GET ...` chỉ là **triệu chứng**. Nguyên nhân thật có thể là:
+Therefore, messages like `Could not resolve ...` or `Could not GET ...` are merely **symptoms**. The true root cause could be:
 
-- Gradle không được cấu hình proxy dù trình duyệt đã dùng proxy/PAC.
-- Proxy yêu cầu xác thực (HTTP **407**) trong khi Maven repository lại có thông tin đăng nhập khác (HTTP **401/403**).
-- Gradle chạy bằng một JDK không tin cậy chứng chỉ CA nội bộ, dẫn tới `PKIX path building failed`.
-- Địa chỉ repository sai, DNS không phân giải được, service đang lỗi hoặc đường truyền bị timeout.
-- Plugin được tìm ở **plugin repositories**, nhưng bạn chỉ cấu hình **project dependency repositories**.
-- Gradle Wrapper chưa tải xong distribution, nên build script chưa hề được chạy.
-- Dependency thiếu trong repository hoặc cache offline, không phải lỗi TLS hay proxy.
+- Gradle has no proxy configured even though the browser uses a proxy/PAC.
+- The proxy requires authentication (HTTP **407**) while the Maven repository has different login credentials (HTTP **401/403**).
+- Gradle is running on a JDK that does not trust an internal CA certificate, resulting in `PKIX path building failed`.
+- The repository address is wrong, DNS cannot resolve it, the service is down, or the connection times out.
+- Plugins are looked up in **plugin repositories**, yet you only configured **project dependency repositories**.
+- The Gradle Wrapper has not finished downloading the distribution, so build scripts have not executed at all.
+- The dependency is missing from the repository or offline cache, rather than a TLS or proxy issue.
 
-Mục tiêu bài này là **cấu hình và chẩn đoán đúng lớp**, không “sửa” bằng cách tắt kiểm tra TLS, chuyển sang HTTP không mã hóa, ghi password vào source hay xóa toàn bộ cache mù quáng.
+The goal of this lesson is to **configure and diagnose at the right layer**, rather than "fixing" issues by disabling TLS checks, switching to unencrypted HTTP, putting passwords in source, or blindly wiping the entire cache.
 
-Sau bài học, bạn cần biết xác định kết nối đang lỗi ở pha nào, cấu hình JVM proxy qua `gradle.properties`, hiểu `http.nonProxyHosts`, phân biệt JDK truststore với repository credentials, dùng lệnh mạng và Gradle để khoanh vùng, và xây CI an toàn.
+After this lesson, you should be able to identify which phase a connection is failing in, configure JVM proxies via `gradle.properties`, understand `http.nonProxyHosts`, distinguish JDK truststores from repository credentials, use network and Gradle commands to isolate the cause, and build safely in CI.
 
-## 2. Bản đồ kết nối của một Gradle build
+## 2. Connection Map of a Gradle Build
 
 ~~~text
 Terminal / CI
@@ -26,8 +26,8 @@ Terminal / CI
      +--> ./gradlew / gradlew.bat
      |      |
      |      +--> Wrapper bootstrap:
-     |             services.gradle.org hoặc distribution mirror
-     |             (khi distribution chưa có trong Gradle User Home)
+     |             services.gradle.org or distribution mirror
+     |             (when distribution is not yet in Gradle User Home)
      |
      +--> Gradle JVM / Daemon
             |
@@ -35,89 +35,89 @@ Terminal / CI
             |      +--> pluginManagement.repositories
             |      |       -> Gradle Plugin Portal / Maven plugin mirror
             |      +--> dependencyResolutionManagement.repositories
-            |              -> Maven Central / repository noi bo
+            |              -> Maven Central / internal repository
             |
             +--> build.gradle(.kts)
             |      +--> plugins { ... }
-            |      +--> repositories { ... } (neu project cho phep)
+            |      +--> repositories { ... } (if permitted by project)
             |      +--> dependencies { ... }
             |
             +--> task publish
-                   -> Maven repository dich (repository ghi artifact)
+                   -> Target Maven repository (artifact upload repo)
 
-May tinh / JDK -> Proxy (neu can) -> TLS / CA -> Repository server
+Machine / JDK -> Proxy (if needed) -> TLS / CA -> Repository server
 ~~~
 
-**Một lỗi mạng không nhất thiết xuất phát từ nơi bạn đang nhìn trong build script.** Nếu terminal dừng ngay ở “Downloading ... gradle-...-bin.zip”, Wrapper đang cố tải bản phân phối Gradle; sửa `repositories { mavenCentral() }` trong `build.gradle.kts` không giải quyết được. Nếu lỗi “Plugin ... was not found”, phải xem plugin repositories. Nếu lỗi từ `compileClasspath` hoặc `runtimeClasspath`, kiểm tra dependency repositories và bản thân tọa độ dependency.
+**A network error does not necessarily originate where you are looking in the build script.** If the terminal stalls right at "Downloading ... gradle-...-bin.zip", the Wrapper is trying to download the Gradle distribution; editing `repositories { mavenCentral() }` in `build.gradle.kts` will not help. If the error says "Plugin ... was not found", inspect plugin repositories. If the error comes from `compileClasspath` or `runtimeClasspath`, inspect dependency repositories and the coordinates themselves.
 
-### 2.1. Bốn đích cần tách biệt
+### 2.1. Four Destinations to Keep Separate
 
-| Kết nối | Nơi khai báo/kiểm tra | Khi nào xuất hiện |
+| Connection | Where Declared / Checked | When It Occurs |
 | --- | --- | --- |
-| **Wrapper distribution** | `gradle/wrapper/gradle-wrapper.properties`, `distributionUrl`, mạng/JVM của Wrapper | Trước khi Gradle runtime sẵn sàng, nếu distribution chưa cache |
-| **Gradle plugin resolution** | `pluginManagement { repositories { ... } }` trong `settings.gradle.kts`; đôi khi còn plugin ở buildscript classpath | Khi Gradle resolve plugin |
-| **Project dependency resolution** | `dependencyResolutionManagement.repositories` ở settings hoặc `repositories` trong project, tùy repositories mode | Khi classpath/configuration được resolve |
-| **Publishing/upload** | `publishing { repositories { ... } }` hoặc plugin publish riêng | Khi task upload/publish thực thi |
+| **Wrapper distribution** | `gradle/wrapper/gradle-wrapper.properties`, `distributionUrl`, Wrapper's network/JVM | Before the Gradle runtime is ready, if distribution is uncached |
+| **Gradle plugin resolution** | `pluginManagement { repositories { ... } }` in `settings.gradle.kts`; sometimes plugins on buildscript classpath | When Gradle resolves plugins |
+| **Project dependency resolution** | `dependencyResolutionManagement.repositories` in settings or project `repositories`, per repositories mode | When a classpath/configuration is resolved |
+| **Publishing/upload** | `publishing { repositories { ... } }` or dedicated publish plugin | When upload/publish tasks execute |
 
-Proxy và TLS hoạt động ở **lớp mạng/JVM**, có thể ảnh hưởng nhiều loại kết nối cùng lúc; còn **repository credentials và các repository blocks** thuộc từng loại hoạt động và không tự thay thế nhau.
+Proxies and TLS operate at the **network/JVM layer**, potentially affecting multiple connection types simultaneously; **repository credentials and repository blocks**, by contrast, belong to each specific operation and do not substitute for one another.
 
-## 3. Proxy trong Gradle là proxy của JVM
+## 3. Proxies in Gradle Are JVM Proxies
 
-Gradle chủ yếu dùng các **Java system properties** chuẩn để truy cập HTTP/HTTPS qua proxy. Đó không phải cùng thứ với `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` mà một số công cụ dòng lệnh (ví dụ `curl`) hoặc runtime khác đọc. Không thể giả định cứ cài proxy trên trình duyệt, hệ điều hành hoặc terminal là Gradle JVM tự làm giống hệt.
+Gradle primarily uses standard **Java system properties** for HTTP/HTTPS proxy access. These are not the same thing as `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` read by some command-line tools (like `curl`) or other runtimes. You cannot assume that configuring a proxy in your browser, OS, or terminal makes the Gradle JVM behave identically.
 
-Những khóa JVM tiêu biểu:
+Typical JVM keys:
 
-| Java system property | Vai trò |
+| Java system property | Role |
 | --- | --- |
-| `http.proxyHost` | Host proxy cho HTTP |
-| `http.proxyPort` | Cổng proxy HTTP |
-| `https.proxyHost` | Host proxy cho HTTPS |
-| `https.proxyPort` | Cổng proxy HTTPS |
-| `http.proxyUser` / `http.proxyPassword` | Credentials proxy cho HTTP trong môi trường hỗ trợ |
-| `https.proxyUser` / `https.proxyPassword` | Credentials proxy cho HTTPS trong môi trường hỗ trợ |
-| `http.nonProxyHosts` | Những host cần kết nối trực tiếp, bỏ qua proxy, dùng cho cả HTTP và HTTPS theo cấu hình Java/Gradle được tài liệu hóa |
-| `socksProxyHost` / `socksProxyPort` | SOCKS proxy nếu hạ tầng dùng cơ chế đó |
+| `http.proxyHost` | Proxy host for HTTP |
+| `http.proxyPort` | HTTP proxy port |
+| `https.proxyHost` | Proxy host for HTTPS |
+| `https.proxyPort` | HTTPS proxy port |
+| `http.proxyUser` / `http.proxyPassword` | HTTP proxy credentials in supported environments |
+| `https.proxyUser` / `https.proxyPassword` | HTTPS proxy credentials in supported environments |
+| `http.nonProxyHosts` | Hosts to connect to directly, bypassing proxy; used for both HTTP and HTTPS per documented Java/Gradle config |
+| `socksProxyHost` / `socksProxyPort` | SOCKS proxy if infrastructure uses that mechanism |
 
-**Bẫy phổ biến:** với HTTPS, Gradle vẫn dùng tên `http.nonProxyHosts` (không phải `https.nonProxyHosts`) cho danh sách bypass proxy. Các host trong danh sách thường được ngăn bởi dấu `|` và có thể dùng wildcard như `*.corp.example`.
+**Common pitfall:** even for HTTPS, Gradle uses the name `http.nonProxyHosts` (not `https.nonProxyHosts`) for the proxy bypass list. Hosts in the list are typically separated by `|` and can use wildcards such as `*.corp.example`.
 
-Không coi mọi proxy là một hộp giống nhau: forward proxy, reverse proxy, transparent TLS inspection proxy, SOCKS và corporate VPN có thể có hành vi khác nhau. Hỏi đội mạng **proxy host, port, loại xác thực, bypass domains, HTTPS inspection certificate và DNS path** thay vì đoán giá trị.
+Do not treat every proxy as identical: forward proxies, reverse proxies, transparent TLS inspection proxies, SOCKS, and corporate VPNs can behave differently. Ask your network team for the **proxy host, port, authentication method, bypass domains, HTTPS inspection certificate, and DNS path** rather than guessing values.
 
-## 4. Cấu hình proxy trong Gradle User Home
+## 4. Configuring Proxies in Gradle User Home
 
-Gradle hỗ trợ đặt Java system properties trong `gradle.properties` bằng tiền tố `systemProp.`. Đối với thông tin theo máy/người dùng, nên đặt tại **`GRADLE_USER_HOME/gradle.properties`**, nằm ngoài source repository.
+Gradle supports setting Java system properties in `gradle.properties` using the `systemProp.` prefix. For machine- or user-specific settings, place them in **`GRADLE_USER_HOME/gradle.properties`**, outside the source repository.
 
-### 4.1. Ví dụ cho mạng doanh nghiệp
+### 4.1. Corporate Network Example
 
-Giả sử đội hạ tầng cấp proxy tên `proxy.corp.example`, cổng `8080` và yêu cầu kết nối trực tiếp tới một số host nội bộ. Nội dung ví dụ **`GRADLE_USER_HOME/gradle.properties`**:
+Suppose infrastructure provides a proxy named `proxy.corp.example` on port `8080` and requires direct connections to certain internal hosts. Example **`GRADLE_USER_HOME/gradle.properties`**:
 
 ~~~properties
-# Day la vi du host/port, phai thay bang thong so duoc cap.
+# Example host/port; must be replaced with provided values.
 systemProp.http.proxyHost=proxy.corp.example
 systemProp.http.proxyPort=8080
 
 systemProp.https.proxyHost=proxy.corp.example
 systemProp.https.proxyPort=8080
 
-# Chu y: https cung dung http.nonProxyHosts.
+# Note: HTTPS also uses http.nonProxyHosts.
 systemProp.http.nonProxyHosts=localhost|127.*|*.corp.example
 ~~~
 
-`proxy.corp.example` là địa chỉ minh họa, không phải proxy tồn tại công khai. Chỉ sử dụng các giá trị thật do đội mạng cung cấp.
+`proxy.corp.example` is an illustrative placeholder, not a public working proxy. Only use real values supplied by your network team.
 
-Ý nghĩa:
+Meaning:
 
-- Gradle JVM dùng proxy đã khai báo cho HTTP/HTTPS khi giao thức và client mạng áp dụng các system properties đó.
-- Những host khớp `http.nonProxyHosts` có thể đi **trực tiếp**, nên phải có tuyến mạng/DNS thực sự cho đường trực tiếp. Nếu nội bộ vẫn phải qua proxy, đừng đưa hostname vào bypass list.
-- Host nội bộ kiểu `repo.corp.example` có thể dùng proxy hoặc bypass tùy kiến trúc, không có quy tắc “nội bộ là luôn bypass”.
+- The Gradle JVM uses the declared proxy for HTTP/HTTPS when the protocol and network client honor those system properties.
+- Hosts matching `http.nonProxyHosts` connect **directly**, so a real network/DNS route must exist for direct access. If internal hosts still must traverse the proxy, do not put their hostnames into the bypass list.
+- Internal hosts like `repo.corp.example` may use the proxy or bypass it depending on architecture; there is no rule that "internal always bypasses".
 
-**Không cần commit đoạn này** vào `gradle.properties` của project nếu proxy chỉ dành cho một văn phòng/CI. Đặt proxy cụ thể trong source có thể làm laptop ngoài mạng nội bộ không build được.
+**Do not commit this snippet** into the project's `gradle.properties` if the proxy only applies to one office or CI. Hardcoding an office proxy in source can prevent laptops outside the corporate network from building.
 
-### 4.2. Phân biệt ba vị trí tương tự nhau
+### 4.2. Distinguishing Three Similar-Looking Locations
 
 ~~~text
 project/
 ├── gradle.properties                 # Root project Gradle properties
-├── .gradle/                          # Project-local state, khong phai User Home
+├── .gradle/                          # Project-local state, NOT User Home
 └── gradle/wrapper/...
 
 <GRADLE_USER_HOME>/
@@ -127,64 +127,64 @@ project/
 └── wrapper/dists/
 ~~~
 
-Gradle User Home mặc định thường là `~/.gradle` (Linux/macOS) hoặc profile người dùng tương ứng trên Windows; có thể thay bằng `GRADLE_USER_HOME`. Trong multi-project build, Gradle chỉ xét `systemProp.*` trong **root project `gradle.properties`** khi đọc project properties; đặt `systemProp.https.proxyHost` trong `subproject/gradle.properties` không có hiệu lực như người dùng thường mong đợi. Dùng user-level properties hoặc root project file thích hợp.
+The default Gradle User Home is typically `~/.gradle` (Linux/macOS) or the corresponding user profile on Windows; it can be overridden with `GRADLE_USER_HOME`. In multi-project builds, Gradle only honors `systemProp.*` in the **root project `gradle.properties`** when reading project properties; putting `systemProp.https.proxyHost` in `subproject/gradle.properties` does not behave as users often expect. Use user-level properties or the root project file as appropriate.
 
-Nếu dùng file root được commit chỉ để mô tả môi trường build, **không đặt proxy password, username nhạy cảm hoặc private key** trong đó. Tránh chia sẻ nguyên User Home vì còn chứa cache và logs.
+If using a committed root file solely to describe the build environment, **never place proxy passwords, sensitive usernames, or private keys** inside it. Avoid sharing the entire User Home directly since it also stores caches and logs.
 
-### 4.3. Có cần cấu hình cả http và https?
+### 4.3. Do You Need to Configure Both HTTP and HTTPS?
 
-Nếu các endpoint đều là HTTPS, `https.proxyHost`/`https.proxyPort` là phần chính. Tuy nhiên có build hoặc redirect sử dụng HTTP; thiết lập cả hai theo thông số tổ chức giúp nhất quán. Không “sửa” TLS certificate lỗi bằng cách chuyển repository HTTPS sang HTTP; kết nối tới repository và artifact cần được bảo vệ.
+If endpoints are all HTTPS, `https.proxyHost`/`https.proxyPort` is the main part. However, some builds or redirects may use HTTP; setting both per organizational specs ensures consistency. Never "fix" a TLS certificate error by switching an HTTPS repository to HTTP; connections to repositories and artifacts must stay protected.
 
-Proxy server dùng địa chỉ `proxy.corp.example:8080` không nhất thiết là một HTTPS server; đó thường là địa chỉ HTTP proxy thực hiện **CONNECT** để tạo đường hầm tới host HTTPS. Đừng tự chuyển host thành URL hay thêm `https://` vào giá trị `https.proxyHost`, vì thuộc tính này thường mong **hostname**, không phải URL hoàn chỉnh.
+A proxy server at `proxy.corp.example:8080` is not necessarily an HTTPS server itself; it is usually an HTTP proxy performing **CONNECT** tunneling to the HTTPS host. Do not turn the host into a URL or prepend `https://` to `https.proxyHost`, as the property generally expects a **hostname**, not a full URL.
 
-## 5. Proxy authentication khác repository authentication
+## 5. Proxy Authentication Differs from Repository Authentication
 
-Một request qua proxy có thể trải qua **hai lớp xác thực riêng**:
+A request going through a proxy may pass **two separate authentication layers**:
 
 ~~~text
 Gradle client
    |
-   |  Proxy-Authorization (neu proxy yeu cau)
+   |  Proxy-Authorization (if required by proxy)
    v
 Forward proxy
    |
-   |  Authorization (neu repository yeu cau)
+   |  Authorization (if required by repository)
    v
 Maven repository
 ~~~
 
-Các response thường giúp nhận diện:
+Responses that help identify which layer responded:
 
-| Mã | Phía có thể trả về | Ý nghĩa phổ biến |
+| Code | Likely Responder | Common Meaning |
 | --- | --- | --- |
-| **407 Proxy Authentication Required** | Proxy | Thiếu/sai thông tin đăng nhập proxy hoặc scheme không hợp lệ |
-| **401 Unauthorized** | Repository/origin server | Thiếu/sai credentials của repository, hoặc cơ chế auth không đúng |
-| **403 Forbidden** | Repository/gateway/ACL | Đã đi tới nơi nào đó nhưng không được phép truy cập; đôi khi là policy chặn |
-| **404 Not Found** | Repository/mirror | Sai đường dẫn artifact/plugin, chưa tồn tại, hoặc hệ thống che resource không có quyền |
-| **429 Too Many Requests** | Gateway/server | Bị rate limit; cần backoff theo chính sách |
-| **502/503/504** | Gateway/proxy/origin | Lỗi upstream, bảo trì hoặc timeout gateway |
+| **407 Proxy Authentication Required** | Proxy | Missing/wrong proxy credentials or invalid auth scheme |
+| **401 Unauthorized** | Repository/origin server | Missing/wrong repository credentials, or wrong auth scheme |
+| **403 Forbidden** | Repository/gateway/ACL | Reached a server but access is denied; sometimes a policy block |
+| **404 Not Found** | Repository/mirror | Wrong artifact/plugin path, missing item, or system hides unauthorized resources |
+| **429 Too Many Requests** | Gateway/server | Rate limited; apply policy-compliant backoff |
+| **502/503/504** | Gateway/proxy/origin | Upstream error, maintenance, or gateway timeout |
 
-Không suy từ HTTP status một cách tuyệt đối: proxy doanh nghiệp hoặc repository manager có thể chuyển đổi/che lỗi. Dựa vào response headers an toàn, URL đích, tài liệu hệ thống và server logs của người có quyền.
+Do not infer blindly from HTTP status codes alone: corporate proxies or repository managers may rewrite or mask errors. Rely on sanitized response headers, target URLs, system docs, and server logs accessible to authorized staff.
 
-### 5.1. Proxy credentials
+### 5.1. Proxy Credentials
 
-Gradle Networking Guide có các Java system properties như:
+The Gradle Networking Guide documents Java system properties such as:
 
 ~~~properties
-# Duong dan: GRADLE_USER_HOME/gradle.properties
+# Path: GRADLE_USER_HOME/gradle.properties
 systemProp.https.proxyHost=proxy.corp.example
 systemProp.https.proxyPort=8080
-# Neu proxy bat buoc dang nhap, cung cap cac keys sau
-# tu cau hinh user/secret store duoc quan ly:
+# If the proxy requires login, supply these keys
+# from managed user/secret storage:
 # systemProp.https.proxyUser
 # systemProp.https.proxyPassword
 ~~~
 
-Đây là **chỉ dẫn tên khóa**, không phải một file đầy đủ với credentials. Không ghi mật khẩu thật trong ví dụ, tài liệu, source hoặc screenshot. Nếu buộc lưu credentials trong user-level properties, bảo vệ quyền đọc file, phân quyền tối thiểu và áp dụng chính sách xoay vòng. Một số proxy dùng NTLM/SSO/Kerberos hoặc policy riêng, không giải quyết được chỉ bằng username/password thông thường; cần cấu hình được đội mạng hỗ trợ.
+This is a **key-name reference**, not a complete file with credentials. Never write real passwords in examples, docs, source, or screenshots. If credentials must live in user-level properties, protect file read permissions, apply least privilege, and rotate them regularly. Some proxies use NTLM/SSO/Kerberos or custom policies that plain username/password cannot satisfy; consult your network team for supported configuration.
 
-### 5.2. Repository credentials
+### 5.2. Repository Credentials
 
-Với Maven repository riêng, nên dùng Gradle Credentials API, không tự ghép token vào URL:
+For private Maven repositories, use Gradle's Credentials API rather than embedding tokens in URLs:
 
 ~~~kotlin
 import org.gradle.api.credentials.PasswordCredentials
@@ -198,17 +198,17 @@ repositories {
 }
 ~~~
 
-Đây là **snippet cho `build.gradle.kts`**, yêu cầu Maven endpoint thật và có quyền truy cập. Gradle lookup project properties theo repository identity như `corpReleasesUsername` và `corpReleasesPassword`; các giá trị thực tế có thể cấp từ user-level `gradle.properties` hoặc biến môi trường `ORG_GRADLE_PROJECT_corpReleasesUsername`/`ORG_GRADLE_PROJECT_corpReleasesPassword` trong CI.
+This is a **snippet for `build.gradle.kts`**, requiring a real Maven endpoint and access rights. Gradle looks up project properties by repository identity such as `corpReleasesUsername` and `corpReleasesPassword`; real values can be supplied from user-level `gradle.properties` or `ORG_GRADLE_PROJECT_corpReleasesUsername`/`ORG_GRADLE_PROJECT_corpReleasesPassword` environment variables in CI.
 
-**`https.proxyUser`/`https.proxyPassword` không thay thế `corpReleasesUsername`/`corpReleasesPassword`.** Nếu mạng trả 407, kiểm tra proxy; nếu repository trả 401/403, kiểm tra repository credentials và quyền.
+**`https.proxyUser`/`https.proxyPassword` do not replace `corpReleasesUsername`/`corpReleasesPassword`.** If the network returns 407, check the proxy; if the repository returns 401/403, check repository credentials and permissions.
 
-Không bật chế độ log cả HTTP headers để thử “xem mật khẩu đã truyền chưa”. Một giá trị bảo mật xuất hiện trong log là một sự cố cần xử lý, không phải thành công chẩn đoán.
+Never turn on full HTTP header logging just to "see if the password was sent". A secret appearing in logs is a security incident to remediate, not a diagnostic success.
 
-## 6. Repository ở đâu: pluginManagement và dependencyResolutionManagement
+## 6. Where Are Repositories Declared: `pluginManagement` and `dependencyResolutionManagement`
 
-Một cấu hình proxy chính xác cũng không cứu được một build tìm **sai repository**.
+Even a flawless proxy config cannot rescue a build looking in the **wrong repository**.
 
-Gradle tách plugin repositories khỏi dependency repositories. Trong multi-project build hoặc dự án muốn quản lý tập trung, có thể cấu hình **`settings.gradle.kts`**:
+Gradle separates plugin repositories from dependency repositories. In multi-project builds or centralized setups, configure **`settings.gradle.kts`**:
 
 ~~~kotlin
 pluginManagement {
@@ -228,42 +228,42 @@ dependencyResolutionManagement {
 rootProject.name = "repository-network-demo"
 ~~~
 
-- `pluginManagement.repositories` là nơi resolve các plugin được khai báo trong `plugins { ... }`, đặc biệt plugin bên ngoài Gradle.
-- `dependencyResolutionManagement.repositories` là nơi lấy **application/library dependencies** của project theo cơ chế tập trung.
-- `RepositoriesMode.FAIL_ON_PROJECT_REPOS` cấm project tự thêm repository ngoài tập trung. Khi dùng nó, đừng thêm lại `repositories { mavenCentral() }` trong `build.gradle.kts`; Gradle có thể báo lỗi do chế độ repository policy, **không phải lỗi mạng**.
-- Nếu dự án dùng chế độ khác như `PREFER_PROJECT` hoặc `PREFER_SETTINGS`, precedence của repositories thay đổi, cần đọc cấu hình thực tế.
+- `pluginManagement.repositories` is where plugins declared in `plugins { ... }` are resolved, especially external plugins.
+- `dependencyResolutionManagement.repositories` is where **application/library dependencies** are centrally fetched.
+- `RepositoriesMode.FAIL_ON_PROJECT_REPOS` forbids projects from adding repositories outside centralized settings. When using it, do not add `repositories { mavenCentral() }` again in `build.gradle.kts`; Gradle will fail due to repository policy, **not a network error**.
+- If a project uses `PREFER_PROJECT` or `PREFER_SETTINGS`, repository precedence changes; check the actual settings file.
 
-Các phần tử `java` và `application` thuộc các plugin Gradle tích hợp sẵn, không cần Gradle Plugin Portal để tải plugin binary riêng. Ngược lại, plugin bên thứ ba có thể yêu cầu repository và plugin marker khác với dependency Maven thông thường.
+`java` and `application` are built-in Gradle core plugins and do not need the Gradle Plugin Portal to download separate plugin binaries. Third-party plugins, by contrast, require plugin repositories and plugin markers distinct from regular Maven dependencies.
 
-### 6.1. Phân biệt URL của plugin và module
+### 6.1. Distinguishing Plugin URLs from Module URLs
 
-Một thông báo kiểu:
+A message such as:
 
 ~~~text
 Plugin [id: 'some.plugin', version: 'x.y'] was not found
 ~~~
 
-không nhất thiết là lỗi proxy. Có thể plugin ID/version sai, plugin marker không nằm trong repository khai báo hoặc repository nội bộ chưa mirror plugin portal. Nếu lỗi là:
+is not necessarily a proxy failure. The plugin ID/version might be wrong, the plugin marker might be missing from declared repositories, or an internal repository might not mirror the Plugin Portal. If the error is:
 
 ~~~text
 Could not resolve org.example:library:1.0
 ~~~
 
-hãy kiểm tra classpath configuration, `repositories` cho project và repository thực sự có module/version đó. Nếu lỗi ở task `publish`, nơi nhận upload là **publishing repository**, không phải tự động là repository dùng để download.
+check the classpath configuration, project `repositories`, and whether the repository actually holds that module/version. If the error happens in the `publish` task, the upload target is the **publishing repository**, not automatically the download repository.
 
-**Đừng thay `pluginManagement` bằng `repositories` của project hoặc ngược lại** khi khoanh vùng lỗi.
+**Never swap `pluginManagement` with project `repositories` or vice versa** when isolating failures.
 
-## 7. TLS là gì và proxy ảnh hưởng HTTPS thế nào?
+## 7. What Is TLS and How Do Proxies Affect HTTPS?
 
-TLS (Transport Layer Security) giúp mã hóa kết nối và xác thực danh tính server qua chứng chỉ số. Với HTTPS, JVM cần kiểm tra ít nhất các khía cạnh:
+TLS (Transport Layer Security) encrypts connections and verifies server identity via digital certificates. For HTTPS, the JVM checks at least these aspects:
 
-- Chuỗi chứng chỉ có đi tới một **CA được tin cậy** không?
-- Hostname trong URL có khớp **SAN (Subject Alternative Name)** của certificate không?
-- Chứng chỉ có còn hiệu lực, đúng mục đích, và được server gửi cùng intermediate chain phù hợp không?
-- Client và server (hoặc TLS inspection appliance) có hỗ trợ chung TLS protocol/cipher suite không?
-- Kết nối qua proxy có thiết lập CONNECT/tunnel hoặc TLS interception đúng theo chính sách không?
+- Does the certificate chain trace back to a **trusted CA**?
+- Does the hostname in the URL match the certificate's **SAN (Subject Alternative Name)**?
+- Is the certificate still valid, issued for the right purpose, and accompanied by the proper intermediate chain?
+- Do client and server (or TLS inspection appliance) share a supported TLS protocol/cipher suite?
+- Does the proxy connection establish a CONNECT/tunnel or TLS interception in line with policy?
 
-**HTTPS qua forward proxy thông thường:**
+**HTTPS through a standard forward proxy:**
 
 ~~~text
 JVM (Gradle)
@@ -274,25 +274,25 @@ Forward proxy
    |
    | TCP tunnel
    v
-TLS handshake voi repo.maven.apache.org
+TLS handshake with repo.maven.apache.org
    |
    v
 Maven Central
 ~~~
 
-Nếu tổ chức dùng **TLS inspection**, proxy có thể chấm dứt TLS rồi cấp một certificate cho hostname repository được ký bởi **CA nội bộ**. Lúc này trình duyệt có thể truy cập thành công vì tin CA nội bộ trong OS/browser trust store, trong khi JDK của Gradle chưa tin CA đó. Kết quả: `SSLHandshakeException` hoặc `PKIX path building failed`.
+If an organization performs **TLS inspection**, the proxy may terminate TLS and issue a certificate for the repository hostname signed by an **internal CA**. In that case, browsers may succeed because they trust the internal CA in the OS/browser trust store, whereas Gradle's JDK does not yet trust that CA. Result: `SSLHandshakeException` or `PKIX path building failed`.
 
-**Không chữa bằng “trust all certificates”.** Việc tắt hostname verification, sửa mã để bỏ qua `X509TrustManager` hay đổi URL sang HTTP làm mất xác thực endpoint, tạo nguy cơ man-in-the-middle và artifact bị thay đổi.
+**Never fix this with "trust all certificates".** Disabling hostname verification, installing a custom no-op `X509TrustManager`, or downgrading URLs to HTTP eliminates endpoint verification, opening the build to man-in-the-middle attacks and artifact tampering.
 
-## 8. JDK truststore: khi nào cần và cách cấu hình an toàn
+## 8. JDK Truststore: When Needed and How to Configure Safely
 
-Java có cơ chế **truststore** để chứa những CA/certificates được tin cậy cho TLS. Nhiều JDK sử dụng truststore mặc định `cacerts`, nhưng vị trí, nội dung và sự tích hợp với certificate store hệ điều hành khác nhau theo vendor/JDK/thiết lập.
+Java uses a **truststore** to hold CAs/certificates trusted for TLS. Many JDKs use the default `cacerts` truststore, though exact paths, contents, and OS trust store integration vary by vendor/JDK/setup.
 
-Nếu repository dùng certificate công khai hợp lệ, thông thường JDK đủ mới đã có CA phù hợp. Khi dùng CA nội bộ hoặc TLS inspection, cần đội bảo mật cung cấp **certificate CA chính thống** và xác nhận đường tin cậy. Không import bất cứ certificate nào lấy từ một trang lỗi không xác thực, và không tự chấp nhận certificate không rõ nguồn.
+If a repository uses a valid public certificate, a sufficiently recent JDK normally already trusts its CA. When using an internal CA or TLS inspection, obtain the **official CA certificate** from your security team and verify its trust path. Never import random certificates scraped from an untrusted error page, and never blindly accept certificates of unknown origin.
 
-### 8.1. Ưu tiên truststore riêng thay vì sửa cacerts toàn hệ thống
+### 8.1. Prefer a Dedicated Truststore Over Modifying System-Wide `cacerts`
 
-Giả sử đội an ninh cấp một file PEM `corp-root-ca.pem` đã được xác minh qua kênh đáng tin cậy. Dùng JDK keytool để **tạo một truststore riêng**:
+Suppose security provides a verified PEM file `corp-root-ca.pem` via a trusted channel. Use JDK `keytool` to **create a dedicated truststore**:
 
 ~~~bash
 keytool -importcert \
@@ -302,104 +302,104 @@ keytool -importcert \
   -storetype PKCS12
 ~~~
 
-Trên PowerShell có thể dùng một dòng:
+On PowerShell, run as a single line:
 
 ~~~powershell
 keytool -importcert -alias corp-root-ca -file corp-root-ca.pem -keystore gradle-truststore.p12 -storetype PKCS12
 ~~~
 
-Lệnh sẽ yêu cầu thao tác xác nhận và/hoặc mật khẩu qua prompt tùy JDK/tình trạng keystore. Hãy đối chiếu fingerprint certificate với thông tin do đội bảo mật cung cấp **trước khi chọn tin cậy**. Không đưa private key vào truststore chỉ để kiểm tra server. Truststore chứa các public certificates; mật khẩu truststore và quyền đọc file vẫn cần bảo vệ theo chính sách.
+The command will prompt for confirmation and/or a password depending on the JDK and keystore state. Verify the certificate fingerprint against what your security team provided **before trusting it**. Never put private keys into a truststore meant solely for server verification. Truststores contain public certificates; store passwords and file read permissions must still follow security policy.
 
-Có thể xem certificate đã import:
+You can inspect the imported certificate:
 
 ~~~bash
 keytool -list -v -keystore gradle-truststore.p12 -storetype PKCS12 -alias corp-root-ca
 ~~~
 
-Đây là lệnh kiểm tra **local**, không gửi file certificate lên mạng.
+This is a **local** inspection command and sends nothing over the network.
 
-### 8.2. Chỉ định truststore cho JVM mà Gradle dùng
+### 8.2. Pointing Gradle's JVM to the Truststore
 
-Khi đã có đường dẫn truststore tuyệt đối hợp lệ, cách cấu hình có thể là Java system properties trong **`GRADLE_USER_HOME/gradle.properties`**:
+Once you have a valid absolute path to the truststore, configure it via Java system properties in **`GRADLE_USER_HOME/gradle.properties`**:
 
 ~~~properties
-# Vi du tren Linux/macOS; phai dung duong dan local da ton tai.
+# Linux/macOS example; must point to an existing local path.
 systemProp.javax.net.ssl.trustStore=/home/developer/security/gradle-truststore.p12
 systemProp.javax.net.ssl.trustStoreType=PKCS12
 ~~~
 
-Đây là **ví dụ định dạng**: nếu môi trường yêu cầu password, phải cấp/kiểm soát nó theo hướng dẫn JDK và chính sách nội bộ; tránh đưa password vào command line hoặc file được commit. Nếu set `javax.net.ssl.trustStore` trỏ tới file không tồn tại hoặc sai type, hành vi tin cậy TLS có thể trở nên lỗi hơn trước.
+This is a **format example**: if the environment requires a password, supply/protect it per JDK guidelines and internal policy; avoid putting passwords on the command line or in committed files. Setting `javax.net.ssl.trustStore` to a missing file or wrong store type can break TLS trust even worse than before.
 
-Một cách khác là cấu hình JVM arguments cho **Gradle Daemon**, ví dụ thuộc tính `org.gradle.jvmargs` trong user-level properties:
+Alternatively, configure JVM arguments for the **Gradle Daemon** via `org.gradle.jvmargs` in user-level properties:
 
 ~~~properties
-# Vi du: can phoi hop voi nhung JVM args khac cua du an.
+# Example: must be merged with the project's existing JVM args.
 org.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8 -Djavax.net.ssl.trustStore=/home/developer/security/gradle-truststore.p12 -Djavax.net.ssl.trustStoreType=PKCS12
 ~~~
 
-**Lưu ý:** việc đặt lại `org.gradle.jvmargs` có thể thay đổi các JVM arguments khác đang có; phải kết hợp với cấu hình hiện hữu. Không ghi password trực tiếp vào command-line visible hoặc commit properties có chứa credentials. Nếu có yêu cầu dùng truststore password, cân nhắc cơ chế cấp bảo mật do tổ chức quản lý.
+**Note:** overriding `org.gradle.jvmargs` can replace other existing JVM arguments; merge it carefully with existing settings. Never put passwords in visible command-line arguments or commit credential-bearing properties. If a truststore password is required, use an organizationally managed secret mechanism.
 
-Trên Windows, có thể dùng đường dẫn dạng forward slash khi JDK/đường dẫn cho phép, chẳng hạn `C:/secure/gradle-truststore.p12`, để giảm sai escape trong file `.properties`. Không dùng literal `C:\some\path` mà không hiểu quy tắc escape của Java properties.
+On Windows, you can use forward slashes where supported by the JDK/path, such as `C:/secure/gradle-truststore.p12`, to avoid escaping pitfalls in `.properties` files. Do not write literal `C:\some\path` without accounting for Java properties escaping rules.
 
-### 8.3. JDK chạy Gradle khác Java toolchain dùng biên dịch
+### 8.3. The JDK Running Gradle Differs from the Java Toolchain Used to Compile
 
-Lỗi TLS download dependency xảy ra trong **JVM của Gradle/Daemon và thư viện network liên quan**. Nó không được chữa bằng cách chỉ đổi `java.toolchain.languageVersion` của task `JavaCompile`.
+TLS errors while downloading dependencies occur in **the Gradle/Daemon JVM and its networking stack**. They are not fixed by changing `java.toolchain.languageVersion` on `JavaCompile`.
 
-Kiểm tra:
+Check:
 
 ~~~bash
 ./gradlew --version
 ~~~
 
-Lệnh thường in thông tin Gradle và JVM. Tuy nhiên, môi trường hiện đại còn có Daemon JVM criteria hoặc `org.gradle.java.home`, khiến launcher và daemon dùng JDK khác nhau. Hãy xác minh JDK thực sự chạy tác vụ liên quan; đừng chỉ nhìn giá trị `JAVA_HOME` hoặc JDK mà IDE dùng để compile Java.
+This command usually prints the Gradle and JVM versions. However, modern environments also have Daemon JVM criteria or `org.gradle.java.home`, meaning the launcher and daemon can use different JDKs. Verify which JDK actually runs the relevant task; do not look solely at `JAVA_HOME` or the JDK your IDE uses to compile Java.
 
-Sau khi thay đổi truststore, proxy hoặc daemon JVM settings, nếu cần có thể dừng daemon theo cách có kiểm soát để những phiên build sau sử dụng cấu hình mới:
+After updating truststore, proxy, or daemon JVM settings, stop the daemon in a controlled way if needed so subsequent builds pick up the new configuration:
 
 ~~~bash
 ./gradlew --stop
 ./gradlew --version
 ~~~
 
-`--stop` chỉ yêu cầu dừng các daemon Gradle phù hợp; không xóa source, không xóa cache. Tránh chạy khi có build quan trọng đang dùng các daemon đó.
+`--stop` merely stops matching Gradle daemons; it does not delete source or caches. Avoid running it while another critical build is actively using those daemons.
 
-## 9. Các lỗi SSLHandshakeException và PKIX thường gặp
+## 9. Common `SSLHandshakeException` and PKIX Errors
 
-| Dấu hiệu trong exception | Giả thuyết chính | Cách kiểm tra hợp lý |
+| Exception Symptom | Primary Hypothesis | Reasonable Check |
 | --- | --- | --- |
-| `PKIX path building failed` | Không tìm được trust anchor phù hợp, thiếu CA hoặc intermediate, TLS inspection | Kiểm tra chain thực và truststore của đúng JDK |
-| `unable to find valid certification path to requested target` | JVM không dựng được certificate chain đáng tin | Xác minh CA nguồn chính thống, intermediate, môi trường proxy |
-| `No subject alternative names matching ...` | URL hostname không khớp certificate SAN | Kiểm tra hostname, reverse proxy và certificate phía server |
-| `certificate expired` / `NotAfter` | Certificate hết hạn hoặc giờ hệ thống sai | Kiểm tra thời gian máy và hạn cert, liên hệ admin |
-| `Received fatal alert: handshake_failure` | Protocol/cipher/client certificate/SNI/inspection incompatibility | So sánh JDK, TLS versions và policy server/proxy |
-| `protocol_version` | Client/server không có phiên bản TLS chung | Nâng cấp JDK/Gradle phù hợp; sửa cấu hình server, không bật TLS cũ nguy hiểm |
-| `Connection reset` ngay lúc handshake | Proxy/firewall đóng kết nối hoặc server/network issue | Kiểm tra CONNECT, proxy logs, TCP path, chính sách TLS |
-| `Remote host terminated the handshake` | Server/proxy đóng handshake | Xem nguyên nhân gốc ở proxy/JVM/server trước khi thay đổi code |
+| `PKIX path building failed` | Missing trust anchor, missing root or intermediate CA, TLS inspection | Check actual chain and the truststore of the exact JDK |
+| `unable to find valid certification path to requested target` | JVM cannot build a trusted certificate chain | Verify official CA source, intermediates, proxy environment |
+| `No subject alternative names matching ...` | URL hostname does not match certificate SAN | Check hostname, reverse proxy, and server certificate |
+| `certificate expired` / `NotAfter` | Expired certificate or wrong system clock | Check machine time and cert expiration; contact admin |
+| `Received fatal alert: handshake_failure` | Protocol/cipher/client cert/SNI/inspection mismatch | Compare JDK, TLS versions, and server/proxy policies |
+| `protocol_version` | Client and server share no common TLS version | Upgrade JDK/Gradle appropriately; fix server rather than enabling dangerous legacy TLS |
+| `Connection reset` during handshake | Proxy/firewall closed connection or server/network issue | Check CONNECT, proxy logs, TCP path, TLS policy |
+| `Remote host terminated the handshake` | Server/proxy closed handshake | Find root cause in proxy/JVM/server before changing code |
 
-Nếu trình duyệt truy cập được nhưng Gradle thất bại, cần so sánh **cùng hostname, cùng proxy route, cùng CA, cùng account và cùng JDK**. Trình duyệt và Gradle không nhất thiết có trust store hoặc proxy settings giống nhau.
+If a browser reaches the repository while Gradle fails, compare **the same hostname, proxy route, CA, account, and JDK**. Browsers and Gradle do not automatically share trust stores or proxy settings.
 
-### 9.1. Có nên cưỡng ép TLS version?
+### 9.1. Should You Force a TLS Version?
 
-JDK và Gradle có các cách cấu hình phiên bản TLS, ví dụ Java property `https.protocols`, nhưng **không nên đặt một giá trị cố định vô cớ**. JDK 17+ thường hỗ trợ các phiên bản hiện đại theo policy. Nếu server cũ chỉ hỗ trợ protocol không an toàn, nên nâng cấp hoặc sửa server theo hướng dẫn bảo mật, thay vì hạ khả năng bảo vệ của mọi dependency download.
+JDK and Gradle have options for TLS versions, such as the Java property `https.protocols`, yet **you should not hardcode a fixed value arbitrarily**. JDK 17+ supports modern protocols per policy. If an old server only supports insecure protocols, upgrade or fix the server per security guidance rather than weakening protection for all dependency downloads.
 
-Trong môi trường yêu cầu TLS interception, phải có CA nội bộ được phê duyệt, certificate chain đúng và hostname validation còn hiệu lực.
+In environments requiring TLS interception, ensure an approved internal CA, complete certificate chain, and active hostname validation.
 
-## 10. Quy trình chẩn đoán 7 bước theo thứ tự
+## 10. Seven-Step Ordered Diagnostic Workflow
 
-### Bước 1 — Xác định chính xác pha và hostname đang lỗi
+### Step 1 — Identify the Exact Failing Phase and Hostname
 
-Đọc lỗi sau khi đã **lọc dữ liệu nhạy cảm**. Ghi riêng:
+Read the error after **sanitizing sensitive data**. Note separately:
 
-- Lệnh đang chạy: `./gradlew --version`, `help`, `compileJava`, `test`, `publish`?
-- Hostname: Gradle distribution, Plugin Portal, Maven Central, repository nội bộ hay publishing server?
-- Hoạt động: wrapper download, plugin resolution, dependency resolution, upload?
-- Exception sâu nhất / HTTP status: `UnknownHostException`, `ConnectException`, `SSLHandshakeException`, 407, 401, 404...?
-- Lỗi chỉ xảy ra ở CI hay cả laptop? Có liên quan VPN/proxy khác không?
+- Command run: `./gradlew --version`, `help`, `compileJava`, `test`, `publish`?
+- Hostname: Gradle distribution, Plugin Portal, Maven Central, internal repo, or publishing server?
+- Activity: wrapper download, plugin resolution, dependency resolution, upload?
+- Deepest exception / HTTP status: `UnknownHostException`, `ConnectException`, `SSLHandshakeException`, 407, 401, 404...?
+- Does it fail only in CI or also on a laptop? Are different VPNs/proxies involved?
 
-Tối thiểu hóa thông tin chia sẻ: không gửi Authorization header, proxy password, URL có token, private key hoặc full environment dump lên ticket.
+Minimize shared information: never paste Authorization headers, proxy passwords, tokenized URLs, private keys, or full environment dumps into tickets.
 
-### Bước 2 — Phân biệt lỗi Wrapper với lỗi Gradle runtime
+### Step 2 — Distinguish Wrapper Errors from Gradle Runtime Errors
 
-Nếu chưa tải được Gradle distribution, có thể thấy:
+If Gradle cannot download the distribution yet, you may see:
 
 ~~~text
 Downloading https://services.gradle.org/distributions/gradle-...-bin.zip
@@ -407,21 +407,21 @@ Downloading https://services.gradle.org/distributions/gradle-...-bin.zip
 java.net.SocketTimeoutException
 ~~~
 
-Lúc này build script và project repositories **chưa chạy**. Kiểm tra `distributionUrl` trong `gradle/wrapper/gradle-wrapper.properties`, proxy/trust của JVM khởi động Wrapper, quyền kết nối tới distribution host hoặc mirror do tổ chức quản lý.
+At this point, build scripts and project repositories **have not executed**. Check `distributionUrl` in `gradle/wrapper/gradle-wrapper.properties`, proxy/trust for the Wrapper's launching JVM, network access to the distribution host, or an organization-managed mirror.
 
-`gradle-wrapper.properties` chủ yếu xác định distribution/version, không phải nơi đúng để lưu proxy password. Tránh gắn credentials vào `distributionUrl` vì file này thường được commit. Với private distribution server, Gradle Wrapper có cơ chế riêng cho credentials, kể cả các property giới hạn theo hostname; tham khảo tài liệu chính thức trước khi dùng.
+`gradle-wrapper.properties` primarily specifies the distribution/version, not a place to store proxy passwords. Avoid putting credentials inside `distributionUrl` since this file is usually committed. For private distribution servers, the Gradle Wrapper has dedicated credential mechanisms, including properties scoped by hostname; consult official docs before using them.
 
-Nếu `./gradlew --version` thành công nhưng `./gradlew compileJava` thất bại khi tải module, Wrapper đã vượt qua bước đầu; chuyển sang dependency repositories.
+If `./gradlew --version` succeeds while `./gradlew compileJava` fails downloading a module, the Wrapper succeeded; investigate dependency repositories next.
 
-### Bước 3 — Kiểm tra DNS và TCP từ chính máy/CI runner
+### Step 3 — Test DNS and TCP from the Exact Machine / CI Runner
 
-Linux/macOS (các lệnh tùy hệ điều hành và gói cài):
+Linux/macOS (commands depend on OS and installed packages):
 
 ~~~bash
-# Hoi DNS (khong can password).
+# Query DNS (no password needed).
 nslookup repo.maven.apache.org
 
-# Kiem tra HTTP/TLS endpoint o muc khac voi Gradle.
+# Check HTTP/TLS endpoint outside Gradle.
 curl -I https://repo.maven.apache.org/maven2/
 ~~~
 
@@ -433,92 +433,92 @@ Test-NetConnection repo.maven.apache.org -Port 443
 curl.exe -I https://repo.maven.apache.org/maven2/
 ~~~
 
-**Cách hiểu đúng:**
+**Proper interpretation:**
 
-- `Resolve-DnsName` hoặc `nslookup` thành công chỉ xác nhận một góc của DNS, chưa đảm bảo endpoint kết nối được qua proxy.
-- `Test-NetConnection` tới repository là **kết nối trực tiếp**; trên mạng buộc qua proxy, kiểm tra trực tiếp có thể thất bại hoàn toàn bình thường.
-- `curl` có thể tự đọc `HTTPS_PROXY`/`NO_PROXY` hoặc hệ thống CA khác với JVM. Thành công ở `curl` **không chứng minh** Gradle cũng dùng đúng proxy hoặc tin cùng CA.
-- HTTP HEAD `-I` có thể bị repository chặn (405/403) dù GET cho artifact hợp lệ. Dựa vào DNS/TLS/status và chính sách endpoint, không coi mọi non-200 là lỗi Gradle.
+- `Resolve-DnsName` or `nslookup` succeeding confirms only one aspect of DNS; it does not guarantee connectivity through a proxy.
+- `Test-NetConnection` to a repository tests a **direct connection**; on networks forcing all traffic through a proxy, direct connection failures are completely normal.
+- `curl` may read `HTTPS_PROXY`/`NO_PROXY` or a different OS CA store than the JVM. `curl` succeeding **does not prove** Gradle uses the same proxy or trusts the same CA.
+- HTTP HEAD `-I` may be rejected by repositories (405/403) even when GET for valid artifacts works. Interpret DNS/TLS/status per endpoint policy rather than treating every non-200 as a Gradle failure.
 
-Không dùng `curl -v` hoặc dump HTTP headers trên CI log chứa credentials nếu chưa có phương án redaction.
+Never run `curl -v` or dump HTTP headers into CI logs containing credentials without redaction.
 
-### Bước 4 — Kiểm tra proxy host/port và bypass
+### Step 4 — Verify Proxy Host/Port and Bypass List
 
-Đối chiếu với đội mạng:
+Verify with the network team:
 
-- `https.proxyHost`/`https.proxyPort` chính xác và reachable?
-- Proxy có yêu cầu xác thực? Có dùng NTLM/SSO mà Java properties thông thường chưa đủ?
-- `http.nonProxyHosts` có vô tình bypass hostname cần đi proxy không?
-- Máy dev đi qua VPN, còn CI runner đi một subnet khác?
-- Có HTTPS inspection làm thay certificate chain không?
+- Are `https.proxyHost`/`https.proxyPort` accurate and reachable?
+- Does the proxy require authentication? Does it use NTLM/SSO where plain Java properties fall short?
+- Does `http.nonProxyHosts` accidentally bypass a hostname that must traverse the proxy?
+- Is the dev laptop on a VPN while the CI runner sits in another subnet?
+- Is HTTPS inspection altering the certificate chain?
 
-Có thể kiểm tra **kết nối tới proxy host/port** thay vì chỉ thử repository:
+You can test **connectivity to the proxy host/port** instead of only probing the repository:
 
 ~~~powershell
 Test-NetConnection proxy.corp.example -Port 8080
 ~~~
 
-Đây là lệnh minh họa, thay hostname bằng proxy thực tế. Kết nối TCP thành công chỉ cho biết cổng reachable, không chứng minh proxy đã cho phép CONNECT đến repository hay đã xác thực thành công.
+This is an illustrative command; substitute your actual proxy hostname. A successful TCP check shows only that the port is reachable, not that the proxy permits CONNECT to the repository or accepts your authentication.
 
-### Bước 5 — Phân biệt TLS và authentication
+### Step 5 — Separate TLS from Authentication
 
-- `407`: làm việc với proxy credentials/policy, không thay Maven dependency version.
-- `401` hoặc `403` từ origin repository: kiểm tra repo credentials, token quyền, path, HTTPS policy.
-- `PKIX`: kiểm tra đúng JDK truststore, chain CA, TLS inspection. Không chuyển sang HTTP.
+- `407`: investigate proxy credentials/policy; do not change Maven dependency versions.
+- `401` or `403` from origin repository: check repo credentials, token permissions, path, HTTPS policy.
+- `PKIX`: check the right JDK truststore, CA chain, TLS inspection. Do not switch to HTTP.
 - `UnknownHostException`: DNS, VPN, proxy bypass/hostname.
-- `Connect timed out` / `Read timed out`: đường mạng, firewall, server load, proxy, timeout, DNS path.
-- `404`: kiểm tra tọa độ artifact, plugin ID/version và repository URL/context path, chưa đủ kết luận có lỗi network.
+- `Connect timed out` / `Read timed out`: network path, firewall, server load, proxy, timeout, DNS path.
+- `404`: check artifact coordinates, plugin ID/version, and repository URL/context path before assuming a network error.
 
-Chỉ khi đã biết lỗi thuộc loại nào mới thay đổi cấu hình; không thay đồng thời proxy, JDK, repositories và credentials vì sẽ mất khả năng xác định nguyên nhân.
+Change configuration only once you know which category the failure belongs to; never simultaneously alter proxy, JDK, repositories, and credentials, or you lose the ability to pinpoint the cause.
 
-### Bước 6 — Dùng Gradle diagnostics có chủ đích
+### Step 6 — Use Gradle Diagnostics Purposefully
 
 ~~~bash
-# Hien thi Gradle/JVM; co the download Wrapper neu chua cache.
+# Prints Gradle/JVM; may download Wrapper if uncached.
 ./gradlew --version
 
-# Xem cau hinh chung; co the khong resolve dependency app.
+# Checks general config; may not resolve app dependencies.
 ./gradlew help --stacktrace --console=plain
 
-# Resolve graph cua configuration thuc su co dependency.
+# Resolves graph of a configuration that actually has dependencies.
 ./gradlew dependencies --configuration compileClasspath --info --console=plain
 
-# Yeu cau Gradle kiem tra lai metadata/dynamic resolution.
+# Requests Gradle to re-verify metadata/dynamic resolution.
 ./gradlew dependencies --configuration compileClasspath --refresh-dependencies --console=plain
 ~~~
 
-Nếu project không có plugin Java thì `compileClasspath` có thể không tồn tại; phải chọn configuration **resolvable có thật** của project. `dependencies` giúp xem graph và metadata, **không bảo đảm download toàn bộ JAR** nếu artifact file chưa cần. Khi cần kiểm tra tải file thực tế, dùng task `compileJava`/`run` của một project kiểm chứng có dependency hợp lệ.
+If a project has no Java plugin, `compileClasspath` may not exist; select a real **resolvable** configuration in the project. `dependencies` inspects the graph and metadata, **without guaranteeing all JAR files are downloaded** if artifact files aren't needed yet. When you need to test actual file downloads, run `compileJava`/`run` on a test project with a valid dependency.
 
-Các cờ có ý nghĩa:
+Useful flags:
 
-| Cờ | Giúp gì? | Không làm được gì? |
+| Flag | What It Helps With | What It Does Not Do |
 | --- | --- | --- |
-| `--stacktrace` | Xem chuỗi nguyên nhân exception | Không sửa mạng/TLS |
-| `--info` | Có thêm log resolution/HTTP ở mức Gradle cho phép | Không chứng minh rằng mọi credentials được ẩn an toàn |
-| `--debug` | Rất nhiều log, chỉ dùng khi cần ở môi trường tin cậy | Có thể tiết lộ endpoint/headers/thông tin nhạy cảm |
-| `--refresh-dependencies` | Yêu cầu kiểm tra lại metadata và trạng thái dependency theo cơ chế Gradle | Không đổi CA/proxy/permissions; không phải luôn xóa mọi artifact đã tải |
-| `--offline` | Chỉ dùng dữ liệu dependency đã cache để phân giải khi có thể | Không chứng minh internet đã sửa; có thể fail nếu cache chưa đủ |
-| `--stop` | Dừng Gradle daemons để lượt sau dùng cấu hình JVM mới khi cần | Không xóa cache hoặc chữa lỗi cert |
+| `--stacktrace` | Shows exception cause chain | Does not fix network/TLS |
+| `--info` | Adds Gradle-permitted resolution/HTTP logging | Does not guarantee all credentials stay safely hidden |
+| `--debug` | Very verbose logging; use only when needed in trusted environments | Can expose endpoints/headers/sensitive details |
+| `--refresh-dependencies` | Requests re-checking metadata and dependency state per Gradle rules | Does not change CAs/proxies/permissions; does not always wipe cached artifacts |
+| `--offline` | Uses only cached dependency data to resolve where possible | Does not prove Internet is fixed; fails if cache is incomplete |
+| `--stop` | Stops Gradle daemons so next run picks up new JVM settings | Does not wipe caches or fix cert errors |
 
-**Thứ tự đề xuất:** bắt đầu với `--stacktrace` và `--info`; chỉ dùng `--debug` tạm thời trong môi trường không có secrets, và kiểm tra log trước khi lưu/chia sẻ. Không chạy nhiều lệnh debug song song làm tăng rate-limit hay tải nhiều lần không cần thiết.
+**Recommended order:** start with `--stacktrace` and `--info`; use `--debug` temporarily only in secret-free environments, and inspect logs before saving or sharing. Avoid launching parallel debug runs that trigger rate limits or redundant downloads.
 
-### Bước 7 — Kiểm tra output sau khi sửa từng lớp
+### Step 7 — Verify Output After Fixing One Layer at a Time
 
-Sau khi chỉnh **một** biến (proxy, bypass, JDK truststore, repository URL, credentials), chạy lại cùng tác vụ gây lỗi với cùng môi trường. Ghi nhận:
+After adjusting **one** variable (proxy, bypass, JDK truststore, repository URL, credentials), re-run the exact failing task in the same environment. Record:
 
-- Gradle resolve plugin/dependency ở đúng host chưa?
-- Có thoát khỏi lỗi 407/PKIX/timeout để chuyển sang lỗi khác không?
-- Dependency graph có đúng artifact/version không?
-- Lỗi chỉ còn ở CI hay ở máy cá nhân?
-- Có tạo file output và test chạy thành công không?
+- Did Gradle resolve the plugin/dependency from the right host?
+- Did it advance past 407/PKIX/timeout to a different error?
+- Does the dependency graph contain the expected artifact/version?
+- Does the error remain only in CI or also on personal machines?
+- Were outputs built and did tests pass?
 
-Một build chạy bằng `--offline` hoặc may mắn dùng cache cũ **không đủ** để kết luận đường kết nối mới đã hoạt động.
+A build passing via `--offline` or relying on stale caches **is not sufficient** to conclude the new network path works.
 
-## 11. Demo Java 17+ kiểm tra repository bằng một dependency thật
+## 11. Java 17+ Demo Testing Repository Connectivity with a Real Dependency
 
-Có thể dùng một project riêng, **không chứa secret**, để tách việc resolve Maven Central khỏi ứng dụng lớn. Cần Gradle Wrapper còn hoạt động, JDK 17+ tương thích với phiên bản Gradle, và mạng cho phép truy cập Maven Central (trực tiếp hoặc proxy).
+You can use a standalone **secret-free** project to isolate Maven Central resolution from a larger application. It requires a working Gradle Wrapper, a JDK 17+ compatible with that Gradle version, and network access to Maven Central (direct or via proxy).
 
-Cấu trúc:
+Structure:
 
 ~~~text
 repository-connectivity-demo/
@@ -582,9 +582,9 @@ public final class Main {
 }
 ~~~
 
-Trong project này, plugin `application` cung cấp Java compile/runtime tasks và Gradle sẽ cần lấy `commons-lang3` từ Maven Central nếu chưa có dữ liệu phù hợp trong cache.
+In this project, the `application` plugin provides Java compile/runtime tasks, and Gradle will fetch `commons-lang3` from Maven Central if suitable data is not already cached.
 
-Chạy Linux/macOS:
+Run on Linux/macOS:
 
 ~~~bash
 ./gradlew --version
@@ -598,168 +598,168 @@ PowerShell:
 .\gradlew.bat -q run --console=plain
 ~~~
 
-Khi mạng/JVM/repository đều hoạt động và dependency đã resolve, dòng do chương trình in là:
+When network/JVM/repositories work and the dependency resolves, the line printed by the program is:
 
 ~~~text
 Gradle repository
 ~~~
 
-Lưu ý: ví dụ này không in “proxy đã hoạt động”, chỉ cho thấy một dependency Maven Central được dùng thành công trong build. Nếu artifact đã cache từ trước, kết quả **chưa chứng minh lần chạy đã truy cập mạng**. Chạy tại môi trường test sạch được kiểm soát hoặc kiểm tra network/proxy logs an toàn khi cần xác minh mạng thực sự.
+Note: this demo does not print "proxy worked"; it only demonstrates that a Maven Central dependency was resolved and used successfully in the build. If the artifact was cached beforehand, the result **does not prove this run touched the network**. Run in a clean controlled test environment or inspect sanitized network/proxy logs when real network verification is needed.
 
-### 11.4. Thử trạng thái offline để phân biệt cache với mạng
+### 11.4. Testing Offline Mode to Separate Cache from Network
 
-Sau một lượt build thành công, chạy:
+After a successful build, run:
 
 ~~~bash
 ./gradlew -q run --offline --console=plain
 ~~~
 
-Nếu dependencies/plugin/Gradle distribution cần thiết đã được cache, build có thể tiếp tục thành công. Nếu cache chưa đủ, lệnh có thể báo thiếu dependency. Điều này giúp hiểu vai trò cache nhưng **không thay thế test online** và không chứng minh proxy/TLS đã được cấu hình đúng.
+If required dependencies/plugins/Gradle distribution are already cached, the build can continue succeeding. If the cache is incomplete, the command may report missing dependencies. This clarifies the role of caching, **does not replace online testing**, and does not prove proxy/TLS settings are valid.
 
-Không xóa nguyên `~/.gradle/caches` chỉ để kiểm tra khi máy làm việc còn build quan trọng. Có thể dùng môi trường Gradle User Home test riêng theo quyền được cấp, nhưng không được sao chép credentials từ user thật một cách không kiểm soát.
+Do not wipe the entire `~/.gradle/caches` just to test when an important build relies on the machine. You can use a separate authorized test Gradle User Home, while never copying real user credentials carelessly.
 
-## 12. Hướng dẫn xử lý một số lỗi cụ thể
+## 12. Guides for Specific Failures
 
-### 12.1. UnknownHostException
+### 12.1. `UnknownHostException`
 
-Nguyên nhân có thể: hostname repository sai, DNS resolver chưa biết tên nội bộ, VPN chưa nối, DNS của container/runner khác desktop, hoặc proxy bypass nhầm khiến client truy cập trực tiếp host không thể phân giải.
+Possible causes: wrong repository hostname, DNS resolver unaware of internal names, disconnected VPN, container/runner DNS differing from desktop, or misconfigured proxy bypass sending an unresolvable host directly.
 
-Quy trình:
+Workflow:
 
-1. Xác định hostname thật từ lỗi **đã ẩn dữ liệu nhạy cảm**.
-2. Dùng `nslookup` / `Resolve-DnsName` trong **chính môi trường build**.
-3. Xem client thực sự kết nối **proxy** hay **host đích**.
-4. Kiểm tra `http.nonProxyHosts` và hostname trong repository settings.
-5. Không sửa bằng cách hardcode IP hoặc tắt xác thực hostname TLS.
+1. Identify the exact hostname from the **redacted** error.
+2. Run `nslookup` / `Resolve-DnsName` inside **the actual build environment**.
+3. Check whether the client is actually connecting to the **proxy** or the **target host**.
+4. Inspect `http.nonProxyHosts` and hostnames in repository settings.
+5. Never fix by hardcoding IPs or disabling TLS hostname validation.
 
 ### 12.2. HTTP 407
 
-Đây thường là proxy chưa chấp nhận xác thực.
+Usually indicates the proxy has not accepted authentication.
 
-1. Đảm bảo host/port proxy đúng.
-2. Kiểm tra credentials/proxy auth scheme qua hạ tầng.
-3. Nếu NTLM/SSO, Gradle/JDK có thể cần domain hoặc cấu hình hỗ trợ; hỏi đội mạng thay vì nhúng password vào script.
-4. Kiểm tra CI có được cấp quyền truy cập proxy từ runner không.
-5. Không thay `corpReleasesPassword` để chữa `https.proxyPassword` nếu lỗi đến từ proxy.
+1. Verify proxy host/port are accurate.
+2. Check credentials/proxy auth scheme with infrastructure.
+3. For NTLM/SSO, Gradle/JDK may need domain settings or helper configuration; consult the network team instead of embedding passwords in scripts.
+4. Check whether CI runners are permitted to access the proxy.
+5. Do not change `corpReleasesPassword` to fix `https.proxyPassword` when the error originates from the proxy.
 
-### 12.3. HTTP 401 hoặc 403 từ repository
+### 12.3. HTTP 401 or 403 from a Repository
 
-1. Kiểm tra URL context path của Maven server và request method.
-2. Xác nhận token/username được cấp quyền download/publish đúng repository.
-3. Kiểm tra credentials API và tên property tương ứng với tên repository.
-4. Phân biệt token hết hạn, policy theo IP hoặc permission denied.
-5. Không chụp màn hình hoặc paste URL mang credentials để nhờ debug.
+1. Verify the Maven server's context path URL and request method.
+2. Confirm the token/username has download/publish rights on that specific repository.
+3. Check the credentials API and property names matching the repository name.
+4. Distinguish expired tokens, IP policies, and permission denied.
+5. Never screenshot or paste URLs containing credentials when asking for help.
 
-### 12.4. PKIX path building failed
+### 12.4. `PKIX path building failed`
 
-1. Xác định JDK đang chạy Gradle, không chỉ JDK compile.
-2. Kiểm tra certificate chain của endpoint **qua cùng proxy route**.
-3. Xác minh có TLS inspection và CA nội bộ được duyệt.
-4. Cấp trusted CA chain vào truststore riêng đã bảo vệ, hoặc sửa server gửi intermediate chain đầy đủ.
-5. Không tắt verification, không thêm `allowInsecureProtocol`, không chuyển HTTPS thành HTTP.
+1. Identify the JDK running Gradle, not just the compile JDK.
+2. Inspect the endpoint's certificate chain **through the exact same proxy route**.
+3. Check whether TLS inspection is active with an approved internal CA.
+4. Add the trusted CA chain into a protected dedicated truststore, or fix the server to serve a complete intermediate chain.
+5. Never disable verification, add `allowInsecureProtocol`, or downgrade HTTPS to HTTP.
 
-### 12.5. Timeout / Connection reset
+### 12.5. Timeout / Connection Reset
 
-1. Xác định timeout xảy ra khi DNS, TCP connect, HTTP CONNECT, TLS handshake hay download body.
-2. Kiểm tra proxy/gateway logs, firewall ACL, VPN và service health.
-3. Kiểm tra vấn đề chỉ xuất hiện ở CI, khi chạy song song hoặc khi file artifact lớn.
-4. Tham khảo điều chỉnh timeout/retry của thành phần liên quan **sau khi xác định mạng đã đúng**; tăng timeout không sửa credentials hay CA.
-5. Không vô hạn tăng retry khi server trả 401/403/407 hoặc 404.
+1. Determine whether the timeout occurs during DNS, TCP connect, HTTP CONNECT, TLS handshake, or body download.
+2. Inspect proxy/gateway logs, firewall ACLs, VPN, and service health.
+3. Check whether the issue appears only in CI, under parallel builds, or on large artifacts.
+4. Consider tuning timeouts/retries for the relevant component **after confirming the network path is valid**; raising timeouts does not fix credentials or CAs.
+5. Never set infinite retries when servers return 401/403/407 or 404.
 
-### 12.6. Plugin resolution lỗi nhưng dependency resolution vẫn tốt
+### 12.6. Plugin Resolution Fails While Dependency Resolution Works
 
-1. Kiểm tra plugin ID/version.
-2. Xem `pluginManagement.repositories` trong settings.
-3. Đối chiếu công ty có mirror Gradle Plugin Portal/plugin marker hay chưa.
-4. Nếu dùng init scripts hoặc enterprise settings plugin, kiểm tra repository policy.
-5. Không kết luận Maven Central hoàn toàn bị chặn chỉ vì một plugin không tồn tại.
+1. Verify plugin ID/version.
+2. Check `pluginManagement.repositories` in settings.
+3. Confirm whether the organization mirrors the Gradle Plugin Portal/plugin markers.
+4. If using init scripts or enterprise settings plugins, inspect repository policy.
+5. Do not conclude Maven Central is completely blocked merely because one plugin is missing.
 
-## 13. Gradle Wrapper bootstrap: một trường hợp đặc biệt
+## 13. Gradle Wrapper Bootstrap: A Special Case
 
-Wrapper tải Gradle distribution **trước khi** Gradle build scripts có thể được đánh giá. Nó dùng cấu hình URL trong:
+The Wrapper downloads the Gradle distribution **before** Gradle build scripts can be evaluated. It uses the URL configured in:
 
 ~~~text
 gradle/wrapper/gradle-wrapper.properties
 ~~~
 
-Chẳng hạn dòng (chỉ minh họa cấu trúc):
+For example (structural illustration only):
 
 ~~~properties
 distributionUrl=https\://services.gradle.org/distributions/gradle-9.9.0-bin.zip
 ~~~
 
-Phiên bản trong URL **phải phù hợp với Wrapper của project và chính sách môi trường**; không sao chép một version bất kỳ vào production chỉ để sửa kết nối.
+The version in the URL **must match your project's Wrapper and environment policy**; never copy an arbitrary version into production just to work around a connection error.
 
-Khi Wrapper không tải được:
+When the Wrapper fails to download:
 
-- Kiểm tra Internet/proxy tới hostname distribution (có thể có redirects).
-- Kiểm tra Java/Wrapper JVM truststore và proxy system properties từ nơi Wrapper hỗ trợ.
-- Nếu doanh nghiệp dùng mirror distribution nội bộ, cấu hình URL được đội hạ tầng duyệt cùng xác minh checksum.
-- Với private distribution, dùng cơ chế credentials chính thức của Wrapper, ưu tiên properties được giới hạn theo hostname để tránh phát tán credential sang host khác.
-- Không thêm token vào `distributionUrl` được commit.
-- Không bỏ qua checksum hoặc vô hiệu hóa URL/certificate validation chỉ để chạy qua lỗi.
+- Check Internet/proxy access to the distribution hostname (which may redirect).
+- Check the Java/Wrapper JVM truststore and proxy system properties where the Wrapper supports them.
+- If the enterprise uses an internal distribution mirror, configure the infrastructure-approved URL with checksum verification.
+- For private distributions, use the Wrapper's official credential mechanism, preferring hostname-scoped properties to avoid leaking credentials to other hosts.
+- Never embed tokens into a committed `distributionUrl`.
+- Never disable checksums or URL/certificate validation just to get past an error.
 
-Tùy phiên bản Wrapper, `gradle-wrapper.properties` có thể có `networkTimeout`, `retries` và backoff; chúng hỗ trợ mạng chậm nhưng không giải quyết sai CA/proxy auth/host.
+Depending on Wrapper version, `gradle-wrapper.properties` may support `networkTimeout`, `retries`, and backoff; they help on slow networks but will not solve wrong CAs, proxy auth, or wrong hosts.
 
-**Điểm quyết định:** nếu lỗi xảy ra tại Wrapper bootstrap, các task báo cáo `dependencies` hay `outgoingVariants` chưa thể chạy. Phải giải quyết đường tải Gradle distribution trước.
+**Decision point:** if the failure happens during Wrapper bootstrap, reporting tasks like `dependencies` or `outgoingVariants` cannot run yet. Resolve the Gradle distribution download path first.
 
-## 14. Gradle trên CI/CD: cùng build, môi trường mạng khác
+## 14. Gradle on CI/CD: Same Build, Different Network Environment
 
-Một project chạy được trên laptop vẫn có thể fail trên CI vì:
+A project that works on a laptop can still fail on CI because:
 
-- CI runner nằm trong VPC/subnet riêng, DNS khác máy dev.
-- Proxy chỉ cho phép một nhóm IP hoặc tài khoản được truy cập.
-- Truststore/JDK của runner khác Java trên laptop.
-- CI chưa được cấp private repository credentials hoặc corporate CA.
-- Container image không mang chính sách proxy của host, trong khi build local chạy ngoài container.
-- CI cache có thể che lỗi network một thời gian; sau khi miss, build mới thất bại.
+- CI runners live in an isolated VPC/subnet with different DNS from dev machines.
+- Proxies allow only specific IP ranges or service accounts.
+- The runner's JDK/truststore differs from Java on a laptop.
+- CI lacks private repository credentials or the corporate CA.
+- A container image lacks host proxy settings, while local builds run directly on the host.
+- CI caches may mask network errors temporarily until a cache miss causes a failure.
 
-### 14.1. Thiết kế cấu hình CI
+### 14.1. Designing CI Configuration
 
-- **Proxy endpoint/port không nhạy cảm:** cấp từ cấu hình runner/managed image hoặc user-level Gradle properties cho job; không hardcode theo một mạng vào project chung.
-- **Proxy credentials:** cấp từ CI secret manager, đúng scope, không in ra log. Có thể dùng cấu hình file Gradle User Home được tạo an toàn cho job, với quyền file giới hạn; xóa theo lifecycle runner. Không upload file ấy làm artifact.
-- **TLS trust:** cài CA nội bộ đã được xác minh vào truststore của **JDK chạy Gradle** hoặc tạo truststore riêng cho job, không tắt certificate verification.
-- **Repository credentials:** dùng Gradle repository credentials API và project properties từ CI secret store, tách với proxy credentials.
-- **Isolation:** không chạy code từ PR không tin cậy trong job có secrets publish/repository đặc quyền; giới hạn permission, token sống ngắn và scope.
-- **Caching:** chỉ cache những thư mục được chính sách cho phép; tránh upload nguyên Gradle User Home vì có properties, daemon logs, init scripts và metadata nhạy cảm.
-- **Logging:** `--info` hay `--debug` có thể lộ topology hoặc thông tin nhạy cảm; kiểm tra trước khi đăng log lên ticket/PR.
+- **Non-sensitive proxy endpoint/port:** provide via runner/managed image config or job-level user Gradle properties; never hardcode one network's proxy in shared project source.
+- **Proxy credentials:** provide from CI secret manager with proper scope and no log output. You may generate a job-scoped Gradle User Home file with restricted permissions and delete it with runner teardown; never upload it as a build artifact.
+- **TLS trust:** install verified internal CAs into the truststore of the **JDK running Gradle** or build a job-specific truststore; never disable certificate verification.
+- **Repository credentials:** use Gradle's repository credentials API and project properties from the CI secret store, separate from proxy credentials.
+- **Isolation:** never run code from untrusted PRs in jobs holding privileged publishing/repository secrets; restrict permissions, token lifetimes, and scopes.
+- **Caching:** cache only policy-approved directories; avoid uploading the entire Gradle User Home as it contains properties, daemon logs, init scripts, and sensitive metadata.
+- **Logging:** `--info` or `--debug` can reveal network topology or sensitive details; review before posting logs to tickets/PRs.
 
-### 14.2. Một bảng so sánh để khoanh vùng
+### 14.2. Isolation Comparison Table
 
-| Kiểm tra | Laptop thành công, CI lỗi | Kết luận có cơ sở |
+| Check | Laptop Succeeds, CI Fails | Evidence-Based Conclusion |
 | --- | --- | --- |
-| Cùng Wrapper version? | Khác | Có thể khác TLS/runtime behavior; chuẩn hóa Wrapper |
-| Cùng JDK chạy Gradle? | Khác | Khác truststore/CA/protocol; so sánh JVM |
-| Cùng proxy host/route? | Khác | Kiểm tra network policy của runner |
-| Cùng repository URL/settings? | Khác | Có thể resolve từ mirror khác |
-| Credentials có được cấp ở đúng step? | Không | Sửa secret scope/authorization; không hardcode |
-| Cache có artifact? | Laptop có, CI không | Laptop có thể thành công dù network chưa thực sự hoạt động |
-| DNS/cert chain qua route thực tế? | Khác | Cần đội mạng/PKI điều tra đường kết nối |
+| Same Wrapper version? | Different | TLS/runtime behavior may differ; standardize Wrapper |
+| Same JDK running Gradle? | Different | Different truststore/CA/protocols; compare JVMs |
+| Same proxy host/route? | Different | Inspect runner network policy |
+| Same repository URL/settings? | Different | May resolve from a different mirror |
+| Credentials supplied in the right step? | No | Fix secret scope/authorization; never hardcode |
+| Does cache already hold artifact? | Laptop yes, CI no | Laptop may succeed even when network does not actually work |
+| Same DNS/cert chain along actual route? | Different | Involve network/PKI team to trace connection path |
 
-## 15. Bảo mật: những cách “chữa nhanh” phải tránh
+## 15. Security: "Quick Fixes" to Avoid
 
-Không dùng các biện pháp sau trong build production:
+Never use these workarounds in production builds:
 
-1. **Tắt TLS certificate validation** bằng custom trust manager tin tất cả certificate.
-2. **Tắt hostname verification** khi hostname trong URL không khớp certificate.
-3. **Chuyển repository từ HTTPS sang HTTP** hoặc bật `allowInsecureProtocol = true` để né `PKIX`. Gradle yêu cầu opt-in HTTP không bảo mật trong vài bối cảnh, nhưng việc opt-in **không sửa** chứng chỉ và làm giảm an toàn.
-4. **Dán proxy password vào `build.gradle.kts`** hoặc file được commit.
-5. **Đưa username/password/token vào URL** và lưu URL trong log/metadata.
-6. **Dùng `--debug` hoặc `javax.net.debug` ở pipeline có credentials thật** rồi đăng nguyên log công khai. Các trace SSL có thể tiết lộ thông tin kết nối, certificate và metadata; phải xử lý theo chính sách.
-7. **Xóa hết Gradle cache hoặc nâng/downgrade TLS vô cớ**: có thể che triệu chứng, gây tải thêm hoặc giảm bảo mật, nhưng không giải quyết gốc.
-8. **Import certificate không xác minh fingerprint** từ máy/website không đáng tin.
-9. **Tắt dependency verification/checksum** khi nghi proxy/mirror trả file bị thay đổi.
-10. **Dùng cùng tài khoản publish quyền cao cho mọi build đọc dependency**.
+1. **Disabling TLS certificate validation** with a custom trust-all trust manager.
+2. **Disabling hostname verification** when the URL hostname mismatches the certificate.
+3. **Switching repositories from HTTPS to HTTP** or setting `allowInsecureProtocol = true` to dodge `PKIX`. Gradle requires explicit opt-in for insecure HTTP in certain contexts, yet opting in **does not fix** certificates and degrades security.
+4. **Pasting proxy passwords into `build.gradle.kts`** or committed files.
+5. **Embedding usernames/passwords/tokens in URLs** and recording those URLs in logs/metadata.
+6. **Running `--debug` or `javax.net.debug` in pipelines with real credentials** and publishing raw logs. SSL traces can expose connection details, certificates, and metadata; handle per policy.
+7. **Arbitrarily wiping Gradle caches or upgrading/downgrading TLS**: masks symptoms, increases downloads, or weakens security without solving root causes.
+8. **Importing certificates without verifying fingerprints** from untrusted machines/websites.
+9. **Disabling dependency verification/checksums** when suspecting a proxy/mirror altered files.
+10. **Sharing one high-privilege publishing account across all dependency-reading builds**.
 
-Nếu log hoặc source đã lộ password/token, coi đó là sự cố: giới hạn chia sẻ, thu hồi/rotate credential, kiểm tra Git history/log/artifact/cache và điều chỉnh pipeline để tránh tái diễn.
+If a password or token ever leaks into logs or source, treat it as an incident: restrict access, revoke/rotate the credential, audit Git history/logs/artifacts/caches, and harden the pipeline to prevent recurrence.
 
-## 16. Cây quyết định nhanh: từ lỗi đến hành động
+## 16. Quick Decision Tree: From Error to Action
 
 ~~~text
-Gradle khong truy cap duoc repository?
+Gradle cannot reach a repository?
   |
-  +-- Dang Downloading gradle-...-bin.zip?
-  |     -> Wrapper distribution, proxy/CA cua Wrapper, distributionUrl.
+  +-- Stuck on Downloading gradle-...-bin.zip?
+  |     -> Wrapper distribution, Wrapper proxy/CA, distributionUrl.
   |
   +-- Plugin not found / plugin resolution?
   |     -> pluginManagement.repositories + proxy/TLS + plugin ID/version.
@@ -770,10 +770,10 @@ Gradle khong truy cap duoc repository?
   +-- Publish/upload failed?
         -> publishing repository + permissions + network/TLS.
 
-Sau do doc root cause:
+Then read the root cause:
   |
   +-- UnknownHostException
-  |     -> DNS/VPN/bypass sai.
+  |     -> DNS/VPN/wrong bypass.
   |
   +-- Connect timed out / connection refused
   |     -> TCP route, proxy host/port, firewall, server.
@@ -782,10 +782,10 @@ Sau do doc root cause:
   |     -> Proxy authentication/policy.
   |
   +-- 401/403
-  |     -> Repository credentials/permissions hoac gateway policy.
+  |     -> Repository credentials/permissions or gateway policy.
   |
   +-- PKIX / certificate / hostname mismatch
-  |     -> JDK truststore, chain, CA, TLS interception, SAN.
+  |     -> JDK truststore, chain, CA, TLS inspection, SAN.
   |
   +-- 404 / artifact not found
   |     -> Repository path, dependency coordinates, version/plugin marker.
@@ -794,83 +794,83 @@ Sau do doc root cause:
         -> Rate limit, proxy/upstream server, backoff/health.
 ~~~
 
-Khi cần hỗ trợ đội mạng, gửi **tên host đích, thời gian sự cố, HTTP status/exception đã redact, Gradle version, JDK version và route/proxy name**. Không gửi password/token/cookie hoặc certificate private key.
+When escalating to the network team, share the **target hostname, incident timestamp, redacted HTTP status/exception, Gradle version, JDK version, and route/proxy name**. Never send passwords/tokens/cookies or certificate private keys.
 
-## 17. Bài tập thực hành và đáp án
+## 17. Practice Exercises and Answers
 
-**Bài 1.** Trình duyệt vào Maven Central nhưng `./gradlew compileJava` báo `UnknownHostException`. Có thể kết luận Maven Central down không?  
-**Đáp án:** chưa. Trình duyệt có thể dùng proxy/PAC khác JVM. Kiểm tra hostname, DNS, VPN, JVM `https.proxyHost` và `http.nonProxyHosts` từ chính môi trường Gradle.
+**Exercise 1.** A browser opens Maven Central, yet `./gradlew compileJava` throws `UnknownHostException`. Can you conclude Maven Central is down?  
+**Answer:** not yet. The browser may use a different proxy/PAC than the JVM. Check hostname, DNS, VPN, JVM `https.proxyHost`, and `http.nonProxyHosts` from Gradle's own environment.
 
-**Bài 2.** Proxy HTTPS có host `proxy.corp.example` port 8080. Dùng property nào?  
-**Đáp án:** `systemProp.https.proxyHost` và `systemProp.https.proxyPort` trong Gradle properties phù hợp; host được ghi là hostname chứ không phải URL hoàn chỉnh.
+**Exercise 2.** An HTTPS proxy is at `proxy.corp.example` port 8080. Which properties should be used?  
+**Answer:** `systemProp.https.proxyHost` and `systemProp.https.proxyPort` in the appropriate Gradle properties; the host is written as a hostname, not a full URL.
 
-**Bài 3.** Muốn bypass proxy cho `localhost` và `*.corp.example` với HTTPS, dùng `https.nonProxyHosts`?  
-**Đáp án:** không. Gradle/JVM dùng `http.nonProxyHosts=localhost|*.corp.example` cho HTTP và HTTPS theo tài liệu.
+**Exercise 3.** To bypass the proxy for `localhost` and `*.corp.example` over HTTPS, should you use `https.nonProxyHosts`?  
+**Answer:** no. Gradle/JVM uses `http.nonProxyHosts=localhost|*.corp.example` for both HTTP and HTTPS per documentation.
 
-**Bài 4.** Gradle nhận HTTP 407, nhưng `corpReleasesUsername`/`corpReleasesPassword` chắc chắn đúng. Có mâu thuẫn không?  
-**Đáp án:** không. 407 liên quan proxy; Maven repo credentials là lớp xác thực khác.
+**Exercise 4.** Gradle receives HTTP 407, yet `corpReleasesUsername`/`corpReleasesPassword` are definitely valid. Is there a contradiction?  
+**Answer:** no. 407 comes from the proxy; Maven repo credentials belong to a separate authentication layer.
 
-**Bài 5.** `PKIX path building failed` sau khi bật TLS inspection. Cách sửa chính thống?  
-**Đáp án:** xác minh chain và CA do tổ chức phát hành, cập nhật truststore của JDK thực sự chạy Gradle theo policy; không bỏ qua TLS verification.
+**Exercise 5.** `PKIX path building failed` appears after TLS inspection is enabled. What is the legitimate fix?  
+**Answer:** verify the chain and organization-issued CA, and update the truststore of the JDK actually running Gradle per policy; never skip TLS verification.
 
-**Bài 6.** Cấu hình `repositories { mavenCentral() }` trong `build.gradle.kts` nhưng plugin vẫn báo không tìm thấy. Vì sao?  
-**Đáp án:** plugin resolution dùng `pluginManagement.repositories` khác dependency repositories; cũng phải kiểm tra plugin ID/version và plugin marker.
+**Exercise 6.** `repositories { mavenCentral() }` is configured in `build.gradle.kts`, yet a plugin still reports not found. Why?  
+**Answer:** plugin resolution uses `pluginManagement.repositories`, distinct from dependency repositories; also check plugin ID/version and plugin marker.
 
-**Bài 7.** `./gradlew --version` thất bại ở bước tải Gradle distribution. Sửa `dependencies` có giúp không?  
-**Đáp án:** không; Wrapper bootstrap diễn ra trước khi build script được chạy.
+**Exercise 7.** `./gradlew --version` fails while downloading the Gradle distribution. Does editing `dependencies` help?  
+**Answer:** no; Wrapper bootstrap runs before any build script is evaluated.
 
-**Bài 8.** `./gradlew run --offline` thành công sau khi mạng bị ngắt. Có chứng minh proxy mới cấu hình đúng?  
-**Đáp án:** không. Có thể JAR/metadata đều đã cache. Cần kiểm thử online theo quy trình được phép.
+**Exercise 8.** `./gradlew run --offline` succeeds after the network is disconnected. Does that prove the new proxy config works?  
+**Answer:** no. JARs/metadata may already be cached. Perform an online test per approved procedures.
 
-**Bài 9.** `curl -I` thành công nhưng Gradle `PKIX` thất bại. Điều gì khác?  
-**Đáp án:** curl có thể dùng CA của OS và proxy environment khác, trong khi Gradle dùng truststore/JDK riêng. So sánh cùng route và trust root.
+**Exercise 9.** `curl -I` succeeds while Gradle hits a `PKIX` failure. What differs?  
+**Answer:** `curl` may use the OS CA store and different proxy env vars, whereas Gradle uses its own JDK/truststore. Compare the exact route and trust root.
 
-**Bài 10.** Sau khi sửa `gradle.properties`, daemon cũ vẫn có hành vi bất thường. Có lệnh nào để restart daemon có kiểm soát?  
-**Đáp án:** `./gradlew --stop` rồi chạy lại task; không xóa cache/source.
+**Exercise 10.** After editing `gradle.properties`, an existing daemon behaves unexpectedly. What command restarts daemons cleanly?  
+**Answer:** `./gradlew --stop` and re-run the task; this does not delete caches or source.
 
-**Bài 11.** Gradle báo `404 Not Found` cho `org.sample:lib:99.0`. Có nên import CA mới?  
-**Đáp án:** thường không; TLS đã đủ để nhận HTTP response. Kiểm tra dependency coordinates/version, repository URL và permissions.
+**Exercise 11.** Gradle reports `404 Not Found` for `org.sample:lib:99.0`. Should you import a new CA?  
+**Answer:** usually no; TLS already succeeded enough to return an HTTP response. Check dependency coordinates/version, repository URL, and permissions.
 
-**Bài 12.** Team đề xuất đổi HTTPS thành HTTP để tránh lỗi certificate. Có nên?  
-**Đáp án:** không. Sửa certificate chain, CA/truststore hoặc hostname đúng cách; HTTP dễ bị can thiệp nội dung dependency.
+**Exercise 12.** A team suggests switching HTTPS to HTTP to avoid certificate errors. Should you?  
+**Answer:** no. Fix the certificate chain, CA/truststore, or hostname properly; HTTP exposes dependency contents to tampering.
 
-**Bài 13.** CI runner khác laptop chỉ ở Java runtime. Vì sao có thể phát sinh lỗi TLS?  
-**Đáp án:** JDK khác có trust anchors, protocol/cipher và security policies khác, dù source và Gradle scripts giống nhau.
+**Exercise 13.** A CI runner differs from a laptop only in Java runtime. Why could TLS errors occur?  
+**Answer:** different JDKs carry different trust anchors, protocols/ciphers, and security policies even with identical source and Gradle scripts.
 
-**Bài 14.** Khi nào dùng `--refresh-dependencies`?  
-**Đáp án:** khi nghi metadata/artifact cache không phản ánh repository hiện tại hoặc dynamic/changing dependencies cần kiểm tra lại; nó không sửa DNS, proxy password hay CA.
+**Exercise 14.** When should `--refresh-dependencies` be used?  
+**Answer:** when suspecting cached metadata/artifacts do not match the current repository or dynamic/changing dependencies need re-checking; it does not fix DNS, proxy passwords, or CAs.
 
-**Bài 15.** Nên gửi nguyên `--debug` log lên issue công khai để nhờ người khác phân tích?  
-**Đáp án:** không. Debug log có thể chứa endpoint, headers, metadata và thông tin nhạy cảm; chỉ thu thập trong môi trường phù hợp rồi redact trước khi chia sẻ.
+**Exercise 15.** Should you post an entire `--debug` log on a public issue for help?  
+**Answer:** no. Debug logs can contain endpoints, headers, metadata, and sensitive information; collect only in an appropriate environment and redact before sharing.
 
-## 18. Checklist để đưa cấu hình repository vào dự án thật
+## 18. Checklist for Putting Repository Config into Real Projects
 
-- [ ] Phân biệt Wrapper bootstrap, plugin resolution, dependency resolution và publishing.
-- [ ] Đã xác minh hostname/URL repository thật và repository scope tương ứng.
-- [ ] Proxy host/port đến từ đội mạng, được cấu hình đúng với JVM Gradle, không chỉ trong browser.
-- [ ] Nếu có bypass, `http.nonProxyHosts` chỉ chứa những host thực sự đi trực tiếp được.
-- [ ] Proxy authentication (407) không bị nhầm với repository authentication (401/403).
-- [ ] Secrets nằm ngoài source và logs, được quản lý với quyền tối thiểu.
-- [ ] TLS chain/SAN được xác thực, CA nội bộ nhập từ kênh tin cậy và đúng JDK truststore.
-- [ ] Không bật trust-all, không tắt hostname validation, không chuyển repo sang HTTP.
-- [ ] Đã kiểm tra Gradle/JVM thực tế, nhất là sự khác nhau giữa Gradle daemon và Java toolchain.
-- [ ] Lệnh `--info`/`--stacktrace` dùng có mục đích; không đăng log nhạy cảm.
-- [ ] Phân biệt cache hit với kết nối mạng thật; không dùng offline result làm bằng chứng online.
-- [ ] CI runner và laptop được so sánh về JDK, DNS, proxy, truststore, credentials và repository URL.
-- [ ] Có quy trình rotate credentials và điều tra cache/artifact/log nếu từng bị rò rỉ.
-- [ ] Khi chẩn đoán, thay **một yếu tố mỗi lần** rồi chạy lại tác vụ gốc.
+- [ ] Distinguished Wrapper bootstrap, plugin resolution, dependency resolution, and publishing.
+- [ ] Verified real repository hostnames/URLs and their corresponding repository scopes.
+- [ ] Proxy host/port obtained from network team and configured for Gradle's JVM, not just the browser.
+- [ ] If bypassing, `http.nonProxyHosts` includes only hosts genuinely reachable directly.
+- [ ] Proxy authentication (407) is not confused with repository authentication (401/403).
+- [ ] Secrets stay outside source and logs, managed with least privilege.
+- [ ] TLS chain/SAN validated; internal CAs imported from trusted channels into the right JDK truststore.
+- [ ] Never enabled trust-all, never disabled hostname validation, never switched repos to HTTP.
+- [ ] Verified actual Gradle/JVM in use, especially differences between the Gradle daemon and Java toolchain.
+- [ ] `--info`/`--stacktrace` used purposefully; sensitive logs never posted.
+- [ ] Distinguished cache hits from real network connectivity; offline results never treated as online proof.
+- [ ] CI runner and laptop compared across JDK, DNS, proxy, truststore, credentials, and repository URLs.
+- [ ] Procedure in place to rotate credentials and audit caches/artifacts/logs if exposure ever occurs.
+- [ ] During diagnosis, changed **one factor at a time** and re-ran the original failing command.
 
-## 19. Tài liệu chính thức
+## 19. Official References
 
-- [Gradle — Networking with Gradle](https://docs.gradle.org/current/userguide/networking.html): Java proxy system properties, HTTP/HTTPS, `http.nonProxyHosts` và proxy authentication.
-- [Gradle — Build Environment Configuration](https://docs.gradle.org/current/userguide/build_environment.html): `gradle.properties`, `systemProp.*`, Gradle User Home, `org.gradle.java.home` và system properties.
-- [Gradle — Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): `distributionUrl`, bootstrap, proxy và private distribution credentials.
-- [Gradle — Declaring Repositories](https://docs.gradle.org/current/userguide/declaring_repositories_adv.html): plugin repositories khác với dependency repositories.
-- [Gradle — Centralizing Repository Declarations](https://docs.gradle.org/current/userguide/centralizing_repositories.html): `dependencyResolutionManagement` và `RepositoriesMode`.
-- [Gradle — Securing Repositories](https://docs.gradle.org/current/userguide/securing_repositories.html): giới hạn tập repository được phép trong build.
-- [Gradle — Supported Repository Protocols](https://docs.gradle.org/current/userguide/supported_repository_protocols.html): repository credentials và cách truy cập giao thức.
-- [Gradle — Dependency Caching](https://docs.gradle.org/current/userguide/dependency_caching.html): cache metadata/artifacts, offline và refresh.
+- [Gradle — Networking with Gradle](https://docs.gradle.org/current/userguide/networking.html): Java proxy system properties, HTTP/HTTPS, `http.nonProxyHosts`, and proxy authentication.
+- [Gradle — Build Environment Configuration](https://docs.gradle.org/current/userguide/build_environment.html): `gradle.properties`, `systemProp.*`, Gradle User Home, `org.gradle.java.home`, and system properties.
+- [Gradle — Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): `distributionUrl`, bootstrap, proxies, and private distribution credentials.
+- [Gradle — Declaring Repositories](https://docs.gradle.org/current/userguide/declaring_repositories_adv.html): plugin repositories vs. dependency repositories.
+- [Gradle — Centralizing Repository Declarations](https://docs.gradle.org/current/userguide/centralizing_repositories.html): `dependencyResolutionManagement` and `RepositoriesMode`.
+- [Gradle — Securing Repositories](https://docs.gradle.org/current/userguide/securing_repositories.html): restricting permitted repository sets in builds.
+- [Gradle — Supported Repository Protocols](https://docs.gradle.org/current/userguide/supported_repository_protocols.html): repository credentials and protocol access.
+- [Gradle — Dependency Caching](https://docs.gradle.org/current/userguide/dependency_caching.html): metadata/artifact caching, offline, and refresh.
 - [Gradle — Logging](https://docs.gradle.org/current/userguide/logging.html): `--quiet`, `--info`, `--debug`, `--stacktrace`.
-- [Oracle Java — JSSE Reference Guide](https://docs.oracle.com/en/java/javase/17/security/java-secure-socket-extension-jsse-reference-guide.html): truststore, TLS certificate path và JVM security properties.
+- [Oracle Java — JSSE Reference Guide](https://docs.oracle.com/en/java/javase/17/security/java-secure-socket-extension-jsse-reference-guide.html): truststores, TLS certificate paths, and JVM security properties.
 
-**Tổng kết:** muốn khắc phục lỗi repository, trước hết xác định **kết nối nào** đang lỗi (Wrapper/plugin/dependency/publish), rồi phân loại **mạng/proxy → xác thực → TLS/CA → URL/metadata/cache**. Sử dụng Java system properties đúng chỗ, giữ credentials ngoài source/log, xác minh truststore của JDK chạy Gradle và không đánh đổi tính toàn vẹn dependency để lấy một lượt build “xanh” tạm thời.
+**Summary:** to resolve repository errors, first identify **which connection** is failing (Wrapper/plugin/dependency/publish), then classify **network/proxy -> authentication -> TLS/CA -> URL/metadata/cache**. Put Java system properties in the right place, keep credentials out of source/logs, verify the truststore of the JDK running Gradle, and never trade dependency integrity for a temporary "green" build.

@@ -1,96 +1,96 @@
-# Tách quyền và thông tin xác thực giữa build kiểm tra và phát hành trong Apache Ant CI/CD
+# Separating Permissions and Credentials Between Verification Builds and Releases in Apache Ant CI/CD
 
-## 1. Vì sao cần tách hai loại build?
+## 1. Why Separate These Two Build Types?
 
-Trong một dự án Java sử dụng **Apache Ant**, cùng một file **build.xml** có thể khai báo các target biên dịch, kiểm thử, đóng gói và xuất bản. Tuy nhiên, trong môi trường CI/CD, **build kiểm tra** và **phát hành** có ranh giới tin cậy rất khác nhau.
+In a Java project using **Apache Ant**, the same **build.xml** file can declare targets for compiling, testing, packaging, and publishing. In a CI/CD environment, however, **verification builds** and **releases** have very different trust boundaries.
 
-**Build kiểm tra (verification build)** nhận thay đổi từ commit hoặc pull request để trả lời: mã có biên dịch được không, test có đạt không, artifact có đóng gói được không? Một pull request có thể được tạo bởi người chưa có quyền phát hành, và nội dung build.xml, script hay mã test trong pull request có thể bị sửa. Vì thế, những lệnh Ant do pull request kích hoạt cần được xem là **mã chưa tin cậy**.
+A **verification build** receives changes from a commit or pull request to answer: does the code compile, do tests pass, and does the artifact package cleanly? A pull request can be opened by someone without release privileges, and the contents of `build.xml`, scripts, or test code in a pull request might be modified. Therefore, Ant commands triggered by pull requests must be treated as **untrusted code**.
 
-**Build/phần việc phát hành (release/publish)** đưa artifact đã được duyệt vào kho phân phối: GitHub Releases, Maven repository, Nexus, Artifactory, object storage hoặc một kênh triển khai. Để làm việc đó, job phải có **danh tính** và **quyền ghi** tương ứng. Nếu giao quyền ghi cho job kiểm tra pull request, một thay đổi độc hại trong build.xml có thể chạy task **exec** hoặc Java code để gửi credential ra ngoài.
+A **release/publish job** delivers the approved artifact to a distribution target: GitHub Releases, a Maven repository, Nexus, Artifactory, object storage, or a deployment channel. To do so, the job needs an **identity** and **write permissions**. If write permissions were given to a pull-request verification job, a malicious edit in `build.xml` could run an **exec** task or Java code to exfiltrate credentials.
 
-Vì vậy, hai mục tiêu phải được thiết kế riêng:
+Accordingly, the two goals must be designed separately:
 
-- **Verify:** checkout, biên dịch, chạy test, tạo artifact, xuất báo cáo. Không nhận credential xuất bản.
-- **Release:** kiểm tra nguồn phát hành và gate phê duyệt, nhận đúng artifact đã kiểm chứng, dùng credential giới hạn để publish, lưu kết quả công bố.
+- **Verify:** check out, compile, run tests, build artifacts, emit reports. Receives no publishing credentials.
+- **Release:** verify the release source and approval gates, receive the exact verified artifact, use scoped credentials to publish, and record the release outcome.
 
-Điểm cốt lõi: **file build.xml quyết định Ant sẽ làm gì; nền tảng CI và registry quyết định job nào được phép thực hiện hành động nhạy cảm**. Không thể dùng một property trong Ant thay thế IAM, quyền của token hoặc chính sách phê duyệt.
+Core rule: **`build.xml` decides what Ant does; the CI platform and registry decide which job is allowed to perform sensitive actions**. An Ant property cannot replace IAM, token scopes, or approval policies.
 
-## 2. Ranh giới tin cậy, danh tính và quyền
+## 2. Trust Boundaries, Identities, and Permissions
 
-### 2.1. Ai thực sự sở hữu quyền?
+### 2.1. Who Actually Owns Permissions?
 
-| Thành phần | Trách nhiệm | Quyền thường cần |
+| Component | Responsibility | Typical Permissions Needed |
 |---|---|---|
-| **build.xml và mã nguồn** | Mô tả compile, test, package | Không tự có quyền ghi release |
-| **Verify job** | Thực thi mã đang được đề xuất | Đọc repository, ghi output tạm trong runner |
-| **Artifact storage của CI** | Lưu JAR, checksum, test report theo workflow run | Nhận và cung cấp artifact trong phạm vi phù hợp |
-| **Release gate** | Kiểm tra ref, trạng thái job, quy tắc review và approval | Quyền quyết định việc cấp quyền publish |
-| **Release job** | Tải artifact đã kiểm tra và gọi API/CLI publish | Chỉ ghi vào đích phát hành được chỉ định |
-| **Registry/kho phát hành** | Xác thực job và lưu artifact | Chính sách riêng để chấp nhận hoặc từ chối upload |
+| **`build.xml` and source** | Describe compile, test, package | No inherent release write permissions |
+| **Verify job** | Execute proposed code | Read repository, write temporary runner outputs |
+| **CI artifact storage** | Store JAR, checksums, test reports per workflow run | Accept and serve artifacts within workflow scope |
+| **Release gate** | Check refs, job status, review rules, and approvals | Policy authority governing publish eligibility |
+| **Release job** | Download verified artifact and call publish API/CLI | Write only to the designated release target |
+| **Registry/release store** | Authenticate job and store artifact | Independent policy to accept or reject uploads |
 
-Tách job là cách làm rõ trách nhiệm, nhưng còn phải bảo đảm **credential của release không xuất hiện ở verify job**, kể cả qua biến môi trường toàn cục, thư mục làm việc chung, secret file hoặc runner dùng lại không được làm sạch.
+Separating jobs clarifies responsibilities, and you must also ensure **release credentials never reach verify jobs**—even via global environment variables, shared working directories, secret files, or uncleaned reused runners.
 
-### 2.2. Ma trận quyền tối thiểu
+### 2.2. Least-Privilege Matrix
 
-| Hành động | Verify job | Release job |
+| Action | Verify Job | Release Job |
 |---|---|---|
-| Đọc mã nguồn | Có | Có thể không cần nếu nhận artifact |
-| Chạy Ant compile/test | Có | Thường không cần chạy lại |
-| Tạo JAR trung gian | Có | Dùng JAR đã kiểm tra |
-| Đọc secret của registry/production | **Không** | Chỉ khi thực sự cần |
-| Tạo hoặc cập nhật public release | **Không** | Có, trong phạm vi hạn chế |
-| Thay đổi branch/tag được bảo vệ | Không | Chỉ nếu quy trình cho phép |
-| Triển khai production | Không | Chỉ sau gate phê duyệt |
-| Ghi kết quả và audit phát hành | Ghi log kiểm tra | Ghi release ID, digest, thời điểm công bố |
+| Read source code | Yes | Often unnecessary if consuming artifacts |
+| Run Ant compile/test | Yes | Typically unnecessary to re-run |
+| Build intermediate JAR | Yes | Use the verified JAR |
+| Read registry/production secrets | **No** | Only when strictly required |
+| Create or update public releases | **No** | Yes, within restricted scope |
+| Modify protected branches/tags | No | Only if workflow policy permits |
+| Deploy to production | No | Only after approval gate |
+| Record verdicts and release audit | Log verification results | Record release ID, digest, publish timestamp |
 
-Một token cấp cho toàn bộ tổ chức hoặc tài khoản cá nhân thường rộng hơn nhu cầu của một lần upload. Cấp quyền nên theo **hành động**, **tài nguyên đích** và **thời hạn**. Ví dụ, job upload một JAR vào repository release không cần quyền xóa mọi version hay quản trị toàn bộ registry.
+An organization-wide token or personal account token usually grants broader access than a single upload requires. Scope permissions by **action**, **target resource**, and **lifetime**. For example, a job uploading a JAR to a release repository does not need permission to delete all versions or administer the entire registry.
 
-### 2.3. Luồng tin cậy
+### 2.3. Trust Flow
 
 ~~~mermaid
 flowchart TD
-    PR["PR hoặc commit được đề xuất"] --> V["Verify job chạy Ant với quyền đọc"]
-    V --> T{"Compile, test, package đạt?"}
-    T -->|Không| Stop["Dừng, lưu lỗi"]
-    T -->|Có| A["Artifact + SHA-256 + CI run ID"]
-    A --> Gate{"Tag/ref được bảo vệ và approval đạt?"}
-    Gate -->|Không| Hold["Không cấp quyền publish"]
-    Gate -->|Có| R["Release job dùng danh tính riêng"]
-    R --> Repo["Kho phát hành xác nhận artifact"]
-    Repo --> Audit["Lưu digest, revision, release ID, publishedAt"]
+    PR["Proposed PR or commit"] --> V["Verify job runs Ant with read permissions"]
+    V --> T{"Compile, test, package pass?"}
+    T -->|No| Stop["Stop, save error logs"]
+    T -->|Yes| A["Artifact + SHA-256 + CI run ID"]
+    A --> Gate{"Protected tag/ref and approvals met?"}
+    Gate -->|No| Hold["Do not grant publish access"]
+    Gate -->|Yes| R["Release job uses dedicated identity"]
+    R --> Repo["Release store confirms artifact"]
+    Repo --> Audit["Record digest, revision, release ID, publishedAt"]
 ~~~
 
-Một PR vượt qua kiểm tra không tự động được quyền phát hành. **Gate** là chính sách ở hệ thống CI, repository và registry; người có thể sửa build.xml không được tự đặt điều kiện đó thành đạt.
+A PR passing checks does not automatically earn permission to release. The **gate** is policy enforced by the CI system, repository, and registry; anyone able to edit `build.xml` must not be able to mark that gate satisfied.
 
-## 3. Quản lý credential đúng theo vòng đời
+## 3. Managing Credentials Across Their Lifecycle
 
-### 3.1. Chọn danh tính cho từng đích
+### 3.1. Choosing Identities per Destination
 
-| Đích phát hành | Loại credential phù hợp | Giới hạn cần áp dụng |
+| Release Destination | Suitable Credential Type | Restrictions to Apply |
 |---|---|---|
-| GitHub Releases | Token workflow của release job | Quyền nội dung chỉ tại repository liên quan |
-| Maven/Nexus/Artifactory | Deploy token, service account hoặc workload identity | Chỉ repository/kênh cần publish |
-| Object storage | Workload identity hoặc token ngắn hạn | Chỉ bucket và prefix chứa artifact |
-| Container registry | Danh tính có quyền push | Chỉ image repository và namespace đích |
-| Hệ thống triển khai | Service identity tách riêng | Chỉ ứng dụng và environment cụ thể |
+| GitHub Releases | Release job workflow token | Contents permission scoped to the specific repository |
+| Maven/Nexus/Artifactory | Deploy token, service account, or workload identity | Specific repository/channel only |
+| Object storage | Workload identity or short-lived token | Specific bucket and artifact prefix only |
+| Container registry | Push-scoped identity | Specific image repository and target namespace |
+| Deployment system | Separate service identity | Specific application and environment only |
 
-Nếu CI và nhà cung cấp hỗ trợ **OpenID Connect (OIDC)**, release job có thể xác minh danh tính workload với phía registry/cloud rồi đổi lấy credential **ngắn hạn**. Phía nhận phải kiểm tra claim như repository, workflow, ref và environment; chỉ cấp role phù hợp. Trong GitHub Actions, quyền **id-token: write** cho phép job yêu cầu OIDC token, nhưng **không tự cấp** quyền ghi ở cloud; IAM trust policy vẫn phải được cấu hình.
+When CI and the provider support **OpenID Connect (OIDC)**, the release job can prove its workload identity to the registry/cloud and exchange it for **short-lived** credentials. The verifier must validate claims like repository, workflow, ref, and environment before issuing the role. In GitHub Actions, **id-token: write** permits requesting an OIDC token, yet **does not itself grant** cloud write permissions; IAM trust policies must still be configured.
 
-Nếu chỉ có token tĩnh, dùng **scoped token** cất trong secret manager của CI, hạn chế thời gian sống, có lịch xoay vòng và cơ chế thu hồi. Tránh token cá nhân toàn quyền. Cố gắng giới hạn secret ở **một job hoặc step publish** để các lệnh Ant khác không thể đọc nó.
+When only static tokens are available, use **scoped tokens** stored in the CI secret manager with limited lifetimes, rotation schedules, and revocation procedures. Avoid broad personal tokens. Restrict secrets to **only the publish job or step** so other Ant commands cannot read them.
 
-### 3.2. Những chỗ không nên để credential
+### 3.2. Where Credentials Must Never Appear
 
-- **build.xml**, release.properties, source code, Docker image hoặc manifest JAR được commit.
-- Tham số chạy Ant như **-Dpassword=...** nếu tham số có thể xuất hiện trong history, log hoặc process list.
-- URL chứa token ở query string, command line hoặc test report.
-- Cache, artifact kiểm tra, workspace tái sử dụng, log debug hoặc file tạm được upload ra ngoài.
-- Biến môi trường ở cấp toàn workflow nếu một job chạy mã PR không tin cậy có thể đọc.
+- Committed **`build.xml`**, `release.properties`, source code, Docker images, or JAR manifests.
+- Ant command-line flags like **`-Dpassword=...`** where parameters can leak into shell history, logs, or process lists.
+- URLs containing tokens in query strings, command lines, or test reports.
+- Caches, verification artifacts, reused workspaces, debug logs, or uploaded temp files.
+- Workflow-wide environment variables readable by jobs executing untrusted PR code.
 
-**Log masking** chỉ giảm khả năng hiển thị một chuỗi bí mật; nó không ngăn mã đang chạy gửi token đến máy chủ khác, biến đổi/giải mã token hoặc ghi vào file. Biện pháp mạnh nhất là **không cấp secret cho job chưa cần sử dụng**.
+**Log masking** only hides literal secret strings in display output; it does not stop running code from sending tokens to external servers, encoding/transforming them, or writing them to files. The strongest defense is **never providing secrets to jobs that do not need them**.
 
-### 3.3. Vì sao property Ant không phải tường phân quyền?
+### 3.3. Why Ant Properties Are Not an Authorization Wall
 
-Ví dụ:
+Example:
 
 ~~~xml
 <target name="publish" if="release.enabled">
@@ -98,13 +98,13 @@ Ví dụ:
 </target>
 ~~~
 
-Điều kiện **if="release.enabled"** chỉ điều khiển xem Ant có chạy target hay không. Một người có thể truyền tham số **-Drelease.enabled=true** hoặc chỉnh sửa build.xml nếu họ kiểm soát đầu vào của pipeline. Nó không quyết định danh tính nào được registry chấp nhận. **CI/IAM/registry phải từ chối quyền ghi** nếu job chưa vượt qua điều kiện phát hành.
+The **`if="release.enabled"`** condition only decides whether Ant runs the target. Anyone can pass **`-Drelease.enabled=true`** or edit `build.xml` if they control pipeline inputs. It does not dictate which identity the registry accepts. **CI/IAM/registry policies must reject write attempts** if the job has not passed release conditions.
 
-## 4. Tổ chức Ant theo mục tiêu kiểm chứng
+## 4. Structuring Ant Around Verification Goals
 
-Ví dụ sau giữ Ant tập trung vào **biên dịch, kiểm thử và đóng gói**. CI chịu trách nhiệm kiểm soát quyền và xuất bản file đã được kiểm tra.
+The following example keeps Ant focused on **compiling, testing, and packaging**. CI handles authorization and publishing the verified file.
 
-### 4.1. Cấu trúc dự án mẫu
+### 4.1. Sample Project Structure
 
 ~~~text
 ant-ci-demo/
@@ -115,7 +115,7 @@ ant-ci-demo/
 └── .github/workflows/verify-and-release.yml
 ~~~
 
-File **src/main/java/example/App.java**:
+**`src/main/java/example/App.java`**:
 
 ~~~java
 package example;
@@ -133,7 +133,7 @@ public final class App {
 }
 ~~~
 
-File **src/test/java/example/SmokeTest.java**:
+**`src/test/java/example/SmokeTest.java`**:
 
 ~~~java
 package example;
@@ -150,7 +150,7 @@ public final class SmokeTest {
 }
 ~~~
 
-File **build.xml**:
+**`build.xml`**:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -161,7 +161,7 @@ File **build.xml**:
     <property name="test.classes" location="build/test-classes"/>
     <property name="dist.dir" location="build/dist"/>
 
-    <!-- Mốc kỹ thuật cho entry JAR; không phải ngày release. -->
+    <!-- Technical timestamp for JAR entries; not a release date. -->
     <property name="archive.timestamp" value="2024-01-01T00:00:00Z"/>
 
     <target name="clean">
@@ -212,23 +212,23 @@ File **build.xml**:
 </project>
 ~~~
 
-Chạy bằng:
+Run with:
 
 ~~~bash
 ant -noinput clean package
 ~~~
 
-Target **package** phụ thuộc **test**, vì thế một lỗi compile hoặc test sẽ làm Ant dừng trước khi đóng gói. Task **java** sử dụng **failonerror="true"** để trả trạng thái lỗi khi SmokeTest kết thúc không thành công. Nếu build đạt, kết quả gồm **build/dist/app.jar** và **build/dist/app.jar.sha256**.
+Target **package** depends on **test**, so a compilation or test failure stops Ant before packaging. The **java** task sets **failonerror="true"** to return an error status if SmokeTest fails. On success, outputs are **build/dist/app.jar** and **build/dist/app.jar.sha256**.
 
-Ví dụ yêu cầu JDK hỗ trợ **release 17** và Apache Ant **1.10.2 trở lên** (để dùng thuộc tính **jar modificationtime**). Mốc archive cố định chỉ phục vụ metadata của JAR; nó không có ý nghĩa là sản phẩm đã phát hành vào ngày đó. Với dự án lớn, để có build tái lập còn phải kiểm soát version Ant, JDK, dependency và các nguồn metadata khác.
+The example requires a JDK supporting **release 17** and Apache Ant **1.10.2 or newer** (for the **jar modificationtime** attribute). The fixed archive timestamp only standardizes JAR entry metadata; it does not mean the product was released on that date. In large projects, reproducible builds also require pinning Ant, JDK, dependencies, and other metadata sources.
 
-Trong build.xml không có credential, target upload hay URL registry. Điều này có chủ đích: target biên dịch/test có thể được chạy trên PR với quyền thấp; **khâu phát hành nằm ở job có chính sách riêng**.
+`build.xml` contains no credentials, upload targets, or registry URLs. This is intentional: compile/test targets can run safely on low-privilege PR jobs; **publishing lives in a separate job with its own policies**.
 
-## 5. Ví dụ phân quyền bằng GitHub Actions
+## 5. Permission Separation Example in GitHub Actions
 
-Dưới đây là một workflow minh họa **verify** và **release** là hai job. Cách thiết kế tương tự có thể triển khai trên GitLab CI, Jenkins hoặc nền tảng khác bằng token/job scope và protected environment tương ứng.
+Below is a workflow illustrating **verify** and **release** as two separate jobs. The same pattern applies to GitLab CI, Jenkins, or other platforms using scoped tokens/jobs and protected environments.
 
-File **.github/workflows/verify-and-release.yml**:
+**`.github/workflows/verify-and-release.yml`**:
 
 ~~~yaml
 name: Verify and release Ant artifact
@@ -239,7 +239,7 @@ on:
     tags:
       - 'v*'
 
-# Mặc định toàn workflow chỉ có quyền đọc repository.
+# Default workflow permissions are read-only for the repository.
 permissions:
   contents: read
 
@@ -279,7 +279,7 @@ jobs:
     runs-on: ubuntu-24.04
     environment: production
 
-    # Chỉ job release có quyền tạo GitHub Release.
+    # Only the release job gets permission to create a GitHub Release.
     permissions:
       contents: write
 
@@ -300,35 +300,35 @@ jobs:
             --verify-tag --generate-notes
 ~~~
 
-### 5.1. Job verify nhận quyền gì?
+### 5.1. What Permissions Does the Verify Job Receive?
 
-Workflow mặc định khai báo **contents: read**. Job verify checkout source, cài JDK/Ant, chạy compile/test/package. Với một PR, Ant thực thi code mà người mở PR có thể sửa, nhưng **không được nhận credential xuất bản**. Nếu test thất bại, job kết thúc thất bại và job release (có **needs: verify**) không tiếp tục.
+The workflow defaults to **contents: read**. The verify job checks out source, installs JDK/Ant, and runs compile/test/package. On a PR, Ant executes code that the PR author may have edited, yet **receives no publishing credentials**. If tests fail, the job fails and the release job (**needs: verify**) does not run.
 
-Bước **upload-artifact** ở ví dụ chỉ chạy khi ref là tag phát hành. Nó lưu kết quả vào artifact storage của **chính workflow run**, chứ chưa công bố ra GitHub Release. Với pull request, workflow chỉ kiểm tra, không gọi upload của kênh public release.
+The **upload-artifact** step runs only on release tags. It stores outputs in **this workflow run's** artifact storage without publishing to GitHub Releases. On pull requests, the workflow only verifies and does not trigger public release uploads.
 
-### 5.2. Job release nhận quyền gì?
+### 5.2. What Permissions Does the Release Job Receive?
 
-Điều kiện **if** yêu cầu sự kiện **push** với tag dạng **v***. Job release cần job verify thành công, đặt **environment: production** và khai báo riêng **contents: write**. Token của job được cung cấp cho đúng bước **gh release create** qua **GH_TOKEN**. **GH_REPO** giúp CLI xác định repository khi job không checkout mã nguồn.
+The **if** condition requires a **push** event for a **`v*`** tag. The release job requires `verify` to succeed, targets **environment: production**, and explicitly declares **contents: write**. The job's token is passed solely to the **gh release create** step via **GH_TOKEN**. **GH_REPO** tells the CLI which repository to target when the job does not check out source code.
 
-Job release **chỉ tải artifact và publish**; nó không chạy lại build.xml hoặc code test khi token ghi đã có mặt. Quyền ghi không lan sang job verify.
+The release job **only downloads the artifact and publishes**; it does not re-run `build.xml` or test code while write tokens are present. Write permissions never leak back to the verify job.
 
-Ví dụ giả định **gh** có sẵn trên GitHub-hosted Ubuntu runner. Với runner riêng, cần chuẩn bị CLI tương ứng. Trong môi trường sản xuất, nên pin action theo commit SHA đã kiểm chứng và chốt phiên bản toolchain; lệnh cài Ant bằng package manager từ kho hiện hành có thể thay đổi phiên bản theo thời gian.
+The example assumes **gh** is pre-installed on GitHub-hosted Ubuntu runners. On self-hosted runners, provision the CLI explicitly. In production, pin actions by verified commit SHA and lock toolchain versions; installing Ant via the OS package manager can shift versions over time.
 
-### 5.3. Các điều kiện bảo vệ phải cấu hình ngoài YAML
+### 5.3. Protections That Must Be Configured Outside YAML
 
-**Không thể coi biểu thức if là toàn bộ ranh giới bảo mật.** Nhóm cần áp dụng thêm:
+**`if` expressions alone cannot serve as the entire security boundary.** Teams must also enforce:
 
-1. **Branch protection/ruleset** và review cho mã nguồn, build.xml và file workflow. Người không được quyền phát hành không được tùy ý thay đổi logic workflow rồi merge.
-2. **Tag protection/ruleset** giới hạn ai có thể tạo, cập nhật hoặc xóa tag theo mẫu phát hành; tag không được trỏ tùy tiện vào commit chưa được xét duyệt.
-3. **Protected environment production** với required reviewers hoặc điều kiện bảo vệ phù hợp. Chỉ ghi tên environment trong YAML không tự tạo một bước phê duyệt nếu chưa cấu hình protection rules.
-4. **Quyền mặc định thấp** của workflow; chỉ release job cần **contents: write**. Với OIDC, chỉ job thật sự đổi danh tính mới nên có **id-token: write**.
-5. **Repository và registry policy** phải kiểm chứng ref/danh tính, độc lập với một điều kiện do mã nguồn kiểm soát.
+1. **Branch protection/rulesets** and reviews on source code, `build.xml`, and workflow files. Users without release rights must not freely alter workflow logic and merge it.
+2. **Tag protection/rulesets** restricting who can create, update, or delete release tags; tags must not arbitrarily point to unreviewed commits.
+3. **Protected `production` environment** with required reviewers or deployment protection rules. Naming an environment in YAML does not create an approval gate unless protection rules are configured.
+4. **Minimal default workflow permissions**; only the release job needs **contents: write**. With OIDC, only the job exchanging an identity should hold **id-token: write**.
+5. **Repository and registry policies** must validate refs and identities independently of conditions controlled inside source files.
 
-Một workflow có nhãn release vẫn có thể thiếu kiểm soát nếu bất kỳ ai được tạo tag hoặc sửa workflow. Ranh giới thực sự là tổng hợp của review, protected refs, approval, token scope và xác thực tại đích publish.
+A workflow labeled `release` still lacks real protection if anyone can push tags or edit workflows. Real boundaries combine reviews, protected refs, approvals, token scoping, and target-side verification.
 
-## 6. Dùng đúng artifact đã qua kiểm tra
+## 6. Promoting the Exact Verified Artifact
 
-Giả sử verify job tạo **app.jar** với SHA-256 **H1**. Sau approval, release job tải **chính file app.jar** do verify job lưu và xuất bản với digest **H1**. Quy trình lý tưởng:
+Suppose the verify job produces **app.jar** with SHA-256 **H1**. After approval, the release job downloads **that exact app.jar** stored by the verify job and publishes it with digest **H1**. Ideal flow:
 
 ~~~text
 protected tag / source revision
@@ -351,26 +351,26 @@ protected tag / source revision
   Registry confirms artifact H1
 ~~~
 
-Nếu release job **build lại** từ mã nguồn thay vì dùng file đã test, có thêm một lần biên dịch mới với khả năng thay đổi công cụ, dependency và timestamp. Dù một dự án có thể đạt byte-for-byte reproducibility, việc tái build vẫn tạo thêm bước cần kiểm chứng. Chuyển giao trực tiếp artifact đã kiểm thử giúp giữ quan hệ rõ ràng giữa **bằng chứng kiểm tra** và **file phát hành**.
+If the release job **rebuilds** from source instead of consuming the tested file, a fresh compilation occurs with potential shifts in tools, dependencies, and timestamps. Even when a project achieves byte-for-byte reproducibility, rebuilding introduces another unverified step. Handing off the tested artifact directly preserves a clear link between **test evidence** and **released file**.
 
-Checksum giúp phát hiện byte thay đổi khi truyền/lưu. Tuy nhiên, nếu cả JAR và checksum cùng bị ghi đè bởi một nguồn không tin cậy, hai file vẫn có thể khớp nhau. Nên ràng buộc artifact với **CI run ID, commit SHA, ref, quyền ghi của artifact storage** và, theo mức độ bảo đảm, dùng thêm **provenance/attestation hoặc chữ ký**.
+Checksums catch byte alterations during transfer or storage. However, if both the JAR and checksum are overwritten by an untrusted source, they can still match each other. Bind artifacts to **CI run ID, commit SHA, ref, artifact storage write controls**, and—depending on assurance level—**provenance/attestation or signatures**.
 
-Registry cũng nên ghi release record chứa **artifact digest**, mã nguồn và trạng thái upload. Nếu một version đã tồn tại với digest khác, quy trình phải dừng để điều tra thay vì ghi đè âm thầm.
+The registry should also record a release entry with the **artifact digest**, source revision, and upload status. If a version already exists with a differing digest, halt and investigate instead of silently overwriting.
 
-## 7. Phát hành lên registry bên ngoài
+## 7. Publishing to External Registries
 
-Mô hình quyền tương tự vẫn áp dụng với Maven repository, Nexus, Artifactory, object storage và container registry:
+The same permission model applies to Maven repositories, Nexus, Artifactory, object storage, and container registries:
 
-1. **Verify job** chạy Ant và tạo JAR, chỉ có quyền đọc nguồn và ghi file tạm.
-2. **Gate** kiểm tra nguồn, kết quả CI, phê duyệt và môi trường được phép.
-3. **Release job** tải artifact theo đúng run/commit, nhận credential của registry.
-4. **Publish step** dùng token giới hạn để tải lên đúng repository hoặc prefix; registry xác nhận đã nhận artifact.
-5. **Release record** lưu version, digest, source revision, CI run, thời gian công bố và đích phân phối.
+1. **Verify job** runs Ant to build the JAR, holding only source read rights and temporary local write rights.
+2. **Gate** checks source ref, CI status, approvals, and permitted environment.
+3. **Release job** fetches the artifact for that exact run/commit and receives registry credentials.
+4. **Publish step** uses a scoped token to upload to the exact repository or prefix; the registry confirms receipt.
+5. **Release record** logs version, digest, source revision, CI run, publish timestamp, and distribution target.
 
-Mã giả trung lập với nhà cung cấp:
+Provider-neutral pseudocode:
 
 ~~~yaml
-# Pseudocode: điều chỉnh theo cú pháp CI và registry đang dùng.
+# Pseudocode: adapt to your CI platform and registry syntax.
 release_job:
   protected_environment: production
   identity: registry-publisher
@@ -384,56 +384,56 @@ release_job:
     - record_publish_result
 ~~~
 
-Ví dụ này mô tả ý tưởng **cấp credential tại bước upload**, không phải cú pháp chạy nguyên vẹn trên một nền tảng CI cụ thể.
+This illustrates **injecting credentials at the upload step**, not literal runnable syntax for a specific CI platform.
 
-Nếu bắt buộc dùng một Ant task để upload như **scp**, **sshexec** hoặc custom task tích hợp registry, vẫn phải **chỉ chạy target ấy trong release job**. Cẩn trọng với cách task đọc password/property, log **-verbose/-debug**, thông báo lỗi và việc task đưa credential vào command line. Một CLI upload riêng trong release job thường làm ranh giới credential dễ kiểm soát hơn.
+If an Ant task must be used for uploading—such as **scp**, **sshexec**, or a custom registry task—still **run that target exclusively in the release job**. Watch how the task reads passwords/properties, handles **-verbose/-debug** logs, formats error messages, or passes credentials on command lines. A dedicated upload CLI inside the release job usually makes credential boundaries easier to enforce.
 
-## 8. Các kịch bản tấn công và lỗi vận hành thường gặp
+## 8. Common Attack Scenarios and Operational Errors
 
-### 8.1. Pull request sửa build.xml để truy cập secret
+### 8.1. Pull Request Modifies `build.xml` to Access Secrets
 
-Một contributor có thể thêm một target gọi process hoặc mở kết nối mạng trong build.xml, script và mã Java test. Do đó, ngay cả công việc có tên **test** cũng là thực thi code không đáng tin cậy. Verify job **không được nhận secret hay quyền publish**.
+A contributor can add a target spawning a process or opening network connections in `build.xml`, scripts, or Java test code. Even a step named **test** executes untrusted code. Verify jobs **must never receive release secrets or publish rights**.
 
-Đặc biệt chú ý sự kiện **pull_request_target** trên GitHub Actions: nó chạy trong ngữ cảnh của branch đích và có thể có quyền/secret mạnh hơn so với **pull_request**. Không checkout rồi thực thi mã từ PR chưa được xét duyệt trong job có quyền cao. Nếu phải bình luận lên PR, hãy dùng metadata hoặc kết quả đã kiểm chứng trong một workflow riêng có quyền phù hợp.
+Pay special attention to **`pull_request_target`** in GitHub Actions: it runs in the context of the target branch and can hold stronger permissions/secrets than **`pull_request`**. Never check out and execute unreviewed PR code inside a privileged job. If posting comments on PRs, use metadata or verified outputs from a separate properly scoped workflow.
 
-### 8.2. Lộ credential do log Ant
+### 8.2. Credential Exposure via Ant Logs
 
-Các lệnh **echo**, **exec**, custom task, Ant logger hoặc công cụ bên ngoài có thể in property/biến môi trường. Masking của CI không thể bảo vệ nếu token bị biến đổi, ghi sang file, được đưa vào URL hoặc gửi ra mạng. Giải pháp là không cấp secret cho verify và hạn chế việc log dữ liệu xác thực trong release step.
+**echo**, **exec**, custom tasks, Ant loggers, or external tools can print properties or environment variables. CI log masking cannot protect tokens that are transformed, written to files, placed into URLs, or sent over the network. The fix is withholding secrets from verify jobs and minimizing auth logging in release steps.
 
-### 8.3. Cache hoặc artifact trung gian bị thay thế
+### 8.3. Tampered Caches or Intermediate Artifacts
 
-Cache dùng để tăng tốc build không phải kho artifact phát hành có nguồn gốc đã xác minh. PR không được phép ghi lên vị trí mà job release tin tưởng như nguồn artifact cuối. Dùng artifact storage có liên kết tới đúng **workflow run và commit**, xác minh digest, giới hạn quyền ghi và không tự chọn file từ một run khác chỉ vì tên giống nhau.
+Build-speed caches are not verified-provenance release stores. PRs must not be able to write to locations trusted by release jobs as the final artifact source. Use artifact storage tied to the **exact workflow run and commit**, check digests, restrict write access, and never pick up files from another run merely by matching names.
 
-### 8.4. Runner tự quản lý chia sẻ trạng thái
+### 8.4. Self-Hosted Runners Sharing State
 
-Tách job trong YAML chưa đủ khi runner tự quản lý tái sử dụng workspace, Docker socket, credential helper hoặc file token giữa các job. Job PR nên chạy trong môi trường tạm thời có quyền thấp, không tiếp cận production network/secrets. Runner release cần tách biệt và làm sạch trạng thái đúng cách.
+Separating jobs in YAML is insufficient if self-hosted runners reuse workspaces, Docker sockets, credential helpers, or token files across jobs. PR jobs should run in ephemeral low-privilege environments isolated from production networks and secrets. Release runners require isolation and proper state cleanup.
 
-### 8.5. Lỗi Classpath/test và lỗi quyền registry bị lẫn nhau
+### 8.5. Conflating Classpath/Test Failures with Registry Auth Errors
 
-Nếu Ant thất bại ở compile/test, lỗi thuộc phạm vi **verify**, có thể là build.xml, dependency hoặc môi trường Java. Nếu JAR đã qua kiểm tra nhưng registry trả về **401 Unauthorized** hoặc **403 Forbidden**, cần điều tra credential, role, token scope, expiry và chính sách môi trường của **release**. Không nên sửa logic kiểm thử để xử lý lỗi phân quyền registry.
+If Ant fails during compile/test, the issue belongs to **verify**—likely `build.xml`, dependencies, or the Java environment. If the tested JAR passes checks yet the registry returns **401 Unauthorized** or **403 Forbidden**, investigate **release** credentials, roles, token scope, expiration, and environment policies. Never modify test logic to work around registry permission errors.
 
-### 8.6. Quy trình retry và version bất biến
+### 8.6. Retry Flows and Version Immutability
 
-Upload có thể thành công nhưng CI bị ngắt trước khi ghi nhận kết quả. Khi retry, job cần tra registry theo **version và digest**: nếu cùng digest đã tồn tại, có thể xác nhận/reconcile theo chính sách; nếu version trùng nhưng byte khác, cần dừng. Tránh overwrite không có dấu vết. Một bản phát hành không nên được công bố là thành công chỉ vì upload đã bắt đầu.
+An upload may succeed right before CI disconnects without recording the result. On retry, the job should query the registry by **version and digest**: if the same digest already exists, reconcile/confirm per policy; if the same version exists with different bytes, halt. Avoid untracked overwrites. Never mark a release successful merely because upload started.
 
-## 9. Bảng quyết định khi thiết kế pipeline
+## 9. Pipeline Design Decision Table
 
-| Câu hỏi | Quyết định phù hợp |
+| Question | Appropriate Decision |
 |---|---|
-| PR có được chạy build.xml và test không? | Có, trong verify job hạn chế quyền |
-| PR có được truy cập token publish không? | Không |
-| Có nên dùng token cá nhân toàn quyền? | Ưu tiên workload identity hoặc token riêng scope nhỏ |
-| Ant property có thể bảo vệ target publish không? | Không, đây chỉ là điều kiện thực thi trong build |
-| Gate release nằm ở đâu? | Protected ref, environment/approval và policy registry |
-| Release có cần build lại JAR? | Nên dùng đúng artifact đã kiểm chứng |
-| Có nên lưu secret trong build.xml? | Không, cấp tại bước publish ở CI |
-| Release thất bại do registry từ chối token? | Kiểm tra quyền và danh tính release job |
-| JAR và checksum trùng có đủ chứng minh nguồn gốc? | Chưa đủ; cần ràng buộc run/commit và nguồn tin cậy |
-| Có thể cho PR và release dùng cùng self-hosted runner? | Chỉ khi có cô lập/cleanup đáng tin cậy; ưu tiên tách runner |
+| May PRs run `build.xml` and tests? | Yes, in a low-privilege verify job |
+| May PRs access publish tokens? | No |
+| Should broad personal tokens be used? | Prefer workload identity or narrowly scoped dedicated tokens |
+| Can Ant properties protect a publish target? | No, they are merely build execution conditions |
+| Where do release gates live? | Protected refs, environments/approvals, and registry policies |
+| Should release rebuild the JAR? | Prefer reusing the exact verified artifact |
+| Should secrets be stored in `build.xml`? | No, inject at the publish step in CI |
+| Release fails because registry rejects token? | Check release job identity and permissions |
+| Do matching JAR and checksum prove provenance? | Not alone; bind to run/commit and trusted origin |
+| Can PRs and releases share a self-hosted runner? | Only with reliable isolation/cleanup; prefer separate runners |
 
-## 10. Ghi dấu vết kiểm toán
+## 10. Recording Audit Trails
 
-Sau khi registry xác nhận upload, release job có thể lưu một bản ghi như sau:
+Once the registry confirms upload, the release job can store a record such as:
 
 ~~~json
 {
@@ -449,25 +449,25 @@ Sau khi registry xác nhận upload, release job có thể lưu một bản ghi 
 }
 ~~~
 
-Đây là **mẫu dữ liệu**, không phải thông số của một lần chạy thực tế. Các giá trị trong dấu ngoặc nhọn phải được điền từ CI và registry. **publishedAt** phản ánh thời điểm công bố được xác nhận, khác với timestamp archive chuẩn hóa trong JAR hoặc thời gian job verify bắt đầu.
+This is a **data template**, not metrics from a real run. Bracketed values must be populated from CI and the registry. **publishedAt** reflects the confirmed publish time, distinct from the normalized archive timestamp inside the JAR or when the verify job started.
 
-Audit record nên đủ thông tin truy vết: commit nào tạo artifact, run nào kiểm thử, digest nào được publish, ai hoặc gate nào phê duyệt, registry nào nhận, release ID là gì. Cùng thông tin này hỗ trợ rollback sang một artifact đã biết, thay vì rebuild một phiên bản cũ mà không chắc đầu vào đã trùng.
+Audit records should preserve full traceability: which commit produced the artifact, which run verified it, which digest was published, who or which gate approved it, which registry received it, and the release ID. The same information enables rolling back to a known artifact rather than rebuilding an older version with uncertain inputs.
 
-## 11. Những nguyên tắc cần ghi nhớ
+## 11. Principles to Remember
 
-**Tách quyền** nghĩa là verify job có thể thực thi Ant trên mã chưa được duyệt nhưng không nhận quyền ghi phát hành. **Tách thông tin xác thực** nghĩa là credential chỉ xuất hiện trong bước publish được bảo vệ, có thời hạn và phạm vi vừa đủ; việc đặt secret ở CI không có nghĩa mọi job được phép truy cập.
+**Separating permissions** means verify jobs can run Ant on unreviewed code without receiving release write access. **Separating credentials** means secrets exist only inside protected publish steps with bounded lifetimes and minimal scope; storing a secret in CI does not mean every job may read it.
 
-**Ant kiểm soát target build; nền tảng CI và registry kiểm soát quyền và phê duyệt.** Không dùng điều kiện trong build.xml, tên tag hoặc tên environment như một bằng chứng phân quyền duy nhất. Cần kết hợp protected refs, workflow review, environment rules và IAM.
+**Ant governs build targets; the CI platform and registry govern permissions and approvals.** Never treat conditions in `build.xml`, tag names, or environment names alone as proof of authorization. Combine protected refs, workflow reviews, environment rules, and IAM.
 
-**Chỉ phát hành artifact đã được kiểm chứng**, ràng buộc với revision và digest, và ghi kết quả sau khi registry xác nhận. Cách này phân biệt rõ lỗi kỹ thuật của build với lỗi quyền phát hành, đồng thời cho phép audit, retry và rollback một cách có căn cứ.
+**Release only verified artifacts**, bound to their revision and digest, and record results only after registry confirmation. This separates technical build defects from release authorization errors while enabling reliable audits, retries, and rollbacks.
 
-### Tài liệu tham khảo
+### References
 
-- [Apache Ant Manual — Using Ant](https://ant.apache.org/manual/using.html): project, target, depends và property.
-- [Apache Ant Manual — Java Task](https://ant.apache.org/manual/Tasks/java.html): chạy Java test với failonerror.
-- [Apache Ant Manual — Jar Task](https://ant.apache.org/manual/Tasks/jar.html): tạo archive và metadata.
-- [Apache Ant Manual — Checksum Task](https://ant.apache.org/manual/Tasks/checksum.html): mã băm và kiểm tra tính toàn vẹn.
-- [GitHub Docs — Automatic token authentication](https://docs.github.com/en/actions/security-for-github-actions/security-guides/automatic-token-authentication): phân quyền GITHUB_TOKEN.
-- [GitHub Docs — Using environments for deployment](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments): environment và protection rules.
-- [GitHub Docs — OpenID Connect](https://docs.github.com/en/actions/concepts/security/openid-connect): danh tính workload và OIDC.
-- [GitHub Docs — Security hardening for GitHub Actions](https://docs.github.com/en/actions/security-for-github-actions/security-guides/security-hardening-for-github-actions): quyền, secret và mã không tin cậy.
+- [Apache Ant Manual — Using Ant](https://ant.apache.org/manual/using.html): projects, targets, depends, and properties.
+- [Apache Ant Manual — Java Task](https://ant.apache.org/manual/Tasks/java.html): running Java tests with `failonerror`.
+- [Apache Ant Manual — Jar Task](https://ant.apache.org/manual/Tasks/jar.html): creating archives and metadata.
+- [Apache Ant Manual — Checksum Task](https://ant.apache.org/manual/Tasks/checksum.html): hashes and integrity checks.
+- [GitHub Docs — Automatic token authentication](https://docs.github.com/en/actions/security-for-github-actions/security-guides/automatic-token-authentication): `GITHUB_TOKEN` permissions.
+- [GitHub Docs — Using environments for deployment](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments): environments and protection rules.
+- [GitHub Docs — OpenID Connect](https://docs.github.com/en/actions/concepts/security/openid-connect): workload identities and OIDC.
+- [GitHub Docs — Security hardening for GitHub Actions](https://docs.github.com/en/actions/security-for-github-actions/security-guides/security-hardening-for-github-actions): permissions, secrets, and untrusted code.

@@ -1,51 +1,51 @@
-# Giữ quy tắc lựa chọn nghiệp vụ tách khỏi chi tiết đăng ký container
+# Keeping Business Selection Rules Separate from Container Registration Details
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **quyết định nghiệp vụ chọn hành vi** với **quyết định kỹ thuật chọn và đăng ký implementation** trong Dependency Injection (DI).
-- Đặt quy tắc lựa chọn theo từng yêu cầu ở một **policy/strategy có hợp đồng rõ**, trong khi composition root lắp ghép những implementation tương ứng.
-- Thiết kế một **bộ ánh xạ có kiểu nghiệp vụ** thay vì để service gọi `container.resolve(...)`, `getBean(...)` hoặc biết tên bean.
-- Dùng **constructor injection** để kiểm thử cả chính sách chọn và việc điều phối tới implementation bằng Java thuần.
-- Xem xét trường hợp thêm phương án, fallback, cấu hình runtime, scope và vòng đời mà không đưa chi tiết DI container vào lớp nghiệp vụ.
+- Distinguish **business decisions selecting behavior** from **technical decisions selecting and registering implementations** in Dependency Injection (DI).
+- Place per-request selection rules in a **policy/strategy with a clear contract**, while the composition root wires the corresponding implementations.
+- Design a **business-typed mapping** rather than letting services call `container.resolve(...)`, `getBean(...)`, or know bean names.
+- Use **constructor injection** to test both selection policy and dispatching to implementations using plain Java.
+- Handle new options, fallbacks, runtime configuration, scope, and lifecycles without leaking DI container details into business classes.
 
-Bài thuộc chương **Lựa chọn thành phần** trong module **Dependency Injection và Inversion of Control (IoC)**. DI giúp tách việc **sử dụng phụ thuộc** khỏi việc **tạo và lắp ghép đối tượng**. Khi hệ thống có nhiều implementation của cùng một interface, sự tách biệt này chỉ bền vững nếu ta xác định đúng **ai quyết định lựa chọn và lựa chọn theo tiêu chí gì**.
+This lesson belongs to the **Component Selection** chapter in the **Dependency Injection and Inversion of Control (IoC)** module. DI separates **using dependencies** from **creating and wiring objects**. When a system has multiple implementations of the same interface, that separation stays durable only if we define clearly **who makes the choice and by what criteria**.
 
-## 1. Có hai loại lựa chọn khác nhau
+## 1. Two distinct kinds of selection
 
-Giả sử ứng dụng hỗ trợ hai phương thức giao hàng:
+Suppose an application supports two shipping methods:
 
-- `STANDARD`: giao tiêu chuẩn.
-- `EXPRESS`: giao nhanh.
+- `STANDARD`: standard delivery.
+- `EXPRESS`: express delivery.
 
-Ứng dụng có thể quyết định **giao nhanh khi đơn được đánh dấu khẩn hoặc giá trị đơn đạt ngưỡng ưu tiên**. Đó là **quy tắc nghiệp vụ**; nó có thể thay đổi theo chính sách sản phẩm, không phụ thuộc vào Spring hay framework nào.
+The application may decide **express delivery applies when an order is marked urgent or its total reaches a priority threshold**. That is a **business rule**; it changes according to product policy and does not depend on Spring or any framework.
 
-Đồng thời, tại thời điểm khởi động, ứng dụng cần biết:
+Meanwhile, at startup, the application needs to know:
 
-- `STANDARD` được thực hiện bởi implementation/adapter nào;
-- `EXPRESS` được thực hiện bởi implementation/adapter nào;
-- mỗi adapter dùng cấu hình, client và scope ra sao.
+- which implementation/adapter executes `STANDARD`;
+- which implementation/adapter executes `EXPRESS`;
+- what configuration, clients, and scopes each adapter uses.
 
-Đây là **quyết định lắp ghép kỹ thuật**, do composition root hoặc cấu hình DI container phụ trách.
+These are **technical wiring decisions**, handled by the composition root or DI container configuration.
 
-| Câu hỏi | Quy tắc lựa chọn nghiệp vụ | Lựa chọn/đăng ký implementation |
+| Question | Business selection rule | Implementation selection/registration |
 | --- | --- | --- |
-| Quyết định điều gì? | Đơn này cần `STANDARD` hay `EXPRESS`? | Đối tượng nào thực hiện `STANDARD` và `EXPRESS`? |
-| Dựa vào đâu? | Thuộc tính đơn, cờ khẩn, chính sách ưu tiên, điều kiện nghiệp vụ | Môi trường chạy, endpoint, credential, cấu hình hạ tầng, scope |
-| Xảy ra khi nào? | Thường **mỗi lần xử lý một yêu cầu** | Thường khi **khởi động/lắp ghép** hoặc khi một scope được tạo |
-| Ai nên biết? | Policy và thành phần điều phối nghiệp vụ | Composition root, adapter, DI container |
-| Kết quả biểu diễn bằng gì? | Khái niệm nghiệp vụ như `DeliveryMode.EXPRESS` | Instance có kiểu `DeliveryGateway`, factory hoặc adapter cụ thể |
-| Kiểm thử bằng gì? | Tập trường hợp đầu vào/đầu ra nghiệp vụ | Kiểm tra ánh xạ và lắp ghép; fake cho kiểm thử đơn vị |
+| What does it decide? | Does this order need `STANDARD` or `EXPRESS`? | Which object implements `STANDARD` and `EXPRESS`? |
+| Based on what? | Order attributes, urgent flag, priority policy, business conditions | Runtime environment, endpoints, credentials, infrastructure config, scope |
+| When does it happen? | Usually **every time a request is processed** | Usually at **startup/wiring** or when a scope is created |
+| Who should know? | Policy and business orchestration components | Composition root, adapters, DI container |
+| How is the result represented? | A business concept such as `DeliveryMode.EXPRESS` | An instance typed `DeliveryGateway`, factory, or concrete adapter |
+| How is it tested? | Business input/output test cases | Mapping and wiring checks; fakes for unit tests |
 
-Một con số như **ngưỡng 500.000 VND** có thể đến từ tệp cấu hình, nhưng **quy tắc sử dụng ngưỡng để chọn giao nhanh** vẫn là logic nghiệp vụ. Vị trí lưu cấu hình và vị trí thực thi quy tắc là hai vấn đề riêng.
+A number such as a **500,000 VND threshold** may come from a config file, yet **the rule using that threshold to choose express shipping** remains business logic. Where configuration is stored and where the rule executes are two separate concerns.
 
-## 2. Vì sao không dùng container làm bộ chọn nghiệp vụ?
+## 2. Why not use the container as a business selector?
 
-Một cách viết dễ gặp là để service vừa kiểm tra điều kiện đơn hàng, vừa hỏi container lấy implementation:
+A common pattern is letting a service both evaluate order conditions and ask a container for the implementation:
 
 ```java
-// Phản ví dụ minh họa: Container là API giả định, không phải lớp Java chuẩn.
+// Illustrative counter-example: Container is a hypothetical API, not a standard Java class.
 class WrongDispatchService {
     private final Container container;
 
@@ -62,61 +62,61 @@ class WrongDispatchService {
 }
 ```
 
-`WrongDispatchService` đã biết **ba loại chi tiết** cùng lúc: điều kiện nghiệp vụ, tên lớp implementation và API phân giải dependency. Có thay `Container` bằng `ApplicationContext` hoặc `ServiceProvider` thì bản chất vẫn là **Service Locator** trong mã nghiệp vụ.
+`WrongDispatchService` knows **three kinds of details** simultaneously: business conditions, concrete implementation class names, and the dependency-resolution API. Replacing `Container` with `ApplicationContext` or `ServiceProvider` still leaves a **Service Locator** inside business code.
 
-Thiết kế này gây nhiều hệ quả:
+This design causes several consequences:
 
-- Constructor chỉ nói service cần `Container`, **che giấu hai khả năng giao hàng** thực sự được sử dụng.
-- Muốn đổi implementation tiêu chuẩn sang một hãng vận chuyển khác phải sửa code service hoặc làm service phụ thuộc cách đăng ký container.
-- Muốn kiểm thử một nhánh nghiệp vụ phải mô phỏng container và cách đăng ký/tra cứu bean, thay vì truyền hai fake độc lập.
-- Một yêu cầu có thể chỉ chạy đến lỗi thiếu bean khi nhánh tương ứng được thực thi; khó nhận ra cấu hình còn thiếu ở lúc khởi động.
-- Mỗi lần `resolve(...)` trả đối tượng mới hay dùng chung có thể phụ thuộc vào scope ẩn, khiến cách quản lý trạng thái và tài nguyên khó dự đoán.
+- The constructor only says the service needs `Container`, **hiding the two delivery capabilities** actually used.
+- Swapping the standard implementation for a different carrier forces editing service code or coupling the service to container registration details.
+- Testing a business branch requires simulating the container and bean registration/lookup instead of passing two independent fakes.
+- A request might hit a missing-bean error only when its branch executes, making missing startup configuration harder to spot early.
+- Whether `resolve(...)` returns a new or shared object can depend on hidden scopes, making state and resource management unpredictable.
 
-**Không phải bản thân container là vấn đề.** Container phù hợp tại điểm lắp ghép. Vấn đề là đưa **cơ chế chọn đối tượng kỹ thuật** xuống nơi phải ra **quyết định nghiệp vụ**.
+**The container itself is not the problem.** A container fits at the wiring boundary. The problem is pushing **technical object lookup mechanics** down into where **business decisions** are made.
 
-Một cách sửa hời hợt khác là đặt logic `if (order.urgent)` trong mã đăng ký bean. Nếu trạng thái `urgent` chỉ xuất hiện **theo từng đơn hàng**, việc lựa chọn **một bean cố định khi khởi động** không thể thay cho quyết định của từng request. Quy tắc phải chạy ở thời điểm có dữ liệu mà nó cần.
+Another superficial fix is putting `if (order.urgent)` inside bean registration code. If `urgent` exists **per order**, choosing **one fixed bean at startup** cannot replace per-request decisions. The rule must run when the data it needs is available.
 
-## 3. Tách ba trách nhiệm bằng các hợp đồng hẹp
+## 3. Separating three responsibilities with narrow contracts
 
-Ta chia chức năng giao hàng thành ba nhiệm vụ:
+We divide delivery handling into three roles:
 
-1. **`DeliverySelectionPolicy`** quyết định *phương thức* cần dùng từ dữ liệu đơn hàng, trả về `DeliveryMode` thuộc ngôn ngữ nghiệp vụ.
-2. **`DeliveryRoutes`** ánh xạ một `DeliveryMode` sang **`DeliveryGateway` đã được lắp ghép**. Interface này chỉ dành cho khả năng giao hàng, không thể phân giải mọi service của ứng dụng.
-3. **`OrderDispatchService`** phối hợp: gọi policy, lấy gateway tương ứng rồi sử dụng gateway. Nó không tạo, cấu hình hay tra cứu container.
+1. **`DeliverySelectionPolicy`** decides which *method* to use from order data, returning `DeliveryMode` in the domain language.
+2. **`DeliveryRoutes`** maps a `DeliveryMode` to a **pre-wired `DeliveryGateway`**. This interface serves only delivery capabilities and cannot resolve arbitrary application services.
+3. **`OrderDispatchService`** coordinates: calls the policy, fetches the corresponding gateway, and invokes it. It never creates, configures, or queries a container.
 
 ```mermaid
 flowchart TB
-    M["Main / composition root"] -->|"tạo và tiêm"| S["OrderDispatchService"]
-    M -->|"tạo và tiêm"| P["DeliverySelectionPolicy"]
-    M -->|"tạo và tiêm"| R["DeliveryRoutes"]
+    M["Main / composition root"] -->|"creates and injects"| S["OrderDispatchService"]
+    M -->|"creates and injects"| P["DeliverySelectionPolicy"]
+    M -->|"creates and injects"| R["DeliveryRoutes"]
     S -->|"select(order)"| P
-    P -.->|"trả DeliveryMode"| S
+    P -.->|"returns DeliveryMode"| S
     S -->|"forMode(mode)"| R
-    R -->|"ánh xạ STANDARD"| G1["StandardDeliveryGateway"]
-    R -->|"ánh xạ EXPRESS"| G2["ExpressDeliveryGateway"]
-    S -.->|"gọi dispatch trên gateway được chọn"| G1
-    S -.->|"gọi dispatch trên gateway được chọn"| G2
+    R -->|"maps STANDARD"| G1["StandardDeliveryGateway"]
+    R -->|"maps EXPRESS"| G2["ExpressDeliveryGateway"]
+    S -.->|"calls dispatch on selected gateway"| G1
+    S -.->|"calls dispatch on selected gateway"| G2
 ```
 
-**Cách đọc sơ đồ:** `OrderDispatchService` phụ thuộc vào **hai hợp đồng ổn định** (`DeliverySelectionPolicy`, `DeliveryRoutes`). Nó không phụ thuộc trực tiếp vào các lớp `StandardDeliveryGateway` và `ExpressDeliveryGateway`. Mũi tên nét đứt từ policy mô tả **giá trị trả về**, không phải một tham chiếu giữ lâu dài giữa các đối tượng. Các gateway cụ thể được chọn và lắp vào routes tại `Main`.
+**How to read the diagram:** `OrderDispatchService` depends on **two stable contracts** (`DeliverySelectionPolicy`, `DeliveryRoutes`). It does not depend directly on `StandardDeliveryGateway` or `ExpressDeliveryGateway`. The dashed arrow from the policy indicates a **return value**, not a long-lived object reference. Concrete gateways are chosen and wired into routes at `Main`.
 
-Trong thực tế, ta cũng có thể dùng một `Map<DeliveryMode, DeliveryGateway>` được tạo ở điểm lắp ghép. Bài này dùng interface `DeliveryRoutes` để **nêu rõ trách nhiệm ánh xạ và lỗi khi thiếu phương án**. Nó khác container tổng quát vì chỉ hỗ trợ lựa chọn gateway theo **khái niệm nghiệp vụ có kiểu**, không nhận `Class<T>` hoặc tên bean bất kỳ.
+In practice, you could also use a `Map<DeliveryMode, DeliveryGateway>` constructed at the wiring point. This lesson uses the `DeliveryRoutes` interface to **make mapping responsibility and missing-option errors explicit**. Unlike a general container, it only resolves gateways by a **typed domain concept**, never accepting `Class<T>` or arbitrary bean names.
 
-## 4. Ví dụ Java thuần hoàn chỉnh
+## 4. Complete plain Java example
 
-Ví dụ dưới đây mô phỏng việc gửi đơn tới các bộ xử lý tiêu chuẩn và giao nhanh bằng cách in console. Không tạo vận đơn thật hoặc gọi hãng vận chuyển bên ngoài. Tất cả implementation và policy đều được lắp ghép bằng **constructor injection**.
+The example below simulates dispatching orders to standard and express processors by printing to the console. It creates no real waybills and calls no external carriers. All implementations and policies are wired via **constructor injection**.
 
-Lưu toàn bộ vào **`Main.java`** (JDK 8 trở lên):
+Save the entire code as **`Main.java`** (JDK 8 or later):
 
 ```java
 import java.util.Objects;
 
-// Đây là ngôn ngữ nghiệp vụ, không phải tên bean của framework.
+// This is domain language, not framework bean names.
 enum DeliveryMode {
     STANDARD, EXPRESS
 }
 
-// Thông tin được biết khi có một đơn cụ thể.
+// Information known when a specific order arrives.
 final class Order {
     final String id;
     final long totalVnd;
@@ -125,14 +125,14 @@ final class Order {
     Order(String id, long totalVnd, boolean urgent) {
         this.id = Objects.requireNonNull(id, "id");
         if (id.trim().isEmpty() || totalVnd <= 0) {
-            throw new IllegalArgumentException("id và totalVnd phải hợp lệ");
+            throw new IllegalArgumentException("id and totalVnd must be valid");
         }
         this.totalVnd = totalVnd;
         this.urgent = urgent;
     }
 }
 
-// Quy tắc nghiệp vụ chỉ quyết định PHƯƠNG THỨC.
+// Business rule decides ONLY THE MODE.
 interface DeliverySelectionPolicy {
     DeliveryMode select(Order order);
 }
@@ -142,7 +142,7 @@ final class ThresholdDeliveryPolicy implements DeliverySelectionPolicy {
 
     ThresholdDeliveryPolicy(long expressFromVnd) {
         if (expressFromVnd <= 0) {
-            throw new IllegalArgumentException("expressFromVnd phải dương");
+            throw new IllegalArgumentException("expressFromVnd must be positive");
         }
         this.expressFromVnd = expressFromVnd;
     }
@@ -155,16 +155,16 @@ final class ThresholdDeliveryPolicy implements DeliverySelectionPolicy {
     }
 }
 
-// Hành vi chung mà service cần, không yêu cầu biết lớp triển khai.
+// Shared behavior the service needs, without requiring implementation classes.
 interface DeliveryGateway {
     String dispatch(Order order);
 }
 
-// Các implementation mô phỏng, không truy cập dịch vụ vận chuyển thật.
+// Simulated implementations; do not access real shipping services.
 final class StandardDeliveryGateway implements DeliveryGateway {
     @Override
     public String dispatch(Order order) {
-        System.out.println("[DEMO] Gửi STANDARD cho " + order.id);
+        System.out.println("[DEMO] Dispatching STANDARD for " + order.id);
         return "STD-" + order.id;
     }
 }
@@ -172,12 +172,12 @@ final class StandardDeliveryGateway implements DeliveryGateway {
 final class ExpressDeliveryGateway implements DeliveryGateway {
     @Override
     public String dispatch(Order order) {
-        System.out.println("[DEMO] Gửi EXPRESS cho " + order.id);
+        System.out.println("[DEMO] Dispatching EXPRESS for " + order.id);
         return "EXP-" + order.id;
     }
 }
 
-// Hợp đồng ánh xạ có kiểu, riêng cho năng lực giao hàng.
+// Typed mapping contract, dedicated to delivery capability.
 interface DeliveryRoutes {
     DeliveryGateway forMode(DeliveryMode mode);
 }
@@ -200,8 +200,8 @@ final class FixedDeliveryRoutes implements DeliveryRoutes {
             case EXPRESS:
                 return express;
             default:
-                // Phát hiện rõ khi chính sách trả một phương án chưa được hỗ trợ.
-                throw new IllegalArgumentException("Chưa cấu hình mode " + mode);
+                // Fail clearly if policy returns an unsupported mode.
+                throw new IllegalArgumentException("Mode not configured: " + mode);
         }
     }
 }
@@ -216,7 +216,7 @@ final class DispatchResult {
     }
 }
 
-// Consumer điều phối các hợp đồng, không dùng container hoặc tên bean.
+// Consumer orchestrates contracts without container or bean names.
 final class OrderDispatchService {
     private final DeliverySelectionPolicy policy;
     private final DeliveryRoutes routes;
@@ -229,15 +229,15 @@ final class OrderDispatchService {
     DispatchResult dispatch(Order order) {
         Objects.requireNonNull(order, "order");
         DeliveryMode mode = Objects.requireNonNull(
-                policy.select(order), "mode do policy trả về");
+                policy.select(order), "mode returned by policy");
         DeliveryGateway gateway = Objects.requireNonNull(
-                routes.forMode(mode), "gateway cho mode " + mode);
+                routes.forMode(mode), "gateway for mode " + mode);
         String trackingCode = gateway.dispatch(order);
         return new DispatchResult(mode, trackingCode);
     }
 }
 
-// Điểm lắp ghép: chọn các implementation và cấu hình ngưỡng.
+// Wiring point: picks implementations and configures threshold.
 public class Main {
     public static void main(String[] args) {
         long expressFromVnd = 500_000L;
@@ -260,36 +260,36 @@ public class Main {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 Main.java
 java Main
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
-[DEMO] Gửi STANDARD cho DH-100
+[DEMO] Dispatching STANDARD for DH-100
 STANDARD | tracking=STD-DH-100
-[DEMO] Gửi EXPRESS cho DH-200
+[DEMO] Dispatching EXPRESS for DH-200
 EXPRESS | tracking=EXP-DH-200
-[DEMO] Gửi EXPRESS cho DH-300
+[DEMO] Dispatching EXPRESS for DH-300
 EXPRESS | tracking=EXP-DH-300
 ```
 
-### Đọc luồng xử lý theo từng trách nhiệm
+### Reading the processing flow by responsibility
 
-1. `Main` chọn `ThresholdDeliveryPolicy` với ngưỡng `500_000L`. **Giá trị ngưỡng** là cấu hình của policy; **biểu thức chọn mode** nằm trong `select(...)`.
-2. `Main` tạo hai implementation `StandardDeliveryGateway` và `ExpressDeliveryGateway`, rồi đặt vào `FixedDeliveryRoutes`.
-3. `Main` truyền `policy` và `routes` qua constructor của `OrderDispatchService`. Đây là **constructor injection bằng Java thuần**.
-4. Khi một đơn đến, `policy.select(order)` tính ra `DeliveryMode` theo dữ liệu **của chính đơn đó**.
-5. `routes.forMode(mode)` trả về **instance gateway đã được lắp ghép** cho mode. Service gọi `gateway.dispatch(order)` mà không biết tên lớp gateway.
-6. `DispatchResult` giữ mode đã chọn và mã theo dõi được gateway trả về. Nó là dữ liệu kết quả, không phải một dependency cần đưa vào DI container.
+1. `Main` chooses `ThresholdDeliveryPolicy` with threshold `500_000L`. **The threshold value** is the policy's configuration; **the mode-selection expression** lives inside `select(...)`.
+2. `Main` creates `StandardDeliveryGateway` and `ExpressDeliveryGateway`, placing them into `FixedDeliveryRoutes`.
+3. `Main` passes `policy` and `routes` to `OrderDispatchService`'s constructor. This is **constructor injection in plain Java**.
+4. When an order arrives, `policy.select(order)` computes `DeliveryMode` from **that order's data**.
+5. `routes.forMode(mode)` returns the **pre-wired gateway instance** for the mode. The service calls `gateway.dispatch(order)` without knowing gateway class names.
+6. `DispatchResult` holds the chosen mode and returned tracking code. It is output data, not a dependency registered in a DI container.
 
-Trong ba lời gọi, **cùng một `OrderDispatchService`** được tái sử dụng, nhưng phương thức giao hàng có thể khác theo đơn. `Main` không cần đăng ký bean mới mỗi khi có đơn khẩn. Ngược lại, service không cần gọi `new ExpressDeliveryGateway()` trong mỗi request.
+Across all three calls, **the same `OrderDispatchService`** is reused while delivery methods vary per order. `Main` does not need to register new beans whenever an urgent order arrives. Conversely, the service never calls `new ExpressDeliveryGateway()` per request.
 
-### Ranh giới quan trọng trong object graph
+### Important boundary in the object graph
 
 ```mermaid
 flowchart LR
@@ -299,13 +299,13 @@ flowchart LR
     R -->|"EXPRESS"| B["express : ExpressDeliveryGateway"]
 ```
 
-Các cạnh trên là **tham chiếu instance ổn định** sau khi được lắp ghép. Lúc xử lý, policy chọn một giá trị `DeliveryMode`; service sử dụng gateway tương ứng **trong lần gọi**, không giữ `currentMode` hoặc `currentOrder` vào field dùng chung. Đồ thị instance không phải được xây lại sau mỗi lần chọn mode.
+These edges are **stable instance references** once wired. During processing, the policy returns a `DeliveryMode` value; the service uses the matching gateway **for that invocation**, without storing `currentMode` or `currentOrder` in shared fields. The instance graph does not need to be rebuilt on each mode selection.
 
-## 5. Chỗ nào được phép biết tên implementation hoặc bean?
+## 5. Where are implementation names or bean names allowed?
 
-**Composition root** có thể biết `StandardDeliveryGateway` hay `ExpressDeliveryGateway`, vì nó là nơi chịu trách nhiệm tạo và nối instance. Khi mở rộng sang DI container, phần đó có thể trở thành cấu hình đăng ký component và qualifier.
+**The composition root** may know `StandardDeliveryGateway` or `ExpressDeliveryGateway`, because it is responsible for creating and connecting instances. When moving to a DI container, that section becomes component registration and qualifier configuration.
 
-Ví dụ ý tưởng đăng ký sau chỉ là **pseudocode**, không đại diện cho API của một framework cụ thể:
+The conceptual registration snippet below is **pseudocode**, not any specific framework's API:
 
 ```text
 bootstrap:
@@ -316,18 +316,18 @@ bootstrap:
     service = OrderDispatchService(policy, routes)
 ```
 
-Ở đây container được dùng **tại ranh giới khởi động**. Phần nghiệp vụ vẫn chỉ nhận `DeliverySelectionPolicy` và `DeliveryRoutes`. Nếu tên bean đổi từ `"express-delivery"` thành `"priority-shipping"`, ta sửa cấu hình/adapter, không sửa `OrderDispatchService` và không sửa quy tắc ngưỡng ưu tiên.
+Here the container is used **at the startup boundary**. Business logic still receives only `DeliverySelectionPolicy` and `DeliveryRoutes`. If the bean name changes from `"express-delivery"` to `"priority-shipping"`, we edit configuration/wiring without touching `OrderDispatchService` or priority threshold rules.
 
-Các annotation như `@Qualifier`, `@Named` hoặc cơ chế chọn component theo profile có thể giúp **phân biệt nhiều bean cùng interface** tại thời điểm lắp ghép. Chúng không tự biểu diễn một quy tắc lựa chọn nghiệp vụ phụ thuộc vào dữ liệu **của từng đơn hàng**. Một `@Qualifier("express")` gắn cố định trên constructor thường có nghĩa **consumer này luôn nhận bean express**, không có nghĩa framework sẽ tự chuyển bean khi `order.urgent` thay đổi.
+Annotations like `@Qualifier`, `@Named`, or profile-based component selection help **distinguish multiple beans sharing an interface** at wiring time. They do not express business selection rules depending on **per-order data**. A fixed `@Qualifier("express")` on a constructor normally means **this consumer always receives the express bean**, not that the framework switches beans automatically whenever `order.urgent` changes.
 
-Một số framework có factory, provider hoặc scope động để cấp implementation theo ngữ cảnh. Dù có các tính năng đó, policy vẫn nên định nghĩa *vì sao chọn phương án*, còn adapter/container thực hiện *tạo và cấp đối tượng đáp ứng phương án*.
+Some frameworks offer factories, providers, or dynamic scopes to supply implementations by context. Even with those features, the policy should still define *why an option is selected*, while adapters/containers handle *creating and providing the matching object*.
 
-## 6. Khi thay đổi quy tắc nghiệp vụ thì thay phần nào?
+## 6. When business rules change, what changes?
 
-Giả sử sản phẩm đổi chính sách: chỉ đơn **được đánh dấu khẩn** mới giao nhanh, không còn ưu tiên theo giá trị đơn. Ta có thể viết một policy khác:
+Suppose the product changes its policy: only orders **marked urgent** get express shipping, removing the order-value threshold. We can write another policy:
 
 ```java
-// Có thể đặt cạnh các class của Main.java nếu muốn thử nghiệm.
+// Can be placed alongside classes in Main.java if experimenting.
 final class UrgentOnlyDeliveryPolicy implements DeliverySelectionPolicy {
     @Override
     public DeliveryMode select(Order order) {
@@ -337,32 +337,32 @@ final class UrgentOnlyDeliveryPolicy implements DeliverySelectionPolicy {
 }
 ```
 
-Khi đó chỉ cần chọn policy mới ở composition root:
+Then just select the new policy at the composition root:
 
 ```java
 DeliverySelectionPolicy policy = new UrgentOnlyDeliveryPolicy();
 OrderDispatchService service = new OrderDispatchService(policy, routes);
 ```
 
-`routes` và hai gateway vẫn giữ nguyên. Với đơn `600_000 VND` **không khẩn**, policy mới trả `STANDARD` thay vì `EXPRESS`. Đây là thay đổi **quy tắc nghiệp vụ**, không phải thay đổi danh tính bean hay đăng ký container.
+`routes` and both gateways remain unchanged. For a **non-urgent** `600_000 VND` order, the new policy returns `STANDARD` instead of `EXPRESS`. That is a **business rule** change, not a bean identity or container registration change.
 
-Nếu cần thay **nhà cung cấp giao nhanh** nhưng vẫn giữ quy tắc khẩn/ngưỡng, ta thực hiện hướng ngược lại: thay implementation được `FixedDeliveryRoutes` dùng cho `EXPRESS`, không sửa policy.
+If you need to switch the **express carrier** while keeping urgent/threshold rules, go the opposite direction: swap the implementation `FixedDeliveryRoutes` uses for `EXPRESS`, leaving the policy untouched.
 
-| Loại thay đổi | Thành phần cần xem lại | Thành phần thường giữ nguyên |
+| Type of change | Component to revisit | Components usually unchanged |
 | --- | --- | --- |
-| Đổi ngưỡng ưu tiên từ 500.000 xuống 300.000 VND | Giá trị cấu hình truyền cho policy; xác nhận lại test các mốc | `DeliveryRoutes`, interface gateway |
-| Chỉ đơn khẩn mới được giao nhanh | `DeliverySelectionPolicy` và test quy tắc | Mapping mode sang gateway |
-| Đổi đối tác giao nhanh | Adapter/gateway được lắp dưới mode `EXPRESS` | Policy lựa chọn `DeliveryMode` |
-| Thay console demo bằng client API thật | Implementation gateway, cấu hình client, quyền đóng | `OrderDispatchService`, policy |
-| Thêm mode giao hàng mới | Ngôn ngữ nghiệp vụ, policy, catalog/routes, adapter và các test phù hợp | Ranh giới giữa selection và wiring |
+| Lower priority threshold from 500,000 to 300,000 VND | Config value passed to policy; update boundary tests | `DeliveryRoutes`, gateway interface |
+| Only urgent orders qualify for express | `DeliverySelectionPolicy` and rule tests | Mode-to-gateway mapping |
+| Switch express delivery partner | Adapter/gateway wired under `EXPRESS` | `DeliveryMode` selection policy |
+| Replace console demo with real API client | Gateway implementation, client config, close ownership | `OrderDispatchService`, policy |
+| Add a new delivery mode | Domain model, policy, catalog/routes, adapter, and tests | Boundary between selection and wiring |
 
-Trong một hệ thống có quy tắc đổi theo ngày, vùng hoặc tenant, policy có thể nhận **dữ liệu của request** và một nguồn cấu hình rõ ràng. Điều đó không có nghĩa nên gọi `container.getBean(...)` trong policy. Hãy giữ quyết định nghiệp vụ diễn đạt bằng các điều kiện **có thể kiểm thử và giải thích được**.
+In systems whose rules vary by day, region, or tenant, a policy can accept **request data** and an explicit config source. That still does not justify calling `container.getBean(...)` inside the policy. Keep business decisions expressed in **testable, explainable conditions**.
 
-## 7. Kiểm thử lựa chọn và việc chuyển tiếp bằng Java thuần
+## 7. Testing selection and forwarding in plain Java
 
-Để biết service đã gửi tới **đúng implementation** mà không thực hiện giao hàng thật, ta thay hai gateway bằng các đối tượng ghi nhận lời gọi. Kiểm thử dùng policy thật để xác nhận ngưỡng và cờ khẩn, đồng thời dùng fake để xác nhận routes chuyển đến đúng đối tượng.
+To verify the service dispatches to **the right implementation** without real shipping, replace both gateways with call-recording objects. Tests use the real policy to verify the threshold and urgent flag, and fakes to confirm routes dispatch to the right object.
 
-Lưu đoạn sau trong **`SelectionCheck.java`** cạnh `Main.java`:
+Save the following in **`SelectionCheck.java`** next to `Main.java`:
 
 ```java
 public class SelectionCheck {
@@ -391,32 +391,32 @@ public class SelectionCheck {
         DeliveryRoutes routes = new FixedDeliveryRoutes(standard, express);
         OrderDispatchService service = new OrderDispatchService(policy, routes);
 
-        // Trước ngưỡng: chỉ STANDARD được gọi.
+        // Below threshold: only STANDARD is called.
         DispatchResult low = service.dispatch(new Order("LOW", 499_999L, false));
         if (low.mode != DeliveryMode.STANDARD
                 || !"STD-LOW".equals(low.trackingCode)
                 || standard.calls != 1 || express.calls != 0) {
-            throw new AssertionError("Đơn dưới ngưỡng phải chọn STANDARD");
+            throw new AssertionError("Order below threshold must select STANDARD");
         }
 
-        // Đúng ngưỡng: phải chọn EXPRESS.
+        // At threshold: must select EXPRESS.
         DispatchResult atThreshold =
                 service.dispatch(new Order("LIMIT", 500_000L, false));
         if (atThreshold.mode != DeliveryMode.EXPRESS
                 || !"EXP-LIMIT".equals(atThreshold.trackingCode)
                 || standard.calls != 1 || express.calls != 1) {
-            throw new AssertionError("Đơn tại ngưỡng phải chọn EXPRESS");
+            throw new AssertionError("Order at threshold must select EXPRESS");
         }
 
-        // Đơn giá trị thấp nhưng khẩn: vẫn chọn EXPRESS.
+        // Low value but urgent: still selects EXPRESS.
         DispatchResult urgent = service.dispatch(new Order("URGENT", 1L, true));
         if (urgent.mode != DeliveryMode.EXPRESS
                 || !"EXP-URGENT".equals(urgent.trackingCode)
                 || express.calls != 2 || !"URGENT".equals(express.lastOrderId)) {
-            throw new AssertionError("Đơn khẩn phải chọn EXPRESS");
+            throw new AssertionError("Urgent order must select EXPRESS");
         }
 
-        // Đổi chính sách mà không sửa mapping hoặc mã nghiệp vụ.
+        // Swap policy without editing mapping or business code.
         DeliverySelectionPolicy alwaysStandard = order -> DeliveryMode.STANDARD;
         OrderDispatchService alternative =
                 new OrderDispatchService(alwaysStandard, routes);
@@ -424,93 +424,93 @@ public class SelectionCheck {
                 alternative.dispatch(new Order("ALTERNATE", 999_999L, true));
         if (alternateResult.mode != DeliveryMode.STANDARD
                 || standard.calls != 2 || express.calls != 2) {
-            throw new AssertionError("Policy thay thế chưa được sử dụng đúng");
+            throw new AssertionError("Replacement policy was not used properly");
         }
 
-        System.out.println("PASS: chọn mode theo nghiệp vụ và route đúng gateway");
+        System.out.println("PASS: business mode selection and gateway routing");
     }
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 Main.java SelectionCheck.java
 java SelectionCheck
 ```
 
-Bốn phép kiểm tra tập trung vào **hành vi của chính sách**: trước ngưỡng, đúng ngưỡng, đơn khẩn, và đổi toàn bộ policy. Không cần khởi động DI container, đăng ký bean hay gọi hệ thống vận chuyển thật. Test cũng chứng minh `OrderDispatchService` chỉ dựa vào **các hợp đồng đã tiêm**, không tự quyết định tên class implementation.
+The four checks focus on **policy behavior**: below threshold, at threshold, urgent order, and swapping the entire policy. No DI container startup, bean registration, or real carrier call is needed. The test also proves `OrderDispatchService` relies solely on **injected contracts**, without choosing concrete implementation class names itself.
 
-### Kiểm thử đơn vị và kiểm thử lắp ghép khác nhau
+### Unit tests vs. wiring tests
 
-Kiểm thử trên xác nhận **luật chọn và gọi đúng cổng qua fake**. Khi đưa ứng dụng vào môi trường thật, còn cần một phép kiểm tra lắp ghép riêng: cấu hình production có đủ mọi `DeliveryMode`, mỗi mode trỏ tới adapter đúng và adapter dùng endpoint đúng. Đừng dùng kết quả test nghiệp vụ để suy ra cấu hình container đã chính xác.
+The checks above confirm **selection logic and right-gateway invocation via fakes**. When deploying to a real environment, also run a separate wiring check: production config covers every `DeliveryMode`, each mode points to the right adapter, and adapters use the right endpoints. Never infer from business-logic tests that container configuration is correct.
 
-Một thiết kế tốt cho phép thực hiện **hai kiểu kiểm tra độc lập**: chính sách nghiệp vụ có thể kiểm thử mà không có hạ tầng; còn cấu hình hạ tầng có thể được kiểm tra mà không phải giả lập toàn bộ tổ hợp dữ liệu đơn hàng.
+A good design enables **two independent tests**: business policies can be tested without infrastructure, and infrastructure wiring can be verified without simulating every combination of order inputs.
 
-## 8. Trường hợp fallback, lỗi và phương án không được hỗ trợ
+## 8. Fallbacks, errors, and unsupported options
 
-Giả sử gateway `EXPRESS` không khả dụng. Có thể đặt câu hỏi “thử `STANDARD` thay thế được không?”. Câu trả lời là **phụ thuộc quy tắc nghiệp vụ**. Nếu khách trả thêm phí và yêu cầu giao nhanh, tự động chuyển xuống `STANDARD` có thể vi phạm thỏa thuận.
+Suppose the `EXPRESS` gateway is unavailable. Someone might ask, "Can we try `STANDARD` instead?" The answer **depends on business rules**. If a customer paid extra for express shipping, silently downgrading to `STANDARD` may violate the agreement.
 
-Vì vậy, `OrderDispatchService` trong ví dụ **không tự fallback** từ `EXPRESS` sang `STANDARD` khi `gateway.dispatch(...)` ném lỗi. Lỗi được truyền cho caller xử lý. Nếu sản phẩm cho phép fallback, hãy đưa quyết định này vào **hợp đồng và chính sách rõ ràng** (ví dụ hỏi lại khách, trả trạng thái cần xác nhận, hoặc chọn phương án thay thế theo vùng và mức SLA).
+Therefore, `OrderDispatchService` in the example **does not automatically fall back** from `EXPRESS` to `STANDARD` when `gateway.dispatch(...)` throws an error. The error propagates to the caller. If the product allows fallback, encode that decision in an **explicit contract and policy** (such as asking the customer, returning a confirmation-needed state, or picking an alternative per region and SLA).
 
-Tương tự, `FixedDeliveryRoutes` ném lỗi khi gặp mode không hỗ trợ. Điều này có lợi hơn việc âm thầm trả một gateway mặc định: nếu quy tắc mới bắt đầu trả mode `SAME_DAY` nhưng cấu hình chưa đăng ký adapter tương ứng, hệ thống cần **phát hiện thiếu ánh xạ** thay vì làm như giao nhanh đã được cung cấp.
+Similarly, `FixedDeliveryRoutes` throws on unsupported modes. That is safer than silently returning a default gateway: if a new policy starts returning `SAME_DAY` before config registers an adapter for it, the system needs to **detect the missing mapping** instead of pretending express shipping was provided.
 
-Nếu mọi mode là tập xác định được khi khởi động, có thể **xác thực tính đầy đủ của routes ở composition root** và báo lỗi sớm. Nếu mode chỉ khả dụng theo vùng hoặc tenant, routes có thể trả về thông tin “không hỗ trợ” theo hợp đồng có kiểu, còn policy/luồng nghiệp vụ phải quyết định cách xử lý. Đừng nhầm một **lỗi hạ tầng thiếu bean** với một **quyết định nghiệp vụ từ chối lựa chọn**.
+If all modes form a fixed set known at startup, you can **validate route completeness at the composition root** and fail early. If a mode is available only per region or tenant, routes can return a typed "unsupported" result while the policy/workflow decides how to respond. Never confuse an **infrastructure missing-bean error** with a **business decision denying an option**.
 
-## 9. Scope và vòng đời vẫn thuộc về nơi lắp ghép
+## 9. Scope and lifecycle still belong to the wiring layer
 
-Ví dụ dùng hai gateway không có trạng thái và tái sử dụng chúng qua nhiều yêu cầu. Nhưng `DeliveryRoutes` **không mặc nhiên áp đặt singleton**: nếu composition root tạo routes mới hoặc gateway mới cho mỗi scope, các consumer có thể nhận những instance khác nhau. Scope được quyết định bởi cách **tạo và cấp đối tượng**, không bởi tên interface hay kỹ thuật constructor injection.
+The example uses two stateless gateways and reuses them across requests. Yet `DeliveryRoutes` **does not dictate singleton scope**: if the composition root creates new routes or gateways per scope, consumers can receive distinct instances. Scope is determined by how objects are **created and provided**, not by interface names or constructor injection.
 
-| Thành phần | Vòng đời phù hợp trong ví dụ | Lưu ý |
+| Component | Suitable lifecycle in example | Notes |
 | --- | --- | --- |
-| `ThresholdDeliveryPolicy` | Một instance dùng lại cho nhiều request | Chỉ có ngưỡng cố định; không lưu `currentOrder` vào field. |
-| `FixedDeliveryRoutes` | Một instance chứa hai tham chiếu gateway | Ánh xạ tĩnh; không phải container tổng quát. |
-| `StandardDeliveryGateway`, `ExpressDeliveryGateway` | Một instance mỗi loại trong demo | Adapter thực phải quy định thread safety và quyền sở hữu client. |
-| `OrderDispatchService` | Có thể dùng chung nếu các collaborator an toàn | Không lưu mode hoặc order theo request vào field mutable. |
-| `Order`, `DispatchResult` | Tạo cho từng thao tác | Là dữ liệu, không cần resolve từ container. |
+| `ThresholdDeliveryPolicy` | One instance reused across requests | Holds only a fixed threshold; does not store `currentOrder` in a field. |
+| `FixedDeliveryRoutes` | One instance holding two gateway references | Static mapping; not a general container. |
+| `StandardDeliveryGateway`, `ExpressDeliveryGateway` | One instance each in the demo | Real adapters must specify thread safety and client ownership. |
+| `OrderDispatchService` | Shareable if collaborators are safe | Never store per-request mode or order in mutable fields. |
+| `Order`, `DispatchResult` | Created per operation | Data objects; no need to resolve from a container. |
 
-Nếu gateway thực tế cần một **session mới cho từng yêu cầu**, có thể giữ policy như cũ nhưng thay adapter bằng một **factory hẹp**, ví dụ `DeliverySessionFactory.open(mode, orderId)` có hợp đồng về phiên và `close()`. Adapter có thể dùng client dùng chung ở phía dưới, còn consumer đóng phiên ngắn hạn theo quy tắc sở hữu. Không cần đưa container vào `OrderDispatchService` để lấy session.
+If a real gateway needs a **new session per request**, you can keep the policy unchanged and replace the adapter with a **narrow factory**, e.g., `DeliverySessionFactory.open(mode, orderId)` with a session and `close()` contract. The adapter can share an underlying client while the consumer closes short-lived sessions per ownership rules. There is no need to inject a container into `OrderDispatchService` to fetch sessions.
 
-Điều này cũng liên quan đến **Inversion of Control**: phần tạo, cấu hình và quản lý vòng đời ở ranh giới lắp ghép; service quyết định luồng nghiệp vụ qua các interface. Khi mở rộng sang DI container, container giúp tự động dựng object graph, nhưng **không tự thay chính sách chọn đúng dịch vụ cho từng đơn**.
+This also relates to **Inversion of Control**: creation, configuration, and lifecycle management live at the wiring boundary; services drive business flows through interfaces. When adopting a DI container, the container automates building the object graph, yet **does not replace the policy picking the right service per order**.
 
-## 10. Những nhầm lẫn thường gặp
+## 10. Common misconceptions
 
-| Nhận định | Cách hiểu đúng |
+| Claim | Accurate understanding |
 | --- | --- |
-| “Có hai implementation thì service nên inject cả container.” | Service có thể nhận policy và routes/factory có kiểu cụ thể; container chỉ xuất hiện ở composition root. |
-| “`@Qualifier("express")` tự chọn theo `order.urgent`.” | Qualifier thường xác định bean tại thời điểm injection; luật theo request phải được đánh giá lúc có dữ liệu. |
-| “Thay tên bean là thay quy tắc nghiệp vụ.” | Tên bean là chi tiết wiring; policy dùng `DeliveryMode` và điều kiện nghiệp vụ. |
-| “Nếu policy nằm trong file cấu hình thì không còn là logic nghiệp vụ.” | Dữ liệu cấu hình có thể là đầu vào, nhưng ý nghĩa điều kiện chọn vẫn là chính sách nghiệp vụ. |
-| “Cứ đặt các service vào `Map<String, Object>` là tách rời.” | Map mọi loại service có thể biến thành locator tổng quát. Dùng API có kiểu và phạm vi chức năng rõ. |
-| “Factory/routes lúc nào cũng tạo instance mới.” | Trong ví dụ routes trả các instance đã được lắp ghép. Việc tạo mới hay tái sử dụng phải có hợp đồng riêng. |
-| “Gateway express lỗi thì luôn được fallback xuống standard.” | Fallback là quyết định nghiệp vụ có điều kiện, không phải mặc định kỹ thuật. |
-| “Viết DI thì không cần kiểm thử cấu hình container.” | Test policy và test wiring trả lời hai câu hỏi khác nhau, đều cần khi đưa vào môi trường thực tế. |
+| "With two implementations, the service should inject the container." | The service can accept typed policy and routes/factory; the container appears only at the composition root. |
+| "`@Qualifier("express")` automatically selects based on `order.urgent`." | Qualifiers normally pick a bean at injection time; per-request rules must be evaluated when data arrives. |
+| "Changing a bean name changes the business rule." | Bean names are wiring details; policies use `DeliveryMode` and business conditions. |
+| "If a rule uses a config file, it's no longer business logic." | Config data can be an input, yet the meaning of the selection condition remains a business policy. |
+| "Putting all services into `Map<String, Object>` achieves decoupling." | A map of arbitrary services turns into a general locator. Use typed APIs with clear functional scope. |
+| "Factories/routes always create new instances." | In the example, routes return pre-wired instances. Creating new vs. reusing requires an explicit contract. |
+| "If the express gateway fails, always fall back to standard." | Fallback is a conditional business decision, not a technical default. |
+| "With DI, container configuration doesn't need testing." | Policy tests and wiring tests answer two different questions; both are needed in production. |
 
-## 11. Checklist khi thêm một kiểu lựa chọn thành phần
+## 11. Checklist when adding a component selection point
 
-1. **Tiêu chí chọn thuộc về nghiệp vụ hay môi trường chạy?** Ví dụ `order.urgent` là dữ liệu nghiệp vụ; endpoint sản xuất là chi tiết hạ tầng.
-2. **Lựa chọn được thực hiện lúc nào?** Nếu thay đổi theo từng đơn, không thể chỉ dựa vào một đăng ký bean cố định ở khởi động.
-3. **Policy trả gì?** Ưu tiên giá trị có nghĩa trong domain như `DeliveryMode`; tránh trả tên class, bean ID hoặc `ApplicationContext`.
-4. **Ai ánh xạ giá trị đó tới implementation?** Dùng routes/registry/factory hẹp, được khởi tạo từ composition root.
-5. **Consumer có cần biết tên implementation không?** Nếu có, cân nhắc chuyển thông tin về ranh giới lắp ghép.
-6. **Mỗi mode có được hỗ trợ không?** Kiểm tra đầy đủ mapping và hành vi khi một mode không còn khả dụng.
-7. **Lỗi hoặc fallback được xử lý thế nào?** Ghi rõ những thay đổi được chấp nhận theo nghiệp vụ, không âm thầm đổi cam kết cho khách.
-8. **Các gateway được chia sẻ hay tạo mới?** Xác định scope, thread safety, tài nguyên được đóng ở đâu và thời điểm nào.
-9. **Thay policy có phải sửa adapter không?** Nếu chỉ đổi ngưỡng/điều kiện, kỳ vọng không phải đổi cách đăng ký gateway.
-10. **Thay adapter có phải sửa policy không?** Nếu chỉ đổi nhà cung cấp hạ tầng, kỳ vọng không phải đổi điều kiện nghiệp vụ.
-11. **Có thể kiểm thử chính sách và ánh xạ bằng fake?** Chạy test bằng Java thuần trước khi kiểm thử cấu hình container/framework.
+1. **Do selection criteria belong to business logic or the runtime environment?** For example, `order.urgent` is business data; production endpoints are infrastructure details.
+2. **When is the choice made?** If it varies per order, you cannot rely solely on a fixed bean registered at startup.
+3. **What does the policy return?** Prefer meaningful domain values like `DeliveryMode`; avoid returning class names, bean IDs, or `ApplicationContext`.
+4. **What maps that value to an implementation?** Use narrow routes/registry/factory initialized from the composition root.
+5. **Does the consumer need to know implementation names?** If so, consider pushing that knowledge back to the wiring boundary.
+6. **Is every mode supported?** Check mapping completeness and behavior when a mode becomes unavailable.
+7. **How are errors or fallbacks handled?** Specify acceptable business changes; never silently alter customer commitments.
+8. **Are gateways shared or created fresh?** Determine scope, thread safety, and where and when resources close.
+9. **Does changing the policy require editing adapters?** Changing thresholds/conditions should leave gateway registration untouched.
+10. **Does changing an adapter require editing the policy?** Swapping infrastructure providers should leave business conditions untouched.
+11. **Can policies and mappings be tested with fakes?** Run plain Java tests before testing container/framework configuration.
 
-### Bài tập vận dụng
+### Applied exercise
 
-Một ứng dụng thanh toán có hai phương thức `BANK_TRANSFER` và `CARD`. Policy chọn phương thức theo **tùy chọn hợp lệ của khách và quy tắc giới hạn giao dịch**. Hệ thống production chọn `RealCardGateway`, còn môi trường demo dùng `FakeCardGateway`.
+A payment application has two methods: `BANK_TRANSFER` and `CARD`. A policy chooses the method from **valid customer preference and transaction limit rules**. Production selects `RealCardGateway`, while the demo environment uses `FakeCardGateway`.
 
-Hãy xác định:
+Determine:
 
-1. **Quy tắc chọn thanh toán chuyển khoản hay thẻ** nên nằm ở đâu?
-2. **Quy tắc chọn `RealCardGateway` hay `FakeCardGateway`** nên nằm ở đâu?
-3. Nếu client chọn `CARD` nhưng không đủ điều kiện, có nên tự đổi sang `BANK_TRANSFER` không?
-4. Nếu sau này bổ sung ví điện tử, những phần nào cần cập nhật và cần kiểm thử gì?
+1. Where should **the rule selecting bank transfer vs. card** live?
+2. Where should **the rule selecting `RealCardGateway` vs. `FakeCardGateway`** live?
+3. If the client selects `CARD` but does not qualify, should the app automatically switch to `BANK_TRANSFER`?
+4. If e-wallets are added later, which parts must be updated and what needs testing?
 
-**Gợi ý:** (1) Trong payment selection policy hoặc một thành phần nghiệp vụ có trách nhiệm tương đương, sử dụng dữ liệu giao dịch. (2) Trong composition root/cấu hình DI container theo môi trường. (3) Tùy chính sách và sự đồng ý của khách; nên trả quyết định không hợp lệ hoặc yêu cầu chọn lại nếu chưa có quyền tự đổi. (4) Bổ sung lựa chọn trong domain, chính sách/validation, ánh xạ tới gateway ví điện tử và adapter; kiểm thử đường chọn mới cùng kiểm tra đầy đủ cấu hình.
+**Hints:** (1) Inside a payment selection policy or equivalent domain component, using transaction data. (2) Inside the composition root / DI container configuration by environment. (3) Depends on policy and customer consent; return an invalid decision or ask the user to re-select if automatic switching is not authorized. (4) Add the option to the domain model, policy/validation, mapping to the e-wallet gateway, and adapter; test the new selection path plus configuration completeness.
 
-Khi đi từ Java thuần sang DI container, hãy giữ một ranh giới nhất quán: **policy giải thích vì sao chọn một phương án nghiệp vụ; composition root hoặc adapter xác định đối tượng nào thực hiện phương án đó**. Nhờ vậy, thay đổi quy tắc nghiệp vụ, thay đổi nhà cung cấp kỹ thuật và thay đổi scope/vòng đời có thể được xem xét, kiểm thử và triển khai với trách nhiệm rõ ràng.
+When moving from plain Java to a DI container, preserve one consistent boundary: **policies explain why a business option is chosen; the composition root or adapter determines which object fulfills that option**. As a result, changes to business rules, technical providers, and scopes/lifecycles can be reviewed, tested, and deployed with clear ownership.

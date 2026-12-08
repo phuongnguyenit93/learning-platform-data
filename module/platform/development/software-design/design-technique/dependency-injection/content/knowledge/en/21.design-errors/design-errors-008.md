@@ -1,27 +1,27 @@
-# Tạo interface hoặc factory không có nhu cầu thay thế hay quản lý vòng đời
+# Creating interfaces or factories without substitution or lifecycle needs
 
-## 1. Khi muốn “đúng DI” nhưng lại làm thiết kế phức tạp hơn
+## 1. Trying to "do DI properly" and making the design more complex instead
 
-**Dependency Injection (DI)** tách việc **sử dụng phụ thuộc** khỏi việc **tạo và lắp ghép đối tượng**. Với Java thuần, một service có thể nhận đối tượng đã được tạo tại **composition root** qua constructor, không cần framework hoặc DI container.
+**Dependency Injection (DI)** separates **using dependencies** from **creating and wiring objects**. In plain Java, a service can receive objects already created at the **composition root** via its constructor, requiring no framework or DI container.
 
-Một lỗi thiết kế phổ biến là hiểu DI thành quy tắc cứng:
+A common design mistake is treating DI as a rigid rule:
 
-> Mọi lớp phải có interface; mọi đối tượng phải được tạo qua factory; không được viết `new`.
+> Every class must have an interface; every object must be created via a factory; never write `new`.
 
-Kết quả có thể là hàng loạt lớp `IOrderFormatter`, `OrderFormatterImpl`, `OrderFormatterFactory` và `OrderFormatterFactoryImpl` dù ứng dụng chỉ có một thuật toán định dạng ổn định, không cần tạo phiên làm việc mới, không có tài nguyên cần đóng và không có lý do thay thế thành phần.
+The result can be a proliferation of `IOrderFormatter`, `OrderFormatterImpl`, `OrderFormatterFactory`, and `OrderFormatterFactoryImpl` even when the application has only a single stable formatting algorithm, needs no fresh per-call sessions, holds no closeable resources, and has no reason to swap the component.
 
-Lúc này, abstraction không che giấu biến động thật mà **tạo thêm điểm chuyển hướng cho người đọc**. Muốn hiểu một phép tính đơn giản, lập trình viên phải mở nhiều file, lần theo binding và tìm xem factory có làm gì ngoài gọi constructor hay không.
+At that point, abstractions do not hide real variation—they **add indirection hops for readers**. To understand a simple calculation, developers must open multiple files, trace bindings, and check whether the factory does anything beyond calling a constructor.
 
-Bài học này thuộc chương **Lỗi thiết kế** trong module **DEPENDENCY_INJECTION**. Mục tiêu là phân biệt **constructor injection**, **interface**, **factory**, **provider** và **composition root**; biết khi nào dùng mỗi thứ, tránh *overengineering* mà vẫn giữ khả năng kiểm thử, lựa chọn implementation và quản lý scope/vòng đời khi thực sự cần.
+This lesson belongs to the **Design Errors** chapter of the **DEPENDENCY_INJECTION** module. Its goal is to distinguish **constructor injection**, **interfaces**, **factories**, **providers**, and the **composition root**; knowing when to use each, avoiding *overengineering* while retaining testability, implementation selection, and scope/lifecycle management when genuinely needed.
 
-**Điểm cốt lõi:** DI **không yêu cầu interface**; constructor injection có thể nhận một lớp cụ thể. Factory **không phải điều kiện của DI**; `new` tại composition root là cách lắp ghép hợp lệ.
+**Core point:** DI **does not require interfaces**; constructor injection can accept a concrete class. A factory **is not a prerequisite for DI**; calling `new` at the composition root is a valid wiring approach.
 
-## 2. Nhận diện abstraction không mang lại lợi ích thực tế
+## 2. Recognizing abstractions that deliver no practical benefit
 
-Hãy xem một đoạn thiết kế có vẻ “linh hoạt”:
+Consider a design that appears "flexible":
 
 ~~~java
-// Phác họa: các kiểu phụ thuộc trong cùng một ứng dụng.
+// Sketch: dependent types within a single application.
 interface ReceiptFormatter {
     String format(String id, long totalVnd);
 }
@@ -46,7 +46,7 @@ final class DefaultReceiptFormatterFactory
 }
 ~~~
 
-Nếu **chỉ một formatter** được dùng, nó không có trạng thái theo request, không mở tài nguyên và việc tạo chỉ là gọi constructor rỗng, factory trên không có chính sách nào để điều phối. Một lớp với hàm `format` thuần túy có thể đã đủ:
+If **only one formatter** is used, it holds no per-request state, opens no resources, and creation merely calls an empty constructor, the factory above coordinates no policy at all. A class with a pure `format` method may suffice:
 
 ~~~java
 final class ReceiptFormatter {
@@ -68,60 +68,60 @@ final class ReceiptService {
 ReceiptService service = new ReceiptService(new ReceiptFormatter());
 ~~~
 
-Những đoạn code trên là ví dụ cấu trúc, không phải các chương trình độc lập có `main`. Constructor injection vẫn hiện diện: `ReceiptService` **không tự tạo formatter trong hành vi nghiệp vụ**; caller quyết định và truyền phụ thuộc.
+These snippets are structural examples, not standalone programs with `main`. Constructor injection is still present: `ReceiptService` **does not create the formatter inside business behavior**; the caller chooses and supplies the dependency.
 
-**Có thể loại bỏ cả constructor injection cho helper thuần túy không?** Có, tùy ranh giới trách nhiệm. Nếu `ReceiptFormatter` là chi tiết nội bộ rất ổn định, service có thể tự sở hữu nó hoặc gọi một hàm thuần. Tuy nhiên, giữ constructor injection cho lớp cụ thể vẫn hữu ích khi muốn composition root quyết định cấu hình và chia sẻ instance. Không cần nâng mọi quyết định lên thành interface/factory.
+**Can constructor injection itself be skipped for a strictly pure helper?** Yes, depending on responsibility boundaries. If `ReceiptFormatter` is a very stable internal detail, the service may own it or call a pure function. Still, keeping constructor injection for a concrete class remains useful when you want the composition root to decide configuration and instance sharing. There is no need to promote every decision into an interface/factory pair.
 
-### Dấu hiệu đáng nghi
+### Warning signs
 
-- Interface có đúng một implementation, chỉ lặp lại nguyên xi chữ ký mà không có ranh giới/biến thể cần bảo vệ.
-- Factory chỉ thực hiện `return new X()`, không nhận tham số runtime, không điều phối scope, cache, tài nguyên hay quy tắc khởi tạo.
-- Muốn chỉnh một phép tính phải cập nhật interface, implementation, factory và cấu hình DI mà không có lý do nghiệp vụ.
-- Test phải mock các phép tính thuần túy thay vì dùng implementation thật.
-- Tên `Impl` hoặc `Factory` xuất hiện vì quy ước, nhưng không trả lời được điều gì có thể thay thế hoặc ai sở hữu sản phẩm.
+- An interface has exactly one implementation, merely mirroring method signatures verbatim with no boundary or variation to protect.
+- A factory only executes `return new X()`, taking no runtime parameters and coordinating no scope, cache, resources, or initialization rules.
+- Adjusting one calculation requires updating an interface, implementation, factory, and DI configuration without any business reason.
+- Tests have to mock pure calculations instead of using the real implementation.
+- `Impl` or `Factory` suffixes appear by convention, yet nobody can answer what can be swapped or who owns the product.
 
-Đây là **dấu hiệu để điều tra**, không phải bằng chứng tự động rằng abstraction sai. Một interface chỉ có một implementation vẫn có thể là **port có giá trị** nếu ngăn core phụ thuộc SDK/DB/mạng hoặc tạo seam cho kiểm thử tác dụng phụ.
+These are **signals to investigate**, not automatic proof that an abstraction is wrong. An interface with a single implementation can still be a **valuable port** if it keeps the core decoupled from SDKs/DB/network or creates a seam for testing side effects.
 
-## 3. Interface là hợp đồng: nên được tạo vì ranh giới hoặc biến động
+## 3. Interfaces are contracts: create them for boundaries or variation
 
-**Interface** mô tả những khả năng mà một bên sử dụng cần. Nó có lợi khi có **lý do thiết kế cụ thể**, không chỉ để áp dụng Dependency Inversion Principle (DIP) theo hình thức.
+An **interface** describes capabilities needed by a consumer. It brings value when backed by a **concrete design reason**, not merely to satisfy the Dependency Inversion Principle (DIP) on paper.
 
-| Tình huống | Interface có thể hữu ích? | Lý do |
+| Situation | Can an interface help? | Reason |
 | --- | --- | --- |
-| Hai thuật toán/chính sách có thể thay thế | Có | Consumer phụ thuộc cùng hợp đồng thay vì từng thuật toán |
-| Giao tiếp bên ngoài: gửi email, HTTP, thanh toán, lưu DB | Thường có | Tách core khỏi I/O và SDK; test được với fake |
-| Một module ổn định cần cách ly implementation của module khác | Có thể | Ranh giới kiến trúc và quyền sở hữu thay đổi rõ ràng |
-| Chỉ có một phép tính bất biến, không I/O | Thường không cần | Lớp cụ thể hoặc hàm thuần đủ đơn giản |
-| Test cần giả lập lỗi/độ trễ của hạ tầng | Thường có | Port cho phép fake mô phỏng hành vi thất bại |
-| Dự đoán mơ hồ “mai sau biết đâu thay” | Chưa đủ | Có thể refactor khi nhu cầu xuất hiện, tránh thiết kế quá sớm |
+| Two interchangeable algorithms/policies | Yes | Consumers depend on a shared contract rather than each algorithm |
+| External communication: email, HTTP, payments, DB persistence | Usually yes | Isolates core from I/O and SDKs; testable with fakes |
+| A stable module needs isolation from another module's implementation | Possibly | Clear architectural boundary and change ownership |
+| Single immutable calculation, no I/O | Usually unnecessary | A concrete class or pure function is simple enough |
+| Tests need to simulate infrastructure errors/latency | Usually yes | Port allows fakes to simulate failure behavior |
+| Vague speculation "maybe we'll swap it someday" | Not sufficient | Can refactor when the real need appears, avoiding premature design |
 
-**Số implementation hiện tại không phải tiêu chí duy nhất.** Ví dụ, `PaymentGateway` có thể chỉ có một adapter production nhưng vẫn là port hợp lý vì nghiệp vụ không nên phụ thuộc trực tiếp vào SDK thanh toán, và unit test cần tránh charge thật.
+**The current number of implementations is not the sole criterion.** For instance, `PaymentGateway` may have only one production adapter yet remain a sound port because business logic should avoid depending directly on a payment SDK, and unit tests must avoid charging real money.
 
-Ngược lại, `ShippingCalculator` với một công thức ổn định và thuần túy chưa cần `ShippingCalculatorInterface` chỉ để sử dụng constructor injection. Trong unit test, có thể dùng **calculator thật** vì nó rẻ, tất định và không gây tác dụng phụ.
+By contrast, `ShippingCalculator` with a stable, pure formula does not need `ShippingCalculatorInterface` just to use constructor injection. In unit tests, the **real calculator** can be used directly because it is fast, deterministic, and side-effect-free.
 
-### Phân biệt DI và DIP
+### Distinguishing DI and DIP
 
-- **DI:** đối tượng nhận phụ thuộc từ bên ngoài; kiểu phụ thuộc có thể là class, abstract class hoặc interface.
-- **DIP:** các chính sách cấp cao tránh phụ thuộc vào chi tiết cấp thấp, thông qua abstraction ở ranh giới có ý nghĩa.
+- **DI:** an object receives dependencies from outside; dependency types may be classes, abstract classes, or interfaces.
+- **DIP:** high-level policies avoid depending on low-level details by relying on abstractions at meaningful boundaries.
 
-Dùng DI container, thêm interface hoặc thêm hậu tố `Impl` **không tự động** tạo ra một kiến trúc tuân thủ DIP. Chất lượng phụ thuộc phụ thuộc vào việc hợp đồng mô tả **nhu cầu của bên sử dụng**, không sao chép nguyên một API lớn của bên cung cấp.
+Using a DI container, adding interfaces, or appending `Impl` suffixes **does not automatically** produce a DIP-compliant architecture. Dependency quality depends on contracts expressing **the consumer's needs**, rather than copying a provider's sprawling API verbatim.
 
-## 4. Factory không phải lớp vỏ bắt buộc quanh constructor
+## 4. Factories are not mandatory wrappers around constructors
 
-**Factory** là thành phần tạo ra sản phẩm theo một hợp đồng. Nó đáng giá khi việc tạo sản phẩm mang một quyết định mà caller không nên tự thực hiện.
+A **factory** is a component producing products under a contract. It adds value when creating the product entails a decision that the caller should not make itself.
 
-Một factory có thể hữu ích nếu:
+A factory can be useful if:
 
-1. **Cần tham số chỉ biết lúc chạy**, ví dụ `reportId`, đường dẫn xuất hoặc cấu hình của một request.
-2. **Mỗi tác vụ cần instance mới** có trạng thái riêng, transaction, buffer hoặc session.
-3. **Tạo một object graph phức tạp**, cần kiểm tra các điều kiện và dọn tài nguyên nếu khởi tạo giữa chừng thất bại.
-4. **Trì hoãn tạo** phụ thuộc tốn chi phí cho đến lần sử dụng; factory/provider thể hiện thời điểm tạo.
-5. **Cần chính sách pooling, caching hoặc lựa chọn implementation** mà composition root không thể đơn giản cấp một instance cố định.
+1. **Parameters are known only at runtime**, such as `reportId`, an export path, or per-request configuration.
+2. **Each task needs a fresh instance** with its own state, transaction, buffer, or session.
+3. **Constructing a complex object graph**, validating preconditions and cleaning up resources if creation fails halfway.
+4. **Deferring creation** of an expensive dependency until first use; the factory/provider expresses creation timing.
+5. **Pooling, caching, or implementation-selection policies** are needed that the composition root cannot satisfy with a single fixed instance.
 
-Nhưng factory **không cần thiết** nếu kết quả là một đối tượng thuần, tạo nhanh, không có state cần cô lập và constructor đã đủ để mô tả mọi đầu vào.
+However, a factory **is unnecessary** when the result is a pure object, cheap to construct, has no state needing isolation, and its constructor already describes all inputs.
 
 ~~~java
-// Một wrapper có thể không mang thêm giá trị.
+// A wrapper that may add no real value.
 final class EmptyHelperFactory {
     Helper create() {
         return new Helper();
@@ -129,50 +129,50 @@ final class EmptyHelperFactory {
 }
 ~~~
 
-Nếu `Helper` là đối tượng tính toán bất biến, composition root chỉ cần `new Helper()` rồi tiêm nó. Trái lại, nếu `Helper` cần được **tạo mới mỗi request vì state mutable**, cần tham số runtime hoặc quản lý một resource, factory có thể chính là seam đúng.
+If `Helper` is an immutable calculation object, the composition root can simply call `new Helper()` and inject it. Conversely, if `Helper` must be **created fresh per request due to mutable state**, needs runtime arguments, or manages a resource, a factory can be the exact right seam.
 
-**Điểm quan trọng:** tên `Factory` không tự quy định tạo mới mỗi lần, và `Supplier<T>.get()` cũng không hứa tạo mới, cache hay quản lý vòng đời. Hợp đồng factory phải nói rõ *khi nào tạo, sản phẩm sống bao lâu và ai đóng*.
+**Key point:** the name `Factory` does not automatically mandate creating a fresh instance on every call, nor does `Supplier<T>.get()` promise fresh creation, caching, or lifecycle management. A factory contract must explicitly specify *when creation happens, how long the product lives, and who closes it*.
 
-## 5. Bảng lựa chọn: trực tiếp, interface, factory hay provider?
+## 5. Selection table: direct, interface, factory, or provider?
 
-| Nhu cầu thực tế | Giải pháp gọn thường phù hợp | Kiểm tra trước khi chọn |
+| Real need | Usually fitting lean solution | Check before choosing |
 | --- | --- | --- |
-| Lớp thuần túy, bất biến, cấu hình tại startup | Tiêm **lớp cụ thể** qua constructor | Có cần biến thể/ranh giới module không? |
-| Một phép tính dùng hoàn toàn nội bộ | Lớp hoặc hàm thuần | Có đang thêm abstraction chỉ để mock không? |
-| I/O hoặc SDK bên ngoài cần tách khỏi core | **Port interface** và adapter | Hợp đồng có theo nhu cầu consumer không? |
-| Nhiều thuật toán độc lập | **Strategy interface** | Có biến động hành vi thực, không chỉ khác dữ liệu config? |
-| Một phiên mới cho mỗi job | **Factory** tạo phiên | Caller có biết khi nào đóng không? |
-| Lazy một lần hoặc giải quyết theo scope hiện tại | **Provider/lazy holder** | Có bảo đảm thread safety và vòng đời không? |
-| Nhiều dependency nhưng graph đơn giản, ổn định | **Composition root thủ công** | Có thật cần container/factory tổng quát không? |
-| Cấu hình phức tạp, nhiều scope, nhiều biến thể | DI container/factory theo ngữ cảnh | Tổng chi phí có giảm không? |
+| Pure, immutable class configured at startup | Inject **concrete class** via constructor | Are variants or module boundaries needed? |
+| Calculation used purely internally | Class or pure function | Are you adding an abstraction solely to mock? |
+| External I/O or SDK needing isolation from core | **Port interface** and adapter | Does the contract reflect consumer needs? |
+| Multiple independent algorithms | **Strategy interface** | Is there real behavioral variation, not just differing config numbers? |
+| A new session per job | Session-creating **factory** | Does the caller know when to close it? |
+| One-time lazy init or resolving in active scope | **Provider/lazy holder** | Are thread safety and lifecycle guaranteed? |
+| Many dependencies yet simple, stable graph | **Manual composition root** | Is a general-purpose container/factory actually needed? |
+| Complex configuration, multiple scopes, multiple variants | DI container/contextual factories | Does overall complexity decrease? |
 
-Bảng là công cụ suy nghĩ, **không phải quy tắc tuyệt đối**. Độ biến động của sản phẩm, cấu trúc module, mức độ độc lập của test và yêu cầu vận hành đều có thể làm lựa chọn thay đổi.
+This table is a thinking aid, **not an absolute rule**. Product volatility, module structure, test isolation needs, and operational requirements can all shift the choice.
 
-## 6. Ví dụ Java thuần: concrete dependency và một port thực sự cần thiết
+## 6. Plain Java example: concrete dependency and a genuinely needed port
 
-Ví dụ sau cố tình **không** tạo interface cho máy tính phí vận chuyển vì nó là phép tính nhỏ, ổn định, không có I/O. Trong khi đó, việc ghi biên nhận có tác dụng phụ, nên ta tạo `InvoiceJournal` làm **port** để test không ghi dữ liệu production.
+The following example intentionally **avoids** creating an interface for the shipping fee calculator because it is a small, stable, I/O-free computation. Meanwhile, recording invoices causes side effects, so we define `InvoiceJournal` as a **port** so tests do not write production data.
 
-Đồ thị đối tượng:
+Object graph:
 
 ~~~mermaid
 flowchart TB
     Root["App.main / Composition root"]
-    Calc["ShippingCalculator (concrete, thuần túy)"]
+    Calc["ShippingCalculator (concrete, pure)"]
     Journal["ConsoleInvoiceJournal : InvoiceJournal"]
     Clock["Clock"]
     Service["InvoiceService"]
-    Root -->|"tạo cấu hình phí"| Calc
-    Root -->|"tạo adapter"| Journal
-    Root -->|"cung cấp"| Clock
+    Root -->|"creates fee config"| Calc
+    Root -->|"creates adapter"| Journal
+    Root -->|"supplies"| Clock
     Root -->|"constructor injection"| Service
-    Service -->|"dùng concrete"| Calc
-    Service -->|"dùng port I/O"| Journal
+    Service -->|"uses concrete"| Calc
+    Service -->|"uses I/O port"| Journal
     Service --> Clock
 ~~~
 
-`InvoiceService` chỉ biết **cách dùng** calculator và journal. Composition root giữ quyết định cách tạo và cung cấp chúng. Một interface thừa cho calculator không làm thiết kế này “DI hơn” nữa.
+`InvoiceService` knows only **how to use** the calculator and journal. The composition root retains decisions on how to create and supply them. An extra interface for the calculator would not make this design "more DI."
 
-Lưu chương trình sau thành **`LeanDiDemo.java`**, yêu cầu Java 11 trở lên:
+Save the following program as **`LeanDiDemo.java`** (requires Java 11 or later):
 
 ~~~java
 import java.time.Clock;
@@ -181,7 +181,7 @@ import java.util.Objects;
 
 public final class LeanDiDemo {
 
-    // Concrete dependency: phép tính không I/O, không mutable state.
+    // Concrete dependency: calculation with no I/O and no mutable state.
     public static final class ShippingCalculator {
         private final long standardFeeVnd;
         private final long freeFromVnd;
@@ -204,12 +204,12 @@ public final class LeanDiDemo {
         }
     }
 
-    // Port có lý do: ranh giới lưu/truyền dữ liệu có tác dụng phụ.
+    // Justified port: persistence/transmission boundary with side effects.
     public interface InvoiceJournal {
         void save(Invoice invoice);
     }
 
-    // Value object là kết quả nghiệp vụ, không cần factory chỉ để tránh new.
+    // Value object as business outcome; no factory needed merely to avoid new.
     public static final class Invoice {
         private final String id;
         private final long subtotalVnd;
@@ -249,7 +249,7 @@ public final class LeanDiDemo {
         private final InvoiceJournal journal;
         private final Clock clock;
 
-        // Constructor injection chấp nhận cả class và interface.
+        // Constructor injection accepts both classes and interfaces.
         public InvoiceService(
                 ShippingCalculator shipping,
                 InvoiceJournal journal,
@@ -280,7 +280,7 @@ public final class LeanDiDemo {
         }
     }
 
-    // Adapter minh họa: không cần database để chạy bài học.
+    // Illustrative adapter: no database needed to run the lesson.
     public static final class ConsoleInvoiceJournal
             implements InvoiceJournal {
         @Override
@@ -294,7 +294,7 @@ public final class LeanDiDemo {
     }
 
     public static void main(String[] args) {
-        // Composition root Java thuần, không cần factory cho từng class.
+        // Plain Java composition root; no factory needed per class.
         ShippingCalculator calculator =
                 new ShippingCalculator(20_000, 200_000);
         InvoiceJournal journal = new ConsoleInvoiceJournal();
@@ -308,41 +308,41 @@ public final class LeanDiDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
-~~~bash
+```bash
 javac LeanDiDemo.java
 java LeanDiDemo
-~~~
+```
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 ISSUED INV-001: subtotal=150000, shipping=20000, total=170000
 ISSUED INV-002: subtotal=200000, shipping=0, total=200000
 ~~~
 
-### Tại sao không thêm interface cho `ShippingCalculator`?
+### Why not add an interface for `ShippingCalculator`?
 
-- Thuật toán hiện tại là công thức thuần, không gọi mạng hay database.
-- `ShippingCalculator` được cấu hình bằng hai số tại startup và không giữ trạng thái request mutable.
-- Có thể **test class thật** nhanh chóng; không cần mock để tránh tác dụng phụ.
-- `InvoiceService` vẫn không tự gọi `new ShippingCalculator`: composition root tạo và truyền nó.
-- Khi phát sinh **nhiều chính sách thực sự độc lập**, ta có thể tách `ShippingPolicy` và chuyển tham số constructor sang hợp đồng đó khi có test bảo vệ.
+- The current algorithm is a pure formula making no network or database calls.
+- `ShippingCalculator` is configured with two numbers at startup and holds no mutable request state.
+- We can **test the real class** quickly; no mock is needed to avoid side effects.
+- `InvoiceService` still does not call `new ShippingCalculator`: the composition root creates and supplies it.
+- Should **genuinely independent policies** arise later, we can extract `ShippingPolicy` and migrate the constructor parameter to that contract protected by tests.
 
-Không có factory vì **không có phiên nào cần tạo lại cho từng đơn**. `Invoice` được tạo bằng `new` ngay trong use case vì nó là **kết quả nghiệp vụ**, không phải một dependency hạ tầng được giấu bên trong.
+There is no factory because **no per-order session needs to be opened**. `Invoice` is created with `new` right inside the use case because it is a **business outcome**, not an infrastructure dependency hidden inside.
 
-### Vì sao `InvoiceJournal` lại là interface?
+### Why is `InvoiceJournal` an interface?
 
-`journal.save` là ranh giới tác dụng phụ. Test có thể cung cấp một fake ghi nhận lời gọi; production có thể dùng file, database hoặc queue. Interface này có một vai trò **thực tế**, ngay cả khi ứng dụng nhỏ hiện chỉ dùng một adapter trên console.
+`journal.save` is a side-effect boundary. Tests can pass a fake recording calls; production can use files, a database, or a queue. This interface serves a **practical role**, even if the small application currently has only a console adapter.
 
-Tuy nhiên, interface cũng **không bắt buộc cho mọi bài toán I/O**. Trong một công cụ nhỏ chỉ ghi file một lần và được test bằng thư mục tạm, inject một lớp cụ thể vẫn có thể đủ. Quyết định nằm ở chi phí bảo vệ ranh giới và nhu cầu kiểm thử, không phải luật “hễ I/O là interface”.
+Still, an interface **is not mandatory for every I/O task**. In a small tool that only writes one file and is tested with a temporary directory, injecting a concrete class can suffice. The decision rests on the cost of protecting the boundary and testing needs, not a rule that "every I/O requires an interface."
 
-## 7. Unit test không mock phép tính thuần túy
+## 7. Unit tests without mocking pure calculations
 
-Hãy thử xác nhận cấu hình phí và use case bằng **calculator thật**; chỉ thay journal có tác dụng phụ bằng fake. Đây là một ví dụ rõ về việc **ít abstraction nhưng vẫn test tốt**.
+Let us verify the fee configuration and use case using the **real calculator**, replacing only the side-effecting journal with a fake. This is a clear example of **minimal abstractions yet strong testability**.
 
-Lưu thành **`LeanDiDemoTest.java`** cùng thư mục với chương trình:
+Save as **`LeanDiDemoTest.java`** in the same directory as the program:
 
 ~~~java
 import java.time.Clock;
@@ -428,7 +428,7 @@ public final class LeanDiDemoTest {
         check(journal.saved.size() == 2,
                 "Dữ liệu không hợp lệ không được lưu");
 
-        // Bảo vệ tràn số trước khi gọi adapter.
+        // Guard arithmetic overflow before calling adapter.
         LeanDiDemo.InvoiceService hugeService =
                 new LeanDiDemo.InvoiceService(
                         new LeanDiDemo.ShippingCalculator(
@@ -449,20 +449,20 @@ public final class LeanDiDemoTest {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac LeanDiDemo.java LeanDiDemoTest.java
 java LeanDiDemoTest
 ~~~
 
-Bài test không cần Spring, annotation, test container, mocking framework hoặc file thật. `ShippingCalculator` là hiện thực cụ thể nhưng vẫn được tiêm và kiểm thử trực tiếp. `Clock.fixed` giúp thời gian tất định. `RecordingJournal` cô lập tác dụng phụ, vì **đó là ranh giới cần thay thế trong test**.
+The test requires no Spring, annotations, test containers, mocking frameworks, or real files. `ShippingCalculator` is a concrete implementation yet still injected and tested directly. `Clock.fixed` keeps time deterministic. `RecordingJournal` isolates side effects because **that is the boundary requiring substitution in tests**.
 
-Một test integration riêng vẫn cần thiết nếu sau này `InvoiceJournal` được hiện thực bằng database hoặc HTTP. Unit test với fake không tự chứng minh adapter thật mapping dữ liệu đúng.
+A separate integration test remains necessary if `InvoiceJournal` is later backed by a database or HTTP. Unit tests with fakes do not prove a real adapter maps data properly.
 
-## 8. Trước và sau khi loại bỏ abstraction thừa
+## 8. Before and after removing unnecessary abstractions
 
-Giả sử đội ngũ đang dùng một wrapper chain:
+Suppose a team currently uses a wrapper chain:
 
 ~~~mermaid
 flowchart LR
@@ -479,53 +479,53 @@ flowchart LR
     Service --> CalcInterface
 ~~~
 
-Nếu tất cả các lớp trên chỉ phục vụ **một công thức cố định**, graph này làm tăng chi phí tìm hiểu mà không thêm được khả năng vận hành có ý nghĩa.
+If all those classes exist merely for **a single fixed formula**, this graph raises comprehension cost without adding meaningful operational capability.
 
-Sau khi đơn giản:
+After simplifying:
 
 ~~~mermaid
 flowchart LR
     Root["Composition root"]
     Calc["ShippingCalculator"]
     Service["InvoiceService"]
-    Root -->|"new và constructor injection"| Service
+    Root -->|"new and constructor injection"| Service
     Root -->|"new"| Calc
-    Service -->|"dùng"| Calc
+    Service -->|"uses"| Calc
 ~~~
 
-Việc loại bỏ interface/factory không làm mất khả năng **tiêm phụ thuộc**. Khi nhu cầu xuất hiện, có thể bổ sung một seam đúng chỗ thay vì phải bảo trì mọi seam giả định từ ban đầu.
+Removing redundant interfaces/factories does not eliminate **dependency injection**. When the need arises, a seam can be introduced right where required instead of maintaining speculative seams from day one.
 
-### So sánh chi phí thay đổi
+### Comparing cost of change
 
-| Thay đổi | Mô hình phức tạp không cần thiết | Mô hình gọn |
+| Change | Unnecessarily complex model | Lean model |
 | --- | --- | --- |
-| Đổi ngưỡng miễn phí | Có thể phải lần theo factory/bean binding | Thay config tại composition root |
-| Thay chi tiết tính phí nhưng không đổi hợp đồng | Vẫn sửa implementation | Sửa class tính phí và test |
-| Test `InvoiceService` | Có thể mock nhiều interface không cần thiết | Dùng calculator thật và fake journal |
-| Thêm một chính sách tính phí thật sự khác | Phải tổ chức lại binding/chọn implementation | Thêm `ShippingPolicy` có mục đích và test |
-| Cần tạo phiên ngắn hạn có state | Factory hiện tại có thể vẫn thiếu lifecycle rõ | Thêm factory chuyên biệt với hợp đồng ownership |
+| Change free-shipping threshold | May require tracing factory/bean bindings | Update config at the composition root |
+| Change fee calculation details without changing contract | Still edits the implementation | Edit calculator class and tests |
+| Test `InvoiceService` | May mock unnecessary interfaces | Use real calculator and fake journal |
+| Add a genuinely different fee policy | Must reorganize bindings/implementation selection | Add a purposeful `ShippingPolicy` and tests |
+| Need short-lived stateful sessions | Current factory may still lack explicit lifecycle | Add a dedicated factory with an ownership contract |
 
-**Không có quy tắc mọi refactor phải làm giảm số class.** Nếu tính linh hoạt đang mang lại giá trị thực hoặc một API thư viện được nhiều module dùng độc lập, giữ abstraction có thể đúng. Điểm cần tránh là duy trì cấu trúc chỉ vì sợ thay đổi chưa có bằng chứng.
+**There is no rule that every refactor must shrink the number of classes.** When flexibility delivers real value or a library API is used independently by multiple modules, keeping the abstraction can be right. What to avoid is maintaining layers purely out of fear of unproven future changes.
 
-## 9. Khi nào một interface duy nhất vẫn đáng giữ?
+## 9. When is a single-implementation interface still worth keeping?
 
-Lỗi không nằm ở con số “một implementation”. Các trường hợp sau là lý do chính đáng dù chỉ có một adapter production:
+The flaw does not lie in the number "one implementation." The following are legitimate reasons even with a single production adapter:
 
-**Bảo vệ ranh giới hạ tầng.** `PaymentGateway` chỉ có một nhà cung cấp thanh toán hiện tại, nhưng core cần tránh phụ thuộc SDK thanh toán. Fake test cần không charge thật.
+**Protecting infrastructure boundaries.** `PaymentGateway` has only one payment provider today, yet the core must avoid depending on the payment SDK, and fake tests must avoid charging real cards.
 
-**Định nghĩa giao kèo giữa module.** Một nhóm sở hữu module nghiệp vụ, nhóm khác sở hữu data adapter. Port đặt ở phía consumer giúp hai module thay đổi độc lập trong giới hạn hợp đồng.
+**Defining cross-module contracts.** One team owns the business module while another owns the data adapter. A consumer-side port lets both modules evolve independently within the contract.
 
-**Giảm rủi ro kiểm thử tác dụng phụ.** Nếu test phải mở network/database hay chờ queue thật chỉ vì không có seam, một interface nhỏ có thể làm test nhanh hơn và đáng tin cậy hơn.
+**Reducing side-effect testing risk.** If tests would otherwise have to open network connections, databases, or real queues just because no seam exists, a small interface makes tests faster and more reliable.
 
-**Chính sách có khả năng biến động đã được xác nhận.** Sản phẩm đã có yêu cầu rõ về nhiều chiến lược giá, gửi thông báo hoặc điều phối tùy thị trường, dù hiện tại mới triển khai một chiến lược.
+**Confirmed policy volatility.** Product requirements already call for multiple pricing, notification, or regional dispatch strategies, even though only one is implemented today.
 
-**Giới hạn phụ thuộc giữa thư viện hoặc runtime.** Một core được sử dụng cả ở CLI và web không nhất thiết phải import thư viện của framework web.
+**Limiting library or runtime dependencies.** A core reused across both CLI and web should not have to import web framework libraries.
 
-Với mỗi trường hợp, hãy hỏi **interface nằm ở phía nào**. Một port tốt thường mô tả nhu cầu consumer như `save(invoice)`, không sao chép toàn bộ API của repository vendor hoặc SDK.
+In every case, ask **which side owns the interface**. A good port expresses consumer needs like `save(invoice)`, rather than mirroring an entire vendor repository or SDK API.
 
-### Không dùng interface làm “vé miễn phí” cho coupling
+### Do not use an interface as a "free pass" for coupling
 
-Giả sử:
+Suppose:
 
 ~~~java
 interface PaymentSdkWrapper {
@@ -533,18 +533,18 @@ interface PaymentSdkWrapper {
 }
 ~~~
 
-Nếu core vẫn phải import hai kiểu `VendorPayment...`, việc thêm interface chưa thật sự cách ly chi tiết vendor. Một port có ý nghĩa nghiệp vụ hơn có thể nhận `orderId` và số tiền, rồi adapter chịu trách nhiệm mapping DTO vendor.
+If the core still has to import `VendorPayment...` types, adding the interface has not truly isolated vendor details. A more business-meaningful port might accept `orderId` and an amount, leaving the adapter to map vendor DTOs.
 
-Interface có ích khi **định nghĩa ranh giới thay đổi**, không đơn thuần vì nó mang từ khóa `interface`.
+An interface helps when it **defines a change boundary**, not simply because it carries the `interface` keyword.
 
-## 10. Khi nào factory thực sự giải quyết vòng đời?
+## 10. When does a factory genuinely solve lifecycle?
 
-Một factory đáng giá hơn wrapper `new` khi nó giải quyết **thời điểm tạo, scope, tham số runtime hoặc ownership**.
+A factory is worth more than a `new` wrapper when it addresses **creation timing, scope, runtime arguments, or ownership**.
 
-Ví dụ mỗi lần xuất báo cáo cần mở một file khác, không thể tiêm một `BufferedWriter` duy nhất vào singleton `ReportService` rồi dùng cho tất cả báo cáo.
+For example, each report export needs to open a different file; a single `BufferedWriter` cannot be injected into a singleton `ReportService` and reused for every report.
 
 ~~~java
-// Phác họa hợp đồng; các kiểu còn lại được định nghĩa theo ứng dụng.
+// Contract sketch; remaining types are defined by the application.
 interface ExportSession extends AutoCloseable {
     void write(String line) throws java.io.IOException;
 
@@ -573,117 +573,117 @@ final class ReportService {
 }
 ~~~
 
-Ở đây factory có **trách nhiệm thật**:
+Here the factory carries **real responsibility**:
 
-- Nhận `reportId` chỉ biết khi thao tác bắt đầu.
-- Mỗi lần `open()` cấp một session phù hợp.
-- Bên gọi sở hữu sản phẩm được trả về và đóng bằng `try-with-resources`.
-- Nếu `open()` thất bại sau khi tạo một phần tài nguyên nhưng chưa trả sản phẩm, factory phải tự dọn phần đã mở.
-- Factory có thể giữ tham chiếu đến cấu hình hoặc tài nguyên dùng chung, nhưng không nên tự ý chuyển quyền đóng resource cấp ứng dụng cho từng report.
+- Accepts `reportId`, known only when the operation begins.
+- Each `open()` supplies an appropriate session.
+- The caller owns the returned product and closes it with `try-with-resources`.
+- If `open()` fails after allocating partial resources before returning, the factory must clean up what it opened itself.
+- The factory may retain references to configuration or shared resources, yet should never inadvertently transfer closing rights of app-level resources to individual reports.
 
-Factory này **không tương đương** `DefaultReceiptFormatterFactory.create()` trong ví dụ đầu, vì nó đưa ra một chính sách vòng đời mà constructor trực tiếp không thể biểu diễn bằng một instance duy nhất.
+This factory is **not equivalent** to `DefaultReceiptFormatterFactory.create()` in the opening example, because it models a lifecycle policy that direct constructor injection cannot represent with a single instance.
 
-### Provider và lazy là nhu cầu khác factory tạo mỗi lần
+### Providers and lazy loading differ from per-call factories
 
-Nếu chỉ muốn tạo một index nặng **ở lần truy cập đầu tiên rồi dùng lại**, một lazy provider có cache phù hợp hơn factory mặc định tạo mới mỗi lần. Nếu một singleton cần truy cập dependency theo scope request, provider phải phân giải trong scope hiện hành và **không** cho phép cache instance request thật trong singleton.
+If you only want to build an expensive index **on first access and reuse it**, a caching lazy provider fits better than a factory creating new objects every call. If a singleton must access a request-scoped dependency, the provider must resolve within the active scope and **must not** allow caching a real request instance inside the singleton.
 
-`Supplier<T>` là một API hàm, không tự bảo đảm semantics lazy, memoization hoặc tạo mới. Khi chọn một abstraction, phải mô tả hành vi thay vì suy đoán từ tên phương thức `get()`.
+`Supplier<T>` is a functional API and does not automatically guarantee lazy, memoization, or fresh-instance semantics. When picking an abstraction, document its behavior rather than guessing from the method name `get()`.
 
-## 11. Tác động của overengineering đến object graph, scope và lỗi cấu hình
+## 11. Impact of overengineering on the object graph, scope, and configuration errors
 
-Abstraction không cần thiết không chỉ tạo thêm file mà còn tăng số mối nối phải kiểm soát:
+Unnecessary abstractions not only multiply files—they increase the number of joints to manage:
 
-- **Nhiều binding hơn:** interface có một implementation vẫn cần biết nơi đăng ký; thêm nhiều implementation tạo nguy cơ chọn nhầm, trùng hoặc thiếu binding.
-- **Nhiều vòng đời mập mờ hơn:** factory/proxy vô nghĩa có thể khiến khó biết ai tạo, ai giữ và ai đóng sản phẩm.
-- **Test giả tạo:** mock từng helper thuần túy khiến test kiểm tra “gọi đúng phương thức” thay vì kiểm tra kết quả nghiệp vụ.
-- **Chi phí điều hướng:** phải nhảy giữa interface, factory, implementation và bean config để hiểu một phép tính.
-- **Trì hoãn lỗi không cần thiết:** dùng lazy/provider cho dependency bắt buộc có thể dời lỗi cấu hình từ startup sang lần dùng đầu tiên.
-- **Khó tách trách nhiệm:** service có thể tiếp tục vi phạm single responsibility dù mọi dependency đều có interface.
+- **More bindings:** an interface with one implementation still needs registration; multiple implementations bring risks of wrong, duplicate, or missing bindings.
+- **Ambiguous lifecycles:** pointless factories/proxies obscure who creates, holds, and closes products.
+- **Brittle tests:** mocking every pure helper makes tests verify "called the right method" instead of business outcomes.
+- **Navigation overhead:** jumping across interfaces, factories, implementations, and bean configs just to follow one formula.
+- **Needless error deferral:** using lazy/providers for required dependencies can push configuration errors from startup to first use.
+- **Masked responsibility issues:** a service can keep violating single responsibility even when every dependency has an interface.
 
-Tuy nhiên, xóa tất cả abstraction cũng gây rủi ro nếu mất một ranh giới bảo vệ hạ tầng. Mục tiêu là **đặt abstraction ở nơi có sự khác biệt thật**: biến thể thuật toán, tác dụng phụ, việc tạo theo scope hoặc interface giữa các module.
+Conversely, deleting every abstraction also risks losing protective infrastructure boundaries. The goal is **placing abstractions where real variation exists**: algorithm variants, side effects, scoped creation, or inter-module interfaces.
 
 ~~~mermaid
 flowchart TD
-    Need["Cần một dependency"]
-    Need --> Different{"Có nhiều hành vi hoặc ranh giới cần bảo vệ?"}
-    Different -->|"Có"| Port["Interface / port có mục đích"]
-    Different -->|"Không"| Concrete["Tiêm lớp cụ thể hoặc dùng helper thuần"]
-    Need --> Lifetime{"Mỗi lần dùng cần tạo mới/trì hoãn/quản lý resource?"}
-    Lifetime -->|"Có"| Factory["Factory / provider theo hợp đồng vòng đời"]
-    Lifetime -->|"Không"| Direct["Tạo tại composition root, inject trực tiếp"]
+    Need["Need a dependency"]
+    Need --> Different{"Multiple behaviors or boundary to protect?"}
+    Different -->|"Yes"| Port["Purposeful interface / port"]
+    Different -->|"No"| Concrete["Inject concrete class or use pure helper"]
+    Need --> Lifetime{"Need fresh/deferred creation or resource management per use?"}
+    Lifetime -->|"Yes"| Factory["Factory / provider with lifecycle contract"]
+    Lifetime -->|"No"| Direct["Create at composition root, inject directly"]
 ~~~
 
-Hai câu hỏi trong sơ đồ **độc lập**: có thể cần interface nhưng không cần factory, hoặc cần factory tạo những đối tượng cụ thể mà không cần interface cho từng sản phẩm.
+The two questions in the diagram are **independent**: you may need an interface without needing a factory, or need a factory producing concrete objects without needing an interface per product.
 
-## 12. Quy trình refactor an toàn khi đã có quá nhiều interface/factory
+## 12. Safe refactoring process when there are already too many interfaces/factories
 
-Không nên xóa hàng loạt interface chỉ vì thấy một implementation. Hãy bảo đảm thay đổi không phá API công khai, ranh giới module hoặc các mục tiêu test trước đó.
+Do not delete interfaces en masse just because you see one implementation. Ensure changes do not break public APIs, module boundaries, or prior test goals.
 
-1. **Lập bản đồ dependency.** Với mỗi interface/factory, xác định consumer, implementation, nơi tạo, scope và owner.
-2. **Tìm lý do tồn tại.** Có nhiều chiến lược, port I/O, SDK, contract giữa module, runtime arguments, caching hay tài nguyên cần đóng không?
-3. **Kiểm tra việc sử dụng thật.** Factory có được gọi mỗi request? Một sản phẩm có state cần riêng? Interface có được dùng trong integration hoặc plugin không?
-4. **Xác định hành vi và test hiện tại.** Test các kết quả nghiệp vụ, điều kiện biên và đường lỗi; không chỉ test mock invocation.
-5. **Đơn giản hóa seam vô ích trước.** Ví dụ bỏ factory chỉ gọi constructor rỗng, để composition root tự tạo concrete dependency.
-6. **Chuyển consumer sang constructor phù hợp.** Khi bỏ interface, tiêm trực tiếp class cụ thể; kiểm tra `Objects.requireNonNull` cho dependency bắt buộc.
-7. **Giữ port thực sự bảo vệ hạ tầng.** Nếu cần fake I/O và cách ly SDK, đừng xóa chỉ vì chỉ có một adapter.
-8. **Kiểm tra lifecycle và scope.** Nếu factory cũ thực sự đóng/mở resource, cần chuyển trách nhiệm đó đến owner khác trước khi loại bỏ.
-9. **Chạy unit test và test wiring/integration theo phạm vi.** Refactor cấu trúc không được âm thầm đổi semantics nghiệp vụ hoặc quyền sở hữu.
-10. **Ghi lại tiêu chí bổ sung abstraction sau này.** Ví dụ khi có chiến lược thứ hai, khi cần task-scoped instance hoặc khi core phải tránh vendor API.
+1. **Map the dependency graph.** For each interface/factory, record consumers, implementations, creation sites, scope, and owner.
+2. **Look for why it exists.** Are there multiple strategies, I/O ports, SDKs, cross-module contracts, runtime arguments, caching, or closeable resources?
+3. **Inspect actual usage.** Is the factory called per request? Do products carry isolated state? Is the interface used in integrations or plugins?
+4. **Lock down behavior and existing tests.** Test business outcomes, boundary conditions, and error paths—not only mock invocations.
+5. **Simplify pointless seams first.** For instance, remove a factory that only calls a no-arg constructor and let the composition root construct the concrete dependency.
+6. **Update consumers to appropriate constructors.** When dropping an interface, inject the concrete class directly; validate required dependencies with `Objects.requireNonNull`.
+7. **Keep ports that genuinely protect infrastructure.** If faking I/O or isolating SDKs is needed, do not delete the port just because there is one adapter.
+8. **Verify lifecycle and scope.** If an old factory truly opened/closed resources, transfer that responsibility to another owner before removing it.
+9. **Run unit tests and scoped wiring/integration tests.** Structural refactoring must not silently alter business semantics or ownership.
+10. **Document criteria for adding abstractions later.** For example, when a second strategy arrives, task-scoped instances are needed, or the core must avoid vendor APIs.
 
-Đây là cách refactor **theo bằng chứng**, thay vì thiết kế sẵn mọi tầng abstraction rồi hy vọng tương lai cần tới.
+This is **evidence-based refactoring**, rather than building every abstraction layer upfront hoping the future will need it.
 
-## 13. Lỗi đánh giá thường gặp
+## 13. Common judgment errors
 
-| Ngộ nhận | Điều chính xác hơn |
+| Misconception | More accurate view |
 | --- | --- |
-| “DI bắt buộc inject interface.” | Concrete constructor injection vẫn là DI |
-| “Một interface chỉ có một implementation luôn sai.” | Nó có thể là port I/O, seam test hoặc hợp đồng module |
-| “Factory làm code luôn dễ test hơn.” | Factory không có trách nhiệm có thể chỉ tăng số lớp cần mock |
-| “Mọi `new` trong ứng dụng đều vi phạm IoC.” | Tạo value object, collection và lắp ghép ở composition root là bình thường |
-| “Dùng DI container thì phải có interface cho từng bean.” | Container có thể tạo và tiêm class cụ thể |
-| “Muốn thay code sau này nên tạo sẵn mọi abstraction.” | Có thể refactor khi biến động thật xuất hiện và đã có test |
-| “Một class bất biến cần factory để quản lý lifecycle.” | Nếu không có tài nguyên/state hoặc chính sách tạo, constructor đủ |
-| “Tiêm một singleton tức là sai scope.” | Singleton dùng chung có thể đúng nếu không giữ request state và đủ thread-safe |
-| “Có `Supplier` nghĩa là sẽ tạo mới mỗi lần.” | Hành vi do implementation của supplier quy định |
-| “Mock toàn bộ dependency mới là unit test tốt.” | Dùng concrete thuần túy thật và fake đúng ranh giới thường cho test có giá trị hơn |
-| “Thêm nhiều interface làm kiến trúc chắc chắn ít coupling.” | Coupling phụ thuộc chất lượng ranh giới, không phải số lượng interface |
-| “Factory tự đóng mọi sản phẩm được cấp.” | Ownership phải được nêu rõ: caller, factory hay scope manager đóng? |
+| "DI requires injecting interfaces." | Concrete constructor injection is still DI |
+| "An interface with one implementation is always wrong." | It may be an I/O port, test seam, or module contract |
+| "Factories always make code easier to test." | Responsibility-free factories may just add classes to mock |
+| "Every `new` in an app violates IoC." | Creating value objects, collections, and wiring at the composition root is normal |
+| "Using a DI container requires an interface per bean." | Containers can instantiate and inject concrete classes |
+| "To change code later, create every abstraction upfront." | You can refactor when real variation appears with tests in place |
+| "An immutable class needs a factory to manage lifecycle." | Without resources, mutable state, or creation policy, a constructor suffices |
+| "Injecting a singleton means wrong scope." | Shared singletons can be right if they hold no request state and are thread-safe |
+| "Using `Supplier` means creating a new instance every time." | Behavior is defined by the supplier's implementation |
+| "Mocking every dependency makes a good unit test." | Using real pure concrete classes and faking only at real boundaries yields better tests |
+| "Adding more interfaces guarantees looser coupling." | Coupling depends on boundary quality, not interface count |
+| "A factory automatically closes everything it returns." | Ownership must be stated: does the caller, factory, or scope manager close it? |
 
-## 14. Checklist quyết định trước khi thêm abstraction
+## 14. Decision checklist before adding an abstraction
 
-Trước khi tạo **interface**, hãy trả lời:
+Before creating an **interface**, answer:
 
-- Có ít nhất hai hành vi cần thay thế, hoặc một biến động đã được xác nhận không?
-- Có ranh giới I/O, SDK, module hoặc test cần cô lập không?
-- Hợp đồng có diễn đạt **nhu cầu của consumer** thay vì sao chép API của implementation không?
-- Nếu dùng class cụ thể hôm nay, việc thay đổi sau này có thật sự tốn kém và rủi ro không?
+- Are there at least two interchangeable behaviors, or a confirmed variation point?
+- Is there an I/O, SDK, module, or test boundary needing isolation?
+- Does the contract express **the consumer's needs** rather than copying the implementation's API?
+- If a concrete class is used today, would changing it later truly be expensive and risky?
 
-Trước khi tạo **factory/provider**, hãy trả lời:
+Before creating a **factory/provider**, answer:
 
-- Có cần tham số runtime chỉ biết ở từng tác vụ không?
-- Có cần đối tượng mới theo request, session hoặc transaction không?
-- Có quy tắc lazy, pool, cache, chọn hiện thực hoặc khởi tạo phức tạp không?
-- Ai sở hữu/đóng sản phẩm? Nếu tạo dở dang thất bại, ai dọn?
-- `new` tại composition root có đang đủ đơn giản, rõ ràng và đúng vòng đời không?
+- Are runtime parameters known only per task needed?
+- Is a fresh object needed per request, session, or transaction?
+- Are there lazy, pooling, caching, implementation-selection, or complex initialization rules?
+- Who owns/closes the product? If partial creation fails, who cleans up?
+- Is `new` at the composition root already simple, clear, and lifecycle-correct?
 
-Trước khi chuyển sang **DI container**, hãy hỏi thêm: object graph, biến thể cấu hình và scope đã phức tạp đến mức container giảm đáng kể chi phí bảo trì chưa? Nếu chỉ có vài dependency và một composition root dễ đọc, **manual DI có thể đã đủ**.
+Before adopting a **DI container**, ask further: have the object graph, configuration variants, and scopes grown complex enough that a container significantly cuts maintenance cost? With only a few dependencies and a readable composition root, **manual DI may already suffice**.
 
-## 15. Bài tập thực hành và tự đánh giá
+## 15. Practice exercises and self-evaluation
 
-**Bài 1 — Bỏ một factory vô nghĩa.** Cho `TaxCalculatorFactory.create()` luôn trả `new TaxCalculator(10)`, không có state riêng, I/O hoặc logic chọn. Hãy chuyển cách tạo về composition root, tiêm `TaxCalculator` trực tiếp và xác nhận test vẫn cho cùng kết quả.
+**Exercise 1 — Remove a pointless factory.** Given `TaxCalculatorFactory.create()` always returning `new TaxCalculator(10)` with no state, I/O, or selection logic, move instantiation to the composition root, inject `TaxCalculator` directly, and confirm tests still produce the same results.
 
-**Bài 2 — Giữ interface hợp lý.** Một `OrderService` chỉ dùng một adapter JDBC để lưu dữ liệu, nhưng unit test đang phải mở database thật. Giải thích vì sao `OrderRepository` là một port có giá trị dù production mới có một implementation. Thiết kế fake cho test và adapter lưu bằng JDBC.
+**Exercise 2 — Keep a justified interface.** An `OrderService` uses only a single JDBC adapter to persist data, yet unit tests currently have to open a real database. Explain why `OrderRepository` is a valuable port even with only one production implementation. Design a test fake and a JDBC persistence adapter.
 
-**Bài 3 — Tạo biến thể thật sự.** `ShippingCalculator` có thêm hai chiến lược doanh nghiệp độc lập: vận chuyển theo trọng lượng và theo khu vực. Hãy xác định khi nào đáng trích `ShippingPolicy`, những tham số nào hợp đồng cần, và nơi lựa chọn policy ở composition root.
+**Exercise 3 — Real variation arrives.** `ShippingCalculator` gains two independent business strategies: weight-based and region-based shipping. Determine when extracting `ShippingPolicy` pays off, which parameters the contract needs, and where the policy is selected at the composition root.
 
-**Bài 4 — Factory theo tác vụ.** Một `ReportService` cần mở file khác nhau mỗi request. Viết interface `ExportSessionFactory` và `ExportSession extends AutoCloseable`. Ai phải đóng phiên? Nếu mở file thứ hai thất bại sau khi mở file thứ nhất, ai giải phóng tài nguyên đã mở?
+**Exercise 4 — Per-task factory.** A `ReportService` needs to open a different file per request. Write `ExportSessionFactory` and `ExportSession extends AutoCloseable` interfaces. Who must close the session? If opening a second file fails after opening the first, who releases the opened resource?
 
-**Bài 5 — Thử không dùng mock.** Với `LeanDiDemo`, dùng `ShippingCalculator` thật, `Clock.fixed` và fake `InvoiceJournal` để kiểm tra ngưỡng miễn phí, tổng tiền, input sai và không có tác dụng phụ sau lỗi tràn số.
+**Exercise 5 — Try testing without mocks.** Using `LeanDiDemo`, combine the real `ShippingCalculator`, `Clock.fixed`, and a fake `InvoiceJournal` to test the free-shipping threshold, totals, invalid inputs, and absence of side effects after arithmetic overflow.
 
-**Bài 6 — Vẽ lại object graph.** Một dự án có `UserService → UserValidatorInterface → UserValidatorImpl` và `UserValidatorFactoryImpl` chỉ gọi constructor. Vẽ graph trước/sau khi bỏ lớp thừa; nêu điều kiện nào khiến bạn **không** nên xóa abstraction đó.
+**Exercise 6 — Redraw the object graph.** A project has `UserService → UserValidatorInterface → UserValidatorImpl` and `UserValidatorFactoryImpl` simply calling a constructor. Draw before/after graphs after removing redundant layers; list conditions under which you would **not** remove that abstraction.
 
-**Bài 7 — Scope và concurrency.** Một factory trả lại cùng một builder mutable cho mọi request. Tên `create()` có bảo đảm sản phẩm mới không? Viết test hai request, chỉ ra rủi ro lẫn state và đề xuất hợp đồng factory mới nếu từng request cần instance riêng.
+**Exercise 7 — Scope and concurrency.** A factory returns the same mutable builder for every request. Does naming the method `create()` guarantee a fresh product? Write a two-request test, point out the state-mixing risk, and propose a new factory contract if each request needs an isolated instance.
 
-**Bài 8 — Lập luận trong code review.** Khi đồng nghiệp yêu cầu mọi service phải có interface “để theo SOLID”, hãy giải thích bằng ba nhóm ví dụ: (a) concrete helper thuần túy; (b) port I/O một implementation; (c) strategy có nhiều implementation. Với mỗi nhóm, đề xuất số abstraction tối thiểu có lý do.
+**Exercise 8 — Reasoning in code review.** When a colleague insists every service must have an interface "to follow SOLID," explain using three example groups: (a) pure concrete helpers; (b) single-implementation I/O ports; (c) multi-implementation strategies. For each group, propose the minimal justified abstractions.
 
-**Kết luận:** Thiết kế DI tốt là thiết kế **công bố phụ thuộc cần thiết, đặt quyết định tạo ở đúng ranh giới và quản lý vòng đời có chủ đích**. Interface giúp bảo vệ ranh giới hoặc thay hành vi; factory giúp điều phối việc tạo và scope. Khi không có những nhu cầu ấy, tiêm một lớp cụ thể và lắp ghép bằng Java thuần thường rõ ràng, dễ kiểm thử và dễ bảo trì hơn một hệ thống nhiều lớp trung gian.
+**Conclusion:** Good DI design **declares needed dependencies, places instantiation decisions at the right boundary, and manages lifecycles intentionally**. Interfaces protect boundaries or swap behavior; factories coordinate creation and scopes. Without those needs, injecting concrete classes and wiring in plain Java is usually clearer, easier to test, and easier to maintain than a maze of indirection layers.

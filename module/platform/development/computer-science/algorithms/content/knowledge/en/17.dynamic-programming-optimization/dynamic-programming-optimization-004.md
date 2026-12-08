@@ -1,134 +1,134 @@
-# Tách nhóm số lượng trong ba lô giới hạn (Binary Splitting for Bounded Knapsack)
+# Binary Splitting for Bounded Knapsack
 
-> **Chủ đề:** Computer Science Algorithms → Tối ưu quy hoạch động.  
-> **Mục tiêu:** Nắm vững cách chuyển **ba lô giới hạn số lượng** (*bounded knapsack*) thành **ba lô 0/1 trên các nhóm bản sao**, thông qua phân tách số lượng theo lũy thừa hai `1, 2, 4, ...` và **phần dư**. Biết chứng minh không mất phương án, suy ra độ phức tạp, cài DP một chiều với chiều duyệt đúng, truy vết số lượng vật, phân biệt với ba lô 0/1 và không giới hạn, hiểu các biên số học và một kỹ thuật cạnh tranh là tối ưu hàng đợi đơn điệu.
+> **Topic:** Computer Science Algorithms → Dynamic Programming Optimization.  
+> **Goal:** Master how to convert **bounded knapsack** into **0/1 knapsack over groups of copies**, via decomposing quantities into powers of two `1, 2, 4, ...` and a **remainder**. Know how to prove no solutions are lost, derive complexity, implement 1D DP with the right traversal direction, reconstruct item counts, distinguish it from 0/1 and unbounded knapsack, understand arithmetic boundaries, and know a competing technique: monotonic queue optimization.
 
-## 1. Ba biến thể ba lô cần phân biệt
+## 1. Three knapsack variants to distinguish
 
-Cho sức chứa nguyên `W >= 0`. Mỗi **loại vật** `i` có:
+Given an integer capacity `W >= 0`. Each **item type** `i` has:
 
-- `w_i`: trọng lượng một bản sao, thường là số nguyên **dương**.
-- `v_i`: giá trị một bản sao.
-- `k_i`: số bản sao tối đa có thể lấy, là số nguyên **không âm**.
+- `w_i`: weight of one copy, usually a **positive** integer.
+- `v_i`: value of one copy.
+- `k_i`: maximum number of copies available, a **nonnegative** integer.
 
-Ta tìm các số nguyên `x_i` sao cho:
+We seek integers `x_i` such that:
 
 `0 <= x_i <= k_i`,  
 `Σ_i x_i · w_i <= W`,
 
-và **cực đại**:
+and **maximize**:
 
 `Σ_i x_i · v_i`.
 
-Bài này gọi là **ba lô giới hạn**, *bounded knapsack* hoặc *multiple knapsack with bounded item multiplicities* (ở đây chỉ có **một ba lô**, nhiều **bản sao của từng loại**).
+This problem is called **bounded knapsack**, or *multiple knapsack with bounded item multiplicities* (here there is only **one knapsack**, with multiple **copies of each type**).
 
-| Biến thể | Số bản sao mỗi loại | Quy tắc chuyển phổ biến |
+| Variant | Copies per type | Common transition rule |
 |---|---|---|
-| **0/1 knapsack** | `x_i ∈ {0,1}` | Mỗi vật được chọn tối đa một lần |
-| **Unbounded/complete knapsack** | `x_i >= 0`, không có giới hạn riêng | Có thể lấy lại cùng loại nhiều lần nếu còn sức chứa |
-| **Bounded knapsack** | `0 <= x_i <= k_i` | Mỗi loại có giới hạn hữu hạn `k_i` |
+| **0/1 knapsack** | `x_i ∈ {0,1}` | Each item can be chosen at most once |
+| **Unbounded/complete knapsack** | `x_i >= 0`, no per-type limit | Same type can be picked repeatedly while capacity remains |
+| **Bounded knapsack** | `0 <= x_i <= k_i` | Each type has a finite limit `k_i` |
 
-Với `k_i=1`, loại i trở thành vật 0/1. Nếu `k_i=0`, bỏ qua loại đó. Nếu `k_i` rất lớn, nhưng `w_i>0`, ta cũng không thể lấy quá `floor(W/w_i)` bản sao dù kho có nhiều hơn.
+With `k_i=1`, type i becomes a 0/1 item. If `k_i=0`, skip that type. If `k_i` is huge while `w_i>0`, we still cannot take more than `floor(W/w_i)` copies even if stock has more.
 
-**Điều kiện của bài học:** các chương trình Java dùng `w_i>0`, `v_i>=0`, `k_i>=0`, sức chứa không âm, giá trị/tổng giá trị phù hợp miền `long`. Điều kiện này làm rõ quy hoạch động cực đại với **quyền không chọn gì** và cho phép loại bản sao dư so với sức chứa. Các biến thể trọng lượng bằng 0, giá trị âm và yêu cầu **đúng W** được bàn riêng ở phần sau.
+**Lesson assumptions:** the Java programs use `w_i>0`, `v_i>=0`, `k_i>=0`, nonnegative capacity, and values/sums fitting within `long`. These conditions clarify maximization DP with **the option to pick nothing** and allow pruning copies beyond capacity. Variants with zero weight, negative values, and **exact W** requirements are discussed later.
 
-### 1.1. Ví dụ khởi động
+### 1.1. Warm-up example
 
-Sức chứa `W=10`:
+Capacity `W=10`:
 
-| Loại | Trọng lượng mỗi bản sao | Giá trị mỗi bản sao | Số lượng tối đa |
+| Type | Weight per copy | Value per copy | Max count |
 |---|---:|---:|---:|
 | A | 3 | 5 | 4 |
 | B | 2 | 4 | 3 |
 
-Một lời giải tối ưu chọn:
+An optimal solution chooses:
 
-- Hai bản sao A: trọng lượng `2×3=6`, giá trị `2×5=10`.
-- Hai bản sao B: trọng lượng `2×2=4`, giá trị `2×4=8`.
-- Tổng trọng lượng `10`, tổng giá trị **18**.
+- Two copies of A: weight `2×3=6`, value `2×5=10`.
+- Two copies of B: weight `2×2=4`, value `2×4=8`.
+- Total weight `10`, total value **18**.
 
-Nếu **bỏ giới hạn** số lượng của B thì có thể chọn năm bản sao B, trọng lượng 10, giá trị 20. Nhưng kho chỉ có 3 bản sao B, nên phương án giá trị 20 **không hợp lệ** cho bài bounded.
+If we **dropped the quantity limit** on B, we could pick five copies of B for weight 10 and value 20. But stock only has 3 copies of B, so the value-20 plan is **invalid** for the bounded problem.
 
-## 2. Quan hệ chuyển đầy đủ trước khi tối ưu
+## 2. Full transition relation before optimization
 
-Trước hết hãy viết công thức chuẩn, sau đó mới biến đổi thuật toán.
+First write the standard recurrence, then transform the algorithm.
 
-Đặt `F[i][c]` là tổng giá trị tối đa khi xét **i loại đầu tiên**, sức chứa **không quá c** và mọi số lượng nằm trong giới hạn. Không phải dùng đúng c.
+Let `F[i][c]` be the maximum total value considering the **first i types**, with capacity **at most c** and all counts within limits. Exact capacity c is not required.
 
-**Cơ sở:** `F[0][c]=0` với mọi `0<=c<=W`, vì tập rỗng luôn khả thi và giá trị là 0.
+**Base case:** `F[0][c]=0` for all `0<=c<=W`, because the empty set is always feasible with value 0.
 
-Với loại i nặng `w`, giá trị `v`, có `k` bản sao, ta có thể chọn `q` bản sao:
+For type i weighing `w`, value `v`, with `k` copies, we can take `q` copies:
 
 `0 <= q <= min(k, floor(c/w))`.
 
-Các loại trước đó có sức chứa còn lại `c-qw`; do đó:
+Previous types get remaining capacity `c-qw`; hence:
 
 `F[i][c] = max_(0<=q<=min(k,floor(c/w))) { F[i-1][c-qw] + qv }`.
 
-Đây là **quan hệ chuyển đúng theo định nghĩa** của bounded knapsack:
+This is the **exact transition relation by definition** of bounded knapsack:
 
-- `q=0` là không chọn loại i.
-- Mọi `q>0` trong miền hợp lệ là chọn chính xác q bản sao loại i.
-- Tiền nhiệm luôn là `F[i-1]`: các loại đã xét trước, **không tự lấy lại loại hiện tại** vượt giới hạn.
+- `q=0` skips type i.
+- Every `q>0` in the valid range takes exact q copies of type i.
+- The predecessor is always `F[i-1]`: previously considered types, **never reusing the current type** beyond its limit.
 
-### 2.1. Vì sao cách trực tiếp có thể chậm?
+### 2.1. Why can the direct approach be slow?
 
-Nếu duyệt mọi c từ 0 tới W, rồi thử mọi q từ 0 tới k, chi phí một loại vật là khoảng `O(W·k)`. Tổng thời gian:
+Scanning every c from 0 to W, then trying every q from 0 to k, costs about `O(W·k)` per item type. Total time:
 
 `O(W · Σ_i k_i)`,
 
-trong cách cài trực tiếp/chặn trên đơn giản, với bộ nhớ `O(W)` nếu giữ lớp trước và lớp sau.
+in a straightforward implementation/upper bound, with `O(W)` space if keeping previous and next layers.
 
-Nếu k lớn, ví dụ một loại có 1.000.000 bản sao, vòng q có thể rất dài dù số loại nhỏ. Ta muốn **giảm số quyết định 0/1 cần xét** mà vẫn biểu diễn được mọi q hợp lệ.
+If k is large—for instance, one type has 1,000,000 copies—the q loop can be very long even with few types. We want to **reduce the number of 0/1 decisions to consider** while still representing every valid q.
 
-### 2.2. Không dùng một lần cập nhật xuôi cho bounded
+### 2.2. Do not use a single forward pass for bounded knapsack
 
-Một cách cài sai thường gặp là:
+A common wrong implementation is:
 
 ```text
 for c = w .. W:
     dp[c] = max(dp[c], dp[c-w] + v)
 ```
 
-Khi `c` tăng, `dp[c-w]` có thể đã chứa **chính loại vật đang xét**, nên phép chuyển cho phép lấy **không giới hạn bản sao**. Công thức này phù hợp *unbounded knapsack*, không phù hợp bounded nếu không có kiểm soát số lần chọn.
+As `c` increases, `dp[c-w]` may already include **the current item type**, so the transition allows picking **unlimited copies**. That formula fits *unbounded knapsack*, not bounded without count tracking.
 
-Ngược lại, nếu chỉ chạy một lần cập nhật ngược cho cả **loại** vật, ta chỉ cho phép chọn **một** bản sao, chưa tận dụng đủ `k` bản sao. Tách nhóm là cách biến k bản sao thành ít nhóm 0/1, sau đó cập nhật ngược cho **từng nhóm**.
+Conversely, running a single backward update for the whole **type** only allows picking **one** copy, failing to utilize all `k` copies. Binary splitting turns k copies into a few 0/1 groups, then runs a backward update for **each group**.
 
-## 3. Ý tưởng quan trọng: gộp bản sao thành các nhóm 0/1
+## 3. Key idea: bundling copies into 0/1 groups
 
-Giả sử một loại vật có **13 bản sao giống hệt nhau**, mỗi bản sao nặng `w` và giá trị `v`.
+Suppose an item type has **13 identical copies**, each with weight `w` and value `v`.
 
-Ta không tạo 13 vật 0/1 riêng lẻ, mà tạo các **nhóm**:
+Rather than creating 13 separate 0/1 items, we create **groups**:
 
 `[1, 2, 4, 6]`.
 
-Mỗi nhóm là **một pseudo-item 0/1**: chỉ được chọn nhóm đó **một lần**. Nhóm t bản sao có:
+Each group is **a 0/1 pseudo-item**: that group can be chosen **at most once**. A group of t copies has:
 
-- Trọng lượng nhóm `t·w`.
-- Giá trị nhóm `t·v`.
-- Số bản sao gốc được đại diện: `t`.
+- Group weight `t·w`.
+- Group value `t·v`.
+- Original copies represented: `t`.
 
-Tổng số bản sao trong các nhóm là `1+2+4+6=13`. Tập con các nhóm này có thể biểu diễn **mọi số lượng từ 0 đến 13**.
+The sum of copies across groups is `1+2+4+6=13`. Subsets of these groups can represent **every quantity from 0 to 13**.
 
-Ví dụ:
+Examples:
 
-| Muốn lấy | Các nhóm chọn | Tổng số bản sao |
+| Desired count | Chosen groups | Total copies |
 |---:|---|---:|
-| 0 | Không nhóm nào | 0 |
+| 0 | None | 0 |
 | 1 | 1 | 1 |
 | 3 | 1+2 | 3 |
 | 5 | 1+4 | 5 |
 | 6 | 6 | 6 |
-| 8 | 2+6 hoặc 2+? (chọn cách hợp lệ) | 8 |
+| 8 | 2+6 | 8 |
 | 9 | 1+2+6 | 9 |
 | 10 | 4+6 | 10 |
 | 11 | 1+4+6 | 11 |
 | 12 | 2+4+6 | 12 |
 | 13 | 1+2+4+6 | 13 |
 
-Lấy 8 bằng **2+6** là hợp lệ; nhóm cuối không nhất thiết bằng lũy thừa hai. Một số lượng có thể có **nhiều cách chọn nhóm khác nhau** (ví dụ 6 bằng nhóm 6 hoặc nhóm 2+4), nhưng đó không phải vấn đề khi bài chỉ **tối ưu tổng giá trị**: các cách đó có cùng trọng lượng và giá trị của loại vật.
+Getting 8 via **2+6** is valid; the last group need not be a power of two. Some quantities may have **multiple ways to pick groups** (e.g., 6 via group 6 or groups 2+4), which is not a problem when only **optimizing total value**: those choices yield the same weight and value for the item type.
 
-### 3.1. Cách tạo nhóm tổng quát
+### 3.1. General group generation
 
 ```text
 remaining = k
@@ -136,14 +136,14 @@ power = 1
 
 while remaining > 0:
     take = min(power, remaining)
-    tạo nhóm gồm take bản sao
+    create group of `take` copies
     remaining -= take
     power *= 2
 ```
 
-Ví dụ:
+Examples:
 
-| k | Nhóm nhận được |
+| k | Resulting groups |
 |---:|---|
 | 0 | `[]` |
 | 1 | `[1]` |
@@ -157,196 +157,196 @@ Ví dụ:
 | 13 | `[1,2,4,6]` |
 | 15 | `[1,2,4,8]` |
 
-**Không mặc định nhóm cuối vẫn bằng `power`**. Nếu `remaining<power`, phải lấy đúng phần dư; nếu tạo quá số lượng có sẵn, các pseudo-item sẽ cho phép nghiệm vượt kho.
+**Do not assume the last group still equals `power`.** If `remaining<power`, we must take the exact remainder; creating more than available stock would let pseudo-items exceed inventory.
 
-### 3.2. Vì sao đôi khi có hai nhóm cùng kích thước?
+### 3.2. Why are there sometimes two groups of the same size?
 
-Với `k=4`, thuật toán tạo `[1,2,1]`. Hai nhóm cỡ 1 là **hai pseudo-item 0/1 khác nhau**, nên vẫn có thể chọn cả hai nhóm. Tổng là 4 và mọi số lượng `0..4` đều biểu diễn được.
+With `k=4`, the algorithm creates `[1,2,1]`. The two size-1 groups are **two distinct 0/1 pseudo-items**, so both can still be selected. Their sum is 4 and all quantities `0..4` are representable.
 
-Không cần ép các nhóm thành một biểu diễn số nhị phân duy nhất; ta cần **đầy đủ mọi số lượng**, không phải mã hóa số k bằng đúng các bit 1 của k.
+There is no need to force groups into a unique binary number representation; we need **coverage of all counts**, not encoding k by its exact set bits.
 
-### 3.3. Tên gọi
+### 3.3. Terminology
 
-Kỹ thuật này thường gọi:
+This technique is commonly called:
 
-- **Binary splitting** hoặc **binary decomposition of multiplicities**.
+- **Binary splitting** or **binary decomposition of multiplicities**.
 - **Binary grouping**.
-- **Tách nhóm theo lũy thừa 2** trong bounded/multiple knapsack.
+- **Splitting into powers of 2** in bounded/multiple knapsack.
 
-Ý tưởng “nhị phân” nằm ở **kích thước nhóm tăng gấp đôi**, không phải trọng lượng hay giá trị của vật phải là số nhị phân.
+The "binary" idea lies in **doubling group sizes**, not requiring item weights or values to be binary numbers.
 
-## 4. Chứng minh mọi số lượng từ 0 đến k đều biểu diễn được
+## 4. Proof that every count from 0 to k is representable
 
-Đây là điểm chính để phép tối ưu **đúng về mặt toán học**.
+This is the key point making the optimization **mathematically exact**.
 
-### 4.1. Bổ đề về đoạn tổng liên tiếp
+### 4.1. Contiguous sum interval lemma
 
-Giả sử các nhóm đã tạo trước đó cho phép biểu diễn **mọi số nguyên từ 0 tới S** (tổng kích thước các nhóm là S). Thêm một nhóm mới kích thước t, với:
+Suppose previously created groups allow representing **every integer from 0 to S** (where the sum of group sizes is S). Add a new group of size t, with:
 
 `1 <= t <= S+1`.
 
-Những tổng **không chọn nhóm mới** phủ `[0,S]`.
+Sums **excluding the new group** cover `[0,S]`.
 
-Những tổng **có chọn nhóm mới** phủ `[t,t+S]`.
+Sums **including the new group** cover `[t,t+S]`.
 
-Vì `t<=S+1`, hai đoạn không có khoảng trống nguyên giữa chúng. Hợp của chúng phủ liên tục:
+Because `t<=S+1`, there is no integer gap between the two intervals. Their union contiguously covers:
 
 `[0,S+t]`.
 
-Bởi vậy, sau khi thêm nhóm t, mọi số lượng từ 0 đến S+t vẫn biểu diễn được bằng các nhóm 0/1.
+Therefore, after adding group t, every count from 0 to S+t remains representable by the 0/1 groups.
 
-### 4.2. Áp dụng cho dãy `1,2,4,...,phần dư`
+### 4.2. Applying to the sequence `1,2,4,...,remainder`
 
-Ban đầu chưa có nhóm, `S=0`, nên nhóm đầu `t=1=S+1` là hợp lệ.
+Initially with no groups, `S=0`, so the first group `t=1=S+1` is valid.
 
-Sau các nhóm đầy đủ `1,2,4,...,2^(h-1)`, tổng đã dùng là:
+After full groups `1,2,4,...,2^(h-1)`, the used sum is:
 
 `S=1+2+...+2^(h-1)=2^h-1`.
 
-Nhóm kế tiếp lấy `t=min(2^h, remaining)` nên:
+The next group takes `t=min(2^h, remaining)`, so:
 
 `t<=2^h=S+1`.
 
-Do bổ đề, sau mỗi nhóm ta vẫn phủ liên tục mọi số lượng `0..S`. Khi thuật toán kết thúc, tổng kích thước nhóm đúng bằng `k`, suy ra các nhóm biểu diễn được **mọi q nguyên từ 0 tới k**.
+By the lemma, after each group we continue covering every count `0..S` contiguously. When the algorithm finishes, the sum of group sizes equals `k`, proving the groups represent **every integer q from 0 to k**.
 
-Đây là chứng minh tổng quát, không chỉ kiểm thử cho `k=13`.
+This is a general proof, not merely checking `k=13`.
 
-### 4.3. Ánh xạ hai chiều bảo toàn nghiệm
+### 4.3. Solution-preserving bijection
 
-Với mỗi loại vật i:
+For each item type i:
 
-- Mỗi cách chọn các nhóm pseudo-item tạo ra tổng số bản sao `x_i` với `0<=x_i<=k_i` vì mỗi nhóm chỉ chọn một lần và tổng kích thước là k_i.
-- Ngược lại, với mỗi `x_i` hợp lệ, bổ đề bảo đảm có một tập nhóm của loại i có tổng kích thước đúng `x_i`.
+- Every selection of pseudo-item groups produces a total copy count `x_i` with `0<=x_i<=k_i` because each group is picked at most once and their total size is k_i.
+- Conversely, for every valid `x_i`, the lemma guarantees a subset of type i's groups whose sizes sum to exact `x_i`.
 
-Một nhóm t đại diện chính xác `t·w_i` trọng lượng và `t·v_i` giá trị. Vì thế ánh xạ bảo toàn **mọi tổng trọng lượng, tổng giá trị** và tính khả thi trong sức chứa W.
+A group t represents exact `t·w_i` weight and `t·v_i` value. Thus the mapping preserves **all total weights, total values**, and feasibility within capacity W.
 
-Các loại vật độc lập về phép tách nhóm. Do vậy tập giá trị mục tiêu có thể đạt của bài pseudo-item 0/1 **bằng** tập giá trị có thể đạt của bài bounded ban đầu.
+Item types are independent with respect to splitting. Hence the set of achievable objective values in the 0/1 pseudo-item problem **equals** that of the original bounded problem.
 
-**Kết luận:** giải ba lô 0/1 trên các nhóm trả **đúng giá trị tối ưu** của bounded knapsack, không phải một heuristic và không gây mất phương án.
+**Conclusion:** solving 0/1 knapsack on the groups returns the **exact optimal value** of bounded knapsack; it is not a heuristic and loses no solutions.
 
-### 4.4. Vì sao không gây ra bản sao ảo?
+### 4.4. Why does it not create phantom copies?
 
-Tổng trọng lượng của toàn bộ các nhóm một loại bằng `k_i·w_i`, nhưng điều quan trọng hơn là **mỗi nhóm chỉ được lấy một lần**. Nếu chạy cập nhật dung lượng **tăng dần** với một nhóm 0/1, chính nhóm đó có thể được lấy lặp nhiều lần, phá ràng buộc số lượng gốc. Tách nhóm đúng **chưa đủ** nếu chiều duyệt DP sai.
+The total weight of all groups of a type equals `k_i·w_i`, and more importantly **each group can be taken at most once**. If one ran an **increasing** capacity loop on a 0/1 group, that same group could be picked multiple times, breaking the original count bound. Proper splitting is **not enough** if the DP traversal direction is wrong.
 
-## 5. Số nhóm và độ phức tạp cải thiện
+## 5. Number of groups and improved complexity
 
-Với `k>=1`, số nhóm của thuật toán ở trên không vượt:
+For `k>=1`, the number of groups from the algorithm above does not exceed:
 
 `floor(log₂ k)+1`.
 
-Dễ thấy mỗi nhóm đầu sử dụng ít nhất các lũy thừa 1,2,4,..., còn nhóm cuối lấy phần dư. Số vòng vì vậy chỉ là **`O(log(k+1))`**.
+Clearly each initial group uses at least powers 1,2,4,..., while the last group takes the remainder. The loop count is therefore **`O(log(k+1))`**.
 
-Ví dụ:
+Examples:
 
-| Giới hạn bản sao k | Số pseudo-item tối đa (theo cách tách nêu trên) |
+| Copy limit k | Max pseudo-items (from splitting above) |
 |---:|---:|
 | 1 | 1 |
 | 2 | 2 |
 | 7 | 3 |
 | 8 | 4 |
 | 13 | 4 |
-| 1.000 | 10 |
-| 1.000.000 | 20 |
+| 1,000 | 10 |
+| 1,000,000 | 20 |
 
-Nếu tổng số nhóm sau tách là `M`, bài 0/1 trên M nhóm bằng một mảng `dp[0..W]` có:
+If the total number of groups after splitting is `M`, solving 0/1 over M groups with an array `dp[0..W]` has:
 
-- **Thời gian:** `O(M·(W+1))`.
-- **Bộ nhớ bảng DP:** `O(W+1)`.
-- **Bộ nhớ giữ nhóm:** `O(M)` nếu tạo danh sách nhóm; có thể xử lý trực tiếp từng nhóm để không cần danh sách đó.
+- **Time:** `O(M·(W+1))`.
+- **DP table space:** `O(W+1)`.
+- **Group storage space:** `O(M)` if building a list of groups; groups can be processed on the fly to avoid that list.
 
-Vì `M=O(Σ_i log(k_i+1))`, ta có chặn:
+Since `M=O(Σ_i log(k_i+1))`, we get the bound:
 
-`O((W+1) · Σ_i log(k_i+1))` thời gian,
+`O((W+1) · Σ_i log(k_i+1))` time,
 
-chưa tính những chi phí số học khác mô hình máy.
+not counting non-unit machine arithmetic costs.
 
-So sánh với thử từng số lượng:
+Comparison with trying every count:
 
-| Phương pháp | Thời gian chặn trên | Bộ nhớ DP |
+| Method | Time upper bound | DP space |
 |---|---|---|
-| Thử `q=0..k_i` tại mỗi c | `O((W+1)·Σ k_i)` | `O(W+1)` khi giữ hai lớp |
-| Mở mỗi bản sao thành vật 0/1 | `O((W+1)·Σ k_i)` | `O(W+1)` |
-| **Tách nhị phân + 0/1** | **`O((W+1)·Σ log(k_i+1))`** | **`O(W+1)`** |
-| Hàng đợi đơn điệu theo lớp dư | `O(n(W+1))` với điều kiện phù hợp | `O(W+1)` |
+| Trying `q=0..k_i` at each c | `O((W+1)·Σ k_i)` | `O(W+1)` keeping two layers |
+| Expanding each copy into a 0/1 item | `O((W+1)·Σ k_i)` | `O(W+1)` |
+| **Binary splitting + 0/1** | **`O((W+1)·Σ log(k_i+1))`** | **`O(W+1)`** |
+| Monotonic queue by residue class | `O(n(W+1))` under suitable conditions | `O(W+1)` |
 
-Đây là chi phí **giả đa thức** theo W: nếu W rất lớn nhưng được biểu diễn bằng ít bit, `O(W)` chưa phải đa thức theo độ dài mã hóa nhị phân của input.
+This is **pseudo-polynomial** in W: if W is huge while encoded in few bits, `O(W)` is not polynomial in the binary input length.
 
-## 6. Giảm số nhóm bằng sức chứa: `k' = min(k, floor(W/w))`
+## 6. Reducing groups using capacity: `k' = min(k, floor(W/w))`
 
-Nếu `w_i>0`, không có lời giải khả thi nào dùng hơn `floor(W/w_i)` bản sao của loại i, vì chỉ riêng loại ấy đã vượt sức chứa.
+If `w_i>0`, no feasible solution can use more than `floor(W/w_i)` copies of type i, since that type alone would exceed capacity.
 
-Do đó trước khi tách nhóm, có thể thay:
+Therefore, before splitting, we can substitute:
 
 `k_i' = min(k_i, floor(W/w_i))`.
 
-Đây là một tối ưu **chính xác**, không phải xấp xỉ. Ví dụ có `k=1.000.000` bản sao, `w=3`, `W=10`, thì tối đa chỉ dùng `3` bản sao:
+This is an **exact** optimization, not an approximation. For example, with `k=1,000,000` copies, `w=3`, `W=10`, at most `3` copies can ever be used:
 
 ```text
-k' = min(1.000.000, floor(10/3)) = 3
-Nhóm cần tạo: [1,2].
+k' = min(1,000,000, floor(10/3)) = 3
+Groups to create: [1,2].
 ```
 
-Không phải tạo khoảng 20 nhóm trên k gốc nếu tất cả bản sao quá sức chứa đều không bao giờ được dùng.
+There is no need to generate ~20 groups on the raw k when copies exceeding capacity can never be picked.
 
-**Chú ý biên:**
+**Boundary notes:**
 
-- `W=0`, `w>0` ⇒ `k'=0`, không tạo nhóm.
-- `w>W` ⇒ `k'=0`, loại vật không thể chọn dù kho có nhiều bản.
-- `k=0` ⇒ không tạo nhóm.
-- `w=0` ⇒ **không được chia W cho w**; phải xử lý riêng.
+- `W=0`, `w>0` ⇒ `k'=0`, create no groups.
+- `w>W` ⇒ `k'=0`, item type cannot be chosen regardless of stock.
+- `k=0` ⇒ create no groups.
+- `w=0` ⇒ **must not divide W by w**; handle separately.
 
-Nếu mọi trọng lượng dương, tổng số nhóm hữu ích có thể chặn bởi:
+If all weights are positive, the total useful groups can be bounded by:
 
 `M = O(Σ_i log(1 + min(k_i, floor(W/w_i))))`.
 
-Công thức này phản ánh lợi ích giảm số lượng lớn ngay từ đầu.
+This formula reflects the benefit of capping large counts upfront.
 
-## 7. Từ nhóm 0/1 đến công thức DP một chiều
+## 7. From 0/1 groups to the 1D DP recurrence
 
-Sau khi tách thành M pseudo-item, mỗi nhóm `g` có trọng lượng `wg`, giá trị `vg`, được phép chọn **tối đa một lần**.
+After splitting into M pseudo-items, each group `g` has weight `wg`, value `vg`, and may be chosen **at most once**.
 
-Đặt:
+Define:
 
-`dp[c] = giá trị lớn nhất khi chỉ dùng những nhóm đã xử lý và tổng trọng lượng không vượt c`.
+`dp[c] = maximum value using only already processed groups with total weight at most c`.
 
-**Cơ sở:** `dp[c]=0` cho mọi `c∈[0,W]`, vì tập rỗng khả thi.
+**Base case:** `dp[c]=0` for all `c∈[0,W]`, because the empty set is feasible.
 
-**Chuyển cho mỗi nhóm:**
+**Transition for each group:**
 
 ```text
 for c = W downTo wg:
     dp[c] = max(dp[c], dp[c-wg] + vg)
 ```
 
-**Phải duyệt `c` GIẢM DẦN**. Khi tính `dp[c]`, ô `dp[c-wg]` ở chỉ số nhỏ hơn chưa được cập nhật bằng **nhóm đang xét**. Điều đó giữ tính 0/1 của nhóm.
+**`c` MUST be iterated DESCENDING.** When computing `dp[c]`, the smaller-index entry `dp[c-wg]` has not yet been updated by the **current group**. That preserves the 0/1 property of the group.
 
-### 7.1. Tính đúng nhờ hai lớp lập luận
+### 7.1. Correctness via two layers of reasoning
 
-1. **Tính đúng phép tách:** các nhóm biểu diễn đầy đủ và chỉ đầy đủ số lượng `0..k_i`, đồng thời bảo toàn trọng lượng/giá trị.
-2. **Tính đúng DP 0/1:** với mỗi nhóm, mọi nghiệm tối ưu hoặc **bỏ nhóm** hoặc **lấy nhóm một lần**. `max` xét đủ hai nhánh; duyệt giảm giúp tiền nhiệm nhánh lấy chỉ dùng các nhóm trước đó.
+1. **Correctness of splitting:** groups represent all and only counts `0..k_i`, while preserving weight/value.
+2. **Correctness of 0/1 DP:** for each group, any optimal solution either **skips the group** or **takes the group once**. `max` checks both branches; descending iteration ensures the predecessor of the take branch uses only earlier groups.
 
-Kết hợp lại, DP một chiều trên các nhóm trả tối ưu của **bài bounded gốc**.
+Combined, 1D DP over the groups returns the optimum of the **original bounded problem**.
 
-### 7.2. Phản ví dụ nếu duyệt tăng
+### 7.2. Counterexample if iterating ascending
 
-Một loại có `w=2`, `v=5`, `k=1`; sức chứa `W=4`.
+A type has `w=2`, `v=5`, `k=1`; capacity `W=4`.
 
-Sau tách có **một nhóm** `(weight=2, value=5)`.
+After splitting there is **one group** `(weight=2, value=5)`.
 
-Nếu duyệt tăng:
+If iterating ascending:
 
 ```text
 c=2: dp[2] = 5
-c=4: dp[4] = dp[2] + 5 = 10  // Dùng lại cùng một nhóm!
+c=4: dp[4] = dp[2] + 5 = 10  // Reuses the exact same group!
 ```
 
-Kết quả 10 là **sai** vì chỉ có một bản sao. Duyệt giảm sẽ tính `dp[4]` trước `dp[2]`, nên `dp[4]=5`, đúng ràng buộc.
+The result 10 is **wrong** because there is only one copy. Iterating descending computes `dp[4]` before `dp[2]`, yielding `dp[4]=5`, obeying the constraint.
 
-## 8. Java 17: tạo nhóm và kiểm tra đủ các số lượng
+## 8. Java 17: creating groups and verifying full count coverage
 
-Chương trình đầu tiên chỉ kiểm tra **phép tách số lượng**, chưa làm DP trọng lượng. Chạy nó trước giúp hiểu rằng “còn dư” không có nghĩa “mất khả năng biểu diễn số bản sao”.
+The first program checks only **count splitting**, before doing weight DP. Running it first helps clarify that "having a remainder" does not mean "losing the ability to represent copy counts."
 
-Lưu thành **BinaryGroupingCoverageDemo.java**:
+Save as **BinaryGroupingCoverageDemo.java**:
 
 ```java
 import java.util.ArrayList;
@@ -375,7 +375,7 @@ public class BinaryGroupingCoverageDemo {
         boolean[] reachable = new boolean[count + 1];
         reachable[0] = true;
 
-        // Mỗi group là 0/1, nên chạy tổng GIẢM DẦN.
+        // Each group is 0/1, so iterate count DESCENDING.
         for (int g : groups) {
             for (int x = count; x >= g; x--) {
                 if (reachable[x - g]) {
@@ -403,7 +403,7 @@ public class BinaryGroupingCoverageDemo {
 }
 ```
 
-Biên dịch/chạy:
+Compile/run:
 
 ```bash
 javac -encoding UTF-8 BinaryGroupingCoverageDemo.java
@@ -419,13 +419,13 @@ k=4 groups: [1, 2, 1]
 k=0 groups: []
 ```
 
-`coversEveryCount` chạy một DP boolean trên tổng số bản sao, dùng chiều giảm để không lấy một nhóm hai lần. Đây là **công cụ kiểm chứng ví dụ**; khi k lớn, cấp mảng `boolean[k+1]` cũng có thể tốn nhiều RAM, nên không cần chạy nó trong giải pháp bounded knapsack thực tế. Tính đúng tổng quát đã được chứng minh ở phần 4.
+`coversEveryCount` runs a boolean DP over total copy count, iterating downward so no group is taken twice. This is an **example-verification tool**; when k is large, allocating `boolean[k+1]` can take too much RAM, so it is unnecessary in real bounded knapsack solutions. General correctness was already proven in section 4.
 
-## 9. Java 17: tối ưu bounded knapsack bằng tách nhóm nhị phân
+## 9. Java 17: optimizing bounded knapsack with binary splitting
 
-Ví dụ thứ hai là lời giải chính: tách nhóm **ngay khi xử lý**, cập nhật `dp` một chiều theo chiều giảm, và đối chiếu với cách thử số lượng `q` trực tiếp.
+The second example is the main solution: split groups **on the fly**, update 1D `dp` descending, and cross-check against trying count `q` directly.
 
-Lưu thành **BoundedBinarySplitKnapsackDemo.java**:
+Save as **BoundedBinarySplitKnapsackDemo.java**:
 
 ```java
 import java.util.Objects;
@@ -447,7 +447,7 @@ public class BoundedBinarySplitKnapsackDemo {
         }
     }
 
-    // O((W+1) * sum log(k_i'+1)); thêm O(W) bảng DP.
+    // O((W+1) * sum log(k_i'+1)); plus O(W) DP table.
     static long binarySplitBest(Type[] types, int capacity) {
         validate(types, capacity);
         long[] dp = new long[capacity + 1];
@@ -464,7 +464,7 @@ public class BoundedBinarySplitKnapsackDemo {
                 long groupValue = Math.multiplyExact(
                         type.value(), (long) copies);
 
-                // Mỗi pseudo-item là 0/1.
+                // Each pseudo-item is 0/1.
                 for (int c = capacity; c >= groupWeight; c--) {
                     long take = Math.addExact(
                             dp[c - groupWeight], groupValue);
@@ -478,7 +478,7 @@ public class BoundedBinarySplitKnapsackDemo {
         return dp[capacity];
     }
 
-    // Oracle chậm hơn: xét trực tiếp mọi số bản sao q của từng loại.
+    // Slower oracle: directly tries every copy count q per type.
     static long naiveBounded(Type[] types, int capacity) {
         validate(types, capacity);
         long[] previous = new long[capacity + 1];
@@ -520,7 +520,7 @@ public class BoundedBinarySplitKnapsackDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 BoundedBinarySplitKnapsackDemo.java
@@ -536,61 +536,61 @@ Capacity zero: 0
 No item types: 0
 ```
 
-### 9.1. Diễn giải kết quả
+### 9.1. Interpreting results
 
-- Tách nhóm và cách thử trực tiếp đều trả **18**, đúng với lựa chọn hai A và hai B.
-- `capacity=0` với trọng lượng các loại dương ⇒ không lấy vật, giá trị 0.
-- Danh sách loại vật rỗng ⇒ chỉ có tập rỗng, giá trị 0.
+- Both splitting and direct search return **18**, matching picking two A and two B.
+- `capacity=0` with positive item weights ⇒ take nothing, value 0.
+- Empty item-type list ⇒ only the empty set, value 0.
 
-### 9.2. Vì sao không tràn `int` khi tính trọng lượng nhóm ở ví dụ?
+### 9.2. Why does computing group weight not overflow `int` in the example?
 
-Ta trước hết giới hạn:
+We first cap:
 
 `usable <= floor(capacity / weight)`.
 
-Mỗi nhóm có `copies<=usable`, vì vậy:
+Each group has `copies<=usable`, so:
 
 `copies * weight <= capacity`.
 
-Phép nhân thực hiện với **`long` trước**, sau đó mới ép `int`, và `capacity` được kiểm tra còn nằm trong miền nguyên hợp lệ cho mảng. Với kiểu `int` ở input, giới hạn này làm trọng lượng nhóm vừa miền chỉ số.
+The multiplication is done in **`long` first**, then cast to `int`, and `capacity` is checked to lie in the valid integer range for arrays. With `int` inputs, this bound keeps group weights within array-index range.
 
-Giá trị nhóm dùng `Math.multiplyExact(long,long)` và phép cộng DP dùng `Math.addExact(long,long)`. Nếu tràn, chương trình phát hiện bằng ngoại lệ thay vì âm thầm đổi dấu. Không có nghĩa mọi input có tổng giá trị cực lớn đều giải được bằng `long`.
+Group value uses `Math.multiplyExact(long,long)` and DP addition uses `Math.addExact(long,long)`. On overflow, the program detects it via an exception instead of silently wrapping signs. This does not mean every input with huge total values is solvable in `long`.
 
-### 9.3. Chi phí của hai cách
+### 9.3. Cost of the two approaches
 
-Gọi `k_i' = min(k_i, floor(W/w_i))`:
+Let `k_i' = min(k_i, floor(W/w_i))`:
 
-- **Binary splitting:** số pseudo-item `M = O(Σ log(k_i'+1))`. Thời gian `O((W+1)M)`, bộ nhớ `O(W+1)` vì không giữ danh sách nhóm.
-- **Naive:** thử tối đa `k_i'` lượng cho mỗi sức chứa. Thời gian `O((W+1)Σ k_i')` theo chặn đơn giản, bộ nhớ `O(W+1)` cho hai lớp `previous/next`.
+- **Binary splitting:** number of pseudo-items `M = O(Σ log(k_i'+1))`. Time `O((W+1)M)`, space `O(W+1)` since no group list is stored.
+- **Naive:** tries up to `k_i'` counts per capacity. Time `O((W+1)Σ k_i')` by a simple bound, space `O(W+1)` for two layers `previous/next`.
 
-Với ví dụ nhỏ, hai cách có thể tốn gần như nhau; lợi ích của binary splitting rõ hơn khi một số `k_i'` lớn. Nếu `W` quá lớn, cả hai vẫn cần bảng theo W, cần xem xét phương pháp khác hoặc giới hạn dữ liệu.
+On small examples, both may take roughly the same effort; binary splitting's benefit becomes clear when some `k_i'` is large. If `W` is too large, both still need a table of size W, requiring another method or data constraints.
 
-### 9.4. Có thể dùng `long` cho số lượng k không?
+### 9.4. Can `long` be used for copy count k?
 
-Có thể, nhưng nếu số bản sao cần hỗ trợ vượt `int`, toàn bộ code xác thực, biến `remaining`, `copies`, việc ước lượng trọng lượng/giá trị nhóm và chính sách đầu vào đều phải được thiết kế lại đồng bộ. Không đơn giản thay `int count` bằng `long` rồi giữ các phép nhân/cast cũ.
+Yes, though if copy counts larger than `int` must be supported, all validation code, `remaining`, `copies`, group weight/value estimation, and input contracts must be redesigned consistently. One cannot simply change `int count` to `long` while keeping the old multiplications and casts.
 
-## 10. Khi cần biết mỗi loại đã chọn bao nhiêu bản: truy vết
+## 10. When knowing how many copies of each type were chosen: reconstruction
 
-Hàm trả **giá trị** không tự trả được vector số lượng `x_i`. Do phiên bản 1D ghi đè trạng thái theo pseudo-item, nếu muốn truy vết trực tiếp một cách rõ ràng, ta có thể giữ **một hàng DP cho mỗi nhóm**:
+A function returning only **value** cannot automatically return the count vector `x_i`. Because the 1D version overwrites states across pseudo-items, to reconstruct directly and clearly, we can keep **one DP row per group**:
 
-`F[g][c]` = giá trị tối ưu khi xét g pseudo-item đầu tiên, sức chứa không vượt c.
+`F[g][c]` = optimal value using the first g pseudo-items, weight at most c.
 
-Cơ sở `F[0][c]=0`.
+Base case `F[0][c]=0`.
 
-Với nhóm g có trọng lượng `wg`, giá trị `vg`:
+For group g with weight `wg`, value `vg`:
 
-`F[g][c] = max(F[g-1][c], F[g-1][c-wg]+vg)` nếu `c>=wg`, ngược lại là `F[g-1][c]`.
+`F[g][c] = max(F[g-1][c], F[g-1][c-wg]+vg)` if `c>=wg`, else `F[g-1][c]`.
 
-Truy vết từ `(g=M,c=W)`:
+Trace back from `(g=M,c=W)`:
 
-- Nếu `F[g][c] == F[g-1][c]`, có một nghiệm tối ưu **không chọn nhóm g**; bỏ qua nhóm g (tie-break chọn bỏ).
-- Nếu `F[g][c] > F[g-1][c]`, phải chọn nhóm g để có giá trị đã đạt; cộng `copies` của nhóm vào loại gốc và trừ `wg` khỏi c.
+- If `F[g][c] == F[g-1][c]`, there is an optimal solution **not picking group g**; skip group g (tie-break chooses skip).
+- If `F[g][c] > F[g-1][c]`, group g must be chosen to achieve the value; add the group's `copies` to the original type and subtract `wg` from c.
 
-Trong bản dùng `value>=0`, quy tắc này cho một nghiệm hợp lệ; nếu nhiều nghiệm cùng tối ưu, chính sách hòa cho kết quả xác định nhưng **không nhất thiết ít vật nhất**.
+In the `value>=0` version, this rule produces a valid solution; if multiple solutions tie for optimal, the tie-breaking policy is deterministic, though **not necessarily fewest items**.
 
-### 10.1. Java 17: tái dựng số lượng từng loại
+### 10.1. Java 17: reconstructing counts per type
 
-Lưu thành **BoundedBinarySplitReconstructionDemo.java**:
+Save as **BoundedBinarySplitReconstructionDemo.java**:
 
 ```java
 import java.util.ArrayList;
@@ -687,7 +687,7 @@ public class BoundedBinarySplitReconstructionDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 BoundedBinarySplitReconstructionDemo.java
@@ -703,50 +703,50 @@ Used weight: 10
 Pseudo-items: 4
 ```
 
-**Vì sao chỉ 4 pseudo-item?** Sau khi cắt theo sức chứa:
+**Why only 4 pseudo-items?** After capping by capacity:
 
-- Với A, `k'_A=min(4,floor(10/3))=3` ⇒ nhóm `[1,2]`.
-- Với B, `k'_B=min(3,floor(10/2))=3` ⇒ nhóm `[1,2]`.
+- For A, `k'_A=min(4,floor(10/3))=3` ⇒ groups `[1,2]`.
+- For B, `k'_B=min(3,floor(10/2))=3` ⇒ groups `[1,2]`.
 
-Tổng cộng `2+2=4` nhóm. Truy vết chọn nhóm 2 bản sao của A và nhóm 2 bản sao của B; trọng lượng `6+4=10`, giá trị `10+8=18`.
+Total `2+2=4` groups. Traceback picks the 2-copy group of A and the 2-copy group of B; weight `6+4=10`, value `10+8=18`.
 
-**Độ phức tạp:** thời gian `O((W+1)M)` như phiên bản chỉ giá trị, nhưng bảng truy vết có **`O((W+1)(M+1))` bộ nhớ** cùng `O(M)` nhóm và `O(n)` vector kết quả. Không nên tuyên bố bản truy vết cũng chỉ dùng `O(W)` bộ nhớ.
+**Complexity:** time `O((W+1)M)` as in the value-only version, but the traceback table takes **`O((W+1)(M+1))` space** plus `O(M)` groups and `O(n)` result vector. Do not claim the reconstruction version also uses only `O(W)` space.
 
-**Giới hạn:** `counts[]` lưu số lượng theo thứ tự `types[]`. Nếu đề yêu cầu ID và số lượng in theo thứ tự nào đó, hãy dựng output từ `types[i].id()` và `counts[i]`; code chỉ in mảng đếm với nhãn `[A,B]` cho dữ liệu minh họa.
+**Limitation:** `counts[]` stores counts in the order of `types[]`. If the problem requires printing IDs and counts in a particular order, build output from `types[i].id()` and `counts[i]`; the code just prints the count array labeled `[A,B]` for the illustrative input.
 
-## 11. Dùng đầy sức chứa hay không vượt: hai bài toán khác nhau
+## 11. Filling capacity exactly vs at most: two different problems
 
-Ở các ví dụ trước, `dp[c]` nghĩa là **tổng trọng lượng không vượt c**, nên mọi `dp[c]` khởi tạo bằng 0 là đúng (chọn rỗng).
+In the earlier examples, `dp[c]` meant **total weight at most c**, so initializing every `dp[c]` to 0 was valid (empty choice).
 
-Nếu đề yêu cầu **đúng bằng W**, đó là bài **exact-fill bounded knapsack**. Khi chưa xét nhóm nào, chỉ trọng lượng 0 là đạt được:
+If the problem requires **exactly W**, that is the **exact-fill bounded knapsack** problem. Before considering any groups, only weight 0 is reachable:
 
 ```text
 exact[0] = 0
-exact[c>0] = -INF  (không thể đạt)
+exact[c>0] = -INF  (unreachable)
 ```
 
-Chuyển với một pseudo-item 0/1 có `(wg,vg)`:
+Transition with a 0/1 pseudo-item `(wg,vg)`:
 
 ```text
 for c = W downTo wg:
-    if exact[c-wg] khả thi:
+    if exact[c-wg] is feasible:
         exact[c] = max(exact[c], exact[c-wg] + vg)
 ```
 
-Không được cộng `vg` vào trạng thái `-INF`. Nếu `exact[W]` vẫn bất khả thi, bài toán **không có nghiệm**, không phải giá trị 0.
+Do not add `vg` to a `-INF` state. If `exact[W]` remains infeasible, the problem has **no solution**, not value 0.
 
-### 11.1. Ví dụ phân biệt
+### 11.1. Distinguishing example
 
-Có tối đa hai bản sao A `(w=3,v=5)` và một bản sao B `(w=4,v=6)`:
+Available are at most two copies of A `(w=3,v=5)` and one copy of B `(w=4,v=6)`:
 
-- Với `W=5`, **không vượt 5**: chọn B nặng 4, giá trị 6. Nhưng **đúng 5** không thể tạo ⇒ *impossible*.
-- Với `W=6`, chọn hai A, đúng 6, giá trị 10.
-- Với `W=7`, chọn A+B, đúng 7, giá trị 11.
-- Với `W=0`, tập rỗng dùng chính xác 0, giá trị 0.
+- With `W=5`, **at most 5**: pick B weighing 4, value 6. But **exact 5** cannot be formed ⇒ *impossible*.
+- With `W=6`, pick two A, exact 6, value 10.
+- With `W=7`, pick A+B, exact 7, value 11.
+- With `W=0`, the empty set uses exact 0, value 0.
 
-### 11.2. Java 17: exact-fill bằng tách nhóm
+### 11.2. Java 17: exact-fill via binary splitting
 
-Lưu thành **BoundedExactFillDemo.java**:
+Save as **BoundedExactFillDemo.java**:
 
 ```java
 import java.util.Arrays;
@@ -755,7 +755,7 @@ import java.util.Objects;
 public class BoundedExactFillDemo {
     record Type(int weight, long value, int count) {}
 
-    // null = không có tổ hợp dùng chính xác capacity.
+    // null = no combination uses exact capacity.
     static Long bestExact(Type[] types, int capacity) {
         Objects.requireNonNull(types, "types");
         if (capacity < 0 || capacity == Integer.MAX_VALUE) {
@@ -816,7 +816,7 @@ public class BoundedExactFillDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 BoundedExactFillDemo.java
@@ -832,87 +832,87 @@ Exact 7: 11
 Exact 0: 0
 ```
 
-**Tại sao dùng `Long.MIN_VALUE` làm sentinel được ở đây?** Mẫu chỉ chấp nhận **giá trị vật không âm** và tổng giá trị tính toán hợp lệ trong miền `long`, nên giá trị tối ưu hợp lệ không thể là `Long.MIN_VALUE`. Nếu cho phép giá trị âm hay giá trị hợp lệ có thể trùng sentinel, cần thêm `boolean[] reachable` hoặc một kiểu `OptionalLong`/cấu trúc rõ ràng.
+**Why can `Long.MIN_VALUE` serve as a sentinel here?** The model accepts only **nonnegative item values** and computed total values valid within `long`, so a valid optimal value cannot be `Long.MIN_VALUE`. If negative values are allowed or valid values could collide with the sentinel, add `boolean[] reachable` or an `OptionalLong`/explicit structure.
 
-**Không đánh đồng exact-fill với “ít nhất W”**. Một bài yêu cầu đạt ngưỡng thấp nhất W và cho phép vượt mức là một mô hình khác, có thể cần trạng thái đạt ngưỡng và phép cắt ngưỡng nếu chứng minh hợp lệ.
+**Do not equate exact-fill with "at least W"**. A problem requiring reaching a minimum threshold W while allowing excess is a different model, which may need a threshold-reached state and clamping if proven valid.
 
-## 12. Trường hợp trọng lượng 0, giá trị âm và số lượng rất lớn
+## 12. Zero weights, negative values, and huge counts
 
-Các chương trình ở trên dùng `weight>0` để phép chia `W/weight` và ràng buộc số lượng hữu ích hợp lệ. Phần này giải thích cách mở rộng nếu đề có hợp đồng khác.
+The programs above use `weight>0` so `W/weight` division and usable-count capping are valid. This section explains how to extend when a problem has a different contract.
 
-### 12.1. Trọng lượng bằng 0, số lượng hữu hạn
+### 12.1. Zero weight, finite count
 
-Một loại có `w=0`, `v>0`, `k>=0`:
+A type with `w=0`, `v>0`, `k>=0`:
 
-- Lấy cả k bản sao **không tốn sức chứa** và làm tổng giá trị tăng `k·v`.
-- Trong bài tối đa hóa với quyền chọn rỗng và `v>=0`, có thể cộng riêng `k·v` vào đáp án, sau khi kiểm tra tràn, hoặc tạo nhóm 0/1 có trọng lượng 0.
-- **Không** dùng `floor(W/w)` vì chia cho 0.
+- Taking all k copies **uses zero capacity** and increases total value by `k·v`.
+- In maximization with optional empty choice and `v>=0`, one can add `k·v` separately to the answer after checking overflow, or create 0/1 groups of weight 0.
+- **Do not** compute `floor(W/w)` because of division by 0.
 
-Nếu `w=0`, `v=0`, chọn hoặc bỏ đều không đổi mục tiêu; thường bỏ qua khi chỉ cần giá trị, nhưng nếu đề yêu cầu **đếm nghiệm** thì số cách có thể thay đổi đáng kể.
+If `w=0`, `v=0`, taking or skipping does not change the objective; usually skipped when only value is needed, though if the problem requires **counting solutions** the number of ways can change significantly.
 
-### 12.2. Không giới hạn số bản sao và trọng lượng 0
+### 12.2. Unlimited copies and zero weight
 
-Nếu loại được lấy **vô hạn lần**, `w=0` và `v>0`, mục tiêu cực đại **không có giá trị hữu hạn**: cứ lấy thêm bản sao mà không dùng thêm sức chứa. Bounded knapsack với `k` hữu hạn không gặp vô hạn này.
+If a type can be taken **infinitely many times** with `w=0` and `v>0`, the maximization objective **has no finite value**: one can keep taking more copies without consuming capacity. Bounded knapsack with finite `k` does not encounter this infinity.
 
-### 12.3. Giá trị âm
+### 12.3. Negative values
 
-Với mục tiêu **cực đại**, trọng lượng không âm và **cho phép bỏ tất cả**, một loại có giá trị âm không giúp cải thiện đáp án. Có thể bỏ loại đó trong mô hình “không vượt sức chứa”.
+For **maximization**, nonnegative weights, and **permission to skip everything**, a type with negative value never improves the answer. It can be ignored in the "at most capacity" model.
 
-Nhưng nếu đề buộc **chọn đúng số vật**, **dùng đủ trọng lượng** hoặc thỏa ràng buộc số lượng tối thiểu, một loại có giá trị âm có thể cần thiết để đạt tính khả thi. Khi đó không được tự loại giá trị âm; định nghĩa trạng thái và cơ sở phải được sửa phù hợp.
+However, if the problem requires **picking an exact number of items**, **using exact weight**, or satisfying a minimum-count constraint, a negative-value type may be needed for feasibility. Then negative values must not be dropped automatically; the state definition and base case must be adjusted appropriately.
 
-### 12.4. Count lớn nhưng W nhỏ
+### 12.4. Large count but small W
 
-Với `w>0`, dùng `min(k,W/w)` trước khi tách. Một loại có 10^9 bản sao nhưng `w=100`, `W=500` chỉ cần xét tối đa 5 bản sao; tách thành `[1,2,2]`.
+With `w>0`, use `min(k,W/w)` before splitting. A type with 10^9 copies where `w=100`, `W=500` needs at most 5 copies considered; split into `[1,2,2]`.
 
-### 12.5. Tràn số và bộ nhớ Java
+### 12.5. Overflow and Java memory
 
-- `weight * copies` cần thực hiện qua `long` trước khi ép `int`; chỉ ép khi đã chứng minh không vượt sức chứa.
-- `value * copies` và `dp[c-wg] + groupValue` có thể tràn `long`; ví dụ dùng `Math.multiplyExact` và `Math.addExact`.
-- `capacity+1` với `capacity=Integer.MAX_VALUE` tràn `int`; ví dụ từ chối giá trị này nhưng vẫn cần giới hạn thực tế bộ nhớ cho W nhỏ hơn.
-- Không tự tạo `k` bản sao thành mảng nếu k khổng lồ.
-- `int[] dp` có thể tràn ở tổng giá trị, dù từng `value` nhỏ; `long` thường phù hợp hơn nhưng vẫn có giới hạn.
+- `weight * copies` must be computed in `long` before casting to `int`; cast only after proving it does not exceed capacity.
+- `value * copies` and `dp[c-wg] + groupValue` can overflow `long`; the examples use `Math.multiplyExact` and `Math.addExact`.
+- `capacity+1` when `capacity=Integer.MAX_VALUE` overflows `int`; the examples reject this value, though practical memory limits still apply to smaller W.
+- Never expand `k` copies into an array when k is huge.
+- `int[] dp` can overflow in total value even when each individual `value` is small; `long` is usually better, though still bounded.
 
-## 13. Tối ưu khác: hàng đợi đơn điệu theo lớp dư
+## 13. Alternative optimization: monotonic queue by residue class
 
-Binary splitting rất dễ nhớ và hiệu quả, nhưng không phải cách tối ưu duy nhất cho bounded knapsack một tài nguyên. Một kỹ thuật khác đạt **`O(nW)`** với `w_i>0` là **monotone queue optimization** theo các lớp dư modulo trọng lượng.
+Binary splitting is easy to remember and effective, though not the only optimization for single-resource bounded knapsack. Another technique achieving **`O(nW)`** for `w_i>0` is **monotone queue optimization** over residue classes modulo weight.
 
-Bắt đầu từ truy hồi theo loại vật:
+Start from the per-type recurrence:
 
 `next[c] = max_(0<=q<=k, q·w<=c) { old[c-qw] + qv }`.
 
-Với trọng lượng `w>0`, tách các sức chứa c theo cùng phần dư r:
+For weight `w>0`, partition capacities c by the same remainder r:
 
-`c = r + t·w`, với `0 <= r < w`.
+`c = r + t·w`, with `0 <= r < w`.
 
-Nếu đặt `u=t-q` thì:
+Substituting `u=t-q` gives:
 
 `old[r+u·w] + (t-u)v = t·v + (old[r+u·w] - u·v)`.
 
-Điều kiện `0<=q<=k` tương đương:
+The condition `0<=q<=k` is equivalent to:
 
 `max(0,t-k) <= u <= t`.
 
-Vì thế:
+Hence:
 
 `next[r+t·w] = t·v + max_{max(0,t-k)<=u<=t} (old[r+u·w] - u·v)`.
 
-Đây là **cực đại trên một cửa sổ trượt** theo u. Có thể dùng deque đơn điệu để giữ các u ứng viên có giá trị điều chỉnh tốt nhất. Mỗi chỉ số vào/ra deque tối đa một lần, nên tổng cập nhật qua mọi lớp dư là `O(W+1)` cho **mỗi loại**, không phụ thuộc log k.
+This is a **maximum over a sliding window** in u. A monotonic deque can hold candidate indices u with the best adjusted values. Each index enters/leaves the deque at most once, so total updates across all residue classes take `O(W+1)` **per type**, independent of log k.
 
-### 13.1. Bất biến của deque
+### 13.1. Deque invariants
 
-Với r cố định, duyệt `t=0,1,...`:
+For fixed r, iterate `t=0,1,...`:
 
-1. Tính `score(t) = old[r+t·w] − t·v`.
-2. Xóa từ cuối deque những chỉ số có `score` không lớn hơn score mới (vì chỉ số mới hơn tồn tại lâu hơn trong các cửa sổ tương lai).
-3. Đưa t vào cuối.
-4. Xóa từ đầu các chỉ số `u < t−k`, vì muốn dùng nhiều hơn k bản sao.
-5. Chỉ số ở đầu deque là u có score lớn nhất trong cửa sổ hợp lệ; tính `next[r+t·w]` từ nó.
+1. Compute `score(t) = old[r+t·w] − t·v`.
+2. Pop from the back of the deque indices whose `score` is no greater than the new score (since the newer index survives longer in future windows).
+3. Push t to the back.
+4. Pop from the front indices `u < t−k`, which would use more than k copies.
+5. The index at the front of the deque is the u with the largest score in the valid window; compute `next[r+t·w]` from it.
 
-**Cực kỳ quan trọng:** một lượt xử lý loại vật phải đọc từ **mảng `old` cố định**, ghi sang **mảng `next` mới**. Nếu ngay trong vòng deque đọc lại các ô đã cập nhật của chính loại hiện tại, ta đã thay đổi công thức theo lớp, có thể dùng quá k bản sao.
+**Crucially:** processing one item type must read from a **fixed `old` array** and write to a **new `next` array**. If within the deque loop one reads back already updated cells of the current type, the layer formula is broken and more than k copies could be used.
 
-### 13.2. Java 17: phiên bản monotone queue để đối chiếu
+### 13.2. Java 17: monotone queue version for comparison
 
-Lưu thành **BoundedMonotoneQueueDemo.java**:
+Save as **BoundedMonotoneQueueDemo.java**:
 
 ```java
 import java.util.ArrayDeque;
@@ -997,7 +997,7 @@ public class BoundedMonotoneQueueDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 BoundedMonotoneQueueDemo.java
@@ -1012,100 +1012,100 @@ Many copies, W=7: 9
 Capacity zero: 0
 ```
 
-**Giải thích:** đầu tiên, nghiệm 18 trùng binary splitting. Trong trường hợp một loại có 20 bản sao, trọng lượng 2, giá trị 3, sức chứa 7, ta chỉ lấy được `floor(7/2)=3` bản sao, tổng giá trị `3×3=9`.
+**Explanation:** first, solution 18 matches binary splitting. In the case of a type with 20 copies, weight 2, value 3, capacity 7, we can take only `floor(7/2)=3` copies, total value `3×3=9`.
 
-**Độ phức tạp:** mỗi sức chứa thuộc **đúng một lớp dư**, mỗi chỉ số t được deque thêm và xóa một số hữu hạn lần; do đó `O(n(W+1))` thời gian và `O(W+1)` bộ nhớ cho hai mảng `old/next` cùng deque. Nếu mỗi phép `Math.multiplyExact` được coi là hằng số trong mô hình số nguyên máy, chặn này hợp lệ. Kỹ thuật đòi hỏi **trọng lượng dương** và chính sách xử lý tràn giống ví dụ.
+**Complexity:** each capacity belongs to **exactly one residue class**, and each index t is pushed and popped by the deque a bounded number of times; hence `O(n(W+1))` time and `O(W+1)` space for the two arrays `old/next` and deque. Treating `Math.multiplyExact` as constant time under a machine-word integer model makes this bound valid. The technique requires **positive weights** and the same overflow policy as the example.
 
-Monotone queue thường có hệ số cài đặt/khó kiểm thử lớn hơn binary splitting. Khi chưa gặp giới hạn hiệu năng quá chặt, tách nhóm nhị phân thường là giải pháp **đơn giản, dễ chứng minh và dễ truy vết hơn**.
+Monotone queue usually has higher implementation/testing complexity than binary splitting. When not hitting tight performance limits, binary splitting is usually **simpler, easier to prove, and easier to reconstruct**.
 
-## 14. So sánh lựa chọn phương pháp theo dữ liệu
+## 14. Choosing a method by data characteristics
 
-| Tình huống | Phương pháp nên cân nhắc | Lý do |
+| Situation | Method to consider | Reason |
 |---|---|---|
-| `k_i=1` cho mọi loại | 0/1 knapsack | Không cần tách nhóm |
-| `k_i` nhỏ | Lặp số bản sao hoặc tách nhóm | Cả hai dễ làm, chi phí chấp nhận được |
-| `k_i` lớn, W vừa phải | **Tách nhị phân + 0/1** | `O(W Σ log(k_i'+1))`, dễ cài |
-| n lớn, W vừa phải, tối ưu sát thời gian | Monotone queue | `O(nW)` với trọng lượng dương |
-| W cực lớn, n nhỏ | Meet-in-the-middle/nhánh cận tùy ràng buộc | DP theo W có thể bất khả thi |
-| Cần trả số lượng từng loại | Giữ lịch sử nhóm hoặc quyết định | Bản 1D chỉ giá trị chưa đủ để truy vết trực tiếp |
-| Bắt buộc dùng đúng W | Exact-fill với `−INF` | Cơ sở khác at-most |
-| Có nhiều giới hạn tài nguyên | DP đa chiều hoặc sparse/Pareto tùy đề | Tách nhóm vẫn được nhưng số ô tăng theo tích ngân sách |
+| `k_i=1` for all types | 0/1 knapsack | No splitting needed |
+| Small `k_i` | Loop over copy counts or binary split | Both easy, acceptable cost |
+| Large `k_i`, moderate W | **Binary splitting + 0/1** | `O(W Σ log(k_i'+1))`, easy to implement |
+| Large n, moderate W, tight time limit | Monotone queue | `O(nW)` for positive weights |
+| Huge W, small n | Meet-in-the-middle / branch and bound depending on constraints | DP over W may be infeasible |
+| Need counts per type | Keep group history or decisions | Value-only 1D version cannot directly trace back |
+| Must use exact W | Exact-fill with `−INF` | Different base case from at-most |
+| Multiple resource bounds | Multi-dimensional DP or sparse/Pareto depending on problem | Splitting still works, but state count grows as budget product |
 
-### 14.1. Nhớ giới hạn của nhị phân khi W lớn
+### 14.1. Remember binary splitting's limit when W is large
 
-Giảm từ k xuống log k không làm mất yếu tố **W**. Nếu W gần 10^9, bảng `dp[W+1]` trong Java đã vượt khả năng cấp phát phổ biến, dù M rất nhỏ. Cần kiểm tra **cả số nhóm lẫn số ô trạng thái**.
+Reducing k to log k does not eliminate the **W** factor. If W is near 10^9, a `dp[W+1]` array in Java already exceeds common allocation limits even if M is tiny. One must check **both the number of groups and the number of state cells**.
 
-### 14.2. Tách nhóm và nhiều tài nguyên
+### 14.2. Splitting and multiple resources
 
-Nếu mỗi bản sao còn tiêu thụ thể tích, thời gian hoặc năng lượng, nhóm t bản sao có **vector tài nguyên** là t lần vector gốc. Tính chất biểu diễn số bản sao vẫn đúng. Sau tách, giải **0/1 knapsack đa tài nguyên** với mỗi nhóm là một pseudo-item; ví dụ hai tài nguyên `(w,volume)` thì chuyển `dp[m][v]` theo **hai vòng giảm**.
+If each copy also consumes volume, time, or energy, a group of t copies has a **resource vector** equal to t times the original vector. The count-representation property still holds. After splitting, solve **multi-resource 0/1 knapsack** with each group as a pseudo-item; for instance, with two resources `(w,volume)`, update `dp[m][v]` with **two descending loops**.
 
-Số pseudo-item giảm xuống `O(Σ log(k_i+1))`, nhưng số trạng thái ngân sách vẫn là **tích** các giới hạn. Phải tính riêng hai nguồn chi phí này.
+The number of pseudo-items drops to `O(Σ log(k_i+1))`, yet the number of budget states remains the **product** of the limits. These two cost sources must be accounted for separately.
 
-## 15. Các lỗi thường gặp khi dùng binary splitting
+## 15. Common mistakes when using binary splitting
 
-### Lỗi 1 — Bỏ phần dư
+### Mistake 1 — Dropping the remainder
 
-Với k=13, tạo `[1,2,4]` rồi dừng chỉ biểu diễn được tối đa 7 bản sao; mất các nghiệm lấy 8..13. **Sửa:** nhóm cuối phải lấy hết `remaining=6`.
+With k=13, creating `[1,2,4]` and stopping only represents up to 7 copies; solutions taking 8..13 are lost. **Fix:** the last group must take all of `remaining=6`.
 
-### Lỗi 2 — Lấy nhóm cuối theo lũy thừa 2 dù quá kho
+### Mistake 2 — Making the last group a power of 2 despite exceeding stock
 
-Với k=13, tạo `[1,2,4,8]` có tổng 15 bản sao, vượt k. **Sửa:** `take=min(power,remaining)`.
+With k=13, creating `[1,2,4,8]` totals 15 copies, exceeding k. **Fix:** `take=min(power,remaining)`.
 
-### Lỗi 3 — Chỉ giữ các bit 1 trong biểu diễn nhị phân của k
+### Mistake 3 — Keeping only 1-bits in the binary representation of k
 
-Nếu k=13 có bit 1 ở 8,4,1, tạo `[8,4,1]` thì không thể biểu diễn số lượng 2,3,6,... bằng cách chọn nhóm 0/1. **Sửa:** nhóm phải được tạo lần lượt `[1,2,4,6]` để phủ **mọi** số lượng tới k, không chỉ biểu diễn tổng k.
+If k=13 has 1-bits at 8,4,1, creating `[8,4,1]` cannot represent counts 2,3,6,... using 0/1 groups. **Fix:** groups must be generated sequentially `[1,2,4,6]` to cover **every** count up to k, not merely represent total k.
 
-### Lỗi 4 — Duyệt sức chứa tăng
+### Mistake 4 — Iterating capacity ascending
 
-Pseudo-item là vật **0/1**, phải duyệt **giảm**. Duyệt tăng có thể dùng lại cùng nhóm và vượt giới hạn bản sao.
+Pseudo-items are **0/1** items, so capacity must iterate **descending**. Iterating ascending can reuse the same group and exceed the copy limit.
 
-### Lỗi 5 — Duyệt giảm một lần trên cả loại không tách
+### Mistake 5 — One descending pass per type without splitting
 
-Nếu chỉ có một cập nhật `dp[c]=max(dp[c],dp[c-w]+v)` cho mỗi **loại**, kết quả như chỉ có một bản sao, không đủ các số lượng từ 2 đến k. **Sửa:** tách thành các nhóm hoặc dùng chuyển đầy đủ theo q.
+Having only one `dp[c]=max(dp[c],dp[c-w]+v)` update per **type** behaves as if only one copy exists, missing counts 2 through k. **Fix:** split into groups or use full transition over q.
 
-### Lỗi 6 — Tính trọng lượng và giá trị nhóm sai
+### Mistake 6 — Miscomputing group weight and value
 
-Nhóm t bản sao phải có **trọng lượng `t·w` và giá trị `t·v`**. Không được nhân trọng lượng nhưng để nguyên giá trị hoặc ngược lại.
+A group of t copies must have **weight `t·w` and value `t·v`**. Do not multiply weight while leaving value unscaled or vice versa.
 
-### Lỗi 7 — Quên cắt k theo sức chứa
+### Mistake 7 — Forgetting to cap k by capacity
 
-Với `w>0`, chỉ cần số lượng đến `floor(W/w)`; không cắt vẫn có thể đúng nhưng tốn công tách/duyệt không cần thiết. Không được thực hiện phép cắt này nếu `w=0`.
+For `w>0`, counts only matter up to `floor(W/w)`; not capping may still be correct but wastes splitting/looping work. Do not apply this cap if `w=0`.
 
-### Lỗi 8 — Khởi tạo 0 cho bài exact-fill
+### Mistake 8 — Initializing 0 for exact-fill problems
 
-Với yêu cầu dùng **đúng W**, `dp[W]=0` ban đầu có thể tạo nghiệm ảo. Chỉ `dp[0]=0`, còn trọng lượng dương phải là unreachable cho tới khi có chuyển hợp lệ.
+When requiring **exact W**, an initial `dp[W]=0` can create phantom solutions. Only `dp[0]=0`, while positive weights must be unreachable until a valid transition occurs.
 
-### Lỗi 9 — Chuyển từ một ô unreachable
+### Mistake 9 — Transitioning from an unreachable cell
 
-`-INF + groupValue` không phải ứng viên hợp lệ. Nếu sentinel bằng `Long.MIN_VALUE` và cộng không kiểm tra, có thể tràn. **Sửa:** kiểm tra tiền nhiệm khả thi trước.
+`-INF + groupValue` is not a valid candidate. If the sentinel is `Long.MIN_VALUE` and addition is unchecked, it can overflow. **Fix:** check predecessor feasibility first.
 
-### Lỗi 10 — Cho phép loại trọng lượng 0 trong phép chia
+### Mistake 10 — Allowing zero-weight types in division
 
-`W/w` gây lỗi chia 0. Với bounded `w=0`, xử lý riêng; với unbounded `w=0,v>0` không có tối ưu hữu hạn.
+`W/w` causes division by 0. For bounded `w=0`, handle separately; for unbounded `w=0,v>0` there is no finite optimum.
 
-### Lỗi 11 — Nhầm số pseudo-item với số bản sao
+### Mistake 11 — Confusing pseudo-item count with copy count
 
-Số nhóm ít **không có nghĩa** chỉ chọn được ít bản sao. Chọn một nhóm cỡ 8 nghĩa là lấy **tám bản sao cùng loại**, không phải một bản sao. Nếu cần truy vết số lượng, cộng `copies`, không cộng 1.
+Fewer groups **does not mean** fewer copies can be chosen. Picking a size-8 group means taking **eight copies of that type**, not one copy. When reconstructing counts, add `copies`, not 1.
 
-### Lỗi 12 — Dùng `int` cho tích lớn
+### Mistake 12 — Using `int` for large products
 
-`copies*weight`, `copies*value` có thể tràn trước khi ép kiểu nếu nhân dưới `int`. **Sửa:** ép lên `long` **trước phép nhân**, kiểm tra miền kết quả.
+`copies*weight` and `copies*value` can overflow before casting if multiplied as `int`. **Fix:** promote to `long` **before multiplication**, and check result bounds.
 
-### Lỗi 13 — Bỏ chính sách hòa khi tái dựng
+### Mistake 13 — Ignoring tie-breaking policy during reconstruction
 
-Khi nhiều cách đạt cùng giá trị tối ưu, nếu dùng dấu `>` thay vì `>=` khi quyết định lấy nhóm, ta chọn **bỏ** khi hòa. Đây là một cách hợp lệ, nhưng không nhất thiết trả số bản sao ít nhất hoặc thứ tự từ điển nhỏ nhất. Nếu đề yêu cầu tie-break, phải thiết kế thêm.
+When multiple choices achieve the same optimal value, using `>` instead of `>=` when deciding whether a group was taken chooses **skip** on ties. This is valid, though it does not necessarily return the fewest copies or lexicographically smallest order. If the problem specifies tie-breaking, extra design is required.
 
-### Lỗi 14 — Tính thời gian chỉ theo số loại n
+### Mistake 14 — Counting time only by number of types n
 
-Một loại k lớn có thể tách thành nhiều nhóm. Độ phức tạp của binary splitting là theo **tổng số nhóm M**, không chỉ n. Dùng `O(nW)` cho bản binary splitting mà bỏ `log k` là sai nếu k không được chặn bằng hằng số.
+A large-k type splits into multiple groups. Binary splitting's complexity depends on **total group count M**, not just n. Writing `O(nW)` for binary splitting while dropping `log k` is wrong unless k is bounded by a constant.
 
-### Lỗi 15 — Nghĩ mọi tối ưu đều là binary splitting
+### Mistake 15 — Thinking every optimization is binary splitting
 
-Monotone queue có thể đạt `O(nW)` trong bài bounded 1D với trọng lượng dương. Binary splitting là **một lựa chọn đúng**, không phải luôn là độ phức tạp tốt nhất.
+Monotone queue can achieve `O(nW)` in 1D bounded knapsack with positive weights. Binary splitting is **one valid option**, not always the best asymptotic complexity.
 
-## 16. Kiểm thử bằng oracle độc lập
+## 16. Testing with an independent oracle
 
-Một cách đáng tin để kiểm chứng bounded knapsack với n nhỏ là **liệt kê số bản sao từng loại**:
+A reliable way to verify bounded knapsack for small n is **enumerating copy counts per type**:
 
 ```text
 brute(i, remainingCapacity):
@@ -1118,138 +1118,138 @@ brute(i, remainingCapacity):
     return ans
 ```
 
-Đây là **pseudocode**, không phải chương trình Java độc lập. Với n nhỏ và k nhỏ, nó duyệt tất cả vector số lượng hợp lệ, tạo oracle độc lập so với binary splitting.
+This is **pseudocode**, not a standalone Java program. For small n and small k, it explores every valid count vector, providing an oracle independent of binary splitting.
 
-Cần đối chiếu:
+Check:
 
-1. **Giá trị:** kết quả binary splitting bằng oracle trên cùng input.
-2. **Khả thi:** tổng trọng lượng của vector số lượng được truy vết không vượt W.
-3. **Giới hạn:** mọi `0<=x_i<=k_i`.
-4. **Giá trị truy vết:** `Σ x_i·v_i` bằng tối ưu DP.
-5. **Khác biệt bài toán:** bounded không được trả kết quả của unbounded nếu kết quả sau dùng quá kho.
-6. **Cơ sở:** `W=0`, không vật, `k=0`, vật nặng hơn W.
-7. **Số nhóm:** tổng nhóm đúng k' và tất cả số lượng `0..k'` biểu diễn được.
-8. **Số học:** với số lớn, nên kiểm tra kiểu dữ liệu/tràn và giới hạn RAM thay vì chỉ dựa kết quả thường.
+1. **Value:** binary splitting result equals oracle on the same input.
+2. **Feasibility:** total weight of the reconstructed count vector does not exceed W.
+3. **Bounds:** every `0<=x_i<=k_i`.
+4. **Reconstructed value:** `Σ x_i·v_i` equals the DP optimum.
+5. **Problem distinction:** bounded must not return the unbounded result when the latter exceeds inventory.
+6. **Base cases:** `W=0`, no items, `k=0`, item heavier than W.
+7. **Group counts:** group sum equals k' and every count `0..k'` is representable.
+8. **Arithmetic:** for large numbers, check numeric types/overflow and RAM limits rather than checking only normal results.
 
-### 16.1. Các bộ test cốt lõi
+### 16.1. Core test suite
 
-| Input | Bài toán | Kết quả đúng |
+| Input | Problem | Correct result |
 |---|---|---|
-| A `(w=3,v=5,k=4)`, B `(2,4,3)`, W=10 | Bounded, không vượt | **18**; hai A, hai B |
-| Cùng A,B nhưng bỏ k | Unbounded | **20** (năm B) |
-| Một loại `(w=2,v=5,k=1)`, W=4 | Bounded | **5**, không phải 10 |
-| Một loại `(w=2,v=3,k=20)`, W=7 | Bounded | **9**, lấy ba bản |
-| Một loại `(w=5,v=8,k=0)`, W=10 | Bounded | **0** |
-| Một loại `(w=5,v=8,k=9)`, W=4 | Bounded | **0** |
-| Không có loại nào, W=10 | Bounded | **0** |
-| Bất kỳ loại w dương, W=0 | Bounded | **0** |
-| A `(3,5,2)`, B `(4,6,1)`, W=5 | Exact-fill | **Không có nghiệm** |
-| Cùng A,B, W=6 | Exact-fill | **10** |
-| Cùng A,B, W=7 | Exact-fill | **11** |
-| Một loại w=0, v>0, k hữu hạn | Bounded, trường hợp mở rộng | Có thể lấy đủ k bản |
-| Một loại w=0, v>0, không giới hạn k | Unbounded | Tối ưu vô hạn |
+| A `(w=3,v=5,k=4)`, B `(2,4,3)`, W=10 | Bounded, at most | **18**; two A, two B |
+| Same A,B without k | Unbounded | **20** (five B) |
+| One type `(w=2,v=5,k=1)`, W=4 | Bounded | **5**, not 10 |
+| One type `(w=2,v=3,k=20)`, W=7 | Bounded | **9**, three copies |
+| One type `(w=5,v=8,k=0)`, W=10 | Bounded | **0** |
+| One type `(w=5,v=8,k=9)`, W=4 | Bounded | **0** |
+| No item types, W=10 | Bounded | **0** |
+| Any positive-w types, W=0 | Bounded | **0** |
+| A `(3,5,2)`, B `(4,6,1)`, W=5 | Exact-fill | **No solution** |
+| Same A,B, W=6 | Exact-fill | **10** |
+| Same A,B, W=7 | Exact-fill | **11** |
+| One type w=0, v>0, finite k | Bounded, extended case | Can take all k copies |
+| One type w=0, v>0, unlimited k | Unbounded | Infinite optimum |
 
-### 16.2. Vì sao các test nhỏ thường phát hiện lỗi hướng duyệt?
+### 16.2. Why do small tests quickly catch traversal-direction bugs?
 
-Với một loại duy nhất `k=1,w=2,v=5,W=4`, ba lô 0/1 phải cho 5. Nếu chương trình cho 10, chắc chắn nó đã dùng cùng nhóm hai lần hoặc có một lỗi ràng buộc tương đương.
+With a single type `k=1,w=2,v=5,W=4`, 0/1 knapsack must yield 5. If a program outputs 10, it certainly reused the same group twice or has an equivalent constraint bug.
 
-Với một loại `k=3,w=2,v=5,W=6`, chương trình phải cho 15. Nếu chỉ cho 5, nó có thể đã cập nhật mỗi loại đúng một lần mà **quên tách nhóm**.
+With a single type `k=3,w=2,v=5,W=6`, a program must output 15. If it only outputs 5, it likely updated each type once and **forgot to split groups**.
 
-Bộ test một loại như vậy đặc biệt hữu ích vì loại trừ tương tác giữa nhiều loại vật; lỗi nằm ngay ở cách dùng `count` hoặc chiều vòng lặp.
+Such single-type tests are especially useful because they isolate away interactions between multiple item types; any bug lies directly in handling `count` or loop direction.
 
-## 17. Bài tập tự luyện và lời giải
+## 17. Practice exercises and solutions
 
-### Bài 1 — Tạo nhóm
+### Exercise 1 — Creating groups
 
-Tách `k=13` bản sao thành các nhóm 0/1 theo kỹ thuật nhị phân.
+Split `k=13` copies into 0/1 groups using binary splitting.
 
-**Đáp án:** `[1,2,4,6]`. Nhóm cuối là 6, không phải 8, vì tổng phải bằng 13.
+**Answer:** `[1,2,4,6]`. The last group is 6, not 8, because the sum must equal 13.
 
-### Bài 2 — Nhóm khi k không phải số 2^p−1
+### Exercise 2 — Groups when k is not 2^p−1
 
-Với `k=8`, vì sao không chỉ có ba nhóm `[1,2,4]`?
+For `k=8`, why are there not just three groups `[1,2,4]`?
 
-**Đáp án:** ba nhóm đó mới có tổng 7. Cần nhóm cuối chứa phần dư 1: `[1,2,4,1]` để biểu diễn cả số lượng 8.
+**Answer:** those three groups sum only to 7. A final group containing remainder 1 is needed: `[1,2,4,1]` to represent count 8 as well.
 
-### Bài 3 — Không chỉ giữ bit 1
+### Exercise 3 — Not just keeping 1-bits
 
-Nếu k=13, một bạn lấy các bit 1 tạo `[8,4,1]`. Hãy đưa ra một số lượng hợp lệ không biểu diễn được.
+If for k=13 someone takes the 1-bits to form `[8,4,1]`, give a valid count that cannot be represented.
 
-**Đáp án:** `2`. Không thể tạo 2 từ các nhóm 8,4,1 khi mỗi nhóm chỉ chọn tối đa một lần. Cách đúng `[1,2,4,6]` biểu diễn được 2.
+**Answer:** `2`. Cannot form 2 from groups 8,4,1 when each group is chosen at most once. The correct `[1,2,4,6]` represents 2.
 
-### Bài 4 — Cắt số lượng theo sức chứa
+### Exercise 4 — Capping count by capacity
 
-Một loại có k=100 bản sao, `w=7`, `W=20`. Cần xét tối đa bao nhiêu bản sao? Các nhóm là gì?
+A type has k=100 copies, `w=7`, `W=20`. How many copies at most need consideration? What are the groups?
 
-**Đáp án:** `k'=min(100,floor(20/7))=2`. Nhóm `[1,1]`. Dù có 100 bản trong kho, không thể chọn hơn 2.
+**Answer:** `k'=min(100,floor(20/7))=2`. Groups `[1,1]`. Even with 100 in stock, no more than 2 can be chosen.
 
-### Bài 5 — Chiều duyệt
+### Exercise 5 — Traversal direction
 
-Một pseudo-item `(weight=2,value=5)` chỉ được chọn một lần, W=4. Vòng tăng cho kết quả sai nào?
+A pseudo-item `(weight=2,value=5)` may be chosen only once, W=4. What wrong result does an ascending loop produce?
 
-**Đáp án:** sau cập nhật c=2 được 5, c=4 dùng tiếp `dp[2]+5=10`. Đó là dùng nhóm hai lần; vòng giảm mới cho 5.
+**Answer:** after updating c=2 to 5, c=4 reuses `dp[2]+5=10`. That uses the group twice; a descending loop gives 5.
 
-### Bài 6 — Độ phức tạp
+### Exercise 6 — Complexity
 
-Có n loại, số bản sao tối đa loại i là k_i, sức chứa W. So sánh chặn thời gian thử q trực tiếp với binary splitting.
+There are n types, max copies of type i is k_i, capacity W. Compare the time bound of trying q directly vs binary splitting.
 
-**Đáp án:** thử trực tiếp `O((W+1)Σ k_i)`; binary splitting `O((W+1)Σ log(k_i+1))`, hoặc thay k_i bằng `min(k_i,floor(W/w_i))` khi trọng lượng dương. Bộ nhớ bảng cho cả hai có thể là `O(W+1)`.
+**Answer:** direct search `O((W+1)Σ k_i)`; binary splitting `O((W+1)Σ log(k_i+1))`, or replacing k_i with `min(k_i,floor(W/w_i))` when weights are positive. Table memory for both can be `O(W+1)`.
 
-### Bài 7 — Truy vết số lượng
+### Exercise 7 — Reconstructing counts
 
-Bài mẫu W=10, A `(3,5,4)`, B `(2,4,3)`. Một nghiệm tối ưu chọn bao nhiêu mỗi loại?
+Model problem W=10, A `(3,5,4)`, B `(2,4,3)`. How many of each type does an optimal solution pick?
 
-**Đáp án:** `x_A=2`, `x_B=2`, tổng trọng lượng `2×3+2×2=10`, giá trị `2×5+2×4=18`. Nếu lưu theo pseudo-item thì phải cộng kích thước nhóm để khôi phục x.
+**Answer:** `x_A=2`, `x_B=2`, total weight `2×3+2×2=10`, value `2×5+2×4=18`. If storing per pseudo-item, group sizes must be summed to recover x.
 
-### Bài 8 — Chính xác W
+### Exercise 8 — Exact W
 
-Với A `(3,5,k=2)` và B `(4,6,k=1)`, W=5, vì sao không thể trả 6 như bài không vượt?
+With A `(3,5,k=2)` and B `(4,6,k=1)`, W=5, why can we not return 6 like the at-most problem?
 
-**Đáp án:** B dùng trọng lượng 4 nên không **bằng** 5; không có tổ hợp trọng lượng 3/4 tạo đúng 5. Đáp án exact-fill là *impossible*. Khởi tạo `dp[c>0]=0` sẽ tạo nghiệm giả.
+**Answer:** B uses weight 4, which does not **equal** 5; no combination of weights 3 and 4 sums to exact 5. The exact-fill answer is *impossible*. Initializing `dp[c>0]=0` would fabricate a fake solution.
 
-### Bài 9 — Trọng lượng 0
+### Exercise 9 — Zero weight
 
-Loại X có k=3, trọng lượng 0, giá trị 7. Với bài bounded tối đa hóa và W=0, nên xử lý như thế nào?
+Type X has k=3, weight 0, value 7. For bounded maximization with W=0, how should it be handled?
 
-**Đáp án:** lấy cả ba bản X, giá trị 21, vì không tốn sức chứa và số lượng hữu hạn. Không áp phép `W/w`. Nếu loại X được lấy vô hạn lần, giá trị cực đại không hữu hạn.
+**Answer:** take all three copies of X, value 21, because it uses no capacity and quantity is finite. Do not divide `W/w`. If type X had unlimited copies, the maximum value would not be finite.
 
-### Bài 10 — Hàng đợi đơn điệu
+### Exercise 10 — Monotonic queue
 
-Bắt đầu từ `next[c]=max_(0<=q<=k)(old[c-qw]+qv)`. Khi đặt `c=r+tw`, `u=t-q`, biểu thức trong max sau khi tách `t·v` là gì?
+Starting from `next[c]=max_(0<=q<=k)(old[c-qw]+qv)`. Setting `c=r+tw`, `u=t-q`, what is the expression inside max after factoring out `t·v`?
 
-**Đáp án:** `old[r+uw]−u·v` với cửa sổ `max(0,t-k)<=u<=t`. Deque đơn điệu duy trì cực đại biểu thức này trong cửa sổ, cho cập nhật O(1) khấu hao mỗi vị trí.
+**Answer:** `old[r+uw]−u·v` with window `max(0,t-k)<=u<=t`. A monotonic deque maintains the maximum of this expression in the window, giving O(1) amortized update per position.
 
-### Bài 11 — Nhiều chiều
+### Exercise 11 — Multiple dimensions
 
-Nếu mỗi bản sao còn tốn thể tích z và bị giới hạn thêm V, kỹ thuật tách nhóm còn đúng không? Chi phí DP sau tách thế nào?
+If each copy also consumes volume z with an additional limit V, does binary splitting remain valid? What is the DP cost after splitting?
 
-**Đáp án:** vẫn đúng; nhóm t bản sao tiêu thụ `(t·w,t·z)`, giá trị `t·v`. Mỗi nhóm là 0/1, cập nhật hai chiều trọng lượng và thể tích **giảm**. Với M nhóm, chặn thời gian `O(M(W+1)(V+1))` và bộ nhớ `O((W+1)(V+1))` cho bản chỉ giá trị.
+**Answer:** still valid; a group of t copies consumes `(t·w,t·z)` with value `t·v`. Each group is 0/1, updating two dimensions (weight and volume) **descending**. With M groups, time bound is `O(M(W+1)(V+1))` and space `O((W+1)(V+1))` for the value-only version.
 
-### Bài 12 — Giới hạn bộ nhớ
+### Exercise 12 — Memory limit
 
-Với W=10^9 nhưng chỉ vài nhóm, binary splitting có bảo đảm chạy được trên JVM thông thường không?
+With W=10^9 but only a few groups, is binary splitting guaranteed to run on a typical JVM?
 
-**Đáp án:** không. M dù nhỏ nhưng mảng `dp[W+1]` có khoảng một tỷ phần tử; riêng mảng `long` thô đòi khoảng 8 GB và còn overhead, vượt rất nhiều môi trường. Phải cân nhắc phương pháp khác hoặc đặc điểm dữ liệu.
+**Answer:** no. Even though M is small, array `dp[W+1]` has roughly one billion elements; a raw `long` array alone takes ~8 GB plus overhead, exceeding many environments. Alternative methods or data properties must be considered.
 
-## 18. Checklist thiết kế trước khi nộp
+## 18. Design checklist before submitting
 
-1. **Đã xác nhận biến thể chưa?** 0/1, bounded hay unbounded; dùng không quá W hay đúng W?
-2. **Thông số từng loại có đúng không?** `w_i`, `v_i`, `k_i`; giá trị và trọng lượng nhân với số bản sao.
-3. **Có đặt đủ cơ sở DP?** At-most: bảng 0; exact: chỉ trọng lượng 0 đạt được.
-4. **Đã xử lý `k_i=0` chưa?** Không tạo nhóm cho loại hết hàng.
-5. **Với w dương, có cắt `k_i` xuống `floor(W/w_i)`?** Giữ nghiệm, giảm công việc.
-6. **Nhóm tạo bằng `take=min(power,remaining)`?** Không bỏ phần dư, không lấy quá k.
-7. **Mọi số q từ 0 tới k' còn biểu diễn được?** Dựa vào bổ đề các tổng liên tiếp.
-8. **Tổng số bản sao nhóm đúng k'?** Không làm tăng kho.
-9. **Có nhân cả trọng lượng và giá trị của nhóm không?** Pseudo-item t đại diện t bản sao.
-10. **Mỗi nhóm chỉ được chọn một lần chưa?** DP một chiều phải duyệt sức chứa **giảm**.
-11. **Nếu cần truy vết, có lưu đủ lịch sử/parent?** Không tự suy từ mảng 1D cuối.
-12. **Nếu có trọng lượng 0, đã xử lý riêng?** Tránh chia 0 và phân biệt bounded/unbounded.
-13. **Nếu có giá trị âm hoặc ràng buộc chọn tối thiểu, cơ sở có còn đúng không?** Xem lại `0` và `−INF`.
-14. **Đã kiểm tra tràn số và cấp phát?** Tích group và `W+1`.
-15. **Đã phát biểu đúng thời gian?** `O((W+1)M)` với `M=O(Σ log(k_i'+1))`; bộ nhớ O(W+1) khi xử lý nhóm trực tiếp.
-16. **Đã so sánh brute force cho ca nhỏ?** Xác nhận giới hạn số lượng và tính khả thi.
-17. **Nếu cần nhanh hơn, đã cân nhắc monotone queue?** Có thể đạt `O(nW)` nhưng khó cài hơn.
-18. **Nếu nhiều tài nguyên, đã giữ mọi giới hạn?** Tách nhóm không tự loại được bùng nổ số chiều ngân sách.
+1. **Variant confirmed?** 0/1, bounded, or unbounded; at most W or exact W?
+2. **Item parameters accurate?** `w_i`, `v_i`, `k_i`; value and weight scaled by copy count.
+3. **DP base cases properly set?** At-most: zero table; exact: only weight 0 reachable.
+4. **Handled `k_i=0`?** Create no groups for out-of-stock types.
+5. **For positive w, capped `k_i` at `floor(W/w_i)`?** Preserves optimum, cuts work.
+6. **Groups formed via `take=min(power,remaining)`?** Neither drop remainder nor exceed k.
+7. **All counts q from 0 to k' still representable?** Based on the contiguous sums lemma.
+8. **Total copies across groups equal k'?** Do not inflate inventory.
+9. **Scaled both group weight and group value?** Pseudo-item t represents t copies.
+10. **Each group chosen at most once?** 1D DP must iterate capacity **descending**.
+11. **If reconstruction is needed, stored enough history/parent?** Never infer directly from the final 1D array.
+12. **If zero weights exist, handled separately?** Avoid dividing by 0 and distinguish bounded/unbounded.
+13. **If negative values or minimum-pick constraints exist, are base cases still right?** Revisit `0` and `−INF`.
+14. **Checked overflow and allocation?** Group products and `W+1`.
+15. **Stated complexity accurately?** `O((W+1)M)` with `M=O(Σ log(k_i'+1))`; O(W+1) memory when processing groups directly.
+16. **Compared against brute force on small cases?** Confirm quantity bounds and feasibility.
+17. **If faster speed is needed, considered monotone queue?** Can reach `O(nW)` though harder to implement.
+18. **If multiple resources exist, kept all constraints?** Splitting does not eliminate budget-dimension blowup.
 
-**Ghi nhớ:** tách số lượng k thành các nhóm **`1,2,4,...,phần dư`**, biến mỗi nhóm thành một pseudo-item 0/1 có trọng lượng/giá trị được nhân đúng số bản sao. Bằng bổ đề các tổng liên tiếp, mọi số lượng `0..k` đều biểu diễn được, nên giá trị tối ưu của ba lô bounded **được bảo toàn**. Sau đó áp 0/1 knapsack **duyệt sức chứa giảm**, giúp giảm số lượt xử lý từ phụ thuộc tuyến tính vào số lượng bản sao xuống **logarit**; vẫn phải xét đúng điều kiện cơ sở, tài nguyên, tràn số và yêu cầu truy vết.
+**Remember:** split quantity k into groups **`1,2,4,...,remainder`**, turning each group into a 0/1 pseudo-item with weight and value scaled by its copy count. By the contiguous sums lemma, all quantities `0..k` remain representable, so the optimal value of bounded knapsack is **preserved**. Then apply 0/1 knapsack **iterating capacity descending**, reducing processing rounds from linear dependence on copy counts to **logarithmic**; one must still properly verify base cases, resources, overflow, and reconstruction requirements.

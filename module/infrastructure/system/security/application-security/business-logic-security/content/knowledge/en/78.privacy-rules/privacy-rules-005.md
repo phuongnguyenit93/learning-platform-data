@@ -1,196 +1,196 @@
-# Retention boundary: ranh giới lưu giữ và sử dụng dữ liệu
+# Retention boundary: data retention and usage boundaries
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Trong chương **Privacy Rules**, retention boundary là ranh giới xác định dữ liệu nào còn được lưu, còn được sử dụng cho mục đích nào, đến thời điểm nào và phải được xử lý ra sao khi hết hạn.
+In the **Privacy Rules** chapter, a retention boundary defines which data may still be stored, for which purposes it may still be used, until what point in time, and how it must be handled upon expiration.
 
-Một hệ thống không bảo vệ quyền riêng tư chỉ bằng việc có tác vụ xóa dữ liệu mỗi đêm. Nếu dữ liệu đã hết thời hạn sử dụng nhưng vẫn được tìm kiếm, xuất báo cáo hoặc gửi đi qua một job cũ, quy tắc nghiệp vụ vẫn bị vi phạm.
+A system does not protect privacy merely by running a nightly deletion job. If expired data can still be searched, exported to reports, or dispatched by a stale job, business rules are still violated.
 
-Trong phạm vi bảo mật logic nghiệp vụ, cần bảo vệ ít nhất ba điều:
+Within business logic security, at least three things must be protected:
 
-1. Không tiếp tục sử dụng dữ liệu ngoài mục đích và thời hạn được chính sách cho phép.
-2. Không xóa hoặc biến đổi dữ liệu theo cách phá vỡ các invariant nghiệp vụ còn hiệu lực.
-3. Không để dữ liệu đã xử lý hết hạn xuất hiện trở lại qua retry, replay, đồng bộ hoặc phục hồi.
+1. Do not continue using data beyond the purpose and duration permitted by policy.
+2. Do not delete or mutate data in ways that break active business invariants.
+3. Do not let expired or processed data reappear through retries, replays, synchronization, or restores.
 
-Bài học tập trung vào thiết kế kỹ thuật. Các khoảng thời gian minh họa không xác định nghĩa vụ lưu giữ của một tổ chức cụ thể; thời hạn thật phải đến từ chính sách đã được người có thẩm quyền xác lập.
+This lesson focuses on technical design. Illustrative durations do not define a specific organization's retention obligations; real durations must come from policies established by authorized owners.
 
-Sau bài này, bạn có thể mô tả một retention boundary đầy đủ, thực thi nó tại đường đọc và đường xử lý bất đồng bộ, xây quy trình purge có trạng thái và kiểm thử khả năng chống tái xuất hiện dữ liệu.
+After this lesson, you can specify a complete retention boundary, enforce it across read and asynchronous processing paths, build stateful purge workflows, and test resistance against data resurrection.
 
-## 2. Ba loại ranh giới không nên gộp làm một
+## 2. Three boundaries that should not be conflated
 
-### 2.1. Ranh giới sử dụng
+### 2.1. Use boundary
 
-**Use boundary** trả lời: tại thời điểm hiện tại, dữ liệu còn được dùng cho mục đích đang yêu cầu hay không?
+**Use boundary** answers: at the current moment, may the data still be used for the requested purpose?
 
-Ví dụ, thông tin liên hệ từng được dùng để xử lý một vụ hỗ trợ không tự động được phép tiếp tục xuất sang danh sách chăm sóc khách hàng sau khi thời hạn của mục đích đó kết thúc.
+For example, contact details once used to handle a support case do not automatically remain exportable to a customer-care outreach list after that purpose's duration ends.
 
-Còn lưu một bản dữ liệu không đồng nghĩa còn được phép sử dụng nó cho mọi hoạt động.
+Still storing a piece of data does not mean it may still be used for every activity.
 
-### 2.2. Ranh giới lưu trữ và xóa
+### 2.2. Storage and deletion boundary
 
-**Storage boundary** trả lời: bản dữ liệu nào còn tồn tại, tại đâu và đến thời điểm nào theo chính sách của từng lớp lưu trữ?
+**Storage boundary** answers: which data copies still exist, where, and until when under each storage tier's policy?
 
-Cần phân biệt:
+Distinguish between:
 
-- Hết hạn sử dụng.
-- Đủ điều kiện bắt đầu xóa.
-- Đã ngăn truy cập thông thường.
-- Đã xóa khỏi hệ thống trực tuyến.
-- Đã xử lý xong các bản sao thuộc phạm vi cam kết, kể cả vòng đời backup.
+- Usage expired.
+- Eligible to begin deletion.
+- Ordinary access blocked.
+- Removed from online systems.
+- In-scope copies handled, including backup lifecycles.
 
-Các mốc có thể khác nhau, nhưng sự khác nhau phải được mô tả và kiểm soát. Không dùng câu “đã xóa” cho mọi mốc.
+These milestones may differ, yet their differences must be documented and controlled. Do not use the phrase “deleted” for every milestone.
 
-### 2.3. Ranh giới thẩm quyền
+### 2.3. Authority boundary
 
-**Authority boundary** trả lời: ai được đặt, thay đổi, gia hạn, tạm ngừng xóa hoặc xác nhận hoàn tất?
+**Authority boundary** answers: who may set, alter, extend, pause deletion, or confirm completion?
 
-Nếu nhân viên bất kỳ có thể sửa `retained_until` thành một ngày rất xa, quy trình purge đúng về kỹ thuật cũng không còn bảo vệ được chính sách.
+If any employee can push `retained_until` far into the future, a technically sound purge workflow no longer protects policy.
 
-Thay đổi retention là một thao tác nghiệp vụ nhạy cảm. Nó cần quyền, phạm vi, lý do, phiên bản và audit tương ứng.
+Changing retention is a sensitive business operation. It requires appropriate permission, scope, reason, versioning, and auditing.
 
-| Câu hỏi | Ví dụ kiểm soát |
+| Question | Control example |
 |---|---|
-| Còn được dùng cho mục đích hỗ trợ không? | Kiểm tra mục đích và thời hạn ở đường đọc |
-| Có được trì hoãn xóa không? | Hold có chủ sở hữu và phạm vi được phê duyệt |
-| Đã xóa khỏi tìm kiếm chưa? | Xác nhận từ thành phần chỉ mục |
-| Backup còn chứa dữ liệu không? | Theo dõi vòng đời backup và quy trình phục hồi |
-| Có ai sửa thời hạn không? | Audit thay đổi chính sách và metadata |
+| May it still be used for support? | Check purpose and expiration on read paths |
+| May deletion be delayed? | Hold with owner and approved scope |
+| Removed from search yet? | Confirmation from indexing component |
+| Do backups still contain data? | Track backup lifecycle and restore procedures |
+| Did anyone alter retention periods? | Audit policy and metadata changes |
 
-## 3. Mô tả một retention boundary đầy đủ
+## 3. Specifying a complete retention boundary
 
-Một quy tắc chỉ ghi “lưu 30 ngày” còn thiếu nhiều thông tin.
+A rule stating only “retain for 30 days” omits critical details.
 
-### 3.1. Các thành phần cần có
+### 3.1. Required components
 
-| Thành phần | Câu hỏi phải trả lời |
+| Component | Question to answer |
 |---|---|
-| Đối tượng | Bản ghi, trường dữ liệu, tệp, sự kiện hay nhóm liên quan nào? |
-| Chủ thể và tenant | Dữ liệu thuộc phạm vi quyền nào? |
-| Mục đích | Đang được giữ hoặc sử dụng để làm gì? |
-| Mốc bắt đầu | Tính từ lúc tạo, đóng vụ việc hay một chuyển trạng thái cụ thể? |
-| Quy tắc thời gian | Khoảng thời gian tuyệt đối hay theo lịch? Múi giờ nào? |
-| Thời hạn sử dụng | Khi nào phải dừng sử dụng cho mục đích đó? |
-| Điều kiện xóa | Khi nào đủ điều kiện purge và có ngoại lệ nào? |
-| Bản sao | Database, cache, index, queue, artifact, log và backup nào liên quan? |
-| Hold | Ai có thể đặt, gỡ và xem xét lại? |
-| Cơ chế thực thi | Gate đồng bộ, job nền, propagation và đối soát nào? |
-| Chứng cứ | Xác nhận đến mức nào, trong phạm vi nào? |
-| Chính sách lỗi | Làm gì khi thiếu metadata hoặc không kiểm tra được trạng thái? |
+| Object | Which record, data field, file, event, or related group? |
+| Subject and tenant | Which permission scope does the data belong to? |
+| Purpose | Why is it being retained or used? |
+| Start anchor | Measured from creation, case closure, or a specific state transition? |
+| Time rule | Absolute duration or calendar-based? Which time zone? |
+| Usage expiration | When must usage for that purpose stop? |
+| Deletion conditions | When is it eligible for purge, and what exceptions exist? |
+| Copies | Which databases, caches, indexes, queues, artifacts, logs, and backups apply? |
+| Hold | Who may place, lift, and review it? |
+| Enforcement mechanism | Which synchronous gates, background jobs, propagation, and reconciliation? |
+| Evidence | Confirmation to what level, within what scope? |
+| Failure policy | What to do when metadata is missing or status cannot be checked? |
 
-Một đối tượng có thể có nhiều nhóm trường với vòng đời khác nhau. Ví dụ, phần dữ liệu phục vụ đối soát có thể cần cách xử lý khác với ghi chú tự do hoặc tệp đính kèm chứa thông tin cá nhân.
+A single object may contain multiple field groups with different lifecycles. For instance, fields needed for reconciliation may require different handling than free-form notes or attachments containing personal data.
 
-Không mặc định lấy thời hạn dài nhất rồi giữ nguyên mọi trường của đối tượng.
+Do not default to taking the longest period and keeping every field of the object unchanged.
 
-### 3.2. Ví dụ hợp đồng kỹ thuật
+### 3.2. Technical contract example
 
-Giả sử chính sách nội bộ đã chọn cho một loại vụ hỗ trợ:
+Suppose internal policy selects the following for a support case type:
 
 ```text
-Mốc tham chiếu:
-  closed_at do máy chủ ghi khi vụ việc đóng hợp lệ
+Reference anchor:
+  closed_at recorded by server when case validly closes
 
-Thời hạn dùng nội dung hỗ trợ:
-  use_until = closed_at + 30 ngày tuyệt đối
+Support content usage period:
+  use_until = closed_at + 30 absolute days
 
-Quy ước:
-  now < use_until  -> có thể dùng nếu các điều kiện quyền khác cũng đạt
-  now >= use_until -> không dùng theo mục đích hỗ trợ thông thường
+Convention:
+  now < use_until  -> usable if other authorization conditions also hold
+  now >= use_until -> not usable for ordinary support purpose
 
 Purge:
-  bắt đầu khi đã đến erase_eligible_at,
-  không có hold có hiệu lực và đạt các điều kiện xử lý
+  starts once erase_eligible_at is reached,
+  no active hold exists, and processing conditions are met
 
-Phạm vi:
-  nội dung chính, tệp đính kèm, cache, index và bản xuất liên quan
+Scope:
+  primary content, attachments, caches, indexes, and related exports
 
-Backup:
-  theo vòng đời riêng đã công bố;
-  mọi lần restore phải ngăn dữ liệu đã hết hạn quay lại phục vụ
+Backups:
+  follow published separate lifecycle;
+  every restore must prevent expired data from re-entering service
 ```
 
-“Có thể dùng” không phải “được phép vô điều kiện”. Người gọi vẫn phải có quyền trên vụ việc, đúng tenant và đúng mục đích.
+“Usable” does not mean “unconditionally permitted.” Callers still need permission on the case, matching tenant, and matching purpose.
 
-Mốc 30 ngày là giả định của ví dụ. Nó không phải thời hạn cho mọi loại dữ liệu.
+The 30-day figure is an illustrative assumption. It is not a universal duration for all data types.
 
-### 3.3. Không để hoạt động không liên quan kéo dài vòng đời
+### 3.3. Do not let unrelated activity extend the lifecycle
 
-Nếu dùng `updated_at` làm mốc mặc định, những hành động sau có thể vô tình gia hạn dữ liệu:
+Using `updated_at` as a default anchor can cause the following actions to unintentionally extend data life:
 
-- Mở xem một bản ghi.
-- Đồng bộ lại từ hệ thống khác.
-- Sửa một trường kỹ thuật.
-- Replay một sự kiện cũ.
-- Retry thao tác đóng vụ việc.
+- Opening a record to view it.
+- Re-syncing from another system.
+- Editing a technical field.
+- Replaying an old event.
+- Retrying case closure.
 
-Mốc bắt đầu cần gắn với một sự kiện nghiệp vụ có thẩm quyền. Việc mở lại vụ việc, nếu được phép làm thay đổi thời hạn, phải có quy tắc riêng, không âm thầm ghi đè lịch sử.
+The start anchor must bind to an authoritative business event. Reopening a case, if permitted to alter retention, must follow an explicit rule rather than silently overwriting history.
 
-## 4. Những invariant cần bảo vệ
+## 4. Invariants to protect
 
-### 4.1. Invariant quyền riêng tư
+### 4.1. Privacy invariants
 
-1. Dữ liệu hết thời hạn sử dụng không được đi qua đường đọc thông thường chỉ vì chưa purge.
-2. Hold bảo toàn dữ liệu trong phạm vi được phê duyệt, không tự cấp quyền sử dụng mới.
-3. Tenant và phạm vi quyền không được lấy từ dữ liệu client tự khai mà thiếu kiểm chứng.
-4. Worker, export và tác vụ gửi dữ liệu phải kiểm tra boundary khi thực sự sử dụng.
-5. Bản sao không được có vòng đời vô hạn chỉ vì nguồn chính đã xử lý.
-6. Sự kiện hoặc bản sao cũ không được tự phục hồi dữ liệu đã hết hạn hay đã bị purge.
-7. Trạng thái hoàn tất phải phản ánh đúng phạm vi đã xác nhận.
+1. Data past its usage expiration must not traverse ordinary read paths merely because purge has not run yet.
+2. Holds preserve data within approved scope without granting new usage permissions.
+3. Tenant and permission scope must not be taken unverified from client-supplied data.
+4. Workers, exports, and data-sending tasks must check boundaries at actual usage time.
+5. Copies must not retain indefinite lifecycles simply because the primary source was handled.
+6. Stale events or copies must not restore expired or purged data.
+7. Completion status must accurately reflect the confirmed scope.
 
-### 4.2. Invariant nghiệp vụ
+### 4.2. Business invariants
 
-Xóa dữ liệu cần phối hợp với các quy tắc còn hiệu lực, ví dụ:
+Data deletion must coordinate with active rules, for example:
 
-- Tổng giao dịch đã ghi nhận vẫn đối soát được theo thiết kế.
-- Một lần hoàn tiền không bị thực hiện lại do mất bản ghi chống lặp.
-- Quan hệ giữa phê duyệt và thao tác được phê duyệt vẫn có thể được kiểm chứng trong phạm vi được phép giữ.
-- Job bị hủy hoặc dữ liệu bị thu hồi không được trở thành kết quả sẵn sàng do worker cũ ghi lại.
+- Recorded transaction totals remain reconcilable as designed.
+- A refund cannot be executed twice due to lost deduplication records.
+- Relationships between approvals and approved operations remain verifiable within retainable scope.
+- Canceled jobs or revoked data cannot become ready outputs written by stale workers.
 
-Không phải mọi invariant đều cần giữ nguyên toàn bộ dữ liệu cá nhân. Cần thiết kế bản ghi tối thiểu, tham chiếu hoặc cấu trúc riêng phù hợp mục đích còn hiệu lực.
+Not every invariant requires retaining full personal data. Design minimal records, references, or dedicated structures aligned with active purposes.
 
-Việc thay tên bằng một mã định danh chưa đủ để gọi là ẩn danh. Nếu vẫn có khả năng liên kết hoặc truy ngược bằng dữ liệu khác, nó còn cần được bảo vệ theo mô hình tương ứng.
+Replacing a name with an identifier is not enough to call it anonymous. If linkability or back-tracing through other data remains possible, it still requires protection under the corresponding model.
 
-### 4.3. Ví dụ vi phạm logic
+### 4.3. Logic violation example
 
-Một API xuất lịch sử kiểm tra quyền trên vụ việc nhưng bỏ qua thời hạn:
+A history export API checks case permission but ignores expiration:
 
 ```text
 if user.canRead(case):
     export(case.fullContent)
 ```
 
-Điều kiện này chưa đủ. Gate cần xem xét thêm mục đích, boundary hiện hành, trạng thái xử lý và phạm vi trường:
+This check is insufficient. The gate must also evaluate purpose, active boundary, processing state, and field scope:
 
 ```text
 can_access
-  = đúng tenant
-    AND có quyền trên đối tượng
-    AND được phép dùng cho mục đích đang yêu cầu
-    AND dữ liệu còn trong ranh giới sử dụng
-    AND trạng thái cho phép trả dữ liệu
+  = matching tenant
+    AND permission on object
+    AND permitted for requested purpose
+    AND data still within use boundary
+    AND state permits returning data
 ```
 
-Nếu metadata retention không có hoặc không nhất quán, không được ngầm coi dữ liệu là không bao giờ hết hạn.
+If retention metadata is missing or inconsistent, never silently assume the data never expires.
 
-## 5. Thời gian, phiên bản chính sách và chuyển trạng thái
+## 5. Time, policy versions, and state transitions
 
-### 5.1. Quy ước thời gian
+### 5.1. Time conventions
 
-Cần thống nhất:
+Align on:
 
-- Dùng thời gian máy chủ hoặc nguồn thời gian được kiểm soát.
-- Lưu mốc tuyệt đối theo UTC khi phù hợp.
-- Biên kết thúc là bao gồm hay không bao gồm.
-- Độ lệch đồng hồ chấp nhận được.
-- Chính sách với timestamp đến từ hệ thống nguồn.
-- Cách xử lý sự kiện đến muộn.
+- Using server time or a controlled time source.
+- Storing absolute timestamps in UTC where appropriate.
+- Whether the end boundary is inclusive or exclusive.
+- Acceptable clock skew.
+- Policy for timestamps arriving from source systems.
+- How late-arriving events are handled.
 
-Trong bài này, `use_until` là biên kết thúc không bao gồm: đúng tại mốc đó đã không được sử dụng thông thường.
+In this lesson, `use_until` is an exclusive end boundary: at that exact instant, ordinary usage is already disallowed.
 
-“30 ngày tuyệt đối” và “một tháng theo lịch” không đồng nghĩa. Nếu chính sách dùng lịch, cần xác định múi giờ và cách tính; không tự chuyển mọi trường hợp thành một số giây cố định.
+“30 absolute days” and “one calendar month” are not synonymous. If policy uses calendar semantics, define the time zone and calculation rule; do not convert every case into a fixed number of seconds.
 
-### 5.2. Lưu đủ để giải thích quyết định
+### 5.2. Store enough to explain decisions
 
-Metadata có thể gồm:
+Metadata may include:
 
 ```text
 tenant_id
@@ -205,119 +205,119 @@ retention_phase
 hold_reference
 ```
 
-Dữ liệu thật có thể cần mô hình phức tạp hơn khi nhiều mục đích cùng tồn tại. Không nhồi các mục đích khác nhau vào một timestamp rồi mất khả năng giải thích.
+Real data may require richer models when multiple purposes coexist. Do not cram distinct purposes into one timestamp and lose explainability.
 
-Thay đổi chính sách cần xác định có tác động hồi tố không, đối tượng nào bị ảnh hưởng và cách di chuyển metadata. Không coi việc triển khai cấu hình mới là bằng chứng mọi bản ghi cũ đã được cập nhật.
+Policy changes must specify whether they apply retroactively, which objects are affected, and how metadata is migrated. Do not treat deploying new config as proof that all old records have been updated.
 
-### 5.3. Tránh mở lại quyền vì đồng hồ hoặc replay
+### 5.3. Preventing re-opening due to clocks or replays
 
-Một bản ghi đã chuyển sang trạng thái hết hạn không được tự trở lại đang dùng chỉ vì:
+A record that has transitioned to an expired state must not revert to active use merely because:
 
-- Máy chủ bị lùi giờ.
-- Worker đọc snapshot cũ.
-- Replay ghi lại policy version trước.
-- Một bản backup được phục hồi.
+- A server clock drifted backward.
+- A worker read an old snapshot.
+- A replay wrote an earlier policy version.
+- A backup was restored.
 
-Cần trạng thái và version có tính tiến triển theo quy trình. Nếu tổ chức cho phép gia hạn hoặc tái sử dụng theo một quyết định mới, đó phải là chuyển trạng thái có thẩm quyền và lịch sử riêng.
+Monotonically progressing states and versions per workflow are required. If the organization permits extension or reuse under a new decision, that must be an authoritative state transition with its own history.
 
-Một phép so sánh timestamp trên bản ghi cũ không tự tạo bảo đảm chống mở lại này.
+Comparing timestamps on an old record alone does not provide this anti-reopening guarantee.
 
-## 6. State machine của retention
+## 6. Retention state machine
 
-### 6.1. Tách khỏi trạng thái nghiệp vụ chính
+### 6.1. Separating from primary business state
 
-Trạng thái vụ việc như `OPEN`, `CLOSED` không đủ mô tả việc nội dung còn được dùng hay đã xóa.
+Case states like `OPEN` and `CLOSED` are insufficient to express whether content remains usable or has been deleted.
 
-Một mô hình retention minh họa:
+An illustrative retention model:
 
 ```mermaid
 stateDiagram-v2
     [*] --> IN_USE
-    IN_USE --> USE_EXPIRED: đến hạn sử dụng
-    USE_EXPIRED --> PURGE_PENDING: đủ điều kiện xóa
-    PURGE_PENDING --> PURGING: claim hợp lệ
-    PURGING --> ONLINE_PURGED: xử lý xong bản trực tuyến
-    ONLINE_PURGED --> ERASURE_COMPLETE: xác nhận xong phạm vi còn lại
+    IN_USE --> USE_EXPIRED: usage period ends
+    USE_EXPIRED --> PURGE_PENDING: eligible for deletion
+    PURGE_PENDING --> PURGING: valid claim
+    PURGING --> ONLINE_PURGED: online copies processed
+    ONLINE_PURGED --> ERASURE_COMPLETE: remaining scope confirmed
 ```
 
-Hold nên được mô hình hóa như điều kiện bảo toàn có phạm vi, không nhất thiết là một trạng thái thay cho mọi trạng thái khác.
+Holds should be modeled as scoped preservation conditions rather than necessarily a state replacing all others.
 
-Một bản ghi có thể đã hết hạn sử dụng nhưng đang được hold. Nó không quay lại `IN_USE` chỉ vì có hold.
+A record can be past usage expiration while under hold. It does not return to `IN_USE` simply because a hold is active.
 
-### 6.2. Ý nghĩa của từng trạng thái
+### 6.2. Meaning of each state
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| `IN_USE` | Có thể còn được dùng nếu chưa đến hạn và quyền khác đạt |
-| `USE_EXPIRED` | Đường dùng thông thường phải từ chối |
-| `PURGE_PENDING` | Đã có kế hoạch xử lý, chưa khẳng định xóa |
-| `PURGING` | Đang thực thi các bước xóa hoặc biến đổi |
-| `ONLINE_PURGED` | Đã xác nhận phạm vi trực tuyến được khai báo |
-| `ERASURE_COMPLETE` | Đã đạt tiêu chí hoàn tất của toàn phạm vi cam kết |
+| `IN_USE` | May still be used if unexpired and other permissions pass |
+| `USE_EXPIRED` | Ordinary usage paths must deny |
+| `PURGE_PENDING` | Scheduled for processing; deletion not yet claimed |
+| `PURGING` | Executing deletion or transformation steps |
+| `ONLINE_PURGED` | Declared online scope confirmed |
+| `ERASURE_COMPLETE` | Completion criteria met across entire committed scope |
 
-Nếu backup vẫn còn dữ liệu, không báo rằng đã xóa mọi bản sao chỉ vì database chính không còn hàng dữ liệu đó.
+If backups still contain data, do not report that all copies are deleted merely because the primary database lacks the row.
 
-Thông tin điều phối hoặc dấu ngăn phục hồi có thể được giữ theo mục đích riêng. Phạm vi “hoàn tất” phải nói rõ điều này; không tuyên bố đã loại bỏ mọi định danh nếu vẫn giữ metadata liên kết được.
+Coordination info or anti-resurrection markers may be kept for their own dedicated purpose. The “complete” scope must explicitly state this; never claim all identifiers were eliminated if linkable metadata remains.
 
-### 6.3. Chuyển trạng thái phải có điều kiện
+### 6.3. State transitions must be conditional
 
-Ví dụ về claim purge:
+Example of claiming a purge:
 
 ```text
-claim chỉ thành công nếu:
+claim succeeds only if:
   phase == PURGE_PENDING
   AND lifecycle_version == expected_version
-  AND không có hold đang có hiệu lực
-  AND thời điểm và chính sách hiện hành cho phép purge
+  AND no active hold exists
+  AND current time and active policy permit purge
 
-khi thành công:
+on success:
   phase = PURGING
-  lifecycle_version tăng
-  ghi purge_attempt_id
+  lifecycle_version increments
+  record purge_attempt_id
 ```
 
-Việc kiểm tra hold và claim phải được đồng bộ bằng transaction hoặc cơ chế tương đương trong ranh giới có thẩm quyền.
+Checking holds and claiming purge must be synchronized via transactions or an equivalent mechanism within the authoritative boundary.
 
-Nếu đặt hold và claim xóa ở hai nơi không có giao thức phối hợp, có thể xảy ra cảnh một bên báo “đã hold” còn bên kia đang xóa.
+If placing holds and claiming deletions happen in two places without coordination, one side can report “held” while the other deletes.
 
-### 6.4. Hold đến sau khi purge đã bắt đầu
+### 6.4. Hold arriving after purge has begun
 
-Không thể bảo đảm giữ lại dữ liệu đã bị xóa chỉ bằng cách ghi một cờ hold sau đó.
+You cannot guarantee retaining already-deleted data just by writing a hold flag afterward.
 
-Cần định nghĩa thời điểm hold có hiệu lực và kết quả nếu yêu cầu đến quá muộn. Hệ thống không được xác nhận thành công một hold toàn vẹn khi không còn khả năng đáp ứng.
+Define when a hold takes effect and what happens if the request arrives too late. The system must not report a full-integrity hold as successful when it can no longer be fulfilled.
 
-Tình huống này cần phản hồi xung đột hoặc chuyển xử lý theo quy trình có thẩm quyền, cùng thông tin về tiến độ purge. Không tự restore để “sửa” nếu chưa có quyết định và cơ chế an toàn tương ứng.
+This scenario requires a conflict response or escalation via an authoritative workflow, together with purge progress info. Never auto-restore to “fix” it without an appropriate decision and safety mechanism.
 
-## 7. Thực thi boundary tại đường đọc và xử lý
+## 7. Enforcing boundaries on read and processing paths
 
-### 7.1. Tác vụ nền không thay thế gate đồng bộ
+### 7.1. Background tasks do not replace synchronous gates
 
-Giả sử dữ liệu hết hạn lúc 10:00 nhưng purge chạy lúc 02:00 ngày hôm sau. Khoảng chờ này không được biến thành quyền sử dụng thêm.
+Suppose data expires at 10:00 while purge runs at 02:00 the next day. That waiting window must not become extended usage permission.
 
-Đường đọc cần chặn theo boundary dù dữ liệu còn nằm trong kho:
+Read paths must block by boundary even while data remains in storage:
 
 ```text
-load trong đúng tenant và phạm vi quyền
-đọc metadata retention có thẩm quyền
-kiểm tra mục đích và use_until
-kiểm tra phase và lifecycle_version
-chỉ trả các trường được phép
+load within right tenant and permission scope
+read authoritative retention metadata
+check purpose and use_until
+check phase and lifecycle_version
+return only permitted fields
 ```
 
-Điều kiện phải có mặt ở các đường truy cập tương ứng, không chỉ giao diện chính:
+Conditions must exist across all corresponding access paths, not just the main UI:
 
-- API chi tiết và API tìm kiếm.
-- Export và báo cáo.
-- Công cụ hỗ trợ nội bộ.
-- Tác vụ phân tích hoặc gửi thông báo.
-- Endpoint quản trị.
-- Luồng xử lý sự kiện và đồng bộ.
+- Detail APIs and search APIs.
+- Exports and reports.
+- Internal support tools.
+- Analytics or notification tasks.
+- Admin endpoints.
+- Event processing and sync pipelines.
 
-Không đặt toàn bộ bảo vệ vào việc ẩn nút trên giao diện.
+Never place all protection in hiding UI buttons.
 
-### 7.2. Minh họa evaluator bằng Java
+### 7.2. Illustrative Java evaluator
 
-Ví dụ chỉ biểu diễn quyết định retention cho một mục đích thông thường. Nó không thay thế kiểm tra quyền, tenant hoặc cơ chế giữ trạng thái nguyên tử.
+This example only expresses retention decisions for an ordinary purpose. It does not replace permission checks, tenant checks, or atomic state enforcement.
 
 ```java
 import java.time.Instant;
@@ -345,8 +345,8 @@ public final class RetentionBoundary {
             Objects.requireNonNull(eraseEligibleAt);
             Objects.requireNonNull(phase);
 
-            // Hop dong don gian cua vi du:
-            // khong du dieu kien purge truoc khi het han dung.
+            // Simple contract of this example:
+            // not eligible for purge before usage expires.
             if (eraseEligibleAt.isBefore(useUntil) || lifecycleVersion < 0) {
                 throw new IllegalArgumentException("Invalid retention snapshot");
             }
@@ -382,185 +382,185 @@ public final class RetentionBoundary {
 }
 ```
 
-Những giới hạn cần hiểu:
+Limitations to understand:
 
-- `ordinaryUseAllowed=true` chỉ đạt phần retention; người gọi vẫn phải có quyền và đúng mục đích.
-- Hold không làm `ordinaryUseAllowed` thành true.
-- `purgeCandidate=true` là đầu vào cho quy trình chuyển trạng thái, không phải lệnh xóa ngay.
-- Dữ liệu thực tế thiếu snapshot phải đi theo chính sách lỗi; không bỏ qua gate.
-- Quyền truy cập đặc biệt để xử lý hold, nếu có, là luồng riêng với quyền và audit riêng.
-- Snapshot và quyết định phải gắn với version; dữ liệu không được thay đổi ngoài kiểm soát giữa lúc kiểm tra và sử dụng.
-- Khi phát hiện hết hạn, hệ thống cần ghi nhận chuyển trạng thái phù hợp để snapshot cũ hoặc đồng hồ lùi không tự mở lại.
-- Điều kiện `eraseEligibleAt >= useUntil` là hợp đồng của ví dụ, không phải công thức cho mọi mô hình dữ liệu.
+- `ordinaryUseAllowed=true` passes only retention; callers still need permissions and right purpose.
+- Holds do not turn `ordinaryUseAllowed` true.
+- `purgeCandidate=true` is an input to state transition workflows, not an immediate delete command.
+- Real data missing a snapshot must follow the failure policy; never skip the gate.
+- Special access permissions to handle holds, if any, belong to a separate flow with dedicated permissions and auditing.
+- Snapshots and decisions must bind to versions; data must not change out of band between check and use.
+- When expiration is detected, the system must persist the state transition so stale snapshots or backward clocks cannot reopen access.
+- The condition `eraseEligibleAt >= useUntil` is this example's contract, not a formula for every data model.
 
-Ví dụ dùng cú pháp record của Java 17. Nó không cập nhật phase và không tự giải quyết cạnh tranh giữa đọc, hold và purge.
+This example uses Java 17 record syntax. It does not persist phase updates or resolve races between reads, holds, and purges.
 
-### 7.3. Công việc dài phải có hợp đồng sử dụng rõ
+### 7.3. Long-running work needs explicit usage contracts
 
-Một job bắt đầu trước hạn không tự có quyền xử lý dữ liệu mãi sau hạn.
+A job started before expiration does not automatically gain permission to process data indefinitely after expiration.
 
-Cần xác định checkpoint trước khi truy vấn, ghi output và phát hành artifact. Nếu công việc phải dừng tại boundary, worker cần kiểm tra lại và hủy kết quả chưa được phép phát hành.
+Define checkpoints before querying, writing outputs, and publishing artifacts. If work must halt at the boundary, workers must re-check and cancel unpublished results.
 
-Với lượt truyền dài, chính sách phải nêu ranh giới hiệu lực của việc ngừng truyền, chu kỳ kiểm tra và dữ liệu có thể đang trên đường. Không thể lấy lại byte đã đến người nhận.
+For long transfers, policies must state the effective boundary for halting transmission, check intervals, and data potentially in transit. Bytes already delivered to recipients cannot be taken back.
 
-## 8. Mở rộng boundary đến các bản sao và dữ liệu dẫn xuất
+## 8. Extending boundaries to copies and derived data
 
-### 8.1. Lập bản đồ dữ liệu
+### 8.1. Mapping data
 
-Không thể xác nhận hoàn tất nếu không biết dữ liệu đã đi đâu.
+Completion cannot be confirmed without knowing where data went.
 
-Một bản đồ có thể gồm:
+A data map may include:
 
-| Nơi dữ liệu tồn tại | Điều cần xử lý |
+| Where data resides | What to handle |
 |---|---|
-| Database chính | Trường, hàng, quan hệ và metadata retention |
-| Read replica | Độ trễ truyền thay đổi, đường đọc có gate phù hợp |
-| Cache | Entry, TTL, invalidation và bản sao trong ứng dụng |
-| Search index | Nội dung, snippet, autocomplete và bộ lọc kết quả |
-| Object storage | Tệp gốc, phiên bản đối tượng và artifact xuất |
-| Queue, outbox, dead-letter queue | Payload, thời hạn và khả năng replay |
-| Log, trace, crash dump | Dữ liệu vô tình được sao chép khi quan sát hệ thống |
-| Kho phân tích | Bản sao bảng, bảng tạm và kết quả báo cáo |
-| Backup, snapshot | Vòng đời và quy trình phục hồi |
-| Dữ liệu dẫn xuất | Khả năng nhận diện hoặc liên kết còn tồn tại |
+| Primary database | Fields, rows, relationships, and retention metadata |
+| Read replicas | Replication lag; read paths have matching gates |
+| Caches | Entries, TTLs, invalidation, and in-app copies |
+| Search indexes | Content, snippets, autocomplete, and result filters |
+| Object storage | Original files, object versions, and export artifacts |
+| Queues, outboxes, dead-letter queues | Payloads, expirations, and replayability |
+| Logs, traces, crash dumps | Data accidentally copied during observability |
+| Analytics stores | Table copies, temp tables, and report outputs |
+| Backups, snapshots | Lifecycle and restoration workflows |
+| Derived data | Remaining identifiability or linkability |
 
-Xóa ở nguồn không tự truyền thành xóa ở mọi nơi. CDC có thể mang một sự kiện xóa, nhưng consumer vẫn cần hiểu, xử lý lặp an toàn và xác nhận trạng thái.
+Deleting at the source does not automatically propagate to deletion everywhere. CDC can carry delete events, yet consumers still need to understand them, handle retries safely, and confirm state.
 
-### 8.2. Cache TTL không phải hợp đồng quyền riêng tư hoàn chỉnh
+### 8.2. Cache TTL is not a complete privacy contract
 
-TTL có thể giúp dọn dữ liệu, nhưng cần kiểm tra ngữ nghĩa của thành phần thực tế:
+TTLs help clean up data, but verify actual component semantics:
 
-- Entry hết hạn có còn được trả theo cơ chế phục vụ dữ liệu cũ không?
-- Client hoặc lớp cache khác còn giữ bản sao không?
-- Một lần đọc có tự gia hạn TTL không?
-- Cache có lưu đầy đủ trường nhạy cảm không?
-- Việc invalidation có thể đến muộn hoặc mất không?
+- Can expired entries still be returned under stale-while-revalidate mechanisms?
+- Do clients or other cache tiers retain copies?
+- Does a read automatically refresh TTL?
+- Do caches store full sensitive fields?
+- Can invalidations arrive late or be lost?
 
-Không mặc định “TTL đã hết” nghĩa là mọi bản sao đã bị xóa hoặc không đường đọc nào còn trả nội dung.
+Never assume “TTL expired” means every copy is gone or no read path still returns content.
 
-Gate có thẩm quyền cần bảo vệ boundary sử dụng. Với cache chứa payload, metadata đủ để kiểm tra hạn và version phải được xử lý đúng; không để cache hit bỏ qua chính sách.
+Authoritative gates must protect usage boundaries. For payload-bearing caches, metadata sufficient to check expiration and version must be handled properly; never let cache hits bypass policy.
 
-### 8.3. Search và artifact thường tạo đường đọc phụ
+### 8.3. Search and artifacts often create secondary read paths
 
-Search có thể tiếp tục hiển thị thông tin qua snippet ngay cả khi trang chi tiết đã từ chối.
+Search can keep showing info via snippets even after detail pages deny access.
 
-Một báo cáo CSV hoặc PDF có thể chứa dữ liệu từ nhiều đối tượng với nhiều thời hạn khác nhau. Không nên gắn thời hạn của file chỉ với ngày tạo file mà bỏ qua boundary của dữ liệu nguồn.
+A CSV or PDF report may combine data from multiple objects with differing expirations. Do not bind file expiration solely to creation time while ignoring source data boundaries.
 
-Có thể cần:
+You may need:
 
-- Hạn dùng artifact bị giới hạn bởi các dữ liệu và mục đích liên quan.
-- Đánh dấu artifact không còn được phát hành khi nguồn hết hạn hoặc đổi quyền.
-- Tạo lại một báo cáo đã loại dữ liệu không còn hợp lệ.
-- Gate tại đường tải, không chỉ tại API tạo báo cáo.
+- Artifact lifetimes bounded by related data and purposes.
+- Marking artifacts unpublishable when sources expire or permissions change.
+- Regenerating a report with invalid data excluded.
+- Gates on download paths, not solely on report-generation APIs.
 
-Một signed URL còn hiệu lực có thể tiếp tục cho phép truy cập theo cơ chế của nơi lưu trữ. Chỉ đổi trạng thái trong database không chắc đã thu hồi URL.
+An active signed URL can still permit access per storage semantics. Changing database status alone may not revoke the URL.
 
-Nếu yêu cầu cần kiểm tra retention trực tuyến, thành phần phục vụ tệp phải thực sự tham gia thực thi, hoặc hệ thống phải có cơ chế thu hồi phù hợp. TTL ngắn giảm rủi ro nhưng không tự tạo bảo đảm thu hồi tức thời.
+If online retention checks are required, the file-serving component must participate in enforcement, or an appropriate revocation mechanism must exist. Short TTLs reduce risk without creating instant revocation guarantees.
 
-### 8.4. Dữ liệu dẫn xuất không mặc nhiên ngoài phạm vi
+### 8.4. Derived data is not implicitly out of scope
 
-Một bảng tổng hợp, chỉ số, vector biểu diễn hoặc mã giả danh có thể vẫn liên kết được với người hoặc đối tượng.
+Summary tables, metrics, embedding vectors, or pseudonyms may still be linkable to individuals or objects.
 
-Cần xác định mục đích, khả năng liên kết và vòng đời của bản dẫn xuất. Không chỉ đổi tên trường thành `anonymous_id` rồi bỏ toàn bộ kiểm soát.
+Define the purpose, linkability, and lifecycle of derived datasets. Never merely rename a field to `anonymous_id` and drop all controls.
 
-Nếu tổ chức chọn tạo dữ liệu không còn khả năng nhận diện theo tiêu chí đã xác lập, cần có phương pháp và kiểm chứng riêng. Một bước băm định danh đơn giản không chứng minh điều đó.
+If an organization chooses to produce non-identifiable data per established criteria, dedicated methodology and verification are required. Simple identifier hashing does not prove this.
 
-## 9. Queue, replay và chống phục hồi dữ liệu cũ
+## 9. Queues, replays, and preventing old data resurrection
 
-### 9.1. Message đến muộn phải kiểm tra trạng thái hiện tại
+### 9.1. Late messages must check current state
 
-Ví dụ:
+Example:
 
 ```text
-Ngày 1: tạo vụ hỗ trợ và phát sự kiện chứa nội dung.
-Ngày 40: nội dung đã hết hạn và được purge trực tuyến.
-Ngày 45: một message cũ trong dead-letter queue được replay.
+Day 1: create support case and emit event containing content.
+Day 40: content expires and is purged online.
+Day 45: an old message in the dead-letter queue is replayed.
 ```
 
-Nếu consumer thực hiện `upsert` toàn bộ payload mà không kiểm tra lifecycle, dữ liệu có thể xuất hiện trở lại.
+If a consumer performs an `upsert` of the entire payload without checking lifecycle, data can reappear.
 
-Consumer cần biết:
+Consumers need to know:
 
-- Message thuộc thực thể và lifecycle generation nào.
-- Version của sự kiện có còn hợp lệ không.
-- Đối tượng còn được phép tồn tại hoặc dùng cho mục đích đó không.
-- Dấu hết hạn hoặc xóa có ưu tiên đối với bản cập nhật cũ không.
+- Which entity and lifecycle generation the message belongs to.
+- Whether the event version is still valid.
+- Whether the object is still permitted to exist or be used for that purpose.
+- Whether expiration or deletion markers take precedence over stale updates.
 
-Ưu tiên message tham chiếu thay vì mang toàn bộ dữ liệu nhạy cảm khi kiến trúc cho phép. Nhưng tham chiếu cũng cần kiểm soát quyền và vòng đời; nó không tự làm queue an toàn.
+Prefer reference-carrying messages over carrying full sensitive data when architecture permits. However, references also require permission and lifecycle controls; they do not make queues safe by themselves.
 
-### 9.2. Tombstone và generation
+### 9.2. Tombstones and generations
 
-Một tombstone là dấu tối thiểu cho biết một thực thể hoặc thế hệ dữ liệu đã bị kết thúc hoặc xóa, để từ chối cập nhật cũ.
+A tombstone is a minimal marker indicating that an entity or data generation has ended or been deleted, to reject stale updates.
 
-Ví dụ ngữ nghĩa:
+Semantic example:
 
 ```text
 entity_reference = E
 lifecycle_generation = 4
 deleted_through_version = 120
 
-Sự kiện của E, generation 4, version <= 120:
-  không được tái tạo dữ liệu
+Events for E, generation 4, version <= 120:
+  must not recreate data
 ```
 
-Generation mới chỉ được tạo bằng một thao tác có thẩm quyền theo nghiệp vụ. Consumer không được tự hiểu một payload cũ là “tạo mới hợp lệ”.
+A new generation may be created only by an authoritative business operation. Consumers must not interpret an old payload as a “valid new creation.”
 
-Tombstone có thể còn liên kết được với chủ thể. Cần giữ tối thiểu, hạn chế truy cập và xác lập mục đích cùng thời hạn riêng; không giữ toàn bộ dữ liệu vừa xóa bên trong nó.
+Tombstones may remain linkable to subjects. Keep them minimal, restrict access, and establish dedicated purpose and retention; never keep all deleted data inside them.
 
-### 9.3. Thời hạn dấu chống phục hồi
+### 9.3. Retention of anti-resurrection markers
 
-Thời hạn giữ dấu cần phù hợp với các nguồn có thể mang dữ liệu cũ quay lại:
+Marker retention must cover all sources capable of reintroducing old data:
 
-- Thời gian message có thể tồn tại hoặc được replay.
-- Vòng đời backup và snapshot có khả năng restore.
-- Cửa sổ đồng bộ lại từ các hệ thống khác.
-- Khoảng thời gian thực hiện và đối soát phục hồi.
+- How long messages can persist or be replayed.
+- Lifecycles of restorable backups and snapshots.
+- Re-sync windows from external systems.
+- Duration for executing and reconciling restores.
 
-Nếu tombstone bị xóa trước khi các nguồn này hết khả năng tái phát dữ liệu, hệ thống phải có cơ chế khác để ngăn phục hồi.
+If tombstones are deleted before these sources lose the ability to re-emit old data, the system needs another mechanism to block resurrection.
 
-Không chọn thời hạn theo cảm tính. Cần phân tích toàn bộ đường replay và có chính sách cho chính metadata chống phục hồi.
+Do not pick durations by guesswork. Analyze all replay paths and define policies for anti-resurrection metadata itself.
 
-## 10. Retention của idempotency và lịch sử nghiệp vụ
+## 10. Retention of idempotency and business history
 
-### 10.1. Xóa bản ghi chống lặp có thể mở lại tác động
+### 10.1. Deleting deduplication records can reopen effects
 
-Giả sử một thao tác hoàn tiền dùng idempotency key để tránh chi hai lần. Nếu xóa bản ghi chống lặp trong khi lệnh cũ vẫn có thể được gửi lại, hệ thống có thể coi đó là thao tác mới.
+Suppose a refund operation uses an idempotency key to prevent paying twice. Deleting the deduplication record while old commands can still be resent can cause the system to treat them as new operations.
 
-Đây là xung đột thiết kế giữa giảm dữ liệu và giữ invariant, không phải lý do giữ vô hạn mọi payload.
+This is a design tension between data reduction and invariant preservation, not an excuse to keep every payload indefinitely.
 
-Cần xác định riêng:
+Specify separately:
 
-- Thời hạn request còn được chấp nhận.
-- Phạm vi và thời hạn idempotency.
-- Ràng buộc nghiệp vụ còn tồn tại sau khi dữ liệu chi tiết bị xóa.
-- Dữ liệu tối thiểu cần để chứng minh thao tác đã xử lý.
-- Hành vi sau khi key hết hạn.
+- How long requests remain accepted.
+- Idempotency scope and duration.
+- Business constraints persisting after detailed data is deleted.
+- Minimal data needed to prove an operation ran.
+- Behavior after key expiration.
 
-### 10.2. Không lưu nguyên yêu cầu chỉ để chống lặp
+### 10.2. Do not store full requests solely for deduplication
 
-Có thể không cần giữ toàn bộ ghi chú, địa chỉ, tài liệu đính kèm hoặc phản hồi cũ để biết một thao tác đã được thực hiện.
+You may not need entire notes, addresses, attachments, or old responses to know an operation already executed.
 
-Tùy nghiệp vụ, bản ghi chống lặp có thể gồm tham chiếu thao tác, fingerprint được thiết kế phù hợp, trạng thái và tham chiếu kết quả tối thiểu. Các trường này vẫn cần được phân loại và bảo vệ.
+Depending on the business, deduplication records may include operation reference, well-designed fingerprint, status, and minimal result reference. These fields still require classification and protection.
 
-Một digest của payload có thể còn cho phép liên kết hoặc suy đoán nếu đầu vào ít khả năng. Không mặc định nó là dữ liệu vô danh.
+A payload digest can still permit linkage or guessing if inputs have low entropy. Do not assume it is anonymous data.
 
-Khi trả lại kết quả cho retry, phải kiểm tra quyền hiện tại và boundary của nội dung. Idempotency không cấp quyền đọc lại dữ liệu đã hết hạn.
+When returning results for retries, check current permissions and content boundaries. Idempotency does not grant permission to re-read expired data.
 
-### 10.3. Khi hết hợp đồng chống lặp
+### 10.3. When deduplication contracts expire
 
-Không dùng timestamp do client tự khai làm bằng chứng request còn mới.
+Do not use client-asserted timestamps as proof that a request is fresh.
 
-Nếu hệ thống cần ngăn lệnh cũ sau khi bản ghi chống lặp hết hạn, có thể cần định danh lệnh do máy chủ quản lý, bằng chứng thời hạn được kiểm chứng hoặc ràng buộc nghiệp vụ còn đủ để từ chối.
+If old commands must be blocked after deduplication records expire, server-managed command identifiers, verified expiration proofs, or remaining business constraints may be needed to reject them.
 
-Một bản ghi đã xóa không nên được tạo lại qua endpoint cập nhật chỉ vì hệ thống dùng `upsert` cho tiện. Tạo mới phải đi qua điều kiện và quyền tạo mới.
+A deleted record must not be recreated through an update endpoint merely because the system uses `upsert` for convenience. Creation must go through creation conditions and permissions.
 
-Giải pháp phải được chọn theo nghiệp vụ; không có một TTL idempotency duy nhất phù hợp mọi loại thao tác.
+Solutions must fit the business domain; no single idempotency TTL fits all operation types.
 
-## 11. Hold và nhiều mục đích lưu giữ
+## 11. Holds and multiple retention purposes
 
-### 11.1. Hold là quyền bảo toàn có phạm vi
+### 11.1. Holds are scoped preservation rights
 
-Một hold có thể cần:
+A hold may require:
 
 ```text
 hold_reference
@@ -574,86 +574,86 @@ policy_version
 audit_reference
 ```
 
-Không cho client tự gửi `hold=true` để tránh purge. Không dùng một nhãn “đặc biệt” không có chủ sở hữu để giữ vô thời hạn.
+Never let clients send `hold=true` to evade purge. Never use an ownerless “special” label to retain data indefinitely.
 
-Lý do chi tiết cũng có thể nhạy cảm. Audit nên lưu tham chiếu và thông tin tối thiểu thay vì sao chép thêm nội dung cá nhân.
+Detailed reasons can also be sensitive. Audits should store references and minimal info rather than copying extra personal content.
 
-### 11.2. Hold không đồng nghĩa tiếp tục mọi mục đích sử dụng
+### 11.2. Holds do not mean continuing all usage purposes
 
-Một nội dung đã hết hạn dùng thông thường nhưng còn được bảo toàn phải bị tách khỏi:
+Content past ordinary usage expiration but preserved under hold must be isolated from:
 
-- Tìm kiếm phục vụ người dùng thông thường.
-- Export hàng loạt.
-- Phân tích cho mục đích không còn được phép.
-- Tác vụ thông báo dùng lại nội dung cũ.
+- Search serving ordinary users.
+- Bulk exports.
+- Analytics for purposes no longer allowed.
+- Notification tasks reusing stale content.
 
-Nếu có quyền truy cập đặc biệt để xử lý mục đích hold, phải có đường truy cập, kiểm tra quyền và audit riêng.
+If special access exists to service the hold's purpose, it must have a dedicated access path, permission checks, and auditing.
 
-Việc gỡ hold không tự xóa ngay nếu còn điều kiện khác; nó cho phép quy trình đánh giá điều kiện purge tiếp tục.
+Lifting a hold does not delete immediately if other conditions remain; it lets the purge evaluation workflow proceed.
 
-### 11.3. Nhiều mục đích không có nghĩa giữ mọi thứ theo mốc dài nhất
+### 11.3. Multiple purposes do not mean keeping everything for the longest date
 
-Ví dụ, một cấu trúc giao dịch có thể còn cần một tập trường tối thiểu phục vụ đối soát, trong khi thông tin liên hệ tự do và tệp hỗ trợ đã hết mục đích.
+For example, a transaction structure may still need a minimal field set for reconciliation while free-text contact info and support files have expired.
 
-Cách xử lý có thể gồm:
+Handling approaches include:
 
-- Tách các nhóm trường và lớp dữ liệu.
-- Hạn chế mục đích sử dụng.
-- Loại bỏ phần không còn cần thiết.
-- Giữ tham chiếu tối thiểu phù hợp.
-- Duy trì khả năng kiểm chứng invariant mà không giữ bản sao thừa.
+- Separating field groups and data classes.
+- Restricting usage purposes.
+- Discarding parts no longer needed.
+- Keeping appropriate minimal references.
+- Maintaining invariant verifiability without keeping excess copies.
 
-Không áp dụng máy móc công thức “lấy ngày lớn nhất của mọi chính sách” cho toàn đối tượng.
+Do not mechanically apply “take the maximum date across all policies” to the entire object.
 
-Nếu các quy tắc cấu hình mâu thuẫn, hệ thống phải phát hiện và đưa vào quy trình giải quyết có chủ sở hữu, thời hạn và cảnh báo. Không âm thầm gia hạn quyền sử dụng hoặc trì hoãn vô hạn để tránh quyết định.
+If configured rules conflict, the system must detect them and route to a resolution workflow with owners, deadlines, and alerts. Never silently extend usage rights or delay indefinitely to avoid deciding.
 
-## 12. Backup và quy trình restore
+## 12. Backups and restoration workflows
 
-### 12.1. Xóa trực tuyến và vòng đời backup
+### 12.1. Online deletion and backup lifecycles
 
-Một số cơ chế backup không cho phép xóa chọn lọc từng bản ghi. Khi đó cần mô tả trung thực:
+Some backup mechanisms do not allow selective per-record deletion. In such cases, describe honestly:
 
-- Bản nào còn có thể chứa dữ liệu.
-- Khi nào bản đó hết vòng đời.
-- Ai được truy cập.
-- Dữ liệu được phép dùng cho mục đích nào.
-- Quy trình nào ngăn restore làm dữ liệu hết hạn quay lại phục vụ.
+- Which backups may still hold data.
+- When those backups reach end of life.
+- Who may access them.
+- For which purposes data may be used.
+- Which procedure prevents restores from bringing expired data back into service.
 
-Không báo `ERASURE_COMPLETE` cho phạm vi bao gồm backup nếu chưa đạt tiêu chí hoàn tất đó.
+Never report `ERASURE_COMPLETE` for a scope covering backups if those completion criteria have not been met.
 
-### 12.2. Restore phải ở vùng cách ly trước khi phục vụ
+### 12.2. Restores must happen in an isolated zone before serving
 
-Một quy trình minh họa:
+An illustrative workflow:
 
 ```text
-1. Phục hồi vào môi trường cách ly.
-2. Nạp policy version và trạng thái retention hiện hành.
-3. Áp nhật ký xóa, tombstone và thay đổi quyền sau mốc backup.
-4. Tính lại boundary khi cần bằng quy tắc được phê duyệt.
-5. Dọn hoặc khóa dữ liệu không còn được sử dụng.
-6. Kiểm tra các chỉ mục, artifact và tác vụ chờ đi kèm.
-7. Chỉ mở phục vụ sau khi các điều kiện kiểm chứng đạt.
+1. Restore into an isolated environment.
+2. Load current policy versions and retention states.
+3. Apply deletion logs, tombstones, and permission changes after the backup point.
+4. Recompute boundaries where needed using approved rules.
+5. Clean or lock data no longer usable.
+6. Check accompanying indexes, artifacts, and pending tasks.
+7. Open traffic only after verification conditions pass.
 ```
 
-Không mở hệ thống trước rồi chờ purge nền “đuổi kịp”. Trong khoảng đó, dữ liệu cũ có thể bị đọc, xuất hoặc gửi đi.
+Never bring the system live first and wait for background purge to “catch up.” In that gap, old data can be read, exported, or transmitted.
 
-Nếu thiếu nhật ký cần thiết để áp quyết định xóa sau mốc backup, không tự coi bản phục hồi là đủ điều kiện đưa vào sử dụng.
+If deletion logs needed to apply post-backup decisions are missing, never treat the restored instance as eligible for live service.
 
-### 12.3. Vai trò của mã hóa và hủy khóa
+### 12.3. Role of encryption and key destruction
 
-Mã hóa giúp bảo vệ dữ liệu nhưng không tự rút ngắn retention.
+Encryption protects data yet does not automatically shorten retention.
 
-Hủy khóa chỉ đáp ứng mục tiêu xóa bằng mật mã nếu mô hình thực sự bảo đảm các bản cần xử lý không còn giải mã được. Cần xét bản sao khóa, backup khóa, cache bản rõ, khóa dùng chung và các đường khôi phục.
+Key destruction meets cryptographic erasure goals only if the model genuinely guarantees target records can no longer be decrypted. Account for key copies, key backups, plaintext caches, shared keys, and recovery paths.
 
-Xóa một khóa ứng dụng trong khi bản rõ vẫn nằm ở cache hoặc artifact không chứng minh đã xử lý toàn bộ dữ liệu. Việc hủy khóa cũng cần kiểm tra hold và thẩm quyền tương tự hành động purge khác.
+Deleting an application key while plaintext remains in caches or artifacts does not prove all data is handled. Key destruction also requires checking holds and authority just like any other purge action.
 
-## 13. Quy trình purge phân tán và chứng cứ hoàn tất
+## 13. Distributed purge workflows and completion evidence
 
-### 13.1. Kế hoạch theo thành phần
+### 13.1. Component-by-component plans
 
-Purge nhiều hệ thống thường không nằm trong một transaction chung.
+Multi-system purges rarely fit inside one transaction.
 
-Có thể cần một manifest điều phối:
+An orchestration manifest may be needed:
 
 ```text
 purge_request_id
@@ -666,126 +666,126 @@ attempt_history
 verification_status
 ```
 
-Mỗi thành phần cần thao tác có thể retry an toàn. Request xóa được nhận lại không được xóa nhầm thế hệ dữ liệu mới hoặc làm sai số liệu.
+Each component needs safely retryable operations. Redelivered delete requests must not mistakenly delete a newer data generation or corrupt metrics.
 
-Một thành phần chỉ báo hoàn tất sau khi đạt tiêu chí của nó, ví dụ nội dung không còn được phục vụ và bản dữ liệu thuộc phạm vi xử lý đã được loại bỏ theo cơ chế lưu trữ.
+A component reports completion only after meeting its own criteria, e.g., content is no longer served and in-scope data copies are removed per storage semantics.
 
-Không suy rộng từ “API trả 200” sang “mọi bản sao đã biến mất”.
+Never extrapolate from “API returned 200” to “every copy is gone.”
 
-### 13.2. Tách ngăn sử dụng khỏi dọn dữ liệu
+### 13.2. Separating usage blocking from data cleanup
 
-Ngay khi boundary sử dụng hết hiệu lực, đường đọc cần từ chối theo chính sách.
+As soon as the use boundary expires, read paths must deny per policy.
 
-Sau đó, quy trình dọn có thể tiếp tục xử lý từng thành phần. Nếu một thành phần thất bại:
+Cleanup workflows can then continue per component. If one component fails:
 
-- Giữ trạng thái chưa hoàn tất.
-- Retry với giới hạn và cảnh báo.
-- Không mở lại quyền sử dụng.
-- Không báo xóa hoàn chỉnh.
-- Đưa công việc quá hạn vào đối soát và xử lý có chủ sở hữu.
+- Keep status incomplete.
+- Retry with bounds and alerts.
+- Do not reopen usage permissions.
+- Do not report full deletion.
+- Escalate overdue work to reconciliation with an accountable owner.
 
-Nếu thành phần vẫn có đường phục vụ trực tiếp ngoài gate chung, phải có kiểm soát tại chính thành phần đó. Một cờ trong dịch vụ điều phối không bảo vệ được URL công khai còn truy cập.
+If a component still has a direct serving path outside the main gate, controls must live at that component itself. A flag in an orchestrator does not protect an accessible public URL.
 
-### 13.3. Audit tối thiểu nhưng đủ kiểm chứng
+### 13.3. Minimal yet verifiable auditing
 
-Chứng cứ có thể lưu:
+Evidence may store:
 
-- Chính sách và version đã áp.
-- Phạm vi thành phần.
-- Thời điểm chuyển trạng thái.
-- Kết quả từng bước.
-- Người hoặc dịch vụ có thẩm quyền.
-- Tham chiếu lỗi và lần đối soát.
+- Applied policy and version.
+- Component scope.
+- State transition timestamps.
+- Per-step results.
+- Authoritative actor or service.
+- Error and reconciliation references.
 
-Không giữ một bản sao đầy đủ dữ liệu vừa xóa trong log để “chứng minh đã xóa”.
+Never keep a full copy of just-deleted data in logs to “prove deletion.”
 
-Audit, manifest và tombstone cũng có vòng đời riêng. Quyền xem chúng phải phù hợp vì chúng có thể tiết lộ mối quan hệ hoặc sự tồn tại của đối tượng.
+Audits, manifests, and tombstones also have their own lifecycles. Viewing rights must be scoped appropriately because they can reveal object existence or relationships.
 
-### 13.4. Các chỉ số vận hành
+### 13.4. Operational metrics
 
-| Nhóm | Chỉ số gợi ý |
+| Group | Suggested metric |
 |---|---|
-| Thực thi sử dụng | Lượt bị chặn do hết hạn, đường truy cập bỏ qua gate được phát hiện |
-| Tiến độ | Số đối tượng quá hạn sử dụng nhưng chưa xử lý xong |
-| Độ trễ | Thời gian từ đủ điều kiện purge đến hoàn tất từng phạm vi |
-| Bản sao | Thành phần chưa xác nhận, artifact mồ côi, index tồn dư |
-| Hold | Số hold, tuổi hold, lịch xem xét quá hạn |
-| Chất lượng chính sách | Thiếu anchor, version không xác định, quy tắc mâu thuẫn |
-| Chống phục hồi | Message cũ bị từ chối, đối tượng xuất hiện lại, kết quả diễn tập restore |
-| Audit | Trạng thái hoàn tất thiếu chứng cứ hoặc sai phạm vi |
+| Usage enforcement | Blocks due to expiration; detected gate-bypass paths |
+| Progress | Objects past usage expiration not yet fully processed |
+| Latency | Time from purge eligibility to per-scope completion |
+| Copies | Unconfirmed components, orphaned artifacts, leftover indexes |
+| Holds | Hold count, hold age, overdue reviews |
+| Policy quality | Missing anchors, undefined versions, conflicting rules |
+| Anti-resurrection | Rejected stale messages, reappeared objects, restore drill results |
+| Auditing | Completion statuses missing evidence or mismatched scope |
 
-“Đã xóa nhiều bản ghi” không chứng minh boundary được thực thi. Cần đo cả việc dữ liệu hết hạn còn có thể được sử dụng hay không.
+“Many records deleted” does not prove boundaries are enforced. Also measure whether expired data can still be used.
 
-## 14. Bộ tình huống kiểm thử
+## 14. Test suite scenarios
 
-| Tình huống | Kết quả cần xác nhận |
+| Scenario | Result to verify |
 |---|---|
-| Trước `use_until` một đơn vị thời gian | Gate retention có thể đạt, nhưng vẫn cần quyền và mục đích |
-| Đúng tại `use_until` | Không cho sử dụng thông thường |
-| Purge nền chưa chạy | Dữ liệu hết hạn vẫn bị chặn trên đường đọc |
-| Cache còn payload | Cache hit không bỏ qua boundary |
-| Search index chưa xóa | Không rò nội dung qua kết quả hoặc snippet |
-| Export bắt đầu trước hạn, chạy qua hạn | Thực thi hợp đồng checkpoint và không phát hành trái chính sách |
-| Signed URL còn hiệu lực sau thu hồi | Kiểm chứng đúng khả năng thực thi hoặc khoảng trễ đã chấp nhận |
-| Đồng hồ lùi sau khi đã ghi hết hạn | Không tự mở lại phase sử dụng |
-| Replay sự kiện cũ | Không kéo dài anchor hoặc phục hồi nội dung |
-| Retry đóng vụ việc | Không tự ghi lại mốc hết hạn từ thời điểm retry |
-| Đặt hold cạnh tranh với claim purge | Có kết quả nhất quán và thời điểm hiệu lực rõ |
-| Hold được đặt sau khi đã xóa một phần | Không báo giữ toàn vẹn nếu không đáp ứng được |
-| Gỡ hold bằng người không đủ quyền | Bị từ chối và ghi nhận phù hợp |
-| Worker cũ ghi output sau khi lifecycle đổi | Version hoặc fencing ngăn phát hành |
-| Message cũ chạy `upsert` | Không tái tạo thế hệ đã kết thúc |
-| Cùng sự kiện xóa được nhận nhiều lần | Không xóa nhầm hoặc chuyển trạng thái sai |
-| Đối tượng mới có generation khác | Dấu xóa cũ không xóa nhầm dữ liệu mới |
-| Idempotency hết hạn nhưng lệnh cũ còn được gửi | Không lặp tác động nghiệp vụ ngoài hợp đồng |
-| Retry yêu cầu đọc kết quả cũ | Không trả nội dung đã hết hạn chỉ vì key khớp |
-| Một thành phần purge lỗi | Không báo hoàn tất toàn bộ; có retry và đối soát |
-| Backup cũ được restore | Áp trạng thái hiện hành trước khi mở phục vụ |
-| Thiếu nhật ký xóa cần cho restore | Không tự mở hệ thống như thể dữ liệu đã hợp lệ |
-| Thay policy version | Kiểm tra tác động hồi tố và metadata cũ theo kế hoạch |
-| Payload sửa tenant hoặc hạn lưu | Không đổi phạm vi hoặc thời hạn ngoài thẩm quyền |
-| Xóa dữ liệu chi tiết của một giao dịch | Invariant đối soát, quyền và chống lặp vẫn được giữ theo thiết kế |
-| Audit chứa dữ liệu quá mức | Phát hiện bản sao nhạy cảm ngoài phạm vi cho phép |
+| One time unit before `use_until` | Retention gate may pass, yet permissions and purpose still required |
+| Exactly at `use_until` | Ordinary usage denied |
+| Background purge has not run yet | Expired data still blocked on read paths |
+| Cache still holds payload | Cache hit does not bypass boundary |
+| Search index not yet deleted | No content leaked via results or snippets |
+| Export starts before expiration, runs past expiration | Checkpoint contract enforced; no out-of-policy release |
+| Signed URL still valid after revocation | Verify actual enforcement or accepted latency window |
+| Clock moves backward after expiration recorded | Usage phase does not automatically reopen |
+| Replaying stale event | Does not extend anchor or resurrect content |
+| Retrying case closure | Does not overwrite expiration anchor with retry timestamp |
+| Hold placed concurrently with purge claim | Consistent outcome and clear effective timing |
+| Hold placed after partial deletion | Does not report full-integrity hold if unfulfillable |
+| Lifting hold by unauthorized user | Denied and audited appropriately |
+| Stale worker writes output after lifecycle change | Versioning or fencing prevents release |
+| Old message runs `upsert` | Does not recreate terminated generation |
+| Duplicate deletion event received | Does not mis-delete or corrupt state transitions |
+| New object has different generation | Old deletion marker does not delete new data |
+| Idempotency expired yet old command resent | No duplicate business effects outside contract |
+| Retrying old result-read request | Does not return expired content merely because key matches |
+| One purge component fails | Full completion not reported; retried and reconciled |
+| Old backup restored | Current state applied before opening traffic |
+| Deletion log needed for restore missing | System does not open as if data were valid |
+| Policy version change | Retroactive impacts and legacy metadata handled per plan |
+| Payload edits tenant or retention limit | Scope or expiration unchanged without authority |
+| Deleting detailed transaction data | Reconciliation, permission, and deduplication invariants preserved per design |
+| Audit holds excessive data | Sensitive copies outside permitted scope detected |
 
-Kiểm thử tích hợp cần bao gồm đường đọc thật, cache, index, worker và các kho liên quan. Một unit test so sánh timestamp không chứng minh hệ thống đã bảo vệ mọi bản sao.
+Integration tests must cover real read paths, caches, indexes, workers, and relevant stores. A unit test comparing timestamps does not prove all copies are protected.
 
-Nên diễn tập một chuỗi hoàn chỉnh: tạo dữ liệu, đóng nghiệp vụ, hết hạn, giữ cache cũ, replay message, purge một phần, restore backup và thử đọc hoặc export lại.
+Rehearse an end-to-end chain: create data, close business flow, expire, retain stale cache, replay messages, partially purge, restore backup, and attempt reads or exports again.
 
-## 15. Những lỗi thiết kế thường gặp
+## 15. Common design mistakes
 
-| Lỗi | Hậu quả | Hướng sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ có cron xóa | Dữ liệu vẫn được dùng giữa lúc hết hạn và lúc cron chạy | Gate đồng bộ tại điểm sử dụng |
-| Dùng `updated_at` làm anchor cho mọi dữ liệu | Replay hoặc sửa kỹ thuật gia hạn vòng đời | Mốc nghiệp vụ có thẩm quyền |
-| Một timestamp cho mọi mục đích | Không giải thích được phần dữ liệu nào còn được dùng | Mô hình hóa mục đích và nhóm trường |
-| Hold làm sống lại quyền đọc | Bảo toàn biến thành quyền sử dụng mới | Tách hold khỏi quyền và mục đích |
-| Chỉ xóa database chính | Cache, export và index vẫn lộ dữ liệu | Bản đồ bản sao và kế hoạch theo thành phần |
-| Gọi mọi trạng thái là “đã xóa” | Người vận hành hiểu sai phạm vi hoàn tất | Trạng thái và tiêu chí rõ |
-| Xóa tombstone quá sớm | Replay hoặc restore làm dữ liệu quay lại | Phù hợp cửa sổ phục hồi và cơ chế thay thế |
-| Xóa bản ghi idempotency không xét giao thức | Một lệnh cũ có thể gây tác động lần nữa | Thiết kế thời hạn và ràng buộc nghiệp vụ |
-| Cho phép mọi cập nhật tạo lại bản ghi | Upsert vượt qua quyết định xóa | Phân biệt tạo mới, cập nhật và generation |
-| Restore rồi mới purge sau | Có khoảng dữ liệu hết hạn được phục vụ | Cách ly và kiểm chứng trước khi mở |
-| Ghi toàn bộ payload vào audit xóa | Tạo kho dữ liệu phụ không được xử lý | Chứng cứ tối thiểu, có vòng đời |
-| Thay định danh bằng hash rồi gọi là vô danh | Bỏ sót khả năng liên kết | Phân loại và kiểm chứng riêng |
-| Trì hoãn xử lý mâu thuẫn vô hạn | Boundary không còn thực chất | Chủ sở hữu, thời hạn giải quyết và cảnh báo |
+| Cron deletion only | Data remains usable between expiration and cron run | Synchronous gate at usage point |
+| Using `updated_at` as anchor for all data | Replays or technical edits extend lifecycle | Authoritative business event |
+| Single timestamp for all purposes | Cannot explain which data remains usable | Model purposes and field groups |
+| Holds revive read permissions | Preservation turns into new usage permission | Separate holds from permissions and purpose |
+| Deleting primary database only | Caches, exports, and indexes still leak data | Copy map and per-component plans |
+| Calling every state “deleted” | Operators misunderstand completion scope | Explicit states and criteria |
+| Deleting tombstones too early | Replays or restores bring data back | Match recovery windows and fallback controls |
+| Deleting idempotency records ignoring protocol | Old commands can re-trigger effects | Design retention and business constraints |
+| Allowing all updates to recreate records | Upsert bypasses deletion decisions | Distinguish creation, update, and generation |
+| Restoring first then purging later | Window where expired data is served | Isolate and verify before opening |
+| Writing full payload to deletion audit | Creates unmanaged secondary data store | Minimal evidence with its own lifecycle |
+| Hashing identifiers and calling it anonymous | Misses linkability risks | Separate classification and verification |
+| Delaying conflict resolution indefinitely | Boundaries lose meaning | Owners, resolution SLAs, and alerts |
 
-## 16. Bài tập áp dụng
+## 16. Applied exercise
 
-Bạn phụ trách một nền tảng hỗ trợ khách hàng đa tenant. Nội dung vụ việc có tệp đính kèm, search index, cache, báo cáo CSV và backup định kỳ. Một số thao tác giải quyết vụ việc có liên quan đến hoàn tiền.
+You are responsible for a multi-tenant customer support platform. Case content includes attachments, search indexes, caches, CSV reports, and periodic backups. Some case resolutions involve refunds.
 
-Hãy thiết kế retention boundary bằng cách trả lời:
+Design the retention boundary by answering:
 
-1. Những nhóm trường và bản sao nào thuộc phạm vi?
-2. Mục đích, anchor, thời hạn sử dụng và điều kiện purge được xác lập từ đâu?
-3. Đúng tại thời điểm hết hạn, API chi tiết, tìm kiếm và export sẽ làm gì?
-4. Một job tạo trước hạn nhưng chạy sau hạn có được tiếp tục không, theo hợp đồng nào?
-5. Hold được đặt, gỡ và kiểm chứng bởi ai? Nó ảnh hưởng quyền sử dụng như thế nào?
-6. State machine giải quyết cuộc đua giữa hold, purge và worker cũ ra sao?
-7. Cần giữ gì để retry hoàn tiền không tạo tác động hai lần mà không lưu thừa nội dung cá nhân?
-8. Message cũ và bản backup cũ bị ngăn phục hồi dữ liệu bằng cơ chế nào?
-9. Khi nào được báo `ONLINE_PURGED`, khi nào được báo `ERASURE_COMPLETE`?
-10. Audit tối thiểu gồm gì, và chính audit được giữ đến bao giờ?
-11. Chỉ số và diễn tập nào phát hiện được dữ liệu hết hạn quay trở lại?
-12. Nếu một thành phần không thể hoàn tất purge đúng tiến độ, ai xử lý và người dùng còn truy cập được gì?
+1. Which field groups and copies are in scope?
+2. Where are purpose, anchor, usage duration, and purge conditions established?
+3. At the exact expiration time, what will detail APIs, search, and exports do?
+4. Can a job created before expiration but executed afterward continue, and under what contract?
+5. Who places, lifts, and verifies holds? How do holds affect usage permissions?
+6. How does the state machine resolve races between holds, purges, and stale workers?
+7. What must be retained so refund retries do not cause double payouts without over-storing personal content?
+8. By what mechanisms are stale messages and old backups prevented from resurrecting data?
+9. When may `ONLINE_PURGED` be reported, and when `ERASURE_COMPLETE`?
+10. What does the minimal audit contain, and how long is the audit itself retained?
+11. Which metrics and drills detect expired data reappearing?
+12. If one component fails to finish purging on schedule, who handles it and what can users still access?
 
-Một thiết kế đầy đủ cần giải thích cả thời điểm dừng sử dụng lẫn vòng đời xử lý các bản sao. Boundary phải được thực thi bằng quyền, trạng thái, thời gian và cơ chế chống replay; một lịch xóa đơn lẻ không đủ để bảo vệ quy tắc nghiệp vụ này.
+A complete design must explain both when usage stops and the lifecycle for handling copies. Boundaries must be enforced through permissions, states, time, and anti-replay mechanisms; a single deletion schedule is not enough to uphold this business rule.

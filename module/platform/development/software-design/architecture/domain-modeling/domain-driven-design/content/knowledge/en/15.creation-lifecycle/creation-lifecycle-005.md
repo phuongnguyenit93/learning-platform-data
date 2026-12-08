@@ -1,106 +1,106 @@
-# Chuyển trạng thái, kết thúc vòng đời và lưu trữ lịch sử
+# State Transitions, Ending Lifecycles, and Storing History
 
-## Vì sao vòng đời cần được mô hình hóa rõ ràng?
+## Why must lifecycles be explicitly modeled?
 
-Một đối tượng miền thường tồn tại qua nhiều giai đoạn. Đơn hàng được tạo, đặt, xử lý, giao và hoàn tất; tài khoản được mở, tạm khóa, kích hoạt lại hoặc đóng; hợp đồng có hiệu lực, được gia hạn, hết hạn hoặc chấm dứt. Những thay đổi này không chỉ là việc cập nhật một trường `status`. Mỗi chuyển đổi biểu thị một sự kiện có ý nghĩa nghiệp vụ, chịu các điều kiện nhất định và có thể tạo ra nghĩa vụ tiếp theo.
+A domain object typically exists across multiple stages. An order is created, placed, processed, shipped, and completed; an account is opened, temporarily locked, reactivated, or closed; a contract becomes effective, gets renewed, expires, or is terminated. These changes are not merely updating a `status` field. Each transition represents a meaningful business event, is subject to specific conditions, and may create subsequent obligations.
 
-Trong Domain-Driven Design (DDD), vòng đời của entity hoặc aggregate nên được thể hiện bằng các hành vi có tên theo ngôn ngữ nghiệp vụ. Aggregate Root kiểm tra trạng thái hiện tại, điều kiện chuyển đổi và các bất biến trước khi thay đổi. Khi trạng thái thay đổi, hệ thống có thể ghi lại lịch sử để giải thích ai đã làm gì, vào lúc nào và vì sao.
+In Domain-Driven Design (DDD), the lifecycle of an entity or aggregate should be expressed through behaviors named in the business language. The Aggregate Root checks the current state, transition conditions, and invariants before changing. When state changes, the system can record history to explain who did what, when, and why.
 
-Kết thúc vòng đời cũng cần được hiểu theo nghiệp vụ. Một đơn hàng đã hoàn tất không nhất thiết bị xóa; một tài khoản đã đóng có thể vẫn cần giữ lịch sử giao dịch; một hồ sơ hết thời hạn có thể được chuyển sang lưu trữ. **Kết thúc hoạt động nghiệp vụ, lưu lịch sử và xóa dữ liệu vật lý là ba quyết định khác nhau.**
+Ending a lifecycle also needs to be understood from a business perspective. A completed order is not necessarily deleted; a closed account may still need to retain transaction history; an expired record may be moved to archive. **Ending business activity, preserving history, and physically deleting data are three separate decisions.**
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Mô tả vòng đời của một entity hoặc aggregate bằng các trạng thái và chuyển đổi hợp lệ.
-- Đặt điều kiện chuyển trạng thái vào đúng hành vi miền và bảo vệ chúng qua Aggregate Root.
-- Phân biệt trạng thái hiện tại, lịch sử chuyển trạng thái, audit log và domain event.
-- Thiết kế các hành vi kết thúc, hủy, hết hạn, đóng hoặc lưu trữ phù hợp với chính sách nghiệp vụ.
-- Phân biệt soft delete, archive, anonymization và xóa vật lý.
-- Xác định dữ liệu lịch sử cần giữ, thời điểm lưu và cách truy vấn lại.
+- Describe the lifecycle of an entity or aggregate using valid states and transitions.
+- Place state transition conditions into the appropriate domain behaviors and protect them through the Aggregate Root.
+- Distinguish current state, state transition history, audit log, and domain events.
+- Design behaviors for completion, cancellation, expiration, closing, or archiving aligned with business policies.
+- Distinguish soft delete, archive, anonymization, and physical deletion.
+- Determine what historical data must be kept, when to store it, and how to query it again.
 
-## Trạng thái và chuyển trạng thái
+## States and state transitions
 
-### Trạng thái biểu thị điều gì?
+### What does state represent?
 
-Trạng thái (state) mô tả tình trạng hiện tại có ý nghĩa đối với nghiệp vụ của một đối tượng. Trạng thái cần giúp trả lời câu hỏi: hiện tại đối tượng đang ở giai đoạn nào và những hành động nào được phép tiếp theo?
+State describes an object's current condition that carries meaning for the business. State should help answer: what stage is the object currently in, and what actions are allowed next?
 
-Ví dụ, một đơn hàng có thể có các trạng thái:
+For example, an order can have these states:
 
-- `DRAFT`: đơn đang được soạn, có thể thêm hoặc sửa dòng hàng.
-- `PLACED`: đơn đã được đặt và chấp nhận theo quy tắc.
-- `FULFILLING`: đơn đang được chuẩn bị hoặc thực hiện giao hàng.
-- `COMPLETED`: đơn đã hoàn tất theo định nghĩa của doanh nghiệp.
-- `CANCELLED`: đơn đã bị hủy.
-- `EXPIRED`: đơn hết hiệu lực vì không hoàn thành điều kiện trong thời hạn.
+- `DRAFT`: the order is being drafted; lines can be added or modified.
+- `PLACED`: the order has been placed and accepted according to rules.
+- `FULFILLING`: the order is being prepared or undergoing delivery.
+- `COMPLETED`: the order has finished according to business definition.
+- `CANCELLED`: the order has been cancelled.
+- `EXPIRED`: the order became invalid because conditions were not completed within the deadline.
 
-Tên và số lượng trạng thái phải phản ánh cách doanh nghiệp vận hành. Có hệ thống dùng `PAID` như trạng thái thanh toán riêng, có hệ thống quản lý thanh toán bằng aggregate khác. Không nên đưa mọi thông tin vào một enum trạng thái đơn hàng. Nếu đơn hàng có thể đang giao trong khi thanh toán đã được hoàn tiền một phần, một trường trạng thái duy nhất có thể không biểu diễn hết các chiều nghiệp vụ.
+State names and counts must reflect how the business operates. Some systems use `PAID` as a separate payment state, while others manage payment with another aggregate. Do not cram all information into a single order status enum. If an order can be in delivery while payment has been partially refunded, a single status field may not capture all business dimensions.
 
-### Trạng thái không phải là một nhãn tùy ý
+### State is not an arbitrary label
 
-Không nên cho phép mọi thành phần gọi `setStatus(...)` với bất kỳ giá trị nào. Cách đó khiến đối tượng có thể nhảy từ `DRAFT` sang `COMPLETED` mà bỏ qua các điều kiện đặt đơn, thanh toán hoặc giao hàng.
+Do not allow any component to call `setStatus(...)` with an arbitrary value. That approach lets an object jump from `DRAFT` to `COMPLETED` while skipping order placement, payment, or delivery conditions.
 
-Thay vào đó, hãy biểu diễn ý định bằng hành vi:
+Instead, express intent through behavior:
 
-- `place()` đặt đơn hàng.
-- `beginFulfillment()` bắt đầu xử lý đơn.
-- `complete()` hoàn tất đơn.
-- `cancel(reason)` hủy đơn theo lý do và điều kiện được phép.
-- `expire(now)` đánh dấu đơn hết hiệu lực khi đã quá hạn.
+- `place()` places the order.
+- `beginFulfillment()` starts processing the order.
+- `complete()` completes the order.
+- `cancel(reason)` cancels the order with a permitted reason and conditions.
+- `expire(now)` marks the order expired when overdue.
 
-Mỗi hành vi biết trạng thái nào được phép làm trạng thái nguồn, điều kiện bổ sung là gì và kết quả nào được tạo ra. Tên phương thức diễn đạt ý định; trạng thái là kết quả của hành vi.
+Each behavior knows which states are allowed as source states, what additional conditions apply, and what outcomes are produced. Method names express intent; state is the result of behavior.
 
-### Bảng chuyển trạng thái
+### State transition table
 
-Một bảng chuyển trạng thái giúp chuyên gia nghiệp vụ và đội phát triển thống nhất luồng hợp lệ. Ví dụ đơn hàng:
+A state transition table helps domain experts and the development team agree on valid flows. Order example:
 
-| Trạng thái hiện tại | Hành động | Trạng thái tiếp theo | Điều kiện minh họa |
+| Current state | Action | Next state | Illustrative conditions |
 |---|---|---|---|
-| `DRAFT` | Đặt đơn | `PLACED` | Có ít nhất một dòng hàng; thông tin bắt buộc hợp lệ |
-| `DRAFT` | Hủy đơn | `CANCELLED` | Người yêu cầu có quyền hủy bản nháp |
-| `PLACED` | Bắt đầu xử lý | `FULFILLING` | Đơn được chấp nhận và có thể thực hiện |
-| `PLACED` | Hủy đơn | `CANCELLED` | Chưa vượt mốc không thể hủy; đáp ứng chính sách |
-| `PLACED` | Hết hạn | `EXPIRED` | Quá hạn xác nhận hoặc thanh toán theo chính sách |
-| `FULFILLING` | Hoàn tất | `COMPLETED` | Các bước giao/nhận được xác nhận hoàn thành |
-| `FULFILLING` | Hủy hoặc dừng | Theo quy trình ngoại lệ | Chỉ khi chính sách cho phép và xử lý hàng/tiền tương ứng |
-| `COMPLETED` | Không có chuyển đổi thông thường | — | Có thể phát sinh quy trình đổi trả hoặc khiếu nại riêng |
-| `CANCELLED` | Không có chuyển đổi thông thường | — | Nếu cho phép khôi phục, phải có hành vi riêng và điều kiện rõ |
-| `EXPIRED` | Không có chuyển đổi thông thường | — | Tạo đơn mới hoặc gia hạn theo chính sách |
+| `DRAFT` | Place order | `PLACED` | At least one order line; required information is valid |
+| `DRAFT` | Cancel order | `CANCELLED` | Requester has permission to cancel draft |
+| `PLACED` | Begin fulfillment | `FULFILLING` | Order is accepted and can be fulfilled |
+| `PLACED` | Cancel order | `CANCELLED` | Not past non-cancellable point; meets policy |
+| `PLACED` | Expire | `EXPIRED` | Past confirmation or payment deadline per policy |
+| `FULFILLING` | Complete | `COMPLETED` | Shipping/delivery steps are confirmed complete |
+| `FULFILLING` | Cancel or halt | Per exception workflow | Only when policy permits and goods/funds are handled accordingly |
+| `COMPLETED` | No standard transition | — | May trigger a separate return or complaint workflow |
+| `CANCELLED` | No standard transition | — | If reopening is allowed, must have dedicated behavior and clear conditions |
+| `EXPIRED` | No standard transition | — | Create a new order or extend according to policy |
 
-Đây là bảng ví dụ, không phải quy trình chuẩn cho mọi doanh nghiệp. Chẳng hạn, một đơn đã bắt đầu giao có thể không được hủy trực tiếp; thay vào đó, doanh nghiệp tạo yêu cầu thu hồi hoặc hoàn trả. Hãy mô hình hóa ngoại lệ theo ngôn ngữ và trách nhiệm thực tế.
+This is an example table, not a universal standard workflow for every business. For instance, an order already out for delivery may not be directly cancellable; instead, the business creates a recall or return request. Model exceptions using real business language and responsibilities.
 
-### Sơ đồ vòng đời
+### Lifecycle diagram
 
 ```mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> PLACED: place / đủ điều kiện
+    DRAFT --> PLACED: place / conditions met
     DRAFT --> CANCELLED: cancel
     PLACED --> FULFILLING: beginFulfillment
-    PLACED --> CANCELLED: cancel / còn được phép
-    PLACED --> EXPIRED: expire / quá hạn
-    FULFILLING --> COMPLETED: complete / giao nhận xác nhận
-    FULFILLING --> CANCELLED: xử lý ngoại lệ nếu chính sách cho phép
+    PLACED --> CANCELLED: cancel / still permitted
+    PLACED --> EXPIRED: expire / overdue
+    FULFILLING --> COMPLETED: complete / delivery confirmed
+    FULFILLING --> CANCELLED: exception handling if policy permits
     COMPLETED --> [*]
     CANCELLED --> [*]
     EXPIRED --> [*]
 ```
 
-Sơ đồ tập trung vào trạng thái chính của đơn hàng. Những quy trình như hoàn tiền, đổi trả, khiếu nại hoặc giao lại có thể có vòng đời riêng và liên kết với đơn hàng qua định danh. Không nên ép tất cả chúng thành các trạng thái bổ sung của `Order` nếu chúng có quy tắc và vòng đời độc lập.
+The diagram focuses on the main order states. Processes such as refunds, returns, complaints, or redeliveries can have their own lifecycles and link to the order via identifier. Do not force all of them into additional statuses on `Order` if they have independent rules and lifecycles.
 
-## Bảo vệ chuyển trạng thái trong Aggregate Root
+## Protecting state transitions inside the Aggregate Root
 
-### Kiểm tra trạng thái nguồn và điều kiện nghiệp vụ
+### Checking source state and business conditions
 
-Aggregate Root là nơi bảo vệ bất biến của aggregate. Hành vi chuyển trạng thái cần kiểm tra ít nhất:
+The Aggregate Root is where aggregate invariants are protected. State-transitioning behavior needs to check at least:
 
-1. Trạng thái hiện tại có cho phép hành động không?
-2. Các điều kiện nghiệp vụ trước khi chuyển đã thỏa mãn chưa?
-3. Có dữ liệu hoặc bằng chứng cần ghi nhận cùng quyết định không?
-4. Trạng thái mới và lịch sử thay đổi cần được cập nhật như thế nào?
-5. Có domain event nào cần được tạo ra sau khi thay đổi hợp lệ không?
+1. Does the current state permit the action?
+2. Are the business preconditions before transitioning satisfied?
+3. Is there data or evidence that must be recorded alongside the decision?
+4. How should the new state and change history be updated?
+5. Are there domain events that need to be created after a valid change?
 
-Không nên để caller tự đặt trạng thái mới rồi hy vọng dữ liệu khác nhất quán. Hành vi trên aggregate cần bảo vệ toàn bộ bất biến thuộc ranh giới của nó.
+Do not let callers set the new state themselves and hope other data stays consistent. Behaviors on the aggregate must protect all invariants within its boundary.
 
-### Ví dụ Java: Order quản lý vòng đời và lịch sử
+### Java example: Order managing lifecycle and history
 
 ```java
 import java.time.Instant;
@@ -212,59 +212,59 @@ public final class Order {
 }
 ```
 
-Ví dụ tập trung vào việc bảo vệ chuyển trạng thái. Các kiểu `OrderLine` và phần persistence được lược bỏ. Phương thức `expire()` có thể được bổ sung để chỉ cho phép hết hạn khi đơn còn `PLACED` và đã quá hạn; thời điểm hiện tại nên được truyền vào từ application layer thông qua `Clock` để dễ kiểm thử.
+The example focuses on protecting state transitions. `OrderLine` types and persistence are omitted. An `expire()` method can be added to allow expiration only while the order is still `PLACED` and overdue; current time should be passed in from the application layer via `Clock` for testability.
 
-Trong hệ thống thực tế, cần cân nhắc cách lưu lịch sử sao cho bền vững. Danh sách `history` trong bộ nhớ của aggregate chỉ là minh họa. Nếu lịch sử là yêu cầu kiểm toán hoặc cần truy vấn lâu dài, các bản ghi chuyển trạng thái cần được lưu trong cùng transaction với thay đổi trạng thái hoặc qua một cơ chế outbox/audit đáng tin cậy.
+In a real system, consider how to persist history durably. The in-memory `history` list on the aggregate is only illustrative. If history is an audit requirement or needs long-term querying, state transition records must be saved in the same transaction as the state change or through a reliable outbox/audit mechanism.
 
-### Không cho phép chuyển trạng thái bằng setter
+### Do not allow state transitions via setters
 
-Một setter như `setStatus(OrderStatus status)` cho phép caller bỏ qua ý nghĩa và điều kiện của hành động. Nếu có một hành vi quản trị đặc biệt cho phép điều chỉnh trạng thái, hãy đặt tên rõ như `reopenAfterReview()` hoặc `restoreFromSuspension()` và bảo vệ quyền, lý do, điều kiện cũng như lịch sử thay đổi.
+A setter like `setStatus(OrderStatus status)` lets callers bypass the meaning and conditions of the action. If there is a special administrative behavior allowing state adjustments, give it an explicit name such as `reopenAfterReview()` or `restoreFromSuspension()`, and protect permissions, reason, conditions, and change history.
 
-Không nên tạo một phương thức `transitionTo()` công khai nhận mọi trạng thái nếu nó khiến caller có thể yêu cầu chuyển tùy ý. Phương thức chuyển trạng thái chung có thể là chi tiết private được các hành vi nghiệp vụ gọi sau khi đã kiểm tra.
+Do not create a public `transitionTo()` method accepting any status if it enables callers to request arbitrary transitions. A generic transition helper can be a private detail called by business behaviors after validation.
 
-## Kết thúc vòng đời nghiệp vụ
+## Ending the business lifecycle
 
-### Kết thúc không chỉ có nghĩa là xóa
+### Ending does not only mean deleting
 
-Một đối tượng có thể ngừng hoạt động theo nhiều cách:
+An object can cease active operation in several ways:
 
-- **Completed:** công việc đã hoàn thành theo tiêu chí nghiệp vụ.
-- **Cancelled:** công việc bị hủy trước khi hoàn tất.
-- **Expired:** quyền hoặc yêu cầu hết hiệu lực theo thời hạn.
-- **Closed:** tài khoản, hợp đồng hoặc hồ sơ được đóng theo một quyết định nghiệp vụ.
-- **Archived:** dữ liệu được chuyển khỏi vùng vận hành thường xuyên nhưng vẫn được giữ để tra cứu theo chính sách.
-- **Deleted:** dữ liệu được xóa theo quy tắc lưu trữ và nghĩa vụ áp dụng.
+- **Completed:** work finished according to business criteria.
+- **Cancelled:** work aborted before completion.
+- **Expired:** right or request became invalid due to deadline.
+- **Closed:** account, contract, or record closed per a business decision.
+- **Archived:** data moved out of regular operational areas yet retained for lookup per policy.
+- **Deleted:** data removed according to retention rules and applicable obligations.
 
-Các trạng thái này không thể thay thế cho nhau. Đơn hàng hoàn tất là kết quả kinh doanh; đơn hàng bị hủy là một kết quả khác; archive là cách quản lý dữ liệu; delete là thao tác vòng đời dữ liệu. Một đơn hàng có thể `COMPLETED` rồi nhiều tháng sau được chuyển sang kho lưu trữ mà trạng thái nghiệp vụ vẫn là `COMPLETED`.
+These states are not interchangeable. A completed order is a business outcome; a cancelled order is a different outcome; archiving is a data management approach; deletion is a data lifecycle operation. An order can be `COMPLETED` and months later moved to archive storage while its business state remains `COMPLETED`.
 
-### Hành vi kết thúc cần ghi nhận lý do và thời điểm
+### Ending behaviors should record reason and timestamp
 
-Đối với hành động có ảnh hưởng lớn, nên ghi nhận dữ liệu giúp giải thích quyết định:
+For high-impact actions, record data that explains the decision:
 
-- Thời điểm bắt đầu và kết thúc.
-- Tác nhân hoặc hệ thống khởi tạo.
-- Lý do hoặc mã nguyên nhân.
-- Trạng thái trước và sau.
-- Tham chiếu đến yêu cầu hoặc bằng chứng liên quan.
-- Phiên bản hoặc command ID nếu cần truy vết thao tác.
+- Start and end timestamps.
+- Initiating actor or system.
+- Reason or reason code.
+- Before and after states.
+- Reference to the related request or evidence.
+- Version or command ID if operation tracing is needed.
 
-Không phải mọi loại dữ liệu đều cần tất cả trường trên. Hãy xác định yêu cầu kiểm toán, hỗ trợ khách hàng, đối soát và vận hành trước khi quyết định schema lịch sử.
+Not every data type needs all fields above. Determine audit, customer support, reconciliation, and operational requirements before deciding on the history schema.
 
-### Hành vi hủy, đóng và hết hạn
+### Cancellation, closing, and expiration behaviors
 
-Hủy là một hành động nghiệp vụ, thường cần lý do và có thể kích hoạt bước bù trừ. Ví dụ, hủy đơn đã giữ hàng có thể yêu cầu giải phóng tồn kho; hủy đơn đã thanh toán có thể cần tạo yêu cầu hoàn tiền. Không nên chỉ đổi `status = CANCELLED` rồi xem toàn bộ quy trình đã kết thúc.
+Cancellation is a business action, often requiring a reason and potentially triggering compensating steps. For instance, cancelling an order with reserved goods may require releasing inventory; cancelling a paid order may require creating a refund request. Do not simply change `status = CANCELLED` and consider the entire workflow finished.
 
-Đóng tài khoản có thể cần kiểm tra số dư, giao dịch đang chờ, quyền truy cập và nghĩa vụ còn tồn tại. Hết hạn có thể được kích hoạt bởi scheduler, nhưng scheduler chỉ là tác nhân kỹ thuật; aggregate vẫn cần kiểm tra thời hạn và trạng thái hiện tại trước khi chuyển.
+Closing an account may require checking balances, pending transactions, access rights, and remaining obligations. Expiration can be triggered by a scheduler, yet the scheduler is only a technical driver; the aggregate still needs to verify the deadline and current state before transitioning.
 
-Các lệnh kết thúc nên có tính an toàn khi được gửi lại. Nếu một yêu cầu hủy đã được xử lý, lần gửi lại có thể trả kết quả hiện tại hoặc kết quả idempotent theo hợp đồng use case. Nếu yêu cầu lặp có thể tạo refund hoặc giải phóng tài nguyên lần thứ hai, cần command ID/idempotency key và kiểm soát tác dụng phụ.
+Termination commands should be safe when resent. If a cancellation request has already been processed, a repeat request can return the current result or an idempotent outcome per the use case contract. If a repeat request could create a second refund or release resources twice, use a command ID/idempotency key and control side effects.
 
-## Lưu trữ lịch sử: trạng thái hiện tại và quá khứ
+## Storing history: current state and the past
 
-### Trạng thái hiện tại không kể hết câu chuyện
+### Current state does not tell the whole story
 
-Một cột `status` chỉ cho biết trạng thái hiện tại. Nếu cần trả lời “đơn đã bị hủy lúc nào?”, “ai chuyển đơn sang đang xử lý?” hoặc “vì sao tài khoản bị đóng?”, hệ thống cần lịch sử thay đổi hoặc audit trail.
+A `status` column only reveals the current state. If you need to answer "when was the order cancelled?", "who moved the order into processing?", or "why was the account closed?", the system needs change history or an audit trail.
 
-Một bảng lịch sử trạng thái có thể có cấu trúc:
+A state history table might have this structure:
 
 ```sql
 CREATE TABLE order_status_history (
@@ -282,11 +282,11 @@ CREATE TABLE order_status_history (
 );
 ```
 
-Đây là ví dụ SQL theo cú pháp PostgreSQL. `from_status` có thể null cho lần khởi tạo đầu tiên; nếu muốn bắt buộc có trạng thái nguồn, có thể ghi một bản ghi sự kiện tạo riêng. `sequence_no` giúp sắp xếp các thay đổi trong phạm vi một đơn, kể cả khi hai timestamp có độ phân giải giống nhau. `changed_at` lưu thời điểm nghiệp vụ được ghi nhận theo quy ước của hệ thống.
+This is a SQL example using PostgreSQL syntax. `from_status` can be null for the initial creation; if you want to require a source status, you can record a dedicated creation event row. `sequence_no` helps order changes within an order even if two timestamps share the same resolution. `changed_at` stores the business timestamp recorded according to system convention.
 
-### Ghi trạng thái và lịch sử trong cùng transaction
+### Writing state and history in the same transaction
 
-Nếu cập nhật `orders.status` thành công nhưng insert lịch sử thất bại, trạng thái hiện tại và lịch sử sẽ mâu thuẫn. Ngược lại, lịch sử có thể ghi một chuyển đổi chưa bao giờ được commit. Nếu cả hai thuộc cùng ranh giới lưu trữ, hãy ghi chúng trong cùng transaction:
+If updating `orders.status` succeeds while inserting history fails, current state and history will contradict each other. Conversely, history could record a transition that never committed. If both belong to the same storage boundary, write them in the same transaction:
 
 ```java
 @Transactional
@@ -298,100 +298,100 @@ public void cancelOrder(CancelOrderCommand command) {
 }
 ```
 
-Đoạn mã là phác thảo để minh họa ý tưởng; cách lấy các thay đổi mới cần tránh ghi lặp toàn bộ lịch sử mỗi lần lưu. Có thể dùng change set, domain event được tạo trong aggregate, hoặc persistence mapping phù hợp. Nếu lịch sử được lưu trong cùng aggregate table/transaction, repository có thể đảm nhận việc ghi các thay đổi liên quan. Nếu ghi sang hệ thống khác, cần outbox hoặc cơ chế đảm bảo giao nhận.
+The code is a sketch illustrating the concept; the way new changes are retrieved must avoid rewriting the entire history on every save. You can use a change set, domain events generated inside the aggregate, or appropriate persistence mapping. If history is saved within the same aggregate table/transaction, the repository can handle writing related changes. If writing to another system, use an outbox or delivery guarantee mechanism.
 
-### Phân biệt bốn loại thông tin
+### Distinguishing four types of information
 
-| Khái niệm | Mục đích | Ví dụ |
+| Concept | Purpose | Example |
 |---|---|---|
-| Trạng thái hiện tại | Biết đối tượng đang ở đâu trong vòng đời | `Order.status = FULFILLING` |
-| Lịch sử chuyển trạng thái | Biết các lần đổi trạng thái và ngữ cảnh | `PLACED -> FULFILLING`, thời điểm, tác nhân, lý do |
-| Audit log | Ghi nhận ai đã thực hiện hành động nào trên dữ liệu/hệ thống để truy vết | Người quản trị thay đổi thông tin tài khoản |
-| Domain event | Diễn đạt sự việc có ý nghĩa đã xảy ra để mô hình hoặc thành phần khác phản ứng | `OrderPlaced`, `OrderCancelled` |
+| Current state | Know where the object currently sits in its lifecycle | `Order.status = FULFILLING` |
+| State transition history | Know state changes and their context | `PLACED -> FULFILLING`, timestamp, actor, reason |
+| Audit log | Record who performed what action on data/system for traceability | Administrator modified account information |
+| Domain event | Express meaningful occurrences so the model or other components react | `OrderPlaced`, `OrderCancelled` |
 
-Các khái niệm có thể dùng chung một nguồn dữ liệu nhưng không đồng nghĩa. Domain event thường được đặt theo điều đã xảy ra và mang ý nghĩa miền; audit log có thể ghi cả thao tác kỹ thuật hoặc truy cập; lịch sử trạng thái tập trung vào chuỗi trạng thái. Không nên dùng log ứng dụng thông thường làm nguồn lịch sử nghiệp vụ duy nhất nếu log có thể bị xoay vòng, thiếu cấu trúc hoặc không có bảo đảm lưu giữ.
+These concepts can share a data source, yet they are not synonymous. Domain events are typically named after what happened and carry domain meaning; audit logs can also record technical or access operations; state history focuses on the sequence of states. Do not rely on standard application logs as the sole source of business history if logs can rotate, lack structure, or lack retention guarantees.
 
-### Domain Event không đồng nghĩa với Event Sourcing
+### Domain Event does not equal Event Sourcing
 
-Một aggregate có thể phát `OrderCancelled` để thông báo việc hủy đã xảy ra, đồng thời lưu trạng thái hiện tại trong bảng `orders`. Lịch sử có thể được lưu ở bảng audit riêng. Đây là cách dùng domain event trong kiến trúc thông thường, không phải Event Sourcing.
+An aggregate can emit `OrderCancelled` to announce that cancellation occurred while saving current state in the `orders` table. History can be stored in a separate audit table. This is using domain events in a conventional architecture, not Event Sourcing.
 
-Trong **Event Sourcing**, chuỗi sự kiện là nguồn dữ liệu chính để dựng lại trạng thái aggregate. Cách này mang lại khả năng tái dựng lịch sử và phân tích theo thời gian, nhưng yêu cầu quản lý schema event, versioning, projection, snapshot, replay và xử lý dữ liệu nhạy cảm. Không nên chọn Event Sourcing chỉ vì cần lưu lịch sử chuyển trạng thái; một bảng history hoặc audit thường đơn giản hơn.
+In **Event Sourcing**, the sequence of events is the primary data source used to rebuild aggregate state. This approach provides historical reconstruction and time-travel analysis, yet requires managing event schemas, versioning, projections, snapshots, replay, and sensitive data handling. Do not choose Event Sourcing merely because you need to store state transition history; a history or audit table is usually simpler.
 
-## Archive, soft delete và xóa vật lý
+## Archive, soft delete, and physical deletion
 
-### Archive: chuyển dữ liệu ra khỏi vùng vận hành thường xuyên
+### Archive: moving data out of regular operations
 
-Archive thường dùng khi dữ liệu đã ít được truy cập trong quy trình hằng ngày nhưng vẫn cần tra cứu, đối soát hoặc báo cáo. Có thể chuyển dữ liệu sang bảng archive, schema riêng, partition cũ hoặc kho lưu trữ chuyên biệt.
+Archiving is typically used when data is rarely accessed in daily workflows but is still needed for lookup, reconciliation, or reporting. Data can be moved to an archive table, separate schema, older partition, or dedicated archive store.
 
-Trước khi archive, cần xác định:
+Before archiving, determine:
 
-- Khi nào dữ liệu đủ điều kiện lưu trữ?
-- Các quan hệ nào phải được giữ để tra cứu được bản ghi?
-- Có cần truy cập lịch sử trong cùng giao diện hay qua công cụ riêng?
-- Cách phục hồi hoặc xuất dữ liệu khi có yêu cầu là gì?
-- Chỉ mục, partition và quyền truy cập được quản lý thế nào?
+- When is data eligible for archiving?
+- Which relationships must be preserved to look up the record?
+- Is historical access needed in the same UI or via a separate tool?
+- What is the procedure for restoring or exporting data on request?
+- How are indexes, partitions, and access permissions managed?
 
-Archive không nhất thiết thay đổi trạng thái nghiệp vụ. Một hợp đồng đã hết hạn có thể được archive nhưng vẫn giữ trạng thái `EXPIRED` và toàn bộ lịch sử liên quan.
+Archiving does not necessarily change business state. An expired contract can be archived while keeping its `EXPIRED` state and all related history.
 
-### Soft delete: đánh dấu không còn hiển thị hoặc sử dụng
+### Soft delete: marking no longer visible or active
 
-Soft delete thường thêm một cờ hoặc thời điểm như `deleted_at`, `is_deleted` để ứng dụng ẩn bản ghi khỏi các truy vấn thông thường. Nó hữu ích khi cần khôi phục hoặc tránh xóa ngay dữ liệu có liên quan.
+Soft delete typically adds a flag or timestamp like `deleted_at` or `is_deleted` so the application hides the record from standard queries. It is useful when recovery is needed or to avoid immediately deleting related data.
 
-Tuy nhiên, soft delete không phải là xóa dữ liệu. Bản ghi vẫn tồn tại, có thể còn chứa thông tin cá nhân hoặc dữ liệu nhạy cảm và vẫn cần được bảo vệ theo chính sách truy cập/lưu trữ. Các unique constraint, foreign key và truy vấn phải được thiết kế để xử lý bản ghi đã đánh dấu xóa. Không nên dùng soft delete thay cho trạng thái nghiệp vụ như `CANCELLED` hoặc `CLOSED`.
+However, soft delete is not data deletion. The record still exists, may still contain personal or sensitive data, and still needs protection under access/retention policies. Unique constraints, foreign keys, and queries must be designed to handle records marked as deleted. Do not use soft delete in place of business states like `CANCELLED` or `CLOSED`.
 
-### Xóa vật lý và ẩn danh hóa
+### Physical deletion and anonymization
 
-Xóa vật lý loại bỏ dữ liệu khỏi nơi lưu trữ chính, nhưng có thể còn bản sao trong backup, log, replica hoặc hệ thống downstream. Cần có quy trình rõ để xác định phạm vi xóa và thời điểm các bản sao hết hạn theo chính sách.
+Physical deletion removes data from primary storage, though copies may still remain in backups, logs, replicas, or downstream systems. A clear process is needed to define deletion scope and when copies expire per policy.
 
-Ẩn danh hóa (anonymization) thay đổi hoặc loại bỏ thông tin có thể nhận diện cá nhân trong khi giữ lại phần dữ liệu cần cho thống kê hoặc lịch sử nghiệp vụ. Đây không phải lúc nào cũng tương đương với xóa; nếu vẫn có thể liên kết ngược để nhận diện cá nhân thì dữ liệu chưa thực sự ẩn danh theo mục đích mong muốn. Có thể cần pseudonymization hoặc tách thông tin nhận diện khỏi dữ liệu giao dịch.
+Anonymization alters or removes personally identifiable information while retaining the portion of data needed for statistics or business history. This is not always equivalent to deletion; if data can still be linked back to identify an individual, it is not truly anonymized for the intended purpose. Pseudonymization or separating identifying details from transaction data may be required.
 
-Việc lưu giữ và xóa phải tuân theo mục đích xử lý, nghĩa vụ pháp lý, hợp đồng và chính sách của tổ chức. Không nên tự đặt thời hạn lưu chung cho mọi loại dữ liệu. Hãy làm rõ với bộ phận có thẩm quyền và chỉ giữ dữ liệu cần thiết trong thời gian được phép.
+Retention and deletion must follow processing purposes, legal obligations, contracts, and organizational policies. Do not invent a universal retention period for all data types. Clarify with authorized stakeholders and keep only necessary data for the permitted duration.
 
-### So sánh các lựa chọn
+### Comparing options
 
-| Cách xử lý | Dữ liệu còn ở hệ thống vận hành? | Có thể tra cứu? | Mục đích chính |
+| Approach | Data remains in operational system? | Queryable? | Primary purpose |
 |---|---|---|---|
-| Giữ trạng thái kết thúc | Có | Có | Ghi nhận kết quả nghiệp vụ |
-| Archive | Có thể chuyển sang vùng lưu trữ riêng | Có, qua luồng truy cập lưu trữ | Giảm tải dữ liệu hoạt động nhưng giữ lịch sử |
-| Soft delete | Có, thường bị ẩn khỏi truy vấn mặc định | Có nếu có quyền và truy vấn phù hợp | Đánh dấu không còn hiển thị/sử dụng |
-| Anonymization | Giữ phần dữ liệu đã loại thông tin nhận diện | Có thể, tùy mục đích | Giữ giá trị phân tích mà giảm khả năng nhận diện |
-| Physical deletion | Bản ghi bị xóa khỏi kho chính | Không qua luồng thông thường; bản sao có thể còn theo chính sách | Loại bỏ dữ liệu khi đủ điều kiện |
+| Keep terminal state | Yes | Yes | Record business outcome |
+| Archive | May move to separate storage area | Yes, via archive access flow | Reduce active data load while preserving history |
+| Soft delete | Yes, usually hidden from default queries | Yes, with appropriate permissions and queries | Mark as no longer displayed/active |
+| Anonymization | Keeps data with identifiers removed | Possibly, depending on purpose | Retain analytical value while reducing identifiability |
+| Physical deletion | Record removed from primary store | Not via standard flow; copies may remain per policy | Remove data once eligible |
 
-## Quy trình thiết kế vòng đời và lịch sử
+## Lifecycle and history design process
 
-### Bước 1: Xác định điểm bắt đầu và điểm kết thúc
+### Step 1: Identify starting and ending points
 
-Hỏi đối tượng được tạo bởi hành động nào, khi nào bắt đầu có hiệu lực và điều kiện nào khiến vòng đời kết thúc. Phân biệt kết thúc thành công, hủy, hết hạn, đóng và bị thu hồi nếu chúng mang ý nghĩa khác nhau.
+Ask which action creates the object, when it takes effect, and which conditions end its lifecycle. Distinguish successful completion, cancellation, expiration, closing, and revocation if they carry different meanings.
 
-### Bước 2: Liệt kê trạng thái có ý nghĩa
+### Step 2: List meaningful states
 
-Chỉ tạo trạng thái giúp nghiệp vụ đưa ra quyết định hoặc diễn đạt một giai đoạn thực tế. Nếu hai trạng thái không khác nhau về hành động được phép, trách nhiệm hoặc kết quả, hãy xem có cần tách chúng không. Nếu một trường đang trộn nhiều chiều như trạng thái đơn và trạng thái thanh toán, hãy cân nhắc mô hình riêng.
+Only create states that help the business make decisions or express a real stage. If two states do not differ in allowed actions, responsibilities, or outcomes, evaluate whether separating them is necessary. If one field mixes multiple dimensions like order status and payment status, consider separate models.
 
-### Bước 3: Vẽ các chuyển đổi và điều kiện
+### Step 3: Map transitions and conditions
 
-Với mỗi cặp trạng thái, ghi hành động, tác nhân, điều kiện trước, dữ liệu cần có, trạng thái sau và kết quả phụ. Hỏi cả trường hợp thất bại, gửi lệnh lặp và yêu cầu đến muộn.
+For each pair of states, document the action, actor, preconditions, required data, post-state, and side outcomes. Also ask about failure cases, duplicate commands, and late requests.
 
-### Bước 4: Đặt hành vi vào Aggregate Root
+### Step 4: Place behaviors on the Aggregate Root
 
-Tạo các phương thức diễn đạt ý định như `place`, `cancel`, `close` hoặc `expire`. Root kiểm tra trạng thái nguồn và bất biến. Không công khai setter trạng thái tùy ý.
+Create methods expressing intent such as `place`, `cancel`, `close`, or `expire`. The root validates source state and invariants. Do not expose arbitrary state setters.
 
-### Bước 5: Xác định lịch sử cần giữ
+### Step 5: Determine history to keep
 
-Hỏi ai cần biết điều gì đã xảy ra, vì sao và trong bao lâu. Phân biệt nhu cầu audit, lịch sử trạng thái, domain event, báo cáo và khả năng tái dựng trạng thái. Chọn cấu trúc lưu phù hợp với mục tiêu thực tế.
+Ask who needs to know what happened, why, and for how long. Distinguish needs for auditing, state history, domain events, reporting, and state reconstruction. Choose storage structures aligned with real goals.
 
-### Bước 6: Xác định chính sách kết thúc dữ liệu
+### Step 6: Define data end-of-life policy
 
-Sau khi nghiệp vụ kết thúc, dữ liệu sẽ tiếp tục được truy cập ở đâu? Có cần archive, soft delete, anonymization hay physical deletion không? Những quan hệ và bản sao nào bị ảnh hưởng? Ai có quyền phê duyệt?
+After business activity ends, where will data continue to be accessed? Are archive, soft delete, anonymization, or physical deletion needed? Which relationships and copies are affected? Who has approval authority?
 
-### Bước 7: Kiểm tra đồng thời và vận hành
+### Step 7: Check concurrency and operations
 
-Hai lệnh chuyển trạng thái đồng thời có thể cùng đọc một trạng thái nguồn. Hãy dùng version/optimistic locking, khóa phù hợp hoặc cập nhật có điều kiện để chỉ một chuyển đổi thành công. Xác định cách retry, idempotency, outbox, cảnh báo và đối soát.
+Two concurrent transition commands may read the same source state. Use version/optimistic locking, appropriate locks, or conditional updates so only one transition succeeds. Define retry handling, idempotency, outbox, alerting, and reconciliation.
 
-## Đồng thời khi chuyển trạng thái
+## Concurrency during state transitions
 
-Giả sử hai nhân viên cùng hủy một đơn hàng hoặc một người hủy trong khi tiến trình khác bắt đầu giao hàng. Cả hai có thể tải `Order` ở trạng thái `PLACED`, sau đó mỗi bên thực hiện một hành vi khác nhau. Nếu không có kiểm soát đồng thời, thay đổi sau có thể ghi đè thay đổi trước hoặc lịch sử không khớp trạng thái cuối.
+Suppose two staff members cancel an order simultaneously, or one cancels while another process begins delivery. Both may load `Order` in the `PLACED` state and then each executes a different behavior. Without concurrency control, the later change can overwrite the earlier one or history will mismatch the final state.
 
-Một cách phổ biến là optimistic locking với version:
+A common approach is optimistic locking with a version:
 
 ```java
 @Entity
@@ -407,46 +407,46 @@ public class OrderRecord {
 }
 ```
 
-Khi hai transaction cùng đọc version 7, chỉ transaction đầu tiên cập nhật thành công và tăng version lên 8. Transaction còn lại không thể cập nhật với version 7 và nhận lỗi xung đột. Ứng dụng tải lại trạng thái rồi quyết định trả lỗi, thử lại hoặc xác nhận rằng hành động đã được thực hiện.
+When two transactions both read version 7, only the first transaction updates successfully and increments version to 8. The other transaction cannot update against version 7 and receives a conflict error. The application reloads state and decides whether to return an error, retry, or confirm that the action has already been performed.
 
-Nếu hai lệnh giống nhau được gửi lại, idempotency key hoặc command ID có thể giúp nhận diện yêu cầu trùng. Nếu hai lệnh khác nhau cạnh tranh, quy tắc nghiệp vụ phải quyết định hành động nào được phép. Không nên tự động retry một lệnh `cancel` sau khi đơn đã chuyển sang `FULFILLING` nếu chính sách không cho phép hủy ở giai đoạn đó.
+If two identical commands are resent, an idempotency key or command ID helps detect duplicate requests. If two different commands compete, business rules must decide which action is permitted. Do not automatically retry a `cancel` command after an order has transitioned to `FULFILLING` if policy forbids cancellation at that stage.
 
-Lịch sử trạng thái cần được ghi trong cùng transaction với cập nhật aggregate hoặc qua cơ chế đảm bảo nhất quán. Nếu công bố event ra message broker, Transactional Outbox giúp tránh tình trạng trạng thái đã commit nhưng event bị mất. Consumer cũng cần idempotent vì message có thể được gửi lại.
+State history needs to be written in the same transaction as the aggregate update or via a consistency-guaranteeing mechanism. If publishing events to a message broker, a Transactional Outbox prevents the situation where state commits while the event is lost. Consumers also need to be idempotent because messages may be redelivered.
 
-## Những sai lầm thường gặp
+## Common mistakes
 
-| Sai lầm | Hệ quả | Cách điều chỉnh |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Cho phép `setStatus()` tùy ý | Có thể bỏ qua điều kiện và bước nghiệp vụ | Dùng hành vi chuyển trạng thái có tên |
-| Tạo quá nhiều trạng thái kỹ thuật | Mô hình khó hiểu và trộn trạng thái nội bộ với nghiệp vụ | Chỉ giữ trạng thái có ý nghĩa với quyết định miền |
-| Dùng một trường status cho nhiều vòng đời | Không biểu diễn được các tiến trình độc lập | Tách trạng thái đơn, thanh toán, giao hàng khi cần |
-| Chỉ lưu trạng thái hiện tại | Không giải thích được ai đổi và vì sao | Lưu lịch sử/audit phù hợp |
-| Nhầm domain event với audit log | Thiếu thông tin truy vết hoặc event mang quá nhiều dữ liệu kỹ thuật | Xác định mục đích và schema riêng |
-| Nghĩ cần lịch sử là phải dùng Event Sourcing | Tăng độ phức tạp không cần thiết | Cân nhắc bảng history hoặc audit trước |
-| Hủy chỉ bằng cách đổi status | Không giải phóng hàng, xử lý tiền hoặc nghĩa vụ liên quan | Mô hình hóa quy trình hủy và các bước bù trừ |
-| Xem archive hoặc soft delete là xóa | Dữ liệu vẫn tồn tại nhưng không được quản lý đúng | Xác định chính sách truy cập, lưu giữ và xóa |
-| Ghi trạng thái và lịch sử ở hai transaction độc lập | Hai nguồn có thể mâu thuẫn | Ghi cùng transaction hoặc dùng outbox |
-| Không kiểm soát chuyển đổi đồng thời | Hai hành động có thể ghi đè hoặc tạo lịch sử sai | Dùng version, lock hoặc conditional update |
-| Không xác định chính sách lưu giữ | Lưu quá lâu hoặc xóa quá sớm | Xác nhận mục đích, nghĩa vụ và thời hạn với chủ sở hữu dữ liệu |
+| Allowing arbitrary `setStatus()` | Can bypass business conditions and steps | Use named state-transitioning behaviors |
+| Creating too many technical states | Hard-to-understand model mixing internal and business states | Keep only states meaningful to domain decisions |
+| Using one status field for multiple lifecycles | Cannot express independent processes | Separate order, payment, and delivery states when needed |
+| Storing only current state | Cannot explain who changed it and why | Store appropriate history/audit records |
+| Confusing domain event with audit log | Missing traceability info or events bloated with technical data | Define distinct purposes and schemas |
+| Thinking history requires Event Sourcing | Adds unnecessary complexity | Consider history or audit tables first |
+| Cancelling merely by changing status | Fails to release inventory, handle funds, or related obligations | Model the cancellation workflow and compensating steps |
+| Treating archive or soft delete as deletion | Data still exists but is unmanaged | Define access, retention, and deletion policies |
+| Writing state and history in two independent transactions | Two sources can contradict | Write in the same transaction or use an outbox |
+| Not controlling concurrent transitions | Two actions can overwrite or produce wrong history | Use version, locks, or conditional updates |
+| Failing to define retention policies | Keeping too long or deleting too early | Confirm purpose, obligations, and retention limits with data owners |
 
-## Checklist rà soát vòng đời
+## Lifecycle review checklist
 
-Trước khi hoàn tất mô hình, hãy kiểm tra:
+Before finalizing the model, verify:
 
-- [ ] Điểm bắt đầu, trạng thái ban đầu và các trạng thái kết thúc được định nghĩa rõ.
-- [ ] Mỗi chuyển đổi có hành động và điều kiện hợp lệ.
-- [ ] Aggregate Root bảo vệ trạng thái nguồn và bất biến trước khi chuyển.
-- [ ] Không có setter công khai cho phép thay đổi trạng thái tùy ý.
-- [ ] Các trường hợp hủy, hết hạn, đóng, khôi phục hoặc chuyển lại được mô tả rõ.
-- [ ] Các vòng đời độc lập như đơn hàng, thanh toán và giao hàng không bị gộp tùy tiện.
-- [ ] Lịch sử ghi đủ thời điểm, tác nhân, trạng thái trước/sau và lý do theo nhu cầu.
-- [ ] Trạng thái và lịch sử được lưu nhất quán.
-- [ ] Domain event, audit log và Event Sourcing được phân biệt đúng mục đích.
-- [ ] Chính sách archive, soft delete, anonymization và physical deletion được xác định.
-- [ ] Thời hạn lưu giữ và quyền truy cập được xác nhận với chủ sở hữu dữ liệu.
-- [ ] Chuyển trạng thái đồng thời có version, lock hoặc cơ chế tương đương.
-- [ ] Lệnh lặp, retry và message trùng không tạo tác dụng phụ nhiều lần.
+- [ ] Starting point, initial state, and terminal states are clearly defined.
+- [ ] Each transition has a valid action and conditions.
+- [ ] Aggregate Root protects source state and invariants before transitioning.
+- [ ] No public setters allow arbitrary state changes.
+- [ ] Cancellation, expiration, closing, reopening, or reversal cases are clearly described.
+- [ ] Independent lifecycles such as order, payment, and delivery are not arbitrarily merged.
+- [ ] History records timestamp, actor, before/after state, and reason as required.
+- [ ] State and history are persisted consistently.
+- [ ] Domain event, audit log, and Event Sourcing are distinguished for their proper purposes.
+- [ ] Archive, soft delete, anonymization, and physical deletion policies are defined.
+- [ ] Retention periods and access permissions are confirmed with data owners.
+- [ ] Concurrent state transitions have version, locks, or equivalent mechanisms.
+- [ ] Repeated commands, retries, and duplicate messages do not cause repeated side effects.
 
-## Kết luận
+## Conclusion
 
-Vòng đời của một entity hoặc aggregate cần được mô hình hóa bằng trạng thái có ý nghĩa và hành vi chuyển đổi được kiểm soát. Aggregate Root bảo vệ điều kiện chuyển, còn lịch sử giúp giải thích quá trình thay đổi và hỗ trợ kiểm toán, vận hành hoặc đối soát. Khi kết thúc vòng đời, hãy phân biệt kết quả nghiệp vụ với archive, soft delete, ẩn danh hóa và xóa vật lý. Kết hợp mô hình miền, lưu lịch sử nhất quán và kiểm soát đồng thời giúp hệ thống duy trì được cả trạng thái hiện tại lẫn dấu vết đáng tin cậy của những gì đã xảy ra.
+The lifecycle of an entity or aggregate should be modeled with meaningful states and controlled transition behaviors. The Aggregate Root protects transition conditions, while history explains the change process and supports auditing, operations, or reconciliation. At end of life, distinguish business outcomes from archiving, soft deletion, anonymization, and physical deletion. Combining the domain model, consistent history persistence, and concurrency control enables the system to maintain both accurate current state and a trustworthy trail of what happened.

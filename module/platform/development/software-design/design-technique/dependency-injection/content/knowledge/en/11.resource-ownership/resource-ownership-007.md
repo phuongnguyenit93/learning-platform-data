@@ -1,68 +1,68 @@
-# Tránh đóng hai lần hoặc sử dụng tài nguyên đã đóng
+# Avoiding Double Close or Using an Already-Closed Resource
 
-## 1. Vấn đề: còn tham chiếu nhưng tài nguyên không còn dùng được
+## 1. The Problem: Reference Remains, Yet the Resource Is No Longer Usable
 
-Trong Java, một biến có thể tiếp tục giữ tham chiếu tới đối tượng sau khi đối tượng ấy đã đóng file, socket, connection hoặc một tài nguyên khác. Đối tượng vẫn tồn tại trong bộ nhớ, nhưng thao tác trên nó có thể thất bại.
+In Java, a variable can continue holding a reference to an object after that object has closed a file, socket, connection, or another resource. The object still exists in memory, yet operations on it may fail.
 
-Hai lỗi cần phân biệt là:
+Two errors to distinguish are:
 
-1. **Đóng hai lần (double close):** nhiều nơi cùng gọi `close()` trên một tài nguyên, hoặc cùng một nơi đóng lại tài nguyên đã đóng.
-2. **Sử dụng sau khi đóng (use after close):** một thành phần tiếp tục đọc, ghi hoặc gọi API của tài nguyên khi vòng đời hợp lệ của nó đã kết thúc.
+1. **Double close:** multiple places call `close()` on one resource, or the same place closes an already-closed resource again.
+2. **Use after close:** a component continues reading, writing, or calling a resource's API after its valid lifecycle has ended.
 
-Ví dụ, `OrderService` và `ReportService` cùng nhận một logger. Nếu `OrderService` tự đóng logger sau khi ghi đơn hàng, `ReportService` có thể lỗi khi ghi báo cáo, mặc dù nó vẫn giữ tham chiếu Java hợp lệ đến chính logger đó.
+For example, `OrderService` and `ReportService` both receive a logger. If `OrderService` closes the logger itself after recording an order, `ReportService` may fail when writing a report, even though it still holds a valid Java reference to that very logger.
 
-Đây là chủ đề **Sở hữu tài nguyên** trong module **Dependency Injection (DI)**. Khi học **Dependency Injection** và **Inversion of Control (IoC)**, việc chuyển quyền tạo và lắp ghép đối tượng ra **composition root** giúp trả lời câu hỏi ai sở hữu và khi nào được đóng dependency. Bài này thực hành Java thuần, constructor injection, scope, vòng đời và kiểm thử trước khi xem xét DI container.
+This is the **Resource Ownership** topic in the **Dependency Injection (DI)** module. When learning **Dependency Injection** and **Inversion of Control (IoC)**, moving object creation and wiring out to the **composition root** helps answer who owns a dependency and when it may be closed. This lesson practices plain Java, constructor injection, scopes, lifecycles, and testing before examining DI containers.
 
-Sau bài học, bạn có thể xác định trách nhiệm đóng tài nguyên trong object graph, tránh double close và use-after-close, chọn đúng phạm vi `try-with-resources`, tổ chức shutdown theo vòng đời và kiểm tra những quy tắc này bằng test double.
+After this lesson, you will be able to assign resource closing responsibilities in an object graph, avoid double close and use-after-close, choose the right `try-with-resources` scope, organize lifecycle-based shutdown, and test these rules using test doubles.
 
-## 2. Sở hữu, mượn và chia sẻ là ba quan hệ cần tách rõ
+## 2. Owning, Borrowing, and Sharing Are Three Relationships to Keep Separate
 
-Một thao tác truyền tham chiếu như `new OrderService(log)` **không tạo bản sao** của `log` và **không tự chuyển quyền sở hữu**. Constructor injection chỉ làm dependency trở nên tường minh. Trách nhiệm đóng phải được xác định bằng hợp đồng và cách lắp ghép.
+Passing a reference such as `new OrderService(log)` **does not copy** `log` and **does not automatically transfer ownership**. Constructor injection only makes the dependency explicit. Closing responsibility must be established by contract and wiring.
 
-| Quan hệ | Ý nghĩa | Quy tắc đối với `close()` |
+| Relationship | Meaning | Rule for `close()` |
 | --- | --- | --- |
-| **Sở hữu (owner)** | Thành phần chịu trách nhiệm quản lý vòng đời của tài nguyên | Đóng tại đúng thời điểm kết thúc phạm vi sở hữu |
-| **Mượn để sử dụng (borrower)** | Thành phần nhận tham chiếu để thao tác trong phạm vi được cho phép | Không tự đóng tài nguyên của bên cấp, trừ khi hợp đồng trao quyền |
-| **Chia sẻ (sharing)** | Hai hay nhiều thành phần trỏ tới cùng một instance | Chỉ chia sẻ quyền sử dụng; quyền đóng vẫn cần người chịu trách nhiệm rõ ràng |
-| **Chuyển giao sở hữu (ownership transfer)** | API quy định bên nhận tiếp quản việc đóng | Bên nhận đóng; bên gửi không tiếp tục dùng hoặc tự đóng theo hợp đồng đó |
+| **Owner** | Component responsible for managing the resource's lifecycle | Closes at the exact end of the ownership boundary |
+| **Borrower** | Component receiving a reference to operate within permitted bounds | Does not close the provider's resource itself, unless the contract grants authority |
+| **Sharing** | Two or more components pointing to the same instance | Only shares usage rights; closing authority still requires one clear responsible party |
+| **Ownership transfer** | API stipulates the recipient takes over closing | Recipient closes; sender stops using or closing it per that contract |
 
-Với một logger dùng chung, sơ đồ trách nhiệm nên như sau:
+With a shared logger, the responsibility diagram should look like this:
 
 ```mermaid
 flowchart TB
-    Root["Composition root: chủ sở hữu"]
-    Log["FileAuditLog: tài nguyên dùng chung"]
-    Orders["OrderService: mượn"]
-    Reports["ReportService: mượn"]
+    Root["Composition root: owner"]
+    Log["FileAuditLog: shared resource"]
+    Orders["OrderService: borrower"]
+    Reports["ReportService: borrower"]
 
-    Root -->|"tạo và đóng khi ứng dụng kết thúc"| Log
+    Root -->|"creates and closes when application ends"| Log
     Root -->|"constructor injection"| Orders
     Root -->|"constructor injection"| Reports
-    Orders -.->|"record(...), không close"| Log
-    Reports -.->|"record(...), không close"| Log
+    Orders -.->|"record(...), no close"| Log
+    Reports -.->|"record(...), no close"| Log
 ```
 
-**Quy tắc làm việc hữu ích:** một dependency được inject thường được xem là **tài nguyên mượn**, trừ khi hợp đồng công khai quy định bên nhận sở hữu nó. Đây là **quy ước thiết kế**, không phải cơ chế được compiler Java tự kiểm tra.
+**Useful working rule:** an injected dependency is normally treated as a **borrowed resource**, unless a public contract specifies that the recipient owns it. This is a **design convention**, not a mechanism checked automatically by the Java compiler.
 
-### 2.1. GC không thay thế cơ chế đóng
+### 2.1. GC Does Not Replace Closing Mechanisms
 
-Garbage collector xử lý việc thu hồi bộ nhớ cho đối tượng không còn truy cập được. Nó không bảo đảm việc giải phóng file descriptor, khóa, kết nối hoặc transaction xảy ra vào đúng lúc chương trình cần. Vì vậy, với tài nguyên phải đóng, hãy xác định điểm kết thúc vòng đời và gọi `close()` theo hợp đồng, thường bằng `try-with-resources`.
+The garbage collector handles memory reclamation for unreachable objects. It does not guarantee that releasing file descriptors, locks, connections, or transactions happens when the program needs it. Therefore, for closeable resources, establish the lifecycle endpoint and call `close()` per contract, typically with `try-with-resources`.
 
-### 2.2. Không phải mọi loại `close()` có cùng hợp đồng
+### 2.2. Not Every `close()` Has the Same Contract
 
-Java phân biệt hai interface quan trọng:
+Java distinguishes two important interfaces:
 
-- `AutoCloseable` định nghĩa `close()` và cho phép dùng `try-with-resources`. Interface này **không bảo đảm** mọi implementation có thể gọi `close()` lặp lại mà không có tác dụng phụ, dù thiết kế idempotent thường được khuyến khích.
-- `java.io.Closeable` mở rộng `AutoCloseable` và quy định việc gọi `close()` trên một stream đã đóng không có tác dụng. Tuy nhiên, không vì một implementation cụ thể cho phép đóng lặp mà nên để nhiều thành phần cùng quản lý vòng đời.
+- `AutoCloseable` defines `close()` and enables `try-with-resources`. This interface **does not guarantee** that every implementation can have `close()` called repeatedly without side effects, even though idempotent design is often encouraged.
+- `java.io.Closeable` extends `AutoCloseable` and specifies that calling `close()` on an already-closed stream has no effect. However, just because a particular implementation permits repeated closing does not mean multiple components should manage its lifecycle together.
 
-Các thư viện ngoài JDK có thể dùng `close()` để trả kết nối về pool, hoàn tất phiên hoặc cập nhật trạng thái. Một lần đóng trùng có thể bị bỏ qua, bị từ chối hoặc gây hiệu ứng phụ tùy hợp đồng. **Đừng dựa vào giả định “đóng lần hai luôn an toàn”.**
+Libraries outside the JDK may use `close()` to return a connection to a pool, finalize a session, or update state. A duplicate close may be ignored, rejected, or cause side effects depending on the contract. **Do not rely on the assumption that "closing a second time is always safe."**
 
-## 3. Các đường đi phổ biến dẫn tới double close và use-after-close
+## 3. Common Paths Leading to Double Close and Use-After-Close
 
-### 3.1. Consumer tự đóng dependency được inject
+### 3.1. Consumer Closes an Injected Dependency Itself
 
 ```java
-// Ví dụ SAI: service nhận tài nguyên dùng chung rồi tự đóng nó.
+// WRONG example: service receives a shared resource and closes it itself.
 final class BadOrderService {
     private final FileAuditLog auditLog;
 
@@ -73,58 +73,58 @@ final class BadOrderService {
     void place(String orderId) throws java.io.IOException {
         try (FileAuditLog borrowed = auditLog) {
             borrowed.record("ORDER " + orderId);
-        } // Đóng logger ngay khi place() kết thúc.
+        } // Closes logger as soon as place() finishes.
     }
 }
 ```
 
-Nếu composition root còn inject cùng `FileAuditLog` cho service khác và cũng dự định đóng nó lúc shutdown, đoạn này tạo ra hai chủ thể cùng thực hiện `close()`. Một service khác tiếp tục gọi `record` sẽ dùng tài nguyên đã đóng. Lỗi nằm ở **ranh giới sở hữu**, không nằm ở bản thân `try-with-resources`.
+If the composition root also injects the same `FileAuditLog` into another service and plans to close it at shutdown, this code creates two parties performing `close()`. Another service calling `record` later will use a closed resource. The flaw lies in the **ownership boundary**, not in `try-with-resources` itself.
 
-**Cách sửa:** service chỉ nhận giao diện thao tác `AuditLog`; root giữ đối tượng `FileAuditLog` có `close()` và quản lý toàn bộ vòng đời của nó.
+**Fix:** the service only receives the operational interface `AuditLog`; the root keeps the `FileAuditLog` object with `close()` and manages its entire lifecycle.
 
-### 3.2. Dùng `try-with-resources` ở sai scope
+### 3.2. Using `try-with-resources` at the Wrong Scope
 
-`try-with-resources` luôn đóng resource được khai báo khi rời khối, kể cả khi thân khối ném exception. Vì vậy, dòng sau có thể **sai** nếu `sharedConnection` được cho mượn và còn được dùng ở nơi khác:
+`try-with-resources` always closes the declared resource upon leaving the block, even if the body throws an exception. Thus, the following lines can be **wrong** if `sharedConnection` is borrowed and still used elsewhere:
 
 ```java
-// Sai khi sharedConnection không thuộc quyền sở hữu của phương thức.
+// Wrong when sharedConnection is not owned by this method.
 try (java.sql.Connection connection = sharedConnection) {
-    // xử lý ...
+    // work ...
 }
-// Connection đã bị gọi close(), dù owner chưa kết thúc scope.
+// Connection has had close() called, even though the owner's scope has not ended.
 ```
 
-Ngược lại, `try-with-resources` là lựa chọn đúng khi phương thức **tự tạo** hoặc **được chuyển giao sở hữu** tài nguyên sống ngắn. Không thể quyết định chỉ bằng việc tham chiếu được truyền qua một tham số hay một trường.
+Conversely, `try-with-resources` is the right choice when the method **creates** or **receives transferred ownership of** a short-lived resource. You cannot decide solely from whether the reference was passed via a parameter or a field.
 
-### 3.3. Owner đóng trước khi tất cả consumer kết thúc
+### 3.3. Owner Closes Before All Consumers Finish
 
-Giả sử root đóng logger trước khi một tác vụ bất đồng bộ ghi log cuối cùng. Tác vụ có thể cầm tham chiếu hợp lệ nhưng đụng tài nguyên đã đóng:
+Suppose the root closes the logger before an asynchronous task writes its final log entry. The task may hold a valid reference yet hit a closed resource:
 
 ```text
-T0: Root tạo logger và inject cho Worker
-T1: Worker bắt đầu công việc bất đồng bộ
-T2: Root gọi logger.close()
-T3: Worker gọi logger.record(...)  -> use after close
+T0: Root creates logger and injects into Worker
+T1: Worker starts asynchronous work
+T2: Root calls logger.close()
+T3: Worker calls logger.record(...)  -> use after close
 ```
 
-Giải pháp thuộc **vòng đời**: dừng nhận công việc mới, đợi hoặc hủy các công việc đang dùng tài nguyên theo hợp đồng, rồi mới đóng dependency dùng chung. Một cờ `closed` đơn giản chỉ giúp phát hiện lỗi; nó không tự giải quyết cuộc đua giữa `record()` và `close()` trên các luồng khác nhau.
+The solution belongs to **lifecycle**: stop accepting new work, wait for or cancel work currently using the resource per contract, and only then close the shared dependency. A simple `closed` flag only helps detect the bug; it does not resolve the race between `record()` and `close()` across different threads.
 
-### 3.4. Hai wrapper cùng đóng một tài nguyên nền
+### 3.4. Two Wrappers Closing the Same Underlying Resource
 
-Ví dụ `BufferedReader` có thể bao bọc `InputStreamReader`, từ đó bao bọc một `InputStream`. Đóng wrapper ngoài thường đóng cả tài nguyên mà nó bao bọc:
+For example, `BufferedReader` can wrap `InputStreamReader`, which wraps an `InputStream`. Closing the outer wrapper usually closes the resource it wraps as well:
 
 ```java
-// Dư thừa trách nhiệm đóng cùng một stream:
+// Redundant closing responsibility for the same stream:
 try (java.io.InputStream stream = java.nio.file.Files.newInputStream(path);
      java.io.BufferedReader reader = new java.io.BufferedReader(
          new java.io.InputStreamReader(
              stream, java.nio.charset.StandardCharsets.UTF_8))) {
     System.out.println(reader.readLine());
 }
-// Đầu tiên reader.close() đóng cả stream; sau đó stream.close() được gọi tiếp.
+// First reader.close() closes stream too; then stream.close() is called again.
 ```
 
-Với các lớp `Closeable` chuẩn, lần đóng thứ hai thường không gây lỗi, nhưng việc đăng ký đồng thời **wrapper sở hữu delegate** và **delegate** vẫn gây trách nhiệm trùng lặp. Cách đơn giản hơn nếu chỉ cần đọc văn bản:
+With standard `Closeable` classes, the second close usually causes no error, yet registering both a **delegate-owning wrapper** and the **delegate** still duplicates responsibility. A simpler approach when only reading text:
 
 ```java
 try (java.io.BufferedReader reader = java.nio.file.Files.newBufferedReader(
@@ -133,17 +133,17 @@ try (java.io.BufferedReader reader = java.nio.file.Files.newBufferedReader(
 }
 ```
 
-Khi tự thiết kế wrapper, cần ghi rõ `close()` của wrapper có đóng delegate hay không. Không suy đoán tất cả wrapper và thư viện có cùng chính sách.
+When designing your own wrapper, document clearly whether the wrapper's `close()` closes the delegate. Do not guess that all wrappers and libraries share the same policy.
 
-## 4. Ví dụ hoàn chỉnh: composition root sở hữu tài nguyên dùng chung
+## 4. Complete Example: Composition Root Owns the Shared Resource
 
-Ví dụ tiếp theo xây dựng một application Java thuần:
+The next example builds a plain Java application:
 
-- `FileAuditLog` quản lý `BufferedWriter` và triển khai `AutoCloseable`.
-- `OrderService` và `ReportService` nhận **hợp đồng sử dụng** `AuditLog` qua constructor.
-- `App.main` tạo một instance logger, inject cho cả hai service và đóng logger sau khi hai service làm xong.
+- `FileAuditLog` manages a `BufferedWriter` and implements `AutoCloseable`.
+- `OrderService` and `ReportService` receive the **usage contract** `AuditLog` via constructor.
+- `App.main` creates one logger instance, injects it into both services, and closes the logger after both services finish.
 
-Tạo file **`App.java`** (JDK 11 trở lên):
+Create **`App.java`** (JDK 11 or higher):
 
 ```java
 import java.io.BufferedWriter;
@@ -154,12 +154,12 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.Objects;
 
-// Hợp đồng service cần: chỉ ghi, không quản lý vòng đời.
+// Contract needed by services: write only, no lifecycle management.
 interface AuditLog {
     void record(String event) throws IOException;
 }
 
-// Hiện thực hạ tầng: sở hữu BufferedWriter bên trong.
+// Infrastructure implementation: owns the internal BufferedWriter.
 final class FileAuditLog implements AuditLog, AutoCloseable {
     private final BufferedWriter writer;
     private boolean closed;
@@ -185,7 +185,7 @@ final class FileAuditLog implements AuditLog, AutoCloseable {
     @Override
     public void close() throws IOException {
         if (closed) {
-            return; // Quyết định riêng của implementation này.
+            return; // Specific decision of this implementation.
         }
         closed = true;
         writer.close();
@@ -218,94 +218,94 @@ final class ReportService {
 
 public final class App {
     public static void main(String[] args) throws IOException {
-        // Composition root: chủ sở hữu của logger dùng chung.
+        // Composition root: owner of the shared logger.
         try (FileAuditLog ownedLog = new FileAuditLog(Path.of("audit.log"))) {
             OrderService orders = new OrderService(ownedLog);
             ReportService reports = new ReportService(ownedLog);
 
             orders.place("O-17");
             reports.export("R-09");
-        } // Root gọi close() sau lần sử dụng cuối cùng.
+        } // Root calls close() after the final usage.
     }
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac App.java
 java App
 ```
 
-File `audit.log` sẽ có thêm hai dòng:
+`audit.log` will have two lines appended:
 
 ```text
 ORDER O-17
 REPORT R-09
 ```
 
-Lưu ý `StandardOpenOption.APPEND` nên các lần chạy sau sẽ **ghi nối tiếp**, không xóa nội dung cũ. Mục tiêu của bài là kiểm soát thời gian sống, không phải xây dựng hệ thống audit production. Ví dụ này dùng tuần tự; `BufferedWriter` cùng cờ `closed` không được bảo vệ để gọi `record` và `close` đồng thời. Nếu nhiều luồng sử dụng cùng instance, cần cơ chế đồng bộ, queue hoặc logger có hợp đồng thread-safe phù hợp.
+Note `StandardOpenOption.APPEND`, so subsequent runs **append** without erasing previous contents. The goal of the lesson is controlling lifetime, not building a production audit system. This example runs sequentially; `BufferedWriter` and the `closed` flag are not protected for concurrent `record` and `close` calls. If multiple threads use the same instance, you need synchronization, a queue, or a logger with an appropriate thread-safe contract.
 
-### 4.1. Vì sao ví dụ tránh được hai lỗi?
+### 4.1. Why Does the Example Avoid Both Bugs?
 
-1. Chỉ `App` nắm trách nhiệm đóng `ownedLog`. Hai service nhận `AuditLog`, không có phương thức `close()` trên hợp đồng chúng được inject.
-2. `try-with-resources` đặt trong phạm vi bao trùm toàn bộ lần sử dụng hai service; owner không đóng sớm.
-3. Nếu `orders.place(...)` hoặc `reports.export(...)` ném exception, root vẫn gọi `close()` khi rời khối.
-4. `FileAuditLog.close()` trong ví dụ có cơ chế **bỏ qua lần đóng thứ hai khi chạy tuần tự**. Đây chỉ là phòng vệ của implementation; thiết kế đúng vẫn là **một owner**, không dựa vào việc gọi `close()` lặp lại.
-5. `record` từ chối lời gọi sau khi đóng bằng `IllegalStateException`. Cờ này giúp phát hiện việc sử dụng sai vòng đời, nhưng **không làm tham chiếu cũ tự mất hiệu lực**.
+1. Only `App` holds responsibility for closing `ownedLog`. Both services receive `AuditLog`, which has no `close()` method on the injected contract.
+2. `try-with-resources` spans the entire usage of both services; the owner does not close prematurely.
+3. If `orders.place(...)` or `reports.export(...)` throws an exception, the root still calls `close()` upon leaving the block.
+4. `FileAuditLog.close()` in the example **ignores a second close when run sequentially**. This is only a defensive measure in the implementation; proper design still means **one owner**, rather than relying on repeated `close()` calls.
+5. `record` rejects calls after closing with `IllegalStateException`. This flag helps catch lifecycle misuse, yet **does not automatically invalidate old references**.
 
-Đây cũng là minh họa **IoC**: service không quyết định hiện thực logger, cách mở file hoặc lúc đóng; việc ấy được chuyển ra ngoài tới composition root. DI container có thể hỗ trợ việc lắp ghép sau này, nhưng trách nhiệm xác định ownership vẫn cần thiết.
+This also illustrates **IoC**: services do not decide the logger implementation, how the file is opened, or when it closes; those decisions move outside to the composition root. A DI container can assist with wiring later, yet establishing ownership remains essential.
 
-## 5. Đóng an toàn khi có exception
+## 5. Safe Closing When Exceptions Occur
 
-Với một tài nguyên do chính khối lệnh sở hữu, ưu tiên:
+For a resource owned by the block itself, prefer:
 
 ```java
 try (java.io.InputStream input = java.nio.file.Files.newInputStream(path)) {
-    // Đọc input. Nếu thao tác ném exception, input vẫn được đóng.
+    // Read input. If the operation throws, input is still closed.
     input.read();
 }
 ```
 
-Tránh lặp lại lời gọi đóng trong `finally` nếu resource đã được quản lý bằng `try-with-resources`:
+Avoid repeating close calls in `finally` if the resource is already managed by `try-with-resources`:
 
 ```java
 java.io.InputStream input = java.nio.file.Files.newInputStream(path);
 try (java.io.InputStream owner = input) {
     input.read();
 } finally {
-    // KHÔNG gọi input.close() nữa: try-with-resources đã xử lý.
+    // DO NOT call input.close() again: try-with-resources already handled it.
 }
 ```
 
-### 5.1. Nhiều tài nguyên: đóng theo thứ tự ngược khi khai báo
+### 5.1. Multiple Resources: Closed in Reverse Declaration Order
 
-`try-with-resources` đóng các resource **theo thứ tự ngược lại** thứ tự khai báo. Điều này quan trọng khi một resource phụ thuộc vào một resource nền:
+`try-with-resources` closes resources **in the reverse order** of declaration. This matters when one resource depends on an underlying resource:
 
 ```java
 try (FirstResource first = openFirst();
      SecondResource second = openSecond(first)) {
-    // Sử dụng cả hai.
+    // Use both.
 }
-// Đóng second trước, sau đó first.
+// Closes second first, then first.
 ```
 
-Đoạn trên là mã minh họa vì `FirstResource` và `SecondResource` chưa được định nghĩa. Trong ứng dụng thật, hãy sắp thứ tự đóng để thành phần phụ thuộc ngừng hoạt động **trước** thành phần mà nó cần. Nếu `second.close()` đã đóng luôn `first`, không nên đưa cả hai vào cùng danh sách resource theo mặc định.
+The snippet above is illustrative code because `FirstResource` and `SecondResource` are not yet defined. In real applications, arrange closing order so the dependent component stops working **before** the component it needs. If `second.close()` already closes `first`, do not put both in the same resource header by default.
 
-### 5.2. Lỗi trong thân khối và lỗi khi đóng
+### 5.2. Body Errors and Close Errors
 
-`close()` có thể ném exception. Khi thân khối `try` đã ném exception và `close()` cũng ném, Java giữ exception từ thân khối làm exception chính và đính các lỗi đóng vào danh sách **suppressed exceptions**, có thể truy cập bằng `Throwable.getSuppressed()`. Khi thân khối không có lỗi nhưng `close()` thất bại, lỗi đóng sẽ được ném ra theo khai báo.
+`close()` can throw an exception. When the `try` body has thrown an exception and `close()` also throws, Java keeps the body's exception as the primary exception and attaches close errors to the **suppressed exceptions** list, accessible via `Throwable.getSuppressed()`. When the body has no error but `close()` fails, the close error is thrown as declared.
 
-Khi điều tra sự cố, cần xem cả exception chính và suppressed exceptions. Không nên viết `catch (Exception ignored)` quanh `close()` để “tránh lỗi shutdown” vì có thể làm mất thông tin giải phóng tài nguyên thất bại.
+When investigating incidents, inspect both the primary exception and suppressed exceptions. Do not write `catch (Exception ignored)` around `close()` to "avoid shutdown errors," because you can lose information about failed resource releases.
 
-## 6. Factory tạo tài nguyên ngắn hạn: ai đóng?
+## 6. Factory Creating Short-Lived Resources: Who Closes?
 
-Không phải dependency nào cũng tồn tại suốt ứng dụng. Stream nhập dữ liệu thường chỉ hợp lệ cho **một lần thao tác**. Có thể inject một factory, sau đó phương thức sử dụng **sở hữu stream mới tạo** theo hợp đồng:
+Not every dependency lives for the entire application. Input streams are usually valid for **a single operation**. You can inject a factory, after which the using method **owns the newly created stream** by contract:
 
 ```java
 interface InputFactory {
-    // Hợp đồng: mỗi lần open() trả về stream mới;
-    // bên gọi sở hữu và có trách nhiệm đóng stream.
+    // Contract: each open() returns a new stream;
+    // the caller owns and is responsible for closing the stream.
     java.io.InputStream open() throws java.io.IOException;
 }
 
@@ -327,24 +327,24 @@ final class ImportService {
     }
 }
 
-// Composition root chọn hiện thực factory:
+// Composition root selects the factory implementation:
 InputFactory factory = () -> java.nio.file.Files.newInputStream(path);
 ImportService importer = new ImportService(factory);
 ```
 
-Ở đây `ImportService` mượn **factory** được inject, nhưng phương thức `countBytes` nhận **quyền sở hữu mỗi stream** do factory trả về. Hai đối tượng có scope khác nhau. Nếu factory trả về cùng một stream đã dùng, hợp đồng “stream mới mỗi lần” bị vi phạm, có thể gây đọc thiếu dữ liệu hoặc use-after-close.
+Here `ImportService` borrows the injected **factory**, while `countBytes` receives **ownership of each stream** returned by the factory. The two objects have different scopes. If the factory returned the same already-used stream, the "new stream each time" contract would be violated, potentially causing missing reads or use-after-close.
 
-Trong một API khác, factory có thể trả về resource mượn từ một pool với quy tắc `close()` riêng. Vì vậy phải đọc và viết rõ hợp đồng **ai đóng, đóng khi nào và đóng có tác dụng gì**; tên phương thức `get`, `open` hay `create` một mình không đủ xác định ownership.
+In another API, a factory might return a resource borrowed from a pool with its own `close()` rule. Therefore, read and document the contract clearly: **who closes, when it closes, and what closing does**; method names `get`, `open`, or `create` alone are not enough to determine ownership.
 
-## 7. Kiểm thử số lần đóng và việc sử dụng sau đóng bằng Java thuần
+## 7. Testing Close Counts and Use-After-Close in Plain Java
 
-Test double giúp kiểm tra đúng hành vi vòng đời, không cần mở file thật và không cần DI container. Ta tạo `CountingAuditLog` thực thi `AuditLog` và `AutoCloseable`:
+A test double helps verify lifecycle behavior without opening real files or needing a DI container. We create `CountingAuditLog` implementing `AuditLog` and `AutoCloseable`:
 
-- Mỗi lần đóng tăng `closeCalls`; đóng hai lần thì ném exception để lộ lỗi.
-- Khi đã đóng, `record` từ chối sử dụng.
-- Test tạo hai service từ cùng một instance, gọi chúng trong scope và để root/test sở hữu việc đóng.
+- Each close increments `closeCalls`; closing twice throws an exception to expose the bug.
+- Once closed, `record` rejects usage.
+- The test creates two services from the same instance, invokes them within scope, and leaves closing ownership to the root/test.
 
-Tạo file **`AppTest.java`** bên cạnh `App.java`:
+Create **`AppTest.java`** next to `App.java`:
 
 ```java
 import java.io.IOException;
@@ -391,7 +391,7 @@ public final class AppTest {
         check(log.events.equals(Arrays.asList("ORDER O-1", "REPORT R-1")),
               "unexpected events: " + log.events);
 
-        // Chứng minh service giữ tham chiếu nhưng không còn được phép dùng.
+        // Prove the service keeps the reference but is no longer allowed to use it.
         boolean rejected = false;
         try {
             orders.place("O-2");
@@ -401,12 +401,12 @@ public final class AppTest {
         check(rejected, "use after close must be rejected");
         check(log.closeCalls == 1, "service must not close borrowed log");
 
-        // Ngoại lệ trong thân khối không làm mất bước đóng.
+        // Exception in the body does not skip the close step.
         CountingAuditLog onFailure = new CountingAuditLog();
         try (CountingAuditLog owner = onFailure) {
             throw new IllegalArgumentException("simulated failure");
         } catch (IllegalArgumentException expected) {
-            // Thân khối kết thúc bằng lỗi như dự kiến.
+            // Body ends with an error as expected.
         }
         check(onFailure.closeCalls == 1, "close on failure");
 
@@ -421,119 +421,119 @@ public final class AppTest {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac App.java AppTest.java
 java AppTest
 ```
 
-Kết quả mong đợi là `PASS`. Test này xác nhận **root thực hiện đúng một lần đóng**, các service dùng chung mà không tự đóng, và lời gọi sau thời điểm kết thúc vòng đời bị phát hiện.
+The expected output is `PASS`. This test confirms that **the root performs exactly one close**, services share without closing themselves, and calls after lifecycle termination are caught.
 
-Trong test, việc fake cố tình ném lỗi khi double close là để **phát hiện lỗi thiết kế**; nó không tuyên bố rằng mọi `AutoCloseable` thực tế phải ném lỗi ở lần đóng tiếp theo. Cũng không cần biến mọi test thành kiểm tra `closeCalls`: chỉ thêm kiểm tra vòng đời khi nó là hành vi quan trọng của loại resource đó.
+In the test, having the fake throw on double close is meant to **surface design errors**; it does not claim that every real `AutoCloseable` must throw on subsequent closes. Nor do you need to turn every test into a `closeCalls` check: add lifecycle checks only when lifecycle is an important behavior of that resource type.
 
-## 8. Thiết kế resource có `close()` an toàn
+## 8. Designing Resources with Safe `close()`
 
-### 8.1. Tránh coi idempotent close là cách thay thế ownership
+### 8.1. Avoid Treating Idempotent Close as a Substitute for Ownership
 
-Một implementation có thể chủ động cho `close()` là **idempotent**: gọi hai lần tuần tự có cùng tác dụng như gọi một lần. Trong `FileAuditLog` ở mục 4, điều này được thực hiện bằng cờ `closed`. Đó là biện pháp phòng vệ tốt khi một tài nguyên được đóng do shutdown nhiều tầng, nhưng không nên lấy nó để hợp thức hóa việc các consumer tự đóng cùng một dependency.
+An implementation may intentionally make `close()` **idempotent**: calling it twice sequentially has the same effect as calling it once. In `FileAuditLog` in section 4, this is done with the `closed` flag. That is good defense when a resource might be closed across layered shutdowns, yet it should not be used to legitimize multiple consumers closing the same dependency themselves.
 
-Lý do: ngay cả khi lần đóng thứ hai là no-op, **lần đóng đầu tiên vẫn có thể xảy ra quá sớm**. Một consumer khác có thể bị lỗi use-after-close. Thiết kế hợp lệ vẫn cần một owner và điểm đóng rõ ràng.
+The reason: even if the second close is a no-op, **the first close can still happen too early**. Another consumer may suffer a use-after-close error. Sound design still requires a single owner and a clear close point.
 
-### 8.2. Khi đóng thất bại, phải xác định trạng thái tiếp theo
+### 8.2. When Closing Fails, Define the Resulting State
 
-Giả sử `close()` của resource ném `IOException` trong lúc giải phóng. Không nên mặc định rằng gọi `close()` lần nữa sẽ sửa được vấn đề. Hợp đồng cần cho biết có thể retry hay không, resource còn hợp lệ không và lỗi được báo cáo thế nào. Tùy API, có thể coi resource đã bước vào trạng thái terminal dù một phần dọn dẹp thất bại.
+Suppose a resource's `close()` throws an `IOException` while releasing. Do not assume that calling `close()` again will fix the problem. The contract must state whether retrying is allowed, whether the resource remains valid, and how errors are reported. Depending on the API, the resource may be considered to have entered a terminal state even if part of cleanup failed.
 
-Trong ví dụ `FileAuditLog`, cờ được chuyển sang `closed = true` **trước** khi `writer.close()`, để các lần `record` tiếp theo không tiếp tục dùng resource sau khi bắt đầu đóng. Đây là lựa chọn cho minh họa tuần tự; thư viện thật có thể cần nhiều trạng thái hơn.
+In the `FileAuditLog` example, the flag is set to `closed = true` **before** `writer.close()`, so subsequent `record` calls cannot keep using the resource once closing has begun. That is a choice for sequential illustration; real libraries may need richer state machines.
 
-### 8.3. Vấn đề đồng thời cần cơ chế vòng đời, không chỉ một cờ
+### 8.3. Concurrency Issues Require Lifecycle Coordination, Not Just a Flag
 
-Trên nhiều luồng, hai hành động có thể chạy xen kẽ:
+Across multiple threads, two actions can interleave:
 
 ```text
-Thread A: kiểm tra closed == false
-Thread B: gọi close(), giải phóng writer
-Thread A: gọi write() trên writer đã đóng
+Thread A: checks closed == false
+Thread B: calls close(), releases writer
+Thread A: calls write() on the closed writer
 ```
 
-Đánh dấu cờ `volatile` chỉ hỗ trợ nhìn thấy thay đổi trạng thái, **không tự biến cả thao tác kiểm tra và sử dụng thành một đơn vị nguyên tử**. Nếu cho phép dùng chung giữa các luồng, cần hợp đồng đồng bộ `record`/`close`, cơ chế lease/reference counting có kiểm soát, hoặc phối hợp shutdown để mọi công việc hoàn tất trước khi đóng. Chọn cách nào tùy tải và ngữ nghĩa ứng dụng.
+Marking the flag `volatile` only helps visibility of state changes; it **does not turn checking and using together into an atomic unit**. If concurrent sharing across threads is permitted, you need a synchronization contract for `record`/`close`, controlled lease/reference counting, or shutdown coordination so all work finishes before closing. Which approach you choose depends on load and application semantics.
 
-Đối với tác vụ bất đồng bộ, đừng truyền dependency thuộc request-scoped cho callback được phép chạy sau khi request kết thúc. Có thể snapshot dữ liệu cần thiết hoặc tạo resource có vòng đời bao trùm callback; ranh giới này phải do thành phần quản lý scope quyết định.
+For asynchronous tasks, do not pass a request-scoped dependency to a callback allowed to run after the request ends. You can snapshot the necessary data or create a resource whose lifetime spans the callback; this boundary must be decided by the scope manager.
 
-## 9. Phân tích vòng đời theo scope
+## 9. Analyzing Lifecycle by Scope
 
-| Scope | Ví dụ resource | Chủ sở hữu phù hợp | Điểm đóng |
+| Scope | Example Resource | Appropriate Owner | Close Point |
 | --- | --- | --- | --- |
-| Toàn ứng dụng | HTTP client, logger, connection pool | Application composition root | Sau khi dừng các consumer và tác vụ nền |
-| Theo request | Request context chứa resource, unit of work | Thành phần quản lý request | Khi xử lý request thực sự hoàn tất |
-| Theo transaction | Transaction/connection đã checkout | Quản lý transaction/đơn vị công việc | Khi commit/rollback hoặc trả connection theo hợp đồng |
-| Theo thao tác | File stream, writer tạm | Phương thức hoặc object nhận sở hữu | Ngay sau khi thao tác kết thúc |
-| Theo test | Fake `AutoCloseable`, DB fixture | Test setup/fixture | Khi kết thúc test hoặc fixture scope |
+| Application-wide | HTTP client, logger, connection pool | Application composition root | After stopping consumers and background tasks |
+| Per-request | Request context holding resources, unit of work | Request management component | When request processing truly finishes |
+| Per-transaction | Checked-out transaction/connection | Transaction/unit-of-work manager | On commit/rollback or returning connection per contract |
+| Per-operation | File stream, temporary writer | Method or object receiving ownership | Immediately after the operation finishes |
+| Per-test | Fake `AutoCloseable`, DB fixture | Test setup/fixture | When the test or fixture scope ends |
 
-**Scope và ownership liên quan nhưng không đồng nhất.** Scope cho biết tài nguyên tồn tại trong bối cảnh nào; ownership xác định ai quản lý việc kết thúc. DI container có thể tạo scope và đóng tài nguyên mà nó quản lý, nhưng các resource được mở bằng factory bên trong một phương thức vẫn cần người chịu trách nhiệm riêng.
+**Scope and ownership are related, yet not identical.** Scope tells you in which context the resource exists; ownership determines who manages its termination. A DI container can create scopes and close resources it manages, yet resources opened via a factory inside a method still need their own responsible owner.
 
-### 9.1. Đóng theo thứ tự phụ thuộc
+### 9.1. Closing in Dependency Order
 
-Nếu `WorkerService` cần `MessageClient` để hoàn tất công việc, và `MessageClient` cần `ConnectionPool`, trình tự shutdown hợp lý là:
+If `WorkerService` needs `MessageClient` to finish work, and `MessageClient` needs `ConnectionPool`, a sound shutdown sequence is:
 
-1. Ngừng nhận thêm công việc tại `WorkerService`.
-2. Chờ/cancel các công việc đang dùng client theo hợp đồng.
-3. Đóng `MessageClient` nếu nó có trách nhiệm dọn dẹp.
-4. Sau đó đóng `ConnectionPool`, khi không còn consumer cần nó.
+1. Stop accepting additional work at `WorkerService`.
+2. Wait for/cancel in-flight tasks using the client per contract.
+3. Close `MessageClient` if it has cleanup responsibilities.
+4. Then close `ConnectionPool`, once no consumers need it.
 
-Không nên giả định rằng **thứ tự tạo** và **thứ tự đóng** giống nhau; thông thường đóng theo thứ tự ngược với chuỗi sở hữu/phụ thuộc. Với `try-with-resources`, thứ tự đóng ngược đã được Java thực hiện cho các resource khai báo trong cùng một khối.
+Do not assume that **creation order** and **closing order** are the same; typically closing follows the reverse of the ownership/dependency chain. With `try-with-resources`, Java already performs reverse closing order for resources declared in the same block.
 
-## 10. Lỗi thường gặp và cách xử lý
+## 10. Common Mistakes and How to Handle Them
 
-| Dấu hiệu | Vấn đề tiềm ẩn | Hướng xử lý |
+| Symptom | Potential Issue | Remedy |
 | --- | --- | --- |
-| Service có trường dependency được inject nhưng tự gọi `close()` | Chiếm quyền sở hữu, đóng sớm tài nguyên dùng chung | Consumer chỉ mượn; root hoặc owner rõ ràng đóng |
-| Hai `try-with-resources` quản lý alias tới cùng instance | Có thể đóng lặp, scope của một alias kết thúc sớm | Chỉ một scope sở hữu instance; các alias khác không đóng |
-| Resource đã đóng nhưng job nền vẫn dùng | Use-after-close, lỗi ngẫu nhiên theo thời điểm | Chờ/hủy job rồi mới đóng; theo dõi vòng đời |
-| Wrapper và delegate đều được đăng ký để đóng | Trùng trách nhiệm đóng resource nền | Xác định wrapper nào sở hữu delegate |
-| Đặt `close()` trong `finally` sau khi đã dùng try-with-resources | Đóng lặp ngoài ý muốn | Để một cơ chế đóng duy nhất xử lý |
-| Bỏ qua exception khi `close()` thất bại | Mất thông tin tài nguyên giải phóng không thành công | Báo cáo lỗi và xem suppressed exceptions |
-| Xem `final` hoặc còn reference là dấu hiệu resource hợp lệ | `final` chỉ ngăn gán lại tham chiếu | Kiểm tra vòng đời, ownership và trạng thái |
-| Đóng resource của factory ngay sau khi inject cho singleton | Consumer giữ dependency đã hết hạn | Đảm bảo lifetime dependency bao trùm consumer |
-| Chia sẻ object mutable giữa nhiều luồng và chỉ dùng cờ `closed` | Race giữa use và close | Đồng bộ hoặc phối hợp shutdown theo hợp đồng |
-| Dựa vào close idempotent để hai service cùng đóng | Có thể không double-close lỗi, nhưng vẫn đóng sớm | Quy định một owner; các service còn lại mượn |
+| Service has an injected dependency field and calls `close()` itself | Usurping ownership, prematurely closing a shared resource | Consumers only borrow; root or explicit owner closes |
+| Two `try-with-resources` blocks manage aliases to the same instance | Possible repeated closing, one alias's scope ends early | Only one scope owns the instance; other aliases do not close |
+| Resource is closed while background job still uses it | Use-after-close, timing-dependent intermittent errors | Wait for/cancel jobs before closing; track lifecycles |
+| Both wrapper and delegate are registered for closing | Duplicate closing responsibility for underlying resource | Clarify which wrapper owns the delegate |
+| Calling `close()` in `finally` after already using `try-with-resources` | Unintended repeated closing | Let a single closing mechanism handle it |
+| Ignoring exceptions when `close()` fails | Losing information about failed resource release | Report errors and inspect suppressed exceptions |
+| Treating `final` or a live reference as proof the resource is valid | `final` only prevents reassigning the reference | Verify lifecycle, ownership, and state |
+| Closing a factory's resource right after injecting it into a singleton | Consumer holds an expired dependency | Ensure dependency lifetime spans the consumer |
+| Sharing a mutable object across threads with only a `closed` flag | Race between use and close | Synchronize or coordinate shutdown per contract |
+| Relying on idempotent close so two services can both close | May not throw double-close error, yet still closes early | Designate one owner; remaining services borrow |
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-**Bài 1 — Hai service, một HTTP client.** Composition root tạo một HTTP client và inject cho `UserService` và `InvoiceService`. `UserService` gọi `close()` khi xử lý xong một request. Hãy xác định lỗi và viết lại điểm đóng.
+**Exercise 1 — Two services, one HTTP client.** The composition root creates one HTTP client and injects it into `UserService` and `InvoiceService`. `UserService` calls `close()` after finishing a single request. Identify the bug and rewrite the closing point.
 
-*Gợi ý:* client thuộc scope ứng dụng và được root quản lý; cả hai service chỉ mượn. Đóng sau khi ngừng toàn bộ tác vụ cần client.
+*Hint:* the client belongs to application scope and is managed by the root; both services merely borrow it. Close after stopping all tasks needing the client.
 
-**Bài 2 — Hai alias tới cùng một stream.** Bên gọi tạo một `InputStream`, truyền cho hai consumer. Consumer đầu dùng `try-with-resources` ngay quanh tham chiếu nhận được; consumer thứ hai tiếp tục đọc. Có thể xảy ra lỗi gì?
+**Exercise 2 — Two aliases to the same stream.** The caller creates an `InputStream` and passes it to two consumers. The first consumer wraps the received reference in `try-with-resources` right away; the second consumer continues reading. What error can happen?
 
-*Gợi ý:* consumer đầu đã đóng stream của bên sở hữu. Nếu phải đọc độc lập, mở hai stream riêng hoặc thống nhất một luồng đọc phân phối dữ liệu phù hợp.
+*Hint:* the first consumer closed the owner's stream. If independent reading is required, open two separate streams or agree on a single reading flow that distributes data appropriately.
 
-**Bài 3 — Lỗi trong `close()`.** Một khối `try-with-resources` ném `IllegalStateException` trong thân, rồi `close()` ném `IOException`. Exception nào là chính, truy cập exception còn lại bằng cách nào?
+**Exercise 3 — Error inside `close()`.** A `try-with-resources` block throws `IllegalStateException` in its body, then `close()` throws `IOException`. Which exception is primary, and how do you access the other exception?
 
-*Gợi ý:* exception từ thân khối là chính; exception từ `close()` được gắn vào `getSuppressed()`.
+*Hint:* the exception from the block body is primary; the exception from `close()` is attached to `getSuppressed()`.
 
-**Bài 4 — Callback chạy muộn.** Một tác vụ bất đồng bộ giữ `RequestScopedConnection` được inject, nhưng request đóng connection trước khi callback chạy. Hãy đề xuất cách tổ chức vòng đời.
+**Exercise 4 — Late-running callback.** An async task holds an injected `RequestScopedConnection`, yet the request closes the connection before the callback runs. Propose how to organize the lifecycle.
 
-*Gợi ý:* chuyển dữ liệu cần thiết sang giá trị bất biến, hoặc tạo resource có scope bao trùm toàn bộ thao tác; đợi tác vụ hoàn tất rồi mới đóng owner nếu hợp đồng cho phép.
+*Hint:* transfer the needed data into immutable values, or create a resource whose scope spans the entire operation; wait for the task to finish before closing the owner if the contract permits.
 
-**Bài 5 — Viết test ownership.** Bổ sung một fake có biến `closeCalls` và `closed`. Kiểm tra rằng hai service sử dụng được khi resource còn mở, chỉ owner gọi `close()`, và việc sử dụng sau đó bị từ chối.
+**Exercise 5 — Write an ownership test.** Add a fake with `closeCalls` and `closed` fields. Verify that two services can use it while the resource is open, only the owner calls `close()`, and subsequent usage is rejected.
 
-*Gợi ý:* dùng constructor injection và test double Java thuần như mục 7; không cần dựng DI container hoặc file thật.
+*Hint:* use constructor injection and a plain Java test double as in section 7; no DI container or real files needed.
 
-## 12. Checklist trước khi đưa resource vào object graph
+## 12. Checklist Before Adding a Resource to the Object Graph
 
-1. **Ai tạo resource?** Composition root, factory hay phương thức nghiệp vụ?
-2. **Ai sở hữu quyền đóng?** Hợp đồng nhận tham chiếu là borrow hay transfer?
-3. **Có nhiều alias không?** Các consumer dùng chung instance nhưng có ai vô tình gọi `close()`?
-4. **Đúng phạm vi `try-with-resources` chưa?** Scope có bao trùm tất cả lần sử dụng hợp lệ?
-5. **Dependency có sống đủ lâu không?** Có callback hoặc worker nào dùng sau shutdown?
-6. **Close có thể ném lỗi không?** Ai ghi nhận, xử lý và báo cáo lỗi?
-7. **Wrapper có đóng delegate không?** Có hai cơ chế cùng đóng tài nguyên nền?
-8. **Đã xét concurrency chưa?** Sự kiện đóng và sử dụng có thể chạy đồng thời?
-9. **Có test vòng đời thiết yếu chưa?** Kiểm tra số lần đóng và hành vi sau khi đóng bằng fake.
+1. **Who creates the resource?** Composition root, factory, or business method?
+2. **Who owns closing authority?** Is the reference-receiving contract a borrow or a transfer?
+3. **Are there multiple aliases?** Do consumers share the instance while someone accidentally calls `close()`?
+4. **Is the `try-with-resources` scope right?** Does the scope span all valid uses?
+5. **Does the dependency live long enough?** Could any callback or worker use it after shutdown?
+6. **Can close throw errors?** Who logs, handles, and reports failures?
+7. **Does the wrapper close its delegate?** Are two mechanisms closing the same underlying resource?
+8. **Has concurrency been examined?** Can close and use events execute concurrently?
+9. **Are essential lifecycle tests in place?** Check close counts and post-close behavior with fakes.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-**Tránh double close bằng cách xác định một chủ sở hữu rõ ràng; tránh use-after-close bằng cách bảo đảm tài nguyên còn sống cho đến khi tất cả consumer hoàn tất.** Constructor injection cung cấp dependency nhưng không chuyển quyền sở hữu mặc định. Composition root thường quản lý tài nguyên dùng chung sống dài; tài nguyên ngắn hạn có thể được trao quyền sở hữu cho từng thao tác qua factory.
+**Prevent double close by designating one clear owner; prevent use-after-close by ensuring the resource stays alive until all consumers finish.** Constructor injection supplies dependencies without transferring ownership by default. The composition root usually manages long-lived shared resources; short-lived resources can be transferred in ownership per operation via a factory.
 
-`try-with-resources` là công cụ đóng tài nguyên đáng tin cậy **khi đặt ở đúng owner và scope**. Idempotent close chỉ là biện pháp phòng vệ; vẫn phải kiểm soát thời điểm đóng, thứ tự shutdown, ngoại lệ và các tác vụ đồng thời. Những nguyên tắc này giúp học và kiểm thử Dependency Injection bằng Java thuần trước khi dùng DI container để quản lý scope và vòng đời phức tạp hơn.
+`try-with-resources` is a reliable resource-closing tool **when placed on the right owner and scope**. Idempotent close is only a defensive measure; you must still control closing timing, shutdown order, exceptions, and concurrent tasks. These principles help you learn and test Dependency Injection in plain Java before using a DI container to manage more complex scopes and lifecycles.

@@ -1,37 +1,37 @@
-# Phân chia kiểm tra đầu vào, kiểm tra nghiệp vụ và ràng buộc lưu trữ
+# Separating Input Validation, Business Validation, and Storage Constraints
 
-> Chương: **Các mối quan tâm xuyên tầng**
+> Chapter: **Cross-Cutting Concerns**
 
-Trong module **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED**, chúng ta học cách tổ chức phần mềm theo kiến trúc phân tầng. Một chức năng thường cần kiểm tra dữ liệu ở nhiều thời điểm: khi nhận request, khi thực hiện quy tắc nghiệp vụ và khi ghi dữ liệu xuống cơ sở dữ liệu. Ba loại kiểm tra này liên quan với nhau nhưng bảo vệ những điều khác nhau. Bài học này giúp đặt mỗi kiểm tra ở đúng ranh giới để hệ thống vừa phản hồi lỗi rõ ràng, vừa giữ được tính nhất quán ngay cả khi nhiều request chạy đồng thời.
+In the **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED** module, we learn how to organize software using a layered architecture. A feature often needs to validate data at several stages: when receiving a request, when executing business rules, and when writing data to the database. These three types of checks are related, yet they protect different things. This lesson helps place each check at the right boundary so the system both returns clear errors and preserves consistency even when multiple requests run concurrently.
 
-## 1. Vì sao một dữ liệu cần được kiểm tra ở nhiều tầng?
+## 1. Why Does Data Need to Be Checked in Multiple Layers?
 
-Hãy xét API tạo đơn hàng. Client gửi `productId`, `quantity` và địa chỉ giao hàng. Một số điều kiện có thể kiểm tra ngay khi nhận request: `productId` phải có định dạng UUID, `quantity` phải là số nguyên dương và địa chỉ không được để trống. Những điều kiện khác chỉ biết được sau khi tải dữ liệu và áp dụng quy tắc nghiệp vụ: sản phẩm có đang được bán không, khách hàng có được phép mua số lượng đó không, đơn hàng có vượt hạn mức không. Cuối cùng, database phải bảo vệ các ràng buộc dữ liệu như khóa ngoại, mã đơn duy nhất và cột bắt buộc không được `NULL`.
+Consider an order creation API. The client sends `productId`, `quantity`, and a shipping address. Some conditions can be checked immediately upon receiving the request: `productId` must be a valid UUID, `quantity` must be a positive integer, and the address must not be blank. Other conditions can only be known after loading data and applying business rules: is the product currently for sale, is the customer permitted to buy that quantity, does the order exceed a limit? Finally, the database must protect data integrity constraints such as foreign keys, unique order numbers, and non-null required columns.
 
-Nếu dồn tất cả vào controller, controller sẽ phải truy cập database, hiểu quy tắc miền và xử lý các tình huống cạnh tranh dữ liệu. Nếu chỉ kiểm tra ở controller, các luồng khác như tác vụ nền hoặc message consumer có thể bỏ qua kiểm tra. Nếu chỉ dựa vào database, người dùng thường nhận được lỗi kỹ thuật khó hiểu và quy tắc nghiệp vụ không được diễn đạt ở đúng nơi.
+If you cram everything into the controller, the controller will have to access the database, understand domain rules, and handle data races. If you validate only in the controller, other flows such as background jobs or message consumers can bypass the checks. If you rely solely on the database, users often receive cryptic technical errors and business rules are not expressed in the right place.
 
-Một thiết kế phân tầng thường phân chia như sau:
+A layered design typically divides responsibilities as follows:
 
-| Loại kiểm tra | Câu hỏi cần trả lời | Nơi chịu trách nhiệm chính |
+| Check Type | Question to Answer | Primary Responsibility |
 |---|---|---|
-| Kiểm tra đầu vào (input validation) | Dữ liệu gửi vào có đúng cấu trúc, định dạng và miền giá trị cơ bản của hợp đồng không? | Presentation hoặc adapter đầu vào |
-| Kiểm tra nghiệp vụ (business validation) | Thao tác có hợp lệ theo chính sách và trạng thái hiện tại của miền nghiệp vụ không? | Domain, được Application điều phối |
-| Ràng buộc lưu trữ (storage constraints) | Dữ liệu đã ghi có bảo đảm toàn vẹn và các bất biến ở mức database không? | Database và Infrastructure persistence |
+| Input validation | Does the incoming data match the contract's structure, format, and basic value domain? | Presentation or inbound adapter |
+| Business validation | Is the operation valid under the policies and current state of the business domain? | Domain, coordinated by Application |
+| Storage constraints | Does the persisted data uphold integrity and database-level invariants? | Database and Infrastructure persistence |
 
-Một điều kiện có thể được bảo vệ ở nhiều lớp nếu mỗi lớp có mục đích riêng. Ví dụ, kiểm tra `quantity > 0` trên request giúp trả lỗi sớm; Domain vẫn phải bảo vệ bất biến này vì đối tượng có thể được tạo từ nhiều nguồn; database có thể có `CHECK (quantity > 0)` như lớp bảo vệ cuối cùng nếu điều kiện đó được biểu diễn trong schema.
+A condition may be guarded in multiple layers if each layer has a distinct purpose. For instance, checking `quantity > 0` on the request provides an early error; Domain still protects this invariant because objects can be created from multiple sources; the database can have `CHECK (quantity > 0)` as a final safeguard if that condition is modeled in the schema.
 
-## 2. Kiểm tra đầu vào: xác minh hợp đồng giao tiếp
+## 2. Input Validation: Verifying the Communication Contract
 
-Kiểm tra đầu vào xác minh dữ liệu bên ngoài có thể được phân tích và đáp ứng hợp đồng của endpoint hoặc message hay không. Các ví dụ thường gặp:
+Input validation verifies whether external data can be parsed and satisfies the contract of the endpoint or message. Common examples:
 
-- Trường bắt buộc không bị thiếu hoặc rỗng.
-- Chuỗi có độ dài trong giới hạn cho phép.
-- Email, UUID, ngày tháng và số điện thoại có định dạng được chấp nhận.
-- Số lượng, số trang hoặc kích thước trang nằm trong miền giá trị cơ bản.
-- Các trường có quan hệ với nhau thỏa điều kiện cấu trúc, chẳng hạn ngày kết thúc không sớm hơn ngày bắt đầu trong một request đặt lịch.
-- Nội dung không chứa kiểu dữ liệu hoặc cấu trúc mà API không hỗ trợ.
+- Required fields are not missing or empty.
+- Strings are within allowed length limits.
+- Emails, UUIDs, dates, and phone numbers have an acceptable format.
+- Quantities, page numbers, or page sizes lie within the basic value domain.
+- Related fields satisfy structural conditions, such as an end date not being earlier than a start date in a scheduling request.
+- Payloads do not contain data types or structures unsupported by the API.
 
-Với Spring MVC, có thể dùng Jakarta Bean Validation trên request DTO:
+With Spring MVC, you can use Jakarta Bean Validation on request DTOs:
 
 ```java
 public record CreateOrderRequest(
@@ -41,7 +41,7 @@ public record CreateOrderRequest(
 ) {}
 ```
 
-Controller kích hoạt validation bằng `@Valid`:
+The controller triggers validation using `@Valid`:
 
 ```java
 @RestController
@@ -67,31 +67,31 @@ public class OrderController {
 }
 ```
 
-Nếu request không thỏa annotation, Spring MVC và Bean Validation có thể từ chối request trước khi gọi ca sử dụng. Ứng dụng nên chuẩn hóa lỗi validation thành response nhất quán, thường gồm tên trường, mã lỗi và thông điệp có thể hiển thị cho client.
+If the request fails the annotations, Spring MVC and Bean Validation can reject it before invoking the use case. The application should standardize validation errors into a consistent response, usually containing field names, error codes, and client-displayable messages.
 
-Request DTO là hợp đồng giao tiếp. Nó có thể thay đổi theo phiên bản API mà không buộc mô hình Domain thay đổi theo. Vì vậy, không nên mặc định dùng entity JPA làm request body. Làm vậy có thể để client gửi trực tiếp các trường nội bộ như `id`, `status`, `createdAt` hoặc quan hệ persistence mà họ không có quyền điều khiển.
+A request DTO is a communication contract. It can evolve across API versions without forcing the Domain model to change along with it. Therefore, avoid using a JPA entity directly as a request body by default. Doing so can let clients submit internal fields such as `id`, `status`, `createdAt`, or persistence relationships they have no authority to control.
 
-### Kiểm tra đầu vào không thay thế kiểm tra nghiệp vụ
+### Input validation does not replace business validation
 
-`@Positive` chỉ chứng minh số lượng là số dương. Nó không chứng minh sản phẩm tồn tại, đang được phép bán, hoặc khách hàng có quyền mua số lượng đó. `@Email` kiểm tra định dạng email theo bộ validator đang dùng; nó không chứng minh địa chỉ có hộp thư hoạt động hay người gửi sở hữu hộp thư.
+`@Positive` only proves the quantity is a positive number. It does not prove the product exists, is allowed to be sold, or that the customer has permission to buy that quantity. `@Email` checks email format according to the configured validator; it does not prove the address has an active mailbox or belongs to the sender.
 
-Một kiểm tra liên quan nhiều trường trong request cũng chưa chắc là quy tắc nghiệp vụ. Ví dụ, kiểm tra `startDate <= endDate` có thể là quy tắc cấu trúc của hợp đồng đặt lịch. Nhưng việc một khung giờ có còn chỗ, có nằm trong lịch làm việc của nhân viên hay có được phép đặt theo chính sách hủy là quyết định nghiệp vụ cần trạng thái miền.
+Even a check spanning multiple fields in a request is not necessarily a business rule. For example, checking `startDate <= endDate` can be a structural rule of a booking contract. However, whether a time slot still has capacity, falls within a staff member's schedule, or is allowed under a cancellation policy is a business decision requiring domain state.
 
-Không nên coi mọi annotation validation đều phải đặt ở controller. Có thể dùng validator riêng cho request hoặc command để kiểm tra hợp đồng đầu vào. Điều quan trọng là xác định ai sở hữu điều kiện và điều kiện đó có cần được bảo vệ khi đối tượng được tạo từ một nguồn khác hay không.
+Do not assume every validation annotation must live in the controller. Dedicated validators for requests or commands can check input contracts. What matters is identifying who owns the condition and whether it must be enforced when the object is constructed from another source.
 
-## 3. Kiểm tra nghiệp vụ: bảo vệ quy tắc và bất biến của miền
+## 3. Business Validation: Protecting Domain Rules and Invariants
 
-Kiểm tra nghiệp vụ trả lời câu hỏi: với trạng thái hiện tại của hệ thống, người dùng có được thực hiện thao tác này không? Câu trả lời thường cần dữ liệu đã tải từ repository và phải tuân theo chính sách của miền.
+Business validation answers the question: given the current state of the system, is the user allowed to perform this operation? The answer typically requires data loaded from a repository and must obey domain policies.
 
-Trong ví dụ tạo đơn hàng, các quy tắc có thể gồm:
+In the order creation example, rules may include:
 
-- Sản phẩm tồn tại và đang được phép bán.
-- Khách hàng không bị đình chỉ mua hàng.
-- Số lượng không vượt giới hạn mỗi đơn hoặc giới hạn của khách hàng.
-- Giá áp dụng được xác định theo chính sách tại thời điểm đặt hàng.
-- Đơn hàng chỉ được tạo khi các điều kiện nghiệp vụ liên quan được đáp ứng.
+- The product exists and is eligible for sale.
+- The customer is not suspended from purchasing.
+- The quantity does not exceed the per-order limit or the customer's limit.
+- The applicable price is determined according to the policy at the time of ordering.
+- An order is created only when relevant business conditions are met.
 
-Application tải dữ liệu và điều phối; Domain thực thi các quy tắc thuộc về đối tượng hoặc khái niệm nghiệp vụ. Ví dụ:
+Application loads data and orchestrates; Domain enforces rules belonging to business objects or concepts. For example:
 
 ```java
 public class Order {
@@ -130,9 +130,9 @@ public class Order {
 }
 ```
 
-Ví dụ đã lược bớt constructor, getter và mapping. Các điều kiện trên không chỉ xác minh request có đúng kiểu dữ liệu; chúng quyết định một đơn hàng có được tạo theo chính sách hiện hành hay không. Vì thế, hành vi tạo đơn bảo vệ chúng ngay trong Domain.
+Constructors, getters, and mapping are omitted from the example. The conditions above do not merely verify that the request has valid data types; they decide whether an order may be created under current policies. Hence, the creation behavior enforces them directly inside the Domain.
 
-Application service điều phối việc tải dữ liệu và gọi hành vi:
+The application service coordinates loading data and invoking the behavior:
 
 ```java
 @Service
@@ -164,23 +164,23 @@ public class CreateOrderService implements CreateOrderUseCase {
 }
 ```
 
-Application không cần tự viết lại các điều kiện về khả năng bán hoặc hạn mức. Nó tải dữ liệu, gọi hành vi Domain và lưu kết quả. Nếu một quy tắc cần phối hợp nhiều aggregate hoặc cần một chính sách không thuộc riêng entity nào, có thể đặt nó trong domain service hoặc policy phù hợp. Không nên dồn toàn bộ quy tắc vào controller hay một application service chỉ vì nơi đó đang có sẵn dữ liệu.
+Application does not need to rewrite conditions regarding sellability or limits. It loads data, invokes Domain behavior, and saves the result. If a rule needs to coordinate multiple aggregates or requires a policy not belonging to any single entity, it can live in an appropriate domain service or policy. Avoid dumping all rules into a controller or an application service merely because the data happens to be available there.
 
-## 4. Ràng buộc lưu trữ: bảo vệ tính toàn vẹn ở database
+## 4. Storage Constraints: Protecting Integrity at the Database
 
-Ràng buộc lưu trữ bảo đảm database không nhận trạng thái dữ liệu vi phạm các điều kiện toàn vẹn đã định nghĩa. Chúng đặc biệt quan trọng khi có nhiều request đồng thời, nhiều ứng dụng ghi vào cùng database hoặc một thao tác ghi được thực hiện ngoài luồng HTTP chính.
+Storage constraints ensure the database cannot accept data states that violate defined integrity conditions. They are especially important when multiple requests run concurrently, multiple applications write to the same database, or a write occurs outside the main HTTP flow.
 
-Các ràng buộc thường gặp:
+Common constraints:
 
-| Ràng buộc | Bảo vệ điều gì? | Ví dụ |
+| Constraint | What It Protects | Example |
 |---|---|---|
-| `NOT NULL` | Cột bắt buộc phải có giá trị | `product_id` không được null |
-| `UNIQUE` | Giá trị hoặc tổ hợp giá trị không được trùng | Mã đơn hoặc idempotency key duy nhất |
-| `PRIMARY KEY` | Định danh hàng duy nhất | `orders.id` |
-| `FOREIGN KEY` | Quan hệ tham chiếu phải trỏ tới hàng tồn tại | `orders.customer_id` tham chiếu `customers.id` |
-| `CHECK` | Giá trị phải thỏa biểu thức điều kiện | `quantity > 0`, `total >= 0` |
+| `NOT NULL` | Required column must have a value | `product_id` must not be null |
+| `UNIQUE` | Value or combination of values cannot be duplicated | Unique order number or idempotency key |
+| `PRIMARY KEY` | Unique row identifier | `orders.id` |
+| `FOREIGN KEY` | Reference relationship must point to an existing row | `orders.customer_id` references `customers.id` |
+| `CHECK` | Value must satisfy a conditional expression | `quantity > 0`, `total >= 0` |
 
-Ví dụ DDL:
+DDL example:
 
 ```sql
 CREATE TABLE orders (
@@ -197,50 +197,50 @@ CREATE TABLE orders (
 );
 ```
 
-Database bảo vệ các điều kiện này tại thời điểm ghi. Nếu hai request cùng cố tạo một đơn với cùng `idempotency_key`, ràng buộc unique chỉ cho phép một hàng được ghi thành công. Nếu application chỉ truy vấn trước để xem key đã tồn tại chưa rồi mới insert, cả hai request vẫn có thể cùng đọc kết quả “chưa tồn tại” trước khi ghi. Ràng buộc unique xử lý cuộc đua ở nơi có thẩm quyền cuối cùng là database.
+The database enforces these conditions at write time. If two requests attempt to create an order with the same `idempotency_key` concurrently, the unique constraint allows only one row to be written successfully. If the application merely queried first to see whether the key existed before inserting, both requests could still read "does not exist" before writing. The unique constraint resolves the race at the database, which holds final authority.
 
-Ràng buộc lưu trữ nên phản ánh các bất biến dữ liệu có thể và cần được database bảo vệ. Không phải mọi quy tắc nghiệp vụ đều phù hợp để viết thành `CHECK`. Ví dụ, kiểm tra khách hàng có đang bị khóa hay không cần đọc trạng thái ở bảng khác hoặc tuân theo quy trình nghiệp vụ; database constraint đơn giản thường không phải nơi thích hợp để biểu diễn toàn bộ chính sách đó.
+Storage constraints should reflect data invariants that can and should be enforced by the database. Not every business rule is suitable as a `CHECK` constraint. For example, checking whether a customer is currently suspended requires reading state in another table or following a business workflow; simple database constraints are usually not the right place to express that entire policy.
 
-## 5. Ba loại kiểm tra phối hợp với nhau như thế nào?
+## 5. How Do the Three Check Types Work Together?
 
-Một request tạo đơn có thể đi qua các bước sau:
+An order creation request can go through the following steps:
 
 ```mermaid
 flowchart TD
     A[HTTP request] --> B[Presentation: validate DTO]
-    B -->|Hợp lệ| C[Application: load customer/product]
-    B -->|Không hợp lệ| X[400 / validation response]
+    B -->|Valid| C[Application: load customer/product]
+    B -->|Invalid| X[400 / validation response]
     C --> D[Domain: check business rules]
-    D -->|Vi phạm quy tắc| Y[Business error]
-    D -->|Hợp lệ| E[Repository / Infrastructure]
+    D -->|Rule violated| Y[Business error]
+    D -->|Valid| E[Repository / Infrastructure]
     E --> F[(Database constraints)]
-    F -->|Ghi thành công| G[Commit và trả kết quả]
-    F -->|Vi phạm constraint| Z[Translate persistence error]
+    F -->|Write succeeded| G[Commit and return result]
+    F -->|Constraint violated| Z[Translate persistence error]
 ```
 
-Các bước có ý nghĩa riêng:
+Each step has its own meaning:
 
-1. Presentation từ chối request sai định dạng hoặc thiếu trường trước khi chạy ca sử dụng.
-2. Application tải dữ liệu mà nghiệp vụ cần và gọi hành vi Domain.
-3. Domain từ chối thao tác vi phạm chính sách hoặc bất biến dựa trên trạng thái được cung cấp.
-4. Infrastructure ghi dữ liệu; database kiểm tra các ràng buộc toàn vẹn ở mức lưu trữ.
-5. Nếu database từ chối ghi, Infrastructure/Application chuyển lỗi kỹ thuật thành lỗi có ý nghĩa với ca sử dụng.
+1. Presentation rejects malformed requests or missing fields before running the use case.
+2. Application loads data needed by the business logic and invokes Domain behavior.
+3. Domain rejects operations violating policies or invariants based on the provided state.
+4. Infrastructure writes the data; the database verifies storage-level integrity constraints.
+5. If the database rejects the write, Infrastructure/Application translates the technical error into an error meaningful to the use case.
 
-Không phải request nào cũng cần đủ mọi bước. Ví dụ, một truy vấn đọc đơn giản có thể chỉ cần kiểm tra đầu vào và truy vấn projection. Nhưng khi ghi dữ liệu, database constraints vẫn là lớp bảo vệ quan trọng cho tính toàn vẹn.
+Not every request needs all steps. For example, a simple read query may only need input validation and a projection query. When writing data, however, database constraints remain a vital layer of protection for integrity.
 
-## 6. Xử lý lỗi ở đúng ranh giới
+## 6. Handling Errors at the Right Boundary
 
-Mỗi loại kiểm tra có cách phản hồi khác nhau:
+Each type of check has a different way of responding:
 
-- Lỗi đầu vào thường được ánh xạ thành phản hồi validation của API, chẳng hạn HTTP 400 với thông tin trường không hợp lệ.
-- Lỗi nghiệp vụ có thể được biểu diễn bằng exception nghiệp vụ hoặc kết quả có kiểu rõ ràng; Presentation ánh xạ sang HTTP status phù hợp với hợp đồng API, thường là 409 cho xung đột trạng thái hoặc 422 cho nội dung không thể xử lý theo chính sách.
-- Lỗi ràng buộc lưu trữ cần được nhận diện và chuyển đổi. Ví dụ, vi phạm unique có thể tương ứng với xung đột idempotency hoặc mã đơn đã tồn tại; vi phạm foreign key có thể cho thấy dữ liệu tham chiếu đã thay đổi hoặc một lỗi lập trình.
+- Input errors are typically mapped to an API validation response, such as HTTP 400 with invalid-field details.
+- Business errors can be represented using business exceptions or explicit typed results; Presentation maps them to an HTTP status matching the API contract, commonly 409 for state conflicts or 422 for content that cannot be processed under policy.
+- Storage constraint errors must be identified and translated. For instance, a unique violation may correspond to an idempotency conflict or an order number that already exists; a foreign key violation may indicate referenced data changed or a programming bug.
 
-Không nên trả nguyên SQL, tên bảng, tên cột hoặc thông điệp của JDBC driver cho client. Những thông tin này hữu ích trong log nội bộ nhưng có thể tiết lộ chi tiết hệ thống và khó tạo hợp đồng API ổn định.
+Do not return raw SQL, table names, column names, or JDBC driver messages to the client. That information is useful in internal logs, yet it can leak system internals and makes it hard to maintain a stable API contract.
 
-Với Spring, lỗi validation của request có thể được xử lý tập trung bằng `@RestControllerAdvice`. Lỗi nghiệp vụ và lỗi persistence cũng có thể được ánh xạ tại ranh giới web, nhưng cần phân biệt nguyên nhân để không biến mọi exception thành cùng một mã lỗi.
+With Spring, request validation errors can be handled centrally via `@RestControllerAdvice`. Business and persistence errors can also be mapped at the web boundary, though causes must be distinguished so not every exception turns into the same error code.
 
-Ví dụ khái quát:
+Conceptual example:
 
 ```java
 @RestControllerAdvice
@@ -261,15 +261,15 @@ public class ApiExceptionHandler {
 }
 ```
 
-Đây là ví dụ về cách ánh xạ lỗi ứng dụng thành response. Trong thực tế, exception vi phạm constraint có thể được bọc bởi Spring/Hibernate và cần được phân tích nguyên nhân gốc hoặc constraint name trong adapter trước khi chuyển thành lỗi ứng dụng. Không nên bắt mọi `DataIntegrityViolationException` rồi kết luận đó luôn là lỗi trùng lặp; nó có thể xuất phát từ foreign key, not-null hoặc check constraint khác.
+This illustrates how application errors are mapped to responses. In practice, constraint violation exceptions may be wrapped by Spring/Hibernate and need root-cause or constraint-name inspection inside the adapter before being converted into an application error. Do not catch every `DataIntegrityViolationException` and conclude it is always a duplicate error; it could originate from a foreign key, not-null, or another check constraint.
 
-## 7. Tránh kiểm tra trùng lặp sai chỗ và cuộc đua dữ liệu
+## 7. Avoiding Misplaced Duplicate Checks and Data Races
 
-Một số điều kiện có thể được kiểm tra sớm để cải thiện trải nghiệm, nhưng vẫn cần một cơ chế bảo vệ ở nơi có thẩm quyền cuối cùng.
+Some conditions can be checked early to improve user experience, yet they still require protection at the place of final authority.
 
-Ví dụ, trước khi tạo tài khoản, Application có thể kiểm tra email đã tồn tại để trả thông báo thân thiện. Nhưng giữa thao tác đọc và ghi, request khác có thể tạo tài khoản với cùng email. Vì thế database vẫn cần unique constraint trên email chuẩn hóa. Khi insert bị từ chối, ứng dụng chuyển lỗi thành `EmailAlreadyRegisteredException` hoặc kết quả xung đột tương ứng.
+For example, before creating an account, Application can check whether the email already exists to return a friendly message. Yet between the read and write, another request may create an account with the same email. Thus, the database still needs a unique constraint on the normalized email. When the insert is rejected, the application translates the error into `EmailAlreadyRegisteredException` or the corresponding conflict result.
 
-Tương tự, kiểm tra số lượng tồn kho bằng cách đọc `available_quantity` rồi so sánh ở Java không đủ để ngăn hai request cùng mua đơn vị hàng cuối cùng. Cần kiểm soát đồng thời, chẳng hạn optimistic locking với `@Version`, pessimistic lock hoặc câu lệnh cập nhật có điều kiện:
+Similarly, checking stock quantity by reading `available_quantity` and comparing in Java is insufficient to stop two concurrent requests from buying the last unit. Concurrency control is required, such as optimistic locking with `@Version`, pessimistic locking, or a conditional update statement:
 
 ```sql
 UPDATE inventory
@@ -278,63 +278,63 @@ WHERE product_id = :productId
   AND available_quantity >= :quantity;
 ```
 
-Ứng dụng kiểm tra số hàng bị ảnh hưởng. Nếu bằng 0, tồn kho không đủ hoặc dữ liệu đã thay đổi trước khi cập nhật. Cách cụ thể phụ thuộc database và chính sách xử lý cạnh tranh của hệ thống.
+The application checks the affected row count. If it is 0, stock was insufficient or the data changed before the update. The exact approach depends on the database and the system's contention-handling policy.
 
-Đây là điểm khác biệt quan trọng: kiểm tra nghiệp vụ quyết định thao tác có hợp lệ theo chính sách hay không; cơ chế đồng thời và constraint bảo đảm quyết định đó không bị vô hiệu bởi các thao tác ghi cạnh tranh.
+This is a key distinction: business validation decides whether the operation is valid under policy; concurrency control and constraints ensure that decision is not invalidated by competing writes.
 
-## 8. Tránh đặt mọi validation vào một tầng
+## 8. Avoiding Placing All Validation in a Single Layer
 
-Một số cách làm dễ gây lỗi thiết kế:
+Several practices commonly cause design flaws:
 
-- **Chỉ kiểm tra ở controller:** tác vụ nền, consumer hoặc test gọi Application trực tiếp có thể bỏ qua kiểm tra.
-- **Đưa toàn bộ kiểm tra vào Domain:** Domain bị buộc phải hiểu định dạng JSON, annotation HTTP hoặc chi tiết request DTO.
-- **Chỉ dựa vào database:** lỗi thường xuất hiện muộn và thông báo khó hiểu; các chính sách nghiệp vụ cũng bị trộn vào schema.
-- **Lặp lại toàn bộ quy tắc ở mọi nơi:** cùng một chính sách có thể bị triển khai khác nhau và lệch theo thời gian.
-- **Dùng entity làm request/response:** client có thể điều khiển hoặc nhìn thấy các trường nội bộ không thuộc hợp đồng API.
-- **Coi kiểm tra trước khi ghi là bảo đảm tuyệt đối:** giữa kiểm tra và ghi có thể xảy ra thay đổi đồng thời.
+- **Validating only in the controller:** Background jobs, consumers, or tests calling Application directly can bypass checks.
+- **Putting all checks into Domain:** Domain is forced to understand JSON formatting, HTTP annotations, or request DTO details.
+- **Relying solely on the database:** Errors surface late with cryptic messages, and business policies become mixed into the schema.
+- **Duplicating entire rules everywhere:** The same policy can be implemented differently and drift over time.
+- **Using entities as request/response models:** Clients can manipulate or see internal fields outside the API contract.
+- **Treating pre-write checks as absolute guarantees:** Concurrent modifications can occur between checking and writing.
 
-Hãy đặt kiểm tra ở nơi có đủ thông tin và sở hữu trách nhiệm. Có thể lặp một kiểm tra đơn giản ở nhiều lớp nếu mục đích khác nhau: request validator để phản hồi sớm, Domain để bảo vệ bất biến, database constraint để bảo vệ dữ liệu bền vững. Nhưng tránh sao chép một chính sách phức tạp ở nhiều nơi.
+Place checks where sufficient information exists and where ownership belongs. Repeating a simple check in multiple layers is acceptable when the purposes differ: a request validator for early feedback, Domain to guard invariants, and a database constraint to guard durable data. However, avoid duplicating a complex policy in multiple places.
 
-## 9. Kiểm thử ba loại kiểm tra
+## 9. Testing the Three Types of Checks
 
-Mỗi loại kiểm tra cần được kiểm thử ở cấp phù hợp:
+Each type of check should be tested at the appropriate level:
 
-| Loại | Kiểm thử phù hợp | Ví dụ |
+| Type | Appropriate Test | Examples |
 |---|---|---|
-| Input validation | Web/controller test hoặc validator test | Thiếu `productId`, quantity bằng 0, địa chỉ quá dài |
-| Business validation | Domain unit test và Application test | Sản phẩm ngừng bán, khách hàng bị đình chỉ, vượt hạn mức |
-| Storage constraints | Persistence integration test với database thực tế hoặc môi trường tương thích | Unique key, foreign key, check quantity, rollback khi ghi thất bại |
+| Input validation | Web/controller test or validator test | Missing `productId`, quantity equals 0, address too long |
+| Business validation | Domain unit test and Application test | Product discontinued, customer suspended, limit exceeded |
+| Storage constraints | Persistence integration test with a real database or compatible environment | Unique key, foreign key, quantity check, rollback on write failure |
 
-Một số kịch bản nên có:
+Scenarios that should be covered:
 
-1. Request sai định dạng bị từ chối trước khi Application service được gọi.
-2. Request hợp lệ về cấu trúc nhưng vi phạm quy tắc Domain bị từ chối với lỗi nghiệp vụ phù hợp.
-3. Dữ liệu hợp lệ được ghi thành công và có thể đọc lại.
-4. Hai request cạnh tranh cho cùng một khóa duy nhất chỉ tạo được một bản ghi hợp lệ.
-5. Khi constraint từ chối ghi, giao dịch không để lại một phần thay đổi không mong muốn.
+1. Malformed requests are rejected before the Application service is invoked.
+2. Structurally valid requests violating Domain rules are rejected with the appropriate business error.
+3. Valid data is written successfully and can be read back.
+4. Two concurrent requests using the same unique key create only one valid record.
+5. When a constraint rejects a write, the transaction leaves no unintended partial changes.
 
-Unit test với mock không chứng minh database thực thi constraint đúng. Ngược lại, integration test database không thay thế các unit test giúp kiểm tra từng quy tắc nghiệp vụ một cách nhanh và rõ.
+Unit tests with mocks do not prove the database enforces constraints properly. Conversely, database integration tests do not replace unit tests that verify individual business rules quickly and clearly.
 
-## 10. Checklist khi thiết kế validation
+## 10. Checklist When Designing Validation
 
-Khi thêm một điều kiện kiểm tra, hãy tự hỏi:
+When adding a validation condition, ask:
 
-1. Điều kiện này kiểm tra định dạng của hợp đồng hay quyết định nghiệp vụ?
-2. Thành phần nào có đủ thông tin để đánh giá điều kiện?
-3. Nếu đối tượng được tạo từ message consumer hoặc batch job, điều kiện có còn được bảo vệ không?
-4. Điều kiện có cần database constraint để chống dữ liệu trùng hoặc tham chiếu không hợp lệ không?
-5. Có thể xảy ra race condition giữa lúc kiểm tra và lúc ghi không?
-6. Lỗi được chuyển thành phản hồi hoặc kết quả ứng dụng rõ ràng chưa?
-7. Có kiểm thử đúng cấp cho input, domain và persistence chưa?
+1. Does this condition check contract format or a business decision?
+2. Which component has enough information to evaluate the condition?
+3. If the object is created from a message consumer or batch job, is the condition still protected?
+4. Does the condition need a database constraint to prevent duplicate data or invalid references?
+5. Can a race condition occur between checking and writing?
+6. Is the error translated into a clear response or application result?
+7. Are there tests at the right levels for input, domain, and persistence?
 
-Nếu điều kiện là cấu trúc request, đặt nó ở adapter đầu vào. Nếu điều kiện quyết định trạng thái nghiệp vụ hợp lệ, bảo vệ nó trong Domain và để Application điều phối. Nếu điều kiện bảo vệ tính toàn vẹn dữ liệu trước mọi đường ghi, dùng constraint phù hợp ở database. Cách phân chia này giữ từng tầng tập trung vào trách nhiệm của mình và tạo nhiều lớp bảo vệ bổ trợ cho nhau.
+If the condition concerns request structure, place it in the inbound adapter. If it determines valid business state, protect it in Domain and let Application coordinate. If it protects data integrity across all write paths, use appropriate constraints in the database. This separation keeps each layer focused on its responsibility and creates complementary layers of protection.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Kiểm tra đầu vào bảo vệ hợp đồng giao tiếp: định dạng, trường bắt buộc, độ dài và miền giá trị cơ bản.
-- Kiểm tra nghiệp vụ bảo vệ chính sách và bất biến dựa trên trạng thái miền; Application tải dữ liệu và điều phối, Domain quyết định hành vi hợp lệ.
-- Ràng buộc lưu trữ như `NOT NULL`, `UNIQUE`, `FOREIGN KEY` và `CHECK` bảo vệ tính toàn vẹn tại database.
-- Một điều kiện có thể được kiểm tra ở nhiều tầng với mục đích khác nhau; không nên sao chép toàn bộ chính sách phức tạp ở mọi nơi.
-- Kiểm tra trước khi ghi không loại bỏ race condition; constraint và cơ chế kiểm soát đồng thời bảo vệ thao tác ghi cuối cùng.
-- Chuyển lỗi kỹ thuật thành lỗi ứng dụng có ý nghĩa, không để lộ SQL hoặc chi tiết database ra API.
-- Kiểm thử input, Domain và persistence ở cấp phù hợp để xác minh cả trải nghiệm lẫn tính toàn vẹn dữ liệu.
+- Input validation protects the communication contract: formatting, required fields, lengths, and basic value ranges.
+- Business validation protects policies and invariants based on domain state; Application loads data and coordinates, Domain decides valid behavior.
+- Storage constraints such as `NOT NULL`, `UNIQUE`, `FOREIGN KEY`, and `CHECK` protect integrity at the database.
+- A condition may be checked in multiple layers for different purposes; avoid duplicating an entire complex policy everywhere.
+- Pre-write checks do not eliminate race conditions; constraints and concurrency control protect the final write.
+- Translate technical errors into meaningful application errors without leaking SQL or database details to the API.
+- Test input, Domain, and persistence at their proper levels to verify both user experience and data integrity.

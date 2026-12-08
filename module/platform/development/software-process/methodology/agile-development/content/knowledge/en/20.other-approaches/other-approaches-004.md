@@ -1,576 +1,576 @@
-# DSDM: ưu tiên MoSCoW, timebox và cộng tác nghiệp vụ
+# DSDM: MoSCoW Prioritization, Timeboxing, and Business Collaboration
 
-## 1. DSDM giải quyết bài toán gì trong phát triển Agile?
+## 1. What Problem Does DSDM Solve in Agile Development?
 
-Một nhóm phát triển nền tảng học trực tuyến có tám tuần trước ngày khai giảng. Bộ phận kinh doanh muốn có luồng ghi danh, bộ phận đào tạo muốn hiển thị tiến độ học, người học muốn thông báo rõ quyền truy cập, còn giảng viên đề nghị dashboard phân tích. Nếu nhóm nhận tất cả đề xuất như nhau, họ có thể hoàn thành rất nhiều màn hình nhưng **không bảo đảm học viên ghi danh và bắt đầu học an toàn vào ngày khai giảng**.
+An online learning platform team has eight weeks until term opening. Sales wants an enrollment flow, curriculum wants learning progress visibility, learners want clear access notifications, and instructors ask for analytics dashboards. If the team treats every request equally, it may build dozens of screens yet **fail to ensure learners can enroll and start learning safely on opening day**.
 
-**DSDM (Dynamic Systems Development Method)** là một cách tiếp cận Agile theo hướng **dự án và bàn giao giải pháp**, được phát triển từ thập niên 1990 và về sau được diễn đạt qua **DSDM Agile Project Framework**. DSDM nhấn mạnh mục tiêu kinh doanh, thời hạn, cộng tác liên tục với người nghiệp vụ và chất lượng giải pháp. Nó đặc biệt hữu ích khi tổ chức cần quản lý một mốc bàn giao có ý nghĩa, nhiều stakeholder hoặc ràng buộc nguồn lực, trong khi yêu cầu chi tiết vẫn còn bất định.
+**DSDM (Dynamic Systems Development Method)** is an Agile approach oriented toward **project governance and solution delivery**, created in the 1990s and later expressed through the **DSDM Agile Project Framework**. DSDM emphasizes business goals, deadlines, ongoing business collaboration, and solution quality. It is especially useful when an organization must manage a meaningful delivery milestone, multiple stakeholders, or resource constraints while detailed requirements remain uncertain.
 
-Ba cơ chế nổi bật:
+Three signature mechanisms:
 
-1. **MoSCoW:** phân loại nhu cầu theo mức độ thiết yếu cho mục tiêu của một khoảng bàn giao cụ thể.
-2. **Timebox:** cố định một khoảng thời gian ngắn có mục tiêu và cách kết thúc rõ, điều chỉnh nội dung theo ưu tiên thay vì kéo dài vô hạn.
-3. **Cộng tác nghiệp vụ chủ động:** người hiểu giá trị, quy tắc và người dùng tham gia ra quyết định thường xuyên, không chỉ gửi tài liệu lúc bắt đầu và nghiệm thu vào cuối.
+1. **MoSCoW:** categorizing needs by essentiality toward the goal of a specific delivery window.
+2. **Timebox:** fixing a short interval with clear goals and close-out rules, adjusting content by priority rather than stretching indefinitely.
+3. **Active business collaboration:** people who understand value, rules, and users engage regularly in decisions, rather than handing over a spec at the start and signing off at the end.
 
-Trong module **AGILE_DEVELOPMENT**, DSDM là một cách bổ sung cho những kiến thức về user story, Product Backlog, Scrum, Kanban, XP và đo lường luồng công việc. Không cần cho rằng mọi nhóm Agile đều phải sử dụng DSDM, hoặc DSDM chỉ là tên gọi khác của Scrum.
+Within the **AGILE_DEVELOPMENT** module, DSDM complements user stories, Product Backlogs, Scrum, Kanban, XP, and flow metrics. You do not need to assume every Agile team must adopt DSDM, or that DSDM is merely another name for Scrum.
 
-> **Ý tưởng cốt lõi:** Khi ngày bàn giao và tiêu chuẩn chất lượng quan trọng, hãy bảo vệ **kết quả tối thiểu thiết yếu**, làm việc sát với đại diện nghiệp vụ và linh hoạt ở **những phần có thể hoãn**, thay vì tuyên bố mọi tính năng đều bắt buộc.
+> **Core idea:** When launch dates and quality standards matter, protect the **essential minimum outcome**, work closely with business representatives, and stay flexible on **deferrable scope**, rather than declaring every feature mandatory.
 
-## 2. DSDM đứng ở đâu trong bức tranh các phương pháp Agile?
+## 2. Where Does DSDM Fit in the Landscape of Agile Approaches?
 
-Agile không phải một quy trình duy nhất. Những cách tiếp cận phổ biến khác nhau về trọng tâm:
+Agile is not a single process. Common approaches emphasize different concerns:
 
-| Cách tiếp cận | Nhấn mạnh | Điều có thể học để hỗ trợ DSDM |
+| Approach | Emphasis | What Can Complement DSDM |
 | --- | --- | --- |
-| **DSDM** | Quản trị bàn giao theo nhu cầu kinh doanh; timebox, MoSCoW, vai trò nghiệp vụ | Phân loại phạm vi theo mục tiêu, trao quyền ra quyết định đúng lúc |
-| **Scrum** | Thực nghiệm với Sprint, ba accountabilities, ba artifacts và các commitments | Kiểm tra Increment, Product Goal, Sprint Goal, Definition of Done |
-| **Kanban** | Minh bạch luồng công việc, giới hạn WIP, chính sách kéo và đo flow | Phát hiện thời gian chờ, điểm nghẽn, năng lực thực hiện |
-| **Extreme Programming (XP)** | Thực hành kỹ thuật để thay đổi an toàn | TDD, CI, refactoring, kiểm thử và tích hợp thường xuyên |
-| **Lean** | Tối đa hóa giá trị và học hỏi, giảm lãng phí trên toàn dòng giá trị | Giảm lô lớn, chờ đợi, handoff và việc làm dở |
+| **DSDM** | Business-driven delivery governance; timeboxes, MoSCoW, business roles | Scoping by goal, empowering timely decisions |
+| **Scrum** | Empiricism via Sprints, three accountabilities, three artifacts, and commitments | Inspecting Increments, Product Goal, Sprint Goal, Definition of Done |
+| **Kanban** | Workflow transparency, WIP limits, pull policies, flow metrics | Exposing wait times, bottlenecks, actual delivery capacity |
+| **Extreme Programming (XP)** | Engineering practices for safe software change | TDD, CI, refactoring, frequent testing and integration |
+| **Lean** | Maximizing value and learning, cutting waste across the value stream | Reducing batch sizes, queues, handoffs, and half-done work |
 
-DSDM có framework, vai trò và cách làm riêng. Có thể mượn kỹ thuật từ nơi khác khi hợp lý, nhưng **không tự đồng nhất vai trò Business Ambassador của DSDM với Product Owner trong Scrum**, hoặc cho rằng timebox nào cũng là một Sprint đúng nghĩa Scrum.
+DSDM has its own framework, roles, and practices. Techniques from elsewhere can be borrowed when useful, yet **never automatically equate DSDM's Business Ambassador with Scrum's Product Owner**, or assume every timebox is a Scrum Sprint.
 
-### Tám nguyên tắc DSDM – bối cảnh cho ba kỹ thuật chính
+### The Eight DSDM Principles — Context for the Three Core Techniques
 
-DSDM thường được mô tả qua tám nguyên tắc:
+DSDM is commonly described through eight principles:
 
-| Nguyên tắc | Ý nghĩa thực hành |
+| Principle | Practical Meaning |
 | --- | --- |
-| **Focus on the business need** – Tập trung nhu cầu kinh doanh | Kết quả cần đạt quan trọng hơn số tính năng |
-| **Deliver on time** – Bàn giao đúng thời điểm | Quản lý thời hạn bằng ưu tiên, phạm vi và năng lực thật |
-| **Collaborate** – Cộng tác | Người nghiệp vụ và kỹ thuật cùng ra quyết định trong quá trình làm |
-| **Never compromise quality** – Không thỏa hiệp chất lượng | Bảo vệ các tiêu chí chất lượng đã thống nhất |
-| **Build incrementally from firm foundations** – Xây tăng dần từ nền tảng vững | Làm rõ đủ mục tiêu, kiến trúc/rủi ro quan trọng rồi bàn giao từng lát |
-| **Develop iteratively** – Phát triển lặp | Điều chỉnh giải pháp qua phản hồi, prototype và kiểm chứng |
-| **Communicate continuously and clearly** – Giao tiếp liên tục, rõ ràng | Tránh chờ ký duyệt hoặc truyền đạt qua nhiều lớp |
-| **Demonstrate control** – Thể hiện khả năng kiểm soát | Minh bạch tiến độ, rủi ro, quyết định và chất lượng |
+| **Focus on the business need** | Outcomes needed matter more than feature count |
+| **Deliver on time** | Manage deadlines through priority, scope, and true capacity |
+| **Collaborate** | Business and engineering make decisions together during delivery |
+| **Never compromise quality** | Protect agreed quality standards |
+| **Build incrementally from firm foundations** | Clarify goals, key architecture/risks enough, then deliver slice by slice |
+| **Develop iteratively** | Refine solutions through feedback, prototypes, and verification |
+| **Communicate continuously and clearly** | Avoid waiting for formal sign-offs or multi-layer handoffs |
+| **Demonstrate control** | Keep progress, risks, decisions, and quality transparent |
 
-“Nền tảng vững” **không có nghĩa thiết kế toàn bộ sản phẩm trước khi code**. Nhóm cần đủ hiểu về mục tiêu, các ràng buộc và rủi ro nền tảng để có thể xây những increment đáng tin cậy, rồi tiếp tục khám phá chi tiết.
+"Firm foundations" **does not mean designing the entire product before coding**. The team needs enough shared understanding of goals, constraints, and foundational risks to build reliable increments, then keep uncovering details.
 
-## 3. DSDM nhìn phạm vi, thời gian, chi phí và chất lượng như thế nào?
+## 3. How Does DSDM View Scope, Time, Cost, and Quality?
 
-Trong nhiều dự án truyền thống, người ta cố cố định toàn bộ tính năng rồi để thời gian, ngân sách hoặc chất lượng chịu áp lực khi có thay đổi. DSDM đề cao **timeboxing** và **MoSCoW** để cố gắng giữ thời gian, nguồn lực và mức chất lượng đã thống nhất, trong khi **cho phép điều chỉnh phạm vi tính năng theo mức cần thiết**.
+In many traditional projects, people try to lock every feature up front and let time, budget, or quality absorb pressure when changes arrive. DSDM emphasizes **timeboxing** and **MoSCoW** to protect agreed time, resources, and quality standards while **allowing feature scope to flex as needed**.
 
-| Yếu tố | Cách xử lý trong một dự án DSDM điển hình | Lưu ý thực tế |
+| Factor | Handling in a Typical DSDM Project | Practical Note |
 | --- | --- | --- |
-| **Thời gian** | Timebox và mốc bàn giao được quản lý chặt | Mốc phải khả thi theo năng lực, không chỉ là ngày tuyên bố |
-| **Chi phí/nguồn lực** | Nhóm, ngân sách và năng lực được dự tính trong giới hạn | Không được giả định có thể tăng người ngay lập tức để cứu deadline |
-| **Chất lượng** | Thước đo chất lượng được thống nhất và không cắt tùy tiện | Bảo mật, dữ liệu, kiểm thử bắt buộc và khả năng vận hành cần được bảo vệ |
-| **Phạm vi tính năng** | Xếp MoSCoW để có phần thiết yếu và phần có thể hoãn | Must Have phải thực sự tối thiểu, tránh không còn chỗ linh hoạt |
+| **Time** | Timeboxes and milestones are tightly managed | Dates must be capacity-feasible, not wishful targets |
+| **Cost / Resources** | Team, budget, and capacity are bounded | Never assume headcount can be added instantly to save a deadline |
+| **Quality** | Quality bars are agreed up front and never cut casually | Security, data, mandatory testing, and operability stay protected |
+| **Feature scope** | MoSCoW separates essential from deferrable items | Must Haves must stay genuinely minimal so slack remains |
 
-Điều này **không** có nghĩa có thể bỏ bất kỳ chức năng nào để báo “đúng hạn”. Nếu thiếu một Must Have khiến giải pháp không thể sử dụng hợp lệ, nhóm phải báo rủi ro, thay đổi chiến lược hoặc thương lượng lại ràng buộc bằng quyết định có thẩm quyền. Không được gọi một bản không an toàn là “đã đạt Must”.
+This does **not** mean dropping any arbitrary feature just to claim "on time." If a missing Must Have makes the solution invalid to use, the team must surface the risk, adjust strategy, or renegotiate constraints via authorized decision-makers. An unsafe build must never be labeled "Must met."
 
-### Ví dụ về lựa chọn phạm vi
+### Example of Scope Choice
 
-Ngày khai giảng đã xác định, mục tiêu tối thiểu là **học viên được ghi danh hợp lệ và mở được bài đầu**. Một dashboard thống kê nâng cao có thể rất hữu ích nhưng nếu hoãn mà mục tiêu trên vẫn đạt, dashboard chưa chắc là Must Have cho mốc này.
+Opening day is fixed, and the minimum goal is **eligible learners enroll validly and open the first lesson**. An advanced analytics dashboard may be valuable, yet if deferring it still achieves that goal, the dashboard is likely not a Must Have for this milestone.
 
-Ngược lại, **kiểm soát quyền học phía máy chủ** không nên bị đẩy sang Could Have chỉ vì giao diện đã chạy. Nó là một điều kiện chất lượng và an toàn của sản phẩm; nếu hành vi bảo vệ quyền là bắt buộc để giải pháp hợp lệ thì nó phải được bảo đảm trong phạm vi thiết yếu/tiêu chuẩn chất lượng.
+Conversely, **server-side lesson access authorization** must not be pushed to Could Have merely because the UI runs. It is a product quality and safety condition; if enforcing access is required for a valid solution, it belongs inside essential scope and quality standards.
 
-## 4. MoSCoW: bốn mức ưu tiên có ý nghĩa thực tế
+## 4. MoSCoW: Four Priority Levels with Practical Meaning
 
-**MoSCoW** là cách nhóm và stakeholder cùng phân loại nhu cầu trong **một mục tiêu hoặc khoảng bàn giao được xác định rõ**. Các chữ “o” chỉ giúp dễ đọc từ viết tắt; bốn nhóm chính là Must, Should, Could, Won't.
+**MoSCoW** helps teams and stakeholders classify needs around **a clearly defined goal or delivery window**. The "o" letters simply make the acronym readable; the four categories are Must, Should, Could, Won't.
 
-| Nhóm | Câu hỏi kiểm tra | Ý nghĩa với mốc đang xem xét |
+| Group | Diagnostic Question | Meaning for the Target Milestone |
 | --- | --- | --- |
-| **M – Must Have** | Nếu không có, giải pháp còn dùng được, an toàn và đạt mục đích tối thiểu không? | **Bắt buộc** để mốc bàn giao được coi là khả thi/đúng mục tiêu |
-| **S – Should Have** | Rất quan trọng, nhưng có giải pháp tạm chấp nhận được nếu hoãn không? | Nên có nếu năng lực cho phép; bỏ có ảnh hưởng đáng kể nhưng không làm mất tính khả thi cốt lõi |
-| **C – Could Have** | Có ích nhưng tác động của việc bỏ ở mốc này tương đối nhỏ? | Chỉ thực hiện khi còn năng lực, là vùng linh hoạt/contingency |
-| **W – Won't Have this time** | Có đồng thuận rằng không nằm trong phạm vi lần bàn giao này? | Loại khỏi cam kết hiện tại; có thể được xem xét lại ở mốc khác |
+| **M – Must Have** | Without this, is the solution still usable, safe, and meeting its minimum purpose? | **Mandatory** for the delivery milestone to be viable/fit for purpose |
+| **S – Should Have** | Very important, yet is there an acceptable temporary workaround if deferred? | Include if capacity allows; omitting hurts meaningfully without breaking core viability |
+| **C – Could Have** | Helpful, yet impact of omitting at this milestone is relatively small? | Done only if capacity remains; serves as the flexibility/contingency zone |
+| **W – Won't Have this time** | Agreed to lie outside this delivery scope? | Excluded from current commitment; may be reconsidered at a later milestone |
 
-### 4.1. Must Have không phải “stakeholder muốn nhất”
+### 4.1. Must Have Is Not "What Stakeholders Want Most"
 
-Một hạng mục thuộc Must Have khi **nếu thiếu nó, mục tiêu bàn giao không còn khả thi hoặc không đáp ứng ràng buộc bắt buộc**. Ví dụ:
+An item is Must Have when **missing it makes the delivery goal unviable or breaches a mandatory constraint**. Examples:
 
-- Người học không thể ghi danh hoặc được cấp quyền đúng quy tắc.
-- Một cơ chế tuân thủ pháp lý/bảo mật bắt buộc còn thiếu.
-- Hệ thống không thể mở bài đầu cho người dùng hợp lệ vào thời điểm bàn giao.
+- Learners cannot enroll or receive access per policy.
+- A mandatory legal/security compliance mechanism is missing.
+- The system cannot open lesson one for eligible users at launch.
 
-“Giám đốc rất thích dashboard này” **không đủ** để khiến dashboard trở thành Must. Cần hỏi điều gì thật sự xảy ra nếu tạm hoãn và có phương án thay thế hợp lệ hay không.
+"The director loves this dashboard" is **insufficient** to make it a Must. Ask what concretely breaks if deferred and whether a valid workaround exists.
 
-### 4.2. Should Have quan trọng nhưng có thể sống thiếu tạm thời
+### 4.2. Should Have Matters, Yet Can Be Lived Without Temporarily
 
-Ví dụ: học viên nhận email xác nhận ghi danh với nội dung đầy đủ, trong khi giao diện đã hiển thị trạng thái và bộ phận hỗ trợ có thể tra cứu khi cần. Email có thể là Should nếu thiếu nó **không làm hỏng tính hợp lệ của việc ghi danh**, vẫn bảo đảm thông báo cần thiết bằng phương án khác. Nếu hợp đồng hoặc chính sách yêu cầu email bắt buộc thì phải phân loại lại.
+Example: learners receive a richly formatted enrollment confirmation email, while the app already displays status and support can look up records when needed. Email can be Should if missing it **does not invalidate enrollment**, and required notice is handled another way. If a contract or policy mandates email, reclassify it.
 
-Should **không** đồng nghĩa công việc không cần thiết. Nó là ứng viên quan trọng, thường được ưu tiên sau Must khi còn năng lực và không xuất hiện rủi ro mới.
+Should **does not** mean unimportant work. It is a high-value candidate prioritized right after Must if capacity permits and no new risks interfere.
 
-### 4.3. Could Have tạo vùng thích ứng
+### 4.3. Could Have Creates the Adaptation Buffer
 
-Ví dụ: thêm bộ lọc màu sắc cho danh sách khóa, huy hiệu chào mừng hoặc hiệu ứng giao diện không ảnh hưởng khả năng ghi danh. Những việc này có thể tạo trải nghiệm tốt hơn nhưng không phải điều kiện của mốc khai giảng.
+Example: adding color filters to the course list, welcome badges, or UI animations unrelated to enrollment capability. These improve experience without gating opening day.
 
-Could thường là nơi điều chỉnh phạm vi khi timebox gặp vấn đề. **Bỏ Could đã được dự kiến trước** khác với bỏ kiểm thử hoặc bỏ Must ở phút cuối.
+Could items are the usual flex zone when a timebox hits trouble. **Deferring a pre-identified Could** is fundamentally different from cutting testing or dropping a Must at the last minute.
 
-### 4.4. Won't Have this time là quyết định phạm vi, không phải bác bỏ mãi mãi
+### 4.4. Won't Have This Time Is a Scope Decision, Not Permanent Rejection
 
-Ví dụ: “Gợi ý khóa học bằng AI sẽ **không làm trong đợt khai giảng này**; xem lại khi có dữ liệu nhu cầu và chính sách dữ liệu phù hợp”. Nói rõ Won't giúp người liên quan không kỳ vọng một ý tưởng sẽ âm thầm xuất hiện vào cuối thời hạn.
+Example: "AI course recommendations **will not be built for this opening wave**; revisit once demand data and data policies are in place." Stating Won't keeps stakeholders from quietly expecting an idea to appear at deadline.
 
-Won't là một quyết định có phạm vi thời gian/mốc cụ thể. Ở mốc sau, có thể xét lại bằng chứng và ưu tiên, **không có cam kết tự động** rằng mọi Won't sẽ được triển khai.
+Won't applies to a specific timeframe or milestone. At a later milestone it can be re-evaluated against evidence and priorities, with **no automatic promise** that every Won't will eventually be built.
 
-## 5. Cách đặt câu hỏi để phân loại MoSCoW có căn cứ
+## 5. Questions for Evidence-Based MoSCoW Classification
 
-Một cách thực hành là yêu cầu mọi đề xuất trả lời những câu hỏi sau, thay vì mỗi phòng ban tự dán nhãn “Must”:
+A practical habit is asking every proposal to answer these questions instead of letting each department stamp "Must":
 
-1. **Mục tiêu lần bàn giao này là gì?** Ai cần giải pháp và kết quả tối thiểu là gì?
-2. **Nếu thiếu hạng mục, chuyện gì xảy ra?** Giải pháp không dùng được, vi phạm nghĩa vụ, hay chỉ giảm tiện lợi?
-3. **Có phương án thay thế tạm thời hợp lệ không?** Phương án có rủi ro, chi phí vận hành hoặc hạn chế nào?
-4. **Phụ thuộc nào khiến hạng mục thiết yếu?** Một Should có thật sự là tiền điều kiện cho Must không?
-5. **Chất lượng bắt buộc là gì?** Không được biến việc bỏ một kiểm tra quan trọng thành “điều chỉnh scope”.
-6. **Bằng chứng về giá trị đến từ đâu?** Phản hồi người dùng, hợp đồng, dữ liệu hay chỉ ý kiến?
-7. **Cần bao nhiêu năng lực và bất định?** Có đủ thông tin để thực hiện trong timebox không?
-8. **Ai có quyền xác nhận ưu tiên?** Quyết định cần được ghi rõ và truyền đạt nhất quán.
+1. **What is the goal of this delivery?** Who needs the solution and what is the minimum outcome?
+2. **If this item is missing, what happens?** Unusable solution, breached obligation, or merely less convenience?
+3. **Is there a valid temporary workaround?** What risks, operational costs, or limits does it carry?
+4. **Which dependencies make it essential?** Is a Should actually a prerequisite for a Must?
+5. **What quality bars are mandatory?** Never disguise dropping an essential check as "scope adjustment."
+6. **Where does evidence of value come from?** User feedback, contracts, data, or opinion alone?
+7. **How much effort and uncertainty are involved?** Is enough known to finish inside the timebox?
+8. **Who holds authority to confirm priorities?** Decisions must be clearly recorded and consistently communicated.
 
-### Ví dụ phân biệt giá trị với mức bắt buộc
+### Example Separating Value from Essentiality
 
-| Nhu cầu | Mức MoSCoW minh họa cho đợt khai giảng | Giải thích |
+| Need | Illustrative MoSCoW for Opening Day | Explanation |
 | --- | --- | --- |
-| Học viên đăng nhập và ghi danh khóa miễn phí đang mở | **Must** | Không có thì chưa đạt hành trình tối thiểu |
-| Học viên được cấp đúng quyền mở bài đầu | **Must** | Cần để chức năng dùng được và an toàn |
-| Tránh tạo hai đăng ký hiệu lực khi gửi lặp | **Must / chất lượng bắt buộc** | Ngăn dữ liệu sai và quyền học không nhất quán |
-| Email xác nhận với mẫu trình bày nâng cao | **Should** nếu có kênh thông báo hợp lệ khác | Cải thiện trải nghiệm, nhưng có thể tạm hoãn trong giả định này |
-| Bộ lọc yêu thích và sắp xếp tùy chỉnh | **Could** | Hữu ích nhưng chưa ảnh hưởng hành trình tối thiểu |
-| Hệ thống gợi ý khóa học cá nhân hóa bằng AI | **Won't this time** | Chưa cần cho mốc này; còn rủi ro dữ liệu và giả thuyết giá trị |
+| Learner logs in and enrolls in an open free course | **Must** | Without this, the minimum journey is incomplete |
+| Learner gets accurate access to open lesson one | **Must** | Required for usable, safe functionality |
+| Prevent duplicate active enrollments on repeated submits | **Must / mandatory quality** | Prevents corrupted data and inconsistent access |
+| Confirmation email with rich layout template | **Should** if another valid status channel exists | Improves UX, yet temporarily deferrable under this assumption |
+| Favorite filters and custom sorting | **Could** | Useful without blocking the minimum journey |
+| AI-powered personalized course recommender | **Won't this time** | Unneeded for this milestone; data risks and unproven value |
 
-Đây là **phân loại giả định để học phương pháp**. Trong dự án thật, quy tắc nghiệp vụ, đối tượng học viên, nghĩa vụ pháp lý và khả năng thay thế có thể khiến một mục phải đổi nhóm.
+This is a **hypothetical classification for learning the method**. In real projects, business rules, learner segments, legal duties, and workaround feasibility can shift an item's category.
 
-### MoSCoW là ưu tiên tương đối, không phải độ khẩn cấp của một lỗi riêng lẻ
+### MoSCoW Expresses Relative Priority, Not Incident Urgency
 
-Một bug bảo mật có thể cần xử lý ngay theo quy trình sự cố, bất kể bảng phân loại tính năng đã chuẩn bị trước. Một chức năng Could có thể trở thành Must khi phát hiện phụ thuộc thực sự hoặc ràng buộc mới. Khi có bằng chứng, nhóm cần **tái đánh giá minh bạch**, không cố giữ nhãn cũ để hợp báo cáo.
+A security bug may require immediate action under incident procedures regardless of a pre-sorted feature table. A Could feature can become Must upon discovering a real dependency or new constraint. When evidence changes, teams must **re-evaluate transparently** rather than clinging to old labels to make reports look neat.
 
-## 6. Tránh “mọi thứ đều Must” bằng giới hạn năng lực và sự linh hoạt
+## 6. Avoiding "Everything Is Must" via Capacity Limits and Slack
 
-MoSCoW chỉ hữu ích khi tập Must **đủ nhỏ để có thể thực hiện với mức tin cậy hợp lý**, đồng thời còn chỗ để điều chỉnh. Nếu toàn bộ backlog bị gán Must, nhóm không còn biến số để bảo vệ thời gian và chất lượng.
+MoSCoW helps only when Must scope is **small enough to deliver with reasonable confidence**, leaving room to adjust. If the entire backlog is labeled Must, the team has no lever left to protect time and quality.
 
-Một số hướng dẫn DSDM dùng **quy tắc kinh nghiệm** về mức công sức của Must và vùng contingency cho Could. Tuy nhiên, **không nên xem một tỷ lệ phần trăm đơn lẻ là định luật** áp dụng cho mọi nhóm. Tỷ trọng phù hợp phụ thuộc dữ liệu năng lực, độ khó, phụ thuộc, thời gian và mức rủi ro; một Must lớn, chưa rõ không trở nên khả thi chỉ nhờ chia số đẹp.
+Some DSDM guides cite **rules of thumb** for Must effort share and Could contingency buffers. However, **never treat a single percentage as an iron law** for every team. Suitable proportions depend on capacity data, difficulty, dependencies, duration, and risk; a large, vague Must does not become feasible simply by splitting percentages cleanly.
 
-### Ví dụ về phân bổ năng lực minh họa
+### Illustrative Capacity Allocation Example
 
-Giả sử sau khi tính thời gian làm rõ, tích hợp, kiểm thử và các gián đoạn dự kiến, một timebox có **20 đơn vị công sức tương đối** theo cách đánh giá nội bộ:
+Suppose after accounting for clarification, integration, testing, and expected interruptions, a timebox has **20 relative effort units** by the team's internal sizing:
 
-| Mức | Các hạng mục ứng viên | Tổng công sức minh họa |
+| Level | Candidate Items | Illustrative Effort |
 | --- | --- | ---: |
-| **Must** | Ghi danh hợp lệ, cấp quyền, chống đăng ký trùng | 12 |
-| **Should** | Thông báo trạng thái nâng cao, cải thiện xử lý lỗi | 4 |
-| **Could** | Bộ lọc giao diện, tùy chọn hiển thị | 4 |
-| **Won't** | Gợi ý khóa bằng AI, báo cáo phân tích nâng cao | Ngoài timebox |
-| **Tổng được xem xét** | Must + Should + Could | **20** |
+| **Must** | Valid enrollment, access granting, duplicate prevention | 12 |
+| **Should** | Enhanced status notifications, improved error handling | 4 |
+| **Could** | UI filters, display preferences | 4 |
+| **Won't** | AI course recommender, advanced analytics | Outside timebox |
+| **Total considered** | Must + Should + Could | **20** |
 
-Trong ví dụ này, Must chiếm **60%**, Should **20%**, Could **20%** tổng công sức ước lượng. Đây là **minh họa cách để lại phạm vi linh hoạt**, không bảo đảm nhóm sẽ giao đúng 20 đơn vị hoặc số lượng thực tế bất biến. Nếu có thêm rủi ro, việc giảm Could hoặc hoãn một số Should có thể giúp bảo vệ Must; nhưng **không được bỏ kiểm thử, quyền truy cập hoặc tiêu chuẩn chất lượng bắt buộc**.
+Here Must is **60%**, Should **20%**, Could **20%** of estimated effort. This **illustrates reserving flexible scope**, not a guarantee the team will finish exactly 20 units or that real counts never change. If risks emerge, dropping Could or deferring some Should protects Must—yet **testing, access control, and mandatory quality bars must never be dropped**.
 
-Nếu việc ước lượng Must đã vượt năng lực hoặc cần phụ thuộc chưa được xác nhận, hành động đúng là **chia lại mục tiêu, giảm ranh giới Must một cách hợp lệ, xử lý rủi ro, hoặc báo người có thẩm quyền điều chỉnh cam kết**. Không được im lặng kéo dài timebox hoặc đưa một giải pháp không dùng được ra ngoài.
+If estimated Must already exceeds capacity or rests on unverified dependencies, the right response is **re-slicing the goal, legitimately narrowing Must boundaries, mitigating risks, or escalating to authorities to revise commitments**. Never silently stretch the timebox or ship an unusable solution.
 
-## 7. Timebox: giới hạn thời gian để tập trung vào kết quả
+## 7. Timebox: Time-Bounding to Focus on Outcomes
 
-**Timebox** là một khoảng thời gian cố định dành cho một mục tiêu đã được thống nhất. Khi tổ chức theo DSDM, timebox giúp nhóm làm việc theo nhịp ngắn, kiểm tra thực tế thường xuyên và kết thúc đúng lúc với phần giải pháp đáp ứng các điều kiện đã xác nhận.
+A **timebox** is a fixed duration dedicated to an agreed objective. Under DSDM, timeboxes create short cadences, frequent reality checks, and clean close-outs with verified slices meeting confirmed criteria.
 
-Một timebox tốt làm rõ:
+A solid timebox clarifies:
 
-- **Mục tiêu nghiệp vụ:** nhóm cần tạo hoặc kiểm chứng kết quả gì?
-- **Thời lượng:** khi nào bắt đầu, kết thúc; ai tham gia?
-- **Phạm vi ưu tiên:** Must/Should/Could/Won't dành cho timebox này.
-- **Chất lượng:** các tiêu chí không được bỏ qua.
-- **Cách phối hợp:** người nghiệp vụ sẵn sàng trả lời và xác nhận hành vi.
-- **Cách kiểm tra kết quả:** demo, kiểm thử, đánh giá Increment và quyết định sau timebox.
-- **Cơ chế xử lý rủi ro:** khi Must bị đe dọa, ai quyết định và khi nào cần báo?
+- **Business objective:** what outcome must the team create or verify?
+- **Duration:** start date, end date, and participants.
+- **Prioritized scope:** Must/Should/Could/Won't for this timebox.
+- **Quality:** non-negotiable criteria.
+- **Collaboration cadence:** business availability to answer questions and validate behavior.
+- **Verification method:** demos, tests, Increment evaluation, and post-timebox decisions.
+- **Risk handling:** when a Must is threatened, who decides and when to escalate?
 
-Timebox **không có nghĩa** mọi hạng mục thuộc cả ba nhóm Must, Should, Could đều là cam kết chắc chắn. Mục tiêu là giữ khả năng hoàn thành phần thiết yếu, học sớm và điều chỉnh phần thấp hơn khi cần.
+A timebox **does not mean** every Must, Should, and Could item is a guaranteed commitment. The goal is protecting essential work, learning early, and flexing lower-priority items when needed.
 
-### Timebox có giống Sprint của Scrum?
+### Is a Timebox the Same as a Scrum Sprint?
 
-Cả hai tạo nhịp làm việc ngắn và phản hồi thường xuyên, nhưng **không đồng nhất**.
+Both create short rhythms and frequent feedback, yet **they are not identical**.
 
-| Khía cạnh | DSDM timebox | Scrum Sprint |
+| Aspect | DSDM Timebox | Scrum Sprint |
 | --- | --- | --- |
-| **Khung phương pháp** | DSDM với quy tắc ưu tiên và các vai trò/hoạt động DSDM | Scrum với accountabilities, events, artifacts và commitments |
-| **Trọng tâm kế hoạch** | Kết quả cần đạt trong thời gian cố định, phạm vi MoSCoW linh hoạt | Sprint Goal; Developers chọn PBI và xây Sprint Backlog |
-| **Hoạt động bên trong** | Có thể dùng timebox có cấu trúc hoặc tổ chức linh hoạt theo DSDM | Sprint Planning, Daily Scrum, Sprint Review, Sprint Retrospective |
-| **Ưu tiên** | MoSCoW thường là công cụ chủ đạo để quản lý phạm vi | Scrum không bắt buộc MoSCoW |
-| **Chất lượng** | Không thỏa hiệp chất lượng theo các tiêu chí đã thống nhất | Increment phải đáp ứng Definition of Done |
-| **Kết quả học hỏi** | Cùng nghiệp vụ kiểm tra khả năng và điều chỉnh bước tiếp | Kiểm tra/thích ứng thông qua các Scrum events và Increment |
+| **Framework** | DSDM with its prioritization rules and DSDM roles/activities | Scrum with accountabilities, events, artifacts, and commitments |
+| **Planning focus** | Outcome within fixed time and flexible MoSCoW scope | Sprint Goal; Developers select PBIs and build Sprint Backlog |
+| **Internal activities** | Structured timebox phases or flexible organization per DSDM | Sprint Planning, Daily Scrum, Sprint Review, Sprint Retrospective |
+| **Prioritization** | MoSCoW is typically the primary scope-management tool | Scrum does not mandate MoSCoW |
+| **Quality** | Never compromise quality against agreed criteria | Increment must meet Definition of Done |
+| **Learning outcome** | Inspect capability with business and decide next steps | Inspect and adapt via Scrum events and Increments |
 
-Một nhóm có thể tham khảo MoSCoW khi sử dụng Scrum, nhưng việc dùng cùng một từ **không tự biến timebox thành Sprint** hay ngược lại. Cần giữ trách nhiệm và cơ chế ra quyết định của phương pháp được chọn một cách rõ ràng.
+A team can borrow MoSCoW while practicing Scrum, yet sharing a word **does not automatically turn a timebox into a Sprint** or vice versa. Keep the selected method's accountabilities and decision mechanisms unambiguous.
 
-## 8. Cấu trúc một timebox DSDM có thể thực hành
+## 8. A Practical Structure for a DSDM Timebox
 
-DSDM mô tả kiểu **structured timebox** với những chặng như **Kick-off, Investigation, Refinement, Consolidation và Close-out**. Các hoạt động này giúp người nghiệp vụ và kỹ thuật liên tục kiểm tra giải pháp; thời lượng từng chặng có thể được điều chỉnh theo độ dài và mục tiêu thực tế.
+DSDM describes a **structured timebox** with stages such as **Kick-off, Investigation, Refinement, Consolidation, and Close-out**. These keep business and technical members inspecting the solution continuously; stage lengths flex with timebox length and goals.
 
-| Chặng | Mục đích | Đầu ra hoặc quyết định hữu ích |
+| Stage | Purpose | Useful Outputs or Decisions |
 | --- | --- | --- |
-| **Kick-off – khởi động** | Thống nhất mục tiêu, phạm vi MoSCoW, người tham gia và ràng buộc | Mọi người hiểu cùng kết quả tối thiểu và cách làm việc |
-| **Investigation – tìm hiểu** | Làm rõ nhu cầu và các phương án trước khi xây sâu | Ví dụ nghiệp vụ, rủi ro, cách kiểm chứng |
-| **Refinement – tinh chỉnh/phát triển** | Xây dựng, thử, nhận phản hồi và điều chỉnh giải pháp theo lát | Các phần chạy được, đã được người nghiệp vụ xem xét |
-| **Consolidation – củng cố** | Tích hợp, đánh giá mức hoàn tất, xử lý điểm còn thiếu theo tiêu chuẩn chất lượng | Kết quả có thể sử dụng/đánh giá cùng các giới hạn còn lại |
-| **Close-out – kết thúc** | Xác nhận kết quả của timebox, ghi điều học được và quyết định tiếp | Những điều đạt/chưa đạt, lựa chọn cho timebox sau |
+| **Kick-off** | Agree on goal, MoSCoW scope, participants, and constraints | Shared understanding of minimum outcome and working norms |
+| **Investigation** | Clarify needs and options before deep implementation | Business examples, risks, verification plan |
+| **Refinement** | Build, test, gather feedback, and refine in slices | Runnable slices reviewed with business |
+| **Consolidation** | Integrate, assess completeness, close gaps against quality standards | Usable/evaluable results and remaining known limits |
+| **Close-out** | Confirm timebox results, record lessons, decide next steps | What passed/missed and choices for the next timebox |
 
-Chặng Consolidation **không nên biến thành “đợi đến cuối mới kiểm thử”**. Chất lượng, tích hợp và phản hồi cần xuất hiện trong toàn timebox. Nhóm cũng có thể dùng timebox linh hoạt khi công việc phù hợp hơn; điều cốt lõi là **có mục tiêu, nhịp kiểm tra và kết thúc minh bạch**, không phải phải dành đúng tỷ lệ giờ cho mỗi chặng.
+Consolidation **must never mean "wait until the end to test."** Quality, integration, and feedback belong throughout the timebox. Teams may also run free-format timeboxes when better suited; what matters is **a clear goal, regular inspection, and transparent closure**, not spending exact hour percentages per stage.
 
 ~~~mermaid
 flowchart LR
-    A["Kick-off\nMục tiêu + MoSCoW"] --> B["Investigation\nLàm rõ vấn đề"]
-    B --> C["Refinement\nXây + thử + phản hồi"]
-    C --> D["Consolidation\nTích hợp + xác minh"]
-    D --> E["Close-out\nKết luận + học hỏi"]
-    E --> F["Điều chỉnh ưu tiên timebox tiếp theo"]
-    C -. "Điều chưa rõ" .-> B
-    D -. "Cần sửa hành vi" .-> C
+    A["Kick-off\nGoal + MoSCoW"] --> B["Investigation\nClarify problem"]
+    B --> C["Refinement\nBuild + test + feedback"]
+    C --> D["Consolidation\nIntegrate + verify"]
+    D --> E["Close-out\nConclude + learn"]
+    E --> F["Adjust priorities for next timebox"]
+    C -. "Open questions" .-> B
+    D -. "Behavior fix needed" .-> C
 ~~~
 
-### Vì sao phải có mốc kết thúc thật?
+### Why Enforce a Real End Date?
 
-Nếu timebox thường xuyên tự kéo dài “thêm hai ngày”, tổ chức mất khả năng so sánh kế hoạch với thực tế và tạo áp lực hạ chất lượng. Khi gần hết thời gian, nhóm cần:
+If timeboxes routinely slip "just two more days," the organization loses plan-vs-actual visibility and builds pressure to cut quality. Near the end of a timebox, the team should:
 
-1. Kiểm tra Must còn thiếu, rủi ro và mức chất lượng.
-2. Xem Should/Could nào có thể hoãn đúng với MoSCoW đã thống nhất.
-3. Thống nhất quyết định sớm với người nghiệp vụ có thẩm quyền.
-4. Kết thúc minh bạch, không gọi công việc dang dở là Done.
-5. Học từ nguyên nhân để lập kế hoạch timebox tiếp theo tốt hơn.
+1. Check missing Musts, risks, and quality status.
+2. Identify Should/Could items deferrable under agreed MoSCoW rules.
+3. Align early with empowered business representatives.
+4. Close transparently without labeling unfinished work Done.
+5. Learn from causes to plan the next timebox better.
 
-Giữ timebox cố định giúp minh bạch, **không phải bảo đảm phép màu rằng mọi mục tiêu không thực tế sẽ tự hoàn thành**.
+Holding a fixed timebox creates transparency—**not a miracle ensuring unrealistic goals magically finish**.
 
-## 9. Kết hợp MoSCoW và timebox trong thực tế
+## 9. Combining MoSCoW and Timeboxes in Practice
 
-MoSCoW cho biết **cái gì có thể linh hoạt**; timebox làm rõ **khi nào phải kiểm tra và quyết định**. Hai kỹ thuật hoạt động cùng nhau chứ không thay thế nhau.
+MoSCoW states **what can flex**; timeboxing clarifies **when to inspect and decide**. The two techniques work together rather than replacing each other.
 
-### 9.1. Trước timebox: thống nhất kết quả tối thiểu
+### 9.1. Before the Timebox: Agree on the Minimum Outcome
 
-Ví dụ một timebox hai tuần cho hành trình đăng ký khóa miễn phí:
+Example two-week timebox for free course enrollment:
 
-> “Đến cuối timebox, học viên hợp lệ có thể ghi danh một khóa miễn phí đang mở, nhận trạng thái chính xác và truy cập bài đầu với quyền phù hợp.”
+> "By timebox end, eligible learners can enroll in an open free course, see accurate status, and open lesson one with proper access rights."
 
-Các bên cùng xác nhận Must gồm việc đăng ký, cấp quyền đúng và không tạo dữ liệu trùng. Should có thể là cách giải thích lỗi chi tiết hơn; Could là tùy chỉnh thông báo. Những nhu cầu lớn như đề xuất khóa bằng AI được để ngoài timebox.
+All sides confirm Must covers enrollment, accurate access granting, and duplicate prevention. Should covers richer error explanations; Could covers notification customization. Big items like AI course recommendations stay outside the timebox.
 
-### 9.2. Trong timebox: kiểm tra tiến độ theo kết quả, không chỉ task
+### 9.2. During the Timebox: Track Progress by Outcome, Not Tasks Alone
 
-Nếu nhóm đã làm xong UI nhưng API cấp quyền chưa được tích hợp, không nên báo “đạt 70% Must” chỉ vì số task tăng. Câu hỏi đúng là **học viên đã đi được trọn hành trình cần thiết và đáp ứng chất lượng chưa?**
+If UI is done while the permission-granting API is still unintegrated, do not report "70% of Must complete" simply because task counts grew. The real question is: **can learners complete the end-to-end journey at agreed quality?**
 
-Nhóm theo dõi những điều có thể làm Must không đạt: lỗi dữ liệu, môi trường kiểm thử, đối tác tích hợp, thiếu người xác nhận quy tắc. Việc thiếu thông tin nghiệp vụ cần được giải quyết ngay, thay vì chờ đến chặng cuối.
+Teams watch threats to Musts: data bugs, test environment issues, integration partners, or missing rule confirmations. Business information gaps must be resolved right away rather than pushed to the final stage.
 
-### 9.3. Khi có nguy cơ trễ: dùng tính linh hoạt đã thống nhất
+### 9.3. When Behind Schedule: Use Pre-Agreed Flexibility
 
-Giả sử một lỗi tích hợp làm mất hai ngày công sức. Nếu Must vẫn khả thi, nhóm **hoãn Could** theo chính sách và tập trung hoàn tất các hành vi thiết yếu. Có thể cân nhắc một phần Should sau khi biết năng lực còn lại.
+Suppose an integration bug costs two days of effort. If Must remains feasible, the team **defers Could items** per policy and focuses on essential behaviors. Some Should items can be reconsidered once remaining capacity is clear.
 
-Nếu Must không còn khả thi, nhóm **không được tự đổi Must thành Should** để báo thành công. Cần đánh giá phương án thay thế, tác động tới kết quả, thỏa thuận với Business Visionary/đại diện có thẩm quyền và cập nhật rủi ro hoặc điều kiện bàn giao.
+If Must is no longer feasible, the team **must never unilaterally relabel Must as Should** to declare success. Evaluate alternatives, outcome impact, align with the Business Visionary / authorized representative, and update risks or release conditions.
 
 ~~~mermaid
 flowchart TD
-    A["Timebox với mục tiêu + MoSCoW"] --> B["Làm việc theo lát và kiểm tra chất lượng"]
-    B --> C{"Must còn khả thi trước hạn?"}
-    C -->|"Có"| D["Bảo vệ Must; chọn Should/Could theo năng lực"]
-    C -->|"Không rõ"| E["Làm rõ phụ thuộc, năng lực và rủi ro ngay"]
+    A["Timebox with goal + MoSCoW"] --> B["Work in slices and check quality"]
+    B --> C{"Must still feasible by deadline?"}
+    C -->|"Yes"| D["Protect Must; pick Should/Could by capacity"]
+    C -->|"Unclear"| E["Clarify dependencies, capacity, and risks now"]
     E --> C
-    C -->|"Không"| F["Báo sớm người có thẩm quyền; thương lượng mục tiêu/ràng buộc"]
-    D --> G["Kết thúc timebox, kiểm tra kết quả và điều học được"]
+    C -->|"No"| F["Escalate early to authority; negotiate goal/constraints"]
+    D --> G["Close timebox, inspect outcomes and lessons"]
     F --> G
 ~~~
 
-## 10. Cộng tác nghiệp vụ: ai tham gia, ai quyết định?
+## 10. Business Collaboration: Who Participates, Who Decides?
 
-DSDM nhấn mạnh **cộng tác trực tiếp** giữa người hiểu nhu cầu, người xây giải pháp và người chịu trách nhiệm điều hành. Các tên vai trò được dùng trong DSDM thường bao gồm Business Sponsor, Business Visionary, Business Ambassador, Business Advisor, Project Manager, Technical Coordinator, Team Leader, Business Analyst, Solution Developer, Solution Tester và các vai trò hỗ trợ.
+DSDM emphasizes **direct collaboration** among those who understand needs, those who build the solution, and those accountable for governance. DSDM role names often include Business Sponsor, Business Visionary, Business Ambassador, Business Advisor, Project Manager, Technical Coordinator, Team Leader, Business Analyst, Solution Developer, Solution Tester, plus supporting roles.
 
-Trong phạm vi bài này, điều quan trọng không phải học thuộc tất cả chức danh mà là hiểu **quyền quyết định và thời điểm cần người nghiệp vụ tham gia**.
+Within this lesson, memorizing every title matters less than understanding **decision authority and when business engagement is required**.
 
-| Vai trò DSDM tiêu biểu | Trách nhiệm nổi bật đối với MoSCoW/timebox |
+| Typical DSDM Role | Key Responsibility Toward MoSCoW / Timeboxing |
 | --- | --- |
-| **Business Sponsor** | Bảo trợ ở mức kinh doanh, nguồn lực và tính hợp lý của việc đầu tư |
-| **Business Visionary** | Dẫn dắt tầm nhìn kinh doanh và sự thống nhất về giá trị tổng thể |
-| **Business Ambassador** | Đại diện nghiệp vụ làm việc thường xuyên cùng nhóm giải pháp, làm rõ quy tắc và phản hồi kịp thời |
-| **Business Advisor** | Chuyên gia nghiệp vụ cung cấp kiến thức chuyên sâu khi cần |
-| **Project Manager** | Phối hợp quản lý dự án, rủi ro, tiến độ và các ràng buộc |
-| **Team Leader** | Hỗ trợ đội làm việc hiệu quả, phối hợp việc bàn giao trong timebox |
-| **Technical Coordinator** | Giữ sự nhất quán và rủi ro kỹ thuật ở mức giải pháp |
-| **Business Analyst** | Hỗ trợ khám phá, phân tích và truyền đạt nhu cầu giữa các bên |
-| **Solution Developer / Solution Tester** | Xây dựng, tích hợp và xác minh giải pháp đáp ứng tiêu chuẩn chất lượng |
+| **Business Sponsor** | Business sponsorship, resources, and investment justification |
+| **Business Visionary** | Leads business vision and alignment on overall value |
+| **Business Ambassador** | Business rep working regularly with the solution team, clarifying rules and giving timely feedback |
+| **Business Advisor** | Domain specialist providing deep expertise as needed |
+| **Project Manager** | Coordinates project management, risks, schedule, and constraints |
+| **Team Leader** | Helps the team work effectively and coordinates timebox delivery |
+| **Technical Coordinator** | Maintains solution-level technical consistency and risk oversight |
+| **Business Analyst** | Supports discovery, analysis, and communication across stakeholders |
+| **Solution Developer / Solution Tester** | Builds, integrates, and verifies the solution meets quality standards |
 
-**Không phải mỗi dự án cần một người riêng cho mọi vai trò**; cách phân công phải rõ trách nhiệm và tránh xung đột quyền quyết định. Đồng thời, không nên “đơn giản hóa” đến mức không còn ai có quyền trả lời câu hỏi nghiệp vụ hoặc quyết định phạm vi.
+**Not every project needs a separate person for every role**; assignments must keep accountability clear and avoid conflicting authorities. Equally, never "simplify" to the point where nobody holds authority to answer business questions or decide scope.
 
-### Business Ambassador phải thực sự sẵn sàng
+### The Business Ambassador Must Actually Be Available
 
-Nếu mỗi câu hỏi về ghi danh phải chờ hai tuần để qua ba cấp quản lý, timebox rất khó bảo vệ. Người đại diện nghiệp vụ cần có:
+If every enrollment question waits two weeks to climb three management tiers, timeboxes cannot be protected. The business representative needs:
 
-- Hiểu biết thực tế về hành trình người dùng và quy tắc.
-- Khả năng trao đổi thường xuyên với nhóm kỹ thuật.
-- Quyền quyết định trong phạm vi đã được ủy quyền.
-- Kênh nâng cấp quyết định khi vượt quyền hoặc có xung đột giữa stakeholder.
-- Trách nhiệm kiểm tra giải pháp đang hình thành, không chỉ ký biên bản cuối dự án.
+- Practical knowledge of user journeys and business rules.
+- Ability to communicate regularly with the technical team.
+- Decision authority within delegated limits.
+- An escalation path when crossing authority or facing stakeholder conflict.
+- Responsibility for inspecting the emerging solution, not merely signing off at project end.
 
-Việc “có người nghiệp vụ trong danh sách người tham gia” chưa đủ. Phải có **thời gian, quyền và khả năng phản hồi** tương xứng với nhịp timebox.
+Simply "listing a business rep on the attendee sheet" is not enough. There must be **time, authority, and responsiveness** matching the timebox cadence.
 
-## 11. Một vòng cộng tác nghiệp vụ theo ví dụ
+## 11. Example Business Collaboration Cycle
 
-Giả sử giảng viên và học viên có cách hiểu khác nhau về “ghi danh thành công”:
+Suppose instructors and learners interpret "enrollment succeeded" differently:
 
-- Học viên nghĩ đã bấm nút là có quyền học ngay.
-- Bộ phận đào tạo cho rằng một số khóa cần duyệt.
-- Developers đang xây API chỉ có trạng thái SUCCESS/FAILED.
+- Learners expect clicking enroll grants immediate lesson access.
+- Training operations knows certain courses require approval.
+- Developers are building an API returning only SUCCESS/FAILED.
 
-Nếu không có cuộc trao đổi sớm, nhóm có thể xây một trạng thái “thành công” mơ hồ, rồi sửa lại khi thử nghiệm.
+Without early conversation, the team will build an ambiguous "success" state and rework it during testing.
 
-### Thay handoff bằng cuộc trao đổi có ví dụ
+### Replacing Handoffs with Example-Based Conversation
 
-Một cuộc làm rõ ngắn có thể đi theo các bước:
+A short clarification session can follow these steps:
 
-1. Business Ambassador nêu **mục đích nghiệp vụ**: học viên phải biết mình đã được cấp quyền hay còn chờ.
-2. Developers và Solution Tester hỏi **trường hợp chính và ngoại lệ**.
-3. Các bên thống nhất **ngôn ngữ chung**: “đã nhận yêu cầu”, “chờ duyệt”, “đã cấp quyền”, “bị từ chối”.
-4. Người có thẩm quyền xác nhận **quy tắc chuyển trạng thái**.
-5. Nhóm chuyển ví dụ thành acceptance criteria, có thể dùng Gherkin.
-6. Nhóm xây một lát nhỏ, đưa người nghiệp vụ xem sớm.
-7. Phản hồi được dùng để điều chỉnh trước khi phạm vi bị hiểu sai lan rộng.
+1. Business Ambassador states the **business intent**: learners must clearly know whether access is granted or pending.
+2. Developers and Solution Tester probe **main paths and exceptions**.
+3. Participants align on **shared language**: "request received," "pending approval," "access granted," "rejected."
+4. Authorized decision-maker confirms **state transition rules**.
+5. Team turns examples into acceptance criteria, optionally in Gherkin.
+6. Team builds a small slice and reviews it early with business.
+7. Feedback refines behavior before misunderstanding spreads across scope.
 
-### Ví dụ tiêu chí chấp nhận (chính sách minh họa)
+### Example Acceptance Criteria (Illustrative Policy)
 
 ~~~gherkin
-Feature: Ghi danh khóa học
+Feature: Course enrollment
 
-  Scenario: Học viên ghi danh khóa miễn phí không cần duyệt
-    Given học viên đã đăng nhập và đủ điều kiện
-    And khóa miễn phí đang mở và không yêu cầu duyệt
-    When học viên xác nhận ghi danh
-    Then hệ thống tạo đúng một đăng ký hiệu lực
-    And học viên được cấp quyền mở nội dung theo chính sách
-    And giao diện hiển thị trạng thái đã ghi danh
+  Scenario: Learner enrolls in a free course without approval
+    Given the learner is logged in and eligible
+    And the free course is open and requires no approval
+    When the learner confirms enrollment
+    Then the system creates exactly one active enrollment
+    And the learner is granted content access per policy
+    And the UI displays enrolled status
 
-  Scenario: Khóa yêu cầu xét duyệt
-    Given học viên đủ điều kiện gửi yêu cầu vào khóa cần duyệt
-    When học viên gửi yêu cầu ghi danh
-    Then hệ thống ghi nhận trạng thái chờ duyệt
-    And chưa cấp quyền học cho đến khi có quyết định hợp lệ
-    And giao diện giải thích rõ bước tiếp theo
+  Scenario: Course requires approval
+    Given an eligible learner submits a request for an approval-required course
+    When the learner submits the enrollment request
+    Then the system records pending-approval status
+    And does not grant learning access until a valid approval occurs
+    And the UI clearly explains next steps
 
-  Scenario: Gửi lại yêu cầu khi đã có đăng ký hiệu lực
-    Given học viên đã có đăng ký hiệu lực cho khóa
-    When học viên gửi lại yêu cầu ghi danh cùng khóa
-    Then hệ thống không tạo thêm đăng ký hiệu lực trùng
-    And trả trạng thái phù hợp
+  Scenario: Resubmitting when an active enrollment exists
+    Given the learner already holds an active enrollment for the course
+    When the learner resubmits an enrollment request for the same course
+    Then the system does not create a duplicate active enrollment
+    And returns the appropriate current status
 ~~~
 
-Những tình huống này cần được kiểm tra với quy tắc thật của dự án. **Gherkin không tự quyết định chính sách nghiệp vụ**; nó là cách ghi lại ví dụ để các bên có cùng cách hiểu và có thể kiểm chứng.
+These scenarios must be checked against real project rules. **Gherkin does not decide business policy on its own**; it records concrete examples so everyone shares the same verifiable understanding.
 
-### Khi hai stakeholder không đồng ý thì sao?
+### What When Two Stakeholders Disagree?
 
-Không nên để Developers tự quyết định theo cảm giác rồi im lặng triển khai. Ghi rõ điểm bất đồng, tác động tới Must, phương án lựa chọn, ai có quyền chốt và thời hạn cần có quyết định để timebox không bị chặn. Nếu không có câu trả lời kịp thời cho một Must, đó là **rủi ro bàn giao cần được nâng cấp**, không chỉ là một câu hỏi “để sau”.
+Developers should never guess silently and implement one preference. Document the disagreement, Must impact, options, who holds final authority, and the decision deadline so the timebox does not stall. A missing answer on a Must item is a **delivery risk requiring escalation**, not a question to "leave for later."
 
-## 12. Cộng tác qua workshop, prototype và kiểm tra theo lát
+## 12. Collaborating Through Workshops, Prototypes, and Sliced Inspection
 
-Một workshop DSDM có ích khi nó giải quyết được **một vấn đề quyết định**, chẳng hạn:
+A DSDM workshop succeeds when it resolves **a concrete decision problem**, such as:
 
-> “Trong 45 phút, thống nhất trạng thái ghi danh tối thiểu cho mốc khai giảng, xác định quy tắc cấp quyền và người xử lý hai trường hợp ngoại lệ.”
+> "In 45 minutes, agree on minimum enrollment states for opening day, clarify access-granting rules, and assign who handles two exception cases."
 
-Người điều phối làm rõ vấn đề, thành phần tham gia, kết quả cần đạt và timebox. Mọi người xem ví dụ, sơ đồ trạng thái hoặc prototype; tránh biến workshop thành cuộc họp báo cáo quá khứ mà không có quyết định.
+The facilitator clarifies problem, participants, needed outcome, and timebox. Everyone reviews examples, state diagrams, or prototypes—avoiding turning the workshop into a status report with no decisions.
 
-### Ví dụ trạng thái nghiệp vụ
+### Example Business State Diagram
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> ChuaGui
-    ChuaGui --> ChoDuyet: Gửi yêu cầu cho khóa cần duyệt
-    ChuaGui --> DaGhiDanh: Ghi danh hợp lệ không cần duyệt
-    ChoDuyet --> DaGhiDanh: Được duyệt hợp lệ
-    ChoDuyet --> TuChoi: Bị từ chối
-    DaGhiDanh --> [*]: Theo chính sách hoàn tất/không còn hiệu lực
-    TuChoi --> [*]
+    [*] --> NotSubmitted
+    NotSubmitted --> PendingApproval: Submit request for approval-required course
+    NotSubmitted --> Enrolled: Valid enrollment without approval
+    PendingApproval --> Enrolled: Validly approved
+    PendingApproval --> Rejected: Rejected
+    Enrolled --> [*]: Per completion/expiration policy
+    Rejected --> [*]
 ~~~
 
-Sơ đồ chỉ minh họa **những trạng thái cần làm rõ**; dự án thật có thể có hủy ghi danh, thanh toán, hết hạn quyền học hoặc chuyển trạng thái khác. Điểm quan trọng là không nhầm **yêu cầu đã nhận** với **quyền học đã được cấp**.
+This diagram only illustrates **states needing clarification**; real projects may include cancellations, payments, access expiry, or additional transitions. The key point is never confusing **request received** with **learning access granted**.
 
-### Prototype không nhất thiết là Increment đã hoàn tất
+### A Prototype Is Not Automatically a Done Increment
 
-Một bản nháp giao diện giúp kiểm tra cách người dùng hiểu thông báo. Nhưng bản nháp chưa tích hợp với kiểm tra quyền hoặc dữ liệu thật không nên được trình bày như tính năng production đã đạt chất lượng. Nhóm cần phân biệt **đầu ra để học hỏi** và **giải pháp sử dụng được**.
+A UI draft tests whether users understand status copy. Yet an unintegrated draft lacking permission checks and real data must never be presented as a production-ready feature. Teams must separate **learning artifacts** from **usable solutions**.
 
-### Dùng phản hồi để điều chỉnh ưu tiên
+### Using Feedback to Adjust Priorities
 
-Nếu workshop cho thấy trạng thái “chờ duyệt” rất phổ biến và cần tránh cấp quyền sai, phần xử lý nó có thể trở thành Must đối với khóa cần duyệt. Ngược lại, tính năng đổi màu trạng thái có thể vẫn là Could. MoSCoW cần được cập nhật **theo hiểu biết mới**, không chỉ được phân loại một lần rồi đóng băng.
+If a workshop reveals "pending approval" is widespread and risky for wrongful access, handling it properly may become Must for approval-required courses. Meanwhile, changing status badge colors remains Could. MoSCoW should evolve **with new understanding**, rather than being frozen after one classification pass.
 
-## 13. Bản kế hoạch mẫu: dự án tám tuần với nhiều timebox
+## 13. Sample Plan: An Eight-Week Project Across Multiple Timeboxes
 
-Giả sử nền tảng học sẽ mở khóa nhập môn sau tám tuần. Bảng dưới là **ví dụ học thuật**, không phải một lịch DSDM chuẩn áp dụng cho mọi tổ chức.
+Suppose the learning platform launches an introductory course in eight weeks. The table below is an **academic example**, not a universal DSDM schedule template.
 
-| Giai đoạn/nhịp minh họa | Mục đích | Bằng chứng hoặc kết quả cần có |
+| Illustrative Phase / Cadence | Purpose | Required Evidence or Output |
 | --- | --- | --- |
-| **Làm rõ mục tiêu và nền tảng** | Xác định đối tượng, quy tắc ghi danh, kiến trúc/rủi ro quan trọng, MoSCoW cấp dự án | Kết quả tối thiểu có thể đo, ranh giới và người ra quyết định |
-| **Timebox A – hành trình ghi danh cơ bản** | Học viên đủ điều kiện gửi yêu cầu và có trạng thái chính xác | Luồng end-to-end đạt chất lượng tối thiểu |
-| **Timebox B – cấp quyền và bắt đầu học** | Hoàn thiện điều kiện quyền, mở bài đầu và tình huống lỗi quan trọng | Học viên hợp lệ dùng được; không cấp quyền trái phép |
-| **Timebox C – ổn định, mở rộng và phản hồi** | Xử lý phản hồi, dữ liệu cũ, khả năng vận hành và Should/Could phù hợp | Giải pháp dùng được, giám sát và quy tắc chuyển giao rõ |
-| **Chuẩn bị triển khai theo mốc** | Đánh giá điều kiện phát hành, vận hành và nghĩa vụ liên quan | Quyết định phát hành có trách nhiệm và kế hoạch hỗ trợ |
+| **Clarify goals and foundations** | Identify users, enrollment rules, key architecture/risks, project-level MoSCoW | Measurable minimum outcome, boundaries, decision-makers |
+| **Timebox A — Basic enrollment journey** | Eligible learners submit requests and see accurate statuses | End-to-end flow meeting minimum quality |
+| **Timebox B — Access granting and starting study** | Complete access conditions, open lesson one, handle key failure cases | Eligible users succeed; no unauthorized access |
+| **Timebox C — Stabilize, refine, and learn** | Address feedback, legacy data, operability, and suitable Should/Could | Usable solution, monitoring, clear support handoff rules |
+| **Milestone deployment readiness** | Assess release conditions, operations, and compliance duties | Accountable release decision and support plan |
 
-Độ dài từng giai đoạn được chọn theo rủi ro và năng lực; **không đợi tới Timebox C mới bắt đầu kiểm thử hoặc bảo mật**. Mỗi lát có thể dùng được cần được tích hợp và xác minh trong quá trình phát triển. Phần Should/Could chỉ được lựa chọn khi Must và chất lượng không bị đe dọa.
+Stage lengths depend on risk and capacity; **never wait until Timebox C to start testing or security**. Every usable slice must be integrated and verified continuously. Should/Could items are picked only when Musts and quality are secure.
 
-### Nếu kế hoạch đang đi lệch
+### When the Plan Drifts Off Track
 
-Giả sử hết nửa Timebox B, API cấp quyền hoạt động trong unit test nhưng lỗi khi tích hợp thực tế. Nhóm có thể:
+Suppose halfway through Timebox B, the access API passes unit tests yet fails real integration. The team can:
 
-- Tập trung sửa quyền và kiểm thử tích hợp, tạm dừng một Could về giao diện.
-- Làm rõ với Business Ambassador kịch bản cấp quyền và thu hồi quyền.
-- Cập nhật rủi ro và ảnh hưởng đến mốc khai giảng.
-- Đưa ra phương án tiếp tục hoặc thay đổi phạm vi hợp lệ với người có quyền quyết định.
+- Focus on fixing access checks and integration tests while pausing a UI Could item.
+- Clarify grant and revoke edge cases with the Business Ambassador.
+- Update risk status and impact on opening day.
+- Present continuation or compliant scope-change options to decision authorities.
 
-Không nên tuyên bố “đã làm xong backend” rồi coi Must đã đạt. **Kết quả tối thiểu là hành trình người dùng hoàn chỉnh, không phải tổng task của từng chuyên môn.**
+Never report "backend is finished" as Must achieved. **The minimum outcome is a complete user journey, not summed task counts by specialty.**
 
-## 14. Kiểm tra tiến độ: kiểm soát bằng kết quả, rủi ro và luồng
+## 14. Checking Progress: Control Through Outcomes, Risks, and Flow
 
-DSDM khuyến khích thể hiện khả năng kiểm soát, nhưng **kiểm soát không đồng nghĩa yêu cầu từng cá nhân báo cáo từng giờ**. Một dự án có thể minh bạch bằng tiến triển Must, chất lượng giải pháp, phản hồi nghiệp vụ, rủi ro và năng lực bàn giao.
+DSDM encourages demonstrating control, yet **control does not mean hourly individual status reporting**. Projects stay transparent through Must progress, solution quality, business feedback, risks, and delivery capability.
 
-### Bộ thông tin gọn cho một timebox
+### Compact Information Set for a Timebox
 
-| Tín hiệu | Câu hỏi quản lý | Lưu ý |
+| Signal | Management Question | Note |
 | --- | --- | --- |
-| **Must đã đáp ứng tới mức nào?** | Các hành vi thiết yếu nào đã có thể sử dụng, đạt tiêu chí? | Tránh báo phần trăm chỉ theo task con |
-| **Should/Could còn phù hợp?** | Có cần hoãn để bảo vệ mục tiêu và chất lượng? | Quyết định minh bạch cùng người nghiệp vụ |
-| **Rủi ro và phụ thuộc** | Điều gì có thể ngăn giao Must đúng mốc? | Nêu người xử lý và thời điểm phải quyết định |
-| **Chất lượng** | Kiểm thử, quyền, dữ liệu, vận hành đã đáp ứng ràng buộc chưa? | Không hạ tiêu chuẩn để tăng tiến độ giả |
-| **WIP/work item age** | Việc gì đang làm dở quá lâu hoặc kẹt vì chờ? | Giúp giảm mở việc mới và tháo điểm nghẽn |
-| **Cycle time/throughput** | Dòng công việc có đủ ổn định để dự báo? | Cần cùng định nghĩa đầu-cuối và loại việc |
-| **Phản hồi nghiệp vụ/người dùng** | Giải pháp có giải quyết đúng vấn đề chưa? | Phân biệt dữ liệu quan sát với giả thuyết |
+| **How far are Musts met?** | Which essential behaviors are usable and passing criteria? | Avoid % progress based on subtask counts |
+| **Are Should/Could still appropriate?** | Should items defer to protect goal and quality? | Decide transparently with business |
+| **Risks and dependencies** | What threatens on-time Must delivery? | Name owner and decision deadline |
+| **Quality** | Do tests, permissions, data, and ops meet constraints? | Never drop bars to inflate progress |
+| **WIP / work item age** | What has been half-done or waiting too long? | Helps stop starting new work and clear bottlenecks |
+| **Cycle time / throughput** | Is flow stable enough to forecast? | Requires consistent start/end boundaries and item types |
+| **Business / user feedback** | Does the solution actually solve the problem? | Separate observed data from assumptions |
 
-### Ví dụ một bản ghi quyết định ngắn
+### Example Short Decision Log
 
 ~~~text
-Mục tiêu timebox: Học viên hợp lệ ghi danh và mở được bài đầu
-Must: Ghi danh, trạng thái chính xác, kiểm soát quyền, chống trùng
-Should: Thông báo trạng thái nâng cao
-Could: Bộ lọc giao diện và một số tiện ích
-Rủi ro mới: Callback tích hợp đôi khi đến lặp
-Bằng chứng: Test tích hợp phát hiện dữ liệu không nhất quán
-Quyết định: Ưu tiên xử lý idempotency, hoãn Could
-Người xác nhận nghiệp vụ: Business Ambassador theo phân quyền
-Khi nào xem lại: Sau kiểm thử tích hợp và đánh giá khả năng đạt Must
-Guardrail: Không cấp sai quyền, không tạo đăng ký hiệu lực trùng
+Timebox goal: Eligible learners enroll and open lesson one
+Must: Enrollment, accurate status, access control, duplicate prevention
+Should: Enhanced status notifications
+Could: UI filters and minor conveniences
+New risk: Integration callbacks occasionally arrive twice
+Evidence: Integration test caught inconsistent data
+Decision: Prioritize idempotency fix, defer Could
+Business confirmation: Business Ambassador within delegated bounds
+Review trigger: After integration testing and Must feasibility check
+Guardrail: Never grant wrong access; never create duplicate active enrollments
 ~~~
 
-Khi tiến độ vẫn chưa khả thi dù đã điều chỉnh Could/Should, cần **nâng cấp quyết định sớm**. Bản ghi ngắn giúp người liên quan hiểu vì sao scope đổi và điều gì vẫn phải được bảo vệ.
+When progress stays unfeasible even after flexing Could/Should, **escalate early**. A brief decision log helps stakeholders understand why scope shifted and what remains protected.
 
-## 15. DSDM phối hợp với user story, Scrum, Kanban và XP
+## 15. DSDM Working Alongside User Stories, Scrum, Kanban, and XP
 
-### User story và backlog: biến mục tiêu thành lát giá trị
+### User Stories and Backlog: Turning Goals into Value Slices
 
-MoSCoW nên áp dụng trên những nhu cầu đủ rõ để đánh giá hệ quả nếu hoãn. Một epic như “Nâng cấp trải nghiệm học viên” quá lớn để gắn Must rồi coi là một cam kết duy nhất. Có thể chia thành các user story: ghi danh hợp lệ, xem trạng thái, mở bài đầu, xem khóa đã đăng ký và các tiện ích nâng cao.
+Apply MoSCoW to needs clear enough to judge deferral impact. An epic like "Upgrade learner experience" is too broad to mark Must as a single unit. Split into stories: valid enrollment, status check, open lesson one, view enrolled courses, and enhancements.
 
-Một user story tốt diễn đạt **người hưởng lợi – khả năng – giá trị**, còn acceptance criteria nêu những trường hợp để kiểm chứng. MoSCoW giúp sắp xếp các story **theo mốc bàn giao**, không thay thế việc làm rõ yêu cầu.
+Good user stories state **beneficiary – capability – value**, while acceptance criteria capture verifiable cases. MoSCoW sequences stories **against a delivery milestone**, without replacing requirement clarification.
 
-### Scrum: học hỏi từ timebox nhưng giữ ranh giới framework
+### Scrum: Learning from Timeboxing While Respecting Framework Boundaries
 
-Nếu một Scrum Team dùng MoSCoW để trao đổi ưu tiên, Product Owner vẫn chịu trách nhiệm quản lý Product Backlog; Developers chịu trách nhiệm ước lượng/kích thước hóa các PBI khi dùng Scrum và tự tổ chức thực hiện. Sprint Goal là mục tiêu của Sprint, Definition of Done bảo vệ chất lượng Increment. **Không được tự thay thế Sprint Goal bằng danh sách Must** hoặc bỏ các Scrum events vì đã có timebox DSDM.
+If a Scrum Team uses MoSCoW to discuss priorities, the Product Owner remains accountable for managing the Product Backlog; Developers size PBIs and self-manage execution. Sprint Goal is the Sprint's objective, and Definition of Done protects Increment quality. **Never replace the Sprint Goal with a Must list** or skip Scrum events citing DSDM timeboxes.
 
-DSDM và Scrum đều có cách kiểm tra và thích ứng, nhưng có bộ vai trò/hoạt động khác nhau. Một tổ chức nên nói rõ **cách tiếp cận chính** và những kỹ thuật được bổ sung, tránh gây mâu thuẫn quyền quyết định.
+DSDM and Scrum both inspect and adapt, yet define distinct roles and events. Organizations should state **the primary approach** and any borrowed techniques clearly to avoid conflicting decision authority.
 
-### Kanban: nhìn dòng công việc và vùng chờ
+### Kanban: Seeing Flow and Waiting Queues
 
-Kanban giúp nhìn Must đang kẹt ở đâu: chờ xác nhận nghiệp vụ, chờ review hay chờ kiểm thử tích hợp. Giới hạn WIP và chính sách kéo giúp nhóm **hoàn thành hành trình thiết yếu trước khi bắt đầu thêm nhiều Could**. Các số liệu cycle time, throughput và work item age hỗ trợ dự báo, nhưng không tự chứng minh người dùng đã nhận giá trị.
+Kanban reveals where Musts get stuck: awaiting business confirmation, review, or integration testing. WIP limits and pull policies help teams **finish essential journeys before starting lots of Could work**. Cycle time, throughput, and work item age aid forecasting, though they do not prove users received value.
 
-### XP: làm cho “không thỏa hiệp chất lượng” khả thi
+### XP: Making "Never Compromise Quality" Achievable
 
-Kiểm thử tự động, TDD khi phù hợp, tích hợp liên tục, refactoring và thiết kế đơn giản giúp đội giảm lỗi khi phát triển tăng dần. Nếu phải chờ nhiều tuần để biết hai API có tương thích không, timebox ngắn cũng khó tạo phản hồi. Thực hành kỹ thuật tốt biến cam kết chất lượng thành **khả năng thực thi**, không chỉ một câu trong tài liệu.
+Automated testing, TDD when suited, continuous integration, refactoring, and simple design reduce defects during incremental work. Waiting weeks to learn whether two APIs match breaks short-timebox feedback. Sound engineering turns quality commitments into **practical capability**, not paper slogans.
 
-### Lean: tối ưu từ nhu cầu đến giá trị thật
+### Lean: Optimizing from Need to Real Value
 
-Lean bổ sung câu hỏi “Trong toàn bộ hành trình từ ý tưởng đến người dùng, bước nào tạo thời gian chờ và làm lại?”. Một timebox có thể hoàn tất đúng ngày nhưng không tạo giá trị nếu hạng mục Must được xác định sai. Vì vậy, ngoài giao đúng hạn, cần đo **outcome người dùng** và liên tục rà soát giả thuyết.
+Lean adds the question: "Across the whole path from idea to user, which steps create waiting and rework?" A timebox can finish on date yet create zero value if Must items were poorly chosen. Therefore, alongside on-time delivery, measure **user outcomes** and continuously test assumptions.
 
-## 16. Những sai lầm thường gặp khi áp dụng DSDM
+## 16. Common Pitfalls When Applying DSDM
 
-| Phản mẫu | Hậu quả | Điều chỉnh |
+| Anti-Pattern | Consequence | Adjustment |
 | --- | --- | --- |
-| **Mọi stakeholder đều đánh dấu Must** | Không có phạm vi linh hoạt, timebox trở thành cam kết bất khả thi | Yêu cầu nêu hệ quả cụ thể nếu thiếu; đánh giá Must theo mục tiêu mốc |
-| **MoSCoW không có mốc thời gian** | Won't/Should bị hiểu như quyết định vĩnh viễn | Nêu rõ ưu tiên cho lần bàn giao/timebox nào |
-| **Đổi Must thành Could vào ngày cuối** | Che việc mục tiêu không đạt, giảm minh bạch | Nâng cấp rủi ro và thương lượng hợp lệ với người có thẩm quyền |
-| **Bỏ test hoặc phân quyền để kịp timebox** | Vi phạm chất lượng và tăng thiệt hại dữ liệu | Bảo vệ chất lượng; điều chỉnh tính năng có thể hoãn |
-| **Business Ambassador chỉ dự họp khởi động** | Quy tắc nghiệp vụ phải chờ nhiều cấp, vòng phản hồi dài | Dành quyền và thời gian trao đổi thường xuyên |
-| **Lấy số ticket Done thay cho Must đạt** | Nhiều task hoàn tất nhưng luồng người dùng vẫn không chạy | Kiểm tra increment/hành trình nghiệp vụ đầy đủ |
-| **Timebox luôn kéo dài “vì còn chút nữa”** | Mất tính dự báo, không kiểm tra lại năng lực | Kết thúc đúng nhịp, minh bạch phần chưa đạt và quyết định tiếp |
-| **Không chừa vùng contingency** | Mọi sai lệch nhỏ phá vỡ kế hoạch | Ước lượng có điều kiện và giữ Should/Could thực sự linh hoạt |
-| **Chỉ tối ưu thời hạn, không đo giá trị** | Giao đúng ngày nhưng xây sai nhu cầu | Đo outcome, phản hồi và rủi ro theo mốc |
-| **Workshop không có quyền chốt** | Mỗi cuộc họp tạo thêm câu hỏi nhưng không có quyết định | Xác định người có thẩm quyền, tiêu chí quyết định và đường nâng cấp |
-| **Đồng nhất DSDM với Scrum** | Vai trò và quyền ưu tiên bị chồng chéo | Nêu rõ framework đang theo và kỹ thuật nào đang mượn |
-| **Cho rằng Won't nghĩa là không bao giờ** | Stakeholder hiểu sai định hướng sản phẩm | Ghi “this time”, điều kiện xem lại và quyết định mới nếu cần |
-| **Bắt đầu nhiều Could khi Must đang bị chặn** | WIP tăng, mục tiêu thiết yếu gặp rủi ro | Ưu tiên tháo blocker Must và hoàn tất việc đang dở |
-| **Tài liệu quá nặng để chứng minh kiểm soát** | Thời gian chờ quyết định lớn, ít phản hồi thật | Chọn bằng chứng, quyết định và báo cáo vừa đủ phục vụ điều hành |
+| **Every stakeholder tags Must** | Zero flexible scope; timeboxes become impossible promises | Require concrete failure impact; judge Must against milestone goal |
+| **MoSCoW without a timeframe** | Won't/Should read as permanent verdicts | State which release or timebox priorities apply to |
+| **Flipping Must to Could on the last day** | Hides missed goals and erodes transparency | Escalate risks and negotiate legitimately with authorities |
+| **Cutting tests or permissions to hit timebox end** | Breaches quality and increases data harm | Protect quality; flex deferrable features instead |
+| **Business Ambassador attends only kick-off** | Business rules wait through tiers; feedback stretches | Allocate ongoing time and decision authority |
+| **Equating closed tickets with Must met** | Tasks finish while user journeys stay broken | Inspect integrated Increments and end-to-end journeys |
+| **Timebox repeatedly extended "almost done"** | Loses predictability and skips capacity checks | Close on cadence, expose unfinished work, decide next step |
+| **Zero contingency buffer** | Any minor variance breaks the plan | Forecast conditionally and keep Should/Could genuinely flexible |
+| **Optimizing dates without measuring value** | Ships on time yet builds the wrong thing | Track outcomes, feedback, and risks by milestone |
+| **Workshops lack decision power** | Meetings generate questions without decisions | Clarify authorities, criteria, and escalation paths |
+| **Equating DSDM with Scrum** | Overlapping roles and priority authority | Name the primary framework and borrowed practices |
+| **Assuming Won't means never** | Stakeholders misread product direction | Note "this time," review conditions, and revisit if warranted |
+| **Starting Could work while Must is blocked** | WIP spikes and essential goals suffer | Prioritize unblocking Musts and finishing active work |
+| **Excessive paperwork to prove control** | Long decision delays and weak live feedback | Choose lean evidence, decisions, and governance reports |
 
-## 17. Bài thực hành: tổ chức MoSCoW và timebox cho đợt khai giảng
+## 17. Practice Workshop: Organizing MoSCoW and Timeboxes for Term Opening
 
-### 17.1. Bối cảnh
+### 17.1. Context
 
-Một nền tảng đào tạo cần cho học viên mới ghi danh khóa nhập môn và mở bài đầu trong **sáu tuần**. Có các đề xuất:
+A training platform needs new learners to enroll in an introductory course and open lesson one within **six weeks**. Proposed items:
 
-1. Đăng nhập và xác nhận quyền học viên.
-2. Ghi danh khóa miễn phí đang mở.
-3. Không tạo đăng ký hiệu lực trùng khi người học gửi yêu cầu nhiều lần.
-4. Hiển thị trạng thái đăng ký chính xác.
-5. Gửi email với mẫu thông báo nâng cao.
-6. Tự động nhắc học qua nhiều kênh.
-7. Dashboard phân tích chi tiết hành vi học.
-8. Cho phép giáo viên phê duyệt khóa cần xét duyệt, nhưng chưa rõ đợt đầu có khóa kiểu này hay không.
-9. Bộ lọc yêu thích, nhãn màu và cách sắp xếp khóa.
-10. Kiểm thử phân quyền và bảo vệ dữ liệu học viên theo tiêu chuẩn tổ chức.
+1. Login and learner permission verification.
+2. Open free-course enrollment.
+3. Prevent duplicate active enrollments on repeated submits.
+4. Accurate enrollment status display.
+5. Rich-template confirmation emails.
+6. Automated multi-channel study reminders.
+7. Detailed learning-behavior analytics dashboard.
+8. Instructor approval flow for gated courses, though unclear whether term one has any such courses.
+9. Favorite filters, color tags, and course sorting.
+10. Access-control and learner-data protection testing per organizational standards.
 
-Nhóm có năng lực giới hạn, một môi trường tích hợp đang không ổn định, và bộ phận đào tạo chỉ có một người có thể xác nhận quy tắc ghi danh.
+The team has limited capacity, an unstable integration environment, and only one person in training operations able to confirm enrollment rules.
 
-### 17.2. Yêu cầu
+### 17.2. Tasks
 
-1. Viết **mục tiêu bàn giao tối thiểu** cho sáu tuần; xác định học viên nào được phục vụ.
-2. Phân loại mười mục theo **Must, Should, Could, Won't this time**; nêu giả định và câu hỏi cần xác nhận.
-3. Giải thích vì sao mục 10 **không thể trở thành Could** chỉ để rút thời gian.
-4. Phác thảo **hai timebox ngắn** với mục tiêu, đầu ra có thể kiểm chứng và quy tắc hoãn Should/Could.
-5. Nêu người nghiệp vụ cần tham gia thường xuyên và **phạm vi quyền quyết định** của họ.
-6. Viết **ba acceptance criteria** cho ghi danh, gồm gửi lặp và thiếu quyền.
-7. Đề xuất **một tín hiệu tiến độ, một outcome và hai guardrail**.
-8. Nếu sau timebox đầu mục 2 còn thiếu tích hợp, bạn sẽ điều chỉnh thế nào mà không báo Done giả?
+1. Write the **minimum deliverable goal** for six weeks; state which learners are served.
+2. Classify all ten items into **Must, Should, Could, Won't this time**; list assumptions and open questions.
+3. Explain why item 10 **cannot become Could** to save time.
+4. Sketch **two short timeboxes** with goals, verifiable outputs, and Should/Could deferral rules.
+5. Identify which business contact must participate regularly and their **decision scope**.
+6. Draft **three acceptance criteria** for enrollment, covering retries and missing permissions.
+7. Propose **one progress signal, one outcome, and two guardrails**.
+8. If after timebox one item 2 lacks integration, how do you adapt without reporting fake Done?
 
-### 17.3. Gợi ý lời giải
+### 17.3. Suggested Solution Approach
 
-**Mục tiêu:** “Đến ngày khai giảng, học viên đủ điều kiện có thể đăng nhập, ghi danh khóa miễn phí đang mở và truy cập bài đầu với trạng thái chính xác, dữ liệu không trùng và quyền học được bảo vệ.”
+**Goal:** "By opening day, eligible learners log in, enroll in open free courses, and access lesson one with accurate status, no duplicate data, and protected access."
 
-**Phân loại đề xuất theo giả định đợt đầu chỉ có khóa không cần duyệt:**
+**Suggested classification assuming wave one has only auto-approved courses:**
 
-| Mục | Phân loại gợi ý | Lý do |
+| Item | Suggested Group | Rationale |
 | --- | --- | --- |
-| 1. Đăng nhập/quyền | **Must** | Điều kiện để xác định và bảo vệ người học |
-| 2. Ghi danh miễn phí | **Must** | Hành trình nghiệp vụ cốt lõi |
-| 3. Chống đăng ký trùng | **Must / chất lượng** | Giữ dữ liệu và quyền nhất quán |
-| 4. Trạng thái chính xác | **Must** | Người học cần biết kết quả thực tế |
-| 5. Email trình bày nâng cao | **Should** nếu không bắt buộc theo hợp đồng | Có thể sử dụng trạng thái trên sản phẩm thay thế tạm |
-| 6. Nhắc học đa kênh | **Won't this time** hoặc Could nếu rất nhỏ | Không cần cho khả năng bắt đầu học |
-| 7. Dashboard phân tích | **Won't this time** | Chưa phục vụ trực tiếp mốc khả dụng tối thiểu |
-| 8. Quy trình phê duyệt | **Chờ xác nhận**; Must nếu đợt đầu có khóa cần duyệt | Phụ thuộc quyết định nghiệp vụ, không được đoán |
-| 9. Bộ lọc/giao diện tùy chọn | **Could** | Cải thiện tiện lợi nhưng không chặn mục tiêu |
-| 10. Kiểm thử quyền và bảo vệ dữ liệu | **Tiêu chuẩn chất lượng bắt buộc** | Không thể cắt để “giữ hạn” |
+| 1. Login / permissions | **Must** | Prerequisite to identify and protect learners |
+| 2. Free enrollment | **Must** | Core business journey |
+| 3. Duplicate prevention | **Must / quality** | Keeps data and permissions consistent |
+| 4. Accurate status | **Must** | Learners must know actual outcome |
+| 5. Rich confirmation email | **Should** if not contractually required | In-app status can cover temporarily |
+| 6. Multi-channel reminders | **Won't this time** or very small Could | Unneeded to start learning |
+| 7. Analytics dashboard | **Won't this time** | Does not directly serve minimum usability milestone |
+| 8. Approval workflow | **Pending confirmation**; Must if term one has gated courses | Depends on business decision; do not guess |
+| 9. Filters / UI options | **Could** | Improves convenience without blocking goal |
+| 10. Permission & data-protection tests | **Mandatory quality standard** | Cannot be cut to "hold deadline" |
 
-**Hai timebox ứng viên:** timebox A tập trung đăng nhập và trạng thái ghi danh chính xác trên một luồng tích hợp; timebox B tập trung cấp quyền mở bài đầu, xử lý gửi lặp và kiểm chứng an toàn end-to-end. Phần việc cần được chia nhỏ để mỗi timebox có kết quả có thể kiểm tra; với sáu tuần tổng thể, còn phải dự liệu thời gian cho chuẩn bị, phụ thuộc và phát hành phù hợp. Không thể khẳng định các timebox chắc chắn đủ chỉ từ danh sách này.
+**Two candidate timeboxes:** timebox A targets login and accurate enrollment status on an integrated slice; timebox B targets lesson-one access granting, retry handling, and end-to-end safety checks. Work must be sized so each timebox yields testable results; over six total weeks, also reserve time for prep, dependencies, and proper release. The list alone cannot guarantee the timeboxes suffice.
 
-**Người nghiệp vụ:** phân công Business Ambassador hiểu quy tắc ghi danh, có thời gian trả lời trong ngày và được ủy quyền quyết định biến thể trong phạm vi đã thống nhất. Nếu có tranh cãi về việc khóa có cần phê duyệt, Business Visionary hoặc người có thẩm quyền phải chốt trước khi nhóm xây sai luồng.
+**Business role:** assign a Business Ambassador who knows enrollment rules, responds same-day, and holds authority over agreed variations. If debate arises on whether gated courses ship in wave one, the Business Visionary or equivalent authority must settle it before wrong flows are built.
 
-**Acceptance criteria minh họa:** học viên đủ điều kiện ghi danh thành công và có đúng một đăng ký hiệu lực; gửi yêu cầu lặp không tạo thêm đăng ký; người không có quyền không thể ghi danh thay tài khoản khác hoặc mở nội dung bị hạn chế. Những điều kiện này cần xác nhận với chính sách thực tế.
+**Illustrative acceptance criteria:** eligible learners enroll successfully with exactly one active enrollment; repeated submits create no extra records; unauthorized users cannot enroll on others' behalf or open restricted content. Confirm these against real policy.
 
-**Đo lường:** tín hiệu tiến độ là số hành trình Must đạt tiêu chí trên bản tích hợp và không còn blocker quan trọng; outcome là tỷ lệ học viên đủ điều kiện ghi danh rồi mở bài đầu trong khoảng thời gian xác định; guardrail là không cấp sai quyền và không tạo dữ liệu đăng ký trùng/mất nhất quán.
+**Metrics:** progress signal is Must journeys passing integrated criteria with zero critical blockers; outcome is percentage of eligible learners enrolling and opening lesson one within a target window; guardrails are zero improper access grants and zero duplicate/corrupted enrollments.
 
-**Khi Must chưa hoàn tất:** minh bạch rằng hành trình chưa Done, dừng Could đang làm, ưu tiên tháo môi trường tích hợp và gọi quyết định nghiệp vụ cần thiết. Nếu mốc cuối không còn khả thi, báo rủi ro sớm để người có thẩm quyền lựa chọn giải pháp hợp lệ; không giảm chất lượng hoặc đổi nhãn âm thầm.
+**When Must falls behind:** report transparently that the journey is not Done, pause active Could work, prioritize stabilizing the integration environment and securing needed business decisions. If the final date becomes unfeasible, escalate early for authorized options; never lower quality or silently relabel.
 
-### 17.4. Bài tập mở rộng: điều chỉnh ưu tiên theo bằng chứng mới
+### 17.4. Extension Exercise: Adapting Priorities to New Evidence
 
-Giả sử ngay sau timebox A, bộ phận đào tạo xác nhận **30% khóa của đợt đầu cần phê duyệt**. Hãy trả lời:
+Suppose right after timebox A, training operations confirms **30% of wave-one courses require approval**. Answer:
 
-- Phần nào của mục 8 giờ trở thành Must, phần nào vẫn có thể hoãn?
-- Story nào cần chia để hỗ trợ đúng hai luồng “cần duyệt” và “không cần duyệt”?
-- Business Ambassador có đủ quyền thay đổi phân loại, hay cần Business Visionary quyết định lại phạm vi?
-- Có cách nào giữ mốc bàn giao mà không cấp quyền sai và không làm một quy trình phê duyệt quá lớn?
+- Which parts of item 8 now become Must, and what can still wait?
+- Which stories must be split to support both "approval-required" and "no-approval" flows?
+- Does the Business Ambassador hold authority to reclassify, or must the Business Visionary re-scope?
+- How can the milestone be protected without wrongful access grants or building an oversized admin suite?
 
-Gợi ý: mô tả trước **quy tắc trạng thái tối thiểu** của cả hai loại khóa, làm rõ người có quyền duyệt, tiêu chí cấp quyền và bằng chứng hoàn tất. Không tự cam kết giao toàn bộ công cụ quản trị nâng cao nếu chỉ cần một cơ chế duyệt tối thiểu an toàn cho mốc đầu.
+**Hint:** define **minimal status rules** for both course types first, clarifying who approves, access criteria, and completion evidence. Do not commit to a full-featured admin portal if a minimal safe approval step meets opening-day needs.
 
-## 18. Checklist trước khi áp dụng DSDM trong dự án thật
+## 18. Checklist Before Applying DSDM in a Real Project
 
-- [ ] Mục tiêu kinh doanh và **giải pháp tối thiểu có thể sử dụng** được phát biểu rõ?
-- [ ] Timebox có **mốc bắt đầu, kết thúc, phạm vi, điều kiện chất lượng** và cách kiểm tra kết quả?
-- [ ] MoSCoW được xác định **cho một mốc cụ thể**, không phải nhãn vĩnh viễn?
-- [ ] Mỗi Must có **lý do thiết yếu** hoặc ràng buộc bắt buộc có thể giải thích?
-- [ ] Tập Must đủ nhỏ để nhóm có thể giao với năng lực thực tế và rủi ro đã biết?
-- [ ] Should/Could tạo được **vùng linh hoạt thật**, không là danh sách Must trá hình?
-- [ ] Won't this time được truyền đạt minh bạch cùng điều kiện xem lại nếu cần?
-- [ ] Các tiêu chí về bảo mật, chất lượng, dữ liệu và vận hành **không bị cắt** để giữ hạn?
-- [ ] Business Ambassador có **thời gian, hiểu biết và quyền quyết định** cần thiết?
-- [ ] Khi phát sinh bất đồng vượt quyền, có **cơ chế nâng cấp quyết định** rõ?
-- [ ] Người nghiệp vụ tham gia **kiểm tra theo lát**, không chỉ ký duyệt cuối kỳ?
-- [ ] Những user story gần thực hiện có tiêu chí chấp nhận và dữ liệu nghiệp vụ rõ?
-- [ ] Nhóm xây dựng **Increment tích hợp, dùng được**, không chỉ hoàn thành task rời rạc?
-- [ ] Khi Must gặp nguy cơ, nhóm ưu tiên tháo blocker và **điều chỉnh phần có thể hoãn**?
-- [ ] Tiến độ được xem qua **kết quả Must, rủi ro, chất lượng và phản hồi** chứ không chỉ tổng ticket?
-- [ ] Việc thay đổi phân loại có **bằng chứng, người chốt và hệ quả với mốc**?
-- [ ] Có phối hợp các thực hành Kanban/XP/Lean khi chúng giải quyết điểm nghẽn quan sát được?
-- [ ] Sau timebox, nhóm có **kết luận rõ điều đạt/chưa đạt và cải tiến** cho vòng sau?
+- [ ] Are the business objective and **minimum usable solution** clearly stated?
+- [ ] Do timeboxes specify **start, end, scope, quality conditions**, and inspection methods?
+- [ ] Is MoSCoW defined **for a specific milestone**, not as permanent labels?
+- [ ] Does every Must have an explainable **essential rationale** or mandatory constraint?
+- [ ] Is Must scope small enough for realistic capacity and known risks?
+- [ ] Do Should/Could form a **real flexibility zone**, not disguised Musts?
+- [ ] Is Won't this time communicated transparently alongside review conditions?
+- [ ] Are security, quality, data, and operational bars **protected** rather than cut for dates?
+- [ ] Does the Business Ambassador have the required **time, knowledge, and authority**?
+- [ ] When disagreements exceed delegated bounds, is there a clear **escalation mechanism**?
+- [ ] Do business reps join **slice-by-slice inspection**, not just final sign-off?
+- [ ] Do near-term user stories have clear acceptance criteria and business data?
+- [ ] Does the team build **integrated, usable Increments** rather than isolated tasks?
+- [ ] When Must is threatened, does the team clear blockers and **flex deferrable scope**?
+- [ ] Is progress tracked via **Must outcomes, risks, quality, and feedback** rather than ticket counts?
+- [ ] Do priority changes record **evidence, approver, and milestone impact**?
+- [ ] Are Kanban/XP/Lean practices integrated when they address observed bottlenecks?
+- [ ] After each timebox, does the team record **clear outcomes and improvements** for the next cycle?
 
-**Ghi nhớ:** DSDM giúp tổ chức Agile giao giải pháp có giá trị trong các ràng buộc thực tế bằng ba thói quen phối hợp: **MoSCoW phân biệt phần bắt buộc với phần có thể hoãn; timebox tạo nhịp kiểm tra và giới hạn thời gian rõ; cộng tác nghiệp vụ giúp quyết định đúng xuất hiện khi nhóm cần**. Không được biến sự linh hoạt của phạm vi thành lý do cắt chất lượng, cũng không nên biến mọi mong muốn thành Must. Khi kết hợp với user story, backlog, kiểm thử, Scrum, Kanban, XP và đo lường luồng, DSDM hỗ trợ **bàn giao tăng dần, phản hồi sớm và điều chỉnh có trách nhiệm**.
+**Remember:** DSDM helps Agile organizations deliver valuable solutions under real constraints through three coordinated habits: **MoSCoW separates mandatory from deferrable work; timeboxes establish inspection cadence and clear time bounds; business collaboration brings timely decisions when needed**. Never turn scope flexibility into an excuse to cut quality, nor label every wish a Must. Combined with user stories, backlogs, testing, Scrum, Kanban, XP, and flow metrics, DSDM supports **incremental delivery, early feedback, and accountable adaptation**.

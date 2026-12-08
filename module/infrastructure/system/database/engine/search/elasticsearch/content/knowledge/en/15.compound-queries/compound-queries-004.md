@@ -1,36 +1,36 @@
-# Constant Score và tách điều kiện lọc khỏi xếp hạng trong Elasticsearch
+# Constant Score and separating filtering conditions from ranking in Elasticsearch
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and context
 
-Bài thuộc chương **Truy vấn kết hợp** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Một truy vấn sản phẩm hoặc tài liệu thường có hai nhóm điều kiện khác nhau:
+This lesson belongs to the **Compound Queries** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. A product or document query typically has two distinct groups of conditions:
 
-- **Điều kiện nghiệp vụ cần thỏa:** đúng danh mục, còn hàng, nằm trong khoảng giá, thuộc tenant được phép, nằm trong khoảng thời gian.
-- **Điều kiện xếp hạng:** nội dung gần với câu hỏi, tên sản phẩm khớp tốt, mô tả có term quan trọng, hoặc được ưu tiên bởi một tín hiệu kinh doanh.
+- **Business conditions that must be satisfied:** right category, in stock, within a price range, belonging to an allowed tenant, within a date range.
+- **Ranking conditions:** content close to the question, strong product name match, description containing important terms, or prioritization by a business signal.
 
-Nếu đưa mọi điều kiện vào cùng một ngữ cảnh scoring, Elasticsearch có thể tính điểm cho các điều kiện vốn chỉ dùng để loại document. Ngược lại, nếu đặt toàn bộ truy vấn vào filter context, ta có thể làm mất relevance score cần thiết để xếp hạng kết quả toàn văn.
+If all conditions are placed into the same scoring context, Elasticsearch may compute scores for conditions meant only to filter documents out. Conversely, if the entire query is placed in filter context, we lose the relevance score needed to rank full-text results.
 
-Bài học tập trung vào **tách filtering khỏi ranking** bằng `bool.filter`, `must`, `should` và `constant_score`. Sau khi học, bạn có thể:
+This lesson focuses on **separating filtering from ranking** using `bool.filter`, `must`, `should`, and `constant_score`. After completing it, you will be able to:
 
-1. Phân biệt query context và filter context.
-2. Đặt `term`, `range`, `exists`, điều kiện boolean và ngày tháng vào filter khi chỉ cần xác định document có đạt điều kiện hay không.
-3. Dùng `must`/`should` cho full-text relevance và các tín hiệu cần đóng góp vào `_score`.
-4. Giải thích `constant_score` gán điểm cố định cho mọi document khớp filter.
-5. Kết hợp điểm BM25 với một bonus cố định bằng `constant_score` trong `bool.should`.
-6. Nhận biết vì sao `constant_score` đặt bên trong `bool.filter` không làm tăng điểm.
-7. Kiểm tra `_score`, dùng `_explain`/`profile`, và lựa chọn sort theo score hay field.
-8. Tích hợp query kết hợp vào Java API Client/Spring Data Elasticsearch mà vẫn giữ điều kiện bảo mật ở backend.
+1. Distinguish between query context and filter context.
+2. Place `term`, `range`, `exists`, boolean, and date conditions in `filter` when only determining whether a document qualifies.
+3. Use `must`/`should` for full-text relevance and signals that should contribute to `_score`.
+4. Explain how `constant_score` assigns a fixed score to every document matching its filter.
+5. Combine BM25 scores with a fixed bonus using `constant_score` inside `bool.should`.
+6. Recognize why placing `constant_score` inside `bool.filter` does not boost scores.
+7. Inspect `_score`, use `_explain`/`profile`, and choose between sorting by score or by field.
+8. Integrate compound queries into Java API Client/Spring Data Elasticsearch while keeping security conditions on the backend.
 
-> **Nguyên tắc:** Dùng `filter` cho điều kiện đúng/sai của nghiệp vụ; dùng `must` hoặc `should` cho tín hiệu cần ảnh hưởng relevance. `constant_score` hữu ích khi muốn một điều kiện lọc đóng góp **một mức điểm cố định** trong một truy vấn có scoring.
+> **Principle:** Use `filter` for true/false business conditions; use `must` or `should` for signals that should affect relevance. `constant_score` is useful when you want a filter condition to contribute **a fixed score** within a scoring query.
 
-## 2. Query context và filter context
+## 2. Query context and filter context
 
-Elasticsearch Query DSL có hai ngữ cảnh thực thi quan trọng.
+Elasticsearch Query DSL has two primary execution contexts.
 
-### 2.1. Query context: document khớp và được tính điểm
+### 2.1. Query context: document matches and is scored
 
-Trong query context, Elasticsearch đánh giá document phù hợp với điều kiện đến mức nào và tính `_score`. Những query như `match`, `multi_match`, `match_phrase` thường được dùng ở ngữ cảnh này.
+In query context, Elasticsearch evaluates how well a document matches the condition and calculates `_score`. Queries such as `match`, `multi_match`, and `match_phrase` are commonly used in this context.
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /catalog-products/_search
@@ -43,20 +43,20 @@ GET /catalog-products/_search
 }
 ~~~
 
-Tài liệu chứa nhiều term có giá trị, term hiếm hoặc phù hợp tốt với truy vấn có thể nhận score cao hơn tùy similarity, analyzer và cấu trúc query. `_score` là điểm xếp hạng tương đối trong ngữ cảnh truy vấn; nó **không phải xác suất** hay phần trăm độ giống nhau.
+Documents containing more valuable terms, rare terms, or stronger query matches can receive higher scores depending on similarity, analyzers, and query structure. `_score` is a relative ranking score within the context of that query; it is **not a probability** or a percentage of similarity.
 
-### 2.2. Filter context: chỉ kiểm tra có khớp hay không
+### 2.2. Filter context: only checks whether it matches
 
-Trong filter context, Elasticsearch xác định document có thỏa điều kiện hay không, không tính relevance score cho điều kiện đó. Filter phù hợp với các field có ngữ nghĩa cấu trúc:
+In filter context, Elasticsearch determines whether a document satisfies the condition without computing a relevance score for it. Filters are suited for fields with structural semantics:
 
 - `category = audio`
 - `available = true`
 - `price_minor <= 2000000`
-- `created_at` nằm trong một khoảng thời gian.
-- `tenant_id` bằng tenant đã được backend xác thực.
-- Field tồn tại hoặc không tồn tại.
+- `created_at` within a time range.
+- `tenant_id` matching the backend-authenticated tenant.
+- Field exists or does not exist.
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /catalog-products/_search
@@ -73,35 +73,35 @@ GET /catalog-products/_search
 }
 ~~~
 
-Document phải thỏa cả ba filter. Các điều kiện này không đóng góp điểm relevance; khi truy vấn chỉ có filter, kết quả thường có `_score` bằng 0.
+A document must satisfy all three filters. These conditions do not contribute relevance scores; when a query contains only filters, results typically have a `_score` of 0.
 
-### 2.3. Bảng so sánh
+### 2.3. Comparison table
 
-| Tiêu chí | Query context | Filter context |
+| Criterion | Query context | Filter context |
 |---|---|---|
-| Mục tiêu | Đánh giá mức độ phù hợp | Kiểm tra điều kiện đúng/sai |
-| Tính `_score` | Có | Không |
-| Thường dùng cho | Full-text, phrase, tín hiệu ranking | Keyword, boolean, range, date, tenant |
-| Ví dụ | `match`, `multi_match` trong `must` | `term`, `range` trong `filter` |
-| Có thể ảnh hưởng số hit | Có | Có |
-| Có thể ảnh hưởng thứ tự theo relevance | Có | Không trực tiếp |
-| Khả năng cache | Có các cơ chế cache query theo điều kiện; không mặc định mọi query đều được cache | Nhiều filter có thể đủ điều kiện cho node query cache |
+| Goal | Evaluate degree of relevance | Check true/false conditions |
+| Computes `_score` | Yes | No |
+| Typically used for | Full-text, phrase, ranking signals | Keyword, boolean, range, date, tenant |
+| Example | `match`, `multi_match` in `must` | `term`, `range` in `filter` |
+| Can affect hit count | Yes | Yes |
+| Can affect relevance ordering | Yes | Not directly |
+| Caching capability | Has query caching mechanisms under certain conditions; not every query is cached by default | Many filters may qualify for the node query cache |
 
-Điểm quan trọng: **filter vẫn quyết định document có được trả về hay không**. “Không tính score” không có nghĩa filter chỉ là gợi ý hoặc có thể bỏ qua.
+Important point: **filters still decide whether a document is returned**. "Not computing a score" does not mean a filter is merely a hint or optional.
 
-## 3. Vì sao cần tách filter khỏi ranking?
+## 3. Why separate filtering from ranking?
 
-Giả sử người dùng tìm “tai nghe bluetooth chống ồn”, đồng thời chọn:
+Suppose a user searches for "tai nghe bluetooth chống ồn" while selecting:
 
-- Danh mục `audio`.
-- Giá tối đa 2.000.000 đồng.
-- Chỉ hiển thị sản phẩm còn hàng.
+- Category `audio`.
+- Maximum price 2,000,000 VND.
+- Only show in-stock products.
 
-Câu truy vấn văn bản nên quyết định sản phẩm nào liên quan nhất. Category, price và available chỉ giới hạn tập ứng viên.
+The text query should decide which products are most relevant. Category, price, and availability merely narrow down the candidate set.
 
-Nếu đưa tất cả vào `must`, các điều kiện keyword/range cũng chạy trong query context và có thể đóng góp điểm. Điều đó thường không đem lại ý nghĩa xếp hạng hữu ích: một sản phẩm không nên đứng cao hơn chỉ vì giá của nó nằm sát một ngưỡng hoặc vì một giá trị boolean được tính điểm.
+If everything is put inside `must`, the keyword/range conditions also run in query context and can contribute to the score. That rarely produces meaningful ranking: a product should not rank higher just because its price sits near a threshold or because a boolean value was scored.
 
-Thiết kế rõ ràng hơn:
+A cleaner design:
 
 ~~~http
 GET /catalog-products/_search
@@ -125,30 +125,30 @@ GET /catalog-products/_search
 }
 ~~~
 
-Ở đây:
+Here:
 
-- `must` yêu cầu nội dung phải khớp và đóng góp score.
-- `filter` yêu cầu document thỏa danh mục, tồn kho và giá.
-- Elasticsearch xếp hạng các document đã thỏa cả nội dung lẫn filter theo điểm của query scoring.
+- `must` requires content to match and contributes to the score.
+- `filter` requires documents to satisfy category, stock, and price constraints.
+- Elasticsearch ranks the documents that satisfy both content and filters by the scoring query's score.
 
-### 3.1. Tách điều kiện không có nghĩa luôn nhanh hơn trong mọi workload
+### 3.1. Separating conditions does not mean always faster on every workload
 
-Filter context thường có lợi vì không cần tính relevance cho từng điều kiện và một số filter có thể được cache. Tuy nhiên, hiệu năng thực tế phụ thuộc cardinality, selectivity, số shard, kích thước segment, cache, cách phân bố dữ liệu và phần còn lại của query.
+Filter context is often beneficial because it avoids computing relevance per condition and certain filters can be cached. However, actual performance depends on cardinality, selectivity, shard count, segment size, caching, data distribution, and the rest of the query.
 
-Không nên biến “đưa vào filter” thành quy tắc tối ưu hóa mù quáng. Trước hết hãy đặt đúng ngữ nghĩa; sau đó đo latency, throughput và tài nguyên trên workload thật.
+Do not turn "put it in filter" into a blind optimization rule. Get the semantics right first; then measure latency, throughput, and resource usage on real workloads.
 
-## 4. `bool` query: kết hợp ranking và điều kiện bắt buộc
+## 4. `bool` query: combining ranking and mandatory conditions
 
-`bool` query là công cụ chính để phối hợp các điều kiện.
+The `bool` query is the main tool for coordinating conditions.
 
-| Clause | Bắt buộc khớp? | Đóng góp `_score`? | Ngữ nghĩa |
+| Clause | Must match? | Contributes `_score`? | Semantics |
 |---|---|---|---|
-| `must` | Có | Có | Query phải khớp và có thể ảnh hưởng ranking |
-| `filter` | Có | Không | Điều kiện cấu trúc, không tính relevance |
-| `should` | Tùy ngữ cảnh và `minimum_should_match` | Có nếu khớp | Tín hiệu bổ sung hoặc điều kiện tùy chọn |
-| `must_not` | Không được khớp | Không | Loại document khỏi tập kết quả |
+| `must` | Yes | Yes | Query must match and can influence ranking |
+| `filter` | Yes | No | Structural condition, no relevance computed |
+| `should` | Depends on context and `minimum_should_match` | Yes if matched | Additional signal or optional choice |
+| `must_not` | Must not match | No | Excludes documents from results |
 
-### 4.1. `must`: điều kiện nội dung bắt buộc
+### 4.1. `must`: mandatory content conditions
 
 ~~~http
 GET /catalog-products/_search
@@ -163,9 +163,9 @@ GET /catalog-products/_search
 }
 ~~~
 
-Document phải khớp full-text. Score của `match` được dùng trong ranking.
+Documents must match full-text. The score of `match` is used in ranking.
 
-### 4.2. `filter`: điều kiện nghiệp vụ bắt buộc
+### 4.2. `filter`: mandatory business conditions
 
 ~~~http
 GET /catalog-products/_search
@@ -181,9 +181,9 @@ GET /catalog-products/_search
 }
 ~~~
 
-Document phải thuộc category audio và còn hàng. Không có yêu cầu xếp hạng theo hai điều kiện này.
+Documents must belong to category `audio` and be in stock. Neither condition is meant to rank results.
 
-### 4.3. `must_not`: loại trừ
+### 4.3. `must_not`: exclusion
 
 ~~~http
 GET /catalog-products/_search
@@ -201,9 +201,9 @@ GET /catalog-products/_search
 }
 ~~~
 
-`must_not` chạy trong filter context. Document có trạng thái discontinued bị loại khỏi kết quả và điều kiện loại trừ không cộng hoặc trừ score.
+`must_not` runs in filter context. Documents with status `discontinued` are excluded from results, and the exclusion condition neither adds nor subtracts score.
 
-### 4.4. `should`: tín hiệu ranking bổ sung
+### 4.4. `should`: additional ranking signals
 
 ~~~http
 GET /catalog-products/_search
@@ -221,15 +221,15 @@ GET /catalog-products/_search
 }
 ~~~
 
-Vì query có `must`, `should` mặc định thường là tùy chọn (`minimum_should_match` mặc định là 0). Document của brand Acme được cộng điểm từ clause `should`, nhưng document brand khác vẫn có thể được trả về nếu thỏa `must`.
+Because the query has `must`, `should` is typically optional by default (`minimum_should_match` defaults to 0). Documents of brand `Acme` receive added score from the `should` clause, while documents of other brands can still be returned if they satisfy `must`.
 
-Nếu bool query chỉ có `should` và không có `must` hoặc `filter`, mặc định cần khớp ít nhất một `should`. Khi cần ngữ nghĩa khác, đặt rõ `minimum_should_match`.
+If a bool query has only `should` and no `must` or `filter`, at least one `should` must match by default. When different semantics are needed, set `minimum_should_match` explicitly.
 
-## 5. `constant_score` là gì?
+## 5. What is `constant_score`?
 
-`constant_score` bao một query ở filter context và gán **một điểm cố định** cho mọi document khớp filter đó. Query con bên trong `filter` chỉ quyết định document có khớp hay không; `boost` của `constant_score` quyết định điểm cố định được gán.
+`constant_score` wraps a query in filter context and assigns **a fixed score** to every document matching that filter. The inner query inside `filter` only decides whether a document matches; `constant_score`'s `boost` determines the fixed score assigned.
 
-Cấu trúc:
+Structure:
 
 ~~~json
 {
@@ -244,16 +244,16 @@ Cấu trúc:
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Document có `featured: true` sẽ khớp.
-- Document không có giá trị true sẽ không khớp.
-- Mọi document khớp nhận điểm cố định theo `boost` (ở đây là 2.0).
-- Điểm này không phụ thuộc term frequency hay inverse document frequency của field `featured`.
+- Documents with `featured: true` match.
+- Documents without `true` do not match.
+- Every matching document receives a fixed score equal to `boost` (here 2.0).
+- This score does not depend on term frequency or inverse document frequency of the `featured` field.
 
-Nếu bỏ `boost`, giá trị mặc định là 1.0.
+If `boost` is omitted, the default value is 1.0.
 
-### 5.1. `constant_score` độc lập
+### 5.1. Standalone `constant_score`
 
 ~~~http
 GET /catalog-products/_search
@@ -271,13 +271,13 @@ GET /catalog-products/_search
 }
 ~~~
 
-Tất cả sản phẩm audio khớp điều kiện và nhận cùng một score cố định. Nếu không có query scoring khác, kết quả không được xếp hạng theo mức độ liên quan văn bản. Thứ tự giữa các document cùng điểm có thể phụ thuộc tie-breaker hoặc sort được chỉ định.
+All audio products satisfy the condition and receive the same fixed score. Without another scoring query, results are not ranked by text relevance. Ordering among tied documents may depend on internal tie-breaking or an explicit sort.
 
-Dùng cách này khi muốn tìm tập document theo điều kiện và chủ đích cho tất cả document một mức điểm như nhau.
+Use this when you want to find a set of documents by a condition and intentionally give all matching documents an identical score.
 
-### 5.2. `constant_score` không thay thế `bool.filter`
+### 5.2. `constant_score` does not replace `bool.filter`
 
-Nếu chỉ muốn giới hạn document theo category, thường dùng `bool.filter`:
+If you only want to restrict documents by category, `bool.filter` is normally used:
 
 ~~~http
 GET /catalog-products/_search
@@ -292,13 +292,13 @@ GET /catalog-products/_search
 }
 ~~~
 
-Dùng `constant_score` khi thực sự muốn điều kiện lọc tạo một score cố định. Nếu mục tiêu chỉ là lọc và không cần score, `bool.filter` là lựa chọn trực tiếp hơn (các hit thường có `_score` bằng 0). Dùng `constant_score` độc lập khi downstream cần một điểm không đổi cho mọi hit khớp, dù điểm đó không biểu thị mức độ liên quan văn bản.
+Use `constant_score` when you genuinely want a filter condition to produce a fixed score. If the goal is purely filtering and no score is needed, `bool.filter` is more direct (hits typically have `_score` equal to 0). Use standalone `constant_score` when downstream consumers require a constant non-zero score for every matched hit, even though that score does not reflect text relevance.
 
-## 6. Kết hợp BM25 với bonus cố định bằng `constant_score`
+## 6. Combining BM25 with a fixed bonus using `constant_score`
 
-Một trường hợp hữu ích là muốn kết quả vẫn được xếp hạng theo full-text relevance, nhưng sản phẩm nổi bật nhận thêm một bonus cố định.
+A useful pattern is keeping results ranked by full-text relevance while giving featured products a fixed bonus.
 
-Giả sử mapping có field `featured` kiểu boolean. Query:
+Suppose the mapping has a boolean `featured` field. Query:
 
 ~~~http
 GET /catalog-products/_search
@@ -338,35 +338,35 @@ GET /catalog-products/_search
 }
 ~~~
 
-Cách đọc:
+How to read this:
 
-1. `must` yêu cầu tên sản phẩm khớp truy vấn và đóng góp điểm relevance.
-2. `filter` giới hạn category, trạng thái tồn kho và giá.
-3. `should` chứa `constant_score`; sản phẩm featured nhận thêm một điểm cố định 2.0 khi điều kiện đúng.
-4. `minimum_should_match: 0` làm rõ rằng featured chỉ là tín hiệu ưu tiên, không phải điều kiện bắt buộc.
+1. `must` requires the product name to match the query and contributes relevance score.
+2. `filter` restricts category, stock availability, and price.
+3. `should` contains `constant_score`; featured products receive a fixed 2.0 bonus when the condition is true.
+4. `minimum_should_match: 0` makes clear that `featured` is only a priority signal, not a mandatory requirement.
 
-Trong bool query, score của các clause scoring khớp được kết hợp theo quy tắc của bool query (thông thường là cộng). Vì vậy điểm cuối có thể phản ánh cả full-text relevance lẫn bonus cố định. Hãy kiểm tra score thực tế và hiệu chỉnh boost bằng dữ liệu đánh giá.
+In a bool query, scores from matching scoring clauses are combined according to bool query rules (typically summed). Thus the final score reflects both full-text relevance and the fixed bonus. Inspect actual scores and tune `boost` against evaluation data.
 
-### 6.1. Khi nào nên dùng bonus cố định?
+### 6.1. When should a fixed bonus be used?
 
-Phù hợp khi:
+Appropriate when:
 
-- Có cờ `featured` do nghiệp vụ quản lý và muốn cộng mức ưu tiên nhất quán.
-- Có tài liệu được biên tập/đánh dấu chính thức, cần một bonus rõ ràng.
-- Một điều kiện đúng/sai nên tác động đến ranking nhưng không cần tính mức độ phù hợp theo term.
+- There is a business-managed `featured` flag and you want to add a consistent priority boost.
+- There are editorially curated/official documents needing an explicit bonus.
+- A true/false condition should influence ranking without computing term-based relevance.
 
-Không phù hợp khi:
+Inappropriate when:
 
-- Tín hiệu có nhiều mức độ, ví dụ mức độ phổ biến tăng liên tục theo lượt mua.
-- Muốn decay theo thời gian hoặc khoảng cách.
-- Cần kết hợp nhiều feature có phân phối khác nhau.
-- Bonus cố định quá lớn có thể đẩy document kém liên quan lên trên document phù hợp.
+- The signal has continuous degrees, such as popularity rising continuously with purchase counts.
+- You want time or distance decay.
+- Multiple features with differing distributions need to be combined.
+- Too large a fixed bonus could push poorly relevant documents above truly relevant ones.
 
-Với các trường hợp phức tạp hơn, cân nhắc `function_score`, `rank_feature`, rescore hoặc hệ thống reranking chuyên biệt; phải đánh giá thêm chi phí và độ ổn định.
+For more complex cases, consider `function_score`, `rank_feature`, rescore, or a dedicated reranking system; evaluate additional cost and stability carefully.
 
-### 6.2. Vì sao không đặt `constant_score` trong `filter` để cộng điểm?
+### 6.2. Why not put `constant_score` in `filter` to add score?
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /catalog-products/_search
@@ -393,11 +393,11 @@ GET /catalog-products/_search
 }
 ~~~
 
-Ở đây toàn bộ clause `filter` chạy trong filter context. Score của `constant_score` nằm bên trong bị bỏ qua bởi ngữ cảnh cha; boost 10.0 không cộng vào `_score` cuối. Nếu muốn bonus, đặt `constant_score` trong `should` hoặc `must` ở scoring context tùy ý nghĩa. Với bonus tùy chọn, `should` thường rõ ràng hơn.
+Here the entire `filter` clause runs in filter context. The score of the inner `constant_score` is ignored by its enclosing context; the `boost` of 10.0 is not added to the final `_score`. To apply a bonus, place `constant_score` inside `should` or `must` in a scoring context depending on semantics. For an optional bonus, `should` is usually clearer.
 
-## 7. Lab: catalog với full-text và điều kiện cấu trúc
+## 7. Lab: catalog with full-text and structural conditions
 
-### 7.1. Tạo index
+### 7.1. Create the index
 
 ~~~http
 PUT /catalog-compound-lab
@@ -422,9 +422,9 @@ PUT /catalog-compound-lab
 }
 ~~~
 
-Replica bằng 0 chỉ phù hợp lab một data node. Trong production, chọn replica theo availability và capacity.
+Zero replicas is suitable only for a single-data-node lab. In production, choose replicas according to availability and capacity.
 
-### 7.2. Nạp document mẫu
+### 7.2. Ingest sample documents
 
 ~~~http
 PUT /catalog-compound-lab/_doc/P001?refresh=wait_for
@@ -486,7 +486,7 @@ PUT /catalog-compound-lab/_doc/P004?refresh=wait_for
 }
 ~~~
 
-### 7.3. Chỉ dùng filter
+### 7.3. Filter only
 
 ~~~http
 GET /catalog-compound-lab/_search
@@ -503,9 +503,9 @@ GET /catalog-compound-lab/_search
 }
 ~~~
 
-Kết quả dự kiến có P001 và P002. P003 bị loại vì category speaker; P004 bị loại vì không available. Các hit không được xếp hạng theo full-text relevance vì query chỉ có filter.
+Expected results include P001 and P002. P003 is excluded due to category `speaker`; P004 is excluded because it is not `available`. Hits are not ranked by full-text relevance because the query contains only filters.
 
-### 7.4. Full-text cộng filter
+### 7.4. Full-text plus filters
 
 ~~~http
 GET /catalog-compound-lab/_search
@@ -532,9 +532,9 @@ GET /catalog-compound-lab/_search
 }
 ~~~
 
-P001 có nhiều term liên quan hơn P002 trong dữ liệu mẫu và có thể được xếp hạng cao hơn. Kết quả thực tế phụ thuộc analyzer và scoring; không dùng ví dụ nhỏ để khẳng định một thứ hạng cố định trên mọi phiên bản.
+P001 has more relevant terms than P002 in the sample data and may rank higher. Actual results depend on analyzers and scoring; do not use a small sample to assert a fixed ranking across all versions.
 
-### 7.5. Thêm bonus cố định cho featured
+### 7.5. Adding a fixed bonus for featured
 
 ~~~http
 GET /catalog-compound-lab/_search
@@ -573,9 +573,9 @@ GET /catalog-compound-lab/_search
 }
 ~~~
 
-So sánh `_score` của P001 và P002 trước/sau khi thêm `constant_score`. P001 được cộng bonus vì `featured=true`; P002 không nhận bonus. Cả hai vẫn phải thỏa `must` và `filter`.
+Compare the `_score` of P001 and P002 before and after adding `constant_score`. P001 receives the bonus because `featured=true`; P002 does not. Both must still satisfy `must` and `filter`.
 
-### 7.6. Chỉ constant score, không full-text relevance
+### 7.6. Constant score only, without full-text relevance
 
 ~~~http
 GET /catalog-compound-lab/_search
@@ -596,55 +596,55 @@ GET /catalog-compound-lab/_search
 }
 ~~~
 
-Mọi document audio còn hàng nhận cùng score 1.25. Nếu sản phẩm cần xếp theo ngày cập nhật hoặc giá, hãy khai báo sort rõ ràng thay vì kỳ vọng constant score tạo thứ tự có ý nghĩa.
+Every in-stock audio document receives the same score of 1.25. If products need ordering by update date or price, declare an explicit sort rather than expecting `constant_score` to create meaningful ordering.
 
-## 8. Filter, cache và hiệu năng
+## 8. Filters, caching, and performance
 
-### 8.1. Node query cache không phải cache mọi filter
+### 8.1. The node query cache does not cache every filter
 
-Elasticsearch có node query cache cho một số query chạy trong filter context. Cache được quản lý theo segment và có chính sách/heuristic để quyết định query nào đủ điều kiện và có ích để cache.
+Elasticsearch maintains a node query cache for certain queries executed in filter context. The cache is managed per segment and uses policies/heuristics to decide which queries qualify and are worthwhile to cache.
 
-Không nên khẳng định:
+Do not claim that:
 
-- Mọi `term`/`range` filter đều được cache.
-- Một filter được cache mãi mãi bất kể segment merge hoặc refresh.
-- Cache luôn làm query nhanh hơn trong mọi tình huống.
-- `constant_score` tự động tạo một cache riêng cho mỗi request.
+- Every `term`/`range` filter is cached.
+- A filter stays cached forever regardless of segment merges or refreshes.
+- Caching always makes queries faster in every scenario.
+- `constant_score` automatically creates a separate cache per request.
 
-Query cache là cơ chế tối ưu hóa nội bộ; hãy viết query đúng ngữ nghĩa trước, rồi quan sát cache hit/miss và latency nếu cần tối ưu.
+The query cache is an internal optimization mechanism; write semantically accurate queries first, then observe cache hits/misses and latency if optimization is needed.
 
-### 8.2. Node query cache khác request cache
+### 8.2. Node query cache vs. request cache
 
-| Cơ chế | Phạm vi/ý nghĩa |
+| Mechanism | Scope / Meaning |
 |---|---|
-| Node query cache | Cache kết quả một số query/filter theo segment trên node |
-| Shard request cache | Cache kết quả request tìm kiếm ở cấp shard trong những điều kiện phù hợp; thường hữu ích với truy vấn aggregation và `size: 0` |
-| Application cache | Cache do ứng dụng quản lý, cần tự xử lý key, invalidation, quyền và độ tươi |
+| Node query cache | Caches results of eligible queries/filters per segment on a node |
+| Shard request cache | Caches search request results at the shard level under suitable conditions; typically useful for aggregation queries with `size: 0` |
+| Application cache | Cache managed by the application, requiring explicit handling of keys, invalidation, permissions, and freshness |
 
-Không nhầm `filter context` với `request_cache=true`. Hai cơ chế có mục đích và điều kiện hoạt động khác nhau.
+Do not confuse `filter context` with `request_cache=true`. The two mechanisms have different purposes and operating conditions.
 
-### 8.3. Selectivity và thứ tự điều kiện
+### 8.3. Selectivity and condition order
 
-Không cần tự sắp xếp các phần tử trong mảng `filter` theo selectivity để buộc Elasticsearch thực thi đúng thứ tự. Query optimizer có thể thay đổi cách thực thi. Hãy tập trung vào:
+You do not need to manually reorder elements inside the `filter` array by selectivity to force Elasticsearch to execute in a specific sequence. The query optimizer can alter execution order. Focus instead on:
 
-- Field có mapping đúng (`keyword`, numeric, date, boolean).
-- Filter có ngữ nghĩa đúng và không chuyển kiểu ngoài ý muốn.
-- Tránh query quá rộng hoặc wildcard tốn kém nếu có giải pháp mapping tốt hơn.
-- Số shard và dữ liệu phân bố hợp lý.
-- Đo workload thực tế thay vì dựa vào cảm tính.
+- Fields having proper mappings (`keyword`, numeric, date, boolean).
+- Filters having accurate semantics without unintended type conversions.
+- Avoiding overly broad queries or expensive wildcards when a better mapping solution exists.
+- Reasonable shard counts and data distribution.
+- Measuring real workloads instead of guessing intuitively.
 
-### 8.4. Filter có thể giảm chi phí scoring
+### 8.4. Filters can reduce scoring cost
 
-Nếu một điều kiện chỉ là “giá dưới ngưỡng”, đưa nó vào filter giúp tránh tính điểm cho điều kiện đó. Tuy nhiên, phần query scoring chính vẫn phải được xử lý trên tập document phù hợp. Lợi ích tổng thể phụ thuộc selectivity, mapping và cấu trúc query.
+If a condition is purely "price below threshold", placing it in `filter` avoids calculating scores for that condition. However, the main scoring query still has to run over the qualifying documents. Overall benefit depends on selectivity, mapping, and query structure.
 
-## 9. `post_filter` và aggregation: một khác biệt cần biết
+## 9. `post_filter` and aggregations: a distinction worth knowing
 
-Trong truy vấn có faceted navigation, đôi khi muốn aggregation hiển thị số lượng theo toàn bộ kết quả tìm kiếm cơ sở, nhưng hits được lọc thêm theo lựa chọn người dùng.
+In queries with faceted navigation, you sometimes want aggregations to display counts across the entire base search result set, while hits are further filtered by a user's selection.
 
-- `query.bool.filter` giới hạn cả hits lẫn aggregation.
-- `post_filter` chỉ lọc hits sau khi aggregation đã được tính từ tập document phù hợp với query.
+- `query.bool.filter` restricts both hits and aggregations.
+- `post_filter` filters hits only after aggregations have already been computed over the query's matching document set.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~http
 GET /catalog-compound-lab/_search
@@ -669,19 +669,19 @@ GET /catalog-compound-lab/_search
 }
 ~~~
 
-Aggregation `categories` phản ánh tập kết quả của query `match` trước post_filter; hits cuối cùng còn bị giới hạn theo brand Acme. Nếu đưa brand vào `query.bool.filter`, aggregation cũng bị giới hạn theo brand. Chọn cách nào tùy UX facet mà sản phẩm muốn.
+The `categories` aggregation reflects the result set of the `match` query before `post_filter`; the final hits are further restricted to brand `Acme`. If brand were placed in `query.bool.filter`, the aggregation would also be restricted to that brand. Choose whichever matches the product's desired facet UX.
 
-Không dùng `post_filter` như một cơ chế bảo mật: nếu aggregation hiển thị dữ liệu ngoài phạm vi quyền của người dùng, việc lọc hits sau aggregation không bảo vệ được dữ liệu đó.
+Never use `post_filter` as a security mechanism: if an aggregation exposes data outside a user's permissions, filtering hits after aggregation does not protect that data.
 
-## 10. Sort, `_score` và constant score
+## 10. Sort, `_score`, and constant score
 
-### 10.1. Sort theo relevance
+### 10.1. Sorting by relevance
 
-Nếu không chỉ định sort, Elasticsearch thường sắp xếp theo `_score` giảm dần. Trong query kết hợp, điểm có thể bao gồm các scoring clause như `match` và bonus từ `constant_score` đặt trong `should`.
+If no sort is specified, Elasticsearch typically sorts by `_score` descending. In a compound query, the score may combine scoring clauses like `match` with bonuses from `constant_score` placed in `should`.
 
-### 10.2. Sort theo field
+### 10.2. Sorting by field
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /catalog-compound-lab/_search
@@ -702,7 +702,7 @@ GET /catalog-compound-lab/_search
 }
 ~~~
 
-Khi sort theo field, thứ tự được quyết định bởi giá, không phải `_score` trước. Nếu muốn relevance trước rồi giá làm tie-breaker, khai báo:
+When sorting by a field, order is governed by price rather than `_score` first. If you want relevance first with price as a tie-breaker, declare:
 
 ~~~json
 {
@@ -713,19 +713,19 @@ Khi sort theo field, thứ tự được quyết định bởi giá, không ph�
 }
 ~~~
 
-Đừng kỳ vọng `constant_score` thay đổi thứ tự nếu query lại sort theo field khác mà không có `_score` trong danh sách sort.
+Do not expect `constant_score` to alter ordering if the query sorts by another field without `_score` in the sort list.
 
-### 10.3. Tie-breaker khi nhiều document có cùng score
+### 10.3. Tie-breakers when multiple documents share the same score
 
-Nếu chỉ dùng `constant_score`, mọi document khớp có cùng score. Thứ tự giữa chúng không thể hiện relevance. Có thể thêm sort theo `created_at`, `price_minor` hoặc một field ổn định khác theo yêu cầu sản phẩm.
+If only `constant_score` is used, every matching document has the same score. Ordering among them conveys no relevance. You can add sorting by `created_at`, `price_minor`, or another stable field per product requirements.
 
-Với pagination sâu, cân nhắc `search_after` và một sort có tie-breaker ổn định. Không dùng `_score` làm định danh duy nhất vì nhiều document có thể bằng điểm.
+For deep pagination, consider `search_after` with a deterministic tie-breaker sort. Do not rely on `_score` as a unique cursor since multiple documents can tie on score.
 
-## 11. Giải thích và đo query
+## 11. Explaining and profiling queries
 
 ### 11.1. `_explain`
 
-Dùng `_explain` để xem document cụ thể khớp query nào và score được hình thành ra sao:
+Use `_explain` to see which query clauses a specific document matched and how its score was constructed:
 
 ~~~http
 GET /catalog-compound-lab/_explain/P001
@@ -754,7 +754,7 @@ GET /catalog-compound-lab/_explain/P001
 }
 ~~~
 
-So sánh P001 (featured) với P002 (không featured). Explanation giúp xác nhận bonus có đóng góp score và filter có được thỏa hay không.
+Compare P001 (featured) with P002 (not featured). The explanation confirms whether the bonus contributed to the score and whether filters were satisfied.
 
 ### 11.2. `_profile`
 
@@ -776,26 +776,26 @@ GET /catalog-compound-lab/_search
 }
 ~~~
 
-Profile cho biết các pha xử lý query trên shard, hữu ích khi điều tra query tốn thời gian. Nó có overhead và không thay thế benchmark end-to-end; không bật cho mọi request production.
+Profile shows the query execution phases per shard, which is useful when investigating slow queries. It introduces overhead and does not replace end-to-end benchmarks; do not enable it for all production requests.
 
-### 11.3. Đọc response
+### 11.3. Reading the response
 
-Kiểm tra:
+Check:
 
-- `hits.total.value` và `hits.total.relation`.
+- `hits.total.value` and `hits.total.relation`.
 - `hits.hits[]._id`, `_source`, `_score`.
-- `timed_out` và `_shards.failed`.
-- `took` và latency end-to-end từ ứng dụng.
-- Aggregation có đang dùng tập document trước hay sau filter dự kiến không.
-- Sort có ưu tiên `_score` hay field nghiệp vụ.
+- `timed_out` and `_shards.failed`.
+- `took` and end-to-end application latency.
+- Whether aggregations use the pre-filter or post-filter document set as intended.
+- Whether sorting prioritizes `_score` or a business field.
 
-HTTP 200 không bảo đảm kết quả hoàn chỉnh nếu `timed_out: true` hoặc shard bị lỗi.
+HTTP 200 does not guarantee complete results if `timed_out: true` or shards failed.
 
-## 12. Bảo mật và tính đúng đắn của điều kiện filter
+## 12. Security and correctness of filter conditions
 
-Một filter có thể giới hạn kết quả theo tenant, owner hoặc quyền truy cập, nhưng **việc đặt tenant condition trong Query DSL không tự biến nó thành authorization an toàn** nếu client được tự do sửa query.
+A filter can restrict results by tenant, owner, or access rights, yet **putting a tenant condition in Query DSL does not by itself make authorization secure** if clients are allowed to modify queries freely.
 
-Ví dụ backend phải lấy tenant từ security context đã xác thực:
+For example, the backend must obtain the tenant from an authenticated security context:
 
 ~~~http
 GET /tenant-documents/_search?routing=tenant-a
@@ -813,15 +813,15 @@ GET /tenant-documents/_search?routing=tenant-a
 }
 ~~~
 
-`tenant-a` trong ví dụ phải do backend xác định sau xác thực/ủy quyền, không được tin trực tiếp từ tham số người dùng. Routing chỉ tối ưu shard được truy vấn; nó không phải ranh giới bảo mật. Cần kiểm soát quyền ở tầng ứng dụng và/hoặc cơ chế security phù hợp của Elasticsearch.
+`tenant-a` in the example must be determined by the backend after authentication/authorization, never trusted directly from user parameters. Routing only optimizes which shard is queried; it is not a security boundary. Enforce permissions at the application layer and/or via appropriate Elasticsearch security mechanisms.
 
-Tương tự, filter theo `status`, `owner_id` hoặc `visibility` cần được áp dụng server-side cho mọi endpoint có thể trả dữ liệu. Đừng để một endpoint export/aggregation bỏ qua điều kiện quyền mà endpoint search chính có áp dụng.
+Similarly, filters for `status`, `owner_id`, or `visibility` must be applied server-side across every endpoint capable of returning data. Do not let an export or aggregation endpoint bypass permission filters that the main search endpoint enforces.
 
-## 13. Tích hợp Java và Spring Boot
+## 13. Java and Spring Boot integration
 
 ### 13.1. Elasticsearch Java API Client
 
-Ví dụ dưới đây minh họa query có full-text, filter cấu trúc và bonus constant score. Các builder method có thể thay đổi giữa phiên bản client; kiểm tra dependency dự án trước khi sử dụng.
+The example below illustrates a query with full-text search, structural filters, and a `constant_score` bonus. Builder methods may vary across client versions; check your project dependencies before use.
 
 ~~~java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -879,18 +879,18 @@ public class CatalogSearchGateway {
 }
 ~~~
 
-Phân tách trong code tương ứng:
+Corresponding separation in the code:
 
-- `must`: nội dung cần khớp và đóng góp score.
-- `filter`: category, available và price chỉ giới hạn tập kết quả.
-- `should`: featured là tín hiệu cộng điểm cố định.
-- Alias: gateway không phụ thuộc tên index vật lý.
+- `must`: content that must match and contribute score.
+- `filter`: category, availability, and price only restrict the result set.
+- `should`: featured is a fixed-score boost signal.
+- Alias: the gateway does not depend on physical index names.
 
-Ứng dụng thực tế cần lấy tenant/owner từ security context, giới hạn query length, timeout, xử lý shard failures và ghi metrics mà không log dữ liệu nhạy cảm.
+Real applications must pull tenant/owner from the security context, cap query length, set timeouts, handle shard failures, and record metrics without logging sensitive data.
 
 ### 13.2. Spring Data Elasticsearch
 
-Với Spring Data Elasticsearch, có thể dùng `NativeQuery` và `ElasticsearchOperations` để xây dựng Query DSL. Ví dụ dưới đây mô tả cấu trúc builder; API/import cụ thể phụ thuộc phiên bản Spring Data:
+With Spring Data Elasticsearch, `NativeQuery` and `ElasticsearchOperations` can be used to construct Query DSL. The example below illustrates builder structure; exact APIs/imports depend on the Spring Data version:
 
 ~~~java
 NativeQuery query = NativeQuery.builder()
@@ -923,124 +923,124 @@ SearchHits<ProductDocument> hits =
     elasticsearchOperations.search(query, ProductDocument.class);
 ~~~
 
-Nếu cần `constant_score`, xây dựng query bằng native Query DSL/builder tương ứng với phiên bản. Không chuyển mọi điều kiện vào `must` chỉ vì code builder dễ viết hơn.
+If `constant_score` is needed, build the query using the version-appropriate native Query DSL/builder. Do not move all conditions into `must` merely because the builder code is easier to write.
 
-## 14. Anti-pattern và cách khắc phục
+## 14. Anti-patterns and fixes
 
-| Anti-pattern | Vấn đề | Cách sửa |
+| Anti-pattern | Problem | Fix |
 |---|---|---|
-| Đưa category, boolean, range vào `must` chỉ để lọc | Các điều kiện không cần relevance lại tham gia scoring | Chuyển sang `filter` |
-| Đưa full-text `match` vào `filter` | Mất relevance score của văn bản | Đặt vào `must` hoặc `should` tùy yêu cầu |
-| Dùng `constant_score` cho mọi full-text query | Mọi document khớp có điểm như nhau, mất xếp hạng BM25 | Giữ full-text query trong scoring context |
-| Đặt `constant_score` trong `bool.filter` nhưng mong boost | Filter context bỏ qua score của clause con | Đặt trong `should`/`must` nếu muốn score đóng góp |
-| Boost constant quá lớn | Document nổi bật nhưng không liên quan có thể vượt kết quả phù hợp | Đánh giá boost trên gold set và top-k |
-| Dùng `should` làm điều kiện bắt buộc mà quên ngưỡng | Khi có `must`/`filter`, `should` có thể chỉ là tùy chọn | Đặt bool-level `minimum_should_match` |
-| Cho client tự truyền tenant filter | Người dùng có thể sửa điều kiện và đọc dữ liệu ngoài quyền | Xây dựng filter từ security context server-side |
-| Cho rằng mọi filter đều được cache | Kỳ vọng hiệu năng sai | Đo query cache và workload thật |
-| Nhầm node query cache với request cache | Chọn sai cơ chế tối ưu | Hiểu phạm vi và điều kiện từng cache |
-| Sort theo giá nhưng mong `_score` vẫn đứng đầu | Field sort quyết định thứ tự | Thêm `_score` vào sort nếu cần |
-| Chỉ nhìn `_score` và gọi đó là xác suất | Diễn giải sai relevance | Dùng metrics relevance và nhãn đánh giá |
-| Dùng filter để ẩn dữ liệu trong aggregation nhưng không kiểm tra quyền | Facet/export có thể làm lộ dữ liệu | Áp dụng authorization server-side cho cả hits và aggs |
+| Putting category, boolean, or range into `must` just to filter | Non-relevance conditions participate in scoring | Move them to `filter` |
+| Putting full-text `match` into `filter` | Loses text relevance scores | Place in `must` or `should` as required |
+| Using `constant_score` for all full-text queries | Every matching document gets the same score, losing BM25 ranking | Keep full-text queries in scoring context |
+| Putting `constant_score` inside `bool.filter` expecting a boost | Filter context ignores the child clause's score | Place in `should`/`must` if it needs to contribute score |
+| Setting a `constant_score` boost too high | Featured but irrelevant documents can outrank relevant results | Evaluate boost against a gold set and top-k |
+| Using `should` as a mandatory condition without a threshold | When `must`/`filter` is present, `should` can become optional | Set bool-level `minimum_should_match` |
+| Letting clients pass tenant filters directly | Users can tamper with conditions and read unauthorized data | Build filters from server-side security context |
+| Assuming every filter is cached | Wrong performance expectations | Measure query cache and real workloads |
+| Confusing node query cache with request cache | Choosing the wrong optimization mechanism | Understand the scope and conditions of each cache |
+| Sorting by price while expecting `_score` to lead | Field sort dictates ordering | Add `_score` to sort if needed |
+| Looking only at `_score` and calling it a probability | Misinterpreting relevance | Use relevance metrics and evaluation labels |
+| Using a filter to hide data in aggregations without checking permissions | Facets/exports can leak data | Enforce server-side authorization for both hits and aggs |
 
-## 15. Quy trình thiết kế query trong ứng dụng
+## 15. Application query design workflow
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. Liệt kê điều kiện nào **bắt buộc** và điều kiện nào chỉ **ưu tiên**.
-2. Phân loại field: `text`, `keyword`, boolean, numeric, date, vector.
-3. Đưa full-text relevance vào `must` hoặc `should`.
-4. Đưa category, price, status, tenant và date range vào `filter`.
-5. Dùng `must_not` cho điều kiện loại trừ.
-6. Chỉ dùng `constant_score` khi một điều kiện đúng/sai cần đóng góp mức điểm cố định.
-7. Kiểm tra mặc định của `should` và đặt `minimum_should_match` khi cần.
-8. Xác định sort theo `_score`, field hay kết hợp cả hai.
-9. Kiểm tra aggregation có cần chịu ảnh hưởng của filter hay không; cân nhắc `post_filter` nếu facet cần tập khác.
-10. Đánh giá relevance, latency và quyền truy cập trước khi triển khai.
+1. List which conditions are **mandatory** and which are only **preferred/prioritized**.
+2. Classify fields: `text`, `keyword`, boolean, numeric, date, vector.
+3. Put full-text relevance into `must` or `should`.
+4. Put category, price, status, tenant, and date ranges into `filter`.
+5. Use `must_not` for exclusion conditions.
+6. Only use `constant_score` when a true/false condition needs to contribute a fixed score.
+7. Check `should` defaults and set `minimum_should_match` when required.
+8. Decide whether to sort by `_score`, a field, or both.
+9. Check whether aggregations should be affected by filters; consider `post_filter` if facets need a different set.
+10. Evaluate relevance, latency, and access control before deploying.
 
-### 15.1. Ma trận quyết định nhanh
+### 15.1. Quick decision matrix
 
-| Câu hỏi | Lựa chọn thường phù hợp |
+| Question | Usually appropriate choice |
 |---|---|
-| Người dùng cần tìm nội dung gần với câu hỏi? | `match` trong `must` |
-| Giá phải nhỏ hơn ngưỡng? | `range` trong `filter` |
-| Chỉ lấy document đang active? | `term` trong `filter` |
-| Không lấy document đã xóa? | `must_not` trong bool |
-| Brand được ưu tiên nhưng không bắt buộc? | `should` |
-| Cờ featured cộng đúng một mức điểm? | `constant_score` trong `should` |
-| Mọi document đạt filter có điểm giống nhau? | `constant_score` ở top-level |
-| Điều kiện chỉ giới hạn hits, aggregation vẫn cần tập rộng hơn? | `post_filter` |
-| Điều kiện tenant/owner là quyền truy cập? | Server-side authorization + filter phù hợp; không tin client |
+| User needs to find content close to a query? | `match` in `must` |
+| Price must be below a threshold? | `range` in `filter` |
+| Only retrieve active documents? | `term` in `filter` |
+| Exclude deleted documents? | `must_not` in bool |
+| Brand is preferred but not mandatory? | `should` |
+| `featured` flag adds an exact fixed score? | `constant_score` in `should` |
+| All documents passing a filter receive the same score? | Top-level `constant_score` |
+| Condition restricts hits only while aggregations need a wider set? | `post_filter` |
+| Tenant/owner condition enforces access rights? | Server-side authorization + proper filter; never trust client |
 
-## 16. Bài tập thực hành
+## 16. Practice exercises
 
-### Bài 1 — Phân loại query clause
+### Exercise 1 — Classify query clauses
 
-Với tìm kiếm catalog, phân loại các điều kiện sau vào `must`, `filter`, `should` hoặc `must_not`:
+For a catalog search, classify the following conditions into `must`, `filter`, `should`, or `must_not`:
 
-- Tên sản phẩm liên quan “tai nghe bluetooth”.
-- Danh mục audio.
-- Giá không quá 2.000.000.
-- Chỉ lấy sản phẩm còn hàng.
-- Không lấy sản phẩm discontinued.
-- Ưu tiên brand Acme.
-- Featured được cộng một bonus cố định.
+- Product name is relevant to "tai nghe bluetooth".
+- Category is `audio`.
+- Price is at most 2,000,000.
+- Only in-stock products.
+- Exclude `discontinued` products.
+- Prefer brand `Acme`.
+- Featured products get a fixed bonus.
 
-Giải thích điều kiện nào ảnh hưởng `_score`.
+Explain which conditions affect `_score`.
 
-### Bài 2 — So sánh query context và filter context
+### Exercise 2 — Compare query context and filter context
 
-Viết hai truy vấn tương đương về tập document:
+Write two queries equivalent in document set:
 
-1. Dùng `bool.must` với `term category=audio`.
-2. Dùng `bool.filter` với cùng điều kiện.
+1. Using `bool.must` with `term category=audio`.
+2. Using `bool.filter` with the same condition.
 
-Kiểm tra `_score` và giải thích tại sao filter phù hợp hơn khi category chỉ là điều kiện nghiệp vụ.
+Inspect `_score` and explain why `filter` is better when category is strictly a business condition.
 
-### Bài 3 — Constant score độc lập
+### Exercise 3 — Standalone constant score
 
-Tạo truy vấn `constant_score` lọc sản phẩm audio còn hàng với boost 1.5. Kiểm tra score của mọi hit. Sau đó thêm sort theo `price_minor` và giải thích vì sao thứ tự không còn dựa trên score.
+Create a `constant_score` query filtering in-stock `audio` products with boost 1.5. Check the score of every hit. Then add a sort on `price_minor` and explain why ordering no longer follows the score.
 
-### Bài 4 — Bonus featured
+### Exercise 4 — Featured bonus
 
-Viết query gồm `must match name`, filter category/available/price và `should constant_score` cho `featured=true` với boost 2.0. So sánh `_score` của document featured và non-featured; dùng `_explain` xác minh bonus.
+Write a query with `must match name`, filters for category/available/price, and `should constant_score` for `featured=true` with boost 2.0. Compare `_score` between featured and non-featured documents; use `_explain` to verify the bonus.
 
-### Bài 5 — Đặt sai constant_score
+### Exercise 5 — Misplaced constant_score
 
-Đặt `constant_score` trong `bool.filter` với boost 10.0. Kiểm tra `_score` cuối và giải thích vì sao bonus không được cộng. Chuyển clause sang `should` và chạy lại.
+Put `constant_score` inside `bool.filter` with boost 10.0. Inspect the final `_score` and explain why the bonus is not added. Move the clause to `should` and run again.
 
-### Bài 6 — `should` mặc định
+### Exercise 6 — Default `should`
 
-Tạo bool query có `must`, `filter` và hai `should`. Không khai báo `minimum_should_match`, rồi kiểm tra document không khớp should vẫn có thể được trả về. Sau đó đặt `minimum_should_match: 1` và so sánh.
+Create a bool query with `must`, `filter`, and two `should` clauses. Omit `minimum_should_match`, then verify that documents matching no `should` can still be returned. Next set `minimum_should_match: 1` and compare.
 
-### Bài 7 — Facet và post_filter
+### Exercise 7 — Facets and post_filter
 
-Tạo aggregation đếm category cho truy vấn text. So sánh đưa brand vào `bool.filter` với đưa brand vào `post_filter`. Giải thích tập document được dùng để tính aggregation ở mỗi trường hợp.
+Create an aggregation counting categories for a text query. Compare placing a brand filter in `bool.filter` versus `post_filter`. Explain which document set is used to compute the aggregation in each case.
 
-### Bài 8 — Đánh giá ranking
+### Exercise 8 — Relevance evaluation
 
-Tạo gold set tối thiểu 30 truy vấn. So sánh:
+Build a gold set of at least 30 queries. Compare:
 - Full-text + filter.
 - Full-text + filter + constant-score featured bonus.
-- Full-text + filter + boost brand bằng `should`.
+- Full-text + filter + brand boost via `should`.
 
-Đo Precision@10, MRR/nDCG, P95/P99 và số lượng kết quả. Xác định mức boost không làm kết quả ít liên quan vượt lên quá cao.
+Measure Precision@10, MRR/nDCG, P95/P99, and result counts. Determine a boost level that avoids pushing less relevant results too high.
 
-### Bài 9 — Tích hợp Java/Spring
+### Exercise 9 — Java/Spring integration
 
-Thiết kế `CatalogSearchGateway` có query full-text, filter theo tenant/category/price, bonus featured và sort theo relevance. Nêu cách lấy tenant từ security context, kiểm tra shard failures, giới hạn query và viết test tích hợp.
+Design `CatalogSearchGateway` with a full-text query, tenant/category/price filters, featured bonus, and relevance sorting. Describe how to obtain tenant from the security context, check shard failures, cap query inputs, and write integration tests.
 
-## 17. Kiến thức cần ghi nhớ
+## 17. Key takeaways
 
-- **Query context** vừa xác định document khớp vừa tính `_score`; phù hợp full-text relevance.
-- **Filter context** chỉ xác định document có thỏa điều kiện hay không; phù hợp category, boolean, tenant, range và date.
-- `bool.must` và `bool.should` có thể đóng góp score; `bool.filter` và `must_not` không đóng góp score.
-- **`constant_score`** chạy query con trong filter context rồi gán điểm cố định cho document khớp.
-- Muốn một điều kiện filter cộng bonus cố định vào ranking, đặt `constant_score` trong `bool.should` hoặc scoring context phù hợp.
-- Đặt `constant_score` bên trong `bool.filter` sẽ bỏ qua điểm của nó; boost không được cộng vào score cuối.
-- Khi bool có `must`/`filter`, `should` mặc định thường tùy chọn; dùng `minimum_should_match` nếu cần điều kiện bắt buộc.
-- Node query cache không cache mọi filter và không đồng nghĩa shard request cache.
-- `post_filter` tác động hits sau aggregation; phải hiểu rõ khi thiết kế facet và quyền truy cập.
-- Sort theo field có thể thay thứ tự relevance; thêm `_score` vào sort nếu muốn ưu tiên relevance trước.
-- Filter tenant trong query không tự thay thế authorization; backend phải xác định phạm vi dữ liệu từ danh tính đã xác thực.
+- **Query context** both determines matching documents and computes `_score`; suited for full-text relevance.
+- **Filter context** only determines whether a document qualifies; suited for category, boolean, tenant, range, and date conditions.
+- `bool.must` and `bool.should` can contribute score; `bool.filter` and `must_not` do not contribute score.
+- **`constant_score`** runs its sub-query in filter context and assigns a fixed score to matching documents.
+- To make a filter condition add a fixed bonus to ranking, place `constant_score` inside `bool.should` or an appropriate scoring context.
+- Putting `constant_score` inside `bool.filter` discards its score; the boost is not added to the final score.
+- When a bool has `must`/`filter`, `should` is optional by default; use `minimum_should_match` when matching is mandatory.
+- The node query cache does not cache every filter and is not the same as the shard request cache.
+- `post_filter` affects hits after aggregations; understand this clearly when designing facets and access controls.
+- Sorting by a field overrides relevance order; include `_score` in `sort` if relevance should take precedence first.
+- A tenant filter in a query does not replace authorization; the backend must derive data scope from an authenticated identity.
 
-Trong ứng dụng Elasticsearch Java/Spring Data, hãy tách rõ **điều kiện lọc**, **tín hiệu xếp hạng** và **quyền truy cập**. Khi ba nhóm này được mô hình hóa đúng, Query DSL dễ đọc hơn, score có ý nghĩa hơn và hành vi tìm kiếm dễ kiểm thử, vận hành hơn.
+In Java/Spring Data Elasticsearch applications, cleanly separate **filtering conditions**, **ranking signals**, and **access permissions**. When these three groups are modeled accurately, Query DSL becomes easier to read, scores become more meaningful, and search behavior becomes easier to test and operate.

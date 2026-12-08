@@ -1,27 +1,27 @@
-# Hiện thực đầy đủ các ConcreteProduct và ConcreteFactory của họ mới
+# Fully Implementing the ConcreteProducts and ConcreteFactory of a New Family
 
-Trong module `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` — **Học về abstract factory trong design pattern** — việc **thêm một họ sản phẩm (product family)** là tình huống mở rộng quan trọng của mẫu **Abstract Factory**. Khi ứng dụng đã có các loại sản phẩm và một hợp đồng factory chung, ta có thể bổ sung một biến thể mới bằng cách hiện thực **đủ các ConcreteProduct** thuộc họ đó và **một ConcreteFactory** có khả năng tạo ra toàn bộ bộ sản phẩm.
+In the module `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` — **Learning about the abstract factory in design patterns** — **adding a product family** is a key extension scenario of the **Abstract Factory** pattern. Once an application already has product types and a shared factory contract, you can add a new variant by implementing **all ConcreteProducts** belonging to that family and **one ConcreteFactory** capable of creating the entire product suite.
 
-Bài học thuộc chương **Thêm họ sản phẩm**. Ta sẽ mở rộng ví dụ giao diện người dùng (GUI) đang hỗ trợ Windows và macOS để hỗ trợ thêm **Linux**, đồng thời giữ nguyên cách sử dụng sản phẩm của ứng dụng.
+This lesson belongs to the **Adding Product Families** chapter. We will extend a graphical user interface (GUI) example that already supports Windows and macOS to add **Linux**, while keeping how the application uses those products unchanged.
 
-## 1. Phân biệt họ sản phẩm với loại sản phẩm
+## 1. Distinguishing Product Families from Product Types
 
-Giả sử một màn hình cài đặt luôn cần hai loại thành phần:
+Suppose a settings screen always needs two types of components:
 
-- `Button` — nút “Lưu cài đặt”.
-- `Checkbox` — ô “Nhận thông báo”.
+- `Button` — the "Save settings" button.
+- `Checkbox` — the "Receive notifications" checkbox.
 
-**Loại sản phẩm** mô tả chức năng (nút, ô chọn); **họ sản phẩm** mô tả bộ hiện thực tương thích (Windows, macOS, Linux).
+**Product types** describe functionality (button, checkbox); **product families** describe compatible sets of implementations (Windows, macOS, Linux).
 
-| Loại sản phẩm | Họ Windows | Họ macOS | Họ Linux (mới) |
+| Product type | Windows family | macOS family | Linux family (new) |
 | --- | --- | --- | --- |
 | `Button` | `WindowsButton` | `MacButton` | **`LinuxButton`** |
 | `Checkbox` | `WindowsCheckbox` | `MacCheckbox` | **`LinuxCheckbox`** |
-| Factory tạo cả bộ | `WindowsFactory` | `MacFactory` | **`LinuxFactory`** |
+| Factory creating the suite | `WindowsFactory` | `MacFactory` | **`LinuxFactory`** |
 
-Một màn hình Linux phải nhận được **cả** `LinuxButton` **và** `LinuxCheckbox`. Nếu `LinuxFactory` tạo ra `LinuxButton` nhưng lại trả về `WindowsCheckbox`, chương trình có thể vẫn biên dịch, song đã phá vỡ mục tiêu nhất quán của Abstract Factory.
+A Linux screen must receive **both** `LinuxButton` **and** `LinuxCheckbox`. If `LinuxFactory` creates a `LinuxButton` but returns a `WindowsCheckbox`, the program may still compile, yet it breaks Abstract Factory's goal of consistency.
 
-Ở đây, các **abstract product** và **abstract factory** đã có hợp đồng ổn định:
+Here, the **abstract products** and **abstract factory** already have a stable contract:
 
 ```java
 interface Button {
@@ -38,15 +38,15 @@ interface GUIFactory {
 }
 ```
 
-Để thêm Linux, ta **không cần thêm phương thức vào** `GUIFactory`, cũng **không cần sửa** interface `Button` hoặc `Checkbox`. Thay vào đó, tạo các hiện thực Linux thỏa mãn chính những hợp đồng ấy.
+To add Linux, we **do not need to add methods to** `GUIFactory`, nor **modify** the `Button` or `Checkbox` interfaces. Instead, we create Linux implementations that satisfy those exact contracts.
 
-## 2. Các lớp phải bổ sung khi thêm một họ
+## 2. Classes to Add When Adding a Family
 
-Với hai loại sản phẩm, họ Linux cần ba lớp:
+With two product types, the Linux family requires three classes:
 
-1. **`LinuxButton implements Button`:** biết cách hiển thị và thực hiện hành vi của button theo quy ước Linux mà ứng dụng lựa chọn.
-2. **`LinuxCheckbox implements Checkbox`:** biết cách hiển thị và thực hiện hành vi của checkbox trong cùng họ Linux.
-3. **`LinuxFactory implements GUIFactory`:** tạo `LinuxButton` qua `createButton()` và `LinuxCheckbox` qua `createCheckbox()`.
+1. **`LinuxButton implements Button`:** knows how to render and perform button behavior according to the Linux conventions chosen by the application.
+2. **`LinuxCheckbox implements Checkbox`:** knows how to render and perform checkbox behavior within the same Linux family.
+3. **`LinuxFactory implements GUIFactory`:** creates `LinuxButton` via `createButton()` and `LinuxCheckbox` via `createCheckbox()`.
 
 ```mermaid
 classDiagram
@@ -83,20 +83,20 @@ classDiagram
     SettingsScreen --> GUIFactory : uses
 ```
 
-Sơ đồ chỉ khai triển cụ thể **họ Linux mới**; những lớp sản phẩm của Windows/macOS vẫn tồn tại và tiếp tục được các factory tương ứng tạo ra. `SettingsScreen` chỉ nhận một đối tượng kiểu `GUIFactory`.
+The diagram expands only the **new Linux family**; the Windows/macOS product classes still exist and continue to be created by their respective factories. `SettingsScreen` receives only an object of type `GUIFactory`.
 
-## 3. Mã Java minh họa đầy đủ và có thể chạy
+## 3. Complete Runnable Java Illustration
 
-Ví dụ sau mô phỏng việc render bằng chuỗi trên console. Các nhãn `[Windows]`, `[macOS]` và `[Linux]` giúp ta quan sát **họ được chọn**, chứ không phải widget native thật. Khi xây dựng GUI thực tế, những ConcreteProduct sẽ dùng thư viện hoặc adapter phù hợp.
+The following example simulates rendering using console strings. The labels `[Windows]`, `[macOS]`, and `[Linux]` let us observe **which family was selected**, rather than real native widgets. When building a real GUI, the ConcreteProducts use the appropriate toolkit or adapter.
 
-Lưu toàn bộ mã sau vào file `AddingLinuxFamilyDemo.java`:
+Save all the code below to a file named `AddingLinuxFamilyDemo.java`:
 
 ```java
 import java.util.Locale;
 
 public class AddingLinuxFamilyDemo {
 
-    // ===== 1. Các abstract product đã có =====
+    // ===== 1. Existing abstract products =====
     interface Button {
         String render(String label);
     }
@@ -105,13 +105,13 @@ public class AddingLinuxFamilyDemo {
         String render(String label, boolean checked);
     }
 
-    // ===== 2. Abstract factory: hợp đồng giữ nguyên =====
+    // ===== 2. Abstract factory: contract stays unchanged =====
     interface GUIFactory {
         Button createButton();
         Checkbox createCheckbox();
     }
 
-    // ===== 3. Họ Windows đã tồn tại =====
+    // ===== 3. Existing Windows family =====
     static final class WindowsButton implements Button {
         @Override
         public String render(String label) {
@@ -123,7 +123,7 @@ public class AddingLinuxFamilyDemo {
         @Override
         public String render(String label, boolean checked) {
             return "[Windows] Checkbox: " + label
-                    + (checked ? " (đã chọn)" : " (chưa chọn)");
+                    + (checked ? " (checked)" : " (unchecked)");
         }
     }
 
@@ -139,7 +139,7 @@ public class AddingLinuxFamilyDemo {
         }
     }
 
-    // ===== 4. Họ macOS đã tồn tại =====
+    // ===== 4. Existing macOS family =====
     static final class MacButton implements Button {
         @Override
         public String render(String label) {
@@ -151,7 +151,7 @@ public class AddingLinuxFamilyDemo {
         @Override
         public String render(String label, boolean checked) {
             return "[macOS] Checkbox: " + label
-                    + (checked ? " (đã chọn)" : " (chưa chọn)");
+                    + (checked ? " (checked)" : " (unchecked)");
         }
     }
 
@@ -167,7 +167,7 @@ public class AddingLinuxFamilyDemo {
         }
     }
 
-    // ===== 5. Họ Linux mới: ConcreteProduct thứ nhất =====
+    // ===== 5. New Linux family: first ConcreteProduct =====
     static final class LinuxButton implements Button {
         @Override
         public String render(String label) {
@@ -175,16 +175,16 @@ public class AddingLinuxFamilyDemo {
         }
     }
 
-    // ===== 6. Họ Linux mới: ConcreteProduct thứ hai =====
+    // ===== 6. New Linux family: second ConcreteProduct =====
     static final class LinuxCheckbox implements Checkbox {
         @Override
         public String render(String label, boolean checked) {
             return "[Linux] Checkbox: " + label
-                    + (checked ? " (đã chọn)" : " (chưa chọn)");
+                    + (checked ? " (checked)" : " (unchecked)");
         }
     }
 
-    // ===== 7. ConcreteFactory mới: cung cấp trọn họ Linux =====
+    // ===== 7. New ConcreteFactory: provides the complete Linux family =====
     static final class LinuxFactory implements GUIFactory {
         @Override
         public Button createButton() {
@@ -197,7 +197,7 @@ public class AddingLinuxFamilyDemo {
         }
     }
 
-    // ===== 8. Client không đổi khi có thêm họ Linux =====
+    // ===== 8. Client stays unchanged when the Linux family is added =====
     static final class SettingsScreen {
         private final GUIFactory factory;
 
@@ -209,13 +209,13 @@ public class AddingLinuxFamilyDemo {
             Button saveButton = factory.createButton();
             Checkbox notifications = factory.createCheckbox();
 
-            System.out.println(saveButton.render("Lưu cài đặt"));
+            System.out.println(saveButton.render("Save settings"));
             System.out.println(
-                    notifications.render("Nhận thông báo", true));
+                    notifications.render("Receive notifications", true));
         }
     }
 
-    // ===== 9. Chọn họ tại điểm khởi tạo ứng dụng =====
+    // ===== 9. Choose the family at the application startup point =====
     static GUIFactory selectFactory(String platform) {
         switch (platform.toLowerCase(Locale.ROOT)) {
             case "windows":
@@ -226,7 +226,7 @@ public class AddingLinuxFamilyDemo {
                 return new LinuxFactory();
             default:
                 throw new IllegalArgumentException(
-                        "Nền tảng không hỗ trợ: " + platform);
+                        "Unsupported platform: " + platform);
         }
     }
 
@@ -238,7 +238,7 @@ public class AddingLinuxFamilyDemo {
 }
 ```
 
-Biên dịch và chạy trong thư mục chứa file:
+Compile and run in the directory containing the file:
 
 ```bash
 javac -encoding UTF-8 AddingLinuxFamilyDemo.java
@@ -247,51 +247,51 @@ java AddingLinuxFamilyDemo mac
 java AddingLinuxFamilyDemo linux
 ```
 
-Khi không có đối số, chương trình chọn Windows:
+With no arguments, the program selects Windows:
 
 ```text
-[Windows] Button: Lưu cài đặt
-[Windows] Checkbox: Nhận thông báo (đã chọn)
+[Windows] Button: Save settings
+[Windows] Checkbox: Receive notifications (checked)
 ```
 
-Khi chọn `mac`:
+When selecting `mac`:
 
 ```text
-[macOS] Button: Lưu cài đặt
-[macOS] Checkbox: Nhận thông báo (đã chọn)
+[macOS] Button: Save settings
+[macOS] Checkbox: Receive notifications (checked)
 ```
 
-Khi chọn `linux`:
+When selecting `linux`:
 
 ```text
-[Linux] Button: Lưu cài đặt
-[Linux] Checkbox: Nhận thông báo (đã chọn)
+[Linux] Button: Save settings
+[Linux] Checkbox: Receive notifications (checked)
 ```
 
-Điểm cần quan sát là **`SettingsScreen.show()` không thay đổi** giữa ba lần chạy: nó tiếp tục gọi `factory.createButton()` và `factory.createCheckbox()`. Các dòng hiển thị thay đổi do **concrete factory** được truyền vào client khác nhau. Phương thức `selectFactory()` chỉ là nơi cấu hình/khởi tạo đối tượng của ví dụ; trong ứng dụng thật, việc chọn factory có thể do dependency injection, cấu hình hoặc điểm khởi động quyết định.
+The point to notice is that **`SettingsScreen.show()` does not change** across the three runs: it keeps calling `factory.createButton()` and `factory.createCheckbox()`. The output lines change because a different **concrete factory** is passed into the client. The `selectFactory()` method is only the configuration/instantiation point of the example; in a real application, factory selection may be decided by dependency injection, configuration, or the application entry point.
 
-## 4. Thực hiện việc mở rộng theo từng bước
+## 4. Carrying Out the Extension Step by Step
 
-### Bước 1 — Khóa danh sách loại sản phẩm phải hỗ trợ
+### Step 1 — Lock Down the List of Required Product Types
 
-Đọc **hợp đồng hiện tại** của abstract factory. Ví dụ `GUIFactory` có:
+Read the **current contract** of the abstract factory. For example, `GUIFactory` has:
 
-| Phương thức | Kiểu trả về | ConcreteProduct bắt buộc với họ Linux |
+| Method | Return type | Required ConcreteProduct for the Linux family |
 | --- | --- | --- |
 | `createButton()` | `Button` | `LinuxButton` |
 | `createCheckbox()` | `Checkbox` | `LinuxCheckbox` |
 
-Một họ mới được coi là **đầy đủ** trong ví dụ này khi có hiện thực tương thích cho **tất cả** các phương thức tạo sản phẩm. Nếu abstract factory sau này có thêm `createSlider()`, `LinuxFactory` cũng phải trả về một hiện thực `Slider` hợp lệ.
+A new family is considered **complete** in this example when it provides compatible implementations for **all** product-creation methods. If the abstract factory later adds `createSlider()`, `LinuxFactory` must also return a valid `Slider` implementation.
 
-### Bước 2 — Cài đặt ConcreteProduct theo cùng một hợp đồng
+### Step 2 — Implement the ConcreteProducts Against the Same Contract
 
-Mỗi ConcreteProduct của họ mới triển khai abstract product tương ứng. Ví dụ `LinuxButton implements Button`, còn `LinuxCheckbox implements Checkbox`. Chúng có thể dùng chung helper cho màu sắc, theme token hoặc logic tương tác, nhưng **API mà client thấy vẫn là `Button` và `Checkbox`**.
+Each ConcreteProduct of the new family implements its corresponding abstract product. For example, `LinuxButton implements Button`, and `LinuxCheckbox implements Checkbox`. They may share helpers for colors, theme tokens, or interaction logic, but **the API visible to the client remains `Button` and `Checkbox`**.
 
-Khi dùng toolkit UI thật, hãy xác định rõ “Linux” có nghĩa gì: widget GTK, Qt, web UI trên Linux hay một design system riêng. “Linux” không tự quy định một bộ component duy nhất. Ví dụ console ở đây cố ý chỉ minh họa cơ chế chọn họ.
+When using a real UI toolkit, clarify what "Linux" means: GTK widgets, Qt, web UI on Linux, or a custom design system. "Linux" does not automatically prescribe a single component set. The console example here intentionally demonstrates only the family-selection mechanism.
 
-### Bước 3 — Cài đặt ConcreteFactory cho toàn bộ loại sản phẩm
+### Step 3 — Implement the ConcreteFactory for All Product Types
 
-`LinuxFactory` phải triển khai đầy đủ `GUIFactory`:
+`LinuxFactory` must implement all of `GUIFactory`:
 
 ```java
 static final class LinuxFactory implements GUIFactory {
@@ -307,116 +307,116 @@ static final class LinuxFactory implements GUIFactory {
 }
 ```
 
-Nếu thiếu một phương thức bắt buộc, Java không cho phép khai báo `LinuxFactory` là một lớp cụ thể triển khai `GUIFactory` mà vẫn biên dịch thành công. Nhưng **trình biên dịch không bảo đảm sản phẩm cùng họ**: trả về `WindowsCheckbox` từ `createCheckbox()` vẫn hợp lệ về mặt kiểu dữ liệu vì nó cũng triển khai `Checkbox`. Do đó phải kiểm tra cả quy tắc kiến trúc, ngoài việc kiểm tra biên dịch.
+If a required method is missing, Java will not allow `LinuxFactory` to be declared as a concrete class implementing `GUIFactory` and compile successfully. However, **the compiler does not guarantee that products belong to the same family**: returning `WindowsCheckbox` from `createCheckbox()` is still type-valid because it also implements `Checkbox`. Therefore, architectural rules must be verified in addition to compilation checks.
 
-### Bước 4 — Đăng ký hoặc chọn factory ở nơi khởi tạo
+### Step 4 — Register or Select the Factory at Startup
 
-Một bước tích hợp thường bị bỏ sót là **làm cho họ mới có thể được chọn**. Trong ví dụ, ta bổ sung nhánh `linux` vào `selectFactory()`. Chỉ tại ranh giới này mới cần nhắc đến `LinuxFactory`; mã dựng màn hình vẫn dùng `GUIFactory`.
+An integration step that is often overlooked is **making the new family selectable**. In the example, we add the `linux` branch to `selectFactory()`. Only at this boundary does `LinuxFactory` need to be mentioned; screen-building code still uses `GUIFactory`.
 
-Không nên rải điều kiện `if (isLinux)` khắp các màn hình. Việc đó sẽ kéo logic chọn họ trở lại client và làm khó việc bổ sung biến thể tiếp theo.
+Do not scatter `if (isLinux)` conditions across screens. Doing so pulls family-selection logic back into the client and makes adding the next variant harder.
 
-### Bước 5 — Xác minh cả bộ sản phẩm và chức năng hiện có
+### Step 5 — Verify Both the Product Suite and Existing Functionality
 
-Khi thêm một họ, đừng chỉ kiểm tra button mới. Cần chứng minh **tất cả** sản phẩm Linux xuất hiện cùng nhau và các factory Windows/macOS vẫn hoạt động.
+When adding a family, do not check only the new button. You need to prove that **all** Linux products appear together and that the Windows/macOS factories still work.
 
-## 5. Kiểm thử đúng ý nghĩa “đầy đủ”
+## 5. Testing What "Complete" Actually Means
 
-Một kiểm thử cấp đơn vị đơn giản (với cấu trúc lớp lồng nhau của file ví dụ) có thể kiểm tra cả **kiểu concrete product** và **kết quả quan sát được**:
+A simple unit-level check (with the nested-class structure of the example file) can verify both the **concrete product types** and the **observable result**:
 
 ```java
-// Có thể đặt trong main để tự kiểm tra; không cần thư viện test.
+// Can be placed in main for self-checking; no test library required.
 GUIFactory linux = new LinuxFactory();
 
 if (!(linux.createButton() instanceof LinuxButton)) {
-    throw new AssertionError("LinuxFactory phải tạo LinuxButton");
+    throw new AssertionError("LinuxFactory must create LinuxButton");
 }
 if (!(linux.createCheckbox() instanceof LinuxCheckbox)) {
-    throw new AssertionError("LinuxFactory phải tạo LinuxCheckbox");
+    throw new AssertionError("LinuxFactory must create LinuxCheckbox");
 }
 if (!linux.createCheckbox()
-        .render("Nhận thông báo", true)
-        .contains("(đã chọn)")) {
-    throw new AssertionError("Checkbox phải thể hiện trạng thái được chọn");
+        .render("Receive notifications", true)
+        .contains("(checked)")) {
+    throw new AssertionError("Checkbox must reflect the checked state");
 }
 ```
 
-Trong hệ thống thực, nên viết kiểm thử phù hợp với framework dự án, đồng thời rà soát các trường hợp:
+In a real system, write tests suited to the project's framework while checking these cases:
 
-| Kiểm tra | Điều kiện đạt |
+| Check | Passing condition |
 | --- | --- |
-| Đủ loại sản phẩm | Factory Linux tạo được Button và Checkbox; không trả về `null` |
-| Đúng họ | Cả hai sản phẩm của `LinuxFactory` thuộc họ Linux |
-| Hợp đồng hoạt động | `render()` trả về nội dung phù hợp; trạng thái checked/unchecked đúng |
-| Client độc lập | `SettingsScreen` chạy khi truyền Windows, macOS hoặc Linux factory |
-| Không hồi quy | Lựa chọn Windows/macOS vẫn tạo đúng các sản phẩm cũ |
-| Bảo đảm giao diện thật | Nếu có GUI, kiểm tra bằng mắt/automation các trạng thái, khả năng truy cập và sự nhất quán |
+| All product types | The Linux factory creates both Button and Checkbox; neither returns `null` |
+| Correct family | Both products from `LinuxFactory` belong to the Linux family |
+| Working contract | `render()` returns appropriate content; checked/unchecked states are accurate |
+| Independent client | `SettingsScreen` runs when passed a Windows, macOS, or Linux factory |
+| No regression | Windows/macOS selections still produce the existing products |
+| Real UI assurance | If a GUI exists, verify states, accessibility, and consistency visually or via automation |
 
-Kiểm tra kiểu cụ thể như `instanceof LinuxButton` hữu ích trong một bài học để phát hiện trộn họ; ở phần lớn mã nghiệp vụ, client **không nên** dùng `instanceof` để xử lý UI. Đó là trách nhiệm kiểm thử, cấu hình và factory.
+Concrete type checks like `instanceof LinuxButton` are useful in a lesson to catch mixed families; in most business code, clients **should not** use `instanceof` to handle UI. That belongs to tests, configuration, and factories.
 
-## 6. Các lỗi dễ gặp khi thêm ConcreteFactory mới
+## 6. Common Pitfalls When Adding a New ConcreteFactory
 
-**Lỗi 1: Chỉ thêm một ConcreteProduct.** Có `LinuxButton` nhưng `LinuxFactory.createCheckbox()` chưa cài đặt hoặc trả về `null`. Giải pháp là đối chiếu toàn bộ các phương thức tạo trong abstract factory và hoàn thiện một bộ tương ứng.
+**Pitfall 1: Adding only one ConcreteProduct.** `LinuxButton` exists, but `LinuxFactory.createCheckbox()` is unimplemented or returns `null`. The fix is to check every creation method in the abstract factory and complete a matching suite.
 
-**Lỗi 2: Trả sản phẩm sai họ.**
+**Pitfall 2: Returning a product from the wrong family.**
 
 ```java
-// Sai về thiết kế dù có thể biên dịch:
+// Design mistake even though it compiles:
 public Checkbox createCheckbox() {
     return new WindowsCheckbox();
 }
 ```
 
-Hệ quả là màn hình Linux có checkbox thuộc Windows. Phát hiện bằng kiểm thử quy tắc họ và rà soát implementation của factory.
+The consequence is a Linux screen containing a Windows checkbox. Catch this via family-rule tests and reviewing the factory implementation.
 
-**Lỗi 3: Thay đổi abstract factory không cần thiết.** Khi chỉ thêm Linux, ta không cần thêm `createLinuxButton()` hoặc `createLinuxCheckbox()` vào `GUIFactory`. Các phương thức như vậy đưa tên họ cụ thể vào hợp đồng chung và làm mất khả năng hoán đổi.
+**Pitfall 3: Unnecessarily modifying the abstract factory.** When only adding Linux, you do not need to add `createLinuxButton()` or `createLinuxCheckbox()` to `GUIFactory`. Such methods bake concrete family names into the shared contract and destroy interchangeability.
 
-**Lỗi 4: Để client tạo trực tiếp ConcreteProduct.**
+**Pitfall 4: Letting the client instantiate ConcreteProducts directly.**
 
 ```java
-// Cần tránh trong mã client:
+// Avoid in client code:
 Button save = new LinuxButton();
 Checkbox notify = new LinuxCheckbox();
 
-// Nên lấy toàn bộ thành phần từ factory đã được cấu hình:
+// Obtain all components from the configured factory instead:
 Button saveViaFactory = factory.createButton();
 Checkbox notifyViaFactory = factory.createCheckbox();
 ```
 
-Việc tạo trực tiếp có thể phù hợp **bên trong factory** hoặc ở điểm cấu hình, nhưng khi đặt trong màn hình nghiệp vụ nó làm client phụ thuộc vào họ cụ thể và dễ dẫn đến trộn biến thể.
+Direct instantiation is appropriate **inside a factory** or at a configuration point, but placing it inside business screens couples the client to a concrete family and easily leads to mixed variants.
 
-**Lỗi 5: Không tích hợp họ mới vào cấu hình.** Các lớp Linux được viết đầy đủ nhưng không có cách chọn `LinuxFactory` nên tính năng không thể sử dụng. Cần cập nhật điểm khởi tạo, registry hoặc cấu hình ứng dụng tùy kiến trúc.
+**Pitfall 5: Failing to integrate the new family into configuration.** The Linux classes are fully written, yet there is no way to select `LinuxFactory`, making the feature unreachable. Update the startup point, registry, or application configuration depending on the architecture.
 
-**Lỗi 6: Giả định cùng interface nghĩa là cùng chất lượng.** Những sản phẩm Linux có thể cùng implements interface nhưng không đồng nhất về hành vi, style hoặc khả năng truy cập. Factory chịu trách nhiệm tạo đúng họ; chất lượng thực tế còn phụ thuộc vào hiện thực và kiểm thử.
+**Pitfall 6: Assuming the same interface guarantees the same quality.** Linux products can implement the same interfaces yet be inconsistent in behavior, styling, or accessibility. The factory is responsible for creating the right family; actual quality still depends on the implementations and testing.
 
-## 7. Vì sao cách mở rộng này là ưu thế của Abstract Factory?
+## 7. Why Is This Extension Style a Strength of Abstract Factory?
 
-Giả sử ứng dụng có `N` loại sản phẩm trong một họ. Việc thêm một họ mới thông thường đòi hỏi:
+Suppose an application has `N` product types in a family. Adding a new family normally requires:
 
-- Hiện thực **`N` ConcreteProduct** tương ứng (hoặc dùng lại hiện thực chung khi chúng thực sự phù hợp).
-- Thêm **một ConcreteFactory** triển khai đủ `N` phương thức tạo.
-- Thêm cấu hình/đăng ký để ứng dụng có thể chọn factory mới.
+- Implementing **`N` ConcreteProducts** correspondingly (or reusing shared implementations when they truly fit).
+- Adding **one ConcreteFactory** implementing all `N` creation methods.
+- Adding configuration/registration so the application can select the new factory.
 
-Các **abstract product** và **abstract factory** có thể giữ nguyên, miễn là hợp đồng đáp ứng được họ mới. Các client chỉ phụ thuộc vào interface cũng thường không cần sửa.
+The **abstract products** and **abstract factory** can remain untouched, provided the contract satisfies the new family. Clients that depend only on interfaces usually do not need to be modified either.
 
-So sánh với hướng ngược lại:
+Compare this with the opposite direction:
 
-| Kiểu thay đổi | Nơi chịu tác động chính |
+| Type of change | Primary areas affected |
 | --- | --- |
-| **Thêm họ** (Linux) | ConcreteProduct Linux, `LinuxFactory`, điểm lựa chọn/đăng ký |
-| **Thêm loại** (ví dụ Slider) | Interface `Slider` mới, phương thức `GUIFactory.createSlider()` mới, tất cả các concrete factory và sản phẩm tương ứng |
+| **Add a family** (Linux) | Linux ConcreteProducts, `LinuxFactory`, selection/registration point |
+| **Add a type** (e.g., Slider) | New `Slider` interface, new `GUIFactory.createSlider()` method, all concrete factories and corresponding products |
 
-Đây là lý do Abstract Factory phù hợp với hệ thống mà **bộ loại sản phẩm đã khá ổn định** nhưng cần **nhiều họ/biến thể tương thích**. Nó hỗ trợ mở rộng theo chiều họ, dù không loại bỏ mọi thay đổi ở điểm cấu hình và không tự thực thi quy tắc tương thích khi chạy.
+This is why Abstract Factory fits systems where the **set of product types is fairly stable** but **multiple compatible families/variants** are needed. It supports extension along the family dimension, though it does not eliminate changes at the configuration point or automatically enforce compatibility rules at runtime.
 
-## 8. Bài tập tự thực hành
+## 8. Practice Exercises
 
-**Bài tập 1 — Thêm họ Web.** Từ mẫu trên, tạo `WebButton`, `WebCheckbox` và `WebFactory`. Bổ sung `web` vào `selectFactory()`. Kiểm tra `SettingsScreen` chạy được với họ mới mà không sửa mã dựng màn hình.
+**Exercise 1 — Add a Web family.** Starting from the sample above, create `WebButton`, `WebCheckbox`, and `WebFactory`. Add `web` to `selectFactory()`. Verify that `SettingsScreen` runs with the new family without modifying the screen-building code.
 
-**Bài tập 2 — Rà soát bộ sản phẩm.** Cố tình sửa `LinuxFactory.createCheckbox()` để trả về `new WindowsCheckbox()`. Dự đoán kết quả biên dịch và đầu ra, sau đó áp dụng kiểm thử đúng họ để phát hiện sai sót.
+**Exercise 2 — Audit the product suite.** Intentionally change `LinuxFactory.createCheckbox()` to return `new WindowsCheckbox()`. Predict the compilation result and output, then apply the family-correctness check to detect the defect.
 
-**Bài tập 3 — Mở rộng hệ thống sẵn có.** Giả sử `GUIFactory` còn có `Slider createSlider()`. Hãy liệt kê chính xác những lớp mới bắt buộc đối với họ Linux và giải thích vì sao không được bỏ qua loại sản phẩm này.
+**Exercise 3 — Extend an existing system.** Suppose `GUIFactory` also has `Slider createSlider()`. List the exact new classes required for the Linux family and explain why this product type cannot be skipped.
 
-**Câu hỏi suy ngẫm:** Nếu ứng dụng có bảy loại thành phần và bốn họ sản phẩm, thêm họ thứ năm khác gì so với thêm loại sản phẩm thứ tám? Đánh giá số hiện thực cần bổ sung, những interface bị tác động và những nơi dùng sản phẩm phải sửa.
+**Reflection question:** If an application has seven component types and four product families, how does adding a fifth family differ from adding an eighth product type? Evaluate the number of implementations to add, the interfaces affected, and the product call sites that must change.
 
-## Kết luận
+## Conclusion
 
-Để **hiện thực đầy đủ các ConcreteProduct và ConcreteFactory của một họ mới**, trước hết hãy nhìn lại **mọi loại sản phẩm** do abstract factory công bố; tiếp theo tạo các ConcreteProduct cho họ mới, viết một ConcreteFactory trả về đúng các sản phẩm đó, rồi tích hợp factory ở điểm cấu hình và kiểm tra cả bộ. Ở ví dụ Linux, `LinuxButton`, `LinuxCheckbox` và `LinuxFactory` tạo thành một bộ hoàn chỉnh; `SettingsScreen` vẫn chỉ biết `Button`, `Checkbox` và `GUIFactory`. Đó là cách Abstract Factory giữ các biến thể được cô lập và các thành phần của một họ nhất quán với nhau.
+To **fully implement the ConcreteProducts and ConcreteFactory of a new family**, first review **every product type** declared by the abstract factory; next, create the ConcreteProducts for the new family, write a ConcreteFactory returning those exact products, integrate the factory at the configuration point, and test the entire suite. In the Linux example, `LinuxButton`, `LinuxCheckbox`, and `LinuxFactory` form a complete set; `SettingsScreen` still knows only `Button`, `Checkbox`, and `GUIFactory`. That is how Abstract Factory keeps variants isolated and components within a family consistent with one another.

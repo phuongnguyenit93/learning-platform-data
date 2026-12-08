@@ -1,73 +1,73 @@
-# Rate limiter, circuit breaker và timeout
+# Rate Limiters, Circuit Breakers, and Timeouts
 
-API cần bảo vệ cả hai phía của request: caller không được tiêu thụ tài nguyên vượt mức đã cấp, và một dependency chậm hoặc lỗi không được kéo sập toàn bộ service. Rate limiter kiểm soát tốc độ request hoặc operation; circuit breaker ngăn tiếp tục gọi một dependency đang gặp sự cố; timeout giới hạn thời gian chờ một operation. Ba cơ chế giải quyết các vấn đề khác nhau và cần phối hợp với authentication, authorization, quota, retry và observability.
+APIs must protect both sides of a request: callers must not consume resources beyond allocated limits, and a slow or failing dependency must not bring down the entire service. A rate limiter controls the rate of requests or operations; a circuit breaker stops calling an unhealthy dependency; a timeout bounds how long an operation waits. These three mechanisms solve distinct problems and must work alongside authentication, authorization, quotas, retries, and observability.
 
-Trong Spring API, có thể triển khai rate limiting ở API gateway hoặc service bằng bucket/token algorithm, Redis hoặc Resilience4j. Circuit breaker và timeout thường đặt quanh lời gọi dependency như payment provider, database proxy, identity provider hoặc service nội bộ. Cấu hình đúng giúp API trả lỗi có kiểm soát, giữ tài nguyên cho request khác và tránh retry storm.
+In Spring APIs, rate limiting can be enforced at the API gateway or inside the service using token/bucket algorithms, Redis, or Resilience4j. Circuit breakers and timeouts are typically wrapped around dependency calls such as payment providers, database proxies, identity providers, or internal services. Proper configuration helps APIs fail gracefully, preserve resources for other callers, and avoid retry storms.
 
-## 1. Phân biệt ba cơ chế
+## 1. Distinguishing the Three Mechanisms
 
-| Cơ chế | Bảo vệ điều gì? | Tác động khi ngưỡng bị chạm | Ví dụ |
+| Mechanism | What It Protects | Effect When Threshold Triggers | Example |
 |---|---|---|---|
-| Rate limiter | Lưu lượng theo caller, tenant, route hoặc dependency | Từ chối request mới hoặc trì hoãn trong thời gian giới hạn | 100 request/phút cho một API client |
-| Circuit breaker | Dependency đang có tỷ lệ lỗi hoặc phản hồi chậm cao | Tạm ngừng gọi dependency và chuyển sang trạng thái thử lại có kiểm soát | Payment provider timeout liên tục |
-| Timeout | Thời gian một operation được phép chờ | Hủy hoặc ngừng chờ kết quả sau deadline | Kết nối upstream tối đa 500 ms, tổng call tối đa 2 giây |
+| Rate limiter | Traffic per caller, tenant, route, or dependency | Rejects new requests or delays them for a bounded period | 100 requests/minute per API client |
+| Circuit breaker | Dependencies experiencing high error or slow-call rates | Temporarily halts calls to the dependency and transitions to controlled probing | Payment provider timing out repeatedly |
+| Timeout | Time an operation is allowed to wait | Cancels or stops waiting for the result after a deadline | Upstream connect max 500 ms, total call max 2 seconds |
 
-Rate limiter không phát hiện dependency lỗi. Circuit breaker không giới hạn số request mà một user có thể gửi vào API. Timeout không ngăn một caller gửi hàng nghìn request đồng thời. Một hệ thống thường cần cả ba.
+Rate limiters do not detect failing dependencies. Circuit breakers do not cap how many requests a single user can send to the API. Timeouts do not stop a caller from sending thousands of concurrent requests. Most systems require all three.
 
-### 1.1. Rate limit inbound và outbound
+### 1.1. Inbound and Outbound Rate Limits
 
-Rate limit inbound bảo vệ API khỏi caller gửi quá nhiều request. Rate limit outbound bảo vệ quota của dependency hoặc nhà cung cấp bên ngoài. Hai lớp có thể cùng tồn tại:
+Inbound rate limits protect the API from callers sending too many requests. Outbound rate limits protect dependency or external-provider quotas. Both layers can coexist:
 
-- Inbound: mỗi user, client hoặc tenant được gọi `GET /orders` tối đa một số lần trong một cửa sổ.
-- Outbound: toàn bộ service chỉ gọi payment provider theo quota của hợp đồng.
-- Concurrency limit: giới hạn số operation đang chạy đồng thời, tránh cạn thread/connection pool.
+- Inbound: each user, client, or tenant can call `GET /orders` up to N times per window.
+- Outbound: the service as a whole calls the payment provider within contractual quotas.
+- Concurrency limit: caps simultaneously executing operations to prevent thread/connection pool exhaustion.
 
-Không dùng một bucket duy nhất cho cả ba mục đích. Quota theo caller và quota của provider có phạm vi, key và cách phản hồi khác nhau.
+Do not use a single bucket for all three purposes. Caller quotas and provider quotas have different scopes, keys, and failure responses.
 
-## 2. Rate limiting trong API
+## 2. Rate Limiting in APIs
 
-Rate limiting đặt giới hạn số request hoặc operation trong một khoảng thời gian. Mục tiêu có thể là chống brute force, bảo vệ endpoint tốn tài nguyên, chia sẻ công bằng giữa tenant hoặc tuân thủ quota của upstream.
+Rate limiting caps the number of requests or operations within a time interval. Goals include preventing brute-force attacks, protecting expensive endpoints, sharing capacity fairly across tenants, and honoring upstream quotas.
 
-Các endpoint nên có policy riêng theo chi phí và rủi ro:
+Endpoints should have policies tailored to their cost and risk:
 
-| Nhóm endpoint | Dimension nên cân nhắc | Lý do |
+| Endpoint Group | Dimensions to Consider | Reason |
 |---|---|---|
-| Login, OTP, password reset | Account reference, IP, device/client | Chống credential stuffing và abuse OTP |
-| API đọc thông thường | Principal, API client, tenant | Chia sẻ công bằng và tránh scraping |
-| Search/report/export | Principal, tenant, route, concurrency | Query có chi phí CPU/DB lớn |
-| Payment/refund | Client, tenant, operation và business quota | Bảo vệ tài chính và giới hạn downstream |
-| Webhook ingestion | Producer identity, tenant, event type | Chống flood và giới hạn hàng đợi |
-| Admin/security operation | Principal, action, target | Giảm rủi ro thử sai hoặc lạm dụng quyền cao |
+| Login, OTP, password reset | Account reference, IP, device/client | Mitigate credential stuffing and OTP abuse |
+| Standard read APIs | Principal, API client, tenant | Fair sharing and anti-scraping |
+| Search/report/export | Principal, tenant, route, concurrency | High CPU/DB query costs |
+| Payment/refund | Client, tenant, operation, and business quota | Financial protection and downstream limits |
+| Webhook ingestion | Producer identity, tenant, event type | Flood prevention and queue bounds |
+| Admin/security operations | Principal, action, target | Reduce brute-force or privilege abuse risk |
 
-Rate limit là lớp bảo vệ tài nguyên. Caller vẫn phải qua authentication và authorization trước khi thực hiện nghiệp vụ. Không coi việc một request còn quota là bằng chứng caller được phép truy cập resource.
+Rate limiting is a resource-protection control. Callers must still pass authentication and authorization before executing business logic. Never treat remaining quota as proof that a caller is authorized to access a resource.
 
-## 3. Chọn thuật toán rate limit
+## 3. Choosing a Rate-Limiting Algorithm
 
-| Thuật toán | Cách hoạt động | Ưu điểm | Hạn chế |
+| Algorithm | How It Works | Pros | Cons |
 |---|---|---|---|
-| Fixed window counter | Đếm request trong từng cửa sổ cố định | Đơn giản, ít trạng thái | Có thể burst ở ranh giới hai cửa sổ liên tiếp |
-| Sliding log | Lưu timestamp từng request trong cửa sổ trượt | Chính xác theo cửa sổ | Tốn bộ nhớ và thao tác lưu trữ |
-| Sliding window counter | Kết hợp counter cửa sổ hiện tại và trước đó | Xấp xỉ mượt hơn fixed window | Cần tính trọng số và xử lý đồng thời đúng |
-| Token bucket | Token được nạp đều; mỗi request tiêu thụ token | Cho phép burst có giới hạn, dễ mô hình hóa quota | Cần lưu trạng thái bucket và cập nhật atomic |
-| Leaky bucket | Request được xử lý theo tốc độ đều hoặc hàng đợi giới hạn | Làm phẳng burst | Có thể tăng latency; cần giới hạn queue |
+| Fixed window counter | Counts requests per fixed time window | Simple, minimal state | Allows bursts across adjacent window boundaries |
+| Sliding log | Stores timestamps of every request in a sliding window | Accurate over the window | Higher memory and storage operations |
+| Sliding window counter | Combines counters from current and previous windows | Smoother approximation than fixed window | Requires weighted calculation and safe concurrency |
+| Token bucket | Refills tokens steadily; each request consumes a token | Allows bounded bursts, models quotas well | Requires bucket state and atomic updates |
+| Leaky bucket | Processes requests at a steady rate or bounded queue | Smooths out bursts | Can add latency; requires queue caps |
 
-Token bucket thường phù hợp với API cần cho phép burst ngắn nhưng giới hạn tốc độ trung bình. Ví dụ bucket có capacity 60 token và refill 1 token/giây cho phép tối đa 60 request burst, sau đó trung bình khoảng 60 request/phút.
+Token bucket typically fits APIs that allow short bursts while capping average throughput. For example, a bucket with capacity 60 tokens refilling at 1 token/second permits bursts up to 60 requests and roughly 60 requests/minute on average.
 
-### 3.1. Fixed window có thể tạo burst ở ranh giới
+### 3.1. Fixed Windows Can Burst at Boundaries
 
-Giả sử giới hạn 100 request mỗi phút. Caller gửi 100 request vào 12:00:59 và thêm 100 request vào 12:01:00. Cả hai nhóm có thể được chấp nhận dù chỉ cách nhau một giây. Nếu endpoint tốn tài nguyên, đây có thể là burst quá lớn.
+Suppose the limit is 100 requests per minute. A caller sends 100 requests at 12:00:59 and another 100 at 12:01:00. Both batches may be accepted despite arriving one second apart. On expensive endpoints, this spike can overwhelm capacity.
 
-Sliding window hoặc token bucket giảm vấn đề này. Chọn thuật toán theo mục tiêu thực tế, không chỉ theo độ đơn giản của cấu hình.
+Sliding windows or token buckets mitigate this issue. Choose the algorithm based on actual traffic risks rather than configuration simplicity alone.
 
-### 3.2. Cập nhật bucket phải atomic
+### 3.2. Bucket Updates Must Be Atomic
 
-Nếu nhiều request cùng đọc counter, cùng thấy còn quota rồi cùng tăng, tổng số request có thể vượt giới hạn. Trong môi trường nhiều thread hoặc nhiều instance, thao tác kiểm tra và tiêu thụ token cần atomic.
+If concurrent requests read a counter, see remaining quota, and increment independently, total requests can exceed the limit. Across multiple threads or instances, checking and consuming tokens must be atomic.
 
-Với Redis, có thể dùng Lua script hoặc primitive atomic phù hợp để đọc, refill và cập nhật bucket trong một thao tác. Không triển khai bằng chuỗi lệnh `GET`, tính toán ở Java rồi `SET` riêng nếu nhiều instance cùng dùng key.
+With Redis, use Lua scripts or appropriate atomic primitives to read, refill, and update the bucket in one operation. Never implement it as separate `GET`, Java calculation, and `SET` commands when multiple instances share keys.
 
-## 4. Chọn rate-limit key an toàn
+## 4. Choosing Safe Rate-Limit Keys
 
-Rate limiter chỉ công bằng và khó bị bypass khi key phản ánh đúng principal hoặc phạm vi quota. Một policy có thể kết hợp nhiều dimension:
+Rate limiters are fair and bypass-resistant only when keys reflect the true principal or quota scope. A policy can combine dimensions:
 
 ```text
 rl:{environment}:{route}:{principal-ref}
@@ -75,27 +75,27 @@ rl:{environment}:{route}:{tenant-ref}
 rl:{environment}:{provider}:{operation}
 ```
 
-Các nguyên tắc:
+Guidelines:
 
-- Ưu tiên user/client identity đã xác thực cho quota theo caller.
-- Dùng tenant context đã xác minh, không dùng `tenantId` tùy ý từ body.
-- Chỉ tin `X-Forwarded-For` từ trusted proxy; không lấy IP đầu tiên do client tự gửi.
-- Với API key, dùng reference/hash có khóa riêng thay vì lưu raw key trong Redis key hoặc log.
-- Tránh chỉ rate limit theo IP vì NAT có thể gom nhiều user và attacker có thể phân tán IP.
-- Dùng route template thay vì raw URL có ID để tránh tạo vô số bucket.
-- Kết hợp limit theo principal và limit toàn hệ thống cho endpoint có chi phí cao.
+- Prefer authenticated user/client identities for per-caller quotas.
+- Use verified tenant context, never an arbitrary `tenantId` from the request body.
+- Trust `X-Forwarded-For` only from trusted proxies; never trust the first client-supplied IP.
+- For API keys, use a keyed reference/hash rather than storing raw keys in Redis keys or logs.
+- Avoid rate limiting solely by IP, because NAT aggregates legitimate users and attackers distribute across IPs.
+- Use route templates instead of raw URLs with IDs to avoid creating unbounded buckets.
+- Combine per-principal limits with global system limits on expensive endpoints.
 
-Nếu caller chưa xác thực, có thể dùng IP hoặc fingerprint ở edge để giảm abuse trước authentication. Sau khi xác thực, áp dụng quota theo principal/client/tenant. Không dùng header identity do client tự khai báo làm key.
+For unauthenticated callers, edge IP or fingerprint limits can reduce pre-auth abuse. Once authenticated, enforce principal/client/tenant quotas. Never key off self-asserted client identity headers.
 
-### 4.1. Tránh key collision và cardinality không giới hạn
+### 4.1. Avoiding Key Collisions and Unbounded Cardinality
 
-Namespace key cần chứa môi trường, service, route class và dimension phù hợp. Không nối trực tiếp raw input không giới hạn vào key. Chuẩn hóa và giới hạn độ dài; dùng HMAC hoặc hash có khóa cho định danh cần pseudonymize.
+Namespace keys with environment, service, route class, and relevant dimensions. Never concatenate unbounded raw input into keys. Normalize and bound lengths; use HMAC or keyed hashes for identifiers that require pseudonymization.
 
-Không tạo bucket riêng cho từng path chứa resource ID nếu policy thực tế là theo route. Điều đó khiến attacker tạo vô số key và làm tăng bộ nhớ Redis.
+Never create separate buckets per path containing resource IDs if the policy is logically per-route. Attackers can exploit that to create millions of keys and exhaust Redis memory.
 
-## 5. Phản hồi khi vượt rate limit
+## 5. Responding When Rate Limits Are Exceeded
 
-HTTP `429 Too Many Requests` phù hợp khi caller vượt giới hạn. Có thể trả `Retry-After` để client biết khi nào nên thử lại:
+HTTP `429 Too Many Requests` is appropriate when callers exceed quotas. Include `Retry-After` so clients know when to retry:
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -112,15 +112,15 @@ Cache-Control: no-store
 }
 ```
 
-Không trả quota key nội bộ, API key, user ID của người khác hoặc chi tiết policy nhạy cảm. `Retry-After` nên phản ánh thời gian có thể thử lại theo thuật toán; client cần áp dụng backoff và jitter thay vì retry liên tục.
+Never return internal quota keys, API keys, other users' IDs, or sensitive policy details. `Retry-After` should reflect when retries can succeed per the algorithm; clients should apply backoff and jitter rather than hammering continuously.
 
-Rate limit từ dependency có thể cần response khác. Nếu service của bạn bị từ chối bởi quota của upstream, caller không nhất thiết đã vượt quota riêng của họ; thường đó là dependency/service availability issue và có thể trả `503` theo API contract.
+Rate limits from upstream dependencies may require a different response. If your service hits an upstream provider quota, the caller did not necessarily exceed their own quota; usually this is a dependency/service availability issue and may map to `503` per API contract.
 
-## 6. Rate limiter với Resilience4j trong Spring Boot
+## 6. Rate Limiters with Resilience4j in Spring Boot
 
-Resilience4j cung cấp RateLimiter cho giới hạn trong JVM. Spring Boot integration hỗ trợ annotation và configuration. Thêm starter tương thích với phiên bản Spring Boot đang dùng, thường là `resilience4j-spring-boot3` cho Spring Boot 3, cùng Actuator/Micrometer nếu cần metrics.
+Resilience4j provides an in-JVM `RateLimiter`. Its Spring Boot integration supports annotations and configuration. Add the starter matching your Spring Boot version—typically `resilience4j-spring-boot3` for Spring Boot 3—along with Actuator/Micrometer if metrics are needed.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```yaml
 resilience4j:
@@ -133,14 +133,14 @@ resilience4j:
         registerHealthIndicator: true
 ```
 
-Ý nghĩa:
+Settings:
 
-- `limitForPeriod`: số permission/request được cấp trong một chu kỳ.
-- `limitRefreshPeriod`: chu kỳ làm mới quota.
-- `timeoutDuration`: thời gian chờ permission; `0` nghĩa là từ chối ngay nếu không có permission.
-- `registerHealthIndicator`: đăng ký health indicator nếu ứng dụng có cấu hình Actuator tương ứng.
+- `limitForPeriod`: permits granted per refresh period.
+- `limitRefreshPeriod`: quota refresh interval.
+- `timeoutDuration`: wait time for a permit; `0` fails immediately when exhausted.
+- `registerHealthIndicator`: registers a health indicator when Actuator is configured accordingly.
 
-Ví dụ service:
+Service example:
 
 ```java
 @Service
@@ -160,30 +160,30 @@ public class CatalogService {
 }
 ```
 
-`RequestNotPermitted` là exception của Resilience4j RateLimiter. Controller advice có thể ánh xạ `ApiRateLimitException` sang `429` và `Retry-After`. Không trả stack trace hoặc chi tiết limiter cho caller.
+`RequestNotPermitted` is Resilience4j's `RateLimiter` exception. Controller advice can map `ApiRateLimitException` to `429` and `Retry-After`. Never expose stack traces or internal limiter details to callers.
 
-### 6.1. Giới hạn của rate limiter local
+### 6.1. Limitations of Local Rate Limiters
 
-RateLimiter trong JVM thường có trạng thái riêng ở mỗi instance. Nếu chạy 5 pod và mỗi pod cho phép 20 request/giây, tổng quota có thể gần 100 request/giây nếu load balancer phân phối đều. Đây không phải quota toàn hệ thống.
+An in-JVM `RateLimiter` tracks state separately per instance. Across 5 pods each allowing 20 requests/second, total capacity reaches roughly 100 requests/second under even load balancing. That is not a cluster-wide quota.
 
-Sử dụng local limiter khi cần bảo vệ từng instance hoặc làm lớp bảo vệ nhanh. Dùng gateway, Redis hoặc rate-limit service phân tán khi quota phải được chia sẻ giữa nhiều instance. Có thể kết hợp:
+Use local limiters to protect individual instances or as a fast defensive layer. Use gateways, Redis, or a distributed rate-limiting service when quotas must be shared across instances. Layers can be combined:
 
-- Edge limit theo IP và kết nối.
-- Gateway/distributed limit theo API client hoặc tenant.
-- Local limiter để bảo vệ CPU/thread pool của từng instance.
-- Dependency limiter theo quota nhà cung cấp.
+- Edge limits by IP and connection.
+- Gateway/distributed limits by API client or tenant.
+- Local limiters protecting per-instance CPU/thread pools.
+- Dependency limiters matching provider quotas.
 
-Không giả định annotation `@RateLimiter` tự tạo quota phân tán. Cần hiểu nơi lưu trạng thái và cách scale của implementation đang dùng.
+Never assume `@RateLimiter` creates a distributed quota automatically. Understand where state lives and how your implementation scales.
 
-### 6.2. Phạm vi của annotation và Spring proxy
+### 6.2. Annotation Scope and Spring Proxies
 
-Một instance `catalogRead` trong Resilience4j áp dụng quota chung cho các lời gọi đi qua instance đó trong một JVM. Annotation không tự tạo bucket riêng theo user, API key hoặc tenant. Nếu cần quota per-principal/per-tenant, phải lấy identity đã xác minh ở gateway/filter/service boundary và dùng limiter có key theo dimension đó, thường là gateway hoặc Redis-backed implementation có thao tác atomic.
+A single `catalogRead` instance in Resilience4j enforces one shared quota across all calls passing through that instance in one JVM. Annotations do not automatically partition buckets per user, API key, or tenant. If per-principal/per-tenant quotas are needed, extract the verified identity at the gateway/filter/service boundary and use a keyed limiter—typically gateway-level or Redis-backed with atomic operations.
 
-Ngoài ra, annotation Spring dựa trên proxy/AOP. Một method trong cùng bean tự gọi method có `@RateLimiter`, `@CircuitBreaker` hoặc `@TimeLimiter` có thể bỏ qua proxy nên aspect không chạy. Đặt operation được bảo vệ trong bean riêng hoặc gọi qua Spring proxy theo pattern được framework hỗ trợ; viết integration test để xác nhận annotation thực sự được áp dụng.
+Additionally, Spring annotations rely on proxies/AOP. A method in the same bean calling another method annotated with `@RateLimiter`, `@CircuitBreaker`, or `@TimeLimiter` can bypass the proxy so the aspect never runs. Place protected operations in separate beans or invoke via Spring proxies per framework patterns, and write integration tests to verify annotations actually execute.
 
-## 7. Circuit breaker và các trạng thái
+## 7. Circuit Breakers and Their States
 
-Circuit breaker theo dõi kết quả gọi dependency và tạm dừng lời gọi khi failure rate hoặc slow-call rate vượt ngưỡng. Resilience4j có ba trạng thái chính:
+A circuit breaker tracks dependency call outcomes and pauses calls when failure rates or slow-call rates exceed thresholds. Resilience4j uses three primary states:
 
 ```mermaid
 stateDiagram-v2
@@ -194,13 +194,13 @@ stateDiagram-v2
     HALF_OPEN --> OPEN: Probe calls fail
 ```
 
-- **CLOSED:** request được gọi tới dependency; breaker ghi nhận success, failure và slow call.
-- **OPEN:** request bị từ chối nhanh bằng `CallNotPermittedException`; không tạo thêm tải lên dependency.
-- **HALF_OPEN:** chỉ cho phép số lượng probe giới hạn để kiểm tra dependency đã phục hồi chưa.
+- **CLOSED:** requests flow to the dependency; the breaker records successes, failures, and slow calls.
+- **OPEN:** requests fail fast with `CallNotPermittedException`, avoiding further load on the dependency.
+- **HALF_OPEN:** only a limited number of probe calls are allowed to test whether the dependency has recovered.
 
-Circuit breaker không tự sửa dependency và không hủy request đang chạy. Timeout vẫn cần thiết để một call đang treo kết thúc trong thời gian có giới hạn.
+A circuit breaker neither fixes the dependency nor cancels in-flight requests. Timeouts remain essential so hung calls finish within bounded time.
 
-### 7.1. Cấu hình CircuitBreaker với Resilience4j
+### 7.1. Configuring CircuitBreaker with Resilience4j
 
 ```yaml
 resilience4j:
@@ -218,35 +218,35 @@ resilience4j:
         automaticTransitionFromOpenToHalfOpenEnabled: true
 ```
 
-Các giá trị trên chỉ là ví dụ ban đầu, không phải ngưỡng phù hợp cho mọi dịch vụ. Cần đo latency, lưu lượng và SLO thực tế trước khi chọn cửa sổ, số call tối thiểu và threshold.
+These values are only starting illustrations, not universal thresholds. Measure real latency, traffic volume, and SLOs before choosing window sizes, minimum call counts, and thresholds.
 
-Các tham số quan trọng:
+Key parameters:
 
-- `slidingWindowType`: cửa sổ theo số call hoặc thời gian.
-- `slidingWindowSize`: số call hoặc số giây trong cửa sổ.
-- `minimumNumberOfCalls`: số call tối thiểu trước khi đánh giá failure rate.
-- `failureRateThreshold`: tỷ lệ lỗi để mở circuit.
-- `slowCallRateThreshold` và `slowCallDurationThreshold`: ngưỡng tỷ lệ call chậm.
-- `waitDurationInOpenState`: thời gian giữ OPEN trước khi cho probe.
-- `permittedNumberOfCallsInHalfOpenState`: số probe được phép.
+- `slidingWindowType`: count-based or time-based window.
+- `slidingWindowSize`: number of calls or seconds in the window.
+- `minimumNumberOfCalls`: minimum calls before failure rate is evaluated.
+- `failureRateThreshold`: percentage of failures that opens the circuit.
+- `slowCallRateThreshold` and `slowCallDurationThreshold`: slow-call percentage and duration thresholds.
+- `waitDurationInOpenState`: duration to stay OPEN before allowing probes.
+- `permittedNumberOfCallsInHalfOpenState`: number of probe calls permitted.
 
-Nếu `minimumNumberOfCalls` quá thấp, một vài lỗi đầu tiên có thể mở circuit quá sớm. Nếu quá cao, breaker phản ứng chậm khi traffic thấp. Hãy chọn theo lưu lượng và hậu quả khi dependency lỗi.
+If `minimumNumberOfCalls` is too low, a handful of early errors can trip the circuit prematurely. If too high, the breaker reacts slowly under low traffic. Tune based on traffic volume and dependency failure impact.
 
-### 7.2. Chọn exception được tính là failure
+### 7.2. Choosing Which Exceptions Count as Failures
 
-Không phải mọi lỗi đều phản ánh dependency không khỏe. Ví dụ:
+Not every error reflects an unhealthy dependency. For example:
 
-- `400` do caller gửi sai payload thường không nên tính là dependency failure.
-- `401` hoặc `403` từ upstream có thể là lỗi credential/configuration; cần theo dõi riêng và quyết định có tính vào breaker hay không.
-- `429` từ upstream thường biểu thị quota bị chạm; có thể cần limiter/backoff riêng.
-- `5xx`, connection error và timeout thường là failure phù hợp.
-- Business rejection có thể là kết quả hợp lệ, không phải lỗi availability.
+- `400` caused by malformed caller payloads should usually not count as a dependency failure.
+- `401` or `403` from upstream may indicate credential/configuration issues; monitor separately and decide intentionally whether to trip the breaker.
+- `429` from upstream signals quota exhaustion; it may need separate limiting/backoff.
+- `5xx`, connection errors, and timeouts are typically valid failures.
+- Business rejections may be legitimate outcomes rather than availability failures.
 
-Resilience4j cho phép cấu hình exception được ignore hoặc record. Hãy xác định rõ classification; nếu mọi exception đều được tính là failure, dữ liệu đầu vào sai có thể làm breaker mở và chặn request hợp lệ.
+Resilience4j lets you configure ignored vs. recorded exceptions. Define this classification explicitly; if every exception counts as a failure, bad client input can trip the circuit and block valid traffic.
 
-## 8. Circuit breaker trong Spring service
+## 8. Circuit Breakers in Spring Services
 
-Ví dụ dùng annotation:
+Annotation usage example:
 
 ```java
 @Service
@@ -274,50 +274,50 @@ public class PaymentGateway {
 }
 ```
 
-Fallback ở ví dụ không giả lập thanh toán thành công. Với payment, trả “thành công” khi upstream chưa xác nhận có thể tạo sai lệch tài chính. Hãy trả lỗi tạm thời, đưa operation vào trạng thái pending có kiểm soát hoặc dùng reconciliation/idempotency phù hợp.
+The fallback in this example never fakes a successful payment. For payments, returning "success" without upstream confirmation causes financial discrepancies. Return a temporary error, move the operation into a controlled pending state, or apply reconciliation/idempotency.
 
-Fallback method của Resilience4j cần tương thích tham số phương thức gốc và exception ở cuối. Trong ứng dụng thực tế, nên phân loại exception cụ thể và không che mất nguyên nhân cần alert. Không bắt `Throwable` rồi trả dữ liệu mặc định cho mọi lỗi mà không phân tích.
+Resilience4j fallback methods must match the original method's parameters plus the trailing exception parameter. In real applications, classify specific exceptions and avoid hiding root causes that require alerts. Never catch `Throwable` and return default data for every failure without analysis.
 
-## 9. Timeout theo từng lớp
+## 9. Layered Timeouts
 
-Timeout giới hạn thời gian chờ, nhưng một HTTP call có nhiều giai đoạn:
+Timeouts cap waiting duration, yet a single HTTP call spans multiple phases:
 
-1. Lấy connection từ pool.
+1. Acquiring a connection from the pool.
 2. DNS lookup.
 3. TCP connect.
 4. TLS handshake.
-5. Gửi request.
-6. Chờ response header và body.
-7. Parse response và xử lý trong service.
+5. Sending the request.
+6. Waiting for response headers and body.
+7. Parsing the response and processing in the service.
 
-Một timeout tổng không thay thế các timeout theo giai đoạn. Nếu chỉ đặt read timeout nhưng connection pool bị cạn, request vẫn có thể chờ lâu trước khi gửi.
+One overall timeout does not replace per-phase timeouts. If you only set a read timeout while the connection pool is exhausted, requests can still stall waiting before sending.
 
-### 9.1. Thiết kế timeout budget
+### 9.1. Designing a Timeout Budget
 
-Timeout cần nằm trong ngân sách latency của toàn request. Ví dụ minh họa:
+Timeouts must fit within the end-to-end latency budget of the request. Illustrative example:
 
-| Lớp | Budget |
+| Layer | Budget |
 |---|---:|
-| Kết nối tới upstream | 500 ms |
-| Chờ response upstream | 1.5 s |
-| Tổng operation dependency | 2.0 s |
-| Xử lý API và serialize | 2.5 s |
+| Connect to upstream | 500 ms |
+| Wait for upstream response | 1.5 s |
+| Total dependency operation | 2.0 s |
+| API processing and serialization | 2.5 s |
 | Gateway timeout | 3.0 s |
 | Client timeout | 3.5 s |
 
-Các con số chỉ để minh họa thứ tự budget. Tổng thời gian thực tế cần tính cả queueing, authentication, database, retry và response serialization. Timeout của dependency nên ngắn hơn deadline tổng của API để service còn thời gian trả response có kiểm soát.
+These numbers illustrate budget ordering only. Real totals must account for queueing, authentication, database work, retries, and response serialization. Dependency timeouts should be shorter than the API's overall deadline so the service still has time to return a controlled response.
 
-Không đặt timeout ở mọi tầng bằng cùng một con số. Nếu gateway ngắt kết nối trước backend, backend có thể tiếp tục xử lý và tạo side effect dù caller đã nhận timeout. Cần truyền deadline/cancellation nếu framework hỗ trợ và thiết kế operation có idempotency.
+Never set the exact same timeout across every layer. If the gateway disconnects before the backend finishes, the backend may keep executing and produce side effects even though the caller saw a timeout. Propagate deadlines/cancellation where supported and design operations for idempotency.
 
-### 9.2. Phân biệt timeout và cancellation
+### 9.2. Distinguishing Timeout from Cancellation
 
-Timeout có thể chỉ ngừng chờ ở caller; nó không đảm bảo công việc ở thread hoặc upstream đã dừng. Một blocking JDBC call hoặc thư viện bỏ qua interrupt có thể tiếp tục chạy sau khi request đã timeout.
+A timeout may only stop the caller from waiting; it does not guarantee that thread work or upstream processing has stopped. Blocking JDBC calls or libraries ignoring interrupts can keep running after the request times out.
 
-Kiểm tra cancellation propagation, connection release và cleanup. Với operation ghi dữ liệu, timeout ở client không chứng minh transaction đã rollback; kết quả có thể chưa rõ. Dùng idempotency key, operation status hoặc reconciliation để client truy vấn kết quả an toàn.
+Verify cancellation propagation, connection release, and cleanup. For write operations, a client timeout does not prove the transaction rolled back; the outcome may be ambiguous. Use idempotency keys, operation status checks, or reconciliation so clients can query results safely.
 
-## 10. Timeout với WebClient/Reactor Netty
+## 10. Timeouts with WebClient/Reactor Netty
 
-Với WebClient, có thể cấu hình connect timeout và response timeout ở Reactor Netty, đồng thời dùng Reactor `timeout()` để giới hạn tổng thời gian của publisher.
+With `WebClient`, configure connect and response timeouts on Reactor Netty alongside Reactor's `timeout()` to bound overall publisher duration.
 
 ```java
 @Configuration
@@ -337,7 +337,7 @@ public class HttpClientConfiguration {
 }
 ```
 
-Giới hạn tổng operation:
+Bounding total operation time:
 
 ```java
 public Mono<PaymentResponse> authorize(PaymentRequest request) {
@@ -350,15 +350,15 @@ public Mono<PaymentResponse> authorize(PaymentRequest request) {
 }
 ```
 
-`responseTimeout` của Reactor Netty và Reactor `timeout()` có semantics khác nhau: một cái giới hạn khoảng chờ network response/read theo client, cái còn lại giới hạn publisher tổng thể. Kiểm tra tài liệu đúng version Reactor Netty đang dùng và test cancellation trên transport thực tế.
+Reactor Netty's `responseTimeout` and Reactor's `timeout()` have different semantics: one limits network response/read wait at the client layer, while the other limits the overall publisher lifecycle. Consult documentation for your exact Reactor Netty version and test cancellation over real transport.
 
-Không hardcode URL tùy ý từ request payload vào WebClient. Base URL, TLS trust và egress destination phải được cấu hình/allowlist để tránh SSRF. Timeout không phải biện pháp chống SSRF; nó chỉ giới hạn thời gian chờ.
+Never feed arbitrary URLs from request payloads into `WebClient`. Base URLs, TLS trust, and egress destinations must be configured/allowlisted to prevent SSRF. Timeouts do not mitigate SSRF; they only bound wait duration.
 
-## 11. TimeLimiter cho asynchronous operation
+## 11. TimeLimiter for Asynchronous Operations
 
-Resilience4j TimeLimiter phù hợp với `Future`/`CompletionStage` khi cần giới hạn thời gian chờ kết quả bất đồng bộ. Với Reactor `Mono`/`Flux`, có thể dùng operator `timeout()` hoặc integration reactive tương ứng; không áp dụng annotation một cách máy móc cho mọi kiểu trả về.
+Resilience4j `TimeLimiter` fits `Future`/`CompletionStage` when bounding asynchronous waits. For Reactor `Mono`/`Flux`, use the `timeout()` operator or the corresponding reactive integration rather than mechanically applying annotations to every return type.
 
-Ví dụ `CompletableFuture`:
+`CompletableFuture` example:
 
 ```java
 @Service
@@ -379,85 +379,85 @@ public class RiskCheckService {
 }
 ```
 
-`cancelRunningFuture` có thể yêu cầu hủy Future khi timeout, nhưng khả năng dừng công việc phụ thuộc executor và tác vụ có hỗ trợ interruption hay không. Không giả định timeout tự động dừng mọi I/O hoặc transaction.
+`cancelRunningFuture` can request cancellation of the `Future` on timeout, though actual interruption depends on whether the executor and task honor interrupts. Never assume a timeout automatically aborts underlying I/O or transactions.
 
-## 12. Phối hợp RateLimiter, CircuitBreaker, Timeout và Retry
+## 12. Combining RateLimiter, CircuitBreaker, Timeout, and Retry
 
-Một luồng outbound có thể áp dụng các cơ chế theo thứ tự phù hợp:
+An outbound flow can compose controls in an intentional order:
 
 ```mermaid
 flowchart TD
     A[API request] --> B[Authentication / Authorization]
     B --> C[Inbound rate limit]
-    C --> D[Validate và business checks]
+    C --> D[Validation and business checks]
     D --> E[Dependency concurrency / outbound quota]
     E --> F[Circuit breaker]
     F --> G[Timeout-bound upstream call]
     G --> H[Classify result]
-    H --> I[Response hoặc controlled fallback]
+    H --> I[Response or controlled fallback]
 ```
 
-Thứ tự decorator của Resilience4j có thể ảnh hưởng hành vi. Ví dụ retry bên trong circuit breaker có thể khiến breaker nhìn một operation tổng thể; circuit breaker bên trong retry có thể ghi nhận từng attempt. Chọn thứ tự theo cách muốn đo failure và không dựa vào thứ tự annotation ngầm nếu chưa kiểm tra cấu hình aspect.
+Resilience4j decorator ordering alters behavior. For instance, retry inside circuit breaker lets the breaker observe one overall operation; circuit breaker inside retry records each individual attempt. Choose the ordering matching how you want failures measured, and do not rely on implicit annotation ordering without checking aspect configuration.
 
-### 12.1. Retry chỉ khi operation an toàn
+### 12.1. Retry Only When the Operation Is Safe
 
-Retry có thể giúp vượt qua lỗi tạm thời nhưng cũng nhân tải lên dependency. Chỉ retry các lỗi transient đã xác định, giới hạn số attempt, dùng exponential backoff và jitter, đồng thời có retry budget.
+Retries help ride out transient errors, yet they also multiply load on dependencies. Retry only identified transient errors, cap attempts, use exponential backoff with jitter, and enforce retry budgets.
 
-Với request ghi dữ liệu hoặc thanh toán:
+For write or payment requests:
 
-- Chỉ retry nếu operation idempotent hoặc có idempotency key được kiểm tra server-side.
-- Timeout có thể xảy ra sau khi upstream đã commit; không gửi lại như thể lần đầu chắc chắn thất bại.
-- Không retry lỗi validation, authentication hoặc authorization.
-- Không retry liên tục khi circuit breaker đang OPEN.
-- Tôn trọng `Retry-After` của upstream nếu hợp đồng yêu cầu.
+- Retry only if the operation is idempotent or guarded by a server-verified idempotency key.
+- Timeouts can happen after upstream has committed; never replay as though the first attempt definitely failed.
+- Never retry validation, authentication, or authorization errors.
+- Never keep retrying while the circuit breaker is OPEN.
+- Honor upstream `Retry-After` headers when contracts require it.
 
-Không đặt retry vô hạn. Một request inbound có thể nhân thành nhiều outbound calls, làm dependency quá tải hơn.
+Never configure unbounded retries. One inbound request can fan out into many outbound calls, pushing an overloaded dependency further down.
 
-### 12.2. Bulkhead và concurrency limit
+### 12.2. Bulkheads and Concurrency Limits
 
-Rate limiter giới hạn tốc độ, nhưng 10 request/giây có thể vẫn gây cạn tài nguyên nếu mỗi request giữ connection 30 giây. Bulkhead/concurrency limit giới hạn số operation đồng thời hoặc tách thread pool/connection pool theo dependency.
+Rate limiters cap request rate, yet 10 requests/second can still exhaust resources if each request holds a connection for 30 seconds. Bulkheads/concurrency limits bound simultaneous in-flight operations or isolate thread/connection pools per dependency.
 
-Kết hợp:
+Combine them:
 
-- Rate limit để giới hạn tốc độ đến.
-- Bulkhead để giới hạn số call đang chạy.
-- Timeout để giải phóng operation chậm.
-- Circuit breaker để ngừng gọi dependency đang không khỏe.
+- Rate limit to cap arrival rates.
+- Bulkhead to cap concurrent in-flight calls.
+- Timeouts to free slow operations.
+- Circuit breakers to stop calling unhealthy dependencies.
 
-Các cơ chế cần có budget thống nhất để không tạo queue dài hoặc giữ thread quá lâu.
+All controls should share a coherent budget so long queues or prolonged thread holds do not build up.
 
-## 13. Fallback an toàn
+## 13. Safe Fallbacks
 
-Fallback chỉ phù hợp khi có hành vi degraded được nghiệp vụ chấp nhận. Ví dụ:
+Fallbacks are appropriate only when degraded behavior is acceptable to the business. Examples:
 
-| Use case | Fallback có thể phù hợp | Điều cần tránh |
+| Use Case | Potentially Appropriate Fallback | What to Avoid |
 |---|---|---|
-| Catalog read | Cache dữ liệu gần nhất và đánh dấu stale | Trả dữ liệu không đúng tenant hoặc đã hết hạn nghiêm trọng |
-| Feature/config read | Bản config đã xác thực và versioned | Dùng default mở quyền hoặc tắt security check |
-| Payment authorization | Trả pending/unknown và reconciliation | Giả lập thành công khi chưa có xác nhận |
-| Permission/identity lookup | Fail closed hoặc từ chối tạm thời | Cho phép request vì auth service timeout |
-| Audit/security event | Durable buffer hoặc chặn thao tác theo policy | Âm thầm bỏ audit bắt buộc |
-| Search/report | Trả degraded response có giới hạn hoặc `503` | Trả kết quả một phần nhưng giả vờ đầy đủ |
+| Catalog read | Latest cached data marked stale | Returning cross-tenant or dangerously expired data |
+| Feature/config read | Authenticated, versioned config snapshot | Defaulting to open permissions or disabling security checks |
+| Payment authorization | Return pending/unknown and reconcile | Faking success without confirmation |
+| Permission/identity lookup | Fail closed or reject temporarily | Allowing requests because the auth service timed out |
+| Audit/security events | Durable buffer or block operation per policy | Silently dropping mandatory audit records |
+| Search/report | Limited degraded response or `503` | Returning partial results disguised as complete |
 
-Fallback không được bỏ qua authentication, authorization, tenant isolation, validation hoặc audit. Nếu dependency quyết định quyền truy cập và không thể xác minh, mặc định phải fail closed trừ khi có policy fallback được đánh giá rõ.
+Fallbacks must never bypass authentication, authorization, tenant isolation, validation, or auditing. If a dependency decides access permissions and cannot be verified, fail closed by default unless an explicitly evaluated fallback policy exists.
 
-## 14. Ánh xạ lỗi ra HTTP response
+## 14. Mapping Errors to HTTP Responses
 
-| Nguyên nhân | HTTP response gợi ý | Ghi chú |
+| Cause | Suggested HTTP Response | Notes |
 |---|---|---|
-| Caller vượt inbound rate limit | `429 Too Many Requests` | Có thể kèm `Retry-After` |
-| Dependency timeout | `504 Gateway Timeout` hoặc `503` theo contract | Không tiết lộ host/stack trace |
-| Circuit breaker OPEN | `503 Service Unavailable` | Có thể trả retry guidance thận trọng |
-| Outbound quota của provider bị chạm | `503` hoặc mã lỗi nghiệp vụ đã định nghĩa | Không quy lỗi cho caller nếu quota là của service |
-| Bulkhead/concurrency limit | `503` hoặc `429` theo lớp giới hạn | Phân biệt caller quota với capacity của service |
-| Validation thất bại | `400 Bad Request` hoặc `422` theo contract | Không tính như dependency failure |
-| Authentication/authorization thất bại | `401`/`403` | Không fallback để cho qua |
+| Caller exceeded inbound rate limit | `429 Too Many Requests` | May include `Retry-After` |
+| Dependency timeout | `504 Gateway Timeout` or `503` per contract | Never disclose hosts or stack traces |
+| Circuit breaker OPEN | `503 Service Unavailable` | May return cautious retry guidance |
+| Provider outbound quota hit | `503` or defined business error code | Do not blame the caller when the quota is service-wide |
+| Bulkhead/concurrency limit | `503` or `429` per limit layer | Distinguish caller quota from service capacity |
+| Validation failure | `400 Bad Request` or `422` per contract | Do not count as a dependency failure |
+| Authentication/authorization failure | `401`/`403` | Never fall back to allowing access |
 
-Không trả exception class, URL upstream, internal IP, credential hoặc chi tiết circuit state nhạy cảm cho client. Dùng error code ổn định và correlation ID để đội vận hành tra log.
+Never expose exception classes, upstream URLs, internal IPs, credentials, or sensitive circuit-state details to clients. Use stable error codes and correlation IDs for operator log lookup.
 
-## 15. Cấu hình Resilience4j tổng hợp
+## 15. Combined Resilience4j Configuration
 
-Ví dụ cấu hình nhiều instance:
+Example configuring multiple instances:
 
 ```yaml
 resilience4j:
@@ -487,26 +487,26 @@ resilience4j:
         cancelRunningFuture: true
 ```
 
-Đặt tên instance theo dependency hoặc use case để dashboard và log dễ phân biệt. Không dùng chung một circuit breaker cho các dependency có hành vi và SLO khác nhau. Không đặt ngưỡng theo cảm tính; theo dõi latency distribution, error rate, throughput và capacity trước khi điều chỉnh.
+Name instances after dependencies or use cases so dashboards and logs stay clear. Never share one circuit breaker across dependencies with differing behaviors and SLOs. Never pick thresholds by guesswork; measure latency distributions, error rates, throughput, and capacity before tuning.
 
-## 16. Observability: metric, log và trace
+## 16. Observability: Metrics, Logs, and Traces
 
-Resilience pattern chỉ hữu ích nếu biết nó đang hoạt động như thế nào.
+Resilience patterns are only useful when you can observe how they behave.
 
-### 16.1. Metric nên theo dõi
+### 16.1. Metrics to Track
 
-- Rate limiter: số request được allow/deny, available permissions, wait time.
-- Circuit breaker: state, failure rate, slow call rate, buffered calls, not-permitted calls.
-- Timeout: timeout count, duration, cancellation result.
-- Dependency: latency p50/p95/p99, error rate, connection pool usage.
-- Retry: attempts, exhausted retries, retry delay và operation cuối cùng.
-- Bulkhead: concurrent calls, available permits và rejected calls.
+- Rate limiter: allowed/denied counts, available permits, wait times.
+- Circuit breaker: state, failure rate, slow-call rate, buffered calls, not-permitted calls.
+- Timeout: timeout count, duration, cancellation outcomes.
+- Dependencies: p50/p95/p99 latency, error rates, connection pool saturation.
+- Retries: attempts, exhausted retries, retry delays, final outcome.
+- Bulkheads: concurrent calls, available permits, rejected calls.
 
-Micrometer/Actuator có thể export metric Resilience4j nếu dependency và registry được cấu hình đúng. Bảo vệ endpoint Actuator; không public health detail, environment hoặc metric nhạy cảm cho mọi caller.
+Micrometer/Actuator can export Resilience4j metrics when dependencies and registries are configured properly. Protect Actuator endpoints; never expose sensitive health details, environments, or metrics to arbitrary callers.
 
-### 16.2. Structured log
+### 16.2. Structured Logs
 
-Một event rate limit có thể ghi:
+A rate-limit event might log:
 
 ```json
 {
@@ -534,73 +534,73 @@ Dependency event:
 }
 ```
 
-Không log access token, API key, raw rate-limit key hoặc payload nhạy cảm. Dùng route template và reference đã pseudonymize; tránh metric label có user ID/resource ID gây cardinality không giới hạn.
+Never log access tokens, API keys, raw rate-limit keys, or sensitive payloads. Use route templates and pseudonymized references; avoid metric labels containing user IDs or resource IDs that create unbounded cardinality.
 
-### 16.3. Alert hữu ích
+### 16.3. Useful Alerts
 
-- Tỷ lệ `429` tăng đột biến ở login, OTP, payment hoặc export.
-- Circuit breaker mở liên tục hoặc không phục hồi.
-- Slow-call rate tăng dù failure rate thấp.
-- Timeout tăng cùng connection pool saturation.
-- Retry attempts tăng trong khi upstream error tăng.
-- Rate-limit store không khả dụng và policy chuyển sang fail-open.
-- Half-open probe thất bại liên tục.
+- Sudden spikes in `429` rates on login, OTP, payment, or export routes.
+- Circuit breakers tripping repeatedly or failing to recover.
+- Rising slow-call rates even while failure rates stay low.
+- Timeouts rising alongside connection pool saturation.
+- Retry attempts increasing while upstream errors climb.
+- Rate-limit store unavailable and policy falling back to fail-open.
+- Repeated half-open probe failures.
 
-Alert nên dựa trên cửa sổ thời gian và SLO, tránh cảnh báo chỉ từ một lần mở circuit ngắn.
+Base alerts on time windows and SLOs rather than paging on every brief circuit trip.
 
-## 17. Kiểm thử rate limiter, circuit breaker và timeout
+## 17. Testing Rate Limiters, Circuit Breakers, and Timeouts
 
-Test cần bao phủ hành vi ở ngưỡng, trạng thái chuyển tiếp và side effect. Dùng clock/fake scheduler hoặc cấu hình thời gian ngắn trong test thay vì `sleep` kéo dài không ổn định.
+Tests must cover boundary behavior, state transitions, and side effects. Use fake clocks/schedulers or short test timeouts rather than long, flaky `sleep` calls.
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | What to Verify |
 |---|---|
-| Request trong quota | Được xử lý bình thường |
-| Request vượt quota | `429`, không chạy business side effect |
-| Hết cửa sổ/refill token | Permission được cấp lại theo thuật toán |
-| Nhiều request đồng thời | Không vượt quota do race condition |
-| Nhiều application instance | Quota phân tán đúng nếu policy yêu cầu toàn hệ thống |
-| Redis/rate-limit store lỗi | Hành vi fail-open/closed đúng policy và có alert |
-| Caller giả tenant header | Không tạo bucket hoặc quota theo tenant tùy ý |
-| Dependency trả success ổn định | Circuit giữ CLOSED |
-| Failure rate vượt ngưỡng | Circuit chuyển OPEN |
-| Circuit OPEN | Call bị từ chối nhanh, không gọi upstream |
-| Hết thời gian OPEN | Chuyển HALF_OPEN theo cấu hình |
-| Half-open probe thành công | Circuit trở lại CLOSED |
-| Half-open probe thất bại | Circuit trở lại OPEN |
-| Một số lỗi 4xx nghiệp vụ | Không làm breaker mở nếu được phân loại là ignored |
-| Upstream connect timeout | Request kết thúc trong budget và giải phóng tài nguyên |
-| Upstream response timeout | Có error mapping và trace phù hợp |
-| Tổng publisher timeout | Cancellation được kiểm tra; không giả định side effect đã rollback |
-| Retry sau timeout | Không tạo duplicate side effect; idempotency được kiểm tra |
-| Fallback của payment/authentication | Không giả lập thành công hoặc fail-open authorization |
-| Actuator/metrics | Không lộ endpoint quản trị hoặc dữ liệu nhạy cảm |
+| Request within quota | Processed normally |
+| Request over quota | `429`, zero business side effects executed |
+| Window expiry/token refill | Permits replenish per algorithm |
+| Concurrent requests | Race conditions do not exceed quota |
+| Multiple application instances | Distributed quota works if policy is system-wide |
+| Redis/rate-limit store failure | Fail-open/closed behavior matches policy and alerts fire |
+| Caller spoofs tenant header | Cannot create arbitrary per-tenant buckets or quotas |
+| Dependency returns steady successes | Circuit remains CLOSED |
+| Failure rate exceeds threshold | Circuit transitions to OPEN |
+| Circuit OPEN | Calls fail fast without hitting upstream |
+| OPEN wait duration elapses | Transitions to HALF_OPEN per configuration |
+| Half-open probes succeed | Circuit returns to CLOSED |
+| Half-open probes fail | Circuit returns to OPEN |
+| Certain business 4xx errors | Do not trip breaker when configured as ignored |
+| Upstream connect timeout | Request finishes within budget and frees resources |
+| Upstream response timeout | Proper error mapping and tracing |
+| Overall publisher timeout | Cancellation verified; never assume side effects rolled back |
+| Retry after timeout | No duplicate side effects; idempotency verified |
+| Payment/authentication fallback | Never fakes success or fails open on authorization |
+| Actuator/metrics | Management endpoints and sensitive data remain protected |
 
-Nên có integration test với Redis thật hoặc Testcontainers khi kiểm tra quota phân tán, WebClient/MockWebServer cho timeout, và test concurrency cho race condition. Unit test cho một annotation không chứng minh policy hoạt động đúng qua gateway, nhiều pod và dependency thật.
+Include integration tests with real Redis or Testcontainers for distributed quotas, `WebClient`/`MockWebServer` for timeouts, and concurrency tests for race conditions. Unit testing a single annotation does not prove policies hold across gateways, multiple pods, and real dependencies.
 
-## 18. Checklist triển khai
+## 18. Implementation Checklist
 
-- [ ] Rate limit được định nghĩa theo route, method, principal/client/tenant và chi phí nghiệp vụ.
-- [ ] Rate-limit key lấy từ identity/tenant đã xác minh; không tin header tùy ý.
-- [ ] Thuật toán phù hợp với burst, quota và yêu cầu phân tán.
-- [ ] Counter/bucket được cập nhật atomic khi chạy nhiều thread/instance.
-- [ ] Phân biệt inbound quota, outbound provider quota và concurrency limit.
-- [ ] `429` và `Retry-After` được trả theo hợp đồng; client có backoff/jitter.
-- [ ] Hiểu rõ local Resilience4j limiter không phải distributed quota.
-- [ ] Circuit breaker chỉ tính các failure phù hợp; 4xx nghiệp vụ được phân loại rõ.
-- [ ] Có threshold, minimum calls, slow-call policy và HALF_OPEN probe phù hợp traffic.
-- [ ] Mọi dependency call có connect/read/overall timeout phù hợp.
-- [ ] Timeout budget của dependency nằm trong deadline tổng của API.
-- [ ] Cancellation và kết quả không xác định sau timeout được xử lý an toàn.
-- [ ] Retry có giới hạn, chỉ cho lỗi transient và có idempotency cho write operation.
-- [ ] Fallback không bỏ qua authorization, validation, tenant isolation hoặc audit.
-- [ ] Payment/authentication không bị giả lập thành công khi dependency lỗi.
-- [ ] Có bulkhead/concurrency limit cho dependency dễ cạn tài nguyên.
-- [ ] Metric/log/trace theo dõi state, latency, failure, retry và rate-limit decision.
-- [ ] Actuator và dashboard được bảo vệ; không log secret hoặc key thô.
-- [ ] Có test concurrency, multi-instance, Redis outage, breaker transition, timeout và duplicate side effect.
+- [ ] Rate limits are defined by route, method, principal/client/tenant, and business cost.
+- [ ] Rate-limit keys derive from verified identity/tenant; arbitrary headers are never trusted.
+- [ ] Algorithms match burst, quota, and distribution requirements.
+- [ ] Counters/buckets update atomically across threads and instances.
+- [ ] Inbound quotas, outbound provider quotas, and concurrency limits are kept distinct.
+- [ ] `429` and `Retry-After` conform to contract; clients use backoff/jitter.
+- [ ] Local Resilience4j limiters are understood not to enforce distributed quotas.
+- [ ] Circuit breakers record only relevant failures; business 4xx errors are classified explicitly.
+- [ ] Thresholds, minimum calls, slow-call policies, and `HALF_OPEN` probes fit traffic patterns.
+- [ ] Every dependency call has appropriate connect, read, and overall timeouts.
+- [ ] Dependency timeout budgets fit inside overall API deadlines.
+- [ ] Cancellation and ambiguous post-timeout outcomes are handled safely.
+- [ ] Retries are bounded, limited to transient errors, and paired with idempotency for writes.
+- [ ] Fallbacks never bypass authorization, validation, tenant isolation, or auditing.
+- [ ] Payments/authentication are never faked as successful when dependencies fail.
+- [ ] Bulkheads/concurrency limits protect exhaustible dependencies.
+- [ ] Metrics/logs/traces track state, latency, failures, retries, and rate-limit decisions.
+- [ ] Actuator and dashboards are protected; raw secrets or keys are never logged.
+- [ ] Tests cover concurrency, multi-instance behavior, Redis outages, breaker transitions, timeouts, and duplicate side effects.
 
-## 19. Nguyên tắc thiết kế
+## 19. Design Principles
 
-Rate limiter kiểm soát tốc độ và quota; circuit breaker ngừng gọi dependency đang lỗi hoặc chậm; timeout giới hạn thời gian chờ. Hãy đặt rate limit theo caller/tenant và chi phí route, circuit breaker quanh dependency, timeout theo từng giai đoạn và ngân sách tổng. Dùng distributed limiter khi quota phải nhất quán giữa nhiều instance; local limiter vẫn hữu ích để bảo vệ từng process.
+Rate limiters govern traffic rates and quotas; circuit breakers halt calls to failing or slow dependencies; timeouts bound waiting duration. Apply rate limits by caller/tenant and route cost, wrap dependencies with circuit breakers, and enforce layered timeouts within an overall budget. Use distributed limiters when quotas must hold across instances; local limiters remain valuable for protecting individual processes.
 
-Phối hợp với concurrency limit, retry có giới hạn và idempotency. Fallback phải phản ánh trạng thái thực tế, đặc biệt với payment, identity và authorization. Theo dõi trạng thái qua metric/log/trace, kiểm thử cả concurrency và dependency outage, rồi điều chỉnh threshold theo dữ liệu production. **Một API bền vững không chỉ từ chối request quá mức; nó còn phải ngừng chờ và ngừng gây thêm tải khi dependency không còn đáp ứng.**
+Pair these controls with concurrency limits, bounded retries, and idempotency. Fallbacks must reflect real state—especially for payments, identity, and authorization. Observe behavior through metrics, logs, and traces, test both concurrency and dependency outages, and tune thresholds against production telemetry. **A resilient API does not only reject excessive traffic; it also stops waiting and stops adding load when a dependency can no longer respond.**

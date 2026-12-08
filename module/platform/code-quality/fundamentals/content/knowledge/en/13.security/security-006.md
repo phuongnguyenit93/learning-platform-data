@@ -1,136 +1,136 @@
-# Giới hạn dữ liệu nhạy cảm trong log
+# Limiting Sensitive Data in Logs
 
-Trong chương **Bảo mật** của module **CODE_QUALITY_FUNDAMENTALS**, chúng ta tìm hiểu một nguyên tắc vừa liên quan đến bảo vệ thông tin vừa ảnh hưởng trực tiếp đến khả năng bảo trì: **chỉ ghi vào log những dữ liệu cần thiết cho mục đích chẩn đoán, giám sát và kiểm toán đã xác định**.
+In the **Security** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, we explore a principle that both protects information and directly shapes maintainability: **log only the data necessary for defined diagnostic, monitoring, and auditing purposes**.
 
-Module **CODE_QUALITY_FUNDAMENTALS** hướng đến việc hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không. Log là nguồn bằng chứng quan trọng khi hệ thống gặp lỗi. Tuy nhiên, một dòng log chứa mật khẩu, access token hoặc dữ liệu cá nhân có thể được sao chép sang hệ thống tập trung, bản sao lưu, công cụ cảnh báo, bảng điều khiển hay kênh trao đổi sự cố. Khi đó, phạm vi lộ lọt có thể lớn hơn nhiều so với phạm vi của một request ban đầu.
+The **CODE_QUALITY_FUNDAMENTALS** module aims to understand the properties that make source code **reliable, understandable, and maintainable**. Logs are vital evidence when systems fail. However, a single log line containing a password, access token, or personal data may be copied into centralized log platforms, backups, alerting tools, dashboards, or incident chat channels. Once replicated, the scope of exposure can far exceed that of the original request.
 
-> **Nguyên tắc cốt lõi: không ghi dữ liệu nhạy cảm chỉ vì nó đang có sẵn trong một object hoặc request. Hãy thiết kế sự kiện log với những trường được phép ghi theo nhu cầu chẩn đoán cụ thể, rồi bảo vệ dữ liệu đó trong suốt vòng đời lưu trữ.**
+> **Core principle: never log sensitive data just because it happens to exist inside an object or request. Design log events with fields explicitly permitted for concrete diagnostic needs, and protect that data across its entire storage lifecycle.**
 
-Mục tiêu không phải ngừng ghi log. Mục tiêu là **duy trì khả năng điều tra sự cố mà không biến hệ thống quan sát thành nơi tập trung bí mật và thông tin quá mức cần thiết**.
+The goal is not to stop logging. The goal is to **preserve incident investigation capability without turning observability systems into vaults of secrets and excessive personal data**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt dữ liệu cần cho chẩn đoán với bí mật, thông tin định danh và dữ liệu nghiệp vụ nhạy cảm.
-2. Giải thích những đường đi khiến dữ liệu nhạy cảm vô tình xuất hiện trong log: request/response, `toString()`, exception, URL, header, MDC và thư viện bên thứ ba.
-3. Thiết kế sự kiện log **theo danh sách trường được phép** (*allowlist*) thay vì ghi cả object rồi tìm cách che bớt.
-4. Sử dụng logging có cấu trúc, mã lỗi ổn định và correlation ID một cách có kiểm soát.
-5. Hiểu giới hạn của việc masking, redaction và pseudonymization, kể cả khi dữ liệu đã được băm.
-6. Bảo vệ quyền truy cập, thời gian lưu, đường truyền và bản sao dữ liệu log.
-7. Viết kiểm thử và checklist review nhằm phát hiện rò rỉ dữ liệu nhạy cảm qua log.
-8. Cân bằng giữa nhu cầu điều tra, kiểm toán, hiệu năng và bảo vệ thông tin trong hệ thống Java.
+1. Distinguish data needed for diagnostics from secrets, identifying details, and sensitive business data.
+2. Explain the pathways through which sensitive data accidentally enters logs: request/response bodies, `toString()`, exceptions, URLs, headers, MDC, and third-party libraries.
+3. Design log events using an **allowlist of permitted fields** instead of logging entire objects and trying to scrub parts afterward.
+4. Use structured logging, stable error codes, and correlation IDs in a controlled way.
+5. Understand the limits of masking, redaction, and pseudonymization, including when data is hashed.
+6. Protect log access permissions, retention periods, transport paths, and copies.
+7. Write tests and review checklists to detect sensitive data leaks through logs.
+8. Balance investigation, auditing, performance, and data protection needs in Java systems.
 
-## 2. Vì sao log là bề mặt rủi ro?
+## 2. Why Are Logs an Attack Surface?
 
-Log thường không chỉ nằm trên máy chạy ứng dụng. Một chuỗi xử lý có thể là:
+Logs rarely stay only on the machine running the application. A typical pipeline looks like:
 
 ~~~text
-Ứng dụng Java
+Java Application
       |
       v
 Logger / framework
       |
       v
-File hoặc stdout của container
+File or container stdout
       |
       v
-Agent thu thập log
+Log collection agent
       |
       v
-Hệ thống tìm kiếm / tập trung log
+Search / centralized log platform
       |
-      +--> Dashboard và cảnh báo
-      +--> Hệ thống lưu trữ dài hạn
-      +--> Xuất dữ liệu để điều tra sự cố
-      +--> Bản sao hoặc tích hợp của bên thứ ba
+      +--> Dashboards and alerts
+      +--> Long-term storage
+      +--> Exports for incident investigation
+      +--> Copies or third-party integrations
 ~~~
 
-Mỗi chặng có thể có quyền truy cập, chính sách lưu trữ và cơ chế sao lưu khác nhau. Nếu một token xuất hiện ngay từ dòng đầu tiên, chỉ cấu hình quyền đọc ở dashboard cuối **không xóa được những bản sao đã tồn tại** ở các tầng trước.
+Each hop may have different access permissions, retention policies, and backup mechanisms. If a token appears in the very first log line, restricting read permissions on the final dashboard **does not erase copies already stored** in earlier layers.
 
-### 2.1. Những hậu quả có thể xảy ra
+### 2.1. Potential Consequences
 
-- **Lộ bí mật xác thực:** token hoặc cookie phiên bị lộ có thể bị dùng để truy cập tài nguyên nếu còn hiệu lực và không có lớp bảo vệ khác.
-- **Lộ thông tin cá nhân:** email, số điện thoại, địa chỉ, số định danh hoặc dữ liệu về hành vi người dùng trở nên tìm kiếm được ngoài phạm vi nghiệp vụ ban đầu.
-- **Mở rộng phạm vi sự cố:** một bản log được chia sẻ để xử lý lỗi có thể vô tình tiết lộ thông tin của nhiều người dùng.
-- **Tăng công sức quản trị:** phải kiểm soát quyền truy cập, thời gian lưu, yêu cầu xóa dữ liệu và khả năng xuất bản sao.
-- **Khó thay đổi mã an toàn:** mỗi lần thêm trường vào request DTO có thể tạo thêm dữ liệu bị ghi log nếu ứng dụng đang log toàn bộ object.
+- **Exposure of authentication secrets:** leaked tokens or session cookies can be used to access resources if still valid and lacking another defense layer.
+- **Exposure of personal data:** emails, phone numbers, addresses, ID numbers, or behavioral traces become searchable outside their original business scope.
+- **Widened incident blast radius:** a log snippet shared to debug an issue can unintentionally disclose information belonging to many users.
+- **Higher governance burden:** teams must manage access controls, retention windows, deletion requests, and export governance.
+- **Harder to modify code safely:** every new field added to a request DTO can silently enter logs if the application logs entire objects.
 
-Không nên xem log là dữ liệu “không quan trọng vì chỉ dùng để debug”. Nhiều tổ chức cần log để điều tra sự cố và kiểm toán; chính vì được giữ và chia sẻ rộng, nó cần hợp đồng dữ liệu rõ ràng.
+Never treat logs as "unimportant debug data." Many organizations rely on logs for incident forensics and compliance; precisely because they are retained and widely shared, they need explicit data contracts.
 
-## 3. Dữ liệu nào cần tránh đưa vào log?
+## 3. What Data Should Be Kept Out of Logs?
 
-Mức độ nhạy cảm phụ thuộc ngữ cảnh, mục đích và quy định áp dụng. Bảng sau là hướng dẫn kỹ thuật để thiết kế; không phải danh sách đầy đủ cho mọi hệ thống.
+Sensitivity depends on context, purpose, and applicable regulations. The table below is a technical design guide, not an exhaustive list for every system.
 
-| Nhóm dữ liệu | Ví dụ | Cách tiếp cận ưu tiên |
+| Data Group | Examples | Preferred Approach |
 | --- | --- | --- |
-| **Bí mật xác thực** | Mật khẩu, OTP, access/refresh token, API key, private key, session cookie. | Không ghi giá trị vào log; không dựa vào masking một phần như biện pháp chính. |
-| **Dữ liệu thanh toán** | Số thẻ đầy đủ, mã xác thực thẻ, dữ liệu thanh toán từ nhà cung cấp. | Không log payload gốc; chỉ dùng mã trạng thái hoặc định danh giao dịch đã phân loại và cho phép. |
-| **Thông tin định danh cá nhân** | Email, điện thoại, địa chỉ, số giấy tờ, thông tin định vị chính xác. | Chỉ ghi khi có mục đích rõ và được phép; ưu tiên mã tham chiếu nội bộ hạn chế truy cập. |
-| **Dữ liệu đặc biệt nhạy cảm** | Hồ sơ sức khỏe, sinh trắc học, thông tin tài khoản, nội dung riêng tư. | Tránh ghi nội dung; dùng phân loại lỗi hoặc trạng thái thay thế. |
-| **Dữ liệu từ request/response** | Body, query string, form, header `Authorization`, `Cookie`. | Không ghi nguyên khối; chọn trường an toàn theo schema log. |
-| **Định danh kỹ thuật** | Request ID, order ID, IP, user-agent, device ID. | Có thể vẫn là dữ liệu cá nhân hoặc cho phép liên kết hoạt động; đánh giá mục đích, thời hạn và quyền truy cập. |
-| **Chi tiết hệ thống nội bộ** | Chuỗi kết nối, tên host nội bộ, SQL chứa tham số, cấu hình secret. | Chỉ ghi những thông tin cần chẩn đoán; tránh tiết lộ cấu hình và dữ liệu đầu vào. |
+| **Authentication secrets** | Passwords, OTPs, access/refresh tokens, API keys, private keys, session cookies. | Never log values; do not rely on partial masking as a primary safeguard. |
+| **Payment data** | Full card numbers, card verification codes, raw provider payment payloads. | Never log raw payloads; use status codes or classified, permitted transaction identifiers only. |
+| **Personal identifiers** | Email, phone, physical address, government IDs, precise location data. | Log only with clear purpose and authorization; prefer access-restricted internal reference IDs. |
+| **Highly sensitive data** | Health records, biometrics, account details, private user content. | Avoid logging content; use error classifications or state codes instead. |
+| **Request/response data** | Bodies, query strings, forms, `Authorization`, `Cookie` headers. | Never log wholesale; select safe fields per a log schema. |
+| **Technical identifiers** | Request ID, order ID, IP, user-agent, device ID. | May still constitute personal data or enable activity correlation; evaluate purpose, retention, and access rights. |
+| **Internal system details** | Connection strings, internal hostnames, parameterized SQL, secret configs. | Log only diagnostic essentials; avoid exposing internal config and raw inputs. |
 
-**Hai điểm dễ nhầm:**
+**Two common pitfalls:**
 
-1. Một mã định danh không phải mật khẩu **vẫn có thể nhạy cảm** nếu dùng để truy xuất hồ sơ hoặc liên kết hành vi của người dùng.
-2. Một giá trị đã được che vài ký tự hoặc đã được băm **không tự động trở thành dữ liệu vô hại**. Mức độ có thể nhận diện lại và phạm vi chia sẻ vẫn cần được xem xét.
+1. An identifier that is not a password **can still be sensitive** if it retrieves profiles or links user activity across events.
+2. A value with a few masked characters or a hash **does not automatically become harmless**. Re-identification likelihood and sharing scope must still be evaluated.
 
-## 4. Thiết kế từ mục đích chẩn đoán, không từ object có sẵn
+## 4. Design from Diagnostic Purpose, Not Available Objects
 
-Trước khi thêm dòng `log.info(...)`, hãy trả lời:
+Before adding a `log.info(...)` call, answer:
 
-- Sự kiện nào cần được biết? Ví dụ: thanh toán bị từ chối, giao hàng không thành công, quota bị vượt.
-- Người vận hành cần phân biệt những nguyên nhân nào để xử lý? Ví dụ: timeout, đầu vào sai, cấu hình chưa có.
-- Cần nối những sự kiện nào trong cùng một lần xử lý?
-- Trường dữ liệu nào đủ trả lời câu hỏi đó?
-- Có thể quan sát bằng metrics hoặc một mã lỗi ổn định thay vì nội dung request không?
+- Which event must be known? E.g., payment declined, shipment failed, quota exceeded.
+- Which root causes do operators need to distinguish? E.g., timeout, invalid input, missing config.
+- Which events need correlation within a single processing flow?
+- Which data fields suffice to answer those questions?
+- Can this be observed via metrics or a stable error code instead of request contents?
 
-### 4.1. So sánh log quá mức với log có chủ đích
+### 4.1. Comparing Over-Logging with Purposeful Logging
 
-Ví dụ không nên dùng:
+Example to avoid:
 
 ~~~java
-// Không nên: request có thể chứa email, cardToken và các trường khác.
+// Avoid: request may contain email, cardToken, and other fields.
 logger.info("Charging payment: {}", paymentRequest);
 ~~~
 
-Nếu `PaymentRequest` là `record`, `toString()` mặc định có thể đưa các thành phần của record vào chuỗi biểu diễn. Việc thêm trường nhạy cảm vào record trong tương lai có thể làm log rò rỉ dữ liệu mà người sửa DTO không hề chạm đến câu lệnh logging.
+If `PaymentRequest` is a `record`, its default `toString()` includes all record components. Adding a sensitive field to the record in the future can leak data through logs without anyone touching the logging statement.
 
-Cách tốt hơn:
+Better approach:
 
 ~~~java
 logger.info("payment_attempt_completed event_id={} outcome={} error_code={}",
         eventId, outcome, errorCode);
 ~~~
 
-Trong ví dụ, `eventId` là mã ngẫu nhiên do server sinh cho lần xử lý, `outcome` và `errorCode` đến từ tập giá trị đã định nghĩa. Không có email, card token, toàn bộ request hay response.
+In this example, `eventId` is a server-generated random ID for the attempt, while `outcome` and `errorCode` come from predefined value sets. There is no email, card token, full request, or raw response.
 
-Mã sự kiện cũng cần được phân loại và có thời hạn lưu hợp lý. **Thay dữ liệu nhạy cảm bằng mã tham chiếu không loại bỏ mọi nghĩa vụ bảo vệ**, nhưng thường giúp giới hạn lượng thông tin đi vào log.
+Event IDs also need classification and reasonable retention windows. **Replacing sensitive data with a reference ID does not eliminate all protection obligations**, though it generally helps limit what enters logs.
 
-### 4.2. Allowlist tốt hơn denylist khi thiết kế schema log
+### 4.2. Allowlists Outperform Denylists When Designing Log Schemas
 
-**Denylist**: “Ghi toàn bộ request, ngoại trừ trường `password`, `token` và `secret`.”
+**Denylist:** "Log the entire request except `password`, `token`, and `secret`."
 
-**Allowlist**: “Chỉ ghi `eventId`, `operation`, `outcome`, `errorCode`.”
+**Allowlist:** "Log only `eventId`, `operation`, `outcome`, `errorCode`."
 
-Nếu request có thêm trường `refreshCredential` hoặc `medicalNote`, denylist có thể bỏ sót. Với allowlist, trường mới không tự xuất hiện trong log; muốn thêm phải chủ động xem xét.
+If the request later adds `refreshCredential` or `medicalNote`, a denylist can miss it. With an allowlist, new fields never enter logs automatically; adding one requires deliberate review.
 
-Đây là một dạng **data minimization**: chỉ thu thập dữ liệu đáp ứng mục đích đã biết.
+This is a form of **data minimization**: collecting only data that serves a known purpose.
 
-## 5. Ví dụ Java: thiết kế ranh giới log an toàn cho thanh toán
+## 5. Java Example: Designing a Safe Log Boundary for Payments
 
-Giả sử một dịch vụ xử lý yêu cầu thanh toán chứa email và token do nhà cung cấp thanh toán phát hành. Yêu cầu chẩn đoán là:
+Suppose a service processes payment requests containing an email and a provider-issued payment token. Diagnostic requirements are:
 
-- Biết có bao nhiêu lần thanh toán **được chấp nhận**, **bị từ chối** hoặc **lỗi kết nối**.
-- Có mã sự kiện do server tạo để liên hệ các bước xử lý trong phạm vi nội bộ.
-- Không đưa email, token thanh toán hay thông điệp lỗi thô từ nhà cung cấp vào log.
-- Không coi log là nguồn dữ liệu tài chính chính thức; giao dịch phải được quản lý riêng theo hợp đồng.
+- Know how many payments were **approved**, **declined**, or hit a **connection error**.
+- Have a server-generated event ID to correlate processing steps internally.
+- Keep emails, payment tokens, and raw provider error messages out of logs.
+- Never treat logs as the authoritative financial record; transactions must be managed separately per contract.
 
-### 5.1. Hợp đồng dữ liệu và sự kiện chỉ chứa trường cho phép
+### 5.1. Data Contracts and Events Containing Only Permitted Fields
 
-Ví dụ dùng Java 17+ và `record`:
+Java 17+ example using `record`:
 
 ~~~java
 import java.util.Objects;
@@ -173,9 +173,9 @@ final class GatewayTimeoutException extends RuntimeException {
 }
 ~~~
 
-Chú ý **`SafeChargeEvent` không có trường email hay paymentToken**. Một khi các thành phần xử lý chỉ nhận kiểu sự kiện này, việc vô tình truyền nguyên request cho logger sẽ khó xảy ra hơn.
+Notice **`SafeChargeEvent` has neither email nor paymentToken**. Once downstream handlers accept only this event type, accidentally passing the whole request to a logger becomes much less likely.
 
-### 5.2. Xử lý nghiệp vụ và ghi sự kiện qua cổng riêng
+### 5.2. Business Processing and Emitting Events Through a Dedicated Port
 
 ~~~java
 import java.util.Objects;
@@ -216,18 +216,18 @@ final class PaymentService {
 }
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- `eventId` được server sinh, không lấy nguyên văn một chuỗi không tin cậy từ request.
-- Kết quả và mã lỗi là **giá trị hữu hạn, có ý nghĩa chẩn đoán**.
-- Dù `GatewayTimeoutException` có message chứa phản hồi thô từ nhà cung cấp, sự kiện không sao chép message ấy.
-- Cổng `ChargeEventSink` cho phép kiểm thử nội dung log mà không gửi tới hệ thống tập trung thật.
+- `eventId` is server-generated rather than copying an untrusted client string verbatim.
+- Outcomes and error codes are **finite, diagnostically meaningful values**.
+- Even if `GatewayTimeoutException`'s message holds raw provider responses, the event never copies that message.
+- The `ChargeEventSink` port lets tests verify log contents without shipping events to a centralized log server.
 
-**Giới hạn quan trọng:** mã trên chỉ minh họa **giới hạn dữ liệu của sự kiện log**, không thiết kế tính nhất quán của quy trình thanh toán. Nếu `eventSink.record(...)` ném ngoại lệ, hành vi `charge` cũng có thể thay đổi; với giao dịch thật cần quyết định log là best-effort hay có yêu cầu kiểm toán bắt buộc, đồng thời dùng cơ chế ghi sự kiện bền phù hợp. Không tự đồng nhất một dòng log ứng dụng với biên bản giao dịch không thể mất.
+**Important limitation:** the code above only illustrates **constraining log event data**, not designing payment transaction consistency. If `eventSink.record(...)` throws an exception, `charge`'s behavior could also change; real transactions must decide whether logging is best-effort or mandatory audit, using durable event recording where needed. Never equate an application log line with an unlosable transaction ledger.
 
-### 5.3. Triển khai log an toàn với SLF4J
+### 5.3. Safe Logging Implementation with SLF4J
 
-Ví dụ dùng API `org.slf4j` và một logging provider tương thích:
+Example using `org.slf4j` API and a compatible logging provider:
 
 ~~~java
 import org.slf4j.Logger;
@@ -249,13 +249,13 @@ final class Slf4jChargeEventSink implements ChargeEventSink {
 }
 ~~~
 
-Ví dụ chưa lựa chọn định dạng JSON hoặc cấu hình logger; nó minh họa **lời gọi logging có các trường được phép**. Khi dùng structured logging, nên giữ tên trường và loại dữ liệu nhất quán để các hệ thống tìm kiếm/cảnh báo có thể xử lý ổn định.
+The example leaves JSON formatting and logger configuration open; it demonstrates **a logging call with permitted fields**. When using structured logging, keep field names and types consistent so search/alerting pipelines handle them reliably.
 
-**Không nên thay bằng** `LOG.info("request={}", request)`, `LOG.info("exception={}", exception)` hoặc `LOG.error("payment failed", exception)` một cách không kiểm soát: `toString()`, message hay stack trace từ thư viện bên ngoài **có thể** chứa thông tin nhạy cảm. Nếu cần stack trace, phải xác định nguồn dữ liệu, công cụ xử lý và chính sách bảo vệ phù hợp thay vì mặc định mọi exception đều an toàn để ghi.
+**Do not substitute** `LOG.info("request={}", request)`, `LOG.info("exception={}", exception)`, or `LOG.error("payment failed", exception)` indiscriminately: `toString()`, messages, or stack traces from external libraries **can** contain sensitive information. When stack traces are needed, inspect data sources, tooling, and protection policies instead of assuming every exception is safe to log.
 
-### 5.4. Kiểm thử đúng hợp đồng log
+### 5.4. Testing the Log Contract Directly
 
-Dùng một sink trong bộ nhớ để xác nhận nội dung sự kiện đã được chọn, không phụ thuộc vào cấu hình log bên ngoài:
+Use an in-memory sink to assert emitted event contents independent of external log config:
 
 ~~~java
 import java.util.ArrayList;
@@ -326,15 +326,15 @@ class PaymentServiceLoggingTest {
 }
 ~~~
 
-Những test này kiểm tra **schema sự kiện** tại ranh giới ứng dụng. Vì `SafeChargeEvent` không chứa các trường từ `ChargeRequest`, ví dụ giảm được nguy cơ đưa email và token qua cổng này.
+These tests check the **event schema** at the application boundary. Because `SafeChargeEvent` carries no fields from `ChargeRequest`, the example reduces the risk of email and token leakage through this port.
 
-Tuy nhiên, các test **không chứng minh toàn bộ hệ thống không rò rỉ**. Thư viện HTTP, SDK của nhà cung cấp, bộ lọc web, truy vết tự động hoặc một logger khác vẫn có thể ghi dữ liệu trước/sau lớp `PaymentService`. Cần kiểm thử cấu hình logging thực tế ở các điểm biên thích hợp.
+However, these tests **do not prove the entire system cannot leak**. HTTP libraries, provider SDKs, web filters, automatic tracing, or another logger can still log data before or after `PaymentService`. Test actual logging configurations at appropriate boundaries.
 
-## 6. Những đường rò rỉ phổ biến trong ứng dụng Java
+## 6. Common Leakage Paths in Java Applications
 
-### 6.1. Ghi cả request/response hoặc object bằng `toString()`
+### 6.1. Logging Full Requests/Responses or Objects via `toString()`
 
-Các câu lệnh như sau cần được review cẩn thận:
+Statements like these deserve careful review:
 
 ~~~java
 logger.debug("request={}", request);
@@ -342,59 +342,59 @@ logger.info("customer={}", customer);
 logger.warn("provider response={}", response);
 ~~~
 
-Nếu object có thêm trường nhạy cảm, log có thể đổi theo mà không có sửa đổi ở nơi logging. Với `record`, nhiều IDE và thư viện còn sinh sẵn `toString()` liệt kê trường.
+If an object gains a sensitive field, logs change without anyone modifying the logging call. With `record`, IDEs and libraries also auto-generate `toString()` listing every field.
 
-**Cải thiện:** tạo event DTO với danh sách trường được phép; không dùng request/response object làm payload log mặc định. Nếu thật sự cần một định danh để tìm lại sự cố, chọn định danh kỹ thuật được phân loại, quản lý quyền đọc và thời hạn lưu.
+**Improvement:** create event DTOs with allowlisted fields; avoid using request/response objects as default log payloads. When an identifier is genuinely needed to trace an incident, pick a classified technical identifier with controlled read access and retention.
 
-### 6.2. Header, cookie và query string
+### 6.2. Headers, Cookies, and Query Strings
 
-Cẩn trọng với log:
+Be cautious with logging:
 
-- Tất cả HTTP headers, nhất là `Authorization` và `Cookie`.
-- URL đầy đủ chứa query parameter như `access_token`, mã khôi phục hoặc thông tin người dùng.
-- Query string của form xác thực hoặc liên kết đặt lại mật khẩu.
-- Payload của các endpoint đăng nhập, thanh toán, hỗ trợ khách hàng.
+- All HTTP headers, especially `Authorization` and `Cookie`.
+- Full URLs containing query parameters like `access_token`, recovery codes, or user details.
+- Query strings of authentication forms or password-reset links.
+- Payloads of login, payment, or customer-support endpoints.
 
-Ngay cả khi ứng dụng tự ghi log an toàn, reverse proxy hoặc middleware có thể tự ghi URL đầy đủ. Cần kiểm tra cấu hình ở **toàn bộ luồng thu thập**, không chỉ dòng `logger.info` do đội ứng dụng viết.
+Even if the application logs safely, reverse proxies or middleware can log full URLs automatically. Inspect configuration across the **entire collection pipeline**, not only `logger.info` calls written by the app team.
 
-### 6.3. Exception message, stack trace và chuỗi lỗi gốc
+### 6.3. Exception Messages, Stack Traces, and Cause Chains
 
-Một exception có thể kèm:
+An exception can carry:
 
-- URL của request tới nhà cung cấp.
-- Câu SQL cùng giá trị tham số.
-- Nội dung phản hồi HTTP.
-- Đường dẫn nội bộ hoặc một phần dữ liệu người dùng.
-- Giá trị cấu hình được đưa vào thông báo lỗi.
+- Request URLs sent to providers.
+- SQL queries with parameter values.
+- HTTP response bodies.
+- Internal paths or fragments of user input.
+- Configuration values interpolated into error messages.
 
-Vì vậy, `logger.error("failure", ex)` không phải lúc nào cũng an toàn. Một hướng thiết kế là ghi **mã lỗi phân loại** vào hệ thống log thông thường, còn chẩn đoán chi tiết chỉ được cung cấp theo cơ chế kiểm soát riêng khi thực sự cần và đã đánh giá dữ liệu.
+Thus, `logger.error("failure", ex)` is not always safe. One design pattern is logging **categorized error codes** to standard logs, while detailed diagnostics are restricted to controlled mechanisms only when needed and data-reviewed.
 
-Không nên xóa toàn bộ khả năng chẩn đoán bất chấp hậu quả; thay vào đó, xác định **đúng lớp thông tin cần thiết** và nơi được phép giữ thông tin ấy.
+Do not strip away all diagnostics indiscriminately; instead, identify **the exact layer of information needed** and where it may safely reside.
 
-### 6.4. Log được tạo tự động từ framework hoặc thư viện
+### 6.4. Logs Generated Automatically by Frameworks or Libraries
 
-Nguồn rủi ro có thể nằm ở:
+Risk sources can hide in:
 
-- HTTP client bật wire logging.
-- ORM/SQL logger ghi giá trị bind parameter.
-- Middleware ghi request/response body.
-- Framework security ghi thông tin xác thực.
-- Bộ thu thập trace tự động gắn attributes từ headers.
-- Exception handler ghi lại toàn bộ request context.
+- HTTP clients with wire logging enabled.
+- ORM/SQL loggers printing bound parameter values.
+- Middleware logging request/response bodies.
+- Security frameworks logging authentication details.
+- Trace collectors automatically attaching attributes from headers.
+- Exception handlers dumping full request contexts.
 
-**Đội phát triển không thể chỉ kiểm tra các câu lệnh logging trong code nghiệp vụ.** Cần lập danh sách những thành phần tự phát log, xem cấu hình theo môi trường và kiểm tra khi nâng cấp thư viện.
+**Development teams cannot only check logging calls in business code.** Inventory all components that emit logs, verify environment-specific configs, and review when upgrading libraries.
 
-### 6.5. Dữ liệu trong MDC hoặc context dùng chung
+### 6.5. Data in MDC or Shared Contexts
 
-Mapped Diagnostic Context (MDC) thường được dùng để đưa correlation ID vào nhiều dòng log. Nếu đặt email, số điện thoại hay token vào MDC, **mọi dòng log trong phạm vi đó** có thể mang theo dữ liệu này mà tác giả câu lệnh log không nhận ra.
+Mapped Diagnostic Context (MDC) is often used to attach a correlation ID across many log lines. Placing emails, phone numbers, or tokens into MDC means **every log line in that scope** can carry that data without log authors realizing it.
 
-MDC cũng có vòng đời cần được quản lý, đặc biệt với thread pool. Dữ liệu ngữ cảnh không được dọn có thể xuất hiện trong request tiếp theo khi luồng được tái sử dụng.
+MDC also has a lifecycle requiring management, especially with thread pools. Uncleaned context can bleed into subsequent requests when threads are reused.
 
-## 7. Correlation ID: đủ để truy vết mà không dùng bí mật
+## 7. Correlation IDs: Enough for Tracing Without Using Secrets
 
-Một **correlation ID** giúp nối những sự kiện thuộc cùng một request hoặc giao dịch. Thay vì ghi email vào mỗi dòng, hệ thống có thể sử dụng một định danh ngẫu nhiên không chứa ý nghĩa nghiệp vụ trực tiếp.
+A **correlation ID** links events belonging to the same request or transaction. Instead of logging an email on every line, the system can use a random identifier carrying no direct business meaning.
 
-Ví dụ với SLF4J MDC:
+Example with SLF4J MDC:
 
 ~~~java
 import java.util.UUID;
@@ -411,319 +411,318 @@ static void handleRequest(Runnable action) {
 }
 ~~~
 
-Điều cần chú ý:
+Points to note:
 
-1. ID được tạo ở phía server, thay vì đưa nguyên chuỗi không tin cậy của client vào log.
-2. `remove()` trong `finally` bảo đảm dọn context sau xử lý, kể cả khi có ngoại lệ.
-3. `MDC` phụ thuộc cách logging backend triển khai và thường gắn với ngữ cảnh thực thi hiện tại; **không mặc định được truyền sang thread khác** trong tác vụ bất đồng bộ.
-4. ID vẫn có thể được dùng để liên kết nhiều sự kiện. Vì vậy, phân quyền và thời gian lưu vẫn cần thiết.
+1. The ID is generated server-side, rather than copying an untrusted client string into logs.
+2. `remove()` in `finally` ensures context cleanup after execution, even on exceptions.
+3. `MDC` depends on the logging backend and usually binds to the current execution thread; it **does not automatically propagate across threads** in async work.
+4. The ID can still link multiple events together, so access control and retention remain necessary.
 
-Nếu muốn nhận correlation ID từ hệ thống phía trước, phải có chính sách tin cậy, kiểm tra định dạng, giới hạn độ dài và xử lý ký tự điều khiển. Không tin tưởng nguyên văn ID do client gửi rồi chèn vào log.
+If accepting a correlation ID from an upstream system, establish a trust policy, validate format, bound length, and handle control characters. Never trust client-supplied IDs verbatim and inject them into logs.
 
-## 8. Log injection và dữ liệu không tin cậy
+## 8. Log Injection and Untrusted Data
 
-Ngoài việc để lộ thông tin, log còn có rủi ro **bị làm sai lệch nội dung** nếu chèn trực tiếp giá trị do người dùng kiểm soát. Chuỗi chứa ký tự xuống dòng hoặc ký tự điều khiển có thể làm một thông điệp trông như nhiều bản ghi khác nhau trong hệ thống log dạng văn bản.
+Beyond exposing information, logs risk **content forgery** if user-controlled values are inserted directly. Strings containing newlines or control characters can make one message look like multiple separate entries in text-based log systems.
 
-Ví dụ cần tránh:
+Example to avoid:
 
 ~~~java
-// userInput có thể chứa dấu xuống dòng hoặc ký tự điều khiển.
+// userInput may contain newlines or control characters.
 logger.info("search text: " + userInput);
 ~~~
 
-Vấn đề không chỉ là dùng phép nối chuỗi thay cho placeholder. **Placeholder cũng không tự động bảo đảm mọi sink xử lý chuỗi không tin cậy an toàn**. Điều quan trọng là:
+The issue is not only string concatenation versus placeholders. **Placeholders alone do not guarantee every sink handles untrusted strings safely**. Key practices:
 
-- Không ghi nội dung tìm kiếm nếu không cần thiết.
-- Nếu cần giá trị từ bên ngoài, kiểm tra giới hạn độ dài, tập ký tự và yêu cầu dữ liệu được phép ghi.
-- Sử dụng bộ mã hóa hoặc structured logging phù hợp với định dạng của hệ thống nhận.
-- Không đưa chuỗi không tin cậy vào phần định dạng hoặc tên trường của log.
-- Kiểm thử đường đi tới sink thực tế; không suy luận rằng định dạng JSON tự giải quyết mọi vấn đề.
+- Do not log search text unless truly necessary.
+- When external values are needed, enforce length limits, character sets, and logging allowability.
+- Use encoders or structured logging suitable for the receiving system's format.
+- Never place untrusted strings into log format templates or field names.
+- Test the path all the way to the actual sink; do not assume JSON format automatically solves everything.
 
-### 8.1. Logging có cấu trúc giúp ích nhưng không xóa rủi ro
+### 8.1. Structured Logging Helps but Does Not Eliminate Risk
 
-Structured logging dùng cặp khóa–giá trị như `operation=PAYMENT_CHARGE`, `outcome=DECLINED`, `error_code=GATEWAY_TIMEOUT`. Nó giúp tìm kiếm, thống kê và áp dụng chính sách lọc nhất quán.
+Structured logging uses key-value pairs like `operation=PAYMENT_CHARGE`, `outcome=DECLINED`, `error_code=GATEWAY_TIMEOUT`. It aids searching, aggregation, and consistent filtering policies.
 
-Tuy nhiên, một trường JSON mang tên `rawAuthorizationHeader` vẫn nguy hiểm nếu chứa token. **Cấu trúc tốt không thay thế lựa chọn dữ liệu tốt**.
+Yet a JSON field named `rawAuthorizationHeader` remains dangerous if it holds a token. **Good structure does not replace good data selection**.
 
-## 9. Masking, redaction và pseudonymization: công dụng và giới hạn
+## 9. Masking, Redaction, and Pseudonymization: Uses and Limits
 
-Ba thuật ngữ thường gặp:
+Three common terms:
 
-- **Masking:** che một phần hoặc toàn bộ ký tự khi hiển thị; ví dụ chỉ hiển thị phần cuối một giá trị theo chính sách cho phép.
-- **Redaction:** loại bỏ hoặc thay thế nội dung nhạy cảm khỏi thông điệp hoặc trường dữ liệu.
-- **Pseudonymization:** dùng một mã thay thế để giảm việc gắn trực tiếp dữ liệu với một cá nhân, trong khi khả năng liên kết lại có thể tồn tại theo cách quản lý.
+- **Masking:** hiding part or all of the characters on display, e.g., showing only trailing digits per policy.
+- **Redaction:** removing or replacing sensitive content from messages or fields.
+- **Pseudonymization:** using a substitute identifier to reduce direct linkage to a person, while re-linking may remain possible under controlled management.
 
-| Kỹ thuật | Lợi ích có thể có | Giới hạn cần nhớ |
+| Technique | Potential Benefit | Limits to Remember |
 | --- | --- | --- |
-| Không đưa dữ liệu nhạy cảm vào sự kiện ngay từ đầu | Ngăn phát tán ở nguồn, dễ kiểm tra schema. | Cần thiết kế rõ trường cho phép và rà soát các logger khác. |
-| Redaction trước khi gửi | Giảm nguy cơ từ một số trường không thể tránh. | Có thể bỏ sót định dạng mới, nội dung mã hóa hoặc biến thể tên trường. |
-| Bộ lọc tại log collector | Tăng lớp phòng vệ cho dữ liệu đến từ nhiều ứng dụng. | Dữ liệu gốc có thể đã tồn tại ở ứng dụng, stdout, file tạm hoặc agent. |
-| Masking khi hiển thị | Giảm mức độ lộ cho người xem dashboard. | Giá trị gốc có thể vẫn nằm trong kho lưu trữ hoặc bản xuất. |
-| Mã tham chiếu/pseudonym | Hỗ trợ nối sự kiện mà không lặp lại dữ liệu gốc. | Mã có thể vẫn nhận diện được khi ghép với dữ liệu khác; phải quản lý khóa ánh xạ và quyền truy cập. |
+| Omit sensitive data from events upfront | Prevents spread at the source; easy schema verification. | Requires clear permitted-field design and reviewing other loggers. |
+| Redaction before sending | Reduces risk for some unavoidable fields. | Can miss new formats, encoded content, or field-name variations. |
+| Filtering at log collector | Adds defense in depth across multiple apps. | Original data may already exist in app, stdout, temp files, or agents. |
+| Masking at display time | Reduces exposure to dashboard viewers. | Original values may still sit in storage or exports. |
+| Reference IDs / pseudonyms | Supports event correlation without repeating raw data. | Codes may still identify individuals when combined with other data; mapping keys and access must be managed. |
 
-### 9.1. Vì sao regex redaction không đủ để làm biện pháp chính?
+### 9.1. Why Regex Redaction Is Not Enough as a Primary Defense
 
-Một regex thay `password=...` có thể không bắt được:
+A regex replacing `password=...` may miss:
 
-- `pwd`, `passphrase`, tên trường mới.
-- JSON lồng nhau hoặc dữ liệu được escape theo cách khác.
-- Dữ liệu nằm trong thông điệp ngoại lệ của thư viện.
-- Mã bí mật được chuyển thành chuỗi URL-encoded hoặc base64.
-- Một phần bí mật bị chia giữa nhiều trường hoặc nhiều dòng.
+- `pwd`, `passphrase`, or new field names.
+- Nested JSON or differently escaped data.
+- Data embedded inside third-party exception messages.
+- Secret values URL-encoded or Base64-encoded.
+- Secrets split across multiple fields or lines.
 
-Nếu đầu vào mới xuất hiện mà bộ lọc chưa biết, dữ liệu có thể lọt qua. Vì vậy, **đưa dữ liệu đúng vào log ngay từ nguồn** đáng tin hơn việc log tất cả rồi hy vọng bộ lọc bắt hết.
+When new inputs appear that filters do not recognize, data leaks through. Thus, **putting the right data into logs at the source** is more reliable than logging everything and hoping filters catch it all.
 
-### 9.2. Băm không đồng nghĩa ẩn danh an toàn
+### 9.2. Hashing Is Not Safe Anonymization
 
-Băm một email hoặc số điện thoại bằng SHA-256 không tự bảo đảm không thể suy ra giá trị gốc. Miền giá trị có thể bị đoán và so sánh với bảng băm; cùng dữ liệu có thể tạo cùng hash, cho phép liên kết hành vi giữa các lần xuất hiện.
+Hashing an email or phone number with SHA-256 does not guarantee the original value cannot be recovered. Predictable domains can be guessed and matched against hash tables; identical inputs produce identical hashes, allowing activity correlation across occurrences.
 
-Nếu cần một định danh ổn định để nối sự kiện, có thể cân nhắc mã ngẫu nhiên hoặc cơ chế dẫn xuất có khóa như HMAC **sau khi được đánh giá về mục đích, quản lý khóa và khả năng liên kết**. Không nên mặc định biến dữ liệu cá nhân thành hash là đã có thể lưu vô hạn hoặc chia sẻ không hạn chế.
+If a stable identifier is needed to link events, consider random IDs or keyed derivation such as HMAC **after assessing purpose, key management, and linkability**. Never assume hashing personal data allows indefinite retention or unrestricted sharing.
 
-### 9.3. Mã hóa log không thay thế giới hạn dữ liệu
+### 9.3. Encrypting Logs Does Not Replace Data Minimization
 
-Mã hóa khi truyền và lưu trữ có thể giảm rủi ro truy cập trái phép, nhưng người có quyền giải mã vẫn có thể nhìn thấy dữ liệu. Bản sao đã giải mã, công cụ tìm kiếm và xuất dữ liệu cũng có rủi ro riêng. **Thu thập tối thiểu** vẫn là biện pháp nền tảng.
+Encryption in transit and at rest reduces unauthorized access risk, yet anyone authorized to decrypt can still see the data. Decrypted copies, search indices, and data exports carry their own risks. **Minimal collection** remains foundational.
 
-## 10. Kiểm soát vòng đời log sau khi đã ghi
+## 10. Controlling Log Lifecycles After Writing
 
-Mã nguồn an toàn hơn nếu schema log hạn chế dữ liệu từ đầu, nhưng rủi ro vẫn tồn tại ở khâu thu thập và vận hành.
+Source code is safer when log schemas restrict data from the start, yet risks persist across collection and operations.
 
-### 10.1. Quyền truy cập theo nhu cầu công việc
+### 10.1. Need-to-Know Access Control
 
-Không phải mọi kỹ sư hoặc nhóm hỗ trợ đều cần đọc toàn bộ log ở mọi môi trường. Nên áp dụng quyền truy cập phù hợp với trách nhiệm, ghi nhận hoạt động truy cập khi cần, và có quy trình rõ để cấp quyền điều tra sự cố.
+Not every engineer or support team needs to read all logs in every environment. Apply access permissions aligned with responsibilities, log access activities when appropriate, and maintain clear procedures for granting incident-investigation access.
 
-Cần chú ý quyền với:
+Review permissions for:
 
-- Log production so với log test.
-- Dashboard, truy vấn tìm kiếm, tải file và xuất dữ liệu.
-- Công cụ cảnh báo gửi thông điệp sang chat/email.
-- Tài khoản dịch vụ thu thập log và tích hợp bên thứ ba.
+- Production logs versus test logs.
+- Dashboards, search queries, file downloads, and data exports.
+- Alerting tools sending log snippets to chat/email.
+- Log-collector service accounts and third-party integrations.
 
-Một bảng điều khiển chỉ hiển thị vài trường không có nghĩa mọi người đã mất quyền đọc bản log thô từ API của hệ thống lưu trữ.
+A dashboard displaying only a few fields does not mean users lack permission to query raw log records from the storage API.
 
-### 10.2. Thời hạn lưu và xóa dữ liệu
+### 10.2. Retention Periods and Data Deletion
 
-Log cần có **retention policy** theo mục đích: chẩn đoán lỗi ngắn hạn, phát hiện bất thường hoặc kiểm toán theo yêu cầu. Khi hết thời hạn, cần cơ chế xóa hoặc hết hạn dữ liệu trong kho chính và xem xét cách xử lý bản sao, bản xuất và sao lưu theo chính sách tổ chức.
+Logs need a **retention policy** tied to purpose: short-term debugging, anomaly detection, or required auditing. Upon expiration, ensure deletion or expiration in primary storage and address copies, exports, and backups per organizational policy.
 
-Không nên giữ log “phòng khi một ngày nào đó cần” mà không xác định giới hạn. Lưu càng lâu làm phạm vi dữ liệu tồn tại càng lớn; lưu quá ngắn có thể làm thiếu bằng chứng điều tra. Đây là một đánh đổi cần quyết định theo rủi ro và yêu cầu thực tế.
+Avoid keeping logs "just in case one day we need them" with no defined bound. Longer retention expands the pool of exposed data; too-short retention may leave insufficient investigation evidence. This tradeoff must be decided based on real risks and requirements.
 
-### 10.3. Truyền và lưu trữ an toàn
+### 10.3. Secure Transport and Storage
 
-Các điểm thường phải kiểm tra:
+Common checkpoints:
 
-- Kênh truyền log giữa ứng dụng, agent và hệ thống tập trung được bảo vệ thích hợp.
-- Kho lưu trữ và các bản sao có quyền truy cập được quản lý.
-- Thao tác xuất dữ liệu có chính sách và khả năng truy vết.
-- Không ghi log nhạy cảm vào file tạm hoặc nơi công khai ngoài quy trình đã chọn.
-- Chính sách bảo vệ được áp dụng cả cho công cụ APM, tracing, metrics có labels và crash dump khi chúng có khả năng chứa dữ liệu tương tự.
+- Log transport channels between applications, agents, and central systems are properly protected.
+- Storage repositories and backups have managed access controls.
+- Export operations have policies and auditability.
+- Sensitive logs are not written to temp files or public locations outside chosen workflows.
+- Protections also extend to APMs, tracing, metric labels, and crash dumps when they can capture similar data.
 
-Việc quản lý log phải bao quát **toàn bộ hành trình của dữ liệu**, không chỉ cấu hình logger trong Java.
+Log management must span **the entire data journey**, not just Java logger configurations.
 
-## 11. Khi cần điều tra sự cố sâu hơn bình thường
+## 11. When Investigating Harder-Than-Usual Incidents
 
-Đôi khi một lỗi production chỉ xuất hiện trên dữ liệu hoặc hành vi khó tái hiện. Đội phát triển có thể muốn bật mức `DEBUG` và ghi toàn bộ request để điều tra nhanh. Đây là thời điểm rủi ro tăng mạnh.
+Sometimes a production bug only reproduces on specific data or rare timing. Teams may want to enable `DEBUG` level and log full requests to diagnose fast. That is when risk spikes sharply.
 
-Một quy trình phù hợp hơn:
+A sounder procedure:
 
-1. **Đặt câu hỏi điều tra cụ thể:** cần xác nhận trạng thái nào, nhánh nào, phản hồi mã lỗi nào?
-2. **Tăng khả năng quan sát bằng trường an toàn:** event ID, mã lỗi, thời điểm, khoảng thời gian xử lý, số lượng bản ghi hoặc trạng thái đã phân loại.
-3. **Ưu tiên tái hiện tại môi trường kiểm thử** với dữ liệu giả hoặc dữ liệu đã được xử lý theo chính sách.
-4. Nếu cần thêm thông tin production, **đánh giá và phê duyệt phạm vi thu thập**, giới hạn người truy cập, thời gian bật và thời hạn lưu theo quy trình tổ chức.
-5. **Tắt chế độ chẩn đoán đặc biệt** sau khi hoàn thành; rà soát các bản log hoặc bản xuất đã được tạo.
-6. Bổ sung test/hợp đồng để lần sau không cần ghi dữ liệu nhạy cảm mới nhận ra cùng một loại lỗi.
+1. **Formulate concrete diagnostic questions:** which state, branch, or error code needs confirmation?
+2. **Increase observability with safe fields:** event IDs, error codes, timestamps, durations, record counts, or categorized states.
+3. **Prefer reproducing in test environments** using synthetic data or policy-compliant sanitized data.
+4. If production data is truly required, **evaluate and approve the collection scope**, restrict viewers, bound duration, and enforce retention per organizational process.
+5. **Turn off elevated diagnostics** immediately afterward; review generated logs or exports.
+6. Add tests/contracts so future occurrences of the same bug do not require logging sensitive data.
 
-Không nên cho rằng “chỉ bật DEBUG trong vài phút” khiến việc log token hoặc dữ liệu cá nhân trở nên an toàn.
+Never assume "only turning on DEBUG for a few minutes" makes logging tokens or personal data safe.
 
-## 12. Kiểm thử và kiểm tra để giảm nguy cơ rò rỉ
+## 12. Testing and Verification to Reduce Leakage Risk
 
-Bảo vệ thông tin trong log cần **cả thiết kế và bằng chứng kiểm tra**.
+Protecting log data requires **both design and test evidence**.
 
-### 12.1. Unit test cho schema sự kiện
+### 12.1. Unit Tests for Event Schemas
 
-Trong ví dụ `SafeChargeEvent`, test xác nhận event chỉ có những trường được phép và đúng mã kết quả. Nó giúp ngăn các thay đổi vô tình đưa `ChargeRequest` vào cổng audit của service.
+In the `SafeChargeEvent` example, tests verify that events contain only allowed fields and expected outcome codes. This catches accidental changes passing `ChargeRequest` into the service's event port.
 
-Tuy nhiên, việc chỉ assert `event.outcome()` đúng chưa tự động phát hiện nếu sau này ai đó sửa logger để ghi `request.toString()` ở một vị trí khác. Vì vậy, không nên dừng ở một unit test.
+However, asserting `event.outcome()` alone will not automatically catch someone later editing a logger to print `request.toString()` elsewhere. Do not stop at a single unit test.
 
-### 12.2. Test tích hợp với logger và cấu hình thực
+### 12.2. Integration Tests with Real Loggers and Config
 
-Với những luồng quan trọng, có thể dùng dữ liệu kiểm thử đặc biệt (sentinel) có hình dạng giống dữ liệu nhạy cảm nhưng **không phải bí mật thật**, thực hiện request trong môi trường cô lập, thu nhận log từ sink thực tế rồi tìm xem sentinel có xuất hiện hay không.
+For critical flows, use special test data (sentinels) shaped like sensitive values without being **real secrets**, run requests in an isolated environment, capture logs from the real sink, and assert the sentinel does not appear.
 
-Ví dụ quy trình:
+Example flow:
 
 ~~~text
-Tạo request test với email/token giả có dấu hiệu riêng
+Create test request with distinctively marked fake email/token
                      |
                      v
-Chạy qua các lớp ứng dụng và framework trong môi trường test
+Execute through app and framework layers in test environment
                      |
                      v
-Thu log ở điểm sau formatter/collector được dùng
+Capture logs after the active formatter/collector
                      |
                      v
-Tìm dấu hiệu sentinel và kiểm tra schema
+Scan for sentinel markers and verify schema
                      |
                      v
-Fail test khi phát hiện dữ liệu không được phép
+Fail test if unauthorized data is detected
 ~~~
 
-Kiểm tra này có thể phát hiện cấu hình ghi body/header ngoài ý muốn. Nhưng kết quả “không thấy sentinel” **không chứng minh mọi định dạng bí mật đều được bảo vệ**; cần thiết kế nguồn log an toàn và review thay đổi liên tục.
+This check catches unintended body/header logging configs. Yet "sentinel not found" **does not prove every secret format is protected**; safe log design at the source and continuous change reviews remain essential.
 
-### 12.3. Review những điểm phát log có nguy cơ cao
+### 12.3. Reviewing High-Risk Logging Points
 
-Trong code review, kiểm tra có chủ đích những câu lệnh:
+In code reviews, deliberately check statements that:
 
-- Ghi trực tiếp `request`, `response`, `headers`, `body` hoặc dữ liệu từ DTO.
-- Ghi `exception.getMessage()` hoặc full stack trace từ phụ thuộc ngoài.
-- Bật logging truy vấn SQL kèm tham số.
-- Đưa user ID, email hoặc token vào MDC.
-- In cấu hình, biến môi trường hoặc đối tượng kết nối.
-- Thay đổi formatter, logger hoặc cài đặt thư viện HTTP/APM.
+- Log `request`, `response`, `headers`, `body`, or DTO objects directly.
+- Log `exception.getMessage()` or full stack traces from external dependencies.
+- Enable SQL query logging with parameters.
+- Put user IDs, emails, or tokens into MDC.
+- Print configurations, environment variables, or connection objects.
+- Modify formatters, loggers, or HTTP/APM library settings.
 
-Đừng chỉ tìm chuỗi `password`. Một request object có thể chứa dữ liệu nhạy cảm trong các trường đặt tên hoàn toàn khác.
+Do not search only for the string `password`. A request object can carry sensitive data under completely different field names.
 
-### 12.4. Phân tích tĩnh và các quy tắc đội nhóm
+### 12.4. Static Analysis and Team Conventions
 
-Một số pattern có thể được phát hiện bằng lint hoặc review tự động, ví dụ việc log trực tiếp `Authorization` header hoặc đối tượng chứa trường được đánh dấu nhạy cảm. Nhưng công cụ tự động có thể bỏ sót các đường đi dữ liệu động hoặc thư viện ngoài.
+Some patterns can be flagged by linters or automated checks, such as logging `Authorization` headers or objects with fields marked sensitive. However, automated tools can miss dynamic data flows or third-party libraries.
 
-Quy tắc đội nhóm đơn giản nhưng rõ có thể là: **log sự kiện theo schema cho phép, không log object nghiệp vụ tùy ý, và phải review khi bổ sung một trường mới vào sự kiện production**.
+A simple yet clear team rule can be: **log events according to permitted schemas, never log arbitrary business objects, and require review whenever adding a new field to production events**.
 
-## 13. Tình huống thực tế: lỗi thanh toán kéo theo lộ token trong log
+## 13. Practical Scenario: Payment Failure Triggers Token Leak in Logs
 
-Giả sử hệ thống gặp timeout khi gọi nhà cung cấp thanh toán. Để tìm nguyên nhân, một lập trình viên thêm:
+Suppose a system experiences timeouts calling a payment provider. To find the root cause, a developer adds:
 
 ~~~java
-// Không nên triển khai:
+// Do not deploy:
 logger.error("Payment failure request={} error={}", request, exception);
 ~~~
 
-`request` chứa email và token thanh toán. `exception` có thể chứa phản hồi thô của provider. Sau khi deploy, log được gửi sang bộ thu thập, cảnh báo và hệ thống lưu trữ dài hạn.
+`request` contains email and payment token. `exception` may carry raw provider responses. After deployment, logs ship to collectors, alerts, and long-term storage.
 
-### 13.1. Phân tích sai sót
+### 13.1. Analyzing the Mistake
 
-- **Mục tiêu chẩn đoán hợp lý:** biết timeout ở bước nào, tác động tới bao nhiêu request, có đang retry hay không.
-- **Dữ liệu đã thu thập thừa:** email, token và thông điệp lỗi thô không cần thiết để thống kê timeout.
-- **Phạm vi rủi ro:** có thể có nhiều bản sao của dòng log, không chỉ một file trên máy chủ.
-- **Vấn đề thiết kế:** thay vì log một schema chẩn đoán, mã đang để kiểu dữ liệu request và exception quyết định nội dung ghi.
+- **Valid diagnostic goal:** know which step timed out, how many requests failed, and whether retries occurred.
+- **Excess data collected:** email, token, and raw error messages were unnecessary for counting timeouts.
+- **Risk scope:** multiple copies of the log line may exist, not just one server file.
+- **Design flaw:** instead of logging a diagnostic schema, code let request and exception types dictate logged contents.
 
-### 13.2. Cách cải thiện
+### 13.2. How to Improve
 
-Một sự kiện có thể chỉ cần:
+An event might only need:
 
 ~~~text
 operation=PAYMENT_CHARGE
 outcome=ERROR
 error_code=GATEWAY_TIMEOUT
-event_id=<mã ngẫu nhiên do server sinh>
-duration_ms=<thời gian đã đo>
+event_id=<server-generated random ID>
+duration_ms=<measured duration>
 retry_decision=SCHEDULED
 ~~~
 
-Các giá trị trên là **ví dụ trường chẩn đoán**, không phải log thực từ hệ thống. Nếu số lần retry hoặc thời gian xử lý có ràng buộc bảo mật riêng, chúng cũng cần được đánh giá theo chính sách.
+These values are **example diagnostic fields**, not real system logs. If retry counts or processing durations have specific security constraints, evaluate them against policy too.
 
-Sau đó:
+Next steps:
 
-1. Loại việc ghi toàn bộ request và exception khỏi đường log thông thường.
-2. Kiểm tra cấu hình HTTP client/SDK để tránh nguồn log tự động tương tự.
-3. Bổ sung test kiểm tra schema và sentinel trong môi trường tích hợp.
-4. Nếu thông tin nhạy cảm **đã đi vào production log**, xử lý như một sự kiện có khả năng lộ lọt: xác định hệ thống và bản sao liên quan, hạn chế truy cập, đánh giá phạm vi, thu hồi/đổi token khi phù hợp, và xóa hoặc cách ly dữ liệu theo quy trình.
-5. Bổ sung quy tắc review để hạn chế việc tái diễn.
+1. Remove logging full requests and exceptions from the regular log path.
+2. Check HTTP client/SDK configuration to eliminate similar automatic log sources.
+3. Add schema and sentinel tests in the integration environment.
+4. If sensitive data **already reached production logs**, treat it as a potential exposure: identify affected systems and copies, restrict access, assess scope, revoke/rotate active tokens if appropriate, and delete or isolate data per procedure.
+5. Add review rules to prevent recurrence.
 
-Điểm quan trọng là **xử lý cả dữ liệu đã phát tán**. Việc chỉ sửa dòng log trong phiên bản mới không tự xóa các bản sao cũ.
+Critically, **address already-disseminated data**. Fixing the log line in a new release does not erase old copies.
 
-## 14. Đánh đổi: bảo mật và khả năng chẩn đoán
+## 14. Tradeoff: Security vs. Diagnosability
 
-### 14.1. Quá ít log cũng có chi phí
+### 14.1. Too Little Logging Also Has a Cost
 
-Nếu ứng dụng chỉ ghi “error” cho mọi lỗi, người vận hành khó phân biệt timeout, đầu vào không hợp lệ, cấu hình sai và lỗi nghiệp vụ. Hậu quả có thể là điều tra chậm, sửa sai điểm hoặc thiếu bằng chứng về sự cố.
+If an app logs only "error" for every failure, operators struggle to tell timeouts, invalid inputs, misconfigurations, and business errors apart. That leads to slow investigations, wrong fixes, or missing incident evidence.
 
-Giải pháp không phải log mọi thứ, mà là chọn **tập trường đủ khả năng chẩn đoán**: thao tác, kết quả, mã lỗi ổn định, mốc thời gian, phiên bản chính sách, độ trễ, ID tương quan nếu cần.
+The solution is not logging everything, but picking a **field set sufficient for diagnosis**: operation, outcome, stable error code, timestamp, policy version, latency, and correlation ID if needed.
 
-### 14.2. Thêm trường an toàn vẫn có chi phí
+### 14.2. Adding Even Safe Fields Has a Cost
 
-Mỗi trường log mới có thể tăng dung lượng, làm thay đổi schema dashboard, tăng số chiều trong metrics hoặc tạo thêm khả năng liên kết hoạt động. Nên xác định nhu cầu và chính sách trước khi thêm, kể cả khi trường không phải bí mật rõ ràng.
+Every new log field increases volume, changes dashboard schemas, expands metric cardinality, or adds activity-correlation power. Confirm need and policy before adding fields, even when not blatantly secret.
 
-### 14.3. Kiểm toán không đồng nghĩa với ghi tự do
+### 14.3. Auditing Does Not Mean Unrestricted Logging
 
-Một số sự kiện quan trọng cần bằng chứng kiểm toán với yêu cầu lưu giữ và tính toàn vẹn cao hơn log ứng dụng thông thường. Nếu nghiệp vụ yêu cầu ghi nhận giao dịch, cần thiết kế một **audit trail có hợp đồng và cơ chế bảo vệ riêng**: dữ liệu nào bắt buộc, ai được truy cập, khi nào ghi, có thể mất không, có cần chống sửa đổi hay không.
+Certain critical events need audit evidence with stronger retention and integrity guarantees than normal application logs. When business rules require transaction records, design an **audit trail with dedicated contracts and protections**: required fields, access permissions, write timing, loss tolerance, and tamper resistance.
 
-Không nên giải quyết yêu cầu ấy bằng việc ghi cả request chứa bí mật vào `logger.info`. **Dữ liệu kiểm toán được phép lưu** cũng phải giới hạn theo mục đích và chính sách.
+Never satisfy audit requirements by dumping secret-laden requests into `logger.info`. **Permitted audit data** must also stay bounded by purpose and policy.
 
-## 15. Quy trình ra quyết định khi thêm một sự kiện log
+## 15. Decision Workflow When Adding a Log Event
 
-Khi viết hoặc review một câu lệnh logging mới, áp dụng sáu bước:
+When writing or reviewing a new logging statement, follow six steps:
 
-**Bước 1 — Xác định mục đích.** Dòng log trả lời câu hỏi vận hành hoặc điều tra nào? Nếu không có mục đích cụ thể, cân nhắc không ghi.
+**Step 1 — Define purpose.** Which operational or diagnostic question does this log line answer? If none, consider omitting it.
 
-**Bước 2 — Xác định mức nhạy cảm của dữ liệu.** Trường có chứa token, dữ liệu khách hàng, nội dung riêng tư hoặc định danh có khả năng liên kết không? Có cách diễn đạt bằng mã trạng thái không?
+**Step 2 — Assess data sensitivity.** Could fields contain tokens, customer data, private content, or linkable identifiers? Can they be expressed as status codes?
 
-**Bước 3 — Thiết kế schema allowlist.** Ghi những trường an toàn thực sự cần. Tránh truyền nguyên request, exception, JSON payload hoặc object `toString()`.
+**Step 3 — Design an allowlist schema.** Log only the safe fields actually needed. Avoid passing raw requests, exceptions, JSON payloads, or `toString()` objects.
 
-**Bước 4 — Xem xét nguồn và vòng đời.** Dòng log có thể xuất hiện tại app, proxy, APM, collector, dashboard và bản xuất nào? Ai có quyền đọc và lưu bao lâu?
+**Step 4 — Review sources and lifecycle.** Which apps, proxies, APMs, collectors, dashboards, and exports will carry this line? Who has read access and for how long?
 
-**Bước 5 — Kiểm tra bằng chứng.** Review mã, test schema và kiểm tra tích hợp các điểm ghi log quan trọng bằng dữ liệu giả. Đừng dựa hoàn toàn vào một bộ regex che dữ liệu.
+**Step 5 — Verify with evidence.** Code reviews, schema tests, and integration tests at key log points using fake data. Do not rely solely on regex redaction.
 
-**Bước 6 — Đánh giá lại khi hệ thống đổi.** Khi thêm field mới, cập nhật SDK, bật debug hay thay pipeline thu thập, kiểm tra khả năng rò rỉ và chính sách lưu tương ứng.
+**Step 6 — Re-evaluate on change.** When adding new fields, upgrading SDKs, enabling debug modes, or changing collection pipelines, re-check leakage risk and retention rules.
 
-Một nhận xét code review có thể viết:
+A constructive code review comment might read:
 
-> “Mục tiêu của log này là chẩn đoán timeout thanh toán. Chúng ta chỉ cần `eventId`, `operation`, `errorCode` và thời gian xử lý. Việc ghi cả `ChargeRequest` sẽ đưa token và email vào hệ thống log tập trung. Đề nghị dùng sự kiện theo schema có trường được phép, đồng thời bổ sung test xác nhận dữ liệu giả nhạy cảm không xuất hiện trong sink.”
+> "The goal of this log is diagnosing payment timeouts. We only need `eventId`, `operation`, `errorCode`, and duration. Logging the whole `ChargeRequest` sends tokens and emails into centralized logs. Recommend switching to an allowlisted event schema and adding a test verifying fake sensitive data does not reach the sink."
 
-Nhận xét như vậy nêu rõ **rủi ro, mục đích và giải pháp cụ thể**, hữu ích hơn một quy tắc chung kiểu “không log thông tin nhạy cảm”.
+Such feedback states **risk, purpose, and a concrete solution**, which is far more helpful than a vague "don't log sensitive info."
 
-## 16. Bài tập tình huống
+## 16. Case Studies
 
-### Tình huống A: request DTO thay đổi
+### Case A: Request DTO Evolves
 
-Một service có dòng `logger.debug("request={}", request)`. Ban đầu `request` chỉ chứa mã tác vụ. Sau vài tháng, đội khác thêm `email` và `resetToken` vào record, nhưng không sửa dòng log.
+A service has `logger.debug("request={}", request)`. Initially `request` holds only a task ID. Months later, another team adds `email` and `resetToken` to the record without touching the log line.
 
-**Câu hỏi:** rủi ro xuất hiện từ đâu? Tại sao code review thay đổi DTO cũng cần quan tâm logging?
+**Question:** Where does the risk come from? Why must DTO reviews consider logging?
 
-**Gợi ý:** cách biểu diễn `toString()` của record có thể thay đổi cùng cấu trúc trường; log phụ thuộc ngầm vào kiểu dữ liệu. Nên đổi sang event schema có trường cho phép và rà soát nơi khác dùng request trực tiếp.
+**Hint:** A record's `toString()` changes alongside its fields; logging silently depends on the data type. Switch to an allowlisted event schema and inspect other direct usages of `request`.
 
-### Tình huống B: một hệ thống che email bằng hash
+### Case B: Masking Emails by Hashing
 
-Một nhóm ghi SHA-256 của email để nối các sự kiện giữa nhiều phiên. Họ khẳng định “hash không còn là dữ liệu người dùng nên có thể lưu mãi”.
+A team logs SHA-256 of emails to join events across sessions. They assert "hashes are no longer user data, so we can keep them forever."
 
-**Câu hỏi:** kết luận này thiếu điều gì?
+**Question:** What does this conclusion miss?
 
-**Gợi ý:** hash có thể bị đoán bằng từ điển, đặc biệt với miền dữ liệu dễ đoán; cùng hash cho phép liên kết nhiều hoạt động. Cần cân nhắc mục đích, quyền truy cập, retention, phương pháp tạo mã và khả năng nhận diện lại.
+**Hint:** Hashes can be dictionary-attacked, especially over predictable domains; identical hashes link activities across time. Evaluate purpose, access rights, retention, derivation methods, and re-identification risk.
 
-### Tình huống C: lỗi chỉ xuất hiện ở production
+### Case C: Bug Appears Only in Production
 
-Nhóm vận hành đề nghị bật HTTP wire logging cho mọi request trong một tuần để bắt lỗi kết nối.
+Operations proposes enabling HTTP wire logging for all requests for a week to catch connection failures.
 
-**Câu hỏi:** những nguy cơ nào cần kiểm tra và nên thử giải pháp nào trước?
+**Question:** Which risks must be checked, and what solutions should be tried first?
 
-**Gợi ý:** wire logging có thể ghi headers, cookies, query string và body. Trước hết xác định tín hiệu cần thu (trạng thái, thời lượng, mã lỗi, endpoint đã phân loại); dùng log schema an toàn, metrics và trace có giới hạn, chỉ thu chi tiết hơn qua quy trình có kiểm soát nếu thật cần.
+**Hint:** Wire logging captures headers, cookies, query strings, and bodies. First identify needed signals (status, duration, error code, categorized endpoint); use safe log schemas, metrics, and bounded traces, escalating to controlled detailed capture only if truly necessary.
 
-### Tình huống D: đã xóa dòng log nhưng dữ liệu vẫn lộ
+### Case D: Log Line Deleted Yet Data Remains Exposed
 
-Một token đã bị ghi vào log trong một ngày. Lập trình viên xóa câu lệnh và deploy bản mới, tuyên bố sự cố đã kết thúc.
+A token was logged for a day. A developer deletes the statement, deploys a new build, and declares the incident closed.
 
-**Câu hỏi:** còn những bước nào ngoài thay mã?
+**Question:** What steps remain beyond changing code?
 
-**Gợi ý:** phải xác định các hệ thống và bản sao đã nhận dữ liệu, giới hạn quyền truy cập, đánh giá phạm vi, xử lý token còn hiệu lực và thực hiện xóa/cách ly hoặc thông báo theo quy trình áp dụng. Việc sửa code chỉ ngăn phát sinh mới từ dòng log đó.
+**Hint:** Identify downstream systems and copies that received the data, restrict access, assess scope, address still-valid tokens, and delete/quarantine or notify per applicable procedures. Fixing code only prevents new lines from that statement.
 
-## 17. Checklist review logging an toàn
+## 17. Secure Logging Review Checklist
 
-- [ ] Dòng log có mục đích chẩn đoán/giám sát/kiểm toán cụ thể.
-- [ ] Schema chỉ gồm các trường được phép, không ghi nguyên request/response.
-- [ ] Không ghi mật khẩu, OTP, API key, access/refresh token, cookie phiên hoặc bí mật thanh toán.
-- [ ] Email, điện thoại, địa chỉ, IP và định danh có khả năng liên kết đã được phân loại theo ngữ cảnh.
-- [ ] Tôi đã rà soát `toString()` của DTO/record và các trường có thể được thêm về sau.
-- [ ] Không mặc định exception message hoặc stack trace từ thư viện ngoài là an toàn.
-- [ ] Log của HTTP client, ORM, framework, proxy và APM đã được xem xét.
-- [ ] Correlation ID có nguồn tin cậy, định dạng phù hợp và vòng đời MDC được dọn đúng.
-- [ ] Không chèn nguyên văn dữ liệu không tin cậy vào log mà bỏ qua yêu cầu mã hóa/giới hạn độ dài.
-- [ ] Redaction và masking là lớp bổ sung, không thay thế thu thập tối thiểu ở nguồn.
-- [ ] Nếu dùng hash hoặc mã thay thế, đã đánh giá khả năng liên kết và nhận diện lại.
-- [ ] Quyền truy cập, bản xuất, thời hạn lưu và các bản sao của log được quản lý.
-- [ ] Test dùng dữ liệu giả để kiểm tra schema và các đường log quan trọng.
-- [ ] Chế độ DEBUG hoặc thu thập tăng cường có kiểm soát phạm vi và thời gian bật.
-- [ ] Khi phát hiện dữ liệu đã lộ, có quy trình đánh giá và xử lý cả những bản sao đã tồn tại.
+- [ ] The log line serves a concrete diagnostic/monitoring/audit purpose.
+- [ ] Schema includes only permitted fields, never raw requests/responses.
+- [ ] Never logs passwords, OTPs, API keys, access/refresh tokens, session cookies, or payment secrets.
+- [ ] Emails, phone numbers, addresses, IPs, and linkable identifiers are classified per context.
+- [ ] I reviewed `toString()` of DTOs/records and potential future field additions.
+- [ ] External exception messages or stack traces are not assumed safe by default.
+- [ ] HTTP client, ORM, framework, proxy, and APM logs have been reviewed.
+- [ ] Correlation IDs have trusted sources, valid formats, and properly cleaned MDC lifecycles.
+- [ ] Untrusted data is not inserted verbatim while bypassing encoding/length limits.
+- [ ] Redaction and masking act as supplementary layers, not replacements for minimal collection at source.
+- [ ] If hashes or substitute IDs are used, linkability and re-identification risks are assessed.
+- [ ] Log access rights, exports, retention limits, and copies are governed.
+- [ ] Tests use fake data to verify schemas and critical log paths.
+- [ ] DEBUG mode or enhanced capture has controlled scope and active duration.
+- [ ] When leaked data is discovered, procedures exist to evaluate and clean up existing copies.
 
-## 18. Kết luận
+## 18. Conclusion
 
-**Giới hạn dữ liệu nhạy cảm trong log** là một phần của chất lượng bảo mật, không chỉ là một quy tắc định dạng. Log hữu ích phải cho biết **điều gì xảy ra, ở bước nào và thuộc loại lỗi nào**, nhưng không cần tự động chứa mọi dữ liệu mà ứng dụng đang xử lý.
+**Limiting sensitive data in logs** is part of security quality, not merely a formatting convention. Useful logs tell you **what happened, at which step, and under which error category**, without automatically capturing every piece of data the application processes.
 
-Trong **CODE_QUALITY_FUNDAMENTALS**, một mã nguồn đáng tin cậy và dễ bảo trì nên có **hợp đồng logging rõ**, ưu tiên **allowlist dữ liệu**, tránh bí mật và nội dung request thô, kiểm soát **quyền truy cập và vòng đời log**, đồng thời kiểm thử những đường đi có rủi ro. Khả năng quan sát tốt và bảo vệ dữ liệu không đối lập nhau: một sự kiện chẩn đoán được thiết kế đúng có thể giúp điều tra nhanh hơn **với ít thông tin nhạy cảm hơn**.
-
+In **CODE_QUALITY_FUNDAMENTALS**, reliable and maintainable code should establish **clear logging contracts**, prefer **data allowlists**, avoid secrets and raw request payloads, govern **log access and lifecycles**, and test high-risk paths. Good observability and data protection are not opposites: a well-designed diagnostic event enables faster investigation **with less sensitive information**.

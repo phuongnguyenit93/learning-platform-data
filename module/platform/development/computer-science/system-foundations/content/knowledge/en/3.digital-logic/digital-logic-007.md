@@ -1,54 +1,54 @@
-# Máy trạng thái hữu hạn và điều khiển hoạt động của mạch
+# Finite State Machines and Controlling Circuit Operation
 
-Một mạch số có thể thực hiện phép cộng, so sánh hoặc dịch bit bằng các cổng logic tổ hợp. Nhưng nhiều thiết bị cần nhớ mình đang ở bước nào của một quy trình: bộ điều khiển giao thông phải biết pha đèn hiện tại, bộ điều khiển giao tiếp phải biết đang chờ bit nào, và một datapath cần biết khi nào nạp toán hạng, khi nào thực hiện phép toán, khi nào ghi kết quả. Những mạch này cần **trạng thái**.
+A digital circuit can perform addition, comparison, or bit shifting with combinational logic gates. Yet many devices must remember which step of a procedure they are in: a traffic controller must know the current light phase, a communication controller must know which bit it is waiting for, and a datapath must know when to load operands, when to execute an operation, and when to write back the result. These circuits need **state**.
 
-**Máy trạng thái hữu hạn (Finite State Machine – FSM)** là mô hình mô tả một mạch tuần tự bằng một tập hữu hạn trạng thái, các điều kiện chuyển trạng thái và đầu ra tương ứng. Mỗi trạng thái đại diện cho một chế độ hoạt động có ý nghĩa. Tại một cạnh clock, mạch cập nhật trạng thái theo đầu vào và trạng thái hiện tại; logic điều khiển dựa trên trạng thái để phát các tín hiệu bật/tắt thanh ghi, bộ đếm, ALU, bộ nhớ hoặc giao tiếp.
+A **Finite State Machine (FSM)** is a model describing a sequential circuit with a finite set of states, state-transition conditions, and corresponding outputs. Each state represents a meaningful operating mode. At a clock edge, the circuit updates its state based on inputs and the current state; control logic uses the state to assert signals enabling or disabling registers, counters, the ALU, memory, or interfaces.
 
-FSM thường được triển khai bằng ba phần: **state register** lưu trạng thái hiện tại, **next-state logic** tính trạng thái kế tiếp, và **output logic** tạo tín hiệu điều khiển. Cách tổ chức này giúp thiết kế có cấu trúc, kiểm tra được từng đường chuyển và giảm nguy cơ mạch vô tình giữ giá trị cũ hoặc phát nhiều tín hiệu xung đột.
+An FSM is typically implemented in three parts: a **state register** storing the current state, **next-state logic** computing the next state, and **output logic** generating control signals. This organization keeps designs structured, makes every transition testable, and reduces the risk of circuits unintentionally retaining stale values or issuing conflicting signals.
 
-Bài học trình bày FSM đồng bộ, state diagram và state table, mô hình Moore/Mealy, mã hóa trạng thái, reset và timing, cách viết RTL có thể tổng hợp, ví dụ bộ điều khiển datapath và bộ phát hiện chuỗi bit. Bài cũng đề cập các lỗi thực tế như latch ngoài ý muốn, glitch, metastability ở tín hiệu bất đồng bộ, trạng thái không hợp lệ và chuyển trạng thái không an toàn.
+This lesson covers synchronous FSMs, state diagrams and state tables, Moore/Mealy models, state encoding, reset and timing, synthesizable RTL coding, a datapath controller example, and a bit-sequence detector. It also addresses practical pitfalls such as unintended latches, glitches, metastability on asynchronous signals, illegal states, and unsafe transitions.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt mạch tổ hợp và mạch tuần tự, giải thích vì sao FSM cần phần tử nhớ.
-2. Xác định trạng thái, đầu vào, đầu ra, điều kiện chuyển và trạng thái khởi đầu của một bài toán điều khiển.
-3. Biểu diễn FSM bằng state diagram và state transition table.
-4. Phân biệt máy Moore và máy Mealy, nhận biết ưu/nhược điểm của từng mô hình.
-5. Giải thích vai trò của flip-flop, clock, reset và logic trạng thái kế tiếp.
-6. So sánh mã hóa trạng thái binary, one-hot và Gray.
-7. Viết FSM bằng SystemVerilog theo cấu trúc state register, next-state logic và output logic.
-8. Phân tích cách FSM phát tín hiệu điều khiển cho datapath trong từng chu kỳ.
-9. Nhận diện latch suy diễn, glitch, metastability và vấn đề clock-domain crossing.
-10. Thiết kế reset, trạng thái mặc định và cơ chế phục hồi khi gặp trạng thái không hợp lệ.
-11. Kiểm thử FSM bằng testbench, waveform, assertion và các tình huống biên.
-12. Đọc sơ đồ trạng thái để suy luận hành vi và kiểm tra tính đầy đủ của thiết kế.
+1. Distinguish combinational and sequential circuits, and explain why an FSM needs memory elements.
+2. Identify states, inputs, outputs, transition conditions, and the initial state of a control problem.
+3. Represent an FSM using a state diagram and state transition table.
+4. Distinguish Moore and Mealy machines, and recognize the trade-offs of each model.
+5. Explain the roles of flip-flops, clock, reset, and next-state logic.
+6. Compare binary, one-hot, and Gray state encodings.
+7. Write an FSM in SystemVerilog structured into state register, next-state logic, and output logic.
+8. Analyze how an FSM drives datapath control signals on each cycle.
+9. Identify inferred latches, glitches, metastability, and clock-domain crossing issues.
+10. Design reset, default states, and recovery mechanisms for illegal states.
+11. Verify an FSM using testbenches, waveforms, assertions, and boundary cases.
+12. Read a state diagram to reason about behavior and check design completeness.
 
-## 1. Mạch tổ hợp và mạch tuần tự
+## 1. Combinational and Sequential Circuits
 
-### 1.1. Mạch tổ hợp
+### 1.1. Combinational circuits
 
-Trong mạch tổ hợp, đầu ra tại thời điểm hiện tại chỉ phụ thuộc vào đầu vào hiện tại. Mạch không lưu lịch sử hoạt động.
+In a combinational circuit, the output at the current instant depends solely on the current inputs. The circuit does not store operating history.
 
-Ví dụ:
+Examples:
 
-- Cổng AND: đầu ra bằng 1 khi cả hai đầu vào bằng 1.
-- Bộ cộng: đầu ra là tổng của hai toán hạng.
-- Multiplexer: chọn một trong nhiều đầu vào theo tín hiệu select.
-- Bộ giải mã: chuyển mã nhị phân thành một tập tín hiệu đầu ra.
+- AND gate: output equals 1 when both inputs equal 1.
+- Adder: output is the sum of two operands.
+- Multiplexer: selects one of several inputs based on a select signal.
+- Decoder: converts a binary code into a set of output signals.
 
-Có thể mô tả mạch tổ hợp bằng hàm:
+A combinational circuit can be described by a function:
 
 \[
 Y = F(X)
 \]
 
-Trong đó X là vector đầu vào và Y là vector đầu ra.
+Where X is the input vector and Y is the output vector.
 
-### 1.2. Mạch tuần tự
+### 1.2. Sequential circuits
 
-Mạch tuần tự có phần tử nhớ. Đầu ra hoặc hành vi kế tiếp phụ thuộc vào cả đầu vào hiện tại lẫn trạng thái đã lưu:
+A sequential circuit has memory elements. Outputs or next behavior depend on both current inputs and stored state:
 
 \[
 S_{next} = F(S_{current}, X)
@@ -58,13 +58,13 @@ S_{next} = F(S_{current}, X)
 Y = G(S_{current}, X)
 \]
 
-S là trạng thái; X là đầu vào; Y là đầu ra. Nếu đầu ra chỉ phụ thuộc trạng thái thì đây là dạng Moore; nếu phụ thuộc cả trạng thái và đầu vào thì đây là dạng Mealy.
+S is the state; X is the input; Y is the output. If outputs depend only on state, this is the Moore form; if they depend on both state and inputs, this is the Mealy form.
 
-Ví dụ, bộ điều khiển thang máy cần nhớ tầng hiện tại và hướng di chuyển. Chỉ nhìn nút bấm đang được nhấn không đủ để quyết định động cơ phải làm gì; quyết định còn phụ thuộc trạng thái trước đó.
+For example, an elevator controller must remember the current floor and direction of travel. Looking only at the currently pressed button is insufficient to decide what the motor should do; the decision also depends on the prior state.
 
-### 1.3. Phần tử nhớ và feedback
+### 1.3. Memory elements and feedback
 
-Một FSM đồng bộ thường dùng flip-flop để lưu mã trạng thái. Logic tổ hợp đọc mã trạng thái hiện tại và các đầu vào, tính mã trạng thái kế tiếp. Mã này được nạp vào flip-flop ở cạnh clock được chọn.
+A synchronous FSM typically uses flip-flops to store the state code. Combinational logic reads the current state code and inputs to compute the next state code. This code is loaded into the flip-flops at the selected clock edge.
 
 ~~~text
                  ┌──────────────────────┐
@@ -85,97 +85,97 @@ Reset ────────────────────────�
                                                 Control outputs
 ~~~
 
-Feedback từ state register làm mạch có khả năng ghi nhớ trạng thái. Không có phần tử nhớ, mạch không thể phân biệt hai lịch sử khác nhau nếu đầu vào hiện tại giống nhau.
+Feedback from the state register enables the circuit to remember state. Without memory elements, a circuit cannot distinguish two different histories if current inputs are identical.
 
-### 1.4. Vì sao gọi là hữu hạn?
+### 1.4. Why is it called finite?
 
-FSM có một tập trạng thái hữu hạn S. Nếu có N trạng thái, mã hóa binary tối thiểu cần:
+An FSM has a finite set of states S. With N states, binary encoding requires at least:
 
 \[
 \lceil \log_2(N) \rceil
 \]
 
-bit để biểu diễn trạng thái. Mạch one-hot thường dùng N flip-flop, mỗi trạng thái có một bit riêng.
+bits to represent the state. A one-hot circuit typically uses N flip-flops, giving each state its own bit.
 
-Tính hữu hạn giúp có thể liệt kê và kiểm tra mọi trạng thái, mọi chuyển tiếp. Dù hệ thống tổng thể có bộ đếm hoặc dữ liệu lớn, phần điều khiển vẫn có thể được mô hình hóa bằng FSM kết hợp với datapath.
+Finiteness makes it possible to enumerate and verify every state and every transition. Even when the overall system contains large counters or data, the control portion can still be modeled as an FSM paired with a datapath.
 
-## 2. Thành phần của một FSM
+## 2. Components of an FSM
 
-### 2.1. Tập trạng thái
+### 2.1. State set
 
-Tập trạng thái liệt kê các chế độ hoạt động mà mạch có thể ở trong đó. Ví dụ bộ điều khiển đơn giản có:
+The state set enumerates the operating modes the circuit can occupy. For example, a simple controller has:
 
-- IDLE: chờ yêu cầu.
-- LOAD: nạp dữ liệu.
-- EXECUTE: thực hiện phép toán.
-- WRITEBACK: ghi kết quả.
-- DONE: báo hoàn tất.
+- IDLE: waiting for a request.
+- LOAD: loading data.
+- EXECUTE: executing the operation.
+- WRITEBACK: writing back the result.
+- DONE: signaling completion.
 
-Tên trạng thái nên thể hiện hành vi hoặc giai đoạn, tránh đặt tên chỉ dựa vào mã nhị phân như STATE_01 nếu không có lý do.
+State names should reflect behavior or phase; avoid naming states solely after binary codes like STATE_01 without good reason.
 
-### 2.2. Đầu vào
+### 2.2. Inputs
 
-Đầu vào quyết định chuyển trạng thái. Ví dụ:
+Inputs determine state transitions. Examples:
 
-- start: bắt đầu một thao tác.
-- ready: dữ liệu hoặc tài nguyên đã sẵn sàng.
-- valid: đầu vào chứa dữ liệu hợp lệ.
-- timeout: bộ đếm thời gian đã hết.
-- error: phát hiện điều kiện lỗi.
-- reset: đưa FSM về trạng thái khởi đầu.
+- start: start an operation.
+- ready: data or resource is ready.
+- valid: input carries valid data.
+- timeout: timer has expired.
+- error: an error condition is detected.
+- reset: return the FSM to the initial state.
 
-Với FSM đồng bộ, các đầu vào dùng trong logic chuyển trạng thái cần ổn định quanh cạnh clock lấy mẫu. Tín hiệu từ nút nhấn, cảm biến hoặc clock domain khác cần được đồng bộ và xử lý phù hợp trước khi dùng.
+For synchronous FSMs, inputs used in transition logic must be stable around the sampling clock edge. Signals from push buttons, sensors, or other clock domains must be synchronized and handled appropriately before use.
 
-### 2.3. Đầu ra và tín hiệu điều khiển
+### 2.3. Outputs and control signals
 
-Đầu ra có thể là:
+Outputs can be:
 
-- Tín hiệu enable cho thanh ghi.
-- Tín hiệu chọn multiplexer.
-- Lệnh đọc/ghi bộ nhớ.
-- Tín hiệu bắt đầu ALU.
-- Tín hiệu điều khiển motor hoặc đèn.
-- Cờ busy, done, error.
-- Tín hiệu handshake valid/ready.
+- Register enable signals.
+- Multiplexer select signals.
+- Memory read/write commands.
+- ALU start signals.
+- Motor or light control signals.
+- Busy, done, or error flags.
+- Valid/ready handshake signals.
 
-Đầu ra phải có ý nghĩa rõ ở từng trạng thái. Nếu nhiều tín hiệu có thể cùng bật, cần xác định liệu điều đó hợp lệ hay tạo thao tác xung đột.
+Outputs must have clear meaning in every state. If multiple signals can be asserted simultaneously, determine whether that is valid or causes conflicting operations.
 
-### 2.4. Hàm chuyển trạng thái
+### 2.4. State transition function
 
-Hàm chuyển trạng thái xác định trạng thái kế tiếp từ trạng thái hiện tại và đầu vào:
+The state transition function specifies the next state from the current state and inputs:
 
 \[
 S_{next} = F(S, X)
 \]
 
-Ví dụ:
+Examples:
 
-- IDLE và start = 0: giữ IDLE.
-- IDLE và start = 1: chuyển LOAD.
-- LOAD và data_valid = 0: giữ LOAD.
-- LOAD và data_valid = 1: chuyển EXECUTE.
+- IDLE and start = 0: stay in IDLE.
+- IDLE and start = 1: transition to LOAD.
+- LOAD and data_valid = 0: stay in LOAD.
+- LOAD and data_valid = 1: transition to EXECUTE.
 
-Mọi tổ hợp đầu vào có thể xảy ra nên có hành vi được xác định. Nếu một điều kiện không được liệt kê, cần xác định rõ mạch giữ trạng thái hay chuyển về trạng thái an toàn.
+Every possible input combination should have defined behavior. If a condition is unlisted, specify clearly whether the circuit holds state or moves to a safe state.
 
-### 2.5. Trạng thái khởi đầu
+### 2.5. Initial state
 
-FSM cần trạng thái bắt đầu sau reset, ví dụ IDLE. Reset phải đưa state register về một mã xác định để logic điều khiển không bắt đầu từ trạng thái ngẫu nhiên.
+An FSM needs a starting state after reset, such as IDLE. Reset must set the state register to a defined code so control logic does not start from a random state.
 
-Trạng thái reset là một phần của đặc tả. Nếu hệ thống cần chờ thiết bị ổn định sau khi bật nguồn, có thể có thêm trạng thái INIT hoặc WAIT_READY trước khi chấp nhận lệnh.
+The reset state is part of the specification. If the system must wait for a device to stabilize after power-up, an extra INIT or WAIT_READY state can be included before accepting commands.
 
-## 3. State diagram và state transition table
+## 3. State Diagrams and State Transition Tables
 
-### 3.1. Sơ đồ trạng thái
+### 3.1. State diagrams
 
-State diagram biểu diễn:
+A state diagram depicts:
 
-- Mỗi nút là một trạng thái.
-- Mỗi mũi tên là một chuyển trạng thái.
-- Nhãn trên mũi tên là điều kiện đầu vào.
-- Trạng thái khởi đầu thường có mũi tên không xuất phát từ trạng thái nào.
-- Với Moore, đầu ra có thể ghi trong nút; với Mealy, đầu ra thường ghi cùng điều kiện trên mũi tên.
+- Each node as a state.
+- Each arrow as a state transition.
+- Labels on arrows as input conditions.
+- The initial state typically having an incoming arrow originating from nowhere.
+- In Moore machines, outputs can be written inside the node; in Mealy machines, outputs are usually written alongside the condition on the arrow.
 
-Ví dụ FSM điều khiển một thao tác:
+Example FSM controlling an operation:
 
 ~~~mermaid
 stateDiagram-v2
@@ -189,112 +189,112 @@ stateDiagram-v2
     DONE --> IDLE: not start
 ~~~
 
-Sơ đồ giả định reset đưa FSM về IDLE. Khi start được giữ ở mức 1, FSM ở DONE cho đến khi start được hạ xuống 0; điều này tránh khởi động lại liên tục khi một yêu cầu vẫn đang được giữ.
+The diagram assumes reset returns the FSM to IDLE. While start is held at 1, the FSM stays in DONE until start drops to 0; this prevents repeatedly restarting while a single request remains asserted.
 
-### 3.2. Bảng chuyển trạng thái
+### 3.2. State transition table
 
-State transition table liệt kê trạng thái hiện tại, điều kiện đầu vào và trạng thái kế tiếp.
+A state transition table lists the current state, input condition, and next state.
 
-| Trạng thái hiện tại | Điều kiện | Trạng thái kế tiếp |
+| Current State | Condition | Next State |
 | --- | --- | --- |
 | IDLE | start = 0 | IDLE |
 | IDLE | start = 1 | CAPTURE |
 | CAPTURE | data_valid = 0 | CAPTURE |
 | CAPTURE | data_valid = 1 | EXECUTE |
-| EXECUTE | mọi đầu vào | WRITEBACK |
-| WRITEBACK | mọi đầu vào | DONE |
+| EXECUTE | any input | WRITEBACK |
+| WRITEBACK | any input | DONE |
 | DONE | start = 1 | DONE |
 | DONE | start = 0 | IDLE |
 
-Bảng giúp phát hiện trường hợp thiếu điều kiện. Nếu có hai điều kiện chồng lấn mà không có thứ tự ưu tiên rõ, thiết kế có thể trở nên khó dự đoán.
+Tables help uncover missing conditions. If two conditions overlap without an explicit priority order, behavior can become unpredictable.
 
-### 3.3. Ưu tiên điều kiện
+### 3.3. Condition priority
 
-Nếu một trạng thái có nhiều điều kiện chuyển, cần quy định ưu tiên. Ví dụ trong trạng thái RUN:
+If a state has multiple transition conditions, priority must be specified. For example, in state RUN:
 
-- Nếu reset được kích hoạt, reset luôn có ưu tiên cao nhất.
-- Nếu error = 1, chuyển ERROR.
-- Nếu stop = 1, chuyển STOP.
-- Nếu không có điều kiện đặc biệt, tiếp tục RUN.
+- If reset is asserted, reset always has highest priority.
+- If error = 1, transition to ERROR.
+- If stop = 1, transition to STOP.
+- If no special condition holds, stay in RUN.
 
-Ưu tiên trong RTL phải khớp với yêu cầu hệ thống. Không dựa vào thứ tự tình cờ của các phép gán ở nhiều khối always khác nhau.
+Priority in RTL must match system requirements. Do not rely on accidental ordering of assignments across multiple always blocks.
 
 ### 3.4. Self-loop
 
-Self-loop là chuyển tiếp từ một trạng thái về chính nó. Ví dụ CAPTURE ở lại CAPTURE khi data_valid chưa bật. Self-loop biểu diễn hành vi chờ một điều kiện mà không cần tạo thêm trạng thái WAIT riêng.
+A self-loop is a transition from a state back to itself. For example, CAPTURE stays in CAPTURE when data_valid is not asserted. A self-loop expresses waiting for a condition without creating a separate WAIT state.
 
-Tuy nhiên, nếu một trạng thái có nhiều công việc độc lập hoặc cần timeout, đôi khi nên tách thành các trạng thái riêng để sơ đồ và tín hiệu điều khiển dễ hiểu hơn.
+However, if a state handles multiple independent tasks or requires a timeout, splitting into separate states can make the diagram and control signals clearer.
 
-## 4. Máy Moore và máy Mealy
+## 4. Moore and Mealy Machines
 
 ### 4.1. Moore machine
 
-Trong máy Moore, đầu ra chỉ phụ thuộc trạng thái hiện tại:
+In a Moore machine, outputs depend only on the current state:
 
 \[
 Y = G(S)
 \]
 
-Ví dụ, trạng thái WRITEBACK bật tín hiệu write_enable; trạng thái DONE bật cờ done. Khi state register đổi ở cạnh clock, đầu ra Moore tương ứng thay đổi theo trạng thái mới.
+For example, state WRITEBACK asserts write_enable; state DONE asserts done. When the state register changes on a clock edge, the corresponding Moore outputs change with the new state.
 
-Ưu điểm:
+Advantages:
 
-- Đầu ra ít phụ thuộc trực tiếp vào thay đổi tức thời của input.
-- Dễ suy luận đầu ra theo từng trạng thái.
-- Thường thuận lợi để tạo tín hiệu điều khiển ổn định theo chu kỳ.
+- Outputs depend less directly on instantaneous input changes.
+- Easy to reason about outputs per state.
+- Often convenient for generating cycle-stable control signals.
 
-Hạn chế:
+Limitations:
 
-- Có thể cần thêm trạng thái để biểu diễn một xung đầu ra.
-- Phản hồi có thể trễ thêm một chu kỳ so với máy Mealy trong một số thiết kế.
-- Số trạng thái có thể tăng nếu cần mã hóa nhiều tổ hợp đầu ra theo từng giai đoạn.
+- May require extra states to represent an output pulse.
+- Response can be delayed by one cycle compared to a Mealy machine in some designs.
+- State count can grow if many output combinations must be encoded by phase.
 
 ### 4.2. Mealy machine
 
-Trong máy Mealy, đầu ra phụ thuộc cả trạng thái hiện tại và đầu vào:
+In a Mealy machine, outputs depend on both the current state and inputs:
 
 \[
 Y = G(S, X)
 \]
 
-Ví dụ, trong trạng thái WAIT, nếu input valid bật thì output accept có thể bật ngay trong chu kỳ đó mà không cần chờ FSM chuyển sang trạng thái khác.
+For example, in state WAIT, if input valid turns on, output accept can assert immediately in the same cycle without waiting for the FSM to transition to another state.
 
-Ưu điểm:
+Advantages:
 
-- Có thể phản hồi đầu vào ngay trong chu kỳ.
-- Có thể dùng ít trạng thái hơn cho một số giao thức.
-- Tín hiệu điều khiển có thể kết hợp trực tiếp với điều kiện chuyển.
+- Can respond to inputs within the same cycle.
+- May use fewer states for some protocols.
+- Control signals can directly combine with transition conditions.
 
-Hạn chế:
+Limitations:
 
-- Đầu ra có thể thay đổi khi input thay đổi giữa hai cạnh clock.
-- Glitch có thể xuất hiện nếu đường logic tổ hợp có độ trễ khác nhau.
-- Cần kiểm soát timing và tránh dùng trực tiếp đầu ra Mealy không đồng bộ để điều khiển tín hiệu nhạy.
+- Outputs can change when inputs change between clock edges.
+- Glitches can appear if combinational paths have unequal delays.
+- Requires timing discipline and avoiding driving sensitive signals directly from unsynchronized Mealy outputs.
 
-### 4.3. So sánh Moore và Mealy
+### 4.3. Comparing Moore and Mealy
 
-| Tiêu chí | Moore | Mealy |
+| Criterion | Moore | Mealy |
 | --- | --- | --- |
-| Hàm đầu ra | Chỉ phụ thuộc state | Phụ thuộc state và input |
-| Thời điểm phản hồi | Thường theo trạng thái sau cạnh clock | Có thể phản hồi trong chu kỳ khi input đổi |
-| Số trạng thái | Có thể nhiều hơn | Có thể ít hơn |
-| Nguy cơ glitch do input | Thấp hơn ở đầu ra giải mã thuần Moore | Cao hơn nếu input đổi bất đồng bộ hoặc đường logic lệch |
-| Phân tích | Đầu ra gắn với từng trạng thái | Đầu ra gắn với trạng thái và điều kiện chuyển |
-| Ứng dụng | Tín hiệu điều khiển cần ổn định | Handshake hoặc phát hiện mẫu cần phản hồi nhanh |
+| Output function | Depends only on state | Depends on state and input |
+| Response timing | Typically follows state after clock edge | Can respond within the cycle when input changes |
+| State count | May be larger | May be smaller |
+| Input-induced glitch risk | Lower for pure Moore-decoded outputs | Higher if inputs change asynchronously or logic paths skew |
+| Analysis | Outputs tied to each state | Outputs tied to state and transition conditions |
+| Use cases | Control signals needing stability | Handshakes or pattern detection needing fast response |
 
-Moore không tự động loại bỏ mọi glitch nếu đầu ra được giải mã từ nhiều bit state register không đồng thời đổi lý tưởng. Mealy cũng không luôn sai hoặc không an toàn; cần thiết kế timing và đăng ký đầu ra khi cần.
+Moore does not automatically eliminate every glitch if outputs are decoded from multiple state-register bits that do not ideally switch simultaneously. Nor is Mealy always wrong or unsafe; proper timing design and output registering should be applied when needed.
 
-### 4.4. Ví dụ bộ phát hiện chuỗi 101 kiểu Mealy
+### 4.4. Example: Mealy 101 sequence detector
 
-Giả sử đầu vào nối tiếp từng bit và mạch cần phát hiện chuỗi 101, cho phép các lần phát hiện chồng lấp.
+Suppose a serial input receives one bit per clock cycle and the circuit must detect the sequence 101, allowing overlapping detections.
 
-Định nghĩa trạng thái:
+State definitions:
 
-- S0: chưa khớp hậu tố nào hữu ích.
-- S1: hậu tố hiện tại là 1.
-- S10: hậu tố hiện tại là 10.
+- S0: no useful suffix matched yet.
+- S1: current suffix is 1.
+- S10: current suffix is 10.
 
-Bảng chuyển:
+Transition table:
 
 | State | Input bit | Next state | detect |
 | --- | --- | --- | --- |
@@ -305,7 +305,7 @@ Bảng chuyển:
 | S10 | 0 | S0 | 0 |
 | S10 | 1 | S1 | 1 |
 
-Khi đang ở S10 và nhận bit 1, chuỗi 101 hoàn tất nên detect = 1. Trạng thái kế tiếp là S1 vì bit cuối cùng vừa nhận là 1 và có thể là ký tự đầu của chuỗi tiếp theo. Cách này hỗ trợ overlap.
+When in S10 and receiving bit 1, the sequence 101 completes, so detect = 1. The next state is S1 because the final bit just received is 1 and can serve as the first character of the next sequence. This supports overlap.
 
 ~~~mermaid
 stateDiagram-v2
@@ -318,80 +318,80 @@ stateDiagram-v2
     S10 --> S1: 1 / detect=1
 ~~~
 
-Đây là Mealy machine vì detect phụ thuộc cả trạng thái S10 và bit đầu vào hiện tại.
+This is a Mealy machine because detect depends on both state S10 and the current input bit.
 
-## 5. Thiết kế FSM đồng bộ
+## 5. Synchronous FSM Design
 
-### 5.1. Clock và cạnh lấy mẫu
+### 5.1. Clock and sampling edge
 
-Trong FSM đồng bộ, state register thường dùng flip-flop kích hoạt ở cạnh lên hoặc cạnh xuống của clock. Logic next-state phải ổn định đủ lâu trước cạnh lấy mẫu để thỏa setup time và tiếp tục ổn định sau cạnh để thỏa hold time.
+In a synchronous FSM, the state register typically uses flip-flops triggered on the rising or falling clock edge. Next-state logic must stabilize long enough before the sampling edge to satisfy setup time and remain stable afterward to satisfy hold time.
 
-Một chu kỳ khái quát:
+An overview of one cycle:
 
 ~~~text
-        cạnh lên             cạnh lên
+        rising edge          rising edge
            ▲                    ▲
 CLK  ______|‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾|____
            │                    │
-STATE  ----[ trạng thái S0 ]----[ S1 ]----
-             logic tổ hợp tính S1
-             từ S0 và input
+STATE  ----[   state S0   ]----[ S1 ]----
+             combinational logic
+             computes S1 from S0 and input
 ~~~
 
-State register không đổi liên tục theo mọi biến động đầu vào; nó cập nhật ở cạnh clock. Điều này làm hành vi FSM dễ đồng bộ với các thanh ghi datapath khác.
+The state register does not change continuously with every input fluctuation; it updates on the clock edge. This makes FSM behavior easy to synchronize with other datapath registers.
 
 ### 5.2. State register
 
-State register thường là một hoặc nhiều flip-flop. Mã trạng thái hiện tại được giữ ổn định giữa hai cạnh clock, trừ reset bất đồng bộ nếu thiết kế dùng loại reset đó.
+The state register usually consists of one or more flip-flops. The current state code is held steady between clock edges, aside from asynchronous reset if the design uses that reset type.
 
 ### 5.3. Next-state logic
 
-Next-state logic là mạch tổ hợp tính state tiếp theo. Nó đọc state hiện tại và các input đã đồng bộ, rồi tạo giá trị next_state. Kết quả được chốt vào state register tại cạnh clock.
+Next-state logic is a combinational circuit computing the upcoming state. It reads the current state and synchronized inputs, then produces next_state. The result is latched into the state register at the clock edge.
 
 ### 5.4. Output logic
 
-Output logic giải mã trạng thái và có thể kết hợp input tùy Moore/Mealy. Đầu ra có thể điều khiển datapath trực tiếp hoặc được đăng ký thêm để giảm glitch và làm timing rõ hơn.
+Output logic decodes the state and may include inputs depending on Moore/Mealy style. Outputs can drive the datapath directly or be registered to reduce glitches and clarify timing.
 
-### 5.5. Vì sao tách ba khối?
+### 5.5. Why separate the three blocks?
 
-Tách state register, next-state logic và output logic giúp:
+Separating state register, next-state logic, and output logic helps:
 
-- Nhìn rõ phần lưu trạng thái và phần tổ hợp.
-- Đảm bảo state chỉ đổi tại cạnh clock.
-- Dễ kiểm tra mọi chuyển tiếp.
-- Tránh gán cùng một thanh ghi ở nhiều khối.
-- Dễ viết testbench và assertion.
-- Giảm nguy cơ suy diễn latch trong logic tổ hợp.
+- Distinguish storage from combinational logic clearly.
+- Ensure state changes only at clock edges.
+- Verify every transition easily.
+- Avoid assigning the same register in multiple blocks.
+- Write testbenches and assertions cleanly.
+- Reduce the risk of inferred latches in combinational logic.
 
-## 6. Mã hóa trạng thái
+## 6. State Encoding
 
 ### 6.1. Binary encoding
 
-Với N trạng thái, binary encoding dùng số bit tối thiểu:
+With N states, binary encoding uses the minimum number of bits:
 
 \[
 B = \lceil \log_2(N) \rceil
 \]
 
-Ví dụ 5 trạng thái cần 3 bit, vì 2 bit chỉ biểu diễn 4 mã.
+For example, 5 states require 3 bits, since 2 bits represent only 4 codes.
 
-Ưu điểm:
+Advantages:
 
-- Ít flip-flop hơn.
-- Có thể giảm diện tích state register.
-- Hữu ích khi số trạng thái lớn.
+- Fewer flip-flops.
+- Can reduce state register area.
+- Useful when the number of states is large.
 
-Hạn chế:
+Limitations:
 
-- Logic giải mã trạng thái có thể phức tạp hơn.
-- Một số đường next-state có thể có độ sâu logic lớn hơn.
-- Mã trạng thái đổi nhiều bit ở một số chuyển tiếp, cần chú ý glitch trong logic giải mã tổ hợp.
+- State decoding logic may be more complex.
+- Some next-state paths may have deeper logic.
+- State codes change multiple bits on certain transitions, requiring attention to glitches in combinational decode logic.
 
 ### 6.2. One-hot encoding
 
-Với one-hot, mỗi trạng thái có một bit riêng; chỉ một bit được bật tại một thời điểm hợp lệ.
+With one-hot, each state has its own dedicated bit; only one bit is high at any valid instant.
 
-Ví dụ 5 trạng thái:
+Example with 5 states:
 
 ~~~text
 IDLE       = 00001
@@ -401,43 +401,43 @@ WRITEBACK  = 01000
 DONE       = 10000
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Điều kiện nhận diện trạng thái thường đơn giản.
-- Logic chuyển tiếp có thể nông và nhanh.
-- Có thể thuận lợi trên FPGA có nhiều flip-flop.
+- State recognition conditions are usually simple.
+- Transition logic can be shallow and fast.
+- Can be advantageous on FPGAs rich in flip-flops.
 
-Hạn chế:
+Limitations:
 
-- Cần nhiều flip-flop.
-- Phải xử lý trường hợp không có hoặc nhiều bit cùng bật.
-- Có thể tăng clock/reset distribution và tiêu thụ công suất do nhiều state bit.
+- Requires more flip-flops.
+- Must handle cases where zero or multiple bits are set.
+- Can increase clock/reset distribution and power consumption due to more state bits.
 
 ### 6.3. Gray encoding
 
-Gray encoding sắp mã sao cho các trạng thái liền kề trong một chuỗi chuyển đổi có thể khác nhau một bit. Ví dụ:
+Gray encoding assigns codes so adjacent states in a transition sequence differ by one bit. Example:
 
 ~~~text
 00 → 01 → 11 → 10
 ~~~
 
-Mỗi chuyển tiếp trong chuỗi trên chỉ đổi một bit. Điều này có thể giảm số bit chuyển đổi và switching activity trong một số mạch. Gray code đặc biệt hữu ích trong một số bộ đếm và giao tiếp qua clock domain, nhưng không phải mọi FSM đều có một chu trình chuyển đơn giản để tận dụng Gray.
+Each transition in the sequence above flips only one bit. This can reduce bit transitions and switching activity in certain circuits. Gray code is especially useful in counters and clock-domain crossings, though not every FSM has a simple linear cycle to exploit Gray encoding.
 
-### 6.4. So sánh encoding
+### 6.4. Comparing encodings
 
-| Mã hóa | Số flip-flop | Đặc điểm logic | Khi cân nhắc |
+| Encoding | Flip-flop Count | Logic Characteristics | When to Consider |
 | --- | --- | --- | --- |
-| Binary | Khoảng log2(N) | Nhiều giải mã hơn tùy FSM | Tiết kiệm thanh ghi, ASIC hoặc FSM nhiều trạng thái |
-| One-hot | N | Giải mã đơn giản, có thể nhanh | FPGA hoặc FSM cần timing tốt |
-| Gray | Thường gần binary | Chuyển tiếp liền kề đổi một bit | Giảm switching ở chuỗi chuyển có cấu trúc |
+| Binary | About log2(N) | More decoding depending on the FSM | Saving registers, ASICs, or FSMs with many states |
+| One-hot | N | Simple decoding, potentially fast | FPGAs or FSMs needing tight timing |
+| Gray | Usually near binary | Adjacent transitions flip one bit | Reducing switching in structured transition chains |
 
-Công cụ tổng hợp có thể tự recode FSM dựa trên mục tiêu timing/area và target technology. Mã hóa tối ưu phụ thuộc FPGA/ASIC, thư viện cell, fan-out, clock frequency và cấu trúc chuyển trạng thái.
+Synthesis tools may automatically recode FSMs based on timing/area goals and target technology. Optimal encoding depends on FPGA/ASIC, cell library, fan-out, clock frequency, and transition structure.
 
-## 7. Reset và trạng thái an toàn
+## 7. Reset and Safe States
 
-### 7.1. Reset đồng bộ
+### 7.1. Synchronous reset
 
-Synchronous reset chỉ được lấy mẫu tại cạnh clock. Ví dụ:
+A synchronous reset is sampled only at the clock edge. Example:
 
 ~~~systemverilog
 always_ff @(posedge clk) begin
@@ -449,48 +449,48 @@ always_ff @(posedge clk) begin
 end
 ~~~
 
-Ưu điểm là reset tuân theo clock domain và dễ phân tích timing. Nếu reset bật rồi tắt giữa hai cạnh clock, state register có thể không thấy xung reset đó.
+Its advantage is that reset belongs to the clock domain and is easy to analyze for timing. If reset pulses high and low between two clock edges, the state register may miss that reset pulse.
 
-### 7.2. Reset bất đồng bộ
+### 7.2. Asynchronous reset
 
-Asynchronous reset có thể đưa flip-flop về trạng thái reset mà không cần chờ cạnh clock. Nó hữu ích khi cần đưa phần cứng về trạng thái xác định ngay cả khi clock chưa ổn định.
+An asynchronous reset forces flip-flops into the reset state without waiting for a clock edge. It is useful when hardware must enter a defined state even before the clock stabilizes.
 
-Tuy nhiên, việc nhả reset bất đồng bộ gần cạnh clock có thể vi phạm recovery/removal timing và gây metastability. Một thiết kế thường có thể assert reset bất đồng bộ nhưng deassert đồng bộ với từng clock domain qua reset synchronizer. Cách triển khai cần theo thư viện cell và hướng dẫn FPGA/ASIC.
+However, releasing an asynchronous reset near a clock edge can violate recovery/removal timing and cause metastability. A design can often assert reset asynchronously while deasserting synchronously per clock domain via a reset synchronizer. Implementation must follow cell libraries and FPGA/ASIC guidelines.
 
-### 7.3. Chọn trạng thái reset
+### 7.3. Choosing the reset state
 
-Trạng thái reset nên đưa hệ thống về chế độ an toàn, ví dụ:
+The reset state should put the system into a safe mode, for example:
 
-- Motor tắt.
-- Tín hiệu ghi bộ nhớ không hoạt động.
-- Chip select ở mức không chọn.
-- Output valid bằng 0.
-- Bộ điều khiển chờ yêu cầu mới.
+- Motors off.
+- Memory write signals inactive.
+- Chip selects deselected.
+- Output valid equal to 0.
+- Controller waiting for a new request.
 
-Không phải lúc nào IDLE cũng là trạng thái an toàn. Với hệ thống điều khiển vật lý, trạng thái reset phải được xác định theo hazard và yêu cầu an toàn của thiết bị.
+IDLE is not always the safe state. For physical control systems, the reset state must be determined based on hazards and equipment safety requirements.
 
-### 7.4. Trạng thái không hợp lệ
+### 7.4. Illegal states
 
-Binary encoding có thể có mã không dùng; one-hot có thể xuất hiện mã zero-hot hoặc multi-hot do lỗi hoặc khởi tạo không đúng. Logic FSM cần quy định hành vi cho trạng thái không hợp lệ.
+Binary encoding can have unused codes; one-hot can encounter zero-hot or multi-hot codes due to faults or improper initialization. FSM logic must define behavior for illegal states.
 
-Ví dụ, nhánh default của next-state logic đưa state về IDLE hoặc SAFE. Với một số hệ thống safety-critical, cần phát cờ lỗi, ghi nhận nguyên nhân và chuyển đến trạng thái SAFE riêng thay vì âm thầm quay về IDLE.
+For instance, the default branch of next-state logic sends state to IDLE or SAFE. In some safety-critical systems, it must raise an error flag, log the cause, and transition to a dedicated SAFE state rather than silently returning to IDLE.
 
-### 7.5. Recovery và fault tolerance
+### 7.5. Recovery and fault tolerance
 
-Một FSM có thể được thiết kế để phát hiện trạng thái không hợp lệ:
+An FSM can be designed to detect illegal states:
 
-- Binary: kiểm tra mã có thuộc tập mã hợp lệ.
-- One-hot: kiểm tra one-hot property, tức đúng một bit được bật.
-- Có thể dùng parity hoặc mã dư thừa để phát hiện lỗi bit.
-- Watchdog hoặc timeout có thể đưa FSM về trạng thái phục hồi.
+- Binary: check whether the code belongs to the valid code set.
+- One-hot: check the one-hot property, i.e., exactly one bit is set.
+- Parity or redundant codes can be used to detect bit errors.
+- A watchdog or timeout can drive the FSM to a recovery state.
 
-Việc tự phục hồi phải được cân nhắc với an toàn. Nếu trạng thái lỗi có thể khiến output nguy hiểm, cần bảo đảm output được đưa về giá trị an toàn ngay khi lỗi phát hiện.
+Self-recovery must be weighed against safety. If an error state could cause hazardous outputs, outputs must be driven to safe values immediately upon fault detection.
 
-## 8. Viết FSM bằng SystemVerilog
+## 8. Writing FSMs in SystemVerilog
 
-### 8.1. Mẫu ba khối
+### 8.1. Three-block template
 
-Một mẫu phổ biến:
+A common template:
 
 ~~~systemverilog
 typedef enum logic [2:0] {
@@ -575,56 +575,56 @@ always_comb begin
         end
 
         default: begin
-            // IDLE hoặc mã không hợp lệ: output giữ giá trị mặc định an toàn
+            // IDLE or illegal code: outputs keep safe defaults
         end
     endcase
 end
 ~~~
 
-Đây là ví dụ RTL SystemVerilog tổng hợp được trong môi trường hỗ trợ enum, always_ff và always_comb. Các tín hiệu start, data_valid cần được đồng bộ với clk trước khi đưa vào FSM nếu đến từ nguồn bất đồng bộ.
+This is a synthesizable SystemVerilog RTL example in tools supporting enum, always_ff, and always_comb. Signals start and data_valid must be synchronized to clk before entering the FSM if they come from asynchronous sources.
 
-Trong ví dụ này, alu_en, write_en, busy và done chỉ phụ thuộc state nên là các đầu ra Moore. load_en phụ thuộc thêm data_valid để chỉ chốt dữ liệu khi dữ liệu hợp lệ; riêng tín hiệu này có tính chất Mealy. Nếu yêu cầu mọi đầu ra đều thuần Moore, có thể tách CAPTURE thành WAIT_DATA và LOAD: WAIT_DATA chờ data_valid, sau đó FSM chuyển sang LOAD một chu kỳ để phát load_en chỉ theo state.
+In this example, alu_en, write_en, busy, and done depend solely on state and are thus Moore outputs. load_en also depends on data_valid so data is latched only when valid; this signal alone has Mealy character. If purely Moore outputs are required everywhere, CAPTURE can be split into WAIT_DATA and LOAD: WAIT_DATA waits for data_valid, then the FSM moves to LOAD for one cycle to assert load_en purely from state.
 
-### 8.2. Vì sao cần giá trị mặc định?
+### 8.2. Why are default values needed?
 
-Trong always_comb, gán giá trị mặc định cho next_state và mọi output trước case giúp mọi đường thực thi đều có phép gán. Nếu một output không được gán trong một nhánh, công cụ có thể suy diễn latch để giữ giá trị trước đó.
+In always_comb, assigning default values to next_state and every output before case ensures every execution path has an assignment. If an output goes unassigned in one branch, the tool may infer a latch to retain the previous value.
 
-Latch không phải lúc nào cũng sai, nhưng trong FSM đồng bộ kiểu này, latch ngoài ý muốn thường là lỗi. Đặt default rõ ràng giúp mạch tổ hợp không cần nhớ giá trị cũ.
+Latches are not always wrong, but in synchronous FSMs of this style, unintended latches are usually bugs. Setting explicit defaults prevents combinational logic from needing to remember old values.
 
-### 8.3. Blocking và nonblocking assignment
+### 8.3. Blocking and nonblocking assignments
 
-Trong SystemVerilog:
+In SystemVerilog:
 
-- Dùng nonblocking assignment <= cho state register và các thanh ghi tuần tự trong always_ff.
-- Dùng blocking assignment = cho phép tính tổ hợp trong always_comb.
-- Không gán cùng một state register từ nhiều always_ff/always block.
-- Tránh dùng blocking assignment để cập nhật state register trong thiết kế đồng bộ thông thường.
+- Use nonblocking assignment <= for the state register and sequential registers inside always_ff.
+- Use blocking assignment = for combinational calculations inside always_comb.
+- Do not assign the same state register from multiple always_ff/always blocks.
+- Avoid using blocking assignments to update state registers in ordinary synchronous designs.
 
-Nonblocking assignment mô tả cập nhật thanh ghi tại thời điểm mô phỏng vùng NBA, giúp các thanh ghi cùng cạnh clock đọc giá trị cũ rồi cập nhật đồng thời theo mô hình phần cứng.
+Nonblocking assignment models register updates in the NBA simulation region, allowing registers clocked on the same edge to read old values and update concurrently per hardware semantics.
 
-### 8.4. Output combinational và output registered
+### 8.4. Combinational outputs vs. registered outputs
 
-Output Moore giải mã từ state hiện tại có thể có glitch ngắn khi nhiều bit state thay đổi và đường giải mã có độ trễ khác nhau. Nếu tín hiệu điều khiển đi tới mạch nhạy hoặc ra chân ngoài, có thể đăng ký output hoặc dùng cách mã hóa/giải mã phù hợp để đáp ứng timing.
+Moore outputs decoded from the current state can exhibit brief glitches when multiple state bits change and decode paths have unequal delays. If control signals feed sensitive circuits or off-chip pins, outputs can be registered or suitable encoding/decoding used to meet timing.
 
-Đăng ký output thêm flip-flop và có thể thêm độ trễ một chu kỳ, nên cần xem xét giao thức. Một lựa chọn khác là thiết kế state encoding sao cho tín hiệu điều khiển quan trọng trực tiếp là state bit, như một số FSM one-hot.
+Registering outputs adds flip-flops and can add one cycle of latency, so protocol effects must be checked. Another option is designing state encoding so key control signals are directly state bits, as in some one-hot FSMs.
 
-### 8.5. Không suy diễn latch ngoài ý muốn
+### 8.5. Avoiding unintended latch inference
 
-Ví dụ không tốt:
+Bad example:
 
 ~~~systemverilog
 always_comb begin
     case (state)
         IDLE:  load_en = 1'b0;
         CAPTURE: load_en = data_valid;
-        // Thiếu gán ở các trạng thái khác
+        // Missing assignments in other states
     endcase
 end
 ~~~
 
-load_en không được gán trong mọi nhánh. Mô phỏng có thể giữ giá trị cũ và tổng hợp có thể tạo latch.
+load_en is not assigned in all branches. Simulation may retain the old value and synthesis may create a latch.
 
-Cách tốt:
+Good approach:
 
 ~~~systemverilog
 always_comb begin
@@ -637,34 +637,34 @@ always_comb begin
 end
 ~~~
 
-### 8.6. FSM hai khối và một khối
+### 8.6. Two-block and one-block FSMs
 
-Có thể viết FSM bằng hai khối (state register + khối tổ hợp kết hợp next-state/output) hoặc một khối tuần tự. Mẫu ba khối thường dễ đọc và phân tách trách nhiệm rõ. Một khối có thể ngắn hơn với FSM nhỏ nhưng cần cẩn thận về nonblocking assignment, độ trễ output và cách viết testbench.
+FSMs can also be written in two blocks (state register + combined next-state/output combinational block) or a single sequential block. The three-block style is usually easy to read and separates responsibilities cleanly. A one-block style can be shorter for small FSMs, though it requires care with nonblocking assignments, output latency, and testbench style.
 
-Không có mẫu duy nhất đúng cho mọi dự án; hãy theo coding standard của nhóm và xác minh RTL được tổng hợp như mong muốn.
+There is no single mandatory template for all projects; follow your team's coding standard and verify that the RTL synthesizes as intended.
 
-## 9. Điều khiển datapath bằng FSM
+## 9. Controlling a Datapath with an FSM
 
-### 9.1. Datapath và control unit
+### 9.1. Datapath and control unit
 
-Một datapath chứa các phần tử xử lý dữ liệu như:
+A datapath contains data-processing elements such as:
 
-- Register file hoặc các thanh ghi dữ liệu.
+- Register file or data registers.
 - ALU.
-- Multiplexer.
-- Bộ đếm hoặc thanh ghi địa chỉ.
-- Interface đọc/ghi bộ nhớ.
+- Multiplexers.
+- Counters or address registers.
+- Memory read/write interfaces.
 
-Control unit dùng FSM để điều phối thời điểm các phần tử này hoạt động. Ví dụ:
+The control unit uses an FSM to coordinate when these elements act. For example:
 
-- CAPTURE: cho phép nạp toán hạng vào thanh ghi.
-- EXECUTE: bật phép toán ALU và chọn toán hạng.
-- WRITEBACK: ghi kết quả vào thanh ghi đích.
-- DONE: phát tín hiệu hoàn tất.
+- CAPTURE: enable loading operands into registers.
+- EXECUTE: enable ALU operation and select operands.
+- WRITEBACK: write result to the destination register.
+- DONE: assert completion signal.
 
 ~~~text
                  ┌───────────────────────┐
-Inputs/handshake ─> FSM control unit      │
+Inputs/handshake ─> FSM control unit     │
                  │ state + transition    │
                  └───────────┬───────────┘
                              │ control signals
@@ -679,61 +679,61 @@ Inputs/handshake ─> FSM control unit      │
                              └──────────────> FSM
 ~~~
 
-Đường status/ready từ datapath về FSM tạo feedback điều khiển. Ví dụ, FSM chỉ chuyển từ CAPTURE sang EXECUTE khi dữ liệu đã hợp lệ.
+Status/ready paths from the datapath back to the FSM create control feedback. For example, the FSM transitions from CAPTURE to EXECUTE only when data is valid.
 
-### 9.2. Ví dụ chu kỳ điều khiển
+### 9.2. Control cycle example
 
-Với FSM ở mục 8:
+With the FSM from Section 8:
 
-| Chu kỳ | State | Điều kiện/việc thực hiện | Tín hiệu chính |
+| Cycle | State | Condition / Action | Key Signals |
 | --- | --- | --- | --- |
-| C0 | IDLE | Chờ start | busy=0 |
-| C1 | CAPTURE | Chờ data_valid | busy=1 |
-| C2 | EXECUTE | ALU thực hiện | alu_en=1 |
-| C3 | WRITEBACK | Ghi kết quả | write_en=1 |
-| C4 | DONE | Báo hoàn tất, chờ start hạ | done=1 |
-| C5 | IDLE | Sẵn sàng yêu cầu tiếp theo | busy=0 |
+| C0 | IDLE | Waiting for start | busy=0 |
+| C1 | CAPTURE | Waiting for data_valid | busy=1 |
+| C2 | EXECUTE | ALU executes | alu_en=1 |
+| C3 | WRITEBACK | Writing result | write_en=1 |
+| C4 | DONE | Signaling done, waiting for start low | done=1 |
+| C5 | IDLE | Ready for next request | busy=0 |
 
-Nếu data_valid chưa bật ở C1, FSM ở lại CAPTURE và chưa bật load_en. Khi data_valid được lấy mẫu ở cạnh clock, state chuyển EXECUTE; datapath có thể chốt dữ liệu tại cạnh đó theo giao thức đã định nghĩa.
+If data_valid is not asserted in C1, the FSM stays in CAPTURE and does not assert load_en. Once data_valid is sampled at the clock edge, state transitions to EXECUTE; the datapath can latch data on that edge per the defined protocol.
 
-### 9.3. Handshake valid/ready
+### 9.3. Valid/ready handshake
 
-Trong giao tiếp streaming, valid/ready thường biểu diễn một transfer khi cả hai cùng bằng 1 tại cạnh clock:
+In streaming interfaces, valid/ready typically represents a transfer when both equal 1 at a clock edge:
 
 \[
 transfer = valid \land ready
 \]
 
-FSM có thể chờ valid, phát ready khi có chỗ nhận, rồi chuyển trạng thái khi transfer xảy ra. Không được coi valid đơn lẻ là transfer nếu giao thức yêu cầu ready cùng bật.
+The FSM can wait for valid, assert ready when space is available, and transition once a transfer occurs. Valid alone must not be treated as a transfer if the protocol requires ready to be high as well.
 
-Nếu ready được tạo từ FSM và valid từ một module khác, cần định nghĩa rõ timing và tránh đường combinational dài qua nhiều module. Một số giao thức yêu cầu không tạo vòng combinational giữa valid và ready.
+If ready is generated by the FSM and valid comes from another module, define timing clearly and avoid long combinational paths across modules. Some protocols forbid combinational loops between valid and ready.
 
-### 9.4. Timeout và error state
+### 9.4. Timeout and error states
 
-Nếu datapath không bao giờ phát data_valid hoặc done, FSM có thể chờ vô hạn. Có thể thêm bộ đếm timeout:
+If the datapath never asserts data_valid or done, the FSM can wait indefinitely. A timeout counter can be added:
 
-- WAIT: chờ ready.
-- Nếu ready: chuyển EXECUTE.
-- Nếu timeout: chuyển ERROR.
-- ERROR: phát lỗi, giữ output an toàn và chờ reset/acknowledge.
+- WAIT: wait for ready.
+- If ready: transition to EXECUTE.
+- If timeout: transition to ERROR.
+- ERROR: signal fault, hold outputs safe, and wait for reset/acknowledge.
 
-Bộ đếm thường nằm trong datapath hoặc khối timer; FSM điều khiển enable/reset và kiểm tra cờ timeout.
+The counter usually resides in the datapath or a timer block; the FSM controls enable/reset and checks the timeout flag.
 
-## 10. Ví dụ phát hiện chuỗi bit bằng FSM
+## 10. Bit-Sequence Detector Example Using an FSM
 
-### 10.1. Đặc tả
+### 10.1. Specification
 
-Đầu vào serial_in nhận một bit mỗi chu kỳ clock. Mạch phát detect khi chuỗi ba bit gần nhất là 101. Cho phép overlap, nghĩa là bit cuối của một lần phát hiện có thể là bit đầu của chuỗi tiếp theo.
+Input serial_in receives one bit per clock cycle. The circuit asserts detect when the most recent three bits are 101. Overlap is allowed, meaning the last bit of one detection can be the first bit of the next sequence.
 
-### 10.2. Các trạng thái
+### 10.2. States
 
-- S0: chưa có hậu tố khớp.
-- S1: đã thấy hậu tố 1.
-- S10: đã thấy hậu tố 10.
+- S0: no matching suffix yet.
+- S1: suffix 1 seen.
+- S10: suffix 10 seen.
 
-Trạng thái thể hiện phần hậu tố dài nhất của dữ liệu đã nhận có thể là tiền tố của mẫu cần tìm.
+Each state represents the longest suffix of received data that can be a prefix of the target pattern.
 
-### 10.3. RTL minh họa
+### 10.3. Illustrative RTL
 
 ~~~systemverilog
 typedef enum logic [1:0] {
@@ -789,51 +789,51 @@ always_comb begin
 end
 ~~~
 
-Đây là Mealy detector: detect phụ thuộc state S10 và serial_in. Nếu detect phải điều khiển một output ngoài chip hoặc cần xung đồng bộ sạch, có thể đăng ký detect ở cạnh clock, đồng thời điều chỉnh latency của giao thức.
+This is a Mealy detector: detect depends on state S10 and serial_in. If detect must drive an off-chip output or requires a clean synchronous pulse, detect can be registered at the clock edge while adjusting protocol latency accordingly.
 
-### 10.4. Kiểm tra overlap
+### 10.4. Checking overlap
 
-Chuỗi đầu vào 10101 có hai lần xuất hiện 101:
+Input stream 10101 has two occurrences of 101:
 
-- Ba bit đầu: 101.
-- Ba bit cuối: 101.
+- First three bits: 101.
+- Last three bits: 101.
 
-Sau lần phát hiện đầu tiên, FSM về S1 vì bit cuối cùng của mẫu là 1. Hai bit tiếp theo là 0 rồi 1, nên FSM phát hiện lần thứ hai. Nếu chuyển về S0 sau lần phát hiện, mạch sẽ bỏ lỡ mẫu chồng lấp này.
+After the first detection, the FSM moves to S1 because the last bit of the pattern is 1. The next two bits are 0 and then 1, so the FSM detects the second occurrence. Moving back to S0 after the first detection would miss this overlapping pattern.
 
-## 11. Timing, glitch và metastability
+## 11. Timing, Glitches, and Metastability
 
-### 11.1. Setup time và hold time
+### 11.1. Setup time and hold time
 
-Flip-flop cần dữ liệu ổn định trong một khoảng trước cạnh clock (setup time) và sau cạnh clock (hold time). Nếu logic next-state quá sâu, tín hiệu có thể đến muộn và vi phạm setup. Nếu đường dữ liệu thay đổi quá sớm hoặc có độ trễ quá ngắn, có thể vi phạm hold.
+Flip-flops require data stability for a window before the clock edge (setup time) and after the clock edge (hold time). If next-state logic is too deep, signals can arrive late and violate setup. If a data path changes too early or has too short a delay, it can violate hold.
 
-Timing closure cần xét:
+Timing closure must examine:
 
-- Clock period và clock uncertainty.
-- Clock-to-Q delay của flip-flop.
+- Clock period and clock uncertainty.
+- Flip-flop clock-to-Q delay.
 - Combinational logic delay.
 - Routing/interconnect delay.
-- Setup/hold requirement của flip-flop.
-- Clock skew và clock domain.
+- Flip-flop setup/hold requirements.
+- Clock skew and clock domains.
 
-### 11.2. Glitch trong logic tổ hợp
+### 11.2. Glitches in combinational logic
 
-Khi nhiều tín hiệu đầu vào thay đổi gần nhau nhưng đường logic có độ trễ khác nhau, output tổ hợp có thể xuất hiện xung ngắn không mong muốn. Với Mealy output, input thay đổi giữa chu kỳ có thể làm output thay đổi ngay.
+When multiple inputs change close together while logic paths have different delays, combinational outputs can exhibit brief unwanted pulses. With Mealy outputs, an input changing mid-cycle can immediately change the output.
 
-Biện pháp:
+Mitigations:
 
-- Đăng ký output quan trọng.
-- Dùng tín hiệu điều khiển đồng bộ.
-- Thiết kế state encoding và decode phù hợp.
-- Tránh dùng output có glitch làm clock hoặc asynchronous control.
-- Kiểm tra timing và waveform.
+- Register critical outputs.
+- Use synchronous control signals.
+- Design state encoding and decode logic carefully.
+- Never use glitchy outputs as clocks or asynchronous controls.
+- Check timing and waveforms.
 
-Không phải mọi glitch đều gây lỗi; vấn đề là glitch có đi vào phần tử lấy mẫu hoặc thiết bị nhạy hay không.
+Not every glitch causes failure; the question is whether the glitch enters a sampling element or sensitive device.
 
 ### 11.3. Metastability
 
-Nếu một tín hiệu bất đồng bộ thay đổi gần cạnh clock, flip-flop lấy mẫu có thể đi vào trạng thái metastable: đầu ra chưa ổn định về 0 hoặc 1 trong thời gian bình thường. Metastability có xác suất giảm theo thời gian chờ và chất lượng synchronizer, nhưng không thể loại bỏ tuyệt đối.
+If an asynchronous signal changes near a clock edge, the sampling flip-flop can enter a metastable state: its output fails to settle to 0 or 1 within normal time. Metastability probability decreases with settling time and synchronizer quality, but cannot be reduced to absolute zero.
 
-Một tín hiệu một bit đi vào clock domain thường dùng hai flip-flop đồng bộ nối tiếp:
+A single-bit signal entering a clock domain usually uses two series synchronizer flip-flops:
 
 ~~~text
 Async input
@@ -842,69 +842,69 @@ Async input
 ┌──────────┐   ┌──────────┐
 │ Sync FF1 │──>│ Sync FF2 │──> Synchronized signal
 └──────────┘   └──────────┘
-       cùng clock domain
+       same clock domain
 ~~~
 
-Hai flip-flop giúp giảm xác suất metastability lan tới logic downstream. Synchronizer phải được đặt đúng gần đầu vào và không chèn logic tổ hợp giữa hai tầng.
+Two flip-flops lower the probability of metastability propagating to downstream logic. The synchronizer must be placed close to the input with no combinational logic inserted between the two stages.
 
 ### 11.4. Clock-domain crossing
 
-Nếu tín hiệu đến từ clock domain khác, không chỉ cần đồng bộ một bit. Với bus nhiều bit, các bit có thể được lấy mẫu ở những thời điểm khác nhau và tạo thành giá trị không nhất quán.
+If signals arrive from another clock domain, synchronizing a single bit is not enough. On multi-bit buses, bits can be sampled at different instants, creating inconsistent values.
 
-Các kỹ thuật thường dùng:
+Common techniques:
 
-- Handshake request/acknowledge có đồng bộ.
-- Asynchronous FIFO với Gray-coded pointers.
-- Toggle synchronizer cho sự kiện.
-- Pulse stretching hoặc event counter khi phù hợp.
-- CDC constraint và static analysis.
+- Synchronized request/acknowledge handshake.
+- Asynchronous FIFO with Gray-coded pointers.
+- Toggle synchronizer for events.
+- Pulse stretching or event counters when appropriate.
+- CDC constraints and static analysis.
 
-Không đưa trực tiếp bus đa bit bất đồng bộ vào FSM chỉ vì mỗi bit đã đi qua một flip-flop riêng. Cần giao thức bảo đảm dữ liệu ổn định khi lấy mẫu.
+Do not feed an asynchronous multi-bit bus directly into an FSM merely because each bit passed through its own flip-flop. A protocol is needed to ensure data stability when sampled.
 
-### 11.5. Debounce nút nhấn
+### 11.5. Button debouncing
 
-Nút nhấn cơ học có thể tạo nhiều lần chuyển mức trong một khoảng ngắn khi tiếp điểm rung. Nếu nối trực tiếp vào FSM, một lần nhấn có thể bị hiểu thành nhiều sự kiện.
+Mechanical push buttons can bounce and produce multiple transitions in a short interval as contacts vibrate. Connected directly to an FSM, a single press could be interpreted as multiple events.
 
-Thông thường cần:
+Typically needed:
 
-1. Synchronize tín hiệu nút nhấn vào clock domain.
-2. Dùng counter hoặc bộ lọc số để yêu cầu mức ổn định đủ lâu.
-3. Tạo một xung event duy nhất khi phát hiện cạnh hợp lệ.
-4. Đưa event đã đồng bộ vào FSM.
+1. Synchronize the button signal into the clock domain.
+2. Use a counter or digital filter requiring a stable level long enough.
+3. Generate a single event pulse upon detecting a valid edge.
+4. Feed the synchronized event into the FSM.
 
-Debounce xử lý rung tiếp điểm; synchronizer xử lý clock-domain/metastability. Hai việc liên quan nhưng không thay thế nhau.
+Debouncing handles contact bounce; synchronizers handle clock-domain crossing and metastability. The two solve related problems and do not replace each other.
 
-## 12. Kiểm thử và xác minh FSM
+## 12. Testing and Verifying FSMs
 
-### 12.1. Kiểm tra từng chuyển trạng thái
+### 12.1. Checking every state transition
 
-Với mỗi trạng thái, liệt kê mọi tổ hợp đầu vào liên quan và xác định next_state/output. Đảm bảo không thiếu nhánh, không có điều kiện chồng lấn ngoài ý muốn và reset luôn có hành vi rõ.
+For each state, list all relevant input combinations and verify next_state/outputs. Ensure no missing branches, no unintended overlapping conditions, and clear reset behavior.
 
-### 12.2. Testbench
+### 12.2. Testbenches
 
-Testbench cần tạo clock/reset và kích hoạt các đầu vào theo chu kỳ. Với controller ví dụ, cần thử:
+A testbench must drive clock/reset and stimulate inputs across cycles. For the controller example, test:
 
-- Reset khi FSM đang ở từng trạng thái.
-- start không bao giờ bật.
-- start bật một chu kỳ.
-- start giữ ở mức 1 nhiều chu kỳ.
-- data_valid đến ngay hoặc trễ nhiều chu kỳ.
-- data_valid thay đổi quanh cạnh clock.
-- State không hợp lệ nếu mô phỏng cho phép force state.
-- Error/timeout nếu đặc tả có hỗ trợ.
+- Reset while the FSM is in each state.
+- start never asserted.
+- start asserted for one cycle.
+- start held at 1 for multiple cycles.
+- data_valid arriving immediately or delayed many cycles.
+- data_valid changing near clock edges.
+- Illegal states if simulation allows forcing state.
+- Error/timeout if supported by the specification.
 
-### 12.3. Assertions và invariant
+### 12.3. Assertions and invariants
 
-Có thể dùng assertion để kiểm tra thuộc tính:
+Assertions can check properties such as:
 
-- Không bao giờ bật đồng thời hai lệnh ghi xung đột.
-- busy và done không cùng bật nếu đặc tả yêu cầu loại trừ.
-- Khi state = IDLE, output điều khiển datapath phải ở giá trị an toàn.
-- Sau reset, state phải là IDLE.
-- Khi data_valid chưa bật, FSM ở CAPTURE.
-- Mọi state hợp lệ phải có đường chuyển hoặc self-loop được định nghĩa.
+- Never assert two conflicting write commands simultaneously.
+- busy and done are never both high if specification requires mutual exclusion.
+- When state = IDLE, datapath control outputs hold safe values.
+- After reset, state must be IDLE.
+- While data_valid is low, the FSM remains in CAPTURE.
+- Every valid state has defined transitions or self-loops.
 
-Ví dụ assertion SystemVerilog:
+SystemVerilog assertion example:
 
 ~~~systemverilog
 assert property (@(posedge clk) disable iff (rst)
@@ -916,151 +916,151 @@ assert property (@(posedge clk) disable iff (rst)
 );
 ~~~
 
-Cú pháp assertion và khả năng hỗ trợ phụ thuộc simulator/synthesis flow. Một số assertion chỉ dùng trong verification, không được tổng hợp thành phần cứng.
+Assertion syntax and support depend on the simulator/synthesis flow. Some assertions are for verification only and are not synthesized into hardware.
 
-### 12.4. Waveform
+### 12.4. Waveforms
 
-Waveform giúp quan sát:
+Waveforms help inspect:
 
-- clk và rst.
+- clk and rst.
 - state/next_state.
-- Input handshake.
-- Output enable.
-- Counter và status của datapath.
+- Handshake inputs.
+- Output enables.
+- Datapath counters and status.
 
-Khi waveform khác mong đợi, kiểm tra cạnh lấy mẫu, reset polarity, thứ tự nonblocking assignment và liệu input có được đồng bộ hay không.
+When waveforms differ from expectations, check sampling edges, reset polarity, nonblocking assignment order, and whether inputs are synchronized.
 
 ### 12.5. Coverage
 
-State coverage xác nhận mọi trạng thái đã được đi qua. Transition coverage xác nhận mọi mũi tên đã được kích hoạt. Condition coverage kiểm tra các điều kiện true/false. Với FSM quan trọng, cần thêm sequence coverage cho các chuỗi sự kiện và corner case.
+State coverage confirms every state was visited. Transition coverage confirms every arrow was exercised. Condition coverage checks true/false conditions. For critical FSMs, add sequence coverage for event sequences and corner cases.
 
-Chỉ đạt state coverage chưa đủ: một trạng thái có thể được đi qua nhưng một nhánh chuyển quan trọng vẫn chưa được kiểm tra.
+Reaching 100% state coverage alone is insufficient: a state may have been visited while an important transition branch remained untested.
 
-## 13. Những lỗi thiết kế FSM thường gặp
+## 13. Common FSM Design Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Không định nghĩa reset state | Khởi động ở trạng thái không xác định | Quy định reset và trạng thái an toàn |
-| Thiếu default trong always_comb | Suy diễn latch hoặc giữ giá trị ngoài ý muốn | Gán mặc định cho next_state và mọi output |
-| Dùng cùng state register ở nhiều always block | Multiple drivers, mô phỏng khó hiểu | Một khối tuần tự duy nhất sở hữu state |
-| Không đồng bộ input bất đồng bộ | Metastability hoặc chuyển trạng thái sai | Synchronizer/CDC protocol |
-| Dùng Mealy output trực tiếp làm clock | Clock glitch, timing khó kiểm soát | Dùng clock thật và enable đồng bộ |
-| Quên self-loop khi chờ | FSM có thể rời trạng thái sai | Xác định hành vi khi điều kiện chưa xảy ra |
-| Không xử lý state code không hợp lệ | Mạch có thể kẹt hoặc phát output nguy hiểm | Default recovery và safe output |
-| Không xử lý start giữ mức cao | Tự khởi động lặp ngoài ý muốn | Handshake, edge detect hoặc chờ start hạ |
-| Không kiểm tra timeout | FSM chờ vô hạn | Counter timeout và ERROR state |
-| Dùng nhiều điều kiện chồng lấn | Ưu tiên chuyển trạng thái không rõ | Định nghĩa ưu tiên tường minh |
-| Giả định Moore output luôn không glitch | Decode nhiều bit vẫn có thể glitch | Register output hoặc kiểm tra timing |
-| Chỉ kiểm tra state coverage | Bỏ sót nhánh chuyển | Transition/condition/sequence coverage |
+| Undefined reset state | Starts in an unknown state | Define reset and safe initial state |
+| Missing defaults in always_comb | Infers latches or holds unintended values | Assign defaults to next_state and all outputs |
+| Driving the same state register in multiple always blocks | Multiple drivers, confusing simulation | One sequential block owns state |
+| Unsynchronized asynchronous inputs | Metastability or wrong transitions | Synchronizer / CDC protocol |
+| Using Mealy outputs directly as clocks | Clock glitches, hard-to-control timing | Use real clocks and synchronous enables |
+| Forgetting self-loops while waiting | FSM leaves state prematurely | Specify behavior while condition is unmet |
+| Unhandled illegal state codes | Circuit hangs or drives hazardous outputs | Default recovery and safe outputs |
+| Unhandled held-high start | Unintended repeated restarts | Handshake, edge detect, or wait for start low |
+| Missing timeout checks | FSM waits forever | Timeout counter and ERROR state |
+| Overlapping transition conditions | Ambiguous transition priority | Define explicit priority |
+| Assuming Moore outputs never glitch | Multi-bit decode can still glitch | Register outputs or check timing |
+| Checking only state coverage | Untested transition branches | Transition/condition/sequence coverage |
 
-## 14. Quy trình thiết kế FSM từ yêu cầu
+## 14. Process for Designing an FSM from Requirements
 
-Một quy trình có thể áp dụng:
+An applicable workflow:
 
-1. **Mô tả hành vi:** viết quy trình bằng ngôn ngữ tự nhiên, nêu điều kiện bắt đầu và kết thúc.
-2. **Liệt kê trạng thái:** mỗi trạng thái đại diện một chế độ điều khiển rõ ràng.
-3. **Liệt kê input/output:** xác định nguồn, clock domain, polarity và ý nghĩa từng tín hiệu.
-4. **Vẽ state diagram:** biểu diễn mọi chuyển tiếp và điều kiện.
-5. **Lập state table:** kiểm tra tính đầy đủ và ưu tiên.
-6. **Chọn Moore/Mealy:** quyết định output phụ thuộc state hay state + input.
-7. **Chọn encoding:** binary, one-hot hoặc Gray theo mục tiêu công nghệ.
-8. **Định nghĩa reset và safe state:** xác định output an toàn khi reset/lỗi.
-9. **Viết RTL:** tách state register, next-state logic và output logic.
-10. **Mô phỏng:** kiểm tra reset, normal flow, boundary và error cases.
-11. **Kiểm tra tổng hợp/timing:** xem latch, state recoding, setup/hold và critical path.
-12. **Xác minh trên phần cứng:** quan sát tín hiệu, clock-domain crossing và phản ứng thực tế.
+1. **Describe behavior:** write the procedure in plain language, stating start and end conditions.
+2. **List states:** each state represents a clear control mode.
+3. **List inputs/outputs:** identify source, clock domain, polarity, and meaning of each signal.
+4. **Draw the state diagram:** show all transitions and conditions.
+5. **Build the state table:** check completeness and priority.
+6. **Choose Moore/Mealy:** decide whether outputs depend on state alone or state + inputs.
+7. **Choose encoding:** binary, one-hot, or Gray per technology targets.
+8. **Define reset and safe state:** specify safe outputs on reset/fault.
+9. **Write RTL:** separate state register, next-state logic, and output logic.
+10. **Simulate:** test reset, normal flow, boundary, and error cases.
+11. **Check synthesis/timing:** inspect latches, state recoding, setup/hold, and critical paths.
+12. **Verify on hardware:** observe signals, clock-domain crossings, and real behavior.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-### Bài 1: Tổ hợp hay tuần tự?
+### Exercise 1: Combinational or sequential?
 
-Một mạch đầu ra luôn bằng XOR của hai đầu vào hiện tại. Một mạch khác phát done sau ba chu kỳ kể từ khi nhận start. Mạch nào cần trạng thái?
+One circuit's output always equals the XOR of its two current inputs. Another circuit asserts done three cycles after receiving start. Which circuit needs state?
 
-**Gợi ý:** Mạch XOR là tổ hợp; bộ điều khiển phát done sau ba chu kỳ cần bộ đếm hoặc FSM để ghi nhớ tiến trình.
+**Hint:** The XOR circuit is combinational; the controller asserting done after three cycles needs a counter or FSM to track progress.
 
-### Bài 2: Xác định thành phần FSM
+### Exercise 2: Identify FSM components
 
-Một bộ điều khiển có IDLE, WAIT, RUN, DONE; input start và ready; output busy và done. Hãy chỉ ra state, input và output.
+A controller has IDLE, WAIT, RUN, DONE; inputs start and ready; outputs busy and done. Identify the states, inputs, and outputs.
 
-**Gợi ý:** Bốn tên đầu là trạng thái; start/ready là đầu vào; busy/done là đầu ra. Cần định nghĩa điều kiện chuyển giữa từng trạng thái.
+**Hint:** The first four names are states; start/ready are inputs; busy/done are outputs. Transition conditions between states must be defined.
 
-### Bài 3: Moore hay Mealy?
+### Exercise 3: Moore or Mealy?
 
-Một detector bật output ngay trong chu kỳ nhận bit cuối của mẫu, dựa trên state hiện tại và bit mới. Đây là dạng nào?
+A detector turns on its output during the very cycle it receives the final bit of a pattern, based on current state and the new bit. Which type is this?
 
-**Gợi ý:** Mealy vì output phụ thuộc state và input hiện tại.
+**Hint:** Mealy, because the output depends on both state and current input.
 
-### Bài 4: Binary encoding
+### Exercise 4: Binary encoding
 
-Một FSM có 9 trạng thái. Cần tối thiểu bao nhiêu flip-flop cho binary encoding?
+An FSM has 9 states. What is the minimum number of flip-flops required for binary encoding?
 
-**Gợi ý:** ceil(log2(9)) = 4 bit.
+**Hint:** ceil(log2(9)) = 4 bits.
 
-### Bài 5: One-hot encoding
+### Exercise 5: One-hot encoding
 
-FSM có 6 trạng thái. One-hot cần bao nhiêu state flip-flop và mã hợp lệ có đặc điểm gì?
+An FSM has 6 states. How many state flip-flops does one-hot need, and what characterizes valid codes?
 
-**Gợi ý:** 6 flip-flop; đúng một bit được bật tại một thời điểm.
+**Hint:** 6 flip-flops; exactly one bit is high at a time.
 
-### Bài 6: Latch ngoài ý muốn
+### Exercise 6: Unintended latches
 
-Trong always_comb, tín hiệu write_en chỉ được gán ở state WRITEBACK. Vì sao cần gán write_en = 0 trước case?
+In always_comb, write_en is assigned only in state WRITEBACK. Why should write_en = 0 be assigned before the case statement?
 
-**Gợi ý:** Để các trạng thái khác cũng có giá trị xác định; nếu thiếu phép gán, công cụ có thể suy diễn latch giữ giá trị cũ.
+**Hint:** So that other states also have a defined value; without an assignment, the tool may infer a latch holding the old value.
 
-### Bài 7: Handshake
+### Exercise 7: Handshake
 
-Một transfer chỉ xảy ra khi valid và ready cùng bằng 1 tại cạnh clock. Nếu valid=1 nhưng ready=0, FSM có nên coi dữ liệu đã được nhận không?
+A transfer occurs only when valid and ready are both 1 at the clock edge. If valid=1 and ready=0, should the FSM consider the data received?
 
-**Gợi ý:** Không. Producer cần giữ valid/data theo giao thức cho đến khi handshake hoàn tất.
+**Hint:** No. The producer must hold valid/data per the protocol until the handshake completes.
 
-### Bài 8: Metastability
+### Exercise 8: Metastability
 
-Một nút nhấn nối trực tiếp vào input FSM chạy bằng clock 100 MHz. Vì sao nên có synchronizer?
+A push button connects directly to the input of an FSM running on a 100 MHz clock. Why should there be a synchronizer?
 
-**Gợi ý:** Nút nhấn không đồng bộ với clock; chuyển mức gần cạnh lấy mẫu có thể làm flip-flop metastable. Synchronizer giảm xác suất trạng thái đó lan vào logic.
+**Hint:** The button is asynchronous to the clock; transitions near the sampling edge can make the flip-flop metastable. A synchronizer reduces the probability of that state propagating into logic.
 
-### Bài 9: Overlap detector
+### Exercise 9: Overlap detector
 
-Với detector 101, sau khi phát hiện mẫu, vì sao chuyển về S1 thay vì S0?
+For the 101 detector, why does it transition to S1 rather than S0 after detecting the pattern?
 
-**Gợi ý:** Bit cuối của mẫu vừa nhận là 1, có thể đồng thời là bit đầu của mẫu tiếp theo; S1 giữ thông tin hậu tố để phát hiện overlap.
+**Hint:** The last bit of the pattern just received is 1, which can simultaneously be the first bit of the next pattern; S1 preserves suffix information to detect overlap.
 
-### Bài 10: State recovery
+### Exercise 10: State recovery
 
-Một FSM one-hot có mã 00000 sau lỗi. Vì sao nhánh default cần xác định trạng thái và output an toàn?
+A one-hot FSM ends up with code 00000 after a fault. Why must the default branch specify a safe state and safe outputs?
 
-**Gợi ý:** Mã zero-hot không phải trạng thái hợp lệ; nếu không xử lý, FSM có thể kẹt hoặc phát tín hiệu điều khiển sai.
+**Hint:** A zero-hot code is not a valid state; if unhandled, the FSM may hang or drive wrong control signals.
 
-## 16. Thuật ngữ cốt lõi
+## 16. Core Terminology
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 | --- | --- |
-| **Finite State Machine (FSM)** | Mô hình tuần tự với tập hữu hạn trạng thái và quy tắc chuyển |
-| **State** | Chế độ hoạt động hiện tại của mạch |
-| **State register** | Flip-flop lưu mã trạng thái hiện tại |
-| **Next-state logic** | Logic tổ hợp tính trạng thái kế tiếp |
-| **Output logic** | Logic tạo đầu ra từ state và có thể cả input |
-| **State diagram** | Sơ đồ nút/trạng thái và mũi tên/chuyển tiếp |
-| **State transition table** | Bảng trạng thái hiện tại, input và trạng thái kế tiếp |
-| **Moore machine** | FSM có output chỉ phụ thuộc trạng thái |
-| **Mealy machine** | FSM có output phụ thuộc trạng thái và input |
-| **Binary encoding** | Mã hóa trạng thái bằng số bit nhị phân tối thiểu |
-| **One-hot encoding** | Mỗi trạng thái có một bit riêng, một bit bật tại một thời điểm |
-| **Gray encoding** | Mã mà các trạng thái liền kề trong chuỗi thiết kế đổi một bit |
-| **Flip-flop** | Phần tử nhớ lấy mẫu dữ liệu theo cạnh clock |
-| **Clock** | Tín hiệu định thời cho cập nhật tuần tự |
-| **Reset** | Tín hiệu đưa state register về trạng thái xác định |
-| **Setup time / hold time** | Khoảng ổn định dữ liệu trước/sau cạnh lấy mẫu |
-| **Latch** | Phần tử nhớ nhạy mức; có thể bị suy diễn ngoài ý muốn trong RTL |
-| **Glitch** | Xung ngắn không mong muốn do độ trễ đường logic khác nhau |
-| **Metastability** | Trạng thái chưa ổn định của phần tử nhớ khi vi phạm timing lấy mẫu |
-| **Synchronizer** | Mạch đồng bộ tín hiệu bất đồng bộ vào clock domain |
-| **Clock-domain crossing (CDC)** | Trao đổi tín hiệu/dữ liệu giữa các miền clock khác nhau |
-| **Handshake** | Cơ chế phối hợp producer/consumer, ví dụ valid/ready |
-| **Datapath** | Các phần tử lưu trữ và xử lý dữ liệu của mạch |
-| **Control unit** | Khối phát tín hiệu điều khiển datapath |
-| **State recovery** | Cơ chế đưa FSM về trạng thái hợp lệ/an toàn sau lỗi |
-| **Coverage** | Mức độ trạng thái, chuyển tiếp và điều kiện đã được kiểm thử |
+| **Finite State Machine (FSM)** | Sequential model with a finite set of states and transition rules |
+| **State** | Current operating mode of the circuit |
+| **State register** | Flip-flops storing the current state code |
+| **Next-state logic** | Combinational logic computing the next state |
+| **Output logic** | Logic generating outputs from state and possibly inputs |
+| **State diagram** | Graph of nodes/states and arrows/transitions |
+| **State transition table** | Table of current state, inputs, and next state |
+| **Moore machine** | FSM whose outputs depend only on state |
+| **Mealy machine** | FSM whose outputs depend on state and inputs |
+| **Binary encoding** | State encoding using the minimum number of binary bits |
+| **One-hot encoding** | Each state has its own bit, one bit active at a time |
+| **Gray encoding** | Encoding where adjacent states in a designed sequence flip one bit |
+| **Flip-flop** | Storage element sampling data on a clock edge |
+| **Clock** | Timing signal coordinating sequential updates |
+| **Reset** | Signal forcing the state register to a defined state |
+| **Setup time / hold time** | Data stability intervals before/after the sampling edge |
+| **Latch** | Level-sensitive storage element; can be unintentionally inferred in RTL |
+| **Glitch** | Brief unwanted pulse due to unequal logic path delays |
+| **Metastability** | Unsettled state of a storage element upon violating sampling timing |
+| **Synchronizer** | Circuit synchronizing an asynchronous signal into a clock domain |
+| **Clock-domain crossing (CDC)** | Exchanging signals/data across different clock domains |
+| **Handshake** | Producer/consumer coordination mechanism, e.g., valid/ready |
+| **Datapath** | Data storage and processing elements of a circuit |
+| **Control unit** | Block generating signals that control the datapath |
+| **State recovery** | Mechanism returning an FSM to a valid/safe state after an error |
+| **Coverage** | Extent to which states, transitions, and conditions have been tested |
 
-FSM biến yêu cầu điều khiển thành một mô hình hữu hạn có thể vẽ, lập bảng, viết RTL và kiểm thử. State register ghi nhớ mạch đang ở bước nào; next-state logic quyết định bước kế tiếp; output logic điều khiển datapath hoặc thiết bị. Moore giúp đầu ra gắn với trạng thái, Mealy cho phép phản hồi theo đầu vào trong chu kỳ; binary, one-hot và Gray tạo các đánh đổi khác nhau về số flip-flop, độ sâu logic và switching. **Hãy đặc tả mọi trạng thái và điều kiện chuyển, xác định reset/safe state, đồng bộ đầu vào và kiểm tra timing**; một FSM đúng không chỉ đi đúng đường trong trường hợp bình thường mà còn phải có hành vi xác định khi chờ lâu, nhận tín hiệu lỗi hoặc gặp mã trạng thái không hợp lệ.
+An FSM turns control requirements into a finite model that can be drawn, tabulated, written in RTL, and verified. The state register remembers which step the circuit is on; next-state logic decides the next step; output logic controls the datapath or devices. Moore ties outputs to states, while Mealy enables same-cycle response to inputs; binary, one-hot, and Gray offer different trade-offs in flip-flop count, logic depth, and switching. **Specify every state and transition condition, define reset/safe states, synchronize inputs, and verify timing**; a correct FSM not only follows the happy path, but also behaves deterministically when waiting indefinitely, receiving error signals, or encountering illegal state codes.

@@ -1,389 +1,389 @@
-# Lựa chọn ca theo tần suất chạy, độ ổn định và giá trị phản hồi
+# Selecting Cases by Execution Frequency, Stability, and Feedback Value
 
-Tự động hóa kiểm thử có giá trị khi giúp nhóm nhận được bằng chứng chất lượng nhanh, lặp lại và đủ tin cậy trong suốt quá trình phát triển. Tuy nhiên, không phải ca kiểm thử nào cũng nên tự động hóa. Một ca chỉ chạy vài lần trong năm, phụ thuộc môi trường khó kiểm soát hoặc tạo ra kết quả khó chẩn đoán có thể tốn nhiều công xây dựng và bảo trì hơn lợi ích mà nó mang lại.
+Test automation is valuable when it helps a team obtain quality evidence quickly, repeatably, and reliably throughout development. However, not every test case should be automated. A case that runs only a few times a year, depends on hard-to-control environments, or produces hard-to-diagnose results may cost more to build and maintain than the value it delivers.
 
-Khi lựa chọn ứng viên, nhóm cần xem xét ba yếu tố chính: **tần suất chạy**, **độ ổn định** và **giá trị phản hồi**. Tần suất cho biết kiểm thử được thực hiện thường xuyên đến đâu và có thể tiết kiệm bao nhiêu công sức lặp lại. Độ ổn định cho biết kết quả có đáng tin cậy và có thể tái hiện không. Giá trị phản hồi thể hiện kiểm thử giúp phát hiện rủi ro hoặc lỗi quan trọng, giải thích kết quả và hỗ trợ quyết định nhanh đến mức nào.
+When selecting candidates, teams need to consider three main factors: **execution frequency**, **stability**, and **feedback value**. Frequency indicates how often a check is performed and how much repetitive effort can be saved. Stability indicates whether results are reliable and reproducible. Feedback value reflects how effectively the check detects critical risks or defects, explains outcomes, and supports fast decisions.
 
-Ba yếu tố cần được cân nhắc cùng chi phí tạo, vận hành và bảo trì. Mục tiêu là chọn các ca đem lại tín hiệu chất lượng có ích ở đúng thời điểm, không chạy theo số lượng ca tự động hoặc tỷ lệ tự động hóa.
+These three factors must be weighed alongside creation, execution, and maintenance costs. The goal is to select cases that deliver useful quality signals at the right time, rather than chasing automated case counts or automation percentages.
 
-## 1. Vì sao cần chọn lọc ca kiểm thử để tự động hóa?
+## 1. Why Be Selective About Test Cases to Automate?
 
-Tự động hóa có chi phí ban đầu và chi phí duy trì. Nhóm cần thiết kế mã kiểm thử, dữ liệu, môi trường, cơ chế chạy, báo cáo, xử lý lỗi và cập nhật khi sản phẩm thay đổi. Một ca tự động hóa kém có thể thất bại ngẫu nhiên, tạo cảnh báo giả, kéo dài pipeline hoặc buộc người phát triển mất thời gian điều tra.
+Automation carries initial costs and ongoing maintenance costs. Teams must design test code, data, environments, execution mechanisms, reporting, failure handling, and updates when the product changes. A poorly automated case can fail randomly, generate false alerts, lengthen pipelines, or force developers to spend time investigating.
 
-Ngược lại, một ca kiểm thử phù hợp có thể chạy sau mỗi thay đổi, xác nhận hành vi cốt lõi và phát hiện lỗi trước khi thay đổi được tích hợp hoặc phát hành. Khi cùng một kiểm tra phải thực hiện nhiều lần, tự động hóa còn giúp giảm thao tác thủ công và tạo kết quả nhất quán.
+Conversely, a well-chosen test case can run after every change, confirm core behavior, and catch defects before changes are integrated or released. When the same check must be performed repeatedly, automation also reduces manual effort and yields consistent results.
 
-Việc lựa chọn có chủ đích giúp:
+Intentional selection helps:
 
-- Tập trung đầu tư vào những kiểm tra có khả năng được sử dụng thường xuyên.
-- Phát hiện sớm lỗi có tác động lớn đến người dùng hoặc nghiệp vụ.
-- Giữ tín hiệu CI đáng tin cậy, giảm cảnh báo giả và thời gian điều tra.
-- Tránh tự động hóa các kịch bản thay đổi liên tục khi yêu cầu chưa ổn định.
-- Cân bằng phạm vi kiểm thử, tốc độ phản hồi và chi phí bảo trì.
-- Xác định rõ phần nào nên tự động, phần nào phù hợp kiểm thử thủ công hoặc thăm dò.
+- Focus investment on checks likely to be used frequently.
+- Detect defects with high user or business impact early.
+- Keep CI signals reliable, reducing false alerts and investigation time.
+- Avoid automating volatile scenarios while requirements are still unstable.
+- Balance test scope, feedback speed, and maintenance cost.
+- Clearly distinguish what should be automated from what suits manual or exploratory testing.
 
-Tự động hóa là một quyết định về đầu tư. Một ca có thể rất quan trọng nhưng chưa phù hợp để tự động hóa ngay nếu chưa có oracle đáng tin cậy, dữ liệu ổn định hoặc môi trường có thể tái tạo. Trong trường hợp đó, nhóm có thể cải thiện điều kiện trước, hoặc duy trì kiểm thử thủ công có mục tiêu trong thời gian chuyển tiếp.
+Automation is an investment decision. A case may be critical yet not ready for immediate automation if it lacks a reliable oracle, stable data, or reproducible environment. In such cases, the team can improve prerequisites first or maintain targeted manual testing during the transition.
 
-## 2. Tần suất chạy: kiểm tra nào được lặp lại nhiều nhất?
+## 2. Execution Frequency: Which Checks Repeat the Most?
 
-Tần suất chạy mô tả số lần một ca kiểm thử cần được thực hiện trong một khoảng thời gian hoặc tại các điểm kiểm tra của quy trình phát triển. Ca được chạy mỗi khi tạo pull request, mỗi lần tích hợp hoặc sau mỗi lần triển khai thường có cơ hội tiết kiệm công sức và phát hiện lỗi sớm cao hơn ca chỉ chạy trước một đợt phát hành lớn.
+Execution frequency describes how often a test case needs to be executed within a time period or at checkpoints in the development process. Cases run on every pull request, every integration, or after every deployment generally offer higher effort savings and earlier defect detection than cases run only before a major release.
 
-Khi đánh giá tần suất, cần xem xét cả:
+When evaluating frequency, consider:
 
-- **Tần suất của quy trình:** Ca được chạy mỗi commit, mỗi pull request, mỗi đêm, mỗi tuần hay chỉ theo mốc phát hành?
-- **Tần suất thay đổi:** Thành phần hoặc luồng nghiệp vụ có thường xuyên được sửa đổi không?
-- **Mức sử dụng của tính năng:** Người dùng có thường xuyên thực hiện hành vi đó không?
-- **Tần suất rủi ro xuất hiện:** Lỗi ở khu vực đó có thường phát sinh sau các thay đổi hoặc tích hợp không?
-- **Số môi trường cần xác minh:** Một ca có cần chạy trên nhiều trình duyệt, phiên bản, cấu hình hoặc tenant không?
+- **Process frequency:** Is the case run on every commit, every pull request, nightly, weekly, or only at release milestones?
+- **Change frequency:** Is the component or business flow modified frequently?
+- **Feature usage:** Do users perform that behavior frequently?
+- **Risk occurrence frequency:** Do defects in that area commonly arise after changes or integrations?
+- **Number of environments to verify:** Does a case need to run across multiple browsers, versions, configurations, or tenants?
 
-Một ca được chạy thường xuyên có thể đem lại lợi ích tích lũy lớn. Ví dụ, kiểm tra đăng nhập và tạo đơn hàng ở mỗi pull request có thể phát hiện hồi quy sớm hơn việc đợi đến cuối sprint mới chạy thủ công.
+A frequently executed case can yield significant cumulative benefits. For instance, checking login and order creation on every pull request can detect regressions earlier than waiting to run manually at the end of a sprint.
 
-Tuy nhiên, tần suất cao không tự động làm một ca trở thành ứng viên tốt. Nếu ca đó rất chậm, không ổn định hoặc chỉ xác nhận một chi tiết ít rủi ro, chi phí chạy và bảo trì có thể vượt lợi ích. Tần suất cần được cân nhắc cùng giá trị của thông tin mà ca cung cấp.
+However, high frequency does not automatically make a case a good candidate. If that case is very slow, unstable, or only verifies a low-risk detail, execution and maintenance costs can outweigh benefits. Frequency must be weighed together with the value of the information the case provides.
 
-### 2.1. Ước lượng tần suất bằng dữ liệu thực tế
+### 2.1. Estimating Frequency with Actual Data
 
-Không nên chỉ dựa vào cảm nhận rằng “ca này quan trọng nên chắc sẽ chạy thường xuyên”. Hãy xem lịch sử pipeline, lịch phát hành, lịch kiểm thử thủ công, tần suất thay đổi mã và dữ liệu sử dụng tính năng nếu có.
+Do not rely merely on a feeling that "this case is important so it will probably run often." Review pipeline history, release schedules, manual testing logs, code change frequency, and feature usage data if available.
 
-Ví dụ:
+Example:
 
-| Nhóm ca kiểm thử | Nhịp chạy dự kiến | Tín hiệu về tần suất |
+| Test Case Group | Expected Cadence | Frequency Signal |
 |---|---|---|
-| Kiểm tra khởi động và đăng nhập | Mỗi pull request hoặc build chính | Nhiều thay đổi có thể ảnh hưởng đến xác thực và truy cập |
-| Kiểm tra tính toán phí | Mỗi thay đổi liên quan đến giá, thuế hoặc đơn hàng; hồi quy theo lịch | Quy tắc nghiệp vụ quan trọng và có thể được sửa thường xuyên |
-| Kiểm tra báo cáo cuối kỳ | Theo lịch nghiệp vụ hoặc trước mỗi kỳ chốt | Tần suất thấp hơn nhưng có thời điểm bắt buộc và tác động lớn |
-| Kiểm tra nâng cấp trình duyệt | Theo lịch cập nhật nền tảng và trước phát hành | Phụ thuộc chu kỳ phiên bản của nền tảng |
-| Kiểm thử thăm dò trải nghiệm | Khi có thay đổi lớn hoặc cần điều tra | Tần suất thay đổi theo nhu cầu học hỏi và rủi ro |
+| Startup and login checks | Every pull request or main build | Many changes can affect authentication and access |
+| Fee calculation checks | Every change related to pricing, taxes, or orders; scheduled regression | Critical business rules that may be modified frequently |
+| End-of-period report checks | Business schedule or before each closing period | Lower frequency but mandatory timing and high impact |
+| Browser upgrade checks | Platform update schedule and pre-release | Depends on platform release cycles |
+| Exploratory experience testing | On major changes or when investigating | Frequency varies with learning needs and risk |
 
-Tần suất có thể thay đổi theo giai đoạn. Một ca từng chạy mỗi ngày có thể ít cần thiết sau khi tính năng ổn định; một ca hiếm có thể trở nên thường xuyên khi nhóm thay đổi thành phần liên quan. Nên rà soát lựa chọn định kỳ thay vì giữ nguyên quyết định tự động hóa mãi mãi.
+Frequency can change across phases. A case that once ran daily may become less necessary once a feature stabilizes; a rare case may become frequent when the team modifies related components. Selections should be reviewed periodically rather than keeping automation decisions permanent forever.
 
-## 3. Độ ổn định: kết quả có đáng tin cậy và tái hiện được không?
+## 3. Stability: Are Results Reliable and Reproducible?
 
-Độ ổn định thể hiện khả năng một ca kiểm thử cho kết quả nhất quán khi sản phẩm không thay đổi và điều kiện thực thi tương đương. Một ca ổn định thường có đầu vào, dữ liệu, môi trường và kết quả mong đợi được kiểm soát rõ.
+Stability reflects a test case's ability to produce consistent results when the product does not change and execution conditions are equivalent. A stable case typically has clearly controlled inputs, data, environment, and expected results.
 
-Các yếu tố hỗ trợ độ ổn định:
+Factors supporting stability:
 
-- **Điều kiện đầu vào rõ:** Dữ liệu và trạng thái ban đầu được chuẩn bị có chủ đích.
-- **Oracle đáng tin cậy:** Kết quả mong đợi được xác định từ yêu cầu, quy tắc hoặc nguồn độc lập phù hợp.
-- **Môi trường có thể tái tạo:** Phiên bản dịch vụ, cấu hình và phụ thuộc được kiểm soát.
-- **Không phụ thuộc thứ tự:** Ca có thể chạy độc lập và không dựa vào kết quả của ca khác.
-- **Quản lý thời gian và đồng bộ:** Không phụ thuộc vào sleep cố định, đồng hồ thực hoặc lịch xử lý không được kiểm soát.
-- **Tài nguyên riêng:** Dữ liệu, tài khoản, tệp và dịch vụ giả lập không bị ca khác ghi đè.
-- **Điều kiện chờ hợp lý:** Ca chờ sự kiện hoặc trạng thái thực tế thay vì giả định một khoảng thời gian luôn đủ.
+- **Clear input conditions:** Initial data and state are deliberately prepared.
+- **Reliable oracle:** Expected results are determined from requirements, rules, or an appropriate independent source.
+- **Reproducible environment:** Service versions, configurations, and dependencies are controlled.
+- **Order independence:** Cases can run independently and do not rely on results from other cases.
+- **Time and synchronization management:** No reliance on fixed sleeps, real clocks, or uncontrolled processing schedules.
+- **Dedicated resources:** Data, accounts, files, and mock services are not overwritten by other cases.
+- **Reasonable wait conditions:** Cases wait for actual events or states instead of assuming a time interval is always sufficient.
 
-Một ca không ổn định có thể lúc đạt, lúc thất bại dù mã sản phẩm không thay đổi. Hiện tượng này thường được gọi là flaky test. Nguyên nhân có thể nằm ở kiểm thử, môi trường, dữ liệu, hạ tầng hoặc sản phẩm có hành vi phi xác định.
+An unstable case may pass sometimes and fail other times even when product code has not changed. This phenomenon is commonly called a flaky test. The cause may lie in the test, environment, data, infrastructure, or nondeterministic product behavior.
 
-### 3.1. Nhận diện nguyên nhân không ổn định
+### 3.1. Identifying Causes of Instability
 
-Các nguyên nhân phổ biến gồm:
+Common causes include:
 
-- Chờ một khoảng thời gian cố định trong khi tác vụ bất đồng bộ chưa hoàn tất.
-- Dữ liệu dùng chung bị nhiều ca thay đổi đồng thời.
-- Phụ thuộc dịch vụ bên ngoài có độ trễ hoặc giới hạn tốc độ biến động.
-- Đồng hồ, múi giờ, ngày hiện tại hoặc số ngẫu nhiên làm thay đổi kết quả.
-- Kiểm thử phụ thuộc thứ tự thực thi hoặc trạng thái còn sót từ lần chạy trước.
-- Tài nguyên CI không đồng đều, chẳng hạn CPU quá tải hoặc dung lượng bộ nhớ thiếu.
-- Selector giao diện phụ thuộc cấu trúc hoặc nội dung thường xuyên thay đổi.
-- Hệ thống có race condition hoặc lỗi đồng bộ thực sự.
+- Waiting a fixed duration while an asynchronous task has not completed.
+- Shared data being modified concurrently by multiple cases.
+- External service dependencies with fluctuating latency or rate limits.
+- Clocks, time zones, current dates, or random numbers altering results.
+- Tests depending on execution order or leftover state from previous runs.
+- Inconsistent CI resources, such as overloaded CPU or insufficient memory.
+- UI selectors depending on frequently changing structure or content.
+- The system having a real race condition or synchronization bug.
 
-Không nên mặc định mọi flaky test đều là lỗi của bộ kiểm thử. Một ca dao động có thể đang phát hiện lỗi cạnh tranh hoặc vấn đề độ tin cậy trong sản phẩm. Cần điều tra bằng cách chạy lại có kiểm soát, lưu log và so sánh điều kiện thay vì tắt ca ngay.
+Do not assume every flaky test is a test suite bug. An oscillating case may be exposing a real concurrency bug or reliability issue in the product. Investigate via controlled re-runs, preserving logs, and comparing conditions rather than immediately disabling the case.
 
-### 3.2. Cải thiện độ ổn định trước khi mở rộng tự động hóa
+### 3.2. Improving Stability Before Scaling Automation
 
-Có thể cải thiện độ ổn định bằng cách:
+Stability can be improved by:
 
-1. Tạo dữ liệu riêng cho mỗi lần chạy và dọn dẹp theo quy tắc rõ ràng.
-2. Dùng đồng hồ giả, seed cố định hoặc bộ mô phỏng khi mục tiêu không phải kiểm tra tính ngẫu nhiên của phụ thuộc.
-3. Chờ điều kiện cụ thể như phần tử xuất hiện, trạng thái hoàn tất hoặc message được nhận.
-4. Đặt timeout có giới hạn và cung cấp thông tin chẩn đoán khi hết thời gian.
-5. Cô lập tài nguyên giữa các worker chạy song song.
-6. Thay dịch vụ không liên quan bằng stub hoặc fake ở kiểm thử cấp thấp; vẫn giữ kiểm thử tích hợp để xác nhận ranh giới thật.
-7. Làm rõ expected result và loại bỏ phụ thuộc vào trạng thái môi trường không được ghi nhận.
+1. Creating dedicated data for each run and cleaning up according to clear rules.
+2. Using fake clocks, fixed seeds, or simulators when the goal is not testing dependency randomness.
+3. Waiting for concrete conditions such as element visibility, completion status, or message receipt.
+4. Setting bounded timeouts and providing diagnostic information upon expiration.
+5. Isolating resources across parallel workers.
+6. Replacing unrelated services with stubs or fakes in lower-level tests; keeping integration tests to verify real boundaries.
+7. Clarifying expected results and eliminating dependencies on undocumented environment state.
 
-Nếu chưa thể ổn định ngay, hãy phân loại ca là cần điều tra hoặc chỉ chạy trong một nhóm thử nghiệm có kiểm soát. Không nên để ca thất bại ngẫu nhiên chặn mọi thay đổi mà không có người phụ trách và thời hạn xử lý.
+If a case cannot be stabilized immediately, classify it as needing investigation or run it only in a controlled trial group. Do not let randomly failing cases block every change without an owner and resolution deadline.
 
-## 4. Giá trị phản hồi: kiểm thử giúp nhóm quyết định điều gì?
+## 4. Feedback Value: What Does the Test Help the Team Decide?
 
-Giá trị phản hồi là mức độ hữu ích của thông tin mà một ca kiểm thử cung cấp cho người phát triển, QA hoặc người ra quyết định. Một ca có giá trị cao thường phát hiện lỗi có ý nghĩa, cho biết hành vi nào không đạt và giúp nhóm xác định bước tiếp theo.
+Feedback value is how useful the information a test case provides is to developers, QA, or decision-makers. A high-value case typically catches meaningful defects, indicates which behavior failed, and helps the team determine next steps.
 
-Có thể đánh giá giá trị phản hồi theo các khía cạnh:
+Feedback value can be evaluated across dimensions:
 
-- **Mức độ rủi ro được bao phủ:** Ca kiểm tra hành vi có thể gây mất dữ liệu, sai giao dịch, lộ thông tin hoặc gián đoạn dịch vụ không?
-- **Khả năng phát hiện lỗi:** Ca có đủ nhạy để phát hiện sai lệch quan trọng thay vì chỉ kiểm tra một trạng thái bề mặt không?
-- **Tính hành động:** Khi thất bại, kết quả có cho biết bước, dữ liệu hoặc điều kiện liên quan không?
-- **Tốc độ phản hồi:** Kết quả có đến đủ sớm để sửa lỗi khi thay đổi còn nhỏ không?
-- **Phạm vi tác động:** Ca có xác nhận một hành vi cốt lõi hoặc ranh giới mà nhiều thành phần phụ thuộc không?
-- **Khả năng truy vết:** Kết quả có liên kết được với yêu cầu, rủi ro, build và bằng chứng không?
-- **Tính bổ sung:** Ca có cung cấp tín hiệu mới hay lặp lại điều đã được nhiều ca khác xác nhận?
+- **Risk coverage:** Does the case test behavior that could cause data loss, incorrect transactions, information exposure, or service disruption?
+- **Defect detection capability:** Is the case sensitive enough to detect critical discrepancies rather than only checking a superficial status?
+- **Actionability:** On failure, does the result indicate the relevant step, data, or condition?
+- **Feedback speed:** Do results arrive early enough to fix defects while changes are still small?
+- **Impact scope:** Does the case confirm a core behavior or boundary that many components depend on?
+- **Traceability:** Can results be linked to requirements, risks, builds, and evidence?
+- **Complementarity:** Does the case provide a new signal or duplicate what many other cases already confirm?
 
-Một ca kiểm tra mã HTTP 200 có thể chạy rất nhanh và ổn định, nhưng giá trị phản hồi thấp nếu không xác nhận nội dung, trạng thái dữ liệu hoặc kết quả nghiệp vụ. Một ca xác nhận tiền đã trừ đúng một lần, đơn hàng được cập nhật nhất quán và người dùng nhận được trạng thái chính xác thường có giá trị cao hơn đối với luồng thanh toán.
+A check verifying HTTP 200 may run very fast and stably, yet have low feedback value if it does not verify content, data state, or business outcomes. A case verifying that money was deducted exactly once, the order was updated consistently, and the user received the correct status generally holds higher value for a payment flow.
 
-### 4.1. Giá trị phản hồi và khả năng chẩn đoán
+### 4.1. Feedback Value and Diagnosability
 
-Một ca phát hiện được lỗi nhưng chỉ báo “workflow failed” có thể buộc nhóm điều tra qua nhiều dịch vụ. Giá trị của ca sẽ cao hơn nếu có mã đơn hàng, mã tương quan, bước thất bại, kết quả mong đợi và trạng thái thực tế.
+A case that catches a bug but only reports "workflow failed" can force the team to investigate across many services. A case's value increases if it includes the order ID, correlation ID, failed step, expected result, and actual state.
 
-Khả năng chẩn đoán được cải thiện khi:
+Diagnosability improves when:
 
-- Tên ca nêu hành vi cần xác nhận.
-- Dữ liệu đầu vào và trạng thái ban đầu được lưu.
-- Thông báo lỗi hiển thị giá trị mong đợi và thực tế.
-- Log hoặc trace liên kết được các bước xuyên dịch vụ.
-- Ca có thể chạy riêng để xác minh nguyên nhân.
-- Kết quả phân biệt lỗi sản phẩm với lỗi môi trường hoặc điều kiện bị chặn.
+- The case name states the behavior being verified.
+- Input data and initial state are recorded.
+- Failure messages display expected and actual values.
+- Logs or traces link steps across services.
+- The case can run in isolation to confirm the root cause.
+- Results distinguish product bugs from environment failures or blocked conditions.
 
-Một bộ kiểm thử có nhiều ca nhưng phần lớn chỉ trả về lỗi chung có thể tạo ra nhiều tín hiệu mà ít thông tin hành động. Khi chọn ứng viên, cần tính cả thời gian điều tra sau khi ca thất bại.
+A suite with many cases that mostly return generic errors can generate lots of noise with little actionable information. When choosing candidates, factor in investigation time after a failure.
 
-## 5. Cân bằng ba yếu tố với chi phí tự động hóa
+## 5. Balancing the Three Factors Against Automation Cost
 
-Tần suất, độ ổn định và giá trị phản hồi không phải ba điểm số độc lập có thể cộng máy móc. Chúng là các góc nhìn giúp nhóm đánh giá lợi ích dự kiến và chi phí vòng đời.
+Frequency, stability, and feedback value are not three independent scores to be mechanically added. They are perspectives helping the team evaluate expected benefit against lifecycle cost.
 
-Một mô hình suy nghĩ đơn giản:
+A simple mental model:
 
 \[
-\text{Giá trị ròng} \approx \text{Lợi ích lặp lại} + \text{Giảm rủi ro} - \text{Chi phí vòng đời}
+\text{Net value} \approx \text{Repetitive benefit} + \text{Risk reduction} - \text{Lifecycle cost}
 \]
 
-Trong đó:
+Where:
 
-- **Lợi ích lặp lại** phụ thuộc tần suất chạy, công sức thủ công được tiết kiệm và thời điểm nhận phản hồi.
-- **Giảm rủi ro** phụ thuộc mức độ quan trọng của hành vi, khả năng phát hiện lỗi và độ tin cậy của bằng chứng.
-- **Chi phí vòng đời** gồm thiết kế, triển khai, dữ liệu, môi trường, chạy, phân tích, sửa và bảo trì ca kiểm thử.
+- **Repetitive benefit** depends on run frequency, manual effort saved, and feedback timing.
+- **Risk reduction** depends on behavior criticality, defect detection capability, and evidence reliability.
+- **Lifecycle cost** includes designing, implementing, data, environment, execution, analysis, fixing, and maintaining the test case.
 
-Không cần chuyển mọi yếu tố thành một con số chính xác. Nếu dùng thang điểm để sắp xếp, hãy định nghĩa mức điểm, nêu căn cứ và xem điểm như công cụ thảo luận. Một ca có rủi ro an toàn hoặc tài chính rất cao có thể cần được tự động hóa dù tần suất chạy thấp.
+There is no need to convert every factor into an exact number. If using a scoring scale for prioritization, define score levels, state the rationale, and treat scores as a discussion aid. A case with very high safety or financial risk may need automation even if execution frequency is low.
 
-### 5.1. Ma trận đánh giá ứng viên
+### 5.1. Candidate Evaluation Matrix
 
-| Tần suất chạy | Độ ổn định | Giá trị phản hồi | Hướng xử lý gợi ý |
+| Execution Frequency | Stability | Feedback Value | Suggested Action |
 |---|---|---|---|
-| Cao | Cao | Cao | Ưu tiên tự động hóa và đưa vào pipeline phù hợp |
-| Cao | Cao | Thấp | Xem xét giữ nếu chi phí thấp; loại trùng lặp hoặc tăng nội dung kiểm tra |
-| Cao | Thấp | Cao | Ưu tiên điều tra và ổn định trước; có thể chạy có kiểm soát trong thời gian khắc phục |
-| Cao | Thấp | Thấp | Không mở rộng tự động hóa; xem lại mục tiêu và thiết kế ca |
-| Thấp | Cao | Cao | Cân nhắc tự động hóa nếu rủi ro lớn hoặc ca tốn công thực hiện thủ công |
-| Thấp | Cao | Thấp | Thường để thủ công, chạy theo nhu cầu hoặc loại bỏ nếu không còn hữu ích |
-| Thấp | Thấp | Cao | Cải thiện điều kiện, dùng kiểm thử thủ công/thăm dò hoặc tự động hóa ở mức phù hợp |
-| Thấp | Thấp | Thấp | Ưu tiên thấp; xem xét bỏ hoặc thiết kế lại |
+| High | High | High | Prioritize automation and integrate into the appropriate pipeline |
+| High | High | Low | Consider keeping if cost is low; remove duplicates or strengthen check content |
+| High | Low | High | Prioritize investigating and stabilizing first; may run in a controlled way during remediation |
+| High | Low | Low | Do not scale automation; review objective and case design |
+| Low | High | High | Consider automating if risk is high or manual execution is costly |
+| Low | High | Low | Typically keep manual, run on demand, or retire if no longer useful |
+| Low | Low | High | Improve conditions, use manual/exploratory testing, or automate at an appropriate level |
+| Low | Low | Low | Low priority; consider retiring or redesigning |
 
-Ma trận là gợi ý, không phải luật cứng. Ví dụ, một kiểm tra khôi phục dữ liệu có thể chỉ chạy trước một đợt phát hành lớn nhưng hậu quả nếu lỗi rất nghiêm trọng. Giá trị phản hồi và mức rủi ro có thể khiến nó vẫn là ứng viên ưu tiên.
+The matrix is a guideline, not a rigid rule. For instance, a data recovery check might only run before a major release, yet consequences of failure are severe. Feedback value and risk level can still make it a priority candidate.
 
-### 5.2. Ước lượng lợi ích và chi phí
+### 5.2. Estimating Benefits and Costs
 
-Có thể ước lượng theo chu kỳ:
+Estimates can be made per cycle:
 
-| Thành phần | Câu hỏi |
+| Component | Questions |
 |---|---|
-| Chi phí thủ công hiện tại | Mỗi lần chạy cần bao nhiêu thời gian và kỹ năng? |
-| Tần suất | Trong một tháng hoặc một quý, ca sẽ được chạy bao nhiêu lần? |
-| Chi phí tự động hóa ban đầu | Cần bao nhiêu công để thiết kế, viết, dữ liệu và môi trường? |
-| Chi phí bảo trì | Khi giao diện, API hoặc quy tắc thay đổi, ca cần sửa bao nhiêu? |
-| Chi phí thất bại giả | Mỗi lần flaky test thất bại cần bao nhiêu thời gian điều tra? |
-| Giá trị phát hiện | Lỗi mà ca có thể phát hiện gây tác động gì và được phát hiện sớm hơn bao nhiêu? |
+| Current manual cost | How much time and skill does each run require? |
+| Frequency | In a month or quarter, how many times will the case run? |
+| Initial automation cost | How much effort is needed for design, coding, data, and environment? |
+| Maintenance cost | When UI, APIs, or rules change, how much fixing does the case need? |
+| False failure cost | How much investigation time does each flaky failure require? |
+| Detection value | What is the impact of defects this case can catch, and how much earlier are they caught? |
 
-Một ca chạy 200 lần trong tháng, mỗi lần kiểm tra thủ công mất 5 phút, có thể tiết kiệm nhiều thời gian thao tác. Nhưng nếu tự động hóa mất nhiều ngày, thường xuyên thất bại do môi trường và cần bảo trì liên tục, lợi ích ròng có thể thấp. Một ca kiểm tra quyền truy cập quan trọng có thể không tiết kiệm nhiều thao tác nhưng vẫn đáng tự động hóa vì giảm rủi ro nghiêm trọng.
+A case running 200 times a month, taking 5 minutes manually each time, can save substantial execution time. But if automation takes many days, fails frequently due to the environment, and requires constant maintenance, net benefit may be low. A critical access-control check might not save much manual clicking yet still be worth automating because it reduces severe risk.
 
-## 6. Chọn ca theo cấp độ kiểm thử
+## 6. Selecting Cases by Testing Level
 
-Việc lựa chọn cần tính đến nơi ca được đặt trong hệ thống. Cùng một hành vi có thể được kiểm tra ở nhiều mức, nhưng mỗi mức tạo ra loại phản hồi khác nhau.
+Selection must account for where the case sits in the system. The same behavior can be checked at multiple levels, but each level produces different feedback.
 
-| Cấp độ | Ứng viên thường phù hợp | Lý do |
+| Level | Typically Suitable Candidates | Rationale |
 |---|---|---|
-| Đơn vị/thành phần | Quy tắc tính toán, kiểm tra biên, chuyển trạng thái, xử lý lỗi | Nhanh, ổn định khi phụ thuộc được kiểm soát, dễ chẩn đoán |
-| Hợp đồng/API | Cấu trúc request/response, schema, mã lỗi, quy tắc giao tiếp | Phản hồi rõ ở ranh giới giữa provider và consumer |
-| Tích hợp | Giao dịch với cơ sở dữ liệu, message broker hoặc dịch vụ quan trọng | Xác nhận hành vi phối hợp giữa các thành phần thật |
-| Hệ thống/đầu cuối | Luồng người dùng quan trọng, smoke test, hành trình phát hành | Xác nhận các thành phần kết hợp để tạo kết quả nghiệp vụ |
-| Phi chức năng | Hiệu năng, bảo mật, khả năng truy cập, tương thích | Kiểm tra thuộc tính cần điều kiện hoặc công cụ chuyên biệt |
+| Unit/component | Calculation rules, boundary checks, state transitions, error handling | Fast, stable when dependencies are controlled, easy to diagnose |
+| Contract/API | Request/response structure, schemas, error codes, communication rules | Clear feedback at boundaries between provider and consumer |
+| Integration | Transactions with real databases, message brokers, or critical services | Confirms coordinated behavior across real components |
+| System/end-to-end | Critical user journeys, smoke tests, release journeys | Confirms components combine to produce business outcomes |
+| Non-functional | Performance, security, accessibility, compatibility | Checks attributes requiring specialized conditions or tools |
 
-Các kiểm tra nhỏ và nhanh thường có thể chạy thường xuyên hơn. Kiểm thử đầu cuối thường tốn thời gian và dễ phụ thuộc môi trường, vì vậy nên chọn các hành trình có giá trị cao và giữ số lượng ở mức nhóm có thể duy trì. Những biến thể chi tiết có thể được kiểm tra ở mức đơn vị, API hoặc tích hợp.
+Smaller, faster checks can generally run more frequently. End-to-end tests are typically time-consuming and environment-sensitive, so select high-value journeys and keep counts at a level the team can maintain. Detailed variations can be checked at the unit, API, or integration level.
 
-Không nên áp dụng tỷ lệ cố định cho số lượng ca ở từng cấp. Cách phân bổ phải phản ánh kiến trúc, rủi ro, khả năng quan sát và chi phí của sản phẩm.
+Do not apply a fixed ratio for case counts at each level. Distribution must reflect product architecture, risks, observability, and cost.
 
-## 7. Chọn thời điểm chạy để phản hồi đúng lúc
+## 7. Choosing Execution Timing for Timely Feedback
 
-Một ca có giá trị nhưng chạy quá muộn có thể không giúp người phát triển xử lý lỗi kịp thời. Nhóm nên gắn nhóm kiểm thử với điểm kiểm tra trong quy trình.
+A valuable case that runs too late may not help developers address defects in time. Teams should align test groups with checkpoints in the workflow.
 
-| Thời điểm | Nhóm kiểm thử thường phù hợp | Mục tiêu phản hồi |
+| Timing | Typically Suitable Test Group | Feedback Goal |
 |---|---|---|
-| Khi phát triển cục bộ | Kiểm tra đơn vị và các kiểm tra rất nhanh | Phản hồi tức thì cho người viết mã |
-| Pull request | Kiểm tra đơn vị, hợp đồng và tích hợp trọng yếu | Ngăn lỗi đi vào nhánh chính |
-| Sau khi tích hợp | Bộ hồi quy chọn lọc, smoke và kiểm thử tích hợp rộng hơn | Xác nhận các thành phần phối hợp đúng |
-| Hằng đêm hoặc theo lịch | Bộ hồi quy mở rộng, tương thích và một số kiểm thử phi chức năng | Phát hiện vấn đề không cần chặn từng thay đổi nhỏ |
-| Trước phát hành | Kiểm thử theo rủi ro, luồng đầu cuối và tiêu chí phát hành | Cung cấp bằng chứng cho quyết định phát hành |
-| Sau triển khai | Smoke, health check và kiểm tra giám sát | Xác nhận môi trường triển khai hoạt động đúng |
+| Local development | Unit tests and very fast checks | Immediate feedback to the code author |
+| Pull request | Unit, contract, and critical integration checks | Prevent defects from entering the main branch |
+| Post-integration | Selective regression, smoke, and broader integration tests | Confirm components coordinate properly |
+| Nightly or scheduled | Extended regression, compatibility, and certain non-functional tests | Catch issues without blocking every small change |
+| Pre-release | Risk-based tests, end-to-end flows, and release criteria | Provide evidence for release decisions |
+| Post-deployment | Smoke, health checks, and monitoring checks | Confirm the deployed environment operates properly |
 
-Không phải ca nào cũng nên chạy ở mọi điểm. Nếu một ca đầu cuối mất 20 phút và cần môi trường dùng chung, chạy nó cho mỗi commit có thể làm chậm toàn nhóm. Có thể chạy các kiểm tra nhỏ ở pull request và chạy luồng đầu cuối trọng yếu sau khi tích hợp hoặc trước phát hành.
+Not every case should run at every checkpoint. If an end-to-end case takes 20 minutes and needs a shared environment, running it on every commit can slow down the entire team. Small checks can run on pull requests, while critical end-to-end flows run after integration or before release.
 
-### 7.1. Phân tầng theo tốc độ và rủi ro
+### 7.1. Tiering by Speed and Risk
 
-Một cách tổ chức thường dùng:
+A common organization:
 
-- **Tầng phản hồi nhanh:** Ca ngắn, ổn định, giá trị cao, chạy thường xuyên.
-- **Tầng xác nhận tích hợp:** Ca kiểm tra ranh giới quan trọng và phụ thuộc thật, chạy sau khi tích hợp.
-- **Tầng hồi quy mở rộng:** Ca nhiều dữ liệu, nền tảng hoặc luồng phức tạp, chạy theo lịch hoặc trước mốc.
-- **Tầng chuyên biệt:** Kiểm thử tải, bảo mật sâu, tương thích thiết bị hoặc thăm dò, chạy theo nhu cầu và kế hoạch riêng.
+- **Fast feedback tier:** Short, stable, high-value cases run frequently.
+- **Integration verification tier:** Cases checking critical boundaries and real dependencies, run post-integration.
+- **Extended regression tier:** Data-heavy, multi-platform, or complex flow cases run on a schedule or before milestones.
+- **Specialized tier:** Load, deep security, device compatibility, or exploratory testing run as needed on separate plans.
 
-Phân tầng không có nghĩa tầng chậm kém quan trọng. Nó chỉ định thời điểm phù hợp để thu thập bằng chứng mà không làm mọi thay đổi phải chờ toàn bộ bộ kiểm thử.
+Tiering does not mean slower tiers are less important. It simply designates the appropriate timing to collect evidence without forcing every change to wait for the entire test suite.
 
-## 8. Những loại ca thường là ứng viên tốt
+## 8. Types of Cases That Are Usually Good Candidates
 
-Một số đặc điểm thường làm ca kiểm thử phù hợp để tự động hóa:
+Several traits typically make a test case suitable for automation:
 
-- Thực hiện lặp lại nhiều lần với các đầu vào hoặc môi trường xác định.
-- Có kết quả mong đợi rõ hoặc oracle đáng tin cậy.
-- Bao phủ hành vi cốt lõi hoặc rủi ro có tác động đáng kể.
-- Cần chạy trên nhiều dữ liệu, phiên bản hoặc cấu hình.
-- Tốn nhiều thao tác thủ công hoặc dễ xảy ra sai sót khi thực hiện bằng tay.
-- Có thể chạy độc lập và cung cấp thông báo lỗi có ích.
-- Có khả năng duy trì khi sản phẩm thay đổi.
+- Executed repeatedly with deterministic inputs or environments.
+- Has clear expected results or a reliable oracle.
+- Covers core behavior or risks with significant impact.
+- Needs to run across multiple datasets, versions, or configurations.
+- Involves heavy manual effort or is error-prone when performed by hand.
+- Can run independently and provide useful failure messages.
+- Can be maintained as the product changes.
 
-Các ví dụ điển hình:
+Typical examples:
 
-1. Kiểm tra quy tắc tính tiền, thuế, chiết khấu và giới hạn giá trị.
-2. Kiểm tra quyền truy cập của các vai trò người dùng.
-3. Kiểm tra schema và hợp đồng API giữa các dịch vụ.
-4. Kiểm tra hồi quy cho các luồng đăng nhập, tạo đơn và thanh toán.
-5. Kiểm tra chuyển đổi dữ liệu với tập dữ liệu chuẩn và bất biến.
-6. Kiểm tra xử lý lỗi, timeout và retry ở các ranh giới quan trọng.
-7. Kiểm tra tương thích trên tổ hợp nền tảng được hỗ trợ.
-8. Smoke test sau khi triển khai để xác nhận các chức năng cốt lõi.
+1. Checking money, tax, discount calculation rules, and boundary limits.
+2. Checking access permissions across user roles.
+3. Checking schemas and API contracts between services.
+4. Regression checks for login, order creation, and checkout flows.
+5. Checking data transformations against reference datasets and invariants.
+6. Checking error handling, timeouts, and retries at critical boundaries.
+7. Checking compatibility across supported platform combinations.
+8. Post-deployment smoke tests to confirm core capabilities.
 
-## 9. Những ca thường chưa phù hợp để tự động hóa ngay
+## 9. Cases Often Not Ready for Immediate Automation
 
-Một số ca có thể cần cách tiếp cận khác hoặc cần cải thiện điều kiện trước:
+Some cases may require a different approach or improved prerequisites first:
 
-- **Yêu cầu chưa ổn định:** Kịch bản và expected result thay đổi liên tục, khiến mã kiểm thử phải sửa thường xuyên.
-- **Đánh giá chủ quan:** Chất lượng trải nghiệm hoặc nội dung chưa có rubric đủ rõ; có thể cần người đánh giá hoặc kết hợp tự động và thủ công.
-- **Môi trường không thể tái tạo:** Phụ thuộc thiết bị hiếm, dịch vụ bên ngoài không ổn định hoặc quyền truy cập khó kiểm soát.
-- **Chi phí bảo trì quá cao:** Giao diện hoặc quy trình thay đổi liên tục mà kiểm tra ở mức thấp hơn có thể cung cấp tín hiệu tương đương.
-- **Không có oracle đáng tin cậy:** Nhóm chưa biết cách xác định kết quả đúng.
-- **Giá trị trùng lặp:** Một ca mới chỉ lặp lại tín hiệu của ca khác mà không mở rộng rủi ro được bao phủ.
-- **Tình huống khám phá:** Mục tiêu là học hỏi và tìm hành vi chưa biết, khó xác định trước toàn bộ thao tác.
+- **Unstable requirements:** Scenarios and expected results change constantly, forcing frequent test code rewrites.
+- **Subjective evaluation:** Experience or content quality lacks clear rubrics; may need human evaluators or a hybrid approach.
+- **Non-reproducible environments:** Dependent on rare devices, unstable external services, or hard-to-control permissions.
+- **Excessive maintenance cost:** UI or flows change constantly while lower-level checks can provide equivalent signals.
+- **No reliable oracle:** The team does not yet know how to determine the right outcome.
+- **Duplicate value:** A new case merely repeats signals from other cases without expanding risk coverage.
+- **Exploratory situations:** The goal is learning and finding unknown behavior, hard to script all steps upfront.
 
-Không nên hiểu “chưa phù hợp để tự động hóa ngay” là không cần kiểm thử. Có thể thực hiện thủ công, thăm dò, đánh giá chuyên gia hoặc bổ sung điều kiện để tự động hóa sau này.
+"Not ready for immediate automation" should not be misunderstood as "needs no testing." Manual testing, exploratory testing, expert review, or improving prerequisites for future automation can be used instead.
 
-## 10. Xử lý flaky test trong danh mục tự động hóa
+## 10. Handling Flaky Tests in the Automation Portfolio
 
-Flaky test làm giảm niềm tin vào pipeline. Khi một ca thất bại ngẫu nhiên, người phát triển có thể bỏ qua cảnh báo hoặc chạy lại nhiều lần cho đến khi đạt. Nếu tình trạng kéo dài, các lỗi thật có thể bị che khuất giữa nhiều tín hiệu nhiễu.
+Flaky tests erode trust in pipelines. When a case fails randomly, developers may ignore alerts or re-run repeatedly until it passes. If this persists, real defects can be masked by noisy signals.
 
-Khi phát hiện ca không ổn định, cần:
+When an unstable case is detected, do:
 
-1. Ghi lại tỷ lệ thất bại, môi trường, build, dữ liệu và lần chạy liên quan.
-2. Xác định lỗi đến từ sản phẩm, kiểm thử, dữ liệu, dịch vụ phụ thuộc hay tài nguyên CI.
-3. Ưu tiên sửa nguyên nhân gốc nếu ca bao phủ rủi ro quan trọng.
-4. Tạm chuyển ca sang nhóm chạy có kiểm soát hoặc đánh dấu trạng thái cần điều tra nếu nó gây nhiễu pipeline.
-5. Chỉ đưa lại vào nhóm chặn phát hành khi đã có bằng chứng về độ ổn định phù hợp.
+1. Record failure rate, environment, build, data, and related runs.
+2. Identify whether the failure stems from the product, test, data, dependent service, or CI resources.
+3. Prioritize fixing the root cause if the case covers critical risk.
+4. Temporarily move the case to a controlled execution group or mark it as under investigation if it creates pipeline noise.
+5. Return it to the release-blocking group only after sufficient stability evidence exists.
 
-Retry có thể giúp thu thập thêm bằng chứng nhưng không được biến một lần thất bại thành đạt mà không lưu lịch sử. Báo cáo nên phân biệt lần chạy đầu thất bại, lần chạy lại đạt và trạng thái cuối của ca. Nếu lỗi ngẫu nhiên phản ánh race condition thật, việc cách ly ca không được làm mất trách nhiệm xử lý rủi ro sản phẩm.
+Retries can help collect additional evidence but must not turn a failure into a pass without preserving history. Reports should distinguish initial failed runs, passed re-runs, and the final status of the case. If random failures reflect a real race condition, quarantining the case must not absolve responsibility for addressing the product risk.
 
-## 11. Ví dụ: lựa chọn tự động hóa cho hệ thống thương mại điện tử
+## 11. Example: Automation Selection for an E-Commerce System
 
-Giả sử nhóm có các ca kiểm thử sau:
+Suppose a team has the following test cases:
 
-| Ca kiểm thử | Tần suất chạy | Độ ổn định hiện tại | Giá trị phản hồi | Quyết định gợi ý |
+| Test Case | Execution Frequency | Current Stability | Feedback Value | Suggested Decision |
 |---|---|---|---|---|
-| Tính tổng giỏ hàng và thuế | Cao | Cao | Cao | Tự động hóa ở cấp đơn vị/API và chạy thường xuyên |
-| Đăng nhập bằng tài khoản hợp lệ | Cao | Cao | Cao | Tự động hóa smoke và hồi quy trọng yếu |
-| Thanh toán qua sandbox bên ngoài | Trung bình đến cao | Trung bình | Rất cao | Tự động hóa kiểm thử tích hợp có kiểm soát; chuẩn bị mô phỏng cho lỗi hiếm |
-| Kiểm tra giao diện trên 20 kích thước màn hình | Trung bình | Trung bình | Trung bình đến cao | Chọn viewport đại diện, tự động hóa kiểm tra cơ bản và đánh giá thủ công các trường hợp trực quan phức tạp |
-| Kiểm tra nội dung banner chiến dịch | Thấp | Thấp do nội dung thay đổi | Thấp | Kiểm tra thủ công hoặc kiểm tra cấu trúc tối thiểu |
-| Báo cáo đối soát cuối tháng | Thấp | Cao | Rất cao | Tự động hóa các quy tắc tính và đối soát; chạy theo lịch nghiệp vụ |
-| Khám phá trải nghiệm checkout mới | Thay đổi theo giai đoạn | Chưa ổn định | Cao | Thăm dò có mục tiêu; chuyển phát hiện ổn định thành ca tự động sau |
+| Calculate cart total and tax | High | High | High | Automate at unit/API level and run frequently |
+| Login with valid account | High | High | High | Automate smoke and critical regression |
+| Payment via external sandbox | Medium to high | Medium | Very high | Automate controlled integration tests; prepare simulations for rare failures |
+| Check UI across 20 screen sizes | Medium | Medium | Medium to high | Pick representative viewports, automate basic checks, and manually evaluate complex visual cases |
+| Check campaign banner content | Low | Low due to changing content | Low | Manual check or minimal structural check |
+| Month-end reconciliation report | Low | High | Very high | Automate calculation and reconciliation rules; run on business schedule |
+| Explore new checkout experience | Varies by phase | Unstable | High | Targeted exploration; convert stable findings into automated cases later |
 
-Nhóm không nên tự động hóa tất cả theo cùng một cách. Quy tắc tính tiền có thể được kiểm tra nhanh với nhiều tổ hợp dữ liệu. Thanh toán sandbox cần kiểm soát phụ thuộc và có thể kết hợp contract test, integration test cùng một số luồng đầu cuối. Banner chiến dịch thay đổi thường xuyên có thể không đáng để xây dựng một bộ kiểm thử giao diện phức tạp.
+The team should not automate everything the same way. Pricing rules can be tested quickly across many data combinations. Sandbox payments require dependency control and may combine contract tests, integration tests, and a few end-to-end flows. Frequently changing campaign banners may not justify building a complex UI test suite.
 
-### 11.1. Ví dụ tính lợi ích lặp lại
+### 11.1. Example of Calculating Repetitive Benefit
 
-Giả sử ca đối soát đơn hàng mất 15 phút nếu làm thủ công và cần chạy 20 lần mỗi tháng. Tổng công thao tác là 300 phút mỗi tháng. Nếu tự động hóa mất 12 giờ ban đầu và khoảng 1 giờ bảo trì mỗi tháng, nhóm có thể so sánh chi phí đầu tư với thời gian tiết kiệm trong nhiều tháng.
+Suppose an order reconciliation case takes 15 minutes manually and must run 20 times per month. Total manual effort is 300 minutes per month. If automation takes 12 hours initially and about 1 hour of maintenance per month, the team can compare the investment against time saved over multiple months.
 
-Tuy nhiên, phép tính thời gian chưa phản ánh đầy đủ giá trị. Nếu ca tự động phát hiện sai lệch tài chính trước khi phát hành, lợi ích giảm rủi ro có thể lớn hơn thời gian tiết kiệm. Ngược lại, nếu ca tạo nhiều cảnh báo giả và mỗi lần điều tra mất 30 phút, chi phí thực tế sẽ tăng.
+However, time math does not capture the full value. If the automated case catches a financial discrepancy before release, the risk reduction benefit can exceed saved execution time. Conversely, if the case triggers many false alerts and each investigation takes 30 minutes, real costs will rise.
 
-Ước lượng nên tính cả thời gian chạy, thời gian điều tra, công sức sửa ca và giá trị phát hiện lỗi. Các con số là dữ liệu hỗ trợ quyết định, không phải lý do duy nhất để bỏ một kiểm thử quan trọng.
+Estimates should include execution time, investigation time, test fixing effort, and defect detection value. Numbers support decisions, rather than serving as the sole reason to drop an important check.
 
-## 12. Xây dựng danh mục và thứ tự ưu tiên tự động hóa
+## 12. Building an Automation Portfolio and Prioritization Order
 
-Nhóm nên duy trì danh mục ứng viên với thông tin đủ để so sánh và rà soát:
+Teams should maintain a candidate catalog with sufficient details for comparison and review:
 
-| Trường | Nội dung cần ghi |
+| Field | Content to Record |
 |---|---|
-| ID/tên ca | Định danh duy nhất và hành vi được xác nhận |
-| Yêu cầu/rủi ro liên quan | Lý do cần kiểm tra và hậu quả nếu lỗi |
-| Cấp độ | Đơn vị, API, tích hợp, hệ thống, đầu cuối hoặc phi chức năng |
-| Tần suất dự kiến | Điểm chạy trong pipeline hoặc số lần chạy theo chu kỳ |
-| Độ ổn định | Ổn định, cần cải thiện hoặc đang điều tra; kèm bằng chứng |
-| Giá trị phản hồi | Mức rủi ro, khả năng phát hiện và mức độ hành động của kết quả |
-| Chi phí | Xây dựng, dữ liệu, môi trường, chạy và bảo trì |
-| Quyết định | Tự động hóa ngay, cải thiện trước, giữ thủ công, thăm dò hoặc không ưu tiên |
-| Người phụ trách | Người sở hữu ca và theo dõi chất lượng của nó |
-| Thời điểm rà soát | Khi nào đánh giá lại tần suất, độ ổn định và giá trị |
+| Case ID/name | Unique identifier and behavior verified |
+| Related requirement/risk | Reason for checking and consequence of failure |
+| Level | Unit, API, integration, system, end-to-end, or non-functional |
+| Expected frequency | Pipeline checkpoint or number of runs per cycle |
+| Stability | Stable, needs improvement, or under investigation; with evidence |
+| Feedback value | Risk level, detection capability, and actionability of results |
+| Cost | Building, data, environment, execution, and maintenance |
+| Decision | Automate now, improve prerequisites first, keep manual, explore, or deprioritize |
+| Owner | Person owning the case and monitoring its quality |
+| Review date | When to re-evaluate frequency, stability, and value |
 
-Có thể tổ chức phiên ưu tiên với QA, lập trình viên và chủ sản phẩm. Khi có bất đồng, hãy đưa ra căn cứ: lịch sử chạy, mức độ rủi ro, số lỗi từng phát hiện, thời gian bảo trì và phạm vi trùng lặp. Một ca có điểm thấp về tần suất vẫn có thể được ưu tiên nếu kiểm tra rủi ro nghiêm trọng.
+Prioritization sessions can be held with QA, developers, and product owners. When disagreements arise, present evidence: execution history, risk level, historical defects caught, maintenance time, and duplication scope. A case scoring low on frequency can still be prioritized if it checks severe risk.
 
-## 13. Đo lường chất lượng danh mục tự động hóa
+## 13. Measuring Automation Portfolio Quality
 
-Sau khi tự động hóa, nhóm cần theo dõi liệu các ca có tiếp tục đem lại phản hồi hữu ích hay không. Một số chỉ số có thể dùng:
+After automating, teams must track whether cases continue providing useful feedback. Metrics that can be used include:
 
-- **Tần suất chạy thực tế:** Ca có được chạy đúng lịch hoặc điểm kiểm tra dự kiến không?
-- **Thời gian phản hồi:** Từ lúc bắt đầu chạy đến khi người phát triển nhận kết quả mất bao lâu?
-- **Tỷ lệ flaky:** Bao nhiêu lần thất bại không thể tái hiện hoặc không liên quan đến thay đổi sản phẩm?
-- **Tỷ lệ lỗi có ích:** Ca có phát hiện lỗi sản phẩm được xác nhận hay chủ yếu tạo cảnh báo giả?
-- **Thời gian chẩn đoán:** Mất bao lâu để xác định nguyên nhân khi ca thất bại?
-- **Chi phí bảo trì:** Cần bao nhiêu công sức cập nhật khi yêu cầu, giao diện hoặc API thay đổi?
-- **Độ bao phủ rủi ro:** Những rủi ro ưu tiên nào có bằng chứng tự động đáng tin cậy?
-- **Mức độ trùng lặp:** Có nhiều ca kiểm tra cùng một hành vi mà không bổ sung giá trị không?
+- **Actual execution frequency:** Are cases running on their expected schedules or checkpoints?
+- **Feedback time:** How long from run start until developers receive results?
+- **Flaky rate:** How many failures are non-reproducible or unrelated to product changes?
+- **Useful defect rate:** Does the case catch confirmed product defects or mostly generate false alerts?
+- **Diagnosis time:** How long does it take to identify root causes when cases fail?
+- **Maintenance cost:** How much effort is required to update when requirements, UI, or APIs change?
+- **Risk coverage:** Which high-priority risks have reliable automated evidence?
+- **Duplication level:** Are multiple cases checking the same behavior without adding value?
 
-Không nên tối ưu một chỉ số riêng lẻ. Tăng số lượng ca có thể làm tăng thời gian pipeline; giảm thời gian chạy bằng cách bỏ kiểm tra tích hợp có thể làm tăng lỗi lọt. Tỷ lệ flaky thấp cũng không có ý nghĩa nếu các ca không kiểm tra rủi ro quan trọng.
+Do not optimize a single metric in isolation. Increasing case counts can slow down pipelines; reducing run time by dropping integration checks can increase escaped defects. A low flaky rate is also meaningless if cases do not check critical risks.
 
-Nên xem xét kết quả theo xu hướng và theo nhóm kiểm thử. Một ca có thể được giữ, sửa, chuyển sang lịch chạy khác hoặc loại bỏ nếu không còn cung cấp tín hiệu hữu ích. Mọi quyết định loại bỏ kiểm tra rủi ro cao cần được xem xét và ghi nhận rõ.
+Results should be reviewed by trend and test group. A case can be kept, fixed, moved to a different schedule, or retired if it no longer provides useful signals. Any decision to remove high-risk checks must be reviewed and clearly documented.
 
-## 14. Rà soát lại quyết định theo vòng đời sản phẩm
+## 14. Reviewing Decisions Across the Product Lifecycle
 
-Quyết định tự động hóa không phải vĩnh viễn. Khi sản phẩm và quy trình thay đổi, tần suất, độ ổn định và giá trị phản hồi cũng thay đổi.
+Automation decisions are not permanent. As products and workflows evolve, frequency, stability, and feedback value also change.
 
-Nên rà soát khi:
+Review when:
 
-- Một tính năng chuyển sang giai đoạn ổn định hoặc ngừng sử dụng.
-- Một thành phần được viết lại hoặc chuyển sang API mới.
-- Ca kiểm thử liên tục thất bại hoặc thời gian chạy tăng đáng kể.
-- Người dùng bắt đầu sử dụng một luồng mới nhiều hơn dự kiến.
-- Có lỗi lọt qua dù bộ kiểm thử hiện tại đạt.
-- Môi trường CI, dịch vụ sandbox hoặc thiết bị kiểm thử thay đổi.
-- Nhiều ca trùng lặp hoặc một ca không còn phát hiện lỗi có ích.
+- A feature moves into stabilization or deprecation.
+- A component is rewritten or migrated to a new API.
+- A test case fails repeatedly or execution time rises significantly.
+- Users begin using a new flow more heavily than expected.
+- Defects escape despite the current test suite passing.
+- CI environments, sandbox services, or test devices change.
+- Multiple cases duplicate effort or a case stops catching useful defects.
 
-Trong buổi rà soát, nhóm có thể quyết định:
+During reviews, the team can decide to:
 
-- Giữ nguyên và tiếp tục chạy ở lịch hiện tại.
-- Chuyển ca sang giai đoạn chạy sớm hơn hoặc muộn hơn.
-- Tách ca lớn thành các kiểm tra nhỏ, dễ chẩn đoán.
-- Cải thiện dữ liệu, môi trường hoặc oracle để tăng độ ổn định.
-- Bổ sung kiểm tra ở cấp khác để tăng bằng chứng.
-- Chuyển một phần sang kiểm thử thủ công hoặc thăm dò.
-- Loại bỏ ca trùng lặp hoặc không còn phù hợp sau khi đánh giá tác động.
+- Keep as-is and continue running on the current schedule.
+- Move the case to an earlier or later execution stage.
+- Split a large case into smaller, easier-to-diagnose checks.
+- Improve data, environment, or oracle to increase stability.
+- Add checks at another level to strengthen evidence.
+- Shift a portion to manual or exploratory testing.
+- Retire duplicate or obsolete cases after evaluating impact.
 
-## 15. Những sai lầm thường gặp
+## 15. Common Pitfalls
 
-- **Tự động hóa chỉ vì ca được chạy nhiều:** Tần suất cao không bù được oracle yếu hoặc kết quả không ổn định.
-- **Chọn ca dễ viết nhất:** Các ca đơn giản có thể bỏ qua rủi ro quan trọng của sản phẩm.
-- **Tự động hóa mọi ca thủ công:** Một số đánh giá cần con người, khám phá hoặc phán đoán theo ngữ cảnh.
-- **Bỏ qua chi phí bảo trì:** Ca phụ thuộc giao diện mong manh có thể tốn nhiều công sửa hơn giá trị đem lại.
-- **Giữ flaky test trong pipeline chặn mà không xử lý:** Cảnh báo giả làm giảm niềm tin và che khuất lỗi thật.
-- **Dùng retry để coi lỗi là đạt:** Kết quả thất bại ban đầu cần được lưu và điều tra.
-- **Đánh giá giá trị chỉ bằng số lỗi phát hiện:** Ca có thể rất quan trọng dù hiếm khi tìm thấy lỗi.
-- **Chạy mọi ca ở mọi lần commit:** Làm phản hồi chậm và tiêu tốn tài nguyên không cần thiết.
-- **Chỉ theo dõi tỷ lệ tự động hóa:** Số lượng ca không phản ánh độ tin cậy hoặc giá trị bằng chứng.
-- **Không rà soát danh mục:** Ca lỗi thời, trùng lặp hoặc không còn cần thiết tiếp tục làm tăng chi phí.
+- **Automating solely because a case runs often:** High frequency cannot compensate for weak oracles or unstable results.
+- **Choosing the easiest cases to write:** Simple cases may skip critical product risks.
+- **Automating every manual case:** Some evaluations require humans, exploration, or contextual judgment.
+- **Ignoring maintenance costs:** Cases coupled to fragile UI may take more repair effort than the value delivered.
+- **Keeping flaky tests in blocking pipelines unaddressed:** False alerts reduce trust and mask real defects.
+- **Using retries to treat failures as passes:** Initial failed results must be preserved and investigated.
+- **Judging value solely by bugs found:** A case can be vital even if it rarely finds defects.
+- **Running every case on every commit:** Slows feedback and wastes unnecessary resources.
+- **Tracking only automation rate:** Case counts do not reflect reliability or evidence value.
+- **Failing to review the portfolio:** Obsolete, duplicate, or unneeded cases keep driving up costs.
 
-## 16. Checklist lựa chọn ca để tự động hóa
+## 16. Case Selection Checklist for Automation
 
-Trước khi đưa một ca vào kế hoạch tự động hóa, nhóm có thể dùng checklist sau:
+Before adding a case to the automation plan, teams can use the following checklist:
 
-- [ ] Mục tiêu, yêu cầu hoặc rủi ro mà ca kiểm tra đã rõ.
-- [ ] Tần suất chạy dự kiến có căn cứ từ lịch sử, quy trình hoặc nhu cầu nghiệp vụ.
-- [ ] Ca có expected result hoặc oracle đủ tin cậy.
-- [ ] Dữ liệu và môi trường có thể thiết lập, tái tạo và dọn dẹp.
-- [ ] Ca có thể chạy độc lập hoặc phụ thuộc được quản lý rõ.
-- [ ] Độ ổn định đã được đánh giá; flaky test có người điều tra.
-- [ ] Kết quả thất bại cung cấp thông tin đủ để chẩn đoán và hành động.
-- [ ] Giá trị phản hồi tương xứng với rủi ro được bao phủ.
-- [ ] Chi phí xây dựng, chạy và bảo trì đã được xem xét.
-- [ ] Thời điểm chạy phù hợp với nhu cầu phản hồi của nhóm.
-- [ ] Không có ca khác cung cấp cùng tín hiệu với chi phí thấp hơn mà không mất độ bao phủ quan trọng.
-- [ ] Có người sở hữu và thời điểm rà soát lại quyết định.
+- [ ] The objective, requirement, or risk the case checks is clear.
+- [ ] Expected execution frequency is grounded in history, workflows, or business needs.
+- [ ] The case has reliable expected results or oracle.
+- [ ] Data and environments can be provisioned, reproduced, and cleaned up.
+- [ ] The case can run independently or dependencies are explicitly managed.
+- [ ] Stability has been evaluated; flaky tests have an assigned investigator.
+- [ ] Failure results provide sufficient information to diagnose and act.
+- [ ] Feedback value is commensurate with the covered risk.
+- [ ] Build, execution, and maintenance costs have been considered.
+- [ ] Execution timing matches the team's feedback needs.
+- [ ] No other case provides the same signal at lower cost without losing critical coverage.
+- [ ] There is an assigned owner and a review date for the decision.
 
-Lựa chọn ca theo tần suất chạy, độ ổn định và giá trị phản hồi giúp nhóm đầu tư tự động hóa vào những kiểm tra tạo ra bằng chứng đáng tin cậy và hữu ích. Khi kết hợp ba yếu tố với rủi ro, chi phí vòng đời và thời điểm cần phản hồi, danh mục tự động hóa sẽ hỗ trợ phát hiện lỗi sớm, giảm công việc lặp lại và giữ cho kết quả kiểm thử có ý nghĩa đối với quyết định phát triển và phát hành.
+Selecting cases by execution frequency, stability, and feedback value helps teams invest automation into checks that yield reliable, useful evidence. When combining these three factors with risk, lifecycle cost, and needed feedback timing, the automation portfolio supports early defect detection, reduces repetitive work, and keeps test results meaningful for development and release decisions.

@@ -1,16 +1,16 @@
-# Tránh giao dịch kéo dài và lời gọi mạng bên trong giao dịch
+# Avoiding Long-Running Transactions and Network Calls Inside Transactions
 
-*Chương: Giao dịch và tính nhất quán*
+*Chapter: Transactions and Consistency*
 
-Bài học này thuộc module `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED`, có mục tiêu **Học tổ chức phần mềm theo kiến trúc phân tầng**. Trong ứng dụng phân tầng, tầng ứng dụng thường điều phối một ca sử dụng và xác định ranh giới giao dịch; tầng nghiệp vụ giữ các quy tắc; tầng truy cập dữ liệu thực hiện đọc và ghi. Một quyết định quan trọng là giữ giao dịch cơ sở dữ liệu đủ ngắn để bảo vệ tính nhất quán mà không chiếm tài nguyên trong lúc chờ công việc bên ngoài.
+This lesson belongs to the `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED` module, aimed at **Learning to organize software using layered architecture**. In a layered application, the application layer typically coordinates a use case and defines transaction boundaries; the business layer holds rules; and the data access layer performs reads and writes. A crucial design decision is keeping database transactions short enough to protect consistency without tying up resources while waiting on external work.
 
-Giao dịch dài thường xuất hiện khi một phương thức vừa đọc và cập nhật dữ liệu, vừa gọi HTTP đến dịch vụ khác, gửi message đồng bộ, tải file hoặc chờ người dùng. Khi đó, kết nối và khóa database có thể bị giữ trong suốt thời gian chờ. Bài học này giải thích tác hại, cách đặt ranh giới giao dịch và các mẫu phối hợp phù hợp khi một ca sử dụng cần nhiều bước.
+Long-running transactions commonly occur when a single method reads and updates data while also making HTTP calls to other services, sending synchronous messages, uploading files, or waiting for users. In such cases, database connections and locks can remain held for the entire wait duration. This lesson explains the harm caused, how to place transaction boundaries, and suitable coordination patterns when a use case spans multiple steps.
 
-## 1. Giao dịch nên bảo vệ một đơn vị công việc dữ liệu
+## 1. Transactions Should Protect a Data Unit of Work
 
-Một transaction cơ sở dữ liệu gom các thao tác đọc/ghi liên quan thành một đơn vị có tính nguyên tử và nhất quán theo cấu hình isolation. Nếu một bước thất bại trước khi commit, các thay đổi trong transaction có thể được rollback. Ví dụ, khi xác nhận đơn hàng, ứng dụng có thể cập nhật trạng thái đơn và ghi lịch sử xác nhận trong cùng transaction để hai thay đổi không bị tách rời.
+A database transaction groups related read/write operations into an atomic unit consistent with the configured isolation level. If a step fails before commit, changes within the transaction can be rolled back. For example, when confirming an order, the application can update order status and record confirmation history inside the same transaction so the two changes cannot diverge.
 
-Trong Spring, ranh giới thường được đặt ở phương thức của application service:
+In Spring, the boundary is typically placed on an application service method:
 
 ```java
 @Service
@@ -37,50 +37,50 @@ public class ConfirmOrderService {
 }
 ```
 
-Hai thao tác lưu trữ thuộc cùng một đơn vị nghiệp vụ. Nếu ghi lịch sử thất bại, trạng thái xác nhận cũng không nên được commit riêng. Đây là trường hợp transaction có giá trị rõ ràng.
+Both storage operations belong to the same business unit. If recording history fails, the confirmed status must not commit on its own. This is where a transaction provides clear value.
 
-Transaction không nên bao trùm mọi thứ mà ca sử dụng thực hiện. Gọi một dịch vụ thanh toán, gửi email, tải tài liệu hoặc chờ một dịch vụ định danh phản hồi không phải thao tác database nằm trong cùng một transaction cục bộ. Các công việc đó có thời gian thực thi, cơ chế lỗi và khả năng retry khác với database.
+Transactions should not wrap everything a use case performs. Calling a payment service, sending an email, fetching documents, or waiting on an identity service response are not database operations inside the same local transaction. Those tasks have different execution durations, failure modes, and retry semantics than a database.
 
-## 2. Vì sao transaction kéo dài gây hại?
+## 2. Why Are Long-Running Transactions Harmful?
 
-Khi một transaction mở lâu, nhiều tài nguyên có thể bị giữ trong thời gian không cần thiết:
+When a transaction stays open too long, multiple resources remain tied up unnecessarily:
 
-- **Kết nối database:** một connection có thể được giữ từ lúc transaction bắt đầu đến khi commit/rollback. Pool có số lượng hữu hạn; nhiều request cùng chờ mạng có thể làm cạn pool.
-- **Khóa:** thao tác cập nhật có thể giữ row lock hoặc các khóa khác cho đến khi transaction kết thúc. Request khác cần cùng dữ liệu phải chờ.
-- **Phiên bản dữ liệu và tài nguyên lưu trữ:** transaction dài có thể làm tăng công việc duy trì snapshot hoặc version cũ, tùy database và isolation level.
-- **Khả năng phục hồi:** transaction càng dài, càng có nhiều việc đã làm phải rollback nếu bước cuối thất bại.
-- **Thông lượng:** các request giữ connection và khóa lâu làm giảm số công việc database có thể xử lý đồng thời.
+- **Database connections:** a connection may be held from transaction start until commit/rollback. Pools have finite capacity; many requests waiting on the network simultaneously can exhaust the pool.
+- **Locks:** update operations can hold row locks or other locks until the transaction ends. Other requests needing the same data must wait.
+- **Data versions and storage resources:** long transactions can increase overhead for maintaining old snapshots or versions, depending on the database and isolation level.
+- **Recoverability:** the longer a transaction runs, the more completed work must be rolled back if a final step fails.
+- **Throughput:** requests holding connections and locks for long periods reduce the amount of work the database can process concurrently.
 
-Ví dụ, một request giữ transaction 8 giây vì chờ dịch vụ thanh toán có thể giữ connection trong gần toàn bộ 8 giây, dù thao tác database thực tế chỉ cần vài chục mili giây. Khi số request tăng, pool nhanh chóng trở thành nút thắt.
+For example, a request holding a transaction for 8 seconds while waiting on a payment service may tie up a connection for nearly all 8 seconds, even though actual database work took only a few dozen milliseconds. As request volume grows, the connection pool rapidly becomes a bottleneck.
 
-Một giao dịch kéo dài còn làm tăng khả năng xung đột. Nếu một đơn hàng bị khóa trong lúc chờ dịch vụ bên ngoài, các thao tác khác muốn cập nhật đơn đó có thể phải chờ hoặc nhận lỗi timeout/lock conflict. Người dùng có thể thấy hệ thống chậm dù database không thực hiện truy vấn nặng.
+Long-running transactions also increase conflict likelihood. If an order remains locked while waiting on an external service, other operations trying to update that order may stall or fail with timeout/lock conflicts. Users perceive the system as slow even though the database is not running heavy queries.
 
 ```mermaid
 sequenceDiagram
     participant A as Application
     participant DB as Database
     participant P as Payment Service
-    A->>DB: BEGIN + đọc/cập nhật đơn
-    DB-->>A: Giữ transaction/lock
-    A->>P: Gọi thanh toán
-    Note over A,P: Chờ mạng, timeout hoặc retry
-    P-->>A: Kết quả sau vài giây
-    A->>DB: Ghi kết quả + COMMIT
-    Note over DB: Connection và lock bị giữ suốt thời gian chờ
+    A->>DB: BEGIN + read/update order
+    DB-->>A: Hold transaction/lock
+    A->>P: Call payment
+    Note over A,P: Wait on network, timeout, or retry
+    P-->>A: Response after several seconds
+    A->>DB: Write result + COMMIT
+    Note over DB: Connection and lock held throughout wait
 ```
 
-Sơ đồ thể hiện vấn đề phổ biến: database phải duy trì transaction trong khi ứng dụng không làm việc với database. Nếu dịch vụ bên ngoài chậm hoặc không phản hồi, thời gian giữ tài nguyên tăng theo thời gian chờ đó.
+This diagram illustrates a common pitfall: the database must keep the transaction alive while the application is not even interacting with the database. If the external service is slow or unresponsive, resource hold time grows along with that wait.
 
-## 3. Vì sao không nên gọi mạng bên trong @Transactional?
+## 3. Why Avoid Network Calls Inside @Transactional?
 
-Một lời gọi HTTP không tự động tham gia transaction cơ sở dữ liệu của ứng dụng. Annotation `@Transactional` thường quản lý transaction của resource mà transaction manager tương ứng điều khiển, chẳng hạn database qua JDBC/JPA. Nếu dịch vụ thanh toán đã thu tiền nhưng transaction database của ứng dụng rollback, khoản thanh toán từ xa không tự động được hoàn tác.
+An HTTP call does not automatically join the application's database transaction. The `@Transactional` annotation normally manages transactions for the resource controlled by the corresponding transaction manager, such as a database via JDBC/JPA. If the payment service has already charged funds and the application's database transaction rolls back, the remote charge is not automatically reversed.
 
-Điều này tạo ra hai nhóm rủi ro:
+This creates two categories of risk:
 
-1. **Giữ tài nguyên database trong lúc chờ:** connection và khóa có thể bị giữ dù không có truy vấn nào đang chạy.
-2. **Không có tính nguyên tử xuyên hệ thống:** database cục bộ có thể rollback, nhưng hành động ở dịch vụ từ xa đã xảy ra và cần một quy trình bù hoặc đối soát riêng.
+1. **Holding database resources while waiting:** connections and locks may remain held even while no queries are running.
+2. **Lack of cross-system atomicity:** the local database can roll back, but the remote service action has already happened and requires a separate compensation or reconciliation process.
 
-Ví dụ cần tránh:
+Pattern to avoid:
 
 ```java
 @Service
@@ -103,7 +103,7 @@ public class UnsafeCheckoutService {
         order.markPaymentPending();
         orders.save(order);
 
-        // Không nên giữ transaction database trong lúc chờ HTTP.
+        // Do not hold a database transaction while waiting on HTTP.
         paymentClient.charge(order.paymentRequest());
 
         order.markPaid();
@@ -112,15 +112,15 @@ public class UnsafeCheckoutService {
 }
 ```
 
-Nếu lời gọi thanh toán mất 5 giây, transaction có thể giữ connection và khóa suốt thời gian đó. Nếu dịch vụ thanh toán đã xử lý thành công nhưng response bị mất, ứng dụng có thể không biết kết quả. Nếu ứng dụng rollback, trạng thái local không phản ánh việc tiền đã bị thu.
+If the payment call takes 5 seconds, the transaction may hold the connection and locks for that entire time. If the payment service succeeds but the response is lost, the application may not know the outcome. If the application rolls back, local state fails to reflect that money was already charged.
 
-Đặt timeout cho HTTP client là cần thiết, nhưng chỉ giới hạn thời gian chờ mạng. Nó không biến lời gọi từ xa thành một phần nguyên tử của transaction database. Tương tự, đặt transaction timeout có thể giới hạn một số giao dịch bị treo nhưng không thay thế việc thiết kế ranh giới đúng.
+Setting timeouts on HTTP clients is necessary, yet only bounds network wait time. It does not make a remote call an atomic part of a database transaction. Similarly, setting a transaction timeout can bound hung transactions, but does not replace proper boundary design.
 
-## 4. Tách điều phối ca sử dụng khỏi các transaction ngắn
+## 4. Separating Use-Case Orchestration from Short Transactions
 
-Một cách tổ chức thường hữu ích là để application service điều phối nhiều bước, còn các bean chuyên trách thực hiện từng đơn vị database trong transaction ngắn. Lời gọi mạng được thực hiện ở giữa, khi transaction trước đã commit và transaction tiếp theo chưa bắt đầu.
+A useful structure lets an application service orchestrate multiple steps while dedicated beans execute each database unit in a short transaction. Network calls occur in between, once the previous transaction has committed and before the next begins.
 
-Ví dụ, bước đầu chuẩn bị một lần thanh toán:
+For example, the first step prepares a payment attempt:
 
 ```java
 @Service
@@ -153,9 +153,9 @@ public class PaymentPreparationService {
 }
 ```
 
-Phương thức này chỉ đọc và ghi dữ liệu cần thiết, sau đó commit khi trả về. Trong ví dụ, `PaymentAttempt` được hiểu là một DTO bất biến chứa request và idempotency key cần cho lời gọi bên ngoài, không phải entity JPA đang được quản lý hoặc đối tượng phụ thuộc vào persistence context đã kết thúc.
+This method only reads and writes required data, committing upon return. In this example, `PaymentAttempt` is treated as an immutable DTO holding the request and idempotency key needed for the external call, rather than a managed JPA entity or an object tied to a closed persistence context.
 
-Bước điều phối không mở transaction:
+The orchestration step opens no transaction:
 
 ```java
 @Service
@@ -191,7 +191,7 @@ public class CheckoutOrchestrator {
 }
 ```
 
-Bước cuối ghi nhận kết quả trong một transaction riêng:
+The final step records the result in a separate transaction:
 
 ```java
 @Service
@@ -241,53 +241,53 @@ public class PaymentFinalizationService {
 }
 ```
 
-Các kiểu và phương thức trong ví dụ là minh họa cho cấu trúc; dự án cần định nghĩa trạng thái, kết quả và quy tắc chuyển trạng thái cụ thể. Điều cần giữ là phương thức chuẩn bị và hoàn tất được gọi qua bean Spring khác nhau. Trong cấu hình proxy mặc định, lời gọi nội bộ từ một phương thức trong cùng object đến phương thức khác có `@Transactional` thường không đi qua proxy, nên annotation có thể không được áp dụng như mong đợi. Tách các ranh giới transaction thành bean riêng hoặc dùng cơ chế quản lý transaction tường minh giúp hành vi dễ dự đoán hơn.
+The types and methods in this example illustrate the structure; projects must define concrete statuses, results, and state transition rules. What must be preserved is that preparation and finalization are invoked through distinct Spring beans. Under default proxy configurations, internal calls from one method in the same object to another `@Transactional` method bypass the proxy, so annotations may not take effect as expected. Splitting transaction boundaries into separate beans or using explicit transaction management makes behavior predictable.
 
-Lời gọi mạng trong ví dụ diễn ra sau khi `prepare` đã kết thúc transaction. Nếu payment gateway timeout, trạng thái thanh toán được đánh dấu chưa rõ để hệ thống đối soát thay vì kết luận ngay rằng thanh toán thất bại.
+The network call in the example runs after `prepare` has finished its transaction. If the payment gateway times out, payment state is marked unknown for reconciliation rather than immediately concluding that payment failed.
 
-## 5. Timeout không đồng nghĩa với thất bại
+## 5. A Timeout Does Not Mean Failure
 
-Khi client gọi một dịch vụ bên ngoài và hết thời gian chờ, có ít nhất ba khả năng:
+When a client calls an external service and times out, at least three possibilities exist:
 
-- Request chưa đến được dịch vụ.
-- Dịch vụ nhận request nhưng chưa xử lý xong.
-- Dịch vụ đã xử lý thành công, nhưng response bị trễ hoặc thất lạc.
+- The request never reached the service.
+- The service received the request but has not finished processing.
+- The service processed it successfully, but the response was delayed or lost.
 
-Do đó, timeout là **kết quả chưa xác định**, không nhất thiết là thao tác thất bại. Nếu ứng dụng gửi lại một yêu cầu thu tiền với mã mới, khách hàng có thể bị thu hai lần.
+Therefore, a timeout is an **indeterminate outcome**, not necessarily a failed operation. If the application resends a charge request with a new identifier, the customer could be charged twice.
 
-Các cơ chế giúp xử lý an toàn:
+Mechanisms for safe handling:
 
-- **Idempotency key:** gửi một mã duy nhất cho một ý định thanh toán. Nếu retry cùng ý định, gửi lại cùng mã để nhà cung cấp nhận diện thao tác trùng.
-- **Tra cứu trạng thái:** khi timeout, hỏi nhà cung cấp về kết quả của mã giao dịch hoặc idempotency key.
-- **Trạng thái trung gian:** lưu `PENDING` hoặc `UNKNOWN` để không nhầm lẫn giữa thất bại và chưa biết kết quả.
-- **Đối soát:** chạy tác vụ kiểm tra những giao dịch còn ở trạng thái chưa xác định và cập nhật kết quả khi có bằng chứng.
-- **Giới hạn retry:** dùng timeout, backoff và giới hạn số lần thử; không retry vô hạn hoặc tạo mã giao dịch mới cho cùng một ý định.
+- **Idempotency key:** send a unique key per payment intent. When retrying the same intent, resend the same key so the provider recognizes duplicates.
+- **Status lookup:** upon timeout, query the provider for the status of the transaction ID or idempotency key.
+- **Intermediate states:** store `PENDING` or `UNKNOWN` to avoid confusing failures with unknown outcomes.
+- **Reconciliation:** run a job inspecting transactions stuck in unknown states and update outcomes once evidence is obtained.
+- **Bounded retries:** apply timeouts, backoff, and retry limits; never retry infinitely or generate new transaction IDs for the same intent.
 
-Việc retry cần dựa vào hợp đồng của dịch vụ từ xa. Không phải endpoint nào cũng idempotent. Nếu nhà cung cấp không hỗ trợ idempotency, ứng dụng cần thiết kế quy trình tra cứu hoặc xử lý thủ công phù hợp với rủi ro nghiệp vụ.
+Retrying must follow the remote service's contract. Not every endpoint is idempotent. If a provider does not support idempotency, the application needs a lookup workflow or manual handling tailored to the business risk.
 
-## 6. Dùng Transactional Outbox khi cần phát sự kiện đáng tin cậy
+## 6. Using Transactional Outbox for Reliable Event Publishing
 
-Một vấn đề khác xuất hiện khi ứng dụng vừa cập nhật database vừa cần gửi message. Nếu commit database trước rồi process dừng trước khi gửi message, sự kiện bị mất. Nếu gửi message trước rồi database rollback, consumer có thể nhận một sự kiện cho thay đổi chưa được commit.
+Another issue arises when an application updates the database and needs to publish a message. If the database commits first and the process crashes before publishing, the event is lost. If the message is published first and the database rolls back, consumers receive an event for an uncommitted change.
 
-Transactional Outbox giải quyết khoảng trống này bằng cách ghi dữ liệu nghiệp vụ và một bản ghi outbox trong cùng transaction database:
+Transactional Outbox solves this gap by writing business data and an outbox record inside the same database transaction:
 
 ```mermaid
 flowchart TD
-    A["Application Service"] --> B["Một transaction database"]
-    B --> C["Cập nhật Order"]
-    B --> D["Ghi Outbox Event"]
+    A["Application Service"] --> B["Single database transaction"]
+    B --> C["Update Order"]
+    B --> D["Write Outbox Event"]
     C --> E["COMMIT"]
     D --> E
     E --> F["Outbox Publisher"]
     F --> G["Message Broker"]
-    G --> H["Consumer xử lý"]
+    G --> H["Consumer processes"]
 ```
 
-Khi transaction commit, cả thay đổi nghiệp vụ và bản ghi outbox đều tồn tại. Một publisher độc lập đọc các bản ghi chưa gửi và phát message sau đó. Publisher đánh dấu đã gửi bằng một thao tác database riêng.
+Once the transaction commits, both the business change and the outbox record exist. An independent publisher reads unsent records and publishes messages afterward. The publisher marks them sent via a separate database operation.
 
-Cần chấp nhận rằng publisher có thể gửi message thành công nhưng bị dừng trước khi đánh dấu đã gửi. Khi chạy lại, nó có thể gửi message lần nữa. Vì vậy consumer nên xử lý lặp an toàn, thường bằng cách lưu `eventId` đã xử lý trong cùng transaction với thay đổi dữ liệu của consumer. Outbox cung cấp khả năng phát message đáng tin cậy theo kiểu ít nhất một lần; nó không tự bảo đảm đúng một lần ở mọi thành phần.
+Accept that the publisher may publish a message successfully and crash before marking it sent. Upon restart, it may publish the message again. Consumers should therefore handle duplicates safely, typically by storing processed `eventId` values inside the same transaction as consumer data updates. Outbox provides reliable at-least-once messaging; it does not guarantee exactly-once delivery across all components.
 
-Ví dụ cấu trúc dữ liệu:
+Example structure:
 
 ```java
 @Transactional
@@ -303,86 +303,85 @@ public void requestPayment(Order order) {
 }
 ```
 
-Publisher đọc outbox sau khi transaction này commit rồi mới gọi message broker. Nếu cần gọi HTTP đến nhà cung cấp, worker có thể đọc sự kiện, commit việc nhận/claim công việc, gọi mạng bên ngoài transaction, rồi lưu kết quả trong một transaction mới. Không giữ transaction database mở trong lúc chờ broker hoặc HTTP.
+The publisher reads the outbox after this transaction commits and only then calls the message broker. If an HTTP call to a provider is needed, a worker can read the event, commit claiming the job, make the network call outside any transaction, and persist the outcome in a new transaction. Never keep a database transaction open while waiting on a broker or HTTP call.
 
-Outbox phù hợp khi việc phát sự kiện phải nhất quán với thay đổi database. Với thông báo không quan trọng, có thể dùng cơ chế best-effort sau commit, nhưng cần hiểu rằng process có thể dừng sau commit và trước khi gửi.
+Outbox fits when event publishing must stay consistent with database changes. For non-critical notifications, a post-commit best-effort mechanism may suffice, understanding that the process can crash between commit and dispatch.
 
-## 7. Khi quy trình trải qua nhiều hệ thống: Saga và hành động bù
+## 7. When Processes Span Multiple Systems: Sagas and Compensating Actions
 
-Một transaction database cục bộ không thể tự rollback một thao tác đã hoàn tất ở hệ thống khác. Khi một quy trình gồm nhiều dịch vụ, có thể cần Saga: chia quy trình thành các bước cục bộ, mỗi bước commit độc lập; nếu bước sau thất bại, hệ thống thực hiện hành động bù đã được định nghĩa.
+A local database transaction cannot automatically roll back an operation completed in another system. When a process spans multiple services, a Saga may be needed: split the workflow into local steps where each step commits independently; if a later step fails, the system executes defined compensating actions.
 
-Ví dụ quy trình đặt hàng:
+Example checkout workflow:
 
-1. Tạo đơn ở trạng thái chờ thanh toán.
-2. Yêu cầu dịch vụ thanh toán thu tiền.
-3. Xác nhận đặt chỗ tồn kho.
-4. Chuyển đơn sang trạng thái đã xác nhận.
+1. Create order in awaiting-payment status.
+2. Request payment service to collect funds.
+3. Confirm inventory reservation.
+4. Transition order to confirmed status.
 
-Nếu đặt chỗ tồn kho thất bại sau khi đã thu tiền, quy trình có thể yêu cầu hoàn tiền. Hoàn tiền là một hành động bù nghiệp vụ, không phải rollback database của dịch vụ thanh toán.
+If inventory reservation fails after payment was collected, the workflow can request a refund. A refund is a business-level compensating action, not a database rollback of the payment service.
 
-Saga có thể được điều phối tập trung (orchestration) hoặc để các dịch vụ phản ứng với sự kiện (choreography). Cả hai cách đều cần:
+Sagas can be centrally coordinated (orchestration) or react to events across services (choreography). Both approaches require:
 
-- Trạng thái tiến trình được lưu bền vững.
-- Mỗi bước có timeout và chính sách retry.
-- Thao tác có tác dụng phụ được bảo vệ bằng idempotency.
-- Hành động bù được định nghĩa theo ngữ nghĩa nghiệp vụ.
-- Có cách xử lý khi bù cũng thất bại hoặc cần con người can thiệp.
+- Durably persisted workflow progress state.
+- Timeouts and retry policies for every step.
+- Side-effecting operations protected by idempotency.
+- Compensating actions defined in business terms.
+- Handling for when compensation itself fails or requires human intervention.
 
-Không nên đưa Saga vào một quy trình chỉ có vài thao tác database cục bộ. Nó làm tăng số trạng thái và cơ chế vận hành; chỉ dùng khi công việc thực sự trải qua nhiều ranh giới độc lập và cần tiến trình dài hạn.
+Do not introduce Sagas into a workflow involving only a few local database operations. They add states and operational complexity; use them only when work genuinely crosses independent boundaries and requires long-lived progression.
 
-## 8. Xử lý batch và công việc dài bằng các transaction theo lô
+## 8. Handling Batch and Long-Running Work with Chunked Transactions
 
-Một tác vụ nhập hàng trăm nghìn bản ghi không nên giữ một transaction duy nhất từ đầu đến cuối nếu không có yêu cầu nguyên tử đặc biệt. Transaction lớn có thể giữ nhiều khóa, tạo lượng rollback lớn và làm tăng áp lực lên bộ nhớ hoặc log database.
+An import job processing hundreds of thousands of records should not hold a single transaction from start to finish unless there is a special atomicity requirement. Large transactions hold many locks, generate large rollback segments, and strain database memory or logs.
 
-Một cách thường dùng là chia công việc thành các chunk:
+A common approach splits work into chunks:
 
-- Đọc một lô dữ liệu có kích thước giới hạn.
-- Xác thực và chuyển đổi dữ liệu ngoài transaction nếu không cần khóa dữ liệu.
-- Ghi một lô trong transaction ngắn.
-- Commit và lưu checkpoint để biết đã xử lý đến đâu.
-- Tiếp tục lô kế tiếp.
+- Read a bounded batch of data.
+- Validate and transform data outside transactions when locking is unnecessary.
+- Write one batch inside a short transaction.
+- Commit and save a checkpoint recording progress.
+- Proceed to the next batch.
 
-Nếu tác vụ dừng giữa chừng, nó có thể tiếp tục từ checkpoint. Để tránh ghi trùng, cần khóa định danh nguồn, unique constraint hoặc xử lý idempotent cho từng bản ghi. Nếu yêu cầu nghiệp vụ bắt buộc toàn bộ batch phải nguyên tử, cần đánh giá rõ chi phí và giới hạn của transaction lớn, hoặc cân nhắc mô hình staging rồi chuyển trạng thái bằng một bước kiểm soát.
+If the job stops partway through, it can resume from the checkpoint. To prevent duplicate writes, lock source identifiers, use unique constraints, or apply per-record idempotent handling. If business rules strictly require the entire batch to be atomic, weigh the costs and limits of large transactions, or consider staging data first and switching state in one controlled step.
 
-Với công việc có thể mất nhiều phút, không nên mở transaction rồi chờ file upload, người dùng xác nhận hoặc dịch vụ ngoài hoàn tất. Hãy lưu trạng thái tiến trình và xử lý theo từng bước có thể khôi phục.
+For tasks taking minutes, never open a transaction and wait for file uploads, user confirmations, or external services to complete. Persist progress state and process via recoverable steps.
 
-## 9. Những hiểu lầm thường gặp
+## 9. Common Misconceptions
 
-| Hiểu lầm | Cách hiểu chính xác |
+| Misconception | Accurate Understanding |
 |---|---|
-| Thêm `@Transactional` là mọi thứ trong phương thức cùng nguyên tử | Annotation quản lý transaction của resource được cấu hình; HTTP hoặc message bên ngoài thường không tự tham gia |
-| Đặt timeout là đủ để giải quyết transaction dài | Timeout giới hạn thời gian chờ nhưng vẫn có thể giữ connection/lock đến khi kết thúc |
-| Nếu HTTP timeout thì thao tác từ xa chưa xảy ra | Dịch vụ có thể đã xử lý và response bị mất; cần trạng thái chưa xác định và đối soát |
-| Dùng `REQUIRES_NEW` sẽ loại bỏ mọi vấn đề | Transaction ngoài có thể vẫn giữ resource; transaction mới còn làm tăng nhu cầu connection |
-| Gửi event sau commit luôn đáng tin cậy | Process có thể dừng sau commit và trước khi gửi; Outbox giải quyết khoảng trống này |
-| Chia nhỏ transaction luôn giữ nguyên tính nguyên tử toàn quy trình | Mỗi chunk commit độc lập; cần checkpoint, idempotency và xử lý một phần thất bại |
+| Adding `@Transactional` makes everything in the method atomic | The annotation manages transactions for the configured resource; external HTTP or messages do not automatically join |
+| Setting a timeout solves long transactions | Timeouts bound wait duration, yet connections/locks may still be held until expiration |
+| If HTTP times out, the remote operation never happened | The service may have processed it and lost the response; unknown states and reconciliation are needed |
+| Using `REQUIRES_NEW` eliminates all issues | The outer transaction may still hold resources; the new transaction increases connection demand |
+| Sending events after commit is always reliable | The process can stop after commit and before sending; Outbox closes this gap |
+| Splitting transactions always preserves overall workflow atomicity | Each chunk commits independently; checkpoints, idempotency, and partial-failure handling are needed |
 
-Đặc biệt, `REQUIRES_NEW` không phải cách chữa mặc định cho lời gọi mạng kéo dài. Nó tạo một transaction độc lập cho phần được gọi, nhưng transaction bên ngoài có thể vẫn đang mở và giữ connection hoặc khóa. Dùng propagation cần dựa trên yêu cầu nhất quán cụ thể, không chỉ để làm cho code chạy được.
+In particular, `REQUIRES_NEW` is not a default fix for long network calls. It creates an independent transaction for the invoked part, while the outer transaction may remain open holding connections or locks. Choose propagation based on concrete consistency requirements, not merely to make code run.
 
-## 10. Cách thiết kế và kiểm tra ranh giới giao dịch
+## 10. Designing and Verifying Transaction Boundaries
 
-Khi thiết kế một ca sử dụng, hãy đi theo trình tự:
+When designing a use case, follow this sequence:
 
-1. Xác định những thay đổi database nào phải cùng commit hoặc rollback.
-2. Gom các thay đổi đó vào một transaction cục bộ ở tầng ứng dụng hoặc một ranh giới phù hợp.
-3. Kết thúc transaction trước khi gọi HTTP, message broker, email, file storage hoặc chờ người dùng.
-4. Ghi trạng thái trung gian nếu quy trình cần tiếp tục sau lời gọi ngoài.
-5. Dùng idempotency key, retry có giới hạn, timeout và đối soát cho lời gọi có tác dụng phụ.
-6. Dùng Outbox nếu việc phát sự kiện phải nhất quán với commit database.
-7. Dùng Saga khi quy trình nhiều bước qua nhiều hệ thống cần hành động bù.
-8. Với batch, chia chunk và lưu checkpoint nếu nghiệp vụ cho phép commit từng phần.
+1. Identify which database changes must commit or roll back together.
+2. Group those changes into a local transaction in the application layer or another suitable boundary.
+3. End the transaction before calling HTTP endpoints, message brokers, email, file storage, or waiting on users.
+4. Persist intermediate state if the workflow must resume after an external call.
+5. Use idempotency keys, bounded retries, timeouts, and reconciliation for side-effecting calls.
+6. Use an Outbox when event emission must stay consistent with database commits.
+7. Use a Saga when multi-step workflows across systems require compensating actions.
+8. For batches, process in chunks and store checkpoints if partial commits are permitted.
 
-Có thể kiểm tra thiết kế bằng một số câu hỏi:
+Validate the design with these questions:
 
-- Trong lúc một request chờ mạng, transaction database có còn mở không?
-- Có connection hoặc khóa nào bị giữ chỉ vì một dịch vụ khác phản hồi chậm?
-- Nếu process dừng sau khi dịch vụ ngoài đã thành công nhưng trước khi cập nhật database, hệ thống khôi phục thế nào?
-- Nếu timeout xảy ra, ứng dụng có phân biệt kết quả thất bại với kết quả chưa xác định không?
-- Retry có thể tạo tác dụng phụ trùng lặp không?
-- Có kiểm thử xác nhận transaction rollback khi thao tác lưu cục bộ thất bại không?
-- Có metric về thời lượng transaction, connection pool, lock wait và timeout để nhận diện vấn đề trong production không?
+- While a request waits on the network, is any database transaction still open?
+- Are any connections or locks held simply because another service responds slowly?
+- If the process stops after the external service succeeds but before updating the database, how does the system recover?
+- If a timeout occurs, does the application distinguish confirmed failure from indeterminate outcome?
+- Can retries cause duplicate side effects?
+- Are there tests verifying transaction rollback when local persistence fails?
+- Are metrics for transaction duration, connection pool usage, lock waits, and timeouts tracked to spot production issues?
 
-Trong Spring, nên kiểm tra transaction thực tế qua log transaction, tracing hoặc metric của connection pool thay vì chỉ nhìn annotation. Cần nhớ `@Transactional` thường được áp dụng qua proxy; self-invocation trong cùng bean có thể bỏ qua proxy. Đặt ranh giới ở phương thức public của bean được gọi từ bên ngoài giúp hành vi rõ ràng hơn. Cũng cần cấu hình timeout riêng cho HTTP client và transaction manager theo mục tiêu vận hành.
+In Spring, inspect actual transaction behavior via transaction logs, tracing, or connection pool metrics rather than relying solely on annotations. Remember `@Transactional` is typically proxy-based; self-invocation within the same bean can bypass the proxy. Placing boundaries on public methods of beans called externally makes behavior clearer. Also configure separate timeouts for HTTP clients and transaction managers aligned with operational goals.
 
-Transaction ngắn không có nghĩa mọi ca sử dụng chỉ được phép có một transaction. Một quy trình có thể gồm nhiều transaction cục bộ, xen giữa là lời gọi mạng và các bước phục hồi. Điều cần thiết là xác định rõ trạng thái ở từng bước, chấp nhận khả năng một phần công việc đã hoàn tất và cung cấp cơ chế tiếp tục hoặc bù phù hợp. Cách tổ chức đó giúp ứng dụng giữ tài nguyên database trong thời gian cần thiết và vận hành ổn định hơn khi hệ thống bên ngoài chậm hoặc gặp sự cố.
-
+Short transactions do not mean every use case is allowed only one transaction. A workflow can comprise multiple local transactions interspersed with network calls and recovery steps. What is essential is explicitly tracking state at each step, accepting that partial work may complete, and providing proper continuation or compensation mechanisms. Organizing code this way holds database resources only as long as necessary and keeps the application resilient when external systems slow down or fail.

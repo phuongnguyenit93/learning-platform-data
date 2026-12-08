@@ -1,174 +1,174 @@
 # Browser session
 
-> **Chương:** Session trên browser  
-> **Học phần:** Application Security — Browser Security (`SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY`)
+> **Chapter:** Browser Sessions  
+> **Module:** Application Security — Browser Security (`SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY`)
 
-Khi người dùng mở website, đăng nhập, chuyển qua nhiều trang rồi đóng tab, trình duyệt phải quản lý nhiều loại trạng thái: cookie, dữ liệu lưu theo tab, dữ liệu lưu theo origin và trạng thái đăng nhập do server duy trì. Những trạng thái này thường được gọi chung là “session”, nhưng chúng có vòng đời và ranh giới bảo mật khác nhau.
+When a user opens a website, logs in, navigates across multiple pages, and closes a tab, the browser must manage several kinds of state: cookies, per-tab storage, per-origin storage, and server-maintained login state. These states are often grouped together under the term "session", yet they have different lifecycles and security boundaries.
 
-Hiểu **browser session** đòi hỏi phân biệt phiên duyệt web của trình duyệt, phiên đăng nhập của ứng dụng, session cookie và `sessionStorage`. Nếu nhầm chúng với nhau, ứng dụng có thể xóa cookie nhưng vẫn giữ phiên server, cho rằng đóng tab sẽ đăng xuất người dùng, hoặc lưu credential vào nơi JavaScript có thể đọc khi XSS xảy ra.
+Understanding **browser sessions** requires distinguishing the browser's browsing session, the application's authentication session, a session cookie, and `sessionStorage`. Confusing them can lead an application to delete a cookie while leaving the server session active, assume that closing a tab logs the user out, or store credentials where JavaScript can read them if XSS occurs.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt browser/browsing session, authentication session, session cookie và `sessionStorage`.
-2. Mô tả cách HTTP request mang cookie để server nhận diện phiên đăng nhập.
-3. Giải thích vì sao session cookie hết hạn ở browser không đồng nghĩa server session đã bị thu hồi.
-4. So sánh cookie, `sessionStorage`, `localStorage` và bộ nhớ JavaScript theo phạm vi, vòng đời và rủi ro.
-5. Phân tích tác động của origin, site, tab, profile và chế độ riêng tư tới dữ liệu phiên.
-6. Thiết kế vòng đời phiên gồm tạo, xoay, hết hạn, đăng xuất và thu hồi.
-7. Liên hệ quản lý phiên với XSS, CSRF, SOP, CORS, HttpOnly, Secure và SameSite.
-8. Kiểm chứng hành vi phiên bằng DevTools trong môi trường thử nghiệm.
+1. Distinguish between a browser/browsing session, an authentication session, a session cookie, and `sessionStorage`.
+2. Describe how HTTP requests carry cookies so the server can identify a logged-in session.
+3. Explain why a session cookie expiring in the browser does not mean the server session has been revoked.
+4. Compare cookies, `sessionStorage`, `localStorage`, and JavaScript memory by scope, lifecycle, and risk.
+5. Analyze the impact of origin, site, tab, profile, and private mode on session data.
+6. Design a session lifecycle covering creation, rotation, expiration, logout, and revocation.
+7. Relate session management to XSS, CSRF, SOP, CORS, `HttpOnly`, `Secure`, and `SameSite`.
+8. Verify session behavior using DevTools in a test environment.
 
-## 2. “Session” có nhiều nghĩa
+## 2. "Session" has multiple meanings
 
-Trong phát triển web, từ *session* thường được dùng cho một số khái niệm khác nhau. Cần gọi đúng tên để xác định ai quản lý dữ liệu và khi nào dữ liệu kết thúc.
+In web development, the word *session* is often used for several different concepts. Naming them accurately is necessary to determine who manages the data and when that data ends.
 
-| Khái niệm | Được quản lý bởi | Phạm vi/vòng đời điển hình |
+| Concept | Managed by | Typical scope/lifecycle |
 | --- | --- | --- |
-| **Browser session / browsing session** | Trình duyệt và profile | Khoảng thời gian người dùng sử dụng một browser context/profile; có thể gồm nhiều tab và cửa sổ |
-| **Top-level browsing context (tab/window)** | Browser | Một tab/cửa sổ có lịch sử điều hướng và `sessionStorage` riêng theo origin |
-| **Authentication session / server session** | Ứng dụng server | Trạng thái đăng nhập, danh tính, thời hạn và quyền của một phiên được server xác minh |
-| **Session cookie** | Cookie store của browser | Cookie không khai báo `Expires`/`Max-Age`; browser thường coi là cookie theo phiên duyệt |
-| **`sessionStorage`** | Browser Storage API | Dữ liệu theo origin và top-level browsing context, thường kết thúc khi tab/window đóng |
-| **JavaScript memory state** | JavaScript runtime của trang | Biến, object và state trong document/runtime; thường mất khi document bị thay thế hoặc reload |
+| **Browser session / browsing session** | Browser and profile | The period during which a user uses a browser context/profile; may span multiple tabs and windows |
+| **Top-level browsing context (tab/window)** | Browser | A tab/window with its own navigation history and per-origin `sessionStorage` |
+| **Authentication session / server session** | Server application | The login state, identity, expiration, and permissions of a server-verified session |
+| **Session cookie** | Browser cookie store | A cookie without `Expires`/`Max-Age`; browsers typically treat it as bound to the browsing session |
+| **`sessionStorage`** | Browser Storage API | Data scoped by origin and top-level browsing context, typically ending when the tab/window closes |
+| **JavaScript memory state** | Page JavaScript runtime | Variables, objects, and state in the document/runtime; typically lost when the document is replaced or reloaded |
 
-Các khái niệm này liên quan nhưng không đồng nhất. Ví dụ, một người dùng có thể mở nhiều tab trong cùng browser session, mỗi tab có `sessionStorage` riêng, trong khi tất cả cùng dùng một authentication session thông qua cookie chung của host.
+These concepts are related but not identical. For example, a user can open multiple tabs in the same browser session, each with its own `sessionStorage`, while all tabs share a single authentication session through a shared host cookie.
 
-## 3. Vì sao ứng dụng cần session?
+## 3. Why do applications need sessions?
 
-HTTP về cơ bản là giao thức request/response không tự ghi nhớ trạng thái đăng nhập giữa các request. Server cần một cách nhận biết những request sau thuộc cùng một phiên người dùng.
+HTTP is fundamentally a request/response protocol that does not automatically remember login state between requests. The server needs a way to recognize that subsequent requests belong to the same user session.
 
-Một mô hình phổ biến là **server-side session**:
+A common model is a **server-side session**:
 
-1. Người dùng gửi thông tin đăng nhập qua HTTPS.
-2. Server xác thực thông tin và tạo session record.
-3. Server sinh một session identifier ngẫu nhiên, khó đoán, không chứa thông tin cá nhân hoặc quyền có thể suy ra.
-4. Server gửi identifier trong cookie với các thuộc tính bảo mật.
-5. Browser lưu cookie và tự gửi nó trong các request phù hợp.
-6. Server tra cứu session, kiểm tra trạng thái và xác định người dùng cho request hiện tại.
+1. The user submits login credentials over HTTPS.
+2. The server verifies the credentials and creates a session record.
+3. The server generates a random, unpredictable session identifier that contains no inferable personal data or permissions.
+4. The server sends the identifier in a cookie with security attributes.
+5. The browser stores the cookie and automatically sends it on matching requests.
+6. The server looks up the session, checks its state, and identifies the user for the current request.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant B as Browser
     participant S as Web server
     participant DB as Session store
-    U->>B: Gửi thông tin đăng nhập
-    B->>S: POST /login qua HTTPS
-    S->>S: Xác thực thông tin
-    S->>DB: Tạo session mới
+    U->>B: Submit login credentials
+    B->>S: POST /login over HTTPS
+    S->>S: Verify credentials
+    S->>DB: Create new session
     DB-->>S: Session ID / record
     S-->>B: Set-Cookie: session=...; HttpOnly; Secure
-    B-->>U: Trang đã đăng nhập
+    B-->>U: Logged-in page
     B->>S: GET /account + Cookie
-    S->>DB: Tra cứu và kiểm tra session
-    DB-->>S: Session còn hiệu lực
-    S-->>B: Response theo danh tính phiên
+    S->>DB: Look up and validate session
+    DB-->>S: Valid session
+    S-->>B: Response for session identity
 ```
 
-Cookie thường chỉ mang **mã định danh phiên**. Dữ liệu như user ID, thời điểm hết hạn, trạng thái thu hồi hoặc quyền hiện tại nên được quản lý và kiểm tra theo thiết kế phía server. Với token tự chứa, server có thể xác minh chữ ký thay vì tra session store ở mọi request, nhưng vẫn cần chiến lược hết hạn, thu hồi và cập nhật quyền phù hợp.
+A cookie typically carries only the **session identifier**. Data such as the user ID, expiration time, revocation status, or current permissions should be managed and checked by server-side design. With self-contained tokens, the server can verify a signature instead of querying a session store on every request, though an appropriate expiration, revocation, and permission-update strategy is still required.
 
-## 4. Session cookie không đồng nghĩa authentication session
+## 4. A session cookie is not an authentication session
 
-Một cookie được gọi là **session cookie** khi nó không có `Expires` hoặc `Max-Age`. Browser thường lưu nó trong cookie store theo phiên duyệt hiện tại và xóa khi browser session kết thúc. Cookie có `Expires` hoặc `Max-Age` thường được gọi là persistent cookie.
+A cookie is called a **session cookie** when it has no `Expires` or `Max-Age`. The browser typically stores it in the cookie store for the current browsing session and deletes it when the browser session ends. A cookie with `Expires` or `Max-Age` is typically called a persistent cookie.
 
-Ví dụ session cookie:
+Session cookie example:
 
 ```http
 Set-Cookie: session_id=opaque-random-value; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Ví dụ persistent cookie:
+Persistent cookie example:
 
 ```http
 Set-Cookie: session_id=opaque-random-value; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=1800
 ```
 
-Nhưng có một điểm quan trọng: **session cookie của browser không đặt thời hạn authentication session trên server**. Server có thể hết hạn hoặc thu hồi session sau 15 phút không hoạt động dù cookie vẫn còn trong browser. Ngược lại, cookie session có thể bị browser xóa khi kết thúc phiên duyệt, trong khi session record phía server vẫn còn cho tới khi hết timeout hoặc được dọn dẹp.
+However, there is a critical distinction: **a browser session cookie does not set the server-side authentication session lifetime**. The server may expire or revoke a session after 15 minutes of inactivity even while the cookie remains in the browser. Conversely, a session cookie may be deleted by the browser when the browsing session ends, while the server-side session record remains until its timeout expires or it is cleaned up.
 
-Ngoài ra, nhiều browser có tính năng khôi phục phiên duyệt sau khi đóng/mở lại. Một số browser có thể khôi phục session cookie cùng trạng thái tab khi người dùng chọn restore. Vì vậy, không nên dùng việc “không có Max-Age” như một cam kết chắc chắn rằng cookie luôn biến mất ngay khi cửa sổ browser đóng.
+In addition, many browsers have session-restore features after closing and reopening. Some browsers can restore session cookies along with tab state when the user chooses to restore. Therefore, the absence of `Max-Age` should not be relied upon as a guarantee that a cookie always disappears immediately when the browser window closes.
 
-| Sự kiện | Cookie trong browser | Authentication session ở server |
+| Event | Cookie in browser | Authentication session on server |
 | --- | --- | --- |
-| Đóng tab | Thường vẫn còn trong cookie store | Thường vẫn còn hiệu lực |
-| Đóng browser hoàn toàn | Session cookie thường kết thúc; có thể được khôi phục tùy browser | Không tự động bị thu hồi |
-| Cookie hết `Max-Age`/`Expires` | Browser ngừng gửi cookie đã hết hạn | Session server có thể vẫn tồn tại |
-| Server thu hồi session | Cookie có thể vẫn còn trong browser | Server từ chối session đó |
-| Người dùng logout đúng cách | Server yêu cầu xóa cookie | Server vô hiệu hóa phiên theo thiết kế |
+| Closing a tab | Usually remains in the cookie store | Usually remains valid |
+| Closing the browser completely | Session cookie usually ends; may be restored depending on the browser | Not automatically revoked |
+| Cookie `Max-Age`/`Expires` elapses | Browser stops sending the expired cookie | Server session may still exist |
+| Server revokes the session | Cookie may still remain in the browser | Server rejects that session |
+| User logs out properly | Server requests cookie deletion | Server invalidates the session by design |
 
-Do đó, hãy thiết kế timeout và logout ở server; đừng phụ thuộc vào vòng đời cookie để bảo vệ phiên.
+Therefore, enforce timeouts and logout on the server; do not depend on cookie lifecycle alone to protect sessions.
 
-## 5. Browser lưu cookie và gửi chúng như thế nào?
+## 5. How does the browser store and send cookies?
 
-Browser quản lý cookie trong cookie store. Khi chuẩn bị request, browser xét các điều kiện như:
+The browser manages cookies in its cookie store. When preparing a request, the browser evaluates conditions such as:
 
-- Host-only hoặc thuộc tính `Domain`.
-- `Path` của cookie.
-- Thời hạn `Expires`/`Max-Age`.
-- `Secure` và scheme/kết nối của request.
-- `SameSite` và ngữ cảnh site của request.
-- Chính sách cookie bên thứ ba, partitioning và các thiết lập riêng tư của browser.
-- Chế độ credentials của API tạo request, ví dụ Fetch.
+- Host-only status or the `Domain` attribute.
+- The cookie's `Path`.
+- The `Expires`/`Max-Age` lifetime.
+- `Secure` and the request's scheme/connection.
+- `SameSite` and the request's site context.
+- Third-party cookie policies, partitioning, and browser privacy settings.
+- The credentials mode of the request API, such as Fetch.
 
-Nếu cookie phù hợp, browser thêm nó vào header `Cookie` của request. JavaScript không tự đặt header `Cookie` bằng `fetch`; đây là forbidden request header do browser quản lý. Với cookie `HttpOnly`, JavaScript cũng không đọc được giá trị qua `document.cookie`, nhưng browser vẫn có thể gửi cookie đó.
+If a cookie matches, the browser attaches it in the request's `Cookie` header. JavaScript cannot manually set the `Cookie` header via `fetch`; it is a forbidden request header managed by the browser. For an `HttpOnly` cookie, JavaScript also cannot read its value via `document.cookie`, though the browser can still send that cookie.
 
-Cookie không được phân vùng theo port. Hai ứng dụng trên `https://example.com:443` và `https://example.com:8443` khác origin, nhưng cookie không dùng port làm thành phần phạm vi. Đây là một khác biệt cần nhớ khi thiết kế nhiều ứng dụng trên cùng host.
+Cookies are not partitioned by port. Two applications on `https://example.com:443` and `https://example.com:8443` have different origins, yet cookies do not use the port as a scoping component. This is an important difference to remember when designing multiple applications on the same host.
 
-## 6. Cookie, sessionStorage, localStorage và memory
+## 6. Cookies, sessionStorage, localStorage, and memory
 
-Các nơi lưu trạng thái phía browser có đặc tính khác nhau:
+Client-side state storage mechanisms have distinct characteristics:
 
-| Nơi lưu | Phạm vi chính | Tự gửi trong HTTP request? | JavaScript đọc được? | Vòng đời |
+| Storage | Primary scope | Sent automatically in HTTP requests? | Readable by JavaScript? | Lifecycle |
 | --- | --- | --- | --- | --- |
-| Cookie | Host/domain, path và các chính sách cookie | Có, khi phù hợp | Có, trừ cookie HttpOnly | Session cookie hoặc persistent cookie |
-| `sessionStorage` | Origin + top-level browsing context | Không | Có | Theo page session/tab; thường mất khi tab/window đóng |
-| `localStorage` | Origin trong storage partition tương ứng | Không | Có | Tồn tại qua reload và browser restart, trừ khi bị xóa/chính sách storage thay đổi |
-| JavaScript memory | Runtime/context của trang | Không | Có trong context | Thường mất khi document/runtime bị thay thế |
-| IndexedDB | Origin/storage partition tương ứng | Không | Có | Lưu bền cho tới khi bị xóa, eviction hoặc storage partition kết thúc |
+| Cookie | Host/domain, path, and cookie policies | Yes, when matching | Yes, except `HttpOnly` cookies | Session cookie or persistent cookie |
+| `sessionStorage` | Origin + top-level browsing context | No | Yes | Per page session/tab; typically lost when the tab/window closes |
+| `localStorage` | Origin within the corresponding storage partition | No | Yes | Persists across reloads and browser restarts unless cleared or storage policy changes |
+| JavaScript memory | Page runtime/context | No | Yes within context | Typically lost when the document/runtime is replaced |
+| IndexedDB | Corresponding origin/storage partition | No | Yes | Persists until deleted, evicted, or the storage partition ends |
 
-Không nên lưu session ID nhạy cảm trong `localStorage` chỉ vì muốn giữ đăng nhập lâu hơn: mọi script chạy cùng origin có thể đọc dữ liệu đó, bao gồm script XSS. `sessionStorage` cũng có thể bị XSS đọc; tên gọi “session” không tạo ra ranh giới bảo mật chống script độc hại.
+Do not store sensitive session IDs in `localStorage` just to keep users logged in longer: any script running on the same origin can read that data, including an XSS script. `sessionStorage` can also be read by XSS; the word "session" does not create a security boundary against malicious scripts.
 
-### 6.1 `sessionStorage` theo tab
+### 6.1 Per-tab `sessionStorage`
 
-`sessionStorage` được phân vùng theo origin và top-level browsing context. Hai tab cùng mở `https://app.example.com` thường có hai vùng `sessionStorage` độc lập:
+`sessionStorage` is partitioned by origin and top-level browsing context. Two tabs both open to `https://app.example.com` normally have two independent `sessionStorage` areas:
 
 ```js
 sessionStorage.setItem("wizard-step", "2");
 ```
 
-Reload trang trong cùng tab không nhất thiết xóa dữ liệu. Khi một tab mới được mở với `window.open` và có opener, browser có thể khởi tạo `sessionStorage` của tab mới bằng bản sao trạng thái ban đầu của opener; sau đó hai vùng lưu trữ độc lập. Nếu mở bằng `noopener`, quan hệ opener bị loại bỏ và không có việc sao chép theo cách đó.
+Reloading the page in the same tab does not necessarily clear the data. When a new tab is opened via `window.open` with an opener, the browser may initialize the new tab's `sessionStorage` with a copy of the opener's initial state; thereafter, the two storage areas are independent. If opened with `noopener`, the opener relationship is severed and no copying occurs that way.
 
-`sessionStorage` hữu ích cho trạng thái tạm theo tab như tiến trình wizard, bộ lọc hoặc dữ liệu form chưa gửi. Không dùng nó làm cơ chế xác thực server-side: server không tự nhận được dữ liệu này trong request, và JavaScript cùng origin có thể đọc/sửa nó.
+`sessionStorage` is useful for temporary per-tab state such as wizard progress, filters, or unsent form data. Do not use it as a server-side authentication mechanism: the server does not automatically receive this data in requests, and same-origin JavaScript can read and modify it.
 
-### 6.2 Cookie chia sẻ giữa tab
+### 6.2 Cookies shared across tabs
 
-Cookie phù hợp được lưu ở cookie store của profile và có thể được dùng bởi nhiều tab cùng host/path, không bị giới hạn theo tab. Vì thế, người dùng đăng xuất ở một tab có thể làm những tab khác mất phiên khi server thu hồi session và cookie được xóa. Nhưng giao diện ở tab còn mở có thể vẫn hiển thị dữ liệu đã tải trước đó; ứng dụng nên xử lý `401`/`403`, cập nhật trạng thái đăng nhập và tránh coi dữ liệu trong memory là còn hợp lệ mãi.
+Matching cookies are stored in the profile's cookie store and can be used by multiple tabs sharing the host/path, without being scoped per tab. As a result, when a user logs out in one tab, other tabs can lose their session once the server revokes the session and the cookie is cleared. However, the UI in an already-open tab may still display previously loaded data; the application should handle `401`/`403` responses, update login state, and avoid treating data in memory as valid indefinitely.
 
-## 7. Origin, site, tab và browser profile
+## 7. Origin, site, tab, and browser profile
 
-Các cơ chế browser dùng những ranh giới khác nhau:
+Browser mechanisms enforce different boundaries:
 
-- **Origin** là `scheme + host + port`; SOP và CORS chủ yếu dựa trên origin.
-- **Site** trong mô hình schemeful thường dựa trên scheme và registrable domain; SameSite cookie dùng ngữ cảnh site.
-- **Cookie scope** dựa trên host/domain, path và thuộc tính cookie; port không tạo cookie boundary.
-- **`sessionStorage`** dựa trên origin và top-level browsing context.
-- **`localStorage`** dựa trên origin trong storage partition tương ứng.
-- **Browser profile/private context** có thể có cookie store và storage riêng.
+- **Origin** is `scheme + host + port`; SOP and CORS are primarily origin-based.
+- **Site** in the schemeful model is typically based on scheme and registrable domain; `SameSite` cookies use site context.
+- **Cookie scope** is based on host/domain, path, and cookie attributes; port does not create a cookie boundary.
+- **`sessionStorage`** is based on origin and top-level browsing context.
+- **`localStorage`** is based on origin within the corresponding storage partition.
+- **Browser profile/private context** can have separate cookie stores and storage.
 
-Ví dụ, `https://app.example.com` và `https://api.example.com` có thể same-site nhưng cross-origin. Hai tab ở hai host có thể chia sẻ một cookie `Domain=example.com` nếu các điều kiện cookie phù hợp, nhưng JavaScript ở app vẫn không mặc nhiên đọc response API do SOP/CORS. Ngược lại, hai tab cùng origin có thể chia sẻ localStorage nhưng mỗi tab có sessionStorage riêng.
+For example, `https://app.example.com` and `https://api.example.com` can be same-site yet cross-origin. Two tabs on those two hosts can share a `Domain=example.com` cookie if cookie conditions match, but JavaScript in `app` still cannot read API responses by default due to SOP/CORS. Conversely, two tabs on the same origin can share `localStorage` while each tab has its own `sessionStorage`.
 
-Chế độ riêng tư/incognito thường dùng vùng lưu trữ tách biệt và xóa dữ liệu tạm khi phiên riêng tư kết thúc theo chính sách browser. Browser cũng ngày càng áp dụng partitioning cho một số storage/cookie bên thứ ba. Không nên giả định mọi browser/profile đều dùng chung một cookie jar hoặc có cùng chính sách lưu trữ.
+Private/incognito mode typically uses a separate storage area and clears temporary data when the private session ends according to browser policy. Browsers also increasingly apply partitioning to certain third-party storage and cookies. Do not assume all browsers or profiles share one cookie jar or follow identical storage policies.
 
-## 8. Authentication session và vòng đời đăng nhập
+## 8. Authentication sessions and the login lifecycle
 
-Một authentication session cần có vòng đời rõ ràng, không chỉ là cookie tồn tại trong browser.
+An authentication session needs an explicit lifecycle, not merely a cookie sitting in the browser.
 
-### 8.1 Tạo phiên
+### 8.1 Session creation
 
-Sau khi xác thực thành công, server nên tạo session ID mới bằng nguồn ngẫu nhiên an toàn, đủ entropy và không thể dự đoán. Không dùng username, timestamp, số tăng dần hoặc dữ liệu do client tự chọn làm session ID.
+After successful authentication, the server should generate a new session ID from a secure random source with sufficient entropy and unpredictability. Do not use a username, timestamp, sequential number, or client-chosen value as a session ID.
 
-Ví dụ response:
+Response example:
 
 ```http
 HTTP/1.1 200 OK
@@ -176,67 +176,67 @@ Set-Cookie: __Host-session=<opaque-random-id>; Path=/; Secure; HttpOnly; SameSit
 Cache-Control: no-store
 ```
 
-Prefix `__Host-` yêu cầu cookie có `Secure`, `Path=/` và không có `Domain` trong browser hỗ trợ prefix. Đây là cách giới hạn cookie vào host phát hành, không phải thay thế kiểm tra session.
+The `__Host-` prefix requires the cookie to have `Secure`, `Path=/`, and no `Domain` in supporting browsers. This constrains the cookie to the issuing host, though it does not replace server-side session checks.
 
-### 8.2 Xoay session ID
+### 8.2 Rotating the session ID
 
-Server nên tạo ID mới sau những sự kiện làm thay đổi mức độ tin cậy, chẳng hạn:
+The server should generate a new ID after events that change the trust level, such as:
 
-- Người dùng đăng nhập thành công.
-- Người dùng nâng quyền hoặc hoàn tất xác thực đa yếu tố.
-- Người dùng thay đổi mật khẩu hoặc khôi phục tài khoản.
-- Phiên chuyển từ trạng thái anonymous sang authenticated.
+- The user logs in successfully.
+- The user elevates privileges or completes multi-factor authentication.
+- The user changes their password or recovers their account.
+- The session transitions from anonymous to authenticated state.
 
-Xoay ID giúp giảm **session fixation**, trong đó kẻ tấn công tìm cách khiến nạn nhân dùng một session ID mà kẻ tấn công đã biết hoặc kiểm soát. Khi xoay, server cần vô hiệu hóa ID cũ theo chính sách và cập nhật cookie mới.
+Rotating the ID mitigates **session fixation**, where an attacker tries to make the victim use a session ID that the attacker already knows or controls. When rotating, the server must invalidate the old ID per policy and issue the new cookie.
 
-### 8.3 Kiểm tra session ở mỗi request
+### 8.3 Validating the session on every request
 
-Server cần kiểm tra session còn tồn tại, chưa hết hạn, chưa bị thu hồi và gắn với danh tính phù hợp. Quyền truy cập tài nguyên vẫn phải được kiểm tra riêng; có session hợp lệ không đồng nghĩa user được phép đọc mọi dữ liệu.
+The server must verify that the session still exists, has not expired, has not been revoked, and is bound to the appropriate identity. Resource access permissions must still be checked separately; holding a valid session does not mean a user is authorized to read every piece of data.
 
-### 8.4 Hết hạn và thu hồi
+### 8.4 Expiration and revocation
 
-Thường cần phân biệt:
+It is usually necessary to distinguish:
 
-- **Idle timeout:** phiên hết hạn sau một khoảng thời gian không có hoạt động hợp lệ.
-- **Absolute timeout:** phiên hết hạn sau tổng thời gian tối đa kể từ khi tạo, kể cả có hoạt động liên tục.
-- **Revocation:** server chủ động vô hiệu hóa phiên, ví dụ logout, đổi mật khẩu, phát hiện xâm nhập hoặc quản trị viên thu hồi.
+- **Idle timeout:** the session expires after a period without valid activity.
+- **Absolute timeout:** the session expires after a maximum total time since creation, even with continuous activity.
+- **Revocation:** the server actively invalidates the session, such as on logout, password change, compromise detection, or administrator revocation.
 
-Timeout phải được thực thi ở server. Cookie browser còn tồn tại không thể kéo dài một session đã hết hạn; ngược lại, xóa cookie phía client mà không thu hồi session server không đảm bảo session ID bị đánh cắp đã mất giá trị.
+Timeouts must be enforced on the server. A surviving browser cookie cannot extend an expired session; conversely, deleting a cookie client-side without revoking the server session does not guarantee a stolen session ID is invalidated.
 
-## 9. Đăng xuất đúng cách
+## 9. Proper logout
 
-Logout nên thực hiện theo thứ tự logic:
+Logout should follow a logical sequence:
 
-1. Xác minh request logout hợp lệ, có CSRF protection nếu dùng cookie tự gửi.
-2. Vô hiệu hóa session/token ở server hoặc đưa nó vào danh sách thu hồi theo kiến trúc.
-3. Trả response xóa cookie với cùng tên và phạm vi phù hợp (`Path`, `Domain`/host-only).
-4. Frontend xóa dữ liệu UI tạm và chuyển về trạng thái chưa đăng nhập.
-5. Các tab khác xử lý response `401`/`403` ở request tiếp theo và đồng bộ trạng thái giao diện nếu cần.
+1. Verify that the logout request is valid, with CSRF protection if auto-sent cookies are used.
+2. Invalidate the session/token on the server or place it on a revocation list according to the architecture.
+3. Return a cookie-deletion response with the matching name and scope (`Path`, `Domain`/host-only).
+4. The frontend clears temporary UI data and transitions to the logged-out state.
+5. Other tabs handle `401`/`403` responses on subsequent requests and synchronize UI state if needed.
 
-Ví dụ xóa cookie host-only:
+Example of deleting a host-only cookie:
 
 ```http
 Set-Cookie: __Host-session=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax
 ```
 
-Nếu cookie ban đầu có `Domain` hoặc `Path` khác, response xóa phải khớp phạm vi đó để browser loại đúng cookie. Nếu chỉ xóa một cookie ở browser mà session server vẫn hoạt động, bản sao session ID ở nơi khác có thể tiếp tục được sử dụng cho tới khi server hết hạn/thu hồi.
+If the original cookie had a different `Domain` or `Path`, the deletion response must match that scope so the browser removes the right cookie. If only one cookie is deleted in the browser while the server session remains active, a copy of the session ID elsewhere can continue to be used until the server expires or revokes it.
 
-Logout nên là thao tác thay đổi trạng thái, không dùng GET đơn thuần. Bảo vệ CSRF cho logout cũng cần được cân nhắc vì kẻ tấn công có thể khiến người dùng bị đăng xuất ngoài ý muốn.
+Logout should be a state-changing operation, not a plain GET request. CSRF protection for logout should also be considered because an attacker could force a user to log out unexpectedly.
 
-## 10. Browser session và quản lý nhiều tab
+## 10. Browser sessions and multi-tab management
 
-Nhiều tab có thể dùng chung một authentication session thông qua cookie, nhưng mỗi tab giữ state giao diện và `sessionStorage` riêng. Điều này tạo ra các trường hợp cần xử lý:
+Multiple tabs can share a single authentication session via cookies while each tab maintains separate UI state and `sessionStorage`. This creates cases that must be handled:
 
-- Người dùng logout ở tab A; tab B vẫn hiển thị dữ liệu cũ cho tới khi gọi API hoặc nhận tín hiệu đồng bộ.
-- Người dùng đổi mật khẩu hoặc bị thu hồi session; request tiếp theo từ tab đang mở cần nhận `401`/`403` và chuyển về trạng thái phù hợp.
-- Một tab hết session trong khi tab khác còn form chưa gửi; ứng dụng cần bảo toàn nội dung người dùng theo cách an toàn và không gửi lại thao tác nhạy cảm một cách mù quáng.
-- Hai tab cùng cập nhật session/token; thiết kế rotation cần tránh race condition khiến tab hợp lệ vô tình dùng ID đã bị thu hồi.
+- The user logs out in tab A; tab B still displays stale data until it calls an API or receives a sync signal.
+- The user changes their password or their session is revoked; the next request from an open tab must receive `401`/`403` and transition to the appropriate state.
+- One tab's session expires while another tab has an unsent form; the application must preserve user input safely and not blindly resend sensitive operations.
+- Two tabs update the session/token simultaneously; the rotation design must prevent race conditions where a legitimate tab accidentally uses a revoked ID.
 
-Có thể đồng bộ trạng thái UI giữa các tab bằng `BroadcastChannel`, `storage` event hoặc cơ chế server push. Nhưng thông báo từ tab khác chỉ là tín hiệu giao diện; **server vẫn là nguồn quyết định phiên có hợp lệ hay không**. Không tin một message client-side để cấp lại quyền.
+UI state can be synchronized across tabs using `BroadcastChannel`, the `storage` event, or a server push mechanism. However, notifications from another tab are strictly UI signals; **the server remains the source of truth for whether a session is valid**. Never trust a client-side message to re-grant permissions.
 
-## 11. Browser session và CORS
+## 11. Browser sessions and CORS
 
-Khi frontend và API khác origin, cookie phiên có thể cần được gửi qua Fetch với:
+When the frontend and API are on different origins, the session cookie may need to be sent via Fetch with:
 
 ```js
 const response = await fetch("https://api.example.com/session", {
@@ -244,7 +244,7 @@ const response = await fetch("https://api.example.com/session", {
 });
 ```
 
-API cần trả CORS response header phù hợp nếu JavaScript frontend phải đọc response:
+The API must return appropriate CORS response headers if frontend JavaScript needs to read the response:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.com
@@ -252,52 +252,52 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ```
 
-Đồng thời cookie phải phù hợp với domain/path, `Secure`, `SameSite` và chính sách cookie của browser. CORS không tự gửi cookie và không tự tạo session. `credentials: "include"` cũng không bỏ qua quy tắc cookie.
+At the same time, the cookie must satisfy domain/path, `Secure`, `SameSite`, and browser cookie policies. CORS does not automatically send cookies and does not create sessions. `credentials: "include"` also does not bypass cookie rules.
 
-Với credentialed response, không dùng `Access-Control-Allow-Origin: *`. Hãy allowlist origin cụ thể. Preflight thường không mang cookie session; server cần xử lý `OPTIONS` mà không yêu cầu phiên đăng nhập. Request thực tế vẫn phải được xác thực và phân quyền.
+For credentialed responses, do not use `Access-Control-Allow-Origin: *`. Allowlist specific origins. Preflights usually do not carry session cookies; the server must handle `OPTIONS` without requiring an authenticated session. The actual request must still be authenticated and authorized.
 
-**Không nhầm cross-origin với cross-site:** `https://app.example.com` gọi `https://api.example.com` là cross-origin nhưng thường same-site. SOP/CORS vẫn áp dụng vì host khác nhau; SameSite cookie có thể phân loại request là same-site. Cấu hình cookie và CORS phải được kiểm tra độc lập.
+**Do not confuse cross-origin with cross-site:** `https://app.example.com` calling `https://api.example.com` is cross-origin but typically same-site. SOP/CORS still apply because the hosts differ; `SameSite` cookies may classify the request as same-site. Cookie and CORS configurations must be verified independently.
 
-## 12. XSS, CSRF và session security
+## 12. XSS, CSRF, and session security
 
-Session là mục tiêu có giá trị cao vì nó đại diện cho danh tính người dùng. Các lỗi ở browser có thể tác động tới session theo những cách khác nhau.
+Sessions are high-value targets because they represent a user's identity. Browser vulnerabilities can impact sessions in different ways.
 
-| Mối đe dọa | Tác động tới session | Lớp phòng vệ liên quan |
+| Threat | Impact on session | Related defense layers |
 | --- | --- | --- |
-| XSS | Script cùng origin có thể dùng phiên để gọi API; nếu cookie không HttpOnly có thể đọc giá trị | Output encoding, DOM API an toàn, CSP, Trusted Types, HttpOnly |
-| CSRF | Trang ngoài khiến browser gửi request có cookie phiên | SameSite, CSRF token, kiểm tra Origin/Referer, Fetch Metadata |
-| Session fixation | Nạn nhân đăng nhập với ID mà kẻ tấn công biết | Tạo ID mới và rotate sau authentication/privilege change |
-| Session hijacking | Kẻ tấn công sử dụng session ID bị lộ | HTTPS, Secure, HttpOnly, giảm lộ credential, rotation/revocation |
-| Clickjacking | Người dùng bị lừa thao tác trong ứng dụng đã đăng nhập | CSP `frame-ancestors`, xác nhận thao tác nhạy cảm, CSRF protection |
-| Token theft từ storage | XSS đọc token trong localStorage/sessionStorage | Tránh lưu credential có thể đọc khi không cần; giảm XSS; quản lý token ngắn hạn |
+| XSS | Same-origin scripts can use the session to call APIs; if the cookie lacks `HttpOnly`, they can read its value | Output encoding, safe DOM APIs, CSP, Trusted Types, `HttpOnly` |
+| CSRF | An external site causes the browser to send a request carrying the session cookie | `SameSite`, CSRF tokens, `Origin`/`Referer` checks, Fetch Metadata |
+| Session fixation | Victim logs in with an ID known to the attacker | Generate a new ID and rotate after authentication/privilege changes |
+| Session hijacking | Attacker uses an exposed session ID | HTTPS, `Secure`, `HttpOnly`, minimizing credential exposure, rotation/revocation |
+| Clickjacking | User is tricked into acting inside a logged-in application | CSP `frame-ancestors`, sensitive action confirmation, CSRF protection |
+| Token theft from storage | XSS reads tokens from `localStorage`/`sessionStorage` | Avoid storing readable credentials unnecessarily; mitigate XSS; use short-lived tokens |
 
-### 12.1 HttpOnly giảm lộ ID nhưng không ngăn hành động
+### 12.1 HttpOnly reduces ID exposure but does not block actions
 
-Cookie `HttpOnly` không xuất hiện trong `document.cookie`, nhưng XSS vẫn có thể gọi endpoint cùng origin và browser gửi cookie. Vì vậy, không coi HttpOnly là biện pháp khắc phục XSS; nó chỉ giảm một đường đánh cắp credential.
+An `HttpOnly` cookie does not appear in `document.cookie`, yet XSS can still call same-origin endpoints and the browser will attach the cookie. Therefore, do not treat `HttpOnly` as a fix for XSS; it only mitigates one credential exfiltration path.
 
-### 12.2 SameSite không phải CSRF protection duy nhất
+### 12.2 SameSite is not the sole CSRF protection
 
-`SameSite=Lax` hoặc `Strict` có thể giảm việc gửi cookie trong ngữ cảnh cross-site. Tuy nhiên, subdomain khác origin nhưng cùng site có thể tạo request same-site. Nếu subdomain bị takeover hoặc chứa nội dung không tin cậy, cần CSRF token và kiểm tra nguồn request phù hợp.
+`SameSite=Lax` or `Strict` can reduce cookie transmission in cross-site contexts. However, a different-origin yet same-site subdomain can issue same-site requests. If a subdomain is taken over or hosts untrusted content, CSRF tokens and proper request-origin checks are required.
 
-### 12.3 Clickjacking có thể lợi dụng session đang hoạt động
+### 12.3 Clickjacking can abuse an active session
 
-Nếu ứng dụng cho phép nhúng trang nhạy cảm trong iframe, người dùng có thể bị dụ click lên giao diện đã đăng nhập. Dùng CSP `frame-ancestors` để giới hạn nơi được nhúng; có thể bổ sung `X-Frame-Options` cho tương thích cũ. Những thao tác quan trọng vẫn cần xác nhận và kiểm tra quyền ở server.
+If an application allows sensitive pages to be embedded in an iframe, a user can be tricked into clicking on an authenticated UI. Use CSP `frame-ancestors` to restrict where embedding is permitted; `X-Frame-Options` can be added for legacy compatibility. Critical operations still require confirmation and server-side authorization checks.
 
-## 13. Các security header và cookie attribute hỗ trợ session
+## 13. Security headers and cookie attributes supporting sessions
 
-| Cơ chế | Vai trò trong bảo vệ phiên | Giới hạn |
+| Mechanism | Role in session protection | Limitations |
 | --- | --- | --- |
-| `Set-Cookie: ...; HttpOnly` | Chặn script đọc cookie | Không ngăn session riding qua XSS |
-| `Secure` | Chỉ gửi cookie qua HTTPS | Không tự bật HTTPS toàn site hoặc sửa TLS sai cấu hình |
-| `SameSite` | Giảm gửi cookie trong nhiều request cross-site | Không ngăn mọi CSRF và không cô lập subdomain same-site |
-| `__Host-` prefix | Buộc cookie host-only, Secure, Path=/ trong browser hỗ trợ | Không ngăn XSS trên chính host |
-| HSTS | Yêu cầu browser dùng HTTPS theo chính sách đã lưu | Không thay `Secure` trên cookie; lần truy cập đầu cần cân nhắc preload/HTTPS |
-| CSP | Hạn chế nguồn script và hành vi tải/thực thi nội dung | Không tự sửa mọi XSS; policy lỏng có thể mất tác dụng |
-| Trusted Types | Giảm chuỗi không tin cậy đi vào một số DOM sink | Không tự sanitize dữ liệu; hỗ trợ tùy browser |
-| CSP `frame-ancestors` | Giới hạn site được nhúng ứng dụng | Không ngăn phishing ngoài iframe hoặc thao tác được người dùng tự xác nhận |
-| `Cache-Control: no-store` | Giảm lưu cache cho response nhạy cảm | Không xóa dữ liệu đã nằm trong memory/DOM hoặc ảnh chụp của người dùng |
+| `Set-Cookie: ...; HttpOnly` | Blocks scripts from reading the cookie | Does not prevent session riding via XSS |
+| `Secure` | Sends the cookie only over HTTPS | Does not enable site-wide HTTPS or fix TLS misconfigurations |
+| `SameSite` | Reduces sending cookies in many cross-site requests | Does not stop all CSRF and does not isolate same-site subdomains |
+| `__Host-` prefix | Enforces host-only, `Secure`, `Path=/` in supporting browsers | Does not prevent XSS on the host itself |
+| HSTS | Instructs the browser to use HTTPS per stored policy | Does not replace `Secure` on cookies; first visit requires considering preload/HTTPS |
+| CSP | Restricts script sources and content loading/execution behavior | Does not automatically fix all XSS; loose policies can lose effectiveness |
+| Trusted Types | Reduces untrusted strings reaching certain DOM sinks | Does not sanitize data automatically; browser support varies |
+| CSP `frame-ancestors` | Restricts sites allowed to embed the application | Does not prevent phishing outside iframes or user-confirmed actions |
+| `Cache-Control: no-store` | Reduces caching of sensitive responses | Does not clear data already in memory/DOM or user screenshots |
 
-Ví dụ response đăng nhập:
+Login response example:
 
 ```http
 HTTP/1.1 200 OK
@@ -308,56 +308,56 @@ Referrer-Policy: strict-origin-when-cross-origin
 X-Content-Type-Options: nosniff
 ```
 
-Header CSP và các header khác cần được điều chỉnh theo tài nguyên và luồng nhúng thật. Không copy chính sách mẫu vào production mà chưa kiểm tra script, style, iframe, popup đăng nhập và tài nguyên bên thứ ba.
+CSP and other headers must be tailored to real resources and embedding flows. Do not copy sample policies into production without verifying scripts, styles, iframes, login popups, and third-party resources.
 
-## 14. Những lỗi quản lý browser session thường gặp
+## 14. Common browser session management mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Mitigation |
 | --- | --- | --- |
-| Đồng nhất session cookie với login session | Nghĩ đóng browser là server tự logout | Quản lý idle/absolute timeout và revocation phía server |
-| Nghĩ đóng tab sẽ xóa cookie | Tab khác vẫn dùng chung cookie store | Hiểu cookie scope và quản lý logout tập trung |
-| Chỉ xóa cookie khi logout | Session ID đã sao chép có thể còn hiệu lực | Thu hồi session phía server rồi xóa cookie |
-| Dùng `sessionStorage` làm authentication | XSS có thể đọc; server không tự nhận dữ liệu storage | Dùng cơ chế xác thực server-side phù hợp |
-| Lưu session ID trong localStorage | Script cùng origin có thể đọc/exfiltrate | Cân nhắc HttpOnly cookie và thiết kế CSRF phù hợp |
-| Không rotate session sau login | Tăng rủi ro session fixation | Phát hành ID mới sau xác thực/nâng quyền |
-| Cho rằng HttpOnly ngăn XSS sử dụng phiên | XSS vẫn gọi API với cookie tự gửi | Phòng vệ XSS và giảm quyền/session lifetime |
-| Dựa vào SameSite để chống mọi CSRF | Subdomain cùng site vẫn có thể gửi request same-site | CSRF token và kiểm tra nguồn request |
-| Chỉ dựa vào cookie expiry | Server session có thể còn sống hoặc đã bị thu hồi trước đó | Đồng bộ timeout và trạng thái ở server |
-| Không xử lý nhiều tab sau logout | Tab khác vẫn hiển thị dữ liệu cũ | Xử lý 401/403, đồng bộ UI và kiểm tra server |
+| Equating a session cookie with a login session | Assuming closing the browser automatically logs out on the server | Enforce idle/absolute timeouts and server-side revocation |
+| Assuming closing a tab deletes cookies | Other tabs still share the cookie store | Understand cookie scope and manage centralized logout |
+| Only deleting the cookie on logout | Copied session IDs can remain valid | Revoke the server session first, then delete the cookie |
+| Using `sessionStorage` for authentication | XSS can read it; the server does not automatically receive storage data | Use an appropriate server-side authentication mechanism |
+| Storing session IDs in `localStorage` | Same-origin scripts can read/exfiltrate them | Consider `HttpOnly` cookies with proper CSRF design |
+| Not rotating the session after login | Increases session fixation risk | Issue a new ID after authentication/privilege elevation |
+| Assuming `HttpOnly` stops XSS from using the session | XSS still calls APIs with auto-sent cookies | Defend against XSS and limit privileges/session lifetime |
+| Relying on `SameSite` to stop all CSRF | Same-site subdomains can still send same-site requests | Use CSRF tokens and request-origin validation |
+| Relying solely on cookie expiry | Server sessions may still be alive or already revoked | Synchronize timeouts and state on the server |
+| Failing to handle multiple tabs after logout | Other tabs keep displaying stale data | Handle `401`/`403`, synchronize UI, and enforce server checks |
 
-## 15. Thực hành kiểm chứng trong môi trường lab
+## 15. Lab verification exercises
 
-Thực hiện trên ứng dụng local hoặc domain thử nghiệm mà bạn quản lý. Dùng tài khoản và dữ liệu giả; không đọc hoặc xuất cookie/session của người dùng thật.
+Perform these on a local application or test domain that you control. Use dummy accounts and dummy data; never read or export cookies/sessions of real users.
 
-### Bài thử A — Session cookie và persistent cookie
+### Lab A — Session cookies vs. persistent cookies
 
-Tạo hai cookie lab từ server:
+Set two lab cookies from the server:
 
 ```http
 Set-Cookie: browser_session=lab-a; Path=/; HttpOnly; Secure; SameSite=Lax
 Set-Cookie: persistent_lab=lab-b; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=3600
 ```
 
-Trong DevTools → Application/Storage → Cookies, quan sát thuộc tính Expires/Max-Age. Đóng một tab rồi mở lại cùng website; tiếp tục kiểm tra cookie. Nếu muốn thử kết thúc browser session, hãy dùng profile lab và ghi nhận hành vi restore session của browser.
+In DevTools → Application/Storage → Cookies, observe the `Expires`/`Max-Age` attributes. Close one tab and reopen the same site; continue inspecting the cookies. To test ending the browser session, use a lab profile and note the browser's session-restore behavior.
 
-**Kỳ vọng:** Đóng tab đơn lẻ không đồng nghĩa xóa session cookie. Hành vi sau khi đóng browser phụ thuộc cách browser kết thúc/khôi phục session. Persistent cookie có thời hạn được khai báo rõ.
+**Expected:** Closing a single tab does not delete the session cookie. Behavior after closing the browser depends on how the browser ends/restores sessions. The persistent cookie shows an explicit expiration time.
 
-### Bài thử B — `sessionStorage` giữa hai tab
+### Lab B — `sessionStorage` across two tabs
 
-Trong Console của tab A:
+In the Console of tab A:
 
 ```js
 sessionStorage.setItem("lab-step", "A");
 localStorage.setItem("lab-shared", "shared");
 ```
 
-Mở tab B cùng origin bằng thao tác mở tab độc lập. Đọc hai storage trong tab B, sau đó sửa từng giá trị và quay lại tab A.
+Open tab B on the same origin via an independent new-tab action. Read both storages in tab B, then modify each value and switch back to tab A.
 
-**Kỳ vọng:** `sessionStorage` của hai top-level browsing context độc lập; `localStorage` cùng origin được chia sẻ trong storage partition tương ứng. Nếu tab B được mở bằng `window.open` có opener, kiểm tra hành vi khởi tạo/copy sessionStorage riêng theo browser; sau đó các vùng lưu trữ không đồng bộ thay đổi với nhau.
+**Expected:** `sessionStorage` across the two top-level browsing contexts is independent; same-origin `localStorage` is shared within the corresponding storage partition. If tab B is opened via `window.open` with an opener, observe the browser-specific initial `sessionStorage` copy behavior; afterward, changes do not sync between the two storage areas.
 
-### Bài thử C — HttpOnly cookie vẫn được gửi
+### Lab C — `HttpOnly` cookies are still sent
 
-Đăng nhập tài khoản lab và để server cấp cookie HttpOnly. Chạy:
+Log in with a lab account and have the server issue an `HttpOnly` cookie. Run:
 
 ```js
 console.log(document.cookie);
@@ -365,71 +365,71 @@ const response = await fetch("/api/session-info");
 console.log(response.status, await response.json());
 ```
 
-Quan sát Network và log server. Không ghi giá trị cookie thô vào log.
+Inspect Network and server logs. Do not log raw cookie values.
 
-**Kỳ vọng:** Cookie không xuất hiện trong `document.cookie`, nhưng browser gửi nó tới endpoint phù hợp và server nhận diện session.
+**Expected:** The cookie does not appear in `document.cookie`, yet the browser sends it to matching endpoints and the server identifies the session.
 
-### Bài thử D — Logout và thu hồi session
+### Lab D — Logout and session revocation
 
-1. Đăng nhập trên hai tab cùng profile.
-2. Logout ở tab A qua endpoint được bảo vệ CSRF.
-3. Gọi endpoint yêu cầu đăng nhập ở tab B.
-4. Kiểm tra cookie đã được xóa đúng scope và server session đã bị thu hồi.
+1. Log in on two tabs within the same profile.
+2. Log out in tab A via a CSRF-protected endpoint.
+3. Call an authenticated endpoint in tab B.
+4. Verify that the cookie was deleted with the right scope and the server session was revoked.
 
-**Kỳ vọng:** Request tiếp theo từ tab B không còn được chấp nhận với session đã thu hồi, dù tab B vẫn còn dữ liệu giao diện cũ. Ứng dụng cần xử lý `401` và chuyển UI về trạng thái chưa đăng nhập.
+**Expected:** Subsequent requests from tab B are no longer accepted with the revoked session, even if tab B still shows stale UI data. The application should handle `401` and switch the UI to the logged-out state.
 
-### Bài thử E — Timeout phía server
+### Lab E — Server-side timeouts
 
-Trong môi trường lab, đặt idle timeout ngắn và absolute timeout dài hơn. Đăng nhập, gửi request để làm mới hoạt động hợp lệ, rồi để phiên không hoạt động. Sau đó thử gọi API trước và sau thời điểm hết hạn.
+In the lab environment, configure a short idle timeout and a longer absolute timeout. Log in, send a request to refresh valid activity, then leave the session idle. Afterward, test calling the API before and after the expiration boundary.
 
-**Kỳ vọng:** Server từ chối phiên sau idle timeout dù cookie còn trong browser. Kiểm tra riêng absolute timeout để xác nhận hoạt động liên tục không kéo dài phiên vượt giới hạn tối đa.
+**Expected:** The server rejects the session after the idle timeout even though the cookie remains in the browser. Separately test the absolute timeout to confirm that continuous activity does not extend the session beyond the maximum limit.
 
-## 16. Quy trình kiểm tra session bằng DevTools
+## 16. DevTools session inspection workflow
 
-Khi debug phiên đăng nhập, nên kiểm tra theo trình tự:
+When debugging a login session, check in this order:
 
-1. **Network → response đăng nhập:** xác nhận `Set-Cookie` có đúng tên, `HttpOnly`, `Secure`, `SameSite`, `Path`, `Domain`/host-only và thời hạn.
-2. **Application/Storage → Cookies:** kiểm tra cookie được browser lưu hay bị từ chối; xem cảnh báo về SameSite, Secure hoặc third-party cookie.
-3. **Network → request tiếp theo:** xác minh cookie có được gửi tới đúng host/path và request có đúng credentials mode.
-4. **Server log/session store:** xác minh session record còn hoạt động, chưa bị thu hồi và gắn đúng user; tránh log session ID thô.
-5. **Response status:** phân biệt `401` (chưa xác thực/phiên không hợp lệ) và `403` (đã xác thực nhưng không được phép theo policy), tùy quy ước API.
-6. **Nhiều tab:** thử logout, hết hạn hoặc đổi quyền ở một tab rồi gọi API từ tab khác.
-7. **CORS:** nếu frontend/API khác origin, kiểm tra `credentials`, cookie policy và CORS response header riêng biệt.
+1. **Network → login response:** confirm `Set-Cookie` has the right name, `HttpOnly`, `Secure`, `SameSite`, `Path`, `Domain`/host-only setting, and lifetime.
+2. **Application/Storage → Cookies:** check whether the browser stored or rejected the cookie; inspect warnings about `SameSite`, `Secure`, or third-party cookies.
+3. **Network → subsequent requests:** verify the cookie is sent to the right host/path and the request uses the expected credentials mode.
+4. **Server logs/session store:** verify the session record is active, unrevoked, and linked to the right user; avoid logging raw session IDs.
+5. **Response status:** distinguish `401` (unauthenticated/invalid session) from `403` (authenticated but disallowed by policy), per API conventions.
+6. **Multiple tabs:** test logout, expiration, or privilege changes in one tab, then call the API from another tab.
+7. **CORS:** if the frontend and API are cross-origin, check `credentials`, cookie policies, and CORS response headers separately.
 
-Không chia sẻ ảnh chụp DevTools chứa cookie, Authorization header hoặc dữ liệu cá nhân. Khi cần báo lỗi, che các giá trị credential trước khi gửi log.
+Do not share DevTools screenshots containing cookies, `Authorization` headers, or personal data. When reporting bugs, redact credential values before sending logs.
 
-## 17. Checklist thiết kế browser session
+## 17. Browser session design checklist
 
-- [ ] Phân biệt rõ browser session, session cookie, authentication session và `sessionStorage` trong tài liệu/thiết kế.
-- [ ] Session ID đủ ngẫu nhiên, opaque, không chứa thông tin cá nhân hoặc quyền có thể đoán.
-- [ ] Cookie xác thực dùng `HttpOnly`, `Secure`, `SameSite` phù hợp.
-- [ ] Giới hạn cookie theo host/path; cân nhắc host-only và `__Host-`.
-- [ ] Không lưu credential nhạy cảm vào `localStorage`/`sessionStorage` nếu không có lý do và phân tích rủi ro.
-- [ ] Rotate session ID sau login, nâng quyền và sự kiện xác thực quan trọng.
-- [ ] Server thực thi idle timeout, absolute timeout và revocation.
-- [ ] Logout vô hiệu hóa server session và xóa cookie đúng scope.
-- [ ] Endpoint thay đổi trạng thái có CSRF protection; không dựa riêng vào HttpOnly/SameSite.
-- [ ] Phòng vệ XSS bằng encoding, DOM API an toàn, CSP và Trusted Types khi phù hợp.
-- [ ] API kiểm tra authorization trên từng tài nguyên và hành động.
-- [ ] Response chứa dữ liệu nhạy cảm có cache policy phù hợp.
-- [ ] Xử lý nhiều tab và response 401/403 sau logout/timeout.
-- [ ] Kiểm thử browser thực tế, bao gồm profile riêng tư và chính sách cookie bên thứ ba nếu ứng dụng phụ thuộc chúng.
+- [ ] Clearly distinguish browser session, session cookie, authentication session, and `sessionStorage` in documentation/design.
+- [ ] Session ID is sufficiently random, opaque, and contains no personal information or guessable privileges.
+- [ ] Authentication cookies use appropriate `HttpOnly`, `Secure`, and `SameSite` attributes.
+- [ ] Scope cookies by host/path; consider host-only and `__Host-`.
+- [ ] Do not store sensitive credentials in `localStorage`/`sessionStorage` without justification and risk analysis.
+- [ ] Rotate the session ID after login, privilege elevation, and critical authentication events.
+- [ ] Enforce idle timeout, absolute timeout, and revocation on the server.
+- [ ] Logout invalidates the server session and deletes the cookie with matching scope.
+- [ ] State-changing endpoints have CSRF protection; do not rely solely on `HttpOnly`/`SameSite`.
+- [ ] Defend against XSS using encoding, safe DOM APIs, CSP, and Trusted Types where appropriate.
+- [ ] APIs verify authorization per resource and action.
+- [ ] Responses containing sensitive data use appropriate cache policies.
+- [ ] Handle multiple tabs and `401`/`403` responses after logout/timeout.
+- [ ] Test across real browsers, including private profiles and third-party cookie policies if the application depends on them.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-check questions
 
-1. Browser session, session cookie và authentication session khác nhau thế nào?
-2. Vì sao đóng một tab không đồng nghĩa người dùng đã logout?
-3. Nếu cookie hết hạn ở browser nhưng session record còn ở server, điều gì xảy ra? Ngược lại thì sao?
-4. `sessionStorage` được phân vùng theo những yếu tố nào? Vì sao nó không phù hợp để làm session xác thực server-side?
-5. Cookie HttpOnly không đọc được bằng JavaScript nhưng vẫn được gửi tới API như thế nào?
-6. Vì sao cần rotate session ID sau đăng nhập để giảm session fixation?
-7. Logout đúng cách cần làm gì ở server và browser?
-8. CORS, SameSite, HttpOnly và Secure bảo vệ những ranh giới khác nhau nào?
-9. XSS vẫn có thể làm gì khi session cookie đã có HttpOnly?
-10. Làm thế nào để một tab khác nhận biết session đã bị thu hồi mà không tự cấp quyền dựa trên thông điệp client-side?
+1. How do a browser session, a session cookie, and an authentication session differ?
+2. Why does closing a tab not mean the user has logged out?
+3. What happens if a cookie expires in the browser while the session record remains on the server? What about the reverse?
+4. Along what dimensions is `sessionStorage` partitioned? Why is it unsuitable for server-side authentication sessions?
+5. How can an `HttpOnly` cookie still be sent to APIs even though JavaScript cannot read it?
+6. Why must the session ID be rotated after login to mitigate session fixation?
+7. What must proper logout do on both the server and the browser?
+8. What different boundaries do CORS, `SameSite`, `HttpOnly`, and `Secure` protect?
+9. What can XSS still do even when a session cookie has `HttpOnly`?
+10. How can another tab detect that a session has been revoked without granting permissions based on client-side messages?
 
-## 19. Ghi nhớ
+## 19. Takeaways
 
-**Browser session, session cookie và authentication session là ba khái niệm khác nhau.** Browser quản lý cookie và storage theo những ranh giới riêng; server quản lý danh tính, thời hạn và quyền của phiên đăng nhập. Session cookie không có `Expires`/`Max-Age` thường gắn với phiên duyệt, nhưng hành vi khôi phục browser có thể ảnh hưởng việc lưu lại cookie. Nó không thay thế idle timeout, absolute timeout hoặc thu hồi session ở server.
+**Browser session, session cookie, and authentication session are three distinct concepts.** The browser manages cookies and storage within their own boundaries; the server manages the identity, lifetime, and permissions of a login session. A session cookie without `Expires`/`Max-Age` is typically bound to the browsing session, though browser restore behavior can affect cookie persistence. It does not replace idle timeouts, absolute timeouts, or server-side session revocation.
 
-Với ứng dụng web, hãy dùng cookie xác thực có `HttpOnly`, `Secure`, `SameSite` phù hợp; giới hạn phạm vi cookie; rotate và thu hồi session đúng lúc; bảo vệ CSRF; phòng vệ XSS; và xác minh quyền trên mỗi request. **Browser lưu và gửi credential; server quyết định phiên còn hợp lệ và người dùng được phép làm gì.**
+For web applications, use authentication cookies with appropriate `HttpOnly`, `Secure`, and `SameSite` attributes; restrict cookie scope; rotate and revoke sessions at the right times; protect against CSRF; defend against XSS; and verify authorization on every request. **The browser stores and sends credentials; the server decides whether a session remains valid and what the user is allowed to do.**

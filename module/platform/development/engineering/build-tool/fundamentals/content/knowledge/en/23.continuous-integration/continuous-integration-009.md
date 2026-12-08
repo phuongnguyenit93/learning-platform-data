@@ -1,19 +1,19 @@
-# Build một lần và chuyển đúng artifact qua các môi trường
+# Build Once and Promote the Exact Artifact Across Environments
 
-Trong một quy trình CI/CD, cùng một phiên bản ứng dụng thường đi qua nhiều môi trường: kiểm thử tích hợp, staging, pre-production rồi production. Một nguyên tắc quan trọng là **build artifact một lần, sau đó chuyển chính artifact đó qua các môi trường**. Mỗi môi trường cung cấp cấu hình và secret riêng khi chạy ứng dụng; pipeline không biên dịch hoặc đóng gói lại source chỉ để tạo một file khác cho môi trường tiếp theo.
+In a CI/CD workflow, the same application version typically moves through multiple environments: integration testing, staging, pre-production, and production. A fundamental principle is to **build the artifact once, then promote that exact artifact across environments**. Each environment supplies its own runtime configuration and secrets; the pipeline does not recompile or repackage the source solely to produce a different file for the next environment.
 
-Ví dụ, commit `a1b2c3d` tạo ra `order-service-2.4.0.jar`. Pipeline kiểm thử chính file JAR này ở staging, rồi đưa cùng file đó lên production. Nếu production build lại từ cùng commit, artifact mới vẫn có thể khác vì JDK, dependency metadata, timestamp, build plugin, biến môi trường hoặc trạng thái repository đã thay đổi.
+For example, commit `a1b2c3d` produces `order-service-2.4.0.jar`. The pipeline tests this exact JAR in staging, then promotes that same file to production. If production rebuilt from the same commit, the new artifact could still differ because the JDK, dependency metadata, timestamps, build plugins, environment variables, or repository state changed.
 
-Mục tiêu của quy trình build once, promote many là giữ mối liên hệ rõ ràng giữa source revision, artifact đã kiểm thử và artifact đang chạy. Điều này giúp giảm khác biệt giữa các môi trường, hỗ trợ rollback và cung cấp bằng chứng để điều tra khi có sự cố.
+The goal of the build-once, promote-many workflow is to preserve an explicit link between the source revision, tested artifact, and running artifact. This reduces discrepancies across environments, enables rollbacks, and provides evidence for investigating incidents.
 
-## 1. Build một lần, promote nhiều lần nghĩa là gì?
+## 1. What Does Build Once, Promote Many Mean?
 
-Quy trình này tách hai hoạt động:
+This workflow separates two activities:
 
-- **Build:** biến source code và các đầu vào đã kiểm soát thành artifact có version/định danh cụ thể.
-- **Promote:** đưa artifact đã tạo và đã xác minh sang giai đoạn hoặc môi trường tiếp theo mà không thay đổi nội dung artifact.
+- **Build:** turns source code and controlled inputs into an artifact with a concrete version/identity.
+- **Promote:** moves the already-built, verified artifact to the next stage or environment without altering artifact contents.
 
-Luồng khái quát:
+Conceptual flow:
 
 ```text
 Source revision
@@ -40,11 +40,11 @@ Promote to production
 Run with production configuration
 ```
 
-Artifact có thể là JAR, WAR, ZIP distribution, native executable hoặc container image. Điều quan trọng là định danh và nội dung của sản phẩm được giữ nguyên trong suốt quá trình promotion.
+The artifact can be a JAR, WAR, ZIP distribution, native executable, or container image. What matters is keeping the product's identity and contents unchanged throughout promotion.
 
-### 1.1. Không build lại cho từng môi trường
+### 1.1. Never Rebuild per Environment
 
-Một cách làm dễ gặp nhưng rủi ro là chạy:
+A common yet risky approach is running:
 
 ```text
 Build for test       -> order-service-test.jar
@@ -52,9 +52,9 @@ Build for staging    -> order-service-staging.jar
 Build for production -> order-service-prod.jar
 ```
 
-Ba file có thể được tạo từ cùng source revision nhưng không nhất thiết giống nhau. Chúng có thể khác dependency, build flag, generated resource, timestamp hoặc giá trị cấu hình được nhúng lúc build.
+Three files built from the same source revision are not guaranteed to be identical. They can differ in dependencies, build flags, generated resources, timestamps, or configuration values embedded at build time.
 
-Với build once, pipeline tạo một artifact:
+With build-once, the pipeline produces one artifact:
 
 ```text
 Build once -> order-service-2.4.0.jar
@@ -66,69 +66,69 @@ Build once -> order-service-2.4.0.jar
                  +--> promote to production
 ```
 
-Mỗi môi trường có thể dùng endpoint, credential, feature flag và giới hạn tài nguyên khác nhau. Những giá trị đó được cung cấp khi triển khai hoặc khi ứng dụng chạy, không cần tạo một JAR riêng cho từng môi trường.
+Each environment can use different endpoints, credentials, feature flags, and resource limits. Those values are supplied at deployment or runtime, without producing a separate JAR per environment.
 
-## 2. Vì sao cùng source build lại nhiều lần vẫn có thể tạo artifact khác?
+## 2. Why Can Rebuilding the Same Source Produce Different Artifacts?
 
-Cùng một commit không đảm bảo mọi lần build tạo cùng byte. Các yếu tố có thể làm artifact thay đổi:
+The same commit does not guarantee identical bytes across builds. Factors that can alter an artifact include:
 
-- JDK, compiler, Gradle/Maven hoặc plugin version khác nhau.
-- Dependency động, SNAPSHOT hoặc metadata repository thay đổi.
-- Generated resource chứa build time, hostname, username hoặc đường dẫn workspace.
-- Timestamp và thứ tự file trong archive khác nhau.
-- Biến môi trường/profile làm thay đổi nội dung được đóng gói.
-- Một task đọc trạng thái bên ngoài mà không khai báo input.
-- Build script hoặc dependency được tải từ nguồn không cố định.
+- Different JDK, compiler, Gradle/Maven, or plugin versions.
+- Dynamic dependencies, SNAPSHOTs, or changing repository metadata.
+- Generated resources embedding build timestamps, hostnames, usernames, or workspace paths.
+- Different timestamps and file ordering inside archives.
+- Environment variables/profiles changing packaged contents.
+- Tasks reading external state without declaring inputs.
+- Build scripts or dependencies downloaded from unpinned sources.
 
-Ngay cả khi dự án có reproducible build và hai lần build tạo byte giống nhau, build lại ở mỗi môi trường vẫn tăng chi phí và tạo thêm cơ hội sai lệch. Build once giúp dùng một kết quả đã được tạo và kiểm tra làm đơn vị promotion.
+Even when a project achieves reproducible builds and two builds yield identical bytes, rebuilding per environment still increases cost and introduces more opportunities for drift. Build-once uses a single produced and verified result as the unit of promotion.
 
-Reproducible build và build once là hai khái niệm bổ sung:
+Reproducible builds and build-once are complementary concepts:
 
-| Khái niệm | Câu hỏi chính |
+| Concept | Primary Question |
 |---|---|
-| Reproducible build | Cùng đầu vào có thể tạo lại artifact giống nhau không? |
-| Build once, promote many | Các môi trường có đang chạy đúng artifact đã được build và kiểm tra không? |
+| Reproducible build | Can identical inputs regenerate an identical artifact? |
+| Build once, promote many | Are environments running the exact artifact that was built and verified? |
 
-Một tổ chức có thể cần cả hai: tạo artifact có thể tái lập, sau đó lưu và promote đúng artifact đó.
+An organization may need both: producing reproducible artifacts, then storing and promoting those exact artifacts.
 
-## 3. Artifact là đơn vị được chuyển qua pipeline
+## 3. Artifacts Are the Unit Promoted Across the Pipeline
 
-Artifact là sản phẩm đầu ra được đóng gói và lưu trữ để các bước sau sử dụng. Với Java, thường gặp:
+An artifact is a packaged output stored for subsequent steps to consume. In Java, common types include:
 
-| Artifact | Ví dụ | Cách triển khai thường gặp |
+| Artifact | Example | Typical Deployment Method |
 |---|---|---|
-| Library JAR | `order-domain-2.4.0.jar` | Publish vào Maven repository để ứng dụng khác dùng |
-| Executable JAR | `order-service-2.4.0.jar` | Chạy bằng `java -jar` hoặc script |
-| WAR | `order-service-2.4.0.war` | Deploy lên servlet container/application server |
-| Distribution ZIP | `order-service-2.4.0.zip` | Giải nén và chạy script trong `bin/` |
-| Container image | `registry.example.com/order-service:2.4.0` | Deploy image theo digest hoặc immutable reference |
+| Library JAR | `order-domain-2.4.0.jar` | Publish to a Maven repository for other applications |
+| Executable JAR | `order-service-2.4.0.jar` | Run via `java -jar` or wrapper script |
+| WAR | `order-service-2.4.0.war` | Deploy to a servlet container/application server |
+| Distribution ZIP | `order-service-2.4.0.zip` | Extract and run scripts in `bin/` |
+| Container image | `registry.example.com/order-service:2.4.0` | Deploy image by digest or immutable reference |
 
-Artifact nên có định danh duy nhất, gắn với version và source revision. Không nên ghi đè một release đã phát hành bằng nội dung khác nhưng giữ nguyên tọa độ/version.
+Artifacts should have unique identities tied to versions and source revisions. Never overwrite an already-released version with different contents while keeping the same coordinates/version.
 
-## 4. Phân biệt artifact, cấu hình môi trường và secret
+## 4. Separating Artifacts, Environment Config, and Secrets
 
-Để dùng cùng artifact ở nhiều môi trường, cần tách phần bất biến khỏi phần thay đổi theo môi trường.
+To run the same artifact across multiple environments, separate immutable components from environment-varying ones.
 
-**Artifact** chứa code đã compile, resource mặc định không nhạy cảm và metadata phát hành.
+**Artifacts** hold compiled code, non-sensitive default resources, and release metadata.
 
-**Environment configuration** chứa giá trị vận hành theo môi trường, ví dụ database URL, endpoint dịch vụ, feature flag, port và mức log.
+**Environment configuration** holds operational values per environment, such as database URLs, service endpoints, feature flags, ports, and log levels.
 
-**Secret** chứa password, API token, private key hoặc credential. Secret được cấp qua secret manager, biến môi trường bảo vệ hoặc cơ chế mount an toàn khi deploy.
+**Secrets** hold passwords, API tokens, private keys, or credentials. Secrets are supplied via secret managers, protected environment variables, or secure mounts at deploy time.
 
-| Loại dữ liệu | Ví dụ | Nơi cung cấp phù hợp |
+| Data Type | Examples | Suitable Source |
 |---|---|---|
-| Code và thư viện | `OrderService.class`, dependency JAR | Artifact |
-| Default không nhạy cảm | Tên ứng dụng, giá trị timeout mặc định | Artifact hoặc config mặc định |
+| Code and libraries | `OrderService.class`, dependency JARs | Artifact |
+| Non-sensitive defaults | Application name, default timeouts | Artifact or default config |
 | Database endpoint | `jdbc:postgresql://staging-db/...` | Runtime configuration |
-| Feature flag | Bật/tắt tính năng theo môi trường | Runtime config/feature management |
-| Database password | Mật khẩu kết nối | Secret manager/secret injection |
-| Signing key | Private key ký artifact | Hệ thống ký/secret manager, không đóng gói vào JAR |
+| Feature flags | Toggling features per environment | Runtime config/feature management |
+| Database password | Connection password | Secret manager/secret injection |
+| Signing key | Private artifact signing key | Signing system/secret manager, never packaged into JARs |
 
-Nếu URL database hoặc credential được nhúng vào JAR lúc build, mỗi môi trường cần một artifact khác nhau và secret có nguy cơ bị phát hành cùng file. Hãy để ứng dụng đọc cấu hình khi chạy.
+If database URLs or credentials are baked into JARs at build time, every environment needs a distinct artifact and secrets risk being distributed inside the file. Make the application read configuration at runtime.
 
-### 4.1. Đọc cấu hình qua environment variable
+### 4.1. Reading Configuration via Environment Variables
 
-Ví dụ Java đơn giản:
+Simple Java example:
 
 ```java
 public final class DatabaseSettings {
@@ -142,60 +142,60 @@ public final class DatabaseSettings {
 }
 ```
 
-Khi chạy cùng JAR ở staging:
+Running the same JAR in staging:
 
 ```bash
 DATABASE_URL='jdbc:postgresql://staging-db:5432/orders' \
   java -jar order-service-2.4.0.jar
 ```
 
-Ở production, cùng JAR được chạy với giá trị do hệ thống triển khai cấp:
+In production, the same JAR runs with values supplied by the deployment system:
 
 ```bash
 DATABASE_URL='jdbc:postgresql://production-db:5432/orders' \
   java -jar order-service-2.4.0.jar
 ```
 
-Ví dụ trên minh họa biến môi trường; không nên đặt password thật trực tiếp trong command line vì command/process metadata có thể bị quan sát. Secret nên được cấp bằng cơ chế an toàn của nền tảng.
+The example above illustrates environment variables; never put real passwords directly on the command line because command/process metadata can be observed. Secrets must be supplied through the platform's secure injection mechanism.
 
-### 4.2. Dùng file cấu hình ngoài artifact
+### 4.2. Using External Configuration Files
 
-Ứng dụng cũng có thể nhận đường dẫn cấu hình lúc khởi động:
+Applications can also accept configuration paths at startup:
 
 ```bash
 java -jar order-service-2.4.0.jar \
   --spring.config.additional-location=file:/etc/order-service/application.yml
 ```
 
-Đây là ví dụ cho ứng dụng Spring Boot. File cấu hình được mount hoặc cung cấp bởi môi trường triển khai. Cùng artifact có thể dùng các file cấu hình khác nhau ở staging và production.
+This is an example for a Spring Boot application. The config file is mounted or provisioned by the deployment environment. The same artifact can use different configuration files in staging and production.
 
-Không nên sửa trực tiếp nội dung JAR sau khi build để thay config. Nếu cần config ngoài, hãy xác định rõ đường dẫn và precedence của nó trong ứng dụng.
+Never mutate JAR contents after building to swap configurations. When external config is needed, explicitly define its path and precedence inside the application.
 
-## 5. Tạo artifact một lần trong Gradle
+## 5. Building an Artifact Once in Gradle
 
-Với Gradle Java plugin, task `build` thường tạo JAR và chạy các verification task được nối vào lifecycle. CI có thể tạo artifact sau khi kiểm tra:
+With the Gradle Java plugin, the `build` task generally produces the JAR and executes verification tasks wired into the lifecycle. CI can generate the artifact after checks:
 
 ```bash
 ./gradlew clean check build
 ```
 
-Trong Java plugin, `build` phụ thuộc vào các task verification và assembly tương ứng. Nếu dự án đã cấu hình `check` để bao gồm unit test, integration test, static analysis và kiểm tra artifact, có thể dùng một entry point chuẩn như:
+In the Java plugin, `build` depends on the corresponding verification and assembly tasks. If the project already configures `check` to encompass unit tests, integration tests, static analysis, and artifact validation, a single standard entry point can be used:
 
 ```bash
 ./gradlew clean build
 ```
 
-Artifact thường nằm trong:
+Artifacts typically reside in:
 
 ```text
 build/libs/
 ```
 
-Tên file phụ thuộc project name, version, classifier và archive configuration. Nên lấy đường dẫn từ task output provider thay vì giả định tên file.
+Filenames depend on project name, version, classifier, and archive settings. Obtain paths from task output providers rather than hardcoding assumed filenames.
 
-### 5.1. Dùng Gradle Application plugin
+### 5.1. Using the Gradle Application Plugin
 
-Nếu tạo ứng dụng có distribution, có thể dùng:
+For applications with distributions, you can use:
 
 ```groovy
 plugins {
@@ -210,55 +210,55 @@ application {
 }
 ```
 
-Tạo distribution:
+Building the distribution:
 
 ```bash
 ./gradlew clean check installDist
 ```
 
-Distribution được tạo dưới `build/install/` với cấu trúc thường gồm `bin/` và `lib/`. CI có thể lưu nguyên archive distribution làm artifact promotion. Không tạo lại distribution riêng ở mỗi môi trường.
+The distribution is generated under `build/install/` with a layout typically containing `bin/` and `lib/`. CI can archive the distribution package as the promoted artifact. Do not rebuild separate distributions per environment.
 
-### 5.2. Đóng gói cấu hình mặc định và cấu hình runtime
+### 5.2. Packaging Default Config vs. Runtime Config
 
-Resource mặc định không nhạy cảm có thể nằm trong `src/main/resources`. Giá trị riêng môi trường như database URL nên được override từ environment variable hoặc file ngoài.
+Non-sensitive default resources can live in `src/main/resources`. Environment-specific values such as database URLs should be overridden via environment variables or external files.
 
-Không dùng build profile để tạo JAR khác nhau chỉ nhằm thay endpoint production/staging nếu cùng một artifact có thể nhận các giá trị này khi chạy.
+Do not use build profiles to create different JARs merely to swap production/staging endpoints when the same artifact can read those values at runtime.
 
-## 6. Tạo artifact một lần trong Maven
+## 6. Building an Artifact Once in Maven
 
-Với Maven, `package` tạo artifact trong `target/`, còn `verify` chạy các kiểm tra được cấu hình ở các phase trước đó và tại phase verify.
+With Maven, `package` creates the artifact in `target/`, while `verify` runs checks configured in earlier phases and at the `verify` phase.
 
-Ví dụ:
+Example:
 
 ```bash
 mvn clean verify
 ```
 
-Artifact JAR thường nằm trong:
+The JAR artifact usually resides at:
 
 ```text
 target/<artifactId>-<version>.jar
 ```
 
-Nếu dùng Maven Failsafe cho integration test, chạy `verify` để thực hiện cả phase integration-test và xác nhận kết quả test theo cấu hình plugin.
+If using Maven Failsafe for integration tests, run `verify` to execute the `integration-test` phase and validate test results per plugin configuration.
 
-### 6.1. Publish artifact vào repository
+### 6.1. Publishing Artifacts to a Repository
 
-Maven có lifecycle phase `deploy` để publish artifact và metadata lên remote repository đã cấu hình. Thực tế nên tách build/verification khỏi quyền publish, hoặc chỉ chạy deploy sau khi verification thành công.
+Maven provides the `deploy` lifecycle phase to publish artifacts and metadata to a configured remote repository. In practice, separate build/verification from publish permissions, or run `deploy` only after verification passes.
 
-Ví dụ lệnh publish:
+Example publish command:
 
 ```bash
 mvn deploy
 ```
 
-Trong pipeline, có thể build và verify một lần, sau đó publish chính output đó. Nếu CI chạy lại Maven trong một job khác để publish, cần bảo đảm job dùng đúng artifact đã lưu từ job build, không âm thầm compile/package lại source.
+In pipelines, build and verify once, then publish that exact output. If CI runs Maven again in a separate job to publish, ensure the job consumes the exact artifact saved from the build job rather than silently recompiling/repackaging source.
 
-Với Maven multi-module, `install` đưa artifact vào local repository của runner; `deploy` đưa artifact lên remote repository. Chúng có vai trò khác nhau. Local repository không phải nơi promotion chung giữa các môi trường.
+In multi-module Maven builds, `install` places artifacts in the runner's local repository; `deploy` pushes artifacts to a remote repository. They serve different roles. Local repositories are not shared promotion channels across environments.
 
-### 6.2. Gradle publish
+### 6.2. Gradle Publishing
 
-Với `maven-publish`, có thể publish component đã tạo:
+With `maven-publish`, built components can be published:
 
 ```groovy
 plugins {
@@ -289,48 +289,48 @@ publishing {
 }
 ```
 
-Sau khi cấu hình, task publish tương ứng có thể đưa artifact và metadata lên repository. URL và credential ở ví dụ là placeholder; secret phải được cấp an toàn trong CI.
+Once configured, the corresponding publish task pushes artifacts and metadata to the repository. URLs and credentials in this example are placeholders; secrets must be supplied safely in CI.
 
-Trong mô hình build once, bước publish/promote cần sử dụng đúng output đã qua verification. Không nên thay version hoặc dependency sau khi staging đã kiểm thử artifact.
+In the build-once model, the publish/promote step must consume the exact output that passed verification. Never alter versions or dependencies after staging has already tested the artifact.
 
-## 7. Lưu artifact vào nơi có thể truy xuất lại
+## 7. Storing Artifacts Where They Can Be Reliably Retrieved
 
-Artifact không nên chỉ nằm trong workspace tạm của CI. Sau khi build và kiểm tra, pipeline cần lưu sản phẩm ở một nơi có retention và quyền truy cập rõ ràng.
+Artifacts should not stay solely inside ephemeral CI workspaces. After building and verifying, the pipeline must store products somewhere with explicit retention and access controls.
 
-Các lựa chọn thường gặp:
+Common options:
 
-- Maven repository manager như Nexus hoặc Artifactory.
-- Package registry của nền tảng source hosting.
-- CI artifact storage có retention phù hợp.
-- Container registry cho OCI image.
-- Object storage có versioning và access control.
+- Maven repository managers such as Nexus or Artifactory.
+- Package registries on source hosting platforms.
+- CI artifact storage with appropriate retention.
+- Container registries for OCI images.
+- Object storage with versioning and access controls.
 
-Nơi lưu cần hỗ trợ:
+Storage must support:
 
-- Định danh artifact rõ ràng.
-- Download đúng version hoặc digest.
-- Kiểm soát quyền publish và read.
-- Retention/retention policy phù hợp.
-- Checksum hoặc chữ ký.
-- Audit log về ai publish và ai tải artifact.
+- Clear artifact identification.
+- Downloading exact versions or digests.
+- Publish and read access controls.
+- Appropriate retention policies.
+- Checksums or signatures.
+- Audit logs showing who published and who downloaded artifacts.
 
-### 7.1. CI artifact storage và artifact repository khác nhau
+### 7.1. CI Artifact Storage vs. Artifact Repositories
 
-CI artifact storage thường lưu file đính kèm của một lần chạy pipeline, chẳng hạn test report, log và JAR. Artifact repository chuyên quản lý package theo tọa độ/version, metadata và dependency resolution.
+CI artifact storage usually holds files attached to a single pipeline run, such as test reports, logs, and JARs. Artifact repositories specialize in managing packages by coordinates/version, metadata, and dependency resolution.
 
-| Đặc điểm | CI artifact storage | Artifact repository |
+| Aspect | CI Artifact Storage | Artifact Repository |
 |---|---|---|
-| Định danh | Run/job/build ID | Group/artifact/version/classifier hoặc image digest |
-| Mục tiêu | Chia sẻ output giữa các job và lưu bằng chứng pipeline | Phân phối package lâu dài cho consumer/deployment |
-| Dependency resolution | Thường không phải chức năng chính | Có metadata và protocol cho package manager |
-| Retention | Thường theo thời hạn CI | Theo chính sách release/package |
-| Promotion | Có thể tải artifact từ run cụ thể | Có thể promote/copy package giữa repository/stage |
+| Identification | Run/job/build ID | Group/artifact/version/classifier or image digest |
+| Goal | Sharing outputs across jobs and keeping pipeline evidence | Long-term package distribution for consumers/deployments |
+| Dependency resolution | Usually not a primary feature | Provides metadata and protocols for package managers |
+| Retention | Typically bound to CI limits | Follows release/package policy |
+| Promotion | Download artifact from a specific run | Promote/copy packages across repositories/stages |
 
-Một pipeline có thể dùng CI artifact storage để chuyển output giữa job, rồi publish vào repository chính thức sau khi verification đạt.
+A pipeline can use CI artifact storage to transfer outputs between jobs, then publish to an official repository once verification succeeds.
 
-## 8. Định danh artifact bằng version và checksum
+## 8. Identifying Artifacts by Version and Checksum
 
-Một artifact cần có định danh ổn định. Với Maven coordinates:
+An artifact needs a stable identity. With Maven coordinates:
 
 ```text
 groupId:    com.example
@@ -340,17 +340,17 @@ classifier: (none)
 extension:  jar
 ```
 
-Artifact path trong Maven repository thường phản ánh groupId, artifactId và version. Ví dụ:
+Artifact paths in Maven repositories typically reflect `groupId`, `artifactId`, and `version`. Example:
 
 ```text
 com/example/order-service/2.4.0/order-service-2.4.0.jar
 ```
 
-Không nên ghi đè nội dung của `2.4.0` sau khi release. Nếu cần sửa code, phát hành version mới như `2.4.1` hoặc version theo chính sách của tổ chức.
+Never overwrite the contents of `2.4.0` after release. If code fixes are needed, release a new version such as `2.4.1` or follow your organization's versioning policy.
 
-### 8.1. Checksum xác nhận nội dung
+### 8.1. Checksums Confirm Contents
 
-Tính SHA-256 sau khi build:
+Compute SHA-256 after building:
 
 ```bash
 sha256sum build/libs/order-service-2.4.0.jar
@@ -362,73 +362,73 @@ PowerShell:
 Get-FileHash .\build\libs\order-service-2.4.0.jar -Algorithm SHA256
 ```
 
-Khi artifact được tải xuống ở bước deploy, tính lại checksum và so sánh với giá trị đã lưu từ bước build. Nếu khác, dừng promotion và điều tra.
+When the artifact is downloaded at deployment time, recompute the checksum and compare it against the value saved at build time. If they differ, halt promotion and investigate.
 
-Checksum chứng minh file nhận được có cùng nội dung byte với file đã tính hash. Nó không tự xác minh ai đã tạo artifact; để xác minh nguồn gốc, cần chữ ký hoặc provenance được tin cậy.
+Checksums prove the received file has identical bytes to the hashed file. They do not alone prove who produced the artifact; to verify origin, trusted signatures or provenance are required.
 
-### 8.2. Không dùng tag mutable làm định danh duy nhất
+### 8.2. Never Use Mutable Tags as Unique Identifiers
 
-Với container image, tag như `latest`, `staging` hoặc `2.4.0` có thể được cập nhật để trỏ sang image khác tùy registry policy. Nếu pipeline deploy chỉ ghi tag, có thể vô tình chạy nội dung khác sau khi tag bị thay đổi.
+For container images, tags such as `latest`, `staging`, or `2.4.0` can be updated to point to different images depending on registry policy. If a deployment pipeline records only a tag, it may accidentally run different contents after the tag moves.
 
-OCI image digest định danh nội dung image manifest, ví dụ:
+OCI image digests identify the image manifest content, such as:
 
 ```text
 registry.example.com/order-service@sha256:<digest>
 ```
 
-Promotion nên giữ cùng digest. Tag có thể được thêm để con người dễ đọc, nhưng digest là tham chiếu nội dung bất biến hơn.
+Promotion should preserve the exact digest. Tags can be added for human readability, while digests provide an immutable content reference.
 
-## 9. Promotion là thay đổi trạng thái, không phải build lại
+## 9. Promotion Is a State Transition, Not a Rebuild
 
-Promotion là việc cho phép artifact đã được kiểm tra đi tới môi trường tiếp theo hoặc gắn nó với một kênh phát hành. Tùy nền tảng, promotion có thể là:
+Promotion means authorizing a verified artifact to advance to the next environment or attaching it to a release channel. Depending on the platform, promotion can mean:
 
-- Copy artifact từ repository staging sang repository release mà không thay đổi bytes.
-- Thay đổi metadata/approval state trong hệ thống phát hành.
-- Cập nhật deployment manifest để trỏ tới version/digest đã xác minh.
-- Cấp quyền truy cập artifact cho môi trường production.
+- Copying an artifact from a staging repository to a release repository without altering bytes.
+- Updating metadata/approval state in a release management system.
+- Updating a deployment manifest to point to the verified version/digest.
+- Granting production environments read access to the artifact.
 
-Khi copy artifact giữa repository, cần xác nhận checksum ở nguồn và đích giống nhau. Một số repository manager hỗ trợ promote repository/build hoặc chuyển package giữa hosted repositories; cơ chế cụ thể phụ thuộc sản phẩm.
+When copying artifacts across repositories, confirm checksums match between source and destination. Some repository managers support repository/build promotion or moving packages across hosted repositories; exact mechanics depend on the product.
 
-Không nên tải source revision rồi chạy `mvn package` hoặc `gradle build` một lần nữa trong bước production deployment. Nếu production cần file khác, cần xem lại ranh giới artifact và runtime configuration.
+Never check out a source revision and run `mvn package` or `gradle build` again inside a production deployment step. If production needs a different file, revisit the boundary between artifacts and runtime configuration.
 
-## 10. Kiểm tra artifact trước khi promotion
+## 10. Verifying Artifacts Before Promotion
 
-Artifact cần qua các kiểm tra phù hợp trước khi được phép promotion.
+Artifacts must pass appropriate checks before being eligible for promotion.
 
-Các kiểm tra thường gặp:
+Common checks:
 
-- Unit test và integration test trong build pipeline.
-- Static analysis, dependency/license/security scan.
-- Kiểm tra manifest, class, resource và cấu trúc archive.
-- Kiểm tra checksum hoặc chữ ký.
-- Smoke test trên artifact đã đóng gói.
-- Consumer test cho library đã publish.
-- Deployment test trên môi trường tương thích.
-- Kiểm tra SBOM và provenance theo chính sách.
+- Unit tests and integration tests in the build pipeline.
+- Static analysis, dependency/license/security scans.
+- Manifest, class, resource, and archive layout checks.
+- Checksum or signature verification.
+- Smoke tests on the packaged artifact.
+- Consumer tests for published libraries.
+- Deployment tests in a compatible environment.
+- SBOM and provenance checks per policy.
 
-Điểm quan trọng là test staging phải chạy trên artifact đã lưu, và artifact được promote phải có cùng checksum/digest với file đã test.
+Crucially, staging tests must run against the stored artifact, and the promoted artifact must share the exact checksum/digest of the tested file.
 
-### 10.1. Không chỉ test source output
+### 10.1. Do Not Test Only Source Outputs
 
-Unit test chạy từ `build/classes` hoặc `target/classes` có thể pass dù JAR thiếu resource hoặc dependency. Vì vậy, nên có một bước chạy thử sản phẩm đã đóng gói khi rủi ro packaging đáng kể.
+Unit tests running from `build/classes` or `target/classes` may pass even when the packaged JAR lacks resources or dependencies. Therefore, include a step exercising the packaged product when packaging risk is significant.
 
-Ví dụ:
+Example:
 
 ```bash
 java -jar build/libs/order-service-2.4.0.jar --self-test
 ```
 
-Hoặc deploy JAR/WAR/container image vào môi trường staging và gọi health endpoint/luồng nghiệp vụ tối thiểu.
+Or deploy the JAR/WAR/container image into staging and call a health endpoint or minimal business flow.
 
-### 10.2. Kiểm thử lại ở môi trường tiếp theo có thay artifact không?
+### 10.2. Does Re-Testing in the Next Environment Alter the Artifact?
 
-Có thể chạy smoke test ở staging và production-like environment nhiều lần, nhưng luôn sử dụng cùng artifact. Các kiểm tra có thể khác vì cấu hình, dependency service và tải môi trường khác nhau; nội dung package không được thay đổi.
+You can run smoke tests in staging and production-like environments repeatedly, always using the exact same artifact. Checks may vary because configurations, dependent services, and environment loads differ; package contents must remain untouched.
 
-## 11. Cấu hình runtime theo môi trường
+## 11. Runtime Configuration per Environment
 
-Một ứng dụng thường cần các giá trị khác nhau ở mỗi môi trường. Nên thiết kế một cơ chế cấu hình có precedence rõ ràng.
+An application typically needs different values in each environment. Design a configuration mechanism with clear precedence.
 
-Ví dụ:
+Example:
 
 ```text
 Artifact:
@@ -450,13 +450,13 @@ Production environment:
   LOG_LEVEL    -> WARN
 ```
 
-Các giá trị được cung cấp bởi deployment platform, environment variable, mounted configuration hoặc configuration service.
+Values are supplied by the deployment platform, environment variables, mounted configuration, or a configuration service.
 
-### 11.1. Tránh profile build tạo artifact riêng
+### 11.1. Avoid Build Profiles Producing Separate Artifacts
 
-Maven profiles hoặc Gradle properties có thể ảnh hưởng build. Chúng phù hợp khi cần chọn toolchain, bật plugin hoặc cấu hình quy trình build theo mục đích. Nhưng nếu profile chỉ thay endpoint/credential của môi trường, nó có thể khiến artifact khác nhau theo môi trường.
+Maven profiles or Gradle properties can influence builds. They are appropriate for selecting toolchains, enabling plugins, or configuring build workflows by intent. However, if profiles merely swap environment endpoints/credentials, they make artifacts vary by environment.
 
-Ví dụ không nên dùng profile để nhúng database URL production vào resource lúc package:
+Example to avoid—using a profile to embed a production database URL into resources during packaging:
 
 ```xml
 <profiles>
@@ -469,40 +469,40 @@ Ví dụ không nên dùng profile để nhúng database URL production vào res
 </profiles>
 ```
 
-Nếu resource được lọc bằng property này trong build, JAR production sẽ khác JAR staging. Hãy ưu tiên để ứng dụng đọc `DATABASE_URL` lúc chạy hoặc nhận file cấu hình ngoài.
+If resources are filtered with this property during build, the production JAR differs from the staging JAR. Prefer having the application read `DATABASE_URL` at runtime or load an external configuration file.
 
-### 11.2. Secret không thuộc artifact
+### 11.2. Secrets Do Not Belong in Artifacts
 
-Không đóng gói password, token, private key hoặc credential vào JAR, WAR, Docker image layer hay file cấu hình version control. Secret cần được cung cấp từ secret manager hoặc hệ thống triển khai và có quyền truy cập tối thiểu.
+Never bundle passwords, tokens, private keys, or credentials into JARs, WARs, Docker image layers, or version-controlled config files. Secrets must be provisioned from a secret manager or deployment system with least-privilege access.
 
-Nếu secret bị đưa vào artifact, việc đổi môi trường hoặc xóa secret khỏi source sau đó không xóa giá trị đã phát hành trong package cũ. Cần thu hồi secret và phát hành lại theo quy trình bảo mật phù hợp.
+If a secret enters an artifact, changing environments or deleting the secret from source later does not remove the value published in the old package. You must revoke the secret and re-release following proper security procedures.
 
-## 12. Database migration và tương thích giữa các phiên bản
+## 12. Database Migrations and Cross-Version Compatibility
 
-Build once không có nghĩa mọi thứ trong môi trường đều giống nhau. Database schema, message format và dịch vụ phụ thuộc có thể khác giữa staging và production.
+Build-once does not mean everything in every environment is identical. Database schemas, message formats, and dependent services can differ between staging and production.
 
-Khi promote artifact, cần xác nhận migration tương thích:
+When promoting artifacts, verify migration compatibility:
 
-- Migration được version hóa và đi cùng release hoặc được quản lý bởi công cụ riêng.
-- Thứ tự chạy migration được kiểm soát.
-- Migration tương thích với ứng dụng đang chạy trong giai đoạn rolling deployment.
-- Có kế hoạch rollback hoặc forward-fix nếu migration không thể đảo ngược.
-- Staging sử dụng schema gần với production để phát hiện vấn đề trước khi promote.
+- Migrations are versioned and ship alongside releases or are managed by a dedicated tool.
+- Migration execution order is controlled.
+- Migrations remain compatible with currently running application instances during rolling deployments.
+- Rollback or forward-fix plans exist if migrations are irreversible.
+- Staging uses a schema close to production to catch issues prior to promotion.
 
-Với triển khai rolling/blue-green, có thể cần chiến lược expand-and-contract:
+With rolling/blue-green deployments, an expand-and-contract strategy may be needed:
 
-1. Thêm cột/bảng mới mà phiên bản cũ vẫn hoạt động.
-2. Deploy phiên bản mới dùng cấu trúc mới.
-3. Chuyển traffic và quan sát.
-4. Sau khi không còn instance cũ, loại bỏ cấu trúc cũ ở một release sau.
+1. Add new columns/tables while the old version still operates.
+2. Deploy the new version using the new schema.
+3. Shift traffic and observe.
+4. Once no old instances remain, drop old structures in a later release.
 
-Điều này giúp tránh việc một artifact mới yêu cầu schema thay đổi phá vỡ các instance cũ đang phục vụ.
+This prevents a new artifact from introducing schema changes that break live older instances.
 
-## 13. Artifact promotion với container image
+## 13. Artifact Promotion with Container Images
 
-Nhiều ứng dụng Java được đóng gói thành container image. Trong trường hợp này, build once cần giữ nguyên image digest qua các môi trường.
+Many Java applications are packaged as container images. In this case, build-once means preserving the exact image digest across environments.
 
-Ví dụ quy trình:
+Example workflow:
 
 ```text
 Source + Dockerfile + dependencies
@@ -526,26 +526,26 @@ Source + Dockerfile + dependencies
        Deploy same digest to production
 ```
 
-Ví dụ build và push:
+Example build and push:
 
 ```bash
 docker build -t registry.example.com/order-service:2.4.0 .
 docker push registry.example.com/order-service:2.4.0
 ```
 
-Sau khi push, lấy digest từ registry/build output theo công cụ đang dùng. Khi deploy, ưu tiên tham chiếu:
+After pushing, retrieve the digest from the registry/build output per your tooling. When deploying, prefer referencing:
 
 ```text
 registry.example.com/order-service@sha256:<digest>
 ```
 
-Không build lại image từ Dockerfile ở mỗi môi trường. Nếu build lại, base image tag, package repository, build arguments hoặc layer cache có thể thay đổi.
+Never rebuild images from the Dockerfile per environment. Rebuilding can pull changed base image tags, package repositories, build arguments, or layer caches.
 
-### 13.1. Config không nên được nhúng vào image theo môi trường
+### 13.1. Environment-Specific Config Should Not Be Baked Into Images
 
-Docker image nên chứa ứng dụng và dependency cần thiết. Endpoint, secret và cấu hình riêng môi trường nên được cung cấp khi tạo container qua environment variable, secret mount, config map hoặc cơ chế tương ứng của nền tảng.
+Docker images should hold the application and needed dependencies. Endpoints, secrets, and environment-specific settings should be supplied at container creation via environment variables, secret mounts, config maps, or platform equivalents.
 
-Ví dụ:
+Example:
 
 ```bash
 docker run --rm \
@@ -553,66 +553,66 @@ docker run --rm \
   registry.example.com/order-service@sha256:<digest>
 ```
 
-Ví dụ chỉ minh họa cách truyền biến không nhạy cảm; không đưa password thật vào command line hoặc image. Dùng secret injection của nền tảng.
+This example illustrates passing non-sensitive variables only; never place real passwords on command lines or inside images. Use the platform's secret injection.
 
-## 14. Provenance, SBOM và chữ ký artifact
+## 14. Provenance, SBOM, and Artifact Signing
 
-Khi artifact được chuyển qua nhiều môi trường, cần biết nó được tạo từ đâu và có bị thay đổi không.
+As artifacts move across environments, teams need to know where they originated and whether they were altered.
 
-**Provenance** mô tả nguồn gốc artifact: source revision, build system, workflow, builder identity và các đầu vào liên quan.
+**Provenance** describes artifact origin: source revision, build system, workflow, builder identity, and related inputs.
 
-**SBOM (Software Bill of Materials)** liệt kê thành phần phần mềm/dependency có trong sản phẩm hoặc được sử dụng để tạo sản phẩm theo phạm vi của công cụ.
+**SBOM (Software Bill of Materials)** lists software components/dependencies contained in or used to build the product within the tool's scope.
 
-**Chữ ký artifact** giúp xác minh artifact được ký bởi identity/key được tin cậy và nội dung không bị thay đổi sau khi ký.
+**Artifact signing** verifies that an artifact was signed by a trusted identity/key and contents did not change after signing.
 
-Một pipeline có thể:
+A pipeline can:
 
-1. Build artifact từ commit cụ thể.
-2. Tạo SBOM.
-3. Tạo provenance/attestation gắn với digest artifact.
-4. Scan dependency và artifact.
-5. Ký artifact hoặc image theo chính sách.
-6. Lưu artifact và metadata.
-7. Xác minh chữ ký/provenance trước khi deploy production.
+1. Build the artifact from a specific commit.
+2. Generate an SBOM.
+3. Generate provenance/attestation bound to the artifact digest.
+4. Scan dependencies and artifacts.
+5. Sign the artifact or image per policy.
+6. Store the artifact and metadata.
+7. Verify signatures/provenance before deploying to production.
 
-Không nên ký lại một artifact sau mỗi môi trường nếu chữ ký được dùng để xác định nội dung phát hành. Nếu có metadata promotion riêng, lưu metadata đó bên ngoài artifact và gắn với digest.
+Never re-sign an artifact per environment if signatures certify the released content. If separate promotion metadata exists, store it externally alongside the digest.
 
-## 15. Rollback bằng artifact đã phát hành
+## 15. Rolling Back with Previously Released Artifacts
 
-Nếu production gặp sự cố, rollback nên trỏ về artifact version/digest trước đó đã được lưu và kiểm thử. Không nên build lại commit cũ trong lúc sự cố đang diễn ra nếu artifact đã phát hành vẫn còn sẵn.
+If production encounters an incident, rollbacks should point back to a previously stored and verified artifact version/digest. Never rebuild an old commit during an active incident if the released artifact is still available.
 
-Ví dụ:
+Example:
 
 ```text
-Production hiện tại: order-service 2.4.1 (digest X)
-Phiên bản trước:     order-service 2.4.0 (digest Y)
+Current production: order-service 2.4.1 (digest X)
+Previous version:   order-service 2.4.0 (digest Y)
 
 Rollback:
-  Deploy lại đúng digest Y
+  Redeploy exact digest Y
 ```
 
-Rollback chỉ an toàn nếu ứng dụng và database schema tương thích. Nếu migration đã xóa/đổi dữ liệu không thể đảo ngược, có thể cần forward-fix hoặc quy trình phục hồi dữ liệu thay vì chỉ đổi artifact.
+Rollbacks are safe only if the application and database schema remain compatible. If a migration irreversibly dropped or altered data, a forward-fix or data recovery procedure may be required instead of merely swapping the artifact.
 
-Giữ artifact cũ theo retention policy đủ dài để phục vụ rollback và điều tra. Không ghi đè version cũ trong repository.
+Retain old artifacts long enough to support rollbacks and investigations. Never overwrite old versions in repositories.
 
-## 16. Kiểm soát promotion giữa các môi trường
+## 16. Governing Promotion Between Environments
 
-Mỗi môi trường có thể có gate riêng:
+Each environment can enforce its own gates:
 
-| Giai đoạn | Kiểm tra/điều kiện thường gặp |
+| Stage | Common Checks/Conditions |
 |---|---|
-| Build | Compile, unit test, static analysis, package |
-| Artifact verification | Kiểm tra nội dung, checksum, chữ ký, SBOM |
-| Integration/test | Integration test và contract test trên artifact đã đóng gói |
-| Staging | Smoke test, migration rehearsal, kiểm tra cấu hình và observability |
-| Approval | Review kết quả, change record hoặc phê duyệt theo chính sách |
-| Production | Deploy cùng digest/version, health/readiness và theo dõi sau phát hành |
+| Build | Compile, unit tests, static analysis, package |
+| Artifact verification | Inspect contents, checksum, signature, SBOM |
+| Integration/test | Integration tests and contract tests on the packaged artifact |
+| Staging | Smoke tests, migration rehearsal, config and observability checks |
+| Approval | Review results, change record, or policy-required approval |
+| Production | Deploy exact digest/version, health/readiness, and post-release monitoring |
 
-Promotion gate có thể kiểm tra metadata và kết quả test liên kết với artifact digest. Không nên chỉ kiểm tra tên version vì cùng tên tag có thể bị ghi đè nếu repository không áp dụng immutability.
+Promotion gates can verify metadata and test outcomes tied to the artifact digest. Never check version strings alone, because mutable tags can be overwritten if repositories do not enforce immutability.
 
-## 17. Ví dụ pipeline tổng quát
+## 17. Generic Pipeline Example
 
-Pseudocode dưới đây minh họa cách tách build và deploy:
+The pseudocode below illustrates separating build and deployment:
 
 ```text
 JOB: build
@@ -642,17 +642,17 @@ JOB: deploy-production
   record deployed version/digest
 ```
 
-Điểm quan trọng:
+Key takeaways:
 
-- Job deploy không checkout source rồi chạy build lại.
-- Artifact được lấy từ một build ID/version/digest cụ thể.
-- Checksum được xác minh sau mỗi lần chuyển nếu file đi qua storage/copy boundary.
-- Cấu hình và secret được cấp riêng theo môi trường.
-- Kết quả test/staging được liên kết với cùng artifact identity.
+- Deploy jobs do not check out source and rebuild.
+- Artifacts are fetched by an explicit build ID/version/digest.
+- Checksums are verified across storage/copy boundaries.
+- Configurations and secrets are supplied per environment.
+- Test/staging outcomes link to the exact same artifact identity.
 
-## 18. Ví dụ dùng CI artifact giữa các job
+## 18. Example Using CI Artifacts Between Jobs
 
-Tên action/task cụ thể phụ thuộc nền tảng CI, nhưng logic có thể biểu diễn như sau:
+Exact action/task names depend on the CI platform, yet the logic can be expressed as:
 
 ```yaml
 jobs:
@@ -682,59 +682,59 @@ jobs:
       - run: deploy-to-production order-service-2.4.0.jar
 ```
 
-Đây là YAML minh họa, không phải cấu hình copy/paste cho một CI vendor cụ thể. Cú pháp upload/download và cách truyền file giữa job phải theo nền tảng đang dùng. Cần bảo đảm `deploy-production` tải đúng artifact của job build ban đầu, không tải một file mới nhất theo tên chung hoặc chạy lại build.
+This is illustrative YAML, not copy/paste config for a specific CI vendor. Upload/download syntax and inter-job file passing must match your platform. Ensure `deploy-production` downloads the exact artifact from the initial build job, rather than fetching a "latest" file by generic name or rebuilding.
 
-### 18.1. Dùng build ID hoặc artifact digest
+### 18.1. Using Build ID or Artifact Digest
 
-Không nên deploy bằng cách tìm “artifact mới nhất” trong một thư mục dùng chung. Hai pipeline chạy đồng thời có thể ghi đè hoặc chọn nhầm file.
+Never deploy by picking the "latest artifact" in a shared directory. Two concurrent pipelines can overwrite or pick the wrong file.
 
-Hãy liên kết artifact với:
+Tie artifacts to:
 
 - CI run/build ID.
 - Source commit.
 - Release version.
-- SHA-256 hoặc OCI digest.
+- SHA-256 or OCI digest.
 - Repository coordinates.
 
-Deployment record nên ghi ít nhất version/digest và môi trường đã triển khai.
+Deployment records should capture at least the version/digest and target environment.
 
-## 19. Những sai lầm thường gặp
+## 19. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách làm phù hợp |
+| Mistake | Consequence | Recommended Practice |
 |---|---|---|
-| Build lại ở staging và production | Artifact có thể khác dù cùng source commit | Build một lần, lưu artifact và promote đúng file |
-| Dùng profile để nhúng endpoint/secret | Mỗi môi trường nhận JAR khác nhau; secret có thể lọt vào package | Cấp runtime config và secret khi deploy |
-| Deploy tag `latest` | Tag có thể trỏ sang image khác theo thời gian | Deploy theo immutable digest |
-| Ghi đè release version | Cùng version nhưng nội dung thay đổi, gây khó truy vết | Release version bất biến; phát hành version mới khi sửa |
-| Chỉ lưu artifact trong workspace tạm | Không thể truy xuất lại sau khi job kết thúc | Lưu vào CI artifact storage/repository có retention |
-| Test source nhưng không test artifact | Có thể bỏ sót lỗi đóng gói/runtime | Chạy smoke/consumer test trên artifact đã tạo |
-| Copy artifact nhưng không kiểm tra checksum | File có thể bị thay đổi hoặc lấy nhầm | Tính và xác minh digest ở mỗi boundary quan trọng |
-| Job production tự checkout rồi package | Tạo một artifact mới không phải artifact đã test | Download artifact từ build job theo ID/digest |
-| Không lưu provenance/SBOM | Khó xác định source/dependency đã tạo sản phẩm | Lưu metadata và attestation gắn với digest |
-| Rollback bằng cách build commit cũ | Có thể tạo output khác artifact cũ đã phát hành | Dùng lại artifact cũ đã lưu và xác minh |
-| Chỉ đổi artifact mà bỏ qua database migration | Ứng dụng có thể không tương thích schema | Quản lý migration và compatibility theo release |
+| Rebuilding in staging and production | Artifacts may differ despite sharing source commit | Build once, store artifact, and promote the exact file |
+| Using profiles to embed endpoints/secrets | Each environment receives a different JAR; secrets risk leaking into packages | Supply runtime config and secrets at deploy time |
+| Deploying the `latest` tag | Tag can point to different images over time | Deploy by immutable digest |
+| Overwriting release versions | Same version holds altered contents, breaking traceability | Keep release versions immutable; publish new versions for fixes |
+| Keeping artifacts only in temporary workspaces | Cannot be retrieved after the job finishes | Store in CI artifact storage/repositories with retention |
+| Testing source outputs without testing artifacts | Packaging/runtime errors may slip through | Run smoke/consumer tests on the built artifact |
+| Copying artifacts without verifying checksums | Files may corrupt or mismatch | Compute and verify digests at key boundaries |
+| Production job checks out source and packages | Builds a fresh artifact differing from tested binary | Download artifact from build job by ID/digest |
+| Omitting provenance/SBOM | Hard to trace which sources/dependencies built the product | Store metadata and attestations linked to digest |
+| Rolling back by rebuilding an old commit | Can produce outputs differing from the previously released artifact | Redeploy the stored and verified old artifact |
+| Swapping artifacts while ignoring DB migrations | Application may be incompatible with schema | Manage migrations and compatibility per release |
 
-## 20. Quy trình thiết kế build-once promotion cho dự án Java
+## 20. Workflow for Designing Build-Once Promotion in a Java Project
 
-Có thể áp dụng các bước sau:
+Apply these steps:
 
-1. **Xác định artifact phát hành:** JAR, WAR, distribution hay container image; định nghĩa version/digest.
-2. **Tách cấu hình môi trường:** endpoint, feature flag và secret được cấp lúc deploy/runtime.
-3. **Cố định đầu vào build:** source revision, JDK/toolchain, wrapper, plugin và dependency.
-4. **Chạy verification:** compile, unit/integration test, static analysis và kiểm tra cần thiết.
-5. **Đóng gói một lần:** tạo artifact từ build đã xác minh.
-6. **Kiểm tra artifact:** archive layout, manifest, dependency, smoke test và metadata.
-7. **Tạo bằng chứng:** checksum, chữ ký, SBOM và provenance theo yêu cầu.
-8. **Lưu artifact bất biến:** CI artifact storage hoặc package/container registry.
-9. **Deploy staging bằng artifact đã lưu:** xác minh checksum/digest trước khi triển khai.
-10. **Kiểm thử staging:** dùng cấu hình staging và ghi kết quả gắn với artifact identity.
-11. **Promote sau approval:** giữ nguyên artifact/digest, chỉ thay trạng thái hoặc deployment target.
-12. **Deploy production:** cấp config/secret production, kiểm tra health và ghi nhận version/digest.
-13. **Giữ khả năng rollback:** lưu artifact trước đó và đánh giá tương thích schema/data.
+1. **Identify release artifacts:** JAR, WAR, distribution, or container image; define version/digest.
+2. **Separate environment configuration:** endpoints, feature flags, and secrets are supplied at deploy/runtime.
+3. **Pin build inputs:** source revision, JDK/toolchain, wrapper, plugins, and dependencies.
+4. **Run verification:** compile, unit/integration tests, static analysis, and required checks.
+5. **Package once:** produce the artifact from the verified build.
+6. **Inspect the artifact:** archive layout, manifest, dependencies, smoke tests, and metadata.
+7. **Generate evidence:** checksums, signatures, SBOM, and provenance as required.
+8. **Store immutable artifacts:** CI artifact storage or package/container registry.
+9. **Deploy staging using stored artifact:** verify checksum/digest prior to deployment.
+10. **Verify in staging:** use staging config and record results bound to the artifact identity.
+11. **Promote after approval:** keep artifact/digest untouched, changing only approval state or deployment target.
+12. **Deploy production:** inject production config/secrets, run health checks, and record version/digest.
+13. **Preserve rollback capability:** retain prior artifacts and assess schema/data compatibility.
 
-## 21. Ví dụ thực tế cho ứng dụng Spring Boot
+## 21. Practical Example for a Spring Boot Application
 
-Giả sử CI tạo:
+Suppose CI produces:
 
 ```text
 order-service-2.4.0.jar
@@ -742,26 +742,26 @@ SHA-256: <recorded-digest>
 Source commit: a1b2c3d
 ```
 
-Artifact được lưu vào repository release hoặc CI artifact storage. Ở staging:
+The artifact is stored in a release repository or CI artifact storage. In staging:
 
 ```bash
 java -jar order-service-2.4.0.jar \
   --spring.config.additional-location=file:/etc/order-service/staging.yml
 ```
 
-File `staging.yml` chứa endpoint staging và tham chiếu secret được cấp bởi môi trường. Sau khi smoke test và integration test đạt, pipeline promote cùng JAR sang production:
+`staging.yml` holds staging endpoints and references secrets supplied by the environment. Once smoke tests and integration tests pass, the pipeline promotes the exact same JAR to production:
 
 ```bash
 java -jar order-service-2.4.0.jar \
   --spring.config.additional-location=file:/etc/order-service/production.yml
 ```
 
-JAR không thay đổi. Chỉ cấu hình runtime và các dịch vụ mà ứng dụng kết nối khác nhau. Deployment record lưu version, digest, commit và thời điểm triển khai.
+The JAR stays untouched. Only runtime configuration and backing services differ. Deployment records capture the version, digest, commit, and deployment timestamp.
 
-## 22. Kết luận
+## 22. Conclusion
 
-Build một lần và chuyển đúng artifact qua các môi trường giúp mọi giai đoạn của CI/CD kiểm tra và triển khai cùng một sản phẩm. CI tạo artifact từ source revision và toolchain đã kiểm soát, chạy test/verification, kiểm tra nội dung, tính checksum và lưu vào nơi có thể truy xuất lại. Các bước staging và production tải đúng artifact theo version hoặc digest, xác minh nội dung rồi triển khai.
+Building once and promoting the exact artifact across environments ensures every CI/CD stage tests and deploys the exact same product. CI builds the artifact from a controlled source revision and toolchain, executes tests/verification, inspects contents, computes checksums, and stores it in retrievable storage. Staging and production steps fetch the exact artifact by version or digest, verify contents, and deploy it.
 
-Khác biệt giữa môi trường nên được thể hiện bằng runtime configuration và secret injection. Không nên build lại hoặc sửa trực tiếp JAR/image để nhúng endpoint và credential riêng. Với container, dùng image digest để giữ đúng nội dung; với Maven/Gradle artifact, dùng tọa độ version bất biến và checksum để xác nhận file.
+Differences between environments should be expressed via runtime configuration and secret injection. Never rebuild or mutate JARs/images directly to bake in environment-specific endpoints and credentials. For containers, use image digests to lock contents; for Maven/Gradle artifacts, use immutable version coordinates and checksums to verify files.
 
-Khi kết hợp artifact immutability, kiểm thử trên package đã đóng gói, provenance, approval gate và kế hoạch rollback, pipeline có thể chứng minh rõ source nào tạo ra sản phẩm nào và chính sản phẩm đó đã được chuyển tới môi trường đang chạy.
+Combining artifact immutability, packaged-artifact testing, provenance, approval gates, and rollback plans lets pipelines prove clearly which source created which product and confirm that exact product reached the live environment.

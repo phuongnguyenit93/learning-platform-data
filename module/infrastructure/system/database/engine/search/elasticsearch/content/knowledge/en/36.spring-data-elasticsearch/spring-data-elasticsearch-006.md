@@ -1,39 +1,39 @@
-# SearchHit, SearchPage, aggregation và metadata kết quả
+# SearchHit, SearchPage, Aggregations, and Result Metadata
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Trong module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**, một search response không chỉ chứa danh sách document. Ứng dụng còn có thể cần biết document đến từ index nào, có ID và routing gì, được xếp hạng với score bao nhiêu, sort theo giá trị nào, phần văn bản nào được highlight, tổng số hit có chính xác hay chỉ là cận dưới, thời gian thực thi, shard statistics và các aggregation đi kèm.
+In the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module, a search response does not contain only a list of documents. Applications may also need to know which index a document came from, its ID and routing, what score it received, what values it was sorted by, which text fragments were highlighted, whether total hits are exact or a lower bound, execution duration, shard statistics, and accompanying aggregations.
 
-Spring Data Elasticsearch đóng gói thông tin này qua các kiểu kết quả:
+Spring Data Elasticsearch wraps this information through the following result types:
 
-- SearchHit<T>: metadata gắn với một document.
-- SearchHits<T>: tập các hit và metadata chung của một lần search.
-- SearchPage<T>: một Page chứa SearchHit<T>, thường dùng trong repository paging.
-- SearchHitsIterator<T> và SearchScrollHits<T>: các kiểu kết quả phục vụ streaming hoặc scroll.
-- AggregationsContainer<?>: vùng chứa aggregation do client implementation cung cấp.
+- `SearchHit<T>`: metadata attached to a single document.
+- `SearchHits<T>`: the collection of hits and shared metadata for a search execution.
+- `SearchPage<T>`: a `Page` containing `SearchHit<T>`, commonly used in repository paging.
+- `SearchHitsIterator<T>` and `SearchScrollHits<T>`: result types for streaming or scrolling.
+- `AggregationsContainer<?>`: aggregation container provided by the client implementation.
 
-Bài học tập trung vào cách đọc và sử dụng các metadata này trong ElasticsearchOperations, repository và NativeQuery; cách tạo terms/metric/date histogram aggregations; và cách chọn pagination phù hợp.
+This lesson focuses on reading and using this metadata in `ElasticsearchOperations`, repositories, and `NativeQuery`; building `terms`/metric/date histogram aggregations; and choosing appropriate pagination.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích quan hệ giữa SearchHit, SearchHits và SearchPage.
-2. Đọc document content cùng ID, index, routing, score, sort values, highlight, inner hits và explanation.
-3. Đọc total hits, total hits relation, max score, execution duration, suggest, PIT ID và shard statistics.
-4. Viết repository method trả SearchHits<T> hoặc SearchPage<T>.
-5. Dùng NativeQuery để kết hợp query, pageable, sort và aggregation.
-6. Đọc aggregation result thông qua ElasticsearchAggregations và ElasticsearchAggregation.
-7. Phân biệt bucket aggregation với metric aggregation và hiểu các giới hạn của terms aggregation.
-8. Dùng search_after cùng sort values và Point in Time (PIT) cho deep pagination.
-9. Chọn giữa page/offset, search-after, scroll và streaming theo use case.
-10. Tránh các lỗi phổ biến khi chuyển kết quả search thành DTO/API response.
+1. Explain the relationship between `SearchHit`, `SearchHits`, and `SearchPage`.
+2. Read document content along with ID, index, routing, score, sort values, highlights, inner hits, and explanation.
+3. Read total hits, total hits relation, max score, execution duration, suggest, PIT ID, and shard statistics.
+4. Write repository methods returning `SearchHits<T>` or `SearchPage<T>`.
+5. Use `NativeQuery` to combine queries, `Pageable`, sorting, and aggregations.
+6. Read aggregation results via `ElasticsearchAggregations` and `ElasticsearchAggregation`.
+7. Distinguish bucket aggregations from metric aggregations and understand `terms` aggregation limits.
+8. Use `search_after` with sort values and Point in Time (PIT) for deep pagination.
+9. Choose between page/offset, `search_after`, scroll, and streaming by use case.
+10. Avoid common mistakes when transforming search results into DTOs/API responses.
 
-Ví dụ API trong bài dựa trên Spring Data Elasticsearch 6.2.0 và Elasticsearch Java API Client mà phiên bản đó tích hợp. Khi dùng phiên bản khác, cần đối chiếu API Javadoc tương ứng; không trộn lớp của client cũ với client.elc hiện hành.
+API examples in this lesson are based on Spring Data Elasticsearch 6.2.0 and the Elasticsearch Java API Client integrated with that version. When using another version, cross-reference the corresponding API Javadoc; do not mix classes from legacy clients with the current `client.elc`.
 
-## 2. Mô hình dữ liệu dùng trong ví dụ
+## 2. Data model used in examples
 
 ### 2.1. Product document
 
-Ta dùng index products với các field phục vụ tìm kiếm, lọc, sort và aggregation:
+We use the `products` index with fields for searching, filtering, sorting, and aggregations:
 
 ```http
 PUT /products
@@ -74,16 +74,16 @@ PUT /products
 }
 ```
 
-Mapping cần chọn đúng kiểu dữ liệu:
+Mappings must pick the right data types:
 
-- name và description là text để full-text search.
-- name.keyword, category, brand, status là keyword để exact match, sort và terms aggregation.
-- price là numeric để sum/avg/stats.
-- created_at là date để sort và date histogram.
+- `name` and `description` are `text` for full-text search.
+- `name.keyword`, `category`, `brand`, `status` are `keyword` for exact matches, sorting, and `terms` aggregations.
+- `price` is numeric for `sum`/`avg`/`stats`.
+- `created_at` is `date` for sorting and `date_histogram`.
 
-Terms aggregation trên text thường không phù hợp vì fielddata mặc định bị tắt. Với category/brand, dùng keyword.
+`terms` aggregations on `text` are generally unsuitable because fielddata is disabled by default. For `category`/`brand`, use `keyword`.
 
-### 2.2. Entity Java
+### 2.2. Java Entity
 
 ```java
 import java.time.Instant;
@@ -132,11 +132,11 @@ public class Product {
 }
 ```
 
-Để có multi-field name.keyword, cần khai báo mapping bằng index template hoặc annotation multi-field phù hợp với phiên bản Spring Data. Ví dụ rút gọn trên minh họa entity field; mapping thực tế ở Elasticsearch là nguồn quyết định aggregation/sort có chạy được hay không.
+To have the `name.keyword` multi-field, declare the mapping via an index template or multi-field annotations supported by your Spring Data version. The abbreviated example above illustrates entity fields; the actual mapping in Elasticsearch determines whether aggregations/sorting can execute.
 
-## 3. Cấu trúc kết quả search
+## 3. Search result structure
 
-### 3.1. Quan hệ giữa ba kiểu chính
+### 3.1. Relationship between the three main types
 
 ```mermaid
 flowchart TD
@@ -144,7 +144,7 @@ flowchart TD
     B --> C["SearchHit<T> #1"]
     B --> D["SearchHit<T> #2"]
     B --> E["SearchHit<T> ..."]
-    B --> F["Metadata chung"]
+    B --> F["Shared metadata"]
     F --> F1["totalHits + relation"]
     F --> F2["maxScore + executionDuration"]
     F --> F3["aggregations + suggest"]
@@ -153,36 +153,36 @@ flowchart TD
     G --> B
 ```
 
-Một SearchHit<T> mô tả một kết quả. SearchHits<T> là tập hit và metadata của toàn bộ search. SearchPage<T> bổ sung giao diện Page của Spring Data Commons để truy cập page number, page size, sort, tổng số phần tử và điều hướng trang; nó cũng cung cấp getSearchHits() để lấy metadata search gốc.
+A `SearchHit<T>` describes one result. `SearchHits<T>` holds the set of hits and metadata for the entire search. `SearchPage<T>` adds Spring Data Commons' `Page` interface to access page number, page size, sort, total elements, and page navigation; it also provides `getSearchHits()` to access the underlying search metadata.
 
-Không đồng nhất SearchHits<T> với List<T>:
+Do not equate `SearchHits<T>` with `List<T>`:
 
-- List<T> chỉ giữ entity content.
-- List<SearchHit<T>> giữ metadata theo từng document.
-- SearchHits<T> giữ cả danh sách SearchHit<T> và metadata cấp search.
-- SearchPage<T> giữ thông tin paging cùng SearchHits<T>.
+- `List<T>` holds only entity content.
+- `List<SearchHit<T>>` holds per-document metadata.
+- `SearchHits<T>` holds both the `SearchHit<T>` list and search-level metadata.
+- `SearchPage<T>` holds paging information alongside `SearchHits<T>`.
 
-Nếu chuyển SearchHits<T> thành List<T> quá sớm, ứng dụng sẽ mất score, highlight, sort values và những thông tin cần để giải thích kết quả hoặc tạo trang tiếp theo.
+If `SearchHits<T>` is converted into `List<T>` too early, the application loses scores, highlights, sort values, and details needed to explain results or fetch the next page.
 
-### 3.2. SearchHit<T>: metadata theo từng document
+### 3.2. SearchHit<T>: per-document metadata
 
-SearchHit<T> cung cấp các thông tin quan trọng:
+`SearchHit<T>` provides important information:
 
-| Method | Ý nghĩa | Use case |
+| Method | Meaning | Use case |
 | --- | --- | --- |
-| getContent() | Entity đã được map sang kiểu T | Trả dữ liệu sản phẩm cho tầng nghiệp vụ. |
-| getId() | Elasticsearch document ID | Link chi tiết hoặc thao tác document. |
-| getIndex() | Index chứa document | Search qua alias/wildcard nhiều index. |
-| getRouting() | Routing value nếu có | Debug hoặc tạo link/operation theo tenant. |
-| getScore() | Relevance score của hit | Hiển thị/điều tra ranking khi query có score. |
-| getSortValues() | Giá trị sort của hit | Làm cursor cho search_after. |
-| getHighlightFields() | Map field → danh sách đoạn highlight | Hiển thị snippet trong trang tìm kiếm. |
-| getInnerHits() | Các nested/inner hits theo tên | Hiển thị thành phần con match trong document cha. |
-| getNestedMetaData() | Metadata vị trí nested hit | Xác định nested path/offset. |
-| getExplanation() | Explanation nếu request yêu cầu | Debug vì sao document có score đó. |
-| getMatchedQueries() | Named query đã match và score tương ứng | Hiển thị nhãn/badge theo điều kiện query. |
+| `getContent()` | Entity mapped to type `T` | Return product data to the business layer. |
+| `getId()` | Elasticsearch document ID | Detail links or document operations. |
+| `getIndex()` | Index containing the document | Searching across aliases/multi-index wildcards. |
+| `getRouting()` | Routing value if present | Debugging or building tenant-scoped links/operations. |
+| `getScore()` | Relevance score of the hit | Displaying/investigating ranking when query computes scores. |
+| `getSortValues()` | Sort values of the hit | Cursor for `search_after`. |
+| `getHighlightFields()` | Map of field -> list of highlighted snippets | Displaying snippets on search pages. |
+| `getInnerHits()` | Nested/inner hits by name | Displaying matching child elements inside parent documents. |
+| `getNestedMetaData()` | Nested hit position metadata | Identifying nested path/offset. |
+| `getExplanation()` | Explanation if requested | Debugging why a document received its score. |
+| `getMatchedQueries()` | Matched named queries and scores | Rendering labels/badges by matched query clauses. |
 
-Ví dụ đọc metadata:
+Example reading metadata:
 
 ```java
 SearchHits<Product> searchHits = operations.search(query, Product.class);
@@ -202,27 +202,27 @@ for (SearchHit<Product> hit : searchHits) {
 }
 ```
 
-getHighlightField("description") trả danh sách rỗng khi field không có highlight; có thể dùng trực tiếp mà không cần kiểm tra null. getExplanation() có thể null nếu query không bật explain. getRouting() và getNestedMetaData() cũng có thể không có giá trị.
+`getHighlightField("description")` returns an empty list when the field has no highlights; it can be used directly without null checks. `getExplanation()` can be null if the query does not enable `explain`. `getRouting()` and `getNestedMetaData()` may also be absent.
 
-getScore() không phải lúc nào cũng có ý nghĩa xếp hạng. Nếu query chỉ filter hoặc kết quả được sort theo field, score có thể không hữu ích tùy request. Không nên coi score là xác suất.
+`getScore()` does not always carry ranking meaning. If a query only filters or results are sorted by a field, score may not be useful depending on the request. Do not treat scores as probabilities.
 
-### 3.3. SearchHits<T>: metadata chung của search
+### 3.3. SearchHits<T>: shared search metadata
 
-SearchHits<T> cung cấp:
+`SearchHits<T>` provides:
 
-| Method | Ý nghĩa |
+| Method | Meaning |
 | --- | --- |
-| getSearchHits() / getSearchHit(index) | Danh sách hoặc một hit theo vị trí. |
-| getTotalHits() | Tổng số document match theo tracking đã cấu hình. |
-| getTotalHitsRelation() | Cho biết total hits chính xác hay chỉ là cận dưới. |
-| getMaxScore() | Score cao nhất trong kết quả. |
-| getExecutionDuration() | Thời gian thực thi search được Elasticsearch trả về. |
-| getAggregations() / hasAggregations() | Aggregation results nếu request có yêu cầu. |
-| getSuggest() / hasSuggest() | Suggest response nếu request có suggest. |
-| getPointInTimeId() | PIT ID mới được trả về trong search dùng PIT. |
-| getSearchShardStatistics() | Thống kê shard của search nếu có. |
+| `getSearchHits()` / `getSearchHit(index)` | List of hits or a hit by position. |
+| `getTotalHits()` | Total matching documents according to configured tracking. |
+| `getTotalHitsRelation()` | Indicates whether total hits are exact or only a lower bound. |
+| `getMaxScore()` | Highest score among results. |
+| `getExecutionDuration()` | Search execution duration returned by Elasticsearch. |
+| `getAggregations()` / `hasAggregations()` | Aggregation results if requested. |
+| `getSuggest()` / `hasSuggest()` | Suggest response if the request includes suggest. |
+| `getPointInTimeId()` | Updated PIT ID returned during PIT searches. |
+| `getSearchShardStatistics()` | Search shard statistics if present. |
 
-Ví dụ:
+Example:
 
 ```java
 System.out.println("total hits = " + searchHits.getTotalHits());
@@ -234,29 +234,29 @@ System.out.println("has suggest= " + searchHits.hasSuggest());
 System.out.println("shards     = " + searchHits.getSearchShardStatistics());
 ```
 
-### 3.4. Total hits relation: chính xác hay cận dưới
+### 3.4. Total hits relation: exact vs lower bound
 
-getTotalHits() phải được đọc cùng getTotalHitsRelation():
+`getTotalHits()` must be read alongside `getTotalHitsRelation()`:
 
-- EQUAL_TO: Elasticsearch đã đếm chính xác tổng số hit.
-- GREATER_THAN_OR_EQUAL_TO: số trả về là cận dưới; tổng thật có thể lớn hơn.
-- OFF: total hits tracking bị tắt, không nên dùng giá trị total hits như một con số đầy đủ.
+- `EQUAL_TO`: Elasticsearch counted the exact total number of hits.
+- `GREATER_THAN_OR_EQUAL_TO`: the returned number is a lower bound; the true total may be higher.
+- `OFF`: total hits tracking is disabled; the total hits value should not be used as a complete figure.
 
-Việc đếm toàn bộ hit có thể tốn tài nguyên. Nếu query đặt giới hạn track_total_hits_up_to, Elasticsearch có thể dừng đếm sau ngưỡng. Khi đó giao diện không được ghi “chính xác N kết quả” nếu relation là GREATER_THAN_OR_EQUAL_TO; nên hiển thị “N+ kết quả” hoặc thông điệp phù hợp.
+Counting all hits can be resource-intensive. If a query sets a `track_total_hits_up_to` limit, Elasticsearch may stop counting past the threshold. In that case, the UI must not say "exact N results" when relation is `GREATER_THAN_OR_EQUAL_TO`; display "N+ results" or an appropriate message instead.
 
-Nếu nghiệp vụ cần con số chính xác, cấu hình tracking phù hợp và chấp nhận chi phí. Không mặc định yêu cầu exact total cho mọi trang search.
+If business requirements demand an exact number, configure tracking accordingly and accept the cost. Do not demand exact totals by default for every search page.
 
-### 3.5. Execution duration và shard statistics
+### 3.5. Execution duration and shard statistics
 
-getExecutionDuration() phản ánh thời gian thực thi do Elasticsearch báo về, không phải toàn bộ thời gian người dùng chờ ở trình duyệt. Nó không thay thế latency đo tại ứng dụng, vốn còn gồm network, queue, serialization và xử lý sau search.
+`getExecutionDuration()` reflects execution time reported by Elasticsearch, not the total time a user waits in the browser. It does not replace application-measured latency, which also includes network, queuing, serialization, and post-search processing.
 
-getSearchShardStatistics() giúp quan sát số shard được tham gia/thành công/thất bại và lỗi shard nếu có. Khi kết quả thiếu hoặc không ổn định, cần kiểm tra shard failures thay vì chỉ dựa vào số hit. Metadata shard có thể null tùy đường thực thi/response.
+`getSearchShardStatistics()` helps observe participating/successful/failed shard counts and shard errors if any. When results are missing or unstable, inspect shard failures rather than looking only at hit counts. Shard metadata may be null depending on execution path/response.
 
-## 4. Truy vấn bằng repository và ElasticsearchOperations
+## 4. Querying with repositories and ElasticsearchOperations
 
-### 4.1. Repository trả SearchHits
+### 4.1. Repositories returning SearchHits
 
-Repository method có thể trả SearchHits<T>, List<SearchHit<T>> hoặc Stream<SearchHit<T>> khi cần metadata theo document:
+Repository methods can return `SearchHits<T>`, `List<SearchHit<T>>`, or `Stream<SearchHit<T>>` when per-document metadata is needed:
 
 ```java
 import org.springframework.data.elasticsearch.repository.ElasticsearchRepository;
@@ -276,7 +276,7 @@ public interface ProductRepository
 }
 ```
 
-Ví dụ gọi repository:
+Example calling the repository:
 
 ```java
 SearchHits<Product> hits = productRepository.findByStatus("published");
@@ -292,11 +292,11 @@ for (SearchHit<Product> hit : hits) {
 }
 ```
 
-Nếu chỉ trả List<Product>, ứng dụng sẽ không còn SearchHit metadata. Chọn return type dựa trên nhu cầu của tầng gọi; không cần giữ metadata nếu use case chỉ cần entity.
+If returning only `List<Product>`, the application loses `SearchHit` metadata. Choose the return type based on caller needs; do not carry metadata unnecessarily if the use case only needs entities.
 
-### 4.2. Repository trả SearchPage
+### 4.2. Repositories returning SearchPage
 
-Khi cần phân trang theo mô hình Spring Data Page và vẫn giữ search metadata:
+When pagination following the Spring Data `Page` model is needed while preserving search metadata:
 
 ```java
 import org.springframework.data.domain.PageRequest;
@@ -327,11 +327,11 @@ for (SearchHit<Product> hit : page.getContent()) {
 }
 ```
 
-SearchPage<T> có generic là entity type T, nhưng content của Page là SearchHit<T>. Vì vậy vòng lặp nhận SearchHit<Product>, không phải Product. Gọi getSearchHits() để truy cập metadata cấp search như aggregations và execution duration.
+`SearchPage<T>` is parameterized by entity type `T`, yet the `Page` content is `SearchHit<T>`. Therefore, loops receive `SearchHit<Product>`, not `Product`. Call `getSearchHits()` to access search-level metadata like aggregations and execution duration.
 
-### 4.3. Dùng ElasticsearchOperations với CriteriaQuery
+### 4.3. Using ElasticsearchOperations with CriteriaQuery
 
-CriteriaQuery phù hợp với điều kiện đơn giản có thể biểu diễn bằng Criteria:
+`CriteriaQuery` fits simple conditions expressible with `Criteria`:
 
 ```java
 import org.springframework.data.domain.PageRequest;
@@ -355,24 +355,24 @@ SearchHits<Product> hits = operations.search(
 );
 ```
 
-Criteria API giúp diễn đạt điều kiện theo property và Spring Data sẽ chuyển chúng thành query Elasticsearch. Cần nhớ AND/OR của Criteria được chuyển thành bool must/should; hãy kiểm tra semantics khi ghép nhiều subCriteria.
+The Criteria API expresses conditions by property and Spring Data translates them into Elasticsearch queries. Remember that `Criteria` AND/OR translate to `bool` `must`/`should`; verify semantics when combining multiple sub-criteria.
 
-### 4.4. Khi nào dùng NativeQuery?
+### 4.4. When to use NativeQuery?
 
-NativeQuery là lựa chọn cho truy vấn phức tạp hoặc khi cần sử dụng trực tiếp query/aggregation builders của Elasticsearch Java API Client. Ví dụ:
+`NativeQuery` is the choice for complex queries or when direct use of Elasticsearch Java API Client query/aggregation builders is needed. Examples:
 
-- bool query nhiều nhánh, nested query hoặc function score.
-- terms/date histogram/metric aggregation.
-- highlight, rescore, field collapse hoặc search extensions.
-- search-after và Point in Time.
+- Multi-branch `bool` queries, `nested` queries, or `function_score`.
+- `terms`/`date_histogram`/metric aggregations.
+- Highlights, rescore, field collapse, or search extensions.
+- `search_after` and Point in Time.
 
-StringQuery nhận Query DSL dạng JSON string, hữu ích khi đã có sẵn JSON query nhưng kém an toàn kiểu hơn NativeQuery. CriteriaQuery dễ đọc cho điều kiện đơn giản. Không cần dùng NativeQuery cho mọi truy vấn.
+`StringQuery` takes Query DSL as a JSON string, useful when a JSON query already exists, though less type-safe than `NativeQuery`. `CriteriaQuery` is readable for simple conditions. Do not force `NativeQuery` for every query.
 
-## 5. Metadata nâng cao trên từng hit
+## 5. Advanced per-hit metadata
 
 ### 5.1. Highlight fields
 
-Highlight trả về các đoạn văn bản được Elasticsearch đánh dấu theo query. Dùng repository annotation:
+Highlighting returns text snippets marked up by Elasticsearch based on the query. Using repository annotations:
 
 ```java
 @Highlight(fields = {
@@ -382,7 +382,7 @@ Highlight trả về các đoạn văn bản được Elasticsearch đánh dấu
 SearchHits<Product> findByNameOrDescription(String name, String description);
 ```
 
-Đọc highlight:
+Reading highlights:
 
 ```java
 for (SearchHit<Product> hit : hits) {
@@ -394,25 +394,25 @@ for (SearchHit<Product> hit : hits) {
 }
 ```
 
-Highlight là metadata hiển thị, không phải bản source đã sửa. Không ghi snippet highlight ngược lại document. Các tag đánh dấu mặc định có thể cần được cấu hình theo frontend; nếu render HTML, phải escape nội dung không tin cậy và chỉ cho phép markup được kiểm soát.
+Highlights are display metadata, not modified source data. Do not write highlight snippets back into the document. Default marker tags may need frontend-aligned configuration; if rendering HTML, escape untrusted content and only allow controlled markup.
 
-### 5.2. Inner hits và nested metadata
+### 5.2. Inner hits and nested metadata
 
-Khi query nested có inner_hits, SearchHit cha có thể chứa SearchHits con theo tên inner hit. Dùng getInnerHits(name) để đọc. Mỗi inner hit lại có content và metadata riêng.
+When a `nested` query includes `inner_hits`, the parent `SearchHit` can contain child `SearchHits` keyed by inner hit name. Use `getInnerHits(name)` to read them. Each inner hit has its own content and metadata.
 
-Inner hits hữu ích khi một order có nhiều line items và query chỉ match một vài line item. Ứng dụng có thể hiển thị chính xác item đã match thay vì toàn bộ mảng items.
+Inner hits are helpful when an order has many line items and a query matches only a few line items. The application can display the exact matched items instead of the entire array.
 
-Không giả định mọi SearchHit đều có inner hits. Nếu query không khai báo inner_hits hoặc document không có nested object match, giá trị tương ứng có thể không tồn tại.
+Do not assume every `SearchHit` has inner hits. If the query omits `inner_hits` or a document has no matching nested objects, the corresponding value may be absent.
 
-### 5.3. Explanation và matched queries
+### 5.3. Explanation and matched queries
 
-Nếu query yêu cầu explain, SearchHit có thể cung cấp Explanation. Explanation giúp debug score, nhưng tạo overhead và không nên bật cho mọi request production.
+If the query requests `explain`, `SearchHit` can provide an `Explanation`. Explanations help debug scoring, but add overhead and should not be enabled for all production requests.
 
-Named queries có thể được trả về trong getMatchedQueries(). Đây là cách xác định những nhánh điều kiện nào đã match, ví dụ một sản phẩm khớp nhãn “popular” hoặc “discounted”. Cần đặt tên query trong NativeQuery DSL trước khi đọc metadata này.
+Named queries can be returned in `getMatchedQueries()`. This identifies which query branches matched, such as a product matching a "popular" or "discounted" label. Name the queries in the `NativeQuery` DSL before reading this metadata.
 
-### 5.4. Source filtering và DTO
+### 5.4. Source filtering and DTOs
 
-Source filtering giúp giảm lượng dữ liệu truyền về:
+Source filtering reduces payload size returned over the wire:
 
 ```java
 import org.springframework.data.elasticsearch.annotations.SourceFilters;
@@ -421,13 +421,13 @@ import org.springframework.data.elasticsearch.annotations.SourceFilters;
 SearchHits<Product> findByStatus(String status);
 ```
 
-Khi chỉ include một số field, các property còn lại của entity có thể null. Không chuyển entity đó sang update request vì có thể ghi đè dữ liệu bị thiếu. Với response API, nên map sang DTO chỉ chứa các field được yêu cầu thay vì coi entity source-filtered là document đầy đủ.
+When only certain fields are included, the remaining entity properties may be null. Do not pass such entities into update requests because missing fields could overwrite existing data. For API responses, map to a DTO containing only the requested fields rather than treating a source-filtered entity as a complete document.
 
-## 6. SearchPage và phân trang thông thường
+## 6. SearchPage and standard pagination
 
-### 6.1. PageRequest, Sort và SearchPage
+### 6.1. PageRequest, Sort, and SearchPage
 
-SearchPage hỗ trợ cách điều hướng quen thuộc:
+`SearchPage` supports familiar navigation:
 
 ```java
 Pageable pageable = PageRequest.of(
@@ -451,52 +451,52 @@ if (firstPage.hasNext()) {
 }
 ```
 
-Sort property phải tương thích với mapping. Với text field cần sort theo keyword subfield, không sort trực tiếp theo analyzed text. Tên property trong Spring Data có thể được chuyển sang tên field theo mapping/converter; hãy xác minh field mapping khi sort không hoạt động.
+Sort properties must be compatible with the mapping. For `text` fields, sort on a `keyword` subfield rather than directly on analyzed text. Property names in Spring Data may be translated into field names according to mappings/converters; verify field mappings when sorting fails.
 
-### 6.2. Giới hạn from/size và deep pagination
+### 6.2. from/size limits and deep pagination
 
-PageRequest thường được chuyển thành from/size. Elasticsearch giới hạn tổng số hit có thể truy cập qua cơ chế này bằng index.max_result_window (mặc định thường là 10.000). Tăng giới hạn lớn làm tăng bộ nhớ và chi phí mỗi shard vì Elasticsearch phải giữ các hit ứng viên trước khi coordinating node hợp nhất.
+`PageRequest` is typically translated into `from`/`size`. Elasticsearch caps the total hits accessible via this mechanism using `index.max_result_window` (commonly defaulting to 10,000). Raising the limit significantly increases memory and per-shard cost because Elasticsearch must retain candidate hits before the coordinating node merges them.
 
-Page/offset phù hợp cho:
+Page/offset fits:
 
-- Trang kết quả đầu và các trang gần đầu.
-- UI cần nhảy đến một page cụ thể.
-- Tập dữ liệu vừa phải và tổng số hit có thể đếm hợp lý.
+- The first page of results and pages near the beginning.
+- UIs needing to jump to a specific page number.
+- Moderate datasets where counting total hits is reasonable.
 
-Với export hoặc duyệt hàng trăm nghìn/millions document, không nên tăng max_result_window vô hạn. Dùng search_after với PIT hoặc streaming/scroll phù hợp hơn.
+For exports or scanning hundreds of thousands/millions of documents, do not raise `max_result_window` indefinitely. Use `search_after` with PIT or streaming/scroll instead.
 
-### 6.3. Sort phải ổn định
+### 6.3. Sorting must be deterministic
 
-Khi dùng offset pagination, document mới được index hoặc xóa trong lúc người dùng chuyển trang có thể làm một document lặp lại hoặc bị bỏ qua. Sort theo field không duy nhất cũng có thể tạo thứ tự không ổn định giữa các lần search.
+With offset pagination, documents indexed or deleted while a user paginates can cause duplicates or skipped items. Sorting by a non-unique field can also yield unstable ordering across search calls.
 
-Nên thêm tie-breaker duy nhất, ví dụ createdAt rồi sku hoặc ID. Với deep pagination, search_after cần thứ tự sort ổn định và cursor từ hit cuối trang trước.
+Add a unique tie-breaker, such as `createdAt` followed by `sku` or ID. For deep pagination, `search_after` requires deterministic sorting and a cursor from the last hit of the previous page.
 
-## 7. Aggregation trong Spring Data Elasticsearch
+## 7. Aggregations in Spring Data Elasticsearch
 
-### 7.1. Aggregation dùng để làm gì?
+### 7.1. What are aggregations used for?
 
-Aggregation tổng hợp các document phù hợp với query thành bucket hoặc metric. Search hit trả lời “document nào khớp?”, còn aggregation trả lời “nhóm document có phân bố ra sao?” hoặc “giá trị tổng hợp là bao nhiêu?”.
+Aggregations summarize documents matching a query into buckets or metrics. Search hits answer "which documents match?", while aggregations answer "how are matching documents distributed?" or "what is the aggregated value?".
 
-Các nhóm thường gặp:
+Common categories:
 
-| Nhóm | Ví dụ | Kết quả |
+| Category | Examples | Result |
 | --- | --- | --- |
-| Bucket | terms, date_histogram, range, filters | Nhóm document theo giá trị/khoảng thời gian. |
-| Metric | avg, sum, min, max, stats, cardinality | Tính toán trên một field. |
-| Pipeline | derivative, moving_fn, cumulative_sum | Tính trên kết quả của aggregation khác. |
+| Bucket | `terms`, `date_histogram`, `range`, `filters` | Groups documents by values or time intervals. |
+| Metric | `avg`, `sum`, `min`, `max`, `stats`, `cardinality` | Computes calculations over a field. |
+| Pipeline | `derivative`, `moving_fn`, `cumulative_sum` | Computes over results of other aggregations. |
 
-Use case phổ biến:
+Common use cases:
 
-- Facet đếm sản phẩm theo category/brand.
-- Tính average/min/max price cho tập kết quả.
-- Biểu đồ số đơn hàng theo ngày hoặc tháng.
-- Phân tích số lượng theo status, tenant hoặc region.
+- Facet counts of products by category/brand.
+- Computing average/min/max price for a result set.
+- Charting order counts by day or month.
+- Analyzing counts by status, tenant, or region.
 
-Aggregation thường được đặt cùng query trong một request. Query xác định tập document đầu vào; aggregation xử lý tập document match đó. Kích thước trang hit không giới hạn tập document dùng cho aggregation.
+Aggregations are typically placed alongside a query in a single request. The query defines the input document set; the aggregation processes all matching documents. Hit page size does not restrict the documents aggregated.
 
-### 7.2. Dùng NativeQuery để tạo aggregation
+### 7.2. Using NativeQuery to build aggregations
 
-CriteriaQuery phù hợp với điều kiện đơn giản. Khi cần aggregation, NativeQuery cho phép sử dụng builder của Elasticsearch Java API Client:
+`CriteriaQuery` suits simple conditions. When aggregations are needed, `NativeQuery` lets you use the Elasticsearch Java API Client builders:
 
 ```java
 import co.elastic.clients.elasticsearch._types.aggregations.Aggregation;
@@ -534,11 +534,11 @@ SearchHits<Product> result =
     operations.search(query, Product.class, IndexCoordinates.of("products"));
 ```
 
-Query ở trên vừa trả tối đa 10 SearchHit<Product>, vừa trả terms buckets theo category và average price. Aggregation không bị giới hạn ở 10 hit đang hiển thị; nó được tính trên toàn bộ document match query, trừ khi aggregation có filter riêng.
+The query above returns up to 10 `SearchHit<Product>` items, plus `terms` buckets by `category` and the average `price`. Aggregations are not limited to the 10 displayed hits; they are computed across all documents matching the query, unless an aggregation defines its own filter.
 
-### 7.3. Aggregation-only query
+### 7.3. Aggregation-only queries
 
-Nếu chỉ cần số liệu, không cần trả document:
+If only metrics are needed without returning documents:
 
 ```java
 NativeQuery aggregationOnly = NativeQuery.builder()
@@ -558,11 +558,11 @@ SearchHits<Product> aggregationResult =
     operations.search(aggregationOnly, Product.class);
 ```
 
-Max results bằng 0 yêu cầu không trả search hits; aggregation vẫn được trả trong SearchHits metadata. Cách này giảm dữ liệu truyền về khi màn hình chỉ hiển thị chart/facet.
+Setting max results to 0 requests no search hits; aggregations are still returned in `SearchHits` metadata. This reduces payload transfer when the screen only displays charts/facets.
 
-### 7.4. Đọc aggregation container
+### 7.4. Reading the aggregation container
 
-SearchHits.getAggregations() trả AggregationsContainer<?> và có thể null nếu request không có aggregation. Với client implementation hiện hành, container cụ thể là ElasticsearchAggregations:
+`SearchHits.getAggregations()` returns `AggregationsContainer<?>` and can be null if the request has no aggregations. With the current client implementation, the concrete container is `ElasticsearchAggregations`:
 
 ```java
 import org.springframework.data.elasticsearch.core.AggregationsContainer;
@@ -576,16 +576,16 @@ if (container instanceof ElasticsearchAggregations aggregations) {
         aggregations.get("by_category");
 
     if (categoryAggregation != null) {
-        // Đọc typed Aggregate bên dưới.
+        // Read the typed Aggregate underneath.
     }
 }
 ```
 
-Không cast container nếu chưa xác định client implementation. AggregationsContainer là abstraction của Spring Data; các client implementation khác có thể cung cấp kiểu concrete khác.
+Do not cast the container without checking the client implementation. `AggregationsContainer` is a Spring Data abstraction; other client implementations may provide different concrete types.
 
-### 7.5. Đọc terms aggregation theo kiểu dữ liệu
+### 7.5. Reading terms aggregations by data type
 
-ElasticsearchAggregation giữ một Spring Data Aggregation wrapper; gọi getAggregate() để lấy Aggregate từ Elasticsearch Java API Client. Sau đó kiểm tra variant trước khi đọc:
+`ElasticsearchAggregation` wraps a Spring Data `Aggregation` wrapper; call `getAggregate()` to retrieve the `Aggregate` from the Elasticsearch Java API Client. Then check the variant before reading:
 
 ```java
 import co.elastic.clients.elasticsearch._types.aggregations.Aggregate;
@@ -616,13 +616,13 @@ if (container instanceof ElasticsearchAggregations aggregations) {
 }
 ```
 
-Aggregate là tagged union: terms string trả variant sterms, terms numeric có variant tương ứng khác. Luôn kiểm tra isSterms()/isLterms()/isDterms() trước khi gọi accessor. Gọi sai accessor sẽ gây IllegalStateException.
+`Aggregate` is a tagged union: string `terms` return the `sterms` variant, while numeric `terms` return other corresponding variants. Always check `isSterms()`/`isLterms()`/`isDterms()` before calling the accessor. Calling the wrong accessor throws `IllegalStateException`.
 
-Buckets có thể được biểu diễn dưới dạng array hoặc keyed map tùy loại aggregation/cấu hình. Ví dụ terms aggregation thông thường dùng array. Với aggregation có keyed buckets, cần kiểm tra variant của Buckets trước khi gọi array() hoặc keyed().
+Buckets can be represented as an array or a keyed map depending on aggregation type/configuration. Standard `terms` aggregations use `array`. For aggregations with keyed buckets, check the `Buckets` variant before calling `array()` or `keyed()`.
 
-### 7.6. Đọc metric aggregation
+### 7.6. Reading metric aggregations
 
-Metric aggregation trả một giá trị hoặc một nhóm thống kê, không phải danh sách bucket. Ví dụ đọc average price:
+Metric aggregations return a single value or a set of statistics rather than a bucket list. Example reading average price:
 
 ```java
 if (container instanceof ElasticsearchAggregations aggregations) {
@@ -643,11 +643,11 @@ if (container instanceof ElasticsearchAggregations aggregations) {
 }
 ```
 
-Với sum, dùng isSum()/sum().value(); với min/max dùng variant tương ứng. Giá trị metric có thể null khi không có document/value phù hợp; kiểm tra kết quả trước khi dùng như một số hợp lệ.
+For `sum`, use `isSum()`/`sum().value()`; for `min`/`max`, use their respective variants. Metric values can be null when no matching documents/values exist; check the result before treating it as a valid number.
 
-### 7.7. Date histogram aggregation
+### 7.7. Date histogram aggregations
 
-Date histogram nhóm document theo interval thời gian. Ví dụ số sản phẩm được tạo theo tháng:
+Date histograms group documents into time intervals. Example counting products created per month:
 
 ```java
 import co.elastic.clients.elasticsearch._types.aggregations.Aggregation;
@@ -670,57 +670,57 @@ SearchHits<Product> monthlyResult =
     operations.search(monthlyQuery, Product.class);
 ```
 
-Date histogram có thể dùng calendar interval (ngày/tháng/năm theo lịch) hoặc fixed interval (khoảng thời gian cố định). Chọn theo ý nghĩa nghiệp vụ; tháng lịch không có số milliseconds cố định. Time zone ảnh hưởng ranh giới bucket, đặc biệt khi báo cáo theo ngày làm việc tại một khu vực.
+Date histograms can use calendar intervals (calendar days/months/years) or fixed intervals (fixed durations). Choose according to business meaning; calendar months do not have a fixed number of milliseconds. Time zones affect bucket boundaries, especially when reporting by business days in a specific region.
 
-### 7.8. Nested aggregations và filter scope
+### 7.8. Nested aggregations and filter scope
 
-Aggregation lồng nhau cho phép phân tích theo nhiều cấp, ví dụ category rồi brand. Mỗi bucket con chỉ tổng hợp document nằm trong bucket cha. Filter aggregation có thể tạo các tập con khác nhau trong cùng một request.
+Nested aggregations allow multi-level breakdowns, such as `category` then `brand`. Each child bucket only aggregates documents residing in its parent bucket. Filter aggregations can create distinct subsets within the same request.
 
-Khi đọc nested aggregation, cần đi theo đúng cây kết quả: aggregation cha → bucket → aggregation con. Không giả định mọi bucket có cùng loại aggregation con hoặc có dữ liệu.
+When reading nested aggregations, traverse the result tree accurately: parent aggregation -> bucket -> child aggregation. Do not assume every bucket has the same child aggregation type or contains data.
 
-## 8. Metadata và độ chính xác của aggregation
+## 8. Aggregation metadata and accuracy
 
-### 8.1. Terms aggregation không phải lúc nào cũng có count chính xác tuyệt đối
+### 8.1. Terms aggregations do not always have exact counts
 
-Terms aggregation được phân tán theo shard. Mỗi shard gửi candidate buckets về coordinating node để reduce. Với cardinality cao và size nhỏ, một số term có thể không nằm trong candidate list của shard, làm count bucket toàn cục có sai số.
+`terms` aggregations are distributed across shards. Each shard sends candidate buckets to the coordinating node for reduction. With high cardinality and small `size`, some terms may miss a shard's candidate list, introducing error into global bucket counts.
 
-Các trường cần quan sát:
+Fields to inspect:
 
-- doc_count: số document được ghi nhận trong bucket.
-- doc_count_error_upper_bound: cận trên của sai số count khi được tính/trả về.
-- sum_other_doc_count: tổng document count của các bucket không được trả trong danh sách top buckets.
-- size: số bucket tối đa trả về.
-- shard_size: số candidate bucket lấy từ mỗi shard; tăng có thể cải thiện độ chính xác nhưng tăng memory/network.
+- `doc_count`: number of documents recorded in the bucket.
+- `doc_count_error_upper_bound`: upper bound on count error when computed/returned.
+- `sum_other_doc_count`: total document count of buckets omitted from the top bucket list.
+- `size`: maximum number of buckets returned.
+- `shard_size`: number of candidate buckets fetched from each shard; increasing it improves accuracy at higher memory/network cost.
 
-Không dùng terms aggregation size nhỏ để suy ra danh sách đầy đủ mọi giá trị có cardinality lớn. Nếu cần duyệt toàn bộ bucket, xem composite aggregation và pagination.
+Do not use small-sized `terms` aggregations to infer a complete list of all high-cardinality values. When iterating through all buckets is needed, look into `composite` aggregations and pagination.
 
-### 8.2. Cardinality là ước lượng
+### 8.2. Cardinality is approximate
 
-Cardinality aggregation dùng thuật toán ước lượng để đếm số giá trị duy nhất. Precision threshold có thể điều chỉnh trade-off giữa độ chính xác và memory, nhưng không biến cardinality thành phép đếm chính xác tuyệt đối trong mọi trường hợp.
+The `cardinality` aggregation uses an approximation algorithm to count unique values. The `precision_threshold` setting tunes the trade-off between accuracy and memory, but does not turn `cardinality` into an exact count in all cases.
 
-Nếu nghiệp vụ yêu cầu đối soát chính xác, cân nhắc dữ liệu đã chuẩn hóa, composite aggregation hoặc nguồn dữ liệu transactional phù hợp thay vì chỉ dựa vào cardinality.
+If business logic requires exact reconciliation, consider normalized data, `composite` aggregations, or an appropriate transactional data source rather than relying solely on `cardinality`.
 
-### 8.3. Query, hit count và aggregation scope
+### 8.3. Query, hit count, and aggregation scope
 
-Một query có thể đồng thời trả:
+A single query can return all three:
 
-- Search hits: chịu ảnh hưởng bởi from/size/pageable.
-- Total hits: chịu ảnh hưởng bởi track_total_hits.
-- Aggregations: thường tính trên toàn bộ document match query, không chỉ trang hit đang trả.
+- Search hits: governed by `from`/`size`/`Pageable`.
+- Total hits: governed by `track_total_hits`.
+- Aggregations: typically computed over all documents matching the query, not just the current page of hits.
 
-Nếu cần aggregation chỉ trên một subset khác với query chính, dùng filter aggregation hoặc cấu trúc query/aggregation phù hợp. Không lấy số hit của trang hiện tại rồi coi đó là denominator của aggregation toàn cục.
+If an aggregation needs a subset different from the main query, use a `filter` aggregation or an appropriate query/aggregation structure. Do not take the current page's hit count as the denominator for global aggregations.
 
-## 9. Deep pagination bằng search_after và PIT
+## 9. Deep pagination with search_after and PIT
 
-### 9.1. Vì sao không dùng page offset cho dữ liệu lớn?
+### 9.1. Why avoid page offsets for large datasets?
 
-PageRequest dựa trên from/size. Khi from tăng cao, mỗi shard phải giữ và xử lý nhiều hit trước khi coordinator có thể lấy đúng đoạn trang cần trả. Điều này làm tăng memory, CPU và network.
+`PageRequest` relies on `from`/`size`. As `from` grows large, each shard must retain and process many hits before the coordinator can extract the target slice. This drives up memory, CPU, and network usage.
 
-Với tập dữ liệu lớn, search_after dùng sort values của hit cuối trang trước làm cursor. Request tiếp theo tiếp tục sau cursor đó, không phải bỏ qua một offset lớn.
+For large datasets, `search_after` uses the sort values of the previous page's last hit as a cursor. The next request resumes right after that cursor without skipping a large offset.
 
-### 9.2. Search_after cần sort ổn định
+### 9.2. Search_after requires deterministic sorting
 
-Query phải có sort rõ ràng. Nếu sort field không duy nhất, thêm tie-breaker duy nhất để không có hai document cùng vị trí sort:
+The query must have an explicit sort. If the sort field is not unique, add a unique tie-breaker so no two documents share the same sort position:
 
 ```java
 import co.elastic.clients.elasticsearch._types.SortOrder;
@@ -752,26 +752,26 @@ if (firstPage.hasSearchHits()) {
         firstPage.getSearchHit(firstPage.getSearchHits().size() - 1);
 
     List<Object> cursor = lastHit.getSortValues();
-    // Truyền cursor này vào withSearchAfter(...) của query kế tiếp.
+    // Pass this cursor into withSearchAfter(...) on the next query.
 }
 ```
 
-Sort values phải được lấy từ SearchHit cuối trang, giữ nguyên thứ tự và kiểu dữ liệu mà Elasticsearch trả về. Không tự tạo cursor từ field trong entity vì nó có thể khác định dạng sort value của server.
+Sort values must be taken from the last `SearchHit` on the page, preserving the exact order and data types returned by Elasticsearch. Do not manually construct a cursor from entity fields because they may differ from the server's sort value formatting.
 
-### 9.3. PIT giữ snapshot ổn định
+### 9.3. PIT maintains a stable snapshot
 
-Nếu index vẫn nhận ghi/xóa trong lúc duyệt, các trang search_after không có snapshot có thể nhìn thấy dữ liệu thay đổi giữa các request. Point in Time tạo một view nhất quán trong một khoảng keep-alive.
+If the index keeps receiving writes/deletes during traversal, `search_after` pages without a snapshot can see shifting data across requests. Point in Time (PIT) creates a consistent view for a `keep-alive` duration.
 
-Quy trình:
+Workflow:
 
-1. Mở PIT cho index/alias cần duyệt.
-2. Gửi search đầu tiên với PIT và sort ổn định.
-3. Lấy sort values của hit cuối trang.
-4. Gửi request tiếp theo với search_after và PIT ID mới nhất được response trả về.
-5. Gia hạn keep-alive cho các request tiếp theo.
-6. Đóng PIT trong finally khi hoàn tất hoặc hủy công việc.
+1. Open a PIT for the target index/alias.
+2. Send the first search with the PIT and deterministic sort.
+3. Extract the sort values of the page's last hit.
+4. Send the next request with `search_after` and the latest PIT ID returned by the response.
+5. Renew `keep-alive` on subsequent requests.
+6. Close the PIT in a `finally` block when finished or aborted.
 
-Ví dụ khung triển khai:
+Implementation skeleton:
 
 ```java
 import java.time.Duration;
@@ -839,13 +839,13 @@ try {
 }
 ```
 
-Đây là khung minh họa cho batch reader; cần bổ sung cancellation, giới hạn thời gian và xử lý lỗi theo yêu cầu ứng dụng. Nếu response trả PIT ID mới, dùng ID mới cho request tiếp theo và đóng ID mới nhất ở cuối.
+This is an illustrative skeleton for a batch reader; add cancellation, time limits, and error handling as required by the application. If the response returns a new PIT ID, use that new ID for the next request and close the latest ID at the end.
 
-PIT giữ tài nguyên và có thời hạn. Không mở PIT rồi để người dùng giữ cursor vô thời hạn. Đặt keep-alive vừa đủ, luôn đóng PIT và giám sát các job bị dừng bất thường.
+PIT holds resources and has a timeout. Do not open a PIT and let users hold cursors indefinitely. Set a reasonable keep-alive, always close PITs, and monitor abnormally terminated jobs.
 
-### 9.4. Scroll và SearchHitsIterator
+### 9.4. Scroll and SearchHitsIterator
 
-SearchOperations.searchForStream trả SearchHitsIterator<T>. Iterator này dựa trên scroll context và phải được đóng:
+`SearchOperations.searchForStream` returns `SearchHitsIterator<T>`. This iterator is backed by a scroll context and must be closed:
 
 ```java
 import org.springframework.data.elasticsearch.core.SearchHit;
@@ -869,42 +869,42 @@ try (SearchHitsIterator<Product> iterator =
 }
 ```
 
-Scroll phù hợp cho batch export/reindex kiểu đọc tuần tự, không phải lựa chọn mặc định cho trang search tương tác. Luôn đóng iterator để giải phóng scroll context. Với phân trang deep có yêu cầu snapshot và cursor rõ ràng, ưu tiên PIT + search_after.
+Scroll suits sequential batch export/reindex tasks, not default interactive search pages. Always close the iterator to release the scroll context. For deep pagination requiring snapshots and explicit cursors, prefer PIT + `search_after`.
 
-### 9.5. So sánh cách phân trang
+### 9.5. Comparing pagination approaches
 
-| Cách | Điểm mạnh | Giới hạn/use case |
+| Approach | Strengths | Limits/use cases |
 | --- | --- | --- |
-| PageRequest (from/size) | Dễ tích hợp Page/SearchPage, nhảy đến page cụ thể | Không phù hợp offset rất sâu; chịu max_result_window. |
-| search_after | Hiệu quả cho duyệt tuần tự, không phải bỏ qua offset lớn | Cần sort ổn định và giữ cursor. |
-| PIT + search_after | Cursor ổn định khi index có ghi mới trong lúc duyệt | Phải quản lý PIT lifecycle và keep-alive. |
-| Scroll/SearchHitsIterator | Duyệt batch lớn tuần tự, có iterator | Giữ scroll context; phải đóng; không dành cho UI pagination thông thường. |
+| `PageRequest` (`from`/`size`) | Easy integration with `Page`/`SearchPage`, jumping to specific pages | Unsuitable for very deep offsets; bounded by `max_result_window`. |
+| `search_after` | Efficient sequential traversal without skipping large offsets | Requires deterministic sort and holding cursor state. |
+| PIT + `search_after` | Stable cursor when the index receives concurrent writes during traversal | Must manage PIT lifecycle and keep-alive. |
+| Scroll/`SearchHitsIterator` | Sequential large batch scanning with an iterator | Holds scroll context; must be closed; not meant for standard UI pagination. |
 
 ## 10. Troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| Không đọc được score | Query dùng filter hoặc sort theo field | Chỉ dùng score khi request thực sự có relevance scoring; không diễn giải NaN/0 như ranking. |
-| Highlight rỗng | Query chưa bật highlight, field không match hoặc field không hỗ trợ highlight | Kiểm tra annotation/query highlight và mapping field. |
-| Sort theo text lỗi | Field text không có doc values/fielddata phù hợp | Dùng keyword multi-field. |
-| SearchPage không có content | Query không match hoặc page offset vượt số kết quả | Kiểm tra total hits, page number, query và time filter. |
-| Total hits hiển thị sai | Relation là GREATER_THAN_OR_EQUAL_TO do giới hạn tracking | Đọc getTotalHitsRelation và hiển thị cận dưới; bật exact tracking khi cần. |
-| Aggregation không xuất hiện | Query không yêu cầu aggregation hoặc đọc sai container | Kiểm tra hasAggregations và kiểu client container. |
-| Class cast khi đọc aggregation | Đang cast container sang kiểu implementation khác | Kiểm tra instanceof ElasticsearchAggregations và import đúng package. |
-| IllegalStateException khi đọc bucket | Gọi sai Aggregate variant hoặc Buckets variant | Kiểm tra isSterms/isLterms/isAvg và isArray/isKeyed trước accessor. |
-| Terms aggregation thiếu bucket | Size/shard_size nhỏ hoặc field cardinality cao | Tăng candidate size có kiểm soát hoặc dùng composite aggregation. |
-| Count của terms bucket lệch | Distributed terms aggregation có count error | Đọc doc_count_error_upper_bound và sum_other_doc_count. |
-| Average/sum là null hoặc không có giá trị | Không có document/value hợp lệ trong bucket | Kiểm tra query scope, field mapping và missing values. |
-| search_after lặp hoặc bỏ document | Sort không duy nhất hoặc cursor bị tự tạo sai | Thêm tie-breaker duy nhất; dùng nguyên sortValues từ hit cuối trang. |
-| PIT search lỗi sau một thời gian | PIT hết keep-alive hoặc dùng ID cũ | Gia hạn keep-alive, cập nhật PIT ID từ response và đóng đúng ID cuối. |
-| Scroll context bị giữ lâu | Iterator không được close hoặc job bị dừng | Dùng try-with-resources và theo dõi thời gian job. |
-| Aggregation chậm | Cardinality cao, nhiều buckets hoặc sub-aggregations lớn | Giảm bucket size, lọc dữ liệu, dùng composite hoặc tách báo cáo. |
+| Cannot read score | Query uses filter or sorts by field | Only use score when the request actually performs relevance scoring; do not interpret NaN/0 as ranking. |
+| Empty highlights | Query did not enable highlighting, field did not match, or field does not support highlighting | Check highlight annotations/query and field mapping. |
+| Sort on text fails | `text` field lacks suitable doc values/fielddata | Use a `keyword` multi-field. |
+| `SearchPage` has empty content | Query matches nothing or page offset exceeds result count | Check total hits, page number, query, and time filters. |
+| Total hits displays inaccurately | Relation is `GREATER_THAN_OR_EQUAL_TO` due to tracking limit | Read `getTotalHitsRelation` and display lower bound; enable exact tracking when needed. |
+| Aggregation missing | Query did not request aggregation or read wrong container | Check `hasAggregations` and client container type. |
+| Class cast reading aggregation | Casting container to another implementation type | Check `instanceof ElasticsearchAggregations` and import the right package. |
+| `IllegalStateException` reading buckets | Calling wrong `Aggregate` variant or `Buckets` variant | Check `isSterms`/`isLterms`/`isAvg` and `isArray`/`isKeyed` before accessors. |
+| `terms` aggregation missing buckets | Small `size`/`shard_size` or high field cardinality | Increase candidate sizes carefully or use `composite` aggregation. |
+| `terms` bucket counts off | Distributed `terms` aggregation has count error | Inspect `doc_count_error_upper_bound` and `sum_other_doc_count`. |
+| Average/sum is null or missing | No valid documents/values in bucket | Check query scope, field mapping, and missing values. |
+| `search_after` repeats or skips documents | Non-unique sort or manually fabricated cursor | Add a unique tie-breaker; use raw `sortValues` from the page's last hit. |
+| PIT search fails after a while | PIT keep-alive expired or stale ID used | Renew keep-alive, update PIT ID from responses, and close the final ID. |
+| Scroll context held too long | Iterator not closed or job stalled | Use try-with-resources and monitor job duration. |
+| Slow aggregations | High cardinality, too many buckets, or large sub-aggregations | Reduce bucket size, filter data, use `composite`, or separate reporting. |
 
-## 11. Lab: tìm kiếm sản phẩm, phân trang và facet
+## 11. Lab: product search, pagination, and facets
 
-Lab dùng index riêng products-spring-search-lab. Thực hiện trong cluster thử nghiệm.
+This lab uses a dedicated index `products-spring-search-lab`. Run it in a test cluster.
 
-### Bước 1 — Tạo index và dữ liệu
+### Step 1 — Create index and data
 
 ```http
 PUT /products-spring-search-lab
@@ -957,7 +957,7 @@ POST /products-spring-search-lab/_bulk?refresh=true
 {"sku":"P-005","name":"Wireless Mouse","description":"Ergonomic wireless mouse","category":"accessories","brand":"Acme","price":25.0,"status":"published","created_at":"2026-11-05T10:00:00Z"}
 ```
 
-### Bước 2 — Tạo repository
+### Step 2 — Create repository
 
 ```java
 public interface ProductRepository
@@ -967,11 +967,11 @@ public interface ProductRepository
 }
 ```
 
-### Bước 3 — Đọc SearchHit metadata
+### Step 3 — Read SearchHit metadata
 
-Gọi repository với page size 2, in ID, score, index, sort values và content. Kiểm tra SearchPage.getSearchHits() để đọc total hits relation và execution duration.
+Call the repository with page size 2, print ID, score, index, sort values, and content. Inspect `SearchPage.getSearchHits()` to read total hits relation and execution duration.
 
-### Bước 4 — Tạo facet aggregation
+### Step 4 — Create facet aggregations
 
 ```java
 NativeQuery facetQuery = NativeQuery.builder()
@@ -994,76 +994,76 @@ SearchHits<Product> facetHits = operations.search(
 );
 ```
 
-Đọc categories bằng ElasticsearchAggregations, sau đó kiểm tra Aggregate variant là string terms trước khi duyệt buckets. Đọc average_price bằng variant avg. Kết quả mong đợi có các category accessories và adapters; category home không xuất hiện vì document đó có status draft.
+Read `categories` via `ElasticsearchAggregations`, then verify the `Aggregate` variant is string `terms` before iterating buckets. Read `average_price` via the `avg` variant. Expected results include categories `accessories` and `adapters`; category `home` does not appear because that document has status `draft`.
 
-### Bước 5 — Tạo highlight
+### Step 5 — Add highlighting
 
-Thêm highlight cho description và gọi repository/search query tương ứng. In getHighlightField("description") và so sánh với content gốc.
+Add highlighting for `description` and invoke the corresponding repository/search query. Print `getHighlightField("description")` and compare with the original content.
 
-### Bước 6 — Phân trang và search_after
+### Step 6 — Pagination and search_after
 
-Đọc trang đầu với hai hit, lấy sort values của hit cuối. Gửi request kế tiếp với cùng query/sort và search_after cursor. Thêm PIT nếu lab được chạy đồng thời với ingestion; đóng PIT khi kết thúc.
+Read the first page with two hits and grab the sort values of the last hit. Send the next request with the same query/sort and `search_after` cursor. Add a PIT if running the lab concurrently with ingestion; close the PIT upon completion.
 
-### Bước 7 — Tiêu chí pass
+### Step 7 — Pass criteria
 
-- Phân biệt được entity content với SearchHit metadata.
-- Đọc được ID, index, score, sort values và highlight.
-- Đọc được total hits relation và execution duration.
-- Tạo SearchPage và điều hướng trang.
-- Tạo terms aggregation và metric aggregation bằng NativeQuery.
-- Đọc đúng ElasticsearchAggregations và kiểm tra Aggregate variant.
-- Giải thích vì sao facet chỉ đếm document match query.
-- Dùng sort values cho search_after và đóng PIT/iterator sau khi dùng.
+- Distinguish entity content from `SearchHit` metadata.
+- Read ID, index, score, sort values, and highlights.
+- Read total hits relation and execution duration.
+- Create `SearchPage` and navigate pages.
+- Build `terms` and metric aggregations using `NativeQuery`.
+- Read `ElasticsearchAggregations` properly and check `Aggregate` variants.
+- Explain why facets only count documents matching the query.
+- Use sort values for `search_after` and close PIT/iterators after use.
 
-## 12. Checklist trước khi đưa search API vào production
+## 12. Pre-production checklist for search APIs
 
 ### Result metadata
 
-1. API có thực sự cần SearchHit metadata hay chỉ cần entity content?
-2. Response có phân biệt total hits chính xác và cận dưới không?
-3. Score có ý nghĩa với query/sort hiện tại không?
-4. Highlight đã được escape trước khi render chưa?
-5. Explanation có chỉ bật cho debug hoặc use case được kiểm soát không?
-6. Source filtering có làm entity thiếu field và vô tình được dùng để update không?
+1. Does the API truly need `SearchHit` metadata or only entity content?
+2. Does the response distinguish exact total hits from lower bounds?
+3. Is score meaningful for the current query/sort?
+4. Are highlights escaped before rendering?
+5. Is `explain` enabled only for debugging or controlled use cases?
+6. Does source filtering leave missing fields on entities that could accidentally be used in updates?
 
 ### Pagination
 
-1. Page size có giới hạn hợp lý không?
-2. Sort có dùng field phù hợp mapping và có tie-breaker ổn định không?
-3. Có tránh offset pagination quá sâu không?
-4. Search-after có dùng sort values nguyên bản từ hit cuối không?
-5. PIT có keep-alive vừa đủ và luôn được đóng không?
-6. SearchHitsIterator/scroll có luôn được close không?
+1. Is page size reasonably bounded?
+2. Does sorting use mapping-compatible fields and a deterministic tie-breaker?
+3. Is overly deep offset pagination avoided?
+4. Does `search_after` use raw sort values from the last hit?
+5. Do PITs have an adequate keep-alive and get closed reliably?
+6. Are `SearchHitsIterator`/scroll contexts always closed?
 
 ### Aggregations
 
-1. Field aggregation có mapping keyword/numeric/date đúng không?
-2. Terms size/shard_size có phù hợp cardinality và memory không?
-3. Có kiểm tra doc_count_error_upper_bound và sum_other_doc_count khi cần không?
-4. Có hiểu cardinality là ước lượng không?
-5. Aggregation có được giới hạn bằng query/filter đúng nghiệp vụ không?
-6. Response có kiểm tra container/variant trước khi cast và gọi accessor không?
+1. Do aggregated fields have proper `keyword`/numeric/date mappings?
+2. Are `terms` `size`/`shard_size` suitable for cardinality and memory?
+3. Are `doc_count_error_upper_bound` and `sum_other_doc_count` checked when necessary?
+4. Is it understood that `cardinality` is an approximation?
+5. Are aggregations scoped by business-appropriate queries/filters?
+6. Does response handling check container/variant before casting and calling accessors?
 
-## 13. Bài tập củng cố
+## 13. Reinforcement exercises
 
-1. Viết repository method trả SearchHits và SearchPage; so sánh dữ liệu metadata có thể đọc từ từng kiểu.
-2. Tạo highlight cho name và description; map snippets vào SearchResultDto.
-3. Bật explain cho một query và đọc Explanation của từng hit.
-4. Tạo named queries và đọc matchedQueries.
-5. Tạo nested query với inner_hits; hiển thị các nested item đã match.
-6. Tạo terms aggregation theo brand và category; đọc từng bucket.
-7. Kết hợp terms aggregation với avg/sum/min/max trên price.
-8. Tạo date histogram theo ngày và theo tháng, so sánh calendar interval với fixed interval.
-9. Tạo aggregation-only query và kiểm tra không trả search hits.
-10. Quan sát totalHitsRelation khi giới hạn track total hits.
-11. Duyệt 100.000 document bằng PIT + search_after và đóng PIT đúng cách.
-12. So sánh scroll iterator với search_after cho một batch export.
-13. Viết DTO API giữ totalHitsRelation, page metadata, hit ID, score và highlight.
-14. Phân tích sai số terms aggregation và chọn size/shard_size phù hợp.
+1. Write repository methods returning `SearchHits` and `SearchPage`; compare the metadata readable from each type.
+2. Create highlights for `name` and `description`; map snippets into `SearchResultDto`.
+3. Enable `explain` on a query and read the `Explanation` of each hit.
+4. Create named queries and read `matchedQueries`.
+5. Create a nested query with `inner_hits`; display matched nested items.
+6. Create `terms` aggregations by `brand` and `category`; read each bucket.
+7. Combine `terms` aggregations with `avg`/`sum`/`min`/`max` on `price`.
+8. Create `date_histogram` by day and by month, comparing calendar intervals with fixed intervals.
+9. Create an aggregation-only query and verify no search hits are returned.
+10. Observe `totalHitsRelation` when limiting `track_total_hits`.
+11. Traverse 100,000 documents using PIT + `search_after` and close the PIT properly.
+12. Compare scroll iterator vs `search_after` for a batch export.
+13. Write an API DTO retaining `totalHitsRelation`, page metadata, hit ID, score, and highlights.
+14. Analyze `terms` aggregation error bounds and select appropriate `size`/`shard_size`.
 
-**Tiêu chí hoàn thành:** người học đọc và chuyển đổi đúng SearchHit/SearchHits/SearchPage metadata, tạo và đọc aggregation typed, hiểu total hits relation và giới hạn của terms/cardinality, đồng thời chọn được cách phân trang phù hợp giữa Page, search_after/PIT và scroll.
+**Completion criteria:** learners accurately read and convert `SearchHit`/`SearchHits`/`SearchPage` metadata, create and read typed aggregations, understand total hits relations and `terms`/`cardinality` limits, and choose the right pagination strategy among `Page`, `search_after`/PIT, and scroll.
 
-## 14. Tài liệu tham khảo chính thức
+## 14. Official references
 
 - [Spring Data Elasticsearch — Elasticsearch Operations](https://docs.spring.io/spring-data/elasticsearch/reference/elasticsearch/template.html)
 - [Spring Data Elasticsearch — SearchHits API](https://docs.spring.io/spring-data/elasticsearch/reference/api/java/org/springframework/data/elasticsearch/core/SearchHits.html)
@@ -1080,4 +1080,4 @@ Thêm highlight cho description và gọi repository/search query tương ứng.
 - [Elasticsearch Java API Client — StringTermsAggregate](https://artifacts.elastic.co/javadoc/co/elastic/clients/elasticsearch-java/9.5.0/co/elastic/clients/elasticsearch/_types/aggregations/StringTermsAggregate.html)
 - [Elasticsearch Java API Client — Buckets](https://artifacts.elastic.co/javadoc/co/elastic/clients/elasticsearch-java/9.5.0/co/elastic/clients/elasticsearch/_types/aggregations/Buckets.html)
 
-Các API và response shape phụ thuộc Spring Data Elasticsearch/client version. Hãy dùng Javadoc cùng version với dependency thực tế, kiểm tra mapping và integration test trên đúng cluster version trước khi release. Nội dung này tập trung vào cách đọc và sử dụng kết quả; không thay thế việc tối ưu query/aggregation theo cardinality và workload thực tế.
+APIs and response shapes depend on the Spring Data Elasticsearch/client version. Use Javadoc matching your actual dependency version, verify mappings, and run integration tests on the target cluster version before release. This content focuses on reading and using results; it does not replace tuning queries/aggregations for actual cardinality and workload.

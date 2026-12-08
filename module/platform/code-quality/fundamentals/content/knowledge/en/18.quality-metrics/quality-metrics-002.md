@@ -1,118 +1,118 @@
-# Kích thước mã và phạm vi mà số dòng có ý nghĩa
+# Code Size and the Scope Where Line Counts Matter
 
-Một hệ thống có 50.000 dòng Java chưa chắc kém chất lượng hơn hệ thống có 5.000 dòng. Một phương thức 70 dòng chưa chắc khó hiểu hơn phương thức 10 dòng; một lần xóa 800 dòng chưa chắc làm hệ thống đơn giản hơn. **Số dòng mã (Lines of Code – LOC)** là một phép đo hữu ích, nhưng chỉ khi ta biết **đang đếm cái gì, trong phạm vi nào và để trả lời câu hỏi gì**.
+A system with 50,000 lines of Java is not necessarily lower quality than one with 5,000 lines. A 70-line method is not necessarily harder to understand than a 10-line method; deleting 800 lines does not automatically make a system simpler. **Lines of Code (LOC)** is a useful measurement, but only when we know **what is being counted, in what scope, and to answer which question**.
 
-Trong module **CODE_QUALITY_FUNDAMENTALS**, chất lượng mã liên quan đến khả năng **đáng tin cậy, dễ hiểu và dễ thay đổi**. Ở chương **Chỉ số chất lượng**, LOC nên được xem là **tín hiệu về kích thước và phạm vi cần chú ý**, không phải điểm số trực tiếp cho tính đúng đắn, bảo mật hoặc chất lượng thiết kế.
+In the **CODE_QUALITY_FUNDAMENTALS** module, code quality relates to whether code is **reliable, understandable, and easy to change**. In the **Quality Metrics** chapter, LOC should be viewed as a **signal about size and scope needing attention**, not a direct score for correctness, security, or design quality.
 
-Bài này làm rõ các cách đếm dòng, khi nào con số có ý nghĩa, cách so sánh công bằng, những sai lầm khi đặt ngưỡng và một ví dụ Java cho thấy **viết nhiều dòng hơn đôi khi lại dễ đọc hơn**.
+This lesson clarifies ways of counting lines, when the numbers are meaningful, how to compare fairly, pitfalls of setting thresholds, and a Java example showing that **writing more lines can sometimes be easier to read**.
 
-## 1. Số dòng mã đo điều gì?
+## 1. What Does Lines of Code Measure?
 
-Theo nghĩa đơn giản, LOC trả lời: **có bao nhiêu dòng trong một phạm vi mã nguồn được định nghĩa?**
+In its simplest sense, LOC answers: **how many lines are in a defined scope of source code?**
 
-Vấn đề là các công cụ và nhóm phát triển có thể dùng những định nghĩa khác nhau:
+The catch is that tools and teams can use different definitions:
 
-| Cách gọi | Điều được tính | Lưu ý |
+| Term | What is counted | Note |
 | --- | --- | --- |
-| **Physical LOC** | Số dòng vật lý trong tệp nguồn, theo quy tắc nhận diện dòng của công cụ. | Có thể bao gồm dòng trống và chú thích. |
-| **Source LOC (SLOC)** | Số dòng nguồn theo định nghĩa được công cụ hoặc tổ chức chọn. | Thuật ngữ không được mọi công cụ dùng hoàn toàn giống nhau; phải đọc cách tính. |
-| **Non-comment LOC (NCLOC)** | Các dòng có mã thực thi/khai báo, không phải dòng chỉ chứa comment hoặc dòng trống, theo quy tắc công cụ. | Dòng vừa chứa code vừa chứa comment vẫn có thể được tính; cần xem định nghĩa cụ thể. |
-| **Logical LOC / statements** | Các đơn vị logic, như câu lệnh hoặc khai báo, được đếm theo cú pháp. | Không nhất thiết bằng số dòng vật lý; khác biệt đáng kể giữa ngôn ngữ và công cụ. |
-| **Changed lines / churn** | Số dòng thêm, xóa hoặc thay đổi trong một khoảng thời gian/diff. | Đo **mức thay đổi**, không phải kích thước hiện tại của codebase. |
+| **Physical LOC** | Physical lines in source files, per the tool's line-detection rules. | May include blank lines and comments. |
+| **Source LOC (SLOC)** | Source lines according to the definition chosen by a tool or organization. | Not used identically by every tool; check the calculation rules. |
+| **Non-comment LOC (NCLOC)** | Lines containing executable/declarative code, excluding comment-only or blank lines per tool rules. | A line with both code and a comment may still be counted; inspect the exact rule. |
+| **Logical LOC / statements** | Logical units, such as statements or declarations, counted syntactically. | Does not necessarily equal physical lines; varies significantly by language and tool. |
+| **Changed lines / churn** | Lines added, deleted, or modified over a period or diff. | Measures **rate of change**, not current codebase size. |
 
-Không nên dùng SLOC và NCLOC như từ đồng nghĩa tuyệt đối. Trong báo cáo thực tế, phải kèm **tên công cụ, phiên bản, định nghĩa và bộ lọc**. Một công cụ có thể tính comment nằm trên cùng dòng với code khác một công cụ khác; lệnh đếm bằng ký tự xuống dòng cũng không tương đương parser hiểu cú pháp.
+Do not treat SLOC and NCLOC as strict synonyms. Real reports must state the **tool name, version, definition, and filters**. One tool may count inline comments alongside code differently from another; counting newline characters is not equivalent to a syntax-aware parser.
 
-### Ví dụ: đổi định dạng làm số dòng vật lý tăng
+### Example: Reformatting Increases Physical Line Count
 
 ~~~java
-// Cách viết gọn trên một dòng:
+// Compact single-line style:
 if (isActive && hasPermission) { process(); }
 ~~~
 
 ~~~java
-// Cùng quyết định, trình bày thành nhiều dòng:
+// Same decision formatted across multiple lines:
 if (isActive && hasPermission) {
     process();
 }
 ~~~
 
-Với giả định các lời gọi không đổi, **đường chạy và điều kiện tương tự nhau**, nhưng số dòng vật lý của đoạn if khác nhau. Vì vậy, nếu đổi formatter rồi LOC tăng, không thể lập tức kết luận lượng logic nghiệp vụ tăng.
+Assuming calls are unchanged, **execution paths and conditions are equivalent**, yet the physical line count of the `if` block differs. Therefore, if LOC rises after changing a formatter, you cannot immediately conclude that business logic grew.
 
-Ở chiều ngược lại, ép nhiều câu lệnh lên cùng một dòng có thể giảm Physical LOC mà khiến code **khó review hơn**.
+Conversely, cramming multiple statements onto a single line lowers Physical LOC while making code **harder to review**.
 
-## 2. Phạm vi đo quan trọng ngang bản thân con số
+## 2. Measurement Scope Matters as Much as the Number Itself
 
-Trước khi đọc chỉ số, hãy xác định **đơn vị phân tích**. LOC ở các phạm vi khác nhau trả lời các câu hỏi khác nhau:
+Before reading the metric, define the **unit of analysis**. LOC at different scopes answers different questions:
 
-| Phạm vi | Câu hỏi hữu ích | Điều dễ bị hiểu sai |
+| Scope | Useful question | Easy misinterpretation |
 | --- | --- | --- |
-| **Một phương thức** | Có dấu hiệu đang chứa quá nhiều bước hoặc nhánh cần xem lại không? | Phương thức dài không tự động là phương thức sai. |
-| **Một lớp** | Lớp có đang gom nhiều trách nhiệm hoặc quá nhiều trạng thái không? | Lớp lớn có thể là bảng ánh xạ dữ liệu hoặc logic tuần tự rõ ràng. |
-| **Một package/module** | Phần nào của hệ thống có khối lượng mã lớn hoặc tăng nhanh? | Module lớn có thể chủ ý sở hữu nhiều tính năng. |
-| **Một service/repository** | Quy mô mã cần bảo trì, phân chia sở hữu và tác động của thay đổi là gì? | Không thể dùng tổng LOC để xếp hạng chất lượng giữa hai sản phẩm khác nhiệm vụ. |
-| **Một pull request** | Reviewer phải xem khoảng bao nhiêu dòng thay đổi và loại thay đổi nào? | 1.000 dòng format-only khác 30 dòng thay đổi quyền truy cập. |
-| **Một giai đoạn lịch sử** | Phần mã nào có xu hướng tăng, giảm hoặc bị sửa nhiều? | Chuyển file, code generation và thay formatter có thể làm lệch xu hướng. |
+| **A method** | Are there signs of too many steps or branches needing review? | A long method is not automatically buggy. |
+| **A class** | Is the class accumulating too many responsibilities or too much state? | A large class may be a data mapping table or clear sequential logic. |
+| **A package/module** | Which part of the system is large or growing quickly? | A module may intentionally own many features. |
+| **A service/repository** | What is the scale of code to maintain, ownership split, and impact of edits? | Total LOC cannot rank quality across products with different missions. |
+| **A pull request** | Roughly how many changed lines must reviewers inspect, and of what kind? | 1,000 format-only lines differ from 30 lines changing access control. |
+| **A historical period** | Which areas tend to grow, shrink, or be edited frequently? | Moving files, code generation, and formatter changes skew trends. |
 
-Số **120 dòng** có thể là cảnh báo hữu ích cho một method, nhưng là quá ít nếu đang mô tả cả một module. Số **10.000 dòng** có thể nhỏ với một hệ thống trưởng thành, nhưng là biến động bất thường nếu một PR chỉ được yêu cầu đổi một dấu so sánh.
+**120 lines** can be a helpful warning for one method, yet tiny for an entire module. **10,000 lines** can be small for a mature system, yet an alarming anomaly if a PR was only supposed to change one comparison operator.
 
-**Không có một ngưỡng LOC phổ quát** phù hợp mọi ngôn ngữ, loại mã và bối cảnh thay đổi.
+**There is no universal LOC threshold** suited to all languages, code types, and change contexts.
 
-## 3. Đếm những tệp nào?
+## 3. Which Files Should Be Counted?
 
-Giả sử một repository có các thành phần sau. Đây là **số liệu giả định để minh họa cách chọn phạm vi**, không phải kết quả đo một dự án thực tế.
+Suppose a repository contains the following components. These are **hypothetical numbers illustrating scope selection**, not measurements from a real project.
 
-| Nhóm tệp | Dòng theo một cách đếm nhất quán | Nên gộp chung không? |
+| File group | Lines under a consistent counting rule | Should they be combined? |
 | --- | ---: | --- |
-| Java production viết tay | 6.200 | Dùng khi phân tích khối lượng logic sản phẩm. |
-| Java test viết tay | 3.100 | Nên báo riêng vì mục đích và cấu trúc khác production. |
-| Java generated từ schema | 7.500 | Nên tách riêng; kích thước có thể do generator quyết định. |
-| Tệp cấu hình và migration | 900 | Có thể rất quan trọng nhưng không tương đương logic Java. |
-| README, tài liệu và ví dụ | 1.300 | Thuộc nội dung hỗ trợ, không nên trộn thành LOC Java production. |
-| **Tổng tất cả nhóm** | **19.000** | Là tổng quy mô tệp theo phép đếm này, không phải “19.000 dòng nghiệp vụ Java”. |
+| Hand-written production Java | 6,200 | Use when analyzing product logic volume. |
+| Hand-written test Java | 3,100 | Report separately because purpose and structure differ from production. |
+| Schema-generated Java | 7,500 | Separate; size may be dictated by the generator. |
+| Config and migration files | 900 | Important, but not equivalent to Java logic. |
+| README, docs, and examples | 1,300 | Supporting content; do not mix into production Java LOC. |
+| **Total across all groups** | **19,000** | Total file volume under this count, not "19,000 lines of Java business logic." |
 
-Nếu hỏi “Độ lớn Java production cần bảo trì thủ công là bao nhiêu?”, con số phù hợp hơn là **6.200 dòng theo cách đếm đã chốt**, không phải tổng 19.000.
+If asking "How large is the hand-written production Java we must maintain?", the right number is **6,200 lines under the chosen rule**, not the 19,000 total.
 
-Nếu hỏi “Repository chứa bao nhiêu nội dung nguồn và tài liệu?”, tổng 19.000 có thể hữu ích, nhưng cần trình bày thành phần của nó.
+If asking "How much source and documentation content does the repository hold?", 19,000 can be useful, provided its breakdown is shown.
 
-### Generated code làm méo nhận định thế nào?
+### How Does Generated Code Distort Judgment?
 
-Một lần nâng cấp công cụ sinh client API có thể tăng từ 3.000 lên 8.000 dòng Java generated dù hợp đồng API chỉ thay đổi ít. Nếu không tách loại này, dashboard có thể báo hệ thống phình ra đột ngột dù mã nghiệp vụ viết tay gần như không thay đổi.
+Upgrading an API client generator can jump generated Java from 3,000 to 8,000 lines even when the API contract barely changed. Without separating this group, a dashboard might report sudden system bloat while hand-written business code barely moved.
 
-Ngược lại, **generated code vẫn cần được kiểm tra khi tích hợp**: nó có thể được biên dịch, phân phối và gây lỗi runtime. Tách khỏi chỉ số kích thước mã viết tay **không có nghĩa loại khỏi mọi quy trình kiểm thử, bảo mật hoặc quản lý phụ thuộc**.
+On the other hand, **generated code still needs integration verification**: it is compiled, shipped, and can fail at runtime. Separating it from hand-written size metrics **does not mean excluding it from testing, security, or dependency management**.
 
-## 4. Những câu hỏi LOC có thể trả lời tốt
+## 4. Questions LOC Can Answer Well
 
-Số dòng có giá trị nhất khi được dùng làm **tín hiệu hướng sự chú ý**:
+Line counts are most valuable as a **signal directing attention**:
 
-1. **Xác định vùng lớn bất thường:** Một method, class hoặc file lớn hơn nhiều so với các thành phần cùng vai trò có thể cần review.
-2. **Theo dõi xu hướng có kiểm soát:** Một module liên tục tăng LOC mà không có thay đổi chức năng tương xứng có thể có sao chép hoặc tích tụ trách nhiệm.
-3. **Ước lượng phạm vi bảo trì:** Nhiều mã sản phẩm do nhóm sở hữu có thể kéo theo nhu cầu review, kiểm thử, hiểu hợp đồng và chuyển giao cao hơn.
-4. **Phát hiện thay đổi cơ học lớn:** PR sửa một yêu cầu rất hẹp nhưng thay hàng nghìn dòng có thể đã chạy formatter ngoài phạm vi.
-5. **Phân tích nơi cần đầu tư hiểu mã:** Kết hợp LOC với số lần thay đổi, lỗi hồi quy và độ phức tạp để tìm những nơi thường xuyên gây khó khăn.
-6. **Định hướng chia việc review:** Diff quá lớn có thể cần tách thành các PR có chủ đích để tăng khả năng kiểm chứng.
+1. **Spotting unusually large areas:** A method, class, or file much larger than peers in a similar role may warrant review.
+2. **Tracking controlled growth:** A module whose LOC grows steadily without matching feature changes may be accumulating duplication or extra responsibilities.
+3. **Estimating maintenance surface:** More product code owned by a team can mean higher demands on reviews, testing, contract comprehension, and handoffs.
+4. **Detecting large mechanical edits:** A PR with a narrow requirement change touching thousands of lines may have run a formatter out of scope.
+5. **Targeting comprehension investment:** Combining LOC with change frequency, regressions, and complexity identifies areas causing recurring friction.
+6. **Guiding review splitting:** Oversized diffs may need splitting into focused PRs to keep verification effective.
 
-Nhưng LOC không trả lời trực tiếp:
+However, LOC does not directly answer:
 
-- Thuật toán có đúng không?
-- Quyền truy cập có an toàn không?
-- Code có hiệu năng tốt không?
-- Mọi đường thất bại có được xử lý không?
-- Mức độ kết dính và ghép nối có phù hợp không?
-- Người mới có thể tìm hành vi nhanh không?
-- Bộ kiểm thử có phát hiện lỗi quan trọng không?
+- Is the algorithm correct?
+- Is access control safe?
+- Does the code perform well?
+- Are all failure paths handled?
+- Are cohesion and coupling appropriate?
+- Can a newcomer locate behavior quickly?
+- Does the test suite catch critical bugs?
 
-Những câu hỏi ấy cần **bằng chứng khác**.
+Those questions require **other evidence**.
 
-## 5. Java: ít dòng hơn chưa chắc dễ hiểu hơn
+## 5. Java: Fewer Lines Are Not Necessarily Easier to Understand
 
-Giả sử chính sách phí giao hàng:
+Suppose the shipping fee policy is:
 
-- Đơn có **subtotalVnd không âm**.
-- Từ **500.000 VND** trở lên được miễn phí giao tiêu chuẩn.
-- Dưới ngưỡng đó, phí tiêu chuẩn là **30.000 VND**.
-- Giao nhanh cộng **20.000 VND**, kể cả khi phí tiêu chuẩn bằng 0.
+- Orders have a **non-negative `subtotalVnd`**.
+- From **500,000 VND** upward, standard shipping is free.
+- Below that threshold, standard shipping is **30,000 VND**.
+- Express shipping adds **20,000 VND**, even when the standard fee is 0.
 
-Hai cách viết sau được đặt chung trong một lớp để **so sánh bài học**. Trong codebase thật, nên giữ một implementation được lựa chọn thay vì để hai bản sao cùng tồn tại.
+Both implementations below are placed in one class for **lesson comparison**. In a real codebase, keep a single chosen implementation rather than maintaining two copies.
 
 ~~~java
 public final class ShippingFeeCalculator {
@@ -123,14 +123,14 @@ public final class ShippingFeeCalculator {
     private ShippingFeeCalculator() {
     }
 
-    // Cách viết rất gọn nhưng dùng số trực tiếp trong biểu thức.
+    // Very compact form, but embeds magic numbers directly in the expression.
     public static long compact(long subtotalVnd, boolean express) {
         if (subtotalVnd < 0L) throw new IllegalArgumentException("negative");
         return (subtotalVnd >= 500_000L ? 0L : 30_000L)
                 + (express ? 20_000L : 0L);
     }
 
-    // Cách viết chủ động đặt tên cho các bước.
+    // Explicit form naming each intermediate step.
     public static long readable(long subtotalVnd, boolean express) {
         if (subtotalVnd < 0L) {
             throw new IllegalArgumentException("negative");
@@ -146,15 +146,15 @@ public final class ShippingFeeCalculator {
 }
 ~~~
 
-**readable** có nhiều dòng thân phương thức hơn **compact**, nhưng từng bước thể hiện rõ ý định: kiểm tra tiền điều kiện, phí tiêu chuẩn, phụ phí giao nhanh và tổng phí.
+**`readable`** has more method-body lines than **`compact`**, yet each step communicates intent clearly: precondition check, standard fee, express surcharge, and total fee.
 
-Số dòng tăng trong phạm vi nhỏ này **có thể là sự đánh đổi tốt** vì tính dễ đọc và khả năng sửa quy tắc riêng từng phần. Tuy nhiên, không phải cứ tách một biểu thức thành nhiều biến là luôn tốt; biến mới phải có tên và vai trò bổ sung ý nghĩa.
+Increasing line count on this small scale **can be a good tradeoff** for readability and independent rule edits. Still, splitting an expression into variables is not always better; new variables must carry names and roles that add clarity.
 
-Hai bản chỉ được xem là tương đương trong **hợp đồng minh họa**. Cần kiểm thử thay vì khẳng định tương đương vì nhìn bằng mắt.
+The two forms are treated as equivalent only within this **illustrative contract**. Equivalence must be tested rather than asserted by visual inspection.
 
-## 6. Bảo vệ hành vi bằng expected cụ thể
+## 6. Protecting Behavior With Concrete Expected Values
 
-JUnit 5 có thể chứng minh cả hai phiên bản đạt cùng các **kết quả kỳ vọng độc lập theo đặc tả**:
+JUnit 5 can verify that both forms produce the same **specification-derived expected outputs**:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -192,360 +192,360 @@ class ShippingFeeCalculatorTest {
 }
 ~~~
 
-Phần kiểm thử tham số cần thư viện **JUnit Jupiter Params** trong cấu hình dự án. Đây là ví dụ kiến thức; việc có mã JUnit không đồng nghĩa các lệnh test đã được chạy.
+Parameterized tests require **JUnit Jupiter Params** in the project configuration. This is an instructional example; showing JUnit code does not imply test commands were executed.
 
-Các assertion dùng **30.000, 50.000, 0 và 20.000** là kết quả đã được suy từ yêu cầu. Không lấy expected bằng cách gọi một trong hai phương thức rồi so với phương thức kia, vì hai bản có thể cùng chứa một lỗi.
+The assertions use **30,000, 50,000, 0, and 20,000** derived directly from the requirements. Do not obtain expected values by calling one method and comparing against the other, because both versions could share the same bug.
 
-Điểm rút ra không phải “phương thức dài hơn luôn tốt hơn”, mà là **tính đúng và khả năng đọc cần được đánh giá riêng với LOC**.
+The takeaway is not "longer methods are always better," but that **correctness and readability must be evaluated independently of LOC**.
 
-## 7. Số dòng và độ phức tạp là hai trục khác nhau
+## 7. Line Count and Complexity Are Separate Axes
 
-Một method 15 dòng có thể chứa:
+A 15-line method can contain:
 
-- Nhiều điều kiện boolean khó hiểu.
-- Một biểu thức Stream lồng nhau khó debug.
-- Nhiều lời gọi có tác dụng phụ ẩn.
-- Logic bảo mật nhạy cảm hoặc chuyển trạng thái phức tạp.
+- Confusing compound boolean conditions.
+- A nested Stream expression hard to debug.
+- Multiple calls with hidden side effects.
+- Security-sensitive logic or complex state transitions.
 
-Trong khi đó, một method 60 dòng có thể là một chuỗi chuyển đổi dữ liệu dễ theo dõi, có tên biến rõ và ít nhánh.
+Meanwhile, a 60-line method might be a straightforward sequence of data transformations with clear variable names and few branches.
 
-| Ví dụ | LOC có thể cho thấy | Muốn kết luận thêm cần xem |
+| Example | What LOC can indicate | What else must be inspected |
 | --- | --- | --- |
-| Method ngắn nhưng nhiều nhánh | Chiều dài nhỏ. | Độ phức tạp điều khiển, điều kiện boolean, đường đi. |
-| Method dài nhưng nhiều bước tuần tự | Chiều dài lớn. | Độ kết dính, tên các bước và lý do để trích xuất. |
-| Class có hàng trăm dòng getter/setter | Kích thước class lớn. | Bao nhiêu logic có ý nghĩa, có thể là generated code không. |
-| Service 300 dòng xử lý nhiều trách nhiệm | Có tín hiệu cần chú ý. | Quy tắc thay đổi cùng nhau không, phụ thuộc và khả năng kiểm thử. |
-| Module 4.000 dòng có nhiều lỗi hồi quy | Kích thước và vùng sở hữu. | Churn, lỗi, kiểm thử, ownership và lịch sử thay đổi. |
+| Short method with many branches | Small length. | Control complexity, boolean conditions, execution paths. |
+| Long method with sequential steps | Large length. | Cohesion, step naming, and whether extraction adds clarity. |
+| Class with hundreds of lines of getters/setters | Large class size. | How much meaningful logic exists; whether it is generated code. |
+| 300-line service handling multiple responsibilities | Signal worth attention. | Do rules change together, dependencies, and testability. |
+| 4,000-line module with frequent regressions | Size and ownership area. | Churn, defects, tests, ownership, and change history. |
 
-LOC và **cyclomatic complexity**, **cognitive complexity**, độ ghép nối hay độ bao phủ test là **những phép đo khác nhau**. Cần đọc định nghĩa từng metric; không nên tạo “điểm chất lượng tổng hợp” bằng cách cộng tùy ý các con số không cùng đơn vị.
+LOC and **cyclomatic complexity**, **cognitive complexity**, coupling, or test coverage are **distinct measurements**. Read each metric's definition; do not invent a "composite quality score" by arbitrarily summing numbers with incompatible units.
 
-## 8. Phân bố kích thước hữu ích hơn một số tổng
+## 8. Size Distribution Matters More Than a Single Total
 
-Hai module đều có **2.000 dòng Java production viết tay**:
+Two modules both have **2,000 lines of hand-written production Java**:
 
-- **Module A:** phần lớn method nhỏ, một số lớp điều phối hợp lý, mỗi trách nhiệm dễ tìm.
-- **Module B:** một lớp chứa phần lớn quy tắc, có method dài nhiều nhánh và phải sửa thường xuyên.
+- **Module A:** mostly small methods, a few sensible orchestration classes, each responsibility easy to locate.
+- **Module B:** one class holding most rules, with long multi-branch methods edited frequently.
 
-Tổng LOC bằng nhau nhưng chi phí hiểu, sửa và kiểm thử có thể rất khác.
+Total LOC is identical, yet the cost of understanding, modifying, and testing can differ drastically.
 
-Để phát hiện vùng cần xem, có thể phân tích:
+To spot areas needing review, analyze:
 
-- Số dòng **theo file**, **class**, **method** và **module**.
-- Phân bố và các trường hợp ngoại lệ, thay vì chỉ số trung bình.
-- Những thành phần **lớn và được sửa nhiều lần**.
-- Những thành phần lớn nhưng gần như không thay đổi.
-- Các phần mã generated hoặc cấu hình không thuộc loại công việc đang đánh giá.
+- Line counts **by file**, **class**, **method**, and **module**.
+- Distributions and outliers rather than averages alone.
+- Components that are **both large and frequently modified**.
+- Large components that rarely change.
+- Generated or config parts outside the scope of the evaluation.
 
-Ví dụ một báo cáo giả định:
+Hypothetical report example:
 
-| Method | Dòng mã theo cách đếm đã chốt | Thay đổi trong kỳ | Tín hiệu |
+| Method | Lines under agreed counting rule | Changes in period | Signal |
 | --- | ---: | ---: | --- |
-| calculateShippingFee | 24 | 1 lần | Có thể bình thường; kiểm tra hợp đồng và test. |
-| parseLegacyPayload | 180 | 0 lần | Lớn nhưng ổn định; chưa đủ lý do refactor ngay. |
-| confirmOrder | 95 | 12 lần | Đáng xem vì kích thước và mức thay đổi cùng cao. |
-| mapGeneratedDto | 260 | Tạo lại theo schema | Cần tách khỏi phân tích mã viết tay. |
+| calculateShippingFee | 24 | 1 time | Likely normal; check contract and tests. |
+| parseLegacyPayload | 180 | 0 times | Large but stable; insufficient reason to refactor immediately. |
+| confirmOrder | 95 | 12 times | Worth inspecting due to high size and change frequency together. |
+| mapGeneratedDto | 260 | Regenerated from schema | Exclude from hand-written code analysis. |
 
-**Không có quy tắc mặc định rằng method 95 dòng phải bị chia nhỏ.** Số liệu giúp đặt câu hỏi: liệu nó có nhiều trách nhiệm, quá nhiều nhánh hoặc thay đổi chạm tới những phần không liên quan hay không?
+**There is no default rule that a 95-line method must be split.** The numbers raise a question: does it hold multiple responsibilities, too many branches, or do edits touch unrelated parts?
 
-## 9. Thay đổi kích thước theo thời gian: phải giữ nguyên cách đếm
+## 9. Size Changes Over Time: Keep the Counting Method Constant
 
-Công thức cơ bản:
+Basic formula:
 
 \[
-\Delta LOC = LOC_{sau} - LOC_{trước}
+\Delta LOC = LOC_{after} - LOC_{before}
 \]
 
-Ví dụ một module có **1.600 NCLOC Java production viết tay**, sau một phiên bản tăng thành **1.800 NCLOC** theo **cùng công cụ, cấu hình và phạm vi**. Mức tăng là **200 NCLOC**, tương đương **12,5%** so với thời điểm trước.
+Suppose a module has **1,600 NCLOC of hand-written production Java**, and after a release grows to **1,800 NCLOC** using the **same tool, configuration, and scope**. The increase is **200 NCLOC**, or **12.5%** relative to before.
 
-Con số này cho biết **quy mô mã được đếm tăng**, chưa nói tăng vì:
+This tells you **the counted code volume grew**, not whether it grew because of:
 
-- Thêm tính năng mới đã được yêu cầu.
-- Bổ sung xử lý lỗi, quyền hoặc kiểm tra đầu vào bị thiếu.
-- Sao chép một quy tắc thay vì tái sử dụng.
-- Sinh thêm lớp trung gian không có ý nghĩa.
-- Đổi cách đếm, ngôn ngữ hoặc phạm vi.
+- Newly requested features.
+- Added error handling, authorization, or missing input validation.
+- Duplicating a rule instead of reusing it.
+- Introducing pointless intermediate layers.
+- Changing counting rules, language, or scope.
 
-Muốn diễn giải cần xem **diff, yêu cầu thay đổi và phân bố**.
+To interpret it, inspect the **diff, change requirements, and distribution**.
 
-### Các sự kiện có thể tạo “đứt gãy” số liệu
+### Events That Create "Breaks" in the Metric
 
-1. **Đổi formatter:** nhiều dòng được xuống khác đi.
-2. **Đổi công cụ đếm:** cách tính NCLOC/comment khác.
-3. **Đổi phạm vi:** thêm/bỏ thư mục test hoặc generated.
-4. **Tách/gộp module:** dòng di chuyển sang nơi khác.
-5. **Thay code bằng thư viện:** LOC giảm nhưng phụ thuộc và rủi ro vận hành có thể tăng.
-6. **Chuyển ngôn ngữ:** ngôn ngữ biểu đạt cùng hành vi bằng lượng dòng khác nhau.
-7. **Sinh mã từ schema:** LOC tăng mà lượng quyết định viết tay không tăng tương ứng.
+1. **Formatter change:** lines wrap differently.
+2. **Counting tool change:** NCLOC/comment rules differ.
+3. **Scope change:** adding/removing test or generated directories.
+4. **Splitting/merging modules:** lines move elsewhere.
+5. **Replacing code with a library:** LOC falls while dependencies and operational risk may rise.
+6. **Language migration:** different languages express the same behavior in different line counts.
+7. **Schema-based code generation:** LOC climbs without a matching increase in hand-written decisions.
 
-Nếu thay một trong các điều kiện đo, hãy **đánh dấu thời điểm thay đổi phép đo** hoặc tính lại cả quá khứ theo cùng quy tắc nếu hợp lý. Không trình bày biểu đồ liền mạch như thể hai con số hoàn toàn tương đương.
+If any measurement condition changes, **mark the break point** or recalculate historical data under the same rule if feasible. Do not plot an unbroken chart as if the numbers were strictly comparable.
 
-## 10. Churn và kích thước mã là hai điều khác nhau
+## 10. Churn and Code Size Are Different Things
 
-Giả sử một pull request có:
+Suppose a pull request shows:
 
 ~~~text
-+80 dòng được thêm
--70 dòng bị xóa
++80 lines added
+-70 lines deleted
 -----------------
-+10 dòng thay đổi ròng
++10 net lines changed
 ~~~
 
-Điều này **không có nghĩa** PR chỉ tác động đến 10 dòng. Có thể có 150 dòng nằm trong phần thêm/xóa của diff, còn mức thay đổi ròng của phép đếm ấy là +10.
+This **does not mean** the PR only affected 10 lines. Up to 150 lines sit in the diff's additions/deletions, while the net change for this count is +10.
 
-Ngược lại, một lần di chuyển hoặc chạy formatter có thể tạo churn lớn dù hành vi dự kiến không đổi. Công cụ diff, nhận diện rename/move và cách đếm có thể làm con số khác nhau.
+Conversely, moving files or running a formatter can produce massive churn even when intended behavior is unchanged. Diff tools, rename/move detection, and counting rules can also yield different figures.
 
-Để đánh giá review, cần xem:
+To evaluate a review, look at:
 
-- **Dòng thay đổi**: reviewer có bao nhiêu nội dung để đọc?
-- **Dòng thay đổi có ý nghĩa**: bao nhiêu dòng chạm điều kiện, giá trị, hợp đồng và tác dụng phụ?
-- **Phạm vi file/module**: thay đổi lan đến những thành phần nào?
-- **Loại thay đổi**: formatting, refactor, hành vi, schema, dependency hoặc test?
-- **Rủi ro nghiệp vụ**: thay đổi liên quan tiền, quyền, dữ liệu riêng tư hay tính nhất quán không?
+- **Changed lines:** how much content must reviewers read?
+- **Meaningful changed lines:** how many lines touch conditions, values, contracts, and side effects?
+- **File/module spread:** which components does the edit reach?
+- **Change type:** formatting, refactor, behavior, schema, dependency, or test?
+- **Business risk:** does it touch money, permissions, private data, or consistency?
 
-Một PR 8 dòng sửa thuật toán phân quyền có thể cần review kỹ hơn PR 800 dòng chỉ chuẩn hóa khoảng trắng.
+An 8-line PR editing an authorization check can require stricter review than an 800-line PR normalizing whitespace.
 
-## 11. LOC không đo hiệu năng runtime
+## 11. LOC Does Not Measure Runtime Performance
 
-Mã ngắn không chắc chạy nhanh; mã dài không chắc chạy chậm.
+Short code is not guaranteed to run fast; long code is not guaranteed to run slowly.
 
-Ví dụ, một lời gọi duy nhất tới CSDL có thể thực hiện truy vấn tốn nhiều giây, còn một vòng lặp Java dài hàng chục dòng có thể kết thúc nhanh với dữ liệu nhỏ. Một dòng gọi API bên ngoài có thể là điểm chậm nhất của toàn request.
+For instance, a single database call can execute a query taking several seconds, whereas a Java loop spanning dozens of lines can finish rapidly on small data. One external API call can be the slowest step of an entire request.
 
-Khi đánh giá hiệu năng, cần các phép đo phù hợp:
+When assessing performance, use appropriate measurements:
 
-| Câu hỏi | Bằng chứng phù hợp hơn LOC |
+| Question | Better evidence than LOC |
 | --- | --- |
-| API phản hồi chậm ở đâu? | Profiling, distributed tracing và thời gian từng phụ thuộc. |
-| Thuật toán tăng chi phí theo kích thước dữ liệu thế nào? | Phân tích độ phức tạp và benchmark với dữ liệu đại diện. |
-| Hệ thống dùng nhiều bộ nhớ vì sao? | Allocation profile, heap analysis, số object/bytes giữ lại. |
-| CSDL bị quá tải vì điều gì? | Query plan, số truy vấn, kết nối, thời gian chờ và throughput. |
-| Thay đổi có cải thiện p95/p99 không? | Thử nghiệm có kiểm soát với tải và môi trường so sánh được. |
+| Where is the API responding slowly? | Profiling, distributed tracing, and per-dependency timing. |
+| How does algorithm cost scale with data size? | Complexity analysis and benchmarks with representative data. |
+| Why is memory usage high? | Allocation profiles, heap analysis, retained objects/bytes. |
+| What is overloading the database? | Query plans, query counts, connections, wait times, and throughput. |
+| Did a change improve p95/p99? | Controlled experiments with comparable load and environment. |
 
-**LOC là metric kích thước của mã nguồn**, không phải số phép toán, latency, CPU time hay số byte cấp phát.
+**LOC is a source-code size metric**, not operation count, latency, CPU time, or allocated bytes.
 
-## 12. LOC không chứng minh mức độ kiểm thử
+## 12. LOC Does Not Prove Test Thoroughness
 
-Một dự án có **tỷ lệ dòng test/production cao** chưa chắc có kiểm thử tốt. Một nghìn dòng test có thể lặp đi lặp lại một ca thành công, trong khi một kiểm thử ngắn tại ngưỡng có thể phát hiện lỗi nghiêm trọng.
+A project with a **high test-to-production line ratio** does not necessarily have strong tests. A thousand lines of tests may repeat a single happy path, while one short boundary test catches a serious bug.
 
-Điều đáng quan sát:
+What to look for instead:
 
-- Các quy tắc và ranh giới quan trọng có **kết quả kỳ vọng cụ thể** không?
-- Có dữ liệu **biên**, đầu vào không hợp lệ, lỗi phụ thuộc và tình huống đồng thời không?
-- Các assertion có kiểm tra **tác dụng phụ**, không chỉ giá trị trả về không?
-- Có thể chạy test ổn định, tái lập và hiểu thất bại không?
-- Khi một quy tắc thay đổi, test có phát hiện sai lệch đúng chỗ không?
+- Do key rules and boundaries have **concrete expected outcomes**?
+- Are **boundary values**, invalid inputs, dependency failures, and concurrency cases tested?
+- Do assertions verify **side effects**, not only return values?
+- Do tests run reliably, reproducibly, and with clear failure diagnostics?
+- When a rule changes, do tests fail in the right place?
 
-**Code coverage** và LOC cũng không đồng nghĩa. Coverage cho biết các phần code được thực thi theo định nghĩa công cụ, còn chất lượng oracle cần được xem riêng. Một test chạy qua nhánh có lỗi nhưng không assert đúng kết quả vẫn có thể để lỗi lọt.
+**Code coverage** and LOC are not synonymous either. Coverage indicates which code parts ran under the tool's definition, while oracle quality must be inspected separately. A test executing a buggy branch without asserting the right outcome can still let defects slip.
 
-## 13. Kết hợp chỉ số để tìm “hotspot” cần cải thiện
+## 13. Combining Metrics to Find Hotspots Worth Improving
 
-LOC có ích hơn khi kết hợp với bằng chứng thay đổi và lỗi:
+LOC is more useful when paired with change and defect evidence:
 
 ~~~mermaid
 flowchart TD
-    A["Đo LOC đúng phạm vi"] --> D["Xác định vùng đáng chú ý"]
-    B["Theo dõi số lần thay đổi / churn"] --> D
-    C["Lỗi, test, độ phức tạp, trách nhiệm"] --> D
-    D --> E{"Có khó khăn thực tế cần giải quyết?"}
-    E -- "Không rõ" --> F["Tiếp tục quan sát"]
-    E -- "Có" --> G["Review hành vi và ranh giới"]
-    G --> H["Chọn thay đổi nhỏ, có test bảo vệ"]
-    H --> I["Đo và đánh giá lại"]
+    A["Measure LOC in proper scope"] --> D["Identify areas worth attention"]
+    B["Track change frequency / churn"] --> D
+    C["Defects, tests, complexity, responsibilities"] --> D
+    D --> E{"Is there a real pain point to solve?"}
+    E -- "Unclear" --> F["Continue observing"]
+    E -- "Yes" --> G["Review behavior and boundaries"]
+    G --> H["Choose small change protected by tests"]
+    H --> I["Re-measure and re-evaluate"]
 ~~~
 
-Ví dụ, một lớp **lớn + thay đổi thường xuyên + thường gây lỗi** là ứng viên hợp lý để xem lại thiết kế. Nhưng nguyên nhân có thể là:
+For example, a class that is **large + frequently changed + defect-prone** is a reasonable candidate for design review. Yet the root cause might be:
 
-- Lớp gom nhiều trách nhiệm thay đổi độc lập.
-- Quy tắc nghiệp vụ phức tạp không có tên rõ.
-- Phụ thuộc hạ tầng gây lỗi khó kiểm soát.
-- Test thiếu trường hợp biên hoặc tác dụng phụ.
-- Nhóm thiếu hiểu biết về hợp đồng, không phải do kích thước đơn thuần.
+- The class bundles independent responsibilities.
+- Complex business rules lack clear naming.
+- Infrastructure dependencies introduce hard-to-control errors.
+- Tests miss boundary cases or side effects.
+- The team lacks clarity on the contract rather than size being the root problem.
 
-Chỉ sau khi xác định nguyên nhân mới quyết định refactor, thêm test, tách module hoặc cải thiện tài liệu. **“Hotspot” là tín hiệu ưu tiên điều tra, không tự động là danh sách file cần xóa dòng.**
+Only after identifying the cause should you decide to refactor, add tests, extract modules, or improve documentation. **A "hotspot" is a signal to prioritize investigation, not an automatic list of files from which to delete lines.**
 
-## 14. Ngưỡng cảnh báo nên được sử dụng thế nào?
+## 14. How Should Threshold Warnings Be Used?
 
-Một nhóm có thể đặt ngưỡng để phát hiện method dài hoặc class lớn, nhưng cần phân biệt:
+A team can set thresholds to spot long methods or large classes, distinguishing among:
 
-- **Ngưỡng gợi ý review:** vượt giới hạn thì người sửa giải thích vì sao cấu trúc hiện tại vẫn rõ.
-- **Ngưỡng chặn build:** mọi vi phạm làm CI thất bại.
-- **Ngưỡng xu hướng:** cảnh báo khi một thành phần tăng nhanh bất thường so với lịch sử của chính nó.
+- **Review-prompt threshold:** exceeding the limit asks the author to explain why the current structure remains clear.
+- **Build-blocking threshold:** every violation fails CI.
+- **Trend threshold:** alerts when a component grows unusually fast compared to its own history.
 
-Với LOC, **ngưỡng gợi ý và ngưỡng theo xu hướng** thường dễ sử dụng để bắt đầu đánh giá. Nếu áp dụng ngưỡng chặn tuyệt đối, cần căn cứ theo dự án, ngoại lệ và cách xử lý mã hiện có; không nên coi một giá trị tùy ý là quy luật chất lượng.
+For LOC, **review prompts and trend thresholds** are usually easier starting points. If enforcing hard blocking gates, base them on project specifics, allow exemptions, and plan for legacy code; never treat an arbitrary number as a universal law of quality.
 
-### Vì sao tối ưu hóa theo LOC có thể phản tác dụng?
+### Why Can Optimizing for LOC Backfire?
 
-Nếu thưởng cho “giảm số dòng”, lập trình viên có thể:
+If rewarded for "fewer lines," developers may:
 
-- Nén nhiều điều kiện vào một biểu thức.
-- Gộp các bước nghiệp vụ vào một hàm một dòng.
-- Xóa kiểm tra lỗi hoặc logging có ích.
-- Đưa logic sang cấu hình, code generation hoặc thư viện mà metric không đếm.
-- Ngừng viết test hoặc tài liệu vì chúng làm số dòng tăng.
+- Cram multiple conditions into one dense expression.
+- Collapse business steps into unreadable one-liners.
+- Drop error checks or useful logging.
+- Push logic into config, code generation, or libraries outside the metric's scope.
+- Stop writing tests or docs because they increase line counts.
 
-Hệ thống có thể **đạt chỉ số tốt hơn nhưng trở nên khó bảo trì hoặc kém an toàn hơn**. Đây là rủi ro khi biến một tín hiệu thành mục tiêu duy nhất.
+The system may **score better on the metric while becoming harder to maintain or less safe**. That is the risk of turning one signal into the sole goal.
 
-Ngược lại, khuyến khích “viết nhiều mã hơn” cũng không chứng minh năng suất. LOC không phải thước đo độc lập để chấm điểm cá nhân hoặc so sánh năng suất của lập trình viên.
+Conversely, encouraging "writing more code" does not prove productivity either. LOC is not an independent yardstick to grade individuals or compare developer output.
 
-## 15. Một ví dụ đánh giá thay đổi bằng LOC và bằng chứng thực tế
+## 15. Example: Evaluating a Change With LOC and Real Evidence
 
-Giả sử một PR sửa quy tắc chiết khấu với các thay đổi sau:
+Suppose a PR modifies a discount rule with these edits:
 
-| Nhóm thay đổi trong PR | Dòng thêm/xóa giả định | Ý nghĩa cần review |
+| Change group in PR | Hypothetical lines added/deleted | Review significance |
 | --- | --- | --- |
-| Sửa ngưỡng chiết khấu | +2 / -2 | Thay đổi hành vi tại ranh giới quan trọng. |
-| Thêm dữ liệu test cho giá trị biên | +24 / -0 | Bổ sung bằng chứng mong muốn. |
-| Bổ sung thông báo lỗi rõ hơn | +8 / -2 | Có thể tác động hợp đồng hoặc vận hành. |
-| Formatter chạm 400 dòng không liên quan | +400 / -400 | Nhiễu diff lớn, không làm rõ hành vi. |
+| Adjust discount threshold | +2 / -2 | Behavior change at a critical boundary. |
+| Add boundary test cases | +24 / -0 | Desired supporting evidence. |
+| Improve error message clarity | +8 / -2 | Might affect contracts or operations. |
+| Formatter touches 400 unrelated lines | +400 / -400 | Heavy diff noise without clarifying behavior. |
 
-Không thể nói PR tốt hay xấu dựa vào **số dòng thêm ròng**. Nhưng bảng giúp đặt câu hỏi đúng: có thể **tách format-only** sang PR/commit riêng không? Test có đúng ngưỡng không? Thông báo lỗi có làm đổi hợp đồng không?
+You cannot declare the PR good or bad from **net lines added**. Yet this breakdown asks the right questions: can the **format-only edits** be split into a separate PR/commit? Do tests hit the exact threshold? Do error messages alter any contract?
 
-Nếu tách formatter, PR chức năng dễ review hơn dù **số LOC cuối cùng của codebase không đổi so với việc gộp cả hai**. Khả năng review là yếu tố chất lượng không thể hiện đầy đủ trong tổng LOC.
+Splitting out formatting makes the functional PR easier to review even though **the codebase's final LOC is identical to merging them together**. Reviewability is a quality factor not fully captured by total LOC.
 
-## 16. Lập báo cáo chỉ số có thể tái lập
+## 16. Writing a Reproducible Metric Report
 
-Một báo cáo “module này có 8.500 dòng” là thiếu bối cảnh. Ít nhất nên ghi:
+Saying "this module has 8,500 lines" lacks context. At minimum, record:
 
-| Trường báo cáo | Ví dụ giá trị minh họa |
+| Report field | Illustrative example value |
 | --- | --- |
-| **Đối tượng** | Module checkout, nhánh main, revision cố định. |
-| **Thời điểm** | Commit được chọn và kỳ báo cáo cụ thể. |
-| **Ngôn ngữ** | Java 17 production. |
-| **Định nghĩa metric** | NCLOC theo công cụ đếm đã chốt. |
-| **Công cụ/phiên bản** | Tên và phiên bản chính xác của công cụ tại kỳ đo. |
-| **Include** | Các Java source viết tay trong vùng production. |
-| **Exclude** | Test, generated code, vendored source và resource khác. |
-| **So sánh** | Cùng phép đo ở revision trước. |
-| **Bối cảnh thay đổi** | Thêm tính năng, tách module, nâng generator hoặc đổi formatter. |
-| **Kết luận giới hạn** | Chỉ số mô tả kích thước; các nhận định chất lượng cần bằng chứng bổ sung. |
+| **Subject** | Checkout module, `main` branch, fixed revision. |
+| **Timestamp** | Selected commit and specific reporting period. |
+| **Language** | Production Java 17. |
+| **Metric definition** | NCLOC per agreed counting tool. |
+| **Tool/version** | Exact tool name and version during the measurement period. |
+| **Include** | Hand-written production Java sources. |
+| **Exclude** | Tests, generated code, vendored sources, and other resources. |
+| **Comparison** | Same measurement at previous revision. |
+| **Change context** | Feature additions, module split, generator upgrade, or formatter change. |
+| **Conclusion limits** | Metric describes size; quality claims require additional evidence. |
 
-Có thể dùng công cụ đếm dòng hỗ trợ Java hoặc bộ phân tích mã tĩnh của dự án. Bất kể công cụ nào, **đừng trộn số của hai công cụ khi định nghĩa không giống nhau**.
+You can use a Java-aware line counter or the project's static analyzer. Regardless of the tool, **do not mix numbers from two tools whose definitions differ**.
 
-### Một phép đếm đơn giản không thay thế metric theo ngôn ngữ
+### Simple Line Counts Do Not Replace Language-Aware Metrics
 
-Ví dụ lệnh đếm dòng kiểu văn bản có thể trả số dòng file, nhưng không tự phân biệt:
+Plain text line counting reports lines in a file, but cannot inherently distinguish:
 
-- Dòng trống.
-- Comment.
-- Code và comment trên cùng dòng.
-- Chuỗi nhiều dòng hoặc text block.
-- Generated source.
-- Câu lệnh logic.
+- Blank lines.
+- Comments.
+- Code and comment on the same line.
+- Multi-line strings or text blocks.
+- Generated sources.
+- Logical statements.
 
-Đếm byte, dòng văn bản và câu lệnh Java là **những phép đo khác nhau**. Chọn phép đo theo câu hỏi, thay vì sử dụng một con số dễ lấy nhất rồi gọi đó là chất lượng.
+Counting bytes, text lines, and Java statements are **different measurements**. Pick the measure that fits the question instead of grabbing the easiest number and calling it quality.
 
-## 17. Cách review một class lớn
+## 17. How to Review a Large Class
 
-Khi thấy class có số dòng cao, không cần bắt đầu bằng việc “chia thành các class dưới 200 dòng”. Hãy trả lời những câu hỏi sau:
+When seeing a class with a high line count, do not start with "split into classes under 200 lines." Answer these questions first:
 
-1. **Nó làm gì?** Có thể mô tả trách nhiệm trong một hoặc hai câu không?
-2. **Vì sao các method cùng nằm ở đây?** Chúng thay đổi vì cùng một lý do hay do lịch sử tích tụ?
-3. **Các phụ thuộc có rõ ràng không?** Class có dùng đồng thời CSDL, gửi email, tính tiền và HTTP mà không có ranh giới?
-4. **Đường xử lý có khó theo dõi không?** Có lồng nhánh sâu hoặc điều kiện boolean khó hiểu?
-5. **Dữ liệu và trạng thái có nhất quán không?** Có mutation khó dự đoán, tài nguyên không được giải phóng?
-6. **Có lỗi thực tế hoặc chi phí sửa đổi cao không?** Thời gian tìm bug, số lỗi hồi quy và tần suất sửa nói gì?
-7. **Refactor có làm rõ trách nhiệm không?** Hay chỉ tạo nhiều wrapper và tăng số lần nhảy file?
-8. **Kiểm thử có đủ mạnh để bảo vệ hành vi không?** Có ca biên, thất bại và tác dụng phụ?
+1. **What does it do?** Can its responsibility be stated in one or two sentences?
+2. **Why are these methods together?** Do they change for the same reason, or by historical accumulation?
+3. **Are dependencies clear?** Does the class mix database, email sending, pricing, and HTTP without boundaries?
+4. **Are execution paths hard to follow?** Is there deep nesting or confusing boolean logic?
+5. **Are data and state consistent?** Is there unpredictable mutation or unreleased resources?
+6. **Are there real bugs or high modification costs?** What do bug-search time, regression counts, and edit frequency show?
+7. **Would refactoring clarify responsibilities?** Or just create wrappers and increase file-jumping?
+8. **Do tests strongly protect behavior?** Are boundary, failure, and side-effect cases covered?
 
-Nếu class là một bảng dữ liệu lớn được sinh từ schema, giải pháp có thể là **quản lý nguồn sinh** chứ không phải tách getter theo ngưỡng. Nếu class gom nhiều quy tắc thay đổi độc lập, tách theo trách nhiệm có thể hữu ích hơn việc cắt máy móc theo số dòng.
+If the class is a large schema-generated data table, the solution may be **managing the generation source** rather than splitting getters at a line limit. If the class mixes rules that change independently, splitting by responsibility makes more sense than chopping mechanically by line count.
 
-## 18. Đọc chỉ số trong pull request và trong dài hạn khác nhau
+## 18. Reading the Metric Differently in PRs vs. Long-Term Trends
 
-**Ở mức PR**, số dòng thay đổi có thể giúp lên kế hoạch review:
+**At the PR level**, changed lines help plan reviews:
 
-- PR lớn do format hay do logic?
-- Đường đi nào có thay đổi hành vi?
-- Có thể tách thay đổi cơ học và thay đổi chức năng không?
-- Có test mới cho rủi ro của từng thay đổi không?
+- Is the PR large because of formatting or logic?
+- Which execution paths change behavior?
+- Can mechanical changes be separated from functional changes?
+- Are there new tests covering each change's risks?
 
-**Ở mức dài hạn**, LOC có thể hỗ trợ quan sát:
+**At the long-term level**, LOC supports tracking:
 
-- Module nào tăng nhanh theo cùng định nghĩa đo?
-- Tỷ lệ generated/test/production có thay đổi bất thường không?
-- Có hotspot vừa lớn vừa được sửa thường xuyên không?
-- Tổ chức lại module có cải thiện phạm vi hiểu và sửa thay vì chỉ chuyển dòng sang nơi khác không?
+- Which modules grow fastest under the same measurement definition?
+- Is the generated/test/production ratio shifting unusually?
+- Are there hotspots that are both large and frequently edited?
+- Did reorganizing modules improve comprehension and edit scope rather than merely shifting lines elsewhere?
 
-Hai mức phục vụ **quyết định khác nhau**. Không nên dùng một dashboard tổng LOC để quyết định merge một bản vá bảo mật, cũng không nên kết luận xu hướng dài hạn từ một PR riêng lẻ.
+These two levels serve **different decisions**. Do not use a total-LOC dashboard to decide whether to merge a security patch, and do not infer long-term trends from a single PR.
 
-## 19. Những hiểu lầm phổ biến
+## 19. Common Misconceptions
 
-| Nhận định thiếu cơ sở | Cách hiểu đúng hơn |
+| Unfounded claim | Better understanding |
 | --- | --- |
-| “Ít LOC hơn nghĩa là code tốt hơn.” | Ít mã có thể tốt khi loại bỏ trùng lặp; cũng có thể xấu khi làm mất kiểm tra hoặc che ý định. |
-| “Method hơn 50 dòng là sai.” | Đây có thể là ngưỡng gợi ý review, không phải bằng chứng về lỗi hoặc chất lượng. |
-| “LOC tăng 20% nghĩa là technical debt tăng 20%.” | LOC có thể tăng vì tính năng, kiểm soát lỗi, test hoặc thay cách đếm; không suy ra nợ kỹ thuật tuyến tính. |
-| “Test nhiều dòng hơn production nghĩa là an toàn.” | Chất lượng test phụ thuộc dữ liệu, expected, nhánh lỗi và tác dụng phụ được kiểm chứng. |
-| “Hai đội làm cùng số LOC thì năng suất như nhau.” | Khác nhiệm vụ, độ khó, ngôn ngữ và chất lượng đầu ra; LOC không đủ để so sánh. |
-| “PR nhỏ luôn ít rủi ro.” | Vài dòng thay quyền hoặc tiền có thể rất nhạy cảm. |
-| “Generated code không tính là code nên có thể bỏ qua.” | Có thể tách khỏi metric mã viết tay, nhưng vẫn phải quản lý kiểm thử và rủi ro tích hợp. |
-| “Đã có một chỉ số tổng nên không cần phân tích từng vùng.” | Phân bố, mục đích và lịch sử từng thành phần mới giúp giải thích. |
+| "Fewer LOC means better code." | Less code can be good when removing duplication; bad when dropping checks or hiding intent. |
+| "A method over 50 lines is wrong." | It may be a review-prompt threshold, not proof of a bug or poor quality. |
+| "20% LOC growth means 20% more technical debt." | LOC can grow from features, error handling, tests, or counting changes; debt does not scale linearly. |
+| "More test lines than production lines means safe." | Test quality depends on inputs, expected values, failure paths, and verified side effects. |
+| "Two teams writing the same LOC have equal output." | Tasks, difficulty, languages, and outcome quality differ; LOC cannot compare productivity. |
+| "Small PRs are always low risk." | A few lines altering permissions or money can be highly sensitive. |
+| "Generated code doesn't count so we can ignore it." | Separate it from hand-written metrics, but still manage testing and integration risks. |
+| "One total number is enough so breakdown isn't needed." | Distribution, purpose, and component history are what explain the number. |
 
-## 20. Checklist sử dụng LOC trong thực tế
+## 20. Practical Checklist for Using LOC
 
-Trước khi đưa LOC vào báo cáo hoặc đề xuất refactor, hãy kiểm tra:
+Before including LOC in a report or proposing a refactor, check:
 
-1. **Mục tiêu đo rõ chưa?** Đang đo quy mô, xu hướng, phạm vi review hay tìm hotspot?
-2. **Phạm vi đã khai báo chưa?** Method, class, module, production, test, generated, config?
-3. **Định nghĩa phép đếm đã rõ chưa?** Physical LOC, NCLOC hay logical statements?
-4. **Công cụ và cấu hình có nhất quán không?** Cùng phiên bản và bộ lọc?
-5. **Có biến động do format hoặc di chuyển file không?**
-6. **Có phân tích phân bố thay vì chỉ tổng không?**
-7. **Có kết hợp churn, độ phức tạp, test và lỗi thực tế không?**
-8. **Có xét mức độ quan trọng của hành vi không?** Đặc biệt với bảo mật, tiền và dữ liệu?
-9. **Đề xuất thay đổi có làm mã dễ hiểu hơn không?** Hay chỉ giảm LOC một cách cơ học?
-10. **Có thể chứng minh hành vi trước/sau bằng kiểm thử phù hợp không?**
+1. **Is the measurement goal clear?** Measuring scale, trend, review scope, or finding hotspots?
+2. **Is the scope declared?** Method, class, module, production, test, generated, config?
+3. **Is the counting definition explicit?** Physical LOC, NCLOC, or logical statements?
+4. **Are tools and configs consistent?** Same version and filters?
+5. **Were there formatting or file-move fluctuations?**
+6. **Are distributions analyzed instead of totals alone?**
+7. **Is it combined with churn, complexity, tests, and real defects?**
+8. **Is behavioral criticality considered?** Especially for security, money, and data?
+9. **Does a proposed edit make code easier to understand?** Or just shrink LOC mechanically?
+10. **Can before/after behavior be proven with appropriate tests?**
 
-Nếu thiếu câu trả lời cho nhiều mục, con số LOC nên được trình bày là **quan sát ban đầu**, chưa đủ cơ sở để kết luận hoặc đặt mục tiêu thưởng/phạt.
+If answers to several items are missing, present the LOC figure as an **initial observation**, not sufficient grounds for conclusions or reward/penalty targets.
 
-## 21. Bài tập tự luyện
+## 21. Practice Exercises
 
-### Tình huống A — Hai cách viết cùng hành vi
+### Scenario A — Two Ways to Write the Same Behavior
 
-Một lập trình viên đổi một biểu thức 2 dòng thành nhiều bước 8 dòng, có tên biến rõ và test tại ngưỡng.
+A developer expands a 2-line expression into 8 lines with clear variable names and boundary tests.
 
-**Câu hỏi:** LOC tăng có nghĩa chất lượng giảm không?
+**Question:** Does higher LOC mean lower quality?
 
-**Gợi ý:** Không. Cần so sánh khả năng đọc, phạm vi trách nhiệm, kết quả kiểm thử và lý do các bước được đặt tên. Nhiều dòng hơn có thể làm ý định rõ hơn.
+**Hint:** No. Compare readability, responsibility scope, test results, and why intermediate steps were named. More lines can make intent clearer.
 
-### Tình huống B — Nâng cấp generator
+### Scenario B — Generator Upgrade
 
-Sau khi nâng phiên bản client generator, báo cáo tổng LOC tăng từ 12.000 lên 18.000, trong đó mã viết tay không đổi.
+After upgrading a client generator, total LOC jumps from 12,000 to 18,000 while hand-written code stays unchanged.
 
-**Câu hỏi:** Có thể kết luận module tăng 50% độ phức tạp nghiệp vụ không?
+**Question:** Can we conclude the module grew 50% in business complexity?
 
-**Gợi ý:** Không. Cần tách generated code và xem thay đổi hợp đồng thực tế. Tổng LOC tăng là thật theo một phép đếm, nhưng kết luận về logic nghiệp vụ không được hỗ trợ.
+**Hint:** No. Separate generated code and inspect actual contract changes. Total LOC rose under one counting rule, but the claim about business logic is unsupported.
 
-### Tình huống C — Một PR chỉ sửa ngưỡng
+### Scenario C — A Threshold-Only PR
 
-PR sửa điều kiện áp phí ở một dòng, thêm ba test giá trị biên và đồng thời format lại 2.000 dòng khác.
+A PR edits a fee condition on one line, adds three boundary tests, and reformats 2,000 unrelated lines.
 
-**Câu hỏi:** Chỉ số dòng thay đổi giúp phát hiện điều gì, và nên làm gì để review an toàn?
+**Question:** What does the changed-lines metric help detect, and what should be done to review safely?
 
-**Gợi ý:** Diff lớn bất thường so với mục tiêu rất hẹp; nên tách format-only và thay đổi hành vi, review raw diff và giữ test độc lập.
+**Hint:** The diff is unusually large for a very narrow goal; separate format-only edits from behavioral changes, review the raw diff, and keep tests independent.
 
-### Tình huống D — Đặt ngưỡng tuyệt đối
+### Scenario D — Enforcing a Hard Threshold
 
-Nhóm thiết lập “mọi method trên 40 dòng đều fail CI” cho cả Java production viết tay, code generated và một số trình phân tích cú pháp lớn.
+A team sets "every method over 40 lines fails CI" across hand-written production Java, generated code, and several large parsers.
 
-**Câu hỏi:** Nguy cơ của chính sách này là gì?
+**Question:** What is the risk of this policy?
 
-**Gợi ý:** Ngưỡng không phân biệt loại mã và trách nhiệm, có thể khuyến khích chia method máy móc và tăng gián tiếp. Dùng scope/ngoại lệ hợp lý, kết hợp review cấu trúc và nguy cơ thật.
+**Hint:** The threshold ignores code type and responsibility, incentivizing mechanical method splitting and extra indirection. Apply sensible scopes/exemptions alongside structural and real-risk reviews.
 
-### Tình huống E — Mã giảm nhưng lỗi tăng
+### Scenario E — Fewer Lines, More Bugs
 
-Một refactor xóa 300 dòng bằng cách dùng một helper chung; sau đó nhiều ca sử dụng bị lỗi vì helper giả định mọi luồng có cùng quy tắc.
+A refactor removes 300 lines by introducing a shared helper; afterward several use cases break because the helper assumes every flow follows the same rule.
 
-**Câu hỏi:** Vì sao LOC giảm chưa chứng minh refactor thành công?
+**Question:** Why didn't lower LOC prove the refactor succeeded?
 
-**Gợi ý:** Đã có khả năng gộp sai các khái niệm khác nhau. Cần đánh giá hợp đồng từng luồng, mức ghép nối mới, test và lỗi hồi quy.
+**Hint:** Distinct concepts were likely merged improperly. Evaluate each flow's contract, newly introduced coupling, tests, and regression defects.
 
-### Tình huống F — So sánh hai nhóm
+### Scenario F — Comparing Two Teams
 
-Nhóm A duy trì 20.000 dòng Java, nhóm B duy trì 4.000 dòng Kotlin. Quản lý kết luận A làm việc năng suất gấp năm.
+Team A maintains 20,000 lines of Java; Team B maintains 4,000 lines of Kotlin. A manager concludes Team A is five times as productive.
 
-**Câu hỏi:** Những dữ liệu nào đang thiếu?
+**Question:** What data is missing?
 
-**Gợi ý:** Khác ngôn ngữ, loại sản phẩm, mức độ sinh mã, nhiệm vụ, rủi ro, tính năng được giao và chất lượng kết quả. LOC không đại diện trực tiếp cho giá trị hoặc năng suất của cá nhân/nhóm.
+**Hint:** Different languages, product types, code generation levels, tasks, risks, delivered features, and output quality. LOC does not directly represent individual or team value or productivity.
 
 ---
 
-**Ghi nhớ:** **Số dòng mã có ý nghĩa khi phạm vi, định nghĩa và mục tiêu đo được nói rõ.** LOC có thể giúp nhận diện quy mô, xu hướng, chi phí review và vùng đáng điều tra; nó không thay thế việc xem **tính đúng đắn, độ phức tạp, phụ thuộc, kiểm thử và rủi ro nghiệp vụ**. Hãy dùng LOC như một **tín hiệu đặt câu hỏi**, không phải đích đến buộc lập trình viên phải viết ít hay nhiều dòng hơn.
+**Key takeaway:** **Lines of code are meaningful when scope, definition, and measurement goal are stated clearly.** LOC helps spot scale, trends, review cost, and areas worth investigating; it never replaces inspecting **correctness, complexity, dependencies, testing, and business risk**. Use LOC as a **signal to ask questions**, not a target forcing developers to write fewer or more lines.

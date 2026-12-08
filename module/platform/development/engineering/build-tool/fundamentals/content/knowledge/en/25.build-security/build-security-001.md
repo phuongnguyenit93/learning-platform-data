@@ -1,189 +1,189 @@
-# Rủi ro từ thư viện, plugin và script được thực thi khi build
+# Risks from Libraries, Plugins, and Scripts Executed During Build
 
-Build Java không chỉ là quá trình biên dịch source code. Maven và Gradle còn đọc build script, nạp plugin, chạy annotation processor, thực thi code generator, gọi task tùy chỉnh, chạy test và có thể khởi chạy shell command. Những thành phần này thường chạy với quyền của tài khoản đang thực hiện build. Trong CI, tài khoản đó có thể đọc source nội bộ, lấy secret, truy cập mạng, ghi artifact và sử dụng cache dùng chung.
+Java builds are not just the process of compiling source code. Maven and Gradle also read build scripts, load plugins, run annotation processors, execute code generators, invoke custom tasks, run tests, and can launch shell commands. These components typically run with the privileges of the account executing the build. In CI, that account may be able to read internal source code, retrieve secrets, access the network, write artifacts, and use shared caches.
 
-Vì vậy, một thư viện hoặc plugin được thêm vào build có thể tạo ra rủi ro lớn hơn việc thêm một thư viện chỉ được ứng dụng gọi khi chạy. Plugin, build extension, annotation processor và script có thể thực thi code ngay trong quá trình build. Nếu thành phần đó bị xâm nhập, build script độc hại có thể đọc biến môi trường, sửa artifact, lấy credential hoặc gửi dữ liệu ra ngoài.
+Therefore, a library or plugin added to a build can create greater risk than adding a library that is only called by the application at runtime. Plugins, build extensions, annotation processors, and scripts can execute code during the build process itself. If such a component is compromised, a malicious build script can read environment variables, tamper with artifacts, steal credentials, or exfiltrate data.
 
-Bài này giải thích bề mặt thực thi của build, các kiểu tấn công chuỗi cung ứng phần mềm, cách kiểm soát plugin và dependency, bảo vệ credential, cô lập CI và xác minh artifact. Các ví dụ tập trung vào Maven và Gradle.
+This lesson explains the build execution surface, software supply chain attack types, how to control plugins and dependencies, protect credentials, isolate CI, and verify artifacts. The examples focus on Maven and Gradle.
 
-## 1. Vì sao build cần được xem là một môi trường thực thi code?
+## 1. Why Should a Build Be Treated as a Code Execution Environment?
 
-Một build tool nhận đầu vào từ nhiều nguồn:
+A build tool receives input from many sources:
 
-- Build file và script do dự án quản lý.
-- Plugin được tải từ plugin portal hoặc artifact repository.
-- Dependency của plugin và build extension.
-- Annotation processor và compiler plugin.
-- Script shell, PowerShell hoặc executable được task gọi.
-- Test code và integration test.
-- Code generator, formatter, linter và công cụ phân tích.
-- Init script, Maven extension và cấu hình toàn cục trên máy build.
+- Build files and scripts managed by the project.
+- Plugins downloaded from a plugin portal or artifact repository.
+- Plugin dependencies and build extensions.
+- Annotation processors and compiler plugins.
+- Shell, PowerShell, or executable scripts invoked by tasks.
+- Test code and integration tests.
+- Code generators, formatters, linters, and analysis tools.
+- Init scripts, Maven extensions, and global configuration on the build machine.
 
-Những thành phần này có thể chạy code trong lúc build. Ví dụ, Gradle plugin có thể khai báo task và thực thi logic của task; Maven plugin có thể chạy Mojo trong lifecycle; annotation processor chạy trong tiến trình compiler; test chạy code của test và code được test gọi.
+These components can run code during the build. For example, a Gradle plugin can declare tasks and execute task logic; a Maven plugin can run a Mojo in the lifecycle; an annotation processor runs in the compiler process; tests run test code and the code invoked by the tests.
 
-Sơ đồ khái quát:
+High-level diagram:
 
 ~~~text
-CI runner / máy developer
+CI runner / developer machine
         |
         v
-Maven hoặc Gradle
+Maven or Gradle
         |
-        +--> Build script, settings, extension
+        +--> Build scripts, settings, extensions
         |
-        +--> Plugin và dependency của plugin
+        +--> Plugins and plugin dependencies
         |
-        +--> Compiler, annotation processor, generator
+        +--> Compiler, annotation processors, generators
         |
-        +--> Test và integration test
+        +--> Tests and integration tests
         |
-        +--> Shell command / executable được task gọi
+        +--> Shell commands / executables invoked by tasks
         |
         v
-Source, artifact, cache, credentials, network
+Source, artifacts, cache, credentials, network
 ~~~
 
-Một plugin có thể truy cập những tài nguyên mà build process được cấp quyền truy cập. Nếu build chạy bằng tài khoản có quyền đọc private repository, cloud credentials hoặc signing key, code plugin có thể tìm cách sử dụng những quyền đó. Build tool không tự biến mọi plugin thành code an toàn chỉ vì plugin được khai báo trong file cấu hình.
+A plugin can access the resources that the build process is granted permission to access. If a build runs under an account with permissions to read private repositories, cloud credentials, or signing keys, plugin code can attempt to use those permissions. The build tool does not automatically make every plugin safe code just because the plugin is declared in a configuration file.
 
-## 2. Phân biệt dependency dùng lúc chạy và dependency chạy trong build
+## 2. Distinguishing Runtime Dependencies from Build-Time Dependencies
 
-Không phải mọi dependency đều có cùng thời điểm thực thi hoặc cùng mức rủi ro.
+Not every dependency has the same execution time or the same risk level.
 
-| Thành phần | Thời điểm được sử dụng | Khả năng thực thi code trong build |
+| Component | When Used | Ability to Execute Code During Build |
 |---|---|---|
-| Thư viện runtime của ứng dụng | Khi ứng dụng chạy | Thường không chạy chỉ vì được resolve; có thể được nạp bởi test hoặc task |
-| Thư viện compile API | Khi compile hoặc khi code tham chiếu API | Bản thân JAR thường được đọc để kiểm tra type; annotation/processor liên quan có thể chạy |
-| Maven/Gradle plugin | Khi build tool nạp hoặc gọi plugin | Có; plugin code chạy trong môi trường build |
-| Build extension | Khi build tool khởi tạo | Có; có thể chạy rất sớm |
-| Annotation processor | Trong quá trình compile | Có; processor là code chạy trong tiến trình compiler |
-| Test dependency và test code | Khi chạy test | Có; test và thư viện test được thực thi |
-| Code generator | Khi task/giai đoạn generate chạy | Có; generator có thể đọc/ghi file và truy cập hệ thống |
-| Shell script/task command | Khi task được gọi | Có; command chạy theo quyền của runner |
+| Application runtime library | When the application runs | Usually does not run merely by being resolved; may be loaded by tests or tasks |
+| Compile API library | At compile time or when code references the API | The JAR itself is usually read for type checking; associated annotations/processors may run |
+| Maven/Gradle plugin | When the build tool loads or invokes the plugin | Yes; plugin code runs in the build environment |
+| Build extension | When the build tool initializes | Yes; can run very early |
+| Annotation processor | During compilation | Yes; the processor is code running in the compiler process |
+| Test dependencies and test code | When running tests | Yes; tests and test libraries are executed |
+| Code generator | When the generate task/phase runs | Yes; the generator can read/write files and access the system |
+| Shell script/task command | When the task is invoked | Yes; the command runs with the runner's privileges |
 
-Một dependency chỉ nằm trong runtime classpath không đồng nghĩa nó tự động được chạy trong build. Tuy nhiên, test, plugin hoặc generator có thể chủ động nạp nó. Ngược lại, plugin và annotation processor thường được thực thi dù ứng dụng cuối cùng không chứa chúng.
+A dependency being only on the runtime classpath does not mean it automatically executes during the build. However, tests, plugins, or generators can actively load it. Conversely, plugins and annotation processors often execute even though the final application does not contain them.
 
-Khi đánh giá rủi ro, cần biết thành phần được resolve vào configuration/classpath nào, task nào sử dụng nó và quyền mà tiến trình đó đang có.
+When assessing risk, you need to know which configuration/classpath a component is resolved into, which tasks use it, and what privileges that process currently holds.
 
-## 3. Plugin và build extension có quyền lực lớn
+## 3. Plugins and Build Extensions Have High Privileges
 
-Plugin thường được tin cậy để tự động hóa compile, test, packaging, deployment hoặc kiểm tra chất lượng. Để làm công việc đó, plugin có thể đọc build model, truy cập file, khởi chạy process, gọi network API hoặc tạo task khác.
+Plugins are typically trusted to automate compilation, testing, packaging, deployment, or quality checks. To perform that work, a plugin can read the build model, access files, launch processes, call network APIs, or create other tasks.
 
-Ví dụ, một plugin có thể:
+For example, a plugin can:
 
-- Đọc source và resource.
-- Đọc cấu hình build, dependency graph và environment variables.
-- Ghi file vào build directory hoặc vị trí khác mà process có quyền.
-- Chạy compiler, test runner hoặc shell command.
-- Gọi repository hoặc dịch vụ bên ngoài.
-- Thực hiện upload artifact.
-- Đọc credential được cấp cho build.
+- Read source code and resources.
+- Read build configuration, the dependency graph, and environment variables.
+- Write files into the build directory or other locations the process has permission to access.
+- Run compilers, test runners, or shell commands.
+- Call external repositories or services.
+- Perform artifact uploads.
+- Read credentials provided to the build.
 
-Quyền thực tế phụ thuộc operating system, container, tài khoản, sandbox và cấu hình runner. Không nên giả định plugin chỉ được phép sửa thư mục build.
+Actual permissions depend on the operating system, container, account, sandbox, and runner configuration. You should not assume a plugin is only allowed to modify the build directory.
 
-### 3.1. Maven plugin và extension
+### 3.1. Maven Plugins and Extensions
 
-Maven plugin được gọi trong lifecycle hoặc bằng goal trực tiếp. Ví dụ Compiler Plugin, Surefire Plugin, JAR Plugin, Shade Plugin và Deploy Plugin đều là code chạy trong tiến trình Maven.
+Maven plugins are invoked during the lifecycle or by direct goal execution. For example, Compiler Plugin, Surefire Plugin, JAR Plugin, Shade Plugin, and Deploy Plugin are all code running inside the Maven process.
 
-Maven còn có extension được nạp trong quá trình khởi tạo, ví dụ:
+Maven also has extensions loaded during initialization, for example:
 
-- Build extension khai báo trong POM qua cơ chế extension.
-- Core extension trong thư mục .mvn/extensions.xml.
-- Extension được cung cấp qua Maven distribution hoặc cấu hình toàn cục.
+- Build extensions declared in the POM via the extension mechanism.
+- Core extensions in the `.mvn/extensions.xml` file.
+- Extensions provided via the Maven distribution or global configuration.
 
-Extension có thể ảnh hưởng cách Maven xây dựng project model, resolve dependency hoặc thực thi lifecycle. Vì được nạp sớm, extension cần được xem xét cẩn thận như một thành phần có quyền thực thi cao.
+Extensions can affect how Maven builds the project model, resolves dependencies, or executes the lifecycle. Because they are loaded early, extensions must be carefully reviewed as high-privilege executable components.
 
-### 3.2. Gradle plugin và init script
+### 3.2. Gradle Plugins and Init Scripts
 
-Gradle plugin được nạp từ plugin DSL, buildscript classpath hoặc convention plugin. Plugin có thể đăng ký task, cấu hình project và thực thi logic trong task action.
+Gradle plugins are loaded from the plugins DSL, the buildscript classpath, or convention plugins. Plugins can register tasks, configure projects, and execute logic in task actions.
 
-Ngoài build file của repository, Gradle còn có init script. Init script có thể được đặt trong thư mục cấu hình người dùng hoặc được truyền qua command line. Nó có thể thay đổi repository, inject plugin, cấu hình enterprise service hoặc tác động đến nhiều build trên máy đó.
+In addition to the repository's build files, Gradle also has init scripts. An init script can be placed in the user configuration directory or passed via the command line. It can change repositories, inject plugins, configure enterprise services, or affect multiple builds on that machine.
 
-Một init script không được review có thể khiến build chạy khác với những gì source repository thể hiện. Khi chẩn đoán build trên máy lạ hoặc runner dùng image tùy chỉnh, cần kiểm tra cả init script và cấu hình Gradle toàn cục.
+An unreviewed init script can cause a build to run differently from what the source repository shows. When diagnosing a build on an unfamiliar machine or a runner using a custom image, you should check both init scripts and global Gradle configuration.
 
-## 4. Các kiểu tấn công chuỗi cung ứng build
+## 4. Build Supply Chain Attack Patterns
 
-### 4.1. Dependency confusion
+### 4.1. Dependency Confusion
 
-Dependency confusion xảy ra khi build lấy package cùng tên từ nguồn không mong muốn. Ví dụ, tổ chức có module nội bộ tên com.example:payments-core nhưng cấu hình repository cho phép tải một module cùng tọa độ từ public repository. Nếu resolution policy hoặc thứ tự repository không được kiểm soát, attacker có thể phát hành package trùng tên với version được chọn cao hơn hoặc lợi dụng quy tắc lookup.
+Dependency confusion occurs when a build fetches a package with the same name from an unintended source. For example, an organization has an internal module named `com.example:payments-core`, but the repository configuration allows downloading a module with the same coordinates from a public repository. If the resolution policy or repository order is not controlled, an attacker can publish a package with the same name and a higher selected version, or exploit lookup rules.
 
-Biện pháp giảm thiểu:
+Mitigations:
 
-- Quy định repository nào được phép phục vụ group nội bộ.
-- Dùng exclusive content hoặc content filter phù hợp.
-- Không cho package nội bộ rơi về public repository.
-- Tập trung repository qua repository manager của tổ chức.
-- Theo dõi tọa độ, version và nguồn của module được resolve.
+- Specify which repositories are allowed to serve internal groups.
+- Use `exclusiveContent` or appropriate content filters.
+- Prevent internal packages from falling back to public repositories.
+- Centralize repositories through the organization's repository manager.
+- Monitor the coordinates, versions, and origins of resolved modules.
 
-### 4.2. Typosquatting và package giả mạo
+### 4.2. Typosquatting and Fake Packages
 
-Attacker có thể phát hành package có tên gần giống dependency phổ biến hoặc tên nội bộ, hy vọng developer gõ sai group/artifact. Package giả có thể chứa code đánh cắp credential hoặc sửa artifact.
+An attacker can publish a package with a name similar to a popular dependency or an internal name, hoping a developer mistypes the group or artifact. The fake package can contain code that steals credentials or modifies artifacts.
 
-Hãy kiểm tra tọa độ từ tài liệu chính thức hoặc source repository của nhà cung cấp. Với dependency mới, xác minh publisher, lịch sử phát hành, repository chính thức và checksum/signature nếu có. Không thêm dependency chỉ dựa trên một kết quả tìm kiếm hoặc tên gần giống.
+Check coordinates from official documentation or the vendor's source repository. For a new dependency, verify the publisher, release history, official repository, and checksums/signatures if available. Do not add a dependency solely based on a search result or a similar-looking name.
 
-### 4.3. Maintainer hoặc tài khoản phát hành bị xâm nhập
+### 4.3. Compromised Maintainer or Publishing Account
 
-Một package hợp pháp có thể bị phát hành phiên bản độc hại nếu tài khoản maintainer, token publish hoặc pipeline release bị chiếm quyền. Tọa độ vẫn đúng và version vẫn có vẻ hợp lệ, nhưng nội dung artifact đã thay đổi.
+A legitimate package can have a malicious version published if a maintainer account, publish token, or release pipeline is hijacked. The coordinates remain correct and the version looks valid, but the artifact contents have changed.
 
-Các biện pháp hữu ích gồm:
+Useful countermeasures include:
 
-- Xác minh checksum/signature theo nguồn tin cậy.
-- Pin version và khóa dependency graph.
-- Theo dõi thay đổi bất thường ở version mới.
-- Kiểm tra provenance và nguồn phát hành.
-- Giới hạn quyền publish và bảo vệ tài khoản maintainer.
-- Không tự động nâng tất cả dependency lên version mới mà không có kiểm soát.
+- Verifying checksums/signatures against a trusted source.
+- Pinning versions and locking the dependency graph.
+- Monitoring unusual changes in new versions.
+- Checking provenance and release sources.
+- Restricting publish permissions and protecting maintainer accounts.
+- Not automatically upgrading all dependencies to new versions without control.
 
-### 4.4. Plugin hoặc build script độc hại
+### 4.4. Malicious Plugins or Build Scripts
 
-Một plugin có thể thực hiện hành vi ngoài mục đích được quảng cáo. Build script cũng có thể chứa task gọi shell, tải executable hoặc thực thi code được lấy từ network.
+A plugin can perform actions beyond its advertised purpose. A build script can also contain tasks that invoke a shell, download executables, or execute code fetched from the network.
 
-Ví dụ rủi ro:
+Examples of risks:
 
-- Task gửi environment variables đến endpoint bên ngoài.
-- Plugin sửa file JAR sau khi ký.
-- Script thay đổi repository để tải dependency từ nguồn khác.
-- Task thu thập source code hoặc thông tin hệ thống.
-- Build step thêm backdoor vào generated source hoặc resource.
+- A task sends environment variables to an external endpoint.
+- A plugin modifies a JAR file after signing.
+- A script changes repositories to download dependencies from another source.
+- A task collects source code or system information.
+- A build step adds a backdoor into generated source or resources.
 
-Đây là lý do phải review thay đổi build file, plugin version, init script và script CI như review source code thông thường.
+This is why changes to build files, plugin versions, init scripts, and CI scripts must be reviewed just like regular source code.
 
-### 4.5. Compromised transitive dependency
+### 4.5. Compromised Transitive Dependencies
 
-Plugin có thể kéo theo nhiều dependency khác. Một dependency bắc cầu có thể bị xâm nhập dù plugin trực tiếp có vẻ đáng tin. Vì vậy, chỉ kiểm tra tên plugin cấp cao nhất chưa đủ.
+A plugin can pull in many other dependencies. A transitive dependency can be compromised even if the direct plugin appears trustworthy. Therefore, checking only the top-level plugin name is not enough.
 
-Hãy xem dependency graph của plugin/build logic khi công cụ hỗ trợ, giới hạn repository nguồn, pin version và dùng dependency verification. Đối với plugin quan trọng, theo dõi cả transitive dependencies và cập nhật có kiểm soát.
+Inspect the dependency graph of plugins/build logic when tools support it, restrict source repositories, pin versions, and use dependency verification. For critical plugins, monitor transitive dependencies as well and update in a controlled manner.
 
-## 5. Annotation processor và code generator cũng là code thực thi
+## 5. Annotation Processors and Code Generators Are Also Executable Code
 
-Annotation processor chạy trong quá trình biên dịch để đọc annotation, phân tích type và sinh source/resource. Processor có thể chạy code Java với quyền của compiler process.
+Annotation processors run during compilation to read annotations, analyze types, and generate source files/resources. Processors can run Java code with the privileges of the compiler process.
 
-Một processor đáng tin có thể giúp sinh mapper, metamodel hoặc boilerplate. Processor độc hại có thể đọc file, truy cập network hoặc ghi dữ liệu không mong muốn.
+A trusted processor can help generate mappers, metamodels, or boilerplate. A malicious processor can read files, access the network, or write unwanted data.
 
-Tương tự, code generator có thể là:
+Similarly, a code generator can be:
 
-- Plugin Maven/Gradle.
-- Java application được task khởi chạy.
-- Executable bên ngoài.
-- Script tải hoặc sinh code.
-- Công cụ sinh client từ OpenAPI/Protocol Buffers/schema.
+- A Maven/Gradle plugin.
+- A Java application launched by a task.
+- An external executable.
+- A script that downloads or generates code.
+- A tool generating clients from OpenAPI/Protocol Buffers/schemas.
 
-Các câu hỏi cần trả lời khi thêm processor/generator:
+Questions to answer when adding a processor/generator:
 
-1. Ai phát hành công cụ và source code ở đâu?
-2. Version nào được dùng và có pin version không?
-3. Công cụ được tải từ repository nào?
-4. Nó được chạy trong process nào và có quyền gì?
-5. Nó đọc những input nào và ghi vào output directory nào?
-6. Có thể chạy offline hoặc trong sandbox không?
-7. Generated output có được review và kiểm tra trong CI không?
+1. Who publishes the tool and where is its source code?
+2. Which version is used and is the version pinned?
+3. From which repository is the tool downloaded?
+4. In which process does it run and what privileges does it have?
+5. What inputs does it read and which output directory does it write to?
+6. Can it run offline or in a sandbox?
+7. Is generated output reviewed and checked in CI?
 
-Đừng coi generated source là vô hại chỉ vì nó được sinh tự động. Nó sẽ được compile và có thể đi vào artifact cuối cùng.
+Do not treat generated source as harmless just because it is generated automatically. It will be compiled and can end up in the final artifact.
 
-## 6. Script trong build và CI
+## 6. Scripts in Builds and CI
 
-Script thường được xem là glue code, nhưng nó có thể chạy với toàn bộ quyền của runner. Các lệnh shell, PowerShell, Exec task, npm command hoặc executable tùy chỉnh đều là bề mặt thực thi.
+Scripts are often treated as glue code, yet they can run with the full privileges of the runner. Shell commands, PowerShell, `Exec` tasks, npm commands, or custom executables are all execution surfaces.
 
-Ví dụ Gradle Exec task:
+Example Gradle `Exec` task:
 
 ~~~kotlin
 tasks.register<Exec>("generateNativeResources") {
@@ -191,57 +191,57 @@ tasks.register<Exec>("generateNativeResources") {
 }
 ~~~
 
-Ví dụ Maven có thể gọi executable qua plugin chuyên dụng. Khi review, cần biết executable đến từ đâu, checksum/version của nó, tham số truyền vào và output mà nó có thể sửa.
+Similarly, Maven can invoke executables via specialized plugins. During review, you need to know where the executable comes from, its checksum/version, the arguments passed to it, and the outputs it can modify.
 
-Các script CI cũng có thể:
+CI scripts can also:
 
-- Checkout source từ pull request.
-- Tải tool hoặc action/plugin bên ngoài.
-- Khởi chạy test và build.
-- Đọc secret để publish.
-- Đóng gói, ký và upload artifact.
+- Check out source code from a pull request.
+- Download external tools or actions/plugins.
+- Launch tests and builds.
+- Read secrets to publish.
+- Package, sign, and upload artifacts.
 
-Nếu untrusted contribution có thể thay đổi script rồi chạy trong job có release secret, attacker có thể lấy secret trước khi artifact được tạo. Tách job kiểm thử pull request khỏi job phát hành có quyền cao.
+If an untrusted contribution can modify a script and then run in a job that holds release secrets, an attacker can steal secrets before the artifact is even created. Separate pull request validation jobs from high-privilege release jobs.
 
-## 7. Repository và nguồn tải plugin/dependency
+## 7. Repositories and Plugin/Dependency Sources
 
-Repository configuration quyết định build lấy code từ đâu. Một repository được thêm vào có thể trở thành nguồn cung cấp code chạy trong build.
+Repository configuration determines where the build fetches code from. An added repository can become a source of code that executes during the build.
 
 ### 7.1. Maven
 
-Maven phân biệt:
+Maven distinguishes between:
 
-- repositories cho dependency của project.
-- pluginRepositories cho Maven plugin.
-- mirrors trong settings.xml để chuyển request qua repository khác.
-- distributionManagement cho publication.
+- `repositories` for project dependencies.
+- `pluginRepositories` for Maven plugins.
+- `mirrors` in `settings.xml` to route requests through another repository.
+- `distributionManagement` for publication.
 
-Credential thường được cấu hình trong settings.xml và ghép theo server ID. Nếu repository mirror thay thế endpoint ban đầu, hãy xác định credential ID nào được Maven sử dụng.
+Credentials are typically configured in `settings.xml` and matched by server ID. If a repository mirror replaces the original endpoint, determine which credential ID Maven uses.
 
-Tổ chức nên ưu tiên một repository manager có kiểm soát upstream, quyền truy cập, cache và audit. Không nên cho phép mỗi project tùy ý thêm public repository không được review, đặc biệt khi project có dependency nội bộ.
+Organizations should prefer a repository manager with upstream controls, access control, caching, and auditing. Individual projects should not be allowed to arbitrarily add unreviewed public repositories, especially when the project has internal dependencies.
 
 ### 7.2. Gradle
 
-Gradle có các nguồn repository khác nhau:
+Gradle has distinct repository sources:
 
-- pluginManagement.repositories cho plugin DSL.
-- dependencyResolutionManagement.repositories hoặc project repositories cho dependency.
-- buildscript.repositories cho classpath của build script kiểu cũ.
-- publishing.repositories cho upload.
+- `pluginManagement.repositories` for the plugins DSL.
+- `dependencyResolutionManagement.repositories` or project repositories for dependencies.
+- `buildscript.repositories` for the legacy buildscript classpath.
+- `publishing.repositories` for uploads.
 
-Plugin marker artifact có thể được resolve trước implementation module. Nếu dùng repository nội bộ, cần đảm bảo cả marker lẫn implementation có thể được tìm thấy hoặc có mapping rõ ràng.
+A plugin marker artifact may be resolved before the implementation module. When using an internal repository, ensure both the marker and the implementation can be found or have explicit mapping.
 
-Gradle có content filter và exclusive content để giới hạn group/module nào được phép đến từ repository nào. Dùng các rule này để tách namespace nội bộ và public.
+Gradle provides content filters and `exclusiveContent` to restrict which groups/modules are allowed from which repositories. Use these rules to separate internal and public namespaces.
 
-### 7.3. HTTP không bảo đảm nguồn tải
+### 7.3. HTTP Does Not Secure the Download Source
 
-Không dùng HTTP không mã hóa cho repository chứa plugin hoặc dependency. HTTPS bảo vệ kết nối và xác thực server qua certificate, nhưng không tự chứng minh package an toàn. Cần kết hợp TLS với xác minh artifact, kiểm soát repository và provenance.
+Do not use unencrypted HTTP for repositories containing plugins or dependencies. HTTPS protects the connection and authenticates the server via its certificate, but does not by itself prove that a package is safe. Combine TLS with artifact verification, repository controls, and provenance.
 
-## 8. Pin version và quản lý dependency graph
+## 8. Pinning Versions and Managing the Dependency Graph
 
-Version động như latest, plus version hoặc range rộng có thể khiến build resolve nội dung khác nhau theo thời gian. Điều đó làm khó tái hiện build và tăng nguy cơ nhận một release độc hại mới mà không có thay đổi source rõ ràng.
+Dynamic versions such as `latest`, plus versions, or wide ranges can cause builds to resolve different contents over time. That makes builds hard to reproduce and increases the risk of picking up a new malicious release without any visible source changes.
 
-Ví dụ dependency Gradle có version cố định:
+Example Gradle dependency with a fixed version:
 
 ~~~kotlin
 dependencies {
@@ -249,7 +249,7 @@ dependencies {
 }
 ~~~
 
-Với Maven:
+With Maven:
 
 ~~~xml
 <dependency>
@@ -259,13 +259,13 @@ Với Maven:
 </dependency>
 ~~~
 
-Pin version giúp xác định version mong muốn nhưng chưa đảm bảo artifact tại tọa độ đó không bị thay đổi. Kết hợp pin version với release immutability, checksum/signature verification và repository policy.
+Pinning versions specifies the desired version, but does not guarantee the artifact at those coordinates has not been altered. Combine version pinning with release immutability, checksum/signature verification, and repository policies.
 
-### 8.1. Maven dependency management
+### 8.1. Maven Dependency Management
 
-Maven BOM và dependencyManagement giúp tập trung version để các module dùng cùng một bộ dependency. Plugin version nên được quản lý trong pluginManagement, không để version plugin thay đổi ngầm theo môi trường.
+Maven BOMs and `dependencyManagement` help centralize versions so modules use the same set of dependencies. Plugin versions should be managed in `pluginManagement`, rather than letting plugin versions vary implicitly by environment.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <build>
@@ -281,11 +281,11 @@ Ví dụ:
 </build>
 ~~~
 
-Khi dùng parent POM, kiểm tra effective POM để biết plugin version cuối cùng. Không phải mọi plugin đều được khai báo trực tiếp trong POM con.
+When using a parent POM, inspect the effective POM to see the final plugin versions. Not every plugin is declared directly in a child POM.
 
-### 8.2. Gradle version catalog và dependency locking
+### 8.2. Gradle Version Catalogs and Dependency Locking
 
-Version catalog giúp tập trung tọa độ/version:
+Version catalogs help centralize coordinates and versions:
 
 ~~~toml
 [versions]
@@ -295,7 +295,7 @@ jackson = "2.17.2"
 jackson-databind = { module = "com.fasterxml.jackson.core:jackson-databind", version.ref = "jackson" }
 ~~~
 
-Dependency locking giúp ghi nhận version được resolve cho các configuration được khóa:
+Dependency locking records the resolved versions for locked configurations:
 
 ~~~kotlin
 dependencyLocking {
@@ -303,75 +303,75 @@ dependencyLocking {
 }
 ~~~
 
-Sau đó tạo/cập nhật lock state bằng task thích hợp của Gradle, review các thay đổi lockfile và commit chúng. Locking làm cho version được chọn có thể tái lập; nó không xác minh nội dung JAR nếu repository thay thế file tại cùng tọa độ.
+Then generate/update the lock state using the appropriate Gradle task, review the lockfile changes, and commit them. Locking makes the selected versions reproducible; it does not verify JAR contents if a repository replaces the file at the same coordinates.
 
-## 9. Dependency verification và checksum
+## 9. Dependency Verification and Checksums
 
-Gradle dependency verification có thể xác minh checksum hoặc chữ ký của dependency đã được khai báo trong verification metadata. Khi artifact thay đổi ngoài dự kiến, build có thể thất bại thay vì âm thầm chấp nhận nội dung mới.
+Gradle dependency verification can verify checksums or signatures of dependencies declared in verification metadata. When an artifact changes unexpectedly, the build can fail instead of silently accepting new content.
 
-Một quy trình thường gặp:
+A common workflow:
 
-1. Bật dependency verification trong Gradle.
-2. Tạo metadata ban đầu từ dependency đã được xác minh qua nguồn đáng tin cậy.
-3. Review checksum/signature được ghi nhận.
-4. Commit verification metadata.
-5. Khi nâng dependency, xác minh thay đổi rồi cập nhật metadata có chủ đích.
+1. Enable dependency verification in Gradle.
+2. Generate initial metadata from dependencies verified through a trusted source.
+3. Review the recorded checksums/signatures.
+4. Commit the verification metadata.
+5. When upgrading a dependency, verify the changes and then intentionally update the metadata.
 
-Không nên chấp nhận mọi checksum mới chỉ vì Gradle đề xuất cập nhật. Nếu artifact đã thay đổi, cần xác minh lý do, nguồn và release trước khi tin cậy.
+Do not accept every new checksum just because Gradle suggests updating it. If an artifact has changed, verify the reason, origin, and release before trusting it.
 
-Maven cũng có thể được tích hợp với quy trình kiểm tra checksum, chữ ký hoặc repository manager policy. Cơ chế cụ thể phụ thuộc công cụ và hạ tầng; việc bật HTTPS đơn thuần không thay thế xác minh tính toàn vẹn.
+Maven can also be integrated with checksum checks, signatures, or repository manager policies. Specific mechanisms depend on tooling and infrastructure; simply enabling HTTPS does not replace integrity verification.
 
-### 9.1. Checksum và chữ ký chứng minh điều gì?
+### 9.1. What Do Checksums and Signatures Prove?
 
-Checksum cho biết nội dung file có khớp với digest được tin cậy hay không. Nếu attacker thay được cả artifact và checksum trên cùng nguồn không được bảo vệ, checksum không chứng minh publisher.
+A checksum tells you whether a file's contents match a trusted digest. If an attacker can replace both the artifact and the checksum on the same unprotected source, the checksum does not prove the publisher.
 
-Chữ ký số gắn nội dung với private key của signer. Consumer vẫn cần tin cậy public key/certificate và kiểm tra trạng thái/chuỗi tin cậy theo policy.
+A digital signature binds content to the signer's private key. Consumers still need to trust the public key/certificate and check its status/trust chain according to policy.
 
-Không dùng một digest lấy từ chính nguồn đáng ngờ làm bằng chứng độc lập. Hãy lấy checksum/signature metadata từ nguồn phát hành đáng tin cậy hoặc quy trình verification đã được tổ chức quản lý.
+Do not use a digest fetched from the suspicious source itself as independent proof. Obtain checksum/signature metadata from a trusted release source or an organization-managed verification process.
 
-## 10. Bảo vệ credential và secret trong build
+## 10. Protecting Credentials and Secrets in Builds
 
-Build có thể cần credential để tải private dependency, publish artifact, ký JAR hoặc truy cập cloud. Secret thường được cung cấp qua environment variables, settings file hoặc CI secret store.
+Builds may need credentials to download private dependencies, publish artifacts, sign JARs, or access the cloud. Secrets are often provided via environment variables, settings files, or a CI secret store.
 
-Nếu plugin hoặc script độc hại chạy trong cùng process/job, nó có thể đọc secret mà process đó được phép truy cập. Việc lưu secret trong biến môi trường không tự cô lập secret khỏi plugin.
+If a malicious plugin or script runs in the same process/job, it can read any secret that the process is permitted to access. Storing secrets in environment variables does not isolate them from plugins.
 
-### 10.1. Tách quyền theo job
+### 10.1. Separating Privileges by Job
 
-Nên phân chia pipeline:
+Pipelines should be separated:
 
 ~~~text
-Pull request từ nhánh không tin cậy
+Pull request from untrusted branch
         |
         v
-Build + test không có release secret
+Build + test without release secrets
         |
         v
-Review / merge vào nhánh được bảo vệ
+Review / merge into protected branch
         |
         v
-Release job với quyền publish tối thiểu
+Release job with minimal publish permissions
         |
         v
-Ký và upload artifact
+Sign and upload artifact
 ~~~
 
-Không cấp signing key, publish token hoặc cloud administrator credential cho job chạy code tùy ý từ pull request bên ngoài. Nếu test cần credential để truy cập dịch vụ, hãy dùng credential riêng có quyền hạn thấp và dữ liệu thử nghiệm.
+Do not provide signing keys, publish tokens, or cloud administrator credentials to jobs running arbitrary code from external pull requests. If tests need credentials to access a service, use dedicated low-privilege credentials and test data.
 
-### 10.2. Không ghi secret vào build file
+### 10.2. Do Not Put Secrets in Build Files
 
-Không viết credential thật trong:
+Do not write real credentials in:
 
-- pom.xml.
-- build.gradle hoặc build.gradle.kts.
-- settings.gradle hoặc settings.gradle.kts.
-- gradle.properties được commit.
-- Script shell/PowerShell.
-- Source code hoặc resource.
-- URL repository có username/password.
+- `pom.xml`.
+- `build.gradle` or `build.gradle.kts`.
+- `settings.gradle` or `settings.gradle.kts`.
+- Committed `gradle.properties`.
+- Shell/PowerShell scripts.
+- Source code or resources.
+- Repository URLs containing username/password.
 
-Dùng secret store của CI hoặc file cấu hình riêng không được commit. Với Maven, settings.xml có thể đặt ở vị trí người dùng/CI và dùng server ID. Với Gradle, có thể đọc từ environment variable hoặc cơ chế credential injection của CI.
+Use the CI secret store or dedicated uncommitted configuration files. With Maven, `settings.xml` can be placed in a user/CI location and use a server ID. With Gradle, values can be read from environment variables or CI credential injection mechanisms.
 
-Ví dụ Gradle:
+Gradle example:
 
 ~~~kotlin
 publishing {
@@ -387,80 +387,80 @@ publishing {
 }
 ~~~
 
-Đoạn cấu hình cho thấy cách đọc secret từ environment; pipeline phải bảo đảm biến được cấp đúng lúc publish. Không in giá trị credential để chẩn đoán.
+This snippet shows how to read secrets from the environment; the pipeline must ensure the variables are provided only at publish time. Never print credential values for diagnostics.
 
-### 10.3. Giới hạn phạm vi và thời hạn secret
+### 10.3. Limiting Secret Scope and Lifetime
 
-Một build test thông thường không cần quyền xóa package, quản trị repository hoặc phát hành production. Dùng token riêng cho từng mục đích:
+A normal test build does not need permission to delete packages, administer repositories, or release to production. Use separate tokens for each purpose:
 
 - Read-only dependency access.
-- Publish snapshot.
-- Publish release.
+- Snapshot publishing.
+- Release publishing.
 - Signing.
-- Deploy môi trường thử nghiệm.
+- Deploying to test environments.
 
-Ưu tiên token có thời hạn ngắn, quyền hẹp và có thể thu hồi. Khi nghi ngờ plugin/script đã đọc secret, thu hồi hoặc xoay vòng credential liên quan và kiểm tra log/audit theo quy trình tổ chức.
+Prefer short-lived, narrowly scoped, revocable tokens. When you suspect a plugin/script has read a secret, revoke or rotate the relevant credentials and inspect logs/audit trails per organizational procedures.
 
-## 11. Cô lập build và giảm quyền của runner
+## 11. Isolating Builds and Reducing Runner Privileges
 
-Build nên chạy trong môi trường có quyền tối thiểu cần thiết. Cô lập giúp giới hạn thiệt hại nếu plugin hoặc script bị xâm nhập.
+Builds should run in an environment with the least privileges necessary. Isolation helps limit damage if a plugin or script is compromised.
 
-Các lớp kiểm soát có thể gồm:
+Control layers can include:
 
-- Chạy bằng user riêng không có quyền administrator/root.
-- Dùng container hoặc ephemeral VM cho job.
-- Giới hạn filesystem mount ở mức cần thiết.
-- Không mount home directory hoặc SSH key cá nhân vào job không tin cậy.
-- Giới hạn network egress nếu build không cần truy cập tùy ý.
-- Tách cache giữa dự án/nhóm tin cậy và untrusted pull request.
-- Hủy runner sau job hoặc làm sạch workspace theo chính sách.
-- Không chia sẻ daemon hoặc process state giữa trust boundary khác nhau.
-- Cấp quyền publish chỉ trong job release được bảo vệ.
+- Running under a dedicated user without administrator/root privileges.
+- Using containers or ephemeral VMs for jobs.
+- Limiting filesystem mounts to what is necessary.
+- Not mounting personal home directories or SSH keys into untrusted jobs.
+- Restricting network egress if the build does not need arbitrary access.
+- Separating caches between trusted projects/groups and untrusted pull requests.
+- Destroying runners after jobs or cleaning workspaces according to policy.
+- Not sharing daemons or process state across different trust boundaries.
+- Providing publish permissions only in protected release jobs.
 
-Container không phải sandbox tuyệt đối. Nếu container chạy privileged, mount Docker socket, mount host filesystem hoặc có credential mạnh, code bên trong vẫn có thể ảnh hưởng host/hạ tầng. Hãy đánh giá cấu hình thực tế.
+Containers are not absolute sandboxes. If a container runs privileged, mounts the Docker socket, mounts the host filesystem, or holds powerful credentials, code inside can still affect the host/infrastructure. Evaluate the actual configuration.
 
-### 11.1. Không chạy build bằng quyền cao
+### 11.1. Do Not Run Builds with High Privileges
 
-Tránh chạy Maven/Gradle bằng tài khoản administrator/root chỉ để giải quyết lỗi permission. Sửa quyền trên workspace, cache hoặc output directory theo nguyên tắc tối thiểu.
+Avoid running Maven/Gradle as administrator/root just to fix permission errors. Fix permissions on the workspace, cache, or output directory following the principle of least privilege.
 
-Nếu build cần ghi vào thư mục hệ thống hoặc sửa global tool installation, hãy xem lại thiết kế pipeline. Build thông thường nên ghi vào workspace và thư mục cache riêng của user.
+If a build needs to write to system directories or modify global tool installations, revisit the pipeline design. Normal builds should write only to the workspace and the user's dedicated cache directory.
 
-### 11.2. Network egress
+### 11.2. Network Egress
 
-Plugin có thể mở kết nối ra ngoài nếu runner cho phép. Hạn chế outbound network đến các repository/service cần thiết giúp giảm khả năng exfiltration và tải executable không được phê duyệt.
+Plugins can open outbound connections if the runner allows it. Restricting outbound network access to required repositories/services reduces the ability to exfiltrate data and download unapproved executables.
 
-Một mô hình thường dùng là chỉ cho phép runner truy cập repository manager nội bộ, còn repository manager chịu trách nhiệm proxy upstream đã được phê duyệt. Với job cần gọi dịch vụ khác, mở quyền truy cập theo hostname/port cụ thể và theo dõi.
+A common model is allowing the runner to access only an internal repository manager, while the repository manager proxies approved upstreams. For jobs needing to call other services, open access by specific hostname/port and monitor it.
 
-## 12. Cache và nguy cơ nhiễm bẩn giữa các build
+## 12. Caches and Cross-Build Contamination Risks
 
-Cache giúp tăng tốc build nhưng có thể tạo rủi ro nếu nhiều trust boundary dùng chung cache.
+Caches speed up builds, but can introduce risk if multiple trust boundaries share a cache.
 
-Ví dụ:
+Examples:
 
-- Một job không tin cậy ghi dữ liệu vào cache mà job release tin cậy dùng lại.
-- Dependency cache giữ artifact bị thay thế hoặc metadata không mong muốn.
-- Build cache remote cho phép một bên không tin cậy ghi output mà bên khác tin cậy đọc.
-- Workspace còn lại file được tạo bởi job trước.
-- Gradle init script hoặc Maven settings toàn cục làm thay đổi resolution.
+- An untrusted job writes data into a cache that a trusted release job reuses.
+- A dependency cache holds a replaced artifact or unwanted metadata.
+- A remote build cache allows an untrusted party to write outputs that a trusted party reads.
+- A workspace retains files created by a previous job.
+- Global Gradle init scripts or Maven settings alter resolution.
 
-Biện pháp:
+Countermeasures:
 
-- Phân vùng cache theo project hoặc mức độ tin cậy.
-- Giới hạn quyền ghi remote build cache.
-- Chỉ cho job đáng tin ghi cache dùng chung.
-- Không dùng output từ untrusted job cho release nếu chưa tái tạo/xác minh.
-- Làm sạch workspace hoặc dùng runner ephemeral.
-- Review cấu hình cache và init script.
+- Partition caches by project or trust level.
+- Restrict write permissions on the remote build cache.
+- Allow only trusted jobs to write to shared caches.
+- Do not use outputs from untrusted jobs for releases without regenerating/verifying them.
+- Clean workspaces or use ephemeral runners.
+- Review cache configurations and init scripts.
 
-Dependency cache và build output cache là hai khái niệm khác nhau. Cần bảo vệ cả artifact đã tải lẫn output task được chia sẻ.
+The dependency cache and the build output cache are two different concepts. Both downloaded artifacts and shared task outputs must be protected.
 
-## 13. Wrapper và build tool distribution
+## 13. Wrappers and Build Tool Distributions
 
-Maven Wrapper và Gradle Wrapper giúp dự án chọn phiên bản build tool thống nhất. Tuy nhiên, wrapper script và distribution URL cũng là đầu vào cần tin cậy.
+Maven Wrapper and Gradle Wrapper help a project select a consistent build tool version. However, wrapper scripts and distribution URLs are also inputs that must be trusted.
 
 ### 13.1. Gradle Wrapper
 
-Các file thường có:
+Typical files:
 
 ~~~text
 gradlew
@@ -469,57 +469,57 @@ gradle/wrapper/gradle-wrapper.jar
 gradle/wrapper/gradle-wrapper.properties
 ~~~
 
-Wrapper properties xác định distribution URL và có thể khai báo distributionSha256Sum để xác minh checksum của distribution tải về.
+Wrapper properties specify the distribution URL and can declare `distributionSha256Sum` to verify the checksum of the downloaded distribution.
 
-Khi nâng Gradle:
+When upgrading Gradle:
 
-1. Dùng quy trình nâng version đã review.
-2. Kiểm tra distribution URL là nguồn chính thức hoặc mirror được tổ chức tin cậy.
-3. Xác minh checksum theo nguồn độc lập đáng tin cậy.
-4. Review thay đổi wrapper scripts/JAR/properties.
-5. Chạy build trên CI sạch trước khi merge.
+1. Use a reviewed version upgrade process.
+2. Verify the distribution URL points to the official source or a mirror trusted by the organization.
+3. Verify the checksum against a trusted independent source.
+4. Review changes to wrapper scripts, JAR, and properties.
+5. Run the build on clean CI before merging.
 
-Không chỉ thay version string mà bỏ qua wrapper JAR hoặc script bất thường. Wrapper là code được thực thi trước khi build script dự án chạy.
+Do not merely change the version string while ignoring an unusual wrapper JAR or script. The wrapper is code executed before the project's build scripts run.
 
 ### 13.2. Maven Wrapper
 
-Maven Wrapper cũng chứa script, wrapper properties và có thể có wrapper JAR tùy chế độ phân phối. Cần kiểm tra distribution URL, wrapper configuration và nguồn của wrapper components.
+Maven Wrapper also contains scripts, wrapper properties, and optionally a wrapper JAR depending on the distribution mode. Inspect the distribution URL, wrapper configuration, and the origin of wrapper components.
 
-Khi cập nhật Maven Wrapper, dùng plugin/command chính thức theo quy trình dự án, review diff và xác nhận Maven distribution được tải từ nguồn tin cậy. Nếu tổ chức mirror Maven distribution, endpoint phải được quản trị và bảo vệ tương ứng.
+When updating Maven Wrapper, use the official plugin/command according to project procedure, review the diff, and confirm that the Maven distribution is downloaded from a trusted source. If the organization mirrors the Maven distribution, that endpoint must be governed and protected accordingly.
 
-## 14. Review thay đổi build file như thay đổi mã nguồn
+## 14. Reviewing Build File Changes Like Source Code Changes
 
-Pull request thay đổi build configuration có thể thay đổi code được thực thi hoặc nguồn tải dependency. Các thay đổi đáng chú ý:
+A pull request that modifies build configuration can change executed code or dependency download sources. Notable changes include:
 
-- Thêm hoặc đổi plugin.
-- Nâng plugin version.
-- Thêm repository hoặc thay repository URL.
-- Thay đổi mirror, content filter hoặc exclusive content.
-- Thêm annotation processor.
-- Thêm Gradle init script hoặc Maven extension.
-- Thêm task Exec hoặc shell script.
-- Thay đổi wrapper version/distribution URL.
-- Thay đổi dependency verification/lockfile.
-- Thêm bước upload, ký hoặc đọc secret.
+- Adding or changing plugins.
+- Upgrading plugin versions.
+- Adding repositories or changing repository URLs.
+- Modifying mirrors, content filters, or `exclusiveContent`.
+- Adding annotation processors.
+- Adding Gradle init scripts or Maven extensions.
+- Adding `Exec` tasks or shell scripts.
+- Changing the wrapper version or distribution URL.
+- Modifying dependency verification or lockfiles.
+- Adding upload, signing, or secret-reading steps.
 
-Review cần hỏi:
+Reviewers should ask:
 
-1. Vì sao cần thay đổi này?
-2. Plugin/tool đến từ đâu và ai duy trì?
-3. Version có pin không?
-4. Thành phần nào sẽ chạy trong build?
-5. Nó cần quyền filesystem, network hoặc credential nào?
-6. Nó có thêm repository hoặc thay nguồn dependency không?
-7. Có thay đổi output artifact hoặc publication không?
-8. Có test/CI xác nhận hành vi mới không?
+1. Why is this change needed?
+2. Where does the plugin/tool come from and who maintains it?
+3. Is the version pinned?
+4. What components will execute during the build?
+5. What filesystem, network, or credential permissions does it require?
+6. Does it add repositories or change dependency sources?
+7. Does it alter output artifacts or publications?
+8. Are there tests/CI checks confirming the new behavior?
 
-Không merge thay đổi build script chỉ vì nó làm build qua được. Hãy hiểu code và quyền mà thay đổi đó đưa vào pipeline.
+Do not merge a build script change just because it makes the build pass. Understand the code and privileges that the change introduces into the pipeline.
 
-## 15. Maven: các điểm kiểm soát thực tế
+## 15. Maven: Practical Control Points
 
-### 15.1. Pin plugin version
+### 15.1. Pin Plugin Versions
 
-Dùng pluginManagement để quản lý version tập trung và khai báo version cụ thể cho plugin. Tránh để plugin tự chọn version ngầm hoặc cập nhật ngoài quy trình review.
+Use `pluginManagement` to manage versions centrally and declare explicit versions for plugins. Avoid letting plugins pick versions implicitly or update outside the review process.
 
 ~~~xml
 <build>
@@ -535,142 +535,142 @@ Dùng pluginManagement để quản lý version tập trung và khai báo versio
 </build>
 ~~~
 
-### 15.2. Giới hạn repository bằng settings và mirror
+### 15.2. Restrict Repositories with Settings and Mirrors
 
-Tổ chức có thể buộc dependency/plugin đi qua repository manager nội bộ bằng mirror trong settings.xml. Điều này giúp kiểm soát upstream, audit và cache. Cấu hình phải bao gồm những repository thực sự cần thiết và không vô tình chuyển mọi request đến endpoint thiếu plugin.
+Organizations can force dependencies and plugins through an internal repository manager using mirrors in `settings.xml`. This helps control upstreams, auditing, and caching. The configuration must include the repositories actually needed and not accidentally route all requests to an endpoint missing plugins.
 
-Không đặt secret trực tiếp trong POM. Dùng server ID và credential trong settings file được bảo vệ.
+Do not put secrets directly in the POM. Use server IDs and credentials in a protected settings file.
 
-### 15.3. Kiểm soát extension
+### 15.3. Control Extensions
 
-Review file .mvn/extensions.xml và cấu hình extension trong POM. Extension được nạp sớm và có thể tác động toàn bộ build. Chỉ dùng extension có nguồn gốc/version rõ ràng và cần thiết.
+Review `.mvn/extensions.xml` and extension configurations in the POM. Extensions are loaded early and can affect the entire build. Only use extensions that are necessary and have clear provenance/versions.
 
-### 15.4. Kiểm tra plugin graph và effective configuration
+### 15.4. Inspect Plugin Graphs and Effective Configuration
 
-Maven có thể hiển thị dependency tree của project bằng Dependency Plugin. Plugin dependency graph có thể cần công cụ hoặc log chuyên biệt tùy plugin. Dùng effective POM/settings để xác định plugin, repository và profile thực tế.
+Maven can display a project's dependency tree using the Dependency Plugin. A plugin's dependency graph may require dedicated tools or logs depending on the plugin. Use the effective POM/settings to determine the actual plugins, repositories, and profiles in effect.
 
-Không phải mọi Maven plugin đều có cơ chế lockfile toàn diện tương đương Gradle dependency locking. Do đó, pin plugin version, kiểm soát repository và xác minh artifact là các biện pháp quan trọng.
+Not every Maven plugin setup has a comprehensive lockfile mechanism equivalent to Gradle dependency locking. Therefore, pinning plugin versions, controlling repositories, and verifying artifacts are essential measures.
 
-## 16. Gradle: các điểm kiểm soát thực tế
+## 16. Gradle: Practical Control Points
 
-### 16.1. Pin plugin và dependency version
+### 16.1. Pin Plugin and Dependency Versions
 
-Khai báo version plugin rõ trong plugin DSL hoặc convention plugin được quản lý. Dùng version catalog cho dependency và dependency locking để cố định version đã resolve.
+Declare explicit plugin versions in the plugins DSL or in managed convention plugins. Use version catalogs for dependencies and dependency locking to fix resolved versions.
 
-### 16.2. Centralize repository
+### 16.2. Centralize Repositories
 
-Đặt repository policy trong settings khi phù hợp. Dùng repositoriesMode để ngăn project con tùy tiện thêm repository. Dùng content filter/exclusive content cho namespace nội bộ.
+Place repository policies in settings when appropriate. Use `repositoriesMode` to prevent subprojects from arbitrarily adding repositories. Use content filters and `exclusiveContent` for internal namespaces.
 
-### 16.3. Bật dependency verification
+### 16.3. Enable Dependency Verification
 
-Quản lý verification metadata trong source repository. Khi cập nhật dependency, xác minh digest/signature từ nguồn tin cậy trước khi cập nhật file metadata.
+Manage verification metadata in the source repository. When updating dependencies, verify digests/signatures from a trusted source before updating the metadata file.
 
-### 16.4. Review init script và convention plugin
+### 16.4. Review Init Scripts and Convention Plugins
 
-Convention plugin thường giúp chuẩn hóa build trong tổ chức nhưng cũng là code chạy trong build. Review source, version, repository và quyền phát hành của convention plugin. Kiểm tra init script trên runner và user home, nhất là khi build local và CI có hành vi khác nhau.
+Convention plugins help standardize builds across an organization, but they are also code running in the build. Review the source, version, repository, and publish permissions of convention plugins. Check init scripts on runners and in user home directories, especially when local and CI builds behave differently.
 
-### 16.5. Bảo vệ remote build cache
+### 16.5. Protect the Remote Build Cache
 
-Nếu dùng remote build cache, giới hạn quyền ghi cho build tin cậy và giới hạn quyền đọc theo policy. Không để pull request không tin cậy ghi cache mà release pipeline tin cậy sử dụng như nguồn output đã xác minh.
+If using a remote build cache, restrict write permissions to trusted builds and restrict read permissions per policy. Never allow untrusted pull requests to write to a cache that the trusted release pipeline uses as a source of verified outputs.
 
-## 17. SBOM, provenance và attestations
+## 17. SBOM, Provenance, and Attestations
 
-SBOM (Software Bill of Materials) liệt kê các thành phần phần mềm trong sản phẩm. Nó giúp đội bảo mật biết artifact chứa dependency nào, version nào và hỗ trợ đánh giá tác động khi có lỗ hổng.
+An SBOM (Software Bill of Materials) lists the software components in a product. It helps security teams know which dependencies and versions an artifact contains and aids impact assessment when vulnerabilities arise.
 
-Provenance mô tả artifact được tạo như thế nào, từ source/commit nào, bằng builder nào và qua quy trình nào. Attestation có thể gắn các thông tin provenance với artifact theo cách có thể xác minh.
+Provenance describes how an artifact was created—from which source/commit, by which builder, and through which process. Attestations can bind provenance information to an artifact in a verifiable way.
 
-Các thông tin hữu ích trong release:
+Useful information in a release:
 
-- Source repository và commit/tag.
-- JDK và build tool version.
-- Plugin và dependency version.
+- Source repository and commit/tag.
+- JDK and build tool versions.
+- Plugin and dependency versions.
 - Build workflow/runner identity.
 - Artifact digest.
 - SBOM.
-- Chữ ký hoặc attestation.
+- Signatures or attestations.
 
-SBOM không tự chứng minh dependency an toàn. Nó giúp kiểm kê và truy vết. Provenance không tự bảo đảm source không độc hại; nó giúp kiểm tra nguồn và quy trình tạo artifact. Cần kết hợp với review, verification, vulnerability scanning và quyền phát hành.
+An SBOM does not by itself prove dependencies are safe; it helps with inventory and traceability. Provenance does not by itself guarantee the source is non-malicious; it helps verify the origin and process that produced the artifact. These must be combined with reviews, verification, vulnerability scanning, and release access controls.
 
-## 18. Quét lỗ hổng và theo dõi dependency
+## 18. Vulnerability Scanning and Dependency Monitoring
 
-Dependency vulnerability scanner có thể so sánh tọa độ/version với cơ sở dữ liệu lỗ hổng. Công cụ có thể chạy trong CI, báo cáo CVE hoặc policy violation.
+A dependency vulnerability scanner can compare coordinates/versions against a vulnerability database. Tools can run in CI and report CVEs or policy violations.
 
-Quét lỗ hổng không phát hiện được mọi hành vi độc hại. Một package có thể không có CVE nhưng vẫn bị xâm nhập hoặc cố ý chứa hành vi không mong muốn. Ngược lại, một dependency có CVE không có nghĩa mọi cách sử dụng đều khai thác được.
+Vulnerability scanning cannot detect every malicious behavior. A package can have no known CVEs and still be compromised or intentionally contain unwanted behavior. Conversely, a dependency having a CVE does not mean every usage is exploitable.
 
-Nên kết hợp:
+Combine:
 
 - Vulnerability scanning.
-- License policy nếu dự án cần.
+- License policy if required by the project.
 - Dependency verification.
-- SBOM và provenance.
-- Theo dõi security advisory từ upstream.
-- Review thay đổi dependency.
-- Cập nhật có kiểm soát và kiểm thử tương thích.
+- SBOM and provenance.
+- Monitoring upstream security advisories.
+- Reviewing dependency changes.
+- Controlled updates and compatibility testing.
 
-Đối với plugin chạy trong build, ưu tiên xem cả security posture của plugin và dependency graph mà nó kéo theo.
+For plugins running in the build, prioritize reviewing both the security posture of the plugin and the dependency graph it pulls in.
 
-## 19. Quy trình nâng cấp plugin/dependency an toàn
+## 19. Safe Plugin/Dependency Upgrade Workflow
 
-Khi cần thêm hoặc nâng plugin/thư viện:
+When adding or upgrading a plugin/library:
 
-1. Xác định chức năng thực sự cần và liệu có thể dùng công cụ đã được tổ chức phê duyệt.
-2. Xác minh tọa độ chính xác, nhà phát hành, repository chính thức và lịch sử release.
-3. Kiểm tra plugin có chạy code trong build hay dependency chỉ dùng lúc runtime.
-4. Đọc release notes và security advisory.
-5. Pin version cụ thể; cập nhật lockfile nếu dự án dùng dependency locking.
-6. Xác minh checksum/signature hoặc dependency verification metadata.
-7. Review transitive dependencies và repository nguồn.
-8. Chạy trong CI không có release secret trước.
-9. Kiểm tra generated source, task output và artifact diff.
-10. Chỉ cấp quyền publish/signing trong job release được bảo vệ.
+1. Identify the functionality actually needed and whether an organization-approved tool can be used.
+2. Verify exact coordinates, publisher, official repository, and release history.
+3. Check whether it is a plugin executing code during the build or a runtime-only dependency.
+4. Read release notes and security advisories.
+5. Pin a specific version; update lockfiles if the project uses dependency locking.
+6. Verify checksums/signatures or dependency verification metadata.
+7. Review transitive dependencies and source repositories.
+8. Run in CI without release secrets first.
+9. Inspect generated source, task outputs, and artifact diffs.
+10. Grant publish/signing permissions only in protected release jobs.
 
-Nếu dependency mới cần truy cập mạng hoặc filesystem rộng, xác định lý do và giới hạn quyền của runner theo nhu cầu.
+If a new dependency requires broad network or filesystem access, determine why and restrict runner privileges accordingly.
 
-## 20. Điều tra khi nghi ngờ plugin hoặc script độc hại
+## 20. Investigating a Suspected Malicious Plugin or Script
 
-Nếu build có hành vi bất thường, hãy giữ bằng chứng và cô lập trước khi chạy lại trong môi trường có quyền cao.
+If a build exhibits abnormal behavior, preserve evidence and isolate it before re-running in a high-privilege environment.
 
-Các dấu hiệu đáng chú ý:
+Warning signs:
 
-- Build bắt đầu gọi hostname lạ.
-- Plugin/task mới đọc nhiều file ngoài workspace.
-- Artifact có file hoặc bytecode không được giải thích.
-- Environment variable hoặc credential xuất hiện trong log.
-- Wrapper, init script hoặc Maven extension thay đổi không rõ lý do.
-- Dependency version hoặc repository thay đổi ngoài pull request.
-- Build task tải executable không được khai báo.
-- Runner tạo process/network connection bất thường.
+- The build starts calling unfamiliar hostnames.
+- A new plugin/task reads many files outside the workspace.
+- Artifacts contain unexplained files or bytecode.
+- Environment variables or credentials appear in logs.
+- The wrapper, init script, or Maven extension changed without clear reason.
+- Dependency versions or repositories changed outside a pull request.
+- A build task downloads undeclared executables.
+- The runner spawns abnormal processes or network connections.
 
-Quy trình điều tra:
+Investigation procedure:
 
-1. Lưu log, commit hash, artifact digest và runner/job identity.
-2. Tạm ngừng job release hoặc thu hồi quyền phát hành nếu có dấu hiệu credential bị lộ.
-3. Không chạy lại build đáng ngờ với signing key hoặc production secret.
-4. So sánh build file, wrapper, init script, extension và dependency lock/verification metadata với commit tin cậy.
-5. Xác định plugin/task nào được thực thi và network/filesystem access tương ứng.
-6. Kiểm tra repository audit log, CI log và secret access audit nếu có.
-7. Xoay vòng credential có khả năng bị truy cập.
-8. Tái tạo artifact từ source commit tin cậy trong runner sạch.
-9. Xác minh digest, signature, SBOM và provenance trước khi phát hành lại.
+1. Save logs, commit hash, artifact digest, and runner/job identity.
+2. Pause release jobs or revoke publish permissions if there are signs of credential exposure.
+3. Do not re-run the suspicious build with signing keys or production secrets.
+4. Compare build files, wrapper, init scripts, extensions, and dependency lock/verification metadata against a trusted commit.
+5. Identify which plugin/task executed and its corresponding network/filesystem access.
+6. Check repository audit logs, CI logs, and secret access audits if available.
+7. Rotate credentials that could have been accessed.
+8. Rebuild the artifact from a trusted source commit on a clean runner.
+9. Verify digests, signatures, SBOM, and provenance before re-releasing.
 
-Nếu chưa xác định được thành phần gây ra hành vi, không nên tiếp tục phát hành artifact từ pipeline đó.
+If the component causing the behavior has not been identified, do not continue releasing artifacts from that pipeline.
 
-## 21. Ví dụ mô hình pipeline có quyền tối thiểu
+## 21. Example Least-Privilege Pipeline Model
 
-Một pipeline có thể tách thành các giai đoạn:
+A pipeline can be separated into stages:
 
 ~~~text
 Pull request validation
   - Checkout source
-  - Resolve dependency read-only
-  - Compile và test
+  - Resolve dependencies read-only
+  - Compile and test
   - Static analysis
-  - Không có signing/release secret
+  - No signing/release secrets
           |
           v
 Protected branch build
-  - Source từ commit đã review
-  - Runner sạch
+  - Source from reviewed commit
+  - Clean runner
   - Dependency verification
   - Build artifact
   - Generate SBOM/provenance
@@ -680,8 +680,8 @@ Release approval / policy gate
           |
           v
 Release job
-  - Credential publish tối thiểu
-  - Signing key qua secure service
+  - Minimal publish credentials
+  - Signing key via secure service
   - Sign artifact
   - Verify signature/checksum
   - Publish immutable version
@@ -690,65 +690,65 @@ Release job
 Archive logs, SBOM, provenance, digests
 ~~~
 
-Mô hình này giúp code không tin cậy từ pull request không chạy trong job có quyền ký hoặc publish release. Cách triển khai cụ thể tùy CI provider, nhưng nguyên tắc phân quyền theo giai đoạn vẫn áp dụng.
+This model prevents untrusted code from pull requests from running in jobs with signing or release publish permissions. Exact implementation depends on the CI provider, but the principle of stage-based privilege separation still applies.
 
-## 22. Những lỗi cấu hình bảo mật thường gặp
+## 22. Common Security Misconfigurations
 
-| Cấu hình hoặc hành vi | Rủi ro | Hướng xử lý |
+| Configuration or Behavior | Risk | Remediation |
 |---|---|---|
-| Plugin version không được pin | Build có thể nạp code khác theo thời gian | Pin version và review nâng cấp |
-| Repository public có thể phục vụ group nội bộ | Dependency confusion | Dùng exclusive content/repository policy |
-| Secret release có mặt trong pull request job | Script/plugin độc hại có thể lấy secret | Tách job và quyền |
-| Dùng chung cache ghi được giữa job không tin cậy và release | Cache poisoning | Phân vùng cache và giới hạn quyền ghi |
-| Không kiểm tra wrapper distribution | Build tool bootstrap có thể bị thay thế | Review wrapper và xác minh checksum |
-| Tắt TLS hoặc checksum verification | Không xác minh nguồn/nội dung | Khôi phục verification và sửa trust chain |
-| Dùng init script không được quản lý | Build bị thay đổi ngoài repository | Quản lý và audit init script |
-| Chạy build bằng root/admin | Tăng phạm vi thiệt hại | Dùng user riêng, quyền tối thiểu |
-| Task tải và chạy executable tùy ý | Thực thi code ngoài dependency graph đã review | Pin nguồn/version/digest và giới hạn network |
-| Không khóa dependency graph | Version được chọn có thể thay đổi | Lock dependency và review thay đổi |
-| Không lưu SBOM/provenance | Khó truy vết thành phần và nguồn build | Tạo và lưu metadata release |
+| Unpinned plugin versions | Build may load different code over time | Pin versions and review upgrades |
+| Public repository allowed to serve internal groups | Dependency confusion | Use `exclusiveContent`/repository policies |
+| Release secrets present in pull request jobs | Malicious scripts/plugins can steal secrets | Separate jobs and privileges |
+| Shared writable cache between untrusted and release jobs | Cache poisoning | Partition caches and restrict write permissions |
+| Unverified wrapper distribution | Build tool bootstrap can be replaced | Review wrapper and verify checksum |
+| Disabling TLS or checksum verification | Source/contents are unverified | Restore verification and fix trust chain |
+| Unmanaged init scripts | Build altered outside repository | Manage and audit init scripts |
+| Running builds as root/admin | Increases blast radius | Use a dedicated, least-privilege user |
+| Task downloads and runs arbitrary executables | Code execution outside reviewed dependency graph | Pin source/version/digest and restrict network |
+| Unlocked dependency graph | Selected versions can change | Lock dependencies and review changes |
+| Not storing SBOM/provenance | Hard to trace components and build origin | Generate and store release metadata |
 
-## 23. Checklist thực hành cho nhóm phát triển
+## 23. Practical Checklist for Development Teams
 
-Trước khi merge thay đổi build:
+Before merging build changes:
 
-- [ ] Plugin, extension, processor và generator có nguồn gốc rõ ràng.
-- [ ] Version plugin/tool được pin.
-- [ ] Repository mới được review và có policy phù hợp.
-- [ ] Dependency graph/lockfile/verification metadata được cập nhật có chủ đích.
-- [ ] Không thêm secret vào source hoặc build file.
-- [ ] Script/task chỉ đọc và ghi các đường dẫn cần thiết.
-- [ ] Không tải và chạy executable không xác minh.
-- [ ] Wrapper changes được review.
-- [ ] Test/build chạy được trên runner sạch.
+- [ ] Plugins, extensions, processors, and generators have clear origins.
+- [ ] Plugin/tool versions are pinned.
+- [ ] New repositories are reviewed and have appropriate policies.
+- [ ] Dependency graph/lockfile/verification metadata are updated intentionally.
+- [ ] No secrets are added to source or build files.
+- [ ] Scripts/tasks only read and write necessary paths.
+- [ ] Unverified executables are not downloaded and executed.
+- [ ] Wrapper changes are reviewed.
+- [ ] Tests and builds succeed on a clean runner.
 
-Trước khi phát hành:
+Before releasing:
 
-- [ ] Source commit và release tag được xác định.
-- [ ] Build chạy trên runner được bảo vệ.
-- [ ] Job từ pull request không có quyền release.
-- [ ] Dependency verification và policy scan đã chạy.
-- [ ] Artifact digest, SBOM và provenance được lưu.
-- [ ] Artifact được ký bằng quy trình bảo vệ key.
-- [ ] Signature/checksum được xác minh trước publish.
-- [ ] Release version được publish theo policy bất biến.
-- [ ] Log và metadata không chứa secret.
+- [ ] Source commit and release tag are identified.
+- [ ] Build runs on a protected runner.
+- [ ] Pull request jobs do not hold release permissions.
+- [ ] Dependency verification and policy scans have run.
+- [ ] Artifact digest, SBOM, and provenance are stored.
+- [ ] Artifacts are signed using a key-protection process.
+- [ ] Signatures/checksums are verified prior to publishing.
+- [ ] Release versions are published under an immutability policy.
+- [ ] Logs and metadata contain no secrets.
 
-Checklist là công cụ hỗ trợ review. Mức kiểm soát cần thiết phụ thuộc độ nhạy của source, quyền của pipeline và cách sản phẩm được phân phối.
+A checklist is a tool to assist review. The required level of control depends on source sensitivity, pipeline privileges, and how the product is distributed.
 
-## 24. Những điều cần ghi nhớ
+## 24. Key Takeaways
 
-- Plugin, build extension, annotation processor, generator, test và shell task có thể thực thi code trong lúc build.
-- Build code thường có quyền của tài khoản runner; quyền đó có thể bao gồm source, network, cache và credential.
-- Runtime dependency và build-time executable dependency có thời điểm thực thi khác nhau; cần phân biệt configuration/classpath.
-- Dependency confusion, typosquatting, maintainer compromise và plugin độc hại đều là rủi ro chuỗi cung ứng.
-- Maven plugin/extension và Gradle plugin/init script cần được review như code thực thi.
-- Pin version, lock dependency graph và xác minh checksum/signature giúp kiểm soát thay đổi artifact.
-- Repository policy và content filter giúp ngăn package nội bộ bị lấy từ nguồn công khai không mong muốn.
-- Không cấp signing key hoặc release token cho job chạy code không tin cậy.
-- Cô lập runner, giới hạn quyền filesystem/network và phân vùng cache để giảm phạm vi ảnh hưởng.
-- Wrapper distribution, script CI và generated source cũng thuộc bề mặt cần bảo vệ.
-- SBOM và provenance hỗ trợ kiểm kê/truy xuất nhưng không thay thế review và xác minh.
-- Khi nghi ngờ build bị xâm nhập, giữ bằng chứng, bảo vệ/thu hồi credential và tái tạo artifact trong môi trường sạch.
+- Plugins, build extensions, annotation processors, generators, tests, and shell tasks can execute code during the build.
+- Build code typically runs with the runner account's privileges, which may include source, network, cache, and credentials.
+- Runtime dependencies and build-time executable dependencies have different execution times; distinguish configurations/classpaths.
+- Dependency confusion, typosquatting, maintainer compromise, and malicious plugins are all supply chain risks.
+- Maven plugins/extensions and Gradle plugins/init scripts must be reviewed like executable code.
+- Pinning versions, locking the dependency graph, and verifying checksums/signatures help control artifact changes.
+- Repository policies and content filters help prevent internal packages from being fetched from unwanted public sources.
+- Do not provide signing keys or release tokens to jobs running untrusted code.
+- Isolate runners, restrict filesystem/network permissions, and partition caches to reduce blast radius.
+- Wrapper distributions, CI scripts, and generated sources are also part of the surface that needs protection.
+- SBOM and provenance support inventory/traceability, but do not replace reviews and verification.
+- When build compromise is suspected, preserve evidence, protect/revoke credentials, and rebuild artifacts in a clean environment.
 
-Build tool có thể thực thi nhiều loại code trước khi ứng dụng được chạy. Vì thế, bảo vệ build đồng nghĩa với việc kiểm soát ai cung cấp plugin/script, code đó được chạy ở đâu, được cấp quyền gì, tải dependency từ nguồn nào và artifact cuối được xác minh ra sao. Khi pin version, quản lý repository, bảo vệ secret, cô lập runner và lưu provenance được áp dụng nhất quán, pipeline sẽ giảm đáng kể khả năng một thành phần bị xâm nhập làm ảnh hưởng đến source, credential hoặc bản phát hành.
+A build tool can execute many kinds of code before the application runs. Securing a build therefore means controlling who supplies plugins/scripts, where that code runs, what privileges it is granted, which sources dependencies come from, and how the final artifact is verified. When version pinning, repository management, secret protection, runner isolation, and provenance storage are applied consistently, the pipeline significantly reduces the chance that a compromised component affects source code, credentials, or releases.

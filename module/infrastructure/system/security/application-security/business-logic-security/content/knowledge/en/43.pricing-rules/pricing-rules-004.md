@@ -1,206 +1,206 @@
-# Price change authorization — Phân quyền thay đổi giá
+# Price change authorization
 
-## 1. Thay đổi giá là một hành động nghiệp vụ có tác động tài chính
+## 1. Changing prices is a business action with financial impact
 
-Trong chương **Pricing Rules**, phân quyền thay đổi giá bảo đảm rằng chỉ một chủ thể có quyền trên đúng đối tượng mới được đề xuất, phê duyệt và đưa một mức giá vào sử dụng. Đăng nhập thành công hoặc có quyền vào trang quản trị chưa đủ để được đổi mọi giá bán.
+In the **Pricing Rules** chapter, price change authorization ensures that only an authorized subject acting on the right object can propose, approve, and put a price into use. Successfully logging in or having access to an admin portal is not enough to modify every selling price.
 
-Một thay đổi có thể làm giảm doanh thu, tăng nghĩa vụ khách phải trả, phá vỡ cam kết báo giá hoặc tạo điều kiện cho người nội bộ mua hàng với giá tự đặt. Vì vậy, cơ chế bảo vệ cần kết hợp quyền theo đối tượng, bất biến giá, state machine, phiên bản dữ liệu, transaction và idempotency.
+A change can reduce revenue, increase customer payment obligations, break quote commitments, or enable insiders to purchase goods at self-set prices. Therefore, defenses must combine object-level authorization, price invariants, state machines, data versioning, transactions, and idempotency.
 
-Bài học sử dụng mô hình có bảng giá, bản đề xuất và quy trình phê duyệt. Mỗi sản phẩm có thể cho phép một số thay đổi nhỏ được duyệt tự động theo policy. Điều đó vẫn là một quyết định được kiểm soát ở máy chủ, không phải quyền bỏ qua mọi kiểm tra.
+This lesson uses a model with price lists, proposals, and an approval workflow. A product may allow certain minor changes to be auto-approved under policy. That remains a server-controlled decision, never permission to bypass checks.
 
-## 2. Phân biệt những hành động dễ bị gộp vào quyền sửa giá
+## 2. Distinguishing actions often lumped into price-editing permission
 
-| Hành động | Đối tượng được thay đổi | Phạm vi ảnh hưởng |
+| Action | Object modified | Blast radius |
 | --- | --- | --- |
-| Sửa giá danh mục | Giá của SKU trong bảng giá, kênh, tiền tệ và thời gian cụ thể | Các lần tính giá đủ điều kiện trong tương lai |
-| Tạo giá theo hợp đồng | Giá dành cho khách hàng hoặc nhóm được chỉ định | Chỉ những chủ thể và điều kiện thuộc hợp đồng |
-| Ghi đè giá một đơn | Một dòng hoặc một nghĩa vụ của đơn hàng | Một giao dịch cụ thể, có căn cứ và giới hạn riêng |
-| Thay đổi khuyến mại | Quy tắc giảm, phạm vi áp dụng, cách cộng dồn | Giá hiệu dụng của nhiều đơn hoặc sản phẩm |
-| Sửa báo giá đã phát hành | Snapshot cam kết đang chờ chấp thuận/thực thi | Có thể cần phát hành lại và xác nhận lại |
-| Sửa sai sau thanh toán | Giao dịch đã tạo hiệu ứng tài chính | Cần nghiệp vụ điều chỉnh/hoàn tiền, không sửa lịch sử giá đơn thuần |
+| Edit catalog price | Price of an SKU in a specific price list, channel, currency, and time window | Eligible future price calculations |
+| Create contract price | Price dedicated to a designated customer or group | Only subjects and conditions under that contract |
+| Override price on one order | One line or one obligation of an order | One specific transaction, with separate justification and limits |
+| Change promotions | Discount rules, eligibility scope, stacking behavior | Effective price across many orders or products |
+| Edit issued quote | Commitment snapshot awaiting acceptance/execution | May require re-issuance and re-confirmation |
+| Post-payment correction | Transaction that already created financial effects | Requires adjustment/refund workflow, not a simple price-history edit |
 
-Quyền sửa giá danh mục không tự bao gồm quyền hoàn tiền hoặc sửa đơn đã chốt. Quyền tạo khuyến mại cũng không tự bao gồm quyền sửa giá sàn hoặc dữ liệu chi phí dùng để kiểm tra biên lợi nhuận.
+Permission to edit catalog prices does not automatically include permission to issue refunds or modify finalized orders. Permission to create promotions also does not automatically include permission to edit floor prices or cost data used to check profit margins.
 
-Một người có thể có nhiều quyền, nhưng từng quyền phải được cấp rõ ràng theo hành động, đối tượng và điều kiện. Một cờ `canEditPrice = true` cho toàn hệ thống thường không mô tả đủ ranh giới cần bảo vệ.
+One person may hold multiple permissions, but each permission must be granted explicitly by action, object, and condition. A global `canEditPrice = true` flag rarely captures the boundaries that must be protected.
 
-## 3. Tình huống lạm dụng và bất biến cần giữ
+## 3. Abuse scenarios and invariants to maintain
 
-### 3.1. Bỏ qua phê duyệt bằng cách sửa nội dung
+### 3.1. Bypassing approval by altering content
 
-Giả sử giá hiện tại của một sản phẩm là 1.000.000 VND. Nhân viên tạo đề xuất giảm xuống 950.000 VND và được duyệt. Sau đó người đó đổi payload thành 95.000 VND rồi gọi API phát hành.
+Suppose a product's current price is 1,000,000 VND. An employee creates a proposal to lower it to 950,000 VND and gets approval. Afterward, that person changes the payload to 95,000 VND and calls the publish API.
 
-Nếu hệ thống chỉ kiểm tra `approved = true`, mức giá thực thi không còn là mức giá đã được duyệt. Chữ ký của người duyệt trên một yêu cầu khác hoặc một revision cũ cũng không giải quyết được lỗi này.
+If the system only checks `approved = true`, the executed price is no longer the approved price. An approver's signature on a different request or an old revision does not solve this flaw either.
 
-Bất biến cần giữ:
-
-```text
-Nội dung được phát hành = nội dung của revision đã được duyệt hợp lệ.
-Đối tượng và phạm vi được phát hành = phạm vi người duyệt được phép duyệt.
-Không có thay đổi nội dung sau duyệt mà vẫn giữ nguyên hiệu lực phê duyệt cũ.
-```
-
-### 3.2. Vượt hạn mức bằng nhiều thay đổi nhỏ
-
-Giả sử policy giới hạn tổng mức giảm của một chiến dịch là 5% so với giá cơ sở đã chốt. Nếu triển khai chỉ kiểm tra mỗi lần giảm không quá 5% so với giá ngay trước đó:
+Invariants to preserve:
 
 ```text
-Lần 1: 1.000.000 -> 950.000  : giảm 5%
-Lần 2:   950.000 -> 902.500  : giảm 5% nữa
-So với cơ sở 1.000.000: đã giảm 9,75%
+Published content = content of the validly approved revision.
+Published object and scope = scope the approver is permitted to approve.
+No post-approval content changes may retain the old approval validity.
 ```
 
-Hai thao tác đều qua kiểm tra cục bộ nhưng vi phạm hạn mức của chiến dịch. Policy cần nói rõ giá cơ sở, phạm vi tích lũy và thời gian áp dụng; các lần thay đổi cùng phạm vi phải được điều phối để không vượt tổng mức cho phép.
+### 3.2. Exceeding limits via multiple small changes
 
-Giới hạn theo từng lần thay đổi cũng có thể là chủ đích của một sản phẩm. Khi đó phải ghi rõ đây là giới hạn từng lần, thay vì tuyên bố nó bảo vệ một giới hạn tích lũy mà triển khai không kiểm tra.
-
-### 3.3. Các bất biến bổ sung
-
-- Người gọi có quyền trên đúng tenant, SKU, bảng giá, kênh và nhóm khách hàng.
-- Mã tiền, đơn vị, kiểu giá và điều kiện áp dụng được xác minh từ dữ liệu có thẩm quyền.
-- Giá hiệu dụng không vượt các giới hạn đã định nghĩa, gồm cả tác động của giảm giá và cộng dồn.
-- Bản giá mới không âm, không tràn miền số và không trở thành miễn phí ngoài luồng được phép.
-- Hai người phát hành đồng thời không được âm thầm ghi đè quyết định của nhau.
-- Mỗi hành động phát hành chỉ có hiệu ứng theo số lần policy cho phép.
-- Lịch sử đơn, báo giá và giao dịch đã chốt không bị viết lại bởi việc đổi giá hiện tại.
-
-## 4. Mô hình quyền theo hành động, đối tượng và ngữ cảnh
-
-### 4.1. Vai trò là điểm bắt đầu của quyết định
-
-Một vai trò như `PRICING_EDITOR` có thể cho phép tạo đề xuất. Quyết định cụ thể còn cần xét:
+Suppose policy limits total campaign reduction to 5% off the locked base price. If the implementation only checks that each individual drop is at most 5% below the immediately preceding price:
 
 ```text
-subject: danh tính, trạng thái tài khoản, vai trò và phạm vi được cấp
-resource: tenant, bảng giá, SKU, danh mục, kênh, tiền tệ, nhóm khách
-action: tạo, sửa nháp, gửi duyệt, duyệt, lên lịch, phát hành, hủy
-context: thời điểm, mức thay đổi, trạng thái, policy và quan hệ với người tạo
+Change 1: 1,000,000 -> 950,000  : 5% reduction
+Change 2:   950,000 -> 902,500  : another 5% reduction
+Relative to 1,000,000 base: reduced by 9.75%
 ```
 
-Quyền phải được kiểm tra trên đối tượng máy chủ đã tra cứu. Không dùng `tenantId`, `role` hoặc `approvedBy` do client tự khai như bằng chứng quyền.
+Both operations pass the local check while violating the campaign limit. Policy must specify the base price, cumulative scope, and applicable window; changes within the same scope must be coordinated so they do not exceed the allowed total.
 
-OWASP khuyến nghị mặc định từ chối khi không có quy tắc cho phép, cấp quyền tối thiểu và kiểm tra quyền trên mọi yêu cầu, kể cả yêu cầu truy cập đối tượng cụ thể. Các nguyên tắc này là nền tảng cho mô hình ở bài học. Xem [OWASP: Authorization](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+Per-change limits can also be an intentional product rule. In that case, document it explicitly as a per-change limit rather than claiming it enforces a cumulative cap that the implementation does not check.
 
-### 4.2. Ma trận quyền minh họa
+### 3.3. Additional invariants
 
-| Hành động | Chủ thể và điều kiện ví dụ |
+- The caller is authorized for the right tenant, SKU, price list, channel, and customer group.
+- Currency, unit, price type, and applicability conditions are verified from authoritative data.
+- Effective price stays within defined bounds, including the effect of discounts and stacking.
+- New prices are non-negative, do not overflow numeric ranges, and do not become free outside permitted flows.
+- Two concurrent publishers must not silently overwrite each other's decisions.
+- Each publish action takes effect only as many times as policy allows.
+- Order history, quotes, and finalized transactions are not rewritten by current price changes.
+
+## 4. Action-, object-, and context-based authorization model
+
+### 4.1. Roles are the starting point of the decision
+
+A role such as `PRICING_EDITOR` may allow creating proposals. The concrete decision also needs to evaluate:
+
+```text
+subject: identity, account status, roles, and granted scope
+resource: tenant, price list, SKU, category, channel, currency, customer group
+action: create, edit draft, submit, approve, schedule, publish, cancel
+context: time, change magnitude, state, policy, and relationship to creator
+```
+
+Authorization must be checked against the server-looked-up object. Never use client-declared `tenantId`, `role`, or `approvedBy` as proof of authority.
+
+OWASP recommends default deny when no allow rule exists, least privilege, and checking authorization on every request—including requests accessing specific objects. These principles form the foundation of this lesson's model. See [OWASP: Authorization](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+
+### 4.2. Illustrative permission matrix
+
+| Action | Example subject and conditions |
 | --- | --- |
-| Tạo/sửa bản nháp | Người biên tập được cấp đúng phạm vi SKU/bảng giá |
-| Gửi duyệt | Chủ thể có quyền gửi, dữ liệu đủ và thỏa kiểm tra trước duyệt |
-| Phê duyệt | Người có cấp duyệt phù hợp giá trị, phạm vi và độ rủi ro |
-| Phát hành ngay | Dịch vụ hoặc người vận hành được cấp quyền, revision đã được duyệt |
-| Lên lịch | Có quyền lập lịch, khoảng hiệu lực hợp lệ, nội dung đã duyệt |
-| Hủy thay đổi chưa có hiệu lực | Có quyền hủy và trạng thái còn cho phép |
-| Thay giá sàn hoặc quy tắc duyệt | Quyền quản trị policy riêng, không kế thừa mặc định từ quyền sửa giá |
-| Đổi giá riêng một đơn | Quyền ngoại lệ theo đơn và mức chênh, không sửa toàn bộ danh mục |
+| Create/edit draft | Editor granted the right SKU/price-list scope |
+| Submit for review | Subject authorized to submit, complete data passing pre-approval checks |
+| Approve | Approver with authority level matching value, scope, and risk |
+| Publish immediately | Authorized service or operator, revision already approved |
+| Schedule | Scheduling permission, valid effective period, approved content |
+| Cancel unactivated change | Cancellation permission and state still permits |
+| Change floor price or approval rules | Separate policy administration permission, not inherited from price-editing |
+| Change price on a single order | Order-specific exception permission and variance limit, does not edit catalog |
 
-Nếu policy yêu cầu tách người tạo và người duyệt, hệ thống phải kiểm tra điều đó bằng danh tính đáng tin. Một phiên đăng nhập khác của cùng người không tạo ra một người duyệt độc lập.
+If policy requires separation of creator and approver, the system must check that using trusted identity. A second login session by the same person does not create an independent approver.
 
-Đăng nhập lại hoặc xác thực tăng cường có thể nâng độ tin cậy của phiên, nhưng không tự cấp quyền trên sản phẩm hoặc hạn mức mà chủ thể chưa được cấp.
+Re-authentication or step-up authentication can raise session confidence, but does not grant permissions on products or limits the subject was never assigned.
 
-### 4.3. Kiểm tra mọi đường ghi
+### 4.3. Enforce checks across every write path
 
-Trang quản trị, REST API, GraphQL mutation, import, batch, tác vụ đồng bộ ERP, consumer và công cụ hỗ trợ cần đi qua cùng cổng nghiệp vụ hoặc một cổng riêng có policy tương đương.
+Admin portals, REST APIs, GraphQL mutations, imports, batch jobs, ERP sync tasks, consumers, and support tools must pass through the same business gate or a dedicated gate with equivalent policy.
 
-Ẩn nút và chặn URL ở giao diện không bảo vệ được API trực tiếp. Chỉ kiểm tra quyền ở controller cũng không đủ nếu job nền gọi repository để cập nhật giá mà bỏ qua cổng kiểm tra.
+Hiding buttons and blocking URLs in the UI does not protect the API directly. Checking permissions only in controllers is also insufficient if background jobs call repositories directly to update prices while bypassing the validation gate.
 
-Tài khoản dịch vụ cần phạm vi rõ và lưu được nguồn yêu cầu. Việc request đến từ mạng nội bộ không chứng minh nó đã được người có quyền phê duyệt.
+Service accounts need explicit scopes and must record the origin of the request. A request arriving from an internal network does not prove it was approved by an authorized person.
 
-## 5. Xác định chính sách giá trước khi xác định người duyệt
+## 5. Define pricing policy before defining approvers
 
-### 5.1. Tập điều kiện của một thay đổi
+### 5.1. Condition set of a change
 
-| Nhóm | Điều kiện cần định nghĩa |
+| Category | Conditions to define |
 | --- | --- |
-| Phạm vi | SKU, bảng giá, tenant, thị trường/kênh, nhóm khách và tiền tệ |
-| Miền giá | Tối thiểu/tối đa, đơn vị, scale, quy tắc miễn phí và kiểu định giá |
-| Mức thay đổi | Tăng/giảm tuyệt đối, tỷ lệ, giá cơ sở và giới hạn tích lũy |
-| Giá hiệu dụng | Quan hệ với giảm giá, coupon, bậc số lượng, thuế/phí theo mô hình |
-| Thời gian | Bắt đầu/kết thúc, thời gian chuẩn bị, xử lý khoảng trùng nhau |
-| Phê duyệt | Số người, cấp duyệt, độc lập, hiệu lực và yêu cầu bằng chứng |
-| Dữ liệu phụ thuộc | Giá sàn, chi phí, tỷ giá hoặc phiên bản chính sách có ảnh hưởng |
-| Thực thi | Phát hành nguyên tử hay theo từng mục, quy tắc xung đột và replay |
+| Scope | SKU, price list, tenant, market/channel, customer group, and currency |
+| Price domain | Min/max, unit, scale, free-item rules, and pricing type |
+| Change magnitude | Absolute increase/decrease, percentage, base price, and cumulative limits |
+| Effective price | Interaction with discounts, coupons, quantity tiers, taxes/fees per model |
+| Timing | Start/end, lead time, handling overlapping intervals |
+| Approval | Count, approval tier, independence, expiration, and evidence requirements |
+| Dependent data | Floor price, cost, exchange rate, or policy versions that affect evaluation |
+| Execution | Atomic batch vs. per-item publication, conflict rules, and replay |
 
-Không mặc định mọi thay đổi giảm giá mới cần kiểm soát. Tăng giá ngoài phạm vi hoặc đổi cách bao gồm thuế/phí cũng có thể tạo nghĩa vụ không được phép.
+Do not assume only price reductions need control. Out-of-scope price increases or changing tax/fee inclusivity can also create unauthorized obligations.
 
-### 5.2. Kiểm tra giá hiệu dụng thay vì chỉ giá niêm yết
+### 5.2. Check effective price rather than list price alone
 
-Ví dụ giá niêm yết là 1.000.000, giảm theo chiến dịch 45%, sau đó áp thêm coupon 10% nếu được cộng dồn:
-
-```text
-1.000.000 × 0,55 × 0,90 = 495.000
-```
-
-Nếu giá sàn của phạm vi này là 600.000, chỉ kiểm tra giá niêm yết vẫn sẽ bỏ qua mức giá cuối thấp hơn sàn. Policy phải xác định những tổ hợp áp dụng và đại lượng dùng để so sánh.
-
-Khi tổ hợp khuyến mại được quyết định ở checkout, hệ thống cần cả kiểm soát lúc phát hành quy tắc và kiểm soát giá cuối khi tạo nghĩa vụ thanh toán. Một lần duyệt giá danh mục không tự chứng minh mọi tổ hợp sau đó hợp lệ.
-
-### 5.3. Bảo vệ các đầu vào của policy
-
-Nếu người sửa giá đồng thời được tự hạ giá sàn, đổi chi phí hoặc sửa ngưỡng miễn duyệt, họ có thể làm cho thay đổi nguy hiểm trở thành “hợp lệ” về mặt kiểm tra.
-
-Tách quyền quản lý những dữ kiện này theo mức rủi ro, lưu phiên bản và kiểm soát cả quan hệ phụ thuộc. Không lấy giá cơ sở hoặc ngưỡng cho phép từ một field ẩn trong biểu mẫu client.
-
-Khi tính tỷ lệ thay đổi, xử lý rõ giá cơ sở bằng 0, đơn vị và tràn số. Không dùng `double` hoặc chia nguyên vô tình làm mất phần lẻ để quyết định đúng tại ranh giới hạn mức. Số tiền đã lượng tử hóa và quy tắc so sánh phải nhất quán.
-
-## 6. Phê duyệt phải gắn với snapshot bất biến
-
-### 6.1. Ba loại phiên bản cần phân biệt
-
-Có thể dùng các định danh sau:
+For example, list price is 1,000,000, campaign discount is 45%, plus a 10% coupon if stackable:
 
 ```text
-binding_version: phiên bản liên kết đang chọn giá có hiệu lực
-proposal_revision: phiên bản nội dung của đề xuất
-price_revision_id: snapshot giá và điều kiện sẽ được đưa vào sử dụng
+1,000,000 × 0.55 × 0.90 = 495,000
 ```
 
-Đề xuất còn lưu `base_binding_version` và `base_price_revision_id`, tức trạng thái giá mà người tạo/người duyệt dùng làm cơ sở đánh giá thay đổi. Nếu cơ sở đó đổi trước lúc phát hành, cần kiểm tra lại theo policy thay vì tự coi mức chênh cũ vẫn đúng.
+If the floor price for this scope is 600,000, checking list price alone still misses a final price below the floor. Policy must define applicable combinations and the quantity used for comparison.
 
-### 6.2. Nội dung phải nằm trong phạm vi được duyệt
+When promotion combinations are decided at checkout, the system needs both rule-publication controls and final-price checks when creating payment obligations. Approving a catalog price once does not prove every subsequent combination is valid.
 
-Snapshot tối thiểu thường gồm:
+### 5.3. Protect policy inputs
+
+If a price editor can simultaneously lower the floor price, alter costs, or raise auto-approval thresholds, they can make a dangerous change appear "valid" to checks.
+
+Separate management permissions for these facts by risk level, version them, and control dependencies. Never pull base prices or allowed thresholds from a hidden field in a client form.
+
+When computing percentage changes, explicitly handle zero base prices, units, and overflow. Never use `double` or integer division that accidentally truncates remainders when deciding threshold boundaries. Quantized money values and comparison rules must be consistent.
+
+## 6. Approvals must bind to an immutable snapshot
+
+### 6.1. Three version types to distinguish
+
+The following identifiers can be used:
+
+```text
+binding_version: version of the binding selecting the currently active price
+proposal_revision: content version of the proposal
+price_revision_id: snapshot of the price and conditions to be put into use
+```
+
+The proposal also stores `base_binding_version` and `base_price_revision_id`, representing the price state the creator/approver used as the basis for evaluating the change. If that basis changes before publication, re-evaluate per policy instead of assuming the old delta still holds.
+
+### 6.2. Content must fall within the approved scope
+
+A minimal snapshot typically contains:
 
 ```text
 proposal_id, proposal_revision, price_revision_id
-binding_id, tenant_id, SKU, bảng giá, kênh, nhóm khách
+binding_id, tenant_id, SKU, price list, channel, customer group
 currency, amount_minor, price_type, unit_of_measure
-quantity_tiers và điều kiện áp dụng nếu có
-cách bao gồm thuế/phí và quan hệ với khuyến mại
+quantity_tiers and applicability conditions if any
+tax/fee inclusivity and promotion interaction
 base_binding_version, base_price_revision_id
 effective_from, effective_until
 reason_code, evidence_reference, pricing_policy_version
 ```
 
-Phê duyệt tham chiếu đúng snapshot hoặc hash của một biểu diễn chuẩn hóa, kèm người duyệt, phạm vi, thời điểm và hạn dùng. Các field không làm thay đổi con số trực tiếp, như nhóm khách hay khoảng hiệu lực, vẫn có thể làm thay đổi tác động nghiệp vụ và phải nằm trong nội dung được duyệt.
+The approval references the exact snapshot or hash of a canonical representation, along with approver, scope, timestamp, and expiration. Fields that do not change numbers directly, such as customer group or effective window, still alter business impact and must be part of the approved content.
 
-Hash giúp nhận biết nội dung khác nhau; nó không tự chứng minh người duyệt có quyền. Snapshot, dấu kiểm chứng và bản ghi phê duyệt phải được bảo vệ khỏi sửa đồng thời một cách tùy tiện.
+A hash detects differing content; it does not by itself prove the approver had authority. Snapshots, checksums, and approval records must be protected from arbitrary concurrent modification.
 
-OWASP hướng dẫn bảo vệ dữ liệu đã được xác nhận, kiểm soát thứ tự bước và có cổng kiểm tra ủy quyền trước thực thi. Thiết kế gắn phê duyệt với revision cụ thể áp dụng những nguyên tắc đó cho thay đổi giá. Xem [OWASP: Transaction Authorization](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
+OWASP recommends protecting confirmed data, enforcing step ordering, and having an authorization gate prior to execution. Binding approvals to a specific revision applies those principles to price changes. See [OWASP: Transaction Authorization](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
 
-### 6.3. Sửa sau duyệt và thu hồi quyền
+### 6.3. Post-approval edits and permission revocation
 
-Thay đổi nội dung có ý nghĩa tạo revision mới và xử lý lại phê duyệt theo policy. Không sao chép nguyên cờ đã duyệt sang giá mới hoặc mở rộng phạm vi của bản cũ.
+Meaningful content changes create a new revision and re-run approval per policy. Never copy the approved flag onto a new price or widen the scope of an old version.
 
-Trước khi phát hành, kiểm tra trạng thái tài khoản, quyền thực thi, hiệu lực phê duyệt và các hạn chế đang áp dụng theo chính sách thu hồi của hệ thống. Với lệnh đã lên lịch, điều này diễn ra lúc kích hoạt, không chỉ lúc tạo lịch.
+Before publishing, verify account status, execution rights, approval validity, and active restrictions under the system's revocation policy. For scheduled commands, this occurs at activation time, not only when scheduling.
 
-Nếu quyền nằm ở một dịch vụ khác, cần định nghĩa độ trễ thu hồi và cách nhận biết phiên bản quyền/policy. Một lần gọi kiểm tra từ xa trước khi ghi không tự tạo ranh giới nguyên tử với commit cơ sở dữ liệu. Yêu cầu thu hồi chặt cần cơ chế điều phối hoặc fencing/epoch phù hợp tại điểm ghi; không tuyên bố kiểm tra “quyền hiện tại” mạnh hơn bảo đảm thực tế của kiến trúc.
+If permissions live in another service, define revocation latency and how permission/policy versions are detected. A remote check before writing does not by itself create an atomic boundary with the database commit. Strict revocation requirements need appropriate coordination or fencing/epoch mechanisms at the write point; never claim "current permission" checks are stronger than the architecture's actual guarantees.
 
-## 7. State machine ngăn bỏ qua bước phê duyệt
+## 7. State machine prevents skipping approval steps
 
 ```mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> IN_REVIEW: Gửi revision
-    IN_REVIEW --> APPROVED: Đủ điều kiện duyệt
-    IN_REVIEW --> REJECTED: Từ chối
-    IN_REVIEW --> DRAFT: Tạo revision sửa đổi
-    APPROVED --> PUBLISHED: Kiểm tra cuối và phát hành ngay
-    APPROVED --> SCHEDULED: Đăng ký kích hoạt
-    APPROVED --> EXPIRED: Mất hiệu lực
-    SCHEDULED --> PUBLISHED: Đến hạn và kiểm tra lại
-    SCHEDULED --> CANCELLED: Hủy trước kích hoạt
-    SCHEDULED --> STALE: Giá cơ sở hoặc điều kiện không còn khớp
-    APPROVED --> STALE: Cơ sở thay đổi
+    DRAFT --> IN_REVIEW: Submit revision
+    IN_REVIEW --> APPROVED: Meets approval criteria
+    IN_REVIEW --> REJECTED: Reject
+    IN_REVIEW --> DRAFT: Create revised revision
+    APPROVED --> PUBLISHED: Final checks and publish immediately
+    APPROVED --> SCHEDULED: Schedule activation
+    APPROVED --> EXPIRED: Expires
+    SCHEDULED --> PUBLISHED: Due and re-checked
+    SCHEDULED --> CANCELLED: Cancel before activation
+    SCHEDULED --> STALE: Base price or conditions no longer match
+    APPROVED --> STALE: Base changed
     PUBLISHED --> [*]
     REJECTED --> [*]
     EXPIRED --> [*]
@@ -208,21 +208,21 @@ stateDiagram-v2
     STALE --> [*]
 ```
 
-Đây là state machine minh họa. Nếu thay đổi nhỏ được policy duyệt tự động, hệ thống vẫn tạo quyết định duyệt có căn cứ và chuyển trạng thái theo luồng được cho phép.
+This is an illustrative state machine. If minor changes are auto-approved by policy, the system still creates a justified approval decision and transitions states along allowed paths.
 
-Không cho client đặt `status = PUBLISHED`. Cổng phát hành phải kiểm tra chuyển trạng thái, revision và quyền, kể cả khi gọi lại từ một worker đáng tin.
+Never let clients set `status = PUBLISHED`. The publish gate must verify state transition, revision, and permissions, even when invoked from a trusted worker.
 
-Nếu một đề xuất đã `PUBLISHED`, lịch sử đó không chuyển về `DRAFT` để chạy lại. Hoàn tác giá là một thay đổi mới có cơ sở, revision và quyền tương ứng; không xóa bằng chứng lần phát hành trước.
+Once a proposal is `PUBLISHED`, that history does not transition back to `DRAFT` to run again. Reverting a price is a new change with its own basis, revision, and permissions; never erase evidence of the prior publication.
 
-## 8. API phải giới hạn đúng trường được sửa
+## 8. APIs must restrict editable fields
 
-### 8.1. Tránh bind request trực tiếp vào entity giá
+### 8.1. Avoid binding requests directly to price entities
 
-Nếu API tự động sao chép mọi field vào entity, người gọi có thể gửi thêm `approvedBy`, `status`, `tenantId`, `floorPrice` hoặc `policyVersion` dù giao diện không có ô tương ứng. Một endpoint chỉ được phép sửa giá nháp có thể vô tình trở thành endpoint đổi trạng thái và chính sách.
+If an API automatically copies all fields onto an entity, callers may submit `approvedBy`, `status`, `tenantId`, `floorPrice`, or `policyVersion` even though the UI has no corresponding inputs. An endpoint meant only to edit draft prices can inadvertently become a state- and policy-changing endpoint.
 
-Dùng DTO riêng theo hành động và danh sách field được phép ghi. OWASP khuyến nghị DTO hoặc allow-list để hạn chế mass assignment, đồng thời nhấn mạnh rằng chúng không thay thế kiểm tra quyền trên đối tượng và thao tác. Xem [OWASP: Mass Assignment](https://cheatsheetseries.owasp.org/cheatsheets/Mass_Assignment_Cheat_Sheet.html).
+Use action-specific DTOs and allow-lists of writable fields. OWASP recommends DTOs or allow-lists to mitigate mass assignment, while emphasizing they do not replace object- and action-level authorization checks. See [OWASP: Mass Assignment](https://cheatsheetseries.owasp.org/cheatsheets/Mass_Assignment_Cheat_Sheet.html).
 
-Ví dụ Java cho đề xuất đổi giá của một binding đã có:
+Java example for proposing a price change on an existing binding:
 
 ```java
 record ProposePriceChangeCommand(
@@ -234,13 +234,13 @@ record ProposePriceChangeCommand(
         String evidenceReference) {}
 ```
 
-Tenant, SKU, tiền tệ, đơn vị, người tạo và policy được lấy hoặc xác minh từ binding và ngữ cảnh máy chủ. Tạo binding mới hoặc đổi bản chất tiền tệ/đơn vị là thao tác riêng với quyền tương ứng.
+Tenant, SKU, currency, unit, creator, and policy are derived or verified from the binding and server context. Creating a new binding or changing currency/unit nature is a separate operation with corresponding permissions.
 
-DTO trên chỉ mô tả trường đầu vào. Tầng nghiệp vụ vẫn phải kiểm tra giới hạn số, định dạng, thời gian, căn cứ, quyền và bất biến. Với field không được hỗ trợ, có thể từ chối rõ ràng theo hợp đồng; không để nó vô tình tác động entity thông qua một lớp mapping khác.
+The DTO above only defines input fields. The business layer must still validate numeric bounds, format, timing, justification, permissions, and invariants. Unsupported fields can be explicitly rejected per contract; never let them silently affect entities via another mapping layer.
 
-### 8.2. Tách đề xuất, phê duyệt và phát hành
+### 8.2. Separate proposal, approval, and publication
 
-Ví dụ đề xuất:
+Proposal example:
 
 ```http
 POST /price-bindings/pb-42/changes
@@ -259,9 +259,9 @@ Content-Type: application/json
 }
 ```
 
-Các thời điểm chỉ minh họa định dạng và khoảng hiệu lực, không phải lịch triển khai thực tế. Giá trị minor unit phải được hiểu theo cấu hình của binding, không tự nhân 100 theo thói quen.
+Timestamps illustrate format and effective windows only, not an actual rollout schedule. Minor-unit values must be interpreted per the binding's configuration, never multiplied by 100 out of habit.
 
-Lệnh phê duyệt và phát hành có thể chỉ tham chiếu revision:
+Approval and publication commands can simply reference the revision:
 
 ```http
 POST /price-changes/pc-79/approvals
@@ -278,21 +278,21 @@ Content-Type: application/json
 {"expectedProposalRevision": 3}
 ```
 
-Máy chủ tự tra cứu snapshot được duyệt; endpoint phát hành không nhận một `newPrice` khác để ghi đè. Người duyệt cần được hiển thị đúng snapshot và sự khác biệt so với cơ sở. Chỉ nhận `expectedProposalRevision` không tự chứng minh giao diện đã trình bày đúng nội dung.
+The server looks up the approved snapshot itself; the publish endpoint does not accept another `newPrice` to overwrite it. Approvers must be shown the exact snapshot and delta relative to the base. Accepting `expectedProposalRevision` alone does not prove the UI presented the right content.
 
-Nếu thời gian hiệu lực chưa đến, lệnh phải đi theo chính sách lên lịch thay vì âm thầm kích hoạt ngay. Nếu revision không khớp, trả xung đột theo hợp đồng thay vì tự chọn revision mới nhất.
+If the effective time has not yet arrived, the command must follow the scheduling policy rather than silently activating immediately. If the revision mismatches, return a conflict per contract instead of automatically picking the latest revision.
 
-## 9. Phát hành nguyên tử và kiểm soát xung đột
+## 9. Atomic publication and conflict control
 
-### 9.1. Kiểm tra đúng rồi ghi không có bảo vệ vẫn có thể sai
+### 9.1. Checking then writing without protection can still fail
 
-Giả sử A và B đều lập đề xuất trên giá cơ sở phiên bản 12. A được duyệt giá 950.000 và B được duyệt 980.000. Nếu cả hai chỉ đọc version 12 rồi ghi sau đó, người ghi cuối có thể ghi đè quyết định kia mà không có lần đánh giá lại nào.
+Suppose A and B both create proposals against base price version 12. A gets approval for 950,000 and B gets approval for 980,000. If both merely read version 12 and write afterward, the last writer can overwrite the other decision without any re-evaluation.
 
-Tương tự, một phê duyệt có thể bị thu hồi hoặc revision bị sửa giữa bước kiểm tra và bước ghi nếu các trạng thái đó không được bảo vệ. Cần xác định dữ liệu nào phải được khóa hoặc kiểm tra bằng phiên bản tại cổng thực thi.
+Similarly, an approval can be revoked or a revision edited between checking and writing if those states are unprotected. Identify which data must be locked or version-checked at the execution gate.
 
-### 9.2. Một luồng transaction minh họa
+### 9.2. An illustrative transaction flow
 
-Mã giả sau dành cho phát hành ngay một binding đã có giá. Các hàm mô tả trách nhiệm, không phải mã Java hoàn chỉnh:
+The pseudocode below is for immediately publishing an existing priced binding. Functions describe responsibilities, not complete Java code:
 
 ```text
 authenticate actor
@@ -325,13 +325,13 @@ COMMIT
 return committed publication result
 ```
 
-Thứ tự khóa phải thống nhất giữa phát hành, hủy, duyệt và các tác vụ liên quan. Nếu có nhiều binding hoặc bộ đếm tích lũy, khóa theo thứ tự ổn định và bao trùm đúng bất biến. Không giữ transaction dài chỉ để gọi các dịch vụ mạng không cần thiết.
+Locking order must be consistent across publication, cancellation, approval, and related tasks. If multiple bindings or cumulative counters are involved, lock in a stable order covering the exact invariant. Avoid holding long transactions merely to make unnecessary network calls.
 
-Một kiểm tra hạn mức tích lũy bằng cách đọc tổng rồi ghi riêng vẫn có race condition. Cần hàng điều phối, cập nhật có điều kiện hoặc mức cô lập tương ứng với phạm vi đó. Tự thêm `@Transactional` chưa chọn được cơ chế bảo vệ các quyết định cạnh tranh.
+Checking a cumulative cap by reading the sum and writing separately still has a race condition. A coordination row, conditional update, or isolation level matching that scope is required. Simply adding `@Transactional` does not choose a protection mechanism for competing decisions.
 
-### 9.3. Cập nhật có điều kiện theo phiên bản
+### 9.3. Conditional update by version
 
-Giả sử `price_binding` giữ `active_revision_id` và `version`. Sau các kiểm tra trong transaction, có thể chuyển giá hiện hành bằng:
+Suppose `price_binding` holds `active_revision_id` and `version`. After checks inside the transaction, the active price can be switched via:
 
 ```sql
 UPDATE price_binding
@@ -344,65 +344,65 @@ WHERE id = :server_binding_id
 RETURNING active_revision_id, version;
 ```
 
-Các tên `:...` là tham số bind. ID revision đã duyệt phải được máy chủ xác minh thuộc đúng binding và tenant. Câu lệnh này bảo vệ việc chuyển con trỏ giá, không thay thế kiểm tra quyền hoặc nội dung phê duyệt.
+Names `:...` are bind parameters. The approved revision ID must be verified by the server to belong to the right binding and tenant. This statement protects switching the price pointer; it does not replace permission or approval-content checks.
 
-Với PostgreSQL `READ COMMITTED`, một `UPDATE` tranh chấp cùng hàng có thể chờ và đánh giá lại điều kiện trên phiên bản hàng đã cập nhật. Điều kiện version khiến lần ghi dựa trên cơ sở cũ không âm thầm thành công sau lần ghi trước. Xem [PostgreSQL 18: Read Committed](https://www.postgresql.org/docs/18/transaction-iso.html#XACT-READ-COMMITTED).
+Under PostgreSQL `READ COMMITTED`, a contending `UPDATE` on the same row waits and re-evaluates the predicate against the updated row version. The version predicate ensures a write based on a stale basis does not silently succeed after an earlier write. See [PostgreSQL 18: Read Committed](https://www.postgresql.org/docs/18/transaction-iso.html#XACT-READ-COMMITTED).
 
-Kết quả cần được xử lý rõ:
+Outcomes must be handled explicitly:
 
-- Một hàng: đã đổi binding trong transaction hiện tại; chỉ báo thành công khi các bản ghi liên quan và commit hoàn tất.
-- Không có hàng: không còn đối tượng khớp đầy đủ điều kiện; kiểm tra và phân loại theo dữ liệu đã được phép truy cập, không tự ghi đè bằng version mới.
-- Lỗi kỹ thuật hoặc mất kết nối quanh commit: rollback nếu còn có thể xác định, hoặc tra cứu kết quả bằng cùng danh tính lệnh khi kết quả chưa rõ.
+- One row: binding updated in the current transaction; report success only after related records and commit complete.
+- Zero rows: no object matches all conditions; inspect and classify using authorized data, never silently overwrite with the new version.
+- Technical failure or lost connection around commit: roll back if still determinable, or look up the outcome using the same command identity when outcome is unknown.
 
-Nếu giá cơ sở đã đổi, đánh dấu đề xuất cần đánh giá lại theo policy. Không retry bằng cách tự thay `expectedVersion` thành version mới nhất trong khi giữ nguyên kết luận phê duyệt dựa trên giá cũ.
+If the base price changed, mark the proposal as needing re-evaluation per policy. Never retry by silently replacing `expectedVersion` with the latest version while keeping an approval conclusion based on the old price.
 
-Cần ràng buộc dữ liệu để revision không tham chiếu chéo tenant/binding và một hành động phát hành không có bản ghi trùng. Các ràng buộc cơ sở dữ liệu là lớp bảo vệ bổ sung; một foreign key hợp lệ không chứng minh người gọi có quyền phát hành.
+Data constraints are needed so revisions cannot cross-reference tenants/bindings and a single publish action cannot produce duplicate records. Database constraints are a supplementary layer; a valid foreign key does not prove the caller had permission to publish.
 
-## 10. Lên lịch, thay đổi hàng loạt và cache
+## 10. Scheduling, bulk changes, and caches
 
-### 10.1. Lên lịch không phải đã phát hành
+### 10.1. Scheduled is not published
 
-Một thay đổi được duyệt hôm nay cho tuần sau có thể gặp giá cơ sở mới, chiến dịch bị hủy, quyền bị thu hồi hoặc policy đã thay đổi trước lúc kích hoạt. Worker cần kiểm tra lại đúng điều kiện đã định nghĩa.
+A change approved today for next week may encounter a new base price, a canceled campaign, revoked permissions, or changed policies before activation. Workers must re-check the exact defined conditions.
 
-Không ghi con trỏ giá hiện hành sang revision tương lai rồi để mọi consumer tự đoán thời điểm được dùng. Có thể lưu lịch và kích hoạt qua transaction, hoặc dùng mô hình tập khoảng hiệu lực đã phê duyệt với thuật toán chọn giá rõ ràng.
+Do not point the active price pointer to a future revision and leave every consumer to guess when it takes effect. Either store schedules and activate via transaction, or use a model of approved effective windows with an explicit price-selection algorithm.
 
-Nếu sử dụng khoảng `[effective_from, effective_until)`, định nghĩa quy tắc không trùng hoặc quy tắc ưu tiên cho cùng phạm vi giá. Dùng thời gian có thẩm quyền và quy ước thời điểm quyết định của hệ thống; thời gian client không được tự quyết định một giá còn hiệu lực hay không.
+If using `[effective_from, effective_until)` intervals, define non-overlapping rules or precedence rules for the same price scope. Use authoritative time and the system's decision-time convention; client time must never decide whether a price is active.
 
-Bài toán chồng lặp nhiều khoảng thời gian cần cơ chế bảo vệ tương ứng, không được giải quyết chỉ bằng version của một hàng giá hiện tại. Khi worker kích hoạt muộn, xử lý theo chính sách chứ không âm thầm lùi thời điểm để giả định giá đã có hiệu lực trước đó.
+Overlapping multiple intervals requires corresponding protections and is not solved merely by a version on a single current-price row. When a worker activates late, handle it per policy rather than silently backdating to pretend the price took effect earlier.
 
-### 10.2. Phê duyệt batch phải bao trùm đúng tập thay đổi
+### 10.2. Batch approval must cover the exact change set
 
-Một tệp import có thể chứa hàng nghìn dòng. Kiểm tra rằng người gọi có quyền import không chứng minh họ có quyền trên mọi dòng hoặc mọi mức giá.
+An import file may contain thousands of rows. Checking that the caller has import permission does not prove they have permission over every row or every price level.
 
-Tạo manifest có phiên bản gồm tập binding, giá cũ/mới, version cơ sở, điều kiện thời gian và số lượng mục. Phê duyệt gắn với đúng manifest. Không cho sửa tệp sau duyệt rồi tiếp tục dùng mã batch cũ như bằng chứng.
+Create a versioned manifest containing the set of bindings, old/new prices, base versions, timing conditions, and item count. Approval attaches to that exact manifest. Never allow editing the file after approval and reusing the old batch ID as proof.
 
-Mỗi mục vẫn cần kiểm tra phạm vi, điều kiện giá và xung đột. Policy phải xác định toàn bộ batch cùng thành công hay cho phép từng mục thành công riêng. Nếu hỗ trợ kết quả từng phần, báo trạng thái từng mục và không tuyên bố toàn bộ đã phát hành khi còn dòng bị từ chối.
+Each item still requires scope, price-condition, and conflict checks. Policy must define whether the whole batch succeeds atomically or individual items may succeed independently. If partial results are supported, report per-item status and never claim the entire batch published while rows were rejected.
 
-Khi retry, chỉ xử lý tiếp các hành động chưa hoàn tất theo danh tính ổn định. Không áp dụng lại tất cả dòng đã thành công hoặc chuyển một dòng lỗi sang chế độ bỏ phê duyệt để hoàn tất batch.
+On retry, continue processing only incomplete actions by stable identity. Never re-apply all already-succeeded rows or switch a failed row into an approval-bypass mode to finish the batch.
 
-### 10.3. Cache không phải bằng chứng quyền hoặc phê duyệt
+### 10.3. Caches are not proof of authorization or approval
 
-Khóa cache giá cần chứa đủ phạm vi như tenant, bảng giá, SKU, kênh, nhóm khách, tiền tệ và version phù hợp. Thiếu một chiều có thể làm giá dành cho nhóm này xuất hiện ở nhóm khác.
+Price cache keys must include sufficient scope such as tenant, price list, SKU, channel, customer group, currency, and appropriate version. Missing a dimension can cause one group's price to appear for another group.
 
-Phát sự kiện thay đổi qua outbox để chuyển tiếp sau commit. Consumer xử lý trùng và sự kiện đến sai thứ tự bằng version/quy tắc có chủ đích; sự kiện giá cũ không được ghi đè giá mới hơn.
+Emit change events via outbox for post-commit forwarding. Consumers must handle duplicates and out-of-order events using versions/deliberate rules; stale price events must never overwrite newer prices.
 
-Cache phục vụ hiển thị không tự quyết định giá có thẩm quyền khi chốt nghĩa vụ. Tầng chốt phải xác minh giá hoặc báo giá theo hợp đồng. Nếu sản phẩm cho giữ báo giá cũ còn hạn, có thể dùng đúng snapshot đó; không bắt buộc đổi mọi yêu cầu sang giá mới nhất một cách trái cam kết.
+Display caches do not determine authoritative prices when finalizing obligations. The finalization layer must verify prices or quotes per contract. If the product honors unexpired old quotes, use that exact snapshot; do not force every request onto the latest price in violation of commitments.
 
-## 11. Bảo vệ giá tại checkout và trên đơn đã chốt
+## 11. Protecting prices at checkout and on finalized orders
 
-Khách hàng có thể gửi `skuId`, số lượng, coupon hoặc quote ID. Máy chủ cần tính hoặc xác minh giá từ nguồn đáng tin và quyền áp dụng các điều kiện. Một field `unitPrice` hoặc `priceVersion` do client gửi không tự cho phép chọn giá lịch sử thấp nhất.
+Customers may submit `skuId`, quantity, coupon, or quote ID. The server must calculate or verify prices from trusted sources and eligibility rules. A client-sent `unitPrice` or `priceVersion` field must never allow selecting the lowest historical price.
 
-Nếu hỗ trợ báo giá có cam kết, ràng buộc snapshot với đối tượng, số lượng/phạm vi, tiền tệ, thời gian và điều kiện dùng lại. Chọn dùng giá danh mục hiện tại hay snapshot báo giá là một quy tắc nghiệp vụ rõ ràng, không phải fallback tùy tiện khi kiểm tra version thất bại.
+If committed quotes are supported, bind snapshots to subject, quantity/scope, currency, timing, and reuse limits. Choosing between current catalog price and quote snapshot is an explicit business rule, not an arbitrary fallback when version checks fail.
 
-Với ghi đè giá riêng một đơn, lưu loại ngoại lệ, căn cứ, số tiền, người hưởng, người duyệt và ảnh hưởng lên tổng nghĩa vụ. Không dùng quyền này để cập nhật giá toàn bộ danh mục hoặc cho phép đơn khác thừa hưởng ngoại lệ.
+For single-order price overrides, record exception type, justification, amount, beneficiary, approver, and impact on total obligations. Never use this permission to update catalog-wide prices or let other orders inherit the exception.
 
-Đơn đã thanh toán giữ số tiền và snapshot lịch sử. Giá danh mục thay đổi không được tự sửa số tiền đã thu, lịch sử hóa đơn hoặc quyền hoàn tiền. Nếu cần sửa sai sau chốt, dùng nghiệp vụ điều chỉnh có liên kết và quyền tương ứng.
+Paid orders retain their historical amounts and snapshots. Catalog price changes must not alter collected amounts, invoice history, or refund entitlements. Post-finalization corrections require a linked adjustment workflow with corresponding permissions.
 
-## 12. Idempotency, hoàn tác và đường xử lý khẩn cấp
+## 12. Idempotency, rollbacks, and emergency paths
 
-### 12.1. Phân biệt retry lệnh với thay đổi giá mới
+### 12.1. Distinguishing command retries from new price changes
 
-Có thể lưu:
+One can store:
 
 ```text
 scope = (tenant_id, actor_id, operation, idempotency_key)
@@ -412,101 +412,101 @@ publication_id, previous_binding_version, resulting_binding_version
 result_state, response_payload
 ```
 
-Phạm vi key cần ràng buộc duy nhất. Cùng key và cùng lệnh tìm lại kết quả đã có; cùng key nhưng khác đề xuất hoặc revision phải bị từ chối xung đột.
+The key scope needs a unique constraint. Same key and same command retrieve the existing result; same key with a different proposal or revision must be rejected as a conflict.
 
-Một ràng buộc nghiệp vụ trên hành động phát hành của đề xuất/revision chặn trường hợp người gọi đổi key. Không để một đề xuất đã phát hành có thể được phát hành lần nữa chỉ vì lần gọi thứ hai dùng key khác.
+A business constraint on publishing a proposal/revision blocks callers who switch keys. Never let an already-published proposal be published again simply because the second call uses a different key.
 
-Replay của một lần phát hành cũ không được chuyển giá hiện tại trở lại giá đó. Kết quả cũ có thể nói lần phát hành đã thành công tại version 13, trong khi version hiện hành đã là 14. Trạng thái lịch sử “đã phát hành” và trạng thái hiện tại “đang được sử dụng” cần được phân biệt.
+Replaying an old publication must not revert the current price back to that value. The old result may state that publication succeeded at version 13, whereas the current version is already 14. The historical state "was published" and the current state "currently active" must be distinguished.
 
-### 12.2. Hoàn tác bằng một quyết định mới
+### 12.2. Reverting via a new decision
 
-Muốn quay về một mức giá từng dùng, tạo thay đổi mới trên cơ sở hiện tại và kiểm tra quyền/chính sách. Nội dung giá có thể giống một revision cũ, nhưng quyết định đưa nó trở lại sử dụng diễn ra trong ngữ cảnh mới.
+To return to a previously used price, create a new change against the current basis and check permissions/policy. The price content may match an old revision, but the decision to put it back into use occurs in a new context.
 
-Không giảm `binding_version`, xóa sự kiện hoặc sửa giá cũ để giả như thay đổi chưa từng xảy ra. Giữ version tiến lên giúp phát hiện cả tình huống con trỏ quay về giá cũ nhưng đã có các lần phát hành xen giữa.
+Never decrement `binding_version`, delete events, or edit old prices to pretend a change never happened. Monotonically advancing versions detects cases where the pointer returns to an old price with intermediate publications in between.
 
-### 12.3. Xử lý khẩn cấp có phạm vi
+### 12.3. Scoped emergency handling
 
-Nếu sản phẩm cần quyền dừng một giá nguy hiểm hoặc thay thế khẩn cấp, định nghĩa hành động, phạm vi, thời hạn, căn cứ và kiểm toán riêng. Có thể yêu cầu rà soát sau xử lý theo policy.
+If the product needs authority to halt a dangerous price or perform an emergency replacement, define its actions, scope, duration, justification, and separate auditing. Post-incident review may be required by policy.
 
-Quyền khẩn cấp không nên đồng thời cho phép sửa/xóa lịch sử, tự đặt người duyệt và bỏ mọi giới hạn trên mọi tenant. Một tham số `force = true` không có phạm vi rõ sẽ tạo đường đi vòng qua cổng phân quyền.
+Emergency permissions should not simultaneously allow editing/deleting history, self-assigning approvers, and bypassing all limits across all tenants. An unscoped `force = true` parameter creates a bypass around the authorization gate.
 
-## 13. Dấu vết kiểm toán phải giải thích được giá có hiệu lực
+## 13. Audit trails must explain active prices
 
-Một bản ghi phát hành cần truy được:
+A publication record should be traceable to:
 
-- Chủ thể đề xuất, người duyệt, người hoặc dịch vụ thực thi và phạm vi quyền.
-- Binding, tenant, SKU, bảng giá, kênh, nhóm khách và mã tiền.
-- Giá/điều kiện trước và sau, revision, version cơ sở và version kết quả.
-- Snapshot được duyệt, policy, thời gian hiệu lực, lý do và bằng chứng.
-- Idempotency scope, publication ID, sự kiện phát ra và kết quả từng mục nếu là batch.
+- Proposer, approver, executing person or service, and permission scope.
+- Binding, tenant, SKU, price list, channel, customer group, and currency.
+- Before/after prices and conditions, revision, base version, and resulting version.
+- Approved snapshot, policy, effective window, reason, and evidence.
+- Idempotency scope, publication ID, emitted events, and per-item results if batched.
 
-Giới hạn quyền sửa/xóa dữ kiện đã chốt, tách dữ liệu nhạy cảm như giá vốn/bằng chứng thương mại theo quyền truy cập và theo dõi cả việc xuất dữ liệu. Không ghi token hoặc bí mật xác thực vào log.
+Restrict editing/deleting finalized facts, segregate sensitive data such as cost/commercial evidence by access rights, and monitor exports too. Never log tokens or authentication secrets.
 
-Có thể theo dõi các dấu hiệu như thay đổi liên tiếp sát ngưỡng, tỷ lệ giảm tích lũy bất thường, người tạo luôn dùng cùng người duyệt, nhiều đề xuất bị `STALE`, thử thêm field trạng thái hoặc phát hành ngoài phạm vi. Tín hiệu cần được xem trong ngữ cảnh nghiệp vụ, không tự kết luận lạm dụng chỉ vì có nhiều thay đổi.
+Monitor indicators such as consecutive changes near thresholds, unusual cumulative discount ratios, creators always pairing with the same approvers, many proposals turning `STALE`, attempts to inject status fields, or out-of-scope publications. Signals must be viewed in business context, not automatically treated as abuse solely due to high change volume.
 
-Dữ kiện kiểm toán bắt buộc và ý định phát sự kiện phải được ghi bền vững cùng quyết định phát hành. Một log văn bản có thể mất hoặc bị tắt không thay thế lịch sử phát hành có thẩm quyền.
+Mandatory audit facts and event-emission intent must be durably written together with the publication decision. A plain text log that can be dropped or disabled cannot replace authoritative publication history.
 
-## 14. Kiểm thử các tình huống tấn công logic
+## 14. Testing logic attack scenarios
 
-### 14.1. Quyền và field đầu vào
+### 14.1. Permissions and input fields
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | Result to verify |
 | --- | --- |
-| Người thường gọi trực tiếp API sửa giá | Không tạo thay đổi ngoài quyền |
-| Editor của tenant A dùng binding tenant B | Bị từ chối, không thay dữ liệu hoặc lộ snapshot không có quyền |
-| Có quyền một danh mục nhưng sửa SKU ngoài danh mục | Quyền đối tượng được kiểm tra và từ chối |
-| Gửi thêm `approvedBy`, `status`, `floorPrice` hoặc policy | Không thay field được bảo vệ |
-| Người tạo tự duyệt khi policy yêu cầu độc lập | Không đủ phê duyệt |
-| Người duyệt vượt cấp giá trị hoặc sai kênh/nhóm khách | Phê duyệt không có hiệu lực cho đề xuất đó |
-| Gọi publish từ `DRAFT` hoặc `IN_REVIEW` | Không tạo publication và không đổi binding |
-| Đổi giá, nhóm khách hoặc thời gian sau duyệt | Revision cũ không cho phép thực thi nội dung mới |
+| Regular user calls price-edit API directly | Creates no unauthorized changes |
+| Tenant A editor targets tenant B binding | Rejected, neither alters data nor leaks unauthorized snapshots |
+| Authorized for one category, edits out-of-category SKU | Object-level permission checked and rejected |
+| Injects `approvedBy`, `status`, `floorPrice`, or policy | Protected fields are not modified |
+| Creator self-approves when policy requires independence | Approval is insufficient |
+| Approver exceeds value tier or wrong channel/customer group | Approval has no validity for that proposal |
+| Calls publish from `DRAFT` or `IN_REVIEW` | Creates no publication and does not alter binding |
+| Changes price, customer group, or timing after approval | Old revision does not authorize executing new content |
 
-Kiểm tra cả API quản trị, import, batch và consumer. Một đường ghi bỏ sót kiểm tra vẫn có thể phá toàn bộ bất biến dù giao diện chính đã đúng.
+Test admin APIs, imports, batches, and consumers alike. One write path missing checks can break every invariant even when the main UI is secure.
 
-### 14.2. Điều kiện giá và phạm vi tích lũy
+### 14.2. Price conditions and cumulative scope
 
-- Thay đổi đúng bằng ranh giới hạn mức và vượt một đơn vị nhỏ nhất.
-- Hai mức giảm liên tiếp đều nhỏ nhưng vượt tổng giảm của cùng chiến dịch.
-- Tổ hợp giá và khuyến mại làm giá hiệu dụng thấp hơn sàn.
-- Mức tăng vượt giới hạn, không chỉ mức giảm.
-- Giá âm, bằng 0 ngoài luồng miễn phí, sai đơn vị hoặc vượt miền số.
-- Giá cơ sở bằng 0 khi kiểm tra phần trăm.
-- Sửa dữ liệu chi phí/giá sàn để làm thay đổi điều kiện được duyệt.
-- Đổi tiền tệ hoặc cách bao gồm thuế/phí mà giữ nguyên con số.
+- Changes exactly at threshold boundaries and exceeding by one smallest unit.
+- Two consecutive small reductions that exceed the total campaign cap.
+- Price and promotion combinations pushing effective price below the floor.
+- Increases exceeding limits, not only decreases.
+- Negative prices, zero outside free flows, wrong units, or numeric overflows.
+- Zero base price during percentage calculations.
+- Editing cost/floor data to alter approval eligibility.
+- Changing currency or tax/fee inclusivity while keeping the numeric value unchanged.
 
-Mỗi tình huống cần kiểm tra dữ liệu sau xử lý, không chỉ chuỗi lỗi hoặc màu nút.
+Each scenario must verify post-processing data, not just error strings or button colors.
 
-### 14.3. Đồng thời, lịch và retry
+### 14.3. Concurrency, schedules, and retries
 
-Cho hai đề xuất cùng cơ sở version 12 được duyệt, rồi phát hành bằng hai transaction/kết nối độc lập. Kỳ vọng chỉ một quyết định có thể chuyển binding từ version 12 theo mô hình ở bài học; quyết định còn lại không tự rebase để ghi đè.
+Take two approved proposals on the same base version 12 and publish them via two independent transactions/connections. Expect only one decision to advance the binding from version 12 per this lesson's model; the other must not auto-rebase to overwrite.
 
-Bổ sung các tình huống:
+Additional scenarios:
 
-- Một luồng hủy hoặc thu hồi phê duyệt trong khi luồng khác phát hành: kết quả phải tuân thủ thứ tự quyết định được hệ thống bảo đảm.
-- Cùng key gửi đồng thời: không có hai lần phát hành.
-- Key khác nhưng cùng hành động đã hoàn tất: không phát hành lại.
-- Mất phản hồi sau commit: tra cứu/replay tìm kết quả, không đổi giá lần nữa.
-- Lỗi khi ghi audit, trạng thái hoặc outbox: không để lại quyết định nội bộ đã commit một phần.
-- Worker kích hoạt lặp, muộn hoặc sau khi cơ sở đã đổi: xử lý đúng policy và trạng thái.
-- Batch bị sửa sau duyệt hoặc retry sau thành công một phần: không mở rộng phạm vi duyệt hay lặp dòng đã hoàn tất.
-- Sự kiện cache cũ đến sau sự kiện mới: không làm giá quay lùi.
+- One flow cancels or revokes approval while another publishes: result obeys the ordering guaranteed by the system.
+- Same key sent concurrently: no double publication.
+- Different key for an already-completed action: no re-publication.
+- Lost response after commit: lookup/replay finds result without changing the price again.
+- Failure writing audit, state, or outbox: leaves no partially committed internal decision.
+- Worker triggers repeatedly, late, or after base changed: handled per policy and state.
+- Batch modified after approval or retried after partial success: neither widens approval scope nor duplicates succeeded rows.
+- Stale cache event arrives after newer event: does not roll back the price.
 
-Các ca tranh chấp cần barrier hoặc điểm đồng bộ và cơ sở dữ liệu mục tiêu; không chỉ thêm `sleep` vào một repository giả lập rồi coi là đã kiểm tra được transaction.
+Contention tests require barriers or synchronization points against the target database; merely adding `sleep` to a mocked repository does not prove transaction safety.
 
-### 14.4. Bất biến sau trạng thái đã commit
+### 14.4. Post-commit invariants
 
 ```text
-Mọi publication có phê duyệt/policy hợp lệ cho đúng snapshot.
-Giá hiện hành thuộc đúng binding, tenant và phạm vi.
-Version phát hành không bị giảm hoặc mất cập nhật.
-Không có một hành động phát hành được áp dụng hai lần.
-Mọi thay đổi đã có hiệu lực truy được dữ kiện trước/sau và chủ thể quyết định.
-Đơn đã chốt không bị viết lại bởi thay đổi giá danh mục.
-Giá cuối được dùng tại checkout thỏa hợp đồng giá/quote được phép.
+Every publication has a valid approval/policy for the exact snapshot.
+Active price belongs to the right binding, tenant, and scope.
+Published versions neither decrement nor lose updates.
+No single publish action is applied twice.
+Every effective change traces to before/after facts and decision principal.
+Finalized orders are not rewritten by catalog price changes.
+Final price used at checkout satisfies authorized price/quote contracts.
 ```
 
-## 15. Tiêu chí để cơ chế phân quyền giá có thể vận hành
+## 15. Criteria for operational price authorization
 
-Một thiết kế đầy đủ cần chỉ ra rõ người nào được làm hành động nào trên phạm vi nào; snapshot nào đã được duyệt; điều kiện nào được kiểm tra lại lúc phát hành; và cách xử lý khi cơ sở, quyền hoặc chính sách đã đổi.
+A complete design must clearly state who may perform which action on which scope; which snapshot was approved; which conditions are re-checked at publication; and how to handle changed bases, permissions, or policies.
 
-Cơ chế đó phải hiện diện trong cổng nghiệp vụ, state machine, dữ liệu có phiên bản, transaction và kiểm thử tình huống lạm dụng. Khi ấy, thay đổi giá trở thành một quyết định có thẩm quyền và có thể truy nguyên, thay vì một phép gán giá trị được bảo vệ chỉ bởi trang quản trị.
+Those mechanisms must live in the business gate, state machine, versioned data, transactions, and abuse tests. When they do, changing a price becomes an authoritative and traceable decision rather than a value assignment guarded only by an admin page.

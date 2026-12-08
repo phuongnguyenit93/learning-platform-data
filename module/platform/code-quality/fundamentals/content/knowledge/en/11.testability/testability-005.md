@@ -1,106 +1,106 @@
-# Thiết kế điểm thay thế phụ thuộc khi cần kiểm thử
+# Designing Dependency Substitution Points When Testing Requires Them
 
-## 1. Vì sao khả năng thay thế phụ thuộc liên quan đến chất lượng mã nguồn?
+## 1. Why Does Dependency Substitutability Relate to Code Quality?
 
-Một hàm có thể đúng về mặt thuật toán nhưng rất khó kiểm thử nếu mỗi lần gọi đều kết nối cơ sở dữ liệu thật, lấy thời gian hệ thống, gửi email hoặc phụ thuộc vào cấu hình máy chủ. Khi test lúc chạy lúc không, người sửa dễ bỏ qua lỗi hồi quy; khi không thể tái hiện sự cố, người vận hành cũng khó tìm nguyên nhân.
+A function can be algorithmically correct yet very hard to test if every call connects to a real database, reads system time, sends emails, or depends on server configuration. When tests pass intermittently, maintainers easily miss regression bugs; when incidents cannot be reproduced, operators also struggle to find root causes.
 
-Trong module `CODE_QUALITY_FUNDAMENTALS`, mục tiêu là **hiểu những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không**. Thuộc chương **Khả năng kiểm thử**, bài này tập trung vào **thiết kế điểm thay thế phụ thuộc khi cần kiểm thử**: tạo ra những ranh giới đủ rõ để có thể thay một thành phần khó kiểm soát bằng thành phần kiểm soát được, trong khi vẫn bảo vệ hợp đồng hoạt động của hệ thống thật.
+In the `CODE_QUALITY_FUNDAMENTALS` module, the goal is to **understand the properties that determine whether source code is reliable, understandable, and easy to change**. Under the **Testability** chapter, this lesson focuses on **designing dependency substitution points when testing requires them**: creating boundaries clear enough to swap a hard-to-control component for a controllable one, while still protecting the operating contract of the real system.
 
-Xét chức năng nhắc thanh toán hóa đơn quá hạn. Muốn kiểm thử trường hợp “đúng thời điểm hết hạn”, ta cần kiểm soát đồng hồ. Muốn chắc chắn không gửi thông báo cho hóa đơn đã thanh toán, ta cần quan sát lời gọi gửi thông báo mà không gửi email thật. Muốn thử lỗi đọc hóa đơn, ta cần mô phỏng lỗi repository mà không làm hỏng cơ sở dữ liệu production.
+Consider an overdue-invoice payment reminder feature. To test "at the exact due timestamp," we need to control the clock. To ensure reminders are not sent for paid invoices, we need to observe send calls without sending real emails. To test invoice-read failures, we need to simulate repository errors without breaking the production database.
 
-Một thiết kế hỗ trợ tốt sẽ giúp test trả lời được các câu hỏi cụ thể:
+A supportive design helps tests answer concrete questions:
 
-- Với cùng đầu vào và cùng thời gian giả lập, kết quả có lặp lại được không?
-- Khi dependency trả lỗi hoặc không có dữ liệu, logic nghiệp vụ xử lý thế nào?
-- Trước khi xác định kết quả, hệ thống có vô tình thực hiện tác dụng phụ không?
-- Khi thay cách lưu trữ hoặc nhà cung cấp dịch vụ, các kiểm thử nghiệp vụ có còn hữu ích không?
-- Có cần thêm nhiều interface và factory mới kiểm thử được không, hay chỉ cần truyền một giá trị hoặc một đối tượng phụ thuộc?
+- Given the same inputs and simulated time, is the result repeatable?
+- When a dependency returns an error or no data, how does business logic handle it?
+- Before determining the outcome, does the system accidentally execute side effects?
+- When swapping storage or service providers, do business tests remain useful?
+- Do we need many interfaces and factories to test, or simply passing a value or a dependency object?
 
-**Mục tiêu không phải “mock được mọi thứ”.** Mục tiêu là kiểm thử các hành vi quan trọng một cách đáng tin cậy, nhanh và có khả năng phát hiện sai sót, đồng thời giữ thiết kế production dễ hiểu.
+**The goal is not "making everything mockable."** The goal is testing critical behaviors reliably, quickly, and with bug-catching power, while keeping production design understandable.
 
-## 2. “Điểm thay thế” là gì và khác gì với mock?
+## 2. What Is a "Substitution Point" and How Does It Differ from a Mock?
 
-**Điểm thay thế phụ thuộc** (*seam*) là nơi có thể thay đổi hoặc chọn một cộng tác viên, nguồn dữ liệu hay hành vi phụ thuộc mà không phải viết lại phần logic đang được kiểm thử. Trong Java, seam thường là tham số, dependency truyền qua constructor, một interface, một đối tượng thời gian hoặc một adapter ở ranh giới hạ tầng.
+A **dependency substitution point** (*seam*) is a place where you can change or choose a collaborator, data source, or dependent behavior without rewriting the logic under test. In Java, a seam is typically a parameter, a constructor-injected dependency, an interface, a time object, or an adapter at an infrastructure boundary.
 
-Ví dụ:
+Example:
 
 ```java
-// Khó kiểm soát thời gian trong test.
+// Hard to control time in tests.
 boolean isExpired(Instant deadline) {
     return !Instant.now().isBefore(deadline);
 }
 
-// Kiểm soát được mốc thời gian mà không cần mock.
+// Timestamp controllable without mocks.
 boolean isExpired(Instant deadline, Instant now) {
     return !now.isBefore(deadline);
 }
 ```
 
-Ở phiên bản thứ hai, tham số `now` chính là một điểm cho phép test cung cấp thời gian bất kỳ. **Không cần tạo interface** chỉ để thay `Instant.now()` trong một phép so sánh thuần.
+In the second version, the `now` parameter is a point allowing tests to pass any instant. **There is no need to create an interface** just to replace `Instant.now()` in a pure comparison.
 
-Phân biệt ba khái niệm:
+Distinguish three concepts:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Dependency** | Một đối tượng, giá trị hoặc dịch vụ ảnh hưởng đến hành vi | Đồng hồ, repository, HTTP client |
-| **Seam** | Ranh giới cho phép kiểm soát/thay dependency | Constructor nhận `Clock`; service nhận `InvoiceRepository` |
-| **Test double** | Một đối tượng dùng thay dependency trong môi trường test | Fake repository trong bộ nhớ; spy ghi lại yêu cầu gửi |
+| **Dependency** | An object, value, or service affecting behavior | Clock, repository, HTTP client |
+| **Seam** | A boundary enabling control/substitution of a dependency | Constructor taking `Clock`; service taking `InvoiceRepository` |
+| **Test double** | An object substituted for a dependency in a test environment | In-memory fake repository; spy recording send requests |
 
-Seam không đồng nghĩa với **mock**. Mock chỉ là một loại test double, thường dùng để xác nhận một tương tác được kỳ vọng. Có thể dùng seam với fake, stub, spy, implementation thật của môi trường thử nghiệm hoặc đơn giản là một giá trị thời gian cố định.
+A seam is not synonymous with a **mock**. A mock is just one kind of test double, typically used to verify an expected interaction. You can use a seam with a fake, stub, spy, real test-environment implementation, or simply a fixed timestamp value.
 
-**Dependency injection (DI)** là một cách phổ biến để cung cấp dependency từ bên ngoài; nó có thể tạo seam hữu ích, nhưng không nhất thiết cần framework DI. Constructor Java thông thường đã đủ cho nhiều bài toán.
+**Dependency injection (DI)** is a common way to supply dependencies from outside; it can establish useful seams, yet does not require a DI framework. Plain Java constructors suffice for many problems.
 
-## 3. Nhận diện những phụ thuộc khiến kiểm thử khó kiểm soát
+## 3. Identifying Dependencies That Make Testing Hard to Control
 
-Không phải dependency nào cũng cần thay thế. Hãy ưu tiên những nguồn gây **không xác định, tác dụng phụ, chi phí lớn hoặc lỗi khó tái hiện**.
+Not every dependency needs substitution. Prioritize sources causing **non-determinism, side effects, high cost, or hard-to-reproduce failures**.
 
-| Phụ thuộc | Dấu hiệu trong code | Khó khăn khi kiểm thử | Điểm thay thế có thể dùng |
+| Dependency | Sign in Code | Testing Difficulty | Possible Substitution Point |
 | --- | --- | --- | --- |
-| Đồng hồ | `Instant.now()`, `System.currentTimeMillis()` | Test thay đổi theo thời điểm; biên hết hạn khó lặp | `Instant now`, `Clock` |
-| Cơ sở dữ liệu | Service tự gọi SQL, tự mở kết nối | Chậm, cần dữ liệu và môi trường | Repository/port với triển khai fake hoặc database test |
-| HTTP / dịch vụ ngoài | Tạo client và gọi API ngay trong logic | Mạng không ổn định, mất phí, phản hồi khó chủ động | Gateway/adapter theo hợp đồng miền nghiệp vụ |
-| Email / message broker | Gửi ngay khi chạy hàm | Test có tác dụng phụ thật hoặc cần broker | `NotificationGateway`, sender recording |
-| Random và sinh ID | `UUID.randomUUID()`, bộ sinh ngẫu nhiên ẩn | Không chủ động tạo giá trị cần kiểm tra | `Supplier<UUID>` hoặc `IdGenerator` khi có lý do |
-| Cấu hình / môi trường | `System.getenv()` ở nhiều phương thức | Kết quả khác theo máy hoặc thứ tự test | Đối tượng cấu hình bất biến truyền qua constructor |
-| Filesystem | Đọc/ghi đường dẫn thực mặc định | Có thể ghi đè dữ liệu, phụ thuộc quyền | Tham số đường dẫn, temp directory hoặc storage port |
-| Scheduler / thread | `Thread.sleep()`, khởi tạo thread ẩn | Test chậm và dễ race condition | Executor/clock có kiểm soát, test bằng tín hiệu đồng bộ |
-| Trạng thái toàn cục | `static` mutable, singleton ẩn | Test ảnh hưởng lẫn nhau | Trạng thái thuộc instance và vòng đời rõ |
+| Clock | `Instant.now()`, `System.currentTimeMillis()` | Tests vary with time of run; expiry boundaries hard to repeat | `Instant now`, `Clock` |
+| Database | Service runs SQL directly, opens connections | Slow, requires data and environment | Repository/port with fake implementation or test database |
+| HTTP / external service | Instantiates client and calls API inline | Unstable network, usage costs, hard-to-control responses | Gateway/adapter following a domain contract |
+| Email / message broker | Sends immediately inside function | Tests trigger real side effects or require a broker | `NotificationGateway`, recording sender |
+| Random and ID generation | `UUID.randomUUID()`, hidden random generators | Cannot proactively pick values to test | `Supplier<UUID>` or `IdGenerator` when justified |
+| Config / environment | `System.getenv()` across methods | Results vary by machine or test order | Immutable config object passed via constructor |
+| Filesystem | Reads/writes default real paths | May overwrite data, depends on permissions | Path parameter, temp directory, or storage port |
+| Scheduler / threads | `Thread.sleep()`, hidden thread creation | Slow tests and race conditions | Controllable executor/clock, tests using sync signals |
+| Global state | Mutable `static`, hidden singletons | Tests interfere with each other | Instance-owned state with explicit lifecycle |
 
-### 3.1. Dùng mức thay thế thấp nhất đủ hiệu quả
+### 3.1. Use the Lowest-Cost Effective Substitution Level
 
-Không có lý do để tạo `CurrentTimeProviderFactory` khi chỉ cần truyền `Instant now`. Ngược lại, một dependency giao tiếp cổng thanh toán thường cần **hợp đồng có tên** để phân biệt kết quả thành công, bị từ chối và chưa rõ do timeout.
+There is no reason to create `CurrentTimeProviderFactory` when passing `Instant now` suffices. Conversely, a payment-gateway dependency usually needs a **named contract** to distinguish succeeded, declined, and uncertain-due-to-timeout outcomes.
 
-Một cách lựa chọn thực tế:
+A practical selection sequence:
 
-1. **Giá trị thuần đủ diễn đạt chưa?** Truyền `Instant`, `Duration`, `BigDecimal` hoặc cấu hình bất biến.
-2. **Có đối tượng chuẩn trong Java không?** `Clock`, `Path`, `Executor`, `Supplier<T>` có thể đã đủ.
-3. **Có ranh giới hạ tầng hoặc nghiệp vụ thật không?** Cân nhắc interface `PaymentGateway`, `InvoiceRepository`, `NotificationGateway`.
-4. **Có cần mô phỏng và xác nhận giao thức bên ngoài không?** Dùng integration/contract test của adapter, không chỉ unit test với mock.
-5. **Thêm abstraction có khiến code khó đọc hơn lợi ích của nó không?** Nếu có, thử tách logic thuần khỏi I/O trước.
+1. **Does a pure value express it?** Pass `Instant`, `Duration`, `BigDecimal`, or immutable config.
+2. **Is there a standard Java type?** `Clock`, `Path`, `Executor`, or `Supplier<T>` may already suffice.
+3. **Is there a genuine infrastructure or business boundary?** Consider interfaces like `PaymentGateway`, `InvoiceRepository`, `NotificationGateway`.
+4. **Do we need to simulate and verify an external protocol?** Use adapter integration/contract tests, not just unit tests with mocks.
+5. **Does adding an abstraction hurt readability more than it helps?** If so, try separating pure logic from I/O first.
 
-## 4. Thiết kế ranh giới phụ thuộc theo hướng từ nghiệp vụ ra hạ tầng
+## 4. Designing Dependency Boundaries from Business Toward Infrastructure
 
-Một ranh giới hữu ích thường giữ logic nghiệp vụ chỉ biết **nó cần hành vi nào**, không biết **SDK, URL, bảng database hoặc cú pháp của nhà cung cấp nào thực hiện hành vi ấy**.
+A useful boundary keeps business logic knowing only **what behavior it needs**, without knowing **which SDK, URL, database table, or vendor syntax performs it**.
 
-Ví dụ một service nhắc hóa đơn:
+Example of an invoice-reminder service:
 
 ```mermaid
 flowchart LR
     A[InvoiceReminderService] --> B[InvoiceRepository]
     A --> C[ReminderGateway]
     A --> D[Clock]
-    B -. Triển khai thật .-> E[(Database)]
-    C -. Adapter thật .-> F[Email / Queue API]
-    B -. Trong test .-> G[Fake repository]
-    C -. Trong test .-> H[Recording sender]
-    D -. Trong test .-> I[Clock.fixed]
+    B -. Real impl .-> E[(Database)]
+    C -. Real adapter .-> F[Email / Queue API]
+    B -. In test .-> G[Fake repository]
+    C -. In test .-> H[Recording sender]
+    D -. In test .-> I[Clock.fixed]
 ```
 
-Đường gọi giữa service và các interface được quyết định từ **nhu cầu của service**. Nhờ vậy, service không cần tạo database client hoặc HTTP client trực tiếp trong hàm xử lý. Khi đổi nhà cung cấp email, ta chủ yếu sửa adapter; kiểm thử quy tắc nhắc hóa đơn vẫn giữ ý nghĩa.
+The call contract between the service and interfaces is shaped by **the service's needs**. Consequently, the service does not instantiate database or HTTP clients inside processing methods. When swapping email providers, edits concentrate in the adapter; invoice-reminder rule tests remain meaningful.
 
-Đây là cách tổ chức theo tư tưởng *dependency inversion* ở mức thực dụng, không bắt buộc áp dụng toàn bộ một kiến trúc nhiều tầng. Quan trọng nhất là **ranh giới phản ánh một trách nhiệm có thật**, thay vì tạo interface chỉ vì mọi class đều “phải có interface”.
+This applies *dependency inversion* pragmatically without mandating a full multi-tier architecture. Most importantly, **boundaries reflect real responsibilities**, rather than creating interfaces just because every class "must have an interface."
 
-### 4.1. Đặt tên hợp đồng theo nghiệp vụ
+### 4.1. Naming Contracts in Business Terms
 
 ```java
 interface InvoiceRepository {
@@ -112,51 +112,51 @@ interface ReminderGateway {
 }
 ```
 
-Tên `enqueueReminder` thể hiện ý nghĩa khác `sendEmailAndWaitForDelivery`. Nếu bên gửi chỉ xác nhận **đã tiếp nhận bền vững** vào hàng đợi, không nên gọi trạng thái service là “email đã đến hộp thư”. Ý nghĩa của kết quả phụ thuộc vào **điểm cam kết thực**.
+The name `enqueueReminder` conveys a different meaning than `sendEmailAndWaitForDelivery`. If the sender only confirms **durable acceptance** into a queue, the service status should not claim "email reached inbox." Result semantics depend on the **actual point of commitment**.
 
-Một interface có kiểu trả về `Object` và phương thức `execute(Map<String, Object>)` có thể dễ mock, nhưng che mất hợp đồng và bắt caller tự ép kiểu. Khả năng thay thế không có giá trị nếu phải đánh đổi bằng việc không còn hiểu được hành vi.
+An interface returning `Object` with `execute(Map<String, Object>)` might be easy to mock, yet hides the contract and forces callers to cast. Substitutability has no value if bought at the cost of no longer understanding behavior.
 
-### 4.2. Truyền phụ thuộc từ bên ngoài, tránh tự khởi tạo bên trong
+### 4.2. Passing Dependencies from Outside, Avoiding Internal Construction
 
 ```java
-// Khó thay thế: service quyết định luôn cách kết nối.
+// Hard to substitute: service hardcodes how connections are made.
 public InvoiceReminderService() {
     this.repository = new SqlInvoiceRepository("jdbc:...");
     this.gateway = new RealEmailClient(...);
 }
 ```
 
-Cách xây dựng tốt hơn là cấp dependency tại **composition root** (nơi ứng dụng lắp ghép các thành phần):
+A better construction supplies dependencies at the **composition root** (where the application wires components together):
 
 ```java
-// Mẫu ý tưởng: concrete adapter được tạo ở tầng khởi động.
+// Conceptual pattern: concrete adapters are created at startup layer.
 var service = new InvoiceReminderService(
         sqlInvoiceRepository,
         queueReminderGateway,
         Clock.systemUTC());
 ```
 
-Đoạn lắp ghép trên là minh họa kiến trúc, không phải chương trình độc lập. Service có thể được tạo bằng code Java thông thường hoặc thông qua framework DI. Tính testable không đến từ tên framework; nó đến từ **dependency được quản lý rõ ràng và có thể kiểm soát ở điểm khởi tạo**.
+The wiring snippet above is an architectural illustration, not a standalone program. The service can be constructed in plain Java or via a DI framework. Testability does not come from a framework's name; it comes from **dependencies being explicitly managed and controllable at startup**.
 
-## 5. Ví dụ Java 17 đầy đủ: nhắc hóa đơn quá hạn
+## 5. Complete Java 17 Example: Overdue Invoice Reminders
 
-### 5.1. Hợp đồng nghiệp vụ giả định
+### 5.1. Assumed Business Contract
 
-Để có bài toán kiểm chứng được, ta xác định rõ:
+To have a verifiable problem, we state clearly:
 
-- Một hóa đơn có mã, mã người nhận, hạn thanh toán và cờ đã thanh toán.
-- Hóa đơn không tồn tại → `NOT_FOUND`.
-- Hóa đơn đã thanh toán → `ALREADY_PAID`; không gửi nhắc.
-- Hóa đơn chưa đến hạn → `NOT_DUE`; không gửi nhắc.
-- Hóa đơn chưa thanh toán và **đúng hạn hoặc đã quá hạn** → yêu cầu gateway đưa thông báo vào hàng đợi.
-- Gateway trả về bình thường theo hợp đồng **đã tiếp nhận bền vững** → `QUEUED`; điều đó chưa khẳng định email đã được phát tới người nhận.
-- Nếu gateway ném lỗi, service không được tự trả `QUEUED` giả. Với timeout, kết quả ở bên nhận có thể chưa xác định; cần quy trình xử lý riêng trong production.
+- An invoice has an ID, recipient ID, payment due timestamp, and paid flag.
+- Missing invoice → `NOT_FOUND`.
+- Already paid invoice → `ALREADY_PAID`; do not send reminder.
+- Invoice not yet due → `NOT_DUE`; do not send reminder.
+- Unpaid invoice **at or past due timestamp** → ask gateway to enqueue a reminder.
+- Gateway returns normally per contract **durably enqueued** → `QUEUED`; this does not yet guarantee the email reached the recipient.
+- If the gateway throws, the service must not falsely return `QUEUED`. On timeout, delivery status at the receiver may be indeterminate; production needs separate handling.
 
-Đây là **hợp đồng phục vụ bài học**, không phải mặc định nghiệp vụ của mọi hệ thống hóa đơn.
+This is a **lesson contract**, not a universal default for every billing system.
 
-### 5.2. Mã service không phụ thuộc trực tiếp vào database hoặc đồng hồ hệ thống
+### 5.2. Service Code Free of Direct Database or System Clock Dependencies
 
-Đặt đoạn Java 17+ dưới đây trong `InvoiceReminderService.java`:
+Place the Java 17+ snippet below in `InvoiceReminderService.java`:
 
 ```java
 import java.time.Clock;
@@ -183,14 +183,14 @@ public final class InvoiceReminderService {
     }
 
     public interface InvoiceRepository {
-        // Optional.empty() chỉ có nghĩa là không tìm thấy hóa đơn.
-        // Lỗi hạ tầng không được biến thành Optional.empty().
+        // Optional.empty() means solely that the invoice was not found.
+        // Infrastructure errors must not be turned into Optional.empty().
         Optional<Invoice> findById(String invoiceId);
     }
 
     public interface ReminderGateway {
-        // Trả về bình thường nghĩa là hàng đợi đã tiếp nhận bền vững,
-        // không có nghĩa người nhận đã đọc email.
+        // Returning normally means the queue durably accepted the message,
+        // not that the recipient has read the email.
         void enqueueReminder(Invoice invoice);
     }
 
@@ -235,29 +235,29 @@ public final class InvoiceReminderService {
             return Outcome.NOT_DUE;
         }
 
-        // Chỉ báo QUEUED khi lời gọi trả về bình thường theo hợp đồng.
+        // Report QUEUED only when the call returns normally per contract.
         gateway.enqueueReminder(invoice);
         return Outcome.QUEUED;
     }
 }
 ```
 
-Các quyết định trên giúp kiểm thử thế nào?
+How do these decisions aid testing?
 
-| Quyết định trong thiết kế | Khả năng kiểm thử mang lại |
+| Design Decision | Testability Gained |
 | --- | --- |
-| `InvoiceRepository` được truyền qua constructor | Cung cấp invoice tùy ý hoặc mô phỏng lỗi truy vấn mà không cần DB |
-| `ReminderGateway` là ranh giới tác dụng phụ | Ghi nhận xem service có yêu cầu gửi thông báo không, không gửi email thật |
-| `Clock` được truyền từ ngoài | Kiểm soát thời gian trước hạn, đúng hạn và sau hạn |
-| Kết quả `Outcome` rõ nghĩa | Kiểm tra cả tình huống không gửi thông báo, thay vì chỉ kiểm tra `true`/`false` |
-| Kiểm tra đầu vào và dependency | Từ chối cấu hình sai sớm; lỗi không bị che thành kết quả nghiệp vụ |
-| Service không chứa SDK | Thay adapter không buộc viết lại test chính sách nhắc hóa đơn |
+| `InvoiceRepository` passed via constructor | Supply arbitrary invoices or simulate query errors without a DB |
+| `ReminderGateway` as side-effect boundary | Record whether the service requested notification without sending real emails |
+| `Clock` passed from outside | Control time before, right at, and after the deadline |
+| Expressive `Outcome` result | Verify non-sending scenarios too, rather than just `true`/`false` |
+| Validate inputs and dependencies | Reject misconfiguration early; errors are not masked as business outcomes |
+| Service contains no SDKs | Swapping adapters does not force rewriting reminder-policy tests |
 
-**Ranh giới cần chú ý:** `InvoiceRepository` và `ReminderGateway` chỉ là hợp đồng Java. Chúng **chưa tự bảo đảm** transaction, khử trùng lặp, tính nhất quán khi hóa đơn vừa được thanh toán hay độ bền của hàng đợi. Test đơn vị chỉ có thể chứng minh service **gọi đúng ranh giới** theo dữ liệu giả lập.
+**Boundary to note:** `InvoiceRepository` and `ReminderGateway` are only Java contracts. They **do not by themselves guarantee** transactions, deduplication, consistency if an invoice is paid concurrently, or queue durability. Unit tests can only prove the service **calls the right boundaries** under simulated data.
 
-### 5.3. Kiểm thử bằng fake và recording spy, không gửi thông báo thật
+### 5.3. Testing with Fakes and a Recording Spy Without Real Notifications
 
-Các kiểm thử JUnit 5 sau dùng các dependency thay thế đơn giản. Đặt trong `InvoiceReminderServiceTest.java`:
+The following JUnit 5 tests use simple substitute dependencies. Place in `InvoiceReminderServiceTest.java`:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -375,93 +375,93 @@ class InvoiceReminderServiceTest {
 }
 ```
 
-Test `queuesAtExactDeadline` cố định đồng hồ tại đúng ranh giới, nên không bị lệ thuộc thời điểm máy đang chạy. Danh sách `enqueued` là một recording spy tối giản: giúp xác nhận có đúng một yêu cầu được gửi tới gateway. Những test khác quan sát **không có tác dụng phụ** khi hóa đơn chưa đến hạn, đã thanh toán hoặc không tồn tại.
+The `queuesAtExactDeadline` test fixes the clock right at the boundary, avoiding dependence on the machine's current time. The `enqueued` list acts as a minimal recording spy, confirming exactly one request went to the gateway. Other tests observe **no side effects** when an invoice is not due, already paid, or missing.
 
-Một số tình huống bổ sung có thể kiểm tra: `invoiceId` rỗng; repository ném lỗi; repository trả `null` trái hợp đồng; hóa đơn có giá trị thời gian cực hạn; gateway ghi nhận nhiều lần khi service bị gọi lặp. Đặc biệt, **test hiện tại không kiểm tra chống gửi thông báo trùng** nếu `remind` chạy nhiều lần; đó là trách nhiệm cần thiết kế thêm khi nghiệp vụ yêu cầu.
+Additional scenarios worth testing: blank `invoiceId`; repository throwing an error; repository returning `null` in violation of contract; extreme timestamp values; gateway recording multiple entries if `remind` is called repeatedly. Notably, **the current tests do not verify duplicate-reminder prevention** if `remind` runs multiple times; that responsibility requires explicit design when business rules demand it.
 
-### 5.4. Ví dụ này chưa bảo đảm điều gì trong production?
+### 5.4. What Does This Example Not Guarantee in Production?
 
-Để tránh sự hiểu nhầm “fake chạy đúng thì hệ thống thật chắc chắn đúng”, cần nói rõ:
+To prevent the misconception "fakes pass so the real system must be right," let us be explicit:
 
-- Nếu invoice được đọc khi chưa thanh toán, nhưng thanh toán ngay sau đó, service có thể vẫn gửi nhắc. Cần xác định mức nhất quán nghiệp vụ chấp nhận được và cơ chế kiểm tra lại nếu cần.
-- Hai tiến trình có thể cùng gọi `remind` và cùng đưa một thông báo vào queue. Nếu yêu cầu **tối đa một nhắc cho mỗi kỳ**, cần khóa/ràng buộc idempotency bền vững, không thể chỉ dùng `List` trong test.
-- Gateway có thể tiếp nhận yêu cầu nhưng phản hồi thất lạc; exception hoặc timeout không chứng minh thông báo chưa được đưa vào queue. Cần khóa định danh ổn định và đối soát khi thích hợp.
-- Repository fake không mô phỏng isolation level, unique constraint, hiệu năng truy vấn hoặc khả năng rollback. Những bảo đảm đó cần integration test với database và adapter thật.
-- Kết quả `QUEUED` chỉ phản ánh hợp đồng đã định: hàng đợi tiếp nhận bền vững nếu phương thức trả về bình thường. Nó **không** đồng nghĩa người dùng đã nhận hoặc đọc thông báo.
+- If an invoice is read as unpaid, then paid immediately afterward, the service may still send a reminder. Determine acceptable business consistency and re-check mechanisms if needed.
+- Two processes could call `remind` simultaneously and enqueue duplicate reminders. If **at most one reminder per period** is required, durable locks or idempotency constraints are needed—not just a `List` in tests.
+- The gateway may accept a request yet lose the response; an exception or timeout does not prove nothing entered the queue. Stable correlation keys and reconciliation are needed where appropriate.
+- A fake repository does not simulate isolation levels, unique constraints, query performance, or rollback behavior. Those guarantees require integration tests with real databases and adapters.
+- `QUEUED` only reflects the defined contract: durable queue acceptance when returning normally. It **does not** mean the user received or read the notification.
 
-Đây là khác biệt cốt lõi giữa **kiểm thử logic nghiệp vụ** và **chứng minh hệ thống tương tác đúng với hạ tầng**.
+This is the core distinction between **testing business logic** and **proving the system interacts properly with infrastructure**.
 
-## 6. Các loại test double và cách dùng đúng mục đích
+## 6. Types of Test Doubles and Using Each for Its Purpose
 
-Trong thực tế, nhiều nhóm gọi tất cả đối tượng thay thế là “mock”. Phân biệt sẽ giúp chọn đúng mức kiểm chứng.
+In practice, many teams call all substitute objects "mocks." Distinguishing them helps select the right level of verification.
 
-| Loại | Mục đích chính | Ví dụ với chức năng nhắc hóa đơn |
+| Type | Primary Purpose | Example in Invoice Reminder |
 | --- | --- | --- |
-| **Dummy** | Chỉ lấp một tham số không dùng trong ca kiểm thử | Một đối tượng chỉ tồn tại để tạo fixture, không được truy cập |
-| **Stub** | Trả dữ liệu được lập trình sẵn | Repository trả `Optional.of(invoice)` hoặc `Optional.empty()` |
-| **Fake** | Triển khai đơn giản nhưng có hành vi hoạt động | Repository in-memory lưu và tìm invoice |
-| **Spy** | Ghi lại cách dependency được sử dụng | Recording gateway lưu danh sách invoice được yêu cầu gửi |
-| **Mock** | Xác nhận kỳ vọng tương tác, thường do framework hỗ trợ | Xác nhận gateway nhận một lần gọi `enqueueReminder` cho invoice cụ thể |
+| **Dummy** | Simply fills an unused parameter in a test case | An object passed to satisfy a constructor, never accessed |
+| **Stub** | Returns pre-programmed data | Repository returning `Optional.of(invoice)` or `Optional.empty()` |
+| **Fake** | Simplified implementation with working behavior | In-memory repository storing and querying invoices |
+| **Spy** | Records how a dependency was used | Recording gateway storing the list of invoices requested to send |
+| **Mock** | Verifies interaction expectations, often framework-assisted | Verifying gateway received one `enqueueReminder` call for a specific invoice |
 
-Những tên này mô tả **vai trò trong một ca kiểm thử**, không bắt buộc là năm loại class riêng biệt. Một lambda có thể là stub ở test này và spy ở test khác nếu ghi nhận lời gọi.
+These names describe **roles in a test case**, not mandatory separate classes. A lambda can serve as a stub in one test and a spy in another if it records calls.
 
-### 6.1. Nên ưu tiên xác nhận kết quả hay tương tác?
+### 6.1. Should You Prefer Outcome Assertions or Interaction Assertions?
 
-Nếu kiểm thử một hàm tính tổng tiền thuần, hãy xác nhận **giá trị trả về**; không cần mock `BigDecimal` hay kiểm tra bao nhiêu lần gọi `add`. Nếu nghiệp vụ yêu cầu **không gửi thông báo cho người đã thanh toán**, việc xác nhận gateway **không được gọi** là bằng chứng hữu ích vì tác dụng phụ là phần của hợp đồng.
+When testing a pure total-calculation function, assert the **return value**; do not mock `BigDecimal` or count `add` calls. When business rules require **not sending notifications to paid customers**, verifying the gateway **was not called** is useful evidence because the side effect is part of the contract.
 
-Ngược lại, đừng khóa chặt số lần gọi của các phương thức nội bộ chỉ để đạt độ chi tiết cao:
+Conversely, do not lock down internal method call counts just for detail:
 
 ```java
-// Dễ giòn: kiểm tra chi tiết triển khai bên trong.
+// Brittle: tests internal implementation details.
 verify(helper).normalizeText();
 verify(helper).loadMetadata();
 verify(helper).formatMessage();
 ```
 
-Các lời gọi như `normalizeText` có thể được đổi tên, gộp hoặc loại bỏ mà không làm thay đổi kết quả. Test chỉ xác nhận thứ tự gọi nội bộ thường gây hồi quy giả khi refactor. Hãy ưu tiên **trạng thái quan sát được và tương tác có ý nghĩa nghiệp vụ**.
+Calls like `normalizeText` can be renamed, merged, or removed without altering outcomes. Tests asserting internal call sequences create false regressions during refactoring. Prefer **observable state and business-meaningful interactions**.
 
-### 6.2. Mock không chứng minh adapter thật đúng hợp đồng
+### 6.2. Mocks Do Not Prove the Real Adapter Obeys the Contract
 
-Một mock tự lập trình trả kết quả `QUEUED` bất kể nội dung request không chứng minh broker thật đã nhận bền vững. Một fake repository có thể hoạt động với dữ liệu không hợp lệ trong khi database thật có constraint; hoặc ngược lại fake có thể thiếu quy tắc mà database thật thực thi.
+A hand-programmed mock returning `QUEUED` regardless of payload does not prove the real broker persisted durably. A fake repository may accept invalid data where a real database enforces a constraint; or conversely, a fake may omit rules enforced by the real database.
 
-Do đó, đơn vị kiểm thử bằng double cần được bổ sung bằng **contract test và integration test của adapter**. Hợp đồng quan trọng như `findById` trả empty khi không tồn tại, nhưng ném lỗi khi DB thất bại, phải được kiểm tra ở triển khai thật trong môi trường kiểm thử phù hợp.
+Therefore, unit tests with doubles must be complemented by **adapter contract tests and integration tests**. Key contracts—such as `findById` returning empty when missing, yet throwing when the DB fails—must be verified on the real implementation in an appropriate test environment.
 
-## 7. Lựa chọn seam: giá trị, interface, adapter hay framework mock?
+## 7. Choosing a Seam: Value, Interface, Adapter, or Mock Framework?
 
-| Tình huống | Lựa chọn nhỏ gọn thường phù hợp | Khi cần ranh giới mạnh hơn |
+| Situation | Compact Choice Usually Suitable | When Stronger Boundaries Are Needed |
 | --- | --- | --- |
-| Chỉ kiểm tra thời điểm hết hạn | Tham số `Instant now` | Nhiều phương thức trong một object dùng chung đồng hồ → `Clock` |
-| Chỉ cần tính toán thuần | Truyền giá trị và gọi hàm trực tiếp | Không cần interface nếu không có biến thể thật |
-| Gọi database trong logic nghiệp vụ | Repository có hợp đồng miền nghiệp vụ | Adapter riêng cho truy vấn, transaction và migration |
-| Gọi dịch vụ thanh toán | Gateway/port với kiểu kết quả cụ thể | Contract test, idempotency và xử lý kết quả chưa xác định |
-| Sinh mã định danh không mật mã | `Supplier<UUID>` hoặc `IdGenerator` khi cần cố định giá trị | Hệ thống cấp mã có trạng thái và quy tắc phân phối riêng |
-| Dùng cấu hình nhiều lần | Config record bất biến | Cấu hình động cần versioning và đường cập nhật rõ |
-| Chạy tác vụ bất đồng bộ | Executor có kiểm soát và tín hiệu đồng bộ | Queue/worker thực cần integration và failure test |
-| Chỉ muốn test một hàm private thuần | Test qua API công khai hoặc tách hàm thuần có ý nghĩa | Tránh tạo public API chỉ vì test |
+| Only checking an expiration instant | `Instant now` parameter | Multiple methods on an object share a clock → `Clock` |
+| Pure computation only | Pass values and call function directly | No interface needed if no real variants exist |
+| Database calls in business logic | Repository with a domain contract | Separate adapter for queries, transactions, and migrations |
+| Payment service calls | Gateway/port with explicit result types | Contract tests, idempotency, and indeterminate-result handling |
+| Non-cryptographic ID generation | `Supplier<UUID>` or `IdGenerator` when fixing values | Stateful ID allocation system with its own distribution rules |
+| Repeated configuration use | Immutable config record | Dynamic config needing versioning and explicit refresh paths |
+| Async background tasks | Controllable executor and sync signals | Real queue/worker requiring integration and failure tests |
+| Wanting to test a pure private helper | Test via public API or extract a meaningful pure function | Avoid making APIs public just for tests |
 
-**Đừng thêm một interface chỉ vì framework mock làm được điều đó.** Các thư viện mock có khả năng khác nhau tùy phiên bản; code dễ test nhất thường là code tách ranh giới phụ thuộc rõ nghĩa, không phụ thuộc kỹ thuật mock đặc biệt.
+**Never add an interface simply because a mock framework supports it.** Mocking libraries vary in capabilities across versions; the most testable code separates meaningful dependency boundaries, rather than relying on special mocking tricks.
 
-### 7.1. Khi nào dùng `Clock`, khi nào chỉ dùng `Instant`?
+### 7.1. When to Use `Clock` vs. Plain `Instant`?
 
-- Nếu hàm chỉ cần **một mốc thời gian để quyết định**, truyền `Instant evaluatedAt` thường gọn, dễ hiểu và đủ dùng.
-- Nếu một service cần lấy thời gian ở nhiều chỗ hoặc nhiều phương thức cùng chia sẻ một nguồn thời gian, constructor nhận `Clock` giúp kiểm soát đồng bộ và bảo đảm dùng cùng cấu hình clock.
-- Đối với đo **thời gian thực thi**, cần phân biệt thời gian lịch và đồng hồ đơn điệu. Một `Clock` có thể bị điều chỉnh không thay thế hoàn toàn nguồn đo elapsed time; thiết kế và test theo đúng hợp đồng thời gian.
+- If a function only needs **one instant to make a decision**, passing `Instant evaluatedAt` is concise, clear, and sufficient.
+- If a service reads time in several places or multiple methods share one time source, passing `Clock` to the constructor provides consistent control and guarantees the same clock configuration.
+- For measuring **execution duration**, distinguish calendar time from monotonic clocks. An adjustable `Clock` does not fully substitute for elapsed-time measurement; design and test according to the proper time contract.
 
-### 7.2. Khi nào cần adapter riêng?
+### 7.2. When Is a Dedicated Adapter Needed?
 
-Khi dependency ở ngoài phạm vi nghiệp vụ (HTTP client, thư viện SDK, SQL), adapter có thể chuyển đổi kiểu dữ liệu và lỗi của nhà cung cấp sang mô hình ứng dụng. Điều này giúp test unit service mà không phải giả lập từng lớp HTTP.
+When a dependency sits outside the business domain (HTTP clients, vendor SDKs, SQL), an adapter translates vendor data types and errors into the application's model. That lets service unit tests avoid mocking low-level HTTP classes.
 
-Ví dụ, `PaymentGateway` nên thể hiện **kết quả thanh toán** mà caller cần, thay vì trả thẳng `HttpResponse<String>` và bắt service phân tích mã lỗi đặc thù của hãng thanh toán. Nếu interface vẫn rò rỉ toàn bộ SDK, việc đổi provider hoặc viết fake cũng khó.
+For instance, `PaymentGateway` should express **payment outcomes** callers need, rather than returning raw `HttpResponse<String>` and forcing the service to parse vendor-specific error codes. If the interface still leaks the entire SDK, swapping providers or writing fakes remains hard.
 
-## 8. Các lỗi thiết kế thường thấy khi cố làm mã “dễ mock”
+## 8. Common Design Mistakes When Trying to Make Code "Easy to Mock"
 
-### 8.1. Trừu tượng hóa quá mức
+### 8.1. Over-Abstraction
 
-Một phép cộng hai số không cần `AdditionEngineFactory` hay `NumberRepository`. Nếu thêm interface chỉ để fake một hàm thuần, hệ thống có thêm hợp đồng cần bảo trì nhưng không thu được nhiều giá trị.
+Adding two numbers does not need `AdditionEngineFactory` or `NumberRepository`. Adding interfaces merely to fake a pure function creates contracts to maintain for very little value.
 
-**Cách tránh:** bắt đầu từ kết quả cần kiểm chứng và dependency gây khó khăn thật. Chọn seam nhỏ nhất giúp kiểm soát dependency đó.
+**How to avoid:** start from behaviors needing verification and dependencies causing real friction. Pick the smallest seam that controls that dependency.
 
-### 8.2. Dùng global mutable state để “chuyển chế độ test”
+### 8.2. Using Global Mutable State for a "Test Mode" Switch
 
 ```java
 static boolean testMode;
@@ -473,61 +473,61 @@ static void sendReminder(Invoice invoice) {
 }
 ```
 
-Cờ `testMode` làm hành vi production phụ thuộc vào trạng thái toàn cục và thứ tự chạy test. Trong môi trường đa luồng, các test có thể ảnh hưởng nhau; ở production, bật nhầm cờ sẽ dẫn tới hành vi sai.
+A `testMode` flag makes production behavior depend on global state and test order. In concurrent runs, tests interfere with one another; in production, flipping the flag by mistake causes wrong behavior.
 
-**Cách tránh:** dependency thật và test double được lắp ghép từ bên ngoài. Logic miền nghiệp vụ không cần biết đang chạy test hay production.
+**How to avoid:** real dependencies and test doubles are wired from outside. Domain logic should not know whether it runs in test or production.
 
-### 8.3. Nắm toàn bộ hệ thống bằng một `AppContext` khổng lồ
+### 8.3. Grabbing the Whole System via a Giant `AppContext`
 
-Một lớp nhận `AppContext` chứa database, clock, email, cache, metrics, feature flag, queue và hàng chục dịch vụ có thể trông như chỉ có một dependency. Nhưng khi đọc method, không biết thành phần nào thực sự được dùng; khi test, phải dựng quá nhiều fixture.
+A class accepting an `AppContext` containing database, clock, email, cache, metrics, feature flags, queues, and dozens of services looks like it has one dependency. Yet readers cannot tell which components a method actually uses, and tests must build huge fixtures.
 
-**Cách tránh:** truyền các dependency thực sự cần thiết. Constructor có quá nhiều tham số cũng có thể là tín hiệu lớp đang gánh quá nhiều trách nhiệm; hãy kiểm tra ranh giới thay vì giấu tất cả vào context.
+**How to avoid:** pass only genuinely required dependencies. Too many constructor parameters can also signal a class holds too many responsibilities; inspect boundaries rather than hiding everything inside a context.
 
-### 8.4. Ghi cứng dữ liệu sai hợp đồng trong mock
+### 8.4. Hardcoding Contract-Violating Data in Mocks
 
-Nếu repository thật phân biệt **không tìm thấy** và **database lỗi**, nhưng mock luôn trả `Optional.empty()` cho cả hai, test sẽ dạy service một hợp đồng sai. Nếu queue fake luôn thành công mà production có timeout, nhiều nhánh lỗi quan trọng không bao giờ được thử.
+If the real repository distinguishes **not found** from **database error**, yet mocks return `Optional.empty()` for both, tests teach the service a wrong contract. If a fake queue always succeeds while production times out, critical error paths go untested.
 
-**Cách tránh:** mô tả rõ outcome của dependency và bổ sung các ca double mô phỏng lỗi, đồng thời kiểm thử adapter thật.
+**How to avoid:** document dependency outcomes clearly, include double cases simulating errors, and test the real adapter.
 
-### 8.5. Mock quá sâu vào chi tiết triển khai
+### 8.5. Mocking Too Deep into Implementation Details
 
-Test kiểm tra `service gọi helper A trước helper B` sẽ hỏng ngay khi refactor nội bộ dù kết quả nghiệp vụ không đổi. Những test này cản trở mục tiêu **dễ thay đổi**, một thuộc tính chất lượng quan trọng của module.
+A test asserting `service calls helper A before helper B` breaks immediately on internal refactoring even when business outcomes stay unchanged. Such tests obstruct **modifiability**, a core quality property of this module.
 
-**Cách tránh:** chỉ xác nhận thứ tự tương tác khi thứ tự là yêu cầu thật, chẳng hạn **phải lưu transaction trước khi phát sự kiện**. Nếu không, ưu tiên hành vi quan sát được.
+**How to avoid:** only assert interaction order when order is a real requirement, such as **persisting a transaction before emitting an event**. Otherwise prefer observable behavior.
 
-### 8.6. Bỏ qua tính đồng thời và khả năng phục hồi vì unit test xanh
+### 8.6. Ignoring Concurrency and Resilience Because Unit Tests Are Green
 
-Fake in-memory có thể không có lock, transaction hay cơ chế retry của database/queue thật. Tất cả unit test pass vẫn không chứng minh được xử lý đúng khi hai request cùng dùng một invoice hoặc khi máy chủ dừng giữa thao tác.
+In-memory fakes often lack locks, transactions, or retries of real databases/queues. All unit tests passing still does not prove correct handling when two requests target the same invoice or when a server crashes mid-operation.
 
-**Cách tránh:** phân chia trách nhiệm kiểm thử: unit test cho logic và đường lỗi, integration/contract test cho dependency thật, failure/concurrency test cho bất biến dưới điều kiện bất thường.
+**How to avoid:** divide testing responsibilities: unit tests for logic and failure paths, integration/contract tests for real dependencies, and failure/concurrency tests for invariants under abnormal conditions.
 
-## 9. Kiểm thử nào nên thật và kiểm thử nào nên thay thế?
+## 9. Which Tests Should Use Real Components vs. Substitutes?
 
-“Không dùng hạ tầng thật trong unit test” không có nghĩa mọi kiểm thử đều phải dùng test double. Các tầng kiểm thử hỗ trợ nhau:
+"No real infrastructure in unit tests" does not mean every test must use test doubles. Test levels complement each other:
 
-| Tầng | Mục tiêu | Phụ thuộc nên dùng | Ví dụ |
+| Level | Goal | Dependencies Used | Example |
 | --- | --- | --- | --- |
-| **Unit test** | Quy tắc nghiệp vụ, điều kiện biên, quyết định gọi dependency | Clock cố định, stub/fake/spy | Không nhắc hóa đơn đã thanh toán |
-| **Adapter/contract test** | Triển khai dependency tuân thủ hợp đồng | Adapter thật + môi trường test | Repository phân biệt not found và lỗi DB |
-| **Integration test** | Giao dịch, serialization, tương tác nhiều thành phần | Database/queue test hoặc dịch vụ mô phỏng giao thức | Ghi hóa đơn và tạo sự kiện nhất quán |
-| **End-to-end test** | Luồng giá trị quan trọng đi qua hệ thống | Nhiều thành phần thật trong môi trường an toàn | Yêu cầu thanh toán tới trạng thái kết quả |
-| **Failure/concurrency test** | Phục hồi khi có timeout, restart, xung đột | Thành phần gần production, tiêm lỗi có kiểm soát | Không tạo thông báo trùng khi retry |
+| **Unit test** | Business rules, boundary conditions, dependency call decisions | Fixed clock, stubs/fakes/spies | Do not remind paid invoices |
+| **Adapter/contract test** | Dependency implementation honors contract | Real adapter + test environment | Repository distinguishes not found from DB error |
+| **Integration test** | Transactions, serialization, multi-component interaction | Test DB/queue or protocol-simulating server | Persist invoice and create event consistently |
+| **End-to-end test** | Critical value flows through the system | Real components in a safe environment | Payment request through final outcome state |
+| **Failure/concurrency test** | Recovery under timeouts, restarts, contention | Production-like components, controlled fault injection | No duplicate reminders on retry |
 
-Trong test tích hợp, cần **cô lập dữ liệu và tác dụng phụ**: database test, container test, API sandbox, queue riêng, tài khoản không liên quan người dùng thật. Không sử dụng địa chỉ email thật của khách hàng để thử. Không nhất thiết phải có end-to-end test cho từng nhánh đơn giản; chọn đường có hậu quả cao và khả năng sai lệch khi tích hợp.
+In integration tests, **isolate data and side effects**: test databases, test containers, sandbox APIs, dedicated queues, and non-customer test accounts. Never test against real customer email addresses. You do not need end-to-end tests for every simple branch; choose flows with high consequences and integration risk.
 
-### 9.1. Test tính đúng đắn của double với hợp đồng thật
+### 9.1. Testing Fidelity of Doubles Against Real Contracts
 
-Một fake tốt cần **giống triển khai thật ở những điểm logic được kiểm thử phụ thuộc vào**. Nếu production repository đảm bảo thứ tự, fake cũng phải cung cấp thứ tự đã cam kết. Nếu production cho phép trả kết quả chưa xác định khi timeout, fake phải có khả năng tạo trường hợp đó khi cần.
+A good fake should **resemble the real implementation in aspects the logic under test relies on**. If production repository guarantees ordering, the fake must provide the promised ordering. If production can yield indeterminate states on timeout, the fake should be able to reproduce that scenario when needed.
 
-Nhưng đừng cố viết một “database thu nhỏ” đầy đủ trong fake; càng phức tạp, fake càng có lỗi riêng. Nếu quan hệ giao dịch và isolation là trọng tâm, dùng database thử nghiệm thay vì mô phỏng bằng `HashMap`.
+Yet do not build a full "mini-database" inside a fake; the more complex a fake gets, the more bugs of its own it carries. When transaction semantics and isolation are central, use a test database instead of emulating them with a `HashMap`.
 
-### 9.2. Kiểm thử bất đồng bộ mà không dựa vào `Thread.sleep`
+### 9.2. Testing Asynchrony Without Relying on `Thread.sleep`
 
-`Thread.sleep(100)` trong test chỉ đoán rằng tác vụ nền sẽ xong sau 100 ms; dưới tải CI, giả định này dễ sai. Khi có thể, dùng `CompletableFuture`, latch, tín hiệu hoàn tất hoặc scheduler được điều khiển, cùng timeout test để tránh treo vô hạn. Kiểm thử **kết quả và bất biến**, không chỉ kiểm tra một khoảng chờ đã trôi qua.
+`Thread.sleep(100)` in a test merely guesses a background task finishes within 100 ms; under CI load, that assumption easily fails. Where possible, use `CompletableFuture`, latches, completion signals, or controllable schedulers alongside test timeouts to avoid hanging forever. Assert **outcomes and invariants**, not merely that a sleep duration elapsed.
 
-## 10. Refactor một đoạn code cũ để tạo seam từng bước
+## 10. Refactoring Legacy Code to Create Seams Step by Step
 
-Giả sử mã cũ:
+Suppose legacy code looks like:
 
 ```java
 public void remind(String invoiceId) {
@@ -538,79 +538,79 @@ public void remind(String invoiceId) {
 }
 ```
 
-Các dependency đang bị giấu trong thân method: database singleton, đồng hồ và client email. Để đổi mà giảm rủi ro hồi quy:
+Dependencies are hidden inside the method body: database singleton, clock, and email client. To change this while reducing regression risk:
 
-1. **Ghi nhận hợp đồng hiện tại.** Chính sách có gửi nhắc tại đúng deadline không? Nếu mã đang dùng `isAfter` thì *đúng hạn* chưa gửi; đó có thể là bug hoặc quy tắc có chủ đích. Không đổi âm thầm trong một “refactor không đổi hành vi”.
-2. **Viết test mô tả hành vi cần giữ và ca nguy hiểm.** Trường hợp đã thanh toán, trước/đúng/sau hạn, không tồn tại và lỗi gửi.
-3. **Đưa đồng hồ thành dependency điều khiển được.** Có thể bắt đầu bằng tham số `Instant now` hoặc `Clock`, giữ phương thức gọi cũ như adapter nếu phải duy trì API.
-4. **Tạo ranh giới quanh I/O thật.** Tách truy vấn hóa đơn và yêu cầu gửi thông báo thành collaborator có tên, đồng thời duy trì ý nghĩa lỗi của chúng.
-5. **Chuyển một đường gọi sang thiết kế mới, kiểm thử lại.** Chỉ thay đổi nhỏ trong một lần để diff dễ review.
-6. **Đánh giá tích hợp.** Test adapter với database/queue thật trong môi trường kiểm thử, không kết luận an toàn chỉ vì fake pass.
-7. **Theo dõi vận hành và xử lý tương thích.** Nếu method cũ được dùng công khai, cần lộ trình migration thay vì xóa ngay; nếu có side effect, thiết kế cách đối soát và chống lặp.
+1. **Record the current contract.** Does policy send a reminder at the exact deadline? Using `isAfter` means *at the exact deadline* it does not send; that could be a bug or intentional rule. Do not alter it silently inside a "behavior-preserving refactor."
+2. **Write tests describing behavior to keep and risky cases.** Paid invoices, before/at/after deadline, missing invoice, and send failure.
+3. **Turn the clock into a controllable dependency.** Start with an `Instant now` parameter or `Clock`, keeping the old signature as a delegating adapter if public API compatibility must be preserved.
+4. **Create boundaries around real I/O.** Extract invoice loading and notification sending into named collaborators while preserving their error semantics.
+5. **Switch one call path to the new design and retest.** Keep changes small per step so diffs stay easy to review.
+6. **Evaluate integration.** Test adapters with real test databases/queues—never assume safety just because fakes pass.
+7. **Monitor operations and handle compatibility.** If the old method is public, provide a migration path rather than deleting immediately; if side effects exist, design reconciliation and deduplication.
 
-Đối với code legacy khó chạm, có thể dùng **adapter bao quanh API cũ** hoặc “extract-and-delegate” để di chuyển dần logic. Tránh tạo seam bằng cách sửa hàng loạt chữ ký công khai trong một đợt release chưa có kiểm thử bảo vệ.
+For hard-to-touch legacy code, use an **adapter wrapping the old API** or "extract-and-delegate" to move logic gradually. Avoid creating seams by changing dozens of public signatures in one release without protective tests.
 
-### Một lưu ý về thời gian và hành vi biên
+### A Note on Time and Boundary Behavior
 
-Đoạn code cũ dùng `Instant.now().isAfter(deadline)`, còn ví dụ service mới coi đúng thời điểm hạn là đủ điều kiện. Đây là **thay đổi nghiệp vụ**, không chỉ refactor cấu trúc. Khi cải tiến code thực, hãy xác nhận quy tắc đúng với chủ sản phẩm, viết test minh họa, và đánh dấu thay đổi hành vi tách biệt để reviewer không nhầm với việc “chỉ thêm dependency injection”.
+The legacy snippet used `Instant.now().isAfter(deadline)`, whereas the new service example treats the exact deadline instant as eligible. That is a **business behavior change**, not just structural refactoring. When improving real code, confirm the intended rule with the product owner, write illustrative tests, and mark behavior changes separately so reviewers do not mistake them for "just adding dependency injection."
 
-## 11. Checklist khi thiết kế điểm thay thế phụ thuộc
+## 11. Checklist When Designing Dependency Substitution Points
 
-Trước khi thêm interface hoặc mock vào một thay đổi, hãy trả lời:
+Before adding an interface or mock in a change, answer:
 
-1. **Hành vi nào cần kiểm chứng?** Một kết quả số học, một quyết định nghiệp vụ hay một tác dụng phụ?
-2. **Dependency nào làm test khó lặp lại?** Đồng hồ, mạng, DB, random, cấu hình hay trạng thái toàn cục?
-3. **Giá trị hoặc kiểu chuẩn có đủ không?** Có cần interface hay chỉ `Instant`/`Clock`?
-4. **Ranh giới có diễn đạt miền nghiệp vụ không?** `ReminderGateway.enqueueReminder` rõ hơn `Client.execute` ở điểm nào?
-5. **Ai sở hữu hợp đồng?** Ứng dụng đang kiểm soát kiểu kết quả, lỗi và đơn vị hay đang rò rỉ SDK ngoài?
-6. **Test double tái hiện đủ kết quả quan trọng chưa?** Tìm thấy, không thấy, lỗi hạ tầng, timeout, chưa xác định?
-7. **Test đang bảo vệ kết quả hay chi tiết nội bộ?** Nếu đổi thuật toán mà giữ hành vi, test có vô cớ hỏng không?
-8. **Hành vi phụ thuộc có tác dụng phụ nào?** Có cần kiểm tra không gọi, gọi một lần hoặc bảo đảm thứ tự giao dịch không?
-9. **Ai kiểm chứng adapter thật?** Có contract/integration test cho repository, gateway và format dữ liệu không?
-10. **Tương thích với caller cũ ra sao?** Có phải giữ constructor hoặc API công khai, cung cấp đường chuyển tiếp không?
-11. **Chi phí abstraction có xứng đáng?** Nó giảm coupling có thật hay chỉ thêm tầng dẫn hướng?
-12. **Khi lỗi production xảy ra, có truy vết được không?** Testability nên đi cùng khả năng quan sát, phân loại lỗi và phục hồi.
+1. **Which behavior needs verification?** An arithmetic outcome, a business decision, or a side effect?
+2. **Which dependency makes tests hard to repeat?** Clock, network, DB, randomness, configuration, or global state?
+3. **Is a plain value or standard type enough?** Do we really need an interface, or just `Instant`/`Clock`?
+4. **Does the boundary express the business domain?** How is `ReminderGateway.enqueueReminder` clearer than `Client.execute`?
+5. **Who owns the contract?** Does the application control result types, errors, and units, or is an external SDK leaking through?
+6. **Do test doubles represent enough important outcomes?** Found, not found, infrastructure error, timeout, indeterminate?
+7. **Are tests protecting outcomes or internal details?** If algorithms change while behavior holds, will tests break needlessly?
+8. **What side effects do dependency calls have?** Must we verify zero calls, one call, or transaction ordering?
+9. **Who verifies the real adapter?** Are there contract/integration tests for repositories, gateways, and data formats?
+10. **How about compatibility with existing callers?** Must old constructors or public APIs remain with a migration path?
+11. **Is the abstraction cost justified?** Does it genuinely reduce coupling or merely add indirection?
+12. **When production errors happen, can they be traced?** Testability should pair with observability, error classification, and recovery.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-### Bài 1 — Đồng hồ gây test bất ổn
+### Exercise 1 — Clock Making Tests Unstable
 
-Một service kiểm tra hạn bảo hành bằng `LocalDate.now()`. Test chạy đúng tại máy tác giả nhưng sai ở CI có múi giờ khác. Hãy xác định nghiệp vụ dùng ngày địa phương theo múi giờ nào, rồi đề xuất seam bằng `Clock` hoặc truyền `LocalDate`. Viết test cho đúng ngày hết hạn và ngày kế tiếp.
+A service checks warranty expiration with `LocalDate.now()`. Tests pass on the author's machine yet fail on CI in a different time zone. Identify which time zone the business rule uses for local dates, then propose a seam via `Clock` or passing `LocalDate`. Write tests for the exact expiration day and the next day.
 
-### Bài 2 — Mock không phản ánh lỗi thật
+### Exercise 2 — Mock Not Reflecting Real Errors
 
-Một test giả lập repository luôn trả `Optional.empty()` khi không tìm thấy hóa đơn. Trong production, repository cũng trả empty nếu database timeout. Hãy phân tích sai lệch hợp đồng và thiết kế một test adapter để phân biệt **không tồn tại** với **lỗi hạ tầng**.
+A test mocks a repository to always return `Optional.empty()` when an invoice is missing. In production, the repository also returns empty when the database times out. Analyze the contract mismatch and design a test adapter distinguishing **not found** from **infrastructure error**.
 
-### Bài 3 — Nhiều interface vô ích
+### Exercise 3 — Useless Excess Interfaces
 
-Một nhóm tạo `PriceCalculatorInterface`, `PriceCalculatorImpl`, `PriceCalculatorFactory` để tính `price * quantity` và chỉ có một caller. Hãy giải thích vì sao thay dependency ở đây ít giá trị; chọn cách đơn giản hơn và nêu điều kiện nào khiến abstraction trở nên cần thiết.
+A team creates `PriceCalculatorInterface`, `PriceCalculatorImpl`, and `PriceCalculatorFactory` to compute `price * quantity` with a single caller. Explain why substituting that dependency adds little value; choose a simpler design and state conditions under which abstraction becomes warranted.
 
-### Bài 4 — Gửi thông báo hai lần
+### Exercise 4 — Sending Duplicate Notifications
 
-Hai worker cùng đọc một invoice quá hạn, cùng thấy chưa nhắc và gọi `ReminderGateway`. Các unit test fake đều pass. Hãy nêu bất biến cần bảo vệ, loại test cần thêm, vị trí thực thi idempotency và tại sao một recording spy không chứng minh hệ thống không gửi trùng.
+Two workers concurrently read an overdue invoice, both see it unreminded, and both call `ReminderGateway`. Fake unit tests all pass. State the invariant to protect, the types of tests to add, where idempotency must be enforced, and why a recording spy does not prove the system avoids duplicate sends.
 
-### Bài 5 — Biến cấu hình ẩn
+### Exercise 5 — Hidden Configuration Variable
 
-Một phương thức `calculateFee` đọc `System.getenv("REGION")` và đôi khi đổi phí tùy môi trường. Hãy thiết kế đối tượng cấu hình có kiểm tra hợp lệ, seam trong service, và các test vùng hợp lệ/vùng không được hỗ trợ. Có cần làm cho mọi cấu hình trở thành interface không?
+A `calculateFee` method reads `System.getenv("REGION")` and occasionally changes fees per environment. Design a validated configuration object, a seam in the service, and tests for valid and unsupported regions. Does every configuration need to be an interface?
 
-### Bài 6 — Tương thích khi cải tiến legacy
+### Exercise 6 — Compatibility When Improving Legacy Code
 
-Một public constructor `new ReminderService()` tự khởi tạo database và email client. Nhiều caller cũ đang dùng nó. Hãy đề xuất cách bổ sung constructor nhận dependency phục vụ test, giữ tương thích trong giai đoạn chuyển đổi và tránh để nhánh “test mode” trong production.
+A public constructor `new ReminderService()` instantiates a database and email client inline. Many legacy callers use it. Propose adding a constructor accepting dependencies for tests, maintaining compatibility during migration, and avoiding a "test mode" branch in production.
 
-### Bài 7 — Kiểm thử không nên bị ràng buộc implementation
+### Exercise 7 — Tests Should Not Be Tied to Implementation
 
-Một test xác nhận service gọi ba helper nội bộ theo thứ tự A → B → C. Sau refactor, service gộp A và B nhưng kết quả và side effect không đổi. Hãy đề xuất test mới dựa trên kết quả quan sát được và chỉ giữ kiểm tra thứ tự khi nghiệp vụ thực sự yêu cầu.
+A test asserts a service calls three internal helpers in order A → B → C. After refactoring, the service merges A and B while outcomes and side effects stay unchanged. Propose new tests based on observable outcomes and keep order checks only when business rules genuinely demand them.
 
-Với mỗi bài tập, câu trả lời nên gồm **dependency cần kiểm soát**, **seam và test double phù hợp**, **hợp đồng quan trọng**, và **kiểm thử tích hợp bổ sung nếu có ranh giới hạ tầng**.
+For each exercise, your answer should include **dependencies to control**, **suitable seam and test double**, **critical contracts**, and **supplementary integration tests if an infrastructure boundary exists**.
 
-## 13. Ghi nhớ
+## 13. Takeaways
 
-- **Thiết kế cho khả năng kiểm thử** là làm cho đầu vào, phụ thuộc, kết quả và tác dụng phụ đủ rõ để kiểm soát và quan sát; không phải tạo mock cho mọi class.
-- **Seam** là nơi có thể thay dependency. Nó có thể đơn giản là tham số `Instant`, đối tượng chuẩn `Clock` hoặc một interface miền nghiệp vụ khi có ranh giới thật.
-- **Test double** giúp unit test nhanh và lặp lại được, nhưng không chứng minh adapter thật tuân thủ giao dịch, giao thức, idempotency hay khả năng phục hồi.
-- **Giữ hợp đồng khi tạo abstraction:** không biến lỗi database thành “không tìm thấy”, không coi timeout là thất bại chắc chắn, không khẳng định email đã đến khi queue chỉ tiếp nhận.
-- **Đừng để test cản trở refactor.** Ưu tiên kiểm chứng kết quả và tác dụng phụ có ý nghĩa thay vì khóa chặt thứ tự gọi các helper nội bộ.
-- **KISS và YAGNI vẫn áp dụng:** seam nhỏ nhất đủ kiểm thử thường tốt hơn một hệ thống interface, factory và context chưa có nhu cầu thực.
-- **Kiểm thử nhiều tầng có vai trò khác nhau:** unit test bảo vệ chính sách, contract/integration test bảo vệ hạ tầng, failure/concurrency test bảo vệ bất biến khi gặp sự cố.
+- **Designing for testability** means making inputs, dependencies, outcomes, and side effects clear enough to control and observe—not creating mocks for every class.
+- A **seam** is a place where a dependency can be substituted. It can be as simple as an `Instant` parameter, standard `Clock`, or a domain interface when a genuine boundary exists.
+- **Test doubles** make unit tests fast and repeatable, yet do not prove real adapters honor transactions, protocols, idempotency, or resilience.
+- **Preserve contracts when introducing abstractions:** do not turn database errors into "not found," do not treat timeouts as guaranteed failures, and do not claim email delivery when a queue only enqueued it.
+- **Do not let tests obstruct refactoring.** Prefer verifying outcomes and meaningful side effects rather than locking down internal helper call sequences.
+- **KISS and YAGNI still apply:** the smallest seam sufficient for testing beats a complex web of interfaces, factories, and contexts with no real need.
+- **Different test layers serve distinct roles:** unit tests guard policies, contract/integration tests guard infrastructure, and failure/concurrency tests guard invariants under faults.
 
-Một thiết kế có chất lượng giúp người tiếp theo **hiểu dependency nào quyết định hành vi, thay chúng an toàn trong test, rồi tin vào bằng chứng kiểm chứng từ cả logic nghiệp vụ lẫn hạ tầng thực tế**. Đó là cách khả năng kiểm thử góp phần làm mã nguồn đáng tin cậy, dễ hiểu và dễ thay đổi.
+A quality design helps the next developer **understand which dependencies govern behavior, swap them safely in tests, and trust verification evidence from both business logic and real infrastructure**. That is how testability helps make source code reliable, understandable, and easy to change.

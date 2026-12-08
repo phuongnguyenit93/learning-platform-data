@@ -1,36 +1,36 @@
-# Project properties, system properties và biến môi trường trong Gradle
+# Project Properties, System Properties, and Environment Variables in Gradle
 
-## 1. Tại sao phải phân biệt ba loại giá trị?
+## 1. Why Must We Distinguish These Three Types of Values?
 
-Khi chạy Gradle, cùng một thông tin như `profile=staging`, đường dẫn JDK, tên môi trường CI hoặc cấu hình JVM có thể được đưa vào build qua những cơ chế khác nhau. Nếu nhầm cơ chế, Gradle có thể không nhìn thấy giá trị, đọc giá trị từ nguồn ưu tiên khác, hoặc không chuyển giá trị sang tiến trình chạy ứng dụng/test.
+When running Gradle, the same piece of information—such as `profile=staging`, a JDK path, a CI environment name, or JVM settings—can be passed into a build through different mechanisms. If you confuse the mechanisms, Gradle may fail to see the value, read a value from a different precedence source, or fail to forward the value to the application/test process.
 
-| Loại | Bản chất | Cách cấp ví dụ | Cách đọc trong Groovy DSL |
+| Type | Nature | Example Way to Provide | How to Read in Groovy DSL |
 | --- | --- | --- | --- |
-| **Project property** | Tham số cấu hình build-level của dự án | `-Pprofile=dev` hoặc `profile=dev` trong `gradle.properties` | `providers.gradleProperty('profile')` |
-| **JVM system property** | Thuộc tính JVM chạy Gradle | `-Ddemo.mode=trace` | `providers.systemProperty('demo.mode')` hoặc `System.getProperty('demo.mode')` |
-| **Environment variable** | Biến của môi trường hệ điều hành chạy Gradle | Linux: `APP_REGION=vn ./gradlew help`; Windows PowerShell: `$env:APP_REGION='vn'` | `providers.environmentVariable('APP_REGION')` hoặc `System.getenv('APP_REGION')` |
-| **Gradle runtime property** | Cấu hình bản thân công cụ Gradle, thường có tiền tố `org.gradle.` | `org.gradle.caching=true`, `org.gradle.jvmargs=-Xmx2g` trong `gradle.properties` | Gradle tự áp dụng; không nên dùng như cờ nghiệp vụ thông thường |
+| **Project property** | Build-level configuration parameter for the project | `-Pprofile=dev` or `profile=dev` in `gradle.properties` | `providers.gradleProperty('profile')` |
+| **JVM system property** | Property of the JVM running Gradle | `-Ddemo.mode=trace` | `providers.systemProperty('demo.mode')` or `System.getProperty('demo.mode')` |
+| **Environment variable** | Operating system environment variable for the process running Gradle | Linux: `APP_REGION=vn ./gradlew help`; Windows PowerShell: `$env:APP_REGION='vn'` | `providers.environmentVariable('APP_REGION')` or `System.getenv('APP_REGION')` |
+| **Gradle runtime property** | Configuration for the Gradle tool itself, usually prefixed with `org.gradle.` | `org.gradle.caching=true`, `org.gradle.jvmargs=-Xmx2g` in `gradle.properties` | Applied automatically by Gradle; should not be used as an ordinary business flag |
 
-Điều quan trọng là **`-Pfoo=x` và `-Dfoo=x` không đồng nghĩa**. Biến môi trường tên `FOO` cũng không tự động thành project property `foo`. Chỉ những tên có tiền tố theo quy tắc Gradle (`org.gradle.project.` hoặc `ORG_GRADLE_PROJECT_`) mới được chuyển đổi tương ứng.
+Crucially, **`-Pfoo=x` and `-Dfoo=x` are not synonymous**. An environment variable named `FOO` also does not automatically become a project property `foo`. Only names prefixed according to Gradle's rules (`org.gradle.project.` or `ORG_GRADLE_PROJECT_`) are converted accordingly.
 
-**Mục tiêu:** Sau bài học, bạn phải xác định được namespace của một giá trị, nguồn gốc/ưu tiên khi có trùng tên, cách đọc phù hợp, thời điểm đọc và tiến trình nào thực sự nhận nó.
+**Goal:** After this lesson, you should be able to identify a value's namespace, its source/precedence when names collide, the appropriate way to read it, when it is read, and which process actually receives it.
 
-Ví dụ dùng **Gradle Groovy DSL** (`build.gradle`), **Gradle Wrapper** và Java 17+ khi có mã Java. Trên Windows PowerShell, thay `./gradlew` bằng `.\gradlew.bat`.
+Examples use **Gradle Groovy DSL** (`build.gradle`), **Gradle Wrapper**, and Java 17+ where Java code is shown. On Windows PowerShell, replace `./gradlew` with `.\gradlew.bat`.
 
-## 2. Project properties: cấu hình build bằng `-P` và tệp `gradle.properties`
+## 2. Project Properties: Configuring the Build with `-P` and `gradle.properties`
 
-### 2.1. Cấp từ dòng lệnh
+### 2.1. Providing from the Command Line
 
 ~~~bash
 ./gradlew build -Pprofile=staging
 ./gradlew build -Pprofile=production -PbuildNumber=42
 ~~~
 
-`-Pprofile=staging` cấp **project property** tên `profile`; giá trị ban đầu là chuỗi. `buildNumber=42` không tự trở thành integer. Truyền tham số kiểu `-Pname=value` thích hợp để đổi hành vi build giữa các lần chạy mà không sửa mã.
+`-Pprofile=staging` provides a **project property** named `profile`; the initial value is a string. `buildNumber=42` does not automatically become an integer. Passing parameters with `-Pname=value` is suitable for changing build behavior between runs without modifying code.
 
-### 2.2. Cấp từ tệp
+### 2.2. Providing from Files
 
-**`gradle.properties` tại root:**
+**`gradle.properties` at the root:**
 
 ~~~properties
 profile=development
@@ -38,11 +38,11 @@ buildNumber=0
 org.gradle.caching=true
 ~~~
 
-Hai dòng đầu là project properties thông thường; dòng cuối là Gradle runtime property, điều khiển build cache. Đây là cú pháp **Java properties**, không phải Groovy: không có `def`, dấu ngoặc nhọn hay method call.
+The first two lines are ordinary project properties; the last line is a Gradle runtime property that controls the build cache. This uses **Java properties** syntax, not Groovy: there is no `def`, no curly braces, and no method calls.
 
-Bạn cũng có thể có `gradle.properties` tại **Gradle User Home** (thường là `~/.gradle/gradle.properties`) hoặc thư mục cài Gradle. Cấu hình chia sẻ không bí mật có thể nằm trong file root được commit. Giá trị cá nhân và credentials không nên commit.
+You can also have `gradle.properties` in **Gradle User Home** (typically `~/.gradle/gradle.properties`) or the Gradle installation directory. Non-secret shared configuration can live in the committed root file. Personal values and credentials should not be committed.
 
-### 2.3. Đọc bằng Provider API
+### 2.3. Reading with the Provider API
 
 ~~~groovy
 def profile = providers.gradleProperty('profile').orElse('development')
@@ -52,56 +52,56 @@ def buildNumber = providers.gradleProperty('buildNumber')
     .orElse(0)
 ~~~
 
-- `providers.gradleProperty('profile')` tạo `Provider<String>` đọc build-level project property khi cần; không trả `null` thay cho provider.
-- `orElse('development')` cấp mặc định khi nguồn không có.
-- `map` chuyển kiểu, giữ cơ chế lazy; nếu `buildNumber=abc`, `Integer.parseInt` báo lỗi rõ thay vì coi `abc` là số.
-- Gắn Provider trực tiếp với task input hoặc extension có hỗ trợ, tránh gọi `.get()` ở configuration time khi chưa cần.
+- `providers.gradleProperty('profile')` creates a `Provider<String>` that reads the build-level project property when needed; it does not return `null` instead of a provider.
+- `orElse('development')` supplies a default when the source is absent.
+- `map` converts the type lazily; if `buildNumber=abc`, `Integer.parseInt` reports a clear error instead of treating `abc` as a number.
+- Wire the Provider directly to a task input or supported extension, avoiding calling `.get()` at configuration time when not yet necessary.
 
-Cách đọc theo model `Project`:
+Reading via the `Project` model:
 
 ~~~groovy
-def value = project.findProperty('profile')   // null nếu không có
+def value = project.findProperty('profile')   // null if absent
 boolean exists = project.hasProperty('profile')
-def required = project.property('profile')    // lỗi nếu không có
+def required = project.property('profile')    // throws an error if absent
 ~~~
 
-`project.findProperty`, `property` và `hasProperty` có cơ chế lookup động của Project, có thể thấy các giá trị như **extra properties** ngoài nguồn build-level. Chúng **không hoàn toàn tương đương** với `providers.gradleProperty`. Với tham số đến từ CLI, root/user-home `gradle.properties` hay prefixed env, Provider API thường rõ ý định hơn.
+`project.findProperty`, `property`, and `hasProperty` use `Project`'s dynamic lookup mechanism, which can see values such as **extra properties** in addition to build-level sources. They are **not completely equivalent** to `providers.gradleProperty`. For parameters coming from the CLI, root/user-home `gradle.properties`, or prefixed environment variables, the Provider API usually expresses intent more clearly.
 
-### 2.4. Extra properties là một khái niệm khác
+### 2.4. Extra Properties Are a Different Concept
 
 ~~~groovy
 ext {
-    documentationLabel = 'Ví dụ nội bộ'
+    documentationLabel = 'Internal example'
 }
 ~~~
 
-`ext.documentationLabel` là extra property được thêm vào Project qua build script; đây không phải biến môi trường hoặc JVM system property. Không dùng `ext` để giấu secrets hay truyền dữ liệu xuyên nhiều project một cách ngầm định.
+`ext.documentationLabel` is an extra property added to `Project` through the build script; it is neither an environment variable nor a JVM system property. Do not use `ext` to hide secrets or implicitly pass data across multiple projects.
 
-## 3. Bốn nguồn của cùng một project property và thứ tự ưu tiên
+## 3. Four Sources for the Same Project Property and Precedence Order
 
-Gradle cho phép cấp cùng một project property `profile` bằng các cách sau:
+Gradle allows providing the same project property `profile` in the following ways:
 
-| Nguồn | Ví dụ | Kết quả |
+| Source | Example | Result |
 | --- | --- | --- |
-| CLI `-P` | `./gradlew help -Pprofile=release` | Cấp trực tiếp `profile=release` |
-| JVM property có tiền tố Gradle | `./gradlew help -Dorg.gradle.project.profile=integration` | Gradle chuyển thành project property `profile=integration` |
-| Environment variable có tiền tố Gradle | `ORG_GRADLE_PROJECT_profile=staging` | Gradle chuyển thành project property `profile=staging` |
-| Tệp properties | `profile=development` trong `gradle.properties` | Cấp giá trị mặc định từ file |
+| CLI `-P` | `./gradlew help -Pprofile=release` | Directly provides `profile=release` |
+| JVM property with Gradle prefix | `./gradlew help -Dorg.gradle.project.profile=integration` | Gradle converts it into project property `profile=integration` |
+| Environment variable with Gradle prefix | `ORG_GRADLE_PROJECT_profile=staging` | Gradle converts it into project property `profile=staging` |
+| Properties file | `profile=development` in `gradle.properties` | Provides default value from file |
 
-Theo `ProviderFactory.gradleProperty()`, thứ tự **ưu tiên cao đến thấp** của giá trị build-level là:
+According to `ProviderFactory.gradleProperty()`, the **highest-to-lowest precedence** order for build-level values is:
 
-1. `-Pprofile=...` trên command line.
-2. `-Dorg.gradle.project.profile=...` hoặc nguồn JVM system property tương đương.
-3. Biến môi trường `ORG_GRADLE_PROJECT_profile=...`.
-4. `gradle.properties` trong `GRADLE_USER_HOME`.
-5. `gradle.properties` tại root của build.
-6. `gradle.properties` trong thư mục cài Gradle.
+1. `-Pprofile=...` on the command line.
+2. `-Dorg.gradle.project.profile=...` or an equivalent JVM system property source.
+3. Environment variable `ORG_GRADLE_PROJECT_profile=...`.
+4. `gradle.properties` in `GRADLE_USER_HOME`.
+5. `gradle.properties` at the build root.
+6. `gradle.properties` in the Gradle installation directory.
 
-**Tình huống:** root file đặt `profile=dev`; env đặt `ORG_GRADLE_PROJECT_profile=staging`; lệnh có cả `-Dorg.gradle.project.profile=integration` và `-Pprofile=production`. `providers.gradleProperty('profile').get()` cho giá trị **`production`**. Bỏ `-P` thì được **`integration`**; bỏ tiếp `-Dorg.gradle.project.profile` thì được **`staging`**.
+**Scenario:** the root file sets `profile=dev`; the environment sets `ORG_GRADLE_PROJECT_profile=staging`; the command includes both `-Dorg.gradle.project.profile=integration` and `-Pprofile=production`. `providers.gradleProperty('profile').get()` yields **`production`**. If you omit `-P`, you get **`integration`**; if you also omit `-Dorg.gradle.project.profile`, you get **`staging`**.
 
-Quy tắc trên mô tả nguồn mà **`providers.gradleProperty`** đọc. Nó không đồng nghĩa mọi lookup động trên `Project` có cùng phạm vi: extra properties gán bằng mã hoặc file trong subproject có các quy tắc riêng. Đặc biệt, **`providers.gradleProperty` không đọc `gradle.properties` ở thư mục của subproject** như một nguồn build-level. Ưu tiên đặt tham số chung ở root hoặc dùng extension được cấu hình rõ cho từng project.
+The rules above describe the sources that **`providers.gradleProperty`** reads. That does not mean every dynamic lookup on `Project` has the same scope: extra properties assigned in code or files in subprojects have separate rules. In particular, **`providers.gradleProperty` does not read `gradle.properties` in a subproject directory** as a build-level source. Prefer placing shared parameters at the root or using an extension explicitly configured per project.
 
-### 3.1. Ba lệnh `-D` dễ bị nhầm
+### 3.1. Three Easily Confused `-D` Commands
 
 ~~~bash
 ./gradlew help -Dprofile=dev
@@ -109,46 +109,46 @@ Quy tắc trên mô tả nguồn mà **`providers.gradleProperty`** đọc. Nó 
 ./gradlew help -Dorg.gradle.caching=true
 ~~~
 
-- `-Dprofile=dev` tạo **JVM system property** `profile`, không tự chuyển thành project property `profile`.
-- `-Dorg.gradle.project.profile=dev` tạo system property có tiền tố đặc biệt và Gradle nhận thành **project property** `profile`.
-- `-Dorg.gradle.caching=true` cấu hình một **Gradle property** mà công cụ hiểu, không tạo tham số nghiệp vụ `caching`.
+- `-Dprofile=dev` creates a **JVM system property** `profile`; it does not automatically become a project property `profile`.
+- `-Dorg.gradle.project.profile=dev` creates a system property with a special prefix, and Gradle recognizes it as the **project property** `profile`.
+- `-Dorg.gradle.caching=true` configures a **Gradle property** understood by the tool; it does not create a business parameter `caching`.
 
-Trong file, `profile=dev` tạo project property; `systemProp.profile=dev` tạo system property `profile`. Đây là hai khóa khác nhau, dù cuối cùng tên lookup đều có thể là `profile`.
+In a file, `profile=dev` creates a project property; `systemProp.profile=dev` creates a system property `profile`. These are two different keys, even though the resulting lookup name in both cases can be `profile`.
 
-## 4. JVM system properties: Gradle JVM có phải JVM của ứng dụng không?
+## 4. JVM System Properties: Is the Gradle JVM the Application JVM?
 
-Java system property thuộc **một tiến trình JVM cụ thể**. Trong build script:
+A Java system property belongs to **a specific JVM process**. In a build script:
 
 ~~~groovy
 def mode = providers.systemProperty('demo.mode').orElse('normal')
 
-// Đọc trực tiếp ngay thời điểm gọi:
+// Read immediately at the moment of invocation:
 def now = System.getProperty('demo.mode', 'normal')
 ~~~
 
-Cấp giá trị:
+Providing a value:
 
 ~~~bash
 ./gradlew help -Ddemo.mode=trace
 ~~~
 
-Hoặc đặt trong **root `gradle.properties`**:
+Or set it in **root `gradle.properties`**:
 
 ~~~properties
 systemProp.demo.mode=trace
 ~~~
 
-Tiền tố `systemProp.` trong tệp nói với Gradle hãy tạo JVM system property `demo.mode`. `demo.mode=trace` không có tiền tố lại là project property `demo.mode`. Trong **multi-project build**, cấu hình `systemProp.*` tại `app/gradle.properties` (subproject) **không phải cách hợp lệ để cài system property cho Gradle JVM**; đặt tại root hoặc cấp qua CLI theo cơ chế hỗ trợ.
+The `systemProp.` prefix in the file tells Gradle to create the JVM system property `demo.mode`. `demo.mode=trace` without the prefix is instead the project property `demo.mode`. In a **multi-project build**, configuring `systemProp.*` in `app/gradle.properties` (a subproject) is **not a valid way to set a system property for the Gradle JVM**; place it at the root or pass it via the CLI using a supported mechanism.
 
-### 4.1. JVM Gradle, JVM test và JVM ứng dụng khác nhau
+### 4.1. Gradle JVM, Test JVM, and Application JVM Are Different
 
 ~~~bash
 ./gradlew test -Dapp.mode=ci
 ~~~
 
-Lệnh trên cấu hình JVM đang chạy Gradle; **không bảo đảm** test JVM forked nhận `System.getProperty("app.mode") == "ci"`. Tương tự, `./gradlew run -Dapp.mode=ci` không tự động áp property cho ứng dụng do task `JavaExec` tạo.
+The command above configures the JVM running Gradle; it **does not guarantee** that the forked test JVM receives `System.getProperty("app.mode") == "ci"`. Similarly, `./gradlew run -Dapp.mode=ci` does not automatically apply the property to the application launched by the `JavaExec` task.
 
-Nếu có Java plugin, bạn có thể chuyển tường minh sang JVM chạy JUnit test:
+If the Java plugin is applied, you can explicitly forward it to the JVM running JUnit tests:
 
 ~~~groovy
 tasks.named('test', Test) {
@@ -158,25 +158,25 @@ tasks.named('test', Test) {
 }
 ~~~
 
-Đây là **đoạn cấu hình thêm** vào một `build.gradle` đã áp dụng Java plugin, không phải build script độc lập. `Test.systemProperty` cấu hình system property ở JVM chạy test. `get()` ở đây lấy giá trị trong pha configuration cho ví dụ ngắn; trong build lớn, xem API hỗ trợ Provider hoặc thiết kế typed task input để giữ cấu hình lazy và tránh resolve secret quá sớm.
+This is an **additional configuration snippet** for a `build.gradle` that already applies the Java plugin, not a standalone build script. `Test.systemProperty` configures a system property in the JVM running the tests. Calling `get()` here retrieves the value during the configuration phase for brevity; in larger builds, check Provider-aware APIs or design typed task inputs to keep configuration lazy and avoid resolving secrets too early.
 
-### 4.2. Cấu hình JVM của Gradle không phải Java toolchain
+### 4.2. Gradle's JVM Configuration Is Not a Java Toolchain
 
 ~~~properties
 org.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8
 org.gradle.parallel=true
 ~~~
 
-- `org.gradle.jvmargs` cấu hình JVM chạy Gradle daemon (ví dụ heap), **không tự đặt heap của ứng dụng hoặc mọi forked test JVM**.
-- `org.gradle.parallel` là cấu hình Gradle, không phải project property nghiệp vụ.
-- `JAVA_HOME` thường ảnh hưởng JVM được dùng để khởi chạy Gradle; **Java toolchains** có thể chọn JDK khác cho việc biên dịch/chạy task Java.
-- `org.gradle.java.home` có thể cấu hình vị trí JDK chạy Gradle; điều này vẫn không thay cho cấu hình `java.toolchain` của project.
+- `org.gradle.jvmargs` configures the JVM running the Gradle daemon (e.g., heap size); it **does not automatically set the heap of the application or all forked test JVMs**.
+- `org.gradle.parallel` is a Gradle setting, not a business project property.
+- `JAVA_HOME` typically affects the JVM used to launch Gradle; **Java toolchains** can select a different JDK for compiling/running Java tasks.
+- `org.gradle.java.home` can configure the JDK location for running Gradle; this still does not replace the project's `java.toolchain` configuration.
 
-Khi gặp lỗi phiên bản Java, kiểm tra `./gradlew --version` và toolchain được cấu hình riêng, thay vì kết luận mọi JVM phải bằng `JAVA_HOME`.
+When encountering Java version errors, check `./gradlew --version` and the separately configured toolchain, rather than concluding that every JVM must match `JAVA_HOME`.
 
-## 5. Environment variables: đầu vào của hệ điều hành và CI
+## 5. Environment Variables: Operating System and CI Inputs
 
-Biến môi trường được cấp bởi shell, hệ điều hành hoặc CI runner cho tiến trình Gradle.
+Environment variables are supplied by the shell, operating system, or CI runner to the Gradle process.
 
 **Linux/macOS:**
 
@@ -192,30 +192,30 @@ $env:APP_REGION = 'vn'
 .\gradlew.bat help
 ~~~
 
-Trong Groovy DSL:
+In Groovy DSL:
 
 ~~~groovy
 def region = providers.environmentVariable('APP_REGION').orElse('local')
-def immediate = System.getenv('APP_REGION')  // null nếu không có
+def immediate = System.getenv('APP_REGION')  // null if absent
 ~~~
 
-Những biến sau có **cơ chế khác nhau**:
+The following variables have **different mechanisms**:
 
-| Biến | Cơ chế |
+| Variable | Mechanism |
 | --- | --- |
-| `APP_REGION=vn` | Đọc bằng `providers.environmentVariable('APP_REGION')`; không tự tạo project property |
-| `ORG_GRADLE_PROJECT_profile=staging` | Gradle chuyển thành project property `profile`, đọc qua `providers.gradleProperty('profile')` |
-| `JAVA_HOME=/path/to/jdk` | Ảnh hưởng việc chọn JVM theo launcher/cấu hình; không tự trở thành project property |
-| `GRADLE_USER_HOME=/path/to/cache` | Đổi thư mục user home của Gradle; không tự tạo project property |
-| `CI=true` | Biến môi trường CI, chỉ ảnh hưởng build nếu script/plugin chủ động dùng |
+| `APP_REGION=vn` | Read with `providers.environmentVariable('APP_REGION')`; does not automatically create a project property |
+| `ORG_GRADLE_PROJECT_profile=staging` | Gradle converts it into project property `profile`, read via `providers.gradleProperty('profile')` |
+| `JAVA_HOME=/path/to/jdk` | Affects JVM selection depending on launcher/configuration; does not automatically become a project property |
+| `GRADLE_USER_HOME=/path/to/cache` | Changes Gradle's user home directory; does not automatically create a project property |
+| `CI=true` | CI environment variable; affects the build only if a script/plugin actively uses it |
 
-Tên env **phân biệt hoa/thường trên Linux**. Nếu muốn đặt project property `profile` thì dùng chính xác `ORG_GRADLE_PROJECT_profile`; `ORG_GRADLE_PROJECT_PROFILE` không được giả định sẽ tự đổi thành `profile`.
+Environment variable names are **case-sensitive on Linux**. If you want to set project property `profile`, use `ORG_GRADLE_PROJECT_profile` exactly; `ORG_GRADLE_PROJECT_PROFILE` cannot be assumed to automatically become `profile`.
 
-Một process con do Gradle mở có thể kế thừa environment mặc định từ process mẹ, nhưng plugin/task có thể thay đổi. Để tránh suy đoán, với các giá trị quan trọng hãy kiểm tra task `JavaExec`, `Test` hoặc tool tương ứng có nhận env nào.
+A child process spawned by Gradle may inherit the parent process's environment by default, but plugins/tasks can modify it. To avoid guesswork, for important values verify which environment variables the corresponding `JavaExec`, `Test`, or tool task actually receives.
 
-## 6. Phòng thực hành 1: Gradle task kiểm chứng cả ba nguồn
+## 6. Lab 1: A Gradle Task Verifying All Three Sources
 
-Tạo thư mục `gradle-property-lab`:
+Create a directory `gradle-property-lab`:
 
 ~~~text
 gradle-property-lab/
@@ -229,7 +229,7 @@ gradle-property-lab/
     └── gradle-wrapper.properties
 ~~~
 
-Nếu chưa có Wrapper, cài Gradle tạm thời rồi chạy `gradle wrapper` một lần tại root; lưu bộ Wrapper trong VCS. Ví dụ không cần plugin bên ngoài hoặc download dependency.
+If you do not have the Wrapper yet, temporarily install Gradle and run `gradle wrapper` once at the root; commit the Wrapper files to VCS. This example requires no external plugins or dependency downloads.
 
 **`settings.gradle`:**
 
@@ -245,7 +245,7 @@ systemProp.demo.mode=from-file-system
 org.gradle.caching=true
 ~~~
 
-**`build.gradle` (toàn bộ):**
+**`build.gradle` (complete):**
 
 ~~~groovy
 plugins {
@@ -258,7 +258,7 @@ def channel = providers.environmentVariable('APP_CHANNEL').orElse('unset')
 
 tasks.register('showInputs') {
     group = 'verification'
-    description = 'In các giá trị demo không nhạy cảm'
+    description = 'Print non-sensitive demo values'
 
     inputs.property('profile', profile)
     inputs.property('mode', mode)
@@ -272,17 +272,17 @@ tasks.register('showInputs') {
 }
 ~~~
 
-Giải thích: `providers.gradleProperty`, `providers.systemProperty` và `providers.environmentVariable` đọc ba namespace độc lập. `orElse` trả giá trị mặc định. `inputs.property` khai báo task input để Gradle biết task phụ thuộc các giá trị. Task demo không khai báo output nên action thường chạy mỗi lần được yêu cầu; trong task tạo artifact thực tế phải khai báo output thích hợp để có up-to-date checks.
+Explanation: `providers.gradleProperty`, `providers.systemProperty`, and `providers.environmentVariable` read three independent namespaces. `orElse` returns a default value. `inputs.property` declares task inputs so Gradle knows the task depends on these values. The demo task declares no outputs, so its action typically runs whenever requested; in a real artifact-producing task, you must declare appropriate outputs to enable up-to-date checks.
 
-### 6.1. Đọc mặc định
+### 6.1. Reading Defaults
 
-Khi không có override từ CLI/user home/environment:
+When there are no overrides from the CLI, user home, or environment:
 
 ~~~bash
 ./gradlew showInputs --quiet
 ~~~
 
-**Stdout của task:**
+**Task stdout:**
 
 ~~~text
 profile=from-file
@@ -290,9 +290,9 @@ mode=from-file-system
 channel=unset
 ~~~
 
-Nếu máy đã có `ORG_GRADLE_PROJECT_profile`, `APP_CHANNEL` hoặc cấu hình trong Gradle User Home thì output có thể khác. Điều đó là bằng chứng có nguồn ưu tiên khác, không phải script “chạy ngẫu nhiên”.
+If the machine already has `ORG_GRADLE_PROJECT_profile`, `APP_CHANNEL`, or settings in Gradle User Home, the output may differ. That is evidence of a higher-precedence source, not the script "running randomly".
 
-### 6.2. Override đúng từng namespace
+### 6.2. Overriding Each Namespace Correctly
 
 **Linux/macOS:**
 
@@ -300,7 +300,7 @@ Nếu máy đã có `ORG_GRADLE_PROJECT_profile`, `APP_CHANNEL` hoặc cấu hì
 APP_CHANNEL=beta ./gradlew showInputs -Pprofile=release -Ddemo.mode=trace --quiet
 ~~~
 
-**Stdout ba dòng từ task:**
+**Three lines of stdout from the task:**
 
 ~~~text
 profile=release
@@ -316,26 +316,26 @@ $env:APP_CHANNEL = 'beta'
 Remove-Item Env:APP_CHANNEL
 ~~~
 
-Lưu ý `Remove-Item` xóa biến khỏi phiên PowerShell đang dùng; nếu trước đó đã có giá trị cần giữ, hãy lưu để khôi phục sau bài thực hành.
+Note that `Remove-Item` deletes the variable from the active PowerShell session; if there was a previous value you need to keep, save it to restore after the lab.
 
-### 6.3. Thử thứ tự ưu tiên
+### 6.3. Testing Precedence Order
 
 ~~~bash
 ORG_GRADLE_PROJECT_profile=env \
   ./gradlew showInputs -Dorg.gradle.project.profile=sys -Pprofile=cli --quiet
 ~~~
 
-Với `APP_CHANNEL` không đặt, dòng profile sẽ là:
+With `APP_CHANNEL` unset, the profile line will be:
 
 ~~~text
 profile=cli
 ~~~
 
-Bỏ `-Pprofile=cli`, dòng profile thành `profile=sys`. Bỏ tiếp `-Dorg.gradle.project.profile=sys`, nó thành `profile=env`. Tệp root `profile=from-file` chỉ được chọn khi các nguồn ưu tiên hơn không hiện diện.
+Remove `-Pprofile=cli`, and the profile line becomes `profile=sys`. Remove `-Dorg.gradle.project.profile=sys` as well, and it becomes `profile=env`. The root file's `profile=from-file` is selected only when no higher-precedence source is present.
 
-## 7. Phòng thực hành 2: Java 17 chứng minh system property của ứng dụng
+## 7. Lab 2: Java 17 Proving Application System Properties
 
-Tạo file **`EnvironmentApp.java`** (chạy độc lập, chưa cần Gradle):
+Create **`EnvironmentApp.java`** (standalone, without Gradle yet):
 
 ~~~java
 public final class EnvironmentApp {
@@ -352,23 +352,23 @@ public final class EnvironmentApp {
 }
 ~~~
 
-Biên dịch/chạy trên Linux/macOS:
+Compile and run on Linux/macOS:
 
 ~~~bash
 javac EnvironmentApp.java
 DEMO_REGION=vn java -Dapp.mode=release EnvironmentApp
 ~~~
 
-**Stdout chính xác của Java application:**
+**Exact stdout of the Java application:**
 
 ~~~text
 mode=release
 region=vn
 ~~~
 
-`-Dapp.mode=release` ở đây được truyền trực tiếp vào JVM của `EnvironmentApp`, còn `DEMO_REGION` là biến môi trường. Không có Gradle project property nào vì ta không chạy Gradle.
+Here `-Dapp.mode=release` is passed directly to the `EnvironmentApp` JVM, while `DEMO_REGION` is an environment variable. There is no Gradle project property because we are not running Gradle.
 
-Để chạy qua **Gradle Application plugin**, đặt Java file tại `src/main/java/EnvironmentApp.java`, tạo `settings.gradle` với `rootProject.name = 'java-environment-lab'`, rồi tạo **`build.gradle`**:
+To run via the **Gradle Application plugin**, place the Java file at `src/main/java/EnvironmentApp.java`, create `settings.gradle` with `rootProject.name = 'java-environment-lab'`, and then create **`build.gradle`**:
 
 ~~~groovy
 plugins {
@@ -391,32 +391,32 @@ tasks.named('run', JavaExec) {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew run --quiet
 ~~~
 
-**Stdout ứng dụng:**
+**Application stdout:**
 
 ~~~text
 mode=from-gradle
 region=vn
 ~~~
 
-Task `run` đã được cấu hình **truyền tường minh** property/env sang JVM ứng dụng. Vì cấu hình trên ghi cố định `from-gradle`, việc chạy `./gradlew run -Dapp.mode=other` không mặc nhiên khiến `System.getProperty("app.mode")` trong app thành `other`. Đừng nhầm Gradle process với forked application process.
+The `run` task is configured to **explicitly pass** the property/env to the application JVM. Because the configuration above hardcodes `from-gradle`, running `./gradlew run -Dapp.mode=other` does not automatically make `System.getProperty("app.mode")` inside the app become `other`. Do not confuse the Gradle process with the forked application process.
 
-## 8. Eager lookup, Provider API và configuration cache
+## 8. Eager Lookup, the Provider API, and Configuration Cache
 
-### 8.1. Đọc ngay lúc cấu hình
+### 8.1. Reading Immediately at Configuration Time
 
 ~~~groovy
 def region = System.getenv('APP_REGION') ?: 'local'
 ~~~
 
-Đoạn này đọc environment ngay ở pha configuration. Gradle có thể theo dõi các nguồn môi trường/JVM được đọc trong configuration cache và vô hiệu hóa cache khi giá trị thay đổi. Nhưng nếu có nhiều input thay đổi thường xuyên, cấu hình sẽ phải được dựng lại nhiều lần.
+This snippet reads the environment immediately during the configuration phase. Gradle can track environment/JVM sources read under the configuration cache and invalidate the cache when values change. However, if many frequently changing inputs are read this way, the configuration will have to be rebuilt repeatedly.
 
-### 8.2. Nối Provider vào task input
+### 8.2. Wiring a Provider to a Task Input
 
 ~~~groovy
 def regionProvider = providers.environmentVariable('APP_REGION')
@@ -431,22 +431,22 @@ tasks.register('showRegion') {
 }
 ~~~
 
-Đoạn này có thể thêm vào script đang áp dụng Base plugin. Việc dùng Provider cho task input thể hiện rõ phụ thuộc dữ liệu, giữ lookup theo cách lazy. Cần bổ sung task outputs khi task thật tạo file/artifact; không có output thì không thể mong đợi caching sản phẩm.
+This snippet can be added to a script that already applies the Base plugin. Using a Provider for a task input makes the data dependency explicit and keeps lookup lazy. Task outputs must be added when a real task produces files/artifacts; without outputs, caching of produced results cannot be expected.
 
-| API | Ý nghĩa |
+| API | Meaning |
 | --- | --- |
-| `providers.gradleProperty('key')` | Provider cho project property build-level |
-| `providers.systemProperty('key')` | Provider cho JVM system property |
-| `providers.environmentVariable('KEY')` | Provider cho OS env |
-| `provider.isPresent()` | Kiểm tra có giá trị (có thể kích hoạt lookup) |
-| `provider.get()` | Lấy giá trị hoặc báo thiếu nếu absent |
-| `provider.orElse('fallback')` | Mặc định khi absent, vẫn trả Provider |
-| `provider.map { ... }` | Chuyển đổi giá trị lazy |
-| `provider.flatMap { ... }` | Tạo Provider phụ thuộc từ Provider khác |
+| `providers.gradleProperty('key')` | Provider for a build-level project property |
+| `providers.systemProperty('key')` | Provider for a JVM system property |
+| `providers.environmentVariable('KEY')` | Provider for an OS environment variable |
+| `provider.isPresent()` | Checks whether a value exists (may trigger lookup) |
+| `provider.get()` | Retrieves the value or fails if absent |
+| `provider.orElse('fallback')` | Default when absent, still returning a Provider |
+| `provider.map { ... }` | Transforms the value lazily |
+| `provider.flatMap { ... }` | Creates a dependent Provider from another Provider |
 
-### 8.3. Boolean: sự tồn tại khác với giá trị đúng/sai
+### 8.3. Booleans: Presence Differs from True/False Value
 
-Đừng kiểm tra `providers.gradleProperty('strict').isPresent()` để suy ra bật chế độ strict: người dùng có thể truyền `-Pstrict=false` mà property vẫn **tồn tại**.
+Do not check `providers.gradleProperty('strict').isPresent()` to infer that strict mode is enabled: a user can pass `-Pstrict=false` and the property is still **present**.
 
 ~~~groovy
 def strict = providers.gradleProperty('strict')
@@ -454,7 +454,7 @@ def strict = providers.gradleProperty('strict')
         if (!value.equalsIgnoreCase('true') &&
             !value.equalsIgnoreCase('false')) {
             throw new GradleException(
-                'strict chỉ nhận true hoặc false'
+                'strict only accepts true or false'
             )
         }
         return Boolean.parseBoolean(value)
@@ -462,16 +462,16 @@ def strict = providers.gradleProperty('strict')
     .orElse(false)
 ~~~
 
-`strict.get()` là Boolean, mặc định false khi absent, và báo lỗi khi nhập `-Pstrict=maybe`. Đây là đoạn minh họa đặt trong `build.gradle`, có thể dùng kết quả để cấu hình một task cụ thể.
+`strict.get()` is a Boolean, defaulting to false when absent, and throwing an error if `-Pstrict=maybe` is passed. This is an illustrative snippet placed in `build.gradle`, whose result can be used to configure a specific task.
 
-### 8.4. Hai lưu ý về configuration cache
+### 8.4. Two Notes on the Configuration Cache
 
-- Duyệt `System.getenv()` hoặc `System.getProperties()` **toàn bộ** trong configuration làm tăng số lượng configuration inputs và có thể gây mất cache không cần thiết. Nếu cần nhóm env có prefix, API như `providers.environmentVariablesPrefixedBy('JDK_')` (ở Gradle hỗ trợ) rõ ràng hơn.
-- Configuration cache có thể lưu task state. Nếu resolve secret sớm và giữ nó trong field của task, giá trị nhạy cảm có thể xuất hiện trong dữ liệu cache. Provider API chỉ hỗ trợ xử lý an toàn khi **cách wiring và thời điểm đọc** đúng; nó không tự bảo đảm secret không lộ trong logs hay artifacts.
+- Iterating over **all** of `System.getenv()` or `System.getProperties()` during configuration increases the number of configuration inputs and can cause unnecessary cache misses. If you need a group of prefixed env vars, an API like `providers.environmentVariablesPrefixedBy('JDK_')` (in supported Gradle versions) is cleaner.
+- The configuration cache may store task state. If a secret is resolved early and stored in a task field, the sensitive value can end up in cached data. The Provider API only supports safe handling when **wiring and read timing** are done properly; it does not by itself guarantee secrets will not leak into logs or artifacts.
 
-## 9. Multi-project: phạm vi và nguồn mặc định
+## 9. Multi-Project Builds: Scope and Default Sources
 
-Ví dụ cấu trúc:
+Example structure:
 
 ~~~text
 company-build/
@@ -488,33 +488,33 @@ rootProject.name = 'company-build'
 include 'app', 'core'
 ~~~
 
-**`gradle.properties` ở root:**
+**Root `gradle.properties`:**
 
 ~~~properties
 appProfile=staging
 coreMode=strict
 ~~~
 
-Trong `app/build.gradle` bạn có thể đọc `providers.gradleProperty('appProfile')`; trong `core/build.gradle` đọc `providers.gradleProperty('coreMode')`. Cả hai xuất phát từ build-level source, mỗi project chọn tên property có ý nghĩa.
+In `app/build.gradle` you can read `providers.gradleProperty('appProfile')`; in `core/build.gradle` you can read `providers.gradleProperty('coreMode')`. Both come from the build-level source, with each project choosing meaningful property names.
 
-Lưu ý:
-- `-PappProfile=production` có thể override thuộc tính build-level từ CLI, kể cả khi task được gọi là `:app:build`.
-- `providers.gradleProperty` không tự tìm trong `app/gradle.properties` và `core/gradle.properties` như nguồn build-level.
-- `systemProp.*` trong subproject file không phải cách cấu hình JVM system properties được Gradle hỗ trợ.
-- Đừng coi `-P` là công cụ truyền system property sang JVM ứng dụng, hoặc cho rằng `:app:build` tự nhận mọi env của máy developer.
-- Nếu mỗi project có quy tắc riêng phức tạp, dùng extension/configuration của convention plugin thay cho một tập tên property mơ hồ.
+Notes:
+- `-PappProfile=production` can override the build-level property from the CLI, even when the task invoked is `:app:build`.
+- `providers.gradleProperty` does not automatically search `app/gradle.properties` and `core/gradle.properties` as build-level sources.
+- `systemProp.*` in a subproject file is not a Gradle-supported way to configure JVM system properties.
+- Do not treat `-P` as a tool for passing system properties to the application JVM, or assume `:app:build` automatically picks up every developer machine env var.
+- If each project has complex independent rules, use convention plugin extensions/configurations instead of an ambiguous set of property names.
 
-## 10. Secrets và CI: tách nguồn cấp khỏi nơi tiêu thụ
+## 10. Secrets and CI: Separating Supply from Consumption
 
-### 10.1. Nguồn cấp hợp lý
+### 10.1. Reasonable Supply Sources
 
-- Máy cá nhân: dùng `GRADLE_USER_HOME/gradle.properties` với quyền filesystem thích hợp cho credentials; **không commit** vào repository.
-- CI: dùng secret store để cấp environment vars, ví dụ `ORG_GRADLE_PROJECT_repoToken` (project property có tiền tố chuẩn) hoặc `REPO_TOKEN` (env thông thường).
-- Với credential của repository, ưu tiên API `credentials` của Gradle cho repository tương ứng, giúp tránh tự lắp ghép và log giá trị.
-- Tránh đặt secret trực tiếp trong `-Ptoken=...` hoặc `-Dtoken=...` vì command line, shell history, logs hoặc process arguments có thể lộ.
-- Không in `project.properties`, toàn bộ `System.getenv()`, `System.getProperties()` hoặc nội dung token.
+- Personal machine: use `GRADLE_USER_HOME/gradle.properties` with appropriate filesystem permissions for credentials; **do not commit** it to the repository.
+- CI: use a secret store to supply environment variables, such as `ORG_GRADLE_PROJECT_repoToken` (a standard-prefixed project property) or `REPO_TOKEN` (a regular env var).
+- For repository credentials, prefer Gradle's `credentials` API for the corresponding repository to avoid assembling and logging values manually.
+- Avoid putting secrets directly in `-Ptoken=...` or `-Dtoken=...`, because the command line, shell history, logs, or process arguments can expose them.
+- Do not print `project.properties`, all of `System.getenv()`, `System.getProperties()`, or token contents.
 
-Ví dụ minh họa chỉ **kiểm tra sự có mặt** của secret, không tiết lộ giá trị:
+Illustrative example that only **checks for the presence** of a secret without revealing its value:
 
 ~~~groovy
 def token = providers.environmentVariable('REPO_TOKEN')
@@ -526,16 +526,16 @@ tasks.register('checkTokenPresence') {
 }
 ~~~
 
-Đoạn này không thực hiện publishing. Trong task thật, lấy secret qua Provider ở execution time và sử dụng API phù hợp; không giữ secret đã resolve trong task state ở configuration time. Khi debug, log **tên khóa và trạng thái có/không** là đủ trong phần lớn trường hợp.
+This snippet does not perform publishing. In a real task, obtain the secret via a Provider at execution time and use the appropriate API; do not hold resolved secrets in task state at configuration time. When debugging, logging **the key name and present/absent status** is sufficient in most cases.
 
-### 10.2. Gradle settings riêng với tham số ứng dụng
+### 10.2. Separating Gradle Settings from Application Parameters
 
 ~~~properties
 org.gradle.jvmargs=-Xmx2g
 org.gradle.caching=true
 ~~~
 
-Hai dòng trên là Gradle runtime properties. Không dùng tên `org.gradle.*` cho cờ ứng dụng tự định nghĩa. Nếu cần phiên bản Java để compile, cấu hình toolchain, ví dụ:
+These two lines are Gradle runtime properties. Do not use `org.gradle.*` names for custom application flags. If you need a specific Java version for compilation, configure a toolchain, for example:
 
 ~~~groovy
 plugins {
@@ -549,50 +549,50 @@ java {
 }
 ~~~
 
-`JAVA_HOME` và Java toolchain có trách nhiệm khác nhau. Toolchain Java 17 phải có sẵn hoặc đã cấu hình cơ chế cung cấp thích hợp; chỉ có `JAVA_HOME` không bảo đảm đúng compiler version nếu build yêu cầu toolchain khác.
+`JAVA_HOME` and a Java toolchain have different responsibilities. A Java 17 toolchain must be available or have an appropriate provisioning mechanism configured; merely having `JAVA_HOME` does not guarantee the right compiler version if the build requests a different toolchain.
 
-## 11. Lỗi thường gặp
+## 11. Common Pitfalls
 
-| Lỗi/hiện tượng | Nguyên nhân | Cách sửa |
+| Error / Symptom | Cause | Fix |
 | --- | --- | --- |
-| `providers.gradleProperty('profile')` rỗng dù có `-Dprofile=x` | `-Dprofile` là system property, không phải project property | Dùng `-Pprofile=x` hoặc `-Dorg.gradle.project.profile=x` |
-| `System.getProperty('profile')` rỗng dù `-Pprofile=x` | Project property không tự là JVM property | Đọc `providers.gradleProperty('profile')` |
-| `providers.environmentVariable('profile')` rỗng dù root `gradle.properties` có `profile=x` | Nhầm file property với OS environment | Đọc bằng `providers.gradleProperty('profile')` |
-| `ORG_GRADLE_PROJECT_PROFILE` không thành `profile` | Sai chữ hoa/thường trên Linux | Dùng `ORG_GRADLE_PROJECT_profile` |
-| Root `profile=dev` bị một giá trị khác thay thế | `-P`, `-Dorg.gradle.project.*`, prefixed env hoặc user-home file ưu tiên hơn | Tìm và đối chiếu nguồn cấp theo thứ tự |
-| `systemProp.demo.mode` trong `app/gradle.properties` không có tác dụng | Gradle không đọc `systemProp.*` ở subproject như root | Đặt ở root hoặc dùng `-D` |
-| `providers.gradleProperty` không thấy `ext.foo` | Provider tìm build-level source; `ext` thuộc Project model | Dùng model/extension API tương ứng |
-| `-Dapp.mode=ci` không thấy trong JavaExec/Test | JVM ứng dụng/test khác Gradle JVM | Cấu hình `systemProperty` ở task phù hợp |
-| `-Pstrict=false` vẫn bị coi là true | Kiểm tra tồn tại chứ không parse chuỗi | Dùng `map` để parse/validate boolean |
-| Thay env nhưng task không cập nhật | Đọc sớm, thiếu task input hoặc tác động cache | Dùng Provider + task input, kiểm tra up-to-date state |
-| Heap của app không tăng dù có `org.gradle.jvmargs=-Xmx2g` | Cấu hình heap cho Gradle daemon | Cấu hình heap của Test/JavaExec riêng |
-| Token xuất hiện trong logs/CI | Dump toàn bộ properties/env, in command line hoặc task logs | Xóa log, thu hồi/rotate token nếu đã lộ, dùng secret store |
+| `providers.gradleProperty('profile')` is empty despite `-Dprofile=x` | `-Dprofile` is a system property, not a project property | Use `-Pprofile=x` or `-Dorg.gradle.project.profile=x` |
+| `System.getProperty('profile')` is empty despite `-Pprofile=x` | A project property is not automatically a JVM property | Read `providers.gradleProperty('profile')` |
+| `providers.environmentVariable('profile')` is empty even though root `gradle.properties` has `profile=x` | Confusing a properties file entry with an OS environment variable | Read with `providers.gradleProperty('profile')` |
+| `ORG_GRADLE_PROJECT_PROFILE` does not become `profile` | Case mismatch on Linux | Use `ORG_GRADLE_PROJECT_profile` |
+| Root `profile=dev` is replaced by another value | `-P`, `-Dorg.gradle.project.*`, prefixed env, or user-home file has higher precedence | Find and compare supply sources in precedence order |
+| `systemProp.demo.mode` in `app/gradle.properties` has no effect | Gradle does not read `systemProp.*` in subprojects like the root | Place it at the root or use `-D` |
+| `providers.gradleProperty` does not see `ext.foo` | Provider searches build-level sources; `ext` belongs to the Project model | Use the corresponding model/extension API |
+| `-Dapp.mode=ci` is not visible in `JavaExec`/`Test` | The application/test JVM differs from the Gradle JVM | Configure `systemProperty` on the appropriate task |
+| `-Pstrict=false` is still treated as true | Checking existence instead of parsing the string | Use `map` to parse/validate boolean |
+| Changing env does not update the task | Early read, missing task input, or cache effect | Use Provider + task input; check up-to-date state |
+| App heap does not increase despite `org.gradle.jvmargs=-Xmx2g` | Configures the Gradle daemon heap | Configure `Test`/`JavaExec` heap separately |
+| Token appears in logs/CI | Dumping all properties/env, printing command line or task logs | Delete logs, revoke/rotate token if leaked, use a secret store |
 
-**Cách chẩn đoán:** Xác định khóa và namespace → xác định nguồn cấp (CLI/JVM/env/file) → kiểm tra precedence nếu là project property → xác định process đang đọc → kiểm tra configuration/execution và Provider wiring → quan sát qua ví dụ dùng giá trị không nhạy cảm. `clean` không chữa được lỗi chọn sai namespace.
+**How to diagnose:** identify key and namespace → identify supply source (CLI/JVM/env/file) → check precedence if it is a project property → identify which process is reading → check configuration/execution timing and Provider wiring → observe with an example using non-sensitive values. `clean` will not fix choosing the wrong namespace.
 
-## 12. Bài tập có đáp án
+## 12. Exercises with Answers
 
-**Bài 1:** Root đặt `profile=dev`, env đặt `ORG_GRADLE_PROJECT_profile=staging`, lệnh `-Pprofile=production`. Kết quả `providers.gradleProperty('profile')`? **`production`**, do `-P` ưu tiên cao nhất trong nhóm nguồn này.
+**Exercise 1:** Root sets `profile=dev`, env sets `ORG_GRADLE_PROJECT_profile=staging`, command passes `-Pprofile=production`. What is the result of `providers.gradleProperty('profile')`? **`production`**, because `-P` has the highest precedence among these sources.
 
-**Bài 2:** `./gradlew help -Dregion=vn`. `providers.environmentVariable('region')` có tự nhận `vn` không? **Không**. Dùng `providers.systemProperty('region')` để đọc JVM system property.
+**Exercise 2:** `./gradlew help -Dregion=vn`. Does `providers.environmentVariable('region')` automatically receive `vn`? **No**. Use `providers.systemProperty('region')` to read a JVM system property.
 
-**Bài 3:** Root file có đồng thời `systemProp.demo.mode=trace` và `demo.mode=debug`. Nếu không có override, `providers.systemProperty('demo.mode')` là **`trace`**, còn `providers.gradleProperty('demo.mode')` là **`debug`**.
+**Exercise 3:** The root file has both `systemProp.demo.mode=trace` and `demo.mode=debug`. Without overrides, `providers.systemProperty('demo.mode')` is **`trace`**, while `providers.gradleProperty('demo.mode')` is **`debug`**.
 
-**Bài 4:** Tại sao `./gradlew run -Dapp.mode=release` không đảm bảo ứng dụng nhận `release`? **Gradle JVM và JavaExec JVM khác nhau**; cần cấu hình task `run` để cấp system property cho JVM của ứng dụng.
+**Exercise 4:** Why does `./gradlew run -Dapp.mode=release` not guarantee the application receives `release`? **The Gradle JVM and the `JavaExec` JVM are different**; you must configure the `run` task to pass the system property to the application's JVM.
 
-**Bài 5:** `-Pstrict=false` rồi kiểm tra `hasProperty('strict')` để quyết định bật strict có đúng không? **Không**; property có tồn tại dù giá trị là false. Phải parse Boolean.
+**Exercise 5:** Passing `-Pstrict=false` and checking `hasProperty('strict')` to decide whether strict mode is enabled—is that right? **No**; the property is present even when its value is false. You must parse the Boolean.
 
-**Bài 6:** Muốn `:app` dùng profile khác `:core`, nên đặt thế nào? **Đặt tên rõ** (`appProfile`, `coreMode`) tại build-level source hoặc extension theo project, thay vì dựa vào file con hay tên `profile` chung có ý nghĩa mơ hồ.
+**Exercise 6:** If `:app` needs a different profile from `:core`, how should you configure it? **Use explicit names** (`appProfile`, `coreMode`) in build-level sources or per-project extensions, rather than relying on subproject files or a generic `profile` name with ambiguous meaning.
 
-**Bài 7:** Dùng các file ở phần 6, chạy ba lần: mặc định; với `-Pprofile=release`; với `-Dorg.gradle.project.profile=system` và `ORG_GRADLE_PROJECT_profile=env`. Quan sát đầu ra `showInputs` và giải thích tại sao kết quả đổi.
+**Exercise 7:** Using the files in Section 6, run three times: default; with `-Pprofile=release`; with `-Dorg.gradle.project.profile=system` and `ORG_GRADLE_PROJECT_profile=env`. Observe the output of `showInputs` and explain why the result changes.
 
-**Tiêu chí hoàn thành:** Bạn phân biệt được `-P`, `-D`, env thông thường, prefixed env và `gradle.properties`; viết được task dùng Provider; xác nhận được precedence và hiểu ranh giới giữa Gradle JVM và Java application/test JVM.
+**Completion criteria:** You can distinguish `-P`, `-D`, ordinary env vars, prefixed env vars, and `gradle.properties`; write a task using Providers; verify precedence; and understand the boundary between the Gradle JVM and Java application/test JVMs.
 
-## Tài liệu chính thức để đối chiếu
+## Official Documentation for Reference
 
-- [Gradle: Build Environment Configuration](https://docs.gradle.org/current/userguide/build_environment.html) — các nhóm properties, cách cấp và thứ tự ưu tiên.
-- [Gradle: ProviderFactory API](https://docs.gradle.org/current/javadoc/org/gradle/api/provider/ProviderFactory.html) — `gradleProperty`, `systemProperty` và `environmentVariable`.
-- [Gradle: Properties and Providers](https://docs.gradle.org/current/userguide/properties_providers.html) — Provider, Property, `map`, `orElse`, lazy wiring.
-- [Gradle: Configuration Cache Requirements](https://docs.gradle.org/current/userguide/configuration_cache_requirements.html) — environment/system properties như configuration inputs.
-- [Gradle: Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html) — bảo vệ credentials và dữ liệu cache.
-- [Gradle: JavaExec](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.JavaExec.html) và [Gradle: Test](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.testing.Test.html) — cấu hình JVM/process của task riêng.
+- [Gradle: Build Environment Configuration](https://docs.gradle.org/current/userguide/build_environment.html) — property groups, how to provide them, and precedence order.
+- [Gradle: ProviderFactory API](https://docs.gradle.org/current/javadoc/org/gradle/api/provider/ProviderFactory.html) — `gradleProperty`, `systemProperty`, and `environmentVariable`.
+- [Gradle: Properties and Providers](https://docs.gradle.org/current/userguide/properties_providers.html) — Provider, Property, `map`, `orElse`, and lazy wiring.
+- [Gradle: Configuration Cache Requirements](https://docs.gradle.org/current/userguide/configuration_cache_requirements.html) — environment/system properties as configuration inputs.
+- [Gradle: Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html) — protecting credentials and cached data.
+- [Gradle: JavaExec](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.JavaExec.html) and [Gradle: Test](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.testing.Test.html) — configuring individual task JVMs/processes.

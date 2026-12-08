@@ -1,100 +1,100 @@
-# Phản ứng trong cùng ngữ cảnh và ranh giới của các tác dụng phụ
+# Reactions Within the Same Context and Side-Effect Boundaries
 
-Khi một đơn hàng được đặt thành công, nhiều việc có thể cần diễn ra tiếp theo: cập nhật hạn mức mua chịu của khách, làm mới lịch sử mua hàng, gửi email xác nhận, yêu cầu kho giữ hàng hoặc thông báo cho hệ thống vận chuyển. Những phản ứng này đều bắt đầu từ một sự việc có ý nghĩa trong domain, nhưng chúng không nhất thiết có cùng yêu cầu nhất quán, cùng thời điểm thực hiện hoặc cùng cơ chế phục hồi.
+When an order is placed successfully, several things may need to happen next: updating the customer's credit exposure, refreshing order history, sending a confirmation email, requesting inventory reservation, or notifying the shipping system. These reactions all begin from a meaningful occurrence in the domain, yet they do not necessarily share the same consistency requirements, execution timing, or recovery mechanisms.
 
-Trong Domain-Driven Design (DDD), **Domain Event** ghi nhận một sự việc nghiệp vụ đã xảy ra. Một thành phần khác có thể lắng nghe sự kiện và thực hiện phản ứng phù hợp. Tuy nhiên, việc một phản ứng được kích hoạt bởi event không có nghĩa mọi công việc nên chạy trong cùng transaction, hoặc mọi tác dụng phụ đều thuộc cùng Bounded Context.
+In Domain-Driven Design (DDD), a **Domain Event** records a business occurrence that has happened. Another component can listen to the event and perform an appropriate reaction. However, the fact that a reaction is triggered by an event does not mean all work should run in the same transaction, or that all side effects belong to the same Bounded Context.
 
-Để thiết kế đúng, cần phân biệt ba ranh giới:
+To design this properly, distinguish three boundaries:
 
-- **Ranh giới mô hình:** Bounded Context nào sở hữu khái niệm và quy tắc đang được thực hiện?
-- **Ranh giới nhất quán:** Những thay đổi nào phải cùng được commit hoặc rollback để bảo vệ invariant?
-- **Ranh giới tác dụng phụ:** Công việc nào thay đổi dữ liệu nội bộ, cập nhật mô hình đọc hoặc tác động đến hệ thống bên ngoài?
+- **Model boundary:** Which Bounded Context owns the concept and rules being executed?
+- **Consistency boundary:** Which changes must commit or roll back together to protect invariants?
+- **Side-effect boundary:** Which work mutates internal data, updates read models, or affects external systems?
 
-Một Domain Event có thể dẫn đến nhiều phản ứng. Có phản ứng cần hoàn tất trong transaction hiện tại; có phản ứng có thể chạy sau commit; có phản ứng phải được gửi bền vững sang context khác. Chọn đúng ranh giới giúp hệ thống giữ được sự thật nghiệp vụ khi xảy ra lỗi, retry hoặc cập nhật đồng thời.
+A single Domain Event can lead to multiple reactions. Some reactions must complete within the current transaction; some can run after commit; some must be durably delivered to other contexts. Choosing the right boundaries helps the system preserve business truth during failures, retries, or concurrent updates.
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích cách Domain Event kích hoạt phản ứng trong cùng Bounded Context.
-- Phân biệt xử lý đồng bộ trước commit, xử lý sau commit và xử lý bất đồng bộ.
-- Xác định phản ứng nào cần nằm trong cùng transaction để bảo vệ invariant.
-- Nhận diện tác dụng phụ ngoài transaction như email, HTTP call và message broker.
-- Dùng Transactional Outbox khi cần bảo đảm ý định công bố được lưu cùng thay đổi domain.
-- Thiết kế handler có khả năng xử lý duplicate, retry, thứ tự và lỗi.
-- Phân biệt Domain Event với Integration Event và Process Manager.
+- Explain how Domain Events trigger reactions within the same Bounded Context.
+- Distinguish synchronous pre-commit handling, post-commit handling, and asynchronous handling.
+- Identify which reactions must stay within the same transaction to protect invariants.
+- Recognize side effects outside the transaction such as emails, HTTP calls, and message brokers.
+- Use a Transactional Outbox when publishing intent must be persisted alongside domain changes.
+- Design handlers capable of handling duplicates, retries, ordering, and failures.
+- Distinguish Domain Events from Integration Events and Process Managers.
 
-## 1. Domain Event và event handler
+## 1. Domain Events and Event Handlers
 
-Domain Event mô tả một sự việc đã xảy ra trong domain, chẳng hạn `OrderPlaced`, `PaymentCaptured`, `StockReserved` hoặc `SubscriptionCancelled`. Event handler là thành phần phản ứng khi sự kiện đó xuất hiện.
+A Domain Event describes something that has happened in the domain, such as `OrderPlaced`, `PaymentCaptured`, `StockReserved`, or `SubscriptionCancelled`. An event handler is the component that reacts when that event appears.
 
-Ví dụ trong Sales Context:
+Example in the Sales Context:
 
 ```text
-Order được đặt thành công
+Order placed successfully
         |
         v
      OrderPlaced
         |
-        +--> Cập nhật khoản mua chịu của Buyer
+        +--> Update Buyer credit exposure
         |
-        +--> Cập nhật Customer Order History
+        +--> Update Customer Order History
         |
-        +--> Tạo yêu cầu gửi email xác nhận
+        +--> Create request to send confirmation email
         |
-        +--> Công bố thông tin để Fulfillment xử lý
+        +--> Publish information for Fulfillment to process
 ```
 
-Các handler có thể phục vụ mục tiêu khác nhau. Cập nhật khoản mua chịu có thể ảnh hưởng trực tiếp đến quyết định cho phép đặt đơn tiếp theo. Customer Order History có thể chỉ là dữ liệu tổng hợp để tra cứu. Email là tác dụng phụ bên ngoài. Fulfillment có thể thuộc một Bounded Context khác.
+Handlers can serve different goals. Updating credit exposure may directly affect the decision to allow the next order. Customer Order History may just be aggregated data for lookup. Email is an external side effect. Fulfillment may belong to a different Bounded Context.
 
-Event handler không nhất thiết là một message consumer chạy trên broker. Nó có thể là một hàm được gọi trong cùng process, một listener của framework, một worker bất đồng bộ hoặc một consumer ở service khác. Cơ chế thực thi phải phù hợp với yêu cầu nhất quán và độ tin cậy của phản ứng.
+An event handler does not have to be a message consumer running on a broker. It can be an in-process function call, a framework listener, an asynchronous worker, or a consumer in another service. The execution mechanism must match the consistency and reliability requirements of the reaction.
 
-### Event không phải lệnh điều khiển handler
+### Events Are Not Commands Controlling Handlers
 
-Event nói điều gì đã xảy ra. Nó không nên mang ý nghĩa “hãy chạy handler X”. Một event có thể có nhiều consumer độc lập, và mỗi consumer quyết định phản ứng theo trách nhiệm của mình.
+An event states what happened. It should not mean "run handler X." One event can have multiple independent consumers, and each consumer decides its reaction according to its own responsibilities.
 
-Ví dụ, `OrderPlaced` có thể được quan tâm bởi Sales, Customer Insights và Notification. Event không cần biết có bao nhiêu handler, handler nằm ở class nào hoặc công nghệ nào đang thực thi chúng.
+For example, `OrderPlaced` may be of interest to Sales, Customer Insights, and Notification. The event does not need to know how many handlers exist, which classes hold them, or what technology executes them.
 
-## 2. Phân biệt ba loại ranh giới
+## 2. Distinguishing Three Types of Boundaries
 
-Ba khái niệm thường bị nhầm lẫn khi thiết kế event-driven behavior.
+Three concepts are often confused when designing event-driven behavior.
 
-| Ranh giới | Câu hỏi cần trả lời | Ví dụ |
+| Boundary | Question to Answer | Example |
 |---|---|---|
-| Bounded Context | Ai sở hữu mô hình và quy tắc? | Sales sở hữu Order; Inventory sở hữu Stock |
-| Transaction boundary | Những thay đổi nào phải cùng commit/rollback? | Order và Buyer Exposure cùng cập nhật trong một transaction nếu invariant yêu cầu |
-| Side-effect boundary | Tác động nào xảy ra ngoài thay đổi dữ liệu cục bộ? | Gửi email, publish message, gọi cổng thanh toán |
+| Bounded Context | Who owns the model and rules? | Sales owns Order; Inventory owns Stock |
+| Transaction boundary | Which changes must commit/roll back together? | Order and Buyer Exposure update together in one transaction if an invariant requires it |
+| Side-effect boundary | Which impacts occur outside local data changes? | Sending email, publishing messages, calling payment gateway |
 
-Hai Aggregate cùng Bounded Context không tự động phải nằm trong một transaction. Ngược lại, một use case có thể dùng một transaction cho nhiều Aggregate nếu chúng ở cùng transactional resource và nghiệp vụ yêu cầu atomicity. Bounded Context xác định ranh giới mô hình và quyền sở hữu; transaction boundary xác định ranh giới commit.
+Two Aggregates in the same Bounded Context do not automatically have to share one transaction. Conversely, a use case may use one transaction for multiple Aggregates if they share the same transactional resource and the business requires atomicity. Bounded Context defines model and ownership boundaries; transaction boundary defines the commit boundary.
 
-Tương tự, một event được xử lý trong cùng process không có nghĩa tác dụng phụ của handler cũng nằm trong transaction database. Gọi API gửi email từ một handler đồng bộ không thể được rollback cùng database nếu request email đã được nhà cung cấp chấp nhận.
+Similarly, handling an event in the same process does not mean the handler's side effects are inside the database transaction. Calling an email API from a synchronous handler cannot be rolled back with the database once the provider has accepted the email request.
 
-## 3. Khi nào phản ứng nên nằm ngay trong Aggregate?
+## 3. When Should a Reaction Stay Inside the Aggregate?
 
-Không phải mọi thay đổi nội bộ đều cần Domain Event. Nếu một hành vi chỉ cập nhật trạng thái hoặc bảo vệ invariant bên trong cùng Aggregate, hãy thực hiện trực tiếp trong hành vi của Aggregate Root.
+Not every internal change needs a Domain Event. If a behavior only updates state or protects invariants inside the same Aggregate, execute it directly inside the Aggregate Root's behavior.
 
-Ví dụ:
+For example:
 
-- `Order.place()` kiểm tra Order có dòng hàng hợp lệ rồi chuyển trạng thái sang `Placed`.
-- `Order.cancel()` kiểm tra điều kiện hủy và chuyển trạng thái.
-- `Subscription.renew()` cập nhật thời hạn thuê bao theo policy của chính Subscription.
+- `Order.place()` checks that the Order has valid lines and transitions state to `Placed`.
+- `Order.cancel()` checks cancellation conditions and transitions state.
+- `Subscription.renew()` updates the subscription term according to Subscription's own policy.
 
-Nếu `Order.place()` chỉ cần cập nhật `status` và `placedAt` của chính Order, không cần phát `OrderPlaced` rồi tạo handler chỉ để đặt lại chính những field đó. Event hữu ích khi sự việc cần được quan sát bởi một phần khác của domain, một projection hoặc một hệ thống tích hợp.
+If `Order.place()` only needs to update `Order`'s own `status` and `placedAt`, there is no need to emit `OrderPlaced` and then write a handler solely to set those same fields. Events are useful when the occurrence needs to be observed by another part of the domain, a projection, or an integration system.
 
-Một quy tắc đơn giản:
+A simple rule:
 
-- Thay đổi thuộc nội bộ Aggregate và cần bảo vệ invariant của nó: đặt trong Aggregate.
-- Sự việc cần được phần khác phản ứng: ghi nhận Domain Event.
-- Quy tắc phối hợp nhiều đối tượng nhưng không có owner tự nhiên: cân nhắc Domain Service hoặc handler domain phù hợp.
+- Changes internal to an Aggregate and protecting its invariants: place in the Aggregate.
+- Occurrences that another part must react to: record a Domain Event.
+- Rules coordinating multiple objects with no natural owner: consider an appropriate Domain Service or domain handler.
 
-## 4. Phản ứng trong cùng Bounded Context
+## 4. Reactions Within the Same Bounded Context
 
-Trong cùng một Bounded Context, handler có thể thực hiện các phản ứng thuộc cùng mô hình domain. Ví dụ, khi Order được đặt, Sales có thể cần ghi nhận phần hạn mức mua chịu đã sử dụng của Buyer Account.
+Within the same Bounded Context, handlers can perform reactions belonging to the same domain model. For example, when an Order is placed, Sales may need to record the used credit limit on the Buyer Account.
 
-Giả sử Sales có hai Aggregate:
+Suppose Sales has two Aggregates:
 
-- `Order` sở hữu các dòng hàng, giá đã chốt và trạng thái đơn.
-- `BuyerAccount` sở hữu hạn mức mua chịu và khoản nghĩa vụ chưa thanh toán.
+- `Order` owns order lines, finalized prices, and order status.
+- `BuyerAccount` owns the credit limit and unpaid obligations.
 
-Khi đặt đơn, quy tắc có thể yêu cầu Buyer Account còn đủ hạn mức và khoản phơi nhiễm tín dụng phải được cập nhật cùng với Order. Handler của `OrderPlaced` có thể tải `BuyerAccount` và gọi hành vi domain `recordOrderExposure()`.
+When placing an order, business rules may require that the Buyer Account has sufficient limit and that credit exposure be updated alongside the Order. An `OrderPlaced` handler can load `BuyerAccount` and invoke the `recordOrderExposure()` domain behavior.
 
 ```text
 Sales Application Service
@@ -112,27 +112,27 @@ Handler: RecordBuyerExposureOnOrderPlaced
 BuyerAccount.recordOrderExposure(amount)
        |
        v
-Commit cùng transaction (nếu policy yêu cầu atomicity)
+Commit in same transaction (if policy requires atomicity)
 ```
 
-Nếu hạn mức phải luôn chính xác ngay sau khi Order được chấp nhận, phản ứng này có thể cần chạy đồng bộ trong cùng transaction. Nếu handler thất bại vì Buyer Account không còn đủ hạn mức hoặc version conflict, toàn bộ use case phải rollback theo policy. Không được để Order đã được đặt nhưng khoản exposure bắt buộc lại không được ghi nhận.
+If the credit limit must always be accurate immediately once the Order is accepted, this reaction may need to run synchronously in the same transaction. If the handler fails because the Buyer Account lacks sufficient limit or hits a version conflict, the entire use case must roll back per policy. An Order must not be placed while its mandatory exposure goes unrecorded.
 
-Tuy nhiên, hãy cân nhắc liệu kiểm tra và cập nhật Buyer Account có nên được thực hiện trực tiếp bởi Domain Service trước khi Order chuyển trạng thái hay không. Nếu hành vi “đặt đơn trong hạn mức” là một quyết định liên đối tượng cốt lõi, một Domain Service có thể diễn đạt rõ hơn việc phối hợp; Domain Event sau đó ghi nhận sự thật `OrderPlaced`. Không nên dùng event handler để che giấu một quyết định cần hoàn tất trước khi event được phát.
+However, consider whether checking and updating Buyer Account should be performed directly by a Domain Service before Order transitions state. If "placing an order within limit" is a core cross-object decision, a Domain Service can express that coordination more clearly; the Domain Event then records the fact `OrderPlaced`. Do not use an event handler to hide a decision that must finish before the event is emitted.
 
-### Phản ứng nội bộ không nhất thiết phải đồng bộ
+### Internal Reactions Do Not Always Have to Be Synchronous
 
-Customer Order History có thể được xây dựng từ các event đã phát. Nếu đây chỉ là projection phục vụ tra cứu và có thể trễ vài giây, handler có thể chạy bất đồng bộ sau commit. Khi đó Sales vẫn có thể chấp nhận Order dù projection chưa cập nhật xong.
+Customer Order History can be built from emitted events. If this is merely a lookup projection that can lag by a few seconds, the handler can run asynchronously after commit. Sales can then still accept the Order even if the projection has not finished updating.
 
-Điểm quyết định là hậu quả nếu phản ứng chưa hoàn thành:
+The deciding factor is the consequence if the reaction has not completed:
 
-- Nếu invariant hoặc cam kết nghiệp vụ bị vi phạm, phản ứng cần được bảo vệ đồng bộ hoặc bằng một cơ chế tương đương.
-- Nếu chỉ có dữ liệu đọc tạm thời chưa mới, eventual consistency có thể chấp nhận.
+- If an invariant or business commitment would be violated, the reaction must be protected synchronously or via an equivalent mechanism.
+- If only read data is temporarily stale, eventual consistency may be acceptable.
 
-## 5. Dispatch event trước commit
+## 5. Dispatching Events Before Commit
 
-Một cách triển khai là thu thập Domain Event từ Aggregate, sau đó dispatch các event trong khi transaction hiện tại vẫn mở. Handler chạy đồng bộ và có thể tải/cập nhật Aggregate khác thông qua repository trong cùng transaction.
+One implementation option is to collect Domain Events from the Aggregate and dispatch them while the current transaction is still open. Handlers run synchronously and can load/update other Aggregates via repositories in the same transaction.
 
-Luồng:
+Flow:
 
 ```text
 BEGIN TRANSACTION
@@ -142,35 +142,35 @@ BEGIN TRANSACTION
   Dispatch Domain Event
     -> Load BuyerAccount
     -> BuyerAccount.recordOrderExposure()
-  Save/flush các Aggregate thay đổi
+  Save/flush modified Aggregates
 COMMIT
 ```
 
-Nếu handler ném lỗi và lỗi được truyền ra transaction boundary, transaction có thể rollback cả Order và BuyerAccount. Đây là lựa chọn phù hợp khi các thay đổi phải cùng được ghi nhận và cùng database transaction có thể bảo đảm điều đó.
+If a handler throws an exception and that exception propagates to the transaction boundary, the transaction can roll back both Order and BuyerAccount. This is appropriate when changes must be persisted together and a shared database transaction can guarantee that.
 
-### Ưu điểm
+### Advantages
 
-- Phản ứng hoàn thành trước khi use case báo thành công.
-- Có thể dùng cùng transaction để rollback tất cả thay đổi nội bộ.
-- Lỗi domain trong handler có thể ngăn commit một trạng thái không hợp lệ.
-- Dễ hiểu khi quy tắc phối hợp cần consistency ngay lập tức.
+- Reactions complete before the use case reports success.
+- The same transaction can roll back all internal changes together.
+- Domain errors in handlers can prevent committing an invalid state.
+- Easy to understand when coordination rules need immediate consistency.
 
-### Chi phí và giới hạn
+### Costs and Limitations
 
-- Transaction dài hơn vì phải chạy thêm handler.
-- Có thể tăng số Aggregate được tải và cập nhật trong một transaction.
-- Tăng contention và nguy cơ optimistic locking conflict.
-- Handler có thể tạo chuỗi phản ứng khó theo dõi.
-- Một handler chậm làm use case chính chậm theo.
-- Không rollback được tác dụng phụ đã xảy ra ở hệ thống bên ngoài.
+- Longer transactions because additional handlers run inside them.
+- Can increase the number of Aggregates loaded and updated in one transaction.
+- Increases contention and optimistic locking conflict risk.
+- Handlers can create hard-to-trace reaction chains.
+- One slow handler slows down the primary use case.
+- Cannot roll back side effects already executed in external systems.
 
-Chỉ dispatch trước commit cho phản ứng thực sự cần thuộc cùng đơn vị công việc. Không nên gọi email, HTTP API hoặc message broker trực tiếp trong handler này nếu không có cơ chế bảo vệ phù hợp.
+Dispatch before commit only for reactions that truly belong in the same unit of work. Do not call email, HTTP APIs, or message brokers directly in these handlers without appropriate safeguards.
 
-## 6. Dispatch event sau commit
+## 6. Dispatching Events After Commit
 
-Một lựa chọn khác là chỉ chạy handler sau khi transaction chứa thay đổi domain đã commit thành công.
+Another option is to run handlers only after the transaction containing domain changes commits successfully.
 
-Luồng:
+Flow:
 
 ```text
 BEGIN TRANSACTION
@@ -185,102 +185,102 @@ Dispatch after commit
   -> Prepare notification
 ```
 
-Nếu transaction rollback, handler sau commit không được chạy. Đây là cách phù hợp cho những phản ứng chỉ nên xảy ra khi sự kiện đã được ghi nhận thành công.
+If the transaction rolls back, post-commit handlers do not run. This fits reactions that should happen only after the event has been persisted successfully.
 
-Tuy nhiên, dispatch sau commit trong bộ nhớ có một khoảng trống độ tin cậy:
+However, in-memory post-commit dispatching has a reliability gap:
 
-1. Database commit thành công.
-2. Process dừng trước khi handler chạy.
-3. Order đã được đặt nhưng phản ứng bị mất.
+1. Database commits successfully.
+2. Process stops before handlers run.
+3. Order is placed, yet reactions are lost.
 
-Nếu phản ứng có thể được tạo lại hoặc không quan trọng, đây có thể là một giới hạn chấp nhận được. Nếu phải bảo đảm phản ứng sẽ được gửi, cần một cơ chế lưu ý định xử lý bền vững như Transactional Outbox.
+If reactions can be regenerated or are non-critical, this may be an acceptable trade-off. If delivery of the reaction must be guaranteed, a durable persistence mechanism for processing intent like Transactional Outbox is required.
 
-### So sánh trước commit và sau commit
+### Comparing Before Commit and After Commit
 
-| Tiêu chí | Trước commit | Sau commit |
+| Criterion | Before Commit | After Commit |
 |---|---|---|
-| Thời điểm handler | Trong transaction hiện tại | Sau khi transaction thành công |
-| Rollback cùng dữ liệu gốc | Có thể, nếu cùng transaction/resource | Không; dữ liệu gốc đã commit |
-| Phù hợp | Quy tắc cần atomicity | Projection, notification, phản ứng có thể trễ |
-| Lỗi handler | Có thể làm use case rollback | Cần retry hoặc xử lý lỗi riêng |
-| Độ dài transaction | Có thể tăng | Transaction gốc ngắn hơn |
-| Rủi ro mất phản ứng | Nếu lỗi làm rollback, không có event được commit | Có thể mất nếu process dừng sau commit trước dispatch |
+| Handler timing | Inside the current transaction | After the transaction succeeds |
+| Roll back with source data | Possible, if sharing transaction/resource | No; source data is already committed |
+| Best fit | Rules requiring atomicity | Projections, notifications, delay-tolerant reactions |
+| Handler failure | Can roll back the use case | Requires retries or separate error handling |
+| Transaction duration | Can increase | Shorter source transaction |
+| Risk of losing reaction | On error rollback, no event is committed | Can be lost if process stops after commit before dispatch |
 
-Không có lựa chọn đúng cho mọi handler. Hãy phân loại theo yêu cầu domain và độ tin cậy cần có.
+No single choice fits every handler. Categorize based on domain requirements and needed reliability.
 
-## 7. Cùng Bounded Context không đồng nghĩa cùng transaction
+## 7. Same Bounded Context Does Not Mean Same Transaction
 
-Một Bounded Context có thể có nhiều Aggregate với vòng đời và invariant độc lập. Dù cùng dùng một database, không phải mọi phản ứng đều cần cùng transaction.
+A Bounded Context can have multiple Aggregates with independent lifecycles and invariants. Even when sharing one database, not every reaction needs the same transaction.
 
-Ví dụ trong Sales:
+Example in Sales:
 
-- `Order` được đặt.
-- `BuyerAccount` cập nhật hạn mức đang sử dụng.
-- `CustomerOrderHistory` cập nhật projection.
-- `SalesDashboard` cập nhật số liệu tổng hợp.
+- `Order` is placed.
+- `BuyerAccount` updates credit exposure in use.
+- `CustomerOrderHistory` updates a projection.
+- `SalesDashboard` updates aggregated metrics.
 
-Nếu hạn mức là invariant quyết định có thể đặt đơn tiếp theo hay không, cập nhật BuyerAccount có thể cần đồng bộ. Lịch sử mua hàng và dashboard có thể cập nhật bất đồng bộ.
+If the credit limit is an invariant governing whether the next order can be placed, updating BuyerAccount may need to be synchronous. Order history and the dashboard can update asynchronously.
 
-Việc đưa tất cả vào một transaction chỉ để “đỡ phức tạp” có thể làm use case chậm, tăng contention và khiến dashboard không sẵn sàng cũng làm khách không đặt được hàng. Ngược lại, tách một cập nhật quan trọng sang eventual consistency có thể khiến hệ thống chấp nhận vượt hạn mức.
+Putting everything into one transaction merely to "reduce complexity" can slow down use cases, increase contention, and let dashboard unavailability block customers from placing orders. Conversely, moving a critical update to eventual consistency can cause the system to accept orders exceeding credit limits.
 
-Hãy đặt câu hỏi cho từng phản ứng:
+Ask these questions for each reaction:
 
-- Nếu phản ứng thất bại, command gốc có được phép thành công không?
-- Có thể chấp nhận trạng thái trung gian trong bao lâu?
-- Có thể tính lại hoặc dựng lại phản ứng từ event không?
-- Có cần bảo đảm thứ tự so với event khác không?
-- Phản ứng có tác động đến invariant của Aggregate nào?
-- Có cần retry bền vững và quan sát được không?
+- If the reaction fails, is the original command allowed to succeed?
+- How long can intermediate states be tolerated?
+- Can the reaction be recomputed or rebuilt from events?
+- Does order relative to other events need to be guaranteed?
+- Which Aggregate's invariants does the reaction affect?
+- Are durable retries and observability required?
 
-## 8. Phân loại phản ứng theo tác dụng
+## 8. Classifying Reactions by Effect
 
-Một cách hữu ích là chia các phản ứng thành bốn nhóm.
+A useful approach is dividing reactions into four groups.
 
-### 8.1. Thay đổi domain state trong cùng context
+### 8.1. Changing Domain State in the Same Context
 
-Handler thực hiện một hành vi nghiệp vụ trên Aggregate khác trong cùng Bounded Context. Ví dụ, `OrderPlaced` làm tăng khoản exposure của Buyer Account.
+The handler performs business behavior on another Aggregate in the same Bounded Context. For example, `OrderPlaced` increases a Buyer Account's exposure.
 
-Nếu hai Aggregate phải cùng thay đổi để giữ invariant, handler có thể chạy đồng bộ trong cùng transaction hoặc use case có thể dùng Domain Service để phối hợp trước khi phát event. Cần concurrency control cho từng Aggregate và rollback toàn bộ nếu yêu cầu atomicity.
+If two Aggregates must change together to preserve an invariant, the handler can run synchronously in the same transaction or the use case can use a Domain Service to coordinate before raising the event. Concurrency control is needed for each Aggregate, along with full rollback if atomicity is required.
 
-### 8.2. Cập nhật read model hoặc projection
+### 8.2. Updating Read Models or Projections
 
-Handler tạo dữ liệu phục vụ đọc, tìm kiếm, báo cáo hoặc dashboard. Ví dụ, `OrderPlaced` làm tăng số đơn của khách trong Customer Order History.
+The handler produces data for reads, search, reporting, or dashboards. For example, `OrderPlaced` increments a customer's order count in Customer Order History.
 
-Projection thường có thể được cập nhật sau commit và chấp nhận eventual consistency. Nếu handler lỗi, hệ thống có thể retry hoặc rebuild từ event/log nguồn, tùy kiến trúc.
+Projections can usually be updated after commit and accept eventual consistency. If a handler fails, the system can retry or rebuild from source events/logs depending on architecture.
 
-### 8.3. Tác dụng phụ hạ tầng hoặc bên ngoài
+### 8.3. Infrastructure or External Side Effects
 
-Ví dụ:
+Examples:
 
-- Gửi email hoặc SMS.
-- Gọi API của cổng thanh toán.
-- Yêu cầu nhà vận chuyển tạo shipment.
-- Publish message lên broker.
-- Gửi webhook cho đối tác.
+- Sending emails or SMS.
+- Calling a payment gateway API.
+- Requesting a carrier to create a shipment.
+- Publishing messages to a broker.
+- Sending webhooks to partners.
 
-Những thao tác này không thể rollback cùng database transaction. Cần idempotency, retry, outbox, trạng thái tiến trình hoặc đối soát tùy mức độ quan trọng.
+These operations cannot roll back with a database transaction. Depending on criticality, they require idempotency, retries, an outbox, progress states, or reconciliation.
 
-### 8.4. Điều phối quy trình dài
+### 8.4. Coordinating Long-Running Workflows
 
-Nếu phản ứng cần chờ nhiều event, theo dõi trạng thái qua thời gian hoặc phát command đến nhiều context, đó có thể là trách nhiệm của Process Manager/Saga. Handler chỉ nhận event và cập nhật tiến trình; Process Manager quyết định bước tiếp theo theo trạng thái hiện tại.
+If a reaction must wait for multiple events, track state over time, or issue commands to multiple contexts, that may be the responsibility of a Process Manager/Saga. The handler only receives events and updates progress; the Process Manager decides the next step based on current state.
 
-## 9. Domain Event và Integration Event
+## 9. Domain Events and Integration Events
 
-Domain Event diễn đạt sự việc trong mô hình của một Bounded Context. Integration Event là hợp đồng được công bố để context hoặc hệ thống khác phản ứng.
+A Domain Event expresses an occurrence in the model of one Bounded Context. An Integration Event is a contract published for other contexts or systems to react to.
 
-Không nhất thiết phải gửi nguyên Domain Event nội bộ ra broker. Event nội bộ có thể chứa dữ liệu phục vụ logic riêng của context hoặc thay đổi theo mô hình nội bộ. Khi công bố ra ngoài, context nên ánh xạ sang contract có chủ đích.
+You do not need to send internal Domain Events verbatim to a broker. Internal events may contain data serving context-specific logic or evolve alongside the internal model. When publishing externally, the context should map to an intentional contract.
 
-Ví dụ:
+Example:
 
 ```text
-Domain Event nội bộ của Sales:
+Internal Domain Event of Sales:
   OrderPlaced
     - orderId
     - buyerId
     - acceptedPriceBreakdown
     - internalSalesPolicyId
 
-Integration Event công bố:
+Published Integration Event:
   SalesOrderAccepted
     - orderReference
     - acceptedAt
@@ -288,27 +288,27 @@ Integration Event công bố:
     - deliveryAddressSnapshot
 ```
 
-Fulfillment cần mã hàng, số lượng và địa chỉ giao đã chốt. Nó không cần biết policy nội bộ hoặc cấu trúc chi tiết của Sales Aggregate.
+Fulfillment needs product codes, quantities, and the finalized shipping address. It does not need internal policy IDs or detailed structures of Sales Aggregates.
 
-| Tiêu chí | Domain Event | Integration Event |
+| Criterion | Domain Event | Integration Event |
 |---|---|---|
-| Phạm vi | Nội bộ Bounded Context | Qua ranh giới context/hệ thống |
-| Ngôn ngữ | Mô hình domain phát sinh | Contract dành cho consumer |
-| Payload | Dữ liệu cần cho phản ứng nội bộ | Dữ liệu tối thiểu đã công bố |
-| Thay đổi | Theo tiến hóa mô hình nội bộ | Cần quản lý tương thích và versioning |
-| Phân phối | In-process hoặc cơ chế nội bộ | Broker, API, webhook hoặc message transport |
+| Scope | Internal to a Bounded Context | Across context/system boundaries |
+| Language | Originating domain model | Consumer-facing contract |
+| Payload | Data needed for internal reactions | Minimal published data |
+| Evolution | Follows internal model evolution | Requires compatibility and versioning management |
+| Delivery | In-process or internal mechanism | Broker, API, webhook, or message transport |
 
-Một Domain Event có thể dẫn đến Integration Event, nhưng việc chuyển đổi cần được thực hiện có chủ đích. Không công bố mọi event nội bộ chỉ vì đã có event dispatcher.
+A Domain Event can lead to an Integration Event, but the translation must be intentional. Do not publish every internal event merely because an event dispatcher exists.
 
-## 10. Transactional Outbox bảo vệ ý định công bố
+## 10. Transactional Outbox Protects Publishing Intent
 
-Giả sử Sales cần lưu Order và gửi `SalesOrderAccepted` sang Fulfillment. Có hai cách ngây thơ đều có thể tạo lỗi.
+Suppose Sales needs to save an Order and send `SalesOrderAccepted` to Fulfillment. Two naive approaches can both cause bugs.
 
-**Commit trước rồi publish:** database commit thành công, nhưng process dừng trước khi publish. Fulfillment không nhận được thông tin.
+**Commit first, publish later:** database commits successfully, but the process crashes before publishing. Fulfillment never receives the information.
 
-**Publish trước rồi commit:** message được gửi, nhưng transaction database rollback. Fulfillment xử lý một Order chưa thực sự được chấp nhận.
+**Publish first, commit later:** message is sent, but the database transaction rolls back. Fulfillment processes an Order that was never actually accepted.
 
-Transactional Outbox ghi thay đổi domain và thông điệp cần công bố trong cùng database transaction:
+Transactional Outbox writes domain changes and the outbound message in the same database transaction:
 
 ```text
 BEGIN TRANSACTION
@@ -322,30 +322,30 @@ Outbox Publisher
   Mark as published
 ```
 
-Nếu transaction rollback, cả Order và outbox record đều không được commit. Nếu commit thành công, outbox record tồn tại để publisher gửi lại kể cả sau khi process khởi động lại.
+If the transaction rolls back, neither the Order nor the outbox record is committed. If commit succeeds, the outbox record persists so the publisher can resend even after a process restart.
 
-### Outbox không bảo đảm exactly-once delivery
+### Outbox Does Not Guarantee Exactly-Once Delivery
 
-Publisher có thể gửi message thành công nhưng process dừng trước khi đánh dấu record đã gửi. Khi khởi động lại, publisher có thể gửi lại cùng message. Vì vậy, outbox thường cung cấp khả năng giao ít nhất một lần (*at-least-once delivery*) khi được triển khai đúng; consumer phải xử lý duplicate.
+The publisher can send a message successfully and then crash before marking the record as sent. On restart, the publisher may resend the same message. Thus, when implemented properly, an outbox typically provides *at-least-once delivery*; consumers must handle duplicates.
 
-Một outbox record thường cần:
+An outbox record usually needs:
 
-- `messageId` hoặc `eventId` duy nhất.
-- Loại event và schema version.
-- Payload đã serialize.
-- Thời điểm tạo và thời điểm gửi.
-- Trạng thái hoặc checkpoint gửi.
-- Correlation/causation reference nếu cần theo dõi flow.
+- Unique `messageId` or `eventId`.
+- Event type and schema version.
+- Serialized payload.
+- Created timestamp and sent timestamp.
+- Status or delivery checkpoint.
+- Correlation/causation references if flow tracking is required.
 
-Không nên giữ outbox record vô thời hạn mà không có chính sách archive/cleanup. Cần metric cho message tồn đọng, số lần retry và thời gian chờ lâu nhất.
+Do not keep outbox records indefinitely without an archive/cleanup policy. Metrics are needed for backlog size, retry counts, and oldest pending message age.
 
-## 11. Idempotency của event handler
+## 11. Handler Idempotency
 
-Khi handler có thể được gọi nhiều lần cho cùng một event, nó cần có khả năng xử lý lặp an toàn (*idempotent*) hoặc có cơ chế deduplication.
+When a handler can be invoked multiple times for the same event, it must handle repeated deliveries safely (*idempotent*) or use deduplication.
 
-Ví dụ, `OrderPlaced` làm tăng `BuyerAccount.outstandingExposure` thêm 500.000 VND. Nếu cùng event được xử lý hai lần, số exposure có thể tăng thành 1.000.000 VND. Đây là lỗi nghiệp vụ.
+For instance, `OrderPlaced` increases `BuyerAccount.outstandingExposure` by 500,000 VND. If the same event is processed twice, exposure might become 1,000,000 VND. That is a business bug.
 
-Một chiến lược phổ biến là lưu event ID đã xử lý trong cùng transaction với thay đổi mà handler thực hiện:
+A common strategy is saving processed event IDs in the same transaction as the changes the handler performs:
 
 ```text
 BEGIN TRANSACTION
@@ -359,110 +359,110 @@ BEGIN TRANSACTION
 COMMIT
 ```
 
-Ràng buộc unique trên `eventId` giúp hai consumer cạnh tranh không cùng xử lý thành công một message. Việc ghi dấu đã xử lý và thay đổi domain cần cùng transaction; nếu ghi dấu trước rồi thay đổi thất bại nhưng transaction không rollback cả hai, event có thể bị đánh dấu xong dù chưa áp dụng.
+A unique constraint on `eventId` prevents two competing consumers from successfully processing the same message simultaneously. Recording processed status and domain changes must share a transaction; if recorded first and the domain update fails without rolling back both, the event may be marked done without ever being applied.
 
-### Idempotency key và business reference
+### Idempotency Keys and Business References
 
-Không phải lúc nào cũng cần một bảng inbox riêng. Một số domain có thể dùng reference duy nhất như `orderId` trong bảng exposure hoặc reservation để ngăn tạo trùng. Chọn cách phù hợp với invariant và cách truy vấn.
+A separate inbox table is not always necessary. Some domains can use unique references such as `orderId` in an exposure or reservation table to prevent duplicate creation. Choose what fits invariants and query patterns.
 
-Ví dụ, Buyer Account có thể lưu các khoản exposure theo `orderId` và áp dụng unique constraint cho mỗi Order. Khi event được gửi lại, thao tác ghi nhận cùng `orderId` không tạo khoản exposure thứ hai.
+For example, Buyer Account can store exposures keyed by `orderId` with a unique constraint per Order. When the event is redelivered, recording the same `orderId` does not create a second exposure entry.
 
-Idempotency không có nghĩa mọi lần gọi lặp đều trả cùng response một cách tự động. Nó có nghĩa lặp lại cùng ý định không làm phát sinh tác động nghiệp vụ ngoài dự kiến.
+Idempotency does not automatically mean every repeated call returns the exact same response object. It means repeating the same intent does not produce unintended business effects.
 
-## 12. Thứ tự event và xử lý message đến muộn
+## 12. Event Ordering and Handling Late Messages
 
-Một handler có thể nhận event trễ hoặc không theo đúng thứ tự phát sinh, nhất là khi có nhiều worker, retry hoặc broker partition.
+A handler can receive events late or out of emission order, especially with multiple workers, retries, or broker partitions.
 
-Ví dụ:
+For example:
 
 ```text
 SubscriptionRenewed (version 8)
 SubscriptionSuspended (version 9)
 ```
 
-Nếu consumer nhận `SubscriptionSuspended` trước rồi mới nhận `SubscriptionRenewed`, một projection ngây thơ có thể hiển thị thuê bao đã hoạt động trở lại dù event mới hơn thực tế là suspended.
+If a consumer receives `SubscriptionSuspended` first and then `SubscriptionRenewed`, a naive projection might show the subscription active again even though the newer event actually suspended it.
 
-Một số cách xử lý:
+Ways to handle this:
 
-- Dùng aggregate version hoặc sequence để phát hiện event cũ.
-- Duy trì thứ tự theo aggregate key nếu broker hỗ trợ partition/order key.
-- Consumer kiểm tra version trước khi áp dụng event vào projection.
-- Khi phát hiện gap hoặc thiếu event, tải snapshot hoặc thực hiện reconciliation theo policy.
-- Không giả định có một thứ tự toàn cục giữa mọi aggregate.
+- Use aggregate version or sequence to detect stale events.
+- Maintain ordering per aggregate key if the broker supports partition/ordering keys.
+- Have consumers check version before applying events to projections.
+- When detecting gaps or missing events, load a snapshot or run reconciliation per policy.
+- Do not assume global ordering across all aggregates.
 
-Timestamp hữu ích để quan sát nhưng không luôn là thứ tự đáng tin cậy vì đồng hồ có thể lệch hoặc message đến muộn. Nếu thứ tự nghiệp vụ quan trọng, hãy dùng sequence/version do nguồn sở hữu.
+Timestamps are useful for observability but are not always a reliable ordering mechanism because clocks can drift or messages can arrive late. When business order matters, use source-owned sequence/version numbers.
 
-## 13. Tránh vòng lặp event và phản ứng dây chuyền khó kiểm soát
+## 13. Avoiding Event Loops and Uncontrolled Chain Reactions
 
-Một handler có thể phát ra event khác khi thực hiện hành vi domain. Điều này bình thường nếu chuỗi phản ứng có ý nghĩa nghiệp vụ rõ ràng. Nhưng nếu các handler liên tục kích hoạt lẫn nhau, hệ thống có thể tạo vòng lặp.
+A handler can emit another event when executing domain behavior. This is normal when the reaction chain has clear business meaning. However, if handlers continuously trigger one another, the system can enter a loop.
 
-Ví dụ không tốt:
+Bad example:
 
 ```text
 CustomerUpdated
-    -> Handler A cập nhật Customer
-    -> phát CustomerUpdated
-    -> Handler A chạy lại
+    -> Handler A updates Customer
+    -> emits CustomerUpdated
+    -> Handler A runs again
     -> ...
 ```
 
-Nguyên nhân có thể là handler phát lại event chỉ vì lưu object, hoặc hai handler thay đổi qua lại cùng một trạng thái.
+Causes can include a handler re-emitting an event merely for saving an object, or two handlers toggling the same state back and forth.
 
-Để hạn chế:
+To mitigate this:
 
-- Chỉ phát Domain Event khi có một sự việc nghiệp vụ mới thực sự xảy ra.
-- Không phát event chỉ vì ORM gọi `save()` hoặc một field kỹ thuật được cập nhật.
-- Đặt tên event theo kết quả cụ thể, tránh một event chung như `EntityUpdated` cho mọi thay đổi.
-- Dùng `correlationId` và `causationId` để theo dõi chuỗi phản ứng.
-- Thiết kế handler idempotent và giới hạn retry.
-- Kiểm tra xem hai handler có đang sở hữu cùng một quy tắc hay không.
-- Nếu chuỗi bước có trạng thái và tiến trình riêng, mô hình hóa Process Manager/Saga thay vì tạo nhiều listener ẩn.
+- Emit Domain Events only when a genuinely new business occurrence happens.
+- Do not emit events simply because the ORM calls `save()` or a technical field updates.
+- Name events after specific outcomes, avoiding generic events like `EntityUpdated` for every change.
+- Use `correlationId` and `causationId` to trace reaction chains.
+- Design idempotent handlers and cap retries.
+- Check whether two handlers are contending over the same rule.
+- If a sequence of steps has its own state and progress, model a Process Manager/Saga instead of creating hidden listener chains.
 
-## 14. Handler nên nhỏ và có trách nhiệm rõ
+## 14. Handlers Should Be Small With Clear Responsibilities
 
-Một event có thể có nhiều handler, nhưng mỗi handler nên thực hiện một phản ứng có tên và mục đích cụ thể.
+One event can have multiple handlers, but each handler should perform one named, specific reaction.
 
-Ví dụ:
+Examples:
 
 - `RecordBuyerExposureOnOrderPlaced`.
 - `UpdateCustomerOrderSummaryOnOrderPlaced`.
 - `ScheduleOrderConfirmationEmail`.
 - `StartFulfillmentProcessOnSalesOrderAccepted`.
 
-Tránh một handler lớn như `OrderPlacedHandler` vừa cập nhật tín dụng, vừa gửi email, gọi Inventory, cập nhật dashboard và ghi log. Khi một bước thất bại, rất khó xác định phần nào đã hoàn thành và phần nào cần retry.
+Avoid a monolithic handler like `OrderPlacedHandler` that updates credit, sends emails, calls Inventory, updates dashboards, and writes logs. When one step fails, it becomes hard to tell what completed and what needs retrying.
 
-Một handler nên:
+A handler should:
 
-- Nhận một event cụ thể.
-- Kiểm tra event có thuộc trách nhiệm của nó không.
-- Tải Aggregate cần thiết qua repository của context sở hữu.
-- Gọi hành vi domain hoặc query/projection logic phù hợp.
-- Ghi kết quả trong transaction phù hợp.
-- Xử lý duplicate, lỗi và retry theo contract.
+- Accept a specific event.
+- Verify the event falls under its responsibility.
+- Load necessary Aggregates via the owning context's repository.
+- Invoke domain behavior or query/projection logic appropriately.
+- Persist results in the appropriate transaction.
+- Handle duplicates, errors, and retries according to contract.
 
-Handler không nên trực tiếp sửa field nội bộ của Aggregate hoặc dùng repository của context khác để thay đổi dữ liệu ngoài quyền sở hữu.
+Handlers should not directly mutate internal fields of Aggregates or use repositories from another context to change data outside their ownership.
 
-## 15. Event handler và Application Service
+## 15. Event Handlers and Application Services
 
-Event handler thường là một entry point cho phản ứng, nhưng nó không thay thế Application Service hoặc Domain Service.
+An event handler is often an entry point for a reaction, but it does not replace an Application Service or Domain Service.
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Aggregate | Thay đổi state và bảo vệ invariant cục bộ |
-| Domain Event | Ghi nhận sự việc đã xảy ra |
-| Event Handler | Tiếp nhận event và kích hoạt phản ứng cụ thể |
-| Domain Service | Thực hiện quy tắc domain phối hợp nhiều đối tượng |
-| Application Service | Điều phối use case, repository và transaction |
-| Process Manager/Saga | Theo dõi quy trình dài, trạng thái chờ và compensation |
-| Infrastructure adapter | Gửi email, gọi HTTP, publish message, truy cập broker |
+| Aggregate | Changes state and protects local invariants |
+| Domain Event | Records what has happened |
+| Event Handler | Receives an event and triggers a specific reaction |
+| Domain Service | Executes domain rules coordinating multiple objects |
+| Application Service | Orchestrates use cases, repositories, and transactions |
+| Process Manager/Saga | Tracks long-running workflows, waiting states, and compensation |
+| Infrastructure adapter | Sends emails, makes HTTP calls, publishes messages, accesses brokers |
 
-Một handler có thể gọi Application Service hoặc một use case chuyên biệt, nhưng hãy tránh tạo chuỗi handler -> service -> handler khó theo dõi. Nếu phản ứng chỉ là một hành vi domain nhỏ, handler có thể tải Aggregate rồi gọi hành vi đó trực tiếp. Nếu nó là một quy trình có nhiều bước, một Application Service hoặc Process Manager có tên rõ ràng sẽ phù hợp hơn.
+A handler can invoke an Application Service or specialized use case, though avoid creating hard-to-follow handler -> service -> handler chains. If a reaction is just a small domain behavior, the handler can load the Aggregate and call it directly. If it is a multi-step workflow, a clearly named Application Service or Process Manager is a better fit.
 
-## 16. Tác dụng phụ bên ngoài phải có ranh giới riêng
+## 16. External Side Effects Need Separate Boundaries
 
-Một database transaction chỉ có thể rollback những thay đổi thuộc transactional resource mà nó quản lý. Nó không thể thu hồi email đã gửi, HTTP request đã được đối tác xử lý hoặc message đã được consumer nhận.
+A database transaction can only roll back changes belonging to transactional resources it manages. It cannot recall sent emails, HTTP requests already processed by a partner, or messages already consumed.
 
-Ví dụ:
+Example:
 
 ```text
 BEGIN TRANSACTION
@@ -472,25 +472,25 @@ BEGIN TRANSACTION
 ROLLBACK
 ```
 
-Nếu email đã được gửi trước khi rollback, khách nhận xác nhận cho một Order chưa được ghi nhận. Database không thể “hoàn tác” email.
+If the email was sent before rollback, the customer receives confirmation for an Order that was never persisted. The database cannot "undo" the email.
 
-Các tác dụng phụ bên ngoài thường nên được lên lịch sau commit bằng outbox hoặc cơ chế bền vững tương đương. Consumer/publisher xử lý retry và idempotency.
+External side effects should typically be scheduled after commit via an outbox or equivalent durable mechanism. Consumers/publishers handle retries and idempotency.
 
-### Gửi email
+### Sending Emails
 
-Thay vì gọi email provider trực tiếp trong handler đồng bộ trước commit, có thể ghi `OrderConfirmationRequested` vào outbox. Worker đọc message, gửi email và lưu trạng thái gửi. Nếu worker dừng giữa chừng, nó có thể retry theo idempotency key hoặc kiểm tra trạng thái provider nếu được hỗ trợ.
+Instead of calling an email provider directly inside a synchronous pre-commit handler, write `OrderConfirmationRequested` to the outbox. A worker reads the message, sends the email, and records delivery status. If the worker stops mid-way, it can retry with an idempotency key or check provider status if supported.
 
-### Gọi cổng thanh toán
+### Calling Payment Gateways
 
-Không nên gọi `capturePayment()` rồi kỳ vọng rollback database sẽ hoàn lại giao dịch nếu commit thất bại. Thanh toán có trạng thái và quy trình riêng. Dùng idempotency key, lưu payment intent/reference, xử lý kết quả không xác định và đối soát với provider.
+Do not call `capturePayment()` and expect a database rollback to refund the transaction if commit fails. Payments have their own state and lifecycle. Use idempotency keys, persist payment intents/references, handle undetermined outcomes, and reconcile with the provider.
 
-### Gọi Inventory hoặc Fulfillment
+### Calling Inventory or Fulfillment
 
-Nếu Inventory là Bounded Context riêng, Sales nên công bố Integration Event hoặc gửi command theo contract. Process Manager theo dõi `StockReserved`, `StockUnavailable` và các kết quả liên quan để cập nhật tiến trình Order.
+If Inventory is a separate Bounded Context, Sales should publish Integration Events or send commands per contract. A Process Manager tracks `StockReserved`, `StockUnavailable`, and related results to update Order progress.
 
-## 17. Ví dụ Java: thu thập Domain Event từ Aggregate
+## 17. Java Example: Collecting Domain Events From an Aggregate
 
-Một Aggregate có thể ghi nhận event trong quá trình thực hiện hành vi. Event được lấy ra ở application boundary để dispatch hoặc chuyển thành outbox message.
+An Aggregate can record events while executing behavior. Events are retrieved at the application boundary to dispatch or convert into outbox messages.
 
 ```java
 import java.time.Instant;
@@ -510,7 +510,7 @@ public record OrderPlaced(
 ) implements DomainEvent {}
 ```
 
-Aggregate minh họa:
+Illustrative Aggregate:
 
 ```java
 import java.time.Instant;
@@ -547,13 +547,13 @@ public class Order {
 }
 ```
 
-Đoạn code là minh họa. Trong triển khai thực tế, cần cân nhắc serialization, cách khôi phục pending event sau khi nạp Aggregate, event ID, thứ tự event và cách event được lưu cùng transaction. `pullDomainEvents()` nên được gọi ở application/persistence boundary, không để code bên ngoài sửa collection event của Aggregate.
+This snippet is illustrative. In real implementations, consider serialization, restoring pending events after loading an Aggregate, event IDs, event ordering, and saving events within the same transaction. `pullDomainEvents()` should be called at the application/persistence boundary without letting external code mutate the Aggregate's event collection.
 
-`eventId` được tạo một lần khi sự kiện được ghi nhận và phải được giữ nguyên khi đưa vào outbox hoặc retry. Không tạo ID mới cho mỗi lần publisher gửi lại, vì consumer cần nhận diện các lần giao lặp là cùng một sự kiện.
+`eventId` is generated once when the event is recorded and must stay unchanged when placed in the outbox or retried. Do not generate a new ID on each publisher retry, because consumers must recognize repeated deliveries as the same event.
 
-## 18. Ví dụ dispatch đồng bộ trong cùng transaction
+## 18. Example: Synchronous Dispatch in the Same Transaction
 
-Nếu `OrderPlaced` phải cập nhật Buyer Account ngay trong cùng transaction, application service có thể dispatch event trước commit:
+If `OrderPlaced` must update the Buyer Account immediately in the same transaction, the application service can dispatch events before commit:
 
 ```java
 import java.util.List;
@@ -595,15 +595,15 @@ public final class RecordBuyerExposureOnOrderPlaced
 }
 ```
 
-Trong ví dụ này, handler chạy đồng bộ trên transaction hiện tại nếu framework và repository được cấu hình tham gia cùng transaction. Nếu handler ném lỗi, exception phải được truyền ra ngoài để transaction rollback khi phản ứng là bắt buộc. Nếu handler bắt lỗi rồi bỏ qua, Order có thể được commit mà không cập nhật Buyer Account.
+In this example, the handler runs synchronously in the current transaction if the framework and repositories are configured to share the same transaction. If the handler throws an error, the exception must propagate out so the transaction rolls back when the reaction is mandatory. If the handler catches and swallows the error, the Order could commit without updating Buyer Account.
 
-Với Spring, mặc định transaction rollback cho unchecked exception (`RuntimeException` và `Error`); checked exception cần cấu hình `rollbackFor` nếu cũng phải làm rollback. Ví dụ này giả định lỗi domain là unchecked exception hoặc transaction được cấu hình rollback tương ứng.
+In Spring, transactions roll back by default for unchecked exceptions (`RuntimeException` and `Error`); checked exceptions need `rollbackFor` configured if they must also trigger rollback. This example assumes domain errors are unchecked exceptions or transactions are configured accordingly.
 
-Việc dispatch trước commit không có nghĩa mọi handler được phép gọi hệ thống ngoài. Handler này chỉ thay đổi dữ liệu nội bộ trong cùng transactional resource. Cũng cần optimistic locking hoặc cơ chế concurrency phù hợp cho Buyer Account.
+Pre-commit dispatch does not grant every handler permission to call external systems. This handler modifies only internal data in the same transactional resource. Optimistic locking or suitable concurrency control is also needed for Buyer Account.
 
-## 19. Ví dụ ghi Outbox cùng thay đổi domain
+## 19. Example: Writing Outbox Alongside Domain Changes
 
-Với phản ứng cần chạy sau commit hoặc được gửi sang hệ thống khác, application service có thể chuyển event thành outbox message trong transaction:
+For reactions that should run after commit or be sent to external systems, the application service can convert events into outbox messages within the transaction:
 
 ```java
 import java.util.List;
@@ -623,7 +623,7 @@ public void placeOrder(OrderId orderId) {
 }
 ```
 
-Sau commit, publisher đọc outbox và gửi message. Với Integration Event, adapter nên ánh xạ Domain Event sang contract công bố:
+After commit, a publisher reads the outbox and sends messages. For Integration Events, an adapter should map the Domain Event to a published contract:
 
 ```java
 public IntegrationMessage toIntegrationMessage(OrderPlaced event) {
@@ -638,150 +638,150 @@ public IntegrationMessage toIntegrationMessage(OrderPlaced event) {
 }
 ```
 
-Đây là ví dụ giản lược; contract thật cần dữ liệu consumer cần, schema version, event ID và các reference phù hợp. Không nên công bố object domain trực tiếp nếu điều đó làm consumer phụ thuộc vào cấu trúc nội bộ.
+This is a simplified example; real contracts need consumer-required data, schema version, event ID, and appropriate references. Do not publish domain objects directly if doing so couples consumers to internal structures.
 
-## 20. Lỗi handler và chính sách phục hồi
+## 20. Handler Failures and Recovery Policies
 
-Không nên xử lý mọi lỗi handler theo một cách. Hãy xác định loại phản ứng và hậu quả khi thất bại.
+Do not treat all handler failures identically. Identify the reaction type and failure impact.
 
-| Phản ứng | Nếu thất bại | Chiến lược phù hợp |
+| Reaction | If It Fails | Appropriate Strategy |
 |---|---|---|
-| Cập nhật Aggregate để bảo vệ invariant bắt buộc | Không thể chấp nhận trạng thái thiếu cập nhật | Rollback transaction hoặc phối hợp bằng cơ chế nhất quán tương đương |
-| Cập nhật projection | Có thể chấp nhận trễ | Retry, rebuild hoặc replay nguồn dữ liệu |
-| Gửi email xác nhận | Order vẫn có thể đã được đặt | Outbox, retry, trạng thái gửi và dead-letter khi cần |
-| Gửi Integration Event | Consumer có thể không biết sự việc | Outbox, retry, monitoring và idempotency |
-| Gọi payment provider | Kết quả có thể không xác định | Idempotency key, tra cứu trạng thái và reconciliation |
-| Chạy bước Saga | Quy trình có thể ở trạng thái trung gian | Process Manager, retry và compensation |
+| Updating Aggregate to protect mandatory invariant | Uncommitted/incomplete state is unacceptable | Roll back transaction or coordinate with an equivalent consistency mechanism |
+| Updating projection | Delay is acceptable | Retry, rebuild, or replay from source data |
+| Sending confirmation email | Order may still remain placed | Outbox, retries, delivery tracking, and dead-lettering when needed |
+| Sending Integration Event | Consumers may miss the occurrence | Outbox, retries, monitoring, and idempotency |
+| Calling payment provider | Outcome may be undetermined | Idempotency key, status inquiry, and reconciliation |
+| Running Saga step | Workflow may remain in intermediate state | Process Manager, retries, and compensation |
 
-Một handler bất đồng bộ cần chính sách retry có giới hạn, backoff, dead-letter hoặc cơ chế xử lý ngoại lệ. Retry vô hạn có thể làm một message lỗi chặn hàng đợi hoặc gây tải quá mức. Với phản ứng quan trọng, cần metric và cảnh báo để người vận hành biết message đang tồn đọng.
+An asynchronous handler needs bounded retry policies, backoff, dead-lettering, or exception handling. Infinite retries can let one bad message block a queue or cause overload. For critical reactions, metrics and alerts are needed so operators know messages are backing up.
 
-## 21. Quan sát và truy vết chuỗi phản ứng
+## 21. Observing and Tracing Reaction Chains
 
-Khi một event kích hoạt nhiều handler, cần có khả năng trả lời:
+When one event triggers multiple handlers, you must be able to answer:
 
-- Event nào đã phát sinh từ command nào?
-- Handler nào đã xử lý event?
-- Handler hoàn thành hay thất bại?
-- Có retry bao nhiêu lần?
-- Event có bị xử lý trùng không?
-- Phản ứng nào đang chờ hoặc bị đưa vào dead-letter?
+- Which events originated from which command?
+- Which handlers processed the event?
+- Did handlers succeed or fail?
+- How many retries occurred?
+- Was the event processed redundantly?
+- Which reactions are pending or routed to dead-letter?
 
-Các metadata hữu ích gồm:
+Useful metadata includes:
 
-| Metadata | Mục đích |
+| Metadata | Purpose |
 |---|---|
-| `eventId` | Nhận diện một event duy nhất |
-| `aggregateId` | Xác định Aggregate phát sinh event |
-| `aggregateVersion` | Theo dõi thứ tự thay đổi của Aggregate |
-| `occurredAt` | Thời điểm sự việc xảy ra theo nguồn domain |
-| `recordedAt` | Thời điểm event được lưu nhận |
-| `correlationId` | Nhóm các bước thuộc cùng một flow |
-| `causationId` | Truy ngược command/event gây ra event hiện tại |
-| `handlerName` | Nhận diện consumer đã xử lý |
-| `attempt` | Theo dõi số lần thử xử lý |
+| `eventId` | Identifies a unique event |
+| `aggregateId` | Identifies the Aggregate that emitted the event |
+| `aggregateVersion` | Tracks the Aggregate's change sequence |
+| `occurredAt` | Business timestamp per the domain source |
+| `recordedAt` | Timestamp when the event was stored |
+| `correlationId` | Groups steps belonging to the same flow |
+| `causationId` | Traces back to the command/event causing the current event |
+| `handlerName` | Identifies the consumer that processed it |
+| `attempt` | Tracks processing attempt count |
 
-Không nên đưa dữ liệu cá nhân hoặc toàn bộ Aggregate vào log chỉ để dễ debug. Chỉ ghi metadata cần thiết và áp dụng chính sách bảo vệ dữ liệu của hệ thống.
+Do not dump personal data or entire Aggregates into logs simply for debugging convenience. Log only necessary metadata and enforce the system's data protection policies.
 
-## 22. Những sai lầm thường gặp
+## 22. Common Mistakes
 
-**Phát event cho mọi thay đổi kỹ thuật.** Event nên diễn đạt sự việc có ý nghĩa domain, không phải mọi lần ORM flush hoặc mọi field được cập nhật.
+**Emitting events for every technical change.** Events should express domain-meaningful occurrences, not every ORM flush or updated field.
 
-**Dùng event handler thay cho hành vi trong Aggregate.** Nếu thay đổi chỉ thuộc nội bộ Aggregate, hãy thực hiện trực tiếp trong hành vi của nó.
+**Using event handlers instead of Aggregate behavior.** If a change is strictly internal to an Aggregate, perform it directly inside its behavior.
 
-**Cho rằng cùng Bounded Context thì luôn cùng transaction.** Cùng context chỉ nói về phạm vi mô hình và ngôn ngữ; transaction phải dựa trên invariant và consistency requirement.
+**Assuming same Bounded Context always means same transaction.** Same context only defines model and language scope; transactions must be grounded in invariants and consistency requirements.
 
-**Dispatch trước commit rồi gọi email hoặc HTTP.** Tác dụng phụ có thể xảy ra dù database rollback. Hãy dùng outbox hoặc cơ chế bền vững sau commit.
+**Dispatching before commit and calling email or HTTP.** Side effects can execute even if the database rolls back. Use an outbox or durable post-commit mechanism.
 
-**Dispatch sau commit trong bộ nhớ và cho rằng không mất event.** Process có thể dừng sau commit trước khi handler chạy. Nếu cần bảo đảm, hãy lưu ý định xử lý trong outbox cùng transaction.
+**Dispatching after commit in memory and assuming no events are lost.** The process can crash after commit before handlers run. If durability is needed, persist processing intent in an outbox in the same transaction.
 
-**Một handler làm quá nhiều việc.** Nhiều phản ứng không liên quan bị gộp khiến lỗi và retry khó kiểm soát. Tách handler theo trách nhiệm.
+**One handler doing too many things.** Combining unrelated reactions makes failures and retries hard to control. Split handlers by responsibility.
 
-**Không xử lý duplicate.** Broker và publisher có thể giao lại message. Handler phải idempotent hoặc deduplicate.
+**Not handling duplicates.** Brokers and publishers can redeliver messages. Handlers must be idempotent or deduplicate.
 
-**Giả định event luôn đến đúng thứ tự.** Retry và phân phối song song có thể làm event đến muộn hoặc đảo thứ tự. Dùng sequence/version khi thứ tự quan trọng.
+**Assuming events always arrive in order.** Retries and concurrent delivery can make events arrive late or out of order. Use sequence/version when order matters.
 
-**Để handler sửa dữ liệu context khác.** Mỗi context phải sở hữu Aggregate và invariant của mình. Hãy dùng Integration Event hoặc contract.
+**Letting handlers mutate another context's data.** Each context must own its Aggregates and invariants. Use Integration Events or contracts.
 
-**Tạo vòng lặp handler.** Một handler phát lại event cũ hoặc hai handler kích hoạt lẫn nhau có thể tạo chuỗi vô hạn. Chỉ phát event cho sự việc nghiệp vụ mới và theo dõi causation.
+**Creating handler loops.** A handler re-emitting old events or two handlers triggering each other can form infinite loops. Emit events only for new business occurrences and trace causation.
 
-**Không mô hình hóa trạng thái tiến trình.** Quy trình dài cần trạng thái chờ, thất bại, retry và compensation; một chuỗi listener không thay thế Process Manager.
+**Failing to model workflow progress state.** Long-running workflows need waiting states, failures, retries, and compensation; a chain of listeners cannot replace a Process Manager.
 
-## 23. Quy trình thiết kế phản ứng từ một Domain Event
+## 23. Process for Designing Reactions From a Domain Event
 
-Khi có một event mới, hãy thực hiện các bước sau:
+When introducing a new event, follow these steps:
 
-**Bước 1: Xác nhận sự việc.** Event mô tả điều gì đã xảy ra, do Aggregate nào phát sinh và khi nào được xem là sự thật?
+**Step 1: Confirm the occurrence.** What happened, which Aggregate raised it, and when is it considered a fact?
 
-**Bước 2: Liệt kê consumer.** Phần nào trong cùng context cần phản ứng? Có context hoặc hệ thống ngoài nào cần thông tin không?
+**Step 2: List consumers.** Which parts within the same context must react? Do any external contexts or systems need the information?
 
-**Bước 3: Phân loại từng phản ứng.** Thay đổi domain state, cập nhật projection, tác dụng phụ bên ngoài hay điều phối quy trình dài?
+**Step 3: Classify each reaction.** Domain state change, projection update, external side effect, or long-running workflow coordination?
 
-**Bước 4: Xác định invariant.** Nếu phản ứng thất bại, command gốc có được phép thành công không? Những thay đổi nào phải cùng commit?
+**Step 4: Identify invariants.** If the reaction fails, is the original command allowed to succeed? Which changes must commit together?
 
-**Bước 5: Chọn thời điểm dispatch.** Trước commit cho phản ứng nội bộ cần atomicity; sau commit cho phản ứng độc lập; outbox cho phản ứng cần giao bền vững.
+**Step 5: Choose dispatch timing.** Before commit for internal reactions needing atomicity; after commit for independent reactions; outbox for reactions needing durable delivery.
 
-**Bước 6: Xác định contract.** Event nội bộ có đủ dữ liệu không? Consumer ngoài cần Integration Event nào? Có cần snapshot hay chỉ reference?
+**Step 6: Define contracts.** Does the internal event carry sufficient data? Which Integration Event do external consumers need? Are snapshots or only references required?
 
-**Bước 7: Thiết kế idempotency và ordering.** Event ID, unique constraint, aggregate version, correlation/causation và thứ tự theo key.
+**Step 7: Design idempotency and ordering.** Event IDs, unique constraints, aggregate versions, correlation/causation, and keyed ordering.
 
-**Bước 8: Thiết kế failure path.** Retry, backoff, dead-letter, reconciliation, compensation hoặc thông báo cho người dùng.
+**Step 8: Design failure paths.** Retries, backoff, dead-lettering, reconciliation, compensation, or user notifications.
 
-**Bước 9: Kiểm tra ranh giới context.** Không để handler truy cập trực tiếp mô hình hoặc database nội bộ của context khác.
+**Step 9: Verify context boundaries.** Do not let handlers directly access internal models or databases of other contexts.
 
-**Bước 10: Kiểm thử toàn flow.** Bao gồm rollback, crash sau commit, duplicate delivery, event đến muộn và handler thất bại.
+**Step 10: Test the full flow.** Include rollbacks, crashes after commit, duplicate deliveries, late events, and handler failures.
 
-## 24. Checklist cho Domain Event handler
+## 24. Checklist for Domain Event Handlers
 
-- [ ] Event diễn đạt một sự việc nghiệp vụ đã xảy ra.
-- [ ] Aggregate phát event sau khi hành vi domain hợp lệ.
-- [ ] Handler có tên và trách nhiệm rõ ràng.
-- [ ] Hành vi thuộc nội bộ Aggregate vẫn nằm trên Aggregate Root.
-- [ ] Phản ứng được phân loại theo domain state, projection, side effect hoặc process.
-- [ ] Transaction boundary dựa trên invariant, không dựa riêng vào Bounded Context.
-- [ ] Handler chạy trước commit chỉ thực hiện việc có thể tham gia cùng transaction.
-- [ ] Side effect bên ngoài không được giả định là rollback cùng database.
-- [ ] Phản ứng cần giao bền vững được ghi qua Outbox hoặc cơ chế tương đương.
-- [ ] Consumer có idempotency hoặc deduplication.
-- [ ] Thứ tự event được xử lý bằng version/sequence khi cần.
-- [ ] Có correlation/causation để truy vết chuỗi phản ứng.
-- [ ] Retry có giới hạn và có xử lý dead-letter/reconciliation phù hợp.
-- [ ] Handler không sửa trực tiếp Aggregate thuộc Bounded Context khác.
-- [ ] Có test cho rollback, duplicate, retry và lỗi ngoài hệ thống.
+- [ ] Events express a business occurrence that has happened.
+- [ ] Aggregates emit events after valid domain behavior.
+- [ ] Handlers have clear names and responsibilities.
+- [ ] Behavior internal to an Aggregate remains on the Aggregate Root.
+- [ ] Reactions are classified by domain state, projection, side effect, or process.
+- [ ] Transaction boundaries are based on invariants, not solely on Bounded Context.
+- [ ] Pre-commit handlers perform only work that can share the same transaction.
+- [ ] External side effects are never assumed to roll back with the database.
+- [ ] Reactions requiring durable delivery are persisted via Outbox or equivalent.
+- [ ] Consumers implement idempotency or deduplication.
+- [ ] Event ordering is handled via version/sequence when required.
+- [ ] Correlation/causation exist to trace reaction chains.
+- [ ] Retries are bounded and dead-letter/reconciliation handling is in place.
+- [ ] Handlers do not directly modify Aggregates belonging to other Bounded Contexts.
+- [ ] Tests cover rollbacks, duplicates, retries, and external failures.
 
-## 25. Bài tập tự kiểm tra
+## 25. Self-Check Exercise
 
-Một hệ thống thương mại điện tử phát sinh `OrderPlaced` sau khi Sales chấp nhận đơn. Các phản ứng được yêu cầu:
+An e-commerce system emits `OrderPlaced` after Sales accepts an order. Required reactions:
 
-1. Ghi nhận khoản mua chịu của Buyer Account trong Sales.
-2. Cập nhật lịch sử mua hàng để màn hình khách hàng hiển thị số đơn mới.
-3. Gửi email xác nhận đơn.
-4. Yêu cầu Inventory giữ hàng.
-5. Cập nhật dashboard doanh thu trong ngày.
+1. Record Buyer Account credit exposure in Sales.
+2. Update order history so the customer's screen displays the new order.
+3. Send an order confirmation email.
+4. Request Inventory to reserve stock.
+5. Update the daily revenue dashboard.
 
-Hãy phân loại từng phản ứng và trả lời:
+Classify each reaction and answer:
 
-- Phản ứng nào có thể cần nằm trong cùng transaction với việc đặt Order?
-- Phản ứng nào có thể chạy sau commit và chấp nhận eventual consistency?
-- Phản ứng nào nên dùng Outbox?
-- Inventory cần nhận Domain Event nội bộ hay Integration Event?
-- Nếu email gửi thành công nhưng worker dừng trước khi ghi nhận kết quả, cần làm gì để tránh gửi trùng ngoài ý muốn?
-- Nếu `OrderPlaced` được giao hai lần, làm sao tránh tăng khoản mua chịu hai lần?
-- Nếu dashboard chưa cập nhật, Order có nên bị rollback không?
+- Which reaction might need to be in the same transaction as placing the Order?
+- Which reactions can run after commit and accept eventual consistency?
+- Which reactions should use an Outbox?
+- Should Inventory receive an internal Domain Event or an Integration Event?
+- If the email sends successfully but the worker crashes before recording the outcome, how do you avoid unintended duplicate emails?
+- If `OrderPlaced` is delivered twice, how do you avoid increasing credit exposure twice?
+- If the dashboard has not updated yet, should the Order be rolled back?
 
-Gợi ý:
+Hints:
 
-| Phản ứng | Phân loại | Cách xử lý có thể phù hợp |
+| Reaction | Classification | Potentially Appropriate Handling |
 |---|---|---|
-| Ghi nhận Buyer Exposure | Domain state trong Sales | Cùng transaction nếu hạn mức là invariant cần cập nhật tức thời; có thể phối hợp bằng Domain Service trước khi phát event |
-| Cập nhật lịch sử mua hàng | Read projection | Sau commit, retry/rebuild nếu lỗi |
-| Gửi email | Tác dụng phụ bên ngoài | Outbox và worker; idempotency/provider reference nếu hỗ trợ |
-| Yêu cầu Inventory giữ hàng | Tích hợp Bounded Context | Integration Event/command qua contract, Outbox và Process Manager nếu flow cần theo dõi |
-| Cập nhật dashboard | Projection/reporting | Bất đồng bộ, có thể trễ và có khả năng rebuild |
+| Record Buyer Exposure | Domain state in Sales | Same transaction if credit limit is an invariant needing immediate update; may coordinate via Domain Service before raising event |
+| Update order history | Read projection | After commit, retry/rebuild on failure |
+| Send email | External side effect | Outbox and worker; idempotency/provider reference if supported |
+| Request Inventory stock reservation | Bounded Context integration | Integration Event/command via contract, Outbox, and Process Manager if flow tracking is needed |
+| Update dashboard | Projection/reporting | Asynchronous, tolerates lag, and rebuildable |
 
-Nếu dashboard chưa cập nhật, thường không cần rollback Order vì đây là dữ liệu đọc tổng hợp. Nếu Inventory chưa giữ được hàng, kết quả phụ thuộc policy: Order có thể ở trạng thái `PendingStock`, chuyển sang `Rejected` hoặc chạy quy trình bù trừ. Không nên giả định mọi phản ứng đều phải thành công trong cùng một transaction.
+If the dashboard has not updated yet, rolling back the Order is usually unnecessary since it is aggregated read data. If Inventory fails to reserve stock, the outcome depends on policy: the Order can enter `PendingStock`, transition to `Rejected`, or run a compensation flow. Do not assume every reaction must succeed in a single transaction.
 
-## Kết luận
+## Conclusion
 
-Domain Event cho phép các phần khác trong mô hình phản ứng với một sự việc nghiệp vụ đã xảy ra. Nhưng event không quyết định sẵn phản ứng phải đồng bộ, bất đồng bộ hay nằm trong cùng transaction. Hãy phân loại phản ứng theo trách nhiệm domain, invariant và tác dụng phụ thực tế.
+Domain Events allow other parts of the model to react to a business occurrence that has happened. Yet an event does not predetermine whether reactions must be synchronous, asynchronous, or share a transaction. Classify reactions by domain responsibility, invariants, and actual side effects.
 
-Phản ứng nội bộ cần bảo vệ invariant có thể phải chạy trước commit trong cùng transaction, hoặc được phối hợp bằng một use case/Domain Service rõ ràng. Projection và thông báo có thể chạy sau commit nếu chấp nhận eventual consistency. Tác dụng phụ bên ngoài cần cơ chế bền vững như Transactional Outbox, idempotency và retry. Khi quy trình đi qua Bounded Context hoặc kéo dài nhiều bước, Integration Event và Process Manager/Saga giúp giữ quyền sở hữu mô hình và quản lý trạng thái trung gian. Thiết kế handler nhỏ, có thể truy vết và có chính sách lỗi rõ ràng giúp event-driven behavior đáng tin cậy hơn.
+Internal reactions protecting invariants may need to run before commit in the same transaction, or be coordinated explicitly by a use case/Domain Service. Projections and notifications can run after commit if eventual consistency is acceptable. External side effects need durable mechanisms such as Transactional Outbox, idempotency, and retries. When workflows cross Bounded Contexts or span multiple steps, Integration Events and Process Managers/Sagas preserve model ownership and manage intermediate states. Designing small, traceable handlers with clear failure policies makes event-driven behavior far more reliable.

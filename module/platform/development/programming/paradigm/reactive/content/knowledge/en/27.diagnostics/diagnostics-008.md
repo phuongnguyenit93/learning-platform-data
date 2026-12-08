@@ -1,33 +1,33 @@
-# Truy vết phân tán qua ranh giới bất đồng bộ
+# Distributed Tracing Across Asynchronous Boundaries
 
-Trong một ứng dụng reactive, một yêu cầu có thể đi qua nhiều operator, đổi scheduler, gọi dịch vụ HTTP, được ghi vào broker rồi tiếp tục xử lý ở một consumer khác. Mỗi bước có thể chạy trên thread khác nhau và ở thời điểm khác nhau. Khi một yêu cầu chậm hoặc thất bại, log riêng lẻ của từng thành phần thường không đủ để trả lời câu hỏi: yêu cầu bắt đầu ở đâu, đã đi qua những service nào, mất bao lâu ở mỗi chặng và lỗi xuất hiện tại bước nào?
+In a reactive application, a single request may pass through multiple operators, switch schedulers, make HTTP calls, be written to a broker, and continue processing in another consumer. Each step can execute on a different thread and at a different time. When a request is slow or fails, isolated logs from individual components are rarely enough to answer: where did the request start, which services did it traverse, how long did each leg take, and at which step did the error occur?
 
-**Truy vết phân tán (distributed tracing)** giải quyết bài toán đó bằng cách gắn các thao tác liên quan vào cùng một trace. Mỗi thao tác quan trọng được biểu diễn bằng một span có thời điểm bắt đầu, kết thúc, quan hệ nhân quả, thuộc tính và trạng thái. Trace context được truyền qua các ranh giới HTTP, message broker và luồng thực thi bất đồng bộ để thành phần tiếp theo có thể tiếp tục trace ban đầu.
+**Distributed tracing** solves this problem by linking related operations into a single trace. Each significant operation is represented by a span with a start time, end time, causal relationship, attributes, and status. Trace context is propagated across HTTP, message broker, and asynchronous execution boundaries so downstream components can continue the original trace.
 
-Trong Project Reactor, `Mono` và `Flux` giúp kết hợp các thao tác bất đồng bộ; `publishOn`, `subscribeOn`, `flatMap` và các nguồn sự kiện có thể tạo ra nhiều ranh giới thực thi. Việc đổi thread không được làm mất quan hệ trace. Bài học này thuộc chương **Chẩn đoán** của REACTIVE_PROGRAMMING, tập trung vào cách duy trì ngữ cảnh truy vết từ request đầu tiên tới các callback, scheduler, service và consumer xử lý message.
+In Project Reactor, `Mono` and `Flux` compose asynchronous operations; `publishOn`, `subscribeOn`, `flatMap`, and event sources can introduce multiple execution boundaries. Switching threads must not break trace relationships. This lesson belongs to the **Diagnostics** chapter of `REACTIVE_PROGRAMMING`, focusing on maintaining tracing context from the initial request through callbacks, schedulers, services, and message-processing consumers.
 
-## Trace, span và quan hệ nhân quả
+## Traces, Spans, and Causal Relationships
 
-Một trace là đồ thị các span có quan hệ với nhau, thường biểu diễn một hành trình xử lý bắt đầu từ một request hoặc một sự kiện. Mỗi span mô tả một thao tác có thời lượng, ví dụ:
+A trace is a graph of related spans, typically representing an execution journey starting from a request or event. Each span describes a timed operation, for example:
 
-- Nhận HTTP request tại Order API.
-- Truy vấn database để đọc đơn hàng.
-- Gọi Payment Service qua HTTP.
-- Publish `OrderPlaced` lên broker.
-- Consumer nhận message và cập nhật tồn kho.
+- Receiving an HTTP request at the Order API.
+- Querying the database to read an order.
+- Calling the Payment Service over HTTP.
+- Publishing `OrderPlaced` to a broker.
+- A consumer receiving the message and updating inventory.
 
-Các định danh thường gặp:
+Common identifiers:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| `traceId` | Định danh trace; các span thuộc cùng hành trình chia sẻ trace ID |
-| `spanId` | Định danh duy nhất của một span trong trace |
-| `parentSpanId` | Span cha tạo ra hoặc khởi phát span hiện tại theo quan hệ nhân quả |
-| `traceFlags` | Cờ trong trace context, thường bao gồm thông tin sampled |
-| `tracestate` | Dữ liệu trạng thái bổ sung theo định dạng của hệ thống tracing/vendor |
-| `baggage` | Các cặp key/value cần truyền theo hành trình, nếu chính sách cho phép |
+| `traceId` | Trace identifier; spans belonging to the same journey share a trace ID |
+| `spanId` | Unique identifier of a span within a trace |
+| `parentSpanId` | The parent span that causally created or triggered the current span |
+| `traceFlags` | Flags in the trace context, typically including sampled state |
+| `tracestate` | Additional vendor/tracing-system-specific state data |
+| `baggage` | Key/value pairs propagated along the journey, when permitted by policy |
 
-Ví dụ một trace của yêu cầu xem trạng thái đơn hàng:
+Example trace for a request checking order status:
 
 ```mermaid
 flowchart TD
@@ -38,58 +38,58 @@ flowchart TD
     E --> F[DB client span: update view counter]
 ```
 
-Span con không nhất thiết chạy lồng nhau trên cùng thread. Một span có thể được khởi tạo khi gửi message và span consumer bắt đầu sau vài mili giây hoặc vài phút. Quan hệ cha-con mô tả quan hệ nhân quả, không phải quan hệ call stack đồng bộ.
+Child spans do not have to run nested on the same thread. A span may be started when sending a message, and the consumer span may start milliseconds or minutes later. Parent-child relationships describe causality, not synchronous call-stack nesting.
 
-Trong xử lý batch hoặc fan-in, một span có thể phụ thuộc vào nhiều message/trace context. Khi đó, mô hình tracing có thể dùng **span links** để liên kết span xử lý với nhiều span nguồn thay vì giả định chỉ có một parent duy nhất. Cách chọn parent hay link phụ thuộc semantics của messaging và convention mà hệ thống đang áp dụng.
+In batch processing or fan-in scenarios, a span may depend on multiple messages/trace contexts. In such cases, the tracing model can use **span links** to associate a processing span with multiple source spans instead of assuming a single parent. Choosing between a parent and a link depends on messaging semantics and the conventions adopted by the system.
 
-## Vì sao ranh giới bất đồng bộ dễ làm mất trace context?
+## Why Do Asynchronous Boundaries Easily Lose Trace Context?
 
-Trong mã imperative truyền thống, một số thư viện lưu thông tin request trong `ThreadLocal`, ví dụ MDC của logging hoặc context của tracing. Cách này dựa trên giả định một thao tác tiếp tục chạy trên cùng thread hoặc thư viện sẽ tự sao chép context khi chuyển thread.
+In traditional imperative code, some libraries store request state in `ThreadLocal`, such as logging MDC or tracing context. This relies on the assumption that an operation continues on the same thread or that the library copies context when switching threads.
 
-Pipeline reactive không bảo đảm giả định đó:
+Reactive pipelines do not guarantee that assumption:
 
-- `publishOn` chuyển callback downstream sang worker khác.
-- `subscribeOn` thay đổi nơi subscription và nguồn bắt đầu thực thi.
-- `flatMap` có thể chạy nhiều inner Publisher đồng thời.
-- Callback của HTTP client, broker hoặc scheduler có thể chạy trên thread do thư viện quản lý.
-- Message được đưa vào queue rồi xử lý sau khi request ban đầu đã kết thúc.
+- `publishOn` shifts downstream callbacks onto another worker.
+- `subscribeOn` changes where subscription and the source begin executing.
+- `flatMap` can run multiple inner Publishers concurrently.
+- HTTP client, broker, or scheduler callbacks can run on library-managed threads.
+- Messages are queued and processed after the original request has finished.
 
-Nếu trace context chỉ nằm trong `ThreadLocal`, callback ở thread khác có thể không thấy span hiện tại. Hậu quả thường thấy là trace bị tách thành nhiều trace độc lập, log không có `traceId`, hoặc span con bị gắn nhầm parent. Việc truyền một biến `traceId` thủ công trong một vài lambda cũng không giải quyết đầy đủ lifecycle, span parent, sampling và propagation qua network.
+If trace context lives only in `ThreadLocal`, callbacks on another thread may not see the current span. Common consequences include traces splitting into disconnected traces, logs missing `traceId`, or child spans attaching to the wrong parent. Manually passing a `traceId` variable into a few lambdas also fails to cover full lifecycle, parent spans, sampling, and network propagation.
 
-## Phân biệt trace context, correlation ID và business ID
+## Distinguishing Trace Context, Correlation ID, and Business ID
 
-Ba loại định danh này phục vụ những mục đích khác nhau:
+These three identifiers serve different purposes:
 
-| Định danh | Mục đích | Ví dụ |
+| Identifier | Purpose | Example |
 |---|---|---|
-| Trace ID | Nối các span kỹ thuật trong một hành trình quan sát | `4bf92f3577b34da6a3ce929d0e0e4736` |
-| Correlation ID | Liên kết các log/message thuộc cùng một quy trình theo quy ước ứng dụng | `corr-order-flow-847` |
-| Business ID | Định danh thực thể nghiệp vụ | `order-847` |
+| Trace ID | Links technical spans within one observability journey | `4bf92f3577b34da6a3ce929d0e0e4736` |
+| Correlation ID | Links logs/messages belonging to the same workflow by application convention | `corr-order-flow-847` |
+| Business ID | Identifies a business entity | `order-847` |
 
-Một trace có thể chứa nhiều order hoặc nhiều message; một order cũng có thể xuất hiện trong nhiều trace khác nhau, ví dụ tạo đơn, thanh toán và giao hàng là các hành trình riêng. Vì vậy, không nên dùng `orderId` làm trace ID hoặc giả định correlation ID thay thế được trace context chuẩn.
+A single trace can span multiple orders or messages; conversely, one order can appear across multiple distinct traces, such as order creation, payment, and shipping as separate journeys. Therefore, do not use `orderId` as a trace ID or assume a correlation ID replaces standard trace context.
 
-Business ID thường phù hợp để tìm log hoặc dữ liệu nghiệp vụ. Trace ID phù hợp để mở trace và xem quan hệ giữa các span. Correlation ID hữu ích khi quy trình nghiệp vụ kéo dài qua nhiều trace hoặc cần nối các bước mà không phải cùng một trace runtime.
+Business IDs are great for searching business logs or records. Trace IDs are great for opening a trace and viewing relationships between spans. Correlation IDs are helpful when a business workflow spans multiple traces or needs to tie steps together outside a single runtime trace.
 
-## W3C Trace Context: định dạng truyền qua ranh giới
+## W3C Trace Context: Propagation Format Across Boundaries
 
-W3C Trace Context định nghĩa cách truyền ngữ cảnh truy vết qua HTTP bằng các header tiêu chuẩn, quan trọng nhất là:
+W3C Trace Context defines how to propagate tracing context over HTTP via standard headers, most importantly:
 
-- `traceparent`: mang version, trace ID, parent ID và trace flags.
-- `tracestate`: mang trạng thái bổ sung theo quy tắc của các tracing system tham gia.
+- `traceparent`: carries version, trace ID, parent ID, and trace flags.
+- `tracestate`: carries additional state according to participating tracing systems.
 
-Một `traceparent` có dạng minh họa:
+An illustrative `traceparent` looks like:
 
 ```text
 traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
 ```
 
-Các phần được phân tách bằng dấu gạch ngang: version `00`, trace ID, parent span ID và flags `01`. Đây là ví dụ minh họa định dạng; ứng dụng không nên tự ghép chuỗi hoặc tự tạo trace ID bằng cách nối UUID. Hãy dùng propagator của OpenTelemetry hoặc instrumentation của thư viện để inject và extract context đúng chuẩn.
+Segments are hyphen-delimited: version `00`, trace ID, parent span ID, and flags `01`. This is a format illustration; applications should not manually concatenate strings or synthesize trace IDs from UUIDs. Use an OpenTelemetry propagator or library instrumentation to inject and extract context properly.
 
-Khi một HTTP client đã được instrument, thư viện tracing thường tự inject `traceparent` và `tracestate` vào request outbound. Server nhận request extract context để tạo server span con. Cấu hình cụ thể phụ thuộc stack và phiên bản, nhưng nguyên tắc là các thành phần phải dùng cùng chuẩn propagation.
+When an HTTP client is instrumented, the tracing library usually injects `traceparent` and `tracestate` into outbound requests automatically. The receiving server extracts the context to create a child server span. Exact configuration depends on stack and versions, but the principle is that all components must share the same propagation standard.
 
-## Reactor Context và ThreadLocal có vai trò khác nhau
+## Reactor Context and ThreadLocal Have Different Roles
 
-Reactor cung cấp `Context` gắn với subscription. Context không phải map toàn cục và cũng không phải `ThreadLocal`; nó được truyền theo đường subscribe của một pipeline. Operator có thể đọc context bằng `deferContextual` và ghi metadata bằng `contextWrite`.
+Reactor provides `Context` bound to a subscription. Context is neither a global map nor a `ThreadLocal`; it propagates along a pipeline's subscribe path. Operators can read context using `deferContextual` and write metadata using `contextWrite`.
 
 ```java
 import reactor.core.publisher.Mono;
@@ -101,9 +101,9 @@ Mono<String> response = Mono.deferContextual(context -> {
 }).contextWrite(Context.of("correlationId", "corr-847"));
 ```
 
-`contextWrite` đặt context cho subscription; `deferContextual` đọc context đó khi nguồn được subscribe. Context truyền theo subscription nên không phụ thuộc callback có chạy trên thread nào. Cần nhớ hướng lan truyền: `contextWrite` tác động tới các operator upstream của nó trong chuỗi subscription, không phải các operator downstream đứng trước nó trong cách đọc từ trái sang phải.
+`contextWrite` sets the context for the subscription; `deferContextual` reads that context when the source is subscribed to. Because context travels with the subscription, it does not depend on which thread runs a callback. Remember the propagation direction: `contextWrite` affects operators upstream of it in the subscription chain, not operators downstream (to its right when reading left-to-right).
 
-Ví dụ kiểm tra context qua một ranh giới scheduler:
+Example testing context across a scheduler boundary:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -123,23 +123,23 @@ StepVerifier.create(pipeline)
     .verifyComplete();
 ```
 
-Giá trị context vẫn có thể được đọc trong pipeline sau khi đổi scheduler. Đây là cơ chế context của Reactor; việc MDC hoặc API tracing dựa trên `ThreadLocal` nhìn thấy context đó cần bridge/instrumentation tương ứng.
+The context value remains readable inside the pipeline after switching schedulers. This is Reactor's context mechanism; making `ThreadLocal`-based MDC or tracing APIs see that context requires an appropriate bridge/instrumentation.
 
-Không nên lưu toàn bộ object request hoặc dữ liệu nhạy cảm vào Reactor Context. Context phù hợp với metadata nhỏ gắn với subscription như correlation ID, tenant ID đã được xác thực hoặc trace context. Tránh dùng nó như kho state mutable dùng chung.
+Do not store entire request objects or sensitive data in Reactor Context. Context suits small subscription-scoped metadata such as a correlation ID, authenticated tenant ID, or trace context. Avoid using it as shared mutable state.
 
-## Tích hợp tracing trong Spring WebFlux
+## Integrating Tracing in Spring WebFlux
 
-Trong ứng dụng Spring Boot WebFlux, cách bền vững thường là dùng Micrometer Observation/Micrometer Tracing hoặc OpenTelemetry instrumentation thay vì tự thêm header ở mọi controller. Khi tracing được cấu hình đúng:
+In Spring Boot WebFlux applications, the sustainable approach is usually Micrometer Observation / Micrometer Tracing or OpenTelemetry instrumentation rather than manually adding headers in every controller. When tracing is properly configured:
 
-1. HTTP server instrumentation tạo span cho request inbound.
-2. Trace context được gắn với execution context của request.
-3. HTTP client được instrument tạo client span và inject trace context vào request outbound.
-4. Logging correlation có thể đưa `traceId` và `spanId` vào MDC khi context propagation được bật và cấu hình đúng.
-5. Exporter gửi span tới backend quan sát như OpenTelemetry Collector hoặc tracing backend.
+1. HTTP server instrumentation creates a span for the inbound request.
+2. Trace context is bound to the request's execution context.
+3. Instrumented HTTP clients create client spans and inject trace context into outbound requests.
+4. Logging correlation can populate `traceId` and `spanId` in MDC when context propagation is enabled and configured properly.
+5. An exporter sends spans to an observability backend such as OpenTelemetry Collector or a tracing backend.
 
-Với Spring Boot, các dependency thường gặp gồm Actuator, bridge Micrometer Tracing phù hợp (ví dụ bridge OpenTelemetry) và exporter/OTLP registry tương ứng. Nên để dependency management của Spring Boot quản lý phiên bản tương thích; tránh tự ghép các phiên bản Micrometer, Reactor và OpenTelemetry không tương thích.
+With Spring Boot, common dependencies include Actuator, the appropriate Micrometer Tracing bridge (e.g., the OpenTelemetry bridge), and the corresponding OTLP exporter/registry. Let Spring Boot's dependency management coordinate compatible versions; avoid manually mixing incompatible versions of Micrometer, Reactor, and OpenTelemetry.
 
-Ví dụ một service gọi WebClient:
+Example of a service calling `WebClient`:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -165,64 +165,64 @@ class PaymentClient {
 }
 ```
 
-Đoạn code không tự tạo header `traceparent`. Khi WebClient builder và tracing instrumentation được cấu hình trong ứng dụng, client instrumentation có thể tạo span và inject context tự động. Nếu tạo `WebClient` thủ công ngoài builder đã được instrument hoặc dùng HTTP client không có instrumentation, propagation có thể bị mất; hãy xác minh cấu hình và trace thực tế.
+This code does not create `traceparent` headers manually. When the `WebClient.Builder` and tracing instrumentation are configured in the application, client instrumentation creates spans and injects context automatically. If you instantiate `WebClient` manually bypassing the instrumented builder or use an uninstrumented HTTP client, propagation may break; verify configuration and actual traces.
 
-### Không kết thúc span tại assembly time
+### Do Not End Spans at Assembly Time
 
-Một lỗi phổ biến là tạo span khi lắp ráp pipeline rồi đóng span ngay sau khi trả về Publisher:
+A common mistake is starting a span during pipeline assembly and closing it immediately after returning the Publisher:
 
 ```java
-// Sai về lifecycle: Publisher chưa chắc đã chạy xong khi span bị đóng.
+// Incorrect lifecycle: the Publisher may not have finished running when the span is closed.
 Span span = tracer.nextSpan().name("load-payment").start();
 Mono<PaymentStatus> result = paymentClient.getStatus(id);
 span.end();
 ```
 
-Assembly chỉ tạo mô tả pipeline. Công việc có thể bắt đầu sau đó khi có subscription và hoàn tất bất đồng bộ. Span phải bao phủ khoảng thời gian thực thi cần quan sát, kể cả khi kết thúc bằng lỗi hoặc cancellation. Ưu tiên instrumentation đã hỗ trợ Reactor; nếu tạo span thủ công, quản lý lifecycle bằng các tín hiệu reactive (`doOnError`, `doFinally` hoặc API observation reactive phù hợp), và bảo đảm context được khôi phục đúng trong callback.
+Assembly only builds the pipeline description. Work may start later upon subscription and complete asynchronously. A span must cover the execution interval being observed, even if it ends with an error or cancellation. Prefer Reactor-aware instrumentation; if creating spans manually, manage their lifecycle using reactive signals (`doOnError`, `doFinally`, or reactive observation APIs), and ensure context is properly restored in callbacks.
 
-Không giữ `Scope` dựa trên ThreadLocal mở xuyên suốt một pipeline bất đồng bộ. Scope chỉ nên bao quanh đoạn code đồng bộ đang chạy trên thread hiện tại; context cần được truyền qua cơ chế hỗ trợ reactive.
+Do not keep a `ThreadLocal`-based `Scope` open across an asynchronous pipeline. A `Scope` should only wrap synchronous code running on the current thread; context must travel through reactive-aware propagation.
 
-## Context propagation qua scheduler
+## Context Propagation Across Schedulers
 
-Reactor Context và tracing context phải được kết nối với nhau khi thư viện tracing dựa trên `ThreadLocal`/MDC. Các phiên bản Reactor và Micrometer hiện đại có hỗ trợ context propagation thông qua integration tương ứng. Tùy phiên bản và cấu hình, ứng dụng có thể cần bật chế độ automatic context propagation hoặc dùng các operator/bridge được cung cấp.
+Reactor Context and tracing context must be bridged when tracing libraries rely on `ThreadLocal`/MDC. Modern versions of Reactor and Micrometer support context propagation through corresponding integrations. Depending on versions and configuration, an application may need to enable automatic context propagation or use provided operators/bridges.
 
-Với Reactor có hỗ trợ automatic context propagation, một ứng dụng có thể bật hook ở giai đoạn khởi động:
+With Reactor versions supporting automatic context propagation, an application can enable the hook at startup:
 
 ```java
 import reactor.core.publisher.Hooks;
 
-// Thực hiện một lần khi khởi động ứng dụng, trước khi tạo pipeline.
+// Execute once during application startup, before creating pipelines.
 Hooks.enableAutomaticContextPropagation();
 ```
 
-Hook này giúp khôi phục các giá trị ThreadLocal đã được đăng ký với context-propagation library khi callback reactive được thực thi. Nó không tự truyền mọi ThreadLocal tùy ý, không thay thế instrumentation cho HTTP/broker client và không biến state mutable thành thread-safe. Chỉ bật khi phiên bản và thư viện tích hợp hỗ trợ; xác minh bằng test qua `publishOn`, `subscribeOn` và callback bất đồng bộ.
+This hook helps restore `ThreadLocal` values registered with the context-propagation library whenever reactive callbacks execute. It does not automatically propagate arbitrary `ThreadLocal`s, replace HTTP/broker client instrumentation, or make mutable state thread-safe. Enable it only when supported by your versions and integrations; verify with tests across `publishOn`, `subscribeOn`, and asynchronous callbacks.
 
-Nếu chỉ cần metadata nghiệp vụ, Reactor Context thường đủ và rõ ràng hơn việc dựa vào MDC. MDC là cơ chế logging gắn với thread; Reactor Context gắn với subscription. Bridge giúp đồng bộ hai cơ chế trong phạm vi callback, nhưng không nên coi chúng là cùng một loại state.
+If you only need business metadata, Reactor Context is usually sufficient and clearer than relying on MDC. MDC is a thread-bound logging mechanism; Reactor Context is subscription-bound. A bridge synchronizes the two during callbacks, but they should not be treated as the same kind of state.
 
-## Truyền trace context qua message broker
+## Propagating Trace Context Through Message Brokers
 
-HTTP request có response gắn với một thời gian xử lý tương đối ngắn. Message broker tạo ranh giới bất đồng bộ rõ hơn: producer có thể kết thúc trước khi consumer bắt đầu. Trace context phải được serialize vào message headers khi publish và extract khi consume.
+HTTP requests have responses tied to relatively short processing windows. Message brokers introduce an even clearer asynchronous boundary: the producer may finish before the consumer starts. Trace context must be serialized into message headers on publish and extracted on consume.
 
-Luồng khái quát:
+High-level flow:
 
 ```mermaid
 sequenceDiagram
     participant API as Order API
     participant B as Broker
     participant C as Inventory Consumer
-    API->>API: Tạo producer span
+    API->>API: Create producer span
     API->>B: Publish message + traceparent
-    API-->>API: Kết thúc request/producer span
+    API-->>API: End request/producer span
     B->>C: Deliver message + headers
-    C->>C: Extract context, tạo consumer span
-    C->>C: Xử lý inventory
+    C->>C: Extract context, create consumer span
+    C->>C: Process inventory
 ```
 
-Với một message đơn lẻ, consumer span thường có quan hệ nhân quả với producer span. Với batch gồm nhiều message, có thể dùng span links để liên kết consumer span với nhiều context nguồn. Điều này giúp trace phản ánh đúng việc một consumer batch không nhất thiết có một parent duy nhất.
+For a single message, the consumer span usually has a causal relationship to the producer span. For batches containing multiple messages, span links can connect the consumer span to multiple source contexts. This accurately reflects that a batch consumer does not necessarily have a single parent.
 
-### Inject context vào header bằng OpenTelemetry
+### Injecting Context into Headers with OpenTelemetry
 
-Nếu broker client chưa được tự động instrument, OpenTelemetry propagator có thể inject trace context vào map header. Ví dụ minh họa phần inject:
+If a broker client is not auto-instrumented, an OpenTelemetry propagator can inject trace context into a header map. Illustrative injection snippet:
 
 ```java
 import java.util.HashMap;
@@ -238,14 +238,14 @@ GlobalOpenTelemetry.getPropagators()
     .getTextMapPropagator()
     .inject(Context.current(), headers, setter);
 
-// Đính kèm headers vào message theo API của broker client.
+// Attach headers to the message according to the broker client's API.
 ```
 
-`Context.current()` phải đang chứa context của span producer tại thời điểm inject. Nếu gọi đoạn này ở callback reactive mà context không được khôi phục, header có thể không có parent mong muốn. Hãy dùng broker instrumentation nếu có; nếu tự inject, gọi ở ranh giới publish sau khi đã thiết lập đúng tracing context.
+`Context.current()` must hold the producer span's context at injection time. If this snippet runs inside a reactive callback where context was not restored, headers may lack the desired parent. Use broker instrumentation when available; if injecting manually, call it at the publish boundary after establishing the right tracing context.
 
-### Extract context tại consumer
+### Extracting Context at the Consumer
 
-Phía consumer đọc header và extract context trước khi tạo span xử lý:
+The consumer reads headers and extracts context before starting its processing span:
 
 ```java
 import java.util.Map;
@@ -291,60 +291,60 @@ try (Scope scope = span.makeCurrent()) {
 }
 ```
 
-Đây là ví dụ xử lý đồng bộ trong một consumer callback; `GlobalOpenTelemetry` và `tracer` được lấy từ OpenTelemetry SDK đã cấu hình, còn `headers` và `message` do adapter của broker cung cấp. Nếu `processMessage` trả về `Mono` hoặc `Flux`, không đóng span ngay khi phương thức trả Publisher. Hãy dùng instrumentation reactive hoặc quản lý span theo vòng đời terminal của Publisher và bảo đảm context được truyền qua các callback. API broker và kiểu carrier header có thể khác nhau; chỉ thay phần adapter, giữ nguyên nguyên tắc inject/extract theo propagator chuẩn.
+This is a synchronous processing example inside a consumer callback; `GlobalOpenTelemetry` and `tracer` come from the configured OpenTelemetry SDK, while `headers` and `message` are supplied by the broker adapter. If `processMessage` returns a `Mono` or `Flux`, do not close the span immediately when the method returns the Publisher. Use reactive instrumentation or manage the span along the Publisher's terminal lifecycle while ensuring context propagates through callbacks. Broker APIs and header carrier types vary; swap only the adapter part while keeping the standard propagator inject/extract pattern.
 
-Không truyền toàn bộ object `Context` Java qua broker. Chỉ serialize carrier chuẩn như `traceparent`, `tracestate` và baggage được cho phép. Consumer tạo context runtime mới từ các header nhận được.
+Do not serialize entire Java `Context` objects across a broker. Only serialize standard carriers like `traceparent`, `tracestate`, and permitted baggage. The consumer constructs a fresh runtime context from the received headers.
 
-## Retry, redelivery và quan hệ trace
+## Retries, Redeliveries, and Trace Relationships
 
-Retry có thể diễn ra ở nhiều tầng:
+Retries can happen at several layers:
 
-- Reactor retry resubscribe vào Publisher trong cùng tiến trình.
-- HTTP client retry tạo thêm lần gọi tới remote service.
-- Broker redelivery gửi lại message sau khi consumer không acknowledge.
-- Job scheduler có thể chạy lại một tác vụ ở thời điểm khác.
+- Reactor retry resubscribes to a Publisher within the same process.
+- HTTP client retry issues another call to a remote service.
+- Broker redelivery resends a message after a consumer fails to acknowledge.
+- A job scheduler may re-run a task at a later time.
 
-Không phải mọi lần thử đều nên tạo một trace hoàn toàn mới. Nếu retry là một phần của cùng hành trình request, các attempt thường có thể được biểu diễn thành child span hoặc span riêng trong cùng trace. Nếu message được redeliver sau thời gian dài hoặc qua một quy trình độc lập, cách nối trace phụ thuộc chính sách và khả năng giữ trace context của broker. Dù chọn cách nào, cần giữ attempt number, message ID và correlation ID để phân biệt lần xử lý.
+Not every retry should create an entirely separate trace. If a retry is part of the same request journey, attempts can usually be represented as child spans or distinct spans within the same trace. If a message is redelivered after a long delay or via an independent workflow, how traces are linked depends on policy and whether the broker preserves trace context. Either way, preserve attempt number, message ID, and correlation ID to distinguish processing attempts.
 
-Với consumer nhận message trùng, mỗi lần giao có thể tạo span mới để quan sát từng attempt. Business ID và idempotency key giúp xác định đây là cùng một nghiệp vụ, còn trace ID cho biết lần xử lý kỹ thuật thuộc trace nào. Không dùng trace ID để chống trùng message.
+When a consumer receives a duplicate message, each delivery can create a new span to observe that attempt. Business IDs and idempotency keys identify that it belongs to the same business operation, while trace ID identifies which trace a technical attempt belongs to. Never use trace IDs for message deduplication.
 
-Khi xử lý lỗi, ghi nhận exception và trạng thái lỗi trên span phù hợp. Cancellation không nhất thiết là lỗi: client có thể hủy vì rời trang hoặc request không còn cần thiết. Timeout, lỗi dependency và cancellation cần được phân biệt để dashboard không báo sai tỷ lệ lỗi.
+When handling errors, record exceptions and error status on the appropriate span. Cancellation is not necessarily an error: a client might cancel by leaving a page or no longer needing the request. Timeouts, dependency failures, and cancellations should be distinguished so dashboards do not misreport error rates.
 
-## Baggage và dữ liệu nhạy cảm
+## Baggage and Sensitive Data
 
-Baggage là các cặp key/value có thể được truyền cùng trace context qua nhiều service. Nó hữu ích cho metadata nhỏ như tenant classification hoặc experiment cohort khi có chính sách rõ ràng. Tuy nhiên, baggage có thể được gửi qua network và được nhiều service đọc; không đưa password, access token, email, số thẻ, dữ liệu cá nhân hoặc payload nghiệp vụ vào baggage.
+Baggage consists of key/value pairs that can propagate alongside trace context across services. It is useful for small metadata such as tenant classification or experiment cohorts under clear policies. However, baggage can cross networks and be read by multiple services; never place passwords, access tokens, emails, card numbers, personal data, or business payloads into baggage.
 
-Không đưa mọi giá trị baggage thành span attribute hoặc metric label. Attribute có cardinality cao làm tăng chi phí backend và có thể để lộ dữ liệu. Chỉ ghi thuộc tính có ích cho chẩn đoán, đã được kiểm soát và có quy tắc retention phù hợp.
+Do not promote every baggage entry into span attributes or metric labels. High-cardinality attributes raise backend costs and can leak data. Record only attributes useful for diagnostics, vetted, and governed by retention rules.
 
-Tenant ID nếu cần truyền phải được xác thực ở server; không tin giá trị do client tự gửi chỉ vì nó nằm trong baggage. Trace context phục vụ quan sát, không phải cơ chế xác thực hoặc phân quyền.
+If a tenant ID must be propagated, validate it on the server; do not trust client-supplied values merely because they arrive in baggage. Trace context is for observability, not authentication or authorization.
 
-## Sampling và chi phí tracing
+## Sampling and Tracing Overhead
 
-Tracing mọi request và mọi span có thể tạo lượng dữ liệu lớn. Sampling quyết định trace nào được ghi và export. Head sampling thường quyết định sớm ở đầu trace; tail sampling có thể quyết định sau khi quan sát nhiều span, chẳng hạn giữ lại trace có lỗi hoặc latency cao.
+Tracing every request and every span can produce massive data volumes. Sampling decides which traces are recorded and exported. Head sampling usually decides early at the start of a trace; tail sampling can decide after observing multiple spans, such as retaining traces with errors or high latency.
 
-Sampling ảnh hưởng khả năng tìm trace: một span con không thể tự khẳng định trace đầy đủ nếu parent đã không được sampled hoặc context bị mất. Hệ thống nên dùng policy nhất quán giữa service và hiểu cờ sampled trong trace context. Khi điều tra lỗi hiếm, tail sampling hoặc tăng sampling có kiểm soát trong một khoảng thời gian có thể hữu ích.
+Sampling affects trace completeness: a child span cannot guarantee a complete trace if its parent was not sampled or context was lost. Systems should apply consistent policies across services and respect the sampled flag in trace context. When investigating rare bugs, tail sampling or temporarily raising sampling rates in a controlled manner can help.
 
-Tracing cần cân bằng giữa giá trị chẩn đoán, overhead CPU/network/storage và chính sách dữ liệu. Không tạo span cho từng phép toán nhỏ trong một vòng lặp lớn nếu không đem lại thông tin hữu ích. Dùng span cho ranh giới có ý nghĩa: request, dependency call, publish/consume, batch hoặc tác vụ nghiệp vụ quan trọng.
+Tracing must balance diagnostic value, CPU/network/storage overhead, and data policies. Avoid creating spans for every small operation inside a large loop if they add no useful insight. Reserve spans for meaningful boundaries: requests, dependency calls, publish/consume, batches, or critical business tasks.
 
-## Đọc trace để tìm lỗi qua ranh giới bất đồng bộ
+## Reading Traces to Troubleshoot Across Asynchronous Boundaries
 
-Khi một trace có span bị đứt hoặc latency cao, kiểm tra theo thứ tự:
+When a trace has broken spans or high latency, check in order:
 
-1. **Span đầu vào:** request có được server instrumentation nhận diện không? Có trace ID và parent context hợp lệ không?
-2. **Ranh giới scheduler:** sau `publishOn`/`flatMap`, log correlation và span hiện tại có còn đúng không?
-3. **HTTP client:** có client span không, `traceparent` có được inject và server đích có tiếp tục cùng trace không?
-4. **Publish message:** producer span có message ID và trace context header không?
-5. **Consumer:** consumer có extract header và tạo span đúng quan hệ không? Khoảng trống giữa publish và consume có phản ánh broker queue delay không?
-6. **Dependency phía consumer:** database hoặc HTTP span nào chiếm phần lớn thời gian?
-7. **Terminal signal:** span kết thúc thành công, lỗi, timeout hay cancellation? Có attempt/redelivery không?
+1. **Ingress span:** did server instrumentation recognize the request? Does it have a valid trace ID and parent context?
+2. **Scheduler boundary:** after `publishOn`/`flatMap`, are log correlation and current span still intact?
+3. **HTTP client:** is there a client span, was `traceparent` injected, and did the target server continue the same trace?
+4. **Publish message:** does the producer span carry a message ID and trace context headers?
+5. **Consumer:** did the consumer extract headers and create a properly linked span? Does a gap between publish and consume reflect broker queue delay?
+6. **Consumer dependencies:** which database or HTTP span accounts for most of the duration?
+7. **Terminal signal:** did the span end in success, error, timeout, or cancellation? Were there retries or redeliveries?
 
-Một khoảng trống thời gian giữa producer và consumer không nhất thiết là lỗi propagation. Nó có thể là thời gian message nằm trong queue. Nếu consumer span xuất hiện với trace ID khác, kiểm tra header, instrumentation và context propagation trước khi kết luận broker làm mất trace.
+A time gap between producer and consumer is not necessarily a propagation bug. It may be the time the message sat in the queue. If a consumer span appears with a different trace ID, check headers, instrumentation, and context propagation before concluding the broker stripped the trace.
 
-Nếu log có `traceId` nhưng backend không có span tương ứng, kiểm tra sampling, exporter và lỗi gửi telemetry. Nếu span có nhưng log không có trace ID, kiểm tra MDC bridge và context propagation trong logging. Tracing, logging và metrics bổ sung cho nhau; không công cụ nào thay thế hoàn toàn hai công cụ còn lại.
+If logs contain a `traceId` while the backend lacks the corresponding span, inspect sampling, exporters, and telemetry export errors. If the span exists while logs lack a trace ID, inspect the MDC bridge and logging context propagation. Tracing, logging, and metrics complement each other; none completely replaces the other two.
 
-## Kiểm thử Reactor Context qua ranh giới bất đồng bộ
+## Testing Reactor Context Across Asynchronous Boundaries
 
-Kiểm thử đầu tiên nên xác nhận metadata gắn với subscription vẫn đọc được sau khi pipeline chuyển scheduler:
+The first test should confirm that subscription-scoped metadata remains readable after a pipeline switches schedulers:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -370,51 +370,51 @@ class ContextPropagationTest {
 }
 ```
 
-Test này kiểm tra Reactor Context, không chứng minh MDC hoặc OpenTelemetry đã được instrument. Để xác nhận tracing thật, cần test tích hợp với tracer/exporter trong bộ nhớ và kiểm tra:
+This test verifies Reactor Context, not that MDC or OpenTelemetry is instrumented. To verify actual tracing, write integration tests with an in-memory tracer/exporter and check:
 
-- Một server/request span được tạo.
-- HTTP client hoặc producer span là hậu duệ/được link đúng theo semantics.
-- Consumer extract được trace context từ message header.
-- Span vẫn tồn tại tới khi Publisher kết thúc, kể cả khi kết thúc bằng lỗi hoặc cancellation.
-- `traceId`, `spanId` trong log correlation khớp với span ở callback tương ứng.
-- Context của hai subscription đồng thời không bị trộn lẫn.
+- A server/request span is created.
+- HTTP client or producer spans are descendants/linked accurately per semantics.
+- The consumer extracts trace context from message headers.
+- Spans stay open until the Publisher terminates, including on error or cancellation.
+- `traceId` and `spanId` in log correlation match the span in the corresponding callback.
+- Contexts of two concurrent subscriptions do not leak into each other.
 
-Không assert một trace ID ngẫu nhiên cố định nếu test không điều khiển ID generator. Hãy kiểm tra quan hệ parent, link, trace ID bằng giá trị lấy từ exporter hoặc dùng propagator với context test được tạo chủ động.
+Do not assert a fixed random trace ID unless the test controls the ID generator. Assert parent relationships, links, and trace IDs using values captured from the exporter or a propagator seeded with an explicit test context.
 
-## Những lỗi thiết kế thường gặp
+## Common Design Mistakes
 
-**Chỉ dựa vào `ThreadLocal` hoặc MDC.** Callback reactive có thể chạy trên thread khác. Dùng Reactor Context cùng context propagation bridge/instrumentation phù hợp.
+**Relying solely on `ThreadLocal` or MDC.** Reactive callbacks may run on different threads. Use Reactor Context with an appropriate context propagation bridge/instrumentation.
 
-**Tự truyền một chuỗi trace ID nhưng bỏ qua span context.** Trace ID đơn lẻ không đủ để khôi phục parent span, flags, tracestate hoặc sampling. Dùng W3C Trace Context propagator.
+**Passing only a trace ID string while ignoring span context.** A bare trace ID cannot restore parent span, flags, `tracestate`, or sampling. Use a W3C Trace Context propagator.
 
-**Tự ghép `traceparent`.** Sai định dạng hoặc parent ID không hợp lệ có thể làm trace bị tách. Dùng OpenTelemetry/Micrometer instrumentation.
+**Manually assembling `traceparent`.** Bad formatting or invalid parent IDs can split traces. Use OpenTelemetry/Micrometer instrumentation.
 
-**Đóng span khi mới lắp ráp Publisher.** Assembly không phải thời điểm thực thi hoàn tất. Kết thúc span theo lifecycle của Publisher hoặc để instrumentation quản lý.
+**Closing spans during Publisher assembly.** Assembly is not when execution completes. Close spans on the Publisher's lifecycle or let instrumentation manage them.
 
-**Giữ ThreadLocal Scope qua async callback.** Scope dựa trên thread không được giữ mở qua thread hop. Dùng context propagation được hỗ trợ và scope ngắn cho đoạn đồng bộ.
+**Holding a `ThreadLocal` `Scope` open across async callbacks.** Thread-bound scopes must not stay open across thread hops. Use supported context propagation and short scopes for synchronous sections.
 
-**Không inject/extract qua broker.** Context trong JVM producer không tự đi qua message queue. Serialize carrier vào header và extract ở consumer.
+**Skipping inject/extract across brokers.** In-JVM producer context does not travel automatically through message queues. Serialize carriers into headers and extract at the consumer.
 
-**Dùng trace ID làm business ID hoặc idempotency key.** Trace ID có vòng đời quan sát; nghiệp vụ cần định danh ổn định riêng.
+**Using trace ID as a business ID or idempotency key.** Trace IDs belong to observability lifecycles; business workflows need their own stable identifiers.
 
-**Đưa dữ liệu nhạy cảm vào baggage hoặc span attribute.** Trace có thể được export tới hệ thống bên ngoài. Chỉ truyền metadata được cho phép và giới hạn retention.
+**Putting sensitive data into baggage or span attributes.** Traces can be exported to external systems. Propagate only approved metadata and enforce retention limits.
 
-**Tạo quá nhiều span hoặc metric label có cardinality cao.** Dữ liệu quan sát có thể tăng chi phí và khó truy vấn. Chọn ranh giới span có ý nghĩa và giữ metric label ở tập giá trị giới hạn.
+**Creating too many spans or high-cardinality metric labels.** Observability data can balloon in cost and slow queries. Pick meaningful span boundaries and keep metric labels bounded.
 
-**Coi cancellation là lỗi.** Client hủy subscription có thể là hành vi bình thường. Phân loại terminal signal và ghi nhận đúng nguyên nhân.
+**Treating cancellation as an error.** Client cancellation can be normal behavior. Classify terminal signals and record the true cause.
 
-## Tự kiểm tra
+## Self-Check
 
-1. Trace, span, trace ID và span ID khác nhau thế nào?
-2. Vì sao `publishOn`, `flatMap` và broker queue có thể làm mất context nếu tracing chỉ dựa trên `ThreadLocal`?
-3. Reactor Context khác MDC ở phạm vi gắn kết và cách truyền như thế nào?
-4. `traceparent` và `tracestate` có vai trò gì? Vì sao không nên tự ghép header này?
-5. Khi WebClient được instrument, trace context được truyền sang HTTP service tiếp theo như thế nào?
-6. Vì sao phải inject trace context vào message header và extract tại consumer?
-7. Khi một consumer xử lý batch từ nhiều producer, span links có thể phù hợp hơn parent đơn ở điểm nào?
-8. Vì sao không nên đóng span ngay khi phương thức trả về `Mono`?
-9. Correlation ID, business ID và trace ID nên được dùng cho những mục đích nào?
-10. Những thuộc tính nào không nên đưa vào baggage hoặc span attribute?
-11. Cần kiểm tra những gì để xác nhận trace context không bị trộn giữa hai subscription đồng thời?
+1. How do trace, span, trace ID, and span ID differ?
+2. Why can `publishOn`, `flatMap`, and broker queues lose context if tracing relies only on `ThreadLocal`?
+3. How does Reactor Context differ from MDC in binding scope and propagation?
+4. What roles do `traceparent` and `tracestate` play? Why shouldn't you build these headers manually?
+5. When `WebClient` is instrumented, how is trace context propagated to the next HTTP service?
+6. Why must trace context be injected into message headers and extracted at the consumer?
+7. When a consumer processes a batch from multiple producers, how can span links fit better than a single parent?
+8. Why shouldn't a span be closed right when a method returns a `Mono`?
+9. What distinct purposes should correlation ID, business ID, and trace ID serve?
+10. Which attributes should never be placed in baggage or span attributes?
+11. What should you verify to ensure trace contexts do not mix across two concurrent subscriptions?
 
-Khi giữ trace context qua Reactor Context, scheduler và message header, mỗi thành phần có thể tạo span đúng quan hệ nhân quả. Kết hợp instrumentation chuẩn, lifecycle span phù hợp, logging correlation và kiểm thử qua các ranh giới bất đồng bộ giúp truy tìm một yêu cầu từ HTTP đầu vào tới công việc được xử lý sau đó, kể cả khi các bước chạy trên thread hoặc service khác nhau.
+When trace context is preserved across Reactor Context, schedulers, and message headers, each component can produce spans with accurate causal relationships. Combining standard instrumentation, proper span lifecycles, logging correlation, and tests across asynchronous boundaries lets you trace a request from HTTP ingress through downstream processing, even when steps run on different threads or services.

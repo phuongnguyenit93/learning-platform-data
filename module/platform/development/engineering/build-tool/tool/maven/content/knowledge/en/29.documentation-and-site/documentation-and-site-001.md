@@ -1,113 +1,113 @@
-# Build plugin và reporting plugin trong quá trình tạo tài liệu với Maven
+# Build Plugins and Reporting Plugins in Maven Documentation Generation
 
-> **Build Tool Maven · Tài liệu và Site**  
-> Thực hành với Maven 3.9.x, Java 17, Maven Site Plugin 3.22.0, Javadoc Plugin 3.12.0, Project Info Reports Plugin 3.9.0 và Surefire/Surefire Report Plugin 3.6.1. Mục tiêu là hiểu đúng hai vị trí cấu hình plugin, luồng tạo tài liệu Markdown → HTML, báo cáo Javadoc/test/dependencies, bản Javadoc JAR và cách xác minh dữ liệu trước khi xuất bản website.
+> **Build Tool Maven · Documentation and Site**  
+> Hands-on practice with Maven 3.9.x, Java 17, Maven Site Plugin 3.22.0, Javadoc Plugin 3.12.0, Project Info Reports Plugin 3.9.0, and Surefire/Surefire Report Plugin 3.6.1. The goal is to properly understand the two plugin configuration locations, the Markdown → HTML documentation generation flow, Javadoc/test/dependency reports, Javadoc JAR artifacts, and how to verify data before publishing the website.
 
-## 1. Vấn đề: tại sao `mvn package` và `mvn site` cho output khác nhau?
+## 1. The Problem: Why Do `mvn package` and `mvn site` Produce Different Output?
 
-Một dự án Maven có thể tạo JAR chạy chương trình, Javadoc API, các báo cáo kiểm thử, thống kê dependencies và website dự án. Không phải mọi công việc này đều được kích hoạt cùng một lifecycle.
+A Maven project can produce an executable application JAR, Javadoc API documentation, test reports, dependency statistics, and a project website. Not all of these tasks are triggered by the same lifecycle.
 
-Hai vị trí quan trọng trong POM:
+Two important locations in the POM:
 
 ```xml
 <build>
     <plugins>
-        <!-- Plugin goals được dùng khi build project -->
+        <!-- Plugin goals used when building the project -->
     </plugins>
 </build>
 
 <reporting>
     <plugins>
-        <!-- Report goals được dùng khi tạo website tài liệu -->
+        <!-- Report goals used when generating the documentation website -->
     </plugins>
 </reporting>
 ```
 
-- **Build plugin** được khai báo dưới `<build>`. Goal của nó được thực thi nếu đã được bind vào phase, được gọi trực tiếp hoặc có default binding tương ứng. Ví dụ Compiler Plugin biên dịch Java, Surefire Plugin chạy unit tests, JAR Plugin đóng gói JAR, Javadoc Plugin có goal tạo classified Javadoc artifact.
-- **Reporting plugin** được khai báo dưới `<reporting>`. Maven Site Plugin lấy các reporting goals đã chọn, chạy chúng và tích hợp kết quả vào bộ HTML site.
-- **Maven Site Plugin** là plugin điều phối site lifecycle. Nó dùng Apache Doxia parse Markdown/APT/XDoc, Doxia Sitetools render HTML/skin/navigation, Maven Reporting Executor gọi report goals.
-- **Một plugin có thể thuộc cả hai vai trò**. Javadoc Plugin có goal `jar` để đính kèm tài liệu dưới dạng artifact và report goal `javadoc` để render API page trong website.
+- A **build plugin** is declared under `<build>`. Its goal is executed if it is bound to a phase, invoked directly, or has a corresponding default binding. For example, Compiler Plugin compiles Java, Surefire Plugin runs unit tests, JAR Plugin packages the JAR, and Javadoc Plugin has a goal that creates a classified Javadoc artifact.
+- A **reporting plugin** is declared under `<reporting>`. Maven Site Plugin takes the selected reporting goals, executes them, and integrates the results into the HTML site bundle.
+- **Maven Site Plugin** is the plugin that orchestrates the site lifecycle. It uses Apache Doxia to parse Markdown/APT/XDoc, Doxia Sitetools to render HTML/skin/navigation, and Maven Reporting Executor to invoke report goals.
+- **A single plugin can serve both roles**. Javadoc Plugin has the `jar` goal to attach documentation as an artifact and the `javadoc` report goal to render API pages in the website.
 
-Điểm then chốt: **một plugin xuất hiện trong POM không có nghĩa mọi goal của plugin đều được thực thi**.
+Key takeaway: **a plugin appearing in the POM does not mean every goal of that plugin will be executed**.
 
-### 1.1. Bảng so sánh
+### 1.1. Comparison Table
 
-| Nội dung | Build plugin | Reporting plugin |
+| Aspect | Build plugin | Reporting plugin |
 | --- | --- | --- |
-| Vị trí khai báo | `<build><plugins>` | `<reporting><plugins>` |
-| Chọn goals | `<executions><execution><goals>` | `<reportSets><reportSet><reports>` |
-| Trigger thông thường | `mvn compile`, `test`, `package`, `verify` hoặc goal CLI | `mvn site` |
-| Output thường gặp | `.class`, JAR, XML test reports, Javadoc JAR | HTML reports, API pages trong `target/site` |
-| Ví dụ | `maven-surefire-plugin:test`, `maven-javadoc-plugin:jar` | `maven-surefire-report-plugin:report-only`, `maven-javadoc-plugin:javadoc` |
-| Đảm bảo tests đã chạy? | Chỉ khi runner thực sự chạy | **Không**, report có thể dùng XML cũ |
-| Tự deploy? | Không | Không, cần site deployment riêng |
+| Declaration location | `<build><plugins>` | `<reporting><plugins>` |
+| Goal selection | `<executions><execution><goals>` | `<reportSets><reportSet><reports>` |
+| Typical trigger | `mvn compile`, `test`, `package`, `verify`, or CLI goal | `mvn site` |
+| Typical output | `.class`, JAR, XML test reports, Javadoc JAR | HTML reports, API pages in `target/site` |
+| Examples | `maven-surefire-plugin:test`, `maven-javadoc-plugin:jar` | `maven-surefire-report-plugin:report-only`, `maven-javadoc-plugin:javadoc` |
+| Guarantees tests ran? | Only when the runner actually executes | **No**, the report may use stale XML |
+| Auto-deploys? | No | No, requires separate site deployment |
 
-### 1.2. Hai kết luận sai phổ biến
+### 1.2. Two Common Wrong Conclusions
 
-Sai thứ nhất: “Đã khai báo Javadoc Plugin trong `<reporting>`, vậy `mvn package` tự có `-javadoc.jar`.”
+First misconception: "Javadoc Plugin is already declared in `<reporting>`, so `mvn package` automatically produces `-javadoc.jar`."
 
-Sai thứ hai: “`mvn site` sinh Surefire HTML màu xanh, vậy tất cả tests vừa được thực thi trong lần gọi đó.”
+Second misconception: "`mvn site` generates green Surefire HTML, so all tests just ran in that invocation."
 
-Cả hai không đúng. **Javadoc JAR cần build goal**, còn **Surefire report HTML đọc dữ liệu kiểm thử** chứ bản thân báo cáo không thay thế test runner.
+Neither is true. **A Javadoc JAR requires a build goal**, and **Surefire report HTML reads test data**—the report itself does not replace the test runner.
 
-## 2. Ba lifecycle Maven
+## 2. Three Maven Lifecycles
 
-Maven có ba lifecycle chính:
+Maven has three main lifecycles:
 
 ```text
 clean:
   pre-clean -> clean -> post-clean
 
-default (rút gọn):
+default (abbreviated):
   validate -> compile -> test -> package -> verify -> install -> deploy
 
 site:
   pre-site -> site -> post-site -> site-deploy
 ```
 
-Default lifecycle còn có những phases trung gian như `process-resources`, `test-compile`, `integration-test`, `post-integration-test`. Sơ đồ tập trung vào những mốc liên quan bài này.
+The default lifecycle also includes intermediate phases such as `process-resources`, `test-compile`, `integration-test`, and `post-integration-test`. The diagram focuses on the milestones relevant to this lesson.
 
 ### 2.1. `mvn clean package`
 
-Đối với project Java có `<packaging>jar</packaging>`, lệnh này thường xóa output cũ, compile main/test Java, chạy unit tests, tạo main JAR và chạy **những goal bổ sung đã được bind tới package**. Nếu cấu hình Javadoc Plugin goal `jar` trong phase `package`, Maven còn sinh classified Javadoc JAR.
+For a Java project with `<packaging>jar</packaging>`, this command typically deletes previous outputs, compiles main/test Java sources, runs unit tests, creates the main JAR, and runs **additional goals bound to `package`**. If Javadoc Plugin's `jar` goal is configured in the `package` phase, Maven also produces the classified Javadoc JAR.
 
-**Nó không tự chạy toàn bộ report goals trong `<reporting>`**. Vì thế không thể suy ra có bộ website `target/site` chỉ từ `BUILD SUCCESS` của `package`.
+**It does not automatically run all report goals in `<reporting>`**. Therefore, you cannot infer that the `target/site` website exists solely from a `BUILD SUCCESS` of `package`.
 
 ### 2.2. `mvn site`
 
-Lệnh này kích hoạt **site lifecycle**, dùng Maven Site Plugin để tạo HTML từ tài liệu nguồn và báo cáo đã chọn. Thư mục output mặc định thường là:
+This command triggers the **site lifecycle**, using Maven Site Plugin to generate HTML from source documentation and selected reports. The default output directory is typically:
 
 ```text
 target/site/
 ```
 
-**Nó không tương đương `mvn clean verify site`.** Một số report goals tự có dependency resolution hoặc lifecycle requirements, nhưng không được lấy điều đó để chứng minh mọi unit/integration tests vừa chạy.
+**It is not equivalent to `mvn clean verify site`.** Some report goals have their own dependency resolution or lifecycle requirements, but you must not use that to prove that all unit/integration tests just ran.
 
-### 2.3. Lệnh cho tài liệu và test report mới
+### 2.3. Command for Fresh Documentation and Test Reports
 
-Khi cần site báo cáo kết quả của chính checkout hiện tại:
+When you need a site reporting the results of the current checkout:
 
 ```bash
 mvn -B clean verify site
 ```
 
-Lệnh thực thi build/test tới verify rồi tạo site. Tuy vậy, nếu project dùng `-DskipTests`, không discover tests hoặc report goal không lấy đúng XML, **cần đọc logs và XML** chứ không chỉ nhìn exit code.
+This command executes build/test up to `verify` and then generates the site. However, if the project uses `-DskipTests`, fails to discover tests, or a report goal does not pick up the right XML, **you must inspect logs and XML** rather than looking only at the exit code.
 
-### 2.4. `mvn site:site` khác `mvn site`
+### 2.4. `mvn site:site` Differs from `mvn site`
 
-`site:site` là **goal** của Maven Site Plugin. `site` là **phase** trong site lifecycle. Gọi lifecycle phase cho phép các goals được bind vào site phases theo mô hình Maven; gọi một goal trực tiếp không nhất thiết chạy toàn bộ phases trước nó.
+`site:site` is a **goal** of Maven Site Plugin. `site` is a **phase** in the site lifecycle. Invoking a lifecycle phase allows goals bound to preceding site phases to run according to Maven's model; invoking a goal directly does not necessarily execute all phases before it.
 
-Bạn có thể gọi rõ plugin/version khi debug:
+You can invoke the explicit plugin/version when debugging:
 
 ```bash
 mvn org.apache.maven.plugins:maven-site-plugin:3.22.0:site
 ```
 
-Nhưng để xây tài liệu từ project POM, thường dùng `mvn site` và pin Site Plugin version.
+However, to build documentation from a project POM, you normally use `mvn site` and pin the Site Plugin version.
 
-## 3. Site Plugin, Doxia và site descriptor
+## 3. Site Plugin, Doxia, and Site Descriptor
 
-Nguồn site thông thường:
+Typical site sources:
 
 ```text
 src/site/
@@ -121,9 +121,9 @@ src/site/
 └── site.xml
 ```
 
-Trong bài lab chỉ cần hai Markdown và `site.xml`. Các thư mục APT/XDoc/resources được liệt kê để nhận diện những nguồn tài liệu khác Site Plugin hỗ trợ.
+In this lab, only two Markdown files and `site.xml` are needed. The APT/XDoc/resources directories are listed so you recognize other documentation sources supported by Site Plugin.
 
-Quy trình:
+Workflow:
 
 ```text
 src/site/markdown/*.md
@@ -132,54 +132,54 @@ src/site/markdown/*.md
           |
      Site Renderer + skin + navigation
           |
-          +--> report goals trong <reporting>
+          +--> report goals in <reporting>
           |
           v
     target/site/*.html
 ```
 
-**`src/site/markdown` khác `src/main/resources`**: bên đầu dành cho site, bên sau là application resources được copy vào classpath/JAR. Không phải cứ tạo một file Markdown là Java runtime sẽ load được nó.
+**`src/site/markdown` differs from `src/main/resources`**: the former is for the site, while the latter holds application resources copied to the classpath/JAR. Simply creating a Markdown file does not mean the Java runtime will load it.
 
-### 3.1. Đường dẫn HTML sau render
+### 3.1. HTML Paths After Rendering
 
-Ví dụ:
+For example:
 
 ```text
 src/site/markdown/index.md  ->  target/site/index.html
 src/site/markdown/guide.md  ->  target/site/guide.html
 ```
 
-Do đó link trong Markdown nên dùng tên HTML đích:
+Therefore, links inside Markdown should use the target HTML filename:
 
 ```markdown
-Xem [Hướng dẫn](guide.html).
+See [Guide](guide.html).
 ```
 
-Không dẫn người đọc site tới filesystem path `src/site/markdown/guide.md`.
+Do not direct site readers to the filesystem path `src/site/markdown/guide.md`.
 
-### 3.2. `site.xml` làm gì?
+### 3.2. What Does `site.xml` Do?
 
-`site.xml` là **site descriptor**; nó thiết kế menu, site title, navigation, banners và skin. Nó **không** phải `pom.xml`, không khai báo Maven dependencies và không trực tiếp bind report goals.
+`site.xml` is the **site descriptor**; it designs menus, site title, navigation, banners, and skin. It is **not** `pom.xml`, does not declare Maven dependencies, and does not directly bind report goals.
 
-Ví dụ:
+Example:
 
 ```xml
 <site name="Maven Site Lab">
     <body>
-        <menu name="Tài liệu">
-            <item name="Tổng quan" href="index.html" />
-            <item name="Hướng dẫn" href="guide.html" />
+        <menu name="Documentation">
+            <item name="Overview" href="index.html" />
+            <item name="Guide" href="guide.html" />
         </menu>
         <menu ref="reports" />
     </body>
 </site>
 ```
 
-`menu ref="reports"` hiển thị các liên kết reports mà site generator có. Nó không tự tạo report nếu reporting plugin tương ứng chưa được cấu hình hoặc chưa chạy.
+`menu ref="reports"` displays links to reports that the site generator has. It does not automatically generate reports if the corresponding reporting plugin has not been configured or executed.
 
-## 4. `executions` khác `reportSets`
+## 4. `executions` Differs from `reportSets`
 
-Build Javadoc JAR dùng:
+Building a Javadoc JAR uses:
 
 ```xml
 <plugin>
@@ -198,7 +198,7 @@ Build Javadoc JAR dùng:
 </plugin>
 ```
 
-Reporting Javadoc HTML dùng:
+Reporting Javadoc HTML uses:
 
 ```xml
 <plugin>
@@ -215,28 +215,28 @@ Reporting Javadoc HTML dùng:
 </plugin>
 ```
 
-**Hai ví dụ là fragments đặt ở hai khu vực khác nhau của POM**. Build fragment nằm dưới `<build><plugins>`; reporting fragment dưới `<reporting><plugins>`.
+**These two examples are fragments placed in two different sections of the POM**. The build fragment goes under `<build><plugins>`; the reporting fragment goes under `<reporting><plugins>`.
 
-Trong build, `<execution>` có phase và goal. Trong reporting, `<reportSets>` có report goal names. Nếu đưa `<goal>` vào `<reports>` hoặc `<report>` vào build `<goals>`, đó không phải cấu hình hợp lệ tương đương.
+In build, `<execution>` has a phase and goals. In reporting, `<reportSets>` has report goal names. Putting `<goal>` inside `<reports>` or `<report>` inside build `<goals>` is not a valid equivalent configuration.
 
-### 4.1. Khi không khai báo `reportSets`
+### 4.1. When `reportSets` Is Omitted
 
-Site Plugin có thể chạy **tất cả reporting goals** mà plugin cung cấp theo mặc định. Một số report plugins có aggregate goals, có thể làm site lớn, report bị lặp hoặc chạy nhiều công việc không cần. Cách dễ kiểm soát là liệt kê rõ reports thực sự muốn render.
+Site Plugin may run **all reporting goals** provided by the plugin by default. Some report plugins have aggregate goals, which can make the site large, duplicate reports, or perform unnecessary work. An easy way to control this is to explicitly list the reports you actually want rendered.
 
-### 4.2. `pluginManagement` chỉ quản lý, không tự bind tùy ý
+### 4.2. `pluginManagement` Only Manages, It Does Not Arbitrarily Auto-Bind
 
-`<build><pluginManagement>` là chỗ tốt để ghim versions/config dùng chung. Nhưng chỉ đưa Maven Javadoc Plugin vào `pluginManagement` không tự làm `javadoc:jar` chạy ở `package`. Cần explicit execution trong `<build><plugins>` nếu không có default binding phù hợp.
+`<build><pluginManagement>` is a good place to pin shared versions/configurations. However, putting Maven Javadoc Plugin only in `pluginManagement` does not automatically cause `javadoc:jar` to run during `package`. An explicit execution in `<build><plugins>` is needed if there is no suitable default binding.
 
-## 5. Project Java 17 runnable: JAR, Javadoc JAR, HTML site và test report
+## 5. Runnable Java 17 Project: JAR, Javadoc JAR, HTML Site, and Test Report
 
-Project này cho thấy **bốn loại đầu ra khác nhau**:
+This project demonstrates **four different types of outputs**:
 
 1. Main JAR.
-2. Classified **Javadoc JAR** tạo bằng build plugin.
-3. Surefire XML/text do JUnit tests được runner thực thi.
-4. Website HTML từ Markdown và reporting plugins.
+2. Classified **Javadoc JAR** generated by a build plugin.
+3. Surefire XML/text generated by JUnit tests executed by the runner.
+4. HTML website from Markdown and reporting plugins.
 
-### 5.1. Cấu trúc thư mục
+### 5.1. Directory Structure
 
 ```text
 maven-site-lab/
@@ -254,9 +254,9 @@ maven-site-lab/
             └── guide.md
 ```
 
-Dùng **JDK 17+**, Maven **3.9.x** và repository/mirror cho plugins/dependencies khi cần tải lần đầu.
+Use **JDK 17+**, Maven **3.9.x**, and a repository/mirror for plugins/dependencies when initial downloads are needed.
 
-### 5.2. `pom.xml` đầy đủ
+### 5.2. Complete `pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -369,19 +369,19 @@ Dùng **JDK 17+**, Maven **3.9.x** và repository/mirror cho plugins/dependencie
 </project>
 ```
 
-**Các plugin trong POM có vai trò tách biệt:**
+**Plugins in the POM have distinct roles:**
 
-| Plugin | Vai trò | Kết quả |
+| Plugin | Role | Result |
 | --- | --- | --- |
 | Compiler 3.14.1 | Build | Java classes |
-| Surefire 3.6.1 | Build | Chạy JUnit, sinh test XML |
-| Javadoc 3.12.0 | Build | `javadoc:jar` ở `package` |
-| Site 3.22.0 | Build/site lifecycle | Dựng website |
+| Surefire 3.6.1 | Build | Runs JUnit, generates test XML |
+| Javadoc 3.12.0 | Build | `javadoc:jar` at `package` |
+| Site 3.22.0 | Build/site lifecycle | Builds the website |
 | Project Info Reports 3.9.0 | Reporting | Summary/dependencies/plugins HTML |
 | Javadoc 3.12.0 | Reporting | API HTML pages |
-| Surefire Report 3.6.1 | Reporting | HTML từ test XML, không chạy lại tests |
+| Surefire Report 3.6.1 | Reporting | HTML from test XML, does not re-run tests |
 
-Đây là một POM hoàn chỉnh, không phải tập snippets rời.
+This is a complete POM, not a collection of disconnected snippets.
 
 ### 5.3. `src/main/java/org/example/site/Calculator.java`
 
@@ -408,7 +408,7 @@ public final class Calculator {
 }
 ```
 
-Đây là Java 17 source có **Javadoc comments hợp lệ trong bản cuối**. Mô tả `@param`/`@return` giúp tạo API docs có ý nghĩa thay vì chỉ danh sách method signatures.
+This is a Java 17 source file with **valid Javadoc comments in the final version**. `@param`/`@return` descriptions help generate meaningful API docs instead of just a list of method signatures.
 
 ### 5.4. `src/main/java/org/example/site/App.java`
 
@@ -433,19 +433,19 @@ public final class App {
 }
 ```
 
-Sau compilation:
+After compilation:
 
 ```bash
 java -cp target/classes org.example.site.App
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 2 + 3 = 5
 ```
 
-POM không đặt `Main-Class` cho main JAR; vì vậy **không** giả định `java -jar target/maven-site-lab-1.0.0.jar` sẽ chạy được.
+The POM does not set `Main-Class` for the main JAR; therefore, do **not** assume `java -jar target/maven-site-lab-1.0.0.jar` will run.
 
 ### 5.5. `src/test/java/org/example/site/CalculatorTest.java`
 
@@ -468,62 +468,62 @@ class CalculatorTest {
 }
 ```
 
-Có **hai tests**, được đặt tên phù hợp Surefire default test discovery. Khi chạy được với Surefire 3.6.1 và JUnit Jupiter, dòng summary trọng tâm dự kiến là:
+There are **two tests**, named according to Surefire default test discovery. When run with Surefire 3.6.1 and JUnit Jupiter, the expected key summary line is:
 
 ```text
 Tests run: 2, Failures: 0, Errors: 0, Skipped: 0
 ```
 
-Đây là **dòng summary minh họa**, không phải toàn bộ Maven stdout.
+This is an **illustrative summary line**, not the full Maven stdout.
 
 ### 5.6. `src/site/markdown/index.md`
 
 ```markdown
 # Maven Site Lab
 
-Dự án này minh họa build plugin và reporting plugin.
+This project demonstrates build plugins and reporting plugins.
 
-- Main JAR và Javadoc JAR là sản phẩm của build.
-- Website HTML và các báo cáo là sản phẩm của site lifecycle.
+- The main JAR and Javadoc JAR are build outputs.
+- The HTML website and reports are outputs of the site lifecycle.
 
-Xem thêm [Hướng dẫn](guide.html).
+See more in the [Guide](guide.html).
 ```
 
 ### 5.7. `src/site/markdown/guide.md`
 
 ```markdown
-# Quy trình tạo website tài liệu
+# Documentation Website Generation Workflow
 
-1. Chạy `mvn clean verify`.
-2. Chạy `mvn site`.
-3. Mở `target/site/index.html`.
+1. Run `mvn clean verify`.
+2. Run `mvn site`.
+3. Open `target/site/index.html`.
 
-Javadoc JAR được tạo ở package.
-Javadoc HTML report được tạo khi chạy site.
-Surefire HTML report đọc XML có từ bước test.
+The Javadoc JAR is generated during `package`.
+The Javadoc HTML report is generated when running `site`.
+The Surefire HTML report reads XML produced by the `test` step.
 ```
 
-Doxia render Markdown này thành `target/site/index.html` và `target/site/guide.html`.
+Doxia renders these Markdown files into `target/site/index.html` and `target/site/guide.html`.
 
 ### 5.8. `src/site/site.xml`
 
 ```xml
 <site name="Maven Site Lab">
     <body>
-        <menu name="Tài liệu">
-            <item name="Tổng quan" href="index.html" />
-            <item name="Hướng dẫn" href="guide.html" />
+        <menu name="Documentation">
+            <item name="Overview" href="index.html" />
+            <item name="Guide" href="guide.html" />
         </menu>
         <menu ref="reports" />
     </body>
 </site>
 ```
 
-Menu **Tài liệu** dẫn tới pages do bạn viết; menu **reports** dẫn tới báo cáo từ plugin goals. Chỉ sửa site descriptor không tự chạy thêm report plugin.
+The **Documentation** menu points to pages you authored; the **reports** menu points to reports from plugin goals. Editing the site descriptor alone does not cause additional report plugins to run.
 
-## 6. Thí nghiệm A — build plugin chạy đến `package`
+## 6. Experiment A — Build Plugin Runs Up to `package`
 
-Tại root project:
+At the project root:
 
 ```bash
 java -version
@@ -532,7 +532,7 @@ mvn -version
 mvn -B clean package
 ```
 
-Các file quan trọng dự kiến xuất hiện:
+Important expected files:
 
 ```text
 target/classes/org/example/site/Calculator.class
@@ -544,27 +544,27 @@ target/maven-site-lab-1.0.0-javadoc.jar
 target/apidocs/index.html
 ```
 
-Lệnh:
+The command:
 
 ```bash
 jar tf target/maven-site-lab-1.0.0-javadoc.jar
 ```
 
-dùng để xem HTML API docs đã được gói trong classified artifact. Main JAR chứa `.class`; `-javadoc.jar` chứa documentation HTML và không tự tạo executable Java program.
+is used to inspect the HTML API docs packaged inside the classified artifact. The main JAR contains `.class` files; `-javadoc.jar` contains HTML documentation and does not itself create an executable Java program.
 
-**Quan trọng:** `target/apidocs` là output thường gặp của Javadoc khi chạy standalone/build-oriented goal. Nó **khác** `target/site/apidocs` dành cho Javadoc report trong website.
+**Important:** `target/apidocs` is the common Javadoc output when running a standalone/build-oriented goal. It is **different** from `target/site/apidocs`, which is for the Javadoc report inside the website.
 
-Nếu sau `mvn clean package` chưa có `target/site/index.html`, đó là **đúng** vì site lifecycle chưa được yêu cầu.
+If `target/site/index.html` does not exist after `mvn clean package`, that is **expected** because the site lifecycle has not been invoked.
 
-## 7. Thí nghiệm B — website và reporting goals
+## 7. Experiment B — Website and Reporting Goals
 
-Chạy:
+Run:
 
 ```bash
 mvn -B clean verify site
 ```
 
-Thông thường sẽ có:
+Typically, you will get:
 
 ```text
 target/site/
@@ -574,57 +574,57 @@ target/site/
 │   └── index.html
 ├── css/
 │   └── ...
-└── [các trang HTML report được chọn]
+└── [selected HTML report pages]
 ```
 
-Đây chỉ là **một phần cây output**, không phải cam kết tên mọi file. Theme/skin và report plugin có thể thêm CSS, JS, images và nhiều HTML pages với tên khác nhau.
+This is only a **partial output tree**, not a guarantee of every filename. Themes/skins and report plugins may add CSS, JS, images, and various HTML pages with different names.
 
-Các trang/hạng mục cần kiểm tra:
+Pages/items to verify:
 
-1. Trang Markdown `index.html`, có link đến `guide.html`.
-2. Menu Tài liệu chứa hai liên kết do `site.xml` khai báo.
-3. Menu Project Reports hoặc các liên kết report tương ứng.
-4. Javadoc public API có `Calculator.add` và `App.main`.
-5. Project summary report, dependencies report và plugins report.
-6. Surefire HTML report hiển thị số liệu từ XML tests hiện tại.
+1. The Markdown page `index.html`, with a link to `guide.html`.
+2. The Documentation menu containing the two links declared by `site.xml`.
+3. The Project Reports menu or corresponding report links.
+4. Public API Javadoc containing `Calculator.add` and `App.main`.
+5. Project summary report, dependencies report, and plugins report.
+6. Surefire HTML report showing metrics from the current test XML.
 
-**`BUILD SUCCESS` chỉ là điều kiện cần**, không thay cho kiểm tra link/HTML hoặc dữ liệu báo cáo.
+**`BUILD SUCCESS` is only a necessary condition**; it does not replace checking links/HTML or report data.
 
-### 7.1. Cách xem site local
+### 7.1. How to View the Site Locally
 
-Bộ HTML trong `target/site` là **static files**. Bạn có thể mở `target/site/index.html` trong trình duyệt bằng file explorer. Trên macOS:
+The HTML bundle in `target/site` consists of **static files**. You can open `target/site/index.html` in a browser via a file explorer. On macOS:
 
 ```bash
 open target/site/index.html
 ```
 
-Trên Linux có môi trường desktop:
+On Linux with a desktop environment:
 
 ```bash
 xdg-open target/site/index.html
 ```
 
-Trên Windows PowerShell, dùng File Explorer hoặc:
+On Windows PowerShell, use File Explorer or:
 
 ```powershell
 Invoke-Item .\target\site\index.html
 ```
 
-Khi kiểm tra assets/relative links, bạn cũng có thể phục vụ site bằng một static HTTP server của môi trường local. Không cần deploy lên Internet để làm bài lab.
+When checking assets/relative links, you can also serve the site using a local static HTTP server. You do not need to deploy to the Internet to complete this lab.
 
-### 7.2. Đọc test report đúng thời điểm
+### 7.2. Reading the Test Report at the Right Time
 
-Surefire runner ghi:
+The Surefire runner writes:
 
 ```text
 target/surefire-reports/TEST-org.example.site.CalculatorTest.xml
 ```
 
-Trong khi Surefire Report Plugin chuyển kết quả ấy thành **HTML report trong site**. Nếu bạn chỉ chạy `mvn site` sau một build cũ, XML cũ có thể vẫn còn, nên HTML xanh có thể phản ánh kết quả hôm trước.
+Meanwhile, Surefire Report Plugin converts those results into an **HTML report in the site**. If you only run `mvn site` after an older build, old XML files may still remain, so green HTML might reflect yesterday's results.
 
-Với CI, dùng `mvn clean verify site`, đọc Surefire logs và XML, kiểm tra test count/phân tích failures, rồi mới gắn nhãn test suite PASS.
+For CI, use `mvn clean verify site`, read Surefire logs and XML, check test counts/analyze failures, and only then mark the test suite as PASS.
 
-### 7.3. Đừng nhầm output của các goal
+### 7.3. Do Not Confuse Goal Outputs
 
 ```text
 target/maven-site-lab-1.0.0.jar         -> main artifact
@@ -635,15 +635,15 @@ target/site/index.html                  -> website home
 target/surefire-reports/                -> XML/text test results
 ```
 
-Một Javadoc JAR **không thay thế website Javadoc**; website có API pages không có nghĩa `-javadoc.jar` đã được install/deploy.
+A Javadoc JAR **does not replace the Javadoc website**; having API pages on the website does not mean `-javadoc.jar` has been installed/deployed.
 
-## 8. Surefire runner và Surefire Report Plugin là hai thành phần
+## 8. Surefire Runner and Surefire Report Plugin Are Two Separate Components
 
-**Maven Surefire Plugin** (`surefire:test`) thường chạy khi Maven đi qua phase `test` trong Java JAR lifecycle. Nó discover/run JUnit tests và tạo XML/text results.
+**Maven Surefire Plugin** (`surefire:test`) typically runs when Maven goes through the `test` phase in the Java JAR lifecycle. It discovers/runs JUnit tests and generates XML/text results.
 
-**Maven Surefire Report Plugin** (`surefire-report:report-only`) đọc những XML results đó để tạo báo cáo HTML. Goal `report-only` **không chạy tests**, phù hợp khi tests đã được chạy trước site generation.
+**Maven Surefire Report Plugin** (`surefire-report:report-only`) reads those XML results to generate the HTML report. The `report-only` goal **does not run tests**, making it suitable when tests have already been run before site generation.
 
-### 8.1. Cấu hình hai nơi
+### 8.1. Two Configuration Locations
 
 Build:
 
@@ -672,33 +672,33 @@ Reporting:
 </plugin>
 ```
 
-Các fragments này không phải dependencies ứng dụng; đừng đưa report plugin vào `<dependencies>` chỉ để có HTML.
+These fragments are not application dependencies; do not put the report plugin into `<dependencies>` just to get HTML.
 
-### 8.2. Failsafe/integration tests là báo cáo khác
+### 8.2. Failsafe/Integration Tests Have a Separate Report
 
-Nếu project sử dụng Maven Failsafe Plugin cho integration tests ở các phase `integration-test`/`verify`, Surefire Report Plugin có goal **`failsafe-report-only`** để render kết quả Failsafe tương ứng. Nó không tự dựng database, server hay chạy integration tests.
+If a project uses Maven Failsafe Plugin for integration tests in the `integration-test`/`verify` phases, Surefire Report Plugin has the **`failsafe-report-only`** goal to render the corresponding Failsafe results. It does not automatically spin up databases, servers, or execute integration tests.
 
-Đừng hiểu Surefire `report-only` là parser bao trùm tất cả kết quả kiểm thử trong mọi plugin.
+Do not treat Surefire `report-only` as an all-encompassing parser for test results from every plugin.
 
-## 9. Project Info Reports Plugin lấy dữ liệu gì?
+## 9. What Data Does Project Info Reports Plugin Collect?
 
-`maven-project-info-reports-plugin` có nhiều reporting goals:
+`maven-project-info-reports-plugin` has many reporting goals:
 
-| Goal | Dữ liệu |
+| Goal | Data |
 | --- | --- |
-| `summary` | Thông tin tổng quan project |
-| `dependencies` | Dependencies và metadata |
+| `summary` | Project overview information |
+| `dependencies` | Dependencies and metadata |
 | `plugins` | Plugin configuration |
-| `dependency-management` | Chính sách versions được quản lý |
+| `dependency-management` | Managed version policies |
 | `plugin-management` | Plugin versions/management |
 | `licenses` | License metadata |
 | `team` | Developers/contributors |
 | `scm` | SCM metadata |
-| `modules` | Modules của aggregator |
+| `modules` | Aggregator modules |
 
-Nhiều báo cáo có thể thiếu dữ liệu nếu project POM không khai báo tương ứng. Vì thế lab chọn `summary`, `dependencies`, `plugins`, không tự dựng tên SCM/team/licenses giả.
+Many reports may lack data if the project POM does not declare the corresponding sections. That is why the lab chooses `summary`, `dependencies`, and `plugins`, without inventing fake SCM/team/license names.
 
-### 9.1. `reportSets` giúp scope rõ
+### 9.1. `reportSets` Helps Scope Clearly
 
 ```xml
 <reportSets>
@@ -712,46 +712,46 @@ Nhiều báo cáo có thể thiếu dữ liệu nếu project POM không khai b�
 </reportSets>
 ```
 
-Nếu không có `reportSets`, plugin có thể chạy nhiều report goals hơn dự kiến, đặc biệt khi có aggregate reports.
+Without `reportSets`, the plugin may run more report goals than expected, especially when aggregate reports exist.
 
 ### 9.2. `excludeDefaults`
 
-Reporting có cấu hình tùy chọn:
+Reporting has an optional configuration:
 
 ```xml
 <reporting>
     <excludeDefaults>true</excludeDefaults>
     <plugins>
-        <!-- Các reports được khai báo rõ -->
+        <!-- Explicitly declared reports -->
     </plugins>
 </reporting>
 ```
 
-Đây là **fragment nâng cao**, không có trong POM lab. Nó kiểm soát **default reports** mà site generator thường thêm. Không hiểu `excludeDefaults=true` là tắt toàn bộ reporting goals được khai báo rõ.
+This is an **advanced fragment**, not included in the lab POM. It controls **default reports** that the site generator normally adds. Do not misunderstand `excludeDefaults=true` as disabling all explicitly declared reporting goals.
 
-### 9.3. Output directory của reporting goal
+### 9.3. Output Directory of a Reporting Goal
 
-Nhiều reporting goals có tham số `outputDirectory`. Khi gọi goal **standalone**, output path có thể theo goal config. Khi Site Plugin gọi goal **để tích hợp website**, Site Plugin quyết định shared output directory.
+Many reporting goals have an `outputDirectory` parameter. When invoked **standalone**, the output path may follow the goal configuration. When Site Plugin invokes the goal **for website integration**, Site Plugin determines the shared output directory.
 
-Vì thế output của:
+Therefore, the output of:
 
 ```bash
 mvn project-info-reports:dependencies
 ```
 
-không nhất thiết ở cùng path với trang dependencies tạo ra qua:
+is not necessarily at the same path as the dependencies page generated via:
 
 ```bash
 mvn site
 ```
 
-Luôn xem output thực tế và Site Plugin docs.
+Always check the actual output and the Site Plugin docs.
 
-## 10. Javadoc Plugin: build config và reporting config có thể khác
+## 10. Javadoc Plugin: Build Config and Reporting Config Can Differ
 
-Javadoc Plugin 3.12.0 hỗ trợ cả hai ngữ cảnh.
+Javadoc Plugin 3.12.0 supports both contexts.
 
-Ví dụ build:
+Build example:
 
 ```xml
 <build>
@@ -768,7 +768,7 @@ Ví dụ build:
 </build>
 ```
 
-Ví dụ reporting:
+Reporting example:
 
 ```xml
 <reporting>
@@ -785,32 +785,32 @@ Ví dụ reporting:
 </reporting>
 ```
 
-Hai đoạn **chỉ minh họa** sự khác biệt config và không cần đưa vào POM lab. Tài liệu Apache Maven Javadoc Plugin ghi rõ cấu hình từ build và reporting **không nhất thiết có cùng hành vi merge**. `mvn site` có thể chọn public API docs, trong khi standalone Javadoc goal có thể áp cấu hình khác.
+These two snippets **only illustrate** configuration differences and do not need to be added to the lab POM. The Apache Maven Javadoc Plugin documentation explicitly states that configurations from build and reporting **do not necessarily share the same merge behavior**. `mvn site` may select public API docs, whereas a standalone Javadoc goal may apply a different configuration.
 
-### 10.1. Lỗi khi render Javadoc
+### 10.1. Errors When Rendering Javadoc
 
-Các lỗi thường gặp:
+Common errors:
 
-- Type/member trong `{@link ...}` không tồn tại.
-- JavaDoc HTML tags không hợp lệ.
-- Thiếu dependencies trên documentation classpath.
-- JDK toolchain không khớp source/release.
-- Package/module name thay đổi nhưng comments chưa được cập nhật.
-- Cấu hình doclint hoặc source level của project không nhất quán.
+- Type/member in `{@link ...}` does not exist.
+- Invalid Javadoc HTML tags.
+- Missing dependencies on the documentation classpath.
+- JDK toolchain does not match source/release.
+- Package/module name changed, but comments were not updated.
+- Inconsistent project `doclint` or source level configuration.
 
-Đừng mặc định tắt doclint/failOnError để che lỗi docs. Cần sửa comments, API references hoặc dependencies cho đúng.
+Do not disable `doclint`/`failOnError` by default to hide documentation errors. Fix comments, API references, or dependencies properly.
 
-### 10.2. Javadoc JAR khác source JAR
+### 10.2. Javadoc JAR Differs from Source JAR
 
 - `artifactId-version.jar`: compiled classes/resources.
 - `artifactId-version-javadoc.jar`: API HTML documentation.
-- `artifactId-version-sources.jar`: Java source files, thường dùng Maven Source Plugin.
+- `artifactId-version-sources.jar`: Java source files, typically using Maven Source Plugin.
 
-Không nhầm các loại artifacts khi upload hoặc kiểm chứng dependency repository.
+Do not confuse artifact types when uploading or verifying a dependency repository.
 
-## 11. Multi-module sites và báo cáo tổng hợp
+## 11. Multi-Module Sites and Aggregate Reports
 
-Một reactor có thể gồm:
+A reactor may consist of:
 
 ```text
 parent (packaging=pom)
@@ -819,26 +819,26 @@ parent (packaging=pom)
 └── application
 ```
 
-Khi chạy site từ reactor, mỗi module có thể tạo output riêng dưới `target/site`. Tuy vậy **module links trên filesystem local không chắc đúng** với cách URL được triển khai sau publish.
+When running `site` from the reactor, each module can produce its own output under `target/site`. However, **module links on the local filesystem are not guaranteed to match** the deployed URL layout after publishing.
 
-Maven Site Plugin hỗ trợ:
+Maven Site Plugin supports:
 
 ```bash
 mvn site
 mvn site:stage
 ```
 
-để kiểm tra **staged site layout** và các liên kết cross-module. `site:stage` có thể cần `distributionManagement.site` hợp lệ hoặc cấu hình staging tương ứng.
+to verify the **staged site layout** and cross-module links. `site:stage` may require a valid `distributionManagement.site` or corresponding staging configuration.
 
-### 11.1. Inheritance của reporting
+### 11.1. Reporting Inheritance
 
-Nếu parent POM khai báo reporting plugin, các children có thể kế thừa/merge cấu hình. Những goal `aggregate` của Javadoc/JXR/Checkstyle hoặc plugins khác có thể cần `reportSet` riêng, và `<inherited>false</inherited>` khi không muốn chạy trên từng child.
+If a parent POM declares a reporting plugin, children may inherit/merge the configuration. `aggregate` goals of Javadoc/JXR/Checkstyle or other plugins may require a separate `reportSet`, and `<inherited>false</inherited>` when you do not want them to run on each child.
 
-**Per-module report** không giống **aggregate report**: cái trước mô tả một module, cái sau gom dữ liệu các modules. Khi chỉ chọn reactor subset bằng `-pl`, báo cáo tổng cũng có thể thiếu modules. Đừng cho rằng một site ở root luôn chứa tất cả trang API của mọi module nếu chưa xác minh.
+A **per-module report** is not the same as an **aggregate report**: the former describes a single module, while the latter combines data across modules. When selecting only a reactor subset with `-pl`, aggregate reports may also omit modules. Do not assume a site at the root always contains all API pages for every module without verifying.
 
-### 11.2. Site deployment và artifact deployment
+### 11.2. Site Deployment and Artifact Deployment
 
-POM có thể cấu hình:
+A POM can configure:
 
 ```xml
 <distributionManagement>
@@ -849,13 +849,13 @@ POM có thể cấu hình:
 </distributionManagement>
 ```
 
-Đây **chỉ là fragment ví dụ cho hệ thống Unix có thư mục và quyền phù hợp**, không thuộc POM runnable. `mvn site:deploy` có thể ghi vào destination, nên không chạy thử khi chưa cấu hình đích/ủy quyền.
+This **is only an example fragment for a Unix system with an appropriate directory and permissions**, not part of the runnable POM. `mvn site:deploy` can write to the destination, so do not test-run it without configuring an authorized destination.
 
-**`mvn deploy` không tự upload HTML site**: nó publish artifacts JAR/POM theo repository configuration. Tách hai workflows trong CI để tránh công khai site ngoài ý muốn.
+**`mvn deploy` does not automatically upload the HTML site**: it publishes JAR/POM artifacts according to repository configuration. Separate the two workflows in CI to prevent unintended site exposure.
 
-## 12. CI: quality gate cho tài liệu và báo cáo
+## 12. CI: Quality Gate for Documentation and Reports
 
-Một pipeline có thể:
+A pipeline can do the following:
 
 ```text
 Checkout source
@@ -863,76 +863,76 @@ Checkout source
 mvn clean verify
     +-- Java classes
     +-- JUnit XML/text reports
-    +-- Main JAR và Javadoc JAR
+    +-- Main JAR and Javadoc JAR
     |
 mvn site
-    +-- Markdown -> HTML qua Doxia
+    +-- Markdown -> HTML via Doxia
     +-- Javadoc reporting HTML
     +-- Project Info Reports HTML
-    +-- Surefire Report HTML từ XML
+    +-- Surefire Report HTML from XML
     |
-Kiểm tra output, links, freshness, thông tin nhạy cảm
+Check outputs, links, freshness, sensitive information
     |
-Upload target/site vào CI artifacts hoặc publish có kiểm soát
+Upload target/site to CI artifacts or publish under control
 ```
 
-Dùng một command nếu muốn đơn giản:
+Use a single command if you want simplicity:
 
 ```bash
 mvn -B -V clean verify site
 ```
 
-### 12.1. Những điều phải kiểm tra
+### 12.1. Things That Must Be Checked
 
-- Surefire logs xác nhận số tests mong đợi thực sự đã chạy.
-- `target/surefire-reports` chứa XML từ checkout hiện tại.
-- `target/site/index.html` và `guide.html` có nội dung đúng.
-- Menu report có links hợp lệ; pages được sinh.
-- API Javadoc có các public classes/methods cần công bố.
-- `-javadoc.jar` tồn tại nếu pipeline định publish classified artifact.
-- HTML encoding, link, CSS, hình ảnh hoạt động.
-- Site không lộ credentials, tokens, internal-only repository URLs.
-- Không có phần báo cáo **rỗng** bị coi là một kiểm tra thành công.
-- Có owner/quy trình duyệt khi deploy công khai.
+- Surefire logs confirm the expected number of tests actually ran.
+- `target/surefire-reports` contains XML from the current checkout.
+- `target/site/index.html` and `guide.html` have the right content.
+- The report menu has valid links; pages are generated.
+- API Javadoc contains the public classes/methods to be published.
+- `-javadoc.jar` exists if the pipeline intends to publish the classified artifact.
+- HTML encoding, links, CSS, and images work.
+- The site does not leak credentials, tokens, or internal-only repository URLs.
+- No **empty** report section is treated as a passing check.
+- An owner/approval process exists when deploying publicly.
 
-**Chỉ nhìn `BUILD SUCCESS` là chưa đủ để tuyên bố website/documentation đạt chất lượng.**
+**Looking only at `BUILD SUCCESS` is not enough to declare the website/documentation as meeting quality standards.**
 
-### 12.2. Khác biệt giữa quality gate và report
+### 12.2. Difference Between a Quality Gate and a Report
 
-Một báo cáo PMD/Checkstyle có thể **hiển thị vi phạm** nhưng site vẫn render thành công. Nếu cần fail CI, phải dùng build-time **check goal** có policy thích hợp. Reporting goal là kênh trình bày thông tin, không mặc định là quality gate.
+A PMD/Checkstyle report may **display violations** while the site still renders successfully. If you need CI to fail, you must use a build-time **check goal** with an appropriate policy. A reporting goal is a presentation channel, not a quality gate by default.
 
-Tương tự, Surefire Report Plugin không thay thế `surefire:test`. Nếu muốn ngăn merge khi test fail, cần test runner thực sự chạy và Maven build phải fail.
+Similarly, Surefire Report Plugin does not replace `surefire:test`. If you want to block merges when tests fail, the test runner must actually run and the Maven build must fail.
 
-### 12.3. Site public có thể lộ metadata
+### 12.3. A Public Site Can Expose Metadata
 
-Các Project Info reports có thể lộ tên modules, version dependencies, SCM URLs, developers/team hoặc các repository URLs nếu POM khai báo. Kiểm tra generated HTML trước khi public, tránh để tokens/passwords trong POM hoặc site source. `site` thành công không có nghĩa nội dung an toàn để chia sẻ.
+Project Info reports can expose module names, dependency versions, SCM URLs, developers/team, or repository URLs if declared in the POM. Inspect the generated HTML before going public, and avoid leaving tokens/passwords in the POM or site source. `site` succeeding does not mean the content is safe to share.
 
 ## 13. Troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| `mvn package` không tạo `target/site` | Chưa chạy site lifecycle | `mvn site` |
-| Có Javadoc JAR, không có Javadoc trong site | Chỉ bind build `javadoc:jar` | Thêm Javadoc reporting goal |
-| Có Javadoc HTML trong site, không có `-javadoc.jar` | Chỉ có report goal | Bind build goal `jar` ở package |
-| Chỉ có plugin trong `pluginManagement` | Chưa có execution | Thêm plugin/execution khi cần |
-| Reporting plugin chỉ nằm trong build | Không có report configuration | Thêm `<reporting><plugins>` |
-| Report không hiện | Sai goal name/reportSets | Kiểm tra `<report>` và plugin docs |
-| Dùng `<goal>` bên trong `<reports>` | Sai syntax | Dùng `<report>` |
-| Site không hiển thị Markdown | Sai `src/site/markdown` | Kiểm tra file path/Doxia |
-| Menu thiếu Project Reports | Thiếu `menu ref="reports"` | Sửa `site.xml` |
-| Surefire HTML rỗng | Không có XML, tests bị skip | `mvn clean verify site`, xem runner |
-| Surefire HTML xanh nhưng là build cũ | XML còn sau invocation trước | Clean và kiểm tra test logs |
-| Javadoc báo error | Link/type/doclint/classpath | Sửa comments/API/release |
-| Site reports nhiều hơn mong đợi | Không cấu hình reportSets | Chọn report goals cụ thể |
-| `java -jar` báo không có Main-Class | Main JAR không cấu hình entry point | `java -cp target/classes org.example.site.App` |
-| Multi-module links hỏng | Local layout khác deployment | Dùng site staging |
-| Maven Site Plugin 2.x trên Maven 3 thiếu reports | Plugin 2.x không hỗ trợ như 3.x | Nâng phiên bản site plugin |
-| `mvn deploy` không có HTML | Artifact deploy khác site deploy | Dùng site workflow |
-| `site:deploy` lỗi 403/transport | Thiếu credentials/URL/Wagon | Kiểm tra destination được ủy quyền |
-| Site bị lỗi tiếng Việt | Encoding source/report khác | Dùng UTF-8, kiểm tra output |
-| Site HTML lộ private metadata | POM report trích nội bộ | Rà soát trước public |
+| `mvn package` does not create `target/site` | Site lifecycle has not been run | `mvn site` |
+| Javadoc JAR exists, no Javadoc in site | Only build `javadoc:jar` is bound | Add Javadoc reporting goal |
+| Javadoc HTML in site exists, no `-javadoc.jar` | Only report goal is configured | Bind build goal `jar` to `package` |
+| Plugin only in `pluginManagement` | No execution configured | Add plugin/execution when needed |
+| Reporting plugin only in `build` | No report configuration | Add `<reporting><plugins>` |
+| Report does not appear | Wrong goal name/`reportSets` | Check `<report>` and plugin docs |
+| Used `<goal>` inside `<reports>` | Invalid syntax | Use `<report>` |
+| Site does not show Markdown | Wrong `src/site/markdown` path | Check file path/Doxia |
+| Menu missing Project Reports | Missing `menu ref="reports"` | Fix `site.xml` |
+| Empty Surefire HTML | No XML, tests skipped | `mvn clean verify site`, inspect runner |
+| Green Surefire HTML, but from old build | XML left over from previous invocation | Clean and inspect test logs |
+| Javadoc reports error | Link/type/doclint/classpath | Fix comments/API/release |
+| More site reports than expected | `reportSets` not configured | Select specific report goals |
+| `java -jar` reports missing Main-Class | Main JAR has no entry point configured | `java -cp target/classes org.example.site.App` |
+| Broken multi-module links | Local layout differs from deployment | Use site staging |
+| Maven Site Plugin 2.x on Maven 3 missing reports | 2.x plugin not supported like 3.x | Upgrade site plugin version |
+| `mvn deploy` has no HTML | Artifact deploy differs from site deploy | Use site workflow |
+| `site:deploy` 403/transport error | Missing credentials/URL/Wagon | Check authorized destination |
+| Site has garbled Vietnamese characters | Source/report encoding mismatch | Use UTF-8, inspect output |
+| Site HTML exposes private metadata | POM report extracts internal data | Review before publishing |
 
-### 13.1. Quy trình kiểm tra tuần tự
+### 13.1. Sequential Inspection Procedure
 
 ```bash
 mvn -version
@@ -940,102 +940,102 @@ mvn help:effective-pom -Doutput=effective-pom.xml
 mvn -B clean verify site
 ```
 
-Đọc:
+Inspect:
 
-1. `build.plugins` và `reporting.plugins`.
-2. `reportSets` có goals hợp lệ.
+1. `build.plugins` and `reporting.plugins`.
+2. `reportSets` has valid goals.
 3. `src/site/markdown`, `src/site/site.xml`.
-4. Surefire XML và test count.
+4. Surefire XML and test count.
 5. Main JAR/Javadoc JAR.
-6. `target/site` và các report pages thực.
-7. JavaDoc links và nội dung.
-8. Site deploy URL (chỉ khi cần publish).
+6. `target/site` and actual report pages.
+7. Javadoc links and content.
+8. Site deploy URL (only when publishing is needed).
 
-Khi cần debug:
+When debugging is needed:
 
 ```bash
 mvn -X site
 ```
 
-Log `-X` có thể chứa internal paths, proxy, repository URLs; lọc thông tin nhạy cảm trước khi chia sẻ.
+`-X` logs may contain internal paths, proxies, and repository URLs; filter sensitive information before sharing.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**1.** Build plugin cấu hình ở đâu?  
-**Đáp án:** `<build><plugins>`.
+**1.** Where is a build plugin configured?  
+**Answer:** `<build><plugins>`.
 
-**2.** Reporting plugin cấu hình ở đâu?  
-**Đáp án:** `<reporting><plugins>`.
+**2.** Where is a reporting plugin configured?  
+**Answer:** `<reporting><plugins>`.
 
-**3.** Build goal dùng XML gì để bind phase?  
-**Đáp án:** `<executions><execution><phase><goals><goal>`.
+**3.** What XML does a build goal use to bind to a phase?  
+**Answer:** `<executions><execution><phase><goals><goal>`.
 
-**4.** Reporting goal dùng XML gì để chọn?  
-**Đáp án:** `<reportSets><reportSet><reports><report>`.
+**4.** What XML does a reporting goal use to be selected?  
+**Answer:** `<reportSets><reportSet><reports><report>`.
 
-**5.** `mvn package` có mặc định tạo HTML site không?  
-**Đáp án:** Không.
+**5.** Does `mvn package` create an HTML site by default?  
+**Answer:** No.
 
-**6.** Site Plugin dùng thành phần nào parse Markdown?  
-**Đáp án:** Apache Doxia.
+**6.** Which component does Site Plugin use to parse Markdown?  
+**Answer:** Apache Doxia.
 
-**7.** `src/site/site.xml` điều khiển gì?  
-**Đáp án:** Giao diện/menu/navigation của site.
+**7.** What does `src/site/site.xml` control?  
+**Answer:** The site's skin/menu/navigation.
 
-**8.** `menu ref="reports"` có tự sinh report plugin không?  
-**Đáp án:** Không; nó liên kết reports đã tạo.
+**8.** Does `menu ref="reports"` automatically run report plugins?  
+**Answer:** No; it links to already generated reports.
 
-**9.** `javadoc:jar` tạo gì?  
-**Đáp án:** Classified Javadoc artifact.
+**9.** What does `javadoc:jar` create?  
+**Answer:** A classified Javadoc artifact.
 
-**10.** Javadoc reporting goal tạo gì?  
-**Đáp án:** API HTML pages trong site.
+**10.** What does the Javadoc reporting goal create?  
+**Answer:** API HTML pages in the site.
 
-**11.** Surefire `report-only` có chạy JUnit tests không?  
-**Đáp án:** Không, nó đọc XML results.
+**11.** Does Surefire `report-only` run JUnit tests?  
+**Answer:** No, it reads XML results.
 
-**12.** Làm sao tránh Surefire HTML báo dữ liệu cũ?  
-**Đáp án:** Build sạch bằng `mvn clean verify site`, kiểm tra logs/XML.
+**12.** How do you prevent Surefire HTML from reporting stale data?  
+**Answer:** Clean build with `mvn clean verify site`, and inspect logs/XML.
 
-**13.** `mvn deploy` có giống `mvn site:deploy` không?  
-**Đáp án:** Không; một bên publish Maven artifacts, một bên publish website.
+**13.** Is `mvn deploy` the same as `mvn site:deploy`?  
+**Answer:** No; one publishes Maven artifacts, and the other publishes the website.
 
-**14.** Vì sao cần reportSets?  
-**Đáp án:** Chọn những báo cáo cần, tránh reports dư/aggregate sai.
+**14.** Why do we need `reportSets`?  
+**Answer:** To select only needed reports and avoid extra reports or unintended aggregate runs.
 
-**15.** Reporting plugin có là dependency runtime của app không?  
-**Đáp án:** Không.
+**15.** Is a reporting plugin a runtime dependency of the app?  
+**Answer:** No.
 
-**16.** Multi-module nên kiểm tra staging khi nào?  
-**Đáp án:** Trước publish khi cần xác nhận parent-child links đúng.
+**16.** When should multi-module projects check staging?  
+**Answer:** Before publishing, when verifying that parent-child links work properly.
 
-**17.** Một HTML report tồn tại có chứng minh tests PASS ở commit hiện tại?  
-**Đáp án:** Không; cần xác nhận XML/run mới.
+**17.** Does an existing HTML report prove that tests PASSED on the current commit?  
+**Answer:** No; you must confirm a fresh XML/run.
 
-**18.** Một website được render thành công đã an toàn public chưa?  
-**Đáp án:** Chưa; cần security/content/link review.
+**18.** Is a successfully rendered website automatically safe to publish?  
+**Answer:** Not yet; security/content/link review is required.
 
-## 15. Checklist trước khi phát hành website
+## 15. Checklist Before Publishing the Website
 
-- [ ] Plugin versions phù hợp Maven 3/JDK 17 và được ghim.
-- [ ] Phân biệt đúng `<build>` với `<reporting>`.
-- [ ] Build goal `javadoc:jar` có execution khi cần artifact.
-- [ ] Javadoc report có trong `reportSets` khi cần API website.
-- [ ] Project Info reports chọn các mục có dữ liệu hữu ích.
-- [ ] Surefire runner chạy trước Surefire `report-only` khi muốn report mới.
-- [ ] Markdown nằm đúng `src/site/markdown`.
-- [ ] Site descriptor có menu và HTML links phù hợp.
-- [ ] Đã chạy `mvn clean verify site`.
-- [ ] Đã kiểm tra test count, XML và Surefire HTML cùng lần.
-- [ ] Đã kiểm tra `-javadoc.jar` và `target/site/apidocs` riêng.
-- [ ] Đã xem `target/site/index.html` trong trình duyệt.
-- [ ] Các links/assets/encoding không bị lỗi.
-- [ ] Với multi-module, đã kiểm tra staging/aggregate reports.
-- [ ] Artifact repository deploy và website deploy tách biệt.
-- [ ] Đã rà soát thông tin nhạy cảm trước public.
-- [ ] Website được publish chỉ khi có phê duyệt và đích rõ.
+- [ ] Plugin versions are compatible with Maven 3/JDK 17 and pinned.
+- [ ] `<build>` and `<reporting>` are properly distinguished.
+- [ ] Build goal `javadoc:jar` has an execution if the artifact is needed.
+- [ ] Javadoc report is in `reportSets` if website API docs are needed.
+- [ ] Project Info reports select items that have useful data.
+- [ ] Surefire runner runs before Surefire `report-only` when fresh reports are wanted.
+- [ ] Markdown files are placed properly under `src/site/markdown`.
+- [ ] Site descriptor has appropriate menus and HTML links.
+- [ ] `mvn clean verify site` has been executed.
+- [ ] Test count, XML, and Surefire HTML from the same run have been checked.
+- [ ] `-javadoc.jar` and `target/site/apidocs` have been checked separately.
+- [ ] `target/site/index.html` has been viewed in a browser.
+- [ ] Links/assets/encoding have no errors.
+- [ ] For multi-module projects, staging/aggregate reports have been verified.
+- [ ] Artifact repository deployment and website deployment are separated.
+- [ ] Sensitive information has been reviewed before going public.
+- [ ] Website is published only with approval and a clear destination.
 
-## 16. Nguồn tham khảo chính thức
+## 16. Official References
 
 1. [Apache Maven — Guide to Configuring Plug-ins](https://maven.apache.org/guides/mini/guide-configuring-plugins.html).
 2. [Apache Maven — POM Reference / Reporting](https://maven.apache.org/pom.html).
@@ -1051,4 +1051,4 @@ Log `-X` có thể chứa internal paths, proxy, repository URLs; lọc thông t
 12. [Maven Surefire Plugin](https://maven.apache.org/surefire/maven-surefire-plugin/).
 13. [Maven Surefire Report Plugin](https://maven.apache.org/surefire/maven-surefire-report-plugin/).
 
-**Ghi nhớ:** **Build plugin** tạo artifacts và chạy goals theo build lifecycle; **reporting plugin** tạo những báo cáo được Site Plugin đưa vào website; **Doxia** chuyển nguồn tài liệu thành HTML. Javadoc JAR khác Javadoc website, còn Surefire HTML report không tự đảm bảo test runner vừa chạy. Kiểm tra riêng **build outputs, report freshness và site nội dung** trước khi publish.
+**Key takeaway:** A **build plugin** produces artifacts and runs goals according to the build lifecycle; a **reporting plugin** generates reports that Site Plugin integrates into the website; **Doxia** converts documentation sources into HTML. A Javadoc JAR differs from a Javadoc website, and a Surefire HTML report does not guarantee that the test runner just executed. Separately verify **build outputs, report freshness, and site content** before publishing.

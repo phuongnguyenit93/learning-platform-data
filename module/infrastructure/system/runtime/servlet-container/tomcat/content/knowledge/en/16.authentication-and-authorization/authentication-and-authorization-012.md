@@ -1,23 +1,23 @@
-# Chẩn đoán phản hồi 401 và 403 theo ranh giới chịu trách nhiệm
+# Diagnosing 401 and 403 Responses by Responsibility Boundary
 
-Trong một hệ thống web Java chạy Apache Tomcat, lỗi **401 Unauthorized** và **403 Forbidden** có thể xuất hiện ở nhiều vị trí: CDN/WAF, reverse proxy, Connector, Valve của Catalina, cơ chế xác thực container, Filter/framework bảo mật hoặc chính Servlet/controller. Người dùng chỉ nhìn thấy một status code, nhưng người vận hành phải tìm ra **thành phần nào tạo ra quyết định từ chối, thành phần nào chỉ chuyển tiếp phản hồi**, và đó là lỗi cấu hình hay chính sách bảo mật đang hoạt động đúng.
+In a Java web system running Apache Tomcat, **401 Unauthorized** and **403 Forbidden** errors can originate from many places: CDN/WAF, reverse proxy, Connector, Catalina Valves, container authentication, security Filters/frameworks, or the Servlet/controller itself. Users see only a status code, while operators must determine **which component made the denial decision, which components merely forwarded the response**, and whether it reflects a misconfiguration or intended security policy.
 
-Ví dụ, cùng một request GET /admin có thể nhận 401 do BASIC Authenticator yêu cầu đăng nhập, 403 do Realm không cấp role admin, 403 do RemoteAddrValve chặn IP, 403 do CSRF Filter của framework, hoặc 403 từ WAF trước khi request chạm Tomcat. Nếu chỉ sửa web.xml hoặc thêm role mà chưa xác định tầng phát sinh, việc khắc phục dễ sai hướng và có thể mở rộng quyền truy cập ngoài ý muốn.
+For instance, the same `GET /admin` request might receive 401 from the BASIC Authenticator requesting login, 403 from a Realm omitting the `admin` role, 403 from `RemoteAddrValve` blocking an IP, 403 from a framework CSRF Filter, or 403 from a WAF before ever touching Tomcat. Editing `web.xml` or adding roles before isolating the originating layer often misses the root cause and risks unintentionally widening access.
 
-Bài học thuộc chương **Xác thực và phân quyền** của module **RUNTIME_SERVLET_CONTAINER_TOMCAT**, hướng đến vận hành và xử lý sự cố production. Trọng tâm là đọc đúng semantics HTTP, khoanh vùng lớp chịu trách nhiệm và thu thập bằng chứng an toàn. Các ví dụ dùng host và ứng dụng giả định, không phải cấu hình sẵn để đưa nguyên xi vào production.
+This lesson belongs to the **Authentication and Authorization** chapter of the **`RUNTIME_SERVLET_CONTAINER_TOMCAT`** module, geared toward production operations and incident response. It emphasizes reading HTTP semantics accurately, isolating the responsible boundary, and gathering evidence safely. Examples use hypothetical hosts and applications rather than ready-to-paste production configs.
 
-## 1. HTTP 401 và 403 khác nhau thế nào?
+## 1. How do HTTP 401 and 403 differ?
 
-| Trạng thái | Ý nghĩa chuẩn ở mức HTTP | Hướng xử lý thường gặp |
+| Status | Standard HTTP meaning | Typical next step |
 |---|---|---|
-| **401 Unauthorized** | Request chưa có thông tin xác thực hợp lệ cho tài nguyên đích | Cần xác thực lại, cung cấp credential phù hợp hoặc xử lý phiên/token hết hạn |
-| **403 Forbidden** | Server hiểu request nhưng từ chối thực hiện theo chính sách | Xem quyền truy cập, role/scope, IP allowlist, policy hoặc kiểm tra bảo mật khác |
+| **401 Unauthorized** | Request lacks valid authentication credentials for the target resource | Re-authenticate, supply valid credentials, or handle expired session/token |
+| **403 Forbidden** | Server understood the request yet refuses to authorize it per policy | Check permissions, roles/scopes, IP allowlists, policies, or other security controls |
 
-Tên tiếng Anh của 401 là Unauthorized nhưng theo ý nghĩa HTTP thực tế, nó gắn với **authentication** (chứng minh danh tính). 403 thường liên quan đến **authorization** (quyền được làm gì), nhưng không nên suy ra 403 luôn có nghĩa người dùng đã đăng nhập: một WAF hay Valve có thể từ chối khách chưa xác thực chỉ vì địa chỉ IP hoặc mẫu request.
+Although 401 is named "Unauthorized," in HTTP semantics it pertains to **authentication** (proving identity). 403 generally relates to **authorization** (what you may do), yet do not infer 403 always means the user is logged in: a WAF or Valve can reject an unauthenticated client purely based on IP address or request pattern.
 
-### Header WWW-Authenticate và status 401
+### WWW-Authenticate header and status 401
 
-Theo HTTP semantics, server sinh 401 phải gửi ít nhất một challenge **WWW-Authenticate** áp dụng cho tài nguyên cần xác thực. Ví dụ BASIC authentication:
+Per HTTP semantics, a server generating 401 must send at least one **`WWW-Authenticate`** challenge applicable to the protected resource. Example for BASIC authentication:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -26,7 +26,7 @@ Cache-Control: no-store
 Content-Length: 0
 ~~~
 
-Ví dụ một API dùng Bearer token:
+Example for an API using Bearer tokens:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -37,13 +37,13 @@ Content-Type: application/json
 {"error":"unauthenticated"}
 ~~~
 
-Đây là các response minh họa. Không phải mọi hệ thống dùng session/cookie sẽ trả challenge giống API BASIC/Bearer. Với **FORM authentication**, server có thể redirect người dùng đến trang login bằng 302 thay vì lộ ra 401 ở request đầu tiên. Framework cũng có thể chọn JSON 401, redirect hoặc status khác theo cấu hình.
+These are illustrative responses. Not every session/cookie system returns challenges like BASIC/Bearer APIs. With **FORM authentication**, the server typically redirects users to a login page with `302` rather than returning 401 on the initial request. Frameworks may also emit JSON 401, redirects, or other statuses per configuration.
 
-Nếu 401 hoàn toàn không có WWW-Authenticate, cần kiểm tra framework, reverse proxy hoặc application đã sinh một response 401 không tuân theo challenge semantics hay chưa. Tuy nhiên, **có WWW-Authenticate cũng không chứng minh chính Tomcat tạo ra response**: upstream proxy hoặc identity gateway cũng có thể tạo header đó.
+If a 401 lacks `WWW-Authenticate` entirely, check whether a framework, reverse proxy, or application emitted a non-standard 401. Conversely, **seeing `WWW-Authenticate` does not prove Tomcat generated the response**: an upstream proxy or identity gateway can generate that header too.
 
-### 403 và thông tin yêu cầu bổ sung
+### 403 and additional challenge details
 
-403 không bắt buộc có WWW-Authenticate. Một API Bearer có token hợp lệ nhưng thiếu scope có thể trả 403, kèm challenge nêu thiếu scope theo chuẩn Bearer token, ví dụ:
+403 does not require `WWW-Authenticate`. A Bearer API receiving a valid token that lacks a required scope may return 403 with a scope challenge per the Bearer token specification, such as:
 
 ~~~http
 HTTP/1.1 403 Forbidden
@@ -51,18 +51,18 @@ WWW-Authenticate: Bearer error="insufficient_scope", scope="orders:write"
 Cache-Control: no-store
 ~~~
 
-Nhưng 403 do RemoteAddrValve chặn IP, CSRF Filter từ chối hoặc WAF chặn không nhất thiết có challenge hay cùng định dạng response. Body lỗi có thể được Tomcat, framework, proxy hoặc trang error-page tùy biến tạo; **nội dung HTML của trang lỗi không phải bằng chứng đủ để xác định ai đã từ chối**.
+By contrast, 403 responses from `RemoteAddrValve` IP blocks, CSRF Filters, or WAF rules rarely carry challenges or uniform formats. Error bodies may be produced by Tomcat, a framework, a proxy, or a custom `error-page`; **error page HTML alone is not enough proof of who denied the request**.
 
-### Khi nào gặp 404, 302 hay TLS failure thay vì 401/403?
+### When do 404, 302, or TLS failures appear instead of 401/403?
 
-- Một ứng dụng có thể cố tình trả **404** để không tiết lộ sự tồn tại của tài nguyên mà client không được phép biết.
-- FORM login hoặc OIDC/SAML thường chuyển hướng **302/303** đến login hoặc identity provider trước khi request gốc được cho phép.
-- Nếu **mTLS** từ chối client certificate trong TLS handshake, request HTTP có thể chưa tồn tại, nên không có HTTP 401/403 do Servlet tạo.
-- CORS bị browser chặn không nhất thiết là HTTP 403; trình duyệt có thể không cho JavaScript đọc response dù network request nhận 200. Ngược lại, preflight OPTIONS cũng có thể thực sự nhận 401 hoặc 403.
+- An application may deliberately return **404** to avoid revealing the existence of resources a client cannot access.
+- FORM login or OIDC/SAML typically redirects (**302/303**) to a login page or identity provider before permitting the original request.
+- When **mTLS** rejects a client certificate during the TLS handshake, no HTTP request exists yet, so no Servlet-generated 401/403 occurs.
+- Browser-blocked CORS is not necessarily an HTTP 403; the browser may hide the response from JavaScript even when the network call returned 200. Conversely, an `OPTIONS` preflight can genuinely receive 401 or 403.
 
-Hãy ghi lại **toàn bộ chuỗi redirect và các request phụ**, không chỉ status cuối mà UI hiển thị.
+Capture **the entire redirect chain and auxiliary requests**, not just the final status shown by the UI.
 
-## 2. Bản đồ ranh giới chịu trách nhiệm
+## 2. Responsibility boundary map
 
 ~~~mermaid
 flowchart TD
@@ -74,42 +74,42 @@ flowchart TD
     VALVE --> FILTER["Servlet Filter / framework security chain"]
     FILTER --> APP["Servlet / Controller / Application policy"]
     APP --> DEP["Identity provider / database / downstream"]
-    EDGE -. "Có thể trả 401/403" .-> CL
-    LB -. "Có thể trả 401/403" .-> CL
-    VALVE -. "Có thể từ chối" .-> CL
-    FILTER -. "Có thể từ chối" .-> CL
-    APP -. "Có thể từ chối" .-> CL
+    EDGE -. "May return 401/403" .-> CL
+    LB -. "May return 401/403" .-> CL
+    VALVE -. "May deny" .-> CL
+    FILTER -. "May deny" .-> CL
+    APP -. "May deny" .-> CL
 ~~~
 
-Sơ đồ chỉ ra **các vị trí có thể quyết định từ chối**, không nhất thiết mọi request đều qua tất cả thành phần. Khi có nhiều proxy hoặc service mesh, các tầng xác thực có thể nằm ngoài JVM. Khi ứng dụng gọi downstream, nó cũng có thể chuyển một lỗi 401/403 từ service khác thành response của chính nó; cần phân biệt **nguồn gây lỗi nghiệp vụ** với **thành phần phát HTTP status ra client**.
+The diagram maps **where denial decisions can occur**, without implying every request traverses every box. With multiple proxies or service meshes, authentication layers may sit outside the JVM. When an app calls downstream services, it may also translate a downstream 401/403 into its own response; distinguish the **business failure source** from the **component emitting the client HTTP status**.
 
-| Ranh giới | Tác nhân điển hình | Dấu hiệu điều tra ưu tiên |
+| Boundary | Typical actors | Priority investigation clues |
 |---|---|---|
-| Client/browser | Cookie, Authorization header, CORS preflight, redirect | Network timeline, request method, cookie/path, challenge |
-| CDN/WAF/gateway | Rule IP, bot score, access policy, token validation | Edge request ID, rule/action logs, upstream được gọi hay không |
-| Reverse proxy/ingress | Basic auth, allow/deny IP, auth_request, route/Host | Proxy access/error log, upstream_status, upstream_addr |
-| Connector/Coyote | Parsing HTTP, header size, TLS/port, protocol limits | Connector log, response code, packet/TLS diagnostics |
-| Catalina Valve | RemoteAddrValve, RemoteCIDRValve, Authenticator | Valve/Authenticator config, client IP thực, Realm, logs |
-| Container security | web.xml security-constraint, Servlet security annotation, role mapping | URL/method constraint, principal và role, Realm |
-| Filter/framework | Spring Security, CSRF/CORS, token/session checks | Filter chain match, AuthenticationEntryPoint, AccessDeniedHandler |
-| Controller/ứng dụng | Quyền nghiệp vụ, tenant, resource owner | Application audit event, request ID, business policy |
-| Downstream | Identity provider, API khác, database policy | Trace span, upstream/downstream status mapping |
+| Client/browser | Cookies, `Authorization` header, CORS preflight, redirects | Network timeline, request method, cookie/path, challenge |
+| CDN/WAF/gateway | IP rules, bot scores, access policy, token validation | Edge request ID, rule/action logs, whether upstream was called |
+| Reverse proxy/ingress | Basic auth, IP allow/deny, `auth_request`, route/Host | Proxy access/error logs, `upstream_status`, `upstream_addr` |
+| Connector/Coyote | HTTP parsing, header limits, TLS/port, protocol limits | Connector logs, status code, packet/TLS diagnostics |
+| Catalina Valve | `RemoteAddrValve`, `RemoteCIDRValve`, Authenticator | Valve/Authenticator config, real client IP, Realm, logs |
+| Container security | `web.xml` `security-constraint`, Servlet security annotations, role mapping | URL/method constraints, principal and roles, Realm |
+| Filter/framework | Spring Security, CSRF/CORS, token/session checks | Filter chain match, `AuthenticationEntryPoint`, `AccessDeniedHandler` |
+| Controller/application | Business permissions, tenant, resource owner | Application audit events, request ID, business policy |
+| Downstream | Identity provider, sibling APIs, database policies | Trace spans, upstream/downstream status mapping |
 
-**Nguyên tắc quan trọng:** request phải đi qua tầng trên thì mới đến được tầng dưới. Nếu WAF trả 403 và không forward request, Tomcat sẽ không có access log tương ứng. Nếu Tomcat access log có request, đó là bằng chứng nó đã đến Tomcat, nhưng **không tự chứng minh Filter/controller đã được gọi**.
+**Key principle:** a request must pass upper layers to reach lower layers. If a WAF returns 403 without forwarding, Tomcat will have no matching access log entry. If Tomcat's access log records the request, that proves it reached Tomcat—**not that a Filter or controller ran**.
 
-## 3. Quy trình chẩn đoán từ ngoài vào trong
+## 3. Outside-in diagnostic workflow
 
-Đầu tiên thu thập một request **có thể tái hiện** mà không làm lộ credential:
+First capture a **reproducible** request without leaking credentials:
 
-1. Ghi timestamp UTC, host, path, method, query và môi trường.
-2. Ghi status, WWW-Authenticate, Location (nếu redirect), content type, request/trace ID và header cache.
-3. Xác nhận có bị redirect nhiều bước không; đặc biệt phân biệt request GET/POST gốc với callback login.
-4. Xác định request đến đúng domain, đúng virtual Host, đúng context path và đúng backend chưa.
-5. Tìm entry tương ứng trong access log của edge/proxy rồi Tomcat, bằng cùng request ID hoặc timestamp/method/URI.
-6. Nếu thấy 401/403 tại một tầng, kiểm tra tầng đó có tạo phản hồi hay chỉ chuyển status từ upstream.
-7. Chỉ sau khi xác định nguồn mới phân tích cấu hình quyền, Realm, Filter hoặc controller tương ứng.
+1. Record UTC timestamp, host, path, method, query, and environment.
+2. Record status, `WWW-Authenticate`, `Location` (if redirected), content type, request/trace ID, and cache headers.
+3. Check for multi-step redirects; distinguish initial `GET`/`POST` requests from login callbacks.
+4. Confirm the request hit the expected domain, virtual Host, context path, and backend.
+5. Locate the matching entry in edge/proxy access logs, then Tomcat access logs, using the request ID or timestamp/method/URI.
+6. When 401/403 appears at a layer, check whether that layer generated the response or proxied it from upstream.
+7. Only after pinpointing the source should you analyze the corresponding permission, Realm, Filter, or controller configuration.
 
-### Lệnh quan sát response không cần gửi secret
+### Command to inspect responses without sending secrets
 
 ~~~bash
 curl --silent --show-error --dump-header - \
@@ -117,9 +117,9 @@ curl --silent --show-error --dump-header - \
   https://app.example.com/orders/admin
 ~~~
 
-Lệnh dùng GET và bỏ body để xem header. Đừng mặc định dùng curl -I thay GET: HEAD có thể đi qua mapping hoặc chính sách khác GET, và một endpoint không hỗ trợ HEAD có thể cho kết quả khác.
+This uses `GET` and discards the body to inspect headers. Never default to `curl -I` in place of `GET`: `HEAD` can hit different mappings or policies than `GET`, and endpoints not supporting `HEAD` behave differently.
 
-Để thấy status theo chuỗi redirect trong môi trường test được phép truy cập:
+To observe statuses along a redirect chain in an authorized test environment:
 
 ~~~bash
 curl --silent --show-error --location \
@@ -128,51 +128,51 @@ curl --silent --show-error --location \
   https://app.example.com/orders/admin
 ~~~
 
-Đừng gửi Authorization hoặc cookie thật vào output công khai. Chỉ dùng follow-redirect với host đáng tin; hãy kiểm tra có redirect ra identity provider nào trước khi thử tự động hóa. Nên có một test harness quản lý credential an toàn để so sánh anonymous, authenticated và authorized request.
+Never output real `Authorization` headers or cookies to public logs. Follow redirects only against trusted hosts; verify which identity provider redirects target before automating. Use a test harness with safe credential management to compare anonymous, authenticated, and authorized calls.
 
-### Chụp bộ bằng chứng tối thiểu
+### Capturing a minimal evidence set
 
-| Trường | Cần ghi | Mục đích |
+| Field | What to record | Purpose |
 |---|---|---|
-| Client request | method, path, Host, TLS scheme, thời gian | Phân biệt đúng route và HTTP method |
-| Client response | status, WWW-Authenticate, Location, response ID | Xác định hình thái lỗi và redirect |
-| Proxy | status gửi client, upstream status, upstream address | Biết lỗi phát tại proxy hay upstream |
-| Tomcat | request có xuất hiện trong access log không; status nào | Xác định request đã đến container |
-| Security component | rule/Valve/Filter/Authenticator nào deny | Đưa ra nguyên nhân có thể kiểm chứng |
-| Principal/role | Đã authenticated chưa, có role/scope cần thiết không | Phân biệt thiếu danh tính với thiếu quyền |
-| Deploy/config | phiên bản WAR, Host/Context, proxy config, policy | Tránh nhầm cấu hình cũ và mới |
+| Client request | Method, path, `Host`, TLS scheme, timestamp | Pinpoints exact route and HTTP method |
+| Client response | Status, `WWW-Authenticate`, `Location`, response ID | Identifies failure shape and redirects |
+| Proxy | Status sent to client, upstream status, upstream address | Separates proxy denials from upstream denials |
+| Tomcat | Whether request appears in access log; logged status | Confirms request reached the container |
+| Security component | Which rule/Valve/Filter/Authenticator denied | Provides verifiable root cause |
+| Principal/roles | Authenticated or not; holds required role/scope | Separates missing identity from missing permission |
+| Deploy/config | WAR version, Host/Context, proxy config, policy | Avoids confusing stale and new configs |
 
-Không dùng giá trị Session ID/JSESSIONID, password, token hoặc toàn bộ Authorization header như trường bằng chứng trong ticket. Có thể lưu presence/absence của header, scheme và correlation ID đã được thiết kế không chứa secret.
+Never put `Session ID`/`JSESSIONID`, passwords, tokens, or raw `Authorization` headers as evidence in tickets. Record header presence/absence, scheme, and correlation IDs designed without secrets.
 
-## 4. Ranh giới CDN, WAF và reverse proxy
+## 4. CDN, WAF, and reverse proxy boundaries
 
-Ở các hệ thống production, một phần lớn 401/403 xuất hiện **trước khi request đến Tomcat**:
+In production systems, many 401/403 responses occur **before requests reach Tomcat**:
 
-- CDN/WAF từ chối theo IP, geolocation, bot policy, rate limit, phương thức, URI, rule managed hoặc dấu hiệu request bất thường.
-- API gateway xác thực JWT/API key hoặc quyết định scope.
-- Nginx/Apache HTTP Server có Basic authentication, allow/deny, auth_request hoặc kiểm soát mạng.
-- Ingress/service mesh thực hiện external authorization thông qua một service chính sách.
+- CDN/WAF denies by IP, geolocation, bot score, rate limit, method, URI, managed rules, or anomalous request signatures.
+- API gateway validates JWTs/API keys or enforces scopes.
+- Nginx/Apache HTTP Server enforces Basic auth, allow/deny rules, `auth_request`, or network controls.
+- Ingress/service mesh performs external authorization via a policy service.
 
-Một 403 của WAF không chứng minh Realm Tomcat đã xác nhận user rồi từ chối role. Một 401 của gateway không chứng minh HTTP session của ứng dụng đã hết hạn.
+A 403 from a WAF does not prove Tomcat's Realm authenticated a user and rejected their role. A 401 from a gateway does not prove the app's HTTP session expired.
 
-### Bằng chứng từ proxy và upstream
+### Evidence from proxy and upstream
 
-Khi proxy chuyển tiếp request, nên phân biệt **status gửi đến client** với **status nhận từ upstream**. Trong Nginx, các biến như status, upstream_status và upstream_addr có thể được đưa vào access log bằng cấu hình được quản trị phê duyệt.
+When proxies forward requests, distinguish **status sent to client** from **status received from upstream**. In Nginx, variables like `status`, `upstream_status`, and `upstream_addr` can be included in approved access log formats.
 
-Ví dụ hai tình huống minh họa:
+Two illustrative cases:
 
 ~~~text
 time=2026-11-28T09:10:00Z request_id=req-a status=403 upstream_status=- upstream_addr=-
 time=2026-11-28T09:11:00Z request_id=req-b status=403 upstream_status=403 upstream_addr=10.0.1.12:8080
 ~~~
 
-Trong dòng thứ nhất, proxy không ghi nhận upstream response cho request này; đó là dấu hiệu request có thể đã bị xử lý ở edge/proxy, nhưng vẫn cần đối chiếu rule và log thực tế. Trong dòng thứ hai, upstream đã trả 403 và proxy chuyển status đó ra client. Cần điều tra tiếp Tomcat/ứng dụng thay vì kết luận proxy tự chặn. Log format, retry, nhiều upstream và cách dùng upstream_status khác nhau theo cấu hình; đừng suy ra nguyên nhân chỉ từ một trường log.
+In the first line, the proxy logged no upstream response for this request—suggesting the edge/proxy handled it, though matching rules and logs must still be checked. In the second line, upstream returned 403 and the proxy forwarded it to the client; investigate Tomcat/the app rather than blaming the proxy. Log formats, retries, multiple upstreams, and `upstream_status` behavior vary by config; never draw conclusions from a single log field alone.
 
-### Kiểm tra sai Host hoặc route
+### Checking wrong Host or route
 
-Tomcat Engine có thể chọn virtual Host dựa trên tên host mà request mang đến, còn reverse proxy có thể rewrite path hoặc chọn sai upstream. Vì thế một request tưởng đang đến /orders/admin có thể thực sự vào ứng dụng/Context khác với chính sách khác.
+Tomcat's Engine selects a virtual Host from the incoming `Host` header, while reverse proxies may rewrite paths or pick the wrong upstream. Consequently, a request thought to target `/orders/admin` may actually hit a different app/Context with another policy.
 
-Trong mạng quản trị cho phép, có thể thử trực tiếp backend HTTP và giữ đúng Host:
+From an authorized administrative network, you can test the backend directly while preserving `Host`:
 
 ~~~bash
 curl --silent --show-error --dump-header - \
@@ -181,34 +181,34 @@ curl --silent --show-error --dump-header - \
   http://10.0.1.12:8080/orders/admin
 ~~~
 
-Địa chỉ và host chỉ là ví dụ. Nếu backend dùng TLS, phải dùng tên host/SNI và chứng chỉ hợp lệ; không dùng thao tác bỏ xác minh TLS làm cách khắc phục. Nếu public bị 403 mà backend trực tiếp không bị, điều đó giúp thu hẹp tầng khác biệt nhưng **không tự kết luận proxy lỗi**: khi bypass proxy, request cũng có thể đổi IP, header, scheme hoặc authentication context.
+Addresses and hosts are illustrative. If the backend uses TLS, supply proper hostname/SNI and valid certificates; never disable TLS verification as a workaround. If the public path returns 403 while direct backend access succeeds, that narrows where the difference occurs—**without proving the proxy is broken**, since bypassing the proxy also changes source IP, headers, scheme, and authentication context.
 
-### Remote IP và forwarded headers
+### Remote IP and forwarded headers
 
-Khi Tomcat sau proxy, địa chỉ TCP peer thường là IP của proxy. Nếu Valve giới hạn IP dựa vào remote address, phải hiểu có RemoteIpValve hay không, nó được đặt ở đâu và chỉ tin những proxy nào. Cấu hình Forwarded/X-Forwarded-For sai có thể khiến RemoteAddrValve từ chối tất cả user hoặc, tệ hơn, tin địa chỉ IP do client tự giả mạo.
+Behind a proxy, Tomcat sees the proxy's IP as the TCP peer address. When a Valve restricts by IP, verify whether `RemoteIpValve` is present, where it sits, and which proxies it trusts. Misconfigured `Forwarded`/`X-Forwarded-For` handling can cause `RemoteAddrValve` to block all users or, worse, trust client-forged IPs.
 
-Không thử “sửa” 403 bằng cách chấp nhận mọi X-Forwarded-For. Chỉ cấu hình internalProxies/trustedProxies theo topology thực tế, yêu cầu proxy làm sạch header do client gửi và hạn chế kết nối trực tiếp tới Tomcat backend.
+Never "fix" a 403 by trusting `X-Forwarded-For` from everyone. Configure `internalProxies`/`trustedProxies` to match real topology, make proxies sanitize client-sent headers, and block direct access to the Tomcat backend.
 
-## 5. Ranh giới Connector, Valve và Tomcat container security
+## 5. Connector, Valve, and Tomcat container security boundaries
 
-### Connector không phải toàn bộ lớp xác thực
+### Connector is not the entire authentication layer
 
-Connector/Coyote tiếp nhận HTTP/TLS và chuyển request vào Catalina. Các lỗi giao thức như HTTP request malformed, header quá lớn hoặc TLS handshake failure thường dẫn đến status khác (ví dụ 400/431), đóng kết nối hoặc lỗi transport; chúng **không mặc nhiên là 401/403 do application authorization**.
+Connector/Coyote handles HTTP/TLS parsing and hands requests to Catalina. Protocol errors like malformed HTTP requests, oversized headers, or TLS handshake failures produce other statuses (such as 400/431), connection resets, or transport errors—**not application authorization 401/403s**.
 
-Các biện pháp client certificate tại Connector có thể từ chối trong TLS handshake trước khi có request HTTP. Nếu client nhận thông báo lỗi TLS thay vì status HTTP, cần chẩn đoán handshake, truststore, certificate chain, TLS termination trước, không đi tìm lỗi trong Servlet Filter.
+Client certificate checks on the Connector can reject clients during the TLS handshake before any HTTP request exists. If clients report TLS errors rather than HTTP statuses, inspect handshakes, truststores, certificate chains, and TLS termination first rather than searching Servlet Filters.
 
-### Valve có thể short-circuit trước Servlet
+### Valves can short-circuit before Servlets
 
-Một số Valve kiểm soát truy cập theo địa chỉ:
+Several Valves enforce address-based access control:
 
-- RemoteAddrValve: biểu thức cho phép/từ chối địa chỉ IP.
-- RemoteCIDRValve: quy tắc theo mạng CIDR.
-- RemoteHostValve: quyết định theo tên remote host, nếu được cấu hình.
-- Authenticator Valve: phối hợp cơ chế xác thực của Catalina với Realm và security constraints.
+- `RemoteAddrValve`: regex allow/deny on IP addresses.
+- `RemoteCIDRValve`: CIDR network rules.
+- `RemoteHostValve`: decisions by remote hostname, if enabled.
+- Authenticator Valve: coordinates Catalina authentication with Realms and security constraints.
 
-Valve có thể từ chối request mà **không gọi Valve tiếp theo**. Lúc đó Servlet Filter, controller hoặc logger ở tầng ứng dụng sẽ không được thực thi. Nếu Application log không có gì nhưng Tomcat access log có request 403, một Valve là một giả thuyết quan trọng, song vẫn cần kiểm tra các thành phần khác có thể dừng trước controller.
+A Valve can deny a request **without invoking subsequent Valves**. Neither Servlet Filters, controllers, nor app-level loggers run. When app logs show nothing while Tomcat's access log shows 403, a Valve is a prime suspect, though other early-stopping components must still be checked.
 
-Ví dụ minh họa một allowlist đặt tại Host:
+Illustrative Host-level allowlist example:
 
 ~~~xml
 <Host name="app.example.com" appBase="webapps">
@@ -217,23 +217,23 @@ Ví dụ minh họa một allowlist đặt tại Host:
 </Host>
 ~~~
 
-Các mạng trên chỉ là placeholder. Đây là một **chính sách ở cấp Host**; nếu triển khai nguyên mẫu trong hệ thống public, phần lớn client có thể nhận 403. Phải chọn đúng phạm vi Engine/Host/Context, topology reverse proxy và danh sách địa chỉ được tin cậy.
+These networks are placeholders. This is a **Host-level policy**; deploying it verbatim on a public site will return 403 to most clients. Match the Engine/Host/Context scope, reverse proxy topology, and trusted IP ranges carefully.
 
-Một số Valve hỗ trợ cấu hình status và logic từ chối riêng theo phiên bản. Đừng dựa vào giả định mọi custom Valve luôn trả 403: mã do Valve custom tạo có thể khác. Hãy đọc chính xác className, thuộc tính allow/deny, thứ tự trong Pipeline và log liên quan.
+Some Valves support custom status codes and denial logic per version. Do not assume every custom Valve returns 403: custom implementations can emit different codes. Inspect exact `className`, `allow`/`deny` attributes, Pipeline order, and related logs.
 
-### Tomcat Authenticator, Realm và quyết định vai trò
+### Tomcat Authenticator, Realm, and role decisions
 
-Tomcat có thể thực hiện container-managed security dựa trên web.xml, các annotation Servlet Security, Authenticator Valve và Realm. Vai trò của từng phần:
+Tomcat implements container-managed security via `web.xml`, Servlet security annotations, Authenticator Valves, and Realms. Each part's responsibility:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Security constraint | Xác định URL và HTTP method nào cần xác thực hoặc role nào được phép |
-| Login config | Chọn BASIC, DIGEST, FORM hoặc CLIENT-CERT theo phương án hỗ trợ |
-| Authenticator | Xử lý challenge, login, session/principal theo cơ chế container |
-| Realm | Kiểm tra danh tính và thông tin role/credential theo nguồn đã cấu hình |
-| Authorization check | Xác định user có role mà constraint yêu cầu hay không |
+| Security constraint | Defines which URLs and HTTP methods require auth or which roles are allowed |
+| Login config | Selects `BASIC`, `DIGEST`, `FORM`, or `CLIENT-CERT` per supported setup |
+| Authenticator | Handles challenges, logins, sessions/principals per container mechanism |
+| Realm | Verifies identity and role/credential data from the configured source |
+| Authorization check | Determines whether the user holds the role demanded by the constraint |
 
-Ví dụ cấu hình BASIC authentication cho đường dẫn /admin/* trong web.xml:
+Example BASIC authentication configuration for `/admin/*` in `web.xml`:
 
 ~~~xml
 <security-constraint>
@@ -256,94 +256,94 @@ Ví dụ cấu hình BASIC authentication cho đường dẫn /admin/* trong web
 </security-role>
 ~~~
 
-Trong mô hình này:
+In this model:
 
-1. Không gửi credentials hợp lệ cho /admin/* thường dẫn đến **401** kèm WWW-Authenticate: Basic.
-2. User xác thực hợp lệ nhưng Realm không ánh xạ user vào role operator thường bị **403** khi truy cập tài nguyên yêu cầu role.
-3. User có role operator được cho phép đi tiếp, nhưng Filter/controller vẫn có thể từ chối theo chính sách riêng.
+1. Sending no valid credentials to `/admin/*` typically yields **401** with `WWW-Authenticate: Basic`.
+2. Valid credentials where the Realm does not map the user to `operator` typically yield **403** on role-restricted resources.
+3. Users holding `operator` pass through, though Filters/controllers may still deny per app policy.
 
-Đây là ví dụ về **một cơ chế auth cụ thể**, không phải cam kết mọi ứng dụng Tomcat trả đúng cặp status này. Với FORM auth, request có thể được redirect đến login; với client certificate, có thể xuất hiện lỗi TLS; với framework auth, cơ chế ứng dụng có thể xử lý thay.
+This illustrates **one specific auth mechanism**, not a promise every Tomcat app emits this exact status pair. FORM auth redirects to a login page; client certificates can fail at TLS; framework auth may handle responses itself.
 
-### Lỗi rất dễ gặp trong web.xml
+### Very common mistakes in web.xml
 
-- URL pattern không đúng Context path mong muốn: pattern trong web.xml tương đối với Context, không bao gồm context path.
-- Giới hạn chỉ một HTTP method nhưng quên method khác: ràng buộc GET không tự động bảo vệ mọi POST/PUT/DELETE nếu không có constraint thích hợp.
-- Tên role trong auth-constraint khác role mà Realm thực sự cấp, kể cả quy tắc case-sensitivity.
-- Security constraint có **auth-constraint rỗng**: theo Servlet semantics đây là deny-all cho các request khớp, không phải “không cần role”.
-- Thiếu auth-constraint là trạng thái khác: việc chỉ có web-resource-collection không nhất thiết yêu cầu một role cụ thể.
-- Annotation và web.xml có thể tương tác theo quy tắc Servlet spec; không nên đoán dựa trên một phần cấu hình.
+- URL pattern mismatches the Context path: patterns in `web.xml` are relative to the Context, excluding the context path.
+- Restricting only one HTTP method while forgetting others: constraining `GET` does not protect `POST`/`PUT`/`DELETE` without matching constraints.
+- Role names in `auth-constraint` differ from roles actually returned by the Realm, including case sensitivity.
+- A `security-constraint` with an **empty `auth-constraint`**: per Servlet semantics this means deny-all for matching requests, not "no role required."
+- Omitting `auth-constraint` altogether is a different state: having only `web-resource-collection` does not require a role.
+- Annotations and `web.xml` interact under Servlet spec rules; never guess from partial config.
 
-Khi ứng dụng dùng container-managed security, request.getUserPrincipal() và request.isUserInRole(...) giúp quan sát trạng thái container đã xác thực và role được ánh xạ. Nếu ứng dụng dùng bộ xác thực riêng chỉ đặt dữ liệu trong SecurityContext/framework, các API Servlet này có thể không phản ánh toàn bộ trạng thái đăng nhập của framework; cần kiểm tra đúng cơ chế auth hiện hữu.
+When using container-managed security, `request.getUserPrincipal()` and `request.isUserInRole(...)` inspect container-authenticated identity and mapped roles. If the app uses a custom authenticator storing data only in a framework `SecurityContext`, those Servlet APIs may not reflect framework login state; inspect the active auth mechanism directly.
 
-## 6. Ranh giới Servlet Filter và security framework
+## 6. Servlet Filter and security framework boundaries
 
-Sau khi request vượt qua các Valve và được định tuyến vào Context/Wrapper, chuỗi Servlet Filter có thể thực hiện xác thực và phân quyền trước controller. Với framework như Spring Security, các thành phần tương đương có thể gồm:
+After requests pass Valves and route into a Context/Wrapper, Servlet Filters can enforce authentication and authorization before controllers. In frameworks like Spring Security, equivalent components include:
 
-- Authentication filter: đọc session/token, xác minh hoặc dựng security context.
-- AuthenticationEntryPoint: quyết định response khi cần xác thực (thường 401 cho API hoặc redirect login cho browser).
-- AccessDeniedHandler: xử lý yêu cầu đã có danh tính nhưng không đủ quyền (thường 403).
-- CSRF filter: từ chối request thay đổi state với token không có/không hợp lệ; thường 403 theo mặc định của một số framework.
-- CORS filter: xử lý Origin và OPTIONS preflight; request CORS không hợp lệ có thể bị chặn.
+- Authentication filter: extracts sessions/tokens, verifies credentials, or builds security contexts.
+- `AuthenticationEntryPoint`: chooses the response when authentication is required (typically 401 for APIs or login redirect for browsers).
+- `AccessDeniedHandler`: handles authenticated requests lacking sufficient permissions (typically 403).
+- CSRF filter: rejects state-changing requests missing or carrying invalid CSRF tokens; typically 403 by default in many frameworks.
+- CORS filter: handles `Origin` and `OPTIONS` preflight; invalid CORS requests may be blocked.
 
-Các tên lớp và cơ chế chính xác khác theo phiên bản framework. **Không giả định cứ có Spring Security là HTTP 401 chỉ do JWT lỗi và 403 chỉ do thiếu role**: một Filter tùy chỉnh có thể trả status khác, endpoint có thể match chain khác, exception handler có thể biến đổi response.
+Exact class names and behaviors vary by framework version. **Never assume using Spring Security means 401 always stems from a bad JWT and 403 always means a missing role**: custom Filters may return other codes, endpoints may match unexpected chains, and exception handlers can transform responses.
 
-### Một số tình huống minh họa
+### Illustrative scenarios
 
-| Tình huống | Kết quả có thể thấy | Điểm cần điều tra |
+| Scenario | Possible observed outcome | What to investigate |
 |---|---|---|
-| Không có Bearer token cho API protected | 401 với Bearer challenge | Token extraction, endpoint matcher, entry point |
-| Bearer token hết hạn hoặc chữ ký không hợp lệ | 401 | Issuer, audience, clock skew, key rotation, validation log |
-| Token hợp lệ nhưng thiếu scope | 403 | Scope/authority mapping, policy |
-| Browser có session nhưng thiếu CSRF token khi POST | 403 | CSRF filter và flow token, không vội thêm role |
-| GET thành công, OPTIONS nhận 401 | 401 trước khi request thật được gửi | Preflight có đi qua authentication chain, proxy có cho OPTIONS không |
-| API gọi bằng browser báo CORS nhưng curl trả 200 | Browser chặn đọc response | Access-Control-Allow-Origin, credentials và preflight; không nhầm với server 403 |
-| User đăng nhập nhưng endpoint admin bị từ chối | 403 hoặc status custom | Role/tenant/resource ownership |
+| Missing Bearer token on protected API | 401 with Bearer challenge | Token extraction, endpoint matcher, entry point |
+| Expired Bearer token or bad signature | 401 | Issuer, audience, clock skew, key rotation, validation logs |
+| Valid token lacking scope | 403 | Scope/authority mapping, policy |
+| Browser has session yet `POST` lacks CSRF token | 403 | CSRF filter and token flow; do not blindly add roles |
+| `GET` succeeds, `OPTIONS` gets 401 | 401 before real request is sent | Whether preflight hits auth chain or proxy blocks `OPTIONS` |
+| Browser reports CORS on API while curl returns 200 | Browser blocks reading response | `Access-Control-Allow-Origin`, credentials, preflight; do not confuse with server 403 |
+| Logged-in user denied on admin endpoint | 403 or custom status | Role/tenant/resource ownership |
 
-Để phân tích Filter, nên có log/audit nội bộ chứa **filter chain đã match**, tên policy/decision và request ID. Không bật logging tiết lộ credentials/claims nhạy cảm. Đặc biệt không đưa JWT nguyên vẹn, Cookie hoặc CSRF token vào log chỉ để điều tra.
+To analyze Filters, log internal audit fields capturing the **matched filter chain**, policy/decision name, and request ID. Never log sensitive credentials/claims—especially raw JWTs, Cookies, or CSRF tokens—just for debugging.
 
-## 7. Session, cookie và SSO: vì sao user nói đã đăng nhập mà vẫn 401?
+## 7. Sessions, cookies, and SSO: why do users say they logged in yet still get 401?
 
-Một request được người dùng cảm nhận là “đã đăng nhập” vẫn có thể đến Tomcat **không mang session hợp lệ**. Các khả năng:
+A request the user believes is "logged in" can still arrive at Tomcat **without a valid session**. Possibilities include:
 
-- Cookie JSESSIONID đã hết hạn hoặc session bị invalidate do timeout/logout/redeploy.
-- Cookie mang thuộc tính Secure nhưng request đang đi qua HTTP ở phía browser; browser sẽ không gửi cookie qua HTTP.
-- Cookie Path/Domain không khớp đường dẫn/host API; browser gửi cookie đến trang giao diện nhưng không gửi cho URL backend khác.
-- SameSite không phù hợp với callback hoặc request cross-site trong luồng SSO.
-- Có nhiều cookie trùng tên JSESSIONID nhưng khác Path/Domain; server nhìn thấy giá trị ngoài dự kiến.
-- Load balancer đưa request sang node không có session, trong khi hệ thống chưa bật replication/shared store và không giữ sticky session phù hợp.
-- Authentication token đã hết hạn, sai audience/issuer, hoặc IdP đã thu hồi; điều này khác với role bị thiếu.
+- `JSESSIONID` cookie expired or session was invalidated via timeout, logout, or redeploy.
+- Cookie carries `Secure` while the browser hits plain HTTP; browsers withhold `Secure` cookies over HTTP.
+- Cookie `Path`/`Domain` mismatches API path/host; browser sends cookie to UI pages but omits it on backend API URLs.
+- `SameSite` rejects cookies on cross-site redirects/callbacks in SSO flows.
+- Multiple `JSESSIONID` cookies exist with differing `Path`/`Domain`; server reads an unexpected one.
+- Load balancer routes to a node lacking that session without replication/shared store or working sticky sessions.
+- Authentication token expired, has wrong audience/issuer, or was revoked at the IdP; this differs from a missing role.
 
-Với Tomcat FORM authentication, triệu chứng thiếu session có thể là **302 trở lại trang login** chứ không phải 401. Với API dùng cookie/session và một Filter custom, triệu chứng có thể là JSON 401. Vì vậy không chẩn đoán chỉ bằng lời kể “đăng nhập rồi” hoặc chỉ nhìn status.
+With Tomcat FORM auth, missing sessions typically trigger a **302 back to the login page** rather than 401. With cookie/session APIs using custom Filters, the symptom may be JSON 401. Never diagnose solely from "I already logged in" or status code alone.
 
-### Cách kiểm tra session mà không lộ giá trị
+### Inspecting sessions without exposing values
 
-1. Trong DevTools, xem browser **có gửi Cookie** cho request gặp lỗi không (không chép nguyên ID).
-2. Kiểm tra tên, Path, Domain, Secure, SameSite và thời hạn cookie.
-3. Xác định đúng Context, virtual Host và instance nhận request.
-4. Đối chiếu session timeout, logout/invalidation event và việc đổi session ID khi login.
-5. Nếu cluster, kiểm tra sticky routing hoặc session replication trên các node.
-6. Nếu SSO/OIDC, xem login redirect/callback, trạng thái xác thực của IdP và cách ứng dụng tạo phiên nội bộ.
+1. In DevTools, check whether the browser **actually sent the Cookie** on the failing request (never copy the raw ID).
+2. Inspect cookie name, `Path`, `Domain`, `Secure`, `SameSite`, and expiration.
+3. Confirm the exact Context, virtual Host, and instance handling the request.
+4. Check session timeouts, logout/invalidation events, and post-login session ID rotation.
+5. In clusters, verify sticky routing or session replication across nodes.
+6. With SSO/OIDC, inspect login redirects/callbacks, IdP session state, and how the app establishes internal sessions.
 
-**Đặc biệt:** một trang HTML hoặc frontend shell có thể được cache và vẫn hiển thị giao diện đã đăng nhập, dù API request phía sau hiện không còn session hợp lệ. Kiểm tra response của chính API gặp lỗi, không suy ra từ UI.
+**Note:** cached HTML pages or frontend shells can keep rendering a "logged-in" UI even after the backend session expires. Inspect the failing API call itself rather than trusting the UI state.
 
-## 8. Role, scope và quyền trên từng tài nguyên: vì sao user hợp lệ vẫn 403?
+## 8. Roles, scopes, and per-resource permissions: why do valid users still get 403?
 
-Sau khi xác thực, authorization có thể kiểm tra nhiều tầng:
+After authentication, authorization can evaluate multiple layers:
 
-| Loại quyền | Ví dụ | Thành phần chịu trách nhiệm |
+| Permission type | Example | Responsible component |
 |---|---|---|
-| Role của container | operator, admin | Realm và security-constraint |
-| Authority/scope của framework | orders:read, orders:write | Security filter/method interceptor |
-| Quyền theo object | Người dùng chỉ xem đơn hàng thuộc mình | Service/controller và lớp nghiệp vụ |
-| Quyền theo tenant | User thuộc tenant A không xem dữ liệu tenant B | Policy ứng dụng/authorization service |
-| Quyền theo mạng | Chỉ subnet quản trị gọi /admin | WAF/proxy/Valve |
-| Quyền theo thiết bị/bối cảnh | Mọi thao tác nhạy cảm cần MFA mới | Identity gateway, framework hoặc ứng dụng |
+| Container role | `operator`, `admin` | Realm and `security-constraint` |
+| Framework authority/scope | `orders:read`, `orders:write` | Security filter/method interceptor |
+| Per-object permission | Users view only their own orders | Service/controller and business layer |
+| Per-tenant permission | Tenant A user cannot view Tenant B data | Application policy/authorization service |
+| Network permission | Only admin subnet may call `/admin` | WAF/proxy/Valve |
+| Device/context permission | Sensitive actions require recent MFA | Identity gateway, framework, or app |
 
-Sửa 403 bằng cách thêm tất cả role cho user hoặc tắt constraint là nguy hiểm. Cần kiểm tra **quyền kỳ vọng**, quyền thực tế, policy cụ thể đã match và khả năng thay đổi cấu hình gần đây.
+"Fixing" a 403 by granting every role to users or removing constraints is dangerous. Check **intended permissions**, actual granted permissions, which specific policy matched, and recent configuration changes.
 
-### Ví dụ phân biệt quyền container và quyền nghiệp vụ
+### Example distinguishing container vs. business permissions
 
-Giả sử một Servlet yêu cầu role operator, nhưng bên trong còn kiểm tra ownership:
+Suppose a Servlet requires role `operator`, and internally verifies ownership:
 
 ~~~java
 if (!request.isUserInRole("operator")) {
@@ -359,42 +359,42 @@ if (!orderService.canAccess(request.getUserPrincipal(), orderId)) {
 orderService.renderOrder(orderId, response);
 ~~~
 
-Đây là ví dụ rút gọn, không phải mã hoàn chỉnh để sử dụng trực tiếp. Một request có thể vượt qua role operator nhưng vẫn bị 403 vì orderId thuộc tài khoản/tenant khác. Ngược lại, lỗi 403 xảy ra **trước** khi controller chạy không thể do dòng kiểm tra canAccess ở controller đó.
+This is an abbreviated example, not complete production code. A request can pass the `operator` role check yet still receive 403 because `orderId` belongs to another account/tenant. Conversely, a 403 occurring **before** the controller executes cannot come from `canAccess` inside that controller.
 
-Nếu framework không đồng bộ principal vào HttpServletRequest, phải dùng API lấy danh tính của framework thay vì mặc định getUserPrincipal() luôn hợp lệ. Khi truy cập tài nguyên đa tenant, tuyệt đối không dựa vào ID trong URL là bằng chứng sở hữu; quyền cần được kiểm tra bằng dữ liệu phía server.
+If a framework does not synchronize principals to `HttpServletRequest`, use the framework's identity API instead of assuming `getUserPrincipal()` is always valid. For multi-tenant resources, never treat a URL ID as proof of ownership; verify permissions against server-side data.
 
-## 9. HTTP method, CSRF và CORS: cùng URL nhưng không cùng lỗi
+## 9. HTTP methods, CSRF, and CORS: same URL, different error
 
-Một lỗi phổ biến là GET /orders/123 hoạt động nhưng POST /orders/123 trả 403. Đây không nhất thiết là lỗi role:
+A frequent issue is `GET /orders/123` working while `POST /orders/123` returns 403. This is not necessarily a role error:
 
-- CSRF Filter thường áp dụng kiểm tra token cho phương thức có thể thay đổi trạng thái; GET có thể không cần token nhưng POST bị từ chối.
-- Security constraint được cấu hình theo HTTP method có thể bảo vệ các method khác nhau.
-- API gateway có allowlist method và trả status trước khi vào Tomcat.
-- Controller/service chỉ cho phép một số hành động theo resource state, ví dụ order đã khóa không được sửa.
+- CSRF Filters typically enforce tokens on state-changing methods; `GET` passes without a token while `POST` is denied.
+- Method-specific `security-constraint` rules protect methods differently.
+- API gateways enforce method allowlists and reject before Tomcat.
+- Controllers/services allow actions only in certain resource states—for example, locked orders cannot be edited.
 
-### Phân biệt CORS và 403 thật
+### Distinguishing CORS from a true 403
 
-Browser gửi **preflight OPTIONS** trước request cross-origin trong một số trường hợp. Nếu OPTIONS bị yêu cầu đăng nhập hoặc bị proxy/Filter từ chối, browser có thể báo lỗi CORS và không gửi POST/PUT thực tế.
+Browsers send an **`OPTIONS` preflight** before certain cross-origin requests. If `OPTIONS` demands authentication or is denied by a proxy/Filter, the browser reports a CORS error and never sends the real `POST`/`PUT`.
 
-Khi điều tra:
+When investigating:
 
-1. Xem Network có OPTIONS trước request thật không.
-2. Xem status **của OPTIONS riêng** và các header Access-Control-Allow-Origin, Access-Control-Allow-Methods, Access-Control-Allow-Headers.
-3. Kiểm tra preflight có được xử lý bởi proxy/CorsFilter trước các chính sách authentication không.
-4. Đối với cross-origin có credentials, không dùng Access-Control-Allow-Origin: * cùng Access-Control-Allow-Credentials: true.
-5. Nếu request thật đã được gửi và trả 403, tiếp tục điều tra authorization/CSRF theo request thật.
+1. Check the Network tab for an `OPTIONS` call preceding the actual request.
+2. Check the status **of `OPTIONS` specifically** alongside `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods`, and `Access-Control-Allow-Headers`.
+3. Verify whether preflight is handled by proxy/`CorsFilter` ahead of authentication checks.
+4. For cross-origin requests with credentials, never combine `Access-Control-Allow-Origin: *` with `Access-Control-Allow-Credentials: true`.
+5. If the real request actually went out and returned 403, investigate authorization/CSRF on that real request.
 
-CORS là một cơ chế kiểm soát khả năng đọc response của browser; nó **không phải cơ chế xác thực**. Cho phép mọi Origin nhằm “sửa 403” có thể tạo lỗ hổng rò rỉ dữ liệu, nhất là khi kết hợp credentials.
+CORS governs browser response reading; it is **not an authentication mechanism**. Opening all Origins to "fix a 403" risks data leaks, especially with credentials.
 
-### HTTP transport guarantee
+### HTTP transport guarantees
 
-Security constraint có thể yêu cầu CONFIDENTIAL để bắt buộc HTTPS. Nếu request đến Connector HTTP, Tomcat có thể redirect sang cổng HTTPS qua redirectPort khi cấu hình hợp lệ; nếu không thể thực hiện yêu cầu bảo mật, nó có thể từ chối bằng 403 theo trường hợp và phiên bản. Trong trường hợp này, nguyên nhân không phải user thiếu role mà là **transport không đáp ứng chính sách**.
+A `security-constraint` can specify `CONFIDENTIAL` to require HTTPS. When requests hit an HTTP Connector, Tomcat may redirect to HTTPS via `redirectPort` if configured; if transport requirements cannot be satisfied, it can deny with 403 depending on case and version. Here, the cause is **transport policy**, not a missing user role.
 
-Khi TLS kết thúc tại reverse proxy, cần xác định Tomcat có nhận biết request gốc là HTTPS thông qua proxy configuration/trusted forwarded headers hay không. Không tự động tin X-Forwarded-Proto từ client ngoài mạng proxy.
+When TLS terminates at a reverse proxy, verify whether Tomcat learns the original HTTPS scheme via proxy config/trusted forwarded headers. Never blindly trust `X-Forwarded-Proto` from external clients.
 
-## 10. Error page và exception handler có thể che dấu nguồn sinh status
+## 10. Error pages and exception handlers can mask the true source
 
-Tomcat có thể dispatch đến một error page được cấu hình khi thành phần trước đó gọi sendError hoặc xảy ra lỗi. Ví dụ:
+Tomcat can dispatch to a configured error page when an earlier component calls `sendError` or throws an error. Example:
 
 ~~~xml
 <error-page>
@@ -403,21 +403,21 @@ Tomcat có thể dispatch đến một error page được cấu hình khi thàn
 </error-page>
 ~~~
 
-Trong trường hợp này, response body có thể là HTML mang giao diện ứng dụng ngay cả khi 403 do Authenticator Valve hoặc constraint gây ra trước controller nghiệp vụ. Một exception handler của framework cũng có thể biến AccessDeniedException thành JSON 403.
+In this case, the response body may display branded application HTML even though an Authenticator Valve or constraint emitted the 403 before the business controller ran. Framework exception handlers can likewise turn `AccessDeniedException` into JSON 403.
 
-Các điểm cần xác minh:
+Points to verify:
 
-- Thành phần nào **đặt status đầu tiên** và vì sao?
-- Có error dispatch sau khi status được tạo hay không?
-- Body lỗi được Tomcat, error-page, framework hay reverse proxy thay thế?
-- Trên Filter, dispatcher type của request có là REQUEST hay ERROR? Filter mapping nào được áp dụng?
-- Proxy có intercept error, rewrite status hoặc thay body không?
+- Which component **set the status first**, and why?
+- Did an error dispatch happen after the initial status was set?
+- Was the error body replaced by Tomcat, `error-page`, a framework, or a reverse proxy?
+- On Filters, was the dispatcher type `REQUEST` or `ERROR`? Which Filter mappings applied?
+- Did the proxy intercept errors, rewrite statuses, or replace bodies?
 
-**Không dùng hình thức trang 403 làm bằng chứng kết luận.** Một error page với logo ứng dụng không chứng minh controller đã chạy; một trang lỗi mặc định Tomcat cũng không chứng minh authorization nằm tại Container, bởi ứng dụng có thể gọi response.sendError(403).
+**Never rely on the visual style of a 403 page as conclusive proof.** A branded error page does not prove the controller ran; a default Tomcat error page does not prove the container denied it, since app code can call `response.sendError(403)`.
 
-## 11. Thiết lập khả năng quan sát ở đúng ranh giới
+## 11. Establishing observability at the right boundaries
 
-Nên có correlation ID duy nhất cho một request và đưa nó qua các lớp:
+Attach a unique correlation ID to each request and propagate it across layers:
 
 ~~~text
 Client
@@ -426,14 +426,14 @@ Client
   -> Tomcat access log
   -> Authenticator/Filter security event
   -> Application audit event
-  -> Downstream trace (nếu có)
+  -> Downstream trace (if any)
 ~~~
 
-Nếu client tự gửi X-Request-ID, proxy cần validate/ghi đè hoặc phân biệt nguồn để tránh giả mạo/đè log correlation. Correlation ID cũng không được trở thành bearer token hoặc tiết lộ thông tin người dùng.
+If clients supply `X-Request-ID`, proxies should validate/overwrite or separate sources to prevent log spoofing/collisions. Correlation IDs must never act as bearer tokens or expose user details.
 
-### AccessLogValve của Tomcat
+### Tomcat AccessLogValve
 
-Ví dụ khai báo tại Host để ghi các thông tin vừa đủ cho điều tra:
+Example Host-level declaration capturing essential investigation fields:
 
 ~~~xml
 <Valve className="org.apache.catalina.valves.AccessLogValve"
@@ -443,19 +443,19 @@ Ví dụ khai báo tại Host để ghi các thông tin vừa đủ cho điều 
        pattern="%t %a &quot;%r&quot; %s %D %{X-Request-ID}i" />
 ~~~
 
-Một số trường trong pattern:
+Key pattern fields:
 
-- %a: địa chỉ remote theo request/Valve đang được áp dụng (cần chú ý RemoteIpValve).
-- %r: request line gồm method và URL; query string có thể chứa dữ liệu nhạy cảm.
-- %s: HTTP status cuối cùng được ghi bởi Valve.
-- %D: thời gian xử lý request theo millisecond trong Tomcat AccessLogValve.
-- %{X-Request-ID}i: header correlation ID do proxy/ứng dụng truyền.
+- `%a`: remote IP as seen by the request/active Valve (note `RemoteIpValve` order).
+- `%r`: request line with method and URL; query strings may contain sensitive data.
+- `%s`: final HTTP status recorded by the Valve.
+- `%D`: request processing duration in milliseconds in Tomcat `AccessLogValve`.
+- `%{X-Request-ID}i`: correlation ID header passed by proxy/application.
 
-Nếu URL chứa token trong query string, cần loại bỏ/mask khi thiết kế log; cấu hình minh họa trên không tự lọc secret. Không ghi nguyên Cookie, Authorization, password hay access token. Cũng cần xem request có đến được điểm gắn AccessLogValve hay không: nếu một Valve **trước** AccessLogValve short-circuit, AccessLogValve ở phía sau có thể không quan sát request đó.
+If URLs ever carry tokens in query strings, strip/mask them when designing logging; the illustrative pattern above does not scrub secrets automatically. Never log raw Cookies, `Authorization` headers, passwords, or access tokens. Also verify whether requests even reach `AccessLogValve`: if an earlier Valve short-circuits ahead of `AccessLogValve`, subsequent Valves may not record that request.
 
-### Security audit event an toàn
+### Safe security audit events
 
-Một audit event hữu ích cho lỗi có quyền thường gồm:
+A useful audit event for permission failures typically records:
 
 ~~~text
 timestamp=2026-11-28T09:12:00Z
@@ -468,86 +468,86 @@ principal_ref=user-opaque-id
 http_status=403
 ~~~
 
-Không ghi token nguyên bản, JSESSIONID, mật khẩu, bí mật chính sách hay thông tin nhạy cảm của user. Chỉ log dữ liệu đủ để xác định policy và trace. Không nên gửi thông điệp chi tiết như toàn bộ role/scope nội bộ ra response public, vì có thể làm lộ mô hình phân quyền.
+Never log raw tokens, `JSESSIONID`, passwords, policy secrets, or sensitive user attributes. Log only enough to identify the policy and trace the request. Avoid returning detailed internal role/scope lists in public error responses, which can leak your authorization model.
 
-### Mức độ tin cậy của từng nguồn
+### Evidence confidence by source
 
-| Bằng chứng | Có thể kết luận | Chưa thể kết luận |
+| Evidence | Can conclude | Cannot conclude yet |
 |---|---|---|
-| Browser thấy 403 | Request/response liên quan đã bị từ chối ở đường client | Tomcat hay proxy là nguồn |
-| Proxy log status=403, upstream trống | Proxy chưa ghi nhận upstream response | Rule nào đã deny, hoặc mọi backend đều không liên quan |
-| Proxy log upstream_status=403 | Upstream trả status 403 cho proxy | Authenticator, Filter hay controller đã deny |
-| Tomcat access log status=403 | Tomcat quan sát request và phản hồi 403 | Controller đã được gọi |
-| Authenticator log từ chối | Container auth là ứng viên trực tiếp cho quyết định | Mọi request 403 đều do Authenticator |
-| Filter security event DENY | Security filter đã đánh giá và deny | Lý do phía framework nếu thiếu reason |
-| Controller audit event DENY | Quyền nghiệp vụ của controller/service đã deny | Có policy khác từ proxy hay không |
+| Browser sees 403 | Request/response was denied along client path | Whether Tomcat or proxy originated it |
+| Proxy logs `status=403`, upstream empty | Proxy recorded no upstream response | Which rule denied, or whether backends were healthy |
+| Proxy logs `upstream_status=403` | Upstream returned 403 to proxy | Whether Authenticator, Filter, or controller denied |
+| Tomcat access log `status=403` | Tomcat observed request and returned 403 | Whether controller ran |
+| Authenticator log denies | Container auth is a direct candidate | That all 403s come from Authenticator |
+| Filter security event `DENY` | Security filter evaluated and denied | Framework-side cause if reason is missing |
+| Controller audit event `DENY` | Controller/service business policy denied | Whether proxy also enforces other policies |
 
-**Đừng chỉ nhìn Server header**, vì proxy có thể thay đổi hoặc cố tình xóa nó. Tương tự, thời gian xử lý thấp, body JSON/HTML hay một header do tổ chức đặt không phải bằng chứng pháp lý cho nguồn response.
+**Do not rely solely on the `Server` header**, as proxies often alter or strip it. Similarly, low response times, JSON/HTML bodies, or organization-specific headers are not definitive proof of origin.
 
-## 12. Cây quyết định khoanh vùng 401/403
+## 12. Decision tree for isolating 401/403
 
 ~~~mermaid
 flowchart TD
-    A["Client báo lỗi"] --> B{"Có HTTP response thực không?"}
-    B -->|Không| TLS["Kiểm tra TLS, mTLS, DNS, network"]
-    B -->|Có| C["Lưu status, method, Host, path, request ID"]
-    C --> D{"Proxy log có upstream response?"}
-    D -->|Không| E["Điều tra CDN/WAF/ingress policy"]
-    D -->|Có| F{"Tomcat có log request tương ứng?"}
-    F -->|Không| G["Kiểm tra upstream khác, route, log gap"]
-    F -->|Có| H{"Security Filter/controller có chạy?"}
-    H -->|Không| I["Kiểm tra Valve, Authenticator, constraint"]
-    H -->|Có| J["Kiểm tra AuthenticationEntryPoint, CSRF, role, policy"]
-    I --> K["Xác định rule và đối chiếu principal/role"]
+    A["Client reports error"] --> B{"Real HTTP response received?"}
+    B -->|No| TLS["Check TLS, mTLS, DNS, network"]
+    B -->|Yes| C["Record status, method, Host, path, request ID"]
+    C --> D{"Proxy log shows upstream response?"}
+    D -->|No| E["Investigate CDN/WAF/ingress policy"]
+    D -->|Yes| F{"Tomcat logged matching request?"}
+    F -->|No| G["Check other upstream, routing, log gaps"]
+    F -->|Yes| H{"Did Security Filter/controller run?"}
+    H -->|No| I["Check Valve, Authenticator, constraints"]
+    H -->|Yes| J["Check AuthenticationEntryPoint, CSRF, roles, policy"]
+    I --> K["Identify rule and compare principal/roles"]
     J --> K
-    K --> L["Sửa đúng tầng; kiểm thử mọi trạng thái"]
+    K --> L["Fix right layer; test all states"]
 ~~~
 
-Cây này là **quy trình chẩn đoán thực hành**, không phải chứng minh toán học. Có thể thiếu log do sampling, sai thời gian, retention hoặc access logging tắt; vì vậy không đồng nhất “không có log” với “request chắc chắn không đến”. Khi không đủ bằng chứng, cần bổ sung tracing/metrics có kiểm soát trước khi thay chính sách.
+This tree is a **practical diagnostic workflow**, not a mathematical proof. Logs can be missing due to sampling, clock skew, retention, or disabled access logging; never equate "missing log" with "request definitely never arrived." When evidence is incomplete, add controlled tracing/metrics before altering policies.
 
-### Đặt câu hỏi theo loại status
+### Questions to ask by status code
 
-**Nếu 401:**
+**If 401:**
 
-1. Thành phần nào đưa ra challenge và dùng scheme nào?
-2. Request có credentials hoặc session phù hợp không?
-3. Credential không có, hết hạn, sai chữ ký, sai audience/issuer hay chưa đến đúng backend?
-4. Có redirect/callback/response từ IdP bị thất bại trước khi đến tài nguyên đích không?
-5. Nếu lẽ ra 403, có lỗi mapping authentication/authorization tại framework không?
+1. Which component issued the challenge, and with which scheme?
+2. Did the request carry valid credentials or a session?
+3. Are credentials missing, expired, badly signed, mismatched in audience/issuer, or routed to the wrong backend?
+4. Did an IdP redirect/callback/response fail before reaching the target resource?
+5. If 403 was expected instead, is there an auth/authz mapping bug in the framework?
 
-**Nếu 403:**
+**If 403:**
 
-1. Có phải WAF/Valve/IP allowlist từ chối trước xác thực?
-2. User đã authenticated trong hệ thống đang ra quyết định chưa?
-3. Quyền yêu cầu là role container, scope token, tenant hay quyền từng object?
-4. Request có phải POST/PUT/DELETE bị CSRF Filter chặn, hay OPTIONS preflight bị từ chối?
-5. Security constraint có empty auth-constraint, sai method hoặc transport-guarantee không?
-6. Đây là quyết định DENY đúng chính sách hay do deployment/config mới tạo ra sai lệch?
+1. Did a WAF/Valve/IP allowlist deny before authentication?
+2. Is the user authenticated inside the deciding system?
+3. Is the required permission a container role, token scope, tenant, or per-object check?
+4. Was a `POST`/`PUT`/`DELETE` blocked by CSRF, or an `OPTIONS` preflight denied?
+5. Does a `security-constraint` have an empty `auth-constraint`, wrong method, or `transport-guarantee`?
+6. Is this an intended policy `DENY`, or a regression from a recent deploy/config change?
 
-## 13. Ma trận kiểm thử tối thiểu
+## 13. Minimum test matrix
 
-Thay vì chỉ thử bằng tài khoản admin, hãy xây một ma trận trên môi trường thử nghiệm có quyền:
+Instead of testing only with an admin account, build a matrix in an authorized test environment:
 
-| Người gọi | GET tài nguyên công khai | GET tài nguyên đăng nhập | GET tài nguyên yêu cầu role | POST thay đổi dữ liệu |
+| Caller | GET public resource | GET login-required resource | GET role-required resource | POST mutating data |
 |---|---|---|---|---|
-| Anonymous | Thành công nếu public | Challenge hoặc redirect login | Challenge hoặc redirect tùy auth | Không được tạo thay đổi trái phép |
-| Authenticated nhưng không đủ role | Thành công | Thành công trong phạm vi cho phép | 403 hoặc policy từ chối tương đương | Đúng quyền + CSRF |
-| Authenticated có role phù hợp | Thành công | Thành công | Thành công nếu object policy cho phép | Đúng quyền, CSRF và validation |
-| Token/cookie hết hạn hoặc giả mạo | Không ảnh hưởng tài nguyên public trừ policy khác | 401/redirect/deny theo stack | Không được coi đã authenticated | Không được thay đổi dữ liệu |
-| User đúng role nhưng khác tenant | Thành công | Theo quyền | 403/404 nếu tài nguyên sai tenant theo policy | Không được thao tác dữ liệu tenant khác |
+| Anonymous | Succeeds if public | Challenge or login redirect | Challenge or redirect per auth | Must not cause unauthorized changes |
+| Authenticated, lacks role | Succeeds | Succeeds within allowed scope | 403 or equivalent denial | Requires permission + CSRF |
+| Authenticated, holds role | Succeeds | Succeeds | Succeeds if object policy allows | Requires permission, CSRF, and validation |
+| Expired or forged token/cookie | Does not break public resources unless policy says so | 401/redirect/deny per stack | Must not be treated as authenticated | Must not modify data |
+| Valid role, wrong tenant | Succeeds | Per permission | 403/404 if wrong tenant per policy | Must not touch other tenant's data |
 
-Kết quả cụ thể phải được **định nghĩa theo hợp đồng của API**, không dựa trên bảng như status bắt buộc cho mọi framework. Điều không thể thay đổi là các ca thiếu quyền không được truy cập tài nguyên bảo vệ.
+Exact statuses must follow your **API contract**, rather than treating the table as rigid codes across every framework. What never changes is that under-privileged callers must remain blocked from protected resources.
 
-Nên chạy ma trận qua hai đường:
+Run the matrix across two paths:
 
-- **Public path**: browser/API client → proxy/WAF → Tomcat; xác minh policy tổng thể.
-- **Backend path**: từ mạng quản trị đến đúng Tomcat instance/Host; cô lập phần proxy/WAF.
+- **Public path:** browser/API client → proxy/WAF → Tomcat; verifies end-to-end policy.
+- **Backend path:** from an admin network directly to the target Tomcat instance/Host; isolates proxy/WAF effects.
 
-Với cluster, lặp lại trên từng node đang nhận traffic. Chú ý cùng user nhưng session hết hạn/sticky routing khác nhau có thể cho kết quả khác. Không dùng bypass proxy như một cách công khai endpoint quản trị; thử trực tiếp backend chỉ ở môi trường quản trị được phép.
+In clusters, repeat on every traffic-serving node. Note that expired sessions or differing sticky routing can produce node-dependent results for the same user. Never use backend bypass as a way to expose admin endpoints publicly; test backends directly only inside authorized admin networks.
 
-## 14. Tình huống 1: chưa đăng nhập nhận 401, đăng nhập xong lại nhận 403
+## 14. Case 1: unauthenticated gets 401, logged-in gets 403
 
-Một API quản trị sử dụng Tomcat BASIC authentication. Người vận hành ghi nhận:
+An administrative API uses Tomcat BASIC authentication. Operators observe:
 
 ~~~text
 GET /orders/admin/report, anonymous
@@ -558,141 +558,141 @@ GET /orders/admin/report, valid operator-less user
 HTTP/1.1 403 Forbidden
 ~~~
 
-**Diễn giải đúng:** 401 đầu tiên là challenge yêu cầu xác thực. 403 thứ hai cho thấy thông tin đăng nhập được chấp nhận nhưng quyền theo constraint có thể không đủ. Cần kiểm tra:
+**Proper interpretation:** the first 401 is the authentication challenge. The second 403 shows credentials were accepted, yet constraint permissions were insufficient. Check:
 
-1. Security constraint cho đường dẫn và HTTP method nào?
-2. Realm có xác thực đúng user và trả về role nào?
-3. auth-constraint yêu cầu role operator hay role khác?
-4. Có role mapping từ ứng dụng hoặc framework làm thay đổi quyết định không?
-5. Có 403 bổ sung từ controller/Filter sau khi container cho qua không?
+1. Which URL path and HTTP methods does `security-constraint` cover?
+2. Did the Realm authenticate the right user and which roles did it return?
+3. Does `auth-constraint` require `operator` or another role?
+4. Does any app or framework role mapping alter the outcome?
+5. Did a controller/Filter issue an extra 403 after the container passed the request?
 
-Khắc phục đúng có thể là sửa **mapping user–role** theo chính sách được phê duyệt hoặc điều chỉnh constraint sai, không phải chuyển mọi user thành admin. Nếu role đang thiếu do đồng bộ identity provider, hãy sửa nguồn quyền/claim mapping, không gán quyền tùy tiện ở Tomcat để qua bài test.
+The proper fix may be updating an approved **user–role mapping** or fixing a wrong constraint—never making every user an admin. If roles are missing due to identity provider sync lag, fix the source claim/role mapping rather than hardcoding roles in Tomcat to make tests pass.
 
-## 15. Tình huống 2: 403 xuất hiện ngay sau khi đưa ứng dụng sau reverse proxy
+## 15. Case 2: 403 appears immediately after putting the app behind a reverse proxy
 
-Trước thay đổi, người dùng nội bộ truy cập trực tiếp Tomcat thành công. Sau khi thêm reverse proxy, mọi request đến /admin đều nhận 403; controller không ghi log.
+Previously, internal users accessed Tomcat directly without issue. After introducing a reverse proxy, every request to `/admin` returns 403, and the controller logs nothing.
 
-### Giả thuyết cần kiểm chứng
+### Hypotheses to test
 
-- RemoteAddrValve ở Host/Context chỉ cho phép một dải IP mà Tomcat không còn nhìn thấy.
-- Proxy/WAF mới có allowlist khác và trả 403 trước khi forward.
-- RemoteIpValve được cấu hình sai, khiến địa chỉ client bị nhận diện không đúng.
-- Reverse proxy đổi Host/path, khiến request vào một Context có policy khác.
+- `RemoteAddrValve` at Host/Context allows only an IP range Tomcat no longer sees.
+- The new proxy/WAF enforces a different allowlist and returns 403 before forwarding.
+- `RemoteIpValve` is misconfigured, identifying client addresses inaccurately.
+- The reverse proxy rewrites `Host`/path, routing requests into a Context with a different policy.
 
-### Thứ tự điều tra
+### Investigation order
 
-1. Từ proxy access log, kiểm tra có upstream status và upstream address không.
-2. Nếu proxy có upstream, đối chiếu Tomcat access log và IP remote được Tomcat nhìn thấy.
-3. Kiểm tra thứ tự RemoteIpValve và RemoteAddrValve/RemoteCIDRValve trong Pipeline.
-4. Xem proxy có làm sạch forwarded headers và chỉ những proxy nào được Tomcat tin.
-5. Kiểm tra Host header mà proxy truyền đến Tomcat, cùng context mapping thực tế.
-6. Chỉnh đúng allowlist, proxy trust và topology; kiểm thử request từ cả mạng cho phép và mạng bị cấm.
+1. Check proxy access logs for `upstream_status` and `upstream_addr`.
+2. If the proxy hit upstream, compare Tomcat access logs and the remote IP seen by Tomcat.
+3. Check the Pipeline order of `RemoteIpValve` vs. `RemoteAddrValve`/`RemoteCIDRValve`.
+4. Check whether the proxy strips client-supplied forwarded headers and which proxies Tomcat trusts.
+5. Inspect the `Host` header passed from proxy to Tomcat alongside actual context mappings.
+6. Fix the allowlist, proxy trust, and topology; test from both allowed and denied networks.
 
-**Không dùng allow=".*" hoặc tắt Valve ở production** chỉ để thấy 200: điều này có thể xóa lớp hạn chế truy cập quan trọng. Nếu cần xác minh giả thuyết, dùng môi trường test hoặc thay đổi phạm vi nhỏ được kiểm soát cùng phương án rollback.
+**Never use `allow=".*"` or disable Valves in production** just to get 200 back: that removes critical access restrictions. Test hypotheses in a staging environment or with tightly scoped, rollback-ready changes.
 
-## 16. Tình huống 3: POST trả 403 nhưng GET cùng đường dẫn thành công
+## 16. Case 3: POST returns 403 while GET on the same path succeeds
 
-Một client gọi GET /orders/profile thành công nhưng POST /orders/profile luôn 403 khi gửi bằng AJAX từ browser.
+A client calls `GET /orders/profile` successfully, yet `POST /orders/profile` always returns 403 from browser AJAX calls.
 
-Các khả năng theo mức ưu tiên:
+Likely causes in priority order:
 
-- CSRF token không được gửi hoặc sai sau khi session ID được thay ở login.
-- Preflight OPTIONS thất bại; POST thực tế **chưa từng được gửi**.
-- Token/session cookie không đi theo request cross-site do SameSite/Secure/CORS credentials.
-- POST bị chặn bởi proxy hoặc security constraint/method security.
-- Ứng dụng cho xem profile nhưng không cho sửa hoặc user không còn quyền write.
+- CSRF token missing or stale after login rotated the session ID.
+- `OPTIONS` preflight failed; the actual `POST` **was never sent**.
+- Token/session cookie excluded on cross-site calls due to `SameSite`/`Secure`/CORS credentials settings.
+- `POST` blocked by proxy, `security-constraint`, or method security.
+- App allows viewing profiles but denies edits or the user lacks write permission.
 
-Quan sát bằng Network timeline: nếu chỉ có OPTIONS 401/403, hãy điều tra preflight và routing trước. Nếu POST đã đến Tomcat và Filter log cho thấy MissingCsrfToken/InvalidCsrfToken, hãy khôi phục đúng luồng cấp/truyền token. Nếu controller chạy và service từ chối theo quyền update, tập trung vào policy nghiệp vụ.
+Inspect the Network timeline: if only `OPTIONS` returned 401/403, debug preflight and routing first. If `POST` reached Tomcat and Filter logs show `MissingCsrfToken`/`InvalidCsrfToken`, fix token issuance/submission. If the controller ran and the service denied update rights, check business policies.
 
-Không “giải quyết” bằng cách tắt CSRF trên toàn hệ thống hoặc cho phép tất cả origins. API thuần Bearer token không dựa cookie có thể có mô hình CSRF khác ứng dụng dùng session cookie, nhưng quyết định phải dựa trên threat model và cơ chế authentication thật.
+Never "solve" this by disabling CSRF globally or allowing every origin. Pure Bearer-token APIs not using cookies have a different CSRF threat model than cookie-session apps, so base decisions on real authentication mechanics and threat models.
 
-## 17. Tình huống 4: 401 ngẫu nhiên sau rolling deployment
+## 17. Case 4: intermittent 401 after a rolling deployment
 
-Hai node Tomcat đang nhận traffic. Node A vừa được deploy mới, node B còn phiên bản cũ. Browser đăng nhập thành công qua A, sau đó request API được gửi sang B và nhận 401.
+Two Tomcat nodes serve traffic. Node A was just deployed while Node B still runs the previous version. A browser logs in on A, then an API call hits B and gets 401.
 
-Các khả năng cần loại trừ:
+Possibilities to rule out:
 
-- Session được lưu local và không có sticky routing/replication; B không biết session tạo tại A.
-- Cookie Path/Domain khác giữa hai phiên bản ứng dụng.
-- Key dùng xác thực token khác nhau giữa các node; token hợp lệ ở A nhưng bị B từ chối.
-- Node B chạy cấu hình Realm hoặc security filter khác so với A.
-- Parallel deployment có Context version cũ còn giữ session; proxy route khác với kỳ vọng.
+- Local sessions without sticky routing or replication; B has no record of sessions created on A.
+- Cookie `Path`/`Domain` changed between app versions.
+- Token-signing/verification keys differ across nodes; tokens valid on A fail on B.
+- Node B runs a different Realm or security filter configuration than A.
+- Parallel deployment leaves an older Context version holding sessions; proxy routes unexpectedly.
 
-Để chẩn đoán, so sánh instance ID, build ID, context version, kết quả xác thực cùng một test account (không ghi raw ID/token) và request tracing theo từng upstream. Nếu dùng shared session store, kiểm tra quyền truy cập, serialization và tính nhất quán key. Đừng tăng session timeout hoặc bỏ kiểm tra token signature như cách khắc phục mặc định.
+To diagnose, compare instance IDs, build IDs, context versions, test-account auth results (never log raw IDs/tokens), and per-upstream traces. With shared session stores, check connectivity, serialization, and key consistency. Never extend session timeouts or skip token signature verification as a workaround.
 
-Khi rollout, kiểm tra đúng build/config trên tất cả backend và thực hiện canary với cả login, logout, session renewal, POST có CSRF và chuyển node. “Health endpoint 200” không chứng minh authentication behavior của từng node giống nhau.
+During rollouts, verify consistent builds/configs across all backends and canary-test login, logout, session renewal, `POST` with CSRF, and node switching. "Health endpoint 200" does not prove identical authentication behavior across nodes.
 
-## 18. Tình huống 5: WAF trả 403, backend không nhận request
+## 18. Case 5: WAF returns 403, backend receives no request
 
-Sau khi bật một rule WAF mới, một số request API hợp lệ bị trả 403. Proxy/Tomcat access log không thấy request ID tương ứng, còn log của WAF có rule action=block.
+After enabling a new WAF rule, legitimate API requests start getting 403. Neither proxy nor Tomcat access logs show the request ID, while WAF logs record `action=block`.
 
-Đây là bằng chứng mạnh rằng WAF đã ra quyết định trước backend. Quy trình xử lý:
+This is strong evidence the WAF denied the request ahead of the backend. Remediation steps:
 
-1. Kiểm tra rule ID, loại request, lý do rule match và ngưỡng/bối cảnh kích hoạt.
-2. Đối chiếu vài request hợp lệ bị chặn và request độc hại mà rule có mục đích chặn.
-3. Nếu false positive, chỉnh rule có phạm vi hẹp hoặc áp dụng exception cụ thể theo đường dẫn/method với phê duyệt của bộ phận bảo mật.
-4. Kiểm tra lại cả traffic hợp lệ lẫn thử nghiệm negative để tránh mở lỗ hổng.
-5. Ghi nhận thay đổi chính sách cùng request IDs và kết quả sau điều chỉnh.
+1. Inspect the rule ID, request type, match reason, and triggering threshold/context.
+2. Compare blocked legitimate requests against malicious requests the rule targets.
+3. For false positives, narrow the rule or add a scoped path/method exception approved by security.
+4. Re-test both valid traffic and negative cases to avoid opening gaps.
+5. Document the policy change with request IDs and post-change verification results.
 
-Không loại trừ hoàn toàn khả năng backend gặp vấn đề khác chỉ vì thấy WAF 403 ở một request; hãy phân biệt từng request theo ID. Một endpoint có thể đồng thời bị WAF block và bị application authorization deny trong những hoàn cảnh khác nhau.
+Do not rule out backend issues on other requests solely because one request hit a WAF 403; track each request by ID. One endpoint can suffer WAF blocks and application authorization denials under different conditions.
 
-## 19. Nguyên tắc khắc phục an toàn trong production
+## 19. Safe remediation principles in production
 
-Điều tra lỗi quyền không chỉ nhằm đưa request trở lại 200; cần đưa hệ thống về **đúng hành vi bảo mật được thiết kế**.
+Troubleshooting permission errors is not just about getting 200 back; it is about restoring the **intended security behavior**.
 
-| Sai lầm khi chữa cháy | Vì sao nguy hiểm | Cách tiếp cận đúng |
+| Firefighting mistake | Why it is dangerous | Right approach |
 |---|---|---|
-| Xóa auth-constraint để hết 403 | Có thể cho phép anonymous vào tài nguyên nhạy cảm | Xác minh role/constraint và sửa mapping được phê duyệt |
-| Cấp role admin cho mọi user gặp lỗi | Tăng quyền quá mức | Sửa claim/role mapping, dữ liệu quyền hoặc policy cần thiết |
-| Cho phép tất cả địa chỉ IP trong Valve/WAF | Bỏ mạng bảo vệ admin endpoint | Sửa allowlist đúng topology và trusted proxy |
-| Tắt CSRF toàn bộ ứng dụng | Mở rủi ro request giả mạo trong ứng dụng dùng cookie | Sửa token lifecycle, form/AJAX integration |
-| Bỏ qua xác thực TLS hoặc token signature | Có thể chấp nhận danh tính giả mạo | Sửa certificate chain, key rotation, issuer/audience/clock |
-| Tắt log để tránh thấy 401/403 | Mất khả năng điều tra và giám sát tấn công | Giữ audit đủ dùng, mask dữ liệu nhạy cảm |
-| Trả 200 với body báo lỗi thay 401/403 | Làm sai contract HTTP, client/proxy khó hiểu | Giữ status đúng, thống nhất error schema |
-| Dùng cùng một cache policy cho mọi response | Có thể cache dữ liệu riêng tư hoặc lỗi auth | Đặt no-store phù hợp cho response nhạy cảm, kiểm tra CDN |
+| Removing `auth-constraint` to stop 403s | Exposes sensitive resources anonymously | Verify roles/constraints and fix approved mappings |
+| Granting `admin` to every failing user | Over-privileging accounts | Fix claim/role mapping, permission data, or policy |
+| Allowing all IPs in Valve/WAF | Removes network protection on admin endpoints | Fix allowlists for real topology and trusted proxies |
+| Disabling CSRF app-wide | Opens cookie-authenticated apps to forged requests | Fix token lifecycle and form/AJAX integration |
+| Skipping TLS or token signature checks | Allows forged identities | Fix certificate chains, key rotation, issuer/audience/clock |
+| Disabling logging to hide 401/403s | Blinds incident investigation and attack detection | Keep audit logs while masking sensitive fields |
+| Returning 200 with error JSON instead of 401/403 | Breaks HTTP contracts for clients/proxies | Preserve accurate statuses and consistent error schemas |
+| Applying one cache policy to all responses | Caches private data or auth errors | Set `no-store` appropriately on sensitive responses and check CDN |
 
-### Trong một incident
+### During an incident
 
-1. Xác định mức độ ảnh hưởng: chỉ một user, nhóm role, tenant, subnet hay tất cả traffic.
-2. Phân loại deny là **đúng chính sách** hay lỗi sau một thay đổi.
-3. Đóng băng bằng chứng tối thiểu: request IDs, phiên bản config, log deny, thời điểm deploy, upstream mapping.
-4. Thực hiện rollback cấu hình/phiên bản nếu thay đổi vừa triển khai là nguyên nhân và rollback đáp ứng yêu cầu bảo mật.
-5. Nếu cần hotfix, giới hạn phạm vi và có người phê duyệt chính sách truy cập.
-6. Kiểm thử các tình huống hợp lệ và bất hợp lệ ở mỗi tầng; không chỉ một ca happy path.
-7. Theo dõi tỷ lệ 401/403 theo route, rule, node, role và client type sau sửa; giữ quyền riêng tư trong metrics.
-8. Ghi nguyên nhân gốc và tạo regression test để ngăn lặp lại.
+1. Scope the impact: single user, role group, tenant, subnet, or all traffic.
+2. Classify the denial as **expected policy** vs. regression after a change.
+3. Preserve minimal evidence: request IDs, config versions, deny logs, deploy timestamps, upstream mappings.
+4. Roll back recent config/code changes if they caused the regression and rollback remains secure.
+5. If hotfixing, keep scope tight and obtain access-policy approval.
+6. Test valid and invalid cases across every layer—not just one happy path.
+7. Monitor 401/403 rates by route, rule, node, role, and client type post-fix while preserving privacy in metrics.
+8. Record root cause and add regression tests to prevent recurrence.
 
-### Các câu hỏi bắt buộc trước khi kết luận
+### Questions to answer before concluding
 
-- Có chắc request thực sự vào Tomcat đang được chẩn đoán không?
-- Status là phản hồi gốc hay đã bị proxy/framework chuyển đổi?
-- Đó là thiếu **identity**, thiếu **permission** hay một policy ngoài danh tính (IP, CSRF, TLS, WAF)?
-- Có bằng chứng xác định rule/security component nào ra quyết định không?
-- Cách sửa đã chứng minh user hợp lệ được phép, user thiếu quyền vẫn bị chặn chưa?
+- Are you certain requests actually reached the Tomcat instance under investigation?
+- Was the status emitted by the origin, or rewritten by a proxy/framework?
+- Is the failure missing **identity**, missing **permission**, or a non-identity policy (IP, CSRF, TLS, WAF)?
+- Do you have evidence pinpointing which rule/security component made the decision?
+- Did verification confirm valid users succeed while under-privileged users stay blocked?
 
-## 20. Checklist chẩn đoán 401/403
+## 20. 401/403 diagnostic checklist
 
-1. Lấy request tái hiện kèm timestamp UTC, method, Host, URL và request ID.
-2. Ghi status, WWW-Authenticate, Location, response headers và redirect chain.
-3. Kiểm tra browser có gửi cookie/token hay không nhưng không lưu credential thật.
-4. Đối chiếu access log và rule/action log của CDN/WAF.
-5. Đối chiếu status/upstream_status/upstream_addr của reverse proxy.
-6. Xác nhận Tomcat nào nhận request, Connector/Host/Context path nào được chọn.
-7. Kiểm tra các Valve có thể từ chối trước ứng dụng và việc cấu hình trusted proxies.
-8. Nếu dùng container-managed auth, xác minh Authenticator, Realm, security-constraint và role mapping.
-9. Nếu dùng framework, xác minh Filter chain, authentication entry point, access denied handler và CSRF/CORS.
-10. Phân biệt HTTP method, preflight OPTIONS và transport-guarantee HTTPS.
-11. Với user đã đăng nhập, kiểm tra session validity, cookie Path/Domain/SameSite/Secure, sticky session và token claims.
-12. Nếu controller được gọi, kiểm tra policy nghiệp vụ như quyền sở hữu tài nguyên hoặc tenant.
-13. Nếu có downstream, trace status và quyết định mapping của ứng dụng.
-14. Xác minh error page không che nguồn lỗi; kiểm tra status gốc trong log.
-15. Kiểm thử cả anonymous, authenticated insufficient-role và authenticated authorized request qua public path và backend path.
-16. Chỉ thay cấu hình theo nguyên nhân đã xác định, đánh giá ảnh hưởng bảo mật rồi đo lại.
+1. Capture a reproducible request with UTC timestamp, method, `Host`, URL, and request ID.
+2. Record status, `WWW-Authenticate`, `Location`, response headers, and redirect chain.
+3. Check whether the browser sends cookies/tokens without storing real credentials.
+4. Check CDN/WAF access and rule/action logs.
+5. Check reverse proxy `status`, `upstream_status`, and `upstream_addr`.
+6. Confirm which Tomcat instance, Connector, Host, and Context path handled the request.
+7. Check Valves capable of denying ahead of the app and trusted-proxy configuration.
+8. For container-managed auth, verify Authenticator, Realm, `security-constraint`, and role mapping.
+9. For framework auth, verify Filter chain, authentication entry point, access denied handler, and CSRF/CORS.
+10. Separate HTTP methods, `OPTIONS` preflight, and HTTPS `transport-guarantee`.
+11. For logged-in users, check session validity, cookie `Path`/`Domain`/`SameSite`/`Secure`, sticky sessions, and token claims.
+12. When controllers execute, check business policies such as resource ownership or tenant boundaries.
+13. When downstream calls exist, trace downstream statuses and app-level status mapping.
+14. Confirm error pages do not mask the true origin; check original statuses in logs.
+15. Test anonymous, authenticated under-privileged, and authenticated authorized requests across both public and backend paths.
+16. Change configuration only for confirmed root causes, review security impact, and re-measure.
 
-## 21. Tài liệu tham khảo
+## 21. References
 
-- HTTP Semantics — RFC 9110, 401 Unauthorized và 403 Forbidden: https://www.rfc-editor.org/rfc/rfc9110
-- OAuth 2.0 Bearer Token Usage — RFC 6750 (invalid_token và insufficient_scope): https://www.rfc-editor.org/rfc/rfc6750
+- HTTP Semantics — RFC 9110, 401 Unauthorized and 403 Forbidden: https://www.rfc-editor.org/rfc/rfc9110
+- OAuth 2.0 Bearer Token Usage — RFC 6750 (`invalid_token` and `insufficient_scope`): https://www.rfc-editor.org/rfc/rfc6750
 - Apache Tomcat 10.1 — Realm Configuration: https://tomcat.apache.org/tomcat-10.1-doc/config/realm.html
 - Apache Tomcat 10.1 — Valve Configuration: https://tomcat.apache.org/tomcat-10.1-doc/config/valve.html
 - Apache Tomcat 10.1 — Security Considerations: https://tomcat.apache.org/tomcat-10.1-doc/security-howto.html
@@ -701,8 +701,8 @@ Không loại trừ hoàn toàn khả năng backend gặp vấn đề khác ch�
 - OWASP Authorization Cheat Sheet: https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html
 - OWASP Authentication Cheat Sheet: https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html
 
-Khi làm việc với Tomcat 9, 10.1 hoặc 11, cần kiểm tra đúng tài liệu nhánh/phiên bản và các cấu hình thực tế. Tomcat 9 sử dụng namespace javax.servlet; Tomcat 10+ dùng jakarta.servlet. Chính sách của một framework Spring Security, một WAF hoặc một API gateway cần được đối chiếu với tài liệu và phiên bản riêng của thành phần đó, không suy ra từ tài liệu Tomcat.
+When working with Tomcat 9, 10.1, or 11, check the documentation for your exact branch/version and actual configurations. Tomcat 9 uses the `javax.servlet` namespace; Tomcat 10+ uses `jakarta.servlet`. Policies enforced by Spring Security, a WAF, or an API gateway must be checked against each component's own versioned documentation rather than inferred from Tomcat docs.
 
-## Kết luận
+## Conclusion
 
-**401** thường cho biết request chưa xác thực hợp lệ; **403** cho biết request bị từ chối theo chính sách, nhưng không nhất thiết người dùng đã được xác thực. Điều khó nhất trong vận hành Tomcat không phải nhận diện hai mã HTTP mà là xác định **ai thực sự ra quyết định** trên đường đi từ browser, CDN/WAF và proxy đến Connector, Valve, Authenticator/Realm, Filter và Servlet/controller. Hãy thu thập request ID, challenge, proxy upstream status, Tomcat access log và security audit event để khoanh vùng, sau đó sửa đúng ranh giới chịu trách nhiệm. Một bản sửa chỉ được xem là hoàn tất khi request hợp lệ hoạt động như mong đợi **và các request thiếu quyền vẫn bị chặn**.
+**401** usually indicates a request lacks valid authentication; **403** indicates the request was denied by policy, though not necessarily for an already-authenticated user. The hardest part in Tomcat operations is not telling the two HTTP codes apart, but pinpointing **who actually made the decision** along the path from browser, CDN/WAF, and proxy to Connector, Valve, Authenticator/Realm, Filter, and Servlet/controller. Gather request IDs, challenges, proxy upstream statuses, Tomcat access logs, and security audit events to isolate the boundary, then fix the exact responsible layer. A fix is complete only when legitimate requests work as expected **and unauthorized requests remain blocked**.

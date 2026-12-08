@@ -1,27 +1,27 @@
-# Canonical request trước khi verify
+# Canonicalizing Requests Before Verification
 
-Webhook provider gửi một HTTP request tới endpoint của bạn kèm chữ ký. Server cần tạo lại đúng dữ liệu đã được ký rồi mới xác minh chữ ký. Nếu provider ký raw body nhưng server parse JSON rồi serialize lại, hai bên có thể tạo ra byte khác nhau dù JSON nhìn giống nhau. Nếu proxy đổi path, middleware giải nén body hoặc code tự chuẩn hóa query/header không đúng quy tắc, chữ ký có thể sai; nguy hiểm hơn, hai thành phần có thể hiểu cùng một request theo hai cách khác nhau.
+A webhook provider sends an HTTP request to your endpoint along with a signature. The server must reconstruct the exact data that was signed before verifying the signature. If the provider signs the raw body but the server parses JSON and re-serializes it, the two sides may produce different bytes even though the JSON looks identical. If a proxy rewrites the path, middleware decompresses the body, or application code normalizes queries/headers using the wrong rules, signature verification may fail; worse yet, two components could interpret the same request in two different ways.
 
-**Canonical request** là biểu diễn request theo một quy tắc xác định, không mơ hồ, để bên ký và bên xác minh tạo ra cùng một signing input. Với webhook, canonicalization phải tuân theo chính xác giao thức chữ ký của provider. Không có một cách chuẩn hóa JSON, URL hay HTTP header dùng chung cho mọi nhà cung cấp.
+A **canonical request** is a deterministic, unambiguous representation of a request so that the signer and verifier produce the exact same signing input. For webhooks, canonicalization must strictly follow the provider's signature protocol. There is no single universal way to normalize JSON, URLs, or HTTP headers across all providers.
 
-Trong API Security, việc tạo canonical request là bước quan trọng trước khi verify HMAC hoặc HTTP message signature. Server phải biết chính xác thành phần nào được ký, byte nào được dùng, cách xử lý thứ tự/encoding/whitespace và request đã đi qua những middleware nào. Chỉ sau khi chữ ký hợp lệ mới nên parse payload thành dữ liệu nghiệp vụ và thực hiện side effect.
+In API Security, constructing the canonical request is a critical step before verifying an HMAC or HTTP message signature. The server must know precisely which components are signed, which bytes are used, how ordering/encoding/whitespace are handled, and which middleware the request passed through. Only after the signature passes verification should the payload be parsed into business data and trigger side effects.
 
-Sau bài học, người đọc có thể:
+After completing this lesson, readers will be able to:
 
-- Giải thích canonical request và vì sao hai JSON tương đương về ý nghĩa vẫn có thể khác chữ ký.
-- Phân biệt raw request bytes, parsed object và canonical signing input.
-- Xác định đúng method, path, query, header, timestamp và body mà provider ký.
-- Tránh lỗi do proxy rewrite, URL normalization, duplicate header và content encoding.
-- Tạo/verify HMAC bằng constant-time comparison theo đúng định dạng provider.
-- Hiểu cách HTTP Message Signatures (RFC 9421) tạo signature base.
-- Kết hợp signature verification với timestamp, replay protection và idempotent event processing.
-- Viết test vector và negative test cho các trường hợp canonicalization sai lệch.
+- Explain what a canonical request is and why two semantically equivalent JSON payloads can yield different signatures.
+- Distinguish raw request bytes, parsed objects, and canonical signing inputs.
+- Correctly identify the method, path, query, headers, timestamp, and body signed by a provider.
+- Avoid bugs caused by proxy rewrites, URL normalization, duplicate headers, and content encoding.
+- Compute and verify HMACs using constant-time comparison in the provider's exact format.
+- Understand how HTTP Message Signatures (RFC 9421) construct a signature base.
+- Combine signature verification with timestamp checks, replay protection, and idempotent event processing.
+- Write byte-level test vectors and negative tests for canonicalization mismatches.
 
-## 1. Vì sao phải tạo canonical request?
+## 1. Why create a canonical request?
 
-Chữ ký số hoặc HMAC không được tính trên khái niệm trừu tượng “một JSON object”. Nó được tính trên một chuỗi byte hoặc một signature base được định nghĩa. Nếu hai bên tạo input khác nhau dù payload có vẻ tương đương, chữ ký sẽ không khớp.
+Digital signatures and HMACs are not computed over an abstract concept of "a JSON object." They are computed over a defined byte sequence or signature base. If the two sides construct different inputs even for seemingly equivalent payloads, the signatures will not match.
 
-Ví dụ hai JSON sau thường biểu diễn cùng dữ liệu:
+For example, the following two JSON payloads generally represent the same data:
 
 ```json
 {"event":"payment.succeeded","amount":125000,"currency":"VND"}
@@ -35,41 +35,41 @@ Ví dụ hai JSON sau thường biểu diễn cùng dữ liệu:
 }
 ```
 
-Nhưng byte của hai body khác nhau do thứ tự property, khoảng trắng và newline. Nếu provider ký byte body nhận được, server phải xác minh đúng byte đó. Parse JSON rồi serialize lại có thể thay đổi:
+However, the bytes of the two bodies differ in property order, whitespace, and newlines. If the provider signs the transmitted body bytes, the server must verify those exact bytes. Parsing JSON and re-serializing it can alter:
 
-- Thứ tự property.
-- Khoảng trắng, newline và dấu escape.
-- Cách biểu diễn số như `1`, `1.0` hoặc `1e0`.
-- Unicode literal so với `\\u` escape.
-- Cách xử lý duplicate key.
-- Dấu `/`, dấu thập phân hoặc quy tắc serializer riêng.
+- Property ordering.
+- Whitespace, newlines, and escape characters.
+- Number formatting such as `1`, `1.0`, or `1e0`.
+- Unicode literals versus `\u` escapes.
+- Duplicate key handling.
+- Forward slashes `/`, decimal representations, or serializer-specific conventions.
 
-Canonicalization giải quyết vấn đề này bằng một quy tắc được cả signer và verifier tuân theo. Với một số webhook, quy tắc rất đơn giản: chữ ký được tính trên timestamp nối với raw body bytes. Với giao thức khác, signing input có thể gồm method, path, query, một số header và digest của body.
+Canonicalization solves this via a shared rule followed by both signer and verifier. For some webhooks, the rule is simple: the signature is computed over the timestamp concatenated with raw body bytes. For other protocols, the signing input may include the method, path, query, selected headers, and a body digest.
 
-### 1.1. Ba dạng dữ liệu cần phân biệt
+### 1.1. Three forms of data to distinguish
 
-| Dạng | Mô tả | Dùng ở đâu |
+| Form | Description | Where it is used |
 |---|---|---|
-| Raw request representation | Byte body và các thành phần HTTP như method, target, header theo cách server nhận được | Nguồn để trích xuất dữ liệu đã ký |
-| Parsed request/object | JSON đã được deserialize thành object hoặc map | Xử lý nghiệp vụ sau khi xác minh |
-| Canonical signing input | Chuỗi byte/format được tạo đúng quy tắc chữ ký | Đầu vào của HMAC hoặc thuật toán signature |
+| Raw request representation | Body bytes and HTTP components such as method, target, and headers as received by the server | Source from which signed data is extracted |
+| Parsed request/object | JSON deserialized into an object or map | Business processing after verification |
+| Canonical signing input | Byte sequence or formatted string constructed according to signature rules | Input to the HMAC or signature algorithm |
 
-Không nhầm canonical signing input với JSON đã parse. Không mặc định canonical request luôn là `method + path + body`; công thức thực tế phụ thuộc provider hoặc chuẩn chữ ký được sử dụng.
+Do not confuse the canonical signing input with parsed JSON. Do not assume a canonical request is always `method + path + body`; the actual formula depends on the provider or signature standard in use.
 
-## 2. Quy tắc của provider là nguồn sự thật
+## 2. Provider rules are the source of truth
 
-Trước khi viết code, hãy đọc tài liệu chữ ký của provider và ghi rõ:
+Before writing code, read the provider's signature documentation and clarify:
 
-1. Thuật toán: HMAC-SHA256, RSA/ECDSA, HTTP Message Signatures hay cơ chế riêng?
-2. Key: shared secret, public key, key ID hay certificate nào được dùng?
-3. Thành phần được ký: raw body, timestamp, method, path, query, host, content digest hoặc header nào?
-4. Thứ tự và dấu phân cách giữa các thành phần là gì?
-5. Encoding: UTF-8, ASCII, Base64, hex, Base64URL hay Structured Fields?
-6. Có chuẩn hóa URL, header hoặc JSON không? Nếu có, quy tắc cụ thể nào?
-7. Timestamp/nonce/event ID nằm ở đâu và được xác minh ra sao?
-8. Key rotation và nhiều phiên bản chữ ký được hỗ trợ như thế nào?
+1. Algorithm: HMAC-SHA256, RSA/ECDSA, HTTP Message Signatures, or a custom mechanism?
+2. Key: shared secret, public key, key ID, or certificate?
+3. Signed components: raw body, timestamp, method, path, query, host, content digest, or specific headers?
+4. Component order and delimiters?
+5. Encoding: UTF-8, ASCII, Base64, hex, Base64URL, or Structured Fields?
+6. Is there any URL, header, or JSON normalization? If so, what are the exact rules?
+7. Where are timestamp/nonce/event ID located and how are they verified?
+8. How are key rotation and multiple signature versions supported?
 
-Ví dụ các nhà cung cấp có thể dùng các công thức khác nhau:
+Different providers may use different formulas:
 
 ```text
 Provider A:
@@ -83,66 +83,66 @@ Provider C:
   method, path, selected headers and content digest
 ```
 
-Đây là các ví dụ minh họa, không phải công thức chuẩn cho mọi provider. Không tự chọn một công thức rồi kỳ vọng chữ ký sẽ hợp lệ. Nếu tài liệu provider không nói rõ body representation hoặc canonicalization, cần làm rõ bằng test vector chính thức hoặc SDK/reference implementation.
+These are illustrative examples, not universal formulas for all providers. Do not pick an arbitrary formula and expect signatures to verify. If provider documentation omits body representation or canonicalization details, clarify via official test vectors or an SDK/reference implementation.
 
-## 3. Raw body phải được giữ nguyên
+## 3. Raw body must remain untouched
 
-Với webhook ký raw body, hãy lấy đúng byte body trước khi JSON parser, object mapper hoặc middleware biến đổi nội dung.
+For webhooks that sign the raw body, capture the exact body bytes before a JSON parser, object mapper, or middleware mutates the content.
 
-Không làm theo cách sau:
+Do not do this:
 
 ```java
-// Sai với giao thức ký raw body: deserialize rồi serialize lại.
+// Incorrect for protocols signing the raw body: deserialize then re-serialize.
 PaymentEvent event = objectMapper.readValue(requestBody, PaymentEvent.class);
 String json = objectMapper.writeValueAsString(event);
 byte[] signingInput = json.getBytes(StandardCharsets.UTF_8);
 verifySignature(signingInput, signature);
 ```
 
-Code này có thể đổi thứ tự property, whitespace, number format hoặc escape sequence. Chữ ký phải được kiểm tra trên byte representation mà provider đã ký, không phải một serialization mới.
+This code can change property order, whitespace, number formatting, or escape sequences. The signature must be checked over the exact byte representation the provider signed, not a fresh serialization.
 
-Thứ tự an toàn:
+Safe execution order:
 
 ```mermaid
 flowchart TD
-    A[Nhận HTTP request] --> B[Giới hạn kích thước và đọc raw body bytes]
-    B --> C[Trích xuất signature/timestamp/key id]
-    C --> D[Tạo canonical signing input theo provider]
-    D --> E{Signature hợp lệ?}
-    E -->|Không| F[Từ chối, không xử lý nghiệp vụ]
-    E -->|Có| G[Kiểm tra timestamp/replay]
-    G --> H[Parse payload và validate event envelope]
-    H --> I[Deduplicate event ID nguyên tử]
-    I --> J[Validate nghiệp vụ và xử lý idempotent]
+    A[Receive HTTP request] --> B[Enforce size limit and read raw body bytes]
+    B --> C[Extract signature/timestamp/key id]
+    C --> D[Build canonical signing input per provider]
+    D --> E{Signature valid?}
+    E -->|No| F[Reject, no business processing]
+    E -->|Yes| G[Check timestamp/replay]
+    G --> H[Parse payload and validate event envelope]
+    H --> I[Deduplicate event ID atomically]
+    I --> J[Validate business rules and process idempotently]
 ```
 
-Thứ tự timestamp và signature có thể thay đổi theo giao thức, nhưng payload không được tạo side effect trước khi xác minh. Có thể kiểm tra cú pháp header, giới hạn body và timestamp range sơ bộ trước HMAC; quyết định tin cậy chỉ được đưa ra sau khi verify.
+The relative order of timestamp and signature checks may vary by protocol, but the payload must not trigger side effects prior to verification. Syntax checks on headers, body size bounds, and preliminary timestamp range checks can precede HMAC; trust decisions must only be made after verification.
 
-### 3.1. UTF-8 và byte conversion
+### 3.1. UTF-8 and byte conversion
 
-Nếu provider quy định body là UTF-8 text, vẫn phải hiểu họ ký byte nào. Một JSON body truyền qua HTTP thường là byte sequence; khi verify raw body, dùng chính byte array server nhận được. Không decode sang `String` rồi encode lại nếu giao thức không yêu cầu. Nếu cần tạo một phần signing input dạng text như timestamp, encode đúng charset mà provider quy định và nối byte theo đúng thứ tự.
+Even if a provider specifies a UTF-8 text body, verify which bytes they sign. An HTTP JSON body arrives as a byte sequence; when verifying the raw body, use the exact byte array received by the server. Do not decode to a `String` and re-encode unless the protocol requires it. When constructing text parts of the signing input such as a timestamp, encode with the exact charset specified by the provider and concatenate bytes in the exact order.
 
-Không dùng charset mặc định của JVM. Dùng `StandardCharsets.UTF_8` hoặc charset cụ thể trong tài liệu giao thức. Không tự chuẩn hóa Unicode NFC/NFD nếu signer không làm vậy.
+Never rely on the JVM default charset. Explicitly use `StandardCharsets.UTF_8` or the charset defined in the protocol specification. Never apply Unicode NFC/NFD normalization unless the signer does the same.
 
-### 3.2. Content-Encoding và transfer framing
+### 3.2. Content-Encoding and transfer framing
 
-HTTP server thường loại bỏ transfer framing như chunk boundaries trước khi ứng dụng đọc body. Với `Content-Encoding: gzip`, middleware có thể giải nén trước khi controller nhận dữ liệu. Provider có thể ký entity bytes trước giải nén hoặc representation đã giải nén theo giao thức riêng.
+HTTP servers normally strip transfer framing such as chunk boundaries before the application reads the body. For `Content-Encoding: gzip`, middleware may decompress the payload before the controller receives it. Depending on its specification, a provider may sign either the compressed entity bytes prior to decompression or the decompressed representation.
 
-Phải xác minh chính xác byte representation được ký. Không tự giải nén hoặc nén lại trước khi verify. Nếu provider ký compressed bytes, cần lấy đúng compressed representation; nếu provider ký body sau một bước giải mã được định nghĩa, phải cấu hình middleware để tái tạo đúng bước đó. Không suy luận từ việc controller thấy JSON đã giải nén.
+Verify the exact byte representation that was signed. Do not arbitrarily decompress or recompress prior to verification. If the provider signs compressed bytes, capture the compressed representation; if the provider signs the body after a defined decoding step, configure middleware to reproduce that exact step. Never infer this simply from seeing decompressed JSON in the controller.
 
-## 4. Canonicalize từng thành phần HTTP như thế nào?
+## 4. How to canonicalize individual HTTP components
 
-Nếu chữ ký bao gồm nhiều thành phần request, mỗi thành phần cần quy tắc rõ ràng. Những điểm dưới đây là các vùng dễ sai; quy tắc thực tế vẫn phải theo giao thức đã chọn.
+When a signature covers multiple request components, each component requires explicit rules. Below are common pitfalls; the actual rules must always follow the chosen protocol.
 
 ### 4.1. HTTP method
 
-Method là thành phần được ký trong một số giao thức. Dùng đúng method mà giao thức quy định. Không tự chuyển method sang chữ thường hoặc chuẩn hóa alias. HTTP method token có tính phân biệt chữ hoa/thường theo ngữ nghĩa HTTP; các method thông dụng thường viết hoa như `POST`.
+The method is signed in some protocols. Use the exact method specified by the protocol. Never lowercase the method or normalize aliases implicitly. HTTP method tokens are case-sensitive under HTTP semantics; standard methods are typically uppercase such as `POST`.
 
-Nếu proxy rewrite method hoặc ứng dụng nhận method override qua header, cần xác định signer đã ký method nào. Không dùng method sau override nếu provider ký method trên wire.
+If a proxy rewrites the method or the application receives a method-override header, identify which method the signer signed. Do not use the overridden method if the provider signed the method on the wire.
 
-### 4.2. Path và request target
+### 4.2. Path and request target
 
-Path có thể bị thay đổi bởi reverse proxy, API gateway hoặc framework routing. Các dạng sau có thể không tương đương về byte:
+Paths can be altered by reverse proxies, API gateways, or framework routing. The following forms are not byte-identical:
 
 ```text
 /v1/events/a%2Fb
@@ -151,67 +151,67 @@ Path có thể bị thay đổi bởi reverse proxy, API gateway hoặc framewor
 /v1/events/a
 ```
 
-Không tự decode rồi encode lại path, gộp dấu slash, bỏ dot segment hoặc đổi chữ hoa/thường trong percent-encoding nếu giao thức không yêu cầu. `%2F` có thể mang ý nghĩa khác `/`; decode sai có thể thay đổi tài nguyên được xác định.
+Do not decode and re-encode paths, collapse slashes, resolve dot segments, or change hex case in percent-encoding unless required by the protocol. `%2F` can carry a different meaning than `/`; improper decoding can change the identified resource.
 
-Xác định provider ký raw request-target, path đã chuẩn hóa theo một chuẩn cụ thể hay path được dựng từ base URL. Nếu proxy rewrite prefix, ví dụ `/webhooks/provider` thành `/internal/events`, verifier cần dùng đúng path mà signer đã dùng. Không lấy path nội bộ sau rewrite rồi giả định đó là path đã ký.
+Determine whether the provider signs the raw request-target, a path normalized to a specific standard, or a path constructed from the base URL. If a proxy rewrites prefixes, such as `/webhooks/provider` to `/internal/events`, the verifier must use the exact path the signer used. Never assume the internal post-rewrite path was the one signed.
 
 ### 4.3. Query string
 
-Query string có nhiều trường hợp dễ tạo canonicalization mismatch:
+Query strings have several pitfalls that cause canonicalization mismatches:
 
-- Thứ tự parameter khác nhau.
-- Parameter lặp như `tag=a&tag=b`.
-- Parameter không có giá trị so với giá trị rỗng: `flag` và `flag=`.
-- Encoding `+` so với `%20`.
-- Percent-encoding chữ hoa/thường.
-- Dấu `&`, `=`, Unicode và ký tự reserved.
+- Differing parameter order.
+- Repeated parameters such as `tag=a&tag=b`.
+- Parameters with no value versus empty value: `flag` and `flag=`.
+- `+` versus `%20` encoding.
+- Uppercase versus lowercase percent-encoding.
+- `&`, `=`, Unicode, and reserved characters.
 
-Không tự sort, decode hoặc loại bỏ duplicate query parameter nếu giao thức không quy định. Nếu protocol yêu cầu sort, phải biết sort theo byte hay theo decoded name/value, xử lý duplicate ra sao và encoding trước hay sau sort.
+Do not sort, decode, or deduplicate query parameters unless specified by the protocol. If the protocol requires sorting, know whether sorting operates on raw bytes or decoded names/values, how duplicates are handled, and whether encoding happens before or after sorting.
 
-### 4.4. Header
+### 4.4. Headers
 
-Tên HTTP header không phân biệt hoa thường, nhưng cách chuẩn hóa giá trị, whitespace và nhiều field cùng tên phụ thuộc giao thức chữ ký. Cần xác định:
+HTTP header names are case-insensitive, while value normalization, whitespace, and multiple fields with the same name depend on the signature protocol. Clarify:
 
-- Header nào được đưa vào signing input.
-- Tên header có được lowercase không.
-- Leading/trailing whitespace có được trim không.
-- Nhiều giá trị được nối bằng dấu phân cách nào.
-- Duplicate header được giữ riêng, kết hợp hay từ chối.
-- Header có thể bị proxy thêm, bỏ hoặc sửa hay không.
+- Which headers are included in the signing input.
+- Whether header names are lowercased.
+- Whether leading/trailing whitespace is trimmed.
+- Which delimiter joins multiple values.
+- Whether duplicate headers are preserved separately, combined, or rejected.
+- Whether headers can be added, stripped, or modified by proxies.
 
-Không dùng `getHeader()` một cách mù quáng nếu container gộp duplicate header theo quy tắc khác với signer. Với header quan trọng như timestamp, signature hoặc key ID, nên từ chối trường hợp duplicate/ambiguous nếu provider protocol yêu cầu một giá trị duy nhất.
+Do not blindly call `getHeader()` if the container merges duplicate headers differently from the signer. For critical headers like timestamp, signature, or key ID, reject duplicate/ambiguous cases if the provider protocol requires a single value.
 
-### 4.5. Host, port và forwarded headers
+### 4.5. Host, port, and forwarded headers
 
-Một số giao thức ký `host`, `:authority` hoặc URL đầy đủ. Reverse proxy có thể thay host nội bộ; `X-Forwarded-Host` và `Forwarded` có thể do proxy thêm. Không tin các forwarded header từ client ngoài nếu proxy chưa xóa và ghi đè chúng.
+Some protocols sign `host`, `:authority`, or the full URL. Reverse proxies may replace the internal host; `X-Forwarded-Host` and `Forwarded` may be added by proxies. Do not trust forwarded headers from external clients unless the proxy strips and overwrites them.
 
-Chỉ dùng metadata forwarded từ proxy được cấu hình tin cậy, với danh sách proxy rõ ràng. Nếu provider ký host public nhưng ứng dụng chỉ thấy host nội bộ, cần giữ lại original host một cách đáng tin cậy hoặc xác minh tại edge nơi request target còn nguyên.
+Only use forwarded metadata from explicitly trusted proxies with an allowlisted proxy configuration. If the provider signs the public host while the application only sees an internal host, preserve the original host reliably or verify at the edge where the original request target is intact.
 
-### 4.6. Timestamp, nonce và content digest
+### 4.6. Timestamp, nonce, and content digest
 
-Timestamp thường được ký để giới hạn replay. Phải dùng đúng đơn vị và format: Unix seconds, milliseconds, HTTP-date hay chuỗi ISO 8601. Không parse rồi format lại theo timezone hoặc precision khác nếu giao thức yêu cầu byte gốc.
+Timestamps are commonly signed to bound replays. Use the exact unit and format: Unix seconds, milliseconds, HTTP-date, or ISO 8601 string. Never parse and reformat into a different timezone or precision if the protocol expects the original bytes.
 
-Nếu giao thức ký digest, xác định thuật toán hash, encoding và header chứa digest. Tính digest trên đúng byte representation được chỉ định. Digest không mã hóa nội dung; nó chỉ ràng buộc nội dung vào signature.
+If the protocol signs a digest, confirm the hash algorithm, encoding, and header carrying the digest. Compute the digest over the exact specified byte representation. A digest does not encrypt content; it simply binds the content into the signature.
 
-## 5. Định dạng canonical input phải không mơ hồ
+## 5. Canonical input format must be unambiguous
 
-Khi giao thức là custom HMAC, các thành phần thường được nối với nhau bằng delimiter. Nếu delimiter có thể xuất hiện trong dữ liệu, hai request khác nhau có thể tạo cùng chuỗi ghép hoặc gây hiểu nhầm về ranh giới field.
+In custom HMAC protocols, components are often joined with a delimiter. If the delimiter can appear within the data, two different requests can yield the same concatenated string or obscure field boundaries.
 
-Ví dụ cách nối thiếu quy tắc:
+Example of ambiguous concatenation:
 
 ```text
 ab + c  -> abc
 a + bc  -> abc
 ```
 
-Nếu giao thức do tổ chức tự thiết kế, nên dùng một định dạng không mơ hồ, chẳng hạn:
+When designing an organization's own protocol, use an unambiguous format such as:
 
-- Length-prefix cho từng thành phần.
-- Dấu phân cách được escape theo một quy tắc chặt.
-- Structured Fields hoặc một định dạng canonical đã được chuẩn hóa.
-- Phiên bản canonicalization được đưa vào signing input.
+- Length-prefixing each component.
+- Strict escaping of delimiters.
+- Structured Fields or another standardized canonical format.
+- Including the canonicalization version in the signing input.
 
-Ví dụ minh họa length-prefix:
+Illustrative length-prefix example:
 
 ```text
 v1\n
@@ -221,11 +221,11 @@ timestamp:10:1730000000
 body-sha256:64:<lowercase-hex-digest>
 ```
 
-Đây chỉ là ví dụ thiết kế nội bộ, không phải format của một provider cụ thể. Không tự đổi format đang được provider sử dụng. Nếu thiết kế giao thức mới, cần có tài liệu byte-level, test vector và versioning để tránh signer/verifier triển khai khác nhau.
+This is an internal design illustration, not a specific provider's format. Never change a format already used by a provider. When designing a new protocol, publish byte-level documentation, test vectors, and versioning to prevent divergent signer/verifier implementations.
 
-## 6. Ví dụ HMAC ký timestamp và raw body
+## 6. HMAC example signing timestamp and raw body
 
-Giả sử tài liệu provider quy định:
+Suppose provider documentation specifies:
 
 ```text
 signing_input = ASCII(timestamp) + "." + raw_body_bytes
@@ -233,7 +233,7 @@ expected_signature = HMAC-SHA256(secret, signing_input)
 header = Base64(expected_signature)
 ```
 
-Server phải lấy timestamp đúng header, giữ nguyên raw body và tính HMAC trên cùng byte sequence. Ví dụ Java:
+The server must read the timestamp from the exact header, preserve the raw body, and compute HMAC over the identical byte sequence. Java example:
 
 ```java
 static byte[] buildSigningInput(String timestamp, byte[] rawBody) {
@@ -265,49 +265,49 @@ static boolean verifyBase64Signature(
 }
 ```
 
-Ví dụ chỉ đúng với format giả định ở trên. Một provider có thể dùng hex, Base64URL, prefix `sha256=`, nhiều chữ ký hoặc công thức khác. Phải parse header theo grammar của provider, giới hạn độ dài input và từ chối định dạng không hợp lệ. Không so sánh signature bằng `String.equals()` hoặc vòng lặp tự viết có thể dừng sớm; dùng constant-time comparison của thư viện mật mã sau khi kiểm tra định dạng/độ dài.
+This example applies only to the assumed format above. A provider may use hex, Base64URL, a `sha256=` prefix, multiple signatures, or a different formula. Parse the header per the provider's grammar, bound input lengths, and reject invalid formats. Never compare signatures with `String.equals()` or a custom loop that exits early; use constant-time comparison from a cryptographic library after format/length validation.
 
-HMAC xác minh rằng bên gửi có shared secret và nội dung không bị thay đổi theo signing input. HMAC không mã hóa body, không tự ngăn replay và không chứng minh event hợp lệ về nghiệp vụ.
+HMAC verifies that the sender holds the shared secret and the content has not changed relative to the signing input. HMAC does not encrypt the body, does not prevent replays on its own, and does not prove the event is valid at the business layer.
 
-## 7. HTTP Message Signatures và canonical signature base
+## 7. HTTP Message Signatures and canonical signature base
 
-Nếu hệ thống dùng HTTP Message Signatures (RFC 9421), không tự phát minh format ghép method/path/header. Chuẩn định nghĩa cách chọn covered components, tạo signature base và biểu diễn tham số chữ ký qua Structured Fields.
+If a system uses HTTP Message Signatures (RFC 9421), do not invent a custom format for joining method, path, and headers. The standard defines how to select covered components, construct the signature base, and represent signature parameters using Structured Fields.
 
-Một signature có thể bao phủ các thành phần như:
+A signature may cover components such as:
 
-- `@method` — HTTP method.
-- `@target-uri` hoặc các derived component phù hợp — target URI.
-- Các header được chọn như `content-digest`, `content-type` hoặc `host`/`:authority` theo ngữ cảnh.
-- Các tham số signature như `created`, `expires`, `nonce`, `keyid` và `alg` theo profile.
+- `@method` — the HTTP method.
+- `@target-uri` or appropriate derived components — the target URI.
+- Selected headers such as `content-digest`, `content-type`, or `host`/`:authority` depending on context.
+- Signature parameters such as `created`, `expires`, `nonce`, `keyid`, and `alg` per profile.
 
-Verifier cần tái tạo signature base đúng RFC và đúng danh sách covered components mà chữ ký khai báo, sau đó xác minh bằng key/algorithm phù hợp. Không bỏ qua thành phần bắt buộc hoặc tự thêm một header không được signer bao phủ. Kiểm tra key ID, thuật toán được phép và thời gian hiệu lực; không chấp nhận thuật toán do request chọn nếu nó nằm ngoài policy.
+The verifier must reconstruct the signature base strictly per RFC and the exact list of covered components declared by the signature, then verify with the appropriate key and algorithm. Never skip mandatory components or inject a header not covered by the signer. Verify the key ID, allowed algorithms, and validity period; never accept an algorithm chosen by the request if it is outside policy.
 
-`Content-Digest` (RFC 9530) có thể được dùng để ràng buộc nội dung message; chữ ký cần bao phủ digest header nếu muốn bảo vệ digest khỏi bị thay đổi. Tính digest trên đúng message content bytes theo chuẩn. Digest hợp lệ một mình không xác thực nguồn gửi.
+`Content-Digest` (RFC 9530) can bind message content; the signature must cover the digest header to protect the digest from tampering. Compute the digest over the exact message content bytes per the standard. A valid digest alone does not authenticate the sender.
 
-## 8. Reverse proxy và middleware có thể làm thay đổi request
+## 8. Reverse proxies and middleware can mutate requests
 
-Webhook thường đi qua CDN, WAF, API gateway, ingress và framework trước khi tới controller. Mỗi tầng có thể:
+Webhooks typically traverse CDNs, WAFs, API gateways, ingress controllers, and frameworks before reaching a controller. Each layer can:
 
-- Rewrite path hoặc host.
-- Giải nén `Content-Encoding`.
-- Chuẩn hóa hoặc gộp header.
-- Thay đổi query string hoặc encoding.
-- Thêm `Forwarded`/`X-Forwarded-*`.
-- Buffer hoặc chuyển tiếp body theo cách khác.
+- Rewrite the path or host.
+- Decompress `Content-Encoding`.
+- Normalize or merge headers.
+- Alter the query string or encoding.
+- Inject `Forwarded`/`X-Forwarded-*`.
+- Buffer or forward the body differently.
 
-Hãy xác định điểm nào là nguồn sự thật cho từng thành phần đã ký. Có thể verify tại edge trước khi rewrite; hoặc cấu hình proxy giữ nguyên original request target và truyền metadata qua một trust channel được bảo vệ. Không nhận header “original URL” từ client ngoài làm dữ liệu tin cậy.
+Identify the source of truth for each signed component. You can verify at the edge before rewrites, or configure proxies to preserve the original request target and pass metadata over a protected trust channel. Never accept an "original URL" header from an external client as trusted data.
 
-Nếu proxy và ứng dụng nhìn thấy request khác nhau, kiểm thử trên toàn đường đi production-like. Unit test controller không phát hiện được path rewrite hoặc duplicate header do proxy tạo ra.
+If proxies and applications see different requests, test across the full production-like path. Controller unit tests will not catch path rewrites or duplicate headers introduced by a proxy.
 
-### 8.1. Chỉ tin forwarded headers từ proxy tin cậy
+### 8.1. Only trust forwarded headers from trusted proxies
 
-Không dùng `X-Forwarded-Host`, `X-Forwarded-Proto` hoặc `Forwarded` để dựng signing input nếu request có thể đi trực tiếp từ Internet và client tự đặt các header đó. Proxy tin cậy phải xóa header do client gửi rồi ghi lại giá trị của chính nó; ứng dụng chỉ chấp nhận từ hop đã xác thực.
+Never use `X-Forwarded-Host`, `X-Forwarded-Proto`, or `Forwarded` to build the signing input if requests can arrive directly from the Internet with client-supplied headers. Trusted proxies must strip client-sent headers and overwrite them with their own values; the application must accept them only from authenticated hops.
 
-Nếu signer ký public host nhưng app nhận internal host, cấu hình trusted proxy và header handling phải nhất quán. Không fallback sang `Host` hoặc `X-Forwarded-Host` theo cách tùy request vì attacker có thể chọn đường làm canonical input khác nhau.
+If the signer signs the public host while the app receives an internal host, trusted proxy configuration and header handling must be consistent. Never fall back dynamically between `Host` and `X-Forwarded-Host` per request because an attacker could steer the path to create different canonical inputs.
 
-## 9. Đọc raw body trong Spring Boot
+## 9. Reading raw bodies in Spring Boot
 
-Một controller có thể nhận `byte[]` để giữ nguyên body bytes theo representation mà HTTP message converter cung cấp:
+A controller can accept `byte[]` to preserve the body bytes as provided by the HTTP message converter:
 
 ```java
 @RestController
@@ -333,92 +333,92 @@ class ProviderWebhookController {
 }
 ```
 
-`WebhookVerifier` phải thực hiện parse header, kiểm tra timestamp, tạo signing input đúng tài liệu provider và verify signature trước khi `ObjectMapper` parse payload nghiệp vụ. `WebhookInbox` cần lưu/deduplicate event một cách nguyên tử. Đoạn code minh họa thứ tự; cần xác minh converter và filter thực tế không giải nén hoặc biến đổi body trước khi controller nhận.
+`WebhookVerifier` must parse headers, check the timestamp, construct the signing input per provider documentation, and verify the signature before `ObjectMapper` parses the business payload. `WebhookInbox` must store/deduplicate the event atomically. This snippet illustrates ordering; verify that actual converters and filters do not decompress or alter the body before it reaches the controller.
 
-Với body lớn hoặc cần kiểm soát stream, đọc raw bytes qua filter/wrapper có giới hạn kích thước. Không đọc input stream một lần trong filter rồi để controller nhận stream rỗng; nếu cần cache body, dùng wrapper an toàn có giới hạn và tránh lưu body nhạy cảm lâu hơn cần thiết.
+For large bodies or when stream control is required, read raw bytes through a size-bounded filter/wrapper. Never consume the input stream once in a filter and leave an empty stream for the controller; if caching the body is needed, use a safe, bounded wrapper and avoid retaining sensitive bodies longer than necessary.
 
-### 9.1. Giới hạn kích thước trước khi tính HMAC
+### 9.1. Enforce size limits before computing HMAC
 
-Không đọc body không giới hạn chỉ để xác minh signature. Đặt giới hạn tại gateway/proxy và ứng dụng; từ chối body quá lớn trước khi cấp nhiều bộ nhớ hoặc CPU. Giới hạn cũng cần phù hợp với provider và loại event. Không log toàn bộ body khi signature sai.
+Never read an unbounded body merely to verify a signature. Enforce limits at the gateway/proxy and application layers; reject oversized bodies before allocating excessive memory or CPU. Limits must also match the provider and event types. Never log the full body when signature verification fails.
 
-## 10. Verify signature, timestamp và replay theo thứ tự
+## 10. Verifying signature, timestamp, and replay in order
 
-Một quy trình webhook thường gồm:
+A typical webhook workflow includes:
 
-1. Xác định endpoint/provider và key set được cấu hình cho endpoint đó.
-2. Kiểm tra kích thước request, content type và cú pháp header.
-3. Parse timestamp/key ID theo định dạng chính xác; không tin giá trị chỉ vì parse được.
-4. Tạo canonical signing input từ thành phần request đã xác định.
-5. Tính signature với key và thuật toán được phép.
-6. So sánh constant-time với signature được gửi.
-7. Kiểm tra timestamp nằm trong cửa sổ chấp nhận; nếu protocol ký timestamp thì nó đã được bảo vệ bởi signature.
-8. Parse payload sau khi verify và validate event envelope đủ để xác định event ID.
-9. Lưu deduplication record nguyên tử theo event ID/nonce.
-10. Validate business invariants và xử lý nghiệp vụ idempotent hoặc đưa vào queue đã được bảo vệ.
+1. Identify the endpoint/provider and the key set configured for that endpoint.
+2. Check request size, content type, and header syntax.
+3. Parse timestamp/key ID in the exact expected format; do not trust values merely because parsing succeeded.
+4. Construct the canonical signing input from the identified request components.
+5. Compute the signature using an allowed key and algorithm.
+6. Perform a constant-time comparison with the supplied signature.
+7. Verify the timestamp lies within the acceptance window; if the protocol signs the timestamp, it is already protected by the signature.
+8. Parse the payload after verification and validate the event envelope enough to extract the event ID.
+9. Persist an atomic deduplication record keyed by event ID/nonce.
+10. Validate business invariants and process idempotently or enqueue into a protected queue.
 
-Thứ tự chi tiết có thể phụ thuộc giao thức, nhưng không được thực hiện business side effect trước khi xác minh chữ ký. Nếu cần đọc event ID trước khi verify để tìm key, chỉ dùng nó như dữ liệu chưa tin cậy; không thực hiện hành động dựa trên nó.
+The exact ordering may depend on the protocol, but no business side effects may occur prior to signature verification. If the event ID must be read prior to verification to select a key, treat it strictly as untrusted data and perform no actions based on it.
 
-### 10.1. Timestamp không thay thế event deduplication
+### 10.1. Timestamps do not replace event deduplication
 
-Timestamp giới hạn khoảng thời gian một request được chấp nhận, nhưng cùng một request có thể được phát lại nhiều lần trong cửa sổ đó. Provider cũng có thể retry một event hợp lệ khi không nhận được response.
+A timestamp limits the period during which a request is accepted, yet the same request can be replayed multiple times within that window. A provider may also retry a valid event if it fails to receive a response.
 
-Hãy dùng event ID hoặc nonce theo giao thức, lưu với unique constraint và xử lý nguyên tử. Nếu cùng event ID đã xử lý, trả response theo hợp đồng idempotent mà không lặp side effect. Nếu event ID trùng nhưng payload digest khác, ghi nhận anomaly và xử lý theo policy; không âm thầm coi là retry hợp lệ.
+Use the event ID or nonce specified by the protocol, store it with a unique constraint, and process atomically. If the same event ID has already been processed, return an idempotent response per contract without repeating side effects. If a duplicate event ID arrives with a different payload digest, record an anomaly and handle per policy; never silently treat it as a valid retry.
 
-### 10.2. Key rotation và key ID
+### 10.2. Key rotation and key IDs
 
-Nếu provider gửi `keyid`, chỉ dùng nó để chọn một key trong tập key đã cấu hình cho đúng provider/endpoint. Không dùng key ID để tải URL hoặc secret reference tùy ý. Trong giai đoạn rotation, có thể cho phép key hiện tại và key trước đó trong khoảng overlap có kiểm soát; audit key nào đã verify thành công và thu hồi key cũ theo lịch.
+If the provider sends `keyid`, use it solely to select a key from the configured key set for that specific provider/endpoint. Never use a key ID to fetch an arbitrary URL or secret reference. During rotation, both current and previous keys may be allowed within a controlled overlap window; audit which key successfully verified and retire the old key on schedule.
 
-## 11. Lỗi thường gặp khi canonicalize
+## 11. Common canonicalization mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Parse JSON rồi serialize lại | Byte body thay đổi, chữ ký mismatch hoặc logic ký không nhất quán | Verify raw body bytes theo provider |
-| Dùng charset mặc định | Byte signing input khác giữa môi trường | Dùng charset được định nghĩa tường minh |
-| Tự sort query parameter | Thay đổi thứ tự hoặc ý nghĩa duplicate parameter | Chỉ sort nếu protocol yêu cầu, đúng thuật toán |
-| Decode/re-encode path | `%2F`, Unicode hoặc reserved character thay đổi | Dùng đúng request target representation |
-| Lấy path sau proxy rewrite | Signer và verifier ký hai path khác nhau | Verify tại edge hoặc giữ original target đáng tin cậy |
-| Tin `X-Forwarded-*` từ client | Attacker điều khiển host/proto/path trong signing input | Chỉ tin proxy đã xác thực và ghi đè header |
-| Gộp duplicate header tùy tiện | Ambiguous canonical input | Từ chối duplicate hoặc xử lý đúng spec |
-| Giải nén body trước khi verify | Byte body khác representation đã ký | Verify đúng byte trước/sau decode theo spec |
-| So sánh signature bằng `equals` | Timing behavior không phù hợp | Dùng constant-time comparison |
-| Không kiểm tra timestamp/event ID | Request hợp lệ có thể bị replay | Timestamp window và dedupe nguyên tử |
-| Dùng key từ request không giới hạn | Key substitution hoặc truy cập secret tùy ý | Key ID chỉ ánh xạ vào key registry tin cậy |
-| Xử lý nghiệp vụ trước verify | Payload giả mạo tạo side effect | Verify trước parse/use/dispatch |
+| Parse JSON then re-serialize | Body bytes change, signature mismatch or inconsistent signing logic | Verify raw body bytes per provider |
+| Rely on default charset | Signing input bytes differ across environments | Explicitly use the defined charset |
+| Arbitrarily sort query parameters | Alters order or semantics of duplicate parameters | Only sort if required by spec, using the exact algorithm |
+| Decode/re-encode paths | `%2F`, Unicode, or reserved characters change | Use the exact request target representation |
+| Use post-rewrite proxy path | Signer and verifier sign two different paths | Verify at edge or preserve trusted original target |
+| Trust client `X-Forwarded-*` headers | Attacker controls host/proto/path in signing input | Trust only authenticated proxies that overwrite headers |
+| Merge duplicate headers arbitrarily | Ambiguous canonical input | Reject duplicates or handle strictly per spec |
+| Decompress body before verification | Body bytes differ from signed representation | Verify exact pre- or post-decode bytes per spec |
+| Compare signatures with `equals` | Improper timing behavior | Use constant-time comparison |
+| Skip timestamp/event ID checks | Valid requests can be replayed | Timestamp window and atomic deduplication |
+| Use unrestricted keys from request | Key substitution or arbitrary secret access | Key ID maps strictly to a trusted key registry |
+| Process business logic before verification | Forged payloads cause side effects | Verify before parsing/using/dispatching |
 
-## 12. Kiểm thử canonical request bằng test vector
+## 12. Testing canonical requests with test vectors
 
-Canonicalization phải được kiểm thử ở mức byte, không chỉ so sánh object JSON. Mỗi provider integration nên lưu test vector gồm raw request components, canonical input mong đợi, key test và signature mong đợi. Chỉ dùng secret giả lập trong test.
+Canonicalization must be tested at the byte level, not just by comparing parsed JSON objects. Each provider integration should keep test vectors containing raw request components, expected canonical inputs, test keys, and expected signatures. Use only mock secrets in tests.
 
-### 12.1. Positive test
+### 12.1. Positive tests
 
-- Raw body chính xác và signature hợp lệ.
-- Timestamp hợp lệ trong cửa sổ cho phép.
-- Key ID ánh xạ tới key đang hoạt động.
-- Header có chữ hoa/thường khác nhau theo quy tắc HTTP nhưng canonicalization vẫn đúng nếu protocol yêu cầu.
-- Query/path có percent-encoding được xử lý theo đúng test vector.
-- Rotation: chữ ký hợp lệ với key cũ trong giai đoạn overlap được cho phép.
+- Exact raw body and valid signature.
+- Valid timestamp within the allowed window.
+- Key ID maps to an active key.
+- Headers with varying letter casing per HTTP rules still canonicalize correctly if required by the protocol.
+- Queries/paths with percent-encoding match the test vector.
+- Rotation: signature valid under old key during permitted overlap window.
 
-### 12.2. Negative test
+### 12.2. Negative tests
 
-| Thay đổi | Kết quả mong đợi |
+| Change | Expected result |
 |---|---|
-| Đổi một byte body | Signature không hợp lệ |
-| Thêm whitespace/newline vào body đã ký raw | Signature không hợp lệ nếu byte body thay đổi |
-| Đổi timestamp | Signature không hợp lệ hoặc timestamp ngoài cửa sổ |
-| Đổi method/path/query được ký | Signature không hợp lệ |
-| Đổi header được ký | Signature không hợp lệ |
-| Duplicate signature/timestamp header | Từ chối theo quy tắc header của provider |
-| Base64/hex sai định dạng hoặc sai độ dài | Từ chối an toàn |
-| Unknown key ID | Từ chối; không thử tải key tùy ý |
-| Token/signature từ provider khác | Từ chối do key scope không khớp |
-| Replay cùng event ID | Không lặp side effect |
-| Body quá lớn | Từ chối trước khi tiêu tốn tài nguyên quá mức |
-| Proxy rewrite path/host | Test xác minh canonical input vẫn đúng hoặc request bị từ chối |
-| Gzip/Content-Encoding khác | Xử lý đúng representation được ký; không đoán |
+| Modify one byte in body | Invalid signature |
+| Add whitespace/newline to raw-signed body | Invalid signature because body bytes changed |
+| Modify timestamp | Invalid signature or timestamp out of window |
+| Modify signed method/path/query | Invalid signature |
+| Modify signed header | Invalid signature |
+| Duplicate signature/timestamp header | Rejected per provider header rules |
+| Malformed Base64/hex or invalid length | Safely rejected |
+| Unknown key ID | Rejected; never attempts arbitrary key loading |
+| Token/signature from a different provider | Rejected due to key scope mismatch |
+| Replay same event ID | No repeated side effect |
+| Oversized body | Rejected before excessive resource consumption |
+| Proxy path/host rewrite | Test verifies canonical input stays accurate or request is rejected |
+| Different Gzip/Content-Encoding | Handles exact signed representation; never guesses |
 
-### 12.3. Test byte-level trong Java
+### 12.3. Byte-level testing in Java
 
-Có thể cố định test vector bằng byte literal hoặc file fixture và so sánh byte array:
+Test vectors can be pinned as byte literals or fixture files and asserted as exact byte arrays:
 
 ```java
 assertThat(buildSigningInput("1730000000", rawBodyFixture))
@@ -428,54 +428,54 @@ assertThat(hmacSha256(testSecret, expectedSigningInputFixture))
         .containsExactly(expectedSignatureFixture);
 ```
 
-Không chỉ assert hai JSON object bằng nhau sau parse. Test phải bắt được khác biệt về whitespace, newline, Unicode, encoding, query order, duplicate parameter và header normalization khi các thành phần đó thuộc signing input.
+Do not simply assert that two JSON objects are equal after parsing. Tests must catch differences in whitespace, newlines, Unicode, encoding, query order, duplicate parameters, and header normalization whenever those components belong to the signing input.
 
-### 12.4. Integration test qua proxy
+### 12.4. Integration tests through a proxy
 
-Chạy request qua cùng loại gateway/ingress như production để kiểm tra:
+Route requests through the same type of gateway/ingress used in production to verify:
 
-- Original host/path được giữ hay rewrite.
-- Header duplicate được xử lý thế nào.
-- Body có bị giải nén, chuyển charset hoặc thay đổi không.
-- Request trực tiếp bypass proxy có bị từ chối không.
-- Header forwarded giả mạo từ Internet có bị proxy xóa không.
+- Whether original host/path are preserved or rewritten.
+- How duplicate headers are handled.
+- Whether the body is decompressed, transcoded, or altered.
+- Whether direct requests bypassing the proxy are rejected.
+- Whether spoofed forwarded headers from the Internet are stripped by the proxy.
 
-Unit test verifier không thể chứng minh đường đi HTTP thực tế bảo toàn representation đã ký.
+Verifier unit tests alone cannot prove the real HTTP path preserves the signed representation.
 
-## 13. Log, lỗi và dữ liệu nhạy cảm
+## 13. Logs, errors, and sensitive data
 
-Khi signature sai, log đủ thông tin để điều tra nhưng không ghi secret hoặc payload đầy đủ. Các trường hữu ích:
+When a signature fails, log enough context for investigation without recording secrets or full payloads. Useful fields:
 
-- Provider ID và endpoint ID.
-- Key ID đã chọn, không phải key material.
+- Provider ID and endpoint ID.
+- Selected key ID, never key material.
 - Request/correlation ID.
-- Signature algorithm và canonicalization version.
-- Lý do phân loại như malformed header, unknown key, timestamp expired hoặc signature mismatch.
-- Kích thước body và content type.
-- Kết quả replay/deduplication.
+- Signature algorithm and canonicalization version.
+- Categorized reason such as malformed header, unknown key, timestamp expired, or signature mismatch.
+- Body size and content type.
+- Replay/deduplication outcome.
 
-Không log shared secret, private key, raw signature nếu policy coi đó là dữ liệu nhạy cảm, token hoặc payload có dữ liệu cá nhân. Có thể ghi body digest để liên kết sự kiện nếu phù hợp, nhưng digest cũng có thể cho phép đối chiếu payload có entropy thấp; bảo vệ như metadata nhạy cảm.
+Never log shared secrets, private keys, raw signatures if policy considers them sensitive, tokens, or payloads containing personal data. Recording a body digest to correlate events may be appropriate if suitable, though digests can allow offline guessing for low-entropy payloads; protect them as sensitive metadata.
 
-Response cho provider nên tuân theo retry contract. Ví dụ signature sai thường trả lỗi xác thực và không xử lý; event hợp lệ đã nhận có thể trả `2xx` để provider ngừng retry; lỗi tạm thời nội bộ có thể trả lỗi retryable. Không trả stack trace hoặc chi tiết canonical input/secret về bên gửi.
+Responses to the provider should follow the retry contract. For example, an invalid signature usually returns an authentication error without processing; an accepted valid event returns `2xx` so the provider stops retrying; a transient internal failure returns a retryable error. Never return stack traces or canonical input/secret details to the sender.
 
-## 14. Checklist trước khi phát hành webhook verifier
+## 14. Pre-release webhook verifier checklist
 
-- [ ] Đã xác định đúng provider protocol và phiên bản signature.
-- [ ] Có tài liệu byte-level về thành phần được ký, delimiter, encoding và thứ tự.
-- [ ] Raw body được giữ nguyên tới bước verify; không parse/serialize lại trước đó.
-- [ ] Content-Encoding và transfer handling khớp representation provider ký.
-- [ ] Method/path/query/header/host chỉ được canonicalize theo đúng spec.
-- [ ] Duplicate header, whitespace, percent-encoding và forwarded header có quy tắc rõ.
-- [ ] Proxy rewrite được xử lý tại điểm có original request data đáng tin cậy.
-- [ ] HMAC/signature dùng thuật toán và key được allowlist; so sánh constant-time.
-- [ ] Key ID chỉ tra cứu trong registry tin cậy; có rotation/revocation.
-- [ ] Timestamp window và event ID/nonce chống replay được thực thi.
-- [ ] Không có business side effect trước khi verify thành công.
-- [ ] Payload size, parser depth và content type được giới hạn.
-- [ ] Có byte-level test vectors, negative tests và integration test qua proxy.
-- [ ] Log/trace không chứa secret, token hoặc payload nhạy cảm.
-- [ ] Retry/idempotency contract được xác định rõ cho event trùng và lỗi tạm thời.
+- [ ] Correct provider protocol and signature version identified.
+- [ ] Byte-level documentation exists for signed components, delimiters, encoding, and ordering.
+- [ ] Raw body is preserved until verification; never parsed/re-serialized beforehand.
+- [ ] Content-Encoding and transfer handling match the representation signed by the provider.
+- [ ] Method/path/query/header/host are canonicalized strictly per spec.
+- [ ] Duplicate headers, whitespace, percent-encoding, and forwarded headers have clear rules.
+- [ ] Proxy rewrites are handled at a point with reliable original request data.
+- [ ] HMAC/signatures use allowlisted algorithms and keys; constant-time comparison is used.
+- [ ] Key IDs are looked up only in a trusted registry; rotation/revocation are supported.
+- [ ] Timestamp window and event ID/nonce replay protection are enforced.
+- [ ] No business side effects occur prior to successful verification.
+- [ ] Payload size, parser depth, and content type are bounded.
+- [ ] Byte-level test vectors, negative tests, and proxy integration tests exist.
+- [ ] Logs/traces contain no secrets, tokens, or sensitive payloads.
+- [ ] Retry/idempotency contract is clearly defined for duplicates and transient failures.
 
-## Kết luận
+## Conclusion
 
-Canonical request là biểu diễn byte-level hoặc signature base được tạo theo đúng quy tắc của giao thức để signer và verifier xác minh cùng một request. Với webhook ký raw body, giữ nguyên byte body và không serialize lại JSON; với chữ ký bao phủ method, path, query hoặc header, chuẩn hóa từng thành phần đúng spec và tính đến proxy/middleware. Sau khi verify thành công mới parse và xử lý nghiệp vụ, đồng thời kiểm tra timestamp, replay và idempotency. Test vector ở mức byte và integration test qua toàn đường HTTP giúp phát hiện sai lệch mà kiểm thử JSON object đơn thuần không thể thấy.
+A canonical request is a byte-level representation or signature base constructed strictly per protocol rules so that the signer and verifier check the exact same request. For webhooks signing the raw body, preserve the body bytes and never re-serialize JSON; for signatures covering method, path, query, or headers, normalize each component strictly per spec while accounting for proxies and middleware. Only parse and run business logic after successful verification, while enforcing timestamp, replay, and idempotency checks. Byte-level test vectors and integration tests across the full HTTP path uncover mismatches that testing parsed JSON objects alone will miss.

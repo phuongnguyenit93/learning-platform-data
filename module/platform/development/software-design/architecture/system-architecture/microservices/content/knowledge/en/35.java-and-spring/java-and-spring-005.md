@@ -1,31 +1,31 @@
-# Tích hợp broker cho thông điệp nghiệp vụ
+# Broker Integration for Business Messaging
 
-Trong hệ thống microservices, các service thường cần thông báo cho nhau khi một sự kiện nghiệp vụ xảy ra: đơn hàng được tạo, thanh toán được xác nhận, tồn kho được giữ chỗ, hồ sơ được cập nhật hoặc hóa đơn được phát hành. Nếu mọi service gọi HTTP đồng bộ qua lại, một request có thể phụ thuộc vào nhiều hệ thống cùng lúc; khi một dependency chậm hoặc tạm ngừng, lỗi dễ lan theo chuỗi và các nhóm phải phối hợp release chặt chẽ.
+In a microservices system, services frequently need to notify one another when a business event occurs: an order is created, a payment is confirmed, inventory is reserved, a profile is updated, or an invoice is issued. If every service makes synchronous HTTP calls back and forth, a single request can depend on multiple systems at once; when one dependency slows down or temporarily goes offline, failures easily cascade and teams must tightly coordinate releases.
 
-**Message broker** cung cấp cơ chế trung gian để producer gửi message và consumer nhận/xử lý theo mô hình bất đồng bộ. Broker giúp tách thời điểm gửi khỏi thời điểm xử lý, hấp thụ burst, phân phối message cho nhiều consumer và hỗ trợ retry theo chính sách. Tuy vậy, đưa broker vào hệ thống không tự làm giao dịch nhất quán, không tự bảo đảm consumer chỉ chạy một lần và không thay thế việc thiết kế domain contract.
+**A message broker** provides an intermediary mechanism for producers to send messages and consumers to receive and process them asynchronously. Brokers decouple send time from processing time, absorb traffic bursts, distribute messages to multiple consumers, and support policy-driven retries. However, introducing a broker does not automatically make transactions consistent, does not guarantee consumers run only once, and does not replace designing domain contracts.
 
-Trong Java và Spring, tích hợp broker cho thông điệp nghiệp vụ cần phối hợp **domain event/command, message contract, producer, consumer, transaction/outbox, idempotency, ordering, retry/DLQ, schema evolution, security, observability và vận hành**. Bài học dùng Spring Boot cùng Kafka và RabbitMQ làm ví dụ; lựa chọn cụ thể phụ thuộc semantics cần có, nền tảng tổ chức đang vận hành và phiên bản thư viện.
+In Java and Spring, integrating a broker for business messaging requires coordinating **domain events/commands, message contracts, producers, consumers, transactions/outbox, idempotency, ordering, retries/DLQs, schema evolution, security, observability, and operations**. This lesson uses Spring Boot with Kafka and RabbitMQ as examples; specific choices depend on required semantics, the platform your organization operates, and library versions.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt domain event, command, notification, integration event và message nội bộ.
-2. Chọn giữa HTTP/RPC, queue, pub/sub, event log và streaming dựa trên nhu cầu nghiệp vụ.
-3. Thiết kế message contract có event ID, type, version, occurred time, producer, aggregate reference và correlation/causation.
-4. Tạo producer và consumer bằng Spring Kafka hoặc Spring AMQP.
-5. Hiểu delivery semantics: at-most-once, at-least-once và giới hạn của exactly-once.
-6. Dùng transactional outbox để tránh dual-write giữa database và broker.
-7. Thiết kế consumer idempotent, xử lý duplicate và bảo toàn thứ tự khi cần.
-8. Phân biệt retry tạm thời, lỗi dữ liệu vĩnh viễn, dead-letter và replay.
-9. Version schema an toàn khi producer/consumer triển khai độc lập.
-10. Bảo vệ message bằng authentication, authorization, TLS, validation và kiểm soát dữ liệu nhạy cảm.
-11. Theo dõi publish/consume latency, consumer lag, retry, DLQ và business outcome.
-12. Kiểm thử integration/failure paths và vận hành broker trong production.
+1. Distinguish domain events, commands, notifications, integration events, and internal messages.
+2. Choose between HTTP/RPC, queues, pub/sub, event logs, and streaming based on business needs.
+3. Design message contracts with event IDs, types, versions, occurred times, producers, aggregate references, and correlation/causation.
+4. Create producers and consumers using Spring Kafka or Spring AMQP.
+5. Understand delivery semantics: at-most-once, at-least-once, and the limits of exactly-once.
+6. Use transactional outbox to avoid dual-writes between databases and brokers.
+7. Design idempotent consumers, handle duplicates, and preserve ordering when needed.
+8. Distinguish transient retries, permanent data failures, dead-lettering, and replays.
+9. Version schemas safely when producers and consumers deploy independently.
+10. Protect messages using authentication, authorization, TLS, validation, and sensitive-data controls.
+11. Monitor publish/consume latency, consumer lag, retries, DLQs, and business outcomes.
+12. Test integration/failure paths and operate brokers in production.
 
-## 2. Broker giải quyết bài toán gì?
+## 2. What Problems Does a Broker Solve?
 
-Xét luồng đặt hàng:
+Consider an order placement flow:
 
 ~~~text
 Client
@@ -46,46 +46,46 @@ Message Broker
   +------> Analytics Consumer
 ~~~
 
-Order Service không cần đợi email được gửi hoặc báo cáo được cập nhật mới trả kết quả tạo đơn. Nó ghi nhận đơn hàng và phát thông điệp mô tả sự kiện đã xảy ra. Các consumer xử lý theo tốc độ riêng.
+Order Service does not need to wait for an email to be sent or reports to be updated before returning the order creation result. It records the order and emits a message describing the event that occurred. Consumers process at their own pace.
 
-Lợi ích thường gặp:
+Common benefits:
 
-- **Giảm coupling thời gian:** producer không cần consumer online tại đúng thời điểm gửi nếu broker giữ message theo durability/retention policy.
-- **Hấp thụ burst:** broker buffer message khi consumer xử lý chậm, trong giới hạn dung lượng và retention.
-- **Fan-out:** nhiều consumer độc lập nhận cùng một event theo semantics của broker.
-- **Scale consumer:** tăng consumer instances để xử lý backlog nếu partition/queue topology cho phép.
-- **Tách vòng đời triển khai:** producer và consumer có thể phát hành độc lập nếu contract tương thích.
-- **Replay/audit:** một số broker giữ log message đủ lâu để đọc lại; cần policy và quyền phù hợp.
-- **Resilience:** lỗi một consumer không nhất thiết làm producer thất bại ngay, nhưng backlog và side effects vẫn cần quản lý.
+- **Reduced temporal coupling:** producers do not need consumers online at the exact time of sending if the broker retains messages per durability/retention policies.
+- **Burst absorption:** brokers buffer messages when consumers process slowly, within capacity and retention limits.
+- **Fan-out:** multiple independent consumers receive the same event per broker semantics.
+- **Consumer scaling:** increase consumer instances to process backlogs when partition/queue topology permits.
+- **Decoupled deployment lifecycles:** producers and consumers can release independently if contracts remain compatible.
+- **Replay/audit:** some brokers retain message logs long enough to re-read; requires appropriate policies and permissions.
+- **Resilience:** one consumer failing does not immediately fail the producer, though backlogs and side effects still need management.
 
-Broker cũng thêm những vấn đề mới:
+Brokers also introduce new challenges:
 
-- Message có thể được giao lại, trễ hoặc sai thứ tự theo topology.
-- Consumer có thể crash sau khi thực hiện side effect nhưng trước khi ACK/commit offset.
-- Broker có thể đầy, mất kết nối, failover hoặc hết retention.
-- Poison message có thể làm một partition/queue bị kẹt.
-- Contract không tương thích có thể làm nhiều consumer cùng lỗi.
-- Message chứa PII/secret có thể tồn tại trong log, DLQ, backup và replay lâu hơn dự kiến.
-- Debug bất đồng bộ khó hơn một call stack HTTP.
+- Messages can be redelivered, delayed, or out of order depending on topology.
+- Consumers can crash after performing side effects yet before ACK/offset commit.
+- Brokers can run out of space, lose connectivity, fail over, or expire retention.
+- Poison messages can block a partition/queue.
+- Incompatible contracts can break multiple consumers at once.
+- Messages containing PII/secrets can persist in logs, DLQs, backups, and replays longer than intended.
+- Asynchronous debugging is harder than tracing an HTTP call stack.
 
-Vì vậy, broker phù hợp khi lợi ích bất đồng bộ và phân phối sự kiện lớn hơn chi phí quản lý delivery, state và vận hành.
+Therefore, brokers fit when the benefits of asynchrony and event distribution outweigh the cost of managing delivery, state, and operations.
 
-## 3. Phân biệt event, command và notification
+## 3. Distinguishing Events, Commands, and Notifications
 
-Tên message phải diễn tả đúng ý nghĩa:
+Message names must accurately express their meaning:
 
-- **Domain event:** sự kiện đã xảy ra trong domain, thường đặt ở dạng quá khứ: OrderPlaced, PaymentAuthorized, InventoryReserved.
-- **Command:** yêu cầu một consumer thực hiện việc gì đó: ReserveInventory, SendInvoice. Command có người nhận/owner rõ và có thể bị từ chối.
-- **Notification:** thông báo cho một nhóm quan tâm rằng trạng thái đã thay đổi, thường không yêu cầu một consumer cụ thể phải thực hiện một hành động.
-- **Integration event:** event được công bố qua ranh giới service, có contract ổn định cho consumers bên ngoài domain.
-- **Internal event:** event phục vụ logic trong cùng bounded context/process, không nhất thiết là public contract.
+- **Domain event:** an event that already occurred in the domain, typically named in the past tense: OrderPlaced, PaymentAuthorized, InventoryReserved.
+- **Command:** a request for a specific consumer to perform an action: ReserveInventory, SendInvoice. Commands have a clear target/owner and can be rejected.
+- **Notification:** informs interested parties that state changed, generally without requiring a specific consumer to take one mandated action.
+- **Integration event:** an event published across service boundaries with a stable contract for consumers outside the domain.
+- **Internal event:** an event serving logic within the same bounded context/process, not necessarily a public contract.
 
-Ví dụ:
+Example:
 
 ~~~text
 Order Service:
   OrderPlaced            = event
-  ReserveInventory       = command gửi Inventory
+  ReserveInventory       = command sent to Inventory
   OrderConfirmationReady = event
 
 Inventory Service:
@@ -98,30 +98,30 @@ Billing Service:
   PaymentDeclined        = event
 ~~~
 
-Không đổi một event thành command chỉ vì tên topic có động từ. OrderPlaced nói điều gì đã xảy ra; PlaceOrder yêu cầu tạo một đơn hàng. Consumer nhận command phải có semantics về ownership, kết quả và lỗi; consumer nhận event thường phản ứng theo cách riêng.
+Do not turn an event into a command simply because a topic name contains a verb. OrderPlaced states what happened; PlaceOrder requests creating an order. A consumer receiving a command needs clear semantics for ownership, outcomes, and errors; a consumer receiving an event reacts in its own way.
 
-### 3.1. Event không phải một bản sao entity
+### 3.1. Events Are Not Entity Copies
 
-Không phát toàn bộ Order object cho mọi consumer nếu họ chỉ cần order reference, total, currency và trạng thái. Payload quá lớn làm tăng network, coupling với schema nội bộ và nguy cơ rò dữ liệu.
+Do not broadcast the entire Order object to every consumer when they only need order reference, total, currency, and status. Oversized payloads increase network traffic, create coupling to internal schemas, and risk data leaks.
 
-Một event tốt phản ánh một fact nghiệp vụ ổn định. Nó không nên phụ thuộc vào tên cột database, lazy-loaded ORM graph hoặc internal class của producer.
+A good event reflects a stable business fact. It should not depend on database column names, lazy-loaded ORM graphs, or internal producer classes.
 
-## 4. Khi nào dùng HTTP, khi nào dùng broker?
+## 4. When to Use HTTP vs. When to Use a Broker?
 
-| Nhu cầu | Cơ chế thường phù hợp | Lý do |
+| Need | Typically Suitable Mechanism | Reason |
 |---|---|---|
-| Cần trả kết quả ngay cho caller | HTTP/gRPC | Request-response trực tiếp |
-| Cần validate đồng bộ trước khi nhận lệnh | HTTP/gRPC hoặc command API | Caller nhận lỗi/validation ngay |
-| Thông báo một fact cho nhiều nhóm | Pub/sub hoặc event log | Fan-out và độc lập consumer |
-| Xử lý công việc nền, có thể đợi | Queue | Buffer và worker pool |
-| Cần lưu lịch sử để nhiều consumer đọc độc lập | Kafka/event log hoặc hệ thống tương đương | Retention và offset riêng |
-| Stream dữ liệu liên tục với throughput cao | Kafka/stream platform | Partitioned log, consumer groups |
-| Task có một nhóm worker cạnh tranh xử lý | RabbitMQ queue hoặc broker queue tương đương | Work distribution/ACK |
-| Cần giao dịch nguyên tử xuyên nhiều service | Saga/workflow + local transactions | Broker đơn thuần không tạo distributed transaction nghiệp vụ |
+| Immediate result required for caller | HTTP/gRPC | Direct request-response |
+| Synchronous validation required before accepting command | HTTP/gRPC or command API | Caller gets validation/errors immediately |
+| Broadcast a fact to multiple groups | Pub/sub or event log | Fan-out and independent consumers |
+| Background work that can wait | Queue | Buffering and worker pools |
+| Retain history for multiple independent readers | Kafka/event log or equivalent | Retention and independent offsets |
+| High-throughput continuous data stream | Kafka/streaming platform | Partitioned logs, consumer groups |
+| Tasks processed by competing workers | RabbitMQ queue or equivalent | Work distribution/ACKs |
+| Atomic transactions across multiple services | Sagas/workflows + local transactions | A broker alone does not create distributed business transactions |
 
-Broker không thay thế mọi API. Nếu người dùng bấm “xác nhận thanh toán” và cần biết ngay có được chấp nhận hay không, command API có thể trả trạng thái tiếp nhận; phần thực thi provider có thể tiếp tục bất đồng bộ và cập nhật trạng thái sau. Contract phải phân biệt accepted, pending, succeeded, declined và unknown.
+Brokers do not replace all APIs. If a user clicks "confirm payment" and needs to know right away whether it was accepted, a command API can return an accepted status; provider execution can proceed asynchronously and update status later. Contracts must distinguish accepted, pending, succeeded, declined, and unknown.
 
-### 4.1. Một luồng có thể kết hợp sync và async
+### 4.1. A Flow Can Combine Sync and Async
 
 ~~~text
 Client
@@ -138,34 +138,34 @@ Order API --validate--> Order DB
                                +--> Notification
 ~~~
 
-API có thể trả 202 Accepted hoặc một response domain phù hợp sau khi đơn hàng được commit. Không được trả “đã thanh toán” chỉ vì command đã được đưa vào broker.
+The API can return 202 Accepted or an appropriate domain response once the order commits. Never return "paid" merely because a command was placed onto a broker.
 
-## 5. Chọn broker theo semantics và khả năng vận hành
+## 5. Choosing a Broker by Semantics and Operational Capability
 
-Kafka và RabbitMQ đều có thể truyền message nhưng mô hình lưu trữ, tiêu thụ và vận hành khác nhau.
+Kafka and RabbitMQ both transmit messages, yet their storage, consumption, and operational models differ.
 
-| Tiêu chí | Kafka | RabbitMQ |
+| Criterion | Kafka | RabbitMQ |
 |---|---|---|
-| Mô hình chính | Distributed append-only log theo topic/partition | Message broker với exchange, queue và binding |
-| Consumer | Consumer group, offset theo partition | Consumer nhận message từ queue và ACK |
-| Replay | Đọc lại theo offset trong retention | Thường cần giữ/requeue/DLQ hoặc thiết kế queue riêng |
-| Ordering | Thứ tự trong một partition | Thứ tự phụ thuộc queue, consumers, requeue và topology |
-| Fan-out | Nhiều consumer groups đọc cùng topic | Exchange định tuyến tới nhiều queues |
-| Throughput | Phù hợp stream throughput lớn | Linh hoạt cho routing/queue workloads |
-| Work distribution | Partition assignment trong group | Competing consumers trên queue |
-| Routing | Topic/partition/key và stream processing | Direct/topic/fanout/headers exchanges |
-| Message lifetime | Theo retention, không nhất thiết xóa khi consumer đọc | Queue/ACK và TTL/dead-letter policy |
-| Phù hợp | Event streams, replay, analytics, nhiều consumer groups | Task queues, routing linh hoạt, work distribution |
+| Core model | Distributed append-only log by topic/partition | Message broker with exchanges, queues, and bindings |
+| Consumers | Consumer groups, per-partition offsets | Consumers pull/receive from queues and ACK |
+| Replay | Re-read by offset within retention | Often requires retaining/requeueing/DLQ or dedicated queue design |
+| Ordering | Ordered within a single partition | Ordering depends on queues, consumers, requeues, and topology |
+| Fan-out | Multiple consumer groups read the same topic | Exchanges route to multiple queues |
+| Throughput | Well suited for high-throughput streams | Flexible for routing/queue workloads |
+| Work distribution | Partition assignment within a group | Competing consumers on a queue |
+| Routing | Topic/partition/key and stream processing | Direct/topic/fanout/headers exchanges |
+| Message lifetime | Controlled by retention, not necessarily deleted on read | Queue/ACK and TTL/dead-letter policies |
+| Best suited for | Event streams, replay, analytics, multiple consumer groups | Task queues, flexible routing, work distribution |
 
-Đây là so sánh khái niệm. Các phiên bản, managed offerings, plugin, durability mode và cấu hình cụ thể có thể thay đổi hành vi. Cần chọn dựa trên message rate, kích thước, retention, ordering, replay, routing, consumer concurrency, availability và năng lực vận hành hiện có.
+This is a conceptual comparison. Specific versions, managed offerings, plugins, durability modes, and configurations alter behavior. Choose based on message rate, size, retention, ordering, replay, routing, consumer concurrency, availability, and existing operational expertise.
 
-Không chọn Kafka chỉ vì “microservices hiện đại” hoặc RabbitMQ chỉ vì “dễ dùng”. Broker là dependency quan trọng; team phải biết backup/restore, capacity, security, upgrade, partition/queue recovery và cách xử lý backlog.
+Do not pick Kafka just because "modern microservices use it" or RabbitMQ just because it seems "easy." A broker is a critical dependency; teams must know backup/restore, capacity, security, upgrades, partition/queue recovery, and backlog handling.
 
-## 6. Thiết kế topic, exchange và queue
+## 6. Designing Topics, Exchanges, and Queues
 
-Tên và topology nên phản ánh domain ownership, không chỉ team hoặc database table.
+Names and topologies should reflect domain ownership rather than merely teams or database tables.
 
-Ví dụ Kafka topics:
+Example Kafka topics:
 
 ~~~text
 orders.order-placed.v1
@@ -174,7 +174,7 @@ payments.payment-authorized.v1
 inventory.inventory-reserved.v1
 ~~~
 
-Ví dụ RabbitMQ:
+Example RabbitMQ:
 
 ~~~text
 Exchange: commerce.events (topic)
@@ -189,44 +189,44 @@ Queues:
   analytics.order-placed
 ~~~
 
-Nguyên tắc:
+Principles:
 
-- Một domain event có producer owner rõ.
-- Topic/exchange không trở thành nơi mọi service ghi tùy ý.
-- Phân biệt event và command bằng naming/ownership.
-- Có convention cho environment, version và domain.
-- Quy định retention, TTL, max message size và DLQ.
-- Quy định ai được publish/consume.
-- Có quota và lifecycle khi event không còn consumer.
-- Không dùng một queue duy nhất cho nhiều loại công việc có SLA/retry khác nhau nếu semantics không phù hợp.
+- Each domain event has a clear producer owner.
+- Topics/exchanges must not become places where any service writes arbitrarily.
+- Distinguish events and commands through naming/ownership.
+- Establish conventions for environment, version, and domain.
+- Define retention, TTL, max message size, and DLQs.
+- Specify who may publish/consume.
+- Enforce quotas and lifecycles when events have no remaining consumers.
+- Do not share a single queue across work types with different SLAs/retries if semantics conflict.
 
-### 6.1. Kafka partition key
+### 6.1. Kafka Partition Keys
 
-Kafka chỉ đảm bảo ordering trong một partition. Nếu cần thứ tự theo đơn hàng, chọn key ổn định như orderId:
+Kafka guarantees ordering only within a partition. If ordering per order is needed, pick a stable key such as orderId:
 
 ~~~text
 key = orderId
 value = OrderStatusChanged
 ~~~
 
-Các event cùng key thường được đưa vào cùng partition theo partitioner và cấu hình topic. Điều này giúp giữ thứ tự theo aggregate trong partition, nhưng không tạo thứ tự toàn cục giữa các order. Thay đổi partition count có thể ảnh hưởng mapping key→partition; cần hiểu tác động với event ordering và stateful consumers.
+Events sharing the same key normally land in the same partition depending on the partitioner and topic configuration. This preserves per-aggregate ordering within a partition, though not global ordering across orders. Changing partition counts can alter key→partition mapping; understand its impact on event ordering and stateful consumers.
 
-### 6.2. RabbitMQ routing
+### 6.2. RabbitMQ Routing
 
-RabbitMQ exchange quyết định route message đến queues theo loại exchange và binding:
+RabbitMQ exchanges route messages to queues based on exchange type and bindings:
 
-- **Direct:** routing key khớp chính xác.
-- **Topic:** pattern như orders.* hoặc orders.#.
-- **Fanout:** broadcast đến mọi queue bind.
-- **Headers:** route dựa trên header arguments.
+- **Direct:** exact routing key match.
+- **Topic:** patterns such as orders.* or orders.#.
+- **Fanout:** broadcasts to all bound queues.
+- **Headers:** routes based on header arguments.
 
-Một consumer group nghiệp vụ nên có queue riêng khi cần retry, backlog và lifecycle độc lập. Nhiều consumer cùng đọc một queue thường chia nhau message; chúng không phải nhiều bản sao fan-out của cùng message.
+A business consumer group should have its own queue when independent retries, backlogs, and lifecycles are needed. Multiple consumers reading one queue normally split messages among themselves; they do not receive fan-out copies of the same message.
 
-## 7. Thiết kế message contract
+## 7. Designing Message Contracts
 
-Một integration event nên có envelope ổn định và payload domain có schema version.
+An integration event should have a stable envelope and a schema-versioned domain payload.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -251,90 +251,90 @@ Ví dụ:
 }
 ~~~
 
-Các trường có ý nghĩa:
+Field meanings:
 
-- eventId: định danh duy nhất của event logic; consumer dùng để deduplicate.
-- eventType: tên fact nghiệp vụ đã xảy ra.
-- schemaVersion: phiên bản contract, không nhất thiết là version của ứng dụng.
-- occurredAt: thời điểm nghiệp vụ xảy ra; phân biệt với publish/consume time.
-- producer: service sở hữu event; ở transport nên có identity được xác thực độc lập.
-- aggregate.id và aggregate.version: liên hệ event với entity và thứ tự thay đổi của entity.
-- correlationId: liên kết một workflow/request dài hơn.
-- causationId: chỉ ra command/event trực tiếp dẫn đến event này.
-- payload: dữ liệu tối thiểu consumer cần để thực hiện contract.
+- eventId: unique identifier of the logical event; used by consumers for deduplication.
+- eventType: name of the business fact that occurred.
+- schemaVersion: contract version, not necessarily the application version.
+- occurredAt: timestamp when the business fact occurred; distinct from publish/consume time.
+- producer: service owning the event; at the transport level, identity should be verified independently.
+- aggregate.id and aggregate.version: tie the event to an entity and its mutation order.
+- correlationId: links a longer workflow/request.
+- causationId: points to the direct command/event that triggered this event.
+- payload: minimal data consumers need to fulfill the contract.
 
-Không để consumer phụ thuộc vào internal Java class của producer. Một event JSON có thể được lưu trong schema registry hoặc tài liệu contract, có ví dụ và compatibility rules.
+Do not force consumers to depend on internal Java classes of the producer. A JSON event can be stored in a schema registry or contract docs with examples and compatibility rules.
 
-### 7.1. Event time và processing time
+### 7.1. Event Time vs. Processing Time
 
-Một event có thể xảy ra lúc 10:00 nhưng đến consumer lúc 10:03. Hãy phân biệt:
+An event may occur at 10:00 yet reach a consumer at 10:03. Distinguish:
 
-- occurredAt: thời điểm fact xảy ra trong domain.
-- publishedAt: thời điểm producer/broker ghi nhận publish, nếu có.
-- consumedAt: thời điểm consumer nhận.
-- processedAt: thời điểm xử lý hoàn tất.
+- occurredAt: when the fact occurred in the domain.
+- publishedAt: when the producer/broker recorded publication, if available.
+- consumedAt: when the consumer received it.
+- processedAt: when processing completed.
 
-Không dùng thời gian nhận message để quyết định thứ tự business nếu event time và aggregate version mới là nguồn đúng. Clock của các service có thể lệch; version/sequence do owner cấp đáng tin hơn cho một aggregate.
+Do not use message arrival time to determine business order when event time and aggregate version are the true source. Clocks across services can skew; versions/sequences assigned by the owner are more reliable for a single aggregate.
 
-## 8. Schema evolution và backward compatibility
+## 8. Schema Evolution and Backward Compatibility
 
-Producer và consumer triển khai độc lập nên contract phải sống lâu hơn một release.
+Producers and consumers deploy independently, so contracts must outlive a single release.
 
-### Thay đổi thường an toàn hơn
+### Generally Safer Changes
 
-- Thêm field optional có default hợp lý.
-- Thêm enum value nếu consumer được thiết kế chịu giá trị chưa biết.
-- Thêm event type mới mà không thay semantics event cũ.
-- Mở rộng metadata envelope không làm consumer cũ fail.
+- Adding optional fields with sensible defaults.
+- Adding enum values if consumers are designed to tolerate unknown values.
+- Adding new event types without altering existing event semantics.
+- Extending envelope metadata without breaking older consumers.
 
-### Thay đổi dễ phá vỡ
+### Easily Breaking Changes
 
-- Xóa field đang được consumer dùng.
-- Đổi tên hoặc kiểu field.
-- Đổi unit (milliseconds thành seconds).
-- Đổi nghĩa enum/status nhưng giữ tên cũ.
-- Đổi semantics null/missing/default.
-- Đổi timezone/rounding hoặc cách tính amount.
-- Chuyển từ event “đã thanh toán” sang event “đã yêu cầu thanh toán”.
+- Removing a field used by consumers.
+- Renaming or changing the type of a field.
+- Changing units (milliseconds to seconds).
+- Changing enum/status meaning while keeping the same name.
+- Changing null/missing/default semantics.
+- Changing timezone/rounding or amount calculation rules.
+- Turning a "payment completed" event into a "payment requested" event.
 
-Khi cần breaking change:
+When a breaking change is needed:
 
-1. Tạo schema/event version mới hoặc một contract migration rõ.
-2. Triển khai consumer đọc được cả version cũ và mới.
-3. Sau đó mới phát version mới.
-4. Quan sát consumer lag/error/DLQ và xác minh tất cả đã nâng cấp.
-5. Ngừng version cũ theo deprecation window và evidence.
-6. Giữ khả năng replay/reader cũ nếu retention yêu cầu.
+1. Create a new schema/event version or an explicit contract migration.
+2. Deploy consumers able to read both old and new versions.
+3. Only then emit the new version.
+4. Monitor consumer lag/errors/DLQs and verify everyone has upgraded.
+5. Retire the old version per deprecation window and evidence.
+6. Retain ability to replay/read old events if retention requires it.
 
-### 8.1. Không dùng version ứng dụng làm schema version
+### 8.1. Do Not Use Application Version as Schema Version
 
-order-service 3.7.2 có thể phát OrderPlaced schema v1; release sau 3.8.0 vẫn có thể phát cùng schema v1. Schema version mô tả contract; application version mô tả artifact. Hai khái niệm này có lifecycle khác nhau.
+order-service 3.7.2 can emit OrderPlaced schema v1; a subsequent 3.8.0 release can still emit the same schema v1. Schema version describes the contract; application version describes the artifact. The two have different lifecycles.
 
-### 8.2. Schema Registry và serialization
+### 8.2. Schema Registry and Serialization
 
-Tổ chức có thể dùng JSON Schema, Avro hoặc Protobuf cùng schema registry. Registry giúp kiểm tra compatibility và quản lý schema IDs, nhưng không thay thế review semantics. Một thay đổi schema “backward compatible” về cú pháp vẫn có thể sai nghiệp vụ nếu field amount đổi từ gross sang net.
+Organizations can use JSON Schema, Avro, or Protobuf with a schema registry. Registries check compatibility and manage schema IDs, yet do not replace semantic reviews. A syntactically "backward compatible" schema change can still break business logic if an amount field changes from gross to net.
 
-## 9. Java và Spring: lựa chọn integration
+## 9. Java and Spring: Integration Choices
 
-Trong Spring Boot thường có hai abstraction phổ biến:
+In Spring Boot, two abstractions are common:
 
-- **Spring for Apache Kafka:** KafkaTemplate, @KafkaListener, listener container, consumer factory và transaction configuration.
-- **Spring AMQP:** RabbitTemplate, @RabbitListener, connection factory, exchange/queue/binding và acknowledgment.
+- **Spring for Apache Kafka:** KafkaTemplate, @KafkaListener, listener containers, consumer factories, and transaction configuration.
+- **Spring AMQP:** RabbitTemplate, @RabbitListener, connection factories, exchanges/queues/bindings, and acknowledgments.
 
-Spring Cloud Stream cung cấp abstraction binder cho nhiều broker. Nó tiện khi muốn tách logic function khỏi broker-specific API, nhưng cần hiểu binder semantics, partitioning, retries, DLQ và transaction behavior của implementation đang dùng.
+Spring Cloud Stream provides binder abstractions across multiple brokers. It is handy when separating function logic from broker-specific APIs, yet you must understand binder semantics, partitioning, retries, DLQs, and transaction behaviors of the chosen implementation.
 
-Ví dụ trong bài dùng code minh họa, cần đối chiếu Spring Boot/Spring Kafka/Spring AMQP version trong dự án. Không trộn dependency/config của các major versions khác nhau mà chưa kiểm tra compatibility.
+Examples in this lesson are illustrative; verify against your project's Spring Boot/Spring Kafka/Spring AMQP versions. Never mix dependencies/configs across major versions without checking compatibility.
 
-### 9.1. Chọn abstraction theo nhu cầu
+### 9.1. Choose Abstractions by Need
 
-- Dùng Kafka API trực tiếp khi cần kiểm soát partition, offset, transactions hoặc Kafka-specific behavior.
-- Dùng Spring AMQP khi cần Rabbit exchanges, bindings, routing và queue semantics.
-- Dùng Spring Cloud Stream khi function-based processing và portability là lợi ích thực, đồng thời chấp nhận contract của binder.
-- Đừng tạo một generic MessageBrokerClient quá trừu tượng nếu nó che mất ACK, offset, ordering hoặc DLQ semantics cần thiết.
+- Use the Kafka API directly when fine control over partitions, offsets, transactions, or Kafka-specific behavior is needed.
+- Use Spring AMQP when Rabbit exchanges, bindings, routing, and queue semantics are needed.
+- Use Spring Cloud Stream when function-based processing and portability provide real value and binder contracts are acceptable.
+- Do not build an overly abstract generic MessageBrokerClient if it hides essential ACK, offset, ordering, or DLQ semantics.
 
-## 10. Cấu hình Spring Kafka cơ bản
+## 10. Basic Spring Kafka Configuration
 
-Dependencies khái niệm cho Maven:
+Conceptual Maven dependency:
 
 ~~~xml
 <dependency>
@@ -343,9 +343,9 @@ Dependencies khái niệm cho Maven:
 </dependency>
 ~~~
 
-Trong Spring Boot, dependency management của BOM thường quản lý version tương thích; không tùy tiện pin một phiên bản khác với Spring Boot đang dùng.
+In Spring Boot, BOM dependency management typically selects compatible versions; avoid arbitrarily pinning a version different from Spring Boot's baseline.
 
-Ví dụ application.yml:
+Example application.yml:
 
 ~~~yaml
 spring:
@@ -367,11 +367,11 @@ spring:
         enable.idempotence: true
 ~~~
 
-Đây là cấu hình minh họa cho môi trường local/test. Production phải cấu hình authentication, TLS/SASL theo broker, ACL, timeouts, retries, producer batching, consumer poll limits, partition strategy, schema handling và secret references. Không để credential trong YAML được commit.
+This configuration is illustrative for local/test environments. Production requires authentication, TLS/SASL per broker, ACLs, timeouts, retries, producer batching, consumer poll limits, partition strategies, schema handling, and secret references. Never store credentials in committed YAML.
 
-auto-offset-reset chỉ có tác dụng khi group chưa có committed offset hoặc offset không còn hợp lệ; nó không phải chính sách replay mỗi lần restart. enable-auto-commit=false giúp listener container kiểm soát commit theo acknowledgment/error handling, nhưng phải hiểu chính xác AckMode và transaction configuration.
+auto-offset-reset applies only when a group has no committed offset or the offset is no longer valid; it is not a replay policy on every restart. enable-auto-commit=false lets the listener container manage commits according to acknowledgment/error handling, though you must understand exact AckMode and transaction settings.
 
-### 10.1. Producer với KafkaTemplate
+### 10.1. Producer with KafkaTemplate
 
 ~~~java
 import org.springframework.kafka.core.KafkaTemplate;
@@ -394,9 +394,9 @@ public class OrderEventPublisher {
 }
 ~~~
 
-Ví dụ trên minh họa cách gửi key/value. Trong production cần xử lý kết quả bất đồng bộ của send, log eventId và kết quả publish an toàn, đặt timeout/exception policy và tránh xem lời gọi method không ném exception ngay là broker đã lưu bền vững. Với Spring Kafka version hiện đại, send trả về CompletableFuture; API cũ có thể khác.
+The example illustrates sending key/value pairs. In production, handle the asynchronous result of send, log eventId and publish outcomes safely, set timeout/exception policies, and avoid treating a non-throwing send call as proof the broker durably persisted the message. In modern Spring Kafka versions, send returns a CompletableFuture; older APIs may differ.
 
-### 10.2. Consumer với @KafkaListener
+### 10.2. Consumer with @KafkaListener
 
 ~~~java
 import org.springframework.kafka.annotation.KafkaListener;
@@ -421,18 +421,18 @@ public class BillingOrderConsumer {
 }
 ~~~
 
-Consumer này chỉ là skeleton. Trong ứng dụng thật, cần xác định:
+This consumer is only a skeleton. In a real application, determine:
 
-- Listener container commit offset khi nào.
-- Exception nào retry, exception nào đi DLQ.
-- Side effect database có idempotent không.
-- Consumer có thể xử lý nhiều partitions đồng thời không.
-- Message schema không hợp lệ sẽ được xử lý thế nào.
-- Consumer shutdown/rebalance khi đang xử lý có thể gây redelivery ra sao.
+- When the listener container commits offsets.
+- Which exceptions retry and which go to the DLQ.
+- Whether database side effects are idempotent.
+- Whether the consumer can process multiple partitions concurrently.
+- How invalid message schemas are handled.
+- How consumer shutdowns/rebalances mid-processing can cause redeliveries.
 
-## 11. Cấu hình Spring AMQP với RabbitMQ
+## 11. Configuring Spring AMQP with RabbitMQ
 
-Dependency Maven:
+Maven dependency:
 
 ~~~xml
 <dependency>
@@ -441,7 +441,7 @@ Dependency Maven:
 </dependency>
 ~~~
 
-Ví dụ config:
+Example config:
 
 ~~~yaml
 spring:
@@ -458,9 +458,9 @@ spring:
         max-concurrency: 8
 ~~~
 
-Credential default chỉ phục vụ ví dụ local; production dùng secret manager, TLS, network restriction và user/vhost riêng. prefetch ảnh hưởng số message được broker giao trước cho consumer; giá trị cao có thể tăng throughput nhưng làm tăng in-flight messages và độ lệch tải khi consumer xử lý không đều.
+Default credentials are only for local examples; production uses a secret manager, TLS, network restrictions, and dedicated users/vhosts. prefetch affects how many messages the broker delivers ahead to a consumer; high values can raise throughput yet increase in-flight messages and load imbalance when processing times vary.
 
-### 11.1. Khai báo exchange, queue và binding
+### 11.1. Declaring Exchanges, Queues, and Bindings
 
 ~~~java
 import org.springframework.amqp.core.*;
@@ -497,9 +497,9 @@ public class CommerceRabbitConfig {
 }
 ~~~
 
-Production cần khai báo dead-letter exchange/queue, TTL, max length hoặc overflow behavior theo policy; có thể quản lý topology bằng IaC/operator thay vì để mọi service tự tạo tài nguyên có quyền rộng. Các queues và exchanges phải có ownership, retention/expiry và cleanup policy.
+Production needs dead-letter exchanges/queues, TTLs, max lengths, or overflow behaviors per policy; topology can be managed via IaC/operators instead of letting every service auto-declare resources with broad permissions. Queues and exchanges must have ownership, retention/expiry, and cleanup policies.
 
-### 11.2. Publish bằng RabbitTemplate
+### 11.2. Publishing with RabbitTemplate
 
 ~~~java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -530,9 +530,9 @@ public class OrderRabbitPublisher {
 }
 ~~~
 
-Để biết message đã được broker nhận, cần publisher confirms và xử lý returned messages khi mandatory routing được bật; việc convertAndSend trả về không tự chứng minh message đã được route tới queue mong muốn. Cấu hình confirm/return callback tùy Spring AMQP version và connection factory.
+To know whether the broker received a message, enable publisher confirms and handle returned messages when mandatory routing is active; convertAndSend returning does not prove the message routed to the intended queue. Confirm/return callback setups vary by Spring AMQP version and connection factory.
 
-### 11.3. Consumer với @RabbitListener
+### 11.3. Consumer with @RabbitListener
 
 ~~~java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -554,39 +554,39 @@ public class BillingRabbitConsumer {
 }
 ~~~
 
-Với manual ACK, listener cần ACK sau khi business transaction hoàn tất và quyết định reject/requeue/DLQ rõ. Với container-managed acknowledgment, cấu hình transaction/error handler phải khớp semantics. Không ACK trước khi side effect được commit nếu muốn broker có cơ hội giao lại khi xử lý thất bại.
+With manual ACK, the listener should ACK after the business transaction completes and explicitly decide reject/requeue/DLQ rules. With container-managed acknowledgment, transaction/error handler configs must match semantics. Never ACK before side effects commit if you want the broker to redeliver on processing failures.
 
-## 12. Delivery semantics: at-most-once, at-least-once, exactly-once
+## 12. Delivery Semantics: At-Most-Once, At-Least-Once, Exactly-Once
 
-### 12.1. At-most-once
+### 12.1. At-Most-Once
 
-Message có thể mất nhưng không được giao lại sau khi consumer đã commit/ack theo semantics đó. Phù hợp một số telemetry hoặc signal có thể bỏ qua; không phù hợp sự kiện nghiệp vụ quan trọng nếu mất event không được chấp nhận.
+Messages may be lost but are never redelivered once the consumer commits/acks per those semantics. Suitable for certain telemetry or droppable signals; unsuitable for critical business events if losing events is unacceptable.
 
-### 12.2. At-least-once
+### 12.2. At-Least-Once
 
-Message được giao lại cho đến khi broker ghi nhận ACK/offset commit theo chính sách. Consumer có thể xử lý cùng event nhiều lần nếu crash/rebalance hoặc ACK/commit không hoàn tất.
+Messages are redelivered until the broker records an ACK/offset commit per policy. Consumers may process the same event multiple times if crashes/rebalances occur or ACKs/commits fail to complete.
 
-Đây là lựa chọn phổ biến cho business messaging vì có thể ưu tiên không mất message, nhưng yêu cầu consumer **idempotent**.
+This is the common choice for business messaging because avoiding message loss takes priority, though it requires **idempotent** consumers.
 
-### 12.3. Exactly-once
+### 12.3. Exactly-Once
 
-Cần phân biệt phạm vi:
+Distinguish the scope:
 
-- Broker có thể hỗ trợ exactly-once processing trong một số luồng Kafka transaction giữa Kafka input và Kafka output.
-- Điều đó không tự tạo transaction nguyên tử với PostgreSQL, email provider, payment gateway hoặc API ngoài.
-- Khi consumer commit DB rồi crash trước khi commit offset, message có thể được giao lại.
-- Một external provider có thể đã xử lý request dù client timeout.
+- A broker may support exactly-once processing within certain Kafka-transactional flows between Kafka inputs and Kafka outputs.
+- That does not automatically create an atomic transaction across PostgreSQL, an email provider, a payment gateway, or external APIs.
+- When a consumer commits to the DB and crashes before committing offsets, the message can be redelivered.
+- An external provider may have processed a request despite a client timeout.
 
-Vì vậy, mục tiêu thực tế thường là **at-least-once delivery + idempotent business effects + transaction boundaries rõ**. Nếu cần exactly-once business outcome, phải dùng idempotency key, unique constraints, transactional state và reconciliation theo domain.
+Therefore, the practical target is usually **at-least-once delivery + idempotent business effects + clear transaction boundaries**. If an exactly-once business outcome is required, use idempotency keys, unique constraints, transactional state, and domain-level reconciliation.
 
-## 13. Vấn đề dual write giữa database và broker
+## 13. The Dual-Write Problem Between Database and Broker
 
-Một producer thường phải làm hai việc:
+A producer often has to do two things:
 
-1. Ghi dữ liệu nghiệp vụ vào database.
-2. Publish event lên broker.
+1. Write business data to the database.
+2. Publish an event to the broker.
 
-Hai thao tác ở hai hệ thống khác nhau không tự nguyên tử:
+Two operations across two different systems are not naturally atomic:
 
 ~~~text
 BEGIN DB
@@ -596,13 +596,13 @@ COMMIT
 PUBLISH OrderPlaced
 ~~~
 
-Nếu process chết sau DB commit nhưng trước publish, đơn hàng tồn tại mà consumer không biết. Nếu publish trước rồi DB rollback, consumer xử lý một event không có business state tương ứng.
+If the process dies after DB commit yet before publish, the order exists without consumers knowing. If published first and the DB rolls back, consumers process an event with no corresponding business state.
 
-Đây là **dual-write problem**.
+This is the **dual-write problem**.
 
-### 13.1. Transactional outbox
+### 13.1. Transactional Outbox
 
-Ghi business row và outbox row trong cùng transaction database:
+Write the business row and an outbox row inside the same database transaction:
 
 ~~~text
 Order Service
@@ -626,9 +626,9 @@ Broker
 Consumers
 ~~~
 
-Nếu transaction rollback, cả business change và outbox event đều không tồn tại. Nếu commit, relay có thể publish lại sau outage.
+If the transaction rolls back, neither the business change nor the outbox event exists. Once committed, the relay can publish even after an outage.
 
-Ví dụ PostgreSQL schema:
+PostgreSQL schema example:
 
 ~~~sql
 CREATE TABLE outbox_event (
@@ -648,7 +648,7 @@ CREATE INDEX idx_outbox_unpublished
     WHERE published_at IS NULL;
 ~~~
 
-Ghi cùng transaction:
+Write in the same transaction:
 
 ~~~sql
 BEGIN;
@@ -659,7 +659,7 @@ UPDATE orders
  WHERE order_id = :order_id
    AND status = 'DRAFT';
 
--- Chỉ ghi event khi UPDATE thành công đúng một bản ghi.
+-- Write the event only if the UPDATE succeeded for exactly one record.
 INSERT INTO outbox_event (
     event_id, aggregate_type, aggregate_id,
     aggregate_version, event_type, schema_version,
@@ -673,25 +673,25 @@ INSERT INTO outbox_event (
 COMMIT;
 ~~~
 
-Đây là SQL khái niệm; placeholder do application/driver bind. Phải kiểm tra số row update và version thực tế trước khi insert event. Không tạo event OrderPlaced nếu transition không hợp lệ hoặc update không thành công.
+This is conceptual SQL; placeholders are bound by the application/driver. Check the updated row count and actual version before inserting the event. Do not emit an OrderPlaced event if the transition was invalid or the update failed.
 
-### 13.2. Relay và CDC
+### 13.2. Relays and CDC
 
-Outbox relay có thể polling theo batch hoặc đọc CDC từ WAL/binlog:
+An outbox relay can poll in batches or read CDC from WAL/binlog:
 
-- Polling dễ hiểu, nhưng cần locking/claiming rows, batch size và cleanup.
-- CDC có độ trễ thấp và giảm polling, nhưng đòi hỏi connector, offsets, schema handling và vận hành CDC.
-- Cả hai đều có thể publish lại event sau crash; consumer vẫn cần deduplication.
-- Không xóa outbox row trước khi có bằng chứng publish thành công theo protocol.
-- Theo dõi tuổi row cũ nhất chưa publish và backlog theo producer.
+- Polling is simple to understand, but needs row locking/claiming, batch sizing, and cleanup.
+- CDC offers lower latency and reduces polling, but requires connectors, offsets, schema handling, and CDC operations.
+- Both can republish events after crashes; consumers still need deduplication.
+- Never delete outbox rows before proof of successful publish per protocol.
+- Monitor the age of the oldest unpublished row and per-producer backlog.
 
-Transactional outbox giảm rủi ro dual write, nhưng không bảo đảm event đã tới mọi consumer hay đã được xử lý thành công.
+Transactional outbox reduces dual-write risks, yet does not guarantee an event reached every consumer or was processed successfully.
 
-## 14. Consumer idempotency
+## 14. Consumer Idempotency
 
-Giả sử Billing Service nhận OrderPlaced, tạo invoice trong DB, rồi crash trước khi commit Kafka offset. Khi restart, event được giao lại. Nếu consumer tạo invoice mới mỗi lần, có thể sinh hóa đơn trùng.
+Suppose Billing Service receives OrderPlaced, creates an invoice in the DB, and crashes before committing its Kafka offset. On restart, the event is redelivered. If the consumer creates a new invoice each time, duplicate invoices are generated.
 
-Dùng eventId và unique constraint:
+Use eventId and a unique constraint:
 
 ~~~sql
 CREATE TABLE processed_messages (
@@ -702,7 +702,7 @@ CREATE TABLE processed_messages (
 );
 ~~~
 
-Trong một transaction:
+Inside one transaction:
 
 ~~~text
 BEGIN
@@ -718,62 +718,62 @@ else:
     acknowledge message
 ~~~
 
-Điểm quan trọng: insert dedup marker và business side effect phải nằm trong **cùng transaction** nếu cùng database. Nếu marker commit trước rồi business update fail, lần giao lại có thể bị coi là duplicate dù side effect chưa xảy ra.
+Key point: inserting the dedup marker and applying business side effects must happen in the **same transaction** if targeting the same database. If the marker commits first and the business update fails, redelivery could treat the message as a duplicate even though the side effect never occurred.
 
-### 14.1. Idempotency key theo nghiệp vụ
+### 14.1. Business-Level Idempotency Keys
 
-Ngoài eventId, một command có thể cần idempotency key như paymentAuthorizationId hoặc reservationRequestId. Hai event khác nhau đôi khi đại diện cho cùng một ý định nghiệp vụ; dedup chỉ theo eventId chưa đủ.
+Beyond eventId, a command may need idempotency keys like paymentAuthorizationId or reservationRequestId. Two distinct events can occasionally represent the same business intent; deduplicating by eventId alone is insufficient.
 
-Ví dụ:
+Examples:
 
-- AuthorizePayment phải dùng idempotency key ổn định cho lần thử logic đó.
-- ReserveInventory phải kiểm soát reservation theo order/line item.
-- SendEmail có thể cần delivery key theo notification purpose và recipient.
-- CreateInvoice cần unique constraint theo order/payment reference.
+- AuthorizePayment must use a stable idempotency key for that logical attempt.
+- ReserveInventory must control reservations per order/line item.
+- SendEmail may need a delivery key per notification purpose and recipient.
+- CreateInvoice needs a unique constraint per order/payment reference.
 
-Không dùng orderId làm key cho mọi hành động nếu một đơn hàng có thể có nhiều lần payment/refund hợp lệ.
+Do not use orderId as the key for every action if an order can legitimately have multiple payment/refund attempts.
 
-## 15. Commit offset và ACK đúng thời điểm
+## 15. Committing Offsets and ACKing at the Right Time
 
 ### Kafka
 
-Với listener container, cần hiểu AckMode và transaction behavior:
+With listener containers, understand AckMode and transaction behavior:
 
-- Commit trước business side effect có thể làm mất message nếu xử lý thất bại sau commit.
-- Commit sau side effect tạo khả năng duplicate nếu process chết giữa hai bước.
-- Idempotent consumer xử lý trường hợp duplicate.
-- Batch listener phải xác định lỗi một record ảnh hưởng commit các record khác thế nào.
-- Rebalance có thể xảy ra trong lúc consumer đang xử lý; handler cần đủ nhanh và xử lý cancellation/shutdown đúng.
+- Committing before business side effects risks losing messages if processing fails after commit.
+- Committing after side effects allows duplicates if the process dies between steps.
+- Idempotent consumers handle those duplicates.
+- Batch listeners must define how an error on one record affects committing other records.
+- Rebalances can occur mid-processing; handlers must be fast enough and handle cancellation/shutdown properly.
 
-Không bật auto commit theo mặc định rồi giả định message được xử lý đúng. Cấu hình container phải phù hợp với transaction của application.
+Never enable auto-commit by default and assume messages are processed properly. Container configuration must match the application's transactions.
 
 ### RabbitMQ
 
-- Manual ACK giúp consumer xác nhận sau khi xử lý xong.
-- basic.reject/basic.nack với requeue có thể gây vòng lặp nếu message luôn lỗi.
-- Requeue ngay liên tục tạo hot loop và làm queue không tiến triển.
-- Prefetch giới hạn số message in-flight.
-- Dead-letter routing cần queue/exchange và policy được cấu hình.
-- Consumer channel/connection chết trước ACK có thể khiến message được giao lại.
+- Manual ACK lets the consumer confirm after processing finishes.
+- basic.reject/basic.nack with requeue can cause tight loops on persistently failing messages.
+- Immediate continuous requeue creates hot loops and stalls queue progress.
+- Prefetch caps in-flight messages.
+- Dead-letter routing requires configured queues/exchanges and policies.
+- If a consumer channel/connection dies before ACK, the broker can redeliver messages.
 
-Dù dùng broker nào, quy tắc vẫn là: **business side effect phải bền vững trước khi xác nhận xử lý**, và duplicate phải an toàn.
+Regardless of broker, the rule stands: **business side effects must be durable before confirming processing**, and duplicates must be safe.
 
-## 16. Retry: lỗi tạm thời và lỗi vĩnh viễn
+## 16. Retries: Transient vs. Permanent Errors
 
-Không phải mọi exception đều cần retry.
+Not every exception should be retried.
 
-| Loại lỗi | Ví dụ | Hướng xử lý |
+| Error Type | Example | Handling Approach |
 |---|---|---|
-| Transient | Database connection reset, timeout ngắn, broker dependency tạm lỗi | Retry có giới hạn và backoff |
-| Throttling | HTTP 429, provider rate limit | Tôn trọng Retry-After, giảm concurrency |
-| Permanent/business | Order đã hủy, transition không hợp lệ | Không retry vô hạn; ghi outcome nghiệp vụ |
-| Invalid message | JSON/schema sai, field bắt buộc thiếu | Quarantine/DLQ và điều tra producer |
-| Authorization | Consumer không còn quyền truy cập | Dừng retry dày, alert và xử lý IAM |
-| Dependency outage kéo dài | Database/third party unavailable | Backoff, circuit breaker, pause/hold khi phù hợp |
+| Transient | Database connection reset, brief timeout, temporary broker dependency error | Bounded retry with backoff |
+| Throttling | HTTP 429, provider rate limit | Respect Retry-After, reduce concurrency |
+| Permanent/business | Order already cancelled, invalid transition | Do not retry infinitely; record business outcome |
+| Invalid message | Malformed JSON/schema, missing required field | Quarantine/DLQ and investigate producer |
+| Authorization | Consumer lost access permissions | Stop tight retries, alert, and fix IAM |
+| Prolonged dependency outage | Database/third party unavailable | Backoff, circuit breaker, pause/hold when appropriate |
 
-### 16.1. Exponential backoff và jitter
+### 16.1. Exponential Backoff and Jitter
 
-Ví dụ thời gian chờ tăng dần:
+Illustrative growing wait times:
 
 ~~~text
 attempt 1: 1 s
@@ -784,57 +784,57 @@ attempt 5: 16 s
 ...
 ~~~
 
-Có thể giới hạn max delay và thêm jitter để nhiều consumers không retry cùng lúc. Con số phải dựa trên SLA/deadline, không dùng một lịch cố định cho mọi loại message.
+Cap maximum delay and add jitter so multiple consumers do not retry in lockstep. Numbers must follow SLAs/deadlines rather than one fixed schedule for every message type.
 
-Retry cần có:
+Retries need:
 
-- Maximum attempts hoặc maximum elapsed time.
-- Backoff có jitter.
-- Timeout cho mỗi lần gọi dependency.
-- Retry budget và concurrency limit.
-- Phân loại exception.
-- Idempotency cho side effect.
-- Metric cho attempt count và retry age.
-- Đường chuyển DLQ/quarantine.
-- Quy trình replay có kiểm soát.
+- Maximum attempts or maximum elapsed time.
+- Backoff with jitter.
+- Per-call timeouts for dependencies.
+- Retry budgets and concurrency limits.
+- Exception classification.
+- Idempotency for side effects.
+- Metrics for attempt counts and retry age.
+- A path to DLQ/quarantine.
+- Controlled replay procedures.
 
-Không retry mọi lỗi 5xx vô hạn; có thể làm downstream càng quá tải.
+Do not retry all 5xx errors infinitely; doing so can push an overloaded downstream further down.
 
-## 17. Dead-letter queue và poison message
+## 17. Dead-Letter Queues and Poison Messages
 
-Một message không thể xử lý sau số lần retry cho phép có thể chuyển sang **dead-letter queue (DLQ)** hoặc quarantine store. DLQ là nơi điều tra, không phải thùng rác để bỏ quên.
+A message that cannot be processed after allowed retries can move to a **dead-letter queue (DLQ)** or quarantine store. A DLQ is for investigation, not a trash bin to ignore.
 
-Cần lưu:
+Store:
 
 - Original event/message ID.
 - Original topic/queue/routing key.
-- Consumer name và version.
-- Failure category và exception class đã được redaction.
-- First/last failure time, attempt count.
-- Correlation/causation reference.
-- Schema version và producer revision nếu có.
-- Replay status và người/operation thực hiện replay.
+- Consumer name and version.
+- Failure category and redacted exception class.
+- First/last failure times, attempt count.
+- Correlation/causation references.
+- Schema version and producer revision if available.
+- Replay status and the operator/process performing the replay.
 
-Không lưu stack trace chứa secret hoặc payload nhạy cảm không cần thiết. Nếu payload chứa PII, DLQ cũng phải có access/retention tương ứng.
+Never store stack traces containing secrets or unnecessary sensitive payloads. If payloads contain PII, the DLQ must also have matching access/retention controls.
 
-### 17.1. DLQ replay
+### 17.1. DLQ Replay
 
-Trước khi replay:
+Before replaying:
 
-1. Xác định nguyên nhân đã được khắc phục.
-2. Xác minh schema và consumer version tương thích.
-3. Kiểm tra side effect có thể đã xảy ra trước khi message bị đưa DLQ không.
-4. Xác minh idempotency/dedup store còn giữ marker cần thiết.
-5. Chọn một message hoặc batch có giới hạn.
-6. Ghi audit replay operation và actor.
-7. Theo dõi outcome, duplicates và business invariants.
-8. Có thể dừng batch nếu phát hiện lỗi mới.
+1. Confirm the root cause has been fixed.
+2. Verify schema and consumer version compatibility.
+3. Check whether side effects already occurred before the message hit the DLQ.
+4. Verify the idempotency/dedup store still retains necessary markers.
+5. Select a single message or a bounded batch.
+6. Audit the replay operation and actor.
+7. Monitor outcomes, duplicates, and business invariants.
+8. Be ready to halt the batch if new errors appear.
 
-Không replay toàn bộ DLQ vào giờ cao điểm chỉ bằng một lệnh thiếu giới hạn; backlog có thể làm quá tải database hoặc provider.
+Do not replay an entire DLQ during peak traffic with a single unbounded command; the backlog can overload databases or providers.
 
-## 18. Ordering và partitioning
+## 18. Ordering and Partitioning
 
-Một số nghiệp vụ cần thứ tự theo aggregate:
+Some domains require ordering per aggregate:
 
 ~~~text
 Order 7812:
@@ -844,35 +844,35 @@ Order 7812:
   v21 ShipmentCreated
 ~~~
 
-Nếu OrderConfirmed đến trước PaymentAuthorized, consumer có thể áp dụng sai state transition.
+If OrderConfirmed arrives before PaymentAuthorized, consumers can apply an invalid state transition.
 
 ### Kafka
 
-- Chọn message key theo aggregate ID để các event cùng aggregate đi cùng partition.
-- Một partition chỉ được một consumer trong cùng consumer group xử lý tại một thời điểm.
-- Nhiều partitions tăng parallelism nhưng ordering chỉ trong từng partition.
-- Thay partition count có thể làm key chuyển partition; cần đánh giá thứ tự trong giai đoạn chuyển tiếp.
-- Không đảm bảo thứ tự giữa các partitions.
+- Pick the message key as the aggregate ID so events for the same aggregate land in the same partition.
+- One partition is processed by only one consumer within a consumer group at a time.
+- More partitions increase parallelism, yet ordering holds only per partition.
+- Changing partition counts can shift keys between partitions; evaluate ordering during transitions.
+- Ordering is not guaranteed across different partitions.
 
 ### RabbitMQ
 
-- Một queue giữ thứ tự enqueue ở mức broker, nhưng nhiều consumers, prefetch, requeue và redelivery có thể khiến thứ tự xử lý hoàn tất khác nhau.
-- Nếu cần thứ tự nghiêm ngặt, có thể giới hạn concurrency theo queue/key hoặc dùng sharding queues theo aggregate.
-- Một consumer chậm có thể làm giảm throughput nếu buộc xử lý tuần tự.
+- A queue preserves enqueue ordering at the broker level, yet multiple consumers, prefetch, requeues, and redeliveries can alter completion order.
+- If strict ordering is required, limit concurrency per queue/key or shard queues by aggregate.
+- One slow consumer can throttle throughput if forced into serial processing.
 
-### 18.1. Version check tại consumer
+### 18.1. Consumer-Side Version Checks
 
-Consumer có thể lưu lastProcessedVersion cho aggregate. Khi nhận event:
+Consumers can store lastProcessedVersion for an aggregate. When receiving an event:
 
-- version == last + 1: xử lý tiếp.
-- version <= last: duplicate/old event; xử lý theo policy.
-- version > last + 1: có gap; tạm giữ/retry hoặc yêu cầu reconcile/snapshot.
+- version == last + 1: process next.
+- version <= last: duplicate/old event; handle per policy.
+- version > last + 1: gap detected; hold/retry or trigger reconcile/snapshot.
 
-Đây là logic khái niệm. Nếu có event types không tăng version hoặc có nhiều aggregate, phải xác định sequence semantics phù hợp. Không tự bỏ event có version gap vì có thể làm mất một transition nghiệp vụ.
+This is conceptual logic. If certain event types do not increment versions or span multiple aggregates, define appropriate sequence semantics. Never silently drop events with a version gap, as that can lose a business transition.
 
-## 19. Saga và quy trình nhiều service
+## 19. Sagas and Multi-Service Workflows
 
-Một nghiệp vụ như đặt hàng có thể trải qua nhiều local transactions:
+A process like ordering can span multiple local transactions:
 
 ~~~text
 Order Service
@@ -893,24 +893,24 @@ Order Service
 Notification
 ~~~
 
-Đây là dạng **Saga**: mỗi service commit transaction cục bộ rồi phát event/command tiếp theo. Nếu một bước thất bại, workflow có thể cần compensating action như release reservation hoặc void authorization.
+This is a **Saga**: each service commits a local transaction and emits the next event/command. If a step fails, the workflow may require compensating actions such as releasing reservations or voiding authorizations.
 
-Broker giúp truyền các thông điệp giữa bước, nhưng Saga cần:
+Brokers carry messages between steps, yet Sagas need:
 
 - State machine/workflow owner.
-- Correlation ID và command IDs.
-- Timeout cho mỗi bước.
-- Idempotency và deduplication.
+- Correlation IDs and command IDs.
+- Per-step timeouts.
+- Idempotency and deduplication.
 - Compensation semantics.
-- Xử lý trạng thái UNKNOWN khi external provider timeout.
-- Reconciliation khi callback/event bị mất hoặc trễ.
-- Audit và observability end-to-end.
+- Handling UNKNOWN state when external providers time out.
+- Reconciliation when callbacks/events are lost or delayed.
+- End-to-end auditing and observability.
 
-Không coi compensation luôn là rollback thật. Ví dụ payment đã capture có thể phải refund; đây là một giao dịch mới với side effects, không xóa lịch sử capture.
+Do not assume compensation is always a true rollback. For instance, a captured payment may require a refund; this is a new transaction with side effects, not erasing capture history.
 
-## 20. Spring Kafka: retry và error handling
+## 20. Spring Kafka: Retries and Error Handling
 
-Spring Kafka cung cấp listener container và error handler để xử lý lỗi. Tên API/config có thể khác giữa các phiên bản; dưới đây là ví dụ định hướng:
+Spring Kafka provides listener containers and error handlers for failures. Exact APIs/configs vary across versions; below is an illustrative example:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -935,26 +935,26 @@ public class KafkaErrorConfig {
 }
 ~~~
 
-Ví dụ minh họa cách định nghĩa retry backoff; production cần cấu hình recoverer/DLT, exception classification, deserialization failures, non-retryable exceptions, listener container factory và transactional behavior. Không retry lỗi validation vĩnh viễn như lỗi transient.
+This demonstrates defining retry backoff; production requires configuring recoverers/DLTs, exception classification, deserialization failures, non-retryable exceptions, listener container factories, and transactional behavior. Never retry permanent validation failures like transient errors.
 
-### 20.1. Dead-letter topic
+### 20.1. Dead-Letter Topics
 
-Với Kafka, một dead-letter topic có thể có tên:
+In Kafka, a dead-letter topic might be named:
 
 ~~~text
 orders.order-placed.v1
 orders.order-placed.v1.DLT
 ~~~
 
-Cần định nghĩa ai được publish/consume DLT, retention, alert và replay tool. DLT không tự được tạo hoặc vận hành an toàn chỉ vì error handler biết tên topic; topic ACL, partitions, replication và lifecycle phải được quản lý.
+Define who can publish/consume the DLT, retention, alerts, and replay tooling. A DLT is not automatically created or safely operated just because the error handler knows the topic name; topic ACLs, partitions, replication, and lifecycles must be managed.
 
-### 20.2. Deserialization errors
+### 20.2. Deserialization Errors
 
-Nếu JSON không deserialize được thành Java class, listener method có thể chưa được gọi. Cần xử lý lỗi ở deserializer/error-handler layer và giữ raw message có kiểm soát để điều tra. Không để một message sai schema làm consumer group kẹt mãi mà không alert.
+If JSON fails to deserialize into a Java class, the listener method may never be invoked. Handle errors at the deserializer/error-handler layer and capture raw messages under proper access controls for investigation. Never let a schema-invalid message stall a consumer group forever without alerting.
 
-## 21. Spring AMQP: ACK, reject và dead-letter
+## 21. Spring AMQP: ACK, Reject, and Dead-Lettering
 
-Một consumer manual acknowledgment có thể được viết như sau:
+A manual-acknowledgment consumer can be written as:
 
 ~~~java
 import com.rabbitmq.client.Channel;
@@ -992,26 +992,26 @@ public class OrderRabbitListener {
 }
 ~~~
 
-Ví dụ minh họa manual ACK. basicReject(..., false) hoặc basicNack(..., false, false) chỉ route sang DLX nếu queue có dead-letter configuration; nếu không, message có thể bị loại bỏ theo broker semantics. Với transient error, ví dụ này cần một retry strategy riêng thay vì đưa ngay mọi lỗi sang DLQ. Không dùng requeue=true vô hạn nếu không có delay/backoff.
+This illustrates manual ACK. basicReject(..., false) or basicNack(..., false, false) routes to a DLX only if the queue has dead-letter configuration; otherwise, messages can be dropped per broker semantics. For transient errors, this example needs a separate retry strategy rather than immediately sending every error to the DLQ. Never use infinite requeue=true without delays/backoff.
 
-### 21.1. Delayed retry
+### 21.1. Delayed Retries
 
-RabbitMQ có thể triển khai retry qua TTL + dead-letter routing hoặc plugin delayed-message tùy môi trường. Cần kiểm tra:
+RabbitMQ can implement retries via TTL + dead-letter routing or a delayed-message plugin depending on environment. Check:
 
-- Message quay về queue ban đầu bao nhiêu lần?
-- Header retry count được quản lý thế nào?
-- Queue retry có giới hạn và DLQ cuối không?
-- Message ordering bị thay đổi ra sao?
-- TTL expiration có tạo burst khi nhiều message cùng hết hạn không?
-- Plugin/version có được tổ chức hỗ trợ không?
+- How many times does a message return to the original queue?
+- How is the retry count header managed?
+- Do retry queues have bounds and a final DLQ?
+- How is message ordering affected?
+- Can TTL expiration create bursts when many messages expire together?
+- Is the plugin/version supported by your organization?
 
-Không mặc định có thể dùng plugin ở mọi managed broker. Nếu không hỗ trợ, dùng retry queues được cấu hình rõ hoặc retry orchestration riêng.
+Do not assume plugins are available on every managed broker. If unsupported, use explicitly configured retry queues or separate retry orchestration.
 
-## 22. Transaction trong consumer
+## 22. Transactions in Consumers
 
-Giả sử consumer ghi database và ACK message. Không có một transaction nguyên tử mặc định bao phủ cả DB và broker ACK.
+Suppose a consumer writes to the database and ACKs a message. There is no default atomic transaction covering both the DB and the broker ACK.
 
-Một luồng an toàn thường là:
+A safe flow is typically:
 
 ~~~text
 Receive message
@@ -1029,36 +1029,36 @@ COMMIT DB
 ACK / commit offset
 ~~~
 
-Nếu crash sau DB commit nhưng trước ACK, broker có thể giao lại; idempotency marker làm lần xử lý sau không tạo side effect lần nữa. Nếu ACK/offset commit trước DB commit, crash có thể làm message mất khỏi consumer dù business update chưa hoàn tất.
+If a crash occurs after DB commit yet before ACK, the broker may redeliver; the idempotency marker prevents the next run from repeating side effects. If ACK/offset commits before DB commit, crashes can lose messages before business updates finish.
 
-Một số nền tảng hỗ trợ transaction giữa broker input/output hoặc transaction manager tích hợp, nhưng **không mặc định bao trùm external database và mọi side effect**. Cần kiểm tra đúng transaction manager, isolation, offset commit và failure scenarios.
+Some platforms support transactions across broker inputs/outputs or chained transaction managers, yet **they do not cover external databases and all side effects by default**. Verify exact transaction managers, isolation, offset commits, and failure scenarios.
 
-### 22.1. Không giữ transaction DB mở trong lúc gọi external provider lâu
+### 22.1. Do Not Hold DB Transactions Open While Calling Slow External Providers
 
-Gọi Payment Provider trong DB transaction có thể giữ connection/lock quá lâu. Thường nên:
+Calling a Payment Provider inside a DB transaction can hold connections/locks too long. Usually it is better to:
 
-1. Ghi state PAYMENT_PENDING và idempotency key.
-2. Commit local transaction.
-3. Gọi provider qua workflow/worker với timeout.
-4. Ghi kết quả vào transaction khác.
-5. Xử lý callback/timeout/reconciliation.
-6. Phát event outcome qua outbox.
+1. Record PAYMENT_PENDING state and idempotency key.
+2. Commit the local transaction.
+3. Call the provider via a workflow/worker with timeouts.
+4. Record the outcome in another transaction.
+5. Handle callbacks/timeouts/reconciliation.
+6. Emit outcome events via outbox.
 
-Thiết kế phụ thuộc business semantics; không biến broker consumer thành một transaction phân tán kéo dài.
+Design depends on business semantics; do not turn a broker consumer into a prolonged distributed transaction.
 
-## 23. Correlation, tracing và logging
+## 23. Correlation, Tracing, and Logging
 
-Thông điệp nên mang metadata để nối workflow:
+Messages should carry metadata to connect workflows:
 
-- eventId: định danh message logic.
-- correlationId: liên hệ quy trình nghiệp vụ.
-- causationId: command/event trực tiếp tạo ra event.
-- traceparent: W3C trace context khi instrumentation hỗ trợ.
-- producer: domain owner/service.
+- eventId: logical message identifier.
+- correlationId: links the business workflow.
+- causationId: command/event that directly produced this event.
+- traceparent: W3C trace context when instrumentation supports it.
+- producer: owning domain/service.
 - schemaVersion: contract version.
-- aggregateId/aggregateVersion: entity và sequence.
+- aggregateId/aggregateVersion: entity and sequence.
 
-Trong log có thể ghi:
+Logs can record:
 
 ~~~text
 eventId=evt-01
@@ -1069,192 +1069,192 @@ outcome=SUCCEEDED
 processingMs=34
 ~~~
 
-Không log toàn bộ payload nếu có PII hoặc secret. Không dùng eventId, orderId, userId làm metric label cardinality cao; dùng trace/log có kiểm soát để truy vấn cụ thể. traceparent giúp nối trace nhưng không phải authentication proof.
+Do not log full payloads containing PII or secrets. Do not use eventId, orderId, or userId as high-cardinality metric labels; use access-controlled traces/logs for specific lookups. traceparent connects traces but is not authentication proof.
 
-### 23.1. Metrics cần có
+### 23.1. Essential Metrics
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| messages_published_total | Số message producer gửi |
-| publish_failures_total | Publish thất bại |
+| messages_published_total | Messages sent by producer |
+| publish_failures_total | Publish failures |
 | consumer_messages_total{outcome} | Consume success/duplicate/fail |
-| consumer_processing_duration | Thời gian xử lý |
-| consumer_lag | Độ trễ offset/stream hoặc backlog |
-| queue_depth | Message đang chờ trong queue |
-| oldest_message_age | Tuổi message cũ nhất chưa xử lý |
-| retry_attempts_total | Retry theo nguyên nhân |
-| dead_letter_total | Message vào DLQ |
-| outbox_pending_total | Outbox chưa publish |
-| outbox_oldest_age | Tuổi event outbox cũ nhất |
-| duplicate_events_total | Duplicate bị chặn |
-| schema_rejections_total | Message không đạt contract |
+| consumer_processing_duration | Processing duration |
+| consumer_lag | Offset/stream lag or backlog |
+| queue_depth | Messages waiting in queue |
+| oldest_message_age | Age of oldest unprocessed message |
+| retry_attempts_total | Retries by cause |
+| dead_letter_total | Messages sent to DLQ |
+| outbox_pending_total | Unpublished outbox items |
+| outbox_oldest_age | Age of oldest outbox event |
+| duplicate_events_total | Duplicates blocked |
+| schema_rejections_total | Messages failing contract checks |
 
-Tên metric là ví dụ. Label phải hữu hạn, không chứa raw message key, user ID, email hay payload. Với Kafka, consumer lag thường được đo theo group/topic/partition; với RabbitMQ, queue depth và unacked messages là tín hiệu khác nhau.
+Metric names are illustrative. Labels must be bounded—never raw message keys, user IDs, emails, or payloads. For Kafka, consumer lag is normally measured by group/topic/partition; for RabbitMQ, queue depth and unacked messages provide distinct signals.
 
-## 24. Bảo mật broker và message
+## 24. Broker and Message Security
 
-Broker có thể chứa dữ liệu nghiệp vụ trong thời gian dài, nên cần bảo vệ như một data platform.
+Brokers can store business data for extended durations, so protect them like a data platform.
 
-- TLS giữa producer/consumer và broker.
-- Authentication bằng workload identity, SASL, client certificates hoặc cơ chế được nền tảng hỗ trợ.
-- ACL theo topic/queue/exchange và action publish/consume/configure.
-- Tách credentials theo service/environment.
-- Không cấp quyền quản trị broker cho runtime consumer.
-- Không để secret trong message headers/payload.
-- Phân loại PII và mã hóa payload khi policy yêu cầu.
-- Giới hạn message size, rate và retention.
-- Bảo vệ DLQ/replay tools với access audit.
-- Quản lý schema registry permissions.
-- Rotate credentials/certificates và kiểm tra consumer refresh.
-- Không tin producer name hoặc tenant ID tự khai nếu không kiểm tra với authenticated identity.
+- TLS between producers/consumers and brokers.
+- Authentication via workload identity, SASL, client certificates, or platform-supported mechanisms.
+- ACLs per topic/queue/exchange and publish/consume/configure actions.
+- Separate credentials per service/environment.
+- Do not grant broker admin rights to runtime consumers.
+- Never put secrets in message headers/payloads.
+- Classify PII and encrypt payloads when policy requires.
+- Cap message sizes, rates, and retention.
+- Protect DLQ/replay tools with access audits.
+- Manage schema registry permissions.
+- Rotate credentials/certificates and verify consumer refresh behavior.
+- Never trust self-declared producer names or tenant IDs without checking authenticated identities.
 
-### 24.1. Multi-tenant isolation
+### 24.1. Multi-Tenant Isolation
 
-Nếu topic chứa dữ liệu nhiều tenant, phải xác định:
+If topics hold multi-tenant data, define:
 
-- Tenant nào được publish event?
-- Consumer nào được đọc tenant nào?
-- Partitioning/key có làm lộ pattern hoặc tạo hot tenant không?
-- DLQ có giữ dữ liệu cross-tenant không?
-- Replay API có kiểm tra tenant scope không?
-- Schema/retention có đáp ứng data residency không?
+- Which tenants may publish events?
+- Which consumers may read which tenants?
+- Does partitioning/keying leak patterns or create hot tenants?
+- Do DLQs mix cross-tenant data?
+- Do replay APIs enforce tenant scoping?
+- Do schemas/retention comply with data residency?
 
-Chỉ thêm tenantId vào payload không tạo isolation. Authorization phải được broker ACL hoặc application-level policy thực thi ở nơi thích hợp.
+Simply adding tenantId to payloads does not establish isolation. Authorization must be enforced by broker ACLs or application-level policies at the right boundaries.
 
-## 25. Thiết kế payload an toàn và gọn
+## 25. Designing Safe and Concise Payloads
 
-Một message nên chứa dữ liệu đủ để consumer thực hiện contract. Có hai chiến lược:
+Messages should hold sufficient data for consumers to fulfill the contract. Two common strategies:
 
-### Event-carried state transfer
+### Event-Carried State Transfer
 
-Event chứa một snapshot nhỏ các field consumer cần. Ưu điểm: consumer không phải gọi producer để lấy từng field; nhược điểm: payload lớn hơn và có thể stale.
+Events include a compact snapshot of fields consumers need. Advantage: consumers avoid calling producers back for every field; drawback: larger payloads and potential staleness.
 
-### Reference-based event
+### Reference-Based Events
 
-Event chỉ chứa entity ID/version và consumer gọi API hoặc đọc read model. Ưu điểm: payload nhỏ và ít trùng dữ liệu; nhược điểm: consumer phụ thuộc availability/auth của producer, dữ liệu có thể đã thay đổi khi consumer đọc.
+Events carry only entity IDs/versions, and consumers call APIs or read models. Advantage: small payloads and less duplicated data; drawback: consumers depend on producer availability/auth, and data may have changed by the time the consumer reads.
 
-Có thể kết hợp: event mang reference/version cùng các giá trị fact quan trọng tại thời điểm event xảy ra. Ví dụ OrderPlaced nên giữ amount/currency đã chốt theo contract nếu consumer cần hiểu giao dịch tại thời điểm đó, thay vì gọi API lấy giá hiện tại.
+Hybrid approaches work too: carry references/versions alongside key facts captured when the event occurred. For instance, OrderPlaced should retain the finalized amount/currency per contract if consumers need the transaction values as of placement rather than querying live prices later.
 
-Không phát token để consumer gọi API thay producer. Dùng workload identity của consumer và authorization riêng.
+Never issue tokens letting consumers call APIs impersonating the producer. Use the consumer's own workload identity and distinct authorization.
 
-## 26. Consumer concurrency và backpressure
+## 26. Consumer Concurrency and Backpressure
 
-Tăng số consumer không phải lúc nào cũng tăng throughput:
+Adding more consumers does not always raise throughput:
 
-- Kafka: parallelism tối đa của một consumer group bị giới hạn bởi số partitions; consumer dư có thể idle.
-- RabbitMQ: nhiều consumers tăng concurrency nhưng có thể làm quá tải DB/downstream.
-- Database connection pool và provider rate limit có thể là bottleneck.
-- Message processing lâu có thể vượt max.poll.interval.ms hoặc gây ACK timeout tùy broker.
-- Prefetch cao làm tăng in-flight messages và có thể giảm fairness.
-- Rebalance/requeue có thể tạo duplicate.
-- Một key nóng hoặc partition nóng giới hạn throughput.
+- Kafka: max parallelism of a consumer group is capped by partition count; extra consumers sit idle.
+- RabbitMQ: too many consumers raise concurrency yet can overwhelm DBs/downstreams.
+- Database connection pools and provider rate limits can bottleneck throughput.
+- Long message processing can exceed max.poll.interval.ms or trigger ACK timeouts depending on broker.
+- High prefetch increases in-flight messages and can hurt fairness.
+- Rebalances/requeues can generate duplicates.
+- A hot key or hot partition bottlenecks throughput.
 
-Cần giới hạn concurrency theo khả năng downstream, không theo số Pod có thể tạo. Backpressure có thể gồm pause partitions, giảm consumer concurrency, rate limit hoặc để broker backlog tăng trong giới hạn retention/capacity.
+Bound concurrency to downstream capacity rather than max Pod replicas. Backpressure tools include pausing partitions, lowering consumer concurrency, rate limiting, or letting broker backlogs grow within retention/capacity limits.
 
-### 26.1. Batch consume
+### 26.1. Batch Consumption
 
-Batch listener có thể giảm overhead nhưng làm tăng complexity:
+Batch listeners reduce overhead yet add complexity:
 
-- Nếu một record trong batch lỗi, commit/ACK các record khác thế nào?
-- Có thể retry toàn batch gây side effects duplicate không?
-- Cần idempotency theo từng event.
-- Có giới hạn batch size và thời gian xử lý.
-- Batch phải giữ thứ tự khi nghiệp vụ yêu cầu.
+- If one record in a batch fails, how are the rest committed/ACKed?
+- Could retrying the whole batch duplicate side effects?
+- Per-event idempotency is required.
+- Bound batch sizes and processing durations.
+- Batches must preserve ordering when business rules require it.
 
-Không dùng batch chỉ vì throughput benchmark cao nếu failure recovery chưa được thiết kế.
+Do not adopt batching solely for benchmark throughput if failure recovery has not been designed.
 
-## 27. Message size, retention và throughput
+## 27. Message Size, Retention, and Throughput
 
-Message lớn làm tăng network, memory, disk, replication và serialization overhead. Tránh gửi binary/document lớn hoặc toàn bộ entity graph qua broker khi có thể lưu object ở object storage và gửi reference/version/checksum.
+Large messages increase network, memory, disk, replication, and serialization overhead. Avoid pushing large binaries/documents or entire entity graphs through a broker when they can live in object storage with a reference/version/checksum sent in the message.
 
-Cần thiết kế:
+Design for:
 
 - Maximum payload size.
-- Compression và CPU cost.
-- Retention theo event type và consumer needs.
+- Compression and CPU cost.
+- Retention per event type and consumer needs.
 - Replication factor/quorum/durability.
-- Queue TTL, max length, overflow policy.
-- Disk capacity và alert thresholds.
-- Partition/queue count.
-- Network bandwidth và cross-zone cost.
-- Backup/recovery và replay window.
+- Queue TTLs, max lengths, and overflow policies.
+- Disk capacity and alert thresholds.
+- Partition/queue counts.
+- Network bandwidth and cross-zone costs.
+- Backup/recovery and replay windows.
 - Schema registry retention.
 
-Retention dài giúp replay nhưng tăng chi phí và phạm vi dữ liệu nhạy cảm tồn tại. Với event có PII, phải xem xét policy xóa/correction và khả năng replay lại dữ liệu đã bị yêu cầu xóa.
+Long retention aids replays yet increases cost and exposure of sensitive data. For events with PII, plan deletion/correction policies and how replays handle data requested for deletion.
 
-## 28. Kiểm thử producer và consumer
+## 28. Testing Producers and Consumers
 
-### 28.1. Unit tests
+### 28.1. Unit Tests
 
 Producer/domain mapping:
 
-- Chỉ phát event sau transition nghiệp vụ hợp lệ.
-- Event type, schema version, amount/currency và aggregate version đúng.
-- Không đưa field nhạy cảm không được phép vào payload.
-- Event ID duy nhất cho lần phát logic.
-- Correlation/causation được truyền đúng.
+- Emits events only after valid business transitions.
+- Correct event type, schema version, amount/currency, and aggregate version.
+- No unauthorized sensitive fields in payloads.
+- Unique Event ID per logical emission.
+- Accurate correlation/causation propagation.
 
 Consumer:
 
-- Xử lý success và duplicate.
-- Lỗi transient được retry theo policy.
-- Lỗi permanent không retry vô hạn.
-- Invalid schema đi quarantine/DLQ.
-- Event version cũ/mới được xử lý theo contract.
-- Ordering/version gap được phát hiện.
-- Side effect có idempotency.
+- Handles success and duplicates.
+- Retries transient errors per policy.
+- Does not retry permanent errors infinitely.
+- Routes invalid schemas to quarantine/DLQ.
+- Handles old/new event versions per contract.
+- Detects ordering/version gaps.
+- Ensures side effects are idempotent.
 
-### 28.2. Integration tests
+### 28.2. Integration Tests
 
-- Producer gửi tới broker thật/test container và consumer nhận được.
-- Serialization/deserialization tương thích.
-- Kafka key đi đúng partition hoặc Rabbit routing key tới đúng queue.
-- ACK/offset commit theo thời điểm mong muốn.
-- Retry/DLQ hoạt động.
-- Outbox commit và relay publish.
-- Duplicate delivery không tạo business side effect trùng.
-- Consumer restart/rebalance không mất message.
-- Broker unavailable và reconnect có hành vi đúng.
-- Schema version mới chạy với consumer cũ theo compatibility matrix.
+- Producer sends to a real/testcontainer broker and consumer receives it.
+- Compatible serialization/deserialization.
+- Kafka keys route to expected partitions, or Rabbit routing keys reach target queues.
+- ACKs/offset commits occur at intended boundaries.
+- Retries/DLQs function properly.
+- Outbox commits and relay publishes.
+- Duplicate deliveries do not repeat business side effects.
+- Consumer restarts/rebalances do not lose messages.
+- Broker outages and reconnects behave cleanly.
+- New schema versions run against old consumers per compatibility matrix.
 
-### 28.3. Contract tests
+### 28.3. Contract Tests
 
-Producer và consumer có thể được kiểm tra độc lập với schema registry hoặc contract artifacts. Kiểm tra cả:
+Producers and consumers can be verified independently using a schema registry or contract artifacts. Check:
 
 - Required/optional fields.
 - Enum evolution.
 - Default/null semantics.
-- Field units và meaning.
-- Event ordering/aggregate version.
-- Consumer behavior với field chưa biết.
-- Producer không xóa field trước khi consumers migrate.
+- Field units and meanings.
+- Event ordering/aggregate versions.
+- Consumer handling of unknown fields.
+- Producers not removing fields before consumers migrate.
 
-Không chỉ test JSON parse thành công; test phải xác minh semantics nghiệp vụ.
+Do not test only that JSON parses cleanly; verify business semantics.
 
-## 29. Kiểm thử failure và recovery
+## 29. Failure and Recovery Testing
 
-Một hệ thống broker integration cần thử:
+Broker integration suites should exercise:
 
-1. Producer crash sau DB commit nhưng trước relay.
-2. Relay publish thành công nhưng crash trước khi đánh dấu outbox row.
-3. Consumer crash sau DB commit nhưng trước ACK/offset commit.
+1. Producer crash after DB commit yet before relay.
+2. Relay publishes successfully yet crashes before marking the outbox row.
+3. Consumer crash after DB commit yet before ACK/offset commit.
 4. Broker leader/node failover.
-5. Consumer mất kết nối trong lúc đang xử lý.
-6. Duplicate event và event đến sai thứ tự.
-7. Poison message không deserialize được.
-8. Downstream database/provider timeout.
-9. DLQ đầy hoặc retention hết.
-10. Consumer group tăng/giảm replicas và rebalance.
-11. Schema registry không truy cập được.
-12. Certificate/credential hết hạn.
-13. Backlog tăng nhanh hơn khả năng xử lý.
-14. Replay batch lớn trong lúc production traffic đang cao.
+5. Consumer disconnect mid-processing.
+6. Duplicate events and out-of-order events.
+7. Un-deserializable poison messages.
+8. Downstream database/provider timeouts.
+9. Full DLQs or expired retention.
+10. Consumer group scale-up/down and rebalances.
+11. Unreachable schema registry.
+12. Expired certificates/credentials.
+13. Backlogs growing faster than processing rate.
+14. Large batch replays during high production traffic.
 
-Đo business outcomes: không mất đơn, không duplicate charge, reservation không âm, email không gửi lặp ngoài semantics, và mọi trạng thái pending có cách reconcile.
+Verify business outcomes: no lost orders, no duplicate charges, non-negative reservations, no unintended duplicate emails, and every pending state has a reconciliation path.
 
-## 30. Local development với Testcontainers
+## 30. Local Development with Testcontainers
 
-Testcontainers có thể chạy broker tạm trong integration tests thay vì mock toàn bộ behavior. Ví dụ Kafka:
+Testcontainers can launch temporary brokers in integration tests instead of mocking everything. Kafka example:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -1281,248 +1281,248 @@ class OrderEventIntegrationTest {
 
     @Test
     void publishesOrderPlacedEvent() {
-        // Test configuration phải inject bootstrap server
-        // từ kafka.getBootstrapServers() trước khi context khởi tạo.
-        // Gửi event và assert consumer/sink nhận đúng contract.
+        // Test configuration must inject bootstrap servers
+        // from kafka.getBootstrapServers() before context startup.
+        // Send event and assert consumer/sink receives matching contract.
     }
 }
 ~~~
 
-Đây là skeleton, chưa phải test hoàn chỉnh: bootstrap server cần được cung cấp bằng @DynamicPropertySource hoặc cơ chế cấu hình tương ứng **trước khi Spring context khởi tạo**; image version phải tương thích Testcontainers và môi trường. Không coi code minh họa là test đã chạy.
+This is a skeleton, not a complete test: bootstrap servers must be wired via @DynamicPropertySource or an equivalent mechanism **before the Spring context initializes**; the image version must match Testcontainers and your environment. Do not treat illustrative snippets as executed tests.
 
-Với RabbitMQ, có thể dùng Testcontainers RabbitMQ module hoặc container image được tổ chức phê duyệt. Test integration nên xác minh exchange/queue/binding, ACK, DLQ và retry semantics.
+With RabbitMQ, use the Testcontainers RabbitMQ module or an organization-approved container image. Integration tests should verify exchanges/queues/bindings, ACKs, DLQs, and retry semantics.
 
-### 30.1. Mock broker có giới hạn
+### 30.1. Limitations of Mocking Brokers
 
-Mock KafkaTemplate/RabbitTemplate hữu ích cho unit test mapping và error handling ở mức code, nhưng không kiểm chứng partition, offset, ACK, routing, serialization, rebalance hoặc broker failure. Giữ một tập integration tests với broker thật/test container cho những semantics quan trọng.
+Mocking KafkaTemplate/RabbitTemplate helps unit-test mapping and code-level error handling, yet cannot verify partitions, offsets, ACKs, routing, serialization, rebalances, or broker failures. Maintain integration tests with real/containerized brokers for critical semantics.
 
-## 31. Triển khai và nâng cấp consumer an toàn
+## 31. Deploying and Upgrading Consumers Safely
 
-Consumer có thể cần rollout khác producer:
+Consumers may need to roll out separately from producers:
 
-- Rolling deploy có thể chạy code cũ và mới cùng lúc.
-- Event mới có thể tới consumer cũ trong thời gian rollout.
-- Consumer group rebalance khi instances tăng/giảm.
-- Schema registry compatibility cần phù hợp thứ tự deploy.
-- Partition assignment có thể thay đổi.
-- DLQ/retry policy có thể thay đổi semantics.
+- Rolling deployments run old and new versions simultaneously.
+- New events can hit old consumers during rollouts.
+- Consumer groups rebalance when instances scale up/down.
+- Schema registry compatibility must match deployment order.
+- Partition assignments can shift.
+- DLQ/retry policy updates can alter semantics.
 
-Quy trình thường an toàn hơn:
+A generally safer rollout order:
 
-1. Triển khai consumer đọc được cả schema cũ và mới.
-2. Xác minh consumer group ổn định, lag bình thường.
-3. Triển khai producer bắt đầu phát schema mới.
-4. Quan sát lỗi, lag, DLQ và business outcome.
-5. Sau deprecation window, bỏ hỗ trợ schema cũ.
-6. Dọn topic/queue cũ khi không còn consumer và retention/replay requirement đã hết.
+1. Deploy consumers capable of reading both old and new schemas.
+2. Verify consumer group stability and healthy lag.
+3. Deploy producers emitting the new schema.
+4. Monitor errors, lag, DLQs, and business outcomes.
+5. After the deprecation window, drop support for the old schema.
+6. Clean up old topics/queues once no consumers remain and retention/replay needs end.
 
-Nếu thay đổi không tương thích, cần topic/version mới hoặc bridge adapter. Không deploy producer mới trước consumer khi consumer cũ không thể parse payload mới.
+For incompatible changes, create a new topic/version or bridge adapter. Never deploy new producers before consumers if old consumers fail to parse new payloads.
 
-## 32. Vận hành Kafka trong production
+## 32. Operating Kafka in Production
 
-Một số chủ đề cần có owner:
+Topics requiring clear ownership:
 
-- Topic partitions và replication factor.
-- min.insync.replicas, producer acks và idempotence.
-- Retention theo time/size và cleanup policy.
-- Consumer groups, offset reset/replay và lag alerts.
-- Partition skew/hot key.
+- Topic partitions and replication factors.
+- min.insync.replicas, producer acks, and idempotence.
+- Time/size retention and cleanup policies.
+- Consumer groups, offset resets/replays, and lag alerts.
+- Partition skew/hot keys.
 - Broker disk/network/CPU.
-- Under-replicated partitions và ISR health.
-- ACL/SASL/TLS, certificate rotation.
+- Under-replicated partitions and ISR health.
+- ACLs/SASL/TLS, certificate rotation.
 - Schema Registry availability/compatibility.
-- Upgrade protocol/broker version.
-- Backup/restore hoặc cross-cluster replication nếu yêu cầu.
-- Capacity planning và quota.
+- Protocol/broker version upgrades.
+- Backup/restore or cross-cluster replication if required.
+- Capacity planning and quotas.
 
-Ví dụ producer acks=all kết hợp replication/quorum policy có thể tăng độ bền, nhưng không tự bảo đảm mọi trường hợp nếu topic replication và min.insync.replicas không phù hợp. Hiểu durability configuration toàn bộ, không chỉ một property.
+For example, producer acks=all combined with replication/quorum policies improves durability, yet does not protect everything if topic replication and min.insync.replicas are misconfigured. Understand end-to-end durability configuration rather than a single property.
 
-## 33. Vận hành RabbitMQ trong production
+## 33. Operating RabbitMQ in Production
 
-Cần theo dõi:
+Monitor:
 
-- Queue depth và oldest message age.
-- Unacked messages và consumer utilization.
+- Queue depth and oldest message age.
+- Unacked messages and consumer utilization.
 - Publisher confirms/returns.
-- Connection/channel count.
+- Connection/channel counts.
 - Memory/disk alarms.
-- Node/cluster health và quorum queue status.
-- Queue TTL, DLX, max length và overflow.
-- Redelivery/requeue rate.
+- Node/cluster health and quorum queue status.
+- Queue TTLs, DLXs, max lengths, and overflows.
+- Redelivery/requeue rates.
 - Consumer prefetch/concurrency.
-- User/vhost/permissions và TLS.
-- Federation/shovel nếu có.
-- Upgrade, backup definitions và recovery plan.
+- Users/vhosts/permissions and TLS.
+- Federation/shovels if used.
+- Upgrades, definition backups, and recovery plans.
 
-Quorum queues có semantics durability/replication riêng; không giả định mọi classic queue và quorum queue có cùng failure behavior. Chọn queue type theo durability, performance, topology và phiên bản RabbitMQ đang vận hành.
+Quorum queues have distinct durability/replication semantics; never assume classic queues and quorum queues share failure behavior. Select queue types based on durability, performance, topology, and RabbitMQ version.
 
-## 34. Broker outage và degraded mode
+## 34. Broker Outages and Degraded Modes
 
-Khi broker lỗi, producer/consumer cần hành vi rõ:
+When brokers fail, producers/consumers need clear behavior:
 
-- Producer dùng outbox có thể tiếp tục commit business transaction nếu outbox capacity và policy cho phép; backlog phải có giới hạn/cảnh báo.
-- Producer không có outbox có thể mất event hoặc phải fail request; cần quyết định theo business semantics.
-- Consumer tạm dừng và broker giữ message theo retention/queue capacity.
-- Downstream không nên bị retry storm khi broker hồi phục.
-- Khi broker khôi phục, replay/backlog processing cần rate limit.
-- Message hết retention hoặc queue bị overflow phải có quy trình reconciliation.
-- Service health nên phân biệt degraded messaging với toàn bộ process unhealthy.
+- Producers with outboxes can keep committing business transactions if outbox capacity and policies allow; backlogs must have limits/alerts.
+- Producers without outboxes may lose events or must fail requests; decide per business semantics.
+- Consumers pause while brokers buffer messages within retention/queue limits.
+- Downstreams should avoid retry storms when brokers recover.
+- Upon broker recovery, rate-limit replay/backlog processing.
+- Messages lost to expired retention or queue overflows require reconciliation workflows.
+- Service health should distinguish degraded messaging from total process unhealthiness.
 
-Không để lệnh “broker down” tự động biến mọi API thành 500 nếu business action có thể được ghi bền vững trong DB/outbox. Ngược lại, không trả thành công nếu business contract yêu cầu một event đã được broker xác nhận mà hệ thống chưa có durable handoff.
+Do not let "broker down" automatically turn every API into 500 if business actions can be durably recorded in DB/outbox. Conversely, never return success if the business contract requires broker confirmation before durable handoff exists.
 
-## 35. Security, schema và governance ở cấp tổ chức
+## 35. Organizational Security, Schemas, and Governance
 
-Để message broker không trở thành data leak hoặc integration spaghetti:
+To prevent a message broker from turning into data leaks or integration spaghetti:
 
-- Mỗi event type có owner và tài liệu.
-- Producer chỉ publish vào topics/queues được cấp.
-- Consumer chỉ consume tài nguyên cần.
-- Schema registry có quyền đăng ký/đọc subject theo ownership.
-- Event có classification và retention policy.
-- Có contract compatibility gate trong CI.
-- Có deprecation window và inventory consumers.
-- Có audit thay đổi ACL, topology, schema và replay.
-- Có quota/limit để ngăn một producer lỗi tạo hàng tỷ messages.
-- Có naming conventions theo domain/environment.
-- Không cho nhiều service ghi chung một topic như một bảng database tùy tiện.
+- Every event type has an owner and documentation.
+- Producers publish only to authorized topics/queues.
+- Consumers read only required resources.
+- Schema registry enforces registration/read permissions by ownership.
+- Events carry data classification and retention policies.
+- CI enforces contract compatibility gates.
+- Deprecation windows and consumer inventories exist.
+- Audits track ACL, topology, schema, and replay changes.
+- Quotas/limits stop a buggy producer from flooding billions of messages.
+- Naming conventions follow domain/environment standards.
+- Prevent arbitrary services from writing into shared topics like an ungoverned database table.
 
-### 35.1. Event catalog
+### 35.1. Event Catalog
 
-Một event catalog nên cho biết:
+An event catalog should specify:
 
-| Trường | Ví dụ |
+| Field | Example |
 |---|---|
 | Event type | OrderPlaced |
 | Owner | order-service |
 | Topic | orders.order-placed.v1 |
 | Schema | JSON Schema v1 |
-| Meaning | Đơn hàng đã được commit ở trạng thái mới |
+| Meaning | Order committed in new state |
 | Key | orderId |
 | Consumers | billing, inventory, analytics |
-| Retention | Theo policy của event class |
-| PII classification | Internal, không chứa địa chỉ raw |
+| Retention | Per event class policy |
+| PII classification | Internal, no raw addresses |
 | Compatibility | Additive optional fields |
-| Replay policy | Có kiểm soát, idempotent |
-| Support | Team owner/on-call |
+| Replay policy | Controlled, idempotent |
+| Support | Owning team/on-call |
 
-Catalog giúp developer tìm event hiện có và tránh tạo event trùng nghĩa. Nó cũng là nơi theo dõi consumer inventory trước khi deprecate version.
+Catalogs help developers discover existing events and avoid inventing duplicate ones. They also track consumer inventories prior to deprecating versions.
 
-## 36. Quy trình thiết kế một integration event
+## 36. Process for Designing an Integration Event
 
-**Bước 1 — Xác định fact nghiệp vụ.** Event diễn tả điều gì đã thực sự xảy ra, ở thời điểm nào và do domain nào sở hữu?
+**Step 1 — Identify the business fact.** What actually happened, when, and which domain owns it?
 
-**Bước 2 — Xác định consumers và use cases.** Ai cần biết? Họ cần dữ liệu gì? Có cần fan-out hay một command queue?
+**Step 2 — Identify consumers and use cases.** Who needs to know? What data do they need? Is fan-out or a single command queue needed?
 
-**Bước 3 — Chọn semantics.** Kafka log hay Rabbit queue/routing? Cần replay, ordering, retention và consumer groups thế nào?
+**Step 3 — Choose semantics.** Kafka log or Rabbit queue/routing? What replay, ordering, retention, and consumer groups are required?
 
-**Bước 4 — Định nghĩa contract.** Event ID, type, schema version, aggregate version, timestamps, correlation/causation và payload allowlist.
+**Step 4 — Define the contract.** Event ID, type, schema version, aggregate version, timestamps, correlation/causation, and payload allowlist.
 
-**Bước 5 — Chọn serialization/schema management.** JSON/Avro/Protobuf, schema registry, compatibility rules.
+**Step 5 — Choose serialization/schema management.** JSON/Avro/Protobuf, schema registry, compatibility rules.
 
-**Bước 6 — Bảo đảm publish.** Transactional outbox hoặc cơ chế atomic handoff đã được chứng minh; xử lý publish confirm và retry.
+**Step 6 — Guarantee publishing.** Transactional outbox or proven atomic handoff; handle publish confirms and retries.
 
-**Bước 7 — Thiết kế consumer.** Idempotency, transaction, ACK/offset, concurrency, ordering và side effects.
+**Step 7 — Design consumers.** Idempotency, transactions, ACKs/offsets, concurrency, ordering, and side effects.
 
-**Bước 8 — Thiết kế lỗi.** Retry/backoff, permanent error, DLQ, replay, poison messages và outage behavior.
+**Step 8 — Design failure handling.** Retries/backoff, permanent errors, DLQs, replays, poison messages, and outage behaviors.
 
-**Bước 9 — Security.** Identity, ACL, TLS, tenant scope, payload classification và retention.
+**Step 9 — Security.** Identity, ACLs, TLS, tenant scoping, payload classification, and retention.
 
-**Bước 10 — Observability.** Publish/consume latency, lag, backlog, outbox, retry, DLQ, correlation và business outcome.
+**Step 10 — Observability.** Publish/consume latencies, lag, backlogs, outbox, retries, DLQs, correlation, and business outcomes.
 
-**Bước 11 — Kiểm thử.** Contract, integration, duplicate, crash windows, replay, failover và load.
+**Step 11 — Test.** Contracts, integration, duplicates, crash windows, replays, failovers, and load.
 
-**Bước 12 — Vận hành.** Ownership, runbook, capacity, upgrade, recovery, deprecation và support.
+**Step 12 — Operate.** Ownership, runbooks, capacity, upgrades, recovery, deprecation, and support.
 
-## 37. Ví dụ end-to-end: OrderPlaced cho Billing Service
+## 37. End-to-End Example: OrderPlaced to Billing Service
 
-Giả sử Order Service ghi đơn hàng rồi Billing Service cần bắt đầu quy trình lập hóa đơn.
+Suppose Order Service persists an order and Billing Service must start invoicing.
 
-### Producer side
+### Producer Side
 
-1. Client gửi command tạo đơn.
-2. Order Service xác thực và kiểm tra domain rules.
-3. Một transaction ghi order version mới và outbox event.
-4. Transaction commit.
-5. Outbox relay publish event có eventId, orderId key và aggregate version.
-6. Broker xác nhận theo cấu hình durability.
-7. Relay ghi nhận đã publish; có thể lặp khi crash nên consumer deduplicate.
+1. Client sends create-order command.
+2. Order Service authenticates and checks domain rules.
+3. One transaction records the new order version and outbox event.
+4. Transaction commits.
+5. Outbox relay publishes the event with eventId, orderId key, and aggregate version.
+6. Broker confirms per durability config.
+7. Relay marks published; crashes can repeat delivery, so consumers deduplicate.
 
-### Consumer side
+### Consumer Side
 
-1. Billing nhận event.
-2. Validate schema/version và tenant scope.
-3. Bắt đầu DB transaction.
-4. Insert (consumerName,eventId) vào processed table.
-5. Nếu duplicate, kết thúc an toàn.
-6. Nếu mới, tạo billing record với unique order reference.
-7. Commit DB transaction.
-8. ACK/commit offset.
-9. Nếu transient failure, retry theo backoff; permanent invalid event vào DLQ.
-10. Phát InvoiceCreated qua outbox của Billing nếu cần thông báo downstream.
+1. Billing receives the event.
+2. Validates schema/version and tenant scope.
+3. Begins a DB transaction.
+4. Inserts (consumerName, eventId) into the processed table.
+5. If duplicate, exits safely.
+6. If new, creates the billing record with a unique order reference.
+7. Commits the DB transaction.
+8. ACKs/commits offset.
+9. On transient failures, retries with backoff; permanently invalid events move to DLQ.
+10. Emits InvoiceCreated via Billing's outbox if downstream notification is needed.
 
-### Những điều cần xác minh
+### Things to Verify
 
-- Order DB commit luôn có outbox row tương ứng.
-- Billing không tạo invoice trùng khi nhận lại event.
-- Event version được dùng đúng nếu nhiều trạng thái đến liên tiếp.
-- Broker outage không làm mất order event.
-- DLQ có owner và replay procedure.
-- Metrics cho thấy outbox age, consumer lag và invoice completion.
-- Không có raw customer PII hoặc secret trong message không cần thiết.
+- Order DB commits always have corresponding outbox rows.
+- Billing never creates duplicate invoices upon redelivery.
+- Event versions are respected when multiple states arrive back-to-back.
+- Broker outages do not lose order events.
+- DLQs have owners and replay procedures.
+- Metrics report outbox age, consumer lag, and invoice completion.
+- No raw customer PII or unnecessary secrets appear in messages.
 
-## 38. Những sai lầm phổ biến
+## 38. Common Mistakes
 
-1. **Gọi broker rồi mới commit database:** consumer có thể xử lý event cho transaction đã rollback.
-2. **Commit database rồi publish trực tiếp:** process crash giữa hai bước làm mất event.
-3. **Tin broker chỉ giao một lần:** redelivery/replay là hành vi bình thường ở nhiều cấu hình.
-4. **Không có idempotency:** duplicate message tạo invoice/payment/reservation trùng.
-5. **ACK trước side effect:** crash sau ACK có thể làm mất công việc.
-6. **Retry mọi exception vô hạn:** poison message và dependency outage làm queue kẹt.
-7. **Requeue ngay không delay:** tạo hot loop và tiêu thụ CPU/network.
-8. **Không có DLQ owner:** message lỗi nằm đó vô thời hạn.
-9. **Replay không kiểm tra side effects:** tạo giao dịch hoặc notification trùng.
-10. **Dùng timestamp thay aggregate version:** event out-of-order có thể làm state sai.
-11. **Một topic chứa mọi loại event:** ownership, retention và consumer semantics lẫn lộn.
-12. **Payload là ORM entity:** contract bị coupling với schema nội bộ và rò dữ liệu.
-13. **Thay schema phá vỡ consumer cũ:** producer deploy trước consumer khiến lỗi diện rộng.
-14. **Không phân biệt event và command:** không rõ ai sở hữu hành động và kết quả.
-15. **Dùng synchronous request trong consumer không giới hạn:** backlog tăng khi downstream chậm.
-16. **Tăng consumer concurrency vô hạn:** database/provider bị quá tải.
-17. **Không theo dõi lag/oldest message age:** user flow trễ nhưng API producer vẫn xanh.
-18. **Không quản lý credential/ACL:** mọi service có thể đọc/publish mọi topic.
-19. **Coi exactly-once broker là exactly-once business:** external side effects vẫn có thể trùng.
-20. **Không có event owner/catalog:** event trùng nghĩa, không biết ai được phép deprecate.
-21. **Không kiểm thử broker thật:** mock không thể kiểm tra routing/offset/ACK/rebalance.
-22. **Không có retention/replay policy:** dữ liệu tồn tại quá lâu hoặc mất trước khi consumer phục hồi.
-23. **Bỏ qua outbox backlog:** DB vẫn commit nhưng events chưa đến consumers.
-24. **Không xử lý trạng thái UNKNOWN:** timeout provider bị hiểu sai thành thất bại hoặc thành công.
+1. **Calling the broker before committing the database:** consumers can process events for rolled-back transactions.
+2. **Committing the database then publishing directly:** crashes between steps lose events.
+3. **Assuming the broker delivers once:** redeliveries/replays are normal under many configurations.
+4. **Lacking idempotency:** duplicate messages create duplicate invoices/payments/reservations.
+5. **ACKing before side effects:** crashes post-ACK lose work.
+6. **Retrying every exception infinitely:** poison messages and dependency outages wedge queues.
+7. **Immediate requeue without delay:** creates hot loops burning CPU/network.
+8. **Having no DLQ owner:** failed messages sit there forever.
+9. **Replaying without checking side effects:** creates duplicate transactions or notifications.
+10. **Using timestamps instead of aggregate versions:** out-of-order events corrupt state.
+11. **Putting all event types in one topic:** muddles ownership, retention, and consumer semantics.
+12. **Using ORM entities as payloads:** couples contracts to internal schemas and leaks data.
+13. **Breaking schemas for old consumers:** deploying producers ahead of consumers causes widespread failures.
+14. **Failing to distinguish events and commands:** obscures action ownership and outcome semantics.
+15. **Making unbounded synchronous calls inside consumers:** backlogs grow when downstream slows.
+16. **Scaling consumer concurrency unboundedly:** overloads databases/providers.
+17. **Ignoring lag/oldest message age:** user flows stall while producer APIs look green.
+18. **Neglecting credentials/ACLs:** any service can read/publish to any topic.
+19. **Equating broker exactly-once with business exactly-once:** external side effects can still duplicate.
+20. **Lacking an event owner/catalog:** duplicate event meanings, unclear deprecation authority.
+21. **Not testing against a real broker:** mocks miss routing/offset/ACK/rebalance behaviors.
+22. **Lacking retention/replay policies:** data lingers too long or expires before consumers recover.
+23. **Ignoring outbox backlogs:** DB commits succeed yet events never reach consumers.
+24. **Mishandling UNKNOWN state:** provider timeouts are wrongly assumed failed or succeeded.
 
-## 39. Checklist triển khai
+## 39. Implementation Checklist
 
-- [ ] Event/command có semantics nghiệp vụ và owner rõ.
-- [ ] Broker được chọn theo ordering, replay, routing, throughput và vận hành.
-- [ ] Topic/queue/exchange có naming, ownership, retention và ACL.
-- [ ] Contract có eventId, type, schemaVersion, timestamp và aggregate version khi cần.
-- [ ] Payload tối thiểu, không có secret/PII ngoài policy.
-- [ ] Schema compatibility được kiểm tra trong CI.
-- [ ] Producer publish đáng tin; dual write được xử lý bằng outbox/CDC phù hợp.
-- [ ] Consumer idempotent bằng event ID và business idempotency key.
-- [ ] DB side effect commit trước ACK/offset commit.
-- [ ] Ordering/key/partition strategy đáp ứng yêu cầu domain.
-- [ ] Retry có phân loại, backoff, jitter, giới hạn và timeout.
-- [ ] DLQ có alert, owner, retention và replay runbook.
-- [ ] Consumer concurrency phù hợp capacity downstream.
-- [ ] Broker auth/TLS/ACL và secret rotation được cấu hình.
-- [ ] Có metrics publish/consume/lag/retry/DLQ/outbox.
-- [ ] Có trace/correlation nhưng không đưa secret vào headers.
-- [ ] Có integration tests với broker thật hoặc test container.
-- [ ] Đã thử duplicate, crash window, out-of-order, failover và replay.
-- [ ] Có runbook broker outage, backlog, schema failure và credential expiry.
-- [ ] Có event catalog và deprecation policy.
+- [ ] Events/commands have clear business semantics and owners.
+- [ ] Broker selected based on ordering, replay, routing, throughput, and operations.
+- [ ] Topics/queues/exchanges have naming, ownership, retention, and ACLs.
+- [ ] Contracts carry eventId, type, schemaVersion, timestamps, and aggregate versions where needed.
+- [ ] Payloads are minimal, without secrets/PII beyond policy.
+- [ ] Schema compatibility is checked in CI.
+- [ ] Producer publishing is reliable; dual writes handled with outbox/CDC.
+- [ ] Consumers are idempotent via event IDs and business idempotency keys.
+- [ ] DB side effects commit prior to ACK/offset commit.
+- [ ] Ordering/key/partition strategies match domain requirements.
+- [ ] Retries have classification, backoff, jitter, bounds, and timeouts.
+- [ ] DLQs have alerts, owners, retention, and replay runbooks.
+- [ ] Consumer concurrency aligns with downstream capacity.
+- [ ] Broker auth/TLS/ACLs and secret rotation are configured.
+- [ ] Metrics cover publish/consume/lag/retry/DLQ/outbox.
+- [ ] Traces/correlation present without secrets in headers.
+- [ ] Integration tests run against real or containerized brokers.
+- [ ] Tested duplicates, crash windows, out-of-order, failovers, and replays.
+- [ ] Runbooks exist for broker outages, backlogs, schema errors, and credential expiry.
+- [ ] Event catalog and deprecation policies exist.
 
-## 40. Bài tập tình huống
+## 40. Case Study Exercise
 
-Một hệ thống thương mại điện tử có luồng:
+An e-commerce system has the flow:
 
 ~~~text
 Order API
@@ -1539,75 +1539,75 @@ Order Service ---> PostgreSQL
           +--> Notification Worker
 ~~~
 
-Yêu cầu:
+Requirements:
 
-- Đơn hàng phải được lưu trước khi thông báo cho các service khác.
-- Billing không được tạo invoice trùng.
-- Inventory cần giữ đúng thứ tự các thay đổi của cùng order.
-- Notification có thể chậm vài phút nhưng không được gửi vô hạn.
-- Broker có thể mất kết nối trong 10 phút.
-- Consumer mới phải đọc được event cũ trong thời gian rollout.
-- Một số message chứa thông tin khách hàng nhạy cảm.
+- Orders must be persisted before notifying other services.
+- Billing must never create duplicate invoices.
+- Inventory must maintain proper ordering of changes for the same order.
+- Notifications can lag a few minutes but must not send endlessly.
+- The broker can lose connectivity for 10 minutes.
+- New consumers must read older events during rollouts.
+- Some messages contain sensitive customer information.
 
-### Câu hỏi
+### Questions
 
-1. OrderPlaced nên là event hay command? Vì sao?
-2. Thiết kế topic/queue và key/routing để các consumer có lifecycle độc lập.
-3. Làm sao tránh mất event khi DB commit nhưng broker publish thất bại?
-4. Nếu Billing crash sau khi tạo invoice nhưng trước ACK, điều gì xảy ra?
-5. Cần dùng eventId hay orderId làm idempotency key trong từng use case?
-6. Nếu OrderConfirmed tới trước PaymentAuthorized, consumer nên làm gì?
-7. Retry lỗi provider nên dùng backoff/limit thế nào?
-8. DLQ cần metadata và replay controls nào?
-9. Khi broker outage, Order Service có tiếp tục nhận đơn được không? Điều kiện nào quyết định?
-10. Làm sao rollout schema v2 mà consumer v1 vẫn đang chạy?
-11. Dữ liệu nào được phép xuất hiện trong event payload?
-12. Metrics nào báo sớm rằng business workflow đang chậm dù producer API vẫn trả 2xx?
+1. Should OrderPlaced be an event or a command? Why?
+2. Design topics/queues and keys/routing so consumers keep independent lifecycles.
+3. How do you prevent losing events when the DB commits yet broker publishing fails?
+4. If Billing crashes after creating an invoice yet before ACK, what happens?
+5. Should eventId or orderId be used as the idempotency key per use case?
+6. If OrderConfirmed arrives before PaymentAuthorized, what should the consumer do?
+7. How should provider error retries use backoff/limits?
+8. What metadata and replay controls does the DLQ need?
+9. During a broker outage, can Order Service keep accepting orders? Which conditions decide?
+10. How do you roll out schema v2 while v1 consumers are still running?
+11. Which data is allowed in event payloads?
+12. Which metrics signal early that business workflows are slowing even while producer APIs return 2xx?
 
-### Gợi ý tự đối chiếu
+### Self-Check Hints
 
-- OrderPlaced là fact đã xảy ra; command như ReserveInventory yêu cầu hành động cụ thể.
-- Mỗi consumer group/queue có lifecycle và backlog riêng; Kafka dùng key orderId khi cần ordering theo aggregate.
-- Dùng transactional outbox trong cùng transaction với order.
-- Consumer dùng processed event table/unique constraint cùng transaction với invoice creation.
-- Event ID dedup delivery; business idempotency key ngăn cùng một ý định tạo side effect trùng.
-- Dùng aggregate version, hold/retry/reconcile khi gap; không bỏ event chỉ vì tới sai thứ tự.
-- Retry có phân loại, timeout, backoff và DLQ; không requeue vô hạn.
-- DLQ giữ source, eventId, schema version, consumer version, attempt/failure category và audit replay.
-- Nếu outbox còn dung lượng và policy cho phép, Order có thể commit cùng outbox trong lúc broker outage; phải alert backlog và có giới hạn capacity.
-- Consumer hỗ trợ cả schema v1/v2 trước khi producer chuyển; deprecate sau khi inventory chứng minh không còn reader cũ.
-- Chỉ đưa field cần thiết; token, password, raw address và payload PII phải được loại/mã hóa theo policy.
-- Theo dõi oldest event age, consumer lag, workflow completion, DLQ và outbox backlog.
+- OrderPlaced is a fact that already happened; commands like ReserveInventory request a specific action.
+- Each consumer group/queue has its own lifecycle and backlog; Kafka uses orderId keys when per-aggregate ordering is needed.
+- Use a transactional outbox inside the same transaction as the order.
+- Consumers use a processed event table/unique constraint inside the same transaction as invoice creation.
+- Event IDs deduplicate delivery; business idempotency keys prevent the same intent from repeating side effects.
+- Use aggregate versions and hold/retry/reconcile on gaps; never drop events merely for arriving out of order.
+- Retries use error classification, timeouts, backoff, and DLQs; no infinite requeues.
+- DLQs keep source, eventId, schema version, consumer version, attempt/failure category, and replay audits.
+- If the outbox has capacity and policy allows, Order can commit alongside outbox during broker outages; alert on backlogs and enforce capacity limits.
+- Consumers support both v1/v2 schemas before producers switch; deprecate once inventory proves no old readers remain.
+- Include only essential fields; tokens, passwords, raw addresses, and PII must be stripped/encrypted per policy.
+- Monitor oldest event age, consumer lag, workflow completions, DLQs, and outbox backlogs.
 
-## 41. Bài tập thực hành: xây consumer idempotent
+## 41. Practical Exercise: Building an Idempotent Consumer
 
-Hãy triển khai một consumer nhận PaymentAuthorized:
+Implement a consumer receiving PaymentAuthorized:
 
-- Validate event schema và producer identity.
-- Kiểm tra eventId đã được xử lý chưa.
-- Kiểm tra payment/order state transition hợp lệ.
-- Ghi payment authorization trong transaction.
-- Ghi outbox OrderPaymentAuthorized trong cùng transaction nếu cần.
-- Commit database rồi mới ACK/commit offset.
-- Với duplicate, không tạo authorization mới.
-- Với version gap, ghi nhận và reconcile theo policy.
-- Với lỗi transient, retry có giới hạn.
-- Với invalid payload, chuyển DLQ có reason code an toàn.
+- Validate event schema and producer identity.
+- Check whether eventId has already been processed.
+- Verify valid payment/order state transitions.
+- Persist payment authorization inside a transaction.
+- Write OrderPaymentAuthorized to outbox in the same transaction if needed.
+- Commit the database before ACKing/committing offsets.
+- For duplicates, do not create a new authorization.
+- For version gaps, record and reconcile per policy.
+- For transient errors, perform bounded retries.
+- For invalid payloads, route to DLQ with a safe reason code.
 
-Kiểm thử tối thiểu:
+Minimum tests:
 
-1. Cùng event gửi hai lần chỉ tạo một authorization.
-2. Consumer crash sau DB commit nhưng trước ACK không tạo side effect thứ hai.
-3. DB rollback không ghi processed marker.
-4. Message schema sai không làm consumer group kẹt vô hạn.
-5. Event version đến sai thứ tự được phát hiện.
-6. Broker outage không làm lộ hoặc mất credential.
-7. DLQ replay sau khi fix không nhân đôi kết quả.
+1. Sending the same event twice creates only one authorization.
+2. Consumer crashing after DB commit yet before ACK does not trigger a second side effect.
+3. DB rollback leaves no processed marker.
+4. Malformed message schemas do not stall the consumer group indefinitely.
+5. Out-of-order event versions are detected.
+6. Broker outages do not leak or lose credentials.
+7. DLQ replays after a fix do not double results.
 
-## 42. Kết luận
+## 42. Conclusion
 
-Message broker giúp microservices giao tiếp bất đồng bộ, giảm phụ thuộc thời gian giữa producer và consumer, hấp thụ burst và phân phối domain events cho nhiều nhóm. Nhưng broker không tự giải quyết tính đúng đắn nghiệp vụ: producer cần phát event gắn với transaction đáng tin, consumer phải idempotent, ordering phải được thiết kế theo aggregate, và retry/DLQ/replay cần có policy rõ.
+Message brokers enable microservices to communicate asynchronously, decouple producers from consumers in time, absorb bursts, and distribute domain events to many teams. Yet brokers do not solve business correctness on their own: producers must emit events tied to reliable transactions, consumers must be idempotent, ordering must follow aggregates, and retries/DLQs/replays need explicit policies.
 
-Trong Java và Spring, KafkaTemplate/@KafkaListener hoặc RabbitTemplate/@RabbitListener giúp tích hợp thuận tiện, nhưng semantics thực tế vẫn phụ thuộc broker, listener container, ACK/offset, transaction manager và cấu hình triển khai. Hãy thiết kế contract và failure behavior trước khi viết listener; dùng outbox để tránh dual-write, kiểm thử duplicate/crash/replay, bảo vệ payload và theo dõi lag đến business outcome.
+In Java and Spring, KafkaTemplate/@KafkaListener or RabbitTemplate/@RabbitListener streamline integration, though actual semantics depend on the broker, listener container, ACK/offset settings, transaction managers, and deployment configs. Design contracts and failure behaviors before writing listeners; use outbox to avoid dual writes, test duplicates/crashes/replays, protect payloads, and monitor lag through to business outcomes.
 
-**Một integration broker tốt được đánh giá bằng việc sự kiện đúng được giao và xử lý an toàn qua cả lỗi, retry, deploy và phục hồi**, chứ không chỉ bằng việc producer gửi được message hoặc consumer có log “received”.
+**Sound broker integration is judged by whether the right events are delivered and processed safely across failures, retries, deployments, and recovery**—not simply by whether producers can send messages or consumers log "received."

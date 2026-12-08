@@ -1,88 +1,88 @@
-# Phân biệt lỗi biên dịch, lỗi dệt và lỗi thực thi trong kiến trúc AOP
+# Distinguishing Compilation Errors, Weaving Errors, and Runtime Errors in AOP Architecture
 
-> **Mục tiêu học tập:** Nhận diện ba nhóm sự cố quan trọng khi xây dựng chương trình có lập trình hướng khía cạnh (Aspect-Oriented Programming, AOP): **lỗi biên dịch** (*compilation errors*), **lỗi dệt** (*weaving errors*) và **lỗi thực thi** (*runtime errors*). Hiểu rằng dệt aspect có thể diễn ra ở nhiều thời điểm khác nhau; biết truy nguyên lỗi từ thông báo, giai đoạn pipeline, pointcut, advice, bytecode, class loader và đường thực thi; áp dụng quy trình chẩn đoán có bằng chứng thay vì suy đoán từ việc advice không chạy.
+> **Learning objective:** Identify the three critical failure groups when building programs with Aspect-Oriented Programming (AOP): **compilation errors**, **weaving errors**, and **runtime errors**. Understand that aspect weaving can occur at multiple different times; trace errors from messages, pipeline stages, pointcuts, advice, bytecode, class loaders, and execution paths; and apply an evidence-based diagnostic workflow instead of guessing when advice does not run.
 
-## 1. Tại sao chương trình AOP có thêm một lớp lỗi?
+## 1. Why Do AOP Programs Have an Extra Error Layer?
 
-Trong chương trình Java thông thường, người học dễ phân biệt:
+In an ordinary Java program, learners easily distinguish:
 
-- **Biên dịch không thành công:** mã nguồn có lỗi cú pháp, kiểu dữ liệu, khai báo hoặc ràng buộc ngôn ngữ.
-- **Chạy chương trình mới phát sinh lỗi:** chẳng hạn một lời gọi ném ngoại lệ hoặc thao tác với dữ liệu không hợp lệ.
+- **Compilation failure:** source code has syntax, data type, declaration, or language-constraint errors.
+- **Runtime-only errors:** for example, a call throws an exception or operates on invalid data.
 
-Khi áp dụng AOP, còn có hoạt động **weaving**: kết hợp hành vi của aspect với chương trình ở những vị trí được mô hình join point và pointcut cho phép. Từ đây nảy sinh nhóm câu hỏi bổ sung:
+When applying AOP, there is also **weaving**: combining aspect behavior with the program at sites permitted by the join point model and pointcuts. This raises an additional group of questions:
 
-- Pointcut có hợp lệ và đúng ngữ nghĩa không?
-- Advice có thể được gắn vào loại join point yêu cầu không?
-- Bộ dệt có đọc, phân tích và biến đổi được mã liên quan không?
-- Những class nào thực sự nằm trong phạm vi weaving?
-- Mã sau weaving còn thỏa hợp đồng bytecode/JVM không?
-- Advice có thực sự chạy trên đường gọi đang quan sát không?
+- Are pointcuts valid and semantically accurate?
+- Can advice be attached to the requested join point kind?
+- Can the weaver read, analyze, and transform the relevant code?
+- Which classes are actually within weaving scope?
+- Does post-weaving code still satisfy bytecode/JVM contracts?
+- Does advice actually run along the observed call path?
 
-Một lỗi có thể xuất hiện **ngay khi build**, **khi xử lý bytecode**, **khi nạp class**, hoặc **sau khi chương trình đã chạy**. Điều quan trọng là không đồng nhất **giai đoạn phát hiện** với **bản chất nguyên nhân**.
+An error can surface **right during build**, **during bytecode processing**, **during class loading**, or **after the program has been running**. Crucially, do not equate **detection stage** with **root cause nature**.
 
-Ví dụ: một cấu hình weaving sai có thể chỉ bị phát hiện ở thời điểm nạp class. Log xuất hiện trong lúc startup, nhưng nguyên nhân vẫn nằm ở **quy tắc dệt**, không nhất thiết ở logic của phương thức nghiệp vụ.
+For instance, a bad weaving configuration might only be caught at class-loading time. Logs appear during startup, yet the root cause still lies in **weaving rules**, not necessarily in business method logic.
 
-## 2. Ba nhóm lỗi dưới góc nhìn kiến trúc
+## 2. Three Error Groups from an Architectural Perspective
 
-| Nhóm | Bản chất chính | Triệu chứng thường gặp | Hướng điều tra đầu tiên |
+| Group | Primary nature | Common symptoms | First investigation direction |
 |---|---|---|---|
-| **Lỗi biên dịch** | Mã nguồn không được trình biên dịch chấp nhận theo ngôn ngữ và hệ kiểu | Báo cú pháp sai, không tìm thấy symbol, không tương thích kiểu | Tệp/dòng nguồn, compiler, classpath, phụ thuộc |
-| **Lỗi dệt** | Không thể áp dụng hoặc xác nhận được phép kết hợp aspect với mã đích theo cơ chế weaving | Điểm dệt không hợp lệ, binding advice sai, biến đổi class thất bại, hạn chế model/weaver | Pointcut, advice binding, weaving scope, cấu hình và bytecode |
-| **Lỗi thực thi** | Chương trình đã vào runtime nhưng luồng điều khiển/dữ liệu dẫn tới lỗi | Ngoại lệ nghiệp vụ, lỗi do advice, recursion, lỗi trạng thái, lỗi liên kết class | Stack trace, dữ liệu runtime, thứ tự advice, đường gọi |
+| **Compilation errors** | Source code rejected by compiler under language and type-system rules | Syntax errors, symbol not found, incompatible types | Source file/line, compiler, classpath, dependencies |
+| **Weaving errors** | Unable to apply or validate aspect composition onto target code under the weaving mechanism | Invalid weave point, wrong advice binding, class transform failure, model/weaver limits | Pointcuts, advice bindings, weaving scope, config, and bytecode |
+| **Runtime errors** | Program entered runtime yet control/data flow leads to failure | Business exceptions, advice-induced errors, recursion, state bugs, class linkage errors | Stack trace, runtime data, advice order, call paths |
 
-Bảng giúp **phân loại nguyên nhân**, không phải cam kết luôn có ba công cụ hoặc ba pha hoàn toàn tách biệt.
+This table aids **root-cause classification**, not a promise that there are always three completely separate tools or phases.
 
-### 2.1. Thời điểm phát hiện có thể trùng nhau
+### 2.1. Detection Timings Can Overlap
 
-Một bộ dệt hoạt động **ngay trong quá trình biên dịch** có thể báo lỗi của chính hoạt động weaving trong cùng một lệnh build. Một bộ dệt lúc nạp class có thể báo lỗi khi ứng dụng đã khởi động. Do đó:
+A weaver operating **during compilation** may report weaving-step errors within the same build command. A load-time weaver may report errors once the application has started. Therefore:
 
-> **Lỗi dệt không có nghĩa lỗi chỉ xảy ra ở một thời điểm nằm giữa biên dịch và thực thi.**
+> **A weaving error does not mean an error occurring solely at one moment between compilation and execution.**
 
-Ngược lại, một lỗi `ClassNotFoundException` khi nạp class có thể do classpath/deployment sai, không phải do weaving. Cần căn cứ vào thông báo, stack trace, class đang được xử lý và giai đoạn thật sự phát sinh.
+Conversely, a `ClassNotFoundException` during class loading can stem from wrong classpath/deployment rather than weaving. Base conclusions on the message, stack trace, class being processed, and exact stage where it occurred.
 
-## 3. Pipeline khái niệm của một chương trình có AOP
+## 3. Conceptual Pipeline of an AOP Program
 
-Một cách mô hình hóa phổ biến:
+A common mental model:
 
 ~~~text
-Mã nguồn ứng dụng + mã aspect
+Application source + aspect code
               |
               v
-       Phân tích / biên dịch
+       Analyze / compile
               |
               v
-        Mã trung gian / bytecode
+    Intermediate code / bytecode
               |
               v
-       Tìm điểm dệt và áp dụng
+     Find weave points and apply
               |
               v
-          Mã đã được dệt
+          Woven code
               |
               v
-      Nạp class / xác minh / liên kết
+    Load class / verify / link
               |
               v
-        Chạy chương trình
+         Run program
               |
               v
-   Advice, phần gốc, caller, I/O...
+   Advice, base code, caller, I/O...
 ~~~
 
-Sơ đồ chỉ mang tính **khái niệm**. Trong thực tế, thứ tự và ranh giới có thể thay đổi:
+This diagram is **conceptual**. In practice, order and boundaries vary:
 
-- Một số hệ AOP **dệt trong giai đoạn biên dịch**.
-- Một số hệ AOP **dệt mã đã được biên dịch** sau đó.
-- Một số hệ AOP **dệt lúc nạp class**.
-- Một số cơ chế **chặn lời gọi bằng proxy/interceptor** tại runtime mà không biến đổi bytecode của phương thức gốc theo cùng cách.
+- Some AOP systems **weave during compilation**.
+- Some AOP systems **weave already-compiled code** afterward.
+- Some AOP systems **weave at class load time**.
+- Some mechanisms **intercept calls via proxies/interceptors** at runtime without transforming target method bytecode in the same way.
 
-Vì thế, việc phân loại lỗi cần gắn với **kiến trúc đang sử dụng**. Không nên buộc một mô hình proxy phải có cùng loại lỗi biến đổi bytecode như một bộ dệt mã.
+Thus, error classification must match **the architecture in use**. Never force a proxy model to exhibit the exact same bytecode-transformation errors as a code weaver.
 
-## 4. Lỗi biên dịch: mã nguồn không hợp lệ
+## 4. Compilation Errors: Invalid Source Code
 
-Lỗi biên dịch là lỗi xuất hiện khi trình biên dịch kiểm tra mã theo cú pháp, kiểu và các ràng buộc cần thiết.
+Compilation errors occur when the compiler validates code against syntax, types, and required constraints.
 
-Ví dụ mã Java **cố ý sai**, chỉ để minh họa lỗi kiểu:
+An **intentionally invalid** Java snippet solely to illustrate a type error:
 
 ~~~java
 class CompileErrorExample {
@@ -92,25 +92,25 @@ class CompileErrorExample {
 }
 ~~~
 
-Đoạn trên **không biên dịch được** vì phương thức khai báo trả `int` nhưng biểu thức `return` là `String`. Khi chạy `javac CompileErrorExample.java`, trình biên dịch phải từ chối mã. Văn bản và vị trí của thông báo lỗi có thể khác tùy phiên bản và môi trường, nên không gán một stdout/stderr duy nhất như hợp đồng cố định.
+The snippet above **cannot compile** because the method declares return type `int` while the `return` expression is `String`. Running `javac CompileErrorExample.java` makes the compiler reject the code. Exact wording and positions of error messages vary across versions and environments, so do not treat any single stdout/stderr text as a fixed contract.
 
-**Đây là lỗi Java**, ngay cả khi lớp nằm trong ứng dụng có dùng AOP. Không nên vội điều tra pointcut khi một dòng `return` sai kiểu ngay trong source đã giải thích thất bại.
+**This is a Java error**, even if the class sits in an AOP-enabled application. Do not rush to investigate pointcuts when a mistyped `return` line in source already explains the failure.
 
-### 4.1. Những lỗi biên dịch quen thuộc
+### 4.1. Familiar Compilation Errors
 
-- Cú pháp không đúng, thiếu dấu hoặc khai báo không hợp lệ.
-- Không tìm thấy một lớp, interface, method hoặc biến được sử dụng.
-- Kiểu tham số và kiểu trả về không tương thích.
-- Mâu thuẫn trong overload, generic hoặc modifier theo quy tắc Java.
-- Không tuân thủ quyền truy cập mà compiler kiểm tra.
-- Thư viện cung cấp API aspect không nằm đúng trên classpath/module path.
-- Mã advice viết bằng Java nhưng khai báo tham số hoặc return không thỏa hợp đồng biên dịch.
+- Invalid syntax, missing punctuation, or illegal declarations.
+- Missing class, interface, method, or variable referenced in code.
+- Incompatible parameter types and return types.
+- Conflicts in overloads, generics, or modifiers under Java rules.
+- Violations of access visibility checked by the compiler.
+- Libraries providing aspect APIs missing from classpath/module path.
+- Advice code written in Java whose parameter or return declarations violate compilation contracts.
 
-### 4.2. Không phải mọi lỗi cú pháp pointcut đều chỉ là lỗi Java
+### 4.2. Not Every Pointcut Syntax Error Is Purely a Java Error
 
-Nếu một mô hình AOP có **ngôn ngữ biểu thức pointcut riêng**, biểu thức sai có thể bị báo bởi bộ phân tích pointcut, trình biên dịch mở rộng hoặc bộ dệt. Nguồn thất bại thuộc **khâu xử lý quy tắc AOP**, dù thông báo được in trong một lệnh có tên “compile”.
+If an AOP model has its **own pointcut expression language**, malformed expressions may be reported by a pointcut parser, extended compiler, or weaver. The failure originates in **AOP rule processing**, even if printed during a command named "compile."
 
-Cần xem lớp thành phần nào phát hiện lỗi:
+Inspect which component layer detected the failure:
 
 ~~~text
 Java parser / type checker?
@@ -121,176 +121,176 @@ JVM verifier / linker?
 Application code?
 ~~~
 
-Đây là cách phân loại hữu ích hơn việc chỉ nhìn tên tiến trình đã dừng.
+This classification is far more useful than looking only at the name of the process that halted.
 
-## 5. Lỗi dệt: không thể kết hợp aspect với vị trí cần can thiệp
+## 5. Weaving Errors: Unable to Compose Aspect with Interception Site
 
-**Weaving error** chỉ vấn đề khi phân tích, lựa chọn, gắn hoặc biến đổi mã nhằm thực thi advice ở một join point được hỗ trợ.
+**Weaving error** refers to problems analyzing, selecting, binding, or transforming code to execute advice at a supported join point.
 
-Những nguyên nhân có thể xảy ra:
+Possible causes:
 
-1. **Biểu thức pointcut không hợp lệ** theo cú pháp/đặc tả công cụ.
-2. **Ràng buộc tham số advice không khớp** với dữ liệu mà join point có thể cung cấp.
-3. **Loại join point không được hỗ trợ** bởi mô hình hoặc một dạng around advice cụ thể.
-4. **Không thể đọc, biến đổi hoặc ghi class** thuộc phạm vi dệt.
-5. **Phiên bản bytecode hoặc môi trường JVM không tương thích** với công cụ weaving.
-6. **Lớp đã được nạp**, và cơ chế hiện tại không cho áp dụng thay đổi theo cách yêu cầu.
-7. **Quy tắc weaving xung đột** hoặc vi phạm một ràng buộc do bộ dệt áp đặt.
-8. **Class loader/module/access boundary** khiến quá trình kết hợp mã thất bại.
-9. **Bytecode được tạo ra không hợp lệ** và bị bộ kiểm tra JVM từ chối, nếu lỗi thực sự bắt nguồn từ mã đã được biến đổi.
+1. **Invalid pointcut expression** per tool syntax/specification.
+2. **Advice parameter bindings mismatch** the data the join point can supply.
+3. **Unsupported join point kind** in the model or for a particular `around` advice form.
+4. **Unable to read, transform, or write classes** in weaving scope.
+5. **Bytecode version or JVM environment incompatible** with the weaving tool.
+6. **Class already loaded**, and the current mechanism cannot apply changes as requested.
+7. **Conflicting weaving rules** or violation of a weaver-imposed constraint.
+8. **Class loader/module/access boundaries** causing code composition to fail.
+9. **Generated bytecode invalid** and rejected by the JVM verifier, when the error truly originates from transformed code.
 
-Không phải công cụ nào cũng có mọi nguyên nhân trên. Một số lỗi được báo là **warning**, một số là **error**, và có vấn đề chỉ xuất hiện ở runtime.
+Not every tool exhibits all causes above. Some issues are reported as **warnings**, some as **errors**, and some surface only at runtime.
 
-### 5.1. Pointcut hợp lệ nhưng không khớp không nhất thiết là lỗi dệt
+### 5.1. A Valid Pointcut with Zero Matches Is Not Necessarily a Weaving Error
 
-Nếu pointcut chọn `submit*` nhưng chương trình chỉ có `cancelOrder()`, tập khớp có thể rỗng và bộ dệt vẫn hoàn tất thành công.
-
-~~~text
-Pointcut hợp lệ + không có join point khớp
-    ≠
-Pointcut lỗi cú pháp
-    ≠
-Weaving engine thất bại
-~~~
-
-Một pointcut không khớp thường là **vấn đề độ bao phủ hoặc cấu hình**, không tự là ngoại lệ bắt buộc của bộ dệt. Công cụ có thể phát cảnh báo hoặc coi là lỗi tùy chính sách cấu hình, nhưng không được tự gán kết luận.
-
-## 6. Sai cú pháp pointcut so với sai ngữ nghĩa lựa chọn
-
-Xét hai tình huống khái niệm:
-
-**Tình huống A — sai cú pháp:**
+If a pointcut selects `submit*` yet the program only has `cancelOrder()`, the match set can be empty while the weaver completes cleanly.
 
 ~~~text
-select method-execution(  // thiếu cấu trúc bắt buộc
+Valid pointcut + zero matching join points
+    ≠
+Pointcut syntax error
+    ≠
+Weaving engine failure
 ~~~
 
-Một parser phù hợp phải từ chối biểu thức theo ngữ pháp của chính công cụ.
+An unmatched pointcut is usually a **coverage or configuration issue**, not automatically a fatal weaver exception. Tools may emit warnings or treat it as an error depending on configuration policy, so avoid jumping to conclusions.
 
-**Tình huống B — cú pháp đúng, chọn sai phạm vi:**
+## 6. Pointcut Syntax Error vs. Selection Semantic Error
+
+Consider two conceptual scenarios:
+
+**Scenario A — syntax error:**
+
+~~~text
+select method-execution(  // missing required structure
+~~~
+
+A proper parser must reject the expression under the tool's grammar.
+
+**Scenario B — valid syntax, wrong scope selected:**
 
 ~~~text
 select executions named "save*"
 ~~~
 
-Nếu ý định là chọn `submit*`, nhưng quy tắc lại chọn `save*`, biểu thức có thể hợp lệ hoàn toàn. Bộ dệt vẫn chạy; advice chỉ xuất hiện **không đúng chỗ** hoặc **không xuất hiện**.
+If intent was selecting `submit*`, yet the rule wrote `save*`, the expression may be completely valid. The weaver still runs; advice simply appears **in the wrong places** or **not at all**.
 
-Bài học:
+Lesson:
 
-- **Syntax error:** câu viết không thuộc ngôn ngữ biểu thức hợp lệ.
-- **Semantic/configuration mismatch:** câu viết được chấp nhận nhưng diễn đạt sai ý định.
-- **Coverage failure:** cơ chế không can thiệp vào đường chạy mong muốn.
+- **Syntax error:** written expression does not belong to the valid expression grammar.
+- **Semantic/configuration mismatch:** expression is accepted yet expresses the wrong intent.
+- **Coverage failure:** mechanism fails to intercept desired execution paths.
 
-Ba vấn đề này có thể có biểu hiện tương tự “không thấy advice”, nhưng cách khắc phục khác.
+These three issues can produce the same symptom ("advice not seen"), yet require different fixes.
 
-## 7. Binding của advice có thể không tương thích join point
+## 7. Advice Bindings Can Be Incompatible with Join Points
 
-Một advice có thể cần nhận:
+Advice may need to receive:
 
-- Đối số của lời gọi.
-- Đối tượng đích hoặc receiver.
-- Chữ ký của điểm can thiệp.
-- Kết quả trả về.
-- Ngoại lệ đi ra khỏi một ranh giới.
+- Call arguments.
+- Target or receiver object.
+- Signature of the interception point.
+- Return value.
+- Exception exiting a boundary.
 
-Nhưng dữ liệu nào có thể bind tùy loại join point và loại advice. Ví dụ:
+However, which data can be bound depends on join point kind and advice kind. For example:
 
-- Advice chạy **trước** không thể giả định đã có return value của lần thực thi chưa xảy ra.
-- Một constructor không có kiểu trả về thông thường như method Java.
-- Một field get/set join point (nếu có) không có cùng danh sách tham số như method execution.
-- Binding dữ liệu theo tên tham số có thể chịu giới hạn metadata và ngôn ngữ pointcut.
+- **`before`** advice cannot assume the return value of an unexecuted invocation already exists.
+- A constructor has no ordinary return type like a Java method.
+- A field get/set join point (if supported) does not have the same parameter list as method execution.
+- Binding data by parameter name can face metadata and pointcut-language limits.
 
-Nếu công cụ kiểm tra được binding lúc dệt, nó có thể từ chối một advice đòi dữ liệu không tồn tại hoặc kiểu không hợp lệ.
+If the tool validates bindings at weave time, it can reject advice demanding non-existent data or invalid types.
 
-**Không được kết luận mọi mismatch sẽ được phát hiện trước runtime.** Một số lỗi chỉ được kiểm tra khi một pointcut động khớp hoặc khi adapter nhận dữ liệu thực tế.
+**Do not conclude every mismatch is caught before runtime.** Some errors are only checked when a dynamic pointcut matches or when an adapter receives real data.
 
-## 8. Không hỗ trợ loại join point khác với không khớp điều kiện
+## 8. Unsupported Join Point Kind Differs from Condition Mismatch
 
-Đây là một phân biệt kiến trúc quan trọng.
+This is a critical architectural distinction.
 
-**Trường hợp 1 — không hỗ trợ:** Cơ chế chỉ quan sát lời gọi method qua proxy, nhưng yêu cầu là chặn **gán trường trực tiếp**.
+**Case 1 — unsupported:** Mechanism observes only method calls through a proxy, yet the requirement is intercepting **direct field assignment**.
 
-**Trường hợp 2 — không khớp:** Mô hình có hỗ trợ method execution, nhưng pointcut chỉ chọn tên `save`, còn phương thức thực tế là `send`.
+**Case 2 — unmatched:** Model supports method execution, yet the pointcut selects only the name `save`, while the real method is `send`.
 
-**Trường hợp 3 — không được dệt:** Công cụ có khả năng xử lý method execution và pointcut đúng, nhưng lớp đích bị loại khỏi weaving scope.
+**Case 3 — unwoven:** Tool handles method execution and the pointcut is right, yet the target class is excluded from weaving scope.
 
-| Trường hợp | Lỗi cốt lõi | Điều cần làm |
+| Case | Core issue | Action needed |
 |---|---|---|
-| Loại join point chưa được hỗ trợ | Giới hạn mô hình | Đổi ranh giới can thiệp hoặc cơ chế phù hợp |
-| Điểm được hỗ trợ nhưng không khớp | Điều kiện pointcut | Sửa biểu thức lựa chọn, kiểm tra ca dương/âm |
-| Điểm khớp nhưng mã chưa được dệt | Weaving scope/cấu hình | Xác minh danh sách class, class loader, thứ tự xử lý |
-| Điểm được dệt nhưng chưa xảy ra | Luồng thực thi | Kích hoạt đúng ca chạy, kiểm tra điều kiện động |
-| Advice đã chạy và ném lỗi | Hành vi runtime | Đọc stack trace, xử lý return/throw và thứ tự advice |
+| Join point kind unsupported | Model limitation | Change interception boundary or pick suitable mechanism |
+| Point supported yet unmatched | Pointcut condition | Fix selection expression, test positive/negative cases |
+| Point matches yet code unwoven | Weaving scope/config | Verify class list, class loaders, processing order |
+| Point woven yet never occurs | Execution flow | Trigger real run path, check dynamic conditions |
+| Advice ran and threw error | Runtime behavior | Read stack trace, check return/throw handling and advice order |
 
-Đừng lấy việc “không có log” làm bằng chứng bộ dệt thất bại. Đầu tiên phải chứng minh có một **sự kiện phù hợp** xảy ra trên **đường đã được can thiệp**.
+Never use "no logs" as proof the weaver failed. First prove a **matching event** actually occurred on an **intercepted path**.
 
-## 9. Compile-time weaving: lỗi dệt xuất hiện ngay lúc build
+## 9. Compile-Time Weaving: Weaving Errors Surface Right at Build Time
 
-Với **compile-time weaving**, quá trình xử lý aspect có thể diễn ra cùng giai đoạn biên dịch source. Một lệnh build có thể vừa:
+With **compile-time weaving**, aspect processing can happen alongside source compilation. One build command may simultaneously:
 
-1. Phân tích cú pháp và kiểm tra kiểu của source.
-2. Phân tích pointcut và advice.
-3. Xác định những vị trí thích hợp để kết hợp mã.
-4. Sinh bytecode đã được dệt.
+1. Parse syntax and type-check source.
+2. Parse pointcuts and advice.
+3. Identify appropriate locations to compose code.
+4. Emit woven bytecode.
 
-Nếu bước 1 lỗi, có thể là lỗi biên dịch Java. Nếu bước 2/3/4 lỗi, nguyên nhân có thể là **weaving**, nhưng vẫn nằm trong **cùng phiên build**.
+If step 1 fails, it may be a Java compilation error. If steps 2/3/4 fail, the cause may be **weaving**, even inside **the same build run**.
 
-### 9.1. Hậu quả với cách đọc log
+### 9.1. Consequences for Reading Build Logs
 
-Khi một lệnh build báo “failed”, hãy kiểm tra:
+When a build command reports "failed," check:
 
-- Thông báo chỉ ra lỗi ở **source Java** hay biểu thức pointcut?
-- Stack trace bắt đầu ở **compiler** hay **weaving component**?
-- Vấn đề liên quan một class cụ thể đang được biến đổi?
-- Có báo “không thể áp dụng advice”, “binding mismatch”, “không hỗ trợ version” hay không?
-- Có nhiều lỗi: lỗi đầu tiên khiến các lỗi tiếp theo chỉ là hậu quả dây chuyền?
+- Does the message point to **Java source** or a pointcut expression?
+- Does the stack trace start in the **compiler** or **weaving component**?
+- Does the issue concern a specific class being transformed?
+- Does it report "cannot apply advice," "binding mismatch," or "unsupported version"?
+- Are there multiple errors where the first error causes cascading downstream errors?
 
-Chỉ sau khi xác định giai đoạn gây lỗi mới chọn đúng hướng sửa.
+Only after identifying the failing stage can you choose the right fix direction.
 
-## 10. Post-compile / binary weaving: mã đã biên dịch nhưng chưa dệt được
+## 10. Post-Compile / Binary Weaving: Code Compiled Yet Cannot Be Woven
 
-Một số kiến trúc dệt **bytecode đầu vào đã được biên dịch**. Khi đó:
+Some architectures weave **already-compiled input bytecode**. Then:
 
 ~~~text
-Source Java hợp lệ
+Valid Java source
         |
         v
-    .class ban đầu
+    initial .class
         |
         v
    Binary weaving
         |
         v
-   .class được dệt
+    woven .class
 ~~~
 
-Một dự án có thể `javac` thành công nhưng bước dệt binary thất bại vì:
+A project can pass `javac` cleanly yet fail binary weaving because:
 
-- Class file có cấu trúc/phiên bản không tương thích với bộ dệt.
-- Một thư viện phụ thuộc hoặc class metadata cần để phân tích chưa có.
-- Quá trình ghi output bị hạn chế quyền hoặc cấu hình sai.
-- Một quy tắc aspect không áp dụng hợp lệ lên bytecode được chọn.
-- Bộ dệt gặp trường hợp mã sinh hoặc tổ hợp class chưa được hỗ trợ.
+- Class files have a structure/version incompatible with the weaver.
+- A dependent library or class metadata needed for analysis is missing.
+- Writing outputs lacks permissions or is misconfigured.
+- An aspect rule cannot validly apply to selected bytecode.
+- The weaver hits an unsupported generated-code or class construct.
 
-**Không nên sửa source Java chỉ vì bước sau biên dịch báo lỗi** nếu log đã chỉ ra lỗi nằm ở compatibility hoặc cấu hình dệt. Cần cô lập input/output của bộ dệt và xác minh chính xác class bị ảnh hưởng.
+**Do not edit Java source solely because a post-compile step errored** if logs point to compatibility or weaving configuration. Isolate the weaver's inputs/outputs and verify the exact affected class.
 
-### 10.1. Hỏi bộ dệt đã xử lý mã nào?
+### 10.1. Ask Which Code the Weaver Processed
 
-Có ba trạng thái khác nhau:
+There are three distinct states:
 
 ~~~text
-Không tìm thấy class cần xử lý
-Tìm thấy class nhưng không có join point match
-Tìm thấy class và match, nhưng dệt thất bại
+Target class not found for processing
+Class found yet zero join points matched
+Class found and matched, yet weaving failed
 ~~~
 
-Chúng không thể được xử lý bằng cùng một cách. Một tình huống không match có thể hoàn toàn hợp lệ, còn tình huống thứ ba là thất bại kỹ thuật thực sự.
+They cannot be handled identically. Zero matches may be completely valid, whereas the third case is a true technical failure.
 
-## 11. Load-time weaving: lỗi dệt có thể xuất hiện khi chương trình khởi động
+## 11. Load-Time Weaving: Weaving Errors Can Surface at Application Startup
 
-Với **load-time weaving**, bộ dệt xử lý class khi nó đang được nạp hoặc khi một cơ chế instrumentation phù hợp can thiệp vào quá trình tải class.
+With **load-time weaving**, the weaver processes classes as they load or when a suitable instrumentation hook intercepts class loading.
 
-Có thể mô tả:
+This can be depicted as:
 
 ~~~text
 Application starts
@@ -308,69 +308,69 @@ Class verifier and linker
 Class usable by runtime
 ~~~
 
-Vì vậy, stack trace ở startup có thể chứa lỗi từ bộ dệt. Không có lý do để gọi mọi lỗi trong startup là “lỗi logic runtime của business”.
+Therefore, startup stack traces can contain errors from the weaver. There is no reason to label every startup error a "business runtime logic bug."
 
-### 11.1. Cấu hình nạp lớp
+### 11.1. Class-Loading Configuration
 
-Các vấn đề thường cần kiểm tra:
+Common checks:
 
-- Cơ chế weaving đã được kích hoạt đúng cách chưa?
-- Class có được nạp bởi class loader nằm trong phạm vi dự kiến không?
-- Class có bị nạp **trước** khi cơ chế weaving có hiệu lực không?
-- Những class/library có thể bị loại khỏi vùng dệt không?
-- Cơ chế có hỗ trợ class file version mà compiler đang phát sinh không?
-- Có nhiều phiên bản của cùng loại runtime/API AOP trên classpath không?
-- JVM có cho phép biến đổi class ở giai đoạn được yêu cầu không?
+- Was the weaving mechanism activated properly?
+- Was the class loaded by a class loader inside the expected scope?
+- Was the class loaded **before** the weaving mechanism took effect?
+- Were certain classes/libraries excluded from the weaving region?
+- Does the mechanism support the class-file version emitted by the compiler?
+- Are multiple versions of the same AOP runtime/API present on the classpath?
+- Does the JVM allow transforming classes at the requested phase?
 
-Một ứng dụng có thể hoạt động với lời gọi thông thường nhưng **không có advice** nếu những class quan trọng không đi qua cơ chế dệt. Đó có thể là **mismatch về phạm vi** thay vì lỗi có exception rõ ràng.
+An application may work with normal calls yet have **no advice** if critical classes bypass the weaving mechanism. That can be a **scope mismatch** rather than an explicit exception.
 
-### 11.2. Khi nào cần quan tâm việc class đã nạp?
+### 11.2. When to Care About Already-Loaded Classes?
 
-Một số kỹ thuật có thể biến đổi class ở thời điểm nạp nhưng không tự hỗ trợ mọi trường hợp **retransform** hoặc thay đổi cấu trúc sau khi class đã được định nghĩa. Cần kiểm tra điều kiện thực tế của công cụ, không giả định bật cấu hình vào bất kỳ lúc nào cũng dệt lại mã đã nạp.
+Some techniques transform classes at load time without automatically supporting all **retransformation** cases or structural changes after a class has been defined. Check actual tool constraints instead of assuming toggling config at any moment reweaves already-loaded code.
 
-## 12. JVM verification, linkage và lỗi “nằm ở ranh giới”
+## 12. JVM Verification, Linkage, and "Boundary" Errors
 
-Sau khi mã được dệt, JVM còn có các giai đoạn xác minh và liên kết. Những lỗi như **VerifyError**, **ClassFormatError**, **NoClassDefFoundError**, **NoSuchMethodError** hoặc **IllegalAccessError** có thể xuất hiện ở những tình huống khác nhau.
+After code is woven, the JVM still performs verification and linking phases. Errors such as **`VerifyError`**, **`ClassFormatError`**, **`NoClassDefFoundError`**, **`NoSuchMethodError`**, or **`IllegalAccessError`** can arise in various situations.
 
-**Không phải cứ gặp các tên lỗi đó là lỗi dệt.** Cần xem nguyên nhân:
+**Encountering those error names does not automatically prove a weaving bug.** Inspect the cause:
 
-| Hiện tượng | Những khả năng phải phân biệt |
+| Symptom | Possibilities to distinguish |
 |---|---|
-| `VerifyError` | Bytecode không thỏa quy tắc xác minh; có thể do biến đổi không hợp lệ, cũng có thể do input/công cụ khác |
-| `ClassFormatError` | Cấu trúc class file không hợp lệ; xác định class gốc hay class sau biến đổi |
-| `NoClassDefFoundError` | Class cần thiết không có ở thời điểm liên kết/thực thi hoặc khởi tạo class trước đó thất bại |
-| `NoSuchMethodError` | Mã biên dịch tham chiếu một method không có trong phiên bản class thực tế; thường liên quan mismatch nhị phân |
-| `IllegalAccessError` | Vi phạm điều kiện truy cập trong quá trình liên kết/thực thi |
-| `ExceptionInInitializerError` | Khởi tạo class bằng static initializer thất bại; có thể là lỗi logic hoặc tương tác với mã dệt |
+| `VerifyError` | Bytecode violates verification rules; may stem from invalid transform, or from input/another tool |
+| `ClassFormatError` | Invalid class file structure; determine whether original or post-transform class |
+| `NoClassDefFoundError` | Required class missing at link/run time, or prior class initialization failed |
+| `NoSuchMethodError` | Compiled code references a method absent in the runtime class version; often binary mismatch |
+| `IllegalAccessError` | Access constraint violated during linking/execution |
+| `ExceptionInInitializerError` | Static initializer failed; can be logic bug or interaction with woven code |
 
-Nếu bytecode nguyên gốc chạy hợp lệ nhưng cùng input sau weaving gây `VerifyError`, chứng cứ hướng tới **vấn đề biến đổi / tương thích bytecode**. Tuy nhiên muốn kết luận cần kiểm tra thật sự hai artifact tương ứng và tránh nhầm classpath.
+If original bytecode runs cleanly yet the same input after weaving throws `VerifyError`, evidence points toward **bytecode transformation / compatibility issues**. Still, draw final conclusions only after inspecting both artifacts and ruling out classpath mismatches.
 
-## 13. Lỗi thực thi: khi chương trình đã vào luồng xử lý
+## 13. Runtime Errors: When Execution Enters Processing Flow
 
-Sau khi phần cần thiết được biên dịch, dệt và nạp thành công, chương trình vẫn có thể gặp lỗi:
+Even after everything compiles, weaves, and loads cleanly, the program can still fail:
 
-- `NullPointerException`, `IllegalArgumentException` hoặc lỗi nghiệp vụ.
-- Advice đọc đối số theo vị trí sai hoặc ép kiểu sai.
-- Advice thiếu kiểm tra `null` đối với target hoặc argument.
-- Around advice **quên gọi continuation/proceed**, khiến nghiệp vụ bị bỏ qua.
-- Around advice **gọi proceed nhiều lần**, tạo tác dụng phụ lặp khi cơ chế cho phép.
-- Advice ghi log hoặc serialize object rồi tự ném lỗi.
-- Advice thay return value không tương thích hoặc che mất ngoại lệ gốc.
-- Các advice lồng nhau tương tác sai về thứ tự, ngữ cảnh hoặc trạng thái.
-- Một lời gọi bị tái chặn gây đệ quy và cạn stack.
-- Cạnh tranh dữ liệu hoặc rò trạng thái khi chạy đồng thời.
+- `NullPointerException`, `IllegalArgumentException`, or business errors.
+- Advice reading an argument at the wrong index or casting to the wrong type.
+- Advice missing `null` checks on target or arguments.
+- Around advice **forgetting to call continuation/`proceed`**, skipping business logic.
+- Around advice **calling `proceed` multiple times**, creating duplicate side effects when permitted.
+- Advice logging or serializing objects and throwing errors itself.
+- Advice replacing return values incompatibly or masking original exceptions.
+- Nested advices interacting incorrectly regarding order, context, or state.
+- A call getting re-intercepted, causing recursion and stack overflow.
+- Data races or leaked state under concurrency.
 
-Đây là các ví dụ về **hành vi runtime**, nhưng nguồn gây lỗi có thể nằm trong advice hoặc trong nghiệp vụ gốc. Vì vậy cần phân biệt **“ngoại lệ của ứng dụng có AOP”** với **“ngoại lệ do chính aspect gây ra”**.
+These are examples of **runtime behavior**, yet the source of error can lie in advice or in original business logic. Thus distinguish **"exception in an AOP application"** from **"exception caused by the aspect itself."**
 
-### 13.1. Runtime exception không đồng nghĩa lỗi dệt
+### 13.1. A Runtime Exception Does Not Equal a Weaving Error
 
-Nếu aspect đã được dệt chính xác và advice dùng `args[2]` trong khi chỉ có hai đối số, `ArrayIndexOutOfBoundsException` phát sinh là lỗi của **logic advice lúc chạy**.
+If an aspect was woven properly and advice accesses `args[2]` when only two arguments exist, the resulting `ArrayIndexOutOfBoundsException` is a bug in **runtime advice logic**.
 
-Bộ dệt có thể hoàn toàn đúng khi đưa advice vào join point. Không nên “sửa cấu hình weaving” trước khi kiểm tra phép truy cập mảng.
+The weaver may have worked flawlessly inserting advice at the join point. Do not "fix weaving config" before checking that array indexing.
 
-## 14. Thứ tự thời điểm: lỗi ở phần gốc và lỗi ở advice
+## 14. Timing Order: Errors in Base Code vs. Errors in Advice
 
-Xét chuỗi:
+Consider the chain:
 
 ~~~text
 Caller
@@ -391,34 +391,34 @@ After/finally advice C
 Caller
 ~~~
 
-Lỗi có thể xảy ra ở nhiều nơi:
+Errors can occur at multiple spots:
 
-1. **A ném trước proceed:** B và phần gốc có thể chưa chạy.
-2. **B ném trước phần gốc:** phương thức nghiệp vụ có thể chưa được gọi.
-3. **Phần gốc ném lỗi:** lỗi có thể được C/A quan sát nếu semantics và cấu trúc bao cho phép.
-4. **C ném trong cleanup:** lỗi mới có thể che mất lỗi từ phần gốc.
-5. **A bắt rồi chuyển lỗi:** caller có thể thấy lỗi đã được chuyển dạng, không phải exception ban đầu.
+1. **A throws before proceed:** B and original method may not run.
+2. **B throws before original method:** business method may never be called.
+3. **Original method throws:** error can be observed by C/A if semantics and wrapping structure permit.
+4. **C throws during cleanup:** new error can mask the original method's error.
+5. **A catches and translates error:** caller sees the translated error, not the initial exception.
 
-Không có một thứ tự advice chung áp dụng cho mọi cơ chế; ví dụ trên minh họa một **chuỗi giả định đã được sắp xếp**.
+There is no single advice ordering across all mechanisms; the example above illustrates a **hypothetical ordered chain**.
 
-### 14.1. Dấu hiệu trong stack trace
+### 14.1. Clues in Stack Traces
 
-Nếu stack trace có lớp trung gian/proxy hoặc mã đã dệt, không có nghĩa thành phần đó là nguyên nhân. Nó có thể chỉ là **khung bao** mà ngoại lệ nghiệp vụ đi xuyên qua.
+Seeing intermediary/proxy layers or woven code in a stack trace does not mean that component is the root cause. It may simply be a **wrapping frame** that the business exception passed through.
 
-Cần tìm **điểm tạo lỗi đầu tiên có ý nghĩa**, thông điệp và chuỗi `cause` hoặc `suppressed`; không chỉ chọn khung đầu tiên có tên “interceptor”.
+Locate the **first meaningful error creation site**, message, and `cause` or `suppressed` chain; do not simply pick the first frame named "interceptor."
 
-## 15. Ví dụ Java 17 hoàn chỉnh: mô phỏng lỗi cấu hình can thiệp và lỗi runtime
+## 15. Complete Java 17 Example: Simulating Interception Config Errors and Runtime Errors
 
-Ví dụ dưới đây tạo một mô hình **đơn giản, tự chứa** để quan sát khác biệt:
+The example below constructs a **simple, self-contained** model to observe differences:
 
-- **Kiểm tra kế hoạch can thiệp trước khi tạo proxy**: một mô phỏng lỗi ở bước chuẩn bị/dệt khi yêu cầu một method không có.
-- **Tạo proxy hợp lệ**: phương thức mục tiêu tồn tại và adapter hoạt động.
-- **Nghiệp vụ ném lỗi tại runtime**: một lời gọi có `amount` âm gây lỗi.
-- **Đường gọi trực tiếp không qua proxy**: nghiệp vụ vẫn chạy, nhưng không in dòng intercept.
+- **Validating interception plan before creating proxy**: simulating an error at preparation/weaving step when requesting a non-existent method.
+- **Creating a valid proxy**: target method exists and adapter works.
+- **Business throwing at runtime**: a call with negative `amount` throws an error.
+- **Direct path bypassing proxy**: business logic still runs, without printing intercept lines.
 
-**Chú ý:** Java Dynamic Proxy trong ví dụ **không thực hiện bytecode weaving**. Hàm `validatePlan` chỉ mô phỏng việc kiểm tra một kế hoạch dệt để dạy cách phân loại lỗi. Không gọi kết quả này là lỗi của một bộ dệt AOP cụ thể.
+**Note:** Java Dynamic Proxy in this example **does not perform bytecode weaving**. `validatePlan` merely simulates checking a weaving plan to teach error classification. Do not label this output a bug of any specific AOP weaver.
 
-Lưu file **`WeavingDiagnosticsDemo.java`**:
+Save file **`WeavingDiagnosticsDemo.java`**:
 
 ~~~java
 import java.lang.reflect.InvocationTargetException;
@@ -505,14 +505,14 @@ public class WeavingDiagnosticsDemo {
 }
 ~~~
 
-Biên dịch và chạy trên JDK 17 hoặc mới hơn:
+Compile and run on JDK 17 or newer:
 
 ~~~bash
 javac WeavingDiagnosticsDemo.java
 java WeavingDiagnosticsDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 phase: configuration
@@ -525,425 +525,425 @@ phase: configuration
 [direct] OK:4
 ~~~
 
-### 15.1. Tại sao đây không phải minh họa một lỗi biên dịch thật?
+### 15.1. Why Does This Not Demonstrate a Real Compilation Error?
 
-Tệp Java hợp lệ nên `javac` có thể tạo class thành công. Kế hoạch sai `refund/1` chỉ được chương trình kiểm tra **khi chạy `main`**. Nó mô phỏng một phép kiểm tra ở **giai đoạn chuẩn bị cơ chế can thiệp**, không phải một compiler error và cũng không phải lỗi dệt bytecode thật.
+The Java file is valid, so `javac` produces classes cleanly. The invalid plan `refund/1` is checked by the program **when running `main`**. It simulates a check during **interception setup**, not a compiler error and not a real bytecode weaving error.
 
-Nếu một công cụ AOP có phân tích binding/pointcut ở compile-time thì chính sách tương ứng có thể bị bác bỏ sớm hơn. Cách thực hiện cụ thể tùy công cụ.
+If an AOP tool analyzes bindings/pointcuts at compile time, the corresponding policy could be rejected earlier. Specifics depend on the tool.
 
-### 15.2. Phân biệt plan-error và runtime-error
+### 15.2. Distinguishing `plan-error` from `runtime-error`
 
-`[plan-error] no matching method: refund/1` nghĩa là **yêu cầu chuẩn bị điểm can thiệp** không tìm thấy phương thức tương ứng theo quy tắc đơn giản trong demo.
+`[plan-error] no matching method: refund/1` means **the interception preparation request** found no matching method under the demo's simple rule.
 
-`[runtime-error] negative amount` nghĩa là **nghiệp vụ `charge` đã được gọi** với dữ liệu không hợp lệ và tự ném `IllegalArgumentException`.
+`[runtime-error] negative amount` means **business `charge` was invoked** with invalid data and itself threw `IllegalArgumentException`.
 
-Hai dòng có thể cùng xuất hiện trong một lần chạy nhưng nằm ở **hai loại nguyên nhân khác nhau**. Không nên sửa pointcut khi lỗi thực tế là `amount < 0`.
+Both lines can appear in the same run yet stem from **two different cause categories**. Do not edit pointcuts when the real error is `amount < 0`.
 
-### 15.3. Vì sao cần xử lý `InvocationTargetException`?
+### 15.3. Why Handle `InvocationTargetException`?
 
-`Method.invoke` dùng reflection có thể bọc ngoại lệ của method đích trong `InvocationTargetException`. Handler giải lớp bọc và ném lại `wrapped.getCause()`.
+Reflection's `Method.invoke` may wrap exceptions from the target method inside `InvocationTargetException`. The handler unwraps it and rethrows `wrapped.getCause()`.
 
-Điều này giúp caller nhận `IllegalArgumentException("negative amount")` trong ví dụ. Nếu không giải bọc đúng, hiện tượng runtime có thể bị biến dạng thành lỗi reflection/proxy. Đây là đặc điểm của **adapter dùng reflection**, không phải mọi weaving engine đều xử lý ngoại lệ giống cách này.
+This lets the caller receive `IllegalArgumentException("negative amount")` in the example. Without proper unwrapping, runtime symptoms can be distorted into reflection/proxy errors. That is a trait of **reflection-based adapters**, not how every weaving engine handles exceptions.
 
-### 15.4. Trường hợp direct cho thấy điều gì?
+### 15.4. What Does the `direct` Case Show?
 
-`target.charge(4)` trả `OK:4` mà không có dòng `[intercept]`. Nguyên nhân là đường gọi **không đi qua proxy**.
+`target.charge(4)` returns `OK:4` with no `[intercept]` line. The reason is the call path **does not pass through the proxy**.
 
-Đây **không phải lỗi biên dịch**, **không phải lỗi của bộ dệt bytecode**, và **không phải bằng chứng method không được chạy**. Nó là sự khác biệt giữa **đường đi qua cơ chế chặn** và **đường gọi trực tiếp**.
+This is **not a compilation error**, **not a bytecode weaver bug**, and **not proof the method failed to run**. It is the difference between **paths going through an interception mechanism** and **direct calls**.
 
-Nếu một chương trình yêu cầu mọi lời gọi đều được ghi, phải kiểm tra kiến trúc điểm can thiệp, không chỉ tìm exception.
+If a program requires all calls to be logged, inspect the interception-point architecture rather than looking only for exceptions.
 
-## 16. Lỗi không xuất hiện dưới dạng exception: “advice biến mất”
+## 16. Errors That Do Not Appear as Exceptions: "Vanishing Advice"
 
-Một trong những trường hợp khó nhất là chương trình **vẫn chạy và trả kết quả đúng** nhưng advice không xuất hiện như dự kiến.
+One of the hardest cases is when the program **runs and returns right results** yet expected advice never appears.
 
-Có ít nhất sáu khả năng:
+There are at least six possibilities:
 
-1. Pointcut hợp lệ nhưng không khớp với tên/chữ ký.
-2. Điều kiện động không đúng ở lần gọi.
-3. Loại join point cần quan sát không nằm trong mô hình công cụ.
-4. Class nằm ngoài vùng weaving hoặc được nạp qua đường khác.
-5. Caller đi thẳng tới target thay vì proxy/interceptor.
-6. Nhánh mã có join point chưa từng được thực thi trong ca thử.
+1. Pointcut is valid yet does not match the name/signature.
+2. Dynamic condition evaluates false on that invocation.
+3. Observed join point kind is absent from the tool's model.
+4. Class lies outside weaving scope or loaded via another path.
+5. Caller goes straight to target instead of proxy/interceptor.
+6. Code branch containing the join point never executed in the test run.
 
-Ngoài ra, còn có thể có vấn đề ở **kênh log**: advice đã chạy nhưng mức log bị lọc, sink không ghi, dữ liệu bị drop hoặc sự kiện ghi không đúng nhãn.
+Additionally, there can be issues in the **logging channel**: advice ran yet log levels filtered it, sinks dropped it, data was sampled out, or events were tagged differently.
 
-Vì vậy, “không thấy log” chỉ là **triệu chứng**. Hãy thiết kế một advice/điểm kiểm thử có thể quan sát bằng bộ đếm hoặc sự kiện độc lập, đồng thời kiểm tra trực tiếp phần gốc có được gọi hay không.
+Therefore, "no logs seen" is merely a **symptom**. Design observable advice/test hooks with independent counters or events while directly verifying whether the base method ran.
 
-## 17. Quy trình điều tra khi advice không chạy
+## 17. Investigation Procedure When Advice Does Not Run
 
-Thực hiện từ đơn giản đến phức tạp:
+Proceed from simple to complex:
 
-1. **Xác nhận code path:** dòng nghiệp vụ dự kiến có thật sự được chạy?
-2. **Xác nhận loại join point:** điểm đang cần chặn là method call, execution, constructor, field access hay sự kiện khác?
-3. **Kiểm tra support:** cơ chế hiện tại có hỗ trợ loại điểm ấy không?
-4. **Kiểm tra pointcut:** tên, chữ ký, metadata, điều kiện AND/OR/NOT có đúng không?
-5. **Kiểm tra điều kiện động:** giá trị đối số/receiver/cflow có khớp lần chạy này không?
-6. **Kiểm tra weaving scope:** class/package/module có nằm trong vùng xử lý?
-7. **Kiểm tra class loading:** class đã được nạp trước lúc dệt chưa; runtime có đúng cấu hình?
-8. **Kiểm tra runtime path:** lời gọi có đi qua proxy/adapter nếu cơ chế yêu cầu?
-9. **Kiểm tra advice:** có thực thi nhưng log bị lọc hoặc bị lỗi trước khi in không?
-10. **Kiểm tra sự phối hợp:** advice bao ngoài có short-circuit khiến advice phía trong không chạy không?
+1. **Confirm code path:** did the expected business line actually execute?
+2. **Confirm join point kind:** is the point to intercept method call, execution, constructor, field access, or another event?
+3. **Check support:** does the current mechanism support that point kind?
+4. **Check pointcut:** are name, signature, metadata, and AND/OR/NOT conditions right?
+5. **Check dynamic conditions:** did argument values/receiver/cflow match this run?
+6. **Check weaving scope:** are class/package/module within processing scope?
+7. **Check class loading:** did the class load before weaving activated; is runtime config right?
+8. **Check runtime path:** did calls pass through proxy/adapter if required by mechanism?
+9. **Check advice:** did it execute yet get filtered out or fail before printing?
+10. **Check coordination:** did outer advice short-circuit, preventing inner advice from running?
 
-Không nên thay đồng thời pointcut, class loader, thứ tự advice và logic nghiệp vụ; như vậy sẽ đánh mất khả năng xác định **thay đổi nào giải quyết vấn đề**.
+Never change pointcuts, class loaders, advice order, and business logic simultaneously; otherwise you lose the ability to tell **which change solved the issue**.
 
-## 18. Quy trình điều tra lỗi dệt có thông báo rõ ràng
+## 18. Investigation Procedure When Weaving Fails with Clear Errors
 
-Khi công cụ báo không thể weave, hãy giữ nguyên văn những thông tin sau:
+When a tool reports it cannot weave, preserve verbatim:
 
-- **Văn bản lỗi và mã lỗi**, nếu có.
-- **Giai đoạn**: compile-time, binary weaving hay load-time.
-- **Class hoặc vị trí mã** đang được xử lý.
-- **Pointcut/advice** được cho là liên quan.
-- **Compiler, JVM, weaving runtime** và phiên bản phù hợp.
-- **Classpath/module path/class loader** có liên quan.
-- **Nguyên nhân gốc** trong chuỗi cause, không chỉ thông báo cấp cao.
-- **Artifact đầu vào và đầu ra** nếu có thể giữ an toàn để đối chiếu.
+- **Error text and error code**, if present.
+- **Stage:** compile-time, binary weaving, or load-time.
+- **Class or code location** being processed.
+- **Pointcut/advice** thought to be involved.
+- **Compiler, JVM, weaving runtime**, and relevant versions.
+- **Classpath/module path/class loader** involved.
+- **Root cause** in the `cause` chain, not only top-level messages.
+- **Input and output artifacts** if safely retained for comparison.
 
-Sau đó phân nhóm:
+Then categorize:
 
 ~~~text
-Ngôn ngữ / cú pháp?
-Binding / loại join point?
-Khả năng hỗ trợ / phiên bản bytecode?
-Phạm vi weaving / loading?
-Tạo bytecode / verification / linkage?
-Lỗi riêng của mã nghiệp vụ sau khi advice chạy?
+Language / syntax?
+Binding / join point kind?
+Tool support / bytecode version?
+Weaving / loading scope?
+Bytecode emission / verification / linkage?
+Business code bug after advice ran?
 ~~~
 
-Nếu có lỗi verification của class đã được xử lý, cần kiểm tra cả **artifact trước** và **sau weaving**, cùng JVM/tool versions. Không tự sửa logic nghiệp vụ khi chưa chứng minh code nghiệp vụ là nguồn lỗi.
+If a processed class fails verification, inspect both **pre-weave** and **post-weave** artifacts along with JVM/tool versions. Do not alter business logic without proving business code caused the error.
 
-## 19. Chẩn đoán với công cụ Java phổ biến
+## 19. Diagnosing with Common Java Tools
 
-Các công cụ Java có thể giúp phân tách nguồn lỗi dù không phụ thuộc một framework AOP.
+Standard Java tools help isolate error sources independently of AOP frameworks.
 
-### 19.1. Kiểm tra compile Java
+### 19.1. Checking Java Compilation
 
 ~~~bash
 javac -Xlint:all WeavingDiagnosticsDemo.java
 ~~~
 
-Lệnh trên yêu cầu `javac` hiển thị cảnh báo bổ sung mà compiler hỗ trợ, không biến compiler Java chuẩn thành một engine weaving AOP. Một file compile được không chứng minh pointcut, aspect hay cấu hình dệt đều đúng.
+This asks `javac` to emit extra supported warnings; it does not turn the standard Java compiler into an AOP weaving engine. A file compiling cleanly does not prove pointcuts, aspects, or weaving config are right.
 
-### 19.2. Xem bytecode
+### 19.2. Inspecting Bytecode
 
 ~~~bash
 javap -c -p WeavingDiagnosticsDemo
 ~~~
 
-`javap` giúp xem bytecode của class có thể truy cập được. Nếu có artifact **trước và sau weaving** dưới dạng riêng biệt, việc so sánh bytecode có thể hỗ trợ xác định mã dệt đã được áp dụng. Không có thay đổi trong một class cụ thể chưa tự chứng minh toàn bộ hệ thống không được weaving; có thể điểm can thiệp nằm ở class/call site khác.
+`javap` inspects bytecode of accessible classes. If you have **pre- and post-weaving** artifacts separately, comparing bytecode helps confirm woven code was injected. Seeing no change in one specific class does not by itself prove the whole system went unwoven; interception sites may reside in another class/call site.
 
-### 19.3. Theo dõi class loading trên JDK hiện đại
+### 19.3. Tracking Class Loading on Modern JDKs
 
 ~~~bash
 java -Xlog:class+load=info WeavingDiagnosticsDemo
 ~~~
 
-Lệnh minh họa yêu cầu JVM ghi thêm thông tin class loading. Output có thể rất dài và phụ thuộc môi trường; vì vậy **không đưa stdout cố định** cho lệnh này. Log tải class giúp tìm tên/nguồn của class được nạp, nhưng không tự cho biết pointcut có match hay advice có chạy hay không.
+This illustrative command asks the JVM to log extra class-loading details. Output can be huge and environment-dependent; hence **no fixed stdout** is given for it. Class-load logs help find names/sources of loaded classes, yet do not indicate whether pointcuts matched or advice ran.
 
-### 19.4. Kiểm tra JVM verification
+### 19.4. Checking JVM Verification
 
-Một số tình huống có thể thử:
+In some scenarios you can try:
 
 ~~~bash
 java -Xverify:all WeavingDiagnosticsDemo
 ~~~
 
-Lệnh yêu cầu JVM xác minh bytecode theo chế độ được hỗ trợ. Nó có thể giúp phát hiện một số lỗi class file; không bảo đảm chứng minh toàn bộ ngữ nghĩa AOP đúng.
+This requests the JVM verify bytecode under supported mode. It can surface certain class-file defects, yet does not guarantee all AOP semantics are correct.
 
-**Nguyên tắc:** dùng công cụ để **thu thập bằng chứng theo giả thuyết**, không chạy hàng loạt tùy chọn rồi gắn nhãn lỗi theo dòng log xuất hiện đầu tiên.
+**Principle:** use tools to **gather hypothesis-driven evidence**, rather than running heaps of flags and blaming whatever log line prints first.
 
-## 20. Cẩn thận với lỗi classpath và binary compatibility
+## 20. Beware of Classpath and Binary Compatibility Errors
 
-Một hệ thống có thể:
+A system might:
 
-1. Biên dịch với phiên bản thư viện A.
-2. Dệt với metadata/phiên bản B.
-3. Chạy với phiên bản C.
+1. Compile against library version A.
+2. Weave against metadata/version B.
+3. Run against version C.
 
-Nếu các phiên bản không tương thích, lỗi có thể xuất hiện dưới dạng **linkage error** khi nạp hoặc gọi method.
+If versions are incompatible, errors can appear as **linkage errors** at load or invocation time.
 
-Một `NoSuchMethodError` có thể bắt nguồn từ việc class thực tế ở runtime **không còn method** mà bytecode đang tham chiếu. Có thể do thư viện bị thay, khác nhánh build, class loader lấy sai bản hoặc quá trình tạo mã. **Không có lý do để tự kết luận lỗi pointcut** chỉ vì dự án có dùng AOP.
+A `NoSuchMethodError` can come from the actual runtime class **no longer having a method** referenced by bytecode—perhaps due to swapped libraries, mismatched build branches, wrong version picked by a class loader, or code generation. **There is no reason to blame pointcuts automatically** just because the project uses AOP.
 
-Một quy trình xác minh hữu ích:
+Useful verification checklist:
 
-- Cùng một bộ artifact đã build có được dùng khi weave và run không?
-- Có jar/class trùng tên trên classpath hoặc module path không?
-- Compiler và runtime dùng JDK tương thích không?
-- Nếu có mã sinh/dệt, output cuối có được đóng gói và triển khai đúng bản?
-- Lỗi bắt đầu trước hay sau lúc class được tải/định nghĩa?
+- Were identical built artifacts used for weaving and running?
+- Are duplicate JARs/classes present on classpath or module path?
+- Do compiler and runtime use compatible JDKs?
+- If generated/woven code exists, was the final output properly packaged and deployed?
+- Did the error begin before or after the class was loaded/defined?
 
-## 21. Khi nào runtime error thật sự do advice?
+## 21. When Is a Runtime Error Truly Caused by Advice?
 
-Một số dấu hiệu thường gặp:
+Common signs:
 
-### 21.1. Kiểu đối số không như giả định
+### 21.1. Assumed Argument Type Mismatch
 
-Advice đọc đối số thứ hai rồi ép sang `String`, nhưng thực tế là `Integer`: xảy ra `ClassCastException` nếu code không kiểm tra kiểu.
+Advice reads the second argument and casts to `String`, yet runtime passes `Integer`: `ClassCastException` occurs if code omits type checks.
 
-**Khắc phục:** binding theo descriptor rõ, kiểm tra kiểu, không suy từ tên method.
+**Fix:** bind explicitly by descriptor, check types, never infer from method names.
 
-### 21.2. `null` hoặc object lifecycle
+### 21.2. `null` or Object Lifecycle
 
-Advice đọc `this` hoặc target ngay tại giai đoạn khởi tạo mà đối tượng chưa có trạng thái mong đợi: có thể xuất hiện NPE hoặc phá bất biến.
+Advice reads `this` or target during initialization before the object reaches expected invariants: NPEs or broken invariants may occur.
 
-**Khắc phục:** xác định loại join point và thời điểm quan sát chính xác.
+**Fix:** determine exact join point kind and observation timing.
 
-### 21.3. Advice gọi lại chính điểm đang bị chặn
+### 21.3. Advice Re-Invokes the Intercepted Point
 
-Một advice gọi trực tiếp một method qua cùng ranh giới interceptor, dẫn tới vòng lặp advice → method → advice → method.
+Advice calls a method directly through the same interceptor boundary, causing an infinite loop: advice → method → advice → method.
 
-**Khắc phục:** dùng continuation/`proceed` đúng hợp đồng; phân biệt lời gọi mới với tiếp tục join point hiện tại.
+**Fix:** use continuation/`proceed` per contract; distinguish a fresh call from continuing the current join point.
 
-### 21.4. Advice tự ném lỗi khi logging
+### 21.4. Advice Throws While Logging
 
-Serialization hoặc `toString()` trên đối số ném lỗi, khiến caller nhận lỗi quan sát thay vì kết quả gốc.
+Serialization or `toString()` on arguments throws, causing the caller to receive an observation error instead of the original result.
 
-**Khắc phục:** log tối thiểu, masking, chính sách lỗi rõ, kiểm thử exception path.
+**Fix:** minimal logging, masking, explicit error policy, test exception paths.
 
-### 21.5. Quên proceed hoặc gọi nhiều lần
+### 21.5. Forgetting Proceed or Calling Multiple Times
 
-Một around advice trả giá trị thay thế mà không tiếp tục, hoặc retry không kiểm soát, làm mất/thêm tác dụng phụ.
+Around advice returns a replacement value without proceeding, or retries uncontrollably, dropping or duplicating side effects.
 
-**Khắc phục:** kiểm tra số lần phần gốc chạy và tính idempotent, không chỉ dựa vào số lần advice chạy.
+**Fix:** check how many times the base body runs and check idempotency, not just advice counts.
 
-### 21.6. Lỗi thứ tự khi nhiều advice kết hợp
+### 21.6. Ordering Errors When Multiple Advices Compose
 
-Một advice thiết lập context trong before, advice khác đọc context khi context chưa được thiết lập hoặc đã bị cleanup.
+One advice sets context in `before`, while another reads it before setup or after cleanup.
 
-**Khắc phục:** mô tả lớp ngoài/lớp trong, kiểm chứng thứ tự có thực, dùng cấu trúc lưu/phục hồi an toàn.
+**Fix:** document outer/inner layers, verify real order, use safe save/restore structures.
 
-## 22. Một chương trình compile thành công nhưng không có advice: có phải lỗi runtime?
+## 22. Program Compiles Cleanly Yet Has No Advice: Is It a Runtime Error?
 
-Không nhất thiết. Hãy phân biệt:
+Not necessarily. Distinguish:
 
 ~~~text
-Trạng thái A: chương trình compile được, pointcut không match.
-Trạng thái B: pointcut match, nhưng vùng class không được weave.
-Trạng thái C: đã weave, nhưng code path chưa chạy.
-Trạng thái D: điểm đã chạy, advice đã chạy, nhưng sink không ghi log.
-Trạng thái E: advice chạy và ném lỗi.
+State A: program compiles, pointcut does not match.
+State B: pointcut matches, yet class region is unwoven.
+State C: woven, yet code path never ran.
+State D: point ran, advice ran, yet sink failed to record log.
+State E: advice ran and threw an error.
 ~~~
 
-Chỉ trạng thái E chắc chắn có **lỗi runtime ở advice**. Trạng thái A/B thường là vấn đề cấu hình/lựa chọn/bao phủ. Trạng thái C có thể là hành vi bình thường. Trạng thái D là vấn đề observability.
+Only State E definitely has a **runtime error inside advice**. States A/B are usually configuration/selection/coverage issues. State C can be normal behavior. State D is an observability issue.
 
-Vì vậy nhãn chẩn đoán không chỉ là “compile/weave/runtime” mà còn cần nêu **đã xảy ra điều gì** và **điểm can thiệp nào**.
+Hence diagnostic labels should state not only "compile/weave/runtime" but also **what happened** and **which interception point**.
 
-## 23. Lưu ý về cảnh báo (warning) và lỗi nghiêm trọng (error)
+## 23. Notes on Warnings and Fatal Errors
 
-Một số bộ phân tích pointcut có thể báo:
+Some pointcut analyzers report:
 
-- Không tìm thấy điểm khớp cho mẫu quá hẹp.
-- Một điều kiện cấu trúc không thể khớp với loại phần tử nào đó.
-- Một giới hạn công cụ hoặc một khả năng không được hỗ trợ.
-- Một lời cảnh báo về kiểu, metadata hoặc hành vi có khả năng không an toàn.
+- No matching points found for an overly narrow pattern.
+- A structural condition impossible to match against an element kind.
+- A tool limit or unsupported capability.
+- Warnings about types, metadata, or potentially unsafe behavior.
 
-Không phải warning nào cũng làm build thất bại. Một hệ CI có thể cấu hình **warnings as errors**, biến cảnh báo thành nguyên nhân dừng pipeline.
+Not every warning fails a build. CI may configure **warnings as errors**, turning warnings into pipeline stoppers.
 
-Khi gặp một dòng cảnh báo, nên xác minh:
+When seeing a warning line, verify:
 
-1. Nó biểu thị điều kiện **chắc chắn sai**, khả năng sai hay chỉ thông tin?
-2. Cấu hình hiện tại có yêu cầu build phải dừng không?
-3. Điểm bị cảnh báo có thật sự nằm trong yêu cầu độ bao phủ hay không?
-4. Một warning không match được xem là lỗi bởi **chính sách dự án**, hay bởi đặc tả công cụ?
+1. Does it indicate a **definitely wrong** condition, a possible mistake, or info only?
+2. Does current config require stopping the build?
+3. Do warned points belong to mandatory coverage requirements?
+4. Is an unmatched warning treated as an error by **project policy** or by **tool specification**?
 
-Không tùy tiện tắt cảnh báo để pipeline xanh nếu nó báo rằng chính sách kiểm soát quan trọng không được gắn.
+Never blindly silence warnings just to make pipelines green if they warn that critical control policies failed to attach.
 
-## 24. Không phải mọi công cụ AOP đều biến đổi bytecode
+## 24. Not Every AOP Tool Transforms Bytecode
 
-Một cơ chế dựa trên **proxy/interceptor** có thể thiết lập đối tượng trung gian rồi chặn các lời gọi đi qua nó mà không nhất thiết biến đổi class đích như một bộ dệt bytecode truyền thống.
+A **proxy/interceptor** mechanism can set up an intermediary object and intercept calls passing through it without necessarily transforming the target class like a traditional bytecode weaver.
 
-Do đó, trong một kiến trúc proxy:
+Therefore, in a proxy architecture:
 
-- Lỗi tạo proxy hoặc cấu hình interceptor tương ứng với **lỗi thiết lập cơ chế can thiệp**.
-- Lời gọi không đi qua proxy là **giới hạn đường gọi**, không tự là lỗi weaving bytecode.
-- Lỗi trong handler tại runtime là **lỗi logic/interceptor**.
-- Class không có interface hoặc phương thức không được đường proxy hỗ trợ có thể là **giới hạn thiết kế**, không phải một lỗi cú pháp pointcut.
+- Proxy creation or interceptor configuration failures correspond to **interception-mechanism setup errors**.
+- Calls bypassing the proxy are a **call-path boundary**, not automatically a bytecode weaving bug.
+- Errors inside handlers at runtime are **logic/interceptor errors**.
+- Classes lacking interfaces or methods unsupported by the proxy path may be a **design constraint**, not a pointcut syntax error.
 
-Nên sử dụng khái niệm **lỗi dệt** cho hệ có weaving theo nghĩa rõ ràng. Khi giải thích rộng cho nhiều mô hình, có thể nói **lỗi cấu hình/thiết lập can thiệp** để tránh gán nhãn bytecode weaving sai cho proxy.
+Reserve the term **weaving errors** for systems with weaving in the clear sense. When speaking broadly across models, you can say **interception configuration/setup errors** to avoid mislabeling proxies as bytecode weaving.
 
-## 25. Kiểm thử theo ba tầng để xác định sớm lỗi
+## 25. Three-Layer Testing to Catch Errors Early
 
-### 25.1. Tầng biên dịch và tính hợp lệ cấu trúc
+### 25.1. Compilation and Structural Validity Layer
 
-- Mã Java biên dịch bằng JDK mục tiêu.
-- Source có kiểu, khai báo, phụ thuộc và module path đúng.
-- Biểu thức AOP được kiểm tra bởi compiler/parser tương ứng khi được hỗ trợ.
-- Advice binding và loại join point có hợp đồng rõ.
+- Java code compiles under target JDK.
+- Source has right types, declarations, dependencies, and module paths.
+- AOP expressions validated by corresponding compiler/parser when supported.
+- Advice bindings and join point kinds have clear contracts.
 
-**Mục tiêu:** loại lỗi cú pháp, kiểu và mô tả quy tắc can thiệp sớm nhất có thể.
+**Goal:** catch syntax, type, and rule-description mistakes as early as possible.
 
-### 25.2. Tầng weaving / cấu hình can thiệp
+### 25.2. Weaving / Interception Config Layer
 
-- Bộ dệt chạy với đúng phiên bản/cấu hình.
-- Những class/call site cần thiết nằm trong phạm vi.
-- Output sau weaving có thể được nạp và xác minh.
-- Có ca kiểm tra dương: một điểm chắc chắn phải được can thiệp.
-- Có ca kiểm tra âm: một điểm chắc chắn không được can thiệp.
-- Cảnh báo về thiếu match được đánh giá theo yêu cầu nghiệp vụ.
+- Weaver runs with right version/config.
+- Required classes/call sites are inside scope.
+- Post-weaving outputs load and verify cleanly.
+- Positive test: a point guaranteed to be intercepted.
+- Negative test: a point guaranteed not to be intercepted.
+- Unmatched-point warnings evaluated against business requirements.
 
-**Mục tiêu:** chứng minh cơ chế thực sự kết hợp advice vào những nơi dự định.
+**Goal:** prove the mechanism actually composes advice into intended places.
 
-### 25.3. Tầng runtime/integration
+### 25.3. Runtime/Integration Layer
 
-- Advice thực thi tại đúng join point đã chọn.
-- Return value và exception của phần gốc được bảo toàn khi aspect chỉ quan sát.
-- Around advice gọi `proceed` đúng số lần theo chính sách.
-- Dữ liệu động/overload/annotation/`null` không làm advice lỗi.
-- Thread lồng nhau/đồng thời và tác vụ bất đồng bộ không rò ngữ cảnh.
-- Không có vòng lặp chặn lại ngoài ý muốn.
-- Logging không làm lộ dữ liệu và không phá nghiệp vụ.
+- Advice runs at the exact selected join points.
+- Return values and exceptions of the original body are preserved when observing only.
+- Around advice invokes `proceed` the exact number of times per policy.
+- Dynamic data/overloads/annotations/`null` do not break advice.
+- Nested/concurrent threads and async tasks do not leak context.
+- No unintended re-interception loops.
+- Logging does not leak data or break business logic.
 
-**Mục tiêu:** kiểm tra hành vi cuối cùng, không chỉ kiểm tra build hoặc việc có mã dệt.
+**Goal:** verify final behavior, not just green builds or existence of woven code.
 
-## 26. Ma trận tình huống chẩn đoán
+## 26. Diagnostic Scenario Matrix
 
-| Hiện tượng | Nhóm nghi ngờ đầu tiên | Bằng chứng cần lấy |
+| Symptom | First suspected group | Evidence to gather |
 |---|---|---|
-| `javac` từ chối kiểu trả về | Biên dịch Java | Vị trí source và kiểu khai báo |
-| Pointcut parser báo ký pháp không hợp lệ | Xử lý biểu thức AOP | Dòng quy tắc và đặc tả cú pháp |
-| Advice binding yêu cầu dữ liệu không có | Phân tích/binding weaving | Loại join point và tham số advice |
-| Binary weaver không đọc được class version | Weaving/compatibility | Class version, JDK và phiên bản công cụ |
-| Startup thất bại khi transform class | Load-time weaving | Stack trace transformer, class loader, class đích |
-| `VerifyError` sau biến đổi | Bytecode verification, có thể do weaving | Artifact trước/sau và nguyên nhân verifier |
-| `NoSuchMethodError` khi gọi | Binary linkage | Classpath, artifact runtime, signature |
-| Ứng dụng chạy nhưng không thấy advice | Pointcut/weaving/path/logging | Một test dương/âm và đường đi thật |
-| Lời gọi qua proxy có log; gọi target trực tiếp không | Runtime path của proxy | Tham chiếu object ở caller |
-| Advice ném `NullPointerException` | Runtime logic | Stack trace, dữ liệu join point tại lần gọi |
-| Nguyên nghiệp vụ ném nhưng caller thấy lỗi logger | Advice error handling | Cause/suppressed, khối finally |
-| Around advice gọi phần gốc hai lần | Runtime continuation | Bộ đếm trong phần gốc, thứ tự advice |
+| `javac` rejects return type | Java compilation | Source location and declared type |
+| Pointcut parser reports invalid notation | AOP expression processing | Rule line and syntax spec |
+| Advice binding demands absent data | Weaving analysis/binding | Join point kind and advice parameters |
+| Binary weaver cannot read class version | Weaving/compatibility | Class version, JDK, and tool version |
+| Startup fails while transforming class | Load-time weaving | Transformer stack trace, class loader, target class |
+| `VerifyError` after transformation | Bytecode verification, possibly weaving | Pre/post artifacts and verifier reason |
+| `NoSuchMethodError` on call | Binary linkage | Classpath, runtime artifacts, signatures |
+| App runs yet no advice seen | Pointcut/weaving/path/logging | A positive/negative test and real path |
+| Proxy call logs; direct target call does not | Proxy runtime path | Object reference held at caller |
+| Advice throws `NullPointerException` | Runtime logic | Stack trace, join point data at call |
+| Business threw yet caller sees logger error | Advice error handling | `cause`/`suppressed`, `finally` blocks |
+| Around advice invokes base body twice | Runtime continuation | Counter inside base body, advice ordering |
 
-Ma trận chỉ đưa ra **hướng điều tra ban đầu**. Phân loại cuối cùng phải dựa trên bằng chứng của hệ thống cụ thể.
+This matrix offers **initial investigation directions**. Final classification must rely on evidence from the specific system.
 
-## 27. Một quy trình chẩn đoán end-to-end
+## 27. End-to-End Diagnostic Workflow
 
-Khi nhận báo cáo “Aspect không hoạt động”, có thể dùng quy trình sau:
+When receiving a report "Aspect is not working," use this workflow:
 
-1. **Ghi triệu chứng chính xác:** build fail, startup fail, một lời gọi fail hay chỉ thiếu log?
-2. **Xác định kiến trúc:** weaving lúc biên dịch, binary weaving, load-time weaving hay proxy/interceptor?
-3. **Tái hiện tối thiểu:** một class, một pointcut, một advice, một lời gọi rõ ràng.
-4. **Xác minh Java compilation:** mã nguồn/khả năng resolve kiểu và thư viện đã hợp lệ chưa?
-5. **Xác minh phân tích AOP:** cú pháp pointcut, join point model, binding và warning.
-6. **Xác minh weaving scope:** loại class, thời điểm nạp, class loader, phiên bản bytecode.
-7. **Xác minh kết quả:** có artifact đã dệt hoặc bằng chứng adapter/proxy được thiết lập không?
-8. **Xác minh runtime path:** caller có thật sự đi qua ranh giới được quan sát?
-9. **Xác minh thứ tự thực thi:** ai bao ai, proceed có chạy hay short-circuit?
-10. **Xác minh return/throw:** lỗi đến từ phần gốc, advice, logger hay liên kết class?
-11. **Đưa vào kiểm thử hồi quy:** ca dương, ca âm, lỗi runtime và giới hạn độ bao phủ.
-12. **Ghi lại nguyên nhân gốc:** phân biệt nguồn lỗi với triệu chứng và pha phát hiện.
+1. **Record exact symptom:** build fail, startup fail, call fail, or missing log only?
+2. **Identify architecture:** compile-time weaving, binary weaving, load-time weaving, or proxy/interceptor?
+3. **Minimal reproduction:** one class, one pointcut, one advice, one clear invocation.
+4. **Verify Java compilation:** are source, type resolution, and libraries valid?
+5. **Verify AOP analysis:** pointcut syntax, join point model, bindings, and warnings.
+6. **Verify weaving scope:** class kinds, load timing, class loaders, bytecode versions.
+7. **Verify output:** is there a woven artifact or proof adapter/proxy was created?
+8. **Verify runtime path:** do callers actually cross the observed boundary?
+9. **Verify execution order:** who wraps whom, does proceed run or short-circuit?
+10. **Verify return/throw:** did the error come from base code, advice, logger, or class linkage?
+11. **Add to regression tests:** positive case, negative case, runtime errors, and coverage limits.
+12. **Document root cause:** distinguish error source from symptom and detection phase.
 
-**Không thay nhiều biến một lúc.** Ví dụ, nếu sửa pointcut, nâng JVM và thay class loader đồng thời rồi vấn đề biến mất, kết quả khó chứng minh nguyên nhân.
+**Do not change multiple variables at once.** For example, fixing a pointcut, upgrading the JVM, and swapping class loaders simultaneously makes it hard to prove which fix resolved the root cause.
 
-## 28. Lỗi dệt có thể bị phát hiện muộn — hãy nêu nhãn hai chiều
+## 28. Weaving Errors Can Surface Late — Use Two-Dimensional Labels
 
-Một lỗi có thể có **bản chất weaving** nhưng **được phát hiện khi chạy**. Hữu ích khi báo cáo theo hai chiều:
-
-~~~text
-Nguồn lỗi:    cấu hình/pointcut/weaving/bytecode/runtime logic
-Pha phát hiện: compile / binary transform / class loading / invocation
-~~~
-
-Ví dụ:
+An error may be **weaving in nature** yet **detected at runtime**. Reporting along two dimensions is helpful:
 
 ~~~text
-Nguồn lỗi:    bytecode sau biến đổi không hợp lệ
-Pha phát hiện: JVM class verification ở lúc class loading
+Error source:    config/pointcut/weaving/bytecode/runtime logic
+Detection phase: compile / binary transform / class loading / invocation
 ~~~
 
-Mô tả đó rõ hơn câu “lỗi runtime” vốn quá rộng.
-
-Một ví dụ khác:
+Example:
 
 ~~~text
-Nguồn lỗi:    advice đọc nhầm chỉ số đối số
-Pha phát hiện: invocation runtime
+Error source:    post-transformation bytecode invalid
+Detection phase: JVM class verification at class loading
 ~~~
 
-Đây thực sự là lỗi logic advice; không nên dồn nó vào “weaving failed” chỉ vì aspect có liên quan.
+That description is far clearer than the overly broad phrase "runtime error."
 
-## 29. Bài tập tự kiểm tra
+Another example:
 
-### Bài 1: Compile-time weaver báo lỗi
+~~~text
+Error source:    advice reads wrong argument index
+Detection phase: runtime invocation
+~~~
 
-Một lệnh build dùng compiler có tích hợp weaving báo rằng binding của advice không phù hợp join point. Có nên nói đây là lỗi Java syntax thông thường không?
+This is genuinely an advice logic error; do not lump it into "weaving failed" merely because an aspect is involved.
 
-**Đáp án:** không. Lỗi xuất hiện trong build nhưng nguyên nhân thuộc **ràng buộc AOP/weaving**. Cần xem thông báo binding và đặc tả join point.
+## 29. Self-Check Exercises
 
-### Bài 2: Không có điểm khớp
+### Exercise 1: Compile-Time Weaver Reports Error
 
-Pointcut hợp lệ nhưng không khớp phương thức nào. Bộ dệt không báo lỗi nghiêm trọng. Đây có chắc là bug của weaver không?
+A build command using an aspect-integrated compiler reports that an advice binding does not fit the join point. Should this be called an ordinary Java syntax error?
 
-**Đáp án:** không. Tập match rỗng có thể là kết quả hợp lệ; cần kiểm tra ý định pointcut và mức độ bắt buộc của độ bao phủ.
+**Answer:** No. The error surfaced during build yet its cause lies in **AOP/weaving constraints**. Check binding messages and join point specifications.
 
-### Bài 3: Startup không nạp được class
+### Exercise 2: No Matching Points
 
-Một class chỉ bị lỗi khi load-time transformer xử lý. Bạn cần kiểm tra gì?
+A pointcut is valid yet matches zero methods. The weaver emits no fatal error. Is this definitely a weaver bug?
 
-**Đáp án:** stack trace transformer, class đang tải, class loader, phiên bản class/JVM, phạm vi weaving và artifact trước/sau nếu có. Không tự kết luận nghiệp vụ method đã chạy.
+**Answer:** No. An empty match set can be valid; check pointcut intent and how strictly coverage is required.
 
-### Bài 4: Advice không in log qua target
+### Exercise 3: Startup Fails to Load Class
 
-`proxy.charge(10)` có dòng intercept, `target.charge(10)` không. Có phải Java compiler làm sai không?
+A class fails only when processed by the load-time transformer. What must you check?
 
-**Đáp án:** không. Đây là giới hạn **đường gọi qua proxy**; gọi target trực tiếp không đi qua handler.
+**Answer:** Transformer stack trace, class being loaded, class loader, class/JVM versions, weaving scope, and pre/post artifacts if available. Do not assume the business method ran.
 
-### Bài 5: Lỗi từ nghiệp vụ
+### Exercise 4: Advice Does Not Log Through Target
 
-Advice chạy, rồi `charge(-1)` ném `IllegalArgumentException` vì số tiền âm. Nhóm lỗi nào?
+`proxy.charge(10)` prints the intercept line, `target.charge(10)` does not. Did the Java compiler get it wrong?
 
-**Đáp án:** lỗi runtime do **hợp đồng/dữ liệu của nghiệp vụ gốc**; không chứng minh lỗi weaving.
+**Answer:** No. This is the boundary of **calls through a proxy**; calling the target directly bypasses the handler.
 
-### Bài 6: VerifyError sau dệt
+### Exercise 5: Business Error
 
-Class ban đầu được JVM chấp nhận; bản sau biến đổi gây `VerifyError`. Kết luận ban đầu nên là gì?
+Advice runs, then `charge(-1)` throws `IllegalArgumentException` due to negative amount. Which error group?
 
-**Đáp án:** nghi vấn có vấn đề ở quá trình biến đổi bytecode hoặc khả năng tương thích; phải so sánh artifact và xác minh môi trường trước khi kết luận cuối cùng.
+**Answer:** Runtime error from **original business contract/data**; does not prove a weaving error.
 
-### Bài 7: Lỗi cùng lúc
+### Exercise 6: VerifyError After Weaving
 
-Nghiệp vụ ném lỗi A; advice cleanup ném lỗi B khiến caller chỉ thấy B. Có thể tìm nguyên nhân bằng cách chỉ sửa pointcut không?
+The original class is accepted by the JVM; the post-transformation version triggers `VerifyError`. What should the initial conclusion be?
 
-**Đáp án:** không. Cần kiểm tra **exception masking** và chính sách lỗi của advice; bảo toàn/báo lỗi gốc theo hợp đồng.
+**Answer:** Suspect an issue in bytecode transformation or compatibility; compare artifacts and verify the environment before drawing final conclusions.
 
-### Bài 8: Runtime không có log nhưng nghiệp vụ thành công
+### Exercise 7: Simultaneous Errors
 
-Nêu tối thiểu bốn khả năng khác nhau.
+Business throws error A; cleanup advice throws error B so the caller sees only B. Can you locate the cause by editing only the pointcut?
 
-**Đáp án gợi ý:** pointcut không match; lớp nằm ngoài weaving scope; loại join point không được hỗ trợ; caller đi ngoài proxy; nhánh chưa xảy ra; logger bị lọc hoặc sink lỗi.
+**Answer:** No. Check **exception masking** and advice error policies; preserve/report original errors per contract.
 
-### Bài 9: Binary compatibility
+### Exercise 8: Runtime Missing Logs Yet Business Succeeds
 
-Biên dịch thành công, chạy gặp `NoSuchMethodError`. Có phải weaving chắc chắn là thủ phạm?
+List at least four distinct possibilities.
 
-**Đáp án:** không. Có thể do classpath/runtime artifact khác với phiên bản đã dùng khi biên dịch, hoặc lỗi liên kết khác. Cần xác minh mã đích ở runtime.
+**Suggested answer:** pointcut unmatched; class outside weaving scope; join point kind unsupported; caller bypassed proxy; branch never executed; logger filtered or sink failed.
 
-### Bài 10: Kế hoạch retry
+### Exercise 9: Binary Compatibility
 
-Around advice xử lý lỗi bằng cách gọi `proceed` thêm lần nữa. Hệ thống thanh toán ghi trùng một giao dịch. Đây có phải lỗi dệt?
+Compilation succeeds, yet running throws `NoSuchMethodError`. Is weaving definitely the culprit?
 
-**Đáp án:** thường là lỗi **thiết kế/hành vi runtime của advice và nghiệp vụ**, trừ khi có bằng chứng bộ dệt tạo mã sai. Phải đánh giá idempotency, giao dịch và chính sách retry.
+**Answer:** No. Classpath/runtime artifacts may differ from the version compiled against, or another linkage mismatch occurred. Verify runtime target code.
 
-## 30. Checklist trước khi báo “lỗi AOP”
+### Exercise 10: Retry Plan
 
-- Tôi đã phân biệt **triệu chứng** với **nguyên nhân** chưa?
-- Tôi biết cơ chế đang dùng là compile-time, binary weaving, load-time hay proxy không?
-- Tôi đã xác định lỗi xảy ra khi **compile**, **transform/load** hay **invoke** chưa?
-- Có phải lỗi cú pháp/kiểu Java thuần không?
-- Pointcut có hợp lệ, đúng cú pháp và hỗ trợ đúng loại join point không?
-- Binding tham số advice có phù hợp dữ liệu join point không?
-- Có xác nhận class/call site nằm trong weaving scope không?
-- Với proxy, lời gọi có thật sự qua proxy không?
-- Có thể tái hiện bằng một test dương và một test âm không?
-- Nếu có exception, tôi đã đọc **cause** và các lỗi phát sinh từ advice chưa?
-- Nếu có `VerifyError` hoặc linkage error, tôi đã kiểm tra artifact/phiên bản/class loader chưa?
-- Nếu advice không chạy, tôi có bằng chứng phần gốc vẫn chạy và kênh log còn hoạt động không?
-- Với around advice, `proceed` có được gọi đúng số lần và có bảo toàn return/throw không?
-- Tôi đã đưa ca tái hiện vào bộ kiểm thử hồi quy để tránh lỗi lặp lại chưa?
+Around advice handles errors by calling `proceed` once more. The payment system records a duplicate transaction. Is this a weaving error?
 
-## 31. Kết luận
+**Answer:** Usually a **design/runtime behavior bug of advice and business logic**, unless evidence shows the weaver emitted wrong code. Evaluate idempotency, transactions, and retry policy.
 
-**Lỗi biên dịch** liên quan việc source không thỏa ngôn ngữ/hệ kiểu và khả năng phân giải. **Lỗi dệt** liên quan khả năng phân tích, chọn và kết hợp aspect với mã tại các join point được hỗ trợ. **Lỗi thực thi** liên quan những gì xảy ra khi chương trình và advice thực sự chạy: dữ liệu, trạng thái, ngoại lệ, continuation, đồng thời hoặc kết quả nghiệp vụ.
+## 30. Checklist Before Reporting an "AOP Error"
 
-Ba nhãn không phải ba khoảng thời gian hoàn toàn độc lập. Một bộ dệt có thể chạy ngay khi biên dịch hoặc khi nạp class; một lỗi cấu hình weaving có thể chỉ lộ ở runtime, và một lỗi runtime có thể bắt nguồn từ advice chứ không phải phương thức gốc.
+- Have I separated **symptoms** from **root causes**?
+- Do I know whether the mechanism is compile-time, binary weaving, load-time, or proxy?
+- Have I identified whether the failure occurs at **compile**, **transform/load**, or **invoke**?
+- Is it a pure Java syntax/type error?
+- Is the pointcut valid, syntactically right, and supporting the intended join point kind?
+- Do advice parameter bindings match join point data?
+- Have I confirmed classes/call sites lie within weaving scope?
+- With proxies, do calls truly go through the proxy?
+- Can I reproduce it with one positive test and one negative test?
+- If an exception occurred, did I read **`cause`** and errors thrown by advice?
+- If `VerifyError` or linkage errors occurred, did I check artifacts/versions/class loaders?
+- If advice did not run, do I have proof the base code still ran and logging channels work?
+- With around advice, is `proceed` called the right number of times and are returns/throws preserved?
+- Have I added the reproducer to regression tests to prevent recurrence?
 
-Để chẩn đoán chính xác, luôn hỏi hai câu: **“Vấn đề thuộc tầng nào?”** và **“Nó được phát hiện ở giai đoạn nào?”**. Sau đó kiểm chứng pointcut, join point model, weaving scope, runtime path và luồng return/throw bằng một ca thử nhỏ có thể tái hiện, thay vì quy mọi biểu hiện cho “AOP không hoạt động”.
+## 31. Conclusion
+
+**Compilation errors** concern source failing language/type rules and resolution. **Weaving errors** concern analyzing, selecting, and composing aspects with code at supported join points. **Runtime errors** concern what happens when the program and advice actually execute: data, state, exceptions, continuations, concurrency, or business outcomes.
+
+These three labels are not three completely separate time windows. A weaver can run during compilation or class loading; a weaving config mistake can surface only at runtime; and a runtime bug can originate in advice rather than the original method.
+
+For accurate diagnosis, always ask two questions: **"Which layer does the issue belong to?"** and **"At which stage was it detected?"** Then verify pointcuts, join point models, weaving scope, runtime paths, and return/throw flows with a small reproducible test case, instead of blaming everything on "AOP is broken."

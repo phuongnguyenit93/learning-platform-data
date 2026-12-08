@@ -1,35 +1,35 @@
-# Cây đỏ–đen: màu nút, lá rỗng và chiều cao đen
+# Red-Black Trees: Node Colors, NIL Leaves, and Black-Height
 
-Một cây tìm kiếm nhị phân (BST) có thể trở nên rất cao nếu chèn khóa theo thứ tự bất lợi. **Cây đỏ–đen (Red-Black Tree)** giải quyết vấn đề này bằng cách gắn cho mỗi nút một màu **đỏ** hoặc **đen**, đồng thời duy trì các bất biến về màu và số nút đen trên những đường đi tới lá rỗng. Các quy tắc này giới hạn chiều cao cây ở mức logarithmic, nhờ đó tìm kiếm, chèn và xóa có cận **O(log n)** trong trường hợp xấu nhất.
+A binary search tree (BST) can grow very tall if keys are inserted in an unfavorable order. A **Red-Black Tree** solves this problem by assigning each node a color—**red** or **black**—while maintaining invariants on colors and on the number of black nodes along paths to empty leaves. These rules bound tree height logarithmically, giving search, insertion, and deletion an **O(log n)** worst-case bound.
 
-Hai khái niệm quan trọng nhất là **NIL leaf** và **black-height**. NIL là nút lá giả biểu diễn một liên kết con không tồn tại; mọi NIL đều được xem là đen. Black-height đếm số nút đen trên đường đi từ một nút tới NIL. Mỗi đường đi từ cùng một nút tới các NIL bên dưới phải có cùng số nút đen. Kết hợp với quy tắc không có hai nút đỏ liên tiếp, điều này ngăn cây lệch quá dài.
+The two most important concepts are the **NIL leaf** and **black-height**. NIL is a sentinel leaf representing an absent child link; every NIL is considered black. Black-height counts the number of black nodes on a path from a node to a NIL. Every path from the same node to the NILs beneath it must contain the same number of black nodes. Combined with the rule forbidding two consecutive red nodes, this prevents the tree from skewing too deep.
 
-Bài thuộc chương **Cây tìm kiếm cân bằng** của mô-đun **COMPUTER_SCIENCE_DATA_STRUCTURES**. Mô-đun xây dựng nền tảng qua **mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị**, tập trung vào bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài này tập trung giải thích **màu nút, lá NIL và chiều cao đen**, cách chúng phối hợp để bảo đảm chiều cao, cùng vai trò của đổi màu và phép quay khi cập nhật.
+This lesson belongs to the **Balanced Search Trees** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds foundations through **arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs**, focusing on invariants, operations, and time/space complexity to choose the right structure. This lesson focuses on explaining **node colors, NIL leaves, and black-height**, how they work together to guarantee height, and the role of recoloring and rotation during updates.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Mô tả cây đỏ–đen như một BST có thêm thuộc tính màu ở mỗi nút.
-2. Phát biểu năm tính chất đỏ–đen và phân biệt nút dữ liệu với nút lá NIL.
-3. Giải thích vì sao mọi liên kết con rỗng được xem như dẫn tới một NIL màu đen.
-4. Định nghĩa **black-height** và đếm đúng số nút đen trên một đường đi.
-5. Giải thích vì sao không thể có hai nút đỏ liên tiếp trên một đường đi.
-6. Dùng bất biến black-height để hiểu giới hạn chiều cao \(h \le 2\log_2(n+1)\).
-7. Mô tả ở mức khái niệm cách chèn/xóa sửa vi phạm bằng recoloring và rotation.
-8. Kiểm tra các tính chất màu, black-height và thứ tự BST trên một cây minh họa.
-9. Phân tích chi phí tìm kiếm, chèn, xóa và bộ nhớ của cây đỏ–đen.
-10. Phân biệt cây đỏ–đen với BST thường, AVL tree và cách biểu diễn NIL bằng None.
+1. Describe a red-black tree as a BST with an added color attribute on each node.
+2. State the five red-black properties and distinguish real data nodes from NIL leaves.
+3. Explain why every null child link is treated as leading to a black NIL.
+4. Define **black-height** and accurately count black nodes along a path.
+5. Explain why two consecutive red nodes cannot appear on a path.
+6. Use the black-height invariant to understand the height bound \(h \le 2\log_2(n+1)\).
+7. Conceptually describe how insertion and deletion repair violations via recoloring and rotation.
+8. Verify color properties, black-height, and BST ordering on an illustrative tree.
+9. Analyze the time and space complexity of search, insertion, and deletion in red-black trees.
+10. Distinguish red-black trees from plain BSTs, AVL trees, and representing NIL with None.
 
-## 2. Từ BST thường tới cây đỏ–đen
+## 2. From Plain BST to Red-Black Tree
 
-### 2.1. BST chỉ giữ bất biến thứ tự
+### 2.1. Plain BST Keeps Only the Ordering Invariant
 
-BST có khóa phân biệt duy trì:
+A BST with distinct keys maintains:
 
-- Mọi khóa ở cây con trái nhỏ hơn khóa nút.
-- Mọi khóa ở cây con phải lớn hơn khóa nút.
-- Hai cây con cũng là BST.
+- Every key in the left subtree is smaller than the node's key.
+- Every key in the right subtree is larger than the node's key.
+- Both subtrees are also BSTs.
 
 ~~~text
                  20
@@ -39,19 +39,19 @@ BST có khóa phân biệt duy trì:
            5   15  25   35
 ~~~
 
-Bất biến thứ tự giúp tìm kiếm chỉ đi một nhánh. Nhưng nó không giới hạn chiều cao. Nếu chèn lần lượt 5, 10, 15, 20, 25, 30, 35 vào BST không tự cân bằng, cây có thể trở thành một chuỗi phải.
+The ordering invariant lets search follow a single branch. However, it does not limit height. Inserting 5, 10, 15, 20, 25, 30, 35 sequentially into a non-self-balancing BST can turn the tree into a right-leaning chain.
 
-### 2.2. Thêm màu để ràng buộc hình dạng
+### 2.2. Adding Color to Constrain Shape
 
-Cây đỏ–đen vẫn là BST theo thứ tự khóa, nhưng mỗi nút thật còn có thuộc tính:
+A red-black tree remains a BST by key order, but each real node also carries the attribute:
 
 ~~~text
 color ∈ {RED, BLACK}
 ~~~
 
-Màu không thay đổi thứ tự khóa. Nó bổ sung các quy tắc giúp những nhánh khác nhau không chênh lệch độ dài quá lớn.
+Color does not alter key order. It adds rules that prevent different branches from diverging too far in length.
 
-Ví dụ một cây đỏ–đen hợp lệ:
+Example of a valid red-black tree:
 
 ~~~text
                  10(B)
@@ -62,40 +62,40 @@ Ví dụ một cây đỏ–đen hợp lệ:
            (B)  (B)  (B)  (B)
 ~~~
 
-- Gốc 10 màu đen.
-- Hai nút 5 và 15 màu đỏ.
-- Mọi liên kết con rỗng đều kết thúc tại một NIL màu đen.
-- Trên mỗi đường từ gốc tới NIL, ta gặp đúng hai nút đen: gốc 10 và NIL cuối đường.
+- Root 10 is black.
+- Nodes 5 and 15 are red.
+- Every null child link terminates at a black NIL.
+- On every path from the root to a NIL, we encounter exactly two black nodes: root 10 and the ending NIL.
 
-Đây là một cây đỏ–đen hợp lệ. Nút 5 và 15 màu đỏ không vi phạm quy tắc, vì cha của chúng là đen và các con NIL của chúng cũng đen.
+This is a valid red-black tree. Red nodes 5 and 15 do not violate the rules because their parent is black and their NIL children are black.
 
-### 2.3. Màu không phải dữ liệu nghiệp vụ
+### 2.3. Color Is Not Business Data
 
-Màu đỏ/đen là **metadata phục vụ cân bằng**, không phải giá trị khóa, mức ưu tiên hay trạng thái nghiệp vụ. Không dùng màu để quyết định thứ tự tìm kiếm. Việc so sánh khóa vẫn tuân theo bất biến BST; màu chỉ tham gia quy tắc phục hồi sau chèn/xóa.
+Red/black color is **balancing metadata**, not a key value, priority level, or business status. Never use color to decide search order. Key comparisons still obey the BST invariant; color only participates in post-insertion/post-deletion repair rules.
 
-## 3. Năm tính chất của cây đỏ–đen
+## 3. Five Properties of a Red-Black Tree
 
-Một cây đỏ–đen phải thỏa đồng thời các tính chất sau:
+A red-black tree must simultaneously satisfy the following properties:
 
-1. **Mỗi nút thật có màu đỏ hoặc đen.**
-2. **Gốc là màu đen.**
-3. **Mọi lá NIL đều màu đen.**
-4. **Nếu một nút thật màu đỏ thì các con của nó phải màu đen.** Nói cách khác, không có hai nút đỏ liên tiếp trên một đường từ gốc xuống lá.
-5. **Từ một nút bất kỳ, mọi đường đi xuống các lá NIL bên dưới có cùng số nút đen.** Đây là tính chất black-height.
+1. **Every real node is either red or black.**
+2. **The root is black.**
+3. **Every NIL leaf is black.**
+4. **If a real node is red, then its children must be black.** In other words, no two consecutive red nodes appear on a path from root to leaf.
+5. **From any node, every path down to descendant NIL leaves contains the same number of black nodes.** This is the black-height property.
 
-Ngoài năm quy tắc màu, cây vẫn phải giữ **bất biến thứ tự BST**. Một cây thỏa quy tắc màu nhưng khóa đặt sai nhánh không phải BST đỏ–đen hợp lệ.
+Beyond the five color rules, the tree must still preserve the **BST ordering invariant**. A tree satisfying the color rules with keys in the wrong branches is not a valid red-black BST.
 
-### 3.1. Quy tắc gốc đen
+### 3.1. Black Root Rule
 
-Gốc được quy định màu đen. Trong quá trình sửa cây sau chèn hoặc xóa, gốc có thể tạm thời bị tô đỏ; bước kết thúc thường tô gốc về đen. Quy tắc này giúp lập luận chiều cao đơn giản hơn và bảo đảm các đường đi bắt đầu với cùng một đóng góp màu.
+The root is specified to be black. During fixup after insertion or deletion, the root may temporarily be colored red; the concluding step normally colors the root back to black. This rule simplifies height reasoning and ensures paths start with the same color contribution.
 
-### 3.2. Không có hai nút đỏ liên tiếp
+### 3.2. No Two Consecutive Red Nodes
 
-Một nút đỏ không được có con đỏ. Vì vậy trên đường đi xuống cây, giữa hai nút đỏ luôn phải có ít nhất một nút đen.
+A red node cannot have a red child. Therefore, along any downward path in the tree, between any two red nodes there must be at least one black node.
 
-Quy tắc này không cấm nút đỏ đứng cạnh NIL đen; NIL được xem là nút đen. Nó chỉ cấm **cha đỏ – con đỏ**.
+This rule does not forbid a red node from bordering a black NIL; NIL is regarded as a black node. It only forbids **red parent – red child**.
 
-### 3.3. Số nút đen trên các đường phải bằng nhau
+### 3.3. Black-Node Counts Along Paths Must Match
 
 ~~~text
                  10(B)
@@ -104,16 +104,16 @@ Quy tắc này không cấm nút đỏ đứng cạnh NIL đen; NIL được xem
              /  \     /   \
            2(R) 7(R) 12(R) 18(R)
            / \   / \  / \   / \
-         NIL NIL ... tất cả NIL đều đen
+         NIL NIL ... all NILs are black
 ~~~
 
-Mỗi đường từ gốc tới một NIL đi qua 10 màu đen, một nút tầng tiếp theo màu đen, một nút đỏ và NIL màu đen. Do đó mọi đường có cùng số nút đen. Các nút đỏ có thể xuất hiện ở những vị trí khác nhau, nhưng tổng số nút đen trên mỗi đường vẫn bằng nhau.
+Every path from the root to a NIL passes through black 10, a black node at the next level, a red node, and a black NIL. Thus every path has the same number of black nodes. Red nodes may appear at different places, yet the total number of black nodes on every path remains equal.
 
-## 4. Lá NIL: vì sao con rỗng vẫn là một nút?
+## 4. NIL Leaves: Why Is an Empty Child Still a Node?
 
-### 4.1. Nút thật và lá NIL
+### 4.1. Real Nodes and NIL Leaves
 
-Trong cây nhị phân thông thường, một nút có thể thiếu con trái, con phải hoặc cả hai. Trong mô hình đỏ–đen, mỗi liên kết thiếu được xem như trỏ tới một **nút NIL giả**:
+In a standard binary tree, a node can lack a left child, a right child, or both. In the red-black model, every missing link is treated as pointing to a **dummy NIL node**:
 
 ~~~text
           10(B)
@@ -123,58 +123,58 @@ Trong cây nhị phân thông thường, một nút có thể thiếu con trái,
    NIL(B) NIL(B)
 ~~~
 
-NIL không chứa khóa nghiệp vụ và không được tính vào số nút dữ liệu n. Nó tồn tại để biểu diễn **điểm kết thúc của một đường đi** và tham gia tính black-height.
+NIL holds no business key and does not count toward the n data nodes. It exists to represent **the endpoint of a path** and participate in black-height counting.
 
-Một nút thật không có con thật sẽ có hai con NIL. Nếu chỉ có con trái thật, con phải là NIL; nếu chỉ có con phải thật, con trái là NIL.
+A real node with no real children has two NIL children. If it only has a real left child, its right child is NIL; if it only has a real right child, its left child is NIL.
 
-### 4.2. Có bao nhiêu NIL?
+### 4.2. How Many NILs Are There?
 
-Với cây nhị phân có n nút thật, số vị trí con rỗng là n+1:
+In a binary tree with n real nodes, the number of empty child slots is n+1:
 
-- Mỗi nút thật có hai vị trí con, tổng cộng 2n vị trí.
-- Cây có n nút thật và không có chu trình nên có n−1 cạnh nối giữa các nút thật.
-- Số liên kết con rỗng là \(2n-(n-1)=n+1\).
+- Each real node has two child slots, totaling 2n slots.
+- A tree with n real nodes and no cycles has n−1 edges connecting real nodes.
+- The number of empty child links is \(2n-(n-1)=n+1\).
 
-Vì vậy, mô hình cây đỏ–đen có **n+1 lá NIL** theo nghĩa logic, dù một chương trình có thể dùng chung một đối tượng sentinel NIL để đại diện cho tất cả vị trí rỗng.
+Therefore, the red-black tree model logically has **n+1 NIL leaves**, even if a program shares a single sentinel NIL object to represent all empty positions.
 
-### 4.3. NIL luôn đen
+### 4.3. NIL Is Always Black
 
-Tất cả NIL đều màu đen theo quy ước. Điều này giúp:
+Every NIL is black by convention. This helps ensure:
 
-- Nút đỏ không thể có con đỏ khi con của nó là NIL.
-- Mọi đường đi kết thúc bằng một đóng góp màu đen giống nhau.
-- Thuật toán xóa có thể xử lý cả trường hợp nút thay thế là NIL.
-- Các trường hợp nút lá thật và nút có một con được biểu diễn thống nhất.
+- A red node cannot have a red child when its child is NIL.
+- Every path ends with the same black-color contribution.
+- The deletion algorithm can handle cases where the replacement node is NIL.
+- True-leaf cases and one-child cases are represented uniformly.
 
-**Không được bỏ qua NIL khi đếm black-height.** Một đường đi tới liên kết rỗng vẫn kết thúc ở một lá đen trong mô hình đỏ–đen.
+**Do not skip NIL when counting black-height.** A path to an empty link still ends at a black leaf in the red-black model.
 
-### 4.4. Sentinel dùng chung và biểu diễn bằng None
+### 4.4. Shared Sentinel vs. Representing with None
 
-Có hai cách triển khai phổ biến:
+There are two common implementation styles:
 
-- **Sentinel NIL riêng:** tạo một đối tượng đặc biệt màu đen; nhiều liên kết rỗng trỏ tới sentinel này. Một số triển khai có trường parent trên sentinel để thuật toán xóa truy ngược cha của vị trí thay thế.
-- **Dùng None:** coi mọi con trỏ None như một NIL màu đen. Khi cần biết cha của vị trí rỗng, thuật toán có thể truyền thêm biến cha hoặc giữ thông tin ngữ cảnh.
+- **Dedicated NIL sentinel:** create a special black object; all empty links point to this sentinel. Some implementations include a parent field on the sentinel so deletion can trace back the parent of the replacement site.
+- **Using None:** treat every None pointer as a black NIL. When the parent of an empty site is needed, the algorithm can pass a separate parent variable or retain context.
 
-Đây là khác biệt biểu diễn. Về mặt bất biến, None trong code mẫu vẫn được hiểu là **NIL màu đen**, không phải “không tham gia cây”.
+This is a representation difference. In terms of invariants, None in sample code is still interpreted as **a black NIL**, not "excluded from the tree."
 
-## 5. Chiều cao đen (black-height)
+## 5. Black-Height
 
-### 5.1. Định nghĩa dùng trong bài
+### 5.1. Definition Used in This Lesson
 
-Có một số quy ước đếm black-height trong sách và thư viện. Để thống nhất với ví dụ và mã kiểm tra bên dưới, bài này định nghĩa:
+Several black-height counting conventions exist across textbooks and libraries. To stay consistent with the examples and validation code below, this lesson defines:
 
-> **bh(x)** là số nút màu đen trên bất kỳ đường đi nào từ nút x (tính cả x nếu x đen) xuống một lá NIL (tính cả NIL cuối đường).
+> **bh(x)** is the number of black nodes on any path from node x (including x itself if x is black) down to a NIL leaf (including the ending NIL).
 
-Theo quy ước này:
+Under this convention:
 
-- **bh(NIL) = 1**, vì NIL là đen và đường kết thúc tại chính nó.
-- Nếu x là nút đỏ, bh(x) bằng black-height của một con.
-- Nếu x là nút đen, bh(x) bằng black-height của một con cộng 1.
-- Hai con của cùng một nút phải cho cùng black-height.
+- **bh(NIL) = 1**, because NIL is black and the path ends at itself.
+- If x is red, bh(x) equals the black-height of one of its children.
+- If x is black, bh(x) equals the black-height of one of its children plus 1.
+- Both children of the same node must yield the same black-height.
 
-Một số tài liệu định nghĩa black-height loại trừ chính nút x hoặc dùng bh(NIL)=0. Giá trị số có thể lệch một đơn vị theo quy ước, nhưng bất biến “hai đường từ cùng nút có số nút đen bằng nhau” không đổi.
+Some references define black-height excluding node x itself or setting bh(NIL)=0. Numerical values may differ by one depending on convention, yet the invariant "two paths from the same node have equal black-node counts" does not change.
 
-### 5.2. Tính black-height của cây ví dụ
+### 5.2. Computing Black-Height of the Example Tree
 
 ~~~text
                  10(B)
@@ -185,97 +185,97 @@ Một số tài liệu định nghĩa black-height loại trừ chính nút x ho
            (B)  (B)  (B)  (B)
 ~~~
 
-Tính từ các lá:
+Computing from the leaves:
 
-- Mỗi NIL có bh = 1.
-- Nút đỏ 5 có bh(5) = 1, vì bản thân 5 không cộng màu đen và con NIL có bh=1.
-- Nút đỏ 15 cũng có bh(15) = 1.
-- Gốc đen 10 có bh(10) = 2.
+- Each NIL has bh = 1.
+- Red node 5 has bh(5) = 1, since 5 itself adds no black and its NIL child has bh=1.
+- Red node 15 also has bh(15) = 1.
+- Black root 10 has bh(10) = 2.
 
-Mọi đường từ 10 tới NIL đều có hai nút đen: 10 và NIL cuối đường.
+Every path from 10 to NIL contains two black nodes: 10 and the ending NIL.
 
-### 5.3. Đếm đường đi theo bảng
+### 5.3. Counting Paths in a Table
 
-| Đường đi | Các nút thật trên đường | NIL cuối đường | Số nút đen |
+| Path | Real nodes on path | Ending NIL | Black node count |
 | --- | --- | --- | ---: |
 | 10 → 5 → NIL | 10(B), 5(R) | NIL(B) | 2 |
 | 10 → 15 → NIL | 10(B), 15(R) | NIL(B) | 2 |
 
-Số nút thật trên các đường có thể khác nhau trong những cây khác, nhưng số nút đen phải bằng nhau. Đây chính là lý do tên **black-height** được dùng thay vì “độ sâu bằng nhau”.
+Real node counts along paths may differ in other trees, but black node counts must be equal. This is why the name **black-height** is used instead of "equal depth."
 
-### 5.4. Bất biến đệ quy
+### 5.4. Recursive Invariant
 
-Với một nút x và hai con trái/phải:
+For a node x and its left/right children:
 
 \[
-bh(x)=bh(left)+[x\text{ là đen}]
+bh(x)=bh(left)+[x\text{ is black}]
 \]
 
-và:
+and:
 
 \[
 bh(left)=bh(right).
 \]
 
-Ký hiệu trong ngoặc vuông có giá trị 1 nếu điều kiện đúng, 0 nếu sai. Đây là công thức theo quy ước **tính x và NIL** ở bài này. Nếu dùng quy ước loại trừ x, công thức sẽ được viết khác một chút.
+The bracketed notation evaluates to 1 if true, 0 if false. This formula matches the **inclusive of x and NIL** convention of this lesson. If using the convention excluding x, the formula is written slightly differently.
 
-## 6. Vì sao black-height giúp cây không quá cao?
+## 6. Why Does Black-Height Keep the Tree from Growing Too Tall?
 
-Black-height bảo đảm số nút đen trên các đường đi bằng nhau; quy tắc đỏ không liền nhau bảo đảm số nút đỏ không thể tăng tùy ý giữa các nút đen. Hai điều này cùng giới hạn chiều dài đường đi.
+Black-height ensures black-node counts match across paths; the no-adjacent-reds rule ensures red nodes cannot multiply arbitrarily between black nodes. Together, these two constrain path lengths.
 
-### 6.1. Ít nhất một nửa nút trên đường đi là đen
+### 6.1. At Least Half the Nodes on a Path Are Black
 
-Trên một đường từ gốc đen tới NIL:
+On a path from a black root to a NIL:
 
-- Không có hai nút đỏ liên tiếp.
-- Gốc là đen.
-- NIL cuối đường là đen.
+- There are no two consecutive red nodes.
+- The root is black.
+- The ending NIL is black.
 
-Vì giữa hai nút đỏ phải có nút đen, số nút đỏ trên đường không vượt quá số nút đen thật. Do đó, số nút thật trên một đường đi không vượt quá hai lần số nút đen thật trên đường ấy.
+Because a black node must sit between any two red nodes, the number of red nodes on a path does not exceed the number of real black nodes. Therefore, the number of real nodes on a path cannot exceed twice the number of real black nodes on that path.
 
-### 6.2. Black-height lớn đòi hỏi nhiều nút
+### 6.2. Large Black-Height Requires Many Nodes
 
-Một cây con có black-height b phải có ít nhất:
+A subtree with black-height b must contain at least:
 
 \[
 N(b)\ge 2^{b-1}-1
 \]
 
-nút thật theo quy ước đếm của bài này. Có thể chứng minh bằng quy nạp:
+real nodes under this lesson's counting convention. We can prove this by induction:
 
-- **Cơ sở:** cây con chỉ là NIL có b=1 và có 0 nút thật, đúng bằng \(2^{0}-1\).
-- **Nếu gốc x màu đen:** hai cây con của x có black-height b−1. Theo giả thiết quy nạp, mỗi cây con có ít nhất \(2^{b-2}-1\) nút thật. Cộng thêm x, tổng ít nhất là \(1+2(2^{b-2}-1)=2^{b-1}-1\).
-- **Nếu gốc x màu đỏ:** hai con của x bắt buộc màu đen. Vì x không cộng vào black-height, mỗi cây con có black-height b; theo giả thiết quy nạp, mỗi bên có ít nhất \(2^{b-1}-1\) nút. Cộng thêm x, tổng ít nhất là \(1+2(2^{b-1}-1)=2^b-1\), lớn hơn hoặc bằng \(2^{b-1}-1\).
+- **Base case:** a subtree that is only NIL has b=1 and 0 real nodes, matching \(2^{0}-1\).
+- **If root x is black:** both subtrees of x have black-height b−1. By the induction hypothesis, each subtree has at least \(2^{b-2}-1\) real nodes. Adding x gives at least \(1+2(2^{b-2}-1)=2^{b-1}-1\).
+- **If root x is red:** both children of x must be black. Because x does not contribute to black-height, each subtree has black-height b; by the induction hypothesis, each side has at least \(2^{b-1}-1\) nodes. Adding x gives at least \(1+2(2^{b-1}-1)=2^b-1\), which is greater than or equal to \(2^{b-1}-1\).
 
-Vì vậy, để có black-height lớn, cây bắt buộc phải có số nút tăng theo cấp số nhân.
+Thus, achieving a large black-height forces the node count to grow exponentially.
 
-Do đó, với n nút thật:
+Hence, with n real nodes:
 
 \[
 bh(root)\le \log_2(n+1)+1.
 \]
 
-### 6.3. Cận chiều cao đỏ–đen
+### 6.3. Red-Black Height Bound
 
-Gọi b là black-height của gốc theo quy ước bài này. Mỗi đường từ gốc tới NIL có b nút đen, trong đó một nút là NIL cuối đường; do gốc đen, số nút đen thật là b−1. Vì không có hai nút đỏ liên tiếp và đường bắt đầu bằng gốc đen, số nút đỏ thật không vượt quá số nút đen thật. Do đó số nút thật trên đường không vượt quá \(2(b-1)\). Kết hợp với cận số nút theo black-height:
+Let b be the black-height of the root under this lesson's convention. Each path from the root to a NIL has b black nodes, one of which is the ending NIL; because the root is black, the number of real black nodes is b−1. Because no two red nodes are adjacent and the path begins with a black root, the number of real red nodes cannot exceed the number of real black nodes. Therefore the number of real nodes on a path is at most \(2(b-1)\). Combining with the node-count bound from black-height:
 
 \[
 h \le 2\log_2(n+1)
 \]
 
-với h là chiều cao theo số cạnh từ gốc tới nút thật sâu nhất; đây là một cận trên đủ dùng, không nhất thiết đạt dấu bằng.
+where h is the height measured in edges from the root to the deepest real node; this is a sufficient upper bound, not necessarily tight to equality.
 
-Vì vậy:
+Therefore:
 
-- Tìm kiếm: O(log n) worst-case.
-- Chèn: O(log n) worst-case.
-- Xóa: O(log n) worst-case.
+- Search: O(log n) worst-case.
+- Insertion: O(log n) worst-case.
+- Deletion: O(log n) worst-case.
 
-Khác với BST thường, bảo đảm này **không phụ thuộc thứ tự chèn tăng dần hay giảm dần**.
+Unlike a plain BST, this guarantee **does not depend on ascending or descending insertion order**.
 
-## 7. Màu sắc và hình dạng: những điều được phép và bị cấm
+## 7. Colors and Shapes: What Is Allowed and What Is Forbidden
 
-### 7.1. Nút đỏ có thể có hai con NIL
+### 7.1. A Red Node May Have Two NIL Children
 
 ~~~text
         10(B)
@@ -286,21 +286,21 @@ Khác với BST thường, bảo đảm này **không phụ thuộc thứ tự c
    B   B    B   B
 ~~~
 
-Hợp lệ: cha của nút đỏ là đen, các con NIL là đen, black-height hai phía bằng nhau.
+Valid: the red nodes' parent is black, their NIL children are black, and black-heights on both sides are equal.
 
-### 7.2. Nút đỏ không thể có con đỏ
+### 7.2. A Red Node Cannot Have a Red Child
 
 ~~~text
         10(B)
        /
      5(R)
     /
-  2(R)    <- vi phạm: đỏ nối đỏ
+  2(R)    <- violation: red linked to red
 ~~~
 
-Cây này vi phạm tính chất 4. Một phép quay hoặc đổi màu phù hợp trong thao tác fix-up phải sửa vi phạm trước khi cây được xem là đỏ–đen hợp lệ.
+This tree violates property 4. An appropriate rotation or recoloring during fixup must repair the violation before the tree can be considered a valid red-black tree.
 
-### 7.3. Hai nhánh không được lệch black-height
+### 7.3. Two Branches Cannot Differ in Black-Height
 
 ~~~text
         10(B)
@@ -311,25 +311,25 @@ Cây này vi phạm tính chất 4. Một phép quay hoặc đổi màu phù h�
   B    B
 ~~~
 
-Đường trái từ 10 tới NIL đi qua 10, 5 và NIL — ba nút đen. Đường phải từ 10 tới NIL chỉ đi qua 10 và NIL — hai nút đen. Vì vậy, cây vi phạm tính chất black-height, dù không có hai nút đỏ liền nhau.
+The left path from 10 to NIL passes through 10, 5, and NIL — three black nodes. The right path from 10 to NIL passes only through 10 and NIL — two black nodes. Thus the tree violates the black-height property, even with no adjacent red nodes.
 
-### 7.4. Không bắt buộc hai nhánh có cùng số nút
+### 7.4. Two Branches Are Not Required to Have Equal Node Counts
 
-Cây đỏ–đen **không phải cây hoàn hảo** và cũng không yêu cầu mọi lá thật cùng độ sâu. Một đường có thể có nút đỏ nhiều hơn đường khác, miễn không có hai nút đỏ liền nhau và số nút đen trên các đường từ cùng nút tới NIL bằng nhau.
+A red-black tree is **not a perfect tree** and does not require all real leaves to share the same depth. One path can have more red nodes than another, as long as there are no two consecutive red nodes and the number of black nodes on all paths from the same node to NILs is equal.
 
-Không nên kiểm tra “hai cây con phải có chiều cao bằng nhau”. Điều kiện đúng là **black-height bằng nhau**, một ràng buộc yếu hơn nhưng đủ để giới hạn chiều cao.
+You should not check "two subtrees must have equal height." The true condition is **equal black-height**, a weaker constraint that still suffices to bound height.
 
-## 8. Chèn vào cây đỏ–đen: tại sao nút mới thường màu đỏ?
+## 8. Inserting Into a Red-Black Tree: Why Is the New Node Normally Red?
 
-### 8.1. Chèn như BST trước
+### 8.1. Insert Like a BST First
 
-Đầu tiên, tìm vị trí chèn theo bất biến BST. Nút mới thường được tô **đỏ**, với hai con NIL màu đen.
+First, locate the insertion position by the BST invariant. The new node is normally colored **red**, with two black NIL children.
 
-Lý do chọn đỏ: thêm một nút đỏ không làm tăng số nút đen trên đường từ tổ tiên tới NIL, nên **không phá vỡ black-height** ở các đường đi. Nếu thêm nút đen, các đường qua vị trí mới sẽ tăng thêm một nút đen so với những đường khác và có thể phá tính chất 5.
+Reason for choosing red: adding a red node does not increase the black-node count on paths from ancestors to NILs, so it **does not break black-height** along paths. Adding a black node would add an extra black node to paths through the new site compared to other paths and could immediately break property 5.
 
-Nút mới màu đỏ có thể tạo ra một vi phạm khác: nếu cha của nó cũng đỏ, sẽ có hai nút đỏ liên tiếp. Thuật toán chèn phải sửa trường hợp này.
+A red new node can introduce a different violation: if its parent is also red, two consecutive red nodes appear. The insertion algorithm must fix this case.
 
-### 8.2. Trường hợp cha màu đen
+### 8.2. Black Parent Case
 
 ~~~text
         10(B)
@@ -339,16 +339,16 @@ Nút mới màu đỏ có thể tạo ra một vi phạm khác: nếu cha của 
   2(R)
 ~~~
 
-- Nút mới là đỏ.
-- Cha đen nên không có cặp đỏ–đỏ.
-- Số nút đen trên các đường không đổi.
-- Gốc vẫn đen.
+- New node is red.
+- Parent is black, so no red–red pair exists.
+- Black-node counts along paths are unchanged.
+- Root remains black.
 
-Trong trường hợp này không cần sửa màu hay quay thêm.
+In this case no recoloring or rotation is needed.
 
-### 8.3. Cha đỏ, chú đỏ
+### 8.3. Red Parent, Red Uncle
 
-Nếu cha P và chú U đều đỏ, ông G là đen theo tính chất không có hai đỏ liền nhau trước khi chèn:
+If both parent P and uncle U are red, grandparent G must be black by the no-adjacent-reds property before insertion:
 
 ~~~text
              G(B)
@@ -358,31 +358,31 @@ Nếu cha P và chú U đều đỏ, ông G là đen theo tính chất không c�
         X(R)
 ~~~
 
-Cách sửa cơ bản:
+Basic fix:
 
-1. Tô P thành đen.
-2. Tô U thành đen.
-3. Tô G thành đỏ.
-4. Tiếp tục kiểm tra từ G lên phía gốc vì G vừa có thể tạo vi phạm với cha của nó.
-5. Cuối cùng bảo đảm gốc màu đen.
+1. Color P black.
+2. Color U black.
+3. Color G red.
+4. Continue checking from G upward toward the root because G may now violate against its parent.
+5. Finally ensure the root is black.
 
-Đây là **recoloring**; không cần rotation trong trường hợp cha và chú cùng đỏ.
+This is **recoloring**; no rotation is needed when parent and uncle are both red.
 
-### 8.4. Cha đỏ, chú đen: dùng rotation
+### 8.4. Red Parent, Black Uncle: Use Rotation
 
-Nếu chú đen (NIL cũng là đen), ta có thể cần quay để đưa nút mới và cha về cấu hình thẳng hàng, rồi đổi màu.
+If the uncle is black (NIL is also black), we may need rotations to bring the new node and parent into a straight-line configuration, then recolor.
 
-Có bốn hình dạng đối xứng:
+There are four symmetric shapes:
 
-- **LL:** X là con trái của P, P là con trái của G.
-- **RR:** X là con phải của P, P là con phải của G.
-- **LR:** X là con phải của P, P là con trái của G.
-- **RL:** X là con trái của P, P là con phải của G.
+- **LL:** X is left child of P, P is left child of G.
+- **RR:** X is right child of P, P is right child of G.
+- **LR:** X is right child of P, P is left child of G.
+- **RL:** X is left child of P, P is right child of G.
 
-Ví dụ trường hợp LL:
+Example LL case:
 
 ~~~text
-Trước:                   Sau quay phải tại G:
+Before:                  After right rotation at G:
 
        G(B)                      P(B)
       /                         /   \
@@ -391,57 +391,57 @@ Trước:                   Sau quay phải tại G:
  X(R)
 ~~~
 
-Trong cài đặt chuẩn, việc đổi màu và quay phải được phối hợp: P thành đen, G thành đỏ. Với RR, làm đối xứng bằng quay trái. Với LR/RL, quay tại P trước để chuyển thành LL/RR, rồi quay tại G và đổi màu.
+In standard implementations, recoloring and right rotation work together: P becomes black, G becomes red. For RR, mirror with a left rotation. For LR/RL, rotate at P first to turn it into LL/RR, then rotate at G and recolor.
 
-**Rotation một mình không đủ**: nó bảo toàn thứ tự BST nhưng thuật toán còn phải recolor để khôi phục tính chất màu và black-height.
+**Rotation alone is not enough**: it preserves BST order, but the algorithm must also recolor to restore color properties and black-height.
 
-### 8.5. Tóm tắt sửa sau chèn
+### 8.5. Insertion Fixup Summary
 
-| Quan hệ | Cách sửa khái quát |
+| Relationship | High-level fix |
 | --- | --- |
-| Nút mới là gốc | Tô gốc đen |
-| Cha đen | Không cần sửa |
-| Cha đỏ, chú đỏ | Đổi màu cha/chú đen, ông đỏ; tiếp tục lên trên |
-| Cha đỏ, chú đen, cấu hình tam giác | Quay tại cha để thành đường thẳng |
-| Cha đỏ, chú đen, cấu hình thẳng | Đổi màu cha/ông rồi quay tại ông |
+| New node is root | Color root black |
+| Black parent | No fix needed |
+| Red parent, red uncle | Color parent/uncle black, grandparent red; continue upward |
+| Red parent, black uncle, triangle shape | Rotate at parent to form straight line |
+| Red parent, black uncle, straight-line shape | Recolor parent/grandparent then rotate at grandparent |
 
-Các trường hợp trái/phải đối xứng nhau. Bảng là bản đồ khái niệm; cài đặt chính xác cần xử lý sentinel, cha, ông, chú và cập nhật liên kết cẩn thận.
+Left/right cases are symmetric. This table is a conceptual map; an exact implementation must handle sentinels, parent, grandparent, uncle, and link updates carefully.
 
-## 9. Xóa khỏi cây đỏ–đen: vì sao NIL rất quan trọng?
+## 9. Deleting From a Red-Black Tree: Why Is NIL So Important?
 
-### 9.1. Xóa nút đỏ
+### 9.1. Deleting a Red Node
 
-Nếu nút bị xóa là đỏ và được thay bằng NIL hoặc con phù hợp theo thuật toán, việc bỏ nút đỏ không làm mất một nút đen trên đường đi. Trong trường hợp lá đỏ đơn giản, có thể xóa trực tiếp mà không phá black-height.
+If the removed node is red and replaced by NIL or a suitable child per the algorithm, removing a red node does not drop a black node from any path. In the simple red-leaf case, it can be removed directly without breaking black-height.
 
-### 9.2. Xóa nút đen có một con đỏ
+### 9.2. Deleting a Black Node with One Red Child
 
-Một trường hợp thường gặp: nút đen bị xóa được thay bằng con đỏ. Tô con thay thế thành đen để bù lại đóng góp đen đã mất trên đường đi.
+A common case: a deleted black node is replaced by its red child. Color the replacement child black to compensate for the lost black contribution on the path.
 
-### 9.3. Xóa nút đen có thể tạo thiếu black-height
+### 9.3. Deleting a Black Node Can Create a Black-Height Deficit
 
-Nếu nút đen bị loại bỏ và nút thay thế cũng đen (hoặc NIL), một nhánh có thể tạm thời thiếu một đơn vị black-height so với nhánh bên kia. Thuật toán xóa thường mô hình hóa trạng thái này bằng khái niệm **double black** (thiếu một đơn vị đen), không nhất thiết là một màu thứ ba được lưu trong node.
+If a black node is removed and the replacement node is also black (or NIL), one branch can temporarily lack one unit of black-height compared to its sibling branch. Deletion algorithms often model this state using the concept of **double black** (missing one unit of black), not necessarily a third color stored inside the node.
 
-Các trường hợp fix-up xét:
+Fixup cases inspect:
 
-- Màu của sibling.
-- Màu hai con của sibling.
-- Màu của parent.
-- Nút thay thế nằm bên trái hay bên phải.
+- Sibling's color.
+- Colors of the sibling's two children.
+- Parent's color.
+- Whether the replacement lies on the left or right.
 
-Thuật toán dùng recoloring và rotation để chuyển phần thiếu black-height lên cha, triệt tiêu nó hoặc tái phân phối màu cho các nhánh.
+The algorithm uses recoloring and rotation to move the black-height deficit up to the parent, cancel it out, or redistribute colors across branches.
 
-### 9.4. NIL có thể là nút thay thế
+### 9.4. NIL Can Be the Replacement Node
 
-Khi xóa một nút lá thật, vị trí của nó trở thành NIL. Thuật toán vẫn cần biết **NIL nằm ở bên nào và cha của vị trí ấy là ai** để xử lý sibling. Đó là lý do một số triển khai dùng sentinel NIL có trường parent, hoặc truyền thêm parent khi dùng None.
+When deleting a real leaf node, its slot becomes NIL. The algorithm still needs to know **which side NIL is on and who the parent of that slot is** in order to inspect the sibling. That is why some implementations give the NIL sentinel a parent field, or pass the parent separately when using None.
 
-Không được xem NIL chỉ là “không có gì” trong thuật toán xóa; nó là một phần của mô hình black-height và quá trình fix-up.
+Do not treat NIL as merely "nothing" in the deletion algorithm; it is part of the black-height model and the fixup process.
 
-## 10. Rotation bảo toàn thứ tự BST, recoloring bảo toàn quy tắc màu
+## 10. Rotation Preserves BST Order, Recoloring Preserves Color Rules
 
-Một phép quay thay đổi hình dạng cây nhưng giữ nguyên thứ tự inorder.
+A rotation alters tree shape while preserving the inorder sequence.
 
 ~~~text
-Quay trái tại x:
+Left-rotate at x:
 
        x                         y
       / \                       / \
@@ -450,25 +450,25 @@ Quay trái tại x:
        B   C                 A   B
 ~~~
 
-Trước và sau quay, thứ tự inorder vẫn là:
+Before and after rotation, the inorder sequence remains:
 
 ~~~text
 A, x, B, y, C
 ~~~
 
-Vì vậy rotation giữ bất biến thứ tự BST. Tuy nhiên, một phép quay bất kỳ có thể làm thay đổi số nút đen trên các đường đi. Cây đỏ–đen phải phối hợp **rotation + recoloring** theo đúng trường hợp để bảo toàn black-height và quy tắc đỏ–đen.
+Thus rotation preserves the BST ordering invariant. However, an arbitrary rotation can change the number of black nodes along paths. A red-black tree must coordinate **rotation + recoloring** per case to preserve black-height and red-black rules.
 
-Một cách nhớ:
+A helpful summary:
 
-- **BST order** được bảo toàn nhờ cách nối lại các cây con trong rotation.
-- **Color constraints** được khôi phục nhờ quy tắc tô màu trong fix-up.
-- **Black-height** là điều kiện cần kiểm tra trên mọi đường tới NIL, không chỉ tại nút vừa quay.
+- **BST order** is preserved by how subtrees are reattached in a rotation.
+- **Color constraints** are restored by recoloring rules in fixup.
+- **Black-height** is the condition to verify on every path to NIL, not just at the rotated node.
 
-## 11. Kiểm tra các tính chất đỏ–đen bằng Python
+## 11. Validating Red-Black Properties in Python
 
-Đoạn mã dưới đây dùng None để biểu diễn NIL. Mỗi None được xem là **NIL màu đen**. Bộ kiểm tra đồng thời xác minh thứ tự BST, màu hợp lệ, gốc đen, không có hai nút đỏ liền nhau và black-height bằng nhau.
+The code below uses None to represent NIL. Each None is treated as a **black NIL**. The validator simultaneously verifies BST ordering, valid colors, black root, no two adjacent red nodes, and equal black-height.
 
-### 11.1. Cấu trúc nút
+### 11.1. Node Structure
 
 ~~~python
 from dataclasses import dataclass
@@ -491,50 +491,50 @@ class RBNode:
 ~~~python
 def assert_valid_red_black_bst(root):
     """
-    Kiểm tra BST đỏ–đen với khóa phân biệt.
-    None được xem là NIL đen.
-    Trả black-height theo quy ước:
-    đếm node hiện tại nếu đen và đếm NIL cuối đường.
+    Validate a red-black BST with distinct keys.
+    None is treated as a black NIL.
+    Returns black-height by convention:
+    counts current node if black and counts the ending NIL.
     """
     if root is None:
-        return 1  # Đường rỗng kết thúc ở NIL đen.
+        return 1  # Empty path ends at black NIL.
 
     if root.color != BLACK:
-        raise ValueError("Gốc phải màu đen")
+        raise ValueError("Root must be black")
 
     def check(node, lower, upper):
         if node is None:
-            return 1  # NIL luôn đen.
+            return 1  # NIL is always black.
 
         if node.color not in (RED, BLACK):
-            raise ValueError("Màu nút phải là R hoặc B")
+            raise ValueError("Node color must be R or B")
 
         if lower is not None and not lower < node.key:
-            raise ValueError("Vi phạm thứ tự BST ở cận dưới")
+            raise ValueError("BST lower bound violated")
 
         if upper is not None and not node.key < upper:
-            raise ValueError("Vi phạm thứ tự BST ở cận trên")
+            raise ValueError("BST upper bound violated")
 
         left_bh = check(node.left, lower, node.key)
         right_bh = check(node.right, node.key, upper)
 
         if left_bh != right_bh:
-            raise ValueError("Black-height hai nhánh không bằng nhau")
+            raise ValueError("Black-heights of branches do not match")
 
         if node.color == RED:
             if node.left is not None and node.left.color == RED:
-                raise ValueError("Nút đỏ có con trái đỏ")
+                raise ValueError("Red node has a red left child")
             if node.right is not None and node.right.color == RED:
-                raise ValueError("Nút đỏ có con phải đỏ")
+                raise ValueError("Red node has a red right child")
 
         return left_bh + (1 if node.color == BLACK else 0)
 
     return check(root, None, None)
 ~~~
 
-Hàm trả về black-height của gốc theo quy ước đã nêu. Với cây rỗng, kết quả là 1 vì đường kết thúc ngay tại NIL đen. Trong một API sản xuất, có thể tách kết quả kiểm tra thành cấu trúc dữ liệu rõ hơn hoặc dùng exception type riêng.
+The function returns the root's black-height under the stated convention. For an empty tree, the result is 1 because the path ends right at the black NIL. In a production API, you may separate validation results into a richer data structure or use a dedicated exception type.
 
-### 11.3. Kiểm tra cây hợp lệ
+### 11.3. Checking a Valid Tree
 
 ~~~python
 valid = RBNode(
@@ -547,9 +547,9 @@ valid = RBNode(
 assert assert_valid_red_black_bst(valid) == 2
 ~~~
 
-Hai đường từ gốc tới NIL đều có hai nút đen: 10 và NIL.
+Both paths from root to NIL contain two black nodes: 10 and NIL.
 
-### 11.4. Kiểm tra cây vi phạm black-height
+### 11.4. Checking a Tree Violating Black-Height
 
 ~~~python
 invalid_black_height = RBNode(
@@ -564,12 +564,12 @@ try:
 except ValueError:
     pass
 else:
-    raise AssertionError("Phải phát hiện black-height không bằng nhau")
+    raise AssertionError("Should detect unequal black-height")
 ~~~
 
-Nhánh trái đi qua 10, 5 và NIL (ba nút đen); nhánh phải đi qua 10 và NIL (hai nút đen). Validator phải báo lỗi.
+The left branch passes through 10, 5, and NIL (three black nodes); the right branch passes through 10 and NIL (two black nodes). The validator must raise an error.
 
-### 11.5. Kiểm tra hai nút đỏ liền nhau
+### 11.5. Checking Two Adjacent Red Nodes
 
 ~~~python
 invalid_red_chain = RBNode(
@@ -587,91 +587,91 @@ try:
 except ValueError:
     pass
 else:
-    raise AssertionError("Phải phát hiện hai nút đỏ liền nhau")
+    raise AssertionError("Should detect two adjacent red nodes")
 ~~~
 
-Trong ví dụ này, black-height cũng có thể không cân bằng; validator có thể báo lỗi black-height trước khi tới kiểm tra màu đỏ–đỏ. Điều quan trọng là cây không vượt qua toàn bộ các bất biến.
+In this example, black-height may also be unbalanced; the validator might report a black-height error before reaching the red–red check. The key point is that the tree fails the full set of invariants.
 
-**Giới hạn:** validator dùng đệ quy nên call stack O(h). Với cây đỏ–đen hợp lệ, h=O(log n); nhưng nếu kiểm tra dữ liệu tùy ý có thể rất sâu hoặc hỏng, nên dùng validator lặp/giới hạn kích thước đầu vào để tránh recursion overflow. Hàm cũng giả định khóa là số nguyên và không trùng; comparator của kiểu khóa khác cần được xác định rõ.
+**Limitation:** the validator uses recursion, so call stack is O(h). For a valid red-black tree, h=O(log n); however, if validating arbitrary inputs that might be deeply skewed or corrupted, use an iterative validator or bound input size to avoid recursion overflow. The function also assumes integer keys without duplicates; comparators for other key types must be defined explicitly.
 
-## 12. Chi phí của cây đỏ–đen
+## 12. Costs of a Red-Black Tree
 
-Vì chiều cao h được giới hạn bởi O(log n), các thao tác đi theo đường từ gốc tới nút có cận logarithmic trong worst-case.
+Because height h is bounded by O(log n), operations following a path from root to node have logarithmic worst-case bounds.
 
-| Thao tác | Độ phức tạp worst-case | Giải thích |
+| Operation | Worst-case complexity | Explanation |
 | --- | --- | --- |
-| Search | O(log n) | Đi theo một đường BST |
-| Insert | O(log n) | Tìm vị trí và fix-up |
-| Delete | O(log n) | Tìm nút, thay thế và fix-up |
-| Minimum/Maximum | O(log n) | Đi trái/phải tới cực trị |
-| Predecessor/Successor | O(log n) | Tìm cận theo thứ tự |
-| Inorder traversal | O(n) | Phải thăm tất cả n nút |
-| Rotation đơn lẻ | O(1) | Chỉ đổi một số liên kết |
-| Bộ nhớ lưu cây | O(n) | Mỗi nút thật có metadata màu và liên kết |
-| Đường đi/stack phụ | O(log n) | Chiều cao cây bị giới hạn |
+| Search | O(log n) | Follows one BST path |
+| Insert | O(log n) | Finds position and runs fixup |
+| Delete | O(log n) | Finds node, replaces, and runs fixup |
+| Minimum/Maximum | O(log n) | Follows left/right to extreme |
+| Predecessor/Successor | O(log n) | Finds adjacent key in order |
+| Inorder traversal | O(n) | Must visit all n nodes |
+| Single rotation | O(1) | Changes a few links |
+| Tree storage memory | O(n) | Each real node has color metadata and links |
+| Path/auxiliary stack | O(log n) | Tree height is bounded |
 
-Các thuật toán chèn/xóa có thể đi qua O(log n) mức để sửa màu; mỗi rotation chỉ tốn O(1). Cận tổng thể vẫn O(log n).
+Insertion/deletion algorithms may traverse O(log n) levels to fix colors; each rotation costs O(1). The overall bound remains O(log n).
 
-### 12.1. So với BST thường
+### 12.1. Comparison with Plain BST
 
-| Thuộc tính | BST thường | Red-Black Tree |
+| Property | Plain BST | Red-Black Tree |
 | --- | --- | --- |
-| Bất biến thứ tự BST | Có | Có |
-| Mỗi nút có màu | Không | Có |
-| NIL đen trong mô hình | Không bắt buộc | Có |
-| Black-height bằng nhau | Không | Có |
-| Chiều cao worst-case | O(n) | O(log n) |
-| Search/insert/delete worst-case | O(n) | O(log n) |
-| Cập nhật cần rotation/recolor | Không | Có |
-| Độ phức tạp triển khai | Thấp hơn | Cao hơn |
+| BST ordering invariant | Yes | Yes |
+| Each node has a color | No | Yes |
+| Black NIL in model | Not required | Yes |
+| Equal black-height | No | Yes |
+| Worst-case height | O(n) | O(log n) |
+| Worst-case search/insert/delete | O(n) | O(log n) |
+| Updates need rotation/recolor | No | Yes |
+| Implementation complexity | Lower | Higher |
 
-BST thường dễ học và cài đặt, nhưng hiệu năng phụ thuộc thứ tự chèn. Cây đỏ–đen thêm quy tắc và chi phí duy trì để cung cấp giới hạn chiều cao có thể dự đoán.
+A plain BST is easy to learn and implement, but performance depends on insertion order. A red-black tree adds rules and maintenance overhead to provide predictable height bounds.
 
-### 12.2. So với AVL tree
+### 12.2. Comparison with AVL Tree
 
-Cả AVL và Red-Black đều là BST tự cân bằng và bảo đảm O(log n) worst-case cho tìm kiếm/chèn/xóa.
+Both AVL and Red-Black are self-balancing BSTs guaranteeing O(log n) worst-case for search/insert/delete.
 
-- **AVL** giữ cân bằng chiều cao chặt hơn; đường tìm kiếm thường ngắn, có thể phù hợp workload đọc nhiều.
-- **Red-Black** cho phép chênh lệch chiều cao linh hoạt hơn nhưng vẫn bị chặn logarithmic; cập nhật thường dùng số rotation nhỏ và quy tắc màu.
-- Lựa chọn phụ thuộc workload, thư viện, độ phức tạp bảo trì và hiệu năng đo được.
+- **AVL** maintains tighter height balance; search paths are typically shorter, which can suit read-heavy workloads.
+- **Red-Black** permits more flexible height differences while remaining logarithmically bounded; updates typically use few rotations plus color rules.
+- The choice depends on workload, libraries, maintenance complexity, and measured performance.
 
-Không nên kết luận một cấu trúc luôn nhanh hơn cấu trúc kia chỉ từ tên. Cần xét tỷ lệ đọc/ghi, cache locality, chi phí cấp phát, triển khai và kiểu dữ liệu.
+Never conclude one structure is always faster than the other purely from its name. You must consider read/write ratio, cache locality, allocation cost, implementation, and data types.
 
-## 13. Những lỗi tư duy thường gặp
+## 13. Common Conceptual Mistakes
 
-**Lỗi 1 — “NIL không phải nút nên không cần đếm.”** NIL là lá giả màu đen và được tính trong black-height theo quy ước của bài.
+**Mistake 1 — "NIL is not a node so it does not count."** NIL is a black dummy leaf and is counted in black-height under this lesson's convention.
 
-**Lỗi 2 — “Chỉ nút có giá trị mới có màu.”** Mọi vị trí con rỗng được mô hình hóa bằng NIL đen.
+**Mistake 2 — "Only nodes with values have colors."** Every empty child slot is modeled as a black NIL.
 
-**Lỗi 3 — “Mọi nút đỏ đều sai.”** Nút đỏ hợp lệ nếu cha và các con của nó màu đen.
+**Mistake 3 — "Every red node is invalid."** A red node is valid if its parent and children are black.
 
-**Lỗi 4 — “Không có hai nút đỏ liên tiếp là đủ.”** Còn phải bảo đảm black-height bằng nhau trên mọi đường đi và gốc đen.
+**Mistake 4 — "No two consecutive red nodes is sufficient."** You must also ensure equal black-height on all paths and a black root.
 
-**Lỗi 5 — “Hai nhánh phải có cùng chiều cao.”** Không. Chúng phải có cùng số nút đen trên đường tới NIL; số nút đỏ và độ sâu tổng thể có thể khác.
+**Mistake 5 — "Two branches must have equal height."** No. They must have the same number of black nodes on paths to NIL; red node counts and total depths can differ.
 
-**Lỗi 6 — “Black-height chỉ đếm nút thật.”** Theo quy ước bài này, NIL cuối đường cũng là nút đen và được tính.
+**Mistake 6 — "Black-height counts only real nodes."** Under this lesson's convention, the ending NIL is also a black node and is counted.
 
-**Lỗi 7 — “Thêm nút đen luôn an toàn hơn thêm nút đỏ.”** Thêm nút đen có thể làm tăng black-height của một nhánh; nút mới thường được tô đỏ để giữ số nút đen không đổi.
+**Mistake 7 — "Inserting a black node is always safer than inserting a red node."** Adding a black node can increase one branch's black-height; new nodes are normally colored red to keep black-node counts unchanged.
 
-**Lỗi 8 — “Rotation tự nó sửa mọi bất biến màu.”** Rotation bảo toàn thứ tự BST; cần recoloring đúng trường hợp để khôi phục tính chất đỏ–đen.
+**Mistake 8 — "Rotation alone repairs all color invariants."** Rotation preserves BST order; case-specific recoloring is needed to restore red-black properties.
 
-**Lỗi 9 — “Xóa NIL không ảnh hưởng.”** NIL là vị trí thay thế quan trọng trong fix-up xóa và có thể mang thông tin cha/vị trí.
+**Mistake 9 — "Deleting NIL has no effect."** NIL is an important replacement site in deletion fixup and may carry parent/position info.
 
-**Lỗi 10 — “Double black là màu thứ ba của nút.”** Đây thường là cách mô tả một thiếu hụt black-height tạm thời trong thuật toán xóa, không phải màu cuối cùng của cây.
+**Mistake 10 — "Double black is a third node color."** It is usually a way to describe a temporary black-height deficit during deletion, not a final tree color.
 
-**Lỗi 11 — “Cây đỏ–đen là cây hoàn hảo.”** Không; nó chỉ bảo đảm chiều cao logarithmic, không yêu cầu mọi lá thật cùng độ sâu.
+**Mistake 11 — "A red-black tree is a perfect tree."** No; it only guarantees logarithmic height, not equal depth for all real leaves.
 
-**Lỗi 12 — “Có thể bỏ qua bất biến BST nếu màu đã đúng.”** Red-Black Tree là BST có màu; thứ tự khóa vẫn bắt buộc.
+**Mistake 12 — "We can ignore the BST invariant if colors are valid."** A Red-Black Tree is a colored BST; key ordering remains mandatory.
 
-**Lỗi 13 — “Dùng None nghĩa là NIL không màu.”** Trong mô hình code, mọi None phải được xem như NIL đen.
+**Mistake 13 — "Using None means NIL has no color."** In code models, every None must be treated as a black NIL.
 
-**Lỗi 14 — “Cứ có màu đỏ/đen là đã là Red-Black Tree.”** Cần đồng thời thỏa tất cả tính chất và bất biến thứ tự.
+**Mistake 14 — "Having red/black colors makes a tree a Red-Black Tree."** All properties and the ordering invariant must hold simultaneously.
 
-## 14. Bài tập vận dụng có đáp án
+## 14. Practice Exercises with Answers
 
-### Bài 1 — Đếm black-height
+### Exercise 1 — Counting Black-Height
 
-Cho cây:
+Given tree:
 
 ~~~text
         10(B)
@@ -682,98 +682,98 @@ Cho cây:
    B   B    B   B
 ~~~
 
-Theo quy ước của bài, bh(10) bằng bao nhiêu?
+Under this lesson's convention, what is bh(10)?
 
-**Đáp án:** 2. Mỗi đường tính nút 10 đen và NIL cuối đường đen; nút 5/15 đỏ không cộng.
+**Answer:** 2. Each path counts black node 10 and the ending black NIL; red nodes 5/15 do not add.
 
-### Bài 2 — Phát hiện vi phạm đỏ–đỏ
+### Exercise 2 — Detecting a Red–Red Violation
 
-Một nút 8 màu đỏ có con trái 4 màu đỏ. Tính chất nào bị vi phạm?
+A red node 8 has a red left child 4. Which property is violated?
 
-**Đáp án:** Tính chất 4: nút đỏ không được có con đỏ. Cần fix-up bằng đổi màu và/hoặc rotation tùy màu chú và hình dạng LL/LR/RL/RR.
+**Answer:** Property 4: a red node cannot have a red child. Fixup is needed via recoloring and/or rotation depending on uncle color and LL/LR/RL/RR shape.
 
-### Bài 3 — Phát hiện vi phạm black-height
+### Exercise 3 — Detecting a Black-Height Violation
 
-Gốc đen có con trái là nút đen, con phải là NIL đen; cả hai nút con của nút trái là NIL. Hai đường tới NIL có cùng số nút đen không?
+A black root has a black left child and a black NIL right child; both children of the left node are NIL. Do the two paths to NIL have the same black-node count?
 
-**Đáp án:** Không. Nhánh trái có gốc, nút trái và NIL (3 nút đen); nhánh phải có gốc và NIL (2 nút đen).
+**Answer:** No. The left branch has root, left node, and NIL (3 black nodes); the right branch has root and NIL (2 black nodes).
 
-### Bài 4 — Vai trò của NIL
+### Exercise 4 — Role of NIL
 
-Một nút thật không có con trái và con phải. Trong mô hình Red-Black, nó có bao nhiêu con NIL?
+A real node has neither a left child nor a right child. In the Red-Black model, how many NIL children does it have?
 
-**Đáp án:** Hai. Mỗi liên kết con rỗng kết thúc ở một NIL đen.
+**Answer:** Two. Every empty child link ends at a black NIL.
 
-### Bài 5 — Vì sao chèn nút mới màu đỏ?
+### Exercise 5 — Why Insert the New Node Red?
 
-Nếu chèn một nút đen vào một vị trí NIL, điều gì có thể xảy ra với black-height?
+If a black node is inserted into a NIL slot, what can happen to black-height?
 
-**Đáp án:** Các đường qua vị trí mới có thêm một nút đen so với các đường khác, có thể phá tính chất 5. Chèn đỏ không làm tăng số nút đen, rồi fix-up nếu cha cũng đỏ.
+**Answer:** Paths through the new position gain one extra black node compared to other paths, potentially breaking property 5. Inserting red avoids increasing black-node counts, then fixup handles a red parent if needed.
 
-### Bài 6 — Cha đen khi chèn
+### Exercise 6 — Black Parent on Insertion
 
-Một nút mới màu đỏ được chèn dưới cha màu đen; hai con của nút mới là NIL đen. Có cần sửa màu không?
+A new red node is inserted under a black parent; both children of the new node are black NILs. Is any recoloring needed?
 
-**Đáp án:** Không. Không có cặp đỏ–đỏ, black-height không đổi và gốc vẫn đen.
+**Answer:** No. There is no red–red pair, black-height is unchanged, and the root remains black.
 
-### Bài 7 — Cha và chú đỏ
+### Exercise 7 — Red Parent and Uncle
 
-Khi nút mới có cha đỏ và chú đỏ, thao tác recoloring cơ bản là gì?
+When a new node has a red parent and a red uncle, what is the basic recoloring step?
 
-**Đáp án:** Tô cha và chú thành đen, tô ông thành đỏ, rồi tiếp tục kiểm tra vi phạm từ ông lên trên. Nếu ông là gốc, cuối cùng phải tô gốc đen.
+**Answer:** Color parent and uncle black, color grandparent red, then continue checking violations from the grandparent upward. If the grandparent is the root, color the root black at the end.
 
-### Bài 8 — Cha đỏ, chú đen
+### Exercise 8 — Red Parent, Black Uncle
 
-Trong trường hợp LL, phép quay nào được dùng ở mức khái niệm?
+In the LL case, which rotation is used conceptually?
 
-**Đáp án:** Quay phải tại ông; phối hợp đổi màu cha thành đen và ông thành đỏ. Các trường hợp RR đối xứng bằng quay trái; LR/RL cần chuyển tam giác thành đường thẳng trước.
+**Answer:** Right rotation at the grandparent; coordinated with coloring parent black and grandparent red. The RR case mirrors with left rotation; LR/RL convert a triangle into a straight line first.
 
-### Bài 9 — Cận chiều cao
+### Exercise 9 — Height Bound
 
-Vì sao cây đỏ–đen không thể có đường đi dài gấp tùy ý so với số nút đen trên đường?
+Why can a red-black tree not have a path arbitrarily longer than the number of black nodes on the path?
 
-**Đáp án:** Không có hai nút đỏ liên tiếp, nên số nút đỏ trên đường bị chặn bởi số nút đen; black-height lại bị chặn logarithmic theo số nút vì mỗi mức đen cần đủ nút ở hai nhánh. Kết hợp cho h ≤ 2 log2(n+1).
+**Answer:** There are no two consecutive red nodes, so the number of red nodes on a path is bounded by the number of black nodes; black-height itself is logarithmically bounded by node count because each black level requires enough nodes in both branches. Combining gives h ≤ 2 log2(n+1).
 
-### Bài 10 — BST thường và Red-Black
+### Exercise 10 — Plain BST vs. Red-Black
 
-Chèn các khóa tăng dần vào BST thường có thể tạo chiều cao bao nhiêu? Red-Black tree bảo đảm gì?
+Inserting ascending keys into a plain BST can reach what height? What does a Red-Black tree guarantee?
 
-**Đáp án:** BST thường có thể có h=n−1; Red-Black tree dùng recoloring/rotation để giữ h=O(log n) worst-case.
+**Answer:** A plain BST can have h=n−1; a Red-Black tree uses recoloring/rotation to maintain h=O(log n) worst-case.
 
-### Bài 11 — Xóa nút đen
+### Exercise 11 — Deleting a Black Node
 
-Vì sao xóa một nút đen có thể cần fix-up, còn xóa một nút đỏ lá thường đơn giản hơn?
+Why can deleting a black node require fixup, whereas deleting a red leaf is typically simpler?
 
-**Đáp án:** Xóa đen có thể làm một đường mất một đơn vị black-height so với đường khác. Xóa đỏ không làm mất nút đen nên không gây thiếu black-height trong trường hợp lá đỏ đơn giản.
+**Answer:** Deleting black can cause one path to lose a unit of black-height compared to another. Deleting red loses no black node, so it causes no black-height deficit in the simple red-leaf case.
 
-### Bài 12 — Validator
+### Exercise 12 — Validator
 
-Một validator chỉ kiểm tra “không có cha đỏ – con đỏ” nhưng không đếm black-height có đủ xác nhận cây đỏ–đen không?
+Is a validator that checks only "no red parent – red child" without counting black-height enough to certify a red-black tree?
 
-**Đáp án:** Không. Nó còn phải kiểm tra gốc đen, mọi NIL đen, màu hợp lệ, thứ tự BST và black-height bằng nhau trên mọi đường.
+**Answer:** No. It must also check black root, all NILs black, valid colors, BST order, and equal black-height on all paths.
 
-## 15. Quy trình kiểm tra một cây đỏ–đen
+## 15. Procedure for Inspecting a Red-Black Tree
 
-Khi nhận một cấu trúc cây cần xác minh, hãy kiểm tra theo thứ tự:
+When given a tree structure to verify, check in order:
 
-1. **BST order:** khóa trái nhỏ hơn, khóa phải lớn hơn theo comparator; mọi ràng buộc từ tổ tiên phải được giữ.
-2. **Màu hợp lệ:** mỗi nút thật chỉ là đỏ hoặc đen.
-3. **Gốc:** nếu cây không rỗng, gốc phải đen.
-4. **NIL:** mọi liên kết con rỗng được diễn giải là NIL đen.
-5. **Red rule:** không có nút đỏ nào có con đỏ.
-6. **Black-height:** từ mỗi nút, hai nhánh phải có cùng số nút đen tới NIL.
-7. **Chiều cao:** nếu tất cả bất biến đúng, chiều cao phải nằm trong cận logarithmic đã chứng minh.
+1. **BST order:** left keys smaller, right keys larger per comparator; all ancestor constraints must hold.
+2. **Valid colors:** every real node is only red or black.
+3. **Root:** if non-empty, root must be black.
+4. **NIL:** every empty child link is interpreted as black NIL.
+5. **Red rule:** no red node has a red child.
+6. **Black-height:** from every node, both branches have the same number of black nodes to NIL.
+7. **Height:** if all invariants hold, height must lie within the proven logarithmic bound.
 
-Nếu chỉ kiểm tra một phần, cây có thể trông cân đối nhưng vẫn vi phạm một bất biến quan trọng. Trong môi trường phát triển, validator và kiểm thử sau mỗi thao tác chèn/xóa giúp phát hiện lỗi rotation, đổi màu hoặc cập nhật liên kết cha/con.
+Checking only partially can leave a tree looking balanced while still violating a critical invariant. In development, a validator and tests after every insertion/deletion help catch bugs in rotation, recoloring, or parent/child link updates.
 
-## 16. Tổng kết
+## 16. Summary
 
-Cây đỏ–đen là một **BST có thêm quy tắc màu** để duy trì chiều cao logarithmic. Ba ý cần nắm vững:
+A red-black tree is a **BST with added color rules** to maintain logarithmic height. Three core ideas to master:
 
-- **Màu nút:** nút thật có màu đỏ hoặc đen; gốc phải đen; nút đỏ không được có con đỏ.
-- **Lá NIL:** mọi liên kết con rỗng được xem như dẫn tới một lá giả màu đen. NIL tham gia vào mọi đường đi dùng để kiểm tra black-height.
-- **Chiều cao đen:** từ một nút, mọi đường tới NIL bên dưới phải chứa cùng số nút đen. Kết hợp với quy tắc không có hai đỏ liên tiếp, điều này giới hạn chiều cao \(h \le 2\log_2(n+1)\).
+- **Node colors:** real nodes are red or black; root must be black; red nodes cannot have red children.
+- **NIL leaves:** every empty child link is treated as pointing to a black dummy leaf. NIL participates in every path used to check black-height.
+- **Black-height:** from any node, every path to descendant NILs must contain the same number of black nodes. Combined with no two consecutive reds, this bounds height to \(h \le 2\log_2(n+1)\).
 
-Khi chèn, nút mới thường được tô đỏ để không làm tăng black-height; khi phát sinh đỏ–đỏ, thuật toán dùng **recoloring và rotation**. Khi xóa nút đen, có thể xuất hiện thiếu black-height tạm thời và cần fix-up dựa trên sibling, parent và các nút con.
+On insertion, the new node is normally colored red so black-height does not increase; when a red–red pair arises, the algorithm uses **recoloring and rotation**. When deleting a black node, a temporary black-height deficit can appear, requiring fixup based on sibling, parent, and child nodes.
 
-Nhờ các bất biến này, tìm kiếm, chèn và xóa trên Red-Black Tree có cận **O(log n) worst-case**, kể cả khi dữ liệu đầu vào đã có thứ tự. Hãy nhớ rằng cây đỏ–đen không yêu cầu mọi nhánh có cùng chiều cao; nó kiểm soát **số nút đen trên đường đi**, và chính sự kết hợp giữa black-height với giới hạn các nút đỏ mới tạo nên bảo đảm cân bằng.
+Thanks to these invariants, search, insertion, and deletion on a Red-Black Tree have an **O(log n) worst-case** bound, even on already ordered input. Remember that a red-black tree does not require every branch to have equal height; it controls **the number of black nodes along paths**, and it is the combination of black-height with the limit on red nodes that delivers the balance guarantee.

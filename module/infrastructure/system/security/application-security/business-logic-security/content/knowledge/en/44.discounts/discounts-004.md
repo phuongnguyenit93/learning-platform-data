@@ -1,113 +1,113 @@
-# Discount expiration: thực thi thời hạn ưu đãi nhất quán và chống lạm dụng
+# Discount expiration: consistent enforcement of promotion validity windows and abuse prevention
 
-## 1. Hết hạn ưu đãi là điều kiện nghiệp vụ, không phải hiệu ứng giao diện
+## 1. Promotion expiration is a business rule, not a UI effect
 
-Một mã giảm giá hết hạn lúc 10:00. Giao diện ẩn mã đúng giờ, nhưng API xác nhận đơn chỉ kiểm tra cờ `active`. Tác vụ chuyển cờ chạy chậm hai phút, nên người dùng vẫn gọi API trực tiếp để nhận giảm giá sau hạn.
+A discount code expires at 10:00. The UI hides the code right on time, yet the order confirmation API only checks the `active` flag. The job that flips the flag runs two minutes late, so users still call the API directly to receive the discount after expiration.
 
-Một hệ thống khác kiểm tra mã lúc thêm vào giỏ nhưng không kiểm tra khi xác nhận. Kẻ tấn công giữ giỏ nhiều ngày hoặc gửi lại request cũ để tiếp tục dùng ưu đãi. Ngược lại, nếu đã cam kết giữ ưu đãi trong một khoảng thanh toán, việc tự xóa giảm giá ngay khi chiến dịch kết thúc có thể làm số tiền thu khác số người dùng đã chấp nhận.
+Another system checks the code when adding it to the cart, but does not check at confirmation. An attacker keeps the cart for days or replays an old request to continue using the promotion. Conversely, if a promotion hold has already been committed for a payment window, automatically stripping the discount the moment the campaign ends can cause the charged amount to differ from what the user accepted.
 
-*Discount expiration* là quy tắc xác định lúc nào một ưu đãi còn được cấp, giữ chỗ, áp dụng hoặc tiếp tục xử lý. Thiết kế an toàn phải chỉ rõ mốc thời gian, nguồn đồng hồ, điểm quyết định và trạng thái của quyền lợi.
+*Discount expiration* is the rule determining when a promotion may still be granted, reserved, applied, or further processed. A secure design must specify the time boundary, clock source, decision point, and state of the benefit.
 
-Trong bảo mật logic nghiệp vụ, mục tiêu là ngăn dùng mã ngoài thời hạn, kéo dài quyền lợi bằng retry hoặc giữ chỗ, đồng thời giữ đúng cam kết đã được tạo hợp lệ. Quy tắc thời gian cần kết hợp với quyền theo đối tượng, transaction, idempotency, ngân sách và state machine của đơn.
+In business logic security, the objective is to prevent using codes outside their validity window, extending benefits via retries or holds, while still honoring validly created commitments. Time rules must be combined with object-level authorization, transactions, idempotency, budgets, and the order state machine.
 
-## 2. Phân biệt các thời hạn liên quan
+## 2. Distinguishing the relevant deadlines
 
-Một giao dịch có thể chịu nhiều đồng hồ nghiệp vụ:
+A single transaction may be governed by multiple business clocks:
 
-| Thời hạn | Câu hỏi được trả lời |
+| Deadline | Question answered |
 |---|---|
-| Thời gian chiến dịch | Khi nào được cấp hoặc bắt đầu sử dụng ưu đãi? |
-| Thời hạn mã cá nhân | Người được cấp mã có thể sử dụng đến lúc nào? |
-| Thời hạn báo giá | Kết quả giá đã tính có thể được chấp nhận đến lúc nào? |
-| Thời hạn giữ chỗ ưu đãi | Quyền lợi và phần ngân sách đã giữ có được bảo đảm đến lúc nào? |
-| Thời hạn thanh toán đơn | Đơn đã xác nhận được phép chờ thanh toán bao lâu? |
-| Hiệu lực quyền truy cập | Actor hiện tại có được thao tác đơn hoặc tài khoản đó không? |
+| Campaign window | Until when can the promotion be granted or newly used? |
+| Personal code expiration | Until when can the recipient use the issued code? |
+| Quote expiration | Until when can the calculated pricing result be accepted? |
+| Promotion hold expiration | Until when are the reserved benefit and budget guaranteed? |
+| Order payment deadline | How long may a confirmed order wait for payment? |
+| Access permission validity | Is the current actor still authorized to operate on that order or account? |
 
-Không dùng một trường `expires_at` chung rồi để mỗi endpoint hiểu khác nhau. Mã còn hạn không chứng minh quote còn hạn; reservation còn hạn không cho người khác sử dụng nó; chiến dịch hết hạn không tự sửa giá của đơn đã được chốt.
+Do not use a single generic `expires_at` field and let each endpoint interpret it differently. An unexpired code does not prove the quote is unexpired; an unexpired reservation does not grant someone else permission to use it; an expired campaign does not retroactively alter the price of an already-finalized order.
 
-Nếu mã cá nhân và chiến dịch đều giới hạn thời gian cấp mới, miền hợp lệ thường là giao của các khoảng tương ứng:
+If both a personal code and a campaign limit when new uses may be granted, the valid range is typically the intersection of their respective intervals:
 
 ```text
 effective_start = max(campaign_start, personal_code_start)
 effective_end   = min(campaign_end, personal_code_end)
 ```
 
-Đây là mô hình các điều kiện cùng phải thỏa. Nếu sản phẩm có quyền lợi độc lập được phép tồn tại lâu hơn chiến dịch gốc, cần mô hình hóa nó như một cam kết riêng, không tùy tiện đổi phép `min` thành `max`.
+This models conditions that must all be satisfied together. If a product has an independent benefit permitted to outlive the original campaign, model it as a separate commitment rather than arbitrarily changing `min` to `max`.
 
-## 3. Định nghĩa khoảng thời gian không mơ hồ
+## 3. Defining unambiguous time intervals
 
-### 3.1. Dùng khoảng đầu đóng, cuối mở
+### 3.1. Use half-open intervals (closed start, open end)
 
-Một quy ước dễ kiểm chứng là:
+An easily verifiable convention is:
 
 ```text
 starts_at <= decision_time < ends_at
 ```
 
-Ưu đãi hợp lệ đúng tại `starts_at`, nhưng không hợp lệ đúng tại `ends_at`. Khoảng này thường được viết là `[starts_at, ends_at)`.
+The promotion is valid at the exact `starts_at`, and invalid at the exact `ends_at`. This interval is commonly written `[starts_at, ends_at)`.
 
-Ví dụ chiến dịch mở từ 09:00 đến trước 10:00 theo giờ Việt Nam:
+Example of a campaign open from 09:00 until before 10:00 Vietnam time:
 
-| Thời điểm quyết định | Được cấp mới? |
+| Decision timestamp | Allowed for new use? |
 |---|---|
-| 08:59:59.999 | Không, chưa bắt đầu |
-| 09:00:00.000 | Có, nếu các điều kiện khác thỏa |
-| 09:59:59.999 | Có, nếu các điều kiện khác thỏa |
-| 10:00:00.000 | Không, đã hết hạn |
+| 08:59:59.999 | No, not started yet |
+| 09:00:00.000 | Yes, if other conditions hold |
+| 09:59:59.999 | Yes, if other conditions hold |
+| 10:00:00.000 | No, expired |
 
-Không dùng “23:59:59” để biểu diễn cuối ngày nếu hệ thống còn độ chính xác mili giây hoặc cao hơn. Cách đó tạo khoảng bị bỏ sót và hành vi khác nhau giữa các thành phần.
+Do not use "23:59:59" to represent the end of a day when the system operates at millisecond or higher precision. That creates an omitted gap and divergent behavior across components.
 
-### 3.2. Ngày hết hạn cần có múi giờ
+### 3.2. Expiration dates require a time zone
 
-Nếu cấu hình nói “dùng hết ngày 22/11/2026 theo giờ Việt Nam”, có thể biểu diễn mốc cuối độc quyền là:
+If configuration states "valid through 22/11/2026 Vietnam time", the exclusive end boundary can be expressed as:
 
 ```text
 2026-11-23T00:00:00+07:00
-            tương đương
+        equivalent to
 2026-11-22T17:00:00Z
 ```
 
-Backend nên lưu các mốc tuyệt đối có thể so sánh chính xác, thường bằng UTC, đồng thời giữ múi giờ nghiệp vụ hoặc thông tin cấu hình cần để giải thích lịch.
+The backend should store comparable absolute instants—typically in UTC—while retaining the business time zone or configuration metadata needed to explain the schedule.
 
-Không parse một ngày không có múi giờ theo timezone mặc định của từng máy. Hai server có timezone khác nhau có thể cấp ưu đãi ở hai thời điểm hết hạn khác nhau.
+Do not parse a timezone-less date using each machine's default time zone. Two servers with different time zones could grant the promotion at different expiration times.
 
-Với khu vực có thay đổi giờ mùa, một giờ địa phương có thể không tồn tại hoặc xuất hiện hai lần. Luồng cấu hình cần giải quyết rõ tình huống đó, thay vì ngầm chọn một offset bất kỳ. Một khoảng “hai ngày theo lịch” cũng không nhất thiết bằng một số giờ cố định ở mọi múi giờ.
+In regions observing daylight saving time, a local hour may not exist or may occur twice. The configuration flow must resolve those cases explicitly rather than implicitly picking an arbitrary offset. A "two calendar days" duration is also not necessarily a fixed number of hours across all time zones.
 
-### 3.3. Kiểm tra cấu hình ngay khi tạo
+### 3.3. Validate configuration upon creation
 
-Các điều kiện cơ bản gồm:
+Basic requirements include:
 
-- Thời điểm bắt đầu phải trước thời điểm kết thúc.
-- Múi giờ và cách diễn giải ngày phải được xác định.
-- Độ chính xác timestamp giữa API, ứng dụng và database phải đủ và nhất quán.
-- Thời hạn mã cá nhân không được vô tình mở rộng giới hạn của chiến dịch.
-- Giá trị thiếu phải có ý nghĩa được cấu hình rõ; không tự xem chuỗi rỗng hoặc parse lỗi là vô thời hạn.
+- Start time must be strictly before end time.
+- Time zone and date interpretation rules must be defined.
+- Timestamp precision across API, application, and database must be sufficient and consistent.
+- Personal code expiration must not accidentally extend the campaign's limit.
+- Missing values must have explicitly defined semantics; never silently treat an empty string or parse error as "never expires".
 
-Quyền thay đổi lịch chiến dịch là quyền quản trị nghiệp vụ. Client mua hàng không được tự gửi thời điểm hết hạn mới.
+Permission to modify campaign schedules is a business administrative permission. Shopping clients must never submit new expiration timestamps.
 
-## 4. Chọn điểm quyết định và nguồn thời gian
+## 4. Choosing the decision point and time source
 
-### 4.1. “Đã gửi trước giờ hết hạn” chưa phải bằng chứng đủ
+### 4.1. "Submitted before expiration" is not sufficient proof
 
-Người dùng bấm lúc 09:59:59 nhưng request đến backend sau 10:00. Hệ thống phải định nghĩa ưu đãi dựa trên lúc bấm, lúc tiếp nhận hay lúc quyết định giữ chỗ hoặc xác nhận.
+A user clicks at 09:59:59, yet the request reaches the backend after 10:00. The system must define whether eligibility is judged at click time, ingress time, or reservation/confirmation decision time.
 
-Một lựa chọn dễ kiểm soát là dùng thời điểm quyết định ở backend có thẩm quyền. Không dùng `client_time`, timestamp trong local storage hoặc header tùy ý để quyết định mã còn hạn.
+An easily controllable choice is using the authoritative backend decision time. Never use `client_time`, timestamps in local storage, or arbitrary headers to decide whether a code is unexpired.
 
-Nếu sản phẩm chấp nhận thời điểm tiếp nhận ở một cổng vào đáng tin cậy, cần ghi nhận mốc đó bền vững, gắn với request đã xác minh và quy định độ trễ xử lý. Không biến bất kỳ timestamp do bên gọi khai báo thành bằng chứng đã đến trước hạn.
+If the product accepts ingress time at a trusted gateway, durably record that timestamp, bind it to the verified request, and bound processing delay. Never turn any caller-declared timestamp into proof of arriving before expiration.
 
-Thông điệp nằm trong queue trước khi hết hạn nhưng được xử lý sau hạn cũng cần chính sách tương tự. Retry không được tự mang theo một thời điểm cũ để được coi là yêu cầu mới hợp lệ mãi mãi.
+Messages queued before expiration but processed after expiration need a similar policy. Retries must never carry forward an old timestamp to remain treated as a valid new request indefinitely.
 
-### 4.2. Đồng hồ phải có thẩm quyền
+### 4.2. The clock must be authoritative
 
-Chọn một nguồn thời gian cho quyết định có hiệu lực, chẳng hạn đồng hồ database tại thao tác giữ chỗ. Các server có thể dùng đồng hồ cục bộ để hiển thị hoặc cảnh báo, nhưng không được tùy ý kéo dài quyền lợi khi khác kết quả từ nguồn có thẩm quyền.
+Choose a single time source for validity decisions—for instance, the database clock during the reservation operation. Application servers may use local clocks for display or alerts, but must never arbitrarily extend benefits when diverging from the authoritative source.
 
-Cần vận hành đồng bộ đồng hồ, quan sát độ lệch và xử lý lỗi nguồn thời gian theo thiết kế. Không tự cộng một khoảng dung sai bí mật ở từng service vì sợ lệch đồng hồ; nếu có khoảng ân hạn, nó là chính sách nghiệp vụ phải được định nghĩa và lưu được.
+Maintain clock synchronization, monitor skew, and handle time-source failures by design. Never secretly add a grace tolerance in individual services out of fear of clock skew; if a grace period exists, it is a business policy that must be defined and persistable.
 
-Đồng hồ đơn điệu hữu ích để đo khoảng chờ trong một tiến trình, nhưng không thay thế mốc UTC lưu bền vững cho một chiến dịch đi qua nhiều máy và nhiều lần khởi động.
+Monotonic clocks are useful for measuring wait durations within a single process, but cannot replace durably stored UTC timestamps for a campaign spanning multiple machines and restarts.
 
-### 4.3. Minh họa predicate trong Java
+### 4.3. Predicate illustration in Java
 
-Hàm sau chỉ biểu diễn điều kiện khoảng thời gian. `decisionTime` phải đến từ nguồn tin cậy đã chọn, không từ payload người mua.
+The function below expresses only the time-window check. `decisionTime` must come from the chosen trusted source, never from the buyer's payload.
 
 ```java
 import java.time.Instant;
@@ -133,57 +133,57 @@ public final class DiscountWindow {
 }
 ```
 
-Hàm không kiểm tra quyền, ngân sách, trạng thái, giữ chỗ hay cạnh tranh dữ liệu. Kiểm tra Java trước transaction rồi ghi không điều kiện ở database vẫn có thể để request vượt qua mốc hết hạn hoặc làm vượt quota.
+This function does not check authorization, budget, state, reservations, or data contention. Checking in Java before a transaction and then performing an unguarded database write can still let requests slip past expiration or exceed quotas.
 
-## 5. Hai chính sách hết hạn cần phân biệt
+## 5. Two expiration policies to distinguish
 
-### 5.1. Chính sách chỉ chấp nhận trong cửa sổ chiến dịch
+### 5.1. Policy accepting use only within the campaign window
 
-Theo chính sách này, bước xác nhận dùng ưu đãi phải xảy ra trước `campaign_end`. Việc thêm mã vào giỏ hoặc xem báo giá trước đó không tạo quyền dùng sau hạn.
+Under this policy, order confirmation using the promotion must occur before `campaign_end`. Adding the code to a cart or viewing a quote earlier creates no right to use it after expiration.
 
-Nếu có giữ chỗ ngắn để bảo vệ ngân sách, việc xác nhận vẫn phải thỏa cả thời hạn giữ chỗ lẫn cửa sổ chiến dịch. Có thể đặt thời hạn giữ chỗ không vượt quá mốc cuối chiến dịch.
+If short holds protect budget, confirmation must still satisfy both hold expiration and the campaign window. Hold expiration may be capped so it does not exceed the campaign end boundary.
 
-Khi hết hạn trước lúc xác nhận, backend tính lại hoặc cung cấp báo giá mới theo luồng sản phẩm. Không tự tăng tiền thanh toán mà không xử lý việc người dùng chấp nhận nội dung mới theo chính sách.
+When expiration occurs before confirmation, the backend recalculates or returns a new quote per the product flow. Never automatically increase the payment charge without handling user acceptance of the new terms per policy.
 
-### 5.2. Chính sách bảo đảm quyền lợi đã giữ chỗ
+### 5.2. Policy guaranteeing reserved benefits
 
-Theo chính sách này, một reservation hợp lệ được tạo trước hạn có thể được dùng để xác nhận đơn trong một khoảng ngắn sau khi chiến dịch kết thúc.
+Under this policy, a valid reservation created before expiration may be used to confirm an order for a short period after the campaign ends.
 
-Ví dụ:
+Example:
 
 ```text
-Chiến dịch kết thúc:       10:00:00
-Giữ chỗ được cấp lúc:      09:59:58
-TTL giữ chỗ:               5 phút
-Giới hạn ân hạn tuyệt đối:  campaign_end + 10 phút
+Campaign ends:             10:00:00
+Reservation granted at:    09:59:58
+Reservation TTL:           5 minutes
+Absolute grace limit:      campaign_end + 10 minutes
 
-reservation_end = min(09:59:58 + 5 phút, 10:00:00 + 10 phút)
+reservation_end = min(09:59:58 + 5 minutes, 10:00:00 + 10 minutes)
                 = 10:04:58
 ```
 
-Một reservation như vậy có thể cho phép xác nhận lúc 10:02 theo chính sách, dù không được cấp reservation mới lúc đó. Đúng tại 10:04:58, reservation hết hiệu lực theo quy ước cuối mở.
+Such a reservation may allow confirmation at 10:02 under policy, even though no new reservations may be granted then. At exact 10:04:58, the reservation expires under the open-end convention.
 
-Khoảng bảo đảm này phải được backend cấp, ràng buộc đúng đối tượng và giữ ngân sách tương ứng. Một dòng giảm giá trong giỏ không phải reservation.
+This guaranteed window must be issued by the backend, bound to the exact subject, and hold corresponding budget. A discount line in a cart is not a reservation.
 
-### 5.3. Không trộn hai chính sách giữa các endpoint
+### 5.3. Do not mix the two policies across endpoints
 
-Nếu endpoint tính giá dùng chính sách bảo đảm reservation nhưng endpoint xác nhận luôn yêu cầu chiến dịch còn trong cửa sổ, người dùng có thể bị mất cam kết vừa được cấp.
+If the quoting endpoint uses the reservation-guarantee policy while the confirmation endpoint always requires the campaign to remain within its window, users may lose commitments they were just granted.
 
-Ngược lại, nếu giao diện chỉ tính giá tham khảo nhưng backend coi mọi giỏ cũ là reservation được bảo đảm, kẻ tấn công có thể giữ giá giảm vô thời hạn.
+Conversely, if the UI merely displays reference pricing while the backend treats any old cart as a guaranteed reservation, attackers can lock in discounted prices indefinitely.
 
-Quote, reservation, xác nhận đơn và thông báo hiển thị phải dùng cùng chính sách và phiên bản. Không suy ra quyền dùng sau hạn chỉ từ chữ ký hợp lệ hoặc một `discount_amount` đã lưu ở client.
+Quotes, reservations, order confirmation, and displayed notices must share the same policy and version. Never infer post-expiration usage rights solely from a valid signature or a `discount_amount` stored on the client.
 
-## 6. Mô hình trạng thái cho giữ chỗ và sử dụng
+## 6. State model for reservation and redemption
 
-### 6.1. Tách trạng thái chiến dịch khỏi thời gian
+### 6.1. Separating campaign status from time
 
-Một chiến dịch có thể có trạng thái quản trị như `ENABLED`, `SUSPENDED` hoặc `CLOSED`. Điều kiện cấp mới thường kết hợp trạng thái cho phép với cửa sổ thời gian và các điều kiện khác.
+A campaign may have administrative states such as `ENABLED`, `SUSPENDED`, or `CLOSED`. Eligibility for new grants usually combines an allowed status with the time window and other conditions.
 
-Không để trạng thái `ENABLED` thay thế kiểm tra thời gian. Tác vụ nền chưa chạy không được mở rộng thời hạn. Tương tự, đã đến thời gian bắt đầu không có nghĩa chiến dịch bị tạm dừng trở thành được phép dùng.
+Do not let `ENABLED` status replace time checks. An unexecuted background job must not extend validity. Likewise, reaching the start time does not mean a suspended campaign becomes usable.
 
-### 6.2. Mô hình giữ chỗ trong bài
+### 6.2. Reservation model in this lesson
 
-Ví dụ dùng quy trình:
+Example workflow:
 
 ```text
 HELD -> REDEEMED
@@ -191,43 +191,43 @@ HELD -> RELEASED
 HELD -> EXPIRED
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `HELD`: đã giữ lượt hoặc ngân sách, chưa xác nhận thành đơn.
-- `REDEEMED`: đã xác nhận đơn với quyền lợi đó trong transaction; giá đơn đã được chốt.
-- `RELEASED`: giữ chỗ được hủy có chủ đích trước xác nhận.
-- `EXPIRED`: hết thời hạn mà chưa được xác nhận.
+- `HELD`: use or budget is reserved, not yet confirmed as an order.
+- `REDEEMED`: order confirmed with that benefit in a transaction; order price is locked.
+- `RELEASED`: hold intentionally cancelled before confirmation.
+- `EXPIRED`: deadline elapsed without confirmation.
 
-Trong mô hình này, tiêu thụ ưu đãi xảy ra khi xác nhận đơn, trước khi phát lệnh thanh toán ra ngoài. Sau đó trạng thái thanh toán thuộc vòng đời đơn, không còn là một reservation `HELD` chờ hết TTL.
+In this model, promotion consumption happens at order confirmation, before issuing the external payment command. Thereafter payment status belongs to the order lifecycle, no longer a `HELD` reservation waiting on TTL expiration.
 
-Nếu hệ thống chọn chỉ tiêu thụ khi thanh toán thành công, cần state machine giữ chỗ và xử lý kết quả chưa biết khác. Không sao chép nguyên cơ chế thu hồi `HELD` của mô hình này vào một luồng đã gửi lệnh tiền nhưng chưa biết kết quả.
+If the system instead consumes only upon payment success, a different reservation state machine and unknown-outcome handling are required. Do not copy this model's `HELD` expiration reclamation directly into a flow that has already sent money out with an unknown result.
 
-### 6.3. Dữ liệu cần giữ
+### 6.3. Data to retain
 
-| Thành phần | Dữ liệu trọng tâm |
+| Component | Core data |
 |---|---|
-| Chiến dịch/mã | Tenant, trạng thái, thời gian, phiên bản chính sách, quy tắc thu hồi |
-| Reservation | ID, chiến dịch, người được hưởng, checkout attempt, trạng thái, thời điểm cấp và hết hạn |
-| Ràng buộc giá | Snapshot hoặc fingerprint nội dung, số tiền và tiền tệ được giữ, điều kiện cần kiểm tra lại |
-| Hạn mức | Lượt và ngân sách đã giữ, đã tiêu thụ theo phạm vi chiến dịch/người dùng |
-| Redemption | Liên kết đơn và reservation, hiệu lực duy nhất, thời điểm quyết định |
-| Audit | Cấp, xác nhận, từ chối, hết hạn, giải phóng và điều chỉnh quyền lợi |
+| Campaign/code | Tenant, status, time window, policy version, revocation rules |
+| Reservation | ID, campaign, beneficiary, checkout attempt, state, grant and expiration timestamps |
+| Price binding | Snapshot or content fingerprint, reserved amount and currency, conditions to re-verify |
+| Quotas | Reserved and consumed uses and budget per campaign/user scope |
+| Redemption | Link between order and reservation, single-effect constraint, decision timestamp |
+| Audit | Grant, confirmation, rejection, expiration, release, and benefit adjustments |
 
-Các ID phải liên kết đúng tenant và người được hưởng. Biết reservation ID không có nghĩa được dùng nó cho đơn khác hoặc tài khoản khác.
+IDs must bind to the exact tenant and beneficiary. Knowing a reservation ID does not authorize applying it to another order or another account.
 
-## 7. Cấp giữ chỗ trong transaction với thời gian có thẩm quyền
+## 7. Granting reservations in transactions with authoritative time
 
-### 7.1. Kiểm tra rồi ghi sau là chưa đủ
+### 7.1. Check-then-write is insufficient
 
-Nếu backend kiểm tra mã lúc 09:59:59, chờ khóa hoặc xử lý lâu rồi ghi lúc 10:00:05, kết quả phụ thuộc điểm quyết định mà sản phẩm đã chọn. Không được tự khẳng định giao dịch hợp lệ đến lúc commit chỉ vì từng đọc thấy còn hạn.
+If the backend checks a code at 09:59:59, waits on a lock or slow processing, and writes at 10:00:05, the outcome depends on the decision point the product chose. Never assert a transaction is valid at commit merely because it once read the code as unexpired.
 
-Trong PostgreSQL, `CURRENT_TIMESTAMP` là thời điểm bắt đầu transaction; `statement_timestamp()` là thời điểm bắt đầu câu lệnh. Cả hai có thể nằm trước một khoảng chờ khóa dài.
+In PostgreSQL, `CURRENT_TIMESTAMP` is the transaction start time; `statement_timestamp()` is the statement start time. Both may precede a long lock wait.
 
-Nếu muốn lấy thời gian thực sau khi đã lấy những khóa cần thiết, có thể đọc `clock_timestamp()` tại điểm đó và định nghĩa đó là thời điểm quyết định. Điều này không có nghĩa mọi chính sách đều bắt buộc dùng hàm ấy; điều cần thiết là ngữ nghĩa thời gian khớp yêu cầu.
+If real time after acquiring required locks is desired, `clock_timestamp()` can be read at that point and defined as the decision time. That does not mean every policy must use that function; what matters is that time semantics match requirements.
 
-### 7.2. Luồng SQL minh họa
+### 7.2. Illustrative SQL flow
 
-Giả định mô hình có bảng `discount_campaigns` với số lượt và ngân sách, cùng bảng reservation. Các giá trị `verified_*` và `server_*` đã được backend xác minh. Named parameter được bind theo kiểu dữ liệu phù hợp, không nối chuỗi SQL từ request.
+Assume a schema with `discount_campaigns` tracking uses and budget, alongside a reservation table. `verified_*` and `server_*` values are already backend-verified. Named parameters are bound with appropriate types; never concatenate SQL strings from requests.
 
 ```sql
 BEGIN;
@@ -238,13 +238,13 @@ WHERE tenant_id = :verified_tenant_id
   AND id = :verified_campaign_id
 FOR UPDATE;
 
--- Nếu có quota theo người dùng hoặc mã cá nhân, lấy và khóa các dữ liệu
--- cần thiết theo cùng một thứ tự thống nhất trước khi quyết định.
+-- If per-user quotas or personal codes exist, fetch and lock required
+-- rows in a consistent order before deciding.
 
 SELECT clock_timestamp() AS decision_time;
 
--- :server_decision_time là kết quả đáng tin của bước trên.
--- Không lấy giá trị này từ timestamp do client gửi.
+-- :server_decision_time is the trusted result from the step above.
+-- Never populate this value from a client-supplied timestamp.
 
 UPDATE discount_campaigns
 SET reserved_uses = reserved_uses + 1,
@@ -259,239 +259,239 @@ WHERE tenant_id = :verified_tenant_id
       <= budget_minor - reserved_budget_minor - redeemed_budget_minor
 RETURNING policy_version, revocation_epoch;
 
--- Backend bắt buộc kiểm tra đúng một hàng, nếu không thì ROLLBACK và dừng.
--- Sau đó ghi reservation cùng deadline do server tính và dữ liệu ràng buộc.
--- Ghi idempotency, audit và outbox bắt buộc trong cùng cơ chế nhất quán.
+-- Backend must verify exactly one row was updated; otherwise ROLLBACK and abort.
+-- Then insert the reservation with server-computed deadline and binding data.
+-- Persist required idempotency, audit, and outbox within the same consistency mechanism.
 
 COMMIT;
 ```
 
-Đây là một phần của luồng, không phải schema và implementation đầy đủ. Cần kiểm tra mã cá nhân, quyền, mức tiền không âm, giới hạn số học, chống trùng và các quota khác. Chính sách dùng `NULL` để biểu diễn hạn mức không giới hạn cũng cần điều kiện riêng; ví dụ giả định các hạn mức đều có giá trị.
+This is a fragment of the flow, not a complete schema or implementation. Personal codes, authorization, non-negative amounts, arithmetic bounds, deduplication, and other quotas must still be checked. Policies using `NULL` to represent unlimited caps also require explicit conditions; the example assumes all limits have values.
 
-Điểm chấp nhận thời gian của ví dụ là lúc lấy `server_decision_time` sau các khóa cần thiết. Không hứa rằng quyền lợi còn được cấp mới đến lúc commit. Nếu sản phẩm chọn điểm khác, phải điều chỉnh giao thức cho khớp thay vì chỉ đổi tên trường thời gian.
+The example's time-acceptance point is when `server_decision_time` is read after acquiring necessary locks. It does not promise that new grants remain valid until commit. If a product chooses a different point, adjust the protocol to match rather than merely renaming the timestamp field.
 
-### 7.3. Các đường ghi phải cùng giữ invariant
+### 7.3. All write paths must uphold the invariant
 
-API trực tiếp, app di động, webhook, import và job nền không được dùng các điều kiện thời gian khác nhau. Một hàm dùng UTC chính xác trong controller không bảo vệ đường ghi bỏ qua controller.
+Direct APIs, mobile apps, webhooks, imports, and background jobs must not use inconsistent time conditions. An accurate UTC check in a controller does not protect a write path that bypasses the controller.
 
-Tài nguyên quota chưa có hàng cũng cần xử lý tạo hàng có chống trùng và khóa phù hợp. Không thể khóa một hàng không tồn tại rồi mặc định hai request không thể cùng tạo hạn mức riêng.
+Uncreated quota rows must also handle row creation with deduplication and appropriate locking. One cannot lock a non-existent row and assume two requests will not each create separate quota records.
 
-Giữ transaction ngắn, không gọi dịch vụ thanh toán chậm khi đang giữ khóa ngân sách. Lệnh ra ngoài cần được phối hợp sau khi trạng thái nội bộ đã được ghi bền vững theo thiết kế.
+Keep transactions short; never call slow payment services while holding budget locks. Outbound commands should be coordinated after internal state is durably persisted per design.
 
-## 8. Xác nhận reservation và thu hồi hết hạn không được cùng thắng
+## 8. Confirmation and expiration reclamation must not both win
 
-### 8.1. Xác nhận đơn
+### 8.1. Order confirmation
 
-Luồng xác nhận cần kiểm tra lại:
+The confirmation flow must re-verify:
 
-- Actor còn quyền với người mua, giỏ và reservation.
-- Reservation đúng tenant, checkout attempt và nội dung giá được phép.
-- Trạng thái vẫn là `HELD` và chưa hết `reservation_end` tại điểm quyết định.
-- Chính sách thời hạn được thỏa: còn trong chiến dịch hoặc được phép dùng reservation đã bảo đảm sau hạn.
-- Không có thu hồi bắt buộc hoặc điều kiện khác làm mất quyền lợi.
-- Đơn được tạo từ đúng snapshot và việc chuyển hạn mức sang đã tiêu thụ được ghi nhất quán.
+- Actor still has permission on the buyer, cart, and reservation.
+- Reservation matches tenant, checkout attempt, and permitted pricing contents.
+- Status is still `HELD` and `reservation_end` has not elapsed at the decision point.
+- Expiration policy is satisfied: still within campaign window or allowed to use a post-window guaranteed reservation.
+- No mandatory revocation or other condition invalidated the benefit.
+- Order is created from the exact snapshot and quota consumption transition is recorded consistently.
 
-Trong cùng transaction, chuyển `HELD -> REDEEMED`, tạo redemption duy nhất, chốt đơn và cập nhật các counter liên quan. Nếu tạo đơn thất bại, rollback không được để reservation bị tiêu thụ dở.
+Within the same transaction, transition `HELD -> REDEEMED`, insert a unique redemption, finalize the order, and update related counters. If order creation fails, rollback must not leave the reservation half-consumed.
 
-### 8.2. Tác vụ thu hồi hết hạn
+### 8.2. Expiration reclamation job
 
-Job chỉ giải phóng một reservation còn `HELD` và đã hết hạn theo nguồn thời gian có thẩm quyền. Chuyển trạng thái và hoàn lại phần giữ ngân sách phải thuộc cùng transaction hoặc cơ chế nhất quán tương đương.
+The job must only release a reservation that is still `HELD` and expired according to the authoritative time source. State transition and returning held budget must belong to the same transaction or equivalent consistency mechanism.
 
-Hai worker cùng tìm thấy một reservation hết hạn không được cùng trừ counter. Chỉ worker thực sự chuyển được trạng thái mới được giải phóng phần giữ tương ứng; cần khóa, cập nhật có điều kiện hoặc khóa hiệu lực phù hợp.
+Two workers discovering the same expired reservation must not both decrement counters. Only the worker that actually performs the state transition may release the corresponding hold; use locking, conditional updates, or appropriate effective locks.
 
-Luồng xác nhận và luồng thu hồi phải phối hợp trên cùng dữ liệu và cùng thứ tự khóa. Kết quả không được chứa cả một đơn đã hưởng ưu đãi lẫn ngân sách đã được trả lại như thể ưu đãi chưa được dùng.
+Confirmation and reclamation flows must coordinate on the same data and same lock order. Outcomes must never contain both a discounted order and returned budget as if the promotion were unused.
 
-### 8.3. Trạng thái hết hạn không phụ thuộc job chạy đúng giờ
+### 8.3. Expiration does not depend on jobs running on time
 
-Nếu reservation đã qua deadline nhưng job chưa đổi `HELD` thành `EXPIRED`, endpoint xác nhận vẫn phải từ chối bằng điều kiện thời gian.
+If a reservation is past its deadline yet the job has not flipped `HELD` to `EXPIRED`, the confirmation endpoint must still reject it via the time check.
 
-Job chậm có thể khiến ngân sách tạm bị giữ lâu hơn cần thiết, làm giảm khả năng cấp mới. Đó là vấn đề thu hồi và khả năng phục vụ; không nên sửa bằng cách cho xác nhận reservation quá hạn hoặc bỏ qua counter.
+A delayed job may leave budget held longer than necessary, reducing capacity for new grants. That is a reclamation and availability issue; do not "fix" it by letting expired reservations confirm or skipping counters.
 
-Có thể thu hồi theo yêu cầu khi cấp mới nếu thiết kế an toàn, nhưng vẫn cần xử lý trạng thái và counter đúng một lần.
+On-demand reclamation during new grants can be used if safely designed, while still updating state and counters exactly once.
 
-### 8.4. Minh họa cuộc đua
+### 8.4. Race illustration
 
 ```text
-Reservation R hết hạn lúc 10:04:58.
+Reservation R expires at 10:04:58.
 
-Luồng A: muốn xác nhận R.
-Luồng B: muốn thu hồi R vì hết hạn.
+Flow A: wants to confirm R.
+Flow B: wants to reclaim R due to expiration.
 
-Cả hai phải theo giao thức khóa và thời điểm quyết định đã định.
+Both must follow the defined locking protocol and decision time.
 
-Nếu A xác nhận hợp lệ và commit trước:
-  R = REDEEMED; B không giải phóng như một reservation HELD.
+If A confirms validly and commits first:
+  R = REDEEMED; B does not release it as a HELD reservation.
 
-Nếu B chuyển EXPIRED hợp lệ và commit trước:
-  A không xác nhận R; không tạo đơn dựa trên quyền lợi đã thu hồi.
+If B transitions to EXPIRED validly and commits first:
+  A does not confirm R; does not create an order using a reclaimed benefit.
 ```
 
-Không chỉ kiểm tra số tiền cuối. Cần đối chiếu cả trạng thái reservation, redemption, đơn và ngân sách sau commit.
+Do not inspect only the final amount. Reconcile reservation state, redemption, order, and budget after commit.
 
-## 9. Ngăn kéo dài ưu đãi bằng retry và giữ chỗ
+## 9. Preventing benefit extension via retries and holds
 
-### 9.1. Retry không được tạo deadline mới
+### 9.1. Retries must not create a new deadline
 
-Nếu request cấp reservation đã commit nhưng phản hồi bị mất, retry đúng idempotency key phải trả cùng reservation và cùng deadline. Không tính lại `expires_at = now + TTL` ở mỗi lần đọc hoặc retry.
+If a reservation-creation request committed but the response was lost, retrying with the same idempotency key must return the same reservation and the same deadline. Never recompute `expires_at = now + TTL` on each read or retry.
 
-Thời điểm cấp ban đầu cần được giữ ổn định. Nếu có gia hạn hợp lệ, đó là hành động riêng có điều kiện, giới hạn và audit; không phải tác dụng phụ của việc mở lại giỏ.
+The initial grant timestamp must remain stable. If legitimate extension exists, it is an explicit action with conditions, limits, and auditing—not a side effect of reopening the cart.
 
-Cùng key nhưng khác giỏ, người mua hoặc nội dung nghiệp vụ phải bị xử lý theo hợp đồng xung đột. Idempotency key không thay thế quyền đọc kết quả hoặc quyền sử dụng mã.
+Same key with a different cart, buyer, or business payload must be handled per the conflict contract. An idempotency key does not replace authorization to read results or use codes.
 
-### 9.2. Đổi key không mở thêm quyền lợi
+### 9.2. Rotating keys must not unlock extra benefits
 
-Kẻ tấn công có thể đổi key liên tục để tạo nhiều reservation, chiếm hết ngân sách trước khi chiến dịch đóng hoặc giữ một mã dùng một lần trong nhiều checkout song song.
+Attackers may rotate keys continuously to create many reservations, exhausting budget before campaign close or locking a single-use code across parallel checkouts.
 
-Cần các giới hạn nghiệp vụ đúng phạm vi, chẳng hạn số giữ chỗ đang hoạt động theo người mua, chiến dịch và checkout attempt do server quản lý. Khóa duy nhất và quota phải phản ánh phạm vi đó; một key tùy ý của client không phải danh tính kinh tế mới.
+Enforce properly scoped business limits, such as active holds per buyer, campaign, and server-managed checkout attempt. Unique constraints and quotas must reflect that scope; an arbitrary client key is not a new economic identity.
 
-Với dữ liệu nhiều phiên bản giỏ, quy trình thay reservation cần giải phóng hoặc chuyển quyền lợi có kiểm soát. Không cho mỗi lần tăng version giỏ tạo thêm một hạn mức độc lập ngoài ý định sản phẩm.
+With multi-version carts, replacing a reservation must release or transfer the benefit under control. Never let each cart version increment spawn an independent quota outside product intent.
 
-### 9.3. Không tái sử dụng token cũ
+### 9.3. Never reuse stale tokens
 
-Token có chữ ký có thể chứng minh nội dung do hệ thống cấp, nhưng vẫn cần kiểm tra người dùng, mục đích, thời hạn và trạng thái đã dùng hoặc thu hồi.
+A signed token proves the system issued its contents, yet still requires checking user, purpose, expiration, and used/revoked status.
 
-Không chấp nhận token sau hạn chỉ vì chữ ký đúng. Không cho timestamp cũ bên trong token biến thành quyền tạo reservation mới sau khi cửa sổ cấp mới kết thúc.
+Never accept a token past expiration merely because the signature is valid. Never let an old timestamp inside a token turn into a right to create a new reservation after the grant window closes.
 
-Nếu token đại diện một reservation được bảo đảm, phải liên kết được với trạng thái quyền lợi và giới hạn tương ứng. Token không tự giữ ngân sách hay ngăn hai request đồng thời dùng cùng quyền lợi.
+If a token represents a guaranteed reservation, it must link to the corresponding entitlement state and limits. A token does not by itself reserve budget or stop two concurrent requests from using the same benefit.
 
-## 10. Phân biệt hết hạn tự nhiên, tạm dừng và thu hồi
+## 10. Distinguishing natural expiration, suspension, and revocation
 
-### 10.1. Hết hạn tự nhiên
+### 10.1. Natural expiration
 
-Hết hạn tự nhiên thường chặn việc cấp mới. Có tiếp tục chấp nhận reservation đã cấp hay không phụ thuộc chính sách đã chọn.
+Natural expiration typically blocks new grants. Whether already-issued reservations continue to be accepted depends on the chosen policy.
 
-Không sửa snapshot và số tiền của đơn đã được xác nhận chỉ vì thời gian chiến dịch trôi qua. Điều kiện cấp quyền lợi và vòng đời của một giao dịch đã chốt là hai vấn đề khác nhau.
+Do not alter the snapshot or amounts of an already-confirmed order simply because campaign time elapsed. Eligibility to grant a benefit and the lifecycle of a finalized transaction are two separate concerns.
 
-### 10.2. Tạm dừng cấp mới
+### 10.2. Suspending new grants
 
-Tạm dừng có thể chỉ ngăn cấp reservation mới, còn các cam kết đã cấp vẫn được giữ. Nếu sản phẩm muốn chặn cả xác nhận đang chờ, phải ghi rõ phạm vi tác động.
+Suspension may block only new reservations while honoring already-issued commitments. If the product intends to block pending confirmations as well, document that scope explicitly.
 
-Tiếp tục chiến dịch không tự kéo dài `ends_at` hoặc deadline reservation. Gia hạn lịch cần một thay đổi được phép, có phiên bản và audit.
+Resuming a campaign must not automatically extend `ends_at` or reservation deadlines. Schedule extensions require an authorized, versioned, and audited change.
 
-### 10.3. Thu hồi bắt buộc
+### 10.3. Mandatory revocation
 
-Khi phát hiện cấu hình giá sai hoặc lạm dụng, sản phẩm có thể có cơ chế thu hồi các reservation chưa xác nhận. Một cách triển khai là lưu thế hệ thu hồi, như `revocation_epoch`, trên chiến dịch và trên reservation lúc cấp.
+Upon discovering mispriced configuration or abuse, the product may have a mechanism to revoke unconfirmed reservations. One implementation stores a revocation generation, such as `revocation_epoch`, on the campaign and on reservations at grant time.
 
-Tại bước xác nhận, so khớp thế hệ theo chính sách. Khi thu hồi, tăng thế hệ hoặc tạo trạng thái vô hiệu hóa tương ứng và đồng bộ với luồng xác nhận. Đây chỉ là một cơ chế version; nó không tự sửa hoặc hoàn tiền cho đơn đã tạo.
+At confirmation, match generations per policy. On revocation, increment the generation or create a corresponding invalidation state synchronized with the confirmation flow. This is solely a versioning mechanism; it does not automatically edit or refund already-created orders.
 
-Không dùng việc “thay phiên bản” một cách tùy tiện: cập nhật mô tả hiển thị có thể không cần hủy giữ chỗ, còn thu hồi bảo mật thì cần. Phải phân biệt thay đổi thông thường và thay đổi làm mất quyền lợi.
+Do not apply "version bumps" indiscriminately: updating display copy may not require invalidating holds, whereas a security revocation does. Distinguish routine edits from benefit-invalidating changes.
 
-### 10.4. Nội dung giá thay đổi
+### 10.4. Pricing contents changed
 
-Nếu người dùng đổi sản phẩm, số lượng hoặc bối cảnh ảnh hưởng giá, reservation cũ chỉ được dùng nếu chính sách cho phép và nội dung còn nằm trong phạm vi cam kết. Nếu không, cần tính lại và cấp quyền lợi phù hợp khi còn điều kiện.
+If a user changes items, quantities, or pricing-affecting context, an old reservation may be reused only if policy permits and contents remain within commitment bounds. Otherwise, recalculate and grant appropriate benefits if still eligible.
 
-Không để việc giữ chỗ trước hạn trở thành quyền áp cùng mức giảm cho một giỏ khác sau hạn. Fingerprint hoặc phiên bản phải được xác minh từ dữ liệu backend, không chỉ từ hash client khai báo.
+Never let a pre-expiration hold become a right to apply the same discount to a different cart after expiration. Fingerprints or versions must be verified from backend data, not just a client-declared hash.
 
-## 11. Thanh toán, hủy và hoàn tiền sau khi chiến dịch kết thúc
+## 11. Payment, cancellation, and refunds after campaign end
 
-### 11.1. Đơn đã xác nhận giữ nội dung tài chính của nó
+### 11.1. Confirmed orders retain their financial contents
 
-Trong mô hình của bài, reservation trở thành `REDEEMED` khi xác nhận đơn. Lệnh thanh toán sau đó lấy số tiền và tiền tệ đã chốt của đơn, không tính lại ưu đãi theo thời gian chiến dịch hiện tại.
+In this lesson's model, a reservation becomes `REDEEMED` upon order confirmation. Subsequent payment commands use the order's locked amount and currency, rather than recalculating promotions against current campaign time.
 
-Đơn vẫn có deadline thanh toán riêng. Nếu thanh toán đến muộn sau khi đơn bị hủy, cần state machine xử lý kết quả ngoài thời hạn, thay vì khôi phục mã hoặc sửa tổng đơn tùy ý.
+Orders still have their own payment deadline. If payment arrives late after order cancellation, a state machine must handle out-of-window outcomes rather than reviving codes or arbitrarily modifying order totals.
 
-### 11.2. Timeout không chứng minh chưa dùng ưu đãi
+### 11.2. Timeouts do not prove a promotion went unused
 
-Một API thanh toán timeout có thể đã tạo giao dịch thành công bên ngoài. Không giải phóng lượt hoặc ngân sách chỉ vì HTTP lỗi nếu đơn và hiệu lực tiền chưa được xác minh.
+A timed-out payment API call may have succeeded externally. Do not release uses or budget solely on an HTTP error until the order and monetary outcome are verified.
 
-Trong mô hình này, job hết hạn reservation không được đụng vào `REDEEMED`. Nếu cần trả lại quyền lợi khi đơn hủy, đó là nghiệp vụ đảo hoặc điều chỉnh riêng, có điều kiện và hiệu lực duy nhất.
+In this model, the reservation expiration job must never touch `REDEEMED`. If benefits must be returned upon order cancellation, that is a dedicated reversal or adjustment operation with conditions and single-effect enforcement.
 
-Nếu hệ thống vẫn giữ trạng thái `HELD` trong lúc gửi tiền ra ngoài, cần thêm mô hình bảo vệ cho kết quả chưa biết trước khi thu hồi. Không chỉ dựa vào TTL để trả ngân sách trong khi giao dịch vẫn có thể thành công.
+If the system keeps `HELD` while sending money externally, add protection for unknown outcomes before reclaiming. Never rely solely on TTL to return budget while a transaction may still succeed.
 
-### 11.3. Có khôi phục mã sau hủy hay không là chính sách riêng
+### 11.3. Whether to restore codes after cancellation is a separate policy
 
-Hủy đơn không nhất thiết khôi phục mọi loại lượt dùng. Có sản phẩm trả lại ngân sách nhưng không cho dùng lại mã cá nhân, hoặc chỉ cho dùng lại khi chiến dịch còn mở.
+Order cancellation does not necessarily restore all usage types. Some products return budget yet do not re-enable personal codes, or restore them only while the campaign remains open.
 
-Nếu hoàn lại quyền lợi sau khi chiến dịch hết hạn, phải quyết định đó là khôi phục trong cửa sổ cũ hay phát một quyền lợi mới có thời hạn mới. Không đổi `ends_at` của mã gốc cho mọi người để xử lý một trường hợp cá nhân.
+If restoring benefits after campaign expiration, decide whether that restores within the old window or issues a new entitlement with a new deadline. Never alter the original code's `ends_at` for everyone just to handle an individual case.
 
-Ghi điều chỉnh có liên kết tới đơn và redemption gốc; chống lặp khi nhận nhiều sự kiện hủy hoặc hoàn.
+Record adjustments linked to the original order and redemption; deduplicate across repeated cancellation or refund events.
 
-### 11.4. Hoàn tiền dựa trên giao dịch gốc
+### 11.4. Refunds are based on the original transaction
 
-Chiến dịch hết hạn không làm mất nghĩa vụ tính hoàn theo khoản thực thu và chính sách hoàn. Không lấy giá không giảm hiện tại để hoàn nhiều hơn số được phép, cũng không từ chối mọi khoản hoàn chỉ vì mã đã hết hạn.
+Campaign expiration does not remove the obligation to calculate refunds from actual captured amounts and refund policy. Never use current undiscounted prices to over-refund, nor reject all refunds merely because a code has expired.
 
-Nếu hoàn một phần làm thay đổi điều kiện ưu đãi, áp dụng quy tắc điều chỉnh đã xác định và giữ lịch sử, phân bổ gốc. Không lặng lẽ chạy lại chính sách khuyến mãi hiện tại lên đơn cũ.
+If a partial refund changes promotion eligibility, apply the defined adjustment rule and preserve original history and allocations. Never silently re-run current promotion policy against old orders.
 
-## 12. Audit, lỗi và kiểm thử tình huống tấn công logic
+## 12. Auditing, errors, and logic attack testing
 
-### 12.1. Bằng chứng thời gian cần lưu
+### 12.1. Time evidence to retain
 
-Để giải thích một quyết định ở sát biên thời gian, nên lưu hoặc tham chiếu được:
+To explain a near-boundary decision, store or reference:
 
-- Chiến dịch, mã cá nhân, người hưởng, tenant và phạm vi nghiệp vụ.
-- Các mốc bắt đầu, kết thúc có hiệu lực và phiên bản chính sách.
-- Thời điểm quyết định cùng nguồn có thẩm quyền đã chọn.
-- Thời điểm cấp, hết hạn reservation và quy tắc ân hạn nếu có.
-- Snapshot, checkout attempt, đơn, redemption và idempotency liên quan.
-- Lý do từ chối, giải phóng hoặc thu hồi và các version cần thiết.
+- Campaign, personal code, beneficiary, tenant, and business scope.
+- Effective start, end boundaries, and policy version.
+- Decision timestamp along with the chosen authoritative source.
+- Reservation grant and expiration timestamps, plus grace rules if any.
+- Related snapshot, checkout attempt, order, redemption, and idempotency records.
+- Rejection, release, or revocation reasons and relevant versions.
 
-Không chỉ ghi “coupon expired” mà thiếu mốc so sánh. Cũng không lưu token xác thực hoặc toàn bộ thông tin thanh toán chỉ để có log đầy đủ.
+Do not log only "coupon expired" without comparison timestamps. Nor log authentication tokens or full payment details merely for log completeness.
 
-Phản hồi cho người dùng có thể yêu cầu xác nhận báo giá mới hoặc thử mã khác. Không tiết lộ mã cá nhân hoặc reservation của người khác khi họ chỉ biết một ID.
+User-facing responses may prompt confirming a new quote or trying another code. Never reveal another user's personal code or reservation merely because an ID was guessed.
 
-### 12.2. Ma trận thời gian và quyền
+### 12.2. Time and authorization test matrix
 
-| Tình huống | Kết quả cần chứng minh |
+| Scenario | Outcome to prove |
 |---|---|
-| Trước bắt đầu, đúng bắt đầu, ngay trước kết thúc, đúng kết thúc | Đúng quy ước `[start, end)` |
-| Cấu hình theo ngày địa phương | Đổi đúng mốc cuối ngày sang thời điểm tuyệt đối |
-| Client chỉnh đồng hồ hoặc gửi timestamp cũ | Không kéo dài hiệu lực |
-| Server có timezone hiển thị khác | Không thay thời điểm cấp mới có thẩm quyền |
-| Transaction mở trước hạn nhưng chờ khóa qua hạn | Quyết định đúng theo nguồn và điểm thời gian đã chọn |
-| Job đóng chiến dịch chạy chậm | API vẫn chặn cấp mới ngoài hạn |
-| Job thu hồi reservation chưa chạy | Không xác nhận reservation đã quá deadline |
-| Mã cá nhân hết hạn sớm hơn chiến dịch | Áp dụng đúng giao các điều kiện thời gian |
-| Reservation của người khác hoặc tenant khác | Bị kiểm tra quyền và phạm vi |
-| Token đúng chữ ký nhưng hết hạn hoặc đã dùng | Không tạo quyền lợi mới |
+| Before start, at start, just before end, at end | Matches `[start, end)` convention |
+| Configured by local calendar date | Converts end-of-day boundary accurately to absolute instant |
+| Client adjusts clock or sends old timestamp | Does not extend validity |
+| Server has a different display time zone | Does not alter authoritative grant timestamp |
+| Transaction opens before end but waits on lock past end | Decides accurately per chosen source and time point |
+| Campaign closing job runs late | API still blocks new grants after expiration |
+| Reservation reclamation job has not run | Expired reservation cannot confirm past deadline |
+| Personal code expires earlier than campaign | Applies intersection of time conditions accurately |
+| Another user's or tenant's reservation | Blocked by authorization and scope checks |
+| Validly signed token that is expired or used | Grants no new benefit |
 
-### 12.3. Ma trận giữ chỗ và trạng thái
+### 12.3. Reservation and state test matrix
 
-| Tình huống | Kết quả cần chứng minh |
+| Scenario | Outcome to prove |
 |---|---|
-| Cấp giữ chỗ trước hạn, xác nhận sau hạn | Đúng chính sách đã chọn, không tùy endpoint |
-| Retry hoặc mở lại giỏ nhiều lần | Không tự dời deadline |
-| Đổi key liên tục để giữ nhiều quyền lợi | Không vượt quota và giới hạn đang hoạt động |
-| Đổi nội dung giỏ sau hạn | Không dùng reservation cho nội dung ngoài cam kết |
-| Tạm dừng hoặc thu hồi chiến dịch | Tác động đúng phạm vi và version đã định |
-| Hai worker cùng thu hồi một reservation | Giải phóng ngân sách tối đa một lần |
-| Xác nhận cạnh tranh với thu hồi | Không vừa dùng ưu đãi vừa trả lại ngân sách |
-| Lỗi tạo đơn sau khi chuyển reservation | Rollback không để hiệu lực dở |
-| Hủy hoặc hoàn đến lặp | Không khôi phục lượt/ngân sách nhiều lần |
-| Thanh toán chưa rõ kết quả | Không giải phóng quyền lợi đã tiêu thụ một cách mù quáng |
+| Hold granted before end, confirmed after end | Follows chosen policy consistently across endpoints |
+| Retries or reopening cart repeatedly | Never shifts deadline forward |
+| Rotating keys to hold multiple benefits | Does not exceed quotas or active limits |
+| Changing cart contents after expiration | Reservation cannot be used for out-of-commitment contents |
+| Suspending or revoking campaign | Affects exact defined scope and versions |
+| Two workers concurrently reclaim one reservation | Budget released at most once |
+| Confirmation racing with reclamation | Never both uses promotion and returns budget |
+| Order creation fails after reservation transition | Rollback leaves no partial effect |
+| Duplicate cancellation or refund arrivals | Never restores uses/budget multiple times |
+| Unknown payment outcome | Never blindly releases consumed benefits |
 
-### 12.4. Kiểm thử có đồng hồ điều khiển và lịch cạnh tranh
+### 12.4. Testing with controllable clocks and lock contention
 
-Ở tầng hàm thời gian, dùng thời điểm hoặc `Clock` có thể điều khiển để kiểm tra sát biên. Không phụ thuộc thời gian thực rồi chờ đến đúng giờ chiến dịch mới chạy test.
+At the time-function layer, use controllable instants or a `Clock` to test near boundaries. Never depend on wall-clock time and wait for campaign hours to run tests.
 
-Ở tầng transaction, dùng hai kết nối và điểm đồng bộ để tái hiện chờ khóa, xác nhận, thu hồi và retry. Chỉ đổi đồng hồ ứng dụng không kiểm tra được một quyết định do database làm nguồn thời gian.
+At the transaction layer, use two connections and synchronization points to reproduce lock waits, confirmation, reclamation, and retries. Changing only the application clock cannot test a decision anchored to database time.
 
-Sau mỗi ca, kiểm tra reservation, redemption, đơn, counter ngân sách/lượt, audit và thông điệp liên quan. Mã HTTP đúng chưa chứng minh dữ liệu cuối đúng.
+After each case, inspect reservation, redemption, order, budget/usage counters, audit logs, and related messages. A right HTTP status code alone does not prove final data integrity.
 
-Các thuộc tính quan trọng:
+Key properties:
 
 ```text
-Cấp mới thành công -> thỏa cửa sổ và điều kiện tại điểm quyết định.
+Successful new grant -> satisfied window and conditions at decision point.
 
-Xác nhận thành công -> có quyền lợi hợp lệ theo chính sách đã cấp.
+Successful confirmation -> held a valid benefit per issued policy.
 
-Một reservation -> không vừa REDEEMED vừa được giải phóng như HELD.
+Single reservation -> never both REDEEMED and released as HELD.
 
-Retry cùng hành động -> cùng hiệu lực, không thêm thời hạn.
+Retry of same action -> identical effects, no added time window.
 
-Ngân sách và lượt -> không vượt giới hạn do các request đồng thời.
+Budgets and uses -> limits never exceeded by concurrent requests.
 
-Chiến dịch hết hạn -> không tự sửa nội dung đơn đã chốt.
+Campaign expiration -> never silently alters finalized order contents.
 ```
 
-## 13. Những quyết định cần chốt khi triển khai
+## 13. Decisions to lock down during implementation
 
-- Mốc đầu/cuối và múi giờ nghiệp vụ được diễn giải thế nào?
-- Thời điểm quyết định là tiếp nhận, giữ chỗ, xác nhận đơn hay thanh toán?
-- Nguồn đồng hồ nào có thẩm quyền, kể cả khi transaction chờ khóa?
-- Có cam kết bảo đảm reservation sau hạn hay chỉ cho xác nhận trong cửa sổ chiến dịch?
-- Deadline được cấp một lần hay có luồng gia hạn riêng, với giới hạn nào?
-- Hết hạn, tạm dừng, thu hồi và thay đổi nội dung tác động khác nhau ra sao?
-- Xác nhận, thu hồi, hủy và retry có cập nhật quyền lợi đúng một lần không?
-- Khi tiền chưa rõ kết quả, quyền lợi được giữ và xác minh theo state machine nào?
+- How are start/end boundaries and business time zones interpreted?
+- Is the decision point at ingress, reservation, order confirmation, or payment?
+- Which clock source is authoritative, including when transactions wait on locks?
+- Are post-expiration reservations guaranteed, or is confirmation allowed only within the campaign window?
+- Is the deadline granted once, or is there an explicit extension flow with limits?
+- How do expiration, suspension, revocation, and content edits differ in impact?
+- Do confirmation, reclamation, cancellation, and retries update benefits exactly once?
+- When monetary outcome is unknown, which state machine holds and verifies the benefit?
 
-Một chính sách hết hạn an toàn cần chặn đúng lúc, giữ đúng cam kết và giải phóng đúng quyền lợi. Khi thời gian, quyền, trạng thái và hiệu lực tài chính cùng được kiểm chứng, người dùng không thể kéo dài ưu đãi bằng cách giữ giỏ cũ, chỉnh timestamp hoặc phát lại yêu cầu.
+A secure expiration policy must block on time, honor valid commitments, and reclaim unused rights accurately. When time, authorization, state, and financial effects are all verified together, users cannot stretch promotions by keeping stale carts, manipulating timestamps, or replaying requests.

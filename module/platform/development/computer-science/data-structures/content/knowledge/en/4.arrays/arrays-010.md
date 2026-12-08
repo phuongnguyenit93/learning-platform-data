@@ -1,67 +1,67 @@
-# Tìm kiếm tuyến tính và nhị phân nhìn từ yêu cầu biểu diễn
+# Linear and Binary Search from a Representation-Requirements Perspective
 
-Giả sử ta đang lưu danh sách mã sản phẩm và cần trả lời câu hỏi: “Mã X có trong danh sách không, và ở vị trí nào?”. Có thể kiểm tra từng phần tử theo thứ tự, hoặc liên tục loại bỏ một nửa phạm vi cần xét. Cách thứ hai có vẻ nhanh hơn, nhưng chỉ đúng khi dữ liệu đáp ứng những điều kiện rất cụ thể về **thứ tự** và **cách truy cập**.
+Suppose we store a list of product codes and need to answer: "Is code X in the list, and at what position?". We can check each element in turn, or repeatedly discard half of the remaining range. The second approach looks faster, yet is only correct when the data satisfies very specific conditions on **ordering** and **access capability**.
 
-Bài học thuộc chương **Mảng** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị, đồng thời rèn cách sử dụng bất biến, phép toán và phân tích thời gian, bộ nhớ để lựa chọn cấu trúc phù hợp. Ở đây, mục tiêu không chỉ là thuộc độ phức tạp của hai thuật toán tìm kiếm, mà còn là hiểu **vì sao cách biểu diễn dữ liệu quyết định độ phức tạp ấy**.
+This lesson belongs to the **Arrays** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** course. The course builds foundations through arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, while training how to use invariants, operations, and time/space analysis to choose appropriate structures. Here, the goal is not merely memorizing the complexities of two search algorithms, but understanding **why data representation determines those complexities**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả điều kiện để tìm kiếm tuyến tính và tìm kiếm nhị phân hoạt động đúng.
-- Phân biệt **mảng truy cập ngẫu nhiên** với danh sách liên kết chỉ hỗ trợ truy cập tuần tự hiệu quả.
-- Viết tìm kiếm tuyến tính, tìm kiếm nhị phân và các biến thể tìm vị trí đầu tiên/cuối cùng.
-- Dùng **bất biến vòng lặp** để chứng minh thuật toán nhị phân đúng và kết thúc.
-- So sánh chi phí tìm kiếm, sắp xếp, chèn, xóa và bộ nhớ theo tần suất thao tác thực tế.
-- Nhận ra các tình huống nhị phân tìm nhanh nhưng vẫn **không phù hợp với toàn hệ thống**.
+- Describe the conditions for linear search and binary search to work correctly.
+- Distinguish **random-access arrays** from linked lists that only support efficient sequential access.
+- Write linear search, binary search, and variants finding the first or last position.
+- Use **loop invariants** to prove binary search correctness and termination.
+- Compare search, sort, insert, delete, and memory costs under realistic operation frequencies.
+- Recognize situations where binary search finds quickly yet still **does not fit the whole system**.
 
-## 1. Mảng cung cấp những gì cho thuật toán tìm kiếm?
+## 1. What Do Arrays Provide to Search Algorithms?
 
-Mảng (*array*) biểu diễn dãy phần tử có thể truy cập bằng chỉ số. Với mảng đánh số từ `0`, phần tử thứ `i` được ký hiệu `A[i]`, với `0 <= i < n` và `n` là số phần tử.
+An array represents a sequence of elements accessible by index. For a 0-indexed array, the `i`-th element is denoted `A[i]`, with `0 <= i < n` and `n` being the element count.
 
-Đặc tính quan trọng của mảng theo mô hình RAM/word-RAM là **truy cập ngẫu nhiên theo chỉ số trong thời gian `O(1)`**: muốn đọc `A[500]`, thuật toán không cần đi lần lượt qua `A[0], A[1], ..., A[499]`.
+A key property of arrays in the RAM/word-RAM model is **O(1) random access by index**: to read `A[500]`, the algorithm does not need to step through `A[0], A[1], ..., A[499]`.
 
-Ở mức biểu diễn máy, một mảng phần tử kích thước cố định thường cho phép tính địa chỉ bằng công thức:
+At the machine representation level, a fixed-size-element array typically allows computing addresses via:
 
 ```text
 address(A[i]) = base_address + i * element_size
 ```
 
-Giả định địa chỉ và chỉ số vừa trong một từ máy, phép tính địa chỉ và đọc ô nhớ có chi phí hằng số, ta được `O(1)` cho truy cập `A[i]`. Nếu phần tử là đối tượng lớn hoặc dữ liệu nằm trên thiết bị lưu trữ chậm, chi phí thực tế có thể khác; khi đó phải xác định lại mô hình.
+Assuming addresses and indices fit in one machine word and address calculation plus memory read cost constant time, we get `O(1)` for accessing `A[i]`. If elements are large objects or data lives on slow storage, real cost can differ; the model must then be re-evaluated.
 
-**Mảng động** (*dynamic array*) giữ khả năng truy cập theo chỉ số `O(1)`, nhưng có thể cấp phát lại khi tăng dung lượng. **Python `list`** là mảng động lưu các *tham chiếu tới đối tượng*; vì vậy bản thân các ô tham chiếu được lưu liên tiếp, chứ các đối tượng được tham chiếu không nhất thiết nằm liên tiếp. **C++ `std::vector<T>`** thường lưu các đối tượng `T` trực tiếp trong vùng liên tiếp. Khác biệt biểu diễn có thể ảnh hưởng cache, kích thước bộ nhớ và chi phí so sánh, nhưng cả hai đều hỗ trợ truy cập theo chỉ số hiệu quả.
+**Dynamic arrays** retain `O(1)` indexed access, though they may reallocate when growing capacity. **Python `list`** is a dynamic array storing *object references*; thus the reference slots themselves are contiguous, while the referenced objects need not be contiguous. **C++ `std::vector<T>`** usually stores `T` objects directly in a contiguous region. Representation differences affect caching, memory footprint, and comparison costs, yet both support efficient indexed access.
 
-### 1.1. Truy cập nhanh chưa đồng nghĩa tìm nhanh
+### 1.1. Fast Access Does Not Mean Fast Search
 
-Mảng có `O(1)` để **đọc một vị trí đã biết**, nhưng khi được hỏi “phần tử có khóa `x` nằm ở đâu?”, ta chưa biết chỉ số nào cần đọc. Cần một quy tắc để chọn vị trí thử tiếp theo:
+An array gives `O(1)` to **read a known position**, yet when asked "where is the element with key `x`?", we do not yet know which index to read. We need a rule to pick the next position to probe:
 
-- **Không có thông tin về thứ tự:** kiểm tra lần lượt các phần tử; trong trường hợp xấu phải đọc cả `n` phần tử.
-- **Đã sắp xếp theo một thứ tự phù hợp:** đọc phần tử giữa, so sánh với khóa cần tìm rồi loại bỏ một nửa phạm vi.
-- **Có cấu trúc chỉ mục khác:** bảng băm, cây tìm kiếm hoặc chỉ mục phụ có thể định vị khóa theo cách khác, nhưng phải trả chi phí xây dựng và duy trì cấu trúc đó.
+- **No order information:** check elements one by one; in the worst case, read all `n` elements.
+- **Sorted under an appropriate order:** read the middle element, compare with the target key, and discard half of the range.
+- **Other index structures:** hash tables, search trees, or secondary indices can locate keys differently, at the cost of building and maintaining those structures.
 
-Như vậy, thuật toán nhị phân cần **hai điều kiện độc lập**: khả năng biết nhanh một phần tử ở giữa và khả năng suy ra nửa nào không thể chứa kết quả.
+Thus, binary search requires **two independent conditions**: the ability to locate a middle element quickly and the ability to deduce which half cannot contain the answer.
 
-## 2. Tìm kiếm tuyến tính: ít giả định về biểu diễn
+## 2. Linear Search: Minimal Assumptions About Representation
 
-**Tìm kiếm tuyến tính** (*linear search*, *sequential search*) lần lượt kiểm tra các phần tử cho đến khi gặp khóa cần tìm hoặc đã đi hết dữ liệu.
+**Linear search** (or *sequential search*) checks elements one after another until it finds the target key or exhausts the data.
 
-Ví dụ:
+Example:
 
 ```text
-Mảng:       [18, 7, 25, 9, 14]
-Tìm x = 9:
+Array:      [18, 7, 25, 9, 14]
+Find x = 9:
 
 index 0 -> 18 != 9
 index 1 ->  7 != 9
 index 2 -> 25 != 9
-index 3 ->  9 == 9  => trả về 3
+index 3 ->  9 == 9  => return 3
 ```
 
-Tìm kiếm tuyến tính **không yêu cầu mảng đã sắp xếp**. Nó chỉ yêu cầu có thể duyệt các phần tử và kiểm tra quan hệ bằng nhau phù hợp với khóa.
+Linear search **does not require a sorted array**. It only requires being able to iterate through elements and check equality appropriately for the key.
 
-### 2.1. Cài đặt Python
+### 2.1. Python Implementation
 
 ```python
 def linear_search(values: list[int], target: int) -> int:
-    """Trả chỉ số đầu tiên có giá trị bằng target; -1 nếu không tìm thấy."""
+    """Return the first index with value equal to target; -1 if not found."""
     for i, value in enumerate(values):
         if value == target:
             return i
@@ -74,82 +74,82 @@ assert linear_search(data, 100) == -1
 assert linear_search([], 9) == -1
 ```
 
-Đặc tả “trả chỉ số đầu tiên” quan trọng khi dữ liệu có phần tử trùng. Nếu chỉ cần xác định **có hay không**, có thể trả `True/False`. Nếu cần *tất cả vị trí*, phải duyệt tiếp sau lần khớp đầu tiên; đầu ra nhiều phần tử cũng tiêu tốn bộ nhớ tương ứng.
+Specifying "return the first index" matters when duplicates exist. If only **existence** is needed, returning `True/False` suffices. If *all positions* are needed, continue scanning past the first match; outputting multiple positions also consumes proportional space.
 
-### 2.2. Bất biến và tính đúng
+### 2.2. Invariant and Correctness
 
-Ngay trước khi xét phần tử ở chỉ số `i`, nếu thuật toán chưa kết thúc thì **mọi vị trí `j < i` đã được kiểm tra và đều không bằng `target`**.
+Right before inspecting the element at index `i`, if the algorithm has not terminated, **every position `j < i` has been checked and none equaled `target`**.
 
-- **Khởi tạo:** tại `i = 0`, chưa có chỉ số nhỏ hơn `0`, nên bất biến đúng.
-- **Duy trì:** nếu `A[i] != target`, ta đã loại thêm vị trí `i` rồi tăng `i`; bất biến tiếp tục đúng.
-- **Kết thúc:** nếu thấy giá trị bằng, đó là vị trí đầu tiên; nếu `i = n`, tất cả vị trí đã được kiểm tra và không có kết quả.
+- **Initialization:** at `i = 0`, no index is smaller than `0`, so the invariant holds.
+- **Maintenance:** if `A[i] != target`, position `i` is ruled out and `i` increments; the invariant continues to hold.
+- **Termination:** if equality is found, that is the first matching position; if `i = n`, all positions have been checked with no match.
 
-Đó là lý do phương pháp này hoạt động với cả dữ liệu chưa sắp xếp.
+That is why this method works even on unsorted data.
 
-### 2.3. Chi phí
+### 2.3. Cost
 
-| Trường hợp | Số phép so sánh khóa | Thời gian với phép so sánh `O(1)` |
+| Case | Key Comparisons | Time with `O(1)` Comparison |
 | --- | --- | --- |
-| Thấy ngay ở vị trí đầu | `1` | `Θ(1)` |
-| Thấy ở vị trí `i` | `i + 1` | `Θ(i+1)` |
-| Không tìm thấy | `n` | `Θ(n)` |
-| Thấy ở vị trí cuối | `n` | `Θ(n)` |
+| Found at first position | `1` | `Θ(1)` |
+| Found at position `i` | `i + 1` | `Θ(i+1)` |
+| Not found | `n` | `Θ(n)` |
+| Found at last position | `n` | `Θ(n)` |
 
-Bộ nhớ phụ của cài đặt trên là `O(1)` ngoài mảng đầu vào. Nếu phép so sánh hai khóa cần thời gian `C`, chẳng hạn chuỗi dài phải so sánh nhiều ký tự, cận trên tổng thời gian tìm kiếm là `O(nC)`.
+Auxiliary space of the implementation above is `O(1)` beyond the input array. If comparing two keys takes `C` time—such as comparing long strings character by character—the upper bound on total search time is `O(nC)`.
 
-Tìm kiếm tuyến tính cũng phù hợp với **danh sách liên kết**, dòng dữ liệu (*stream*) và bộ duyệt một chiều: chỉ cần đi tới phần tử kế tiếp mà không cần truy cập một chỉ số bất kỳ. Đối với một tập nhỏ hoặc truy vấn hiếm, đây thường là lựa chọn đơn giản và dễ bảo trì.
+Linear search also works naturally on **linked lists**, streams, and forward-only iterators: it only needs to advance to the next element without arbitrary-index access. For small sets or rare queries, it is often the simplest and most maintainable choice.
 
-## 3. Tìm kiếm nhị phân: thứ tự dữ liệu là một phần của hợp đồng
+## 3. Binary Search: Data Order Is Part of the Contract
 
-**Tìm kiếm nhị phân** (*binary search*) sử dụng đặc tính của một dãy đã sắp xếp để loại bỏ một nửa các vị trí sau mỗi bước.
+**Binary search** uses the property of a sorted sequence to eliminate half of the candidate positions in each step.
 
-Giả sử mảng được sắp **không giảm**:
+Suppose the array is sorted **non-decreasing**:
 
 ```text
-Chỉ số:    0   1   2   3   4   5   6
-Giá trị:  [2,  4,  4,  4,  7,  9, 12]
+Index:     0   1   2   3   4   5   6
+Value:    [2,  4,  4,  4,  7,  9, 12]
 ```
 
-Nếu đang tìm `7` và đọc vị trí giữa `mid = 3` có giá trị `4`, ta biết **mọi vị trí từ `0` đến `3` đều không thể là `7`**. Vì vậy chỉ cần tiếp tục trong nửa bên phải. Khả năng loại trừ này hoàn toàn dựa vào điều kiện đã sắp xếp.
+If searching for `7` and probing middle position `mid = 3` yields value `4`, we know **every position from `0` through `3` cannot be `7`**. Hence we only need to continue in the right half. This elimination relies entirely on the sorted condition.
 
-### 3.1. Các điều kiện phải thỏa
+### 3.1. Required Conditions
 
-1. **Trật tự phù hợp:** dãy được sắp theo cùng quy tắc so sánh mà thuật toán dùng; nếu sắp giảm thì điều kiện rẽ nhánh phải được sửa tương ứng.
-2. **Truy cập vị trí giữa hiệu quả:** với mảng truy cập `A[mid]` trong `O(1)`, giúp mỗi bước chỉ cần số thao tác hằng số.
-3. **Khoảng chỉ số xác định:** `0 <= mid < n`; biên trái/phải được cập nhật để khoảng còn lại thu hẹp ở mọi vòng.
-4. **Dữ liệu không bị cập nhật phá thứ tự trong lúc tìm:** nếu có luồng khác sửa mảng mà không đồng bộ, các giả định có thể bị vi phạm.
-5. **Quan hệ so sánh nhất quán:** khóa có trật tự thích hợp; ví dụ phải quy định cách xử lý giá trị `NaN` hoặc khóa chứa giá trị `null`.
+1. **Appropriate order:** the sequence is sorted under the exact comparison rule the algorithm uses; if sorted descending, branch conditions must be adjusted accordingly.
+2. **Efficient middle access:** arrays provide `A[mid]` in `O(1)`, keeping each step constant time.
+3. **Well-defined index interval:** `0 <= mid < n`; left/right bounds update so the remaining interval shrinks on every iteration.
+4. **Data is not mutated out of order during search:** if another thread mutates the array unsynchronized, assumptions can be violated.
+5. **Consistent comparison relation:** keys have a suitable ordering; e.g., policies for `NaN` or `null` keys must be defined.
 
-Nếu vi phạm điều kiện thứ nhất, thuật toán có thể trả “không tìm thấy” cho một giá trị thực sự đang có. Nếu vi phạm điều kiện thứ hai, số **phép so sánh** vẫn nhỏ nhưng **thời gian truy cập phần tử** có thể lớn.
+Violating the first condition can cause the algorithm to report "not found" for a value that is actually present. Violating the second keeps the **comparison count** small while making **element access time** large.
 
-### 3.2. Thiết kế theo khoảng nửa mở `[left, right)`
+### 3.2. Designing with the Half-Open Interval `[left, right)`
 
-Một phiên bản dễ chứng minh là tìm vị trí **đầu tiên có giá trị lớn hơn hoặc bằng `target`**, thường gọi `lower_bound`. Vị trí trả về có thể là `n` nếu mọi phần tử đều nhỏ hơn khóa cần tìm.
+An easy-to-prove version finds the **first position with value greater than or equal to `target`**, commonly called `lower_bound`. The returned position can be `n` if all elements are smaller than the target key.
 
-Ta duy trì khoảng ứng viên `[left, right)` và bất biến:
+Maintain candidate interval `[left, right)` and the invariant:
 
-- Mọi vị trí `i < left` đều có `A[i] < target`.
-- Mọi vị trí `i >= right` đều có `A[i] >= target` (nếu các vị trí ấy tồn tại).
-- Nếu có vị trí đầu tiên thỏa `A[i] >= target`, vị trí ấy nằm trong `[left, right)` hoặc chính là biên khi khoảng rỗng.
+- Every position `i < left` has `A[i] < target`.
+- Every position `i >= right` has `A[i] >= target` (if such positions exist).
+- If a first position with `A[i] >= target` exists, it lies in `[left, right)` or equals the boundary when the interval becomes empty.
 
-Ban đầu `left = 0, right = n`. Khi khoảng còn phần tử:
+Initially `left = 0, right = n`. While the interval is non-empty:
 
 ```text
 mid = left + (right - left) // 2
 
-Nếu A[mid] < target:
-    left = mid + 1   # Bỏ cả mid và tất cả vị trí trước mid
-Ngược lại:
-    right = mid      # Giữ mid làm một ứng viên
+If A[mid] < target:
+    left = mid + 1   # Discard mid and all positions before mid
+Else:
+    right = mid      # Keep mid as a candidate
 ```
 
-Mỗi vòng làm `right - left` nhỏ đi. Khi `left == right`, đó là điểm chuyển từ các giá trị nhỏ hơn `target` sang các giá trị lớn hơn hoặc bằng `target`.
+Each iteration makes `right - left` strictly smaller. When `left == right`, that is the transition point from values `< target` to values `>= target`.
 
-### 3.3. Cài đặt Python: `lower_bound` và tìm chính xác
+### 3.3. Python Implementation: `lower_bound` and Exact Search
 
 ```python
 def lower_bound(values: list[int], target: int) -> int:
-    """Chỉ số nhỏ nhất i mà values[i] >= target, hoặc len(values)."""
+    """Smallest index i where values[i] >= target, or len(values)."""
     left, right = 0, len(values)
 
     while left < right:
@@ -163,7 +163,7 @@ def lower_bound(values: list[int], target: int) -> int:
 
 
 def binary_search_first(values: list[int], target: int) -> int:
-    """Tìm vị trí xuất hiện đầu tiên; -1 nếu không có."""
+    """Find first occurrence; -1 if absent."""
     i = lower_bound(values, target)
     if i < len(values) and values[i] == target:
         return i
@@ -173,116 +173,116 @@ def binary_search_first(values: list[int], target: int) -> int:
 data = [2, 4, 4, 4, 7, 9, 12]
 assert lower_bound(data, 4) == 1
 assert binary_search_first(data, 4) == 1
-assert lower_bound(data, 5) == 4   # Vị trí chèn để giữ thứ tự
+assert lower_bound(data, 5) == 4   # Insertion index preserving order
 assert binary_search_first(data, 5) == -1
 assert lower_bound(data, 20) == len(data)
 assert binary_search_first([], 4) == -1
 ```
 
-Biểu thức `left + (right - left) // 2` tránh cộng trực tiếp hai chỉ số lớn, vốn có thể gây **tràn số nguyên** ở một số ngôn ngữ dùng kiểu số nguyên cố định. Python có số nguyên độ dài tùy ý nên không gặp tràn kiểu này, nhưng cách viết vẫn giúp giữ quy tắc nhất quán khi chuyển thuật toán sang ngôn ngữ khác.
+The expression `left + (right - left) // 2` avoids adding two large indices directly, which can cause **integer overflow** in languages with fixed-width integers. Python has arbitrary-precision integers so it avoids that overflow, yet writing it this way preserves consistency when porting across languages.
 
-### 3.4. Vết chạy từng bước
+### 3.4. Step-by-Step Trace
 
-Với `A = [2,4,4,4,7,9,12]` và `target = 4`:
+With `A = [2,4,4,4,7,9,12]` and `target = 4`:
 
-| Bước | `left` | `right` | `mid` | `A[mid]` | Cập nhật |
+| Step | `left` | `right` | `mid` | `A[mid]` | Update |
 | --- | ---: | ---: | ---: | ---: | --- |
 | 1 | 0 | 7 | 3 | 4 | `right = 3` |
 | 2 | 0 | 3 | 1 | 4 | `right = 1` |
 | 3 | 0 | 1 | 0 | 2 | `left = 1` |
-| Kết thúc | 1 | 1 | — | — | Vị trí đầu tiên `A[i] >= 4` là `1` |
+| End | 1 | 1 | — | — | First index `A[i] >= 4` is `1` |
 
-Thuật toán không dừng ngay khi thấy `4` ở vị trí `3`, bởi đề bài đang yêu cầu **lần xuất hiện đầu tiên**. Muốn trả về một vị trí bất kỳ có giá trị bằng mục tiêu, có thể dùng dạng nhị phân khác dừng khi khớp; tuy nhiên dạng đó không mặc nhiên cho kết quả đầu tiên khi có phần tử trùng.
+The algorithm does not stop immediately upon seeing `4` at index `3`, because the specification asks for the **first occurrence**. To return any index matching the target, another binary search variant can stop on match; however, that variant does not automatically return the first index when duplicates exist.
 
-### 3.5. Vì sao thuật toán đúng và kết thúc?
+### 3.5. Why Is the Algorithm Correct and Terminating?
 
-**Khởi tạo:** trước khi bắt đầu, không có vị trí `i < 0` và cũng không có vị trí `i >= n`; bất biến đúng.
+**Initialization:** before starting, there are no positions `i < 0` and no positions `i >= n`; the invariant holds.
 
-**Duy trì:**
+**Maintenance:**
 
-- Nếu `A[mid] < target`, vì mảng đã sắp, mọi `A[i]` với `i <= mid` cũng nhỏ hơn `target`. Gán `left = mid + 1` không bỏ sót vị trí hợp lệ.
-- Nếu `A[mid] >= target`, mọi `A[i]` với `i >= mid` đều lớn hơn hoặc bằng `target`. Gán `right = mid` vẫn giữ lại `mid`, vốn có thể là vị trí đầu tiên.
+- If `A[mid] < target`, since the array is sorted, every `A[i]` with `i <= mid` is also `< target`. Setting `left = mid + 1` skips no valid position.
+- If `A[mid] >= target`, every `A[i]` with `i >= mid` is `>= target`. Setting `right = mid` retains `mid`, which may be the first position.
 
-**Kết thúc:** trong mỗi vòng `left < right`, chỉ số `mid` thỏa `left <= mid < right`; cập nhật luôn làm khoảng hẹp hơn ít nhất một phần tử. Vì độ dài khoảng là số nguyên không âm, vòng lặp kết thúc với `left == right`. Bất biến khi ấy cho biết mọi phần tử trước `left` nhỏ hơn mục tiêu, còn mọi phần tử từ `left` trở đi lớn hơn hoặc bằng mục tiêu. Kiểm tra bằng nhau tại chỉ số tìm được sẽ phân biệt **có** hay **không có** khóa.
+**Termination:** in every iteration with `left < right`, `mid` satisfies `left <= mid < right`; the update always shrinks the interval by at least one element. Since interval length is a non-negative integer, the loop terminates with `left == right`. The invariant then guarantees every element before `left` is `< target` and every element from `left` onward is `>= target`. An equality check at that index distinguishes **present** from **absent**.
 
-## 4. Đếm chi phí: tại sao nhị phân là `O(log n)`?
+## 4. Cost Analysis: Why Is Binary Search `O(log n)`?
 
-Gọi `m` là số vị trí còn cần xét. Mỗi vòng chọn phần tử giữa và giảm khoảng còn lại xuống không quá khoảng một nửa:
+Let `m` be the number of positions remaining to inspect. Each iteration picks the middle element and reduces the remaining interval to at most roughly half:
 
 ```text
-Ban đầu:    n vị trí
-Sau 1 vòng: nhiều nhất khoảng n/2 vị trí
-Sau 2 vòng: nhiều nhất khoảng n/4 vị trí
+Initially:     n positions
+After 1 step:  at most about n/2 positions
+After 2 steps: at most about n/4 positions
 ...
-Sau k vòng: nhiều nhất khoảng n/2^k vị trí
+After k steps: at most about n/2^k positions
 ```
 
-Khi khoảng còn rất ít phần tử, vòng lặp kết thúc. Số vòng trong trường hợp xấu tỉ lệ với `log₂(n+1)`, nên:
+When very few elements remain, the loop terminates. Worst-case iterations are proportional to `log₂(n+1)`, so:
 
-- **Thời gian trường hợp xấu:** `O(log(n+1))`, thường viết `O(log n)` cho `n >= 2`.
-- **Bộ nhớ phụ của bản lặp:** `O(1)`, chỉ cần vài biến chỉ số.
-- **Nếu so sánh khóa tốn `C`:** thời gian có thể tăng tới `O(C log(n+1))` trong mô hình giả định truy cập chỉ số `O(1)`.
-- **Nếu cài đệ quy:** có thể dùng `O(log n)` ngăn xếp lời gọi; bản lặp tránh phần bộ nhớ này.
+- **Worst-case time:** `O(log(n+1))`, commonly written `O(log n)` for `n >= 2`.
+- **Auxiliary space (iterative):** `O(1)`, needing only a few index variables.
+- **If key comparison costs `C`:** time can rise to `O(C log(n+1))` under the `O(1)` indexed-access model.
+- **If implemented recursively:** uses `O(log n)` call-stack space; the iterative version avoids this stack memory.
 
-Tìm kiếm tuyến tính có thời gian `O(n)` trong trường hợp xấu và có thể dừng ngay ở đầu. Tìm kiếm nhị phân dạng “gặp bằng nhau thì trả về” cũng có thể dừng ở giữa ngay bước đầu; riêng thuật toán `lower_bound` ở trên tiếp tục để xác định **biên đầu tiên**, nên thường cần số vòng theo bậc logarit dù đã gặp một giá trị bằng.
+Linear search takes `O(n)` worst-case time and can stop right at the start. Early-exit binary search ("return on match") can also stop at the middle on step one; by contrast, `lower_bound` above continues to pinpoint the **first boundary**, so it typically runs a logarithmic number of iterations even after encountering a matching value.
 
-| Tiêu chí | Tuyến tính | Nhị phân trên mảng đã sắp |
+| Criterion | Linear Search | Binary Search on Sorted Array |
 | --- | --- | --- |
-| Cần sắp xếp trước? | Không | Có, theo đúng quy tắc so sánh |
-| Cần truy cập vị trí giữa nhanh? | Không | Có để đạt thời gian logarit |
-| Số bước trường hợp xấu | `Θ(n)` | `Θ(log(n+1))` đối với dạng tìm biên |
-| Thời gian khi so sánh `O(1)` | `O(n)` | `O(log(n+1))` |
-| Bộ nhớ phụ bản lặp | `O(1)` | `O(1)` |
-| Dễ dùng trên linked list/stream? | Có | Không hiệu quả nếu chỉ có truy cập tuần tự |
-| Khi có phần tử trùng | Dễ trả vị trí đầu tiên theo hướng duyệt | Cần chọn rõ trả bất kỳ, đầu tiên hay cuối cùng |
+| Needs prior sorting? | No | Yes, under the exact comparison rule |
+| Needs fast middle access? | No | Yes, to achieve logarithmic time |
+| Worst-case steps | `Θ(n)` | `Θ(log(n+1))` for boundary search |
+| Time with `O(1)` comparison | `O(n)` | `O(log(n+1))` |
+| Iterative auxiliary space | `O(1)` | `O(1)` |
+| Easy on linked list / stream? | Yes | Inefficient if only sequential access exists |
+| With duplicates | Easy to return first along scan direction | Must choose whether to return any, first, or last |
 
-Các ký hiệu `O` trong bảng là chi phí **tìm kiếm trên dữ liệu đã có**. Chúng chưa bao gồm chi phí phải sắp xếp dữ liệu ban đầu hoặc duy trì thứ tự khi cập nhật.
+The `O` bounds in the table cover **searching existing data**. They exclude initial sorting costs or order maintenance under updates.
 
-## 5. Những yêu cầu biểu diễn thường bị bỏ quên
+## 5. Representation Requirements Often Overlooked
 
-### 5.1. Danh sách liên kết: tìm “giữa” không miễn phí
+### 5.1. Linked Lists: Finding the "Middle" Is Not Free
 
-Danh sách liên kết đơn có dạng:
+A singly linked list looks like:
 
 ```text
 head -> [2] -> [4] -> [7] -> [9] -> [12] -> null
 ```
 
-Các nút không được truy cập trực tiếp bằng chỉ số như mảng. Muốn đọc nút thứ `i` từ `head`, có thể cần `Θ(i)` bước đi theo con trỏ. Bởi vậy, dù dữ liệu **đã sắp xếp**, một thuật toán tìm nhị phân “mỗi bước lấy nút giữa” không có thời gian `O(log n)` trên danh sách liên kết thông thường.
+Nodes are not directly accessible by index like an array. Reading the `i`-th node from `head` can take `Θ(i)` pointer hops. Thus, even if the data **is sorted**, a "pick middle node each step" binary search does not run in `O(log n)` time on an ordinary linked list.
 
-Trong một cách triển khai ngây thơ luôn đếm từ đầu danh sách để tìm giữa mỗi khoảng, số bước duyệt con trỏ của trường hợp bất lợi có thể là `Θ(n)` cho cả cuộc tìm. Theo thư viện C++, `std::lower_bound` trên iterator chỉ đi tới kế tiếp có thể dùng `O(log n)` **phép so sánh** nhưng tới `O(n)` **lần tăng iterator**. Nói “ít phép so sánh” không đồng nghĩa “ít thời gian truy cập dữ liệu”.
+In a naive implementation that always counts from the head to find each interval's midpoint, worst-case pointer traversals can total `Θ(n)` for a single search. In C++, `std::lower_bound` on a forward iterator can perform `O(log n)` **comparisons** while performing `O(n)` **iterator increments**. "Few comparisons" does not imply "low data-access time".
 
-Nếu bài toán cần tìm kiếm có thứ tự thường xuyên nhưng không cần mảng liên tiếp, **cây tìm kiếm cân bằng** có thể hỗ trợ tìm trong `O(log n)` bước trên các nút. Như vậy, yêu cầu hiệu năng ảnh hưởng cả lựa chọn **cấu trúc biểu diễn**.
+If a problem needs frequent ordered searches without needing a contiguous array, a **balanced search tree** supports `O(log n)` searches across nodes. Thus, performance requirements directly shape the choice of **representation structure**.
 
-### 5.2. Mảng đã sắp xếp: đọc nhanh nhưng cập nhật có thể đắt
+### 5.2. Sorted Arrays: Fast Reads, Potentially Expensive Updates
 
-Để duy trì mảng luôn sắp xếp tăng:
+To keep an array sorted ascending:
 
-1. Dùng `lower_bound` tìm chỉ số chèn phù hợp trong `O(log n)` lần so sánh.
-2. Dời các phần tử phía sau sang phải để nhường chỗ, thường mất `O(n)` thời gian trong trường hợp xấu.
-3. Ghi phần tử mới và tăng kích thước.
+1. Use `lower_bound` to find the insertion index in `O(log n)` comparisons.
+2. Shift subsequent elements right to make room, typically taking `O(n)` worst-case time.
+3. Write the new element and increment size.
 
-Tổng chi phí chèn vào giữa mảng động vẫn là **`O(n)` trường hợp xấu**, bất kể việc tìm vị trí bằng nhị phân nhanh đến đâu. Xóa một phần tử cũng thường cần dịch phần tử về trái trong `O(n)` trường hợp xấu. Mảng động có thể phải cấp phát lại khi chèn làm vượt dung lượng; phép nối cuối mảng có `O(1)` **khấu hao**, nhưng thêm cuối **không giữ thứ tự** nếu giá trị mới nhỏ hơn phần tử cuối.
+Total worst-case cost of inserting into the middle of a dynamic array remains **`O(n)`**, regardless of how fast binary search locates the spot. Deleting an element also typically shifts elements left in `O(n)` worst-case time. Dynamic arrays may reallocate when exceeding capacity; appending at the end is **amortized** `O(1)`, yet appending does **not preserve sorted order** if the new value is less than the last element.
 
-Ví dụ, mảng `[2, 4, 7, 9]` chèn `5` cần tìm vị trí `2` rồi chuyển `7, 9` sang phải để được `[2, 4, 5, 7, 9]`. Số phần tử bị dời là một phần của chi phí.
+For example, inserting `5` into `[2, 4, 7, 9]` finds index `2` and shifts `7, 9` right to produce `[2, 4, 5, 7, 9]`. The shifted elements are part of the cost.
 
-### 5.3. Khóa và chỉ số sau khi sắp xếp
+### 5.3. Keys and Indices After Sorting
 
-Giả sử bản ghi ban đầu là:
-
-```text
-Chỉ số gốc:  0          1          2
-            (42, "A")  (15, "B")  (30, "C")
-```
-
-Sau sắp xếp tăng theo mã:
+Suppose the original records are:
 
 ```text
-Chỉ số mới:  0          1          2
-            (15, "B")  (30, "C")  (42, "A")
+Original index:  0          1          2
+                (42, "A")  (15, "B")  (30, "C")
 ```
 
-Tìm nhị phân trả về **vị trí trong mảng sau sắp xếp**, không tự trả vị trí gốc. Nếu bài toán cần tham chiếu ổn định đến bản ghi ban đầu, hãy lưu thêm `original_index` hoặc một định danh bất biến và tìm lại qua định danh ấy.
+After sorting ascending by code:
+
+```text
+New index:       0          1          2
+                (15, "B")  (30, "C")  (42, "A")
+```
+
+Binary search returns the **position in the sorted array**, not the original position. If the problem needs a stable reference back to the original record, store `original_index` or an immutable identifier and look it up through that identifier.
 
 ```python
 records = [(42, "A"), (15, "B"), (30, "C")]
@@ -293,37 +293,37 @@ indexed = [
 indexed.sort(key=lambda item: item[0])
 
 # indexed = [(15, 1, "B"), (30, 2, "C"), (42, 0, "A")]
-# Tìm mã 30 trong indexed sẽ cho original_index = 2.
+# Searching code 30 in indexed gives original_index = 2.
 ```
 
-**Cẩn thận với số bản sao và định danh:** đối với mảng bản ghi lớn, tạo phiên bản được sắp xếp và giữ thêm chỉ số gốc sẽ tiêu tốn bộ nhớ. Nếu đối tượng được chia sẻ qua tham chiếu, sắp xếp hoặc sao chép danh sách tham chiếu không đồng nghĩa sao chép sâu nội dung các đối tượng.
+**Watch out for copies and identities:** for large record arrays, building a sorted copy with original indices consumes extra memory. If objects are shared by reference, sorting or copying a list of references does not deep-copy the objects' contents.
 
-### 5.4. Dữ liệu trùng và khóa so sánh không thống nhất
+### 5.4. Duplicates and Mismatched Comparison Keys
 
-Nhị phân có thể trả kết quả sai hoặc thiếu rõ ràng nếu quy tắc thứ tự khác quy tắc truy vấn. Những tình huống cần đặc tả gồm:
+Binary search can return wrong or ambiguous results if the ordering rule differs from the query rule. Cases requiring clear specification include:
 
-- Mảng được sắp **giảm dần** nhưng code giả định tăng dần.
-- Sắp theo `name` nhưng tìm theo `id`; thứ tự theo `name` không cho phép loại nửa phạm vi dựa trên `id`.
-- Dữ liệu có nhiều phần tử trùng khóa; yêu cầu là lấy **một**, **đầu tiên**, **cuối cùng** hay **toàn bộ**.
-- Bộ so sánh thay đổi quy tắc chữ hoa/chữ thường, ngôn ngữ, `null` hoặc số thực đặc biệt.
-- Phần tử bị sửa khóa sau khi sắp mà không sắp lại.
+- Array sorted **descending** while code assumes ascending.
+- Sorted by `name` yet searched by `id`; ordering by `name` does not allow discarding half the range based on `id`.
+- Duplicate keys exist; specify whether to return **any**, **first**, **last**, or **all**.
+- Comparator differences regarding case sensitivity, locale, `null`, or special floating-point values.
+- A record's key is mutated after sorting without re-sorting.
 
-Ví dụ, mảng `[3, 8, 2, 10]` chưa sắp xếp. Nhị phân tìm `2` có thể kiểm tra phần tử giữa `8`, bỏ nửa bên phải và bỏ mất vị trí chứa `2`. Trường hợp này không phải lỗi tối ưu hóa, mà là **vi phạm tiền điều kiện của thuật toán**.
+For example, `[3, 8, 2, 10]` is unsorted. Binary searching for `2` can inspect middle element `8`, discard the right half, and miss `2`. That is not an optimization bug, but a **violation of the algorithm's precondition**.
 
-## 6. Các biến thể nhị phân thường dùng trên mảng
+## 6. Common Binary Search Variants on Arrays
 
-### 6.1. `lower_bound` và `upper_bound`
+### 6.1. `lower_bound` and `upper_bound`
 
-Khi mảng sắp không giảm:
+When an array is sorted non-decreasing:
 
-- `lower_bound(x)`: chỉ số đầu tiên `i` sao cho `A[i] >= x`.
-- `upper_bound(x)`: chỉ số đầu tiên `i` sao cho `A[i] > x`.
-- Các chỉ số bằng `x`, nếu có, nằm trong đoạn nửa mở `[lower_bound(x), upper_bound(x))`.
-- Số phần tử bằng `x` là `upper_bound(x) - lower_bound(x)`.
+- `lower_bound(x)`: first index `i` such that `A[i] >= x`.
+- `upper_bound(x)`: first index `i` such that `A[i] > x`.
+- Indices equal to `x`, if any, lie in the half-open interval `[lower_bound(x), upper_bound(x))`.
+- The count of elements equal to `x` is `upper_bound(x) - lower_bound(x)`.
 
 ```python
 def upper_bound(values: list[int], target: int) -> int:
-    """Chỉ số nhỏ nhất i mà values[i] > target, hoặc len(values)."""
+    """Smallest index i where values[i] > target, or len(values)."""
     left, right = 0, len(values)
 
     while left < right:
@@ -337,15 +337,15 @@ def upper_bound(values: list[int], target: int) -> int:
 
 
 data = [2, 4, 4, 4, 7, 9, 12]
-first = lower_bound(data, 4)  # 1, dùng định nghĩa ở mục 3
+first = lower_bound(data, 4)  # 1, using definition from Section 3
 after_last = upper_bound(data, 4)  # 4
 assert after_last - first == 3
 assert data[first:after_last] == [4, 4, 4]
 ```
 
-Hai phép tìm biên mất `O(log(n+1))` thời gian nếu chỉ tính thao tác tìm biên. **Tạo lát cắt** `data[first:after_last]` tốn thêm thời gian và bộ nhớ tỉ lệ với số phần tử được sao chép; việc chỉ trả hai chỉ số thì không.
+Both boundary searches take `O(log(n+1))` time counting only the search itself. **Creating a slice** `data[first:after_last]` costs extra time and memory proportional to the copied elements; merely returning the two indices does not.
 
-Trong Python, thư viện chuẩn `bisect` có `bisect_left` và `bisect_right` với ngữ nghĩa vị trí chèn tương ứng. Ví dụ:
+In Python, standard library `bisect` provides `bisect_left` and `bisect_right` with corresponding insertion-point semantics. Example:
 
 ```python
 from bisect import bisect_left, bisect_right
@@ -355,70 +355,70 @@ assert bisect_left(data, 4) == 1
 assert bisect_right(data, 4) == 4
 ```
 
-Các hàm này **giả định dữ liệu đã được sắp xếp** theo thứ tự mà phép so sánh sử dụng; chúng không tự kiểm tra hoặc khôi phục bất biến sắp xếp.
+These functions **assume data is already sorted** under the comparison used; they do not check or restore the sorting invariant.
 
-### 6.2. Tìm vị trí chèn và tìm theo điều kiện đơn điệu
+### 6.2. Insertion Positions and Searching on a Monotonic Condition
 
-Nếu khóa `x` chưa có, `lower_bound(x)` vẫn hữu ích: đó là nơi có thể chèn `x` để giữ mảng sắp tăng. Một công dụng tổng quát hơn của nhị phân là tìm **ranh giới của một điều kiện đơn điệu**:
+If key `x` is absent, `lower_bound(x)` is still useful: it is the spot where `x` can be inserted to maintain ascending order. A broader application of binary search is locating the **boundary of a monotonic predicate**:
 
 ```text
-Chỉ số:   0  1  2  3  4  5  6
+Index:    0  1  2  3  4  5  6
 P(i):     F  F  F  T  T  T  T
-                    ^
-            tìm vị trí True đầu tiên
+                   ^
+         find first True position
 ```
 
-Nếu có thể đánh giá `P(i)` trong `O(1)` và chắc chắn tồn tại một ngưỡng mà các giá trị trước là `False`, các giá trị sau là `True`, ta có thể tìm ngưỡng bằng cách chia đôi phạm vi. Điều quan trọng là **tính đơn điệu của kết quả kiểm tra**, không nhất thiết là “mảng chứa số và đã sắp xếp” theo nghĩa quen thuộc.
+If `P(i)` can be evaluated in `O(1)` and a threshold exists where prior values are `False` and subsequent values are `True`, we can find the threshold by halving the range. What matters is **monotonicity of the predicate result**, not necessarily "a sorted array of numbers" in the narrow sense.
 
-Tuy nhiên, nếu một lần kiểm tra `P(mid)` mất `O(f(n))`, tổng chi phí có thể là `O(f(n) log n)`. Không nên suy thời gian logarit chỉ từ số vòng lặp.
+However, if a single evaluation of `P(mid)` costs `O(f(n))`, total cost can be `O(f(n) log n)`. Do not infer logarithmic runtime solely from the loop iteration count.
 
-## 7. Đánh đổi theo tải công việc: tìm bao nhiêu, sửa bao nhiêu?
+## 7. Workload Tradeoffs: How Many Searches vs. How Many Edits?
 
-Lựa chọn thuật toán cần xét **toàn bộ vòng đời dữ liệu**. Đặt `n` là số phần tử, `q` là số lần tra cứu, và `u` là số lần chèn/xóa trong quá trình sử dụng. Bảng sau giả định khóa so sánh hằng số, không có cập nhật đồng thời và bỏ qua các hệ số triển khai.
+Algorithm choice should consider the **full data lifecycle**. Let `n` be element count, `q` be lookup count, and `u` be insertion/deletion count during usage. The table below assumes constant-time key comparisons, no concurrent updates, and ignores implementation constant factors.
 
-| Phương án | Chuẩn bị dữ liệu | Mỗi lần tìm | Chèn/xóa điển hình | Khi nào đáng cân nhắc? |
+| Approach | Data Preparation | Each Search | Typical Insert/Delete | When Worth Considering? |
 | --- | --- | --- | --- | --- |
-| Mảng chưa sắp + tìm tuyến tính | `O(1)` nếu dữ liệu đã có | `O(n)` xấu nhất | Thêm cuối `O(1)` khấu hao; xóa theo vị trí có thể `O(n)` nếu giữ thứ tự | Dữ liệu nhỏ, truy vấn ít, không muốn chi phí lập chỉ mục |
-| Mảng sắp + tìm nhị phân | Sắp xếp thường `O(n log n)` | `O(log n)` | Chèn/xóa `O(n)` xấu nhất do dịch phần tử | Nhiều truy vấn, dữ liệu tương đối tĩnh, cần tìm theo thứ tự |
-| Bảng băm | Xây dựng thường `O(n)` kỳ vọng theo giả định hàm băm và tải | `O(1)` kỳ vọng | `O(1)` kỳ vọng; đôi lúc rehash tốn nhiều | Tra cứu chính xác thường xuyên; không cần thứ tự khóa |
-| Cây tìm kiếm cân bằng | Xây dựng từ chèn tuần tự `O(n log n)` xấu nhất | `O(log n)` xấu nhất | `O(log n)` xấu nhất | Cần cập nhật và truy vấn theo thứ tự/range thường xuyên |
+| Unsorted array + linear search | `O(1)` if data already exists | `O(n)` worst | End append `O(1)` amortized; positional delete can be `O(n)` if order kept | Small data, few queries, avoid indexing overhead |
+| Sorted array + binary search | Sort typically `O(n log n)` | `O(log n)` | Insert/delete `O(n)` worst due to shifting | Many queries, relatively static data, ordered/range queries needed |
+| Hash table | Build typically `O(n)` expected under hash/load assumptions | `O(1)` expected | `O(1)` expected; occasional expensive rehash | Frequent exact lookups; key ordering unnecessary |
+| Balanced search tree | Build from sequential inserts `O(n log n)` worst | `O(log n)` worst | `O(log n)` worst | Frequent updates plus frequent ordered/range queries |
 
-Nếu dữ liệu **không thay đổi**, chi phí của `q` lần tìm tuyến tính có cận trên `O(qn)`; sắp xếp một lần rồi tìm nhị phân có chi phí thường được ước tính bằng `O(n log n + q log n)`. Khi `q` đủ lớn, chi phí sắp xếp ban đầu có thể được bù đắp. Nhưng **Big-O không cho một ngưỡng truy vấn chính xác**: cần đo với kích thước, phân bố khóa và phần cứng thật.
+If data **never changes**, the cost of `q` linear searches has an `O(qn)` upper bound; sorting once then binary searching is typically estimated at `O(n log n + q log n)`. When `q` is large enough, the initial sort cost is amortized. Yet **Big-O gives no exact break-even threshold**: measure with realistic sizes, key distributions, and hardware.
 
-Nếu cập nhật liên tục, mảng đã sắp có thể phải trả thêm chi phí `O(un)` trong trường hợp xấu để duy trì thứ tự. Khi đó cấu trúc có thứ tự dựa trên cây hoặc một chỉ mục riêng có thể thích hợp hơn. Bảng băm giúp tìm nhanh theo khóa nhưng không mặc định cung cấp truy vấn khoảng `[a,b]` theo thứ tự.
+With continuous updates, a sorted array can pay `O(un)` worst-case maintenance to stay ordered. In that case, a tree-based ordered structure or separate index may fit better. Hash tables give fast exact lookups yet do not natively support ordered range queries `[a,b]`.
 
-### 7.1. Ví dụ thiết kế: tra cứu mã sản phẩm
+### 7.1. Design Example: Product Code Lookup
 
-Hệ thống có 200.000 mã sản phẩm, mỗi ngày thực hiện hàng triệu lượt tra cứu chính xác, nhưng danh mục cập nhật ít lần. Một **mảng bản ghi đã sắp theo mã** có thể là lựa chọn phù hợp nếu cần tiết kiệm cấu trúc chỉ mục và có thể xử lý cập nhật theo lô; tra cứu dùng nhị phân, cập nhật được gom và sắp lại theo lịch.
+A system has 200,000 product codes, handling millions of exact lookups daily while the catalog updates infrequently. An **array of records sorted by code** can fit well if index-structure overhead must be kept low and updates can be batched; lookups use binary search, while updates are queued and re-sorted on schedule.
 
-Nếu hệ thống cần cập nhật khóa liên tục và không cần duyệt thứ tự, **bảng băm** có thể phù hợp hơn. Nếu phải thường xuyên truy vấn tất cả mã trong một khoảng, **cây cân bằng** hoặc mảng đã sắp lại có lợi thế về thứ tự. Quyết định phụ thuộc cả thời gian tìm, chi phí duy trì thứ tự, dung lượng bộ nhớ và yêu cầu nhất quán.
+If the system needs continuous key updates without ordered traversal, a **hash table** may fit better. If it must frequently query all codes in a range, a **balanced tree** or sorted array regains the ordering advantage. The decision hinges on search time, order-maintenance cost, memory footprint, and consistency requirements.
 
-### 7.2. Dữ liệu quá lớn và truy cập bộ nhớ
+### 7.2. Large Data and Memory Access Patterns
 
-Theo word-RAM, một lần truy cập `A[mid]` là `O(1)`. Trên máy thực, nhị phân nhảy giữa các vị trí ở xa, có thể tạo nhiều lần trượt cache hoặc truy cập trang nhớ. Tìm tuyến tính trên mảng liên tiếp đọc tuần tự, thường tận dụng cache và cơ chế nạp trước hiệu quả hơn. Vì thế trên **mảng rất nhỏ**, tìm tuyến tính có thể nhanh hơn nhị phân về thời gian chạy thực tế dù có cận tiệm cận xấu hơn.
+Under word-RAM, reading `A[mid]` is `O(1)`. On real hardware, binary search jumps between distant positions, potentially triggering cache misses or memory-page accesses. Linear search over a contiguous array reads sequentially, typically leveraging caches and hardware prefetching well. Consequently, on **very small arrays**, linear search can beat binary search in wall-clock time despite a worse asymptotic bound.
 
-Nếu dữ liệu nằm trên đĩa hoặc hệ thống lưu trữ theo trang, chi phí I/O cần được phân tích riêng. Các cấu trúc như **B-tree/B+ tree** được thiết kế để giảm số lần truy cập trang khi dữ liệu lớn; chỉ đếm số phép so sánh trong RAM không mô tả đầy đủ chi phí.
+If data resides on disk or in paged storage, I/O cost must be analyzed separately. Structures like **B-trees/B+ trees** are designed to minimize page accesses for large datasets; counting RAM comparisons alone does not capture total cost.
 
-## 8. Lỗi phổ biến và cách kiểm tra
+## 8. Common Bugs and Testing
 
-| Lỗi | Hệ quả | Cách phòng tránh |
+| Bug | Consequence | Prevention |
 | --- | --- | --- |
-| Chạy nhị phân trên mảng chưa sắp | Kết luận sai “không có” hoặc trả vị trí không đúng | Xác minh tiền điều kiện sắp xếp theo đúng khóa |
-| Dùng `low <= high` nhưng cập nhật sai biên | Lặp vô hạn hoặc bỏ sót phần tử cuối | Chọn nhất quán khoảng đóng hay nửa mở; chứng minh biên giảm |
-| Giữ `right = mid - 1` trong thuật toán tìm `lower_bound` | Có thể bỏ mất chỉ số đầu tiên thỏa `A[i] >= x` | Dùng `[left,right)` và `right = mid` khi điều kiện đạt |
-| Không kiểm tra kết quả bằng nhau sau `lower_bound` | Nhầm vị trí chèn với vị trí tìm thấy | Kiểm tra `i < n` và `A[i] == target` |
-| Quên phần tử trùng | Kết quả “đầu tiên/cuối cùng” không được bảo đảm | Dùng `lower_bound`/`upper_bound` theo yêu cầu |
-| Tìm theo khóa khác khóa đã sắp | Nhị phân loại trừ sai nửa mảng | Sắp và tìm với cùng quan hệ thứ tự |
-| Sửa mảng khi đang tìm mà không đồng bộ | Bất biến sắp xếp hoặc phạm vi chỉ số có thể bị phá | Dùng snapshot, khóa hoặc cơ chế phiên bản phù hợp |
-| Cho rằng linked list “sắp rồi” là tìm `O(log n)` | Bỏ qua thời gian đi tới nút giữa | Phân biệt số so sánh và chi phí truy cập ngẫu nhiên |
-| Chỉ tính `O(log n)` mà bỏ tiền xử lý | Đánh giá thấp chi phí tổng thể | Tính xây dựng/sắp xếp, tìm, chèn/xóa và bộ nhớ |
+| Running binary search on unsorted array | False "not found" or wrong index | Verify sorted precondition under the exact key |
+| Using `low <= high` with wrong bound updates | Infinite loop or missing last element | Stick consistently to closed or half-open intervals; prove bounds shrink |
+| Setting `right = mid - 1` in `lower_bound` | Can skip the first index satisfying `A[i] >= x` | Use `[left,right)` and `right = mid` when condition holds |
+| Skipping equality check after `lower_bound` | Confuses insertion point with found index | Check `i < n` and `A[i] == target` |
+| Ignoring duplicate elements | "First/last" result is not guaranteed | Use `lower_bound`/`upper_bound` as required |
+| Searching by a different key than sorted by | Binary search discards the wrong half | Sort and search using the same ordering relation |
+| Mutating array unsynchronized during search | Sorting invariant or index bounds can break | Use snapshots, locks, or appropriate versioning |
+| Assuming a "sorted" linked list searches in `O(log n)` | Ignores traversal time to middle nodes | Distinguish comparison count from random-access cost |
+| Counting only `O(log n)` and ignoring preprocessing | Underestimates total cost | Account for build/sort, search, insert/delete, and space |
 
-### 8.1. Bộ ca kiểm thử tối thiểu
+### 8.1. Minimal Test Suite
 
-Một triển khai tìm kiếm nên có ít nhất các trường hợp:
+A search implementation should cover at least these cases:
 
 ```python
-# Dùng linear_search, lower_bound, binary_search_first ở trên.
+# Using linear_search, lower_bound, binary_search_first from above.
 assert linear_search([], 1) == -1
 assert linear_search([5], 5) == 0
 assert linear_search([5], 7) == -1
@@ -434,39 +434,39 @@ assert lower_bound([2, 2, 2, 2], 3) == 4
 assert lower_bound([2, 2, 2, 2], 1) == 0
 ```
 
-Những phép thử này kiểm tra mảng rỗng, mảng một phần tử, biên đầu/cuối, khóa không tồn tại và các khóa trùng. Với thuật toán nhị phân, chỉ kiểm thử mảng ngẫu nhiên có thể bỏ sót lỗi lệch một đơn vị (*off-by-one*) ở các biên.
+These tests exercise empty arrays, single-element arrays, start/end boundaries, absent keys, and duplicate keys. For binary search, testing only random arrays can miss *off-by-one* bugs at the boundaries.
 
-## 9. Bài tập vận dụng
+## 9. Practice Exercises
 
-**Bài 1 — Chọn cách tìm.** Một chương trình nhận các sự kiện theo thứ tự đến, chưa có chỉ mục và chỉ thỉnh thoảng cần kiểm tra một mã. Tìm tuyến tính hay nhị phân có thể áp dụng ngay? Nếu muốn tìm nhị phân, cần thay đổi điều gì về biểu diễn?
+**Exercise 1 — Choosing a Search Method.** A program receives events in arrival order, has no index, and only occasionally needs to check a code. Can linear or binary search be applied immediately? To use binary search, what representation change is needed?
 
-**Bài 2 — Vết chạy.** Với mảng `[1, 3, 3, 3, 8, 11]`, hãy ghi các cặp `(left,right)` sau mỗi vòng `lower_bound(A, 3)` và trả chỉ số cuối.
+**Exercise 2 — Execution Trace.** Given `[1, 3, 3, 3, 8, 11]`, write down the `(left,right)` pairs after each iteration of `lower_bound(A, 3)` and the final returned index.
 
-**Bài 3 — Phần tử trùng.** Với cùng mảng trên, tính `lower_bound(3)`, `upper_bound(3)` và số phần tử có giá trị `3`.
+**Exercise 3 — Duplicates.** On the same array above, compute `lower_bound(3)`, `upper_bound(3)`, and the count of elements equal to `3`.
 
-**Bài 4 — Linked list đã sắp.** Vì sao không thể khẳng định tìm nhị phân chạy `O(log n)` thời gian trên linked list đơn chỉ có con trỏ `next`? Nếu vẫn dùng thuật toán `lower_bound` trên iterator chỉ đi tới, hãy phân biệt số so sánh và số lần dịch iterator.
+**Exercise 4 — Sorted Linked List.** Why can we not claim binary search runs in `O(log n)` time on a singly linked list with only `next` pointers? If we still run `lower_bound` on a forward-only iterator, distinguish comparison count from iterator-step count.
 
-**Bài 5 — Chi phí chèn.** Mảng động đã sắp có một triệu phần tử. Vì sao dùng nhị phân để tìm vị trí chèn không khiến toàn bộ phép chèn có thời gian `O(log n)`? Nêu trường hợp số phần tử cần dịch chuyển lớn.
+**Exercise 5 — Insertion Cost.** A sorted dynamic array has one million elements. Why does using binary search to find the insertion spot not make the entire insertion `O(log n)`? Give a case where many elements must shift.
 
-**Bài 6 — Lưu chỉ số gốc.** Bạn muốn tìm theo điểm số bằng nhị phân nhưng vẫn báo vị trí bản ghi trước khi sắp xếp. Hãy đề xuất cách biểu diễn dữ liệu và chỉ ra phần chi phí bộ nhớ phát sinh.
+**Exercise 6 — Preserving Original Indices.** You want to binary-search by score yet still report each record's position before sorting. Propose a data representation and identify the extra memory cost.
 
-**Bài 7 — Truy vấn theo khoảng.** Hãy mô tả cách trả số phần tử trong mảng sắp tăng có giá trị thuộc đoạn đóng `[a,b]` bằng hai lần tìm biên nhị phân, trong giả định `a <= b`.
+**Exercise 7 — Range Query.** Describe how to return the count of elements in an ascending array with values in the closed interval `[a,b]` using two binary boundary searches, assuming `a <= b`.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Answer Hints</summary>
 
-1. Tìm tuyến tính áp dụng ngay vì chỉ cần duyệt và so sánh. Để dùng nhị phân, cần dữ liệu được sắp theo đúng khóa truy vấn và có truy cập phần tử giữa hiệu quả (chẳng hạn lưu trong mảng có thứ tự hoặc xây dựng một chỉ mục phù hợp).
-2. Ban đầu `(0,6)`; `mid=3` có giá trị `3` nên thành `(0,3)`; `mid=1` có giá trị `3` nên thành `(0,1)`; `mid=0` có giá trị `1` nên thành `(1,1)`. Trả `1`.
-3. `lower_bound(3)=1`, `upper_bound(3)=4`, số lần xuất hiện là `4-1=3`.
-4. Tìm nút giữa cần đi theo các liên kết nên không có truy cập ngẫu nhiên `O(1)`. Có thể chỉ cần `O(log n)` phép so sánh nhưng vẫn mất tới `O(n)` lần dịch iterator để tìm các vị trí giữa trong một cài đặt thông dụng.
-5. Khi chèn gần đầu, có thể phải dời gần một triệu phần tử sang phải, tốn `Θ(n)` thời gian; nếu thiếu dung lượng còn có thể phải cấp phát lại.
-6. Sắp các bản ghi dạng `(key, original_index, payload)` hoặc sắp mảng chỉ mục tham chiếu bản ghi gốc; tìm xong đọc `original_index`. Cần thêm vùng nhớ lưu chỉ mục và có thể cả mảng sắp phụ.
-7. Tính `L=lower_bound(a)` và `R=upper_bound(b)`; số lượng là `R-L`. Hai tìm kiếm trên mảng có chỉ số `O(1)` cho tổng `O(log(n+1))`, nếu không sao chép các phần tử trong đoạn.
+1. Linear search applies immediately since it only iterates and compares. Binary search requires data sorted by the query key and efficient middle-element access (such as a sorted array or an appropriate index structure).
+2. Initially `(0,6)`; `mid=3` has value `3` so `(0,3)`; `mid=1` has value `3` so `(0,1)`; `mid=0` has value `1` so `(1,1)`. Returns `1`.
+3. `lower_bound(3)=1`, `upper_bound(3)=4`, occurrence count is `4-1=3`.
+4. Finding the middle node requires following links, lacking `O(1)` random access. It may take only `O(log n)` comparisons yet still incur up to `O(n)` iterator advances to locate midpoints in a standard implementation.
+5. Inserting near the front can require shifting nearly a million elements right, taking `Θ(n)` time; if capacity is exceeded, it can also trigger reallocation.
+6. Sort records as `(key, original_index, payload)` or sort an index array referencing original records; read `original_index` after searching. Requires extra memory for indices and possibly an auxiliary sorted array.
+7. Compute `L=lower_bound(a)` and `R=upper_bound(b)`; count is `R-L`. Two searches on an `O(1)`-indexed array give total `O(log(n+1))`, without copying elements in the range.
 
 </details>
 
-## 10. Ghi nhớ
+## 10. Takeaways
 
-**Tìm kiếm tuyến tính cần khả năng duyệt; tìm kiếm nhị phân cần cả thứ tự đã sắp và truy cập vị trí giữa hiệu quả.** Mảng cho phép đọc `A[i]` trong `O(1)` nên nhị phân có `O(log n)` bước so sánh với khóa nguyên thủy, trong khi linked list chỉ hỗ trợ di chuyển tuần tự nên không đạt cùng thời gian chỉ từ việc đã sắp xếp.
+**Linear search requires only traversal; binary search requires both sorted order and efficient middle-element access.** Arrays let you read `A[i]` in `O(1)`, giving binary search `O(log n)` comparison steps for primitive keys, whereas linked lists only support sequential stepping and cannot achieve the same runtime from sortedness alone.
 
-Khi chọn cách biểu diễn, hãy xem **dữ liệu có thường xuyên thay đổi không, có cần giữ vị trí gốc không, có khóa trùng không, bao nhiêu lần tra cứu, mỗi phép so sánh tốn bao nhiêu, và việc duy trì thứ tự phải trả giá gì**. Thuật toán tốt là thuật toán đáp ứng hợp đồng dữ liệu và tối ưu **tổng tải công việc**, chứ không chỉ có bước tìm kiếm nhanh nhất trên giấy.
+When choosing a representation, examine **how often data mutates, whether original positions are needed, whether keys duplicate, lookup volume, per-comparison cost, and the price of maintaining order**. A good algorithm satisfies the data contract and optimizes the **overall workload**, not just the search step on paper.

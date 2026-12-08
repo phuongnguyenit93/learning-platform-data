@@ -1,47 +1,47 @@
-# Phân biệt khả năng chịu lỗi, khả năng mở rộng và độ trễ tìm kiếm trong Elasticsearch
+# Distinguishing fault tolerance, scalability, and search latency in Elasticsearch
 
-Elasticsearch là hệ thống lưu trữ và tìm kiếm document phân tán. Một cluster có thể chia dữ liệu thành **primary shard**, tạo **replica shard** và phân bổ các bản sao trên nhiều **node**. Kiến trúc này giúp hệ thống có cơ sở để chịu lỗi, tăng năng lực lưu trữ/xử lý và phục vụ truy vấn. Tuy vậy, **chịu lỗi**, **mở rộng** và **độ trễ tìm kiếm** là ba mục tiêu khác nhau: thêm node hoặc replica có thể có lợi cho mục tiêu này nhưng chưa chắc cải thiện mục tiêu khác.
+Elasticsearch is a distributed document storage and search engine. A cluster can partition data into **primary shards**, create **replica shards**, and distribute copies across multiple **nodes**. This architecture provides the foundation for fault tolerance, increased storage/processing capacity, and query serving. However, **fault tolerance**, **scalability**, and **search latency** are three distinct goals: adding nodes or replicas may help one goal without necessarily improving another.
 
-Bài học thuộc chương **Kiến trúc phân tán** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Nội dung kết nối kiến thức shard/replica với mapping, analyzer, Query DSL, relevance scoring, aggregation, vector search, tối ưu truy vấn, bảo mật, sao lưu và ứng dụng Java/Spring Data Elasticsearch. Sau bài học, bạn có thể:
+This lesson belongs to the **Distributed Architecture** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. It connects shard/replica mechanics to mappings, analyzers, Query DSL, relevance scoring, aggregations, vector search, query optimization, security, backups, and Java/Spring Data Elasticsearch applications. After this lesson, you will be able to:
 
-1. Giải thích chính xác **fault tolerance/availability**, **scalability** và **search latency**, phân biệt chúng với tính bền vững dữ liệu và độ mới của kết quả.
-2. Mô tả đường đi của một truy vấn giữa coordinating node và các shard copies.
-3. Phân tích replica, primary shard, cluster-manager quorum, failure domain và tài nguyên dự phòng ảnh hưởng thế nào đến khả năng chịu lỗi.
-4. Chọn giữa mở rộng theo chiều dọc, thêm data node, tăng replica và thay đổi thiết kế shard khi gặp áp lực lưu trữ hoặc QPS.
-5. Đo độ trễ bằng p50/p95/p99, throughput, saturation và kiểm tra bằng REST API thay vì suy luận từ số node.
+1. Accurately explain **fault tolerance/availability**, **scalability**, and **search latency**, distinguishing them from data durability and result freshness.
+2. Describe the path of a query between the coordinating node and shard copies.
+3. Analyze how replicas, primary shards, cluster-manager quorum, failure domains, and spare capacity impact fault tolerance.
+4. Choose among vertical scaling, adding data nodes, adding replicas, and redesigning shards when facing storage or QPS pressure.
+5. Measure latency using p50/p95/p99, throughput, and saturation, verifying via REST APIs rather than guessing from node counts.
 
-> **Phạm vi:** Ví dụ hướng tới Elasticsearch 8.19/9.x ở mô hình **self-managed** hoặc Elastic Cloud Hosted có hỗ trợ tương đương. Với **Elastic Cloud Serverless**, Elastic tự quản lý node, shard, replica và tự mở rộng; các thao tác trực tiếp lên phân bổ shard và cấu hình node trong bài không áp dụng theo cách tương tự.
+> **Scope:** Examples target Elasticsearch 8.19/9.x in **self-managed** deployments or Elastic Cloud Hosted with equivalent capabilities. In **Elastic Cloud Serverless**, Elastic automatically manages nodes, shards, replicas, and autoscaling; direct shard allocation and node-level configuration tasks in this lesson do not apply in the same way.
 
-## 1. Ba thuộc tính không đồng nghĩa
+## 1. Three non-synonymous attributes
 
-| Thuộc tính | Câu hỏi trọng tâm | Đơn vị/tiêu chí thường dùng | Biện pháp kiến trúc thường liên quan |
+| Attribute | Core question | Common units / criteria | Related architectural measures |
 |---|---|---|---|
-| **Khả năng chịu lỗi** (*fault tolerance*) và **tính sẵn sàng** (*availability*) | Khi node, ổ đĩa, vùng triển khai hoặc đường mạng bị lỗi, ứng dụng có tiếp tục đọc/ghi được không? | Tỷ lệ request thành công, uptime, RTO, RPO, thời gian phục hồi, vùng lỗi chịu được | Replica trên node/vùng khác, master quorum, routing nhiều endpoint, capacity dự phòng, snapshot |
-| **Khả năng mở rộng** (*scalability*) | Khi dữ liệu hoặc lượng request tăng, hệ thống có tăng năng lực mà vẫn đáp ứng yêu cầu không? | QPS/RPS, throughput index, dung lượng, số request đồng thời, chi phí mỗi đơn vị tải | Thêm data node, chọn shard phù hợp, replica cho read capacity, nâng CPU/RAM/SSD |
-| **Độ trễ tìm kiếm** (*search latency*) | Một request search mất bao lâu từ lúc bắt đầu đến khi có kết quả? | Millisecond, **p50/p95/p99**, timeout rate; kèm tải đo | Tối ưu Query DSL/mapping, cache, shard layout, CPU, I/O, giảm fan-out và contention |
+| **Fault tolerance** and **availability** | When a node, disk, deployment zone, or network link fails, can the app keep reading/writing? | Request success rate, uptime, RTO, RPO, recovery time, tolerated failure domains | Replicas on separate nodes/zones, master quorum, multi-endpoint routing, spare capacity, snapshots |
+| **Scalability** | As data or request volume grows, can capacity scale while meeting requirements? | QPS/RPS, indexing throughput, storage capacity, concurrent requests, cost per unit of load | Adding data nodes, sizing shards appropriately, replicas for read capacity, upgrading CPU/RAM/SSD |
+| **Search latency** | How long does a search request take from start to response? | Milliseconds, **p50/p95/p99**, timeout rate; alongside measured load | Optimizing Query DSL/mappings, caches, shard layout, CPU, I/O, reducing fan-out and contention |
 
-**Ba quan sát điển hình:**
+**Three classic observations:**
 
-- Cluster có **3 node, replica đầy đủ, health green** có thể chịu lỗi một node nếu cấu hình quorum, phân bổ bản sao và tài nguyên đúng; nhưng một aggregation rất nặng vẫn có **p99 cao**.
-- Cluster có **rất nhiều node** nhưng chỉ **1 primary shard, không replica** không tự biến thành hệ thống chịu lỗi hay mở rộng tốt cho workload của index đó.
-- Truy vấn chạy **30 ms** trên một node trong lab vẫn có thể ngừng hoàn toàn khi node đó hỏng. Độ trễ thấp không chứng minh tính sẵn sàng.
+- A **3-node cluster with full replicas and `green` health** can survive one node loss if quorum, copy placement, and resources are configured properly; yet a heavy aggregation can still suffer **high p99**.
+- A cluster with **many nodes** but only **1 primary shard and 0 replicas** does not automatically gain fault tolerance or horizontal scalability for that index's workload.
+- A query running in **30 ms** on a single lab node will still fail completely when that node crashes. Low latency does not prove availability.
 
-Phân biệt thêm hai khái niệm dễ lẫn:
+Also distinguish two frequently confused concepts:
 
-- **Durability/độ bền dữ liệu:** dữ liệu đã ghi có được giữ lại khi lỗi hay không. Replica hỗ trợ khôi phục sau hỏng một node, nhưng xóa nhầm hoặc ghi dữ liệu sai vẫn có thể được sao chép sang các replica. Vì vậy **replica không thay thế snapshot/backup**.
-- **Freshness/độ mới dữ liệu:** thời gian từ khi document được ghi đến khi tìm kiếm nhìn thấy nó. Elasticsearch là hệ thống *near-real-time search*; thời gian chờ **refresh** không phải độ trễ **thực thi một truy vấn search**. Hai đại lượng nên được đo riêng.
+- **Durability:** whether written data survives failures. Replicas help recover after losing a node, yet accidental deletes or bad writes still replicate to replicas. Therefore **replicas do not replace snapshots/backups**.
+- **Freshness:** time from when a document is written until search queries see it. Elasticsearch is a *near-real-time search* engine; waiting for **refresh** is not **search query execution latency**. Measure these two quantities separately.
 
-## 2. Nền tảng kiến trúc: cluster, node, primary và replica
+## 2. Architectural foundations: cluster, node, primary, and replica
 
-### 2.1. Một index được chia và nhân bản như thế nào?
+### 2.1. How is an index partitioned and replicated?
 
-Một **index** logic được chia thành một hoặc nhiều **primary shard**. Mỗi document được định tuyến đến **một** primary shard logic. Mỗi primary có thể có không, một hoặc nhiều **replica** chứa bản sao dữ liệu của cùng logical shard.
+A logical **index** is divided into one or more **primary shards**. Each document routes to **one** logical primary shard. Each primary can have zero, one, or more **replicas** storing copies of that same logical shard's data.
 
-Ví dụ index có **3 primary shards** và **1 replica cho mỗi primary**:
+Example index with **3 primary shards** and **1 replica per primary**:
 
 ```text
                      INDEX: learning_articles
-                 3 primaries, 1 replica mỗi primary
+                 3 primaries, 1 replica per primary
 
                  Logical shard 0: [P0] [R0]
                  Logical shard 1: [P1] [R1]
@@ -54,125 +54,125 @@ Ví dụ index có **3 primary shards** và **1 replica cho mỗi primary**:
    +---------------+      +---------------+      +---------------+
 
    P = primary copy; R = replica copy; AZ = availability zone
-   Các bản sao cùng số shard ở hai node khác nhau.
+   Copies of the same shard number live on different nodes.
 ```
 
-Số shard copies dự kiến là:
+Expected shard copy count:
 
 \[
-\text{Số bản sao shard} = P \times (1 + R)
+\text{Shard copies} = P \times (1 + R)
 \]
 
-với \(P\) là số primary shards của index và \(R\) là số replicas **trên mỗi primary**. Ví dụ \(3\times(1+1)=6\) shard copies; đây là phép đếm **bản sao logic được cấu hình**, không bảo đảm tất cả đã cấp phát thành công trên cluster thực tế.
+where \(P\) is the index's primary shard count and \(R\) is replicas **per primary**. For instance, \(3\times(1+1)=6\) shard copies; this counts **configured logical copies**, without guaranteeing all have allocated successfully on the live cluster.
 
-**Số primary shards** quyết định cách chia dữ liệu ban đầu, không thể tùy ý tăng bằng lệnh cập nhật `index.number_of_shards` thông thường sau khi tạo index. Khi cần thay đổi cấu trúc chia dữ liệu, xem các quy trình **split/shrink/reindex và chuyển alias** theo điều kiện từng API. **Số replicas** là cài đặt động: có thể điều chỉnh `index.number_of_replicas` trong giới hạn tài nguyên và điều kiện cấp phát.
+**Primary shard count** defines initial data partitioning and cannot be arbitrarily raised via standard `index.number_of_shards` updates after index creation. To change data partitioning later, review **split/shrink/reindex and alias cutover** workflows per API preconditions. **Replica count** is a dynamic setting: `index.number_of_replicas` can be adjusted within resource limits and allocation constraints.
 
-### 2.2. Vai trò node không giống nhau
+### 2.2. Node roles differ
 
-| Vai trò | Nhiệm vụ | Liên hệ với ba thuộc tính |
+| Role | Responsibility | Connection to the three attributes |
 |---|---|---|
-| **Data node** | Lưu shard và thực thi index/search/aggregation trên shard | Cung cấp dung lượng, CPU/I/O và nơi đặt các bản sao chịu lỗi |
-| **Master-eligible node** | Tham gia bầu master và xuất bản cluster state | Quyết định khả năng cluster tiếp tục điều phối khi node mất |
-| **Elected master** | Điều phối trạng thái cluster, phân bổ shard và cập nhật metadata | Nếu master hỏng, cluster cần bầu lại thành công |
-| **Coordinating node** | Nhận request, phân phát đến shard copies, tổng hợp kết quả | Có thể ảnh hưởng độ trễ, CPU/memory và tải mạng ở bước hợp nhất |
-| **Ingest node** | Xử lý ingest pipeline trước khi index | Ảnh hưởng throughput ingest và độ trễ ghi, không thay thế replica |
+| **Data node** | Stores shards and executes indexing/search/aggregations on shards | Supplies storage, CPU/I/O, and placement for fault-tolerant copies |
+| **Master-eligible node** | Participates in master election and cluster state publication | Determines whether the cluster keeps coordinating when nodes fail |
+| **Elected master** | Coordinates cluster state, shard allocation, and metadata updates | If the master fails, the cluster must re-elect one successfully |
+| **Coordinating node** | Receives requests, dispatches to shard copies, merges results | Can impact latency, CPU/memory, and network load during merging |
+| **Ingest node** | Runs ingest pipelines before indexing | Affects ingest throughput and write latency; does not replace replicas |
 
-Một node có thể giữ **nhiều vai trò**, kể cả vừa data vừa master-eligible và coordinating. Không phải mọi cluster cần một node riêng chỉ để coordinate. Khi thiết kế production, vai trò nên dựa vào kích thước cluster và dạng tải.
+A single node can hold **multiple roles**, including data, master-eligible, and coordinating simultaneously. Not every cluster needs dedicated coordinating-only nodes. In production design, base role separation on cluster size and workload profile.
 
-## 3. Khả năng chịu lỗi: có bản sao là cần, nhưng chưa đủ
+## 3. Fault tolerance: having copies is necessary, not sufficient
 
-### 3.1. Khi data node bị lỗi
+### 3.1. When a data node fails
 
-Trong sơ đồ trên, giả sử **Node B** ngừng hoạt động:
+In the diagram above, suppose **Node B** stops working:
 
-1. Cluster phát hiện node mất và các shard copies trên B không còn phục vụ.
-2. `R0` bị mất nhưng `P0` trên A vẫn còn; `P2` bị mất nhưng `R2` trên C còn và có thể được **promote thành primary**.
-3. Nếu cluster vẫn có **master quorum** và client kết nối được đến node khỏe, phần dữ liệu có bản sao còn tồn tại có thể tiếp tục được phục vụ sau khi cluster cập nhật trạng thái.
-4. Một thời gian cluster có thể **yellow** do thiếu replica. Elasticsearch tìm cách tạo bản sao thay thế trên các node đủ điều kiện, nếu còn dung lượng và luật phân bổ cho phép.
+1. The cluster detects the node loss and sees shard copies on B are no longer serving.
+2. `R0` is lost while `P0` on A survives; `P2` is lost while `R2` on C survives and can be **promoted to primary**.
+3. Provided the cluster retains **master quorum** and clients reach healthy nodes, data with surviving copies can continue serving after the cluster updates state.
+4. Temporarily the cluster may turn **yellow** due to missing replicas. Elasticsearch attempts to create replacement copies on eligible nodes if storage and allocation rules permit.
 
-Đây là khả năng **chịu lỗi một node trong một cấu hình cụ thể**, không phải cam kết rằng mọi request đều thành công trong quá trình chuyển đổi. Một số request đang chạy có thể lỗi hoặc cần retry; năng lực còn lại cũng giảm vì mất CPU, RAM và I/O của node B.
+This represents **single-node fault tolerance in a specific configuration**, not a guarantee that every in-flight request succeeds cleanly during failover. Active requests may error or need retries; remaining capacity also drops by Node B's lost CPU, RAM, and I/O.
 
-Màu health và điều chúng xác nhận:
+Health colors and what they confirm:
 
-| Màu | Trạng thái cấp phát shard | Điều **không** thể suy ra |
+| Color | Shard allocation status | What it **cannot** prove |
 |---|---|---|
-| **Green** | Mọi primary và replica shards được cấp phát | Không bảo đảm HA nếu toàn bộ node ở cùng vùng lỗi; không bảo đảm latency hay backup |
-| **Yellow** | Mọi primary được cấp phát, nhưng có replica chưa được cấp phát | Không đồng nghĩa toàn bộ truy vấn lỗi; index vẫn có thể tìm kiếm, nhưng giảm mức dự phòng |
-| **Red** | Ít nhất một primary shard chưa được cấp phát | Không nhất thiết *mọi* index không hoạt động, nhưng một phần dữ liệu có thể không truy cập được |
+| **Green** | All primary and replica shards are allocated | Does not prove HA if all nodes share one failure domain; does not prove low latency or backups |
+| **Yellow** | All primaries are allocated, but some replicas are unassigned | Does not mean all queries fail; the index can still be searched, with reduced redundancy |
+| **Red** | At least one primary shard is unassigned | Does not necessarily mean *every* index is down, yet part of the data may be inaccessible |
 
-Ví dụ **một node + một replica**: primary có thể hoạt động nhưng replica không được đặt trên cùng node với primary; index thường **yellow**. Đổi replica về 0 có thể giúp index chuyển green, song **mất khả năng chịu lỗi node**. Đừng điều chỉnh con số chỉ để có health green trên môi trường production.
+For example, **one node + one replica**: primaries can operate, yet replicas cannot sit on the same node as their primaries, leaving the index **yellow**. Setting replicas to 0 turns the index green, **at the cost of losing node fault tolerance**. Never lower replicas in production merely to achieve green health.
 
-### 3.2. Quorum của master: điều kiện độc lập với dữ liệu replica
+### 3.2. Master quorum: an independent condition from data replicas
 
-Elasticsearch dùng **voting configuration** để bầu elected master và chấp nhận thay đổi cluster state; quyết định cần **đa số** phiếu. Một bản sao dữ liệu còn tồn tại không đủ để hệ thống hoạt động bình thường nếu cluster không bầu được master.
+Elasticsearch uses a **voting configuration** to elect the elected master and commit cluster state changes; decisions require a **majority** of votes. Surviving data copies are not enough for normal cluster operation if the cluster cannot elect a master.
 
-Theo hướng dẫn Elastic, một cluster HA cần **ít nhất ba master-eligible nodes**, trong đó **ít nhất hai không phải voting-only**. Ví dụ với 3 voting nodes, 2 node còn sống tạo được quorum; một cluster chỉ có 2 master-eligible nodes không thể bảo đảm tiếp tục hoạt động nếu một node mất. Voting-only node có thể dùng làm node thứ ba để phá thế hòa, nhưng bản thân nó không thể trở thành elected master.
+Per Elastic guidance, an HA cluster needs **at least three master-eligible nodes**, of which **at least two are not voting-only**. With 3 voting nodes, 2 surviving nodes keep quorum; a cluster with only 2 master-eligible nodes cannot guarantee continued coordination if one fails. A voting-only node can act as the third tie-breaker voter, though it cannot itself become elected master.
 
-Vì vậy, khi đánh giá chịu lỗi phải xem **đồng thời**:
+Therefore, when assessing fault tolerance, evaluate **simultaneously**:
 
-1. Có bản sao **mỗi** logical shard trên các node/vùng lỗi khác nhau?
-2. Có đủ **master quorum** để điều phối cluster sau sự cố?
-3. Client có đường kết nối dự phòng (load balancer hoặc nhiều endpoint) và timeout/retry hợp lý?
-4. Các node sống sót có đủ CPU/RAM/disk/network để vừa phục vụ lưu lượng vừa recovery?
-5. Có snapshot để phục hồi trước lỗi logic, xóa nhầm, mã độc hoặc mất toàn bộ bản sao?
+1. Are there copies of **every** logical shard across separate nodes/failure domains?
+2. Is there sufficient **master quorum** to coordinate the cluster after failure?
+3. Do clients have redundant connection paths (load balancer or multiple endpoints) plus sensible timeouts/retries?
+4. Do surviving nodes have enough CPU/RAM/disk/network headroom to serve traffic *and* run recovery?
+5. Do snapshots exist to recover from logic bugs, accidental deletes, ransomware, or total copy loss?
 
-### 3.3. Chịu lỗi node chưa chắc chịu lỗi vùng
+### 3.3. Node fault tolerance does not imply zone fault tolerance
 
-**Failure domain** là phạm vi có thể cùng gặp một lỗi: máy chủ vật lý, rack, availability zone, vùng địa lý hoặc nhóm mạng/điện chung. Hai shard copies đặt trên hai VM khác nhau nhưng cùng một host vật lý vẫn có thể cùng bị mất khi host đó hỏng.
+A **failure domain** is any boundary that can fail together: a physical host, rack, availability zone, region, or shared network/power domain. Two shard copies on two separate VMs running on the same physical hypervisor can still fail together if that host goes down.
 
-Trong **self-managed**, có thể sử dụng **shard allocation awareness** theo thuộc tính zone/rack để phân bố primary và replica sang các vùng lỗi khác nhau. Elastic Cloud Hosted/Enterprise quản lý awareness theo cấu hình vùng của deployment; không tự áp các thông số node attribute giống hệt self-managed. Nếu cần chống mất **toàn bộ một zone**, còn phải cân nhắc nơi đặt master votes, capacity, mạng và traffic routing.
+In **self-managed** clusters, use **shard allocation awareness** with zone/rack attributes to spread primaries and replicas across failure domains. Elastic Cloud Hosted/Enterprise manages awareness through deployment zone configurations rather than applying identical self-managed node attributes. Surviving loss of **an entire zone** also requires proper placement of master voters, spare capacity, networking, and traffic routing.
 
-**Replica không phải snapshot:** lỗi ứng dụng xóa nhầm index, cập nhật sai document hoặc xóa dữ liệu qua API sẽ ảnh hưởng đến cluster dù có replica. Snapshot định kỳ và **kiểm thử restore** là tầng phục hồi khác. Cũng không thể coi mọi cấu hình có replica là bảo đảm **RPO=0, RTO=0**; đây là kết quả cần kiểm chứng theo thiết kế và kịch bản lỗi.
+**Replicas are not snapshots:** application bugs that delete an index, overwrite documents wrongly, or issue erroneous API deletes affect the cluster regardless of replicas. Periodic snapshots and **tested restores** form a separate recovery layer. Never assume a replica-backed setup guarantees **RPO=0, RTO=0**; verify those against design and failure tests.
 
-## 4. Khả năng mở rộng: tăng dữ liệu, tăng lượng truy vấn và tăng ingest
+## 4. Scalability: growing data, query volume, and ingest
 
-### 4.1. Phân biệt vertical và horizontal scaling
+### 4.1. Vertical vs. horizontal scaling
 
-**Vertical scaling (scale up):** tăng CPU, RAM, disk hoặc năng lực I/O cho một node. Ưu điểm là không nhất thiết phải tăng shard count, có thể giảm contention trên node hiện tại. Giới hạn là trần cấu hình một máy, chi phí phần cứng và thao tác nâng cấp.
+**Vertical scaling (scale up):** increasing CPU, RAM, disk, or I/O capacity on individual nodes. Advantage: avoids increasing shard count and can relieve contention on existing nodes. Limits: single-machine hardware ceilings, cost, and upgrade disruption.
 
-**Horizontal scaling (scale out):** thêm data node, phân bố shard copies và tải lên nhiều node. Đây là cơ chế quan trọng của Elasticsearch, nhưng **thêm node không tự bảo đảm index sử dụng được thêm CPU** nếu số lượng primary/replica và ràng buộc allocation khiến dữ liệu không phân bố sang node mới.
+**Horizontal scaling (scale out):** adding data nodes to distribute shard copies and workload across more machines. This is central to Elasticsearch, yet **adding nodes does not automatically let an index use more CPU** if primary/replica counts or allocation rules prevent data from spreading onto new nodes.
 
-| Áp lực chính | Thay đổi có thể cân nhắc | Lợi ích kỳ vọng | Đánh đổi/điều kiện |
+| Primary bottleneck | Changes to consider | Expected benefit | Trade-offs / conditions |
 |---|---|---|---|
-| Dữ liệu tăng, disk sắp đầy | Thêm data node, ILM/retention, thay đổi thiết kế index/shard | Thêm dung lượng, phân bố shard | Cần shard phù hợp để cân bằng; recovery và rebalancing tiêu tốn mạng, I/O |
-| Truy vấn đồng thời tăng, CPU cao | Thêm replica trên node khác, thêm data node | Thêm **shard copies** có thể phục vụ các request search song song | Thêm dung lượng cho bản sao, tăng chi phí ingest/refresh và cache |
-| Một query đơn lẻ quá chậm | Tối ưu DSL/mapping, giảm số shard liên quan, tăng CPU/I/O/cache hoặc đổi thiết kế dữ liệu | Giảm công việc của từng query | Replica nhiều hơn **không bảo đảm** query đơn nhanh hơn |
-| Ingest throughput thấp | Tối ưu bulk size, pipeline, refresh, phân bố primary shards, tài nguyên | Tăng tốc ghi | Replica cũng nhận hoạt động ghi; bulk quá lớn có thể gây áp lực |
-| Index quá nhiều shard nhỏ | Consolidation, rollover/ILM, shrink/reindex khi phù hợp | Giảm overhead metadata, heap và search fan-out | Đòi hỏi kế hoạch dữ liệu/index lifecycle |
-| Shard quá lớn và khó di chuyển | Điều chỉnh thiết kế cho index mới, rollover, split/reindex khi hỗ trợ | Rút ngắn recovery hoặc phân bố dữ liệu tốt hơn | Nhiều shard hơn làm tăng overhead; cần benchmark theo dữ liệu thực |
+| Data growing, disk filling | Add data nodes, ILM/retention, adjust index/shard design | More storage, better shard spread | Needs enough shards to balance; recovery/rebalancing uses network and I/O |
+| Concurrent queries rising, high CPU | Add replicas on separate nodes, add data nodes | More **shard copies** serving searches in parallel | Extra copy storage, higher ingest/refresh/cache cost |
+| Single query too slow | Optimize DSL/mappings, cut involved shards, boost CPU/I/O/cache or change data model | Less work per query | More replicas **do not guarantee** faster single queries |
+| Low ingest throughput | Tune bulk sizes, pipelines, refresh, primary spread, hardware | Faster indexing | Replicas also process writes; oversized bulk requests add pressure |
+| Too many small shards | Consolidation, rollover/ILM, shrink/reindex where appropriate | Lower metadata, heap, and search fan-out overhead | Requires index lifecycle planning |
+| Shards too large and slow to move | Adjust design for new indices, rollover, split/reindex where supported | Faster recovery and better data balance | Too many shards add overhead; benchmark on real data |
 
-### 4.2. Primary shard và replica giải quyết những gì?
+### 4.2. What do primary shards and replicas each solve?
 
-Giả sử có index **1 primary**:
+Suppose an index has **1 primary**:
 
 ```text
-Tình huống A: 1 data node
+Case A: 1 data node
 Node A: [P0]                         => 1 copy
 
-Tình huống B: 3 data nodes, vẫn 1 primary, 0 replica
+Case B: 3 data nodes, still 1 primary, 0 replicas
 Node A: [P0]   Node B: [ ]   Node C: [ ]
-                                        => 1 copy, node mới không nhận shard này
+                                     => 1 copy, new nodes get no shard
 
-Tình huống C: 3 data nodes, 1 primary + 2 replicas
+Case C: 3 data nodes, 1 primary + 2 replicas
 Node A: [P0]   Node B: [R0]  Node C: [R0]
-                                        => 3 copies phục vụ read, có dự phòng
+                                     => 3 copies serving reads, with redundancy
 ```
 
-Trong tình huống C, các request tìm kiếm **khác nhau** có thể được phân phối tới các shard copies khác nhau, giúp tăng **throughput hoặc khả năng xử lý đồng thời** khi có đủ tài nguyên. Tuy nhiên, **một request search thông thường chỉ chọn một bản sao cho mỗi logical shard**; request không đồng thời tìm cả ba copies rồi cộng kết quả. Thêm replica không nhân ba tốc độ **một** truy vấn. Có trường hợp nhiều replica làm giảm hiệu suất vì tranh CPU, heap, page cache và lưu trữ.
+In Case C, **different** search requests can be routed to different shard copies, increasing **concurrent read throughput** if resources suffice. However, **a normal search request picks just one copy per logical shard**; it does not search all three copies and combine results. Adding replicas does not triple the speed of **one** query. In fact, excessive replicas can hurt performance by competing for CPU, heap, page cache, and disk.
 
-Nếu index có nhiều primary shard, một request search có thể chạy trên nhiều shard theo cơ chế phân tán; điều này tạo cơ hội song song nhưng đồng thời tăng **fan-out**, overhead coordinator, network, search thread pool và heap. Mỗi shard thường thực thi một phép tìm kiếm trên một thread; tăng shard quá mức có thể **giảm throughput và tăng latency**.
+If an index has multiple primary shards, one search can execute across shards in parallel; this brings parallelism opportunities while raising **fan-out**, coordinator overhead, network traffic, search thread pool usage, and heap consumption. Each shard typically executes a search task on a thread; over-sharding can **reduce throughput and worsen latency**.
 
-**Quy tắc:** chọn số primary shard theo **kích thước dữ liệu, mô hình tăng trưởng, phân bố truy vấn và recovery time**; chọn replica theo **mục tiêu chịu lỗi và read capacity**. Không tồn tại công thức số node = số shard tối ưu cho mọi workload.
+**Rule:** pick primary shard count based on **data size, growth pattern, query distribution, and recovery time**; pick replica count based on **fault tolerance and read capacity targets**. No universal `nodes = shards` formula fits every workload.
 
-### 4.3. Scale được đo bằng hiệu năng khi tải tăng
+### 4.3. Scalability is measured under rising load
 
-Một hệ thống được coi là mở rộng tốt khi tăng tài nguyên làm tăng công suất xử lý **ở một mức latency được chấp nhận**. Cần benchmark ở nhiều mức tải, ví dụ 20, 50, 100, 200 requests/giây và đo p95/p99 ở cùng tỷ lệ cache hit, loại truy vấn, kích thước index và mức ingest.
+A system scales well when adding resources raises processing capacity **at an acceptable latency**. Benchmark across load steps—e.g., 20, 50, 100, 200 requests/second—and measure p95/p99 under consistent cache hit rates, query mix, index size, and concurrent ingest.
 
-Nếu sau khi thêm node, throughput chỉ tăng 10% nhưng p99 tăng mạnh, có thể hệ thống đã chạm giới hạn ở nơi khác: coordinator, hot shard, storage, mạng, aggregation, script, fan-out, kết nối ứng dụng hoặc cache. Chỉ nhìn số node và CPU trung bình sẽ bỏ sót các nút nghẽn này.
+If adding nodes increases throughput by only 10% while p99 spikes, the bottleneck lies elsewhere: coordinator, hot shard, storage, network, aggregations, scripts, fan-out, client connections, or caches. Looking only at node count and average CPU misses these bottlenecks.
 
-## 5. Độ trễ tìm kiếm hình thành như thế nào?
+## 5. How does search latency form?
 
-### 5.1. Đường đi của một request Search API
+### 5.1. Path of a Search API request
 
 ```text
 Client (Java / Spring Boot / Kibana)
@@ -181,7 +181,7 @@ Client (Java / Spring Boot / Kibana)
         v
 Coordinating node
         |
-        | Chọn một eligible copy của mỗi logical shard
+        | Pick one eligible copy of each logical shard
         +----------+----------+----------+
         v          v          v
      Shard 0    Shard 1    Shard 2
@@ -190,15 +190,15 @@ Coordinating node
         +----------+----------+
         |    reduce / merge top hits, aggregations
         v
-   Fetch phase (lấy _source / fields khi cần)
+   Fetch phase (retrieve _source / fields when needed)
         |
         v
-Coordinating node gửi response về client
+Coordinating node returns response to client
 ```
 
-Ở dạng tìm kiếm phổ biến, coordinator phân phát **query phase** đến các shard cần thiết, hợp nhất kết quả, sau đó **fetch phase** lấy dữ liệu từ các shard chứa hit được chọn. Cấu hình và loại truy vấn có thể thêm giai đoạn hoặc tối ưu đặc biệt; sơ đồ này giúp hình dung **scatter/gather**, không phải bản đồ chi tiết của mọi API. Khi truy vấn aggregation, coordinator còn phải thực hiện thao tác giảm/gộp bucket giữa các shard.
+In standard searches, the coordinator scatters the **query phase** to required shards, merges results, and runs the **fetch phase** on shards holding winning hits. Settings and query types may introduce extra stages or optimizations; this diagram captures **scatter/gather**, not an exhaustive map of every API. For aggregations, the coordinator also reduces/merges buckets across shards.
 
-Thời gian phản hồi có thể được diễn giải ở mức khái niệm:
+Response time can be conceptualized as:
 
 \[
 T_{\text{client}} \approx T_{\text{network/TLS}} +
@@ -206,82 +206,82 @@ T_{\text{coordination}} + T_{\text{shard work}} +
 T_{\text{fetch/reduce}} + T_{\text{transfer}}
 \]
 
-Thành phần **shard work** xảy ra đồng thời ở nhiều nơi và phụ thuộc shard chậm nhất/giới hạn song song, nên không được cộng đơn giản mọi thời gian của từng shard hoặc coi công thức trên là một mô hình đo chính xác.
+**Shard work** happens concurrently across nodes and depends on the slowest shard and concurrency limits, so never simply sum all shard execution times or treat this formula as an exact measurement equation.
 
-### 5.2. Search latency, throughput và queueing
+### 5.2. Search latency, throughput, and queueing
 
-| Chỉ số | Định nghĩa thực tế | Ý nghĩa |
+| Metric | Practical definition | Meaning |
 |---|---|---|
-| **End-to-end latency** | Thời gian ứng dụng đo từ gửi request đến nhận được toàn bộ phản hồi (hoặc thời điểm hoàn tất được định nghĩa) | Phản ánh trải nghiệm client, mạng, TLS, retry và server |
-| **`took`** trong `_search` | Số mili-giây server báo cho thực thi truy vấn | Hữu ích chẩn đoán phía Elasticsearch; không bao gồm toàn bộ network và xử lý ứng dụng |
-| **p50/p95/p99** | Phân vị latency ở 50%, 95%, 99% request | p95=200ms nghĩa là khoảng 95% request hoàn thành trong ≤200ms trong mẫu đo, **không** phải trung bình 200ms |
-| **Throughput/QPS** | Số query/request được phục vụ mỗi giây | Đo khả năng tải, cần xét cùng phân phối độ trễ và lỗi |
-| **Concurrency** | Số request đang xử lý cùng thời điểm | Tăng concurrency có thể dẫn đến queueing và làm p99 xấu đi |
-| **Timeout/error/rejection rate** | Tỷ lệ request thất bại hoặc bị từ chối | Latency thấp của các request **thành công** có thể đánh lừa nếu bỏ qua request lỗi |
+| **End-to-end latency** | Duration measured by the app from sending a request to receiving the full response (or defined completion) | Captures client, network, TLS, retries, and server experience |
+| **`took`** in `_search` | Milliseconds reported by the server for executing the search | Useful for server-side Elasticsearch diagnostics; excludes full network and client processing |
+| **p50/p95/p99** | Latency percentiles at 50%, 95%, and 99% of requests | p95=200ms means ~95% of sampled requests finished within ≤200ms, **not** an average of 200ms |
+| **Throughput/QPS** | Queries/requests served per second | Measures load capacity; must be evaluated alongside latency distribution and errors |
+| **Concurrency** | Requests executing simultaneously | Rising concurrency can trigger queueing and degrade p99 |
+| **Timeout/error/rejection rate** | Fraction of requests failing or rejected | Low latency on **successful** requests can mislead if failed requests are ignored |
 
-**Lưu ý đặc biệt:** nếu request bị timeout, dropped hay retry, không loại khỏi báo cáo SLO mà không định nghĩa rõ cách xử lý. Một dashboard chỉ vẽ p95 của request 200 OK có thể nhìn rất đẹp ngay khi người dùng liên tục nhận lỗi.
+**Special warning:** do not exclude timed-out, dropped, or retried requests from SLO reporting without explicitly defining how they are handled. A dashboard plotting p95 only for HTTP 200 responses can look green even while users continuously hit errors.
 
-### 5.3. Vì sao một truy vấn có thể chậm?
+### 5.3. Why can a query be slow?
 
-1. **Truy vấn đắt:** wildcard leading, nhiều điều kiện, script, high-cardinality aggregation, nested join, truy vấn vector kNN trên tập lớn hoặc lấy quá nhiều hits.
-2. **Mapping/analyzer chưa phù hợp:** tìm trên field sai kiểu, không có keyword cho lọc/aggregation, script thay vì tiền tính trường cần thiết.
-3. **Sharding không hợp lý:** quá nhiều shard nhỏ dẫn đến overhead, hoặc shard quá lớn/hot shard làm chậm phần công việc trọng yếu.
-4. **CPU, heap, GC, filesystem cache, disk I/O:** shard nóng không nằm trong page cache, ổ đĩa chậm, memory pressure và merge/background work.
-5. **Nhiều request đồng thời:** search thread pool và queue bị đầy, coordinator phải gộp nhiều kết quả, tiến trình ingest/refresh cạnh tranh tài nguyên.
-6. **Mạng và topology:** coordinator, data node và client ở xa; mất node dẫn đến request được chuyển đường, shard recovery tạo tải bổ sung.
-7. **Cấu hình truy vấn:** `size` quá lớn, deep pagination bằng `from/size`, tra nhiều index không cần thiết, lấy `_source` nặng, không dùng filter hiệu quả.
+1. **Expensive queries:** leading wildcards, many clauses, scripts, high-cardinality aggregations, nested joins, large-scale kNN vector searches, or fetching huge hit counts.
+2. **Poor mappings/analyzers:** querying wrong field types, missing `keyword` fields for filtering/aggregations, running scripts instead of precomputing fields.
+3. **Suboptimal sharding:** too many tiny shards adding overhead, or oversized/hot shards dragging down critical work.
+4. **CPU, heap, GC, filesystem cache, disk I/O:** hot shards missing page cache, slow disks, memory pressure, background merges.
+5. **High concurrency:** full search thread pools and queues, heavy coordinator merging, resource contention from concurrent ingest/refresh.
+6. **Network and topology:** distant coordinators, data nodes, and clients; node failures rerouting traffic or shard recovery adding load.
+7. **Query configuration:** oversized `size`, deep `from/size` pagination, querying unnecessary indices, loading heavy `_source`, failing to use filters efficiently.
 
-Tăng số replicas có thể giúp phân tải giữa nhiều truy vấn nhưng không tự sửa Query DSL tốn CPU hoặc độ lớn một hit. Ngược lại, tối ưu mapping/query có thể giảm latency mạnh dù không tăng node.
+Adding replicas can distribute load across multiple queries, yet cannot fix CPU-heavy Query DSL or oversized hits. Conversely, tuning mappings and queries can slash latency without adding a single node.
 
-### 5.4. Caching và adaptive replica selection
+### 5.4. Caching and adaptive replica selection
 
-Elasticsearch có nhiều tầng cache: **filesystem cache** của hệ điều hành, **query cache**, **request cache** và các cơ chế liên quan. Chạy một query nhiều lần trên dữ liệu đã được làm nóng cache có thể nhanh hơn nhiều lần đầu tiên. Khi benchmark, cần tách **cold cache** và **warm cache**.
+Elasticsearch employs multiple cache layers: the OS **filesystem cache**, **query cache**, **request cache**, and related mechanisms. Repeating a query against warmed caches can be dramatically faster than the first cold run. Benchmarks must separate **cold cache** from **warm cache**.
 
-Theo mặc định, Elasticsearch dùng **adaptive replica selection** để chọn shard copy đủ điều kiện dựa trên latency trước đó, thời gian xử lý truy vấn và hàng đợi của node, cùng quy tắc allocation awareness. Cơ chế này có thể giảm search latency khi có lựa chọn replica tốt hơn. Tuy nhiên nó **không thay thế capacity planning, cache sizing hay tối ưu query**.
+By default, Elasticsearch uses **adaptive replica selection** to pick eligible shard copies based on past latency, query service times, node queues, and allocation awareness rules. This reduces search latency when better copy choices exist, though **it never replaces capacity planning, cache sizing, or query optimization**.
 
-Một vài tham số có ích để nghiên cứu:
+Useful parameters to explore:
 
-- `preference` trong Search API giúp định hướng thứ tự shard copies, hữu ích khi muốn cache ổn định theo user/session; không nên vô tình biến nó thành điểm nóng.
-- `max_concurrent_shard_requests` giới hạn số shard requests song song trên mỗi node cho một search; điều chỉnh nên dựa trên benchmark, vì cả quá cao và quá thấp đều có thể ảnh hưởng kết quả.
-- `_search` với `profile: true` giúp phân tích các phần thực thi Query DSL trên shard, nhưng **Profile API tạo thêm overhead** và không phản ánh tất cả network, queue, thời gian fetch hay coordinator; không dùng số liệu profile làm thước đo latency production.
+- `preference` in the Search API steers shard copy ordering, helpful for cache affinity by user/session; avoid accidentally creating hot spots with it.
+- `max_concurrent_shard_requests` caps parallel shard requests per node for a single search; tune via benchmarks, as values too high or too low can hurt results.
+- `_search` with `profile: true` breaks down shard-level Query DSL execution, yet **the Profile API adds overhead** and excludes full network, queue, fetch, and coordinator costs; never treat profile timings as production latency baselines.
 
-## 6. Phân tích các tình huống đánh đổi
+## 6. Analyzing trade-off scenarios
 
-### Tình huống A — “Có replica rồi, vì sao p99 vẫn cao?”
+### Scenario A — "We have replicas, so why is p99 still high?"
 
-Cluster có 3 data nodes, mỗi primary có 1 replica và health green. Search p99 tăng khi chạy `terms aggregation` có nhiều bucket.
+A cluster has 3 data nodes, 1 replica per primary, and `green` health. Search p99 spikes when running high-bucket `terms` aggregations.
 
-**Giải thích:** replica cải thiện độ sẵn sàng của shard copies và có thể phân tải các request, nhưng **độ phức tạp aggregation** và reduce trên coordinator vẫn còn. Cần đo thời gian truy vấn, số shard được hit, thread pool, heap, CPU, I/O và cấu trúc aggregation. Hành động hợp lý có thể là lọc dữ liệu sớm, giảm cardinality/bucket, thay mapping hoặc thiết kế index, rồi benchmark lại.
+**Explanation:** replicas improve shard copy availability and share query concurrency, yet **aggregation complexity** and coordinator reduction remain. Measure query execution, hit shard count, thread pools, heap, CPU, I/O, and aggregation structure. Effective fixes may include filtering earlier, reducing cardinality/buckets, updating mappings or index design, and re-benchmarking.
 
-### Tình huống B — “Thêm ba node nhưng index vẫn chậm”
+### Scenario B — "We added three nodes, yet the index is still slow"
 
-Index chỉ có 1 primary và 0 replica, workload search tập trung vào index đó. Thêm node không tự di chuyển một phần logical shard lên node khác dưới dạng nhiều primary. Hệ thống có thêm tài nguyên nhưng **index có thể vẫn tập trung trên một data node**.
+An index has 1 primary and 0 replicas, and search traffic concentrates on it. Adding nodes does not automatically split one logical shard across nodes as multiple primaries. The cluster gained hardware, yet **the index remains confined to one data node**.
 
-**Giải thích:** muốn tăng read concurrency có thể thêm replica trên node phù hợp; muốn chia dữ liệu thành nhiều primary cần kế hoạch split/reindex/index lifecycle tương ứng. Trước khi làm, phải xác định query đơn chậm do shard lớn hay do quá nhiều truy vấn đồng thời.
+**Explanation:** to raise read concurrency, add replicas on appropriate nodes; to partition data across more primaries, plan split/reindex/lifecycle steps. First determine whether single queries are slow due to shard size or due to high query concurrency.
 
-### Tình huống C — “Có hai node và một replica, mất một node có HA không?”
+### Scenario C — "We have two nodes and one replica; if one fails, is it HA?"
 
-Primary và replica ở hai data nodes khác nhau. Xét **dữ liệu**, một bản sao vẫn sống sau mất một node. Nhưng nếu chỉ có **hai master-eligible nodes** thì quorum không bảo đảm khi mất một node. Nếu client chỉ kết nối đến node vừa hỏng, mọi request cũng thất bại dù node còn lại giữ shard.
+Primary and replica sit on two different data nodes. For **data**, one copy survives losing a node. Yet with only **two master-eligible nodes**, quorum is lost if one node goes down. If clients only connect to the failed node, all requests fail anyway even though the survivor holds the shard.
 
-**Giải thích:** HA là thuộc tính **toàn đường đi** gồm data copies, master coordination, network/load balancer và capacity sau lỗi. Một cấu hình nhỏ có hai data nodes và node thứ ba chỉ giữ vai trò voting-only có thể giải quyết phần quorum, tùy thiết kế và tài nguyên.
+**Explanation:** HA is an **end-to-end property** spanning data copies, master coordination, networking/load balancing, and post-failure capacity. A minimal layout with two data nodes plus a third voting-only node can solve the quorum piece, depending on design and resources.
 
-### Tình huống D — “Cluster vừa mất node, p99 tăng”
+### Scenario D — "The cluster just lost a node and p99 spiked"
 
-Trước lỗi cluster phục vụ 100 QPS với p95 ổn định. Khi một node hỏng, shard copies còn lại tiếp tục đọc nhưng toàn bộ traffic dồn lên ít CPU hơn, đồng thời quá trình recovery tốn disk/network. Vì vậy **availability có thể được duy trì** nhưng **latency tăng** và throughput dự phòng giảm.
+Before the outage, the cluster served 100 QPS with stable p95. When one node fails, surviving shard copies keep serving reads, yet all traffic concentrates onto fewer CPUs while recovery consumes disk and network. Thus **availability holds**, while **latency rises** and spare throughput shrinks.
 
-**Giải thích:** không chỉ benchmark ở trạng thái đủ node; cần đo **degraded mode** sau mất một failure domain và đảm bảo năng lực dư đủ lớn cho SLO trong giai đoạn phục hồi.
+**Explanation:** do not benchmark only in full-node steady state; benchmark **degraded mode** after losing one failure domain and provision enough headroom to hold SLOs during recovery.
 
-### Tình huống E — “Document index xong nhưng search chưa thấy”
+### Scenario E — "Document indexed, yet search doesn't see it yet"
 
-Lệnh index thành công, ngay sau đó chạy `_search` chưa thấy document mới. Đây có thể là hiện tượng **refresh chưa diễn ra**, khác với việc request `_search` có thời gian thực thi lâu.
+The index call succeeded, yet an immediate `_search` misses the new document. This is typically **pending refresh**, distinct from slow `_search` execution time.
 
-**Giải thích:** dùng `refresh=wait_for` khi trường hợp nghiệp vụ thực sự cần read-after-search-visibility, hoặc thiết kế cơ chế chờ refresh phù hợp. Không liên tục gọi `_refresh` cho từng document trong production vì refresh có chi phí tài nguyên; tăng refresh interval cũng là đánh đổi giữa ingest throughput và độ mới dữ liệu.
+**Explanation:** use `refresh=wait_for` when business logic truly needs read-after-write search visibility, or design appropriate refresh-wait workflows. Avoid calling `_refresh` on every document in production due to resource cost; tuning `refresh_interval` trades ingest throughput against data freshness.
 
-## 7. Thực hành bằng Elasticsearch REST API
+## 7. Hands-on with Elasticsearch REST APIs
 
-Mục tiêu lab: **quan sát cấu hình shard/replica**, đo một số chỉ số tìm kiếm và biết ranh giới của từng phép đo. Các lệnh sau dùng **Kibana Dev Tools → Console**, tài khoản có quyền tạo index/ghi dữ liệu và xem trạng thái cluster. Tạo một index riêng tên `da_arch_lab`; **không dừng node, không xóa index ngoài lab và không điều chỉnh cluster-wide settings** trong bài.
+Lab goal: **inspect shard/replica setup**, measure key search metrics, and learn each metric's boundaries. Commands use **Kibana Dev Tools → Console** with an account permitted to create indices, write data, and inspect cluster state. Create a dedicated index named `da_arch_lab`; **do not stop nodes, delete non-lab indices, or modify cluster-wide settings** in this exercise.
 
-### Bước 1 — Tạo index minh họa
+### Step 1 — Create an illustrative index
 
 ```http
 PUT /da_arch_lab
@@ -300,36 +300,36 @@ PUT /da_arch_lab
 }
 ```
 
-Đây là cấu hình để **quan sát phân bổ**, không phải khuyến cáo mặc định mọi index cần 3 primary. Với lab một data node, health thường **yellow** vì không thể đặt replica cùng primary trên chính node đó. Nếu bạn có ba data nodes, health có thể green nếu tài nguyên và các điều kiện phân bổ phù hợp.
+This configuration is for **observing allocation**, not a universal default recommendation of 3 primaries. In a single-data-node lab, health is typically **`yellow`** because replicas cannot sit on the same node as their primaries. With three data nodes, health can reach `green` if resources and allocation conditions align.
 
-### Bước 2 — Index tài liệu mẫu
+### Step 2 — Index sample documents
 
 ```http
 PUT /da_arch_lab/_doc/1?refresh=wait_for
 {
-  "title": "Elasticsearch lưu trữ document phân tán",
+  "title": "Elasticsearch distributed document storage",
   "category": "architecture",
   "published_at": "2026-11-29"
 }
 
 PUT /da_arch_lab/_doc/2?refresh=wait_for
 {
-  "title": "Tìm kiếm toàn văn và relevance scoring",
+  "title": "Full-text search and relevance scoring",
   "category": "search",
   "published_at": "2026-11-29"
 }
 
 PUT /da_arch_lab/_doc/3?refresh=wait_for
 {
-  "title": "Aggregation và phân tích dữ liệu",
+  "title": "Aggregations and data analytics",
   "category": "analytics",
   "published_at": "2026-11-29"
 }
 ```
 
-`refresh=wait_for` giúp document xuất hiện ở lần refresh tiếp theo trước khi chuyển sang bước search. Đây là lựa chọn cho tính dễ quan sát của lab; với luồng ingest lớn, phải benchmark chi phí và chiến lược refresh riêng.
+`refresh=wait_for` ensures documents appear in the next refresh before moving on to search. This keeps the lab deterministic; for high-volume ingest pipelines, benchmark refresh costs and policies separately.
 
-### Bước 3 — Quan sát fault tolerance và shard placement
+### Step 3 — Observe fault tolerance and shard placement
 
 ```http
 GET /_cluster/health/da_arch_lab?level=shards
@@ -338,16 +338,16 @@ GET /_cat/shards/da_arch_lab?v=true&h=index,shard,prirep,state,node
 GET /_cat/nodes?v=true&h=name,roles,cpu,heap.percent
 ```
 
-Hãy ghi nhận:
+Note down:
 
-- `number_of_nodes` của cluster và trạng thái `green`/`yellow`/`red` của index.
-- Mỗi shard có một dòng primary (`p`) và một dòng replica (`r`) trong CAT shards khi hệ thống hiển thị đầy đủ; replica có thể ở trạng thái `UNASSIGNED`.
-- Nếu có nhiều node, primary và replica **cùng shard ID** có nằm trên các node khác nhau không?
-- Khi xem node roles, cluster có cơ chế master quorum phù hợp với thiết kế HA mong muốn chưa?
+- The cluster's `number_of_nodes` and the index's `green`/`yellow`/`red` state.
+- Each shard has one primary (`p`) row and one replica (`r`) row in CAT shards when displayed fully; replicas may show `UNASSIGNED`.
+- With multiple nodes, do the primary and replica of the **same shard ID** reside on different nodes?
+- Reviewing node roles, does the cluster have master quorum matching desired HA?
 
-Một kết quả minh họa cho **index 3 primaries, 1 replica** trên cluster một node là có 3 primary `STARTED` và 3 replica `UNASSIGNED`. Đây là ví dụ, không phải kết quả bắt buộc trong mọi cluster.
+An illustrative outcome for **3 primaries, 1 replica** on a single-node cluster is 3 primaries `STARTED` and 3 replicas `UNASSIGNED`. This is an example, not a guaranteed outcome across every cluster.
 
-Với replica đang unassigned, API dưới đây có thể giải thích nguyên nhân phân bổ (nếu có quyền):
+For unassigned replicas, this API explains allocation decisions (if permitted):
 
 ```http
 POST /_cluster/allocation/explain
@@ -358,9 +358,9 @@ POST /_cluster/allocation/explain
 }
 ```
 
-Nếu replica shard số 0 đã được cấp phát thì request có thể không còn phù hợp cho trạng thái unassigned; chỉ dùng khi tình huống tương ứng thật sự tồn tại. Không tự “chữa” lỗi phân bổ bằng cách tắt allocation awareness.
+If replica shard 0 has already been allocated, this request no longer applies to an unassigned state; use it only when the state actually exists. Never "fix" allocation errors by disabling allocation awareness.
 
-### Bước 4 — Quan sát một truy vấn tìm kiếm
+### Step 4 — Observe a search query
 
 ```http
 GET /da_arch_lab/_search
@@ -375,9 +375,9 @@ GET /da_arch_lab/_search
 }
 ```
 
-Kỳ vọng document số 1 khớp từ khóa “Elasticsearch”. Đọc các trường `took`, `timed_out`, `_shards.total`, `_shards.successful`, `_shards.failed` và `hits.hits`. Search chạy trên **một copy đủ điều kiện của mỗi logical shard liên quan**, không nhân đôi hit chỉ vì có replica.
+Expect document 1 to match "Elasticsearch". Inspect `took`, `timed_out`, `_shards.total`, `_shards.successful`, `_shards.failed`, and `hits.hits`. Search runs on **one eligible copy per relevant logical shard**, never duplicating hits because of replicas.
 
-Thử một aggregation để đối chiếu tính chất công việc:
+Try an aggregation to compare workload behavior:
 
 ```http
 GET /da_arch_lab/_search
@@ -397,9 +397,9 @@ GET /da_arch_lab/_search
 }
 ```
 
-Kỳ vọng có ba bucket `architecture`, `search`, `analytics`, mỗi bucket một document. Dùng `size=0` giảm phần hit cần truyền về nhưng aggregation vẫn thực thi. Với dữ liệu nhỏ, `took` rất thấp và không đủ để rút kết luận hiệu năng production.
+Expect three buckets—`architecture`, `search`, `analytics`—with one document each. Using `size=0` omits hit payloads while still executing aggregations. With tiny datasets, `took` is minimal and cannot support production performance conclusions.
 
-### Bước 5 — Thu thập chỉ số vận hành liên quan đến latency
+### Step 5 — Collect operational metrics related to latency
 
 ```http
 GET /_nodes/stats/indices,thread_pool?filter_path=nodes.*.name,nodes.*.indices.search.*,nodes.*.thread_pool.search.*
@@ -407,22 +407,22 @@ GET /da_arch_lab/_stats?filter_path=indices.*.primaries.search.*,indices.*.prima
 GET /_cluster/health?filter_path=status,number_of_nodes,active_shards,unassigned_shards,relocating_shards,initializing_shards
 ```
 
-Quan sát các nhóm số liệu:
+Observe these metric groups:
 
-| Số liệu | Câu hỏi phục vụ |
+| Metric | Question it answers |
 |---|---|
-| `indices.search.query_total` và `query_time_in_millis` | Tổng số query phase và thời gian đã tích lũy trên node/shard |
-| `thread_pool.search.active`, `queue`, `rejected` | Có nguy cơ nghẽn do số truy vấn đồng thời/hàng đợi không? |
-| `_shards.failed`, `timed_out` trong phản hồi search | Truy vấn có bị timeout hoặc lỗi một phần không? |
-| `_cluster/health`: `relocating_shards`, `initializing_shards` | Cluster có đang recovery/rebalance, ảnh hưởng tài nguyên không? |
-| `took` của từng `_search` | Thời gian server-side một request cụ thể |
-| End-to-end latency đo từ Java/app/load generator | Trải nghiệm người dùng cuối, bao gồm mạng và client |
+| `indices.search.query_total` and `query_time_in_millis` | Cumulative query phase count and execution time on nodes/shards |
+| `thread_pool.search.active`, `queue`, `rejected` | Is there contention from concurrent queries or queueing? |
+| `_shards.failed`, `timed_out` in search responses | Are queries timing out or partially failing? |
+| `_cluster/health`: `relocating_shards`, `initializing_shards` | Is the cluster recovering/rebalancing and consuming extra resources? |
+| `took` of each `_search` | Server-side execution time of a specific request |
+| End-to-end latency measured from Java/app/load generator | End-user experience including network and client overhead |
 
-Các thống kê `query_time_in_millis` là **bộ đếm tích lũy**, không phải latency của một request, không dùng để suy ra p95/p99. Muốn thấy p95/p99, cần thu **nhiều quan sát riêng biệt** ở lớp ứng dụng/proxy hoặc hệ thống đo tải và tính phân vị trên từng khoảng thời gian. Các bộ đếm còn có thể reset khi node restart; phải xử lý reset đúng khi tính rate.
+`query_time_in_millis` is a **cumulative counter**, not single-request latency, and cannot yield p95/p99. Computing p95/p99 requires collecting **individual request observations** at the app/proxy layer or load generator and calculating percentiles over time windows. Counters also reset on node restarts; handle resets properly when computing rates.
 
-### Bước 6 — So sánh cấu hình replica một cách có kiểm soát
+### Step 6 — Compare replica settings in a controlled way
 
-**Tùy chọn chỉ cho lab**: thử thay replica trên `da_arch_lab`:
+**Lab-only option**: test changing replicas on `da_arch_lab`:
 
 ```http
 PUT /da_arch_lab/_settings
@@ -436,7 +436,7 @@ GET /_cluster/health/da_arch_lab
 GET /_cat/shards/da_arch_lab?v=true
 ```
 
-Trên cluster một node, health index có thể chuyển từ yellow sang green do không còn replica cần cấp phát. Điều này **không** chứng minh cấu hình mới chịu lỗi hơn — thực tế index không còn bản sao dự phòng cho primary. Muốn khôi phục số replica trong lab:
+On a single-node cluster, index health can change from `yellow` to `green` because no replicas remain to allocate. This **does not** make the configuration more fault-tolerant—in fact, the index now has zero standby copies for its primaries. To restore replicas in the lab:
 
 ```http
 PUT /da_arch_lab/_settings
@@ -447,101 +447,101 @@ PUT /da_arch_lab/_settings
 }
 ```
 
-Không dùng thay đổi replica như “nút tăng tốc” chung cho production. Nếu thử nghiệm throughput, phải so ở **cùng số data nodes, cùng phần cứng, cùng dữ liệu, cùng workload, cùng mức ingest** và quan sát CPU, page cache, disk, queue và p95/p99.
+Never treat replica adjustments as a generic "speed button" in production. When benchmarking throughput, hold **data node count, hardware, dataset, query workload, and ingest rate constant**, while monitoring CPU, page cache, disk, queues, and p95/p99.
 
-### Bước 7 — Dọn dữ liệu lab khi hoàn tất
+### Step 7 — Clean up lab data when done
 
 ```http
 DELETE /da_arch_lab
 ```
 
-Lệnh này xóa index và dữ liệu; chỉ thực hiện với tài nguyên lab do bạn vừa tạo.
+This deletes the index and its data; run it only against lab resources you created.
 
-## 8. Thiết kế phép đo để phân biệt đúng ba mục tiêu
+## 8. Designing measurements to separate the three goals
 
-Một phép đo có thể chứng minh **throughput tăng**, nhưng chưa đủ chứng minh **fault tolerance** hoặc **single-query latency giảm**. Hãy ghi nhận từng mục tiêu một cách độc lập.
+A benchmark can prove **higher throughput** without proving **fault tolerance** or **lower single-query latency**. Test each goal independently.
 
-| Thử nghiệm | Điều giữ cố định | Số liệu chính | Kết luận hợp lệ |
+| Experiment | Held constant | Key metrics | Valid conclusion |
 |---|---|---|---|
-| **Chịu lỗi một data node** | Dữ liệu, workload, routing client, mục tiêu HA | Tỷ lệ lỗi, thời gian mất dịch vụ, shard states, quorum, RTO/RPO | Mức chịu lỗi trong **kịch bản đã kiểm thử**, không bảo đảm mọi lỗi khác |
-| **Mở rộng đọc** | Query mix, dữ liệu, target latency, số user/connection | QPS tối đa dưới ngưỡng p95/p99 và error rate | Read capacity cải thiện tới mức đo được |
-| **Độ trễ một query** | Query, mapping, dữ liệu, cache state, tải đồng thời | p50/p95/p99 end-to-end + `took` | Tối ưu có làm giảm thời gian phản hồi trong điều kiện so sánh không |
-| **Mở rộng lưu trữ** | Tốc độ tăng dữ liệu, chính sách retention, kích thước index | Disk use, shard size, thời gian recovery, heap | Dữ liệu có phân bố và phát triển bền vững không |
-| **Khả năng xử lý khi mất một node** | QPS, loại query, cluster ban đầu và phần cứng còn lại | p95/p99, timeout, rejected, error rate, recovery time | SLO có giữ được ở **degraded mode** không |
+| **Single data-node failure** | Data, workload, client routing, HA target | Error rate, outage duration, shard states, quorum, RTO/RPO | Fault tolerance under the **tested failure**, not a guarantee for every failure mode |
+| **Read scaling** | Query mix, data, latency target, user/connection count | Max QPS under p95/p99 and error thresholds | Read capacity improved up to the measured ceiling |
+| **Single-query latency** | Query, mapping, data, cache state, concurrency | End-to-end p50/p95/p99 + `took` | Whether the optimization reduced response time under comparable conditions |
+| **Storage scaling** | Data growth rate, retention policy, index sizing | Disk usage, shard size, recovery time, heap | Whether data distributes and grows sustainably |
+| **Degraded-mode capacity** | QPS, query types, initial cluster and remaining hardware | p95/p99, timeouts, rejections, error rate, recovery time | Whether SLOs hold in **degraded mode** |
 
-### 8.1. Ví dụ định nghĩa SLO
+### 8.1. Example SLO definition
 
-Ứng dụng tìm bài học bằng Spring Boot có mục tiêu minh họa:
+A Spring Boot lesson-search application has illustrative targets:
 
-- **Availability:** ít nhất 99,9% request tìm kiếm thành công trong cửa sổ đánh giá đã định.
-- **Search latency:** p95 end-to-end của truy vấn tìm kiếm phổ biến ≤ 250 ms ở tải mục tiêu 100 RPS.
-- **Độ mới dữ liệu:** 99% document mới hiển thị trong search sau ≤ 5 giây.
-- **Chịu lỗi:** sau mất một data node hoặc một AZ theo phạm vi thiết kế, dịch vụ vẫn phục vụ đọc ở mức đáp ứng được mục tiêu.
+- **Availability:** at least 99.9% of search requests succeed within the evaluation window.
+- **Search latency:** p95 end-to-end latency for common search queries ≤ 250 ms at a target load of 100 RPS.
+- **Data freshness:** 99% of newly written documents appear in search within ≤ 5 seconds.
+- **Fault tolerance:** after losing one data node or one AZ within design scope, reads continue meeting targets.
 
-**Các con số trên chỉ là SLO giả định để luyện tập**, không phải cam kết hiệu năng Elasticsearch. Availability, latency, freshness và degraded-mode là **bốn phép kiểm** khác nhau. SLO thực tế còn phải nêu rõ loại request, tỷ lệ cache nóng/lạnh, vùng mạng, timeout, tập dữ liệu, cách xử lý lỗi và thời gian đo.
+**These numbers are hypothetical SLOs for practice**, not Elasticsearch performance guarantees. Availability, latency, freshness, and degraded-mode resilience are **four distinct checks**. Real SLOs must also specify request types, warm/cold cache mix, network regions, timeouts, dataset size, error handling, and measurement windows.
 
-### 8.2. Quy trình benchmark công bằng
+### 8.2. Fair benchmarking process
 
-1. **Xác định workload:** tỷ lệ `match`/`term`/aggregation/vector kNN, `size`, filter, số index được search, tần suất indexing đồng thời, mức truy vấn lặp lại.
-2. **Giữ điều kiện so sánh:** cùng tập document và mapping, cùng data growth, cùng công cụ load test, cùng số client connection, loại bỏ biến động bất thường ngoài thử nghiệm.
-3. **Đo trạng thái ban đầu:** p50/p95/p99 end-to-end, `took`, QPS, lỗi/timeout, CPU, heap/GC, filesystem cache, disk I/O, network, search thread pool.
-4. **Thay đổi một yếu tố có chủ đích:** thêm data node, tăng replicas, đổi shard strategy hoặc tối ưu DSL; ghi rõ thao tác và kỳ vọng.
-5. **Chờ phân bổ/recovery ổn định:** không so kết quả warm cluster với cluster đang relocate mà không ghi nhận trạng thái.
-6. **Lặp lại nhiều lần:** có cả cold/warm cache, tải thấp/cao và giờ cao điểm dự kiến; so phân vị cùng khoảng đo.
-7. **Kiểm tra kịch bản lỗi** trong staging riêng đã chuẩn bị: xác nhận quorum và client failover, quan sát hiệu năng sau sự cố và recovery. Không cố tình làm gián đoạn production để thử.
+1. **Define the workload:** ratio of `match`/`term`/aggregations/kNN vector queries, `size`, filters, queried index count, concurrent indexing rate, query repetition rate.
+2. **Hold comparison conditions constant:** same documents and mappings, same data growth, same load generator, same client connection count, eliminating external noise.
+3. **Measure baseline:** end-to-end p50/p95/p99, `took`, QPS, errors/timeouts, CPU, heap/GC, filesystem cache, disk I/O, network, search thread pool.
+4. **Change one variable intentionally:** add data nodes, raise replicas, alter shard strategy, or tune DSL; record the change and hypothesis.
+5. **Wait for allocation/recovery to settle:** never compare a warm steady cluster against one actively relocating shards without noting state.
+6. **Repeat across runs:** test both cold and warm caches, low/high load, and expected peak traffic; compare identical percentiles over consistent windows.
+7. **Run failure drills** in isolated staging: verify quorum and client failover, observe post-failure latency and recovery. Never intentionally disrupt production for experiments.
 
-Elastic có công cụ [Elasticsearch Rally](https://esrally.readthedocs.io/en/stable/) phục vụ benchmark với track/workload xác định. Ngoài số liệu Rally, ứng dụng Java/Spring Boot vẫn nên có metrics riêng để đo **end-to-end latency**, lỗi và retry từ điểm nhìn của người dùng.
+Elastic provides [Elasticsearch Rally](https://esrally.readthedocs.io/en/stable/) for reproducible benchmarking with defined tracks and workloads. Alongside Rally metrics, Java/Spring Boot apps should still emit their own telemetry measuring **end-to-end latency**, errors, and retries from the user's perspective.
 
-## 9. Quyết định kiến trúc theo sự cố quan sát được
+## 9. Architectural decisions driven by observed symptoms
 
-| Quan sát | Cần kiểm tra trước | Hướng xử lý có cơ sở |
+| Observation | What to check first | Well-grounded action |
 |---|---|---|
-| Cluster yellow trên một node | Replica unassigned có đúng do thiếu node không? | Mở rộng deployment để có node dự phòng; chỉ dùng replica=0 cho lab không cần chịu lỗi |
-| Sau mất data node, truy vấn vẫn chạy nhưng chậm | Quorum có ổn không? recovery, CPU/disk/queue thế nào? | Duy trì headroom và phân bố tải; đo p95/p99 ở degraded mode |
-| Thêm node mà CPU vẫn dồn trên một node | Index có bao nhiêu primary/replica? Có hot shard/routing lệch không? | Xem shard layout, replica/read distribution hoặc split/reindex có kế hoạch |
-| p99 cao, p50 bình thường | Queueing, GC, I/O spikes, slow shards, cold cache, aggregation nặng | Phân tích tail latency và hot shard, tối ưu query/mapping, giảm contention |
-| Ingest nhanh nhưng search không thấy document mới ngay | `refresh_interval` và cơ chế refresh thế nào? | Đặt freshness SLO riêng; dùng `refresh=wait_for` đúng chỗ |
-| Search throughput chưa tăng khi tăng replica | Đã có data node đủ tài nguyên chưa? Hệ thống có dùng replicas để chia request không? | Đo QPS, CPU/page cache và shard routing; tránh kết luận theo replica count |
-| Green nhưng mất một AZ thì ngừng dịch vụ | Replica có cùng failure domain? Master votes có phân tán? Gateway có dự phòng? | Thiết kế awareness/zone, quorum, client routing và capacity theo failure domain |
-| Thêm nhiều primary khiến latency xấu đi | Shard count, overhead coordinator/search thread pool, kích thước shard | Đánh giá lại sizing và vòng đời index; giảm fan-out nếu hợp lý |
+| Cluster yellow on one node | Are unassigned replicas solely due to lacking nodes? | Scale out deployment for spare nodes; use `replica=0` only in non-HA labs |
+| After data node loss, queries work but run slow | Is quorum healthy? What are recovery, CPU/disk/queue stats? | Maintain headroom and load balance; benchmark p95/p99 in degraded mode |
+| Added nodes yet CPU stays concentrated on one node | How many primaries/replicas exist? Is there a hot shard/skewed routing? | Check shard layout, replica/read spread, or planned split/reindex |
+| High p99 with normal p50 | Queueing, GC, I/O spikes, slow shards, cold caches, heavy aggregations | Profile tail latency and hot shards, tune queries/mappings, cut contention |
+| Fast ingest yet search misses new documents | What are `refresh_interval` and refresh behavior? | Define a separate freshness SLO; use `refresh=wait_for` selectively |
+| Search throughput did not rise after adding replicas | Do data nodes have spare capacity? Are queries hitting replicas? | Measure QPS, CPU/page cache, and shard routing; don't rely on replica count alone |
+| Green cluster yet losing one AZ stops service | Are replicas in the same failure domain? Are master votes spread? Is the gateway redundant? | Design zone awareness, quorum, client routing, and capacity per failure domain |
+| Adding primaries worsened latency | Shard count, coordinator/search thread pool overhead, shard size | Re-evaluate sizing and index lifecycle; reduce fan-out if warranted |
 
-## 10. Câu hỏi kiểm tra hiểu biết
+## 10. Comprehension check questions
 
-**Câu 1.** Index có 2 primary, 1 replica/primary. Có bao nhiêu shard copies được cấu hình? Nếu chỉ có một data node thì health index có thể ra sao?  
-*Đáp án:* \(2 \times (1+1)=4\) copies; hai replica không được đặt trên cùng node với primary của chúng nên thường **yellow**, nếu hai primary đã active.
+**Question 1.** An index has 2 primaries and 1 replica per primary. How many shard copies are configured? With only one data node, what health state is expected?  
+*Answer:* \(2 \times (1+1)=4\) copies; the two replicas cannot sit on the same node as their primaries, so the index is typically **yellow** if both primaries are active.
 
-**Câu 2.** Một index có một primary, hai replicas trên ba node. Một truy vấn search thông thường có chạy trên cả ba shard copies rồi gộp kết quả không?  
-*Đáp án:* Không; thường Elasticsearch chọn **một bản sao đủ điều kiện** cho logical shard ở mỗi request. Các request khác nhau có thể đi tới các copies khác nhau.
+**Question 2.** An index has one primary and two replicas across three nodes. Does a normal search query run on all three shard copies and combine results?  
+*Answer:* No; Elasticsearch normally selects **one eligible copy** per logical shard for each request. Different requests can go to different copies.
 
-**Câu 3.** Vì sao cluster health green không chứng minh chịu lỗi mất một availability zone?  
-*Đáp án:* Green chỉ xác nhận shards đã được cấp phát, không xác nhận primary và replicas nằm trên các **failure domains độc lập** hay master quorum, gateway và tài nguyên dự phòng còn đủ sau mất zone.
+**Question 3.** Why does `green` cluster health not prove fault tolerance against losing an availability zone?  
+*Answer:* Green only confirms shards are allocated; it does not verify that primaries and replicas reside in **independent failure domains**, nor that master quorum, gateways, and spare capacity remain adequate after losing a zone.
 
-**Câu 4.** Vì sao thêm replica có thể tăng search throughput nhưng không giảm search latency của một truy vấn đơn?  
-*Đáp án:* Replica cung cấp thêm copies để phục vụ **nhiều request**, trong khi một request vẫn chỉ gửi đến một copy của mỗi logical shard; query cost, fan-out và coordinator vẫn quyết định độ trễ.
+**Question 4.** Why can adding replicas raise search throughput without lowering single-query search latency?  
+*Answer:* Replicas supply extra copies to serve **more concurrent requests**, whereas a single request still hits only one copy per logical shard; query cost, fan-out, and coordinator work still govern single-query latency.
 
-**Câu 5.** Khi p95 search 100 ms nhưng người dùng nói tài liệu mới chưa thấy ngay, nên điều tra tham số nào?  
-*Đáp án:* **Refresh/freshness** và quá trình index, trước khi kết luận search latency có vấn đề.
+**Question 5.** When p95 search latency is 100 ms yet users report new documents are not immediately visible, what should you investigate?  
+*Answer:* **Refresh/freshness** and the indexing pipeline, before concluding search execution latency is broken.
 
-**Câu 6.** Cluster có hai data nodes lưu primary/replica nhưng chỉ có hai master-eligible nodes. Lý do chưa bảo đảm HA khi mất một node?  
-*Đáp án:* Khả năng bầu master có thể mất **quorum**, dù vẫn còn một bản sao dữ liệu. Cần thiết kế voting configuration đủ khả năng chịu lỗi.
+**Question 6.** A cluster has two data nodes holding primaries/replicas but only two master-eligible nodes. Why is HA not guaranteed upon losing one node?  
+*Answer:* Master election can lose **quorum**, even though a data copy survives. Voting configurations must be designed for fault tolerance.
 
-**Câu 7.** Benchmark tăng từ 50 lên 200 QPS; p99 tăng 5 lần và search queue dài. Có thể kết luận hệ thống đã mở rộng thành công chỉ vì đạt số request/giây cao hơn?  
-*Đáp án:* Chưa. Cần xem **latency SLO, tỷ lệ lỗi/timeout, rejected** và tính bền vững của tải mục tiêu; throughput đơn lẻ chưa đủ.
+**Question 7.** A benchmark scales from 50 to 200 QPS; p99 jumps 5× and search queues grow. Can you declare scaling successful just because requests/second rose?  
+*Answer:* Not yet. Evaluate **latency SLOs, error/timeout rates, rejections**, and sustainability at target load; throughput alone is insufficient.
 
-## 11. Tài liệu tham khảo chính thức
+## 11. Official references
 
 1. [Elasticsearch distributed architecture — cluster, node, shard](https://www.elastic.co/docs/deploy-manage/distributed-architecture).
-2. [Shard allocation, relocation và recovery](https://www.elastic.co/docs/deploy-manage/distributed-architecture/shard-allocation-relocation-recovery).
-3. [Shard allocation awareness theo rack/zone](https://www.elastic.co/docs/deploy-manage/distributed-architecture/shard-allocation-relocation-recovery/shard-allocation-awareness).
-4. [Quorum và voting configuration của master-eligible nodes](https://www.elastic.co/docs/deploy-manage/distributed-architecture/discovery-cluster-formation/modules-discovery-voting).
-5. [Resilience in small clusters](https://www.elastic.co/docs/deploy-manage/production-guidance/availability-and-resilience/resilience-in-small-clusters) và [Resilience in larger clusters](https://www.elastic.co/docs/deploy-manage/production-guidance/availability-and-resilience/resilience-in-larger-clusters).
+2. [Shard allocation, relocation, and recovery](https://www.elastic.co/docs/deploy-manage/distributed-architecture/shard-allocation-relocation-recovery).
+3. [Shard allocation awareness by rack/zone](https://www.elastic.co/docs/deploy-manage/distributed-architecture/shard-allocation-relocation-recovery/shard-allocation-awareness).
+4. [Quorum and voting configuration of master-eligible nodes](https://www.elastic.co/docs/deploy-manage/distributed-architecture/discovery-cluster-formation/modules-discovery-voting).
+5. [Resilience in small clusters](https://www.elastic.co/docs/deploy-manage/production-guidance/availability-and-resilience/resilience-in-small-clusters) and [Resilience in larger clusters](https://www.elastic.co/docs/deploy-manage/production-guidance/availability-and-resilience/resilience-in-larger-clusters).
 6. [Design for resilience](https://www.elastic.co/docs/deploy-manage/production-guidance/availability-and-resilience).
-7. [Node roles và coordinating node](https://www.elastic.co/docs/deploy-manage/distributed-architecture/clusters-nodes-shards/node-roles).
-8. [Search shard routing và adaptive replica selection](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-shard-routing).
+7. [Node roles and coordinating nodes](https://www.elastic.co/docs/deploy-manage/distributed-architecture/clusters-nodes-shards/node-roles).
+8. [Search shard routing and adaptive replica selection](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-shard-routing).
 9. [Tune for search speed: cache, replicas, throughput, latency](https://www.elastic.co/docs/deploy-manage/production-guidance/optimize-performance/search-speed).
 10. [Size your shards](https://www.elastic.co/docs/deploy-manage/production-guidance/optimize-performance/size-shards).
 11. [General index settings — refresh interval](https://www.elastic.co/docs/reference/elasticsearch/index-settings/index-modules).
-12. [Search API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-search), [Cluster health API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-cluster-health) và [Nodes stats API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-nodes-stats).
-13. [Search Profile API](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-profile) và [Search slow log](https://www.elastic.co/docs/reference/elasticsearch/index-settings/slow-log).
+12. [Search API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-search), [Cluster health API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-cluster-health), and [Nodes stats API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-nodes-stats).
+13. [Search Profile API](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-profile) and [Search slow log](https://www.elastic.co/docs/reference/elasticsearch/index-settings/slow-log).
 
-Các tài liệu về node/shard/quorum trong self-managed không nên áp nguyên xi cho Elasticsearch **Serverless**, nơi Elasticsearch tự quản lý phân bổ và autoscaling; luôn kiểm tra tài liệu đúng phiên bản và mô hình triển khai của cluster.
+Self-managed node/shard/quorum guidelines should not be applied blindly to Elasticsearch **Serverless**, where Elastic manages allocation and autoscaling automatically; always check documentation for your cluster's exact version and deployment model.

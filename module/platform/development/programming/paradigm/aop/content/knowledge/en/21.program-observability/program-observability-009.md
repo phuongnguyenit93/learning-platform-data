@@ -1,189 +1,189 @@
-# Kiểm tra chi phí quan sát trong điều kiện tải thực tế với Aspect-Oriented Programming (AOP)
+# Testing Observation Overhead Under Realistic Load with Aspect-Oriented Programming (AOP)
 
-## 1. Vấn đề: chính hoạt động quan sát cũng tiêu tốn tài nguyên
+## 1. Problem: Observation Itself Consumes Resources
 
-Aspect-Oriented Programming (AOP) giúp gắn những hành vi cắt ngang như metrics, tracing, audit hoặc logging vào nhiều điểm thực thi mà không phải sửa từng phương thức nghiệp vụ. Nhưng mỗi advice được gọi cũng tiêu thụ **CPU, bộ nhớ, băng thông, thời gian chờ và khả năng đồng bộ hóa giữa các thread**. Nếu aspect được áp dụng tại một phương thức rất nóng, một chi phí nhỏ cho mỗi lần gọi có thể trở thành nút nghẽn lớn khi hệ thống chịu lưu lượng thực tế.
+Aspect-Oriented Programming (AOP) attaches cross-cutting behaviors such as metrics, tracing, auditing, or logging at many execution points without editing every business method. Yet every advice invocation also consumes **CPU, memory, bandwidth, wait time, and inter-thread synchronization**. When an aspect is applied to a very hot method, a tiny per-call cost can turn into a major bottleneck under real traffic.
 
-Bài toán không chỉ là “một lời gọi chậm thêm bao nhiêu nano giây”. Phải kiểm tra xem **hệ thống còn đáp ứng được số lượng request, độ trễ, tỷ lệ lỗi và giới hạn tài nguyên đã cam kết khi bật quan sát hay không**, đặc biệt ở ngưỡng tải cao, lúc downstream chậm và khi kênh thu thập telemetry trục trặc.
+The problem is not merely "how many nanoseconds slower is a single call?". You must test whether **the system still meets committed request volume, latency, error rate, and resource limits with observation enabled**, especially at high load, when downstream services slow down, and when the telemetry pipeline malfunctions.
 
-Ví dụ: một advice làm phát sinh thêm 5 µs trên một lần gọi có thể không đáng kể với một thao tác I/O 100 ms. Nhưng nếu một request đi qua 20 join point cùng loại, chi phí trực tiếp danh nghĩa có thể lên tới khoảng 100 µs/request, chưa tính đồng bộ hóa, cấp phát, GC và việc ghi ra ngoài. Ở 20.000 request/giây, 100 µs/request tương ứng khoảng **2 CPU-second mỗi giây** chỉ cho lượng công việc bổ sung đó (ước lượng lý tưởng, không phải kết quả đo). Đây là lý do phải kiểm thử ở phạm vi workload thật.
+For example: advice adding 5 µs per call may seem negligible on a 100 ms I/O operation. Yet if one request traverses 20 join points of the same kind, nominal direct overhead can reach roughly 100 µs/request—not counting synchronization, allocations, GC, and external writes. At 20,000 requests/second, 100 µs/request equals roughly **2 CPU-seconds per second** just for that extra work (an idealized estimate, not a measured benchmark). That is why testing at realistic workload scale is essential.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Liệt kê các nguồn overhead mà proxy, weaving và advice có thể gây ra.
-- Xác định phép thử baseline và biến thể có thể so sánh được.
-- Đo thông lượng, độ trễ phân vị, CPU, allocation, GC, queue và error rate khi bật/tắt instrumentation.
-- Phân biệt microbenchmark đo cơ chế với kiểm thử tải đánh giá tác động toàn hệ thống.
-- Nhận diện nhiễu do warm-up, môi trường, giới hạn tải, sampling và sai lệch cách đo.
-- Xây dựng quyết định triển khai dựa trên ngân sách chi phí quan sát và đặc tính suy giảm khi quá tải.
+- List sources of overhead introduced by proxies, weaving, and advice.
+- Define comparable baseline and variant tests.
+- Measure throughput, percentile latency, CPU, allocation, GC, queues, and error rates with instrumentation toggled on/off.
+- Distinguish microbenchmarks measuring mechanism cost from load tests evaluating whole-system impact.
+- Spot noise caused by warm-up, environment, load saturation, sampling, and measurement skew.
+- Make rollout decisions grounded in observation cost budgets and overload degradation behavior.
 
-## 2. Xác định đúng phạm vi quan sát của AOP
+## 2. Scoping AOP Observation Accurately
 
-Trước khi đo chi phí, cần xác định **tập join point thực sự được instrument** và loại advice đang chạy. Proxy, bytecode weaving và instrumentation tại lúc tải lớp có những khoản chi phí riêng; do đó phép so sánh chỉ đáng tin khi phạm vi can thiệp được nêu rõ.
+Before measuring cost, identify the **actual set of instrumented join points** and the advice types running. Proxies, bytecode weaving, and load-time instrumentation each carry distinct cost profiles; comparisons are credible only when interception scope is stated clearly.
 
-Các cơ chế này có bề mặt chi phí khác nhau:
+These mechanisms have different cost surfaces:
 
-| Thành phần | Nguồn chi phí có thể xuất hiện | Điều cần kiểm tra |
+| Component | Potential Sources of Overhead | What to Check |
 | --- | --- | --- |
-| Proxy / gọi gián tiếp | Thêm bước chuyển tiếp lời gọi, dispatch qua reflection hoặc method handle, giảm cơ hội tối ưu/inlining trong một số trường hợp | Overhead trên hot path và mức tăng khi số join point tăng |
-| Weaving / bytecode instrumentation | Thêm nhánh điều kiện, lệnh ghi timestamp, thay đổi kích thước mã, ảnh hưởng tối ưu JIT | Chi phí runtime; riêng chi phí khởi động, nạp lớp và biên dịch |
-| Around advice | Đo thời gian, xử lý exception, mở/đóng scope, thay đổi call stack | p50/p95/p99 và chi phí khi lỗi |
-| Metrics | Cập nhật counter, histogram, nhãn, map/registry | Contention, tạo series mới, cấp phát và chi phí export |
-| Tracing | Tạo span, truyền context, ghi attributes/events, kết thúc span | Số span/request, cấp phát, sampling và độ trễ |
-| Logging / audit | Format chuỗi, stack trace, serialize, append queue, file/network I/O | Throughput, backpressure, chính sách đầy hàng đợi |
-| Thu thập bất đồng bộ | Queue, batch, worker, kết nối tới collector | Memory/queue depth, retry, mất telemetry và chi phí nền |
+| Proxy / indirect dispatch | Extra forwarding hop, reflection or method-handle dispatch, reduced optimization/inlining opportunities in some cases | Hot-path overhead and growth as join-point count rises |
+| Weaving / bytecode instrumentation | Extra branches, timestamp instructions, code-size changes, JIT optimization impact | Runtime cost; startup, class-loading, and compilation cost separately |
+| Around advice | Timing calls, exception handling, opening/closing scopes, call-stack changes | p50/p95/p99 and failure-path overhead |
+| Metrics | Updating counters, histograms, labels, maps/registries | Contention, new series creation, allocation, and export cost |
+| Tracing | Creating spans, propagating context, recording attributes/events, finishing spans | Spans/request, allocations, sampling, and latency |
+| Logging / audit | String formatting, stack traces, serialization, queue appends, file/network I/O | Throughput, backpressure, queue-full policy |
+| Async collection | Queues, batching, workers, collector connections | Memory/queue depth, retries, telemetry loss, and background cost |
 
-**Quan sát ở đâu quyết định đo cái gì.** Advice bao quanh phương thức đồng bộ có thể đo toàn thời gian gọi. Với phương thức trả về một `CompletionStage`, `Future` hoặc publisher sự kiện, thời gian từ lúc gọi đến lúc trả về chỉ là thời gian **khởi tạo/trả đối tượng**, không phải thời gian xử lý bất đồng bộ đến kết quả cuối. Muốn đo vòng đời, instrumentation phải bám vào completion/cancellation/subscription/terminal signal tương ứng.
+**Where you observe determines what you measure.** Advice wrapping a synchronous method measures the entire call. For methods returning a `CompletionStage`, `Future`, or event publisher, time from invocation to return is only **object creation/return time**, not asynchronous processing time to final completion. To measure the lifecycle, instrumentation must attach to the corresponding completion/cancellation/subscription/terminal signal.
 
-Cần ghi chính xác số điểm được chọn: một request đi qua API, service và repository có thể kích hoạt nhiều advice. Ba phép đo riêng không có nghĩa là ba request người dùng. Nếu tăng số join point, phải biết tăng do phạm vi đo thay đổi hay do mỗi advice đắt hơn.
+Record the exact number of selected points: one request crossing API, service, and repository layers can trigger multiple advice invocations. Three separate measurements do not mean three user requests. If join-point counts grow, know whether cost increased because scope widened or because each advice became pricier.
 
-## 3. Chi phí nào cần đo?
+## 3. Which Costs Need Measuring?
 
-### 3.1 Độ trễ và thông lượng
+### 3.1 Latency and Throughput
 
-- **Latency**: thời gian để một thao tác hoàn tất, đo theo điểm đầu/cuối rõ ràng. Theo dõi p50, p95, p99; có thể bổ sung p99.9 nếu đủ mẫu và yêu cầu phù hợp.
-- **Throughput**: số thao tác hoàn tất trong một đơn vị thời gian, chẳng hạn request/giây. Phân biệt tốc độ yêu cầu *được gửi vào* với tốc độ *thực sự xử lý xong*.
-- **Concurrency / in-flight**: số thao tác đang xử lý. Với cùng lưu lượng, nếu latency tăng, số thao tác đồng thời có thể tăng, khiến thread pool, connection pool và hàng đợi bão hòa.
-- **Error rate và timeout rate**: fraction thao tác thất bại trên tập thao tác có trạng thái kết thúc, với cùng định nghĩa trạng thái ở baseline và variant.
-- **Queueing delay**: thời gian chờ trước khi thực thi, có thể tăng mạnh khi tải tiệm cận khả năng phục vụ.
+- **Latency**: time for an operation to finish, measured between clear start/end markers. Track p50, p95, p99; optionally add p99.9 when sample count and requirements warrant it.
+- **Throughput**: completed operations per unit time, e.g. requests/second. Distinguish *offered* request rate from *completed* processing rate.
+- **Concurrency / in-flight**: operations currently executing. At constant arrival rate, higher latency increases concurrent operations, saturating thread pools, connection pools, and queues.
+- **Error rate and timeout rate**: fraction of failed operations out of operations reaching terminal states, using identical status definitions in baseline and variant.
+- **Queueing delay**: waiting time prior to execution, which can surge sharply as load approaches serving capacity.
 
-Đối với cùng một workload, một hệ thống có thể giữ throughput gần như không đổi nhưng p99 tăng mạnh trước khi bắt đầu xuất hiện timeout. Vì vậy chỉ so sánh request/giây là chưa đủ.
+Under the same workload, a system may keep throughput nearly flat while p99 climbs steeply right before timeouts start appearing. Comparing requests/second alone is therefore insufficient.
 
-### 3.2 CPU, memory, GC và vận hành
+### 3.2 CPU, Memory, GC, and Operations
 
-Theo dõi ít nhất các nhóm sau nếu môi trường có khả năng đo:
+Track at least the following groups when the environment supports measuring them:
 
-- CPU utilization, CPU time và số core hiệu dụng; với máy ảo/container, kiểm tra quota/throttling để không nhầm thiếu CPU với overhead của advice.
-- Tốc độ cấp phát bộ nhớ (`bytes allocated per request`), heap live set, heap sau GC, số lần và thời gian GC pause; thay đổi allocation có thể làm p99 xấu đi dù CPU trung bình chưa cao.
-- Số thread, trạng thái blocked/waiting, contention trên lock/atomic, context switching; một metrics registry hoặc logger có lock nóng có thể tạo đuôi trễ dài.
-- I/O và network tới hệ thống thu thập, số event/span/log mỗi giây, kích thước batch, độ sâu queue, số lần retry và số bản ghi telemetry bị loại.
-- Startup time, thời gian class loading/JIT và memory footprint trong trường hợp instrumentation ảnh hưởng giai đoạn khởi động.
+- CPU utilization, CPU time, and effective core count; in VMs/containers, check quotas/throttling so CPU starvation is not mistaken for advice overhead.
+- Allocation rate (`bytes allocated per request`), live heap set, post-GC heap, GC pause counts and durations; allocation changes can degrade p99 even when average CPU looks modest.
+- Thread counts, blocked/waiting states, lock/atomic contention, context switching; a metrics registry or logger with a hot lock can create long latency tails.
+- I/O and network to collection backends, events/spans/logs per second, batch sizes, queue depths, retry counts, and dropped telemetry records.
+- Startup time, class loading/JIT duration, and memory footprint when instrumentation affects startup.
 
-**Không suy diễn nguyên nhân chỉ từ một đường biểu đồ.** CPU tăng có thể do thêm tính toán; p99 tăng có thể do GC, contention, I/O telemetry hoặc đã vượt khả năng phục vụ. Nên kết hợp số liệu từ ứng dụng, runtime và hệ thống giám sát.
+**Never infer cause from a single chart.** Higher CPU may come from extra computation; higher p99 may come from GC, contention, telemetry I/O, or capacity saturation. Combine application, runtime, and infrastructure metrics.
 
-### 3.3 Chỉ số riêng của hệ thống quan sát
+### 3.3 Metrics About the Observation System Itself
 
-Thêm số đo về chính công cụ đo:
+Add measurements for the observation tooling itself:
 
-- `aspect_invocations_total`: số lần advice thực sự chạy, theo tên thao tác đã chuẩn hóa.
-- `telemetry_events_enqueued_total`, `telemetry_events_dropped_total`: đếm lượng đã đưa vào queue và lượng bị bỏ.
-- `telemetry_export_latency`, `telemetry_export_failures_total`: độ trễ/lỗi xuất dữ liệu.
-- `telemetry_queue_size`, `telemetry_queue_capacity`: độ đầy và giới hạn queue.
-- `sampled_traces_total` hoặc tỷ lệ sampling áp dụng theo cấu hình.
+- `aspect_invocations_total`: actual advice executions, keyed by normalized operation name.
+- `telemetry_events_enqueued_total`, `telemetry_events_dropped_total`: counts enqueued and dropped.
+- `telemetry_export_latency`, `telemetry_export_failures_total`: export latency and failure counts.
+- `telemetry_queue_size`, `telemetry_queue_capacity`: current queue occupancy and limit.
+- `sampled_traces_total` or configured sampling rates applied.
 
-Nếu chỉ đo “tracing bật khiến request chậm hơn” mà không biết queue/logging hoạt động thế nào, khó phân biệt chi phí cố định của advice với chi phí tăng do collector nghẽn.
+Merely observing "enabling tracing slowed requests" without seeing queue/logging behavior makes it hard to tell fixed advice overhead from collector-congestion overhead.
 
-## 4. Mô hình tính overhead và cách diễn giải
+## 4. Overhead Calculation Model and Interpretation
 
-Giả sử cùng một workload và cùng điểm đo:
+Assuming identical workload and measurement points:
 
 `delta_latency = latency_instrumented − latency_baseline`
 
 `relative_overhead = (latency_instrumented − latency_baseline) / latency_baseline × 100%`
 
-Ví dụ minh họa (các giá trị là giả định, **không phải benchmark thực tế**):
+Illustrative example (hypothetical numbers, **not real benchmarks**):
 
-| Chỉ số | Baseline (tắt advice quan sát) | Variant (bật advice quan sát) | Diễn giải |
+| Metric | Baseline (observation advice off) | Variant (observation advice on) | Interpretation |
 | --- | ---: | ---: | --- |
-| p50 latency | 8,0 ms | 8,3 ms | Tăng 0,3 ms, tương đương 3,75% |
-| p95 latency | 20 ms | 22 ms | Tăng 2 ms, tương đương 10% |
-| p99 latency | 42 ms | 61 ms | Tăng 19 ms, tương đương ~45,2% |
-| Throughput | 9.800 req/s | 9.300 req/s | Giảm 500 req/s, tương đương ~5,1% |
-| CPU | 62% | 76% | Tăng 14 **điểm phần trăm** |
-| GC pause p99 | 15 ms | 24 ms | Có tín hiệu cần khảo sát allocation/GC |
+| p50 latency | 8.0 ms | 8.3 ms | +0.3 ms, or 3.75% |
+| p95 latency | 20 ms | 22 ms | +2 ms, or 10% |
+| p99 latency | 42 ms | 61 ms | +19 ms, or ~45.2% |
+| Throughput | 9,800 req/s | 9,300 req/s | -500 req/s, or ~5.1% |
+| CPU | 62% | 76% | +14 **percentage points** |
+| GC pause p99 | 15 ms | 24 ms | Signal to investigate allocation/GC |
 
-Một con số overhead trung bình không thay thế được toàn bộ bảng. p99 có thể suy giảm nặng hơn p50 vì lock, queue hoặc GC. Chênh lệch **tỷ lệ phần trăm** và **điểm phần trăm** cũng khác nhau: CPU từ 62% lên 76% là +14 điểm phần trăm, hay tăng tương đối khoảng 22,6%.
+A single mean overhead figure cannot replace the full table. p99 can degrade far worse than p50 due to locks, queues, or GC. **Percentage change** and **percentage points** also differ: CPU moving from 62% to 76% is +14 percentage points, or a relative increase of about 22.6%.
 
-Khi so sánh percentiles, phải lấy p99 trên **cùng loại operation, cửa sổ đo và phân phối workload**. Chênh lệch hai giá trị p99 giữa hai mẫu không phải “p99 của overhead ở từng request”; muốn đo phân phối overhead theo lời gọi cần cách ghép mẫu tương ứng hoặc thiết kế thí nghiệm riêng.
+When comparing percentiles, take p99 over **the same operation type, measurement window, and workload distribution**. Subtracting two sample p99s is not "the p99 of per-request overhead"; measuring per-call overhead distributions requires paired sampling or dedicated experiment designs.
 
-### Khi một request có nhiều điểm cắt
+### When One Request Hits Multiple Cut Points
 
-Mô hình đơn giản:
+A simple model:
 
 `estimated_extra_cpu ≈ request_rate × invocations_per_request × cpu_cost_per_advice`
 
-Công thức chỉ là **ước lượng bậc độ lớn** trong tình huống chi phí gần cộng tính, không thay thế đo tải. Nó không mô tả nonlinearity do contention, cache, GC, queue, branch prediction hoặc JIT. Đặc biệt, một advice không đồng bộ có thể chuyển chi phí CPU ra background worker; request latency giảm không có nghĩa tổng chi phí tài nguyên biến mất.
+This formula is only an **order-of-magnitude estimate** when costs are roughly additive, not a substitute for load testing. It omits nonlinearities from contention, caches, GC, queues, branch prediction, or JIT. Notably, asynchronous advice may shift CPU cost onto background workers; lower request latency does not mean total resource cost disappeared.
 
-## 5. Thiết kế phép thử có thể kết luận được
+## 5. Designing Conclusive Experiments
 
-### Bước 1: Xác định câu hỏi và ngưỡng chấp nhận
+### Step 1: Define Questions and Acceptance Thresholds
 
-Trước khi đo, viết rõ:
+Before measuring, write down explicitly:
 
-- Điều kiện tải nào quan trọng: tải bình thường, tải đỉnh, burst, hoặc khi downstream bị chậm?
-- Mức tăng p95/p99, CPU, allocation, số log thất lạc hoặc throughput giảm bao nhiêu được chấp nhận?
-- Chỉ đo một advice, tập pointcut, hay toàn bộ pipeline telemetry?
-- Cần đạt đồng thời mục tiêu độ trễ, tỷ lệ lỗi, chi phí phần cứng và tính đầy đủ của audit không?
+- Which load conditions matter: normal load, peak load, bursts, or slow downstream dependencies?
+- How much increase in p95/p99, CPU, allocations, lost logs, or throughput drop is acceptable?
+- Are you measuring a single advice, a pointcut set, or the entire telemetry pipeline?
+- Must latency, error rate, hardware cost, and audit completeness targets be met simultaneously?
 
-Ví dụ một **tiêu chí nội bộ minh họa**, không phải chuẩn chung: “Ở 5.000 req/s trong 30 phút, p99 tăng dưới 5 ms, throughput đáp ứng tốc độ đến, lỗi không tăng quá 0,1 điểm phần trăm, CPU còn dư ít nhất 20%, queue không tích lũy liên tục, telemetry drop dưới ngưỡng đã quy định.” Ngưỡng thực tế phụ thuộc SLO và khả năng chấp nhận mất telemetry.
+An **illustrative internal criterion**, not a universal rule: "At 5,000 req/s for 30 minutes, p99 increases under 5 ms, throughput keeps pace with arrival rate, errors rise by at most 0.1 percentage points, at least 20% CPU headroom remains, queues do not grow unboundedly, and telemetry drops stay below the defined limit." Real thresholds depend on SLOs and tolerance for telemetry loss.
 
-### Bước 2: Tạo baseline và variant
+### Step 2: Create Baseline and Variants
 
-Dùng **cùng phiên bản ứng dụng, cùng máy/CPU quota, heap, GC, JDK, cấu hình thread pool, dữ liệu thử, trạng thái cache và traffic generator**. Khác biệt chủ động phải là cấu hình instrumentation:
+Use **the same application version, machine/CPU quota, heap, GC, JDK, thread pool sizing, test dataset, cache state, and traffic generator**. The intentional difference must be instrumentation configuration:
 
-- **A – Baseline:** giữ business code và workload; không gắn advice quan sát đang đánh giá.
-- **B – Aspect enabled:** gắn đúng tập pointcut/advice; xác nhận advice thực sự được gọi và metric/traces được tạo.
-- Khi cần phân rã chi phí: thêm các biến thể độc lập như **proxy-only**, **timestamp/counter-only**, **logging-only**, **tracing with sampling**, và **full export**. Tránh bật/tắt cùng lúc quá nhiều yếu tố rồi không biết yếu tố nào gây tăng chi phí.
+- **A – Baseline:** keep business code and workload; exclude the observation advice under evaluation.
+- **B – Aspect enabled:** attach the exact pointcut/advice set; verify advice actually executes and metrics/traces are produced.
+- To break down costs: add isolated variants such as **proxy-only**, **timestamp/counter-only**, **logging-only**, **tracing with sampling**, and **full export**. Avoid toggling too many factors at once or you will not know which factor drove the cost.
 
-Nếu có thể dùng một binary với cờ bật/tắt và phần codepath tương đương để hạn chế khác biệt build, phải kiểm tra cờ tắt có còn tốn chi phí dispatch/branch hay không. “Disable export nhưng vẫn tạo span” **không đồng nghĩa** với tắt toàn bộ instrumentation.
+If using one binary with feature flags and comparable codepaths to limit build differences, check whether the disabled flag still pays dispatch/branch costs. "Disable export while still building spans" **is not equivalent** to turning off instrumentation completely.
 
-### Bước 3: Giữ workload đại diện cho sản xuất
+### Step 3: Keep Workload Representative of Production
 
-Thử với các đặc tính đã được ẩn danh và tổng hợp:
+Test using anonymized, aggregated characteristics:
 
-- Tỷ lệ read/write, API nóng/lạnh, kích thước payload, độ phức tạp truy vấn, số downstream call, cache-hit rate.
-- Phân bố thời gian giữa request, mức đồng thời, session think time và burst; không chỉ một vòng lặp gọi đồng loạt.
-- Những kịch bản gây lỗi, timeout, retry, cancellation; đường lỗi đôi khi phát sinh stack trace và log nhiều hơn đường thành công.
-- Môi trường tương tự production về latency network, database/queue, kích thước thread pool, JIT warm-up và runtime.
-- Đặt **load generator** trên tài nguyên độc lập hoặc theo dõi CPU của nó để chắc chắn bên tạo tải chưa trở thành nút nghẽn.
+- Read/write mix, hot/cold APIs, payload sizes, query complexity, downstream call counts, cache-hit rates.
+- Inter-request arrival distributions, concurrency levels, session think times, and bursts; never just a tight synchronous loop.
+- Failure, timeout, retry, and cancellation scenarios; error paths often generate far more stack traces and logs than happy paths.
+- Environment matching production for network latency, database/queue behavior, thread pool sizes, JIT warm-up, and runtime.
+- Run the **load generator** on separate resources or monitor its CPU to ensure the generator itself is not the bottleneck.
 
-Không sao chép dữ liệu định danh hay bí mật người dùng vào workload. Có thể dùng dữ liệu tổng hợp tái hiện phân bố tải quan sát được.
+Never copy user identifiers or secrets into test workloads. Use synthetic data reproducing observed load distributions.
 
-### Bước 4: Chạy nhiều mức tải
+### Step 4: Test Across Multiple Load Levels
 
-Không chỉ thử một mốc. Xem ít nhất:
+Do not test at a single point. Test at least:
 
-1. **Idle / thấp:** biết chi phí cố định và nền tài nguyên.
-2. **Tải điển hình:** đo overhead trong điều kiện thường ngày.
-3. **Tải đỉnh hợp lệ:** kiểm tra SLO và tài nguyên còn dư.
-4. **Tiệm cận bão hòa:** tìm điểm gãy của latency, queue, CPU, error; xác định liệu instrumentation làm giảm capacity.
-5. **Burst và recovery:** kiểm tra queue telemetry có phình ra, retry dồn, hoặc mất nhiều thời gian mới trở lại ổn định không.
-6. **Collector chậm hoặc ngắt kết nối:** xem advice, exporter và bộ đệm phản ứng thế nào mà không gây tràn bộ nhớ hoặc chặn business thread.
+1. **Idle / low:** establish fixed baseline and background resource usage.
+2. **Typical load:** measure everyday overhead.
+3. **Valid peak load:** verify SLOs and remaining resource headroom.
+4. **Near saturation:** find the knee of latency, queue, CPU, and error curves; determine if instrumentation lowers capacity.
+5. **Bursts and recovery:** check whether telemetry queues swell, retries pile up, or recovery lags.
+6. **Slow or disconnected collector:** see how advice, exporters, and buffers behave without OOMs or blocking business threads.
 
-Không nhất thiết cố ý gây quá tải trong môi trường đang phục vụ người dùng. Thực hiện thử nghiệm có giới hạn và isolation thích hợp.
+Avoid intentionally overloading live user-serving environments. Run bounded tests with proper isolation.
 
-### Bước 5: Warm-up, đo steady state và lặp lại
+### Step 5: Warm-Up, Steady-State Measurement, and Repetition
 
-JVM có JIT, class loading, tối ưu bộ nhớ và cache. Một lần chạy đầu có thể chậm bất thường hoặc nhanh bất thường so với steady state. Khởi động ứng dụng, đưa qua workload warm-up có đại diện, rồi đo các khoảng bằng nhau.
+The JVM has JIT compilation, class loading, memory optimizations, and caches. Initial runs can be unusually slow or fast compared to steady state. Start the application, drive representative warm-up traffic, then measure equal intervals.
 
-Nên thử nhiều cặp A/B qua nhiều lần chạy, thay đổi thứ tự A/B hoặc luân phiên theo một kế hoạch cố định để giảm tác động của nhiệt độ, tài nguyên và thời gian; ghi lại thứ tự, cấu hình, build hash, runtime, đặc tính máy và thời gian đo. Tránh lấy một lần A vào buổi sáng rồi một lần B khi máy đang chạy nhiều tác vụ khác.
+Run multiple A/B pairs across trials, alternating A/B order on a fixed schedule to reduce thermal, resource, and time-of-day drift; record run order, configuration, build hash, runtime, machine specs, and timestamps. Never compare an A run in the morning against a B run while background jobs are active.
 
-Thu thập kết quả có độ biến thiên: median qua nhiều run, phạm vi sai số hoặc khoảng tin cậy khi đủ dữ liệu. Sự khác biệt vài phần trăm có thể chỉ là nhiễu nếu không chứng minh được kết quả ổn định.
+Report variability: median across runs, error ranges, or confidence intervals when sample size permits. A few percent difference may just be noise unless stability is demonstrated.
 
-### Bước 6: Kiểm tra đúng workload thực sự đã chạy
+### Step 6: Verify the Actual Executed Workload
 
-Một phép thử chỉ có ý nghĩa khi A/B xử lý số yêu cầu và nội dung tương đương:
+A test is meaningful only when A and B processed equivalent counts and content:
 
-- So sánh **offered load** (lượng yêu cầu đưa vào) và **achieved throughput** (lượng được hoàn tất).
-- Kiểm tra số lượng kết quả thành công/lỗi, payload, checksum hoặc invariant nghiệp vụ.
-- Xác nhận không có retry/timeout ẩn, không thay đổi cache-hit ratio và không bỏ request ở load generator.
-- Với phép thử thời gian cố định, đo throughput; với số lượng thao tác cố định, đo thời gian hoàn thành. Cả hai hữu ích nhưng kết luận khác nhau.
+- Compare **offered load** (submitted requests) against **achieved throughput** (completed work).
+- Verify success/error counts, payloads, checksums, or business invariants.
+- Confirm no hidden retries/timeouts, altered cache-hit ratios, or dropped requests at the load generator.
+- Fixed-duration tests measure throughput; fixed-work tests measure completion time. Both are useful yet support different conclusions.
 
-### Open-loop, closed-loop và coordinated omission
+### Open-Loop, Closed-Loop, and Coordinated Omission
 
-Trong mô hình **closed-loop**, client chỉ gửi request mới sau khi request trước hoàn thành. Khi server chậm, client cũng giảm tốc độ gửi, vô tình che khuất queueing và tail latency. **Open-loop** phát sinh request theo lịch độc lập với completion, gần hơn với nguồn tải bên ngoài trong nhiều hệ thống, nhưng phải đo cả request bị từ chối và chậm trễ khi generator hoặc queue bị quá tải.
+In a **closed-loop** model, clients send a new request only after the previous one completes. When the server slows down, clients slow down too, inadvertently hiding queueing and tail latency. **Open-loop** generators issue requests on a schedule independent of completion, closer to external traffic in many systems, yet must track rejected requests and delays when generators or queues overload.
 
-**Coordinated omission** xảy ra khi phép đo bỏ qua khoảng thời gian request *đáng ra* được gửi nhưng không được gửi vì bộ tạo tải đang chờ. Để tránh kết luận p99 quá đẹp, cần cấu hình generator và cách ghi thời điểm arrival/completion phù hợp mô hình lưu lượng mong muốn. Hãy xác định rõ đang đo **service time**, **end-to-end latency**, hay **latency gồm thời gian nằm trong queue**.
+**Coordinated omission** occurs when measurements omit the delay requests *would* have experienced had the generator not waited. To avoid artificially rosy p99s, configure the generator and arrival/completion timestamping to match the target traffic model. Explicitly clarify whether you are measuring **service time**, **end-to-end latency**, or **latency including queue wait**.
 
-## 6. Ví dụ Java 17+: so sánh lời gọi thường với lời gọi qua advice
+## 6. Java 17+ Example: Comparing Direct Calls vs. Calls Through Advice
 
-Đoạn Java sau là một **minh họa giáo dục có thể chạy độc lập** về cách xây dựng baseline và variant. Sử dụng JDK dynamic proxy cho lời gọi qua interface: trong advice có hai lần đọc `System.nanoTime()`, cập nhật `LongAdder` và chuyển tiếp ngoại lệ gốc. Driver dùng nhiều thread, cổng bắt đầu chung và cùng dữ liệu đầu vào; so sánh checksum để phát hiện lỗi ngữ nghĩa.
+The Java program below is a **standalone educational illustration** of constructing a baseline and a variant. It uses a JDK dynamic proxy for interface calls: inside advice, it reads `System.nanoTime()` twice, updates `LongAdder`s, and forwards original exceptions. The driver uses multiple threads, a shared start gate, and identical inputs, comparing checksums to catch semantic bugs.
 
-**Điều quan trọng:** đây là một **load experiment nhỏ để học cơ chế**, không phải bộ benchmark đủ chính xác để kết luận overhead sản xuất. Nếu cần microbenchmark đáng tin cậy, dùng harness như JMH để quản lý warm-up, fork, dead-code elimination và đo phân phối; nếu cần quyết định về SLO, chạy kiểm thử end-to-end ở workload gần production.
+**Important:** this is a **small learning experiment for mechanics**, not a rigorous benchmark suite for production overhead conclusions. For reliable microbenchmarks, use a harness like JMH to handle warm-up, forking, dead-code elimination, and distribution stats; for SLO decisions, run end-to-end load tests under production-like workloads.
 
-**Tệp: `AopObservationCostDemo.java`**
+**File: `AopObservationCostDemo.java`**
 
 ~~~java
 import java.lang.reflect.InvocationHandler;
@@ -303,7 +303,7 @@ public class AopObservationCostDemo {
 
         Work plain = new PlainWork();
 
-        // Làm nóng cả hai đường thực thi; bỏ số đo của giai đoạn này.
+        // Warm up both execution paths; discard measurements from this phase.
         Work warmObserved = observed(plain, new Metrics());
         for (int i = 0; i < 2; i++) {
             run(plain, threads, 2_000);
@@ -343,175 +343,175 @@ public class AopObservationCostDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac AopObservationCostDemo.java
 java AopObservationCostDemo
 ~~~
 
-Dòng stdout đầu tiên (với lần chạy thành công bình thường) có giá trị xác định:
+The first stdout line (on a normal successful run) is deterministic:
 
 ~~~text
 calls=80000 failures=0 equal=true expected=80000
 ~~~
 
-Dòng tiếp theo có dạng:
+The next line has the form:
 
 ~~~text
-plain=<số đo> ms observed=<số đo> ms delta=<số đo> ns/call
+plain=<measured> ms observed=<measured> ms delta=<measured> ns/call
 ~~~
 
-Ba số ở dòng thứ hai **thay đổi theo máy, JIT, scheduler, tải và cách đo**. Chúng thậm chí có thể cho delta âm trong một lần chạy do nhiễu; không được sửa kết quả âm thành bằng chứng “advice tăng tốc”. Cần chạy nhiều lần, đảo thứ tự baseline/variant và quan sát phân phối trước khi rút kết luận.
+The three numbers on the second line **vary by machine, JIT, scheduler, load, and measurement conditions**. A single run can even produce a negative delta due to noise; never interpret a negative result as proof that "advice speeds things up". Run multiple iterations, alternate baseline/variant ordering, and inspect distributions before drawing conclusions.
 
-Mỗi thread cộng kết quả của tất cả lời gọi `compute(i)`, rồi chương trình cộng checksum của các thread. Khi baseline và biến thể có cùng checksum, hai đường đã tính ra cùng kết quả cho workload này. Counter của advice chỉ được đọc **sau khi toàn bộ `Future` hoàn tất**, nên `LongAdder.sum()` phản ánh đủ 80.000 lần gọi của biến thể trong đoạn đo. Thời gian `Trial` đo theo đồng hồ bao ngoài cả nhóm thread; nó không phải p99 latency của từng lần `compute`.
+Each thread sums the results of all `compute(i)` calls, and the program sums checksums across threads. When baseline and variant yield equal checksums, both paths computed identical results for this workload. The advice counter is read **only after all `Future`s complete**, so `LongAdder.sum()` reflects all 80,000 variant calls during the measured trial. `Trial` duration measures wall-clock time around the entire thread group; it is not the per-call p99 latency of `compute`.
 
-**Vì sao code không tự động là một phép đo chuẩn?**
+**Why isn't this code automatically a production-grade benchmark?**
 
-- Baseline dùng lời gọi trực tiếp, variant thêm proxy/reflection/timestamp/counter; phép đo gộp các chi phí này.
-- Warm-up rất ngắn, không có fork hay cách ly tác vụ nền; thứ tự A trước B có thể gây bias.
-- Không tạo traffic từ nhiều máy, network/database, log exporter, phân phối request hay áp lực GC thực tế.
-- Không đo p95/p99, allocation, throughput ổn định, tình trạng bão hòa, queue hay lỗi xuất telemetry.
+- Baseline uses direct calls while variant adds proxy/reflection/timestamps/counters; the measurement bundles all those costs together.
+- Warm-up is very brief, without separate JVM forks or background-task isolation; running A before B can introduce order bias.
+- It does not simulate multi-host traffic, network/database I/O, log exporters, request distributions, or real GC pressure.
+- It does not measure p95/p99, allocations, sustained throughput, saturation behavior, queues, or telemetry export failures.
 
-Hãy xem mẫu như một bộ khung để hiểu **đo cái gì và vì sao cần đối chứng**. Nó giúp chứng minh aspect hoạt động đúng, rồi mới bước sang benchmark và load test đủ điều kiện.
+Treat this sample as a scaffold for understanding **what to measure and why controls matter**. It proves the aspect behaves correctly before progressing to proper benchmarks and load tests.
 
-## 7. Tách các nguồn overhead để tìm nguyên nhân
+## 7. Isolating Overhead Sources to Find Root Causes
 
-Một chuỗi phép thử từ tối thiểu đến đầy đủ giúp phân tách chi phí:
+A stepped series of tests from minimal to full helps separate costs:
 
-1. **Business only:** thao tác gốc.
-2. **Proxy/weaving only:** gắn cơ chế chặn nhưng advice rỗng hoặc chỉ chuyển tiếp một lần.
-3. **Counting:** cập nhật counter, không format log hoặc gửi network.
-4. **Timing:** thêm timestamp và histogram.
-5. **Tracing:** tạo scope/span, ghi attribute, áp dụng sampling.
-6. **Logging / serialization:** dựng thông điệp và ghi vào pipeline log.
-7. **Exporter end-to-end:** batch, queue, network, retry và collector.
+1. **Business only:** target operation alone.
+2. **Proxy/weaving only:** interception enabled with empty advice or pure single forwarding.
+3. **Counting:** increment counters, without formatting logs or network writes.
+4. **Timing:** add timestamps and histograms.
+5. **Tracing:** create scopes/spans, attach attributes, apply sampling.
+6. **Logging / serialization:** build messages and push into the logging pipeline.
+7. **Exporter end-to-end:** batching, queues, networking, retries, and collectors.
 
-Chênh lệch giữa các bước giúp khoanh vùng nguồn chi phí, nhưng chỉ hợp lệ nếu điều kiện tải và cấu hình giữ nguyên. Khi bước 7 xấu đi mạnh so với bước 6, cần đo queue/export/backpressure chứ không vội quy lỗi cho chi phí ghi `nanoTime()`.
+Deltas between adjacent steps pinpoint overhead sources, provided load conditions and configurations stay constant. If step 7 degrades sharply relative to step 6, inspect queues/exports/backpressure instead of blaming `nanoTime()` calls.
 
-### Metrics không phải luôn “rẻ”
+### Metrics Are Not Always "Cheap"
 
-Cập nhật một `LongAdder` thường phù hợp hơn một khóa toàn cục tại hot path có nhiều thread, nhưng vẫn có chi phí; registry có thể phát sinh phân bổ bản ghi mỗi khi tạo series. Histogram có thể dùng nhiều bucket, cập nhật nhiều cấu trúc, hoặc cạnh tranh trên bộ nhớ dùng chung. Nếu dùng nhãn động theo user ID/URL tùy ý, số lượng series tăng không giới hạn, làm tăng CPU và heap cho cả ứng dụng lẫn backend lưu metrics.
+Updating a `LongAdder` usually outperforms a global lock on contended hot paths, yet still has a cost; registries may allocate entries whenever new series appear. Histograms can maintain many buckets, update multiple structures, or contend on shared memory. Using dynamic labels like arbitrary user IDs or URLs causes unbounded series growth, inflating CPU and heap on both the application and the metrics backend.
 
-Nên định nghĩa nhãn có số giá trị hữu hạn như operation chuẩn hóa, outcome và loại exception đã gom nhóm. ID request, email hoặc tham số nghiệp vụ chi tiết phù hợp hơn với trace/log được kiểm soát quyền truy cập. Cần đo số series và memory của registry khi workload thay đổi, không chỉ khi có vài giá trị nhãn.
+Define finite-cardinality labels such as normalized operation, outcome, and grouped exception category. Request IDs, emails, or granular business parameters fit access-controlled traces/logs better. Measure series counts and registry memory under changing workloads, not just with a handful of label values.
 
-### Trace sampling và ảnh hưởng tới phép đo
+### Trace Sampling and Its Impact on Measurements
 
-**Head sampling** chọn trace sớm; **tail sampling** có thể cần giữ thêm dữ liệu trong bộ nhớ trước khi quyết định. Sampling có thể giảm chi phí export nhưng đôi khi vẫn tốn chi phí tạo context/span nội bộ; mức tiết kiệm phụ thuộc điểm sampling và pipeline. Test ít nhất sampling thấp, sampling thiết kế cho production và tình huống tracing dày đặc. Ghi rõ xác suất sampling và những sự kiện vẫn luôn được thu thập.
+**Head sampling** chooses traces early; **tail sampling** may retain extra data in memory before deciding. Sampling lowers export costs yet may still incur context/span creation overhead internally; actual savings depend on where sampling occurs and pipeline structure. Test at least low sampling, planned production sampling, and heavy tracing scenarios. Document sampling probabilities and which events are always collected.
 
-Không nhầm “chỉ lưu 1% trace” với “chỉ có 1% advice chạy”. Nếu advice vẫn chạy cho 100% request, phép đo proxy dispatch và kiểm tra cờ sampling vẫn tác động lên 100% hot path.
+Never confuse "storing only 1% of traces" with "running advice on only 1% of requests". If advice still executes on 100% of requests, proxy dispatch and sampling checks still hit 100% of the hot path.
 
-### Logging, I/O và hàng đợi
+### Logging, I/O, and Queues
 
-Log đồng bộ trực tiếp tới file/network có thể chặn thread xử lý request. Đưa log sang queue riêng giúp giảm độ trễ trên request khi queue còn chỗ, nhưng cần giới hạn kích thước. Nếu collector chậm hơn tốc độ sinh log trong thời gian dài, queue sẽ đầy. Phải quyết định: block caller, bỏ bản ghi, giảm sampling, ghi fallback hay backpressure nguồn. Lựa chọn nào cũng có trade-off về độ trễ, độ tin cậy và đầy đủ của bằng chứng audit.
+Synchronous logging directly to files/network can block request-handling threads. Offloading logs to a dedicated queue reduces request latency while the queue has room, yet requires a size cap. If the collector stays slower than log production over sustained periods, the queue will fill. Decide upfront: block caller, drop records, throttle sampling, write fallback, or apply upstream backpressure. Every choice trades off latency, reliability, and audit completeness.
 
-Nếu yêu cầu bảo đảm mọi audit event được lưu, không thể mặc định chọn bỏ log. Chi phí độ bền dữ liệu và chính sách lỗi phải được đưa vào điều kiện chấp nhận và thiết kế kiến trúc ngay từ đầu.
+If every audit event must be preserved, dropping logs cannot be the default. Data durability costs and failure policies belong in acceptance criteria and architectural design from the start.
 
-## 8. Đọc kết quả khi hệ thống bão hòa
+## 8. Reading Results Under System Saturation
 
-Trước ngưỡng bão hòa, advice có thể khiến CPU tăng mà latency chỉ tăng nhẹ. Khi chạm giới hạn CPU, thread pool, connection pool hoặc queue, chỉ một thay đổi nhỏ về nhu cầu tài nguyên có thể làm p99, timeout và queueing tăng rất mạnh. Vì thế một phép thử chỉ ở mức tải 10% sẽ khó dự đoán điều xảy ra tại đỉnh 90%.
+Below saturation, advice may raise CPU while latency rises only slightly. Once CPU, thread pools, connection pools, or queues hit limits, even a small extra resource demand can send p99, timeouts, and queueing skyrocketing. Testing only at 10% load therefore fails to predict behavior at 90% peak load.
 
-Xét mô hình đơn giản của hàng đợi:
+Consider a simple queueing model:
 
-- Tốc độ đến `λ` (requests/giây).
-- Tốc độ xử lý tối đa `μ` (requests/giây), với giả định mô hình có ý nghĩa cho hệ đang xét.
-- Khi `λ` tiến gần `μ`, queue và thời gian chờ thường nhạy cảm hơn nhiều với mỗi phần chi phí mới.
-- Khi `λ` vượt khả năng phục vụ bền vững, tồn đọng sẽ tăng hoặc hệ thống phải từ chối/giảm tải.
+- Arrival rate `λ` (requests/second).
+- Maximum service rate `μ` (requests/second), assuming the model fits the system under study.
+- As `λ` approaches `μ`, queues and waiting times become far more sensitive to each increment of overhead.
+- When `λ` exceeds sustainable capacity, backlogs grow or the system must reject/shed load.
 
-Không áp dụng một công thức queue đơn giản như quy luật phổ quát cho mọi kiến trúc. Nhưng về thực hành, luôn phải vẽ **đường cong tải → p95/p99 → throughput → error → CPU/queue**, để thấy điểm cong gãy của baseline và variant. Instrumentation được xem là có vấn đề nếu điểm gãy chuyển xuống mức tải nằm trong phạm vi vận hành cần hỗ trợ.
+Do not apply a textbook queueing formula blindly to every architecture. In practice, always plot **load -> p95/p99 -> throughput -> errors -> CPU/queues** to find the inflection point for both baseline and variant. Instrumentation is problematic if that knee shifts down into the operating load range that must be supported.
 
-**Little's Law** ở trạng thái ổn định (`L = λ × W`) giúp kiểm tra tính hợp lý giữa số request trung bình đang trong hệ, throughput và thời gian chờ trung bình, miễn là tập request và ranh giới đo nhất quán. Đây là quan hệ trung bình ở hệ ổn định, không phải công thức suy ra p99 hoặc cam kết về queue khi đang biến động mạnh.
+**Little's Law** in steady state (`L = λ × W`) sanity-checks average in-flight requests, throughput, and average wait time, provided request sets and measurement boundaries match. It describes steady-state averages, not a formula for p99 or transient queue spikes.
 
-## 9. Thí nghiệm lỗi có chủ đích với đường telemetry
+## 9. Intentional Fault Injection on the Telemetry Path
 
-Một aspect quan sát có thể hoạt động tốt ở trạng thái bình thường nhưng gây sự cố thứ cấp khi hệ giám sát chậm hoặc mất kết nối. Trong môi trường test có kiểm soát, hãy thử:
+An observational aspect may behave well normally yet cause secondary incidents when monitoring slows down or disconnects. In a controlled test environment, test:
 
-| Điều kiện | Dấu hiệu cần quan sát | Hành vi thiết kế mong muốn |
+| Condition | Signals to Observe | Desired Design Behavior |
 | --- | --- | --- |
-| Collector phản hồi chậm | Queue tăng, exporter latency tăng | Có giới hạn queue, timeout và chiến lược đầy |
-| Collector ngắt kết nối | Retry tăng, thread nền tồn tại, heap thay đổi | Retry có giới hạn, không tích lũy vô hạn |
-| Số log/span đột biến khi lỗi | Logging làm CPU và network tăng | Quota/sampling/batch hoặc năng lực dự phòng thích hợp |
-| Backend từ chối dữ liệu | Số event xuất thất bại | Metric drop/error chính xác và thông báo trạng thái |
-| Lỗi trong logic advice | Exception instrumentation ảnh hưởng request | Chính sách cách ly hoặc fail-closed được định nghĩa |
-| Thread pool/queue telemetry đầy | p99 và throughput nghiệp vụ biến đổi | Không đẩy công việc vô giới hạn lên request path |
-| Ứng dụng shutdown/redeploy | Flush bị ngắt, event còn trong queue | Timeout và chính sách flush/at-least-once rõ ràng |
+| Collector responds slowly | Queue grows, exporter latency rises | Bounded queue, timeouts, and full-queue strategy |
+| Collector disconnects | Retries rise, background threads persist, heap shifts | Bounded retries, no unbounded accumulation |
+| Log/span spikes during errors | Logging spikes CPU and network | Quotas/sampling/batching or adequate headroom |
+| Backend rejects data | Export failure counts | Accurate drop/error metrics and health status |
+| Bugs inside advice logic | Instrumentation exceptions affect requests | Defined isolation or fail-closed policy |
+| Telemetry thread pool/queue full | Business p99 and throughput shift | Never push unbounded work onto request paths |
+| App shutdown / redeploy | Flushes interrupted, events left in queue | Clear timeouts and flush/at-least-once policy |
 
-Nếu quan sát chỉ phục vụ vận hành, phần lớn ứng dụng muốn telemetry failure không tự thay đổi kết quả nghiệp vụ; tuy vậy một số kiểm soát bảo mật/audit có thể yêu cầu ngừng xử lý khi ghi nhận không thành công. **Không có một chính sách fail-open/fail-closed áp dụng cho mọi trường hợp**. Bài đo cần đánh giá đúng hợp đồng đã chọn.
+When observation serves operations alone, most apps want telemetry failures not to alter business outcomes; yet some security/audit controls require halting processing when recording fails. **No single fail-open/fail-closed policy fits every case**. Tests must validate whichever contract was chosen.
 
-## 10. Tính đúng đắn vẫn là điều kiện đầu tiên
+## 10. Correctness Still Comes First
 
-Chi phí thấp nhưng thay đổi kết quả chương trình là thất bại. Kiểm thử trước/sau instrumentation phải đảm bảo:
+Low overhead that alters program output is a failure. Pre/post-instrumentation tests must ensure:
 
-- Cùng kết quả, cùng side effect và đúng số lần gọi thao tác gốc; advice ghi đo không tự gọi lại, retry hoặc lọc response.
-- Caller vẫn nhận đúng exception gốc và cancellation/timeout semantics phù hợp.
-- Không mất context khi chuyển thread, không rò rỉ scope hoặc `ThreadLocal` giữa các request.
-- Với nguồn sự kiện có backpressure, không tự gọi thêm `request(n)`, không tạo subscriber mới và không thêm queue không giới hạn.
-- Không có recursion vì pointcut vô tình chọn chính thư viện telemetry, cũng không ghi nhận sai vì self-invocation đi vòng ngoài cơ chế proxy.
-- Counter chính xác theo đơn vị logic đã chọn: per-attempt, per-method, per-request hoặc per-subscription. Không cộng chồng những đại lượng khác đơn vị.
+- Identical outputs, side effects, and exact call counts to target operations; observation advice never re-invokes, retries, or filters responses.
+- Callers still receive the exact original exceptions and proper cancellation/timeout semantics.
+- No context loss across thread hops, and no scope or `ThreadLocal` leaks between requests.
+- On backpressured event sources, never issue extra `request(n)`, create extra subscribers, or add unbounded queues.
+- No recursion from pointcuts matching the telemetry library itself, and no missed recordings from self-invocations bypassing proxies.
+- Accurate counters per chosen logical unit: per-attempt, per-method, per-request, or per-subscription. Never add quantities of different units together.
 
-Cũng phải kiểm chứng dữ liệu **của chính phép đo**: counter đã bắt đủ hot path chưa, metric có đang đo từng phương thức hay cả luồng bất đồng bộ, sample có đại diện cho cả success lẫn failure, exporter drop đã được tính, nhãn có bị trộn giữa các nhóm workload không.
+Also validate the **measurement data itself**: did counters capture all hot paths, are metrics timing individual methods or async flows, do samples cover both successes and failures, are exporter drops tracked, and are labels cleanly separated across workload groups?
 
-## 11. Báo cáo kiểm thử và tiêu chí ra quyết định
+## 11. Test Reports and Decision Criteria
 
-Một báo cáo hữu ích cần có cấu trúc có thể tái hiện. Ví dụ:
+A useful report needs a reproducible structure. Example:
 
 ~~~text
-Scope: around advice cho operation catalog.lookup
-Runtime: JDK 17, cấu hình CPU/heap/GC được ghi kèm
-Scenario: traffic hỗn hợp theo phân bố request định nghĩa trước
-A: chưa bật advice quan sát
-B: bật cùng một bộ pointcut + counter + histogram + tracing/export
-Load: 500 / 2.000 / 5.000 / 8.000 req/s; burst và collector chậm
-Warm-up: theo tiêu chí steady state đã kiểm chứng
-Measurement: nhiều lần, cùng khoảng đo; thứ tự A/B được ghi lại
-Business correctness: checksum, success/failure, retry và timeout
-Performance: achieved throughput, p50/p95/p99, errors, CPU, allocation, GC
-Telemetry: span/log volume, queue depth, drop, export error/latency
-Decision: đạt/không đạt theo ngưỡng đã đặt trước; ghi rõ bất định
+Scope: around advice for operation catalog.lookup
+Runtime: JDK 17, CPU/heap/GC settings documented
+Scenario: mixed traffic following predefined request distribution
+A: observation advice disabled
+B: same pointcut set + counters + histograms + tracing/export enabled
+Load: 500 / 2,000 / 5,000 / 8,000 req/s; bursts and slow collector
+Warm-up: per verified steady-state criteria
+Measurement: multiple runs, equal windows; A/B run order recorded
+Business correctness: checksums, success/failure, retries, and timeouts
+Performance: achieved throughput, p50/p95/p99, errors, CPU, allocations, GC
+Telemetry: span/log volume, queue depth, drops, export errors/latency
+Decision: pass/fail against preset thresholds; uncertainties noted
 ~~~
 
-Đây là **khung báo cáo minh họa**, không phải kết quả thí nghiệm đã được thực thi.
+This is an **illustrative report template**, not results from an executed experiment.
 
-Để tránh kết luận thiếu bằng chứng, kết quả cuối cần trả lời bốn câu hỏi:
+To avoid unsupported conclusions, final results should answer four questions:
 
-1. **Bao nhiêu?** Chi phí tuyệt đối và tương đối là bao nhiêu tại từng mức tải, với độ dao động ra sao?
-2. **Ở đâu?** Chi phí xuất hiện ở dispatch, advice, bộ đếm, histogram, trace, log, exporter, GC hay queue?
-3. **Khi nào?** Overhead ổn định ở tải thường nhưng có làm điểm bão hòa đến sớm hoặc tăng p99 trong burst không?
-4. **Đổi lấy điều gì?** Giá trị quan sát đạt được có tương xứng với tài nguyên, rủi ro, tổn thất telemetry hoặc sai lệch semantics không?
+1. **How much?** What is the absolute and relative cost at each load tier, and what is the variance?
+2. **Where?** Does the cost sit in dispatch, advice, counters, histograms, tracing, logging, exporters, GC, or queues?
+3. **When?** Is overhead stable at normal load yet triggering earlier saturation or p99 spikes during bursts?
+4. **At what trade-off?** Is the observability gained worth the resources, risks, telemetry loss, or semantic caveats?
 
-Chỉ thay đổi một nhóm cấu hình mỗi vòng điều tra. Chẳng hạn nếu instrumentation quá tốn kém, thử thu hẹp pointcut, giảm nhãn cardinality, giới hạn attributes và stack trace, điều chỉnh sampling, tổng hợp số đo cục bộ rồi batch export; sau mỗi thay đổi phải đo lại dưới cùng workload. Không tối ưu bằng cách làm mất dữ liệu bắt buộc mà chưa thống nhất chính sách.
+Change only one configuration group per investigation cycle. For instance, if instrumentation is too expensive, try narrowing pointcuts, reducing label cardinality, capping attributes and stack traces, tuning sampling, aggregating locally before batch exporting, and then re-measure under the identical workload. Never optimize by silently dropping mandatory data without policy agreement.
 
-## 12. Các lỗi suy luận phổ biến
+## 12. Common Reasoning Errors
 
-**“Trong bài đo một thread advice chỉ tốn 50 ns, vậy lên production cũng chỉ tốn 50 ns.”** Không đúng: multi-thread contention, JIT, GC, exporter, I/O và queue có thể thay đổi rất lớn; microbenchmark chỉ trả lời câu hỏi ở cấu hình của nó.
+**"In a single-thread test advice cost only 50 ns, so in production it will also cost 50 ns."** False: multi-thread contention, JIT, GC, exporters, I/O, and queues can shift costs dramatically; a microbenchmark answers questions only for its exact setup.
 
-**“Throughput giữ nguyên nên không có overhead.”** Không đúng: khi còn dư CPU, throughput có thể giữ nguyên dù CPU và tail latency tăng; mức dư công suất đã bị bào mòn.
+**"Throughput stayed flat, so there is zero overhead."** False: while spare CPU remains, throughput can hold steady even as CPU and tail latency climb; capacity headroom has been eroded.
 
-**“Bật asynchronous logging sẽ không ảnh hưởng request.”** Không đúng: enqueue vẫn có chi phí; khi queue đầy có thể block/drop; worker/exporter vẫn dùng tài nguyên chung.
+**"Enabling async logging won't affect requests."** False: enqueueing still costs work; full queues can block or drop; background workers/exporters share machine resources.
 
-**“Bật tracing 1% thì chi phí chính xác là 1%.”** Không đúng: quyết định sampling, propagation, context và một phần tạo dữ liệu có thể chạy trên mọi request.
+**"1% tracing costs exactly 1%."** False: sampling decisions, context propagation, and partial data preparation can still execute on every request.
 
-**“Bảo đảm 100% log nhưng khi collector chết cứ để queue vô hạn.”** Không đúng: queue không giới hạn đẩy rủi ro sang OOM. Nếu audit không được mất, cần kiến trúc và tài nguyên phù hợp để bảo đảm độ bền, hoặc đưa quyết định xử lý lỗi ra cấp nghiệp vụ.
+**"Guarantee 100% logs by leaving queues unbounded when the collector dies."** False: unbounded queues trade away stability for OOM crashes. If audits must not be lost, use durable architectures and resources, or handle failures at the business level.
 
-**“p99 của toàn hệ thống bằng trung bình p99 của các instance.”** Không đúng: percentiles không cộng/trung bình trực tiếp. Cần histogram hoặc thuật toán có hỗ trợ gộp phân phối với cùng quy ước.
+**"Fleet-wide p99 equals the mean of per-instance p99s."** False: percentiles cannot be added or averaged directly. Merge compatible histograms or distribution sketches using matching conventions.
 
-**“Bản thử A chạy sáng, B chạy chiều nên B chậm là do advice.”** Chưa đủ bằng chứng: môi trường và profile tải có thể thay đổi. Cần lặp cặp đối chứng, quản lý nhiễu và ghi lại điều kiện.
+**"Test A ran in the morning and B in the afternoon, so B being slower proves advice is slow."** Insufficient evidence: environment and background load profiles may have changed. Run repeated paired controls, manage noise, and document conditions.
 
-**“Chỉ cần đo duration do advice báo.”** Không đủ: đồng hồ ngay trong advice thường không bao gồm chi phí dispatch, đo, export, GC hoặc queue ảnh hưởng từ bên ngoài. Đối chiếu số đo của client và hệ thống giúp tránh quan sát chỉ những gì instrumentation chọn ghi.
+**"Only check the duration reported by advice itself."** Insufficient: timers inside advice usually exclude dispatch, measurement, export, GC, or external queueing effects. Cross-check client-side and system-wide metrics so you do not observe only what instrumentation chooses to record.
 
-## 13. Checklist thực hành
+## 13. Practical Checklist
 
-- [ ] Pointcut và tập join point đã được xác minh; biết số advice invocation trên một request logic.
-- [ ] Baseline/variant có cùng business code, workload và điều kiện tài nguyên.
-- [ ] Có warm-up, nhiều lần chạy và đủ thời lượng đo steady state.
-- [ ] Load generator không thành nút nghẽn; offered load và achieved throughput được tách biệt.
-- [ ] Đã đo p50/p95/p99, throughput, lỗi/timeout, CPU, allocation, GC và queue quan trọng.
-- [ ] Đã quan sát mức tải bình thường, tải đỉnh, bão hòa, burst và collector trục trặc.
-- [ ] Có phân rã proxy/weaving, counter, histogram, tracing, logging và exporter.
-- [ ] Biết giới hạn telemetry buffer, backpressure, sampling, số series và chính sách xử lý khi đầy.
-- [ ] Business semantics, exception, retry, cancellation và context còn đúng.
-- [ ] Ngưỡng quyết định được viết trước; kết luận nêu kèm biến thiên và giới hạn thí nghiệm.
+- [ ] Pointcuts and join-point sets verified; advice invocations per logical request are known.
+- [ ] Baseline and variant share identical business code, workload, and resource conditions.
+- [ ] Warm-up, multiple runs, and sufficient steady-state measurement windows performed.
+- [ ] Load generator is not a bottleneck; offered load and achieved throughput are separated.
+- [ ] Measured p50/p95/p99, throughput, errors/timeouts, CPU, allocations, GC, and key queues.
+- [ ] Observed normal load, peak load, saturation, bursts, and collector failures.
+- [ ] Broken down costs across proxy/weaving, counters, histograms, tracing, logging, and exporters.
+- [ ] Telemetry buffer limits, backpressure, sampling, series counts, and full-queue policies documented.
+- [ ] Business semantics, exceptions, retries, cancellations, and context remain intact.
+- [ ] Decision thresholds defined upfront; conclusions include variance and experiment limits.
 
-## 14. Kết luận
+## 14. Conclusion
 
-**Chi phí quan sát là chi phí thực của hệ thống**, dù được tách vào một aspect hay chạy trên worker nền. Cần kiểm tra nó bằng phép so sánh có đối chứng và tải đại diện, quan sát cả độ trễ đuôi, công suất, CPU, memory, GC, queue, lỗi và khả năng phục hồi khi backend telemetry suy giảm. Microbenchmark giúp hiểu chi phí trên một join point; load test và fault test mới cho biết hiệu ứng tổng thể ở ngưỡng sử dụng thực tế. Chỉ coi việc quan sát là đạt yêu cầu khi **các phép đo chính xác, hành vi nghiệp vụ được giữ nguyên và ngân sách hiệu năng/tài nguyên đáp ứng được yêu cầu vận hành**.
+**Observation cost is a real system cost**, even when isolated into an aspect or offloaded to background workers. Verify it through controlled comparisons and representative loads, watching tail latency, capacity headroom, CPU, memory, GC, queues, errors, and resilience when telemetry backends degrade. Microbenchmarks reveal single-join-point mechanics; load tests and fault tests reveal overall behavior under real operating regimes. Consider observation satisfactory only when **measurements are accurate, business behavior stays intact, and performance/resource budgets meet operational requirements**.

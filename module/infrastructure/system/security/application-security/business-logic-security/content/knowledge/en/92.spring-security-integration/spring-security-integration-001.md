@@ -1,75 +1,75 @@
-# Spring authorization boundary — Ranh giới phân quyền trong Spring
+# Spring authorization boundary
 
-Bài học thuộc chương **Spring Security Integration** của module bảo mật logic nghiệp vụ (`SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`). Nội dung tập trung vào việc đặt kiểm soát phân quyền ở đúng ranh giới thực thi để bảo vệ đối tượng, trạng thái, phê duyệt và tác động nghiệp vụ.
+This lesson belongs to the **Spring Security Integration** chapter of the Business Logic Security module (`SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`). The content focuses on placing authorization controls at the right execution boundary to protect objects, state, approvals, and business effects.
 
-Một API có thể yêu cầu đăng nhập và role đúng nhưng vẫn cho người dùng sửa yêu cầu của tenant khác. Một service có `@PreAuthorize` cũng có thể bị gọi theo đường không đi qua proxy. Ngược lại, một kiểm tra quyền đúng vẫn chưa ngăn hai transaction cùng sử dụng một approval hoặc cùng vượt hạn mức.
+An API can require login and the right role yet still allow a user to modify another tenant's request. A service with `@PreAuthorize` can also be called through a path that does not go through a proxy. Conversely, a correct permission check still does not prevent two transactions from using the same approval or exceeding a quota together.
 
-**Authorization boundary** là nơi hệ thống quyết định một chủ thể có được thực hiện một hành động trên một tài nguyên trong ngữ cảnh cụ thể hay không, trước khi hành động đó tạo tác động được bảo vệ.
+An **authorization boundary** is the place where the system decides whether a principal may perform an action on a resource in a specific context, before that action creates a protected effect.
 
-Ví dụ dùng Servlet stack với API của Spring Security **7.0** và Spring Framework **7.0** làm mốc tham chiếu. Các lớp miền và repository trong ví dụ là hợp đồng minh họa cần hiện thực trong ứng dụng; không suy phiên bản hay cấu hình dự án từ tên module.
+The examples use the Servlet stack with the Spring Security **7.0** and Spring Framework **7.0** APIs as the reference baseline. The domain classes and repositories in the examples are illustrative contracts that must be implemented in the application; do not infer project versions or configuration from module names.
 
-Sau bài học, bạn cần có thể:
+After this lesson, you should be able to:
 
-- Phân biệt authentication, authority, quyền theo đối tượng và guard nghiệp vụ.
-- Kết hợp request authorization với method security trên application service.
-- Giải quyết actor và tenant từ nguồn đáng tin thay vì payload client.
-- Giữ quyết định quyền, state/version và phê duyệt nhất quán khi cập nhật.
-- Nhận diện self-invocation, bean không được quản lý và đường gọi bỏ qua ranh giới.
-- Thiết kế đường worker, retry và tác động ngoài có trách nhiệm phân quyền rõ.
-- Kiểm thử sự cưỡng chế qua filter chain, proxy Spring và dữ liệu bền vững.
+- Distinguish authentication, authorities, object-level authorization, and business guards.
+- Combine request authorization with method security on application services.
+- Resolve actor and tenant from trusted sources instead of client payloads.
+- Keep authorization decisions, state/version, and approvals consistent during updates.
+- Identify self-invocation, unmanaged beans, and call paths that bypass boundaries.
+- Design worker, retry, and external-effect paths with clear authorization responsibilities.
+- Test enforcement through the filter chain, Spring proxies, and persisted data.
 
-## 1. Những câu hỏi khác nhau cần các lớp kiểm soát khác nhau
+## 1. Different questions require different control layers
 
-Giả sử hệ thống cho checker duyệt yêu cầu hoàn tiền. Một thao tác hợp lệ cần trả lời ít nhất bốn câu hỏi:
+Suppose a system lets a checker approve a refund request. A valid operation needs to answer at least four questions:
 
-| Lớp quyết định | Câu hỏi | Ví dụ |
+| Decision layer | Question | Example |
 |---|---|---|
-| Authentication | Caller là ai, bằng chứng danh tính có hợp lệ không? | Token được xác minh theo hợp đồng issuer/audience |
-| Quyền hành động tổng quát | Caller có khả năng phê duyệt không? | Authority `SCOPE_refund.approve` |
-| Quyền theo đối tượng | Caller có được duyệt request này không? | Đúng tenant, đúng phạm vi phụ trách, không vượt giới hạn quyền |
-| Guard nghiệp vụ | Đối tượng có thể chuyển trạng thái theo dữ liệu hiện tại không? | Chờ duyệt, đúng version, checker độc lập maker, nội dung đúng snapshot |
+| Authentication | Who is the caller, and is the identity proof valid? | Token verified against the issuer/audience contract |
+| Coarse-grained action permission | Does the caller have the capability to approve? | Authority `SCOPE_refund.approve` |
+| Object-level permission | Is the caller allowed to approve this request? | Matching tenant, matching scope of responsibility, within authorization limits |
+| Business guard | Can the object transition state given the current data? | Pending approval, matching version, checker independent from maker, content matching snapshot |
 
-`authenticated()` chỉ giải quyết yêu cầu tối thiểu về danh tính theo cấu hình. `hasAuthority(...)` không tự biết mọi request trong database có thuộc quyền của caller hay không.
+`authenticated()` only satisfies the minimum configured identity requirement. `hasAuthority(...)` does not automatically know whether every request in the database belongs to the caller.
 
-Một thiết kế có thể dùng cùng authority cho nhiều tenant nhưng vẫn cần membership và object policy riêng. Cũng không nên đưa điều kiện state, số tiền, lịch sử phê duyệt và mọi hạn mức vào một role tĩnh rồi coi như đã bảo vệ workflow.
+A design can use the same authority across multiple tenants while still requiring separate membership and object policies. You should also avoid packing state conditions, amounts, approval history, and all limits into a static role and treating the workflow as protected.
 
-### 1.1. Bất biến của ví dụ
+### 1.1. Invariants of the example
 
 ~~~text
-Checker chỉ duyệt request trong tenant và scope được phép.
-Checker độc lập maker theo policy định danh của hệ thống.
-Approval gắn với nội dung trọng yếu và contentVersion đã xem xét.
-Request chỉ được duyệt từ trạng thái chờ duyệt và workflowVersion phù hợp.
-Một lần phê duyệt không tự tạo lệnh hoàn tiền hoặc bỏ qua bước thực thi.
-Thay đổi dữ liệu và bằng chứng quyết định được lưu nhất quán theo thiết kế.
+The checker only approves requests within an authorized tenant and scope.
+The checker is independent from the maker according to the system's identity policy.
+Approval is bound to the material content and contentVersion that were reviewed.
+The request may only be approved from the pending-approval state and matching workflowVersion.
+A single approval does not by itself create a refund payout command or skip the execution step.
+Data changes and decision evidence are persisted consistently according to the design.
 ~~~
 
-Những bất biến này định hướng nơi đặt guard và cách kiểm tra tác động sau khi từ chối.
+These invariants guide where to place guards and how to verify effects after a denial.
 
-## 2. Bản đồ ranh giới từ HTTP tới dữ liệu
+## 2. Boundary map from HTTP to data
 
 ~~~text
-HTTP request + thông tin xác thực
-  → SecurityFilterChain: xác thực và quyền truy cập route
-  → Controller: parse/validate command, gọi use case
+HTTP request + authentication credentials
+  → SecurityFilterChain: authentication and route access control
+  → Controller: parse/validate command, invoke use case
   → Spring-managed service proxy: method authorization
-  → Application service: actor, tenant, quyền theo đối tượng
-  → Transaction/domain: state, version, approval và bất biến chung
-  → Repository/outbox: dữ liệu và ý định bền vững
-  → Worker/provider adapter: quyền thực thi và tác động bên ngoài
+  → Application service: actor, tenant, object-level authorization
+  → Transaction/domain: state, version, approval, and shared invariants
+  → Repository/outbox: persisted data and durable intent
+  → Worker/provider adapter: execution permission and external side effects
 ~~~
 
-Mỗi đoạn bảo vệ một ranh giới khác nhau. HTTP rule có thể từ chối sớm traffic không phù hợp. Method security đặt điều kiện trên use case được gọi qua bean. Guard trong service/transaction giải quyết dữ liệu và nghiệp vụ cụ thể.
+Each segment protects a different boundary. HTTP rules can reject unsuitable traffic early. Method security enforces conditions on use cases invoked through beans. Guards inside the service/transaction resolve concrete data and business rules.
 
-Một scheduler hoặc message consumer không đi qua controller HTTP vẫn có thể gọi use case. Nếu kiểm soát chỉ nằm ở controller, đường nội bộ có thể thiếu cùng điều kiện quyền.
+A scheduler or message consumer that does not go through an HTTP controller can still invoke a use case. If controls live only in the controller, internal paths may lack the same permission checks.
 
-Ngược lại, đặt annotation trên service không tự hạn chế một script dùng credential database để sửa trực tiếp bảng. Thiết kế cần quản lý quyền dữ liệu, đường quản trị và kiến trúc phụ thuộc phù hợp với threat model.
+Conversely, placing annotations on a service does not restrict a script using database credentials from modifying tables directly. The design must manage data permissions, administrative paths, and dependency architecture in line with the threat model.
 
-## 3. Request authorization: bảo vệ đường vào HTTP
+## 3. Request authorization: protecting the HTTP entry point
 
-Spring Security hỗ trợ cấu hình quyền theo request bằng `authorizeHttpRequests`. Các matcher cần đúng thứ tự và có rule cuối phù hợp. [Spring Security 7.0: Authorize HttpServletRequests](https://docs.spring.io/spring-security/reference/7.0/servlet/authorization/authorize-http-requests.html).
+Spring Security supports request-based authorization configuration via `authorizeHttpRequests`. Matchers must be ordered correctly and have an appropriate final rule. [Spring Security 7.0: Authorize HttpServletRequests](https://docs.spring.io/spring-security/reference/7.0/servlet/authorization/authorize-http-requests.html).
 
-Ví dụ cấu hình cho hai route minh họa:
+Example configuration for two illustrative routes:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -104,29 +104,29 @@ public class SecurityConfiguration {
 }
 ~~~
 
-Mẫu giả định decoder và cơ chế xác minh token đã được cấu hình theo issuer, audience và chính sách của ứng dụng. Các dependency resource server cần có trong ứng dụng thực tế. Bài học không cung cấp một hệ thống authentication hoàn chỉnh qua đoạn cấu hình này.
+The sample assumes a decoder and token verification mechanism are already configured according to the application's issuer, audience, and policies. The resource server dependencies must be present in the actual application. This lesson does not provide a complete authentication system through this snippet.
 
-### 3.1. Rule này chứng minh gì?
+### 3.1. What does this rule prove?
 
-Với request khớp route approve, caller phải có authority tổng quát tương ứng. Rule chưa xác nhận request ID trên URL thuộc tenant nào, checker có được phép duyệt đối tượng đó hay approval có vi phạm phân tách nhiệm vụ không.
+For requests matching the approve route, the caller must hold the corresponding coarse-grained authority. The rule does not yet verify which tenant the request ID in the URL belongs to, whether the checker is allowed to approve that object, or whether the approval violates separation of duties.
 
-Các route chưa liệt kê bị deny trong mẫu. Ứng dụng thực tế cần khai báo có chủ đích những route khác như callback, error handling hoặc health endpoint theo cách triển khai của mình. Không đổi catch-all thành permit chỉ để một endpoint mới hoạt động.
+Unlisted routes are denied in the sample. Real applications must intentionally declare other routes such as callbacks, error handling, or health endpoints according to their implementation. Do not change the catch-all rule to permit just to make a new endpoint work.
 
-CSRF, CORS, session và cách browser gửi credential cần có hợp đồng riêng. Không thêm `csrf.disable()` chỉ để một ca POST qua được kiểm thử. Khi kiểm thử quyền hành động, bảo đảm request đã đáp ứng các kiểm soát độc lập cần thiết để biết lý do nó thực sự bị chặn.
+CSRF, CORS, sessions, and how the browser sends credentials require separate contracts. Do not add `csrf.disable()` just so a POST test case passes. When testing action permissions, ensure the request satisfies the required independent controls so you know the actual reason it was blocked.
 
-### 3.2. Đừng nhầm securityMatcher với requestMatchers
+### 3.2. Do not confuse securityMatcher with requestMatchers
 
-`securityMatcher` chọn phạm vi áp dụng của một `SecurityFilterChain`; `requestMatchers` đặt rule bên trong chain đã được chọn. Nếu không chain nào khớp một request, request đó không được Spring Security bảo vệ. Khi có nhiều chain, cần kiểm tra độ bao phủ và fallback chain. [Spring Security 7.0: Java Configuration](https://docs.spring.io/spring-security/reference/7.0/servlet/configuration/java.html).
+`securityMatcher` selects the scope to which a `SecurityFilterChain` applies; `requestMatchers` defines rules inside the selected chain. If no chain matches a request, that request is not protected by Spring Security. When multiple chains exist, verify coverage and the fallback chain. [Spring Security 7.0: Java Configuration](https://docs.spring.io/spring-security/reference/7.0/servlet/configuration/java.html).
 
-Ví dụ chỉ có một chain khớp `/api/**` không tự bảo vệ một endpoint `/internal/refund-repair`. `anyRequest().denyAll()` nằm trong chain đó chỉ xử lý request thuộc phạm vi chain đã chọn.
+For example, having only one chain matching `/api/**` does not automatically protect an `/internal/refund-repair` endpoint. `anyRequest().denyAll()` inside that chain only handles requests within the scope of the selected chain.
 
-Khi thêm management port, servlet path, API phiên bản cũ hoặc chain có độ ưu tiên cao hơn, phải kiểm tra request thực tế đi vào chain nào. Một cấu hình nhìn đúng trong một file chưa chứng minh mọi endpoint đang được bao phủ.
+When adding a management port, servlet path, legacy API version, or higher-priority chain, verify which chain requests actually enter. A configuration that looks right in one file does not prove every endpoint is covered.
 
-## 4. Method security: đặt điều kiện trên use case
+## 4. Method security: placing conditions on use cases
 
-Spring Boot Starter Security không tự bật method authorization. Với mô hình annotation trong bài, cần `@EnableMethodSecurity`; `@PreAuthorize` có thể khai báo ở class hoặc method. Method không có rule áp dụng sẽ không tự được bảo vệ chỉ vì method security đã bật. [Spring Security 7.0: Method Security](https://docs.spring.io/spring-security/reference/7.0/servlet/authorization/method-security.html).
+Spring Boot Starter Security does not automatically enable method authorization. With the annotation model in this lesson, `@EnableMethodSecurity` is required; `@PreAuthorize` can be declared on a class or method. Methods without an applicable rule are not automatically protected merely because method security is enabled. [Spring Security 7.0: Method Security](https://docs.spring.io/spring-security/reference/7.0/servlet/authorization/method-security.html).
 
-Một cách tổ chức cho service nhạy cảm:
+One way to structure a sensitive service:
 
 ~~~java
 @Service
@@ -134,84 +134,84 @@ Một cách tổ chức cho service nhạy cảm:
 public class RefundApprovalService {
     @PreAuthorize("hasAuthority('SCOPE_refund.approve')")
     public ApprovalReceipt approve(UUID requestId, long expectedVersion) {
-        // Actor, object policy và guard nghiệp vụ được xử lý trong use case.
+        // Actor, object policy, and business guards are handled inside the use case.
         return approvalUseCase(requestId, expectedVersion);
     }
 }
 ~~~
 
-Đây là phác thảo cấu trúc; phiên bản đầy đủ về trách nhiệm transaction xuất hiện ở phần sau. Method có rule riêng trong mẫu dùng rule đó thay cho rule class; những method còn lại thuộc rule class khi được gọi qua ranh giới proxy tương ứng.
+This is a structural sketch; the full version covering transaction responsibilities appears later. A method with its own rule in the sample uses that rule instead of the class rule; remaining methods inherit the class rule when invoked through the corresponding proxy boundary.
 
-Mặc định deny ở class là một lựa chọn thiết kế cho bề mặt use case này. Nó cần review và test khi thêm public method mới; không phải một cơ chế tự động bảo vệ mọi helper, repository và code trong cùng tiến trình.
+Default-deny at the class level is a design choice for this use-case surface. It requires review and testing whenever a new public method is added; it is not an automatic mechanism protecting all helpers, repositories, and code in the same process.
 
-### 4.1. Route rule và method rule có thể cùng cần thiết
+### 4.1. Both route rules and method rules may be needed
 
-Trong ví dụ, cả route approve và method approve yêu cầu cùng authority. Sự lặp có chủ đích bảo vệ hai đường vào khác nhau:
+In the example, both the approve route and the approve method require the same authority. This intentional duplication protects two different entry paths:
 
-- Request HTTP không đủ quyền bị chặn trước khi tới use case.
-- Caller trong ứng dụng gọi bean qua method boundary cũng phải đáp ứng rule.
+- Unauthorized HTTP requests are blocked before reaching the use case.
+- In-application callers invoking the bean through the method boundary must also satisfy the rule.
 
-Cần kiểm thử mỗi ranh giới riêng. Nếu chỉ gọi HTTP và thấy bị chặn, chưa biết method security có đang hoạt động hay toàn bộ kết quả chỉ đến từ filter chain.
+Each boundary must be tested separately. Observing that an HTTP call is blocked does not establish whether method security is active or whether the entire result came from the filter chain.
 
-### 4.2. Authority và object policy không nên bị trộn nghĩa
+### 4.2. Authorities and object policies should not be conflated
 
-Authority `SCOPE_refund.approve` thể hiện khả năng tổng quát theo hợp đồng token/ứng dụng. Object policy có thể yêu cầu thêm membership đang hoạt động, phạm vi chi nhánh, đối tượng được phân công và giới hạn giá trị.
+The `SCOPE_refund.approve` authority represents a general capability under the token/application contract. Object policy may additionally require active membership, branch scope, object assignment, and value limits.
 
-Nếu biểu thức SpEL trở nên dài, phụ thuộc nhiều truy vấn và state thay đổi, cần phân chia trách nhiệm rõ: rule nào là điều kiện method-level, rule nào phải được đánh giá trên dữ liệu được cập nhật nhất quán. Không dùng một biểu thức phức tạp như cách che mất ranh giới transaction.
+If a SpEL expression becomes long and depends on multiple queries and mutable state, separate responsibilities clearly: which rules are method-level conditions, and which rules must be evaluated against consistently updated data. Do not use a complex expression in a way that obscures the transaction boundary.
 
-## 5. Actor và tenant phải có nguồn đáng tin
+## 5. Actor and tenant must come from trusted sources
 
-Một command HTTP có thể chứa request ID và expected version. Các trường như actor, role, tenant thực sự có quyền hoặc maker/checker person ID phải được giải quyết từ nguồn có thẩm quyền.
+An HTTP command can contain the request ID and expected version. Fields such as actor, role, the tenant actually authorized, or maker/checker person ID must be resolved from an authoritative source.
 
-### 5.1. Hợp đồng của adapter CurrentActor
-
-~~~text
-Đọc Authentication từ ngữ cảnh bảo mật của lần gọi hiện tại.
-Yêu cầu loại principal và trạng thái xác thực đúng hợp đồng ứng dụng.
-Giải quyết danh tính bằng issuer + subject hoặc mapping tương đương.
-Xác minh membership/scope tenant theo policy được chọn.
-Trả Actor nội bộ gồm danh tính, tenant và person reference cần thiết.
-Thiếu hoặc không tin cậy dữ liệu thì không tự tạo actor đặc quyền.
-~~~
-
-Trong resource server JWT, Spring cung cấp cơ chế xác minh token và chuyển scope thành authority theo cấu hình; cách mặc định dùng prefix `SCOPE_`. Principal và claim cần được hiểu theo hợp đồng của issuer. [Spring Security 7.0: Resource Server JWT](https://docs.spring.io/spring-security/reference/7.0/servlet/oauth2/resource-server/jwt.html).
-
-Một JWT hợp lệ không tự chứng minh caller được hành động trên mọi object hoặc membership chưa từng thay đổi từ lúc token được phát. Ứng dụng cần quyết định dữ liệu nào được chấp nhận từ token, dữ liệu nào phải tra cứu và giới hạn độ cũ nào cho phép.
-
-### 5.2. Tenant trong request là dữ liệu cần kiểm tra
-
-Nếu API hỗ trợ chọn tenant bằng URL/header, giá trị đó là **scope được yêu cầu**. Adapter phải đối chiếu nó với quyền của principal. Không đổi CurrentActor sang tenant mới chỉ vì client gửi một header khác.
-
-Nếu người dùng có nhiều tenant, hãy mô tả cách chọn một scope hoạt động có xác minh. Query repository vẫn cần tenant đã được giải quyết, không dùng tenant chưa kiểm tra từ payload.
-
-Không dùng `authentication.name` như mặc định luôn là person ID toàn cục. Một subject có thể chỉ duy nhất trong issuer; hai account cũng có thể thuộc cùng một con người khi kiểm tra phân tách nhiệm vụ.
-
-### 5.3. Đừng công khai đường dựng Actor đặc quyền
-
-Nếu use case nhận `Actor` từ controller mà không phân biệt đối tượng nội bộ với dữ liệu client, một đường batch hoặc test helper có thể truyền actor giả. Trong mẫu phía sau, service tự gọi adapter CurrentActor để giải quyết caller của ranh giới đang được bảo vệ.
-
-Đường machine-to-machine hoặc delegated command cần cơ chế xác minh riêng. Không tự gán `SYSTEM` khi thiếu SecurityContext hoặc khi parser không hiểu principal.
-
-## 6. Quyền theo đối tượng phải gắn với dữ liệu được dùng
-
-Một trình tự hợp lý cho approve:
+### 5.1. Contract of the CurrentActor adapter
 
 ~~~text
-1. Method boundary kiểm tra authority tổng quát.
-2. Service giải quyết Actor hiện tại từ nguồn đáng tin.
-3. Tải request bằng tenant + ID theo cơ chế đồng thời đã thiết kế.
-4. Kiểm tra Actor có quyền approve chính request này.
-5. Kiểm tra state, workflowVersion, phân tách và nội dung trình duyệt.
-6. Ghi approval, trạng thái và bằng chứng nhất quán.
+Read Authentication from the security context of the current invocation.
+Require the principal type and authenticated status matching the application contract.
+Resolve identity by issuer + subject or equivalent mapping.
+Verify tenant membership/scope according to the chosen policy.
+Return an internal Actor containing identity, tenant, and required person reference.
+If data is missing or untrusted, do not synthesize a privileged actor.
 ~~~
 
-Kiểm tra trước bằng object A rồi cập nhật object B từ body tạo một khoảng hở. Vì vậy, định danh dùng cho policy, repository và thay đổi phải thống nhất.
+In a JWT resource server, Spring provides token verification and converts scopes into authorities according to configuration; the default uses the `SCOPE_` prefix. Principals and claims must be interpreted under the issuer's contract. [Spring Security 7.0: Resource Server JWT](https://docs.spring.io/spring-security/reference/7.0/servlet/oauth2/resource-server/jwt.html).
 
-Nếu một early check tải request để quyết định allow, request vẫn có thể thay đổi trước lúc body cập nhật. Những guard phụ thuộc dữ liệu biến động phải được bảo vệ tại ranh giới cập nhật phù hợp; early check hỗ trợ từ chối sớm nhưng không thay thế điều đó.
+A valid JWT does not by itself prove the caller is allowed to act on every object or that membership has not changed since the token was issued. The application must decide which data is accepted from the token, which data must be looked up, and what staleness bound is permitted.
 
-### 6.1. Query có scope là một lớp bảo vệ
+### 5.2. Tenant in a request is data that must be verified
 
-Repository có thể cung cấp port như:
+If an API supports selecting a tenant via URL/header, that value is a **requested scope**. The adapter must cross-check it against the principal's permissions. Do not switch `CurrentActor` to a new tenant just because the client sent a different header.
+
+If a user belongs to multiple tenants, specify how a verified active scope is selected. Repository queries still require the resolved tenant, never an unverified tenant from the payload.
+
+Do not assume `authentication.name` is always a global person ID. A subject may only be unique within an issuer; two accounts may also belong to the same human when checking separation of duties.
+
+### 5.3. Do not expose a path to construct a privileged Actor
+
+If a use case accepts an `Actor` from the controller without distinguishing internal objects from client data, a batch path or test helper could pass a forged actor. In the pattern below, the service itself invokes the `CurrentActor` adapter to resolve the caller at the protected boundary.
+
+Machine-to-machine paths or delegated commands require their own verification mechanism. Do not fall back to `SYSTEM` when `SecurityContext` is missing or when a parser does not recognize the principal.
+
+## 6. Object-level authorization must be bound to the data being used
+
+A sound sequence for approval:
+
+~~~text
+1. The method boundary checks the coarse-grained authority.
+2. The service resolves the current Actor from a trusted source.
+3. Load the request by tenant + ID under the designed concurrency mechanism.
+4. Check that the Actor is permitted to approve this specific request.
+5. Check state, workflowVersion, separation of duties, and the content submitted for approval.
+6. Persist the approval, state, and evidence consistently.
+~~~
+
+Checking object A up front and then updating object B from the body creates a gap. Therefore, the identifiers used for policy, repository, and mutation must be consistent.
+
+If an early check loads the request to decide allow, the request can still change before the body updates it. Guards that depend on mutable data must be protected at the appropriate update boundary; early checks support early rejection but do not replace that protection.
+
+### 6.1. Scoped queries are one layer of defense
+
+A repository can expose a port such as:
 
 ~~~java
 Optional<RefundRequest> lockByTenantAndId(
@@ -219,17 +219,17 @@ Optional<RefundRequest> lockByTenantAndId(
         UUID requestId);
 ~~~
 
-Tên method không tự tạo lock. Implementation phải hiện thực đúng lock/version contract và có kiểm thử cạnh tranh. Query theo tenant giúp tránh tải nhầm dữ liệu scope khác, nhưng vẫn chưa chứng minh quyền của từng checker trong cùng tenant.
+The method name does not create a lock by itself. The implementation must enforce the lock/version contract and have concurrency tests. Filtering by tenant prevents loading data from another scope, but it still does not prove a specific checker's permission within the same tenant.
 
-### 6.2. Thứ tự lỗi cần hạn chế lộ dữ liệu
+### 6.2. Error ordering should limit data disclosure
 
-Caller không có quyền biết request tồn tại không nên nhận chi tiết số tiền, maker hoặc trạng thái duyệt. Chọn hợp đồng lỗi không tiết lộ object ngoài scope; dùng reason nội bộ có phân quyền cho điều tra.
+A caller without permission to know a request exists should not receive amount, maker, or approval-status details. Choose an error contract that does not disclose out-of-scope objects; use access-controlled internal reasons for investigation.
 
-Không làm lộ entity nhạy cảm rồi mới dựa vào client để ẩn field. Response projection, query scope và kiểm tra read policy cũng thuộc ranh giới phân quyền.
+Do not expose sensitive entities and rely on the client to hide fields. Response projections, query scoping, and read-policy checks also belong to the authorization boundary.
 
-## 7. Application service: quyết định quyền và cập nhật trong một use case
+## 7. Application service: authorization decisions and updates in one use case
 
-Mẫu sau thay thế phác thảo service ở phần 4. Nó minh họa một lần duyệt, chưa hiện thực ledger idempotency hay luồng chuyển tiền. Các kiểu miền, exception và repository là **hợp đồng do ứng dụng tự định nghĩa**, không phải API sẵn có của Spring. Phần import chỉ liệt kê Java và Spring; cần hiện thực các hợp đồng miền để chạy trong ứng dụng.
+The sample below replaces the service sketch in Section 4. It illustrates a single approval step and does not implement ledger idempotency or payout execution. The domain types, exceptions, and repositories are **application-defined contracts**, not built-in Spring APIs. The imports list only Java and Spring; the domain contracts must be implemented to run in an application.
 
 ~~~java
 import java.time.Clock;
@@ -286,49 +286,49 @@ public class RefundApprovalService {
 }
 ~~~
 
-### 7.1. Các hợp đồng cần hiện thực
+### 7.1. Contracts that must be implemented
 
-| Thành phần | Trách nhiệm bắt buộc trong mẫu |
+| Component | Required responsibility in the sample |
 |---|---|
-| `CurrentActor.require()` | Giải quyết principal và tenant đã xác minh; từ chối khi thiếu ngữ cảnh hợp lệ |
-| `lockByTenantAndId` | Query đúng tenant, khóa bản ghi đến hết transaction theo hợp đồng database đã chọn |
-| `policy.requireCanApprove` | Kiểm tra scope, membership, phân công và giới hạn quyền trên request đã tải; từ chối trước mutation |
-| `requireWorkflowVersion` | So sánh version phía server với version người duyệt đã xem; dữ liệu client chỉ là điều kiện đồng thời |
-| `requirePendingApproval` | Chỉ cho phép chuyển từ trạng thái chờ duyệt |
-| `requireIndependentChecker` | Kiểm tra định danh người duyệt khác người tạo theo policy; hai account không nhất thiết là hai người |
-| `requireSubmittedSnapshotUnchanged` | Bảo đảm nội dung trọng yếu hiện tại đúng snapshot được trình duyệt |
-| `approve` | Tạo approval gắn với tenant, request, người duyệt, content version/snapshot; đổi trạng thái và tăng workflow version |
-| `save` và `evidence.append` | Ghi aggregate cùng bằng chứng thành công trong cùng transaction, cùng tài nguyên giao dịch của mẫu |
+| `CurrentActor.require()` | Resolve verified principal and tenant; reject when valid context is missing |
+| `lockByTenantAndId` | Query within tenant, lock record until end of transaction per chosen database contract |
+| `policy.requireCanApprove` | Check scope, membership, assignment, and authority limits on the loaded request; reject before mutation |
+| `requireWorkflowVersion` | Compare server-side version with the version the approver reviewed; client input is only a concurrency condition |
+| `requirePendingApproval` | Only allow transition from the pending-approval state |
+| `requireIndependentChecker` | Verify approver identity differs from maker per policy; two accounts are not necessarily two people |
+| `requireSubmittedSnapshotUnchanged` | Ensure current material content matches the snapshot submitted for approval |
+| `approve` | Create approval bound to tenant, request, approver, and content version/snapshot; transition state and increment workflow version |
+| `save` and `evidence.append` | Persist aggregate and success evidence in the same transaction and same transactional resource in the sample |
 
-`ApprovalReceipt` là kết quả duyệt, không phải bằng chứng đã chuyển tiền. Nội dung trọng yếu có thể gồm số tiền, tiền tệ, tài khoản nhận và lý do hoàn tiền. Mọi đường sửa các trường này phải làm mất hiệu lực approval cũ hoặc tạo revision mới theo quy tắc miền.
+`ApprovalReceipt` is the approval result, not proof that funds were transferred. Material content may include amount, currency, beneficiary account, and refund reason. Any path modifying these fields must invalidate prior approvals or create a new revision per domain rules.
 
-Mẫu dùng một workflow version để phát hiện màn hình duyệt đã cũ. Vì vậy, **mọi sửa đổi nội dung trọng yếu cũng phải tăng workflow version**. Nếu mô hình tách riêng content version và workflow version, command cần mang đủ điều kiện để ràng buộc nội dung người dùng đã xem. Không chỉ kiểm tra version trạng thái rồi duyệt một nội dung khác.
+The sample uses a single workflow version to detect stale approval screens. Therefore, **every modification to material content must also increment the workflow version**. If the model separates content version and workflow version, the command must carry enough preconditions to bind the exact content the user reviewed. Do not check only the state version and approve different content.
 
-### 7.2. Annotation transaction cần hạ tầng thực thi
+### 7.2. Transaction annotations require runtime infrastructure
 
-Cần có transaction manager phù hợp và cơ chế transaction annotation được bật, chẳng hạn `@EnableTransactionManagement` khi tự cấu hình. Với chế độ proxy, lời gọi phải đi qua proxy. Mẫu chọn `rollbackFor = Exception.class` để các lỗi kiểm tra phát ra từ thân method làm rollback theo cấu hình đó; không bắt lỗi rồi trả thành công. Tham chiếu: [Spring Framework 7.0: Using @Transactional](https://docs.spring.io/spring-framework/reference/7.0/data-access/transaction/declarative/annotations.html).
+A suitable transaction manager and enabled transaction annotation support—such as `@EnableTransactionManagement` when configuring manually—are required. In proxy mode, calls must go through the proxy. The sample sets `rollbackFor = Exception.class` so validation errors thrown from the method body trigger rollback under that configuration; do not catch errors and return success. Reference: [Spring Framework 7.0: Using @Transactional](https://docs.spring.io/spring-framework/reference/7.0/data-access/transaction/declarative/annotations.html).
 
-`@Transactional` không tự khóa một request, tạo unique constraint hay bảo vệ một giới hạn tổng trên nhiều request. Các cơ chế đó thuộc hợp đồng repository và database. Nếu evidence dùng database khác hoặc gọi dịch vụ audit qua HTTP, annotation ở đây không tự làm hai nơi commit nguyên tử.
+`@Transactional` does not by itself lock a request, create a unique constraint, or protect an aggregate limit across multiple requests. Those mechanisms belong to repository and database contracts. If evidence uses a different database or calls an audit service over HTTP, this annotation does not make both places commit atomically.
 
-`@PreAuthorize` trong mẫu kiểm tra authority; object policy và guard phụ thuộc dữ liệu nằm trong thân method có transaction. Không suy rằng một bean được gọi từ SpEL đã chạy trong transaction của method chỉ vì method có cả hai annotation. Thứ tự advisor phải được thiết kế nếu ứng dụng phụ thuộc vào điều đó.
+`@PreAuthorize` in the sample checks the authority; object policy and data-dependent guards live in the transactional method body. Do not assume a bean invoked from SpEL already executes inside the method's transaction merely because the method has both annotations. Advisor ordering must be designed explicitly if the application relies on it.
 
-### 7.3. Chọn cơ chế đồng thời theo bất biến
+### 7.3. Choose concurrency mechanisms based on invariants
 
-Với khóa request, hai checker cùng duyệt một request sẽ được tuần tự hóa trên bản ghi đó. Sau khi transaction thứ nhất commit, transaction thứ hai cần đọc trạng thái/version mới và từ chối chuyển trạng thái lần nữa.
+With request locking, two checkers approving the same request are serialized on that record. After the first transaction commits, the second transaction reads the new state/version and rejects another transition.
 
-Nếu dùng optimistic locking thay cho khóa bi quan, repository phải kiểm tra version tại write và xử lý conflict. Không phát tác động ngoài trước khi biết write/commit đã thành công. `expectedVersion` do client gửi hỗ trợ phát hiện dữ liệu cũ; người có version đúng vẫn phải có quyền.
+If optimistic locking is used instead of pessimistic locking, the repository must verify the version at write time and handle conflicts. Do not emit external side effects before knowing the write/commit succeeded. Client-supplied `expectedVersion` helps detect stale data; a caller with the current version must still have permission.
 
-Một giới hạn tổng như "mỗi checker chỉ được duyệt tối đa X trong ngày" cần bảo vệ cả dữ liệu tổng hợp tương ứng. Khóa hai request khác nhau không ngăn hai transaction cùng vượt giới hạn đó.
+An aggregate limit such as "each checker may approve at most X per day" requires protecting the corresponding aggregate data as well. Locking two different requests does not prevent two transactions from jointly exceeding that limit.
 
-Membership hoặc policy cũng có thể thay đổi đồng thời. Transaction và khóa trên request **không tự khóa dữ liệu quyền**. Ứng dụng cần xác định thời điểm quyền có hiệu lực: tại quyết định được chấp nhận, hay phải phối hợp việc thu hồi quyền với cập nhật nghiệp vụ bằng khóa/version/protocol riêng. Ghi lại policy version giúp điều tra; bản thân việc ghi version chưa ngăn race.
+Membership or policies can also change concurrently. Transactions and locks on the request **do not automatically lock authorization data**. The application must define when permissions take effect: at decision acceptance, or whether revocation must be coordinated with business updates using dedicated locks, versions, or protocols. Recording the policy version aids investigation; merely recording the version does not prevent races.
 
-## 8. Proxy Spring: annotation chỉ cưỡng chế trên đường gọi phù hợp
+## 8. Spring proxies: annotations enforce only on valid call paths
 
-Trong mô hình Spring AOP dùng proxy, lời gọi `this.method()` không đi qua advice của proxy. Với proxy dựa trên lớp, `private` hoặc `final` method không thể được advice theo cơ chế override; `final` class không thể được tạo subclass proxy. Hãy xác định loại proxy thực tế. [Spring Framework 7.0: Proxying Mechanisms](https://docs.spring.io/spring-framework/reference/7.0/core/aop/proxying.html).
+In Spring AOP proxy mode, `this.method()` calls do not pass through proxy advice. With class-based proxies, `private` or `final` methods cannot be advised via overriding; `final` classes cannot be subclassed for proxying. Verify the actual proxy type in use. [Spring Framework 7.0: Proxying Mechanisms](https://docs.spring.io/spring-framework/reference/7.0/core/aop/proxying.html).
 
-### 8.1. Một đường gọi làm yếu điều kiện quyền
+### 8.1. A call path that weakens authorization conditions
 
-Phác thảo dưới đây cố ý có lỗi; `performApproval` đại diện cho thân xử lý cập nhật:
+The sketch below is intentionally flawed; `performApproval` represents the update logic:
 
 ~~~java
 @Service
@@ -346,40 +346,40 @@ public class UnsafeRefundWorkflow {
 }
 ~~~
 
-Caller đi qua proxy vào `reviewAndApprove` chỉ gặp điều kiện đã đăng nhập của method ngoài. Lời gọi `this.approve` không kích hoạt riêng kiểm tra authority và transaction advice đặt ở method trong. Nếu có transaction từ caller thì thân xử lý có thể vẫn chạy trong transaction đó; điều này không chứng minh annotation bên trong đã có hiệu lực.
+A caller entering `reviewAndApprove` through the proxy only encounters the authenticated check on the outer method. The `this.approve` call does not trigger the authority check or transaction advice declared on the inner method. Even if a transaction already exists from the caller, the body may still run inside that transaction; this does not prove the inner annotations took effect.
 
-Cách tổ chức cho tình huống này là chuyển use case duyệt sang bean `RefundApprovalService` ở phần 7 và inject bean đó vào bean điều phối. Bean điều phối gọi `approvalService.approve(...)` qua proxy. Giữ các guard miền trong use case để mọi đường duyệt cùng tuân theo một hợp đồng.
+The clean structure for this situation is to move the approval use case to the `RefundApprovalService` bean in Section 7 and inject that bean into the orchestrating bean. The orchestrating bean calls `approvalService.approve(...)` through the proxy. Keep domain guards inside the use case so every approval path follows one contract.
 
-Nếu một helper chỉ là chi tiết nội bộ của use case đã được bảo vệ, nó có thể là method private bình thường. Đừng coi annotation đặt trên helper là ranh giới phân quyền độc lập.
+If a helper is strictly an internal detail of an already-protected use case, it can be a normal private method. Do not treat annotations on helpers as independent authorization boundaries.
 
-### 8.2. Những đường gọi khác cần kiểm tra
+### 8.2. Other call paths to inspect
 
-| Đường gọi | Điều cần chứng minh |
+| Call path | What must be proven |
 |---|---|
-| Controller inject service | Reference được inject là bean được quản lý, rule và transaction được kích hoạt khi gọi |
-| Consumer/scheduler inject service | Có principal/machine policy phù hợp và đi qua cùng ranh giới use case |
-| `new RefundApprovalService(...)` | Đối tượng được dựng thủ công không tự có proxy Spring; không dùng cách này cho đường chạy cần advice |
-| Gọi trong cùng instance | Không trông chờ method advice ở lời gọi nội bộ; kiểm tra điều kiện tại entry point thực tế |
-| Repository được inject trực tiếp vào controller quản trị | Đường này có thể tránh application service; phải có thiết kế quyền và guard riêng hoặc đổi phụ thuộc |
-| Unit test dựng service bằng `new` | Có thể kiểm tra guard thuần Java, nhưng chưa kiểm tra cưỡng chế annotation |
+| Controller injects service | The injected reference is a managed bean; rules and transactions activate on call |
+| Consumer/scheduler injects service | Has appropriate principal/machine policy and passes through the same use-case boundary |
+| `new RefundApprovalService(...)` | Manually instantiated objects do not get a Spring proxy; never use this on paths requiring advice |
+| Same-instance call | Do not rely on method advice for internal calls; enforce conditions at the actual entry point |
+| Repository injected directly into admin controller | This path can bypass application services; must have its own permission/guard design or change dependency |
+| Unit test instantiating service with `new` | Can test pure Java guards, but does not verify annotation enforcement |
 
-Chỉ thêm annotation khi review code chưa đủ. Cần vẽ được caller nào giữ reference nào và lời gọi nào thực sự đi qua proxy.
+Adding annotations during code review alone is not enough. You must trace which caller holds which reference and which calls actually traverse a proxy.
 
-## 9. Kiểm tra sau khi trả kết quả không thay thế guard trước mutation
+## 9. Post-execution checks do not replace pre-mutation guards
 
-`@PostAuthorize` đánh giá kết quả sau khi method chạy. Không dùng nó làm điều kiện chính cho command ghi dữ liệu; tài liệu Spring cũng lưu ý tránh cách này với database write. [Spring Security 7.0: Authorization Method Results](https://docs.spring.io/spring-security/reference/7.0/servlet/authorization/method-security.html#_authorization_method_results_with_postauthorize).
+`@PostAuthorize` evaluates after the method executes. Do not use it as the primary guard for write commands; Spring documentation also advises against this pattern for database writes. [Spring Security 7.0: Authorization Method Results](https://docs.spring.io/spring-security/reference/7.0/servlet/authorization/method-security.html#_authorization_method_results_with_postauthorize).
 
-Giả sử method cập nhật trạng thái, gọi provider rồi mới kiểm tra owner trên `returnObject`. Khi bị từ chối, provider đã có thể nhận lệnh. Việc rollback database không thu hồi được tác động đó. Với nhiều advisor, còn phải xác định chính xác transaction đã commit ở thời điểm nào.
+Suppose a method updates state, calls a provider, and only then checks ownership on `returnObject`. When denied, the provider may already have received the command. Database rollback cannot undo that effect. With multiple advisors, you also must determine exactly when the transaction committed.
 
-Đối với read use case, kiểm tra kết quả có thể là một lớp bổ sung nếu việc đọc không tạo tác động và dữ liệu không thoát qua cache, log hoặc callback trước đó. Query theo scope và trả projection tối thiểu vẫn giúp giới hạn dữ liệu được tải.
+For read use cases, result checks can serve as an additional layer if reading creates no side effects and data cannot leak beforehand via caches, logs, or callbacks. Scoped queries and minimal projections still help restrict what gets loaded.
 
-Tương tự, lọc collection sau khi đọc không tự giải quyết quyền trên tổng số kết quả, phân trang hay aggregate. Một response đã bỏ các dòng không được phép vẫn có thể để lộ count hoặc tổng tiền nếu phép tổng hợp lấy toàn bộ tenant. Hợp đồng read phải bảo vệ cả metadata lẫn từng item.
+Similarly, filtering collections after reading does not solve authorization on total counts, pagination, or aggregates. A response with unauthorized rows removed can still leak counts or total amounts if the aggregation spanned the whole tenant. Read contracts must protect both metadata and individual items.
 
-## 10. Worker, retry và idempotency cũng cần ranh giới quyền
+## 10. Workers, retries, and idempotency also need permission boundaries
 
-### 10.1. Tách duyệt khỏi thực thi tác động
+### 10.1. Separate approval from effect execution
 
-Một state machine minh họa:
+An illustrative state machine:
 
 ~~~text
 DRAFT
@@ -390,85 +390,85 @@ DRAFT
   → SUCCEEDED
 ~~~
 
-Các chuyển trạng thái hủy, thất bại hoặc thử lại cần được khai báo riêng. Authority duyệt không mặc nhiên cấp quyền tạo execution, đổi tài khoản nhận hoặc đánh dấu thành công. Mỗi use case bảo vệ transition mà nó sở hữu.
+Cancel, fail, or retry transitions must be declared explicitly. Approval authority does not implicitly grant permission to create executions, change beneficiary accounts, or mark operations succeeded. Each use case protects the transitions it owns.
 
-Nếu cần phát sự kiện `RefundApproved`, có thể ghi outbox cùng transaction duyệt. Sự kiện cho biết một quyết định đã được ghi nhận; nó không tự cho phép consumer thực hiện mọi hành động có liên quan. Luồng tạo execution vẫn phải xác nhận approval hợp lệ với đúng nội dung và trạng thái hiện tại theo hợp đồng của hệ thống.
+If a `RefundApproved` event must be emitted, an outbox record can be written in the same approval transaction. The event states that a decision was recorded; it does not authorize consumers to perform arbitrary related actions. The execution-creation flow must still validate that the approval is valid for the current content and state per the system's contract.
 
-### 10.2. Không giả định SecurityContext tự đi theo thread hay message
+### 10.2. Do not assume SecurityContext follows threads or messages
 
-Spring Security thường lưu SecurityContext theo thread. Khi chuyển công việc sang thread khác, cần cơ chế truyền ngữ cảnh có chủ đích; Spring cung cấp các wrapper như `DelegatingSecurityContextRunnable` và executor liên quan. [Spring Security 7.0: Concurrency Support](https://docs.spring.io/spring-security/reference/7.0/servlet/integrations/concurrency.html).
+Spring Security typically stores `SecurityContext` per thread. When offloading work to another thread, intentional context propagation is required; Spring provides wrappers such as `DelegatingSecurityContextRunnable` and related executors. [Spring Security 7.0: Concurrency Support](https://docs.spring.io/spring-security/reference/7.0/servlet/integrations/concurrency.html).
 
-Truyền ngữ cảnh trong cùng tiến trình không phải một giao thức ủy quyền bền vững cho message queue. Consumer ở tiến trình khác cần xác minh nguồn lệnh, actor máy, tenant và phạm vi được phép theo cơ chế riêng.
+In-process context propagation is not a durable authorization protocol across message queues. A consumer in another process must verify command origin, machine actor, tenant, and permitted scope via its own mechanism.
 
-Một command bất đồng bộ có thể lưu `tenantId`, `requestId`, `initiatedBy`, `approvedContentVersion`, `decisionId`, `commandId` và policy version. Các field này chỉ đáng tin khi đến từ producer đã được kiểm soát và được consumer đối chiếu với dữ liệu có thẩm quyền. JSON tự ghi `initiatedBy = admin` không tạo ra quyền.
+An asynchronous command may store `tenantId`, `requestId`, `initiatedBy`, `approvedContentVersion`, `decisionId`, `commandId`, and policy version. These fields are trustworthy only when produced by a controlled producer and verified by the consumer against authoritative data. JSON self-reporting `initiatedBy = admin` creates no authority.
 
-Phân biệt người khởi tạo, người phê duyệt và principal đang thực thi. Nếu worker dùng service account, account đó chỉ cần quyền cho loại command và tenant mà nó được phân công. Không fallback sang quyền hệ thống khi thiếu ngữ cảnh.
+Distinguish the initiator, the approver, and the executing principal. If a worker uses a service account, that account needs permission only for the command types and tenants assigned to it. Never fall back to system privileges when context is missing.
 
-Hệ thống phải quyết định một lệnh đã chấp nhận có tiếp tục hợp lệ sau khi người khởi tạo bị thu hồi quyền hay không. Với hành động rủi ro cao, bước thực thi có thể cần kiểm tra lại điều kiện hiện thời. Quyết định này phải được mô tả theo workflow; không để retry vô tình chọn chính sách khác lần chạy đầu.
+The system must decide whether an accepted command remains valid after the initiator's permissions are revoked. For high-risk actions, execution may need to re-verify current conditions. This decision must be specified per workflow; do not let retries accidentally adopt a different policy from the initial run.
 
-### 10.3. Request trùng không được đi vòng authorization
+### 10.3. Duplicate requests must not bypass authorization
 
-Service ở phần 7 dùng state/version để ngăn phê duyệt lần hai. Nếu gửi lại cùng request và version sau khi lần đầu commit, kết quả có thể là conflict; mẫu chưa hứa trả lại cùng receipt.
+The service in Section 7 uses state/version to prevent a second approval. Resending the same request and version after the first commits may produce a conflict; that sample does not yet promise returning the same receipt.
 
-Để hỗ trợ retry trả cùng kết quả, cần ledger idempotency với phạm vi khóa và fingerprint rõ ràng, chẳng hạn:
+To support retries returning the same result, an idempotency ledger with an explicit key scope and fingerprint is required, for example:
 
 ~~~text
 key scope = tenant + actor/delegation scope + action + client key
-fingerprint = request ID + command fields trọng yếu + expected version
-stored result = receipt tối thiểu + operation ID + trạng thái xử lý
+fingerprint = request ID + material command fields + expected version
+stored result = minimal receipt + operation ID + processing status
 ~~~
 
-Scope có thể khác tùy nghiệp vụ, nhưng phải ngăn một caller lấy được kết quả riêng tư của caller khác. Cùng key và khác fingerprint phải bị từ chối theo hợp đồng API. Claim key, ghi thay đổi và lưu kết quả cần nhất quán, có unique constraint/cơ chế đồng thời phù hợp.
+The scope may vary by business needs, but must prevent one caller from retrieving another caller's private results. Same key with a different fingerprint must be rejected per the API contract. Claiming the key, persisting changes, and storing the result must be consistent, with appropriate unique constraints and concurrency control.
 
-**Trước khi trả receipt đã lưu, vẫn phải xác thực caller và kiểm tra quyền đọc kết quả đó trong scope hiện tại.** Nhánh replay cần nhận diện một lệnh đã hoàn tất mà không yêu cầu trạng thái vẫn là chờ duyệt; nếu áp lại toàn bộ guard chuyển trạng thái, lần retry hợp lệ có thể bị từ chối chỉ vì lần đầu đã thành công. Điều này không cho phép bỏ object authorization.
+**Before returning a stored receipt, you must still authenticate the caller and verify permission to read that result in the current scope.** The replay branch must recognize an already-completed command without requiring the state to still be pending approval; re-applying all transition guards would reject valid retries merely because the first attempt succeeded. This does not permit skipping object authorization.
 
-Đối với provider, outbox có thể phát lại. Consumer phải nhận diện command trùng, dùng khả năng deduplicate của provider khi có, và đối soát kết quả không rõ sau timeout. Annotation phân quyền và transaction database không tự bảo đảm tác động ngoài xảy ra đúng một lần.
+On the provider side, the outbox may redeliver. Consumers must detect duplicate commands, use provider deduplication capabilities where available, and reconcile uncertain outcomes after timeouts. Authorization annotations and database transactions do not by themselves guarantee external side effects occur exactly once.
 
-## 11. Lỗi và audit phải phản ánh đúng quyết định
+## 11. Errors and audits must accurately reflect decisions
 
-| Tình huống | Ý nghĩa cần giữ trong hợp đồng |
+| Situation | Meaning to preserve in the contract |
 |---|---|
-| Không có credential hợp lệ | Authentication chưa đạt; với bearer API thường được xử lý bằng response 401 theo cấu hình |
-| Caller hợp lệ nhưng thiếu authority hoặc object policy không cho phép | Từ chối quyền; có thể là 403, hoặc phản hồi che sự tồn tại của object theo policy |
-| Object không thấy trong scope | Không trả dữ liệu ngoài scope; phân biệt lý do nội bộ với thông điệp public |
-| Caller có quyền nhưng state/version không còn phù hợp | Conflict nghiệp vụ, chẳng hạn 409 theo hợp đồng API; không tự đổi thành "đã duyệt thành công" |
-| Lỗi lưu dữ liệu/evidence | Không trả receipt thành công khi transaction không commit |
+| No valid credentials | Authentication failed; for bearer APIs usually handled with a 401 response per configuration |
+| Valid caller lacking authority or disallowed by object policy | Permission denied; may be 403, or a response hiding object existence per policy |
+| Object not visible in scope | Do not return out-of-scope data; separate internal reason from public message |
+| Authorized caller but state/version no longer valid | Business conflict, such as 409 per API contract; never silently turn into "approved successfully" |
+| Failure saving data/evidence | Never return a success receipt when the transaction did not commit |
 
-Không ánh xạ mọi exception thành 403: cách đó che mất lỗi hệ thống và conflict. Cũng không bắt `AccessDeniedException` rồi trả HTTP 200 với một object nhạy cảm. Bên ngoài HTTP, caller cần xử lý lỗi từ chối rõ ràng; không có response HTTP tự xuất hiện trong message consumer.
+Do not map every exception to 403: that hides system errors and conflicts. Nor catch `AccessDeniedException` and return HTTP 200 with a sensitive object. Outside HTTP, callers must handle denial errors explicitly; HTTP responses do not appear automatically inside message consumers.
 
-Bằng chứng thành công có thể gồm tenant, request ID, action, định danh actor đã giải quyết, người được ủy quyền nếu có, version/snapshot được duyệt, policy version và correlation/command ID. Chọn dữ liệu tối thiểu đủ truy vết; không lưu bearer token hoặc toàn bộ payload nhạy cảm vào log.
+Success evidence can include tenant, request ID, action, resolved actor identity, delegator if applicable, approved version/snapshot, policy version, and correlation/command ID. Pick the minimal data needed for traceability; do not log bearer tokens or full sensitive payloads.
 
-Trong mẫu, evidence thành công cùng transaction sẽ rollback khi mutation thất bại. Sự kiện **từ chối** cần kênh ghi nhận riêng nếu muốn giữ sau rollback; xác định hành vi khi kênh đó lỗi và tránh biến log thành đường rò rỉ dữ liệu. Một ca bị từ chối có thể có security event, nhưng không được có approval, outbox thực thi hoặc thay đổi số dư ngoài ý muốn.
+In the sample, success evidence in the same transaction rolls back when mutation fails. **Denial** events need a separate recording channel if they must survive rollback; define behavior when that channel fails and avoid turning logs into a data-leak vector. A denied attempt may produce a security event, but must never produce an approval, execution outbox entry, or unintended balance change.
 
-## 12. Kiểm thử từng ranh giới và tác động sau cùng
+## 12. Testing each boundary and final effects
 
-Một response 403 chưa chứng minh đúng rule đã chạy. Nó có thể do CSRF, route rule hoặc object policy. Cần thiết kế dữ liệu đầu vào để ca kiểm thử chỉ đi tới ranh giới đang cần quan sát.
+A 403 response alone does not prove the intended rule ran. It could come from CSRF, a route rule, or an object policy. Craft test inputs so each test reaches only the specific boundary under observation.
 
-### 12.1. Ma trận ca tấn công
+### 12.1. Attack test-case matrix
 
-| Ca kiểm thử | Kết quả cần chứng minh |
+| Test case | Outcome to prove |
 |---|---|
-| Token hợp lệ nhưng thiếu `SCOPE_refund.approve` | Route từ chối; use case chưa tạo tác động |
-| Gọi bean service trực tiếp với authority đọc | Method security từ chối trước thân method |
-| Có authority duyệt nhưng request thuộc tenant khác | Không lộ chi tiết, không đổi dữ liệu của tenant đó |
-| Cùng tenant nhưng ngoài phạm vi phân công | Object policy từ chối dù route và method rule đều cho qua |
-| Maker dùng account thứ hai cùng person identity | Không vượt quy tắc checker độc lập |
-| Duyệt request đang ở DRAFT hoặc đã hủy | State guard từ chối, không tạo approval |
-| Thay số tiền hoặc người nhận sau khi mở màn hình duyệt | Version/snapshot guard ngăn duyệt nội dung chưa xem |
-| Hai transaction cùng duyệt một version | Chỉ có số approval được policy cho phép; ca còn lại conflict hoặc replay theo hợp đồng |
-| Hai request khác nhau cùng dùng hạn mức cuối | Giới hạn tổng không bị vượt do race |
-| Replay key bởi actor/tenant khác | Không lấy được receipt hoặc kết quả riêng tư |
-| Cùng key nhưng đổi request ID/nội dung command | Phát hiện fingerprint khác, không tạo tác động mới |
-| Gọi qua endpoint batch, quản trị hoặc consumer | Không bỏ qua method/object/state guard tương ứng |
-| Thêm route hoặc public method mới | Mặc định từ chối ở bề mặt đã thiết kế, có ca kiểm thử cho quyền được mở |
-| Thu hồi membership trước quyết định mới | Áp dụng đúng chính sách hiệu lực quyền đã công bố |
-| Transaction ghi evidence hoặc save thất bại | Không còn approval đã commit một phần trong mẫu cùng database |
+| Valid token missing `SCOPE_refund.approve` | Route rejects; use case creates no effects |
+| Direct service bean call with read authority | Method security denies before method body |
+| Approve authority present but request belongs to another tenant | No details leaked, no data changed in that tenant |
+| Same tenant but outside assigned scope | Object policy denies even though route and method rules pass |
+| Maker uses a second account sharing the same person identity | Does not bypass independent-checker rule |
+| Approve request in DRAFT or cancelled state | State guard rejects, no approval created |
+| Amount or beneficiary changed after opening approval screen | Version/snapshot guard prevents approving unreviewed content |
+| Two transactions concurrently approve the same version | Only the policy-allowed number of approvals commits; the other conflicts or replays per contract |
+| Two different requests consume the last remaining quota | Aggregate limit is not exceeded due to race |
+| Key replayed by a different actor/tenant | Does not obtain private receipt or result |
+| Same key with changed request ID/command content | Different fingerprint detected, no new effects created |
+| Invoked via batch endpoint, admin endpoint, or consumer | Does not bypass corresponding method/object/state guards |
+| New route or public method added | Default-deny on designed surface, with explicit tests for granted permissions |
+| Membership revoked before new decision | Enforces the published permission-effective policy |
+| Transaction fails saving evidence or request | No partially committed approval remains in same-database pattern |
 
-Mỗi ca từ chối nên kiểm tra dữ liệu bền vững, số approval, outbox và lời gọi provider liên quan. Khi cần kiểm tra sau commit/rollback, đọc bằng transaction/connection mới theo hạ tầng test; một entity còn trong persistence context của test có thể che kết quả thực tế.
+Every denial test should inspect persisted data, approval counts, outbox entries, and relevant provider calls. When verifying post-commit/rollback state, read via a fresh transaction/connection per the test infrastructure; an entity still sitting in the test's persistence context can mask actual state.
 
-### 12.2. Ví dụ nhỏ: chứng minh method security chạy qua bean
+### 12.2. Minimal example: proving method security runs on a bean
 
-Đây là một test độc lập để quan sát việc chặn trước thân method, không phải bản test hoàn chỉnh của aggregate hoàn tiền. Nó cần JUnit Jupiter, `spring-test`, Spring Security và `spring-security-test` tương thích mốc phiên bản. Spring hỗ trợ tạo SecurityContext kiểm thử bằng `@WithMockUser`. [Spring Security 7.0: Testing Method Security](https://docs.spring.io/spring-security/reference/7.0/servlet/test/method.html).
+This is a standalone test to observe pre-body interception, not a full test of the refund aggregate. It requires JUnit Jupiter, `spring-test`, Spring Security, and `spring-security-test` compatible with the reference version. Spring supports creating a test `SecurityContext` with `@WithMockUser`. [Spring Security 7.0: Testing Method Security](https://docs.spring.io/spring-security/reference/7.0/servlet/test/method.html).
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -540,15 +540,15 @@ class MethodBoundaryTest {
 }
 ~~~
 
-Test inject `probe` từ context đã bật method security; không tự dựng probe trong method test. Ca cho phép giúp xác nhận thân method hoạt động, còn ca từ chối chứng minh authority thiếu làm body chưa chạy.
+The test injects `probe` from a context with method security enabled; it does not instantiate the probe inside the test method. The allow case confirms the method body works, while the deny case proves missing authority prevents the body from executing.
 
-`@WithMockUser` tạo principal phục vụ test, không phải JWT thật. Với service thực tế có `CurrentActor` yêu cầu JWT hoặc custom principal, cần fixture đúng loại principal, chẳng hạn `@WithSecurityContext` tùy biến, và mapping membership tương ứng. Nếu cố dùng principal sai loại rồi thấy lỗi, kết quả đó chưa kiểm tra object policy mong muốn.
+`@WithMockUser` creates a test principal, not a real JWT. For real services where `CurrentActor` requires a JWT or custom principal, supply a fixture with the matching principal type—such as a custom `@WithSecurityContext`—and corresponding membership mappings. Using the wrong principal type and seeing an error does not test the intended object policy.
 
-### 12.3. HTTP test phải giữ filter chain hoạt động
+### 12.3. HTTP tests must keep the filter chain active
 
-Với MockMvc, cần tích hợp Spring Security filter chain theo cách thiết lập test của ứng dụng. Không tắt filter để làm các ca quyền chạy qua. Với CSRF đang bật, ca POST kiểm tra authority cần token CSRF hợp lệ. [Spring Security 7.0: Testing with CSRF Protection](https://docs.spring.io/spring-security/reference/7.0/servlet/test/mockmvc/csrf.html).
+With MockMvc, integrate the Spring Security filter chain according to the application's test setup. Do not disable filters to make authorization tests pass. When CSRF is enabled, POST tests verifying authorities need a valid CSRF token. [Spring Security 7.0: Testing with CSRF Protection](https://docs.spring.io/spring-security/reference/7.0/servlet/test/mockmvc/csrf.html).
 
-Đoạn sau đặt trong fixture có controller, security configuration và MockMvc đã tích hợp filter; `requestId` là ID dữ liệu kiểm thử. Nó chủ đích thiếu authority duyệt:
+The snippet below sits in a fixture containing the controller, security configuration, and filter-integrated MockMvc; `requestId` is a test data ID. It intentionally lacks the approve authority:
 
 ~~~java
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -559,7 +559,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-// Bên trong một test method:
+// Inside a test method:
 mvc.perform(post("/api/refunds/{id}/approve", requestId)
         .with(jwt().authorities(
                 new SimpleGrantedAuthority("SCOPE_refund.read")))
@@ -569,23 +569,23 @@ mvc.perform(post("/api/refunds/{id}/approve", requestId)
     .andExpect(status().isForbidden());
 ~~~
 
-Với rule HTTP ở phần 3, ca này phải bị chặn trước service. Cần xác minh thêm service/provider chưa được gọi hoặc dữ liệu chưa thay đổi theo cấp độ test đã chọn.
+With the HTTP rule in Section 3, this case must be blocked before the service. Additionally verify that the service/provider was not called or that persisted data did not change according to the chosen test level.
 
-`jwt()` cung cấp JWT/principal giả cho authorization test. Nó không chứng minh decoder thực sự kiểm tra chữ ký, expiry, issuer hay audience. Cần nhóm test authentication riêng qua đường bearer token/decoder thực tế phù hợp. [Spring Security 7.0: Testing JWT Authentication](https://docs.spring.io/spring-security/reference/7.0/servlet/test/mockmvc/oauth2.html#_testing_jwt_authentication).
+`jwt()` supplies a mock JWT/principal for authorization tests. It does not prove the decoder actually checks signatures, expiry, issuer, or audience. A separate authentication test group through the real bearer token/decoder path is needed. [Spring Security 7.0: Testing JWT Authentication](https://docs.spring.io/spring-security/reference/7.0/servlet/test/mockmvc/oauth2.html#_testing_jwt_authentication).
 
-Để kiểm tra object policy, dùng authority duyệt hợp lệ, principal đúng hợp đồng và CSRF hợp lệ nếu cần; sau đó chọn object ngoài scope. Để kiểm tra proxy service, gọi bean trực tiếp thay vì đi qua route đã chặn. Để kiểm tra transaction/lock, dùng database và transaction thật của môi trường test, tạo cạnh tranh có điều phối thay vì chỉ gọi hai lần tuần tự.
+To test object policy, use valid approve authority, a contract-compliant principal, and valid CSRF if required; then target an out-of-scope object. To test the service proxy, call the bean directly instead of going through an already-blocking route. To test transactions/locks, use the test environment's real database and transactions, coordinating contention rather than merely making two sequential calls.
 
-Các đoạn mã trong bài là mẫu để triển khai và kiểm thử tại ứng dụng; chúng chưa được chạy đối với một repository ứng dụng cụ thể trong bước biên soạn này.
+The code snippets in this lesson are samples for implementation and testing in an application; they have not been executed against a specific application repository during authoring.
 
-## 13. Bài thực hành: xác định ranh giới của một luồng duyệt
+## 13. Exercise: identify boundaries of an approval flow
 
-Cho API `POST /api/refunds/{id}/approve` nhận `expectedVersion`. Người dùng có thể gọi API trực tiếp; hệ thống còn có endpoint batch và một consumer. Tenant được chọn bằng header nhưng caller có membership ở nhiều tenant.
+Given an API `POST /api/refunds/{id}/approve` accepting `expectedVersion`. Users can call the API directly; the system also has a batch endpoint and a consumer. Tenant is selected via a header, and callers hold memberships across multiple tenants.
 
-1. Vẽ các đường gọi từ từng entry point tới nơi ghi approval. Đánh dấu filter chain, proxy, nơi giải quyết tenant và transaction thực sự.
-2. Viết bất biến cho đúng object, checker độc lập, snapshot nội dung và state/version. Nêu dữ liệu nào từ principal, dữ liệu nào phải tra cứu và field nào chỉ là đầu vào chưa đáng tin.
-3. Đặt authority rule trên use case và object policy trên request được dùng để cập nhật. Giải thích vì sao caller có authority tổng quát vẫn có thể bị từ chối.
-4. Chọn khóa/version cùng cơ chế bảo vệ hạn mức tổng nếu có. Chỉ ra điều gì xảy ra khi hai checker duyệt cùng lúc hoặc khi membership bị thu hồi.
-5. Thiết kế replay: người có key nhưng không có quyền đọc receipt sẽ nhận gì; cùng key nhưng thay request ID sẽ bị xử lý ra sao.
-6. Lập ca kiểm thử gọi HTTP, gọi bean và gọi consumer. Với mỗi ca từ chối, ghi rõ dữ liệu nào phải giữ nguyên và security event nào được phép xuất hiện.
+1. Map the call paths from every entry point to where the approval is persisted. Mark the filter chain, proxies, tenant resolution, and actual transactions.
+2. Write the invariants for the right object, independent checker, content snapshot, and state/version. Specify which data comes from the principal, which must be looked up, and which fields are merely untrusted inputs.
+3. Place the authority rule on the use case and the object policy on the request used for updating. Explain why a caller holding the coarse-grained authority can still be denied.
+4. Choose locks/versions along with any aggregate quota protection if applicable. Show what happens when two checkers approve concurrently or when membership is revoked.
+5. Design replay: what happens when someone holding the key lacks permission to read the receipt; how the same key with a changed request ID is handled.
+6. Write test cases calling HTTP, calling the bean, and calling the consumer. For each denial case, state which data must remain unchanged and which security events are allowed to appear.
 
-Kết quả cần nộp là bản đồ đường gọi, hợp đồng quyền/state và các kiểm tra tác động có thể quan sát. Một vị trí đặt `@PreAuthorize` chỉ được coi là ranh giới có hiệu lực khi đường gọi thực tế đi qua nó và những bất biến phụ thuộc dữ liệu vẫn được bảo vệ tại thời điểm thay đổi.
+Deliverables are a call-path map, permission/state contracts, and observable effect checks. A `@PreAuthorize` placement counts as an effective boundary only when real call paths traverse it and data-dependent invariants remain protected at mutation time.

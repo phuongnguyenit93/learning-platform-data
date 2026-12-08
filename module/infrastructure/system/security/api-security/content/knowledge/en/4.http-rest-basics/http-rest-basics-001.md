@@ -1,12 +1,12 @@
-# Method, path, query, header và body
+# Method, Path, Query, Header, and Body
 
-Một HTTP API nhận request qua mạng và diễn giải request đó thành một hành động trên tài nguyên. Để hiểu một API hoạt động thế nào, cần đọc được năm thành phần cơ bản: **HTTP method**, **path**, **query parameter**, **header** và **body**. Mỗi thành phần mang một loại thông tin khác nhau; nếu đặt dữ liệu sai chỗ hoặc hiểu sai ý nghĩa của chúng, ứng dụng có thể xử lý request không nhất quán, làm lộ dữ liệu hoặc cho phép thao tác vượt quyền.
+An HTTP API receives a request over the network and interprets that request as an action on a resource. To understand how an API works, you need to be able to read five fundamental components: **HTTP method**, **path**, **query parameter**, **header**, and **body**. Each component carries a different kind of information; placing data in the wrong location or misunderstanding their meaning can cause the application to process requests inconsistently, expose data, or allow unauthorized operations.
 
-Trong API Security, hiểu cấu trúc HTTP là bước đầu để thiết kế kiểm soát theo từng endpoint và luồng nghiệp vụ. Method thể hiện hành động, path xác định tài nguyên, query bổ sung điều kiện truy vấn, header mang metadata của request, còn body thường chứa dữ liệu cần xử lý. Tất cả dữ liệu đến từ client đều phải được xem là không đáng tin cậy cho đến khi được kiểm tra và áp dụng chính sách phù hợp.
+In API Security, understanding HTTP structure is the first step toward designing controls for each endpoint and business flow. The method expresses the action, the path identifies the resource, the query adds lookup parameters, headers carry request metadata, and the body typically contains the data to be processed. All data coming from the client must be treated as untrusted until it is validated and appropriate policies are applied.
 
-## 1. Cấu trúc một HTTP request
+## 1. Structure of an HTTP Request
 
-Một request HTTP/1.1 điển hình có dạng:
+A typical HTTP/1.1 request looks like this:
 
 ```http
 PATCH /api/v1/orders/8f12?notify=false HTTP/1.1
@@ -24,17 +24,17 @@ X-Request-Id: 7f4d2c
 }
 ```
 
-Có thể đọc request này như sau:
+This request can be read as follows:
 
-| Thành phần | Giá trị ví dụ | Vai trò |
+| Component | Example Value | Role |
 |---|---|---|
-| Method | `PATCH` | Yêu cầu cập nhật một phần tài nguyên |
-| Path | `/api/v1/orders/8f12` | Chỉ ra đơn hàng được nhắm tới |
-| Query | `notify=false` | Bổ sung một tùy chọn cho request |
-| Header | `Authorization`, `Accept`, `Content-Type` | Mang thông tin xác thực, định dạng mong muốn và định dạng gửi lên |
-| Body | JSON địa chỉ giao hàng | Mang dữ liệu cần xử lý |
+| Method | `PATCH` | Requests a partial update to a resource |
+| Path | `/api/v1/orders/8f12` | Identifies the target order |
+| Query | `notify=false` | Adds an option to the request |
+| Header | `Authorization`, `Accept`, `Content-Type` | Carries authentication credentials, desired response format, and submitted content format |
+| Body | Shipping address JSON | Carries the data to be processed |
 
-Server phân tích request, áp dụng các quy tắc định tuyến, xác thực, phân quyền, validation và nghiệp vụ, sau đó trả về một HTTP response. Response cũng có status code, header và có thể có body.
+The server parses the request, applies routing, authentication, authorization, validation, and business rules, and then returns an HTTP response. The response also has a status code, headers, and optionally a body.
 
 ```http
 HTTP/1.1 200 OK
@@ -51,35 +51,35 @@ Cache-Control: no-store
 }
 ```
 
-Đây là ví dụ minh họa. Tên header, status code và nội dung response thực tế phụ thuộc hợp đồng API của hệ thống.
+This is an illustrative example. Actual header names, status codes, and response contents depend on the system's API contract.
 
-## 2. HTTP method: request muốn thực hiện hành động nào?
+## 2. HTTP Method: What Action Does the Request Want to Perform?
 
-HTTP method cho biết ý định của client đối với tài nguyên. Method không tự cấp quyền cho người gọi; nó chỉ mô tả hành động mà server được yêu cầu thực hiện. Server phải quyết định method đó có được hỗ trợ tại endpoint hay không và danh tính hiện tại có quyền thực hiện hành động tương ứng không.
+The HTTP method indicates the client's intent toward the resource. A method does not grant permissions to the caller; it only describes the action the server is being asked to perform. The server must decide whether that method is supported at the endpoint and whether the current identity is authorized to perform the corresponding action.
 
-| Method | Ý nghĩa thường gặp | Tính chất HTTP quan trọng |
+| Method | Common Meaning | Key HTTP Properties |
 |---|---|---|
-| `GET` | Đọc biểu diễn tài nguyên hoặc danh sách | Safe, idempotent, thường cacheable |
-| `HEAD` | Như `GET` nhưng không trả response body | Safe, idempotent |
-| `POST` | Tạo tài nguyên hoặc thực hiện hành động | Không mặc định idempotent |
-| `PUT` | Tạo hoặc thay thế biểu diễn tại URI đích | Idempotent theo ngữ nghĩa HTTP |
-| `PATCH` | Áp dụng thay đổi một phần | Không mặc định idempotent |
-| `DELETE` | Yêu cầu xóa tài nguyên | Idempotent theo ngữ nghĩa HTTP |
-| `OPTIONS` | Hỏi các tùy chọn giao tiếp được hỗ trợ | Safe; thường dùng cho capability và CORS preflight |
+| `GET` | Read a resource representation or collection | Safe, idempotent, often cacheable |
+| `HEAD` | Same as `GET`, but returns no response body | Safe, idempotent |
+| `POST` | Create a resource or perform an action | Not idempotent by default |
+| `PUT` | Create or replace the representation at the target URI | Idempotent under HTTP semantics |
+| `PATCH` | Apply a partial modification | Not idempotent by default |
+| `DELETE` | Request deletion of a resource | Idempotent under HTTP semantics |
+| `OPTIONS` | Query supported communication options | Safe; commonly used for capabilities and CORS preflight |
 
-### Safe và idempotent có nghĩa gì?
+### What Do Safe and Idempotent Mean?
 
-Một method **safe** được định nghĩa là method mà client không yêu cầu thay đổi trạng thái tài nguyên. `GET` là ví dụ điển hình. Server vẫn có thể ghi access log, tăng bộ đếm vận hành hoặc cập nhật dữ liệu kỹ thuật, nhưng không nên dùng `GET` để thực hiện hành động nghiệp vụ như thanh toán, xóa tài khoản hoặc xác nhận đơn hàng.
+A **safe** method is defined as a method where the client does not request a state change on the resource. `GET` is a classic example. The server may still write access logs, increment operational counters, or update technical data, but `GET` should never be used to perform business actions such as processing payments, deleting accounts, or confirming orders.
 
-Một method **idempotent** có nghĩa là gửi cùng một request nhiều lần có cùng hiệu quả dự kiến trên trạng thái tài nguyên như gửi một lần. Ví dụ, đặt trạng thái địa chỉ giao hàng thành một giá trị cố định qua `PUT` có thể idempotent. Gửi `DELETE` nhiều lần vẫn có hiệu quả cuối cùng là tài nguyên đã bị xóa, dù response của lần sau có thể khác lần đầu.
+An **idempotent** method means that sending the same request multiple times has the same intended effect on resource state as sending it once. For example, setting a shipping address state to a fixed value via `PUT` can be idempotent. Sending `DELETE` multiple times still results in the final state where the resource is deleted, even though subsequent responses may differ from the first.
 
-`POST` thường tạo một tài nguyên mới hoặc thực hiện một lệnh, nên gửi lại có thể tạo nhiều kết quả. `PATCH` cũng không mặc định idempotent: phép gán một giá trị cố định có thể idempotent, nhưng phép tăng số lượng thêm một đơn vị thì không. Nếu client cần retry một thao tác tạo đơn hàng hoặc thanh toán, API có thể hỗ trợ idempotency key và quy tắc lưu kết quả của lần xử lý đầu tiên.
+`POST` typically creates a new resource or executes a command, so resending it can produce multiple results. `PATCH` is also not idempotent by default: assigning a fixed value may be idempotent, whereas incrementing a quantity by one is not. If a client needs to retry an order creation or payment operation, the API can support an idempotency key and rules for returning the stored result from the first processing attempt.
 
-Idempotency theo HTTP không tự động chống mọi kiểu lạm dụng. Server vẫn cần xác thực, phân quyền, giới hạn tần suất, kiểm soát đồng thời và kiểm tra trạng thái nghiệp vụ. Một request `PUT` idempotent vẫn có thể bị lạm dụng để ghi dữ liệu vào object mà người gọi không sở hữu.
+HTTP-level idempotency does not automatically prevent all forms of abuse. The server still needs authentication, authorization, rate limiting, concurrency control, and business state checks. An idempotent `PUT` request can still be abused to overwrite data on an object the caller does not own.
 
-### Chọn method theo ý nghĩa nghiệp vụ
+### Choosing Methods Based on Business Semantics
 
-Ví dụ với tài nguyên đơn hàng:
+Example with an order resource:
 
 ```http
 GET    /api/v1/orders/8f12
@@ -89,13 +89,13 @@ PATCH  /api/v1/orders/8f12
 DELETE /api/v1/orders/8f12
 ```
 
-Không nên dùng `GET` cho thao tác có side effect chỉ vì nó dễ gọi từ trình duyệt. Crawler, proxy, cache hoặc trình duyệt có thể tự động gửi lại request đọc. Không nên dùng một endpoint `POST /orders/action` cho nhiều hành động không liên quan nếu điều đó khiến hợp đồng quyền và validation trở nên khó hiểu. Method và endpoint nên thể hiện rõ chức năng mà server thực hiện.
+Do not use `GET` for operations with side effects simply because it is easy to invoke from a browser. Crawlers, proxies, caches, or browsers may automatically resend read requests. Do not funnel many unrelated actions into a single `POST /orders/action` endpoint if doing so makes authorization and validation contracts unclear. The method and endpoint should clearly express the operation the server performs.
 
-Server cần từ chối method không được hỗ trợ. HTTP thường dùng `405 Method Not Allowed` và có thể gửi header `Allow` liệt kê các method được hỗ trợ cho tài nguyên đó. Việc frontend không hiển thị nút hoặc tài liệu không công bố method không phải biện pháp phân quyền.
+The server should reject unsupported methods. HTTP typically uses `405 Method Not Allowed` and may send an `Allow` header listing the methods supported for that resource. Hiding a button in the frontend or omitting a method from documentation is not an authorization control.
 
-## 3. Path: xác định tài nguyên hoặc vùng chức năng
+## 3. Path: Identifying the Resource or Functional Area
 
-Path là phần đường dẫn trong URI, thường được dùng để xác định tài nguyên. Ví dụ:
+The path is the hierarchical portion of the URI, typically used to identify a resource. For example:
 
 ```text
 /api/v1/customers
@@ -104,89 +104,89 @@ Path là phần đường dẫn trong URI, thường được dùng để xác �
 /api/v1/orders/8f12/items/3
 ```
 
-Các đoạn như `42`, `8f12` hoặc `3` thường là path parameter. Chúng giúp server biết client đang tham chiếu tới object nào.
+Segments such as `42`, `8f12`, or `3` are typically path parameters. They tell the server which object the client is referencing.
 
-Trong REST, URI thường được thiết kế xoay quanh danh từ biểu diễn tài nguyên. Collection thường dùng dạng số nhiều như `/orders`, còn một tài nguyên cụ thể dùng `/orders/{orderId}`. Tài nguyên con có thể được biểu diễn bằng đường dẫn lồng nhau như `/orders/{orderId}/items`. Đây là quy ước thiết kế dễ đọc, không phải quy tắc cú pháp bắt buộc của HTTP.
+In REST, URIs are commonly designed around nouns representing resources. Collections typically use plural forms such as `/orders`, while a specific resource uses `/orders/{orderId}`. Sub-resources can be represented by nested paths such as `/orders/{orderId}/items`. This is a readability design convention, not a mandatory HTTP syntax rule.
 
-Path parameter cần được parse và validation theo kiểu dữ liệu mong đợi. Nếu `orderId` phải là UUID, server nên từ chối giá trị sai định dạng với lỗi phù hợp. Tuy nhiên, ID hợp lệ không chứng minh người gọi có quyền truy cập object đó. Server vẫn phải kiểm tra quan hệ sở hữu, tenant, vai trò và ngữ cảnh nghiệp vụ trước khi trả dữ liệu hoặc thay đổi trạng thái.
+Path parameters must be parsed and validated against their expected data types. If `orderId` must be a UUID, the server should reject malformed values with an appropriate error. However, a valid ID does not prove the caller has permission to access that object. The server must still check ownership, tenant, role, and business context before returning data or modifying state.
 
-Không dùng ID khó đoán làm biện pháp bảo mật duy nhất. Số thứ tự tăng dần, UUID hay mã ngẫu nhiên đều có thể bị lộ qua response, log phía client, liên kết hoặc endpoint khác. Quyết định truy cập phải dựa trên authorization ở phía server.
+Do not rely on unpredictable IDs as the sole security control. Sequential numbers, UUIDs, or random identifiers can all leak through responses, client-side logs, links, or other endpoints. Access decisions must be based on server-side authorization.
 
-Path cũng không phải nơi thích hợp để truyền bí mật như mật khẩu, access token hoặc dữ liệu cá nhân nhạy cảm. URL có thể xuất hiện trong browser history, access log, proxy log, hệ thống phân tích và header `Referer` trong một số ngữ cảnh. Hãy đặt thông tin xác thực trong cơ chế header hoặc cookie được thiết kế phù hợp, và hạn chế dữ liệu nhạy cảm trong URL.
+The path is also not an appropriate place to transmit secrets such as passwords, access tokens, or sensitive personal data. URLs can appear in browser history, access logs, proxy logs, analytics systems, and the `Referer` header in certain contexts. Place authentication credentials in properly designed headers or cookies, and minimize sensitive data in URLs.
 
-## 4. Query parameter: lọc, phân trang và tùy chọn truy vấn
+## 4. Query Parameters: Filtering, Pagination, and Query Options
 
-Query là phần nằm sau dấu `?` trong URI. Các cặp tên–giá trị thường được nối với nhau bằng `&`:
+The query is the portion following `?` in the URI. Key-value pairs are typically joined with `&`:
 
 ```http
 GET /api/v1/orders?status=SHIPPED&page=0&size=20&sort=createdAt,desc
 ```
 
-Ví dụ này yêu cầu danh sách đơn hàng có trạng thái `SHIPPED`, trang số 0, tối đa 20 phần tử và sắp xếp theo thời gian tạo giảm dần.
+This example requests a list of orders with status `SHIPPED`, page number 0, a maximum of 20 items, sorted by creation time in descending order.
 
-Query parameter phù hợp với dữ liệu bổ sung cách truy vấn collection: bộ lọc, phân trang, sắp xếp, tìm kiếm hoặc lựa chọn biểu diễn. Nó thường không xác định danh tính hay quyền truy cập. Nếu client gửi `?userId=42` hoặc `?tenantId=9`, server không được mặc định rằng người gọi có quyền xem dữ liệu của user hoặc tenant đó. Phạm vi truy cập phải được xác định từ danh tính và chính sách phía server.
+Query parameters are suited for data that qualifies how a collection is queried: filtering, pagination, sorting, searching, or representation selection. They do not normally establish identity or access rights. If a client sends `?userId=42` or `?tenantId=9`, the server must not assume the caller is authorized to view data belonging to that user or tenant. Access scope must be determined from server-side identity and policy.
 
-### Kiểm soát query để tránh truy vấn nguy hiểm
+### Controlling Query Parameters to Prevent Dangerous Queries
 
-Query parameter là đầu vào không đáng tin cậy. Hãy quy định rõ:
+Query parameters are untrusted input. Clearly define:
 
-- Danh sách tên filter được hỗ trợ và kiểu dữ liệu của từng filter.
-- Số lượng giá trị tối đa, độ dài chuỗi và cách xử lý tham số lặp.
-- Giá trị mặc định và giới hạn `page`, `size`, `limit`, `offset`.
-- Các trường được phép sort và chiều sắp xếp hợp lệ.
-- Thời gian tối đa, độ sâu hoặc độ phức tạp của truy vấn tìm kiếm.
+- The list of supported filter names and the data type of each filter.
+- Maximum number of values, string length, and how duplicate parameters are handled.
+- Default values and bounds for `page`, `size`, `limit`, and `offset`.
+- Allowed sort fields and valid sort directions.
+- Maximum execution time, depth, or complexity of search queries.
 
-Không ghép trực tiếp giá trị query vào câu SQL hoặc tên cột. Dùng parameterized query cho giá trị và allowlist cho tên trường hoặc hướng sort, vì tên cột thường không thể bind như một giá trị thông thường. Giới hạn kích thước trang ở phía server; không tin `size=1000000` chỉ vì client gửi lên.
+Never concatenate query values directly into SQL statements or column names. Use parameterized queries for values and an allowlist for field names or sort directions, since column names generally cannot be bound as regular values. Enforce page size limits on the server; never trust `size=1000000` just because the client sent it.
 
-Tham số lặp như `?role=USER&role=ADMIN` có thể được framework diễn giải thành danh sách, lấy giá trị đầu tiên hoặc lấy giá trị cuối cùng. Nếu nhiều lớp proxy, gateway và ứng dụng diễn giải khác nhau, request có thể tạo ra hành vi không nhất quán. Hợp đồng API cần quy định rõ cách xử lý tham số trùng và từ chối trường hợp mơ hồ nếu không có ý nghĩa nghiệp vụ.
+Repeated parameters such as `?role=USER&role=ADMIN` may be interpreted by frameworks as a list, the first value, or the last value. If multiple proxies, gateways, and applications interpret them differently, the request can produce inconsistent behavior. The API contract should clearly define how duplicate parameters are handled and reject ambiguous cases that have no business meaning.
 
-Query string thường được ghi vào access log và có thể được lưu trong lịch sử trình duyệt. Vì vậy, không truyền password, token, mã xác thực dùng một lần hoặc dữ liệu nhạy cảm qua query. Dùng HTTPS vẫn cần thiết nhưng không làm URL trở thành nơi lưu bí mật an toàn.
+Query strings are commonly written to access logs and can be stored in browser history. Therefore, do not pass passwords, tokens, one-time verification codes, or sensitive data via query parameters. Using HTTPS is still necessary, but it does not make URLs a safe place to carry secrets.
 
-## 5. Header: metadata và thông tin điều khiển request
+## 5. Headers: Metadata and Request Control Information
 
-Header là các trường metadata đi kèm request hoặc response. Header giúp hai phía hiểu cách xử lý nội dung, xác thực, cache, nguồn request và các thuộc tính giao tiếp.
+Headers are metadata fields accompanying a request or response. Headers help both sides understand how to process content, authentication, caching, request origin, and communication properties.
 
-Một số request header thường gặp:
+Common request headers:
 
-| Header | Mục đích | Lưu ý bảo mật |
+| Header | Purpose | Security Notes |
 |---|---|---|
-| `Authorization` | Mang thông tin xác thực, ví dụ Bearer token | Không ghi token vào log; kiểm tra chữ ký, issuer, audience, thời hạn và quyền cần thiết |
-| `Content-Type` | Cho biết định dạng body gửi lên | Không tin khai báo này thay cho việc kiểm tra và parse nội dung thực tế |
-| `Accept` | Cho biết định dạng response client chấp nhận | Xử lý rõ trường hợp không hỗ trợ định dạng, có thể trả `406` |
-| `Host` hoặc `:authority` | Xác định authority của request | Cấu hình host hợp lệ; tránh tin host tùy ý khi tạo absolute URL hoặc kiểm tra tenant |
-| `Origin` | Chỉ ra origin khởi tạo request trong ngữ cảnh trình duyệt | Dùng cho CORS; không phải bằng chứng xác thực hoặc phân quyền |
-| `Cookie` | Gửi cookie đã lưu cho domain/path phù hợp | Với xác thực bằng cookie, cần cấu hình thuộc tính cookie và phòng chống CSRF |
-| `If-Match` | Gửi điều kiện phiên bản/ETag khi cập nhật | Có thể giúp ngăn ghi đè dữ liệu đã thay đổi; server cần kiểm tra điều kiện |
-| `X-Request-Id` | Hỗ trợ truy vết request nếu hệ thống quy định | Không dùng làm danh tính hoặc quyền; cần giới hạn và chuẩn hóa giá trị |
+| `Authorization` | Carries authentication credentials, e.g., Bearer token | Do not log tokens; verify signature, issuer, audience, expiration, and required permissions |
+| `Content-Type` | Indicates the format of the submitted body | Do not trust this declaration instead of validating and parsing the actual content |
+| `Accept` | Indicates the response formats the client accepts | Handle unsupported formats explicitly; may return `406` |
+| `Host` or `:authority` | Identifies the request authority | Configure valid hosts; avoid trusting arbitrary hosts when building absolute URLs or resolving tenants |
+| `Origin` | Indicates the origin initiating the request in a browser context | Used for CORS; not proof of authentication or authorization |
+| `Cookie` | Sends stored cookies matching the domain/path | For cookie-based authentication, configure cookie attributes properly and protect against CSRF |
+| `If-Match` | Sends a version/ETag precondition on updates | Helps prevent overwriting modified data; the server must evaluate the condition |
+| `X-Request-Id` | Supports request tracing if defined by the system | Do not use as identity or permissions; bound and normalize the value |
 
-Một số response header quan trọng:
+Important response headers:
 
-| Header | Mục đích |
+| Header | Purpose |
 |---|---|
-| `Content-Type` | Định dạng response body |
-| `Cache-Control` | Quy định cache được phép lưu và trong bao lâu |
-| `ETag` | Định danh phiên bản biểu diễn để cache hoặc kiểm tra cập nhật có điều kiện |
-| `Location` | Chỉ ra URI tài nguyên mới hoặc đích chuyển hướng theo status code |
-| `Allow` | Liệt kê method được hỗ trợ, thường đi cùng `405` |
-| `Retry-After` | Gợi ý thời điểm thử lại, thường dùng với `429` hoặc một số lỗi tạm thời |
+| `Content-Type` | Format of the response body |
+| `Cache-Control` | Specifies whether caches may store the response and for how long |
+| `ETag` | Identifies the representation version for caching or conditional updates |
+| `Location` | Indicates the URI of a newly created resource or redirect target depending on status code |
+| `Allow` | Lists supported methods, typically accompanying `405` |
+| `Retry-After` | Suggests when to retry, typically used with `429` or certain temporary errors |
 
-### Không mặc định tin header do client gửi
+### Never Trust Client-Supplied Headers by Default
 
-Client có thể tự đặt các header như `X-User-Id`, `X-Role`, `X-Tenant-Id`, `X-Forwarded-For` hoặc `X-Forwarded-Host`. Nếu ứng dụng lấy các giá trị này làm nguồn quyền mà không có một proxy đáng tin cậy xác thực và ghi đè chúng, người gọi có thể giả mạo danh tính hoặc địa chỉ nguồn.
+Clients can freely set headers such as `X-User-Id`, `X-Role`, `X-Tenant-Id`, `X-Forwarded-For`, or `X-Forwarded-Host`. If an application treats these values as an authority source without a trusted proxy validating and overwriting them, a caller can spoof their identity or source address.
 
-Các header `Forwarded` và `X-Forwarded-*` chỉ nên được tin khi request đi qua proxy/load balancer đã được cấu hình trong danh sách tin cậy. Ứng dụng cần biết proxy nào được phép thêm hoặc sửa header, và phải loại bỏ giá trị do client tự đưa vào ở ranh giới tin cậy. Không dùng `X-Request-Id` hay một header tùy chỉnh làm cơ chế xác thực.
+`Forwarded` and `X-Forwarded-*` headers should only be trusted when requests pass through proxies or load balancers configured in a trusted list. The application must know which proxies are allowed to add or modify headers, and client-supplied values must be stripped at the trust boundary. Never use `X-Request-Id` or custom headers as an authentication mechanism.
 
-### CORS không phải là authorization
+### CORS Is Not Authorization
 
-CORS (Cross-Origin Resource Sharing) là cơ chế trình duyệt kiểm soát việc JavaScript từ một origin có được phép đọc response từ origin khác hay không. CORS không ngăn mọi client gửi HTTP request và không thay thế authentication hoặc authorization. Một lệnh gọi bằng curl, ứng dụng di động hoặc máy chủ khác không chịu cùng giới hạn đọc response của trình duyệt.
+CORS (Cross-Origin Resource Sharing) is a browser mechanism that controls whether JavaScript from one origin is allowed to read a response from another origin. CORS does not prevent arbitrary clients from sending HTTP requests and does not replace authentication or authorization. Calls from curl, mobile apps, or other servers are not subject to the same browser response-reading restrictions.
 
-Với API dùng cookie, cần cân nhắc CSRF vì trình duyệt có thể tự động gửi cookie theo quy tắc domain, path và SameSite. Cấu hình CORS chặt chẽ, cookie `Secure`, `HttpOnly`, `SameSite` phù hợp và CSRF token khi cần là các biện pháp phối hợp. Không bật `Access-Control-Allow-Origin: *` cùng credential một cách tùy tiện; cũng không phản chiếu mọi giá trị `Origin` mà không kiểm tra allowlist.
+For APIs using cookies, CSRF must be considered because browsers can automatically send cookies according to domain, path, and SameSite rules. Strict CORS configuration, appropriate `Secure`, `HttpOnly`, and `SameSite` cookie attributes, and CSRF tokens when needed work together as complementary controls. Never carelessly enable `Access-Control-Allow-Origin: *` with credentials, and never reflect arbitrary `Origin` values without checking an allowlist.
 
-## 6. Body: dữ liệu gửi để server xử lý
+## 6. Body: Data Sent for Server Processing
 
-Body thường mang dữ liệu tạo mới hoặc cập nhật tài nguyên. Body có thể là JSON, form URL-encoded, multipart, văn bản thuần hoặc dữ liệu nhị phân. Định dạng cần được mô tả qua `Content-Type`.
+The body typically carries data to create or update a resource. A body can be JSON, URL-encoded form data, multipart, plain text, or binary data. The format should be declared via `Content-Type`.
 
-Ví dụ JSON:
+JSON example:
 
 ```http
 POST /api/v1/orders HTTP/1.1
@@ -201,7 +201,7 @@ Accept: application/json
 }
 ```
 
-Ví dụ form URL-encoded:
+URL-encoded form example:
 
 ```http
 POST /api/v1/login HTTP/1.1
@@ -210,7 +210,7 @@ Content-Type: application/x-www-form-urlencoded
 username=an&password=example
 ```
 
-Ví dụ multipart dùng cho upload tệp:
+Multipart example for file uploads:
 
 ```http
 POST /api/v1/files HTTP/1.1
@@ -228,96 +228,96 @@ Content-Type: application/pdf
 ------form-boundary--
 ```
 
-Không phải method nào cũng thường có body. `GET` thường truyền điều kiện truy vấn qua query; ngữ nghĩa của GET body không được định nghĩa chung theo cách có thể dựa vào giữa các hệ thống, nên API không nên thiết kế phụ thuộc vào nó. `POST`, `PUT` và `PATCH` thường mang body. Server phải quy định rõ body nào được chấp nhận cho từng endpoint và method.
+Not all methods normally carry a body. `GET` typically passes query conditions via query parameters; the semantics of a GET body are not universally defined in a way systems can reliably depend on, so APIs should not be designed to rely on it. `POST`, `PUT`, and `PATCH` commonly carry a body. The server must explicitly define which body formats are accepted for each endpoint and method.
 
-### Validation body
+### Body Validation
 
-Server cần kiểm tra ít nhất:
+At a minimum, the server must verify:
 
-- Body có đúng định dạng được endpoint hỗ trợ không?
-- JSON có parse được không, trường bắt buộc có đủ không, kiểu dữ liệu và miền giá trị có hợp lệ không?
-- Chuỗi có giới hạn độ dài, danh sách có giới hạn số phần tử và số lồng nhau không?
-- Các ID tham chiếu trong body có tồn tại và thuộc phạm vi mà người gọi được phép sử dụng không?
-- Các trường nhạy cảm như `ownerId`, `tenantId`, `role`, `price`, `balance` hoặc `status` có được phép do client thiết lập không?
-- Kích thước body, số phần multipart, kích thước tệp và thời gian parse có nằm trong giới hạn không?
+- Does the body match a format supported by the endpoint?
+- Can the JSON be parsed, are all required fields present, and are data types and value ranges valid?
+- Are strings bounded in length, and are arrays bounded in element count and nesting depth?
+- Do referenced IDs in the body exist and belong to a scope the caller is authorized to use?
+- Are sensitive fields such as `ownerId`, `tenantId`, `role`, `price`, `balance`, or `status` allowed to be set by the client?
+- Are body size, multipart part count, file size, and parse time within limits?
 
-Không bind trực tiếp request JSON vào entity có nhiều trường nội bộ. Dùng request DTO chỉ chứa thuộc tính được phép nhận, sau đó service áp dụng quy tắc nghiệp vụ. Khi trả response, dùng response DTO để giới hạn thuộc tính được phép đọc. Việc một object được phép truy cập không đồng nghĩa mọi trường trong object đều được phép xem hoặc sửa.
+Do not bind request JSON directly into entities that contain internal fields. Use a request DTO containing only allowed input properties, and then apply business rules in the service layer. When returning a response, use a response DTO to restrict readable properties. Being authorized to access an object does not mean every field in that object can be viewed or modified.
 
-Đối với upload, không chỉ tin tên tệp hoặc MIME type do client khai báo. Cần giới hạn kích thước, kiểm tra định dạng thực tế, đổi tên lưu trữ an toàn, ngăn path traversal và lưu tệp ở vùng không thể thực thi trực tiếp. Nếu nội dung tệp được xử lý hoặc giải nén, cần giới hạn kích thước sau giải nén và thời gian xử lý.
+For file uploads, do not rely solely on the filename or MIME type declared by the client. Enforce size limits, verify the actual format, safely rename files for storage, prevent path traversal, and store files in a location that cannot be executed directly. If file contents are processed or decompressed, enforce limits on decompressed size and processing time.
 
-### Content-Type và Accept
+### Content-Type and Accept
 
-`Content-Type` mô tả định dạng body được gửi. Nếu endpoint chỉ hỗ trợ JSON nhưng nhận một định dạng khác, server có thể trả `415 Unsupported Media Type`. `Accept` mô tả định dạng response client muốn nhận. Nếu server không thể tạo định dạng phù hợp, có thể trả `406 Not Acceptable`.
+`Content-Type` describes the format of the submitted body. If an endpoint only supports JSON and receives a different format, the server may return `415 Unsupported Media Type`. `Accept` describes the response format the client wants to receive. If the server cannot produce a compatible format, it may return `406 Not Acceptable`.
 
-Không nên tự động parse mọi định dạng hoặc bật polymorphic deserialization rộng mà không có nhu cầu và chính sách rõ ràng. Parser và thư viện xử lý tệp là một phần của bề mặt tấn công; cần cập nhật phiên bản, cấu hình an toàn và giới hạn tài nguyên.
+Do not automatically parse arbitrary formats or enable broad polymorphic deserialization without a clear need and explicit policy. Parsers and file-processing libraries are part of the attack surface; keep versions updated, configure them securely, and enforce resource limits.
 
-## 7. REST và cách tổ chức tài nguyên
+## 7. REST and Resource Organization
 
-REST (Representational State Transfer) là một phong cách kiến trúc cho hệ thống phân tán. Một API thường được gọi là RESTful khi tổ chức giao tiếp quanh tài nguyên, biểu diễn tài nguyên và các quy tắc HTTP nhất quán. Một số nguyên tắc thường được nhắc đến gồm:
+REST (Representational State Transfer) is an architectural style for distributed systems. An API is commonly described as RESTful when it organizes communication around resources, resource representations, and consistent HTTP rules. Frequently cited principles include:
 
-1. **Client–server:** giao diện client và nơi lưu trữ/xử lý dữ liệu có ranh giới trách nhiệm rõ ràng.
-2. **Stateless:** mỗi request mang đủ ngữ cảnh cần thiết để server xử lý; server không phụ thuộc vào trạng thái phiên giao tiếp ngầm giữa hai request.
-3. **Cacheable:** response chỉ rõ có được cache hay không và theo điều kiện nào.
-4. **Uniform interface:** tài nguyên được định danh bằng URI, thao tác dùng ngữ nghĩa HTTP và dữ liệu được trao đổi dưới dạng biểu diễn.
-5. **Layered system:** client có thể giao tiếp qua gateway, proxy hoặc lớp trung gian mà không cần biết toàn bộ kiến trúc bên trong.
-6. **Code on demand:** là ràng buộc tùy chọn, cho phép server cung cấp mã thực thi cho client trong một số hệ thống.
+1. **Client–server:** There is a clear separation of responsibilities between the client interface and data storage/processing.
+2. **Stateless:** Each request carries all context needed for the server to process it; the server does not rely on implicit session state between two requests.
+3. **Cacheable:** Responses explicitly indicate whether they can be cached and under what conditions.
+4. **Uniform interface:** Resources are identified by URIs, operations use HTTP semantics, and data is exchanged as representations.
+5. **Layered system:** Clients can communicate through gateways, proxies, or intermediary layers without needing to know the full internal architecture.
+6. **Code on demand:** An optional constraint allowing a server to supply executable code to a client in certain systems.
 
-Stateless không có nghĩa server không lưu dữ liệu người dùng hoặc không có database session. Nó có nghĩa server không dựa vào trạng thái hội thoại ngầm để hiểu request tiếp theo. Với Bearer token, mỗi request thường gửi token để server xác định danh tính và quyền. Token phải được bảo vệ, có thời hạn và được kiểm tra đúng ngữ cảnh.
+Stateless does not mean the server stores no user data or has no database sessions. It means the server does not rely on implicit conversational state to understand the next request. With Bearer tokens, each request typically sends a token so the server can determine identity and permissions. Tokens must be protected, time-bounded, and validated in the proper context.
 
-REST cũng không có nghĩa mọi endpoint phải là CRUD thuần túy. Một số nghiệp vụ dạng lệnh như xác nhận thanh toán hoặc phát hành hóa đơn có thể được biểu diễn bằng tài nguyên/action endpoint có hợp đồng rõ ràng. Điều quan trọng là method, path, status code và quyền phải phản ánh chính xác tác động của request.
+REST also does not mean every endpoint must be pure CRUD. Command-style business operations such as confirming a payment or issuing an invoice can be modeled as resource or action endpoints with a clear contract. What matters is that the method, path, status code, and permissions accurately reflect the impact of the request.
 
-## 8. HTTP response và status code
+## 8. HTTP Responses and Status Codes
 
-Status code cho biết kết quả xử lý ở mức giao thức. Các nhóm mã thường gặp:
+Status codes indicate the processing outcome at the protocol level. Common status code classes:
 
-| Nhóm | Ý nghĩa |
+| Class | Meaning |
 |---|---|
-| `1xx` | Thông tin trung gian |
-| `2xx` | Request được xử lý thành công |
-| `3xx` | Chuyển hướng hoặc dùng response đã cache |
-| `4xx` | Request có vấn đề hoặc không được phép trong ngữ cảnh hiện tại |
-| `5xx` | Server hoặc upstream gặp lỗi khi xử lý |
+| `1xx` | Informational intermediate response |
+| `2xx` | Request processed successfully |
+| `3xx` | Redirection or use of a cached response |
+| `4xx` | Request is invalid or not permitted in the current context |
+| `5xx` | Server or upstream encountered an error during processing |
 
-Một số status code API nên dùng nhất quán:
+Status codes an API should use consistently:
 
-| Code | Ý nghĩa thường gặp | Ví dụ |
+| Code | Common Meaning | Example |
 |---|---|---|
-| `200 OK` | Request thành công và có response phù hợp | Đọc hoặc cập nhật thành công, có body |
-| `201 Created` | Tạo tài nguyên thành công | Tạo đơn hàng; thường kèm `Location` |
-| `202 Accepted` | Đã nhận request để xử lý bất đồng bộ | Tạo tác vụ xuất báo cáo |
-| `204 No Content` | Thành công nhưng không có body | Xóa thành công hoặc cập nhật không cần trả nội dung |
-| `400 Bad Request` | Request sai cú pháp hoặc không hợp lệ | JSON lỗi, query sai định dạng |
-| `401 Unauthorized` | Thiếu hoặc không có thông tin xác thực hợp lệ | Token thiếu, hết hạn hoặc không hợp lệ |
-| `403 Forbidden` | Đã xác thực nhưng không được phép thực hiện | Thiếu quyền chức năng |
-| `404 Not Found` | Không tìm thấy tài nguyên hoặc cố ý không tiết lộ sự tồn tại | ID không tồn tại; object ngoài phạm vi theo chính sách |
-| `405 Method Not Allowed` | Method không được hỗ trợ cho tài nguyên | Gửi `DELETE` tới endpoint chỉ đọc |
-| `409 Conflict` | Xung đột với trạng thái hiện tại | Cập nhật đơn hàng đã khóa |
-| `412 Precondition Failed` | Điều kiện request như `If-Match` không đạt | ETag đã thay đổi |
-| `413 Content Too Large` | Body vượt giới hạn | Upload tệp quá lớn |
-| `415 Unsupported Media Type` | Định dạng body không được hỗ trợ | Gửi XML vào endpoint chỉ nhận JSON |
-| `422 Unprocessable Content` | Cú pháp hợp lệ nhưng nội dung không thể xử lý theo quy tắc | Trường dữ liệu không thỏa điều kiện nghiệp vụ |
-| `429 Too Many Requests` | Vượt giới hạn tần suất | Gọi API quá nhiều lần |
-| `500 Internal Server Error` | Lỗi không dự kiến ở server | Exception chưa được xử lý |
-| `503 Service Unavailable` | Dịch vụ tạm thời không sẵn sàng | Bảo trì hoặc quá tải tạm thời |
+| `200 OK` | Request succeeded with an appropriate response | Successful read or update with a body |
+| `201 Created` | Resource created successfully | Order created; often includes `Location` |
+| `202 Accepted` | Request accepted for asynchronous processing | Report export job queued |
+| `204 No Content` | Succeeded with no response body | Successful delete or update with no content returned |
+| `400 Bad Request` | Malformed syntax or invalid request | Broken JSON, malformed query |
+| `401 Unauthorized` | Missing or invalid authentication credentials | Missing, expired, or invalid token |
+| `403 Forbidden` | Authenticated but not permitted to perform the action | Missing functional permission |
+| `404 Not Found` | Resource not found or existence intentionally concealed | Non-existent ID; out-of-scope object per policy |
+| `405 Method Not Allowed` | Method not supported for the resource | Sending `DELETE` to a read-only endpoint |
+| `409 Conflict` | Conflict with current state | Updating a locked order |
+| `412 Precondition Failed` | Request condition such as `If-Match` failed | ETag has changed |
+| `413 Content Too Large` | Body exceeds allowed limit | Uploaded file too large |
+| `415 Unsupported Media Type` | Body format not supported | Sending XML to a JSON-only endpoint |
+| `422 Unprocessable Content` | Valid syntax, but content cannot be processed per rules | Field value violates business constraints |
+| `429 Too Many Requests` | Rate limit exceeded | Calling the API too frequently |
+| `500 Internal Server Error` | Unexpected server error | Unhandled exception |
+| `503 Service Unavailable` | Service temporarily unavailable | Maintenance or temporary overload |
 
-`401` và `403` có ý nghĩa khác nhau. `401` nói rằng request chưa có thông tin xác thực hợp lệ; `403` nói rằng server hiểu danh tính nhưng từ chối hành động theo chính sách. Trong một số trường hợp, API có thể trả `404` thay cho `403` để tránh tiết lộ object có tồn tại hay không. Hãy chọn theo mô hình đe dọa và áp dụng nhất quán.
+`401` and `403` have distinct meanings. `401` states that the request lacks valid authentication credentials; `403` states that the server recognizes the identity but denies the action per policy. In some cases, an API may return `404` instead of `403` to avoid disclosing whether an object exists. Choose according to your threat model and apply consistently.
 
-Không trả stack trace, câu SQL, token hoặc thông tin nội bộ trong response lỗi. Nên có cấu trúc lỗi thống nhất, mã lỗi ổn định và request ID để hỗ trợ tra cứu log. Client cần dựa vào status code và mã lỗi đã công bố, không phân tích chuỗi thông báo nội bộ.
+Do not return stack traces, SQL queries, tokens, or internal details in error responses. Use a uniform error structure, stable error codes, and a request ID to assist log correlation. Clients should rely on status codes and documented error codes rather than parsing internal message strings.
 
-## 9. Ví dụ triển khai với Spring Boot
+## 9. Implementation Example with Spring Boot
 
-Các annotation Spring MVC ánh xạ từng thành phần HTTP vào tham số Java:
+Spring MVC annotations map each HTTP component to Java method parameters:
 
-| Annotation | Thành phần |
+| Annotation | Component |
 |---|---|
-| `@GetMapping`, `@PostMapping`, `@PatchMapping`... | Method và path |
+| `@GetMapping`, `@PostMapping`, `@PatchMapping`... | Method and path |
 | `@PathVariable` | Path parameter |
 | `@RequestParam` | Query parameter |
 | `@RequestHeader` | Header |
 | `@RequestBody` | Body |
-| `@Valid` | Kích hoạt validation cho object request |
+| `@Valid` | Triggers validation on the request object |
 
-Ví dụ endpoint đọc danh sách đơn hàng:
+Example endpoint for listing orders:
 
 ```java
 @RestController
@@ -342,9 +342,9 @@ public class OrderController {
 }
 ```
 
-Đây là ví dụ rút gọn để minh họa cách ánh xạ. Trong ứng dụng thực tế, cần cấu hình method validation phù hợp với phiên bản Spring đang dùng, xử lý `Accept` theo cơ chế content negotiation của framework và lấy danh tính từ security context. Service `searchVisibleOrders` phải tự áp dụng phạm vi người dùng/tenant; không được trả mọi đơn hàng chỉ vì request có query hợp lệ.
+This is a condensed example illustrating the mapping. In a real application, you must configure method validation according to the Spring version in use, handle `Accept` via the framework's content negotiation mechanism, and obtain the caller's identity from the security context. The `searchVisibleOrders` service must enforce user/tenant scoping itself; it must never return all orders just because the request has valid query parameters.
 
-Ví dụ endpoint cập nhật địa chỉ giao hàng:
+Example endpoint for updating a shipping address:
 
 ```java
 public record UpdateShippingAddressRequest(
@@ -367,35 +367,35 @@ public OrderResponse updateShippingAddress(
 }
 ```
 
-Service cần kiểm tra người dùng có quyền trên `orderId`, đơn hàng có đang ở trạng thái cho phép sửa hay không, và `If-Match` có khớp phiên bản hiện tại nếu API yêu cầu optimistic concurrency không. DTO giới hạn các trường được cập nhật; client không thể gửi `ownerId`, `totalAmount` hoặc `paymentStatus` qua request này.
+The service must verify that the user has permission on `orderId`, that the order is in a state allowing modification, and that `If-Match` matches the current version if the API requires optimistic concurrency. The DTO restricts which fields can be updated; the client cannot supply `ownerId`, `totalAmount`, or `paymentStatus` through this request.
 
-## 10. Những nhầm lẫn thường gặp
+## 10. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 |---|---|
-| Path có UUID nên object an toàn | ID không thay thế authorization; phải kiểm tra quyền trên object |
-| `GET` không thay đổi dữ liệu nên không có rủi ro | GET vẫn có thể lộ dữ liệu, tạo tải lớn hoặc bị lạm dụng để dò object |
-| CORS chặn người lạ gọi API | CORS chủ yếu giới hạn JavaScript trong trình duyệt đọc response cross-origin; không phải cơ chế xác thực |
-| Đã dùng HTTPS nên có thể gửi token qua query | URL có thể bị ghi log hoặc lưu lịch sử; hãy dùng header/cookie phù hợp và bảo vệ bí mật |
-| Client gửi `role=ADMIN` thì server có thể dùng để phân quyền | Quyền phải đến từ danh tính và chính sách đáng tin cậy phía server |
-| `PUT`, `DELETE` gửi lặp sẽ luôn an toàn | Idempotency chỉ nói về hiệu quả trạng thái dự kiến; vẫn cần authorization, validation và chống lạm dụng |
-| `Content-Type: application/json` chứng minh body an toàn | Header chỉ khai báo định dạng; nội dung vẫn cần parse, validate và giới hạn tài nguyên |
-| Ẩn nút trong frontend là đã bảo vệ method | Request có thể được gửi trực tiếp; server phải kiểm tra mọi method |
+| Having a UUID in the path makes the object safe | An ID does not replace authorization; object-level permissions must be checked |
+| `GET` does not modify data, so it carries no risk | GET can still expose data, generate heavy load, or be abused to enumerate objects |
+| CORS blocks unauthorized callers from invoking the API | CORS primarily restricts browser JavaScript from reading cross-origin responses; it is not an authentication mechanism |
+| Since HTTPS is used, tokens can be passed in the query string | URLs can be logged or saved in browser history; use appropriate headers/cookies and protect secrets |
+| If the client sends `role=ADMIN`, the server can use it for authorization | Permissions must come from trusted server-side identity and policies |
+| Repeated `PUT` and `DELETE` requests are always safe | Idempotency only describes the intended state effect; authorization, validation, and abuse controls are still required |
+| `Content-Type: application/json` proves the body is safe | The header only declares the format; content still needs parsing, validation, and resource limits |
+| Hiding a button in the frontend protects the method | Requests can be sent directly; the server must enforce checks on every method |
 
-## 11. Kiểm thử request và hợp đồng HTTP
+## 11. Testing Requests and the HTTP Contract
 
-Với mỗi endpoint, hãy kiểm tra cả request hợp lệ lẫn các biến thể sai hoặc vượt quyền:
+For each endpoint, test both valid requests and malformed or unauthorized variants:
 
-1. Gửi đúng method, path, query, header và body; xác nhận status code, response schema và side effect.
-2. Gửi method không hỗ trợ; xác nhận server từ chối đúng cách và không thực hiện tác động nghiệp vụ.
-3. Thay path ID bằng ID của người dùng hoặc tenant khác; xác nhận không đọc hoặc sửa được object ngoài phạm vi.
-4. Thay query filter, sort, page và size bằng giá trị sai, lặp hoặc vượt giới hạn; xác nhận server xử lý rõ ràng và không tạo truy vấn tốn kém.
-5. Bỏ, làm sai hoặc giả mạo header xác thực; xác nhận request bị từ chối và header tùy chỉnh không thể giả danh người dùng.
-6. Gửi body thiếu trường, sai kiểu, thêm thuộc tính nhạy cảm, JSON quá lớn hoặc Content-Type không hỗ trợ; xác nhận validation và giới hạn được thực thi.
-7. Kiểm tra response có lộ trường nội bộ, token, thông tin cá nhân hoặc chi tiết exception không.
-8. Gửi request lặp hoặc đồng thời cho thao tác tạo, cập nhật, thanh toán và xóa; xác nhận idempotency và trạng thái nghiệp vụ đúng theo hợp đồng.
+1. Send the expected method, path, query, headers, and body; verify the status code, response schema, and side effects.
+2. Send unsupported methods; verify the server rejects them properly and triggers no business side effects.
+3. Replace path IDs with IDs belonging to another user or tenant; verify out-of-scope objects cannot be read or modified.
+4. Replace query filters, sort, page, and size with invalid, repeated, or out-of-bounds values; verify the server handles them cleanly without triggering expensive queries.
+5. Omit, corrupt, or spoof authentication headers; verify requests are rejected and custom headers cannot impersonate a user.
+6. Send bodies with missing fields, wrong types, added sensitive properties, oversized JSON, or unsupported Content-Type; verify validation and limits are enforced.
+7. Check whether responses leak internal fields, tokens, personal data, or exception details.
+8. Send repeated or concurrent requests for create, update, payment, and delete operations; verify idempotency and business state conform to the contract.
 
-Có thể dùng curl để quan sát request và response:
+You can use curl to observe requests and responses:
 
 ```bash
 curl -i \
@@ -415,21 +415,21 @@ curl -i \
   --data '{"street":"12 Nguyen Van Linh","city":"Da Nang"}'
 ```
 
-Không đưa token thật vào shell history, script chia sẻ hoặc log CI. Dùng credential test có phạm vi và thời hạn phù hợp.
+Do not put real tokens into shell history, shared scripts, or CI logs. Use test credentials with appropriate scope and expiration.
 
-## 12. Checklist đọc và thiết kế một HTTP API
+## 12. Checklist for Reading and Designing an HTTP API
 
-- [ ] Method thể hiện đúng ý nghĩa đọc, tạo, thay thế, cập nhật một phần hoặc xóa.
-- [ ] Path định danh tài nguyên rõ ràng; path parameter được parse và validation.
-- [ ] Query chỉ nhận filter, phân trang, sort và tùy chọn đã được công bố; có giới hạn kích thước và độ phức tạp.
-- [ ] Header được phân loại theo mục đích; danh tính và quyền không lấy từ header tùy ý do client gửi.
-- [ ] Body có Content-Type được hỗ trợ, schema rõ ràng, DTO allowlist và giới hạn kích thước.
-- [ ] Response có status code, Content-Type, cache policy và trường dữ liệu phù hợp.
-- [ ] Mọi request đều được xác thực và phân quyền theo endpoint, method, object và thuộc tính.
-- [ ] CORS, cookie và CSRF được cấu hình theo mô hình client thực tế; không coi CORS là authorization.
-- [ ] Request lỗi không làm lộ bí mật, stack trace hoặc dữ liệu nội bộ.
-- [ ] Test bao gồm method sai, ID ngoài phạm vi, query bất thường, header giả mạo, body không hợp lệ và request lặp.
+- [ ] Methods accurately express read, create, replace, partial update, or delete semantics.
+- [ ] Paths identify resources clearly; path parameters are parsed and validated.
+- [ ] Query parameters only accept documented filters, pagination, sorting, and options; size and complexity are bounded.
+- [ ] Headers are categorized by purpose; identity and permissions are never taken from arbitrary client-sent headers.
+- [ ] Bodies require supported Content-Type, clear schemas, DTO allowlists, and size limits.
+- [ ] Responses return appropriate status codes, Content-Type, cache policies, and data fields.
+- [ ] Every request is authenticated and authorized per endpoint, method, object, and property.
+- [ ] CORS, cookies, and CSRF protections match the actual client model; CORS is not treated as authorization.
+- [ ] Error responses do not leak secrets, stack traces, or internal data.
+- [ ] Tests cover wrong methods, out-of-scope IDs, anomalous queries, spoofed headers, invalid bodies, and repeated requests.
 
-## Kết luận
+## Conclusion
 
-Method, path, query, header và body tạo nên hợp đồng HTTP mà client và server cùng tuân theo. Đọc đúng từng thành phần giúp thiết kế endpoint rõ ràng, validation nhất quán và xử lý lỗi dễ dự đoán. Trong một API an toàn, server không chỉ parse request thành công mà còn xác minh danh tính, quyền trên chức năng và object, thuộc tính được phép, trạng thái nghiệp vụ và giới hạn tài nguyên trước khi thực hiện hành động hoặc trả dữ liệu.
+Method, path, query, headers, and body form the HTTP contract followed by both client and server. Reading each component properly leads to clear endpoint design, consistent validation, and predictable error handling. In a secure API, the server does not stop at successfully parsing a request—it verifies identity, function- and object-level permissions, allowed properties, business state, and resource limits before performing an action or returning data.

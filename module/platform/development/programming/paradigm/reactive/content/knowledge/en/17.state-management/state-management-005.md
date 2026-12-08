@@ -1,63 +1,63 @@
-# Trạng thái
+# State
 
-## Mô hình hóa trạng thái bằng sự kiện và phép tích lũy
+## Modeling state with events and accumulation
 
-Trong mô-đun **REACTIVE_PROGRAMMING**, ta học tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams. Ta thực hành `Mono`, `Flux`, kết hợp toán tử, kiểm soát scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Một cách tự nhiên để biểu diễn trạng thái trong mô hình này là xem trạng thái hiện tại như kết quả của việc áp dụng tuần tự các sự kiện lên một trạng thái ban đầu.
+In the **REACTIVE_PROGRAMMING** module, we learn reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure. We practice `Mono`, `Flux`, operator composition, scheduler control, error handling, and pipeline testing in the Java ecosystem. A natural way to represent state in this model is to view the current state as the result of sequentially applying events onto an initial state.
 
-Thay vì chỉ lưu giá trị cuối cùng, hệ thống có thể lưu các sự kiện mô tả điều gì đã xảy ra: đơn hàng được tạo, một mặt hàng được thêm, thanh toán được xác nhận hoặc đơn hàng bị hủy. Một hàm reducer nhận trạng thái hiện tại và một sự kiện, rồi tạo ra trạng thái tiếp theo. Khi đưa chuỗi sự kiện qua reducer, ta thu được các phiên bản trạng thái trung gian và trạng thái cuối.
+Instead of storing only the final value, a system can store events describing what happened: an order was created, an item was added, payment was confirmed, or the order was cancelled. A reducer function takes the current state and an event, and produces the next state. Feeding the event sequence through the reducer yields the intermediate state versions and the final state.
 
-Trong Reactor, `scan` là toán tử quan trọng để phát ra từng trạng thái tích lũy khi sự kiện đến; `reduce` chỉ phát kết quả tích lũy cuối cùng sau khi nguồn hoàn tất. Kết hợp hai toán tử với dữ liệu bất biến, thứ tự sự kiện rõ ràng và chính sách xử lý sự kiện trùng, ta có thể xây dựng pipeline trạng thái dễ kiểm thử và quan sát.
+In Reactor, `scan` is the primary operator for emitting each accumulated state as events arrive; `reduce` emits only the final accumulated result after the source completes. Combining these two operators with immutable data, explicit event ordering, and duplicate-event handling policies lets us build state pipelines that are easy to test and observe.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả trạng thái hiện tại như kết quả tích lũy từ trạng thái ban đầu và chuỗi sự kiện.
-- Thiết kế reducer thuần, bất biến và có thể kiểm thử độc lập.
-- Dùng `scan` để phát trạng thái sau từng sự kiện và `reduce` để tính trạng thái cuối.
-- Chọn `scanWith` hoặc `reduceWith` khi cần khởi tạo seed riêng cho mỗi subscription.
-- Bảo đảm sự kiện được áp dụng đúng thứ tự và nhận diện sự kiện trùng hoặc đến muộn.
-- Tách lỗi dữ liệu sự kiện khỏi lỗi hạ tầng khi dựng trạng thái.
-- Kết hợp snapshot với event log để khôi phục trạng thái mà không phải phát lại toàn bộ lịch sử.
-- Kiểm thử chuỗi trạng thái bằng `StepVerifier`.
+- Describe current state as the accumulated result from an initial state and a sequence of events.
+- Design pure, immutable, and independently testable reducers.
+- Use `scan` to emit state after each event and `reduce` to compute the final state.
+- Choose `scanWith` or `reduceWith` when per-subscription seed initialization is required.
+- Ensure events are applied in the right order and detect duplicate or late events.
+- Separate event data errors from infrastructure errors when building state.
+- Combine snapshots with event logs to recover state without replaying the entire history.
+- Test state sequences using `StepVerifier`.
 
-## 1. Trạng thái là kết quả của một phép tích lũy
+## 1. State is the result of an accumulation
 
-Giả sử một tài khoản bắt đầu với số dư 100. Sau đó hệ thống nhận ba sự kiện:
+Suppose an account starts with a balance of 100. The system then receives three events:
 
-1. Nạp thêm 50.
-2. Thanh toán 30.
-3. Hoàn tiền 10.
+1. Deposit 50.
+2. Pay 30.
+3. Refund 10.
 
-Trạng thái thay đổi theo từng sự kiện:
+State changes with each event:
 
 ~~~text
-Trạng thái ban đầu: 100
+Initial state: 100
 AccountCredited(50)  -> 150
 PaymentDebited(30)   -> 120
 PaymentRefunded(10)  -> 130
 ~~~
 
-Có thể mô hình hóa phép chuyển trạng thái bằng hàm:
+State transitions can be modeled as a function:
 
 \[
 S_{n+1} = f(S_n, E_{n+1})
 \]
 
-Trong đó:
+Where:
 
-- \(S_n\) là trạng thái sau khi áp dụng n sự kiện.
-- \(E_{n+1}\) là sự kiện tiếp theo.
-- \(f\) là reducer, nhận trạng thái hiện tại và sự kiện để tạo trạng thái mới.
-- \(S_0\) là trạng thái ban đầu hoặc snapshot dùng làm điểm bắt đầu.
+- \(S_n\) is the state after applying n events.
+- \(E_{n+1}\) is the next event.
+- \(f\) is the reducer, taking the current state and an event to produce a new state.
+- \(S_0\) is the initial state or snapshot used as the starting point.
 
-Khi đã có trạng thái ban đầu và danh sách sự kiện theo đúng thứ tự, việc phát lại cùng reducer sẽ tạo lại cùng trạng thái, miễn là reducer mang tính xác định và không phụ thuộc dữ liệu bên ngoài thay đổi theo thời gian.
+Given the initial state and an ordered list of events, replaying the same reducer reproduces the same state, provided the reducer is deterministic and does not depend on external data that varies over time.
 
-Đây là cách tư duy hữu ích cho hệ thống reactive: trạng thái không nhất thiết là một biến mutable được nhiều thread cập nhật trực tiếp. Nó có thể là một giá trị mới được tạo ra mỗi khi có sự kiện.
+This is a useful mindset for reactive systems: state does not have to be a mutable variable directly updated by multiple threads. It can be a new value produced whenever an event occurs.
 
-## 2. Thiết kế sự kiện và reducer bất biến
+## 2. Designing immutable events and reducers
 
-Trước tiên, xác định những sự kiện có thể làm thay đổi trạng thái. Ví dụ với tài khoản:
+First, identify the events that can change state. For an account example:
 
 ~~~java
 sealed interface AccountEvent {
@@ -81,9 +81,9 @@ record IdentifiedEvent(
 ) {}
 ~~~
 
-Các sự kiện mô tả điều đã xảy ra. Tên sự kiện nên phản ánh sự kiện trong miền nghiệp vụ, không chỉ mô tả một lệnh kỹ thuật chung chung.
+Events describe what happened. Event names should reflect events in the business domain rather than generic technical commands.
 
-Trạng thái tài khoản có thể là một record bất biến:
+Account state can be an immutable record:
 
 ~~~java
 record AccountState(long balance, long appliedEvents) {
@@ -104,9 +104,9 @@ record AccountState(long balance, long appliedEvents) {
 }
 ~~~
 
-Ví dụ dùng switch pattern matching với sealed type, phù hợp với Java hỗ trợ pattern matching cho switch. Nếu dự án dùng phiên bản Java cũ hơn, có thể thay bằng chuỗi `instanceof` hoặc visitor.
+This example uses switch pattern matching with sealed types, suited for Java versions supporting pattern matching for switch. If a project uses an older Java version, it can be replaced with `instanceof` chains or the visitor pattern.
 
-Reducer có thể được tách thành hàm độc lập:
+The reducer can be extracted into a standalone function:
 
 ~~~java
 AccountState reduce(AccountState current, AccountEvent event) {
@@ -114,19 +114,19 @@ AccountState reduce(AccountState current, AccountEvent event) {
 }
 ~~~
 
-Một reducer tốt thường có các đặc điểm:
+A good reducer typically has these characteristics:
 
-- **Xác định:** cùng trạng thái và cùng sự kiện luôn tạo cùng trạng thái tiếp theo.
-- **Không có tác dụng phụ:** không ghi database, gửi HTTP hoặc thay đổi biến bên ngoài.
-- **Bất biến:** tạo trạng thái mới thay vì sửa đối tượng trạng thái đang được chia sẻ.
-- **Có quy tắc rõ ràng:** xác định sự kiện hợp lệ và cách xử lý dữ liệu sai.
-- **Dễ kiểm thử:** có thể gọi trực tiếp với một trạng thái và sự kiện cụ thể.
+- **Deterministic:** the same state and event always yield the same next state.
+- **Side-effect free:** does not write to a database, send HTTP requests, or mutate external variables.
+- **Immutable:** creates a new state instead of mutating a shared state object.
+- **Well-defined rules:** specifies valid events and how invalid data is handled.
+- **Easy to test:** can be invoked directly with a specific state and event.
 
-Reducer thuần giúp tách việc tính trạng thái khỏi việc tiếp nhận, lưu trữ và phát sự kiện. Các tác dụng phụ có thể được đặt ở những bước riêng của workflow, trong khi phép tích lũy vẫn có kết quả dự đoán được.
+A pure reducer separates state calculation from event ingestion, storage, and emission. Side effects can live in dedicated workflow steps while accumulation remains predictable.
 
-## 3. Dùng scan để phát trạng thái sau mỗi sự kiện
+## 3. Using scan to emit state after each event
 
-`Flux.scan(initial, accumulator)` áp dụng hàm tích lũy lần lượt lên các phần tử và phát các giá trị trung gian. Đây là toán tử phù hợp khi downstream cần quan sát trạng thái sau từng sự kiện.
+`Flux.scan(initial, accumulator)` applies the accumulation function sequentially over elements and emits intermediate values. It is the right operator when downstream needs to observe state after every event.
 
 ~~~java
 Flux<AccountEvent> events = Flux.just(
@@ -139,30 +139,30 @@ Flux<AccountState> states =
     events.scan(AccountState.empty(), AccountState::apply);
 ~~~
 
-Với seed ban đầu là số dư 0, chuỗi trạng thái tích lũy sẽ gồm seed và các trạng thái sau từng sự kiện:
+Starting from an initial seed balance of 0, the accumulated state sequence consists of the seed and the states after each event:
 
-| Thứ tự | Sự kiện | Số dư tích lũy |
+| Step | Event | Accumulated balance |
 |---:|---|---:|
-| 0 | Seed ban đầu | 0 |
+| 0 | Initial seed | 0 |
 | 1 | Credited(50) | 50 |
 | 2 | Debited(30) | 20 |
 | 3 | RefundIssued(10) | 30 |
 
-`scan` hữu ích cho:
+`scan` is useful for:
 
-- Cập nhật màn hình khi trạng thái thay đổi.
-- Tạo số liệu tích lũy từ một luồng sự kiện.
-- Theo dõi số lượng công việc đang mở.
-- Dựng trạng thái một aggregate từ event log.
-- Kiểm thử từng bước chuyển trạng thái, thay vì chỉ kiểm tra kết quả cuối.
+- Updating UI views as state changes.
+- Producing running metrics from an event stream.
+- Tracking the count of open tasks.
+- Building an aggregate's state from an event log.
+- Testing step-by-step state transitions instead of checking only the final result.
 
-### scan không thay thế việc lưu trạng thái
+### scan does not replace state persistence
 
-`scan` tính các giá trị tích lũy trong subscription hiện tại. Nó không tự lưu trạng thái vào database và không bảo đảm trạng thái sống qua lần khởi động lại. Nếu Subscriber mới đăng ký vào một cold Publisher đọc toàn bộ event log, nó có thể dựng lại trạng thái từ đầu. Nếu nguồn là hot và chỉ phát sự kiện mới, Subscriber mới cần snapshot hoặc cơ chế replay phù hợp để có trạng thái nền.
+`scan` computes accumulated values within the current subscription. It does not automatically persist state to a database and does not guarantee state survives restarts. If a new Subscriber subscribes to a cold Publisher reading the full event log, it can rebuild state from scratch. If the source is hot and emits only new events, a new Subscriber needs a snapshot or an appropriate replay mechanism for baseline state.
 
-### scanWith khi cần seed riêng theo subscription
+### scanWith when a per-subscription seed is needed
 
-`scan(initial, accumulator)` nhận seed đã được tạo tại assembly. Nếu seed là một đối tượng mutable hoặc cần khởi tạo riêng cho từng subscription, hãy dùng `scanWith`:
+`scan(initial, accumulator)` takes a seed created at assembly time. If the seed is a mutable object or needs separate initialization per subscription, use `scanWith`:
 
 ~~~java
 Flux<AccountState> states =
@@ -172,27 +172,27 @@ Flux<AccountState> states =
     );
 ~~~
 
-Supplier tạo seed khi có subscription. Dù vậy, nên ưu tiên trạng thái bất biến để tránh việc nhiều subscription vô tình chia sẻ và sửa cùng một đối tượng seed.
+The supplier creates the seed on subscription. Even so, prefer immutable state so multiple subscriptions never accidentally share and mutate the same seed object.
 
-## 4. Dùng reduce khi chỉ cần trạng thái cuối
+## 4. Using reduce when only the final state is needed
 
-Nếu downstream chỉ cần kết quả sau khi toàn bộ nguồn hoàn tất, `reduce` là lựa chọn phù hợp. Toán tử này tích lũy các phần tử và chỉ phát một kết quả cuối cùng khi nguồn hoàn tất.
+If downstream needs only the result after the entire source completes, `reduce` is the right choice. This operator accumulates elements and emits a single final result upon source completion.
 
 ~~~java
 Mono<AccountState> finalState =
     events.reduce(AccountState.empty(), AccountState::apply);
 ~~~
 
-Khác biệt chính:
+Key differences:
 
-| Toán tử | Giá trị phát ra | Khi phát |
+| Operator | Emitted values | When emitted |
 |---|---|---|
-| `scan(seed, reducer)` | Seed và các trạng thái trung gian | Mỗi khi tích lũy được trạng thái mới |
-| `reduce(seed, reducer)` | Trạng thái cuối | Khi nguồn hoàn tất |
-| `scanWith(seedSupplier, reducer)` | Seed và các trạng thái trung gian | Mỗi subscription tạo seed riêng |
-| `reduceWith(seedSupplier, reducer)` | Trạng thái cuối | Mỗi subscription tạo seed riêng, kết quả khi nguồn hoàn tất |
+| `scan(seed, reducer)` | Seed and intermediate states | Whenever a new state is accumulated |
+| `reduce(seed, reducer)` | Final state | When the source completes |
+| `scanWith(seedSupplier, reducer)` | Seed and intermediate states | Creates a separate seed per subscription |
+| `reduceWith(seedSupplier, reducer)` | Final state | Creates a separate seed per subscription, emits on completion |
 
-Ví dụ, nếu một job đọc event log để dựng trạng thái ban đầu cho một aggregate, thường chỉ cần trạng thái cuối:
+For example, if a job reads an event log to build initial state for an aggregate, usually only the final state is needed:
 
 ~~~java
 Mono<AccountState> rebuild =
@@ -200,9 +200,9 @@ Mono<AccountState> rebuild =
         .reduce(AccountState.empty(), AccountState::apply);
 ~~~
 
-Nếu event log rỗng, overload có seed vẫn có thể phát seed ban đầu rồi hoàn tất. Đây là khác biệt với `reduce(BiFunction)` không có seed, vốn cần phần tử đầu tiên để khởi tạo phép tích lũy và có thể hoàn tất rỗng khi nguồn không có phần tử.
+If the event log is empty, the seeded overload still emits the initial seed and completes. This differs from `reduce(BiFunction)` without a seed, which requires the first element to initialize accumulation and completes empty when the source has no elements.
 
-Khi cần khởi tạo trạng thái theo từng subscription:
+When per-subscription state initialization is needed:
 
 ~~~java
 Mono<AccountState> rebuild =
@@ -210,14 +210,14 @@ Mono<AccountState> rebuild =
         .reduceWith(AccountState::empty, AccountState::apply);
 ~~~
 
-Dùng `reduce` cho trạng thái cuối cùng, `scan` cho trạng thái trung gian. Không nên dùng `collectList()` rồi tính lại toàn bộ nếu reducer có thể xử lý từng sự kiện trực tiếp, vì giữ toàn bộ danh sách có thể tiêu tốn nhiều bộ nhớ.
+Use `reduce` for the final state and `scan` for intermediate states. Do not call `collectList()` and recompute everything if the reducer can process each event directly, because retaining the whole list can consume excessive memory.
 
-## 5. Giữ reducer thuần và tránh tác dụng phụ trong accumulator
+## 5. Keeping reducers pure and avoiding side effects in accumulators
 
-Không nên sửa trực tiếp một đối tượng trạng thái dùng chung bên trong `scan` hoặc `reduce`:
+Do not mutate a shared state object directly inside `scan` or `reduce`:
 
 ~~~java
-// Không nên: thay đổi đối tượng mutable được chia sẻ.
+// Avoid: mutating a shared mutable object.
 Flux<List<String>> history =
     events.scan(new ArrayList<>(), (list, event) -> {
         list.add(event.toString());
@@ -225,9 +225,9 @@ Flux<List<String>> history =
     });
 ~~~
 
-Mọi giá trị phát ra có thể cùng tham chiếu tới một danh sách bị sửa tiếp ở các bước sau. Subscriber giữ lại một trạng thái cũ có thể nhìn thấy nội dung đã thay đổi, khiến lịch sử trạng thái không còn ổn định. Nhiều subscription cũng có nguy cơ chia sẻ seed mutable.
+Every emitted value references the same list, which is mutated further in later steps. A Subscriber holding an older state may see its contents change, destroying state history stability. Multiple subscriptions also risk sharing the mutable seed.
 
-Dùng trạng thái bất biến:
+Use immutable state:
 
 ~~~java
 Flux<List<String>> history =
@@ -241,12 +241,12 @@ Flux<List<String>> history =
     );
 ~~~
 
-Mỗi bước tạo một danh sách mới và phát một giá trị không thể sửa. Với tập dữ liệu lớn, việc sao chép toàn bộ danh sách ở mỗi sự kiện có thể tốn kém; khi đó nên dùng cấu trúc dữ liệu persistent, trạng thái có cấu trúc phù hợp hoặc chỉ phát phần dữ liệu cần thiết.
+Each step creates a new list and emits an unmodifiable value. For large datasets, copying the entire list on every event can be expensive; in those cases, use persistent data structures, appropriately structured state, or emit only the necessary delta/data.
 
-Reducer cũng không nên thực hiện I/O:
+Reducers should also avoid I/O:
 
 ~~~java
-// Không nên đặt ghi database trong reducer.
+// Avoid placing database writes inside a reducer.
 Flux<AccountState> states =
     events.scan(initialState, (state, event) -> {
         repository.save(event).subscribe();
@@ -254,7 +254,7 @@ Flux<AccountState> states =
     });
 ~~~
 
-Đoạn mã tạo nested subscription và tách tác dụng phụ khỏi vòng đời pipeline. Nếu cần lưu sự kiện hoặc trạng thái, hãy ghép thao tác lưu bằng `concatMap`, `flatMap` hoặc một workflow có thứ tự rõ ràng:
+This snippet creates a nested subscription and detaches the side effect from the pipeline lifecycle. If events or state must be persisted, compose the save operation using `concatMap`, `flatMap`, or a workflow with explicit ordering:
 
 ~~~java
 Flux<AccountState> persistedStates =
@@ -268,13 +268,13 @@ Flux<AccountState> persistedStates =
     );
 ~~~
 
-Ví dụ này minh họa việc tuần tự hóa đọc, tính và lưu trạng thái. Với hệ thống nhiều writer, vẫn cần cơ chế đồng bộ hoặc optimistic concurrency ở kho lưu trữ; `concatMap` chỉ tuần tự hóa trong subscription hiện tại.
+This example illustrates serializing load, computation, and save of state. In multi-writer systems, synchronization or optimistic concurrency at the storage layer is still required; `concatMap` only serializes within the current subscription.
 
-## 6. Thứ tự sự kiện quyết định trạng thái
+## 6. Event ordering determines state
 
-Phép tích lũy thường phụ thuộc thứ tự. Hai sự kiện có thể cho kết quả khác nhau nếu đổi chỗ, đặc biệt khi một sự kiện kiểm tra điều kiện dựa trên trạng thái hiện tại.
+Accumulation often depends on order. Swapping two events can produce different results, especially when an event checks conditions against the current state.
 
-Ví dụ:
+For example:
 
 ~~~text
 Initial balance: 100
@@ -282,19 +282,19 @@ Debited(80), Credited(50) -> 70
 Credited(50), Debited(80) -> 70
 ~~~
 
-Trong trường hợp phép cộng/trừ đơn giản, số dư cuối giống nhau. Nhưng nếu reducer từ chối số dư âm, thứ tự sẽ tạo ra kết quả khác:
+In simple addition/subtraction, the final balance matches. However, if the reducer rejects negative balances, ordering changes the outcome:
 
 ~~~text
 Initial balance: 100
-Debited(120), Credited(50) -> debit bị từ chối
-Credited(50), Debited(120) -> số dư cuối 30
+Debited(120), Credited(50) -> debit rejected
+Credited(50), Debited(120) -> final balance 30
 ~~~
 
-Vì thế, hệ thống phải xác định thứ tự có ý nghĩa trong miền nghiệp vụ. Với event log theo aggregate, thường cần sequence number hoặc version tăng dần. Không nên dựa vào thứ tự ngẫu nhiên của các truy vấn hoặc việc các Publisher con hoàn tất.
+Therefore, the system must establish business-meaningful ordering. For aggregate event logs, an increasing sequence number or version is usually needed. Do not rely on incidental query order or inner Publisher completion order.
 
-### Kiểm tra version và sự kiện đến muộn
+### Version checks and late events
 
-Có thể lưu version trong trạng thái:
+Version can be stored in state:
 
 ~~~java
 record VersionedAccountState(long balance, long version) {
@@ -317,11 +317,11 @@ record VersionedAccountState(long balance, long version) {
 }
 ~~~
 
-Nếu version bị thiếu hoặc lặp, reducer có thể báo lỗi để tầng xử lý quyết định đọc lại event log, bỏ sự kiện trùng đã xác nhận hoặc đưa sự kiện vào vùng cách ly. Không nên tự sắp xếp lại sự kiện chỉ theo timestamp nếu đồng hồ giữa các nguồn không đồng bộ hoặc timestamp không thể hiện thứ tự commit.
+If a version is missing or repeated, the reducer can signal an error so the processing layer can decide to re-read the event log, skip confirmed duplicates, or quarantine the event. Do not reorder events solely by timestamp if clocks across sources are unsynchronized or timestamps do not reflect commit order.
 
-### Sự kiện trùng và tính idempotent
+### Duplicate events and idempotency
 
-Message broker có thể giao lại một sự kiện sau timeout hoặc khi consumer khởi động lại. Nếu reducer áp dụng cùng một `Credited(50)` hai lần, số dư tăng gấp đôi. Có thể bảo vệ bằng event ID hoặc sequence number đã xử lý:
+Message brokers can redeliver an event after a timeout or consumer restart. If the reducer applies the same `Credited(50)` twice, the balance doubles. You can guard against this using processed event IDs or sequence numbers:
 
 ~~~java
 record DeduplicatingAccountState(
@@ -360,13 +360,13 @@ record DeduplicatingAccountState(
 }
 ~~~
 
-Đây là minh họa cho deduplication trong trạng thái. Giữ toàn bộ ID đã xử lý trong state có thể làm trạng thái tăng không giới hạn. Trong hệ thống lớn, thường dùng version liên tục, bảng inbox/dedup có retention hoặc cơ chế idempotency tại kho lưu trữ. Chính sách phải phù hợp với khả năng replay và yêu cầu không xử lý trùng của nghiệp vụ.
+This illustrates in-state deduplication. Retaining all processed IDs in state can cause unbounded state growth. In large systems, contiguous versions, an inbox/dedup table with retention, or storage-level idempotency are typically used instead. The policy must match replay capabilities and business deduplication requirements.
 
-## 7. Tích lũy trạng thái theo từng khóa
+## 7. Accumulating state per key
 
-Một luồng có thể chứa sự kiện của nhiều aggregate, ví dụ nhiều tài khoản hoặc nhiều đơn hàng. Không được áp dụng tất cả sự kiện lên cùng một trạng thái chung nếu mỗi tài khoản có trạng thái độc lập.
+A stream may contain events for many aggregates, such as multiple accounts or orders. Never apply all events onto one shared state if each account has independent state.
 
-Với một tập nhỏ khóa đã biết, có thể lọc theo khóa rồi tích lũy riêng:
+For a small set of known keys, you can filter by key and accumulate separately:
 
 ~~~java
 Flux<AccountState> accountAStates =
@@ -376,7 +376,7 @@ Flux<AccountState> accountAStates =
         .scan(AccountState.empty(), AccountState::apply);
 ~~~
 
-Nếu số khóa lớn hoặc động, có thể dùng `groupBy` để chia sự kiện theo khóa:
+If the number of keys is large or dynamic, `groupBy` can split events by key:
 
 ~~~java
 Flux<AccountState> states =
@@ -390,25 +390,25 @@ Flux<AccountState> states =
         );
 ~~~
 
-Mỗi group có một phép tích lũy riêng. Tuy nhiên, `groupBy` có thể giữ nhiều group và có những yêu cầu tiêu thụ riêng; không nên dùng vô hạn với cardinality không kiểm soát. Cần giới hạn số khóa hoạt động, xử lý vòng đời group và bảo đảm sự kiện cùng aggregate đến đúng thứ tự.
+Each group has its own accumulation. However, `groupBy` can retain many open groups and has strict consumption requirements; do not use it unboundedly with uncontrolled key cardinality. Limit active keys, manage group lifecycles, and ensure events for the same aggregate arrive in order.
 
-Nếu cần giữ thứ tự giữa các aggregate không quan trọng nhưng trong cùng aggregate phải tuần tự, có thể xử lý từng group tuần tự và các group khác nhau đồng thời. Thiết kế concurrency phải xét đến số partition, kích thước hàng đợi và khả năng của kho lưu trữ.
+If order across aggregates does not matter while order within an aggregate must remain sequential, process each group sequentially and different groups concurrently. Concurrency design must account for partition counts, queue sizes, and storage capacity.
 
-## 8. Phát lại event log và snapshot
+## 8. Event log replay and snapshots
 
-Nếu trạng thái được tính từ lịch sử sự kiện, khôi phục sau khi ứng dụng khởi động lại có thể cần phát lại nhiều sự kiện. Với event log dài, việc phát lại toàn bộ từ đầu tốn thời gian. Snapshot lưu một trạng thái tại version đã biết, rồi chỉ cần áp dụng các sự kiện sau snapshot đó.
+When state is computed from event history, recovering after an application restart may require replaying many events. With a long event log, replaying everything from the start is slow. A snapshot stores state at a known version, so recovery only needs to apply events after that snapshot.
 
 ~~~mermaid
 flowchart LR
-    A[Event log từ đầu] --> B[Phát lại nhiều sự kiện]
-    B --> C[Trạng thái tại version N]
-    D[Snapshot version N] --> E[Khôi phục trạng thái]
-    E --> F[Phát lại sự kiện N+1 đến mới nhất]
-    C --> G[Trạng thái hiện tại]
+    A[Event log from start] --> B[Replay many events]
+    B --> C[State at version N]
+    D[Snapshot version N] --> E[Restore state]
+    E --> F[Replay events N+1 to latest]
+    C --> G[Current state]
     F --> G
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 Mono<AccountState> rebuildAccount(String accountId) {
@@ -424,21 +424,21 @@ Mono<AccountState> rebuildAccount(String accountId) {
 }
 ~~~
 
-Ví dụ giả định snapshot chứa trạng thái và version, còn event store chỉ trả các sự kiện sau version đó theo thứ tự. Khi snapshot không tồn tại, dùng trạng thái khởi tạo. Trong mã thực tế, reducer cần nhận envelope có version để kiểm tra sequence; ví dụ rút gọn dùng `AccountState::apply` để tập trung vào luồng khôi phục.
+This example assumes the snapshot holds state and version, and the event store returns only ordered events after that version. When no snapshot exists, the initial state is used. In real code, the reducer should receive versioned envelopes to check sequence; this simplified example uses `AccountState::apply` to focus on the recovery flow.
 
-Snapshot là điểm tăng tốc khôi phục, không thay thế event log. Cần bảo đảm snapshot được lưu nhất quán với version tương ứng. Nếu snapshot ghi trạng thái nhưng version không khớp với event log, hệ thống có thể bỏ sót hoặc áp dụng trùng sự kiện.
+A snapshot is a recovery speedup, not a replacement for the event log. Ensure the snapshot is saved consistently with its corresponding version. If a snapshot stores state whose version mismatches the event log, the system can miss or double-apply events.
 
-Một quy trình tạo snapshot có thể:
+A snapshot creation workflow can:
 
-1. Đọc snapshot hiện tại và version.
-2. Phát lại các sự kiện tiếp theo để tính trạng thái mới.
-3. Lưu trạng thái cùng version cuối đã áp dụng.
-4. Chỉ công bố snapshot sau khi ghi thành công.
-5. Khi khôi phục, đọc snapshot rồi tiếp tục từ version kế tiếp.
+1. Read the current snapshot and version.
+2. Replay subsequent events to compute the new state.
+3. Save the state together with the last applied version.
+4. Publish the snapshot only after the write succeeds.
+5. On recovery, read the snapshot and continue from the next version.
 
-## 9. State stream và trạng thái mới nhất cho nhiều Subscriber
+## 9. State streams and latest state for multiple Subscribers
 
-Sau khi tính trạng thái, nhiều thành phần có thể cần quan sát cập nhật. Có thể chia sẻ một luồng trạng thái đã tích lũy:
+After computing state, multiple components may need to observe updates. An accumulated state stream can be shared:
 
 ~~~java
 Flux<AccountState> sharedStates =
@@ -447,9 +447,9 @@ Flux<AccountState> sharedStates =
         .share();
 ~~~
 
-`share()` cho phép các Subscriber đang tham gia cùng quan sát một subscription upstream. Subscriber đến muộn không tự nhận lại toàn bộ lịch sử trạng thái đã phát. Nếu họ cần trạng thái hiện tại ngay khi tham gia, phải cung cấp snapshot hoặc chính sách replay phù hợp.
+`share()` lets active Subscribers observe a single upstream subscription. Late Subscribers do not automatically receive the full emitted state history. If they need the current state immediately upon joining, provide a snapshot or an appropriate replay policy.
 
-Với một trạng thái hiện tại cần phát lại giá trị mới nhất, có thể dùng sink replay latest ở tầng sở hữu trạng thái:
+When a current state needs its latest value replayed, a `replay().latest()` sink can be used at the state-owning layer:
 
 ~~~java
 Sinks.Many<AccountState> stateSink =
@@ -458,13 +458,13 @@ Sinks.Many<AccountState> stateSink =
 Flux<AccountState> stateUpdates = stateSink.asFlux();
 ~~~
 
-Khi reducer tạo trạng thái mới, thành phần sở hữu có thể phát trạng thái đó qua sink. Subscriber mới nhận giá trị gần nhất rồi tiếp tục theo dõi cập nhật. Cần kiểm tra kết quả `tryEmitNext`, quản lý vòng đời sink và bảo đảm chỉ có một chủ sở hữu cập nhật trạng thái hoặc có cơ chế đồng bộ phù hợp.
+When the reducer produces a new state, the owning component emits it through the sink. New Subscribers receive the most recent value and continue receiving subsequent updates. Check `tryEmitNext` results, manage the sink lifecycle, and ensure either a single owner updates state or proper synchronization is in place.
 
-Không nên nhầm state stream với event log. Trạng thái là ảnh chụp kết quả tích lũy; event log là lịch sử các sự kiện đã xảy ra. Một Subscriber chỉ cần hiển thị số dư hiện tại có thể dùng state stream. Một hệ thống kiểm toán cần lưu các giao dịch cần event log bền vững.
+Do not confuse a state stream with an event log. State is a snapshot of accumulated results; an event log is the history of events that occurred. A Subscriber displaying current balance can use a state stream. An auditing system recording transactions needs a durable event log.
 
-## 10. Lỗi trong phép tích lũy
+## 10. Errors during accumulation
 
-Reducer có thể phát hiện sự kiện không hợp lệ, ví dụ số tiền âm hoặc version sai. Nếu reducer ném exception trong `scan` hoặc `reduce`, Reactor chuyển exception thành `onError` và luồng kết thúc.
+A reducer can detect invalid events, such as negative amounts or bad versions. If the reducer throws an exception inside `scan` or `reduce`, Reactor turns it into `onError` and terminates the stream.
 
 ~~~java
 Flux<AccountState> states =
@@ -477,14 +477,14 @@ Flux<AccountState> states =
     });
 ~~~
 
-Không nên âm thầm bỏ một sự kiện không hợp lệ nếu nó có thể làm trạng thái sai. Có thể chọn một trong các chính sách:
+Do not silently drop an invalid event if doing so corrupts state. Choose one of these policies:
 
-- Dừng việc dựng trạng thái và báo lỗi để điều tra.
-- Cách ly sự kiện lỗi vào dead-letter queue rồi tiếp tục nếu nghiệp vụ cho phép.
-- Trả một kết quả `Applied` hoặc `Rejected` để biểu diễn rõ từng sự kiện.
-- Đọc lại từ nguồn chuẩn hoặc snapshot khác nếu lỗi do thiếu dữ liệu.
+- Halt state construction and report an error for investigation.
+- Quarantine the bad event to a dead-letter queue and continue if business rules permit.
+- Return an `Applied` or `Rejected` result to represent each event's outcome explicitly.
+- Re-read from the authoritative source or another snapshot if the error stems from missing data.
 
-Nếu muốn cách ly lỗi theo từng sự kiện, cần thiết kế reducer trả về kiểu kết quả thay vì ném lỗi và kết thúc toàn chuỗi:
+If per-event error isolation is desired, design the reducer to return a result type instead of throwing and terminating the entire chain:
 
 ~~~java
 sealed interface ApplyResult {
@@ -493,13 +493,13 @@ sealed interface ApplyResult {
 }
 ~~~
 
-Sau đó, một bước riêng có thể phân loại kết quả, phát trạng thái mới khi thành công và ghi nhận sự kiện bị từ chối. Không nên tiếp tục tích lũy từ trạng thái cũ mà không ghi nhận sự kiện bị bỏ qua, vì trạng thái cuối có thể không còn đại diện cho lịch sử đầy đủ.
+Then a separate step can classify results, emit the new state on success, and record rejected events. Do not continue accumulating from the old state without recording skipped events, because the final state may no longer represent the complete history.
 
-Lỗi hạ tầng khi đọc event log cần được xử lý khác với lỗi reducer. Retry đọc dữ liệu có thể hợp lý nếu nguồn hỗ trợ; retry một sự kiện nghiệp vụ sai sẽ không làm nó hợp lệ.
+Infrastructure errors when reading the event log must be handled differently from reducer errors. Retrying data reads may make sense if the source supports it; retrying a business-invalid event will not make it valid.
 
-## 11. Kiểm thử reducer và pipeline scan/reduce
+## 11. Testing reducers and scan/reduce pipelines
 
-Reducer thuần nên được kiểm thử độc lập trước:
+Pure reducers should be unit-tested independently first:
 
 ~~~java
 @Test
@@ -517,7 +517,7 @@ void appliesAccountEventsInOrder() {
 }
 ~~~
 
-Sau đó kiểm thử chuỗi bằng `StepVerifier`:
+Then test the sequence with `StepVerifier`:
 
 ~~~java
 Flux<AccountState> states =
@@ -536,9 +536,9 @@ StepVerifier.create(states)
     .verifyComplete();
 ~~~
 
-Test xác nhận seed ban đầu và từng trạng thái trung gian. Nếu hợp đồng đầu ra không muốn phát seed, có thể bỏ seed ở bước downstream theo cách rõ ràng hoặc thiết kế API phát chỉ các trạng thái sau sự kiện; cần kiểm thử đúng hợp đồng đã chọn.
+The test verifies the initial seed and every intermediate state. If the output contract should not emit the seed, drop the seed explicitly downstream or design the API to emit only post-event states; test strictly against the chosen contract.
 
-Kiểm thử `reduce` chỉ phát trạng thái cuối:
+Test `reduce` emitting only the final state:
 
 ~~~java
 Mono<AccountState> finalState =
@@ -554,52 +554,52 @@ StepVerifier.create(finalState)
     .verifyComplete();
 ~~~
 
-Các trường hợp nên kiểm thử thêm:
+Additional cases worth testing:
 
-- Event log rỗng; trạng thái cuối có phải seed không?
-- Sự kiện đến sai version; pipeline phải báo lỗi hoặc cách ly theo chính sách.
-- Sự kiện trùng; reducer có bỏ qua đúng event ID không?
-- Hai sự kiện đổi thứ tự; trạng thái có thay đổi như mong đợi không?
-- Nhiều aggregate; mỗi group có state độc lập không?
-- Nguồn lỗi giữa chừng; downstream nhận lỗi hay trạng thái một phần theo hợp đồng nào?
-- Subscriber hủy; nguồn event có dừng hoặc giải phóng tài nguyên không?
-- Snapshot và event log có khôi phục đúng cùng một trạng thái không?
+- Empty event log: is the final state the seed?
+- Out-of-version event: the pipeline must error or quarantine per policy.
+- Duplicate event: does the reducer properly ignore matching event IDs?
+- Two swapped events: does state change as expected?
+- Multiple aggregates: does each group maintain independent state?
+- Mid-stream source failure: does downstream receive the error or partial state according to contract?
+- Subscriber cancellation: does the event source stop or release resources?
+- Do snapshot and event log restore the exact same state?
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common misconceptions
 
-- **scan và reduce giống nhau:** scan phát các trạng thái trung gian; reduce chỉ phát kết quả tích lũy cuối cùng khi nguồn hoàn tất.
-- **scan tự lưu trạng thái:** scan chỉ tính và phát giá trị trong subscription; lưu bền vững cần kho lưu trữ riêng.
-- **Seed mutable có thể dùng chung an toàn:** nhiều subscription có thể vô tình chia sẻ và sửa cùng một đối tượng; dùng trạng thái bất biến hoặc seed riêng bằng `scanWith`.
-- **Reducer có thể gọi database hoặc HTTP:** reducer nên thuần và xác định; ghép I/O bằng toán tử bên ngoài.
-- **Thứ tự sự kiện không quan trọng:** nhiều quy tắc nghiệp vụ phụ thuộc thứ tự; cần version hoặc sequence rõ ràng.
-- **Timestamp đủ để sắp xếp mọi event:** đồng hồ có thể lệch và timestamp không nhất thiết là thứ tự commit.
-- **Retry event luôn an toàn:** phát lại sự kiện có thể áp dụng tác dụng phụ trùng; cần event ID, version và idempotency.
-- **Snapshot thay thế event log:** snapshot tăng tốc khôi phục nhưng không lưu toàn bộ lịch sử cần kiểm toán.
-- **share() cho Subscriber muộn trạng thái hiện tại:** share chỉ chia sẻ tín hiệu đang diễn ra; cần snapshot hoặc replay latest cho người đến muộn.
-- **Lỗi một sự kiện có thể bỏ qua tùy ý:** bỏ sự kiện mà không ghi nhận có thể làm sai trạng thái và phá khả năng đối soát.
+- **`scan` and `reduce` are the same:** `scan` emits intermediate states; `reduce` emits only the final accumulated result when the source completes.
+- **`scan` automatically persists state:** `scan` only computes and emits values within a subscription; durable persistence requires a separate store.
+- **A mutable seed can be shared safely:** multiple subscriptions may accidentally share and mutate the same object; use immutable state or per-subscription seeds via `scanWith`.
+- **A reducer can call a database or HTTP:** reducers should be pure and deterministic; compose I/O using operators outside the reducer.
+- **Event order does not matter:** many business rules depend on order; explicit versions or sequences are needed.
+- **Timestamps are enough to sort every event:** clocks can drift, and timestamps do not necessarily represent commit order.
+- **Retrying events is always safe:** replaying events can duplicate side effects; event IDs, versions, and idempotency are needed.
+- **Snapshots replace event logs:** snapshots speed up recovery but do not retain the full history needed for auditing.
+- **`share()` gives late Subscribers the current state:** `share` only shares live ongoing signals; late joiners need a snapshot or `replay().latest()`.
+- **A single event error can be arbitrarily ignored:** dropping events unrecorded can corrupt state and break reconciliation.
 
-## 13. Bài tập vận dụng
+## 13. Practice exercise
 
-Một hệ thống quản lý đơn hàng lưu các sự kiện:
+An order management system stores events:
 
 - `OrderCreated(orderId, total)`
 - `ItemAdded(orderId, itemId, price)`
 - `PaymentConfirmed(orderId, paymentId)`
 - `OrderCancelled(orderId, reason)`
 
-Hãy thiết kế mô hình tích lũy trạng thái:
+Design the state accumulation model:
 
-1. Xác định các trường cần có trong `OrderState`.
-2. Viết reducer bất biến cho từng loại sự kiện.
-3. Dùng `scan` để phát trạng thái sau từng sự kiện và `reduce` để lấy trạng thái cuối.
-4. Nếu sự kiện `PaymentConfirmed` đến trước `OrderCreated`, hệ thống nên xử lý thế nào?
-5. Làm sao phát hiện một `ItemAdded` bị giao lại hai lần?
-6. Nếu có hàng triệu sự kiện, snapshot cần lưu trạng thái và version nào?
-7. Một màn hình quản trị cần trạng thái mới nhất khi mở muộn; nên dùng event stream trực tiếp, snapshot hay replay latest?
-8. Viết kiểm thử xác nhận sự kiện sai thứ tự và sự kiện trùng không làm sai số tiền đơn hàng.
+1. Identify the fields needed in `OrderState`.
+2. Write an immutable reducer for each event type.
+3. Use `scan` to emit state after each event and `reduce` to obtain the final state.
+4. If `PaymentConfirmed` arrives before `OrderCreated`, how should the system handle it?
+5. How can a redelivered duplicate `ItemAdded` be detected?
+6. With millions of events, which state and version should a snapshot store?
+7. An admin dashboard needs the latest state when opened late; should it use a direct event stream, a snapshot, or `replay().latest()`?
+8. Write tests confirming that out-of-order and duplicate events do not corrupt the order total.
 
-**Gợi ý:** giữ aggregate ID và version trên mỗi event envelope. Reducer nên kiểm tra version kế tiếp và event ID đã áp dụng. Dùng trạng thái bất biến, tách việc đọc/lưu event khỏi phép tính reducer. Snapshot cần lưu state cùng version cuối đã áp dụng; khi khôi phục, phát lại từ version tiếp theo. Màn hình có thể đọc snapshot rồi subscribe luồng cập nhật, trong khi event log vẫn là lịch sử chuẩn.
+**Hint:** keep aggregate ID and version on every event envelope. The reducer should validate the next version and applied event IDs. Use immutable state, separating event reads/writes from reducer computation. Snapshots should store state alongside the last applied version; on recovery, replay from the next version. The dashboard can read a snapshot and then subscribe to the update stream, while the event log remains the canonical history.
 
-## Kết luận
+## Conclusion
 
-Mô hình hóa trạng thái bằng sự kiện và phép tích lũy xem trạng thái hiện tại là kết quả của việc áp dụng tuần tự các sự kiện lên một seed. Reducer thuần và bất biến giúp phép chuyển trạng thái xác định, dễ kiểm thử và có thể phát lại. Trong Reactor, `scan` phát trạng thái trung gian theo từng sự kiện, còn `reduce` tạo trạng thái cuối khi nguồn hoàn tất; `scanWith` và `reduceWith` hữu ích khi seed cần được tạo riêng cho mỗi subscription. Để trạng thái đáng tin cậy, cần giữ thứ tự theo aggregate, phát hiện sự kiện trùng hoặc sai version, tách I/O khỏi reducer và kết hợp snapshot với event log khi cần khôi phục nhanh. Khi những quy tắc này được kiểm thử bằng `StepVerifier`, pipeline trạng thái trở nên dễ dự đoán và vận hành hơn trong hệ sinh thái reactive.
+Modeling state with events and accumulation views current state as the result of sequentially applying events onto a seed. Pure, immutable reducers make state transitions deterministic, easy to test, and replayable. In Reactor, `scan` emits intermediate states per event while `reduce` produces the final state upon source completion; `scanWith` and `reduceWith` are useful when seeds must be created per subscription. To keep state reliable, preserve per-aggregate ordering, detect duplicate or out-of-version events, keep I/O out of reducers, and combine snapshots with event logs for fast recovery. When these rules are verified with `StepVerifier`, state pipelines become far more predictable and maintainable in the reactive ecosystem.

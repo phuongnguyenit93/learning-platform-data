@@ -1,21 +1,21 @@
-# Thiết kế ứng dụng
+# Application Design
 
-## Giữ logic nghiệp vụ dễ kiểm thử bằng hàm thuần
+## Keep Business Logic Easy to Test with Pure Functions
 
-Trong ứng dụng reactive, dữ liệu đi qua nhiều toán tử trước khi tạo ra kết quả hoặc thực hiện một tác vụ bên ngoài. Nếu mỗi bước vừa tính toán nghiệp vụ, vừa đọc database, ghi log, lấy thời gian hệ thống và thay đổi trạng thái dùng chung, pipeline sẽ khó kiểm thử và khó dự đoán khi có retry, nhiều subscription hoặc cancellation.
+In a reactive application, data passes through many operators before producing a result or performing an external action. If every step simultaneously calculates business rules, reads from the database, writes logs, checks the system clock, and mutates shared state, the pipeline becomes hard to test and unpredictable under retries, multiple subscriptions, or cancellation.
 
-Một cách thiết kế hiệu quả là giữ phần quyết định nghiệp vụ trong **hàm thuần** (pure function), sau đó để các thành phần reactive điều phối I/O và vòng đời tác vụ. Hàm thuần nhận đầu vào tường minh, trả kết quả xác định và không làm thay đổi trạng thái bên ngoài. Nhờ vậy, ta có thể kiểm thử logic trực tiếp bằng JUnit mà không cần khởi động Reactor, mock database hoặc chờ scheduler.
+An effective design approach is to keep business decisions inside **pure functions**, and let reactive components orchestrate I/O and task lifecycles. A pure function takes explicit inputs, returns a deterministic result, and does not modify external state. As a result, we can test business logic directly with JUnit without starting Reactor, mocking a database, or waiting on schedulers.
 
-Trong module REACTIVE_PROGRAMMING, cách tổ chức này giúp pipeline **Mono** và **Flux** tập trung vào việc phối hợp các tác vụ bất đồng bộ. Các toán tử như `map` có thể áp dụng quy tắc nghiệp vụ thuần; `flatMap` nối các thao tác trả về Publisher; ranh giới I/O chịu trách nhiệm đọc, ghi và quản lý lỗi từ hệ thống bên ngoài.
+In the REACTIVE_PROGRAMMING module, this organization keeps **Mono** and **Flux** pipelines focused on coordinating asynchronous tasks. Operators such as `map` can apply pure business rules; `flatMap` chains operations that return a `Publisher`; I/O boundaries handle reading, writing, and managing errors from external systems.
 
-### 1. Hàm thuần là gì?
+### 1. What is a pure function?
 
-Một hàm thuần có hai đặc điểm chính:
+A pure function has two main characteristics:
 
-1. Với cùng đầu vào, hàm luôn trả về cùng kết quả.
-2. Việc gọi hàm không tạo side effect quan sát được bên ngoài hàm.
+1. Given the same inputs, the function always returns the same result.
+2. Calling the function produces no observable side effects outside the function.
 
-Ví dụ:
+Example:
 
 ~~~java
 static BigDecimal lineTotal(int quantity, BigDecimal unitPrice) {
@@ -23,9 +23,9 @@ static BigDecimal lineTotal(int quantity, BigDecimal unitPrice) {
 }
 ~~~
 
-Hàm trên chỉ tính toán từ hai tham số và trả về một giá trị mới. Nó không truy cập database, không đọc đồng hồ, không sửa biến toàn cục và không ghi dữ liệu ra ngoài.
+The function above only computes from two parameters and returns a new value. It does not access the database, read the clock, modify global variables, or write data externally.
 
-Ngược lại, hàm sau không thuần:
+Conversely, the following function is impure:
 
 ~~~java
 static BigDecimal calculateTotal(Order order) {
@@ -35,50 +35,50 @@ static BigDecimal calculateTotal(Order order) {
 }
 ~~~
 
-Kết quả phụ thuộc vào tỷ giá tại thời điểm gọi, đồng thời hàm ghi log. Cùng một Order có thể cho kết quả khác nhau và việc gọi hàm làm thay đổi hệ thống bên ngoài. Ta khó kiểm thử phép tính mà không giả lập client và logger.
+The result depends on the exchange rate at call time, and the function also writes a log entry. The same `Order` can produce different results, and calling the function alters external systems. It is difficult to test the calculation without faking the client and logger.
 
-Hàm thuần không nhất thiết phải ngắn hoặc không được dùng vòng lặp. Một phép tính phức tạp vẫn có thể thuần nếu mọi dữ liệu cần thiết được truyền vào và không có side effect.
+A pure function does not have to be short or avoid loops. A complex computation can still be pure if all required data is passed in and no side effects occur.
 
-### 2. Tách quyết định nghiệp vụ khỏi tác động bên ngoài
+### 2. Separate business decisions from external effects
 
-Có thể tổ chức một thành phần theo mô hình **functional core, imperative shell**:
+A component can be structured using the **functional core, imperative shell** pattern:
 
 ~~~text
        HTTP / Message / Scheduler
                   |
                   v
           Reactive orchestration
-          đọc dữ liệu, phối hợp I/O
+          read data, coordinate I/O
                   |
                   v
-           Pure business logic
-        quyết định và tính toán
+            Pure business logic
+         decisions and calculations
                   |
                   v
           Reactive orchestration
-          ghi kết quả, phát sự kiện
+          write results, emit events
                   |
                   v
        Database / HTTP / Broker
 ~~~
 
-Phần lõi nghiệp vụ nhận dữ liệu và trả quyết định. Phần điều phối reactive chịu trách nhiệm lấy dữ liệu cần thiết, gọi hàm thuần, rồi thực hiện side effect nếu quyết định yêu cầu. Ranh giới này làm rõ phần nào có thể kiểm thử độc lập và phần nào cần kiểm thử với dependency.
+The business core receives data and returns a decision. The reactive orchestration layer is responsible for fetching the necessary data, calling pure functions, and then executing side effects if the decision requires them. This boundary makes it clear which parts can be tested independently and which parts must be tested with dependencies.
 
-| Trách nhiệm | Nơi phù hợp | Ví dụ |
+| Responsibility | Appropriate Place | Example |
 | --- | --- | --- |
-| Tính giá, chiết khấu, thuế | Hàm thuần | calculateQuote(order, policy) |
-| Kiểm tra điều kiện nghiệp vụ | Hàm thuần | isEligible(customer, offer) |
-| Chọn trạng thái tiếp theo | Hàm thuần | decideNextState(current, event) |
-| Đọc đơn hàng | Adapter reactive | orderRepository.findById(id) |
-| Ghi đơn hàng | Adapter reactive | orderRepository.save(order) |
-| Gọi dịch vụ thanh toán | Adapter reactive | paymentClient.authorize(command) |
-| Điều phối các tác vụ bất đồng bộ | Service reactive | flatMap, zip, then |
+| Calculate prices, discounts, taxes | Pure function | `calculateQuote(order, policy)` |
+| Check business conditions | Pure function | `isEligible(customer, offer)` |
+| Choose the next state | Pure function | `decideNextState(current, event)` |
+| Read orders | Reactive adapter | `orderRepository.findById(id)` |
+| Write orders | Reactive adapter | `orderRepository.save(order)` |
+| Call payment service | Reactive adapter | `paymentClient.authorize(command)` |
+| Orchestrate async tasks | Reactive service | `flatMap`, `zip`, `then` |
 
-Không phải mọi dòng code đều cần chuyển thành hàm thuần. Mục tiêu là cô lập quy tắc nghiệp vụ quan trọng khỏi những phụ thuộc có thời gian, trạng thái hoặc I/O.
+Not every line of code needs to become a pure function. The goal is to isolate critical business rules from dependencies tied to time, state, or I/O.
 
-### 3. Ví dụ: tính báo giá bằng hàm thuần
+### 3. Example: calculating a quote with a pure function
 
-Giả sử ứng dụng cần tính báo giá dựa trên các dòng đơn hàng và hạng khách hàng. Ta mô hình hóa dữ liệu bằng các kiểu bất biến:
+Suppose an application needs to calculate a quote based on order lines and customer tier. We model the data using immutable types:
 
 ~~~java
 import java.math.BigDecimal;
@@ -119,7 +119,7 @@ record Order(
 }
 ~~~
 
-Quy tắc tính báo giá nhận toàn bộ dữ liệu cần thiết qua tham số:
+The quote calculation rule receives all required data via parameters:
 
 ~~~java
 import java.math.BigDecimal;
@@ -134,11 +134,11 @@ final class Pricing {
         CustomerTier tier
     ) {
         if (lines == null || lines.isEmpty()) {
-            return new RejectedQuote("Đơn hàng không có sản phẩm");
+            return new RejectedQuote("Order has no items");
         }
 
         if (tier == null) {
-            return new RejectedQuote("Thiếu hạng khách hàng");
+            return new RejectedQuote("Missing customer tier");
         }
 
         boolean invalidLine = lines.stream().anyMatch(line ->
@@ -149,7 +149,7 @@ final class Pricing {
         );
 
         if (invalidLine) {
-            return new RejectedQuote("Dòng sản phẩm không hợp lệ");
+            return new RejectedQuote("Invalid order line");
         }
 
         BigDecimal subtotal = lines.stream()
@@ -175,15 +175,15 @@ final class Pricing {
 }
 ~~~
 
-Hàm `calculateQuote` không truy cập dịch vụ nào và không sửa danh sách đầu vào. Với cùng danh sách dòng hàng và cùng hạng khách hàng, nó luôn trả cùng một `QuoteResult`. Các trường hợp không hợp lệ được biểu diễn thành `RejectedQuote`, nên caller có thể xử lý như một kết quả nghiệp vụ.
+The `calculateQuote` function accesses no external services and does not mutate the input list. Given the same order lines and customer tier, it always returns the same `QuoteResult`. Invalid cases are represented as `RejectedQuote`, so the caller can handle them as a business outcome.
 
-Ví dụ dùng `BigDecimal` tránh sai số nhị phân thường gặp khi dùng `double` cho tiền. Quy tắc scale và làm tròn trong ví dụ là chính sách minh họa; ứng dụng thực tế cần đưa quy tắc tiền tệ, thuế và làm tròn vào policy được truyền tường minh.
+The example uses `BigDecimal` to avoid binary floating-point rounding errors common with `double` for money. Scale and rounding rules in the example are illustrative policies; real applications should pass currency, tax, and rounding rules via an explicit policy.
 
-Nếu nhận một danh sách có thể bị thay đổi từ nơi khác, hãy tạo bản sao bất biến tại biên mô hình hoặc khi tiếp nhận dữ liệu. Hàm thuần không sửa input, nhưng một thread khác thay đổi danh sách trong lúc hàm đang đọc vẫn có thể làm kết quả không ổn định.
+If receiving a list that might be mutated elsewhere, create an immutable copy at the model boundary or upon receiving the data. A pure function does not mutate its inputs, but another thread modifying the list while the function reads it can still make results unstable.
 
-### 4. Kiểm thử hàm thuần trực tiếp
+### 4. Test pure functions directly
 
-Vì hàm không phụ thuộc Reactor hoặc hệ thống bên ngoài, có thể kiểm thử bằng JUnit thông thường:
+Because the function does not depend on Reactor or external systems, it can be tested with plain JUnit:
 
 ~~~java
 import java.math.BigDecimal;
@@ -223,20 +223,20 @@ class PricingTest {
             Pricing.calculateQuote(List.of(), CustomerTier.STANDARD);
 
         assertEquals(
-            new RejectedQuote("Đơn hàng không có sản phẩm"),
+            new RejectedQuote("Order has no items"),
             result
         );
     }
 }
 ~~~
 
-Kiểm thử không cần mock repository, khởi tạo scheduler hoặc gọi `StepVerifier`. Mỗi test chỉ mô tả đầu vào và kết quả mong đợi. Khi quy tắc chiết khấu thay đổi, test chỉ ra chính xác phép tính hoặc trường hợp biên bị ảnh hưởng.
+Tests do not need to mock repositories, start schedulers, or call `StepVerifier`. Each test simply specifies inputs and expected outputs. When discount rules change, tests pinpoint the exact calculation or edge case affected.
 
-Nên bao phủ cả trường hợp biên như số lượng bằng không, giá âm, danh sách rỗng, mức chiết khấu tối đa và quy tắc làm tròn. Hàm thuần giúp các trường hợp này chạy nhanh và lặp lại ổn định.
+Edge cases such as zero quantity, negative price, empty list, maximum discount caps, and rounding rules should also be covered. Pure functions make these cases fast and consistently repeatable.
 
-### 5. Kết hợp hàm thuần trong Mono và Flux
+### 5. Combine pure functions in Mono and Flux
 
-Khi dữ liệu đã có trong Publisher, dùng `map` để áp dụng phép biến đổi đồng bộ và thuần:
+When data is already inside a `Publisher`, use `map` to apply synchronous, pure transformations:
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -252,9 +252,9 @@ Mono<QuoteResult> previewQuote(String orderId) {
 }
 ~~~
 
-`findById` là tác động I/O và trả về `Mono<Order>`. `map` nhận Order đã có rồi gọi hàm tính báo giá thuần. Không cần tạo một subscription phụ hoặc block để lấy Order ra khỏi Mono.
+`findById` is an I/O effect and returns `Mono<Order>`. `map` receives the retrieved `Order` and calls the pure quote calculation function. There is no need to create a side subscription or block to extract the `Order` from the `Mono`.
 
-Với nhiều đơn hàng, cùng quy tắc thuần có thể được áp dụng trên từng phần tử:
+With multiple orders, the same pure rule can be applied to each element:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -269,11 +269,11 @@ Flux<QuoteResult> previews =
         );
 ~~~
 
-Hàm thuần có thể được gọi mỗi khi phần tử đi qua `map`. Nếu nguồn cold được subscribe nhiều lần, phép tính cũng có thể chạy nhiều lần; vì không có side effect nên việc tính lại không làm thay đổi hệ thống.
+The pure function can be called each time an element passes through `map`. If a cold source is subscribed to multiple times, the calculation may also run multiple times; because it has no side effects, recomputation does not alter the system.
 
-### 6. Dùng flatMap cho tác động bất đồng bộ
+### 6. Use flatMap for asynchronous effects
 
-`map` phù hợp khi hàm trả về một giá trị đồng bộ. Khi bước tiếp theo trả về Publisher, dùng `flatMap` để nối pipeline:
+`map` is suitable when a function returns a synchronous value. When the next step returns a `Publisher`, use `flatMap` to chain the pipeline:
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -293,21 +293,21 @@ Mono<Quote> createQuote(String orderId) {
 }
 ~~~
 
-Ở đây, hàm tính giá vẫn thuần và được gọi bằng `map`. Việc lưu báo giá là I/O, nên được biểu diễn bằng Publisher từ repository và nối bằng `flatMap`. Lỗi nghiệp vụ được chuyển thành `Mono.error` để caller xử lý theo hợp đồng của service.
+Here, the pricing function remains pure and is called via `map`. Saving the quote is I/O, so it is represented by a `Publisher` from the repository and chained with `flatMap`. Business rejections are turned into `Mono.error` so the caller can handle them according to the service contract.
 
-Không đặt lệnh ghi database vào bên trong `map` rồi trả về một giá trị thông thường. Điều đó vừa che giấu side effect, vừa khiến pipeline không quản lý được completion, lỗi và cancellation của thao tác ghi.
+Do not place database writes inside `map` and return a regular value. Doing so hides side effects and prevents the pipeline from managing completion, errors, and cancellation of the write operation.
 
-### 7. Đưa thời gian, tỷ giá và cấu hình vào đầu vào
+### 7. Pass time, exchange rates, and configuration as inputs
 
-Một hàm sẽ không thuần nếu tự đọc dữ liệu thay đổi theo môi trường như:
+A function becomes impure if it reads environment-dependent data on its own, such as:
 
-- `Instant.now()` hoặc `LocalDate.now()`.
-- Tỷ giá, giá thị trường hoặc cấu hình đang được cập nhật.
-- Số ngẫu nhiên.
-- Locale, timezone hoặc thông tin tenant lấy từ trạng thái toàn cục.
-- Biến static mutable hoặc cache thay đổi mà hàm tự truy cập.
+- `Instant.now()` or `LocalDate.now()`.
+- Exchange rates, market prices, or configurations being updated.
+- Random numbers.
+- Locale, timezone, or tenant information fetched from global state.
+- Mutable static variables or changing caches accessed directly by the function.
 
-Hãy đọc các dữ liệu này ở lớp điều phối, sau đó truyền chúng vào hàm quyết định:
+Read these values in the orchestration layer, then pass them into the decision function:
 
 ~~~java
 import java.time.Instant;
@@ -337,7 +337,7 @@ static RenewalDecision decideRenewal(
 }
 ~~~
 
-Lớp điều phối lấy thời gian một lần và truyền vào:
+The orchestration layer captures the time once and passes it in:
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -350,16 +350,16 @@ Mono<RenewalDecision> renewalDecision(String subscriptionId) {
 }
 ~~~
 
-Trong ứng dụng, `Clock` được inject vào service và có thể thay bằng `Clock.fixed(...)` trong test. Hàm `decideRenewal` không biết đồng hồ hệ thống là gì; nó chỉ áp dụng quy tắc lên hai giá trị đầu vào.
+In the application, `Clock` is injected into the service and can be replaced with `Clock.fixed(...)` in tests. `decideRenewal` has no knowledge of the system clock; it simply applies rules to its two input values.
 
-Với tỷ giá, hãy đọc tỷ giá thành một object có phiên bản hoặc timestamp rồi truyền vào phép tính. Điều này giúp kết quả báo giá có thể được tái hiện sau này và tránh việc một phép tính đọc nhiều tỷ giá khác nhau giữa chừng.
+For exchange rates, read the rate into an object with a version or timestamp and pass it into the calculation. This allows quote results to be reproduced later and prevents a single calculation from reading different rates midway through.
 
-### 8. Không đặt side effect trong map
+### 8. Do not put side effects in map
 
-Một lỗi thiết kế phổ biến là dùng `map` để cập nhật trạng thái hoặc ghi dữ liệu:
+A common design mistake is using `map` to update state or write data:
 
 ~~~java
-// Tránh: side effect ẩn trong phép biến đổi.
+// Avoid: hidden side effect inside a transformation.
 Mono<Order> updated =
     orderRepository.findById(orderId)
         .map(order -> {
@@ -368,9 +368,9 @@ Mono<Order> updated =
         });
 ~~~
 
-Lời gọi `auditRepository.write` có thể trả về Publisher nhưng bị bỏ qua. Khi đó pipeline không chờ thao tác audit hoàn tất, không kết hợp lỗi và không thể điều khiển cancellation của nó.
+The `auditRepository.write` call might return a `Publisher` that gets ignored. In that case, the pipeline does not wait for the audit write to complete, does not compose its errors, and cannot control its cancellation.
 
-Hãy nối side effect thành một phần của pipeline:
+Chain the side effect as part of the pipeline:
 
 ~~~java
 Mono<Order> updated =
@@ -382,13 +382,13 @@ Mono<Order> updated =
         );
 ~~~
 
-Trong ví dụ này, `markProcessed` là phép biến đổi có thể giữ thuần nếu nó tạo một Order mới. Ghi audit là tác động bất đồng bộ và được nối bằng `flatMap` cùng `thenReturn`. Pipeline chỉ phát Order sau khi thao tác audit hoàn tất; lỗi audit được truyền theo luồng lỗi.
+In this example, `markProcessed` is a transformation that can stay pure if it returns a new `Order`. Writing the audit record is an asynchronous effect and is chained with `flatMap` and `thenReturn`. The pipeline emits the `Order` only after the audit write completes; audit errors propagate through the error channel.
 
-`doOnNext` phù hợp cho quan sát nhẹ như metrics hoặc logging, nhưng không nên dùng nó để thực hiện một bước nghiệp vụ bắt buộc mà pipeline cần chờ. Nếu tác động đó ảnh hưởng kết quả, hãy biểu diễn nó bằng Publisher và kết hợp bằng toán tử.
+`doOnNext` is suitable for lightweight observation such as metrics or logging, but should not be used to perform a mandatory business step that the pipeline must wait for. If that effect affects the outcome, represent it as a `Publisher` and compose it with operators.
 
-### 9. Hàm thuần giúp retry dễ dự đoán hơn
+### 9. Pure functions make retries more predictable
 
-Khi pipeline được retry, các bước upstream có thể được thực thi lại. Nếu một lambda trong `map` chỉ tính toán thuần, chạy lại cùng dữ liệu vẫn cho cùng kết quả. Nếu lambda đó ghi database, gửi email hoặc tăng biến đếm, retry có thể lặp side effect.
+When a pipeline is retried, upstream steps may be re-executed. If a lambda in `map` performs only pure computation, re-running with the same data produces the same result. If that lambda writes to the database, sends an email, or increments a counter, retries can duplicate side effects.
 
 ~~~java
 Mono<Quote> quote =
@@ -403,15 +403,15 @@ Mono<Quote> quote =
         .retryWhen(retryPolicy);
 ~~~
 
-Phép tính báo giá có thể chạy lại an toàn nếu đầu vào giống nhau. Tuy nhiên, thao tác `persistAcceptedQuote` có thể đã thành công ở database nhưng phản hồi bị mất trước khi pipeline nhận được kết quả. Retry khi đó có thể gửi lại thao tác ghi.
+The quote calculation can safely re-run when given the same input. However, `persistAcceptedQuote` might have already succeeded in the database while the response was lost before the pipeline received it. A retry could then send the write operation again.
 
-Với side effect có thể lặp, cần thiết kế idempotency key, unique constraint hoặc cơ chế deduplication phù hợp. Hàm thuần giảm rủi ro lặp tác động trong phần quyết định, nhưng không tự làm cho thao tác bên ngoài trở thành idempotent.
+For repeatable side effects, design appropriate idempotency keys, unique constraints, or deduplication mechanisms. Pure functions reduce the risk of duplicated effects in the decision layer, but they do not automatically make external operations idempotent.
 
-### 10. Hàm thuần không đồng nghĩa với công việc không tốn thời gian
+### 10. Pure functions do not imply zero-cost execution
 
-Một hàm có thể thuần nhưng vẫn thực hiện phép tính CPU nặng. Purity nói về tính xác định và side effect; nó không nói về chi phí thời gian hoặc thread thực thi.
+A function can be pure while still performing heavy CPU computation. Purity is about determinism and side effects; it says nothing about execution duration or the executing thread.
 
-Với phép tính ngắn, `map` thường là đủ. Nếu phép tính CPU-bound kéo dài và cần tách khỏi event loop, có thể điều phối phần xử lý bằng `publishOn`:
+For short computations, `map` is usually sufficient. If a CPU-bound computation takes a long time and needs to be offloaded from the event loop, schedule that processing using `publishOn`:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -423,11 +423,11 @@ Flux<Recommendation> recommendations =
         .map(recommendationEngine::calculate);
 ~~~
 
-`recommendationEngine.calculate` vẫn là hàm thuần; `publishOn` chỉ quyết định nơi thực hiện các bước downstream. Không dùng scheduler để che giấu một hàm blocking. Nếu hàm cần gọi database hoặc HTTP, hãy đưa I/O ra thành một dependency reactive riêng.
+`recommendationEngine.calculate` remains a pure function; `publishOn` only decides where downstream steps run. Do not use a scheduler to disguise a blocking function. If a function needs to call a database or HTTP endpoint, extract that I/O into a separate reactive dependency.
 
-### 11. Kiểm thử service reactive riêng với kiểm thử hàm thuần
+### 11. Test reactive services separately from pure functions
 
-Hàm thuần nên được kiểm thử trực tiếp. Service reactive cần kiểm tra việc phối hợp nguồn, lỗi và repository. Ví dụ với Mockito:
+Pure functions should be tested directly. Reactive services need tests for coordinating sources, errors, and repositories. Example with Mockito:
 
 ~~~java
 import java.math.BigDecimal;
@@ -465,16 +465,16 @@ StepVerifier.create(service.previewQuote("order-42"))
 verify(repository).findById("order-42");
 ~~~
 
-Kiểm thử này không kiểm tra lại mọi phép tính chiết khấu; phần đó đã được kiểm tra trong `PricingTest`. Nó xác minh service lấy đúng đơn hàng và đưa kết quả tính toán vào Publisher.
+This test does not re-verify every discount calculation; that part is already covered in `PricingTest`. It verifies that the service fetches the right order and emits the computed result into the `Publisher`.
 
-Nên có thêm test cho `Mono.empty()`, lỗi repository và các kết quả từ chối nghiệp vụ. Dùng `StepVerifier` để xác minh cả phần tử lẫn terminal signal; đừng chỉ gọi `subscribe()` rồi kiểm tra ngay vì pipeline có thể chưa chạy xong.
+Additional tests should cover `Mono.empty()`, repository errors, and business rejection outcomes. Use `StepVerifier` to verify both emitted elements and terminal signals; do not just call `subscribe()` and assert immediately because the pipeline might not have finished executing.
 
-### 12. Tránh trạng thái mutable dùng chung
+### 12. Avoid shared mutable state
 
-Hàm thuần sẽ khó giữ tính xác định nếu nó đọc hoặc sửa trạng thái dùng chung:
+A pure function cannot easily stay deterministic if it reads or mutates shared state:
 
 ~~~java
-// Tránh trạng thái dùng chung trong logic nghiệp vụ.
+// Avoid shared mutable state in business logic.
 static int processedCount = 0;
 
 static Order markProcessed(Order order) {
@@ -483,9 +483,9 @@ static Order markProcessed(Order order) {
 }
 ~~~
 
-Khi có nhiều subscription hoặc scheduler, thứ tự cập nhật biến có thể thay đổi. Test chạy song song cũng có thể ảnh hưởng lẫn nhau. Thay vì tăng biến đếm trong logic nghiệp vụ, hãy trả dữ liệu cần thiết trong kết quả rồi để lớp quan sát cập nhật metric ở ranh giới phù hợp.
+With multiple subscriptions or schedulers, variable update ordering can vary. Tests running in parallel can also interfere with each other. Instead of incrementing a counter inside business logic, return the needed data in the result and let the observability layer update metrics at the appropriate boundary.
 
-Ưu tiên record, collection bất biến và object value. Nếu cần accumulator trong pipeline, dùng toán tử có ngữ nghĩa rõ như `reduce` hoặc `scan`, và tránh chia sẻ accumulator mutable giữa các subscription.
+Prefer records, immutable collections, and value objects. If an accumulator is needed in a pipeline, use operators with clear semantics such as `reduce` or `scan`, and avoid sharing mutable accumulators across subscriptions.
 
 ~~~java
 import java.math.BigDecimal;
@@ -504,58 +504,58 @@ Mono<BigDecimal> total =
         .reduce(BigDecimal.ZERO, BigDecimal::add);
 ~~~
 
-`reduce` tạo kết quả tích lũy theo subscription. Phép cộng là hàm thuần, nên kết quả không phụ thuộc trạng thái bên ngoài.
+`reduce` creates a per-subscription accumulated result. Addition is a pure function, so the result does not depend on external state.
 
-### 13. Đưa quy tắc nghiệp vụ thành kiểu kết quả rõ ràng
+### 13. Model business rules as explicit result types
 
-Thay vì dùng exception cho mọi trường hợp từ chối nghiệp vụ, có thể biểu diễn các quyết định dự kiến bằng kiểu kết quả như `QuoteResult`. Điều này giúp phân biệt:
+Instead of using exceptions for every business rejection case, expected decisions can be represented with a result type such as `QuoteResult`. This helps distinguish:
 
-- **Từ chối nghiệp vụ:** dữ liệu hợp lệ về mặt kỹ thuật nhưng không đáp ứng quy tắc, ví dụ đơn hàng rỗng hoặc không đủ điều kiện.
-- **Lỗi kỹ thuật:** database không truy cập được, timeout hoặc lỗi giao thức.
+- **Business rejection:** technically valid data that does not satisfy a rule, such as an empty order or ineligibility.
+- **Technical error:** database unreachable, timeout, or protocol failure.
 
-Từ chối nghiệp vụ có thể là một phần tử bình thường trong Publisher. Lỗi kỹ thuật thường được biểu diễn bằng `onError` để tầng gọi quyết định retry, fallback hoặc ánh xạ thành lỗi HTTP.
+A business rejection can be a normal item emitted by the `Publisher`. A technical error is usually represented by `onError` so the calling layer can decide on retries, fallbacks, or HTTP error mapping.
 
-Không nên chuyển mọi exception thành `RejectedQuote`; việc đó có thể che giấu lỗi hạ tầng. Cũng không nên ném exception cho một kết quả từ chối đã được dự kiến trong nghiệp vụ nếu caller cần xử lý như một nhánh bình thường.
+Do not convert every exception into `RejectedQuote`; that can hide infrastructure failures. Nor should you throw an exception for an expected business rejection if the caller needs to handle it as a normal branch.
 
-### 14. Các câu hỏi khi thiết kế hàm nghiệp vụ
+### 14. Questions to ask when designing a business function
 
-Trước khi viết một quy tắc nghiệp vụ, hãy kiểm tra:
+Before writing a business rule, check:
 
-1. Hàm đã nhận đủ dữ liệu cần thiết qua tham số chưa?
-2. Hàm có đọc thời gian, cấu hình, tỷ giá hoặc trạng thái toàn cục không?
-3. Hàm có sửa object đầu vào, collection hoặc biến static không?
-4. Cùng đầu vào có luôn cho cùng kết quả không?
-5. Các trường hợp từ chối nghiệp vụ có được biểu diễn rõ ràng không?
-6. Side effect có được tách ra thành Publisher riêng không?
-7. Nếu pipeline retry hoặc có nhiều subscription, hàm có an toàn khi được gọi lại không?
-8. Phép tính có tốn CPU đủ nhiều để cần điều phối scheduler không?
+1. Does the function receive all required data through its parameters?
+2. Does the function read the current time, configuration, exchange rates, or global state?
+3. Does the function mutate input objects, collections, or static variables?
+4. Do the same inputs always produce the same output?
+5. Are business rejection cases represented clearly?
+6. Are side effects separated into distinct `Publisher`s?
+7. If the pipeline retries or has multiple subscriptions, is the function safe to call again?
+8. Is the calculation CPU-intensive enough to require scheduler coordination?
 
-### 15. Những lỗi thiết kế thường gặp
+### 15. Common design mistakes
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| Gọi repository trong hàm tính toán | Logic phụ thuộc database và khó test | Truyền dữ liệu đã đọc vào hàm thuần |
-| Gọi `Instant.now()` bên trong quy tắc | Kết quả thay đổi theo thời điểm test | Truyền `Instant` hoặc `Clock` từ ngoài |
-| Sửa object đầu vào | Kết quả phụ thuộc thứ tự gọi và chia sẻ dữ liệu | Dùng value object bất biến |
-| Ghi dữ liệu trong `map` | Pipeline không quản lý completion/lỗi của side effect | Trả Publisher và nối bằng `flatMap` |
-| Gọi `subscribe()` trong service để chạy việc phụ | Tạo subscription tách rời, khó cancellation | Trả Publisher cho caller điều phối |
-| Dùng biến static để tích lũy kết quả | Race condition giữa subscription | Dùng `reduce`, `scan` hoặc kết quả bất biến |
-| Retry quanh side effect không idempotent | Có thể ghi hoặc gửi tác động nhiều lần | Dùng idempotency key và thiết kế retry có chủ đích |
-| Cho rằng hàm thuần luôn chạy nhanh | CPU-bound work vẫn có thể chặn event loop | Đo chi phí và điều phối scheduler phù hợp |
+| Calling a repository inside a calculation function | Logic depends on the database and is hard to test | Pass already-fetched data into a pure function |
+| Calling `Instant.now()` inside a rule | Results vary depending on test execution time | Pass `Instant` or `Clock` from outside |
+| Mutating input objects | Results depend on call order and shared data | Use immutable value objects |
+| Writing data inside `map` | Pipeline does not manage completion/errors of the side effect | Return a `Publisher` and chain with `flatMap` |
+| Calling `subscribe()` in a service to run secondary work | Creates a detached subscription, hard to cancel | Return the `Publisher` to the caller for orchestration |
+| Using static variables to accumulate results | Race conditions across subscriptions | Use `reduce`, `scan`, or immutable results |
+| Retrying around non-idempotent side effects | Can write or send effects multiple times | Use idempotency keys and design retries deliberately |
+| Assuming pure functions are always fast | CPU-bound work can still block the event loop | Measure cost and assign an appropriate scheduler |
 
-### 16. Quy trình áp dụng trong một service reactive
+### 16. Workflow for applying this in a reactive service
 
-Khi xây dựng một chức năng mới, có thể đi theo trình tự:
+When building a new feature, you can follow this sequence:
 
-1. Xác định dữ liệu đầu vào và quy tắc nghiệp vụ cần áp dụng.
-2. Tạo value object bất biến để mô tả dữ liệu và kết quả.
-3. Viết hàm thuần nhận đủ dữ liệu, trả quyết định hoặc kết quả rõ ràng.
-4. Kiểm thử hàm bằng JUnit với các trường hợp thường và biên.
-5. Viết service reactive để đọc dữ liệu bằng `Mono`/`Flux`.
-6. Dùng `map` cho phép tính đồng bộ thuần và `flatMap` để nối I/O trả Publisher.
-7. Xử lý lỗi kỹ thuật và từ chối nghiệp vụ theo hai hợp đồng riêng.
-8. Kiểm thử service bằng `StepVerifier` và mock/fake dependency.
-9. Nếu có retry, xác định side effect nào có thể lặp và bảo vệ bằng idempotency.
-10. Đo tải để quyết định có cần đổi scheduler cho phần tính toán CPU-bound hay không.
+1. Identify input data and business rules to apply.
+2. Create immutable value objects to describe data and results.
+3. Write pure functions that take all required data and return clear decisions or results.
+4. Test the functions with JUnit for normal and edge cases.
+5. Write the reactive service to read data using `Mono`/`Flux`.
+6. Use `map` for pure synchronous computations and `flatMap` to chain I/O returning a `Publisher`.
+7. Handle technical errors and business rejections under two separate contracts.
+8. Test the service with `StepVerifier` and mock/fake dependencies.
+9. If retries exist, identify which side effects may repeat and protect them with idempotency.
+10. Measure load to decide whether CPU-bound computations need a scheduler switch.
 
-Trong module REACTIVE_PROGRAMMING, hàm thuần giúp giữ quy tắc nghiệp vụ tách biệt khỏi thời gian, database, HTTP và trạng thái dùng chung. Khi phần lõi trả kết quả xác định còn lớp ngoài điều phối I/O bằng **Mono** và **Flux**, ta có thể kiểm thử từng quy tắc nhanh chóng, kiểm tra riêng vòng đời reactive và dự đoán hành vi tốt hơn khi retry, cancellation hoặc nhiều request chạy đồng thời.
+In the REACTIVE_PROGRAMMING module, pure functions keep business rules isolated from time, databases, HTTP, and shared state. When the core returns deterministic results and the outer layer orchestrates I/O using **Mono** and **Flux**, we can test individual rules quickly, verify the reactive lifecycle separately, and predict behavior much better under retries, cancellation, or concurrent requests.

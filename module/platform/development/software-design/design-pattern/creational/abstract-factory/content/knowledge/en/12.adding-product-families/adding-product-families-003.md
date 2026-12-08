@@ -1,61 +1,61 @@
-# Đăng ký factory mới trong cấu hình hoặc cơ chế khám phá biến thể
+# Registering a New Factory in Configuration or Variant Discovery Mechanisms
 
-Khi một ứng dụng đã dùng **Abstract Factory** để tạo các bộ sản phẩm tương thích, việc viết thêm một concrete factory mới chỉ là một phần của công việc. Ứng dụng còn phải **biết factory đó tồn tại** và **chọn được nó khi chạy**. Bài học thuộc chương **Thêm họ sản phẩm** này giải thích hai cách tổ chức việc đó trong Java: đăng ký tường minh vào một **factory registry** rồi chọn bằng cấu hình, hoặc khám phá các factory có sẵn qua **Java ServiceLoader**.
+Once an application already uses **Abstract Factory** to create compatible product suites, writing a new concrete factory is only part of the job. The application must also **know that the factory exists** and **be able to select it at runtime**. This lesson in the **Adding Product Families** chapter explains two ways to organize that in Java: explicit registration in a **factory registry** followed by configuration-based selection, or discovering available factories via **Java ServiceLoader**.
 
-Ví dụ xuyên suốt là ứng dụng có hai loại sản phẩm **Button** và **Checkbox**. Ban đầu ứng dụng hỗ trợ hai họ giao diện **Light** và **Dark**. Sau đó, ta thêm họ **High Contrast** để phục vụ nhu cầu tương phản cao mà không phải thay đổi mã sử dụng sản phẩm.
+The running example is an application with two product types: **Button** and **Checkbox**. Initially, the application supports two UI families: **Light** and **Dark**. Then, we add the **High Contrast** family to serve high-contrast needs without changing the code that uses the products.
 
-## 1. Phân biệt ba việc: hiện thực, đăng ký và lựa chọn
+## 1. Separating Three Tasks: Implementation, Registration, and Selection
 
-Khi thêm một họ sản phẩm, cần tách biệt ba công việc thường bị gộp lại:
+When adding a product family, three tasks that are often lumped together should be kept distinct:
 
-| Công việc | Câu hỏi | Ví dụ |
+| Task | Question | Example |
 | --- | --- | --- |
-| **Hiện thực (implementation)** | Họ mới tạo ra những sản phẩm nào? | HighContrastThemeFactory tạo HighContrastButton và HighContrastCheckbox |
-| **Đăng ký (registration)** | Hệ thống tìm thấy cách tạo họ đó ở đâu? | Ánh xạ khóa high-contrast đến nhà cung cấp factory |
-| **Lựa chọn (selection)** | Lần chạy này dùng họ nào? | Cấu hình ui.theme=high-contrast |
+| **Implementation** | Which products does the new family create? | HighContrastThemeFactory creates HighContrastButton and HighContrastCheckbox |
+| **Registration** | Where does the system discover how to create that family? | Mapping the key high-contrast to a factory supplier |
+| **Selection** | Which family is used in this run? | Configuration ui.theme=high-contrast |
 
-**Đăng ký không đồng nghĩa với lựa chọn.** Đăng ký ba họ Light, Dark và High Contrast chỉ cho biết ứng dụng **có thể** tạo cả ba; giá trị cấu hình xác định **họ nào được dùng** cho một màn hình cụ thể.
+**Registration is not the same as selection.** Registering the three families Light, Dark, and High Contrast only tells the application that it **can** create all three; the configuration value determines **which family is used** for a specific screen.
 
-Ma trận sản phẩm giữ nguyên logic của Abstract Factory:
+The product matrix preserves the Abstract Factory structure:
 
-| Họ / Loại | Button | Checkbox | Factory |
+| Family / Type | Button | Checkbox | Factory |
 | --- | --- | --- | --- |
 | Light | LightButton | LightCheckbox | LightThemeFactory |
 | Dark | DarkButton | DarkCheckbox | DarkThemeFactory |
 | High Contrast | HighContrastButton | HighContrastCheckbox | HighContrastThemeFactory |
 
-Client chỉ làm việc qua các interface **Button**, **Checkbox** và **ThemeFactory**. Registry hoặc cơ chế khám phá nằm ở **composition root** (vị trí lắp ghép các phụ thuộc), nơi ứng dụng được phép biết các lớp triển khai và quy tắc cấu hình.
+The client works exclusively through the **Button**, **Checkbox**, and **ThemeFactory** interfaces. The registry or discovery mechanism lives at the **composition root** (where dependencies are wired together), the place allowed to know concrete implementation classes and configuration rules.
 
-### Luồng khởi tạo
+### Initialization Flow
 
 ~~~mermaid
 flowchart LR
-    A["Cấu hình: ui.theme"] --> B["Chọn khóa họ sản phẩm"]
-    C["Đăng ký tường minh"] --> R["ThemeFactoryRegistry"]
+    A["Config: ui.theme"] --> B["Select product family key"]
+    C["Explicit registration"] --> R["ThemeFactoryRegistry"]
     D["ServiceLoader"] --> R
     B --> R
-    R --> F["ThemeFactory đã chọn"]
-    F --> P1["Button tương ứng"]
-    F --> P2["Checkbox tương ứng"]
+    R --> F["Selected ThemeFactory"]
+    F --> P1["Matching Button"]
+    F --> P2["Matching Checkbox"]
     P1 --> U["SettingsPanel"]
     P2 --> U
 ~~~
 
-**Điểm thiết kế quan trọng:** nhánh *đăng ký* có thể dùng cách tường minh hoặc khám phá tự động, trong khi mã **SettingsPanel** và hợp đồng **ThemeFactory** vẫn giữ nguyên.
+**Key design takeaway:** the *registration* branch can use either explicit registration or automatic discovery, while the **SettingsPanel** code and the **ThemeFactory** contract stay unchanged.
 
-## 2. Đăng ký tường minh bằng Factory Registry
+## 2. Explicit Registration Using a Factory Registry
 
-**Factory Registry** là bảng ánh xạ từ **khóa nhận diện họ** đến **cách tạo concrete factory**. Khóa có thể là light, dark hoặc high-contrast. Thay vì truyền tên lớp Java trong cấu hình, ta dùng khóa có ý nghĩa với người vận hành và kiểm soát các factory hợp lệ ngay khi khởi động.
+A **Factory Registry** is a lookup map from a **family identifier key** to **how to create the concrete factory**. The key can be light, dark, or high-contrast. Rather than putting Java class names in configuration, we use keys meaningful to operators and validate allowed factories at startup.
 
-Một registry nên có ít nhất ba quy tắc:
+A registry should enforce at least three rules:
 
-1. **Không chấp nhận khóa rỗng hoặc sai định dạng.** Có thể chuẩn hóa khoảng trắng và chữ hoa/chữ thường ở một vị trí.
-2. **Từ chối đăng ký trùng khóa.** Hai nhà cung cấp cùng tự nhận high-contrast sẽ tạo ra kết quả không rõ ràng nếu âm thầm ghi đè.
-3. **Báo lỗi rõ khi chọn khóa không tồn tại.** Tránh lặng lẽ trả về Light khi người dùng yêu cầu Dark và khiến cấu hình sai khó phát hiện.
+1. **Reject empty or malformed keys.** Whitespace and casing can be normalized in a single place.
+2. **Reject duplicate key registrations.** Two providers both claiming high-contrast produce ambiguous behavior if one silently overwrites the other.
+3. **Fail clearly when selecting a non-existent key.** Avoid silently falling back to Light when the user requested Dark, which hides misconfiguration.
 
-### 2.1. Ví dụ Java hoàn chỉnh
+### 2.1. Complete Java Example
 
-Để chạy độc lập, ví dụ sau đặt các interface và lớp lồng nhau trong một tệp **Main.java**. Trong dự án thực tế, có thể tách chúng thành các tệp và package theo từng trách nhiệm.
+To run standalone, the following example places the interfaces and nested classes in a single file **Main.java**. In a real project, they can be split into separate files and packages by responsibility.
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -65,7 +65,7 @@ import java.util.Objects;
 import java.util.function.Supplier;
 
 public class Main {
-    // Hai loại sản phẩm trừu tượng.
+    // Two abstract product types.
     interface Button {
         String render();
     }
@@ -74,13 +74,13 @@ public class Main {
         String render();
     }
 
-    // Abstract Factory: tạo một bộ sản phẩm theo cùng chủ đề.
+    // Abstract Factory: creates a suite of products for the same theme.
     interface ThemeFactory {
         Button createButton();
         Checkbox createCheckbox();
     }
 
-    // Họ Light.
+    // Light family.
     static final class LightButton implements Button {
         public String render() {
             return "[Light] Button";
@@ -103,7 +103,7 @@ public class Main {
         }
     }
 
-    // Họ Dark.
+    // Dark family.
     static final class DarkButton implements Button {
         public String render() {
             return "[Dark] Button";
@@ -126,7 +126,7 @@ public class Main {
         }
     }
 
-    // Họ mới: High Contrast.
+    // New family: High Contrast.
     static final class HighContrastButton implements Button {
         public String render() {
             return "[High Contrast] Button";
@@ -149,18 +149,18 @@ public class Main {
         }
     }
 
-    // Registry lưu cách tạo factory, chưa cần tạo sẵn mọi factory.
+    // Registry stores how to create a factory without instantiating every factory upfront.
     static final class ThemeFactoryRegistry {
         private final Map<String, Supplier<? extends ThemeFactory>>
                 registrations = new LinkedHashMap<>();
 
         void register(String id, Supplier<? extends ThemeFactory> supplier) {
             String key = normalize(id);
-            Objects.requireNonNull(supplier, "Factory supplier không được null");
+            Objects.requireNonNull(supplier, "Factory supplier must not be null");
 
             if (registrations.putIfAbsent(key, supplier) != null) {
                 throw new IllegalStateException(
-                        "Trùng khóa factory: " + key);
+                        "Duplicate factory key: " + key);
             }
         }
 
@@ -170,28 +170,28 @@ public class Main {
 
             if (supplier == null) {
                 throw new IllegalArgumentException(
-                        "Không có họ '" + key + "'. Các họ hỗ trợ: "
+                        "Unknown family '" + key + "'. Supported families: "
                                 + registrations.keySet());
             }
 
             return Objects.requireNonNull(
-                    supplier.get(), "Factory đã đăng ký trả về null: " + key);
+                    supplier.get(), "Registered factory returned null: " + key);
         }
 
         private static String normalize(String id) {
             if (id == null) {
-                throw new IllegalArgumentException("Khóa factory là null");
+                throw new IllegalArgumentException("Factory key is null");
             }
             String key = id.trim().toLowerCase(Locale.ROOT);
             if (!key.matches("[a-z][a-z0-9-]*")) {
                 throw new IllegalArgumentException(
-                        "Khóa factory không hợp lệ: " + id);
+                        "Invalid factory key: " + id);
             }
             return key;
         }
     }
 
-    // Client không biết concrete factory hoặc concrete product.
+    // Client does not know concrete factories or concrete products.
     static final class SettingsPanel {
         private final Button button;
         private final Checkbox checkbox;
@@ -211,12 +211,12 @@ public class Main {
     public static void main(String[] args) {
         ThemeFactoryRegistry registry = new ThemeFactoryRegistry();
 
-        // ĐĂNG KÝ: có thể tạo được ba họ.
+        // REGISTRATION: three families can be created.
         registry.register("light", LightThemeFactory::new);
         registry.register("dark", DarkThemeFactory::new);
         registry.register("high-contrast", HighContrastThemeFactory::new);
 
-        // LỰA CHỌN: đổi cấu hình mà không sửa SettingsPanel.
+        // SELECTION: change configuration without modifying SettingsPanel.
         String selected = System.getProperty("ui.theme", "light");
         ThemeFactory factory = registry.create(selected);
 
@@ -225,7 +225,7 @@ public class Main {
 }
 ~~~
 
-Ví dụ chỉ dùng các tính năng có từ **Java 8**. Biên dịch bằng JDK có hỗ trợ UTF-8:
+The example uses only features available since **Java 8**. Compile with a JDK supporting UTF-8:
 
 ~~~text
 javac -encoding UTF-8 Main.java
@@ -242,44 +242,44 @@ java -Dui.theme=high-contrast Main
 [High Contrast] Checkbox
 ~~~
 
-Lệnh với tham số hệ thống **-Dui.theme=high-contrast** chứng minh ứng dụng đã đăng ký họ mới và có thể chọn nó bằng cấu hình, trong khi **SettingsPanel** không có điều kiện if/else cho ba chủ đề.
+Running with the system property **-Dui.theme=high-contrast** demonstrates that the application registered the new family and can select it via configuration, while **SettingsPanel** contains no if/else conditions for the three themes.
 
-### 2.2. Vì sao registry lưu Supplier thay vì factory instance?
+### 2.2. Why Does the Registry Store a Supplier Instead of a Factory Instance?
 
-Một **Supplier** mô tả cách tạo factory khi cần. Cách này hữu ích khi factory có cấu hình hoặc vòng đời riêng: registry không phải khởi tạo tất cả factory lúc đăng ký. Trong ví dụ, cú pháp **HighContrastThemeFactory::new** là tham chiếu đến constructor, tương đương một hàm không tham số trả về instance mới.
+A **Supplier** describes how to instantiate a factory when needed. This is useful when a factory has its own configuration or lifecycle: the registry does not have to construct every factory at registration time. In the example, **HighContrastThemeFactory::new** is a constructor reference, equivalent to a no-argument function returning a new instance.
 
-Đây là **lựa chọn thiết kế**, không phải yêu cầu bắt buộc của Abstract Factory. Nếu factory bất biến và dùng chung được, registry có thể giữ instance thay vì Supplier. Khi factory quản lý tài nguyên đắt tiền như kết nối, cần thiết kế vòng đời và đóng tài nguyên đúng cách; một registry đơn giản không tự giải quyết vấn đề đó.
+This is a **design choice**, not a strict requirement of Abstract Factory. If factories are immutable and shareable, the registry can hold instances instead of Suppliers. When a factory manages expensive resources such as connections, its lifecycle and resource closing must be designed properly; a simple registry does not solve that automatically.
 
-### 2.3. Cách thêm một họ mới bằng đăng ký tường minh
+### 2.3. How to Add a New Family with Explicit Registration
 
-Giả sử sau này có một họ **Sepia** (tông nâu):
+Suppose later there is a **Sepia** (warm brown-toned) family:
 
-1. Tạo **SepiaButton** và **SepiaCheckbox**, triển khai hai interface sản phẩm sẵn có.
-2. Tạo **SepiaThemeFactory** triển khai đầy đủ createButton() và createCheckbox().
-3. Đăng ký khóa tại composition root:
+1. Create **SepiaButton** and **SepiaCheckbox**, implementing the two existing product interfaces.
+2. Create **SepiaThemeFactory** implementing both createButton() and createCheckbox().
+3. Register the key at the composition root:
 
 ~~~java
 registry.register("sepia", SepiaThemeFactory::new);
 ~~~
 
-4. Chọn họ mới qua cấu hình:
+4. Select the new family via configuration:
 
 ~~~text
 java -Dui.theme=sepia Main
 ~~~
 
-Lúc này không cần sửa **ThemeFactory**, **Button**, **Checkbox** hoặc **SettingsPanel**. Phần phải thay đổi là mã của họ mới, nơi đăng ký và khâu đóng gói/triển khai. Nếu các loại sản phẩm ban đầu không đủ để mô tả họ mới, bài toán không còn đơn thuần là *thêm họ*; cần cân nhắc thay đổi hợp đồng.
+At this point, **ThemeFactory**, **Button**, **Checkbox**, or **SettingsPanel** do not need edits. What changes is the new family's code, the registration site, and packaging/deployment. If the original product types are no longer enough to describe the new family, the task is no longer merely *adding a family*; you need to consider changing the contract.
 
-## 3. Lấy lựa chọn factory từ tệp cấu hình
+## 3. Reading Factory Selection from a Configuration File
 
-Ví dụ trên dùng Java system property để tập trung vào đăng ký. Trong ứng dụng triển khai thực tế, người vận hành có thể dùng một tệp cấu hình:
+The example above uses a Java system property to stay focused on registration. In a deployed application, operators may use a configuration file:
 
 ~~~properties
 # ui.properties
 ui.theme=high-contrast
 ~~~
 
-Có thể thay đoạn đọc **System.getProperty** trong Main bằng cách tải **Properties**:
+You can replace reading **System.getProperty** in Main by loading **Properties**:
 
 ~~~java
 import java.io.InputStream;
@@ -296,47 +296,47 @@ String selected = settings.getProperty("ui.theme", "light");
 ThemeFactory factory = registry.create(selected);
 ~~~
 
-Đây là **đoạn thay thế ở vị trí chọn factory**, không phải chương trình độc lập. Khi dùng cách này, tệp **ui.properties** phải tồn tại tại đường dẫn ứng dụng mong đợi; nếu không tìm thấy, thao tác mở tệp ném IOException và cần xử lý theo chính sách khởi động của hệ thống.
+This is a **drop-in snippet at the factory-selection site**, not a standalone program. When using this approach, **ui.properties** must exist at the path the application expects; if missing, opening the file throws IOException and must be handled according to the system's startup policy.
 
-Nên phân biệt rõ:
+Distinguish clearly between:
 
-- **Danh sách factory đăng ký:** xác định **những họ ứng dụng có thể cung cấp**.
-- **Giá trị ui.theme:** xác định **họ đang được yêu cầu** trong lần chạy hiện tại.
-- **Các tệp JAR đã đóng gói:** xác định **lớp hiện thực có thực sự được cung cấp** để tạo instance hay không.
+- **Registered factories list:** determines **which families the application can provide**.
+- **The ui.theme value:** determines **which family is requested** in the current run.
+- **Packaged JAR files:** determine **whether the implementation class is actually present** to be instantiated.
 
-Nếu đặt ui.theme=sepia mà chưa đăng ký SepiaThemeFactory, registry sẽ **báo lỗi khóa không tồn tại**. Chỉ sửa tệp cấu hình không làm một lớp Java hoặc một plugin chưa tồn tại tự xuất hiện.
+If you set ui.theme=sepia without registering SepiaThemeFactory, the registry will **report an unknown-key error**. Merely editing a configuration file does not make a non-existent Java class or plugin appear out of thin air.
 
-### Đăng ký từ cấu hình và sự đánh đổi của reflection
+### Configuration-Driven Registration and Reflection Trade-offs
 
-Một số hệ thống muốn khai báo trực tiếp cả ánh xạ **khóa → tên lớp** trong tệp cấu hình, ví dụ:
+Some systems prefer declaring the **key → class name** mapping directly in a configuration file, for example:
 
 ~~~properties
 ui.theme=sepia
 theme.factory.sepia=com.example.theme.SepiaThemeFactory
 ~~~
 
-Để thực sự hỗ trợ cách này, ứng dụng cần một bộ nạp đọc tiền tố **theme.factory.**, tải lớp tương ứng, kiểm tra lớp đó triển khai **ThemeFactory**, tạo instance (hoặc supplier) và đưa vào registry. Trong Java, bộ nạp thường dùng reflection như **Class.forName**, **asSubclass** và **getDeclaredConstructor**. Ví dụ trên là **định dạng cấu hình dự kiến**, không phải một tính năng của chương trình Main đã viết ở mục 2.
+To actually support this, the application needs a loader that reads the **theme.factory.** prefix, loads the corresponding class, checks that it implements **ThemeFactory**, instantiates it (or creates a supplier), and puts it into the registry. In Java, such a loader typically uses reflection like **Class.forName**, **asSubclass**, and **getDeclaredConstructor**. The snippet above is an **expected configuration format**, not an existing feature of the Main program written in Section 2.
 
-Cách tiếp cận qua tên lớp có các chi phí cần xét:
+The class-name approach carries trade-offs to weigh:
 
-- Tên lớp là chi tiết triển khai bị đưa vào cấu hình, dễ sai khi đổi package hoặc tên lớp.
-- Lớp phải có mặt trong classpath/module path và phải đáp ứng quy ước khởi tạo.
-- Lỗi có thể xuất hiện muộn khi khởi động do tên lớp sai, constructor không truy cập được hoặc dependency thiếu.
-- Nếu nguồn cấu hình không đáng tin cậy, việc tự động nạp một lớp bất kỳ là rủi ro đáng kể.
+- Class names are implementation details leaked into configuration, easily breaking when packages or classes are renamed.
+- The class must be present on the classpath/module path and satisfy instantiation conventions.
+- Errors may surface late at startup due to wrong class names, inaccessible constructors, or missing dependencies.
+- If the configuration source is untrusted, dynamically loading arbitrary classes is a significant security risk.
 
-Với dự án nhỏ hoặc số họ hữu hạn, **đăng ký tường minh** thường dễ đọc và dễ kiểm soát hơn. Nếu yêu cầu thực sự là nạp các họ được phát triển và đóng gói thành plugin độc lập, có thể dùng cơ chế **ServiceLoader** của Java.
+For small projects or a bounded number of families, **explicit registration** is usually easier to read and control. If the real requirement is loading families developed and packaged as independent plugins, Java's **ServiceLoader** mechanism can be used.
 
-## 4. Khám phá factory bằng Java ServiceLoader
+## 4. Discovering Factories with Java ServiceLoader
 
-**ServiceLoader** là cơ chế SPI (*Service Provider Interface*) có sẵn trong Java. Thay vì ứng dụng phải biết từng lớp triển khai, các plugin **công bố nhà cung cấp** của một interface. Ứng dụng gọi ServiceLoader để tìm những nhà cung cấp có mặt trên đường nạp lớp hoặc đường module.
+**ServiceLoader** is Java's built-in SPI (*Service Provider Interface*) mechanism. Instead of the application knowing every implementation class, plugins **declare providers** of an interface. The application calls ServiceLoader to find providers present on the classpath or module path.
 
-ServiceLoader không tìm bằng cách quét tất cả lớp xem tên có đuôi Factory hay không. Nó dựa trên **đăng ký provider hợp lệ**: thông thường là tệp dịch vụ trong **META-INF/services** khi chạy bằng classpath, hoặc khai báo **provides ... with ...** khi chạy với Java Platform Module System (JPMS).
+ServiceLoader does not work by scanning every class to see if its name ends in Factory. It relies on **valid provider registration**: typically a service file in **META-INF/services** when running on the classpath, or a **provides ... with ...** declaration when running with the Java Platform Module System (JPMS).
 
-### 4.1. Thiết kế Service Provider Interface
+### 4.1. Designing the Service Provider Interface
 
-Khác với ThemeFactory (tạo **Button** và **Checkbox**), một **ThemeFactoryProvider** công bố **ID của họ** và biết cách **tạo ThemeFactory**. Tách hai hợp đồng giúp ứng dụng khám phá từng plugin mà không buộc các concrete factory trực tiếp cung cấp metadata về đăng ký.
+Unlike ThemeFactory (which creates **Button** and **Checkbox**), a **ThemeFactoryProvider** advertises the **family ID** and knows how to **create a ThemeFactory**. Separating these two contracts lets the application discover each plugin without forcing concrete factories themselves to supply registration metadata.
 
-Khi tách thành dự án plugin thực tế, **Button**, **Checkbox**, **ThemeFactory** và **ThemeFactoryProvider** nên là các interface **public top-level**, nằm trong một API JAR chung. Chẳng hạn trong package **demo.api**:
+When splitting into a real plugin project, **Button**, **Checkbox**, **ThemeFactory**, and **ThemeFactoryProvider** should be **public top-level** interfaces residing in a shared API JAR. For instance, in package **demo.api**:
 
 ~~~java
 // File: demo/api/ThemeFactoryProvider.java
@@ -348,7 +348,7 @@ public interface ThemeFactoryProvider {
 }
 ~~~
 
-Các interface sản phẩm và abstract factory của API chung có thể khai báo như sau:
+The shared API's product interfaces and abstract factory can be declared as follows:
 
 ~~~java
 // File: demo/api/Button.java
@@ -371,11 +371,11 @@ public interface ThemeFactory {
 }
 ~~~
 
-**Chú ý:** ba khai báo public trên là nội dung của **ba tệp Java riêng biệt** được ghi tên trong comment, không được chép nguyên cả ba vào một tệp Java. Các interface này đảm bảo phía ứng dụng và các plugin cùng dùng một hợp đồng nhị phân nhất quán.
+**Note:** the three public declarations above are the contents of **three separate Java files** named in the comments; do not copy all three verbatim into a single Java file. These interfaces ensure the application and plugins share a consistent binary contract.
 
-### 4.2. Tạo provider cho họ High Contrast
+### 4.2. Creating a Provider for the High Contrast Family
 
-Trong plugin, triển khai ThemeFactory và một provider công khai:
+Inside the plugin, implement ThemeFactory and a public provider:
 
 ~~~java
 // File: demo/highcontrast/HighContrastThemeFactory.java
@@ -407,7 +407,7 @@ import demo.api.ThemeFactoryProvider;
 
 public final class HighContrastProvider implements ThemeFactoryProvider {
     public HighContrastProvider() {
-        // Constructor public, không tham số cho classpath ServiceLoader.
+        // Public no-arg constructor for classpath ServiceLoader.
     }
 
     @Override
@@ -422,32 +422,32 @@ public final class HighContrastProvider implements ThemeFactoryProvider {
 }
 ~~~
 
-Provider này là đối tượng được ServiceLoader khám phá. **HighContrastThemeFactory** vẫn là concrete factory tuân theo mẫu Abstract Factory; provider chỉ đảm nhiệm vai trò **đưa factory vào danh sách khả dụng**.
+This provider is the object discovered by ServiceLoader. **HighContrastThemeFactory** remains the concrete factory following Abstract Factory; the provider only handles **putting the factory into the available list**.
 
-### 4.3. Khai báo provider khi dùng classpath
+### 4.3. Declaring the Provider When Using the Classpath
 
-Trong plugin JAR, thêm tệp tài nguyên có đường dẫn chính xác:
+In the plugin JAR, add a resource file at the exact path:
 
 ~~~text
 META-INF/services/demo.api.ThemeFactoryProvider
 ~~~
 
-Nội dung tệp là **tên đầy đủ của lớp provider**, mỗi dòng một tên:
+The file contents are the **fully qualified class names of the providers**, one per line:
 
 ~~~text
 demo.highcontrast.HighContrastProvider
 ~~~
 
-Tệp này phải được **đóng gói vào plugin JAR**. Đặt tên sai package của interface, sai tên lớp provider hoặc bỏ sót resource khi build đều có thể khiến ServiceLoader không tìm thấy provider. Trên classpath, provider cần là lớp triển khai hợp lệ và có constructor public không tham số để ServiceLoader có thể khởi tạo theo quy ước thông thường.
+This file must be **packaged into the plugin JAR**. Misspelling the interface package, misspelling the provider class name, or omitting the resource during build can prevent ServiceLoader from finding the provider. On the classpath, the provider must be a valid concrete class with a public no-argument constructor so ServiceLoader can instantiate it by standard convention.
 
-### 4.4. Đưa provider được khám phá vào registry
+### 4.4. Putting Discovered Providers into the Registry
 
-Ứng dụng có thể giữ các họ cốt lõi ở phần đăng ký tường minh, rồi thêm các họ từ plugin:
+The application can keep core families explicitly registered, then add families from plugins:
 
 ~~~java
-// Đoạn minh họa tại composition root.
-// ThemeFactoryRegistry có API register(id, supplier) như mục 2;
-// các lớp và SPI ở đây phải được tách ra thành kiểu public dùng chung.
+// Illustrative snippet at the composition root.
+// ThemeFactoryRegistry has the register(id, supplier) API as in Section 2;
+// the classes and SPI here must be separated into shared public types.
 ThemeFactoryRegistry registry = new ThemeFactoryRegistry();
 registry.register("light", LightThemeFactory::new);
 registry.register("dark", DarkThemeFactory::new);
@@ -462,16 +462,16 @@ ThemeFactory factory = registry.create(selected);
 SettingsPanel panel = new SettingsPanel(factory);
 ~~~
 
-Đây là **đoạn mã lắp ghép** cho kiến trúc nhiều JAR, không thay thế trực tiếp Main.java một tệp của mục 2 nếu chưa tách các interface/registry thành kiểu dùng chung. Với plugin HighContrastProvider được đóng gói đúng và có mặt khi chạy, registry sẽ nhận thêm khóa **high-contrast**; SettingsPanel và mã duyệt registry không phải biết tên lớp HighContrastThemeFactory.
+This is an **integration snippet** for a multi-JAR architecture; it does not directly replace the single-file Main.java from Section 2 without separating the interfaces/registry into shared public types. With the HighContrastProvider plugin properly packaged and present at runtime, the registry gains the **high-contrast** key; SettingsPanel and the registry loop do not need to know the class name HighContrastThemeFactory.
 
-Việc **khám phá** và việc **lựa chọn** vẫn độc lập: có plugin không có nghĩa hệ thống bắt buộc dùng plugin đó. Cấu hình chỉ chọn high-contrast khi người vận hành yêu cầu.
+**Discovery** and **selection** remain independent: having a plugin present does not force the system to use it. Configuration selects high-contrast only when the operator requests it.
 
-### 4.5. Dùng ServiceLoader với Java Module System
+### 4.5. Using ServiceLoader with the Java Module System
 
-Nếu ứng dụng dùng **JPMS** (module-info.java), thay cho tệp META-INF/services ở classpath, module ứng dụng khai báo **uses**, còn module chứa plugin khai báo **provides**:
+If the application uses **JPMS** (module-info.java), instead of the classpath META-INF/services file, the application module declares **uses**, while the plugin module declares **provides**:
 
 ~~~java
-// module-info.java của ứng dụng
+// Application module-info.java
 module demo.app {
     requires demo.api;
     uses demo.api.ThemeFactoryProvider;
@@ -479,7 +479,7 @@ module demo.app {
 ~~~
 
 ~~~java
-// module-info.java của plugin High Contrast
+// High Contrast plugin module-info.java
 module demo.highcontrast {
     requires demo.api;
     provides demo.api.ThemeFactoryProvider
@@ -487,118 +487,118 @@ module demo.highcontrast {
 }
 ~~~
 
-Module **demo.api** phải export package **demo.api** để ứng dụng và plugin sử dụng được các interface. Ứng dụng chạy theo module path cần cấu hình/module resolution phù hợp để provider module được nhìn thấy. Đây là cơ chế đăng ký của JPMS; không nên giả định chỉ đưa một JAR lên ổ đĩa là ServiceLoader tự nạp nó.
+The **demo.api** module must export the **demo.api** package so the application and plugins can use the interfaces. An application running on the module path needs appropriate configuration/module resolution so the provider module is visible. This is JPMS's registration mechanism; do not assume that merely dropping a JAR on disk causes ServiceLoader to load it automatically.
 
-## 5. So sánh đăng ký tường minh và khám phá tự động
+## 5. Comparing Explicit Registration and Automatic Discovery
 
-| Tiêu chí | Registry đăng ký tường minh | ServiceLoader khám phá provider |
+| Criterion | Explicit registration registry | ServiceLoader provider discovery |
 | --- | --- | --- |
-| **Thêm họ mới** | Thêm sản phẩm, concrete factory và một dòng đăng ký tại composition root | Phát triển provider, khai báo dịch vụ/module và đóng gói plugin |
-| **Phụ thuộc lúc biên dịch** | Mã đăng ký thường tham chiếu lớp factory cụ thể | Ứng dụng chỉ cần SPI; plugin phụ thuộc vào API chung |
-| **Cách chọn họ** | Dùng khóa cấu hình đã đăng ký | Vẫn dùng khóa cấu hình sau khi khám phá provider |
-| **Độ đơn giản** | Dễ đọc, dễ lần theo việc khởi tạo | Nhiều yếu tố hơn: classpath/module path, resource, phiên bản SPI |
-| **Khả năng mở rộng bằng JAR mới** | Thường cần cập nhật mã lắp ghép và đóng gói lại ứng dụng | Có thể thêm plugin tương thích mà không sửa mã ứng dụng, nếu cơ chế đóng gói/nạp hỗ trợ |
-| **Khả năng phát hiện lỗi** | Nhiều lỗi lộ ngay trong quá trình biên dịch | Một số lỗi chỉ xuất hiện khi tìm và tạo provider lúc chạy |
-| **Kiểm soát nhà cung cấp** | Danh sách được chọn tường minh | Cần kiểm soát plugin nào hiện diện và được phép đăng ký |
+| **Adding a new family** | Add products, concrete factory, and one registration line at the composition root | Develop provider, declare service/module, and package plugin |
+| **Compile-time dependencies** | Registration code typically references concrete factory classes | Application needs only the SPI; plugin depends on the shared API |
+| **How a family is selected** | Uses a registered configuration key | Still uses a configuration key after provider discovery |
+| **Simplicity** | Easy to read, easy to trace instantiation | More moving parts: classpath/module path, resources, SPI versioning |
+| **Extensibility via new JARs** | Usually requires updating wiring code and repackaging the app | Compatible plugins can be added without modifying app code, if packaging/loading supports it |
+| **Error detection** | Many errors surface during compilation | Some errors appear only when discovering and instantiating providers at runtime |
+| **Provider control** | List is explicitly chosen | Must control which plugins are present and allowed to register |
 
-**Gợi ý lựa chọn:** ứng dụng chỉ có vài chủ đề được phát triển cùng nhau thường phù hợp với registry tường minh. Nền tảng mở rộng bằng plugin do nhiều nhóm phát triển có thể hưởng lợi từ ServiceLoader, với điều kiện có quy ước rõ về SPI, phiên bản, đóng gói và xử lý lỗi.
+**Selection guidance:** applications with only a few themes developed together usually fit an explicit registry well. Platforms extended by plugins from multiple teams benefit from ServiceLoader, provided there are clear conventions for SPI, versioning, packaging, and error handling.
 
-## 6. Các lỗi cần dự liệu khi thêm họ sản phẩm
+## 6. Failure Modes to Anticipate When Adding a Product Family
 
-### 6.1. Khóa trùng, sai hoặc thiếu
+### 6.1. Duplicate, Invalid, or Missing Keys
 
-Nếu hai provider cùng công bố **id=dark**, việc âm thầm ghi đè tạo ra hành vi phụ thuộc thứ tự nạp. **Không nên dựa vào thứ tự khám phá của ServiceLoader** để chọn factory mặc định. Registry ở mục 2 từ chối khóa trùng, và khi lựa chọn một khóa chưa đăng ký, nó báo danh sách khóa hợp lệ.
+If two providers both declare **id=dark**, silent overwriting creates behavior dependent on load order. **Never rely on ServiceLoader discovery order** to choose the default factory. The registry in Section 2 rejects duplicate keys, and when an unregistered key is requested, it reports the list of valid keys.
 
-Khóa nên ngắn gọn, ổn định và tách khỏi tên lớp Java. Một chuẩn nhất quán như **light**, **dark**, **high-contrast** giúp cấu hình, kiểm thử và tài liệu dễ theo dõi.
+Keys should be short, stable, and decoupled from Java class names. A consistent naming convention like **light**, **dark**, **high-contrast** keeps configuration, testing, and documentation easy to follow.
 
-### 6.2. Provider có tên nhưng không nạp được
+### 6.2. Provider Named but Fails to Load
 
-Việc khám phá có thể thất bại do:
+Discovery can fail due to:
 
-- Tệp META-INF/services thiếu hoặc sai nội dung.
-- Provider class không tồn tại trong artifact được chạy.
-- Provider không triển khai đúng interface SPI hoặc không có cách khởi tạo hợp lệ.
-- Phiên bản thư viện/API không tương thích hoặc dependency của plugin bị thiếu.
-- Khai báo uses/provides hoặc cấu hình module path chưa đúng.
+- Missing or malformed META-INF/services file.
+- Provider class missing from the runtime artifact.
+- Provider not implementing the SPI interface properly or lacking a valid instantiation mechanism.
+- Incompatible library/API versions or missing plugin dependencies.
+- Incorrect uses/provides declarations or module path configuration.
 
-Java có thể ném **ServiceConfigurationError** khi xử lý provider không hợp lệ. Ứng dụng nên báo lỗi có ngữ cảnh (provider, JAR hoặc khóa liên quan) và quyết định rõ **dừng khởi động** hay **bỏ qua plugin tùy chọn**. Không nên nuốt mọi lỗi rồi âm thầm chuyển sang một họ khác, vì điều đó che giấu cấu hình sai.
+Java may throw **ServiceConfigurationError** when handling an invalid provider. The application should report an error with context (provider, JAR, or related key) and explicitly decide whether to **halt startup** or **skip optional plugins**. Do not swallow all errors and silently fall back to another family, as that hides misconfiguration.
 
-### 6.3. Factory mới tạo thiếu sản phẩm hoặc sai họ
+### 6.3. New Factory Creates Incomplete or Wrong-Family Products
 
-Một provider được nạp thành công **chưa đủ** chứng minh concrete factory đúng. Ví dụ HighContrastThemeFactory có thể vô tình trả về LightCheckbox. Hợp đồng Java chỉ quy định kiểu trả về là Checkbox, chưa thể hiện họ sản phẩm trong type system.
+Successfully loading a provider is **not enough** to prove the concrete factory is correct. For instance, HighContrastThemeFactory might accidentally return LightCheckbox. The Java contract only specifies the return type Checkbox; it does not encode the product family in the type system.
 
-Vì vậy, mỗi họ mới cần kiểm chứng:
+Therefore, each new family must be verified to:
 
-1. Tạo được **tất cả các loại sản phẩm** ThemeFactory công bố.
-2. Các sản phẩm thuộc **cùng họ** và tuân theo quy tắc giao diện/tương thích thực tế.
-3. Client hoạt động qua abstract products, không cần ép kiểu về concrete product.
-4. Tạo lỗi rõ ràng khi cấu hình chọn họ không có sẵn.
+1. Create **all product types** declared by ThemeFactory.
+2. Produce products belonging to the **same family** and obeying actual UI/compatibility rules.
+3. Allow the client to operate through abstract products without casting to concrete products.
+4. Produce a clear error when configuration requests an unavailable family.
 
-### 6.4. Thay factory khi hệ thống đã chạy
+### 6.4. Switching Factories While the System Is Already Running
 
-Registry tạo điều kiện chọn họ ở lúc khởi tạo. Nếu **SettingsPanel** đã lưu Button và Checkbox, thay khóa ui.theme hoặc thêm provider mới **không tự chuyển** những đối tượng đang tồn tại sang họ khác. Muốn đổi chủ đề khi chạy, ứng dụng phải chủ động tạo lại các sản phẩm hoặc có cơ chế cập nhật, đồng thời xử lý dữ liệu và trạng thái đang sử dụng.
+A registry makes family selection easy at initialization time. If **SettingsPanel** has already stored its Button and Checkbox, changing the ui.theme key or adding a new provider **does not automatically convert** existing objects to the other family. To switch themes at runtime, the application must actively recreate the products or have an update mechanism while handling active data and state.
 
-### 6.5. Nạp plugin ngoài phạm vi tin cậy
+### 6.5. Loading Untrusted Plugins
 
-Provider là mã Java có thể thực thi trong tiến trình ứng dụng. Chỉ tải plugin từ nguồn và đường nạp được kiểm soát; không nên dùng một chuỗi tên lớp do nguồn không đáng tin cậy gửi vào để tùy ý thực thi reflection. ServiceLoader hỗ trợ cơ chế khám phá; nó **không phải sandbox bảo mật** cho mã plugin.
+A provider is executable Java code running inside the application process. Only load plugins from controlled sources and classpaths; never pass a class-name string from an untrusted source into arbitrary reflection. ServiceLoader provides a discovery mechanism; it is **not a security sandbox** for plugin code.
 
-## 7. Quy trình kiểm chứng việc đăng ký factory mới
+## 7. Verification Process for Registering a New Factory
 
-Đối với cả đăng ký tường minh và ServiceLoader, hãy kiểm tra hai lớp hành vi: **registry tìm đúng factory** và **factory tạo đúng bộ sản phẩm**.
+For both explicit registration and ServiceLoader, verify two layers of behavior: **the registry finds the right factory** and **the factory creates the right product suite**.
 
-| Tình huống kiểm tra | Thực hiện | Kết quả mong đợi |
+| Test scenario | Action | Expected result |
 | --- | --- | --- |
-| Chọn họ cũ | ui.theme=light hoặc dark | Client nhận đúng Button và Checkbox cùng chủ đề |
-| Chọn họ mới | ui.theme=high-contrast | Client nhận cả hai sản phẩm High Contrast |
-| Không khai báo khóa | Không cấp ui.theme | Dùng giá trị mặc định được tài liệu hóa |
-| Khóa không tồn tại | ui.theme=unknown | Báo lỗi rõ, liệt kê khóa đang có |
-| Khóa bị đăng ký hai lần | Hai lần register cùng id | Từ chối trùng khóa, không ghi đè ngầm |
-| Provider chưa được đóng gói | Bỏ plugin JAR hoặc resource dịch vụ | Không tìm thấy khóa mới hoặc báo lỗi nạp provider tùy trường hợp |
-| Provider sai hợp đồng | Một factory trả sản phẩm khác họ | Kiểm thử tương thích phát hiện sai lệch |
-| Thêm họ nhưng giữ nguyên client | Chỉ thay đăng ký/đóng gói và cấu hình | SettingsPanel vẫn không sửa |
+| Select existing family | ui.theme=light or dark | Client receives matching Button and Checkbox for that theme |
+| Select new family | ui.theme=high-contrast | Client receives both High Contrast products |
+| No key provided | Omit ui.theme | Uses the documented default value |
+| Non-existent key | ui.theme=unknown | Clear error listing available keys |
+| Duplicate key registration | Register the same id twice | Rejects duplicate key, no silent overwrite |
+| Unpackaged provider | Omit plugin JAR or service resource | New key not found or provider load error reported as appropriate |
+| Contract-violating provider | Factory returns wrong-family product | Compatibility tests catch the mismatch |
+| Add family without changing client | Change only registration/packaging and config | SettingsPanel stays untouched |
 
-Trong chương trình Main ở mục 2, có thể thử tình huống trùng khóa bằng cách **tạm thời** thêm lệnh sau sau lần đăng ký light đầu tiên:
+In the Main program from Section 2, you can test the duplicate-key case by **temporarily** adding this statement after the first light registration:
 
 ~~~java
 registry.register("LIGHT", DarkThemeFactory::new);
 ~~~
 
-Vì registry chuẩn hóa chữ hoa/chữ thường, lệnh trên phải ném **IllegalStateException** cho khóa light. Đây là ví dụ kiểm tra khả năng phát hiện cấu hình mâu thuẫn; không giữ lệnh này trong bản chạy bình thường.
+Because the registry normalizes casing, that line must throw **IllegalStateException** for the key light. This is an example of checking detection of conflicting configuration; do not leave this line in normal builds.
 
-Với ServiceLoader, nên có kiểm thử tích hợp riêng đóng gói plugin JAR thật, kiểm tra resource **META-INF/services** đã được đưa vào JAR và việc khám phá/đăng ký hoạt động dưới đúng cách chạy classpath hoặc module path mà sản phẩm sử dụng.
+With ServiceLoader, write a dedicated integration test that packages a real plugin JAR, verifies the **META-INF/services** resource is included in the JAR, and confirms discovery/registration works under the exact classpath or module path setup used in production.
 
-## 8. Những quyết định thiết kế khi dùng nhiều factory
+## 8. Design Decisions When Using Multiple Factories
 
-### Nên chọn một factory tại đâu?
+### Where Should a Factory Be Selected?
 
-Thông thường, đặt việc khám phá, đăng ký và lựa chọn ở **composition root**, tại nơi xây dựng SettingsPanel hay các dịch vụ tương tự. Nếu nhiều vùng trong ứng dụng dùng các họ khác nhau (ví dụ bản xem trước hai chủ đề cùng lúc), mỗi vùng có thể nhận một **ThemeFactory riêng**; registry là danh mục lựa chọn chứ không buộc toàn bộ tiến trình chỉ được dùng duy nhất một họ.
+Typically, place discovery, registration, and selection at the **composition root**, where SettingsPanel or similar services are constructed. If different regions of an application use different families (for example, previewing two themes side by side), each region can receive its **own ThemeFactory**; the registry is a catalog of choices rather than forcing the entire process to use only one family.
 
-### Có nên cho từng client truy cập registry trực tiếp?
+### Should Every Client Access the Registry Directly?
 
-Không bắt buộc. Trong ví dụ, client chỉ nhận **ThemeFactory** đã được chọn. Nếu SettingsPanel trực tiếp đọc cấu hình và tra registry, nó sẽ biết thêm cơ chế chọn họ; điều này làm tăng phụ thuộc và khiến kiểm thử khó hơn. Chỉ cho client truy cập registry khi chính nghiệp vụ cần liệt kê và thay đổi các họ, chẳng hạn màn hình cho người dùng chọn chủ đề.
+Not necessarily. In the example, the client receives only the selected **ThemeFactory**. If SettingsPanel directly reads configuration and looks up the registry, it becomes coupled to the selection mechanism, increasing dependencies and making testing harder. Give a client access to the registry only when the business feature itself needs to list and switch families, such as a theme-picker screen for the user.
 
-### Có cần factory tạo mọi sản phẩm trong hệ thống?
+### Should One Factory Create Every Product in the System?
 
-Không. Một concrete factory nên tạo **bộ sản phẩm liên quan theo cùng một quy tắc tương thích**. Nếu các nhóm sản phẩm hoàn toàn độc lập, không nên gộp chúng vào một interface lớn chỉ để có một registry duy nhất. Việc thêm **loại sản phẩm** mới buộc cập nhật interface factory và các concrete factory; thêm **họ** mới chủ yếu bổ sung một bộ hiện thực phù hợp với hợp đồng hiện có.
+No. A concrete factory should create a **set of related products governed by the same compatibility rules**. If product groups are completely independent, do not lump them into one huge interface just to have a single registry. Adding a new **product type** forces updates to the factory interface and every concrete factory; adding a new **family** mainly adds a set of implementations conforming to the existing contract.
 
-### Khi nào tránh mở rộng bằng plugin?
+### When Should Plugin-Based Extension Be Avoided?
 
-Nếu các họ ít thay đổi, có thể biên dịch và phát hành cùng ứng dụng, registry tường minh thường dễ theo dõi và ít rủi ro cấu hình hơn. ServiceLoader có ích khi sự độc lập về **phát triển, đóng gói và triển khai** đủ quan trọng để chấp nhận quản lý SPI, dependency và lỗi nạp provider.
+If families rarely change and can be compiled and released alongside the application, an explicit registry is usually easier to trace and carries less configuration risk. ServiceLoader pays off when independence in **development, packaging, and deployment** matters enough to justify managing SPIs, dependencies, and provider loading errors.
 
-## 9. Bài tập vận dụng
+## 9. Practice Exercises
 
-**Bài A — Thêm họ Sepia vào registry:** dựa trên Main.java ở mục 2, tạo SepiaButton, SepiaCheckbox và SepiaThemeFactory, đăng ký id sepia rồi chọn bằng tham số hệ thống. Xác nhận cả hai dòng đầu ra thuộc họ Sepia và không sửa SettingsPanel.
+**Exercise A — Add the Sepia family to the registry:** starting from Main.java in Section 2, create SepiaButton, SepiaCheckbox, and SepiaThemeFactory, register id sepia, and select it via the system property. Verify that both output lines belong to the Sepia family and that SettingsPanel is unmodified.
 
-**Bài B — Thử các trường hợp cấu hình sai:** thử id rỗng, id có khoảng trắng, id trùng khác chữ hoa/chữ thường và id chưa đăng ký. Giải thích khi nào registry nên từ chối, khi nào có thể chuẩn hóa.
+**Exercise B — Test misconfiguration cases:** test an empty id, an id with spaces, a duplicate id differing only in case, and an unregistered id. Explain when the registry should reject and when it may normalize.
 
-**Bài C — Chuyển một họ thành plugin:** đưa HighContrastThemeFactory và HighContrastProvider vào JAR riêng, tạo META-INF/services/demo.api.ThemeFactoryProvider, gọi ServiceLoader từ ứng dụng. Xác nhận không có plugin thì khóa high-contrast không có sẵn, có plugin thì ứng dụng chọn được qua ui.theme=high-contrast.
+**Exercise C — Turn a family into a plugin:** move HighContrastThemeFactory and HighContrastProvider into a separate JAR, create META-INF/services/demo.api.ThemeFactoryProvider, and invoke ServiceLoader from the application. Verify that without the plugin the high-contrast key is unavailable, and with the plugin the application selects it via ui.theme=high-contrast.
 
-**Bài D — Phân tích thay đổi khi đang chạy:** ứng dụng đang hiển thị chủ đề Light thì một plugin mới được thêm vào. Hãy mô tả điều kiện để provider được khám phá lại (nếu có cơ chế nạp lại) và các bước cần thiết để xây dựng lại màn hình theo họ mới. Không giả định ServiceLoader tự theo dõi thư mục plugin hay tự đổi đối tượng đã tạo.
+**Exercise D — Analyze runtime changes:** while the application is displaying the Light theme, a new plugin is added. Describe the conditions needed to re-discover providers (if reloading is supported) and the steps required to rebuild the screen with the new family. Do not assume ServiceLoader watches a plugin directory or automatically updates already-created objects.
 
-## 10. Ghi nhớ
+## 10. Key Takeaways
 
-- **Hiện thực** tạo các sản phẩm và concrete factory của họ mới; **đăng ký** làm cho họ đó có thể được tìm thấy; **lựa chọn** quyết định sử dụng họ nào trong lần chạy cụ thể.
-- **Registry tường minh** phù hợp khi danh sách factory được kiểm soát trong ứng dụng. Cấu hình chọn bằng khóa ổn định, không cần để client biết tên lớp cụ thể.
-- **ServiceLoader** phù hợp với kiến trúc plugin: provider công bố ID và cách tạo factory, còn ứng dụng khám phá nhà cung cấp thông qua SPI và metadata đóng gói.
-- **Không có cơ chế nào tự bảo đảm tính nhất quán giữa các sản phẩm** nếu concrete factory triển khai sai; vẫn phải kiểm tra bộ sản phẩm của từng họ.
-- Khi thêm một họ mới, mục tiêu của Abstract Factory là giữ **hợp đồng và mã client ổn định**, đồng thời tập trung thay đổi tại hiện thực họ, khâu đăng ký hoặc khám phá, cấu hình và đóng gói.
+- **Implementation** creates the products and concrete factory of the new family; **registration** makes that family discoverable; **selection** decides which family to use in a specific run.
+- **An explicit registry** fits well when the factory list is controlled within the application. Configuration selects by stable key without exposing concrete class names to the client.
+- **ServiceLoader** fits plugin architectures: providers publish an ID and how to create a factory, while the application discovers providers via SPI and packaging metadata.
+- **No mechanism automatically guarantees consistency across products** if a concrete factory is implemented wrongly; each family's product suite still needs verification.
+- When adding a new family, Abstract Factory's goal is to keep **the contract and client code stable**, concentrating changes in the family implementation, registration or discovery, configuration, and packaging.

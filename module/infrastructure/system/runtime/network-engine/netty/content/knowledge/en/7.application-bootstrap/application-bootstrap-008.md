@@ -1,22 +1,22 @@
-# Địa chỉ bind, địa chỉ kết nối và phân giải tên
+# Bind Addresses, Connect Addresses, and Name Resolution
 
-## 1. Một server có thể lắng nghe đúng cổng nhưng client vẫn không kết nối được
+## 1. A Server Can Listen on the Right Port Yet Clients Still Fail to Connect
 
-Giả sử một TCP server Netty đã gọi `bind(9000)` thành công. Ứng dụng trên chính máy đó kết nối vào `127.0.0.1:9000` thì hoạt động, nhưng máy khác trong mạng nội bộ lại bị từ chối kết nối. Một tình huống khác: server chạy trong container, đã lắng nghe trên cổng 9000, nhưng client ở máy chủ không truy cập được qua `localhost:9000`. Hoặc client kết nối bằng hostname, thỉnh thoảng thất bại dù dùng địa chỉ IP trực tiếp thì thành công.
+Suppose a Netty TCP server successfully calls `bind(9000)`. An app on the same machine connects to `127.0.0.1:9000` cleanly, yet another machine on the LAN gets connection refused. Another scenario: a server runs inside a container listening on port 9000, but a client on the host cannot reach it via `localhost:9000`. Or a client connects by hostname and intermittently fails even though connecting directly by IP works.
 
-Để giải quyết, cần phân biệt ba khái niệm độc lập:
+To solve these, separate three independent concepts:
 
-1. **Địa chỉ bind (local bind address):** địa chỉ IP và cổng mà một socket cục bộ sử dụng để lắng nghe hoặc gửi/nhận.
-2. **Địa chỉ kết nối (remote destination address):** địa chỉ IP và cổng của phía đối tác mà client định liên lạc.
-3. **Phân giải tên (name resolution):** quá trình chuyển tên máy hoặc tên dịch vụ thành một hay nhiều địa chỉ mạng phù hợp.
+1. **Local bind address:** the IP address and port a local socket uses to listen or send/receive.
+2. **Remote destination address:** the peer IP address and port a client intends to reach.
+3. **Name resolution:** the process of translating a hostname or service name into one or more usable network addresses.
 
-Đây là nội dung của chương **Khởi tạo ứng dụng** trong học phần `RUNTIME_NETWORK_ENGINE_NETTY`. Khi xây dựng client/server bất đồng bộ với Netty, việc chọn đúng `Bootstrap`, `ServerBootstrap`, `Channel` và `EventLoopGroup` mới chỉ là một phần: ta còn phải hiểu socket thực sự bind vào interface nào, client gửi kết nối tới đâu, DNS được giải quyết khi nào và ảnh hưởng đến TLS, TCP/UDP, timeout, backpressure và kiểm thử ra sao.
+This is part of the **Application Bootstrap** chapter in the `RUNTIME_NETWORK_ENGINE_NETTY` module. When building asynchronous clients/servers in Netty, choosing the right `Bootstrap`, `ServerBootstrap`, `Channel`, and `EventLoopGroup` is only half the story: you must also understand which interface a socket actually binds to, where clients route connections, when DNS resolves, and how this affects TLS, TCP/UDP, timeouts, backpressure, and testing.
 
-**Nguyên tắc đầu tiên:** *Bind xác định điểm cuối ở phía cục bộ; connect xác định điểm cuối phía xa. Hostname là tên cần phân giải, không tự động là IP của interface mà ứng dụng sở hữu.*
+**First principle:** *Bind specifies the local endpoint; connect specifies the remote endpoint. A hostname is a name to resolve, not automatically an IP owned by an application's local interface.*
 
-## 2. Đọc một địa chỉ socket cho đúng
+## 2. Reading a Socket Address Properly
 
-Một endpoint mạng thường được biểu diễn bởi bộ đôi **địa chỉ IP + cổng**. Trong Java/Netty, lớp quen thuộc là `java.net.InetSocketAddress`.
+A network endpoint is typically represented by an **IP address + port** pair. In Java/Netty, the standard class is `java.net.InetSocketAddress`.
 
 ```text
                  IP                Port
@@ -24,96 +24,96 @@ Một endpoint mạng thường được biểu diễn bởi bộ đôi **địa
              192.168.1.20 :       9000
                    └──── Socket endpoint ────┘
 
-TCP connection (nhìn từ client):
+TCP connection (client view):
   Local:  192.168.1.50:53124
   Remote: 192.168.1.20:9000
 
-TCP connection (nhìn từ server):
+TCP connection (server view):
   Local:  192.168.1.20:9000
   Remote: 192.168.1.50:53124
 ```
 
-Với TCP, các kết nối đồng thời được phân biệt nhờ thông tin hai đầu (IP nguồn/cổng nguồn và IP đích/cổng đích), cùng giao thức transport. Vì vậy, **một server lắng nghe trên cổng 9000 vẫn có thể phục vụ hàng nghìn kết nối**: mỗi kết nối có một child channel/socket riêng, còn server channel vẫn nhận kết nối mới.
+With TCP, concurrent connections are distinguished by both endpoints (source IP/port and destination IP/port) along with the transport protocol. Therefore, **a single server listening on port 9000 can serve thousands of connections**: each connection gets its own child channel/socket, while the server channel keeps accepting new ones.
 
-Một vài cách tạo địa chỉ:
+Ways to construct addresses:
 
 ```java
 import java.net.InetSocketAddress;
 
-// IP loopback IPv4 của máy hiện tại.
+// IPv4 loopback of the current machine.
 InetSocketAddress loopback = new InetSocketAddress("127.0.0.1", 9000);
 
-// Địa chỉ IPv4 chỉ định của một interface trên máy.
+// Explicit IPv4 address of an interface on the machine.
 InetSocketAddress lan = new InetSocketAddress("192.168.1.20", 9000);
 
-// Wildcard IPv4: dùng chủ yếu để bind một socket lắng nghe.
+// IPv4 wildcard: primarily used to bind a listening socket.
 InetSocketAddress allIpv4Interfaces =
     new InetSocketAddress("0.0.0.0", 9000);
 
-// Hostname chưa phân giải, thích hợp với resolver async.
+// Unresolved hostname, suitable for async resolvers.
 InetSocketAddress remote =
     InetSocketAddress.createUnresolved("api.example.com", 443);
 ```
 
-**Cổng 0** có ý nghĩa đặc biệt khi *bind*: yêu cầu hệ điều hành chọn một cổng khả dụng. Nó không phải là cổng ứng dụng dùng để chỉ định một dịch vụ cần kết nối ở phía xa.
+**Port `0`** has special meaning when *binding*: it asks the OS to pick an available ephemeral port. It is not an application service port to connect to remotely.
 
-### Địa chỉ local và remote thay đổi theo góc nhìn
+### Local and Remote Addresses Flip Depending on Perspective
 
-Trên client:
+On the client:
 
-- `channel.localAddress()` là endpoint nguồn của socket sau khi bind/connect.
-- `channel.remoteAddress()` là endpoint đích mà socket đang kết nối.
+- `channel.localAddress()` is the socket's source endpoint after bind/connect.
+- `channel.remoteAddress()` is the target endpoint the socket is connected to.
 
-Trên child channel phía server, `localAddress()` là địa chỉ/cổng phía server của kết nối; `remoteAddress()` là endpoint client **theo thông tin socket mà server nhìn thấy**. Khi có NAT hoặc proxy, nó không nhất thiết là IP gốc của thiết bị người dùng.
+On a server-side child channel, `localAddress()` is the server's side of the connection, while `remoteAddress()` is the client endpoint **as observed on the socket by the server**. Behind NAT or a proxy, that is not necessarily the end user's original device IP.
 
-Trên **server listening channel**, `remoteAddress()` thông thường không có ý nghĩa như trên một kết nối TCP đã accept; đừng dùng nó để tìm địa chỉ client.
+On the **server listening channel**, `remoteAddress()` has no meaning comparable to an accepted TCP connection; never use it to look up client addresses.
 
-## 3. Bind: server lắng nghe trên interface nào?
+## 3. Bind: Which Interface Does the Server Listen On?
 
-`ServerBootstrap.bind(...)` làm việc với một địa chỉ **cục bộ**. Hệ điều hành kiểm tra quyền bind, địa chỉ interface, cổng đang được sử dụng và các chính sách socket. Nếu thành công, server channel bắt đầu lắng nghe trên endpoint đó.
+`ServerBootstrap.bind(...)` operates on a **local** address. The OS validates bind permissions, interface ownership, port availability, and socket policies. If successful, the server channel begins listening on that endpoint.
 
-### 3.1. `127.0.0.1`, `0.0.0.0` và IP của interface
+### 3.1. `127.0.0.1`, `0.0.0.0`, and Interface IPs
 
-| Địa chỉ bind | Ý nghĩa | Client có thể tiếp cận theo cách nào? |
+| Bind Address | Meaning | How Can Clients Reach It? |
 | --- | --- | --- |
-| `127.0.0.1:9000` | Chỉ lắng nghe trên IPv4 loopback | Thường chỉ process trên cùng host/network namespace qua loopback |
-| `0.0.0.0:9000` | Wildcard IPv4: lắng nghe trên các địa chỉ IPv4 cục bộ phù hợp | Client dùng **IP thực có thể định tuyến** của host, nếu mạng/firewall cho phép |
-| `192.168.1.20:9000` | Bind vào một địa chỉ IPv4 cụ thể thuộc máy | Client có đường mạng tới IP đó, nếu chính sách cho phép |
-| `[::1]:9000` | IPv6 loopback | Ứng dụng cùng môi trường network dùng IPv6 loopback |
-| `[::]:9000` | IPv6 wildcard | Phạm vi IPv6; khả năng nhận IPv4-mapped phụ thuộc hệ điều hành và socket config |
+| `127.0.0.1:9000` | Listens only on IPv4 loopback | Normally only processes in the same host/network namespace via loopback |
+| `0.0.0.0:9000` | IPv4 wildcard: listens on matching local IPv4 interfaces | Clients use a **real routable IP** of the host, if network/firewall allows |
+| `192.168.1.20:9000` | Binds to one specific IPv4 address on the host | Clients with network routing to that IP, if policy permits |
+| `[::1]:9000` | IPv6 loopback | Apps in the same network namespace using IPv6 loopback |
+| `[::]:9000` | IPv6 wildcard | IPv6 scope; whether IPv4-mapped addresses are accepted depends on OS and socket config |
 
-Lưu ý quan trọng:
+Important notes:
 
-- `0.0.0.0` là **wildcard dùng để bind**, không phải địa chỉ IP nên gửi cho client để kết nối. Client bên ngoài cần dùng IP hoặc hostname có thể định tuyến tới server.
-- Bind `0.0.0.0` **không tự mở firewall, security group, router hay port mapping**. Nó chỉ điều khiển phạm vi địa chỉ cục bộ mà socket lắng nghe.
-- Bind vào IP không thuộc máy thường gây lỗi, trừ những cấu hình hệ điều hành đặc biệt cho phép nonlocal bind.
-- Bind wildcard làm tăng bề mặt tiếp xúc; chọn interface cụ thể khi chỉ cần quản trị nội bộ.
+- `0.0.0.0` is a **bind wildcard**, not an IP address to hand to clients for connecting. External clients must use a routable IP or hostname pointing to the server.
+- Binding `0.0.0.0` **does not automatically open firewalls, security groups, routers, or port mappings**. It only controls which local addresses the socket accepts traffic on.
+- Binding an IP not owned by the host usually fails, unless special OS nonlocal-bind settings are enabled.
+- Wildcard binding widens the exposed surface; bind a specific interface when only internal/admin access is intended.
 
-Ví dụ:
+Example:
 
 ```java
-// Cho phép các client IPv4 trên những interface có đường mạng phù hợp.
+// Allows IPv4 clients across reachable interfaces.
 ChannelFuture future = serverBootstrap.bind(
     new InetSocketAddress("0.0.0.0", 9000)
 );
 
-// Chỉ phục vụ client cục bộ qua IPv4 loopback.
+// Serves only local clients over IPv4 loopback.
 ChannelFuture localOnly = serverBootstrap.bind(
     new InetSocketAddress("127.0.0.1", 9000)
 );
 ```
 
-Hai lời gọi trên là **hai phương án cấu hình**, không phải code nên thực hiện đồng thời cho cùng một server và cùng cổng. Trong một ứng dụng, hãy chọn phương án đúng yêu cầu và xử lý `ChannelFuture` của lời bind.
+These two calls are **alternative configuration options**, not code to run simultaneously on the same server and port. In an application, pick the one matching your requirements and handle the bind `ChannelFuture`.
 
-### 3.2. Bind theo hostname có thể tạo nhầm lẫn
+### 3.2. Binding by Hostname Can Cause Confusion
 
-Ví dụ `new InetSocketAddress("localhost", 9000)` có thể dẫn đến địa chỉ loopback IPv4 hoặc IPv6 tùy phân giải tên và cấu hình hệ thống. Đừng dùng `localhost` khi ý định là lắng nghe tất cả interface.
+For example, `new InetSocketAddress("localhost", 9000)` may resolve to either IPv4 or IPv6 loopback depending on name resolution and system config. Never use `localhost` when you intend to listen on all interfaces.
 
-Nếu muốn chính xác IPv4 loopback, dùng `127.0.0.1`; nếu muốn IPv6 loopback, dùng `::1`. Với hostname mạng công khai, việc phân giải tên ra IP **không chứng minh IP đó hiện nằm trên interface của máy đang chạy server**. Không bind theo tên miền public chỉ vì DNS của nó trỏ tới IP của load balancer.
+To target IPv4 loopback explicitly, use `127.0.0.1`; for IPv6 loopback, use `::1`. For public hostnames, resolving a name to an IP **does not prove that IP resides on an interface of the machine running the server**. Never bind a public domain name merely because its DNS points to a load balancer IP.
 
-### 3.3. Bind cổng 0 trong kiểm thử
+### 3.3. Binding Port `0` in Tests
 
-Trong integration test, có thể nhờ hệ điều hành tự chọn cổng:
+In integration tests, you can ask the OS to pick an open port:
 
 ```java
 Channel server = serverBootstrap.bind(
@@ -127,11 +127,11 @@ int allocatedPort = actual.getPort();
 System.out.println("Testing on port " + allocatedPort);
 ```
 
-Cách này giảm khả năng hai bộ test vô tình dùng cùng cổng cố định. **Lấy cổng từ `channel.localAddress()` sau khi bind thành công**, không đoán cổng hay gọi “tìm cổng trống” trước rồi hy vọng nó vẫn còn trống khi bind.
+This reduces port collisions between parallel test suites. **Read the port from `channel.localAddress()` after bind succeeds**, rather than guessing or probing for a "free port" beforehand and hoping it remains free when binding.
 
-## 4. Connect: client phải biết đích, còn nguồn có thể để OS chọn
+## 4. Connect: Client Must Know the Destination, While Source Can Be OS-Selected
 
-`Bootstrap.connect(...)` bắt đầu thiết lập kết nối của một client channel. Với TCP, địa chỉ remote phải chỉ tới **đích thật**: IP hoặc hostname của server, cùng cổng đang lắng nghe.
+`Bootstrap.connect(...)` initiates connection setup for a client channel. For TCP, the remote address must identify the **real destination**: the server's IP or hostname plus listening port.
 
 ```java
 Bootstrap clientBootstrap = new Bootstrap()
@@ -143,38 +143,38 @@ ChannelFuture connectFuture =
     clientBootstrap.connect("192.168.1.20", 9000);
 ```
 
-Đây là thao tác bất đồng bộ: lời gọi trả `ChannelFuture`. Handler hoặc mã điều phối quan sát kết quả bằng listener hoặc chờ ở luồng quản lý thích hợp; **không chặn event loop bằng `sync()`/`await()`**.
+This is asynchronous: the call returns a `ChannelFuture`. Handlers or orchestration code observe the outcome via listeners or await it on an appropriate management thread; **never block an event loop with `sync()`/`await()`**.
 
-### 4.1. Local bind của client là một vấn đề khác
+### 4.1. Client Local Bind Is a Separate Matter
 
-Client thường **không cần chọn cổng nguồn**. Hệ điều hành chọn IP nguồn theo đường định tuyến và cấp cổng tạm (ephemeral port) khi thiết lập kết nối. Tuy nhiên, Netty cho phép chỉ định cả local và remote:
+Clients normally **do not need to choose a source port**. The OS picks a source IP based on routing and allocates an ephemeral port when establishing the connection. Still, Netty allows specifying both local and remote addresses:
 
 ```java
 InetSocketAddress remote = new InetSocketAddress("192.168.1.20", 9000);
 InetSocketAddress local  = new InetSocketAddress("192.168.1.50", 0);
 
-// Local IP phải tồn tại/phù hợp trong môi trường client.
-// Port 0 yêu cầu kernel cấp cổng nguồn.
+// Local IP must exist/be valid in the client's environment.
+// Port 0 asks the kernel to assign a source port.
 ChannelFuture future = clientBootstrap.connect(remote, local);
 ```
 
-Chỉ dùng cách này nếu có yêu cầu xác định interface/địa chỉ nguồn. Bind sai IP nguồn có thể gây `BindException` hoặc làm định tuyến không như mong muốn. Trong phần lớn client thông thường, bỏ tham số local giúp hệ điều hành lựa chọn hợp lý.
+Use this only when you must force a specific source interface/address. Binding an invalid source IP can throw `BindException` or cause unexpected routing. For most typical clients, omitting the local address lets the OS pick properly.
 
-### 4.2. Connect không phải bind
+### 4.2. Connect Is Not Bind
 
-| Tình huống | Cần làm |
+| Scenario | Action Required |
 | --- | --- |
-| Server TCP phục vụ cổng 9000 | `ServerBootstrap.bind(localAddress)` |
-| Client TCP gọi server | `Bootstrap.connect(remoteAddress)` |
-| Client TCP buộc dùng IP nguồn cụ thể | `Bootstrap.connect(remoteAddress, localAddress)` |
-| UDP endpoint muốn nhận datagram | `Bootstrap.bind(localAddress)` với DatagramChannel |
-| UDP chọn peer mặc định | Có thể dùng `connect` cho DatagramChannel, **không tạo handshake TCP** |
+| TCP server serving port 9000 | `ServerBootstrap.bind(localAddress)` |
+| TCP client calling a server | `Bootstrap.connect(remoteAddress)` |
+| TCP client forced to use a specific source IP | `Bootstrap.connect(remoteAddress, localAddress)` |
+| UDP endpoint wanting to receive datagrams | `Bootstrap.bind(localAddress)` with DatagramChannel |
+| UDP selecting a default peer | `connect` works on DatagramChannel, **no TCP handshake** |
 
-Không dùng `connect("0.0.0.0", 9000)` hay `connect("::", 9000)` như cách chỉ “mọi server”. Wildcard là khái niệm ở phía bind; để kết nối ra ngoài, cần địa chỉ đích cụ thể.
+Never call `connect("0.0.0.0", 9000)` or `connect("::", 9000)` thinking it means "any server." Wildcards belong to binding; outbound connections require a concrete destination address.
 
-## 5. Ví dụ Netty TCP server: bind đúng phạm vi
+## 5. Netty TCP Server Example: Binding at the Right Scope
 
-Ví dụ server sử dụng **Netty 4.x** với transport Java NIO và giao thức dòng văn bản UTF-8. Server nhận từng dòng, trả lại chuỗi `ACK: <line>`. Phần cấu hình có thể đổi sang native epoll/kqueue bằng các cặp channel/event loop tương thích trên môi trường được hỗ trợ.
+This server example uses **Netty 4.x** with Java NIO transport and a UTF-8 line-based text protocol. The server reads each line and replies `ACK: <line>`. The configuration can swap to native epoll/kqueue using matching channel/event-loop pairs on supported platforms.
 
 ```java
 import io.netty.bootstrap.ServerBootstrap;
@@ -236,7 +236,7 @@ public final class BoundEchoServer {
                     }
                 });
 
-            // Đổi thành 127.0.0.1 nếu chỉ muốn client cùng host.
+            // Change to 127.0.0.1 if only same-host clients are desired.
             InetSocketAddress bindAddress =
                 new InetSocketAddress("0.0.0.0", 9000);
 
@@ -253,20 +253,20 @@ public final class BoundEchoServer {
 }
 ```
 
-**Ý nghĩa các phần:**
+**Meaning of each part:**
 
-- `.channel(NioServerSocketChannel.class)` chọn server TCP channel của Java NIO.
-- `.group(boss, workers)` chỉ định boss event loop để tiếp nhận kết nối và worker group xử lý các child channel.
-- `.childHandler(...)` gắn codec/handler **cho mỗi kết nối đã accept**, không phải cho chính socket lắng nghe.
-- `LineBasedFrameDecoder` xử lý đặc tính dòng byte của TCP: nhiều lượt đọc có thể tạo một frame hoặc một lượt đọc có thể chứa nhiều frame.
-- `.sync()` ở đây nằm trong **main thread** để điều phối vòng đời server; handler của Netty không gọi `sync()`.
-- In ra `listener.localAddress()` trả về địa chỉ đã bind, **không nhất thiết là địa chỉ phù hợp để đưa cho client bên ngoài**. Nếu là `0.0.0.0:9000`, client phải chọn IP/hostname thực sự có thể kết nối được.
+- `.channel(NioServerSocketChannel.class)` chooses the Java NIO TCP server channel.
+- `.group(boss, workers)` specifies the boss event loop for accepting connections and the worker group for handling child channels.
+- `.childHandler(...)` attaches codecs/handlers **for each accepted connection**, not for the listening socket itself.
+- `LineBasedFrameDecoder` handles TCP's byte-stream nature: multiple reads may build one frame, or one read may hold multiple frames.
+- `.sync()` here runs on the **main thread** to orchestrate server lifecycle; Netty handlers never call `sync()`.
+- Printing `listener.localAddress()` outputs the bound address, which is **not necessarily the address to hand external clients**. If it shows `0.0.0.0:9000`, clients must use a reachable IP or hostname.
 
-Server đã bind thành công vẫn có thể không truy cập được từ xa vì firewall, NAT, sai interface, thiếu port mapping hoặc mạng không có route đến server. Đây là các điều kiện nằm ngoài `ChannelFuture` của thao tác bind.
+Even when a server binds successfully, it may still be unreachable remotely due to firewalls, NAT, wrong interface, missing port mappings, or missing network routes. Those factors lie outside the bind `ChannelFuture`.
 
-## 6. Ví dụ Netty TCP client: connect đến đích cụ thể
+## 6. Netty TCP Client Example: Connecting to a Specific Destination
 
-Client sau gọi server echo trên **cùng máy** qua IPv4 loopback. Nó gửi một dòng rồi nhận phản hồi.
+This client calls the echo server on the **same machine** via IPv4 loopback. It sends one line and receives the reply.
 
 ```java
 import io.netty.bootstrap.Bootstrap;
@@ -348,67 +348,67 @@ public final class EchoClient {
 }
 ```
 
-Khi server chạy và client kết nối thành công, phản hồi dự kiến:
+When the server is running and the client connects cleanly, expected output is:
 
 ```text
 Reply: ACK: HELLO
 ```
 
-Vì dùng địa chỉ số `127.0.0.1`, ví dụ tránh khác biệt phân giải hostname `localhost` sang IPv4 hoặc IPv6. Khi chạy client trên máy khác, phải thay địa chỉ remote thành **IP LAN/DNS của server mà máy client có thể định tuyến tới**, không dùng địa chỉ loopback của chính client.
+By using numeric address `127.0.0.1`, the example avoids ambiguity from `localhost` resolving to IPv4 vs. IPv6. When running the client on another machine, replace the remote address with the **server's LAN IP or DNS name routable from the client**, not the client's own loopback address.
 
-## 7. DNS: hostname không phải địa chỉ IP cố định
+## 7. DNS: A Hostname Is Not a Fixed IP Address
 
-Hostname, chẳng hạn `api.example.com`, là tên logic. DNS hoặc cơ chế phân giải tên của môi trường chuyển tên đó thành địa chỉ IP. Những bản ghi phổ biến:
+A hostname, such as `api.example.com`, is a logical name. DNS or the environment's name resolution translates that name into IP addresses. Common records/mechanisms include:
 
-| Bản ghi/cơ chế | Vai trò | Ví dụ |
+| Record / Mechanism | Role | Example |
 | --- | --- | --- |
-| `A` | Tên → địa chỉ IPv4 | `api.example.com` → một IPv4 |
-| `AAAA` | Tên → địa chỉ IPv6 | `api.example.com` → một IPv6 |
-| `CNAME` | Bí danh tới một tên khác | `api.example.com` → tên canonical khác |
-| Local hosts file | Ánh xạ tên do máy cấu hình, tùy resolver | `localhost` hoặc tên test |
-| Search domains / internal DNS | Phân giải tên ngắn trong môi trường tổ chức | `orders` thành tên dịch vụ đầy đủ |
+| `A` | Name → IPv4 address | `api.example.com` → an IPv4 |
+| `AAAA` | Name → IPv6 address | `api.example.com` → an IPv6 |
+| `CNAME` | Alias to another name | `api.example.com` → another canonical name |
+| Local hosts file | Host-configured name mapping, resolver-dependent | `localhost` or test names |
+| Search domains / internal DNS | Short-name expansion in org environments | `orders` to full service name |
 
-**DNS trả lời tên trỏ tới đâu, không chứng minh máy đích đang mở cổng đó.** Sau khi phân giải thành công vẫn có thể gặp `Connection refused`, timeout hoặc lỗi TLS.
+**DNS tells you where a name points; it does not prove the target host has that port open.** Even after successful resolution, you can still hit `Connection refused`, timeouts, or TLS errors.
 
-### 7.1. Một hostname có thể trả về nhiều IP
+### 7.1. One Hostname Can Return Multiple IPs
 
-Dịch vụ có thể có nhiều bản ghi `A`/`AAAA` để cân bằng tải, phục hồi hoặc triển khai đa vùng. Thứ tự địa chỉ, kết quả cache và quy tắc ưu tiên IPv4/IPv6 có thể khác nhau theo resolver, JDK và cấu hình mạng.
+A service may publish multiple `A`/`AAAA` records for load balancing, failover, or multi-region routing. Address order, caching, and IPv4/IPv6 preference vary across resolvers, JDKs, and network configs.
 
-Không được mặc định rằng:
+Never assume by default that:
 
-- Một hostname luôn có **một** địa chỉ IP.
-- Hai lần resolve liên tiếp luôn trả đúng cùng IP.
-- Một lần connect của Netty sẽ **tự thử hết toàn bộ** địa chỉ đã trả về theo thứ tự tối ưu.
-- DNS TTL chỉ là một con số bất biến do code Java quyết định.
+- A hostname always maps to **one** IP address.
+- Two consecutive resolutions always return the exact same IP.
+- A single Netty connect call **automatically tries every returned address** in optimal order.
+- DNS TTL is a fixed constant controlled by Java code.
 
-Nếu yêu cầu kết nối có khả năng phục hồi cao, cần chính sách lựa chọn địa chỉ, retry có giới hạn, deadline tổng, tránh thác retry và kiểm thử trên cả IPv4/IPv6. Cơ chế như Happy Eyeballs cần được xác nhận ở **phiên bản client/resolver cụ thể**, không tự giả định `Bootstrap.connect(host, port)` có triển khai nó.
+If highly resilient connections are needed, implement address selection policies, bounded retries, overall deadlines, retry-storm prevention, and test across both IPv4 and IPv6. Features like Happy Eyeballs must be verified on your **exact client/resolver version** rather than assuming `Bootstrap.connect(host, port)` implements them.
 
-### 7.2. Eager resolution và unresolved address
+### 7.2. Eager Resolution vs. Unresolved Addresses
 
-Trong Java, cách tạo:
+In Java, constructing:
 
 ```java
 new InetSocketAddress("api.example.com", 443);
 ```
 
-có thể thực hiện phân giải hostname trong quá trình khởi tạo địa chỉ. Việc này có thể tốn thời gian và sử dụng bộ phân giải của JVM/hệ điều hành. Không nên gọi một thao tác phân giải có thể blocking ngay trong `channelRead` hoặc trên event loop.
+can resolve the hostname immediately during address construction. That may block and invoke the JVM/OS resolver. Never trigger potentially blocking resolution inside `channelRead` or on an event loop.
 
-Để **trì hoãn phân giải** cho resolver được cấu hình trong Netty:
+To **defer resolution** to Netty's configured resolver:
 
 ```java
 InetSocketAddress target =
     InetSocketAddress.createUnresolved("api.example.com", 443);
 ```
 
-Địa chỉ unresolved lưu tên và cổng nhưng chưa chọn địa chỉ IP. Đối tượng này phù hợp để truyền cho một `Bootstrap` có `AddressResolverGroup` tương ứng, nhằm giải quyết tên trong quy trình connect.
+An unresolved address holds the name and port without picking an IP yet. Passing it to a `Bootstrap` configured with an `AddressResolverGroup` resolves the name inside the asynchronous connect workflow.
 
-Nếu dùng `connect("api.example.com", 443)`, cần hiểu cách phiên bản Netty và resolver được cấu hình xử lý hostname; để kiểm soát thời điểm phân giải và tránh phân giải sớm ngoài ý muốn, cách tạo `createUnresolved(...)` là rõ ràng hơn.
+When calling `connect("api.example.com", 443)`, understand how your Netty version and configured resolver handle hostnames; to explicitly control resolution timing and prevent accidental eager lookups, `createUnresolved(...)` makes intent unmistakable.
 
-## 8. Resolver bất đồng bộ trong Netty
+## 8. Asynchronous Resolvers in Netty
 
-Netty có cơ chế `AddressResolverGroup` cho phép tích hợp việc phân giải remote address vào quá trình bootstrap. Với DNS, module `netty-resolver-dns` cung cấp `DnsAddressResolverGroup` và các class tương ứng; cần có dependency Netty liên quan ở runtime, ví dụ các module DNS codec được kéo qua dependency tree.
+Netty provides `AddressResolverGroup` to integrate remote address resolution into bootstrap. For DNS, the `netty-resolver-dns` module supplies `DnsAddressResolverGroup` and related classes; matching Netty runtime dependencies (such as DNS codecs pulled via dependency management) must be present.
 
-Ví dụ cấu hình **Netty 4.x + Java NIO**:
+Configuration example (**Netty 4.x + Java NIO**):
 
 ```java
 import io.netty.bootstrap.Bootstrap;
@@ -424,7 +424,7 @@ import io.netty.resolver.dns.DnsServerAddressStreamProviders;
 
 import java.net.InetSocketAddress;
 
-// Ví dụ cấu hình, được thực thi trong thành phần bootstrap của client.
+// Configuration snippet executed inside client bootstrap setup.
 EventLoopGroup group = new NioEventLoopGroup();
 
 DnsAddressResolverGroup dnsResolver = new DnsAddressResolverGroup(
@@ -438,12 +438,12 @@ try {
         .group(group)
         .channel(NioSocketChannel.class)
         .resolver(dnsResolver)
-        .handler(clientChannelInitializer); // Init pipeline do ứng dụng cung cấp.
+        .handler(clientChannelInitializer); // Application-provided pipeline init.
 
     InetSocketAddress remote =
         InetSocketAddress.createUnresolved("api.example.com", 443);
 
-    // Kết quả connect được báo qua ChannelFuture (gồm resolve + connect).
+    // Connect result is reported via ChannelFuture (including resolve + connect).
     ChannelFuture connection = bootstrap.connect(remote);
     connection.addListener(future -> {
         if (future.isSuccess()) {
@@ -453,112 +453,112 @@ try {
         }
     });
 
-    // Chỉ được chờ sync() trong luồng điều phối (ví dụ main),
-    // không dùng trong callback của event loop.
+    // Only call sync() on a coordination thread (e.g., main),
+    // never inside an event loop callback.
     Channel connected = connection.sync().channel();
     connected.closeFuture().sync();
 } finally {
-    // Cleanup sau khi kết nối hoàn tất/đóng hoặc gặp lỗi lúc khởi tạo.
+    // Cleanup after connection finishes/closes or fails during startup.
     dnsResolver.close();
     group.shutdownGracefully();
 }
 ```
 
-**Lưu ý về đoạn minh họa:** `clientChannelInitializer` là initializer do ứng dụng định nghĩa, các lời gọi `sync()` cần nằm trong phương thức điều phối có xử lý `InterruptedException`, và đoạn mã giả định channel sẽ được ứng dụng đóng sau khi hoàn tất công việc. Đây là trích đoạn cấu hình/lifecycle, **không phải chương trình client hoàn chỉnh**. Không đóng `dnsResolver` và `group` ngay sau khi đăng ký listener nếu kết nối vẫn đang pending; hãy quản lý vòng đời của chúng theo toàn bộ thời gian hoạt động của client.
+**Notes on the snippet:** `clientChannelInitializer` is application-defined, `sync()` calls belong in a coordination method declaring `InterruptedException`, and the snippet assumes the channel will be closed after finishing work. This is a configuration/lifecycle excerpt, **not a complete client program**. Do not close `dnsResolver` and `group` immediately after registering a listener while connections are still pending; tie their lifecycles to the entire active duration of the client.
 
-Resolver DNS nói trên dùng `NioDatagramChannel` cho truy vấn DNS. Khi ứng dụng dùng native transport khác, phải kiểm tra loại datagram channel/event loop có tương thích với resolver đang dùng không. Không cài đặt giải quyết tên mạng bằng tác vụ blocking ngay trên event loop chỉ vì handler có quyền truy cập hostname.
+The DNS resolver above uses `NioDatagramChannel` for DNS queries. When using native transports, verify that the datagram channel and event loop match the resolver. Never perform blocking name lookups on the event loop merely because a handler has the hostname.
 
-### 8.1. Chỉ đặt thời hạn connect là chưa đủ
+### 8.1. Setting Only a Connect Timeout Is Not Enough
 
-Đường đi từ tên đến kết nối có nhiều giai đoạn:
+Going from name to connection spans several phases:
 
 ```mermaid
 sequenceDiagram
-    participant A as Ứng dụng / Bootstrap
+    participant A as App / Bootstrap
     participant D as Resolver
-    participant N as DNS / hệ thống tên
+    participant N as DNS / Name System
     participant K as TCP socket
     participant S as Server
-    A->>D: Remote hostname chưa resolve
-    D->>N: Truy vấn A / AAAA
-    N-->>D: Một hoặc nhiều IP
-    D-->>A: Địa chỉ IP đã chọn / danh sách kết quả
-    A->>K: Bắt đầu connect tới IP:port
-    K->>S: TCP SYN / quá trình kết nối
-    S-->>K: Kết quả thiết lập TCP
-    K-->>A: ChannelFuture thành công/thất bại
+    A->>D: Unresolved remote hostname
+    D->>N: Query A / AAAA
+    N-->>D: One or more IPs
+    D-->>A: Chosen IP / result list
+    A->>K: Start connect to IP:port
+    K->>S: TCP SYN / handshake
+    S-->>K: TCP setup result
+    K-->>A: ChannelFuture success/failure
 ```
 
-Một lỗi DNS hoặc DNS query timeout khác với lỗi TCP connect timeout. `CONNECT_TIMEOUT_MILLIS` điều khiển thời hạn kết nối do Netty áp dụng ở giai đoạn connect, **không nhất thiết là deadline end-to-end** cho DNS, retry, TLS handshake và xử lý nghiệp vụ.
+A DNS error or DNS query timeout differs from a TCP connect timeout. `CONNECT_TIMEOUT_MILLIS` governs the connect timeout enforced by Netty during the connect phase—it is **not an end-to-end deadline** covering DNS, retries, TLS handshake, and business processing.
 
-Đối với client RPC cần deadline tổng, hãy định nghĩa ngân sách thời gian cho toàn quá trình: resolve → TCP connect → TLS handshake → gửi request → chờ response. Khi deadline tổng hết, hủy các công việc pending thích hợp, đóng connection nếu cần và bảo đảm request chỉ có một trạng thái terminal.
+For RPC clients needing an overall deadline, budget time across the entire chain: resolve → TCP connect → TLS handshake → send request → await response. When the overall deadline expires, cancel pending work appropriately, close the connection if needed, and ensure each request reaches a single terminal state.
 
-## 9. DNS caching, TTL và thay đổi địa chỉ
+## 9. DNS Caching, TTL, and Address Changes
 
-Một hostname có thể đổi IP khi scale, failover hoặc migrate. Nhưng ứng dụng không nhất thiết nhìn thấy thay đổi ngay lập tức vì kết quả phân giải có thể được cache bởi:
+A hostname can change IPs during scaling, failover, or migration. However, applications may not see changes right away because resolution results can be cached by:
 
-- DNS resolver của hệ điều hành.
-- Java/JDK name service cache, nếu sử dụng resolver thông qua Java.
-- Resolver riêng của Netty, nếu cấu hình sử dụng DNS resolver group.
-- DNS forwarder, recursive resolver hoặc tầng mạng của tổ chức.
+- The OS DNS resolver.
+- Java/JDK's name service cache, if using Java's built-in resolver.
+- Netty's own resolver, when configured with a DNS resolver group.
+- DNS forwarders, recursive resolvers, or corporate network layers.
 
-Cache có thể có chính sách thời gian tồn tại (TTL) hoặc TTL giới hạn riêng. Không nên mặc định rằng xóa cache ở một tầng sẽ xóa được cache ở mọi tầng khác.
+Caches enforce their own TTL policies or minimum/maximum TTL bounds. Never assume clearing a cache in one layer clears caches in all other layers.
 
-### DNS thay đổi nhưng TCP connection cũ thì sao?
+### What Happens to Existing TCP Connections When DNS Changes?
 
-Một TCP connection đã được thiết lập tới một địa chỉ IP cụ thể sẽ **không tự di chuyển** tới IP mới chỉ vì DNS thay đổi. DNS chủ yếu ảnh hưởng **lần kết nối mới hoặc lần tái kết nối**. Vì vậy, một client giữ connection lâu dài cần quy tắc reconnect, chọn địa chỉ mới và xử lý request đang dang dở.
+An established TCP connection to a specific IP **does not automatically migrate** to a new IP just because DNS updated. DNS mainly affects **new connections or reconnects**. Hence, long-lived clients need reconnect policies, fresh address selection, and handling for in-flight requests.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- **DNS TTL:** điều khiển khả năng tái sử dụng kết quả phân giải.
-- **Connection lifetime:** quy định một socket đã kết nối được giữ bao lâu.
-- **Retry/backoff:** cách client thử kết nối lại sau khi một endpoint thất bại.
-- **Service discovery:** cơ chế xác định danh sách endpoint hiện còn hoạt động; DNS có thể là một phần của nó nhưng không nhất thiết đủ cho yêu cầu health/routing.
+- **DNS TTL:** governs how long resolved results can be reused.
+- **Connection lifetime:** specifies how long a connected socket is kept open.
+- **Retry/backoff:** how a client retries after an endpoint fails.
+- **Service discovery:** mechanism determining currently healthy endpoints; DNS can be part of it but may be insufficient alone for health/routing needs.
 
-Không được coi “DNS trả về IP” là bảo đảm endpoint đáp ứng giao thức ứng dụng.
+Never treat "DNS returned an IP" as a guarantee that the endpoint speaks your application protocol properly.
 
-## 10. IPv4, IPv6 và dual-stack
+## 10. IPv4, IPv6, and Dual-Stack
 
-### 10.1. IPv6 literal khác cú pháp URL
+### 10.1. IPv6 Literals Differ from URL Syntax
 
-IPv6 chứa dấu hai chấm, ví dụ `::1`. Trong URL hoặc văn bản `host:port`, IPv6 literal thường phải nằm trong ngoặc vuông: `[::1]:9000`. Nhưng khi tạo `InetSocketAddress` từ hai tham số host và port, hãy dùng host không có dấu ngoặc:
+IPv6 addresses contain colons, like `::1`. In URLs or `host:port` strings, IPv6 literals must usually be bracketed: `[::1]:9000`. However, when constructing `InetSocketAddress` with separate host and port arguments, pass the host without brackets:
 
 ```java
 new InetSocketAddress("::1", 9000);
 ```
 
-Không ghép thủ công địa chỉ theo kiểu `host + ":" + port` để parse lại nếu `host` có thể là IPv6.
+Do not naively concatenate `host + ":" + port` and re-parse it if `host` might be IPv6.
 
-### 10.2. Bind `::` có nhận IPv4 không?
+### 10.2. Does Binding `::` Accept IPv4?
 
-Socket bind IPv6 wildcard `::` có thể chấp nhận IPv4-mapped addresses trong một số cấu hình hệ điều hành; trong môi trường khác, IPv4 và IPv6 cần socket riêng hoặc chính sách `IPV6_V6ONLY` tương ứng. **Không mặc định IPv6 wildcard luôn đồng nghĩa “mọi IPv4 và IPv6”.**
+A socket bound to IPv6 wildcard `::` may accept IPv4-mapped addresses under some OS configurations; in other environments, IPv4 and IPv6 require separate sockets or depend on `IPV6_V6ONLY` policy. **Never assume IPv6 wildcard always means "all IPv4 and IPv6."**
 
-Nếu yêu cầu hệ thống hoạt động dual-stack, phải kiểm thử thực tế:
+If your system requires dual-stack support, test every case empirically:
 
-1. Client kết nối qua `127.0.0.1`.
-2. Client kết nối qua `::1`.
-3. Client từ host khác kết nối tới IPv4 LAN.
-4. Client từ host khác kết nối tới IPv6 được định tuyến.
-5. Client kết nối qua hostname có cả A và AAAA.
+1. Client connects via `127.0.0.1`.
+2. Client connects via `::1`.
+3. Client from another host connects to LAN IPv4.
+4. Client from another host connects to routable IPv6.
+5. Client connects via hostname having both `A` and `AAAA` records.
 
-Thứ tự ưu tiên và mức hỗ trợ phụ thuộc JDK, OS và cấu hình DNS/network.
+Preference order and support depend on JDK, OS, and DNS/network configuration.
 
-## 11. Docker, Kubernetes và NAT: bind đúng vẫn có thể không reachable
+## 11. Docker, Kubernetes, and NAT: Properly Bound Yet Unreachable
 
-### 11.1. Loopback nằm trong network namespace
+### 11.1. Loopback Lives Inside a Network Namespace
 
-Trong một container thông thường:
+Inside a typical container:
 
-- `127.0.0.1` của container trỏ tới **chính container/network namespace đó**.
-- `127.0.0.1` trên host trỏ tới **host**.
-- `127.0.0.1` của container khác không tự động là container server.
+- `127.0.0.1` inside the container refers to **that container/network namespace itself**.
+- `127.0.0.1` on the host refers to **the host**.
+- `127.0.0.1` in another container is not the server container.
 
-Nếu Netty bind `127.0.0.1:9000` **bên trong container**, việc publish cổng ở host chưa chắc cho phép kết nối tới service đó qua địa chỉ interface của container. Trong triển khai phổ biến, server container cần bind `0.0.0.0:9000` (hoặc interface container phù hợp), rồi cấu hình port mapping/service networking.
+If Netty binds `127.0.0.1:9000` **inside a container**, publishing the port on the host will not let external connections reach the service over the container's interface address. In standard deployments, container servers bind `0.0.0.0:9000` (or the appropriate container interface), then configure port mapping / service networking.
 
-Ví dụ về mặt khái niệm:
+Conceptual view:
 
 ```text
-Client ngoài host
+Client outside host
     |
     v
 Host IP:19000
@@ -567,26 +567,26 @@ Host IP:19000
 Container IP:9000
     |
     v
-Netty bind 0.0.0.0:9000 trong container
+Netty binds 0.0.0.0:9000 inside container
 ```
 
-Địa chỉ mà server log bằng `localAddress()` là địa chỉ **trong namespace của nó**. Không nhất thiết trùng địa chỉ công khai hoặc cổng mà client sử dụng sau NAT/load balancer.
+The address logged by the server via `localAddress()` is its address **inside its own namespace**. It need not match the public IP or port used by clients after NAT or a load balancer.
 
-### 11.2. Kubernetes Service và DNS nội bộ
+### 11.2. Kubernetes Services and Internal DNS
 
-Trong Kubernetes, một pod có thể chạy Netty lắng nghe `0.0.0.0:9000`; một Service có tên DNS nội bộ trỏ đến nhóm pod theo chính sách của cluster. Client kết nối qua **Service DNS và Service port**, không phải tự suy ra IP từ địa chỉ server bind.
+In Kubernetes, a pod can run Netty listening on `0.0.0.0:9000`; a Service gets an internal DNS name pointing to the pod group per cluster routing rules. Clients connect via **Service DNS and Service port**, rather than deriving IPs from the server's bind address.
 
-Nếu pod được thay thế, DNS/Service có thể đưa client mới tới endpoint khác. Connection TCP đang tồn tại không tự chuyển sang pod mới. Ứng dụng vẫn phải quản lý reconnect, retry và idempotency phù hợp.
+If a pod is replaced, DNS/Service routes new client connections to another endpoint. Existing TCP connections do not seamlessly move to the new pod. Applications must still manage reconnects, retries, and idempotency.
 
-### 11.3. Proxy có thể thay đổi địa chỉ peer mà server quan sát
+### 11.3. Proxies Can Change the Peer Address Observed by the Server
 
-Khi traffic đi qua proxy TCP hoặc load balancer, `childChannel.remoteAddress()` thường phản ánh peer trực tiếp của kết nối TCP tới server (ví dụ proxy). IP gốc của client có thể chỉ được truyền qua **giao thức riêng được bật có kiểm soát**, ví dụ PROXY protocol trên TCP hoặc header forwarding ở tầng HTTP.
+When traffic traverses a TCP proxy or load balancer, `childChannel.remoteAddress()` usually reflects the direct TCP peer (e.g., the proxy). The original client IP can only be conveyed via a **controlled forwarding protocol**, such as the PROXY protocol on TCP or HTTP forwarding headers.
 
-Không tin tưởng một giá trị “client IP” do bên bất kỳ gửi trong payload nếu chưa xác thực tầng proxy và đường truyền. Đây là ranh giới an ninh quan trọng khi dùng IP để rate limit hoặc audit.
+Never trust a "client IP" supplied inside payloads from unverified peers without authenticating the proxy layer and path. This is a critical security boundary when rate-limiting or auditing by IP.
 
-## 12. Bind với UDP khác connect với TCP
+## 12. UDP Bind Differs from TCP Connect
 
-Với UDP, có thể dùng `Bootstrap` và `NioDatagramChannel` để mở một endpoint nhận datagram:
+With UDP, use `Bootstrap` and `NioDatagramChannel` to open a datagram-receiving endpoint:
 
 ```java
 EventLoopGroup group = new NioEventLoopGroup();
@@ -607,39 +607,39 @@ Channel udpChannel = udp.bind(
     new InetSocketAddress("0.0.0.0", 9001)
 ).sync().channel();
 
-// Quản lý closeFuture và shutdown group trong vòng đời ứng dụng.
+// Manage closeFuture and group shutdown in the application lifecycle.
 ```
 
-Đây là một **đoạn trích**, giả định đã import các class Netty và Java tương ứng. Với `SimpleChannelInboundHandler<DatagramPacket>`, Netty quản lý tự release inbound packet theo cấu hình mặc định; nếu giữ payload lâu hơn callback phải quan tâm `retain()`/`release()`.
+This is a **snippet**, assuming Netty and Java classes are imported. With `SimpleChannelInboundHandler<DatagramPacket>`, Netty auto-releases inbound packets by default; if keeping payloads beyond the callback, manage `retain()`/`release()`.
 
-Điểm khác TCP:
+Differences from TCP:
 
-- Bind địa chỉ/cổng giúp datagram socket nhận gói gửi đến endpoint đó.
-- UDP có thể `connect(remote)` để gắn default peer/filter datagram theo ngữ nghĩa socket, **nhưng không thực hiện TCP handshake** và không tạo đường truyền đáng tin cậy.
-- Mỗi datagram mang ranh giới riêng; vẫn có nguy cơ mất, trùng, sai thứ tự, vượt MTU hoặc bị cắt theo buffer/API.
-- Bản tin UDP tới từ nhiều địa chỉ có thể xử lý trên cùng channel, thay vì tạo child channel mỗi peer như TCP server.
+- Binding an address/port lets the datagram socket receive packets sent to that endpoint.
+- UDP can call `connect(remote)` to set a default peer/filter per socket semantics, **but performs no TCP handshake** and creates no reliable stream.
+- Each datagram preserves message boundaries; packets can still be lost, duplicated, reordered, exceed MTU, or be truncated by buffer/API limits.
+- UDP packets from multiple addresses can be handled on the same channel rather than spawning a child channel per peer like a TCP server.
 
-Không nhầm giữa địa chỉ bind UDP ở phía server và địa chỉ remote datagram mà client gửi tới.
+Do not confuse a UDP server's bind address with the remote datagram destination address a client sends to.
 
-## 13. TLS, SNI và tên host
+## 13. TLS, SNI, and Hostname Identity
 
-Khi client kết nối qua IP lấy từ DNS, địa chỉ socket remote dùng để tạo TCP connection; **tên hostname vẫn có ý nghĩa riêng** cho xác thực TLS và SNI.
+When a client connects via an IP obtained from DNS, the remote socket address creates the TCP connection; **the hostname still carries distinct meaning** for TLS verification and SNI.
 
-Ví dụ người dùng muốn kết nối tới `api.example.com:443`. DNS có thể trả về `203.0.113.10` (địa chỉ minh họa). Client mở TCP tới địa chỉ IP ấy nhưng cần xác minh chứng chỉ server phù hợp với **tên dịch vụ `api.example.com`**, không phải tùy tiện coi IP resolve được là đủ.
+Suppose a user wants to connect to `api.example.com:443`. DNS might return `203.0.113.10` (illustrative IP). The client opens TCP to that IP yet must verify the server certificate against **the service name `api.example.com`**, not casually accept any IP DNS returned.
 
-Trong Netty:
+In Netty:
 
 ```java
-// sslContext là SslContext phía client đã cấu hình trust phù hợp.
-// host là tên DNS gốc mà người dùng định kết nối.
+// sslContext is a client SslContext configured with proper trust.
+// host is the original DNS name the user intends to connect to.
 String host = "api.example.com";
 int port = 443;
 
 SslHandler sslHandler =
     sslContext.newHandler(channel.alloc(), host, port);
 
-// Ví dụ với JSSE engine: bật hostname verification kiểu HTTPS.
-// Điều chỉnh theo provider/Netty version và chính sách TLS thực tế.
+// Example with JSSE engine: enable HTTPS-style hostname verification.
+// Adapt to your TLS provider/Netty version and security policy.
 SSLParameters parameters = sslHandler.engine().getSSLParameters();
 parameters.setEndpointIdentificationAlgorithm("HTTPS");
 sslHandler.engine().setSSLParameters(parameters);
@@ -647,116 +647,116 @@ sslHandler.engine().setSSLParameters(parameters);
 channel.pipeline().addFirst("tls", sslHandler);
 ```
 
-Đây là snippet minh họa, cần import `SslHandler`/`SSLParameters` và cấu hình `SslContext` client. Khi dùng provider khác hoặc framework đã quản lý TLS, cần đảm bảo hostname verification và SNI được cấu hình đúng theo API/provider thực tế. Không tắt xác minh hostname để né lỗi do kết nối nhầm địa chỉ.
+This is an illustrative snippet requiring `SslHandler`/`SSLParameters` imports and client `SslContext` setup. When using other providers or frameworks managing TLS, verify that hostname verification and SNI are configured properly per provider/API. Never disable hostname verification to mask errors from connecting to the wrong address.
 
-**Phân biệt ba yếu tố:**
+**Distinguish three elements:**
 
-1. **DNS hostname:** tên được phân giải để chọn IP đích.
-2. **TCP remote IP:** địa chỉ socket thực sự gửi lưu lượng tới.
-3. **TLS server identity:** danh tính mà client cần xác thực theo hostname/chính sách bảo mật.
+1. **DNS hostname:** name resolved to pick a target IP.
+2. **TCP remote IP:** socket address actually receiving traffic.
+3. **TLS server identity:** identity the client must verify per hostname/security policy.
 
-Nếu gateway kết nối bằng địa chỉ IP trực tiếp nhưng chứng chỉ chỉ hợp lệ cho hostname, cần quyết định cách biểu diễn **tên dịch vụ có thẩm quyền** trong cấu hình TLS; không mặc định sửa lỗi bằng cách vô hiệu hóa xác thực.
+If a gateway connects directly by IP while the certificate is issued only for a hostname, decide how to represent the **authoritative service name** in TLS configuration; never fix the mismatch by disabling verification.
 
-## 14. Các loại timeout và lỗi khi khởi tạo
+## 14. Timeouts and Startup Errors
 
-| Triệu chứng | Tầng có thể gặp lỗi | Gợi ý chẩn đoán |
+| Symptom | Layer Likely Failing | Diagnostic Hints |
 | --- | --- | --- |
-| `UnknownHostException` hoặc DNS query failure | Phân giải tên | Kiểm tra hostname, DNS server, search domain, network policy, cache |
-| `BindException: Address already in use` | Local bind | Port đã bị dùng, listener cũ chưa đóng hoặc cấu hình bind không phù hợp |
-| `BindException: Cannot assign requested address` | Local bind | IP bind không thuộc interface hoặc cấu hình namespace khác kỳ vọng |
-| `ConnectException: Connection refused` | TCP connect | Đích reachable nhưng không có listener phù hợp hoặc bị từ chối |
-| `ConnectTimeoutException` | TCP connect | Firewall, mất route hoặc peer không hoàn tất bắt tay trong timeout |
-| `NoRouteToHostException` | Network routing | Sai route, mạng không reachable hoặc policy liên quan |
-| TLS handshake/hostname error | TLS sau connect | Chứng chỉ, trust, SNI, hostname, thời gian hệ thống |
-| Có thể connect bằng IP nhưng không bằng hostname | DNS hoặc IPv4/IPv6 selection | Kiểm tra A/AAAA, resolver và địa chỉ đã chọn |
-| Client ngoài container không reach được | Namespace/NAT/firewall | Xem bind interface bên trong, publish port, Service và policy |
-| Connect thành công nhưng không phản hồi | Giao thức/handler | Framing, codec, event loop blocking, backpressure và downstream |
+| `UnknownHostException` or DNS query failure | Name resolution | Check hostname, DNS servers, search domains, network policy, caches |
+| `BindException: Address already in use` | Local bind | Port occupied, stale listener unclosed, or bind config conflict |
+| `BindException: Cannot assign requested address` | Local bind | Bind IP does not belong to an interface or namespace differs from expected |
+| `ConnectException: Connection refused` | TCP connect | Destination reachable yet no matching listener or actively rejected |
+| `ConnectTimeoutException` | TCP connect | Firewall dropping packets, missing route, or handshake didn't finish in timeout |
+| `NoRouteToHostException` | Network routing | Bad route, unreachable network, or routing policy |
+| TLS handshake/hostname error | TLS post-connect | Certificate, trust store, SNI, hostname, system clock |
+| Connects by IP yet fails by hostname | DNS or IPv4/IPv6 selection | Inspect A/AAAA records, resolver, and selected address |
+| Client outside container cannot reach | Namespace/NAT/firewall | Check inner bind interface, port publish, Service, and policies |
+| Connect succeeds yet no response | Protocol/handler | Framing, codecs, blocked event loop, backpressure, downstream issues |
 
-Một điểm cần nhớ: **DNS query timeout không tự động là TCP connect timeout**. Đặt `CONNECT_TIMEOUT_MILLIS` không thay cho deadline toàn bộ giao dịch. Khi cần SLA, theo dõi thời gian từng chặng riêng rồi đặt timeout end-to-end.
+Remember: **a DNS query timeout is not automatically a TCP connect timeout**. Setting `CONNECT_TIMEOUT_MILLIS` does not replace an end-to-end transaction deadline. For SLAs, track per-stage timings and enforce an end-to-end timeout.
 
-### Khi nào đọc được localAddress/remoteAddress?
+### When Can `localAddress`/`remoteAddress` Be Read?
 
-Các giá trị địa chỉ trên channel có thể chưa đầy đủ trước khi bind/connect hoàn tất. Đừng log hoặc đưa vào nghiệp vụ như endpoint đã xác nhận ngay tại thời điểm mới xây `Bootstrap`. Hãy đọc sau khi `ChannelFuture` thành công hoặc tại sự kiện lifecycle phù hợp.
+Channel addresses may be incomplete before bind/connect completes. Never log or pass them to business logic as confirmed endpoints while merely constructing a `Bootstrap`. Read them after the `ChannelFuture` succeeds or inside an appropriate lifecycle event.
 
-## 15. Test và checklist vận hành
+## 15. Testing and Operational Checklist
 
-### 15.1. Bài kiểm thử TCP trên cùng máy
+### 15.1. Same-Host TCP Tests
 
-1. Khởi động server bind `127.0.0.1:0`, đọc lại cổng thực.
-2. Kết nối client `127.0.0.1:<allocatedPort>`.
-3. Gửi một dòng bị chia thành nhiều lần ghi; xác nhận decoder chỉ phát một message và phản hồi đúng.
-4. Xác nhận `localAddress()` và `remoteAddress()` hai phía tương ứng với cặp endpoint TCP.
-5. Đóng client/server và shutdown event loop groups, xác nhận không rò rỉ thread/socket.
+1. Start the server bound to `127.0.0.1:0` and read back the allocated port.
+2. Connect the client to `127.0.0.1:<allocatedPort>`.
+3. Send one line split across multiple writes; verify the decoder emits one message and replies accurately.
+4. Verify `localAddress()` and `remoteAddress()` on both sides match the TCP endpoint pair.
+5. Close client/server and shut down event loop groups, verifying no leaked threads or sockets.
 
-### 15.2. Ma trận reachability
+### 15.2. Reachability Matrix
 
-| Server bind | Client sử dụng | Điều cần xác nhận |
+| Server Bind | Client Target | What to Verify |
 | --- | --- | --- |
-| `127.0.0.1:9000` | Cùng host tới `127.0.0.1:9000` | Kết nối local thành công |
-| `127.0.0.1:9000` | Máy khác tới IP LAN | Không kỳ vọng listener loopback nhận kết nối qua LAN |
-| `0.0.0.0:9000` | Cùng host tới `127.0.0.1:9000` | Hoạt động với IPv4 loopback |
-| `0.0.0.0:9000` | Máy khác tới IP LAN | Phụ thuộc firewall/routing và quyền truy cập |
-| `::1:9000` | Cùng host tới IPv6 `::1` | Xác nhận IPv6 loopback có sẵn |
-| Container bind `0.0.0.0:9000` | Host tới port được publish | Kiểm tra port mapping và namespace |
-| Pod bind `0.0.0.0:9000` | Pod khác tới Service DNS | Kiểm tra service name/port, endpoint và policy |
+| `127.0.0.1:9000` | Same host to `127.0.0.1:9000` | Local connection succeeds |
+| `127.0.0.1:9000` | Another machine to LAN IP | Do not expect a loopback listener to accept LAN connections |
+| `0.0.0.0:9000` | Same host to `127.0.0.1:9000` | Works via IPv4 loopback |
+| `0.0.0.0:9000` | Another machine to LAN IP | Depends on firewall/routing and access policies |
+| `::1:9000` | Same host to IPv6 `::1` | Confirm IPv6 loopback is available |
+| Container binds `0.0.0.0:9000` | Host to published port | Check port mapping and namespace |
+| Pod binds `0.0.0.0:9000` | Another pod to Service DNS | Check service name/port, endpoints, and policies |
 
-### 15.3. Tách kiểm thử pipeline khỏi kiểm thử mạng
+### 15.3. Separate Pipeline Tests from Network Tests
 
-`EmbeddedChannel` phù hợp kiểm thử codec, `ChannelHandler`, framing, `ByteBuf` ownership hoặc logic inbound/outbound mà **không mở socket**. Nhưng nó **không thể chứng minh** server đã bind đúng interface, DNS trả về IP gì hay firewall cho phép kết nối hay không.
+`EmbeddedChannel` is ideal for testing codecs, `ChannelHandler`s, framing, `ByteBuf` ownership, and inbound/outbound logic **without opening sockets**. Yet it **cannot prove** the server bound the right interface, what IP DNS returned, or whether a firewall permits traffic.
 
-Cần dùng integration test có socket thật (TCP/UDP) và kiểm thử trong container/cluster đích cho các tình huống đó. Các bài test DNS có thể dùng resolver giả lập hoặc server DNS nội bộ kiểm soát được; không nên phụ thuộc hoàn toàn vào DNS công khai khi chạy unit test.
+Use real-socket integration tests (TCP/UDP) and test inside target containers/clusters for those concerns. DNS tests can inject mock resolvers or controlled internal DNS servers rather than relying solely on public DNS in unit tests.
 
-### 15.4. Quan sát tối thiểu khi triển khai
+### 15.4. Minimum Deployment Observability
 
-Log/metrics nên ghi lại:
+Logs/metrics should capture:
 
-- Địa chỉ bind thực tế sau khi listener mở thành công; cổng được cấp nếu bind `0`.
-- Địa chỉ remote được chọn sau khi resolve/connect; thời gian phân giải DNS, thời gian connect và nguyên nhân lỗi.
-- Số kết nối active, số lần reconnect, thời gian handshake TLS và kết quả xác thực hostname.
-- Event loop latency, tỷ lệ lỗi decoder, write buffer watermarks, `isWritable()` và số byte ghi chờ.
-- Môi trường mạng: host/container/pod, protocol IPv4/IPv6, route/firewall ở phạm vi có thể quan sát.
+- Actual bound address after listener startup succeeds; allocated port when binding `0`.
+- Chosen remote address after resolve/connect; DNS resolution duration, connect duration, and failure causes.
+- Active connection count, reconnect count, TLS handshake duration, and hostname verification outcomes.
+- Event loop latency, decoder error rates, write buffer watermarks, `isWritable()`, and pending write bytes.
+- Network environment: host/container/pod, IPv4/IPv6 protocol, observable route/firewall status.
 
-Tránh log payload nhạy cảm và không dùng IP nguồn như bằng chứng danh tính khi đường kết nối có proxy không được xác thực.
+Avoid logging sensitive payloads and never treat source IP as proof of identity when traffic passes through unauthenticated proxies.
 
-## 16. Những nhầm lẫn phổ biến
+## 16. Common Misconceptions
 
-**Nhầm 1 — Bind `0.0.0.0` rồi bảo client kết nối `0.0.0.0`.** Địa chỉ wildcard dùng để bind, không phải remote destination có thể định tuyến hợp lệ. Client phải dùng IP hoặc hostname thực tế.
+**Misconception 1 — Bind `0.0.0.0` then tell clients to connect to `0.0.0.0`.** The wildcard address is for binding, not a valid routable remote destination. Clients must use an actual IP or hostname.
 
-**Nhầm 2 — Bind `localhost` tương đương bind mọi interface.** `localhost` thường trỏ tới loopback; nó không tự mở cổng cho máy khác.
+**Misconception 2 — Binding `localhost` equals binding all interfaces.** `localhost` usually points to loopback; it does not expose the port to other machines.
 
-**Nhầm 3 — Server có hostname public thì bind được vào hostname đó.** IP của tên public có thể thuộc load balancer hoặc NAT, không phải địa chỉ cục bộ của process.
+**Misconception 3 — If the server has a public hostname, it can bind directly to that hostname.** The public name's IP may belong to a load balancer or NAT, not a local address of the process.
 
-**Nhầm 4 — Bật port mapping là đủ kể cả khi server chỉ lắng nghe loopback trong container.** Cần hiểu namespace, đường NAT và interface mà listener thực sự bind.
+**Misconception 4 — Enabling port mapping is enough even if the server listens on loopback inside a container.** Understand network namespaces, NAT paths, and which interface the listener actually binds.
 
-**Nhầm 5 — `connect()` đã trả về future thì socket đã kết nối.** Future biểu diễn thao tác bất đồng bộ; phải kiểm tra hoàn tất/thành công hoặc xử lý listener.
+**Misconception 5 — `connect()` returning a future means the socket is already connected.** The future represents an async operation; check completion/success or use a listener.
 
-**Nhầm 6 — Có DNS A/AAAA nghĩa là endpoint chắc chắn sẵn sàng.** DNS không kiểm tra ứng dụng có bind đúng cổng hay TLS hoạt động không.
+**Misconception 6 — Having DNS A/AAAA records guarantees the endpoint is ready.** DNS does not check whether an app bound that port or TLS works.
 
-**Nhầm 7 — `CONNECT_TIMEOUT_MILLIS` bao gồm toàn bộ DNS/TLS/RPC.** Đây không phải deadline end-to-end của giao dịch; cần thiết kế thời hạn các giai đoạn.
+**Misconception 7 — `CONNECT_TIMEOUT_MILLIS` covers all of DNS/TLS/RPC.** It is not an end-to-end transaction deadline; enforce per-stage budgets.
 
-**Nhầm 8 — DNS thay IP sẽ chuyển connection cũ sang IP mới.** TCP connection tồn tại giữa các endpoint đã chọn; cần reconnect để đến endpoint khác.
+**Misconception 8 — Changing DNS IPs moves existing connections to the new IP.** A TCP connection lives between the already-chosen endpoints; reconnecting is required to reach a new endpoint.
 
-**Nhầm 9 — Bất kỳ `remoteAddress()` nào đều là IP gốc của người dùng.** Qua proxy/NAT, địa chỉ quan sát có thể khác. Cần bảo vệ nguồn metadata forwarding.
+**Misconception 9 — Any `remoteAddress()` is always the user's true origin IP.** Behind proxies/NAT, the observed address can differ. Secure forwarding metadata sources.
 
-**Nhầm 10 — Thấy IP từ DNS là có thể tắt hostname verification TLS.** DNS resolution và TLS identity là hai cơ chế khác nhau; kiểm tra chứng chỉ vẫn là bắt buộc trong kết nối bảo mật.
+**Misconception 10 — Getting an IP from DNS means you can turn off TLS hostname verification.** DNS resolution and TLS identity are separate layers; certificate verification remains mandatory in secure connections.
 
-## 17. Câu hỏi tự kiểm tra và bài tập
+## 17. Self-Check Questions and Exercises
 
-1. Server bind `127.0.0.1:9000`. Vì sao client trên máy khác không thể kết nối bằng IP LAN của server dù cổng vẫn là 9000?
-2. Khác biệt giữa `ServerBootstrap.bind(local)` và `Bootstrap.connect(remote, local)` là gì?
-3. Nếu client không chỉ định địa chỉ local, ai chọn IP nguồn và cổng nguồn?
-4. Tại sao `0.0.0.0` là địa chỉ bind hợp lý nhưng không phải remote address nên đưa vào client?
-5. `InetSocketAddress.createUnresolved(host, port)` giải quyết vấn đề gì so với tạo địa chỉ hostname theo cách eager?
-6. Có thể có hai bản ghi A và một bản ghi AAAA cho cùng hostname không? Điều đó ảnh hưởng việc chọn địa chỉ của client thế nào?
-7. Vì sao connect thành công bằng IP nhưng thất bại bằng hostname có thể là vấn đề DNS hoặc lựa chọn IPv4/IPv6?
-8. Một ứng dụng chạy trong Docker bind `0.0.0.0:9000` nhưng port mapping của host là 19000. Client ngoài host nên kết nối địa chỉ/cổng nào?
-9. Khi DNS của service đổi IP, kết nối TCP đang mở có tự đổi đích không? Vì sao?
-10. Địa chỉ từ `channel.remoteAddress()` có thể là địa chỉ proxy chứ không phải thiết bị gốc trong trường hợp nào?
-11. Khi client kết nối tới IP do DNS trả về, TLS cần xác minh danh tính hostname nào?
-12. Vì sao `EmbeddedChannel` không phải kiểm thử phù hợp để xác nhận bind trên IPv6 hoặc khả năng kết nối qua firewall?
+1. A server binds `127.0.0.1:9000`. Why can't a client on another machine connect using the server's LAN IP even though the port is 9000?
+2. What is the difference between `ServerBootstrap.bind(local)` and `Bootstrap.connect(remote, local)`?
+3. If a client omits the local address, what selects the source IP and source port?
+4. Why is `0.0.0.0` a valid bind address yet not a remote address to pass to clients?
+5. What problem does `InetSocketAddress.createUnresolved(host, port)` solve compared to eager hostname construction?
+6. Can the same hostname have two `A` records and one `AAAA` record? How does that affect client address selection?
+7. Why might connecting by IP succeed while connecting by hostname fails due to DNS or IPv4/IPv6 selection?
+8. An app inside Docker binds `0.0.0.0:9000` with host port mapping `19000`. Which address/port should a client outside the host connect to?
+9. When a service's DNS changes IPs, do open TCP connections switch targets automatically? Why or why not?
+10. Under what circumstances can `channel.remoteAddress()` show a proxy's address rather than the original device?
+11. When a client connects to an IP returned by DNS, which hostname identity must TLS verify?
+12. Why is `EmbeddedChannel` unsuitable for verifying IPv6 binding or firewall reachability?
 
-**Bài tập thực hành:** tạo một TCP echo server dùng `ServerBootstrap` cho phép cấu hình bind address qua tham số dòng lệnh; thử `127.0.0.1`, `0.0.0.0` và bind port `0`. Tạo client dùng `Bootstrap`, log local/remote endpoint; thêm một nhánh connect qua hostname chưa resolve với `DnsAddressResolverGroup`. Đo thời gian DNS và TCP connect riêng, kiểm thử trong Docker với port mapping, rồi bổ sung một integration test xác minh hành vi IPv4/IPv6 của môi trường đang dùng.
+**Practice exercise:** Build a TCP echo server using `ServerBootstrap` that accepts the bind address as a command-line argument; test `127.0.0.1`, `0.0.0.0`, and port `0`. Build a `Bootstrap` client logging local/remote endpoints; add a mode connecting to an unresolved hostname using `DnsAddressResolverGroup`. Time DNS and TCP connect separately, test inside Docker with port mapping, and add an integration test verifying your environment's IPv4/IPv6 behavior.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-Trong Netty, **bind xác định socket cục bộ, connect xác định đích kết nối, còn DNS biến hostname thành địa chỉ IP**. `ServerBootstrap` thường bind server channel; `Bootstrap` thường connect TCP client hoặc bind UDP endpoint. Chọn `127.0.0.1` để giới hạn loopback, `0.0.0.0` cho IPv4 wildcard và IP interface cụ thể khi cần kiểm soát phạm vi; **đừng dùng wildcard làm địa chỉ đích**. Khi connect theo hostname, quản lý quá trình phân giải, IPv4/IPv6, cache, timeout và retry. Trong môi trường container/Kubernetes cần phân biệt địa chỉ socket nội bộ với địa chỉ dịch vụ client nhìn thấy; với TLS vẫn phải xác minh đúng tên dịch vụ. Một bootstrap được cấu hình đúng chỉ là bước đầu: pipeline, framing TCP/UDP, `ByteBuf`, event loop và backpressure tiếp tục quyết định tính đúng đắn và độ ổn định của ứng dụng.
+In Netty, **bind specifies the local socket, connect specifies the connection destination, and DNS translates hostnames into IP addresses**. `ServerBootstrap` typically binds server channels; `Bootstrap` typically connects TCP clients or binds UDP endpoints. Choose `127.0.0.1` to restrict to loopback, `0.0.0.0` for IPv4 wildcard, and specific interface IPs when scoping exposure; **never use wildcards as destination addresses**. When connecting by hostname, manage resolution, IPv4/IPv6, caching, timeouts, and retries. In container/Kubernetes environments, distinguish internal socket addresses from client-facing service addresses; with TLS, always verify the authoritative service name. A properly configured bootstrap is only the beginning: pipelines, TCP/UDP framing, `ByteBuf`, event loops, and backpressure continue to determine application correctness and stability.

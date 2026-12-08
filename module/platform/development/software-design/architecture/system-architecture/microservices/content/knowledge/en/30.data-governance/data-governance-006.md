@@ -1,65 +1,65 @@
-# Kiến trúc đa khách thuê và lựa chọn mức cô lập dữ liệu trong microservices
+# Multi-Tenant Architecture and Choosing Data Isolation Levels in Microservices
 
-## 1. Bài toán: một nền tảng phục vụ nhiều khách thuê
+## 1. The Problem: One Platform Serving Multiple Tenants
 
-**Multi-tenancy (kiến trúc đa khách thuê)** là cách một nền tảng phần mềm cung cấp dịch vụ cho nhiều tổ chức, doanh nghiệp, tài khoản hoặc nhóm khách hàng gọi là **tenant**. Các tenant có thể dùng chung code và hạ tầng nhưng phải được phân biệt về danh tính, quyền truy cập, cấu hình, tài nguyên, dữ liệu và vòng đời vận hành.
+**Multi-tenancy** is an architectural approach where a software platform serves multiple organizations, businesses, accounts, or customer groups called **tenants**. Tenants may share code and infrastructure while remaining strictly separated in identity, access permissions, configuration, resources, data, and operational lifecycles.
 
-Ví dụ một nền tảng quản lý bán hàng SaaS có:
-- Tenant A: chuỗi cửa hàng nhỏ, vài nghìn sản phẩm.
-- Tenant B: nhà phân phối, hàng triệu bản ghi và lượng truy cập cao.
-- Tenant C: tổ chức yêu cầu dữ liệu phải nằm trong một quốc gia và lưu trữ riêng.
-- Tenant D: khách hàng doanh nghiệp yêu cầu thời gian khôi phục, bảo mật và SLA chặt chẽ.
+Consider a SaaS retail management platform with:
+- Tenant A: a small store chain with a few thousand products.
+- Tenant B: a distributor with millions of records and heavy traffic.
+- Tenant C: an organization mandating data remain inside one country in dedicated storage.
+- Tenant D: an enterprise customer requiring strict recovery SLAs, security, and isolation.
 
-Cùng một microservice `order-service` có thể xử lý đơn hàng của mọi tenant, nhưng request của A tuyệt đối không được đọc, sửa hoặc suy ra dữ liệu của B. Khi B chạy một báo cáo nặng, A vẫn cần đáp ứng cam kết độ trễ. Nếu C rời nền tảng, hệ thống phải xuất, xóa và chứng minh phạm vi dữ liệu theo chính sách. Nếu D cần database riêng, sản phẩm vẫn phải giữ khả năng nâng cấp, giám sát và vận hành mà không nhân đôi toàn bộ mã nguồn.
+The same `order-service` microservice may handle orders for every tenant, yet requests from A must never read, modify, or infer B's data. When B runs a heavy report, A must still meet latency commitments. If C leaves the platform, the system must export, delete, and verify data scope per policy. If D requires a dedicated database, the product must still support upgrades, monitoring, and operations without duplicating the entire codebase.
 
-**Cô lập dữ liệu (data isolation)** là mức ranh giới kỹ thuật và vận hành bảo đảm dữ liệu của tenant được phân vùng, truy cập và xử lý theo chính sách. Nó không chỉ là câu lệnh SQL `WHERE tenant_id = ?`; cô lập còn áp dụng cho cache, file, message broker, search index, backup, log, AI/analytics pipeline, key mã hóa và quyền của đội vận hành.
+**Data isolation** is the set of technical and operational boundaries ensuring tenant data is partitioned, accessed, and processed strictly per policy. It goes far beyond `WHERE tenant_id = ?` in SQL; isolation also spans caches, files, message brokers, search indexes, backups, logs, AI/analytics pipelines, encryption keys, and operator privileges.
 
-Mục tiêu:
-1. Phân biệt tenant, user, account, organization, workspace và resource owner.
-2. So sánh các mô hình shared-table, schema-per-tenant, database-per-tenant, cluster/account-per-tenant và hybrid.
-3. Thiết kế đường đi của tenant identity từ authentication, authorization tới datastore.
-4. Bảo vệ chống cross-tenant data leakage, thao tác nhầm và noisy neighbor.
-5. Quản lý migration, backup/restore, data residency, onboarding/offboarding cho từng tenant.
-6. Lựa chọn mức cô lập dựa trên rủi ro, tải, chi phí, số tenant và khả năng vận hành.
+Objectives:
+1. Distinguish tenant, user, account, organization, workspace, and resource owner.
+2. Compare shared-table, schema-per-tenant, database-per-tenant, cluster/account-per-tenant, and hybrid models.
+3. Trace tenant identity from authentication and authorization down to datastores.
+4. Defend against cross-tenant data leakage, mistaken operations, and noisy neighbors.
+5. Manage migrations, backup/restore, data residency, and onboarding/offboarding per tenant.
+6. Choose isolation levels based on risk, load, cost, tenant count, and operational capacity.
 
-## 2. Tenant là ai, ranh giới nằm ở đâu?
+## 2. Who Is the Tenant, and Where Are the Boundaries?
 
-Một **tenant** thường là đơn vị khách hàng sở hữu dữ liệu và chính sách sử dụng dịch vụ. Trong sản phẩm B2B, tenant có thể là một doanh nghiệp. Trong công cụ cộng tác, tenant có thể là một workspace. Không phải mỗi user là một tenant; một user có thể là thành viên của nhiều tenant với vai trò khác nhau.
+A **tenant** is typically the customer entity owning data and service policies. In B2B products, a tenant is often a company. In collaboration tools, a tenant may be a workspace. Users do not map one-to-one with tenants; one user can belong to multiple tenants with different roles.
 
-Các định danh cần phân biệt:
+Identifiers to distinguish:
 
-| Định danh | Ví dụ | Ý nghĩa |
+| Identifier | Example | Meaning |
 | --- | --- | --- |
-| User ID | `user_842` | Danh tính cá nhân hoặc service principal |
-| Tenant ID | `tenant_b2f` | Phạm vi tổ chức và cô lập dữ liệu |
-| Membership | `user_842` thuộc `tenant_b2f` | Quan hệ được phép tham gia tenant |
-| Role / permission | `orders:read`, `billing:admin` | Quyền trong phạm vi tenant |
-| Resource ID | `order_572` | Định danh đối tượng nghiệp vụ |
-| Environment | `production` | Ranh giới môi trường triển khai |
-| Region | `ap-southeast-1` | Khu vực đặt dữ liệu và xử lý |
-| Deployment / partition | `shared-eu-2` | Nơi tenant đang được phục vụ thực tế |
+| User ID | `user_842` | Individual human or service principal identity |
+| Tenant ID | `tenant_b2f` | Organizational scope and data isolation boundary |
+| Membership | `user_842` belongs to `tenant_b2f` | Authorized affiliation with a tenant |
+| Role / permission | `orders:read`, `billing:admin` | Permissions scoped within a tenant |
+| Resource ID | `order_572` | Business object identifier |
+| Environment | `production` | Deployment environment boundary |
+| Region | `ap-southeast-1` | Data storage and processing geography |
+| Deployment / partition | `shared-eu-2` | Physical placement serving the tenant |
 
-Nhiều tenant có thể được đặt cùng shard nhưng không có nghĩa được chia sẻ quyền truy cập. Cũng có thể một tenant có nhiều workspace con; khi đó cần quyết định ranh giới pháp lý và quyền dữ liệu nằm ở tenant hay workspace.
+Multiple tenants can share a shard without sharing access rights. Likewise, a single tenant might contain sub-workspaces; clarify whether legal boundaries and data permissions live at the tenant or workspace level.
 
-**Tenant context** là thông tin đáng tin cậy mô tả request/job đang hoạt động nhân danh tenant nào. Nó có thể chứa tenant ID, effective user/service identity, scopes, policy revision, region hoặc routing key. Bản thân context phải được **xác thực và ràng buộc quyền**, không đơn giản lấy từ header do client tự gửi.
+**Tenant context** is trusted metadata identifying which tenant a request or job operates on behalf of. It can hold tenant ID, effective user/service identity, scopes, policy revision, region, or routing keys. The context itself must be **authenticated and authorization-bound**, never taken blindly from client-supplied headers.
 
-### 2.1. Không nhầm “đa khách thuê” với “đa môi trường”
+### 2.1. Do not confuse "multi-tenancy" with "multi-environment"
 
-Test, staging và production là ranh giới vòng đời phần mềm. Tenant A và Tenant B là ranh giới khách hàng **bên trong một môi trường**. Không dùng chung credential test và production hoặc dùng cấu hình tenant làm cơ chế thay thế network/IAM isolation môi trường.
+Test, staging, and production are software lifecycle boundaries. Tenant A and Tenant B are customer boundaries **within a single environment**. Never share test and production credentials, nor rely on tenant settings as a substitute for network/IAM environment isolation.
 
-### 2.2. Phân biệt logical và physical isolation
+### 2.2. Logical vs. physical vs. operational isolation
 
-- **Logical isolation:** chung tài nguyên vật lý, phân quyền bằng tenant key, row-level security, namespace, policy và application routing.
-- **Physical isolation:** database instance, cluster, storage account, cloud account hoặc hạ tầng tách riêng.
-- **Operational isolation:** quyền vận hành, backup, khóa mã hóa, sự cố, quotas, change window và audit theo tenant.
+- **Logical isolation:** shared physical resources separated by tenant keys, row-level security, namespaces, policies, and application routing.
+- **Physical isolation:** dedicated database instances, clusters, storage accounts, cloud accounts, or hardware.
+- **Operational isolation:** per-tenant admin access, backups, encryption keys, incident response, quotas, change windows, and audits.
 
-Một tenant được cấp database riêng nhưng mọi tenant đều dùng cùng root credential và bucket backup có thể xóa chéo vẫn chưa đạt isolation vận hành mong đợi.
+Giving a tenant its own database while all tenants share the same root credentials and cross-deletable backup bucket still fails operational isolation expectations.
 
-## 3. Bốn mô hình lưu trữ chủ đạo
+## 3. Four Core Storage Models
 
 ### 3.1. Shared database, shared schema, shared tables
 
-Mọi tenant chia sẻ một database và các bảng chung. Mỗi dòng dữ liệu thuộc tenant có `tenant_id`.
+All tenants share one database and common tables. Every tenant-owned row carries `tenant_id`.
 
 ~~~sql
 CREATE TABLE orders (
@@ -72,58 +72,58 @@ CREATE TABLE orders (
 );
 ~~~
 
-**Ưu điểm:** ít tài nguyên, dễ thêm tenant, chạy migration một schema, thuận lợi cho SaaS có nhiều tenant nhỏ. **Nhược điểm:** rủi ro thiếu tenant predicate, lỗi join, hard delete, query analytics, noisy neighbor và khó restore một tenant độc lập.
+**Pros:** minimal resource overhead, fast tenant onboarding, single-schema migrations, ideal for SaaS with many small tenants. **Cons:** risk of missing tenant predicates, join bugs, hard deletes, heavy analytical queries, noisy neighbors, and difficult per-tenant restores.
 
-Phù hợp khi: số tenant lớn, quy mô mỗi tenant tương đối nhỏ, yêu cầu residency tương đồng và team có cơ chế tenant enforcement mạnh từ thiết kế, test tới database.
+Best fit when: tenant count is large, per-tenant size is relatively small, residency rules align, and the team enforces strong tenant guards from design and testing down to the database.
 
 ### 3.2. Shared database, schema-per-tenant
 
-Mỗi tenant có một schema riêng trong cùng database engine/instance, ví dụ `tenant_a.orders`, `tenant_b.orders`.
+Each tenant receives its own schema inside the same database engine/instance, such as `tenant_a.orders` and `tenant_b.orders`.
 
-**Ưu điểm:** ranh giới namespace và quyền SQL rõ hơn shared table; một số thao tác export/restore, quản lý schema thuận tiện hơn. **Nhược điểm:** số schema, bảng, migration, catalog metadata và connection/config tăng theo tenant; vẫn dùng chung CPU, memory, I/O và instance failure domain. Với nhiều nghìn tenant, migration và catalog có thể trở thành gánh nặng.
+**Pros:** clearer SQL namespace and privilege boundaries than shared tables; certain exports/restores and schema tasks simplify. **Cons:** schemas, tables, migrations, catalog metadata, and connections/configs multiply with tenant count; tenants still share CPU, memory, I/O, and instance failure domains. At thousands of tenants, migrations and catalog bloat become burdensome.
 
-Phù hợp khi: lượng tenant vừa phải, yêu cầu tách schema nhưng chưa muốn database instance riêng; team có automation provisioning/migration và quyền database theo schema.
+Best fit when: tenant count is moderate, schema separation is desired without separate DB instances, and the team automates provisioning/migrations and schema-scoped DB roles.
 
 ### 3.3. Database-per-tenant
 
-Mỗi tenant có database logic riêng, có thể nằm cùng server/cluster hoặc các instance khác nhau. Mỗi tenant dùng connection/database credentials và migration state riêng.
+Each tenant gets a dedicated logical database, residing either on shared servers/clusters or separate instances. Each tenant uses separate connection/database credentials and migration state.
 
-**Ưu điểm:** dễ tách quyền, giới hạn truy cập và một số thao tác backup/restore; có thể tune, chuyển vùng, scale một tenant riêng dễ hơn tùy topology. **Nhược điểm:** chi phí connection, pooling, monitoring, migration, backup và upgrade tăng; database logic riêng trong cùng instance vẫn chia sẻ phần lớn tài nguyên và miền lỗi.
+**Pros:** cleaner role separation, restricted access, and scoped backup/restore; easier to tune, relocate, or scale one tenant depending on topology. **Cons:** higher connection, pooling, monitoring, migration, backup, and upgrade overhead; logical databases sharing one instance still share most compute/I/O and failure domains.
 
-Cần phân biệt **database logic riêng trên chung database server** với **instance/cluster riêng**. Hai phương án có mức cách ly tài nguyên, giới hạn lỗi và chi phí rất khác.
+Distinguish **separate logical databases on a shared server** from **dedicated instances/clusters**. The two options differ drastically in resource isolation, blast radius, and cost.
 
-### 3.4. Cluster/account-per-tenant hoặc deployment chuyên biệt
+### 3.4. Cluster/account-per-tenant or dedicated deployment
 
-Khách thuê lớn dùng database, cache, broker, compute, VPC/project/cloud account riêng, thậm chí region chuyên biệt.
+Large tenants receive dedicated databases, caches, brokers, compute, VPCs/projects/cloud accounts, or even dedicated regions.
 
-**Ưu điểm:** ranh giới mạnh về tài nguyên, quyền, dữ liệu, độ ổn định, tùy chỉnh compliance và năng lực khôi phục. **Nhược điểm:** tăng chi phí, drift cấu hình, số lượng môi trường và gánh nặng nâng cấp, quan sát, security patching.
+**Pros:** strong boundaries for resources, permissions, data, stability, compliance customization, and recovery. **Cons:** higher infrastructure cost, configuration drift, environment sprawl, and heavy upgrade, observability, and security patching overhead.
 
-Phù hợp với tenant có yêu cầu doanh nghiệp hoặc pháp lý đặc biệt, khối lượng lớn, cần isolation cao và có mô hình tính phí hỗ trợ.
+Best fit for tenants with strict enterprise or regulatory mandates, massive scale, high isolation requirements, and pricing tiers that justify the cost.
 
-### 3.5. So sánh nhanh
+### 3.5. Quick comparison
 
-| Tiêu chí | Shared tables | Schema riêng | Database riêng | Cluster/account riêng |
+| Criterion | Shared tables | Schema-per-tenant | Database-per-tenant | Cluster/account-per-tenant |
 | --- | --- | --- | --- | --- |
-| Chi phí mỗi tenant | Thấp | Thấp–vừa | Vừa–cao | Cao |
-| Provisioning tenant mới | Nhanh | Cần tạo schema | Cần tạo DB/pool | Cần IaC/workflow đầy đủ |
-| Cô lập SQL/data namespace | Chủ yếu policy/tenant_id | Mạnh hơn ở namespace/role | Rõ hơn theo DB | Mạnh hơn ở hạ tầng |
-| Cô lập CPU/I/O | Thấp | Thấp | Phụ thuộc cùng hay khác instance | Cao nếu tài nguyên tách |
-| Migration schema | Một nhóm bảng | Theo từng schema | Theo từng database | Theo từng deployment |
-| Restore một tenant | Khó nếu dữ liệu xen kẽ | Tùy engine và quan hệ | Thường đơn giản hơn | Tách biệt nhất |
-| Số lượng tenant rất lớn | Thuận lợi hơn | Dễ chịu chi phí catalog | Tốn vận hành | Rất tốn vận hành |
-| Tùy chỉnh tenant | Khó tùy biến schema sâu | Linh hoạt hơn nhưng tăng drift | Có thể tùy chỉnh có kiểm soát | Linh hoạt nhất |
-| Rủi ro cross-tenant bug | Cao nếu thiếu guard | Vẫn có nếu routing/role sai | Vẫn có nếu chọn sai DB | Giảm nhưng không bằng 0 |
-| Residency/retention riêng | Cần phân vùng/chính sách | Một số giới hạn | Dễ thiết kế hơn | Linh hoạt nhất |
+| Cost per tenant | Low | Low–Moderate | Moderate–High | High |
+| Provisioning new tenant | Fast | Create schema | Create DB/pool | Full IaC/workflow |
+| SQL/data namespace isolation | Mostly policy/`tenant_id` | Stronger namespace/roles | Clearer per DB | Strongest infra separation |
+| CPU/I/O isolation | Low | Low | Depends on shared vs. separate instance | High when resources isolated |
+| Schema migrations | One set of tables | Per schema | Per database | Per deployment |
+| Single-tenant restore | Hard when interleaved | Engine- and relation-dependent | Often simpler | Most isolated |
+| Very large tenant counts | Advantageous | Catalog overhead grows | Operationally costly | Very costly operationally |
+| Tenant customization | Hard to customize deeply | Flexible but risks drift | Controlled customization | Most flexible |
+| Cross-tenant bug risk | High without guards | Exists if routing/roles wrong | Exists if wrong DB selected | Lower, never zero |
+| Per-tenant residency/retention | Needs partitioning/policy | Some limitations | Easier to design | Most flexible |
 
-Bảng là đánh đổi tổng quát, không phải bảo đảm bảo mật mặc định. **Một hệ thống shared-table với RLS và quy trình kỹ thuật tốt có thể an toàn hơn một hệ thống database-per-tenant nhưng quyền quản trị và credential bị chia sẻ tùy tiện.**
+This table reflects general trade-offs, not guaranteed security. **A shared-table system with RLS and disciplined engineering can be safer than a database-per-tenant system where admin privileges and credentials are carelessly shared.**
 
-## 4. Mô hình hybrid: một nền tảng, nhiều isolation tier
+## 4. Hybrid Model: One Platform, Multiple Isolation Tiers
 
-Trong nhiều sản phẩm SaaS, mô hình phù hợp không phải chọn duy nhất một loại. Có thể dùng:
-- Tier tiêu chuẩn: shared table trong một pool database.
-- Tier doanh nghiệp: database riêng, vẫn dùng chung application compute.
-- Tier regulated: database, key, region và compute chuyên biệt.
-- Tenant rất lớn: shard hoặc cluster riêng theo nhu cầu năng lực.
+In many SaaS products, the optimal choice is not one uniform tier. You can offer:
+- Standard tier: shared tables in a pooled database.
+- Enterprise tier: dedicated database while sharing stateless application compute.
+- Regulated tier: dedicated database, keys, region, and compute.
+- Very large tenants: dedicated shards or clusters for capacity.
 
 ~~~mermaid
 flowchart TD
@@ -139,46 +139,46 @@ flowchart TD
     R --> OBS
 ~~~
 
-**Tenant directory** là nguồn mapping `tenant_id → isolation tier, shard/database, region, state, config revision`. Nó không được cho phép client tự chọn database bằng một giá trị tự do. Cần version hóa placement, kiểm soát quyền đọc và cache directory với chính sách invalidation phù hợp.
+The **Tenant directory** is the authoritative mapping `tenant_id → isolation tier, shard/database, region, state, config revision`. Never let clients pick a database using an arbitrary parameter. Version placement records, control read access, and cache directory entries with safe invalidation policies.
 
-Mô hình hybrid giúp tenant tăng quy mô mà không buộc thay toàn bộ sản phẩm, nhưng đặt ra bài toán chuyển tenant giữa các tier với cutover an toàn, dữ liệu đúng và rollback rõ ràng.
+Hybrid models let tenants scale up without rewriting the product, while introducing the challenge of migrating tenants across tiers with safe cutovers, data accuracy, and clear rollbacks.
 
-## 5. Tiêu chí lựa chọn mức cô lập
+## 5. Criteria for Choosing Isolation Levels
 
-Một phương pháp ra quyết định bắt đầu bằng nhu cầu, không bắt đầu bằng công nghệ:
+Decision-making starts with requirements, not technology:
 
-1. **Độ nhạy dữ liệu:** dữ liệu cá nhân, tài chính, hợp đồng, bí mật kinh doanh hay hồ sơ pháp lý.
-2. **Yêu cầu compliance và residency:** dữ liệu ở quốc gia/vùng nào, được sao lưu tới đâu, ai được quản trị.
-3. **Quy mô tenant:** số user, traffic, dung lượng, tốc độ tăng, tải burst và workload analytics.
-4. **Mức chấp nhận noisy neighbor:** liệu query tenant lớn có được làm tăng p99 của tenant khác?
-5. **SLA/SLO:** latency, availability, RTO/RPO, maintenance window và yêu cầu phục vụ riêng.
-6. **Đặc tính truy cập:** chủ yếu online transaction, event streaming, search hay batch analytics.
-7. **Tùy biến:** khác biệt schema, extension, phiên bản, encryption key hoặc integration.
-8. **Vòng đời:** onboarding/offboarding, export, backup/restore và khả năng di chuyển tenant.
-9. **Khả năng vận hành:** số lượng database/cluster team có thể patch, migrate, backup, monitor an toàn.
-10. **Kinh tế:** chi phí nền trên mỗi tenant so với doanh thu và rủi ro vi phạm hợp đồng.
+1. **Data sensitivity:** personal, financial, contractual, trade secrets, or legal records.
+2. **Compliance and residency:** which country/region holds data, where backups land, and who administers it.
+3. **Tenant scale:** user count, traffic, storage size, growth rate, bursts, and analytics load.
+4. **Noisy-neighbor tolerance:** can a giant tenant's query degrade another tenant's p99?
+5. **SLAs/SLOs:** latency, availability, RTO/RPO, maintenance windows, and dedicated support needs.
+6. **Access patterns:** online transactions, event streaming, search, or batch analytics.
+7. **Customization:** divergent schemas, extensions, versions, encryption keys, or integrations.
+8. **Lifecycle:** onboarding/offboarding, exports, backup/restore, and tenant portability.
+9. **Operational capacity:** how many DBs/clusters the team can safely patch, migrate, back up, and monitor.
+10. **Economics:** baseline cost per tenant vs. revenue and contract breach penalties.
 
-### 5.1. Ma trận quyết định thực tế
+### 5.1. Practical decision matrix
 
-| Nhu cầu | Mô hình nên xem xét đầu tiên | Tại sao |
+| Requirement | First Model to Consider | Why |
 | --- | --- | --- |
-| Hàng chục nghìn tenant nhỏ, schema đồng nhất | Shared table + tenant_id + RLS | Provisioning và chi phí hiệu quả |
-| Vài trăm tenant, cần namespace và migration linh hoạt | Schema-per-tenant | Tách schema nhưng chia sẻ database runtime |
-| Tenant yêu cầu restore/retention riêng | Database-per-tenant | Dễ xác định nguồn dữ liệu và recovery scope hơn |
-| Tenant có workload đột biến rất lớn | DB/shard hoặc cluster riêng | Giảm noisy neighbor trên shared resource |
-| Tenant có giới hạn dữ liệu theo quốc gia | Regional placement có kiểm chứng | Đảm bảo storage, backup và processing đúng khu vực |
-| Tenant cần hạ tầng và key quản trị độc lập | Dedicated account/cluster + key | Ranh giới IAM, blast radius và vận hành rõ |
-| Tenant tăng từ nhỏ lên lớn | Hybrid + migration path | Mở rộng tier mà không thay interface sản phẩm |
+| Tens of thousands of small tenants, uniform schema | Shared table + `tenant_id` + RLS | Efficient provisioning and cost |
+| Hundreds of tenants needing namespace/migration flexibility | Schema-per-tenant | Separate schemas on shared DB runtime |
+| Tenants requiring independent restores/retention | Database-per-tenant | Cleaner data origin and recovery scope |
+| Tenants with massive traffic bursts | Dedicated DB/shard or cluster | Mitigates noisy neighbors on shared resources |
+| Tenants with country-specific residency limits | Verified regional placement | Guarantees storage, backups, and processing stay in-region |
+| Tenants needing independent infra and key control | Dedicated account/cluster + keys | Clear IAM, blast radius, and operational boundaries |
+| Tenants growing from small to enterprise | Hybrid + migration path | Upgrades tiers without changing product interfaces |
 
-Không nên xem mô hình “dedicated” là điều kiện duy nhất để tuân thủ một quy định. Tuân thủ còn phụ thuộc chính sách truy cập, lưu trữ, xóa, logging, hợp đồng, kiểm soát tổ chức và bằng chứng kiểm toán.
+Never treat "dedicated" as the sole requirement for compliance. Compliance also depends on access controls, retention, deletion, logging, contracts, organizational controls, and audit evidence.
 
-### 5.2. Hỏi trước về cross-tenant analytics
+### 5.2. Ask upfront about cross-tenant analytics
 
-Một số tổ chức muốn báo cáo tổng hợp dữ liệu nhiều tenant. Nếu analytics cần truy cập tập trung, không nên vô tình mở quyền trực tiếp vào database nghiệp vụ cho một service thông thường. Có thể đưa dữ liệu đã được phân loại, pseudonymize/aggregate theo cơ sở pháp lý và quyền phù hợp qua pipeline chuyên biệt vào data warehouse. Cross-tenant aggregation là **ngoại lệ được kiểm soát**, không phải lý do bỏ tenant predicate.
+Organizations often want aggregated reports across tenants. If analytics needs centralized access, never expose operational databases directly to an ordinary service. Instead, route classified, pseudonymized/aggregated data under valid legal bases and permissions through a dedicated pipeline into a data warehouse. Cross-tenant aggregation is a **controlled exception**, never an excuse to drop tenant predicates.
 
-## 6. Tenant identity: từ request đến kho dữ liệu
+## 6. Tenant Identity: From Request to Datastore
 
-Một request đi qua nhiều lớp:
+A request crosses multiple layers:
 
 ~~~text
 Browser / API client
@@ -191,22 +191,22 @@ Browser / API client
   → Audit log / metrics
 ~~~
 
-### 6.1. Nguồn tenant ID đáng tin
+### 6.1. Trusted tenant ID sources
 
-Tenant ID có thể lấy từ token claim, subdomain hoặc đường URL như `/tenants/{id}/orders`. Dù xuất hiện ở đâu, server phải **xác minh user/service identity có quyền đối với tenant đó**. Đừng lấy `X-Tenant-Id` tự khai báo rồi truy vấn database mà không kiểm tra membership.
+A tenant ID may arrive in a token claim, subdomain, or URL path like `/tenants/{id}/orders`. Wherever it originates, the server must **verify that the user/service identity has permission for that tenant**. Never accept a self-asserted `X-Tenant-Id` header and query the DB without checking membership.
 
-Đặc biệt với user thuộc nhiều tenant, frontend có thể chọn active tenant, nhưng backend vẫn kiểm tra:
-- Token còn hợp lệ, chữ ký/issuer/audience được xác minh.
-- User hoặc service principal đang có membership đúng tenant.
-- Role/permission phù hợp action và resource.
-- Tenant còn active, không bị suspended/đang xóa.
-- Chuyển tenant có ghi lại audit event khi cần.
+Especially when users belong to multiple tenants, the frontend can choose an active tenant, while the backend verifies:
+- Token validity, signature, issuer, and audience.
+- User or service principal holds active membership in that tenant.
+- Role/permissions match the requested action and resource.
+- Tenant is active (not suspended or deleting).
+- Tenant switches emit audit events where required.
 
-**Authentication khác authorization.** Đăng nhập thành công vào nền tảng không đồng nghĩa được đọc dữ liệu của mọi tenant.
+**Authentication differs from authorization.** Logging into the platform does not grant read access across every tenant.
 
-### 6.2. Không tin client-supplied tenant_id trong body
+### 6.2. Never trust client-supplied `tenant_id` in request bodies
 
-Ví dụ request:
+Example request:
 
 ~~~http
 POST /api/orders
@@ -220,21 +220,21 @@ Content-Type: application/json
 }
 ~~~
 
-Nếu handler lưu `tenantId` từ JSON mà không đối chiếu, người dùng A có thể ghi dữ liệu vào B. Cách đúng là **lấy tenant từ authorization context đã xác thực**; với payload có trường tenant phải kiểm tra khớp và dùng một nguồn canonical.
+If the handler persists `tenantId` from the JSON without cross-checking, user A can inject data into tenant B. Always **derive the tenant from the verified authorization context**; if payloads include a tenant field, assert equality against one canonical source.
 
-### 6.3. Context xuyên RPC và async
+### 6.3. Context across RPC and async flows
 
-Một call `order-service → inventory-service` cần truyền tenant identity hoặc một delegated token được xác thực. Header nội bộ không tự đáng tin chỉ vì truyền qua mạng riêng. Có thể dùng mTLS/workload identity kết hợp claims được ký hoặc policy cấp quyền theo service.
+An `order-service → inventory-service` call must propagate verified tenant identity or a delegated token. Internal headers are not automatically trustworthy just because they travel over a private network. Combine mTLS/workload identities with signed claims or service-level authorization policies.
 
-Với message broker, event có thể chứa tenant ID và aggregate ID; consumer phải xác nhận producer/workload được phép phát event, schema hợp lệ, version và quyền xử lý. Không tin mọi payload của topic chung như một nguồn identity tuyệt đối.
+In message brokers, events carry tenant IDs and aggregate IDs; consumers must verify the producer/workload is authorized to publish, schema validity, version, and processing permissions. Never treat every payload on a shared topic as an unquestionable identity source.
 
-## 7. Shared-table: thiết kế key và constraint đúng tenant
+## 7. Shared-Table Design: Tenant-Safe Keys and Constraints
 
-Nếu nhiều tenant cùng dùng bảng, khóa và constraint cần ngăn lẫn dữ liệu ngay cả khi logic ứng dụng có lỗi.
+When tenants share tables, keys and constraints must prevent cross-tenant leakage even if application code has bugs.
 
-### 7.1. Composite primary key và foreign key
+### 7.1. Composite primary keys and foreign keys
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ~~~sql
 CREATE TABLE customers (
@@ -256,13 +256,13 @@ CREATE TABLE orders (
 );
 ~~~
 
-Foreign key `(tenant_id, customer_id)` bảo vệ khỏi một order thuộc tenant A trỏ nhầm customer của B, nếu dữ liệu tuân thủ constraints. `UNIQUE (tenant_id, email)` cho phép cùng email xuất hiện ở các tenant khác nhau khi chính sách nghiệp vụ cho phép.
+The composite foreign key `(tenant_id, customer_id)` prevents an order in tenant A from pointing to a customer in tenant B as long as constraints hold. `UNIQUE (tenant_id, email)` allows the same email to exist across distinct tenants when business rules permit.
 
-ID có tính duy nhất toàn cục (UUID) vẫn không thay thế tenant guard. Một `SELECT ... WHERE order_id = ?` có thể vô tình trả bản ghi tenant khác nếu code không thực thi isolation đúng. Thiết kế schema và authorization nên là các lớp bảo vệ độc lập.
+Globally unique IDs (UUIDs) do not replace tenant guards. A `SELECT ... WHERE order_id = ?` can still leak another tenant's record if code skips isolation checks. Schema constraints and authorization must function as independent defense layers.
 
-### 7.2. Index theo tenant và hot partitions
+### 7.2. Tenant-scoped indexes and hot partitions
 
-Các truy vấn thường có dạng:
+Queries typically look like:
 
 ~~~sql
 SELECT order_id, status
@@ -273,22 +273,22 @@ ORDER BY created_at DESC
 LIMIT 100;
 ~~~
 
-Index phù hợp có thể là:
+A suitable index might be:
 
 ~~~sql
 CREATE INDEX ix_orders_tenant_created
   ON orders (tenant_id, created_at DESC);
 ~~~
 
-Index thực tế phải được quyết định theo workload và query plan. Nếu `tenant_id` luôn là filter chính, đặt tenant_id đầu composite index thường hữu ích; nhưng không có một thứ tự cột tối ưu cho mọi truy vấn. Cần xem selectivity, sort, query frequency và write amplification.
+Actual indexes must match real workloads and query plans. When `tenant_id` is always the primary filter, leading composite indexes with `tenant_id` often helps, though no single column order is optimal for every query. Evaluate selectivity, sort order, query frequency, and write amplification.
 
-Khi tenant rất lớn, shared table có thể gặp skew, bloat, lock contention và khó partitioning. Có thể partition/hash theo tenant, thời gian hoặc routing sang shard khác; mỗi lựa chọn có trade-off về query và migration.
+With very large tenants, shared tables can experience skew, bloat, lock contention, and difficult partitioning. You can hash/range partition by tenant or time, or route giant tenants to dedicated shards; each choice trades off query complexity vs. migration overhead.
 
-## 8. Row-Level Security (RLS) trong PostgreSQL
+## 8. Row-Level Security (RLS) in PostgreSQL
 
-**Row-Level Security** là cơ chế database enforce điều kiện đọc/ghi theo từng row. Đây là lớp phòng vệ quan trọng cho shared-table, nhất là khi developer quên tenant predicate trong truy vấn.
+**Row-Level Security** enforces per-row read/write predicates inside the database engine. It provides a critical safety net for shared tables when developers accidentally omit a tenant filter in queries.
 
-Ví dụ chính sách minh họa:
+Illustrative policy:
 
 ~~~sql
 ALTER TABLE orders ENABLE ROW LEVEL SECURITY;
@@ -305,21 +305,21 @@ WITH CHECK (
 ALTER TABLE orders FORCE ROW LEVEL SECURITY;
 ~~~
 
-`USING` áp dụng cho những row được đọc/sửa/xóa theo policy; `WITH CHECK` áp dụng cho row được insert hoặc giá trị mới khi update. Nếu tenant setting chưa có, điều kiện bằng NULL không thỏa mãn và truy cập bị chặn trong trường hợp hoạt động theo policy mong muốn.
+`USING` filters rows visible to reads/updates/deletes; `WITH CHECK` validates inserted rows or new values on updates. If the tenant setting is unset, the comparison evaluates to NULL/false and blocks access under the intended fail-closed policy.
 
-**Những điều kiện bắt buộc để RLS có hiệu quả:**
-- Application role không phải superuser và không có `BYPASSRLS`.
-- Kiểm soát vai trò chủ bảng; owner có thể bypass RLS trừ khi dùng `FORCE ROW LEVEL SECURITY` theo cơ chế của PostgreSQL.
-- Tất cả bảng tenant-scoped liên quan được policy đúng, bao gồm bảng phụ, view và đường SQL khác.
-- Tenant context được đặt **bên trong transaction** và lấy từ identity đã được xác thực.
-- Tránh SQL injection có khả năng thay đổi session config hoặc chạy code với quyền cao.
-- Kiểm soát security-definer functions, migration jobs và tài khoản quản trị.
-- Test quyền SELECT, INSERT, UPDATE, DELETE, JOIN, aggregate, bulk import/export.
-- Không dùng RLS thay cho authorization cấp resource và thao tác nghiệp vụ.
+**Mandatory conditions for RLS effectiveness:**
+- Application DB role is not a superuser and lacks `BYPASSRLS`.
+- Govern table ownership carefully; table owners bypass RLS unless `FORCE ROW LEVEL SECURITY` is enabled per PostgreSQL behavior.
+- Every tenant-scoped table—including child tables, views, and secondary SQL paths—enforces proper policies.
+- Tenant context is set **inside the transaction** from an authenticated identity.
+- Prevent SQL injection that could alter session settings or escalate privileges.
+- Govern `SECURITY DEFINER` functions, migration jobs, and admin roles.
+- Test SELECT, INSERT, UPDATE, DELETE, JOINs, aggregates, and bulk imports/exports.
+- Never replace resource-level and business-operation authorization with RLS alone.
 
-### 8.1. Thiết lập tenant theo transaction
+### 8.1. Setting tenant context per transaction
 
-Với connection pooling, đặt biến session rồi quên reset có thể làm request sau nhận context của tenant trước. Một cách tiếp cận là dùng `SET LOCAL` hoặc `set_config(..., true)` trong transaction:
+With connection pooling, setting a session-wide variable and forgetting to reset it leaks the previous tenant's context to the next request. Use `SET LOCAL` or `set_config(..., true)` inside the transaction:
 
 ~~~sql
 BEGIN;
@@ -328,29 +328,29 @@ SELECT order_id, status FROM orders;
 COMMIT;
 ~~~
 
-Tham số thứ ba `true` khiến cấu hình là **transaction-local** theo cơ chế PostgreSQL. Trong ứng dụng, giá trị tenant phải được truyền bằng parameter binding phù hợp, không nối raw string vào SQL. Nếu ORM/query chạy ngoài transaction hoặc trước khi set tenant, cần xử lý fail closed.
+The third parameter `true` scopes the setting as **transaction-local** in PostgreSQL. In application code, pass tenant values via proper parameter binding rather than raw string concatenation. If an ORM or query runs outside a transaction or before setting tenant context, ensure it fails closed.
 
-Đây không phải quyền bảo mật siêu nhiên: session variable được set bởi application role có thể bị thao túng nếu attacker có khả năng chạy SQL tùy ý dưới cùng role. RLS là **defense in depth**, không thay thế chống SQL injection, least-privilege DB roles và auth.
+RLS is not magic security: session variables set by the application role can be tampered with if an attacker can execute arbitrary SQL under that same role. RLS is **defense in depth**, not a substitute for preventing SQL injection, least-privilege DB roles, and strong auth.
 
-### 8.2. Kiểm thử RLS
+### 8.2. Testing RLS
 
-Một bộ test tối thiểu:
-1. Tenant A có order A1, tenant B có order B1.
-2. Context A SELECT/COUNT/JOIN chỉ thấy A.
-3. Context B chỉ thấy B.
-4. Context A cố INSERT row mang tenant B phải bị chặn.
-5. Context A cố UPDATE tenant_id của row sang B phải bị chặn.
-6. Không set tenant context phải không được đọc dữ liệu tenant-scoped.
-7. Reuse pooled connection giữa A và B không làm lộ dữ liệu.
-8. Background job không có tenant context không được vô tình bypass.
-9. Đường export/report và admin API được kiểm thử riêng.
-10. Migration/maintenance role có quyền cao chỉ dùng theo policy vận hành.
+Minimum test suite:
+1. Tenant A owns order A1; tenant B owns order B1.
+2. Context A SELECT/COUNT/JOIN sees only A.
+3. Context B sees only B.
+4. Context A attempting to INSERT a row for tenant B is rejected.
+5. Context A attempting to UPDATE `tenant_id` to B is rejected.
+6. Unset tenant context cannot read tenant-scoped data.
+7. Reusing pooled connections across A and B never leaks data.
+8. Background jobs lacking tenant context cannot bypass policies accidentally.
+9. Export/report paths and admin APIs are tested separately.
+10. Elevated migration/maintenance roles are used strictly per operational policy.
 
-Khi schema có dữ liệu “global” dùng chung cho mọi tenant, phải định nghĩa những bảng nào được đọc chung và không gắn tenant predicate mù quáng vào mọi query. Bảng global cần được bảo vệ quyền ghi phù hợp và phân biệt rõ với dữ liệu tenant-private.
+When a schema holds shared "global" reference tables, define which tables are globally readable and avoid blindly slapping tenant predicates onto every query. Protect global tables with proper write privileges and keep them clearly separate from tenant-private data.
 
-## 9. Schema-per-tenant: routing và quản lý namespace
+## 9. Schema-per-Tenant: Routing and Namespace Management
 
-Một cách triển khai dùng cùng model/schema logic nhưng tạo namespace cho mỗi tenant. Ví dụ:
+This model shares logic/models while allocating a dedicated namespace per tenant:
 
 ~~~text
 database shared_saas
@@ -360,22 +360,22 @@ database shared_saas
   └── tenant_b.customers
 ~~~
 
-Điểm cần chú ý:
-- Không lấy tên schema trực tiếp từ input client rồi nội suy thành SQL identifier.
-- Tenant directory mapping `tenant_id → schema_name` được kiểm soát và allowlist.
-- DB role chỉ có quyền schema cần thiết nếu mô hình truy cập cho phép.
-- Connection pool và search_path phải được đặt/khôi phục đúng; pooling tạo nguy cơ leakage nếu session state rò.
-- Migration chạy cho mọi schema, có version tracking và khả năng retry.
-- Metadata/catalog cost tăng theo số tenant và đối tượng database.
-- Backup/restore một schema có thể cần xử lý dependency, extension và global resources.
+Key considerations:
+- Never interpolate raw client input directly into SQL schema identifiers.
+- Maintain an allowlisted, controlled tenant directory mapping `tenant_id → schema_name`.
+- Scope DB role grants strictly to required schemas where the access model allows.
+- Manage connection pools and `search_path` cleanly; pooling risks leaks if session state persists.
+- Run migrations across every schema with version tracking and retry support.
+- Catalog/metadata costs grow with tenant and database-object counts.
+- Restoring a single schema may require handling dependencies, extensions, and global resources.
 
-Dùng schema không bảo đảm cô lập hiệu năng: tất cả schema vẫn tranh CPU, I/O, WAL, connection cap và instance-level maintenance.
+Schemas do not isolate performance: all schemas compete for CPU, I/O, WAL, connection caps, and instance-level maintenance.
 
-## 10. Database-per-tenant: routing, pool và credentials
+## 10. Database-per-Tenant: Routing, Pools, and Credentials
 
-Với database riêng, application thường cần chọn `DataSource` hoặc connection pool dựa trên tenant placement. Một yêu cầu quan trọng: **chỉ lookup placement từ danh mục tin cậy**, không tạo URL database từ tên tenant gửi qua request.
+With dedicated databases, the application selects a `DataSource` or connection pool based on tenant placement. Crucial requirement: **look up placement solely from a trusted directory**, never construct database URLs from a request's tenant name.
 
-Mô hình:
+Pattern:
 
 ~~~text
 Validated tenant context
@@ -384,137 +384,137 @@ Tenant directory (tenant -> database connection reference)
     ↓
 Pool manager / tenant-aware DataSource
     ↓
-Database của tenant
+Tenant's database
 ~~~
 
-### 10.1. Rủi ro connection explosion
+### 10.1. Connection explosion risk
 
-Giả sử có 1.000 tenant, mỗi database được gán một pool 10 kết nối và mọi pool luôn mở đủ 10 kết nối. Tổng số kết nối tiềm năng là **10.000**, có thể vượt năng lực server và tốn bộ nhớ dù hầu hết tenant không hoạt động.
+Suppose 1,000 tenants each get a 10-connection pool that eagerly keeps all 10 open. Potential open connections hit **10,000**, exhausting server limits and memory even when most tenants sit idle.
 
-Các lựa chọn:
-- Lazy pool creation và idle pool eviction.
-- Hạn chế pool size theo workload và tenant tier.
-- Proxy/connection pooler với chế độ tương thích transaction semantics.
-- Scale theo shard hoặc nhóm tenant thay vì khởi tạo mọi DB cùng lúc.
-- Theo dõi tổng connection và áp lực database trước khi thêm replica ứng dụng.
+Options:
+- Lazy pool creation and idle pool eviction.
+- Bound pool sizes by workload and tenant tier.
+- Use connection proxies/poolers compatible with transaction semantics.
+- Scale by shard or tenant cohort instead of initializing every DB simultaneously.
+- Monitor total connections and DB pressure before scaling out app replicas.
 
-Database-per-tenant thường làm bài toán **control plane provisioning, credential rotation, migration và monitoring** nặng hơn. Cần có service quản lý lifecycle, không dùng thao tác thủ công cho mỗi tenant.
+Database-per-tenant increases **control-plane overhead for provisioning, credential rotation, migrations, and monitoring**. Build an automated lifecycle service rather than manual per-tenant operations.
 
-### 10.2. Cấp quyền DB
+### 10.2. Database privilege scoping
 
-Mỗi tenant có credential riêng giúp giảm blast radius khi một credential lộ, nhưng chỉ đúng nếu quyền được giới hạn tới đúng database và secret store. Nếu root credential được nhúng trong mọi pod, ý nghĩa cách ly bị suy giảm đáng kể. Application workload identity và secret manager nên map tới những database được phép.
+Separate credentials per tenant limit blast radius when a credential leaks, provided grants restrict access strictly to that tenant's database and secret store. Embedding a shared root credential in every pod defeats much of the isolation benefit. Map workload identities and secret managers strictly to permitted databases.
 
-## 11. Tách compute, database, cache và broker: isolation là nhiều trục
+## 11. Separating Compute, Database, Cache, and Broker: Isolation Is Multi-Dimensional
 
-Một tenant có database riêng vẫn có thể chia sẻ:
-- API pod/worker pool.
-- Redis cluster.
-- Kafka broker và consumer group.
-- Object storage bucket hoặc search cluster.
-- CI/CD runner, secret manager, IAM.
-- Observability backend và admin console.
+A tenant with a dedicated database may still share:
+- API pods / worker pools.
+- Redis clusters.
+- Kafka brokers and consumer groups.
+- Object storage buckets or search clusters.
+- CI/CD runners, secret managers, IAM.
+- Observability backends and admin consoles.
 
-Do đó nên mô tả isolation theo vector:
+Describe isolation as a multi-axis vector:
 
 `Isolation = (compute, data, network, identity, keys, backups, observability, operations)`
 
-Ví dụ:
-- Tier Standard: shared compute, shared DB với RLS, shared Redis với key namespace, IAM theo service.
-- Tier Enterprise: shared stateless compute, DB riêng, secret riêng, backup riêng.
-- Tier Regulated: compute/account/network/DB/keys/backup riêng, giám sát qua control plane có quyền giới hạn.
+Examples:
+- Standard tier: shared compute, shared DB with RLS, shared Redis with key namespaces, service-level IAM.
+- Enterprise tier: shared stateless compute, dedicated DB, dedicated secrets, dedicated backups.
+- Regulated tier: dedicated compute/account/network/DB/keys/backups, monitored via a tightly scoped control plane.
 
-Không gắn một nhãn “single tenant” hoặc “dedicated” mà bỏ qua những tài nguyên còn chia sẻ. Tài liệu kiến trúc và hợp đồng cần mô tả đúng các trục có giá trị đối với khách hàng.
+Never slap on a "single-tenant" or "dedicated" label while ignoring shared dependencies. Architecture docs and customer contracts must accurately describe every relevant axis.
 
-## 12. Cô lập cache và tránh cross-tenant cache leak
+## 12. Cache Isolation and Preventing Cross-Tenant Cache Leaks
 
-Ví dụ cache product price:
-- Key **không an toàn**: `product:42` nếu giá khác nhau theo tenant.
-- Key **tốt hơn**: `tenant:<tenantId>:product:42:price:<currency>`, với quy tắc canonicalization.
-- Entry chứa tenant ID/owner khi cần để kiểm tra lúc đọc.
-- Cache key phải phân biệt permission scope, locale, feature flag nếu chúng thay đổi response.
+Example caching product prices:
+- **Unsafe key:** `product:42` when prices vary per tenant.
+- **Better key:** `tenant:<tenantId>:product:42:price:<currency>`, with canonicalization rules.
+- Store `tenantId`/owner inside cached entries when needed to assert on read.
+- Cache keys must also distinguish permission scopes, locales, or feature flags if they alter responses.
 
-Cache nhiều tầng gồm in-process cache, Redis, CDN/API gateway. Nếu Redis key đúng nhưng HTTP cache trả lại response cá nhân hóa của tenant B cho A thì hệ thống vẫn lộ dữ liệu. Với dữ liệu tenant-private, phải cấu hình HTTP Cache-Control, Vary/cache key, authorization và CDN policy thích hợp.
+Multi-tier caching spans in-process caches, Redis, and CDNs/API gateways. Even if Redis keys are right, an HTTP cache returning Tenant B's personalized response to Tenant A still leaks data. For tenant-private data, configure `Cache-Control`, `Vary`/cache keys, authorization, and CDN rules carefully.
 
-**Đừng dựa vào tiền tố key làm hàng rào bảo mật duy nhất.** Có thể cần Redis ACL/instance riêng hoặc keyspace/account separation theo tier; đồng thời giới hạn command nguy hiểm, bulk delete và credential scope.
+**Do not rely on key prefixes as your sole security boundary.** Higher tiers may warrant dedicated Redis ACLs/instances or keyspace/account isolation, while restricting dangerous commands, bulk deletes, and credential scopes.
 
-### 12.1. Invalidation đúng tenant
+### 12.1. Tenant-scoped invalidation
 
-Khi ProductUpdated của tenant A xảy ra, consumer chỉ invalidate key A liên quan. Một sự kiện thiếu tenant ID có thể xóa nhầm dữ liệu tenant khác hoặc gây cache miss storm toàn hệ thống.
+When `ProductUpdated` occurs for Tenant A, consumers invalidate only A's keys. Events lacking `tenantId` can wipe out other tenants' entries or trigger global cache-miss storms.
 
-Event nên có `tenantId`, `aggregateId`, `version`, `eventId` và nguồn phát tin cậy. Handler kiểm tra context và version, xử lý idempotent, và không cho event từ tenant A ghi bản sao tenant B.
+Events must carry `tenantId`, `aggregateId`, `version`, `eventId`, and a trusted origin. Handlers validate context and version, act idempotently, and prevent events from Tenant A from overwriting Tenant B's copies.
 
-## 13. Cô lập object storage và tài liệu tải lên
+## 13. Isolating Object Storage and Uploaded Documents
 
-File và ảnh thường nằm ngoài database:
-- Bucket riêng theo tenant, hoặc bucket chung với prefix được kiểm soát.
-- IAM policy/resource policy ràng buộc tenant identity với object path.
-- Không dùng mỗi một tên file như `invoice.pdf` để xác định quyền.
-- Signed URL phải ngắn hạn, đúng method/object/tenant và không bị phát cho user khác.
-- Server kiểm tra tenant ownership trước khi tạo URL tải xuống.
-- Metadata/DB record liên kết object key với tenant để hỗ trợ retention, export, delete.
-- Backup/versioning và lifecycle của storage phù hợp chính sách tenant.
+Files and images usually live outside databases:
+- Dedicated buckets per tenant, or shared buckets with strictly controlled prefixes.
+- IAM/resource policies binding tenant identity to object paths.
+- Never rely solely on filenames like `invoice.pdf` for access control.
+- Pre-signed URLs must be short-lived, scoped to method/object/tenant, and never issued to other users.
+- Server validates tenant ownership before generating download URLs.
+- Metadata/DB records link object keys to tenants to support retention, exports, and deletion.
+- Storage backups, versioning, and lifecycles align with tenant policies.
 
-Một URL khó đoán không phải thay thế authorization. Nếu tenant A biết object key B, server không được cho phép đọc chỉ vì cùng bucket.
+An unguessable URL is not authorization. If Tenant A learns Tenant B's object key, the server must deny reads even within the same bucket.
 
-### 13.1. Cross-tenant path traversal và upload
+### 13.1. Cross-tenant path traversal and uploads
 
-Không ghép raw path từ client vào storage key mà không chuẩn hóa. Kiểm soát tên file, content type, malware scanning khi cần, size quota, object ownership, overwrite behavior và upload destination. Tên tenant nên là opaque ID được server cấp, không phải chuỗi tổ chức có thể gây lỗi path.
+Never concatenate raw client paths into storage keys without normalization. Validate filenames, content types, malware scanning where needed, size quotas, object ownership, overwrite behavior, and upload destinations. Tenant paths should use server-issued opaque IDs rather than raw organization strings that could inject path segments.
 
-## 14. Cô lập message broker và event processing
+## 14. Isolating Message Brokers and Event Processing
 
-Multi-tenant broker có thể sử dụng:
-1. Topic/queue riêng theo tenant.
-2. Topic chung, message có tenant ID và phân vùng theo tenant/aggregate.
-3. Broker/namespace/cluster riêng cho tenant quan trọng.
-4. Hybrid: shared cho long tail, dedicated cho tenant lớn.
+Multi-tenant brokers can use:
+1. Dedicated topics/queues per tenant.
+2. Shared topics carrying `tenantId` in messages, partitioned by tenant/aggregate.
+3. Dedicated brokers/namespaces/clusters for high-tier tenants.
+4. Hybrid: shared for the long tail, dedicated for large tenants.
 
-Các đánh đổi:
-- **Topic per tenant:** quyền và quota tách tốt hơn nhưng số topic/partition/consumer tăng.
-- **Shared topic:** ít đối tượng hạ tầng, thuận lợi vận hành; consumer phải kiểm soát tenant context, filtering và fairness cẩn thận.
-- **Dedicated broker:** isolation cao hơn nhưng chi phí và replication/monitoring tăng.
+Trade-offs:
+- **Topic per tenant:** cleaner ACLs and quotas, yet multiplies topics, partitions, and consumers.
+- **Shared topic:** fewer infra objects and simpler ops; consumers must carefully enforce tenant context, filtering, and fairness.
+- **Dedicated broker:** higher isolation at higher cost and replication/monitoring overhead.
 
-Mỗi message phải ràng buộc đúng tenant nguồn. Không tin `tenantId` payload trần nếu bất kỳ producer nào có thể publish tự do vào topic. Dùng authenticated producer identity, ACL, schema validation và trace/audit.
+Bind every message to its source tenant. Never trust a bare `tenantId` inside a payload if any producer can publish freely to the topic. Enforce authenticated producer identities, ACLs, schema validation, and trace/audit trails.
 
-### 14.1. Consumer lag và noisy neighbor
+### 14.1. Consumer lag and noisy neighbors
 
-Một tenant gửi triệu message có thể làm chậm tenant khác trên cùng consumer pool. Cần fairness scheduler hoặc quota per tenant, backpressure, partitioning phù hợp, dead-letter handling và timeouts.
+One tenant emitting millions of messages can stall other tenants sharing a consumer pool. Implement fair scheduling or per-tenant quotas, backpressure, proper partitioning, DLQs, and timeouts.
 
-Lưu ý việc partition Kafka theo tenant ID có thể làm một tenant lớn chiếm một partition và không scale tốt; có thể kết hợp `tenantId + aggregateId` hoặc chiến lược shard riêng nhưng phải hiểu ordering semantics. Không mặc định partition theo tenant duy nhất khi một tenant có tải lớn.
+Note that partitioning Kafka strictly by `tenantId` pins a giant tenant to one partition, bottlenecking scale; combine `tenantId + aggregateId` or custom sharding strategies while understanding ordering semantics. Never partition solely by tenant when single tenants drive heavy volume.
 
-### 14.2. Async context và correlation
+### 14.2. Async context and correlation
 
-Trong Java, thread-local tenant context của HTTP request không tự truyền qua executor, scheduler, Kafka listener hoặc reactive pipeline. Worker phải lấy tenant identity từ một nguồn tin cậy gắn vào job/message, thiết lập context cho phạm vi xử lý và **xóa trong finally** hoặc dùng cơ chế context propagation theo framework. Rò tenant context giữa pooled threads có thể gây lỗi cross-tenant nghiêm trọng.
+In Java, HTTP thread-local tenant contexts do not automatically propagate across executors, schedulers, Kafka listeners, or reactive pipelines. Workers must extract tenant identity from a trusted source attached to the job/message, bind context for the execution scope, and **clear it in a `finally` block** (or use framework context propagation). Tenant context leaking between pooled threads causes severe cross-tenant breaches.
 
-## 15. Cô lập search index, vector store và analytics
+## 15. Isolating Search Indexes, Vector Stores, and Analytics
 
-Dữ liệu tenant có thể được sao chép sang Elasticsearch/OpenSearch, warehouse hoặc vector database. RLS của PostgreSQL **không tự bảo vệ các bản sao này**.
+Tenant data often replicates into Elasticsearch/OpenSearch, warehouses, or vector databases. PostgreSQL RLS **does not automatically protect these copies**.
 
-Với search:
-- Index per tenant hoặc shared index có tenant filter được enforce phía server.
-- Query, facet, autocomplete, count và highlighting đều phải tuân tenant scope.
-- Search document chứa tenant ID và source version.
-- Delete/move tenant phải xóa/reindex dữ liệu liên quan.
-- Role/search API không cho bypass tenant filter tùy tiện.
-- Snapshot/search backup xử lý retention và residency.
+For search:
+- Index per tenant or shared index with server-enforced tenant filters.
+- Queries, facets, autocomplete, counts, and highlighting must all obey tenant scope.
+- Search documents store `tenantId` and source versions.
+- Tenant deletion/relocation must purge/reindex relevant documents.
+- Roles/search APIs must never allow arbitrary bypassing of tenant filters.
+- Index snapshots/backups must respect retention and residency.
 
-Với vector search hoặc AI retrieval:
-- Metadata filter tenant phải được áp dụng trong truy vấn và kiểm tra kết quả.
-- Các vector/embedding là dữ liệu dẫn xuất có thể chứa thông tin nhạy cảm.
-- Không bỏ tenant scope khi rerank, cache kết quả, fetch document gốc hoặc trích dẫn.
-- Test tình huống truy vấn tương tự semantic trả nhầm tài liệu tenant khác.
-- Quản lý deletion/re-embedding khi tài liệu nguồn bị thu hồi.
+For vector search or AI retrieval:
+- Enforce tenant metadata filters during retrieval AND validate returned results.
+- Vectors/embeddings are derived data that can leak sensitive info.
+- Never drop tenant scoping during reranking, result caching, source document fetching, or citations.
+- Test that semantically similar queries never surface another tenant's documents.
+- Manage deletion/re-embedding when source documents are revoked.
 
-Với analytics:
-- Pipeline CDC/ETL lưu tenant provenance.
-- Access policy áp dụng cả raw/staging/derived tables.
-- Dữ liệu cross-tenant chỉ tổng hợp khi có quyền và mục đích rõ ràng.
-- Audit ai đã export, chia sẻ hoặc tải dữ liệu tenant.
+For analytics:
+- CDC/ETL pipelines preserve tenant provenance.
+- Access policies govern raw, staging, and derived tables alike.
+- Cross-tenant data is aggregated only with explicit authority and clear purpose.
+- Audit who exported, shared, or downloaded tenant data.
 
-## 16. API authorization: RBAC, ABAC và ownership
+## 16. API Authorization: RBAC, ABAC, and Ownership
 
-**RBAC** gán vai trò (viewer, editor, admin) trong tenant. **ABAC** đánh giá thuộc tính như tenant, owner, trạng thái tài liệu, nhãn dữ liệu, region, mức nhạy cảm và policy.
+**RBAC** assigns roles (`viewer`, `editor`, `admin`) inside a tenant. **ABAC** evaluates attributes such as tenant, owner, document status, data labels, region, sensitivity, and policies.
 
-Một rule ở order-service có thể là:
+An `order-service` policy rule might read:
 
 ~~~text
 ALLOW readOrder when
@@ -525,24 +525,24 @@ ALLOW readOrder when
 ELSE DENY
 ~~~
 
-Database RLS bảo vệ ranh giới tenant, nhưng quyền đọc một order **bên trong cùng tenant** có thể còn phụ thuộc role, team hoặc người sở hữu. Không nhầm `tenantId` đúng với đủ quyền nghiệp vụ.
+Database RLS guards the tenant perimeter, yet reading an order **within the same tenant** may further depend on role, team, or owner. Never conflate matching `tenantId` with full business authorization.
 
-### 16.1. Một user thuộc nhiều tenant
+### 16.1. Users belonging to multiple tenants
 
-Khi user chuyển tenant:
-- Backend xác minh membership ở mỗi request hoặc theo policy phiên được xác thực.
-- Session/token phải xác định tenant context hoặc reauthorization đúng.
-- Không để tab trình duyệt A vô tình gửi mutation tới tenant B sau khi đổi active tenant.
-- Cache client/query key chứa tenant ID để tránh hiển thị dữ liệu từ tenant trước.
-- Logout/revoke membership làm các quyền tương ứng không còn hiệu lực theo yêu cầu an toàn.
+When a user switches tenants:
+- Backend verifies membership on every request or per verified session policy.
+- Sessions/tokens bind tenant context or enforce proper reauthorization.
+- Prevent browser tab A from accidentally mutating Tenant B after switching active tenants.
+- Client/query cache keys include `tenantId` so old-tenant data never flashes on screen.
+- Logout or membership revocation immediately invalidates corresponding access per security requirements.
 
-### 16.2. IDOR/BOLA
+### 16.2. IDOR / BOLA
 
-Insecure Direct Object Reference (IDOR) / Broken Object Level Authorization (BOLA) thường xuất hiện khi endpoint `GET /orders/{orderId}` chỉ lookup bằng orderId rồi trả kết quả. Dù UUID khó đoán, vẫn phải xác minh tenant và ownership. ID khó đoán làm giảm khả năng dò, **không phải quyền truy cập**.
+Insecure Direct Object Reference (IDOR) / Broken Object Level Authorization (BOLA) occurs when `GET /orders/{orderId}` looks up solely by `orderId` and returns the row. Even unguessable UUIDs require verifying tenant and ownership. Hard-to-guess IDs deter enumeration, **not substitute for authorization**.
 
-## 17. Ví dụ Java/Spring Boot: tenant context đúng phạm vi
+## 17. Java/Spring Boot Example: Scoped Tenant Context
 
-Ví dụ tối giản cho tầng xử lý yêu cầu:
+Minimal request-layer skeleton:
 
 ~~~java
 public record TenantPrincipal(
@@ -573,9 +573,9 @@ public final class TenantContextHolder {
 }
 ~~~
 
-Đây là skeleton minh họa, cần import `java.util.Set` và tích hợp đúng Spring Security. Chỉ cho phép code đã xác thực và kiểm tra membership đặt context. Không tạo principal từ một HTTP header chưa được kiểm chứng.
+This is an illustrative skeleton; add `import java.util.Set;` and integrate properly with Spring Security. Only authenticated code that verified tenant membership may populate the context. Never construct principals from unverified HTTP headers.
 
-Với servlet filter, khung xử lý:
+In a servlet filter, typical structure:
 
 ~~~java
 try {
@@ -588,11 +588,11 @@ try {
 }
 ~~~
 
-Các kiểu `tenantAuthorizer`, `request`, `response` và `filterChain` phụ thuộc dự án. ThreadLocal chỉ phù hợp luồng servlet đồng bộ tương ứng; **không áp dụng máy móc cho WebFlux hoặc asynchronous execution**. Trong Reactor, sử dụng Reactor Context và security context propagation theo framework; tránh việc nhầm ThreadLocal giữa các nonblocking requests.
+Types `tenantAuthorizer`, `request`, `response`, and `filterChain` depend on your project. `ThreadLocal` suits synchronous servlet threads only; **never apply it mechanically to WebFlux or async execution**. In Reactor, use Reactor Context and framework security context propagation to avoid mixing contexts across nonblocking requests.
 
-### 17.1. Thiết lập RLS trong cùng transaction
+### 17.1. Setting RLS inside the same transaction
 
-Một service đọc theo tenant có thể dùng transaction boundary và đặt tenant context trong kết nối, ví dụ pseudocode:
+A tenant-scoped read service binds tenant context within the transaction/connection—pseudocode:
 
 ~~~text
 tenant = validatedTenantFromSecurityContext()
@@ -602,22 +602,22 @@ BEGIN TRANSACTION
 COMMIT OR ROLLBACK
 ~~~
 
-Những câu SQL nghiệp vụ phải chạy **trong cùng transaction/connection**. Nếu dùng ORM và connection pooling, cần bảo đảm việc set tenant xảy ra trước câu query đầu tiên; không relying vào session state còn sót. Đối với exception, rollback để database giải phóng transaction-local setting.
+Business SQL statements must run **within that same transaction/connection**. With ORMs and connection pools, ensure tenant setup occurs before the first query rather than relying on leftover session state. On exceptions, roll back so the DB clears transaction-local settings.
 
-Với RLS, truy vấn không có tenant context phải fail closed. Background processing cần context xác thực từ job và transaction của riêng job, không mượn tenant gần nhất trong thread pool.
+Under RLS, queries lacking tenant context must fail closed. Background jobs require authenticated job context and dedicated transactions, never borrowing the last tenant from a thread pool.
 
-## 18. Data isolation cho background jobs và batch processing
+## 18. Data Isolation for Background Jobs and Batch Processing
 
-Các công việc không khởi phát từ HTTP request dễ bị bỏ quên:
+Work triggered outside HTTP requests is easily overlooked:
 - Scheduled invoice generation.
-- Rebuild search index.
-- Notification fan-out.
-- Data retention/deletion.
-- Billing aggregation.
-- Import/export lớn.
-- Database migration.
+- Search index rebuilds.
+- Notification fan-outs.
+- Data retention/deletion jobs.
+- Billing aggregations.
+- Bulk imports/exports.
+- Database migrations.
 
-Với job cụ thể của tenant, record nên có tenantId, jobId, owner/issuer, permissions hoặc một scope xử lý hợp lệ, placement version và idempotency key khi phù hợp.
+Tenant-specific job payloads should carry `tenantId`, `jobId`, owner/issuer, validated permissions/scope, placement version, and an idempotency key where suitable.
 
 ~~~json
 {
@@ -630,117 +630,117 @@ Với job cụ thể của tenant, record nên có tenantId, jobId, owner/issuer
 }
 ~~~
 
-Ví dụ chỉ minh họa payload. Trước khi xử lý, worker phải xác thực nguồn job, kiểm tra quyền hiện hành nếu policy yêu cầu, truy vấn đúng datastore tenant và ghi audit. Không chấp nhận một job tùy ý từ queue với tenantId giả mạo.
+Payload is illustrative. Before executing, workers validate job provenance, re-check current permissions if policy requires, target the right tenant datastore, and emit audits. Never accept queue jobs carrying forged `tenantId`s.
 
-**Platform-wide jobs** thực sự cần đọc nhiều tenant phải có identity và allowlist riêng, audit và thiết kế batch theo từng tenant để giới hạn blast radius. Không dùng tài khoản root database cho mọi tác vụ chỉ vì tiện.
+**Platform-wide jobs** genuinely reading across tenants need separate identities and allowlists, audits, and per-tenant batching to bound blast radius. Never run all tasks under a DB root account out of convenience.
 
-## 19. Noisy neighbor và cách giới hạn tài nguyên
+## 19. Noisy Neighbors and Resource Governance
 
-**Noisy neighbor** xảy ra khi một tenant dùng quá nhiều CPU, I/O, memory, connection, queue hoặc quota API khiến tenant khác suy giảm. Vấn đề tồn tại ở shared-table, schema-per-tenant và cả database-per-tenant nếu cùng instance/compute.
+**Noisy neighbors** occur when one tenant exhausts CPU, I/O, memory, connections, queues, or API quotas, degrading other tenants. This strikes shared-table, schema-per-tenant, and even database-per-tenant setups sharing compute or instances.
 
-Ví dụ Tenant B chạy export 50 triệu dòng:
-- Connection pool bị chiếm.
-- Disk I/O và DB CPU tăng.
-- Query cache bị đẩy khỏi bộ nhớ.
-- p99 API của Tenant A tăng dù A không thay traffic.
-- Background jobs của A bị chờ phía sau hàng đợi của B.
+Suppose Tenant B exports 50 million rows:
+- Connection pools saturate.
+- Disk I/O and DB CPU spike.
+- Buffer/query caches get evicted.
+- Tenant A's API p99 climbs despite flat traffic.
+- A's background jobs stall behind B's queue.
 
-Biện pháp:
-1. **Rate limit per tenant** cho requests, read/write operations và external API calls.
-2. **Concurrency budget** theo tenant và operation, nhất là export/report.
-3. **Queue/fair scheduler** để mỗi tenant có phần năng lực xử lý tối thiểu.
-4. **Database query timeout/statement timeout** và quota hợp lý.
-5. **Connection pool partitioning** hoặc semaphore theo tenant.
-6. **Resource quotas** cho background workers và dedicated tenant workloads.
-7. **Workload tiering:** tách OLTP khỏi analytics, read replicas hoặc warehouse khi phù hợp.
-8. **Hot tenant migration:** chuyển tenant quá lớn sang shard/DB/cluster riêng.
+Countermeasures:
+1. **Per-tenant rate limits** on requests, reads/writes, and external API calls.
+2. **Concurrency budgets** per tenant and operation—especially exports/reports.
+3. **Fair queues / schedulers** guaranteeing baseline throughput per tenant.
+4. **Database statement/query timeouts** and sensible quotas.
+5. **Connection pool partitioning** or per-tenant semaphores.
+6. **Resource quotas** for background workers and dedicated tenant workloads.
+7. **Workload tiering:** separate OLTP from analytics, read replicas, or warehouses.
+8. **Hot tenant migration:** relocate oversized tenants to dedicated shards/DBs/clusters.
 
-Một quota quá chặt có thể khiến tenant trả phí cao bị throttled vô cớ; cần gắn với SLA và capacity plan. Tối ưu noisy neighbor không chỉ giảm chi phí mà còn bảo vệ tính dự đoán của latency.
+Overly tight quotas can throttle high-paying tenants unfairly; tie limits to SLAs and capacity plans. Controlling noisy neighbors cuts cost while keeping latency predictable.
 
-### 19.1. Per-tenant metrics nhưng tránh cardinality bùng nổ
+### 19.1. Per-tenant metrics without cardinality explosions
 
-Nên đo tổng latency/error theo service/tier/region và có cách drill-down tenant lớn/top offender. Nếu có hàng triệu tenant, gắn tenant ID vào mọi Prometheus metric có thể gây cardinality rất cao. Có thể dùng:
-- Sampled logs/traces với tenant metadata theo chính sách dữ liệu.
-- Aggregation theo tier/shard, tenant top-K hoặc analytics riêng.
-- Audit event và billing counters có retention phù hợp.
-- Per-tenant dashboard được tạo theo nhu cầu có giới hạn.
+Measure overall latency/errors by service/tier/region with drill-downs for large tenants / top offenders. At millions of tenants, slapping `tenantId` onto every Prometheus metric explodes cardinality. Alternatives:
+- Sampled logs/traces carrying tenant metadata per data policy.
+- Aggregations by tier/shard, top-K tenants, or separate analytics.
+- Audit events and billing counters with proper retention.
+- Bounded on-demand per-tenant dashboards.
 
-Không đưa PII hoặc token vào metric labels. Tenant ID có thể được coi là dữ liệu nhạy cảm tùy bối cảnh; thiết kế quyền truy cập telemetry phù hợp.
+Never put PII or tokens in metric labels. `tenantId` itself may be sensitive depending on context; scope telemetry access appropriately.
 
-## 20. Mã hóa, secret và tenant-specific keys
+## 20. Encryption, Secrets, and Tenant-Specific Keys
 
-Cô lập dữ liệu có thể cần mã hóa ở nhiều lớp:
-- **Transport:** TLS/mTLS giữa service và datastore.
-- **At rest:** mã hóa database, storage, backup.
-- **Application/field level:** mã hóa các trường nhạy cảm trước khi lưu.
-- **Tenant-specific envelope keys:** key cấp cho từng tenant hoặc nhóm tenant theo policy.
-- **KMS/HSM policy:** quyền decrypt theo workload và tenant scope.
+Data isolation may require layered encryption:
+- **Transport:** TLS/mTLS between services and datastores.
+- **At rest:** encrypted databases, storage, backups.
+- **Application/field level:** encrypting sensitive fields prior to persistence.
+- **Tenant-specific envelope keys:** keys provisioned per tenant or tier per policy.
+- **KMS/HSM policies:** decrypt access scoped by workload and tenant.
 
-**Key per tenant** tạo khả năng phân tách quyền và rotation/crypto-erasure trong một số trường hợp nhưng tăng chi phí, độ phức tạp và phụ thuộc key management. Không được suy ra “xóa key là đủ xóa tất cả dữ liệu” nếu bản plaintext tồn tại ở cache, log, backup hoặc hệ thống dẫn xuất.
+**Key per tenant** enables privilege separation and crypto-erasure in certain setups, yet increases cost, complexity, and KMS dependency. Never assume "deleting the key erases all data" if plaintext lingers in caches, logs, backups, or derived systems.
 
-Khi key rotation:
-1. Theo dõi key version dùng cho ciphertext.
-2. Có kế hoạch re-encrypt hoặc decrypt bằng key cũ trong cửa sổ chuyển đổi.
-3. Kiểm tra application rollout và background jobs.
-4. Backup và disaster recovery phải tiếp tục giải mã được.
-5. Audit quyền KMS, các lần decrypt và sự cố key unavailable.
+During key rotation:
+1. Track key versions alongside ciphertext.
+2. Plan re-encryption or dual-key decryption windows.
+3. Test application rollouts and background jobs.
+4. Ensure backups and DR remain decryptable.
+5. Audit KMS grants, decrypt calls, and key-unavailable errors.
 
-Nếu tenant yêu cầu tự quản lý khóa (BYOK), cần tính rõ tác động khi khách hàng thu hồi key: dữ liệu có thể không truy cập được và backup vẫn tồn tại dưới ciphertext. Quy trình onboarding, rotation, revoke và recovery cần có hợp đồng rõ.
+If tenants bring their own keys (BYOK), specify what happens when customers revoke keys: data becomes unreadable while ciphertext backups still exist. Onboarding, rotation, revocation, and recovery require explicit contracts.
 
-## 21. Data residency và multi-region tenants
+## 21. Data Residency and Multi-Region Tenants
 
-**Data residency** giới hạn dữ liệu được lưu hoặc xử lý ở phạm vi địa lý/quyền tài phán theo yêu cầu. Không chỉ primary database phải nằm đúng region; còn:
-- Backup, snapshot, replica, WAL/transaction log.
-- Cache và CDN edge behavior.
-- Object storage và file upload.
-- Logs, traces, support tickets, alert payload.
-- Analytics/warehouse, search index, embedding/vector store.
-- Egress đến third-party providers và cross-region support tools.
+**Data residency** restricts where data may be stored or processed geographically/jurisdictionally. It covers far more than the primary database:
+- Backups, snapshots, replicas, WAL/transaction logs.
+- Caches and CDN edge nodes.
+- Object storage and file uploads.
+- Logs, traces, support tickets, alert payloads.
+- Analytics/warehouses, search indexes, embedding/vector stores.
+- Egress to third-party providers and cross-region support tooling.
 
-Tenant directory cần xác định region/placement được phép. Application request routing phải không tự chuyển sang region khác chỉ vì latency thấp hơn nếu việc đó vi phạm chính sách.
+The tenant directory must specify permitted regions/placements. Application routing must never fail over to another region purely for lower latency if doing so violates residency rules.
 
-### 21.1. Failover có thể xung đột residency
+### 21.1. Failover can conflict with residency
 
-DR multi-region phổ biến nhưng một khách hàng có thể yêu cầu dữ liệu không rời quốc gia. Nếu region dự phòng thuộc quốc gia khác, DR đó có thể không hợp lệ. Cần thiết kế region dự phòng được phép, backup trong phạm vi phù hợp hoặc một chế độ degraded có quy trình doanh nghiệp chấp thuận.
+Multi-region DR is common, yet a customer may forbid data leaving their country. If the standby region sits in another country, failing over there violates compliance. Design compliant intra-country standby regions, appropriately scoped backups, or a contractually approved degraded mode.
 
-### 21.2. Region không đồng nghĩa tenant authorization
+### 21.2. Region does not equal tenant authorization
 
-Có dữ liệu nằm tại region yêu cầu không đảm bảo user tenant A không đọc được dữ liệu tenant B ở cùng region. Phải bảo vệ cả location và authorization.
+Keeping data in the right country does not stop Tenant A's user from reading Tenant B's data in that same region. Enforce both location and authorization.
 
-## 22. Backup, restore và xóa dữ liệu một tenant
+## 22. Backups, Restores, and Deleting a Single Tenant
 
-Trong mô hình shared-table, backup thường chứa dữ liệu của nhiều tenant. Khi Tenant A yêu cầu restore về ngày hôm qua, restore toàn DB sẽ làm mất cập nhật mới của Tenant B — điều không thể chấp nhận.
+In shared tables, backups hold interleaved data from many tenants. If Tenant A asks to restore to yesterday, restoring the entire DB wipes out Tenant B's recent updates—completely unacceptable.
 
-Các chiến lược:
-- **Logical export theo tenant** dựa trên tenant_id và toàn bộ dependency liên quan, lưu thành artifact có kiểm chứng.
-- **Database riêng:** backup/restore tương đối độc lập, nhưng cần xử lý hệ thống phụ.
-- **Point-in-time copy tạm:** restore toàn DB sang môi trường cô lập, trích xuất dữ liệu tenant và merge/reconcile có kiểm soát.
-- **Event log/replay:** tái dựng một số read model theo tenant nếu có đủ retention, ordering và schema compatibility.
-- **Object storage:** khôi phục đúng object/prefix cùng metadata tenant.
-- **Search/analytics:** reindex/rebuild tài liệu tương ứng, bảo đảm không làm mất tenant khác.
+Strategies:
+- **Tenant-scoped logical exports** keyed by `tenant_id` and dependencies, stored as verifiable artifacts.
+- **Dedicated databases:** largely independent backup/restore, still requiring alignment with auxiliary systems.
+- **Temporary point-in-time copy:** restore full DB into an isolated environment, extract the tenant's rows, and merge/reconcile safely.
+- **Event log/replay:** rebuild tenant read models given sufficient retention, ordering, and schema compatibility.
+- **Object storage:** restore scoped objects/prefixes with tenant metadata.
+- **Search/analytics:** reindex/rebuild tenant documents without disturbing other tenants.
 
-Một quy trình restore cần chốt **recovery target, consistency và merge semantics**: overwrite toàn bộ tenant? Chỉ khôi phục record bị xóa? Dùng idempotency hoặc version để tránh ghi đè dữ liệu mới? Các service khác có event nào cần replay/compensate?
+Every restore workflow must define **recovery target, consistency, and merge semantics**: overwrite the whole tenant? Restore only deleted rows? Use idempotency/versions to avoid clobbering newer updates? Which cross-service events need replay or compensation?
 
-**Backup của shared database không tự tạo tenant-level restore.** Tính năng này phải được thiết kế, tự động hóa và diễn tập.
+**Shared database backups do not automatically provide tenant-level restores.** That capability must be explicitly engineered, automated, and rehearsed.
 
-### 22.1. Tenant offboarding và data deletion
+### 22.1. Tenant offboarding and data deletion
 
-Khi khách hàng rời nền tảng:
-1. Xác định yêu cầu export/retention, quyền ký kết và thời điểm đóng.
-2. Khóa thay đổi dữ liệu hoặc chuyển state tenant sang deprovisioning.
-3. Xuất dữ liệu được phép cùng metadata/schema/version.
-4. Thu hồi token, API keys, webhook, IAM, signed URLs.
-5. Xóa hoặc purge dữ liệu trong database, cache, object storage, search, queue và derived stores theo chính sách.
-6. Xử lý backup theo retention và khả năng xóa/giữ bắt buộc hợp pháp.
-7. Ghi audit evidence: phạm vi, thời gian, hệ thống đã xử lý, exceptions còn tồn tại.
-8. Giải phóng dedicated resources và quota/billing.
-9. Giữ tenant tombstone/ID reservation đủ an toàn để tránh reuse định danh gây nhầm dữ liệu.
+When a customer leaves the platform:
+1. Confirm export/retention requirements, signing authority, and closure date.
+2. Freeze mutations or transition tenant state to `DEPROVISIONING`.
+3. Export permitted data with metadata, schema, and version.
+4. Revoke tokens, API keys, webhooks, IAM bindings, and signed URLs.
+5. Delete or purge data across DBs, caches, object storage, search, queues, and derived stores per policy.
+6. Handle backups under retention rules and mandatory legal retention obligations.
+7. Persist audit evidence: scope, timestamps, processed systems, and open exceptions.
+8. Release dedicated resources, quotas, and billing.
+9. Retain a safe tenant tombstone / ID reservation to prevent ID reuse from mixing data.
 
-Không coi thao tác `DELETE FROM tenants WHERE id=?` là đã hoàn thành xóa dữ liệu. Dữ liệu có thể còn nằm ở object storage, event, log, warehouse, backup và index.
+Never treat `DELETE FROM tenants WHERE id=?` as complete erasure. Data can remain in object storage, events, logs, warehouses, backups, and indexes.
 
-## 23. Tenant provisioning và lifecycle
+## 23. Tenant Provisioning and Lifecycle
 
-Một tenant mới có thể qua trạng thái:
+A new tenant can traverse states:
 
 ~~~mermaid
 flowchart LR
@@ -754,78 +754,79 @@ flowchart LR
     F --> G[Deleted / Retained metadata]
 ~~~
 
-### 23.1. Provisioning idempotent
+### 23.1. Idempotent provisioning
 
-Thêm tenant có thể cần tạo:
-- Tenant record và placement mapping.
-- Schema/DB hoặc namespace resource.
+Onboarding a tenant may create:
+- Tenant record and placement mapping.
+- Schema/DB or namespace resources.
 - Credentials, keys, IAM bindings.
-- Default roles, admin membership và quotas.
-- Initial migration, seed dữ liệu tham chiếu.
-- Object storage prefix/bucket, broker namespace.
-- Dashboard/alert/billing và backup policy.
+- Default roles, admin memberships, and quotas.
+- Initial migrations and seed reference data.
+- Object storage prefixes/buckets and broker namespaces.
+- Dashboards, alerts, billing, and backup policies.
 
-Các bước có thể thất bại giữa chừng. Nên có workflow/state machine idempotent, retry có giới hạn, compensation và audit. Không công bố tenant ở trạng thái Active trước khi ranh giới bảo mật và database migration đã sẵn sàng.
+Any step can fail midway. Use an idempotent state machine/workflow with bounded retries, compensation, and audits. Never flip a tenant to `Active` before security boundaries and DB migrations are ready.
 
-### 23.2. Suspended tenant
+### 23.2. Suspended tenants
 
-Tenant bị suspended do billing hoặc policy không có nghĩa dữ liệu bị xóa. Cần ràng buộc những operation còn được phép (ví dụ xem hóa đơn, export theo hợp đồng), ngăn mutation trái phép và kiểm tra background jobs có tiếp tục chạy hay không. Không dùng tenant status chỉ ở frontend.
+Suspending a tenant for billing or policy reasons does not mean deleting its data. Define which operations stay permitted (viewing invoices, contractual exports), block unauthorized mutations, and decide whether background jobs pause. Never enforce tenant status solely in the frontend.
 
-## 24. Schema migration trên hàng nghìn tenant
+## 24. Schema Migrations Across Thousands of Tenants
 
-Mô hình shared-table thường chạy migration một lần trên các bảng chung, nhưng tác động lớn và cần lock management. Schema-per-tenant/database-per-tenant lại cần triển khai trên nhiều namespace/DB.
+Shared-table models run migrations once over shared tables, carrying higher lock/blast-radius concerns. Schema-per-tenant and database-per-tenant must roll out across many namespaces/DBs.
 
-Các câu hỏi:
-- Có thể chạy migration online, giới hạn lock, statement timeout?
-- Các tenant đang ở schema version nào?
-- Migration có thể retry/idempotent không?
-- Tenant nhỏ và lớn có thể được nâng cấp theo batch khác nhau?
-- App có tương thích với cả schema cũ và mới trong cửa sổ rollout?
-- Có tenant đã tạm suspended hoặc offline nhiều tháng?
-- Rollback code có bị vướng migration không?
+Questions to answer:
+- Can migrations run online with lock and statement timeouts?
+- Which schema version is each tenant on?
+- Are migrations retryable and idempotent?
+- Can small and large tenants upgrade in separate batches?
+- Is app code compatible with both old and new schemas during rollout windows?
+- Are some tenants suspended or offline for months?
+- Will code rollbacks break on migrated schemas?
 
-Mẫu **expand → migrate → contract**:
-1. Expand: thêm cột/bảng/index tương thích.
-2. Deploy app hỗ trợ cả cấu trúc cũ và mới.
-3. Backfill dữ liệu theo batch/tenant với kiểm tra tiến độ.
-4. Chuyển đường đọc/ghi khi dữ liệu sẵn sàng.
-5. Contract: chỉ xóa cấu trúc cũ khi mọi tenant và consumer không còn cần.
+Follow **expand → migrate → contract**:
+1. Expand: add backward-compatible columns/tables/indexes.
+2. Deploy app code supporting both old and new structures.
+3. Backfill data by batch/tenant while tracking progress.
+4. Switch read/write paths once data is ready.
+5. Contract: drop legacy structures only when no tenant or consumer needs them.
 
-Với database-per-tenant, control plane có thể duy trì `schema_version` từng tenant và rollout theo cohort. Không chạy hàng nghìn DDL đồng thời nếu có thể làm cạn connections, CPU hoặc I/O của cluster. Các migration thất bại phải có retry/repair policy rõ.
+With database-per-tenant, the control plane tracks per-tenant `schema_version` and rolls out in cohorts. Never fire thousands of concurrent DDLs if doing so saturates cluster connections, CPU, or I/O. Failed migrations need explicit retry/repair policies.
 
-### 24.1. Tránh schema drift tùy tiện
+### 24.1. Avoid arbitrary schema drift
 
-Tenant doanh nghiệp đôi khi yêu cầu thêm trường riêng. Tạo bespoke schema cho mỗi tenant dễ dẫn đến phân nhánh version không kiểm soát. Có thể ưu tiên extensible attributes, JSON document có schema validation, plugin/feature flag hoặc một chiến lược module được version hóa. Chỉ cho phép schema riêng khi đã tính được chi phí upgrade/test/DR.
+Enterprise tenants sometimes request custom fields. Creating bespoke physical schemas per tenant quickly spirals into unmanageable version fragmentation. Prefer extensible attributes, schema-validated JSON documents, plugins/feature flags, or versioned modules. Allow bespoke schemas only after pricing in upgrade, testing, and DR costs.
 
-## 25. Di chuyển tenant từ shared sang dedicated
+## 25. Migrating a Tenant from Shared to Dedicated
 
-Tenant phát triển vượt năng lực shared pool hoặc yêu cầu compliance mới. Có thể cần move mà không làm mất cập nhật.
+A tenant may outgrow a shared pool or acquire new compliance mandates, requiring live relocation without losing updates.
 
-Các bước khái niệm:
-1. Chốt nguồn và đích, schema version, placement revision và quyền truy cập.
-2. Provision DB/cluster riêng, secret, policy, monitoring, backup.
-3. Tạo initial snapshot/export dữ liệu tenant từ source.
-4. Dùng CDC/outbox hoặc cơ chế đồng bộ incremental bắt kịp các write phát sinh.
-5. Kiểm tra count/checksum theo bảng, version, quan hệ nghiệp vụ và event offsets.
-6. Tạm hạn chế write hoặc dùng giao thức cutover bảo đảm **single writer**.
-7. Cập nhật tenant directory placement theo revision có kiểm soát.
-8. Chuyển traffic, kiểm tra read/write/business flows và stale cache.
-9. Giữ source ở chế độ read-only/rollback window theo chính sách.
-10. Kết thúc migration, loại bỏ dữ liệu cũ sau retention và audit.
+Conceptual steps:
 
-### 25.1. Cẩn trọng với dual-write
+1. Lock in source/target, schema version, placement revision, and access controls.
+2. Provision dedicated DB/cluster, secrets, policies, monitoring, and backups.
+3. Capture an initial snapshot/export of the tenant from source.
+4. Sync ongoing writes via CDC/outbox or incremental replication.
+5. Verify per-table row counts/checksums, versions, business relations, and offsets.
+6. Temporarily gate writes or run a cutover protocol enforcing **single writer**.
+7. Update tenant directory placement to the new revision safely.
+8. Shift traffic; verify reads, writes, business flows, and stale caches.
+9. Keep source read-only for a policy-defined rollback window.
+10. Complete migration; purge legacy copies after retention and emit audits.
 
-Ghi cùng lúc vào shared và dedicated DB nghe đơn giản nhưng có thể xảy ra một write thành công, một write thất bại; nếu retry không idempotent, dữ liệu bị phân kỳ. Nên thiết kế CDC/change log, transactional outbox, sequence/version và cutover có rào chắn. Nếu dùng dual-write, phải công bố consistency model, retry, reconciliation và ownership rõ ràng.
+### 25.1. Beware of dual-write
 
-### 25.2. Tenant directory cache
+Writing simultaneously to shared and dedicated DBs sounds simple, yet one write can succeed while the other fails; non-idempotent retries diverge datasets. Prefer CDC/change logs, transactional outboxes, sequence/version guards, and fenced cutovers. If dual-write is used, explicitly define consistency, retries, reconciliation, and ownership.
 
-Sau cutover, một instance có thể còn cached placement cũ và tiếp tục ghi vào shared DB. Cần placement version, invalidation, fencing và kiểm soát writer để tránh split-brain. Không chỉ hạ TTL rồi hy vọng tất cả request tự chuyển đúng.
+### 25.2. Tenant directory caches
 
-## 26. Thiết kế kiến trúc microservices và ownership
+After cutover, an app instance holding a cached old placement can keep writing to the shared DB. Use placement versions, cache invalidation, fencing, and writer guards to prevent split-brain. Never just lower a TTL and hope all requests switch cleanly.
 
-Trong hệ thống microservices, mỗi service lý tưởng sở hữu dữ liệu nghiệp vụ của mình. Nếu dùng chung tenant directory, cần tránh service khác ghi trực tiếp vào database của service sở hữu chỉ vì cùng tenant.
+## 26. Microservices Architecture and Ownership
 
-Ví dụ:
+In microservices, each service ideally owns its business data. Sharing a tenant directory must never let another service write directly to an owning service's DB merely because they share a tenant.
+
+Example:
 
 ~~~text
 Tenant API / Identity
@@ -836,213 +837,213 @@ Tenant API / Identity
        └── Search / Analytics (derived tenant-scoped projections)
 ~~~
 
-`order-service` có thể dùng shared DB với RLS, trong khi `billing-service` dùng DB riêng do rủi ro và retention. **Không bắt buộc mọi service dùng cùng một mô hình tenant isolation.** Cần chọn theo đặc tính dữ liệu và hợp đồng riêng của service, song tenant identity/policy, audit, provisioning và lifecycle phải nhất quán ở mức platform.
+`order-service` can use shared tables with RLS while `billing-service` uses dedicated DBs due to risk and retention. **Not every service has to use the exact same tenant isolation model.** Choose per service's data profile and contracts, while keeping tenant identity/policies, audits, provisioning, and lifecycle consistent platform-wide.
 
-### 26.1. Cross-service transaction
+### 26.1. Cross-service transactions
 
-Một order gồm dữ liệu ở order, inventory và billing. Không nên tạo một transaction SQL xuyên nhiều database chỉ để “giữ tenant”. Có thể dùng saga/outbox và các thao tác idempotent, nhưng mọi step phải mang tenant context tin cậy. Lỗi tenant ID ở một step có thể làm sai dữ liệu ở nhiều service, nên cần correlation/audit và test toàn luồng.
+An order touches order, inventory, and billing data. Never stretch a single SQL transaction across multiple databases just to "hold tenant context." Use sagas/outboxes and idempotent operations, ensuring every step propagates trusted tenant context. A wrong `tenantId` at one step corrupts data across services, requiring correlation, audits, and end-to-end testing.
 
-### 26.2. Tenant ownership của event schema
+### 26.2. Tenant ownership of event schemas
 
-Event nên có tenant ID, aggregate ID, schema version, event ID và producer identity; consumer cần xác minh scope. Không phát toàn bộ hồ sơ khách hàng vào shared topic chỉ vì mọi service đều cần vài trường.
+Events should carry `tenantId`, `aggregateId`, `schemaVersion`, `eventId`, and producer identity; consumers validate scope. Never publish full customer profiles onto shared topics just because services need a couple of fields.
 
-## 27. Quản trị vận hành và quyền của đội hỗ trợ
+## 27. Operational Governance and Support Privileges
 
-Các ranh giới cần bảo vệ cả trước lỗi vận hành:
-- Support agent chỉ xem dữ liệu tenant theo ticket và quyền được phê duyệt.
-- Admin console không mặc định có query cross-tenant.
-- Break-glass phải có lý do, approval/notification và audit.
-- Tài khoản DB migration khác application role.
-- Backup operator không mặc định có quyền giải mã dữ liệu không cần thiết.
-- Export dữ liệu tenant cần kiểm soát requester, phạm vi và thời hạn file.
-- Secret quản lý theo môi trường, tier và tenant; rotation có kế hoạch.
-- Không dùng production data trong test nếu chưa có quy trình phù hợp và loại bỏ nhạy cảm.
+Boundaries must guard against operator mistakes as well:
+- Support agents view tenant data strictly per assigned tickets and approved permissions.
+- Admin consoles must not allow unconstrained cross-tenant queries by default.
+- Break-glass access requires justification, approval/notifications, and auditing.
+- DB migration accounts are separate from runtime application roles.
+- Backup operators do not automatically hold decryption access to business contents.
+- Tenant data exports control requester, scope, and file expiration.
+- Secrets are scoped by environment, tier, and tenant with planned rotation.
+- Never use production data in testing without proper governance and de-identification.
 
-Một lệnh chạy nhầm `DELETE FROM orders` trên shared table có thể xóa dữ liệu của nhiều tenant. Dùng DB constraints/RLS, quyền hạn chế, review/change management, dry-run và backup/PITR; nhưng với maintenance role có quyền cao, cần thêm lớp phê duyệt và giới hạn thao tác.
+An accidental `DELETE FROM orders` on a shared table can wipe out multiple tenants. Combine DB constraints/RLS, restricted roles, change reviews, dry-runs, and backup/PITR—and add approval gates and command guards around elevated maintenance roles.
 
-### 27.1. Audit trail theo tenant
+### 27.1. Tenant-scoped audit trails
 
-Audit event nên trả lời:
-- Ai/identity nào thực hiện?
-- Nhân danh tenant nào?
-- Operation, resource và kết quả ra sao?
-- Khi nào, từ workload/region nào?
-- Có policy override hoặc break-glass không?
-- Đã có dữ liệu export/delete/restore nào?
-- Event có correlation ID phục vụ điều tra không?
+Audit events should answer:
+- Which principal/identity acted?
+- On behalf of which tenant?
+- What operation, resource, and outcome occurred?
+- When, and from which workload/region?
+- Were policy overrides or break-glass used?
+- What data was exported, deleted, or restored?
+- Does the event carry a correlation ID for investigations?
 
-Không lưu secret hoặc toàn bộ nội dung nhạy cảm trong audit một cách tùy tiện. Phân quyền truy cập audit log phải tách khỏi tenant data khi cần, với retention phù hợp.
+Never dump secrets or arbitrary sensitive contents into audits. Segregate audit log access from tenant data access where needed, under defined retention.
 
-## 28. SLO, billing, quota và cost attribution
+## 28. SLOs, Billing, Quotas, and Cost Attribution
 
-Multi-tenancy cần chia chi phí và hiệu năng:
-- Request rate, successful throughput, latency và error rate theo tier/tenant khi có thể.
-- DB QPS, connections, storage bytes, I/O, backup volume.
-- Broker messages, queue lag, job runtime.
-- Object storage bytes/requests và egress.
-- External API usage, AI tokens hoặc compute seconds khi phù hợp.
-- Cache memory và hit ratio.
+Multi-tenancy requires attributing cost and performance:
+- Request rates, throughput, latency, and error rates per tier/tenant where feasible.
+- DB QPS, connections, storage bytes, I/O, and backup volume.
+- Broker messages, queue lag, and job runtimes.
+- Object storage bytes/requests and egress.
+- External API usage, AI tokens, or compute seconds where relevant.
+- Cache memory and hit ratios.
 
-**Billing metrics** cần nguồn đếm bền và audit đủ rõ; không nhất thiết dùng Prometheus metrics có thể scrape thiếu mẫu làm cơ sở tính tiền. Với hoạt động cần chính xác, có thể ghi durable usage events/idempotent aggregations.
+**Billing metrics** need durable, auditable counters; scraped Prometheus time series that can drop samples are not always suitable as billing sources of truth. Emit durable usage events / idempotent aggregations for high-precision billing.
 
-### 28.1. SLO theo tenant tier
+### 28.1. SLOs by tenant tier
 
-Ví dụ tier Enterprise cam kết p95 thấp và RTO ngắn hơn tier Standard. Nếu tất cả đều dùng một shared DB không có quota, workload của tenant lớn có thể khiến tier khác vi phạm SLO. Chiến lược isolation tier cần gắn với capacity planning và chính sách throttle/migration.
+Enterprise tiers may guarantee lower p95 and shorter RTOs than Standard tiers. If all tenants share one unthrottled DB, big-tenant bursts breach other tiers' SLOs. Tie isolation tiers directly to capacity planning, throttling, and upgrade/migration policies.
 
-Không suy ra chỉ cần database riêng là đạt SLA tốt hơn: ứng dụng, DNS, IAM, network, broker và external provider còn có thể chung failure domain.
+Never assume a dedicated DB alone delivers a higher SLA: apps, DNS, IAM, networks, brokers, and external providers can still share failure domains.
 
-## 29. Backup/DR nhiều khách thuê: lỗi toàn vùng và lỗi một tenant
+## 29. Multi-Tenant Backup/DR: Regional Outages vs. Single-Tenant Incidents
 
-Có hai lớp phục hồi:
-1. **Platform disaster:** mất vùng, mất cluster, compromised shared account. Cần phục hồi nhiều tenant theo thứ tự nghiệp vụ và RTO/RPO.
-2. **Tenant-specific incident:** tenant xóa nhầm dữ liệu, bị tấn công credential, yêu cầu restore một bộ dữ liệu. Cần phục hồi tenant đó mà không làm hại tenant khác.
+Two recovery classes exist:
+1. **Platform disaster:** region loss, cluster failure, compromised shared account. Recover many tenants in business priority order within RTO/RPO.
+2. **Tenant-specific incident:** tenant accidentally deletes data, credential compromise, or targeted restore request. Recover that tenant without harming others.
 
-Trong shared database, tenant restore cần bản sao tạm và trích xuất. Trong dedicated database, restore dễ cô lập hơn nhưng phải khớp các hệ thống ngoài như object storage, search và event broker. Khi khôi phục tenant B về 10:00 mà billing event đã chạy tới 10:10, cần reconciliation tránh gửi hóa đơn trùng.
+In shared databases, single-tenant restores require isolated staging restores and extraction. In dedicated databases, restores isolate cleanly, yet must still reconcile external systems like object storage, search, and brokers. Restoring Tenant B to 10:00 while billing events ran until 10:10 requires reconciliation to prevent duplicate invoices.
 
-### 29.1. Thử khôi phục theo isolation tier
+### 29.1. Rehearsing restores by isolation tier
 
-Một DR drill tốt cần chứng minh:
-- RTO/RPO theo tenant/tier đã đặt.
-- Backup có thể giải mã và dùng được.
-- Chỉ dữ liệu tenant mục tiêu được restore.
-- Không phá tenant khác trên shared DB/cluster.
-- Search, cache, file, queue và analytics được cập nhật tương thích.
-- Event replay idempotent, tránh side effect lặp.
-- Tenant routing và permission đúng sau khi phục hồi.
+A solid DR drill proves:
+- Target RTO/RPO met per tenant/tier.
+- Backups decrypt and restore cleanly.
+- Only target tenant data is restored.
+- Other tenants on shared DBs/clusters remain untouched.
+- Search, caches, files, queues, and analytics resynchronize compatibly.
+- Event replays stay idempotent without duplicate side effects.
+- Tenant routing and permissions work accurately post-recovery.
 
-## 30. Threat model: các đường rò dữ liệu thường gặp
+## 30. Threat Model: Common Data Leakage Vectors
 
-| Đường rò | Ví dụ | Kiểm soát |
+| Leak Vector | Example | Control |
 | --- | --- | --- |
-| Bỏ tenant predicate | `SELECT * FROM orders WHERE order_id=?` | RLS, repository API, test |
-| Client giả mạo tenant | `X-Tenant-Id: tenant-B` | Membership và auth từ token đáng tin |
-| JOIN không giữ tenant key | order A trỏ customer B | Composite FK và query scope |
-| ThreadLocal không cleanup | Worker tái dùng context tenant trước | `finally`, context propagation đúng |
-| Connection pooling session leak | search_path/session setting còn tenant A | Transaction-local scope/reset |
-| Cache key thiếu tenant | product:42 dùng cho hai tenant | Key canonical, ACL và cache policy |
-| CDN cache response private | Response B phục vụ cho A | Cache-Control/Vary và auth |
-| Object storage URL sai scope | Signed URL cho invoice B | Ownership check và short-lived URL |
-| Consumer dùng tenant từ payload giả | Event ghi chéo database | Producer auth, schema/ACL và authorization |
-| Search index thiếu tenant filter | Search trả tài liệu tenant khác | Server-enforced filter/index policy |
-| Analytics export không kiểm soát | Support tải toàn bộ khách hàng | Scope, approval và audit |
-| Shared backup permissions | Operator tenant A truy cập backup B | IAM, encryption và backup boundary |
-| Tenant migration cutover sai | Instance vẫn ghi source cũ | Placement version/fencing |
-| Admin console quá quyền | Hỗ trợ xem mọi tenant mặc định | Least privilege, break-glass, audit |
+| Missing tenant predicate | `SELECT * FROM orders WHERE order_id=?` | RLS, repository APIs, tests |
+| Client-spoofed tenant | `X-Tenant-Id: tenant-B` | Verified membership and auth from trusted tokens |
+| JOIN dropping tenant key | Order A points to Customer B | Composite FKs and query scoping |
+| Uncleaned `ThreadLocal` | Worker reuses prior tenant context | `finally` cleanup, proper context propagation |
+| Connection pool session leak | Leftover `search_path`/session variable for A | Transaction-local scope/resets |
+| Cache key missing tenant | `product:42` shared across tenants | Canonical keys, ACLs, cache policies |
+| CDN caching private responses | B's response served to A | `Cache-Control`/`Vary` and authorization |
+| Wrong-scope object storage URL | Signed URL for B's invoice | Ownership checks and short-lived URLs |
+| Consumer trusting forged payload tenant | Event writes cross-database | Producer auth, schemas/ACLs, authorization |
+| Search index missing tenant filter | Search returns other tenant's docs | Server-enforced filters/index policies |
+| Uncontrolled analytics exports | Support downloads all customers | Scoping, approvals, and audits |
+| Shared backup permissions | Tenant A operator reads B's backup | IAM, encryption, and backup boundaries |
+| Broken tenant migration cutover | App instances still write to old source | Placement versions and fencing |
+| Over-privileged admin console | Support views all tenants by default | Least privilege, break-glass, audits |
 
-Threat model còn cần xét side channels như response time/count/facet cho phép suy ra tồn tại dữ liệu tenant khác. Việc lọc kết quả cuối sau khi truy vấn/search tất cả dữ liệu có thể vẫn lộ aggregate count, suggestion hoặc lỗi khác biệt. Enforce scope **tại thời điểm truy vấn**, không chỉ sau khi lấy dữ liệu.
+Threat models must also address side channels such as response timings, counts, or facets revealing the existence of another tenant's records. Filtering results only after fetching/searching globally can still leak aggregate counts, autocomplete suggestions, or error differentials. Enforce tenant scope **at query time**, never solely post-fetch.
 
-## 31. Ví dụ thiết kế đầy đủ: nền tảng quản lý đơn hàng SaaS
+## 31. Complete Design Example: SaaS Order Management Platform
 
-Giả sử một nền tảng có 12.000 tenant nhỏ, 120 tenant vừa và 8 tenant enterprise.
+Suppose a platform serves 12,000 small tenants, 120 mid-sized tenants, and 8 enterprise tenants.
 
-### 31.1. Phân tier
+### 31.1. Tiering
 
-**Standard:** shared PostgreSQL tables, RLS, tenant ID ở PK/FK/index; rate limit và quota job. **Growth:** có thể đặt trên shard riêng hoặc schema/DB riêng nếu tải cao. **Enterprise:** database/cluster riêng theo hợp đồng; secret/backup/retention riêng, có thể yêu cầu region và KMS key riêng.
+**Standard:** shared PostgreSQL tables, RLS, `tenant_id` in PKs/FKs/indexes; rate limits and job quotas. **Growth:** dedicated shards or schemas/DBs when load warrants. **Enterprise:** contractually dedicated DBs/clusters, dedicated secrets/backups/retention, optional dedicated regions and KMS keys.
 
-Đây là phương án minh họa. Số lượng tenant không tự quyết định tier; workload, dữ liệu và compliance cần được đánh giá.
+This setup is illustrative. Tenant count alone never dictates tiers; evaluate workload, data sensitivity, and compliance.
 
-### 31.2. Đường yêu cầu tạo đơn
+### 31.2. Order creation path
 
-1. Client gửi JWT có danh tính user; tenant được chọn trong endpoint hoặc session.
-2. Gateway xác thực chữ ký/issuer/audience và chuyển identity đáng tin.
-3. Order-service xác minh user còn thuộc tenant và có `orders:create`.
-4. Tenant directory xác định placement và trạng thái Active.
-5. Data layer chọn database/transaction; shared DB đặt RLS tenant context.
-6. Order được ghi với tenant ID từ trusted context, composite constraint bảo vệ quan hệ.
-7. Transaction lưu outbox event cùng tenant ID và aggregate ID.
-8. Event relay publish tới broker với identity tin cậy.
-9. Worker inventory xử lý với tenant scope, idempotency và quota.
-10. Response, audit và telemetry ghi tenant/tier/operation ở mức cần thiết.
+1. Client sends JWT identifying the user; tenant is selected in endpoint or session.
+2. Gateway verifies signature/issuer/audience and forwards trusted identity.
+3. `order-service` verifies active tenant membership and `orders:create`.
+4. Tenant directory resolves placement and `Active` status.
+5. Data layer selects DB/transaction; shared DBs set transaction-local RLS context.
+6. Order persists with `tenant_id` from trusted context; composite constraints enforce relations.
+7. Same transaction stores outbox event carrying `tenantId` and `aggregateId`.
+8. Event relay publishes to broker under trusted producer identity.
+9. Inventory worker processes within tenant scope, enforcing idempotency and quotas.
+10. Response, audit, and telemetry log minimal tenant/tier/operation info.
 
-### 31.3. Đường đọc qua cache
+### 31.3. Cached read path
 
-1. Handler yêu cầu `orders:read`.
-2. Cache key có tenant ID, resource ID và phiên bản nếu cần.
-3. Nếu miss, query database theo tenant context.
-4. Application kiểm tra quyền trong tenant, không chỉ membership.
-5. Response private không được shared CDN lưu sai.
-6. Trace/log có correlation để điều tra, không nhúng dữ liệu nhạy cảm.
+1. Handler requires `orders:read`.
+2. Cache key includes `tenantId`, `resourceId`, and version if needed.
+3. On cache miss, query DB under tenant context.
+4. Application checks in-tenant permissions, not just membership.
+5. Private responses prevent shared CDN caching.
+6. Traces/logs carry correlation IDs without embedding sensitive data.
 
-### 31.4. Khi tenant Enterprise tăng gấp 10 lần
+### 31.4. When an Enterprise tenant grows 10x
 
-Quan sát per-tenant/tier SLO, pool pending, DB I/O, queue lag và chi phí. Nếu dùng shared pool bị ảnh hưởng, lập kế hoạch chuyển tenant sang database riêng qua snapshot + CDC + fencing + placement cutover. Sau đó chạy kiểm tra dữ liệu và traffic, theo dõi cùng digest/config version và cập nhật backup/DR.
+Monitor per-tenant/tier SLOs, pool contention, DB I/O, queue lag, and cost. If shared pools strain, schedule migration to a dedicated DB via snapshot + CDC + fencing + placement cutover. Validate data parity and traffic, track config/digest versions, and update backups/DR.
 
-## 32. Quy trình chọn kiến trúc từ đầu
+## 32. Step-by-Step Architecture Selection Process
 
-**Bước 1 — Xác định tenant model.** Tenant đại diện ai, user có thể thuộc bao nhiêu tenant, quyền nào là global, quyền nào thuộc tenant?
+**Step 1 — Define the tenant model.** Who does a tenant represent, how many tenants can a user join, which permissions are global vs. tenant-scoped?
 
-**Bước 2 — Phân loại dữ liệu và hành vi.** Bản ghi nào private, shared reference, sensitive; có cross-tenant analytics không; luồng nào phải cô lập mạnh?
+**Step 2 — Classify data and behaviors.** Which records are private, shared reference, or sensitive; is cross-tenant analytics needed; which flows need hard isolation?
 
-**Bước 3 — Định lượng scale.** Số tenant hiện tại/dự kiến, phân bố dữ liệu, top tenant traffic, burst, connections, growth và backup volume.
+**Step 3 — Quantify scale.** Current/projected tenants, data skew, top-tenant traffic, bursts, connections, growth, and backup volume.
 
-**Bước 4 — Xác định contract.** Data residency, retention, RTO/RPO, availability, security, export/restore riêng.
+**Step 4 — Pin down contracts.** Data residency, retention, RTO/RPO, availability, security, dedicated exports/restores.
 
-**Bước 5 — Chọn isolation tier.** Shared table/RLS, schema, database, cluster/account hoặc hybrid, có đường nâng cấp từ tier thấp lên cao.
+**Step 5 — Select isolation tiers.** Shared tables/RLS, schemas, databases, clusters/accounts, or hybrid with clear upgrade paths.
 
-**Bước 6 — Thiết kế trust boundary.** Tenant identity, membership, authorization, DB role, routing directory, credential/key và audit.
+**Step 6 — Design trust boundaries.** Tenant identity, membership, authorization, DB roles, routing directory, credentials/keys, and audits.
 
-**Bước 7 — Bao phủ mọi bản sao dữ liệu.** Database, cache, message, object storage, search, analytics, logs, backup và hỗ trợ khách hàng.
+**Step 7 — Cover every data copy.** Databases, caches, messages, object storage, search, analytics, logs, backups, and customer support tooling.
 
-**Bước 8 — Tự động hóa lifecycle.** Provisioning, schema migration, credential rotation, billing/quota, suspend, export, offboarding, restore.
+**Step 8 — Automate lifecycle.** Provisioning, schema migrations, credential rotation, billing/quotas, suspension, exports, offboarding, and restores.
 
-**Bước 9 — Kiểm thử failure modes.** Cross-tenant access, pooled context leak, missing tenant predicate, hot tenant, out-of-order event, migration cutover, restore.
+**Step 9 — Test failure modes.** Cross-tenant access, pooled context leaks, missing tenant predicates, hot tenants, out-of-order events, migration cutovers, and restores.
 
-**Bước 10 — Gắn với vận hành.** Per-tier SLO, alert/noisy neighbor, capacity, compliance evidence và diễn tập.
+**Step 10 — Tie into operations.** Per-tier SLOs, noisy-neighbor alerts, capacity planning, compliance evidence, and drills.
 
-## 33. Bài tập thực hành
+## 33. Practice Exercise
 
-Một công ty SaaS quản lý đơn hàng cho nhiều cửa hàng có:
-- Một PostgreSQL database, bảng orders không có tenant_id trong PK.
-- API dùng `X-Tenant-Id` do frontend gửi, chưa kiểm membership.
-- Redis key dạng `order:{orderId}`.
-- Kafka shared topic với event không chứa tenantId.
-- Background job dùng một ThreadLocal tenant context nhưng không cleanup.
-- Support agent có quyền SELECT mọi bảng để xử lý ticket.
-- Khách hàng lớn yêu cầu database riêng và restore dữ liệu trong 30 phút.
+A multi-store SaaS order-management company has:
+- One PostgreSQL database where `orders` lacks `tenant_id` in its PK.
+- An API accepting `X-Tenant-Id` from the frontend without checking membership.
+- Redis keys formatted `order:{orderId}`.
+- A shared Kafka topic carrying events without `tenantId`.
+- Background jobs using a `ThreadLocal` tenant context with no cleanup.
+- Support agents holding `SELECT` on all tables to resolve tickets.
+- Large customers demanding dedicated databases and 30-minute data restores.
 
-**Yêu cầu A — Threat model:** liệt kê ít nhất 6 đường rò hoặc sai scope dữ liệu; phân loại theo API, DB, cache, event, worker và operation.
+**Task A — Threat model:** list at least 6 data-leak or scope-violation paths categorized across API, DB, cache, event, worker, and operations.
 
-**Yêu cầu B — Thiết kế schema:** viết PK/FK/index có tenant_id cho orders/customers; giải thích lợi ích của composite FK và RLS.
+**Task B — Schema design:** write PK/FK/indexes with `tenant_id` for `orders`/`customers`; explain the value of composite FKs and RLS.
 
-**Yêu cầu C — Auth:** mô tả cách backend xác minh tenant membership và không tin header tùy ý; thiết kế với user thuộc nhiều tenant.
+**Task C — Auth:** describe how the backend verifies tenant membership instead of trusting arbitrary headers, including multi-tenant users.
 
-**Yêu cầu D — Isolation tier:** đề xuất shared-table cho nhóm nhỏ và dedicated DB cho nhóm lớn; đưa ra tiêu chí chuyển tenant gồm load, residency, RTO/RPO và cost.
+**Task D — Isolation tiers:** propose shared-table for small tenants and dedicated DBs for large ones; list migration criteria covering load, residency, RTO/RPO, and cost.
 
-**Yêu cầu E — Cô lập bản sao:** viết key Redis, event envelope, object storage policy và search filter để không lẫn tenant.
+**Task E — Copy isolation:** write Redis keys, event envelopes, object storage policies, and search filters preventing tenant mixing.
 
-**Yêu cầu F — Cutover:** mô tả snapshot, incremental sync, fencing, placement version, reconcile, rollback window khi chuyển tenant lớn sang DB riêng.
+**Task F — Cutover:** describe snapshot, incremental sync, fencing, placement versioning, reconciliation, and rollback windows when moving a big tenant to a dedicated DB.
 
-**Yêu cầu G — Vận hành:** thiết kế quotas, alert, support break-glass và tenant-specific restore không tác động tenant khác.
+**Task G — Operations:** design quotas, alerts, support break-glass, and single-tenant restores that do not affect other tenants.
 
-Một kết quả thuyết phục phải nêu được **nguồn tenant identity đáng tin**, **ranh giới dữ liệu được thực thi ở đâu**, **những lớp có thể lộ dữ liệu dù database đã tách**, và **cách chứng minh tenant migration/restore là đúng**.
+A strong solution identifies **trusted tenant identity sources**, **where boundaries are enforced**, **layers that still leak data even with split DBs**, and **how tenant migrations and restores are verified**.
 
-## 34. Câu hỏi tự kiểm tra
+## 34. Self-Check Questions
 
-1. Tenant khác user và workspace như thế nào?
-2. Vì sao `WHERE tenant_id = ?` trong application không đủ làm ranh giới bảo mật duy nhất?
-3. Sự khác nhau giữa shared table, schema riêng, database riêng và instance riêng là gì?
-4. Một database riêng trên shared instance có bảo đảm cách ly CPU/I/O không?
-5. RLS trong PostgreSQL bảo vệ gì và khi nào role có thể bypass?
-6. Tại sao setting tenant ở connection session và không reset lại nguy hiểm?
-7. Vì sao token hợp lệ chưa đủ để chọn bất kỳ tenant ID?
-8. Khi user thuộc nhiều tenant, cách nào tránh frontend cache hiển thị dữ liệu tenant trước?
-9. Search index và CDN có thể làm lộ dữ liệu dù SQL đã đúng như thế nào?
-10. Tại sao tenant ID trong event payload cần kiểm tra provenance/producer?
-11. Nguy cơ noisy neighbor tồn tại ở những shared resources nào?
-12. Vì sao không nên gắn tenant ID không kiểm soát vào mọi Prometheus metric?
-13. Tenant-level restore khó hơn trong shared-table vì sao?
-14. Vì sao replication và backup không tự đồng nghĩa với khả năng restore độc lập một tenant?
-15. Điều gì khiến tenant migration dual-write bị mất consistency?
-16. Kiến trúc hybrid cần tenant directory và placement revision để làm gì?
-17. Data residency bao gồm những bản sao ngoài primary database nào?
-18. Những điều kiện nào khiến “dedicated database” vẫn không đáp ứng yêu cầu security?
-19. Khi xóa tenant, vì sao phải xét cache, warehouse, object storage, event và backup?
-20. Khi nào nên chọn dedicated cluster thay vì shared-table có RLS?
+1. How does a tenant differ from a user and a workspace?
+2. Why is `WHERE tenant_id = ?` in application code insufficient as the sole security boundary?
+3. What differentiates shared tables, separate schemas, separate databases, and separate instances?
+4. Does a separate logical DB on a shared instance guarantee CPU/I/O isolation?
+5. What does PostgreSQL RLS protect, and when can roles bypass it?
+6. Why is setting a tenant on a connection session without resetting dangerous?
+7. Why does a valid token not justify selecting any arbitrary tenant ID?
+8. When users belong to multiple tenants, how do you prevent frontend caches from flashing the previous tenant's data?
+9. How can search indexes and CDNs leak data even when SQL queries are correct?
+10. Why must `tenantId` in event payloads have provenance/producer checks?
+11. Across which shared resources do noisy-neighbor risks appear?
+12. Why should you avoid attaching unbounded tenant IDs to every Prometheus metric?
+13. Why is tenant-level restore harder in shared tables?
+14. Why do replication and backups not automatically yield independent single-tenant restores?
+15. What causes tenant migration dual-writes to lose consistency?
+16. Why do hybrid architectures need a tenant directory and placement revisions?
+17. Which copies beyond the primary DB fall under data residency?
+18. Under what conditions does a "dedicated database" still fail security requirements?
+19. When deleting a tenant, why must caches, warehouses, object storage, events, and backups be handled?
+20. When should you pick a dedicated cluster over shared tables with RLS?
 
-## 35. Tổng kết
+## 35. Summary
 
-**Kiến trúc multi-tenancy là thiết kế ranh giới dữ liệu, quyền và tài nguyên cho nhiều khách hàng trên một nền tảng.** Shared-table tối ưu chi phí và tốc độ mở rộng số tenant nhưng đòi hỏi tenant enforcement chặt từ identity, schema, RLS tới mọi bản sao dữ liệu. Schema-per-tenant và database-per-tenant tăng khả năng phân tách, nhưng tạo chi phí quản lý namespace, connection, migration và backup. Dedicated cluster/account cho phép ranh giới mạnh hơn nhưng phải đánh đổi chi phí và độ phức tạp vận hành.
+**Multi-tenant architecture is the discipline of designing data, permission, and resource boundaries for multiple customers on one platform.** Shared tables optimize cost and onboarding speed while demanding strict tenant enforcement from identity, schemas, and RLS across every data copy. Schema-per-tenant and database-per-tenant improve separation while adding namespace, connection, migration, and backup management overhead. Dedicated clusters/accounts provide the strongest boundaries at higher cost and operational complexity.
 
-Không có một mức cô lập tối ưu cho mọi tenant. Lựa chọn cần dựa trên **độ nhạy dữ liệu, yêu cầu compliance/residency, quy mô, noisy neighbor, khả năng khôi phục, chi phí và năng lực tự động hóa**. Mô hình hybrid thường hữu ích khi nền tảng phục vụ cả hàng nghìn tenant nhỏ và một số khách hàng lớn.
+No single isolation level fits every tenant. Base decisions on **data sensitivity, compliance/residency, scale, noisy neighbors, recoverability, cost, and automation maturity**. Hybrid models frequently excel when serving both thousands of small tenants and a handful of enterprise customers.
 
-Một hệ thống thực sự an toàn không chỉ ngăn `SELECT` xuyên tenant, mà còn bảo vệ cache, file, event, search, analytics, backup, log và đường hỗ trợ vận hành. Tenant ID phải bắt nguồn từ identity đã được kiểm chứng, được truyền và quản lý đúng ngữ cảnh qua microservices; mọi quyền truy cập và chuyển vị trí dữ liệu cần có audit, test và khả năng phục hồi. Khi các điều kiện đó được giải quyết ngay trong kiến trúc, nền tảng có thể tăng số tenant và đáp ứng những cấp độ cô lập khác nhau mà không đánh mất tính nhất quán và an toàn dữ liệu.
+A genuinely secure system prevents not only cross-tenant `SELECT`s, but also safeguards caches, files, events, search, analytics, backups, logs, and operational support paths. Tenant IDs must originate from verified identity, flow cleanly with proper context across services, and back every access and relocation with audits, tests, and recoverability. When these foundations are built into the architecture, the platform can scale tenant counts and isolation tiers without sacrificing data consistency or security.

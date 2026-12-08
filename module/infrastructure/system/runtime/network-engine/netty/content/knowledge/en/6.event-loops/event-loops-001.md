@@ -1,21 +1,21 @@
-# Một EventLoop quản lý nhiều Channel như thế nào
+# How One EventLoop Manages Multiple Channels
 
-Trong Netty, **một `EventLoop` có thể quản lý hàng trăm hoặc hàng nghìn `Channel` mà không tạo một thread riêng cho từng kết nối**. Thay vì chờ từng socket một cách tuần tự hoặc dùng một thread bị chặn ở mỗi socket, EventLoop đợi thông báo I/O của nhiều channel, xử lý những channel đang sẵn sàng, chạy tác vụ đã xếp lịch rồi quay lại chờ sự kiện tiếp theo.
+In Netty, **a single `EventLoop` can manage hundreds or thousands of `Channel` instances without creating a separate thread for each connection**. Instead of waiting on each socket sequentially or dedicating a blocked thread to every socket, the EventLoop waits for I/O notifications across multiple channels, processes those that are ready, runs scheduled/queued tasks, and then returns to wait for the next events.
 
-Đó là nền tảng của mô hình **Reactor** mà module `RUNTIME_NETWORK_ENGINE_NETTY` sử dụng để xây dựng client/server bất đồng bộ. Hiểu vòng lặp này giúp bạn thiết kế handler không chặn, quản lý `ByteBuf` đúng vòng đời, phối hợp codec, backpressure và TLS, đồng thời hiểu vì sao một thao tác chậm trên **một kết nối** có thể làm chậm **nhiều kết nối khác**.
+That is the foundation of the **Reactor** model that the `RUNTIME_NETWORK_ENGINE_NETTY` module uses to build asynchronous clients and servers. Understanding this loop helps you design non-blocking handlers, manage the `ByteBuf` lifecycle properly, coordinate codecs, backpressure, and TLS, and understand why a slow operation on **one connection** can slow down **many other connections**.
 
-## 1. Mô hình cốt lõi: multiplexing, không phải một thread cho mỗi socket
+## 1. Core Model: Multiplexing, Not One Thread per Socket
 
-Giả sử server có ba kết nối TCP:
+Suppose a server has three TCP connections:
 
-- `Channel A`: client đang gửi vài byte.
-- `Channel B`: client không gửi gì, vẫn giữ kết nối.
-- `Channel C`: client cần ghi tiếp phản hồi sau khi bộ đệm socket có chỗ.
+- `Channel A`: the client is sending a few bytes.
+- `Channel B`: the client sends nothing and keeps the connection open.
+- `Channel C`: the client needs to continue writing a response after socket buffer space becomes available.
 
-Với mô hình **một thread trên mỗi kết nối**, ba thread có thể chờ các socket tương ứng. Với Netty sử dụng NIO transport, một thread thuộc `NioEventLoop` dùng cơ chế **I/O multiplexing** của Java NIO để biết socket nào sẵn sàng.
+With a **one-thread-per-connection** model, three threads might wait on their respective sockets. With Netty using the NIO transport, a single thread belonging to a `NioEventLoop` uses Java NIO **I/O multiplexing** to determine which sockets are ready.
 
 ~~~text
-                MỘT WORKER NIO EVENTLOOP
+                 ONE WORKER NIO EVENTLOOP
              ┌─────────────────────────────┐
              │ Thread: nioEventLoop-1      │
              │                             │
@@ -29,56 +29,56 @@ Với mô hình **một thread trên mỗi kết nối**, ba thread có thể ch
                             │
                ┌────────────┴─────────────┐
                ▼                          ▼
-        pipeline Channel A         pipeline Channel C
-        channelRead(...)           xử lý write pending
+        Channel A pipeline         Channel C pipeline
+        channelRead(...)           handle pending write
                │
-        handler ứng dụng
+        application handler
 
-        Channel B không có I/O sẵn sàng:
-        EventLoop không cần chờ riêng cho B.
+        Channel B has no ready I/O:
+        EventLoop does not need to wait separately for B.
 ~~~
 
-EventLoop xử lý các sự kiện của từng channel theo lượt trên thread mà nó quản lý. Khi `Channel B` đang rảnh, việc chờ B không chiếm một thread riêng. Khi B có dữ liệu, nó được đánh thức qua cơ chế readiness và được xử lý ở một lượt của vòng lặp.
+The EventLoop processes events for each channel in turns on the thread it manages. When `Channel B` is idle, waiting on B does not occupy a dedicated thread. When B has data, it is woken up via the readiness mechanism and processed during a turn of the loop.
 
-**Ba điều cần phân biệt:**
+**Three things to distinguish:**
 
-1. **Một EventLoop → nhiều Channel:** đúng trong mô hình vận hành thông thường; mỗi EventLoop được thiết kế để quản lý nhiều channel.
-2. **Một Channel → một EventLoop tại một thời điểm:** channel được đăng ký với một EventLoop, thông thường giữ nguyên EventLoop đó trong suốt vòng đời đăng ký.
-3. **Một EventLoop → một thread thực thi sự kiện tại một thời điểm:** các callback I/O của những channel gắn với loop được tuần tự hóa trên thread đó theo mặc định; không có nghĩa toàn hệ thống chỉ có một thread, hay một channel không bao giờ được tác vụ từ thread khác truy cập.
+1. **One EventLoop → many Channels:** true in normal operation; each EventLoop is designed to manage multiple channels.
+2. **One Channel → one EventLoop at a time:** a channel is registered with one EventLoop and normally stays on that EventLoop throughout the lifetime of its registration.
+3. **One EventLoop → one event-execution thread at a time:** I/O callbacks of the channels bound to a loop are serialized on that thread by default; this does not mean the entire system has only one thread, or that a channel is never accessed by tasks from another thread.
 
-Tính chất thứ ba giúp đơn giản hóa **trạng thái riêng cho một channel**, nhưng không khiến trạng thái dùng chung giữa nhiều channel trở nên thread-safe. Đặc biệt, nếu pipeline có handler gắn với `EventExecutorGroup` riêng, callback của handler đó có thể chạy trên executor khác.
+The third property simplifies **per-channel state**, but it does not make state shared across multiple channels thread-safe. In particular, if a pipeline has a handler attached to a dedicated `EventExecutorGroup`, callbacks of that handler may run on a different executor.
 
-## 2. EventLoop, EventLoopGroup, Channel và Selector liên hệ ra sao?
+## 2. How Do EventLoop, EventLoopGroup, Channel, and Selector Relate?
 
-| Thành phần | Vai trò | Ai quản lý? |
+| Component | Role | Who manages it? |
 | --- | --- | --- |
-| `Channel` | Đại diện một kết nối TCP, socket UDP, listening socket hoặc một transport khác | Netty cung cấp abstraction, ứng dụng quyết định cách sử dụng |
-| `EventLoop` | Điều phối I/O và các tác vụ liên quan cho những channel được đăng ký với loop | Netty |
-| `EventLoopGroup` | Tập EventLoop, chọn EventLoop khi đăng ký channel và quản lý vòng đời các loop | Netty, ứng dụng cấu hình quy mô |
-| `NioEventLoop` | EventLoop của NIO transport, thường có một `Selector` để theo dõi nhiều Java NIO channel | Netty |
-| `ChannelPipeline` | Chuỗi handler nhận các sự kiện đọc/ghi, lỗi và trạng thái kết nối | Netty điều phối; ứng dụng cấu hình handler, thứ tự và logic |
-| `ChannelHandlerContext` | Ngữ cảnh của một handler trong pipeline, hỗ trợ truyền event, ghi dữ liệu và truy cập executor | Netty |
-| `ChannelFuture` | Kết quả của thao tác bất đồng bộ như bind, connect, write, close | Netty cung cấp; ứng dụng xử lý kết quả |
+| `Channel` | Represents a TCP connection, UDP socket, listening socket, or another transport | Netty provides the abstraction; the application decides how to use it |
+| `EventLoop` | Dispatches I/O and related tasks for the channels registered to the loop | Netty |
+| `EventLoopGroup` | A set of EventLoops; selects an EventLoop when registering a channel and manages loop lifecycles | Netty; the application configures sizing |
+| `NioEventLoop` | The EventLoop of the NIO transport, typically owning a `Selector` to monitor multiple Java NIO channels | Netty |
+| `ChannelPipeline` | A chain of handlers receiving read/write events, errors, and connection state changes | Netty dispatches; the application configures handlers, ordering, and logic |
+| `ChannelHandlerContext` | The context of a handler in a pipeline, supporting event propagation, writing data, and accessing its executor | Netty |
+| `ChannelFuture` | The result of an asynchronous operation such as bind, connect, write, or close | Netty provides it; the application handles the result |
 
-Với NIO transport, EventLoop dùng `Selector` để theo dõi readiness thay vì gọi `read()` chặn tại mỗi socket. Java NIO sử dụng `SelectionKey` để biểu diễn các sự kiện như `OP_ACCEPT`, `OP_READ`, `OP_WRITE`. Netty quản lý chi tiết đăng ký key, chọn channel sẵn sàng và thực hiện đọc/ghi để handler chỉ cần xử lý callback đã được nâng lên mức cao hơn.
+With the NIO transport, the EventLoop uses a `Selector` to monitor readiness instead of calling a blocking `read()` on each socket. Java NIO uses `SelectionKey` to represent events such as `OP_ACCEPT`, `OP_READ`, and `OP_WRITE`. Netty manages key registration, selecting ready channels, and performing reads/writes so handlers only need to process higher-level callbacks.
 
-Không nên đồng nhất toàn bộ Netty với `Selector`: các transport như epoll/kqueue hoặc in-memory `EmbeddedChannel` có cách thực thi khác. Mô hình “EventLoop quản lý nhiều Channel” vẫn là điểm chung quan trọng, còn chi tiết theo dõi I/O phụ thuộc transport.
+You should not equate all of Netty with `Selector`: transports such as epoll/kqueue or in-memory `EmbeddedChannel` have different implementations. The "EventLoop manages multiple Channels" model remains the key commonality, while I/O monitoring details depend on the transport.
 
-### Tại sao cần cả boss và worker EventLoop?
+### Why Are Both Boss and Worker EventLoops Needed?
 
-Trong TCP server điển hình, `ServerBootstrap` sử dụng **boss EventLoopGroup** để xử lý listening channel (chủ yếu là accept) và **worker EventLoopGroup** để xử lý những child channel đã được accept:
+In a typical TCP server, `ServerBootstrap` uses a **boss EventLoopGroup** to handle the listening channel (primarily accept) and a **worker EventLoopGroup** to handle accepted child channels:
 
 ~~~text
                         ServerBootstrap
                               │
-               listening Channel (cổng 9000)
+               listening Channel (port 9000)
                               │
                        boss EventLoop
                          accept TCP
                               │
                  child Channels A, B, C, D ...
                               │
-                      đăng ký với worker
+                      register with worker
                               │
                      worker EventLoopGroup
                            /       \
@@ -90,28 +90,28 @@ Trong TCP server điển hình, `ServerBootstrap` sử dụng **boss EventLoopGr
                   pipeline A/C     pipeline B/D
 ~~~
 
-Sơ đồ minh họa một **cách phân bố khả dĩ**; phân công thực tế phụ thuộc số worker và chiến lược chọn EventLoop của group. Khi một child channel được đăng ký, Netty gán nó vào một worker EventLoop. Channel đó không cần sở hữu thread riêng. Một worker có thể nhận thêm nhiều child channel khác.
+The diagram illustrates one **possible distribution**; actual assignment depends on the number of workers and the group's EventLoop selection strategy. When a child channel is registered, Netty assigns it to a worker EventLoop. That channel does not need its own thread. A single worker can accept many more child channels.
 
-Boss/worker là cách tổ chức thông thường của server dùng `ServerBootstrap`. Với client dùng `Bootstrap`, ứng dụng thường chỉ cần nhóm EventLoop phục vụ các connection chủ động tạo ra.
+Boss/worker is the standard organization for servers using `ServerBootstrap`. For clients using `Bootstrap`, an application typically only needs an EventLoop group serving outbound connections it initiates.
 
-## 3. Một vòng chạy của EventLoop thực sự làm gì?
+## 3. What Does One Iteration of an EventLoop Actually Do?
 
-Ở mức ý tưởng, EventLoop phải phối hợp **hai nhóm công việc**:
+Conceptually, an EventLoop must coordinate **two groups of work**:
 
-1. **I/O readiness:** xử lý connect/accept/read/write của các channel đã đăng ký.
-2. **Tác vụ trong hàng đợi:** chạy `execute(...)`, các tác vụ có lịch `schedule(...)` và các tác vụ nội bộ cần thực thi trên đúng EventLoop.
+1. **I/O readiness:** handling connect/accept/read/write for registered channels.
+2. **Queued tasks:** running `execute(...)`, scheduled tasks `schedule(...)`, and internal tasks that must run on the right EventLoop.
 
-Có thể hình dung phiên bản giản lược:
+You can picture a simplified version:
 
 ~~~java
-// PSEUDOCODE: mô hình ý tưởng, không phải mã nguồn Netty.
+// PSEUDOCODE: conceptual model, not Netty source code.
 while (!shutdown) {
     waitForIoReadinessOrPendingTasks();
 
     for (Channel channel : channelsWithReadyIo) {
         processNonBlockingIo(channel);
-        // Có thể kích hoạt channelRead(), channelActive(),
-        // channelWritabilityChanged(), ... trong pipeline.
+        // May trigger channelRead(), channelActive(),
+        // channelWritabilityChanged(), ... in the pipeline.
     }
 
     runPendingTasksWithConfiguredBudget();
@@ -119,43 +119,43 @@ while (!shutdown) {
 }
 ~~~
 
-**Thứ tự và ngân sách chạy I/O/task cụ thể không cố định như pseudocode trên**: các phiên bản và transport của Netty có chiến lược phân phối thời gian, tối ưu hóa và xử lý wake-up riêng. Ý chính là một vòng lặp có thể xử lý nhiều channel **từng lượt**, xen kẽ việc thực hiện task thay vì dành trọn thread để chờ một channel.
+**The exact ordering and I/O/task time budget are not fixed like the pseudocode above**: Netty versions and transports have their own time-allocation strategies, optimizations, and wake-up handling. The core idea is that a single loop can process multiple channels **in turns**, interleaved with running tasks, rather than dedicating the thread to wait on one channel.
 
-Một ví dụ theo dòng thời gian:
+A timeline example:
 
-| Thời điểm giả định | Trạng thái | Công việc của cùng EventLoop |
+| Hypothetical time | State | Work on the same EventLoop |
 | --- | --- | --- |
-| `t0` | A có dữ liệu | Đọc một số byte từ A, đẩy vào pipeline A |
-| `t1` | B vẫn im lặng | Không cần gọi handler của B khi không có event |
-| `t2` | C có thể ghi | Tiếp tục flush dữ liệu outbound còn chờ của C |
-| `t3` | Task của A đã được xếp lịch | Chạy callback/tác vụ khi đến lượt |
-| `t4` | B gửi dữ liệu | Đọc dữ liệu mới của B, gọi pipeline B |
+| `t0` | A has data | Read some bytes from A, push into pipeline A |
+| `t1` | B remains silent | No need to invoke B's handlers when there is no event |
+| `t2` | C is writable | Continue flushing pending outbound data of C |
+| `t3` | A's task was scheduled | Run callback/task when its turn comes |
+| `t4` | B sends data | Read B's new data, invoke pipeline B |
 
-Bảng chỉ biểu diễn **các lượt có thể xảy ra**, không cam kết thứ tự hoặc độ trễ cụ thể. Hệ điều hành có thể báo nhiều channel cùng sẵn sàng; Netty vẫn thực thi callbacks của từng channel theo trình tự trên cùng thread. Không có cam kết một channel được cấp một số mili giây cố định hay có ưu tiên công bằng tuyệt đối.
+The table only illustrates **possible turns**, without guaranteeing specific ordering or latencies. The OS may report multiple channels ready simultaneously; Netty still executes callbacks for each channel sequentially on the same thread. There is no guarantee that a channel is granted a fixed number of milliseconds or strict fairness.
 
-### Tại sao một lần đọc không tương ứng một thông điệp?
+### Why Does One Read Not Correspond to One Message?
 
-EventLoop đọc **byte** từ TCP socket khi socket sẵn sàng. TCP không lưu ranh giới giữa các lời gọi ghi của client. Một lượt `channelRead()` có thể chứa nửa bản tin hoặc nhiều bản tin. Pipeline cần frame decoder, ví dụ `LengthFieldBasedFrameDecoder`, trước khi đưa dữ liệu lên handler nghiệp vụ.
+The EventLoop reads **bytes** from a TCP socket when the socket is ready. TCP does not preserve boundaries between client write calls. A single `channelRead()` invocation may contain half a message or multiple messages. The pipeline needs a frame decoder, such as `LengthFieldBasedFrameDecoder`, before delivering data to business handlers.
 
-`channelReadComplete()` thông báo một chu kỳ đọc đã kết thúc, **không** có nghĩa đã đọc đủ một request. EventLoop quyết định khi nào đọc; giao thức ứng dụng quyết định khi nào một message hoàn chỉnh.
+`channelReadComplete()` signals that a read cycle has ended, **not** that a full request has been read. The EventLoop decides when to read; the application protocol decides when a message is complete.
 
-## 4. Vì sao Netty tránh được một thread cho mỗi connection?
+## 4. Why Does Netty Avoid One Thread per Connection?
 
-Trong Java NIO thuần, bạn có thể tự xây vòng lặp `Selector.select()`, duyệt selected keys, gọi `read()`/`write()`, quản lý hàng đợi gửi chưa hết và trạng thái connection. Netty làm những công việc nền tảng đó và biểu diễn kết quả qua `Channel`, `ChannelFuture`, `ChannelPipeline`.
+In plain Java NIO, you can build your own `Selector.select()` loop, iterate over selected keys, call `read()`/`write()`, and manage partial write queues and connection state. Netty performs that foundational work and exposes the result through `Channel`, `ChannelFuture`, and `ChannelPipeline`.
 
-Giả sử 10.000 TCP connection đang mở nhưng chỉ một tỷ lệ nhỏ gửi dữ liệu tại một thời điểm:
+Suppose 10,000 TCP connections are open, but only a small fraction send data at any given moment:
 
-- Với thread-per-connection, số thread rất lớn có thể tiêu thụ bộ nhớ stack và chi phí lập lịch đáng kể.
-- Với EventLoop, một số lượng nhỏ worker thread có thể quan sát nhiều connection và chỉ xử lý socket có I/O sẵn sàng.
-- Thời gian xử lý I/O của một EventLoop vẫn là **tài nguyên hữu hạn**. Nếu tất cả kết nối gửi dữ liệu liên tục, một worker vẫn có thể bị bão hòa.
+- With thread-per-connection, a huge thread count can consume substantial stack memory and scheduling overhead.
+- With EventLoops, a small number of worker threads can watch many connections and only process sockets with ready I/O.
+- An EventLoop's I/O processing time is still a **finite resource**. If all connections send data continuously, a worker can still become saturated.
 
-Không có công thức “một EventLoop luôn phục vụ đúng N kết nối”. Năng lực thực tế phụ thuộc kích thước payload, lưu lượng, công việc của handler, codec/TLS, số core CPU, hệ điều hành, bộ nhớ và các chính sách quản lý tải.
+There is no formula saying "one EventLoop always serves exactly N connections." Actual capacity depends on payload size, traffic rate, handler work, codec/TLS overhead, CPU cores, OS, memory, and load-management policies.
 
-## 5. Ví dụ thực hành: một worker EventLoop phục vụ nhiều client
+## 5. Practical Example: One Worker EventLoop Serving Multiple Clients
 
-Đoạn Java sau sử dụng Netty 4.x với **1 boss thread** và **1 worker EventLoop**. Mục tiêu cố ý là làm rõ mô hình chia sẻ: mở nhiều kết nối TCP đến cổng 9000 và quan sát rằng các child channel được điều phối bởi **cùng worker EventLoop**.
+The following Java snippet uses Netty 4.x with **1 boss thread** and **1 worker EventLoop**. The intentional goal is to make the sharing model clear: open multiple TCP connections to port 9000 and observe that the child channels are dispatched by **the same worker EventLoop**.
 
-Server trả lại **các byte đã nhận** (echo), không cố diễn giải mỗi `channelRead0()` là một thông điệp hoàn chỉnh. Với giao thức ứng dụng thực, hãy bổ sung framing/codec thích hợp.
+The server echoes back **the received bytes**, without trying to interpret every `channelRead0()` call as a complete message. For a real application protocol, add appropriate framing/codecs.
 
 ~~~java
 import io.netty.bootstrap.ServerBootstrap;
@@ -181,16 +181,16 @@ public final class SharedEventLoopEchoServer {
                     .childHandler(new ChannelInitializer<SocketChannel>() {
                         @Override
                         protected void initChannel(SocketChannel ch) {
-                            // Một handler instance mới cho mỗi Channel.
+                            // A new handler instance for each Channel.
                             ch.pipeline().addLast(new EchoHandler());
                         }
                     })
                     .bind(9000)
-                    .sync()                 // Chỉ main thread đợi bind.
+                    .sync()                 // Only main thread waits for bind.
                     .channel();
 
             System.out.println("Echo server listening on port 9000");
-            server.closeFuture().sync();     // Chỉ main thread đợi đóng.
+            server.closeFuture().sync();     // Only main thread waits for close.
         } finally {
             bossGroup.shutdownGracefully().sync();
             workerGroup.shutdownGracefully().sync();
@@ -217,10 +217,10 @@ public final class SharedEventLoopEchoServer {
         protected void channelRead0(
                 ChannelHandlerContext ctx, ByteBuf msg) {
 
-            // Netty gọi handler này trên worker EventLoop mặc định.
-            // retainedDuplicate tăng reference count: outbound giữ
-            // được buffer sau khi SimpleChannelInboundHandler tự
-            // release msg gốc khi callback kết thúc.
+            // Netty invokes this handler on the default worker EventLoop.
+            // retainedDuplicate increments reference count: outbound keeps
+            // the buffer after SimpleChannelInboundHandler auto-releases
+            // the original msg when the callback finishes.
             ctx.writeAndFlush(msg.retainedDuplicate())
                     .addListener(future -> {
                         if (!future.isSuccess()) {
@@ -232,58 +232,58 @@ public final class SharedEventLoopEchoServer {
         @Override
         public void exceptionCaught(
                 ChannelHandlerContext ctx, Throwable cause) {
-            // Trong production cần ghi log theo chính sách hệ thống.
+            // In production, log according to system policy.
             ctx.close();
         }
     }
 }
 ~~~
 
-**Khi chạy thử:** tạo nhiều kết nối TCP độc lập đến `localhost:9000` bằng client bất kỳ. Mỗi kết nối có `ChannelId` khác nhau; phần thông tin `loop` và tên worker thread được in ra giống nhau (với cấu hình một worker). Nếu thay bằng `new NioEventLoopGroup(2)`, nhiều channel có thể phân bố lên hai worker; không vì vậy mà mỗi channel có thread riêng.
+**When testing:** create multiple independent TCP connections to `localhost:9000` using any client. Each connection has a different `ChannelId`; the printed `loop` info and worker thread name are identical (with the single-worker configuration). If changed to `new NioEventLoopGroup(2)`, channels can be distributed across two workers; that does not mean each channel gets its own thread.
 
-Trong ví dụ, `System.out.printf(...)` chỉ dùng để quan sát bằng tay. Ghi log/console đồng bộ với tần suất cao cũng có thể ảnh hưởng EventLoop; với hệ thống thật nên sử dụng logging thích hợp và tránh thao tác I/O chặn trong handler.
+In the example, `System.out.printf(...)` is only for manual observation. High-frequency synchronous console/logging writes can also affect the EventLoop; in real systems, use appropriate logging and avoid blocking I/O inside handlers.
 
-### Điểm kỹ thuật của ví dụ echo
+### Technical Points of the Echo Example
 
-- Mỗi `SocketChannel` có `ChannelPipeline` riêng và một `EchoHandler` riêng, nên không cần chia sẻ trạng thái handler giữa các client.
-- `channelActive()` chạy sau khi channel active; `ctx.fireChannelActive()` cho phép event tiếp tục đi tới inbound handler kế tiếp.
-- `SimpleChannelInboundHandler<ByteBuf>` mặc định tự **release** message khi `channelRead0()` kết thúc. `retainedDuplicate()` tạo buffer chia sẻ nội dung nhưng có thêm một reference để gửi outbound; **không** release thủ công bản outbound vừa giao cho Netty.
-- `writeAndFlush()` không chờ socket viết xong bằng cách chặn thread; nó trả về `ChannelFuture` để theo dõi hoàn tất thao tác ghi.
-- `bind().sync()` và `closeFuture().sync()` được gọi ở **main thread** nên hợp lệ để tổ chức vòng đời demo. Không đưa các lời gọi chờ đó vào `channelRead0()` hoặc callback EventLoop.
+- Each `SocketChannel` has its own `ChannelPipeline` and its own `EchoHandler`, so there is no need to share handler state across clients.
+- `channelActive()` runs after the channel becomes active; `ctx.fireChannelActive()` lets the event continue to the next inbound handler.
+- `SimpleChannelInboundHandler<ByteBuf>` automatically **releases** the message by default when `channelRead0()` finishes. `retainedDuplicate()` creates a buffer sharing the content with an additional reference for sending outbound; **do not** manually release the outbound instance just handed to Netty.
+- `writeAndFlush()` does not wait for the socket write to finish by blocking the thread; it returns a `ChannelFuture` to track write completion.
+- `bind().sync()` and `closeFuture().sync()` are called on the **main thread**, so they are valid for organizing the demo lifecycle. Do not place those waiting calls inside `channelRead0()` or an EventLoop callback.
 
-## 6. Thread affinity: tại sao trạng thái của một Channel thường dễ quản lý?
+## 6. Thread Affinity: Why Is Per-Channel State Usually Easy to Manage?
 
-Với pipeline mặc định không gán executor phụ, handler inbound của cùng một channel thường chạy trên **EventLoop thread đã đăng ký channel đó**. Các event `channelActive`, `channelRead`, `channelInactive` vì thế được thực thi tuần tự trên thread của EventLoop, giúp tránh việc hai callback I/O của cùng channel đồng thời sửa trạng thái local.
+With a default pipeline that does not assign an auxiliary executor, inbound handlers of the same channel normally run on **the EventLoop thread to which that channel was registered**. The events `channelActive`, `channelRead`, and `channelInactive` are therefore executed sequentially on the EventLoop thread, preventing two I/O callbacks of the same channel from concurrently modifying local state.
 
 ~~~text
-Worker EventLoop: một thread
+Worker EventLoop: single thread
   │
-  ├── channelRead(A) ──► cập nhật stateA
+  ├── channelRead(A) ──► update stateA
   │
-  ├── channelRead(C) ──► cập nhật stateC
+  ├── channelRead(C) ──► update stateC
   │
-  ├── task của A ──────► cập nhật stateA
+  ├── task for A ──────► update stateA
   │
-  └── channelRead(B) ──► cập nhật stateB
+  └── channelRead(B) ──► update stateB
 
-Các callback trong sơ đồ không chạy song song trên cùng worker.
+The callbacks in the diagram do not run in parallel on the same worker.
 ~~~
 
-Tuy nhiên, cần hiểu phạm vi:
+However, you must understand the scope:
 
-- **State riêng mỗi Channel:** một handler mới cho mỗi channel và callback chạy trên EventLoop giúp tránh nhiều race condition nội bộ.
-- **State chia sẻ giữa Channel A và B:** nếu chúng ở **hai EventLoop khác nhau**, hai thread có thể truy cập cùng map/counter; vẫn cần thiết kế đồng bộ hoặc cấu trúc dữ liệu concurrent.
-- **Task từ thread khác:** callback của database, HTTP client hoặc executor có thể chạy ngoài EventLoop. Không được tùy tiện sửa state riêng của handler từ thread đó.
-- **Handler có executor riêng:** nếu thêm handler bằng `pipeline.addLast(executorGroup, handler)`, callback của handler có thể chạy ở thread khác. Không suy luận mọi callback trong mọi pipeline đều chạy trên cùng worker thread.
+- **Per-Channel state:** a new handler per channel and callbacks running on the EventLoop avoid many internal race conditions.
+- **State shared between Channel A and B:** if they are on **two different EventLoops**, two threads may access the same map/counter; synchronization or concurrent data structures are still required.
+- **Tasks from other threads:** callbacks from a database, HTTP client, or executor may run outside the EventLoop. Do not arbitrarily mutate handler-private state from that thread.
+- **Handlers with their own executor:** if a handler is added via `pipeline.addLast(executorGroup, handler)`, that handler's callbacks may run on another thread. Do not assume every callback in every pipeline runs on the same worker thread.
 
-Để cập nhật trạng thái channel trên EventLoop gốc khi một kết quả bất đồng bộ đến từ thread khác:
+To update channel state on the original EventLoop when an asynchronous result arrives from another thread:
 
 ~~~java
-// Ví dụ đặt trong callback hoàn tất của một tác vụ bất đồng bộ.
-// response và error do kết quả nghiệp vụ cung cấp.
+// Example placed inside the completion callback of an asynchronous task.
+// response and error are provided by the business result.
 ctx.channel().eventLoop().execute(() -> {
     if (!ctx.channel().isActive()) {
-        return; // Connection đã đóng trong lúc chờ.
+        return; // Connection closed while waiting.
     }
 
     if (error != null) {
@@ -295,40 +295,40 @@ ctx.channel().eventLoop().execute(() -> {
 });
 ~~~
 
-Đây là **đoạn minh họa** đặt trong handler có `ctx` và biến kết quả `response/error` phù hợp. `execute(...)` **xếp task** để EventLoop thực hiện khi đến lượt; nó không tạo worker thread mới và không biến phần code bên trong thành xử lý bất đồng bộ tự động. Tác vụ đưa vào EventLoop phải **nhanh**, tránh I/O chặn hoặc tính toán dài.
+This is an **illustrative snippet** placed inside a handler that has `ctx` and appropriate `response/error` variables. `execute(...)` **enqueues a task** for the EventLoop to execute when its turn comes; it does not create a new worker thread and does not automatically turn the code inside into asynchronous processing. Tasks submitted to the EventLoop must be **fast**, avoiding blocking I/O or long computations.
 
-Netty cũng hỗ trợ gửi thao tác ghi từ thread khác, nhưng đưa phần **đọc/ghi trạng thái của ứng dụng theo connection** về cùng EventLoop làm quy tắc ownership rõ ràng hơn.
+Netty also supports issuing writes from another thread, but bringing **per-connection application state reads/writes** back to the same EventLoop makes ownership rules clearer.
 
-## 7. Một handler chặn có thể làm chậm nhiều Channel
+## 7. A Blocking Handler Can Slow Down Many Channels
 
-Giả sử A và B cùng thuộc một worker EventLoop:
+Suppose A and B belong to the same worker EventLoop:
 
 ~~~text
-Thời gian giả định    EventLoop đang làm gì?
+Hypothetical time     What is the EventLoop doing?
 0 ms                  channelRead(A)
-5 ms                  handler A gọi database đồng bộ
-5 - 505 ms            EventLoop bị chặn, B không được xử lý I/O
-505 ms                handler A kết thúc
-510 ms                EventLoop tiếp tục xử lý channelRead(B)
+5 ms                  handler A makes a synchronous database call
+5 - 505 ms            EventLoop is blocked; B gets no I/O processing
+505 ms                handler A finishes
+510 ms                EventLoop resumes processing channelRead(B)
 ~~~
 
-Dù B không liên quan đến request của A, B vẫn bị chậm vì callback của A giữ **thread chung**. Những nguyên nhân phổ biến:
+Even though B is unrelated to A's request, B is delayed because A's callback holds the **shared thread**. Common causes:
 
-- `Thread.sleep()`, đọc file lớn hoặc JDBC blocking trong `channelRead()`.
-- `Future.sync()`/`await()` bên trong EventLoop, nhất là khi chờ một task cũng cần cùng EventLoop để hoàn tất.
-- Mã hóa/giải mã hoặc nén dữ liệu rất lớn trên thread I/O mà không có giới hạn.
-- Vòng lặp CPU dài, thao tác khóa tranh chấp hoặc logging đồng bộ mất nhiều thời gian.
+- `Thread.sleep()`, reading large files, or blocking JDBC inside `channelRead()`.
+- `Future.sync()`/`await()` inside the EventLoop, especially when waiting on a task that also needs the same EventLoop to complete.
+- Encryption/decryption or compression of very large payloads on the I/O thread without bounds.
+- Long CPU loops, contended lock operations, or slow synchronous logging.
 
-**Mẫu xử lý phù hợp:** decode/validate nhẹ trên EventLoop, chuyển tác vụ chặn/nặng sang **executor có giới hạn**, rồi đưa kết quả ngắn trở lại EventLoop hoặc ghi phản hồi theo hợp đồng thread-safety của Netty.
+**Appropriate pattern:** do lightweight decoding/validation on the EventLoop, offload blocking/heavy work to a **bounded executor**, and then bring the short result back to the EventLoop or write the response according to Netty's thread-safety contract.
 
 ~~~text
-channelRead(A) trên EventLoop
+channelRead(A) on EventLoop
        │
-       ├── kiểm tra input, giới hạn in-flight
+       ├── validate input, enforce in-flight limit
        │
-       └── submit tới bounded business executor
+       └── submit to bounded business executor
                    │
-                   ├── truy vấn DB / xử lý nặng
+                   ├── DB query / heavy processing
                    │
                    └── completion callback
                                │
@@ -337,31 +337,31 @@ channelRead(A) trên EventLoop
                                      writeAndFlush()
 ~~~
 
-**Chú ý:** `EventLoop.execute(...)` không phải cơ chế offload. Nếu đặt tác vụ chặn vào chính EventLoop queue, bạn chỉ trì hoãn điểm nghẽn. Hàng đợi của business executor và số request in-flight phải có giới hạn; nếu không, việc chuyển việc nặng sang nơi khác có thể làm hệ thống hết bộ nhớ khi tải cao. Response hoàn thành không đúng thứ tự request cũng cần correlation ID hoặc chính sách đảm bảo thứ tự của giao thức.
+**Note:** `EventLoop.execute(...)` is not an offload mechanism. If you put a blocking task onto the EventLoop queue itself, you only postpone the bottleneck. Both the business executor's queue and the number of in-flight requests must be bounded; otherwise, moving heavy work elsewhere can cause out-of-memory failures under high load. Responses completing out of request order also require correlation IDs or a protocol ordering policy.
 
-## 8. I/O readiness, hàng đợi outbound và backpressure
+## 8. I/O Readiness, Outbound Queues, and Backpressure
 
-Một EventLoop có thể phục vụ nhiều channel vì I/O của mỗi channel là **không chặn** ở transport phù hợp. Điều đó không có nghĩa mỗi lời gọi `writeAndFlush()` có thể ngay lập tức đẩy hết dữ liệu vào socket hoặc bên nhận luôn theo kịp.
+An EventLoop can serve multiple channels because I/O on each channel is **non-blocking** on suitable transports. That does not mean every `writeAndFlush()` call can immediately push all data into the socket or that the receiver always keeps up.
 
-Ví dụ peer của Channel C đọc chậm:
+For example, if Channel C's peer reads slowly:
 
-1. Ứng dụng tạo phản hồi và gọi `writeAndFlush()`.
-2. Netty cố gắng ghi; nếu transport chưa ghi hết, dữ liệu còn lại được quản lý trong outbound buffer của channel.
-3. EventLoop tiếp tục xử lý các channel và task khác; khi socket có thể ghi tiếp, Netty tiếp tục xử lý phần outbound pending.
-4. Nếu ứng dụng vẫn tạo message nhanh hơn peer nhận, bộ đệm và hàng đợi có thể tăng.
+1. The application builds a response and calls `writeAndFlush()`.
+2. Netty attempts to write; if the transport cannot write everything yet, the remaining data is managed in the channel's outbound buffer.
+3. The EventLoop continues processing other channels and tasks; when the socket becomes writable again, Netty continues processing the pending outbound data.
+4. If the application keeps producing messages faster than the peer consumes them, buffers and queues can grow.
 
-**Netty cung cấp cơ chế, ứng dụng quyết định chính sách:**
+**Netty provides mechanisms; the application decides the policy:**
 
-| Công cụ | Ý nghĩa | Ứng dụng cần làm |
+| Tool | Meaning | What the application needs to do |
 | --- | --- | --- |
-| `Channel.isWritable()` | Trạng thái khả năng xếp thêm dữ liệu theo watermark và các điều kiện transport nội bộ | Giảm hoặc dừng producer khi false |
-| `WriteBufferWaterMark` | Ngưỡng cao/thấp của pending outbound bytes trong Channel | Chọn ngưỡng và khống chế các hàng đợi **ngoài** Netty |
-| `channelWritabilityChanged()` | Callback khi trạng thái writable thay đổi | Khôi phục/giảm tốc gửi theo chính sách |
-| `ChannelConfig.setAutoRead(false)` | Ngừng các lần đọc tự động tiếp theo từ transport | Điều khiển nhu cầu inbound, nhớ khôi phục đọc hoặc `read()` đúng thời điểm |
-| Frame decoder có giới hạn | Ngăn giữ frame bất thường quá dài | Chọn kích thước hợp đồng, xử lý lỗi frame |
-| `IdleStateHandler` | Phát idle event dựa trên timeout cấu hình | Quyết định heartbeat hay đóng kết nối |
+| `Channel.isWritable()` | Status of capacity to enqueue more data based on watermarks and internal transport conditions | Slow down or pause the producer when false |
+| `WriteBufferWaterMark` | High/low thresholds for pending outbound bytes in a Channel | Choose thresholds and throttle queues **outside** Netty |
+| `channelWritabilityChanged()` | Callback when writable state changes | Resume/throttle sending according to policy |
+| `ChannelConfig.setAutoRead(false)` | Stop subsequent automatic reads from the transport | Control inbound demand; remember to re-enable reading or call `read()` at the right time |
+| Bounded frame decoder | Prevents buffering abnormally long frames | Choose contract sizes and handle framing errors |
+| `IdleStateHandler` | Emits idle events based on configured timeouts | Decide whether to send a heartbeat or close the connection |
 
-Ví dụ handler phản ứng khi writable thay đổi:
+Example handler reacting when writability changes:
 
 ~~~java
 @Override
@@ -369,22 +369,22 @@ public void channelWritabilityChanged(ChannelHandlerContext ctx)
         throws Exception {
     boolean writable = ctx.channel().isWritable();
 
-    // Đây là chính sách do ứng dụng triển khai:
-    // writable == false: tạm dừng / hạn chế producer.
-    // writable == true: xem xét tiếp tục producer.
+    // This is application-implemented policy:
+    // writable == false: pause / throttle producer.
+    // writable == true: consider resuming producer.
     updateProducerState(ctx.channel(), writable);
 
     super.channelWritabilityChanged(ctx);
 }
 ~~~
 
-`updateProducerState(...)` là hàm ứng dụng cần tự viết. Watermark không tự dừng một Kafka consumer, database stream hay request producer nằm ngoài Netty. Một `isWritable() == true` cũng **không** chứng minh peer đã xử lý dữ liệu; nếu cần xác nhận nghiệp vụ, phải có phản hồi ở tầng giao thức.
+`updateProducerState(...)` is a method the application must implement itself. Watermarks do not automatically stop a Kafka consumer, database stream, or request producer outside Netty. An `isWritable() == true` status also **does not** prove the peer has processed the data; if business confirmation is needed, there must be a protocol-level response.
 
-**Về tính công bằng:** do một EventLoop xử lý nhiều channel, callback lâu hoặc lượng task lớn có thể khiến sự kiện từ channel khác chờ đến lượt. Hệ thống nên đo EventLoop lag, độ dài hàng đợi, băng thông, độ trễ handler và mức tiêu thụ bộ nhớ; không được giả định việc phân bổ CPU hoàn toàn công bằng giữa mọi channel.
+**Regarding fairness:** because one EventLoop processes many channels, long callbacks or large task volumes can make events from other channels wait for their turn. Systems should measure EventLoop lag, queue lengths, throughput, handler latency, and memory usage; never assume perfectly fair CPU allocation across all channels.
 
-## 9. Kiểm thử: EmbeddedChannel kiểm được gì về EventLoop?
+## 9. Testing: What Can EmbeddedChannel Test About EventLoops?
 
-`EmbeddedChannel` giúp kiểm thử handler, pipeline, `ByteBuf` ownership và tác vụ xếp lịch **mà không mở socket thật**. Với `EchoHandler` của server trên, kiểm thử sau xác nhận byte nhận được được trả ra và buffer outbound được release đúng trách nhiệm:
+`EmbeddedChannel` helps test handlers, pipelines, `ByteBuf` ownership, and scheduled/queued tasks **without opening real sockets**. For the `EchoHandler` of the server above, the following test verifies that received bytes are echoed back and outbound buffers are properly released:
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -424,37 +424,37 @@ class SharedEventLoopEchoServerTest {
 }
 ~~~
 
-Test trên **không** chứng minh một `NioEventLoop` có thể điều phối nhiều socket cùng lúc, vì `EmbeddedChannel` có in-memory event loop và không sử dụng một `Selector` TCP thật. Nó chỉ kiểm chứng logic handler. Để xác thực trực tiếp cấu trúc chia sẻ EventLoop, cần **integration test** chạy server thật với `NioEventLoopGroup(1)`, mở nhiều connection đồng thời, rồi xác nhận các child channel có cùng tham chiếu `eventLoop()`. Để đo hiệu năng hoặc phát hiện callback chặn, phải chạy load test/soak test dưới lưu lượng đại diện.
+The test above **does not** prove that a `NioEventLoop` can dispatch multiple sockets concurrently, because `EmbeddedChannel` has an in-memory event loop and does not use a real TCP `Selector`. It only verifies handler logic. To directly verify the shared EventLoop structure, an **integration test** is needed that runs a real server with `NioEventLoopGroup(1)`, opens multiple concurrent connections, and asserts that the child channels share the same `eventLoop()` reference. To measure performance or detect blocking callbacks, you must run load/soak tests under representative traffic.
 
-Có thể bổ sung test cho `channelInactive()`, lỗi write future, read phân mảnh và gộp nhiều byte, các tác vụ trả kết quả sau khi channel đã đóng và giới hạn bộ nhớ khi peer nhận chậm.
+Additional tests can cover `channelInactive()`, write future failures, fragmented reads and coalesced bytes, tasks returning results after the channel has closed, and memory bounds when a peer reads slowly.
 
-## 10. Các hiểu lầm cần tránh
+## 10. Misconceptions to Avoid
 
-| Hiểu lầm | Giải thích đúng |
+| Misconception | Correct explanation |
 | --- | --- |
-| “Mỗi Channel có một thread.” | Nhiều channel thường chia sẻ một EventLoop thread. |
-| “Một EventLoop xử lý nhiều Channel song song trên cùng thread.” | Callback được xử lý **xen kẽ theo lượt**, không song song thật trên cùng thread. |
-| “Channel nào cũng phải được đọc ở mỗi vòng lặp.” | Chỉ xử lý I/O khi có readiness hoặc tác vụ/đọc chủ động tương ứng. |
-| “Một channel gắn với một EventLoop nên mọi dữ liệu đều thread-safe.” | State chia sẻ và callback từ executor khác vẫn cần kiểm soát concurrency. |
-| “Đưa việc nặng vào `EventLoop.execute` là offload.” | Task vẫn chạy trên EventLoop và có thể chặn các channel khác. |
-| “`channelReadComplete()` nghĩa là đủ một request.” | TCP là luồng byte; cần framing theo protocol. |
-| “`writeAndFlush` đã xong là client đã xử lý xong.” | Write future khác với ACK nghiệp vụ từ peer. |
-| “Có watermark thì bộ nhớ không thể tăng.” | Hàng đợi ứng dụng, inbound buffer và tác vụ đang chạy vẫn cần giới hạn. |
-| “Thêm worker EventLoop vô hạn sẽ tăng throughput.” | CPU, chi phí chuyển ngữ cảnh, nghiệp vụ và mạng có thể là điểm nghẽn khác. |
+| "Each Channel has one thread." | Many channels typically share one EventLoop thread. |
+| "An EventLoop processes multiple Channels in parallel on the same thread." | Callbacks are processed **interleaved in turns**, not in true parallel on the same thread. |
+| "Every Channel must be read on every loop iteration." | I/O is processed only when readiness exists or corresponding active tasks/reads occur. |
+| "A channel is bound to one EventLoop, so all data is thread-safe." | Shared state and callbacks from other executors still require concurrency control. |
+| "Putting heavy work into `EventLoop.execute` is offloading." | The task still runs on the EventLoop and can block other channels. |
+| "`channelReadComplete()` means a full request arrived." | TCP is a byte stream; protocol-level framing is required. |
+| "`writeAndFlush` completing means the client finished processing." | A write future is distinct from a business ACK from the peer. |
+| "Having watermarks means memory cannot grow." | Application queues, inbound buffers, and in-flight tasks still need bounds. |
+| "Adding worker EventLoops indefinitely increases throughput." | CPU, context-switching overhead, business logic, and network can be other bottlenecks. |
 
-### Tình huống thực tế: 5.000 kết nối TCP
+### Real-World Scenario: 5,000 TCP Connections
 
-Một dịch vụ nhận dữ liệu định kỳ từ 5.000 thiết bị. Phần lớn thiết bị im lặng nhiều giây, thỉnh thoảng mới gửi frame nhị phân. Netty có thể dùng một worker `EventLoopGroup` gồm số thread tương đối nhỏ để quản lý hàng nghìn `Channel`: EventLoop chỉ xử lý các connection xuất hiện I/O, sau đó decoder ráp frame và chuyển giao tác vụ nghiệp vụ.
+A service periodically receives data from 5,000 devices. Most devices stay silent for many seconds and only occasionally send a binary frame. Netty can use a worker `EventLoopGroup` with a relatively small number of threads to manage thousands of `Channel`s: the EventLoop only processes connections where I/O occurs, after which the decoder assembles frames and hands off business work.
 
-Thiết kế đúng đòi hỏi:
+A proper design requires:
 
-- Đặt frame decoder với giới hạn byte để không diễn giải một lần `channelRead()` như một message.
-- Xử lý nhẹ và nhanh trên EventLoop; offload lưu trữ, kiểm tra chữ ký tốn CPU hoặc database blocking sang executor/async API phù hợp.
-- Đặt giới hạn request in-flight, timeout và hàng đợi; điều tiết producer khi outbound không writable.
-- Xác định ownership `ByteBuf` khi chuyển sang tác vụ khác và giải phóng đúng thời điểm.
-- Dùng TLS/`SslHandler` khi giao thức cần mã hóa, nhưng vẫn phải cấu hình chứng chỉ, quyền truy cập và quy tắc phiên.
-- Kiểm thử `EmbeddedChannel` cho logic pipeline, test socket thật cho vòng đời, rồi đo số lượng connection và EventLoop lag khi tải tăng.
+- Placing a frame decoder with byte limits instead of treating a single `channelRead()` as one message.
+- Keeping processing light and fast on the EventLoop; offloading storage, CPU-heavy signature verification, or blocking database calls to an appropriate executor/async API.
+- Setting limits on in-flight requests, timeouts, and queues; throttling producers when outbound is not writable.
+- Defining `ByteBuf` ownership when passing it to another task and releasing it at the right time.
+- Using TLS/`SslHandler` when the protocol requires encryption, while still configuring certificates, access permissions, and session rules.
+- Testing pipeline logic with `EmbeddedChannel`, lifecycle with real socket tests, and measuring connection counts and EventLoop lag as load increases.
 
-**Câu hỏi tự kiểm tra:** Server có 2 worker EventLoop và 1.000 child TCP Channel. Có phải 1.000 callback `channelRead()` sẽ đồng thời chạy trên 1.000 thread? **Không.** Theo cách cấu hình thông thường, mỗi child channel gắn với một trong hai worker EventLoop. Các callback I/O của nhiều child channel sẽ được xử lý theo lượt trên hai worker thread, trừ khi ứng dụng chủ động cấu hình các executor khác cho handler.
+**Self-check question:** A server has 2 worker EventLoops and 1,000 child TCP Channels. Will 1,000 `channelRead()` callbacks run concurrently on 1,000 threads? **No.** Under standard configuration, each child channel is bound to one of the two worker EventLoops. I/O callbacks of the many child channels are processed in turns on the two worker threads, unless the application explicitly configures different executors for handlers.
 
-**Ghi nhớ:** Một EventLoop phục vụ nhiều Channel bằng cách **theo dõi I/O multiplexing và điều phối callback/tác vụ trên một thread của loop**. Netty quản lý Selector/transport, đăng ký channel, pipeline và outbound I/O. Ứng dụng phải giữ handler ngắn, tránh chặn EventLoop, quản lý `ByteBuf`/backpressure, cấu hình framing và đo tải thực tế để nhiều kết nối có thể chia sẻ tài nguyên một cách ổn định.
+**Takeaway:** An EventLoop serves multiple Channels by **monitoring I/O multiplexing and dispatching callbacks/tasks on the loop's single thread**. Netty manages the Selector/transport, channel registration, pipeline, and outbound I/O. The application must keep handlers short, avoid blocking the EventLoop, manage `ByteBuf`/backpressure, configure framing, and measure real load so that multiple connections can share resources stably.

@@ -1,70 +1,70 @@
-# Phân biệt kiểu khai báo và kiểu thực tế khi lựa chọn điểm can thiệp
+# Distinguishing Declared Type from Runtime Type When Selecting Interception Points
 
-Trong lập trình hướng khía cạnh (**Aspect-Oriented Programming – AOP**), một pointcut chọn những điểm thực thi (join point) nơi hành vi bổ sung (advice) có thể chạy. Khi pointcut xét **kiểu**, cần xác định đang xét kiểu được biết ở lúc khai báo/biên dịch hay lớp của đối tượng thật ở thời điểm chạy. Hai loại thông tin này có thể khác nhau do **giao diện, kế thừa, đa hình, override, proxy và generic**.
+In **Aspect-Oriented Programming (AOP)**, a pointcut selects the execution points (join points) where additional behavior (advice) can run. When a pointcut inspects a **type**, you must determine whether it evaluates the type known at declaration/compile time or the class of the actual object at runtime. These two pieces of information can differ because of **interfaces, inheritance, polymorphism, overriding, proxies, and generics**.
 
-Đây là kiến thức nền tảng của **pointcut cơ bản**, nhưng nếu nhầm loại kiểu được dùng để so khớp, một advice có thể áp dụng quá rộng, quá hẹp hoặc bỏ sót đường gọi quan trọng.
+This is foundational knowledge for **basic pointcuts**, yet confusing which type is being matched can cause advice to apply too broadly, too narrowly, or miss critical call paths.
 
-## 1. Phân biệt ba nguồn thông tin về kiểu
+## 1. Distinguishing Three Sources of Type Information
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~java
 Notifier notifier = new EmailNotifier();
 notifier.send("Hello");
 ~~~
 
-Đoạn trên giả định `Notifier` là interface, `EmailNotifier` là lớp triển khai; đây chưa phải chương trình độc lập. Ta có:
+The snippet above assumes `Notifier` is an interface and `EmailNotifier` is an implementing class; it is not a standalone program. We have:
 
-- **Declared/static type của biến** `notifier`: `Notifier`. Kiểu này được ghi trong mã nguồn và dùng để kiểm tra lời gọi hợp lệ tại lúc biên dịch.
-- **Runtime/dynamic type của đối tượng** mà biến tham chiếu: `EmailNotifier`. Với một đối tượng khác null, `getClass()` trả về lớp runtime đó.
-- **Declaring type của một phương thức cụ thể**: kiểu khai báo chính phương thức đang được mô tả. Nó có thể là interface, lớp cha hoặc lớp con override, tùy đang xét phương thức nào.
+- **Declared/static type of variable** `notifier`: `Notifier`. This type is written in source code and used to check call validity at compile time.
+- **Runtime/dynamic type of the object** the variable references: `EmailNotifier`. For a non-null object, `getClass()` returns that runtime class.
+- **Declaring type of a specific method**: the type that declares the specific method being described. It can be an interface, superclass, or overriding subclass, depending on which method is examined.
 
-Điểm thứ ba rất quan trọng. `Method.getDeclaringClass()` của Java Reflection trả về lớp hoặc giao diện khai báo đối tượng `Method`, **không đồng nghĩa** lớp runtime của đối tượng đích. Khi phương thức có bản khai báo ở interface và bản triển khai tại lớp con, các đối tượng `Method` tương ứng có thể có `getDeclaringClass()` khác nhau.
+The third point is crucial. Java Reflection's `Method.getDeclaringClass()` returns the class or interface declaring the `Method` object, **not necessarily** the runtime class of the target object. When a method has a declaration on an interface and an implementation in a subclass, the corresponding `Method` objects can have different `getDeclaringClass()` values.
 
-| Câu hỏi | Ví dụ | Nguồn dữ liệu |
+| Question | Example | Data Source |
 | --- | --- | --- |
-| Biến/biểu thức có kiểu tĩnh gì? | `Notifier` | Khai báo và phân giải kiểu lúc biên dịch |
-| Phương thức trong một chữ ký do ai khai báo? | `Notifier.send` hoặc `EmailNotifier.send` | Thông tin chữ ký/`Method` cụ thể |
-| Đối tượng đích hiện thực thuộc lớp nào? | `EmailNotifier` | Đối tượng tại runtime |
-| Thân phương thức nào thực sự chạy? | `EmailNotifier.send` | Quy tắc dispatch của Java và kiểu lời gọi |
+| What static type does the variable/expression have? | `Notifier` | Compile-time declaration and type resolution |
+| Who declared the method in a signature? | `Notifier.send` or `EmailNotifier.send` | Specific signature/`Method` metadata |
+| What class does the actual target object belong to? | `EmailNotifier` | Object at runtime |
+| Which method body actually executes? | `EmailNotifier.send` | Java dispatch rules and call kind |
 
-**Không nên gom bốn câu trả lời thành một khái niệm “kiểu của phương thức”.** Khi đọc quy tắc pointcut, phải xác định chính xác trường thông tin nào được nó so khớp.
+**Do not collapse these four answers into a single notion of "type of the method."** When reading a pointcut rule, pinpoint the exact field of information it matches against.
 
-## 2. Tại sao pointcut cần phân biệt kiểu tĩnh và kiểu động?
+## 2. Why Must Pointcuts Distinguish Static Type and Dynamic Type?
 
-Giả sử:
+Suppose:
 
 ~~~java
 Notifier first = new EmailNotifier();
 Notifier second = new SmsNotifier();
 ~~~
 
-Đây là mảnh minh họa, giả sử cả hai lớp đều triển khai `Notifier`.
+This is an illustrative snippet, assuming both classes implement `Notifier`.
 
-Hai biến có **cùng kiểu tĩnh** nhưng các đối tượng trỏ tới có **kiểu runtime khác nhau**. Một quy tắc chọn các lời gọi theo hợp đồng `Notifier` có thể quan tâm tới cả hai. Một quy tắc chỉ theo dõi các đối tượng đích là `EmailNotifier` cần loại trường hợp thứ hai.
+Both variables have the **same static type**, yet the objects they point to have **different runtime types**. A rule selecting calls under the `Notifier` contract may care about both. A rule monitoring only `EmailNotifier` target objects needs to exclude the second case.
 
-Ta có thể phát biểu hai điều kiện bằng **giả mã AOP trung lập với công cụ**:
+We can state both conditions using **tool-neutral AOP pseudocode**:
 
 ~~~text
 staticSelector:
-    chọn join point có chữ ký tĩnh phù hợp hợp đồng Notifier
+    select join point whose static signature matches the Notifier contract
 
 runtimeSelector:
-    chọn join point nếu đối tượng đích tại thời điểm chạy
-    là instance của EmailNotifier
+    select join point if the target object at runtime
+    is an instance of EmailNotifier
 
 advice:
-    thực hiện ghi log, đo thời gian hoặc hành vi khác
-    tại điểm được chọn
+    perform logging, timing, or other behavior
+    at the selected point
 ~~~
 
-`staticSelector` và `runtimeSelector` chỉ minh họa hai ý nghĩa lựa chọn; chúng **không phải** cú pháp pointcut của một thư viện cụ thể. Cơ chế AOP khác nhau có tập join point, cú pháp mẫu kiểu và khả năng kiểm tra runtime khác nhau.
+`staticSelector` and `runtimeSelector` merely illustrate two selection meanings; they are **not** pointcut syntax of a specific library. Different AOP mechanisms have different join point sets, type-pattern syntaxes, and runtime-checking capabilities.
 
-Quy tắc dựa trên chữ ký có thể được phân tích hoặc loại trừ từ sớm. Quy tắc phụ thuộc đối tượng runtime có thể phải kiểm tra mỗi lần gọi. Điều này ảnh hưởng hiệu năng, nhưng ưu tiên đầu tiên vẫn phải là **ngữ nghĩa chọn đúng**.
+Signature-based rules can be analyzed or eliminated early. Rules depending on runtime objects may have to be checked on every call. This affects performance, though the first priority must still be **correct selection semantics**.
 
-## 3. Điểm gọi và điểm thực thi có thể dùng thông tin chữ ký khác nhau
+## 3. Call Site and Execution Site Can Use Different Signature Information
 
-Một phương thức có thể được **gọi** qua tham chiếu kiểu interface rồi **thực thi** bằng phần thân override trong lớp cụ thể:
+A method can be **called** through an interface-typed reference and then **executed** by an overridden body in a concrete class:
 
 ~~~java
 interface Notifier {
@@ -85,59 +85,59 @@ viaInterface.send("A");
 viaConcrete.send("B");
 ~~~
 
-Đây là một đoạn minh họa đủ khai báo liên quan, nhưng không có phương thức `main` độc lập.
+This is an illustrative snippet containing the relevant declarations, without a standalone `main` method.
 
-Cả hai lời gọi cuối đều thực thi thân `EmailNotifier.send`. Tuy nhiên:
+Both final calls execute the body of `EmailNotifier.send`. However:
 
-| Thuộc tính | `viaInterface.send("A")` | `viaConcrete.send("B")` |
+| Property | `viaInterface.send("A")` | `viaConcrete.send("B")` |
 | --- | --- | --- |
-| Kiểu của biến bên gọi sử dụng | `Notifier` | `EmailNotifier` |
-| Kiểu runtime của đối tượng đích | `EmailNotifier` | `EmailNotifier` |
-| Thân phương thức thực thi | `EmailNotifier.send` | `EmailNotifier.send` |
-| Chữ ký tĩnh tại điểm call | Có thể mang kiểu đủ điều kiện `Notifier` | Có thể mang kiểu đủ điều kiện `EmailNotifier` |
-| Điều kiện runtime “target là EmailNotifier” | Đúng | Đúng |
+| Type of variable used by caller | `Notifier` | `EmailNotifier` |
+| Runtime type of target object | `EmailNotifier` | `EmailNotifier` |
+| Method body executed | `EmailNotifier.send` | `EmailNotifier.send` |
+| Static signature at call site | May carry qualifying type `Notifier` | May carry qualifying type `EmailNotifier` |
+| Runtime condition "target is EmailNotifier" | True | True |
 
-**Method-call join point** nằm tại vị trí bên gọi phát sinh lời gọi. **Method-execution join point** nằm tại việc thực thi phần thân phương thức. Đó là hai loại điểm khác nhau, và không phải mọi cơ chế AOP đều hỗ trợ cả hai.
+A **method-call join point** is at the location where the caller issues the call. A **method-execution join point** is at the execution of the method body. Those are two different kinds of points, and not all AOP mechanisms support both.
 
 ~~~text
-Bên gọi có biến kiểu Notifier
+Caller has variable of type Notifier
               |
               v
          CALL join point
               |
               v
-       Dispatch đa hình
+     Polymorphic dispatch
               |
               v
-   EXECUTION của EmailNotifier.send
+   EXECUTION of EmailNotifier.send
               |
               v
-          Thân send
+         Body of send
 ~~~
 
-Trong một mô hình AOP hỗ trợ cả call và execution với chữ ký tĩnh, kiểu đủ điều kiện ở chữ ký **call** có thể xuất phát từ kiểu dùng để truy cập phương thức ở mã bên gọi, còn chữ ký **execution** có thể gắn với kiểu khai báo phần thân đang thực thi. Đây là một ví dụ cho thấy “hai lời gọi cùng chạy một thân phương thức” **không bảo đảm** cùng được chọn bởi mọi pointcut dựa trên chữ ký call.
+In an AOP model supporting both call and execution with static signatures, the qualifying type in a **call** signature can derive from the type used to access the method in caller code, whereas an **execution** signature can be tied to the declaring type of the executing body. This shows why "two calls running the same method body" **does not guarantee** both are selected by every call-signature-based pointcut.
 
-Ngược lại, nếu pointcut kiểm tra *đối tượng đích runtime* là `EmailNotifier`, cả hai lời gọi có thể thỏa, **miễn là join point tương ứng nằm trong khả năng và phạm vi can thiệp của cơ chế**.
+Conversely, if a pointcut checks that the *runtime target object* is `EmailNotifier`, both calls can satisfy it, **provided the corresponding join point falls within the mechanism's interception capability and scope**.
 
-## 4. Chọn theo chữ ký, nơi khai báo hay đối tượng thực tế
+## 4. Selecting by Signature, Declaration Location, or Actual Object
 
-Khi mô tả “chọn phương thức của lớp `EmailNotifier`”, người viết cần làm rõ một trong các yêu cầu sau:
+When stating "select methods of class `EmailNotifier`," the author should clarify one of the following requirements:
 
-1. **Theo kiểu xuất hiện trong chữ ký tại điểm gọi:** bên gọi truy cập phương thức thông qua một kiểu tĩnh được chỉ định.
-2. **Theo phương thức đang thực thi:** chỉ chọn phần thân được khai báo/thực thi ở một lớp nhất định.
-3. **Theo đối tượng đích runtime:** chọn lời gọi nếu đối tượng thật là `EmailNotifier` hoặc một lớp con.
-4. **Theo kiểu thực tế của tham số:** chọn nếu một đối số thực tế là `EmailNotifier`, dù nó chỉ là tham số chứ không phải đối tượng nhận lời gọi.
-5. **Theo đối tượng bên gọi:** xét đối tượng đang thực thi mã ở nơi phát sinh lời gọi, có thể khác đối tượng đích.
+1. **By type appearing in the call-site signature:** the caller accesses the method via a specified static type.
+2. **By executing method:** select only bodies declared/executed in a given class.
+3. **By runtime target object:** select calls if the real object is `EmailNotifier` or a subclass.
+4. **By runtime parameter type:** select if an actual argument is `EmailNotifier`, even when it is only a parameter and not the receiving object.
+5. **By caller object:** inspect the object executing code at the call origin, which may differ from the target object.
 
-Những điều kiện này không tương đương. Trong cách diễn đạt AOP, các thuật ngữ `this`, `target` và `args` thường chỉ những vai trò ngữ cảnh khác nhau. Ở điểm **call**, đối tượng đang thực thi mã tại bên gọi và đối tượng **nhận lời gọi** có thể là hai đối tượng. Ở một điểm thực thi thuộc ngữ cảnh `static`, có thể không có `this` là instance. Một số mô hình pointcut cho phép ràng buộc những giá trị này để advice sử dụng, nhưng việc truy xuất dữ liệu không tự làm thay đổi điểm được chọn.
+These conditions are not equivalent. In AOP terminology, `this`, `target`, and `args` commonly denote different contextual roles. At a **call** point, the object executing caller code and the object **receiving the call** can be two separate objects. At an execution point in a `static` context, there may be no instance `this`. Some pointcut models allow binding these values for advice to use, though accessing data does not by itself change which points are selected.
 
-**Quy tắc đọc pointcut:** trước khi kết luận, xác định **loại join point**, **loại kiểu đang xét**, **đối tượng tham gia** và **khả năng triển khai thực tế**.
+**Rule for reading pointcuts:** before drawing conclusions, identify the **join point kind**, **kind of type being evaluated**, **participating objects**, and **actual implementation capability**.
 
-## 5. Ví dụ Java 17 chạy độc lập: declared Method và runtime target
+## 5. Standalone Java 17 Example: Declared `Method` vs. Runtime Target
 
-Chương trình sau sử dụng **Java dynamic proxy** để mô hình hóa hai điều kiện so khớp. Đây là ví dụ về **tư duy AOP** ở điểm lời gọi đi qua giao diện, không phải một bộ công cụ AOP hỗ trợ mọi loại join point.
+The following program uses **Java dynamic proxy** to model two matching conditions. This is an example of **AOP thinking** at points where calls go through an interface, not an AOP toolkit supporting every kind of join point.
 
-Tạo file `DeclaredRuntimePointcutDemo.java`:
+Create file `DeclaredRuntimePointcutDemo.java`:
 
 ~~~java
 import java.lang.reflect.InvocationTargetException;
@@ -165,13 +165,13 @@ public class DeclaredRuntimePointcutDemo {
         }
     }
 
-    // Ví dụ điều kiện trên Method do proxy cung cấp.
+    // Example condition on the Method provided by the proxy.
     static boolean declaredMatch(Method method) {
         return method.getDeclaringClass() == Handler.class
                 && method.getName().equals("handle");
     }
 
-    // Ví dụ điều kiện dựa trên đối tượng runtime.
+    // Example condition based on the runtime object.
     static boolean runtimeMatch(Handler target) {
         return target instanceof FastHandler;
     }
@@ -225,7 +225,7 @@ public class DeclaredRuntimePointcutDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac DeclaredRuntimePointcutDemo.java
@@ -247,22 +247,22 @@ BUSINESS BasicHandler
 RESULT basic:hi
 ~~~
 
-Phân tích:
+Analysis:
 
-- `Handler.class.getMethod(...)` trả về `Method` của giao diện `Handler`; declaring class là `Handler`.
-- `fast.getClass()` trả về `FastHandler`, lớp runtime của đối tượng.
-- `FastHandler.class.getMethod(...)` tìm bản override khai báo tại `FastHandler`; declaring class là `FastHandler`.
-- Hai lần gọi qua proxy đều chuyển `Method` của giao diện vào bộ xử lý, nên `declaredMatch` đúng cả hai.
-- `runtimeMatch` đúng với `FastHandler` và sai với `BasicHandler`. Vì vậy chỉ một lần có dòng `ADVICE`.
-- Gọi `method.invoke(target, args)` chuyển tiếp đến phương thức phù hợp trên đối tượng thật; ngoại lệ do reflection bọc trong `InvocationTargetException` được tháo để không thay đổi lỗi nghiệp vụ.
+- `Handler.class.getMethod(...)` returns the `Method` of the `Handler` interface; its declaring class is `Handler`.
+- `fast.getClass()` returns `FastHandler`, the object's runtime class.
+- `FastHandler.class.getMethod(...)` finds the override declared on `FastHandler`; its declaring class is `FastHandler`.
+- Both calls through proxies pass the interface's `Method` into the handler, so `declaredMatch` is true in both cases.
+- `runtimeMatch` is true for `FastHandler` and false for `BasicHandler`. Thus only one call prints the `ADVICE` line.
+- Calling `method.invoke(target, args)` forwards to the appropriate method on the real object; exceptions wrapped by reflection in `InvocationTargetException` are unwrapped so business errors are not altered.
 
-Hai hàm `declaredMatch` và `runtimeMatch` **chỉ là điều kiện minh họa do chương trình tự viết**. `Method` trong `InvocationHandler` của proxy là thông tin của cơ chế proxy này; đừng suy rằng mọi mô hình **call join point** đều dùng chính `Method` ấy để quyết định chữ ký tĩnh.
+The functions `declaredMatch` and `runtimeMatch` are **purely custom illustrative conditions written by the program**. `Method` inside the proxy's `InvocationHandler` is information provided by this proxy mechanism; do not infer that every **call join point** model uses that exact `Method` to determine static signatures.
 
-Nếu gọi trực tiếp `new FastHandler().handle("hi")`, phương thức nghiệp vụ vẫn chạy, nhưng **proxy và advice trong ví dụ này không chạy**. Việc đối tượng có kiểu runtime phù hợp không tự bảo đảm đường gọi nằm trong phạm vi đã được weave.
+If you call `new FastHandler().handle("hi")` directly, the business method still runs, but **the proxy and advice in this example do not run**. Having an object with a matching runtime type does not automatically ensure the call path lies within the woven scope.
 
-## 6. Kế thừa, override và phần thân thực thi
+## 6. Inheritance, Overriding, and the Executing Body
 
-Xét:
+Consider:
 
 ~~~java
 class Parent {
@@ -282,126 +282,126 @@ Parent ref = new Child();
 ref.execute();
 ~~~
 
-Đây là mã minh họa, chưa phải chương trình có `main`. Trong dispatch ảo thông thường, `Child` được in ra. Kiểu khai báo của `ref` vẫn là `Parent`, còn đối tượng runtime là `Child`.
+This is illustrative code, not a program with `main`. Under normal virtual dispatch, `Child` is printed. The declared type of `ref` remains `Parent`, while the runtime object is `Child`.
 
-Nếu `Child` không override `execute()`, phần thân được chạy có thể vẫn **được khai báo tại Parent**, trong khi đối tượng runtime là `Child`. Một pointcut xét declaring class của phần thân và một pointcut xét lớp runtime của đối tượng vì thế có thể khác kết quả.
+If `Child` does not override `execute()`, the body executed can still be **declared on `Parent`**, while the runtime object is `Child`. A pointcut checking the body's declaring class and a pointcut checking the object's runtime class can therefore yield different results.
 
-Cần phân biệt thêm:
+Further distinctions:
 
-- **Override:** phương thức lớp con thay cách thực hiện, dispatch động chọn phương thức khi phù hợp.
-- **Overload:** nhiều phương thức cùng tên nhưng khác danh sách tham số. Trình biên dịch chọn overload dựa trên các kiểu tĩnh và quy tắc phân giải lời gọi; không đơn giản chọn theo lớp runtime của đối số.
-- **Static method:** không có dispatch ảo theo đối tượng như phương thức instance có thể override.
-- **Private method và lời gọi `super`:** có quy tắc phân giải riêng, không nên suy rộng ví dụ override.
-- **Constructor:** có join point và ngữ nghĩa riêng trong các mô hình hỗ trợ, không coi là một method-call thông thường.
+- **Override:** subclass method replaces implementation; dynamic dispatch selects the method when applicable.
+- **Overload:** multiple methods with the same name but different parameter lists. The compiler picks the overload based on static types and call-resolution rules; it does not simply choose by the runtime class of arguments.
+- **Static method:** no object-based virtual dispatch like overridable instance methods.
+- **Private methods and `super` calls:** have separate resolution rules; do not generalize from override examples.
+- **Constructors:** have their own join points and semantics in models that support them; do not treat them as ordinary method calls.
 
-Ví dụ overload:
+Overload example:
 
 ~~~java
-void send(CharSequence value) { /* trường hợp A */ }
-void send(String value)       { /* trường hợp B */ }
+void send(CharSequence value) { /* case A */ }
+void send(String value)       { /* case B */ }
 ~~~
 
-Một pointcut chỉ lọc tên `send` có thể chọn quá rộng; điểm gọi sử dụng chữ ký `CharSequence` và chữ ký `String` có thể thuộc các tập điểm khác nhau.
+A pointcut filtering only the name `send` may select too broadly; call sites using the `CharSequence` signature and the `String` signature can belong to different point sets.
 
-## 7. Bằng đúng lớp hay bao gồm lớp con?
+## 7. Exact Class or Including Subclasses?
 
-Một chính sách chọn “đích là `EmailNotifier`” có thể mang hai ý nghĩa:
+A policy selecting "target is `EmailNotifier`" can have two meanings:
 
-| Mong muốn | Biểu thức kiểm tra lớp Java | Có chọn lớp con không? |
+| Intent | Java Class Check Expression | Selects Subclasses? |
 | --- | --- | --- |
-| Chính xác lớp `EmailNotifier` | `target.getClass() == EmailNotifier.class` | Không |
-| `EmailNotifier` hoặc bất kỳ lớp con | `target instanceof EmailNotifier` | Có |
-| Mọi đối tượng triển khai `Notifier` | `target instanceof Notifier` | Có nếu thuộc hợp đồng đó |
+| Strictly class `EmailNotifier` | `target.getClass() == EmailNotifier.class` | No |
+| `EmailNotifier` or any subclass | `target instanceof EmailNotifier` | Yes |
+| Any object implementing `Notifier` | `target instanceof Notifier` | Yes if under that contract |
 
-Các biểu thức là ví dụ kiểm tra trên biến `target` khác null, giả sử các kiểu đã tồn tại. Mẫu kiểu trong ngôn ngữ pointcut có thể có cú pháp và quy tắc bao gồm lớp con riêng; **không mặc định** ký hiệu giống nhau giữa các công cụ.
+These expressions are example checks on a non-null `target` variable, assuming the types exist. Type patterns in a pointcut language may have their own syntax and rules for including subclasses; **do not assume** symbols are identical across tools.
 
-Nếu chính sách là “mọi triển khai của một hợp đồng đều phải được kiểm tra quyền”, chọn theo quan hệ interface/lớp cha thường thể hiện ý định rõ hơn việc liệt kê tên từng lớp triển khai. Tuy vậy vẫn phải bảo đảm mọi đường gọi cần bảo vệ đi qua điểm can thiệp.
+If the policy is "every implementation of a contract must undergo permission checks," selecting by interface/superclass relationship generally expresses intent more clearly than listing each implementing class name. Still, you must ensure all paths needing protection pass through the interception point.
 
-## 8. Các tình huống nâng cao
+## 8. Advanced Scenarios
 
-### 8.1 Proxy, wrapper và đối tượng đích
+### 8.1 Proxies, Wrappers, and Target Objects
 
-Một chương trình có thể tạo đối tượng proxy có runtime class khác đối tượng nghiệp vụ bên trong. Nếu truy vấn `getClass()` trên **proxy** thì kết quả khác truy vấn trên **đối tượng được proxy chuyển tiếp tới**. Trước khi so khớp kiểu runtime, cần hỏi rõ “đang xét đối tượng nào: proxy, caller, receiver hay target thật?”.
+A program may create proxy objects whose runtime class differs from the business object inside. Querying `getClass()` on the **proxy** yields a different result than querying the **object the proxy forwards to**. Before matching runtime types, ask clearly: "Which object is being evaluated: proxy, caller, receiver, or real target?"
 
-Đó cũng là lý do không nên suy `Method.getDeclaringClass()` của phương thức qua giao diện sẽ là lớp của đối tượng triển khai. Một bộ chặn lời gọi có thể thấy phương thức khai báo ở interface, trong khi thân phương thức chạy trên lớp cụ thể.
+This is also why you should not assume `Method.getDeclaringClass()` of a method invoked through an interface will be the implementation object's class. A call interceptor may see the method declared on the interface, while the method body runs on the concrete class.
 
-### 8.2 Generic và xóa kiểu
+### 8.2 Generics and Type Erasure
 
-Trong Java, `List<String>` và `List<Integer>` có cùng kiểu thô runtime sau **type erasure** đối với các đối tượng `ArrayList` tương ứng. Thông tin generic trong khai báo không tạo hai runtime class `ArrayList<String>` và `ArrayList<Integer>` khác nhau.
+In Java, `List<String>` and `List<Integer>` share the same raw runtime class after **type erasure** for their corresponding `ArrayList` objects. Generic information in the declaration does not create two distinct runtime classes `ArrayList<String>` and `ArrayList<Integer>`.
 
-Một cơ chế chọn điểm dựa trên chữ ký nguồn hoặc metadata generic có thể có thông tin khác cơ chế chỉ so khớp bytecode đã xóa kiểu. Khi các lớp override phương thức generic, trình biên dịch đôi khi tạo **bridge method** để giữ dispatch sau erasure. Những phương thức synthetic/bridge có thể làm việc liệt kê hoặc instrument phương thức khác mong đợi; cần kiểm tra cụ thể và tránh đếm trùng.
+A selection mechanism based on source signatures or generic metadata may hold different information from one matching only erased bytecode. When classes override generic methods, the compiler sometimes generates **bridge methods** to preserve dispatch after erasure. Those synthetic/bridge methods can make method enumeration or instrumentation behave differently than expected; check specifically and avoid double counting.
 
-### 8.3 Annotation trên interface, lớp cha và override
+### 8.3 Annotations on Interfaces, Superclasses, and Overrides
 
-Metadata annotation không tự động có cùng ý nghĩa ở mọi mức của cây kế thừa. Annotation đặt ở phương thức của interface không bảo đảm một phương thức override có cùng annotation trực tiếp. Trong Java, `@Inherited` chỉ hỗ trợ quy tắc kế thừa annotation ở **kiểu lớp** trong phạm vi được định nghĩa; nó không tự khiến annotation của phương thức được kế thừa trên mọi override.
+Annotation metadata does not automatically carry the same meaning at every level of an inheritance tree. Placing an annotation on an interface method does not guarantee an overriding method carries the same direct annotation. In Java, `@Inherited` only supports annotation inheritance rules on **class types** within its defined scope; it does not automatically cause method annotations to be inherited across all overrides.
 
-Vì thế, pointcut so khớp annotation tại khai báo gốc có thể khác so khớp tại phương thức thực tế hoặc loại runtime của đối tượng. Phải xác định rõ nguồn metadata.
+Therefore, a pointcut matching annotations at the original declaration may differ from matching on the actual method or the object's runtime type. You must clarify the metadata source.
 
-### 8.4 Tham số null và kiểm tra kiểu động
+### 8.4 Null Arguments and Dynamic Type Checks
 
-Đối số `null` không có runtime class; gọi `getClass()` trên `null` gây `NullPointerException`. Tuy nhiên, phương thức vẫn có **kiểu tham số được khai báo**. Cách match một tham số null khi sử dụng biểu thức kiểu động là quy tắc của ngôn ngữ pointcut cụ thể, không thể thay bằng một kết luận chung “null luôn khớp” hay “null không bao giờ khớp”.
+A `null` argument has no runtime class; calling `getClass()` on `null` causes a `NullPointerException`. However, the method still has a **declared parameter type**. How a `null` argument matches when using a dynamic type expression is governed by the specific pointcut language's rules, and cannot be replaced by a blanket rule that "null always matches" or "null never matches."
 
-### 8.5 Tối ưu pointcut và chi phí runtime
+### 8.5 Pointcut Optimization and Runtime Cost
 
-Điều kiện chữ ký có thể được tính hoặc loại trừ ở thời điểm biết cấu trúc chương trình; điều kiện kiểu runtime cần đọc đối tượng thực tế và có thể đánh giá trên từng lần gọi. Không nên đưa phép kiểm tra có tác dụng phụ hoặc quá tốn thời gian vào điểm nóng. Sự đúng đắn của tập join point được chọn vẫn là ưu tiên; chỉ tối ưu sau khi đo được chi phí.
+Signature conditions can be computed or eliminated when program structure is known; runtime type conditions require reading actual objects and may be evaluated on every call. Avoid putting side-effecting or expensive checks into hot paths. Correctness of the selected join point set remains the priority; optimize only after measuring cost.
 
-## 9. Các lỗi thiết kế dễ gặp
+## 9. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Coi kiểu biến là kiểu runtime | Bỏ sót các lớp triển khai khác nhau | Phân biệt static reference type và dynamic target type |
-| Coi `getDeclaringClass()` luôn trả lớp runtime | Chọn sai khi quan sát `Method` của interface hoặc lớp cha | Xác định đối tượng `Method` đang được dùng |
-| Đồng nhất call với execution | Hiểu nhầm chữ ký và nơi can thiệp | Xác minh loại join point |
-| Chọn đúng kiểu nhưng bỏ qua phạm vi proxy/weaving | Một số lời gọi không chạy advice | Kiểm thử toàn bộ đường gọi |
-| Dùng so sánh lớp chính xác trong khi muốn gồm lớp con | Bỏ sót subclass | Dùng quan hệ subtype/instance phù hợp |
-| Coi kiểu generic lúc biên dịch luôn tồn tại ở runtime | Pointcut không khớp như mong đợi | Kiểm tra erasure và bridge methods |
-| Lẫn runtime target với runtime argument | Quy tắc chọn đối tượng khác mục tiêu | Chỉ rõ target, this và args |
-| Giả định annotation trên hợp đồng tự xuất hiện ở override | Bỏ sót advice hoặc chọn lệch | Kiểm tra nơi khai báo annotation và quy tắc tìm kiếm |
-| Chỉ thử trường hợp thành công của một lớp | Không biết phạm vi thật của pointcut | Kiểm thử cả nhánh khớp và không khớp |
+| Treating variable type as runtime type | Misses different implementing classes | Distinguish static reference type and dynamic target type |
+| Assuming `getDeclaringClass()` always returns runtime class | Wrong selection when observing interface or parent `Method` | Identify which `Method` object is being used |
+| Equating call with execution | Misunderstands signatures and interception site | Verify the join point kind |
+| Selecting the right type but ignoring proxy/weaving scope | Some calls do not run advice | Test all call paths |
+| Using exact class comparison when intending subclasses | Misses subclasses | Use appropriate subtype/instance relationship |
+| Assuming compile-time generic types exist at runtime | Pointcut does not match as expected | Check erasure and bridge methods |
+| Confusing runtime target with runtime argument | Object selection rule misses target | Specify `target`, `this`, and `args` clearly |
+| Assuming annotations on contracts appear automatically on overrides | Missed advice or skewed selection | Check where annotations are declared and lookup rules |
+| Testing only the success case of one class | True scope of the pointcut remains unknown | Test both matching and non-matching branches |
 
-## 10. Kiểm thử bằng ma trận kiểu
+## 10. Testing with a Type Matrix
 
-Giả sử có interface `Notifier`, hai triển khai `EmailNotifier`, `SmsNotifier`, và lớp con `FastEmailNotifier`:
+Suppose you have interface `Notifier`, two implementations `EmailNotifier`, `SmsNotifier`, and subclass `FastEmailNotifier`:
 
-1. Gọi qua **biến `Notifier`** tới `EmailNotifier`: đối chiếu chữ ký call tĩnh và kiểu đích runtime.
-2. Gọi qua **biến `EmailNotifier`** tới cùng một đối tượng: kiểu tham chiếu khác, đích runtime không đổi.
-3. Gọi qua **biến `Notifier`** tới `SmsNotifier`: chữ ký phía interface có thể giữ nguyên, đích runtime đổi.
-4. Gọi tới `FastEmailNotifier`: thử điều kiện “đúng bằng EmailNotifier” và “là instance của EmailNotifier”.
-5. Gọi phương thức **được kế thừa nhưng không override**: declaring class của phần thân có thể vẫn là lớp cha.
-6. Gọi phương thức **qua proxy** và **trực tiếp**: phân biệt đúng điều kiện kiểu với khả năng advice thực sự được kích hoạt.
-7. Thử **overload**, generic/bridge, annotation và các tham số null trong những điểm mà hệ thống thực tế có hỗ trợ.
+1. Call via **`Notifier` variable** to `EmailNotifier`: compare static call signature and runtime target type.
+2. Call via **`EmailNotifier` variable** to the same object: different reference type, unchanged runtime target.
+3. Call via **`Notifier` variable** to `SmsNotifier`: interface-side signature may remain the same, runtime target changes.
+4. Call `FastEmailNotifier`: test "strictly equal to EmailNotifier" vs. "instance of EmailNotifier" conditions.
+5. Call a method **inherited without override**: declaring class of the body may still be the superclass.
+6. Call a method **through a proxy** and **directly**: separate correct type conditions from whether advice actually fires.
+7. Test **overloads**, generics/bridges, annotations, and `null` arguments wherever the actual system supports those points.
 
-Ở mỗi trường hợp, ghi lại **kiểu tĩnh**, **loại join point**, **declaring type của chữ ký liên quan**, **kiểu đối tượng runtime**, **kết quả match** và **advice có thực sự chạy hay không**. Một dòng log thành công tại một lời gọi không chứng minh pointcut đã bao phủ mọi đường gọi quan trọng.
+For each case, record the **static type**, **join point kind**, **declaring type of the relevant signature**, **runtime object type**, **match result**, and **whether advice actually ran**. One successful log line on a single call does not prove the pointcut covers all critical call paths.
 
-## 11. Câu hỏi tự luyện
+## 11. Self-Practice Questions
 
-Xét:
+Consider:
 
 ~~~java
 Payment p = new CardPayment();
 p.pay();
 ~~~
 
-Giả sử `Payment` là giao diện, `CardPayment` triển khai và override `pay()`.
+Assume `Payment` is an interface, and `CardPayment` implements it and overrides `pay()`.
 
-**Kiểu khai báo của `p`?** — `Payment`.
+**Declared type of `p`?** — `Payment`.
 
-**Kiểu runtime của đối tượng?** — `CardPayment`.
+**Runtime type of the object?** — `CardPayment`.
 
-**Có thể mặc định điểm gọi mang chữ ký của `CardPayment` chỉ vì đối tượng là `CardPayment`?** — Không. Phải xem loại join point và quy tắc hình thành chữ ký.
+**Can we assume the call point carries the signature of `CardPayment` merely because the object is `CardPayment`?** — No. You must check the join point kind and how signatures are formed.
 
-**Một điều kiện chọn runtime target `instanceof CardPayment` có thể khớp khi gọi qua biến `Payment`?** — Có, nếu mô hình hỗ trợ kiểu chọn đó và đường gọi nằm trong phạm vi can thiệp.
+**Can a condition selecting runtime target `instanceof CardPayment` match when called through a `Payment` variable?** — Yes, if the model supports that selection kind and the call path lies within interception scope.
 
-**Nếu một proxy chỉ bọc vài đường gọi, điều kiện kiểu đúng có bảo đảm advice chạy với lời gọi trực tiếp không?** — Không.
+**If a proxy wraps only some call paths, does a correct type condition guarantee advice runs for direct calls?** — No.
 
-**Nếu `PremiumCardPayment extends CardPayment`, phép `getClass()==CardPayment.class` có chọn đối tượng PremiumCardPayment không?** — Không; phép `instanceof CardPayment` có.
+**If `PremiumCardPayment extends CardPayment`, does `getClass()==CardPayment.class` select `PremiumCardPayment` objects?** — No; `instanceof CardPayment` does.
 
-**Nếu muốn áp dụng kiểm tra chung cho mọi hiện thực của `Payment`, cần nghĩ theo loại thông tin nào?** — Theo hợp đồng chung và tập điểm cần bảo vệ, kết hợp kiểm chứng mọi đường gọi, thay vì phụ thuộc vào một tên lớp triển khai.
+**If you want to apply a common check to all implementations of `Payment`, what kind of information should you think in terms of?** — The shared contract and the set of points needing protection, combined with verifying all call paths, rather than relying on a single implementation class name.
 
-## Tài liệu tham khảo
+## References
 
-- [AspectJ Programming Guide – Signatures and Matching](https://eclipse.dev/aspectj/doc/latest/progguide/progguide.html): mô hình ví dụ về sự khác biệt giữa chữ ký method call và method execution.
-- [AspectJ Language Semantics – Pointcuts](https://eclipse.dev/aspectj/doc/latest/progguide/semantics.html): ví dụ cơ chế AOP phân biệt điều kiện chữ ký và điều kiện kiểu runtime.
-- [Java SE 17 – Method.getDeclaringClass()](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/Method.html#getDeclaringClass()): quy tắc Reflection về kiểu khai báo phương thức.
+- [AspectJ Programming Guide – Signatures and Matching](https://eclipse.dev/aspectj/doc/latest/progguide/progguide.html): model examples on the difference between method call and method execution signatures.
+- [AspectJ Language Semantics – Pointcuts](https://eclipse.dev/aspectj/doc/latest/progguide/semantics.html): AOP mechanism examples distinguishing signature conditions and runtime type conditions.
+- [Java SE 17 – Method.getDeclaringClass()](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/Method.html#getDeclaringClass()): Reflection rules for a method's declaring type.
 
-**Ghi nhớ:** Khi đọc hoặc viết pointcut, hãy hỏi **“kiểu tĩnh của khai báo/chữ ký nào?”** và **“kiểu runtime của đối tượng nào?”**. Phân biệt chúng cùng với loại join point, quan hệ subtype và phạm vi weaving giúp chọn đúng điểm can thiệp trong chương trình đa hình.
+**Takeaway:** When reading or writing a pointcut, ask **"which declaration/signature's static type?"** and **"which object's runtime type?"**. Distinguishing them alongside join point kind, subtype relationships, and weaving scope helps select the right interception points in polymorphic programs.

@@ -1,727 +1,727 @@
-# Scrum Master và trách nhiệm đối với hiệu quả vận dụng Scrum
+# Scrum Master and Accountability for Scrum Effectiveness
 
-Một Scrum Team có thể tổ chức đủ Sprint Planning, Daily Scrum, Sprint Review và Sprint Retrospective nhưng vẫn liên tục giao hàng trễ, chỉ demo slide thay vì phần mềm chạy được, không dám nêu khó khăn và phụ thuộc quá nhiều vào người quản lý để quyết định. Vấn đề khi ấy không phải “thiếu họp Scrum”, mà là **chưa vận dụng Scrum để tạo minh bạch, kiểm tra thực tế và thích ứng**.
+A Scrum Team can hold every Sprint Planning, Daily Scrum, Sprint Review, and Sprint Retrospective and still ship late, demo slides instead of working software, hesitate to raise blockers, and rely heavily on managers for decisions. The problem then is not "missing Scrum meetings," but **failing to use Scrum to create transparency, reality-based inspection, and adaptation**.
 
-**Scrum Master** đóng vai trò quan trọng trong việc giúp Scrum Team và tổ chức hiểu, áp dụng, cải tiến Scrum. Theo *Scrum Guide 2020*, Scrum Master **chịu trách nhiệm giải trình về việc thiết lập Scrum như được định nghĩa trong Scrum Guide** và **về hiệu quả của Scrum Team**, bằng cách giúp nhóm cải thiện các thực hành trong khuôn khổ Scrum. Scrum Master là **người lãnh đạo thực sự phục vụ Scrum Team và tổ chức**, chứ không phải “thư ký cuộc họp”, “cảnh sát quy trình” hay cấp trên giao việc cho Developers.
+The **Scrum Master** plays a crucial role in helping the Scrum Team and the organization understand, apply, and improve Scrum. According to the *Scrum Guide 2020*, the Scrum Master is **accountable for establishing Scrum as defined in the Scrum Guide** and **for the Scrum Team's effectiveness**, by enabling the team to improve its practices within the Scrum framework. The Scrum Master is a **true leader who serves the Scrum Team and the larger organization**, rather than a "meeting secretary," "process police," or supervisor assigning tasks to Developers.
 
-Bài học thuộc chương **Trách nhiệm Scrum** của module **AGILE_DEVELOPMENT**. Nội dung giúp kết nối tư duy Agile — phản hồi sớm, giao Increment tăng dần, cải tiến liên tục — với thực hành user story, Product Backlog, các Scrum event, Kanban, XP và đo lường dòng công việc. Trọng tâm là **Scrum Master làm gì để Scrum thực sự giúp nhóm tạo giá trị**, ranh giới trách nhiệm với Product Owner và Developers, cùng cách xử lý tình huống trong đời sống dự án.
+This lesson belongs to the **Scrum Responsibilities** chapter of the **AGILE_DEVELOPMENT** module. It connects Agile mindset — early feedback, incremental Increment delivery, continuous improvement — with user stories, Product Backlogs, Scrum events, Kanban, XP, and workflow measurement. The focus is on **what the Scrum Master does so Scrum truly helps the team create value**, accountability boundaries with the Product Owner and Developers, and how to handle real project situations.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích chính xác hai trách nhiệm giải trình cốt lõi của Scrum Master theo Scrum Guide.
-2. Phân biệt **Scrum Master**, **Product Owner**, **Developers** và những chức danh quản lý của tổ chức.
-3. Mô tả Scrum Master phục vụ **Scrum Team, Product Owner và tổ chức** như thế nào.
-4. Phân tích tình huống nhóm làm đủ nghi thức nhưng không thực sự minh bạch, kiểm tra và thích ứng.
-5. Xử lý trở ngại mà không tước quyền tự quản của nhóm hoặc biến Scrum Master thành điểm nghẽn mới.
-6. Đề xuất cách hỗ trợ các Scrum event, Product Backlog, Sprint Goal, Increment và Definition of Done.
-7. Chọn tín hiệu định tính và định lượng để xem việc vận dụng Scrum có hiệu quả hơn không, đồng thời tránh dùng chỉ số để gây áp lực sai.
+1. Explain accurately the two core accountabilities of the Scrum Master under the Scrum Guide.
+2. Distinguish the **Scrum Master**, **Product Owner**, **Developers**, and organizational management titles.
+3. Describe how the Scrum Master serves the **Scrum Team, Product Owner, and organization**.
+4. Analyze situations where a team performs all ceremonies without genuine transparency, inspection, or adaptation.
+5. Address impediments without taking away team self-management or turning the Scrum Master into a new bottleneck.
+6. Propose ways to support Scrum events, the Product Backlog, Sprint Goal, Increment, and Definition of Done.
+7. Select qualitative and quantitative signals to evaluate whether Scrum practice is becoming more effective while avoiding using metrics to create improper pressure.
 
-## 2. Scrum Master chịu trách nhiệm về điều gì?
+## 2. What is the Scrum Master accountable for?
 
-Theo [Scrum Guide 2020](https://scrumguides.org/scrum-guide.html), có hai nội dung nền tảng:
+According to the [Scrum Guide 2020](https://scrumguides.org/scrum-guide.html), there are two foundational accountabilities:
 
-- **Thiết lập Scrum như được định nghĩa trong Scrum Guide:** Giúp mọi người hiểu lý thuyết và thực hành Scrum, cả bên trong Scrum Team lẫn trong tổ chức.
-- **Hiệu quả của Scrum Team:** Giúp Scrum Team cải thiện cách làm trong khuôn khổ Scrum để có thể tạo ra những Increment có giá trị một cách ngày càng hiệu quả.
+- **Establishing Scrum as defined in the Scrum Guide:** Helping everyone understand Scrum theory and practice, both within the Scrum Team and the organization.
+- **The Scrum Team's effectiveness:** Enabling the Scrum Team to improve its practices within the Scrum framework so it can create valuable Increments increasingly effectively.
 
-**“Chịu trách nhiệm giải trình” (*accountable*) không đồng nghĩa “tự tay làm hết” hay “có quyền ra lệnh cho mọi người”.** Ví dụ, Scrum Master hỗ trợ nhóm tháo gỡ trở ngại, nhưng Developers vẫn tự quản kế hoạch triển khai và chất lượng Increment; Product Owner vẫn chịu trách nhiệm tối đa hóa giá trị sản phẩm và quản lý Product Backlog.
+**Being "accountable" does not mean "doing everything yourself" or "having authority to command everyone."** For instance, the Scrum Master supports the team in removing impediments, yet Developers still self-manage their implementation plan and Increment quality; the Product Owner remains accountable for maximizing product value and managing the Product Backlog.
 
-### 2.1. Phân biệt hoạt động và kết quả
+### 2.1. Distinguishing activities from outcomes
 
-| Hoạt động dễ nhìn thấy | Kết quả cần hướng tới | Câu hỏi của Scrum Master |
+| Visible activity | Desired outcome | Scrum Master's question |
 | --- | --- | --- |
-| Tổ chức Daily Scrum | Developers kiểm tra tiến độ tới Sprint Goal và điều chỉnh kế hoạch | Cuộc trao đổi có giúp nhóm phát hiện chệch hướng và tự phối hợp không? |
-| Hỗ trợ Sprint Planning | Có Sprint Goal rõ, phạm vi phù hợp năng lực và kế hoạch có thể thích ứng | Các quyết định dựa trên mục tiêu, dữ liệu và độ hiểu biết thực tế chưa? |
-| Hỗ trợ Sprint Review | Nhận phản hồi từ Increment thực tế và điều chỉnh Product Backlog | Các bên có cùng xem phần mềm, đánh giá kết quả và cập nhật lựa chọn không? |
-| Hỗ trợ Sprint Retrospective | Nhóm chọn và thực hiện cải tiến có thể kiểm chứng | Vấn đề cũ có tiếp tục lặp lại mà không có thay đổi cụ thể không? |
-| Giúp xử lý trở ngại | Dòng giao giá trị ít bị cản trở; trách nhiệm và quyết định rõ hơn | Nhóm có được tăng khả năng tự giải quyết vấn đề về lâu dài không? |
-| Hướng dẫn Scrum | Hiểu và thực hành tính minh bạch, kiểm tra, thích ứng | Nhóm có hiểu *tại sao* cần một thực hành, hay chỉ làm cho đủ thủ tục? |
+| Holding the Daily Scrum | Developers inspect progress toward the Sprint Goal and adapt their plan | Does the discussion help the team detect drift and coordinate on their own? |
+| Supporting Sprint Planning | Clear Sprint Goal, capacity-aligned scope, and adaptable plan | Are decisions grounded in goals, data, and realistic understanding? |
+| Supporting Sprint Review | Feedback from a real Increment and Product Backlog adaptation | Are participants inspecting working software, evaluating outcomes, and updating choices? |
+| Supporting Sprint Retrospective | The team selects and executes verifiable improvements | Do old problems keep repeating without concrete changes? |
+| Helping address impediments | Value flow is less obstructed; responsibilities and decisions are clearer | Is the team building long-term capability to solve problems on its own? |
+| Coaching Scrum | Understanding and practicing transparency, inspection, and adaptation | Does the team know *why* a practice matters, or are they just checking a box? |
 
-Scrum Master không nên chỉ báo cáo “đã thực hiện 100% cuộc họp” rồi kết luận Scrum vận hành tốt. **Tác động tới năng lực tạo giá trị, chất lượng, khả năng hợp tác và học hỏi** mới là điều cần xem xét.
+A Scrum Master should not report "100% of meetings held" and conclude Scrum is working well. **Impact on value delivery, quality, collaboration, and learning** is what must be examined.
 
-### 2.2. Nguồn gốc của hiệu quả: thực nghiệm và Scrum Values
+### 2.2. Roots of effectiveness: empiricism and Scrum Values
 
-Scrum dựa trên **empiricism** (ra quyết định từ những gì được quan sát) và **lean thinking** (tập trung vào điều thiết yếu, giảm lãng phí). Ba trụ cột của thực nghiệm là:
+Scrum is founded on **empiricism** (making decisions based on what is observed) and **lean thinking** (focusing on essentials and reducing waste). The three pillars of empiricism are:
 
-1. **Transparency — Minh bạch:** Mọi người nhìn thấy tình trạng công việc, chất lượng, rủi ro và những điều chưa biết theo cùng một cách hiểu.
-2. **Inspection — Kiểm tra:** Kiểm tra sản phẩm và tiến độ tới mục tiêu thường xuyên để phát hiện vấn đề và cơ hội.
-3. **Adaptation — Thích ứng:** Điều chỉnh hành động, kế hoạch hoặc lựa chọn khi bằng chứng mới cho thấy cần thay đổi.
+1. **Transparency:** Everyone sees work status, quality, risks, and unknowns with a shared understanding.
+2. **Inspection:** Regularly inspecting the product and progress toward goals to detect problems and opportunities.
+3. **Adaptation:** Adjusting actions, plans, or choices as soon as new evidence indicates change is needed.
 
-Scrum cũng đề cao năm giá trị: **Commitment (Cam kết), Focus (Tập trung), Openness (Cởi mở), Respect (Tôn trọng) và Courage (Dũng cảm)**. Scrum Master giúp các giá trị này hiện diện trong các cuộc trao đổi và quyết định thực tế.
+Scrum also upholds five values: **Commitment, Focus, Openness, Respect, and Courage**. The Scrum Master helps bring these values into daily conversations and real decisions.
 
-Ví dụ, một kỹ sư dám nêu rằng Increment chưa đạt kiểm thử quan trọng là biểu hiện của **Openness** và **Courage**; nhóm không ép người đó đánh dấu Done để báo cáo đẹp là biểu hiện của **Respect** và **Commitment** với chất lượng.
+For example, an engineer speaking up that an Increment has not passed critical tests demonstrates **Openness** and **Courage**; the team refusing to pressure them into marking it Done for a prettier report demonstrates **Respect** and **Commitment** to quality.
 
-## 3. Scrum Master khác Product Owner và Developers như thế nào?
+## 3. How does the Scrum Master differ from the Product Owner and Developers?
 
-Scrum Team gồm **một Scrum Master, một Product Owner và Developers**. Đây là ba **nhóm trách nhiệm** (*accountabilities*) của Scrum, không phải ba cấp bậc chỉ huy. Scrum Team tự quản và liên chức năng: bên trong nhóm, họ quyết định ai làm gì, khi nào và bằng cách nào để tạo giá trị.
+A Scrum Team consists of **one Scrum Master, one Product Owner, and Developers**. These are three **accountabilities** in Scrum, not three rungs of a hierarchy. A Scrum Team is self-managing and cross-functional: internally, they decide who does what, when, and how to create value.
 
-| Vấn đề | Product Owner | Developers | Scrum Master |
+| Area | Product Owner | Developers | Scrum Master |
 | --- | --- | --- | --- |
-| **Tối đa hóa giá trị sản phẩm** | Chịu trách nhiệm giải trình | Cung cấp hiểu biết kỹ thuật và thông tin triển khai | Hỗ trợ các kỹ thuật xác định mục tiêu, quản lý backlog và hợp tác |
-| **Product Goal và Product Backlog** | Chịu trách nhiệm quản lý Product Backlog hiệu quả, gồm thứ tự và minh bạch | Tham gia làm rõ, đánh giá độ lớn, rủi ro và khả thi | Giúp cả nhóm hiểu nhu cầu backlog rõ, ngắn gọn và lập kế hoạch thực nghiệm |
-| **Sprint Goal** | Tham gia xây dựng, giải thích giá trị | Cùng tạo Sprint Goal và lập kế hoạch để đạt | Giúp Sprint Planning có hiệu quả và mọi người hiểu mục tiêu của sự kiện |
-| **Chọn PBI và xây Sprint Backlog** | Làm rõ thứ tự và giá trị; trao đổi với Developers | Chọn PBI trong Sprint Planning và xây, điều chỉnh kế hoạch thực hiện | Coaching năng lực tự quản, hỗ trợ tháo gỡ trở ngại |
-| **Tạo Increment đạt Definition of Done** | Làm rõ giá trị và các kỳ vọng liên quan | Chịu trách nhiệm tạo Increment đủ chất lượng | Giúp nhóm tập trung tạo Increment có giá trị đáp ứng DoD |
-| **Hiệu quả và việc áp dụng Scrum** | Hợp tác và tham gia cải tiến | Hợp tác và tham gia cải tiến | Chịu trách nhiệm giải trình về thiết lập Scrum và hiệu quả của Scrum Team |
-| **Rào cản từ tổ chức** | Nêu ảnh hưởng tới giá trị, phối hợp các bên | Minh bạch điểm tắc và tác động | Giúp gỡ bỏ rào cản, kết nối đúng người và hỗ trợ thay đổi hệ thống |
+| **Maximizing product value** | Accountable | Provide technical insight and implementation details | Support techniques for goal setting, backlog management, and collaboration |
+| **Product Goal and Product Backlog** | Accountable for effective Product Backlog management, including ordering and transparency | Participate in clarification, sizing, risk, and feasibility | Help the whole team understand the need for clear, concise backlog items and empirical planning |
+| **Sprint Goal** | Collaborate to craft, explain value | Collaborate to create the Sprint Goal and plan to achieve it | Help make Sprint Planning effective and ensure everyone understands the event's purpose |
+| **Selecting PBIs and building Sprint Backlog** | Clarify order and value; discuss with Developers | Select PBIs in Sprint Planning and build/adapt the execution plan | Coach self-management and support impediment removal |
+| **Creating an Increment meeting DoD** | Clarify value and related expectations | Accountable for creating a quality Increment | Help the team focus on creating valuable Increments that meet DoD |
+| **Scrum effectiveness and adoption** | Collaborate and join improvements | Collaborate and join improvements | Accountable for establishing Scrum and the Scrum Team's effectiveness |
+| **Organizational barriers** | Surface impact on value, align stakeholders | Make bottlenecks and impact transparent | Help remove barriers, connect the right people, and support systemic change |
 
-Lưu ý:
+Note:
 
-- **Product Owner quyết định thứ tự Product Backlog**, không phải Scrum Master.
-- **Developers tự quyết định cách triển khai và quản lý Sprint Backlog**, không phải Scrum Master phân công từng task.
-- **Scrum Master không sở hữu mọi quyết định tổ chức**, như ngân sách, tuyển dụng hay phê duyệt chính sách. Người có thẩm quyền tương ứng phải tham gia.
-- **Scrum Master vẫn có thể tham gia tạo Increment nếu đồng thời thực hiện công việc của Developers**, nhưng không được dùng chức danh Scrum Master để áp đặt kỹ thuật.
-- Trong Scrum, **Scrum Master không bắt buộc là quản lý nhân sự**, và không cần chức danh “team leader” để hỗ trợ nhóm.
+- **The Product Owner decides Product Backlog order**, not the Scrum Master.
+- **Developers decide how to implement and manage the Sprint Backlog**, not the Scrum Master assigning tasks.
+- **The Scrum Master does not own all organizational decisions**, such as budgets, hiring, or policy approvals. Those with relevant authority must be involved.
+- **The Scrum Master may still help build the Increment if also doing Developer work**, yet cannot use the Scrum Master title to dictate technical choices.
+- In Scrum, **the Scrum Master does not have to be a people manager**, nor do they need a "team leader" title to support the team.
 
-### Ví dụ ngắn về quyền quyết định
+### Short example on decision authority
 
-Một nhóm làm chức năng đăng ký workshop. Product Owner đề xuất ưu tiên tính năng **hủy đăng ký** vì giảm xử lý hỗ trợ. Developers đánh giá tác động dữ liệu, tự chọn giải pháp kỹ thuật và kiểm thử. Scrum Master giúp cả nhóm làm rõ mục tiêu, tổ chức trao đổi hiệu quả và xử lý rào cản khi cần chuyên gia từ bộ phận khác.
+A team is building a workshop registration feature. The Product Owner proposes prioritizing **registration cancellation** because it reduces support volume. Developers assess data impacts and choose technical solutions and tests. The Scrum Master helps the team clarify the goal, structure productive discussion, and address barriers when specialists from another department are needed.
 
-Nếu Scrum Master tự thay thứ tự backlog hoặc yêu cầu một lập trình viên dùng phương án kỹ thuật cụ thể chỉ vì “phải giao đúng lịch”, họ đang lấn sang trách nhiệm của người khác, không tăng năng lực tự quản.
+If the Scrum Master reorders the backlog unilaterally or tells a developer to use a specific technical shortcut "to hit the schedule," they are crossing into someone else's accountability rather than building self-management.
 
-## 4. Scrum Master phục vụ Scrum Team như thế nào?
+## 4. How does the Scrum Master serve the Scrum Team?
 
-Scrum Guide 2020 nêu một số cách Scrum Master phục vụ Scrum Team. Có thể diễn giải thành bốn nhóm hành động thực tế sau.
+The Scrum Guide 2020 outlines several ways the Scrum Master serves the Scrum Team. These can be expressed as four practical groups of actions.
 
-### 4.1. Coaching tự quản và tính liên chức năng
+### 4.1. Coaching self-management and cross-functionality
 
-Một nhóm tự quản không cần người quản lý chỉ định mọi việc nhỏ; các thành viên chủ động phối hợp để đạt Sprint Goal. Scrum Master hỗ trợ hình thành năng lực này bằng cách:
+A self-managing team does not wait for a manager to assign every minor step; members proactively coordinate to reach the Sprint Goal. The Scrum Master helps build this capability by:
 
-- Giúp nhóm hiểu Sprint Goal và tự điều chỉnh kế hoạch thay vì chỉ theo danh sách việc cá nhân.
-- Gợi mở cách phân chia, phối hợp và hỗ trợ nhau khi điểm nghẽn xuất hiện.
-- Khuyến khích chia sẻ kiến thức, review, pair programming và kiểm thử chung để giảm lệ thuộc vào một cá nhân.
-- Làm rõ ranh giới quyền quyết định: Developers tự chọn cách làm, nhưng phải tuân thủ yêu cầu bảo mật, chất lượng và các tiêu chuẩn liên quan.
-- Đặt câu hỏi trước khi đưa đáp án: “Nhóm đã thấy những phương án nào?”, “Ai có đủ thông tin để quyết?”, “Điều gì cần kiểm chứng?”
-- Giúp thành viên có thể nêu khó khăn sớm mà không bị quy lỗi chỉ vì phản ánh sự thật bất lợi.
+- Helping the team understand the Sprint Goal and adapt plans together rather than working off isolated personal to-do lists.
+- Prompting discussions on how to split work, coordinate, and help one another when bottlenecks form.
+- Encouraging knowledge sharing, reviews, pair programming, and shared testing to reduce reliance on a single person.
+- Clarifying decision boundaries: Developers choose how to work, while adhering to security, quality, and applicable standards.
+- Asking questions before giving answers: "What options has the team seen?", "Who has enough information to decide?", "What needs to be verified?"
+- Enabling members to surface problems early without being blamed for reporting inconvenient facts.
 
-**Tự quản không phải tự xoay sở trong cô lập.** Nếu nhóm thiếu môi trường kiểm thử, thiếu quyền truy cập hoặc liên tục bị yêu cầu đổi ưu tiên bởi người ngoài, Scrum Master cần giúp làm rõ và xử lý các ràng buộc đó.
+**Self-management is not fending for yourself in isolation.** If the team lacks a test environment, lacks access permissions, or constantly gets hit with outside priority overrides, the Scrum Master helps surface and resolve those constraints.
 
-### 4.2. Giúp nhóm tập trung vào Increment có giá trị và đạt DoD
+### 4.2. Helping the team focus on valuable Increments meeting DoD
 
-Nhiều nhóm nhầm “đã viết xong code” với “đã có Increment hoàn chỉnh”. Scrum Master nên hỗ trợ nhóm nhìn rõ sự khác biệt:
+Many teams confuse "finished writing code" with "having a complete Increment." The Scrum Master should help the team see the difference:
 
-| Tình huống | Phản ứng giúp tăng hiệu quả |
+| Situation | Response that builds effectiveness |
 | --- | --- |
-| Story đã code xong nhưng chưa tích hợp | Làm rõ trạng thái; ưu tiên tích hợp và kiểm chứng thay vì đánh dấu Done |
-| Nhiều việc đang làm nhưng không có phần nào hoàn tất | Khơi gợi giảm WIP, cùng tập trung kết thúc hạng mục quan trọng |
-| Developers muốn bỏ kiểm thử để kịp Sprint | Nhắc lại DoD và rủi ro, hỗ trợ trao đổi giảm phạm vi với Product Owner |
-| Người dùng không hiểu tính năng vừa demo | Hỏi về kết quả người dùng, phản hồi và khả năng điều chỉnh backlog |
-| Hạng mục quá lớn để bàn giao trong Sprint | Giúp nhóm chia lát cắt giá trị và kiểm chứng sớm, không buộc bỏ điều kiện an toàn |
+| Story is coded but not integrated | Clarify true state; prioritize integration and verification instead of marking Done |
+| Lots of work in progress, nothing finished | Prompt lowering WIP and swarming to finish important items |
+| Developers want to skip tests to make Sprint end | Remind them of DoD and risks; facilitate scope negotiation with the Product Owner |
+| Users do not understand a demoed feature | Ask about user outcomes, feedback, and adjusting the backlog |
+| Item is too large to deliver in a Sprint | Help the team slice valuable, testable pieces early rather than dropping safety checks |
 
-Scrum Master **không tự đặt lại Definition of Done để “cứu tiến độ”**. Nếu tổ chức có tiêu chuẩn DoD chung, Scrum Team phải tuân thủ mức đó như tối thiểu; nếu chưa có, Scrum Team tạo DoD phù hợp. Chất lượng cần được minh bạch và bảo vệ.
+The Scrum Master **does not rewrite the Definition of Done to "save the schedule."** If the organization has a shared DoD standard, the Scrum Team must follow it as a minimum; if not, the Scrum Team defines an appropriate DoD. Quality must remain transparent and protected.
 
-### 4.3. Khiến các trở ngại đối với tiến độ được gỡ bỏ
+### 4.3. Causing the removal of impediments
 
-Scrum Guide dùng cách diễn đạt **“causing the removal of impediments”**: Scrum Master giúp **đảm bảo việc tháo gỡ trở ngại xảy ra**. Họ không nhất thiết phải trực tiếp giải quyết tất cả lỗi kỹ thuật, xin mọi quyền hoặc làm thay công việc của nhóm.
+The Scrum Guide uses the phrasing **"causing the removal of impediments"**: the Scrum Master ensures **impediment removal happens**. They do not necessarily fix every technical bug directly, request every permission personally, or do the team's job for them.
 
-Ví dụ:
+Examples:
 
-- Khi môi trường tích hợp thường xuyên bị chiếm dụng, Scrum Master kết nối nhóm với bộ phận nền tảng để thống nhất quyền sở hữu và chính sách sử dụng.
-- Khi chờ phê duyệt một thay đổi API quá lâu, Scrum Master làm minh bạch tác động và hỗ trợ đưa quyết định tới người có thẩm quyền.
-- Khi nhóm liên tục nhận yêu cầu xen ngang, Scrum Master giúp Product Owner và các bên thống nhất quy tắc ưu tiên, tránh phá mục tiêu Sprint.
-- Khi review luôn dồn vào một người, Scrum Master khuyến khích chia sẻ chuyên môn và thay đổi cách phối hợp, thay vì trở thành người duyệt hộ.
+- When an integration environment is frequently tied up, the Scrum Master connects the team with the platform group to agree on ownership and usage policies.
+- When an API change approval sits idle for days, the Scrum Master makes the impact visible and routes the decision to someone with authority.
+- When the team keeps receiving mid-Sprint interruptions, the Scrum Master helps the Product Owner and stakeholders agree on ordering rules that protect the Sprint Goal.
+- When reviews always pile onto one person, the Scrum Master encourages skill sharing and changing collaboration habits rather than becoming a rubber-stamp reviewer.
 
-Kết quả bền vững thường là **hệ thống làm việc bớt tạo trở ngại**, không phải Scrum Master trở thành “người hùng” giải cứu mọi việc.
+A sustainable outcome is usually a **work system that creates fewer impediments**, not a Scrum Master acting as a "hero" rescuing everything.
 
-### 4.4. Giúp các Scrum event diễn ra tích cực, hiệu quả và đúng timebox
+### 4.4. Ensuring Scrum events are positive, productive, and timeboxed
 
-Scrum Master giúp bảo đảm các sự kiện diễn ra, tạo giá trị và nằm trong giới hạn thời gian được quy định. Điều này **không có nghĩa Scrum Master phải chủ trì từng sự kiện** hoặc buộc mọi người trả lời theo một kịch bản cứng nhắc.
+The Scrum Master helps ensure events take place, produce value, and stay within prescribed timeboxes. This **does not mean the Scrum Master must chair every event** or force everyone to recite a rigid script.
 
-Một Daily Scrum do Developers tự tổ chức, tập trung kiểm tra tiến độ tới Sprint Goal và điều chỉnh kế hoạch, vẫn đáp ứng tinh thần Scrum. Ngược lại, cuộc Daily Scrum chỉ để từng người báo cáo cho Scrum Master có thể **sai mục đích** dù không vượt quá 15 phút.
+A Daily Scrum organized by Developers themselves, focused on inspecting progress toward the Sprint Goal and adapting the plan, fulfills Scrum's intent. Conversely, a Daily Scrum where individuals report status to the Scrum Master can **miss the point** even if it finishes under 15 minutes.
 
-## 5. Scrum Master phục vụ Product Owner như thế nào?
+## 5. How does the Scrum Master serve the Product Owner?
 
-Product Owner chịu trách nhiệm tối đa hóa giá trị và quản lý Product Backlog. Scrum Master giúp Product Owner thực hiện vai trò này hiệu quả hơn, nhưng **không thay người ấy ra quyết định sản phẩm**.
+The Product Owner is accountable for maximizing value and managing the Product Backlog. The Scrum Master helps the Product Owner carry out that role more effectively, yet **does not make product decisions in their place**.
 
-### 5.1. Hỗ trợ xác định Product Goal và kỹ thuật quản lý backlog
+### 5.1. Supporting Product Goal definition and backlog management techniques
 
-Scrum Master có thể giúp Product Owner:
+The Scrum Master can help the Product Owner:
 
-1. Diễn đạt Product Goal như một **trạng thái sản phẩm mong muốn**, đủ rõ để định hướng quyết định.
-2. Chuyển phản hồi thành những lựa chọn có giá trị, thay vì nhận mọi yêu cầu thành một cam kết phải làm.
-3. Làm rõ Product Backlog Item bằng ví dụ hành vi, người dùng, rủi ro và tiêu chí chấp nhận.
-4. Thảo luận cách sắp thứ tự theo giá trị, rủi ro, chi phí trì hoãn, phụ thuộc và cơ hội học hỏi.
-5. Cùng Developers chia nhỏ các PBI lớn để giao Increment và nhận phản hồi sớm.
-6. Làm rõ giả định và bằng chứng, tránh tạo cảm giác chắc chắn giả từ bảng ước lượng nhiều chữ số.
+1. Express the Product Goal as a **desired product state**, clear enough to guide decisions.
+2. Turn feedback into value options rather than accepting every request as a commitment.
+3. Clarify Product Backlog Items with behavior examples, users, risks, and acceptance criteria.
+4. Discuss ordering approaches based on value, risk, cost of delay, dependencies, and learning opportunities.
+5. Work with Developers to break down large PBIs to deliver Increments and get early feedback.
+6. Surface assumptions and evidence, avoiding false precision from multi-digit estimation sheets.
 
-Scrum không bắt buộc tất cả PBI phải là user story, không yêu cầu story point, Planning Poker hoặc một mẫu công cụ quản lý công việc cố định. Scrum Master có thể hỗ trợ nhóm **chọn thực hành phục vụ quyết định**, không thêm nghi thức chỉ để đủ quy trình.
+Scrum does not require every PBI to be a user story, nor does it require story points, Planning Poker, or a specific tracking tool template. The Scrum Master can help the team **pick practices that support decisions**, not add rituals just to look compliant.
 
-### 5.2. Hỗ trợ lập kế hoạch sản phẩm theo thực nghiệm
+### 5.2. Facilitating empirical product planning
 
-Trong công việc phức tạp, một roadmap ban đầu không thể dự báo toàn bộ nhu cầu và giải pháp. Scrum Master giúp Product Owner:
+In complex work, an initial roadmap cannot predict every need and solution. The Scrum Master helps the Product Owner:
 
-- Tách mục tiêu người dùng khỏi phương án cụ thể.
-- Xác định phần có thể thử nhỏ trước khi đầu tư lớn.
-- Sử dụng Increment và phản hồi thực tế để điều chỉnh Product Backlog.
-- Hiểu dữ liệu năng lực, velocity hoặc throughput theo bối cảnh, không dùng làm mệnh lệnh phải tăng số lượng.
-- Giao tiếp **điều gì đã cam kết, điều gì chỉ là dự báo có điều kiện, rủi ro nào chưa rõ**.
+- Separate user goals from specific solution designs.
+- Identify slices that can be tested small before heavy investment.
+- Use Increments and real feedback to adapt the Product Backlog.
+- Interpret capacity, velocity, or throughput data in context, never as orders to inflate output numbers.
+- Communicate **what is committed, what is a conditional forecast, and which risks remain unknown**.
 
-Ví dụ, Product Owner yêu cầu lịch tháng kéo thả trong khi người học chỉ muốn tìm khung giờ còn chỗ trên điện thoại. Scrum Master có thể hướng dẫn trao đổi về giả thuyết, tạo cơ hội đánh giá bản mẫu và phản hồi; **quyết định thứ tự cuối cùng thuộc trách nhiệm của Product Owner**.
+For example, the Product Owner requests a drag-and-drop monthly calendar when learners simply want to find open time slots on mobile. The Scrum Master can facilitate a discussion about hypotheses, prototypes, and feedback; **the final ordering decision remains the Product Owner's accountability**.
 
-### 5.3. Hỗ trợ hợp tác với stakeholder
+### 5.3. Facilitating stakeholder collaboration
 
-Scrum Master hỗ trợ Product Owner tổ chức trao đổi có mục tiêu với người dùng, khách hàng, đối tác, quản lý và các nhóm phụ thuộc **khi được yêu cầu hoặc khi cần thiết**. Giá trị của việc hỗ trợ là:
+The Scrum Master supports the Product Owner in organizing purposeful conversations with users, customers, partners, managers, and dependent teams **as requested or needed**. The value of this facilitation is:
 
-- Các bên hiểu **điều nhóm đã quan sát** thay vì chỉ nghe phần trăm hoàn thành.
-- Quyết định dựa trên Increment và dữ liệu, không chỉ cảm nhận trong một bản trình bày.
-- Yêu cầu mới được thảo luận về ảnh hưởng tới Product Goal, Sprint Goal và năng lực, không chen ngang vô điều kiện.
-- Trách nhiệm quyết định và phản hồi được xác định, tránh họp nhiều mà không ai chốt.
+- Stakeholders understand **what the team has observed**, rather than only hearing completion percentages.
+- Decisions rest on Increments and data, not just impressions from a slide deck.
+- New requests are evaluated for their impact on the Product Goal, Sprint Goal, and capacity rather than cutting in unconditionally.
+- Decision and feedback ownership is clear, avoiding endless meetings where nothing is resolved.
 
-Scrum Master không trở thành “tấm lá chắn” cấm stakeholder nói chuyện với Developers. Scrum khuyến khích cộng tác minh bạch; điều cần bảo vệ là **sự tập trung và cách điều phối hợp lý**, không tạo thêm tầng giao tiếp bắt buộc.
+The Scrum Master does not act as a "shield" forbidding stakeholders from speaking with Developers. Scrum encourages transparent collaboration; what needs protection is **focus and sensible coordination**, not adding mandatory communication layers.
 
-## 6. Scrum Master phục vụ tổ chức như thế nào?
+## 6. How does the Scrum Master serve the organization?
 
-Đây là phần dễ bị bỏ quên. Một Scrum Team có thể cố gắng tự quản nhưng vẫn bị giới hạn bởi cách tổ chức cấp quyền, phê duyệt, ngân sách, cấu trúc phòng ban hoặc cách lãnh đạo đánh giá thành công. Scrum Master cần hỗ trợ **cải thiện điều kiện hệ thống**, không chỉ coaching ở cấp nhóm.
+This part is easy to overlook. A Scrum Team may try hard to self-manage yet stay constrained by how the organization handles permissions, approvals, budgets, departmental silos, or how leadership evaluates success. The Scrum Master needs to support **improving systemic conditions**, not just coaching at the team level.
 
-Theo Scrum Guide, Scrum Master phục vụ tổ chức bằng những việc như:
+According to the Scrum Guide, the Scrum Master serves the organization by:
 
-1. **Lãnh đạo, đào tạo và coaching** việc áp dụng Scrum.
-2. **Lập kế hoạch và tư vấn** cách triển khai Scrum trong tổ chức.
-3. Giúp nhân viên và stakeholder hiểu, vận dụng **cách tiếp cận thực nghiệm đối với công việc phức tạp**.
-4. **Tháo gỡ rào cản giữa stakeholder và Scrum Team**.
+1. **Leading, training, and coaching** the organization in its Scrum adoption.
+2. **Planning and advising** Scrum implementations within the organization.
+3. Helping employees and stakeholders understand and enact **an empirical approach for complex work**.
+4. **Removing barriers between stakeholders and Scrum Teams**.
 
-### 6.1. Ví dụ về trở ngại hệ thống
+### 6.1. Examples of systemic impediments
 
-| Trở ngại | Vì sao vượt khỏi khả năng một cá nhân | Scrum Master có thể hỗ trợ |
+| Impediment | Why it exceeds an individual's control | How the Scrum Master can help |
 | --- | --- | --- |
-| Mọi deploy cần đợi một phòng ban phê duyệt nhiều ngày | Chính sách tổ chức và năng lực bộ phận khác | Phân tích nguyên nhân chờ, kết nối bên vận hành/bảo mật, đề xuất quy trình kiểm soát phù hợp rủi ro |
-| Người quản lý liên tục phân việc trực tiếp giữa Sprint | Xung đột quyền điều phối và ưu tiên sản phẩm | Làm rõ trách nhiệm Scrum và tác động tới Sprint Goal, phối hợp Product Owner cùng cấp quản lý |
-| Nhóm phải báo cáo năng suất bằng số story point cá nhân | Cơ chế đánh giá khiến dữ liệu bị bóp méo | Giải thích giới hạn của story point, hướng tới minh bạch kết quả, chất lượng và năng lực dòng công việc |
-| Product Owner không có quyền quyết thứ tự backlog | Quyền quyết định tổ chức mơ hồ | Làm rõ trách nhiệm và thẩm quyền thực tế, hỗ trợ lãnh đạo giải quyết |
-| Nhóm phụ thuộc một chuyên gia của bộ phận khác | Cấu trúc kỹ năng và chia sẻ tri thức chưa phù hợp | Tạo cơ chế phối hợp, cải thiện cross-functionality và kế hoạch giảm phụ thuộc |
-| Sprint Review chỉ mời quản lý, thiếu người dùng có thông tin | Vòng phản hồi sản phẩm bị thiếu | Hỗ trợ Product Owner kết nối đúng stakeholder và định nghĩa mục tiêu đánh giá |
+| Every deploy waits days for one department's approval | Organizational policy and another team's capacity | Analyze wait causes, connect ops/security, propose risk-appropriate controls |
+| Managers repeatedly assign tasks directly mid-Sprint | Conflicting coordination authority and product priority | Clarify Scrum accountabilities and Sprint Goal impact; partner with PO and leadership |
+| Teams must report productivity by individual story points | Evaluation system distorts data | Explain limits of story points; shift visibility toward outcomes, quality, and workflow capability |
+| Product Owner lacks authority to order the backlog | Ambiguous organizational decision authority | Clarify real responsibilities and authority; help leadership resolve it |
+| Team depends on a single specialist from another department | Skill structure and knowledge sharing are misaligned | Establish collaboration channels, build cross-functionality, plan dependency reduction |
+| Sprint Review invites only managers, no informed users | Product feedback loop is missing | Help the PO bring the right stakeholders and define inspection goals |
 
-**Không nên hiểu Scrum Master có quyền đơn phương thay đổi chính sách của tổ chức.** Họ cần gây ảnh hưởng bằng bằng chứng, coaching, kết nối người chịu trách nhiệm và đề xuất cải tiến có thể thử. Khi cần quyết định ngân sách, nhân sự hoặc rủi ro vượt quyền, việc xin đúng thẩm quyền là bắt buộc.
+**Never assume the Scrum Master has unilateral power to change organizational policy.** They must influence through evidence, coaching, connecting accountable leaders, and proposing testable improvements. When budget, HR, or risk decisions exceed authority, obtaining proper authorization is mandatory.
 
-### 6.2. Cách nêu vấn đề lên cấp tổ chức
+### 6.2. How to escalate issues to the organization
 
-Thay vì báo “DevOps gây chậm”, Scrum Master có thể đưa thông tin:
+Instead of reporting "DevOps slows us down," the Scrum Master can present evidence:
 
-> “Trong ba lần tích hợp gần đây, công việc đã đạt kiểm thử nhưng chờ quyền triển khai trung bình nhiều ngày. Sự chờ đợi khiến phản hồi người dùng bị trì hoãn. Chúng ta đề xuất thử quy trình triển khai có kiểm soát cho môi trường thử nghiệm, phân quyền rõ người phê duyệt, giữ kiểm tra bảo mật và đo thời gian chờ. Ai có thẩm quyền quyết định và cùng đánh giá thử nghiệm?”
+> "In the last three integrations, work passed tests yet waited an average of several days for deployment approval. That wait delayed user feedback. We propose testing a controlled deployment process for staging, clarifying approvers, keeping security checks, and measuring wait time. Who has authority to decide and review the experiment with us?"
 
-Cách trình bày này **mô tả hệ thống và tác động**, không đổ lỗi cá nhân, đồng thời đề xuất hành động có phạm vi và cách kiểm chứng.
+This framing **describes the system and its impact** without blaming individuals, while proposing a scoped action and verification method.
 
-## 7. Scrum Master hỗ trợ năm Scrum event ra sao?
+## 7. How does the Scrum Master support the five Scrum events?
 
-Scrum có **Sprint** là sự kiện bao trùm, và bốn sự kiện diễn ra trong Sprint: Sprint Planning, Daily Scrum, Sprint Review, Sprint Retrospective. Mỗi sự kiện tạo cơ hội kiểm tra và thích ứng với mục đích cụ thể.
+Scrum has the **Sprint** as a container event, and four events inside the Sprint: Sprint Planning, Daily Scrum, Sprint Review, and Sprint Retrospective. Each event creates a dedicated opportunity for inspection and adaptation.
 
-| Scrum event | Mục đích chính | Việc Scrum Master hỗ trợ | Dấu hiệu lệch mục đích |
+| Scrum event | Primary purpose | How the Scrum Master supports | Signs of losing purpose |
 | --- | --- | --- | --- |
-| **Sprint** | Tạo chu kỳ không dài hơn một tháng để biến ý tưởng thành giá trị; kiểm tra tiến độ tới Product Goal | Giúp nhóm có nhịp làm việc, minh bạch và thích ứng trong Sprint | Sprint thành giai đoạn “code” chưa có Increment đạt DoD |
-| **Sprint Planning** | Làm rõ vì sao Sprint có giá trị, làm gì và làm thế nào | Coaching Sprint Goal, hiểu năng lực và PBI, giúp trao đổi thực tế | Chỉ giao danh sách việc và ép Developers cam kết số điểm |
-| **Daily Scrum** | Developers kiểm tra tiến độ tới Sprint Goal và điều chỉnh kế hoạch 24 giờ tiếp | Giúp Developers tự tổ chức cuộc trao đổi có ích | Từng người đọc báo cáo cho Scrum Master, không có điều chỉnh kế hoạch |
-| **Sprint Review** | Scrum Team và stakeholder cùng kiểm tra kết quả Sprint, điều chỉnh tiếp theo | Giúp xây cuộc thảo luận về Increment, phản hồi và Product Backlog | Demo slide một chiều, không mời đúng người hoặc không đưa phản hồi vào quyết định |
-| **Sprint Retrospective** | Lập kế hoạch cải thiện chất lượng và hiệu quả | Tạo môi trường cởi mở, giúp nhìn nguyên nhân hệ thống, chọn hành động cải tiến | Chỉ ghi “lần sau cố gắng hơn”, không có người thực hiện và bằng chứng |
+| **Sprint** | Create a cadence of one month or less to turn ideas into value; inspect progress toward Product Goal | Help the team keep rhythm, transparency, and adaptation within the Sprint | Sprint becomes a "coding phase" without an Increment meeting DoD |
+| **Sprint Planning** | Clarify why the Sprint is valuable, what can be done, and how | Coach Sprint Goal, realistic capacity and PBIs, support pragmatic discussion | Handing out task lists and forcing Developers to commit to point totals |
+| **Daily Scrum** | Developers inspect progress toward Sprint Goal and adapt next-24-hour plan | Help Developers self-organize useful discussion | People reading status to the Scrum Master without adapting the plan |
+| **Sprint Review** | Scrum Team and stakeholders inspect Sprint outcome and decide next steps | Help shape discussion around Increment, feedback, and Product Backlog | One-way slide demos, wrong attendees, or feedback ignored in decisions |
+| **Sprint Retrospective** | Plan ways to increase quality and effectiveness | Foster openness, surface systemic causes, select actionable improvements | Writing "try harder next time" with no owner or evidence |
 
-### 7.1. Timebox và trách nhiệm điều phối
+### 7.1. Timeboxes and facilitation responsibility
 
-Scrum Guide quy định:
+The Scrum Guide specifies:
 
-- **Sprint** dài không quá **một tháng**.
-- Với Sprint một tháng, **Sprint Planning** tối đa **8 giờ**, **Sprint Review** tối đa **4 giờ** và **Sprint Retrospective** tối đa **3 giờ**; Sprint ngắn hơn thường cần thời lượng ngắn hơn.
-- **Daily Scrum** là sự kiện **15 phút**.
+- A **Sprint** is **one month or less**.
+- For a one-month Sprint, **Sprint Planning** is at most **8 hours**, **Sprint Review** at most **4 hours**, and **Sprint Retrospective** at most **3 hours**; shorter Sprints usually take less time.
+- The **Daily Scrum** is a **15-minute** event.
 
-Đây là **timebox tối đa hoặc thời lượng sự kiện theo Scrum**, không phải mục tiêu kéo cuộc họp đủ phút. Một cuộc họp kết thúc sớm vì đã đạt mục đích vẫn có thể hiệu quả.
+These are **maximum timeboxes or standard durations in Scrum**, not targets to fill every minute. A meeting that ends early because it achieved its purpose can still be effective.
 
-Scrum Master giúp bảo đảm sự kiện diễn ra đúng mục đích và timebox nhưng **không phải người chủ trì bắt buộc**. Các thành viên có thể tự điều phối hoặc luân phiên hỗ trợ. Điều cần kiểm tra là **cuộc trao đổi có tạo ra minh bạch, quyết định và hành động phù hợp không**.
+The Scrum Master ensures events occur, stay purposeful, and respect timeboxes, yet **is not the mandatory host**. Team members can self-facilitate or rotate facilitation. What needs checking is **whether the discussion creates transparency, decisions, and appropriate action**.
 
-### 7.2. Sprint Planning: chuyển từ giao việc sang cùng lập kế hoạch
+### 7.2. Sprint Planning: shifting from task assignment to collaborative planning
 
-Trong Planning, Scrum Master có thể hỏi:
+During Planning, the Scrum Master might ask:
 
-- “Product Goal hiện tại là gì và Sprint này giúp tiến gần nó như thế nào?”
-- “Nếu chỉ một điều có giá trị được hoàn thành trong Sprint, điều đó là gì?”
-- “Developers đã nhìn vào năng lực thật, công việc hỗ trợ và những phụ thuộc chưa rõ chưa?”
-- “Những phần được chọn có thể tạo Increment đạt Definition of Done không?”
-- “Nếu học thêm vào giữa Sprint, nhóm sẽ điều chỉnh kế hoạch thế nào mà không làm nguy hại Sprint Goal?”
+- "What is the current Product Goal and how does this Sprint move us closer to it?"
+- "If only one valuable thing were finished this Sprint, what would it be?"
+- "Have Developers factored in real capacity, support work, and open dependencies?"
+- "Can the selected items produce an Increment meeting the Definition of Done?"
+- "If we learn something mid-Sprint, how will the team adapt the plan without endangering the Sprint Goal?"
 
-Không nên bắt mọi Sprint Planning kết thúc bằng “tổng điểm cao hơn Sprint trước”. Nhóm cần chọn **mục tiêu và phạm vi có ý nghĩa**, không cạnh tranh về ước lượng.
+Do not force every Sprint Planning to end with "more points than last Sprint." The team needs to pick **meaningful goals and scope**, not compete on estimates.
 
-### 7.3. Daily Scrum: dành cho Developers kiểm tra và thích ứng
+### 7.3. Daily Scrum: for Developers to inspect and adapt
 
-Daily Scrum là sự kiện **của và dành cho Developers**. Họ có thể dùng câu hỏi “Hôm qua làm gì?”, nhưng Scrum không bắt buộc một công thức ba câu hỏi. Cấu trúc nên phục vụ việc xem Sprint Goal và sửa kế hoạch.
+The Daily Scrum is an event **by and for Developers**. They may use the "What did I do yesterday?" questions, yet Scrum does not mandate a three-question format. Structure should serve inspecting the Sprint Goal and updating the plan.
 
-Ví dụ cuộc trao đổi hiệu quả:
+Example of an effective discussion:
 
-> “Mục tiêu Sprint là học viên đăng ký workshop an toàn. Hiện phần chống đăng ký vượt chỗ vẫn chưa qua kiểm thử đồng thời; giao diện bổ sung có thể đợi. Hôm nay hai người cùng giải quyết kiểm thử và nhờ nhóm dữ liệu review trong buổi chiều. Nếu API vẫn bị chặn, chúng ta báo phụ thuộc ngay.”
+> "Our Sprint Goal is reliable workshop registration. Right now over-capacity prevention hasn't passed concurrency tests; extra UI polish can wait. Today two of us will pair on the tests and ask the data team for an afternoon review. If the API stays blocked, we'll escalate the dependency immediately."
 
-Scrum Master có thể coaching Developers cách duy trì một Daily Scrum như vậy, **không biến Daily Scrum thành buổi báo cáo tiến độ cho mình**.
+The Scrum Master can coach Developers to run a Daily Scrum like this, **without turning it into a status report to themselves**.
 
-### 7.4. Sprint Review: làm việc với kết quả thật
+### 7.4. Sprint Review: working with real results
 
-Review không chỉ là buổi trình diễn. Scrum Team và stakeholder cùng xem **điều đã đạt, bối cảnh mới và việc cần làm tiếp**. Có thể đặt:
+Review is not just a showcase. The Scrum Team and stakeholders inspect **what was accomplished, new context, and what to do next**. Useful questions include:
 
-- “Increment mới giúp ai làm việc gì tốt hơn?”
-- “Điều gì chúng ta biết qua phản hồi và dữ liệu?”
-- “Giả định nào không đúng?”
-- “Có cần thay đổi Product Backlog hoặc thứ tự ưu tiên không?”
+- "Who can do what better thanks to this new Increment?"
+- "What did we learn from feedback and data?"
+- "Which assumption proved wrong?"
+- "Should the Product Backlog or ordering change?"
 
-Nếu người dùng cho biết họ cần tự hủy workshop hơn là lịch tháng đẹp mắt, Product Owner có cơ sở xem lại backlog. Scrum Master hỗ trợ cơ chế phản hồi, **không quyết định thứ tự thay Product Owner**.
+If users say they need self-cancellation far more than a fancy monthly calendar, the Product Owner has evidence to adjust the backlog. The Scrum Master supports the feedback process, **without deciding order in place of the Product Owner**.
 
-### 7.5. Sprint Retrospective: cải tiến cách làm có kiểm chứng
+### 7.5. Sprint Retrospective: verifiable practice improvements
 
-Retrospective cần tạo cơ hội kiểm tra cách làm về con người, tương tác, quy trình, công cụ và DoD; từ đó tìm cải tiến tác động lớn.
+The Retrospective should inspect how work is done regarding people, interactions, processes, tools, and DoD, then identify high-impact improvements.
 
-Ví dụ:
+Example:
 
-1. Dữ liệu: Ba Sprint liên tiếp, hầu hết PBI dồn vào trạng thái chờ kiểm thử cuối Sprint.
-2. Giả thuyết: Developers bắt đầu quá nhiều việc; kiểm thử tích hợp chỉ diễn ra ở cuối.
-3. Cải tiến thử: Giới hạn WIP và bổ sung kiểm thử đầu cuối trong từng lát cắt.
-4. Người thực hiện: Developers tự điều chỉnh cách phối hợp; Scrum Master hỗ trợ loại bỏ vướng mắc công cụ.
-5. Kiểm chứng: So sánh work item age, số việc đạt DoD trong Sprint và lỗi tích hợp ở Sprint tiếp theo.
+1. Data: For three straight Sprints, most PBIs piled up waiting for testing at Sprint end.
+2. Hypothesis: Developers start too many items at once; integration testing happens only at the end.
+3. Improvement experiment: Limit WIP and include end-to-end testing within each slice.
+4. Ownership: Developers adjust collaboration; the Scrum Master helps remove tooling friction.
+5. Verification: Compare work item age, items meeting DoD within the Sprint, and integration bugs next Sprint.
 
-Kết quả không cần là một quy trình lớn; **một thay đổi nhỏ có thể quan sát** thường tốt hơn một danh sách hứa hẹn dài không ai theo dõi.
+The outcome does not have to be a massive process overhaul; **one small observable change** usually beats a long list of promises nobody tracks.
 
-## 8. Ba artifact, ba commitment và vai trò hỗ trợ của Scrum Master
+## 8. Three artifacts, three commitments, and the Scrum Master's supporting role
 
-Các Scrum artifact tạo **sự minh bạch về công việc và giá trị**. Mỗi artifact có một commitment giúp mọi người cùng tập trung và kiểm tra tiến độ.
+Scrum artifacts create **transparency around work and value**. Each artifact carries a commitment that aligns focus and progress inspection.
 
-| Artifact | Commitment | Điều Scrum Master cần giúp mọi người hiểu |
+| Artifact | Commitment | What the Scrum Master helps everyone understand |
 | --- | --- | --- |
-| **Product Backlog** | **Product Goal** | Backlog có thứ tự, rõ và được cập nhật để tiến tới mục tiêu sản phẩm; trách nhiệm quản lý thuộc Product Owner |
-| **Sprint Backlog** | **Sprint Goal** | Developers tự quản kế hoạch đạt mục tiêu Sprint, kiểm tra và điều chỉnh thường xuyên |
-| **Increment** | **Definition of Done** | Công việc chỉ là Increment hoàn chỉnh khi đạt tiêu chuẩn chất lượng; không dùng “gần xong” để che phần chưa hoàn thành |
+| **Product Backlog** | **Product Goal** | Backlog is ordered, clear, and updated toward the product target; management belongs to the Product Owner |
+| **Sprint Backlog** | **Sprint Goal** | Developers self-manage the plan for the Sprint objective, inspecting and adapting frequently |
+| **Increment** | **Definition of Done** | Work is a complete Increment only when it meets quality standards; do not use "almost done" to hide unfinished parts |
 
 ~~~mermaid
 flowchart TD
-    A["Product Goal"] --> B["Product Backlog: các lựa chọn cải thiện sản phẩm"]
-    B --> C["Sprint Planning: vì sao / làm gì / làm thế nào"]
+    A["Product Goal"] --> B["Product Backlog: options to improve the product"]
+    B --> C["Sprint Planning: why / what / how"]
     C --> D["Sprint Goal"]
-    C --> E["Sprint Backlog của Developers"]
+    C --> E["Developers' Sprint Backlog"]
     D --> E
-    E --> F["Tạo và kiểm chứng Increment"]
+    E --> F["Build and verify Increment"]
     G["Definition of Done"] --> F
-    F --> H["Increment hoàn chỉnh, có thể sử dụng"]
-    H --> I["Kiểm tra kết quả và phản hồi"]
+    F --> H["Complete, usable Increment"]
+    H --> I["Inspect outcomes and feedback"]
     I --> B
-    J["Scrum Master: coaching, làm rõ Scrum, hỗ trợ gỡ trở ngại"] -.-> C
+    J["Scrum Master: coaching, clarifying Scrum, supporting impediment removal"] -.-> C
     J -.-> E
     J -.-> I
 ~~~
 
-Scrum Master không **“sở hữu”** Product Backlog, Sprint Backlog hoặc tất cả các quyết định chất lượng. Vai trò của họ là giúp các artifact và commitment **phát huy tác dụng trong ra quyết định**, không chỉ tồn tại như những trang trên công cụ.
+The Scrum Master does not **"own"** the Product Backlog, Sprint Backlog, or all quality calls. Their role is to help artifacts and commitments **actually drive decisions**, rather than existing merely as pages in a tool.
 
-### Các câu hỏi phát hiện minh bạch giả
+### Questions to spot fake transparency
 
-- Product Backlog có nhiều PBI nhưng không rõ Product Goal? → Nhóm có thể đang tối ưu danh sách thay vì kết quả.
-- Sprint Backlog chỉ là danh sách phân công theo cá nhân, không ai nhắc Sprint Goal? → Developers chưa thật sự phối hợp quanh mục tiêu.
-- Số PBI “Done” cao nhưng vẫn còn lỗi tích hợp và kiểm thử chưa xong? → Cần xem lại DoD và trạng thái thật của Increment.
-- Sprint Review không tạo ra thông tin để quyết định bước tiếp? → Vòng kiểm tra và thích ứng bị gián đoạn.
+- Product Backlog has many PBIs without a clear Product Goal? → The team may be optimizing a list rather than outcomes.
+- Sprint Backlog is just individual task assignments, nobody mentions the Sprint Goal? → Developers are not truly collaborating around a shared objective.
+- High count of "Done" PBIs yet integration bugs and unfinished tests remain? → Re-examine DoD and the real state of the Increment.
+- Sprint Review yields no insights for next decisions? → The inspect-and-adapt loop is broken.
 
-## 9. Phục vụ và lãnh đạo không đồng nghĩa làm hộ hoặc né tránh quyết định
+## 9. Serving and leading do not mean doing work for others or dodging tough calls
 
-Scrum Master thường được gắn với **servant leadership** — lãnh đạo bằng cách hỗ trợ người khác thành công. Điều đó khác hẳn với cách hiểu “Scrum Master luôn nhường mọi việc, không bao giờ thách thức điều gì”.
+The Scrum Master is often associated with **servant leadership** — leading by helping others succeed. That is completely different from thinking "the Scrum Master always gives in and never challenges anything."
 
-### Ba cách phản ứng trong cùng một tình huống
+### Three responses to the same situation
 
-**Tình huống:** Developers cho biết luồng đăng ký workshop có lỗi dữ liệu khi hai người tranh chỗ cuối. Một quản lý yêu cầu vẫn đánh dấu Done để báo cáo mốc đúng hạn.
+**Situation:** Developers report that workshop registration has a data bug when two users grab the last seat. A manager demands marking it Done anyway to hit a milestone report.
 
-| Phản ứng | Hệ quả |
+| Response | Consequence |
 | --- | --- |
-| “Sếp bảo sao làm vậy, tôi sẽ cập nhật Done giúp” | Che rủi ro và phá Definition of Done |
-| “Tôi không có quyền, nhóm tự giải quyết đi” | Không hỗ trợ nhóm xử lý áp lực và rào cản tổ chức |
-| “Chúng ta cần minh bạch rằng phần này chưa đạt DoD; hãy cùng nêu tác động, phương án giảm phạm vi hoặc sửa lỗi, trao đổi với Product Owner và người chịu trách nhiệm cam kết” | Giữ chất lượng, thẩm quyền đúng và hỗ trợ quyết định có bằng chứng |
+| "Whatever the boss says; I'll mark it Done for you." | Hides risk and breaks the Definition of Done |
+| "I have no authority; team, sort it out yourselves." | Leaves the team unsupported under pressure and organizational barriers |
+| "We must be transparent that this does not meet DoD yet; let's lay out the impact and options to reduce scope or fix the bug with the Product Owner and whoever owns the commitment." | Protects quality and proper authority while supporting evidence-based decisions |
 
-Phản ứng thứ ba thể hiện **lãnh đạo có trách nhiệm**, không phải cứng nhắc vì quy trình. Scrum Master giúp nhóm có can đảm trình bày sự thật và cùng tổ chức chọn phương án phù hợp.
+The third response shows **responsible leadership**, not rigid rule-following. The Scrum Master gives the team the courage to present reality and helps the organization choose an appropriate path.
 
-### 9.1. Coaching, mentoring, teaching và facilitating khác nhau thế nào?
+### 9.1. How do coaching, mentoring, teaching, and facilitating differ?
 
-| Cách hỗ trợ | Khi nên dùng | Ví dụ |
+| Support stance | When to use | Example |
 | --- | --- | --- |
-| **Teaching — Dạy/hướng dẫn** | Nhóm hiểu sai khái niệm Scrum hoặc chưa biết quy tắc cơ bản | Giải thích Daily Scrum dành cho Developers, DoD là commitment của Increment |
-| **Coaching — Khai mở năng lực tự giải quyết** | Nhóm hiểu vấn đề nhưng chưa tìm được cách hợp tác | Hỏi “Mọi người thấy điều gì đang cản Sprint Goal? Có phương án nào khác?” |
-| **Mentoring — Chia sẻ kinh nghiệm phù hợp** | Thành viên cần ví dụ hoặc lời khuyên từ kinh nghiệm đã có | Gợi ý cách thử giới hạn WIP, tách lát cắt hoặc tổ chức retrospective |
-| **Facilitating — Hỗ trợ cuộc trao đổi có kết quả** | Nhiều người có góc nhìn khác hoặc họp dễ lệch mục đích | Giúp đặt câu hỏi, làm rõ quyết định và thời hạn phản hồi |
-| **Serving / enabling — Tạo điều kiện** | Rào cản ngoài phạm vi xử lý của nhóm | Hỗ trợ có môi trường kiểm thử, hợp tác chuyên gia, chính sách triển khai |
+| **Teaching** | Team misunderstands Scrum concepts or misses basic rules | Explain that Daily Scrum is for Developers and DoD is the Increment's commitment |
+| **Coaching** | Team understands the problem but has not found how to collaborate | Ask "What do you see blocking the Sprint Goal? What other options exist?" |
+| **Mentoring** | Members need examples or advice from prior experience | Suggest trying WIP limits, vertical slicing, or retrospective formats |
+| **Facilitating** | Many perspectives exist or meetings drift off track | Frame questions, clarify decisions, and agree on response timelines |
+| **Serving / enabling** | Barriers lie outside the team's control | Help secure test environments, specialist access, or deployment policies |
 
-Scrum Master nên **điều chỉnh cách hỗ trợ theo mức trưởng thành và nhu cầu thực tế**. Dạy một khái niệm sai là phù hợp; nhưng dùng “dạy” để áp đặt mọi quyết định kỹ thuật sẽ giảm tự quản.
+The Scrum Master should **adjust their stance to the team's maturity and real needs**. Teaching a misunderstood concept makes sense; using "teaching" to dictate every technical decision undermines self-management.
 
-## 10. Phân loại trở ngại và chọn can thiệp đúng
+## 10. Classifying impediments and choosing the right intervention
 
-Không phải bất kỳ việc khó nào cũng là “impediment” để Scrum Master đi giải quyết thay. Một bài toán thuật toán khó vẫn là công việc chuyên môn của Developers. Trở ngại cần hỗ trợ có thể là **một điều kiện cản nhóm tiến tới Sprint Goal hoặc tạo Increment hiệu quả mà nhóm khó tự xử lý theo cách hiện tại**.
+Not every hard problem is an "impediment" for the Scrum Master to solve on someone else's behalf. A tough algorithmic problem remains Developers' professional work. An impediment needing support can be **a condition blocking the team from progressing toward the Sprint Goal or creating an effective Increment that the team struggles to resolve as currently set up**.
 
-| Mức trở ngại | Ví dụ | Ai thường có khả năng xử lý? | Vai trò Scrum Master |
+| Impediment level | Example | Who usually has capability to resolve? | Scrum Master role |
 | --- | --- | --- | --- |
-| **Cá nhân/hợp tác** | Hai người hiểu khác tiêu chí chấp nhận, khó nhờ hỗ trợ | Thành viên nhóm, Product Owner và Developers | Coaching giao tiếp, tạo điều kiện thống nhất |
-| **Công việc/luồng** | PBI quá lớn, WIP cao, tích hợp muộn | Developers và Scrum Team | Giúp nhóm nhìn dữ liệu và cải tiến cách làm |
-| **Liên nhóm** | Chờ API, môi trường chung, review từ nhóm khác | Các nhóm và người sở hữu phụ thuộc | Kết nối, làm rõ trách nhiệm, hạn và chính sách phối hợp |
-| **Tổ chức** | Quyền quyết định mơ hồ, chính sách phê duyệt quá chậm, ưu tiên xung đột | Lãnh đạo và vai trò có thẩm quyền | Nêu tác động, coaching, kiến nghị và hỗ trợ đổi hệ thống |
-| **Rủi ro khẩn cấp** | Lộ dữ liệu, sự cố sản phẩm, nguy cơ gây hại | Nhóm xử lý sự cố và người có thẩm quyền | Đảm bảo thông tin đến đúng người và hỗ trợ phối hợp; không tự bỏ quy trình an toàn |
+| **Individual / collaboration** | Two people interpret acceptance criteria differently or hesitate to ask for help | Team members, Product Owner, Developers | Coach communication, foster alignment |
+| **Work / flow** | Oversized PBIs, high WIP, late integration | Developers and Scrum Team | Help team inspect data and improve practices |
+| **Cross-team** | Waiting on APIs, shared environments, or reviews from other teams | Teams and dependency owners | Connect people, clarify ownership, deadlines, and coordination policies |
+| **Organizational** | Unclear decision authority, slow approval policies, conflicting priorities | Leadership and authorized roles | Surface impact, coach, recommend and support systemic change |
+| **Urgent risk** | Data leak, production incident, risk of harm | Incident response team and authorized owners | Ensure info reaches the right people and aid coordination; never bypass safety processes |
 
-### 10.1. Quy trình xử lý trở ngại
+### 10.1. Impediment handling flow
 
 ~~~mermaid
 flowchart TD
-    A["Nhóm nhận ra một trở ngại"] --> B["Làm rõ tác động tới mục tiêu, chất lượng, dòng công việc"]
-    B --> C{"Nhóm có thể tự xử lý an toàn trong quyền hạn?"}
-    C -->|"Có"| D["Developers/nhóm tự quyết và thực hiện"]
-    C -->|"Cần phối hợp"| E["Scrum Master giúp kết nối và gỡ điểm chờ"]
-    C -->|"Vượt thẩm quyền hoặc rủi ro cao"| F["Nêu phương án và đưa tới người chịu trách nhiệm phù hợp"]
-    D --> G["Kiểm tra kết quả, cập nhật kế hoạch"]
+    A["Team identifies an impediment"] --> B["Clarify impact on goal, quality, and workflow"]
+    B --> C{"Can the team resolve it safely within its authority?"}
+    C -->|"Yes"| D["Developers/team decide and act"]
+    C -->|"Needs coordination"| E["Scrum Master connects people and removes wait points"]
+    C -->|"Exceeds authority or high risk"| F["Frame options and escalate to appropriate accountable owner"]
+    D --> G["Inspect outcome, update plan"]
     E --> G
     F --> G
-    G --> H{"Trở ngại có lặp lại?"}
-    H -->|"Có"| I["Tìm nguyên nhân hệ thống, thử cải tiến"]
-    H -->|"Không"| J["Giữ chính sách minh bạch, tiếp tục quan sát"]
+    G --> H{"Does the impediment recur?"}
+    H -->|"Yes"| I["Find systemic root cause, test improvement"]
+    H -->|"No"| J["Keep policy transparent, keep observing"]
     I --> B
 ~~~
 
-**Điểm quan trọng:** Khi trở ngại được gỡ một lần nhưng cứ tái xuất hiện, Scrum Master nên giúp nhóm tìm **nguyên nhân hệ thống**. Nếu không, vai trò này sẽ mãi bận chữa triệu chứng.
+**Key point:** When an impediment gets cleared once yet keeps returning, the Scrum Master should help the team look for **systemic causes**. Otherwise, the role stays trapped firefighting symptoms forever.
 
-### 10.2. Mẫu ghi trở ngại ngắn
+### 10.2. Short impediment log template
 
 ~~~text
-TRỞ NGẠI:
-MỤC TIÊU / INCREMENT BỊ ẢNH HƯỞNG:
-SỰ KIỆN QUAN SÁT ĐƯỢC:
-NGUYÊN NHÂN ĐANG BIẾT / GIẢ THUYẾT:
-NHÓM ĐÃ THỬ GÌ:
-AI CÓ THẨM QUYỀN / NĂNG LỰC XỬ LÝ:
-PHƯƠNG ÁN:
-NGƯỜI PHỐI HỢP VÀ MỐC PHẢN HỒI:
-RỦI RO NẾU CHƯA GIẢI QUYẾT:
-BẰNG CHỨNG SAU KHI XỬ LÝ:
-ĐIỀU CẦN CẢI TIẾN ĐỂ KHÔNG LẶP LẠI:
+IMPEDIMENT:
+IMPACTED GOAL / INCREMENT:
+OBSERVED EVENTS:
+KNOWN CAUSE / HYPOTHESIS:
+WHAT TEAM HAS TRIED:
+WHO HAS AUTHORITY / CAPABILITY TO RESOLVE:
+OPTIONS:
+COLLABORATORS AND RESPONSE TARGET:
+RISK IF UNRESOLVED:
+EVIDENCE AFTER RESOLUTION:
+WHAT TO IMPROVE TO PREVENT RECURRENCE:
 ~~~
 
-Mẫu chỉ là công cụ hỗ trợ, không phải artifact bắt buộc của Scrum. Với trở ngại nhỏ, một cuộc trao đổi rõ ràng có thể đủ; với vấn đề liên nhóm kéo dài, ghi lại giúp minh bạch trách nhiệm.
+This template is only a support tool, not a mandatory Scrum artifact. For small impediments, a direct conversation suffices; for persistent cross-team issues, writing it down keeps accountability visible.
 
-## 11. Tình huống thực tế: nhóm làm đủ Scrum nhưng ít giao giá trị
+## 11. Real-world scenario: a team following Scrum rituals yet delivering little value
 
-Một Scrum Team phát triển nền tảng học tập. Product Goal là **giúp học viên tự tìm, đăng ký và quản lý workshop đáng tin cậy**, giảm thao tác hỗ trợ thủ công.
+A Scrum Team develops a learning platform. The Product Goal is **helping learners reliably find, register for, and manage workshops**, reducing manual support handling.
 
-Nhóm có:
+The team has:
 
-- Một Product Owner nhận yêu cầu từ kinh doanh và người dùng.
-- Developers gồm những thành viên có năng lực backend, frontend, kiểm thử và tích hợp.
-- Một Scrum Master được giao “điều phối Sprint”.
-- Sprint hai tuần, có đầy đủ các sự kiện được đặt lịch.
+- One Product Owner receiving requests from business and users.
+- Developers with backend, frontend, testing, and integration skills.
+- One Scrum Master tasked with "coordinating the Sprint."
+- Two-week Sprints with all events scheduled on the calendar.
 
-Sau ba Sprint, Product Backlog có nhiều hạng mục được đánh dấu Done, nhưng người dùng vẫn không thể tự hủy workshop, tính năng đặt chỗ đôi khi xác nhận vượt sức chứa và nhóm thường bị chờ kiểm thử cuối Sprint.
+After three Sprints, the Product Backlog has many items marked Done, yet users still cannot cancel workshops themselves, booking occasionally over-confirms capacity, and the team frequently waits for testing at Sprint end.
 
-### 11.1. Phân tích hiện trạng
+### 11.1. Current-state analysis
 
-| Điều quan sát | Vấn đề thực chất có thể có | Scrum Master nên làm gì? |
+| Observation | Likely real issue | What should the Scrum Master do? |
 | --- | --- | --- |
-| Daily Scrum chỉ là báo cáo cho Scrum Master | Developers thiếu cơ hội tự điều chỉnh kế hoạch | Coaching cuộc trao đổi bám Sprint Goal, khuyến khích tự tổ chức |
-| Product Owner thêm việc khẩn liên tục | Ưu tiên và phạm vi không minh bạch | Hỗ trợ Product Owner trao đổi tác động, làm rõ chính sách thay đổi và Sprint Goal |
-| Cuối Sprint mới giao QA kiểm thử | Công việc chưa thực sự hoàn tất theo lát cắt | Giúp nhóm quan sát WIP, khuyến khích kiểm thử liên tục và chia sẻ năng lực |
-| Review chỉ có biểu đồ số story | Không kiểm tra Increment và giá trị người dùng | Hỗ trợ mời đúng stakeholder, cùng xem phần mềm thật và phản hồi |
-| Retrospective luôn ghi “cần cố gắng hơn” | Không có giả thuyết và cải tiến cụ thể | Hỗ trợ thảo luận bằng dữ liệu và chọn hành động có thể kiểm chứng |
-| Lỗi đặt chỗ bị đánh dấu Done | DoD không được hiểu hoặc tuân thủ | Minh bạch chất lượng, giúp nhóm bảo vệ DoD và quyết định phạm vi phù hợp |
+| Daily Scrum is just reporting to the Scrum Master | Developers lack space to adapt plans themselves | Coach discussions anchored to the Sprint Goal; encourage self-organization |
+| Product Owner keeps adding urgent tasks | Priorities and scope lack transparency | Help the PO communicate impacts, clarify change policy and Sprint Goal |
+| Handing off to QA only at Sprint end | Work is not actually finished by slice | Help the team observe WIP; encourage continuous testing and shared skills |
+| Review shows only story-count charts | Not inspecting the Increment and user value | Help invite the right stakeholders; inspect working software and feedback |
+| Retrospective always writes "try harder" | Lacks concrete hypotheses and improvements | Support data-backed discussion and verifiable experiments |
+| Booking bug marked Done | DoD is misunderstood or ignored | Make quality transparent; help the team protect DoD and adjust scope appropriately |
 
-Scrum Master không thể “sửa” bằng cách tự nhận toàn bộ kiểm thử, tự đổi backlog và ép từng người cập nhật trạng thái. Làm như vậy chỉ chuyển vấn đề sang **phụ thuộc vào Scrum Master**.
+The Scrum Master cannot "fix" this by taking over all testing, rewriting the backlog themselves, or forcing everyone to submit status updates. Doing so only shifts the problem into **dependency on the Scrum Master**.
 
-### 11.2. Tuần đầu: khôi phục minh bạch và mục tiêu
+### 11.2. First week: restoring transparency and goals
 
-Scrum Master có thể cùng Scrum Team:
+The Scrum Master can work with the Scrum Team to:
 
-1. Làm rõ Product Goal và Sprint Goal hiện tại.
-2. Nhìn trực tiếp Increment, các PBI chưa đạt DoD và lỗi người dùng gặp.
-3. Ghi nhận nơi công việc đang chờ, độ tuổi item và phụ thuộc chính.
-4. Thảo luận rõ sự khác nhau giữa “đã code xong” và “hoàn thành đáp ứng DoD”.
-5. Tạo môi trường để mỗi thành viên mô tả trở ngại mà không bị quy lỗi.
+1. Clarify the current Product Goal and Sprint Goal.
+2. Look directly at the Increment, PBIs failing DoD, and defects users hit.
+3. Note where work sits waiting, item age, and key dependencies.
+4. Explicitly discuss the gap between "coded" and "complete meeting DoD."
+5. Create an environment where members describe impediments without blame.
 
-Kết quả mong đợi không phải bảng báo cáo đẹp, mà là **tình trạng thật được mọi người hiểu thống nhất**.
+The expected outcome is not a pretty report, but **a shared, realistic understanding of the true state**.
 
-### 11.3. Sprint tiếp theo: chọn một cải tiến có thể kiểm chứng
+### 11.3. Next Sprint: choosing one verifiable improvement
 
-Ví dụ cả nhóm đồng ý thử:
+For example, the team agrees to test:
 
-- Giới hạn số PBI đang thực hiện để tập trung hoàn tất.
-- Mỗi lát cắt đăng ký/hủy đi qua kiểm thử và tích hợp sớm, không dồn QA cuối Sprint.
-- Product Owner chủ động làm rõ tiêu chí chấp nhận trước khi chọn PBI gần.
-- Daily Scrum tập trung vào Sprint Goal và những công việc đang bị chặn.
-- Sprint Review dùng Increment thật và mời đại diện hỗ trợ/học viên cung cấp phản hồi.
+- Limiting concurrent PBIs in progress to focus on finishing.
+- Moving each registration/cancellation slice through testing and integration early, avoiding end-of-Sprint QA pileups.
+- Having the Product Owner proactively clarify acceptance criteria before selecting near-term PBIs.
+- Focusing the Daily Scrum on the Sprint Goal and blocked work.
+- Using a real Increment in Sprint Review and inviting support/learner representatives for feedback.
 
-Scrum Master giúp hướng dẫn, kết nối người hỗ trợ và nhắc kiểm tra kết quả; Developers **tự điều chỉnh cách tổ chức công việc**, Product Owner **chịu trách nhiệm thứ tự Product Backlog**.
+The Scrum Master guides, connects helpers, and reminds the team to inspect results; Developers **adjust how they organize work**, and the Product Owner **remains accountable for Product Backlog order**.
 
-### 11.4. Sau Sprint: kiểm chứng thay vì tuyên bố cải tiến
+### 11.4. After the Sprint: verify rather than claim improvement
 
-Nhóm so sánh:
+The team compares:
 
-- Số PBI đạt DoD thực sự, không chỉ code hoàn tất.
-- Work item age, cycle time và tình trạng chờ kiểm thử.
-- Số lỗi dữ liệu xuất hiện sau phát hành.
-- Mức độ rõ của Sprint Goal và khả năng thích ứng khi có rủi ro mới.
-- Phản hồi từ người dùng về việc đăng ký/hủy có đáng tin cậy không.
+- Number of PBIs truly meeting DoD, not just code complete.
+- Work item age, cycle time, and test wait times.
+- Number of data bugs appearing post-release.
+- Clarity of the Sprint Goal and adaptability when new risks appear.
+- User feedback on whether registration/cancellation feels reliable.
 
-Nếu WIP giảm nhưng lỗi dữ liệu vẫn nhiều, nhóm cần thêm phân tích kỹ thuật và kiểm thử phù hợp; **không thể kết luận một thay đổi quy trình đã giải quyết toàn bộ vấn đề**. Vai trò Scrum Master là giúp tạo vòng học hỏi tiếp tục.
+If WIP drops yet data bugs remain high, the team needs deeper technical analysis and better testing; **one process tweak cannot be assumed to have solved everything**. The Scrum Master's role is to keep the learning loop running.
 
-## 12. Đo hiệu quả của Scrum Master và việc vận dụng Scrum
+## 12. Measuring the effectiveness of the Scrum Master and Scrum adoption
 
-Không có một **“điểm hiệu quả Scrum” chính thức** trong Scrum Guide. Scrum Master nên giúp nhóm kết hợp dữ liệu chất lượng, dòng công việc, kết quả người dùng và quan sát hợp tác để kiểm tra liệu Scrum có đang phát huy mục đích.
+There is no **official "Scrum effectiveness score"** in the Scrum Guide. The Scrum Master should help the team combine quality data, workflow metrics, user outcomes, and collaboration observations to test whether Scrum is fulfilling its purpose.
 
-### 12.1. Bốn lớp bằng chứng
+### 12.1. Four layers of evidence
 
-| Lớp | Tín hiệu có thể quan sát | Giới hạn khi diễn giải |
+| Layer | Observable signals | Limits of interpretation |
 | --- | --- | --- |
-| **Kết quả sản phẩm** | Người dùng hoàn thành tác vụ, giảm lỗi, phản hồi tốt hơn, đạt mục tiêu kinh doanh | Chịu tác động từ thị trường, quyết định sản phẩm và nhiều yếu tố ngoài Scrum |
-| **Increment và chất lượng** | Phần mềm đạt DoD, lỗi sau phát hành, mức làm lại, phản hồi nhanh | Không nên tăng số Done bằng cách hạ tiêu chuẩn |
-| **Dòng công việc** | Throughput, cycle time, WIP, work item age, điểm chờ | Hạng mục và cách đo phải nhất quán; số lượng không bằng giá trị |
-| **Khả năng thực nghiệm và phối hợp** | Có thể nêu trở ngại sớm, Sprint Review tạo quyết định, retrospective có cải tiến, nhóm tự quản tốt hơn | Cần kết hợp định tính; không chấm cá nhân qua số phát biểu |
+| **Product outcomes** | Users complete tasks, fewer errors, better feedback, business goals met | Influenced by market, product choices, and factors outside Scrum |
+| **Increment and quality** | Software meets DoD, post-release defects, rework rate, fast feedback | Must not raise Done counts by lowering standards |
+| **Workflow** | Throughput, cycle time, WIP, work item age, wait points | Items and definitions must stay consistent; count does not equal value |
+| **Empiricism and collaboration** | Impediments raised early, Sprint Review drives decisions, Retrospective drives improvements, stronger self-management | Pair with qualitative observation; do not grade people by speaking counts |
 
-### 12.2. Dùng dữ liệu để đặt câu hỏi, không dùng làm vũ khí
+### 12.2. Using data to ask questions, not as a weapon
 
-Ví dụ minh họa, nhóm có cycle time trung bình giảm từ 9 ngày xuống 6 ngày qua vài Sprint. Đó có thể là dấu hiệu tích cực, **nhưng chưa đủ để quy nguyên nhân cho Scrum Master**. Có thể loại việc đã nhỏ hơn, năng lực nhóm thay đổi hoặc số lỗi được phát hiện ít đi do kiểm thử thiếu.
+As an illustration, a team's average cycle time drops from 9 days to 6 days over a few Sprints. That can be a positive sign, **yet is not enough to credit the Scrum Master alone**. Items may have been sliced smaller, team capacity may have shifted, or fewer bugs were caught due to weaker testing.
 
-Vì vậy, hãy hỏi:
+Therefore, ask:
 
-1. Những item được so sánh có đủ tương đồng?
-2. Chính sách bắt đầu và Done có giữ nguyên?
-3. Chất lượng sau giao có tốt hơn hay xấu đi?
-4. Người dùng có nhận giá trị sớm hơn?
-5. Thay đổi nào của nhóm/tổ chức có khả năng góp phần cải thiện?
-6. Có hệ quả không mong muốn, chẳng hạn tăng áp lực hoặc bỏ công việc khó?
+1. Are the compared items roughly comparable?
+2. Did start and Done definitions remain consistent?
+3. Did post-delivery quality improve or worsen?
+4. Are users receiving value earlier?
+5. Which team or organizational changes likely contributed?
+6. Are there unintended consequences, such as rising pressure or avoiding hard work?
 
-**Velocity và story point không phải thước đo thành tích của Scrum Master.** Ép nhóm “tăng velocity 20%” có thể khuyến khích phóng đại điểm hoặc giảm chất lượng mà không tăng giá trị. Scrum Master nên hướng cuộc trao đổi vào **mục tiêu, kết quả, hạn chế và bài học**.
+**Velocity and story points are not performance metrics for the Scrum Master.** Pressuring a team to "increase velocity by 20%" encourages point inflation or quality cuts without adding value. The Scrum Master should steer discussions toward **goals, outcomes, constraints, and lessons learned**.
 
-### 12.3. Đánh giá hiệu quả không đồng nghĩa Scrum Master một mình chịu mọi kết quả
+### 12.3. Accountability for effectiveness does not mean bearing every result alone
 
-Scrum Master chịu trách nhiệm giải trình về hiệu quả Scrum Team **bằng cách giúp nhóm cải thiện thực hành trong Scrum**. Điều này **khác** với việc Scrum Master có quyền đơn phương quyết định định hướng sản phẩm, ngân sách, kiến trúc, nhân sự hoặc mọi rủi ro. Product Owner, Developers và những bên có thẩm quyền vẫn có trách nhiệm riêng.
+The Scrum Master is accountable for the Scrum Team's effectiveness **by enabling the Scrum Team to improve its practices within Scrum**. This **differs** from having unilateral power over product direction, budgets, architecture, staffing, or every risk. The Product Owner, Developers, and authorized stakeholders retain their own responsibilities.
 
-Một đánh giá hợp lý xem Scrum Master đã **xây dựng năng lực, cải thiện minh bạch, tháo gỡ rào cản và tạo điều kiện để nhóm ra quyết định tốt hơn** như thế nào, thay vì đòi Scrum Master bảo đảm mọi KPI mà họ không kiểm soát.
+A fair evaluation looks at how the Scrum Master **built capability, improved transparency, cleared barriers, and enabled better team decisions**, rather than demanding they guarantee KPIs outside their control.
 
-## 13. Dấu hiệu Scrum Master đang giúp nhóm trưởng thành
+## 13. Signs the Scrum Master is helping the team mature
 
-Một Scrum Master tốt thường khiến nhóm **ít phụ thuộc vào chính mình hơn trong những việc đã có thể tự làm**.
+A strong Scrum Master usually makes the team **less dependent on them for things the team can handle on its own**.
 
-| Từ trạng thái ban đầu | Sang trạng thái trưởng thành hơn |
+| From initial state | Toward a more mature state |
 | --- | --- |
-| Thành viên chờ Scrum Master giao task | Developers tự tổ chức công việc và hỗ trợ nhau quanh Sprint Goal |
-| Daily Scrum chỉ để cập nhật báo cáo | Developers tự kiểm tra tiến độ và điều chỉnh kế hoạch |
-| Product Owner gửi yêu cầu mới như mệnh lệnh | Product Owner thảo luận giá trị, rủi ro và cập nhật thứ tự minh bạch |
-| Trở ngại liên nhóm được than phiền nhiều lần | Có người chịu trách nhiệm, cơ chế phối hợp và cải tiến nguyên nhân hệ thống |
-| Review trình diễn danh sách tính năng | Review tạo phản hồi từ Increment và thay đổi quyết định backlog |
-| Retrospective ghi lời hứa mơ hồ | Nhóm thử cải tiến nhỏ, theo dõi kết quả và điều chỉnh |
-| Chất lượng chỉ do QA cuối Sprint kiểm tra | Cả nhóm tích hợp và kiểm thử thường xuyên để đạt DoD |
-| Báo cáo màu xanh dù thực tế có lỗi | Minh bạch rủi ro và tiến độ, thông báo sớm để quyết định có căn cứ |
+| Members wait for Scrum Master to assign tasks | Developers self-organize work and help one another around the Sprint Goal |
+| Daily Scrum is just status updates | Developers inspect progress and adapt plans themselves |
+| Product Owner sends new requests as orders | Product Owner discusses value and risk and updates order transparently |
+| Cross-team impediments are complained about repeatedly | Clear ownership, coordination mechanisms, and systemic improvements exist |
+| Review demos a feature list | Review generates Increment-based feedback and changes backlog choices |
+| Retrospective logs vague promises | Team runs small experiments, tracks results, and adapts |
+| Quality checked only by QA at Sprint end | Whole team integrates and tests continuously to meet DoD |
+| Green reports despite real defects | Risks and progress are transparent, communicated early for informed decisions |
 
-Không nhất thiết chuyển đổi diễn ra ngay sau vài Sprint. Năng lực hợp tác, kỹ thuật, sự tin cậy và thay đổi tổ chức cần được cải tiến qua nhiều vòng lặp.
+This shift does not have to happen in just a couple of Sprints. Collaboration skills, engineering capability, trust, and organizational adjustments improve across multiple iterations.
 
-## 14. Những hiểu lầm và phản ví dụ thường gặp
+## 14. Common misconceptions and counter-examples
 
-| Hiểu lầm | Vì sao không phù hợp | Hướng xử lý |
+| Misconception | Why it fails | Better approach |
 | --- | --- | --- |
-| **Scrum Master là Project Manager đổi tên** | Scrum không trao cho Scrum Master quyền phân công và kiểm soát toàn bộ cam kết thay nhóm | Làm rõ ba nhóm trách nhiệm, hỗ trợ self-management |
-| **Scrum Master là thư ký ghi biên bản** | Tổ chức họp và ghi chú chỉ là phương tiện, không phải trách nhiệm cốt lõi | Chú trọng chất lượng quyết định và cải tiến |
-| **Scrum Master phải là người điều hành Daily Scrum** | Daily Scrum dành cho Developers tự kiểm tra và thích ứng | Coaching Developers tự điều phối |
-| **Scrum Master chịu trách nhiệm tự xử lý mọi trở ngại** | Dễ tạo điểm nghẽn mới và lấy mất cơ hội học hỏi | Khiến việc gỡ trở ngại xảy ra, trao quyền đúng người |
-| **Scrum Master ưu tiên Product Backlog vì hiểu mọi tiến độ** | Thứ tự Product Backlog thuộc trách nhiệm Product Owner | Tạo điều kiện ra quyết định có thông tin |
-| **Scrum Master phải giữ cả nhóm luôn bận** | WIP cao có thể kéo dài cycle time và tăng làm lại | Giúp nhóm tập trung hoàn tất công việc có giá trị |
-| **Scrum Master bảo đảm mọi PBI đã chọn đều Done dù có gì xảy ra** | Sprint cần thích ứng và chất lượng không được hạ | Minh bạch rủi ro, hướng tới Sprint Goal và DoD |
-| **Scrum tốt khi tổ chức đủ sự kiện đúng phút** | Thiếu kết quả sản phẩm, phản hồi và cải tiến | Xem mục đích sự kiện và tác động thực tế |
-| **Scrum Master là cảnh sát Scrum, dùng quy tắc để ép tuân thủ** | Gây chống đối và che giấu thông tin | Dạy Scrum, coaching ý nghĩa và dẫn dắt bằng bằng chứng |
-| **Scrum Master là người duy nhất chịu trách nhiệm chất lượng** | Developers chịu trách nhiệm tạo Increment đạt DoD, nhóm cần hợp tác | Hỗ trợ hệ thống chất lượng thay vì kiểm thử hộ toàn bộ |
-| **Scrum Master không được nêu ý kiến vì là người phục vụ** | Dễ bỏ mặc nhóm trước rủi ro nghiêm trọng | Dám nêu vấn đề, minh bạch điều kiện và thúc đẩy quyết định đúng thẩm quyền |
-| **Cứ làm Scrum là không cần Kanban/XP hoặc đo flow** | Scrum là framework, không quy định mọi kỹ thuật phát triển | Dùng thực hành bổ trợ khi tăng hiệu quả và giữ Scrum đúng bản chất |
+| **Scrum Master is a renamed Project Manager** | Scrum does not grant the Scrum Master authority to assign tasks and control all commitments for the team | Clarify the three accountabilities and support self-management |
+| **Scrum Master is a meeting scribe** | Scheduling meetings and taking notes are tools, not core accountability | Focus on decision quality and improvement |
+| **Scrum Master must facilitate every Daily Scrum** | Daily Scrum is for Developers to inspect and adapt | Coach Developers to run it themselves |
+| **Scrum Master must personally fix every impediment** | Creates a new bottleneck and robs the team of learning | Cause impediment removal; empower the right owners |
+| **Scrum Master orders the Product Backlog because they know all progress** | Product Backlog ordering belongs to the Product Owner | Enable informed decision-making |
+| **Scrum Master must keep everyone 100% busy** | High WIP lengthens cycle time and increases rework | Help the team focus on finishing valuable work |
+| **Scrum Master guarantees every selected PBI finishes Done no matter what** | Sprints must adapt and quality cannot be lowered | Make risks transparent; protect Sprint Goal and DoD |
+| **Scrum works if every event happens on the dot** | Misses product outcomes, feedback, and improvement | Check event purpose and real impact |
+| **Scrum Master is the Scrum police enforcing rules** | Breeds pushback and hides information | Teach Scrum, coach intent, and lead with evidence |
+| **Scrum Master is solely accountable for quality** | Developers are accountable for creating an Increment meeting DoD; the team collaborates | Support quality systems rather than doing all testing for the team |
+| **Scrum Master cannot voice opinions because they serve** | Leaves the team exposed to severe risks | Speak up on issues, make conditions transparent, and prompt decisions from proper authority |
+| **Doing Scrum forbids Kanban/XP or flow metrics** | Scrum is a framework and does not prescribe every engineering practice | Adopt complementary practices when they boost effectiveness while keeping Scrum intact |
 
-Một dấu hiệu cảnh báo đáng chú ý: **khi Scrum Master vắng một ngày, mọi cuộc trao đổi và quyết định của nhóm đều ngừng lại**. Nhóm có thể đang dựa vào người điều phối hơn là xây năng lực tự quản.
+A telltale warning sign: **when the Scrum Master is away for one day, all team discussions and decisions grind to a halt**. The team may be leaning on a coordinator rather than building self-management.
 
-## 15. Cách Scrum Master sử dụng công cụ mà không biến công cụ thành mục tiêu
+## 15. Using tools without turning tools into the goal
 
-Scrum không bắt buộc Jira, bảng điện tử, burn-down chart, story point hay bộ biểu mẫu cố định. Nhóm có thể sử dụng công cụ hỗ trợ, miễn tăng minh bạch và chất lượng quyết định.
+Scrum does not require Jira, digital boards, burn-down charts, story points, or fixed templates. Teams may use supporting tools provided they increase transparency and decision quality.
 
-### 15.1. Bảng công việc minh bạch
+### 15.1. Transparent work board
 
-Một bảng công việc có thể cho thấy:
+A board might show:
 
-| Chưa bắt đầu | Đang thực hiện | Đang kiểm chứng | Hoàn tất theo DoD |
+| Not started | In progress | Verifying | Complete per DoD |
 | --- | --- | --- | --- |
-| Xem trạng thái hủy | Đăng ký workshop có kiểm soát số chỗ | Kiểm tra quyền xem đăng ký | Danh sách workshop còn chỗ |
+| View cancellation status | Workshop registration with seat control | Check registration view permissions | List workshops with open seats |
 
-Scrum Master có thể giúp Developers nhìn thấy WIP và hạng mục bị chờ, nhưng **Developers tự quản Sprint Backlog**. Bảng không nên trở thành công cụ Scrum Master chỉ đạo từng người nhận việc.
+The Scrum Master can help Developers see WIP and waiting items, while **Developers self-manage the Sprint Backlog**. The board should never become a tool for the Scrum Master to push work onto individuals.
 
-### 15.2. Kết hợp thực hành Kanban và XP
+### 15.2. Combining Kanban and XP practices
 
-Một Scrum Team có thể mượn từ Kanban:
+A Scrum Team can borrow from Kanban:
 
-- Trực quan hóa dòng công việc.
-- Giới hạn WIP để giảm việc đang làm quá nhiều.
-- Theo dõi work item age, cycle time và throughput theo định nghĩa nhất quán.
-- Thảo luận chính sách khi có hạng mục khẩn hoặc bị chặn.
+- Visualizing workflow.
+- Limiting WIP to curb too much concurrent work.
+- Tracking work item age, cycle time, and throughput under consistent definitions.
+- Agreeing on policies for urgent or blocked items.
 
-Và từ XP:
+And from XP:
 
-- Kiểm thử tự động, tích hợp liên tục và refactoring.
-- Pair programming hoặc review phù hợp.
-- Thiết kế đơn giản, phản hồi kỹ thuật nhanh.
-- Giữ mã có thể thay đổi an toàn qua từng Increment.
+- Automated testing, continuous integration, and refactoring.
+- Appropriate pair programming or reviews.
+- Simple design and fast technical feedback.
+- Keeping code safe to change across Increments.
 
-Scrum Master không cần trở thành chuyên gia kỹ thuật của mọi công nghệ. Họ giúp nhóm **tìm đúng chuyên môn, thử cải tiến có mục tiêu và theo dõi hệ quả**.
+The Scrum Master does not need to be a technical expert in every stack. They help the team **find the right expertise, run targeted improvements, and watch the effects**.
 
-## 16. Lộ trình thực hành cho Scrum Master mới nhận nhóm
+## 16. Practical roadmap for a Scrum Master joining a new team
 
-Không nên xuất hiện và đổi toàn bộ quy trình trong tuần đầu. Scrum Master cần **quan sát và hiểu bối cảnh trước khi can thiệp**, đồng thời không bỏ qua rủi ro chất lượng hoặc an toàn đang hiện hữu.
+Do not arrive and overhaul every process in week one. The Scrum Master needs to **observe and understand context before intervening**, while never ignoring live quality or safety risks.
 
-### Giai đoạn 1. Hiểu sản phẩm, con người và hệ thống làm việc
+### Phase 1. Understand the product, people, and work system
 
-- Trao đổi với Product Owner về Product Goal, stakeholder và các thách thức backlog.
-- Trao đổi với Developers về cách tạo Increment, DoD, phụ thuộc, công việc thường bị chờ.
-- Quan sát Scrum event theo mục đích, không chỉ kiểm tra lịch và thời lượng.
-- Xem một số Increment và phản hồi thực tế; kiểm tra điều gì được gọi là Done.
-- Hỏi các bên về quyền quyết định, rào cản tổ chức và những điều đã thử thay đổi.
-- Thiết lập cơ sở dữ liệu vừa đủ, ví dụ WIP, work item age, lỗi sau phát hành và kết quả Sprint Review.
+- Talk with the Product Owner about the Product Goal, stakeholders, and backlog challenges.
+- Talk with Developers about creating Increments, DoD, dependencies, and common wait points.
+- Observe Scrum events for purpose, not just calendar compliance.
+- Inspect recent Increments and real feedback; check what counts as Done.
+- Ask participants about decision authority, organizational barriers, and past change attempts.
+- Establish just-enough baseline data, such as WIP, work item age, post-release bugs, and Sprint Review outcomes.
 
-### Giai đoạn 2. Chọn một hoặc hai rào cản có tác động lớn
+### Phase 2. Pick one or two high-impact barriers
 
-Ví dụ:
+Examples:
 
-- Product Goal không rõ khiến Product Backlog thay đổi vô nguyên tắc.
-- PBI quá lớn và dồn kiểm thử cuối Sprint.
-- Daily Scrum thành báo cáo mà không điều chỉnh Sprint Backlog.
-- Stakeholder không tham dự Review nên Product Backlog ít nhận phản hồi.
-- Chính sách duyệt triển khai tạo hàng đợi kéo dài.
+- Unclear Product Goal causing erratic Product Backlog churn.
+- Oversized PBIs and end-of-Sprint testing pileups.
+- Daily Scrum acting as status reporting without Sprint Backlog adaptation.
+- Stakeholders absent from Review, starving the Product Backlog of feedback.
+- Deployment approval policies creating long queues.
 
-Chọn cải tiến dựa trên **tác động tới giá trị và khả năng hoàn tất**, không chỉ chọn vấn đề dễ nhìn thấy nhất.
+Choose improvements by **impact on value and ability to finish**, not merely the easiest symptom to spot.
 
-### Giai đoạn 3. Cùng nhóm thử thay đổi và đo kết quả
+### Phase 3. Test changes with the team and measure outcomes
 
-Scrum Master tạo điều kiện để nhóm:
+The Scrum Master enables the team to:
 
-1. Nêu giả thuyết “Nếu giảm WIP và kiểm thử từng lát cắt, chúng ta sẽ giảm số PBI chờ kiểm thử cuối Sprint”.
-2. Thống nhất phạm vi, trách nhiệm, tín hiệu cần quan sát và thời điểm xem lại.
-3. Thực hiện thử nghiệm với Developers và người liên quan.
-4. So sánh kết quả trên cơ sở chất lượng và dữ liệu, không chỉ số item Done.
-5. Giữ, điều chỉnh hoặc bỏ cách làm dựa trên bằng chứng.
+1. State a hypothesis: "If we limit WIP and test each slice, we will reduce PBIs waiting for testing at Sprint end."
+2. Agree on scope, ownership, signals to watch, and review timing.
+3. Run the experiment with Developers and relevant stakeholders.
+4. Compare results on quality and data, not just count of Done items.
+5. Keep, adjust, or drop the practice based on evidence.
 
-### Giai đoạn 4. Mở rộng năng lực tự quản và giải quyết trở ngại hệ thống
+### Phase 4. Expand self-management and address systemic impediments
 
-Khi nhóm trưởng thành:
+As the team matures:
 
-- Scrum Master giảm việc điều phối những cuộc trao đổi mà Developers đã làm tốt.
-- Hỗ trợ Product Owner và tổ chức xử lý các phụ thuộc lớn hơn.
-- Giúp nhóm chia sẻ cách học được với các nhóm liên quan.
-- Tiếp tục kiểm tra hiệu quả Scrum khi sản phẩm, đội hình và bối cảnh thay đổi.
+- The Scrum Master steps back from facilitating discussions Developers handle well.
+- Supports the Product Owner and organization on larger dependencies.
+- Helps the team share lessons with connected teams.
+- Continues inspecting Scrum effectiveness as the product, roster, and context evolve.
 
-Đích đến là **Scrum Team ngày càng hiệu quả và tự chủ**, không phải Scrum Master ngày càng bận với nhiều cuộc họp hơn.
+The goal is an **increasingly effective and autonomous Scrum Team**, not a Scrum Master drowning in ever more meetings.
 
-## 17. Bộ câu hỏi gợi mở theo tình huống
+## 17. Situational coaching questions
 
-Scrum Master có thể dùng những câu hỏi ngắn thay vì áp câu trả lời ngay.
+The Scrum Master can use short questions instead of immediately prescribing answers.
 
-| Khi thấy... | Có thể hỏi... |
+| When you notice... | You might ask... |
 | --- | --- |
-| Sprint Goal mơ hồ | “Nếu Sprint thành công, người dùng sẽ làm được điều gì mới hoặc tốt hơn?” |
-| Product Owner có quá nhiều yêu cầu khẩn | “Điều gì thay đổi về giá trị hoặc rủi ro để ưu tiên việc này trước mục tiêu hiện tại?” |
-| Developers chờ được giao việc | “Nhóm muốn phân chia và hỗ trợ nhau như thế nào để đạt Sprint Goal?” |
-| Nhiều công việc mở song song | “Hạng mục nào gần hoàn tất nhất, và chúng ta có thể cùng đưa nó tới DoD trước không?” |
-| Một lỗi bị giấu để giữ báo cáo tốt | “Điều gì đang đúng trong sản phẩm thật? Nếu người dùng gặp lỗi này, ai bị ảnh hưởng?” |
-| Trở ngại lặp lại | “Điều kiện hệ thống nào khiến vấn đề xuất hiện nhiều lần?” |
-| Review không có phản hồi | “Ai có thể cho chúng ta bằng chứng tốt hơn về nhu cầu và kết quả?” |
-| Retrospective chỉ nêu than phiền | “Một thử nghiệm nhỏ nào chúng ta có thể thực hiện và kiểm chứng trong Sprint tới?” |
-| Nhóm dự báo ngày giao quá tự tin | “Dữ liệu và giả định nào hỗ trợ ngày đó? Điều gì sẽ khiến dự báo đổi?” |
-| Một quyết định vượt quyền | “Ai chịu trách nhiệm chốt, cần những bằng chứng và phương án nào để họ quyết?” |
+| Vague Sprint Goal | "If this Sprint succeeds, what new or better thing can users do?" |
+| Product Owner flooded with urgent requests | "What changed in value or risk to put this ahead of the current goal?" |
+| Developers waiting to be assigned tasks | "How would the team like to split work and support each other to hit the Sprint Goal?" |
+| Many items open in parallel | "Which item is closest to finished, and can we bring it to DoD together first?" |
+| A bug hidden to keep reports green | "What is true in the real product? If a user hits this bug, who is impacted?" |
+| Recurring impediments | "What systemic condition keeps causing this problem to appear?" |
+| Review lacks feedback | "Who could give us better evidence on needs and outcomes?" |
+| Retrospective only vents complaints | "What small experiment can we run and verify next Sprint?" |
+| Team forecasts delivery dates too optimistically | "What data and assumptions support that date? What would shift the forecast?" |
+| Decision exceeds authority | "Who is accountable for deciding, and what evidence and options do they need?" |
 
-Những câu hỏi này không phải lời thoại bắt buộc. Scrum Master nên **chọn đúng thời điểm và cách hỗ trợ**, đôi khi cần dạy một khái niệm rõ ràng, đôi khi cần lắng nghe hoặc đề xuất hành động khẩn cấp theo rủi ro.
+These questions are not mandatory scripts. The Scrum Master should **choose the right timing and stance** — sometimes teaching a clear concept, sometimes listening, and sometimes urging immediate action based on risk.
 
-## 18. Bài tập tình huống: Scrum Master nên can thiệp thế nào?
+## 18. Case exercises: how should the Scrum Master intervene?
 
-### Tình huống A: Daily Scrum trở thành báo cáo cho trưởng nhóm
+### Scenario A: Daily Scrum turns into a team-lead status check
 
-Mỗi sáng, từng Developer trả lời Scrum Master “hôm qua đã code gì, hôm nay code gì, có blocker không”. Scrum Master ghi lại và gửi quản lý. Sprint Goal hầu như không được nhắc tới; có ba PBI cùng bị chặn vì môi trường kiểm thử nhưng không ai phối hợp xử lý.
+Every morning, each Developer tells the Scrum Master "what I coded yesterday, what I'll code today, any blockers." The Scrum Master takes notes and sends them to management. The Sprint Goal is rarely mentioned; three PBIs are blocked on a test environment, yet nobody coordinates to fix it.
 
-Hãy trả lời:
+Answer:
 
-1. Mục đích đúng của Daily Scrum là gì và ai chịu trách nhiệm sử dụng sự kiện?
-2. Scrum Master có cần cấm mọi người dùng ba câu hỏi quen thuộc không?
-3. Scrum Master nên coaching điều gì để Developers tự điều chỉnh kế hoạch quanh Sprint Goal?
-4. Với môi trường kiểm thử bị chặn, việc nào nhóm tự xử lý và việc nào cần hỗ trợ liên nhóm?
+1. What is the true purpose of the Daily Scrum and who is accountable for using it?
+2. Must the Scrum Master forbid people from using the three familiar questions?
+3. What should the Scrum Master coach so Developers adapt their plan around the Sprint Goal?
+4. For the blocked test environment, what can the team handle itself and what needs cross-team support?
 
-**Gợi ý:** Không nhất thiết cấm mẫu ba câu hỏi; vấn đề là **cuộc trao đổi không giúp kiểm tra và thích ứng Sprint Backlog**. Scrum Master có thể đặt lại mục tiêu, khuyến khích Developers trực quan hóa công việc chờ, phân công người phối hợp theo cách họ chọn, rồi hỗ trợ kết nối bộ phận sở hữu môi trường. Không cần biến bản báo cáo cá nhân thành sản phẩm chính của Daily Scrum.
+**Hint:** There is no need to ban the three-question format; the problem is **the discussion fails to inspect and adapt the Sprint Backlog**. The Scrum Master can reset expectations, encourage Developers to visualize waiting work, decide coordination however they choose, and connect them with the environment owners. Do not make an individual status sheet the main output of the Daily Scrum.
 
-### Tình huống B: Product Owner muốn thêm tính năng giữa Sprint
+### Scenario B: Product Owner wants to add a feature mid-Sprint
 
-Sprint Goal là “Học viên đăng ký được workshop an toàn”. Giữa Sprint, Product Owner muốn thêm dashboard thống kê vì có stakeholder quan trọng ghé thăm vào cuối tuần. Developers nói việc mới sẽ khiến kiểm thử chống vượt sức chứa không kịp.
+The Sprint Goal is "Learners register for workshops safely." Mid-Sprint, the Product Owner wants to add a statistics dashboard because an important stakeholder is visiting Friday. Developers say new work will leave over-capacity prevention tests unfinished.
 
-Hãy trả lời:
+Answer:
 
-1. Ai chịu trách nhiệm thứ tự Product Backlog và ai tự quản Sprint Backlog?
-2. Scrum Master nên làm gì để tránh tranh chấp quyền lực?
-3. Những lựa chọn nào giúp giữ Sprint Goal và DoD?
-4. Khi nào cần truyền đạt lại cam kết với stakeholder?
+1. Who is accountable for Product Backlog order, and who self-manages the Sprint Backlog?
+2. What should the Scrum Master do to avoid a power struggle?
+3. What options protect the Sprint Goal and DoD?
+4. When must commitments be re-communicated to stakeholders?
 
-**Gợi ý:** Scrum Master giúp các bên làm rõ giá trị, rủi ro và điều kiện mục tiêu; Product Owner cân nhắc ưu tiên; Developers cùng trao đổi phạm vi khả thi, điều chỉnh kế hoạch khi học thêm. **Không ép bỏ kiểm thử, không dùng chức danh Scrum Master để tự ra lệnh**, và cần minh bạch nếu một mốc không còn khả thi.
+**Hint:** The Scrum Master helps clarify value, risks, and goal conditions; the Product Owner weighs priorities; Developers discuss feasible scope and adapt the plan as they learn more. **Never pressure skipping tests or pull rank as Scrum Master**, and stay transparent if a target is no longer viable.
 
-### Tình huống C: Retrospective nêu cùng vấn đề ba Sprint liên tiếp
+### Scenario C: Retrospective raises the same issue three Sprints in a row
 
-Nhóm luôn nói “QA nhận quá nhiều việc ở cuối Sprint”. Scrum Master đã ghi lại và gửi email nhắc cả nhóm nhưng tình hình không đổi.
+The team keeps saying "QA gets too much work at the end of the Sprint." The Scrum Master logged it and emailed reminders, yet nothing changed.
 
-Hãy trả lời:
+Answer:
 
-1. Vì sao “nhắc làm tốt hơn” không phải cải tiến đủ cụ thể?
-2. Có thể dùng dữ liệu flow nào để nhìn vấn đề?
-3. Một thử nghiệm trong Sprint tiếp theo có thể là gì?
-4. Scrum Master cần làm gì để nhóm sở hữu thử nghiệm, thay vì tự triển khai hộ?
+1. Why is "reminding people to do better" not a concrete improvement?
+2. Which flow metrics can reveal the issue?
+3. What could be tried next Sprint?
+4. What should the Scrum Master do so the team owns the experiment instead of running it for them?
 
-**Gợi ý:** Cùng nhóm kiểm tra WIP, work item age và thời gian chờ kiểm thử. Thử chia PBI nhỏ hơn, kiểm thử song hành và giới hạn WIP. Developers tự điều chỉnh cách làm; Scrum Master hỗ trợ điều kiện và xem lại dữ liệu ở retrospective tiếp theo. Nếu thiếu năng lực kiểm thử là rào cản tổ chức, cần phối hợp đúng người để xử lý.
+**Hint:** Inspect WIP, work item age, and test wait times together. Try smaller PBIs, concurrent testing, and WIP limits. Developers adjust how they work; the Scrum Master supports enabling conditions and checks the data at the next Retrospective. If lacking test capacity is an organizational barrier, engage the right decision-makers.
 
-### Tình huống D: Nhà quản lý muốn dùng velocity xếp hạng nhóm
+### Scenario D: Manager wants to rank teams by velocity
 
-Hai Scrum Team có velocity 30 và 18 điểm/Sprint. Quản lý kết luận nhóm thứ hai kém hiệu quả và yêu cầu Scrum Master tăng velocity lên 30 trong tháng tới.
+Two Scrum Teams have velocities of 30 and 18 points/Sprint. A manager concludes the second team is underperforming and tells the Scrum Master to raise velocity to 30 next month.
 
-Hãy trả lời:
+Answer:
 
-1. Vì sao hai con số story point này không so sánh trực tiếp được?
-2. Scrum Master nên giải thích thế nào mà vẫn tôn trọng nhu cầu quản lý về khả năng dự báo?
-3. Những dữ liệu nào phù hợp hơn để thảo luận kết quả, dòng công việc, chất lượng và rủi ro?
-4. Nếu người quản lý vẫn yêu cầu chỉ tiêu, Scrum Master có thể đề xuất cuộc trao đổi hoặc thử nghiệm gì?
+1. Why cannot those two story-point numbers be compared directly?
+2. How should the Scrum Master explain this while respecting management's need for predictability?
+3. What data better informs discussions of outcomes, workflow, quality, and risk?
+4. If the manager still insists on a target, what conversation or experiment can the Scrum Master propose?
 
-**Gợi ý:** Story point phản ánh thỏa thuận ước lượng tương đối của từng nhóm, không có đơn vị chung. Scrum Master có thể giúp lãnh đạo xem kết quả người dùng, chất lượng Increment, thời gian chờ và khả năng dự báo trong **bối cảnh mỗi nhóm**; xem trở ngại tổ chức và cải tiến thay vì tạo chỉ tiêu phóng đại điểm.
+**Hint:** Story points reflect each team's relative estimation convention with no universal unit. The Scrum Master can help leadership look at user outcomes, Increment quality, wait times, and predictability within **each team's context**, addressing organizational impediments instead of setting targets that inflate points.
 
-## 19. Checklist tự đánh giá việc thực hành trách nhiệm Scrum Master
+## 19. Self-assessment checklist for practicing Scrum Master accountability
 
-Checklist này là **công cụ học tập và cải tiến**, không phải thước đo chứng nhận “Scrum chuẩn”. Không cần biến thành một bảng kiểm quan liêu áp cho mọi Sprint.
+This checklist is a **learning and improvement tool**, not a "Scrum compliance" audit score. Do not turn it into bureaucracy forced onto every Sprint.
 
 ~~~text
-HIỂU VÀ VẬN DỤNG SCRUM
-[ ] Scrum Team hiểu trách nhiệm của Product Owner, Developers, Scrum Master
-[ ] Các sự kiện có mục đích, tạo cơ hội inspection và adaptation
-[ ] Product Goal, Sprint Goal và Definition of Done được hiểu rõ
-[ ] Quyết định dựa trên Increment và dữ liệu, không chỉ báo cáo trạng thái
+UNDERSTANDING AND APPLYING SCRUM
+[ ] Scrum Team understands Product Owner, Developers, and Scrum Master accountabilities
+[ ] Events have clear purpose, creating opportunities for inspection and adaptation
+[ ] Product Goal, Sprint Goal, and Definition of Done are clearly understood
+[ ] Decisions rest on Increments and data, not just status reports
 
-PHỤC VỤ SCRUM TEAM
-[ ] Developers tự quản kế hoạch và phối hợp quanh Sprint Goal
-[ ] Nhóm có thể nêu rủi ro, lỗi và điều chưa biết sớm
-[ ] Các Increment đạt DoD; chất lượng không bị hy sinh để giữ lịch
-[ ] Trở ngại được làm rõ, đúng người xử lý và hạn chế tái diễn
+SERVING THE SCRUM TEAM
+[ ] Developers self-manage plans and coordinate around the Sprint Goal
+[ ] Team can surface risks, defects, and unknowns early
+[ ] Increments meet DoD; quality is never sacrificed to protect schedules
+[ ] Impediments are clarified, handled by the right owners, and prevented from recurring
 
-PHỤC VỤ PRODUCT OWNER
-[ ] Product Backlog minh bạch, có thứ tự và hướng tới Product Goal
-[ ] PBI gần được làm rõ đủ, không ép đặc tả toàn bộ tương lai
-[ ] Stakeholder cung cấp phản hồi đúng thời điểm và được lắng nghe
-[ ] Dự báo/ưu tiên có căn cứ và nêu rõ độ bất định
+SERVING THE PRODUCT OWNER
+[ ] Product Backlog is transparent, ordered, and aligned with the Product Goal
+[ ] Near-term PBIs are clarified sufficiently without over-specifying the distant future
+[ ] Stakeholders provide timely feedback and are heard
+[ ] Forecasts/priorities are evidence-based and explicitly state uncertainty
 
-PHỤC VỤ TỔ CHỨC
-[ ] Những rào cản liên nhóm và chính sách gây chờ đợi được đưa ra xử lý
-[ ] Người liên quan hiểu Scrum, thực nghiệm và quyền quyết định phù hợp
-[ ] Không sử dụng velocity/story point để gây áp lực sai
-[ ] Cải tiến có bằng chứng và được xem lại, không chỉ tuyên bố thành công
+SERVING THE ORGANIZATION
+[ ] Cross-team barriers and delay-causing policies are surfaced for action
+[ ] Stakeholders understand Scrum, empiricism, and appropriate decision boundaries
+[ ] Velocity/story points are not used to apply improper pressure
+[ ] Improvements have evidence and follow-up reviews, not just claimed success
 
-KẾ HOẠCH CẢI TIẾN TIẾP THEO
-- Vấn đề ảnh hưởng lớn nhất:
-- Bằng chứng hiện tại:
-- Cải tiến nhỏ cần thử:
-- Người/chủ thể có trách nhiệm hành động:
-- Tín hiệu và thời điểm xem lại:
+NEXT IMPROVEMENT PLAN
+- Highest-impact issue:
+- Current evidence:
+- Small improvement to test:
+- Accountable owner for action:
+- Signal and review timing:
 ~~~
 
-## 20. Ghi nhớ và tự kiểm tra
+## 20. Summary and self-check
 
-**Scrum Master chịu trách nhiệm giúp Scrum được thiết lập đúng và Scrum Team ngày càng hiệu quả.** Trách nhiệm ấy thể hiện qua **coaching tự quản, tạo điều kiện để Increment có giá trị đáp ứng Definition of Done, giúp gỡ trở ngại, hỗ trợ Scrum event hiệu quả, phục vụ Product Owner và góp phần thay đổi những rào cản ở cấp tổ chức**. Scrum Master dẫn dắt bằng minh bạch, sự tin tưởng, đối thoại và bằng chứng, **không thay người khác quyết định sản phẩm, phân công việc hay làm thay mọi nhiệm vụ**.
+**The Scrum Master is accountable for establishing Scrum properly and improving the Scrum Team's effectiveness.** That accountability shows up through **coaching self-management, enabling valuable Increments that meet the Definition of Done, causing impediment removal, supporting effective Scrum events, serving the Product Owner, and helping shift organizational barriers**. The Scrum Master leads through transparency, trust, dialogue, and evidence — **never by making product decisions for others, assigning tasks, or doing everyone's work**.
 
-Tự kiểm tra:
+Self-check:
 
-1. Hai nội dung trách nhiệm giải trình cốt lõi của Scrum Master theo Scrum Guide 2020 là gì?
-2. Scrum Master khác Product Owner và Developers thế nào trong quyết định backlog, kế hoạch Sprint và chất lượng Increment?
-3. Vì sao Scrum Master không nhất thiết phải điều phối Daily Scrum, và Daily Scrum thực sự nhằm mục đích gì?
-4. Hãy mô tả một trường hợp “đã làm đủ event” nhưng không có kiểm tra và thích ứng.
-5. “Causing the removal of impediments” khác với “Scrum Master tự mình giải quyết tất cả trở ngại” như thế nào?
-6. Scrum Master có thể phục vụ Product Owner trong backlog refinement và hợp tác stakeholder mà không lấn quyền ra sao?
-7. Một trở ngại cấp tổ chức có thể ảnh hưởng đến Scrum Team thế nào, và cần xử lý theo thẩm quyền nào?
-8. Vì sao số story point hoặc số cuộc họp không đủ để kết luận Scrum Master làm việc hiệu quả?
-9. Khi phát hiện phần việc chưa đạt DoD nhưng có áp lực báo Done, Scrum Master nên giúp nhóm xử lý ra sao?
-10. Một dấu hiệu nào cho thấy Scrum Master đang giúp nhóm **ít phụ thuộc vào mình hơn** và trưởng thành về tự quản?
+1. What are the two core accountabilities of the Scrum Master under the Scrum Guide 2020?
+2. How does the Scrum Master differ from the Product Owner and Developers regarding backlog decisions, Sprint planning, and Increment quality?
+3. Why does the Scrum Master not have to facilitate the Daily Scrum, and what is the Daily Scrum truly for?
+4. Describe a case where a team "holds every event" yet lacks inspection and adaptation.
+5. How does "causing the removal of impediments" differ from "the Scrum Master personally fixing every blocker"?
+6. How can the Scrum Master serve the Product Owner in backlog refinement and stakeholder collaboration without overstepping authority?
+7. How can an organizational impediment affect a Scrum Team, and through whose authority must it be addressed?
+8. Why are story points or meeting counts insufficient to prove a Scrum Master is effective?
+9. When work does not meet DoD yet pressure exists to mark it Done, how should the Scrum Master help the team respond?
+10. What sign indicates a Scrum Master is helping the team **need them less** and mature in self-management?
 
-Trước mỗi hành động, Scrum Master có thể tự hỏi: **“Hành động này giúp nhóm minh bạch hơn, kiểm tra và thích ứng tốt hơn, tạo Increment có giá trị hơn, hay chỉ làm mọi người phụ thuộc vào tôi thêm?”** Giữ câu hỏi ấy làm định hướng giúp Scrum không dừng ở nghi thức, mà trở thành cách cộng tác thực nghiệm để phát triển phần mềm thích ứng và cải tiến liên tục.
+Before every action, the Scrum Master can ask themselves: **"Does this action make the team more transparent, better at inspecting and adapting, and better at delivering valuable Increments — or does it just make them more dependent on me?"** Keeping that question as a compass keeps Scrum from stopping at rituals and turns it into an empirical way of collaborating for adaptive software development and continuous improvement.

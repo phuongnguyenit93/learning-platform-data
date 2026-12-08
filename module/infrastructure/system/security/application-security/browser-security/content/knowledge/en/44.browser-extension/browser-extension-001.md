@@ -1,95 +1,95 @@
-# Extension security: bảo vệ tiện ích mở rộng trình duyệt
+# Extension Security: Protecting Browser Extensions
 
-## 1. Extension security là gì?
+## 1. What Is Extension Security?
 
-**Extension security** là việc thiết kế, triển khai, phân phối và vận hành tiện ích mở rộng trình duyệt sao cho quyền truy cập vào trang web, dữ liệu người dùng và API của browser luôn được giới hạn đúng mục đích. Browser extension có thể đọc hoặc thay đổi nội dung trang, quan sát tab, lưu dữ liệu, gửi request tới server và tương tác với hệ điều hành thông qua các API được cấp quyền. Những khả năng này làm extension hữu ích, đồng thời khiến một extension bị lỗi hoặc bị chiếm quyền có thể gây ảnh hưởng rộng.
+**Extension security** is the practice of designing, implementing, distributing, and operating browser extensions so that access to web pages, user data, and browser APIs is always restricted to its intended purpose. A browser extension can read or modify page content, observe tabs, store data, send requests to servers, and interact with the operating system through granted APIs. These capabilities make extensions useful, while also meaning that a buggy or compromised extension can have broad impact.
 
-Một extension thường gồm manifest, extension pages như popup/options, background service worker, content scripts và các tài nguyên được đóng gói. Các thành phần này chạy trong những môi trường khác nhau và có quyền khác nhau. Ranh giới giữa extension, trang web, server bên ngoài và native application phải được xác định rõ.
+An extension typically consists of a manifest, extension pages such as popup/options, a background service worker, content scripts, and bundled resources. These components run in different environments and have different privileges. The boundaries between the extension, web pages, external servers, and native applications must be clearly defined.
 
-Ví dụ, một extension hỗ trợ quản lý đơn hàng có thể cần đọc nội dung trang quản trị để trích xuất mã đơn. Nếu extension xin quyền đọc mọi website, lưu session token trong storage đồng bộ và tải JavaScript từ CDN, một lỗi trong vendor hoặc tài khoản phát hành có thể làm lộ dữ liệu nhiều hơn phạm vi tính năng.
+For example, an extension that helps manage orders may need to read an admin page's content to extract order IDs. If the extension requests permission to read all websites, stores session tokens in synced storage, and loads JavaScript from a CDN, a flaw in a vendor or publisher account can expose data far beyond the feature's scope.
 
-**Nguyên tắc:** chỉ xin quyền tối thiểu, giữ logic thực thi trong gói extension đã được review, xác thực mọi message đi qua ranh giới thành phần và coi dữ liệu từ trang web là input không tin cậy. Không xem việc extension được cài từ store là bằng chứng nó an toàn.
+**Principle:** request only minimum permissions, keep executable logic within the reviewed extension package, validate every message crossing component boundaries, and treat data from web pages as untrusted input. Do not treat installing an extension from a store as proof that it is safe.
 
-Bài viết thuộc chương **Browser extension** của module **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY**. Nội dung kết nối extension security với origin, DOM, storage, cookie, CSP, messaging, supply chain và các ranh giới bảo mật của browser.
+This article belongs to the **Browser extension** chapter of the **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY** module. The content connects extension security with origins, DOM, storage, cookies, CSP, messaging, supply chain, and browser security boundaries.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả các thành phần của extension và trust boundary giữa chúng.
-- Phân biệt extension page, content script isolated world và page main world.
-- Thiết kế manifest với permissions và host permissions tối thiểu.
-- Dùng activeTab hoặc optional permissions khi chỉ cần quyền theo thao tác.
-- Xác thực sender, origin, frame và schema của message.
-- Tránh DOM injection, XSS và lạm dụng postMessage.
-- Lưu dữ liệu đúng phạm vi và tránh để lộ secret trong extension storage.
-- Hiểu CSP của extension và giới hạn thực thi remote code.
-- Kiểm soát web-accessible resources và external messaging.
-- Quản lý dependency, update, publisher account và native messaging.
-- Kiểm thử extension trong môi trường local và xử lý sự cố phát hành.
+- Describe the components of an extension and the trust boundaries between them.
+- Distinguish between an extension page, a content script isolated world, and a page main world.
+- Design a manifest with minimal permissions and host permissions.
+- Use activeTab or optional permissions when access is only needed upon user action.
+- Validate message sender, origin, frame, and schema.
+- Avoid DOM injection, XSS, and postMessage abuse.
+- Store data with the proper scope and avoid exposing secrets in extension storage.
+- Understand extension CSP and restrictions on executing remote code.
+- Control web-accessible resources and external messaging.
+- Manage dependencies, updates, publisher accounts, and native messaging.
+- Test extensions in a local environment and handle release incidents.
 
-## 2. Mô hình bảo mật của browser extension
+## 2. The Browser Extension Security Model
 
-Extension không phải một website thông thường. Browser cấp cho extension một số API đặc quyền thông qua manifest và permission grant. Các thành phần của extension cũng không chia sẻ cùng một môi trường thực thi.
+An extension is not an ordinary website. The browser grants an extension certain privileged APIs via its manifest and permission grants. Extension components also do not share the same execution environment.
 
-Các thành phần thường gặp:
+Common components:
 
-| Thành phần | Vai trò | Ranh giới bảo mật |
+| Component | Role | Security Boundary |
 |---|---|---|
-| Manifest | Khai báo phiên bản, entry point, permission và resource | Là bản khai quyền và cấu hình của extension |
-| Extension page | Popup, options, side panel hoặc trang nội bộ | Chạy trong extension origin |
-| Background service worker | Xử lý event và tác vụ nền | Có thể dùng extension APIs theo permission |
-| Content script | Tương tác với DOM của trang được phép | Chạy trong isolated world nhưng chia sẻ DOM với page |
-| Page main world | JavaScript của website | Không được xem là môi trường tin cậy |
-| Remote server | API hoặc dịch vụ extension kết nối | Có thể nhận dữ liệu và trả nội dung không tin cậy |
-| Native host | Ứng dụng cục bộ qua Native Messaging | Có thể có quyền hệ điều hành lớn hơn extension |
+| Manifest | Declares version, entry points, permissions, and resources | Serves as the extension's privilege and configuration declaration |
+| Extension page | Popup, options, side panel, or internal page | Runs in the extension origin |
+| Background service worker | Handles events and background tasks | Can use extension APIs according to permissions |
+| Content script | Interacts with the DOM of permitted pages | Runs in an isolated world but shares the DOM with the page |
+| Page main world | The website's JavaScript | Must not be considered a trusted environment |
+| Remote server | API or service the extension connects to | May receive data and return untrusted content |
+| Native host | Local application via Native Messaging | May have higher OS privileges than the extension |
 
-Một sơ đồ rút gọn:
+A simplified diagram:
 
 ```mermaid
 flowchart TD
-    U["Người dùng"]
+    U["User"]
     P["Web page: main world"]
     C["Content script: isolated world"]
     B["Extension service worker"]
     E["Extension page: popup/options"]
     R["Remote API"]
-    N["Native host (nếu có)"]
+    N["Native host (if any)"]
 
     U --> P
     E -->|"user action / runtime message"| B
-    C <-->|"DOM chung; JS globals tách biệt"| P
+    C <-->|"Shared DOM; isolated JS globals"| P
     C <-->|"runtime messaging"| B
     B <-->|"HTTPS request"| R
     B <-->|"Native Messaging"| N
 ```
 
-Extension có thể đọc dữ liệu trang thông qua content script hoặc scripting API khi permission cho phép. Một số extension pages có thể gửi cross-origin request tới host đã được cấp quyền. Browser quản lý permission và origin, nhưng extension vẫn phải xác minh dữ liệu, danh tính người gửi và quyền nghiệp vụ.
+An extension can read page data through a content script or the scripting API when permissions allow. Some extension pages can send cross-origin requests to granted hosts. The browser enforces permissions and origins, but the extension must still verify data, sender identity, and business-level authorization.
 
-### 2.1. Threat model
+### 2.1. Threat Model
 
-Những nguồn đe dọa thường gặp:
+Common threat sources:
 
-- Website độc hại cố gửi dữ liệu hoặc DOM giả cho content script.
-- XSS trên website làm thay đổi DOM mà extension đang đọc.
-- Message giả mạo hoặc sai schema đi qua postMessage/runtime messaging.
-- Extension bị thêm dependency độc hại hoặc bị chiếm tài khoản publisher.
-- Permission quá rộng làm lộ dữ liệu nhiều website.
-- Token hoặc dữ liệu nhạy cảm bị lưu trong storage không phù hợp.
-- Extension page có XSS và attacker chiếm quyền extension APIs.
-- Native host xử lý message không an toàn.
-- Update mới đưa vào hành vi không mong muốn.
-- Log, telemetry hoặc analytics gửi dữ liệu trang ra ngoài.
+- A malicious website attempting to send forged data or DOM to a content script.
+- XSS on a website altering the DOM that the extension reads.
+- Forged or schema-invalid messages passing through postMessage/runtime messaging.
+- An extension having a malicious dependency added or its publisher account compromised.
+- Overly broad permissions exposing data across many websites.
+- Tokens or sensitive data stored in inappropriate storage.
+- An extension page having XSS and an attacker seizing extension API privileges.
+- A native host handling messages unsafely.
+- A new update introducing unwanted behavior.
+- Logs, telemetry, or analytics sending page data externally.
 
-Hãy xác định tài sản cần bảo vệ, actor nào có thể tác động, API nào tạo quyền và dữ liệu nào rời khỏi browser trước khi triển khai.
+Identify the assets to protect, which actors can interact, which APIs grant privileges, and what data leaves the browser before implementing.
 
-### 2.2. Quyền extension không phải quyền của người dùng trong ứng dụng
+### 2.2. Extension Permissions Are Not User Application Authorization
 
-Host permission có thể cho phép extension truy cập một origin theo API của browser. Nó không chứng minh người dùng có quyền đọc mọi record trên server đó. Nếu extension gọi API nghiệp vụ, server vẫn phải xác thực session và authorization cho từng thao tác.
+A host permission may allow an extension to access an origin via browser APIs. It does not prove the user is authorized to read every record on that server. If the extension calls business APIs, the server must still authenticate the session and enforce authorization for every operation.
 
-Không dùng extension ID, tab ID hoặc storage key làm bằng chứng người dùng đã được cấp quyền nghiệp vụ.
+Do not use an extension ID, tab ID, or storage key as proof that the user has been granted business-level authorization.
 
-## 3. Manifest và nguyên tắc least privilege
+## 3. Manifest and the Principle of Least Privilege
 
-Manifest khai báo extension cần quyền gì và thành phần nào được browser khởi chạy. Với Manifest V3, ví dụ một extension chỉ hoạt động trên trang portal cụ thể:
+The manifest declares what permissions the extension needs and which components the browser launches. With Manifest V3, for example, an extension that operates only on a specific portal page:
 
 ```json
 {
@@ -125,24 +125,24 @@ Manifest khai báo extension cần quyền gì và thành phần nào được b
 }
 ```
 
-Đây là ví dụ minh họa cho Chrome Manifest V3. Firefox và các browser khác có thể hỗ trợ Manifest V3 với khác biệt về API, background model và policy. Hãy kiểm tra tài liệu của browser mục tiêu.
+This is an illustrative example for Chrome Manifest V3. Firefox and other browsers may support Manifest V3 with differences in APIs, background models, and policies. Check the documentation of the target browser.
 
-### 3.1. permissions và host_permissions
+### 3.1. permissions and host_permissions
 
-Hai nhóm khai báo có mục đích khác nhau:
+The two declaration groups serve different purposes:
 
-- `permissions`: quyền truy cập API browser như storage, scripting, tabs hoặc downloads.
-- `host_permissions`: quyền truy cập website/origin cụ thể cho những API cần host access.
+- `permissions`: access permissions for browser APIs such as storage, scripting, tabs, or downloads.
+- `host_permissions`: access permissions for specific websites/origins for APIs that require host access.
 
-Một số API như `tabs` cho phép đọc các thuộc tính nhạy cảm của tab như URL hoặc title. Nếu chỉ cần thao tác trên tab hiện tại sau khi người dùng bấm extension, hãy xem xét `activeTab` thay cho quyền rộng.
+Some APIs like `tabs` allow reading sensitive tab properties such as URL or title. If you only need to operate on the current tab after the user clicks the extension, consider `activeTab` instead of broad permissions.
 
-Không khai báo quyền chỉ vì "có thể cần sau này". Mỗi quyền cần có mục đích, owner và cách kiểm thử.
+Do not declare a permission just because "it might be needed later." Every permission needs a purpose, an owner, and a way to test it.
 
 ### 3.2. activeTab
 
-`activeTab` cấp quyền truy cập tạm thời vào tab hiện tại sau một thao tác rõ ràng của người dùng như bấm action của extension. Nó phù hợp với công cụ chỉ phân tích trang khi người dùng chủ động yêu cầu.
+`activeTab` grants temporary access to the current tab after an explicit user action such as clicking the extension's action button. It fits tools that only analyze a page when the user actively requests it.
 
-Ví dụ manifest:
+Example manifest:
 
 ```json
 {
@@ -162,7 +162,7 @@ Ví dụ manifest:
 }
 ```
 
-Service worker chỉ inject hàm đọc thông tin không nhạy cảm sau thao tác action:
+The service worker only injects a function to read non-sensitive information after the action click:
 
 ```js
 chrome.action.onClicked.addListener(async (tab) => {
@@ -180,11 +180,11 @@ chrome.action.onClicked.addListener(async (tab) => {
 });
 ```
 
-Đoạn code minh họa thao tác theo user gesture. Không gửi toàn bộ DOM, URL query, form value hoặc token tới server nếu tính năng không cần chúng. API có thể không inject được vào một số trang đặc biệt của browser hoặc trang bị hạn chế.
+This snippet illustrates an action triggered by a user gesture. Do not send the entire DOM, URL query, form values, or tokens to a server if the feature does not need them. The API may fail to inject into certain special browser pages or restricted pages.
 
-### 3.3. Optional permissions
+### 3.3. Optional Permissions
 
-Nếu extension chỉ cần truy cập một website sau khi người dùng bật tính năng, dùng optional permission để xin quyền tại thời điểm cần:
+If the extension only needs to access a website after the user enables a feature, use optional permissions to request access when needed:
 
 ```json
 {
@@ -200,7 +200,7 @@ Nếu extension chỉ cần truy cập một website sau khi người dùng bậ
 }
 ```
 
-Ví dụ yêu cầu quyền khi người dùng bấm nút trong extension page:
+Example requesting permission when the user clicks a button on an extension page:
 
 ```js
 enableButton.addEventListener("click", async () => {
@@ -209,43 +209,43 @@ enableButton.addEventListener("click", async () => {
   });
 
   if (granted) {
-    status.textContent = "Đã cấp quyền cho portal.";
+    status.textContent = "Permission granted for portal.";
   } else {
-    status.textContent = "Người dùng chưa cấp quyền.";
+    status.textContent = "User has not granted permission.";
   }
 });
 ```
 
-Permission request cần được kích hoạt từ thao tác người dùng phù hợp. Giải thích rõ quyền sẽ cho phép extension làm gì và cung cấp chức năng cơ bản khi người dùng từ chối.
+Permission requests must be triggered from an appropriate user action. Clearly explain what the permission allows the extension to do and provide baseline functionality when the user declines.
 
-### 3.4. Host permission quá rộng
+### 3.4. Overly Broad Host Permissions
 
-Các pattern như `https://*/*` hoặc `<all_urls>` có thể cho extension quyền truy cập trên phạm vi rất lớn. Nếu extension đọc nội dung mọi trang, một lỗi nhỏ trong message handling có thể làm lộ dữ liệu từ email, ngân hàng, quản trị hoặc ứng dụng nội bộ.
+Patterns like `https://*/*` or `<all_urls>` can grant the extension access across a very large scope. If the extension reads content on every page, a minor bug in message handling can expose data from email, banking, admin consoles, or internal applications.
 
-Host permission được cấp theo origin; phần path trong host permission pattern không tạo ranh giới quyền theo từng route. Dùng origin cụ thể để giới hạn website, sau đó dùng `content_scripts.matches` hoặc logic trong extension để giới hạn route cần xử lý. Nếu tính năng cần nhiều website, cân nhắc xin quyền theo từng website khi người dùng bật tính năng.
+Host permissions are granted per origin; the path portion in a host permission pattern does not create a per-route permission boundary. Use specific origins to restrict websites, then use `content_scripts.matches` or extension logic to limit the routes to process. If the feature needs multiple websites, consider requesting permission per website when the user enables the feature.
 
-### 3.5. Permission review
+### 3.5. Permission Review
 
-Với mỗi permission, ghi lại:
+For each permission, document:
 
-| Câu hỏi | Ví dụ |
+| Question | Example |
 |---|---|
-| Tính năng nào cần quyền? | Đọc title của tab đang mở |
-| Thành phần nào dùng quyền? | Background service worker |
-| Có thể dùng quyền hẹp hơn không? | activeTab thay tabs |
-| Khi nào quyền được sử dụng? | Sau click action |
-| Dữ liệu nào được đọc/gửi? | Title và route name |
-| Nếu quyền bị từ chối thì sao? | Tắt chức năng phân tích trang |
+| Which feature needs the permission? | Read the title of the currently open tab |
+| Which component uses the permission? | Background service worker |
+| Can a narrower permission be used? | activeTab instead of tabs |
+| When is the permission used? | After clicking the action |
+| What data is read/sent? | Title and route name |
+| What happens if the permission is denied? | Disable the page analysis feature |
 
-## 4. Content script và isolated world
+## 4. Content Scripts and the Isolated World
 
-### 4.1. Content script chạy ở đâu?
+### 4.1. Where Do Content Scripts Run?
 
-Content script thường chạy trong **isolated world**. Nó có global scope riêng với JavaScript của trang. Biến hoặc function trong page main world không tự động trở thành biến của content script và ngược lại.
+Content scripts typically run in an **isolated world**. They have a separate global scope from the page's JavaScript. Variables or functions in the page main world do not automatically become variables in the content script, and vice versa.
 
-Tuy nhiên, hai môi trường cùng tương tác với DOM của document. Page có thể thay đổi element, attribute, text và event mà content script đọc. Vì vậy, isolated world bảo vệ một phần môi trường JavaScript, nhưng DOM vẫn là kênh dữ liệu không tin cậy.
+However, both environments interact with the document's DOM. The page can modify elements, attributes, text, and events that the content script reads. Therefore, the isolated world partially protects the JavaScript environment, but the DOM remains an untrusted data channel.
 
-Ví dụ content script đọc nội dung:
+Example of a content script reading content:
 
 ```js
 const title = document.querySelector("h1")?.textContent ?? "";
@@ -258,46 +258,46 @@ chrome.runtime.sendMessage({
 });
 ```
 
-Page có thể thay nội dung h1 trước khi content script đọc. Nếu background dùng title để quyết định hành động nhạy cảm, phải coi nó là dữ liệu do page kiểm soát và xác minh ở nơi có thẩm quyền.
+The page can modify the `h1` content before the content script reads it. If the background uses the title to decide a sensitive action, it must treat it as page-controlled data and verify it in an authoritative place.
 
-### 4.2. Không tin DOM như dữ liệu nghiệp vụ
+### 4.2. Do Not Trust the DOM as Business Data
 
-DOM có thể chứa:
+The DOM may contain:
 
-- Nội dung do người dùng khác nhập.
-- Dữ liệu bị XSS sửa đổi.
-- Attribute giả do page chèn.
-- Hidden input hoặc element được tạo động.
-- Text trông giống mã đơn hàng nhưng không được server xác nhận.
+- Content entered by other users.
+- Data altered by XSS.
+- Forged attributes injected by the page.
+- Hidden inputs or dynamically created elements.
+- Text that looks like an order ID but is not verified by the server.
 
-Content script có thể đọc DOM để hỗ trợ UI, nhưng không dùng giá trị DOM làm quyền truy cập, payment amount, identity hoặc trạng thái giao dịch mà không xác minh qua backend.
+A content script can read the DOM to assist the UI, but do not use DOM values as access permissions, payment amounts, identity, or transaction status without backend verification.
 
-### 4.3. Main world
+### 4.3. Main World
 
-Một số API cho phép inject code vào page main world. Khi chạy ở main world, code chia sẻ môi trường JavaScript với website và có thể bị page ghi đè function, thay đổi prototype hoặc quan sát hành vi.
+Some APIs allow injecting code into the page main world. When running in the main world, code shares the JavaScript environment with the website and can have functions overridden, prototypes altered, or behavior observed by the page.
 
-Chỉ dùng main world khi phải tương tác với API JavaScript mà isolated world không truy cập được. Giữ đoạn code ngắn, không đưa secret vào đó và coi mọi dữ liệu trao đổi với page là không tin cậy.
+Only use the main world when you must interact with a JavaScript API that the isolated world cannot access. Keep the snippet short, do not include secrets, and treat all data exchanged with the page as untrusted.
 
-### 4.4. Không để lộ secret qua DOM
+### 4.4. Do Not Expose Secrets via the DOM
 
-Không đặt extension token, API key hoặc dữ liệu nhạy cảm vào:
+Do not place extension tokens, API keys, or sensitive data in:
 
-- `data-*` attribute của element.
-- Hidden input hoặc comment trong DOM.
-- Window global variable.
-- Script tag hoặc inline JSON mà page đọc được.
-- URL query hoặc fragment.
-- Message broadcast tới mọi frame.
+- Element `data-*` attributes.
+- Hidden inputs or comments in the DOM.
+- Window global variables.
+- Script tags or inline JSON readable by the page.
+- URL queries or fragments.
+- Messages broadcast to all frames.
 
-Page có thể đọc DOM và các giá trị mà extension ghi vào đó. Nếu cần hiển thị kết quả, chỉ đưa dữ liệu tối thiểu mà page thực sự cần.
+The page can read the DOM and values the extension writes into it. If results must be displayed, include only the minimum data the page actually needs.
 
-## 5. Messaging giữa content script và service worker
+## 5. Messaging Between Content Script and Service Worker
 
-Messaging là ranh giới quan trọng. Content script có thể gửi message tới background service worker bằng runtime API. Service worker phải xác minh sender và schema trước khi xử lý.
+Messaging is a critical boundary. A content script can send messages to the background service worker using the runtime API. The service worker must verify the sender and schema before processing.
 
-### 5.1. Xác minh sender
+### 5.1. Verifying the Sender
 
-Ví dụ service worker nhận message chỉ từ content script ở đúng origin và top frame:
+Example of a service worker accepting messages only from a content script on the expected origin and top frame:
 
 ```js
 chrome.runtime.onMessage.addListener(
@@ -337,15 +337,15 @@ chrome.runtime.onMessage.addListener(
 );
 ```
 
-Kiểm tra này minh họa sender ID, tab, frame và origin. Ứng dụng thực tế còn phải validate từng field, giới hạn kích thước, kiểm tra quyền của thao tác và không thực hiện hành động nhạy cảm chỉ dựa vào message từ content script.
+This check demonstrates verifying sender ID, tab, frame, and origin. Real-world applications must also validate every field, enforce size limits, check action permissions, and avoid performing sensitive actions based solely on a message from a content script.
 
-`sender.url` và `sender.tab.url` có thể khác nhau tùy loại message/frame. Nếu extension hỗ trợ iframe, cần định nghĩa rõ frame nào được phép và kiểm tra origin/frame theo yêu cầu.
+`sender.url` and `sender.tab.url` may differ depending on the message/frame type. If the extension supports iframes, clearly define which frames are allowed and verify origin/frame as required.
 
-### 5.2. Validate schema và giới hạn message
+### 5.2. Validate Schema and Restrict Messages
 
-Không nhận object tùy ý rồi chuyển tiếp tới API hoặc filesystem. Định nghĩa message type cụ thể, kiểu dữ liệu, giới hạn độ dài và tập giá trị hợp lệ.
+Do not accept arbitrary objects and forward them to APIs or the filesystem. Define specific message types, data types, length limits, and valid value sets.
 
-Ví dụ chỉ chấp nhận mã record theo format đã định nghĩa:
+For example, only accept record IDs matching a defined format:
 
 ```js
 function parseRecordRequest(message) {
@@ -370,11 +370,11 @@ function parseRecordRequest(message) {
 }
 ```
 
-Schema validation không chứng minh người gửi có quyền đọc record. Backend vẫn phải kiểm tra user/session và authorization.
+Schema validation does not prove the sender is authorized to read the record. The backend must still check the user/session and authorization.
 
-### 5.3. Không dùng message như lệnh tổng quát
+### 5.3. Do Not Use Messages as Generic Commands
 
-Tránh thiết kế message kiểu:
+Avoid designing messages like:
 
 ```json
 {
@@ -383,11 +383,11 @@ Tránh thiết kế message kiểu:
 }
 ```
 
-hoặc nhận URL/path bất kỳ rồi background fetch hay mở file theo yêu cầu. Thiết kế message theo các hành động nghiệp vụ hẹp như `GET_VISIBLE_ORDER_SUMMARY` hoặc `SAVE_USER_PREFERENCE`, sau đó kiểm tra từng tham số.
+or accepting arbitrary URLs/paths and having the background fetch or open files on demand. Design messages around narrow business actions such as `GET_VISIBLE_ORDER_SUMMARY` or `SAVE_USER_PREFERENCE`, then validate each parameter.
 
-### 5.4. postMessage giữa page và content script
+### 5.4. postMessage Between Page and Content Script
 
-Nếu phải làm cầu nối giữa page main world và content script, page có thể gửi message giả. Kiểm tra source, origin và schema:
+If you must build a bridge between the page main world and a content script, the page can send forged messages. Verify source, origin, and schema:
 
 ```js
 const trustedPageOrigin = "https://portal.example.com";
@@ -407,7 +407,7 @@ window.addEventListener("message", (event) => {
     return;
   }
 
-  // Dữ liệu vẫn không tin cậy; chỉ xử lý field đã allowlist.
+  // Data is still untrusted; only process allowlisted fields.
   chrome.runtime.sendMessage({
     type: "GET_VISIBLE_STATUS",
     payload: {
@@ -417,40 +417,40 @@ window.addEventListener("message", (event) => {
 });
 ```
 
-Kiểm tra `event.origin` giúp xác định origin của document gửi message. `event.source` giúp giới hạn đúng window. Tuy nhiên, script hợp lệ của trang cũng có thể gửi message; các kiểm tra này không biến payload thành dữ liệu nghiệp vụ đáng tin cậy.
+Checking `event.origin` helps identify the origin of the document sending the message. Checking `event.source` helps restrict to the exact window. However, legitimate scripts on the page can also send messages; these checks do not turn the payload into trusted business data.
 
-### 5.5. external messaging
+### 5.5. External Messaging
 
-Nếu extension không cần giao tiếp với extension khác hoặc website bên ngoài, đừng bật external messaging. Khi dùng `onMessageExternal` hoặc `onConnectExternal`, allowlist extension ID/origin cụ thể, validate schema và giới hạn hành động.
+If the extension does not need to communicate with other extensions or external websites, do not enable external messaging. When using `onMessageExternal` or `onConnectExternal`, allowlist specific extension IDs/origins, validate schemas, and limit actions.
 
-Không chấp nhận mọi sender chỉ vì message đến qua API của browser. External messaging mở thêm một bề mặt tấn công cần review riêng.
+Do not accept every sender simply because the message arrived via a browser API. External messaging opens an additional attack surface that requires separate review.
 
-## 6. Storage và quản lý secret
+## 6. Storage and Secret Management
 
-### 6.1. Các storage area
+### 6.1. Storage Areas
 
-Chrome extension có nhiều storage area với vòng đời và khả năng đồng bộ khác nhau:
+Chrome extensions have multiple storage areas with different lifecycles and sync capabilities:
 
-| Storage | Đặc điểm | Dùng khi |
+| Storage | Characteristics | When to Use |
 |---|---|---|
-| `storage.local` | Lưu trên thiết bị, tồn tại qua lần browser khởi động | Preference hoặc cache không nhạy cảm |
-| `storage.sync` | Có thể đồng bộ giữa thiết bị qua tài khoản browser | Setting nhỏ không nhạy cảm |
-| `storage.session` | State tạm trong phiên browser extension | Cache ngắn hạn, state tạm |
-| `storage.managed` | Giá trị do tổ chức quản trị cung cấp | Policy enterprise |
+| `storage.local` | Stored on device, persists across browser restarts | Non-sensitive preferences or caches |
+| `storage.sync` | Can sync across devices via browser account | Small non-sensitive settings |
+| `storage.session` | Temporary state during the browser extension session | Short-term cache, temporary state |
+| `storage.managed` | Values provisioned by organization administrators | Enterprise policies |
 
-API và khả năng có thể khác theo browser/version. Không giả định mọi storage area có cùng mức bảo vệ hoặc khả năng truy cập.
+APIs and capabilities can vary by browser/version. Do not assume all storage areas have the same protection level or access scope.
 
-### 6.2. Extension storage không phải secret vault
+### 6.2. Extension Storage Is Not a Secret Vault
 
-Không lưu API key dài hạn, password, refresh token có quyền rộng hoặc private key trong storage chỉ vì nó thuộc extension origin. Storage có thể bị đọc bởi extension code có quyền, bị lấy qua profile compromise, debug tooling hoặc một extension page có XSS.
+Do not store long-lived API keys, passwords, broadly scoped refresh tokens, or private keys in storage merely because it belongs to the extension origin. Storage can be read by privileged extension code, obtained via profile compromise, debug tooling, or an extension page with XSS.
 
-`storage.sync` còn có thể đồng bộ dữ liệu qua tài khoản và nhiều thiết bị. Không lưu dữ liệu nhạy cảm vào sync storage nếu không có thiết kế bảo vệ phù hợp.
+`storage.sync` can also sync data across accounts and multiple devices. Do not store sensitive data in sync storage without an appropriate protection design.
 
-Nếu cần token, ưu tiên token ngắn hạn, scope hẹp và có thể thu hồi; giữ phía server khi có thể. Không nhúng secret quản trị vào package extension vì người dùng có thể giải nén package.
+If tokens are required, prefer short-lived, narrowly scoped, revocable tokens; keep them server-side when possible. Do not embed administrative secrets in the extension package because users can unpack the package.
 
-### 6.3. Giới hạn storage access
+### 6.3. Restricting Storage Access
 
-Nếu browser hỗ trợ, có thể hạn chế storage area chỉ cho trusted extension contexts:
+If the browser supports it, restrict storage areas to trusted extension contexts only:
 
 ```js
 await chrome.storage.local.setAccessLevel({
@@ -458,20 +458,20 @@ await chrome.storage.local.setAccessLevel({
 });
 ```
 
-API này có thể khác nhau giữa browser và version. Hãy kiểm tra compatibility trước khi phụ thuộc vào nó. Dù đã giới hạn content script, extension page bị XSS vẫn là trusted context và có thể truy cập dữ liệu.
+This API may differ across browsers and versions. Check compatibility before relying on it. Even when content scripts are restricted, an extension page with XSS is still a trusted context and can access the data.
 
-### 6.4. Lưu state có kiểm soát
+### 6.4. Controlled State Storage
 
-- Chỉ lưu field cần thiết.
-- Không lưu toàn bộ page DOM hoặc request headers.
-- Đặt retention và cleanup.
-- Kiểm tra schema khi đọc dữ liệu cũ.
-- Xử lý trường hợp storage bị sửa hoặc không còn tương thích.
-- Không dùng storage value làm authorization.
-- Tách preference khỏi token/credential.
-- Có thao tác sign-out/revoke rõ ràng.
+- Store only necessary fields.
+- Do not store full page DOMs or request headers.
+- Set retention and cleanup policies.
+- Validate schemas when reading legacy data.
+- Handle cases where storage has been modified or is incompatible.
+- Do not use storage values as authorization.
+- Separate preferences from tokens/credentials.
+- Provide explicit sign-out/revoke actions.
 
-Ví dụ kiểm tra schema preference:
+Example of validating a preferences schema:
 
 ```js
 async function loadPreferences() {
@@ -492,11 +492,11 @@ async function loadPreferences() {
 }
 ```
 
-## 7. Extension CSP và remote code
+## 7. Extension CSP and Remote Code
 
-### 7.1. CSP cho extension pages
+### 7.1. CSP for Extension Pages
 
-Manifest V3 có Content Security Policy cho extension pages. Ví dụ:
+Manifest V3 provides a Content Security Policy for extension pages. For example:
 
 ```json
 {
@@ -506,40 +506,40 @@ Manifest V3 có Content Security Policy cho extension pages. Ví dụ:
 }
 ```
 
-Policy giới hạn nguồn script thực thi trong extension pages. Hãy đóng gói code đã review và tránh mở rộng policy không cần thiết.
+The policy restricts script execution sources in extension pages. Bundle reviewed code and avoid relaxing the policy unnecessarily.
 
-### 7.2. Không tải remote executable code
+### 7.2. Do Not Load Remote Executable Code
 
-Không tải JavaScript từ CDN hoặc server rồi thực thi trong extension:
+Do not fetch JavaScript from a CDN or server and execute it inside the extension:
 
 ```js
-// Không an toàn: remote code execution trong extension.
+// Unsafe: remote code execution in extension.
 const response = await fetch("https://cdn.example.net/extension-code.js");
 const source = await response.text();
 new Function(source)();
 ```
 
-Cũng không dùng `eval()` hoặc kỹ thuật tương đương để thực thi chuỗi nhận từ server. Manifest V3 yêu cầu logic thực thi nằm trong package extension theo chính sách áp dụng; remote hosted code và dynamic evaluation không phải cách cập nhật extension an toàn.
+Also do not use `eval()` or equivalent techniques to execute strings received from a server. Manifest V3 requires executable logic to reside within the extension package under applicable policies; remote hosted code and dynamic evaluation are not safe ways to update an extension.
 
-Có thể tải dữ liệu từ server như JSON hoặc cấu hình có schema rõ ràng, nhưng không biến dữ liệu đó thành source code. Validate dữ liệu, giới hạn kích thước và không diễn giải chuỗi thành lệnh.
+Data such as JSON or configuration with a clear schema can be fetched from a server, but never turn that data into source code. Validate the data, limit its size, and do not interpret strings as commands.
 
-### 7.3. Không dùng HTML động không tin cậy
+### 7.3. Do Not Use Untrusted Dynamic HTML
 
-Extension page có thể có quyền mạnh. Nếu page có DOM XSS, attacker có thể lợi dụng các API extension mà trang thường không có.
+Extension pages can have strong privileges. If a page has DOM XSS, an attacker can abuse extension APIs that ordinary web pages do not have.
 
-Không đưa dữ liệu từ tab, server hoặc storage vào `innerHTML`. Dùng `textContent`, DOM API an toàn và template đã escape. Tránh inline event handler và giữ CSP chặt.
+Do not pass data from tabs, servers, or storage into `innerHTML`. Use `textContent`, safe DOM APIs, and escaped templates. Avoid inline event handlers and keep CSP strict.
 
-### 7.4. CSP không thay thế validation
+### 7.4. CSP Does Not Replace Validation
 
-CSP giúp hạn chế nguồn script và một số dạng injection, nhưng không sửa logic authorization, message validation hoặc data flow. Nếu extension cho phép script hợp lệ gửi toàn bộ tab content ra server, CSP không ngăn hành vi đó khi endpoint đã được allowlist.
+CSP helps restrict script sources and certain forms of injection, but it does not fix authorization logic, message validation, or data flows. If an extension allows a legitimate script to send entire tab contents to a server, CSP will not prevent that behavior when the endpoint is already allowlisted.
 
-## 8. Web-accessible resources
+## 8. Web-Accessible Resources
 
-### 8.1. Resource được expose là gì?
+### 8.1. What Are Exposed Resources?
 
-Extension có thể cần cho website tải một số tài nguyên như icon, hình hoặc trang hỗ trợ. Manifest V3 dùng `web_accessible_resources` để khai báo tài nguyên nào được phép truy cập từ web pages và origin nào được phép yêu cầu.
+An extension may need to allow websites to load certain resources such as icons, images, or helper pages. Manifest V3 uses `web_accessible_resources` to declare which resources can be accessed from web pages and which origins are allowed to request them.
 
-Ví dụ chỉ expose một icon cho portal cụ thể:
+Example exposing only an icon to a specific portal:
 
 ```json
 {
@@ -556,21 +556,21 @@ Ví dụ chỉ expose một icon cho portal cụ thể:
 }
 ```
 
-Không expose toàn bộ thư mục extension hoặc file chứa cấu hình nội bộ nếu không cần.
+Do not expose entire extension directories or files containing internal configuration if unnecessary.
 
-### 8.2. Tác động bảo mật
+### 8.2. Security Impact
 
-Tài nguyên web-accessible có thể được page truy cập theo quy tắc browser. Điều này có thể tiết lộ cấu trúc extension, tạo bề mặt fingerprinting hoặc cho phép page tương tác với resource ngoài dự kiến.
+Web-accessible resources can be accessed by pages according to browser rules. This can reveal extension structure, create a fingerprinting surface, or allow pages to interact with resources unexpectedly.
 
-Chỉ expose resource cần thiết, giới hạn match pattern và review mỗi lần thêm file. Không coi URL resource khó đoán là cơ chế authorization.
+Expose only necessary resources, limit match patterns, and review every added file. Do not treat hard-to-guess resource URLs as an authorization mechanism.
 
-## 9. Host permissions và cross-origin requests
+## 9. Host Permissions and Cross-Origin Requests
 
-### 9.1. Host permission cấp quyền cho extension
+### 9.1. Host Permissions Grant Access to the Extension
 
-Một extension page hoặc service worker có thể cần gọi API trên domain bên ngoài. Host permission cho phép extension dùng một số API cross-origin theo policy của browser.
+An extension page or service worker may need to call APIs on external domains. Host permissions allow the extension to use certain cross-origin APIs under browser policy.
 
-Ví dụ manifest khai báo API cụ thể:
+Example manifest declaring a specific API:
 
 ```json
 {
@@ -586,7 +586,7 @@ Ví dụ manifest khai báo API cụ thể:
 }
 ```
 
-Gửi request từ service worker:
+Sending a request from the service worker:
 
 ```js
 async function loadSummary() {
@@ -609,49 +609,49 @@ async function loadSummary() {
 }
 ```
 
-Ví dụ dùng `credentials: "omit"` khi API không cần cookie của website. Nếu API cần authentication, dùng cơ chế token/session được thiết kế rõ và server phải kiểm tra authorization.
+This example uses `credentials: "omit"` when the API does not need website cookies. If the API requires authentication, use a well-designed token/session mechanism and ensure the server verifies authorization.
 
-### 9.2. Không nhầm host permission với CORS hoặc authorization
+### 9.2. Do Not Confuse Host Permissions with CORS or Authorization
 
-Host permission là quyền browser cấp cho extension. Nó không tự cấp quyền truy cập dữ liệu của mọi user trên server và không thay thế authentication.
+Host permission is a privilege granted by the browser to the extension. It does not grant access to every user's data on the server and does not replace authentication.
 
-CORS chủ yếu kiểm soát việc web page JavaScript đọc response cross-origin. Extension APIs có thể có quy tắc host permission riêng, nhưng server vẫn phải kiểm tra danh tính và quyền nghiệp vụ. Không dùng extension làm proxy để bỏ qua kiểm soát truy cập của API.
+CORS primarily controls whether web page JavaScript can read cross-origin responses. Extension APIs may have their own host permission rules, but the server must still verify identity and business authorization. Do not use the extension as a proxy to bypass API access controls.
 
-### 9.3. Không gửi credential tự động khi không cần
+### 9.3. Do Not Send Credentials Automatically When Unneeded
 
-Đặt `credentials: "omit"` khi request không cần cookie. Nếu dùng `include`, hiểu rõ cookie nào có thể được gửi, SameSite/partitioning và chính sách credential của browser. Không gửi session cookie của website tới server analytics hoặc API khác.
+Set `credentials: "omit"` when the request does not require cookies. If using `include`, understand which cookies may be sent, SameSite/partitioning behavior, and browser credential policies. Do not send website session cookies to analytics servers or other APIs.
 
-## 10. DOM, XSS và dữ liệu từ trang
+## 10. DOM, XSS, and Data from Pages
 
-### 10.1. Dữ liệu trang là input không tin cậy
+### 10.1. Page Data Is Untrusted Input
 
-Content script đọc DOM có thể nhận text do website hoặc user-generated content tạo. Nếu đưa text đó vào extension popup hoặc options page bằng `innerHTML`, nội dung độc hại có thể trở thành DOM XSS trong extension origin.
+Content scripts reading the DOM may receive text created by the website or user-generated content. If that text is inserted into the extension popup or options page using `innerHTML`, malicious content can become DOM XSS in the extension origin.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```js
 const pageText = document.querySelector(".customer-note")?.textContent;
 result.innerHTML = pageText;
 ```
 
-Ví dụ an toàn hơn:
+Safer example:
 
 ```js
 const pageText = document.querySelector(".customer-note")?.textContent ?? "";
 result.textContent = pageText;
 ```
 
-Nếu cần rich text, dùng sanitizer đã được review với allowlist element/attribute cụ thể. Tránh tự viết sanitizer bằng regex.
+If rich text is needed, use a reviewed sanitizer with a specific element/attribute allowlist. Avoid writing custom regex-based sanitizers.
 
-### 10.2. Không thực thi code từ DOM
+### 10.2. Do Not Execute Code from the DOM
 
-Không đọc attribute như `data-command`, `onclick`, script text hoặc URL từ DOM rồi thực thi như lệnh. Nếu page cần gửi dữ liệu cho extension, chỉ nhận các giá trị có schema và không mở API thực thi tùy ý.
+Do not read attributes like `data-command`, `onclick`, script text, or URLs from the DOM and execute them as commands. If the page needs to send data to the extension, accept only schema-validated values and do not expose an arbitrary execution API.
 
-### 10.3. URL validation
+### 10.3. URL Validation
 
-Nếu extension mở URL do page cung cấp, parse bằng `URL` và allowlist scheme/origin. Không cho phép `javascript:`, `data:` hoặc protocol lạ khi không cần.
+If the extension opens a URL provided by a page, parse it with `URL` and allowlist scheme/origin. Do not allow `javascript:`, `data:`, or unusual protocols when unnecessary.
 
-Ví dụ chỉ mở HTTPS link thuộc một tập domain:
+Example allowing only HTTPS links from a set of domains:
 
 ```js
 function isAllowedHelpUrl(value) {
@@ -668,124 +668,124 @@ function isAllowedHelpUrl(value) {
 }
 ```
 
-Kiểm tra hostname chính xác, không dùng phép so sánh chuỗi kiểu `endsWith("example.com")` mà không kiểm tra ranh giới domain. Nếu cần subdomain, xác định quy tắc suffix rõ ràng.
+Check the exact hostname; do not use string checks like `endsWith("example.com")` without verifying domain boundaries. If subdomains are needed, define explicit suffix rules.
 
-### 10.4. Không để extension trở thành confused deputy
+### 10.4. Do Not Let the Extension Become a Confused Deputy
 
-Confused deputy xảy ra khi extension có quyền cao hơn page nhưng nhận lệnh từ page rồi dùng quyền đó thay mặt page mà không kiểm tra mục đích/quyền.
+Confused deputy occurs when an extension has higher privileges than the page, receives commands from the page, and uses those privileges on behalf of the page without verifying intent/authorization.
 
-Ví dụ page gửi message yêu cầu extension tải URL tùy ý bằng host permission rộng. Nếu extension thực hiện request với quyền của mình, page có thể lợi dụng extension để truy cập tài nguyên mà page không được phép đọc.
+For example, a page sends a message asking the extension to fetch an arbitrary URL using broad host permissions. If the extension performs the request with its own privileges, the page can abuse the extension to access resources the page is not allowed to read.
 
-Giới hạn API message theo tác vụ cụ thể, xác minh origin, yêu cầu user gesture cho thao tác nhạy cảm và không cho page chọn URL tùy ý.
+Restrict message APIs to specific tasks, verify origin, require user gestures for sensitive operations, and do not let pages choose arbitrary URLs.
 
-## 11. External messaging và native messaging
+## 11. External Messaging and Native Messaging
 
-### 11.1. External messaging
+### 11.1. External Messaging
 
-Extension có thể cho phép website hoặc extension khác gửi message qua API external messaging. Chỉ bật nếu tính năng thực sự cần.
+An extension can allow external websites or other extensions to send messages via external messaging APIs. Enable this only if the feature truly requires it.
 
-- Khai báo allowlist website/extension ID trong manifest khi phù hợp.
-- Kiểm tra sender ID, sender origin hoặc URL theo browser API.
-- Validate schema và giới hạn kích thước.
-- Không nhận lệnh thực thi tổng quát.
-- Không trả dữ liệu nhạy cảm chỉ vì sender biết extension ID.
-- Ghi log sự kiện cần thiết mà không lưu payload nhạy cảm.
+- Declare an allowlist of website/extension IDs in the manifest when applicable.
+- Check sender ID, sender origin, or URL per the browser API.
+- Validate schemas and enforce size limits.
+- Do not accept generic execution commands.
+- Do not return sensitive data just because the sender knows the extension ID.
+- Log necessary events without storing sensitive payloads.
 
 ### 11.2. Native Messaging
 
-Native Messaging cho phép extension giao tiếp với ứng dụng native được cài trên máy. Đây là ranh giới quan trọng vì native host có thể truy cập filesystem, process, thiết bị hoặc tài nguyên hệ điều hành theo quyền của user.
+Native Messaging allows an extension to communicate with a native application installed on the machine. This is a critical boundary because the native host can access the filesystem, processes, devices, or OS resources with the user's privileges.
 
-Một thiết kế an toàn cần:
+A secure design requires:
 
-- Chỉ khai báo extension ID được phép trong native host manifest.
-- Validate JSON message, kiểu dữ liệu và kích thước.
-- Không nối input message vào shell command.
-- Không thực thi file hoặc path do extension/page cung cấp nếu chưa allowlist.
-- Chạy native host với quyền hệ điều hành tối thiểu.
-- Không log secret hoặc dữ liệu nhạy cảm.
-- Xác minh mọi file được mở nằm trong thư mục cho phép.
+- Declaring only allowed extension IDs in the native host manifest.
+- Validating JSON messages, data types, and sizes.
+- Not concatenating message input into shell commands.
+- Not executing files or paths provided by the extension/page unless allowlisted.
+- Running the native host with minimum OS privileges.
+- Not logging secrets or sensitive data.
+- Verifying that every opened file resides inside an allowed directory.
 
-Không coi native host là một process đáng tin tuyệt đối chỉ vì nó được extension gọi.
+Do not treat the native host as an unconditionally trusted process simply because it is invoked by the extension.
 
-## 12. Supply chain, dependency và cập nhật
+## 12. Supply Chain, Dependencies, and Updates
 
-### 12.1. Extension package là phần mềm được phân phối
+### 12.1. An Extension Package Is Distributed Software
 
-Một extension có thể phụ thuộc thư viện npm, SDK analytics, tag hoặc mã do vendor cung cấp. Nếu dependency bị chiếm quyền, attacker có thể đưa code vào package và nhận các permission mà extension đã có.
+An extension may depend on npm libraries, analytics SDKs, tags, or vendor-provided code. If a dependency is compromised, an attacker can inject code into the package and inherit the permissions the extension already holds.
 
-Giảm rủi ro bằng cách:
+Reduce risk by:
 
-- Giữ dependency tối thiểu.
-- Dùng lockfile và review thay đổi version.
-- Theo dõi advisory và bản vá bảo mật.
-- Tránh dependency không còn được duy trì.
-- Review source/build output của dependency quan trọng.
-- Không tải executable code từ remote server.
-- Dùng build pipeline có kiểm soát và artifact có thể truy vết.
-- Kiểm tra package cuối cùng trước khi phát hành.
+- Keeping dependencies minimal.
+- Using lockfiles and reviewing version changes.
+- Monitoring security advisories and patches.
+- Avoiding unmaintained dependencies.
+- Reviewing the source/build output of critical dependencies.
+- Not loading executable code from remote servers.
+- Using a controlled build pipeline with traceable artifacts.
+- Inspecting the final package before release.
 
-### 12.2. Publisher account
+### 12.2. Publisher Account
 
-Tài khoản developer/store có thể phát hành update cho người dùng hiện tại. Bảo vệ tài khoản phát hành bằng MFA, credential riêng, quyền theo vai trò và quy trình approval.
+A developer/store account can push updates to existing users. Protect publisher accounts with MFA, dedicated credentials, role-based access, and approval workflows.
 
-Không chia sẻ password hoặc signing key qua chat/log. Nếu nền tảng hỗ trợ quản lý signing key, bảo vệ key trong hệ thống chuyên dụng và có quy trình khôi phục/thu hồi.
+Do not share passwords or signing keys in chat/logs. If the platform supports signing key management, protect keys in a dedicated system and maintain a recovery/revocation process.
 
-### 12.3. Review update
+### 12.3. Update Reviews
 
-Mỗi bản update cần xem xét:
+Every update should review:
 
-- Manifest permissions có tăng không?
-- Host permissions có rộng hơn không?
-- Có thêm content script hoặc web-accessible resource không?
-- Có dependency hoặc native messaging host mới không?
-- Data flow có thay đổi không?
-- Có gửi thêm page content hoặc identifier ra ngoài không?
-- Có thêm code path thực thi từ dữ liệu remote không?
-- CSP hoặc message validation có bị nới lỏng không?
+- Have manifest permissions increased?
+- Have host permissions broadened?
+- Have new content scripts or web-accessible resources been added?
+- Are there new dependencies or native messaging hosts?
+- Has the data flow changed?
+- Is additional page content or identifiers being sent externally?
+- Have new execution paths from remote data been added?
+- Has CSP or message validation been relaxed?
 
-Store review và chữ ký package giúp quản lý phân phối, nhưng không thay thế code review và threat modeling của đội phát triển.
+Store reviews and package signing help manage distribution, but they do not replace the development team's code review and threat modeling.
 
-### 12.4. Rollback và incident response
+### 12.4. Rollback and Incident Response
 
-Cần biết cách dừng hoặc rollback update, thu hồi token backend, disable API key, thông báo người dùng và điều tra dữ liệu có thể đã bị gửi đi. Lưu version, release artifact, changelog và thời điểm phát hành để truy vết.
+Know how to halt or roll back an update, revoke backend tokens, disable API keys, notify users, and investigate data that may have been exfiltrated. Retain versions, release artifacts, changelogs, and release timestamps for traceability.
 
-## 13. Privacy và telemetry của extension
+## 13. Extension Privacy and Telemetry
 
-Extension có thể nhìn thấy nội dung trang hoặc URL mà người dùng mở. Đây là dữ liệu nhạy cảm ngay cả khi extension không lưu password.
+An extension can observe the content of pages or URLs a user opens. This is sensitive data even if the extension does not store passwords.
 
-Trước khi thu thập telemetry:
+Before collecting telemetry:
 
-- Nêu rõ event nào được gửi và mục đích.
-- Không gửi URL đầy đủ, query, fragment hoặc page text mặc định.
-- Không thu thập form input, email, token hoặc nội dung tài khoản.
-- Dùng route category hoặc event aggregate nếu đáp ứng mục tiêu.
-- Giới hạn retention và quyền truy cập.
-- Không dùng storage sync cho dữ liệu nhạy cảm.
-- Cho người dùng biết cách tắt telemetry khi phù hợp.
-- Kiểm tra endpoint thực tế bằng DevTools và server logs.
+- State clearly which events are sent and why.
+- Do not send full URLs, queries, fragments, or page text by default.
+- Do not collect form inputs, emails, tokens, or account content.
+- Use route categories or aggregate events if they meet the goal.
+- Limit retention and access permissions.
+- Do not use sync storage for sensitive data.
+- Inform users how to disable telemetry when appropriate.
+- Verify actual endpoints using DevTools and server logs.
 
-Không dùng host permission rộng để xây dựng lịch sử duyệt web nếu tính năng không thực sự cần. Quyền truy cập browsing history hoặc tab URL có tác động privacy lớn và cần giải thích rõ.
+Do not use broad host permissions to build browsing history if the feature does not truly need it. Access to browsing history or tab URLs carries high privacy impact and must be clearly justified.
 
-## 14. Download, file và dữ liệu do extension tạo
+## 14. Downloads, Files, and Extension-Generated Data
 
-Extension có thể dùng Downloads API hoặc tạo Blob URL để xuất dữ liệu. Filename và nội dung vẫn phải được kiểm soát:
+Extensions can use the Downloads API or create Blob URLs to export data. Filenames and content must still be controlled:
 
-- Không dùng tên file do page cung cấp làm path.
-- Làm sạch filename hiển thị và kiểm tra extension.
-- Không đưa HTML hoặc active content không tin cậy vào extension page.
-- Không ghi file vào vị trí tùy ý theo message từ website.
-- Xác minh nội dung trước khi gửi lên server hoặc native host.
-- Không đưa dữ liệu riêng tư vào download URL hoặc query string.
+- Do not use a page-provided filename as a path.
+- Sanitize displayed filenames and check file extensions.
+- Do not place untrusted HTML or active content into extension pages.
+- Do not write files to arbitrary locations based on messages from websites.
+- Verify content before sending it to a server or native host.
+- Do not put private data into download URLs or query strings.
 
-Nếu extension hỗ trợ export, tạo tên file từ route/category hoặc metadata đã allowlist. Storage key và đường dẫn vật lý phải do thành phần có thẩm quyền tạo.
+If the extension supports exports, generate filenames from allowlisted routes/categories or metadata. Storage keys and physical paths must be generated by an authoritative component.
 
-## 15. Lab local: xây dựng extension MV3 có quyền tối thiểu
+## 15. Local Lab: Building a Least-Privilege MV3 Extension
 
-Lab tạo một extension đơn giản chỉ inject content script vào một trang local cụ thể. Content script gửi page path tới service worker. Service worker xác minh extension sender, top frame và origin trước khi phản hồi.
+This lab builds a simple extension that only injects a content script into a specific local page. The content script sends the page path to the service worker. The service worker verifies the extension sender, top frame, and origin before responding.
 
-Lab không gọi server bên ngoài, không đọc cookie và không thu thập dữ liệu tài khoản.
+The lab does not call external servers, read cookies, or collect account data.
 
-### 15.1. Tạo cấu trúc thư mục
+### 15.1. Create the Directory Structure
 
 ```text
 extension-security-lab/
@@ -794,7 +794,7 @@ extension-security-lab/
   service-worker.js
 ```
 
-### 15.2. Tạo manifest.json
+### 15.2. Create manifest.json
 
 ```json
 {
@@ -829,9 +829,9 @@ extension-security-lab/
 }
 ```
 
-Host permission chỉ giới hạn vào loopback test site. Không đổi thành mọi website khi chạy thử.
+Host permission is restricted to the loopback test site. Do not change it to all websites when testing.
 
-### 15.3. Tạo content.js
+### 15.3. Create content.js
 
 ```js
 const pagePath = location.pathname;
@@ -848,9 +848,9 @@ chrome.runtime.sendMessage({
 });
 ```
 
-Content script gửi đúng một field cần cho bài lab. Nó không gửi toàn bộ URL, query, fragment, DOM hoặc cookie.
+The content script sends only the one field needed for the lab. It does not send the full URL, query, fragment, DOM, or cookies.
 
-### 15.4. Tạo service-worker.js
+### 15.4. Create service-worker.js
 
 ```js
 chrome.runtime.onMessage.addListener(
@@ -895,192 +895,192 @@ chrome.runtime.onMessage.addListener(
 );
 ```
 
-Service worker xác minh sender và dữ liệu trước khi phản hồi. Trong extension thực tế, nếu message yêu cầu API nghiệp vụ, backend vẫn phải xác thực user và quyền truy cập.
+The service worker verifies the sender and data before responding. In a real extension, if the message triggers a business API, the backend must still authenticate the user and check access permissions.
 
-### 15.5. Chạy trang local
+### 15.5. Run the Local Page
 
-Tạo một trang HTML tĩnh trong thư mục test riêng hoặc dùng static server hiện có để phục vụ:
+Create a static HTML page in a separate test directory or use an existing static server to serve:
 
 ```text
 http://127.0.0.1:8080/demo
 ```
 
-Trang chỉ cần hiển thị nội dung vô hại. Không dùng website thật hoặc URL chứa token để thử lab.
+The page only needs to display harmless content. Do not use real websites or URLs containing tokens for the lab.
 
-### 15.6. Load extension
+### 15.6. Load the Extension
 
-Với Chromium-based browser:
+With a Chromium-based browser:
 
-1. Mở trang quản lý extension của browser.
-2. Bật Developer mode.
-3. Chọn Load unpacked.
-4. Chọn thư mục `extension-security-lab`.
-5. Mở trang local `http://127.0.0.1:8080/demo`.
-6. Mở DevTools Console của tab và quan sát log từ content script.
-7. Mở trang extension service worker inspection để xem log background.
-8. Reload extension sau khi sửa manifest hoặc code.
+1. Open the browser's extensions management page.
+2. Enable Developer mode.
+3. Select Load unpacked.
+4. Choose the `extension-security-lab` directory.
+5. Open the local page `http://127.0.0.1:8080/demo`.
+6. Open the tab's DevTools Console and observe the log from the content script.
+7. Open the extension service worker inspection view to see background logs.
+8. Reload the extension after modifying the manifest or code.
 
-Tên menu và vị trí có thể khác theo browser/version. Không cần tải extension từ website bên ngoài.
+Menu names and locations may vary by browser/version. Do not load extensions from external websites.
 
-### 15.7. Kiểm thử ranh giới
+### 15.7. Boundary Testing
 
-Thực hiện các kiểm tra:
+Perform these checks:
 
-- Mở `http://127.0.0.1:8080/demo`: content script được inject và message được phản hồi.
-- Mở `http://localhost:8080/demo`: extension không inject vì host khác với match pattern.
-- Mở một website HTTPS bất kỳ: extension không inject.
-- Thay `message.type` thành giá trị khác trong bản test: service worker bỏ qua.
-- Thay path trong payload không khớp `sender.url`: service worker bỏ qua.
-- Mở trang local trong iframe: message từ frame không phải top frame bị bỏ qua do kiểm tra `frameId`.
-- Xem manifest và xác nhận không có quyền tabs, history hoặc all_urls.
-- Tắt extension và xác nhận trang local vẫn hoạt động bình thường.
+- Open `http://127.0.0.1:8080/demo`: the content script is injected and the message receives a response.
+- Open `http://localhost:8080/demo`: the extension does not inject because the host differs from the match pattern.
+- Open any HTTPS website: the extension does not inject.
+- Change `message.type` to another value in a test build: the service worker ignores it.
+- Change the path in the payload so it does not match `sender.url`: the service worker ignores it.
+- Open the local page inside an iframe: messages from non-top frames are ignored due to the `frameId` check.
+- Inspect the manifest and verify there are no `tabs`, `history`, or `all_urls` permissions.
+- Disable the extension and verify the local page still works normally.
 
-### 15.8. Lab mở rộng: optional permission
+### 15.8. Extended Lab: Optional Permission
 
-Nếu muốn extension hỗ trợ thêm một portal, chuyển host permission sang `optional_host_permissions` và tạo nút trong extension popup để xin quyền bằng `chrome.permissions.request()`. Chỉ gọi request khi người dùng bấm nút, giải thích phạm vi domain và kiểm tra trường hợp user từ chối.
+If you want the extension to support an additional portal, move the host permission to `optional_host_permissions` and create a button in the extension popup to request permission with `chrome.permissions.request()`. Call the request only when the user clicks the button, explain the domain scope, and test the case where the user declines.
 
-Không xin quyền rộng hơn để tránh phải thiết kế luồng permission.
+Do not request broader permissions just to avoid designing the permission flow.
 
-## 16. Kiểm thử và giám sát extension
+## 16. Testing and Monitoring Extensions
 
-### 16.1. Static review
+### 16.1. Static Review
 
-Kiểm tra:
+Check:
 
-- Manifest permission và host permission.
-- Content script match pattern.
-- CSP extension pages.
+- Manifest permissions and host permissions.
+- Content script match patterns.
+- Extension pages CSP.
 - `web_accessible_resources`.
 - `externally_connectable`.
-- Remote script, eval và dynamic code.
-- Dependency và lockfile.
-- Native messaging manifest.
-- API dùng để đọc tab, history, clipboard, downloads hoặc webRequest.
+- Remote scripts, eval, and dynamic code.
+- Dependencies and lockfiles.
+- Native messaging manifests.
+- APIs used to read tabs, history, clipboard, downloads, or webRequest.
 
-### 16.2. Runtime review
+### 16.2. Runtime Review
 
-Dùng browser extension inspection và DevTools để xem:
+Use browser extension inspection and DevTools to observe:
 
-- Console errors của extension page/content script/service worker.
-- Network request từ extension.
-- Message và sender metadata.
+- Console errors in extension pages, content scripts, and service worker.
+- Network requests from the extension.
+- Messages and sender metadata.
 - Storage data.
-- Permission grant/revoke.
-- Tab/frame nơi content script được inject.
-- Update behavior và background worker restart.
+- Permission grants/revocations.
+- Tabs/frames where content scripts are injected.
+- Update behavior and background worker restarts.
 
-Không export log có URL, cookie, page content hoặc token thật ra bug report công khai.
+Do not export logs containing real URLs, cookies, page content, or tokens into public bug reports.
 
-### 16.3. Negative testing
+### 16.3. Negative Testing
 
-Một extension an toàn phải từ chối input không hợp lệ. Hãy thử:
+A secure extension must reject invalid input. Test:
 
-- Sender từ origin khác.
-- Sender từ iframe không được phép.
-- Message thiếu field hoặc sai type.
-- String vượt giới hạn.
-- URL có scheme lạ.
-- Record ID không đúng format.
-- Permission bị thu hồi.
-- API server trả 401/403/429.
-- Storage có dữ liệu cũ hoặc sai schema.
-- Native host không phản hồi hoặc gửi message quá lớn.
+- Senders from different origins.
+- Senders from disallowed iframes.
+- Messages missing fields or with wrong types.
+- Strings exceeding limits.
+- URLs with unexpected schemes.
+- Record IDs with invalid formats.
+- Revoked permissions.
+- API server returning 401/403/429.
+- Storage containing legacy or schema-invalid data.
+- Native host not responding or sending oversized messages.
 
-### 16.4. Permission regression
+### 16.4. Permission Regression
 
-So sánh manifest của mỗi release. Nếu thêm quyền mới, yêu cầu người review trả lời:
+Compare the manifest across every release. If new permissions are added, require the reviewer to answer:
 
-- Feature nào cần quyền này?
-- Có thể dùng activeTab hoặc optional permission không?
-- Dữ liệu mới nào có thể truy cập?
-- Người dùng được giải thích thế nào?
-- Có thể bỏ quyền sau khi feature kết thúc không?
+- Which feature needs this permission?
+- Can `activeTab` or an optional permission be used?
+- What new data becomes accessible?
+- How is this explained to users?
+- Can the permission be removed after the feature is retired?
 
-## 17. Checklist review Extension security
+## 17. Extension Security Review Checklist
 
-Trước khi phát hành:
+Before releasing:
 
-1. **Manifest:** Có đúng Manifest Version và chỉ khai báo permission cần thiết không?
-2. **Host access:** Có dùng origin cụ thể thay all_urls khi có thể không?
-3. **User gesture:** Có dùng activeTab hoặc optional permission cho quyền theo thao tác không?
-4. **Content script:** Có hiểu isolated world và DOM vẫn là input không tin cậy không?
-5. **Main world:** Có tránh inject main world nếu không cần không?
-6. **Messaging:** Có xác minh sender ID, origin, tab, frame và message schema không?
-7. **Confused deputy:** Có ngăn page dùng extension permission để truy cập tài nguyên ngoài quyền của page không?
-8. **DOM:** Có dùng textContent/auto-escaping thay innerHTML với dữ liệu không tin cậy không?
-9. **URL:** Có allowlist scheme và hostname trước khi mở hoặc fetch không?
-10. **Storage:** Có tránh lưu secret dài hạn và hạn chế storage access không?
-11. **CSP:** Có giữ extension CSP chặt và không dùng remote executable code không?
-12. **Web resources:** Có expose đúng resource và match pattern tối thiểu không?
-13. **External messaging:** Có tắt nếu không cần hoặc allowlist sender không?
-14. **Native messaging:** Có validate input và chạy host với quyền tối thiểu không?
-15. **Supply chain:** Có lockfile, review dependency và kiểm soát build artifact không?
-16. **Publisher:** Có MFA và quyền phát hành theo vai trò không?
-17. **Privacy:** Có tránh thu URL/page content/cookie không cần thiết không?
-18. **Telemetry:** Có giới hạn field, retention và endpoint không?
-19. **Updates:** Có review permission/data-flow changes và rollback plan không?
-20. **Testing:** Có negative tests cho origin, frame, message và permission revoke không?
+1. **Manifest:** Is the Manifest Version correct and are only necessary permissions declared?
+2. **Host access:** Are specific origins used instead of `all_urls` wherever possible?
+3. **User gesture:** Are `activeTab` or optional permissions used for action-triggered permissions?
+4. **Content script:** Are isolated world boundaries and the fact that the DOM is untrusted input understood?
+5. **Main world:** Is main world injection avoided unless necessary?
+6. **Messaging:** Are sender ID, origin, tab, frame, and message schema verified?
+7. **Confused deputy:** Are pages prevented from using extension permissions to access resources beyond the page's privileges?
+8. **DOM:** Are `textContent`/auto-escaping used instead of `innerHTML` for untrusted data?
+9. **URLs:** Are scheme and hostname allowlisted before opening or fetching?
+10. **Storage:** Are long-lived secrets avoided and storage access restricted?
+11. **CSP:** Is the extension CSP kept strict and remote executable code avoided?
+12. **Web resources:** Are only required resources exposed with minimal match patterns?
+13. **External messaging:** Is it disabled if unneeded, or are senders allowlisted?
+14. **Native messaging:** Is input validated and the host run with least privilege?
+15. **Supply chain:** Are lockfiles, dependency reviews, and controlled build artifacts in place?
+16. **Publisher:** Are MFA and role-based publishing permissions enabled?
+17. **Privacy:** Is unnecessary collection of URLs, page content, and cookies avoided?
+18. **Telemetry:** Are fields, retention, and endpoints restricted?
+19. **Updates:** Are permission/data-flow changes reviewed and a rollback plan in place?
+20. **Testing:** Are negative tests present for origin, frame, message, and permission revocation?
 
-## 18. Những hiểu lầm phổ biến
+## 18. Common Misconceptions
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Reality |
 |---|---|
-| Extension cài từ store thì chắc chắn an toàn. | Store review và package signing hỗ trợ phân phối; code và publisher vẫn cần được review. |
-| Content script isolated world nên DOM đáng tin. | JavaScript globals tách biệt nhưng DOM dùng chung và có thể bị page sửa. |
-| Host permission đồng nghĩa user được phép đọc mọi record. | Server vẫn phải xác thực và authorization theo tài khoản/record. |
-| activeTab cấp quyền vĩnh viễn. | Quyền này gắn với thao tác user và tab hiện tại theo policy browser. |
-| Chỉ cần kiểm tra message.type. | Cần xác minh sender, origin/frame, schema, kích thước và quyền hành động. |
-| Extension ID bí mật. | ID không phải secret và không phải cơ chế xác thực người dùng. |
-| Storage.local là secret vault. | Storage có thể bị đọc bởi extension code hoặc profile compromise; không lưu secret dài hạn tùy tiện. |
-| CSP ngăn mọi hành vi gửi dữ liệu. | CSP giới hạn nguồn; code hợp lệ vẫn có thể gửi dữ liệu tới endpoint được phép. |
-| Remote JSON và remote code giống nhau. | Dữ liệu có schema có thể được xử lý; không được biến dữ liệu thành code thực thi. |
-| SRI hoặc package signing thay thế code review. | Chúng hỗ trợ integrity; logic và data flow vẫn cần được review. |
-| Iframe và content script có cùng quyền. | Iframe là document riêng; content script chạy trong isolated world nhưng thao tác DOM page. |
-| Native Messaging chỉ là IPC vô hại. | Native host có thể truy cập tài nguyên hệ điều hành theo quyền của process. |
-| Không có quyền tabs thì extension không biết URL nào. | Host permissions và các API khác cũng có thể cung cấp thông tin trang trong phạm vi được cấp. |
-| UUID hoặc tab ID là authorization. | ID chỉ định danh; server phải kiểm tra owner và quyền truy cập. |
-| Chỉ cần xóa token khỏi storage khi logout. | Cần revoke token phía server và xử lý session/cache liên quan theo thiết kế. |
+| Extensions installed from a store are guaranteed safe. | Store review and package signing support distribution; code and publishers still need review. |
+| Content script isolated world makes the DOM trustworthy. | JavaScript globals are separated, but the DOM is shared and can be modified by the page. |
+| Host permission means the user is authorized to read every record. | The server must still authenticate and authorize by account/record. |
+| `activeTab` grants permanent access. | It is tied to user action and the current tab according to browser policy. |
+| Checking `message.type` alone is enough. | You must verify sender, origin/frame, schema, size, and action authorization. |
+| Extension IDs are secret. | IDs are not secrets and not user authentication mechanisms. |
+| `storage.local` is a secret vault. | Storage can be read by extension code or profile compromise; do not store long-lived secrets indiscriminately. |
+| CSP prevents all data exfiltration. | CSP restricts sources; legitimate code can still send data to allowed endpoints. |
+| Remote JSON and remote code are the same. | Schema-validated data can be processed; data must never be turned into executable code. |
+| SRI or package signing replaces code review. | They support integrity; logic and data flows still require review. |
+| Iframes and content scripts have the same privileges. | An iframe is a separate document; a content script runs in an isolated world while operating on the page DOM. |
+| Native Messaging is just harmless IPC. | A native host can access OS resources with the process's privileges. |
+| Without `tabs` permission, an extension cannot know any URLs. | Host permissions and other APIs can also provide page info within granted scopes. |
+| UUID or tab ID is authorization. | IDs only identify; the server must check ownership and access rights. |
+| Removing tokens from storage on logout is enough. | Tokens must be revoked server-side and related sessions/caches handled by design. |
 
-## 19. Câu hỏi ôn tập
+## 19. Review Questions
 
-1. Extension security bảo vệ những tài sản nào?
-2. Manifest có vai trò gì trong mô hình quyền của extension?
-3. permissions và host_permissions khác nhau ra sao?
-4. Khi nào activeTab phù hợp hơn host permission rộng?
-5. Content script isolated world khác page main world ở điểm nào?
-6. Vì sao DOM vẫn là dữ liệu không tin cậy dù content script có isolated world?
-7. Service worker cần kiểm tra những thông tin nào từ sender?
-8. Vì sao message schema cần giới hạn kích thước và field?
-9. Confused deputy xảy ra thế nào khi page điều khiển extension?
-10. postMessage cần kiểm tra event.origin và event.source ra sao?
-11. Vì sao extension storage không phải secret vault?
-12. storage.sync có rủi ro riêng nào?
-13. CSP extension pages giới hạn những gì?
-14. Vì sao Manifest V3 không cho extension tải remote executable code theo cách tùy ý?
-15. web_accessible_resources cần giới hạn như thế nào?
-16. Host permission khác CORS và authorization ra sao?
-17. Native Messaging tạo thêm trust boundary nào?
-18. Supply-chain attack có thể ảnh hưởng extension thế nào?
-19. Vì sao store review không thay thế code review?
-20. Những negative test nào cần có trước release?
+1. What assets does extension security protect?
+2. What role does the manifest play in the extension permission model?
+3. How do `permissions` and `host_permissions` differ?
+4. When is `activeTab` more suitable than broad host permissions?
+5. How does a content script isolated world differ from the page main world?
+6. Why is the DOM still untrusted data even though content scripts have an isolated world?
+7. What information from `sender` must a service worker verify?
+8. Why should a message schema limit size and fields?
+9. How does confused deputy occur when a page controls an extension?
+10. How must `postMessage` verify `event.origin` and `event.source`?
+11. Why is extension storage not a secret vault?
+12. What specific risk does `storage.sync` carry?
+13. What does extension pages CSP restrict?
+14. Why does Manifest V3 restrict extensions from arbitrarily loading remote executable code?
+15. How should `web_accessible_resources` be restricted?
+16. How do host permissions differ from CORS and authorization?
+17. What additional trust boundary does Native Messaging introduce?
+18. How can a supply-chain attack affect an extension?
+19. Why does store review not replace code review?
+20. What negative tests are needed before release?
 
-**Đáp án định hướng:** (1) Dữ liệu trang, credential, storage, quyền browser và hệ thống native. (2) Khai báo thành phần, quyền và resource. (3) Một nhóm là API permission, nhóm kia là host access. (4) Khi chỉ cần thao tác trên tab sau user gesture. (5) Isolated world có JS globals riêng; main world chia sẻ môi trường JS với page. (6) DOM được page kiểm soát và có thể bị thay đổi. (7) Extension ID, tab, frame, URL/origin và loại message. (8) Ngăn input quá lớn, sai kiểu và lạm dụng command. (9) Page lợi dụng extension permission cao hơn để truy cập tài nguyên ngoài quyền của page. (10) Kiểm tra đúng window và origin allowlist; payload vẫn cần validate. (11) Extension code hoặc profile compromise có thể đọc storage. (12) Dữ liệu có thể đồng bộ qua tài khoản và nhiều thiết bị. (13) Nguồn script/object trong extension pages. (14) Để logic thực thi nằm trong package có thể review và kiểm soát. (15) Chỉ expose resource cần thiết cho origin cụ thể. (16) Host permission là browser grant; CORS là response-reading policy; authorization là quyền nghiệp vụ server. (17) Extension trao đổi với process hệ điều hành. (18) Dependency hoặc publisher bị chiếm quyền có thể đưa code độc hại vào package. (19) Store không hiểu hết threat model và data flow của từng extension. (20) Origin/frame sai, schema sai, message lớn, permission revoke và backend denial.
+**Guidance Answers:** (1) Page data, credentials, storage, browser privileges, and native systems. (2) Declares components, permissions, and resources. (3) One group is API permissions, the other is host access. (4) When only operating on a tab after a user gesture. (5) The isolated world has its own JS globals; the main world shares the JS environment with the page. (6) The DOM is controlled by the page and can be modified. (7) Extension ID, tab, frame, URL/origin, and message type. (8) Prevents oversized inputs, wrong types, and command abuse. (9) The page abuses higher extension privileges to access resources beyond the page's permissions. (10) Verify the exact window and origin allowlist; the payload still requires validation. (11) Extension code or profile compromise can read storage. (12) Data can sync across accounts and multiple devices. (13) Script/object sources in extension pages. (14) To keep executable logic inside a package that can be reviewed and controlled. (15) Expose only necessary resources to specific origins. (16) Host permission is a browser grant; CORS is a response-reading policy; authorization is server-side business permission. (17) The extension communicates with an OS process. (18) A compromised dependency or publisher can inject malicious code into the package. (19) Stores do not fully understand each extension's threat model and data flows. (20) Invalid origin/frame, invalid schema, oversized messages, permission revocation, and backend denial.
 
-## 20. Tài liệu tham khảo
+## 20. References
 
-- [Chrome for Developers — Extension security](https://developer.chrome.com/docs/extensions/develop/security-privacy/stay-secure): Nguyên tắc bảo mật cho Chrome extensions.
-- [Chrome for Developers — Declare permissions](https://developer.chrome.com/docs/extensions/develop/concepts/declare-permissions): Permission, host permission và optional permission.
-- [Chrome for Developers — Content scripts](https://developer.chrome.com/docs/extensions/develop/concepts/content-scripts): Isolated world, injection và content script behavior.
-- [Chrome for Developers — Message passing](https://developer.chrome.com/docs/extensions/develop/concepts/messaging): Runtime messaging và external messaging.
-- [Chrome for Developers — Manifest V3](https://developer.chrome.com/docs/extensions/develop/migrate/what-is-mv3): Kiến trúc và giới hạn Manifest V3.
+- [Chrome for Developers — Extension security](https://developer.chrome.com/docs/extensions/develop/security-privacy/stay-secure): Security principles for Chrome extensions.
+- [Chrome for Developers — Declare permissions](https://developer.chrome.com/docs/extensions/develop/concepts/declare-permissions): Permissions, host permissions, and optional permissions.
+- [Chrome for Developers — Content scripts](https://developer.chrome.com/docs/extensions/develop/concepts/content-scripts): Isolated world, injection, and content script behavior.
+- [Chrome for Developers — Message passing](https://developer.chrome.com/docs/extensions/develop/concepts/messaging): Runtime messaging and external messaging.
+- [Chrome for Developers — Manifest V3](https://developer.chrome.com/docs/extensions/develop/migrate/what-is-mv3): Manifest V3 architecture and limitations.
 - [Chrome for Developers — Extension service worker](https://developer.chrome.com/docs/extensions/develop/concepts/service-workers): Background service worker lifecycle.
-- [Chrome for Developers — Storage API](https://developer.chrome.com/docs/extensions/reference/api/storage): Storage areas và access control.
-- [Chrome for Developers — Content Security Policy](https://developer.chrome.com/docs/extensions/reference/manifest/content-security-policy): CSP cho extension pages.
-- [Chrome for Developers — Web accessible resources](https://developer.chrome.com/docs/extensions/reference/manifest/web-accessible-resources): Expose resource cho website.
-- [Chrome for Developers — Native Messaging](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging): Giao tiếp với native host.
-- [MDN — Browser extensions](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions): Kiến trúc WebExtensions và khác biệt browser.
-- [MDN — WebExtensions security best practices](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Security_best_practices): Bảo vệ extension và dữ liệu người dùng.
-- [OWASP — Cross Site Scripting Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html): Tránh DOM XSS khi hiển thị dữ liệu.
-- [OWASP — Third Party JavaScript Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Third_Party_Javascript_Management_Cheat_Sheet.html): Quản lý dependency và code bên thứ ba.
+- [Chrome for Developers — Storage API](https://developer.chrome.com/docs/extensions/reference/api/storage): Storage areas and access control.
+- [Chrome for Developers — Content Security Policy](https://developer.chrome.com/docs/extensions/reference/manifest/content-security-policy): CSP for extension pages.
+- [Chrome for Developers — Web accessible resources](https://developer.chrome.com/docs/extensions/reference/manifest/web-accessible-resources): Exposing resources to websites.
+- [Chrome for Developers — Native Messaging](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging): Communicating with a native host.
+- [MDN — Browser extensions](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions): WebExtensions architecture and browser differences.
+- [MDN — WebExtensions security best practices](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Security_best_practices): Protecting extensions and user data.
+- [OWASP — Cross Site Scripting Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html): Avoiding DOM XSS when rendering data.
+- [OWASP — Third Party JavaScript Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Third_Party_Javascript_Management_Cheat_Sheet.html): Managing dependencies and third-party code.
 
-**Kết nối với mô hình bảo mật web:** Extension có quyền cao hơn một page thông thường nhưng vẫn tương tác với origin, DOM, cookie, storage và server. Isolated world tách JavaScript globals chứ không làm DOM trở nên đáng tin; host permission không thay thế authorization; CSP không thay thế validation. Thiết kế extension an toàn cần permission tối thiểu, message sender/schema validation, storage có kiểm soát, code thực thi được đóng gói và supply chain được review. Mọi dữ liệu lấy từ website phải được coi là input không tin cậy.
+**Connection to the Web Security Model:** Extensions have higher privileges than ordinary pages while still interacting with origins, DOM, cookies, storage, and servers. The isolated world separates JavaScript globals rather than making the DOM trustworthy; host permissions do not replace authorization; CSP does not replace validation. Secure extension design requires minimal permissions, message sender/schema validation, controlled storage, bundled executable code, and a reviewed supply chain. All data obtained from websites must be treated as untrusted input.

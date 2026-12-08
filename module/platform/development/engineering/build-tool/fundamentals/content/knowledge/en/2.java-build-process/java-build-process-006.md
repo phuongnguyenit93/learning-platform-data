@@ -1,22 +1,22 @@
-# Sao chép tài nguyên và đóng gói một thư viện JAR đơn giản
+# Copying Resources and Packaging a Simple JAR Library
 
-Một chương trình Java thường có nhiều thành phần ngoài mã nguồn `.java`: tệp cấu hình, mẫu nội dung, hình ảnh, dữ liệu mẫu hoặc các tệp cần được đọc khi chạy. Những tệp này được gọi chung là **tài nguyên (resources)**. Khi biên dịch và đóng gói một thư viện Java, ta cần đưa cả lớp đã biên dịch lẫn tài nguyên vào đúng vị trí để ứng dụng sử dụng thư viện có thể tìm thấy chúng.
+A Java program often contains many components beyond `.java` source files: configuration files, content templates, images, sample data, or files that need to be read at runtime. These files are collectively called **resources**. When compiling and packaging a Java library, you must put both compiled classes and resources in the right locations so applications using the library can find them.
 
-Bài học này thực hiện quy trình bằng các công cụ có sẵn trong JDK: biên dịch mã nguồn, sao chép tài nguyên vào thư mục đầu ra, tạo JAR và kiểm tra JAR. Qua ví dụ, bạn sẽ hiểu cấu trúc thư mục, đường dẫn tài nguyên trên classpath và cách một dự án khác sử dụng thư viện vừa tạo.
+This lesson walks through the process using the tools included in the JDK: compiling source code, copying resources into the output directory, creating a JAR, and inspecting the JAR. Through the example, you will understand directory structure, resource paths on the classpath, and how another project uses the newly created library.
 
-## 1. Tài nguyên trong dự án Java là gì?
+## 1. What Are Resources in a Java Project?
 
-Mã nguồn Java được viết trong các tệp `.java`. Khi biên dịch, `javac` chuyển mã nguồn thành bytecode và lưu trong các tệp `.class`. Tuy nhiên, chương trình có thể cần đọc thêm nhiều loại tệp khác trong lúc chạy, chẳng hạn:
+Java source code is written in `.java` files. When compiling, `javac` transforms source code into bytecode and stores it in `.class` files. However, a program may need to read many other file types at runtime, such as:
 
-- `.properties`: cấu hình hoặc thông điệp.
-- `.json`, `.xml`: dữ liệu hoặc cấu hình có cấu trúc.
-- `.txt`, `.html`: văn bản, mẫu nội dung.
-- `.png`, `.jpg`, `.svg`: hình ảnh.
-- Các tệp dữ liệu nhị phân hoặc mẫu khác.
+- `.properties`: configuration or messages.
+- `.json`, `.xml`: structured data or configuration.
+- `.txt`, `.html`: text, content templates.
+- `.png`, `.jpg`, `.svg`: images.
+- Other binary or sample data files.
 
-Những tệp này không phải mã nguồn Java nên `javac` không tự biên dịch chúng thành `.class`. Nếu chương trình cần sử dụng chúng, ta phải bảo đảm chúng được đặt ở vị trí mà ứng dụng có thể tìm thấy khi chạy.
+These files are not Java source code, so `javac` does not automatically compile them into `.class` files. If the program needs to use them, we must ensure they are placed where the application can find them at runtime.
 
-Một cấu trúc thư mục phổ biến của dự án Java là:
+A common directory structure for a Java project is:
 
 ```text
 greeting-library/
@@ -35,23 +35,23 @@ greeting-library/
 └── build/
 ```
 
-Đây là quy ước thư mục thường dùng trong các dự án Java, trong đó:
+This is a standard directory convention in Java projects, where:
 
-- `src/main/java` chứa mã nguồn Java.
-- `src/main/resources` chứa tài nguyên cần có trên classpath khi chạy.
-- `build` là thư mục đầu ra do ta tạo để chứa kết quả biên dịch và JAR.
+- `src/main/java` holds Java source code.
+- `src/main/resources` holds resources that need to be on the classpath at runtime.
+- `build` is the output directory we create to store compilation results and the JAR.
 
-JDK không bắt buộc dự án phải có đúng cấu trúc này. Khi tự build thủ công, ta có thể chọn cấu trúc khác, miễn là các lệnh biên dịch, sao chép và đóng gói sử dụng đúng đường dẫn. Maven và Gradle thường nhận biết các thư mục theo quy ước này khi dùng cấu hình mặc định.
+The JDK does not require a project to follow this exact structure. When building manually, you can choose another layout as long as the compile, copy, and package commands use the matching paths. Maven and Gradle recognize directories following this convention automatically under their default configurations.
 
-## 2. Vì sao phải sao chép tài nguyên vào thư mục đầu ra?
+## 2. Why Must Resources Be Copied into the Output Directory?
 
-Giả sử ta biên dịch `Greeter.java` vào `build/classes`:
+Suppose we compile `Greeter.java` into `build/classes`:
 
 ```bash
 javac -d build/classes src/main/java/com/example/greeting/Greeter.java
 ```
 
-Sau lệnh này, thư mục đầu ra có thể chứa:
+After this command, the output directory contains:
 
 ```text
 build/
@@ -62,9 +62,9 @@ build/
                 └── Greeter.class
 ```
 
-Tệp `messages.properties` vẫn nằm trong `src/main/resources`, bởi `javac` chỉ xử lý mã nguồn được đưa vào lệnh. Nếu ta tạo JAR chỉ từ `build/classes`, tài nguyên sẽ không có trong JAR.
+The `messages.properties` file still sits in `src/main/resources`, because `javac` only processes the source code passed to the command. If we create a JAR from `build/classes` alone, the resource will be missing from the JAR.
 
-Vì vậy, quy trình thủ công cần thêm bước sao chép nội dung của thư mục resources vào thư mục đầu ra. Sau khi sao chép, cấu trúc cần có là:
+Therefore, the manual workflow needs an extra step to copy the contents of the resources directory into the output directory. After copying, the required structure is:
 
 ```text
 build/
@@ -76,17 +76,17 @@ build/
                 └── messages.properties
 ```
 
-Hãy chú ý vị trí tương đối của tệp. Tài nguyên nằm trong `com/example/greeting` vì lớp `Greeter` thuộc package `com.example.greeting` và ví dụ sẽ tải tài nguyên theo đường dẫn tương đối với package đó.
+Pay close attention to the file's relative location. The resource is placed in `com/example/greeting` because the `Greeter` class belongs to the `com.example.greeting` package and the example will load the resource relative to that package.
 
-Nguyên tắc quan trọng là: **cấu trúc đường dẫn của tài nguyên bên trong thư mục đầu ra phải khớp với cách mã Java tìm tài nguyên**. Chỉ cần sao chép tệp vào sai cấp thư mục, ứng dụng có thể không tìm thấy tệp dù tệp vẫn tồn tại trên máy.
+The key rule is: **the path structure of resources inside the output directory must match how the Java code looks up those resources**. Simply copying a file into the wrong directory level can prevent the application from finding it even though the file exists on disk.
 
-## 3. Tạo thư viện Java có sử dụng tài nguyên
+## 3. Creating a Java Library That Uses Resources
 
-Ta sẽ tạo một thư viện nhỏ có tên `greeting-library`. Thư viện cung cấp lớp `Greeter` với phương thức tạo lời chào. Nội dung mẫu của lời chào được đọc từ tệp `messages.properties`, thay vì viết cố định trong mã nguồn.
+We will create a small library named `greeting-library`. The library provides a `Greeter` class with a method that builds a greeting. The greeting template is read from `messages.properties` instead of being hardcoded in source code.
 
-### 3.1. Viết lớp Greeter
+### 3.1. Writing the Greeter Class
 
-Tạo tệp `src/main/java/com/example/greeting/Greeter.java`:
+Create `src/main/java/com/example/greeting/Greeter.java`:
 
 ```java
 package com.example.greeting;
@@ -134,41 +134,41 @@ public final class Greeter {
 }
 ```
 
-Lớp này dùng `Greeter.class.getResourceAsStream("messages.properties")` để mở tài nguyên. Vì đường dẫn không bắt đầu bằng dấu `/`, Java tìm tệp tương đối với package của lớp `Greeter`. Do đó, đường dẫn tài nguyên tương ứng là:
+This class uses `Greeter.class.getResourceAsStream("messages.properties")` to open the resource. Because the path does not start with `/`, Java searches for the file relative to the package of the `Greeter` class. Hence, the corresponding resource path is:
 
 ```text
 com/example/greeting/messages.properties
 ```
 
-Phương thức trả về `null` nếu không tìm thấy tài nguyên. Vì thế, ví dụ kiểm tra `input == null` và báo lỗi rõ ràng thay vì tiếp tục đọc một luồng không tồn tại.
+The method returns `null` if the resource is not found. That is why the example checks `input == null` and reports a clear error instead of attempting to read a non-existent stream.
 
-Tệp được đọc bằng `InputStreamReader` với `StandardCharsets.UTF_8`. Cách này giúp ta chủ động quy định encoding của nội dung văn bản. `Properties.load(InputStream)` có quy tắc encoding riêng dựa trên ISO-8859-1; dùng overload nhận `Reader` giúp ví dụ đọc văn bản UTF-8 một cách tường minh.
+The file is read via `InputStreamReader` with `StandardCharsets.UTF_8`. This lets us explicitly specify the text encoding. `Properties.load(InputStream)` has its own encoding rules based on ISO-8859-1; using the overload taking a `Reader` makes UTF-8 text reading explicit in the example.
 
-### 3.2. Tạo tệp tài nguyên
+### 3.2. Creating the Resource File
 
-Tạo tệp `src/main/resources/com/example/greeting/messages.properties`:
+Create `src/main/resources/com/example/greeting/messages.properties`:
 
 ```properties
 greeting=Hello, {0}!
 ```
 
-Trong đó:
+Where:
 
-- `greeting` là tên thuộc tính.
-- `Hello, {0}!` là mẫu thông điệp.
-- `{0}` là vị trí được `MessageFormat` thay bằng tham số đầu tiên.
+- `greeting` is the property key.
+- `Hello, {0}!` is the message template.
+- `{0}` is the placeholder replaced by `MessageFormat` with the first argument.
 
-Khi gọi `Greeter.greet("Linh")`, kết quả sẽ là `Hello, Linh!`.
+Calling `Greeter.greet("Linh")` yields `Hello, Linh!`.
 
-Ta đặt tài nguyên trong cùng cấu trúc package với lớp sử dụng nó. Cách tổ chức này giúp tên tài nguyên dễ hiểu và tránh nhầm lẫn khi dự án có nhiều tệp cùng tên.
+We place the resource in the same package structure as the class using it. This organization keeps resource names clear and avoids confusion when a project has multiple files with the same name.
 
-## 4. Sao chép tài nguyên và biên dịch mã nguồn
+## 4. Copying Resources and Compiling Source Code
 
-Bây giờ ta cần chuẩn bị thư mục đầu ra sạch, biên dịch lớp Java và sao chép tài nguyên vào đúng vị trí.
+Now we need to prepare a clean output directory, compile the Java class, and copy resources to the right location.
 
-### 4.1. Trên macOS hoặc Linux
+### 4.1. On macOS or Linux
 
-Từ thư mục gốc `greeting-library`, chạy:
+From the root `greeting-library` directory, run:
 
 ```bash
 rm -rf build/classes
@@ -180,18 +180,18 @@ javac -d build/classes \
 cp -R src/main/resources/. build/classes/
 ```
 
-Giải thích:
+Explanation:
 
-- `rm -rf build/classes` xóa kết quả cũ để tránh tài nguyên hoặc lớp cũ còn sót lại.
-- `mkdir -p build/classes` tạo thư mục đầu ra.
-- `javac -d build/classes ...` biên dịch lớp và giữ cấu trúc package bên dưới thư mục đầu ra.
-- `cp -R src/main/resources/. build/classes/` sao chép toàn bộ nội dung của thư mục resources, bao gồm các thư mục con, vào thư mục đầu ra.
+- `rm -rf build/classes` deletes previous outputs to avoid leftover stale resources or classes.
+- `mkdir -p build/classes` creates the output directory.
+- `javac -d build/classes ...` compiles the class and preserves the package structure under the output directory.
+- `cp -R src/main/resources/. build/classes/` copies all contents of the resources directory, including subdirectories, into the output directory.
 
-Dấu `.` ở cuối đường dẫn nguồn có ý nghĩa sao chép nội dung bên trong `resources`. Kết quả là thư mục `com` được đặt trực tiếp dưới `build/classes`.
+The trailing `.` on the source path means copying the contents inside `resources`. As a result, the `com` directory is placed directly under `build/classes`.
 
-### 4.2. Trên Windows PowerShell
+### 4.2. On Windows PowerShell
 
-Nếu đang dùng PowerShell, có thể chạy các lệnh tương đương:
+If using PowerShell, you can run the equivalent commands:
 
 ```powershell
 Remove-Item build/classes -Recurse -Force -ErrorAction SilentlyContinue
@@ -202,37 +202,37 @@ javac -d build/classes src/main/java/com/example/greeting/Greeter.java
 Copy-Item -Path src/main/resources/* -Destination build/classes -Recurse -Force
 ```
 
-Lệnh `Copy-Item` sao chép các tệp và thư mục con trong resources vào thư mục đầu ra. Nếu dự án có các tệp ẩn hoặc cách tổ chức tài nguyên đặc biệt, cần kiểm tra rằng tất cả đầu vào cần thiết đều đã được sao chép.
+`Copy-Item` copies files and subdirectories from resources into the output directory. If the project has hidden files or special resource layouts, verify that all required inputs were copied.
 
-Sau các bước này, hãy kiểm tra cấu trúc thư mục. Cả `Greeter.class` và `messages.properties` phải nằm dưới:
+After these steps, inspect the directory structure. Both `Greeter.class` and `messages.properties` must reside under:
 
 ```text
 build/classes/com/example/greeting/
 ```
 
-Không đặt toàn bộ thư mục `resources` vào bên trong `build/classes`, vì khi đó đường dẫn trong classpath sẽ trở thành `resources/com/example/greeting/messages.properties`, khác với đường dẫn mà lớp `Greeter` đang tìm.
+Do not put the `resources` folder itself inside `build/classes`, because then the path on the classpath would become `resources/com/example/greeting/messages.properties`, which differs from the path the `Greeter` class looks for.
 
-## 5. Đóng gói thành một thư viện JAR
+## 5. Packaging into a JAR Library
 
-**JAR (Java Archive)** là định dạng tệp lưu trữ dùng để gom các lớp Java, tài nguyên và metadata vào một tệp. Về cấu trúc, JAR dựa trên định dạng ZIP và có thể được Java sử dụng như một mục trên classpath.
+**JAR (Java Archive)** is an archive file format used to bundle Java classes, resources, and metadata into a single file. Structurally, a JAR is based on the ZIP format and can be used by Java as an entry on the classpath.
 
-Sau khi đã có các tệp trong `build/classes`, chạy lệnh sau từ thư mục gốc dự án:
+Once the files are in `build/classes`, run the following command from the project root directory:
 
 ```bash
 jar --create --file build/greeting-library.jar -C build/classes .
 ```
 
-Ý nghĩa các thành phần:
+Meaning of the components:
 
-- `jar` gọi công cụ đóng gói đi kèm JDK.
-- `--create` yêu cầu tạo một JAR mới.
-- `--file build/greeting-library.jar` chỉ định đường dẫn và tên tệp đầu ra.
-- `-C build/classes` yêu cầu công cụ chuyển vào thư mục `build/classes` trước khi lấy các tệp.
-- `.` chọn toàn bộ nội dung của thư mục hiện tại để đưa vào JAR.
+- `jar` invokes the packaging tool bundled with the JDK.
+- `--create` instructs it to create a new JAR.
+- `--file build/greeting-library.jar` specifies the output file path and name.
+- `-C build/classes` tells the tool to change into `build/classes` before collecting files.
+- `.` selects the entire contents of that directory to include in the JAR.
 
-Tùy chọn `-C` rất quan trọng. Nhờ nó, các đường dẫn bên trong JAR bắt đầu từ package `com/`, thay vì chứa cả tiền tố `build/classes/`. Khi Java tìm lớp hoặc tài nguyên trên classpath, cấu trúc tương đối này phải chính xác.
+The `-C` option is very important. Thanks to it, paths inside the JAR start from the `com/` package instead of including the `build/classes/` prefix. When Java searches for classes or resources on the classpath, this relative structure must be exact.
 
-Một JAR được tạo theo cách trên thường có cấu trúc tương tự:
+A JAR created this way typically has a layout similar to:
 
 ```text
 greeting-library.jar
@@ -245,29 +245,29 @@ greeting-library.jar
             └── messages.properties
 ```
 
-Công cụ `jar` tự tạo manifest cơ bản nếu cần. Đây là một thư viện JAR nên ta không cần khai báo `Main-Class`: thư viện cung cấp lớp và tài nguyên để một chương trình khác sử dụng, chứ không nhất thiết là ứng dụng có thể chạy độc lập bằng `java -jar`.
+The `jar` tool generates a basic manifest automatically if needed. Because this is a library JAR, there is no need to declare `Main-Class`: a library provides classes and resources for another program to use, rather than necessarily being a standalone application runnable with `java -jar`.
 
-Nếu đang dùng JDK cũ không hỗ trợ dạng tùy chọn dài, có thể dùng cú pháp truyền thống:
+If using an older JDK that does not support long options, you can use the traditional syntax:
 
 ```bash
 jar cf build/greeting-library.jar -C build/classes .
 ```
 
-## 6. Kiểm tra nội dung của JAR
+## 6. Inspecting the Contents of the JAR
 
-Đóng gói thành công chưa đủ để biết tài nguyên đã được đưa vào đúng vị trí. Ta có thể liệt kê nội dung JAR bằng:
+Successful packaging alone does not prove resources landed in the right location. We can list the contents of the JAR with:
 
 ```bash
 jar --list --file build/greeting-library.jar
 ```
 
-Với cú pháp cũ:
+With the older syntax:
 
 ```bash
 jar tf build/greeting-library.jar
 ```
 
-Kết quả cần có các đường dẫn tương tự:
+The output should contain paths similar to:
 
 ```text
 META-INF/
@@ -279,18 +279,18 @@ com/example/greeting/Greeter.class
 com/example/greeting/messages.properties
 ```
 
-Công cụ có thể hiển thị thêm hoặc lược bớt các mục thư mục tùy cách tạo archive. Hai mục cần chú ý là:
+The tool may show extra or fewer directory entries depending on how the archive was built. The two entries to look for are:
 
-- `com/example/greeting/Greeter.class`: lớp đã biên dịch của thư viện.
-- `com/example/greeting/messages.properties`: tài nguyên mà lớp cần đọc.
+- `com/example/greeting/Greeter.class`: the compiled class of the library.
+- `com/example/greeting/messages.properties`: the resource the class needs to read.
 
-Nếu JAR chỉ có `Greeter.class` mà không có `messages.properties`, chương trình sẽ không tải được mẫu lời chào. Khi đó, hãy quay lại kiểm tra bước sao chép tài nguyên và lệnh đóng gói.
+If the JAR only contains `Greeter.class` without `messages.properties`, the program will fail to load the greeting template. In that case, go back and inspect the resource copying step and the packaging command.
 
-## 7. Sử dụng thư viện JAR từ một dự án khác
+## 7. Using the JAR Library from Another Project
 
-Một thư viện chỉ hữu ích khi ứng dụng khác có thể tìm thấy nó. Ta có thể đặt `greeting-library.jar` vào classpath của chương trình sử dụng.
+A library is only useful when another application can locate and use it. We can place `greeting-library.jar` on the classpath of the consuming program.
 
-Ví dụ, tạo tệp `src/consumer/java/demo/App.java`:
+For example, create `src/consumer/java/demo/App.java`:
 
 ```java
 package demo;
@@ -304,7 +304,7 @@ public class App {
 }
 ```
 
-Giả sử chương trình tiêu thụ và thư viện nằm trong cùng workspace như sau:
+Suppose the consumer program and the library live in the same workspace as follows:
 
 ```text
 workspace/
@@ -319,7 +319,7 @@ workspace/
                     └── App.java
 ```
 
-Sau khi biên dịch thư viện, chuyển đến thư mục `consumer` và biên dịch ứng dụng với JAR trên classpath:
+After compiling the library, change into the `consumer` directory and compile the application with the JAR on the classpath:
 
 ```bash
 mkdir -p build/classes
@@ -329,39 +329,39 @@ javac -cp ../greeting-library/build/greeting-library.jar \
   src/consumer/java/demo/App.java
 ```
 
-Khi chạy, classpath phải chứa cả lớp của ứng dụng lẫn thư viện:
+When running, the classpath must include both the application's classes and the library:
 
 ```bash
 java -cp "build/classes:../greeting-library/build/greeting-library.jar" demo.App
 ```
 
-Trên Windows, dấu phân cách các mục classpath là dấu chấm phẩy `;`, còn trên macOS và Linux là dấu hai chấm `:`. Lệnh chạy trên Windows sẽ là:
+On Windows, the separator between classpath entries is a semicolon `;`, while on macOS and Linux it is a colon `:`. The run command on Windows will be:
 
 ```powershell
 java -cp "build/classes;../greeting-library/build/greeting-library.jar" demo.App
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Hello, Linh!
 ```
 
-Kết quả này cho thấy ứng dụng đã tìm thấy lớp `Greeter` trong JAR, và lớp đó cũng đọc được `messages.properties` từ cùng JAR. Khi tài nguyên nằm trên classpath, ta không cần biết JAR được lưu ở thư mục nào bên trong thư viện; Java tìm tài nguyên qua cơ chế classpath.
+This output demonstrates that the application found the `Greeter` class inside the JAR, and that class also successfully read `messages.properties` from the same JAR. When resources are on the classpath, you do not need to know which internal source folder the JAR came from; Java locates resources via the classpath mechanism.
 
-Nếu một thư viện phụ thuộc vào các thư viện khác, những dependency đó cũng phải có mặt trên classpath lúc biên dịch hoặc chạy theo nhu cầu. JAR vừa tạo ở đây chỉ chứa lớp và tài nguyên của chính thư viện, không tự đóng gói mọi dependency bên ngoài.
+If a library depends on other libraries, those dependencies must also be present on the compile or runtime classpath as needed. The JAR created here only contains this library's own classes and resources; it does not automatically bundle external dependencies.
 
-## 8. Đường dẫn tài nguyên trong Java
+## 8. Resource Paths in Java
 
-Một lỗi phổ biến là nhầm lẫn giữa đường dẫn tương đối với package và đường dẫn tính từ gốc classpath. Java cung cấp một số cách tải tài nguyên, mỗi cách có quy tắc riêng.
+A common mistake is confusing paths relative to a package with paths relative to the classpath root. Java provides several ways to load resources, each with its own rules.
 
-| Cách gọi | Cách diễn giải đường dẫn |
+| Call | How Path Is Interpreted |
 |---|---|
-| `Greeter.class.getResourceAsStream("messages.properties")` | Tương đối với package của lớp `Greeter` |
-| `Greeter.class.getResourceAsStream("/com/example/greeting/messages.properties")` | Tính từ gốc classpath |
-| `Greeter.class.getClassLoader().getResourceAsStream("com/example/greeting/messages.properties")` | Tính từ gốc classpath; không thêm dấu `/` ở đầu |
+| `Greeter.class.getResourceAsStream("messages.properties")` | Relative to the package of the `Greeter` class |
+| `Greeter.class.getResourceAsStream("/com/example/greeting/messages.properties")` | Relative to the classpath root |
+| `Greeter.class.getClassLoader().getResourceAsStream("com/example/greeting/messages.properties")` | Relative to the classpath root; do not add a leading `/` |
 
-Ví dụ, hai cách sau trỏ đến cùng tài nguyên:
+For example, the following two calls point to the same resource:
 
 ```java
 Greeter.class.getResourceAsStream("messages.properties");
@@ -371,7 +371,7 @@ Greeter.class.getResourceAsStream(
 );
 ```
 
-Khi dùng `ClassLoader.getResourceAsStream`, không đặt dấu `/` ở đầu đường dẫn:
+When using `ClassLoader.getResourceAsStream`, do not put a leading `/` in the path:
 
 ```java
 Greeter.class.getClassLoader().getResourceAsStream(
@@ -379,55 +379,54 @@ Greeter.class.getClassLoader().getResourceAsStream(
 );
 ```
 
-Đường dẫn trong JAR sử dụng dấu gạch chéo xuôi `/` để phân tách thư mục. Ta nên dùng tên tài nguyên tương đối trên classpath thay vì ghép đường dẫn tuyệt đối của máy phát triển, chẳng hạn `C:\project\src\main\resources\...`. Đường dẫn tuyệt đối trên máy phát triển sẽ không còn đúng khi thư viện được sử dụng ở máy khác hoặc được tải trực tiếp từ JAR.
+Paths inside a JAR use forward slashes `/` as directory separators. Use relative resource names on the classpath rather than hardcoding absolute paths from your development machine, such as `C:\project\src\main\resources\...`. Absolute paths from a developer machine will no longer work when the library is used on another machine or loaded directly from a JAR.
 
-## 9. Những lỗi thường gặp khi sao chép và đóng gói
+## 9. Common Errors When Copying and Packaging
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra hoặc khắc phục |
+| Symptom | Possible Cause | How to Check or Fix |
 |---|---|---|
-| `getResourceAsStream` trả về `null` | Tệp không được đóng gói hoặc đường dẫn sai | Dùng `jar tf` để xem vị trí tài nguyên; so sánh với đường dẫn trong mã |
-| Lớp chạy được khi dùng thư mục nhưng lỗi khi dùng JAR | Tài nguyên chỉ nằm ở thư mục nguồn hoặc bị sao chép sai cấp | Đảm bảo resource được sao chép vào classpath output trước khi tạo JAR |
-| JAR chứa đường dẫn `build/classes/com/...` | Đóng gói từ thư mục gốc mà không dùng `-C` đúng cách | Dùng `jar ... -C build/classes .` để lấy nội dung từ thư mục đầu ra |
-| Chương trình báo không tìm thấy lớp thư viện | JAR chưa được thêm vào classpath | Thêm đường dẫn JAR vào `-cp` khi biên dịch và chạy |
-| Nội dung tiếng Việt hoặc ký tự đặc biệt bị lỗi | Encoding lúc ghi và đọc không thống nhất | Chọn UTF-8 rõ ràng và đọc bằng `InputStreamReader` với `StandardCharsets.UTF_8` |
-| Kết quả vẫn chứa tệp cũ đã xóa khỏi source | Thư mục output còn kết quả build của lần trước | Xóa thư mục output rồi biên dịch và sao chép lại từ đầu |
-| Chạy được trên một hệ điều hành nhưng không chạy trên hệ điều hành khác | Sai dấu phân cách classpath hoặc phụ thuộc vào đường dẫn riêng của máy | Dùng `;` trên Windows, `:` trên macOS/Linux và tránh đường dẫn tuyệt đối |
+| `getResourceAsStream` returns `null` | File was not packaged or path is incorrect | Use `jar tf` to check the resource location; compare with the path in code |
+| Works when using directories, fails when using the JAR | Resource only sits in the source folder or was copied to the wrong level | Ensure resources are copied into the classpath output before creating the JAR |
+| JAR contains paths like `build/classes/com/...` | Packaged from the root directory without using `-C` properly | Use `jar ... -C build/classes .` to collect contents from inside the output directory |
+| Program reports library class not found | JAR was not added to the classpath | Add the JAR path to `-cp` when compiling and running |
+| Vietnamese text or special characters are garbled | Mismatched encoding when writing and reading | Choose UTF-8 explicitly and read using `InputStreamReader` with `StandardCharsets.UTF_8` |
+| Output still contains old files deleted from source | Output directory retains artifacts from a previous build | Delete the output directory, then recompile and copy resources from scratch |
+| Works on one OS but fails on another | Wrong classpath separator or reliance on machine-specific paths | Use `;` on Windows, `:` on macOS/Linux, and avoid absolute paths |
 
-Đặc biệt, việc tạo lại JAR từ thư mục output cũ có thể vô tình đưa vào những tệp không còn tồn tại trong source. Vì vậy, khi thực hiện build thủ công, nên làm sạch thư mục đầu ra trước khi biên dịch và sao chép tài nguyên.
+In particular, rebuilding a JAR from a stale output directory can accidentally include files that no longer exist in source control. Therefore, when performing manual builds, clean the output directory before compiling and copying resources.
 
-## 10. Quy trình hoàn chỉnh cần nhớ
+## 10. Complete Workflow to Remember
 
-Với thư viện Java đơn giản có tài nguyên, quy trình thủ công có thể tóm tắt thành chuỗi thao tác:
+For a simple Java library with resources, the manual workflow can be summarized as a sequence of operations:
 
 ```mermaid
 flowchart TD
-    A["Mã nguồn .java và tài nguyên"] --> B["Tạo thư mục output sạch"]
-    B --> C["Biên dịch bằng javac"]
-    C --> D["Sao chép resources vào output"]
-    D --> E["Đóng gói bằng jar"]
-    E --> F["Liệt kê và kiểm tra nội dung JAR"]
-    F --> G["Thêm JAR vào classpath của ứng dụng"]
-    G --> H["Chạy ứng dụng và đọc tài nguyên"]
+    A[".java source code and resources"] --> B["Create clean output directory"]
+    B --> C["Compile with javac"]
+    C --> D["Copy resources into output"]
+    D --> E["Package with jar"]
+    E --> F["List and inspect JAR contents"]
+    F --> G["Add JAR to application's classpath"]
+    G --> H["Run application and read resources"]
 ```
 
-Mỗi bước giải quyết một phần của quy trình:
+Each step solves one part of the workflow:
 
-1. **Biên dịch** tạo các tệp `.class` từ mã nguồn.
-2. **Sao chép tài nguyên** đưa những tệp không phải mã nguồn vào classpath output.
-3. **Đóng gói** gom lớp và tài nguyên thành một JAR.
-4. **Kiểm tra** xác nhận JAR có đúng các tệp và đường dẫn cần thiết.
-5. **Sử dụng** thêm JAR vào classpath để chương trình khác truy cập lớp và tài nguyên.
+1. **Compile** produces `.class` files from source code.
+2. **Copy resources** places non-source files onto the output classpath.
+3. **Package** bundles classes and resources into a JAR.
+4. **Inspect** confirms the JAR contains the expected files and paths.
+5. **Consume** adds the JAR to the classpath so another program can access its classes and resources.
 
-Khi dự án lớn hơn, các thao tác này có thể trở nên dài và dễ sai. Build tool như Maven hoặc Gradle có thể tự động hóa việc biên dịch, sao chép tài nguyên và đóng gói theo cấu hình dự án. Tuy nhiên, hiểu quy trình thủ công giúp ta biết build tool cần thực hiện những gì và dễ tìm nguyên nhân khi một tài nguyên không xuất hiện trong sản phẩm build.
+As a project grows larger, these steps can become tedious and error-prone. Build tools like Maven or Gradle automate compilation, resource copying, and packaging according to project configuration. Even so, understanding the manual process tells you what the build tool needs to perform and makes it easier to diagnose why a resource fails to appear in the build output.
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-1. Vì sao `javac` không tự đưa tệp `.properties` vào thư mục chứa các lớp đã biên dịch?
-2. Nếu lớp `Greeter` thuộc package `com.example.greeting`, đường dẫn tương đối nào được dùng để tải `messages.properties`?
-3. Vì sao cần sao chép nội dung của `src/main/resources` vào thư mục đầu ra trước khi đóng gói?
-4. Tùy chọn `-C build/classes .` trong lệnh `jar` có tác dụng gì đối với đường dẫn bên trong JAR?
-5. Một ứng dụng khác cần làm gì để gọi được `Greeter.greet("Linh")` từ thư viện JAR?
-6. Vì sao một thư viện JAR đơn giản không nhất thiết phải có thuộc tính `Main-Class` trong manifest?
+1. Why doesn't `javac` automatically place `.properties` files into the directory containing compiled classes?
+2. If the `Greeter` class belongs to package `com.example.greeting`, what relative path is used to load `messages.properties`?
+3. Why is it necessary to copy the contents of `src/main/resources` into the output directory before packaging?
+4. What effect does the `-C build/classes .` option in the `jar` command have on paths inside the JAR?
+5. What does another application need to do to call `Greeter.greet("Linh")` from the JAR library?
+6. Why doesn't a simple library JAR necessarily need a `Main-Class` attribute in its manifest?
 
-Nếu trả lời được các câu hỏi này và giải thích được vì sao lớp Java vẫn cần tìm thấy tài nguyên sau khi chuyển từ thư mục output sang JAR, bạn đã nắm được quy trình sao chép tài nguyên và đóng gói một thư viện Java đơn giản.
-
+If you can answer these questions and explain why Java classes can still find resources after moving from an output directory into a JAR, you have mastered the process of copying resources and packaging a simple Java library.

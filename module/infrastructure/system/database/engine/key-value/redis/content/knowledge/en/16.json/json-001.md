@@ -1,36 +1,36 @@
-# Kiểm tra khả năng JSON theo phiên bản và bản phân phối Redis
+# Checking JSON Capabilities by Redis Version and Distribution
 
-## 1. Vì sao không thể chỉ hỏi “Redis có hỗ trợ JSON không?”
+## 1. Why You Cannot Just Ask “Does Redis Support JSON?”
 
-Redis lưu trữ nhiều cấu trúc dữ liệu như String, Hash, List, Set, Sorted Set và Streams. Một ứng dụng Java có thể lưu văn bản JSON vào **Redis String** bằng `SET` trên hầu hết các Redis server thông dụng. Tuy nhiên, việc **lưu một chuỗi JSON** hoàn toàn khác với khả năng sử dụng các lệnh chuyên biệt như `JSON.SET`, `JSON.GET`, `JSON.NUMINCRBY` để truy cập và cập nhật một trường trong tài liệu JSON.
+Redis stores many data structures such as String, Hash, List, Set, Sorted Set, and Streams. A Java application can store JSON text in a **Redis String** using `SET` on almost any common Redis server. However, **storing a JSON string** is completely different from being able to use specialized commands like `JSON.SET`, `JSON.GET`, and `JSON.NUMINCRBY` to access and update a field inside a JSON document.
 
-Redis có các bản phân phối và cấu hình khác nhau:
+Redis has different distributions and configurations:
 
-- Redis server chỉ cung cấp các lệnh dữ liệu lõi.
-- Redis server cũ có nạp thêm **RedisJSON** dưới dạng module.
-- Các gói phân phối kiểu **Redis Stack** tích hợp sẵn nhiều tính năng dữ liệu, trong đó có JSON.
-- Những bản Redis hiện đại, bao gồm các gói Redis 8 có khả năng JSON tích hợp, nhưng cách đóng gói và triển khai vẫn cần được kiểm chứng trên **instance đang chạy**.
-- Dịch vụ Redis managed, Redis Enterprise hoặc endpoint thông qua proxy có thể khác nhau về các lệnh được bật, quyền ACL và cách cung cấp chức năng.
+- A Redis server that provides only the core data commands.
+- An older Redis server with **RedisJSON** loaded as a module.
+- Distributions such as **Redis Stack** that bundle multiple data capabilities, including JSON.
+- Modern Redis releases, including Redis 8 packages, that have built-in JSON capabilities, though packaging and deployment still need to be verified against the **running instance**.
+- Managed Redis services, Redis Enterprise, or endpoints behind a proxy may differ in enabled commands, ACL permissions, and how features are provided.
 
-Vì vậy, **số phiên bản Redis không phải bằng chứng đầy đủ rằng endpoint cụ thể hỗ trợ các lệnh JSON**. Cách kiểm chứng đúng là xác định server đang kết nối, kiểm tra lệnh, thử một thao tác không phá dữ liệu trong môi trường được phép, rồi đối chiếu quyền truy cập và khả năng tương thích của client.
+Therefore, **a Redis version number is not sufficient proof that a specific endpoint supports JSON commands**. The right way to verify is to identify the connected server, inspect commands, try a non-destructive operation in an authorized environment, and then cross-check access permissions and client compatibility.
 
-Bài học thuộc chương **JSON** của mô-đun Redis. Nội dung liên kết tới thiết kế key, Hash so với String, Redis Cluster, TTL, serialization, Java client, vận hành và chẩn đoán lỗi.
+This lesson belongs to the **JSON** chapter of the Redis module. The content connects to key design, Hash vs. String, Redis Cluster, TTL, serialization, Java clients, operations, and troubleshooting.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **JSON text trong String** với **tài liệu RedisJSON**.
-2. Hiểu vai trò của phiên bản server, gói phân phối, module/tính năng tích hợp, endpoint và quyền ACL.
-3. Kiểm tra RedisJSON bằng `INFO server`, `COMMAND INFO`, `MODULE LIST` và thao tác `JSON.GET`/`JSON.SET` có kiểm soát.
-4. Nhận diện các lỗi `unknown command`, `NOPERM`, `WRONGTYPE`, lỗi path, lỗi JSON và lỗi kết nối.
-5. Chọn phương án thay thế bằng String JSON hoặc Hash khi lệnh RedisJSON không khả dụng.
-6. Thiết kế kiểm tra khả năng JSON lúc khởi động ứng dụng Java và trong CI/deployment.
-7. Lập checklist cấu hình, an toàn, hiệu năng và xác minh lại sau nâng cấp/failover.
+1. Distinguish **JSON text in a String** from a **RedisJSON document**.
+2. Understand the roles of server version, distribution package, module/built-in feature, endpoint, and ACL permissions.
+3. Check RedisJSON using `INFO server`, `COMMAND INFO`, `MODULE LIST`, and controlled `JSON.GET`/`JSON.SET` operations.
+4. Recognize `unknown command`, `NOPERM`, `WRONGTYPE`, path errors, JSON errors, and connection errors.
+5. Choose fallback options using String JSON or Hash when RedisJSON commands are unavailable.
+6. Design JSON capability checks at Java application startup and in CI/deployment.
+7. Build a checklist for configuration, safety, performance, and re-verification after upgrades/failover.
 
-## 2. Hai khái niệm JSON rất dễ nhầm
+## 2. Two JSON Concepts That Are Very Easy to Confuse
 
-### 2.1. JSON dưới dạng văn bản trong Redis String
+### 2.1. JSON as Text in a Redis String
 
-Bất kỳ Redis server thông dụng nào có lệnh `SET`/`GET` đều có thể chứa chuỗi byte là JSON:
+Any common Redis server with `SET`/`GET` commands can hold a byte sequence that is JSON:
 
 ~~~redis
 SET app:lab:json:text '{"userId":"u42","name":"Lan","points":10}'
@@ -38,20 +38,20 @@ GET app:lab:json:text
 TYPE app:lab:json:text
 ~~~
 
-Kết quả `TYPE` là `string`. Redis core không tự parse JSON này để biết có field `points` hay `name`; Redis chỉ lưu và trả chuỗi byte.
+The result of `TYPE` is `string`. Core Redis does not parse this JSON to know it has a `points` or `name` field; Redis simply stores and returns the byte string.
 
-Muốn tăng `points` trong mô hình trên, ứng dụng thường phải:
+To increment `points` in the model above, the application typically must:
 
-1. `GET` toàn bộ JSON text.
-2. Parse thành object trong Java.
-3. Sửa field và serialize lại thành JSON.
-4. `SET` toàn bộ giá trị mới, kèm kiểm soát TTL và cạnh tranh giữa các writer.
+1. `GET` the entire JSON text.
+2. Parse it into an object in Java.
+3. Modify the field and serialize it back to JSON.
+4. `SET` the entire new value, along with managing TTL and contention between writers.
 
-Nếu nhiều client cùng đọc–sửa–ghi, có thể xảy ra **lost update**. Một lệnh `SET` nguyên tử không khiến cả chuỗi `GET → xử lý → SET` trở thành một transaction.
+If multiple clients read–modify–write concurrently, a **lost update** can occur. An atomic `SET` command does not turn the entire `GET → process → SET` sequence into a transaction.
 
-### 2.2. RedisJSON: kiểu dữ liệu và tập lệnh chuyên biệt
+### 2.2. RedisJSON: A Specialized Data Type and Command Set
 
-RedisJSON cho phép lưu tài liệu JSON dưới cấu trúc có thể thao tác qua đường dẫn:
+RedisJSON allows storing a JSON document as a structure that can be manipulated by path:
 
 ~~~redis
 JSON.SET app:lab:json:doc $ '{"userId":"u42","name":"Lan","points":10}'
@@ -61,101 +61,101 @@ JSON.NUMINCRBY app:lab:json:doc $.points 5
 JSON.GET app:lab:json:doc $.points
 ~~~
 
-Các lệnh `JSON.*` chỉ chạy khi **server thực sự cung cấp chức năng JSON** và **người dùng đang kết nối có quyền thực thi**. Không thể cài một thư viện Java có hàm `jsonSet()` rồi mong Redis server chưa có RedisJSON tự hiểu lệnh.
+The `JSON.*` commands only run when **the server actually provides JSON capabilities** and **the connected user has execution permissions**. You cannot install a Java library that has a `jsonSet()` method and expect a Redis server without RedisJSON to automatically understand the command.
 
-Khác biệt cơ bản:
+Fundamental differences:
 
-| Nội dung cần phân biệt | JSON text trong String | Tài liệu RedisJSON |
+| Aspect to distinguish | JSON text in String | RedisJSON document |
 |---|---|---|
-| Lệnh ghi | `SET` | `JSON.SET` |
-| Lệnh đọc | `GET` | `JSON.GET` |
-| Redis server có cần khả năng JSON đặc biệt? | Không | Có |
-| Server hiểu cấu trúc field/object? | Không | Có, theo lệnh JSON |
-| Sửa riêng một path JSON | Ứng dụng đọc/sửa/ghi lại | `JSON.SET` theo path, nếu lệnh được hỗ trợ |
-| Tăng một trường số JSON | Ứng dụng xử lý và CAS khi cần | `JSON.NUMINCRBY` theo path |
-| Dạng dữ liệu Redis ở key | String thường | Kiểu dữ liệu do chức năng JSON quản lý |
-| Tự có chỉ mục tìm kiếm theo field? | Không | Không tự động; cần công cụ indexing/query riêng khi phù hợp |
-| TTL thông thường | Theo key | Theo key |
-| Phụ thuộc phiên bản/bản phân phối | Chỉ cần các lệnh core | Phải kiểm chứng khả năng JSON trên server |
+| Write command | `SET` | `JSON.SET` |
+| Read command | `GET` | `JSON.GET` |
+| Does the Redis server need special JSON capability? | No | Yes |
+| Does the server understand field/object structure? | No | Yes, via JSON commands |
+| Modifying a single JSON path | Application reads/modifies/rewrites | `JSON.SET` by path, if the command is supported |
+| Incrementing a numeric JSON field | Application processes and uses CAS when needed | `JSON.NUMINCRBY` by path |
+| Redis data type at the key | Regular String | Data type managed by the JSON feature |
+| Built-in search index by field? | No | Not automatic; requires a separate indexing/query engine when appropriate |
+| Standard TTL | Per key | Per key |
+| Version/distribution dependency | Only needs core commands | Must verify JSON capability on the server |
 
-**Không nhầm thư viện JSON ở ứng dụng với RedisJSON ở server.** Jackson, Gson hay một JSON serializer bất kỳ chỉ làm nhiệm vụ chuyển object Java thành văn bản/byte. Nó không bổ sung các lệnh `JSON.GET` cho Redis.
+**Do not confuse an application-side JSON library with server-side RedisJSON.** Jackson, Gson, or any JSON serializer only converts Java objects into text/bytes. It does not add `JSON.GET` commands to Redis.
 
-## 3. Ma trận kiểm tra theo phiên bản và bản phân phối
+## 3. Verification Matrix by Version and Distribution
 
-Số `redis_version` cho biết phiên bản phần lõi của Redis server nhưng **không mô tả đầy đủ những chức năng bổ sung đang được bật**. Bảng dưới đây là định hướng xác minh, không thay thế việc thử trên endpoint thực tế.
+The `redis_version` number indicates the core version of the Redis server, but **it does not fully describe which additional capabilities are enabled**. The table below is a verification guide, not a substitute for testing against the actual endpoint.
 
-| Môi trường | Cách hiểu sơ bộ | Việc bắt buộc kiểm tra |
+| Environment | Preliminary understanding | Mandatory verification |
 |---|---|---|
-| Redis OSS 6.x/7.x core, không nạp module JSON | Lưu được JSON text trong String; `JSON.*` không có sẵn theo mặc định | `COMMAND INFO JSON.GET`; `MODULE LIST` nếu có quyền |
-| Redis 6.x/7.x có nạp RedisJSON | Có thể dùng `JSON.*`, phụ thuộc module/version/ACL | Xác nhận module được nạp và các lệnh JSON thật sự chạy |
-| Redis Stack | Gói phân phối được thiết kế để cung cấp các khả năng dữ liệu như JSON và tìm kiếm | Đảm bảo ứng dụng nối đúng server Stack, không phải một Redis core khác |
-| Redis 8 và các gói hiện đại có JSON tích hợp | Có thể có chức năng JSON ngay trong bản phân phối, không nhất thiết giống mô hình nạp module trước đây | Kiểm tra `COMMAND INFO` và lệnh JSON trên instance, không suy từ nhãn phiên bản |
-| Redis Enterprise / Redis Cloud / managed Redis | Phụ thuộc dịch vụ, gói tính năng, cấu hình database/endpoint và quyền truy cập | Kiểm tra tài liệu dịch vụ, endpoint thực tế, ACL và lệnh được hỗ trợ |
-| Redis-compatible server / proxy / serverless | Có thể chỉ triển khai một phần giao thức hoặc một tập con lệnh | Kiểm tra theo **khả năng cụ thể**, không dựa vào tên “Redis compatible” |
-| Local Docker/WSL hoặc CI | Dễ dùng nhầm image/tag/server khi chạy nhiều instance | Kiểm tra container, port và `INFO server` trên đúng kết nối |
+| Redis OSS 6.x/7.x core, no JSON module loaded | Can store JSON text in String; `JSON.*` is not available by default | `COMMAND INFO JSON.GET`; `MODULE LIST` if permitted |
+| Redis 6.x/7.x with RedisJSON loaded | Can use `JSON.*`, depending on module/version/ACL | Confirm the module is loaded and JSON commands actually execute |
+| Redis Stack | Distribution designed to provide data capabilities such as JSON and search | Ensure the application connects to the Stack server, not another core Redis |
+| Redis 8 and modern packages with built-in JSON | May have JSON capabilities built into the distribution, not necessarily identical to the earlier module-loading model | Check `COMMAND INFO` and JSON commands on the instance; do not infer from the version label |
+| Redis Enterprise / Redis Cloud / managed Redis | Depends on service, feature plan, database/endpoint configuration, and access permissions | Check service documentation, actual endpoint, ACLs, and supported commands |
+| Redis-compatible server / proxy / serverless | May implement only part of the protocol or a subset of commands | Test by **specific capabilities**, do not rely on the “Redis compatible” label |
+| Local Docker/WSL or CI | Easy to use the wrong image/tag/server when running multiple instances | Check container, port, and `INFO server` on the exact connection |
 
-Lưu ý:
+Notes:
 
-- **Redis Stack**, **RedisJSON** và **Redis server core** không phải ba tên đồng nghĩa.
-- Trong các cách đóng gói cũ, RedisJSON có thể xuất hiện trong `MODULE LIST` với tên module riêng.
-- Trong những bản phân phối mà chức năng JSON được tích hợp khác cách nạp module truyền thống, `MODULE LIST` không nhất thiết là bằng chứng quyết định duy nhất.
-- Một provider có thể hỗ trợ JSON ở loại database A nhưng không ở endpoint B, dù cả hai có cùng số phiên bản Redis core.
-- Gói client có tính năng JSON không chứng minh server tương ứng có lệnh đó.
-- Nâng cấp server hoặc chuyển dịch vụ managed có thể đổi tập lệnh, khả năng tìm kiếm, quyền và độ tương thích, nên cần **kiểm tra lại sau deploy**.
+- **Redis Stack**, **RedisJSON**, and **Redis server core** are not three synonyms.
+- In older packaging models, RedisJSON may appear in `MODULE LIST` under its own module name.
+- In distributions where JSON functionality is integrated differently from traditional module loading, `MODULE LIST` is not necessarily the sole decisive evidence.
+- A provider may support JSON on database type A but not on endpoint B, even if both share the same Redis core version number.
+- A client package having JSON methods does not prove the corresponding server has those commands.
+- Upgrading the server or switching managed services can change the command set, search capabilities, permissions, and compatibility, so **re-verification after deploy** is required.
 
-**Quy tắc thực hành:** chỉ công bố hệ thống “có khả năng RedisJSON” khi phiên bản thực tế, endpoint, tập lệnh, quyền và thao tác mẫu được xác minh ở phạm vi phù hợp.
+**Practical rule:** only declare that a system “has RedisJSON capability” once the actual version, endpoint, command set, permissions, and sample operations have been verified within the appropriate scope.
 
-## 4. Bốn lớp phải được xác minh trước khi dùng JSON
+## 4. Four Layers to Verify Before Using JSON
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng Java cần JSON.GET"] --> B{"Đã kết nối đúng Redis endpoint?"}
-    B -- "Không" --> C["Xác minh host, port, TLS, auth, DB/cluster"]
-    B -- "Có" --> D{"Server có lệnh JSON.GET?"}
-    D -- "Không" --> E["Kiểm tra bản phân phối / tính năng JSON"]
-    D -- "Có" --> F{"ACL cho phép JSON.GET?"}
-    F -- "Không" --> G["Sửa quyền theo nguyên tắc tối thiểu"]
-    F -- "Có" --> H{"Key đúng kiểu và path hợp lệ?"}
-    H -- "Không" --> I["Kiểm tra schema, key type, JSONPath"]
-    H -- "Có" --> J["Thử thao tác và đo latency/TTL"]
+    A["Java application needs JSON.GET"] --> B{"Connected to the right Redis endpoint?"}
+    B -- "No" --> C["Verify host, port, TLS, auth, DB/cluster"]
+    B -- "Yes" --> D{"Does the server have JSON.GET?"}
+    D -- "No" --> E["Check distribution / JSON capability"]
+    D -- "Yes" --> F{"Does ACL allow JSON.GET?"}
+    F -- "No" --> G["Fix permissions following least privilege"]
+    F -- "Yes" --> H{"Is key type right and path valid?"}
+    H -- "No" --> I["Check schema, key type, JSONPath"]
+    H -- "Yes" --> J["Test operation and measure latency/TTL"]
 ~~~
 
-Bốn lớp chính:
+Four main layers:
 
-1. **Kết nối đúng instance:** một máy có thể chạy nhiều Redis với các cổng và image khác nhau.
-2. **Khả năng server:** lệnh `JSON.GET`, `JSON.SET` và các lệnh cần thiết có được đăng ký không.
-3. **Quyền truy cập:** ACL của user hiện tại có cho phép các lệnh hoặc key đích không.
-4. **Khả năng thao tác dữ liệu:** key đúng kiểu, path hợp lệ, cấu trúc JSON và logic ứng dụng đúng.
+1. **Connecting to the right instance:** a machine may run multiple Redis instances with different ports and images.
+2. **Server capability:** whether `JSON.GET`, `JSON.SET`, and required commands are registered.
+3. **Access permissions:** whether the current user's ACL allows the commands or target keys.
+4. **Data manipulation capability:** correct key type, valid path, valid JSON structure, and correct application logic.
 
-Một lệnh có xuất hiện trong bảng lệnh mà ứng dụng vẫn gọi không được có thể là vấn đề ACL. Ngược lại, user có quyền chạy `GET` không đồng nghĩa có quyền chạy `JSON.GET`.
+A command appearing in the command table that the application still cannot call may be an ACL issue. Conversely, a user having permission to run `GET` does not mean they have permission to run `JSON.GET`.
 
-### 4.1. Vì sao chỉ kiểm tra `redis-server --version` là chưa đủ?
+### 4.1. Why Checking `redis-server --version` Alone Is Not Enough
 
-`redis-server --version` (nếu chạy tại máy cục bộ) cho biết phiên bản **binary được thực thi bởi câu lệnh đó**, không nhất thiết là version của process mà ứng dụng đang kết nối. Nếu ứng dụng trỏ tới Redis trên Docker port khác, Redis Cloud hay proxy, thông tin đó có thể không liên quan.
+`redis-server --version` (if run on a local machine) reports the version of **the binary executed by that command**, not necessarily the version of the process the application is connecting to. If the application points to Redis on a different Docker port, Redis Cloud, or a proxy, that information may be irrelevant.
 
-Cách tin cậy hơn là kiểm tra **từ cùng endpoint và cùng loại credential** mà ứng dụng sử dụng, trước khi suy luận khả năng JSON.
+A more reliable approach is to check **from the same endpoint and the same type of credentials** that the application uses before inferring JSON capabilities.
 
-## 5. Quy trình kiểm tra an toàn bằng redis-cli
+## 5. Safe Verification Procedure Using redis-cli
 
-### 5.1. Kết nối tới đúng server
+### 5.1. Connecting to the Right Server
 
-Ví dụ môi trường lab Redis ở loopback:
+Example for a loopback Redis lab environment:
 
 ~~~bash
 redis-cli -h 127.0.0.1 -p 6379
 ~~~
 
-Trong phiên tương tác `redis-cli`, chạy các lệnh tiếp theo. Nếu server yêu cầu ACL/TLS, sử dụng cấu hình kết nối tương ứng. Đối với tài khoản có mật khẩu, có thể dùng `--user app-user --askpass` để tránh ghi mật khẩu trực tiếp vào command line:
+Inside the interactive `redis-cli` session, run the subsequent commands. If the server requires ACL/TLS, use the corresponding connection settings. For password-protected accounts, you can use `--user app-user --askpass` to avoid placing the password directly on the command line:
 
 ~~~bash
 redis-cli -h redis.example.internal -p 6380 --tls --user app-user --askpass
 ~~~
 
-Địa chỉ trên **chỉ là ví dụ cấu trúc**, không phải một endpoint thực để sử dụng. Trong production, cần cấu hình kiểm tra chứng chỉ CA, hostname và chính sách TLS theo hạ tầng; không tắt xác minh TLS chỉ để chạy được demo.
+The address above is **only a structural example**, not a real endpoint to use. In production, you must configure CA certificate verification, hostname checks, and TLS policy according to your infrastructure; do not disable TLS verification just to make a demo run.
 
-Không dán password hoặc connection URL có credential vào tài liệu, log hay ticket.
+Do not paste passwords or connection URLs containing credentials into documentation, logs, or tickets.
 
-### 5.2. Bước 1 — Xác minh server hiện tại
+### 5.2. Step 1 — Verify the Current Server
 
 ~~~redis
 PING
@@ -163,18 +163,18 @@ INFO server
 ACL WHOAMI
 ~~~
 
-`PING` xác nhận server xử lý được một lệnh đơn giản; nó **không kiểm tra JSON**. Trong kết quả `INFO server`, quan tâm các trường như:
+`PING` confirms the server can process a simple command; it **does not test JSON**. In the `INFO server` output, look at fields such as:
 
 ~~~text
-redis_version:<giá trị thực tế>
-redis_mode:<standalone|cluster|sentinel hoặc chế độ tương ứng>
+redis_version:<actual value>
+redis_mode:<standalone|cluster|sentinel or corresponding mode>
 ~~~
 
-Hai dòng trên là **ký hiệu minh họa**, không phải output dự đoán cho môi trường của bạn. Với managed service hoặc ACL hạn chế, `INFO`/`ACL WHOAMI` có thể không được phép. Không tự xin quyền admin chỉ để biết server version nếu bài toán có thể được giải quyết bằng kiểm tra lệnh ở tài khoản ứng dụng.
+Those two lines are **illustrative placeholders**, not predicted output for your environment. With managed services or restricted ACLs, `INFO`/`ACL WHOAMI` might not be permitted. Do not request admin privileges just to find out the server version if the problem can be solved by checking commands with the application account.
 
-Cũng cần xác nhận request đang vào đúng database/tenant/node và không có proxy chuyển tiếp sang server khác. Trên Redis Cluster, dùng client hỗ trợ cluster và quan tâm cách định tuyến key.
+You also need to confirm that requests reach the intended database/tenant/node and that no proxy is forwarding to a different server. On Redis Cluster, use a cluster-aware client and pay attention to key routing.
 
-### 5.3. Bước 2 — Kiểm tra lệnh JSON có được đăng ký không
+### 5.3. Step 2 — Check Whether JSON Commands Are Registered
 
 ~~~redis
 COMMAND INFO JSON.GET
@@ -182,48 +182,48 @@ COMMAND INFO JSON.SET
 COMMAND INFO JSON.NUMINCRBY
 ~~~
 
-Nếu `JSON.GET` được đăng ký, `COMMAND INFO JSON.GET` thường trả thông tin mô tả lệnh (với cấu trúc phụ thuộc Redis version). Nếu không có, Redis thường trả phần tử **nil/null** tương ứng.
+If `JSON.GET` is registered, `COMMAND INFO JSON.GET` typically returns command metadata (with a structure that depends on the Redis version). If not present, Redis usually returns a corresponding **nil/null** element.
 
-**Cẩn trọng khi diễn giải:**
+**Interpret with care:**
 
-- Lệnh được đăng ký ≠ tài khoản đang kết nối có quyền dùng lệnh.
-- `COMMAND INFO` có thể bị ACL/proxy giới hạn; lỗi `NOPERM` của lệnh kiểm tra **không đủ** để kết luận JSON không có.
-- Một bản Redis cũ có thể khác về metadata và danh mục lệnh; vì thế kiểm tra thực tế bằng `JSON.GET` vẫn quan trọng.
-- Khả năng `JSON.GET` không tự chứng minh **mọi lệnh `JSON.*`** mà ứng dụng cần đều được hỗ trợ. Kiểm tra riêng danh sách lệnh thực sử dụng.
+- Command registered ≠ the connected account has permission to use the command.
+- `COMMAND INFO` may be restricted by ACL/proxy; a `NOPERM` error on the probe command is **not enough** to conclude JSON is absent.
+- Older Redis versions may differ in metadata and command catalog; therefore, an actual check with `JSON.GET` remains important.
+- Having `JSON.GET` does not automatically prove **every `JSON.*` command** the application needs is supported. Check the specific list of commands actually used.
 
-Có thể dùng `COMMAND DOCS JSON.GET` nếu server hỗ trợ để xem mô tả lệnh, nhưng không nên coi đó là một phép kiểm tra khả năng áp dụng cho mọi Redis version.
+You can use `COMMAND DOCS JSON.GET` if the server supports it to view command documentation, but do not treat it as a capability check applicable to every Redis version.
 
-### 5.4. Bước 3 — Tham khảo module/tính năng
+### 5.4. Step 3 — Inspect Modules/Capabilities
 
 ~~~redis
 MODULE LIST
 ~~~
 
-Trong cách nạp module truyền thống, `MODULE LIST` có thể cho biết module JSON được nạp, cùng tên/version. Một tên thường được biết đến trong các bản triển khai RedisJSON là `ReJSON`.
+In traditional module loading, `MODULE LIST` can show whether the JSON module is loaded, along with its name/version. A well-known name in RedisJSON deployments is `ReJSON`.
 
-Tuy nhiên, không nên kết luận máy chủ **chắc chắn không có JSON** chỉ vì `MODULE LIST` không hiển thị module tương ứng: các bản phân phối tích hợp tính năng theo cơ chế khác hoặc chặn lệnh quản trị có thể cho kết quả không tương ứng với cách nạp module cũ.
+However, do not conclude that the server **definitely lacks JSON** solely because `MODULE LIST` does not show the corresponding module: distributions that integrate features through other mechanisms or block administrative commands may produce results that do not match the older module-loading model.
 
-`MODULE LIST` cũng thường bị hạn chế bởi ACL ở môi trường managed. Nếu user ứng dụng không có quyền xem danh sách module nhưng `JSON.GET` hoạt động đúng, không cần nâng quyền chỉ để chạy `MODULE LIST`.
+`MODULE LIST` is also frequently restricted by ACLs in managed environments. If the application user does not have permission to list modules but `JSON.GET` works properly, do not escalate privileges just to run `MODULE LIST`.
 
-**Không thử `MODULE LOAD`, `CONFIG SET` hoặc khởi động lại Redis production chỉ để dò khả năng JSON.** Việc bật tính năng cần được quản lý như một thay đổi hạ tầng có kiểm soát.
+**Do not try `MODULE LOAD`, `CONFIG SET`, or restarting production Redis just to probe JSON capabilities.** Enabling features must be managed as a controlled infrastructure change.
 
-### 5.5. Bước 4 — Kiểm tra đọc không phá dữ liệu
+### 5.5. Step 4 — Non-Destructive Read Check
 
-Nếu lệnh đã được đăng ký, có thể thử đọc một key lab chắc chắn không tồn tại:
+If the command is registered, you can test reading a lab key that definitely does not exist:
 
 ~~~redis
 JSON.GET app:lab:json:probe:absent $
 ~~~
 
-Với RedisJSON và path hợp lệ, phản hồi thường là **nil/null** khi key không tồn tại. Đây vẫn là bằng chứng lệnh có thể được gọi với tài khoản hiện tại, nhưng **không xác nhận quyền ghi**.
+With RedisJSON and a valid path, the response is usually **nil/null** when the key does not exist. This is still evidence that the command can be invoked by the current account, but it **does not confirm write permission**.
 
-Nếu nhận `ERR unknown command 'JSON.GET'`, khả năng cao server đích không đăng ký lệnh JSON đó, hoặc proxy chặn/không triển khai lệnh. Nếu nhận `NOPERM`, lệnh có thể tồn tại nhưng user không có quyền lệnh hoặc quyền key; cần kiểm tra ACL thay vì cài lại RedisJSON ngay.
+If you receive `ERR unknown command 'JSON.GET'`, it is very likely the target server has not registered that JSON command, or a proxy blocks/does not implement it. If you receive `NOPERM`, the command may exist, but the user lacks command or key permissions; inspect ACLs instead of immediately reinstalling RedisJSON.
 
-Với tên key bất kỳ, lỗi kiểu dữ liệu có thể xuất hiện nếu key thực sự tồn tại và không phải JSON. Vì vậy sử dụng prefix lab và tên duy nhất khi thử, tuyệt đối không đoán rồi đọc/sửa key production.
+With an arbitrary key name, a data-type error may occur if the key actually exists and is not JSON. Therefore, use a lab prefix and a unique name when testing; never guess and read/modify production keys.
 
-### 5.6. Bước 5 — Thử ghi và đọc trong môi trường được phép
+### 5.6. Step 5 — Test Writing and Reading in an Authorized Environment
 
-Chỉ thực hiện trên Redis thử nghiệm hoặc namespace lab mà tài khoản có quyền thay đổi. Trong **redis-cli tương tác**, ví dụ:
+Only perform this on a test Redis instance or a lab namespace where the account has modification rights. In **interactive redis-cli**, for example:
 
 ~~~redis
 JSON.SET app:lab:json:probe:worker16 $ '{"name":"Lan","points":10,"tags":["redis"]}'
@@ -237,103 +237,103 @@ TTL app:lab:json:probe:worker16
 DEL app:lab:json:probe:worker16
 ~~~
 
-Ý nghĩa từng bước:
+Meaning of each step:
 
-1. `JSON.SET key $ document` lưu một **JSON document** hợp lệ tại path gốc `$`.
-2. `JSON.GET key $` đọc tài liệu từ root JSONPath.
-3. `JSON.GET key $.name` đọc một field cụ thể.
-4. `JSON.NUMINCRBY` tăng field số từ 10 lên 15 (theo cú pháp hỗ trợ).
-5. `TYPE` xác nhận key có kiểu dữ liệu liên quan đến JSON, không phải String JSON thông thường.
-6. `EXPIRE` cho TTL ở **cấp key**, không phải từng path JSON.
-7. `DEL` chỉ dọn đúng key lab được tạo trong ví dụ.
+1. `JSON.SET key $ document` stores a valid **JSON document** at the root path `$`.
+2. `JSON.GET key $` reads the document from the root JSONPath.
+3. `JSON.GET key $.name` reads a specific field.
+4. `JSON.NUMINCRBY` increments the numeric field from 10 to 15 (according to supported syntax).
+5. `TYPE` confirms the key has the JSON-related data type, not a regular JSON String.
+6. `EXPIRE` sets TTL at the **key level**, not per JSON path.
+7. `DEL` cleans up only the lab key created in the example.
 
-Với JSONPath có tiền tố `$`, phản hồi `JSON.GET` thường là **một JSON array chứa các match**, kể cả khi chỉ match một path. Ví dụ `JSON.GET ... $.points` có thể trả `[15]` thay vì chữ `15` đơn lẻ. Cách dùng path legacy kiểu `.points` có thể tạo dạng phản hồi khác; client cần nhất quán cú pháp path và kỳ vọng output.
+With `$`-prefixed JSONPath, the `JSON.GET` response is usually **a JSON array containing matches**, even when only one path matches. For example, `JSON.GET ... $.points` may return `[15]` rather than the standalone number `15`. Legacy path syntax like `.points` can produce a different response shape; the client must be consistent in path syntax and expected output.
 
-Một số shell, đặc biệt khi truyền lệnh trực tiếp qua PowerShell hoặc CMD, có quy tắc trích dẫn khác nhau. Ví dụ trên dành cho **chế độ tương tác của redis-cli** để tránh xử lý escape của shell. Trong Java, sử dụng client JSON API hoặc gửi các argument được mã hóa đúng; không ghép RESP hay escape JSON thủ công.
+Some shells, especially when passing commands directly through PowerShell or CMD, have different quoting rules. The examples above are intended for **interactive redis-cli mode** to avoid shell escaping issues. In Java, use the client's JSON API or send properly encoded arguments; do not hand-craft RESP or manually escape JSON.
 
-Nếu một bước báo lỗi, **đừng mặc định cả RedisJSON bị thiếu**. Kiểm tra lớp lỗi: lệnh thiếu, quyền, JSON không hợp lệ, path sai, key sai type hay phiên bản lệnh không hỗ trợ.
+If a step fails, **do not assume all of RedisJSON is missing**. Check the error layer: missing command, permissions, invalid JSON, wrong path, wrong key type, or unsupported command version.
 
-## 6. Cách giải mã các loại lỗi thường gặp
+## 6. How to Decode Common Error Types
 
-| Thông báo / triệu chứng | Nguyên nhân có thể | Cách phân biệt |
+| Message / symptom | Possible cause | How to distinguish |
 |---|---|---|
-| `ERR unknown command 'JSON.GET'` | Server/proxy chưa hỗ trợ lệnh, nối nhầm Redis core | Xác minh endpoint và `COMMAND INFO`; đối chiếu bản phân phối |
-| `NOPERM this user has no permissions...` | ACL không cho phép lệnh hoặc key đích | Kiểm tra chính sách ACL với quản trị viên; không khẳng định thiếu RedisJSON |
-| `NOAUTH Authentication required` | Chưa xác thực | Dùng cơ chế ACL/TLS được cấp |
-| `WRONGTYPE Operation against a key holding the wrong kind of value` | Key là String/Hash/Set thay vì tài liệu JSON hoặc ngược lại | `TYPE key`, xác minh key schema và writer |
-| JSON parse error / syntax error | Payload JSON không hợp lệ, dùng sai dấu nháy/escape | Validate JSON UTF-8, thử bản tối giản |
-| Path error / path does not exist / type mismatch | JSONPath sai, path không có, hoặc kiểu value không phù hợp lệnh | `JSON.GET key $`, kiểm tra schema và kiểu dữ liệu |
-| `JSON.GET` trả nil | Key không tồn tại hoặc không có dữ liệu theo tình huống | `EXISTS`, `TYPE`, key prefix, TTL, chọn path |
-| `JSON.GET $.field` trả array | Hành vi JSONPath, có thể có nhiều kết quả match | Parse dạng JSON và kiểm tra cú pháp path |
-| `MODULE LIST` không hiển thị RedisJSON | Module không nạp kiểu truyền thống hoặc bị hạn chế introspection | Kiểm tra `JSON.GET`/`COMMAND INFO` thay vì kết luận đơn lẻ |
-| Client có `jsonGet()` nhưng server báo unknown command | Thư viện Java hỗ trợ cú pháp, server đích không có lệnh | Kiểm tra server capability, không chỉ dependency |
-| `JSON.SET` thành công nhưng reader `GET` lỗi | Đọc tài liệu JSON bằng lệnh String core | Dùng `JSON.GET`, phân biệt hai định dạng key |
-| Redis Stack lab chạy được, staging không chạy | Hai môi trường có bản phân phối/tính năng/ACL khác | Ghi version, image digest, feature probe cho từng môi trường |
-| Redis 8 nhưng `JSON.*` không chạy | Có thể nối sai instance, gói/cấu hình/provider không tương ứng hoặc thiếu quyền | Kiểm tra trực tiếp endpoint, không suy từ Redis version |
+| `ERR unknown command 'JSON.GET'` | Server/proxy does not support the command, or connected to core Redis by mistake | Verify endpoint and `COMMAND INFO`; check distribution |
+| `NOPERM this user has no permissions...` | ACL disallows the command or target key | Check ACL policy with administrator; do not claim RedisJSON is missing |
+| `NOAUTH Authentication required` | Not authenticated | Use the provisioned ACL/TLS mechanism |
+| `WRONGTYPE Operation against a key holding the wrong kind of value` | Key is String/Hash/Set instead of a JSON document or vice versa | `TYPE key`, verify key schema and writers |
+| JSON parse error / syntax error | Invalid JSON payload, wrong quotes/escaping | Validate UTF-8 JSON, test minimal payload |
+| Path error / path does not exist / type mismatch | Invalid JSONPath, missing path, or value type incompatible with command | `JSON.GET key $`, check schema and data types |
+| `JSON.GET` returns nil | Key does not exist or no data in that situation | `EXISTS`, `TYPE`, key prefix, TTL, path selection |
+| `JSON.GET $.field` returns an array | JSONPath behavior, possibly multiple matches | Parse as JSON and check path syntax |
+| `MODULE LIST` does not show RedisJSON | Module not loaded in traditional style or introspection restricted | Check `JSON.GET`/`COMMAND INFO` rather than relying on a single signal |
+| Client has `jsonGet()` but server returns unknown command | Java library supports syntax, target server lacks the command | Check server capability, not just the dependency |
+| `JSON.SET` succeeds but `GET` reader fails | Reading a JSON document with a core String command | Use `JSON.GET`, separate the two key formats |
+| Works in Redis Stack lab, fails in staging | The two environments have different distributions/features/ACLs | Record version, image digest, and feature probe per environment |
+| Redis 8 yet `JSON.*` does not run | May be connected to wrong instance, incompatible package/config/provider, or missing permissions | Check the endpoint directly; do not infer from Redis version |
 
-Đối với lỗi quyền, hãy dùng nguyên tắc **least privilege**: cấp đúng lệnh và đúng pattern key mà dịch vụ cần. Không dùng user admin cho toàn ứng dụng chỉ để vượt một lỗi `NOPERM`.
+For permission errors, follow the **least privilege** principle: grant only the commands and key patterns the service needs. Do not use an admin user for the entire application just to bypass a `NOPERM` error.
 
-## 7. RedisJSON có bắt buộc phải cài từ module không?
+## 7. Does RedisJSON Have to Be Installed From a Module?
 
-Câu trả lời phụ thuộc **bản phân phối và phiên bản thực tế**.
+The answer depends on the **actual distribution and version**.
 
-### 7.1. Redis core trong những thế hệ cũ
+### 7.1. Core Redis in Older Generations
 
-Ở Redis core 6.x/7.x không nạp RedisJSON, lệnh `SET` vẫn lưu được JSON text nhưng `JSON.GET` không tự xuất hiện. Muốn dùng lệnh JSON ở môi trường đó, nhà vận hành thường phải chọn bản phân phối có RedisJSON hoặc cài/nạp module tương thích theo quy trình được phép.
+In core Redis 6.x/7.x without RedisJSON loaded, `SET` can still store JSON text, but `JSON.GET` will not appear on its own. To use JSON commands in such environments, operators typically must choose a distribution that includes RedisJSON or install/load a compatible module through an authorized process.
 
-Không được suy rằng “Redis 7” luôn thiếu JSON: Redis 7 chạy trong Redis Stack hoặc có module tương thích vẫn có thể cung cấp lệnh JSON.
+Do not assume “Redis 7” always lacks JSON: Redis 7 running inside Redis Stack or with a compatible module loaded can still provide JSON commands.
 
 ### 7.2. Redis Stack
 
-Redis Stack là một bản phân phối nhằm cung cấp thêm các chức năng dữ liệu, trong đó có khả năng JSON. Tuy nhiên, một dự án có thể vừa có Docker container `redis:7`, vừa có container Stack ở port khác. Nếu ứng dụng đang kết nối container Redis core, việc Stack tồn tại trên cùng máy **không có tác dụng**.
+Redis Stack is a distribution aimed at providing additional data capabilities, including JSON support. However, a project might have both a `redis:7` Docker container and a Stack container on another port. If the application connects to the core Redis container, having Stack on the same machine **has no effect**.
 
-Cần xác minh image/container và cổng đích bằng các thông tin vận hành đã được cấp quyền, rồi chạy `COMMAND INFO`/`JSON.GET` trên **đúng kết nối**.
+You must verify the target image/container and port using authorized operational metadata, then run `COMMAND INFO`/`JSON.GET` on **the exact connection**.
 
-### 7.3. Redis 8 và các bản phân phối hiện đại
+### 7.3. Redis 8 and Modern Distributions
 
-Một số gói Redis 8 cung cấp khả năng JSON tích hợp thay vì yêu cầu người dùng nạp RedisJSON theo mô hình module trước đó. Tuy nhiên, hành vi và danh sách khả năng cụ thể có thể thay đổi theo image, build, phiên bản, cấu hình, provider hoặc endpoint.
+Some Redis 8 packages provide built-in JSON capabilities instead of requiring users to load RedisJSON via the earlier module model. However, exact behavior and capability lists can vary by image, build, version, configuration, provider, or endpoint.
 
-**Không viết logic kiểu**:
+**Do not write logic like:**
 
 ~~~text
 if redisVersion >= 8:
     assumeJsonSupported = true
 ~~~
 
-Đây là kiểm tra thiếu. Đúng hơn là kiểm tra lệnh và quyền trên server thực tế, kèm một thử nghiệm đọc/ghi được kiểm soát trong môi trường phù hợp.
+This is an incomplete check. A better approach is to check commands and permissions on the actual server, accompanied by a controlled read/write test in an appropriate environment.
 
-### 7.4. Managed Redis, Enterprise và Redis-compatible services
+### 7.4. Managed Redis, Enterprise, and Redis-Compatible Services
 
-Trên dịch vụ managed, có thể không được chạy `MODULE LIST`, không được `MODULE LOAD`, hoặc provider quản lý danh sách tính năng và quyền truy cập. Cũng có những sản phẩm chỉ tương thích một tập lệnh Redis core mà không có JSON server-side.
+On managed services, you may not be allowed to run `MODULE LIST` or `MODULE LOAD`, or the provider manages the feature set and access permissions. There are also products that are only compatible with a subset of core Redis commands without server-side JSON.
 
-Hãy hỏi hoặc kiểm tra thông tin sau ở tài liệu vận hành của dịch vụ:
+Ask or verify the following in the service's operational documentation:
 
-- Database/plan/region/engine có cung cấp RedisJSON không?
-- Có bật tính năng ở endpoint đang dùng không?
-- Tập lệnh JSON nào được hỗ trợ và có giới hạn nào?
-- Quy tắc ACL, TLS, backup, replication và failover ra sao?
-- Khi nâng cấp hoặc failover, khả năng JSON có nhất quán giữa các node/endpoint không?
+- Does the database/plan/region/engine provide RedisJSON?
+- Is the feature enabled on the endpoint being used?
+- Which subset of JSON commands is supported and what limits apply?
+- What are the ACL, TLS, backup, replication, and failover rules?
+- During upgrades or failovers, is JSON capability consistent across nodes/endpoints?
 
-Không tự suy rằng hai dịch vụ đều nói “Redis-compatible” sẽ có cùng tập lệnh `JSON.*`.
+Do not assume that two services both claiming to be “Redis-compatible” will have the same `JSON.*` command set.
 
-## 8. JSONPath, kiểu dữ liệu và khả năng tương thích client
+## 8. JSONPath, Data Types, and Client Compatibility
 
-### 8.1. Path root và path field
+### 8.1. Root Path and Field Paths
 
-RedisJSON thường cho phép thao tác theo JSONPath với tiền tố `$`:
+RedisJSON generally supports operations using `$`-prefixed JSONPath:
 
 ~~~redis
 JSON.GET app:lab:json:probe:worker16 $
 JSON.GET app:lab:json:probe:worker16 $.points
 ~~~
 
-Dạng path legacy thường dùng dấu chấm (`.`) có thể còn được hỗ trợ vì tương thích, nhưng **cách trả kết quả** có thể khác: JSONPath dạng `$` hướng tới danh sách match, còn path legacy có thể trả scalar/object ở một số lệnh. Nếu chọn `$.field`, hãy parse dạng JSON response theo hợp đồng của lệnh và phiên bản client.
+Legacy dot-prefixed paths (`.`) may still be supported for compatibility, but **how results are returned** can differ: `$`-style JSONPath targets a list of matches, whereas legacy paths may return a scalar/object in some commands. If choosing `$.field`, parse the JSON response according to the command contract and client version.
 
-Không nên viết Java code giả định mọi `JSON.GET key $.field` luôn trả một số nguyên đơn lẻ, vì thực tế response có thể là JSON array, thậm chí nhiều match nếu path có wildcard.
+Do not write Java code assuming every `JSON.GET key $.field` always returns a standalone integer, because the actual response may be a JSON array, or even multiple matches if the path contains a wildcard.
 
-### 8.2. RedisJSON hỗ trợ JSON document, không phải tùy ý object Java
+### 8.2. RedisJSON Supports JSON Documents, Not Arbitrary Java Objects
 
-Document cần là JSON hợp lệ với các kiểu cơ bản như object, array, string, number, boolean và null. Với Java object, serializer cần thỏa thuận rõ định dạng:
+A document must be valid JSON with basic types such as object, array, string, number, boolean, and null. For Java objects, the serializer must agree clearly on the format:
 
 ~~~json
 {
@@ -345,34 +345,34 @@ Document cần là JSON hợp lệ với các kiểu cơ bản như object, arra
 }
 ~~~
 
-Không truyền Java `toString()` của object làm JSON. Ví dụ `User(id=u42, points=10)` không phải JSON chuẩn. Dữ liệu String trong JSON cần trích dẫn/escape hợp lệ; binary cần encoding/serializer phù hợp, không nhúng byte tùy ý trực tiếp vào text.
+Do not pass Java's `toString()` of an object as JSON. For example, `User(id=u42, points=10)` is not valid JSON. String data in JSON needs proper quoting/escaping; binary data needs an appropriate encoding/serializer rather than embedding arbitrary bytes directly into text.
 
-Các field quan trọng nên có schema, version, validator và quy tắc chuyển đổi. RedisJSON có thể thao tác theo đường dẫn, nhưng **không tự thay thế validation nghiệp vụ** như kiểm tra `points >= 0` hay định dạng mã quốc gia.
+Important fields should have schemas, versions, validators, and conversion rules. RedisJSON can manipulate data by path, but **it does not replace business validation** such as checking `points >= 0` or country code formatting.
 
-### 8.3. RedisJSON không đồng nghĩa có chỉ mục truy vấn
+### 8.3. RedisJSON Does Not Automatically Mean Query Indexing
 
-Ví dụ lệnh `JSON.GET key $.country` đọc một path **trong key đã biết**. Nếu ứng dụng muốn “tìm tất cả user có `country == VN`”, một key JSON không tự cung cấp chỉ mục toàn bộ kho theo field. Có thể cần Redis Search/Query Engine hoặc một hệ thống index khác, và phải kiểm tra riêng tính năng đó.
+For example, `JSON.GET key $.country` reads a path **within a known key**. If the application wants to “find all users with `country == VN`”, a JSON key does not automatically provide a store-wide index by field. Redis Search/Query Engine or another indexing system may be needed, and that capability must be verified separately.
 
-**Kiểm tra JSON.SET hoạt động không chứng minh chức năng tìm kiếm/query trên nhiều tài liệu đã có.** Đây là hai nhóm capability cần xác minh độc lập trong deployment.
+**Verifying that `JSON.SET` works does not prove cross-document search/query functionality exists.** These are two independent capability groups to verify in a deployment.
 
-## 9. Đề xuất kiểm tra tự động trong ứng dụng Java
+## 9. Recommendations for Automated Checks in Java Applications
 
-### 9.1. Kiểm tra một lần ở khởi động thay vì phỏng đoán
+### 9.1. Check Once at Startup Instead of Guessing
 
-Một ứng dụng phụ thuộc bắt buộc vào RedisJSON nên có bước **capability check** khi khởi động hoặc trong readiness test:
+An application that strictly depends on RedisJSON should include a **capability check** step at startup or in a readiness test:
 
-1. Kết nối tới Redis bằng đúng endpoint, username, TLS và cấu hình mà ứng dụng sẽ dùng.
-2. Gửi lệnh introspection nếu được cấp quyền, ví dụ `COMMAND INFO JSON.GET`.
-3. Nếu cần đọc JSON, thử `JSON.GET` trên key lab/nonexistent để phân biệt unknown command với NOPERM.
-4. Nếu ứng dụng cần ghi JSON, chạy integration test `JSON.SET` + `JSON.GET` trong **môi trường test hoặc namespace được phép**.
-5. Kiểm tra đúng cú pháp JSONPath và dạng response mà serializer của Java sẽ xử lý.
-6. Cảnh báo rõ khi capability thiếu, thay vì để request đầu tiên của người dùng mới phát hiện lỗi.
+1. Connect to Redis using the exact endpoint, username, TLS, and configuration the application will use.
+2. Send introspection commands if permitted, e.g., `COMMAND INFO JSON.GET`.
+3. If JSON reads are needed, run `JSON.GET` on a lab/nonexistent key to distinguish unknown command from `NOPERM`.
+4. If the application needs JSON writes, run a `JSON.SET` + `JSON.GET` integration test in an **authorized test environment or namespace**.
+5. Verify the exact JSONPath syntax and response shape that the Java serializer will handle.
+6. Alert clearly when a capability is missing, instead of waiting for the first user request to fail.
 
-Nếu dịch vụ **bắt buộc** cần RedisJSON, fail fast với thông báo cụ thể. Nếu nghiệp vụ hỗ trợ chế độ String JSON fallback, chỉ bật fallback khi schema và đường đọc/ghi đã được thiết kế tương thích; không tự động chuyển kiểu key trên môi trường đang có dữ liệu.
+If the service **strictly requires** RedisJSON, fail fast with a specific message. If business requirements support a String JSON fallback mode, enable the fallback only when the schema and read/write paths were designed to be compatible; do not automatically switch key types in an environment that already holds data.
 
-### 9.2. Ví dụ Java với String JSON chạy trên Redis core
+### 9.2. Java Example Using String JSON Running on Core Redis
 
-Đây là Java/Jedis minh họa phương án **không cần RedisJSON**, vì các lệnh là `SET` và `GET` thông thường:
+Here is a Java/Jedis demonstration of an approach that **does not require RedisJSON**, because the commands are ordinary `SET` and `GET`:
 
 ~~~java
 import redis.clients.jedis.Jedis;
@@ -396,9 +396,9 @@ public class PlainJsonStringDemo {
 }
 ~~~
 
-**Điểm cần nhấn mạnh:** ví dụ Java trên *không* chứng minh RedisJSON được hỗ trợ; nó chỉ chứng minh Redis có thể lưu JSON dưới dạng String. Nếu muốn gọi `JSON.GET`/`JSON.SET` bằng Jedis, dùng API JSON mà phiên bản thư viện cung cấp và xác minh Redis server tương ứng. Thư viện JSON hỗ trợ trong Java **không cài RedisJSON vào server**.
+**Key point to emphasize:** the Java example above does *not* prove RedisJSON is supported; it only proves Redis can store JSON as a String. If you want to call `JSON.GET`/`JSON.SET` via Jedis, use the JSON API provided by your library version and verify the corresponding Redis server. A Java JSON support library **does not install RedisJSON onto the server**.
 
-### 9.3. Mã giả của capability check
+### 9.3. Pseudocode for a Capability Check
 
 ~~~text
 connection = connectSameAsApplication()
@@ -406,8 +406,8 @@ connection = connectSameAsApplication()
 if cannot_connect:
     fail("Redis connection unavailable")
 
-readCommand = queryCommandInfo("JSON.GET") // nếu được phép
-writeCommand = queryCommandInfo("JSON.SET") // nếu được phép
+readCommand = queryCommandInfo("JSON.GET") // if permitted
+writeCommand = queryCommandInfo("JSON.SET") // if permitted
 
 if JSON is mandatory:
     try JSON.GET("app:lab:json:capability:absent", "$")
@@ -423,15 +423,15 @@ if write capability is required:
 start application only if required capabilities are confirmed
 ~~~
 
-Đây là **mã giả**, không phải Java biên dịch được. API kiểm tra command info và lệnh JSON cụ thể phụ thuộc Jedis/Lettuce/Spring Data Redis phiên bản sử dụng. Phân biệt rõ kết quả **lệnh không tồn tại** và **thiếu quyền**, vì cách khắc phục hoàn toàn khác nhau.
+This is **pseudocode**, not compilable Java. The exact command-info and JSON command APIs depend on the Jedis/Lettuce/Spring Data Redis version in use. Clearly distinguish **command does not exist** from **missing permission**, because the remediation is completely different.
 
-Không chạy `JSON.SET` tự động với một key production tùy ý trong readiness probe. Probe write cần namespace thử nghiệm, TTL ngắn, key duy nhất và cleanup, hoặc được tách sang CI môi trường test. Với health check production read-only, có thể chỉ kiểm tra lệnh đọc/metadata được cho phép.
+Do not run `JSON.SET` automatically against an arbitrary production key inside a readiness probe. A write probe requires a test namespace, short TTL, unique key, and cleanup, or should be separated into CI in a test environment. For read-only production health checks, you may check only permitted read/metadata commands.
 
-## 10. TTL, schema và cập nhật dữ liệu khi có JSON
+## 10. TTL, Schema, and Data Updates with JSON
 
-### 10.1. TTL cấp key
+### 10.1. Key-Level TTL
 
-RedisJSON không tự biến mỗi path thành một Redis key có TTL riêng. TTL thông thường nằm ở **cấp key**:
+RedisJSON does not automatically turn each path into a separate Redis key with its own TTL. Standard TTL resides at the **key level**:
 
 ~~~redis
 JSON.SET app:lab:json:ttl $ '{"name":"Lan","points":10}'
@@ -441,94 +441,94 @@ JSON.SET app:lab:json:ttl $.points 15
 TTL app:lab:json:ttl
 ~~~
 
-Khi JSON document đang có TTL, sửa path bên trong thường không có nghĩa key tự được cấp lại 60 giây. Nhưng nếu key bị xóa/hết hạn rồi được tạo mới, nó không tự có TTL trừ khi ứng dụng đặt lại.
+When a JSON document already has a TTL, modifying an inner path normally does not mean the key is automatically reset to 60 seconds. However, if the key is deleted/expired and recreated, it will not automatically get a TTL unless the application sets it again.
 
-Hai lệnh tạo JSON và đặt `EXPIRE` riêng có khoảng lỗi nếu client bị ngắt giữa chừng. Khi yêu cầu “khởi tạo dữ liệu và TTL nguyên tử”, cần transaction/script hoặc cách phối hợp do phiên bản/kiến trúc hỗ trợ; không mặc định pipeline tương đương transaction.
+Two separate commands—creating the JSON and setting `EXPIRE`—leave an error window if the client disconnects in between. When “atomic data initialization and TTL” is required, use a transaction/script or coordination mechanism supported by the version/architecture; do not assume pipelining is equivalent to a transaction.
 
-### 10.2. Versioning khi thay định dạng
+### 10.2. Versioning When Changing Formats
 
-Nếu ứng dụng cũ lưu:
+If the legacy application stores:
 
 ~~~text
-app:profile:{u42}:v1 -> Redis String chứa JSON text
+app:profile:{u42}:v1 -> Redis String containing JSON text
 ~~~
 
-và ứng dụng mới muốn:
+and the new application wants:
 
 ~~~text
 app:profile:{u42}:v2 -> RedisJSON document
 ~~~
 
-nên dùng **key khác nhau** trong giai đoạn migration. Một reader cũ gọi `GET` trên key RedisJSON có thể gặp sai kiểu; một reader mới gọi `JSON.GET` trên String JSON cũ cũng có thể không đọc được.
+use **different keys** during the migration period. An old reader calling `GET` on a RedisJSON key may encounter a type mismatch; a new reader calling `JSON.GET` on an old String JSON key may also fail to read it.
 
-Lộ trình chuyển đổi cơ bản:
+Basic migration roadmap:
 
-1. Định nghĩa schema version và kiểu Redis cho v1/v2.
-2. Deploy reader biết xử lý cả hai định dạng.
-3. Xác nhận mọi endpoint/Redis node cần thiết hỗ trợ JSON và ACL.
-4. Backfill từ nguồn sự thật, giữ TTL theo quy tắc và xử lý revision.
-5. Chuyển đọc/ghi theo feature flag, theo dõi lỗi parse và fallback.
-6. Chỉ xóa v1 sau cửa sổ rollback và khi không còn client cũ.
+1. Define the schema version and Redis type for v1/v2.
+2. Deploy readers that know how to handle both formats.
+3. Confirm all required endpoints/Redis nodes support JSON and ACLs.
+4. Backfill from the source of truth, preserving TTL per policy and handling revisions.
+5. Switch reads/writes behind a feature flag, monitoring parse errors and fallbacks.
+6. Delete v1 only after the rollback window and once no legacy clients remain.
 
-Không chạy `JSON.SET` lên cùng key String JSON đang được dùng chung rồi hy vọng nó tự chuyển kiểu mà không ảnh hưởng reader cũ.
+Do not run `JSON.SET` on the same shared String JSON key and hope it automatically converts the type without affecting old readers.
 
-### 10.3. Cập nhật path không thay thế transaction nghiệp vụ
+### 10.3. Path Updates Do Not Replace Business Transactions
 
-Một lệnh `JSON.SET` theo path cập nhật một phần tài liệu trong phạm vi một lệnh server. Nhưng nếu nghiệp vụ gồm “kiểm tra điểm chưa vượt ngưỡng → tăng điểm → ghi log giao dịch ngoài Redis”, RedisJSON không tự tạo transaction xuyên dịch vụ.
+A `JSON.SET` command by path updates part of a document within the scope of a single server command. But if the business flow is “check points below threshold → increment points → write transaction log outside Redis”, RedisJSON does not automatically create cross-service transactions.
 
-Với concurrency, cần đánh giá revision/CAS, transaction Redis hoặc nguồn giao dịch có thẩm quyền. `JSON.NUMINCRBY` hữu ích cho thao tác tăng trường số trong một lệnh, nhưng retry sau timeout có thể **tăng hai lần** nếu thiếu idempotency theo event ID.
+For concurrency, evaluate revisions/CAS, Redis transactions, or an authoritative transaction source. `JSON.NUMINCRBY` is useful for incrementing a numeric field in one command, but retrying after a timeout can **double-increment** without idempotency by event ID.
 
-## 11. An toàn, giới hạn và hiệu năng khi xác minh JSON
+## 11. Safety, Limits, and Performance When Verifying JSON
 
-| Rủi ro | Vì sao đáng quan tâm | Cách xử lý |
+| Risk | Why it matters | Mitigation |
 |---|---|---|
-| Gọi probe trên production key | Có thể đọc hoặc thay đổi dữ liệu thật | Dùng key lab, quyền giới hạn và write probe có kiểm soát |
-| Nâng ACL quá rộng | Một chức năng nhỏ dẫn tới quyền admin không cần thiết | Least privilege theo lệnh và key prefix |
-| Không phân biệt 2 dạng JSON | Dẫn đến `WRONGTYPE` hoặc đọc sai schema | Namespace/version rõ ràng |
-| Không tính độ lớn document | JSON có thể tiêu tốn RAM và CPU đáng kể | Giới hạn payload, test theo kích thước thực |
-| Truy vấn JSONPath rộng | Có thể trả nhiều match hoặc response lớn | Chọn path cụ thể, giới hạn nhu cầu truy cập |
-| Dùng RedisJSON như database tìm kiếm | Không có index tự động chỉ vì lưu JSON | Kiểm tra/query engine riêng khi cần |
-| Thiếu TLS/ACL | Dữ liệu JSON có thể chứa thông tin nhạy cảm | TLS, ACL, bảo mật log và hạn chế truy cập |
-| Chỉ thử trên một node | Deploy/failover có thể chuyển tới môi trường khác | Kiểm tra topology và quy trình rollout |
-| Không kiểm tra serializer | Java có thể gửi JSON sai encoding/schema | UTF-8 và integration test |
-| JSON mới tạo không có TTL | Dữ liệu cache lưu lâu hơn chính sách | Đặt TTL cùng lifecycle và kiểm tra |
+| Probing on a production key | Can read or alter real data | Use lab keys, limited permissions, and controlled write probes |
+| Granting overly broad ACLs | A small feature leads to unnecessary admin rights | Least privilege by command and key prefix |
+| Failing to separate the 2 JSON formats | Causes `WRONGTYPE` or wrong schema reads | Clear namespaces/versions |
+| Ignoring document size | JSON can consume significant RAM and CPU | Cap payloads, test at realistic sizes |
+| Broad JSONPath queries | Can return many matches or large responses | Choose specific paths, limit access scope |
+| Using RedisJSON as a search database | No automatic indexing just from storing JSON | Provision a separate search/query engine when needed |
+| Missing TLS/ACL | JSON data may contain sensitive information | TLS, ACL, log protection, and access restrictions |
+| Testing on only one node | Deploy/failover may route to another environment | Verify topology and rollout procedures |
+| Not testing the serializer | Java may send wrong JSON encoding/schema | UTF-8 and integration tests |
+| Newly created JSON lacks TTL | Cached data persists longer than policy | Set TTL alongside lifecycle and verify |
 
-Về bộ nhớ: JSON document là một cấu trúc do chức năng JSON quản lý; mức RAM không nhất thiết bằng số byte của chuỗi JSON text khi `GET` hoặc `JSON.GET`. Hãy đo với dữ liệu mẫu bằng công cụ được server hỗ trợ và theo dõi `INFO memory`, p95/p99, CPU, replication và persistence.
+Regarding memory: a JSON document is a structure managed by the JSON feature; RAM usage is not necessarily equal to the byte count of the JSON text returned by `GET` or `JSON.GET`. Measure with sample data using server-supported tools and monitor `INFO memory`, p95/p99, CPU, replication, and persistence.
 
-Về quyền riêng tư: không dùng profile thật, token hoặc mật khẩu trong ví dụ. Nếu hệ thống có yêu cầu về xóa dữ liệu, cần kiểm soát cả key, snapshot, AOF, backup, log và hệ thống nguồn, không chỉ chạy `JSON.DEL`.
+Regarding privacy: do not use real profiles, tokens, or passwords in examples. If the system has data-deletion requirements, manage keys, snapshots, AOF, backups, logs, and source systems, not just `JSON.DEL`.
 
-## 12. Checklist nghiệm thu môi trường
+## 12. Environment Acceptance Checklist
 
-| Kiểm tra | Kỳ vọng |
+| Check | Expectation |
 |---|---|
-| Server endpoint | Đúng host, port, TLS, user và môi trường |
-| Phiên bản & bản phân phối | Có thông tin đủ để hiểu cách cung cấp JSON |
-| `COMMAND INFO JSON.GET` | Lệnh được nhận diện, nếu introspection được phép |
-| `MODULE LIST` | Có thể hỗ trợ chẩn đoán; không dùng làm bằng chứng duy nhất |
-| `JSON.GET` trên key test không tồn tại | Lệnh được thực thi, xử lý null như dự kiến |
-| `JSON.SET` trên namespace test | Chỉ khi có quyền và môi trường cho phép |
-| `JSON.GET key $` và `$.field` | Client hiểu đúng dạng phản hồi JSONPath |
-| ACL | Quyền lệnh và key phù hợp least privilege |
-| Schema & kiểu key | Không lẫn String JSON với RedisJSON |
-| TTL | Dữ liệu được giữ/xóa đúng thời điểm |
-| Java integration | Serializer, encoding, client version và error handling đúng |
-| Redis Cluster | Lệnh đi tới đúng node/slot, không phụ thuộc một node tình cờ |
-| Failover/upgrade | Khả năng JSON còn phù hợp sau thay đổi hạ tầng |
-| Observability | Có log/metric phân biệt thiếu lệnh, thiếu quyền, sai type và lỗi parse |
+| Server endpoint | Correct host, port, TLS, user, and environment |
+| Version & distribution | Enough information to understand how JSON is provided |
+| `COMMAND INFO JSON.GET` | Command recognized, if introspection is allowed |
+| `MODULE LIST` | Can assist diagnostics; not used as sole proof |
+| `JSON.GET` on nonexistent test key | Command executes, handles null as expected |
+| `JSON.SET` on test namespace | Only when permissions and environment allow |
+| `JSON.GET key $` and `$.field` | Client handles JSONPath response shape properly |
+| ACL | Command and key permissions follow least privilege |
+| Schema & key type | String JSON and RedisJSON are not mixed |
+| TTL | Data is retained/expired on schedule |
+| Java integration | Serializer, encoding, client version, and error handling are correct |
+| Redis Cluster | Commands route to the right node/slot, not dependent on an accidental node |
+| Failover/upgrade | JSON capabilities remain compatible after infrastructure changes |
+| Observability | Logs/metrics distinguish missing command, missing permission, wrong type, and parse error |
 
-Nếu bất kỳ điều kiện bắt buộc nào không đạt, ứng dụng không nên tự ý tạo hoặc chuyển đổi dữ liệu production. Hãy trả lỗi cấu hình rõ ràng hoặc dùng phương án fallback **đã được thiết kế và kiểm thử trước**.
+If any mandatory condition fails, the application must not arbitrarily create or convert production data. Return a clear configuration error or use a fallback **designed and tested beforehand**.
 
-## 13. Bài thực hành
+## 13. Hands-On Exercises
 
-### Bài 1 — Phân biệt hai cách lưu JSON
+### Exercise 1 — Distinguish Two Ways of Storing JSON
 
-Trong Redis lab, ghi `app:lab:json:text` bằng `SET` với một document JSON và dùng `TYPE`/`GET` để xác nhận là String. Sau đó, nếu server có RedisJSON, ghi `app:lab:json:doc` bằng `JSON.SET` và đọc bằng `JSON.GET`.
+In a lab Redis instance, write `app:lab:json:text` using `SET` with a JSON document and use `TYPE`/`GET` to confirm it is a String. Then, if the server has RedisJSON, write `app:lab:json:doc` using `JSON.SET` and read it using `JSON.GET`.
 
-**Yêu cầu:** giải thích vì sao hai key đều “chứa nội dung JSON” nhưng không thể luôn dùng cùng lệnh đọc/sửa.
+**Task:** explain why both keys “contain JSON content” yet cannot always use the same read/modify commands.
 
-### Bài 2 — Capability probe theo đúng thứ tự
+### Exercise 2 — Capability Probe in the Proper Order
 
-Thực hiện lần lượt:
+Execute in order:
 
 ~~~redis
 PING
@@ -539,11 +539,11 @@ MODULE LIST
 JSON.GET app:lab:json:probe:absent $
 ~~~
 
-**Yêu cầu:** lập bảng kết quả cho môi trường của bạn. Nếu `MODULE LIST` báo NOPERM nhưng `JSON.GET` hoạt động, bạn sẽ kết luận thế nào? Nếu `JSON.GET` báo unknown command, cần làm gì trước khi thay code Java?
+**Task:** build a result table for your environment. If `MODULE LIST` reports NOPERM while `JSON.GET` works, what would you conclude? If `JSON.GET` reports unknown command, what must be done before changing Java code?
 
-### Bài 3 — JSONPath và kiểm tra kiểu dữ liệu
+### Exercise 3 — JSONPath and Data Type Checks
 
-Chỉ khi có RedisJSON ở lab:
+Only when RedisJSON is available in the lab:
 
 ~~~redis
 JSON.SET app:lab:json:exercise $ '{"name":"Mai","points":3,"prefs":{"theme":"dark"}}'
@@ -554,49 +554,49 @@ JSON.GET app:lab:json:exercise $.points
 DEL app:lab:json:exercise
 ~~~
 
-**Yêu cầu:** giải thích cấu trúc phản hồi của JSONPath dạng `$` và cách client nhận biết match không tồn tại. Vì sao không nên luôn parse response `JSON.GET $.points` như một con số thô?
+**Task:** explain the response structure of `$`-style JSONPath and how a client detects no matches. Why shouldn't you always parse the `JSON.GET $.points` response as a raw number?
 
-### Bài 4 — Tình huống thiếu quyền
+### Exercise 4 — Missing Permission Scenario
 
-Ứng dụng có user ACL chỉ được chạy `GET` và `SET` trên `app:cache:*`. Redis server có RedisJSON nhưng `JSON.GET` trả `NOPERM`.
+An application has an ACL user allowed only to run `GET` and `SET` on `app:cache:*`. The Redis server has RedisJSON, yet `JSON.GET` returns `NOPERM`.
 
-**Yêu cầu:** phân tích nguyên nhân, đề xuất cách cấp quyền theo nguyên tắc tối thiểu, giải thích vì sao cài thêm module không giải quyết được lỗi quyền, và vì sao không nên dùng user admin trong ứng dụng.
+**Task:** analyze the root cause, propose least-privilege permission grants, explain why installing another module will not solve a permission error, and explain why an admin user should not be used in the application.
 
-### Bài 5 — Docker/CI dùng nhầm image
+### Exercise 5 — Docker/CI Using the Wrong Image
 
-Một developer chạy thử với gói Redis Stack, nhưng pipeline CI dùng image Redis core 7.x. Unit test JSON serializer vẫn PASS, integration test `JSON.SET` trên CI báo unknown command.
+A developer tests locally with Redis Stack, while the CI pipeline uses a core Redis 7.x image. JSON serializer unit tests still PASS, but the `JSON.SET` integration test in CI reports unknown command.
 
-**Yêu cầu:** xác định nguyên nhân gốc và đề xuất cách ghi rõ image/tag/digest, health check capability, integration test và hành vi fail fast.
+**Task:** identify the root cause and propose how to specify image/tag/digest, capability health checks, integration tests, and fail-fast behavior.
 
-### Bài 6 — Chuyển đổi String JSON sang RedisJSON
+### Exercise 6 — Migrating String JSON to RedisJSON
 
-Dịch vụ v1 dùng `SET profile:<id>:v1` và `GET`; v2 muốn `JSON.GET` theo path và tăng field số bằng `JSON.NUMINCRBY`.
+Service v1 uses `SET profile:<id>:v1` and `GET`; v2 wants path-based `JSON.GET` and numeric increments via `JSON.NUMINCRBY`.
 
-**Yêu cầu:** thiết kế key version, đọc fallback, xác minh capability JSON, ACL, TTL, xử lý revision và rollback. Giải thích vì sao không được thay kiểu của key v1 khi reader cũ còn chạy.
+**Task:** design key versioning, fallback reads, JSON capability verification, ACLs, TTL, revision handling, and rollback. Explain why you must not change the type of the v1 key while old readers are still running.
 
-### Bài 7 — Đánh giá deployment managed
+### Exercise 7 — Evaluating a Managed Deployment
 
-Một nhà cung cấp quảng bá “Redis-compatible”, trả `PING/PONG` và `INFO server` cho biết phiên bản mới, nhưng tài liệu dịch vụ không xác nhận `JSON.*`.
+A provider advertises “Redis-compatible”, responds to `PING/PONG`, and `INFO server` reports a recent version, but the service documentation does not confirm `JSON.*`.
 
-**Yêu cầu:** soạn checklist kiểm tra không phá dữ liệu, phân biệt lỗi unsupported và ACL, và chọn giải pháp tạm bằng Redis String/Hash khi nghiệp vụ cho phép.
+**Task:** draft a non-destructive verification checklist, distinguish unsupported errors from ACL errors, and choose an interim solution using Redis String/Hash when business requirements allow.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Vì sao Redis lưu được JSON bằng `SET` nhưng chưa chắc hỗ trợ `JSON.GET`?
-2. `redis_version` có đủ để kết luận RedisJSON được bật trên một endpoint không?
-3. Redis core, Redis Stack, RedisJSON module và Redis 8 tích hợp JSON khác nhau ở điểm nào?
-4. Vì sao `MODULE LIST` có thể không phải bằng chứng duy nhất cho khả năng JSON?
-5. `COMMAND INFO JSON.GET` trả thông tin lệnh nhưng `JSON.GET` vẫn báo `NOPERM` thì phải kiểm tra điều gì?
-6. Nếu `JSON.GET key $` trả nil cho key không tồn tại, có chứng minh quyền `JSON.SET` không?
-7. Vì sao `TYPE` của String JSON và tài liệu RedisJSON không nên bị hiểu là một loại?
-8. Cú pháp `$` và `$.points` dùng để làm gì? Dạng JSONPath có thể trả array trong những trường hợp nào?
-9. RedisJSON có tự tạo index để tìm tất cả user có cùng country không?
-10. Vì sao dependency Jedis hỗ trợ hàm JSON không thể thay thế JSON capability ở Redis server?
-11. Khi chuyển String JSON sang RedisJSON, tại sao cần version key và kế hoạch tương thích?
-12. `JSON.SET` sửa path có đảm bảo transaction với database bên ngoài không?
-13. Vì sao `PFCOUNT`, `ZSCORE` hoặc các lệnh Redis core khác không chứng minh có RedisJSON?
-14. Với Redis Cluster hoặc managed service, tại sao phải xác minh đúng endpoint, quyền và topology?
-15. Một write probe trong production nên có những giới hạn nào, và khi nào nên không chạy write probe?
-16. Nếu ứng dụng hỗ trợ fallback String JSON, điều kiện nào phải được bảo đảm để không đọc/ghi nhầm schema?
+1. Why can Redis store JSON with `SET` yet not necessarily support `JSON.GET`?
+2. Is `redis_version` enough to conclude that RedisJSON is enabled on an endpoint?
+3. How do core Redis, Redis Stack, the RedisJSON module, and Redis 8 with built-in JSON differ?
+4. Why might `MODULE LIST` not be the sole proof of JSON capability?
+5. If `COMMAND INFO JSON.GET` returns command info but `JSON.GET` still reports `NOPERM`, what should you check?
+6. If `JSON.GET key $` returns nil for a nonexistent key, does that prove `JSON.SET` permission?
+7. Why shouldn't the `TYPE` of a JSON String and a RedisJSON document be treated as the same type?
+8. What are `$` and `$.points` used for? Under what circumstances can JSONPath return an array?
+9. Does RedisJSON automatically create an index to find all users with the same country?
+10. Why can't a Jedis dependency with JSON methods substitute for JSON capability on the Redis server?
+11. When migrating String JSON to RedisJSON, why are key versioning and a compatibility plan needed?
+12. Does a path-updating `JSON.SET` guarantee a transaction with an external database?
+13. Why do `PFCOUNT`, `ZSCORE`, or other core Redis commands not prove RedisJSON is present?
+14. With Redis Cluster or managed services, why must you verify the exact endpoint, permissions, and topology?
+15. What limits should a production write probe have, and when should you avoid running write probes?
+16. If an application supports a String JSON fallback, what conditions must be guaranteed to avoid reading/writing the wrong schema?
 
-**Ghi nhớ:** “**Redis lưu được JSON text**” không đồng nghĩa “**server hỗ trợ RedisJSON**”. Khả năng thực tế phụ thuộc **bản phân phối, phiên bản, cách cung cấp tính năng, endpoint, ACL và lệnh cụ thể**. Xác minh theo chuỗi: **đúng kết nối → đúng lệnh → đúng quyền → đúng key/path → đúng hành vi**. Không dựa riêng vào phiên bản hoặc `MODULE LIST`; chỉ bật chức năng JSON trong ứng dụng sau khi đã kiểm tra và có chiến lược TTL, schema, rollback, quan sát phù hợp.
+**Key takeaway:** “**Redis can store JSON text**” does not mean “**the server supports RedisJSON**”. Actual capability depends on the **distribution, version, how features are provided, endpoint, ACLs, and specific commands**. Verify along the chain: **right connection → right commands → right permissions → right key/path → right behavior**. Do not rely solely on version or `MODULE LIST`; enable JSON features in the application only after verifying them and establishing proper TTL, schema, rollback, and observability strategies.

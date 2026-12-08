@@ -1,98 +1,98 @@
-# Hành trình gói tin giữa hai tiến trình qua nhiều thiết bị mạng
+# Packet Journey Between Two Processes Across Multiple Network Devices
 
-Khi một ứng dụng gửi dữ liệu đến ứng dụng chạy trên máy khác, dữ liệu phải đi qua nhiều lớp của hệ điều hành và nhiều thiết bị mạng. Tiến trình gửi chỉ làm việc với socket và dữ liệu ứng dụng; nó không trực tiếp chọn từng dây mạng hay địa chỉ MAC trên toàn tuyến. Hệ điều hành đóng gói dữ liệu theo các giao thức, card mạng truyền tín hiệu lên đường truyền, switch chuyển frame trong mạng cục bộ và router chuyển tiếp gói IP giữa các mạng. Ở đầu kia, hệ điều hành nhận dữ liệu, tháo các lớp đóng gói và chuyển nội dung đến đúng socket của tiến trình đích.
+When an application sends data to an application running on another machine, the data must pass through multiple operating system layers and multiple network devices. The sending process works only with sockets and application data; it does not directly choose every cable or MAC address along the entire route. The operating system encapsulates data according to protocols, the network card transmits signals onto the medium, switches forward frames inside the local network, and routers forward IP packets between networks. At the other end, the operating system receives the data, strips off the encapsulation layers, and delivers the contents to the destination process's socket.
 
-Bài học này theo dõi một kết nối từ lúc tiến trình gửi gọi API socket cho đến khi tiến trình nhận đọc được dữ liệu. Qua hành trình đó, ta phân biệt vai trò của tiến trình, cổng, địa chỉ IP, địa chỉ MAC, switch, router, DNS, TCP và UDP; đồng thời hiểu vì sao địa chỉ MAC thay đổi theo từng chặng trong khi địa chỉ IP thường giữ nguyên từ đầu đến cuối.
+This lesson traces a connection from the moment a sending process calls a socket API until the receiving process reads the data. Along that journey, we distinguish the roles of processes, ports, IP addresses, MAC addresses, switches, routers, DNS, TCP, and UDP, and understand why MAC addresses change hop by hop while IP addresses typically remain unchanged end-to-end.
 
-## 1. Bối cảnh: hai tiến trình ở hai mạng khác nhau
+## 1. Context: Two Processes on Different Networks
 
-Giả sử một máy khách chạy tiến trình trình duyệt và một máy chủ chạy tiến trình cung cấp dịch vụ HTTPS. Để dễ theo dõi, dùng các địa chỉ thuộc dải dành riêng cho tài liệu:
+Suppose a client machine runs a browser process and a server machine runs a process providing an HTTPS service. For clarity, we use documentation-reserved address ranges:
 
-- Máy khách: IP `192.0.2.10/24`, cổng tạm thời TCP `51514`.
-- Cổng mặc định của mạng máy khách: `192.0.2.1`.
-- Máy chủ: IP `198.51.100.20/24`, cổng dịch vụ TCP `443`.
-- Giữa hai mạng có các switch và router; ví dụ chỉ vẽ một router trung gian để đơn giản hóa.
+- Client: IP `192.0.2.10/24`, ephemeral TCP port `51514`.
+- Client network default gateway: `192.0.2.1`.
+- Server: IP `198.51.100.20/24`, TCP service port `443`.
+- Switches and routers sit between the two networks; the example draws a simplified intermediate router.
 
-Các địa chỉ trên chỉ minh họa, không phải địa chỉ máy chủ có thể truy cập trên Internet. Địa chỉ IP xác định giao diện mạng ở lớp Internet; cổng TCP xác định điểm cuối vận chuyển mà hệ điều hành dùng để phân phối dữ liệu cho socket. Một kết nối TCP thường được nhận diện bằng bộ bốn (địa chỉ IP nguồn, cổng nguồn, địa chỉ IP đích, cổng đích), cùng giao thức vận chuyển.
+These addresses are illustrative only and are not reachable servers on the Internet. The IP address identifies the network interface at the Internet layer; the TCP port identifies the transport endpoint used by the operating system to deliver data to the socket. A TCP connection is typically identified by the 4-tuple (source IP address, source port, destination IP address, destination port) plus transport protocol.
 
 ```mermaid
 flowchart LR
-  subgraph LAN_A["Mạng máy khách"]
-    P1["Tiến trình gửi"] --> OS1["Socket và TCP/IP"]
-    OS1 --> NIC1["NIC máy khách"]
+  subgraph LAN_A["Client network"]
+    P1["Sending process"] --> OS1["Socket and TCP/IP"]
+    OS1 --> NIC1["Client NIC"]
     NIC1 --> SW1["Switch"]
   end
-  SW1 --> R1["Router / cổng mặc định"]
-  R1 --> R2["Router mạng trung gian"]
-  R2 --> SW2["Switch mạng máy chủ"]
-  subgraph LAN_B["Mạng máy chủ"]
-    NIC2["NIC máy chủ"] --> OS2["IP / TCP và socket"]
-    OS2 --> P2["Tiến trình nhận"]
+  SW1 --> R1["Router / default gateway"]
+  R1 --> R2["Intermediate network router"]
+  R2 --> SW2["Server network switch"]
+  subgraph LAN_B["Server network"]
+    NIC2["Server NIC"] --> OS2["IP / TCP and socket"]
+    OS2 --> P2["Receiving process"]
   end
   SW2 --> NIC2
 ```
 
-Một tuyến Internet thực tế có thể đi qua nhiều router, mạng nhà cung cấp, thiết bị cân bằng tải, tường lửa hoặc hệ thống NAT. Đường đi từ máy khách đến máy chủ cũng có thể khác đường về.
+A real-world Internet route may pass through many routers, provider networks, load balancers, firewalls, or NAT systems. The path from client to server may also differ from the return path.
 
-## 2. Tiến trình bắt đầu gửi dữ liệu qua socket
+## 2. The Process Starts Sending Data via a Socket
 
-Ứng dụng thường dùng API socket để giao tiếp qua mạng. Với TCP, phía máy chủ tạo socket, gắn (bind) vào địa chỉ/cổng phù hợp và gọi `listen()` để chờ kết nối. Phía máy khách tạo socket và gọi `connect()` đến địa chỉ IP cùng cổng dịch vụ. Khi phân giải tên miền, ứng dụng hoặc thư viện hệ thống có thể hỏi DNS để tìm địa chỉ IP trước khi kết nối.
+Applications typically use the socket API to communicate over a network. With TCP, the server creates a socket, binds it to an appropriate address/port, and calls `listen()` to wait for connections. The client creates a socket and calls `connect()` to the IP address and service port. When resolving a domain name, the application or system library may query DNS to find the IP address before connecting.
 
-Một luồng thao tác điển hình:
+A typical sequence of operations:
 
-1. Máy chủ tạo socket TCP và lắng nghe trên cổng 443.
-2. Máy khách xác định địa chỉ IP của máy chủ, trực tiếp hoặc qua DNS.
-3. Máy khách gọi `connect()`; hệ điều hành chọn địa chỉ nguồn và một cổng tạm thời phù hợp.
-4. TCP thực hiện bắt tay ba bước để thiết lập kết nối.
-5. Ứng dụng gửi dữ liệu bằng `send()` hoặc `write()`; phía nhận lấy dữ liệu bằng `recv()` hoặc `read()`.
+1. The server creates a TCP socket and listens on port 443.
+2. The client determines the server's IP address, directly or via DNS.
+3. The client calls `connect()`; the OS selects a source address and an appropriate ephemeral port.
+4. TCP performs the three-way handshake to establish the connection.
+5. The application sends data via `send()` or `write()`; the receiver reads data via `recv()` or `read()`.
 
-Ứng dụng thao tác với một luồng byte của TCP. Một lần gọi `write()` không tương ứng bắt buộc với một segment TCP hay một gói IP. Hệ điều hành có thể gom nhiều lần ghi, chia dữ liệu thành nhiều segment hoặc phối hợp với tính năng offload của NIC. TCP bảo toàn thứ tự byte, nhưng không giữ ranh giới thông điệp mà ứng dụng tự chia.
+The application interacts with a TCP byte stream. One `write()` call does not necessarily correspond to one TCP segment or one IP packet. The OS may coalesce multiple writes, split data into multiple segments, or coordinate with NIC offload features. TCP preserves byte order, yet does not preserve application-defined message boundaries.
 
-Với UDP, ứng dụng gửi từng datagram bằng `sendto()` hoặc API tương đương. UDP không cần thiết lập kết nối trước, không tự đảm bảo giao hàng, thứ tự hay truyền lại. Ứng dụng dùng UDP phải tự xử lý những yêu cầu đó nếu cần.
+With UDP, the application sends individual datagrams using `sendto()` or an equivalent API. UDP requires no prior connection setup and does not automatically guarantee delivery, ordering, or retransmission. Applications using UDP must implement those requirements themselves if needed.
 
-## 3. DNS tìm địa chỉ IP trước khi gửi
+## 3. DNS Resolves the IP Address Before Sending
 
-Người dùng thường nhập tên như `service.example` thay vì nhớ địa chỉ IP. DNS là hệ thống phân giải tên thành bản ghi địa chỉ và nhiều loại thông tin khác. Ứng dụng có thể lấy kết quả từ cache, bộ phân giải của hệ điều hành hoặc gửi truy vấn đến DNS resolver đã cấu hình.
+Users typically enter a name like `service.example` rather than memorizing IP addresses. DNS is the system that resolves names into address records and other information. An application may retrieve results from a cache, the OS resolver, or by querying a configured DNS resolver.
 
-DNS là bước hỗ trợ tìm đích, không phải thiết bị chuyển tiếp dữ liệu ứng dụng. Sau khi có địa chỉ IP, gói tin IP được định tuyến dựa trên địa chỉ đó. Kết quả DNS có thể chứa nhiều địa chỉ IPv4/IPv6; ứng dụng và hệ điều hành có thể thử hoặc lựa chọn địa chỉ theo chính sách riêng.
+DNS is a lookup step to locate the destination, not a device forwarding application data. Once the IP address is obtained, IP packets are routed based on that address. DNS responses may contain multiple IPv4/IPv6 addresses; applications and operating systems may try or choose addresses according to their own policies.
 
-Nếu DNS lỗi, ứng dụng có thể không tìm được địa chỉ để bắt đầu kết nối dù tuyến IP đến máy chủ vẫn hoạt động. Ngược lại, phân giải DNS thành công không chứng minh máy chủ đang lắng nghe hoặc đường truyền đến máy chủ không bị chặn.
+If DNS fails, the application cannot find the address to initiate a connection even if the IP path to the server is healthy. Conversely, successful DNS resolution does not prove the server is listening or that the network path is unblocked.
 
-## 4. Bắt tay TCP tạo kết nối đầu cuối
+## 4. The TCP Handshake Establishes the End-to-End Connection
 
-Trước khi truyền dữ liệu ứng dụng qua TCP, hai đầu thường thực hiện bắt tay ba bước:
+Before exchanging application data over TCP, both endpoints typically perform a three-way handshake:
 
 ```mermaid
 sequenceDiagram
-  participant C as Máy khách
-  participant S as Máy chủ
+  participant C as Client
+  participant S as Server
   C->>S: SYN (seq = x)
   S->>C: SYN-ACK (seq = y, ack = x+1)
   C->>S: ACK (ack = y+1)
-  Note over C,S: Kết nối TCP được thiết lập
-  C->>S: Dữ liệu ứng dụng
-  S-->>C: ACK xác nhận byte đã nhận
+  Note over C,S: TCP connection established
+  C->>S: Application data
+  S-->>C: ACK confirming received bytes
 ```
 
-- **SYN:** máy khách đề nghị mở kết nối và gửi số thứ tự ban đầu.
-- **SYN-ACK:** máy chủ xác nhận yêu cầu và gửi số thứ tự ban đầu của phía mình.
-- **ACK:** máy khách xác nhận phản hồi của máy chủ.
+- **SYN:** the client proposes opening a connection and sends its initial sequence number.
+- **SYN-ACK:** the server acknowledges the request and sends its own initial sequence number.
+- **ACK:** the client acknowledges the server's response.
 
-Bắt tay cũng thương lượng hoặc trao đổi một số tham số như MSS và cửa sổ nhận. Sau khi kết nối được thiết lập, TCP đánh số byte, xác nhận dữ liệu đã nhận và truyền lại khi phát hiện mất dữ liệu. Cơ chế điều khiển luồng giúp bên gửi không làm tràn bộ đệm của bên nhận; điều khiển tắc nghẽn điều chỉnh tốc độ gửi theo tình trạng mạng.
+The handshake also negotiates or exchanges parameters such as MSS and receive window. Once established, TCP numbers bytes, acknowledges received data, and retransmits when loss is detected. Flow control prevents the sender from overflowing the receiver's buffer; congestion control adjusts sending rate according to network conditions.
 
-TCP là giao thức đầu cuối giữa hai socket. Các router thông thường chuyển tiếp gói IP mà không tham gia vào việc xác nhận từng byte TCP.
+TCP is an end-to-end protocol between two sockets. Ordinary routers forward IP packets without participating in acknowledging individual TCP bytes.
 
-## 5. Đóng gói dữ liệu qua các lớp
+## 5. Encapsulating Data Through the Layers
 
-Khi tiến trình gửi ghi dữ liệu vào socket, hệ điều hành đưa dữ liệu qua ngăn xếp giao thức. Mỗi lớp thêm thông tin điều khiển của mình; tại đầu nhận, các lớp tương ứng tháo bỏ phần thông tin đó.
+When the sending process writes data to a socket, the OS passes the data down the protocol stack. Each layer adds its own control information; at the receiver, corresponding layers strip that information off.
 
-| Thành phần | Dữ liệu được mang | Vai trò |
+| Component | Carried data | Role |
 |---|---|---|
-| Dữ liệu ứng dụng | HTTP request, nội dung hoặc thông điệp ứng dụng | Ý nghĩa mà ứng dụng trao đổi |
-| TCP segment hoặc UDP datagram | Header vận chuyển và dữ liệu ứng dụng | Cổng nguồn/đích; với TCP còn có số thứ tự, ACK, cửa sổ và cờ điều khiển |
-| IP packet (datagram) | Header IP và dữ liệu vận chuyển | Địa chỉ IP nguồn/đích, TTL hoặc Hop Limit, thông tin phân mảnh và giao thức kế tiếp |
-| Link-layer frame | Header/trailer của liên kết và gói IP | Địa chỉ lớp liên kết trên chặng hiện tại, loại payload và kiểm tra lỗi frame tùy công nghệ |
-| Tín hiệu trên môi trường | Bit được mã hóa thành tín hiệu điện, quang hoặc vô tuyến | Truyền dữ liệu qua cáp đồng, cáp quang hoặc sóng vô tuyến |
+| Application data | HTTP request, payload, or application message | Meaning exchanged by applications |
+| TCP segment or UDP datagram | Transport header and application data | Source/destination ports; TCP also includes sequence numbers, ACK, window, and control flags |
+| IP packet (datagram) | IP header and transport data | Source/destination IP addresses, TTL or Hop Limit, fragmentation info, and next protocol |
+| Link-layer frame | Link header/trailer and IP packet | Link-layer addresses for the current hop, payload type, and frame error checking depending on technology |
+| Signals on the medium | Bits encoded as electrical, optical, or radio signals | Transmits data across copper cable, optical fiber, or radio waves |
 
 ```text
 +---------------------------+
@@ -102,198 +102,197 @@ Khi tiến trình gửi ghi dữ liệu vào socket, hệ điều hành đưa d�
 |  |  +-----------------+ | |
 |  |  | TCP segment     | | |
 |  |  |  +------------+ | | |
-|  |  |  | Dữ liệu app| | | |
+|  |  |  | App data   | | | |
 |  |  |  +------------+ | | |
 |  |  +-----------------+ | |
 |  +----------------------+ |
 +---------------------------+
 ```
 
-Tên gọi “gói tin” đôi khi được dùng chung trong hội thoại. Khi cần chính xác, hãy nói rõ đang nhắc đến frame lớp liên kết, IP packet, TCP segment hay UDP datagram. Các đơn vị này nằm lồng nhau trong quá trình đóng gói, nhưng không nhất thiết có quan hệ một-một ở mọi lần gửi.
+The term "packet" is sometimes used loosely in conversation. When precision matters, specify whether you mean a link-layer frame, IP packet, TCP segment, or UDP datagram. These units nest inside one another during encapsulation, yet do not necessarily have a strict one-to-one mapping on every send.
 
-## 6. Máy gửi tìm chặng kế tiếp
+## 6. The Sender Finds the Next Hop
 
-Máy khách biết IP đích là `198.51.100.20`, nhưng trước khi gửi frame nó phải xác định gói IP cần đi ra giao diện nào và thiết bị kế tiếp trên liên kết là ai. Hệ điều hành tra bảng định tuyến (routing table) để chọn tuyến phù hợp theo địa chỉ đích, độ dài tiền tố, metric và các quy tắc định tuyến khác.
+The client knows the destination IP is `198.51.100.20`, but before sending a frame it must determine which outgoing interface the IP packet should use and who the next device on the link is. The OS looks up its routing table to choose the matching route by destination address, prefix length, metric, and other routing rules.
 
-Với ví dụ trên, máy khách có địa chỉ `192.0.2.10/24`. Địa chỉ máy chủ không thuộc mạng `192.0.2.0/24`, vì vậy máy khách gửi gói đến cổng mặc định `192.0.2.1`. Cổng mặc định là router giúp máy khách đi đến các mạng ngoài mạng cục bộ.
+In our example, the client has address `192.0.2.10/24`. The server's address is not in `192.0.2.0/24`, so the client sends the packet to default gateway `192.0.2.1`. The default gateway is the router enabling the client to reach networks outside the local network.
 
-Máy khách cần biết địa chỉ lớp liên kết của router trên LAN. Trong Ethernet IPv4, nó dùng ARP để hỏi địa chỉ MAC tương ứng với IP `192.0.2.1`. Nếu đã có thông tin trong neighbor cache thì có thể dùng ngay, không cần hỏi lại. Với IPv6, cơ chế Neighbor Discovery (NDP) dựa trên ICMPv6 được dùng thay ARP.
+The client must know the link-layer address of the router on the LAN. On IPv4 Ethernet, it uses ARP to ask for the MAC address corresponding to IP `192.0.2.1`. If an entry already exists in the neighbor cache, it can be used immediately without re-querying. On IPv6, Neighbor Discovery (NDP) over ICMPv6 replaces ARP.
 
-Điểm then chốt: máy khách cần MAC của **next hop** trên liên kết cục bộ, không cần MAC của máy chủ ở mạng xa. MAC không được định tuyến xuyên Internet như địa chỉ IP.
+Key takeaway: the client needs the MAC of the **next hop** on the local link, not the MAC of the remote server. MAC addresses are not routed across the Internet like IP addresses.
 
-## 7. Switch chuyển frame trong mạng cục bộ
+## 7. The Switch Forwards Frames Within the Local Network
 
-Sau khi có MAC của cổng mặc định, máy khách tạo frame Ethernet. Trong ví dụ:
+Once it has the default gateway's MAC, the client builds an Ethernet frame. In our example:
 
-- MAC nguồn: MAC của NIC máy khách.
-- MAC đích: MAC của giao diện router nối vào LAN máy khách.
-- Payload: IP packet có IP nguồn `192.0.2.10` và IP đích `198.51.100.20`.
+- Source MAC: MAC of the client NIC.
+- Destination MAC: MAC of the router interface connected to the client LAN.
+- Payload: IP packet with source IP `192.0.2.10` and destination IP `198.51.100.20`.
 
-Switch lớp 2 đọc địa chỉ MAC nguồn để học MAC đó đang nằm ở cổng nào, rồi tra bảng MAC/CAM để tìm cổng đi ra ứng với MAC đích. Nếu biết cổng đích, switch chuyển frame đến cổng đó. Nếu chưa biết MAC đích, switch có thể flood frame trong phạm vi VLAN, trừ cổng nhận, để tìm thiết bị đích. Switch cũng xử lý broadcast trong miền quảng bá tương ứng.
+A Layer 2 switch reads the source MAC to learn which port that MAC resides on, then checks its MAC/CAM table to find the outgoing port for the destination MAC. If the outgoing port is known, the switch forwards the frame to that port. If the destination MAC is unknown, the switch may flood the frame within the VLAN, excluding the ingress port, to locate the destination device. The switch also handles broadcasts within the corresponding broadcast domain.
 
-Switch thông thường không thay địa chỉ IP nguồn hoặc IP đích. Nó chuyển frame trong cùng miền lớp liên kết. VLAN có thể chia một hạ tầng switch vật lý thành nhiều miền quảng bá logic; việc đi từ VLAN này sang VLAN khác cần chức năng định tuyến lớp 3.
+An ordinary switch does not alter source or destination IP addresses. It moves frames within the same link-layer domain. VLANs can divide one physical switch infrastructure into multiple logical broadcast domains; moving from one VLAN to another requires Layer 3 routing.
 
-Nếu máy gửi và máy nhận cùng mạng con, switch có thể chuyển frame trực tiếp đến MAC của máy nhận. Khi hai máy ở hai mạng IP khác nhau như ví dụ, frame đầu tiên được gửi đến MAC của router.
+If sender and receiver are on the same subnet, the switch can forward frames directly to the receiver's MAC. When the two machines are on different IP networks as in this example, the first frame is sent to the router's MAC.
 
-## 8. Router chuyển tiếp gói IP qua từng chặng
+## 8. Routers Forward IP Packets Hop by Hop
 
-Khi frame đến router, router kiểm tra frame và lấy IP packet bên trong. Router không tiếp tục chuyển nguyên frame Ethernet đầu vào sang mạng kế tiếp. Thay vào đó, nó xử lý gói IP:
+When the frame arrives at the router, the router checks the frame and extracts the inner IP packet. The router does not forward the incoming Ethernet frame unchanged onto the next network. Instead, it processes the IP packet:
 
-1. Kiểm tra header IP và các điều kiện chuyển tiếp.
-2. Giảm TTL của IPv4 hoặc Hop Limit của IPv6.
-3. Tra bảng định tuyến để xác định next hop và giao diện đi ra.
-4. Nếu cần, phân giải địa chỉ lớp liên kết của next hop trên mạng kế tiếp.
-5. Đóng IP packet vào một frame mới phù hợp với liên kết đi ra rồi truyền tiếp.
+1. Checks the IP header and forwarding conditions.
+2. Decrements IPv4 TTL or IPv6 Hop Limit.
+3. Consults the routing table to determine the next hop and outgoing interface.
+4. Resolves the link-layer address of the next hop on the next network if needed.
+5. Encapsulates the IP packet into a new frame suited to the outgoing link and transmits it.
 
-Vì router tạo frame mới trên mỗi chặng, MAC nguồn và MAC đích thường thay đổi sau mỗi lần qua router. Địa chỉ IP nguồn và đích thường giữ nguyên từ máy gửi đến máy nhận, trừ khi có NAT, tunnel hoặc cơ chế chuyển đổi địa chỉ khác.
+Because routers build a new frame on each hop, source and destination MAC addresses typically change after crossing each router. Source and destination IP addresses generally stay intact from sender to receiver, unless NAT, tunnels, or other address translation mechanisms intervene.
 
 ```mermaid
 flowchart LR
-  A["Máy khách"] -->|"Frame A: MAC máy khách → MAC router 1"| R1["Router 1"]
-  R1 -->|"Frame B: MAC router 1 → MAC router 2"| R2["Router 2"]
-  R2 -->|"Frame C: MAC router 2 → MAC máy chủ"| B["Máy chủ"]
-  A -.->|"IP nguồn/đích của gói thường giữ nguyên"| B
+  A["Client"] -->|"Frame A: Client MAC → Router 1 MAC"| R1["Router 1"]
+  R1 -->|"Frame B: Router 1 MAC → Router 2 MAC"| R2["Router 2"]
+  R2 -->|"Frame C: Router 2 MAC → Server MAC"| B["Server"]
+  A -.->|"Packet source/dest IPs usually remain unchanged"| B
 ```
 
-Mỗi router thực hiện quyết định chuyển tiếp độc lập dựa trên bảng định tuyến của nó. Tuyến về có thể khác tuyến đi do chính sách định tuyến, cân bằng tải hoặc cấu trúc mạng. Nếu TTL/Hop Limit giảm về 0, router loại bỏ gói; với IPv4, thiết bị thường có thể gửi ICMP Time Exceeded về nguồn.
+Each router makes independent forwarding decisions based on its routing table. The return route may differ from the outbound route due to routing policies, load balancing, or network topology. If TTL/Hop Limit reaches 0, the router drops the packet; with IPv4, the device can typically send ICMP Time Exceeded back to the source.
 
-Router thường hoạt động ở lớp mạng, còn switch Ethernet thông thường hoạt động ở lớp liên kết. Thiết bị đa chức năng có thể đảm nhiệm cả hai vai trò, vì vậy nên phân biệt theo chức năng đang thực hiện thay vì chỉ dựa vào tên thiết bị.
+Routers generally operate at the network layer, while ordinary Ethernet switches operate at the data link layer. Multi-function devices can perform both roles, so distinguish them by the function being performed rather than solely by device name.
 
-## 9. NAT và tường lửa có thể tác động lên hành trình
+## 9. NAT and Firewalls Can Affect the Journey
 
-Trong nhiều mạng gia đình và doanh nghiệp, router biên thực hiện NAT (Network Address Translation). Ví dụ, nhiều máy có địa chỉ IP riêng có thể dùng chung một địa chỉ IPv4 công cộng. Với NAT có dịch cổng (NAPT/PAT), thiết bị biên có thể thay địa chỉ IP nguồn và cổng nguồn, đồng thời cập nhật các checksum liên quan.
+In many home and enterprise networks, an edge router performs NAT (Network Address Translation). For instance, multiple machines with private IP addresses may share one public IPv4 address. With port-translating NAT (NAPT/PAT), the edge device may rewrite both source IP and source port while updating related checksums.
 
-Minh họa:
+Illustration:
 
-| Vị trí | IP nguồn:cổng | IP đích:cổng |
+| Location | Source IP:port | Destination IP:port |
 |---|---|---|
-| Trước NAT | `192.0.2.10:51514` | `198.51.100.20:443` |
-| Sau NAT ví dụ | `203.0.113.5:62001` | `198.51.100.20:443` |
+| Before NAT | `192.0.2.10:51514` | `198.51.100.20:443` |
+| Example after NAT | `203.0.113.5:62001` | `198.51.100.20:443` |
 
-Địa chỉ `203.0.113.5` cũng thuộc dải dành riêng cho tài liệu. Ví dụ chỉ minh họa việc NAT đổi địa chỉ và cổng nguồn. Thiết bị NAT thường lưu trạng thái ánh xạ để dịch gói phản hồi về đúng máy nội bộ.
+`203.0.113.5` also belongs to a documentation-reserved range. The example simply illustrates NAT rewriting source address and port. NAT devices maintain mapping state to translate returning response packets back to the right internal machine.
 
-Tường lửa có thể lọc theo địa chỉ, cổng, giao thức, trạng thái kết nối hoặc quy tắc ứng dụng. Một gói có tuyến hợp lệ vẫn có thể bị tường lửa loại bỏ. Thiết bị cân bằng tải hoặc proxy có thể kết thúc kết nối TCP ở một điểm rồi tạo kết nối mới đến máy chủ phía sau; khi đó có hai kết nối vận chuyển riêng, không phải một kết nối TCP duy nhất xuyên suốt.
+Firewalls may filter by address, port, protocol, connection state, or application rules. A packet with a valid route can still be dropped by a firewall. Load balancers or proxies may terminate a TCP connection at one point and initiate a new connection to backend servers; in that case there are two separate transport connections rather than a single continuous end-to-end TCP connection.
 
-## 10. Máy chủ nhận frame và giao dữ liệu cho đúng tiến trình
+## 10. The Server Receives the Frame and Delivers Data to the Right Process
 
-Khi frame đến NIC của máy chủ, card mạng kiểm tra frame và chuyển dữ liệu vào bộ nhớ theo cơ chế DMA đã được driver thiết lập. Hệ điều hành xử lý dữ liệu nhận, thường kết hợp ngắt và cơ chế thăm dò như NAPI trên Linux để xử lý hiệu quả khi lưu lượng lớn.
+When a frame reaches the server's NIC, the card validates the frame and transfers data into memory via DMA set up by the driver. The OS processes received data, typically combining interrupts and polling mechanisms such as NAPI on Linux for efficient handling under high traffic.
 
-Luồng xử lý khái quát:
+High-level receive flow:
 
-1. NIC nhận frame và thông báo cho hệ điều hành theo cơ chế phần cứng/driver.
-2. Hệ điều hành kiểm tra và tháo header lớp liên kết.
-3. IP xử lý packet, kiểm tra địa chỉ đích và chuyển payload lên giao thức vận chuyển.
-4. TCP kiểm tra segment, xử lý số thứ tự, ACK, truyền lại nếu cần và đưa byte vào receive buffer của socket.
-5. Hệ điều hành xác định socket phù hợp dựa trên giao thức, địa chỉ IP và cổng; với TCP còn xét thông tin kết nối.
-6. Tiến trình đang chờ có thể đọc byte bằng `recv()` hoặc `read()`.
+1. The NIC receives the frame and notifies the OS via hardware/driver mechanisms.
+2. The OS inspects and strips the link-layer header.
+3. IP processes the packet, verifies the destination address, and passes payload up to the transport protocol.
+4. TCP validates the segment, processes sequence numbers, ACKs, and retransmissions if needed, and places bytes into the socket's receive buffer.
+5. The OS locates the matching socket using protocol, IP addresses, and ports; for TCP, connection state is also matched.
+6. The waiting process reads bytes via `recv()` or `read()`.
 
-Với máy chủ TCP, socket lắng nghe nhận yêu cầu kết nối mới. Sau khi bắt tay thành công, `accept()` trả về một socket kết nối riêng để trao đổi dữ liệu với máy khách. Nhiều kết nối có thể cùng dùng cổng dịch vụ 443 vì mỗi kết nối có bộ địa chỉ/cổng nguồn và đích riêng.
+On a TCP server, a listening socket accepts incoming connection requests. After a successful handshake, `accept()` returns a dedicated connected socket for exchanging data with that client. Many connections can share service port 443 because each connection has its own 4-tuple of source/destination addresses and ports.
 
-Nếu dữ liệu được bảo vệ bằng TLS, lớp TLS trong tiến trình hoặc thư viện ứng dụng xử lý mã hóa/giải mã sau khi dữ liệu được TCP chuyển đến. IP và router không cần hiểu nội dung HTTP bên trong TLS; chúng chủ yếu xử lý thông tin mạng và vận chuyển cần thiết để chuyển tiếp.
+If data is protected by TLS, the TLS layer inside the process or application library handles encryption/decryption after TCP delivers the data. IP and routers do not need to understand HTTP contents inside TLS; they primarily handle network and transport info required for forwarding.
 
-## 11. TCP và UDP đi cùng tuyến mạng nhưng cung cấp dịch vụ khác nhau
+## 11. TCP and UDP Share the Network Path Yet Provide Different Services
 
-IP cung cấp chuyển phát theo kiểu best-effort: mạng cố gắng chuyển packet đến đích nhưng bản thân IP không bảo đảm packet sẽ đến, đến đúng thứ tự hay chỉ đến một lần. TCP và UDP bổ sung hai kiểu dịch vụ vận chuyển khác nhau trên IP.
+IP provides best-effort delivery: the network tries to move packets to their destination, yet IP itself does not guarantee that packets arrive, arrive in order, or arrive only once. TCP and UDP layer two different transport services over IP.
 
-| Đặc điểm | TCP | UDP |
+| Characteristic | TCP | UDP |
 |---|---|---|
-| Thiết lập trước khi gửi | Có bắt tay kết nối | Không cần bắt tay |
-| Đơn vị dữ liệu | Luồng byte | Datagram |
-| Độ tin cậy | ACK, truyền lại và sắp xếp byte theo thứ tự | Không tự đảm bảo giao hàng hay thứ tự |
-| Điều khiển luồng/tắc nghẽn | Có cơ chế tích hợp | Ứng dụng hoặc giao thức phía trên tự xử lý nếu cần |
-| Trường hợp dùng | HTTPS, SSH, truyền tệp, nhiều giao thức ứng dụng | DNS thường dùng UDP, thoại/video thời gian thực, một số giao thức truyền tải mới |
+| Pre-send setup | Connection handshake | No handshake needed |
+| Data unit | Byte stream | Datagram |
+| Reliability | ACKs, retransmission, and ordered byte delivery | No built-in delivery or ordering guarantees |
+| Flow / congestion control | Built-in mechanisms | Application or upper protocol handles if needed |
+| Use cases | HTTPS, SSH, file transfer, many application protocols | DNS commonly uses UDP, real-time voice/video, newer transport protocols |
 
-UDP không có nghĩa là dữ liệu luôn nhanh hơn TCP. Ứng dụng dùng UDP có thể phải tự xây dựng xác nhận, truyền lại, điều khiển tốc độ hoặc xử lý mất gói. TCP cũng có thể đạt thông lượng cao khi được cấu hình và sử dụng phù hợp.
+UDP does not mean data is always faster than TCP. Applications using UDP may need to build acknowledgments, retransmissions, rate control, or packet-loss handling themselves. TCP can also achieve high throughput when properly configured and used.
 
-## 12. MTU, phân mảnh và kích thước dữ liệu
+## 12. MTU, Fragmentation, and Data Sizing
 
-Mỗi liên kết có giới hạn kích thước frame hoặc payload lớp mạng mà nó có thể mang. **MTU (Maximum Transmission Unit)** thường chỉ kích thước tối đa của IP packet có thể đi qua một liên kết mà không cần xử lý đặc biệt. Ethernet thông thường có MTU IP 1500 byte, nhưng cấu hình thực tế có thể khác do jumbo frame, tunnel hoặc công nghệ liên kết.
+Every link has a maximum frame or network-layer payload size it can carry. **MTU (Maximum Transmission Unit)** generally refers to the maximum size of an IP packet that can traverse a link without special handling. Standard Ethernet typically has a 1500-byte IP MTU, though actual configuration can vary due to jumbo frames, tunnels, or link technologies.
 
-TCP thường chọn MSS (Maximum Segment Size) để phần dữ liệu TCP phù hợp với MTU đường đi sau khi trừ header IP và TCP. Nếu đường đi có MTU nhỏ hơn dự kiến, packet quá lớn có thể bị loại bỏ hoặc phải xử lý theo cơ chế phân mảnh/Path MTU Discovery tùy phiên bản IP và cấu hình.
+TCP typically chooses MSS (Maximum Segment Size) so TCP data fits within the path MTU after subtracting IP and TCP headers. If a path has a smaller MTU than expected, oversized packets may be dropped or handled via fragmentation or Path MTU Discovery depending on IP version and configuration.
 
-- IPv4 có cơ chế phân mảnh IP, nhưng nhiều mạng dùng cờ DF và Path MTU Discovery để tránh phân mảnh trên router.
-- IPv6 router không phân mảnh packet trên đường đi; nguồn có thể điều chỉnh kích thước sau khi nhận thông báo ICMPv6 Packet Too Big.
-- Tunnel và VPN thêm header, làm giảm phần dữ liệu còn lại trong MTU hiệu dụng.
+- IPv4 supports IP fragmentation, though many networks set the DF flag and use Path MTU Discovery to avoid router fragmentation.
+- IPv6 routers do not fragment packets along the path; senders adjust size after receiving ICMPv6 Packet Too Big notifications.
+- Tunnels and VPNs add headers, shrinking the remaining data space within the effective MTU.
 
-Lỗi MTU đôi khi biểu hiện khó nhận ra: bắt tay TCP thành công và dữ liệu nhỏ đi qua, nhưng truyền tệp lớn hoặc một số phản hồi bị treo. Vì vậy, kiểm tra kết nối bằng một gói nhỏ không đủ để kết luận mọi kích thước dữ liệu đều hoạt động.
+MTU problems can manifest subtly: a TCP handshake succeeds and small payloads pass, yet large file transfers or responses stall. Thus, testing connectivity with a single small packet is not enough to conclude all data sizes work.
 
-## 13. Quan sát hành trình bằng công cụ
+## 13. Observing the Journey With Tools
 
-Khi chẩn đoán, nên kiểm tra từng lớp từ máy gửi đến máy nhận thay vì kết luận ngay rằng “mạng bị lỗi”.
+When troubleshooting, inspect layer by layer from sender to receiver rather than immediately concluding "the network is broken."
 
-| Công cụ | Điều có thể quan sát |
+| Tool | What can be observed |
 |---|---|
-| `ip addr` | Địa chỉ IP và trạng thái giao diện |
-| `ip route` hoặc `ip route get <IP>` | Bảng định tuyến và tuyến được chọn đến một đích |
-| `ip neigh` | Neighbor cache, ví dụ ánh xạ IP-next-hop sang MAC |
-| `ss -tn` hoặc `ss -lun` | Socket TCP/UDP và trạng thái kết nối |
-| `ping` | Khả năng trao đổi ICMP Echo nếu không bị chặn |
-| `traceroute` hoặc `tracepath` | Một phần các router trên đường đi, tùy phản hồi ICMP/UDP |
-| `tcpdump` hoặc Wireshark | Frame/packet, địa chỉ, cổng, cờ TCP, thời điểm và retransmission |
-| `ethtool` | Trạng thái, tốc độ và một số thống kê của NIC |
+| `ip addr` | IP addresses and interface states |
+| `ip route` or `ip route get <IP>` | Routing table and selected route to a destination |
+| `ip neigh` | Neighbor cache, e.g., next-hop IP-to-MAC mappings |
+| `ss -tn` or `ss -lun` | TCP/UDP sockets and connection states |
+| `ping` | ICMP Echo reachability if not blocked |
+| `traceroute` or `tracepath` | Partial view of routers along the path, depending on ICMP/UDP responses |
+| `tcpdump` or Wireshark | Frames/packets, addresses, ports, TCP flags, timestamps, and retransmissions |
+| `ethtool` | NIC link state, speed, and statistics |
 
-Ví dụ trên Linux:
+Linux examples:
 
 ```bash
-# Xem địa chỉ và tuyến được chọn
+# View addresses and selected route
 ip addr
 ip route get 198.51.100.20
 
-# Xem ánh xạ neighbor trên mạng cục bộ
+# View neighbor mappings on the local network
 ip neigh
 
-# Xem socket TCP đang hoạt động
+# View active TCP sockets
 ss -tn
 
-# Bắt gói trên giao diện (cần quyền phù hợp)
+# Capture packets on an interface (requires appropriate privileges)
 sudo tcpdump -ni eth0 'host 198.51.100.20 and tcp port 443'
 ```
 
-Kết quả `ping` thất bại không nhất thiết chứng minh máy chủ không truy cập được: ICMP có thể bị lọc trong khi TCP 443 vẫn được cho phép. Tương tự, `traceroute` không hiện đủ hop có thể do router không gửi phản hồi TTL exceeded. Hãy kết hợp nhiều phép quan sát và kiểm tra ở cả hai đầu.
+A failed `ping` does not necessarily prove a server is unreachable: ICMP may be filtered while TCP 443 is allowed. Similarly, `traceroute` missing hops may simply mean routers do not send TTL-exceeded replies. Combine multiple observations and inspect both ends.
 
-Khi đọc capture, cần nhớ NIC offload như TSO/GSO/GRO có thể khiến gói quan sát trên máy gửi hoặc máy nhận trông lớn hơn đơn vị thực sự truyền trên dây. Checksum cũng có thể xuất hiện chưa hoàn chỉnh trong capture trước khi NIC tính checksum. Đây không nhất thiết là lỗi truyền dữ liệu.
+When reading captures, remember that NIC offloads such as TSO/GSO/GRO can make packets captured on the sender or receiver look larger than the units actually transmitted on the wire. Checksums may also appear incomplete in host captures before the NIC computes them. This does not necessarily indicate transmission corruption.
 
-## 14. Những điểm thường gây nhầm lẫn
+## 14. Common Points of Confusion
 
-- **Địa chỉ IP và MAC có phạm vi khác nhau:** IP định danh giao diện ở lớp mạng và được router dùng để định tuyến; MAC được dùng để chuyển frame trên liên kết cục bộ.
-- **MAC đích không phải lúc nào là MAC của máy chủ:** nếu máy chủ ở mạng khác, frame đầu tiên hướng đến MAC của router mặc định.
-- **Switch và router không làm cùng một việc:** switch lớp 2 chuyển frame dựa trên MAC trong miền liên kết; router chuyển packet dựa trên IP giữa các mạng.
-- **Cổng không phải cổng vật lý:** TCP/UDP port là số logic trong header vận chuyển để hệ điều hành phân phối dữ liệu đến socket.
-- **Một lần ghi không phải một packet:** TCP là luồng byte; phân đoạn và gom dữ liệu do ngăn xếp mạng cùng NIC quyết định.
-- **Đường đi không nhất thiết đối xứng:** router có thể chọn tuyến về khác tuyến đi.
-- **Có IP đích không đồng nghĩa có dịch vụ:** máy chủ phải có tiến trình lắng nghe đúng địa chỉ/cổng, và firewall phải cho phép kết nối.
-- **Mạng chuyển được packet không có nghĩa ứng dụng hiểu dữ liệu:** giao thức ứng dụng, TLS, định dạng và trạng thái phiên vẫn phải đúng.
+- **IP and MAC addresses have different scopes:** IP identifies interfaces at the network layer and is used by routers for routing; MAC moves frames across the local link.
+- **Destination MAC is not always the server's MAC:** if the server is on another network, the first frame targets the default gateway's MAC.
+- **Switches and routers do not do the same job:** Layer 2 switches forward frames by MAC within a link domain; routers forward packets by IP across networks.
+- **A port is not a physical port:** a TCP/UDP port is a logical number in the transport header used by the OS to dispatch data to sockets.
+- **One write is not one packet:** TCP is a byte stream; segmentation and coalescing are decided by the network stack and NIC.
+- **Paths are not necessarily symmetric:** routers may choose a different return route than the outbound route.
+- **Reaching a destination IP does not mean a service exists:** the server must have a process listening on the right address/port, and firewalls must permit the connection.
+- **Moving packets across the network does not mean the application understands the data:** application protocols, TLS, formatting, and session state must still align.
 
-## 15. Bài toán lần theo một kết nối
+## 15. Tracing a Connection Exercise
 
-Một máy khách `192.0.2.10` mở kết nối TCP đến `198.51.100.20:443`. Cổng tạm thời được chọn là `51514`. Máy khách và máy chủ nằm ở hai mạng khác nhau.
+A client `192.0.2.10` opens a TCP connection to `198.51.100.20:443`. The selected ephemeral port is `51514`. Client and server sit on two different networks.
 
-Hãy lần theo hành trình:
+Trace the journey:
 
-1. Tiến trình máy khách gọi `connect()`; TCP bắt tay với máy chủ.
-2. Tiến trình ghi dữ liệu; TCP đóng gói byte thành segment và IP tạo packet có nguồn `192.0.2.10`, đích `198.51.100.20`.
-3. Bảng định tuyến cho biết đích ở mạng khác, nên máy khách chọn gateway `192.0.2.1`.
-4. ARP tìm MAC của gateway; NIC gửi Ethernet frame có MAC đích là gateway và payload là IP packet hướng đến máy chủ.
-5. Switch chuyển frame đến router. Router bỏ frame cũ, giảm TTL, tra tuyến và tạo frame mới trên liên kết kế tiếp.
-6. Nếu router biên thực hiện NAT, địa chỉ/cổng nguồn có thể được dịch. Các router tiếp theo tiếp tục chuyển packet theo IP.
-7. Router gần mạng máy chủ tìm MAC của máy chủ bằng ARP hoặc NDP, đóng packet vào frame cuối và chuyển qua switch đến NIC máy chủ.
-8. Hệ điều hành máy chủ tháo các lớp header, TCP đưa byte vào receive buffer của socket kết nối; tiến trình đọc dữ liệu.
+1. The client process calls `connect()`; TCP handshakes with the server.
+2. The process writes data; TCP encapsulates bytes into segments and IP creates a packet with source `192.0.2.10`, destination `198.51.100.20`.
+3. The routing table indicates the destination is on another network, so the client selects gateway `192.0.2.1`.
+4. ARP resolves the gateway's MAC; the NIC transmits an Ethernet frame whose destination MAC is the gateway and whose payload is the IP packet bound for the server.
+5. The switch forwards the frame to the router. The router strips the old frame, decrements TTL, looks up the route, and builds a new frame on the next link.
+6. If an edge router performs NAT, source address/port may be translated. Subsequent routers continue forwarding the packet by IP.
+7. The router near the server's network resolves the server's MAC via ARP or NDP, wraps the packet in the final frame, and sends it through the switch to the server's NIC.
+8. The server OS strips header layers, TCP places bytes into the connected socket's receive buffer, and the process reads the data.
 
-**Câu hỏi suy luận:** nếu capture ở máy khách thấy MAC đích là MAC gateway, còn capture tại mạng máy chủ thấy MAC đích là MAC máy chủ, điều đó có mâu thuẫn không? Không. Mỗi frame chỉ mang địa chỉ lớp liên kết cho chặng hiện tại. IP đích của packet vẫn hướng đến máy chủ trong suốt tuyến thông thường, trừ khi có cơ chế dịch địa chỉ hoặc đóng gói khác.
+**Reasoning question:** if a capture on the client shows the gateway's MAC as the destination MAC, while a capture on the server network shows the server's MAC as the destination MAC, is that contradictory? No. Each frame carries link-layer addresses only for its current hop. The packet's destination IP continues pointing toward the server along a normal route, unless address translation or additional encapsulation occurs.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-Một thông điệp đi từ tiến trình này đến tiến trình khác phải đi qua nhiều tầng xử lý. Socket kết nối ứng dụng với TCP hoặc UDP; giao thức vận chuyển dùng cổng để phân phối dữ liệu; IP đưa packet qua các mạng; Ethernet hoặc công nghệ liên kết khác chuyển frame đến next hop. Switch chuyển frame trong mạng cục bộ, router chọn tuyến và đóng gói lại packet trên từng liên kết. Ở đầu nhận, hệ điều hành tháo các lớp đóng gói và phân phối dữ liệu đến đúng socket.
+A message traveling from one process to another passes through many processing layers. Sockets connect applications to TCP or UDP; transport protocols use ports to deliver data; IP moves packets across networks; Ethernet or another link technology moves frames to the next hop. Switches forward frames inside the local network, while routers select paths and re-encapsulate packets on every link. At the receiver, the OS strips encapsulation layers and delivers data to the right socket.
 
-Khi phân tích một kết nối, hãy lần lượt hỏi: tiến trình có gửi đúng dữ liệu không, socket/cổng có đúng không, DNS có phân giải được không, tuyến IP chọn next hop nào, neighbor resolution có thành công không, switch/router/firewall có chuyển tiếp không, và tiến trình nhận có đọc được dữ liệu không. Cách nhìn theo từng chặng và từng lớp giúp khoanh vùng lỗi chính xác hơn.
+When analyzing a connection, ask in sequence: did the process send the right data, are the socket and port right, did DNS resolve, which next hop did IP routing choose, did neighbor resolution succeed, did switches/routers/firewalls forward it, and did the receiving process read the data? Thinking hop by hop and layer by layer isolates faults accurately.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Vì sao máy khách ở mạng khác cần biết MAC của gateway thay vì MAC của máy chủ đích?
-2. Khi một packet đi qua router, những thông tin nào của frame lớp liên kết được tạo lại?
-3. Vì sao địa chỉ IP thường giữ nguyên qua nhiều router trong khi địa chỉ MAC thay đổi theo từng chặng?
-4. NAT có thể thay đổi những trường nào trong kết nối IPv4 dùng TCP?
-5. TCP cung cấp những cơ chế nào mà IP không đảm bảo?
-6. Vì sao một lần gọi `write()` không nhất thiết tạo ra một TCP segment riêng?
-7. Nếu kết nối hoạt động với dữ liệu nhỏ nhưng bị treo khi truyền dữ liệu lớn, MTU có thể liên quan như thế nào?
-
+1. Why does a client on a different network need the MAC of the gateway instead of the MAC of the destination server?
+2. When a packet passes through a router, which fields of the link-layer frame are recreated?
+3. Why do IP addresses generally stay the same across multiple routers while MAC addresses change on every hop?
+4. Which fields can NAT modify in an IPv4 connection using TCP?
+5. Which mechanisms does TCP provide that IP does not guarantee?
+6. Why does one `write()` call not necessarily create a single separate TCP segment?
+7. If a connection works for small data yet stalls when transferring large data, how might MTU be involved?

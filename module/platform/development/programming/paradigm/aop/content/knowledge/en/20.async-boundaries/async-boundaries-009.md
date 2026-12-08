@@ -1,119 +1,119 @@
-# Khi nào nên dùng cơ chế chuyên biệt của mô hình bất đồng bộ trong AOP?
+# When Should You Use Asynchronous Model-Specific Mechanisms in AOP?
 
-## 1. Vấn đề cốt lõi: lời gọi đã kết thúc, công việc có thể vẫn đang chạy
+## 1. The Core Problem: The Call Has Ended, Yet Work May Still Be Running
 
-Aspect-Oriented Programming (AOP) tách những mối quan tâm cắt ngang như ghi log, đo thời gian, tracing, metrics, bảo mật và quan sát lỗi khỏi logic nghiệp vụ chính. Advice có thể thực thi trước, sau hoặc bao quanh một join point, thường là lời gọi phương thức. Trong mã đồng bộ, thời điểm phương thức trả về hoặc ném ngoại lệ thường cũng là thời điểm phần công việc được gọi đã kết thúc.
+Aspect-Oriented Programming (AOP) separates cross-cutting concerns like logging, timing, tracing, metrics, security, and error observation from core business logic. Advice can execute before, after, or around a join point, usually a method invocation. In synchronous code, when a method returns or throws an exception is generally also when the invoked unit of work has finished.
 
-Trong mã bất đồng bộ, **lời gọi phương thức** và **vòng đời công việc** là hai sự kiện khác nhau:
+In asynchronous code, **the method call** and **the work lifecycle** are two distinct events:
 
-- Phương thức có thể trả về ngay một future, promise, handle, subscription hoặc kết quả đăng ký callback.
-- Công việc có thể được xếp hàng, bắt đầu sau đó và chỉ thành công/thất bại khi phương thức gốc đã trả về từ lâu.
-- Callback có thể được gọi nhiều lần, được gọi ngay trong bước đăng ký hoặc chạy ở luồng khác.
-- Kết quả có thể thất bại, bị hủy hoặc kết thúc từng phần theo một giao thức riêng; exception không nhất thiết thoát qua call stack của lời gọi ban đầu.
+- The method may immediately return a future, promise, handle, subscription, or callback registration result.
+- The work may be queued, start later, and only succeed or fail long after the original method has returned.
+- Callbacks may be called multiple times, invoked immediately during registration, or run on a different thread.
+- The outcome may fail, be cancelled, or finish partially under a dedicated protocol; exceptions do not necessarily escape through the original call's stack.
 
-Ví dụ một phương thức trả về CompletionStage<String> có thể trả đối tượng stage thành công mà stage đó vẫn đang pending. Một advice kiểu after-returning quan sát được **hành vi trả về của lời gọi**, nhưng chưa thể kết luận nghiệp vụ đã thành công. Một advice kiểu after-throwing quanh lời gọi chỉ bắt exception thoát ra ở thời điểm gọi; lỗi phát sinh khi stage hoàn tất sau đó sẽ cần một cơ chế khác.
+For example, a method returning `CompletionStage<String>` can return a stage object successfully while that stage is still pending. An after-returning advice observes **the call's return behavior**, yet cannot conclude the business operation succeeded. An after-throwing advice around the call only catches exceptions escaping at invocation time; errors occurring when the stage completes later require a different mechanism.
 
 ~~~text
-t0: caller --> advice --> method submit() ----> trả handle/future --> advice kết thúc
+t0: caller --> advice --> method submit() ----> returns handle/future --> advice ends
                               |
-                              +--> công việc được xếp lịch / đăng ký
-t1:                         runtime thực thi công việc
-t2:                         callback, success, error hoặc cancel
+                              +--> work is scheduled / registered
+t1:                         runtime executes work
+t2:                         callback, success, error, or cancel
                               |
-                              +--> điểm quan sát theo mô hình bất đồng bộ
+                              +--> observation point per async model
 ~~~
 
-**Nguyên tắc:** dùng advice tổng quát để quan sát **invocation boundary**; dùng hook, handler hoặc decorator của mô hình bất đồng bộ khi cần quan sát **completion boundary**, **callback execution**, **subscription lifecycle** hay **task lifecycle**.
+**Principle:** use general advice to observe the **invocation boundary**; use hooks, handlers, or decorators of the asynchronous model when observing the **completion boundary**, **callback execution**, **subscription lifecycle**, or **task lifecycle**.
 
-## 2. Thế nào là một cơ chế chuyên biệt?
+## 2. What Is a Specialized Mechanism?
 
-“Cơ chế chuyên biệt” ở đây không đồng nghĩa với việc chọn một thư viện AOP khác. Đó là điểm mở rộng do chính mô hình bất đồng bộ cung cấp để phản ánh đúng trạng thái thực:
+"Specialized mechanism" here does not mean switching to a different AOP library. It refers to the extension points provided by the asynchronous model itself to reflect actual state accurately:
 
-| Mô hình | Cơ chế phù hợp | Thông tin có thể quan sát |
+| Model | Appropriate mechanism | Observable information |
 | --- | --- | --- |
-| Future/CompletionStage | Completion callback như whenComplete, handle, listener khi hoàn tất | Thành công, lỗi hoàn tất, hủy, thời điểm complete |
-| Callback một lần | Bao callback nhận kết quả/lỗi, hook của dispatcher | Callback nào được gọi, thời điểm gọi, lỗi dữ liệu hoặc lỗi trong handler |
-| Listener nhiều lần | Hook vòng đời đăng ký, từng sự kiện và hủy đăng ký | Sự kiện, lỗi, số lượng callback, tài nguyên còn đăng ký |
-| Reactive stream / Publisher | Hook subscribe, onNext, onError, onComplete, cancel theo giao thức stream | Vòng đời từng subscription, tín hiệu lỗi, hoàn tất, hủy, backpressure |
-| Executor / queue / background task | Decorator Runnable/Callable/task, completion handle hoặc task supervisor | Thời điểm thực thi, kết quả công việc, lỗi task và hủy |
-| Fire-and-forget | Worker-side error handler, event/queue consumer, correlation và trạng thái riêng | Kết quả sau khi lời gọi enqueue đã thành công |
-| Coroutine / continuation | Hook completion, cancellation, structured scope và context của mô hình đó | Hoàn tất tác vụ logic qua nhiều lần tạm dừng và tiếp tục |
+| Future/`CompletionStage` | Completion callbacks such as `whenComplete`, `handle`, completion listeners | Success, completion failure, cancellation, completion time |
+| Single-shot callback | Wrapping result/error callbacks, dispatcher hooks | Which callback ran, invocation time, data errors or handler errors |
+| Multi-shot listener | Registration, per-event, and unregistration lifecycle hooks | Events, errors, callback count, still-registered resources |
+| Reactive stream / `Publisher` | `subscribe`, `onNext`, `onError`, `onComplete`, `cancel` hooks per stream protocol | Per-subscription lifecycle, error/completion/cancel signals, backpressure |
+| Executor / queue / background task | `Runnable`/`Callable`/task decorators, completion handles, or task supervisors | Execution time, task outcome, task errors, and cancellation |
+| Fire-and-forget | Worker-side error handlers, event/queue consumers, correlation and dedicated state | Outcome after the enqueue call has succeeded |
+| Coroutine / continuation | Completion, cancellation, structured scope, and context hooks of that model | Logical task completion across multiple suspensions and resumptions |
 
-Bảng chỉ mô tả loại cơ chế; tên API và bảo đảm thực tế tùy môi trường. Trong Java 17, CompletionStage, CompletableFuture và ExecutorService cung cấp các ví dụ cụ thể dễ kiểm chứng mà không cần thêm thư viện.
+This table describes mechanism categories; actual API names and guarantees depend on the environment. In Java 17, `CompletionStage`, `CompletableFuture`, and `ExecutorService` provide concrete examples easy to verify without extra libraries.
 
-## 3. Tiêu chí quyết định: dùng cơ chế chuyên biệt khi nào?
+## 3. Decision Criteria: When to Use a Specialized Mechanism?
 
-### 3.1. Kết quả cuối cùng xuất hiện sau khi lời gọi đã trả về
+### 3.1. The final outcome appears after the call returns
 
-Hãy dùng hook completion nếu yêu cầu là:
+Use a completion hook if the requirement is to:
 
-- Đo thời gian **đến khi tác vụ kết thúc**, không chỉ thời gian tạo future.
-- Ghi “thành công” sau khi kết quả đã sẵn sàng.
-- Ghi nguyên nhân thất bại nếu kết quả chuyển sang trạng thái exceptional.
-- Phân loại trạng thái canceled riêng theo hợp đồng.
-- Tính metrics như số tác vụ hoàn thành, tỉ lệ lỗi hay latency thực.
+- Measure time **until the task ends**, not just future creation time.
+- Record `"success"` only after the result is ready.
+- Record the failure cause if the outcome transitions to an exceptional state.
+- Classify `canceled` states separately per contract.
+- Compute metrics such as completed task count, error rate, or actual latency.
 
-Nếu chỉ cần đo chi phí chuẩn bị request, validate input, enqueue task hoặc tạo handle, một advice đồng bộ là đủ và thường đơn giản hơn. Không nên gắn completion observer vào mọi phương thức chỉ vì chữ “async” xuất hiện trong tên.
+If you only need to measure request preparation, input validation, task enqueueing, or handle creation cost, synchronous advice is sufficient and usually simpler. Do not attach completion observers to every method merely because `"async"` appears in its name.
 
-### 3.2. Lỗi không đi qua call stack ban đầu
+### 3.2. Errors do not traverse the initial call stack
 
-Nếu target có thể trả về bình thường nhưng lỗi nghiệp vụ được chuyển qua future, error callback, stream signal hoặc task supervisor, quanh target bằng try/catch chỉ quan sát được lỗi đồng bộ lúc gọi. Khi mục đích là lỗi cuối cùng của công việc, phải theo dõi **error channel thực sự**.
+If the target can return normally while business errors travel through a future, error callback, stream signal, or task supervisor, wrapping the target in `try/catch` only observes synchronous invocation errors. When your goal is the final outcome error of the work, you must observe the **actual error channel**.
 
-Ngược lại, một callback được gọi ngay trong thao tác đăng ký, không bị dispatcher bắt lỗi, có thể ném exception qua chính lời gọi đăng ký. Không được đồng nhất “callback” với “chạy ở luồng khác”. Chọn điểm quan sát theo **cơ chế gọi callback và hợp đồng truyền lỗi**, không theo tên hàm.
+Conversely, a callback invoked immediately during registration without error interception by a dispatcher can throw an exception straight through the registration call itself. Never equate `"callback"` with `"runs on another thread"`. Choose the observation point by **how the callback is invoked and its error-propagation contract**, not by function name.
 
-### 3.3. Có nhiều mốc vòng đời hoặc nhiều lần phát dữ liệu
+### 3.3. There are multiple lifecycle milestones or multiple emissions
 
-Một stream thường có onSubscribe, zero hoặc nhiều onNext, và một tín hiệu kết thúc onError/onComplete; cancellation có thể do subscriber khởi xướng. Với mô hình như vậy:
+A stream typically has `onSubscribe`, zero or more `onNext`, and one terminal signal `onError`/`onComplete`; cancellation may be initiated by the subscriber. Under such a model:
 
-- After-returning từ hàm tạo Publisher không tương ứng với subscription hay dữ liệu đã được xử lý.
-- Một Publisher có thể được subscribe nhiều lần; mỗi lần đăng ký tạo vòng đời quan sát riêng.
-- “Nhận phần tử đầu tiên” không phải là “stream hoàn tất”.
-- Lỗi stream phải được quan sát tại error signal; lỗi do observer tự gây ra là một vấn đề khác.
-- Cancellation không đồng nghĩa onComplete; phải đọc đúng hợp đồng stream.
+- After-returning from a `Publisher`-creating function does not correspond to a subscription or processed data.
+- A `Publisher` can be subscribed to multiple times; each subscription creates its own observation lifecycle.
+- `"Receiving the first item"` is not `"stream completed"`.
+- Stream errors must be observed at the error signal; errors caused by the observer itself are a separate issue.
+- Cancellation is not equivalent to `onComplete`; read the stream contract accurately.
 
-Đây là tình huống điển hình cần cơ chế theo stream thay vì một advice chỉ bao quanh hàm trả về Publisher.
+This is the classic situation needing stream-level mechanisms instead of advice wrapping only the `Publisher`-returning method.
 
-### 3.4. Cần truyền ngữ cảnh xuyên ranh giới lịch thực thi
+### 3.4. Context must be propagated across scheduling boundaries
 
-Một aspect có thể đặt correlation ID, trace ID hay ngữ cảnh người gọi vào ThreadLocal ở luồng ban đầu. Khi tác vụ chạy trên executor khác, ThreadLocal này không tự động xuất hiện ở luồng thực thi. Nếu muốn tracing xuyên các callback, cần cơ chế **capture, propagation, restore và cleanup** ở ranh giới thích hợp.
+An aspect might put a correlation ID, trace ID, or caller context into `ThreadLocal` on the initial thread. When the task runs on another executor, this `ThreadLocal` does not automatically appear on the execution thread. To trace across callbacks, you need **capture, propagation, restore, and cleanup** at the appropriate boundaries.
 
-Hook gắn task, callback, completion hoặc subscription cho phép thiết lập lại context khi callback thật sự chạy. Không giữ context vĩnh viễn trên luồng dùng chung, vì thread pool có thể tái sử dụng luồng cho request khác.
+Hooks attached to tasks, callbacks, completions, or subscriptions allow reinstalling context when callbacks actually execute. Do not leave context permanently on shared threads, because thread pools reuse threads for other requests.
 
-### 3.5. Cần xử lý hủy, timeout, retry hoặc tài nguyên theo vòng đời
+### 3.5. Cancellation, timeouts, retries, or lifecycle resources must be handled
 
-Một thao tác có thể tạo future rồi bị hủy; kết quả cũng có thể đến muộn sau khi caller đã bỏ cuộc. Nếu advice giải phóng tài nguyên khi phương thức trả về, trong khi callback còn sử dụng tài nguyên, sẽ có lỗi lifecycle. Dùng callback hoàn tất hoặc cơ chế quản lý phạm vi tác vụ khi cleanup thực sự phụ thuộc việc hoàn tất/hủy.
+An operation may create a future and later be cancelled; results may also arrive late after the caller has given up. If advice frees resources when the method returns while callbacks still use them, lifecycle bugs occur. Use completion callbacks or task-scoping mechanisms when cleanup truly depends on completion/cancellation.
 
-Retry và timeout cũng phải được thiết kế dựa trên **kết quả thực**: retry một lỗi xảy ra sau return không thể đạt được chỉ bằng cách thử gọi lại quanh lời gọi đầu tiên nếu code không chờ hoặc quan sát kết quả. Tuy nhiên không tự động retry chỉ vì một completion callback thấy lỗi; có thể nhân đôi side effect và vi phạm tính idempotent của nghiệp vụ.
+Retries and timeouts must also be designed around **actual outcomes**: retrying a post-return error cannot be achieved simply by retrying the initial call if the code does not wait for or observe the outcome. However, never retry automatically just because a completion callback saw an error; doing so can duplicate side effects and violate business idempotency.
 
-## 4. Khi nào advice AOP tổng quát đã đủ?
+## 4. When Is General AOP Advice Already Enough?
 
-Cơ chế chuyên biệt không phải lựa chọn mặc định cho mọi join point. Dùng advice đồng bộ nếu mục tiêu là quan sát hoặc can thiệp tại chính lời gọi:
+Specialized mechanisms are not the default choice for every join point. Use synchronous advice when the goal is to observe or intercept at the call itself:
 
-1. Kiểm tra đầu vào hoặc điều kiện truy cập **trước khi** bắt đầu đăng ký công việc.
-2. Ghi thời điểm enqueue, loại công việc và request ID ban đầu.
-3. Đo latency của việc khởi tạo/schedule.
-4. Bắt lỗi phát sinh ngay khi xây dựng future, tạo handler hoặc gửi tác vụ vào queue.
-5. Kiểm soát số lượng thao tác đang được đăng ký theo chính sách thực thi phù hợp.
-6. Chuẩn hóa metadata đầu vào của lời gọi mà không cần biết công việc kết thúc ra sao.
+1. Validate inputs or access controls **before** starting work registration.
+2. Record enqueue timestamp, job type, and initial request ID.
+3. Measure initialization/scheduling latency.
+4. Catch errors thrown immediately while constructing a future, creating a handler, or submitting a task to a queue.
+5. Rate-limit or bound how many operations are registered under the appropriate execution policy.
+6. Normalize invocation input metadata without needing to know how the work eventually ends.
 
-Nếu nghiệp vụ trả giá trị bình thường và không tạo vòng đời bất đồng bộ riêng, càng không cần một hook theo future hay callback.
+If business logic returns a normal value and creates no separate asynchronous lifecycle, there is even less need for future or callback hooks.
 
-Điểm quyết định là **câu hỏi cần trả lời**:
+The decision point is **the question you need to answer**:
 
-- “Method này có gọi được không?” → advice quanh lời gọi.
-- “Việc đăng ký công việc có thành công không?” → advice quanh thao tác đăng ký.
-- “Công việc có hoàn tất thành công không?” → completion/error hook.
-- “Callback có ném lỗi khi xử lý dữ liệu không?” → bao quanh chính callback hoặc theo dõi dependent stage.
-- “Một subscription đã nhận gì và chấm dứt bằng cách nào?” → lifecycle hooks của stream.
-- “Tác vụ có thực sự chạy trên executor không?” → execution-side wrapper/hook.
+- "Can this method be called?" → advice around the call.
+- "Did registering the work succeed?" → advice around the registration operation.
+- "Did the work complete successfully?" → completion/error hook.
+- "Did the callback throw an error while processing data?" → wrap the callback itself or observe the dependent stage.
+- "What did a subscription receive and how did it terminate?" → stream lifecycle hooks.
+- "Did the task actually run on the executor?" → execution-side wrapper/hook.
 
-## 5. CompletionStage: một ví dụ điển hình
+## 5. CompletionStage: A Canonical Example
 
-Giả sử một phương thức trả về CompletionStage<T>. Khi trả về bình thường, advice chỉ biết phương thức đã tạo và trả stage. Để đo kết quả hoàn tất, cần gắn observer:
+Suppose a method returns `CompletionStage<T>`. Upon normal return, advice only knows the method created and returned a stage. To measure completion outcome, attach an observer:
 
 ~~~java
-// Đoạn minh họa trong một phương thức generic; không phải chương trình độc lập.
-CompletionStage<T> stage = invokeTarget(); // Có thể ném lỗi đồng bộ.
+// Illustrative snippet inside a generic method; not a standalone program.
+CompletionStage<T> stage = invokeTarget(); // Can throw synchronous errors.
 return stage.whenComplete((value, failure) -> {
     if (failure == null) {
         recordCompletedSuccessfully();
@@ -123,29 +123,29 @@ return stage.whenComplete((value, failure) -> {
 });
 ~~~
 
-**whenComplete** trả về **một CompletionStage mới**, không phải luôn chính đối tượng ban đầu. Callback quan sát có thể chạy ngay trong thread gọi khi stage đã hoàn tất, hoặc trên thread làm stage hoàn tất. Không giả định luôn dùng một worker thread riêng. Để giữ đúng ngữ nghĩa thành công/thất bại:
+**`whenComplete`** returns **a new `CompletionStage`**, not always the exact original object. The observation callback may run on the calling thread if the stage is already complete, or on the thread completing the stage. Never assume a separate worker thread is always used. To preserve success/failure semantics:
 
-- Logic quan sát nên tránh ném exception, vì exception trong observer có thể làm dependent stage thất bại khi stage gốc thành công.
-- Không dùng exceptionally để tạo fallback nếu yêu cầu chỉ là metrics: nó có thể biến lỗi thành giá trị thành công.
-- Không gọi join/get ngay trong advice để “đợi cho chắc”, vì sẽ làm mất ưu điểm không chặn của pipeline và có thể gây deadlock trong môi trường thiếu worker.
-- Không khẳng định stage mới và stage gốc có cùng identity, cancellation propagation, callback timing hoặc cách xử lý completion của tất cả implementation.
-- Nếu giao thức bắt buộc giữ nguyên đối tượng trả về, có thể đăng ký observer phụ rồi trả stage gốc, nhưng cần thiết kế rõ cách ghi nhận lỗi của **dependent stage** do observer tạo ra.
+- Observation logic should avoid throwing exceptions, because an exception in the observer can cause the dependent stage to fail even when the original stage succeeded.
+- Do not use `exceptionally` to supply a fallback if the requirement is purely metrics: it can turn an error into a successful value.
+- Do not call `join`/`get` directly inside advice `"just to be sure"`, as that forfeits non-blocking pipeline benefits and can cause deadlocks under thread starvation.
+- Do not assume the new stage and original stage share identity, cancellation propagation, callback timing, or completion handling across all implementations.
+- If the protocol mandates keeping the exact returned object, you can register a side observer and return the original stage, while explicitly designing how errors in the **dependent stage** created by the observer are reported.
 
-Các hàm có tên giống nhau không thay thế được nhau:
+Similarly named methods are not interchangeable:
 
-| API | Ngữ nghĩa tiêu biểu | Mục đích AOP cần cân nhắc |
+| API | Typical semantics | AOP consideration |
 | --- | --- | --- |
-| whenComplete | Quan sát result/error, tạo dependent stage | Telemetry completion; observer nên không thất bại |
-| handle | Biến đổi cả nhánh success/error thành một kết quả mới | Dùng khi chủ ý chuyển đổi kết quả |
-| exceptionally | Phục hồi hoặc biến đổi nhánh error | Không dùng để vô tình nuốt lỗi |
-| thenApply / thenAccept | Xử lý khi stage trước thành công | Lỗi trong callback làm dependent stage thất bại |
-| join / get | Tiêu thụ kết quả, có thể block; báo lỗi khi tiêu thụ | Thích hợp ở ranh giới chờ kết quả có chủ đích, không làm default observer |
+| `whenComplete` | Observes result/error, creates dependent stage | Completion telemetry; observer should not fail |
+| `handle` | Transforms both success/error branches into a new result | Use when intentionally transforming outcomes |
+| `exceptionally` | Recovers or transforms the error branch | Do not use in a way that swallows errors accidentally |
+| `thenApply` / `thenAccept` | Processes when preceding stage succeeds | Errors inside callback fail the dependent stage |
+| `join` / `get` | Consumes result, may block; reports error on consumption | Appropriate at intentional result-awaiting boundaries, not as a default observer |
 
-Trong CompletableFuture, completion exceptional và callback failure có thể xuất hiện thông qua CompletionException hoặc ExecutionException khi caller đọc kết quả. Cần xem cause để ghi nhận lỗi gốc nhưng vẫn bảo toàn hợp đồng của API.
+In `CompletableFuture`, exceptional completion and callback failures can surface via `CompletionException` or `ExecutionException` when callers read results. Inspect the cause to record the underlying error while preserving the API contract.
 
-### 5.1. Bài thực hành Java 17+: invocation so với completion
+### 5.1. Java 17+ Lab: Invocation vs. Completion
 
-Tạo file **AsyncAdviceSelectionDemo.java**:
+Create file **`AsyncAdviceSelectionDemo.java`**:
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -225,14 +225,14 @@ public class AsyncAdviceSelectionDemo {
 }
 ~~~
 
-Biên dịch và chạy trên Java 17+:
+Compile and run on Java 17+:
 
 ~~~bash
 javac AsyncAdviceSelectionDemo.java
 java AsyncAdviceSelectionDemo
 ~~~
 
-Đầu ra:
+Output:
 
 ~~~text
 CALL fetch
@@ -243,23 +243,23 @@ SOURCE VALUE: input
 CALLBACK ERROR: invalid mapping
 ~~~
 
-**Vì sao thứ tự này xác định?** Hàm observe ghi CALL và RETURN trước khi submit thao tác hoàn tất future vào executor. Lời gọi join trên dependent stage chỉ trả lỗi sau khi completion callback của observer xử lý xong. Sau khi khối đầu tiên kết thúc, main mới chuyển sang ví dụ stage thứ hai. Ví dụ dùng một thread executor riêng để minh họa ranh giới thực thi, nhưng chính trạng thái stage và cơ chế callback mới quyết định ranh giới hoàn tất.
+**Why is this order deterministic?** `observe` prints `CALL` and `RETURN` before submitting the future-completing action to the executor. Calling `join` on the dependent stage only throws the error after the observer's completion callback finishes. Only after the first block finishes does `main` move to the second stage example. The example uses a separate single-thread executor to illustrate execution boundaries, though the stage state and callback mechanics themselves define completion boundaries.
 
-**Ý nghĩa:**
+**Meaning:**
 
-- RETURN fetch là việc **lời gọi tạo/nhận future** đã trả về, không phải fetch thành công.
-- COMPLETE ERROR fetch ghi nhận lỗi tại completion boundary.
-- CALLER ERROR xuất hiện khi caller tiêu thụ stage bằng join, nơi CompletionException được ném.
-- source đã thành công, nhưng callback thenApply ném IllegalArgumentException. Lỗi thuộc **dependent**, không làm source đổi sang trạng thái failed.
-- Callback thenApply có thể chạy ngay khi đăng ký, vì source đã hoàn thành. Callback không nhất thiết chạy bất đồng bộ chỉ vì dùng CompletionStage.
+- `RETURN fetch` means **the call creating/obtaining the future** returned, not that fetch succeeded.
+- `COMPLETE ERROR fetch` records the failure at the completion boundary.
+- `CALLER ERROR` appears when the caller consumes the stage via `join`, where `CompletionException` is thrown.
+- `source` succeeded, yet the `thenApply` callback throws `IllegalArgumentException`. The error belongs to **dependent**, without flipping `source` to a failed state.
+- The `thenApply` callback may run immediately upon registration because `source` is already completed. Callbacks do not necessarily run asynchronously merely because `CompletionStage` is used.
 
-Mẫu observe chỉ minh họa một điểm mở rộng tương đương advice. Nó không tự weaving join point. Trong ứng dụng thực, gắn hook thông qua cơ chế interception/weaving hoặc wrapper thích hợp của hệ thống đang dùng.
+The `observe` pattern only illustrates an extension point equivalent to advice. It does not automatically weave join points. In real applications, attach hooks via your system's interception/weaving mechanism or appropriate wrappers.
 
-## 6. Callback API: theo dõi đúng cả kết quả và handler
+## 6. Callback APIs: Observing Both Outcomes and Handlers Properly
 
-Với API nhận callback như onSuccess(value) và onFailure(error), lời gọi đăng ký có thể kết thúc trước khi callback được gọi. Một aspect quanh việc đăng ký nên ghi “registered”, còn wrapper tại callback mới biết tác vụ thành công hay thất bại. Đồng thời, cần phân biệt **lỗi của tác vụ** với **lỗi do chính handler của người dùng ném ra**.
+With APIs accepting callbacks such as `onSuccess(value)` and `onFailure(error)`, the registration call may finish before callbacks are invoked. An aspect around registration should record `"registered"`, while a wrapper on the callback knows whether the task succeeded or failed. At the same time, distinguish **task errors** from **errors thrown by the user's own handler**.
 
-Đoạn sau là mã minh họa có thể đặt trong một chương trình Java với giao diện tương ứng:
+The following snippet is illustrative code that can live in a Java program with the corresponding interface:
 
 ~~~java
 interface ResultCallback<T> {
@@ -295,30 +295,30 @@ static <T> ResultCallback<T> instrument(
 }
 ~~~
 
-Ở đây, recordTaskSuccess và recordTaskFailure ghi **tín hiệu kết quả công việc**; recordCallbackFailure ghi **lỗi thực thi callback delegate**. Các phương thức record... là những hook minh họa, không có định nghĩa độc lập trong đoạn trích. Wrapper ném lại lỗi handler để tôn trọng cơ chế xử lý ngoại lệ sẵn có của dispatcher. Nếu thư viện yêu cầu handler không được throw, cần tuân theo chính sách lỗi của thư viện.
+Here, `recordTaskSuccess` and `recordTaskFailure` record **work outcome signals**; `recordCallbackFailure` records **execution failures of the delegate callback**. The `record...` methods are illustrative hooks with no standalone definition in the snippet. The wrapper rethrows the handler error to respect the dispatcher's existing exception-handling mechanism. If the library requires handlers never to throw, follow the library's error policy.
 
-Các điểm cần kiểm tra trước khi bọc callback:
+Checklist before wrapping callbacks:
 
-1. Callback có thể gọi không, một hay nhiều lần? Có cả callback terminal riêng không?
-2. Có thể gọi callback đồng thời hay tái nhập (reentrant) không?
-3. Có error callback riêng không? Exception handler có bị runtime nuốt/log không?
-4. API có yêu cầu callback identity để removeListener/unsubscribe không? Nếu có, phải giữ mapping wrapper ↔ callback gốc.
-5. Việc gắn wrapper có làm thay đổi ordering, chính sách retry hoặc luồng callback không?
-6. Khi callback delegate thất bại, có nên để exception truyền tiếp hay API yêu cầu chuyển thành error signal? Hợp đồng API quyết định.
+1. Can the callback be invoked zero, one, or multiple times? Is there a separate terminal callback?
+2. Can callbacks be invoked concurrently or reentrantly?
+3. Is there a dedicated error callback? Are handler exceptions swallowed/logged by the runtime?
+4. Does the API require callback identity for `removeListener`/`unsubscribe`? If so, maintain a wrapper ↔ original callback mapping.
+5. Does adding a wrapper change ordering, retry policies, or callback threads?
+6. When the delegate callback fails, should the exception propagate or does the API require converting it into an error signal? The API contract decides.
 
-Nếu callback chỉ đăng ký rồi người gọi không có đối tượng kết quả, không thể tự suy diễn kết quả từ return của register. Nếu callback báo nhiều event, không đếm mỗi onSuccess là “toàn bộ công việc hoàn thành” trừ khi giao thức quy định như vậy.
+If a callback is only registered and the caller gets no result object, you cannot infer outcomes from `register`'s return. If a callback reports multiple events, do not count each `onSuccess` as `"entire job finished"` unless the protocol defines it so.
 
-## 7. Executor và fire-and-forget: quan sát ở nơi task chạy
+## 7. Executors and Fire-and-Forget: Observing Where Tasks Run
 
-Giả sử phương thức submitTask chỉ đặt Runnable vào executor:
+Suppose a `submitTask` method only places a `Runnable` onto an executor:
 
 ~~~java
-// Ví dụ minh họa; executor và runnable đã được khai báo.
+// Illustrative example; executor and runnable are already declared.
 executor.execute(runnable);
 return;
 ~~~
 
-Advice quanh submitTask chỉ thấy thao tác gửi task. Để đo thời gian thực thi, truy ngữ cảnh hay bắt lỗi trong Runnable, cần **decorator của task**:
+Advice around `submitTask` only sees the submission action. To measure execution time, propagate context, or catch errors inside `Runnable`, you need a **task decorator**:
 
 ~~~java
 static Runnable observedTask(Runnable delegate) {
@@ -335,173 +335,173 @@ static Runnable observedTask(Runnable delegate) {
 }
 ~~~
 
-Đây là đoạn minh họa sử dụng các hook recordSuccess/recordFailure do người triển khai cung cấp. Nó đo từ lúc Runnable thực sự được chạy, không tính thời gian task nằm trong queue. Nếu cần end-to-end latency, lưu thêm timestamp tại thời điểm submit rồi kết hợp với timestamp lúc bắt đầu và hoàn tất thực thi.
+This is an illustrative snippet using `recordSuccess`/`recordFailure` hooks provided by the implementer. It measures from when the `Runnable` actually executes, excluding queue time. For end-to-end latency, also save the submission timestamp and combine it with execution start and completion timestamps.
 
-**Khác biệt giữa execute và submit rất quan trọng:** Với nhiều implementation dựa trên ExecutorService, submit tạo Future ghi nhận exception của task; lỗi đó thường hiển thị khi gọi Future.get. Với execute, exception không bị Future của submit bao lại vì không có Future đó, và cách uncaught exception được xử lý tùy executor/runtime. Không suy ra một chính sách báo lỗi thống nhất cho mọi executor.
+**The difference between `execute` and `submit` matters greatly:** With many `ExecutorService` implementations, `submit` creates a `Future` capturing the task's exception; that error normally surfaces when calling `Future.get`. With `execute`, exceptions are not wrapped in a `submit` `Future` because there is none, and uncaught exception handling depends on the executor/runtime. Never assume a uniform error-reporting policy across all executors.
 
-Nếu công việc bị từ chối ngay khi submit do executor đã shutdown hoặc quá tải, ngoại lệ có thể phát sinh **đồng bộ tại thao tác submit**; đây là một kết quả riêng, không có nghĩa task đã được chạy hay đã thất bại trong khi chạy. Với task bị hủy trước khi thực thi, wrapper Runnable có thể không bao giờ chạy: phải theo dõi cả cancellation/queue lifecycle nếu yêu cầu đo mọi submission.
+If work is rejected right at submit because the executor is shut down or saturated, an exception may occur **synchronously at submission**; this is a separate outcome and does not mean the task ran or failed during execution. For tasks cancelled before execution, the `Runnable` wrapper may never run: you must also observe cancellation/queue lifecycle if every submission must be accounted for.
 
-## 8. Reactive Publisher: quan sát mỗi subscription thay vì phương thức tạo Publisher
+## 8. Reactive Publisher: Observing Each Subscription Instead of the Publisher Factory
 
-Một phương thức có thể trả Publisher mà chưa thực thi công việc. Với nhiều Publisher, việc thực thi bắt đầu khi subscriber đăng ký. Mỗi subscription có thể có vòng đời riêng, và một Publisher có thể được đăng ký nhiều lần.
+A method can return a `Publisher` without having executed any work yet. For many publishers, execution begins when a subscriber subscribes. Each subscription can have its own lifecycle, and one `Publisher` can be subscribed to multiple times.
 
 ~~~text
-buildPublisher() -> trả Publisher            (chỉ dựng mô tả pipeline)
+buildPublisher() -> returns Publisher        (only builds pipeline description)
                          |
 subscriber A --------> subscribe ----> onNext* ----> onComplete/onError
                          |
 subscriber B --------> subscribe ----> onNext* ----> onComplete/onError
                          |
-cancel signal --------> kết thúc theo chính sách hủy của subscription
+cancel signal --------> terminates per subscription cancellation policy
 ~~~
 
-Cơ chế phù hợp ở đây là hook/decorator có hiểu giao thức tín hiệu:
+The right mechanism here is a hook/decorator that understands the signal protocol:
 
-- **onSubscribe:** bắt đầu vòng đời subscription và nhận subscription handle.
-- **onNext:** quan sát từng phần tử; ghi số lượng và thời gian xử lý nếu cần, nhưng không biến onNext đầu tiên thành completion.
-- **onError:** ghi lỗi terminal của subscription.
-- **onComplete:** ghi hoàn tất bình thường.
-- **cancel:** ghi việc subscriber chủ động hủy; không tự đồng nhất với success hay failure.
-- **request/backpressure:** nếu instrumentation chuyển tiếp các tín hiệu, phải giữ nguyên số lượng/yêu cầu và thứ tự theo hợp đồng, không phát phần tử ngoài nhu cầu.
+- **`onSubscribe`:** starts the subscription lifecycle and receives the subscription handle.
+- **`onNext`:** observes each item; records count and processing duration if needed, without mistaking the first `onNext` for completion.
+- **`onError`:** records terminal error of the subscription.
+- **`onComplete`:** records normal completion.
+- **`cancel`:** records subscriber-initiated cancellation; do not equate directly with success or failure.
+- **`request`/backpressure:** if instrumentation forwards signals, it must preserve requested counts and protocol ordering, never emitting elements beyond demand.
 
-Không nên quan sát Publisher bằng cách tự subscribe trong advice chỉ để lấy log: thao tác này có thể kích hoạt công việc thêm một lần, tạo side effect, thay đổi tài nguyên hoặc làm sai số lượng subscriber. Hãy dùng operator/hook quan sát được cung cấp bởi mô hình hoặc decorator bảo toàn giao thức. Không blocking để chờ stream kết thúc trong lời gọi xây dựng Publisher.
+Never observe a `Publisher` by subscribing to it yourself inside advice just to log: doing so can trigger work an extra time, create side effects, alter resources, or distort subscriber counts. Use observation operators/hooks provided by the model or protocol-preserving decorators. Never block waiting for the stream to finish inside the `Publisher`-building call.
 
-Nếu Publisher phát nhiều phần tử, completion latency là từ **mốc định nghĩa của subscription** đến terminal signal, không phải từ lúc tạo đối tượng Publisher. Cần phân biệt một stream tồn tại lâu dài không bao giờ tự complete với một tác vụ một lần kết thúc hữu hạn.
+If a `Publisher` emits multiple elements, completion latency runs from **the defined subscription milestone** to the terminal signal, not from creating the `Publisher` object. Distinguish a long-lived stream that never self-completes from a finite one-shot task.
 
-## 9. Lỗi và hủy: thiết kế observation contract trước khi triển khai
+## 9. Errors and Cancellation: Design the Observation Contract Before Implementing
 
-Một hệ thống giám sát nên định nghĩa chính xác các trạng thái ở từng tầng:
+A monitoring system should define exact states at every layer:
 
-| Tầng | Ví dụ trạng thái | Ý nghĩa |
+| Layer | Example states | Meaning |
 | --- | --- | --- |
-| Invocation | entered, returned, threw | Lời gọi đi vào và thoát ra thế nào |
-| Registration/submit | accepted, rejected | Runtime có nhận đăng ký/task không |
-| Execution | started, finished | Task thật sự bắt đầu và kết thúc khi nào |
-| Completion | succeeded, failed, canceled | Kết quả cuối của operation theo giao thức |
-| Callback execution | handler succeeded, handler failed | Chính code xử lý kết quả có chạy an toàn không |
-| Subscription | active, completed, errored, canceled | Một subscription riêng đã kết thúc thế nào |
+| Invocation | entered, returned, threw | How the call entered and exited |
+| Registration/submit | accepted, rejected | Whether the runtime accepted the registration/task |
+| Execution | started, finished | When the task actually started and ended |
+| Completion | succeeded, failed, canceled | Final outcome of the operation per protocol |
+| Callback execution | handler succeeded, handler failed | Whether the result-handling code itself ran safely |
+| Subscription | active, completed, errored, canceled | How an individual subscription ended |
 
-Sự phân tầng tránh các lỗi thống kê như: “Tất cả lời gọi submit đều success” dù phần lớn task bị fail sau đó; hoặc “task thất bại” khi chỉ handler ghi log ném exception.
+Layering avoids statistical errors such as: `"All submit calls succeeded"` even though most tasks failed later; or `"task failed"` when only the logging handler threw an exception.
 
-**Phân loại failure không đơn giản là catch Throwable ở mọi nơi.** Trong Java, Error khác RuntimeException; quyết định quan sát Throwable, có log hay ném lại phải dựa trên contract và tính ổn định của runtime. Không nên tự ý nuốt VirtualMachineError hay biến cancellation thành success. Nếu error được bọc trong CompletionException/ExecutionException, giữ nguyên nguyên nhân và ghi nhận cause chính xác.
+**Classifying failures is not as simple as catching `Throwable` everywhere.** In Java, `Error` differs from `RuntimeException`; deciding whether to observe `Throwable`, log it, or rethrow it must rest on the contract and runtime stability. Never arbitrarily swallow `VirtualMachineError` or turn cancellation into success. If an error is wrapped in `CompletionException`/`ExecutionException`, preserve the root cause and record the cause accurately.
 
-**Đo thời gian cần nhiều timestamp nếu nhiều tầng:** submission timestamp, execution start, invocation return, first result, terminal event. Queue latency = execution start − submit; task runtime = terminal − execution start; end-to-end latency = terminal − submit. Không đưa các đại lượng này vào cùng một metric khi chúng đo những hiện tượng khác nhau.
+**Timing requires multiple timestamps across layers:** submission timestamp, execution start, invocation return, first result, terminal event. Queue latency = execution start − submit; task runtime = terminal − execution start; end-to-end latency = terminal − submit. Do not merge these quantities into one metric when they measure different phenomena.
 
-**Đếm event phải tránh đếm hai lần:** Nếu completion observer được gắn nhiều lần, mỗi observer có thể ghi một completion log. Nếu cùng một stage đã được quan sát ở nhiều tầng, phải định nghĩa ranh giới sở hữu metric và dùng operation ID/correlation key để phân biệt.
+**Event counting must prevent double-counting:** If completion observers are attached multiple times, each observer might write a completion log. If the same stage is observed at multiple layers, define metric ownership boundaries and use operation IDs/correlation keys to disambiguate.
 
-## 10. Tracing và context propagation trong AOP nâng cao
+## 10. Tracing and Context Propagation in Advanced AOP
 
-Trong mô hình đồng bộ, có thể mở và đóng scope tracing quanh một lời gọi. Ở mô hình bất đồng bộ, task có thể thực thi trên luồng khác hoặc callback tiếp tục khi scope ban đầu đã đóng.
+In synchronous models, you can open and close a tracing scope around a call. In asynchronous models, a task may execute on another thread or callbacks may continue after the initial scope has closed.
 
-Một pipeline thường cần:
+A pipeline typically needs:
 
-1. Tạo/capture một correlation context khi operation được đăng ký.
-2. Đính kèm context vào task, callback hoặc metadata được mô hình hỗ trợ.
-3. Khi xử lý callback/task, restore context tạm thời.
-4. Thực thi logic nghiệp vụ và instrumentation trong context đúng.
-5. Cleanup/restore context trước đó trong finally, tránh rò trên thread pool.
-6. Ghi event hoàn tất/hủy vào cùng operation ID.
+1. Create/capture a correlation context when the operation is registered.
+2. Attach context to the task, callback, or model-supported metadata.
+3. When executing the callback/task, temporarily restore the context.
+4. Run business logic and instrumentation inside the right context.
+5. Clean up/restore the previous context in `finally`, avoiding leaks on thread pools.
+6. Record completion/cancellation events under the same operation ID.
 
 ~~~text
-thread caller:
+caller thread:
   begin trace A -> submit task (capture A) -> return -> close caller scope
 
-thread worker:
+worker thread:
   restore A -> run task -> signal completion -> cleanup A
 
 completion observer:
   use captured A / native context -> record outcome -> cleanup
 ~~~
 
-Đây là ví dụ ý tưởng; trong hệ thống cụ thể, model có thể hỗ trợ propagation sẵn, hoặc cần truyền context tường minh. Không giả định ThreadLocal tự theo một CompletableFuture qua mọi callback. Không để đồng thời nhiều callback dùng chung mutable context không an toàn, và không dùng global variable duy nhất cho nhiều tác vụ.
+This is a conceptual illustration; in a concrete system, the model may support propagation natively or require explicit context passing. Never assume `ThreadLocal` follows a `CompletableFuture` across all callbacks. Never let concurrent callbacks share an unsafe mutable context, and never use a single global variable for multiple tasks.
 
-Khi completion callback được kích hoạt ngay lúc attach observer vì stage đã hoàn tất, xử lý context vẫn phải đúng. Thiết kế không nên phụ thuộc vào giả định callback luôn xảy ra trong một luồng hoặc một thời điểm định trước.
+When a completion callback fires immediately upon attaching an observer because the stage is already complete, context handling must still work properly. Designs must not rely on assuming callbacks always occur on a predetermined thread or time.
 
-## 11. Những thay đổi hành vi do instrumentation có thể gây ra
+## 11. Behavioral Changes Instrumentation Can Introduce
 
-Aspect theo dõi là code chạy thật, nên nó cũng có thể làm thay đổi hệ thống:
+Observation aspect code is real executable code, so it can also alter the system:
 
-**Lỗi observer:** Một callback metrics có thể throw. Với CompletionStage, lỗi đó có thể ảnh hưởng dependent stage; với Runnable wrapper, lỗi đó có thể che lỗi ban đầu. Giảm tối đa side effect, áp dụng chính sách xử lý lỗi instrumentation riêng, tránh làm mất stack trace hoặc thay đổi completion contract.
+**Observer errors:** A metrics callback can throw. With `CompletionStage`, that error can affect dependent stages; with a `Runnable` wrapper, it can mask the original error. Minimize side effects, enforce a dedicated instrumentation error-handling policy, and avoid losing stack traces or altering completion contracts.
 
-**Identity và kiểu kết quả:** Decorator tạo object mới có thể phá so sánh reference, quy tắc hủy hoặc giao kèo về kiểu cụ thể. CompletionStage.whenComplete không cam kết trả chính stage ban đầu. Khi API consumer cần chính đối tượng gốc, phải kiểm tra cách attach observer mà vẫn trả đúng object và theo dõi lỗi observer tách biệt.
+**Identity and result types:** A decorator creating a new object can break reference comparisons, cancellation rules, or concrete type contracts. `CompletionStage.whenComplete` does not guarantee returning the exact original stage. When API consumers need the exact original object, verify how to attach observers while returning the exact object and tracking observer errors separately.
 
-**Cancellation propagation:** Hủy dependent future không luôn có nghĩa hủy tác vụ upstream. Hủy một subscription có ý nghĩa khác với kết thúc nguồn. Không bổ sung propagate cancellation theo trực giác nếu mô hình không cam kết.
+**Cancellation propagation:** Cancelling a dependent future does not always mean cancelling the upstream task. Cancelling a subscription differs from terminating the source. Do not intuitively add cancellation propagation if the model does not promise it.
 
-**Timing và scheduling:** Callback quan sát có thể thực thi inline và làm chậm thread hoàn tất stage. Chuyển observer sang executor khác có thể giảm blocking nhưng thay đổi thứ tự, điểm hoàn tất và nhu cầu quản lý shutdown. Tránh tác vụ logging nặng trong callback chạy trên event loop.
+**Timing and scheduling:** Observation callbacks can execute inline and slow down the stage-completing thread. Moving the observer to another executor reduces blocking there, but changes ordering, completion timing, and shutdown management needs. Avoid heavy logging inside callbacks running on event loops.
 
-**Cardinality:** Một callback có thể được gọi nhiều lần, một Publisher có nhiều subscriber, một task có thể retry. Cần metric theo **operation**, **attempt**, **subscription**, hoặc **event** đúng yêu cầu; không gom các đơn vị này một cách tùy tiện.
+**Cardinality:** A callback can run multiple times, a `Publisher` can have multiple subscribers, and a task can retry. Metricize per **operation**, **attempt**, **subscription**, or **event** as required; do not aggregate these units arbitrarily.
 
-**Lifecycle resources:** Đóng stream, file, buffer hay connection ở finally của lời gọi tạo tác vụ có thể quá sớm. Nếu tài nguyên thuộc về hoạt động bất đồng bộ, cleanup nên nằm tại completion/error/cancel tương ứng, với bảo đảm idempotent trong race condition.
+**Resource lifecycles:** Closing streams, files, buffers, or connections in the `finally` of the task-creating call may be too early. If a resource belongs to the asynchronous activity, cleanup belongs at the corresponding completion/error/cancel point, with idempotency guarantees under race conditions.
 
-**AOP join point coverage:** Proxy/interceptor quanh lời gọi không mặc nhiên quan sát mọi callback, task, hoặc lệnh nội bộ. Weaving có thể mở rộng loại join point quan sát được, nhưng cũng không tự hiểu completion semantics của một protocol. Độ sâu instrumentation phải tương ứng hợp đồng runtime.
+**AOP join point coverage:** Proxies/interceptors around calls do not automatically observe all callbacks, tasks, or internal invocations. Weaving can broaden observable join points, yet still does not inherently understand a protocol's completion semantics. Instrumentation depth must match the runtime contract.
 
-## 12. Quy trình lựa chọn trong dự án
+## 12. Selection Process in Real Projects
 
-Dùng checklist dưới đây khi quyết định giữa advice tổng quát và hook chuyên biệt:
+Use the checklist below when deciding between general advice and specialized hooks:
 
-| Câu hỏi | Nếu câu trả lời là “có” | Hành động |
+| Question | If "yes" | Action |
 | --- | --- | --- |
-| Lời gọi kết thúc là đủ để hoàn thành yêu cầu đo/ghi log? | Có | Dùng advice quanh lời gọi, không thêm hook |
-| Có future/promise thể hiện outcome đến sau return? | Có | Theo dõi completion/error/cancel của stage |
-| API trả void/handle và báo kết quả qua callback? | Có | Bọc callback hoặc dùng dispatcher hook |
-| Có nhiều sự kiện, nhiều subscription hoặc stream không kết thúc ngay? | Có | Dùng lifecycle hook theo từng subscription |
-| Task đi qua queue/executor? | Có | Instrument submission lẫn execution khi cần |
-| Cần tracing qua nhiều luồng/continuation? | Có | Propagate context theo task/callback/continuation |
-| Có retry, timeout, cancel hoặc cleanup phức tạp? | Có | Quan sát đúng trạng thái lifecycle và side effect |
-| Hook quan sát có thể thay đổi lỗi, object identity hoặc scheduling? | Có | Xem xét contract và lựa chọn decorator an toàn hơn |
+| Is the call ending enough to fulfill logging/measurement requirements? | Yes | Use call-wrapping advice, no extra hook needed |
+| Is there a future/promise representing an outcome arriving after return? | Yes | Observe completion/error/cancel of the stage |
+| Does the API return void/handle and report outcomes via callback? | Yes | Wrap the callback or use a dispatcher hook |
+| Are there multiple events, multiple subscriptions, or non-immediate streams? | Yes | Use per-subscription lifecycle hooks |
+| Do tasks pass through a queue/executor? | Yes | Instrument submission as well as execution when needed |
+| Is tracing needed across multiple threads/continuations? | Yes | Propagate context across tasks/callbacks/continuations |
+| Are there complex retries, timeouts, cancellations, or cleanup? | Yes | Observe true lifecycle states and side effects |
+| Could observation hooks alter errors, object identity, or scheduling? | Yes | Review the contract and choose a safer decorator |
 
-Sau đó thực hiện các bước:
+Then follow these steps:
 
-1. **Định nghĩa đại lượng:** invocation latency, queue time, execution time, completion latency, error rate hay callback failure? Mỗi đại lượng có mốc bắt đầu/kết thúc rõ ràng.
-2. **Xác định đối tượng đang đo:** một lời gọi, một submission, một task, một future, một subscriber hay một toàn bộ pipeline.
-3. **Tìm chủ sở hữu tín hiệu kết thúc:** target stack, completion stage, callback, dispatcher, consumer hay subscription.
-4. **Xác định nhánh terminal:** success, failure, cancellation, timeout và các tình huống callback tự throw. Không tự suy luận terminal từ “returned”.
-5. **Đặt instrumentation ít xâm lấn nhất:** chỉ một hook đủ tin cậy để quan sát kết quả; bổ sung invocation advice nếu thật sự cần đo cả bước đăng ký.
-6. **Bảo toàn contract:** không nuốt lỗi, không phát thêm subscription, không chặn event loop, không thay thứ tự callback, không làm sai propagation/hủy.
-7. **Xác minh với race thực tế:** hoàn tất trước lúc gắn callback, callback gọi đồng bộ, hoàn tất ngay sau return, hủy trước thực thi, cùng operation có nhiều listener, callback metrics tự throw.
+1. **Define metrics:** invocation latency, queue time, execution time, completion latency, error rate, or callback failure? Each quantity has clear start/end milestones.
+2. **Identify what is being measured:** a call, a submission, a task, a future, a subscriber, or an entire pipeline.
+3. **Locate the owner of the terminal signal:** target stack, completion stage, callback, dispatcher, consumer, or subscription.
+4. **Identify terminal branches:** success, failure, cancellation, timeout, and cases where callbacks themselves throw. Never infer terminal outcome from `"returned"`.
+5. **Place the least invasive instrumentation:** a single reliable hook to observe outcomes; add invocation advice if measuring the registration step itself is genuinely needed.
+6. **Preserve contracts:** do not swallow errors, trigger extra subscriptions, block event loops, alter callback order, or corrupt propagation/cancellation.
+7. **Verify against real races:** completed before attaching callback, callback invoked synchronously, completed right after return, cancelled before execution, multiple listeners on the same operation, metrics callback itself throwing.
 
-## 13. Những ngộ nhận thường gặp
+## 13. Common Misconceptions
 
-**“After-returning nghĩa là operation success.”** Chỉ đúng nếu outcome thuộc về chính lời gọi. Future trả về bình thường có thể thất bại sau.
+**"After-returning means operation success."** Only true if the outcome belongs to the call itself. A normally returned future can fail later.
 
-**“Callback luôn chạy ở thread khác.”** Sai. Callback có thể chạy trong thread hiện tại, kể cả khi đăng ký vào stage đã hoàn tất.
+**"Callbacks always run on another thread."** False. A callback can run on the current thread, including when registered on an already-completed stage.
 
-**“Around advice với try/catch bắt tất cả lỗi tương lai.”** Sai. Catch chỉ bắt exception lan qua call stack đang được thực thi; future/error signal cần hook đúng kênh.
+**"Around advice with try/catch catches all future errors."** False. `catch` only catches exceptions propagating through the currently executing call stack; futures/error signals need hooks on the proper channel.
 
-**“Thêm whenComplete là hoàn toàn không đổi hành vi.”** Không luôn đúng. Nó tạo dependent stage và callback có thể throw, có chi phí thực thi, và có thể chạy trên luồng nhạy cảm về latency.
+**"Adding `whenComplete` never alters behavior."** Not always true. It creates a dependent stage, the callback can throw, it adds execution cost, and it may run on latency-sensitive threads.
 
-**“Một stream chỉ cần quan sát lần onNext đầu tiên.”** Sai nếu mục tiêu là outcome cuối. Một stream có thể tiếp tục nhiều phần tử, kết thúc bằng error hoặc bị hủy.
+**"A stream only needs to observe the first `onNext`."** False if the goal is the final outcome. A stream can emit many items, end with an error, or be cancelled.
 
-**“Có thể log bằng cách tự subscribe.”** Có thể kích hoạt nguồn thêm lần nữa, làm thay đổi semantics, phụ tải và side effect.
+**"You can log by subscribing yourself."** Doing so can trigger the source again, altering semantics, load, and side effects.
 
-**“Chỉ bọc lời gọi submit là sẽ thấy lỗi khi task chạy.”** Không. Phải theo dõi task execution hoặc future/error channel của task.
+**"Wrapping just the submit call reveals errors when the task runs."** No. You must observe task execution or the task's future/error channel.
 
-**“Cancellation giống lỗi nghiệp vụ.”** Không mặc định. Cancellation có thể là quyết định bình thường của caller hoặc timeout; chính sách phân loại cần ghi rõ.
+**"Cancellation is identical to a business error."** Not by default. Cancellation can be a normal caller decision or timeout; classification policy must be explicitly documented.
 
-**“ThreadLocal đi theo lời gọi bất đồng bộ.”** Không được bảo đảm. Context phải được truyền hoặc restore bằng cơ chế phù hợp.
+**"`ThreadLocal` travels with asynchronous calls."** Not guaranteed. Context must be propagated or restored by an appropriate mechanism.
 
-## 14. Bài tập tự đánh giá
+## 14. Self-Assessment Exercises
 
-**Tình huống 1:** Advice đo 2 ms quanh phương thức tạo CompletionStage; tác vụ mất 700 ms và thất bại. Muốn báo cáo latency thực và lỗi của tác vụ nên làm gì?
+**Scenario 1:** Advice measures 2 ms around a method creating a `CompletionStage`; the task takes 700 ms and fails. What should you do to report actual latency and task failure?
 
-**Hướng giải:** Giữ 2 ms cho invocation latency nếu cần, đồng thời gắn completion observer vào stage để đo từ thời điểm khởi phát nghiệp vụ đến terminal event. Quan sát exceptional completion; không coi normal return là thành công của tác vụ.
+**Solution guide:** Keep 2 ms for invocation latency if needed, while attaching a completion observer to the stage to measure from business initiation to the terminal event. Observe exceptional completion; do not treat normal return as task success.
 
-**Tình huống 2:** API nhận callback mỗi khi sensor phát dữ liệu, có removeListener và không có “hoàn tất” tự động. Có nên ghi success khi callback đầu tiên chạy không?
+**Scenario 2:** An API accepts a callback invoked whenever a sensor emits data, provides `removeListener`, and has no automatic `"completion"`. Should you record success when the first callback runs?
 
-**Hướng giải:** Không nếu metric biểu diễn thành công toàn bộ subscription. Theo dõi event count, error signal và sự kiện unregister/cancel theo giao thức. Nếu bọc listener, giữ mapping để removeListener vẫn hoạt động.
+**Solution guide:** No if the metric represents success of the whole subscription. Track event counts, error signals, and unregister/cancel events per protocol. If wrapping the listener, maintain a mapping so `removeListener` continues to work.
 
-**Tình huống 3:** Một stage gốc completedFuture("ok"), còn thenApply xử lý nó ném IllegalArgumentException. Stage gốc thất bại không?
+**Scenario 3:** A source stage is `completedFuture("ok")`, and `thenApply` processing it throws `IllegalArgumentException`. Did the source stage fail?
 
-**Hướng giải:** Không. Stage phụ thuộc từ thenApply hoàn thành exceptional; stage gốc giữ kết quả "ok". Hook phải gắn đúng stage đại diện cho phạm vi kết quả cần đo.
+**Solution guide:** No. The dependent stage from `thenApply` completes exceptionally; the source stage retains the `"ok"` result. Hooks must attach to the exact stage representing the outcome scope being measured.
 
-**Tình huống 4:** Có một advice ghi log kết thúc rồi đóng tài nguyên trước khi task trong executor thực sự chạy. Nên thay đổi ở đâu?
+**Scenario 4:** An advice logs completion and closes a resource before the task on the executor actually runs. What should change?
 
-**Hướng giải:** Nếu tài nguyên thuộc vòng đời task, dùng completion/task lifecycle hook để giải phóng sau khi thực thi, lỗi hay hủy theo contract. Đảm bảo cleanup idempotent và không đóng khi operation vẫn dùng tài nguyên.
+**Solution guide:** If the resource belongs to the task lifecycle, use a completion/task lifecycle hook to release it after execution, error, or cancellation per contract. Ensure cleanup is idempotent and never closes while the operation still uses the resource.
 
-**Tình huống 5:** Muốn tracing xuyên executor dùng chung nhưng đang ghi correlation ID bằng ThreadLocal. Điều gì còn thiếu?
+**Scenario 5:** You want tracing across a shared executor while currently recording correlation ID via `ThreadLocal`. What is missing?
 
-**Hướng giải:** Capture context tại submit, truyền sang Runnable/Callable hoặc hook của mô hình, restore khi thực thi và cleanup trong finally, đồng thời bảo vệ trước việc worker thread tái sử dụng.
+**Solution guide:** Capture context at submit, pass it into the `Runnable`/`Callable` or model hook, restore on execution, and clean up in `finally`, while protecting against worker thread reuse.
 
-## Kết luận
+## Conclusion
 
-Hãy chọn **cơ chế chuyên biệt của mô hình bất đồng bộ** khi mục tiêu AOP phụ thuộc vào kết quả hoặc vòng đời diễn ra **sau khi lời gọi phương thức đã trả về**, hoặc khi mô hình có ngữ nghĩa riêng về error, cancellation, subscription, callback và context. Một advice tổng quát vẫn hữu ích để ghi nhận mốc invocation/registration; completion hook, callback wrapper, task decorator hay stream lifecycle hook sẽ bổ sung góc nhìn mà call stack ban đầu không cung cấp. Chất lượng instrumentation được quyết định bởi việc gắn đúng **điểm phát tín hiệu thật**, hiểu rõ hợp đồng API và bảo toàn hành vi nghiệp vụ.
+Choose **asynchronous model-specific mechanisms** whenever AOP goals depend on outcomes or lifecycles occurring **after the method call has returned**, or when the model has dedicated semantics for errors, cancellation, subscriptions, callbacks, and context. General advice remains useful for recording invocation/registration milestones; completion hooks, callback wrappers, task decorators, or stream lifecycle hooks supply the visibility that the initial call stack cannot provide. Instrumentation quality is determined by attaching at the **true signal emitter**, understanding API contracts, and preserving business behavior.

@@ -1,41 +1,41 @@
-# OpenAPI security scheme và contract test
+# OpenAPI Security Schemes and Contract Testing
 
-OpenAPI mô tả contract HTTP của API: endpoint, method, tham số, request/response schema, lỗi và cơ chế xác thực mà client cần dùng. Phần security của OpenAPI giúp người viết API công bố credential được chấp nhận và operation nào yêu cầu credential hoặc scope nào. Tuy nhiên, tài liệu OpenAPI chỉ mô tả contract; nó không tự xác thực token, kiểm tra role hay bảo vệ endpoint trong ứng dụng Spring.
+OpenAPI describes an API's HTTP contract: endpoints, methods, parameters, request/response schemas, errors, and the authentication mechanisms clients must use. The security portion of OpenAPI publishes which credentials are accepted and which operations require which credentials or scopes. However, an OpenAPI document only describes the contract; it does not verify tokens, check roles, or protect endpoints inside a Spring application.
 
-Vì vậy, cần kiểm tra hai lớp cùng nhau:
+Therefore, two layers must be verified together:
 
-1. **Document contract:** OpenAPI khai báo đúng security scheme, vị trí credential, OAuth flow, scope và yêu cầu bảo mật cho từng operation.
-2. **Runtime contract:** Spring Security và application authorization thực sự chấp nhận/từ chối request đúng như tài liệu, bao gồm các trường hợp thiếu credential, token sai, thiếu scope và truy cập object không được phép.
+1. **Document contract:** OpenAPI declares the correct security schemes, credential locations, OAuth flows, scopes, and per-operation security requirements.
+2. **Runtime contract:** Spring Security and application authorization actually accept/reject requests as documented, including missing credentials, invalid tokens, missing scopes, and unauthorized object access.
 
-Nếu hai lớp lệch nhau, client có thể tạo request sai, generated SDK có thể xử lý credential không đúng, tài liệu có thể hứa endpoint public trong khi runtime trả 401, hoặc tài liệu nói cần OAuth scope nhưng service không kiểm tra scope đó. Contract test giúp phát hiện drift trước khi phát hành.
+If the two layers drift apart, clients may construct invalid requests, generated SDKs may handle credentials incorrectly, docs may promise a public endpoint while runtime returns 401, or docs may claim an OAuth scope is required while the service fails to enforce it. Contract tests catch drift before release.
 
-## 1. OpenAPI security model gồm những phần nào?
+## 1. What Makes Up the OpenAPI Security Model?
 
-OpenAPI có hai thành phần chính:
+OpenAPI has two main building blocks:
 
-- **Security Scheme Object:** mô tả loại credential và cách client gửi credential.
-- **Security Requirement Object:** gắn một hoặc nhiều scheme vào toàn bộ API hoặc một operation cụ thể.
+- **Security Scheme Object:** describes the credential type and how clients transmit it.
+- **Security Requirement Object:** binds one or more schemes to the entire API or a specific operation.
 
-Security scheme được khai báo trong §components.securitySchemes§. Security requirement được khai báo ở cấp root §security§ hoặc ở cấp operation §security§.
+Security schemes are declared under §components.securitySchemes§. Security requirements are declared at the root §security§ level or at the operation §security§ level.
 
-Các loại scheme thường gặp:
+Common scheme types:
 
-| OpenAPI type | Mục đích | Ví dụ |
+| OpenAPI Type | Purpose | Example |
 |---|---|---|
-| §http§ với §scheme: bearer§ | Bearer token, thường là access token | OAuth access token hoặc JWT |
-| §http§ với §scheme: basic§ | HTTP Basic authentication | Internal API hoặc legacy integration |
-| §apiKey§ trong header | API key gửi qua header | §X-API-Key§ |
-| §apiKey§ trong cookie | Credential nằm trong cookie | Session cookie |
-| §apiKey§ trong query | Key nằm trong query parameter | Chỉ dùng khi có ràng buộc tương thích; dễ rò rỉ qua URL/log |
-| §oauth2§ | OAuth 2.0 flows và scopes | Authorization Code, Client Credentials |
-| §openIdConnect§ | OpenID Connect discovery | Identity provider công bố discovery URL |
-| §mutualTLS§ | TLS client certificate | Service-to-service hoặc môi trường PKI |
+| §http§ with §scheme: bearer§ | Bearer token, typically an access token | OAuth access token or JWT |
+| §http§ with §scheme: basic§ | HTTP Basic authentication | Internal API or legacy integration |
+| §apiKey§ in header | API key sent in an HTTP header | §X-API-Key§ |
+| §apiKey§ in cookie | Credential stored in a cookie | Session cookie |
+| §apiKey§ in query | Key sent in a query parameter | Use only for legacy compatibility; leaks easily via URLs/logs |
+| §oauth2§ | OAuth 2.0 flows and scopes | Authorization Code, Client Credentials |
+| §openIdConnect§ | OpenID Connect discovery | Identity provider publishing discovery URL |
+| §mutualTLS§ | TLS client certificate | Service-to-service or PKI environments |
 
-Chọn scheme phản ánh đúng cơ chế runtime. Không khai báo bearer chỉ vì token trông giống JWT nếu service thực tế dùng cookie session. Không khai báo OAuth scope nếu runtime chỉ kiểm tra một role khác mà không ánh xạ scope tương ứng.
+Choose the scheme that matches runtime behavior. Never declare bearer authentication just because a token looks like a JWT if the service actually uses session cookies. Never declare OAuth scopes if runtime checks a different role without mapping those scopes.
 
-### 1.1. Khai báo bearer authentication
+### 1.1. Declaring Bearer Authentication
 
-Ví dụ OpenAPI 3.1:
+OpenAPI 3.1 example:
 
 ~~~yaml
 openapi: 3.1.0
@@ -54,9 +54,9 @@ security:
   - bearerAuth: []
 ~~~
 
-§bearerFormat: JWT§ chỉ là thông tin gợi ý cho tooling và người đọc; nó không yêu cầu runtime phải dùng JWT và cũng không thay thế kiểm tra chữ ký, issuer, audience hoặc expiry.
+§bearerFormat: JWT§ is only an informational hint for tooling and readers; it does not force runtime to use JWTs nor replace signature, issuer, audience, or expiry verification.
 
-Với HTTP bearer, client thường gửi:
+With HTTP bearer, clients typically send:
 
 ~~~http
 GET /api/orders HTTP/1.1
@@ -64,9 +64,9 @@ Host: api.example.test
 Authorization: Bearer eyJ...
 ~~~
 
-Không đưa access token vào query string. Token là secret bearer credential; ai sở hữu token có thể sử dụng nó trong phạm vi quyền được cấp.
+Never place access tokens in query strings. A token is a secret bearer credential; anyone holding it can exercise its granted permissions.
 
-### 1.2. Khai báo API key trong header
+### 1.2. Declaring an API Key in a Header
 
 ~~~yaml
 components:
@@ -80,11 +80,11 @@ security:
   - partnerKey: []
 ~~~
 
-§name§ phải khớp chính xác với header mà server đọc. Nếu Spring filter tìm §X-Partner-Key§ trong khi OpenAPI mô tả §X-API-Key§, client sinh từ tài liệu sẽ gửi sai credential.
+§name§ must match the exact header read by the server. If the Spring filter checks §X-Partner-Key§ while OpenAPI documents §X-API-Key§, generated clients will send invalid credentials.
 
-API key thường nhận diện application/client hoặc integration. Nó không nhất thiết nhận diện user cuối cùng và không tự mô tả quyền trên từng object. Runtime vẫn phải kiểm tra key còn hiệu lực, đúng client/audience, đúng tenant và có permission phù hợp.
+API keys typically identify an application/client or integration. They do not necessarily identify an end user and do not describe per-object permissions. Runtime must still verify key validity, client/audience binding, tenant scope, and permissions.
 
-### 1.3. Khai báo OAuth 2.0 và scopes
+### 1.3. Declaring OAuth 2.0 and Scopes
 
 ~~~yaml
 components:
@@ -101,9 +101,9 @@ components:
             orders:cancel: Cancel permitted orders
 ~~~
 
-OAuth scopes nên mô tả quyền theo operation hoặc nhóm chức năng. Scope là một phần của authorization contract; có access token không đồng nghĩa có mọi scope.
+OAuth scopes should describe permissions by operation or functional group. Scopes are part of the authorization contract; possessing an access token does not imply having every scope.
 
-Với client-to-service, có thể khai báo Client Credentials:
+For client-to-service access, Client Credentials can be declared:
 
 ~~~yaml
 components:
@@ -118,9 +118,9 @@ components:
             inventory:reserve: Reserve inventory
 ~~~
 
-Không khai báo flow mà client không được phép dùng. Authorization Code phù hợp ứng dụng có user tương tác; Client Credentials dành cho confidential client/service identity. Không dùng password grant cho thiết kế mới.
+Do not declare flows clients are not allowed to use. Authorization Code suits interactive user applications; Client Credentials suits confidential clients/service identities. Do not use the password grant for new designs.
 
-### 1.4. Khai báo OpenID Connect hoặc mutual TLS
+### 1.4. Declaring OpenID Connect or Mutual TLS
 
 ~~~yaml
 components:
@@ -132,11 +132,11 @@ components:
       type: mutualTLS
 ~~~
 
-OpenID Connect scheme tham chiếu discovery document. Mutual TLS mô tả client certificate authentication; việc kiểm tra certificate chain, trust store, subject/SAN, rotation và mapping identity vẫn thuộc cấu hình runtime/hạ tầng.
+The OpenID Connect scheme references a discovery document. Mutual TLS describes client certificate authentication; verifying certificate chains, trust stores, subject/SAN, rotation, and identity mapping still belongs to runtime/infrastructure configuration.
 
-## 2. Gắn security requirement đúng cấp
+## 2. Applying Security Requirements at the Right Level
 
-Security requirement ở cấp root áp dụng mặc định cho mọi operation, trừ operation có khai báo security riêng.
+A root-level security requirement applies by default to all operations unless an operation declares its own security.
 
 ~~~yaml
 security:
@@ -151,9 +151,9 @@ paths:
           description: Success
 ~~~
 
-Operation GET kế thừa bearer requirement từ root. Điều này hữu ích khi phần lớn API yêu cầu đăng nhập.
+The `GET` operation inherits the bearer requirement from the root. This works well when most endpoints require authentication.
 
-### 2.1. Operation public ghi đè security bằng mảng rỗng
+### 2.1. Public Operations Override Security with an Empty Array
 
 ~~~yaml
 paths:
@@ -165,9 +165,9 @@ paths:
           description: Service is healthy
 ~~~
 
-§security: []§ có nghĩa operation không yêu cầu security scheme nào theo OpenAPI contract, kể cả khi root đã khai báo security. Dùng cho health check hoặc endpoint public thực sự. Không nhầm với §security: [{}]§; hai cấu hình này có ngữ nghĩa khác nhau.
+§security: []§ means the operation requires no security schemes in the OpenAPI contract, even when root security is configured. Use this for health checks or genuinely public endpoints. Do not confuse it with §security: [{}]§; the two have distinct semantics.
 
-### 2.2. Operation cho phép anonymous hoặc bearer
+### 2.2. Operations Allowing Anonymous or Bearer Access
 
 ~~~yaml
 paths:
@@ -181,11 +181,11 @@ paths:
           description: Public catalog or personalized catalog
 ~~~
 
-Một Security Requirement Object rỗng (§{}§) biểu diễn lựa chọn không cần authentication. Danh sách các requirement objects là các lựa chọn OR. Ví dụ trên cho phép request anonymous hoặc request có bearer credential.
+An empty Security Requirement Object (§{}§) represents the option of no authentication. A list of requirement objects represents OR alternatives. The example above allows either anonymous requests or requests carrying bearer credentials.
 
-Chỉ dùng cấu hình này khi endpoint thực sự có hành vi anonymous được thiết kế. Nếu có token, runtime có thể trả dữ liệu cá nhân hóa; nếu không có token, chỉ trả dữ liệu public. Contract test cần kiểm tra cả hai nhánh và bảo đảm token không hợp lệ không vô tình được coi như anonymous nếu policy yêu cầu reject.
+Use this configuration only when the endpoint intentionally supports anonymous behavior. With a valid token, runtime may return personalized data; without a token, it returns only public data. Contract tests should cover both branches and ensure invalid tokens are not silently treated as anonymous if policy requires rejection.
 
-### 2.3. Nhiều scheme trong cùng requirement là AND
+### 2.3. Multiple Schemes in One Requirement Object Mean AND
 
 ~~~yaml
 security:
@@ -193,9 +193,9 @@ security:
     partnerKey: []
 ~~~
 
-Một object requirement chứa cả §bearerAuth§ và §partnerKey§ nghĩa là client phải đáp ứng cả hai scheme. Đây là AND.
+A single requirement object listing both §bearerAuth§ and §partnerKey§ means clients must satisfy both schemes. This is AND semantics.
 
-Ngược lại:
+By contrast:
 
 ~~~yaml
 security:
@@ -203,9 +203,9 @@ security:
   - partnerKey: []
 ~~~
 
-Hai object riêng biệt trong danh sách là OR: client có thể dùng bearer hoặc partner key. Sự khác nhau này dễ bị cấu hình nhầm và có thể tạo lỗ hổng nếu API dự định yêu cầu hai yếu tố nhưng tài liệu lại mô tả một trong hai là đủ.
+Two separate requirement objects in the list mean OR semantics: clients may send either bearer or partner key. This distinction is easy to misconfigure and creates vulnerabilities if an API intends to require two credentials while the spec declares either alone suffices.
 
-### 2.4. Scope trong requirement
+### 2.4. Scopes in Requirements
 
 ~~~yaml
 paths:
@@ -220,39 +220,39 @@ paths:
             - orders:write
 ~~~
 
-Danh sách scope gắn với một scheme OAuth là các scope cần có cho operation. Runtime phải kiểm tra scope tương ứng, không chỉ kiểm tra token hợp lệ.
+The scope list attached to an OAuth scheme specifies the scopes required for that operation. Runtime must enforce those scopes rather than only verifying token validity.
 
-Nếu một operation yêu cầu nhiều scope trong cùng requirement, client cần đáp ứng tất cả scope được liệt kê. Nếu cần lựa chọn giữa các bộ scope khác nhau, mô hình hóa thành các requirement objects riêng và kiểm tra ngữ nghĩa OR/AND cẩn thận.
+If an operation requires multiple scopes within one requirement object, clients must hold all listed scopes. If alternatives between distinct scope sets are needed, model them as separate requirement objects and verify OR/AND semantics carefully.
 
-## 3. Security scheme không thay thế authorization theo object
+## 3. Security Schemes Do Not Replace Object-Level Authorization
 
-OpenAPI có thể mô tả bearer scheme và scope §orders:read§, nhưng scope đó thường chỉ cho biết principal được thực hiện chức năng đọc orders nói chung. Nó không chứng minh user được đọc mọi order ID.
+OpenAPI can declare a bearer scheme and scope §orders:read§, yet that scope usually only means the principal may invoke the order-reading function in general. It does not prove the user may read any order ID.
 
-Ví dụ:
+For example:
 
-- User A có §orders:read§ nhưng chỉ được đọc order thuộc tenant A.
-- User B có cùng scope nhưng chỉ được đọc order thuộc tenant B.
-- Service account có §orders:read§ nhưng chỉ được đọc inventory của warehouse đã cấp.
-- Support operator có quyền đọc một case khi có assignment và purpose hợp lệ.
+- User A holds §orders:read§ but may read only orders belonging to tenant A.
+- User B holds the same scope but may read only orders belonging to tenant B.
+- A service account holds §orders:read§ but may read only inventory for its assigned warehouse.
+- A support operator may read a case only with an active assignment and valid purpose.
 
-Contract cần mô tả security scheme và scope ở mức operation. Object authorization vẫn phải được kiểm tra ở runtime dựa trên principal, tenant, owner, relationship và object state. Có thể ghi rõ mô tả operation để người tích hợp hiểu rằng scope không mở rộng phạm vi object.
+The contract should describe operation-level security schemes and scopes. Object authorization must still be enforced at runtime using principal, tenant, owner, relationships, and object state. Document this clearly in operation descriptions so integrators understand scopes do not grant cross-object access.
 
-### 3.1. Phân biệt authentication, function authorization và object authorization
+### 3.1. Distinguishing Authentication, Function Authorization, and Object Authorization
 
-| Lớp | Câu hỏi | Ví dụ kiểm tra |
+| Layer | Question | Example Check |
 |---|---|---|
-| Authentication | Ai đang gọi? | Token chữ ký hợp lệ, đúng issuer/audience |
-| Function authorization | Principal được gọi chức năng này không? | Có scope §orders:cancel§ |
-| Object authorization | Principal được thao tác trên object này không? | Order thuộc tenant/assignment của principal |
-| Business rule | Trạng thái hiện tại có cho phép hành động không? | Chỉ hủy order ở trạng thái PENDING |
+| Authentication | Who is calling? | Valid token signature, matching issuer/audience |
+| Function authorization | May the principal call this operation? | Holds scope §orders:cancel§ |
+| Object authorization | May the principal act on this object? | Order belongs to principal's tenant/assignment |
+| Business rules | Does current state permit the action? | Only cancel orders in PENDING state |
 
-OpenAPI security requirement chủ yếu mô tả credential và phần function scope có thể công bố. Không dùng nó như bằng chứng rằng mọi object hoặc business transition đã được bảo vệ.
+OpenAPI security requirements mainly capture credentials and publishable function scopes. Never treat them as proof that every object or business state transition is protected.
 
-## 4. Đồng bộ OpenAPI với Springdoc
+## 4. Synchronizing OpenAPI with Springdoc
 
-Nếu dự án dùng springdoc-openapi, tài liệu có thể được sinh từ annotation và cấu hình Java. Cần chọn một nguồn sự thật rõ ràng: annotation, cấu hình customizer hoặc file OpenAPI được quản lý riêng. Tránh khai báo trùng ở nhiều nơi rồi để security requirement giữa chúng không nhất quán.
+If a project uses `springdoc-openapi`, specs can be generated from Java annotations and configuration. Establish one clear source of truth: annotations, customizers, or a separately maintained OpenAPI file. Avoid duplicating declarations across places where security requirements can drift out of sync.
 
-### 4.1. Khai báo bearer scheme ở cấp tài liệu
+### 4.1. Document-Level Bearer Scheme Declaration
 
 ~~~java
 @Configuration
@@ -270,9 +270,9 @@ public class OpenApiConfiguration {
 }
 ~~~
 
-Cấu hình này khai báo bearer scheme và áp dụng requirement mặc định ở cấp OpenAPI. Các endpoint public cần override security ở operation thay vì để tài liệu mô tả chúng là protected.
+This declares the bearer scheme and applies a default OpenAPI-level requirement. Public endpoints must override security on their operations rather than appearing protected in the generated spec.
 
-### 4.2. Khai báo OAuth scheme và scope ở operation
+### 4.2. OAuth Scheme and Per-Operation Scopes
 
 ~~~java
 @SecurityScheme(
@@ -299,7 +299,7 @@ public class OAuthOpenApiConfiguration {
 }
 ~~~
 
-Trên controller operation:
+On the controller operation:
 
 ~~~java
 @Operation(
@@ -315,9 +315,9 @@ public InventoryPage listInventory() {
 }
 ~~~
 
-Tên scheme trong annotation phải trùng với tên trong Security Scheme Object. Tên scope phải khớp với scope được cấp trong access token và authority mapping của Spring Security.
+The scheme name in the annotation must match the Security Scheme Object name. Scope names must match those issued in access tokens and mapped by Spring Security authorities.
 
-### 4.3. Đánh dấu operation public
+### 4.3. Marking Public Operations
 
 ~~~java
 @Operation(
@@ -330,30 +330,30 @@ public HealthResponse health() {
 }
 ~~~
 
-Cú pháp annotation có thể khác theo phiên bản swagger-annotations/springdoc. Sau khi sinh tài liệu, luôn kiểm tra OpenAPI JSON/YAML đầu ra; không giả định annotation đã tạo đúng security array rỗng hoặc đã ghi đè global requirement.
+Annotation syntax can vary across `swagger-annotations`/`springdoc` versions. After generating the spec, always inspect the output OpenAPI JSON/YAML; never assume an annotation produced an empty security array or overrode the global requirement properly.
 
-### 4.4. Kiểm tra tài liệu được sinh ra
+### 4.4. Inspecting Generated Documents
 
-Tải tài liệu runtime từ endpoint được cấu hình, thường là §/v3/api-docs§, hoặc kiểm tra file OpenAPI được build cùng artifact. Xác minh:
+Fetch the runtime document from the configured endpoint—commonly §/v3/api-docs§—or inspect the OpenAPI artifact built with the application. Verify:
 
-- Scheme có đúng name, type, scheme và vị trí credential không?
-- Bearer có được mô tả đúng là HTTP bearer không?
-- OAuth flow có đúng authorization/token URL và scope không?
-- Protected operation có security requirement không?
-- Public operation có security array rỗng khi cần override không?
-- Scope có được gắn đúng operation không?
-- Không có endpoint nội bộ hoặc môi trường test xuất hiện ngoài dự kiến?
-- Server URL không trỏ nhầm production/staging?
+- Do schemes have the right name, type, scheme, and credential location?
+- Is bearer documented accurately as HTTP bearer?
+- Do OAuth flows list the right authorization/token URLs and scopes?
+- Do protected operations carry security requirements?
+- Do public operations have an empty security array when overriding root security?
+- Are scopes attached to the right operations?
+- Are internal or test endpoints absent unless intended?
+- Do server URLs avoid pointing accidentally to production/staging?
 
-Tài liệu sinh tự động cũng là output cần test. Một annotation bị xóa hoặc một customizer đổi thứ tự/ghi đè có thể làm contract thay đổi dù controller vẫn hoạt động.
+Auto-generated docs are build outputs that require testing. A deleted annotation or a reordered customizer can silently alter the contract while controllers keep working.
 
-## 5. Ánh xạ security scheme vào Spring Security
+## 5. Mapping Security Schemes to Spring Security
 
-OpenAPI mô tả cách client gửi credential; Spring Security xác minh credential và tạo Authentication. Cần kiểm tra mapping rõ ràng giữa hai lớp.
+OpenAPI documents how clients send credentials; Spring Security verifies credentials and builds `Authentication`. Verify the mapping between both layers explicitly.
 
-### 5.1. Bearer JWT resource server
+### 5.1. Bearer JWT Resource Server
 
-Một cấu hình Spring Security có thể dùng OAuth2 Resource Server:
+A Spring Security configuration can use OAuth2 Resource Server:
 
 ~~~java
 @Configuration
@@ -377,11 +377,11 @@ public class ApiSecurityConfiguration {
 }
 ~~~
 
-Cấu hình minh họa cho bearer JWT. Trong môi trường thật, cấu hình decoder/issuer, audience validation, key rotation, clock skew và claim mapping theo identity provider. Không chỉ kiểm tra JWT có parse được; phải xác minh chữ ký và các claim cần thiết.
+Illustrative bearer JWT configuration. In production environments, configure decoder/issuer, audience validation, key rotation, clock skew, and claim mapping per your identity provider. Do not merely check that a JWT parses; verify signatures and required claims.
 
-Spring Security thường ánh xạ OAuth scope thành authority có tiền tố §SCOPE_§, ví dụ scope §orders:read§ thành §SCOPE_orders:read§. Nếu ứng dụng dùng converter tùy chỉnh, test phải kiểm tra converter đó vì mapping khác mặc định có thể làm scope trong OpenAPI không khớp authority runtime.
+Spring Security maps OAuth scopes to authorities prefixed with §SCOPE_§ by default—for example, §orders:read§ becomes §SCOPE_orders:read§. If the application uses a custom converter, tests must exercise that converter, since non-default mappings can cause OpenAPI scopes to diverge from runtime authorities.
 
-### 5.2. Function authorization bằng method security
+### 5.2. Function Authorization with Method Security
 
 ~~~java
 @Service
@@ -394,9 +394,9 @@ public class OrderQueryService {
 }
 ~~~
 
-Method security giúp bảo vệ chức năng ở lớp service, kể cả khi service được gọi từ controller khác. Nhưng annotation scope không thay thế kiểm tra quyền trên từng order.
+Method security protects functions in the service layer, even when invoked from another controller. Still, scope annotations do not replace permission checks on individual orders.
 
-### 5.3. Object-level authorization
+### 5.3. Object-Level Authorization
 
 ~~~java
 @Service
@@ -412,76 +412,76 @@ public class OrderService {
 }
 ~~~
 
-Authorization service cần kiểm tra tenant, owner, membership, assignment hoặc ACL theo policy. Không dùng order ID do client gửi làm bằng chứng về quyền. Có thể giới hạn query theo tenant/principal ngay tại repository để giảm nguy cơ đọc nhầm object và tránh kiểm tra tách rời.
+The authorization service must check tenant, owner, membership, assignment, or ACL rules per policy. Never treat a client-supplied order ID as proof of permission. Scoping queries by tenant/principal directly at the repository reduces accidental reads of wrong objects and avoids detached checks.
 
-### 5.4. API key authentication
+### 5.4. API Key Authentication
 
-Nếu OpenAPI khai báo §type: apiKey§, runtime phải có filter/resolver đọc đúng header, cookie hoặc query parameter đã mô tả. Filter cần:
+If OpenAPI declares §type: apiKey§, runtime must configure a filter/resolver reading the exact declared header, cookie, or query parameter. The filter must:
 
-- Lấy key từ đúng vị trí và tên đã công bố.
-- Tra cứu credential record hoặc xác minh secret theo thiết kế.
-- Kiểm tra trạng thái active, expiry, revocation và client/tenant binding.
-- Tạo principal/client identity đáng tin cậy.
-- Ánh xạ permission rõ ràng; không mặc định key có toàn quyền.
-- Không log raw key.
-- Từ chối key không hợp lệ bằng response nhất quán.
+- Extract the key from the exact published location and name.
+- Look up the credential record or verify the secret per design.
+- Check active status, expiry, revocation, and client/tenant binding.
+- Construct a trusted principal/client identity.
+- Map explicit permissions; never grant full privileges to keys by default.
+- Never log raw keys.
+- Reject invalid keys with a consistent response.
 
-Không coi API key là thay thế cho user authorization nếu API thao tác trên dữ liệu của user. Với partner integration, có thể cần mapping key tới tenant/service principal và scope riêng.
+Never treat an API key as a substitute for user authorization when an API operates on user data. For partner integrations, map keys to dedicated tenant/service principals and constrained scopes.
 
-### 5.5. Cookie session và CSRF
+### 5.5. Cookie Sessions and CSRF
 
-Nếu runtime dùng session cookie, tài liệu cần mô tả đúng cookie-based authentication và các yêu cầu CSRF liên quan. Cookie được browser tự động gửi nên các operation thay đổi trạng thái cần CSRF protection phù hợp. Khai báo API key trong cookie không tự mô tả đầy đủ CSRF behavior; bổ sung mô tả bảo mật và test browser/session riêng.
+If runtime relies on session cookies, documentation must accurately reflect cookie-based authentication and related CSRF requirements. Because browsers attach cookies automatically, state-changing operations need appropriate CSRF protection. Declaring an API key in a cookie does not fully document CSRF behavior; add explicit security documentation and browser/session tests.
 
-Không khai báo bearer scheme trong khi runtime chỉ đọc cookie session. Điều đó khiến generated client gửi Authorization header nhưng server bỏ qua, hoặc khiến người tích hợp hiểu sai cách credential được truyền.
+Never declare a bearer scheme when runtime only reads session cookies. That misleads generated clients into sending `Authorization` headers the server ignores, or confuses integrators about how credentials are transmitted.
 
-## 6. Contract test: kiểm tra tài liệu và runtime
+## 6. Contract Testing: Verifying Documentation and Runtime
 
-Contract test cho security có thể chia thành bốn lớp:
+Security contract testing can be structured into four layers:
 
-1. **Document validation:** file OpenAPI hợp lệ, scheme tham chiếu tồn tại và security requirement có cấu trúc đúng.
-2. **Policy review/test:** từng operation có security requirement, scope và ngoại lệ public đúng với policy đã duyệt.
-3. **Runtime integration test:** gửi request HTTP thật tới Spring application với credential hợp lệ/không hợp lệ và kiểm tra status, headers, body.
-4. **Schema conformance:** response thực tế, kể cả error response 401/403/429, khớp schema và contract được công bố.
+1. **Document validation:** the OpenAPI file is valid, referenced schemes exist, and security requirements are well-formed.
+2. **Policy review/tests:** every operation's security requirement, scope, and public exception matches approved policy.
+3. **Runtime integration tests:** send real HTTP requests to the Spring application with valid/invalid credentials and check statuses, headers, and bodies.
+4. **Schema conformance:** actual responses—including `401`/`403`/`429` error responses—match published schemas and contracts.
 
-Static validation chỉ chứng minh tài liệu hợp lệ về cú pháp/cấu trúc. Nó không chứng minh endpoint thực sự bảo vệ. Runtime test chỉ chứng minh một số request cụ thể; nó không chứng minh OpenAPI mô tả đúng cho mọi consumer. Cần kết hợp cả hai.
+Static validation alone proves only syntactic/structural validity of the spec, not that endpoints are actually protected. Runtime tests alone prove only tested requests, not that OpenAPI accurately documents the contract for consumers. Both are required.
 
-### 6.1. Ma trận kiểm thử tối thiểu
+### 6.1. Minimum Test Matrix
 
-| Trường hợp | Credential | Scope/permission | Kết quả mong đợi |
+| Case | Credential | Scope/Permission | Expected Outcome |
 |---|---|---|---|
-| Protected operation, không token | Absent | — | 401 |
-| Token sai chữ ký/issuer/audience | Invalid | — | 401 |
-| Token hết hạn | Expired | — | 401 |
-| Token hợp lệ, đúng scope | Valid | Required scope | Qua authentication/authorization; tiếp tục object/business check |
-| Token hợp lệ, thiếu scope | Valid | Missing scope | 403 |
-| Token đúng scope, object tenant khác | Valid | Scope present | 403 hoặc 404 theo anti-enumeration policy |
-| Public operation, không token | Absent | — | Được truy cập theo contract |
-| Public operation, token hợp lệ | Valid | Optional | Hành vi anonymous/personalized được định nghĩa rõ |
-| Public operation, token sai | Invalid | — | Reject hoặc anonymous fallback theo policy đã công bố; không âm thầm bỏ qua lỗi credential nếu contract yêu cầu reject |
-| API key bị revoke | Revoked | — | Từ chối |
-| Scheme AND | Chỉ có một credential | Partial | Từ chối |
-| Scheme OR | Một trong các credential được chấp nhận | Valid alternative | Qua authn; vẫn kiểm tra authorization |
+| Protected operation, no token | Absent | — | 401 |
+| Token with invalid signature/issuer/audience | Invalid | — | 401 |
+| Expired token | Expired | — | 401 |
+| Valid token, matching scope | Valid | Required scope | Passes authn/authz; proceeds to object/business checks |
+| Valid token, missing scope | Valid | Missing scope | 403 |
+| Valid scope, foreign tenant object | Valid | Scope present | 403 or 404 per anti-enumeration policy |
+| Public operation, no token | Absent | — | Accessible per contract |
+| Public operation, valid token | Valid | Optional | Defined anonymous/personalized behavior |
+| Public operation, invalid token | Invalid | — | Rejected or anonymous fallback per published policy; never silently ignore invalid credentials if contract requires rejection |
+| Revoked API key | Revoked | — | Rejected |
+| AND scheme | Only one credential present | Partial | Rejected |
+| OR scheme | One accepted credential present | Valid alternative | Passes authn; still checks authorization |
 
-Các status là thông lệ, nhưng cần nhất quán với API contract và anti-enumeration policy. 401 thường biểu thị chưa xác thực; 403 biểu thị principal đã xác thực nhưng không có quyền. Một số API dùng 404 để che sự tồn tại của resource.
+Status codes follow common conventions, yet must stay consistent with your API contract and anti-enumeration policy. `401` generally signals unauthenticated; `403` signals authenticated without permission. Some APIs return `404` to conceal resource existence.
 
-### 6.2. Test scheme semantics
+### 6.2. Testing Scheme Semantics
 
-Ngoài các request trên, cần test cấu trúc OpenAPI:
+Beyond individual requests, verify the OpenAPI structure itself:
 
-- Root security được kế thừa khi operation không override.
-- Operation §security: []§ thực sự public.
-- Một requirement object chứa hai scheme được hiểu là AND.
-- Hai requirement objects riêng biệt được hiểu là OR.
-- OAuth scopes đúng tên và đúng operation.
-- Operation không có scope không vô tình mất bearer requirement.
-- Security scheme được tham chiếu phải tồn tại trong components.
-- Không có scheme name sai chính tả hoặc scope chưa đăng ký.
+- Root security is inherited when operations do not override it.
+- Operations with §security: []§ are genuinely public.
+- One requirement object containing two schemes enforces AND semantics.
+- Two separate requirement objects enforce OR semantics.
+- OAuth scopes match exact names and operations.
+- Scopeless operations do not accidentally drop bearer requirements.
+- Referenced security schemes exist in `components`.
+- No misspelled scheme names or unregistered scopes exist.
 
-Đây là các lỗi contract thường không xuất hiện trong happy-path test.
+These contract errors rarely surface in happy-path tests.
 
-## 7. Ví dụ integration test với Spring MockMvc
+## 7. Integration Test Example with Spring MockMvc
 
-Dùng test token do Spring Security Test tạo ra để kiểm tra authority mapping và endpoint policy. Ví dụ dưới đây giả định ứng dụng dùng authority prefix §SCOPE_§.
+Use test tokens produced by Spring Security Test to verify authority mappings and endpoint policies. The example below assumes the §SCOPE_§ authority prefix.
 
 ~~~java
 @SpringBootTest
@@ -515,9 +515,9 @@ class OrderSecurityContractTest {
 }
 ~~~
 
-Các test này xác minh authorization rule trong application context. JWT request postprocessor thường tạo Authentication test; nó không kiểm tra chữ ký JWT, issuer, audience hoặc cấu hình decoder như request mang token thật. Bổ sung integration test qua HTTP server với token do test identity provider/issuer phát hành để kiểm tra toàn bộ authentication chain.
+These tests verify authorization rules inside the application context. The JWT request post-processor creates a mock `Authentication`; it does not verify real JWT signatures, issuers, audiences, or decoder configuration like an HTTP request bearing a real token. Add HTTP server integration tests using tokens issued by a test identity provider/issuer to exercise the complete authentication chain.
 
-### 7.1. Kiểm tra object authorization
+### 7.1. Testing Object Authorization
 
 ~~~java
 @Test
@@ -530,17 +530,17 @@ void readScopeCannotReadOrderFromAnotherTenant() throws Exception {
 }
 ~~~
 
-Ví dụ giả định policy dùng 404 để che object ngoài phạm vi. Nếu API dùng 403, thay expectation tương ứng. Test cần fixture có tenant A/B rõ ràng và xác minh response không chứa dữ liệu của tenant B.
+This example assumes the policy returns `404` to hide out-of-scope objects. If your API returns `403`, adjust the expectation accordingly. Tests must set up distinct tenant A/B fixtures and assert responses leak no tenant B data.
 
-### 7.2. Kiểm tra challenge và error schema
+### 7.2. Testing Challenges and Error Schemas
 
-Với bearer authentication, kiểm tra response 401 có challenge/header phù hợp theo contract, ví dụ §WWW-Authenticate: Bearer§ nếu API áp dụng RFC 6750. Kiểm tra body lỗi dùng schema ổn định như Problem Details nếu API đã công bố; không trả stack trace, token hoặc claim nhạy cảm.
+For bearer authentication, verify `401` responses include the contract's challenge headers—such as §WWW-Authenticate: Bearer§ when following RFC 6750. Verify error bodies conform to your published schema (such as Problem Details) without exposing stack traces, tokens, or sensitive claims.
 
-Với insufficient scope, kiểm tra response 403 và error code phù hợp. Nếu server trả thêm §WWW-Authenticate§ với §error="insufficient_scope"§, bảo đảm scope được công bố chính xác và không tiết lộ thông tin ngoài policy.
+For insufficient scopes, verify `403` and the matching error code. If the server includes §WWW-Authenticate§ with §error="insufficient_scope"§, ensure advertised scopes are accurate and disclose nothing beyond policy.
 
-## 8. Contract test cho OpenAPI document
+## 8. Contract Tests for the OpenAPI Document
 
-Có thể kiểm tra file OpenAPI bằng parser trong CI, sau đó assert security requirement cho các operation quan trọng. Ví dụ dùng Swagger Parser:
+You can parse the OpenAPI file in CI and assert security requirements across critical operations. Example using Swagger Parser:
 
 ~~~java
 class OpenApiSecurityDocumentTest {
@@ -568,9 +568,9 @@ class OpenApiSecurityDocumentTest {
 }
 ~~~
 
-Đây là ví dụ kiểm tra một operation cụ thể. Với dự án lớn, nên tạo policy manifest hoặc danh sách route trọng yếu để test mọi operation, bao gồm public exceptions. Nếu OpenAPI được sinh từ Springdoc, test endpoint §/v3/api-docs§ hoặc artifact đã build thay vì chỉ kiểm tra một file source không được runtime sử dụng.
+This example checks one specific operation. In larger projects, maintain a policy manifest or route inventory to assert every operation, including public exceptions. When OpenAPI is generated by Springdoc, test the live §/v3/api-docs§ output or built artifact rather than an unused static source file.
 
-### 8.1. Kiểm tra operation public
+### 8.1. Checking Public Operations
 
 ~~~java
 Operation health = api.getPaths().get("/health").getGet();
@@ -579,34 +579,34 @@ assertNotNull(health.getSecurity());
 assertTrue(health.getSecurity().isEmpty());
 ~~~
 
-Cần lưu ý parser và cách sinh tài liệu có thể biểu diễn security kế thừa khác nhau. Khi root có global security, operation public phải có security array rỗng tường minh để override; giá trị null có thể có nghĩa operation kế thừa root và vẫn được bảo vệ. Nếu tài liệu không có root security, test có thể cần quy tắc khác. Hãy kiểm tra OpenAPI output đã resolve theo đúng semantics.
+Note that parsers and doc generators may represent inherited security differently. When root security exists, public operations must carry an explicit empty security array to override it; a `null` value may indicate inheritance from root so the operation remains protected in the spec. If the spec has no root security, adjust test assertions accordingly. Always inspect the resolved OpenAPI output to verify semantics.
 
-### 8.2. Static lint và schema validation
+### 8.2. Static Linting and Schema Validation
 
-Có thể tích hợp các bước sau:
+Integrate checks such as:
 
 ~~~bash
 npx @stoplight/spectral-cli lint openapi.yaml
 openapi-generator-cli validate -i openapi.yaml
 ~~~
 
-Dùng rule set để bắt:
+Configure rulesets to catch:
 
-- Security scheme không được tham chiếu hoặc scheme name sai.
-- Operation protected nhưng thiếu security requirement ngoài danh sách public exception.
-- OAuth scope không được đăng ký.
-- Query API key hoặc token được khai báo ngoài policy cho phép.
-- Security requirement có AND/OR semantics sai so với thiết kế.
-- Response 401/403 thiếu schema hoặc description.
-- Server URL, OAuth URL hoặc OpenID discovery URL trỏ sai môi trường.
+- Unreferenced security schemes or misspelled scheme names.
+- Protected operations missing security requirements outside approved public exceptions.
+- Unregistered OAuth scopes.
+- Query API keys or tokens declared outside approved exceptions.
+- Security requirements with inverted AND/OR semantics relative to design.
+- Missing `401`/`403` response schemas or descriptions.
+- Server URLs, OAuth URLs, or OpenID discovery URLs pointing to the wrong environment.
 
-Lint rule cần được tùy chỉnh theo contract của dự án; không áp dụng rule “mọi operation phải có bearer” nếu có health check, webhook hoặc public API hợp lệ.
+Tailor lint rules to your project's contract; do not enforce "every operation must require bearer" if valid health checks, webhooks, or public endpoints exist.
 
-## 9. Kiểm tra response schema và error contract
+## 9. Verifying Response Schemas and Error Contracts
 
-Security contract không chỉ là request header. Client cần biết cách xử lý response khi credential thiếu hoặc quyền bị từ chối.
+Security contracts extend beyond request headers. Clients need to know how to handle responses when credentials are missing or access is denied.
 
-Mỗi operation protected nên mô tả các response liên quan, tùy khả năng thực tế:
+Each protected operation should document relevant responses per actual runtime behavior:
 
 ~~~yaml
 responses:
@@ -626,32 +626,32 @@ responses:
           $ref: "#/components/schemas/Problem"
 ~~~
 
-Nếu endpoint có thể trả 404 để che object ngoài phạm vi, 429 do rate limit hoặc 503 khi service unavailable, document nên mô tả các response này. Không khai báo 401/403 cho có nếu runtime luôn trả một status khác; contract test sẽ phát hiện.
+If an endpoint can return `404` to conceal out-of-scope objects, `429` on rate limits, or `503` when unavailable, document those responses too. Never list `401`/`403` merely as boilerplate if runtime returns a different status; contract tests will catch mismatches.
 
-### 9.1. Không đưa chi tiết nhạy cảm vào error response
+### 9.1. Keep Sensitive Details Out of Error Responses
 
-Error response không nên chứa token, raw claims, key ID bí mật, SQL, stack trace hoặc dữ liệu của object mà caller không có quyền xem. Có thể trả error code ổn định như §AUTHENTICATION_REQUIRED§, §INSUFFICIENT_SCOPE§ hoặc §RESOURCE_NOT_ACCESSIBLE§, kèm request ID để hỗ trợ điều tra.
+Error responses must not contain tokens, raw claims, secret key IDs, SQL, stack traces, or data from objects the caller cannot access. Return stable error codes such as §AUTHENTICATION_REQUIRED§, §INSUFFICIENT_SCOPE§, or §RESOURCE_NOT_ACCESSIBLE§ alongside an opaque request ID for investigation.
 
-## 10. Contract testing với generated clients và consumer
+## 10. Contract Testing with Generated Clients and Consumers
 
-OpenAPI thường được dùng để sinh client SDK, mock server và tài liệu tích hợp. Thay đổi security scheme có thể làm thay đổi cách SDK yêu cầu credential.
+OpenAPI commonly drives client SDK generation, mock servers, and integration docs. Changes to security schemes alter how SDKs attach credentials.
 
-Khi thay đổi contract, kiểm tra:
+Whenever the contract changes, verify:
 
-- Generated client đặt bearer token đúng Authorization header.
-- API key client dùng đúng header/cookie/query location đã công bố.
-- OAuth client yêu cầu đúng scope và flow.
-- Public operation không bị SDK bắt buộc token ngoài ý muốn.
-- Operation cần cả hai scheme được SDK cấu hình đúng.
-- Error response 401/403 được parse đúng schema.
-- Refresh/retry logic không gửi lại request vô hạn sau 401/403.
-- Client không ghi token vào log khi debug request.
+- Generated clients attach bearer tokens in the exact `Authorization` header.
+- API key clients use the published header/cookie/query location.
+- OAuth clients request the right scopes and flows.
+- Public operations do not accidentally force SDKs to send tokens.
+- Operations requiring two schemes are configured properly by SDKs.
+- `401`/`403` error responses deserialize against the expected schema.
+- Refresh/retry logic does not loop endlessly on `401`/`403`.
+- Clients do not log tokens during request debugging.
 
-Consumer-driven contract tools như Pact có thể bổ sung kiểm tra tương tác consumer/provider, nhưng không thay thế OpenAPI document validation hoặc security integration tests. Pact contract cũng cần test negative security cases nếu đó là một phần của hành vi được cam kết.
+Consumer-driven contract tools like Pact can supplement consumer/provider interaction testing, yet they do not replace OpenAPI document validation or security integration tests. Pact contracts should also include negative security cases where promised as part of behavior.
 
-## 11. Tổ chức test trong CI/CD
+## 11. Organizing Tests in CI/CD
 
-Một pipeline phù hợp có thể gồm:
+An effective pipeline may look like:
 
 ~~~mermaid
 flowchart TD
@@ -665,67 +665,67 @@ flowchart TD
     H --> I[Publish artifact only when checks pass]
 ~~~
 
-Các bước nên chạy trên cùng version document mà release sẽ publish. Nếu Springdoc sinh OpenAPI từ annotation, build ứng dụng rồi lấy §/v3/api-docs§ trong test profile để kiểm tra artifact thực tế.
+Run checks against the exact document version published on release. If Springdoc generates OpenAPI from annotations, build the app and inspect §/v3/api-docs§ under a test profile to validate the actual runtime artifact.
 
-### 11.1. Chặn security drift
+### 11.1. Preventing Security Drift
 
-Có thể duy trì policy inventory:
+Maintain a policy inventory:
 
-| Operation | Scheme | Scope | Public? | Runtime test |
+| Operation | Scheme | Scope | Public? | Runtime Test |
 |---|---|---|---|---|
 | GET §/api/orders§ | bearerAuth/oauth | orders:read | No | Valid/missing scope |
 | POST §/api/orders§ | bearerAuth/oauth | orders:write | No | Valid/missing scope |
 | GET §/health§ | None | — | Yes | Anonymous succeeds |
-| POST §/webhooks/provider§ | Signature scheme/custom | — | Depends | Signature valid/invalid |
+| POST §/webhooks/provider§ | Signature scheme/custom | — | Depends | Valid/invalid signature |
 
-Mỗi operation cần có test owner và expected behavior. Khi thêm route, CI có thể yêu cầu developer phân loại public/protected và thêm test tương ứng. Đừng suy luận endpoint public chỉ vì thiếu annotation; có thể đó là một omission.
+Every operation needs a test owner and expected behavior. When adding routes, CI can require developers to classify public vs. protected and add matching tests. Never infer an endpoint is public merely because an annotation is missing—it could be an oversight.
 
-### 11.2. Kiểm tra security theo version
+### 11.2. Reviewing Security Across Versions
 
-Khi phát hành §/v2§, không giả định security giống §/v1§. Kiểm tra:
+When releasing §/v2§, never assume security matches §/v1§. Check:
 
-- Security scheme và scopes có thay đổi không?
-- Endpoint mới có bị quên requirement không?
-- Scope cũ có còn tương thích?
-- API key migration hoặc OAuth audience mới có đúng?
-- Deprecated operation có vẫn yêu cầu auth như trước?
-- OpenAPI version và generated SDK có được publish đồng bộ?
+- Have security schemes or scopes changed?
+- Did new endpoints omit security requirements?
+- Are older scopes still compatible?
+- Are API key migrations or new OAuth audiences configured properly?
+- Do deprecated operations still enforce authentication as before?
+- Are OpenAPI versions and generated SDKs published in sync?
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-| Lỗi | Hậu quả | Cách phát hiện |
+| Mistake | Consequence | How to Catch It |
 |---|---|---|
-| Có scheme nhưng không gắn security requirement | Tài liệu khiến operation trông như public | Scan mọi operation |
-| Root security bị operation override ngoài ý muốn | Endpoint private mất requirement trong docs | Test inheritance/override |
-| Nhầm §security: []§ với §security: [{}]§ | Public/protected semantics sai | Assert parsed structure và behavior |
-| Đặt hai scheme trong cùng object khi muốn OR | Client buộc phải gửi cả hai | Test AND/OR |
-| Tách hai scheme thành hai object khi muốn AND | Một credential có thể đủ | Test requirement alternatives |
-| Scope trong docs khác authority mapping | SDK gửi token đúng nhưng runtime trả 403 | Scope contract test |
-| Khai báo bearer nhưng runtime chỉ đọc cookie | Client gửi credential sai vị trí | End-to-end auth test |
-| API key name/location sai | Integration không thể xác thực | Header/query contract test |
-| Chỉ test token hợp lệ | Không phát hiện endpoint thiếu auth | Negative tests |
-| Chỉ test scope, không test object | BOLA/tenant leakage | Cross-object/tenant tests |
-| Test MockMvc dùng jwt() nhưng không test decoder | Bỏ sót issuer/audience/signature config | Real-token HTTP integration test |
-| Không mô tả 401/403 | Client xử lý lỗi sai | Response schema test |
+| Declaring a scheme without attaching security requirements | Docs make operations look public | Scan every operation |
+| Unintended operation overrides of root security | Private endpoints lose requirements in docs | Test inheritance/overrides |
+| Confusing §security: []§ with §security: [{}]§ | Incorrect public/protected semantics | Assert parsed structure and behavior |
+| Putting two schemes in one object when OR was intended | Clients forced to send both | Test AND/OR |
+| Splitting two schemes into two objects when AND was intended | One credential suffices | Test requirement alternatives |
+| Docs scopes differ from authority mapping | SDK sends right token yet runtime returns 403 | Scope contract tests |
+| Declaring bearer while runtime reads cookies | Clients send credentials in wrong place | End-to-end auth tests |
+| Wrong API key name/location | Integrations fail authentication | Header/query contract tests |
+| Testing only valid tokens | Misses unprotected endpoints | Negative tests |
+| Testing only scopes without object checks | BOLA/tenant leakage | Cross-object/tenant tests |
+| MockMvc tests using `jwt()` without testing decoder | Misses issuer/audience/signature misconfigs | Real-token HTTP integration tests |
+| Omitting `401`/`403` documentation | Clients mis-handle error responses | Response schema tests |
 
-## 13. Checklist trước khi phát hành
+## 13. Pre-Release Checklist
 
-- [ ] OpenAPI version và security scheme type phù hợp với runtime.
-- [ ] Scheme name, bearer/API-key location và header name khớp chính xác.
-- [ ] OAuth flow, token URL, authorization URL và scopes đúng môi trường.
-- [ ] Root security được khai báo đúng và operation override có chủ đích.
-- [ ] §security: []§ và anonymous alternative được phân biệt rõ.
-- [ ] AND/OR semantics của nhiều scheme được kiểm tra.
-- [ ] Scope trong OpenAPI khớp với authority mapping của Spring Security.
-- [ ] Authentication kiểm tra chữ ký, issuer, audience, expiry và trạng thái credential theo policy.
-- [ ] Function authorization được test cho từng method/operation.
-- [ ] Object/tenant authorization được test với nhiều principal và resource.
-- [ ] Public endpoint thực sự hoạt động anonymous; protected endpoint từ chối request thiếu credential.
-- [ ] Response 401/403/404/429/503 được mô tả đúng khi có thể xảy ra.
-- [ ] Error response không lộ token, claim nhạy cảm, SQL hoặc stack trace.
-- [ ] OpenAPI document được parse, lint và test ở CI.
-- [ ] Runtime OpenAPI output được kiểm tra nếu dùng springdoc.
-- [ ] Generated client gửi credential đúng và xử lý error contract đúng.
-- [ ] Có regression test khi thêm route, đổi scope, scheme hoặc API version.
+- [ ] OpenAPI version and security scheme types match runtime.
+- [ ] Scheme names, bearer/API-key locations, and header names match exactly.
+- [ ] OAuth flows, token URLs, authorization URLs, and scopes match the environment.
+- [ ] Root security is declared accurately and operation overrides are intentional.
+- [ ] §security: []§ and anonymous alternatives are clearly distinguished.
+- [ ] AND/OR semantics across multiple schemes are verified.
+- [ ] Scopes in OpenAPI match Spring Security authority mappings.
+- [ ] Authentication verifies signatures, issuer, audience, expiry, and credential status per policy.
+- [ ] Function authorization is tested per method/operation.
+- [ ] Object/tenant authorization is tested across multiple principals and resources.
+- [ ] Public endpoints work anonymously; protected endpoints reject uncredentialed requests.
+- [ ] `401`/`403`/`404`/`429`/`503` responses are documented accurately when applicable.
+- [ ] Error responses omit tokens, sensitive claims, SQL, and stack traces.
+- [ ] The OpenAPI document is parsed, linted, and tested in CI.
+- [ ] Runtime OpenAPI output is verified if generated by Springdoc.
+- [ ] Generated clients send credentials properly and parse error contracts accurately.
+- [ ] Regression tests run whenever routes, scopes, schemes, or API versions change.
 
-OpenAPI security scheme là bản mô tả có thể máy đọc được về cách client xác thực; security requirement gắn mô tả đó vào từng operation và scope. Contract test phải xác minh cả cấu trúc tài liệu lẫn hành vi Spring Security thực tế: thiếu/sai credential, thiếu scope, public exception, AND/OR scheme và object/tenant access. Khi hai phía được kiểm tra trong CI cùng với response schema và generated client, API contract trở nên đáng tin cậy hơn cho cả người tích hợp lẫn đội vận hành.
+An OpenAPI security scheme is a machine-readable specification of how clients authenticate; security requirements attach that specification to operations and scopes. Contract tests must verify both document structure and real Spring Security behavior: missing/invalid credentials, missing scopes, public exceptions, AND/OR schemes, and object/tenant access. When both sides are validated together in CI alongside response schemas and generated clients, the API contract becomes reliable for integrators and operations teams alike.

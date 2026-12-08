@@ -1,14 +1,14 @@
-# Ghi thời gian xử lý, trạng thái HTTP và thông tin định tuyến
+# Logging Processing Duration, HTTP Status, and Routing Information
 
-Khi vận hành Apache Tomcat, một yêu cầu quan trọng là trả lời được ba câu hỏi từ mỗi HTTP request: **request mất bao lâu**, **server trả mã trạng thái nào**, và **request thực sự đi qua địa chỉ, cổng, ứng dụng và tuyến xử lý nào**. Những thông tin này giúp phân tích lỗi 4xx/5xx, độ trễ p95/p99, cân bằng tải, lỗi reverse proxy, điều hướng sai host và các đợt tăng tải bất thường.
+When operating Apache Tomcat, a critical requirement is answering three questions for every HTTP request: **how long the request took**, **which status code the server returned**, and **which address, port, application, and processing path the request actually traversed**. This information helps analyze 4xx/5xx errors, p95/p99 latency, load balancing, reverse proxy failures, host misrouting, and abnormal traffic spikes.
 
-Tomcat có cơ chế **AccessLogValve** để ghi một bản ghi cho HTTP request theo mẫu tùy chỉnh. Access log khác với JULI container log hoặc log của ứng dụng: nó tập trung vào thông tin ở ranh giới HTTP như method, URL path, status, thời gian xử lý, địa chỉ remote, hostname và connection state. Với môi trường sau load balancer, dữ liệu định tuyến phải được diễn giải cùng **RemoteIpValve và ranh giới tin cậy của forwarded headers**.
+Tomcat provides **`AccessLogValve`** to write one record per HTTP request according to a custom pattern. Access logs differ from JULI container logs or application logs: they focus on HTTP-boundary metadata such as method, URL path, status, processing duration, remote address, hostname, and connection state. Behind a load balancer, routing metadata must be interpreted alongside **`RemoteIpValve` and the trust boundaries of forwarded headers**.
 
-Bài học giải thích cách chọn pattern chính xác, phân biệt thời gian xử lý với thời gian commit response, ghi HTTP status đúng nghĩa, cấu hình host/port/client IP, bổ sung request ID và route template, tránh rò rỉ token, thu thập JSON access log, kiểm thử bằng curl và xây dựng dashboard/alert production. Ví dụ bám sát Apache Tomcat 11.0.29 và Jakarta Servlet 6.1; nếu đang vận hành phiên bản khác phải đối chiếu tài liệu của chính phiên bản đó.
+This lesson explains how to choose accurate patterns, distinguish total processing time from response commit time, record HTTP status meaningfully, configure host/port/client IP, add request IDs and route templates, avoid token leaks, collect JSON access logs, test with `curl`, and build production dashboards/alerts. Examples follow Apache Tomcat 11.0.29 and Jakarta Servlet 6.1; when operating another version, consult that specific version's documentation.
 
-## 1. Access log đứng ở đâu trong chuỗi xử lý?
+## 1. Where Do Access Logs Sit in the Processing Chain?
 
-### 1.1. Luồng request qua hạ tầng
+### 1.1. Request Flow Through Infrastructure
 
 ~~~text
 Browser / API client
@@ -17,10 +17,10 @@ Browser / API client
 CDN / WAF / Load balancer
        |
        v
-Reverse proxy (TLS termination có thể ở đây)
+Reverse proxy (TLS termination may occur here)
        |
        v
-Tomcat Connector: HTTP/1.1 hoặc HTTP/2
+Tomcat Connector: HTTP/1.1 or HTTP/2
        |
        v
 Engine -> Host -> Context -> Filter -> Servlet / Framework
@@ -28,37 +28,37 @@ Engine -> Host -> Context -> Filter -> Servlet / Framework
        v
 Response -> Connector -> Proxy -> Client
        |
-       +-- Tomcat AccessLogValve ghi metadata của request
+       +-- Tomcat AccessLogValve records request metadata
 ~~~
 
-Thời gian được AccessLogValve ghi phản ánh **thời gian xử lý mà Tomcat đo được**, không phải toàn bộ thời gian từ lúc browser bắt đầu DNS, kết nối TCP/TLS, chờ ở CDN cho tới lúc browser render giao diện.
+The duration recorded by `AccessLogValve` reflects **the processing time measured by Tomcat**, not the entire duration from browser DNS lookup, TCP/TLS handshake, and CDN queuing through browser UI rendering.
 
-AccessLogValve được cài vào pipeline Catalina ở mức `Engine`, `Host` hoặc `Context`. Valve gắn ở container nào ghi các request đi qua container đó. Cùng request có thể được ghi nhiều lần nếu đặt nhiều AccessLogValve ở các mức lồng nhau mà không có thiết kế rõ ràng.
+`AccessLogValve` is installed in the Catalina pipeline at the `Engine`, `Host`, or `Context` level. A Valve attached to a container logs requests passing through that container. The same request may be logged multiple times if nested `AccessLogValve`s are placed at multiple levels without a clear design.
 
-### 1.2. Các nguồn quan sát khác nhau
+### 1.2. Different Observability Sources
 
-| Nguồn dữ liệu | Có gì? | Không thể tự biết gì? |
+| Data Source | What Does It Have? | What Can It Not Know on Its Own? |
 |---|---|---|
-| Tomcat AccessLogValve | Method, path, HTTP status, processing duration, remote IP, virtual host, request attributes đã chọn | Toàn bộ thời gian ở browser/CDN, thời gian nghiệp vụ của mọi sub-operation |
-| JULI container log | Startup, deploy, connector/realm/servlet exceptions | Không mặc định có một dòng theo từng request kèm latency |
-| Log ứng dụng | Business event, exception, trace ID, kết quả thao tác | Không tự phản ánh mọi request bị từ chối trước khi tới ứng dụng |
-| Reverse proxy/LB log | Edge client, upstream, retry, proxy-generated 502/504, TLS ở edge | Không tự đo chính xác thời gian trong từng servlet/service |
-| Distributed tracing | Các spans và dependency durations nếu được instrument | Chưa chắc đầy đủ nếu sampling hoặc thiếu trace context |
-| Metrics | Request rate, error rate, p95/p99, queue size | Chưa có thông tin đủ để debug một request riêng |
+| Tomcat `AccessLogValve` | Method, path, HTTP status, processing duration, remote IP, virtual host, selected request attributes | Total browser/CDN time, business durations of every sub-operation |
+| JULI container log | Startup, deploy, connector/realm/servlet exceptions | Does not default to one line with latency per request |
+| Application log | Business events, exceptions, trace IDs, operation outcomes | Does not automatically reflect requests rejected before reaching the app |
+| Reverse proxy/LB log | Edge client, upstream, retries, proxy-generated 502/504, edge TLS | Cannot measure exact time inside each servlet/service |
+| Distributed tracing | Spans and dependency durations if instrumented | May be incomplete due to sampling or missing trace context |
+| Metrics | Request rate, error rate, p95/p99, queue depth | Insufficient detail to debug one individual request |
 
-Một hệ thống quan sát tốt kết hợp các nguồn theo **request ID/trace ID đã kiểm soát**, thay vì dùng một file access log như nguồn sự thật duy nhất.
+A solid observability setup correlates these sources via a **controlled request ID/trace ID**, rather than treating a single access log file as the sole source of truth.
 
-### 1.3. Một số request bị từ chối trước Context
+### 1.3. Some Requests Are Rejected Before Reaching a Context
 
-Tomcat có thể xử lý một số redirect hoặc request sai cú pháp **trước khi xác định chính xác Context**. Tài liệu Valve của Tomcat 11 cho biết AccessLog implementation sẽ được tìm theo đường fallback thích hợp ở Engine, default Host và default Context khi chưa xác định được app.
+Tomcat may handle certain redirects or malformed requests **before resolving an exact Context**. Tomcat 11 Valve documentation notes that an `AccessLog` implementation is resolved along a fallback path through Engine, default Host, and default Context when the app cannot be determined.
 
-Do đó, nếu chỉ bật access log trong một `Context`, bạn có thể không thấy mọi request malformed hay một số trường hợp routing lỗi. Để điều tra lỗi toàn server, cần hiểu vị trí Valve và log của tầng proxy/Connector.
+Therefore, enabling access logging on only one `Context` may miss malformed requests or certain misrouted traffic. To diagnose server-wide errors, understand Valve placement along with proxy/Connector logs.
 
-## 2. Cấu hình AccessLogValve tối thiểu
+## 2. Minimal `AccessLogValve` Configuration
 
-### 2.1. Khai báo trong server.xml
+### 2.1. Declaration in `server.xml`
 
-Một ví dụ đặt AccessLogValve bên trong `<Host>` đang có của `$CATALINA_BASE/conf/server.xml`:
+Example placing `AccessLogValve` inside an existing `<Host>` in `$CATALINA_BASE/conf/server.xml`:
 
 ~~~xml
 <Valve className="org.apache.catalina.valves.AccessLogValve"
@@ -72,76 +72,76 @@ Một ví dụ đặt AccessLogValve bên trong `<Host>` đang có của `$CATAL
        pattern="%a %t &quot;%m %U %H&quot; %s %b %{ms}T" />
 ~~~
 
-Ý nghĩa chính:
+Key meanings:
 
-- `className` xác định implementation mặc định của AccessLogValve.
-- `directory="logs"` nằm tương đối dưới `CATALINA_BASE`, không phải luôn dưới `CATALINA_HOME`.
-- `prefix`, `suffix` và `fileDateFormat` quyết định tên file.
-- `rotatable="true"` cho phép xoay file theo lịch.
-- `maxDays="14"` yêu cầu giữ rotated files tối đa khoảng 14 ngày; đây chỉ là policy minh họa.
-- `buffered="true"` giảm số lần ghi nhỏ ra disk; bản ghi có thể chưa xuất hiện ngay khi request kết thúc.
-- `pattern` quyết định các trường xuất hiện trong mỗi dòng.
+- `className` selects the default `AccessLogValve` implementation.
+- `directory="logs"` is relative to `CATALINA_BASE`, not always `CATALINA_HOME`.
+- `prefix`, `suffix`, and `fileDateFormat` determine filenames.
+- `rotatable="true"` enables scheduled file rotation.
+- `maxDays="14"` retains rotated files for roughly 14 days; this is only an illustrative policy.
+- `buffered="true"` reduces small disk writes; records may not appear immediately when a request ends.
+- `pattern` specifies the fields written on each line.
 
-Đây là **đoạn Valve**, không phải `server.xml` hoàn chỉnh. Không thay toàn bộ cấu hình Connector, Engine và Host chỉ bằng snippet này.
+This is a **Valve snippet**, not a complete `server.xml`. Do not replace your entire Connector, Engine, and Host configuration with this snippet.
 
-### 2.2. Ví dụ đầu ra
+### 2.2. Output Example
 
-Với giả định client `203.0.113.18` gọi đường dẫn `/shop/orders/42`, dòng log minh họa:
+Assuming client `203.0.113.18` calls `/shop/orders/42`, an illustrative log line:
 
 ~~~text
 203.0.113.18 [28/Nov/2026:19:30:00 +0700] "GET /shop/orders/42 HTTP/1.1" 200 624 24
 ~~~
 
-Trong ví dụ, con số cuối `24` là thời gian xử lý **milliseconds** do `%{ms}T` tạo ra. Các số, thời gian và địa chỉ chỉ mang tính minh họa.
+In this example, the trailing `24` is processing time in **milliseconds** produced by `%{ms}T`. Numbers, timestamps, and addresses are illustrative only.
 
-### 2.3. AccessLogValve khác JULI
+### 2.3. `AccessLogValve` Differs from JULI
 
-AccessLogValve tự thực hiện cơ chế ghi log truy cập nhằm xử lý số lượng request lớn với chi phí thấp. Nó **không đơn giản là một JULI handler**.
+`AccessLogValve` implements its own access log writer to handle high request volumes with low overhead. It is **not simply a JULI handler**.
 
-Chỉnh `conf/logging.properties` để đặt mức JULI `FINE`/`INFO` không tự thay đổi pattern, rotation hoặc độ chính xác của AccessLogValve. Ngược lại, `maxDays` của AccessLogValve không quản lý `catalina.out` hay log của Logback/Log4j trong WAR.
+Editing `conf/logging.properties` to set JULI levels like `FINE`/`INFO` does not change `AccessLogValve`'s pattern, rotation, or precision. Conversely, `AccessLogValve`'s `maxDays` does not manage `catalina.out` or Logback/Log4j logs inside a WAR.
 
-## 3. Các pattern cho thời gian xử lý
+## 3. Patterns for Processing Duration
 
-### 3.1. Phân biệt đơn vị
+### 3.1. Distinguishing Units
 
-| Pattern | Đơn vị / ngữ nghĩa | Khi nào dùng? |
+| Pattern | Unit / Semantics | When to Use? |
 |---|---|---|
-| `%D` | Tổng thời gian xử lý request, **microseconds** | Muốn phân tích độ trễ ở mức µs |
-| `%T` | Tổng thời gian xử lý, **seconds** | Format kiểu Apache truyền thống, ít chi tiết hơn |
-| `%{ns}T` | Nanoseconds | Khi cần đơn vị nhỏ, cân nhắc độ chính xác đo thực tế |
-| `%{us}T` | Microseconds, tương đương `%D` | Thích đặt tên unit tường minh |
-| `%{ms}T` | Milliseconds | Phù hợp log vận hành và dashboard |
-| `%{fracsec}T` | Fractional seconds | Khi cần giây có phần thập phân |
-| `%{s}T` | Whole seconds, tương đương `%T` | Log ít chi tiết |
-| `%F` | Thời gian tới lúc **commit response**, milliseconds | Phân biệt giai đoạn trước commit và phần xử lý còn lại |
+| `%D` | Total request processing time, **microseconds** | Want latency analysis at µs granularity |
+| `%T` | Total processing time, **seconds** | Traditional Apache-style format, coarser granularity |
+| `%{ns}T` | Nanoseconds | When fine units are needed, considering actual measurement resolution |
+| `%{us}T` | Microseconds, equivalent to `%D` | Prefer explicitly named units |
+| `%{ms}T` | Milliseconds | Suited for operational logs and dashboards |
+| `%{fracsec}T` | Fractional seconds | When second-scale decimals are needed |
+| `%{s}T` | Whole seconds, equivalent to `%T` | Coarser logs |
+| `%F` | Time until **response commit**, milliseconds | Distinguish pre-commit work from remaining processing |
 
-Theo tài liệu Tomcat 11, `%D` **không phải milliseconds**. Việc ghi nhận sai đơn vị sẽ làm ngưỡng cảnh báo và biểu đồ latency sai theo hệ số 1000.
+Per Tomcat 11 documentation, `%D` is **not milliseconds**. Recording the wrong unit skews alert thresholds and latency charts by a factor of 1,000.
 
-### 3.2. Tổng thời gian và thời gian đến commit
+### 3.2. Total Duration vs. Time to Commit
 
-Giả sử log chứa:
+Suppose a log contains:
 
 ~~~text
 total_ms=245 commit_ms=68 status=200 method=GET path=/api/report
 ~~~
 
-Cách đọc:
+How to read it:
 
-- Tomcat đo request processing duration khoảng 245 ms.
-- Response được **commit** sau khoảng 68 ms.
-- Phần còn lại có thể liên quan xử lý/ghi response sau commit hoặc các giai đoạn khác tùy implementation.
+- Tomcat measured total request processing duration around 245 ms.
+- The response was **committed** after around 68 ms.
+- The remainder may relate to post-commit response writing/processing or other phases depending on implementation.
 
-**Commit response không phải lúc browser chắc chắn nhận byte đầu tiên.** `%F` phản ánh thời điểm Tomcat commit response ở phía server; nó không phải đo TTFB từ góc nhìn Internet client. Không thể suy ra chính xác network egress từ phép trừ `total_ms - commit_ms`.
+**Response commit is not necessarily when the browser receives the first byte.** `%F` reflects when Tomcat committed the response server-side; it does not measure TTFB from an Internet client's perspective. You cannot compute exact network egress solely from `total_ms - commit_ms`.
 
-### 3.3. Đo theo request hoàn tất, không theo business transaction
+### 3.3. Measured per Completed Request, Not per Business Transaction
 
-Một request trả 202 sau khi enqueue job có thể có latency nhỏ dù job mất 30 giây. Một request gọi downstream qua HTTP có thể phản ánh một phần thời gian chờ downstream nhưng không cho bạn biết chính xác dependency nào chậm.
+A request returning 202 after enqueuing a job may have low latency even though the job takes 30 seconds. A request making downstream HTTP calls reflects part of downstream wait time, yet does not tell you which specific dependency was slow.
 
-Với WebSocket, access log thường ghi opening handshake, **không tạo một dòng HTTP access log cho mỗi WebSocket message**. Với streaming hoặc Servlet async, thời lượng được phản ánh theo cách request lifecycle được hoàn tất, không giống request JSON ngắn.
+For WebSockets, access logs usually record the opening handshake, **not a separate HTTP access log line per WebSocket message**. For streaming or async Servlets, duration reflects when the request lifecycle completes, unlike short JSON responses.
 
-### 3.4. Hiệu chỉnh đơn vị khi phân tích
+### 3.4. Normalizing Units During Analysis
 
-Nếu một dòng có `%D=245000`:
+If a line has `%D=245000`:
 
 ~~~text
 duration_microseconds = 245000
@@ -149,23 +149,23 @@ duration_milliseconds = 245000 / 1000 = 245 ms
 duration_seconds      = 245000 / 1000000 = 0.245 s
 ~~~
 
-Khi xây pipeline thống kê, tốt nhất lưu một field số `duration_ms` hoặc `duration_us` với unit rõ ràng. Không trộn các giá trị `%D` và `%{ms}T` vào cùng một cột không có đơn vị.
+When building analytics pipelines, store a numeric field such as `duration_ms` or `duration_us` with explicit units. Never mix `%D` and `%{ms}T` values into one unitless column.
 
-## 4. Ghi thời điểm bắt đầu, kết thúc và múi giờ
+## 4. Recording Start Time, End Time, and Timezones
 
-### 4.1. Timestamp thông thường
+### 4.1. Standard Timestamp
 
-`%t` tạo timestamp theo Common Log Format:
+`%t` generates a Common Log Format timestamp:
 
 ~~~text
 [28/Nov/2026:19:30:00 +0700]
 ~~~
 
-Nếu muốn format để dễ parse bằng pipeline, Tomcat hỗ trợ `%{xxx}t` với `SimpleDateFormat` hoặc các extension đặc biệt.
+To format timestamps for easier pipeline parsing, Tomcat supports `%{xxx}t` with `SimpleDateFormat` or special extensions.
 
-### 4.2. begin và end
+### 4.2. `begin` and `end`
 
-Một điểm rất hữu ích của Tomcat là cho phép ghi **timestamp ở đầu và cuối request**:
+A very useful Tomcat feature is recording **timestamps at the start and end of a request**:
 
 ~~~xml
 <Valve className="org.apache.catalina.valves.AccessLogValve"
@@ -175,25 +175,25 @@ Một điểm rất hữu ích của Tomcat là cho phép ghi **timestamp ở đ
        pattern="start_ms=%{begin:msec}t end_ms=%{end:msec}t duration_ms=%{ms}T status=%s method=%m path=%U" />
 ~~~
 
-`begin:msec` và `end:msec` tạo epoch milliseconds ở thời điểm tương ứng. Khi dùng `%{xxx}t` có format `SimpleDateFormat`, có thể ghi múi giờ nhưng cần thống nhất timezone và formatter giữa các node.
+`begin:msec` and `end:msec` emit epoch milliseconds at the respective moments. When using `%{xxx}t` with a `SimpleDateFormat` pattern, you can include timezone info, though timezone and formatter must match across nodes.
 
-Các `msec`, `sec` và `msec_frac` là extension dành riêng của Tomcat; chúng không được trộn với chuỗi `SimpleDateFormat` trong **cùng một token**.
+`msec`, `sec`, and `msec_frac` are Tomcat-specific extensions; they cannot be mixed with `SimpleDateFormat` strings inside **the same token**.
 
-### 4.3. begin/end khác duration khi clock thay đổi
+### 4.3. `begin`/`end` vs. Duration When Clocks Shift
 
-Tính `end_ms - start_ms` chỉ là phép kiểm tra phụ; không nên thay mặc định duration mà Tomcat đo bằng clock phù hợp. Đồng hồ wall-clock có thể chịu ảnh hưởng đồng bộ thời gian/NTP hoặc đổi cấu hình timezone; timer dùng để đo khoảng thời gian có semantics khác.
+Computing `end_ms - start_ms` is only a secondary check; do not replace Tomcat's measured duration using its appropriate clock. Wall clocks are subject to NTP/time adjustments or timezone changes; interval timers have different semantics.
 
-Với request chậm, ghi cả start, end và duration giúp đặt đúng sự kiện trong timeline incident. Khi tổng hợp giữa các node, cần đồng bộ NTP/time source và gắn source node/instance qua pipeline đáng tin cậy.
+For slow requests, recording start, end, and duration helps place events accurately on an incident timeline. When aggregating across nodes, synchronize clocks via NTP/time sources and attach node/instance metadata through a reliable pipeline.
 
-### 4.4. Timestamp của log không phải lúc client thấy response
+### 4.4. Log Timestamp Is Not When the Client Sees the Response
 
-Khi có reverse proxy, CDN, mobile network hoặc response body streaming, một request có thể kết thúc ở Tomcat trước thời điểm client tải xong nội dung. Nếu cần thời gian end-user, kết hợp **RUM/client timings** hoặc edge metrics thay vì coi timestamp access log là toàn bộ trải nghiệm.
+With reverse proxies, CDNs, mobile networks, or response streaming, a request can finish on Tomcat before the client finishes downloading the content. For end-user timing, combine **RUM/client timings** or edge metrics instead of treating access log timestamps as the whole user experience.
 
-## 5. Ghi HTTP status và ý nghĩa vận hành
+## 5. Recording HTTP Status and Operational Meaning
 
-### 5.1. %s là mã HTTP response
+### 5.1. `%s` Is the HTTP Response Code
 
-`%s` ghi HTTP status code của response được xử lý tại Tomcat:
+`%s` records the HTTP status code of the response processed at Tomcat:
 
 ~~~text
 GET /api/items       -> 200
@@ -204,71 +204,71 @@ GET /restricted      -> 403
 GET /api/failure     -> 500
 ~~~
 
-Bản ghi có `status=500` nói kết quả HTTP là 500, **không chứng minh chính xác ngoại lệ nào xảy ra**. Phải xem log ứng dụng, trace và log container liên quan.
+A record showing `status=500` indicates the HTTP result was 500, **not which exact exception occurred**. You must check application logs, traces, and related container logs.
 
-### 5.2. Nhóm trạng thái thường dùng
+### 5.2. Common Status Groups
 
-| Nhóm | Mô tả | Câu hỏi nên hỏi |
+| Group | Description | Questions to Ask |
 |---|---|---|
-| 1xx | Thông tin tạm | Có handshake/protocol đặc biệt? |
-| 2xx | Request được chấp nhận/thành công theo semantics HTTP | 200, 201 hay 202 có ý nghĩa gì ở API này? |
-| 3xx | Redirect | Redirect có sai host, port, scheme hoặc loop? |
-| 4xx | Client error/chính sách | 400 malformed, 401 auth, 403 quyền, 404 mapping, 429 rate limit? |
-| 5xx | Server xử lý thất bại | 500 do code, 503 do overload, lỗi dependency? |
+| 1xx | Informational | Special handshake or protocol upgrade? |
+| 2xx | Request accepted/succeeded per HTTP semantics | What do 200, 201, or 202 mean for this API? |
+| 3xx | Redirect | Does the redirect have a wrong host, port, scheme, or loop? |
+| 4xx | Client error/policy | 400 malformed, 401 auth, 403 permission, 404 mapping, 429 rate limit? |
+| 5xx | Server processing failure | 500 from code, 503 overload, dependency error? |
 
-`429` có thể xuất phát từ WAF/proxy **trước khi vào Tomcat**. Tương tự, edge proxy có thể tự sinh `502/504` khi không kết nối được backend; những request đó **không nhất thiết có access log trong Tomcat**.
+`429` may originate from a WAF/proxy **before reaching Tomcat**. Likewise, an edge proxy can generate `502`/`504` when unable to reach the backend; those requests **do not necessarily produce a Tomcat access log entry**.
 
-### 5.3. Status cần gắn với route/method
+### 5.3. Status Must Be Paired with Route/Method
 
-Một tỷ lệ lỗi 404 cao trên `/favicon.ico` có mức ưu tiên khác 404 ở `/api/orders/{id}`. Tỷ lệ 500 trên một route cũng có thể bị che khuất bởi tổng request lớn của health endpoint.
+A high 404 rate on `/favicon.ico` has a different priority than 404s on `/api/orders/{id}`. Similarly, a 500 spike on one route can be masked by massive traffic to a health endpoint.
 
-Khi thống kê:
+When aggregating:
 
-- Gắn status với method, route template, tenant/service (nếu chính sách cho phép) và instance.
-- Tính tỷ lệ lỗi theo **số request phù hợp**, không chỉ tổng lỗi tuyệt đối.
-- Theo dõi xu hướng 4xx/5xx và latency theo route.
-- Tránh dashboard trộn lẫn liveness probes, static assets và API trọng yếu nếu không tách nhóm.
+- Pair status with method, route template, tenant/service (if policy allows), and instance.
+- Compute error rates against **the matching request denominator**, not raw error counts alone.
+- Track 4xx/5xx and latency trends per route.
+- Avoid mixing liveness probes, static assets, and critical APIs in dashboards without segmentation.
 
-### 5.4. Status kết thúc và connection state
+### 5.4. Completion Status and Connection State
 
-`%X` cho biết connection state lúc response hoàn tất:
+`%X` reports the connection state when the response completes:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 |---|---|
-| `X` | Connection bị abort trước khi response hoàn tất |
-| `+` | Connection có thể tiếp tục keep-alive |
-| `-` | Connection sẽ đóng |
+| `X` | Connection aborted before response completed |
+| `+` | Connection may remain keep-alive |
+| `-` | Connection will close |
 
-`%X` bổ sung ngữ cảnh khi client disconnect hoặc response chưa hoàn tất, nhưng không tự xác định nguyên nhân network/client/proxy. Dùng cùng `status`, duration, bytes và exception/edge logs.
+`%X` adds context when clients disconnect or responses stay incomplete, though it does not by itself identify a network/client/proxy fault. Read it alongside `status`, duration, bytes, and exception/edge logs.
 
-### 5.5. Bytes và sendfile
+### 5.5. Bytes and `sendfile`
 
-`%b` ghi response bytes **không tính HTTP headers** và dùng `-` khi bằng 0; `%B` cũng là bytes body nhưng định dạng zero khác. Khi Tomcat dùng `sendfile`, việc ghi file thực tế diễn ra bất đồng bộ ở thread khác và Valve có thể chỉ biết số byte được chuyển cho sendfile thread, **không phải chính xác số byte client đã nhận**.
+`%b` logs response bytes **excluding HTTP headers** and prints `-` when zero; `%B` also logs body bytes but formats zero differently. When Tomcat uses `sendfile`, the actual file transfer happens asynchronously on another thread and the Valve may know only how many bytes were handed to the `sendfile` thread, **not the exact bytes received by the client**.
 
-Không lấy `%b` làm số byte đã được người dùng tải xuống một cách tuyệt đối. Với yêu cầu network billing/bandwidth, dùng metric ở tầng tương ứng.
+Do not treat `%b` as the exact byte count downloaded by users. For network billing/bandwidth metrics, measure at the appropriate layer.
 
-## 6. Ghi thông tin định tuyến: method, path, host và port
+## 6. Recording Routing Information: Method, Path, Host, and Port
 
-### 6.1. Pattern thường dùng
+### 6.1. Common Tokens
 
-| Token | Dữ liệu |
+| Token | Data |
 |---|---|
-| `%m` | Method: GET, POST, PUT... |
-| `%U` | URL **path** được request, không gồm query string |
-| `%q` | Query string, có thể chứa bí mật |
-| `%r` | Request line; có thể bao gồm query string |
-| `%H` | Request protocol, ví dụ HTTP/1.1 |
-| `%v` | Local server name theo góc nhìn Tomcat |
-| `%p` | Local port mà Tomcat dùng để nhận request theo API |
-| `%A` | Địa chỉ IP local của server |
-| `%a` | Remote client IP theo ngữ cảnh request |
-| `%{peer}a` | Địa chỉ peer TCP của kết nối tới Tomcat |
-| `%h` | Remote host name, có thể chỉ là IP nếu không lookup |
-| `%u` | Username đã được xác thực, hoặc dấu `-` |
+| `%m` | Method: `GET`, `POST`, `PUT`, etc. |
+| `%U` | Requested URL **path**, excluding query string |
+| `%q` | Query string, may contain secrets |
+| `%r` | Request line; may include query string |
+| `%H` | Request protocol, e.g. `HTTP/1.1` |
+| `%v` | Local server name from Tomcat's perspective |
+| `%p` | Local port Tomcat used to receive the request per API |
+| `%A` | Server's local IP address |
+| `%a` | Remote client IP in request context |
+| `%{peer}a` | TCP peer IP of the connection to Tomcat |
+| `%h` | Remote hostname, or IP if reverse lookup is off |
+| `%u` | Authenticated username, or `-` |
 
-### 6.2. %U là URL path, không phải tên controller/action
+### 6.2. `%U` Is the URL Path, Not the Controller/Action Name
 
-Ví dụ:
+Example:
 
 ~~~text
 GET /shop/api/orders/42
@@ -276,47 +276,47 @@ GET /shop/api/orders/43
 GET /shop/api/orders/44
 ~~~
 
-`%U` sẽ ghi **ba path khác nhau**. Đối với dashboard theo route, thường muốn cùng một nhãn:
+`%U` logs **three distinct paths**. For route-level dashboards, you usually want a single label:
 
 ~~~text
 GET /api/orders/{orderId}
 ~~~
 
-AccessLogValve không tự biết template của Spring MVC/JAX-RS/business router. Phải để framework hoặc instrumentation chuẩn hóa template và cung cấp nó dưới dạng một **request attribute** hoặc tracing span attribute.
+`AccessLogValve` does not automatically know Spring MVC/JAX-RS/business router templates. The framework or instrumentation must normalize the template and expose it as a **request attribute** or tracing span attribute.
 
-### 6.3. Không log query string nếu không cần
+### 6.3. Avoid Logging Query Strings Unless Needed
 
-`%r` và `%q` có thể ghi:
+`%r` and `%q` can record:
 
 ~~~http
 GET /password/reset?token=NOT_A_REAL_SECRET HTTP/1.1
 ~~~
 
-Khi cần routing analytics, thông thường `%m` + `%U` + route template là đủ. Token không nên được đưa trong URL ngay từ thiết kế; pattern chỉ ghi path giúp giảm rủi ro nhưng **không che bí mật nằm trong path segment**.
+For routing analytics, `%m` + `%U` + route template is usually sufficient. Tokens should never be placed in URLs by design; logging only path reduces risk, yet **does not hide secrets embedded inside path segments**.
 
-### 6.4. %v và %p không tự nói tên public host
+### 6.4. `%v` and `%p` Do Not Inherently Reflect the Public Host
 
-Tomcat sau proxy có thể nhận:
+Tomcat behind a proxy may receive:
 
 ~~~text
 Client -> https://api.example.test:443 -> proxy -> http://10.10.0.20:8080
 ~~~
 
-Nếu cấu hình chưa chuẩn, `%v` và `%p` có thể phản ánh hostname/port mà **Tomcat nhìn thấy**, không phải hostname/port người dùng đã truy cập ở edge. Các giá trị cũng có thể chịu ảnh hưởng của Host header, Connector proxy settings hoặc RemoteIpValve.
+Without proper configuration, `%v` and `%p` may reflect the hostname/port **seen by Tomcat**, not the public hostname/port visited by the user at the edge. Values are also affected by the `Host` header, Connector proxy settings, or `RemoteIpValve`.
 
-Cần xác định đích bạn muốn đo: local backend endpoint, virtual host, **hay** public hostname. Không gộp các định nghĩa đó vào một field tên chung `host` không có chú thích.
+Clarify what you intend to measure: local backend endpoint, virtual host, **or** public hostname. Never lump these distinct meanings into a single unannotated `host` field.
 
-### 6.5. Không tin nguyên raw Host header làm route label
+### 6.5. Never Trust Raw `Host` Headers as Route Labels
 
-`%{Host}i` ghi HTTP Host header do request gửi, có thể bị giả mạo hoặc bị proxy forward sai. Nó có thể tạo giá trị cardinality lớn hoặc đưa dữ liệu không mong muốn vào analytics.
+`%{Host}i` logs the request's HTTP `Host` header, which can be spoofed or misforwarded by a proxy. It can introduce high-cardinality values or inject unwanted data into analytics.
 
-Nếu thật sự cần audit Host header, phải có ingress validation, giới hạn ký tự, bảo vệ log và tách field `request_host_raw` khỏi tên virtual host đã chuẩn hóa. Không dùng giá trị raw để cấp quyền hoặc phân phối tenant nếu không có kiểm tra whitelist.
+If auditing the `Host` header is truly required, enforce ingress validation, character limits, log protection, and separate `request_host_raw` from the normalized virtual host name. Never use raw `Host` values for authorization or tenant routing without allowlist checks.
 
-## 7. Cấu hình pattern có đơn vị rõ và an toàn dữ liệu
+## 7. Configuring Patterns with Clear Units and Data Safety
 
-### 7.1. AccessLogValve cho production
+### 7.1. Production `AccessLogValve`
 
-Ví dụ cài trong đúng `Host` của Tomcat:
+Example placed inside the right Tomcat `Host`:
 
 ~~~xml
 <Valve className="org.apache.catalina.valves.AccessLogValve"
@@ -330,33 +330,33 @@ Ví dụ cài trong đúng `Host` của Tomcat:
        pattern="start_ms=%{begin:msec}t end_ms=%{end:msec}t client=%a peer=%{peer}a host=%v port=%p method=%m path=%U protocol=%H status=%s duration_ms=%{ms}T commit_ms=%F bytes=%B conn=%X" />
 ~~~
 
-Pattern có literal labels cố định giúp người học đọc dễ, nhưng với log collector cần kiểm chứng parser khi trường giá trị chứa dấu cách/escape. Nếu cần structured ingestion ở quy mô lớn, cân nhắc `JsonAccessLogValve` ở phần tiếp theo.
+Fixed literal labels make logs easy for humans to read, though collectors must validate parsing if any field contains spaces or escaped characters. For structured ingestion at scale, consider `JsonAccessLogValve` below.
 
-### 7.2. Một dòng minh họa
+### 7.2. Illustrative Line
 
 ~~~text
 start_ms=1795875000000 end_ms=1795875000245 client=203.0.113.18 peer=10.10.0.10 host=api.example.test port=8080 method=GET path=/shop/api/orders/42 protocol=HTTP/1.1 status=200 duration_ms=245 commit_ms=68 bytes=624 conn=+
 ~~~
 
-Đây là **dữ liệu giả lập**, không phải kết quả đo máy thật. Nếu client đã đi qua proxy, muốn `client` là IP gốc, Tomcat cần cấu hình trust boundary và `requestAttributesEnabled` phù hợp (phần 9).
+This is **synthetic data**, not a real server measurement. When clients connect through a proxy, getting `client` to show the original IP requires configuring Tomcat's trust boundary and `requestAttributesEnabled` (section 9).
 
-### 7.3. Một số giá trị có thể thiếu
+### 7.3. Some Values May Be Missing
 
-Request bị reject rất sớm có thể chưa có user, Context hoặc route metadata. Trường custom request attribute có thể không tồn tại. Không mặc định mọi dòng sẽ có đầy đủ `route.template` hoặc trace ID.
+Requests rejected very early may lack user, Context, or route metadata. Custom request attributes may not be set. Never assume every line contains `route.template` or a trace ID.
 
-Parser cần chấp nhận missing values và phân biệt "không có dữ liệu" với "giá trị lỗi". Không gán default một route không xác định thành `/` rồi vô tình nhóm tất cả request vào homepage.
+Parsers must tolerate missing values and distinguish "no data" from "error value." Never default an unresolved route to `/` and inadvertently group unrelated failures onto the homepage.
 
-### 7.4. Cân đối chi phí
+### 7.4. Balancing Cost
 
-Pattern quá dài, nhiều headers và attributes có thể tăng dung lượng, chi phí I/O, rủi ro privacy và kích thước pipeline ingest. Nên chọn những field phục vụ rõ một câu hỏi vận hành, hạn chế username/session IDs/IP theo chính sách và tránh ghi mọi HTTP header chỉ vì có thể.
+Overly long patterns with many headers and attributes increase disk usage, I/O cost, privacy risk, and pipeline ingestion size. Pick fields that answer clear operational questions, limit usernames/session IDs/IPs per policy, and avoid logging every HTTP header just because it is possible.
 
-## 8. JSON Access Log Valve cho phân tích có cấu trúc
+## 8. JSON Access Log Valve for Structured Analysis
 
-### 8.1. JsonAccessLogValve là gì?
+### 8.1. What Is `JsonAccessLogValve`?
 
-Tomcat 11 cung cấp `org.apache.catalina.valves.JsonAccessLogValve`. Nó kế thừa cơ chế ghi file của AccessLogValve nhưng xuất JSON object theo RFC 8259 thay vì dòng văn bản truyền thống.
+Tomcat 11 provides `org.apache.catalina.valves.JsonAccessLogValve`. It inherits `AccessLogValve`'s file-writing engine while outputting RFC 8259 JSON objects instead of traditional text lines.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <Valve className="org.apache.catalina.valves.JsonAccessLogValve"
@@ -369,42 +369,42 @@ Ví dụ:
        pattern="%a %m %U %H %s %D %F %v %p %X" />
 ~~~
 
-Đoạn này là một lựa chọn **thay thế** cho AccessLogValve văn bản, không nhất thiết phải dùng đồng thời cả hai. Nếu đặt cả hai, Tomcat có thể ghi hai bản cho mỗi request; chỉ làm vậy khi có lý do và ngân sách log rõ ràng.
+This is an **alternative** to text `AccessLogValve`, not something you necessarily run alongside it. Configuring both makes Tomcat write two records per request; do so only with a clear justification and log budget.
 
-### 8.2. JSON mapping có tên field riêng
+### 8.2. JSON Mapping Uses Fixed Field Names
 
-Theo tài liệu Tomcat 11:
+Per Tomcat 11 documentation:
 
-| Pattern | JSON property |
+| Pattern | JSON Property |
 |---|---|
 | `%a` | `remoteAddr` |
 | `%m` | `method` |
 | `%U` | `path` |
 | `%s` | `statusCode` |
-| `%D` | `elapsedTime` (giữ đơn vị microseconds của `%D`) |
-| `%F` | `firstByteTime` (tên field của implementation; semantics là time-to-commit) |
+| `%D` | `elapsedTime` (retains `%D`'s microsecond unit) |
+| `%F` | `firstByteTime` (implementation field name; semantics are time-to-commit) |
 | `%v` | `localServerName` |
 | `%p` | `port` |
 | `%H` | `protocol` |
 | `%X` | `connectionStatus` |
 
-Với JSON output, các literal text giữa các pattern codes **bị bỏ qua**, và một số pattern có subkey sinh tên field khác với text mode. Không dựa vào tiền tố kiểu `status=` để tạo JSON key mới.
+In JSON output, literal text between pattern codes **is ignored**, and some subkeyed patterns generate different field names than in text mode. Do not rely on prefixes like `status=` to invent new JSON keys.
 
-### 8.3. Route và trace ID trong JSON
+### 8.3. Route and Trace ID in JSON
 
-`%{route.template}r` và `%{trace.id}r` có thể lấy ServletRequest attributes để đưa vào object lồng `requestAttributes` theo JsonAccessLogValve. Nên kiểm tra dữ liệu mẫu thực tế của Tomcat version đang sử dụng trước khi cấu hình parser/dashboard.
+`%{route.template}r` and `%{trace.id}r` read `ServletRequest` attributes into a nested `requestAttributes` object under `JsonAccessLogValve`. Inspect real sample output from your exact Tomcat version before configuring parsers/dashboards.
 
-Nếu cần schema JSON chính xác theo đặc tả nội bộ, bạn có thể transform tại collector từ tên field Tomcat sang tên chuẩn như `http.response.status_code` hoặc `http.server.request.duration`; ghi rõ đơn vị trong schema.
+If an exact internal JSON schema is required, transform Tomcat's field names in the collector into standard names like `http.response.status_code` or `http.server.request.duration`, documenting units explicitly in the schema.
 
-### 8.4. Không giả định JSON tự làm dữ liệu đáng tin
+### 8.4. Do Not Assume JSON Makes Data Trustworthy
 
-JSON giúp chuẩn hóa escaping và parsing, nhưng không tự xác thực raw Host, Forwarded headers hay request attributes do ứng dụng đặt. Với những field client có thể ảnh hưởng, phải áp dụng validation, source trust, retention và limit cardinality.
+JSON standardizes escaping and parsing, but does not validate raw `Host`, `Forwarded` headers, or application-set request attributes. For client-influenced fields, enforce validation, source trust, retention, and cardinality caps.
 
-## 9. RemoteIpValve và địa chỉ client sau proxy
+## 9. `RemoteIpValve` and Client Addresses Behind a Proxy
 
-### 9.1. Tại sao log IP có thể sai?
+### 9.1. Why Can Logged IPs Be Wrong?
 
-Một request đi qua reverse proxy:
+A request traversing a reverse proxy:
 
 ~~~text
 Client public IP: 203.0.113.18
@@ -416,21 +416,21 @@ Reverse proxy: 10.10.0.10
 Tomcat: 10.10.0.20:8080
 ~~~
 
-Theo socket TCP trực tiếp, Tomcat nhìn thấy peer `10.10.0.10`. Nếu muốn log IP của client thật, proxy phải chuyển metadata đáng tin, Tomcat phải cấu hình `RemoteIpValve`, và AccessLogValve phải được thiết lập để lấy thông tin đó.
+On the raw TCP socket, Tomcat sees peer `10.10.0.10`. To log the real client IP, the proxy must forward trusted metadata, Tomcat must configure `RemoteIpValve`, and `AccessLogValve` must be configured to read that data.
 
-### 9.2. RemoteIpValve xử lý forwarded headers
+### 9.2. `RemoteIpValve` Processes Forwarded Headers
 
-`org.apache.catalina.valves.RemoteIpValve` hỗ trợ diễn giải các header như:
+`org.apache.catalina.valves.RemoteIpValve` interprets headers such as:
 
-- `X-Forwarded-For`: chuỗi IP đã đi qua các proxy.
-- `X-Forwarded-Proto`: thông tin scheme gốc (HTTPS/HTTP).
-- Các header host/port nếu hạ tầng thực sự dùng và đã cấu hình đầy đủ.
+- `X-Forwarded-For`: chain of proxy IPs traversed.
+- `X-Forwarded-Proto`: original scheme (`HTTPS`/`HTTP`).
+- Host/port headers if infrastructure genuinely uses and fully configures them.
 
-Tomcat kiểm tra các proxy theo `internalProxies` và `trustedProxies`; không mặc định tin mọi IP có trong header. Bên ngoài trust boundary, một client có thể tự gửi header tùy ý.
+Tomcat checks proxies against `internalProxies` and `trustedProxies`; it does not blindly trust every IP in the header. Outside the trust boundary, any client can inject arbitrary headers.
 
-### 9.3. Cấu hình Engine-level
+### 9.3. Engine-Level Configuration
 
-Ví dụ đặt RemoteIpValve trong `Engine`, còn AccessLogValve đặt ở `Host`:
+Example placing `RemoteIpValve` in `Engine` and `AccessLogValve` in `Host`:
 
 ~~~xml
 <Engine name="Catalina" defaultHost="localhost">
@@ -452,20 +452,20 @@ Ví dụ đặt RemoteIpValve trong `Engine`, còn AccessLogValve đặt ở `Ho
 </Engine>
 ~~~
 
-Đây là một **sơ đồ cấu hình rút gọn**: không thay toàn bộ Engine/Host thật và không dùng hai địa chỉ ví dụ làm danh sách proxy production. Phải thay `internalProxies` bằng CIDR của **đúng các proxy do bạn quản lý**.
+This is a **condensed config diagram**: do not replace your real Engine/Host wholesale and do not use those two example addresses as your production proxy list. Replace `internalProxies` with the exact CIDRs of **proxies you manage**.
 
-### 9.4. Vì sao cần requestAttributesEnabled ở AccessLogValve?
+### 9.4. Why Is `requestAttributesEnabled` Needed on `AccessLogValve`?
 
-Điểm dễ bỏ sót nhất:
+The most commonly missed detail:
 
-- `RemoteIpValve.requestAttributesEnabled` mặc định là `true`: nó ghi các giá trị remote address/host/protocol/port đã diễn giải vào request attributes dành cho access logging.
-- `AccessLogValve.requestAttributesEnabled` mặc định là `false`: Valve không sử dụng các attributes này trừ khi bật rõ.
+- `RemoteIpValve.requestAttributesEnabled` defaults to `true`: it writes the resolved remote address/host/protocol/port into request attributes dedicated to access logging.
+- `AccessLogValve.requestAttributesEnabled` defaults to `false`: the Valve ignores those attributes unless explicitly enabled.
 
-RemoteIpValve còn khôi phục các request properties gốc sau khi request đi qua Valve, **trước khi access logging xảy ra**. Vì vậy nếu không bật `requestAttributesEnabled="true"` ở AccessLogValve, log vẫn có thể ghi IP peer thay vì client IP ngay cả khi ứng dụng Servlet nhìn thấy `getRemoteAddr()` đã được sửa.
+`RemoteIpValve` also restores the original request properties after the request exits the Valve, **before access logging runs**. Therefore, without `requestAttributesEnabled="true"` on `AccessLogValve`, logs can still record the peer IP instead of the client IP even when Servlets see the rewritten `getRemoteAddr()`.
 
-### 9.5. Request attributes liên quan
+### 9.5. Related Request Attributes
 
-Tomcat dùng các attributes điển hình:
+Tomcat uses typical attributes:
 
 ~~~text
 org.apache.catalina.AccessLog.RemoteAddr
@@ -475,22 +475,23 @@ org.apache.catalina.AccessLog.ServerPort
 org.apache.tomcat.remoteAddr
 ~~~
 
-Không đặt các attribute này bằng dữ liệu do browser tự gửi để giả mạo IP/protocol. Chúng phải được sinh bởi thành phần ở trust boundary đã xác minh.
+Never populate these attributes from browser-sent data to spoof IPs/protocols. They must originate strictly from a verified trust-boundary component.
 
-### 9.6. Proxy ingress phải loại header không tin cậy
+### 9.6. Ingress Proxies Must Strip Untrusted Headers
 
-Proxy đầu tiên nhận request từ Internet phải **xóa hoặc ghi đè** các headers forwarding mà nó dùng trước khi chuyển vào vùng tin cậy; ví dụ `X-Forwarded-For`, `X-Forwarded-Proto` và, nếu dùng, `X-Forwarded-Host`/`X-Forwarded-Port`.
+The first proxy receiving Internet requests must **strip or overwrite** the forwarding headers it relies on before passing traffic into the trusted zone—such as `X-Forwarded-For`, `X-Forwarded-Proto`, and if used, `X-Forwarded-Host`/`X-Forwarded-Port`.
 
-Nếu Tomcat Connector vẫn có thể bị truy cập trực tiếp từ Internet, attacker có thể bypass proxy và cố giả mạo metadata. Cần network firewall/security groups chỉ cho proxy được phép gọi backend.
+If the Tomcat Connector remains directly reachable from the Internet, attackers can bypass the proxy and spoof metadata. Use network firewalls/security groups so only authorized proxies can reach the backend.
 
-### 9.7. So sánh client và peer
+### 9.7. Comparing Client and Peer
 
-Tomcat 11 hỗ trợ `%{remote}a` và `%{peer}a` để ghi remote/client address và connection peer address. Khi điều tra proxy bypass hoặc trust misconfiguration, lưu **hai field có định nghĩa rõ ràng** giúp xác định request tới Tomcat từ proxy hợp lệ hay từ nguồn ngoài.
+Tomcat 11 supports `%{remote}a` and `%{peer}a` to record remote/client address and connection peer address. When investigating proxy bypass or trust misconfiguration, storing **two clearly defined fields** reveals whether requests arrived via a valid proxy or an external source.
 
-Không lấy raw `X-Forwarded-For` làm danh sách IP đã xác minh chỉ bằng cách thêm `%{X-Forwarded-For}i` vào log. Nó có thể chứa chuỗi do client tự tạo và dễ tạo log injection/cardinality bất thường.
-## 10. Forwarded scheme, public host và định tuyến nhiều tầng
+Never treat raw `X-Forwarded-For` as a verified IP list by simply adding `%{X-Forwarded-For}i` to logs. It can hold client-forged strings and introduce log injection or abnormal cardinality.
 
-### 10.1. Một request có nhiều lớp địa chỉ
+## 10. Forwarded Scheme, Public Host, and Multi-Layer Routing
+
+### 10.1. One Request Has Multiple Address Layers
 
 ~~~text
 Browser HTTPS:      api.example.test:443
@@ -502,23 +503,23 @@ Servlet mapping:    /api/orders/*
 Business route:     /api/orders/{orderId}
 ~~~
 
-Các giá trị này **không phải cùng một đại lượng**. Một dòng log chỉ chứa `%v`, `%p` và `%U` có thể chưa nói đủ tầng routing. Khi đưa dữ liệu vào collector nên đặt tên rõ ràng:
+These values **are not the same quantity**. A log line containing only `%v`, `%p`, and `%U` may not tell the full routing story. When ingesting into a collector, name fields unambiguously:
 
-| Field chuẩn hóa | Nguồn |
+| Normalized Field | Source |
 |---|---|
-| `public_host_verified` | Metadata đã được proxy xác minh |
-| `tomcat_server_name` | `%v` sau cấu hình Connector/RemoteIpValve |
-| `tomcat_server_port` | `%p` theo semantics Tomcat |
+| `public_host_verified` | Metadata verified by proxy |
+| `tomcat_server_name` | `%v` after Connector/`RemoteIpValve` config |
+| `tomcat_server_port` | `%p` per Tomcat semantics |
 | `tcp_peer_ip` | `%{peer}a` |
-| `client_ip_verified` | `%a` qua RemoteIpValve/trusted proxies |
+| `client_ip_verified` | `%a` via `RemoteIpValve`/trusted proxies |
 | `http_path` | `%U` |
-| `http_route` | Route template do router ứng dụng cung cấp |
-| `context_path` | App lấy từ `HttpServletRequest.getContextPath()` |
+| `http_route` | Route template provided by application router |
+| `context_path` | App reads from `HttpServletRequest.getContextPath()` |
 | `http_status` | `%s` |
 
-### 10.2. Connector proxyName và proxyPort
+### 10.2. Connector `proxyName` and `proxyPort`
 
-Nếu **tất cả request trên Connector** đều có một public endpoint cố định, có thể khai báo metadata proxy:
+If **all requests on a Connector** share a single fixed public endpoint, you can declare proxy metadata:
 
 ~~~xml
 <Connector port="8080"
@@ -529,34 +530,34 @@ Nếu **tất cả request trên Connector** đều có một public endpoint c�
            secure="true" />
 ~~~
 
-`proxyName`/`proxyPort` ảnh hưởng `request.getServerName()`/`getServerPort()`. `scheme`/`secure` mô tả scheme và bảo mật được ứng dụng nhìn thấy. Đây là metadata cho ứng dụng; **không tự bật TLS trên backend Connector**. Chỉ dùng mô hình tĩnh khi backend thật sự nằm sau proxy đáng tin và mọi request dùng cùng public hostname.
+`proxyName`/`proxyPort` affect `request.getServerName()`/`getServerPort()`. `scheme`/`secure` describe the scheme and security state seen by the application. This is metadata for the app; **it does not enable TLS on the backend Connector**. Use this static model only when the backend truly sits behind a trusted proxy and every request shares the same public hostname.
 
-Một Connector phục vụ nhiều host có thể cần RemoteIpValve, nhiều virtual Hosts hoặc cơ chế routing khác. Đừng gán cứng một `proxyName` cho toàn bộ request nếu nó không đúng.
+A Connector serving multiple hosts may require `RemoteIpValve`, multiple virtual Hosts, or another routing mechanism. Never hardcode a single `proxyName` across all requests if it is inaccurate.
 
-### 10.3. Host header và SNI không đồng nghĩa
+### 10.3. `Host` Header and SNI Are Not Synonymous
 
-SNI là hostname ở TLS handshake, còn HTTP Host/`:authority` là thông tin ở HTTP request. Nếu TLS terminate ở proxy, Tomcat có thể không thấy SNI gốc.
+SNI is the hostname in the TLS handshake, whereas HTTP `Host`/`:authority` belongs to the HTTP request. When TLS terminates at the proxy, Tomcat may never see the original SNI.
 
-Muốn xác định routing sai, kiểm tra theo thứ tự: hostname client, SNI và certificate tại edge, HTTP Host do proxy gửi tới backend, Tomcat Host mapping, Context path, URL rewrite và application router.
+To diagnose misrouting, check in order: client hostname, edge SNI and certificate, HTTP `Host` sent by proxy to backend, Tomcat Host mapping, Context path, URL rewrites, and application router.
 
-`%v` không phải bằng chứng rằng TLS SNI và HTTP Host gốc của browser khớp nhau. `%{Host}i` có thể chứa dữ liệu attacker gửi; chỉ dùng trong audit đã validation và không làm nguồn identity đáng tin.
+`%v` does not prove that TLS SNI and the browser's original HTTP `Host` matched. `%{Host}i` can contain attacker-supplied values; use it only in validated audits and never as a trusted identity source.
 
-### 10.4. Status 3xx và lỗi redirect
+### 10.4. 3xx Statuses and Redirect Loops
 
-Tỷ lệ 301/302/307/308 tăng có thể do:
+Spikes in 301/302/307/308 can result from:
 
-- Tomcat suy luận `http` thay vì public `https`.
-- Proxy đang nghe 443 nhưng backend tạo URL với port 8080.
-- Context path bị thiếu hoặc thêm slash.
-- Application redirect tới hostname nội bộ.
-- Proxy path rewrite tạo vòng lặp.
-- Cấu hình `RemoteIpValve` hoặc `proxyName` không đồng bộ.
+- Tomcat assuming `http` instead of public `https`.
+- Proxy listening on 443 while backend generates URLs with port 8080.
+- Missing Context path or trailing slash redirects.
+- Application redirecting to an internal hostname.
+- Proxy path rewrites causing loops.
+- Misaligned `RemoteIpValve` or `proxyName` configuration.
 
-Nếu phải log `Location` response header để chẩn đoán, hãy làm có thời hạn và có redaction: Location có thể chứa query/token/PII. Không mặc định ghi `%{Location}o` vĩnh viễn.
+If you must log the `Location` response header for diagnostics, do so temporarily with redaction: `Location` can contain queries, tokens, or PII. Never log `%{Location}o` permanently by default.
 
-## 11. Ghi route template và request ID
+## 11. Recording Route Templates and Request IDs
 
-### 11.1. Raw path có cardinality rất cao
+### 11.1. Raw Paths Have Very High Cardinality
 
 ~~~text
 GET /shop/api/orders/1001
@@ -564,17 +565,17 @@ GET /shop/api/orders/1002
 GET /shop/api/orders/1003
 ~~~
 
-`%U` tạo ba path khác nhau, dù các request có thể xử lý bởi cùng một business route:
+`%U` creates three distinct paths, even though all three are handled by one business route:
 
 ~~~text
 GET /api/orders/{orderId}
 ~~~
 
-Để thống kê latency p95/p99 theo route và method, cần **route template đã chuẩn hóa**, không dùng raw path chứa ID làm metric label.
+To aggregate p95/p99 latency by route and method, use a **normalized route template**, never raw paths containing IDs as metric labels.
 
-### 11.2. Dùng ServletRequest attribute trong AccessLogValve
+### 11.2. Using `ServletRequest` Attributes in `AccessLogValve`
 
-AccessLogValve hỗ trợ `%{xxx}r` để lấy request attribute tên `xxx`:
+`AccessLogValve` supports `%{xxx}r` to read request attribute `xxx`:
 
 ~~~xml
 <Valve className="org.apache.catalina.valves.AccessLogValve"
@@ -584,9 +585,9 @@ AccessLogValve hỗ trợ `%{xxx}r` để lấy request attribute tên `xxx`:
        pattern="status=%s duration_ms=%{ms}T method=%m route=%{route.template}r trace=%{trace.id}r" />
 ~~~
 
-Tomcat **không tự biết route.template**: ứng dụng/framework phải gán attribute này, tốt nhất sau khi hoàn tất routing. Nếu request bị reject trước application hoặc không route được, field có thể thiếu; parser không nên gán bừa nó bằng route mặc định `/`.
+Tomcat **does not automatically know `route.template`**: the application/framework must set this attribute, ideally after routing resolves. If a request is rejected before the app or cannot be routed, the field may be missing; parsers must not blindly default it to `/`.
 
-### 11.3. Ví dụ Filter tạo correlation ID và lấy Servlet mapping
+### 11.3. Example Filter Creating a Correlation ID and Reading Servlet Mapping
 
 ~~~java
 package com.example.web;
@@ -638,36 +639,36 @@ public class AccessMetadataFilter implements Filter {
 }
 ~~~
 
-Ở đây `trace.id` là **correlation ID do server sinh**, không tự là W3C Trace Context. Nếu hệ thống có OpenTelemetry, nên dùng trace/span ID đã được instrument đúng chuẩn để nối proxy và app traces, không tạo ID mới độc lập ở mỗi tầng.
+Here `trace.id` is a **server-generated correlation ID**, not automatically a W3C Trace Context. If the system uses OpenTelemetry, use properly instrumented trace/span IDs to join proxy and app traces rather than generating unrelated IDs at each layer.
 
-### 11.4. Servlet mapping chưa chắc là business route
+### 11.4. Servlet Mapping Is Not Necessarily the Business Route
 
-Trong ứng dụng có `@WebServlet("/api/orders/*")`, `getHttpServletMapping().getPattern()` có thể là `/api/orders/*`: hữu ích để nhóm path.
+In an application with `@WebServlet("/api/orders/*")`, `getHttpServletMapping().getPattern()` yields `/api/orders/*`, useful for path grouping.
 
-Nhưng với Spring MVC, `DispatcherServlet` có thể map `/` cho mọi controller; khi đó Filter trên sẽ ghi cùng pattern `/` cho nhiều route khác nhau. **Framework router** phải ghi template chi tiết sau khi tìm thấy handler, ví dụ `/api/orders/{orderId}`. Không đoán route business từ chuỗi URL tùy ý.
+With Spring MVC, however, `DispatcherServlet` may map `/` for all controllers; the Filter above would record `/` for many distinct endpoints. The **framework router** must set the detailed template after handler resolution, e.g. `/api/orders/{orderId}`. Do not guess business routes from arbitrary URL strings.
 
-### 11.5. Async/error dispatch và thiếu metadata
+### 11.5. Async/Error Dispatches and Missing Metadata
 
-Một request có thể đi qua forward, error dispatch hoặc Servlet async. Attribute ghi từ Filter đầu tiên có thể chưa phản ánh route cuối. Thành phần biết handler cuối phải gán template phù hợp **trước khi AccessLogValve ghi log**.
+A request can pass through forwards, error dispatches, or Servlet async flows. An attribute written by the first Filter may not reflect the final route. The component knowing the final handler must assign the proper template **before `AccessLogValve` writes the log**.
 
-Request bị từ chối ngay ở Connector có thể không có correlation ID do Filter tạo. Đây là lý do không dùng một request ID ở tầng app để kết luận mọi request edge đã vào ứng dụng.
+Requests rejected directly at the Connector lack correlation IDs created by Filters. That is why an app-tier request ID alone cannot confirm whether all edge traffic reached the application.
 
-### 11.6. Không dùng ID tùy ý làm metric label
+### 11.6. Never Use Arbitrary IDs as Metric Labels
 
-Không nên đặt các giá trị sau làm metric labels:
+Do not use the following values as metric labels:
 
-- Raw `%U` với nhiều IDs.
-- `%q` và query parameters.
+- Raw `%U` with many IDs.
+- `%q` and query parameters.
 - Session/user IDs.
-- Request ID hoặc trace ID.
-- Raw Host hay Referer.
-- Exception message.
+- Request IDs or trace IDs.
+- Raw `Host` or `Referer`.
+- Exception messages.
 
-Có thể giữ request ID trong log để tìm kiếm một request cụ thể, nhưng histogram/metrics nên nhóm bằng route template, method, status class, service và những field cardinality có giới hạn.
+Keep request IDs in logs to look up individual requests, while grouping histograms/metrics by bounded-cardinality fields such as route template, method, status class, and service.
 
-## 12. Kết hợp AccessLogValve với Servlet instrumentation
+## 12. Combining `AccessLogValve` with Servlet Instrumentation
 
-### 12.1. Một request có nhiều span
+### 12.1. One Request Has Multiple Spans
 
 ~~~mermaid
 sequenceDiagram
@@ -688,11 +689,11 @@ sequenceDiagram
     Note over A,D: Tracing measures dependency spans
 ~~~
 
-Access log trả lời `status` và `duration` phía Tomcat. Muốn biết chính xác query database, cache, network downstream hay business logic nào chậm, cần thêm application tracing hoặc metrics.
+Access logs answer `status` and `duration` on Tomcat's side. To find which exact database query, cache, downstream network call, or business logic was slow, add application tracing or metrics.
 
-### 12.2. Filter tự đo latency có giới hạn
+### 12.2. Limitations of Self-Measured Filter Latency
 
-Một Filter có thể đo khoảng thời gian nó xử lý:
+A Filter can measure its own execution time:
 
 ~~~java
 long startNs = System.nanoTime();
@@ -700,34 +701,34 @@ try {
     chain.doFilter(request, response);
 } finally {
     long elapsedNs = System.nanoTime() - startNs;
-    // Chỉ đo phần Filter/dispatch thực sự chạy.
+    // Measures only the synchronous Filter/dispatch execution.
 }
 ~~~
 
-**Không mặc định phép đo này bằng duration của AccessLogValve.** Với Servlet async `request.startAsync()`, `chain.doFilter` có thể trả về trong khi response chưa hoàn tất. Nếu cần end-to-end async duration, dùng `AsyncListener` hoặc instrumentation của framework biết đúng điểm hoàn tất.
+**Do not assume this measurement equals `AccessLogValve` duration.** With Servlet async `request.startAsync()`, `chain.doFilter` can return before the response finishes. For end-to-end async duration, use `AsyncListener` or framework instrumentation that tracks true completion.
 
-### 12.3. Nhiều luồng xử lý không làm request ID tự propagate
+### 12.3. Multiple Threads Do Not Auto-Propagate Request IDs
 
-Một executor, CompletableFuture hoặc reactive framework có thể chuyển việc sang thread khác. `ThreadLocal`/MDC logging context không tự truyền qua mọi thread boundary. Tracing framework hoặc cơ chế explicit context propagation phải được cấu hình, dọn và kiểm thử.
+Executors, `CompletableFuture`, or reactive frameworks may move execution to different threads. `ThreadLocal`/MDC logging contexts do not automatically cross thread boundaries. Tracing frameworks or explicit context propagation must be configured, cleaned up, and tested.
 
-`%I` của AccessLogValve là tên request thread; nó hữu ích để đối chiếu thread dump, nhưng thread pool tái sử dụng thread, vì vậy không phải request ID.
+`AccessLogValve`'s `%I` records the request thread name; it helps correlate with thread dumps, but thread pools reuse threads, so it is not a request ID.
 
-### 12.4. Connection ID cũng khác request ID
+### 12.4. Connection ID Also Differs from Request ID
 
-Tomcat hỗ trợ `%{c}L` để ghi connection identifier. Một HTTP/1.1 keep-alive connection có thể xử lý nhiều requests; HTTP/2 còn có nhiều streams đồng thời trên một connection.
+Tomcat supports `%{c}L` to log a connection identifier. An HTTP/1.1 keep-alive connection can serve many sequential requests; HTTP/2 multiplexes many concurrent streams over one connection.
 
-Dùng request/trace ID cho correlation từng request. Connection ID dùng để điều tra connection reuse, network behavior hoặc proxy routing, không dùng như định danh nghiệp vụ của một request.
+Use request/trace IDs for per-request correlation. Use connection IDs for investigating connection reuse, network behavior, or proxy routing—not as a business identifier for a single request.
 
-## 13. Ghi có điều kiện và lựa chọn cấp Valve
+## 13. Conditional Logging and Choosing Valve Scope
 
-### 13.1. conditionIf và conditionUnless
+### 13.1. `conditionIf` and `conditionUnless`
 
-AccessLogValve có:
+`AccessLogValve` provides:
 
-- `conditionIf="name"`: ghi nếu ServletRequest attribute `name` khác null.
-- `conditionUnless="name"`: ghi nếu attribute `name` bằng null.
+- `conditionIf="name"`: logs only if `ServletRequest` attribute `name` is non-null.
+- `conditionUnless="name"`: logs unless attribute `name` is non-null.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <Valve className="org.apache.catalina.valves.AccessLogValve"
@@ -738,100 +739,101 @@ Ví dụ:
        pattern="%m %U %s %{ms}T" />
 ~~~
 
-Ứng dụng có thể đặt:
+The application can set:
 
 ~~~java
 request.setAttribute("skip.access.log", Boolean.TRUE);
 ~~~
 
-Nhưng bỏ tất cả health checks có thể che giấu thời điểm health endpoint chuyển sang 500 hoặc latency cao. Chỉ bỏ/sample theo policy có metric/alert thay thế, và cân nhắc logging các health failures.
+However, dropping all health checks can hide when a health endpoint switches to 500 or high latency. Drop or sample only under a policy backed by alternative metrics/alerts, and consider logging health failures.
 
-### 13.2. condition không trực tiếp hiểu status
+### 13.2. `condition` Does Not Directly Understand Status Codes
 
-`conditionUnless` dựa trên **sự tồn tại request attribute**, không hiểu cú pháp điều kiện `status < 400`. Nếu cần tách health success khỏi failure, một Filter phải biết response status cuối và đánh dấu đúng thời điểm; với async và error dispatch, status có thể thay đổi sau khi Filter ban đầu kết thúc.
+`conditionUnless` checks **the presence of a request attribute**, not expressions like `status < 400`. To separate healthy probes from failing ones, a Filter would need the final response status and set the marker at the right time; with async and error dispatches, status can change after the initial Filter exits.
 
-Không dùng conditional access logging để thay thế các audit logs bắt buộc.
+Never use conditional access logging to suppress mandatory audit logs.
 
-### 13.3. Đặt ở Engine, Host hay Context?
+### 13.3. Placing at Engine, Host, or Context?
 
-| Vị trí | Lợi ích | Hạn chế |
+| Placement | Benefit | Limitation |
 |---|---|---|
-| `Engine` | Nhìn trên nhiều virtual hosts và nhiều Contexts | Nên có vhost/route labels rõ |
-| `Host` | Tách traffic từng virtual host | Một số invalid requests có thể bị từ chối trước khi Host được xác định |
-| `Context` | Tách traffic từng WAR | Không đầy đủ cho request chưa vào Context |
-| Nhiều cấp | Có thể phục vụ audit và phân loại | Trùng dòng, tăng storage và dễ double count |
+| `Engine` | Covers multiple virtual hosts and Contexts | Should include explicit vhost/route labels |
+| `Host` | Separates traffic per virtual host | Some invalid requests may be rejected before Host resolution |
+| `Context` | Separates traffic per WAR | Incomplete for requests rejected before entering Context |
+| Multiple levels | Useful for segregated audits/classification | Duplicate lines, higher storage, risk of double-counting |
 
-Nếu nhiều AccessLogValve ghi vào **cùng một file**, có thể gây lỗi/đua ghi. Tomcat khuyến nghị mỗi Valve ghi **file khác nhau**. Chọn một cấp log chính và chỉ bổ sung cấp khác khi có lý do.
-## 14. Bảo vệ dữ liệu nhạy cảm trong log HTTP
+If multiple `AccessLogValve`s write to **the same file**, write corruption or contention can occur. Tomcat recommends each Valve write to a **distinct file**. Pick one primary log level and add another only with clear justification.
 
-### 14.1. Chọn field theo nhu cầu, không theo khả năng ghi
+## 14. Protecting Sensitive Data in HTTP Logs
 
-Tomcat hỗ trợ rất nhiều pattern identifiers nhưng không có nghĩa production nên ghi tất cả:
+### 14.1. Choose Fields by Need, Not Capability
 
-| Field | Rủi ro | Phương án an toàn hơn |
+Tomcat supports many pattern identifiers, which does not mean production should log all of them:
+
+| Field | Risk | Safer Alternative |
 |---|---|---|
-| `%r` / `%q` | Token hoặc OTP nằm trong query | `%m %U %H`, sửa API không đưa secret vào URL |
-| `%U` | Order/user ID, secret có thể nằm trong path | Route template hoặc path đã loại ID |
-| `%{Authorization}i` | Lộ Bearer/API token | Không log |
-| `%{Cookie}i` / `%S` | Lộ JSESSIONID | Không log mặc định |
-| `%{Host}i` | Host spoofing và cardinality không giới hạn | Ingress allowlist, vhost đã chuẩn hóa |
-| `%{X-Forwarded-For}i` | Header do client tự đặt hoặc chuỗi proxy dài | RemoteIpValve có trusted proxies |
-| `%u` | Username có thể là PII | Pseudonymization/retention policy |
-| `%{trace.id}r` | ID giả mạo nếu lấy thẳng input | ID do server/tracing system xác minh |
+| `%r` / `%q` | Tokens or OTPs in query strings | `%m %U %H`, redesign APIs to avoid secrets in URLs |
+| `%U` | Order/user IDs or secrets in path | Route template or ID-stripped path |
+| `%{Authorization}i` | Exposes Bearer/API tokens | Do not log |
+| `%{Cookie}i` / `%S` | Exposes `JSESSIONID` | Do not log by default |
+| `%{Host}i` | Host spoofing and unbounded cardinality | Ingress allowlist, normalized vhost |
+| `%{X-Forwarded-For}i` | Client-forged headers or long proxy chains | `RemoteIpValve` with trusted proxies |
+| `%u` | Usernames can be PII | Pseudonymization/retention policy |
+| `%{trace.id}r` | Spoofable IDs if taken directly from input | ID verified by server/tracing system |
 
-Nếu bắt buộc giữ một field nhạy cảm để audit, phải định nghĩa rõ mục đích, quyền đọc, retention, redaction, log encryption và điều kiện loại bỏ khi không còn cần thiết.
+If a sensitive field must be kept for auditing, define its purpose, read permissions, retention, redaction, encryption, and removal conditions once no longer needed.
 
-### 14.2. Query, header và URL path là dữ liệu không tin cậy
+### 14.2. Query, Headers, and URL Paths Are Untrusted Data
 
-Client có thể kiểm soát phần lớn URL và headers. Các ký tự newline, dấu nháy hoặc ký tự điều khiển nếu bị đưa vào log sai cách có thể dẫn tới **log injection** hoặc parser confusion.
+Clients control much of the URL and headers. Newlines, quotes, or control characters logged unsafely can lead to **log injection** or parser confusion.
 
-Tomcat AccessLogValve có escaping cho dấu nháy kép, backslash, control characters và các code points liên quan theo tài liệu. Tuy vậy, escaping **không có tác dụng biến Host/X-Forwarded-For thành dữ liệu được xác minh**. Cần kiểm tra ranh giới tin cậy và giới hạn kích thước/cardinality.
+Tomcat `AccessLogValve` escapes double quotes, backslashes, control characters, and relevant code points per documentation. Nevertheless, escaping **does not turn `Host`/`X-Forwarded-For` into verified data**. Enforce trust boundaries and size/cardinality limits.
 
-### 14.3. Structured JSON không giải quyết privacy tự động
+### 14.3. Structured JSON Does Not Automatically Solve Privacy
 
-`JsonAccessLogValve` có định dạng có cấu trúc, thuận tiện cho collector. Nhưng nếu pattern yêu cầu cookie, session ID, raw query hoặc Authorization, JSON vẫn ghi dữ liệu đó.
+`JsonAccessLogValve` outputs structured records convenient for collectors. However, if the pattern asks for cookies, session IDs, raw queries, or `Authorization`, JSON still writes that sensitive data.
 
-Nên bắt đầu với allowlist: method, normalized route, status, duration, bytes, connection state, verified client IP khi cần và correlation ID do server cấp.
+Start with an allowlist: method, normalized route, status, duration, bytes, connection state, verified client IP when needed, and server-issued correlation ID.
 
-### 14.4. Rotating và retention riêng của AccessLogValve
+### 14.4. Separate Rotation and Retention of `AccessLogValve`
 
-Theo Tomcat 11:
+Per Tomcat 11:
 
-- `rotatable` mặc định `true`.
-- `fileDateFormat` mặc định `.yyyy-MM-dd`.
-- `buffered` mặc định `true`, nên log có thể chưa được flush tức thời.
-- `maxDays` mặc định **`-1`**, nghĩa là không tự xóa rotated logs vì tuổi.
+- `rotatable` defaults to `true`.
+- `fileDateFormat` defaults to `.yyyy-MM-dd`.
+- `buffered` defaults to `true`, so logs may not flush immediately.
+- `maxDays` defaults to **`-1`**, meaning rotated logs are never deleted automatically by age.
 
-Điều này khác JULI file handlers, thường có mặc định giữ log **90 ngày**. `catalina.out`/stdout và application framework log có lifecycle riêng.
+This differs from JULI file handlers, which typically default to retaining logs for **90 days**. `catalina.out`/stdout and application framework logs also have separate lifecycles.
 
-Ví dụ retention 14 ngày chỉ có ý nghĩa khi chính sách an toàn/pháp lý phù hợp. Không xóa log đang được dùng cho điều tra sự cố hoặc audit bắt buộc.
+An example 14-day retention makes sense only when aligned with security/legal policies. Never delete logs actively needed for incident response or mandatory audits.
 
-### 14.5. maxLogMessageBufferSize không phải giới hạn độ dài dòng
+### 14.5. `maxLogMessageBufferSize` Is Not a Line-Length Limit
 
-Tomcat 11 còn có `maxLogMessageBufferSize`, dùng để quyết định khi nào một buffer tạm có kích thước lớn không được tái sử dụng. Nó **không phải** cơ chế đáng tin cậy để cắt bớt mọi URL/header quá dài khi ghi log.
+Tomcat 11 also has `maxLogMessageBufferSize`, which controls when a large temporary buffer is discarded instead of reused. It is **not** a reliable mechanism to truncate overly long URLs/headers in logs.
 
-Nếu muốn bảo vệ khỏi request path hoặc header bất thường, phải có giới hạn Connector/proxy, validation ở ứng dụng và log policy phù hợp. Không kỳ vọng chỉnh một buffer reuse threshold là đã giải quyết log abuse.
+To protect against abnormally long paths or headers, enforce Connector/proxy limits, application validation, and proper log policies. Do not expect tweaking a buffer-reuse threshold to prevent log abuse.
 
-## 15. Phân tích latency, status và route trên dashboard
+## 15. Analyzing Latency, Status, and Routes on Dashboards
 
-### 15.1. Các chỉ số HTTP nền tảng
+### 15.1. Foundational HTTP Metrics
 
-Một dashboard có ích nên theo dõi:
+A useful dashboard tracks:
 
-- Requests per second (RPS), tách theo service và route.
-- HTTP status count, error rate 4xx và 5xx.
-- p50, p95, p99 duration theo method và route.
-- Tỷ lệ 301/302/307/308 theo virtual host.
-- Request/response size khi cần.
-- Connection abort rate qua `%X`.
-- Tỷ lệ request vượt latency SLO.
-- So sánh latency ở edge, upstream và Tomcat.
-- Chênh lệch traffic giữa các Tomcat nodes.
-- Xu hướng request không có route template hoặc correlation ID.
+- Requests per second (RPS), broken down by service and route.
+- HTTP status counts and 4xx/5xx error rates.
+- p50, p95, p99 duration by method and route.
+- 301/302/307/308 rates per virtual host.
+- Request/response sizes when relevant.
+- Connection abort rate via `%X`.
+- Share of requests exceeding latency SLOs.
+- Comparison of edge, upstream, and Tomcat latencies.
+- Traffic skew across Tomcat nodes.
+- Trends in requests lacking route templates or correlation IDs.
 
-### 15.2. Tính error rate với mẫu số đúng
+### 15.2. Computing Error Rates with the Right Denominator
 
-Ví dụ trong một khoảng 5 phút:
+Suppose in a 5-minute window:
 
 ~~~text
 all_requests        = 10,000
@@ -839,27 +841,27 @@ responses_5xx       = 150
 total_5xx_rate      = 150 / 10,000 = 1.5%
 ~~~
 
-Nhưng nếu riêng route `POST /api/orders` có 200 request và 100 phản hồi 5xx, tỷ lệ lỗi route đó là **50%**. Một tổng tỷ lệ lỗi nhỏ có thể che incident của một endpoint quan trọng.
+Yet if route `POST /api/orders` alone had 200 requests and 100 returned 5xx, that route's error rate is **50%**. A low overall error rate can mask an outage on a critical endpoint.
 
-Khi xây biểu đồ, tách health endpoints, static assets, business APIs và batch/streaming endpoints theo định nghĩa thống nhất.
+On dashboards, separate health endpoints, static assets, business APIs, and batch/streaming endpoints consistently.
 
-### 15.3. Percentile và dữ liệu mẫu
+### 15.3. Percentiles and Sample Data
 
-p95/p99 không thể tính đúng chỉ từ một giá trị average. Cần có histogram/distribution hoặc nhiều mẫu latency, cùng đơn vị và cùng phạm vi thời gian.
+p95/p99 cannot be computed accurately from an average. You need histograms/distributions or raw latency samples sharing consistent units and time windows.
 
-Câu hỏi trước khi so sánh p99:
+Questions before comparing p99:
 
-1. Có đủ số request trong cửa sổ đo không?
-2. Đã lọc cùng method và normalized route chưa?
-3. Có tách thành công và thất bại không?
-4. Request bị abort/time out có còn trong mẫu không?
-5. Streaming/large uploads có đang trộn chung với JSON API không?
-6. AccessLogValve có bị mất log vì full disk, pipeline failure hay do conditional logging không?
-7. Có trộn milliseconds với microseconds không?
+1. Are there enough requests in the measurement window?
+2. Did you filter by the same method and normalized route?
+3. Are successes and failures separated?
+4. Are aborted/timed-out requests included in the sample?
+5. Are streaming/large uploads mixed with JSON APIs?
+6. Did `AccessLogValve` drop logs due to full disk, pipeline failure, or conditional logging?
+7. Are milliseconds mixed with microseconds?
 
-### 15.4. Route template giúp tránh cardinality explosion
+### 15.4. Route Templates Prevent Cardinality Explosion
 
-Nhãn metric hợp lý:
+Reasonable metric labels:
 
 ~~~text
 service=orders
@@ -869,9 +871,9 @@ status_group=2xx
 instance=tomcat-1
 ~~~
 
-Không dùng request ID, session ID hoặc raw path chứa hàng triệu order IDs làm metric label. Request ID vẫn nên có trong log/traces để truy vết nhưng không cần trở thành mỗi time-series riêng.
+Never use request IDs, session IDs, or raw paths containing millions of order IDs as metric labels. Keep request IDs in logs/traces for debugging without turning each one into a separate time series.
 
-### 15.5. Chuỗi thu thập
+### 15.5. Collection Chain
 
 ~~~mermaid
 flowchart TD
@@ -884,17 +886,17 @@ flowchart TD
     M --> E[Alerts for 5xx, p99, redirect loops]
 ~~~
 
-Collector phải có schema, validation và retention; nếu log từ nhiều instance có tên `duration` nhưng đơn vị khác nhau, phải đổi về một unit chuẩn. Không suy ra giá trị thiếu mặc định bằng 0 vì nó có thể khiến latency dashboard đẹp giả.
+Collectors must enforce schemas, validation, and retention; if logs from different instances both name a field `duration` with different units, convert them to a single standard unit. Never default missing durations to 0, which artificially makes latency dashboards look healthy.
 
-## 16. Tomcat duration không đồng nghĩa end-user latency
+## 16. Tomcat Duration Is Not End-User Latency
 
-### 16.1. Những giai đoạn ở ngoài Tomcat
+### 16.1. Stages Outside Tomcat
 
 ~~~text
 Client DNS + TCP/TLS
       |
       v
-CDN/WAF queuing và routing
+CDN/WAF queuing and routing
       |
       v
 Proxy -> Tomcat network
@@ -906,12 +908,12 @@ Tomcat request processing --------- AccessLogValve duration
 Proxy buffering/response egress
       |
       v
-Client receive và render
+Client receive and render
 ~~~
 
-Một access log của Tomcat có `duration_ms=200` trong khi browser ghi `total=1000ms` không tự chứng minh Tomcat xử lý sai. Phần chênh lệch có thể đến từ queue ở proxy, network, retry, response buffering hoặc client.
+A Tomcat access log showing `duration_ms=200` while the browser records `total=1000ms` does not mean Tomcat mismeasured. The difference can come from proxy queuing, network transit, retries, response buffering, or client processing.
 
-### 16.2. Ví dụ so sánh bốn thước đo
+### 16.2. Comparing Four Measurements
 
 ~~~text
 Client total time:          1,250 ms
@@ -920,59 +922,59 @@ Tomcat request duration:      240 ms
 Tomcat commit time:            60 ms
 ~~~
 
-Các con số là giả lập. Không thể kết luận chính xác 1.250 - 240 = 1.010 ms chỉ là network. Phải biết mỗi tầng định nghĩa start/end ra sao, thời điểm bắt đầu, có timeout/retry và có đồng bộ thời gian hay không.
+These numbers are synthetic. You cannot simply conclude `1,250 - 240 = 1,010 ms` is purely network time. Check how each layer defines start/end, whether timeouts/retries occurred, and whether clocks are synchronized.
 
-### 16.3. Khi edge trả 502/504
+### 16.3. When the Edge Returns 502/504
 
-Nếu proxy không kết nối được Tomcat:
+If the proxy cannot connect to Tomcat:
 
 ~~~text
 Proxy HTTP 502
-Tomcat không nhận request
-=> Không có access log Tomcat tương ứng
+Tomcat never receives the request
+=> No matching Tomcat access log
 ~~~
 
-Nếu proxy timeout khi chờ backend:
+If the proxy times out waiting for the backend:
 
 ~~~text
 Proxy HTTP 504
-Tomcat có thể vẫn đang xử lý
-=> Sau đó Tomcat có thể log abort/timeout hoặc status khác
+Tomcat may still be processing
+=> Later Tomcat may log an abort/timeout or another status
 ~~~
 
-Vì vậy số 5xx tại edge có thể cao hơn số 5xx tại Tomcat. So sánh theo cùng cửa sổ, host, route và correlation ID; không chỉ nhìn status tổng.
+Consequently, edge 5xx counts can exceed Tomcat 5xx counts. Compare across identical time windows, hosts, routes, and correlation IDs instead of looking only at aggregate status counts.
 
-### 16.4. Redirect ở edge khác redirect ở backend
+### 16.4. Edge Redirects Differ from Backend Redirects
 
-Một 301 HTTP→HTTPS do CDN xử lý có thể không bao giờ tới Tomcat. Một 302 do Servlet sinh có thể xuất hiện trong Tomcat AccessLogValve.
+A 301 HTTP→HTTPS redirect handled by a CDN may never reach Tomcat. A 302 emitted by a Servlet appears in Tomcat's `AccessLogValve`.
 
-Khi nghi có redirect loop, cần so cả edge và backend, Location header được kiểm soát, public scheme, server name và port. Không suy luận toàn bộ chuỗi từ một bản log duy nhất.
+When diagnosing redirect loops, inspect both edge and backend, controlled `Location` headers, public schemes, server names, and ports. Never deduce the whole chain from a single log source.
 
-### 16.5. HTTP/2, keep-alive và WebSocket
+### 16.5. HTTP/2, Keep-Alive, and WebSocket
 
-- HTTP/1.1 keep-alive có nhiều HTTP requests trên một connection; access log thường có một entry cho mỗi request.
-- HTTP/2 có thể multiplex nhiều streams trên một connection; connection ID không phải request ID.
-- WebSocket opening handshake xuất hiện ở tầng HTTP; messages tiếp theo không tạo access log entry như request HTTP mới.
+- HTTP/1.1 keep-alive carries multiple HTTP requests over one connection; access logs normally contain one entry per request.
+- HTTP/2 multiplexes multiple streams over one connection; connection ID is not request ID.
+- WebSocket opening handshakes appear at the HTTP layer; subsequent messages do not generate new HTTP access log entries.
 
-Nếu muốn đo tỷ lệ WebSocket messages, send latency hoặc close reasons, cần instrument WebSocket endpoints và lifecycle riêng.
+To measure WebSocket message rates, send latency, or close reasons, instrument WebSocket endpoints and lifecycles separately.
 
-## 17. Bài thực hành kiểm tra AccessLogValve
+## 17. Lab Exercise: Verifying `AccessLogValve`
 
-### 17.1. Mục tiêu và môi trường
+### 17.1. Objectives and Environment
 
-Chuẩn bị một Tomcat 11 chạy trên localhost/staging, có một ứng dụng `/shop` với:
+Prepare a Tomcat 11 instance running on localhost/staging with a `/shop` application providing:
 
-- `GET /health` trả HTTP 200.
-- `GET /missing` tạo 404.
-- Một endpoint hợp lệ `/api/orders/42`.
-- Một endpoint test có kiểm soát trả 500 nếu muốn kiểm tra server-error path.
-- Một reverse proxy test có IP/CIDR rõ nếu muốn đo `RemoteIpValve`.
+- `GET /health` returning HTTP 200.
+- `GET /missing` returning 404.
+- A valid `/api/orders/42` endpoint.
+- A controlled test endpoint returning 500 if testing server-error paths.
+- A test reverse proxy with an explicit IP/CIDR if testing `RemoteIpValve`.
 
-Không thử cố tình tạo 500 trên production hoặc gửi secret thật qua URL để xác minh log.
+Never intentionally trigger 500s in production or send real secrets in URLs to verify logging.
 
-### 17.2. Cấu hình log có đơn vị rõ
+### 17.2. Logging Config with Explicit Units
 
-Dùng AccessLogValve sau trong Host đã có:
+Use this `AccessLogValve` inside an existing Host:
 
 ~~~xml
 <Valve className="org.apache.catalina.valves.AccessLogValve"
@@ -985,9 +987,9 @@ Dùng AccessLogValve sau trong Host đã có:
        pattern="start_ms=%{begin:msec}t end_ms=%{end:msec}t client=%a peer=%{peer}a method=%m path=%U status=%s dur_ms=%{ms}T dur_us=%D commit_ms=%F conn=%X" />
 ~~~
 
-Nếu dùng một URL `/shop/health` thì `%U` cần thể hiện path mà Tomcat nhận, không phải business route template tự động.
+For `/shop/health`, `%U` shows the path Tomcat received, not an automatic business route template.
 
-### 17.3. Gọi các status khác nhau bằng curl
+### 17.3. Testing Different Statuses with `curl`
 
 ~~~bash
 curl -i http://localhost:8080/shop/health
@@ -998,48 +1000,48 @@ curl -sS -o /dev/null \
   http://localhost:8080/shop/health
 ~~~
 
-Lệnh `curl -w` đo **từ góc nhìn client của curl**, không cùng định nghĩa với `%{ms}T` trong Tomcat. Với localhost, hai thước đo có thể gần nhau nhưng vẫn khác vì TCP, buffering và overhead.
+`curl -w` measures **from curl's client perspective**, which differs in definition from Tomcat's `%{ms}T`. On localhost, both measurements may be close yet still differ due to TCP, buffering, and overhead.
 
-### 17.4. Đối chiếu status và duration
+### 17.4. Verifying Status and Duration
 
-Kiểm tra file `$CATALINA_BASE/logs/lab-http.<date>.log` được tạo. Nếu buffered logging chưa flush ngay, xem sau khi có thêm request/đợi flush theo runtime thay vì kết luận không có log.
+Confirm `$CATALINA_BASE/logs/lab-http.<date>.log` is created. If buffered logging has not flushed yet, send another request or wait for runtime flush rather than concluding logging is broken.
 
-Cần xác minh:
+Verify:
 
-1. Mỗi request hợp lệ có log entry phù hợp.
-2. `status` phản ánh 200/404/500 theo response thực tế.
-3. `dur_us` và `dur_ms` cùng magnitude sau đổi đơn vị.
-4. `commit_ms` biểu thị thời gian tới commit chứ không phải client TTFB.
-5. `path` không bao gồm query string.
-6. `client` và `peer` bằng nhau khi không có trusted proxy rewrites.
-7. `start_ms` và `end_ms` có thể dùng để correlate timeline.
-8. Log không chứa password/token/query marker.
+1. Every valid request has a matching log entry.
+2. `status` reflects 200/404/500 per actual response.
+3. `dur_us` and `dur_ms` match in magnitude after unit conversion.
+4. `commit_ms` reflects time to commit rather than client TTFB.
+5. `path` excludes query strings.
+6. `client` equals `peer` when no trusted proxy rewrites occur.
+7. `start_ms` and `end_ms` can correlate timelines.
+8. Logs contain no passwords/tokens/query markers.
 
-### 17.5. Test với dữ liệu giả trong query
+### 17.5. Testing with Dummy Query Data
 
 ~~~bash
 curl -i \
   'http://localhost:8080/shop/health?demo_token=NOT_A_SECRET'
 ~~~
 
-Vì pattern chỉ có `%U`, query giả không nên xuất hiện **trong trường path của Valve**. Tuy nhiên proxy và application logger có thể ghi query string riêng; phải kiểm tra toàn bộ log pipeline.
+Because the pattern uses `%U` only, the dummy query does not appear **in the Valve's `path` field**. However, proxies and app loggers may log query strings separately; check the entire log pipeline.
 
-### 17.6. Test client IP thật qua reverse proxy
+### 17.6. Testing Real Client IP Through a Reverse Proxy
 
-Trong lab, đặt một proxy ở `10.10.0.10` và chỉ cho phép nó truy cập Tomcat backend. Proxy phải strip/replace các forwarded headers đến từ client chưa được tin.
+In the lab, place a proxy at `10.10.0.10` and restrict Tomcat backend access to only that proxy. The proxy must strip/replace forwarded headers sent by untrusted clients.
 
-Sau đó cấu hình `RemoteIpValve` với chính xác CIDR proxy trong `internalProxies` và `AccessLogValve.requestAttributesEnabled="true"`. So sánh:
+Then configure `RemoteIpValve` with the exact proxy CIDR in `internalProxies` and `AccessLogValve.requestAttributesEnabled="true"`. Compare:
 
 ~~~text
-Trước khi cấu hình: client=10.10.0.10, peer=10.10.0.10
-Sau khi cấu hình:  client=203.0.113.18, peer=10.10.0.10
+Before config: client=10.10.0.10, peer=10.10.0.10
+After config:  client=203.0.113.18, peer=10.10.0.10
 ~~~
 
-Đây chỉ là ví dụ địa chỉ; số thực tế tùy topology. Nếu vẫn thấy peer ở cả hai field, kiểm tra chain, CIDR, request attributes và thứ tự đặt Valves.
+These addresses are illustrative; actual values depend on topology. If both fields still show the peer IP, inspect the proxy chain, CIDR, request attributes, and Valve order.
 
-### 17.7. Negative test spoofed headers
+### 17.7. Negative Test with Spoofed Headers
 
-Từ một client test không nằm trong trusted proxy CIDR, thử:
+From a test client outside the trusted proxy CIDR, test:
 
 ~~~bash
 curl -i \
@@ -1048,38 +1050,38 @@ curl -i \
   http://127.0.0.1:8080/shop/health
 ~~~
 
-Trong cấu hình chỉ trust proxy `10.10.0.10/32`, không được chấp nhận `198.51.100.99` là remote client chỉ vì header đó xuất hiện. Trên production, backend Connector nên **không truy cập được từ Internet**; phép thử trực tiếp này chỉ dành cho lab cô lập.
+When configured to trust only `10.10.0.10/32`, Tomcat must not accept `198.51.100.99` as the remote client just because the header was sent. In production, the backend Connector should **not be reachable from the Internet**; this direct test is strictly for an isolated lab.
 
-### 17.8. Test conditionIf/Unless và invalid request
+### 17.8. Testing `conditionIf`/`Unless` and Invalid Requests
 
-Nếu bật conditional logging, xác minh health thành công và health lỗi có được ghi đúng theo policy. Thử một request path không hợp lệ **trong lab** để thấy một số lỗi có thể xuất hiện ở Engine/default Host access log nhưng không vào Servlet Filter.
+If conditional logging is enabled, verify both healthy and failing health checks behave per policy. Send an invalid request path **in the lab** to observe how early errors appear in Engine/default Host access logs without ever entering Servlet Filters.
 
-Không tự kết luận ứng dụng không nhận request chỉ vì thiếu `trace.id`.
+Do not conclude the application never received traffic solely because `trace.id` is absent.
 
-## 18. Case study: ba lỗi có triệu chứng giống nhau
+## 18. Case Study: Three Errors with Similar Symptoms
 
-### 18.1. Case A: p99 Tomcat tăng
+### 18.1. Case A: Tomcat p99 Increases
 
-Dấu hiệu:
+Symptoms:
 
 ~~~text
 route=/api/orders/{orderId}
 status=200
-p99_tomcat_duration_ms tăng từ 80 lên 900
-proxy_upstream_time cũng tăng
+p99_tomcat_duration_ms jumped from 80 to 900
+proxy_upstream_time also increased
 ~~~
 
-Phân tích:
+Analysis:
 
-1. Xem Connector/thread pool và queued requests.
-2. Correlate trace spans của database/downstream.
-3. Xem GC/heap pressure.
-4. Kiểm tra slow queries, locks và application thread saturation.
-5. Tách route/HTTP status để tránh static assets làm lệch số liệu.
+1. Check Connector/thread pool and queued requests.
+2. Correlate database/downstream trace spans.
+3. Inspect GC/heap pressure.
+4. Check slow queries, locks, and application thread saturation.
+5. Separate routes/HTTP statuses so static assets do not skew numbers.
 
-Không bắt đầu bằng việc tăng `maxThreads` nếu chưa biết backend chậm ở đâu: điều đó có thể đẩy thêm load vào database đang bão hòa.
+Do not start by raising `maxThreads` before knowing where the backend is slow: doing so can push more load onto an already saturated database.
 
-### 18.2. Case B: User chậm nhưng Tomcat duration thấp
+### 18.2. Case B: Users See Slowness While Tomcat Duration Is Low
 
 ~~~text
 client_total_ms=1500
@@ -1088,22 +1090,22 @@ tomcat_duration_ms=60
 status=200
 ~~~
 
-Có thể nghi DNS/TLS, WAF queue, proxy buffering, network từ edge đến client hoặc edge retry. Cần kiểm tra proxy logs, network metrics và browser timings.
+Suspect DNS/TLS, WAF queues, proxy buffering, edge-to-client network, or edge retries. Check proxy logs, network metrics, and browser timings.
 
-Không gán lỗi cho Servlet chỉ vì client total lớn.
+Do not blame the Servlet simply because client total time is high.
 
-### 18.3. Case C: 502 tăng, Tomcat hầu như không có 5xx
+### 18.3. Case C: 502s Spike While Tomcat Shows Almost No 5xx
 
 ~~~text
 proxy status=502
 tomcat access log: no matching request
 ~~~
 
-Khả năng gồm backend chưa sẵn, connection refusal, routing sai IP/port, DNS, upstream pool hết healthy nodes hoặc TLS protocol mismatch giữa proxy và backend.
+Possible causes include backend unavailable, connection refused, wrong IP/port routing, DNS issues, exhausted healthy upstream pool, or TLS protocol mismatch between proxy and backend.
 
-Cần kiểm tra health của Connector và backend routing trước khi phân tích `%s` của Tomcat. Không có entry không có nghĩa không có outage.
+Check Connector health and backend routing before inspecting Tomcat's `%s`. No entry does not mean no outage.
 
-### 18.4. Case D: Redirect loop sau khi bật HTTPS
+### 18.4. Case D: Redirect Loop After Enabling HTTPS
 
 ~~~text
 Browser: https://api.example.test/order
@@ -1112,82 +1114,82 @@ Tomcat thinks scheme=http
 App redirects to https://api.example.test/order repeatedly
 ~~~
 
-Kiểm tra `RemoteIpValve.protocolHeader`, proxy strip/replace `X-Forwarded-Proto`, Connector scheme/secure và Location header. Không đặt `secure=true` tùy tiện để che triệu chứng khi trust boundary chưa đúng.
+Inspect `RemoteIpValve.protocolHeader`, whether the proxy strips/replaces `X-Forwarded-Proto`, Connector `scheme`/`secure`, and `Location` headers. Do not blindly set `secure=true` to mask symptoms when the trust boundary is misconfigured.
 
-## 19. Troubleshooting nhanh
+## 19. Quick Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| Không thấy access log | Valve chưa gắn đúng Host/Engine, permission hoặc buffer chưa flush | server.xml, log directory, restart/config |
-| Mỗi request có hai dòng | Hai AccessLogValve cùng ghi | Rà soát Engine/Host/Context |
-| Duration lớn hơn dự kiến 1000 lần | Nhầm `%D` microseconds với ms | Chuẩn hóa unit |
-| `%F` rất thấp nhưng client chậm | Commit time không phải end-user TTFB | So proxy/client timings |
-| Log IP của reverse proxy | `requestAttributesEnabled` của AccessLogValve đang false | Bật tại AccessLogValve, kiểm tra RemoteIpValve |
-| Log IP có thể bị giả | Trust quá rộng hoặc proxy không strip headers | CIDR/ingress validation/network ACL |
-| `%v`/`%p` sai hostname/port public | Proxy metadata/Host mapping sai | proxyName, proxyPort, RemoteIpValve |
-| 301/302 lặp lại | Scheme/redirect host sai | Kiểm tra public HTTPS và Location |
-| Route template toàn là `/` | DispatcherServlet root mapping | Framework phải ghi business route |
-| Log thiếu `trace.id` | Request bị reject trước Filter hoặc app không tạo ID | Kiểm tra Engine/Host and tracing |
-| Raw path quá nhiều metric series | Dùng `%U` thay route template | Normalize routes |
-| Log lộ reset token | Pattern chứa `%r` hoặc `%q` | Sửa pattern, revoke token nếu lộ |
-| 502/504 ở proxy nhưng không có Tomcat log | Request không đến Tomcat hoặc bị timeout trước backend | Upstream connection/LB logs |
-| 500 ở Tomcat nhưng app log thiếu | Lỗi trước servlet, exception không log hoặc log ở JULI | Connector/container logs |
-| Access log tăng đầy disk | `maxDays=-1` hoặc thiếu external rotation | Retention, disk alerts |
-| JSON parser không thấy key literal | JsonAccessLogValve bỏ literal text trong pattern | Dùng supported pattern keys |
-| JSON elapsedTime nhìn quá cao | `%D` có unit µs | Transform sang ms |
-| `%I` không xác định được request | Thread được tái sử dụng | Dùng request ID và trace ID |
-| Log thiếu một số invalid requests | Valve chỉ ở Context | Xem Engine/default Host fallback |
-| Dữ liệu sau proxy không thống nhất | Một số nodes khác config hoặc proxy chain khác | So từng instance và hop |
+| No access log visible | Valve not attached to right Host/Engine, permissions, or buffer not flushed | `server.xml`, log directory, restart/config |
+| Two lines per request | Two `AccessLogValve`s writing | Review Engine/Host/Context |
+| Duration 1,000x higher than expected | Confused `%D` microseconds with ms | Normalize units |
+| `%F` very low while client is slow | Commit time is not end-user TTFB | Compare proxy/client timings |
+| Reverse proxy IP logged | `AccessLogValve.requestAttributesEnabled` is false | Enable on `AccessLogValve`, check `RemoteIpValve` |
+| Client IP spoofable | Overly broad trust or proxy not stripping headers | CIDR/ingress validation/network ACL |
+| `%v`/`%p` wrong public hostname/port | Proxy metadata/Host mapping mismatch | `proxyName`, `proxyPort`, `RemoteIpValve` |
+| Repeated 301/302 | Wrong scheme/redirect host | Check public HTTPS and `Location` |
+| Route template always `/` | `DispatcherServlet` root mapping | Framework must set business route |
+| Log missing `trace.id` | Request rejected before Filter or app didn't set ID | Check Engine/Host and tracing |
+| Too many raw path metric series | Using `%U` instead of route template | Normalize routes |
+| Log leaks reset token | Pattern includes `%r` or `%q` | Fix pattern, revoke leaked tokens |
+| 502/504 at proxy, no Tomcat log | Request never reached Tomcat or timed out before backend | Upstream connection/LB logs |
+| 500 in Tomcat, missing app log | Error before servlet, unlogged exception, or logged in JULI | Connector/container logs |
+| Access log fills disk | `maxDays=-1` or missing external rotation | Retention, disk alerts |
+| JSON parser misses literal key | `JsonAccessLogValve` ignores literal text in pattern | Use supported pattern keys |
+| JSON `elapsedTime` looks huge | `%D` is in µs | Convert to ms |
+| `%I` cannot isolate one request | Threads are reused | Use request IDs and trace IDs |
+| Missing some invalid requests | Valve only on Context | Check Engine/default Host fallback |
+| Inconsistent data behind proxy | Node config drift or differing proxy chains | Compare per instance and hop |
 
-## 20. Checklist production
+## 20. Production Checklist
 
-Trước khi đưa log latency/status/routing vào vận hành:
+Before putting latency/status/routing logs into production:
 
-1. Biết chính xác phiên bản Tomcat và vị trí `CATALINA_BASE`.
-2. Chọn vị trí AccessLogValve ở Engine/Host/Context có chủ đích.
-3. Không ghi trùng ngoài nhu cầu đã phê duyệt.
-4. Pattern ghi method, path, status, duration với **unit rõ ràng**.
-5. Phân biệt `%D`, `%{ms}T`, `%T` và `%F`.
-6. Thống nhất timezone và start/end timestamps khi cần correlate.
-7. Có route template đã được application router gán đúng.
-8. Không dùng raw path, query hay trace ID làm metric label cardinality lớn.
-9. Có request/trace ID được tạo hoặc xác minh bởi hệ thống tin cậy.
-10. Phân biệt hostname/port ở edge, Tomcat Connector và vhost.
-11. RemoteIpValve có `internalProxies`/`trustedProxies` đúng topology.
-12. Proxy đầu tiên strip/replace forwarded headers không đáng tin.
-13. Backend Connector được cô lập, không public trực tiếp.
-14. AccessLogValve có `requestAttributesEnabled=true` khi cần client IP đã xử lý.
-15. Có thể so client address với peer address khi chẩn đoán.
-16. Không log Authorization, Cookie, JSESSIONID, raw query token.
-17. Chỉ lưu IP/username theo privacy policy, retention và access control.
-18. Có rotation/`maxDays` và kiểm soát disk/inodes.
-19. Với `JsonAccessLogValve`, collector hiểu tên key và unit đúng.
-20. Có dashboard RPS, 4xx/5xx, p95/p99 theo method/route/instance.
-21. Không lấy Tomcat duration làm toàn bộ end-user latency.
-22. Có correlation với proxy logs, app logs và traces.
-23. Có bài test 200/302/404/500 và tình huống 502 upstream.
-24. Có negative test spoofed forwarded headers.
-25. Có test response streaming, Servlet async hoặc WebSocket nếu ứng dụng dùng.
-26. Đã xác minh không có leak token trong access/app/proxy logs.
-27. Có runbook rollback khi đổi pattern hoặc trust boundary.
-28. Theo dõi sự thay đổi log schema sau nâng cấp Tomcat.
+1. Know exact Tomcat version and `CATALINA_BASE` location.
+2. Intentionally select `AccessLogValve` placement at Engine/Host/Context.
+3. Avoid duplicate logging beyond approved needs.
+4. Pattern records method, path, status, and duration with **explicit units**.
+5. Distinguish `%D`, `%{ms}T`, `%T`, and `%F`.
+6. Standardize timezones and start/end timestamps for correlation.
+7. Ensure route templates are populated accurately by the application router.
+8. Never use raw paths, queries, or trace IDs as high-cardinality metric labels.
+9. Have request/trace IDs generated or verified by a trusted system.
+10. Distinguish edge, Tomcat Connector, and vhost hostnames/ports.
+11. Configure `RemoteIpValve` `internalProxies`/`trustedProxies` to match topology.
+12. First proxy strips/replaces untrusted forwarded headers.
+13. Backend Connector is isolated, not directly reachable from public networks.
+14. `AccessLogValve` sets `requestAttributesEnabled=true` when processed client IPs are needed.
+15. Support comparing client address with peer address during diagnostics.
+16. Never log `Authorization`, `Cookie`, `JSESSIONID`, or raw query tokens.
+17. Retain IPs/usernames strictly per privacy policy, retention, and access control.
+18. Configure rotation/`maxDays` and monitor disk/inodes.
+19. For `JsonAccessLogValve`, ensure collectors know exact key names and units.
+20. Build dashboards for RPS, 4xx/5xx, and p95/p99 by method/route/instance.
+21. Do not equate Tomcat duration with total end-user latency.
+22. Correlate with proxy logs, app logs, and traces.
+23. Test 200/302/404/500 and upstream 502 scenarios.
+24. Run negative tests with spoofed forwarded headers.
+25. Test streaming responses, Servlet async, or WebSockets if used by the app.
+26. Verify zero token leaks across access/app/proxy logs.
+27. Maintain rollback runbooks for pattern or trust-boundary changes.
+28. Monitor log schema changes across Tomcat upgrades.
 
-## 21. Tổng kết
+## 21. Summary
 
-**Ghi thời gian xử lý, trạng thái HTTP và thông tin định tuyến** bằng AccessLogValve là lớp quan sát quan trọng cho ứng dụng Java chạy trên Tomcat. `%s` ghi HTTP response status, `%U` ghi URL path, `%m` ghi method, `%v`/`%p` ghi server name/port theo ngữ cảnh Tomcat, `%a` và `%{peer}a` giúp phân biệt client với peer, còn `%D`/`%{ms}T`/`%F` giúp xác định thời gian xử lý và thời điểm commit response.
+**Recording processing duration, HTTP status, and routing information** via `AccessLogValve` is a vital observability layer for Java applications running on Tomcat. `%s` captures HTTP response status, `%U` captures URL path, `%m` captures method, `%v`/`%p` capture server name/port in Tomcat context, `%a` and `%{peer}a` separate client from peer, and `%D`/`%{ms}T`/`%F` track processing duration and response commit timing.
 
-Điểm dễ sai nhất là **nhầm đơn vị latency**, **coi IP sau proxy là đáng tin chỉ vì X-Forwarded-For hiện diện**, **coi URL path cụ thể là route template**, và **coi Tomcat duration là toàn bộ latency người dùng**. Khi dùng RemoteIpValve, phải thiết lập trust boundary và bật `requestAttributesEnabled` tại AccessLogValve để log phản ánh thông tin đã xử lý.
+The easiest pitfalls to hit are **confusing latency units**, **assuming behind-proxy IPs are trusted merely because `X-Forwarded-For` exists**, **treating concrete URL paths as route templates**, and **equating Tomcat duration with total user latency**. When using `RemoteIpValve`, establish proper trust boundaries and set `requestAttributesEnabled` on `AccessLogValve` so logs reflect processed values.
 
-Với production, hãy chọn pattern ít nhạy cảm, có đơn vị rõ, log route và correlation ID được kiểm soát, tách lỗi ở edge với lỗi tại Tomcat, bảo vệ rotation/retention, và xây dashboard trên những trường có cardinality hợp lý. Access log hữu ích nhất khi kết hợp cùng metrics, tracing và application diagnostics.
+For production, pick low-sensitivity patterns with explicit units, log controlled routes and correlation IDs, separate edge errors from Tomcat errors, manage rotation/retention, and build dashboards on bounded-cardinality fields. Access logs deliver the most value when combined with metrics, tracing, and application diagnostics.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Tomcat 11.0.29 – The Valve Component](https://tomcat.apache.org/tomcat-11.0-doc/config/valve.html): AccessLogValve, `%s`, `%D`, `%F`, `%{ms}T`, route/request attributes, JsonAccessLogValve, RemoteIpValve và `requestAttributesEnabled`.
-- [Apache Tomcat 11.0.29 – HTTP Connector](https://tomcat.apache.org/tomcat-11.0-doc/config/http.html): Connector `proxyName`, `proxyPort`, `scheme` và `secure`.
-- [Apache Tomcat 11.0.29 – Proxy Support How-To](https://tomcat.apache.org/tomcat-11.0-doc/proxy-howto.html): reverse proxy mapping và hostname/port handling.
-- [Apache Tomcat 11.0.29 – Logging in Tomcat](https://tomcat.apache.org/tomcat-11.0-doc/logging.html): JULI, access logging, stdout và các pipeline log.
-- [Apache Tomcat 11 – RemoteIpValve API](https://tomcat.apache.org/tomcat-11.0-doc/api/org/apache/catalina/valves/RemoteIpValve.html): xử lý proxy chain, remote address và request attributes.
-- [Apache Tomcat 11 – AccessLog API](https://tomcat.apache.org/tomcat-11.0-doc/api/org/apache/catalina/AccessLog.html): các request attributes hỗ trợ access logging.
-- [Jakarta Servlet 6.1 Specification](https://jakarta.ee/specifications/servlet/6.1/jakarta-servlet-spec-6.1.html): Servlet request, filter, async lifecycle và HTTP mapping.
-- [W3C Trace Context Recommendation](https://www.w3.org/TR/trace-context/): `traceparent`, `tracestate` và distributed trace propagation.
-- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): bảo vệ dữ liệu, correlation, log injection và retention.
+- [Apache Tomcat 11.0.29 – The Valve Component](https://tomcat.apache.org/tomcat-11.0-doc/config/valve.html): `AccessLogValve`, `%s`, `%D`, `%F`, `%{ms}T`, route/request attributes, `JsonAccessLogValve`, `RemoteIpValve`, and `requestAttributesEnabled`.
+- [Apache Tomcat 11.0.29 – HTTP Connector](https://tomcat.apache.org/tomcat-11.0-doc/config/http.html): Connector `proxyName`, `proxyPort`, `scheme`, and `secure`.
+- [Apache Tomcat 11.0.29 – Proxy Support How-To](https://tomcat.apache.org/tomcat-11.0-doc/proxy-howto.html): reverse proxy mapping and hostname/port handling.
+- [Apache Tomcat 11.0.29 – Logging in Tomcat](https://tomcat.apache.org/tomcat-11.0-doc/logging.html): JULI, access logging, stdout, and log pipelines.
+- [Apache Tomcat 11 – RemoteIpValve API](https://tomcat.apache.org/tomcat-11.0-doc/api/org/apache/catalina/valves/RemoteIpValve.html): proxy chain handling, remote address, and request attributes.
+- [Apache Tomcat 11 – AccessLog API](https://tomcat.apache.org/tomcat-11.0-doc/api/org/apache/catalina/AccessLog.html): request attributes supporting access logging.
+- [Jakarta Servlet 6.1 Specification](https://jakarta.ee/specifications/servlet/6.1/jakarta-servlet-spec-6.1.html): Servlet requests, filters, async lifecycle, and HTTP mapping.
+- [W3C Trace Context Recommendation](https://www.w3.org/TR/trace-context/): `traceparent`, `tracestate`, and distributed trace propagation.
+- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): data protection, correlation, log injection, and retention.

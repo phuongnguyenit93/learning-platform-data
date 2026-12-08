@@ -1,29 +1,29 @@
-# Xử lý phát đồng thời và kết quả phát không thành công
+# Handling Concurrent Emissions and Failed Emit Results
 
-Một nguồn reactive có thể nhận dữ liệu từ nhiều callback, thread hoặc thành phần độc lập. Ví dụ, một service tổng hợp sự kiện từ nhiều kết nối mạng, hoặc một adapter nhận callback đồng thời từ thư viện Java cũ. Nếu nhiều producer cùng phát vào một nguồn chia sẻ, thứ tự và tính hợp lệ của tín hiệu phải được kiểm soát. Việc phát cũng có thể thất bại vì nguồn đã kết thúc, bị hủy, không có subscriber hoặc không còn chỗ chứa dữ liệu.
+A reactive source can receive data from multiple callbacks, threads, or independent components. For example, a service aggregating events from multiple network connections, or an adapter receiving concurrent callbacks from a legacy Java library. If multiple producers emit into a shared source simultaneously, signal ordering and validity must be controlled. Emission can also fail because the source has already terminated, was cancelled, has no subscriber, or has no remaining capacity.
 
-Trong Reactor, `Sinks.Many<T>` cung cấp API phát dữ liệu chủ động và trả về kết quả rõ ràng qua `Sinks.EmitResult`. Hiểu kết quả này giúp chọn cách tuần tự hóa, thử lại hoặc xử lý sự kiện bị từ chối mà không làm mất dữ liệu âm thầm. Đây là một phần của việc tạo nguồn trong Reactive Programming: nguồn phải tuân thủ hợp đồng tín hiệu, phối hợp với backpressure và kết thúc đúng cách.
+In Reactor, `Sinks.Many<T>` provides an active emission API and returns explicit outcomes via `Sinks.EmitResult`. Understanding these results helps you choose how to serialize, retry, or handle rejected events without silently losing data. This is part of source creation in Reactive Programming: a source must uphold the signal contract, coordinate with backpressure, and terminate cleanly.
 
-## 1. Vì sao phát đồng thời cần được quản lý?
+## 1. Why Must Concurrent Emission Be Managed?
 
-Giả sử hai thread cùng phát sự kiện vào một sink:
+Suppose two threads emit events into the same sink:
 
 ```java
 Sinks.Many<Event> sink = Sinks.many().multicast().onBackpressureBuffer();
 Flux<Event> events = sink.asFlux();
 
-// Hai producer có thể chạy đồng thời.
+// Two producers may run concurrently.
 producerA.execute(() -> sink.tryEmitNext(eventA));
 producerB.execute(() -> sink.tryEmitNext(eventB));
 ```
 
-Hai lệnh phát có thể chạm vào cùng một sink tại cùng thời điểm. Nếu sink yêu cầu tín hiệu được phát tuần tự, một lời gọi có thể thành công trong khi lời gọi cạnh tranh nhận `FAIL_NON_SERIALIZED`. Kết quả này cho biết thao tác phát hiện tại không được chấp nhận vì một thao tác phát khác đang diễn ra; nó không có nghĩa sink đã nhận cả hai sự kiện.
+Both emit calls can hit the same sink at the same time. Because the sink requires signals to be emitted sequentially, one call may succeed while the competing call receives `FAIL_NON_SERIALIZED`. This result indicates that the current emission was rejected because another emission is in progress; it does not mean the sink accepted both events.
 
-Reactor Sinks được thiết kế để phát hiện một số trường hợp gọi đồng thời và báo lỗi phát thay vì âm thầm tạo chuỗi tín hiệu không hợp lệ. Điều này giúp ứng dụng quyết định rõ cách phối hợp producer. Đừng giả định rằng mọi sink đều tự xếp hàng mọi lời gọi đồng thời hoặc rằng thứ tự giữa các producer luôn xác định.
+Reactor Sinks are designed to detect certain concurrent calls and report an emit failure instead of silently producing an invalid signal sequence. This lets the application decide explicitly how to coordinate producers. Never assume every sink automatically queues all concurrent calls or that ordering across producers is deterministic.
 
-## 2. Tạo sink và kiểm tra kết quả phát
+## 2. Creating a Sink and Checking Emit Results
 
-Một `Sinks.Many<T>` vừa là nơi producer phát tín hiệu, vừa cung cấp publisher để subscriber nhận dữ liệu:
+A `Sinks.Many<T>` serves both as the emission point for producers and as a publisher for subscribers to receive data:
 
 ```java
 Sinks.Many<Event> sink = Sinks.many().multicast().onBackpressureBuffer();
@@ -36,30 +36,30 @@ if (result != Sinks.EmitResult.OK) {
 }
 ```
 
-`asFlux()` tạo góc nhìn publisher cho downstream. Producer dùng `tryEmitNext` để phát một phần tử và nhận lại kết quả ngay. Cách gọi này hữu ích khi ứng dụng muốn tự quyết định chính sách với từng lần phát.
+`asFlux()` exposes the publisher view for downstream. Producers call `tryEmitNext` to emit an element and receive the result immediately. This style is useful when the application wants to decide the policy for each emission.
 
-Các phương thức kết thúc như `tryEmitComplete()` và `tryEmitError(error)` cũng trả về `EmitResult`. Một sink chỉ có thể kết thúc một lần. Sau khi đã hoàn tất hoặc lỗi, các lần phát tiếp theo không thể tiếp tục chuỗi tín hiệu đó.
+Termination methods such as `tryEmitComplete()` and `tryEmitError(error)` also return an `EmitResult`. A sink can terminate only once. After it has completed or errored, subsequent emissions cannot continue that signal sequence.
 
-## 3. Ý nghĩa của các EmitResult
+## 3. Meanings of `EmitResult` Values
 
-Các kết quả phổ biến cần được xử lý theo nguyên nhân:
+Common results should be handled according to their cause:
 
-| Kết quả | Ý nghĩa | Cách xử lý thường dùng |
+| Result | Meaning | Common handling approach |
 | --- | --- | --- |
-| `OK` | Tín hiệu đã được sink chấp nhận | Không cần thử lại |
-| `FAIL_NON_SERIALIZED` | Có lời gọi phát khác đang cạnh tranh; thao tác này chưa được chấp nhận | Tuần tự hóa producer hoặc thử lại có giới hạn |
-| `FAIL_TERMINATED` | Sink đã kết thúc bằng complete hoặc error | Không phát tiếp vào sink đó; chuyển sang vòng đời/nguồn mới nếu nghiệp vụ cho phép |
-| `FAIL_CANCELLED` | Sink hoặc luồng phát đã bị hủy | Dừng producer hoặc giải phóng tài nguyên liên quan |
-| `FAIL_OVERFLOW` | Bộ đệm của sink không thể nhận thêm phần tử | Áp dụng backpressure, giảm tốc độ, lưu bền vững hoặc chính sách overflow rõ ràng |
-| `FAIL_ZERO_SUBSCRIBER` | Kiểu sink đang dùng không có subscriber để nhận và không giữ phần tử trong trạng thái đó | Chờ subscriber, lưu sự kiện ở nơi khác hoặc chọn sink có chính sách buffer phù hợp |
+| `OK` | Signal was accepted by the sink | No retry needed |
+| `FAIL_NON_SERIALIZED` | Another emit call is contending; this operation was not accepted | Serialize producers or perform bounded retries |
+| `FAIL_TERMINATED` | Sink already terminated with complete or error | Stop emitting to that sink; transition to a new lifecycle/source if business rules allow |
+| `FAIL_CANCELLED` | Sink or stream has been cancelled | Stop producer or release related resources |
+| `FAIL_OVERFLOW` | Sink buffer cannot accept more elements | Apply backpressure, slow down, persist durably, or apply an explicit overflow policy |
+| `FAIL_ZERO_SUBSCRIBER` | The sink variant has no subscriber to receive and does not buffer in that state | Wait for a subscriber, store events elsewhere, or choose a sink with an appropriate buffering policy |
 
-Kết quả có thể phụ thuộc loại sink và trạng thái subscription. Ví dụ, `multicast().onBackpressureBuffer()` có chính sách đệm riêng, trong khi các biến thể multicast trực tiếp có thể từ chối phát khi không có subscriber. Vì vậy, không nên xem `FAIL_ZERO_SUBSCRIBER` là kết quả luôn xảy ra hoặc không bao giờ xảy ra với mọi `Sinks.Many`.
+Results can depend on the sink type and subscription state. For instance, `multicast().onBackpressureBuffer()` has its own buffering policy, whereas direct multicast variants may reject emissions when no subscriber is attached. Therefore, do not treat `FAIL_ZERO_SUBSCRIBER` as something that always happens or never happens across all `Sinks.Many` variants.
 
-Không nên gộp tất cả kết quả khác `OK` thành một lần retry chung. `FAIL_NON_SERIALIZED` thường là xung đột tạm thời giữa các producer. `FAIL_TERMINATED` và `FAIL_CANCELLED` là trạng thái vòng đời; retry trên cùng sink không thể làm sink sống lại. `FAIL_OVERFLOW` đòi hỏi giải quyết tốc độ tiêu thụ hoặc dung lượng. `FAIL_ZERO_SUBSCRIBER` cần quyết định có giữ dữ liệu để phát sau hay không.
+Do not lump every non-`OK` result into a single generic retry. `FAIL_NON_SERIALIZED` is typically transient contention between producers. `FAIL_TERMINATED` and `FAIL_CANCELLED` are lifecycle states; retrying on the same sink cannot revive it. `FAIL_OVERFLOW` requires addressing consumption rate or capacity. `FAIL_ZERO_SUBSCRIBER` requires deciding whether to retain data for later delivery.
 
-## 4. Xử lý kết quả bằng tryEmitNext
+## 4. Handling Results with `tryEmitNext`
 
-Với `tryEmitNext`, producer tự kiểm tra kết quả và chọn hành động. Một mẫu xử lý có thể tách riêng từng loại thất bại:
+With `tryEmitNext`, the producer inspects the result and chooses an action. A handler pattern can separate each failure type:
 
 ```java
 void publish(Event event) {
@@ -75,13 +75,13 @@ void publish(Event event) {
 }
 ```
 
-Đây là khung chính sách minh họa; `retryQueue`, `durableQueue` và `pendingEvents` phải được triển khai theo yêu cầu thực tế. Nếu hệ thống không cho phép mất sự kiện, chỉ ghi log rồi bỏ phần tử là không đủ. Producer cần giữ lại payload, báo lỗi cho caller hoặc chuyển sự kiện vào hàng đợi bền vững.
+This is an illustrative policy skeleton; `retryQueue`, `durableQueue`, and `pendingEvents` must be implemented according to real requirements. If the system cannot afford to lose events, simply logging and dropping the item is not enough. The producer must retain the payload, report an error to the caller, or move the event to a durable queue.
 
-Trong mã thực tế, nên gom việc diễn giải `EmitResult` vào một hàm riêng để tất cả producer áp dụng cùng chính sách. Nếu có thể, giữ nguyên event ID và thông tin thứ tự khi đưa một sự kiện bị từ chối vào hàng đợi retry; điều đó giúp tránh phát trùng và hỗ trợ đối soát.
+In production code, centralize `EmitResult` interpretation into a dedicated helper so all producers follow the same policy. When possible, preserve the event ID and ordering metadata when placing a rejected event into a retry queue; that helps avoid duplicates and supports reconciliation.
 
-## 5. Tuần tự hóa các producer
+## 5. Serializing Producers
 
-Cách dễ kiểm soát nhất là đưa mọi thao tác phát qua một hàng đợi hoặc một executor đơn luồng. Nhiều thread có thể gửi công việc vào executor, nhưng sink chỉ được gọi từ một thread phát:
+The easiest approach to control is routing all emissions through a queue or a single-threaded executor. Multiple threads can submit work to the executor, while the sink is invoked only from one emitter thread:
 
 ```java
 final class EventPublisher {
@@ -110,15 +110,15 @@ final class EventPublisher {
 }
 ```
 
-Mọi lệnh phát và lệnh complete được xếp vào cùng một executor, nên thứ tự thực hiện được tuần tự hóa theo thứ tự công việc vào hàng đợi. Trong ứng dụng thực, cần định nghĩa cách xử lý `RejectedExecutionException` nếu executor đã shutdown, cách chờ executor dừng và cách báo lỗi khi `tryEmitComplete()` không thành công. Nếu cần đóng ngay lập tức, hãy phối hợp dừng producer trước khi phát terminal signal.
+All emit and complete commands are queued onto the same executor, so execution order is serialized in task submission order. In a real application, define how to handle `RejectedExecutionException` if the executor is already shut down, how to await executor termination, and how to report failures when `tryEmitComplete()` does not succeed. If immediate shutdown is needed, coordinate stopping producers before emitting the terminal signal.
 
-Có thể dùng một khóa chung quanh lời gọi phát để tuần tự hóa, nhưng không nên thực hiện I/O blocking hoặc công việc lâu trong vùng khóa. Việc phát có thể gọi downstream đồng bộ tùy nguồn và scheduler; giữ khóa trong thời gian dài dễ làm producer khác bị nghẽn hoặc gây tương tác khó đoán. Một executor đơn luồng hoặc hàng đợi chuyên dụng thường giúp ranh giới phát rõ ràng hơn.
+A shared lock around emit calls can also serialize access, but do not perform blocking I/O or lengthy work while holding the lock. Emitting can invoke downstream synchronously depending on the source and scheduler; holding a lock for too long can stall other producers or cause unpredictable interactions. A single-threaded executor or dedicated queue usually provides cleaner emission boundaries.
 
-Thứ tự được bảo đảm bởi hàng đợi là thứ tự công việc được đưa vào hàng đợi. Nếu nghiệp vụ yêu cầu thứ tự theo timestamp, sequence number hoặc thứ tự giao dịch từ nhiều nguồn, hãy gắn thông tin thứ tự ở tầng miền nghiệp vụ và sắp xếp/đối soát trước khi phát. Đồng bộ hóa chỉ tuần tự hóa thao tác gọi sink, không tự xác định thứ tự nghiệp vụ mong muốn giữa các producer.
+The order guaranteed by a queue is the order in which tasks enter the queue. If business rules require ordering by timestamp, sequence number, or transaction order across multiple sources, attach ordering metadata at the domain layer and sort/reconcile before emitting. Synchronization only serializes calls to the sink; it does not define desired business ordering across producers.
 
-## 6. Thử lại khi gặp FAIL_NON_SERIALIZED
+## 6. Retrying on `FAIL_NON_SERIALIZED`
 
-Nếu xung đột phát chỉ xảy ra ngắn hạn, có thể thử lại sau khi thao tác cạnh tranh kết thúc. Reactor cung cấp `Sinks.EmitFailureHandler` cho các phương thức `emitNext`:
+If emit contention is short-lived, you can retry after the competing operation finishes. Reactor provides `Sinks.EmitFailureHandler` for `emitNext` methods:
 
 ```java
 sink.emitNext(
@@ -127,11 +127,11 @@ sink.emitNext(
 );
 ```
 
-`busyLooping` thử lại khi thất bại do phát không được tuần tự hóa trong khoảng thời gian giới hạn. Tạo handler mới cho mỗi lần phát; không lưu và tái sử dụng một handler busy-looping cho nhiều sự kiện. Cách này có thể hữu ích khi xung đột ngắn và hiếm, nhưng nó tiêu thụ CPU trong lúc chờ và có thể làm tăng độ trễ khi cạnh tranh kéo dài.
+`busyLooping` retries on non-serialized failures within a bounded duration. Create a fresh handler for each emission; do not store and reuse a single busy-looping handler across multiple events. This approach can be useful when contention is brief and rare, though it consumes CPU while spinning and can increase latency under sustained contention.
 
-Nếu sau thời gian chờ vẫn không phát được, `emitNext` sẽ báo thất bại bằng exception. Caller phải bắt và xử lý exception theo chính sách của ứng dụng. Không dùng busy loop kéo dài cho tải cao hoặc producer có thể liên tục cạnh tranh; hãy ưu tiên tuần tự hóa bằng executor/hàng đợi khi nhiều producer thường xuyên phát đồng thời.
+If emission still fails after the timeout, `emitNext` reports failure via an exception. The caller must catch and handle that exception per application policy. Do not use long busy loops under high load or when producers contend continuously; prefer serialization via an executor or queue when multiple producers emit concurrently on a regular basis.
 
-Một handler tùy chỉnh có thể chỉ retry đúng trường hợp xung đột:
+A custom handler can retry strictly on serialization conflicts:
 
 ```java
 Sinks.EmitFailureHandler retrySerializationConflict =
@@ -141,24 +141,24 @@ Sinks.EmitFailureHandler retrySerializationConflict =
 sink.emitNext(event, retrySerializationConflict);
 ```
 
-Handler này cho phép retry không giới hạn nếu xung đột tiếp diễn, nên cần thêm giới hạn hoặc thời hạn nếu dùng trong hệ thống thực. Không trả về `true` cho `FAIL_OVERFLOW`, `FAIL_TERMINATED` hay `FAIL_CANCELLED`; các kết quả đó không được giải quyết bằng cách lặp lại cùng thao tác phát.
+This handler allows unbounded retries if contention persists, so add a retry limit or deadline in production systems. Never return `true` for `FAIL_OVERFLOW`, `FAIL_TERMINATED`, or `FAIL_CANCELLED`; those outcomes are not resolved by repeating the same emit call.
 
-## 7. Xử lý overflow và backpressure
+## 7. Handling Overflow and Backpressure
 
-`FAIL_OVERFLOW` báo rằng sink không thể tiếp nhận thêm phần tử theo chính sách buffer hiện tại. Nguyên nhân thường là producer phát nhanh hơn khả năng tiêu thụ hoặc buffer đã đạt giới hạn. Việc retry ngay lập tức không giải quyết nguyên nhân nếu downstream vẫn chưa yêu cầu hoặc xử lý thêm dữ liệu.
+`FAIL_OVERFLOW` indicates the sink cannot accept more elements under its current buffering policy. The usual cause is producers emitting faster than consumption or the buffer reaching capacity. Immediate retries do not solve the root cause while downstream has not requested or processed more data.
 
-Các chiến lược thường gặp:
+Common strategies include:
 
-- **Giảm tốc producer:** chỉ phát khi downstream có demand hoặc khi có tín hiệu cho phép tiếp tục.
-- **Đệm có giới hạn:** đặt dung lượng tối đa và quyết định rõ khi đầy sẽ từ chối, bỏ phần tử cũ hay bỏ phần tử mới.
-- **Lưu trữ bền vững:** chuyển sự kiện vào broker hoặc hàng đợi lưu trữ khi cần bảo đảm không mất dữ liệu.
-- **Giới hạn tải:** điều tiết số producer, batch hoặc concurrency để tốc độ phát phù hợp năng lực downstream.
+- **Slowing producers:** emit only when downstream has demand or when signaled to continue.
+- **Bounded buffering:** set a maximum capacity and explicitly decide whether full means reject, drop oldest, or drop newest.
+- **Durable storage:** route events to a broker or persistent queue when zero data loss is required.
+- **Load limiting:** throttle producer count, batching, or concurrency so emission rate matches downstream capacity.
 
-Không nên thay buffer hữu hạn bằng buffer vô hạn chỉ để tránh `FAIL_OVERFLOW`. Nếu producer liên tục nhanh hơn consumer, bộ nhớ sẽ tăng cho tới khi hệ thống không còn ổn định. Backpressure, giới hạn bộ nhớ và chính sách khi quá tải phải được thiết kế cùng nhau.
+Do not replace a bounded buffer with an unbounded buffer merely to avoid `FAIL_OVERFLOW`. If producers remain faster than consumers, memory will grow until the system becomes unstable. Backpressure, memory bounds, and overload policies must be designed together.
 
-## 8. Terminal signal và vòng đời của sink
+## 8. Terminal Signals and Sink Lifecycle
 
-Khi nguồn không còn phát dữ liệu, producer có thể kết thúc bằng `tryEmitComplete()` hoặc báo lỗi bằng `tryEmitError(error)`:
+When a source has no more data to emit, the producer can finish with `tryEmitComplete()` or report an error with `tryEmitError(error)`:
 
 ```java
 Sinks.EmitResult completion = sink.tryEmitComplete();
@@ -167,15 +167,15 @@ if (completion != Sinks.EmitResult.OK) {
 }
 ```
 
-Sau khi sink đã complete hoặc error, nó không thể nhận thêm `onNext`. `FAIL_TERMINATED` là dấu hiệu producer đang gửi dữ liệu vào một nguồn đã kết thúc. Không nên tạo vòng retry vô hạn cho kết quả này. Nếu ứng dụng cần một phiên phát mới, hãy tạo một sink mới với lifecycle và publisher mới, rồi chuyển subscriber sang nguồn mới theo thiết kế của ứng dụng.
+Once a sink has completed or errored, it cannot accept additional `onNext` signals. `FAIL_TERMINATED` indicates a producer is sending data into an already-terminated source. Do not build an infinite retry loop for this outcome. If the application needs a new emission session, create a new sink with a new lifecycle and publisher, and transition subscribers to the new source according to your design.
 
-Khi sink đã bị hủy, `FAIL_CANCELLED` cũng báo rằng vòng đời phát hiện tại không còn hoạt động. Producer nên dừng, giải phóng callback/listener hoặc chuyển dữ liệu sang thành phần sở hữu phiên tiếp theo. Đừng nhầm `cancel` với `complete`: cancel thường đến từ việc subscriber hoặc operator hủy subscription; complete là terminal signal do nguồn phát.
+When a sink is cancelled, `FAIL_CANCELLED` likewise signals that the current emission lifecycle is no longer active. Producers should stop, release callbacks/listeners, or hand data over to the component owning the next session. Do not confuse `cancel` with `complete`: cancel typically comes from a subscriber or operator cancelling the subscription; complete is a terminal signal emitted by the source.
 
-Các lệnh phát dữ liệu và lệnh kết thúc cũng phải được phối hợp. Nếu một thread gọi complete trong khi thread khác đang phát, một trong các thao tác có thể thất bại do cạnh tranh hoặc do sink đã kết thúc. Đưa `tryEmitNext`, `tryEmitError` và `tryEmitComplete` qua cùng cơ chế tuần tự hóa để xác định thứ tự kết thúc và tránh producer tiếp tục phát sau khi shutdown.
+Data emissions and termination calls must also be coordinated. If one thread calls complete while another thread is emitting, one of the operations may fail due to contention or because the sink already terminated. Route `tryEmitNext`, `tryEmitError`, and `tryEmitComplete` through the same serialization mechanism to establish a clear termination order and prevent producers from emitting after shutdown.
 
-## 9. Kiểm thử kết quả phát và trạng thái terminal
+## 9. Testing Emit Results and Terminal States
 
-Có thể kiểm thử trực tiếp `EmitResult` và tín hiệu downstream bằng `StepVerifier`. Ví dụ dưới đây dùng sink unicast để kiểm tra phát thành công, hoàn tất và từ chối phát sau terminal signal:
+You can directly test `EmitResult` and downstream signals using `StepVerifier`. The example below uses a unicast sink to verify successful emission, completion, and rejection after a terminal signal:
 
 ```java
 Sinks.Many<Integer> sink = Sinks.many().unicast().onBackpressureBuffer();
@@ -192,12 +192,12 @@ assertEquals(
 );
 ```
 
-Subscriber được đăng ký khi `StepVerifier` bắt đầu xác minh; các lệnh phát trong `then` diễn ra sau khi subscription đã được thiết lập. Sau `tryEmitComplete`, phần tử `1` được chuyển tới downstream rồi luồng hoàn tất. Lần phát `2` xảy ra sau đó nên nhận `FAIL_TERMINATED`.
+The subscriber subscribes when `StepVerifier` begins verification; emissions inside `then` happen after the subscription is established. After `tryEmitComplete`, element `1` is delivered downstream and the stream completes. Emitting `2` afterward therefore receives `FAIL_TERMINATED`.
 
-Để kiểm thử producer đồng thời, hãy xác minh cả số sự kiện được chấp nhận, số sự kiện bị từ chối và chính sách retry/queue. Không chỉ kiểm tra rằng không có exception: một producer có thể đã bỏ qua kết quả thất bại mà không làm test ném lỗi. Với grace period, timeout hoặc scheduler, dùng virtual time và công cụ đồng bộ hóa phù hợp để test không phụ thuộc vào `Thread.sleep` tùy ý.
+To test concurrent producers, verify accepted event counts, rejected event counts, and retry/queue behavior. Do not merely check that no exception was thrown: a producer might have ignored failed results without causing the test to throw. For grace periods, timeouts, or schedulers, use virtual time and proper synchronization primitives so tests do not depend on arbitrary `Thread.sleep` calls.
 
-## 10. Chọn chính sách phát theo yêu cầu của nguồn
+## 10. Choosing an Emit Policy for Source Requirements
 
-Khi một nguồn có nhiều producer, hãy quyết định trước cách tuần tự hóa và cách xử lý mỗi loại `EmitResult`. Nếu producer có thể phối hợp qua một executor đơn luồng, đây thường là cách đơn giản để duy trì thứ tự phát. Nếu xung đột chỉ thoáng qua, `EmitFailureHandler` có giới hạn có thể là lựa chọn phù hợp. Nếu buffer đầy, cần giải quyết tốc độ và dung lượng. Nếu sink đã kết thúc hoặc bị hủy, producer phải dừng hoặc chuyển sang một vòng đời mới. Nếu không có subscriber, hãy chọn rõ giữa giữ dữ liệu, chờ subscriber hoặc từ chối sự kiện.
+When a source has multiple producers, decide upfront how to serialize and how to handle each `EmitResult`. If producers can coordinate through a single-threaded executor, that is often the simplest way to maintain emission order. If contention is only transient, a bounded `EmitFailureHandler` may be appropriate. If buffers fill up, address rate and capacity. If the sink has terminated or been cancelled, producers must stop or switch to a new lifecycle. If there are no subscribers, choose explicitly between retaining data, waiting for subscribers, or rejecting events.
 
-Không bỏ qua kết quả từ `tryEmitNext`, `tryEmitComplete` hay `tryEmitError`. Mỗi kết quả là thông tin về việc sink đã nhận tín hiệu hay chưa và lý do thao tác bị từ chối. Kết hợp kiểm tra `EmitResult`, tuần tự hóa producer, chính sách backpressure và quản lý terminal signal giúp nguồn reactive phát dữ liệu đồng thời một cách có kiểm soát trong hệ sinh thái Java.
+Never ignore results from `tryEmitNext`, `tryEmitComplete`, or `tryEmitError`. Each result tells you whether the sink accepted the signal and why an operation was rejected. Combining `EmitResult` checks, producer serialization, backpressure policies, and terminal signal management enables concurrent reactive sources to emit data safely under control in the Java ecosystem.

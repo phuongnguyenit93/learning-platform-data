@@ -1,39 +1,39 @@
-# Phân giải theo kiểu, tên, qualifier và thông tin bổ sung
+# Resolving by Type, Name, Qualifier, and Additional Metadata
 
-## 1. Vì sao DI container phải phân giải dependency?
+## 1. Why Must a DI Container Resolve Dependencies?
 
-Trong **Dependency Injection (DI)**, một đối tượng nhận những cộng tác viên mà nó cần từ bên ngoài, thường thông qua constructor. Khi tự lắp ghép bằng Java thuần, **composition root** quyết định chính xác instance nào được truyền vào từng constructor:
+In **Dependency Injection (DI)**, an object receives the collaborators it needs from outside, typically through its constructor. When wiring manually in plain Java, the **composition root** decides the exact instance passed into each constructor:
 
 ```java
 MessageSender sender = new EmailSender();
 NotificationService service = new NotificationService(sender);
 ```
 
-Khi hệ thống có nhiều service và nhiều hiện thực của cùng một interface, một **DI container** có thể thay chúng ta lưu đăng ký (*registration/binding*), tìm dependency (*resolution*), tạo và nối **object graph**. Nhưng container không thể luôn suy ra đúng lựa chọn chỉ từ kiểu Java. Nếu cả `EmailSender` lẫn `SmsSender` đều triển khai `MessageSender`, yêu cầu “cấp một `MessageSender`” có thể chưa đủ thông tin.
+When a system has many services and multiple implementations of the same interface, a **DI container** can store registrations (*registration/binding*), look up dependencies (*resolution*), and create and connect the **object graph** for us. However, a container cannot always infer the right choice from the Java type alone. If both `EmailSender` and `SmsSender` implement `MessageSender`, the request "provide a `MessageSender`" may not carry enough information.
 
-Bài thuộc chương **Bộ chứa DI** của module **Dependency Injection**. Mục tiêu là hiểu cơ chế phân giải theo **kiểu, tên, qualifier và metadata bổ sung** để tiếp nối nền tảng **Inversion of Control (IoC)**, constructor injection và composition root. Các ví dụ cốt lõi dùng Java thuần trước khi đối chiếu với một số API container phổ biến. Cách chọn bean/instance còn tác động đến scope, vòng đời tài nguyên và cách kiểm thử.
+This lesson belongs to the **DI Containers** chapter of the **Dependency Injection** module. The goal is to understand resolution by **type, name, qualifier, and additional metadata**, building on **Inversion of Control (IoC)**, constructor injection, and the composition root. Core examples use plain Java before comparing with several common container APIs. How beans/instances are selected also affects scopes, resource lifecycles, and testing.
 
-Sau bài này, bạn sẽ giải thích được:
+After this lesson, you will be able to explain:
 
-1. Container tìm một dependency từ các đăng ký như thế nào.
-2. Khi nào chỉ dựa vào kiểu là đủ, khi nào cần tên hoặc qualifier.
-3. Metadata khác như profile, primary, generic type và scope ảnh hưởng điều gì.
-4. Vì sao không nên giải quyết sự mơ hồ bằng tên trường, thứ tự đăng ký hay mặc định ngầm.
-5. Cách mô phỏng việc phân giải, kiểm thử lựa chọn và kiểm soát vòng đời bằng Java thuần.
+1. How a container looks up a dependency from registrations.
+2. When type alone is enough, and when a name or qualifier is required.
+3. How other metadata such as profiles, primary markers, generic types, and scopes affect resolution.
+4. Why ambiguity should not be solved via field names, registration order, or implicit defaults.
+5. How to simulate resolution, test selection, and control lifecycles in plain Java.
 
-## 2. Phân biệt đăng ký, phân giải và injection
+## 2. Distinguishing Registration, Resolution, and Injection
 
-Ba bước thường đi cùng nhau nhưng không đồng nhất:
+These three steps often go together, but they are not identical:
 
-| Bước | Câu hỏi cần trả lời | Ví dụ |
+| Step | Question Answered | Example |
 | --- | --- | --- |
-| **Đăng ký (registration/binding)** | Những hiện thực hoặc factory nào đang có sẵn? | Gắn `MessageSender` với `EmailSender`, đánh dấu `email` |
-| **Phân giải (resolution)** | Yêu cầu dependency này khớp đăng ký nào? | Tìm `MessageSender` với qualifier `email` |
-| **Injection** | Dependency được cấp vào consumer thế nào? | Gọi `new NotificationService(resolvedSender)` |
+| **Registration / binding** | Which implementations or factories are available? | Bind `MessageSender` to `EmailSender`, tagged `email` |
+| **Resolution** | Which registration matches this dependency request? | Find `MessageSender` with qualifier `email` |
+| **Injection** | How is the dependency supplied to the consumer? | Call `new NotificationService(resolvedSender)` |
 
-Một container thực tế thường có thêm bước **tạo instance** và quản lý scope. Nó có thể tạo instance ngay khi khởi động hoặc tạo khi có nhu cầu. Vì thế đừng đánh đồng “đã phân giải đúng định nghĩa” với “mỗi lần phân giải đều tạo một object mới”.
+A real container usually includes **instance creation** and scope management as well. It may create instances eagerly at startup or lazily on demand. Therefore, do not equate "resolved the right definition" with "every resolution creates a new object."
 
-Ví dụ một hệ thống có các đăng ký:
+Suppose a system has these registrations:
 
 ```text
 MessageSender + email --> EmailSender
@@ -41,15 +41,15 @@ MessageSender + sms   --> SmsSender
 Clock + default       --> Clock.systemUTC()
 ```
 
-Constructor `NotificationService(MessageSender, Clock)` cho biết **nó cần gì**, nhưng yêu cầu `MessageSender` cần thêm thông tin để container biết phải chọn email hay SMS.
+The constructor `NotificationService(MessageSender, Clock)` states **what it needs**, yet the `MessageSender` requirement needs extra information so the container knows whether to choose email or SMS.
 
-**Composition root** hoặc cấu hình container có trách nhiệm xác định binding. Business service chỉ nên nhận dependency đã được chọn qua constructor và gọi các thao tác của nó. Dùng `container.get(...)` hoặc `context.getBean(...)` rải rác trong nghiệp vụ thường trở thành **service locator**, làm dependency bị che khỏi chữ ký constructor.
+The **composition root** or container configuration is responsible for determining bindings. A business service should only receive already-selected dependencies through its constructor and call their operations. Scattering `container.get(...)` or `context.getBean(...)` calls inside business logic usually turns into a **service locator**, hiding dependencies from the constructor signature.
 
-## 3. Phân giải theo kiểu (type-based resolution)
+## 3. Type-Based Resolution
 
-### 3.1. Một ứng viên: kiểu thường đã đủ
+### 3.1. Single Candidate: Type Alone Is Usually Enough
 
-Giả sử container chỉ có một hiện thực phù hợp:
+Suppose the container has only one matching implementation:
 
 ```java
 interface ClockSource {
@@ -72,17 +72,17 @@ final class ExpirationService {
 }
 ```
 
-Nếu chỉ `SystemClockSource` được đăng ký cho `ClockSource`, container có thể chọn theo kiểu constructor cần. Việc lookup dựa vào hợp đồng type: một lớp cụ thể có thể được yêu cầu bằng một interface, superclass hoặc kiểu được framework coi là tương thích.
+If only `SystemClockSource` is registered for `ClockSource`, the container can select it by the type the constructor requires. Lookup relies on type contracts: a concrete class may be requested via an interface, superclass, or type deemed compatible by the framework.
 
-Trong các container phổ biến, quá trình này còn xét phạm vi các bean được đăng ký, khả năng gán kiểu (*assignability*) và các quy tắc riêng về generic/proxy. Đừng giả định mọi container dùng chính xác một thuật toán.
+In popular containers, this process also considers registered bean scopes, *assignability*, and specific rules for generics/proxies. Do not assume every container uses the exact same algorithm.
 
-### 3.2. Không có ứng viên: dependency chưa được đáp ứng
+### 3.2. No Candidates: Unsatisfied Dependency
 
-Ví dụ constructor cần `ClockSource` nhưng không có đăng ký nào phù hợp. Với dependency bắt buộc, container thường báo lỗi khi xây graph hoặc lúc phân giải. Đây là **missing binding / unsatisfied dependency**.
+For example, a constructor needs `ClockSource` but no matching registration exists. For required dependencies, the container typically fails when building the graph or during resolution. This is a **missing binding / unsatisfied dependency**.
 
-Nguyên nhân có thể là không khai báo bean, loại bean không được scan, profile không bật, sai type, sai qualifier hoặc cấu hình có điều kiện không khớp. Cách xử lý là tìm ranh giới đăng ký đang thiếu hoặc sai; tránh tạo một `new SystemClockSource()` âm thầm bên trong consumer để che lỗi.
+Causes may include an undeclared bean, a class outside the scan path, an inactive profile, a wrong type, a wrong qualifier, or unmet conditional configuration. The fix is to locate the missing or misconfigured registration boundary; avoid quietly calling `new SystemClockSource()` inside the consumer to mask the error.
 
-### 3.3. Nhiều ứng viên: cần chính sách chọn tường minh
+### 3.3. Multiple Candidates: Need an Explicit Selection Policy
 
 ```java
 interface MessageSender {
@@ -104,50 +104,50 @@ final class SmsSender implements MessageSender {
 }
 ```
 
-Nếu cả hai implementation đều đăng ký, constructor chỉ nhận `MessageSender` có thể tạo ra một **ambiguous dependency**. Một số container từ chối và báo nhiều ứng viên; một số dùng quy tắc `primary`, `priority`, tên bean hoặc qualifier tùy framework và điểm injection.
+If both implementations are registered, a constructor taking only `MessageSender` can create an **ambiguous dependency**. Some containers reject it and report multiple candidates; some apply `primary`, `priority`, bean name, or qualifier rules depending on the framework and injection point.
 
-**Lựa chọn ngẫu nhiên theo thứ tự scan/đăng ký là một thiết kế mong manh.** Nếu có hai hành vi khác nhau về ý nghĩa nghiệp vụ, hãy đưa sự khác nhau vào cấu hình hoặc qualifier có chủ đích.
+**Arbitrary selection based on scan/registration order is a fragile design.** If two behaviors differ in business meaning, express that difference in explicit configuration or intentional qualifiers.
 
-## 4. Phân giải theo tên (name-based resolution)
+## 4. Name-Based Resolution
 
-Tên là một định danh cho **đăng ký**, chẳng hạn `emailSender` hoặc `smsSender`. Một số container cho phép lấy bean bằng tên từ composition root hoặc dùng tên như một phần quy tắc injection.
+A name is an identifier for a **registration**, such as `emailSender` or `smsSender`. Some containers allow fetching a bean by name from the composition root or use names as part of injection rules.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```text
-"emailSender" --> instance EmailSender
-"smsSender"   --> instance SmsSender
+"emailSender" --> EmailSender instance
+"smsSender"   --> SmsSender instance
 ```
 
-Tên hữu ích khi cấu hình hoặc công cụ vận hành cần trỏ đến một đăng ký cụ thể. Tuy nhiên:
+Names are useful when configuration or operational tools need to point to a specific registration. However:
 
-- **Tên đăng ký không nhất thiết trùng tên class.** Một object cùng class có thể được đăng ký nhiều lần với các tên khác nhau.
-- **Tên trường constructor không phải hợp đồng chọn bean có tính di động.** Một số framework có cơ chế fallback theo tên tham số/trường, nhưng việc này phụ thuộc phiên bản, metadata biên dịch và quy tắc framework.
-- **Đổi tên bean có thể làm hỏng binding** nếu điểm tiêu thụ phụ thuộc vào chuỗi đó. Một qualifier mang ý nghĩa ổn định thường dễ bảo trì hơn tên ngẫu nhiên.
-- **Tên không thay kiểm tra type.** Container tốt cần kiểm tra object được trả có đáp ứng type mà consumer yêu cầu hay không.
+- **Registration names do not have to match class names.** Objects of the same class can be registered multiple times under different names.
+- **Constructor parameter or field names are not portable bean-selection contracts.** Some frameworks have parameter/field-name fallback mechanisms, but this depends on versions, compilation metadata, and framework rules.
+- **Renaming a bean can break bindings** if consumers rely on that string. A qualifier expressing stable semantics is usually easier to maintain than an arbitrary name.
+- **Names do not replace type checking.** A good container verifies that the returned object satisfies the type requested by the consumer.
 
-Với Spring, `ApplicationContext.getBean("emailSender")` là ví dụ truy xuất theo tên. Thao tác này phù hợp hơn ở ranh giới lắp ghép/quản trị. Đưa nó vào `NotificationService` sẽ làm service biết container và khó unit test độc lập.
+In Spring, `ApplicationContext.getBean("emailSender")` is an example of name-based retrieval. That operation fits better at the wiring/management boundary. Putting it inside `NotificationService` couples the service to the container and makes isolated unit testing harder.
 
-## 5. Qualifier: mô tả đúng biến thể cần inject
+## 5. Qualifiers: Describing the Exact Variant to Inject
 
-**Qualifier** là thông tin gắn với một đăng ký hoặc một điểm injection để thu hẹp nhóm ứng viên. Thay vì “một `MessageSender` bất kỳ”, một consumer có thể yêu cầu “`MessageSender` dành cho thông báo giao dịch” hoặc “`MessageSender` theo kênh `sms`”.
+A **qualifier** is metadata attached to a registration or injection point to narrow down the candidate pool. Instead of "any `MessageSender`", a consumer can request "the `MessageSender` for transactional notifications" or "the `MessageSender` for channel `sms`".
 
 ```text
-Yêu cầu: type = MessageSender, qualifier = "transactional"
-Ứng viên:
+Request: type = MessageSender, qualifier = "transactional"
+Candidates:
   MessageSender, qualifier = "transactional" --> TransactionalEmailSender
   MessageSender, qualifier = "marketing"     --> MarketingEmailSender
-Kết quả: TransactionalEmailSender
+Result: TransactionalEmailSender
 ```
 
-Qualifier có thể là chuỗi, enum, annotation hoặc một annotation với thuộc tính tùy container. Trong **Spring**, `@Qualifier("transactional")` thường dùng giá trị chuỗi để thu hẹp bean. Trong **CDI/Jakarta**, người ta có thể định nghĩa annotation qualifier có ngữ nghĩa và thuộc tính riêng. `@Named` cũng liên quan đến việc đặt tên/qualifier trong một số hệ sinh thái, nhưng **không nên coi `name`, `@Named` và mọi loại `@Qualifier` luôn tương đương giữa các container**.
+A qualifier can be a string, enum, annotation, or an annotation with attributes depending on the container. In **Spring**, `@Qualifier("transactional")` commonly uses a string value to narrow down beans. In **CDI/Jakarta**, developers can define qualifier annotations with custom semantics and attributes. `@Named` is also involved in naming/qualifying in some ecosystems, but **do not treat `name`, `@Named`, and every kind of `@Qualifier` as interchangeable across containers**.
 
-### 5.1. Ví dụ Spring để hình dung cú pháp
+### 5.1. Spring Example to Visualize Syntax
 
-Đoạn dưới đây **chỉ minh họa API Spring**, không thuộc ví dụ Java thuần ở phần tiếp theo:
+The snippet below **only illustrates Spring APIs** and is not part of the plain Java example in the next section:
 
 ```java
-// Giả sử có hai bean MessageSender:
+// Suppose there are two MessageSender beans:
 @Component("emailSender")
 class EmailSender implements MessageSender {
     // ...
@@ -168,102 +168,102 @@ class NotificationService {
 }
 ```
 
-Ở đây qualifier của điểm injection giúp Spring phân biệt hai ứng viên cùng triển khai `MessageSender`. Với ví dụ thực tế, còn cần import annotation, triển khai phương thức interface và cấu hình component scanning.
+Here, the qualifier at the injection point helps Spring distinguish two candidates implementing `MessageSender`. In a real example, you would also need annotation imports, interface method implementations, and component scanning configuration.
 
-Không nhất thiết đặt qualifier lên mọi constructor. Nếu chỉ có một đăng ký hợp lệ, type-based injection có thể đã đủ; dùng qualifier khi thật sự tồn tại nhiều vai trò hoặc cần ràng buộc một biến thể.
+You do not need to put qualifiers on every constructor. If only one valid registration exists, type-based injection may already suffice; use qualifiers when multiple roles genuinely exist or a specific variant must be bound.
 
-### 5.2. Dùng qualifier theo ý nghĩa thay vì tên hạ tầng
+### 5.2. Use Semantic Qualifiers Instead of Infrastructure Names
 
-So sánh:
+Compare:
 
 ```text
-@Qualifier("smtpSenderV2")       --> bị ràng buộc với công nghệ/phiên bản
-@Qualifier("transactional")      --> mô tả mục đích nghiệp vụ
+@Qualifier("smtpSenderV2")       --> tied to technology/version
+@Qualifier("transactional")      --> describes business purpose
 ```
 
-Nếu `transactional` có thể chuyển từ SMTP sang một adapter khác mà vẫn giữ hợp đồng, consumer không phải đổi. Tuy nhiên, qualifier phải thống nhất trong đội ngũ; một chuỗi trùng tên nhưng khác ý nghĩa vẫn gây lỗi cấu hình.
+If `transactional` can switch from SMTP to another adapter while preserving the contract, the consumer does not need to change. Still, qualifiers must be consistent across the team; colliding strings with different meanings still cause configuration errors.
 
-## 6. Phân giải còn phụ thuộc những metadata nào?
+## 6. What Other Metadata Does Resolution Depend On?
 
-Trong container thực tế, “type + qualifier” là mô hình dễ hiểu nhất, nhưng quyết định cuối cùng có thể phụ thuộc nhiều dữ kiện. **Mỗi framework hỗ trợ một tập quy tắc và thứ tự ưu tiên riêng**.
+In real containers, "type + qualifier" is the easiest model to understand, yet the final choice may depend on additional facts. **Each framework supports its own set of rules and precedence order.**
 
-| Thông tin | Có thể ảnh hưởng đến điều gì? | Cần tránh hiểu nhầm |
+| Information | What Can It Affect? | Misconceptions to Avoid |
 | --- | --- | --- |
-| **Tên bean** | Truy xuất định danh; fallback theo tên ở một số framework | Không phải container nào cũng dùng tên biến để chọn |
-| **Qualifier/annotation** | Thu hẹp ứng viên theo vai trò | Không phải là tên class hoặc scope |
-| **Primary/priority** | Chọn ứng viên ưu tiên khi nhiều bean phù hợp | Không nên dựa vào một cơ chế ưu tiên chung cho mọi container |
-| **Profile/condition** | Quyết định đăng ký nào được kích hoạt theo môi trường | Đây là bước lọc hoặc đăng ký, không phải luôn là lookup runtime |
-| **Kiểu generic** | Phân biệt, ví dụ `Repository<Order>` với `Repository<User>` nếu container lưu được thông tin kiểu | Java type erasure khiến `Class<?>` đơn thuần không đủ phân biệt |
-| **Scope** | Dùng lại cùng instance hay tạo mới trong một phạm vi | Scope chủ yếu quyết định vòng đời instance, không tự chọn vai trò nghiệp vụ |
-| **Optional/lazy/provider** | Cho phép thiếu, trì hoãn hoặc tạo tại thời điểm dùng | Tùy API; không tự giải quyết ambiguity |
-| **Collection/multibinding** | Nhận tập các ứng viên thay vì một ứng viên | Cần biết tập bean nào hợp lệ và thứ tự có được bảo đảm không |
-| **Injection point** | Type, qualifier, annotation và ngữ cảnh nơi yêu cầu dependency | Metadata tại điểm dùng có thể khác với thông tin đăng ký |
+| **Bean name** | Lookup by identifier; name fallback in some frameworks | Not every container uses variable names to select |
+| **Qualifier/annotation** | Narrows candidates by role | Not a class name or scope |
+| **Primary/priority** | Picks preferred candidate when multiple beans match | Do not rely on one universal priority mechanism across all containers |
+| **Profile/condition** | Determines which registrations are active per environment | This is a filtering/registration step, not always a runtime lookup |
+| **Generic type** | Distinguishes, e.g., `Repository<Order>` vs. `Repository<User>` if container retains type info | Java type erasure makes raw `Class<?>` insufficient on its own |
+| **Scope** | Reuses same instance or creates new within a boundary | Scope mainly governs instance lifecycle, not business role selection |
+| **Optional/lazy/provider** | Allows absence, defers creation, or creates at use time | API-specific; does not automatically resolve ambiguity |
+| **Collection/multibinding** | Receives a set of candidates instead of a single one | Must know which beans qualify and whether order is guaranteed |
+| **Injection point** | Type, qualifier, annotations, and context where dependency is requested | Metadata at the usage site may differ from registration metadata |
 
-### 6.1. Priority và primary không phải phép thay thế cho qualifier có nghĩa
+### 6.1. Priority and Primary Are Not Substitutes for Meaningful Qualifiers
 
-Trong Spring, `@Primary` có thể chỉ ra bean được ưu tiên khi có nhiều ứng viên cho một dependency đơn trị. Nhưng nếu hai sender có hai mục đích rõ ràng, một primary mặc định có thể che việc consumer quên yêu cầu đúng vai trò. Hãy dùng qualifier khi sự khác nhau là **ngữ nghĩa của điểm tiêu thụ**; chỉ dùng primary khi thực sự có một mặc định áp dụng rộng rãi.
+In Spring, `@Primary` can designate the preferred bean when multiple candidates match a single-value dependency. Yet if two senders serve two distinct purposes, a default primary can hide the fact that a consumer forgot to request the right role. Use qualifiers when the difference is **consumer-site semantics**; use primary only when a broad default truly applies.
 
-Trong những container khác, `@Priority` có thể phục vụ thứ tự interceptor, lựa chọn alternate hoặc quy tắc riêng. Không có bảo đảm “priority số lớn nhất/nhỏ nhất thắng” cho mọi DI framework.
+In other containers, `@Priority` may govern interceptor ordering, alternative selection, or custom rules. There is no guarantee that "highest/lowest numeric priority wins" across every DI framework.
 
-### 6.2. Profile, condition và lựa chọn tại startup
+### 6.2. Profiles, Conditions, and Startup Selection
 
-Một cấu hình có thể đăng ký `FileMessageSender` trong môi trường production, nhưng đăng ký `InMemoryMessageSender` khi chạy local hoặc test. Khi cấu hình chỉ kích hoạt **một** binding phù hợp, phân giải theo type lại không mơ hồ.
+A configuration might register `FileMessageSender` in production, while registering `InMemoryMessageSender` locally or in tests. When configuration activates **only one** matching binding, type-based resolution is unambiguous again.
 
-Điều này khác với việc tồn tại đồng thời nhiều bean rồi dùng qualifier để chọn. Hai kỹ thuật có thể kết hợp, nhưng cần phân biệt:
+This differs from having multiple beans active simultaneously and using qualifiers to choose. The two techniques can be combined, but keep these distinct:
 
-1. **Điều kiện đăng ký** quyết định *những ứng viên nào hiện diện* trong container.
-2. **Phân giải tại injection point** quyết định *ứng viên nào trong số đó đáp ứng yêu cầu*.
-3. **Scope** quyết định *instance nào được cấp và tồn tại trong bao lâu*.
+1. **Registration conditions** decide *which candidates are present* in the container.
+2. **Injection-point resolution** decides *which of those candidates satisfies the request*.
+3. **Scope** decides *which instance is supplied and how long it lives*.
 
-### 6.3. Generic type và type erasure
+### 6.3. Generic Types and Type Erasure
 
-Nếu cần đồng thời `Handler<Order>` và `Handler<User>`, hai kiểu tham số hóa có cùng raw type là `Handler.class` ở runtime. Một registry đơn giản chỉ dùng `Class<?>` làm khóa không phân biệt được chúng. Một số framework giữ thêm generic type metadata qua `Type`, type token hoặc cơ chế tương tự để hỗ trợ phân giải. Đừng coi một bản đồ `Map<Class<?>, Object>` là bản sao đầy đủ của thuật toán container.
+If both `Handler<Order>` and `Handler<User>` are needed, the two parameterized types share the same raw type `Handler.class` at runtime. A simple registry using only `Class<?>` as its key cannot tell them apart. Some frameworks preserve generic type metadata via `Type`, type tokens, or similar mechanisms to support resolution. Do not treat `Map<Class<?>, Object>` as a complete replica of a container's algorithm.
 
-### 6.4. Collection và provider
+### 6.4. Collections and Providers
 
-Nếu nghiệp vụ phải gọi **tất cả** plugin cùng một loại, một container hỗ trợ multibinding hoặc injection danh sách có thể phù hợp hơn chọn duy nhất một bean. Nếu dependency cần tạo theo request/operation, inject **factory/provider** có thể hợp lý hơn giữ một instance sống dài. Cả hai trường hợp đều cần quy định rõ số lượng ứng viên, thứ tự, scope và ownership.
+If business logic must invoke **all** plugins of a kind, a container supporting multibinding or list injection can fit better than selecting a single bean. If a dependency must be created per request/operation, injecting a **factory/provider** can make more sense than holding a long-lived instance. Both cases require clearly specifying candidate count, ordering, scope, and ownership.
 
-## 7. Mô hình thuật toán phân giải
+## 7. Conceptual Resolution Algorithm
 
-Một trình phân giải đơn trị có thể được hiểu theo các bước khái niệm:
+A single-value resolver can be understood through these conceptual steps:
 
 ```mermaid
 flowchart TD
-    Need["Yêu cầu tại constructor<br/>Type + qualifier/metadata"]
-    Available["Tìm các đăng ký đã được kích hoạt"]
-    Type["Lọc theo type tương thích"]
-    Qual["Áp dụng qualifier / tên / metadata theo framework"]
-    Count{"Số ứng viên hợp lệ?"}
+    Need["Constructor requirement<br/>Type + qualifier/metadata"]
+    Available["Find activated registrations"]
+    Type["Filter by compatible type"]
+    Qual["Apply qualifier / name / framework metadata"]
+    Count{"Valid candidate count?"}
     Missing["0: unsatisfied dependency"]
-    One["1: chọn binding"]
-    Many["Nhiều: áp dụng ưu tiên hợp lệ<br/>hoặc báo ambiguity"]
-    Scope["Tạo/lấy instance theo scope"]
-    Inject["Inject vào constructor"]
+    One["1: select binding"]
+    Many["Multiple: apply valid precedence<br/>or report ambiguity"]
+    Scope["Create/retrieve instance per scope"]
+    Inject["Inject into constructor"]
 
     Need --> Available --> Type --> Qual --> Count
     Count -->|"0"| Missing
     Count -->|"1"| One
     Count -->|">1"| Many
     One --> Scope --> Inject
-    Many -->|"đã chọn được 1"| Scope
+    Many -->|"1 selected"| Scope
 ```
 
-Đây là **mô hình tư duy**, không phải thuật toán chuẩn bắt buộc. Framework có thể lọc qualifier trước hoặc sau type, xét primary/priority theo quy tắc cụ thể, hoặc báo lỗi sớm khi khởi động.
+This is a **mental model**, not a mandatory standard algorithm. Frameworks may filter qualifiers before or after types, evaluate primary/priority by specific rules, or fail early at startup.
 
-Phân giải thành công cũng chưa chắc graph có thể tạo được. Ví dụ:
+Even when resolution succeeds, the graph might still not be constructible. For example:
 
 ```text
-ServiceA cần ServiceB
-ServiceB cần ServiceA
+ServiceA needs ServiceB
+ServiceB needs ServiceA
 ```
 
-Với constructor injection thuần và không có cơ chế đặc biệt, đây là **circular dependency**: không thể tạo `ServiceA` trước `ServiceB` hoặc ngược lại. Một số container phát hiện và báo vòng lặp; một số có cơ chế trì hoãn/proxy cho các trường hợp nhất định. Thiết kế nên xem lại ranh giới trách nhiệm thay vì coi mọi vòng phụ thuộc là vấn đề mà container phải tự chữa.
+With plain constructor injection and no special mechanism, this is a **circular dependency**: neither `ServiceA` nor `ServiceB` can be built first. Some containers detect and report the cycle; some provide deferral/proxies for certain cases. The design should review responsibility boundaries instead of treating every cycle as something the container must fix.
 
-## 8. Ví dụ Java thuần: registry phân giải bằng type + qualifier
+## 8. Plain Java Example: A Registry Resolving by Type + Qualifier
 
-Trước khi dùng DI container, ta có thể viết một registry rất nhỏ để thấy bản chất của **binding key**. Ví dụ này không scan annotation, không tự phân tích constructor, không có scope tự động. Nó chỉ lưu các **factory** gắn với cặp `(Class, qualifier)` và cung cấp instance khi root yêu cầu.
+Before using a DI container, we can write a tiny registry to see the essence of a **binding key**. This example does not scan annotations, analyze constructors automatically, or provide automatic scoping. It only stores **factories** keyed by `(Class, qualifier)` pairs and provides instances when requested by the root.
 
-Tạo file **`App.java`** (Java 8 trở lên):
+Create the file **`App.java`** (Java 8 or higher):
 
 ```java
 import java.util.HashMap;
@@ -289,7 +289,7 @@ final class SmsSender implements MessageSender {
     }
 }
 
-// Khóa phân giải gồm cả type lẫn qualifier.
+// Resolution key combining both type and qualifier.
 final class BindingKey {
     private final Class<?> type;
     private final String qualifier;
@@ -318,7 +318,7 @@ final class BindingKey {
     }
 }
 
-// Minh họa resolution; không phải DI container production.
+// Illustrates resolution; not a production DI container.
 final class MiniRegistry {
     private final Map<BindingKey, Supplier<?>> providers = new HashMap<>();
 
@@ -360,24 +360,24 @@ final class NotificationService {
 
 public final class App {
     public static void main(String[] args) {
-        // Composition root: đăng ký các lựa chọn khi khởi động.
+        // Composition root: register options at startup.
         MiniRegistry registry = new MiniRegistry();
         registry.bind(MessageSender.class, "email", EmailSender::new);
         registry.bind(MessageSender.class, "sms", SmsSender::new);
 
-        // Có thể lấy lựa chọn từ cấu hình đã validate.
+        // Selection can come from validated configuration.
         String channel = args.length == 0 ? "email" : args[0];
         MessageSender selected =
             registry.resolve(MessageSender.class, channel);
 
-        // Consumer chỉ biết MessageSender, không biết registry.
+        // Consumer only knows MessageSender, not the registry.
         NotificationService notifications = new NotificationService(selected);
         notifications.notifyUser("user-7", "Your order is confirmed");
     }
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac App.java
@@ -385,50 +385,50 @@ java App
 java App sms
 ```
 
-Kết quả tương ứng:
+Corresponding output:
 
 ```text
 EMAIL to user-7: Your order is confirmed
 SMS to user-7: Your order is confirmed
 ```
 
-Ở đây **type** của cả hai binding là `MessageSender.class`. Chuỗi `email` hay `sms` đóng vai trò **qualifier do ứng dụng định nghĩa**, giúp phân biệt hai lựa chọn. Lời gọi `resolve(MessageSender.class, "push")` ném lỗi vì không có binding `push`. Gọi `bind` hai lần với cùng một cặp khóa cũng bị từ chối thay vì âm thầm ghi đè.
+Here the **type** of both bindings is `MessageSender.class`. The string `email` or `sms` acts as an **application-defined qualifier** distinguishing the two options. Calling `resolve(MessageSender.class, "push")` throws an error because no `push` binding exists. Calling `bind` twice with the same key pair is also rejected instead of silently overwriting.
 
-### 8.1. Registry này có gì và còn thiếu gì?
+### 8.1. What Does This Registry Have and What Does It Lack?
 
-| Điều làm được | Giới hạn cố ý |
+| Capabilities | Intentional Limitations |
 | --- | --- |
-| Đăng ký và tìm theo cặp type/qualifier | Không tự suy diễn theo superclass/interface khác của implementation |
-| Báo thiếu hoặc trùng binding | Không có thuật toán phát hiện ambiguity của lookup chỉ theo type |
-| Kiểm tra kết quả provider bằng `Class.cast` | Không phân biệt `Handler<Order>` với `Handler<User>` |
-| Cho phép root tạo và inject object | Không tự phân tích và gọi constructor |
-| Provider được gọi mỗi lần resolve | Không có singleton/request scope, cache, lifecycle hoặc `close()` tự động |
+| Registers and looks up by type/qualifier pair | Does not infer superclasses/other interfaces of the implementation |
+| Reports missing or duplicate bindings | No ambiguity detection algorithm for type-only lookups |
+| Checks provider results with `Class.cast` | Does not distinguish `Handler<Order>` from `Handler<User>` |
+| Lets the root create and inject objects | Does not inspect or call constructors automatically |
+| Provider is called on every resolution | No singleton/request scope, cache, lifecycle, or automatic `close()` |
 
-Vì sử dụng `Supplier<?>`, **mỗi lần `resolve` đều gọi lại supplier**. Với `EmailSender::new` sẽ tạo instance mới; với `() -> existingSender` thì nhiều lần gọi lại nhận cùng một instance. Đây là **hành vi do provider quyết định**, chưa phải hệ thống scope.
+Because it uses `Supplier<?>`, **each `resolve` invokes the supplier again**. With `EmailSender::new`, it creates a new instance; with `() -> existingSender`, repeated calls receive the same instance. That is **provider-determined behavior**, not a scoping system.
 
-Không đưa `MiniRegistry` vào constructor của `NotificationService`. Nếu service gọi `registry.resolve` trong từng nghiệp vụ, dependency thật của nó không còn được biểu diễn rõ qua constructor, dẫn đến service locator.
+Do not pass `MiniRegistry` into `NotificationService`'s constructor. If the service calls `registry.resolve` inside business operations, its real dependencies stop being visible in the constructor, turning into a service locator.
 
-### 8.2. Type, name và qualifier: cùng một khóa hay nhiều khóa?
+### 8.2. Type, Name, and Qualifier: One Key or Multiple Keys?
 
-Trong ví dụ nhỏ, ta dùng cặp `(type, qualifier)`; chưa lưu **tên bean** như một định danh độc lập. Container thực tế có thể có cả ID/tên đăng ký và một tập qualifier riêng, cho phép nhiều tên/alias, hoặc qualifier có nhiều thuộc tính.
+In the small example, we used a `(type, qualifier)` pair; we did not store a **bean name** as an independent identifier. Real containers may have both a registration ID/name and a separate set of qualifiers, support multiple names/aliases, or qualifiers with multiple attributes.
 
-Điều này nhấn mạnh sự khác nhau:
+This highlights the distinction:
 
-- `type`: consumer cần khả năng gì;
-- `name`: định danh một đăng ký;
-- `qualifier`: ràng buộc lựa chọn theo vai trò;
-- `scope/lifecycle metadata`: cách cấp và quản lý instance được chọn.
+- `type`: what capability the consumer needs;
+- `name`: identifies a registration;
+- `qualifier`: constrains selection by role;
+- `scope/lifecycle metadata`: how the chosen instance is supplied and managed.
 
-Không nên ép mọi loại metadata thành một chuỗi khóa duy nhất khi thiết kế cấu hình lớn. Ví dụ Java thuần chỉ cố ý mô phỏng phần **phân giải**, chưa thay thế container thật.
+Avoid stuffing every kind of metadata into a single string key when designing large configurations. The plain Java example intentionally simulates only the **resolution** part, not a full real container.
 
-## 9. Kiểm thử phân giải và constructor injection
+## 9. Testing Resolution and Constructor Injection
 
-Hai phần cần được kiểm tra với mục đích khác nhau:
+Two parts must be tested for different purposes:
 
-1. **Đăng ký/phân giải:** đúng qualifier lấy đúng hiện thực; trường hợp thiếu hoặc trùng binding bị từ chối.
-2. **Nghiệp vụ:** `NotificationService` gọi đúng dependency được cấp; có thể thay fake mà không cần dựng container đầy đủ.
+1. **Registration/resolution:** the right qualifier gets the right implementation; missing or duplicate bindings are rejected.
+2. **Business logic:** `NotificationService` invokes its supplied dependency properly; fakes can be substituted without booting a full container.
 
-Tạo file **`AppTest.java`** cùng thư mục `App.java`:
+Create **`AppTest.java`** in the same directory as `App.java`:
 
 ```java
 import java.util.ArrayList;
@@ -475,7 +475,7 @@ public final class AppTest {
         }
         check(duplicateRejected, "duplicate binding must be rejected");
 
-        // Unit test có thể inject fake trực tiếp, không dùng registry.
+        // Unit tests can inject fakes directly without using the registry.
         RecordingSender directFake = new RecordingSender();
         new NotificationService(directFake).notifyUser("u-2", "Ready");
         check(directFake.messages.equals(List.of("u-2: Ready")),
@@ -492,53 +492,53 @@ public final class AppTest {
 }
 ```
 
-Chạy bằng JDK 11 trở lên vì test dùng `List.of`:
+Run with JDK 11 or higher because the test uses `List.of`:
 
 ```bash
 javac App.java AppTest.java
 java AppTest
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 PASS
 ```
 
-Test này kiểm tra **binding key và hành vi của consumer**, không khẳng định registry ví dụ có toàn bộ tính năng của một framework. Với container thật, nên có thêm một **composition/configuration test** khởi tạo context và xác nhận các binding quan trọng, đặc biệt khi dùng profile, conditional registration hoặc custom qualifier.
+This test checks **binding keys and consumer behavior**; it does not claim the sample registry has every feature of a framework. With a real container, add a **composition/configuration test** that boots the context and verifies critical bindings, especially when using profiles, conditional registrations, or custom qualifiers.
 
-### 9.1. Cần test trường hợp ambiguity thế nào?
+### 9.1. How Should Ambiguity Cases Be Tested?
 
-Registry ở mục 8 yêu cầu **qualifier tường minh**, nên không có lời gọi “chỉ theo type” để tạo ambiguity. Nếu mở rộng API `resolve(MessageSender.class)`, phải định nghĩa rõ quy tắc:
+The registry in section 8 requires an **explicit qualifier**, so there is no "type-only" lookup to cause ambiguity. If you extend the API with `resolve(MessageSender.class)`, clearly define the rules:
 
-- Không tìm thấy binding phù hợp → báo thiếu dependency.
-- Có đúng một binding phù hợp → trả instance đó.
-- Có nhiều binding phù hợp và không có quy tắc chọn hợp lệ → báo ambiguity, liệt kê ứng viên.
+- No matching binding found → report missing dependency.
+- Exactly one matching binding → return that instance.
+- Multiple matching bindings with no valid selection rule → report ambiguity, listing the candidates.
 
-Không nên tự chọn entry đầu tiên từ `HashMap`. Nếu muốn một mặc định, cần cấu hình nó công khai (ví dụ một khóa `default` rõ nghĩa hoặc cơ chế primary tương ứng với framework).
+Never pick the first entry out of a `HashMap`. If you want a default, configure it explicitly (for example, a meaningful `default` key or the framework's primary mechanism).
 
-## 10. Scope, ownership và vòng đời sau khi chọn được binding
+## 10. Scope, Ownership, and Lifecycle After Selecting a Binding
 
-**Phân giải đúng implementation chưa có nghĩa dùng đúng instance ở đúng thời điểm.** Một DI container còn có thể quản lý lifetime:
+**Resolving the right implementation does not mean using the right instance at the right time.** A DI container can also manage lifetimes:
 
-| Scope minh họa | Khi phân giải cùng binding | Điều cần cân nhắc |
+| Illustrative Scope | When Resolving the Same Binding | Considerations |
 | --- | --- | --- |
-| **Singleton/application** | Thường dùng lại một instance trong container tương ứng | Instance có thể được nhiều consumer chia sẻ; phải xét thread safety và shutdown |
-| **Prototype/transient** | Thường tạo instance mới cho mỗi yêu cầu tạo | Nếu resource `AutoCloseable`, ai nhận trách nhiệm đóng? |
-| **Request** | Dùng chung trong một request, khác giữa các request | Không inject trực tiếp request-scoped instance vào singleton sống lâu nếu không có cơ chế scope/proxy hợp lệ |
-| **Session/operation** | Theo phiên hoặc một đơn vị công việc | Phải gắn rõ điểm bắt đầu và kết thúc scope |
+| **Singleton/application** | Usually reuses one instance within the corresponding container | Instance may be shared across consumers; consider thread safety and shutdown |
+| **Prototype/transient** | Usually creates a new instance per creation request | If it is an `AutoCloseable` resource, who owns closing it? |
+| **Request** | Shared within one request, distinct across requests | Do not inject a request-scoped instance directly into a long-lived singleton without valid scoping/proxy support |
+| **Session/operation** | Scoped to a session or unit of work | Must attach clear scope start and end points |
 
-Tên scope và cách container quản lý rất khác nhau. Chẳng hạn một provider có thể trì hoãn việc lấy instance theo request, còn một singleton không nên giữ reference trực tiếp tới tài nguyên đã hết request. Container có thể sử dụng proxy hoặc provider để giải quyết một số trường hợp, nhưng không biến mọi thiết kế vòng đời sai thành hợp lệ.
+Scope names and how containers manage them vary widely. For example, a provider can defer obtaining a request-scoped instance, while a singleton should not hold a direct reference to an expired request resource. Containers can use proxies or providers to handle some cases, but they do not make every broken lifecycle design valid.
 
-### 10.1. Owner phải rõ ràng ngay cả khi có container
+### 10.1. Ownership Must Be Clear Even With a Container
 
-Giả sử một `FileSender` triển khai `AutoCloseable` và được inject cho nhiều service. Nếu container tạo và sở hữu singleton này, nó thường là nơi đóng vào lúc shutdown theo cấu hình vòng đời của framework. Các service **mượn** instance và không tự `close()`. Nếu một factory tự tạo resource bên ngoài phạm vi container, container có thể không biết phải đóng nó; cần tài liệu ownership cụ thể.
+Suppose a `FileSender` implements `AutoCloseable` and is injected into multiple services. If the container creates and owns this singleton, it is usually responsible for closing it at shutdown per the framework's lifecycle configuration. Services **borrow** the instance and do not call `close()` themselves. If a factory creates resources outside container management, the container may not know to close them; specific ownership documentation is needed.
 
-Ví dụ Java thuần cho resource ngắn hạn:
+Plain Java example for short-lived resources:
 
 ```java
 interface InputFactory {
-    // Mỗi lần mở trả về stream mới; bên gọi có trách nhiệm đóng.
+    // Each open returns a new stream; the caller is responsible for closing it.
     java.io.InputStream open() throws java.io.IOException;
 }
 
@@ -561,70 +561,70 @@ final class ImportService {
 }
 ```
 
-Ở đây DI cấp **factory**, còn mỗi thao tác sở hữu stream nó mở. Đừng inject một stream dùng chung vào singleton chỉ vì container có thể phân giải `InputStream.class`.
+Here DI supplies the **factory**, while each operation owns the stream it opens. Do not inject a shared stream into a singleton just because the container can resolve `InputStream.class`.
 
-### 10.2. Lookup bằng tên/qualifier không phải runtime routing miễn phí
+### 10.2. Lookup by Name/Qualifier Is Not Free Runtime Routing
 
-Một số nghiệp vụ cần đổi sender theo từng tenant, user hoặc request. Cố đọc container rồi `getBean(name)` trong mỗi phương thức gây phụ thuộc vào framework và có thể làm mơ hồ scope. Thường nên thiết kế **router/factory interface** và inject nó; bên trong adapter chọn theo dữ liệu runtime và chịu trách nhiệm lifecycle.
+Some business logic needs to switch senders per tenant, user, or request. Reaching into the container to call `getBean(name)` inside every method creates framework coupling and can obscure scope. Usually it is better to design a **router/factory interface** and inject it; inside that adapter, select based on runtime data and take responsibility for lifecycles.
 
-Tương tự, đổi profile hoặc file cấu hình sau khi container đã tạo graph **không bảo đảm** các instance được thay tự động. Runtime reload/hot swap cần cơ chế riêng để tạo mới, chuyển tiếp consumer và đóng các instance cũ an toàn.
+Similarly, changing a profile or configuration file after the container has built the graph **does not guarantee** instances update automatically. Runtime reload/hot swap requires dedicated mechanisms to recreate objects, transition consumers, and safely close old instances.
 
-## 11. Lỗi thiết kế thường gặp
+## 11. Common Design Mistakes
 
-| Dấu hiệu | Nguyên nhân/ảnh hưởng | Cách xử lý |
+| Symptom | Cause / Impact | How to Address |
 | --- | --- | --- |
-| “Có hai implementation cùng interface, container sẽ tự đoán.” | Có thể báo ambiguity hoặc chọn mặc định ngoài ý muốn | Dùng qualifier/binding có nghĩa hoặc chỉ kích hoạt một triển khai |
-| Dựa vào tên trường `sender` để chọn bean | Phụ thuộc metadata và quy tắc framework | Khai báo qualifier rõ hoặc định nghĩa binding ở root |
-| Dùng tên class làm qualifier nghiệp vụ | Đổi adapter kéo theo sửa consumer | Dùng tên vai trò ổn định như `transactional` |
-| Luôn dùng `@Primary` để chữa ambiguity | Che thiếu sót trong lựa chọn semantic | Chỉ dùng primary cho mặc định thực sự; qualifier cho vai trò |
-| Không xét generic type khi đăng ký | `Handler<Order>` và `Handler<User>` bị trộn | Dùng cơ chế generic key/type token phù hợp |
-| Đăng ký cùng khóa hai lần và ghi đè im lặng | Lỗi cấu hình bị che khuất | Từ chối duplicate hoặc định nghĩa override có chủ đích |
-| Đưa container vào service nghiệp vụ | Dependency bị ẩn, khó test Java thuần | Constructor injection với abstraction cụ thể |
-| Giữ resource request-scoped trong singleton | Dùng tài nguyên sau khi scope kết thúc | Inject provider/factory phù hợp hoặc thay đổi lifetime |
-| Consumer tự đóng singleton do container sở hữu | Service khác dùng tài nguyên đã đóng | Để owner/container thực hiện shutdown |
-| Giả định mọi framework phân giải cùng cách | Khác biệt annotation, profile, priority, collection | Đọc hợp đồng container cụ thể và test cấu hình |
-| Cấu hình thiếu nhưng tạo fallback ngầm | Chọn sai kênh gửi hoặc sai chính sách | Fail fast với thông báo missing/ambiguous rõ |
+| "There are two implementations of the interface; the container will guess." | May report ambiguity or pick an unintended default | Use meaningful qualifiers/bindings or activate only one implementation |
+| Relying on field name `sender` to select a bean | Depends on compilation metadata and framework rules | Declare explicit qualifiers or define bindings at the root |
+| Using class names as business qualifiers | Swapping adapters forces changes in consumers | Use stable role names like `transactional` |
+| Always using `@Primary` to silence ambiguity | Hides missing semantic choices | Use primary only for true defaults; qualifiers for distinct roles |
+| Ignoring generic types during registration | `Handler<Order>` and `Handler<User>` get mixed up | Use appropriate generic key / type-token mechanisms |
+| Registering the same key twice and silently overwriting | Configuration errors are masked | Reject duplicates or define intentional overrides |
+| Passing the container into a business service | Dependencies are hidden, hard to test in plain Java | Use constructor injection with concrete abstractions |
+| Holding a request-scoped resource in a singleton | Uses resources after the scope has ended | Inject an appropriate provider/factory or adjust lifetime |
+| Consumer closes a container-owned singleton itself | Other services use an already-closed resource | Let the owner/container perform shutdown |
+| Assuming all frameworks resolve the same way | Differences in annotations, profiles, priorities, collections | Read the specific container's contract and test configuration |
+| Missing config falls back silently | Selects the wrong channel or wrong policy | Fail fast with clear missing/ambiguous messages |
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-**Bài 1 — Phân giải theo type.** Một container có đúng một `ClockSource` nhưng có hai `MessageSender`. Constructor `ReportService(ClockSource, MessageSender)` có thể gặp vấn đề nào?
+**Exercise 1 — Type-based resolution.** A container has exactly one `ClockSource` but two `MessageSender` beans. What problem might the constructor `ReportService(ClockSource, MessageSender)` encounter?
 
-*Gợi ý:* `ClockSource` có thể được chọn theo type, còn `MessageSender` bị ambiguous nếu không có qualifier, primary hoặc quy tắc chọn khác của container.
+*Hint:* `ClockSource` can be selected by type, while `MessageSender` is ambiguous without a qualifier, primary marker, or another container selection rule.
 
-**Bài 2 — Thiết kế qualifier có ý nghĩa.** Hệ thống có hai adapter `TransactionalEmailSender` và `CampaignEmailSender`. Nên dùng qualifier `smtp1`/`smtp2` hay `transactional`/`marketing`? Vì sao?
+**Exercise 2 — Designing meaningful qualifiers.** A system has two adapters: `TransactionalEmailSender` and `CampaignEmailSender`. Should you use qualifiers `smtp1`/`smtp2` or `transactional`/`marketing`? Why?
 
-*Gợi ý:* vai trò nghiệp vụ ổn định hơn tên hạ tầng; adapter có thể đổi trong tương lai mà điểm injection không đổi.
+*Hint:* business roles are more stable than infrastructure names; adapters can change in the future without changing injection sites.
 
-**Bài 3 — Mở rộng registry.** Viết `resolveUnique(Class<T> type)` cho `MiniRegistry`, trả một binding khi type có đúng một ứng viên và ném lỗi khi không có hoặc có nhiều ứng viên.
+**Exercise 3 — Extending the registry.** Write `resolveUnique(Class<T> type)` for `MiniRegistry` that returns a binding when the type has exactly one candidate and throws an error when there are zero or multiple candidates.
 
-*Gợi ý:* duyệt các khóa có type phù hợp, đếm ứng viên **trước khi gọi provider**; tránh tạo các instance không cần thiết chỉ để xác định lựa chọn.
+*Hint:* scan keys with matching types and count candidates **before invoking the provider**; avoid instantiating unnecessary objects just to determine selection.
 
-**Bài 4 — Scope.** `AuditClient` application-scoped được inject cho nhiều service. Một service tự `close()` sau mỗi request. Điều gì sai và ai nên đóng client?
+**Exercise 4 — Scope.** An application-scoped `AuditClient` is injected into multiple services. One service calls `close()` after every request. What is wrong and who should close the client?
 
-*Gợi ý:* service đang đóng tài nguyên được chia sẻ; owner/root/container cần đóng sau khi tất cả consumer kết thúc. Xem thêm hợp đồng `AutoCloseable`.
+*Hint:* the service is closing a shared resource; the owner/root/container must close it after all consumers finish. Also review the `AutoCloseable` contract.
 
-**Bài 5 — Generic.** Một ứng dụng cần `Formatter<Order>` và `Formatter<User>`. Vì sao khóa chỉ có `Formatter.class` là chưa đủ?
+**Exercise 5 — Generics.** An application needs `Formatter<Order>` and `Formatter<User>`. Why is a key using only `Formatter.class` insufficient?
 
-*Gợi ý:* type erasure; phải giữ metadata kiểu tham số hóa hoặc bổ sung qualifier/binding key phân biệt hai trường hợp.
+*Hint:* type erasure; parameterized type metadata must be preserved, or a distinguishing qualifier/binding key must be added.
 
-**Bài 6 — Kiểm thử cấu hình.** Một profile test chỉ muốn đăng ký fake sender, nhưng cả fake và real sender đều hoạt động. Hãy liệt kê những khả năng cần kiểm tra.
+**Exercise 6 — Testing configuration.** A test profile intends to register only a fake sender, yet both the fake and real senders become active. List the items to check.
 
-*Gợi ý:* điều kiện đăng ký, component scanning, profile được bật, primary/qualifier và định nghĩa nào còn dư. Test khởi tạo context để phát hiện ambiguity sớm, rồi unit test consumer bằng constructor injection riêng.
+*Hint:* registration conditions, component scanning, active profiles, primary/qualifiers, and leftover definitions. Write a context-startup test to catch ambiguity early, and keep separate constructor-injection unit tests for consumers.
 
-## 13. Checklist khi phân giải dependency trong một container
+## 13. Checklist for Resolving Dependencies in a Container
 
-1. **Yêu cầu có type gì?** Là interface, concrete class hay generic type cần metadata bổ sung?
-2. **Có bao nhiêu đăng ký phù hợp?** Không có, đúng một hay nhiều hơn một?
-3. **Có qualifier/bean name rõ nghĩa?** Điểm injection có phụ thuộc vào tên trường hoặc quy tắc fallback không?
-4. **Condition/profile nào đang bật?** Một triển khai có được đăng ký ngoài ý muốn không?
-5. **Có dùng primary/priority không?** Quy tắc ấy có đúng với ý nghĩa nghiệp vụ và framework đang dùng?
-6. **Dependency cần một hay nhiều instance?** Có yêu cầu collection, provider, lazy hoặc factory không?
-7. **Scope và ownership là gì?** Consumer có giữ dependency sống ngắn quá lâu hoặc tự đóng tài nguyên mượn không?
-8. **Lỗi cấu hình có hiển thị rõ không?** Missing/duplicate/ambiguous binding có được phát hiện trước khi nhận công việc không?
-9. **Có thể unit test consumer bằng Java thuần không?** Constructor có nhận abstraction để inject fake trực tiếp không?
+1. **What type is requested?** Is it an interface, concrete class, or generic type requiring extra metadata?
+2. **How many matching registrations exist?** None, exactly one, or more than one?
+3. **Is there a meaningful qualifier/bean name?** Does the injection point rely on field names or fallback rules?
+4. **Which conditions/profiles are active?** Was an implementation registered unintentionally?
+5. **Is primary/priority used?** Does that rule match business semantics and the framework in use?
+6. **Does the dependency need one or multiple instances?** Does it require a collection, provider, lazy lookup, or factory?
+7. **What are the scope and ownership?** Is a consumer holding a short-lived dependency too long or closing a borrowed resource itself?
+8. **Are configuration errors surfaced clearly?** Are missing/duplicate/ambiguous bindings caught before serving work?
+9. **Can the consumer be unit-tested in plain Java?** Does the constructor accept abstractions so fakes can be injected directly?
 
-## 14. Ghi nhớ
+## 14. Takeaways
 
-**Type** cho biết khả năng mà consumer cần. **Tên** định danh một đăng ký. **Qualifier** thu hẹp các ứng viên theo vai trò. **Metadata bổ sung** như điều kiện đăng ký, generic type, primary/priority, collection và scope ảnh hưởng cách container tìm binding hoặc tạo instance.
+**Type** states the capability a consumer needs. **Name** identifies a registration. **Qualifier** narrows candidates by role. **Additional metadata** such as registration conditions, generic types, primary/priority, collections, and scopes influence how a container locates bindings or creates instances.
 
-Một hệ thống DI dễ hiểu giữ những quyết định ấy tại **composition root/cấu hình container**, còn service nghiệp vụ công khai dependency bằng constructor injection. Việc phân giải đúng mới là bước đầu: instance được chọn còn phải đúng **scope, ownership và vòng đời**, và các trường hợp thiếu hoặc mơ hồ cần được kiểm tra tường minh. Hiểu quy trình đó bằng Java thuần giúp bạn sử dụng DI container hiệu quả mà không đánh mất mục tiêu IoC: tách việc sử dụng dependency khỏi việc tạo và lắp ghép đối tượng.
+An understandable DI setup keeps those decisions at the **composition root / container configuration**, while business services declare dependencies through constructor injection. Correct resolution is only the first step: the chosen instance must still have the right **scope, ownership, and lifecycle**, and missing or ambiguous cases must be tested explicitly. Understanding that workflow in plain Java lets you use a DI container effectively without losing the goal of IoC: separating dependency use from object creation and wiring.

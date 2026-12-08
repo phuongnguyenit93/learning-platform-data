@@ -1,783 +1,783 @@
-# Nhận diện lãng phí: chờ đợi, bàn giao, làm lại và việc chưa hoàn tất
+# Identifying Waste: Waiting, Handoffs, Rework, and Partially Done Work
 
-Một nhóm phát triển phần mềm thông báo: “Chúng tôi đã làm việc rất bận rộn trong hai tuần, nhưng chỉ có một user story sẵn sàng cho người dùng.” Khi xem lại luồng công việc, nhóm thấy người lập trình đã hoàn tất phần code từ nhiều ngày trước, pull request nằm chờ review, người kiểm thử chờ môi trường, một lỗi do hiểu sai yêu cầu buộc làm lại và hàng chục story khác cùng được mở nhưng chưa xong.
+A software development team reports: "We worked very hard for two weeks, yet only one user story is ready for users." Reviewing their workflow, the team sees developers finished coding days ago, pull requests sit waiting for review, testers wait for environments, a bug from misunderstood requirements forced rework, and dozens of other stories were opened simultaneously without finishing.
 
-Những trở ngại này không nhất thiết xuất phát từ việc từng người làm việc chậm. Chúng có thể là **lãng phí ở cấp hệ thống**: thời gian, công sức và nguồn lực được tiêu hao nhưng không đưa giá trị tới người dùng tương xứng.
+These obstacles do not necessarily stem from individuals working slowly. They can be **system-level waste**: time, effort, and resources consumed without delivering commensurate value to users.
 
-Trong **Lean**, mục tiêu không phải bắt mọi người luôn bận rộn hay cắt mọi bước kiểm soát. Mục tiêu là **tạo giá trị cho khách hàng với dòng công việc thông suốt, chất lượng được xây ngay từ đầu và khả năng học hỏi liên tục**. Bốn dạng lãng phí đặc biệt đáng chú ý trong phát triển phần mềm là **chờ đợi, bàn giao gây thất thoát, làm lại và công việc chưa hoàn tất**.
+In **Lean**, the goal is not keeping everyone constantly busy or cutting every control step. The goal is **creating customer value with smooth workflow, quality built in from the start, and continuous learning capability**. Four forms of waste particularly notable in software development are **waiting, wasteful handoffs, rework, and partially done work**.
 
-Bài thuộc chương **Lean** của module **AGILE_DEVELOPMENT**. Khi kết hợp tư duy Lean với Agile, Scrum, Kanban, XP, user story và các số đo dòng công việc, nhóm có thể giao phần mềm theo những phần tăng trưởng nhỏ, phát hiện rủi ro sớm và cải tiến liên tục thay vì tối đa hóa số task đang thực hiện.
+This lesson belongs to the **Lean** chapter of the **AGILE_DEVELOPMENT** module. When combining Lean thinking with Agile, Scrum, Kanban, XP, user stories, and flow metrics, teams can deliver software in small increments, detect risks early, and improve continuously instead of maximizing the number of active tasks.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Nhận diện chính xác bốn dạng lãng phí trong một dòng giá trị phát triển phần mềm.
-2. Phân biệt **hoạt động tạo giá trị**, **hoạt động bắt buộc nhưng chưa tạo giá trị trực tiếp** và **lãng phí có thể loại bỏ/giảm bớt**.
-3. Vẽ bản đồ luồng giá trị (*Value Stream Mapping – VSM*) từ nhu cầu đến phần mềm có thể sử dụng.
-4. Đo thời gian chờ, thời gian thực hiện, cycle time, lead time, WIP, work item age và công việc phải làm lại.
-5. Đề xuất biện pháp như chia lát dọc, giới hạn WIP, giảm kích thước lô, review sớm, tự động hóa và cải thiện chính sách luồng.
-6. Giải thích tại sao không nên loại bỏ kiểm thử, bảo mật, trao đổi nghiệp vụ hoặc nghỉ ngơi chỉ để “tăng tốc”.
-7. Thử một cải tiến có giới hạn, thu dữ liệu trước/sau và đánh giá kết quả bằng giá trị, chất lượng và khả năng giao hàng.
+1. Accurately identify four forms of waste in a software development value stream.
+2. Distinguish **value-adding activities**, **necessary activities that do not directly add value**, and **eliminable/reducible waste**.
+3. Draw a *Value Stream Map (VSM)* from need to usable software.
+4. Measure waiting time, execution time, cycle time, lead time, WIP, work item age, and rework.
+5. Propose measures such as vertical slicing, limiting WIP, reducing batch size, early reviews, automation, and improving flow policies.
+6. Explain why testing, security, business discussions, or rest should not be eliminated just to "speed up."
+7. Run a bounded improvement experiment, collect before/after data, and evaluate results by value, quality, and delivery capability.
 
-## 1. Lean nhìn dòng giá trị thay vì mức độ bận rộn của từng người
+## 1. Lean looks at the value stream instead of individual busyness
 
-Trong bối cảnh phần mềm, **giá trị (value)** là kết quả có ích cho người sử dụng hoặc bên hưởng lợi: hoàn thành tác vụ, giảm lỗi, tiết kiệm thời gian, có thông tin đúng lúc, bảo vệ dữ liệu hoặc đáp ứng một nghĩa vụ cần thiết.
+In software, **value** is a useful outcome for users or beneficiaries: completing a task, reducing errors, saving time, having timely information, protecting data, or fulfilling a necessary obligation.
 
-Ví dụ, với nền tảng học trực tuyến, **“người học có thể mở lại video đúng vị trí đã dừng”** là một khả năng có giá trị. Việc viết API hoặc tạo bảng cơ sở dữ liệu là **phương tiện** để đạt hành vi đó; tự chúng chưa bảo đảm người học nhận được giá trị.
+For example, in an online learning platform, **"learners can reopen a video at the exact position they paused"** is a valuable capability. Writing an API or creating a database table is a **means** to achieve that behavior; by themselves, they do not guarantee learners receive value.
 
-**Dòng giá trị (value stream)** là chuỗi hoạt động cần thiết để chuyển nhu cầu hoặc ý tưởng thành kết quả có thể sử dụng. Nó có thể bao gồm:
+A **value stream** is the sequence of activities needed to turn a need or idea into a usable result. It may include:
 
-- Hiểu vấn đề và xác định hành vi cần đạt.
-- Làm rõ yêu cầu, thiết kế và phân chia công việc.
-- Lập trình, tích hợp, review và kiểm thử.
-- Triển khai, quyết định mở cho người dùng, hỗ trợ vận hành.
-- Quan sát kết quả và điều chỉnh sản phẩm.
+- Understanding the problem and defining desired behavior.
+- Clarifying requirements, designing, and breaking down work.
+- Coding, integrating, reviewing, and testing.
+- Deploying, deciding to expose to users, supporting operations.
+- Observing results and adapting the product.
 
-Lean yêu cầu **quan sát toàn bộ chuỗi**, không chỉ tối ưu tốc độ ở một bước. Một nhóm viết code nhanh hơn 30% nhưng để pull request chờ thêm ba ngày có thể không cải thiện thời gian người dùng nhận giá trị.
+Lean requires **observing the entire chain**, not just optimizing speed at one step. A team coding 30% faster while leaving pull requests waiting three extra days may not improve when users receive value.
 
-### Ba nhóm hoạt động cần phân biệt
+### Three activity groups to distinguish
 
-| Nhóm hoạt động | Đặc điểm | Ví dụ |
+| Activity group | Characteristics | Example |
 | --- | --- | --- |
-| **Trực tiếp tạo giá trị** | Giúp tạo một khả năng hoặc kết quả hữu ích cho người dùng. | Hoàn thiện luồng người học lưu và khôi phục vị trí video. |
-| **Cần thiết nhưng không trực tiếp tạo giá trị** | Đáp ứng điều kiện chất lượng, pháp lý, an toàn, phối hợp hoặc duy trì hệ thống hiện tại. | Kiểm thử phân quyền; duyệt thay đổi theo kiểm soát bảo mật bắt buộc. |
-| **Lãng phí có thể giảm** | Tiêu hao thời gian/công sức mà không cải thiện đáng kể kết quả và không phải điều kiện cần. | Chờ duyệt trùng lặp, sửa lỗi do yêu cầu không rõ, nhiều task được bắt đầu rồi nằm im. |
+| **Directly value-adding** | Helps create a useful capability or outcome for users. | Completing the flow for learners to save and restore video position. |
+| **Necessary but not directly value-adding** | Meets quality, legal, safety, coordination, or current system maintenance conditions. | Authorization testing; change approval under mandatory security controls. |
+| **Reducible waste** | Consumes time/effort without meaningfully improving outcomes and is not a necessary condition. | Waiting for duplicate approvals, fixing bugs from unclear requirements, many tasks started and left idle. |
 
-Một hoạt động có thể thuộc nhóm khác tùy bối cảnh. **Review code** có thể rất có giá trị khi phát hiện sai thiết kế và chia sẻ kiến thức, nhưng việc PR đã sẵn sàng mà nằm chờ nhiều ngày vì thiếu chính sách phân công lại là lãng phí.
+An activity can belong to different groups depending on context. **Code review** can be highly valuable when catching design flaws and sharing knowledge, yet a ready PR sitting for days due to lack of an assignment policy is waste.
 
-### Đừng đồng nhất Lean với “cắt người”
+### Do not equate Lean with "cutting people"
 
-Giảm lãng phí là **cải thiện cách công việc di chuyển trong hệ thống**, không phải yêu cầu nhân sự làm liên tục không nghỉ, bỏ thời gian học tập, bỏ chuẩn chất lượng hoặc giảm quyền được nêu rủi ro. Tối đa hóa sử dụng từng cá nhân đến 100% thường làm hàng chờ dài hơn và khả năng ứng phó sự cố kém đi.
+Reducing waste means **improving how work moves through the system**, not demanding staff work nonstop without breaks, dropping learning time, lowering quality standards, or suppressing risk reporting. Maximizing individual utilization to 100% often lengthens queues and weakens incident response.
 
-## 2. Bốn dạng lãng phí trọng tâm
+## 2. Four focal forms of waste
 
-| Dạng lãng phí | Câu hỏi nhận diện | Ví dụ phần mềm | Dấu hiệu cần kiểm tra |
+| Waste type | Diagnostic question | Software examples | Signals to inspect |
 | --- | --- | --- | --- |
-| **Chờ đợi (waiting/delays)** | Công việc có đủ thông tin để tiến nhưng đang đứng yên vì điều gì? | PR chờ reviewer, test chờ môi trường, release chờ xác nhận trùng lặp. | Thời gian ở trạng thái chờ dài, work item age tăng, nhiều mục bị blocked. |
-| **Bàn giao gây thất thoát (handoff waste)** | Qua mỗi ranh giới chuyên môn có mất ngữ cảnh hoặc phải giải thích lại không? | BA viết tài liệu rồi “ném” sang Dev; Dev hoàn tất code rồi giao QA không cùng hiểu tiêu chí. | Hỏi lại nhiều lần, đợi xác nhận, yêu cầu bị hiểu sai, số vòng chuyển qua lại cao. |
-| **Làm lại (rework)** | Vì sao kết quả đã thực hiện phải sửa hoặc làm lại? | Sửa logic sau khi phát hiện tiêu chí chưa thống nhất; viết lại giao tiếp API do tích hợp muộn. | Nhiều vòng sửa, lỗi bị phát hiện muộn, công việc mở lại. |
-| **Việc chưa hoàn tất (partially done work/WIP)** | Bao nhiêu việc đã bắt đầu nhưng chưa tạo được kết quả sử dụng? | 12 story cùng phát triển, không story nào đạt DoD. | WIP lớn, nhiều nhánh lâu ngày, work item age cao, bối cảnh chuyển đổi liên tục. |
+| **Waiting / delays** | Work has enough info to move, yet what keeps it idle? | PR waiting for reviewer, test waiting for environment, release waiting for duplicate sign-off. | Long time in waiting states, rising work item age, many blocked items. |
+| **Handoff waste** | Across each specialty boundary, is context lost or re-explained? | BA writes spec and "throws" to Dev; Dev finishes code and hands to QA without shared criteria. | Repeated questions, waiting for confirmation, misunderstood requirements, high ping-pong count. |
+| **Rework** | Why must completed work be fixed or redone? | Rewriting logic after discovering unaligned criteria; redoing API integration due to late integration. | Multiple fix rounds, late-discovered bugs, reopened work. |
+| **Partially done work / WIP** | How much work started without producing a usable result? | 12 stories in development together, none reaching DoD. | High WIP, long-lived branches, high work item age, constant context switching. |
 
-Bốn dạng này **liên hệ với nhau**. Nhiều việc mở cùng lúc tạo thêm bàn giao và hàng chờ; chờ lâu khiến ngữ cảnh bị quên; ngữ cảnh mất gây làm lại; làm lại tăng WIP và kéo dài thời gian chờ.
+These four forms **interact with one another**. Opening many items simultaneously creates more handoffs and queues; long waits cause context to fade; lost context causes rework; rework increases WIP and lengthens waiting times.
 
-Trong những tài liệu Lean software, còn có các lãng phí như **tính năng dư thừa, học lại, chuyển đổi nhiệm vụ, lỗi**. Bài này tập trung vào bốn nhóm nêu trong tiêu đề; chúng có thể chồng lấp với các cách phân loại lãng phí khác. Mục đích phân loại là **chọn biện pháp hữu ích**, không tranh luận một hiện tượng phải mang duy nhất một nhãn.
+Lean software literature also lists wastes such as **extra features, relearning, task switching, and defects**. This lesson focuses on the four groups in the title; they can overlap with other waste classifications. The purpose of categorizing is **picking useful countermeasures**, not debating whether a phenomenon carries only one label.
 
-## 3. Lãng phí chờ đợi: khi công việc đứng yên dù con người vẫn bận
+## 3. Waiting waste: when work sits still while people stay busy
 
-**Chờ đợi** là khoảng thời gian một mục công việc không tiến tới điều kiện hoàn tất vì cần thông tin, nguồn lực, quyết định, môi trường, kiểm tra hoặc một phụ thuộc khác.
+**Waiting** is the time a work item does not advance toward completion because it needs information, resources, decisions, environments, checks, or another dependency.
 
-### Những điểm chờ thường gặp
+### Common waiting points
 
-- **Đợi làm rõ yêu cầu:** “Chưa biết người học bỏ dở video có được tự động lưu tiến độ không.”
-- **Đợi người review:** PR đã sẵn sàng nhưng người có quyền review đang xử lý nhiều việc khác.
-- **Đợi môi trường kiểm thử:** môi trường tích hợp hỏng, tài khoản thử chưa cấp, dữ liệu mẫu chưa có.
-- **Đợi bên ngoài:** nhà cung cấp không trả lời về API; bộ phận vận hành chưa xác nhận cấu hình.
-- **Đợi quyết định ưu tiên:** hai bên đưa yêu cầu mâu thuẫn, không ai rõ ai có quyền kết luận.
-- **Đợi phát hành:** Increment đã đạt DoD nhưng nằm chờ một quy trình phê duyệt không rõ giá trị.
+- **Waiting for requirement clarification:** "Don't know yet whether abandoning a video auto-saves progress."
+- **Waiting for reviewers:** PR is ready, yet authorized reviewers are busy with other work.
+- **Waiting for test environments:** integration environment broken, test accounts unprovisioned, sample data missing.
+- **Waiting on external parties:** vendor unresponsive on API; operations hasn't confirmed configuration.
+- **Waiting for priority decisions:** two parties give conflicting requirements, unclear who decides.
+- **Waiting for release:** Increment met DoD yet waits on an approval process of unclear value.
 
-### Tại sao dễ bỏ sót thời gian chờ?
+### Why is waiting time easy to miss?
 
-Bảng công việc thường chỉ ghi “In progress” từ lúc nhận đến khi Done, nên khó thấy **một giờ làm và ba ngày nằm chờ**. Nếu người lập trình mở story khác trong khi chờ review, bảng càng tạo cảm giác mọi người đang năng động, dù mục trước chưa hoàn tất.
+Work boards often only show "In progress" from start to Done, hiding **one hour of work and three days of waiting**. If a developer opens another story while waiting for review, the board creates an even stronger impression everyone is active, even though the earlier item remains unfinished.
 
-### Ví dụ
+### Example
 
-Một thay đổi lưu tiến độ video mất **5 giờ lập trình** nhưng chờ **2 ngày làm việc** để được review. Khi review xong, phát hiện một trường hợp phân quyền chưa rõ và phải chờ PO xác nhận thêm một ngày.
+A video progress-saving change takes **5 hours of coding** yet waits **2 working days** for review. When reviewed, an unclear authorization case surfaces, forcing another day waiting for PO confirmation.
 
-Ở đây, việc giảm 5 giờ code xuống 4 giờ **không giải quyết nút thắt chính**. Nên kiểm tra chính sách review, mức WIP, khả năng reviewer và cách làm rõ acceptance criteria từ sớm.
+Here, cutting 5 hours of coding to 4 **does not solve the main bottleneck**. One should inspect review policies, WIP levels, reviewer availability, and how acceptance criteria are clarified early.
 
-### Biện pháp giảm chờ đợi
+### Countermeasures to reduce waiting
 
-1. **Hiển thị trạng thái blocked và lý do:** ai hoặc điều kiện nào đang chặn, thời điểm nào cần xem lại.
-2. **Giới hạn WIP:** bớt mở việc mới khi đã có nhiều mục chờ review/verify.
-3. **Kéo người tới chỗ tắc:** ưu tiên giúp hoàn tất các mục đang dở hơn là tăng số task mới bắt đầu.
-4. **Giảm kích thước thay đổi:** PR nhỏ hơn thường dễ review và tích hợp hơn.
-5. **Làm rõ chính sách phản hồi:** người review hoặc đầu mối phụ thuộc biết thời gian phản hồi mong đợi, có người thay thế khi vắng.
-6. **Tự động hóa phần lặp lại hợp lý:** kiểm thử, dựng môi trường, kiểm tra định dạng hoặc triển khai an toàn.
-7. **Xử lý phụ thuộc sớm:** thử tích hợp quan trọng trước thay vì đợi cuối Sprint.
+1. **Make blocked status and reasons visible:** who or what condition is blocking, and when to revisit.
+2. **Limit WIP:** open less new work when many items already wait for review/verification.
+3. **Swarm to bottlenecks:** prioritize finishing in-progress items rather than starting more tasks.
+4. **Reduce change size:** smaller PRs are usually easier to review and integrate.
+5. **Clarify response policies:** reviewers or dependency owners know expected response times and backups when absent.
+6. **Automate repetitive parts reasonably:** testing, environment provisioning, formatting checks, or safe deployment.
+7. **Address dependencies early:** test key integrations upfront instead of waiting until Sprint end.
 
-Không phải mọi chờ đợi đều có thể hoặc nên xóa. Ví dụ, **đợi xác minh quy định bắt buộc** là một ràng buộc thực; Lean khuyến khích chuẩn bị sớm, giảm vòng đi lại và làm rõ điều kiện hoàn tất, **không bỏ bước tuân thủ**.
+Not all waiting can or should be deleted. For example, **waiting for mandatory regulatory verification** is a real constraint; Lean encourages early preparation, fewer back-and-forth rounds, and clear completion criteria, **not skipping compliance steps**.
 
-## 4. Lãng phí bàn giao: mất ngữ cảnh giữa các bước và nhóm
+## 4. Handoff waste: losing context across steps and teams
 
-**Bàn giao (handoff)** là lúc một bên chuyển thông tin, quyết định hoặc công việc sang bên khác. Bàn giao không tự động là lãng phí; một số chuyển giao quyền trách nhiệm là cần thiết. **Lãng phí bàn giao** phát sinh khi việc chuyển giao làm tăng chờ đợi, hiểu sai, phải diễn giải lại hoặc mất tính liên tục.
+A **handoff** is when one party passes information, decisions, or work to another. Handoffs are not automatically waste; some transfers of accountability are necessary. **Handoff waste** arises when the transfer increases waiting, misunderstanding, re-explanation, or loss of continuity.
 
-### Một chuỗi bàn giao dễ phát sinh vấn đề
+### A handoff chain prone to problems
 
-Giả sử quy trình được tổ chức:
+Suppose a process is organized as:
 
-> Phân tích nghiệp vụ → Thiết kế → Frontend → Backend → QA → Vận hành.
+> Business analysis → Design → Frontend → Backend → QA → Operations.
 
-Mỗi bộ phận hoàn thành gói việc và “giao xong” cho bộ phận kế tiếp. Người QA có thể chỉ được thấy yêu cầu khi code đã hoàn tất; vận hành chỉ biết schema thay đổi ngay trước phát hành; frontend và backend thống nhất hợp đồng API muộn.
+Each department finishes a batch and "hands off" to the next. QA may only see requirements once code is finished; operations only learns of schema changes right before release; frontend and backend agree on API contracts late.
 
-Điểm lãng phí không nằm ở **sự tồn tại của chuyên môn**, mà ở **quãng mất thông tin, chờ và sửa lại giữa các ranh giới**.
+The waste does not lie in **the existence of specialties**, but in **gaps where information is lost, waits occur, and rework happens across boundaries**.
 
-### Dấu hiệu quan sát được
+### Observable signs
 
-- Cùng một yêu cầu phải được giải thích lại ở nhiều buổi họp.
-- Người nhận việc không biết **vì sao** chọn phương án hoặc điều kiện nào quan trọng.
-- Nhiều câu hỏi được gửi qua người trung gian dù người cần trao đổi có thể nói trực tiếp.
-- Story “chuyển sang QA” nhưng thiếu dữ liệu thử, acceptance criteria hoặc môi trường.
-- Một thay đổi bị gửi qua lại giữa hai nhóm nhiều lần vì mỗi nhóm hiểu “Done” khác nhau.
-- Bàn giao xảy ra vào cuối kỳ; mọi lỗi tích hợp dồn vào thời điểm áp lực cao.
+- The same requirement must be re-explained in multiple meetings.
+- Assignees do not know **why** an option was chosen or which conditions matter.
+- Questions travel through intermediaries even though people could talk directly.
+- Stories "move to QA" missing test data, acceptance criteria, or environments.
+- A change bounces back and forth between two teams because each defines "Done" differently.
+- Handoffs happen at the end of a cycle; integration bugs pile up under high pressure.
 
-### Giảm lãng phí mà không xóa kiểm soát cần thiết
+### Reducing waste without removing necessary controls
 
-- **Trao đổi trực tiếp giữa người có liên quan:** PO, Developers, QA, UX, bảo mật hoặc vận hành tham gia từ lúc làm rõ hành vi có rủi ro.
-- **Dùng ví dụ cụ thể:** user story, acceptance criteria, sơ đồ dữ liệu, hợp đồng API và tình huống lỗi.
-- **Chia lát dọc:** một nhóm hoặc nhóm chuyên môn phối hợp hoàn tất hành vi từ đầu tới cuối, không tạo hàng chờ “toàn bộ backend xong mới đến frontend”.
-- **Phân định tiêu chuẩn hoàn tất:** Definition of Done (DoD), quy tắc review và điều kiện triển khai rõ.
-- **Gắn thông tin với công việc:** người nhận thấy quyết định, rủi ro, kết quả thử và đầu mối cần hỏi.
-- **Tạo đường phản hồi ngắn:** nhận ra hiểu sai sớm, trao đổi ngắn trước khi phát triển thêm.
+- **Direct conversation among involved people:** PO, Developers, QA, UX, security, or ops participate when clarifying risky behavior.
+- **Use concrete examples:** user stories, acceptance criteria, data diagrams, API contracts, and error scenarios.
+- **Slice vertically:** a team or cross-specialty group collaborates to finish behavior end to end, avoiding queues like "all backend done before frontend."
+- **Define completion standards:** clear Definition of Done (DoD), review rules, and deployment criteria.
+- **Attach information to the work:** recipients see decisions, risks, test results, and contact points.
+- **Create short feedback paths:** catch misunderstandings early via brief check-ins before building further.
 
-**Ví dụ không nên làm:** thay toàn bộ kiểm soát bảo mật bằng “nhóm tự chịu trách nhiệm” khi hệ thống có dữ liệu nhạy cảm và tổ chức quy định phê duyệt chuyên môn bắt buộc. Cách tốt hơn là **đưa chuyên gia vào sớm và thiết kế cơ chế kiểm soát ít tạo chờ đợi hơn**.
+**Example of what not to do:** replacing all security controls with "the team takes responsibility itself" when the system holds sensitive data and the organization mandates specialist approval. A better approach is **bringing specialists in early and designing controls that create less waiting**.
 
-## 5. Lãng phí làm lại: chi phí của việc phát hiện sai quá muộn
+## 5. Rework waste: the cost of discovering mistakes too late
 
-**Làm lại (rework)** là công sức phải dùng để sửa hoặc thực hiện lại phần việc đã thực hiện vì kết quả không đáp ứng điều kiện cần thiết hoặc vì thông tin thiết yếu được phát hiện muộn.
+**Rework** is effort spent fixing or redoing work already done because the result fails required conditions or essential information was discovered late.
 
-Ví dụ:
+Examples:
 
-- Phải viết lại xử lý xác nhận đăng ký vì nghiệp vụ yêu cầu không tạo đăng ký trùng mà nhóm chưa hỏi.
-- Đã xây giao diện cho mọi vai trò rồi phải sửa do chưa phân quyền theo lớp.
-- Đã viết xong hai service nhưng giao tiếp dữ liệu không tương thích.
-- Tính năng được làm lại do kết quả thử với người dùng cho thấy giả thuyết ban đầu sai.
+- Rewriting enrollment confirmation logic because the business prohibits duplicate enrollments, which the team never asked about.
+- Building UI for all roles and later fixing it due to missing layered authorization.
+- Writing two services whose data communication turns out incompatible.
+- Redoing a feature after user testing shows the initial hypothesis was wrong.
 
-**Điểm cần phân biệt:** không phải mọi thay đổi hay việc viết code mới đều là lãng phí. **Thích ứng theo phản hồi thật có thể là hoạt động tạo giá trị**. Lãng phí cần giảm là phần làm lại có thể phòng ngừa nhờ phản hồi sớm, kiểm thử, trao đổi và thiết kế đủ rõ.
+**Key distinction:** not every change or rewriting of code is waste. **Adapting to real feedback can be a value-creating activity**. The waste to reduce is rework preventable through early feedback, testing, communication, and sufficiently clear design.
 
-### 5.1. Những nguyên nhân phổ biến
+### 5.1. Common causes
 
-| Nguyên nhân | Biểu hiện | Hướng cải tiến |
+| Cause | Manifestation | Improvement direction |
 | --- | --- | --- |
-| **Nhu cầu chưa được làm rõ** | Viết xong mới biết người dùng cần hành vi khác. | Trao đổi vấn đề trước, user story ngắn, ví dụ nghiệp vụ, thử nghiệm sớm. |
-| **Acceptance criteria mơ hồ** | QA báo lỗi vì cách hiểu khác Developers. | Thống nhất ví dụ đầu vào/kết quả, bao gồm trường hợp lỗi quan trọng. |
-| **Tích hợp muộn** | Giao diện và API đã “xong” riêng nhưng không chạy cùng nhau. | CI, hợp đồng giao tiếp, tích hợp theo lát dọc. |
-| **Chất lượng bị dồn về cuối** | Phát hiện lỗi phân quyền/hồi quy vào ngày phát hành. | Kiểm thử sớm, tự động hóa, DoD và review liên tục. |
-| **Quá nhiều WIP** | Thành viên chuyển ngữ cảnh, quên giả định và tạo lỗi. | Giới hạn WIP, hoàn tất việc đang dở trước. |
-| **Thiết kế quá mức** | Xây khả năng đa kênh chưa ai dùng rồi phải bỏ. | Giải pháp đơn giản cho nhu cầu hiện tại, xác minh giả thuyết giá trị. |
-| **Thông tin từ bên ngoài chậm** | Hợp đồng API của đối tác thay đổi sau khi đã triển khai sâu. | Thử tích hợp sớm, theo dõi phiên bản, có phương án tương thích. |
+| **Unclear needs** | Discover after coding that users need different behavior. | Discuss problem first, short user stories, business examples, early tests. |
+| **Vague acceptance criteria** | QA logs bugs due to different interpretation from Developers. | Agree on input/output examples, including key error cases. |
+| **Late integration** | UI and API are "done" separately but fail together. | CI, interface contracts, vertical-slice integration. |
+| **Quality pushed to the end** | Authorization/regression bugs found on release day. | Early testing, automation, DoD, and continuous review. |
+| **Too much WIP** | Members switch context, forget assumptions, introduce bugs. | Limit WIP, finish in-progress work first. |
+| **Over-engineering** | Building multi-channel capabilities nobody uses yet and discarding them. | Simple solution for current need, validate value hypothesis. |
+| **Slow external info** | Partner API contract changes after deep implementation. | Early integration checks, versioning, compatibility plans. |
 
-### 5.2. Ngăn lỗi càng sớm càng tốt
+### 5.2. Preventing defects as early as possible
 
-Trong Lean, tư duy **xây chất lượng ngay từ đầu** giúp giảm sửa lỗi muộn. Ở phần mềm, có thể dùng:
+In Lean, **built-in quality** helps cut late bug fixing. In software, this can use:
 
-- Kiểm thử tự động theo các hành vi quan trọng.
-- Test-driven development (TDD) khi phù hợp.
-- Continuous Integration và kiểm tra tương thích.
-- Review thiết kế, lập trình cặp hoặc trao đổi nhanh ở chỗ bất định.
-- Kiểm tra quyền truy cập, tính toàn vẹn dữ liệu và trường hợp lỗi trước khi gọi Done.
-- Demo với người dùng ở các lát nhỏ để xác nhận giải pháp đúng nhu cầu.
+- Automated tests around key behaviors.
+- Test-driven development (TDD) where appropriate.
+- Continuous Integration and compatibility checks.
+- Design reviews, pair programming, or quick discussions on uncertain areas.
+- Checking access control, data integrity, and error cases before calling Done.
+- Demoing small slices with users to confirm the solution fits the need.
 
-Điều này không có nghĩa đầu tư vô hạn vào mọi loại kiểm thử. Hãy chọn mức kiểm soát **tương xứng với rủi ro và tiêu chuẩn chất lượng áp dụng**.
+This does not mean unlimited investment in every test type. Choose control levels **commensurate with risk and applicable quality standards**.
 
-### 5.3. “Sửa theo phản hồi” có phải lãng phí?
+### 5.3. Is "fixing based on feedback" waste?
 
-Không nên tự động coi việc chỉnh sửa sau phản hồi là thất bại. Có hai tình huống rất khác:
+Do not automatically treat adjusting after feedback as failure. Two very different situations exist:
 
-- **Phòng ngừa được:** nhóm không hỏi quy tắc cơ bản về quyền truy cập dù có người chịu trách nhiệm và thông tin sẵn có; phải viết lại nhiều phần.
-- **Khám phá có giá trị:** sản phẩm thử giúp xác nhận người học muốn lối vào “Học tiếp” nổi bật hơn dự kiến; nhóm điều chỉnh sản phẩm để đáp ứng nhu cầu mới được kiểm chứng.
+- **Preventable:** the team never asked basic access-control rules despite available owners and info; had to rewrite multiple parts.
+- **Valuable discovery:** a test version confirms learners want a more prominent "Resume learning" entry than expected; the team adjusts to meet the newly validated need.
 
-Lean khuyến khích **rút ngắn vòng học**, để khoản đầu tư cho giả thuyết sai càng nhỏ càng tốt, không đòi nhóm dự đoán đúng tất cả trước khi bắt đầu.
+Lean encourages **shortening the learning loop** so investment in a wrong hypothesis stays as small as possible, rather than expecting teams to predict everything before starting.
 
-## 6. Việc chưa hoàn tất: tồn kho vô hình của phát triển phần mềm
+## 6. Partially done work: the invisible inventory of software development
 
-Trong sản xuất, tồn kho vật lý dễ nhìn thấy. Ở phần mềm, **việc đã bắt đầu nhưng chưa hoàn thành** dễ bị che bởi các nhánh code, ticket “In Progress”, PR nằm chờ, thiết kế chưa kiểm chứng và các thay đổi chưa tích hợp.
+In manufacturing, physical inventory is easy to see. In software, **work started but unfinished** is easily hidden behind code branches, "In Progress" tickets, waiting PRs, unverified designs, and unintegrated changes.
 
-Đây là một dạng **partially done work**, thường liên quan trực tiếp tới **WIP (work in progress)**.
+This is a form of **partially done work**, typically tied directly to **WIP (work in progress)**.
 
-### Vì sao WIP cao có thể gây lãng phí?
+### Why can high WIP cause waste?
 
-1. **Vốn và công sức bị khóa:** đầu tư đã bỏ vào nhiều phần chưa thể tạo giá trị.
-2. **Nhiều hàng chờ:** mỗi công đoạn nhận việc đến nhanh hơn khả năng xử lý, làm tăng tuổi công việc.
-3. **Tăng chuyển đổi ngữ cảnh:** nhân sự đổi qua lại giữa các story, quên giả định và mất thời gian bắt nhịp.
-4. **Tăng rủi ro tích hợp:** nhiều nhánh/phần thay đổi cùng tồn tại, xung đột và phụ thuộc tăng.
-5. **Feedback đến muộn:** người dùng chưa thể dùng nên nhóm không biết hướng xây có đúng không.
-6. **Dự báo kém ổn định:** phần lớn công việc ở trạng thái “gần xong”, khó xác định bao giờ có Increment thật.
+1. **Capital and effort locked up:** investment is tied up in pieces unable to generate value yet.
+2. **More queues:** each stage receives work faster than it can process, increasing work item age.
+3. **More context switching:** staff jump between stories, forgetting assumptions and spending ramp-up time.
+4. **Higher integration risk:** many concurrent branches/changes coexist, raising conflicts and dependencies.
+5. **Delayed feedback:** users cannot use it yet, so the team doesn't know if the build direction is right.
+6. **Unstable forecasting:** most work sits "almost done," making it hard to tell when a real Increment will arrive.
 
-### Ví dụ “mọi người đều bận nhưng không có Done”
+### Example: "everyone is busy yet nothing is Done"
 
-Một nhóm có sáu Developers. Mỗi người nhận ba story cùng lúc, tổng cộng **18 story đang dở**. Các story đều phụ thuộc review, kiểm thử hoặc API đang chờ. Cuối tuần, mỗi người đều báo tiến độ cao, nhưng chỉ **hai story đạt DoD**.
+A team has six Developers. Each takes three stories at once, totaling **18 in-progress stories**. All stories depend on reviews, testing, or waiting APIs. At week's end, everyone reports high progress, yet only **two stories meet DoD**.
 
-Giải pháp không nhất thiết là yêu cầu mỗi người code nhanh hơn. Có thể cần:
+The fix is not necessarily demanding each person code faster. It may require:
 
-- Giảm số story bắt đầu cùng lúc.
-- Ưu tiên hoàn tất các story gần Done với trợ giúp liên chuyên môn.
-- Phân chia story lớn thành **lát dọc đủ nhỏ**.
-- Làm rõ chính sách khi một cột bị đầy WIP.
-- Đưa vấn đề phụ thuộc vào tầm nhìn chung của nhóm.
+- Reducing how many stories start simultaneously.
+- Prioritizing finishing near-Done stories with cross-specialty help.
+- Splitting big stories into **sufficiently small vertical slices**.
+- Clarifying policies when a column hits its WIP limit.
+- Bringing dependencies into the team's shared visibility.
 
-### Không đồng nghĩa mọi WIP đều xấu
+### Not all WIP is bad
 
-Bất kỳ công việc nào cũng cần một giai đoạn đang thực hiện. **Giới hạn WIP** nhằm cân bằng khả năng tiến hành công việc với khả năng hoàn tất, không phải buộc mọi người chỉ làm một việc tuyệt đối. Công việc khẩn cấp có thể cần chính sách riêng; người đang chờ điều kiện ngoài quyền hạn có thể hỗ trợ mục khác trong khi vẫn minh bạch trạng thái blocked.
+Any work requires an in-progress stage. **Limiting WIP** aims to balance starting capacity with finishing capacity, not forcing everyone to do strictly one thing at a time. Urgent work may need a separate policy; someone waiting on external conditions can assist another item while keeping blocked status transparent.
 
-## 7. Bốn dạng lãng phí khuếch đại nhau như thế nào?
+## 7. How do the four forms of waste amplify one another?
 
-Hãy xét chuỗi sau:
+Consider this chain:
 
 ~~~mermaid
 flowchart LR
-    A["Mở quá nhiều story cùng lúc"] --> B["WIP cao"]
-    B --> C["PR / kiểm thử tạo hàng chờ"]
-    C --> D["Thời gian chờ tăng"]
-    D --> E["Người làm chuyển sang việc khác"]
-    E --> F["Mất ngữ cảnh, bàn giao rời rạc"]
-    F --> G["Hiểu sai / lỗi tích hợp"]
-    G --> H["Làm lại, kiểm thử lại"]
+    A["Open too many stories at once"] --> B["High WIP"]
+    B --> C["PR / test queues build up"]
+    C --> D["Waiting time rises"]
+    D --> E["Workers switch to other tasks"]
+    E --> F["Lost context, fragmented handoffs"]
+    F --> G["Misunderstandings / integration bugs"]
+    G --> H["Rework, retesting"]
     H --> B
-    D --> I["Người dùng nhận phản hồi muộn"]
-    I --> J["Thay đổi lớn mới được phát hiện"]
+    D --> I["Users get late feedback"]
+    I --> J["Large changes discovered late"]
     J --> H
 ~~~
 
-Đây là một **vòng lặp có thể xuất hiện** trong tổ chức, không phải quy luật rằng cứ có nhiều WIP thì chắc chắn có lỗi. Nhưng nó gợi ý một điểm quan trọng: **đừng giải quyết từng triệu chứng riêng lẻ nếu nguyên nhân chung là cách công việc di chuyển qua hệ thống**.
+This is a **feedback loop that can arise** in organizations, not a law that high WIP guarantees defects. Yet it highlights a key point: **do not treat individual symptoms in isolation if the common cause is how work moves through the system**.
 
-Ví dụ, thêm người review nhưng vẫn mở gấp đôi số story có thể chỉ chuyển nút thắt sang cột Verify. Tăng tốc lập trình trong khi môi trường test lỗi liên tục có thể tăng số thay đổi chờ tích hợp mà không tăng giá trị.
+For example, adding reviewers while still opening twice as many stories may only shift the bottleneck to Verify. Speeding up coding while test environments constantly break may just increase changes waiting for integration without adding value.
 
-### Một câu hỏi Lean hữu ích
+### A useful Lean question
 
-> “Nếu chúng ta chỉ cải thiện một bước, thời gian từ nhu cầu đến kết quả có thực sự giảm, hay hàng chờ sẽ dịch chuyển sang bước kế tiếp?”
+> "If we improve only one step, will the time from need to outcome actually shrink, or will the queue simply shift to the next step?"
 
-Câu hỏi này dẫn tới việc quan sát **toàn bộ luồng giá trị**, không tối ưu một chỉ số cục bộ.
+This question leads to observing **the entire value stream**, rather than optimizing one local metric.
 
-## 8. Vẽ Value Stream Map: tìm thời gian ở đâu và vì sao
+## 8. Drawing a Value Stream Map: finding where time goes and why
 
-**Value Stream Mapping (VSM)** là cách mô tả hành trình một yêu cầu đi qua các hoạt động, điểm chờ và phản hồi, từ đó tìm cơ hội cải tiến. Trong phần mềm, nhóm có thể bắt đầu bằng một sơ đồ đơn giản trên bảng thay vì công cụ lớn.
+**Value Stream Mapping (VSM)** depicts the journey a requirement travels through activities, waiting points, and feedback to spot improvement opportunities. In software, a team can start with a simple diagram on a board instead of heavy tooling.
 
-### 8.1. Xác định điểm bắt đầu và kết thúc
+### 8.1. Define start and end points
 
-Đầu tiên, thống nhất đang đo gì:
+First, agree on what is measured:
 
-- Từ lúc **ý tưởng được ghi nhận** tới khi được chọn thực hiện?
-- Từ lúc **Developers bắt đầu một PBI** tới khi Increment đạt DoD?
-- Từ lúc **Increment Done** tới khi người dùng được mở tính năng?
-- Từ lúc người dùng nhận khả năng tới khi nhóm có **phản hồi về giá trị**?
+- From when an **idea is logged** until selected for execution?
+- From when **Developers start a PBI** until the Increment meets DoD?
+- From **Increment Done** until users gain access to the feature?
+- From when users receive the capability until the team gets **value feedback**?
 
-Mỗi cách định nghĩa trả lời một câu hỏi khác nhau. Không nên trộn các khoảng đo rồi so sánh như thể chúng giống nhau.
+Each definition answers a different question. Do not mix measurement intervals and compare them as if identical.
 
-Để tìm lãng phí phát triển, ví dụ sau dùng ranh giới **từ bắt đầu làm story đến đạt DoD**, tính theo giờ làm việc trong cùng quy ước.
+To spot development waste, the next example uses the boundary **from starting work on a story to meeting DoD**, counted in working hours under the same convention.
 
-### 8.2. Bản đồ trạng thái hiện tại minh họa
+### 8.2. Illustrative current-state map
 
 ~~~mermaid
 flowchart LR
-    A["Làm rõ yêu cầu\n1 giờ"] --> Q1["CHỜ quyết định\n8 giờ"]
-    Q1 --> B["Lập trình\n7 giờ"]
-    B --> Q2["CHỜ review\n16 giờ"]
-    Q2 --> C["Review\n1,5 giờ"]
-    C --> Q3["CHỜ test\n8 giờ"]
-    Q3 --> D["Kiểm thử\n2,5 giờ"]
-    D --> E["Làm lại sau lỗi\n3 giờ"]
-    E --> Q4["CHỜ kiểm thử lại\n8 giờ"]
-    Q4 --> F["Kiểm thử lại\n1 giờ"]
-    F --> G["Đạt DoD"]
+    A["Clarify requirements\n1 hr"] --> Q1["WAIT decision\n8 hrs"]
+    Q1 --> B["Coding\n7 hrs"]
+    B --> Q2["WAIT review\n16 hrs"]
+    Q2 --> C["Review\n1.5 hrs"]
+    C --> Q3["WAIT test\n8 hrs"]
+    Q3 --> D["Testing\n2.5 hrs"]
+    D --> E["Rework after defect\n3 hrs"]
+    E --> Q4["WAIT retest\n8 hrs"]
+    Q4 --> F["Retest\n1 hr"]
+    F --> G["Meets DoD"]
 ~~~
 
-Tất cả số liệu ở sơ đồ là **giả định học tập** cho một story có phát sinh lỗi. Tổng thời gian hoạt động trực tiếp:
+All numbers in the diagram are **hypothetical learning values** for a story with a defect. Total direct active time:
 
 \[
-T_{\text{active}}=1+7+1{,}5+2{,}5+3+1=16\ \text{giờ}
+T_{\text{active}}=1+7+1.5+2.5+3+1=16\ \text{hours}
 \]
 
-Tổng thời gian chờ:
+Total waiting time:
 
 \[
-T_{\text{wait}}=8+16+8+8=40\ \text{giờ}
+T_{\text{wait}}=8+16+8+8=40\ \text{hours}
 \]
 
-Tổng thời gian từ bắt đầu tới Done, theo cùng cách tính giờ làm việc:
+Total elapsed time from start to Done, under the same working-hours convention:
 
 \[
-T_{\text{elapsed}}=16+40=56\ \text{giờ làm việc}
+T_{\text{elapsed}}=16+40=56\ \text{working hours}
 \]
 
-**Hiệu suất luồng theo thời gian chủ động (flow efficiency)** trong cách đo đơn giản này:
+**Active-time flow efficiency** in this simple measurement:
 
 \[
-\frac{16}{56}\times100\%\approx28{,}6\%
+\frac{16}{56}\times100\%\approx28.6\%
 \]
 
-Số **28,6%** chỉ có nghĩa **khoảng 28,6% thời gian tính trong mẫu minh họa được phân loại là hoạt động chủ động**. Nó **không phải** tỷ lệ năng suất nhân sự, cũng không chứng minh 71,4% thời gian còn lại có thể xóa bỏ hoàn toàn. Bước làm lại 3 giờ được tính là **active** dù có thể là công sức lãng phí phòng ngừa được.
+The number **28.6%** only means **about 28.6% of elapsed time in the illustrative sample was classified as active work**. It is **not** staff productivity, nor does it prove the remaining 71.4% can be completely eliminated. The 3-hour rework step is counted as **active** even though it may be preventable wasted effort.
 
-### 8.3. Vì sao phải quan sát thực tế?
+### 8.3. Why observe reality?
 
-Nếu chỉ nhìn ngày bắt đầu và ngày Done, nhóm thấy 56 giờ nhưng không biết 40 giờ nằm ở hàng chờ. Nếu chỉ hỏi Developers “đã code bao nhiêu giờ”, nhóm thấy 7 giờ và có thể kết luận lập trình đã nhanh, bỏ qua khả năng giao hàng chậm.
+Looking only at start and Done dates, the team sees 56 hours without seeing 40 hours sat in queues. Asking Developers "how many hours did you code?" reveals 7 hours and might lead to concluding coding is fast while ignoring slow delivery.
 
-**Bản đồ giá trị tốt phải làm rõ cả hoạt động và thời gian chờ**, cùng những ranh giới người/bộ phận và điều kiện làm việc cần thiết.
+**A good value map must surface both activities and waiting times**, along with team/role boundaries and necessary working conditions.
 
-### 8.4. Bản đồ tương lai không phải lời hứa bằng cách xóa ô chờ
+### 8.4. Future-state map is not a promise made by erasing wait boxes
 
-Giả sử nhóm đề xuất:
+Suppose the team proposes:
 
-- Làm rõ ví dụ nghiệp vụ sớm để giảm chờ quyết định.
-- Giới hạn WIP ở Review và dùng review theo cặp cho thay đổi rủi ro.
-- Chuẩn bị môi trường kiểm thử tự động.
-- Chạy kiểm thử tự động cùng CI để phát hiện lỗi trước khi chuyển tới QA.
+- Clarifying business examples early to cut decision waits.
+- Limiting WIP in Review and using paired reviews for risky changes.
+- Preparing an automated test environment.
+- Running automated tests with CI to catch bugs before moving to QA.
 
-Hãy vẽ **future-state map** và nêu **giả thuyết** thời gian nào có thể giảm. Sau khi thử, đo lại để xác nhận chứ không tự xem số mới trên sơ đồ là kết quả đạt được.
+Draw a **future-state map** and state a **hypothesis** on which times could shrink. After testing, re-measure to verify rather than treating the new numbers on the diagram as achieved results.
 
-## 9. Các số đo cần thiết để nhận diện lãng phí
+## 9. Essential metrics for identifying waste
 
-Một nhóm không cần đo mọi thứ. Nên chọn ít chỉ số giúp giải quyết điểm nghẽn cụ thể.
+A team does not need to measure everything. Pick a few metrics that help solve a concrete bottleneck.
 
-| Chỉ số | Định nghĩa thực hành | Giúp phát hiện | Cần cẩn trọng |
+| Metric | Practical definition | Helps detect | Watch out for |
 | --- | --- | --- | --- |
-| **Lead time** | Thời gian từ mốc yêu cầu được ghi nhận/được chấp nhận tới mốc hoàn tất, theo chính sách nhóm. | Khả năng đáp ứng nhu cầu từ góc nhìn yêu cầu. | Phải nói rõ điểm bắt đầu/kết thúc. |
-| **Cycle time** | Thời gian từ lúc bắt đầu thực hiện tới khi hoàn tất. | Công việc bị chờ và mất bao lâu để Done. | Không đồng nhất với giờ code. |
-| **Throughput** | Số mục hoàn tất trong một khoảng thời gian. | Năng lực hoàn tất của hệ thống theo loại việc. | Đếm nhiều ticket nhỏ hơn không tự tăng giá trị. |
-| **WIP** | Số mục đã bắt đầu nhưng chưa Done. | Tồn kho việc dở và khả năng tạo hàng chờ. | Phải có ranh giới bắt đầu và Done nhất quán. |
-| **Work item age** | Thời gian một mục đang mở đã tồn tại từ lúc bắt đầu. | Việc đang có nguy cơ kẹt lâu. | Mục lớn/khó cần ngữ cảnh, không dùng để phạt cá nhân. |
-| **Blocked time** | Thời gian mục không thể tiến vì một điều kiện cụ thể. | Chờ quyết định, review, môi trường, phụ thuộc. | Cần chính sách đánh dấu blocked rõ và trung thực. |
-| **Rework effort/rate** | Công sức hoặc tỷ lệ mục phải sửa do lỗi/hiểu sai đã xác định. | Chất lượng phản hồi đầu vào và tích hợp. | Không coi mọi thay đổi sau feedback là “lỗi”. |
-| **Flow efficiency** | Tỷ lệ thời gian hoạt động chủ động trên tổng thời gian trong một ranh giới luồng. | Quy mô chờ so với thời gian xử lý. | Phân loại hoạt động/chờ nhất quán; không suy ra năng suất cá nhân. |
+| **Lead time** | Time from when a request is logged/accepted to completion, per team policy. | Responsiveness to needs from the request perspective. | Must clarify start/end points. |
+| **Cycle time** | Time from starting execution to completion. | Where work waits and how long it takes to reach Done. | Do not equate with coding hours. |
+| **Throughput** | Number of items completed in a time period. | System completion capacity by work type. | Splitting more small tickets does not add value by itself. |
+| **WIP** | Number of items started but not yet Done. | Work-in-progress inventory and queue risk. | Requires consistent start and Done boundaries. |
+| **Work item age** | How long an open item has been active since starting. | Work at risk of stalling long. | Large/hard items need context; never punish individuals. |
+| **Blocked time** | Time an item cannot progress due to a specific condition. | Waiting on decisions, reviews, environments, dependencies. | Needs clear, honest blocked-marking policy. |
+| **Rework effort/rate** | Effort or proportion of items needing fixes due to identified defects/misunderstandings. | Input feedback and integration quality. | Do not label every post-feedback change as a "defect." |
+| **Flow efficiency** | Ratio of active work time to total elapsed time within a flow boundary. | Scale of waiting relative to processing time. | Classify active/wait consistently; do not infer personal productivity. |
 
-### 9.1. Cần nhìn phân bố, không chỉ trung bình
+### 9.1. Look at distributions, not just averages
 
-Nếu 9 story hoàn tất trong hai ngày nhưng một story kéo dài 30 ngày, thời gian trung bình có thể không phản ánh trải nghiệm thông thường và rủi ro tồn đọng. Nhóm nên xem **trung vị, phân vị, các mục già bất thường** và loại công việc khác nhau khi cần.
+If 9 stories finish in two days while one story drags on for 30 days, the average may hide typical experience and backlog risk. Teams should examine **medians, percentiles, unusually aging items**, and different work types as needed.
 
-Một **service level expectation (SLE)** trong Kanban có thể nêu kỳ vọng dựa trên dữ liệu: “Theo lịch sử của loại công việc tương tự, 85% mục hoàn thành trong tối đa 8 ngày làm việc.” SLE là tín hiệu để theo dõi và hỗ trợ mục đang lâu, **không phải deadline cá nhân**.
+A **service level expectation (SLE)** in Kanban can state a data-based expectation: "Based on historical data for similar work, 85% of items finish within 8 working days." SLE is a signal to monitor and assist aging items, **not an individual deadline**.
 
-### 9.2. Little's Law giúp hiểu WIP ở cấp hệ thống
+### 9.2. Little's Law helps understand WIP at the system level
 
-Trong một hệ thống tương đối ổn định với các điều kiện áp dụng phù hợp:
-
-\[
-\overline{WIP}\approx \text{Throughput trung bình}\times\text{Cycle time trung bình}
-\]
-
-Ví dụ, nếu trung bình có **12 mục đang dở** và hệ thống hoàn tất **3 mục mỗi tuần**, thì thời gian trung bình ước tính trong ranh giới luồng tương ứng là:
+In a relatively stable system with appropriate conditions:
 
 \[
-\text{Cycle time trung bình}\approx\frac{12}{3}=4\ \text{tuần}
+\overline{WIP}\approx \text{Average Throughput}\times\text{Average Cycle Time}
 \]
 
-Con số này chỉ minh họa mối quan hệ ở **cấp hệ thống**, với giả định điểm đếm, độ ổn định và đơn vị phù hợp. Nó **không** cho phép kết luận mỗi story mất đúng bốn tuần hay mỗi Developer phải hoàn tất trong thời gian đó. Nếu hệ thống không ổn định hoặc WIP tăng liên tục, áp dụng phép chia trực tiếp có thể gây hiểu nhầm.
+For example, if there are on average **12 items in progress** and the system finishes **3 items per week**, the estimated average time within that flow boundary is:
 
-### 9.3. Thời gian chờ và chất lượng cần được đọc cùng nhau
+\[
+\text{Average Cycle Time}\approx\frac{12}{3}=4\ \text{weeks}
+\]
 
-Giảm cycle time từ 10 ngày xuống 6 ngày là tín hiệu tốt **nếu Definition of Done và chất lượng không bị hạ**. Nếu nhóm rút ngắn bằng cách bỏ kiểm thử, số lỗi production tăng có thể làm tổng dòng giá trị chậm hơn sau đó.
+This figure only illustrates a **system-level** relationship assuming consistent counting points, stability, and units. It **does not** allow concluding every story takes four weeks or every Developer must finish in that time. If the system is unstable or WIP rises continuously, applying simple division can mislead.
 
-Hãy kết hợp **flow metrics** với lỗi sau phát hành, trường hợp hồi quy, phản hồi người dùng và kết quả sản phẩm.
+### 9.3. Waiting time and quality must be read together
 
-## 10. Cách đọc bảng Kanban để phát hiện hàng chờ
+Cutting cycle time from 10 days to 6 is a good signal **if Definition of Done and quality are not lowered**. If a team shortens time by skipping testing, rising production bugs can slow the overall value stream later.
 
-Một bảng luồng minh họa:
+Pair **flow metrics** with post-release defects, regressions, user feedback, and product outcomes.
+
+## 10. Reading a Kanban board to spot queues
+
+An illustrative flow board:
 
 ~~~text
 Ready | Develop (WIP <= 3) | Review (WIP <= 2) | Verify (WIP <= 2) | Done
-      |                    |                    |                    |
-      |  A - đang làm      | D - 4 ngày         | F - chờ môi trường| H
-      |  B - đang làm      | E - 3 ngày         | G - đang test     | I
-      |  C - đang làm      |                    |                    |
+      |                    |                   |                   |
+      |  A - in progress   | D - 4 days        | F - env wait      | H
+      |  B - in progress   | E - 3 days        | G - testing       | I
+      |  C - in progress   |                   |                   |
 ~~~
 
-Các giới hạn WIP và ngày tuổi trong bảng chỉ là **ví dụ**, không phải ngưỡng khuyến nghị chung cho mọi nhóm.
+The WIP limits and item ages on the board are only **examples**, not universal recommended thresholds.
 
-### Những câu hỏi nhóm nên hỏi
+### Questions the team should ask
 
-- Review có liên tục đầy WIP trong khi Develop vẫn muốn mở story mới không?
-- Các mục D/E chờ vì thiếu người review, PR quá lớn hay tiêu chí chưa rõ?
-- Mục F chờ môi trường có đầu mối và thời điểm xử lý không?
-- Developers có thể hỗ trợ review/kiểm thử hoặc chia nhỏ thay đổi để hoàn tất trước không?
-- Có loại việc nào (sự cố khẩn, bảo mật, phát hành) cần chính sách ưu tiên riêng?
+- Is Review constantly hitting its WIP limit while Develop still wants to open new stories?
+- Are items D/E waiting due to lack of reviewers, oversized PRs, or unclear criteria?
+- Does item F waiting for an environment have an owner and expected resolution time?
+- Can Developers help with reviews/testing or slice changes smaller to finish first?
+- Are there work types (urgent incidents, security, releases) needing distinct priority policies?
 
-### Chính sách luồng hữu ích
+### Useful flow policies
 
-1. **Định nghĩa rõ “Ready”, “Develop”, “Review”, “Verify”, “Done”.**
-2. **Giới hạn WIP nơi phù hợp**, thay đổi theo dữ liệu và năng lực thực tế.
-3. **Chính sách blocked:** ghi lý do, thời điểm phát hiện, người/cơ chế hỗ trợ; không giấu mục bị chặn.
-4. **Kéo việc dựa trên năng lực còn trống:** ưu tiên hoàn tất việc gần Done trước khi mở thêm.
-5. **Xem work item age:** kiểm tra mục đang quá lâu, không đợi đến khi quá hạn.
-6. **Cải tiến chính sách thường xuyên:** một quy tắc WIP không phải con số bất biến.
+1. **Clearly define "Ready," "Develop," "Review," "Verify," and "Done."**
+2. **Limit WIP where appropriate**, adjusting based on data and actual capacity.
+3. **Blocked policy:** record reason, discovery time, owner/support mechanism; do not hide blocked items.
+4. **Pull work based on available capacity:** prioritize finishing near-Done work before opening more.
+5. **Inspect work item age:** check items getting too old rather than waiting until overdue.
+6. **Improve policies regularly:** a WIP rule is not an immutable number.
 
-Câu nói thực hành có ích: **“Stop starting, start finishing” – giảm bắt đầu việc mới, tập trung hoàn tất việc đang dở**. Nó là lời nhắc về ưu tiên, không phải mệnh lệnh bất chấp sự cố hoặc trách nhiệm vận hành.
+A helpful practical saying: **"Stop starting, start finishing."** It is a reminder about priority, not a rigid command ignoring incidents or operational duties.
 
-## 11. Giảm lãng phí bằng cách chia lát dọc và giảm kích thước lô
+## 11. Reducing waste by vertical slicing and shrinking batch size
 
-Một nguyên nhân của nhiều bàn giao và WIP là nhóm chia công việc theo **lớp kỹ thuật**:
+One cause of many handoffs and high WIP is splitting work by **technical layer**:
 
-- Hoàn thành toàn bộ database.
-- Hoàn thành toàn bộ backend.
-- Hoàn thành toàn bộ frontend.
-- Cuối cùng mới kiểm thử tích hợp.
+- Finish all database work.
+- Finish all backend work.
+- Finish all frontend work.
+- Integration test last.
 
-Các lớp có thể “xong” riêng nhưng người dùng chưa làm được tác vụ. Khi ghép lại, yêu cầu thay đổi hoặc lỗi tích hợp gây làm lại lớn.
+Each layer may be "done" separately while users still cannot complete a task. When put together, changing requirements or integration defects cause major rework.
 
-**Chia lát dọc (vertical slicing)** chọn một hành vi nhỏ từ đầu tới cuối: giao diện/thao tác → quy tắc nghiệp vụ → dữ liệu → phản hồi đúng và kiểm thử, ở mức cần thiết cho hành vi đó.
+**Vertical slicing** picks one small end-to-end behavior: UI/action → business rules → data → proper feedback and tests, to the degree needed for that behavior.
 
-### Ví dụ: “Học tiếp” trên nền tảng học trực tuyến
+### Example: "Resume learning" on an online learning platform
 
-**Story quá lớn:** “Ghi nhớ tiến độ mọi loại bài trên mọi thiết bị, hoạt động khi mất mạng, gợi ý bài kế tiếp và báo cáo cho giảng viên.”
+**Oversized story:** "Remember progress across all lesson types on all devices, work offline, suggest next lessons, and report to instructors."
 
-Có thể chia thành các lát:
+It can be split into slices:
 
-| Lát | Kết quả đầu cuối người dùng có được | Điều có thể kiểm chứng |
+| Slice | End-to-end result users get | What can be verified |
 | --- | --- | --- |
-| **V1 – Một video đã cấp quyền, có mạng** | Người học mở lại video ở vị trí đã lưu. | Lưu/đọc đúng tài khoản và video, lỗi được phản hồi, phân quyền đúng. |
-| **V2 – Đường vào bài đang học** | Người học tìm nhanh bài đang dở từ trang chủ. | Điều hướng đúng, dữ liệu thật, trạng thái không có bài đang dở rõ. |
-| **V3 – Nhiều thiết bị** | Người học đổi thiết bị vẫn tiếp tục vị trí phù hợp. | Đồng bộ và tình huống xung đột được xử lý theo quy tắc. |
-| **V4 – Mất mạng nếu nhu cầu được xác minh** | Người học có khả năng tiếp tục theo chế độ offline được hỗ trợ. | Lưu cục bộ, đồng bộ an toàn và phản hồi lỗi khi kết nối lại. |
+| **V1 – One authorized video, online** | Learner reopens video at saved position. | Save/read accurate for account and video, errors reported, proper authorization. |
+| **V2 – Entry point to active lesson** | Learner quickly finds in-progress lesson from home page. | Accurate navigation, real data, clear state when no lesson in progress. |
+| **V3 – Multiple devices** | Learner switches devices and resumes at appropriate spot. | Sync and conflict scenarios handled per rules. |
+| **V4 – Offline if need validated** | Learner can continue under supported offline mode. | Local storage, safe sync, and error feedback upon reconnecting. |
 
-Mỗi lát **phải thật sự chạy đầu cuối trong phạm vi được công bố**, không chỉ tạo API giả hay màn hình mẫu. Các task database, API, UI và kiểm thử nằm trong lát; Done nghĩa là tích hợp và đáp ứng DoD.
+Each slice **must genuinely work end-to-end within its announced scope**, not just build mock APIs or static screens. Database, API, UI, and test tasks live inside the slice; Done means integrated and meeting DoD.
 
-### Tại sao lát nhỏ có thể giảm lãng phí?
+### Why can small slices reduce waste?
 
-- Bàn giao ít lần hơn trước khi có một kết quả hoàn chỉnh.
-- PR/thay đổi nhỏ hơn, dễ review và kiểm thử hơn.
-- Phụ thuộc được phát hiện sớm ở phạm vi hẹp.
-- Người dùng có thể thử V1 trước khi nhóm xây V3/V4.
-- Khi nhận phản hồi, phần cần sửa nhỏ hơn so với tính năng lớn đã hoàn tất toàn bộ.
+- Fewer handoffs before achieving a complete result.
+- Smaller PRs/changes, easier to review and test.
+- Dependencies surface early in a narrow scope.
+- Users can try V1 before the team builds V3/V4.
+- When feedback arrives, the part needing revision is smaller than an entire completed large feature.
 
-**Lưu ý:** giảm phạm vi không cho phép bỏ các điều kiện chất lượng bắt buộc. Nếu tính năng lưu tiến độ cho tài khoản, **không được trì hoãn phân quyền sang lát sau** chỉ để V1 “Done nhanh”.
+**Note:** reducing scope does not allow dropping mandatory quality conditions. If the feature saves account progress, **authorization cannot be deferred to a later slice** just to get V1 "Done fast."
 
-## 12. Liên hệ Lean với Scrum, Kanban và XP
+## 12. Connecting Lean with Scrum, Kanban, and XP
 
-Lean, Scrum, Kanban và XP có thể bổ trợ nhau. Không nên coi chúng là những tên gọi thay thế hoàn toàn hoặc một bộ công cụ bắt buộc đồng loạt.
+Lean, Scrum, Kanban, and XP can complement one another. They should not be viewed as interchangeable synonyms or an all-or-nothing mandatory toolkit.
 
-### 12.1. Scrum: Increment có thể sử dụng và nhịp kiểm tra/thích ứng
+### 12.1. Scrum: usable Increments and inspect/adapt cadence
 
-Trong Scrum:
+In Scrum:
 
-- **Product Owner** chịu trách nhiệm Product Goal và thứ tự Product Backlog theo giá trị.
-- **Developers** lập Sprint Backlog, thích ứng kế hoạch mỗi ngày và tạo Increment đáp ứng Definition of Done.
-- **Scrum Master** hỗ trợ Scrum Team hiệu quả hơn, làm cho trở ngại được tháo gỡ và hỗ trợ cải tiến cách phối hợp.
-- **Sprint Goal** tạo mục tiêu chung giúp nhóm quyết định hoàn tất việc nào trước.
-- **Sprint Review** kiểm tra kết quả và phản hồi, từ đó điều chỉnh Product Backlog.
-- **Sprint Retrospective** giúp nhóm xem lại chất lượng và cách cộng tác, thử cải tiến.
+- **Product Owner** is accountable for the Product Goal and ordering the Product Backlog by value.
+- **Developers** create the Sprint Backlog, adapt their plan daily, and create an Increment meeting the Definition of Done.
+- **Scrum Master** supports the Scrum Team's effectiveness, helps get impediments removed, and facilitates collaboration improvements.
+- **Sprint Goal** creates a shared objective helping the team decide what to finish first.
+- **Sprint Review** inspects results and feedback to adapt the Product Backlog.
+- **Sprint Retrospective** helps the team review quality and collaboration and try improvements.
 
-Nếu Sprint kết thúc với 14 PBI đã mở nhưng chỉ một Increment Done, nhóm cần hỏi WIP, chia lát, phụ thuộc và DoD. Không nên lấy việc tăng story points được ghi nhận làm giải pháp thay thế.
+If a Sprint ends with 14 open PBIs yet only one Done Increment, the team needs to examine WIP, slicing, dependencies, and DoD. Increasing logged story points should not be used as a substitute solution.
 
-**Một Increment đã Done có thể được bàn giao trước khi Sprint kết thúc; Sprint Review không phải cổng phát hành mặc định.** Giảm chờ phát hành có thể rút ngắn vòng phản hồi, với điều kiện release phù hợp và an toàn.
+**A Done Increment can be delivered before the Sprint ends; Sprint Review is not a default release gate.** Reducing release wait time can shorten feedback loops, provided releasing is appropriate and safe.
 
-### 12.2. Kanban: nhìn luồng và giới hạn công việc đang dở
+### 12.2. Kanban: visualizing flow and limiting work in progress
 
-Kanban giúp nhóm:
+Kanban helps teams:
 
-- Trực quan hóa các bước và hàng chờ.
-- Đặt các chính sách công khai (bao gồm WIP).
-- Quan sát flow metrics và tuổi công việc.
-- Quản lý luồng dựa trên khả năng hoàn tất.
-- Cải tiến cách làm bằng thử nghiệm.
+- Visualize steps and queues.
+- Establish explicit policies (including WIP).
+- Observe flow metrics and work item age.
+- Manage flow based on completion capacity.
+- Improve ways of working through experiments.
 
-Một Scrum Team có thể áp dụng các kỹ thuật Kanban để cải thiện luồng trong Sprint; một nhóm dùng Kanban có thể duy trì mục tiêu sản phẩm và nhịp review phù hợp mà không phải mô phỏng mọi sự kiện Scrum.
+A Scrum Team can apply Kanban techniques to improve flow within a Sprint; a team using Kanban can maintain product goals and an appropriate review cadence without having to mimic every Scrum event.
 
-### 12.3. XP: giảm làm lại bằng kỹ thuật phản hồi sớm
+### 12.3. XP: reducing rework with early-feedback engineering
 
-Các thực hành **Extreme Programming (XP)** góp phần giảm việc phát hiện lỗi muộn:
+**Extreme Programming (XP)** practices help reduce late defect discovery:
 
-- **TDD/kiểm thử tự động:** mô tả hành vi kỳ vọng, chạy lại khi thay đổi.
-- **Continuous Integration:** tích hợp thường xuyên để phát hiện xung đột sớm.
-- **Refactoring:** duy trì thiết kế dễ sửa khi cần thêm lát mới.
-- **Pair Programming:** tăng trao đổi ngữ cảnh, giảm phụ thuộc thông tin vào một người trong công việc phù hợp.
-- **Simple Design:** không xây trước hàng loạt khả năng chưa có nhu cầu xác thực.
-- **Collective ownership** trong bối cảnh phù hợp: tránh việc mọi thay đổi phải chờ một cá nhân duy nhất, nhưng vẫn giữ kiểm soát chuyên môn cần thiết.
+- **TDD/automated testing:** specifies expected behavior and reruns upon changes.
+- **Continuous Integration:** integrates frequently to catch conflicts early.
+- **Refactoring:** keeps design easy to modify when adding new slices.
+- **Pair Programming:** increases context sharing, reducing single-person information bottlenecks where appropriate.
+- **Simple Design:** avoids building suites of unvalidated capabilities ahead of time.
+- **Collective ownership** in suitable contexts: avoids waiting on one single individual for every change, while preserving necessary specialist controls.
 
-Kỹ thuật tốt không tự giải quyết mọi lãng phí; nếu phê duyệt hợp đồng mất một tháng, CI tốt vẫn cần phối hợp quản trị để giảm điểm chờ đó.
+Good engineering alone does not remove all waste; if contract approval takes a month, good CI still needs governance collaboration to shrink that wait.
 
-## 13. Tình huống xuyên suốt: từ ý tưởng “Học tiếp” tới kết quả thật
+## 13. End-to-end case study: from "Resume learning" idea to real results
 
-Một nhóm Agile đang phát triển khả năng người học **mở lại video tại vị trí đã dừng**. Nhóm quan sát một story từ lúc bắt đầu đến khi đạt DoD:
+An Agile team is building the ability for learners to **reopen a video at the paused position**. The team observes a story from start to meeting DoD:
 
-| Bước | Trạng thái ban đầu | Dấu hiệu lãng phí |
+| Step | Initial state | Waste signs |
 | --- | --- | --- |
-| Làm rõ nghiệp vụ | Developers đã bắt đầu nhưng còn chờ quy tắc lúc nào lưu tiến độ. | Chờ đợi do làm rõ muộn. |
-| Thiết kế API | Backend dựa trên giả định không được frontend/QA cùng kiểm tra. | Bàn giao và mất ngữ cảnh. |
-| Lập trình | Ba story khác cùng mở, người làm chuyển qua lại. | WIP cao, chuyển đổi bối cảnh. |
-| Review | PR lớn nằm chờ người chuyên trách. | Chờ và phụ thuộc một người. |
-| Kiểm thử | Phát hiện thiếu trường hợp tài khoản khác đọc tiến độ. | Làm lại do thiếu tiêu chí phân quyền sớm. |
-| Chuẩn bị phát hành | Increment đã Done nhưng nằm chờ cuộc họp không có kiểm soát phát hành bắt buộc. | Có thể là chờ không cần thiết. |
+| Business clarification | Developers started yet still await rule on when to save progress. | Waiting due to late clarification. |
+| API design | Backend relies on assumptions not checked with frontend/QA. | Handoff and lost context. |
+| Coding | Three other stories open simultaneously; worker switches back and forth. | High WIP, context switching. |
+| Review | Large PR sits waiting for a designated specialist. | Waiting and single-person dependency. |
+| Testing | Discovered missing case of another account reading progress. | Rework from missing authorization criteria early. |
+| Release prep | Increment is Done yet waits for a meeting with no mandatory release control. | Potentially unnecessary waiting. |
 
-### 13.1. Tìm nguyên nhân thay vì đổ lỗi
+### 13.1. Find causes instead of blaming
 
-Hãy hỏi bằng thái độ tìm hiểu hệ thống:
+Ask with an attitude of understanding the system:
 
-- Tại sao quy tắc lưu tiến độ không được làm rõ trước khi code?
-- Vì sao chỉ một reviewer biết khu vực thay đổi?
-- Vì sao QA chỉ thấy câu chuyện khi đã viết xong?
-- Điều gì khiến một Developer phải giữ ba story cùng lúc?
-- DoD và acceptance criteria có thể giúp phát hiện thiếu phân quyền sớm hơn không?
-- Vì sao cần cuộc họp phát hành? Có nghĩa vụ thực sự hay chỉ là thói quen?
+- Why weren't progress-saving rules clarified before coding?
+- Why does only one reviewer know the changed area?
+- Why did QA only see the story once coding was done?
+- What caused a Developer to hold three stories at once?
+- Could DoD and acceptance criteria have caught missing authorization earlier?
+- Why is a release meeting needed? Is it a real obligation or just habit?
 
-Không cần giả định các cá nhân thiếu trách nhiệm. Có thể vấn đề nằm ở **chính sách luồng, cấu trúc chuyên môn, cách ra quyết định và kiểm soát chất lượng**.
+Do not assume individuals lack responsibility. The problem may lie in **flow policies, specialty structure, decision-making, and quality controls**.
 
-### 13.2. Thiết kế cách làm cải tiến
+### 13.2. Designing improved ways of working
 
-Nhóm có thể thử:
+The team can try:
 
-1. Trong refinement, PO và Developers thống nhất user story V1 cùng ví dụ thành công/thất bại.
-2. Chia lát nhỏ đủ để một nhịp làm việc hoàn tất đầu cuối.
-3. Giới hạn WIP ở Develop và Review, ưu tiên xử lý các mục gần Done.
-4. Dùng review ngắn hoặc lập trình cặp cho phần quyền truy cập nhiều rủi ro.
-5. Chạy kiểm thử đơn vị, API và các trường hợp tích hợp trong pipeline.
-6. Giữ DoD đầy đủ; nếu phát hiện rủi ro mới, thông báo sớm.
-7. Khi Increment Done và đủ điều kiện release, mở thử có kiểm soát mà không chờ sự kiện không cần thiết.
-8. Thu phản hồi người học, cập nhật Product Backlog theo giá trị thật.
+1. During refinement, PO and Developers align on story V1 with success/failure examples.
+2. Split a slice small enough to finish end-to-end within one work rhythm.
+3. Limit WIP in Develop and Review, prioritizing items near Done.
+4. Use short reviews or pairing for high-risk access-control areas.
+5. Run unit, API, and integration test cases in the pipeline.
+6. Maintain full DoD; if new risk surfaces, notify early.
+7. Once Increment is Done and release-ready, roll out controlled access without waiting on unnecessary events.
+8. Gather learner feedback and update the Product Backlog based on real value.
 
-### 13.3. Ví dụ tiêu chí chấp nhận giúp ngăn làm lại
+### 13.3. Example acceptance criteria preventing rework
 
 ~~~gherkin
-Feature: Tiếp tục xem video từ vị trí đã lưu
+Feature: Resume watching video from saved position
 
-Scenario: Người học có tiến độ được lưu
-  Given người học đã đăng nhập và có quyền xem "Bài A"
-  And hệ thống lưu vị trí 05:20 của người học cho "Bài A"
-  When người học mở lại "Bài A"
-  Then video có thể tiếp tục ở vị trí đã lưu trong sai số đã thỏa thuận
+Scenario: Learner has saved progress
+  Given the learner is logged in and authorized to view "Lesson A"
+  And the system has saved position 05:20 of the learner for "Lesson A"
+  When the learner reopens "Lesson A"
+  Then the video can resume at the saved position within the agreed tolerance
 
-Scenario: Chưa từng lưu tiến độ
-  Given người học có quyền xem "Bài A"
-  And chưa có tiến độ lưu cho người học và "Bài A"
-  When người học mở "Bài A"
-  Then video bắt đầu ở đầu bài
-  And giao diện không thông báo sai rằng đã khôi phục tiến độ
+Scenario: No saved progress yet
+  Given the learner is authorized to view "Lesson A"
+  And no saved progress exists for the learner and "Lesson A"
+  When the learner opens "Lesson A"
+  Then the video starts at the beginning of the lesson
+  And the UI does not falsely indicate progress was restored
 
-Scenario: Không có quyền đọc tiến độ người khác
-  Given một tài khoản không được phép xem tiến độ của học viên khác
-  When tài khoản đó yêu cầu dữ liệu tiến độ của học viên khác
-  Then hệ thống từ chối truy cập theo chính sách
-  And không tiết lộ dữ liệu tiến độ riêng tư
+Scenario: Unauthorized to read another person's progress
+  Given an account is not permitted to view another learner's progress
+  When that account requests the other learner's progress data
+  Then the system denies access per policy
+  And does not disclose private progress data
 
-Scenario: Không thể lưu tiến độ
-  Given người học đang xem video có quyền truy cập
-  And thao tác lưu tiến độ gặp lỗi
-  When ứng dụng nhận phản hồi thất bại
-  Then không hiển thị thông báo lưu thành công sai sự thật
-  And người học nhận hướng dẫn phù hợp để tiếp tục
+Scenario: Unable to save progress
+  Given the learner is watching an authorized video
+  And the progress-saving action encounters an error
+  When the app receives the failure response
+  Then it does not display a false save-success message
+  And the learner receives appropriate guidance to proceed
 ~~~
 
-Acceptance criteria mô tả các tình huống của story. **Definition of Done** xác định mức chất lượng hoàn tất của Increment; không thể bỏ kiểm thử và tích hợp chỉ vì các ví dụ trên đã được viết.
+Acceptance criteria describe story scenarios. **Definition of Done** defines the completion quality standard of an Increment; testing and integration cannot be skipped merely because the examples above are written.
 
-### 13.4. Đo hiệu quả sau cải tiến
+### 13.4. Measuring effectiveness after improvement
 
-Nhóm không chỉ hỏi “số ticket có tăng không?” mà xem:
+The team does not just ask "did ticket count rise?" but examines:
 
-- Thời gian chờ review/kiểm thử có giảm?
-- Cycle time đến Done có ngắn hơn với cùng chính sách DoD?
-- WIP và tuổi các mục đang dở thay đổi ra sao?
-- Tỷ lệ phải mở lại story hoặc lỗi sau release có tăng không?
-- Người học có thực sự tiếp tục video dễ hơn không?
-- Những phụ thuộc nào vẫn chưa xử lý được?
+- Did review/testing wait time drop?
+- Did cycle time to Done shrink under the same DoD policy?
+- How did WIP and the age of in-progress items change?
+- Did story reopenings or post-release bugs increase?
+- Are learners actually resuming videos more easily?
+- Which dependencies remain unresolved?
 
-Nếu cycle time giảm nhưng rủi ro dữ liệu tăng, cải tiến chưa đáp ứng mục tiêu. Nếu người học không dùng V1, nhóm nên **xem lại giả thuyết giá trị** chứ không chỉ làm nhanh các lát tiếp theo.
+If cycle time drops while data risk rises, the improvement misses the goal. If learners do not use V1, the team should **revisit the value hypothesis** rather than simply building subsequent slices faster.
 
-## 14. Cải tiến một nút thắt: cách thử thay vì tái tổ chức lớn
+## 14. Improving a bottleneck: experimenting instead of major reorganization
 
-Lean khuyến khích cải tiến nhỏ, quan sát được. Nhóm có thể dùng chu trình thử nghiệm **Plan – Do – Check – Act (PDCA)**:
+Lean encourages small, observable improvements. The team can use the **Plan – Do – Check – Act (PDCA)** experimentation cycle:
 
-- **Plan:** xác định vấn đề, giả thuyết và số đo.
-- **Do:** thử thay đổi ở phạm vi có thể kiểm soát.
-- **Check:** đọc kết quả, kiểm tra cả hiệu ứng phụ.
-- **Act:** giữ, điều chỉnh hoặc bỏ thử nghiệm; ghi điều học được.
+- **Plan:** define the problem, hypothesis, and metrics.
+- **Do:** test the change within a controllable scope.
+- **Check:** read results and inspect side effects.
+- **Act:** keep, adjust, or drop the experiment; record learnings.
 
-### Ví dụ: giảm chờ review
+### Example: reducing review wait time
 
-**Vấn đề:** PR của một loại story thường chờ review lâu, dù thời gian lập trình không cao.
+**Problem:** PRs for a certain story type often wait long for review, even though coding time is low.
 
-**Giả thuyết:** “Nếu chúng ta chia PR nhỏ hơn và dành ưu tiên cho các PR đã chờ, thời gian từ yêu cầu review đến kết luận sẽ giảm, trong khi lỗi sau phát hành không tăng.”
+**Hypothesis:** "If we split PRs smaller and prioritize waiting PRs, time from review request to conclusion will drop without increasing post-release bugs."
 
-**Thử nghiệm gợi ý trong hai tuần hoặc một lượng mẫu phù hợp:**
+**Suggested two-week trial or suitable sample:**
 
-1. Xác định trước **loại PR** đưa vào thử.
-2. Ghi thời gian từ “ready for review” tới “review hoàn tất” trước và trong thử nghiệm.
-3. Khi Review đạt WIP limit, nhóm ưu tiên hỗ trợ xử lý hàng chờ trước khi mở nhiều việc mới.
-4. Chia thay đổi theo hành vi nhỏ hơn nếu có thể tích hợp an toàn.
-5. Ghi số lỗi lọt ra, sửa lại sau review, cảm nhận về chất lượng trao đổi.
-6. Sau thử nghiệm, so sánh phân bố và các trường hợp bất thường, không chỉ một giá trị trung bình.
+1. Predefine the **PR type** included in the trial.
+2. Record time from "ready for review" to "review completed" before and during the trial.
+3. When Review hits its WIP limit, the team prioritizes clearing the queue before opening much new work.
+4. Split changes into smaller behaviors when safe to integrate.
+5. Record escaped bugs, post-review rework, and perceived discussion quality.
+6. After the trial, compare distributions and outliers, not just a single average.
 
-**Không kết luận trước:** Có thể review nhanh hơn nhưng số lần sửa lại tăng. Khi đó cần tìm nguyên nhân: PR thiếu ngữ cảnh, chất lượng đầu vào giảm hay phạm vi thử quá khác với dữ liệu cũ.
+**Do not pre-judge:** reviews might become faster while rework iterations increase. If so, investigate causes: PRs lacking context, lower input quality, or trial scope differing too much from prior data.
 
-### Cần tránh “thử nghiệm không có điểm dừng”
+### Avoid "experiments with no stopping point"
 
-Một thử nghiệm tốt có **ngày/điều kiện xem lại, người chịu trách nhiệm, giả thuyết và tiêu chí thành công**. “Chúng ta sẽ thử làm nhanh hơn từ nay về sau” không đủ để tạo học hỏi có thể kiểm chứng.
+A good experiment has a **review date/condition, accountable owner, hypothesis, and success criteria**. "We'll try to go faster from now on" is insufficient to create verifiable learning.
 
-## 15. Phân biệt lãng phí thật với hoạt động bảo vệ giá trị
+## 15. Distinguishing real waste from value-protecting activities
 
-Lean bị hiểu sai khi người ta gọi tất cả thời gian không gõ code là “lãng phí”.
+Lean is misunderstood when all non-coding time is called "waste."
 
-| Hoạt động | Có thể gây chờ/lãng phí khi nào? | Vì sao vẫn có thể cần thiết? |
+| Activity | When can it cause waiting/waste? | Why may it still be necessary? |
 | --- | --- | --- |
-| **Kiểm thử tự động và thủ công** | Lặp lại vô mục đích, môi trường lỗi, đợi test tới cuối kỳ. | Bảo vệ chất lượng, dữ liệu và người dùng; phát hiện lỗi trước release. |
-| **Review code** | PR nằm chờ, quá nhiều vòng qua lại không có tiêu chí. | Chia sẻ kiến thức, phát hiện thiết kế sai, tăng khả năng bảo trì. |
-| **Kiểm soát bảo mật/tuân thủ** | Phê duyệt trùng, gửi hồ sơ qua nhiều cấp không rõ mục đích. | Nghĩa vụ an toàn, quyền riêng tư và pháp lý cần được bảo đảm. |
-| **Làm rõ yêu cầu** | Tổ chức họp lặp lại nhưng không có quyết định; thông tin không tới người cần. | Giảm hiểu sai và làm lại, định hướng tới nhu cầu thật. |
-| **Refactoring** | Sửa cấu trúc tùy hứng, không gắn nhu cầu hoặc rủi ro. | Duy trì thiết kế dễ thay đổi, giảm lỗi/chi phí dài hạn. |
-| **Đào tạo và chia sẻ kiến thức** | Chương trình không phục vụ nhu cầu thực tế, kiến thức không được áp dụng. | Giảm phụ thuộc vào một người, cải thiện năng lực và khả năng phối hợp. |
-| **Nghỉ ngơi, thời gian tập trung** | Không nên mặc nhiên coi là lãng phí. | Năng lực nhận thức và sức khỏe cần thiết cho chất lượng bền vững. |
+| **Automated and manual testing** | Aimless repetition, broken environments, delaying tests to cycle end. | Protects quality, data, and users; catches defects before release. |
+| **Code review** | PRs sitting idle, excessive back-and-forth without clear criteria. | Shares knowledge, catches design flaws, improves maintainability. |
+| **Security/compliance controls** | Duplicate approvals, routing files across layers with unclear purpose. | Safety, privacy, and legal obligations must be assured. |
+| **Requirement clarification** | Repeated meetings without decisions; info not reaching who needs it. | Reduces misunderstanding and rework, aligns toward real needs. |
+| **Refactoring** | Ad-hoc restructuring unrelated to needs or risks. | Keeps design modifiable, cuts long-term bugs/costs. |
+| **Training and knowledge sharing** | Programs unaligned with real needs, knowledge unapplied. | Reduces single-person dependency, improves capability and collaboration. |
+| **Rest, focus time** | Should never automatically be treated as waste. | Cognitive capacity and health are necessary for sustainable quality. |
 
-Câu hỏi không phải “làm sao xóa hoạt động này?” mà là **“nó phục vụ điều kiện giá trị/chất lượng nào, và cách thực hiện hiện tại có đơn giản, nhanh, đáng tin hơn được không?”**
+The question is not "how do we delete this activity?" but **"which value/quality condition does it serve, and can today's way of doing it be simpler, faster, and more reliable?"**
 
-### Tối ưu toàn hệ thống thay vì gây áp lực cá nhân
+### Optimize the whole system instead of pressuring individuals
 
-Nếu một hệ thống luôn có hàng chờ review, yêu cầu reviewer “làm nhanh gấp đôi” có thể làm lỗi lọt qua và tăng rework. Nên điều tra số PR tới, kích thước PR, chính sách phân phối review, năng lực dự phòng và độ rõ tiêu chí.
+If a system perpetually has a review queue, telling reviewers to "go twice as fast" can let bugs slip through and raise rework. Investigate incoming PR volume, PR size, review distribution policies, backup capacity, and criteria clarity.
 
-Chỉ số luồng được dùng để cải thiện **hệ thống phối hợp**, không tạo bảng xếp hạng ai “chờ nhiều nhất” hoặc ai “sửa lỗi nhiều nhất” mà không xét loại việc và bối cảnh.
+Flow metrics are used to improve **the collaboration system**, not create leaderboards of who "waits most" or "fixes the most bugs" without examining work type and context.
 
-## 16. Những sai lầm thường gặp khi áp dụng Lean
+## 16. Common mistakes when applying Lean
 
-| Sai lầm | Vì sao gây hại | Điều nên làm |
+| Mistake | Why it harms | What to do instead |
 | --- | --- | --- |
-| **Đếm tất cả thời gian không code là lãng phí.** | Bỏ qua kiểm thử, thiết kế, trao đổi và an toàn cần thiết. | Phân loại hoạt động theo giá trị và ràng buộc thật. |
-| **Tối ưu một bộ phận mà không xem luồng end-to-end.** | Nút thắt dịch chuyển, người dùng vẫn nhận kết quả muộn. | Dùng VSM và số đo tới Done/Released. |
-| **Mở nhiều việc để mọi người luôn bận.** | WIP cao, hàng chờ dài và chuyển ngữ cảnh. | Giới hạn WIP và ưu tiên hoàn tất. |
-| **Chia UI, API, database thành “story Done” độc lập.** | Chưa có hành vi đầu cuối, tích hợp dồn về cuối. | Chia lát dọc với DoD thực sự. |
-| **Xóa mọi bàn giao.** | Có thể phá kiểm soát độc lập, quyền hạn hoặc yêu cầu chuyên môn. | Giảm mất ngữ cảnh, tự động hóa và tham gia sớm thay vì bỏ bước cần thiết. |
-| **Đổ lỗi khi phát hiện rework.** | Nhóm giấu lỗi, cắt kiểm thử và giảm minh bạch. | Phân tích nguyên nhân, điều chỉnh phản hồi đầu vào và kỹ thuật. |
-| **Coi mọi thay đổi theo phản hồi người dùng là rework vô ích.** | Ngăn học hỏi và thích ứng. | Phân biệt khám phá giá trị với sai sót phòng ngừa được. |
-| **Đo số ticket đóng thay cho giá trị.** | Chia vụn ticket làm số đẹp, người dùng vẫn chưa dùng được. | Kết hợp flow metrics, DoD và outcome. |
-| **Giảm cycle time bằng cách đổi định nghĩa Done.** | Số liệu đẹp nhưng lỗi và chi phí vận hành tăng. | Giữ tiêu chuẩn Done nhất quán; báo rõ thay đổi cách đo. |
-| **Áp WIP limit cứng mà không xét công việc khẩn.** | Gây phản tác dụng trong sự cố hoặc yêu cầu kiểm soát. | Có chính sách ngoại lệ rõ và đánh giá tác động. |
-| **Thử cải tiến rồi không xem lại.** | Không biết thay đổi tạo lợi ích hay vấn đề mới. | Có giả thuyết, số đo và thời điểm Check/Act. |
-| **Dùng flow efficiency làm KPI cá nhân.** | Khuyến khích sửa số liệu hoạt động/chờ, che điểm nghẽn. | Đo ở cấp hệ thống, dùng để hỏi và cải tiến. |
+| **Counting all non-coding time as waste.** | Skips needed testing, design, discussion, and safety. | Classify activities by real value and constraints. |
+| **Optimizing one part without checking end-to-end flow.** | Bottleneck shifts; users still get results late. | Use VSM and metrics up to Done/Released. |
+| **Opening lots of work so everyone stays busy.** | High WIP, long queues, and context switching. | Limit WIP and prioritize finishing. |
+| **Splitting UI, API, and database into independent "Done stories."** | No end-to-end behavior yet; integration piles up late. | Slice vertically with real DoD. |
+| **Deleting all handoffs.** | May break independent controls, permissions, or specialty needs. | Cut lost context, automate, and engage early instead of dropping needed steps. |
+| **Blaming when rework is discovered.** | Team hides bugs, cuts testing, reduces transparency. | Analyze root causes, fix upstream feedback and engineering. |
+| **Treating all user-feedback changes as useless rework.** | Prevents learning and adaptation. | Distinguish valuable discovery from preventable errors due to vague specs or late integration. |
+| **Measuring closed tickets instead of value.** | Fragmenting tickets inflates numbers while users still get nothing usable. | Pair flow metrics, DoD, and outcomes. |
+| **Cutting cycle time by altering the definition of Done.** | Metrics look better while bugs and operational costs climb. | Keep Done standards consistent; disclose measurement changes. |
+| **Enforcing rigid WIP limits ignoring urgent work.** | Backfires during incidents or control obligations. | Define explicit exception policies and assess impact. |
+| **Running improvements without reviewing results.** | Unknown whether change helped or created new issues. | Have hypotheses, metrics, and Check/Act timing. |
+| **Using flow efficiency as an individual KPI.** | Incentivizes gaming active/wait data and hiding bottlenecks. | Measure at system level; use to inquire and improve. |
 
-## 17. Bài tập: tìm lãng phí trong một Sprint
+## 17. Exercise: finding waste in a Sprint
 
-Một Scrum Team phát triển **ứng dụng đặt lịch tư vấn**. Sprint Goal là: “Người dùng có thể đặt một lịch hợp lệ và nhận xác nhận rõ, không tạo trùng lịch.” Nhóm gồm Developers có chuyên môn frontend, backend, kiểm thử và vận hành.
+A Scrum Team is building a **consultation booking app**. The Sprint Goal is: "Users can book a valid slot and receive a clear confirmation without double-booking." The team includes Developers with frontend, backend, testing, and operations expertise.
 
-Trong tuần đầu:
+During the first week:
 
-- Năm story khác nhau được bắt đầu song song.
-- Yêu cầu “không đặt trùng lịch” chưa có ví dụ trường hợp hai người xác nhận cùng lúc.
-- Frontend phát triển giao diện dựa trên API giả, backend thiết kế API theo giả định riêng.
-- Khi tích hợp, tên trường và trạng thái lỗi không khớp.
-- Hai PR chờ review ba ngày vì chỉ một người được phép duyệt.
-- Môi trường test chưa được cấp quyền dữ liệu, chờ thêm hai ngày.
-- Trong thời gian chờ, nhóm mở thêm hai story mới.
-- Cuối tuần, nhiều task được ghi “90%”, nhưng chưa có luồng đặt lịch nào đạt DoD.
+- Five different stories are started in parallel.
+- The "no double-booking" requirement lacks examples for two people confirming simultaneously.
+- Frontend develops UI against a mock API; backend designs the API on separate assumptions.
+- During integration, field names and error statuses mismatch.
+- Two PRs wait three days for review because only one person is permitted to approve.
+- The test environment lacks data permissions, waiting two more days.
+- While waiting, the team opens two more new stories.
+- By week's end, many tasks are marked "90%," yet no booking flow meets DoD.
 
-### Nhiệm vụ
+### Tasks
 
-1. **Phân loại:** Tìm ít nhất hai ví dụ cho từng nhóm chờ đợi, bàn giao, làm lại và việc chưa hoàn tất. Một tình huống có thể thuộc nhiều nhóm.
-2. **Xác định mục tiêu:** Viết một hành vi đầu cuối nhỏ nhất có thể tạo giá trị và có thể demo.
-3. **Ngăn làm lại:** Viết ba tiêu chí chấp nhận, gồm trường hợp hai người đặt cùng khung giờ và trường hợp không có quyền.
-4. **Vẽ VSM:** Chọn một story và ghi các bước, thời gian làm/thời gian chờ. Nêu điểm bắt đầu và Done.
-5. **Chọn cải tiến:** Nếu chỉ được thử hai thay đổi trong Sprint sau, bạn chọn gì? Dự kiến số đo nào sẽ phản ánh kết quả?
-6. **Ràng buộc:** Chỉ ra những bước không được bỏ dù nhóm muốn hoàn tất nhanh, và giải thích vì sao.
-7. **Dữ liệu:** Nếu cycle time giảm nhưng lỗi đặt trùng sau phát hành tăng, bạn sẽ kết luận gì?
-8. **Phân tích nguyên nhân:** Viết ba câu hỏi “tại sao” theo hướng hệ thống, không quy chụp cá nhân.
+1. **Classify:** Find at least two examples each for waiting, handoffs, rework, and partially done work. One situation may belong to multiple categories.
+2. **Define the goal:** Write a minimal end-to-end behavior that creates value and can be demoed.
+3. **Prevent rework:** Write three acceptance criteria, including two people booking the same time slot and an unauthorized user case.
+4. **Draw VSM:** Pick one story and list steps, working time / waiting time. State the start point and Done.
+5. **Choose improvements:** If allowed to try only two changes next Sprint, what do you choose? Which metrics should reflect the outcome?
+6. **Constraints:** Point out steps that must not be skipped even if the team wants to finish fast, and explain why.
+7. **Data:** If cycle time drops yet post-release double-booking errors rise, what would you conclude?
+8. **Root-cause analysis:** Write three system-oriented "why" questions without blaming individuals.
 
-### Hướng giải tham khảo
+### Reference solution guide
 
-**Chờ đợi:** PR chờ reviewer; môi trường test chờ quyền; Developers có thể còn chờ làm rõ quy tắc không trùng lịch. **Bàn giao:** frontend/backend dùng các giả định không khớp; kiểm thử chỉ nhận được thông tin khi quá muộn; phụ thuộc một reviewer duy nhất. **Làm lại:** sửa hợp đồng giao tiếp API; sửa trạng thái lỗi; có thể phải bổ sung kiểm soát đặt trùng khi phát hiện quy tắc muộn. **Việc chưa hoàn tất:** năm rồi thêm hai story cùng mở; nhiều task “90%” nhưng không có Increment đạt DoD.
+**Waiting:** PRs waiting for reviewer; test environment waiting for permissions; Developers possibly still waiting on clarification of no-double-booking rules. **Handoffs:** frontend/backend using mismatched assumptions; testing receiving info too late; reliance on a single reviewer. **Rework:** fixing API communication contracts; fixing error statuses; potentially adding concurrency control once rules are discovered late. **Partially done work:** five plus two more stories open together; many "90%" tasks with no Increment meeting DoD.
 
-**Lát dọc đề xuất:** “Người dùng có quyền xem khung giờ trống, đặt một lịch và nhận xác nhận đúng, trong khi hệ thống không tạo hai lịch cho cùng khung giờ khi không được phép.” Đây là hành vi từ đầu đến cuối, không phải riêng task database hoặc frontend.
+**Suggested vertical slice:** "An authorized user can view open slots, book one appointment, and receive an accurate confirmation, while the system prevents two bookings in the same slot when disallowed." This is end-to-end behavior, not just a database or frontend task.
 
-**Tiêu chí chấp nhận minh họa:**
+**Illustrative acceptance criteria:**
 
 ~~~gherkin
-Feature: Đặt lịch tư vấn hợp lệ
+Feature: Valid consultation booking
 
-Scenario: Khung giờ còn trống
-  Given người dùng đã đăng nhập và có quyền đặt lịch
-  And khung giờ được chọn còn chỗ tại lúc xác nhận
-  When người dùng xác nhận đặt lịch
-  Then hệ thống ghi nhận đúng một lịch hợp lệ
-  And hiển thị xác nhận nhất quán với dữ liệu đã lưu
+Scenario: Time slot is available
+  Given the user is logged in and authorized to book
+  And the chosen slot still has capacity at confirmation time
+  When the user confirms the booking
+  Then the system records exactly one valid booking
+  And displays a confirmation consistent with saved data
 
-Scenario: Hai yêu cầu cạnh tranh cùng khung giờ
-  Given một khung giờ chỉ cho phép một lịch hẹn
-  And hai người dùng đủ quyền cùng xác nhận khung giờ đó
-  When hệ thống xử lý các yêu cầu gần đồng thời
-  Then chỉ một yêu cầu có thể chiếm khung giờ thành công
-  And yêu cầu còn lại nhận thông tin khung giờ không còn chỗ
+Scenario: Two competing requests for the same slot
+  Given a slot allows only one appointment
+  And two authorized users confirm that same slot
+  When the system processes near-concurrent requests
+  Then only one request succeeds in claiming the slot
+  And the other request receives notice that the slot is no longer available
 
-Scenario: Người dùng không có quyền
-  Given một người dùng không được quyền đặt lịch cho tài nguyên đã chọn
-  When người dùng gửi yêu cầu đặt lịch
-  Then hệ thống từ chối theo chính sách
-  And không ghi nhận lịch hẹn trái quyền
+Scenario: Unauthorized user
+  Given a user is not authorized to book for the selected resource
+  When the user submits a booking request
+  Then the system rejects per policy
+  And records no unauthorized appointment
 ~~~
 
-**Hai thử nghiệm cải tiến:** (1) refinement sớm với ví dụ nghiệp vụ cùng frontend/backend/QA và chia lát dọc; (2) giảm WIP và dùng review cùng nhau/đầu mối dự phòng khi Review đầy. Đo thời gian chờ review, cycle time, work item age, số lần sửa do hiểu sai và lỗi sau release.
+**Two improvement experiments:** (1) early refinement with business examples involving frontend/backend/QA and vertical slicing; (2) reduce WIP and use paired reviews / backup reviewers when Review fills up. Measure review wait time, cycle time, work item age, revisions from misunderstanding, and post-release bugs.
 
-**Không được bỏ:** kiểm thử đúng đắn xử lý đồng thời, kiểm tra quyền truy cập, tích hợp thật và điều kiện chất lượng bắt buộc. Nếu phải giảm phạm vi, bỏ bộ lọc nâng cao hoặc tùy chỉnh giao diện trước, **không bỏ tính toàn vẹn lịch hẹn**.
+**Must not skip:** correctness testing for concurrency handling, access-permission checks, real integration, and mandatory quality conditions. If scope must shrink, drop advanced filters or UI customizations first, **never compromise appointment integrity**.
 
-**Diễn giải số đo:** Cycle time giảm nhưng đặt trùng tăng là tín hiệu cải tiến đang đánh đổi chất lượng. Cần xem DoD và kiểm thử có bị hạ hay không; giảm lãng phí đúng nghĩa phải nhìn **toàn hệ thống**, bao gồm tác động người dùng.
+**Metric interpretation:** Falling cycle time with rising double-bookings signals the improvement traded away quality. Check whether DoD and testing were lowered; true waste reduction must look at **the whole system**, including user impact.
 
-## 18. Tự kiểm tra kiến thức
+## 18. Self-check quiz
 
-**Câu 1.** Hai Developers luôn bận, nhưng PR chờ review ba ngày. Đó có thể là lãng phí gì?
+**Q1.** Two Developers are always busy, yet PRs wait three days for review. What waste could this be?
 
-**Đáp án:** Chờ đợi và tồn kho việc chưa hoàn tất; có thể thêm lãng phí bàn giao nếu ngữ cảnh review bị mất. Cần quan sát luồng, không suy từ mức độ bận rộn của cá nhân.
+**Answer:** Waiting and partially done work inventory; possibly handoff waste if review context is lost. Observe the flow rather than inferring from individual busyness.
 
-**Câu 2.** Có nên bỏ kiểm thử tích hợp để giảm cycle time khi rủi ro mất dữ liệu chưa được xử lý không?
+**Q2.** Should integration testing be skipped to cut cycle time when data-loss risk has not been addressed?
 
-**Đáp án:** Không. Kiểm thử là hoạt động bảo vệ chất lượng cần thiết. Nên giảm thời gian chờ kiểm thử và tự động hóa phù hợp, không bỏ kiểm soát bắt buộc.
+**Answer:** No. Testing is a necessary quality-protecting activity. Reduce test waiting time and automate appropriately; do not drop mandatory controls.
 
-**Câu 3.** Một nhóm có 20 ticket In Progress và không có Done. Làm thế nào cải thiện?
+**Q3.** A team has 20 tickets In Progress and zero Done. How to improve?
 
-**Đáp án:** Xem WIP, điểm nghẽn và phụ thuộc; ưu tiên hoàn tất lát có giá trị, giới hạn công việc mới và phối hợp xử lý hàng chờ. Không mặc định mỗi người phải code nhanh hơn.
+**Answer:** Examine WIP, bottlenecks, and dependencies; prioritize finishing a valuable slice, limit new work, and collaborate to clear queues. Do not assume everyone must code faster.
 
-**Câu 4.** Mọi handoff giữa chuyên gia bảo mật và Developers đều là lãng phí?
+**Q4.** Is every handoff between security specialists and Developers waste?
 
-**Đáp án:** Không. Chuyển giao hoặc kiểm soát chuyên môn có thể cần thiết; lãng phí nằm ở chờ, mất ngữ cảnh và vòng lặp không cần thiết. Nên đưa chuyên gia vào sớm và làm rõ tiêu chí.
+**Answer:** No. Transfers or specialist controls can be necessary; waste lies in waiting, lost context, and unnecessary loops. Engage specialists early and clarify criteria.
 
-**Câu 5.** Vì sao 16 giờ hoạt động trên tổng 56 giờ không đồng nghĩa Developers chỉ đạt 28,6% năng suất?
+**Q5.** Why does 16 active hours out of 56 total hours not mean Developers are only 28.6% productive?
 
-**Đáp án:** Đây là tỷ lệ thời gian chủ động trong luồng của một mục, bao gồm hàng chờ giữa các công đoạn; nó không đo nỗ lực hay hiệu quả của từng người. Hơn nữa một số hoạt động chủ động có thể là làm lại.
+**Answer:** That is the ratio of active time within one item's flow, including queues between stages; it does not measure individual effort or effectiveness. Furthermore, some active work may be rework.
 
-**Câu 6.** Nếu một story thay đổi sau khi nhóm thử với người dùng và hiểu đúng nhu cầu hơn, đó luôn là lãng phí làm lại?
+**Q6.** If a story changes after the team tests with users and understands the need better, is that always wasteful rework?
 
-**Đáp án:** Không. Phản hồi tạo ra học hỏi có giá trị; cần phân biệt thay đổi thích ứng hợp lý với lỗi phòng ngừa được từ yêu cầu mơ hồ hoặc tích hợp muộn.
+**Answer:** No. Feedback creates valuable learning; distinguish reasonable adaptive changes from preventable mistakes caused by vague requirements or late integration.
 
-**Câu 7.** Kanban WIP limit có tác dụng gì?
+**Q7.** What does a Kanban WIP limit do?
 
-**Đáp án:** Giúp quản lý số việc đang dở, làm lộ điểm nghẽn và khuyến khích hoàn tất trước khi kéo thêm việc; giới hạn cần phù hợp bối cảnh và có chính sách ngoại lệ.
+**Answer:** Helps manage work in progress, exposes bottlenecks, and encourages finishing before pulling more work; limits should fit context and include exception policies.
 
-**Câu 8.** Tại sao không nên đo thành công Lean chỉ bằng số ticket đóng?
+**Q8.** Why should Lean success not be measured solely by closed ticket count?
 
-**Đáp án:** Số ticket có thể tăng do chia vụn hoặc hạ DoD, trong khi người dùng chưa có giá trị. Cần nhìn thời gian luồng, chất lượng và kết quả sản phẩm.
+**Answer:** Ticket count can rise via over-splitting or lowering DoD while users receive no value. Inspect flow time, quality, and product outcomes.
 
-**Câu 9.** Một bản đồ VSM có ích cần thể hiện những gì?
+**Q9.** What should a useful VSM map show?
 
-**Đáp án:** Ranh giới từ đâu đến đâu, các bước xử lý, điểm chờ, người/nhóm liên quan, thời gian chủ động và thời gian trôi qua, nguyên nhân bị chặn và cơ hội học hỏi.
+**Answer:** Start-to-end boundaries, processing steps, waiting points, involved people/teams, active time and elapsed time, blocking causes, and learning opportunities.
 
-**Câu 10.** Sau hai tuần thử giảm thời gian review, cycle time không cải thiện. Có thể kết luận thử nghiệm hoàn toàn vô ích không?
+**Q10.** After two weeks trying to cut review time, cycle time did not improve. Can we conclude the experiment was completely useless?
 
-**Đáp án:** Chưa đủ cơ sở. Có thể hàng chờ đã chuyển sang Verify, công việc thay đổi, mẫu chưa đủ hoặc cải tiến không tác động nút thắt lớn nhất. Cần đọc dữ liệu và điều chỉnh giả thuyết.
+**Answer:** Insufficient basis. Queues may have shifted to Verify, work types changed, sample was small, or the change did not hit the biggest bottleneck. Read the data and adjust the hypothesis.
 
-## 19. Checklist nhận diện lãng phí trong một nhóm
+## 19. Team checklist for identifying waste
 
-Dùng các câu hỏi sau khi xem bảng công việc hoặc trong một cuộc Retrospective. Không nhất thiết phải trả lời tất cả trong một lần.
+Use these questions when looking at the work board or in a Retrospective. Not all need answering at once.
 
-### Chờ đợi
+### Waiting
 
-- [ ] Có biết story nào đang blocked và vì sao không?
-- [ ] Có bước review/kiểm thử/phê duyệt nào thường tạo hàng chờ lâu?
-- [ ] Người chịu trách nhiệm hoặc cơ chế gỡ phụ thuộc đã rõ chưa?
-- [ ] Nhóm có ưu tiên hoàn tất những mục gần Done trước khi kéo việc mới không?
+- [ ] Do we know which stories are blocked and why?
+- [ ] Do specific review/testing/approval steps regularly build long queues?
+- [ ] Are owners or mechanisms for resolving dependencies clear?
+- [ ] Does the team prioritize finishing near-Done items before pulling new work?
 
-### Bàn giao
+### Handoffs
 
-- [ ] Người nhận có đủ bối cảnh, ví dụ hành vi và tiêu chí hoàn tất không?
-- [ ] Frontend, backend, kiểm thử và vận hành có được trao đổi sớm khi cần?
-- [ ] Có bước bàn giao trung gian nào chỉ chuyển thông điệp chứ không thêm giá trị?
-- [ ] Các kiểm soát bắt buộc đã được thiết kế thuận tiện, không bị bỏ qua?
+- [ ] Do recipients have enough context, behavior examples, and completion criteria?
+- [ ] Do frontend, backend, testing, and operations talk early when needed?
+- [ ] Are there intermediate handoff steps that only relay messages without adding value?
+- [ ] Are mandatory controls designed smoothly so they aren't bypassed?
 
-### Làm lại
+### Rework
 
-- [ ] Những lỗi phổ biến có bị phát hiện quá muộn không?
-- [ ] Acceptance criteria có bao gồm điều kiện đúng đắn và lỗi quan trọng?
-- [ ] Nhóm có tích hợp, chạy test và nhận phản hồi đủ sớm?
-- [ ] Có phân biệt thay đổi vì học hỏi giá trị với sửa do sai sót phòng ngừa được?
+- [ ] Are common bugs detected too late?
+- [ ] Do acceptance criteria cover correctness conditions and critical errors?
+- [ ] Does the team integrate, run tests, and gather feedback early enough?
+- [ ] Are changes from valuable learning distinguished from fixes for preventable mistakes?
 
-### Việc chưa hoàn tất
+### Partially done work
 
-- [ ] Có quá nhiều story cùng In Progress?
-- [ ] Có nhiều PR hoặc nhánh tồn tại lâu chưa được tích hợp?
-- [ ] WIP, work item age và chính sách kéo việc đã được quan sát?
-- [ ] Nhóm có demo được Increment đạt DoD thường xuyên không?
+- [ ] Are too many stories In Progress simultaneously?
+- [ ] Are there long-lived PRs or unintegrated branches?
+- [ ] Are WIP, work item age, and pull policies observed?
+- [ ] Does the team regularly demo Increments meeting DoD?
 
-**Điều kiện thành công của checklist:** Không phải tích vào tất cả các ô bằng mọi giá, mà là xác định **một nút thắt có ảnh hưởng lớn, một thử nghiệm cải tiến và cách kiểm tra kết quả**.
+**Success criterion for the checklist:** Not checking every box at all costs, but identifying **one high-impact bottleneck, one improvement experiment, and how to verify results**.
 
-## 20. Ghi nhớ trọng tâm
+## 20. Key takeaways
 
-- **Lean tối ưu dòng tạo giá trị, không tối đa hóa sự bận rộn của từng người.** Hãy nhìn từ nhu cầu đến hành vi phần mềm có thể sử dụng và phản hồi sau đó.
-- **Chờ đợi** là công việc đứng yên vì hàng chờ, phụ thuộc, quyết định hoặc môi trường; giảm bằng cách hiển thị blocked, quản lý WIP và xử lý nút thắt.
-- **Bàn giao gây lãng phí** khi mất ngữ cảnh và tạo nhiều vòng hỏi lại; giảm bằng cộng tác sớm, tiêu chí rõ và lát dọc đầu cuối, nhưng vẫn giữ kiểm soát cần thiết.
-- **Làm lại** thường tăng khi yêu cầu mơ hồ, tích hợp trễ và kiểm thử dồn cuối; giảm bằng ví dụ nghiệp vụ, feedback sớm, CI, TDD và DoD.
-- **Việc chưa hoàn tất** là tồn kho vô hình: nhiều thay đổi đang dở nhưng chưa tạo giá trị. Giới hạn WIP và **hoàn tất trước khi bắt đầu thêm** giúp giảm dòng chờ.
-- **Bốn dạng lãng phí có thể tạo vòng lặp khuếch đại nhau.** Sửa một bước mà không xem toàn hệ thống dễ chỉ chuyển nút thắt đi nơi khác.
-- **Value Stream Mapping** giúp thấy thời gian chủ động, thời gian chờ và điểm mất ngữ cảnh. Flow efficiency là chỉ số của luồng, không phải KPI cá nhân.
-- **Cycle time, throughput, WIP, work item age, blocked time** cần được định nghĩa nhất quán và đọc cùng chất lượng, phản hồi người dùng.
-- **Scrum, Kanban và XP** có thể hỗ trợ Lean: mục tiêu và Increment, chính sách luồng/WIP, kỹ thuật tích hợp và kiểm thử sớm.
-- **Cải tiến nhỏ, có giả thuyết và đo lường** đáng tin cậy hơn thay đổi quy trình lớn chỉ dựa trên cảm giác.
-- **Không gọi chất lượng, bảo mật, trao đổi hoặc sự nghỉ ngơi là lãng phí mặc định.** Hệ thống giao hàng phải an toàn và bền vững.
+- **Lean optimizes the value stream, not individual busyness.** Look from need through usable software behavior and subsequent feedback.
+- **Waiting** is work sitting idle due to queues, dependencies, decisions, or environments; reduce it by surfacing blocked work, managing WIP, and addressing bottlenecks.
+- **Handoffs cause waste** when context is lost and repeated questioning loops occur; reduce via early collaboration, clear criteria, and end-to-end vertical slices while keeping necessary controls.
+- **Rework** often rises when requirements are vague, integration is late, and testing is pushed to the end; reduce via business examples, early feedback, CI, TDD, and DoD.
+- **Partially done work** is invisible inventory: many in-progress changes not yet creating value. Limiting WIP and **finishing before starting more** shrink queues.
+- **The four wastes can create a self-reinforcing loop.** Fixing one step without seeing the whole system easily shifts bottlenecks elsewhere.
+- **Value Stream Mapping** reveals active time, waiting time, and lost-context points. Flow efficiency is a flow metric, not an individual KPI.
+- **Cycle time, throughput, WIP, work item age, and blocked time** must be defined consistently and read alongside quality and user feedback.
+- **Scrum, Kanban, and XP** can support Lean: goals and Increments, flow/WIP policies, early integration and testing techniques.
+- **Small, hypothesis-driven, measured improvements** are more reliable than sweeping process changes based on gut feel.
+- **Do not treat quality, security, discussion, or rest as waste by default.** Delivery systems must be safe and sustainable.
 
-Khi nhìn một story đang chờ, nhóm Lean không chỉ hỏi **“Ai làm chậm?”** mà hỏi **“Công việc đang bị chặn ở đâu, vì sao, và cách nào giúp đưa giá trị tới người dùng sớm hơn mà vẫn giữ chất lượng?”** Chính sự chuyển đổi góc nhìn đó giúp Agile giao sản phẩm tăng dần, thu phản hồi sớm và cải tiến liên tục.
+When looking at a waiting story, a Lean team does not just ask **"Who slowed down?"** but **"Where is work blocked, why, and how can we get value to users sooner while preserving quality?"** That shift in perspective helps Agile deliver software incrementally, gather early feedback, and improve continuously.

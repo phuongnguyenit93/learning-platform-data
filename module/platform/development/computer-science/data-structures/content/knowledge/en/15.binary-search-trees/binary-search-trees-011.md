@@ -1,37 +1,37 @@
-# Chi phí theo chiều cao và nguy cơ suy biến khi dữ liệu đã có thứ tự
+# Height-Based Cost and Degeneration Risk on Ordered Data
 
-Một cây tìm kiếm nhị phân (Binary Search Tree — BST) có thể tìm khóa nhanh hơn việc quét một danh sách khi cây giữ được chiều cao nhỏ. Nhưng BST cơ bản **không tự cân bằng**. Nếu lần lượt chèn các khóa đã tăng dần, mỗi khóa mới có thể trở thành con phải của khóa trước đó, biến cây thành một chuỗi dài. Khi ấy, tìm kiếm vốn thường được kỳ vọng O(log n) có thể suy giảm thành **O(n)**, còn việc xây cây bằng n lần chèn có thể tốn **O(n²)**.
+A Binary Search Tree (BST) can look up keys faster than scanning a list when the tree stays shallow. However, a basic BST is **not self-balancing**. If keys are inserted sequentially in ascending order, each new key can become the right child of the previous one, turning the tree into a long chain. Then lookup, commonly expected to be O(log n), degrades to **O(n)**, and building the tree via n insertions can cost **O(n²)**.
 
-Điểm quyết định chi phí của BST không chỉ là số nút n, mà là **chiều cao h**. Tìm kiếm, chèn và xóa trên BST cơ bản đi theo một đường từ gốc xuống, nên mỗi thao tác có chi phí **O(h)**. Cây cân bằng có h = O(log n); cây suy biến có h = O(n). Muốn hiệu năng dự đoán được khi dữ liệu có thứ tự hoặc do người dùng kiểm soát, cần chọn chiến lược cân bằng hay cấu trúc có thứ tự phù hợp.
+What determines the cost of a BST is not only the node count n, but the **height h**. Search, insertion, and deletion on a basic BST follow a single path from the root downward, so each operation costs **O(h)**. A balanced tree has h = O(log n); a degenerate tree has h = O(n). To achieve predictable performance when data is ordered or user-controlled, you must choose an appropriate balancing strategy or ordered structure.
 
-Bài thuộc chương **Cây tìm kiếm nhị phân** của mô-đun **COMPUTER_SCIENCE_DATA_STRUCTURES**. Mô-đun xây dựng nền tảng qua **mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị**, đồng thời học bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để chọn cấu trúc phù hợp. Bài này tập trung vào mối liên hệ giữa chiều cao và chi phí, hiện tượng suy biến do thứ tự chèn, các cách giảm rủi ro và giới hạn của từng lựa chọn.
+This lesson belongs to the **Binary Search Trees** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds foundations across **arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs**, while studying invariants, operations, and time/space complexity to select the right structure. This lesson focuses on the relationship between height and cost, degeneration caused by insertion order, ways to mitigate the risk, and the limits of each choice.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phát biểu bất biến BST và giải thích vì sao thao tác tìm kiếm/chèn/xóa chỉ đi theo một đường từ gốc xuống.
-2. Dùng **chiều cao h** để biểu diễn chi phí BST tổng quát thay vì mặc định mọi thao tác là O(log n).
-3. Phân tích vì sao chèn khóa tăng dần hoặc giảm dần vào BST thường tạo cây lệch có h = n−1 cạnh.
-4. Tính tổng số phép so sánh khi xây BST bằng cách chèn tuần tự các khóa đã có thứ tự và suy ra Θ(n²).
-5. Phân biệt trường hợp xấu nhất, trường hợp trung bình và kỳ vọng dưới giả định thứ tự chèn ngẫu nhiên.
-6. Cài đặt BST lặp, đo chiều cao và số phép so sánh mà không dựa vào đệ quy sâu.
-7. Dựng cây cân bằng từ mảng đã sắp xếp trong O(n) khi dữ liệu tĩnh và khóa phân biệt.
-8. Giải thích cách AVL và Red-Black tree dùng phép quay để duy trì chiều cao O(log n).
-9. So sánh BST thường với sorted array, hash map, heap và cây tự cân bằng theo workload.
-10. Chọn cấu trúc phù hợp khi dữ liệu đã có thứ tự, cập nhật liên tục hoặc đầu vào có thể mang tính đối kháng.
+1. State the BST invariant and explain why search/insert/delete follow a single path from the root downward.
+2. Express general BST operation costs in terms of **height h** instead of assuming every operation is O(log n).
+3. Analyze why inserting ascending or descending keys into a plain BST produces a skewed tree of height h = n−1 edges.
+4. Compute total comparisons when building a BST via sequential insertions of ordered keys and derive Θ(n²).
+5. Distinguish worst-case, average-case, and expected complexity under a random insertion order assumption.
+6. Implement an iterative BST and measure height and comparison counts without relying on deep recursion.
+7. Build a balanced tree from a sorted array in O(n) time when data is static and keys are distinct.
+8. Explain how AVL and Red-Black trees use rotations to maintain O(log n) height.
+9. Compare plain BSTs with sorted arrays, hash maps, heaps, and self-balancing trees by workload.
+10. Choose the right structure when input is ordered, continuously updated, or potentially adversarial.
 
-## 2. Bất biến BST và chiều cao cây
+## 2. BST Invariant and Tree Height
 
-### 2.1. Bất biến thứ tự
+### 2.1. Ordering Invariant
 
-Với BST chứa khóa phân biệt, tại mỗi nút có khóa k:
+For a BST with distinct keys, at every node with key k:
 
-- Mọi khóa trong cây con trái đều **nhỏ hơn k**.
-- Mọi khóa trong cây con phải đều **lớn hơn k**.
-- Hai cây con cũng thỏa bất biến BST.
+- Every key in the left subtree is **smaller than k**.
+- Every key in the right subtree is **greater than k**.
+- Both subtrees also satisfy the BST invariant.
 
-Ví dụ:
+Example:
 
 ~~~text
                  50
@@ -41,33 +41,33 @@ Ví dụ:
           20   40  60   80
 ~~~
 
-Bất biến cho phép bỏ qua cả một cây con sau một phép so sánh. Khi tìm khóa x:
+The invariant allows eliminating an entire subtree after a single comparison. When searching for key x:
 
-- Nếu x = k, tìm thấy.
-- Nếu x < k, chỉ cây con trái có thể chứa x.
-- Nếu x > k, chỉ cây con phải có thể chứa x.
+- If x = k, found.
+- If x < k, only the left subtree can contain x.
+- If x > k, only the right subtree can contain x.
 
-Tương tự, khi chèn một khóa chưa tồn tại, ta đi xuống một đường cho tới liên kết con rỗng thích hợp. Khi xóa, ta tìm nút cần xóa theo cùng quy tắc, rồi xử lý tối đa hai cây con tại vị trí đó.
+Similarly, when inserting an absent key, we walk down a single path to the appropriate empty child link. When deleting, we locate the target under the same rule, then handle at most two subtrees at that position.
 
-### 2.2. Định nghĩa chiều cao
+### 2.2. Definition of Height
 
-Trong bài này:
+In this lesson:
 
-- **Độ sâu (depth)** của gốc là 0; mỗi cạnh đi xuống làm độ sâu tăng 1.
-- **Chiều cao h** của cây không rỗng là số cạnh trên đường dài nhất từ gốc tới một lá.
-- Cây rỗng có h = −1 theo quy ước này.
-- Cây chỉ có một nút có h = 0.
+- The **depth** of the root is 0; each edge downward increases depth by 1.
+- The **height h** of a non-empty tree is the number of edges on the longest path from the root to a leaf.
+- An empty tree has h = −1 under this convention.
+- A single-node tree has h = 0.
 
-Với n nút:
+For n nodes:
 
 \[
 0 \le h \le n-1
 \]
 
-đối với cây không rỗng. Cận dưới 0 đạt ở cây một nút; cận trên n−1 đạt khi mọi nút nằm trên một đường duy nhất.
+for a non-empty tree. The lower bound 0 is achieved by a single-node tree; the upper bound n−1 is reached when all nodes lie on a single path.
 
 ~~~text
-Cây cân bằng (n=7, h=2):       Cây lệch (n=4, h=3):
+Balanced tree (n=7, h=2):      Skewed tree (n=4, h=3):
 
           4                    1
         /   \                   \
@@ -78,54 +78,54 @@ Cây cân bằng (n=7, h=2):       Cây lệch (n=4, h=3):
                                      4
 ~~~
 
-Hai cây có cùng kiểu nút và cùng bất biến thứ tự có thể có chiều cao rất khác. BST chỉ đảm bảo **thứ tự khóa**, không tự đảm bảo **hình dạng cân bằng**.
+Two trees with the exact same node type and ordering invariant can have vastly different heights. A BST guarantees **key order**, not **balanced shape**.
 
-### 2.3. Vì sao chiều cao là đại lượng chi phối?
+### 2.3. Why Is Height the Governing Variable?
 
-Một thao tác tìm kiếm bắt đầu ở gốc và mỗi lần so sánh chỉ đi trái hoặc phải. Số nút tối đa được thăm trên một đường là h+1. Vì vậy:
+A search starts at the root and takes either left or right at each comparison. The maximum number of nodes visited along a path is h+1. Hence:
 
 \[
 T_{\text{search}}(n)=O(h).
 \]
 
-Tìm vị trí chèn cũng đi theo một đường và dừng ở liên kết rỗng:
+Finding an insertion slot also follows one path and stops at an empty link:
 
 \[
 T_{\text{insert}}(n)=O(h).
 \]
 
-Xóa cần tìm nút và có thể tìm thêm nút kế tiếp (successor) hoặc tiền nhiệm (predecessor) trong cây con, nhưng tổng số đường đi vẫn bị chặn bởi một hằng số lần chiều cao:
+Deletion locates the node and may also locate a successor or predecessor in a subtree, yet total path length remains bounded by a constant multiple of height:
 
 \[
 T_{\text{delete}}(n)=O(h).
 \]
 
-Do đó, cách viết chính xác và tổng quát là **O(h)**. Chỉ khi biết h = O(log n) mới được kết luận O(log n).
+Therefore, the accurate and general expression is **O(h)**. Only when h = O(log n) is known may you conclude O(log n).
 
-## 3. Cây cân bằng và cây suy biến
+## 3. Balanced Trees and Degenerate Trees
 
-### 3.1. Hình dạng cân bằng
+### 3.1. Balanced Shape
 
-Một cây nhị phân gần cân bằng phân bố các nút trên nhiều nhánh. Số nút có thể tăng theo cấp số nhân theo chiều sâu: ở mức d có tối đa 2^d nút. Vì thế, với cây cân bằng có n nút:
+A nearly balanced binary tree spreads nodes across multiple branches. Node count can grow exponentially with depth: level d holds up to 2^d nodes. Thus, for a balanced tree of n nodes:
 
 \[
 h=O(\log n).
 \]
 
-Ví dụ cây hoàn hảo có 2^(h+1)−1 nút. Khi giải ngược:
+For instance, a perfect binary tree has 2^(h+1)−1 nodes. Solving in reverse:
 
 \[
 h=\log_2(n+1)-1.
 \]
 
-Không phải mọi cây có chiều cao logarithmic đều hoàn hảo; điều quan trọng là chiều cao vẫn bị chặn bởi một hằng số nhân với log n.
+Not every tree with logarithmic height is perfect; what matters is that height remains bounded by a constant multiple of log n.
 
-### 3.2. Cây suy biến
+### 3.2. Degenerate Trees
 
-Một cây suy biến (degenerate BST) có hình dạng gần như danh sách liên kết: mỗi nút chỉ có một con.
+A degenerate BST looks almost like a linked list: every node has only one child.
 
 ~~~text
-BST suy biến:
+Degenerate BST:
 
 10
   \
@@ -138,13 +138,13 @@ BST suy biến:
             50
 ~~~
 
-Với n nút, h = n−1. Tìm khóa ở cuối cây cần đi qua gần n nút; thao tác tìm kiếm, chèn hoặc xóa có thể thành O(n).
+With n nodes, h = n−1. Looking up a key at the end of the tree traverses nearly n nodes; search, insert, or delete can become O(n).
 
-Cây vẫn là BST hợp lệ vì mọi khóa bên phải lớn hơn nút cha. **Hợp lệ về thứ tự không có nghĩa là hiệu quả về chiều cao.**
+The tree is still a valid BST because every right key is greater than its parent. **Ordering validity does not imply height efficiency.**
 
-### 3.3. Suy biến có thể sang trái hoặc sang phải
+### 3.3. Degeneration Can Skew Left or Right
 
-Chèn khóa giảm dần tạo chuỗi con trái:
+Inserting descending keys produces a left-child chain:
 
 ~~~text
 50
@@ -158,34 +158,34 @@ Chèn khóa giảm dần tạo chuỗi con trái:
 10
 ~~~
 
-Chèn khóa tăng dần tạo chuỗi con phải. Cả hai có cùng vấn đề: đường đi dài tuyến tính. Hướng lệch không quan trọng đối với bậc độ phức tạp; số nút trên đường mới là yếu tố quyết định.
+Inserting ascending keys produces a right-child chain. Both suffer the same issue: linear path length. The direction of skew does not matter for complexity order; the number of nodes along the path is what decides.
 
-## 4. Dữ liệu đã có thứ tự làm BST thường suy biến như thế nào?
+## 4. How Does Ordered Data Degenerate a Plain BST?
 
-### 4.1. Chèn tăng dần
+### 4.1. Ascending Insertion
 
-Giả sử bắt đầu cây rỗng và lần lượt chèn:
+Suppose we start with an empty tree and insert sequentially:
 
 ~~~python
 values = [10, 20, 30, 40, 50]
 ~~~
 
-Mỗi giá trị mới lớn hơn mọi giá trị đã chèn. Vì vậy, khi đi từ gốc, ta luôn rẽ phải cho tới nút cuối hiện tại:
+Each new value is larger than every value already inserted. Therefore, starting from the root, we always turn right until reaching the current last node:
 
 ~~~text
-Sau 10:       10
+After 10:     10
 
-Sau 20:       10
+After 20:     10
                 \
                  20
 
-Sau 30:       10
+After 30:     10
                 \
                  20
                    \
                     30
 
-Sau 40:       10
+After 40:     10
                 \
                  20
                    \
@@ -194,45 +194,45 @@ Sau 40:       10
                        40
 ~~~
 
-Sau n lần chèn, cây có n nút trên một đường, chiều cao h=n−1.
+After n insertions, the tree has n nodes along one path, height h=n−1.
 
-### 4.2. Chèn giảm dần
+### 4.2. Descending Insertion
 
-Với:
+With:
 
 ~~~python
 values = [50, 40, 30, 20, 10]
 ~~~
 
-mọi khóa mới nhỏ hơn gốc hiện tại, nên ta luôn đi trái. Kết quả cũng là một chuỗi dài n nút.
+every new key is smaller than the current path, so we always go left. The result is likewise a chain of n nodes.
 
-### 4.3. Dãy gần có thứ tự cũng có thể gây mất cân bằng
+### 4.3. Nearly Sorted Sequences Can Also Cause Imbalance
 
-Không cần dữ liệu tăng dần hoàn toàn mới có nguy cơ. Nếu phần lớn khóa được chèn theo thứ tự tăng, một số ít phần tử chen ngang có thể chỉ tạo nhánh nhỏ mà không khôi phục chiều cao logarithmic.
+Data does not have to be strictly sorted to pose a risk. If most keys arrive in ascending order, a few out-of-order elements only form small side branches without restoring logarithmic height.
 
-Ví dụ:
+Example:
 
 ~~~python
 values = [10, 20, 30, 40, 50, 15, 25]
 ~~~
 
-Các khóa 15 và 25 tạo thêm nhánh, nhưng hình dạng cây vẫn có thể cao hơn nhiều so với cây cân bằng cùng số nút. Phân tích hiệu năng nên dựa trên **chiều cao thực tế hoặc bảo đảm của cấu trúc**, không chỉ nhìn số lượng vài phần tử lệch.
+Keys 15 and 25 add side branches, yet the tree remains much taller than a balanced tree with the same node count. Performance analysis should rely on **actual height or structural guarantees**, not merely the presence of a few interleaved items.
 
-## 5. Tổng chi phí xây BST bằng các lần chèn
+## 5. Total Cost of Building a BST via Insertions
 
-### 5.1. Một phép chèn có thể cần nhiều phép so sánh
+### 5.1. One Insertion Can Require Many Comparisons
 
-Khi chèn khóa thứ i vào cây đã có i−1 nút, chi phí là số nút trên đường tìm vị trí chèn. Với dãy tăng dần, các đường đi có độ dài:
+When inserting the i-th key into a tree that already has i−1 nodes, the cost is the number of nodes on the path to the insertion slot. For an ascending sequence, path lengths are:
 
 ~~~text
-Chèn 10: 0 phép so sánh
-Chèn 20: 1 phép so sánh
-Chèn 30: 2 phép so sánh
-Chèn 40: 3 phép so sánh
-Chèn 50: 4 phép so sánh
+Insert 10: 0 comparisons
+Insert 20: 1 comparison
+Insert 30: 2 comparisons
+Insert 40: 3 comparisons
+Insert 50: 4 comparisons
 ~~~
 
-Tổng:
+Total:
 
 \[
 0+1+2+\cdots+(n-1)
@@ -240,23 +240,23 @@ Tổng:
 =\Theta(n^2).
 \]
 
-Vì vậy, xây BST thường bằng cách chèn n khóa đã sắp xếp có thời gian **Θ(n²)** trong trường hợp này.
+Thus, building a plain BST by inserting n sorted keys takes **Θ(n²)** time in this case.
 
-### 5.2. Không chỉ riêng thao tác tìm kiếm bị chậm
+### 5.2. Not Only Search Slows Down
 
-Khi cây đã lệch:
+Once a tree is skewed:
 
-- Tìm một khóa ở cuối đường có thể O(n).
-- Chèn khóa mới ở cuối có thể O(n).
-- Xóa một khóa ở cuối có thể O(n).
-- Tìm min/max có thể O(n) nếu phải đi tới nút trái/phải sâu nhất.
-- Duyệt inorder vẫn O(n), nhưng độ sâu đệ quy của phiên bản recursive có thể O(n).
+- Finding a key at the end of the path can take O(n).
+- Inserting a new key at the end can take O(n).
+- Deleting a key at the end can take O(n).
+- Finding min/max can take O(n) if walking to the deepest left/right node.
+- Inorder traversal still takes O(n), yet recursion depth of a recursive version can reach O(n).
 
-Cấu trúc vẫn trả kết quả đúng; vấn đề là chi phí không còn gần logarithmic.
+The structure still returns correct answers; the issue is that cost is no longer close to logarithmic.
 
-### 5.3. Bảng so sánh theo hình dạng
+### 5.3. Comparison Table by Shape
 
-| Thao tác | BST cân bằng, h=O(log n) | BST suy biến, h=O(n) |
+| Operation | Balanced BST, h=O(log n) | Degenerate BST, h=O(n) |
 | --- | --- | --- |
 | Search | O(log n) | O(n) |
 | Insert | O(log n) | O(n) |
@@ -266,13 +266,13 @@ Cấu trúc vẫn trả kết quả đúng; vấn đề là chi phí không còn
 | Inorder traversal | O(n) | O(n) |
 | Recursive stack | O(log n) | O(n) |
 
-Duyệt inorder phải thăm tất cả n nút nên O(n) ở cả hai hình dạng. Cân bằng không làm một lần duyệt toàn bộ trở thành O(log n); nó chủ yếu cải thiện những thao tác đi theo đường tìm kiếm.
+Inorder traversal must visit all n nodes, so it is O(n) for both shapes. Balancing does not make a full traversal O(log n); it primarily improves operations that follow a search path.
 
-## 6. Cài đặt BST cơ bản để quan sát số phép so sánh
+## 6. Implementing a Basic BST to Observe Comparison Counts
 
-Đoạn mã sau dùng BST không tự cân bằng và **bỏ qua khóa trùng**. Mục tiêu là quan sát chi phí đường đi, không phải thay thế một thư viện ordered map sản xuất.
+The snippet below uses a non-self-balancing BST and **ignores duplicate keys**. The goal is observing path cost, not replacing a production ordered-map library.
 
-### 6.1. Node và insert có đếm so sánh
+### 6.1. Node and Comparison-Counting `insert`
 
 ~~~python
 from dataclasses import dataclass
@@ -286,7 +286,7 @@ class Node:
 
 
 def insert_counted(root, key):
-    """Chèn khóa phân biệt; trả (root, số lần so sánh khóa)."""
+    """Insert distinct key; return (root, key comparison count)."""
     if root is None:
         return Node(key), 0
 
@@ -297,7 +297,7 @@ def insert_counted(root, key):
         comparisons += 1
 
         if key == current.key:
-            # Chính sách: không chèn bản sao khóa.
+            # Policy: do not insert duplicate keys.
             return root, comparisons
 
         if key < current.key:
@@ -312,7 +312,7 @@ def insert_counted(root, key):
             current = current.right
 ~~~
 
-### 6.2. Xây cây và đếm tổng phép so sánh
+### 6.2. Building the Tree and Summing Total Comparisons
 
 ~~~python
 def build_bst(values):
@@ -332,9 +332,9 @@ root, count = build_bst(ascending)
 assert count == 10
 ~~~
 
-Với 5 khóa tăng dần, phép so sánh lần lượt là 0, 1, 2, 3, 4, tổng bằng 10. Công thức tổng quát là n(n−1)/2 khi chèn n khóa phân biệt tăng dần vào cây rỗng theo đúng thứ tự đó.
+For 5 ascending keys, comparisons are 0, 1, 2, 3, 4, summing to 10. The general formula is `n(n−1)/2` when inserting n distinct ascending keys into an empty tree in that exact order.
 
-### 6.3. Tìm kiếm có đếm số phép so sánh
+### 6.3. Comparison-Counting Lookup
 
 ~~~python
 def search_counted(root, target):
@@ -361,11 +361,11 @@ assert found is not None
 assert search_comparisons == 5
 ~~~
 
-Tìm 50 trong chuỗi 10→20→30→40→50 phải kiểm tra cả năm nút. Trong cây cân bằng cùng năm khóa, đường đi tới một nút có thể ngắn hơn đáng kể.
+Finding 50 in the chain 10→20→30→40→50 checks all five nodes. In a balanced tree with the same five keys, the path to any node can be noticeably shorter.
 
-## 7. Đo chiều cao mà không dùng đệ quy
+## 7. Measuring Height Without Recursion
 
-Một cách phổ biến để đo chiều cao là đệ quy:
+A common way to measure height is recursive:
 
 ~~~python
 def height_recursive(root):
@@ -377,7 +377,7 @@ def height_recursive(root):
     )
 ~~~
 
-Công thức đúng theo quy ước chiều cao tính bằng cạnh, nhưng trên cây suy biến lớn, đệ quy có thể vượt giới hạn call stack của Python. Có thể đo bằng stack tường minh:
+The formula is accurate under the edge-counting height convention, yet on a large degenerate tree, recursion can exceed Python's call stack limit. We can measure using an explicit stack:
 
 ~~~python
 def height_iterative(root):
@@ -403,53 +403,53 @@ assert height_iterative(root) == 4
 assert height_iterative(None) == -1
 ~~~
 
-Hàm trên duyệt tất cả n nút nên O(n) thời gian. Stack tường minh có thể chứa các nút chờ xử lý; bộ nhớ phụ phụ thuộc hình dạng cây và trong trường hợp xấu có thể O(n). Mục tiêu ở đây là tránh **độ sâu lời gọi hàm**, không phải biến mọi phép đo chiều cao thành O(1) bộ nhớ.
+This function traverses all n nodes, taking O(n) time. The explicit stack holds pending nodes; auxiliary space depends on tree shape and can reach O(n) in the worst case. The aim here is avoiding **function call depth**, not turning every height measurement into O(1) space.
 
-Một cách khác là BFS theo tầng, đếm số tầng rồi trừ 1 theo quy ước cạnh; queue có bộ nhớ O(W), với W là độ rộng lớn nhất.
+Another approach is level-order BFS, counting levels and subtracting 1 for the edge convention; the queue takes O(W) memory, where W is the maximum width.
 
-## 8. Thứ tự chèn ngẫu nhiên có giúp không?
+## 8. Does Random Insertion Order Help?
 
-### 8.1. Cây tìm kiếm ngẫu nhiên
+### 8.1. Random Search Trees
 
-Nếu các khóa phân biệt và thứ tự chèn là một **hoán vị ngẫu nhiên** của tập khóa, BST thường có chiều cao kỳ vọng O(log n). Trực giác là mỗi khóa có cơ hội trở thành gốc của các đoạn khóa, khiến cây ít có khả năng liên tục lệch về một phía như thứ tự tăng dần cố định.
+If keys are distinct and insertion order is a **random permutation** of the key set, a BST typically has expected height O(log n). Intuitively, every key has a chance to become the root of subranges, making the tree unlikely to lean continuously to one side like a fixed ascending order.
 
-Trong mô hình ngẫu nhiên lý tưởng, chi phí tìm kiếm thành công trung bình và chiều cao kỳ vọng có bậc logarithmic. Nhưng đây là **kỳ vọng theo phân phối thứ tự chèn**, không phải bảo đảm worst-case cho từng cây.
+Under an idealized random model, average successful search cost and expected height are logarithmic. However, this is an **expectation over insertion-order distributions**, not a worst-case guarantee for any specific tree.
 
-### 8.2. Randomize thứ tự chèn không phải giải pháp bảo đảm
+### 8.2. Randomizing Insertion Order Is Not a Guarantee
 
-Có những giới hạn:
+There are limitations:
 
-- Dữ liệu đầu vào có thể bị người khác kiểm soát hoặc thứ tự ngẫu nhiên không thực sự độc lập.
-- Một hoán vị ngẫu nhiên vẫn có thể tạo cây lệch với xác suất nhỏ.
-- Sau nhiều lần chèn/xóa, hình dạng cây có thể không còn tương ứng với mô hình một hoán vị ngẫu nhiên đơn giản.
-- Việc xáo trộn có thể tốn O(n) thời gian và bộ nhớ, và không phù hợp nếu dữ liệu phải được xử lý trực tuyến.
+- Input data may be user-controlled, or random ordering may not be truly independent.
+- A random permutation can still produce a skewed tree with small probability.
+- After many insertions and deletions, tree shape may no longer match the simple random-permutation model.
+- Shuffling can take O(n) time and memory, and does not work when data must be processed online.
 
-Vì vậy, randomize thứ tự có thể cải thiện **kỳ vọng**, nhưng nếu cần giới hạn O(log n) trong trường hợp xấu nhất, hãy dùng cấu trúc tự cân bằng.
+Therefore, randomizing order can improve **expected** behavior, yet if worst-case O(log n) bounds are required, use a self-balancing structure.
 
-### 8.3. Khi nào random insertion phù hợp?
+### 8.3. When Is Random Insertion Acceptable?
 
-Có thể chấp nhận BST thường khi:
+A plain BST can be acceptable when:
 
-- Dữ liệu nhỏ và ít thay đổi.
-- Thứ tự chèn được xáo trộn độc lập, không do đối thủ kiểm soát.
-- Ứng dụng chấp nhận hiệu năng kỳ vọng thay vì worst-case.
-- Việc triển khai cây tự cân bằng không cần thiết so với chi phí vận hành.
+- Data is small and rarely changes.
+- Insertion order is independently shuffled and not controlled by an adversary.
+- The application accepts expected performance instead of worst-case guarantees.
+- Implementing a self-balancing tree is unnecessary relative to operational cost.
 
-Nếu yêu cầu độ trễ ổn định, workload lớn hoặc đầu vào không tin cậy, đừng dựa vào may mắn của thứ tự chèn.
+If stable latency, large workloads, or untrusted inputs are involved, do not rely on luck in insertion order.
 
-## 9. Dựng cây cân bằng từ mảng đã sắp xếp
+## 9. Building a Balanced Tree from a Sorted Array
 
-Nếu dữ liệu **tĩnh**, đã sắp xếp và khóa phân biệt, ta có thể chọn phần tử giữa làm gốc rồi đệ quy dựng hai nửa. Cách này tạo cây có chiều cao O(log n) trong O(n) thời gian.
+If data is **static**, already sorted, and keys are distinct, we can pick the middle element as the root and recursively build both halves. This produces a tree of height O(log n) in O(n) time.
 
-### 9.1. Ý tưởng chia đôi
+### 9.1. Halving Idea
 
-Với:
+Given:
 
 ~~~text
 [10, 20, 30, 40, 50, 60, 70]
 ~~~
 
-chọn 40 làm gốc:
+pick 40 as root:
 
 ~~~text
           40
@@ -459,16 +459,16 @@ chọn 40 làm gốc:
    10   30  50   70
 ~~~
 
-Mỗi cây con chứa khoảng một nửa số phần tử. Chiều cao có bậc O(log n).
+Each subtree holds roughly half the elements. Height is O(log n).
 
-### 9.2. Mã Python
+### 9.2. Python Code
 
 ~~~python
 def build_balanced_from_sorted(values):
-    """Dựng BST cân bằng từ list tăng nghiêm ngặt, không sửa list đầu vào."""
+    """Build a balanced BST from a strictly increasing list without mutating input."""
     if any(values[i] >= values[i + 1]
            for i in range(len(values) - 1)):
-        raise ValueError("Đầu vào phải tăng nghiêm ngặt")
+        raise ValueError("Input must be strictly increasing")
 
     def build(left, right):
         if left >= right:
@@ -489,48 +489,48 @@ balanced = build_balanced_from_sorted(sorted_values)
 assert height_iterative(balanced) == 2
 ~~~
 
-### 9.3. Vì sao tổng thời gian là O(n), không phải O(n log n)?
+### 9.3. Why Is Total Time O(n) Instead of O(n log n)?
 
-Mỗi nút được tạo đúng một lần và mỗi lời gọi xử lý một đoạn. Công việc ngoài hai lời gọi đệ quy là O(1): tính midpoint, tạo node và nối hai con.
+Each node is created once and each call handles one slice. Work outside the two recursive calls is O(1): compute midpoint, allocate node, and attach two children.
 
-Ta có truy hồi:
+The recurrence is:
 
 \[
 T(n)=2T(n/2)+O(1)=O(n).
 \]
 
-Cây kết quả có n nút, nên riêng việc tạo n nút đã cần Ω(n); do đó thời gian là **Θ(n)**.
+The resulting tree has n nodes, so creating n nodes already requires Ω(n); hence time complexity is **Θ(n)**.
 
-### 9.4. Hạn chế
+### 9.4. Limitations
 
-- Chỉ thích hợp khi dữ liệu có sẵn và không cần cập nhật thường xuyên.
-- Đầu vào phải được sắp xếp theo đúng comparator và phải xử lý chính sách khóa trùng.
-- Sau khi chèn/xóa tùy ý, cây có thể mất cân bằng vì đây không phải cấu trúc tự cân bằng.
-- Hàm dựng dùng đệ quy nhưng độ sâu chỉ O(log n) khi chia đôi đúng, nên ít rủi ro hơn cây lệch.
+- Suitable only when data is already available and does not update frequently.
+- Input must be sorted under the right comparator and duplicate-key policy must be handled.
+- After arbitrary subsequent insertions/deletions, the tree can lose balance because it is not self-balancing.
+- The builder uses recursion, though depth is only O(log n) when halving properly, making it far safer than skewed trees.
 
-## 10. Cây tự cân bằng: AVL và Red-Black tree
+## 10. Self-Balancing Trees: AVL and Red-Black Trees
 
-Để duy trì thao tác O(log n) ngay cả khi chèn theo thứ tự tăng dần, có thể dùng BST tự cân bằng. Hai họ phổ biến là **AVL tree** và **Red-Black tree**.
+To sustain O(log n) operations even when inserting in ascending order, use a self-balancing BST. Two popular families are **AVL trees** and **Red-Black trees**.
 
-### 10.1. AVL tree
+### 10.1. AVL Trees
 
-AVL duy trì chênh lệch chiều cao hai cây con của mỗi nút trong một giới hạn nhỏ, thường biểu diễn bằng **balance factor**:
+AVL keeps the height difference between each node's two subtrees within a tight bound, typically expressed as a **balance factor**:
 
 \[
 BF(node)=height(left)-height(right).
 \]
 
-Theo quy ước thường dùng, mỗi nút phải có BF thuộc \{-1,0,1\}. Khi chèn hoặc xóa làm mất cân bằng, cây thực hiện một hoặc hai **phép quay (rotation)** để phục hồi điều kiện.
+Under the standard convention, every node must have BF in `{-1,0,1}`. When an insertion or deletion breaks balance, the tree performs one or two **rotations** to restore the condition.
 
-Các trường hợp kinh điển:
+Classic cases:
 
-- **LL:** lệch trái ở cây con trái → quay phải.
-- **RR:** lệch phải ở cây con phải → quay trái.
-- **LR:** lệch phải trong cây con trái → quay trái tại con, rồi quay phải tại nút.
-- **RL:** lệch trái trong cây con phải → quay phải tại con, rồi quay trái tại nút.
+- **LL:** left-heavy in left subtree → right rotation.
+- **RR:** right-heavy in right subtree → left rotation.
+- **LR:** right-heavy inside left subtree → left rotation on child, then right rotation on node.
+- **RL:** left-heavy inside right subtree → right rotation on child, then left rotation on node.
 
 ~~~text
-Quay trái tại x:
+Left rotation at x:
 
        x                         y
       / \                       / \
@@ -539,19 +539,19 @@ Quay trái tại x:
        B   C                 A   B
 ~~~
 
-Phép quay thay đổi liên kết nhưng **bảo toàn thứ tự inorder**, vì mọi khóa trong A < x < B < y < C theo bất biến trước và sau phép quay.
+Rotations rearrange links yet **preserve inorder order**, because all keys satisfy A < x < B < y < C under the invariant both before and after the rotation.
 
-AVL thường giữ cây thấp chặt hơn, có thể hữu ích khi truy vấn nhiều; chi phí cập nhật cần duy trì balance factor và quay khi cần.
+AVL tends to keep trees more tightly balanced, which can benefit read-heavy workloads; update cost includes maintaining balance factors and rotating when needed.
 
-### 10.2. Red-Black tree
+### 10.2. Red-Black Trees
 
-Red-Black tree gán màu đỏ/đen cho nút và duy trì một tập quy tắc về màu, đường đi từ gốc tới lá và quan hệ cha–con. Các quy tắc bảo đảm chiều cao cây là O(log n), dù không cân bằng chặt như AVL.
+Red-Black trees color each node red or black and maintain rules on colors, root-to-leaf paths, and parent–child relationships. These rules guarantee tree height is O(log n), though not as tightly balanced as AVL.
 
-Sau chèn/xóa, cấu trúc sửa màu và thực hiện rotation để phục hồi bất biến. Nhiều thư viện ordered map/set dùng biến thể cây đỏ–đen vì hỗ trợ tìm kiếm, chèn, xóa, predecessor/successor và duyệt theo thứ tự với cận logarithmic.
+After insert/delete, the structure recolors nodes and performs rotations to restore invariants. Many ordered map/set libraries use red-black tree variants because they support lookup, insert, delete, predecessor/successor, and ordered traversal with logarithmic bounds.
 
-### 10.3. Tại sao rotation không làm mất BST?
+### 10.3. Why Do Rotations Not Break the BST Property?
 
-Xét cây con:
+Consider the subtree:
 
 ~~~text
        x
@@ -561,15 +561,15 @@ Xét cây con:
        B   C
 ~~~
 
-Điều kiện BST cho biết:
+The BST condition gives:
 
 \[
 A < x < B < y < C
 \]
 
-(theo nghĩa mọi khóa trong vùng tương ứng đều thỏa thứ tự).
+(meaning every key in the corresponding region satisfies the ordering).
 
-Sau quay trái:
+After a left rotation:
 
 ~~~text
          y
@@ -579,19 +579,19 @@ Sau quay trái:
      A   B
 ~~~
 
-Thứ tự inorder vẫn là:
+The inorder sequence remains:
 
 ~~~text
 A, x, B, y, C
 ~~~
 
-Vì vậy rotation có thể sửa chiều cao mà không làm thay đổi quan hệ thứ tự của các khóa.
+Thus, rotations can adjust height without changing the relative ordering of any keys.
 
-### 10.4. Bảo đảm độ phức tạp
+### 10.4. Complexity Guarantees
 
-Với AVL hoặc Red-Black tree đúng triển khai:
+For properly implemented AVL or Red-Black trees:
 
-| Thao tác | Cận thời gian |
+| Operation | Time bound |
 | --- | --- |
 | Search | O(log n) worst-case |
 | Insert | O(log n) worst-case |
@@ -600,42 +600,42 @@ Với AVL hoặc Red-Black tree đúng triển khai:
 | Predecessor/successor | O(log n) worst-case |
 | Inorder traversal | O(n) |
 
-Điểm khác biệt quan trọng là cận logarithmic không phụ thuộc vào việc đầu vào được chèn tăng dần hay giảm dần. Cấu trúc **chủ động duy trì bất biến cân bằng**.
+The key difference is that the logarithmic bound does not depend on whether input arrives ascending or descending. The structure **actively maintains its balancing invariant**.
 
-## 11. Cấu trúc thay thế khi dữ liệu có thứ tự
+## 11. Alternative Structures for Ordered Data
 
-Không phải lúc nào cũng cần BST tự cân bằng. Chọn theo số lần đọc, cập nhật và kiểu truy vấn.
+A self-balancing BST is not always necessary. Choose based on read frequency, update rate, and query patterns.
 
-| Cấu trúc | Tra khóa chính xác | Tìm cận/lân cận | Chèn/xóa | Khi phù hợp |
+| Structure | Exact key lookup | Bound/neighbor lookup | Insert/delete | When appropriate |
 | --- | --- | --- | --- | --- |
-| BST thường | O(h) | O(h) | O(h) | Dạy nguyên lý, dữ liệu nhỏ hoặc thứ tự thuận lợi |
-| AVL / Red-Black | O(log n) | O(log n) | O(log n) | Cần ordered set/map và cận worst-case |
-| Mảng đã sắp xếp | O(log n) | O(log n) | O(n) | Dữ liệu tĩnh, đọc nhiều |
-| Hash map | O(1) kỳ vọng | Không có cận theo thứ tự trực tiếp | O(1) kỳ vọng/khấu hao | Tra chính xác theo khóa |
-| Heap | Không phù hợp tìm tùy khóa | Chỉ lấy min/max toàn cục | O(log n) thêm/lấy | Ưu tiên cực trị hiện tại |
-| B-tree / B+ tree | O(log n) theo số mức cây | Có truy vấn thứ tự/range | O(log n) theo số mức | Dữ liệu lớn, lưu trên đĩa hoặc database |
+| Plain BST | O(h) | O(h) | O(h) | Teaching principles, small data, or favorable order |
+| AVL / Red-Black | O(log n) | O(log n) | O(log n) | Need ordered set/map and worst-case bounds |
+| Sorted array | O(log n) | O(log n) | O(n) | Static data, read-heavy |
+| Hash map | Expected O(1) | No direct ordered bounds | Expected/amortized O(1) | Exact lookup by key |
+| Heap | Unsuitable for arbitrary lookup | Only global min/max | O(log n) push/pop | Prioritizing current extremum |
+| B-tree / B+ tree | O(log n) by tree levels | Ordered/range queries | O(log n) by tree levels | Large data, disk storage, or databases |
 
-### 11.1. Mảng đã sắp xếp
+### 11.1. Sorted Arrays
 
-Nếu dữ liệu tĩnh, binary search tìm khóa/cận trong O(log n). Tuy nhiên chèn một phần tử vào giữa cần dịch O(n) phần tử. Với workload gần như chỉ đọc, mảng có thể nhanh nhờ locality bộ nhớ và overhead thấp.
+If data is static, binary search finds keys/bounds in O(log n). However, inserting in the middle requires shifting O(n) elements. For mostly read-only workloads, arrays can be fast due to memory locality and low overhead.
 
-### 11.2. Hash map
+### 11.2. Hash Maps
 
-Hash map rất tốt cho truy vấn **bằng khóa chính xác**, nhưng không giữ thứ tự khóa. Nếu cần predecessor, successor hoặc mọi khóa trong khoảng, phải xây thêm chỉ mục có thứ tự hoặc dùng ordered map.
+Hash maps excel at **exact-key** queries, yet do not maintain key order. If predecessor, successor, or range queries are needed, you must build an extra ordered index or use an ordered map.
 
-### 11.3. Heap
+### 11.3. Heaps
 
-Heap chỉ bảo đảm phần tử min/max nằm ở gốc (tùy loại heap), không bảo đảm toàn bộ cây con trái nhỏ hơn cây con phải theo kiểu BST. Tìm một khóa tùy ý hoặc floor/ceil không thể dựa vào heap property để đi một nhánh duy nhất.
+Heaps guarantee only that the min/max element sits at the root (depending on heap type); they do not ensure the entire left subtree is smaller than the right subtree like a BST. Searching for an arbitrary key or floor/ceil cannot rely on the heap property to follow a single branch.
 
-### 11.4. B-tree và B+ tree
+### 11.4. B-Trees and B+ Trees
 
-B-tree/B+ tree có nhiều khóa trên mỗi nút, giảm số lần truy cập mức cây và phù hợp với bộ nhớ ngoài. Cơ sở dữ liệu thường dùng B-tree family để hỗ trợ index có thứ tự và range scan. Đây là lựa chọn khi dữ liệu lớn hơn RAM hoặc chi phí I/O chi phối, thay vì chỉ tối ưu số phép so sánh trong bộ nhớ.
+B-trees/B+ trees store multiple keys per node, reducing the number of tree-level accesses and suiting external storage. Databases commonly use the B-tree family for ordered indices and range scans. These are the right choice when data exceeds RAM or I/O cost dominates, rather than optimizing only in-memory comparisons.
 
-## 12. Chiều cao ảnh hưởng tới bộ nhớ và đệ quy
+## 12. How Height Affects Memory and Recursion
 
-### 12.1. Đệ quy dùng call stack theo chiều cao
+### 12.1. Recursion Uses Call Stack Proportional to Height
 
-Một hàm search recursive:
+A recursive search function:
 
 ~~~python
 def search_recursive(root, target):
@@ -648,9 +648,9 @@ def search_recursive(root, target):
     return search_recursive(root.right, target)
 ~~~
 
-Số lời gọi lồng nhau tối đa O(h). Với cây cân bằng, O(log n); cây lệch, O(n). Python có giới hạn recursion, nên dữ liệu lớn có thể gây `RecursionError` ngay cả khi thuật toán đúng về mặt logic.
+Maximum nested calls are O(h). For balanced trees, O(log n); for skewed trees, O(n). Python enforces a recursion limit, so large inputs can trigger `RecursionError` even when the algorithm is logically sound.
 
-### 12.2. Phiên bản lặp dùng O(1) bộ nhớ phụ
+### 12.2. Iterative Version Uses O(1) Auxiliary Space
 
 ~~~python
 def search_iterative(root, target):
@@ -667,11 +667,11 @@ def search_iterative(root, target):
     return None
 ~~~
 
-Phiên bản này không tạo call stack theo h; nó dùng O(1) bộ nhớ phụ và O(h) thời gian. Nó không cải thiện số nút phải đi qua, nhưng tránh giới hạn đệ quy.
+This version creates no call stack proportional to h; it uses O(1) auxiliary space and O(h) time. It does not reduce the number of nodes visited, yet avoids recursion limits.
 
-### 12.3. Đệ quy trong inorder traversal
+### 12.3. Recursion in Inorder Traversal
 
-Duyệt inorder recursive trên cây lệch có độ sâu gọi O(n). Nếu chỉ cần xuất toàn bộ khóa, có thể dùng stack tường minh:
+Recursive inorder on a skewed tree has call depth O(n). To emit all keys safely, use an explicit stack:
 
 ~~~python
 def inorder_iterative(root):
@@ -691,18 +691,18 @@ def inorder_iterative(root):
     return result
 ~~~
 
-Thời gian O(n), bộ nhớ stack O(h) ở cận điển hình theo đường đi; với cây lệch, O(n). Cách lặp tránh giới hạn call stack của ngôn ngữ nhưng không làm mất nhu cầu lưu các nút đang chờ.
+Time is O(n), and stack space is typically O(h) along the path; on skewed trees, O(n). Iteration avoids language call-stack limits while still needing space to remember pending nodes.
 
-## 13. Tác động của thứ tự chèn tới tìm kiếm trung bình
+## 13. Impact of Insertion Order on Average Search Cost
 
-Với cây lệch tăng dần có n khóa:
+For an ascending-skewed tree with n keys:
 
-- Khóa gốc cần 1 lần kiểm tra.
-- Khóa thứ hai trên đường cần 2 lần.
+- Root key takes 1 check.
+- Second key along path takes 2 checks.
 - ...
-- Khóa cuối cần n lần.
+- Last key takes n checks.
 
-Nếu chọn ngẫu nhiên đều một trong n khóa đã lưu, số lần so sánh trung bình trong ví dụ chuỗi là:
+If one of the n stored keys is chosen uniformly at random, the average number of comparisons in this chain example is:
 
 \[
 \frac{1+2+\cdots+n}{n}
@@ -710,33 +710,33 @@ Nếu chọn ngẫu nhiên đều một trong n khóa đã lưu, số lần so s
 =\Theta(n).
 \]
 
-Trong một cây cân bằng, độ sâu trung bình của nút thường O(log n), nên số phép so sánh trung bình có bậc logarithmic.
+In a balanced tree, average node depth is typically O(log n), so average comparison count is logarithmic.
 
-Cần phân biệt:
+Distinguish three concepts:
 
-- **Trung bình trên các khóa truy vấn** của một cây cố định.
-- **Kỳ vọng trên các thứ tự chèn** tạo ra cây khác nhau.
-- **Worst-case** trên mọi thứ tự chèn hợp lệ.
+- **Average over queried keys** for one fixed tree.
+- **Expectation over insertion orders** producing different trees.
+- **Worst-case** across all valid insertion orders.
 
-Ba đại lượng này trả lời ba câu hỏi khác nhau. Không thể lấy một kết quả kỳ vọng của random BST để cam kết mọi cây do dữ liệu thực tế tạo ra đều cân bằng.
+These three metrics answer three different questions. You cannot take an expected result for random BSTs and promise that every tree built from real data will stay balanced.
 
-## 14. Khóa trùng và thứ tự chèn
+## 14. Duplicate Keys and Insertion Order
 
-Nếu khóa trùng được phép, hình dạng cây còn phụ thuộc **chính sách xử lý trùng**:
+If duplicate keys are allowed, tree shape also depends on the **duplicate-handling policy**:
 
-- Bỏ qua bản sao: số nút chỉ tăng khi có khóa mới.
-- Ghi đè giá trị tại nút có khóa bằng: vẫn một nút cho mỗi khóa.
-- Đưa khóa bằng luôn sang phải: nhiều bản sao có thể tạo chuỗi dài, nhất là khi toàn bộ đầu vào bằng nhau.
-- Lưu bucket các giá trị tại một nút: cây sắp theo khóa phân biệt, bucket quản lý các bản ghi cùng khóa.
-- Dùng composite key như `(key, unique_id)`: biến các bản ghi thành khóa có thứ tự phân biệt.
+- Ignore duplicates: node count grows only on new keys.
+- Overwrite value at equal-key node: still one node per key.
+- Always route equal keys right: many duplicates can form a long chain, especially when all inputs are equal.
+- Store a bucket of values at one node: tree sorts by distinct keys, bucket manages records sharing a key.
+- Use a composite key such as `(key, unique_id)`: turns records into keys with a distinct ordering.
 
-Ví dụ nếu tất cả n khóa đều bằng nhau và quy tắc là “bằng thì sang phải”, cây có thể suy biến thành chuỗi n nút dù dữ liệu không tăng hay giảm. Vì vậy, phân tích thứ tự chèn phải xét cả **quy tắc duplicate-key**.
+For example, if all n keys are equal and the rule is "equal goes right," the tree degenerates into an n-node chain even though the data is neither strictly increasing nor decreasing. Therefore, insertion-order analysis must consider the **duplicate-key rule** too.
 
-Trong ứng dụng, hãy quyết định rõ một khóa có duy nhất không, cập nhật hay từ chối khi trùng, và nếu có nhiều bản ghi cùng khóa thì API floor/ceil trả một bản ghi hay cả nhóm.
+In applications, clearly decide whether keys are unique, whether duplicates update or reject, and if multiple records share a key, whether floor/ceil APIs return one record or the whole group.
 
-## 15. Kiểm thử và đo lường suy biến
+## 15. Testing and Measuring Degeneration
 
-### 15.1. So sánh dãy tăng, giảm và xen kẽ
+### 15.1. Comparing Ascending, Descending, and Alternating Sequences
 
 ~~~python
 def make_values(n, mode):
@@ -754,7 +754,7 @@ def make_values(n, mode):
                 values.append(high)
                 high -= 1
         return values
-    raise ValueError("mode không hợp lệ")
+    raise ValueError("Invalid mode")
 
 
 for mode in ("ascending", "descending", "alternating"):
@@ -763,191 +763,191 @@ for mode in ("ascending", "descending", "alternating"):
     print(mode, height_iterative(tree), comparisons)
 ~~~
 
-Đây là cách quan sát định tính, không phải benchmark chuẩn. Dãy tăng/giảm chắc chắn tạo chuỗi trong BST thường với khóa phân biệt. Dãy xen kẽ có thể cho hình dạng khác, nhưng vẫn cần đo chiều cao thực.
+This is a qualitative observation tool, not a rigorous benchmark. Ascending/descending sequences certainly form chains in a plain distinct-key BST. Alternating sequences can yield different shapes, yet actual height must still be measured.
 
-### 15.2. Benchmark đúng cách
+### 15.2. Benchmarking Properly
 
-Khi đo hiệu năng, cần:
+When measuring performance:
 
-- Dùng cùng tập khóa cho các chiến lược khác nhau.
-- Tách thời gian **xây cây** khỏi thời gian **truy vấn**.
-- Đo nhiều thứ tự chèn, gồm tăng dần, giảm dần, xáo trộn và phân phối gần workload thật.
-- Chạy đủ số lần và báo cáo median/percentile thay vì chỉ một lượt.
-- Đo cả chiều cao, số phép so sánh, thời gian và bộ nhớ.
-- Tránh so sánh code Python tự viết với thư viện native nếu mục tiêu là đo thuật toán thuần túy.
-- Kiểm tra kết quả đúng trước khi so tốc độ.
+- Use the same key set across different strategies.
+- Separate **tree build time** from **query time**.
+- Measure multiple insertion orders: ascending, descending, shuffled, and distributions matching real workloads.
+- Run enough iterations and report median/percentiles rather than a single run.
+- Measure height, comparison counts, latency, and memory.
+- Avoid comparing hand-written Python code against native C libraries if the goal is measuring pure algorithmic behavior.
+- Verify correctness before comparing speed.
 
-Không nên kết luận “BST nhanh hơn hash map” từ một benchmark duy nhất không kiểm soát dữ liệu đầu vào và kiểu truy vấn.
+Do not conclude "BST is faster than hash map" from one uncontrolled benchmark ignoring input distribution and query patterns.
 
-## 16. Rủi ro khi đầu vào có thể bị kiểm soát
+## 16. Risks When Input Can Be Controlled
 
-Nếu server nhận khóa từ người dùng, họ có thể gửi dữ liệu tăng dần để làm BST thường lệch nếu hệ thống chèn theo thứ tự nhận. Hậu quả:
+If a server accepts keys from users, users can send ascending data to skew a plain BST when inserted in arrival order. Consequences:
 
-- Truy vấn chậm dần theo số bản ghi.
-- Chèn mỗi bản ghi mới phải đi đường dài hơn.
-- Đệ quy có thể vượt giới hạn.
-- Một request có thể tiêu thụ nhiều CPU hơn dự kiến.
-- Độ trễ p95/p99 tăng dù số bản ghi không quá lớn.
+- Queries gradually slow down as records accumulate.
+- Each new insertion walks a longer path.
+- Recursion can hit stack limits.
+- A single request can consume far more CPU than expected.
+- p95/p99 latency spikes even when record count is modest.
 
-Các biện pháp:
+Mitigations:
 
-1. Dùng AVL/Red-Black tree hoặc thư viện ordered map có bảo đảm cân bằng.
-2. Nếu dữ liệu tĩnh, sắp xếp rồi dựng cân bằng một lần.
-3. Giới hạn số lượng/kích thước đầu vào và theo dõi chiều cao thực.
-4. Dùng thuật toán lặp cho thao tác có thể gặp cây sâu.
-5. Không dựa vào random insertion nếu đối thủ có thể ảnh hưởng thứ tự hoặc nếu cần worst-case guarantee.
-6. Kiểm tra bất biến sau thao tác cập nhật trong môi trường phát triển và kiểm thử.
+1. Use an AVL/Red-Black tree or an ordered map library with balance guarantees.
+2. If data is static, sort once and build balanced.
+3. Bound input counts/sizes and monitor actual tree height.
+4. Use iterative algorithms for operations that may encounter deep trees.
+5. Do not rely on random insertion when an adversary can influence order or when worst-case guarantees are needed.
+6. Verify invariants after updates in development and test environments.
 
-Cân bằng cây không thay thế xác thực dữ liệu hay giới hạn tài nguyên; nó giúp bảo đảm **chiều cao và chi phí đường đi**.
+Balancing the tree does not replace input validation or resource limits; it guarantees **height and path cost**.
 
-## 17. Những lỗi tư duy phổ biến
+## 17. Common Conceptual Mistakes
 
-**Lỗi 1 — “BST luôn tìm kiếm O(log n).”** BST thường chỉ bảo đảm O(h); cây lệch có h=O(n).
+**Mistake 1 — "BST always searches in O(log n)."** Plain BSTs only guarantee O(h); skewed trees have h=O(n).
 
-**Lỗi 2 — “Dữ liệu đã sắp xếp làm BST nhanh hơn.”** Với cách chèn lần lượt vào BST không cân bằng, dữ liệu tăng/giảm dần tạo chuỗi.
+**Mistake 2 — "Sorted input makes a BST faster."** With sequential insertion into an unbalanced BST, ascending/descending data builds a chain.
 
-**Lỗi 3 — “Chèn n khóa đều là O(n).”** Mỗi lần chèn O(h); tổng chi phí phụ thuộc hình dạng cây ở từng thời điểm. Dãy tăng dần cho tổng Θ(n²).
+**Mistake 3 — "Inserting n keys is always O(n)."** Each insertion is O(h); total cost depends on tree shape at each step. Ascending sequences total Θ(n²).
 
-**Lỗi 4 — “Cây lệch không còn là BST.”** Nó vẫn thỏa bất biến thứ tự; chỉ là cấu trúc có chiều cao xấu.
+**Mistake 4 — "A skewed tree is no longer a BST."** It still satisfies the ordering invariant; it simply has poor height.
 
-**Lỗi 5 — “Một vài khóa ngẫu nhiên sẽ cân bằng cây.”** Không có bảo đảm; cần xét toàn bộ thứ tự và chiều cao.
+**Mistake 5 — "A few random keys will balance the tree."** There is no guarantee; full insertion order and height must be examined.
 
-**Lỗi 6 — “Random shuffle bảo đảm O(log n) worst-case.”** Nó chỉ hỗ trợ kỳ vọng dưới giả định phân phối phù hợp; vẫn có thể tạo cây lệch.
+**Mistake 6 — "Random shuffle guarantees O(log n) worst-case."** It only helps expectation under suitable distributional assumptions; skewed trees remain possible.
 
-**Lỗi 7 — “Đệ quy và lặp có cùng giới hạn bộ nhớ.”** Đệ quy dùng call stack O(h); phiên bản lặp có thể dùng O(1) cho search hoặc stack tường minh cho traversal.
+**Mistake 7 — "Recursion and iteration have the same memory limits."** Recursion uses O(h) call stack; iterative search can use O(1), or an explicit stack for traversal.
 
-**Lỗi 8 — “Balanced tree chỉ thay đổi thứ tự traversal.”** Rotation bảo toàn inorder; mục tiêu là thay hình dạng và chiều cao mà giữ thứ tự khóa.
+**Mistake 8 — "Balanced trees change traversal order."** Rotations preserve inorder; the goal is changing shape and height while keeping key order intact.
 
-**Lỗi 9 — “Heap có thể thay BST cho mọi truy vấn thứ tự.”** Heap chỉ bảo đảm cực trị ở gốc, không hỗ trợ floor/ceil tùy target.
+**Mistake 9 — "A heap can replace a BST for all order queries."** A heap only guarantees the extremum at the root, not arbitrary-target floor/ceil.
 
-**Lỗi 10 — “Hash map có thể tìm predecessor.”** Hash map không duy trì thứ tự khóa; cần cấu trúc có thứ tự hoặc chỉ mục bổ sung.
+**Mistake 10 — "A hash map can find predecessors."** Hash maps do not keep key order; an ordered structure or secondary index is required.
 
-**Lỗi 11 — “Mảng đã sắp xếp luôn tốt hơn cây.”** Binary search tốt cho dữ liệu tĩnh, nhưng chèn/xóa giữa mảng thường O(n).
+**Mistake 11 — "Sorted arrays are always better than trees."** Binary search excels for static data, yet middle array insertions/deletions typically cost O(n).
 
-**Lỗi 12 — “Bỏ qua khóa trùng không ảnh hưởng phân tích.”** Chính sách duplicate-key có thể thay đổi số nút và hình dạng cây đáng kể.
+**Mistake 12 — "Ignoring duplicate keys doesn't affect analysis."** Duplicate-key policies can dramatically alter node count and tree shape.
 
-**Lỗi 13 — “Đo chiều cao bằng đệ quy an toàn cho mọi cây.”** Cây lệch lớn có thể vượt recursion limit; dùng cách lặp hoặc giới hạn dữ liệu.
+**Mistake 13 — "Recursive height measurement is safe for any tree."** Large skewed trees can exceed recursion limits; use iteration or bound data.
 
-**Lỗi 14 — “Đã dùng AVL thì mọi thao tác đều O(log n) bất kể code.”** Cận chỉ đúng khi implementation duy trì đầy đủ bất biến AVL; một phép cập nhật sai có thể phá cân bằng và tính đúng.
+**Mistake 14 — "Once using AVL, every operation is O(log n) regardless of code."** The bound holds only if the implementation preserves the full AVL invariant; a single buggy update can break both balance and correctness.
 
-## 18. Bài tập vận dụng có đáp án
+## 18. Practice Exercises with Answers
 
-### Bài 1 — Chiều cao của cây lệch
+### Exercise 1 — Height of a Skewed Tree
 
-Chèn lần lượt `[5, 10, 15, 20, 25]` vào BST rỗng, bỏ qua khóa trùng. Chiều cao theo số cạnh là bao nhiêu?
+Insert `[5, 10, 15, 20, 25]` sequentially into an empty BST, ignoring duplicates. What is the height in edges?
 
-**Đáp án:** Cây là một chuỗi con phải gồm 5 nút, nên h=4.
+**Answer:** The tree is a right-child chain of 5 nodes, so h=4.
 
-### Bài 2 — Tổng phép so sánh
+### Exercise 2 — Total Comparisons
 
-Chèn n khóa phân biệt tăng dần vào BST thường. Mỗi lần chèn cần số phép so sánh lần lượt là gì và tổng là bao nhiêu?
+Insert n distinct ascending keys into a plain BST. How many comparisons does each insertion take, and what is the total?
 
-**Đáp án:** `0,1,2,...,n-1` nếu nút đầu tiên không cần so sánh; tổng là `n(n-1)/2 = Θ(n²)`.
+**Answer:** `0,1,2,...,n-1` if the first node needs no comparison; total is `n(n-1)/2 = Θ(n²)`.
 
-### Bài 3 — Tìm kiếm cuối chuỗi
+### Exercise 3 — Searching the End of a Chain
 
-Trong BST được tạo bằng cách chèn tăng dần `[10,20,30,40,50]`, tìm 50 cần bao nhiêu lần so sánh khóa?
+In a BST built by inserting ascending `[10,20,30,40,50]`, how many key comparisons are needed to find 50?
 
-**Đáp án:** 5 lần, tại các nút 10, 20, 30, 40, 50.
+**Answer:** 5 comparisons, at nodes 10, 20, 30, 40, 50.
 
-### Bài 4 — Chi phí tổng quát
+### Exercise 4 — General Cost
 
-Một BST có chiều cao h. Cận thời gian tìm kiếm, chèn và xóa tổng quát là gì?
+A BST has height h. What are the general time bounds for search, insert, and delete?
 
-**Đáp án:** O(h) cho từng thao tác. Chỉ kết luận O(log n) khi có bảo đảm h=O(log n).
+**Answer:** O(h) for each operation. Conclude O(log n) only when h=O(log n) is guaranteed.
 
-### Bài 5 — Random insertion
+### Exercise 5 — Random Insertion
 
-Một dãy khóa được xáo trộn ngẫu nhiên trước khi chèn. Có thể cam kết chiều cao luôn O(log n) không?
+A key sequence is randomly shuffled before insertion. Can height always be guaranteed to be O(log n)?
 
-**Đáp án:** Không. Với mô hình hoán vị ngẫu nhiên, chiều cao kỳ vọng O(log n), nhưng worst-case vẫn O(n).
+**Answer:** No. Under the random permutation model, expected height is O(log n), yet worst-case remains O(n).
 
-### Bài 6 — Dựng cân bằng từ mảng
+### Exercise 6 — Balanced Build from Array
 
-Với mảng tăng nghiêm ngặt `[10,20,30,40,50,60,70]`, chọn gốc nào theo cách lấy midpoint? Chiều cao kết quả?
+For strictly increasing array `[10,20,30,40,50,60,70]`, which root is chosen by picking the midpoint? What is the resulting height?
 
-**Đáp án:** Chọn 40 làm gốc; hai nửa tạo thành hai cây con cân đối. Chiều cao theo cạnh là 2.
+**Answer:** Pick 40 as root; both halves form balanced subtrees. Height in edges is 2.
 
-### Bài 7 — Vì sao build-balanced là O(n)?
+### Exercise 7 — Why Is Balanced Build O(n)?
 
-Mỗi lời gọi tạo một nút và chia đoạn thành hai nửa. Tổng số nút được tạo là bao nhiêu?
+Each call creates one node and splits the segment into two halves. How many nodes are created in total?
 
-**Đáp án:** Đúng n nút, mỗi nút tạo một lần; công việc O(1) mỗi nút nên tổng Θ(n), không phải O(n log n).
+**Answer:** Exactly n nodes, each created once; O(1) work per node gives total Θ(n), not O(n log n).
 
-### Bài 8 — Đệ quy trên cây lệch
+### Exercise 8 — Recursion on a Skewed Tree
 
-Một hàm recursive search có độ sâu gọi tối đa bao nhiêu trên cây lệch n nút?
+What is the maximum call depth of recursive search on an n-node skewed tree?
 
-**Đáp án:** O(n), có thể gây RecursionError trong Python với n đủ lớn. Phiên bản lặp tránh call stack lồng sâu.
+**Answer:** O(n), which can raise `RecursionError` in Python for large enough n. Iterative search avoids deep call stacks.
 
-### Bài 9 — Rotation bảo toàn điều gì?
+### Exercise 9 — What Does a Rotation Preserve?
 
-Sau phép quay trái tại nút x, cấu trúc liên kết thay đổi. Tại sao cây vẫn là BST?
+After a left rotation at node x, link structure changes. Why is the tree still a BST?
 
-**Đáp án:** Vì quan hệ thứ tự vùng A < x < B < y < C được giữ; thứ tự inorder trước và sau quay không đổi.
+**Answer:** Because the ordering relationship A < x < B < y < C is preserved; inorder sequence before and after rotation does not change.
 
-### Bài 10 — Chọn cấu trúc cho dữ liệu tĩnh
+### Exercise 10 — Choosing a Structure for Static Data
 
-Có 10 triệu khóa đã sắp xếp, gần như không cập nhật, cần tìm chính xác và tìm cận. Mảng đã sắp xếp có thể là lựa chọn tốt không?
+There are 10 million sorted keys, almost never updated, needing exact lookups and bound lookups. Can a sorted array be a good choice?
 
-**Đáp án:** Có. Binary search cho tìm/cận O(log n), dữ liệu liên tục có locality tốt. Cần tính chi phí O(n) nếu phải chèn/xóa giữa mảng.
+**Answer:** Yes. Binary search gives O(log n) lookup/bounds, and contiguous data has good locality. Account for O(n) cost if middle insertions/deletions ever become necessary.
 
-### Bài 11 — Chọn cấu trúc cho tra cứu chính xác
+### Exercise 11 — Choosing a Structure for Exact Lookup
 
-Một cache chỉ cần ánh xạ ID duy nhất tới giá trị, không cần predecessor/range. Hash map có thể phù hợp hơn BST không?
+A cache only maps unique IDs to values, without needing predecessor or range queries. Can a hash map fit better than a BST?
 
-**Đáp án:** Có. Hash map thường O(1) kỳ vọng cho tra cứu chính xác, còn BST có thêm chi phí duy trì thứ tự mà ứng dụng không dùng tới.
+**Answer:** Yes. Hash maps typically offer expected O(1) exact lookups, whereas a BST pays overhead to maintain ordering the application does not use.
 
-### Bài 12 — Khóa trùng
+### Exercise 12 — Duplicate Keys
 
-Nếu mọi khóa đều bằng 7 và quy tắc là “bằng thì chèn sang phải”, hình dạng cây có thể thế nào?
+If all keys equal 7 and the rule is "equal inserts to the right," what shape can the tree take?
 
-**Đáp án:** Có thể thành chuỗi n nút con phải. Cần chọn chính sách duplicate như bỏ qua, cập nhật, bucket hoặc composite key.
+**Answer:** It can form a chain of n right-child nodes. Choose an explicit duplicate policy such as ignore, update, bucket, or composite key.
 
-### Bài 13 — Đầu vào đối kháng
+### Exercise 13 — Adversarial Input
 
-Một API nhận danh sách ID do client gửi và chèn vào BST thường. Client gửi ID tăng dần. Rủi ro hiệu năng là gì và biện pháp phù hợp?
+An API accepts a list of client-supplied IDs and inserts them into a plain BST. The client sends ascending IDs. What is the performance risk and what is an appropriate mitigation?
 
-**Đáp án:** Cây lệch, thao tác O(n), xây n phần tử O(n²), có thể tăng CPU và độ trễ. Dùng cây tự cân bằng, sorted-build khi dữ liệu tĩnh, giới hạn tài nguyên và tránh phụ thuộc thứ tự ngẫu nhiên.
+**Answer:** The tree skews, operations become O(n), building n items takes O(n²), spiking CPU and latency. Use a self-balancing tree, sorted-build for static batches, resource limits, and avoid relying on random arrival order.
 
-### Bài 14 — Đo đúng workload
+### Exercise 14 — Measuring the Right Workload
 
-Khi benchmark BST thường và AVL, vì sao phải chạy cả thứ tự tăng dần, giảm dần, xáo trộn và dữ liệu thực tế?
+When benchmarking a plain BST against AVL, why must you run ascending, descending, shuffled, and realistic datasets?
 
-**Đáp án:** Hình dạng BST thường phụ thuộc thứ tự chèn; một workload duy nhất có thể che giấu worst-case hoặc tạo lợi thế không đại diện. Cần tách thời gian xây và truy vấn, đồng thời kiểm tra kết quả đúng.
+**Answer:** Plain BST shape depends heavily on insertion order; a single workload can hide worst-case behavior or create an unrepresentative advantage. Separate build time from query time and verify correctness as well.
 
-## 19. Quy trình lựa chọn cấu trúc
+## 19. Structure Selection Workflow
 
-Trước khi dùng BST thường, hãy hỏi:
+Before choosing a plain BST, ask:
 
-1. **Dữ liệu đến theo thứ tự nào?** Có thể tăng dần, giảm dần, gần có thứ tự hoặc do người dùng kiểm soát không?
-2. **Có cần thứ tự khóa không?** Nếu chỉ tra chính xác, hash map có thể phù hợp hơn.
-3. **Cần bảo đảm worst-case hay chỉ kỳ vọng?** Nếu cần O(log n) ổn định, dùng AVL/Red-Black hoặc cấu trúc có bảo đảm cân bằng.
-4. **Dữ liệu tĩnh hay cập nhật liên tục?** Dữ liệu tĩnh đã sắp có thể dựng cây cân bằng hoặc dùng mảng binary search.
-5. **Khóa trùng xử lý thế nào?** Unique, overwrite, bucket hay composite key.
-6. **Cây có thể sâu tới đâu?** Dùng lặp hoặc stack tường minh nếu nguy cơ vượt recursion limit.
-7. **Truy vấn chủ đạo là gì?** Exact lookup, predecessor/successor, range scan hay min/max toàn cục.
-8. **Có đo chiều cao và chi phí thực không?** Theo dõi h, số phép so sánh, latency và phân bố đầu vào.
+1. **In what order does data arrive?** Could it be ascending, descending, nearly sorted, or user-controlled?
+2. **Is key ordering needed?** If only exact lookups matter, a hash map may fit better.
+3. **Are worst-case guarantees needed or only expectation?** If stable O(log n) is required, use AVL/Red-Black or a structure with balance guarantees.
+4. **Is data static or continuously updated?** Sorted static data can build a balanced tree once or use an array with binary search.
+5. **How are duplicate keys handled?** Unique, overwrite, bucket, or composite key.
+6. **How deep can the tree grow?** Use iteration or an explicit stack if recursion limits are a risk.
+7. **What are the primary queries?** Exact lookup, predecessor/successor, range scan, or global min/max.
+8. **Are actual height and cost measured?** Monitor h, comparison counts, latency, and input distribution.
 
-Tóm tắt:
+Summary:
 
-- **BST thường:** đơn giản, tốt để học bất biến; chi phí phụ thuộc h.
-- **BST tự cân bằng:** phù hợp khi cần thứ tự và cận O(log n) worst-case.
-- **Sorted array:** phù hợp dữ liệu tĩnh, đọc nhiều, cập nhật ít.
-- **Hash map:** phù hợp tra chính xác theo khóa, không cần thứ tự.
-- **Heap:** phù hợp lấy cực trị ưu tiên, không phải tìm cận tùy ý.
-- **B-tree family:** phù hợp chỉ mục lớn và lưu trữ ngoài RAM.
+- **Plain BST:** simple, great for learning invariants; cost depends on h.
+- **Self-balancing BST:** suitable when ordering and worst-case O(log n) bounds are needed.
+- **Sorted array:** suitable for static data, read-heavy, rare updates.
+- **Hash map:** suitable for exact key lookup without ordering needs.
+- **Heap:** suitable for priority extrema extraction, not arbitrary bound lookup.
+- **B-tree family:** suitable for large indices and out-of-RAM storage.
 
-## 20. Tổng kết
+## 20. Summary
 
-Chi phí của BST được quyết định trực tiếp bởi **chiều cao h**:
+The cost of a BST is governed directly by **height h**:
 
-- Tìm kiếm, chèn và xóa đều có chi phí **O(h)** vì đi theo một đường từ gốc xuống.
-- Cây cân bằng có h=O(log n), nên các thao tác này O(log n).
-- Chèn khóa đã tăng dần hoặc giảm dần vào BST không tự cân bằng có thể tạo chuỗi n nút, h=n−1; tìm kiếm xấu nhất O(n).
-- Xây cây bằng n lần chèn tăng dần có tổng chi phí Θ(n²), vì các lần chèn lần lượt đi qua 0, 1, ..., n−1 nút.
-- Thứ tự chèn ngẫu nhiên thường cho chiều cao kỳ vọng O(log n) dưới giả định thích hợp, nhưng không phải bảo đảm worst-case.
-- Dữ liệu tĩnh đã sắp xếp có thể dựng cây cân bằng bằng cách chọn midpoint trong Θ(n).
-- AVL và Red-Black tree duy trì chiều cao O(log n) qua bất biến cân bằng, đổi lại chi phí và độ phức tạp triển khai cao hơn.
+- Search, insert, and delete all cost **O(h)** because they follow one path from the root downward.
+- Balanced trees have h=O(log n), making these operations O(log n).
+- Inserting ascending or descending keys into a non-self-balancing BST can create an n-node chain with h=n−1; worst-case search is O(n).
+- Building a tree with n ascending insertions totals Θ(n²), as consecutive insertions traverse 0, 1, ..., n−1 nodes.
+- Random insertion order typically yields expected height O(log n) under appropriate assumptions, yet gives no worst-case guarantee.
+- Static sorted data can be built into a balanced tree by choosing midpoints in Θ(n).
+- AVL and Red-Black trees maintain O(log n) height via balancing invariants, trading off higher implementation complexity and update overhead.
 
-Điều quan trọng là không đồng nhất **“BST đúng thứ tự”** với **“BST có hiệu năng tốt”**. Khi dữ liệu có thể đến theo thứ tự bất lợi, hãy chọn cấu trúc tự cân bằng hoặc phương án có bảo đảm phù hợp; nếu vẫn dùng BST cơ bản, phải đo và kiểm soát chiều cao thay vì mặc định mọi thao tác đều logarithmic.
+The crucial rule is never to equate **"order-valid BST"** with **"high-performance BST."** When data may arrive in unfavorable order, pick a self-balancing structure or an approach with suitable guarantees; if you still use a basic BST, measure and control its height rather than assuming every operation is logarithmic.

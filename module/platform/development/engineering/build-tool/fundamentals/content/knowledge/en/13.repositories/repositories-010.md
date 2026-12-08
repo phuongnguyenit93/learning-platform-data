@@ -1,24 +1,24 @@
-# Artifact không tìm thấy, tải lỗi và metadata cũ trong bộ nhớ đệm
+# Artifact Not Found, Transfer Failures, and Stale Metadata in the Cache
 
-Gradle và Maven lấy dependency từ các repository như Maven Central hoặc repository nội bộ. Khi build, công cụ phải tìm đúng tọa độ artifact, đọc metadata mô tả phiên bản và dependency, sau đó tải các file cần thiết về cache cục bộ. Nếu một bước trong chuỗi này gặp vấn đề, build có thể báo không tìm thấy artifact, không tải được file, dùng metadata cũ hoặc tiếp tục thất bại dù repository đã được cập nhật.
+Gradle and Maven fetch dependencies from repositories such as Maven Central or internal repositories. During a build, the tool must locate the right artifact coordinates, read metadata describing versions and dependencies, and then download the required files into the local cache. If any step in this chain runs into trouble, the build may report an artifact not found, fail to transfer files, use stale metadata, or continue failing even after the repository has been updated.
 
-Những lỗi này thường bị gọi chung là “lỗi repository”, nhưng nguyên nhân có thể rất khác nhau: tọa độ dependency sai, artifact chưa được publish, repository không được khai báo, credentials không hợp lệ, proxy/TLS/DNS gặp lỗi, metadata chưa được làm mới hoặc cache đang lưu kết quả thất bại trước đó. Muốn xử lý đúng, cần xác định công cụ đang tìm artifact nào, ở repository nào, đang đọc metadata hay tải file nội dung, và cache nào đang ảnh hưởng đến lần build hiện tại.
+These failures are often lumped together as "repository errors," yet their root causes can differ widely: wrong dependency coordinates, unpublished artifacts, undeclared repositories, invalid credentials, proxy/TLS/DNS errors, unrefreshed metadata, or caches storing a previous failed attempt. To fix them properly, determine which artifact the tool is looking for, in which repository, whether it is reading metadata or downloading content files, and which cache affects the current build.
 
-## 1. Artifact, tọa độ và repository
+## 1. Artifacts, Coordinates, and Repositories
 
-**Artifact** là một sản phẩm được lưu trữ và phân phối để build khác có thể sử dụng. Với Java, artifact thường là JAR, WAR, ZIP, POM hoặc metadata mô tả module. Một thư viện có thể gồm nhiều file: file JAR chứa bytecode, POM mô tả dependency theo Maven, Gradle Module Metadata mô tả variant và các file checksum/signature.
+An **artifact** is an output stored and distributed so other builds can use it. For Java, artifacts are commonly JARs, WARs, ZIPs, POMs, or module metadata. A library can consist of multiple files: a JAR holding bytecode, a POM describing Maven dependencies, Gradle Module Metadata describing variants, and checksum/signature files.
 
-### 1.1. Tọa độ Maven của một artifact
+### 1.1. Maven Coordinates of an Artifact
 
-Một dependency Maven thường được xác định bằng các thành phần:
+A Maven dependency is typically identified by these components:
 
-- `groupId`: namespace hoặc nhóm phát hành.
-- `artifactId`: tên artifact.
-- `version`: phiên bản.
-- `type`/`packaging`: loại file, thường là `jar`, `pom`, `war` hoặc loại khác.
-- `classifier`: biến thể bổ sung nếu có, ví dụ `sources`, `javadoc` hoặc `tests`.
+- `groupId`: namespace or publishing group.
+- `artifactId`: artifact name.
+- `version`: version.
+- `type`/`packaging`: file type, typically `jar`, `pom`, `war`, or another type.
+- `classifier`: additional variant if present, such as `sources`, `javadoc`, or `tests`.
 
-Ví dụ:
+Example:
 
 ```xml
 <dependency>
@@ -28,7 +28,7 @@ Ví dụ:
 </dependency>
 ```
 
-Tọa độ rút gọn là `com.example:customer-client:2.4.1`. Trong Maven repository layout mặc định, các thành phần này tạo ra đường dẫn tương ứng:
+The shorthand coordinates are `com.example:customer-client:2.4.1`. In the default Maven repository layout, these components map to the corresponding path:
 
 ```text
 com/example/customer-client/2.4.1/
@@ -36,61 +36,61 @@ com/example/customer-client/2.4.1/
     customer-client-2.4.1.jar
 ```
 
-Nếu có classifier `sources`, file có thể là `customer-client-2.4.1-sources.jar`. Một tọa độ đúng tên nhưng sai version, classifier hoặc packaging vẫn có thể khiến công cụ tìm file không tồn tại.
+If a `sources` classifier is used, the file may be `customer-client-2.4.1-sources.jar`. Coordinates with the right name but the wrong version, classifier, or packaging can still cause the tool to search for a non-existent file.
 
-### 1.2. Repository là nơi lưu và phân phối artifact
+### 1.2. Repositories Store and Distribute Artifacts
 
-Repository là nguồn mà Gradle/Maven truy vấn để tìm metadata và file artifact. Các loại thường gặp:
+A repository is a source that Gradle/Maven queries for metadata and artifact files. Common types:
 
-| Loại repository | Mục đích |
+| Repository Type | Purpose |
 |---|---|
-| Public repository | Cung cấp thư viện công khai, ví dụ Maven Central |
-| Private repository | Lưu thư viện nội bộ hoặc artifact có quyền truy cập giới hạn |
-| Proxy/cache repository | Làm trung gian, cache và kiểm soát việc truy cập repository bên ngoài |
-| Local Maven repository | Lưu artifact đã cài hoặc tải về trên máy, thường ở `~/.m2/repository` |
-| Gradle dependency cache | Cache metadata và artifact mà Gradle đã resolve/tải về trong Gradle User Home |
+| Public repository | Provides public libraries, such as Maven Central |
+| Private repository | Stores internal libraries or access-restricted artifacts |
+| Proxy/cache repository | Acts as an intermediary, caching and governing access to external repositories |
+| Local Maven repository | Stores locally installed or downloaded artifacts on disk, usually at `~/.m2/repository` |
+| Gradle dependency cache | Caches metadata and artifacts resolved/downloaded by Gradle inside Gradle User Home |
 
-Repository không nhất thiết chứa mọi file tại cùng một địa chỉ. Công cụ có thể truy vấn metadata trước, sau đó tải POM/module metadata, JAR, checksum hoặc signature từ các URL tương ứng.
+A repository does not necessarily host every file at the exact same address. The tool may query metadata first, then download the POM/module metadata, JAR, checksum, or signature from their corresponding URLs.
 
-### 1.3. Phân biệt dependency artifact và project artifact
+### 1.3. Distinguishing Dependency Artifacts from Project Artifacts
 
-Dependency artifact là file dự án cần tải về để compile hoặc chạy. Project artifact là file được chính lần build tạo ra. Khi publish, project artifact được đưa lên repository để dự án khác có thể sử dụng như dependency.
+A dependency artifact is a file the project needs to download for compiling or running. A project artifact is the file produced by the current build itself. When published, a project artifact is uploaded to a repository so other projects can consume it as a dependency.
 
-Một dự án build thành công ở local không chứng minh artifact đã được publish lên repository. Ví dụ, `mvn package` tạo JAR trong `target/`, còn `mvn install` đưa nó vào local Maven repository. Để dự án khác trên máy hoặc CI tải được từ remote repository, artifact phải được publish/deploy lên repository dùng chung và tọa độ phải khớp.
+A project building successfully locally does not prove the artifact has been published to a repository. For instance, `mvn package` builds a JAR in `target/`, while `mvn install` puts it in the local Maven repository. For another project on a different machine or CI to download it from a remote repository, the artifact must be published/deployed to a shared repository and the coordinates must match.
 
-## 2. Quy trình resolve và tải artifact
+## 2. Artifact Resolution and Download Flow
 
-Khi gặp dependency, build tool không chỉ tìm một file JAR. Nó cần giải quyết tọa độ, phiên bản, metadata và các dependency bắc cầu.
+When encountering a dependency, the build tool does more than look up a single JAR file. It must resolve coordinates, versions, metadata, and transitive dependencies.
 
-Luồng khái quát:
+General flow:
 
 ```mermaid
 flowchart TD
-    A["Dependency declaration"] --> B["Chọn configuration / scope"]
+    A["Dependency declaration"] --> B["Select configuration / scope"]
     B --> C["Resolve module metadata"]
-    C --> D["Chọn version và variant"]
-    D --> E["Tìm artifact file"]
-    E --> F["Tải qua repository / mirror"]
-    F --> G["Kiểm tra nội dung / checksum"]
-    G --> H["Lưu vào cache cục bộ"]
-    H --> I["Đưa vào classpath hoặc packaging"]
+    C --> D["Select version and variant"]
+    D --> E["Locate artifact file"]
+    E --> F["Download via repository / mirror"]
+    F --> G["Verify content / checksum"]
+    G --> H["Store in local cache"]
+    H --> I["Place on classpath or into packaging"]
 ```
 
-Một lỗi ở mỗi giai đoạn sẽ có biểu hiện khác nhau:
+An error at each stage manifests differently:
 
-- Không tìm được module/version: tọa độ sai, repository thiếu artifact hoặc metadata không liệt kê version.
-- Không tải được metadata: lỗi mạng, HTTP, TLS, proxy, credentials hoặc repository.
-- Metadata tìm thấy nhưng JAR không tồn tại: publish thiếu file, mirror chưa đồng bộ hoặc metadata trỏ đến artifact sai.
-- Tải được file nhưng checksum không khớp: file hỏng, proxy/mirror trả nội dung khác hoặc repository có vấn đề.
-- Cache giữ trạng thái cũ: công cụ chưa kiểm tra lại remote theo update policy/TTL hoặc đang chạy offline.
+- Cannot find module/version: wrong coordinates, repository lacks the artifact, or metadata does not list the version.
+- Cannot download metadata: network, HTTP, TLS, proxy, credentials, or repository error.
+- Metadata found yet JAR missing: incomplete publish, out-of-sync mirror, or metadata pointing to the wrong artifact.
+- File downloaded yet checksum mismatches: corrupted file, proxy/mirror returning different contents, or repository issue.
+- Cache holds stale state: the tool has not rechecked the remote per update policy/TTL or is running offline.
 
-Điều quan trọng là xác định lỗi nằm ở metadata hay file artifact. “Could not find artifact” và “Could not transfer artifact” không phải lúc nào cũng có cùng nguyên nhân.
+It is critical to pinpoint whether the failure is in metadata or the artifact file itself. "Could not find artifact" and "Could not transfer artifact" do not always share the same root cause.
 
-## 3. Các loại lỗi thường gặp và cách đọc thông báo
+## 3. Common Error Types and How to Read Messages
 
-### 3.1. Artifact không tìm thấy (404 / not found)
+### 3.1. Artifact Not Found (404 / Not Found)
 
-Thông báo có thể giống:
+Messages may look like:
 
 ```text
 Could not find com.example:customer-client:2.4.1.
@@ -98,21 +98,21 @@ Searched in the following locations:
   https://repo.example.com/maven2/com/example/customer-client/2.4.1/customer-client-2.4.1.pom
 ```
 
-Nguyên nhân thường gặp:
+Common causes:
 
-- Sai `groupId`, `artifactId`, version hoặc classifier.
-- Artifact chưa được publish, publish chưa hoàn tất hoặc bị xóa.
-- Repository cần thiết chưa được khai báo trong build.
-- Build đang dùng repository/mirror khác với nơi artifact được lưu.
-- Repository có metadata không đồng bộ với file thực tế.
-- Version là snapshot hoặc dynamic version nhưng metadata chưa được cập nhật.
-- Cache lưu kết quả không tìm thấy từ lần truy vấn trước.
+- Wrong `groupId`, `artifactId`, version, or classifier.
+- Artifact not yet published, publish incomplete, or deleted.
+- Required repository not declared in the build.
+- Build uses a different repository/mirror than where the artifact resides.
+- Repository metadata out of sync with actual files.
+- Version is a snapshot or dynamic version whose metadata has not been updated.
+- Cache stored a not-found result from an earlier query.
 
-Hãy đọc URL đầy đủ trong log. Nó cho biết công cụ đã tìm file nào ở repository nào. So sánh từng thành phần trong đường dẫn với tọa độ artifact và kiểm tra xem file đó có tồn tại trên repository hay không.
+Read the full URL in the log. It shows which file the tool searched for in which repository. Compare every path segment against the artifact coordinates and check whether that file exists on the repository.
 
-### 3.2. Không thể tải artifact (transfer/download failure)
+### 3.2. Cannot Transfer Artifact (Transfer/Download Failure)
 
-Ví dụ:
+Example:
 
 ```text
 Could not transfer artifact com.example:customer-client:pom:2.4.1
@@ -120,117 +120,117 @@ from/to internal-repo (https://repo.example.com/maven2):
 Connect timed out
 ```
 
-Artifact có thể tồn tại nhưng máy không truy cập được. Những nguyên nhân phổ biến:
+The artifact may exist while the machine cannot reach it. Common causes:
 
-- DNS không phân giải được hostname.
-- Firewall, VPN hoặc proxy chặn kết nối.
-- Repository server đang quá tải hoặc không hoạt động.
-- TLS certificate không được tin cậy hoặc cấu hình TLS không tương thích.
-- Credentials hết hạn hoặc không có quyền đọc.
-- URL repository sai hoặc redirect không được xử lý như dự kiến.
-- Kết nối bị gián đoạn giữa lúc tải file lớn.
+- DNS cannot resolve the hostname.
+- Firewall, VPN, or proxy blocks the connection.
+- Repository server is overloaded or down.
+- TLS certificate is untrusted or TLS configuration is incompatible.
+- Credentials expired or lack read permission.
+- Wrong repository URL or unexpected redirect handling.
+- Connection dropped mid-transfer on large files.
 
-Nếu log ghi `Connect timed out`, `Connection refused`, `UnknownHostException` hoặc lỗi handshake TLS, hãy điều tra kết nối trước khi sửa tọa độ dependency.
+If logs report `Connect timed out`, `Connection refused`, `UnknownHostException`, or TLS handshake failures, investigate connectivity before changing dependency coordinates.
 
-### 3.3. HTTP 401 và 403
+### 3.3. HTTP 401 and 403
 
-Hai mã này thường liên quan đến quyền truy cập:
+These two status codes typically relate to access control:
 
-| Mã | Ý nghĩa thường gặp | Hướng kiểm tra |
+| Code | Common Meaning | What to Check |
 |---|---|---|
-| 401 Unauthorized | Chưa xác thực hoặc credentials không hợp lệ/hết hạn | Username/token, cấu hình server ID, secret của CI |
-| 403 Forbidden | Đã đến server nhưng không được phép truy cập tài nguyên | Quyền đọc repository, quyền của token, policy hoặc IP allowlist |
+| 401 Unauthorized | Unauthenticated or invalid/expired credentials | Username/token, server ID configuration, CI secrets |
+| 403 Forbidden | Reached server, yet denied access to resource | Repository read permissions, token scopes, policies, or IP allowlists |
 
-Một số repository có thể trả 404 thay cho 401/403 để không tiết lộ tài nguyên riêng tư. Vì vậy, khi một artifact nội bộ “không tìm thấy” nhưng URL và tọa độ đã được xác nhận, hãy kiểm tra cả quyền truy cập.
+Some repositories return 404 instead of 401/403 to avoid disclosing private resources. Therefore, when an internal artifact is reported "not found" after verifying the URL and coordinates, also check access permissions.
 
-Không đưa token hoặc password trực tiếp vào URL, build script được commit hay log. Maven thường lấy credentials từ `settings.xml` với server ID khớp repository/mirror. Gradle có thể đọc credentials từ biến môi trường hoặc secret store và gắn vào repository configuration.
+Never place tokens or passwords directly in URLs, committed build scripts, or logs. Maven typically reads credentials from `settings.xml` with a server ID matching the repository/mirror. Gradle can read credentials from environment variables or secret stores and attach them to the repository configuration.
 
-### 3.4. HTTP 5xx, timeout và lỗi gateway
+### 3.4. HTTP 5xx, Timeouts, and Gateway Errors
 
-HTTP 500, 502, 503 hoặc 504 thường cho thấy server repository, reverse proxy hoặc dịch vụ trung gian đang gặp sự cố. Nếu lỗi chỉ xảy ra trong một khoảng thời gian và cùng dependency tải lại thành công sau đó, khả năng cao là lỗi hạ tầng tạm thời.
+HTTP 500, 502, 503, or 504 typically indicate an issue on the repository server, reverse proxy, or intermediary service. If the failure occurs intermittently and the same dependency downloads successfully later, it is likely a temporary infrastructure outage.
 
-Không nên vội đổi version dependency khi lỗi là `503 Service Unavailable`. Hãy kiểm tra trạng thái repository/mirror, retry policy của CI và log server nếu có quyền. Retry có thể giúp với lỗi tạm thời, nhưng không khắc phục một URL sai hoặc permission bị từ chối.
+Do not rush to change dependency versions when the error is `503 Service Unavailable`. Check repository/mirror health, CI retry policies, and server logs if accessible. Retries can recover from transient errors, though they cannot fix a wrong URL or denied permissions.
 
-### 3.5. Checksum mismatch hoặc file tải về bị hỏng
+### 3.5. Checksum Mismatch or Corrupted Downloads
 
-Repository có thể cung cấp checksum SHA-1/SHA-256 hoặc metadata kiểm tra tính toàn vẹn. Nếu checksum của file tải về không khớp, build tool có thể từ chối sử dụng artifact.
+Repositories may provide SHA-1/SHA-256 checksums or integrity verification metadata. If the downloaded file's checksum fails to match, the build tool can reject the artifact.
 
-Nguyên nhân có thể là:
+Possible causes:
 
-- File trên repository bị upload thiếu hoặc bị thay thế không đúng quy trình.
-- Proxy/cache trả về file cũ nhưng metadata mới, hoặc ngược lại.
-- Kết nối bị gián đoạn làm file tải không đầy đủ.
-- Repository metadata/checksum chưa được cập nhật đồng bộ.
-- Artifact mutable bị ghi đè trong khi nhiều client đang truy cập.
+- File was partially uploaded or improperly replaced on the repository.
+- Proxy/cache returned an old file alongside new metadata, or vice versa.
+- Interrupted connection truncated the downloaded file.
+- Repository metadata/checksums were not updated synchronously.
+- Mutable artifact was overwritten while multiple clients accessed it.
 
-Không tắt kiểm tra checksum chỉ để build tiếp tục. Hãy xác minh file gốc trên repository, checksum công bố, và log của proxy/mirror. Nếu artifact bị publish sai, sửa hoặc publish lại theo chính sách repository, rồi làm mới cache có chọn lọc.
+Never disable checksum verification merely to let the build continue. Verify the source file on the repository, published checksums, and proxy/mirror logs. If an artifact was published incorrectly, fix or republish it per repository policy, then selectively refresh the cache.
 
-## 4. Metadata là gì và vì sao có thể cũ?
+## 4. What is Metadata and Why Can It Be Stale?
 
-Metadata là thông tin mô tả module và artifact. Nó có thể cho biết version nào tồn tại, dependency nào cần thiết, variant nào có thể được chọn, file artifact nằm ở đâu và checksum nào được công bố.
+Metadata describes modules and artifacts. It can tell the tool which versions exist, which dependencies are required, which variants can be selected, where artifact files reside, and which checksums are published.
 
-Ví dụ các loại metadata:
+Examples of metadata types:
 
-- Maven POM (`.pom`): tọa độ, dependency, scope, dependency management và cấu hình liên quan.
-- Maven metadata (`maven-metadata.xml`): danh sách version, thông tin snapshot và dữ liệu phục vụ version resolution.
-- Gradle Module Metadata (`.module`): variants, attributes, capabilities, dependency constraints và artifact.
-- Checksum/signature: dữ liệu xác minh tính toàn vẹn hoặc nguồn gốc.
+- Maven POM (`.pom`): coordinates, dependencies, scopes, dependency management, and related settings.
+- Maven metadata (`maven-metadata.xml`): version listings, snapshot info, and data supporting version resolution.
+- Gradle Module Metadata (`.module`): variants, attributes, capabilities, dependency constraints, and artifacts.
+- Checksums/signatures: integrity or provenance verification data.
 
-Metadata có thể được cache để giảm số request tới repository. Điều này cải thiện tốc độ, nhưng cũng có nghĩa client không nhất thiết truy vấn server ở mọi lần build.
+Metadata can be cached to reduce requests to repositories. This improves speed, while also meaning clients do not necessarily query the server on every build.
 
-### 4.1. Metadata cũ dẫn đến biểu hiện nào?
+### 4.1. How Does Stale Metadata Manifest?
 
-Giả sử repository vừa publish `customer-client:2.4.2`, nhưng client vẫn giữ metadata chỉ liệt kê đến `2.4.1`. Build có thể báo không tìm thấy version mới dù file đã có trên server. Trường hợp khác, metadata cũ vẫn trỏ đến file đã bị xóa hoặc thay đổi, dẫn đến tải artifact thất bại.
+Suppose a repository just published `customer-client:2.4.2`, while the client holds metadata listing versions only up to `2.4.1`. The build may report the new version as not found even though the file is already on the server. In another case, stale metadata still points to a deleted or moved file, causing artifact downloads to fail.
 
-Một số biểu hiện:
+Symptoms include:
 
-- Version mới publish nhưng Gradle/Maven chưa nhìn thấy.
-- Snapshot vẫn resolve về build cũ sau khi có bản mới.
-- Một version trước đó không tồn tại vẫn tiếp tục bị báo missing trong một khoảng thời gian.
-- Một dependency dynamic như `1.+` chọn version cũ vì danh sách version chưa được làm mới.
-- Máy A tải được nhưng máy B vẫn dùng kết quả metadata cũ trong cache.
+- Newly published version is not yet visible to Gradle/Maven.
+- Snapshot still resolves to an older build after a newer build was published.
+- A previously non-existent version continues to be reported missing for a period of time.
+- A dynamic dependency like `1.+` picks an older version because the version list has not refreshed.
+- Machine A downloads successfully while Machine B still uses cached stale metadata.
 
-### 4.2. Negative caching: cache cả kết quả không tìm thấy
+### 4.2. Negative Caching: Caching Not-Found Results
 
-Cache không chỉ lưu file thành công. Một số cơ chế còn lưu việc một module hoặc version không tồn tại, hoặc lần truy cập trước thất bại. Đây là **negative caching**.
+Caches do not store only successful downloads. Some mechanisms also record that a module or version did not exist, or that a previous lookup failed. This is **negative caching**.
 
-Ví dụ, build hỏi repository về `customer-client:2.4.2` trước khi publisher upload xong. Repository trả 404. Client có thể ghi nhớ kết quả missing theo update policy/TTL. Sau khi publisher upload artifact, client chưa chắc hỏi lại ngay; nó có thể tiếp tục dùng kết quả thất bại đã cache.
+For instance, a build queries the repository for `customer-client:2.4.2` before the publisher finishes uploading. The repository returns 404. The client may remember that missing result for its update policy/TTL window. Once the publisher finishes uploading, the client might not re-query immediately; it can continue serving the cached failure.
 
-Đây là lý do một dependency mới publish đôi khi vẫn không resolve được ngay trên một máy đã thử build trước đó. Làm mới metadata hoặc chờ hết khoảng cache có thể khiến client truy vấn lại.
+This explains why a freshly published dependency sometimes fails to resolve immediately on a machine that ran a build earlier. Refreshing metadata or waiting for the cache window to expire causes the client to query again.
 
-### 4.3. Snapshot và release có tính chất khác nhau
+### 4.3. Snapshots and Releases Have Different Properties
 
-Release version như `2.4.1` thường được coi là bất biến: một tọa độ release không nên bị ghi đè bằng nội dung khác sau khi publish. Snapshot version như `2.5-SNAPSHOT` có thể thay đổi theo thời gian và được repository quản lý qua metadata snapshot.
+Release versions like `2.4.1` are normally treated as immutable: release coordinates should never be overwritten with different contents after publishing. Snapshot versions like `2.5-SNAPSHOT` can change over time and are managed by repositories via snapshot metadata.
 
-Ví dụ một snapshot có thể được lưu dưới tên file duy nhất:
+For example, a snapshot may be stored under a unique filename:
 
 ```text
 customer-client-2.5-20261113.071500-4.jar
 ```
 
-Metadata snapshot cho biết `2.5-SNAPSHOT` hiện trỏ đến timestamp/build number nào. Nếu metadata snapshot chưa được làm mới, client có thể tiếp tục tải build trước đó.
+Snapshot metadata tells clients which timestamp/build number `2.5-SNAPSHOT` currently points to. If snapshot metadata has not refreshed, clients can continue downloading an earlier build.
 
-Không nên dùng cùng một release version cho nhiều nội dung khác nhau. Nếu artifact đã phát hành cần thay đổi, hãy tạo version mới theo chính sách versioning. Việc ghi đè release gây khó xác định nội dung thực tế trong cache và làm mất tính tái lập.
+Never reuse the same release version for different contents. If a released artifact needs changes, create a new version per versioning policy. Overwriting releases makes cache contents unpredictable and breaks reproducibility.
 
-## 5. Cache của Maven
+## 5. Maven's Cache
 
-Maven thường lưu artifact đã tải hoặc đã cài trong local repository, mặc định là:
+Maven typically stores downloaded or installed artifacts in its local repository, defaulting to:
 
 ```text
 ~/.m2/repository
 ```
 
-Trên Windows, đường dẫn mặc định thường nằm dưới thư mục user home, ví dụ:
+On Windows, the default path usually resides under the user home directory, for example:
 
 ```text
 C:\Users\<user>\.m2\repository
 ```
 
-Đường dẫn có thể được thay đổi bằng cấu hình `<localRepository>` trong `settings.xml` hoặc qua cấu hình môi trường cụ thể.
+The path can be changed via `<localRepository>` in `settings.xml` or via environment-specific settings.
 
-### 5.1. Local repository lưu gì?
+### 5.1. What Does the Local Repository Store?
 
-Ví dụ cấu trúc:
+Example structure:
 
 ```text
 ~/.m2/repository/
@@ -241,37 +241,37 @@ Ví dụ cấu trúc:
     └── customer-client-2.4.1.jar.sha1
 ```
 
-Local repository có thể chứa:
+The local repository may contain:
 
-- Artifact được tải từ remote repository.
-- Artifact được cài bằng `mvn install` từ máy hiện tại.
-- POM và metadata đã resolve.
-- File phụ trợ ghi nhận trạng thái lần tải, update check hoặc checksum.
+- Artifacts downloaded from remote repositories.
+- Artifacts installed via `mvn install` on the current machine.
+- Resolved POMs and metadata.
+- Auxiliary files tracking download attempts, update checks, or checksums.
 
-Vì local repository được chia sẻ giữa các project chạy bằng cùng cấu hình Maven/user, một artifact đã tải có thể được sử dụng lại mà không cần tải lại.
+Because the local repository is shared across projects run by the same Maven configuration/user, a downloaded artifact can be reused without downloading again.
 
-### 5.2. File `.lastUpdated` và trạng thái tải thất bại
+### 5.2. `.lastUpdated` Files and Failed Transfer Tracking
 
-Khi Maven không tìm thấy hoặc không tải được artifact từ remote repository, local repository có thể có file đánh dấu như:
+When Maven fails to find or download an artifact from a remote repository, the local repository may contain a marker file such as:
 
 ```text
 customer-client-2.4.1.pom.lastUpdated
 ```
 
-File này chứa thông tin liên quan đến lần kiểm tra/tải trước. Maven Resolver có thể dùng nó để tránh truy vấn remote liên tục trong khoảng update policy. Vì vậy, sau khi artifact được publish, Maven có thể vẫn báo lỗi cho đến khi policy cho phép kiểm tra lại hoặc người dùng yêu cầu cập nhật.
+This file records information related to the prior check/download attempt. Maven Resolver can use it to avoid repeatedly querying remotes during the update policy interval. Consequently, even after the artifact is published, Maven may continue reporting an error until the policy allows rechecking or the user forces an update.
 
-Không nên xóa toàn bộ `~/.m2/repository` như phản xạ đầu tiên. Nếu đã xác định một tọa độ cụ thể bị cache sai, chỉ cân nhắc xóa thư mục artifact/version tương ứng sau khi hiểu ảnh hưởng. Maven sẽ phải tải lại các file cần thiết ở lần build sau.
+Do not delete all of `~/.m2/repository` as a knee-jerk reaction. Once a specific coordinate is identified as poorly cached, consider deleting only that specific artifact/version directory after understanding the impact. Maven will re-download the needed files on the next build.
 
-### 5.3. Update policy của Maven repository
+### 5.3. Maven Repository Update Policy
 
-Maven hỗ trợ update policy cho metadata và snapshot qua cấu hình repository. Các giá trị thường gặp:
+Maven supports update policies for metadata and snapshots via repository configuration. Common values:
 
-- `always`: kiểm tra cập nhật ở mỗi lần resolve phù hợp.
-- `daily`: kiểm tra theo ngày; đây là mặc định phổ biến.
-- `interval:X`: kiểm tra theo khoảng X phút.
-- `never`: không tự kiểm tra cập nhật từ remote theo policy đó.
+- `always`: checks for updates on every applicable resolution.
+- `daily`: checks once per day; a common default.
+- `interval:X`: checks every X minutes.
+- `never`: does not automatically check the remote for updates under that policy.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```xml
 <repositories>
@@ -290,67 +290,67 @@ Ví dụ cấu hình:
 </repositories>
 ```
 
-Ví dụ này cho phép release và snapshot, nhưng kiểm tra cập nhật snapshot thường xuyên hơn. Chính sách thật cần phù hợp với repository và quy trình phát hành của tổ chức. Đặt `always` cho mọi repository có thể tăng request và thời gian build; đặt `never` có thể làm metadata cũ tồn tại lâu.
+This example enables both releases and snapshots, while checking for snapshot updates more frequently. Real policies should match the organization's repositories and release workflows. Setting `always` on every repository can increase requests and build times; setting `never` can allow stale metadata to persist.
 
-### 5.4. Buộc Maven kiểm tra lại
+### 5.4. Forcing Maven to Recheck
 
-Maven có tùy chọn `-U`:
+Maven provides the `-U` option:
 
 ```bash
 mvn -U clean verify
 ```
 
-`-U` buộc Maven kiểm tra các release bị thiếu và snapshot được cập nhật trên remote repository. Nó hữu ích khi artifact vừa được publish hoặc khi cache đang ghi nhận kết quả missing cũ.
+`-U` forces Maven to check for missing releases and updated snapshots on remote repositories. It is useful when an artifact was just published or when the cache holds a stale missing state.
 
-Lưu ý: `-U` không sửa tọa độ sai, URL sai, permission bị từ chối hoặc repository không có file. Nó yêu cầu Maven kiểm tra lại theo cơ chế cập nhật, chứ không thể tạo ra artifact chưa được publish.
+Note: `-U` does not fix wrong coordinates, wrong URLs, denied permissions, or missing files on the repository. It instructs Maven to recheck according to update mechanisms rather than conjuring unpublished artifacts.
 
-### 5.5. Chế độ offline của Maven
+### 5.5. Maven Offline Mode
 
-Maven có `-o`/`--offline`:
+Maven has `-o`/`--offline`:
 
 ```bash
 mvn -o verify
 ```
 
-Ở chế độ này, Maven không truy cập remote repository. Build chỉ thành công nếu tất cả dependency/plugin cần thiết đã có trong local repository và metadata đủ để resolve. Nếu thiếu một artifact, Maven không thể tải bổ sung.
+In this mode, Maven does not contact remote repositories. The build only succeeds if all required dependencies/plugins are already in the local repository and metadata is sufficient to resolve. If an artifact is missing, Maven cannot download it.
 
-Khi đang điều tra lỗi repository, hãy kiểm tra xem lệnh hoặc IDE có bật offline mode hay không. Một máy có thể chạy Maven bình thường trong terminal nhưng IDE lại bật “Work offline”, khiến kết quả khác nhau.
+When troubleshooting repository errors, verify whether the command or IDE has offline mode enabled. A machine might run Maven normally in a terminal while the IDE has "Work offline" checked, producing different results.
 
-## 6. Cache của Gradle
+## 6. Gradle's Cache
 
-Gradle lưu dependency cache trong Gradle User Home, mặc định thường là:
+Gradle stores its dependency cache inside Gradle User Home, defaulting to:
 
 ```text
 ~/.gradle/caches/
 ```
 
-Trên Windows, thường là:
+On Windows, usually:
 
 ```text
 C:\Users\<user>\.gradle\caches\
 ```
 
-Có thể thay đổi Gradle User Home qua biến môi trường `GRADLE_USER_HOME` hoặc cấu hình tương ứng. Cache của Gradle quản lý metadata và file artifact theo cách riêng; không nên giả định cấu trúc cache giống Maven local repository.
+Gradle User Home can be changed via the `GRADLE_USER_HOME` environment variable or corresponding settings. Gradle's cache manages metadata and artifact files in its own way; do not assume its cache layout mirrors the Maven local repository.
 
-### 6.1. Gradle cache metadata và artifact
+### 6.1. Gradle Caches Metadata and Artifacts
 
-Gradle cache có thể lưu:
+The Gradle cache can store:
 
-- Kết quả truy vấn metadata module từ từng repository.
-- Kết quả version listing và dynamic version resolution.
-- Thông tin về artifact được chọn cho module/variant.
-- File JAR, POM, module metadata và artifact đã tải.
-- Trạng thái resolution hoặc kết quả thiếu module theo thời hạn cache.
+- Module metadata query results per repository.
+- Version listings and dynamic version resolution results.
+- Information about selected artifacts for modules/variants.
+- Downloaded JARs, POMs, module metadata, and artifact files.
+- Resolution state or missing-module outcomes for cache TTL durations.
 
-Gradle liên kết thông tin cache với repository và identity của dependency. Điều này giúp tránh tải lặp lại và giảm nguy cơ dùng nhầm metadata giữa những nguồn khác nhau.
+Gradle associates cache entries with the repository and dependency identity. This avoids redundant downloads and reduces the risk of mixing metadata across different sources.
 
-### 6.2. Dynamic version và changing module
+### 6.2. Dynamic Versions and Changing Modules
 
-Dynamic version như `1.+`, `latest.release` hoặc range version yêu cầu Gradle tìm version phù hợp từ metadata repository. Kết quả này được cache trong một khoảng thời gian.
+Dynamic versions such as `1.+`, `latest.release`, or version ranges require Gradle to find matching versions from repository metadata. This result is cached for a period of time.
 
-Một dependency có thể được đánh dấu changing nếu cùng tọa độ/version được phép trả nội dung thay đổi, thường gặp với snapshot hoặc module mutable. Gradle áp dụng TTL cho dynamic version và changing module metadata/artifact theo cấu hình cache.
+A dependency can be marked changing if the same coordinates/version are allowed to return updated contents, common with snapshots or mutable modules. Gradle applies TTLs to dynamic versions and changing module metadata/artifacts based on cache settings.
 
-Ví dụ:
+Example:
 
 ```groovy
 dependencies {
@@ -366,59 +366,59 @@ configurations.configureEach {
 }
 ```
 
-Ví dụ trên chỉ minh họa cách cấu hình TTL. Đặt TTL bằng 0 khiến Gradle kiểm tra changing module thường xuyên hơn, có thể tăng tải repository và làm build phụ thuộc nhiều hơn vào mạng. Nếu có thể, ưu tiên release version bất biến và tránh dynamic version trong quy trình build cần tái lập.
+The example above merely illustrates TTL configuration. Setting TTL to 0 forces Gradle to recheck changing modules more frequently, increasing repository load and network reliance. Whenever possible, prefer immutable release versions and avoid dynamic versions in build workflows requiring reproducibility.
 
-### 6.3. Làm mới dependency cache của Gradle
+### 6.3. Refreshing Gradle's Dependency Cache
 
-Gradle cung cấp `--refresh-dependencies`:
+Gradle provides `--refresh-dependencies`:
 
 ```bash
 ./gradlew build --refresh-dependencies
 ```
 
-Tùy chọn này yêu cầu Gradle làm mới trạng thái dependency resolution và kiểm tra lại các nguồn cần thiết. Gradle không nhất thiết tải lại mọi file nếu xác định artifact trên server chưa thay đổi; nó có thể dùng checksum/metadata để tránh tải không cần thiết.
+This flag instructs Gradle to refresh dependency resolution state and recheck required sources. Gradle does not necessarily re-download every file if it determines server artifacts have not changed; it can use checksums/metadata to skip unnecessary transfers.
 
-Đây là lựa chọn phù hợp khi nghi ngờ metadata hoặc kết quả resolution trong cache đã cũ. Nếu vấn đề là credentials, DNS, proxy hoặc artifact chưa tồn tại, refresh sẽ truy vấn lại nhưng vẫn thất bại vì nguyên nhân gốc chưa được xử lý.
+This is the right option when suspecting cached metadata or resolution results are stale. If the underlying problem is credentials, DNS, proxy, or an unpublished artifact, refreshing will query again yet still fail because the root cause remains unresolved.
 
-### 6.4. Chế độ offline của Gradle
+### 6.4. Gradle Offline Mode
 
-Gradle có `--offline`:
+Gradle has `--offline`:
 
 ```bash
 ./gradlew build --offline
 ```
 
-Gradle chỉ sử dụng dependency đã cache. Nếu cần module/artifact chưa có trong cache, resolution thất bại. Offline mode hữu ích khi đi công tác hoặc mạng bị hạn chế, nhưng không thể kiểm tra metadata mới trên repository.
+Gradle uses only cached dependencies. If an uncached module/artifact is required, resolution fails. Offline mode is useful while traveling or on restricted networks, though it cannot inspect updated repository metadata.
 
-Trong IDE, Gradle có thể có tùy chọn Offline work. Nếu terminal và IDE cho kết quả khác nhau, hãy kiểm tra trạng thái offline của cả hai.
+In IDEs, Gradle may also have an "Offline work" toggle. If terminal and IDE outputs differ, check offline settings in both.
 
-### 6.5. Không chỉnh sửa trực tiếp Gradle cache
+### 6.5. Do Not Modify the Gradle Cache Directly
 
-Thư mục Gradle cache là cấu trúc do công cụ quản lý. Không sửa tên file, nội dung metadata hoặc xóa ngẫu nhiên một thư mục con bên trong khi chưa hiểu định dạng. Hãy dùng `--refresh-dependencies` trước; nếu nghi ngờ một artifact cụ thể bị hỏng, có thể đóng các tiến trình Gradle và xóa đúng phần cache tương ứng theo hướng dẫn của phiên bản công cụ, sau đó để Gradle tải lại.
+The Gradle cache directory is a tool-managed structure. Do not rename files, edit metadata contents, or randomly delete subdirectories inside it without understanding the format. Run `--refresh-dependencies` first; if suspecting a specific artifact is corrupted, stop Gradle processes, clear only the relevant cache portion according to your tool version's guidance, and let Gradle re-download.
 
-Xóa toàn bộ `~/.gradle/caches` thường làm mất cache của nhiều project, tăng thời gian tải dependency và có thể làm lộ vấn đề mạng vốn trước đó được cache che đi. Chỉ làm khi đã có lý do cụ thể và hiểu tác động.
+Deleting all of `~/.gradle/caches` wipes caches across multiple projects, lengthens download times, and can expose network issues previously masked by the cache. Do so only with a clear reason and understanding of the impact.
 
-## 7. So sánh cache và lệnh cập nhật của Maven, Gradle
+## 7. Comparing Maven and Gradle Cache and Update Commands
 
-| Tình huống | Maven | Gradle |
+| Scenario | Maven | Gradle |
 |---|---|---|
-| Cache dependency mặc định | `~/.m2/repository` | `~/.gradle/caches` trong Gradle User Home |
-| Ép kiểm tra dependency/metadata | `-U` | `--refresh-dependencies` |
-| Build offline | `-o` / `--offline` | `--offline` |
-| Version động | Version range và metadata Maven; snapshot metadata | Dynamic version như `1.+`, `latest.release`, range |
-| Artifact mutable | Snapshot và update policy | Changing module và cache TTL |
-| Lưu dấu lần tải thiếu/thất bại | Có thể có `.lastUpdated` và Resolver tracking | Cache metadata/resolution theo repository và thời hạn |
-| Quản lý thời gian cập nhật | Repository `updatePolicy` | TTL cho dynamic/changing modules |
+| Default dependency cache | `~/.m2/repository` | `~/.gradle/caches` inside Gradle User Home |
+| Force dependency/metadata recheck | `-U` | `--refresh-dependencies` |
+| Offline build | `-o` / `--offline` | `--offline` |
+| Dynamic versions | Version ranges and Maven metadata; snapshot metadata | Dynamic versions like `1.+`, `latest.release`, ranges |
+| Mutable artifacts | Snapshots and update policies | Changing modules and cache TTLs |
+| Recording missing/failed fetches | May create `.lastUpdated` and Resolver tracking | Caches metadata/resolution per repository and expiration window |
+| Managing update intervals | Repository `updatePolicy` | TTLs for dynamic/changing modules |
 
-Hai lệnh `-U` và `--refresh-dependencies` có mục tiêu gần nhau là yêu cầu kiểm tra lại, nhưng không có nghĩa chúng xóa toàn bộ cache hay hoạt động giống hệt nhau. Cơ chế cache, metadata và resolution của hai công cụ khác nhau.
+Both `-U` and `--refresh-dependencies` share the goal of forcing a recheck, yet neither wipes the entire cache nor operates identically. The caching, metadata, and resolution mechanics of the two tools differ.
 
-## 8. Repository, mirror, proxy và credentials
+## 8. Repositories, Mirrors, Proxies, and Credentials
 
-Nếu artifact không tìm thấy hoặc không tải được, cần xác nhận build đang truy cập đúng repository.
+When an artifact is missing or fails to download, confirm the build is contacting the right repository.
 
-### 8.1. Khai báo repository trong Gradle
+### 8.1. Declaring Repositories in Gradle
 
-Ví dụ:
+Example:
 
 ```groovy
 repositories {
@@ -431,13 +431,13 @@ repositories {
 }
 ```
 
-Gradle sẽ resolve dependency từ các repository được khai báo theo cơ chế của nó. Với build hiện đại, repository cho plugin trong `pluginManagement.repositories` là phạm vi riêng với repository dùng để resolve dependency của project. Khai báo repository dependency không tự động làm plugin marker được tìm thấy, và ngược lại.
+Gradle resolves dependencies from declared repositories using its resolution rules. In modern builds, plugin repositories inside `pluginManagement.repositories` have a separate scope from repositories resolving project dependencies. Declaring a dependency repository does not automatically make plugin markers resolvable, and vice versa.
 
-Trong `settings.gradle`, tổ chức có thể tập trung repository qua `dependencyResolutionManagement` để các project dùng một chính sách chung. Cần chú ý `repositoriesMode` vì nó quyết định repository trong project build script có được phép bổ sung hoặc thay thế repository ở settings hay không.
+In `settings.gradle`, organizations can centralize repositories via `dependencyResolutionManagement` so projects follow a uniform policy. Pay attention to `repositoriesMode` since it determines whether project build scripts are allowed to add or override settings repositories.
 
-### 8.2. Khai báo repository trong Maven
+### 8.2. Declaring Repositories in Maven
 
-Ví dụ repository trong POM:
+Example repository in a POM:
 
 ```xml
 <repositories>
@@ -454,11 +454,11 @@ Ví dụ repository trong POM:
 </repositories>
 ```
 
-Maven cũng hỗ trợ mirror trong `settings.xml`. Mirror có thể chuyển mọi request hoặc một nhóm repository sang repository proxy nội bộ. Khi debug, cần xác định URL cuối cùng Maven sử dụng, vì mirror có thể thay URL được khai báo trong POM.
+Maven also supports mirrors in `settings.xml`. A mirror can route all requests or a subset of repositories to an internal proxy repository. When debugging, determine the final URL Maven accesses, because a mirror can override the URL declared in the POM.
 
-### 8.3. Server ID và credentials của Maven
+### 8.3. Maven Server IDs and Credentials
 
-Maven dùng `<server><id>...</id></server>` trong `settings.xml` để gắn credentials với repository/mirror ID tương ứng:
+Maven uses `<server><id>...</id></server>` in `settings.xml` to link credentials with the matching repository/mirror ID:
 
 ```xml
 <servers>
@@ -470,11 +470,11 @@ Maven dùng `<server><id>...</id></server>` trong `settings.xml` để gắn cre
 </servers>
 ```
 
-Đoạn trên minh họa việc tham chiếu biến môi trường; cách interpolation và cung cấp secret cần phù hợp với Maven/settings của tổ chức. Không commit token hoặc password thật vào repository. ID trong `settings.xml` phải khớp với ID repository hoặc mirror mà Maven đang dùng.
+This snippet illustrates referencing environment variables; secret interpolation and provisioning must align with organizational Maven/settings standards. Never commit real tokens or passwords to repositories. The ID in `settings.xml` must match the repository or mirror ID Maven actually uses.
 
-### 8.4. Credentials trong Gradle
+### 8.4. Credentials in Gradle
 
-Gradle có thể lấy credentials từ environment:
+Gradle can read credentials from the environment:
 
 ```groovy
 repositories {
@@ -488,83 +488,83 @@ repositories {
 }
 ```
 
-Trong thực tế, cần xử lý trường hợp biến chưa được cung cấp và chỉ yêu cầu credentials khi repository cần xác thực. Tránh ghi secret trực tiếp trong `build.gradle`, `gradle.properties` được commit hoặc log. Có thể sử dụng Gradle user-level properties hoặc secret store của CI.
+In practice, handle cases where variables are not supplied and require credentials only when repositories need authentication. Avoid placing secrets directly in `build.gradle`, committed `gradle.properties`, or logs. Use user-level Gradle properties or a CI secret store.
 
-### 8.5. Proxy và TLS
+### 8.5. Proxies and TLS
 
-Máy phát triển có thể cần proxy/VPN để truy cập repository nội bộ hoặc internet. Maven và Gradle có cách cấu hình proxy riêng, thường thông qua user-level settings hoặc system properties. CI runner cũng có thể chạy trong network khác với máy cá nhân.
+Developer machines may require a proxy/VPN to reach internal repositories or the Internet. Maven and Gradle configure proxies separately, typically via user-level settings or system properties. CI runners may also operate on different networks than personal workstations.
 
-Khi gặp lỗi TLS handshake, hãy kiểm tra:
+When encountering TLS handshake errors, check:
 
-- URL có đúng HTTPS endpoint không.
-- Certificate chain của repository/proxy có hợp lệ và được trust bởi JDK đang chạy build không.
-- Proxy có thay certificate hoặc yêu cầu xác thực riêng không.
-- JDK trong IDE và terminal có truststore khác nhau không.
-- Server có hỗ trợ giao thức TLS mà JDK sử dụng không.
+- Whether the URL points to the right HTTPS endpoint.
+- Whether the repository/proxy certificate chain is valid and trusted by the JDK running the build.
+- Whether a proxy intercepts certificates or requires separate authentication.
+- Whether the JDK in the IDE and terminal use different truststores.
+- Whether the server supports the TLS protocol used by the JDK.
 
-Không tắt kiểm tra certificate hoặc chuyển sang HTTP không bảo mật như một cách sửa lâu dài. Hãy cài đặt trust chain đúng theo chính sách của tổ chức.
+Never disable certificate checks or fall back to insecure HTTP as a permanent fix. Install the proper trust chain according to organizational policy.
 
-## 9. Repository có thể đã publish nhưng client vẫn không tìm thấy
+## 9. When a Repository Has Published an Artifact, Yet Clients Still Cannot Find It
 
-Đây là tình huống phổ biến trong hệ thống có proxy repository hoặc snapshot. Publisher có thể đã tải artifact lên một node, trong khi client truy cập mirror chưa đồng bộ.
+This is a common situation in systems with proxy repositories or snapshots. The publisher may have uploaded the artifact to one node while the client accesses an unsynchronized mirror.
 
-### 9.1. Kiểm tra nơi publish và nơi resolve
+### 9.1. Checking Publish vs. Resolution Locations
 
-Hãy xác nhận:
+Confirm:
 
-1. Artifact được publish lên repository nào?
-2. Client đang resolve từ repository nào sau khi áp dụng mirror/proxy?
-3. Tọa độ và đường dẫn file trên repository có khớp không?
-4. File POM/module metadata và JAR đã xuất hiện đầy đủ chưa?
-5. Snapshot metadata hoặc version listing đã được cập nhật chưa?
+1. Which repository was the artifact published to?
+2. Which repository is the client resolving from after applying mirrors/proxies?
+3. Do coordinates and file paths on the repository match?
+4. Have both POM/module metadata and the JAR appeared completely?
+5. Has snapshot metadata or the version listing been updated?
 
-Nếu publish vào repository `releases` nhưng client chỉ tìm ở repository `snapshots`, artifact sẽ không được tìm thấy theo cấu hình hiện tại. Tương tự, nếu artifact có classifier mà dependency không khai báo classifier đúng, build có thể tìm nhầm file.
+If published to the `releases` repository while the client searches only `snapshots`, the artifact will not be found under the current setup. Similarly, if an artifact has a classifier that the dependency omits, the build may look up the wrong file.
 
-### 9.2. Replication và cache của repository manager
+### 9.2. Repository Manager Replication and Caching
 
-Nhiều tổ chức sử dụng Nexus, Artifactory hoặc proxy repository khác. Repository manager có thể cache kết quả 404 trong một khoảng thời gian, đồng bộ từ remote theo lịch hoặc phân phối request qua nhiều node. Vì vậy, một file vừa publish có thể chưa hiện diện ở mọi đường truy cập ngay lập tức.
+Many organizations run Nexus, Artifactory, or other proxy repositories. Repository managers may cache 404 responses for a window, sync from remotes on a schedule, or distribute requests across multiple nodes. Consequently, a newly published file might not be visible across every access path immediately.
 
-Khi client đã làm mới cache cục bộ mà vẫn nhận 404, hãy kiểm tra repository manager/mirror. Refresh ở phía client không thể xóa negative cache trên server. Người quản trị repository có thể cần invalidate cache hoặc chờ replication hoàn tất theo quy trình của hệ thống.
+When a client has refreshed its local cache and still receives 404, inspect the repository manager/mirror. Client-side refreshes cannot clear server-side negative caches. Repository administrators may need to invalidate caches or wait for replication to complete per system design.
 
-### 9.3. Publish chưa hoàn tất
+### 9.3. Incomplete Publishes
 
-Một quá trình publish có thể tải POM trước rồi JAR sau, hoặc upload nhiều file liên quan theo các request riêng. Nếu client resolve đúng vào khoảng thời gian upload dở dang, metadata có thể tồn tại trong khi artifact file chưa có.
+A publish job might upload the POM first and the JAR afterward, or upload multiple related files in separate requests. If a client resolves right in the middle of an incomplete upload, metadata may exist while the artifact file is missing.
 
-Pipeline publish nên chỉ đánh dấu thành công sau khi các file cần thiết đã được upload và có thể đọc lại. Với release artifact, nên tránh tái sử dụng cùng version cho lần publish khác nội dung. Với snapshot, metadata cần được cập nhật đúng sau khi upload các file timestamped.
+Publish pipelines should mark success only after all required files have been uploaded and verified readable. For release artifacts, avoid reusing the same version for publishes with different contents. For snapshots, metadata must update accurately after uploading timestamped files.
 
-## 10. Quy trình chẩn đoán từng bước
+## 10. Step-by-Step Diagnostic Workflow
 
-Khi gặp lỗi artifact not found hoặc download failure, hãy thu thập bằng chứng trước khi xóa cache.
+When encountering artifact not found or download failures, gather evidence before clearing caches.
 
-### Bước 1: Ghi lại dependency đầy đủ
+### Step 1: Record Full Dependency Details
 
-Ghi group, artifact/module, version, classifier, packaging/type và configuration/scope. Với Gradle, xác định configuration đang resolve. Với Maven, xác định scope và profile được bật.
+Record group, artifact/module, version, classifier, packaging/type, and configuration/scope. For Gradle, identify which configuration is resolving. For Maven, identify active scopes and profiles.
 
-### Bước 2: Đọc URL và repository trong log
+### Step 2: Read URLs and Repositories in Logs
 
-Tìm dòng `Searched in the following locations`, `from/to`, `Could not transfer` hoặc thông tin repository tương ứng. Xác định URL metadata và URL artifact. Nếu có mirror/proxy, tìm URL thực tế sau khi áp dụng cấu hình.
+Look for `Searched in the following locations`, `from/to`, `Could not transfer`, or corresponding repository messages. Identify the metadata URL and artifact URL. If mirrors/proxies are active, determine the effective URL after applying configuration.
 
-### Bước 3: Phân loại lỗi
+### Step 3: Classify the Error
 
-| Thông báo | Nhóm nguyên nhân ưu tiên kiểm tra |
+| Message | Priority Causes to Check |
 |---|---|
-| `Could not find` / 404 | Tọa độ, version, publish, repository, negative cache |
-| 401 / 403 | Credentials, server ID, permission, token scope |
+| `Could not find` / 404 | Coordinates, version, publish status, repository, negative cache |
+| 401 / 403 | Credentials, server ID, permissions, token scopes |
 | Timeout / connection refused | DNS, VPN, firewall, proxy, server availability |
 | TLS handshake / certificate | Truststore, certificate chain, JDK, proxy TLS |
-| Checksum mismatch | File publish, mirror/cache, checksum metadata, transfer corruption |
-| Snapshot vẫn cũ | Snapshot metadata, update policy, changing-module TTL |
-| Dynamic version không thấy bản mới | Version listing metadata, cache TTL, offline mode |
+| Checksum mismatch | Published file, mirror/cache, checksum metadata, transfer corruption |
+| Snapshot remains stale | Snapshot metadata, update policy, changing-module TTL |
+| Dynamic version misses new release | Version listing metadata, cache TTL, offline mode |
 
-### Bước 4: Xác minh artifact trên repository
+### Step 4: Verify the Artifact in the Repository
 
-Kiểm tra đúng URL/file bằng trình duyệt hoặc công cụ phù hợp với quyền truy cập. Nếu không có quyền đọc repository, cung cấp URL và tọa độ cho người quản trị. Không đoán rằng file tồn tại chỉ vì publisher nói đã chạy task publish thành công.
+Inspect the exact URL/file using a browser or appropriate tool with proper access permissions. If lacking repository read permissions, supply the URL and coordinates to administrators. Never assume a file exists solely because the publisher claims the publish task succeeded.
 
-### Bước 5: Kiểm tra offline mode và update policy
+### Step 5: Check Offline Mode and Update Policies
 
-Xác nhận terminal/IDE/CI không bật offline mode. Kiểm tra Maven update policy hoặc Gradle TTL nếu dependency là snapshot, changing module hoặc dynamic version.
+Verify terminal/IDE/CI do not have offline mode enabled. Check Maven update policies or Gradle TTLs if the dependency is a snapshot, changing module, or dynamic version.
 
-### Bước 6: Yêu cầu refresh có mục tiêu
+### Step 6: Request a Targeted Refresh
 
 Maven:
 
@@ -578,124 +578,124 @@ Gradle:
 ./gradlew build --refresh-dependencies
 ```
 
-So sánh log trước và sau refresh. Nếu lỗi chuyển từ missing sang 401/403 hoặc timeout, đó là bằng chứng giúp khoanh vùng nguyên nhân thật.
+Compare logs before and after refreshing. If the error shifts from missing to 401/403 or timeout, that evidence narrows down the actual root cause.
 
-### Bước 7: Chỉ xóa cache cụ thể nếu có bằng chứng cache hỏng
+### Step 7: Delete Specific Cache Entries Only with Evidence of Corruption
 
-Nếu artifact cụ thể bị lưu hỏng hoặc Maven giữ file trạng thái missing, có thể xóa đúng thư mục tọa độ/version trong local Maven repository rồi resolve lại. Với Gradle, ưu tiên refresh trước; nếu cần xóa cache thủ công, dừng tiến trình Gradle và chỉ thao tác trên cache phù hợp theo hướng dẫn công cụ. Không xóa toàn bộ cache chỉ để thử vận may.
+If a specific artifact was stored corrupted or Maven keeps a missing-status marker, delete only that coordinate/version directory in the local Maven repository and re-resolve. In Gradle, prefer refreshing first; if manual cache deletion is required, stop Gradle processes and manipulate only the relevant cache area per tool documentation. Never wipe the entire cache just to try your luck.
 
-### Bước 8: Kiểm tra lại trên môi trường sạch
+### Step 8: Re-verify in a Clean Environment
 
-Chạy build trong checkout sạch hoặc CI runner có cache trống để xác nhận artifact thực sự có thể resolve từ repository. Nếu chỉ máy đã có cache mới build được, repository hoặc publish process có thể chưa cung cấp đầy đủ dependency.
+Run the build in a clean checkout or CI runner with an empty cache to prove the artifact genuinely resolves from repositories. If only machines with pre-existing caches build successfully, the repository or publish process may not be providing everything needed.
 
-## 11. Lệnh hữu ích để điều tra
+## 11. Useful Investigation Commands
 
 ### 11.1. Maven
 
 ```bash
-# Xem cây dependency
+# View dependency tree
 mvn dependency:tree -Dverbose
 
-# Lọc một artifact
+# Filter for one artifact
 mvn dependency:tree -Dincludes=com.example:customer-client
 
-# Ép kiểm tra lại dependency thiếu và snapshot cập nhật
+# Force recheck of missing dependencies and snapshot updates
 mvn -U verify
 
-# Build offline để xác định cache hiện có đủ không
+# Build offline to check if current cache suffices
 mvn -o verify
 
-# Xem POM sau khi kế thừa parent/profile
+# View POM after parent/profile inheritance
 mvn help:effective-pom
 ```
 
-`dependency:tree` giúp xác định dependency nào kéo artifact vào. `effective-pom` cho biết repository, dependency management và profile sau khi hợp nhất. `-U` yêu cầu kiểm tra lại; `-o` tắt truy cập remote.
+`dependency:tree` identifies which dependency pulls an artifact in. `effective-pom` shows repositories, dependency management, and profiles after merging. `-U` forces rechecking; `-o` disables remote access.
 
 ### 11.2. Gradle
 
 ```bash
-# Xem dependency graph theo runtime classpath
+# View dependency graph for runtime classpath
 ./gradlew dependencies --configuration runtimeClasspath
 
-# Tìm lý do một version được chọn
+# Find why a version was selected
 ./gradlew dependencyInsight \\
     --dependency customer-client \\
     --configuration runtimeClasspath
 
-# Làm mới trạng thái dependency resolution
+# Refresh dependency resolution state
 ./gradlew build --refresh-dependencies
 
-# Chỉ sử dụng dependency đã cache
+# Use only cached dependencies
 ./gradlew build --offline
 
-# Tăng log để xem repository và quá trình resolve
+# Increase logging to view repositories and resolution
 ./gradlew build --info
 ```
 
-Trên PowerShell, có thể viết lệnh `dependencyInsight` trên một dòng để tránh khác biệt ký tự nối dòng. Các lệnh này phải được chạy từ đúng Gradle build root hoặc dùng `-p` để chỉ định rõ.
+In PowerShell, you can write the `dependencyInsight` command on a single line to avoid line-continuation differences. Run these commands from the exact Gradle build root or specify it explicitly with `-p`.
 
-### 11.3. Kiểm tra kết nối tới repository
+### 11.3. Checking Repository Connectivity
 
-Có thể kiểm tra DNS và HTTP endpoint bằng công cụ có sẵn trên hệ điều hành, nhưng cần nhớ rằng trình duyệt/curl và JVM có thể dùng proxy, truststore hoặc credentials khác nhau. Một URL mở được trong trình duyệt không chứng minh Gradle/Maven có cùng quyền truy cập.
+You can test DNS and HTTP endpoints with OS tools, keeping in mind that browsers/curl and the JVM may use different proxies, truststores, or credentials. A URL opening in a browser does not prove Gradle/Maven share the same access.
 
-Trên PowerShell, có thể kiểm tra DNS:
+On PowerShell, check DNS with:
 
 ```powershell
 Resolve-DnsName repo.example.com
 ```
 
-Và kiểm tra cổng TCP nếu được phép:
+And test the TCP port if permitted:
 
 ```powershell
 Test-NetConnection repo.example.com -Port 443
 ```
 
-Trên Linux/macOS, các công cụ như `curl`, `nslookup` hoặc `openssl s_client` có thể giúp kiểm tra HTTP/DNS/TLS. Không đưa token vào tham số command line nếu lệnh có thể được ghi vào history hoặc hiển thị trong process list.
+On Linux/macOS, tools like `curl`, `nslookup`, or `openssl s_client` can check HTTP/DNS/TLS. Never pass tokens in command-line arguments if commands can be saved in shell history or exposed in process listings.
 
-## 12. Tránh cache cũ và lỗi publish ngay từ quy trình dự án
+## 12. Preventing Stale Caches and Publish Errors in Project Workflows
 
-### 12.1. Ưu tiên release version bất biến
+### 12.1. Prefer Immutable Release Versions
 
-Artifact release nên được publish một lần cho một tọa độ/version. Nếu cần sửa nội dung, phát hành version mới. Điều này giúp cache, checksum và consumer có thể dự đoán nội dung file.
+Release artifacts should be published once per coordinate/version. If contents need fixing, publish a new version. This keeps caches, checksums, and consumers predictable.
 
-Snapshot phù hợp cho phát triển liên tục, nhưng cần hiểu update policy/TTL và metadata snapshot. Không dùng snapshot như một bản phát hành ổn định cần tái lập lâu dài.
+Snapshots fit continuous development, though they require understanding update policies/TTLs and snapshot metadata. Never use snapshots as stable releases expected to remain reproducible long-term.
 
-### 12.2. Quản lý dependency version rõ ràng
+### 12.2. Manage Dependency Versions Explicitly
 
-Hạn chế dynamic version trong build release. Dùng version catalog, BOM/platform, dependency management hoặc lockfile để kiểm soát version theo chính sách dự án. Nếu buộc dùng version động, đặt TTL và lịch cập nhật phù hợp, đồng thời lưu lại version đã resolve trong build metadata.
+Limit dynamic versions in release builds. Use version catalogs, BOMs/platforms, dependency management, or lockfiles to govern versions per project policy. When dynamic versions are unavoidable, configure appropriate TTLs and update schedules, and record resolved versions in build metadata.
 
-### 12.3. Đảm bảo publish hoàn tất trước khi consumer build
+### 12.3. Ensure Publishes Complete Before Triggering Consumer Builds
 
-Pipeline producer nên đợi publish thành công và xác minh artifact có thể đọc được trước khi kích hoạt consumer pipeline. Trong hệ thống có replication, cần tính đến độ trễ đồng bộ hoặc cung cấp cơ chế xác nhận từ repository manager.
+Producer pipelines should wait for publishing to finish and confirm artifacts are readable before triggering consumer pipelines. In replicated setups, account for sync latency or use confirmation mechanisms from the repository manager.
 
-### 12.4. Giữ repository config nhất quán
+### 12.4. Keep Repository Configuration Consistent
 
-Terminal, IDE và CI nên dùng cùng repository definitions, mirror policy và version constraints. Credentials được cấp riêng cho từng môi trường nhưng phải trỏ đến cùng repository và có quyền phù hợp. Tránh để IDE dùng mirror riêng không được tài liệu hóa, khiến local build resolve một artifact mà CI không thể truy cập.
+Terminals, IDEs, and CI should share the same repository definitions, mirror policies, and version constraints. Credentials are provisioned separately per environment, yet must point to the same repositories with appropriate permissions. Avoid undocumented IDE-specific mirrors that cause local builds to resolve artifacts unreachable by CI.
 
-### 12.5. Theo dõi sức khỏe repository và cache
+### 12.5. Monitor Repository and Cache Health
 
-Với repository nội bộ, nên theo dõi:
+For internal repositories, monitor:
 
-- Tỷ lệ request lỗi 4xx/5xx.
-- Thời gian phản hồi và timeout.
-- Cache hit/miss và negative cache.
-- Trạng thái replication giữa các node.
-- Dung lượng lưu trữ và checksum validation.
-- Quyền truy cập token/service account.
-- Tuổi metadata snapshot/dynamic version.
+- 4xx/5xx error request rates.
+- Response times and timeouts.
+- Cache hit/miss ratios and negative caching.
+- Replication status across nodes.
+- Disk capacity and checksum validation.
+- Token/service account permissions.
+- Age of snapshot/dynamic version metadata.
 
-Những thông tin này giúp phân biệt lỗi ở client với lỗi hạ tầng repository.
+This visibility separates client-side issues from repository infrastructure failures.
 
-## 13. Những việc nên tránh
+## 13. Things to Avoid
 
-- Không xóa toàn bộ `.m2` hoặc `.gradle` mỗi khi build thất bại.
-- Không tắt checksum hoặc TLS verification để vượt qua lỗi tải.
-- Không chuyển dependency nội bộ sang repository công khai chỉ để tránh cấu hình credentials.
-- Không ghi đè release artifact đã phát hành bằng nội dung mới.
-- Không bật `--offline` khi cần kiểm tra version/metadata mới trên remote.
-- Không dùng `-U` hoặc `--refresh-dependencies` như giải pháp cho URL, permission hay network sai.
-- Không đưa password/token vào POM, build script, URL hoặc log.
-- Không kết luận artifact chưa tồn tại chỉ từ một thông báo 404 nếu repository có cơ chế mirror hoặc negative caching.
-- Không kiểm tra duy nhất JAR; POM/module metadata và checksum cũng có thể là file đang thiếu hoặc cũ.
+- Do not wipe all of `.m2` or `.gradle` whenever a build fails.
+- Do not disable checksum or TLS verification to bypass download errors.
+- Do not shift internal dependencies to public repositories just to avoid configuring credentials.
+- Do not overwrite published release artifacts with new contents.
+- Do not enable `--offline` when you need to check for updated versions/metadata on remotes.
+- Do not treat `-U` or `--refresh-dependencies` as fixes for wrong URLs, permissions, or networking.
+- Do not put passwords/tokens into POMs, build scripts, URLs, or logs.
+- Do not conclude an artifact does not exist from a single 404 if the repository uses mirrors or negative caching.
+- Do not inspect only the JAR; POMs/module metadata and checksums can also be the missing or stale files.
 
-Khi artifact không tìm thấy hoặc tải lỗi, hãy lần theo chuỗi từ tọa độ dependency đến repository URL, metadata, file artifact và cache. Maven có thể lưu kết quả missing qua local repository tracking và update policy; Gradle cache metadata, version resolution và artifact với TTL riêng. `mvn -U` và `gradle --refresh-dependencies` yêu cầu kiểm tra lại nhưng không sửa được tọa độ sai, repository thiếu file, quyền truy cập hoặc lỗi mạng. Xác định đúng tầng đang lỗi, làm mới cache có mục tiêu và xác nhận lại từ môi trường sạch sẽ giúp build đáng tin cậy mà không phải xóa cache hàng loạt.
+When an artifact is missing or fails to download, trace the chain from dependency coordinates to repository URL, metadata, artifact files, and caches. Maven can persist missing status via local repository tracking and update policies; Gradle caches metadata, version resolution, and artifacts with distinct TTLs. `mvn -U` and `gradle --refresh-dependencies` force rechecks yet cannot fix wrong coordinates, missing repository files, access permissions, or network failures. Pinpointing the failing layer, refreshing caches selectively, and verifying from a clean environment keeps builds reliable without blanket cache deletions.

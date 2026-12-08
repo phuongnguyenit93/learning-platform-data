@@ -1,215 +1,215 @@
-# Nhận diện lỗi classpath trước khi thay đổi cấu hình một cách mò mẫm
+# Diagnosing Classpath Errors Before Blindly Changing Configuration
 
-Khi một ứng dụng Java báo không tìm thấy class, không nạp được method hoặc chạy được trên máy lập trình viên nhưng thất bại trên CI, nguyên nhân thường được quy ngay cho dependency. Người xử lý có thể vội thêm một thư viện, ép version, loại một dependency bắc cầu hoặc thay đổi classpath. Những thay đổi đó đôi khi làm lỗi biến mất tạm thời nhưng cũng có thể che giấu nguyên nhân thật và tạo ra lỗi mới.
+When a Java application reports a missing class, fails to load a method, or runs on a developer's machine yet fails on CI, the blame is often placed immediately on dependencies. Developers may rush to add a library, force a version, exclude a transitive dependency, or tweak the classpath. Such changes sometimes make the error vanish temporarily, yet they can also mask the true cause and introduce new bugs.
 
-Classpath là danh sách vị trí mà compiler hoặc JVM tìm class và resource. Lỗi classpath cần được chẩn đoán bằng cách xác định **tiến trình nào đang nạp class, nó đang dùng classpath nào, class được tìm ở đâu và phiên bản nào thực sự được nạp**. Với Java Platform Module System (JPMS), còn phải xác định class đang nằm trên classpath hay module path và module có đọc, export hoặc open package cần thiết hay không.
+The classpath is the list of locations where the compiler or JVM looks up classes and resources. Classpath errors must be diagnosed by determining **which process is loading the class, which classpath it is using, where the class is located, and which version is actually loaded**. With the Java Platform Module System (JPMS), you must also determine whether classes reside on the classpath or the module path and whether modules read, export, or open the required packages.
 
-## 1. Classpath là gì và tại sao cùng một project có nhiều classpath?
+## 1. What is the classpath and why does one project have multiple classpaths?
 
-Classpath là tập đường dẫn đến thư mục chứa class đã biên dịch, JAR hoặc các vị trí chứa resource mà công cụ Java dùng để tìm kiếm. Một chương trình có thể có classpath khác nhau ở từng giai đoạn.
+The classpath is the set of paths to directories containing compiled classes, JARs, or locations holding resources that Java tools search. A program can have different classpaths at different stages.
 
-| Classpath | Được dùng khi nào? | Ví dụ thành phần |
+| Classpath | When is it used? | Example components |
 |---|---|---|
-| Compile classpath | Compiler biên dịch mã nguồn chính. | API và thư viện mà mã trong `src/main/java` tham chiếu. |
-| Runtime classpath | JVM chạy ứng dụng. | Class ứng dụng, thư viện runtime và resource cần khi chạy. |
-| Test compile classpath | Compiler biên dịch mã kiểm thử. | Mã chính, JUnit API, thư viện test và helper. |
-| Test runtime classpath | JVM chạy test. | Test classes, main classes, test engine, runtime libraries và test resources. |
-| Build logic/plugin classpath | Gradle khởi tạo plugin hoặc build logic. | Gradle plugin và dependency mà plugin cần. |
+| Compile classpath | Compiler compiles main source code. | APIs and libraries referenced by code in `src/main/java`. |
+| Runtime classpath | JVM runs the application. | Application classes, runtime libraries, and resources needed at execution time. |
+| Test compile classpath | Compiler compiles test code. | Main code, JUnit API, test libraries, and helpers. |
+| Test runtime classpath | JVM runs tests. | Test classes, main classes, test engine, runtime libraries, and test resources. |
+| Build logic/plugin classpath | Gradle initializes plugins or build logic. | Gradle plugins and dependencies those plugins require. |
 
-Một dependency có thể có mặt trên compile classpath nhưng không có trên runtime classpath, hoặc ngược lại. Vì vậy, việc `compileJava` thành công không chứng minh ứng dụng có đủ class khi chạy. Tương tự, test compile thành công không bảo đảm test engine hoặc thư viện runtime đã có khi task `test` khởi chạy.
+A dependency can appear on the compile classpath without being on the runtime classpath, or vice versa. Consequently, `compileJava` succeeding does not prove the application has all required classes at runtime. Similarly, test compilation succeeding does not guarantee the test engine or runtime libraries are present when the `test` task runs.
 
-Trong Gradle Java Plugin, một số configuration thường gặp:
+In the Gradle Java Plugin, common configurations include:
 
-| Configuration | Vai trò |
+| Configuration | Role |
 |---|---|
-| `implementation` | Dependency dùng nội bộ khi biên dịch và chạy module. |
-| `api` | Dependency thuộc API công khai mà consumer của Java Library cần thấy trên compile classpath. |
-| `compileOnly` | Dependency cần để biên dịch nhưng không được đưa vào runtime classpath theo cấu hình này. |
-| `runtimeOnly` | Dependency chỉ cần khi chạy. |
-| `testImplementation` | Dependency cần cho mã kiểm thử và compile classpath của test. |
-| `testRuntimeOnly` | Dependency cần khi chạy test, ví dụ test engine hoặc runtime adapter. |
+| `implementation` | Dependencies used internally when compiling and running the module. |
+| `api` | Dependencies belonging to the public API that consumers of a Java Library need to see on their compile classpath. |
+| `compileOnly` | Dependencies needed to compile that are not placed onto the runtime classpath by this configuration. |
+| `runtimeOnly` | Dependencies needed only at runtime. |
+| `testImplementation` | Dependencies needed for test code and the test compile classpath. |
+| `testRuntimeOnly` | Dependencies needed when running tests, such as a test engine or runtime adapter. |
 
-Ví dụ, nếu mã nguồn gọi trực tiếp một class trong thư viện nhưng thư viện chỉ được khai báo bằng `runtimeOnly`, compiler sẽ không tìm thấy class đó. Nếu dependency được khai báo bằng `compileOnly` nhưng ứng dụng thực sự cần class đó lúc chạy, JVM có thể báo lỗi khi nạp hoặc thực thi.
+For example, if source code directly calls a class in a library that is declared only as `runtimeOnly`, the compiler will not find that class. If a dependency is declared as `compileOnly` while the application genuinely needs that class at runtime, the JVM may report an error when loading or executing it.
 
-### 1.1. Classpath không phải danh sách dependency khai báo
+### 1.1. The classpath is not the list of declared dependencies
 
-Build file mô tả yêu cầu dependency. Công cụ build phân giải các yêu cầu đó thành dependency graph, chọn phiên bản, chọn variant và tạo file collection cho từng configuration. Classpath thực tế là kết quả sau resolution, không đơn giản là những dòng `implementation` nhìn thấy trong build script.
+The build file describes dependency requirements. The build tool resolves those requirements into a dependency graph, selects versions, picks variants, and constructs file collections for each configuration. The actual classpath is the result after resolution, not simply the `implementation` lines visible in the build script.
 
-Một thư viện có thể được đưa vào classpath bắc cầu bởi dependency khác. Ngược lại, một dependency khai báo ở một configuration có thể không xuất hiện trong configuration đang được điều tra. Khi lỗi xảy ra, cần xem đúng configuration tương ứng với tiến trình gây lỗi.
+A library can be pulled onto the classpath transitively by another dependency. Conversely, a dependency declared in one configuration may not appear in the configuration being investigated. When an error occurs, inspect the exact configuration corresponding to the failing process.
 
-## 2. Phân loại lỗi trước khi sửa build
+## 2. Classifying errors before editing the build
 
-Thông báo lỗi thường cho biết lỗi xuất hiện ở giai đoạn compile, class loading, liên kết bytecode, khởi tạo class hay module access. Phân loại đúng giúp thu hẹp nguyên nhân.
+Error messages usually indicate whether an error occurred during compilation, class loading, bytecode linkage, class initialization, or module access. Proper classification narrows down the root cause.
 
-| Thông báo hoặc loại lỗi | Thường xảy ra ở đâu? | Điều cần kiểm tra đầu tiên |
+| Message or error type | Where does it usually occur? | First thing to check |
 |---|---|---|
-| `package ... does not exist`, `cannot find symbol` | Biên dịch | Compile classpath, source set, dependency scope và import. |
-| `ClassNotFoundException` | Runtime khi code chủ động tìm class bằng tên | Tên class, classloader và runtime classpath của tiến trình gọi. |
-| `NoClassDefFoundError` | Runtime khi JVM cần class nhưng không thể định nghĩa/nạp class | Class hoặc dependency bắc cầu bị thiếu; cũng kiểm tra lỗi khởi tạo class trước đó. |
-| `NoSuchMethodError` | Liên kết bytecode lúc chạy | Phiên bản JAR thực tế khác phiên bản lúc biên dịch hoặc API không tương thích nhị phân. |
-| `NoSuchFieldError` | Liên kết bytecode lúc chạy | Phiên bản class được nạp không có field mà caller mong đợi. |
-| `AbstractMethodError` | Runtime dispatch | Implementation không còn phù hợp với interface/abstract class mà caller được biên dịch theo. |
-| `IncompatibleClassChangeError` | Runtime linkage | Thay đổi kiểu khai báo, static/instance hoặc cấu trúc class/interface giữa lúc compile và runtime. |
-| `UnsupportedClassVersionError` | JVM đọc bytecode | Runtime JDK quá cũ so với class file version. |
-| `ServiceConfigurationError` | Service loading | Provider không có trên classpath/module path, khai báo service sai hoặc không thể khởi tạo. |
-| `FindException`, `ResolutionException` | JPMS module resolution | Module path, module name, dependency `requires` hoặc module descriptor. |
-| `IllegalAccessError` | JPMS hoặc binary linkage | Package không được export hoặc access đã thay đổi. |
-| `InaccessibleObjectException` | Reflection với module encapsulation | Package chưa được open cho module đang thực hiện reflection. |
+| `package ... does not exist`, `cannot find symbol` | Compilation | Compile classpath, source sets, dependency scopes, and imports. |
+| `ClassNotFoundException` | Runtime when code actively looks up a class by name | Class name, classloader, and runtime classpath of the calling process. |
+| `NoClassDefFoundError` | Runtime when JVM needs a class but cannot define/load it | Missing class or transitive dependency; also check prior class initialization failures. |
+| `NoSuchMethodError` | Bytecode linkage at runtime | Actual JAR version differs from compile-time version, or API is binary-incompatible. |
+| `NoSuchFieldError` | Bytecode linkage at runtime | Loaded class version lacks the field expected by the caller. |
+| `AbstractMethodError` | Runtime dispatch | Implementation is no longer compatible with the interface/abstract class the caller compiled against. |
+| `IncompatibleClassChangeError` | Runtime linkage | Change in declared type, static/instance modifier, or class/interface structure between compile and runtime. |
+| `UnsupportedClassVersionError` | JVM reading bytecode | Runtime JDK is too old for the class file version. |
+| `ServiceConfigurationError` | Service loading | Provider missing from classpath/module path, invalid service declaration, or cannot be instantiated. |
+| `FindException`, `ResolutionException` | JPMS module resolution | Module path, module name, `requires` dependencies, or module descriptors. |
+| `IllegalAccessError` | JPMS or binary linkage | Package not exported or access permissions changed. |
+| `InaccessibleObjectException` | Reflection with module encapsulation | Package not opened to the module performing reflection. |
 
-Tên lỗi chỉ là dấu hiệu ban đầu. Một stack trace có thể chứa lỗi gốc khác ở phần `Caused by`. Hãy tìm exception đầu tiên có ý nghĩa trong chuỗi nguyên nhân, thay vì chỉ xử lý dòng cuối cùng.
+An error name is only the initial clue. A stack trace can contain another root error in its `Caused by` chain. Look for the first meaningful exception in the cause chain rather than fixing only the final line.
 
-## 3. Phân biệt các lỗi class thường gặp
+## 3. Distinguishing common class errors
 
 ### 3.1. `ClassNotFoundException`
 
-`ClassNotFoundException` thường xuất hiện khi chương trình yêu cầu nạp class bằng tên, ví dụ qua `Class.forName`, `ClassLoader.loadClass` hoặc framework/plugin thực hiện class discovery.
+`ClassNotFoundException` typically occurs when a program requests loading a class by name, such as via `Class.forName`, `ClassLoader.loadClass`, or a framework/plugin performing class discovery.
 
-Ví dụ:
+Example:
 
 ```java
 Class<?> driver = Class.forName("org.example.Driver");
 ```
 
-Nếu `org.example.Driver` không có trên classpath mà classloader đang dùng, lời gọi sẽ ném `ClassNotFoundException`.
+If `org.example.Driver` is absent from the classpath used by that classloader, the call throws `ClassNotFoundException`.
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-- Tên class có đúng package và chữ hoa/chữ thường không?
-- JAR chứa class có nằm trong runtime classpath của tiến trình không?
-- Framework đang dùng classloader nào: context classloader, plugin classloader hay classloader của thư viện?
-- Class có được đóng gói vào artifact cuối cùng không?
-- Nếu class được nạp qua ServiceLoader hoặc reflection, tên provider và cấu hình discovery có đúng không?
+- Is the class name spelled with the right package and letter case?
+- Is the JAR containing the class on the process's runtime classpath?
+- Which classloader is the framework using: context classloader, plugin classloader, or a library classloader?
+- Was the class packaged into the final artifact?
+- If loaded via `ServiceLoader` or reflection, are the provider name and discovery configuration correct?
 
-Lỗi này không tự động có nghĩa dependency chưa được khai báo ở build file. JAR có thể đã được khai báo nhưng chỉ nằm trên compile classpath, hoặc classloader cụ thể không nhìn thấy nó.
+This error does not automatically mean the dependency was omitted from the build file. The JAR may have been declared yet reside only on the compile classpath, or the specific classloader may not see it.
 
 ### 3.2. `NoClassDefFoundError`
 
-`NoClassDefFoundError` xảy ra khi JVM cần một định nghĩa class nhưng không thể tìm/nạp hoặc không thể sử dụng định nghĩa đó. Một trường hợp phổ biến là class có lúc biên dịch nhưng thiếu trên runtime classpath.
+`NoClassDefFoundError` occurs when the JVM needs a class definition and cannot locate, load, or use that definition. A common case is a class present at compile time yet missing from the runtime classpath.
 
-Ví dụ, ứng dụng compile với thư viện `common-core`, nhưng dependency chỉ được khai báo bằng `compileOnly`. Khi chạy, JVM cần `org.example.CommonType` mà JAR không có trong runtime classpath.
+For example, the application compiles against `common-core`, but the dependency was declared only as `compileOnly`. At runtime, the JVM needs `org.example.CommonType` while the JAR is missing from the runtime classpath.
 
-Tuy nhiên, `NoClassDefFoundError` cũng có thể xuất hiện sau khi khởi tạo class thất bại. Nếu static initializer của class ném exception, lần truy cập đầu tiên có thể báo `ExceptionInInitializerError`; những lần sau JVM có thể báo `NoClassDefFoundError: Could not initialize class ...`. Trong trường hợp này, thêm JAR vào classpath có thể hoàn toàn không liên quan. Cần tìm lỗi khởi tạo đầu tiên trong log.
+However, `NoClassDefFoundError` can also appear after a class fails initialization. If a class's static initializer throws an exception, the first access may report `ExceptionInInitializerError`; subsequent attempts may cause the JVM to report `NoClassDefFoundError: Could not initialize class ...`. In that case, adding JARs to the classpath may be completely irrelevant. Find the initial initialization error in the logs.
 
-### 3.3. `NoSuchMethodError` và các lỗi linkage
+### 3.3. `NoSuchMethodError` and linkage errors
 
-`NoSuchMethodError` cho biết bytecode của caller tham chiếu một method nhưng class được JVM nạp không có method với chữ ký đó. Điều này thường xảy ra khi:
+`NoSuchMethodError` indicates that the caller's bytecode references a method, yet the class loaded by the JVM lacks a method with that signature. This typically occurs when:
 
-- Mã được biên dịch với version mới nhưng runtime lại nạp version cũ.
-- Hai thư viện bắc cầu yêu cầu các API không tương thích.
-- Classpath có nhiều JAR chứa cùng class và JVM nạp nhầm bản.
-- Một dependency bị force hoặc exclude khiến runtime graph khác với compile graph.
+- Code was compiled against a newer version while runtime loads an older version.
+- Two transitive libraries require incompatible APIs.
+- The classpath contains multiple JARs with the same class and the JVM loads the wrong copy.
+- A dependency was forced or excluded, causing the runtime graph to diverge from the compile graph.
 
-Ví dụ:
+Example:
 
 ```text
-Caller được biên dịch với common-core 2.x
+Caller compiled against common-core 2.x
                  |
                  v
-Runtime nạp common-core 1.x
+Runtime loads common-core 1.x
                  |
                  v
-Method mới không tồn tại -> NoSuchMethodError
+New method does not exist -> NoSuchMethodError
 ```
 
-`NoSuchMethodError` không được sửa đúng cách bằng cách thêm ngẫu nhiên một JAR nữa. Cần xác định caller mong đợi API nào và runtime đã nạp class từ artifact nào.
+`NoSuchMethodError` is not properly fixed by randomly adding yet another JAR. Determine which API the caller expects and which artifact runtime loaded the class from.
 
-Các lỗi liên quan như `NoSuchFieldError`, `AbstractMethodError` và `IncompatibleClassChangeError` cũng là dấu hiệu không tương thích nhị phân. Hãy so sánh bytecode caller với định nghĩa class thực tế, đặc biệt chữ ký method, field, modifier và quan hệ interface/class.
+Related errors such as `NoSuchFieldError`, `AbstractMethodError`, and `IncompatibleClassChangeError` are also signs of binary incompatibility. Compare the caller's bytecode with the actual class definition, paying attention to method signatures, fields, modifiers, and interface/class relationships.
 
 ### 3.4. `UnsupportedClassVersionError`
 
-Class file được biên dịch bằng JDK mới có thể không chạy trên runtime cũ hơn. Ví dụ class file Java 21 được đưa vào ứng dụng chạy bằng Java 17 sẽ gây lỗi phiên bản class không được hỗ trợ.
+Class files compiled with a newer JDK cannot run on an older runtime. For instance, Java 21 class files placed into an application running on Java 17 trigger an unsupported class version error.
 
-Kiểm tra cả JDK dùng để compile và JDK dùng để chạy ứng dụng. Trong Gradle, toolchain compiler và launcher có thể khác JVM khởi chạy Gradle. Chỉ nhìn `JAVA_HOME` hoặc kết quả `java -version` ở terminal chưa đủ nếu IDE, service hoặc CI job khởi chạy ứng dụng bằng một JDK khác.
+Check both the JDK used to compile and the JDK used to run the application. In Gradle, compiler toolchains and launchers can differ from the JVM running Gradle itself. Checking `JAVA_HOME` or `java -version` in a terminal is not enough if an IDE, service, or CI job launches the application using a different JDK.
 
-## 4. Xác định lỗi thuộc compile, runtime hay test
+## 4. Determining whether the error is compile, runtime, or test
 
-Hãy xác định chính xác tiến trình/task gây lỗi trước khi chỉnh configuration.
+Identify the exact failing process or task before modifying configurations.
 
-### 4.1. Lỗi compile
+### 4.1. Compile errors
 
-Nếu `compileJava` hoặc `compileTestJava` thất bại với `package does not exist` hoặc `cannot find symbol`, hãy xem compile classpath tương ứng. Một dependency có thể:
+If `compileJava` or `compileTestJava` fails with `package does not exist` or `cannot find symbol`, inspect the corresponding compile classpath. A dependency may be:
 
-- Chưa được khai báo.
-- Được khai báo sai configuration.
-- Không có variant phù hợp với consumer.
-- Bị exclude khỏi dependency graph.
-- Được resolve sang version không chứa class/API cần thiết.
+- Undeclared.
+- Declared in the wrong configuration.
+- Missing a compatible variant for the consumer.
+- Excluded from the dependency graph.
+- Resolved to a version lacking the needed class/API.
 
-Không nên thêm dependency vào `runtimeOnly` khi compiler đang thiếu class; runtime configuration không sửa compile classpath.
+Do not add a dependency to `runtimeOnly` when the compiler is missing a class; runtime configurations do not alter the compile classpath.
 
-### 4.2. Lỗi runtime
+### 4.2. Runtime errors
 
-Nếu compile thành công nhưng ứng dụng lỗi khi chạy, hãy xem runtime classpath của đúng task hoặc tiến trình. Một dependency có thể chỉ xuất hiện trong compile classpath hoặc được IDE thêm thủ công mà Gradle application task không có.
+If compilation succeeds yet the application fails when run, inspect the runtime classpath of that exact task or process. A dependency might appear only on the compile classpath or might have been added manually by the IDE without being present in the Gradle application task.
 
-Kiểm tra:
+Check:
 
-- Runtime configuration có chứa JAR cần thiết không?
-- Artifact được đóng gói có chứa dependency hay ứng dụng kỳ vọng dependency ngoài?
-- Có dependency bắc cầu bị exclude không?
-- Có version khác nhau giữa compile và runtime không?
-- JVM thực tế có đúng classpath/launch configuration không?
+- Does the runtime configuration contain the required JAR?
+- Does the packaged artifact embed dependencies, or does the application expect external dependencies?
+- Was a transitive dependency excluded?
+- Do versions differ between compile and runtime?
+- Does the actual JVM have the right classpath/launch configuration?
 
-### 4.3. Lỗi test
+### 4.3. Test errors
 
-Nếu chỉ test thất bại, hãy xem `testRuntimeClasspath` và test engine. Một số trường hợp:
+If only tests fail, inspect `testRuntimeClasspath` and the test engine. Common situations include:
 
-- Test compile được nhưng JUnit engine thiếu ở runtime.
-- Test chạy được trong IDE vì IDE tự thêm thư viện, nhưng Gradle task không có dependency tương ứng.
-- Một test framework hoặc plugin dùng classloader riêng.
-- Test runtime nạp phiên bản khác với runtime ứng dụng.
+- Tests compile, yet the JUnit engine is missing at runtime.
+- Tests pass in the IDE because the IDE adds libraries on its own, while the Gradle task lacks the corresponding dependency.
+- A test framework or plugin uses a separate classloader.
+- Test runtime loads a different version than application runtime.
 
-Chạy test bằng Gradle Wrapper để tái hiện đúng môi trường build:
+Run tests with the Gradle Wrapper to reproduce the exact build environment:
 
 ```bash
 ./gradlew test --info --stacktrace
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 .\gradlew.bat test --info --stacktrace
 ```
 
-## 5. Xem dependency graph của đúng configuration
+## 5. Inspecting the dependency graph of the right configuration
 
-Trong Gradle, task `dependencies` hiển thị graph cho configuration được chọn. Không nên chỉ xem `implementation` hoặc toàn bộ build file rồi suy luận runtime graph.
+In Gradle, the `dependencies` task prints the graph for the chosen configuration. Do not just look at `implementation` or the build file and guess the runtime graph.
 
-Ví dụ xem compile classpath:
+Example viewing compile classpath:
 
 ```bash
 ./gradlew dependencies --configuration compileClasspath
 ```
 
-Xem runtime classpath:
+Viewing runtime classpath:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ```
 
-Xem test runtime classpath:
+Viewing test runtime classpath:
 
 ```bash
 ./gradlew dependencies --configuration testRuntimeClasspath
 ```
 
-Nếu module được chọn không đúng version, dùng `dependencyInsight`:
+If a module was resolved to the wrong version, use `dependencyInsight`:
 
 ```bash
 ./gradlew dependencyInsight --dependency common-core --configuration runtimeClasspath
 ```
 
-Lệnh này giúp xác định:
+This command identifies:
 
-- Dependency nào kéo module vào graph.
-- Phiên bản nào được yêu cầu từ từng nhánh.
-- Phiên bản nào được chọn và lý do chọn.
-- Có constraint, platform, force hoặc rule nào ảnh hưởng không.
+- Which dependencies pull the module into the graph.
+- Which versions are requested along each path.
+- Which version was selected and why.
+- Whether constraints, platforms, `force`, or rules influenced it.
 
-Có thể đổi configuration thành `compileClasspath` hoặc `testRuntimeClasspath` để so sánh kết quả. Nếu compile graph chọn `2.2` nhưng runtime graph chọn `1.8`, đây là manh mối quan trọng cho lỗi linkage.
+You can switch the configuration to `compileClasspath` or `testRuntimeClasspath` to compare results. If the compile graph picks `2.2` while the runtime graph picks `1.8`, that is a strong clue for a linkage error.
 
-### 5.1. Kiểm tra cấu hình dependency trong build script
+### 5.1. Checking dependency declarations in the build script
 
-Ví dụ:
+Example:
 
 ```groovy
 dependencies {
@@ -220,64 +220,64 @@ dependencies {
 }
 ```
 
-Nếu mã chính gọi API của `common-core`, `implementation` là lựa chọn phù hợp. Nếu chỉ cần database driver khi chạy, `runtimeOnly` có thể phù hợp. Nếu test dùng JUnit, cần test API trên compile classpath và engine/launcher phù hợp trên runtime classpath theo cấu hình framework.
+If main code calls `common-core` APIs, `implementation` is appropriate. If a database driver is needed only at runtime, `runtimeOnly` can fit. If tests use JUnit, the test API belongs on the compile classpath and the matching engine/launcher belongs on the runtime classpath per framework setup.
 
-Không đổi `implementation` thành `api` chỉ để “thử cho chạy”. `api` dành cho dependency thuộc public API mà consumer của một Java Library cần có trên compile classpath. Nếu thư viện chỉ được ứng dụng nội bộ sử dụng, `implementation` thường phù hợp hơn.
+Do not switch `implementation` to `api` merely to "try making it run." `api` is for dependencies belonging to the public API that consumers of a Java Library need on their compile classpath. If a library is used solely internally by the application, `implementation` is usually better.
 
-## 6. Xác định JAR nào thực sự chứa class
+## 6. Identifying which JAR actually contains the class
 
-Sau khi biết tên class cần tìm, hãy xác định artifact chứa class đó. Tên class đầy đủ (fully qualified class name) như `org.example.Driver` tương ứng với đường dẫn trong JAR:
+Once you know the target class name, find the artifact containing that class. A fully qualified class name such as `org.example.Driver` maps to a path inside a JAR:
 
 ```text
 org/example/Driver.class
 ```
 
-Dùng `jar tf` để liệt kê nội dung:
+Use `jar tf` to list contents:
 
 ```bash
 jar tf path/to/library.jar
 ```
 
-Tìm class cụ thể trên Windows:
+Search for a specific class on Windows:
 
 ```powershell
 jar tf path\to\library.jar | Select-String 'org/example/Driver.class'
 ```
 
-Nếu class không nằm trong JAR, có thể dependency đã chọn không phải artifact mong đợi, class được chuyển sang module khác, hoặc class chỉ tồn tại trong variant khác.
+If the class is absent from the JAR, the selected dependency may not be the expected artifact, the class may have moved to another module, or it may exist only in another variant.
 
-### 6.1. Kiểm tra chữ ký class bằng `javap`
+### 6.1. Inspecting class signatures with `javap`
 
-Khi gặp `NoSuchMethodError`, hãy kiểm tra class file của JAR runtime:
+When hitting `NoSuchMethodError`, inspect the class file in the runtime JAR:
 
 ```bash
 javap -classpath path/to/library.jar org.example.CommonType
 ```
 
-Để xem chữ ký chi tiết:
+To inspect detailed signatures:
 
 ```bash
 javap -classpath path/to/library.jar -p -s org.example.CommonType
 ```
 
-So sánh method descriptor với method mà caller cần. Có thể dùng `javap -verbose` để xem constant pool và thông tin bytecode nếu cần điều tra sâu hơn.
+Compare the method descriptor against the method required by the caller. You can use `javap -verbose` to inspect the constant pool and bytecode details if deeper investigation is needed.
 
-### 6.2. Kiểm tra JAR bị trùng class
+### 6.2. Checking for JARs with duplicate classes
 
-Hai JAR có thể chứa class cùng fully qualified name. Điều này thường xảy ra khi:
+Two JARs can contain classes with the same fully qualified name. This frequently happens when:
 
-- Một thư viện bị đóng gói lại trong một JAR khác.
-- Dự án vừa dùng module mới vừa giữ bản shaded/uber JAR cũ.
-- Một dependency cũ vẫn còn trong thư mục `lib` hoặc classpath IDE.
-- Hai artifact khác tọa độ nhưng chứa cùng package/class.
+- A library was repackaged inside another JAR.
+- A project uses both a new module and an old shaded/uber JAR.
+- An older dependency remains inside a `lib` folder or IDE classpath.
+- Two artifacts with different coordinates contain overlapping packages/classes.
 
-Nếu có duplicate class, kết quả phụ thuộc classloader và thứ tự tìm kiếm. Không nên dựa vào thứ tự JAR để quyết định bản nào thắng. Hãy loại nguồn trùng, chọn một artifact sở hữu class hoặc dùng shading/relocation có chủ đích.
+When duplicate classes exist, the outcome depends on the classloader and search order. Do not rely on JAR order to decide which version wins. Remove the duplicate source, pick one artifact to own the class, or use intentional shading/relocation.
 
-## 7. Xem classloader đã nạp class từ đâu
+## 7. Seeing where the classloader loaded the class from
 
-Classpath được khai báo chưa chắc là nguồn class mà JVM thực tế đã nạp, nhất là khi có nhiều classloader, plugin framework, application server hoặc IDE.
+The declared classpath is not necessarily where the JVM actually loaded a class from, especially when multiple classloaders, plugin frameworks, application servers, or IDEs are involved.
 
-Trong mã Java, có thể in vị trí code source của một class:
+In Java code, you can print a class's code source location:
 
 ```java
 Class<?> type = org.example.CommonType.class;
@@ -290,65 +290,65 @@ System.out.println("Source: " + type.getProtectionDomain()
 System.out.println("Module: " + type.getModule());
 ```
 
-`CodeSource` có thể cho biết class được nạp từ thư mục hoặc JAR nào. Một số class do bootstrap/platform loader nạp hoặc do môi trường đặc biệt định nghĩa có thể không có `CodeSource`; khi đó giá trị có thể là `null`.
+`CodeSource` can reveal which directory or JAR loaded the class. Some classes loaded by bootstrap/platform loaders or defined by special environments may lack a `CodeSource`; in those cases, the value can be `null`.
 
-### 7.1. Bật log class loading
+### 7.1. Enabling class-loading logs
 
-Với JDK 9 trở lên:
+On JDK 9 and later:
 
 ```bash
 java -Xlog:class+load=info -jar app.jar
 ```
 
-Với JDK 8:
+On JDK 8:
 
 ```bash
 java -verbose:class -jar app.jar
 ```
 
-Log cho biết class được nạp và nguồn tương ứng. Có thể lọc log theo tên class:
+Logs display loaded classes and their sources. You can filter logs by class name:
 
 ```bash
 java -Xlog:class+load=info -jar app.jar 2>&1 | grep 'org.example.CommonType'
 ```
 
-Trên PowerShell:
+On PowerShell:
 
 ```powershell
 java -Xlog:class+load=info -jar app.jar 2>&1 | Select-String 'org.example.CommonType'
 ```
 
-Đây là cách xác minh class nào thực sự được JVM nạp, hữu ích khi nghi ngờ classpath chứa nhiều version hoặc classloader khác nhau.
+This verifies which class the JVM actually loaded, which is useful when suspecting multiple versions or different classloaders on the classpath.
 
-## 8. Kiểm tra classpath của tiến trình chạy
+## 8. Checking the running process's classpath
 
-Nếu ứng dụng được chạy bằng `java -cp`, hãy kiểm tra chính chuỗi classpath mà lệnh khởi chạy cung cấp:
+If the application runs via `java -cp`, inspect the exact classpath string supplied by the launch command:
 
 ```bash
 java -cp "build/classes/java/main:libs/*" com.example.Main
 ```
 
-Trên Windows, dấu phân tách classpath là `;`; trên Unix-like systems thường là `:`.
+On Windows, the classpath separator is `;`; on Unix-like systems, it is usually `:`.
 
 ```powershell
 java -cp "build\classes\java\main;libs\*" com.example.Main
 ```
 
-Nếu dùng `-jar`, JVM lấy classpath khởi chạy từ manifest của JAR (ví dụ thuộc tính `Class-Path` nếu có). Khi dùng `-jar`, không nên giả định tùy chọn `-cp` bên ngoài sẽ bổ sung classpath như lúc chạy main class trực tiếp.
+When using `-jar`, the JVM gets its launch classpath from the JAR manifest (such as the `Class-Path` attribute if present). When using `-jar`, do not assume an external `-cp` flag supplements the classpath as when running a main class directly.
 
-Với ứng dụng được khởi chạy qua script, service manager, container hoặc IDE, hãy lấy lệnh thực tế mà môi trường đó thực hiện. `java -version` trong terminal chỉ cho biết Java được tìm thấy trong terminal hiện tại; nó không chứng minh service hoặc IDE đang dùng cùng JDK và classpath.
+For applications launched via scripts, service managers, containers, or IDEs, capture the exact command that environment executes. `java -version` in a terminal only reports the Java found in the current terminal; it does not prove a service or IDE uses the same JDK and classpath.
 
-## 9. Phân biệt classpath với JPMS module path
+## 9. Distinguishing classpath from JPMS module path
 
-Từ Java 9, JPMS bổ sung module system. Một ứng dụng có thể dùng classpath truyền thống, module path hoặc kết hợp hai cơ chế theo quy tắc của launcher và module.
+Starting in Java 9, JPMS adds the module system. An application can use the traditional classpath, the module path, or a combination of both under launcher and module rules.
 
-| Cơ chế | Mục đích |
+| Mechanism | Purpose |
 |---|---|
-| Classpath (`-cp` hoặc `--class-path`) | Nạp class từ classpath; các class không nằm trong named module thường thuộc unnamed module của classloader tương ứng. |
-| Module path (`--module-path`) | Tìm các module có module descriptor hoặc automatic module và xây dựng module graph. |
-| `module-info.java` | Khai báo tên module, dependency `requires`, package `exports`, `opens` và các directive khác. |
+| Classpath (`-cp` or `--class-path`) | Loads classes from the classpath; classes not inside a named module typically belong to the corresponding classloader's unnamed module. |
+| Module path (`--module-path`) | Finds modules with module descriptors or automatic modules and constructs the module graph. |
+| `module-info.java` | Declares module name, `requires` dependencies, `exports`, `opens`, and other directives. |
 
-Ví dụ module descriptor:
+Module descriptor example:
 
 ```java
 module com.example.app {
@@ -359,65 +359,65 @@ module com.example.app {
 }
 ```
 
-`requires` cho biết module cần đọc module khác. `exports` công bố package cho module khác truy cập theo quy tắc JPMS. `opens` cho phép reflective access theo phạm vi được khai báo.
+`requires` specifies that the module needs to read another module. `exports` exposes packages for other modules to access under JPMS rules. `opens` grants reflective access within the declared scope.
 
-Một JAR trên classpath thường được xử lý như thành phần của unnamed module. Điều này khác với một named module trên module path, nơi readability và package encapsulation được kiểm soát rõ ràng.
+A JAR on the classpath is typically treated as part of the unnamed module. This differs from a named module on the module path, where readability and package encapsulation are explicitly enforced.
 
-### 9.1. Lỗi module không phải lúc nào cũng là lỗi thiếu JAR
+### 9.1. Module errors are not always missing-JAR errors
 
-Ví dụ các lỗi:
+Example errors:
 
-- `Module ... not found`: module cần thiết không có trên module path hoặc tên module không đúng.
-- `Module ... does not read ...`: module hiện tại không có quan hệ readability cần thiết.
-- `Package ... is not visible`: package không được export đến module đang truy cập.
-- `IllegalAccessError`: bytecode cố truy cập thành phần không được phép theo module hoặc thay đổi binary compatibility.
-- `InaccessibleObjectException`: reflection cố truy cập thành phần trong package chưa được open.
+- `Module ... not found`: the required module is absent from the module path or the module name is wrong.
+- `Module ... does not read ...`: the current module lacks the necessary readability relationship.
+- `Package ... is not visible`: the package is not exported to the accessing module.
+- `IllegalAccessError`: bytecode attempts to access a member disallowed by module rules or binary compatibility changes.
+- `InaccessibleObjectException`: reflection attempts to access a member inside an unopened package.
 
-Trong những trường hợp này, thêm JAR vào classpath có thể không giải quyết được. Cần kiểm tra module graph và directive trong `module-info.java`.
+In these cases, adding JARs to the classpath may not resolve anything. Check the module graph and directives in `module-info.java`.
 
-### 9.2. Kiểm tra module resolution
+### 9.2. Inspecting module resolution
 
-Khi chạy ứng dụng modular:
+When running a modular application:
 
 ```bash
 java --show-module-resolution --module-path mods:libs --module com.example.app/com.example.Main
 ```
 
-Trên Windows, thay dấu phân tách path bằng `;`:
+On Windows, replace the path separator with `;`:
 
 ```powershell
 java --show-module-resolution --module-path "mods;libs" --module com.example.app/com.example.Main
 ```
 
-Log cho biết module nào được resolve và nguồn tìm thấy. Có thể dùng `jar --describe-module` để xem tên module và descriptor của JAR:
+Logs display which modules are resolved and where they were found. You can use `jar --describe-module` to inspect a JAR's module name and descriptor:
 
 ```bash
 jar --describe-module --file path/to/library.jar
 ```
 
-Nếu JAR không có `module-info.class`, nó có thể trở thành automatic module khi đặt trên module path, với tên module được suy ra từ metadata/tên JAR. Không nên đoán tên module từ tên file; hãy dùng công cụ để xem kết quả thực tế.
+If a JAR lacks `module-info.class`, it may become an automatic module when placed on the module path, with its module name derived from metadata or the JAR name. Do not guess module names from filenames; use the tool to check the actual result.
 
-### 9.3. `jdeps` để phân tích quan hệ module/package
+### 9.3. `jdeps` for analyzing module/package relationships
 
-`jdeps` phân tích dependency ở mức class/package/module:
+`jdeps` analyzes dependencies at the class, package, and module levels:
 
 ```bash
 jdeps --summary path/to/app.jar
 ```
 
-Để xem dependency theo module:
+To inspect module dependencies:
 
 ```bash
 jdeps --print-module-deps path/to/app.jar
 ```
 
-Với ứng dụng modular, có thể dùng `jdeps --check` cùng module path để kiểm tra module descriptor và dependency. `jdeps` là công cụ phân tích tĩnh; nó không thay thế việc chạy ứng dụng với classpath/module path thực tế.
+For modular applications, `jdeps --check` with the module path can inspect module descriptors and dependencies. `jdeps` is a static analysis tool; it does not replace running the application with the actual classpath/module path.
 
-## 10. Kiểm tra resource và ServiceLoader
+## 10. Checking resources and ServiceLoader
 
-Không phải mọi lỗi “không tìm thấy” đều liên quan đến `.class`. Framework thường tìm file cấu hình hoặc resource qua classpath.
+Not every "not found" error involves `.class` files. Frameworks often look up config files or resources via the classpath.
 
-Ví dụ:
+Example:
 
 ```java
 try (var stream = Main.class.getResourceAsStream("/config/app.yml")) {
@@ -427,50 +427,50 @@ try (var stream = Main.class.getResourceAsStream("/config/app.yml")) {
 }
 ```
 
-Resource có thể thiếu vì:
+Resources can be missing because:
 
-- File nằm sai source set hoặc sai thư mục resources.
-- Task process resources không đưa file vào output.
-- JAR cuối cùng không chứa resource.
-- Đường dẫn resource tuyệt đối/tương đối bị nhầm.
-- Nhiều JAR chứa resource cùng tên và thứ tự classloader làm kết quả khác dự kiến.
+- The file is in the wrong source set or wrong resources directory.
+- The resource-processing task failed to copy the file into output.
+- The final JAR does not contain the resource.
+- Absolute vs. relative resource paths were confused.
+- Multiple JARs contain resources with the same name and classloader order yields an unexpected result.
 
-Kiểm tra nội dung JAR bằng `jar tf` và xem output của task `processResources` hoặc `processTestResources`.
+Inspect JAR contents with `jar tf` and check outputs of `processResources` or `processTestResources`.
 
 ### 10.1. ServiceLoader
 
-Java `ServiceLoader` tìm provider theo service type. Trên classpath truyền thống, provider thường được khai báo trong file:
+Java `ServiceLoader` discovers providers by service type. On the traditional classpath, providers are normally declared in:
 
 ```text
 META-INF/services/<fully-qualified-service-interface>
 ```
 
-Ví dụ:
+Example:
 
 ```text
 META-INF/services/com.example.spi.PaymentProvider
 ```
 
-File này chứa tên class implementation. Nếu file không được đóng gói, provider không có trên runtime classpath hoặc implementation không thể khởi tạo, chương trình có thể không tìm thấy service hoặc ném `ServiceConfigurationError`.
+This file contains implementation class names. If the file was not packaged, the provider is missing from the runtime classpath, or the implementation cannot be instantiated, the program may find no service or throw `ServiceConfigurationError`.
 
-Với named module, provider có thể được khai báo trong `module-info.java` bằng directive `provides ... with ...`. Khi điều tra, phải biết ứng dụng đang dùng classpath hay module path để kiểm tra đúng cơ chế khai báo service.
+With named modules, providers can be declared in `module-info.java` via `provides ... with ...`. When investigating, know whether the application uses the classpath or module path so you inspect the right service declaration mechanism.
 
-## 11. Một quy trình chẩn đoán có thứ tự
+## 11. An ordered diagnostic workflow
 
-Thay vì thay dependency ngay khi thấy lỗi, hãy thu thập bằng chứng theo trình tự sau.
+Rather than changing dependencies as soon as an error appears, gather evidence in order.
 
-### Bước 1: Ghi nhận môi trường và lệnh tái hiện
+### Step 1: Record the environment and reproduction command
 
-Ghi lại:
+Record:
 
-- Lệnh Gradle/IDE/service/container đã chạy.
-- Task hoặc main class gây lỗi.
-- Phiên bản Gradle Wrapper và JVM chạy Gradle.
-- JDK compiler và JDK runtime thực tế.
-- Hệ điều hành và môi trường CI/local.
-- Toàn bộ stack trace, đặc biệt phần `Caused by` đầu tiên.
+- The exact Gradle, IDE, service, or container command executed.
+- The failing task or main class.
+- The Gradle Wrapper version and the JVM running Gradle.
+- Actual compiler JDK and runtime JDK.
+- Operating system and CI/local environment.
+- The complete stack trace, especially the first `Caused by` block.
 
-Lệnh xem Gradle/JVM:
+Commands to check Gradle/JVM:
 
 ```bash
 ./gradlew --version
@@ -478,113 +478,113 @@ java -version
 javac -version
 ```
 
-Nếu ứng dụng được khởi chạy từ IDE hoặc service, hãy xác nhận JDK ở chính cấu hình đó.
+If the application is launched from an IDE or service, verify the JDK in that exact configuration.
 
-### Bước 2: Xác định giai đoạn lỗi
+### Step 2: Identify the failing stage
 
-Hỏi lỗi xuất hiện trong `compileJava`, `test`, `run`, lúc đóng gói hay sau khi triển khai. Giai đoạn quyết định configuration nào cần xem. Không dùng `runtimeClasspath` để giải thích một lỗi compile nếu compile task đang dùng `compileClasspath`.
+Ask whether the error occurs in `compileJava`, `test`, `run`, during packaging, or after deployment. The stage dictates which configuration to inspect. Do not use `runtimeClasspath` to explain a compile error when the compile task uses `compileClasspath`.
 
-### Bước 3: Phân loại exception
+### Step 3: Classify the exception
 
-Phân biệt lỗi không tìm class, lỗi liên kết method, lỗi khởi tạo class, lỗi bytecode version, lỗi resource và lỗi JPMS. Tìm exception đầu tiên trong cause chain.
+Distinguish missing classes, method linkage errors, class initialization errors, bytecode version errors, resource errors, and JPMS errors. Locate the first exception in the cause chain.
 
-### Bước 4: Xem dependency graph đúng configuration
+### Step 4: Inspect the dependency graph of the right configuration
 
-Chạy `dependencies` và `dependencyInsight` cho `compileClasspath`, `runtimeClasspath`, `testRuntimeClasspath` hoặc configuration tương ứng. Xác định module và version được chọn.
+Run `dependencies` and `dependencyInsight` for `compileClasspath`, `runtimeClasspath`, `testRuntimeClasspath`, or the corresponding configuration. Identify which module and version were selected.
 
-### Bước 5: Xác minh artifact thực tế
+### Step 5: Verify the actual artifact
 
-Dùng `jar tf` để tìm class/resource. Dùng `javap` để xem chữ ký class. Nếu có thể, in `CodeSource` hoặc bật class loading log để biết JVM nạp class từ JAR nào.
+Use `jar tf` to look for classes/resources. Use `javap` to inspect class signatures. If possible, print `CodeSource` or enable class-loading logs to see which JAR the JVM loads the class from.
 
-### Bước 6: Kiểm tra classpath/module path của tiến trình
+### Step 6: Inspect the process's classpath/module path
 
-Đối chiếu lệnh khởi chạy thực tế, manifest, `-cp`, `--class-path`, `--module-path` và module descriptor. Không giả định classpath của Gradle task giống classpath trong IDE hoặc service.
+Check the actual launch command, manifest, `-cp`, `--class-path`, `--module-path`, and module descriptors. Do not assume a Gradle task's classpath matches the classpath in an IDE or service.
 
-### Bước 7: Chỉ thay đổi cấu hình khi nguyên nhân đã rõ
+### Step 7: Change configuration only once the cause is clear
 
-Chọn thay đổi nhỏ nhất phù hợp với bằng chứng: sửa dependency scope, cập nhật version, bỏ dependency trùng, thêm runtime library còn thiếu, sửa resource path hoặc điều chỉnh module descriptor. Sau đó chạy lại task tối thiểu để xác nhận và chạy phạm vi test/build cần thiết.
+Pick the smallest change backed by evidence: fix dependency scope, update a version, remove duplicate dependencies, add a missing runtime library, fix a resource path, or update a module descriptor. Then re-run the minimal task to confirm and run the necessary tests/builds.
 
-## 12. Ví dụ điều tra các tình huống phổ biến
+## 12. Examples of investigating common scenarios
 
-### 12.1. Compile thành công nhưng runtime báo `ClassNotFoundException`
+### 12.1. Compilation succeeds yet runtime throws `ClassNotFoundException`
 
-Giả sử project dùng reflection để nạp `org.example.Driver`. Compiler không cần class này vì tên class được truyền dưới dạng String, nên compile có thể thành công dù driver không có trên runtime classpath.
+Suppose the project uses reflection to load `org.example.Driver`. The compiler does not require this class because the class name is passed as a `String`, so compilation succeeds even if the driver is absent from the runtime classpath.
 
-Kiểm tra:
+Check:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency driver --configuration runtimeClasspath
 ```
 
-Nếu driver chỉ được khai báo trong `compileOnly` hoặc không được khai báo, thêm dependency vào configuration runtime phù hợp. Nếu driver do container cung cấp, xác nhận container có thực sự cung cấp class đó trước khi thêm vào ứng dụng.
+If the driver was declared only in `compileOnly` or omitted entirely, add the dependency to the proper runtime configuration. If the driver is supplied by a container, confirm the container actually provides that class before bundling it into the application.
 
-### 12.2. Runtime báo `NoSuchMethodError`
+### 12.2. Runtime throws `NoSuchMethodError`
 
-Giả sử `library-a` được biên dịch với `common-core:2.2`, nhưng runtime graph chọn `common-core:1.8` do constraint hoặc force. Hãy xem:
+Suppose `library-a` was compiled with `common-core:2.2`, yet the runtime graph selected `common-core:1.8` due to a constraint or `force`. Check:
 
 ```bash
 ./gradlew dependencyInsight --dependency common-core --configuration compileClasspath
 ./gradlew dependencyInsight --dependency common-core --configuration runtimeClasspath
 ```
 
-Sau đó xác định JAR runtime bằng class loading log và kiểm tra method bằng `javap`. Nếu runtime graph thực sự chọn version cũ, điều tra nhánh kéo version đó vào, constraint, force hoặc dependency substitution. Chỉ nâng version sau khi xác nhận các consumer tương thích.
+Then identify the runtime JAR via class-loading logs and inspect the method with `javap`. If the runtime graph indeed selects an older version, trace which path pulled in that version, constraint, force, or dependency substitution. Upgrade the version only after verifying consumers are compatible.
 
-### 12.3. Test chạy trong IDE nhưng thất bại khi chạy Gradle
+### 12.3. Tests pass in the IDE yet fail under Gradle
 
-IDE có thể thêm test engine hoặc thư viện vào classpath theo cấu hình riêng. Hãy chạy `./gradlew test --info --stacktrace`, xem `testRuntimeClasspath` và kiểm tra dependency engine. Nếu chỉ thiếu test engine, khai báo đúng `testRuntimeOnly` theo framework đang dùng. Không thêm toàn bộ thư viện IDE vào `implementation` của ứng dụng.
+The IDE may add test engines or libraries to the classpath using its own settings. Run `./gradlew test --info --stacktrace`, inspect `testRuntimeClasspath`, and check engine dependencies. If only the test engine is missing, declare the right `testRuntimeOnly` for your framework. Do not add every IDE library to the application's `implementation`.
 
-### 12.4. Ứng dụng lỗi `UnsupportedClassVersionError` trên server
+### 12.4. Application throws `UnsupportedClassVersionError` on the server
 
-Kiểm tra phiên bản JDK chạy server, class file version của class lỗi và `options.release` của compiler. Nếu sản phẩm cần chạy trên Java 17, cấu hình compiler phù hợp và kiểm thử artifact trên runtime Java 17. Không chỉ đổi `JAVA_HOME` trên máy phát triển rồi cho rằng server đã được cập nhật.
+Inspect the JDK version running the server, the class file version of the failing class, and the compiler's `options.release`. If the product must run on Java 17, configure the compiler accordingly and test the artifact on a Java 17 runtime. Do not simply change `JAVA_HOME` on your development machine and assume the server was updated.
 
-### 12.5. `InaccessibleObjectException` sau khi nâng JDK
+### 12.5. `InaccessibleObjectException` after upgrading the JDK
 
-Lỗi có thể do framework dùng reflection vào package trong named module chưa được mở. Xác định module nguồn và module caller, xem tài liệu framework và module descriptor. `--add-opens` có thể là giải pháp chuyển tiếp khi thực sự cần, nhưng nên ưu tiên nâng framework hoặc sửa module openness đúng phạm vi. Không thêm hàng loạt `--add-opens` mà không biết package nào đang bị truy cập.
+This error may occur because a framework reflects into a package in a named module that is not opened. Identify the source module and caller module, then consult the framework documentation and module descriptor. `--add-opens` can serve as a transitional workaround when genuinely needed, though upgrading the framework or scoping module openness appropriately is preferable. Do not blindly add `--add-opens` across packages without knowing which package is being accessed.
 
-## 13. Những thay đổi dễ làm lỗi nặng hơn
+## 13. Changes that easily make errors worse
 
-Một số thao tác có vẻ nhanh nhưng có thể che giấu nguyên nhân:
+Some seemingly quick fixes can hide the root cause:
 
-- **Thêm mọi JAR vào classpath:** có thể tạo duplicate class, version conflict và che khuất lỗi dependency graph.
-- **Dùng `force` ngay lập tức:** có thể sửa một nhánh nhưng làm hỏng consumer khác hoặc làm runtime graph khác compile graph.
-- **Exclude dependency mà chưa xem ai dùng:** có thể loại bỏ class bắc cầu cần thiết ở runtime.
-- **Đổi `implementation` thành `api` tùy tiện:** làm dependency rò rỉ ra public compile API của library và mở rộng classpath consumer.
-- **Chuyển dependency thành `runtimeOnly` để hết lỗi compile:** không thể cung cấp API cho compiler.
-- **Dùng `--add-opens` cho mọi package:** che giấu vấn đề tương thích module/reflection và làm giảm encapsulation.
-- **Dựa vào thứ tự JAR:** classloader có thể nạp một class trùng tên từ artifact không mong muốn; kết quả có thể thay đổi giữa môi trường.
-- **Xóa cache trước khi thu thập bằng chứng:** có thể làm mất manh mối về artifact đã resolve hoặc tái hiện khác với môi trường lỗi. Cache refresh chỉ nên thực hiện khi có lý do.
+- **Adding every JAR to the classpath:** can create duplicate classes, version conflicts, and mask dependency graph errors.
+- **Using `force` immediately:** may fix one branch while breaking another consumer or making the runtime graph diverge from the compile graph.
+- **Excluding dependencies without checking who uses them:** can strip out transitive classes needed at runtime.
+- **Switching `implementation` to `api` arbitrarily:** leaks dependencies into the library's public compile API and widens consumer classpaths.
+- **Switching a dependency to `runtimeOnly` to silence compile issues:** cannot supply APIs to the compiler.
+- **Using `--add-opens` for every package:** hides module/reflection compatibility issues and weakens encapsulation.
+- **Relying on JAR order:** the classloader may load an overlapping class from an unintended artifact; outcomes can vary across environments.
+- **Clearing caches before collecting evidence:** can erase clues about resolved artifacts or yield a reproduction differing from the failing environment. Refresh caches only with good reason.
 
-Thay đổi classpath cần có lý do dựa trên graph và artifact thực tế. Nếu không biết class nào bị thiếu hoặc JAR nào đang được nạp, việc thêm dependency là một phép thử mù, không phải chẩn đoán.
+Classpath changes should be justified by the graph and actual artifacts. If you do not know which class is missing or which JAR is being loaded, adding a dependency is blind trial-and-error, not diagnosis.
 
-## 14. Công cụ hỗ trợ điều tra
+## 14. Investigation tools
 
-| Công cụ/lệnh | Dùng để làm gì? |
+| Tool/command | What is it used for? |
 |---|---|
-| `./gradlew dependencies --configuration ...` | Xem dependency graph của configuration. |
-| `./gradlew dependencyInsight --dependency ... --configuration ...` | Tìm nhánh yêu cầu và lý do version được chọn. |
-| `./gradlew tasks --all` | Xem task có sẵn để xác định task compile/test/run tương ứng. |
-| `./gradlew test --info --stacktrace` | Xem log chi tiết và stack trace của test task. |
-| `jar tf file.jar` | Liệt kê class và resource trong JAR. |
-| `javap -classpath ... ClassName` | Xem API/chữ ký class đã biên dịch. |
-| `java -Xlog:class+load=info ...` | Theo dõi class được JVM nạp và nguồn nạp. |
-| `jar --describe-module --file ...` | Xem module name và descriptor của JAR. |
-| `jdeps --summary ...` | Phân tích dependency ở mức package/module. |
-| `java --show-module-resolution ...` | Quan sát quá trình resolve module của JPMS. |
+| `./gradlew dependencies --configuration ...` | View the dependency graph of a configuration. |
+| `./gradlew dependencyInsight --dependency ... --configuration ...` | Find requesting paths and why a version was selected. |
+| `./gradlew tasks --all` | List available tasks to locate the right compile/test/run tasks. |
+| `./gradlew test --info --stacktrace` | View detailed logs and stack traces of the test task. |
+| `jar tf file.jar` | List classes and resources inside a JAR. |
+| `javap -classpath ... ClassName` | Inspect API/signatures of a compiled class. |
+| `java -Xlog:class+load=info ...` | Track classes loaded by the JVM and their loading sources. |
+| `jar --describe-module --file ...` | Inspect a JAR's module name and descriptor. |
+| `jdeps --summary ...` | Analyze dependencies at package/module granularity. |
+| `java --show-module-resolution ...` | Observe JPMS module resolution. |
 
-Mỗi công cụ trả lời một câu hỏi khác nhau. Dependency graph cho biết Gradle dự kiến đưa artifact nào vào configuration; `jar tf` cho biết artifact chứa gì; class loading log cho biết JVM đã nạp gì; `javap` cho biết class thực tế cung cấp API nào. Ghép các bằng chứng này sẽ giúp xác định chính xác vị trí sai lệch.
+Each tool answers a distinct question. The dependency graph shows which artifacts Gradle intends to put into a configuration; `jar tf` shows what an artifact contains; class-loading logs show what the JVM loaded; `javap` shows which APIs the class actually provides. Combining these pieces of evidence pinpoints the exact discrepancy.
 
-## 15. Checklist chẩn đoán trước khi sửa
+## 15. Pre-fix diagnostic checklist
 
-- [ ] Đã xác định lệnh và tiến trình thực tế gây lỗi.
-- [ ] Đã ghi lại JDK/Gradle version của đúng môi trường chạy.
-- [ ] Đã đọc cause chain và phân loại exception.
-- [ ] Đã xác định lỗi nằm ở compile, runtime, test hay JPMS resolution/access.
-- [ ] Đã xem đúng configuration (`compileClasspath`, `runtimeClasspath`, `testRuntimeClasspath`...).
-- [ ] Đã tìm nhánh dependency và version thực tế được chọn.
-- [ ] Đã xác minh JAR có class/resource cần thiết.
-- [ ] Đã xác định classloader và nguồn class được nạp nếu nghi ngờ duplicate/version mismatch.
-- [ ] Đã kiểm tra classpath so với module path nếu dự án dùng JPMS.
-- [ ] Đã chọn một thay đổi nhỏ, có giải thích và có cách kiểm chứng.
+- [ ] Identified the exact failing command and process.
+- [ ] Recorded JDK/Gradle versions of the actual execution environment.
+- [ ] Read the cause chain and classified the exception.
+- [ ] Identified whether the error lies in compile, runtime, test, or JPMS resolution/access.
+- [ ] Inspected the right configuration (`compileClasspath`, `runtimeClasspath`, `testRuntimeClasspath`, etc.).
+- [ ] Located the requesting dependency paths and the actual selected version.
+- [ ] Verified that the JAR contains the required class or resource.
+- [ ] Identified the classloader and loaded class origin if suspecting duplicates or version mismatches.
+- [ ] Checked classpath vs. module path if the project uses JPMS.
+- [ ] Chosen a small, explainable, verifiable change.
 
-Nhận diện lỗi classpath hiệu quả bắt đầu từ exception và tiến trình thực tế, sau đó lần theo configuration, dependency graph, artifact và classloader. Khi dùng JPMS, cần kiểm tra thêm module graph cùng các directive `requires`, `exports` và `opens`. Chỉ sau khi biết class nào thiếu hoặc sai phiên bản, JAR nào đang được nạp và ở giai đoạn nào lỗi xảy ra, mới nên thay đổi dependency scope, version hay module configuration. Cách làm dựa trên bằng chứng giúp build ổn định hơn và tránh những thay đổi mò mẫm làm phát sinh lỗi mới.
+Effective classpath error diagnosis begins with the exception and the actual process, then traces through configurations, the dependency graph, artifacts, and classloaders. When using JPMS, also inspect the module graph along with `requires`, `exports`, and `opens` directives. Only after knowing which class is missing or mismatched, which JAR is being loaded, and at which stage the error occurs should you modify dependency scopes, versions, or module configurations. An evidence-driven approach keeps builds stable and avoids blind changes that introduce new errors.

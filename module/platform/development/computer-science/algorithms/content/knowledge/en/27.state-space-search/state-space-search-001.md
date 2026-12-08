@@ -1,139 +1,139 @@
-# Mô hình trạng thái, hành động và chi phí chuyển
+# State Models, Actions, and Transition Costs
 
-## 1. Tại sao phải mô hình hóa trước khi tìm kiếm?
+## 1. Why model before searching?
 
-Nhiều bài toán không cho sẵn một đồ thị với các đỉnh và cạnh. Thay vào đó, đề bài mô tả một **cấu hình ban đầu**, các **thao tác được phép**, và một **mục tiêu**: di chuyển robot, giải trò chơi, quản lý công việc, chọn hành động để mở cửa hoặc chuyển tài nguyên. Để giải, ta biến bài toán thành một **không gian trạng thái (state space)** rồi tìm một chuỗi thao tác hợp lệ.
+Many problems do not come with a prebuilt graph of vertices and edges. Instead, the problem statement describes an **initial configuration**, **allowed operations**, and a **goal**: moving a robot, solving a puzzle, managing tasks, or choosing actions to open doors or transfer resources. To solve them, we transform the problem into a **state space** and then search for a valid sequence of operations.
 
-Ví dụ:
+For example:
 
-- Robot trong kho cần biết vị trí, hướng, hàng đang cầm và pin còn lại.
-- Người đi trên bản đồ cần biết tọa độ và những chìa khóa đã nhặt.
-- Bài đi qua các trạm phụ thuộc loại vé, thời gian và tiền còn lại.
-- Trò chơi xếp ô số cần biết vị trí tất cả quân, không chỉ vị trí ô trống.
-- Lập kế hoạch công việc cần biết những bước đã hoàn tất và tài nguyên có sẵn.
+- A warehouse robot needs to know its position, orientation, held cargo, and remaining battery.
+- A traveler on a map needs to know coordinates and which keys have been picked up.
+- Passing through stations depends on ticket type, time, and remaining money.
+- A sliding tile puzzle needs to know the positions of all tiles, not just the empty space.
+- Task scheduling needs to know which steps are completed and what resources are available.
 
-Bài **tìm kiếm trạng thái** hỏi: từ cấu hình xuất phát, có thể thực hiện những hành động nào, dẫn tới cấu hình nào, tốn bao nhiêu, và làm thế nào tìm một cấu hình thỏa mục tiêu?
+A **state-space search** problem asks: from the starting configuration, what actions can be executed, which configurations do they lead to, how much do they cost, and how do we find a configuration that satisfies the goal?
 
-Một mô hình hình thức cho bài toán xác định thường viết:
+A formal model for a deterministic problem is usually written as:
 
 ~~~text
 Problem = (S, s0, A, T, c, Goal)
 
-S         tập các trạng thái hợp lệ
-s0        trạng thái bắt đầu
-A(s)      tập hành động có thể thực hiện từ s
-T(s,a)    trạng thái mới sau hành động a tại s
-c(s,a)    chi phí thực hiện bước chuyển ấy
-Goal(s)   true nếu s là trạng thái đích
+S         set of valid states
+s0        start state
+A(s)      set of actions executable from s
+T(s,a)    new state after action a at s
+c(s,a)    cost of performing that transition
+Goal(s)   true if s is a goal state
 ~~~
 
-Nếu hành động xác định duy nhất trạng thái kế tiếp, T là một hàm. Với bài có kết quả ngẫu nhiên hoặc thông tin ẩn, phải dùng mô hình phức tạp hơn; bài này tập trung vào **trạng thái xác định, quan sát đầy đủ, chi phí cộng theo bước**.
+If an action uniquely determines the next state, T is a function. For problems with stochastic outcomes or hidden information, a more complex model is required; this lesson focuses on **deterministic, fully observable states with additive step costs**.
 
-Một lời giải là một đường đi:
+A solution is a path:
 
 ~~~text
 s0 --a1/c1--> s1 --a2/c2--> ... --ak/ck--> sk
 ~~~
 
-Trong đó mỗi hành động đều hợp lệ và Goal(sk)=true. Tổng chi phí của đường bằng c1+c2+...+ck. Nếu đề muốn **ít bước nhất**, ta tối ưu k; nếu muốn **tổng chi phí thấp nhất**, ta tối ưu tổng c_i. Hai mục tiêu có thể cho những đường khác nhau.
+where every action is valid and Goal(sk)=true. The total cost of the path equals c1+c2+...+ck. If the problem asks for the **fewest steps**, we optimize k; if it asks for the **lowest total cost**, we optimize the sum of c_i. The two objectives can yield different paths.
 
-## 2. State là thông tin đủ để quyết định tương lai
+## 2. A state is sufficient information to decide the future
 
-**State (trạng thái)** là tập thông tin cần có tại một thời điểm để xác định:
+A **state** is the set of information needed at a given point in time to determine:
 
-1. Hành động nào hợp lệ?
-2. Thực hiện một hành động sẽ dẫn tới trạng thái nào?
-3. Chi phí của hành động ấy là bao nhiêu?
-4. Trạng thái hiện tại đã thỏa goal chưa?
+1. Which actions are valid?
+2. Executing an action leads to which state?
+3. What is the cost of that action?
+4. Does the current state satisfy the goal?
 
-Nguyên tắc quan trọng là **tính chất Markov**: hai lịch sử khác nhau dẫn tới **cùng state** phải có cùng các khả năng và chi phí trong tương lai. Khi đó thuật toán có thể gộp những đường tới cùng state mà không cần ghi nhớ toàn bộ quá khứ.
+The key principle is the **Markov property**: two different histories leading to the **same state** must have the same future possibilities and costs. Then the algorithm can merge paths reaching the same state without remembering the entire past.
 
-Ví dụ bản đồ có cửa cần chìa khóa. Hai tình huống:
+Consider a map with a door requiring a key. Two situations:
 
 ~~~text
 A = (row=2,col=2,hasKey=false)
 B = (row=2,col=2,hasKey=true)
 ~~~
 
-có cùng tọa độ nhưng **khả năng hành động khác nhau**: B có thể đi qua cửa, A không thể. Vì thế nếu state chỉ là (row,col), mô hình bị thiếu thông tin.
+have the same coordinates but **different action capabilities**: B can pass through the door, while A cannot. Therefore, if the state is only (row,col), the model is missing information.
 
-Với Java 17, một cách biểu diễn rõ ràng là:
+In Java 17, a clear representation is:
 
 ~~~java
 record State(int row, int col, boolean hasKey) {}
 ~~~
 
-Record tự có equals và hashCode theo cả ba trường, thích hợp làm khóa trong HashMap và HashSet. Hãy dùng giá trị **bất biến** để một khóa không bị thay đổi sau khi đã thêm vào map.
+A record automatically provides equals and hashCode over all three fields, making it suitable as a key in HashMap and HashSet. Use **immutable** values so a key does not change after being inserted into a map.
 
-### State khác gì một node của thuật toán tìm kiếm?
+### How does a state differ from a search algorithm node?
 
-Một **state** biểu diễn cấu hình thực tế. Một **search node** biểu diễn một lần đi tới state bằng một đường cụ thể, có thể kèm:
+A **state** represents an actual configuration. A **search node** represents one arrival at a state via a specific path, possibly carrying:
 
 ~~~text
-state      cấu hình
-g          chi phí đã đi từ start tới state
-parent     node/state trước trên đường đang xét
-action     bước từ parent đến state
-priority   khóa dùng trong priority queue
+state      configuration
+g          cost traveled from start to state
+parent     previous node/state on the path under consideration
+action     step from parent to state
+priority   key used in the priority queue
 ~~~
 
-Hai đường khác nhau có thể tới cùng state. Với bài tối thiểu hóa chi phí không âm, ta thường giữ chi phí tốt nhất đã biết cho state đó trong dist[state], thay vì coi mỗi đường lịch sử là một state mới.
+Two different paths can reach the same state. For non-negative cost minimization problems, we usually store the best known cost for that state in dist[state], rather than treating every historical path as a new state.
 
-## 3. Chọn các trường state: đủ nhưng không thừa
+## 3. Choosing state fields: sufficient but not redundant
 
-Các trường state cần phản ánh **mọi đặc tính ảnh hưởng bước kế tiếp**, không nhất thiết phản ánh toàn bộ lịch sử:
+State fields should reflect **all properties affecting the next step**, not necessarily the entire history:
 
-| Luật bài toán | State phù hợp |
+| Problem rule | Appropriate state |
 | --- | --- |
-| Chỉ đi trong mê cung không có vật phẩm | (row,col) |
-| Cửa cần một chìa khóa | (row,col,hasKey) |
-| Có k loại chìa khóa | (row,col,keyMask) |
-| Được phá tường một lần | (row,col,usedBreak) |
-| Robot có bốn hướng quay | (row,col,direction) |
-| Có pin hữu hạn | (row,col,remainingBattery) |
-| Cửa mở theo chu kỳ p | (row,col,timeModP) |
-| Trò TSP phải ghé các thành phố | (currentCity,visitedMask) |
-| Có n công tắc độc lập | (position,switchMask) |
+| Moving only in a maze without items | (row,col) |
+| Door needing one key | (row,col,hasKey) |
+| Having k types of keys | (row,col,keyMask) |
+| Allowed to break a wall once | (row,col,usedBreak) |
+| Robot with four facing directions | (row,col,direction) |
+| Limited battery | (row,col,remainingBattery) |
+| Door opening with period p | (row,col,timeModP) |
+| TSP visiting cities | (currentCity,visitedMask) |
+| Having n independent switches | (position,switchMask) |
 
-Nếu trạng thái phải chứa bitmask k khóa, chỉ riêng mặt nạ đã có tối đa 2^k giá trị. Cần ước lượng không gian này trước khi chọn thuật toán và cấu trúc lưu trữ.
+If a state must hold a bitmask of k keys, the mask alone has up to 2^k values. You should estimate this space size before choosing an algorithm and storage structure.
 
-**Sai lầm thiếu state:** chỉ ghi vị trí mà bỏ chìa khóa, nhiên liệu hoặc thời gian nên gộp hai tương lai khác nhau.
+**Under-modeling error:** recording only position while omitting keys, fuel, or time, thereby merging two different futures.
 
-**Sai lầm thừa state:** đưa toàn bộ chuỗi đường đã đi vào khóa của mỗi node, dù tương lai chỉ phụ thuộc vị trí và khóa. Điều này làm khó phát hiện state lặp, và không gian tìm kiếm có thể tăng cấp số mũ theo độ sâu.
+**Over-modeling error:** putting the entire traveled path sequence into each node's key, even though the future only depends on position and keys. This makes duplicate-state detection difficult, and the search space can grow exponentially with depth.
 
-### Chi phí đã đi có phải là một phần của state?
+### Is the cost traveled so far part of the state?
 
-Thông thường **không**. Với một bài tối thiểu hóa tổng cost, g là chi phí tốt nhất đã biết để tới state, lưu trong dist[state]. Hai đường tới cùng state với chi phí 6 và 10 có cùng tương lai; đường 10 không thể tốt hơn nếu mọi bước tương lai phụ thuộc state như nhau.
+Usually **no**. For a total-cost minimization problem, g is the best known cost to reach the state, stored in dist[state]. Two paths reaching the same state with costs 6 and 10 have the same future; the cost-10 path cannot be better if all future steps depend on the state in the same way.
 
-Nhưng nếu chi phí đã dùng quyết định **tính hợp lệ của các bước sau**, ví dụ còn tối đa 10 đơn vị pin, thì cần lưu **remainingBattery** hoặc nhiều nhãn tài nguyên. Nếu một state có nhiều tiêu chí (thời gian, tiền, năng lượng), có thể phải giữ nhiều **nhãn Pareto** không bị chi phối; không nên tùy tiện giảm về một dist[position].
+However, if the spent cost determines the **validity of future steps**, such as having at most 10 battery units left, then you must store **remainingBattery** or multiple resource labels. If a state has multiple criteria (time, money, energy), you may need to keep multiple non-dominated **Pareto labels**; you should not arbitrarily collapse them into a single dist[position].
 
-## 4. Action, precondition, transition và effect
+## 4. Action, precondition, transition, and effect
 
-**Action (hành động)** là thao tác được cân nhắc tại state s. Mỗi hành động phải có:
+An **action** is an operation considered at state s. Every action must have:
 
-- **Precondition:** điều kiện cho phép hành động.
-- **Effect/transition:** state mới khi hành động được thực hiện.
-- **Cost:** đại lượng cần cộng vào chi phí đường đi.
+- **Precondition:** condition allowing the action.
+- **Effect/transition:** new state when the action is executed.
+- **Cost:** quantity added to the path cost.
 
-Ví dụ hành động RIGHT của robot:
+Example of the robot's RIGHT action:
 
 ~~~text
 Action RIGHT
 Precondition:
-    col+1 nam trong ban do
-    o dich khong la tuong
-    neu o dich la cua D thi phai co khoa
+    col+1 is within the map
+    target cell is not a wall
+    if target cell is door D then must have key
 
 Effect:
     col <- col+1
-    neu vao o K thi hasKey <- true
+    if entering cell K then hasKey <- true
 
 Cost:
-    4 neu o dich la o bun M
-    1 trong cac truong hop hop le khac
+    4 if target cell is mud cell M
+    1 in other valid cases
 ~~~
 
-Tốt nhất là hàm sinh láng giềng chỉ trả **transition hợp lệ**:
+It is best if the neighbor-generation function returns only **valid transitions**:
 
 ~~~text
 neighbors(state):
@@ -145,49 +145,49 @@ neighbors(state):
         emit (next,action,w)
 ~~~
 
-Lúc đó BFS, Dijkstra và A* có thể dùng **cùng một hàm neighbors**, nhờ vậy luật bài toán không bị viết lặp thành ba phiên bản có thể bất nhất.
+Then BFS, Dijkstra, and A* can use **the same neighbors function**, so problem rules are not duplicated into three versions that could become inconsistent.
 
-### Hiệu ứng xảy ra ở thời điểm nào?
+### At what moment does an effect occur?
 
-Trong ví dụ của bài, **bước vào ô K tự động nhặt khóa**. Không có hành động PICK_UP riêng; hasKey chuyển thành true ngay khi bước vào K, và cost của bước vào K vẫn bằng 1.
+In this lesson's example, **stepping onto cell K automatically picks up the key**. There is no separate PICK_UP action; hasKey becomes true as soon as the robot enters K, and the cost of stepping onto K is still 1.
 
-Nếu đề nói phải đứng ở K rồi thực hiện PICK_UP tốn 1 lượt, phải mô hình thành một action độc lập với cost và effect khác. Không được tự chọn thời điểm nhặt vật tùy ý.
+If the problem says you must stand at K and then execute PICK_UP costing 1 turn, it must be modeled as an independent action with a different cost and effect. You cannot arbitrarily choose when items are picked up.
 
-Tương tự, nếu mở cửa làm thay đổi cấu hình cửa vĩnh viễn, một biến openedDoor hoặc mask có thể cần thiết. Nếu cửa luôn cho phép đi qua khi hasKey=true và không có thay đổi độc lập, chỉ cần hasKey.
+Similarly, if opening a door permanently alters the door's configuration, an openedDoor variable or mask may be needed. If the door always allows passage whenever hasKey=true and there is no independent state change, hasKey alone suffices.
 
-## 5. Xác định đúng chi phí chuyển
+## 5. Defining transition costs accurately
 
-Với transition hợp lệ từ s qua a tới s', đặt c(s,a,s') là chi phí. Tổng chi phí của một đường P:
+For a valid transition from s via a to s', let c(s,a,s') be the cost. The total cost of a path P is:
 
 ~~~text
 Cost(P) = sum of c(s_i,a_i,s_{i+1})
           for i=0..k-1
 ~~~
 
-Điều quan trọng là định nghĩa cost phải **phản ánh câu hỏi**:
+What matters is that the cost definition **reflects the question being asked**:
 
-- Mỗi bước cost=1 → tìm đường **ít hành động**.
-- Thời gian mỗi bước khác nhau → tìm **tổng thời gian nhỏ nhất**.
-- Đường có phí → tìm **tổng tiền** nhỏ nhất.
-- Năng lượng khác nhau → tìm **tổng năng lượng** nhỏ nhất.
-- Có bước cost 0 hoặc 1 → có thể dùng **0–1 BFS**.
-- Có nhiều tiêu chí → cần xác định so sánh tổng hợp, thứ tự ưu tiên hoặc giải pháp nhiều nhãn.
+- Every step costs 1 → find the path with **fewest actions**.
+- Different step durations → find the **minimum total time**.
+- Roads with tolls → find the minimum **total money**.
+- Different energy usage → find the **minimum total energy**.
+- Steps costing 0 or 1 → **0–1 BFS** can be used.
+- Multiple criteria → must define a combined comparison, priority order, or multi-label solution.
 
-**Chi phí ô đích hay ô nguồn?** Hai cách có thể cho đáp án khác nhau. Bài này tính **chi phí khi bước vào ô đích**. Ô bùn M tốn cost 4 tại bước vừa vào M, không tốn thêm 4 khi rời M.
+**Destination cell cost or source cell cost?** The two conventions can yield different answers. This lesson charges **the cost when entering the destination cell**. Mud cell M costs 4 on the step entering M, and does not cost another 4 when leaving M.
 
-### Chi phí âm và giới hạn của các thuật toán
+### Negative costs and algorithm limitations
 
-BFS đếm số cạnh, không giải shortest weighted cost khi các cạnh có trọng số khác nhau. Dijkstra yêu cầu **mọi chi phí chuyển không âm**, cho phép cạnh 0. A* cần heuristic phù hợp, đặc biệt admissible và consistent cho biến thể dừng đơn giản. Nếu state graph hữu hạn có cạnh âm, có thể xét Bellman–Ford và phân tích **chu trình âm** nếu chúng reachable và có thể dẫn tới goal.
+BFS counts edges and does not solve shortest weighted cost when edges have different weights. Dijkstra requires **all transition costs to be non-negative**, allowing cost-0 edges. A* needs a suitable heuristic, especially admissible and consistent for the simple stopping variant. If a finite state graph has negative edges, one can consider Bellman–Ford and analyze **negative cycles** if they are reachable and can lead to a goal.
 
-Không được xem tổng chi phí âm là một điều “Dijkstra sẽ tự xử lý” chỉ bằng cách dùng long. Với chu trình âm có thể lặp rồi tới goal, đôi khi không có giá trị cực tiểu hữu hạn.
+Do not treat negative total costs as something "Dijkstra will automatically handle" merely by using long. With a negative cycle that can be repeated before reaching a goal, sometimes no finite minimum exists.
 
 ### Overflow
 
-Nhiều bước có cost vừa trong int nhưng tổng có thể vượt int hoặc long. Code dùng long và Math.addExact để phát hiện overflow thay vì âm thầm tràn số. Khi đề có tổng vượt long, cân nhắc BigInteger cho chi phí và priority queue.
+Many steps have costs fitting in int, yet the sum can exceed int or long. The code uses long and Math.addExact to detect overflow instead of silently wrapping around. When a problem allows sums exceeding long, consider BigInteger for costs and the priority queue.
 
-## 6. Ví dụ xuyên suốt: bản đồ bùn, chìa khóa và cửa
+## 6. Running example: the mud, key, and door map
 
-Xét bản đồ ba hàng, năm cột:
+Consider a 3-row, 5-column map:
 
 ~~~text
 S . M # G
@@ -195,7 +195,7 @@ S . M # G
 . . . D .
 ~~~
 
-Mã hóa:
+Encoding:
 
 ~~~java
 static final String[] GRID = {
@@ -205,18 +205,18 @@ static final String[] GRID = {
 };
 ~~~
 
-Quy tắc:
+Rules:
 
-- **S** ở (0,0): bắt đầu.
-- **G** ở (0,4): mục tiêu.
-- **.**: ô trống, chi phí bước vào là 1.
-- **M** ở (0,2): ô bùn, chi phí bước vào là 4.
-- **#**: tường, không được đi vào.
-- **K** ở (1,2): nhặt chìa khóa tự động khi đi vào, cost 1.
-- **D** ở (2,3): cửa, chỉ được đi vào nếu đã có khóa, cost 1.
-- Hành động: R (phải), D (xuống), L (trái), U (lên), mỗi lần một ô; không đi chéo.
-- Không mất chìa khóa sau khi qua cửa.
-- Goal test chỉ cần tọa độ (0,4), không yêu cầu cụ thể hasKey; nhưng mọi đường hợp lệ tới goal trên bản đồ này đều phải qua cửa sau khi nhặt khóa.
+- **S** at (0,0): start.
+- **G** at (0,4): goal.
+- **.**: empty cell, entry cost is 1.
+- **M** at (0,2): mud cell, entry cost is 4.
+- **#**: wall, cannot be entered.
+- **K** at (1,2): key automatically picked up upon entry, cost 1.
+- **D** at (2,3): door, can only be entered if the key is already held, cost 1.
+- Actions: R (right), D (down), L (left), U (up), one cell at a time; no diagonal moves.
+- The key is not consumed after passing through the door.
+- The goal test only checks coordinate (0,4) and does not specifically require hasKey; however, every valid path to the goal on this map must pass through the door after picking up the key.
 
 State:
 
@@ -226,26 +226,26 @@ start = (0,0,false)
 goal(s) = (s.row == 0 && s.col == 4)
 ~~~
 
-Hàm neighbors kiểm tra biên, tường và cửa rồi tạo trạng thái mới. Nếu ô đích K, hasKey trở thành true. Cùng vị trí (2,2) có hai state khác nhau:
+The neighbors function checks bounds, walls, and the door, then constructs the new state. If the target cell is K, hasKey becomes true. The same coordinate (2,2) has two distinct states:
 
 ~~~text
-(2,2,false) -> không thể đi R vào D
-(2,2,true)  -> có thể đi R vào D
+(2,2,false) -> cannot move R into D
+(2,2,true)  -> can move R into D
 ~~~
 
-Nếu visited chỉ chứa (row,col), mô hình sẽ bỏ lỡ sự khác nhau này.
+If visited only stores (row,col), the model will miss this distinction.
 
-### Lý do ví dụ không thể giải bằng “mỗi ô visited một lần”
+### Why this example cannot be solved by "each cell visited once"
 
-Có đường tới (2,2) từ hàng dưới **chưa có khóa** với cost 4. Sau khi đi lên K rồi trở xuống, robot ở **cùng tọa độ** nhưng đã có khóa, tổng cost 6. Nếu Dijkstra dùng dist[row][col], record cost4 tại (2,2) có thể loại record cost6; nhưng record cost6 có hành động đi qua D mà record cost4 không có.
+There is a path reaching (2,2) along the bottom row **without the key** at cost 4. After going up to K and coming back down, the robot is at the **same coordinate** but now has the key, with total cost 6. If Dijkstra used dist[row][col], the cost-4 record at (2,2) could discard the cost-6 record; yet the cost-6 record enables moving through D, whereas the cost-4 record does not.
 
-Vì vậy yêu cầu state đầy đủ **quan trọng hơn** việc tối ưu thuật toán.
+Therefore, having a complete state is **more important than** optimizing the search algorithm.
 
-## 7. BFS và Dijkstra cho hai đường khác nhau
+## 7. BFS and Dijkstra produce two different paths
 
-### BFS: số bước ít nhất
+### BFS: fewest steps
 
-BFS dùng queue FIFO và coi **mọi transition hợp lệ là một bước**. Với thứ tự thử hướng R,D,L,U, BFS tìm được:
+BFS uses a FIFO queue and treats **every valid transition as one step**. With direction order R,D,L,U, BFS finds:
 
 ~~~text
 Actions:
@@ -260,11 +260,11 @@ Moves = 8
 Cost  = 1+4+1+1+1+1+1+1 = 11
 ~~~
 
-Đường này ngắn về **số cạnh**, nhưng phải qua ô M có cost4.
+This path is shortest in **number of edges**, but it passes through mud cell M with cost 4.
 
-### Dijkstra: tổng chi phí thấp nhất
+### Dijkstra: lowest total cost
 
-Dijkstra so đường theo tổng cost, vì mọi bước có cost1 hoặc cost4 (không âm). Nó chọn đường vòng dưới để **tránh bùn**:
+Dijkstra compares paths by total cost, since every step has cost 1 or cost 4 (non-negative). It takes the lower detour to **avoid the mud**:
 
 ~~~text
 Actions:
@@ -280,74 +280,74 @@ Moves = 10
 Cost  = 10
 ~~~
 
-Bước vào K tự động đổi hasKey thành true. Sau đó robot quay lại (2,2) **với state khác** để mở cửa D.
+Stepping into K automatically sets hasKey to true. The robot then returns to (2,2) **in a different state** to unlock door D.
 
-| Thuật toán | Tối ưu theo | Số bước | Tổng chi phí |
+| Algorithm | Optimizes | Steps | Total cost |
 | --- | --- | ---: | ---: |
-| BFS | Số action | 8 | 11 |
-| Dijkstra | Tổng cost | 10 | 10 |
-| A* với heuristic Manhattan hợp lệ | Tổng cost | 10 | 10 |
+| BFS | Number of actions | 8 | 11 |
+| Dijkstra | Total cost | 10 | 10 |
+| A* with valid Manhattan heuristic | Total cost | 10 | 10 |
 
-**BFS không sai**: nó đang tối thiểu hóa một mục tiêu khác. Nếu đề hỏi chi phí năng lượng ít nhất, dùng BFS mà bỏ qua cost sẽ trả lời sai.
+**BFS is not wrong**: it is minimizing a different objective. If the problem asks for minimum energy cost, using BFS while ignoring cost gives the wrong answer.
 
-## 8. Đồ thị trạng thái ngầm (implicit state graph)
+## 8. Implicit state graph
 
-Ta không cần tạo trước danh sách của mọi state. Mỗi khi thuật toán đang xét một state, nó gọi:
+We do not need to pre-generate a list of all states. Whenever the algorithm examines a state, it calls:
 
 ~~~text
 neighbors(state)
     -> List<Transition(nextState, action, cost)>
 ~~~
 
-Đây là **implicit graph search**. Các đỉnh là state có thể phân biệt bằng equals/hashCode; các cạnh là transition hợp lệ.
+This is **implicit graph search**. Vertices are states distinguishable by equals/hashCode; edges are valid transitions.
 
-Ưu điểm:
+Advantages:
 
-- Chỉ sinh state khi thật sự cần, không phải liệt kê toàn bộ cấu hình.
-- Luật bài toán tập trung trong một hàm neighbors.
-- Có thể thay đổi thuật toán BFS/Dijkstra/A* mà không viết lại transition.
-- HashMap/HashSet khử những trạng thái lặp do đi trái–phải hoặc đi vòng.
-- Có thể lưu parent để dựng một lời giải khi tìm thấy goal.
+- Generates states only when actually needed, without enumerating every configuration.
+- Centralizes problem rules in one neighbors function.
+- Allows swapping between BFS/Dijkstra/A* without rewriting transitions.
+- HashMap/HashSet eliminates duplicate states caused by moving back and forth or looping.
+- Can store parents to reconstruct a solution when a goal is found.
 
-Với H×W ô và một boolean hasKey, số state lý thuyết tối đa là:
+With H×W cells and one boolean hasKey, the maximum theoretical number of states is:
 
 ~~~text
 2 * H * W
 ~~~
 
-Ở bản đồ 3×5, cận trên là 30 state, trước khi loại tường và state không reachable. Mỗi state có tối đa bốn candidate actions, nên số transition ngầm O(4N)=O(N) đối với bản đồ này.
+On the 3×5 map, the upper bound is 30 states before excluding walls and unreachable states. Each state has at most four candidate actions, so the implicit number of transitions is O(4N)=O(N) for this map.
 
-### Graph search khác tree search
+### Graph search differs from tree search
 
-Một search tree có thể chứa nhiều node cùng state, vì có nhiều đường đi tới state đó. Một đồ thị trạng thái có thể có chu trình (đi từ ô A sang B rồi quay lại A). Nếu thuật toán chỉ phát triển cây tìm kiếm mà không khử trùng state, nó có thể mở rộng vô hạn trên chu trình.
+A search tree can contain multiple nodes with the same state, because multiple paths reach that state. A state graph can contain cycles (moving from cell A to B and back to A). If an algorithm only expands a search tree without deduplicating states, it can expand indefinitely around cycles.
 
-Graph search dùng visited khi phù hợp, hoặc dist[state] khi có chi phí, để quản lý sự trùng lặp **theo state đầy đủ**.
+Graph search uses visited when appropriate, or dist[state] when costs are present, to manage duplicates **by full state**.
 
-## 9. BFS, DFS, 0–1 BFS, Dijkstra và A*: chọn đúng thuật toán
+## 9. BFS, DFS, 0–1 BFS, Dijkstra, and A*: choosing the right algorithm
 
-| Bài toán | Công cụ phù hợp | Điều kiện quan trọng |
+| Problem | Suitable tool | Key condition |
 | --- | --- | --- |
-| Chỉ hỏi có tới goal không | BFS hoặc DFS | Phải khử state lặp để kết thúc trên graph hữu hạn |
-| Ít hành động nhất | BFS | Mỗi action tính một bước như nhau |
-| Tổng cost chỉ gồm 0 và 1 | 0–1 BFS | Dùng deque, đẩy cost0 trước |
-| Tổng cost không âm | Dijkstra | Relax và priority queue theo g |
-| Có heuristic là cận dưới phù hợp | A* | h admissible/consistent theo chiến lược triển khai |
-| Graph hữu hạn có cạnh âm | Bellman–Ford hoặc kỹ thuật phù hợp | Phân tích chu trình âm |
-| State graph là DAG | Topological DP | Cần xác định thứ tự topo |
-| Tất cả hành động chọn ngẫu nhiên | MDP/search stochastic | Cần transition xác suất, không phải path deterministic |
+| Only asks if goal is reachable | BFS or DFS | Must deduplicate states to terminate on finite graph |
+| Fewest actions | BFS | Every action counts equally as one step |
+| Step costs are only 0 and 1 | 0–1 BFS | Use deque, push cost-0 to front |
+| Non-negative total cost | Dijkstra | Relax and priority queue ordered by g |
+| Valid lower-bound heuristic exists | A* | h admissible/consistent per implementation strategy |
+| Finite graph with negative edges | Bellman–Ford or suitable technique | Analyze negative cycles |
+| State graph is a DAG | Topological DP | Topological order must be determined |
+| Actions have random outcomes | MDP / stochastic search | Needs probabilistic transitions, not deterministic path |
 
-DFS có thể tìm được một lời giải nhưng **không** bảo đảm số bước hoặc tổng cost tốt nhất. BFS bảo đảm số bước ít nhất, còn Dijkstra bảo đảm tổng cost ít nhất với cost không âm. A* dùng heuristic để dẫn tìm kiếm, nhưng tối ưu chỉ được bảo đảm dưới các giả định của heuristic.
+DFS can find a solution, but **does not** guarantee the fewest steps or lowest total cost. BFS guarantees the fewest steps, while Dijkstra guarantees the lowest total cost under non-negative costs. A* uses a heuristic to guide the search, but optimality is only guaranteed under the heuristic's assumptions.
 
-## 10. Dijkstra trên state graph và cơ chế relax
+## 10. Dijkstra on a state graph and the relaxation mechanism
 
-Dijkstra lưu chi phí tốt nhất đã biết:
+Dijkstra stores the best known cost:
 
 ~~~text
 dist[state] = best known cost from start to state
 parent[state] = previous state and transition
 ~~~
 
-Với state hiện tại s có g=dist[s], mỗi transition s→t cost w sẽ cho ứng viên:
+For the current state s with g=dist[s], each transition s→t with cost w gives a candidate:
 
 ~~~text
 candidate = g + w
@@ -358,58 +358,58 @@ if candidate < dist[t]:
     push (t, candidate) into priority queue
 ~~~
 
-Hãy bắt đầu dist[start]=0. Lấy state có g nhỏ nhất từ priority queue; nếu g khác dist[state] hiện tại thì đó là bản ghi **stale** (đã bị một đường tốt hơn thay thế), bỏ qua.
+Start with dist[start]=0. Pop the state with the smallest g from the priority queue; if g differs from the current dist[state], that entry is **stale** (already superseded by a better path) and should be skipped.
 
-Trong Java, PriorityQueue không hỗ trợ decrease-key trực tiếp. Cách thông dụng là thêm một bản ghi mới khi tìm dist tốt hơn và kiểm stale lúc pop.
+In Java, PriorityQueue does not directly support decrease-key. The standard approach is to insert a new entry when a better dist is found and check for staleness upon popping.
 
-**Không đánh dấu hoàn tất ngay khi push vào queue.** Với trọng số khác nhau, có thể tìm thấy một state ban đầu qua đường cost20 rồi sau đó qua đường cost6. Chỉ khi lấy state từ hàng đợi ưu tiên với g hợp lệ nhỏ nhất mới có thể coi nó đã được chốt theo bất biến Dijkstra.
+**Do not mark finished immediately upon pushing onto the queue.** With varying weights, a state may first be discovered via a cost-20 path and later via a cost-6 path. Only when the state is popped from the priority queue with its smallest valid g can it be considered settled by Dijkstra's invariant.
 
-Với nhiều goal states thỏa Goal(s), Dijkstra có thể dừng ở **goal hợp lệ đầu tiên được pop**, vì khi cost không âm, đó là một goal có tổng cost tối thiểu.
+With multiple goal states satisfying Goal(s), Dijkstra can stop at the **first valid goal popped**, because under non-negative costs, it is a goal with minimum total cost.
 
-### Bài toán không có lời giải
+### Unsolvable problems
 
-Nếu priority queue rỗng mà không có goal reachable, trả trạng thái NO_SOLUTION hoặc Optional.empty(). Không trả một đường đi giả và không coi dist[goal] chưa có là 0.
+If the priority queue becomes empty with no reachable goal, return NO_SOLUTION or Optional.empty(). Do not return a fake path, and do not treat a missing dist[goal] as 0.
 
-## 11. Heuristic A* và điều kiện tối ưu
+## 11. A* heuristic and optimality conditions
 
-A* ưu tiên state theo:
+A* prioritizes states by:
 
 ~~~text
 f(s) = g(s) + h(s)
 
-g(s): cost đã biết từ start
-h(s): ước lượng cost còn lại tới goal
+g(s): known cost from start
+h(s): estimated remaining cost to goal
 ~~~
 
-Một heuristic **admissible** không bao giờ lớn hơn chi phí tối ưu thật sự từ state tới goal. Một heuristic **consistent** thỏa:
+An **admissible** heuristic never exceeds the true optimal cost from the state to the goal. A **consistent** heuristic satisfies:
 
 ~~~text
 h(goal) = 0
 h(s) <= cost(s,t) + h(t)
 ~~~
 
-với mọi transition s→t. Với heuristic consistent và cost không âm, cách cài đặt graph search có thể dừng khi goal hợp lệ được pop.
+for every transition s→t. With a consistent heuristic and non-negative costs, a graph-search implementation can stop as soon as a valid goal is popped.
 
-### Manhattan là cận dưới hợp lệ ở ví dụ
+### Manhattan is a valid lower bound in the example
 
-Goal ở (0,4), robot chỉ di chuyển một ô lên/xuống/trái/phải, và mỗi bước cost≥1:
+The goal is at (0,4), the robot only moves one cell up/down/left/right, and every step has cost≥1:
 
 ~~~text
 h(row,col,hasKey)
     = abs(row-0) + abs(col-4)
 ~~~
 
-Một đường đi hợp lệ phải mất ít nhất Manhattan bước nếu chỉ di chuyển từng ô. Bùn, tường, khóa và cửa chỉ có thể giữ nguyên hoặc tăng chi phí thật, không làm h vượt mức tối ưu. Vì thế h admissible.
+Any valid path must take at least Manhattan steps when moving one cell at a time. Mud, walls, keys, and doors can only keep the true cost the same or increase it; they cannot make h exceed the optimum. Therefore h is admissible.
 
-Mỗi bước giảm Manhattan nhiều nhất 1, còn cost≥1, nên h consistent:
+Each step reduces Manhattan by at most 1, and cost≥1, so h is consistent:
 
 ~~~text
 h(s) <= 1 + h(next) <= cost(s,next) + h(next)
 ~~~
 
-A* trên bản đồ này cho cost10, cùng Dijkstra, nhưng có thể mở rộng ít state hơn.
+A* on this map gives cost 10, the same as Dijkstra, while potentially expanding fewer states.
 
-Với thứ tự hướng và tie-breaking cụ thể của chương trình ở phần 12:
+With the specific direction order and tie-breaking of the program in Section 12:
 
 ~~~text
 BFS expanded      = 19
@@ -417,19 +417,19 @@ Dijkstra expanded = 18
 A* expanded       = 13
 ~~~
 
-Số expanded phụ thuộc cách phá hòa trong queue và thứ tự sinh transition; không có định lý rằng mọi lần A* đều mở rộng ít hơn Dijkstra.
+The expanded count depends on queue tie-breaking and transition generation order; there is no theorem stating that A* always expands strictly fewer states than Dijkstra in every run.
 
-### Khi Manhattan không còn hợp lệ
+### When Manhattan is no longer valid
 
-Nếu thêm teleport di chuyển nhiều ô với cost nhỏ hoặc bước cost0 giúp giảm Manhattan, heuristic Manhattan nhân 1 có thể **ước lượng vượt** chi phí còn lại. Khi đó phải thay h bằng một lower bound mới, hoặc h=0 để A* trở thành Dijkstra.
+If a teleport moving multiple cells at low cost or a cost-0 step that reduces Manhattan is added, Manhattan multiplied by 1 can **overestimate** the remaining cost. In that case, h must be replaced with a new lower bound, or set to h=0 so A* reduces to Dijkstra.
 
-Nếu heuristic không consistent, thuật toán A* có thể cần xử lý **mở lại state** và quy tắc dừng cẩn thận; không được chỉ dựa vào trực giác “gần goal nên tốt hơn”.
+If a heuristic is not consistent, A* may need **state reopening** and careful termination rules; one must not rely merely on the intuition that "closer to the goal is better."
 
-## 12. Java 17 – BFS, Dijkstra và A* cùng một mô hình transition
+## 12. Java 17 – BFS, Dijkstra, and A* on a single transition model
 
-Chương trình dùng record bất biến để biểu diễn State và Transition. Nó lưu một parent map riêng để dựng lại path, dùng long cho tổng cost và Math.addExact khi cộng. Cả ba thuật toán chia sẻ **một hàm neighbors**: đây là phần quan trọng nhất để tách **mô hình bài toán** khỏi **chiến lược tìm kiếm**.
+The program uses immutable records to represent State and Transition. It maintains a separate parent map to reconstruct the path, uses long for total costs, and uses Math.addExact when adding. All three algorithms share **one neighbors function**: this is the most important part for separating the **problem model** from the **search strategy**.
 
-Lưu toàn bộ mã thành **StateSpaceSearchDemo.java**:
+Save the entire code as **StateSpaceSearchDemo.java**:
 
 ~~~java
 import java.util.ArrayDeque;
@@ -722,14 +722,14 @@ public class StateSpaceSearchDemo {
 }
 ~~~
 
-Biên dịch và chạy với **JDK 17 trở lên**:
+Compile and run with **JDK 17 or later**:
 
 ~~~bash
 javac StateSpaceSearchDemo.java
 java StateSpaceSearchDemo
 ~~~
 
-**Stdout chính xác** với thứ tự R,D,L,U và priority-queue tie-breaking của chương trình:
+**Exact stdout** with the program's R,D,L,U order and priority-queue tie-breaking:
 
 ~~~text
 BFS moves = 8
@@ -750,140 +750,140 @@ with key can enter door = true
 same coordinate different states = true
 ~~~
 
-### Vì sao ví dụ Java tự chạy được?
+### Why is the Java example self-contained?
 
-- Một public class duy nhất StateSpaceSearchDemo, tên khớp tệp .java; không cần thư viện ngoài JDK.
-- State là record bất biến, HashMap/HashSet phân biệt đủ row,col,hasKey.
-- Transition có next,action,cost; các thuật toán dùng chung neighbors.
-- BFS đánh dấu state khi enqueue, tìm số bước tối thiểu.
-- Dijkstra/A* dùng priority queue và kiểm stale trước khi mở rộng.
-- Parent được cập nhật **chỉ khi có đường cải thiện**, cho phép dựng một đường hợp lệ.
-- Optional.empty() biểu diễn khi không có goal reachable; main dùng orElseThrow vì bản đồ mẫu có lời giải.
-- Math.addExact phát hiện tràn long ở tổng chi phí; không âm thầm biến số dương thành số âm.
-- Thứ tự sinh láng giềng được cố định để các đường và số expanded trong stdout có thể đối chiếu.
+- A single public class StateSpaceSearchDemo, matching the .java filename; no libraries outside the JDK required.
+- State is an immutable record; HashMap/HashSet properly distinguishes row,col,hasKey.
+- Transition has next,action,cost; the algorithms share neighbors.
+- BFS marks states on enqueue and finds the minimum number of steps.
+- Dijkstra/A* use a priority queue and check for stale entries before expanding.
+- Parent is updated **only when an improving path is found**, allowing reconstruction of a valid path.
+- Optional.empty() represents when no goal is reachable; main uses orElseThrow because the sample map has a solution.
+- Math.addExact detects long overflow in total cost instead of silently turning positive numbers negative.
+- Neighbor generation order is fixed so the paths and expanded counts in stdout are reproducible.
 
-**Nhắc lại:** thay đổi thứ tự hướng có thể đổi đường được in trong trường hợp hòa và số expanded, nhưng không đổi số bước BFS tối thiểu hoặc tổng cost tối thiểu của Dijkstra/A* nếu mô hình và giả định vẫn đúng.
+**Reminder:** changing the direction order can change the printed path in case of ties and the expanded count, but does not change BFS's minimum step count or Dijkstra/A*'s minimum total cost if the model and assumptions remain valid.
 
-## 13. Chứng minh tính đúng: mô hình trước, thuật toán sau
+## 13. Correctness proof: model first, algorithm second
 
-### Soundness của transition
+### Soundness of transitions
 
-Mỗi transition do neighbors sinh ra chỉ đi sang một trong bốn ô kề, trong biên, không phải tường và không vi phạm khóa ở cửa. Khi vào K, hasKey được cập nhật đúng; cost phản ánh ô đích. Vì thế mọi transition trong graph ngầm là **một hành động hợp lệ thật sự** của bài toán.
+Every transition generated by neighbors only moves to one of the four adjacent cells, within bounds, not a wall, and without violating the door's key requirement. Upon entering K, hasKey is updated properly; cost reflects the destination cell. Hence every transition in the implicit graph is **a genuinely valid action** of the problem.
 
-### Completeness của transition
+### Completeness of transitions
 
-Bài chỉ cho phép bốn hướng. neighbors xét đủ bốn hướng và chỉ bỏ các action không hợp lệ. Vì vậy mọi hành động hợp lệ của bài đều có một transition tương ứng. Mọi chuỗi hành động hợp lệ do đó ánh xạ sang một đường trong state graph, và ngược lại.
+The problem allows only four directions. neighbors checks all four directions and skips only invalid actions. Thus every valid action in the problem has a corresponding transition. Every valid action sequence therefore maps to a path in the state graph, and vice versa.
 
-### State đủ thông tin
+### State sufficiency
 
-Tọa độ xác định vị trí và các ô lân cận, hasKey quyết định việc vào cửa; không có thông tin lịch sử khác ảnh hưởng bước tiếp theo. Vì vậy mô hình thỏa Markov. Nếu bỏ hasKey, tính chất này hỏng ngay tại (2,2).
+Coordinates determine the position and adjacent cells, while hasKey determines door entry; no other historical information affects future steps. Thus the model satisfies the Markov property. Removing hasKey breaks this property immediately at (2,2).
 
-### BFS đúng cho số bước
+### BFS is correct for step count
 
-BFS mở rộng state theo số cạnh tăng dần. Vì mỗi action tương ứng một cạnh, lần đầu pop một goal cho đường có số action ít nhất. Nó không tuyên bố tối thiểu hóa tổng chi phí trọng số.
+BFS expands states in increasing order of edge count. Because each action corresponds to one edge, popping a goal for the first time yields a path with the fewest actions. It does not claim to minimize weighted total cost.
 
-### Dijkstra đúng cho tổng chi phí
+### Dijkstra is correct for total cost
 
-Mọi cost trong bản đồ bằng 1 hoặc 4, không âm. Theo bất biến Dijkstra, khi pop một state với g hợp lệ nhỏ nhất, không đường chưa xét nào có thể làm g giảm. Vì vậy goal đầu tiên được pop có tổng cost tối ưu.
+Every cost in the map is 1 or 4, which are non-negative. By Dijkstra's invariant, when popping a state with the smallest valid g, no unexplored path can decrease g. Therefore the first goal popped has optimal total cost.
 
-### A* đúng với heuristic cụ thể
+### A* is correct with the specific heuristic
 
-Manhattan là cận dưới của số bước vì mỗi action dịch đúng một ô. Mỗi action tốn ít nhất 1, nên Manhattan không vượt chi phí thật. Với mỗi transition, Manhattan giảm tối đa 1 và cost≥1, do đó h consistent. A* dừng khi goal được pop với chi phí tối ưu.
+Manhattan is a lower bound on the number of steps because each action moves by one cell. Each action costs at least 1, so Manhattan never exceeds the true cost. For every transition, Manhattan decreases by at most 1 and cost≥1, so h is consistent. A* stops when a goal is popped at optimal cost.
 
-### Đường được dựng lại có thật
+### The reconstructed path is real
 
-Parent của mỗi state chỉ được ghi từ một transition hợp lệ. reconstruct truy ngược tới start, đảo lại thứ tự rồi cộng đúng cost bước. Mỗi cặp state liên tiếp trong lời giải do đó là một bước hợp lệ, và totalCost khớp tổng các bước.
+Each state's parent is recorded only from a valid transition. reconstruct traces back to start, reverses the order, and sums the exact step costs. Every consecutive pair of states in the solution is therefore a valid step, and totalCost matches the sum of the steps.
 
-## 14. Độ phức tạp: phụ thuộc số state thật, không chỉ kích thước map
+## 14. Complexity: depends on actual state count, not just map dimensions
 
-Đặt N là số state reachable, M là số transition có thể sinh giữa các state reachable, b là số action ứng viên tối đa và d là độ dài lời giải.
+Let N be the number of reachable states, M be the number of transitions generated among reachable states, b be the maximum number of candidate actions, and d be the solution length.
 
-| Thuật toán | Thời gian | Bộ nhớ phụ |
+| Algorithm | Time | Auxiliary space |
 | --- | --- | --- |
-| BFS | O(N+M) | O(N) cho seen, queue, parent |
-| DFS có khử trùng | O(N+M) | O(N) |
+| BFS | O(N+M) | O(N) for seen, queue, parent |
+| DFS with deduplication | O(N+M) | O(N) |
 | 0–1 BFS | O(N+M) | O(N) |
-| Dijkstra heap | O((N+M) log(N+1)) theo cận thường dùng | O(N+M) với duplicate queue entries |
-| A* consistent | Phụ thuộc heuristic và số state mở rộng; worst-case có thể lớn | O(N+M) nếu giữ best, heap và parent |
-| Bellman–Ford explicit | O(NM) | O(N), chưa tính lưu graph |
+| Heap Dijkstra | O((N+M) log(N+1)) under standard bounds | O(N+M) with duplicate queue entries |
+| Consistent A* | Depends on heuristic and expanded states; worst-case can be large | O(N+M) if keeping best, heap, and parent |
+| Explicit Bellman–Ford | O(NM) | O(N), excluding graph storage |
 
-Với grid H×W, hasKey boolean, N≤2HW và M≤4N vì có tối đa bốn action đi một ô. Với k khóa độc lập, cận N≤HW·2^k, có thể quá lớn.
+For an H×W grid with a boolean hasKey, N≤2HW and M≤4N because there are at most four single-cell movement actions. With k independent keys, the bound N≤HW·2^k can become too large.
 
-**Bộ nhớ Java:** HashMap<State,Long>, record, Node và PriorityQueue có overhead object/boxing. Nếu miền state nhỏ, có thể mã hóa stateId rồi dùng mảng primitive dist/parent, nhưng chỉ khi chứng minh mã hóa **không gộp hai state khác nhau**.
+**Java memory:** HashMap<State,Long>, records, Node, and PriorityQueue carry object/boxing overhead. If the state domain is small, one can encode stateId and use primitive dist/parent arrays, but only when proven that the encoding **does not merge two distinct states**.
 
-BFS/Dijkstra/A* có thể dừng sớm khi gặp goal theo đúng tiêu chuẩn của mỗi thuật toán. Không cần dựng toàn bộ graph nếu đã có lời giải tối ưu. Tuy nhiên một bài cần **đếm tất cả đường tối ưu** hoặc liệt kê mọi state reachable sẽ có yêu cầu khác và có thể cần xử lý hết.
+BFS/Dijkstra/A* can stop early upon finding a goal according to each algorithm's criteria. There is no need to build the entire graph once an optimal solution is found. However, a problem requiring **counting all optimal paths** or enumerating all reachable states has different requirements and may need full exploration.
 
-## 15. Mở rộng mô hình theo thời gian và tài nguyên
+## 15. Extending the model with time and resources
 
-### Thời gian theo chu kỳ
+### Periodic time
 
-Nếu cửa mở ở những thời điểm có t mod p thuộc một tập nhất định, cùng vị trí ở hai pha khác nhau có thể có các bước hợp lệ khác nhau:
+If a door opens at times where t mod p belongs to a specific set, the same position at two different phases can have different valid moves:
 
 ~~~text
 State = (row, col, timeModP)
 Next phase = (timeModP + actionDuration) mod p
 ~~~
 
-Nếu chi phí thời gian phụ thuộc giờ tuyệt đối chứ không chỉ pha chu kỳ, timeModP có thể không đủ; phải chứng minh state vẫn quyết định được tương lai.
+If time costs depend on absolute hours rather than just the cycle phase, timeModP may not be enough; you must prove the state still determines the future.
 
-### Pin, nhiên liệu và hạn mức
+### Battery, fuel, and quotas
 
-Nếu robot có pin R, hành động tốn d pin chỉ hợp lệ khi remainingBattery≥d:
+If a robot has battery R, an action consuming d battery is only valid when remainingBattery≥d:
 
 ~~~text
 State = (position, remainingBattery)
 Next battery = remainingBattery - d
 ~~~
 
-Đối với mục tiêu ít thời gian nhưng giới hạn pin, có thể cần nhiều nhãn (time,battery) tại cùng position. Không được chỉ giữ một dist[position] nếu nhãn có ít thời gian hơn nhưng ít pin hơn **không chi phối** nhãn kia.
+When minimizing time under a battery limit, multiple (time,battery) labels at the same position may be needed. You must not keep only a single dist[position] if a label with less time but less battery **does not dominate** the other label.
 
-### Công tắc và cửa thay đổi vĩnh viễn
+### Switches and permanently changing doors
 
-Nếu có n công tắc bật/tắt, state có thể là (position,maskSwitches). Một hành động nhấn công tắc đổi một bit. Không gian tăng theo 2^n; cần xem n đủ nhỏ không và liệu có tính đối xứng hoặc quy tắc rút gọn nào.
+If there are n toggle switches, the state can be (position,maskSwitches). A switch-pressing action flips one bit. The space grows as 2^n; you must check whether n is small enough and whether symmetries or reduction rules exist.
 
-### WAIT và cost 0
+### WAIT and cost 0
 
-Một hành động WAIT có thể cần thiết nếu thời gian ảnh hưởng sự hợp lệ của chuyển động. Nếu WAIT không đổi bất kỳ trường state nào nhưng tốn cost dương, nó không cải thiện đường đi tối ưu. Nếu có vòng chuyển cost0, Dijkstra vẫn đúng với cost không âm và relax nghiêm ngặt sẽ không lặp vô hạn chỉ vì một state đã có dist bằng nhau.
+A WAIT action may be necessary if time affects move validity. If WAIT changes no state fields yet has positive cost, it never improves an optimal path. If there are cost-0 transition cycles, Dijkstra remains valid under non-negative costs, and strict relaxation prevents infinite loops merely from equal dist values.
 
-Tuy nhiên bài **đếm tất cả đường tối ưu** có zero-cost cycles có thể có vô hạn walk; đây là vấn đề riêng.
+However, **counting all optimal paths** with zero-cost cycles can allow infinitely many walks; that is a separate issue.
 
-### Hành động ngẫu nhiên
+### Stochastic actions
 
-Nếu đi qua một ô có xác suất thất bại, transition không còn là một hàm xác định đơn giản. Có thể phải dùng MDP, policy và kỳ vọng chi phí. Không lấy một đường đơn tối thiểu chi phí rồi tự xem đó là lời giải tối ưu kỳ vọng.
+If entering a cell has a probability of failure, transitions are no longer a simple deterministic function. One may need MDPs, policies, and expected costs. Do not take a single minimum-cost path and assume it is the optimal expected solution.
 
-## 16. Các lỗi thường gặp và cách sửa
+## 16. Common mistakes and fixes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| State chỉ có vị trí dù cần khóa | Gộp hai khả năng tương lai | Thêm hasKey/bitmask |
-| Đưa toàn bộ path vào state | Nhiều state trùng ngữ nghĩa | Lưu parent riêng |
-| Kiểm visited theo vị trí trên bài có tài nguyên | Bỏ đường hợp lệ | Hash theo state đầy đủ |
-| Quên điều kiện vào cửa D | Đường đi không hợp lệ | Precondition rõ ràng |
-| Quên cập nhật hasKey khi vào K | Có thể báo không có lời giải | Effect xảy ra ngay khi vào |
-| Tính cost theo ô nguồn thay ô đích | Tổng chi phí lệch | Một quy ước nhất quán |
-| Dùng BFS khi cost khác nhau | Ít bước nhưng đắt tiền | Dijkstra hoặc A* |
-| Dijkstra đánh dấu visited khi push | Bỏ đường rẻ hơn tìm sau | Dùng dist và stale check |
-| Dijkstra với cạnh âm | Không đảm bảo tối ưu | Bellman–Ford hoặc mô hình khác |
-| A* dùng Manhattan khi có teleport rẻ | h overestimate | Thiết kế lại lower bound |
-| A* dừng khi goal mới được enqueue | Có thể dừng quá sớm | Chỉ dừng khi goal được pop hợp lệ |
-| Quên reset parent khi có đường tốt hơn | Path và dist không khớp | Cập nhật parent khi relax |
-| Không phân biệt một goal với goal predicate | Bỏ các goal hợp lệ | Goal(s) theo đề |
-| Hash không gồm tất cả trường quan trọng | Collision về ngữ nghĩa | equals/hashCode full state |
-| Mutable key trong HashMap | Không tìm lại được state | Record immutable |
-| Nhầm row/col, x/y | Điều hướng sai | Thống nhất thứ tự tọa độ |
-| Không khử state lặp | Chu trình đi qua lại vô tận | Visited hoặc best dist |
-| Không xác thực action hợp lệ | Sinh state ngoài miền | neighbors lọc ngay |
-| Cộng cost bằng int khi bài dài | Overflow | long + addExact |
-| Coi mọi state lý thuyết đều reachable | Đánh giá sai kích thước | Chỉ mở rộng state hợp lệ |
-| Không lưu đủ transition cost trong parent | Không kiểm trace được | Parent chứa action/cost |
-| Không kiểm no-solution | Crash hoặc path giả | Optional.empty |
-| Đếm lời giải với zero-cost cycle như path hữu hạn | Có thể vô hạn walk tối ưu | Xác định rõ đường đơn/walk |
+| State only has position even though keys are needed | Merges two future possibilities | Add hasKey/bitmask |
+| Putting the entire path into the state | Semantically duplicate states | Store parent separately |
+| Checking visited by position on resource problems | Drops valid paths | Hash by full state |
+| Forgetting door D entry condition | Invalid path | Explicit precondition |
+| Forgetting to update hasKey when entering K | May report no solution | Effect occurs immediately on entry |
+| Charging cost by source cell instead of destination cell | Total cost mismatch | One consistent convention |
+| Using BFS when costs differ | Fewer steps but expensive | Dijkstra or A* |
+| Dijkstra marking visited on push | Misses cheaper path found later | Use dist and stale check |
+| Dijkstra with negative edges | Optimality not guaranteed | Bellman–Ford or another model |
+| A* using Manhattan with cheap teleports | h overestimates | Redesign lower bound |
+| A* stopping when goal is newly enqueued | Can stop too early | Stop only when valid goal is popped |
+| Forgetting to update parent when a better path is found | Path and dist mismatch | Update parent on relax |
+| Confusing a single goal with a goal predicate | Misses valid goals | Goal(s) per problem statement |
+| Hash omits important fields | Semantic collision | equals/hashCode on full state |
+| Mutable key in HashMap | State cannot be found again | Immutable record |
+| Mixing up row/col, x/y | Wrong navigation | Standardize coordinate order |
+| Not deduplicating states | Infinite traversal around cycles | Visited or best dist |
+| Not validating legal actions | Generates out-of-domain states | neighbors filters immediately |
+| Summing costs in int on long paths | Overflow | long + addExact |
+| Assuming all theoretical states are reachable | Misjudges space size | Expand only valid states |
+| Not storing transition cost in parent | Cannot verify trace | Parent stores action/cost |
+| Not handling no-solution | Crash or fake path | Optional.empty |
+| Counting solutions with zero-cost cycles as finite paths | Possibly infinite optimal walks | Clarify simple paths vs. walks |
 
-## 17. Kiểm thử luật trước khi kiểm thuật toán
+## 17. Testing rules before testing algorithms
 
-Khi gặp một bài state search, trước tiên hãy test **hàm transition độc lập**. Nếu neighbors sai, BFS/Dijkstra/A* có thể nhất quán với nhau mà vẫn giải sai bài gốc.
+When encountering a state search problem, test the **transition function independently** first. If neighbors is wrong, BFS/Dijkstra/A* can all agree with each other while solving the wrong original problem.
 
-### Các kiểm thử tay trên bản đồ
+### Hand-checked tests on the map
 
 ~~~text
 State(0,0,false):
@@ -902,97 +902,97 @@ State(2,2,true):
   R -> State(2,3,true), cost=1
 ~~~
 
-### Các bất biến của đường trả về
+### Invariants of the returned path
 
-Với Result có states và actions:
+For a Result with states and actions:
 
 1. states.size()==actions.size()+1.
-2. states đầu là START, states cuối thỏa Goal.
-3. Mỗi transition (states[i],actions[i],states[i+1]) hợp lệ.
-4. Tổng cost các bước đúng bằng totalCost.
-5. Không state nào nằm trong tường hoặc vượt biên.
-6. Chỉ vào cửa D khi đã có khóa.
-7. hasKey đã true không trở lại false trong mô hình giữ khóa vĩnh viễn.
-8. Không xuất hiện bước nhảy qua nhiều ô trong bản đồ chỉ cho phép bốn hướng.
+2. First state is START, last state satisfies Goal.
+3. Every transition (states[i],actions[i],states[i+1]) is valid.
+4. Sum of step costs equals totalCost.
+5. No state is in a wall or out of bounds.
+6. Door D is entered only when the key is held.
+7. Once hasKey is true, it never reverts to false in a permanent-key model.
+8. No multi-cell jumps occur on a map allowing only four directions.
 
-### Oracle độc lập cho tổng cost
+### Independent oracle for total cost
 
-Với bản đồ 3×5 có tối đa 30 state lý thuyết, có thể liệt kê explicit state graph rồi chạy **Bellman–Ford** để xác định chi phí tối ưu. Kết quả phải bằng 10, trùng Dijkstra và A*. Đối với số bước, dùng explicit BFS và kiểm bằng 8.
+With the 3×5 map having at most 30 theoretical states, one can enumerate the explicit state graph and run **Bellman–Ford** to determine the optimal cost. The result must equal 10, matching Dijkstra and A*. For step count, use explicit BFS and verify 8.
 
-Nên kiểm các transition bằng bảng tay ở trên trước khi dùng cùng hàm neighbors để sinh graph oracle, nếu không cả hai thuật toán có thể dùng chung một lỗi mô hình.
+You should verify transitions with the hand-checked table above before using the same neighbors function to build the oracle graph; otherwise both algorithms would share the same modeling bug.
 
-### Kiểm heuristic
+### Testing the heuristic
 
-Với mỗi transition s→t:
+For every transition s→t:
 
 ~~~text
 h(goal)=0
 h(s) <= cost(s,t) + h(t)
 ~~~
 
-So Manhattan với khoảng cách chi phí thật từ state tới goal trên graph nhỏ để kiểm h≤exactRemainingCost. Nếu thêm chuyển cost0 hoặc teleport, phải chạy lại kiểm định; heuristic cũ có thể không còn hợp lệ.
+Compare Manhattan against the true cost distance from each state to the goal on a small graph to check h≤exactRemainingCost. If cost-0 moves or teleports are added, rerun verification; the old heuristic may no longer be valid.
 
-### Thử các biến đổi dữ liệu
+### Testing data variations
 
-- Đổi M thành cost1: BFS và Dijkstra có thể đều đạt đường 8 bước, cost8.
-- Tăng cost M: Dijkstra càng ưu tiên đường vòng; BFS vẫn chỉ đếm bước.
-- Bỏ K: cửa D không mở được, bài có thể vô nghiệm.
-- Đổi D thành ô trống: đường đi có thể không cần khóa, state có thể đơn giản hơn.
-- Thêm khóa khác: phải mở rộng state thành bitmask.
-- Thêm cost0: Dijkstra vẫn đúng, Manhattan có thể không admissible.
-- Thêm teleport: số bước và cost đổi; kiểm lại heuristic.
-- Đổi thứ tự hướng: tối ưu chi phí/số bước không đổi, nhưng path in và expanded có thể khác.
-- Tạo bản đồ không có đường: phải trả Optional.empty().
-- State có tài nguyên hoặc thời gian: test hai state cùng vị trí khác điều kiện tương lai.
+- Change M to cost 1: BFS and Dijkstra can both achieve an 8-step, cost-8 path.
+- Increase M's cost: Dijkstra favors the detour even more; BFS still only counts steps.
+- Remove K: door D cannot be opened, and the problem can become unsolvable.
+- Change D to an empty cell: the path may not need the key, and the state can be simpler.
+- Add another key: must expand state to a bitmask.
+- Add cost 0: Dijkstra remains correct, while Manhattan may become inadmissible.
+- Add teleports: step count and cost change; recheck the heuristic.
+- Change direction order: optimal cost/steps do not change, though printed path and expanded count may differ.
+- Create an unreachable map: must return Optional.empty().
+- State with resources or time: test two states at the same position with different future conditions.
 
-## 18. Bài tập thực hành
+## 18. Practice exercises
 
-1. Liệt kê state, action, precondition và effect của bản đồ 3×5.
-2. Với (2,2,false) và (2,2,true), giải thích vì sao không thể gộp.
-3. Mô phỏng BFS, ghi đường 8 bước và tổng cost11.
-4. Mô phỏng Dijkstra, ghi đường 10 bước và tổng cost10.
-5. Đổi cost của M thành 1 rồi chạy lại; BFS và Dijkstra có cùng đường tối ưu không?
-6. Thêm action WAIT cost1. Vì sao nó không giúp trong bản đồ tĩnh không có luật thời gian?
-7. Thêm action PICK_UP riêng tại K, có cost1; sửa state và transition.
-8. Sửa D để tiêu hao chìa khóa khi đi qua; kiểm mô hình có còn đúng không.
-9. Thêm hai loại khóa, dùng bitmask và ước lượng số state.
-10. Viết hàm in các bước (from,action,to,cost) của Result.
-11. Viết phiên bản không lưu parent khi chỉ cần chi phí tối ưu.
-12. Chứng minh BFS chỉ visited[row][col] có thể sai nếu có khóa hoặc pin.
-13. Tạo explicit state graph rồi dùng Bellman–Ford đối chứng Dijkstra.
-14. Chứng minh Manhattan admissible/consistent khi mỗi bước dịch một ô cost≥1.
-15. Thêm teleport từ start tới gần goal cost1 và tìm lỗi của heuristic cũ.
-16. Thêm bước cost0, đổi A* về h=0 và so với Dijkstra.
-17. Cài 0–1 BFS cho graph có trọng số chỉ 0 hoặc 1.
-18. Thêm remainingBattery và precondition tiêu hao pin khi qua M.
-19. Thêm timeMod3 cho cửa chỉ mở mỗi ba bước; cần action WAIT không?
-20. Viết validator kiểm đường đi theo neighbors và tổng cost.
-21. Mã hóa state (row,col,hasKey) thành id nguyên và chứng minh đơn ánh.
-22. Đổi thứ tự R,D,L,U thành D,R,U,L; so path/expanded.
-23. Vẽ state graph của mê cung 2×2 có khóa, so với search tree.
-24. Thiết kế state cho bài lập lịch có nhiệm vụ hoàn tất (bitmask) và máy đang dùng.
-25. Giải thích vì sao tối ưu thời gian có ràng buộc pin cần nhiều nhãn Pareto.
-26. Đưa ra bài có hành động xác suất thất bại và lý giải vì sao cần policy thay vì path đơn.
+1. List the states, actions, preconditions, and effects of the 3×5 map.
+2. For (2,2,false) and (2,2,true), explain why they cannot be merged.
+3. Trace BFS and record the 8-step path and total cost 11.
+4. Trace Dijkstra and record the 10-step path and total cost 10.
+5. Change M's cost to 1 and rerun; do BFS and Dijkstra get the same optimal path?
+6. Add a WAIT action of cost 1. Why does it not help in a static map with no time rules?
+7. Add a separate PICK_UP action at K with cost 1; update state and transitions.
+8. Modify D to consume the key upon passing through; check whether the model is still correct.
+9. Add two key types, use a bitmask, and estimate the number of states.
+10. Write a function to print the steps (from,action,to,cost) of Result.
+11. Write a version without storing parent when only the optimal cost is needed.
+12. Prove that BFS with only visited[row][col] can fail when keys or batteries exist.
+13. Build the explicit state graph and use Bellman–Ford to cross-check Dijkstra.
+14. Prove Manhattan is admissible/consistent when every step moves one cell with cost≥1.
+15. Add a teleport from start to near the goal with cost 1 and find the flaw in the old heuristic.
+16. Add a cost-0 step, change A* to h=0, and compare with Dijkstra.
+17. Implement 0–1 BFS for a graph with weights only 0 or 1.
+18. Add remainingBattery and a battery-consumption precondition when crossing M.
+19. Add timeMod3 for a door opening only every three steps; is a WAIT action needed?
+20. Write a validator checking a path against neighbors and total cost.
+21. Encode state (row,col,hasKey) as an integer id and prove it is injective.
+22. Change direction order from R,D,L,U to D,R,U,L; compare path/expanded.
+23. Draw the state graph of a 2×2 maze with a key, compared to the search tree.
+24. Design the state for a scheduling problem with completed tasks (bitmask) and current machine.
+25. Explain why minimizing time with a battery constraint requires multiple Pareto labels.
+26. Give a problem with stochastic action failures and explain why a policy is needed instead of a single path.
 
-## 19. Checklist áp dụng
+## 19. Implementation checklist
 
-- Đã định nghĩa **state đủ thông tin** cho mọi hành động tương lai chưa?
-- Có tách state khỏi path và g cost chưa?
-- Hành động được kiểm precondition và effect nhất quán chưa?
-- Transition cost đo đúng đại lượng đề yêu cầu chưa?
-- Đã phân biệt tối thiểu số bước với tối thiểu tổng cost chưa?
-- Có những state cùng vị trí nhưng khác tài nguyên, khóa, thời gian không?
-- Start và Goal(s) đã rõ, kể cả có nhiều goal states chưa?
-- Với cost khác nhau, đã dùng Dijkstra/A* thay vì BFS chưa?
-- Với A*, heuristic có thật sự là lower bound và consistent không?
-- Dist/visited đã băm bằng **state đầy đủ** chưa?
-- Parent được cập nhật khi có cải thiện và reconstruct đúng chưa?
-- Đã tính cận kích thước state space và giới hạn bộ nhớ chưa?
-- Đã kiểm đồ thị không có lời giải, cost0, overflow và các trường hợp biên chưa?
-- Đã test transition bằng ví dụ tay và dùng oracle độc lập trên state graph nhỏ chưa?
+- Have you defined a **state with enough information** for all future actions?
+- Is the state separated from the path and g cost?
+- Are action preconditions and effects checked consistently?
+- Does the transition cost measure the exact quantity the problem asks for?
+- Have you distinguished minimizing steps from minimizing total cost?
+- Are there states with the same position but different resources, keys, or time?
+- Are Start and Goal(s) clear, including when multiple goal states exist?
+- With varying costs, did you use Dijkstra/A* instead of BFS?
+- For A*, is the heuristic truly a lower bound and consistent?
+- Are dist/visited hashed by the **full state**?
+- Is parent updated upon improvement and reconstructed correctly?
+- Have you bounded the state space size and memory limits?
+- Have you checked unsolvable graphs, cost 0, overflow, and edge cases?
+- Have you tested transitions with hand examples and used an independent oracle on a small state graph?
 
-## 20. Kết luận
+## 20. Conclusion
 
-Để giải một bài **tìm kiếm trạng thái**, cần mô hình chính xác trước khi chọn thuật toán. **State** chứa đủ thông tin quyết định tương lai; **action** là thao tác hợp lệ với precondition và effect; **transition cost** xác định đại lượng tối ưu. Những yếu tố này tạo ra đồ thị trạng thái ngầm, nơi BFS tối thiểu hóa **số hành động**, còn Dijkstra hoặc A* (với heuristic phù hợp) tối thiểu hóa **tổng chi phí không âm**.
+To solve a **state-space search** problem, you need an accurate model before picking an algorithm. The **state** holds enough information to determine the future; an **action** is a valid operation with preconditions and effects; the **transition cost** defines the quantity to optimize. Together they form an implicit state graph, where BFS minimizes **the number of actions**, while Dijkstra or A* (with a proper heuristic) minimizes **non-negative total cost**.
 
-Trên bản đồ có bùn, chìa khóa và cửa, BFS đi **8 bước, tốn 11**, trong khi Dijkstra và A* đi **10 bước, tốn 10**. Cùng tọa độ (2,2) **trước và sau khi nhặt khóa** là hai state khác nhau. Ví dụ ấy thể hiện hai quy tắc quan trọng nhất: **đừng đồng nhất số bước với tổng chi phí**, và **đừng gộp hai tình huống có khả năng hành động tương lai khác nhau vào cùng state**.
+On the map with mud, a key, and a door, BFS takes **8 steps costing 11**, whereas Dijkstra and A* take **10 steps costing 10**. The same coordinate (2,2) **before and after picking up the key** constitutes two distinct states. That example illustrates the two most important rules: **do not equate step count with total cost**, and **do not merge two situations with different future action capabilities into the same state**.

@@ -1,108 +1,108 @@
-# Burst, distributed traffic và bot automation
+# Burst, Distributed Traffic, and Bot Automation
 
-Một API có thể chịu được lưu lượng trung bình nhưng vẫn bị quá tải khi hàng nghìn request đến trong vài giây. Kẻ tấn công cũng có thể phân tán request qua nhiều IP, tài khoản hoặc thiết bị để né giới hạn chỉ dựa trên địa chỉ nguồn. Bot còn có thể mô phỏng chuỗi thao tác của người dùng, giữ session hợp lệ và gọi đúng endpoint theo hợp đồng.
+An API can handle average traffic and still become overloaded when thousands of requests arrive within a few seconds. Attackers can also distribute requests across multiple IPs, accounts, or devices to evade limits based solely on source address. Bots can even mimic user action sequences, maintain valid sessions, and call endpoints strictly according to the API contract.
 
-Vì vậy, bảo vệ API khỏi burst, distributed traffic và bot automation cần nhiều lớp kiểm soát: giới hạn tốc độ, tổng quota, số request đồng thời, giới hạn chi phí xử lý, nhận diện principal, bảo vệ hạ tầng và phân tích hành vi. Mỗi lớp giải quyết một loại rủi ro khác nhau. Rate limit theo IP có thể chặn một nguồn gửi quá nhanh nhưng không ngăn được botnet; giới hạn theo user có thể bị vượt qua bằng nhiều tài khoản; CAPTCHA có thể tăng chi phí automation nhưng không bảo đảm request là hợp lệ.
+Therefore, protecting APIs from burst, distributed traffic, and bot automation requires multiple layers of control: rate limits, total quotas, concurrency limits, processing cost limits, principal identification, infrastructure protection, and behavioral analysis. Each layer addresses a different type of risk. IP-based rate limiting can block a single source sending too fast but cannot stop a botnet; user-based limits can be bypassed with multiple accounts; CAPTCHAs can raise automation costs but do not guarantee a request is legitimate.
 
-Trong module `SECURITY_API_SECURITY`, các giới hạn cần được gắn với endpoint, đối tượng dữ liệu và luồng nghiệp vụ. Hệ thống phải xác định ai đang gọi, operation nào được thực hiện, tài nguyên nào bị tiêu thụ và tác động của một request. Sau đó, áp dụng giới hạn phù hợp ở gateway, service và nơi thực hiện side effect, đồng thời theo dõi để cân bằng giữa khả năng chống lạm dụng và trải nghiệm của người dùng hợp lệ.
+In the `SECURITY_API_SECURITY` module, limits need to be tied to endpoints, data objects, and business flows. The system must determine who is calling, which operation is being performed, which resources are being consumed, and the impact of a single request. Then, apply appropriate limits at the gateway, service, and where side effects occur, while monitoring to balance abuse prevention with legitimate user experience.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt burst traffic, distributed traffic, bot automation và volumetric DDoS.
-- Chọn thuật toán rate limiting phù hợp với yêu cầu burst, fairness và độ chính xác.
-- Thiết kế giới hạn theo IP, client, user, tenant, endpoint, resource và toàn hệ thống.
-- Triển khai rate limit phân tán với state dùng chung và thao tác cập nhật nguyên tử.
-- Kết hợp rate limit với concurrency limit, quota, timeout, backpressure và load shedding.
-- Nhận diện bot bằng nhiều tín hiệu và áp dụng challenge theo rủi ro.
-- Xử lý đúng proxy headers, IPv4/IPv6, key cardinality và các đường bypass.
-- Kiểm thử burst, distributed sources, race condition, false positive và lỗi của kho rate-limit.
+- Distinguish between burst traffic, distributed traffic, bot automation, and volumetric DDoS.
+- Select rate limiting algorithms suited to burst, fairness, and accuracy requirements.
+- Design limits by IP, client, user, tenant, endpoint, resource, and global system capacity.
+- Implement distributed rate limiting with shared state and atomic updates.
+- Combine rate limits with concurrency limits, quotas, timeouts, backpressure, and load shedding.
+- Detect bots using multiple signals and apply risk-based challenges.
+- Properly handle proxy headers, IPv4/IPv6, key cardinality, and bypass paths.
+- Test burst, distributed sources, race conditions, false positives, and rate-limit store failures.
 
-## 1. Hiểu các dạng lưu lượng cần bảo vệ
+## 1. Understanding Traffic Patterns to Protect Against
 
-### 1.1. Burst traffic
+### 1.1. Burst Traffic
 
-Burst là một lượng lớn request đến trong một khoảng thời gian rất ngắn. Burst có thể xuất phát từ bot, client retry đồng loạt sau một sự cố, chiến dịch mở bán, thông báo push hoặc một tác vụ nội bộ bị cấu hình sai.
+A burst is a large volume of requests arriving in a very short period. Bursts can originate from bots, synchronized client retries after an outage, flash sales, push notifications, or a misconfigured internal job.
 
-Ví dụ, một ứng dụng mobile khôi phục kết nối sau khi mạng trở lại và hàng chục nghìn client cùng gọi `GET /feed` trong vài giây. Dù mỗi người dùng hợp lệ, hệ thống vẫn có thể cạn connection pool, CPU hoặc cache capacity.
+For example, a mobile app regains connectivity after a network outage and tens of thousands of clients simultaneously call `GET /feed` within seconds. Even though every user is legitimate, the system can still exhaust connection pools, CPU, or cache capacity.
 
-Burst cần được kiểm soát bằng giới hạn ngắn hạn, capacity planning, cache, queue, jitter trong retry và concurrency limit. Không phải burst nào cũng là tấn công; policy cần phân biệt sự kiện hợp lệ với hành vi lạm dụng khi có đủ tín hiệu.
+Bursts must be controlled through short-term limits, capacity planning, caching, queues, retry jitter, and concurrency limits. Not every burst is an attack; policies must distinguish legitimate events from abusive behavior when sufficient signals exist.
 
-### 1.2. Distributed traffic
+### 1.2. Distributed Traffic
 
-Distributed traffic là lưu lượng được phân tán qua nhiều nguồn. Attacker có thể dùng proxy, botnet, cloud instances, nhiều tài khoản hoặc nhiều session. Mỗi nguồn có thể nằm dưới ngưỡng rate limit riêng nhưng tổng lưu lượng vẫn gây quá tải hoặc lạm dụng endpoint.
+Distributed traffic is traffic spread across multiple sources. Attackers can use proxies, botnets, cloud instances, multiple accounts, or multiple sessions. Each source may stay below its individual rate limit threshold while total traffic still causes overload or endpoint abuse.
 
-Nếu chỉ giới hạn 100 request/phút/IP, 10.000 IP có thể tạo ra tổng cộng một triệu request/phút. Vì vậy, cần nhiều chiều giới hạn: source network, client identity, user, tenant, endpoint, resource và global capacity.
+If a limit is only 100 requests/minute/IP, 10,000 IPs can still generate one million requests/minute in total. Therefore, multiple limiting dimensions are needed: source network, client identity, user, tenant, endpoint, resource, and global capacity.
 
-### 1.3. Bot automation
+### 1.3. Bot Automation
 
-Bot automation là việc dùng phần mềm tự động thực hiện các thao tác API hoặc mô phỏng hành vi client. Bot có thể gửi request rất nhanh, nhưng cũng có thể hoạt động chậm và đều để né ngưỡng đơn giản. Một số bot sử dụng browser thật, cookie, JavaScript và tài khoản đã đăng ký.
+Bot automation is the use of automated software to execute API operations or simulate client behavior. Bots can send requests very quickly, or operate slowly and steadily to evade simple thresholds. Some bots use real browsers, cookies, JavaScript, and registered accounts.
 
-Mục tiêu có thể là dò credential, thu thập dữ liệu, chiếm chỗ/vé, gửi spam, thử mã khuyến mãi, tạo chi phí hoặc làm cạn quota. Không thể xác định bot chỉ bằng một header `User-Agent` hoặc một IP reputation score.
+Goals may include probing credentials, harvesting data, scalping slots/tickets, sending spam, testing promo codes, generating costs, or exhausting quotas. Bots cannot be identified solely by a `User-Agent` header or an IP reputation score.
 
-### 1.4. Volumetric DDoS và application-layer abuse
+### 1.4. Volumetric DDoS and Application-Layer Abuse
 
-Volumetric DDoS tìm cách làm cạn băng thông hoặc năng lực mạng bằng lượng traffic rất lớn. Application-layer abuse tập trung vào endpoint và chi phí xử lý của ứng dụng, ví dụ gọi một API tìm kiếm tốn CPU hoặc tạo nhiều report.
+Volumetric DDoS seeks to saturate bandwidth or network capacity with massive traffic volumes. Application-layer abuse focuses on endpoints and application processing costs, such as calling a CPU-intensive search API or generating numerous reports.
 
-| Dạng lưu lượng | Điểm nghẽn thường gặp | Lớp kiểm soát phù hợp |
+| Traffic Pattern | Common Bottlenecks | Appropriate Control Layers |
 |---|---|---|
-| Burst hợp lệ | Connection pool, cache, worker queue | Jitter, cache, queue, concurrency limit, autoscaling |
-| Distributed flood | Băng thông, gateway, CPU, database | CDN/WAF, upstream DDoS protection, global rate limit, network controls |
-| Bot automation | Endpoint nhạy cảm, quota nghiệp vụ, tài nguyên downstream | Identity-aware limits, behavior detection, challenge, eligibility rules |
-| Expensive API abuse | CPU, DB query, search engine, third-party quota | Per-operation cost budget, timeout, query limits, concurrency limit |
-| Credential stuffing | Authentication service, account lockout | Login-specific throttling, breached credential detection, MFA/risk controls |
+| Legitimate burst | Connection pools, cache, worker queues | Jitter, caching, queues, concurrency limits, autoscaling |
+| Distributed flood | Bandwidth, gateway, CPU, database | CDN/WAF, upstream DDoS protection, global rate limits, network controls |
+| Bot automation | Sensitive endpoints, business quotas, downstream resources | Identity-aware limits, behavioral detection, challenges, eligibility rules |
+| Expensive API abuse | CPU, DB queries, search engines, third-party quotas | Per-operation cost budgets, timeouts, query limits, concurrency limits |
+| Credential stuffing | Authentication service, account lockouts | Login-specific throttling, breached credential detection, MFA/risk controls |
 
-Rate limiting ở ứng dụng không thể thay thế bảo vệ DDoS ở mạng hoặc nhà cung cấp hạ tầng. Nếu traffic đã làm đầy đường truyền trước khi đến gateway, ứng dụng không còn cơ hội xử lý request để trả `429`.
+Application-level rate limiting cannot replace network or infrastructure-provider DDoS protection. If traffic saturates the link before reaching the gateway, the application never gets the chance to process requests to return `429`.
 
-## 2. Threat model và vị trí áp dụng giới hạn
+## 2. Threat Model and Limit Placement
 
-Trước khi chọn thuật toán, hãy xác định request nào cần giới hạn và chi phí thực tế của nó.
+Before selecting an algorithm, determine which requests need limiting and their actual cost.
 
-Với mỗi endpoint, ghi nhận:
+For each endpoint, document:
 
-1. Principal có thể là anonymous, API client, user, tenant, workload hoặc nhân viên.
-2. Chi phí trung bình và chi phí cực đại của request: CPU, memory, DB, network, queue, storage và third-party calls.
-3. Tài nguyên hoặc nghiệp vụ bị ảnh hưởng: đăng nhập, tìm kiếm, export, OTP, checkout, upload hoặc thanh toán.
-4. Mức burst hợp lệ, tốc độ ổn định và số request đồng thời mà hệ thống có thể chịu.
-5. Giới hạn theo từng principal và global capacity.
-6. Hành vi khi vượt giới hạn, kho rate-limit lỗi hoặc downstream không sẵn sàng.
-7. Các đường gọi thay thế: API version cũ, endpoint nội bộ, batch, GraphQL, WebSocket hoặc direct origin.
+1. Possible principals: anonymous, API client, user, tenant, workload, or staff.
+2. Average and peak request cost: CPU, memory, DB, network, queue, storage, and third-party calls.
+3. Affected resources or business functions: login, search, export, OTP, checkout, upload, or payment.
+4. Legitimate burst levels, steady-state rates, and concurrent requests the system can sustain.
+5. Per-principal limits and global capacity.
+6. Behavior when limits are exceeded, the rate-limit store fails, or downstreams are unavailable.
+7. Alternative call paths: legacy API versions, internal endpoints, batching, GraphQL, WebSockets, or direct origin.
 
 ```mermaid
 flowchart TD
     C[Client / Bot / Partner] --> E[CDN / DDoS Protection]
     E --> W[WAF / Edge Rate Limit]
     W --> G[API Gateway]
-    G --> I[Authentication và Principal Resolution]
+    G --> I[Authentication and Principal Resolution]
     I --> R[Identity-aware Rate Limit]
-    R --> S[Service Authorization và Validation]
+    R --> S[Service Authorization and Validation]
     S --> Q[Concurrency / Cost Budget]
     Q --> D[Database / Queue / Third-party]
-    D --> O[Response và Telemetry]
+    D --> O[Response and Telemetry]
 ```
 
-Các lớp có thể được triển khai trong cùng một nền tảng hoặc nhiều sản phẩm khác nhau. Điều quan trọng là biết lớp nào bảo vệ loại tài nguyên nào. Edge layer chặn sớm traffic rác; gateway biết route và client; service hiểu user, tenant, object và chi phí nghiệp vụ; database bảo vệ invariant và tính nguyên tử.
+These layers may be deployed within a single platform or across multiple products. What matters is knowing which layer protects which type of resource. The edge layer drops junk traffic early; the gateway understands routes and clients; the service understands users, tenants, objects, and business costs; the database protects invariants and atomicity.
 
-## 3. Phân biệt rate limit, quota và concurrency limit
+## 3. Distinguishing Rate Limit, Quota, and Concurrency Limit
 
-Ba cơ chế thường bị gọi chung là rate limit nhưng có mục tiêu khác nhau:
+Three mechanisms are often lumped together as "rate limits" but serve different goals:
 
-| Cơ chế | Giới hạn | Ví dụ |
+| Mechanism | What It Limits | Example |
 |---|---|---|
-| Rate limit | Số request hoặc cost units trong cửa sổ thời gian | Tối đa 60 request/phút |
-| Quota | Tổng lượng sử dụng trong kỳ dài hơn | Tối đa 10.000 lần export/tháng cho tenant |
-| Concurrency limit | Số operation đang chạy cùng lúc | Tối đa 5 report đang xử lý cho một tenant |
+| Rate limit | Number of requests or cost units within a time window | Maximum 60 requests/minute |
+| Quota | Total usage over a longer period | Maximum 10,000 exports/month per tenant |
+| Concurrency limit | Number of operations running simultaneously | Maximum 5 reports processing concurrently per tenant |
 
-Một endpoint export có thể chỉ nhận 2 request/phút nhưng mỗi request chạy 10 phút và tiêu thụ nhiều CPU. Rate limit vẫn cho phép 2 tác vụ chạy cùng lúc; concurrency limit mới kiểm soát số tác vụ đang hoạt động. Ngược lại, endpoint đọc cache rẻ có thể chịu concurrency cao nhưng cần rate limit để ngăn burst.
+An export endpoint might receive only 2 requests/minute, yet each request runs for 10 minutes and consumes significant CPU. A rate limit would still allow 2 tasks to run simultaneously; only a concurrency limit controls the number of active tasks. Conversely, a cheap cache-read endpoint can handle high concurrency but needs a rate limit to prevent bursts.
 
-Với endpoint có chi phí khác nhau, giới hạn theo cost units thường chính xác hơn đếm request. Ví dụ tìm kiếm một trang nhỏ tốn 1 unit, còn export một triệu bản ghi tốn nhiều unit hơn. Cost model cần có giới hạn trên để client không thể gửi tham số khiến một request tiêu thụ tài nguyên không kiểm soát.
+For endpoints with varying costs, limiting by cost units is often more accurate than counting requests. For example, a small-page search costs 1 unit, whereas exporting one million records costs many more units. The cost model must have an upper bound so clients cannot send parameters causing a single request to consume unbounded resources.
 
-## 4. Các thuật toán rate limiting phổ biến
+## 4. Common Rate Limiting Algorithms
 
-### 4.1. Fixed window counter
+### 4.1. Fixed Window Counter
 
-Fixed window chia thời gian thành các cửa sổ cố định, ví dụ mỗi phút. Bộ đếm được tăng cho từng request; khi sang cửa sổ mới, bộ đếm được đặt lại.
+Fixed window divides time into fixed intervals, such as every minute. The counter is incremented for each request; when a new window starts, the counter resets.
 
 ```text
 window = floor(currentTime / windowDuration)
@@ -115,19 +115,19 @@ else:
     reject
 ```
 
-**Ví dụ giới hạn 100 request/phút**
+**Example limit of 100 requests/minute**
 
-- 12:00:59: client gửi 100 request và được chấp nhận.
-- 12:01:00: bộ đếm chuyển sang cửa sổ mới.
-- 12:01:01: client gửi thêm 100 request.
+- 12:00:59: client sends 100 requests and they are accepted.
+- 12:01:00: counter switches to the new window.
+- 12:01:01: client sends another 100 requests.
 
-Client có thể gửi gần 200 request trong khoảng hai giây quanh ranh giới cửa sổ. Đây là boundary burst.
+The client can send nearly 200 requests within roughly two seconds around the window boundary. This is a boundary burst.
 
-**Ưu điểm:** dễ triển khai, ít state và chi phí thấp. **Nhược điểm:** giới hạn không mượt ở ranh giới cửa sổ. Phù hợp với quota đơn giản hoặc giới hạn thô, nhưng cần cân nhắc cho endpoint nhạy cảm với burst.
+**Pros:** easy to implement, minimal state, and low cost. **Cons:** limits are not smooth across window boundaries. Suitable for simple quotas or coarse limits, but requires care for burst-sensitive endpoints.
 
-### 4.2. Sliding log
+### 4.2. Sliding Log
 
-Sliding log lưu timestamp của từng request và đếm số request trong khoảng thời gian trượt, ví dụ 60 giây gần nhất.
+Sliding log stores the timestamp of each request and counts requests within a sliding interval, such as the last 60 seconds.
 
 ```text
 remove timestamps older than now - window
@@ -138,11 +138,11 @@ else:
     reject
 ```
 
-**Ưu điểm:** chính xác theo cửa sổ trượt, tránh boundary burst của fixed window. **Nhược điểm:** lưu một timestamp cho mỗi request, tốn bộ nhớ và cần thao tác nguyên tử khi nhiều request đến đồng thời. Phù hợp với một số quota quan trọng khi lưu lượng và cardinality có thể kiểm soát.
+**Pros:** accurate over a sliding window, avoiding fixed-window boundary bursts. **Cons:** stores one timestamp per request, consumes memory, and requires atomic operations when concurrent requests arrive. Suitable for critical quotas where traffic and cardinality are controllable.
 
-### 4.3. Sliding window counter
+### 4.3. Sliding Window Counter
 
-Sliding window counter kết hợp bộ đếm cửa sổ hiện tại và cửa sổ trước, ước lượng lượng request trong cửa sổ trượt bằng trọng số thời gian.
+Sliding window counter combines the current window counter and the previous window counter, estimating requests in the sliding window via time-weighted overlap.
 
 ```text
 estimated = currentWindowCount
@@ -151,92 +151,92 @@ estimated = currentWindowCount
 allow if estimated < limit
 ```
 
-**Ưu điểm:** giảm boundary burst với ít state hơn sliding log. **Nhược điểm:** là phép xấp xỉ; độ chính xác phụ thuộc cách chia cửa sổ và phân bố request. Thường phù hợp với rate limit phân tán có chi phí state thấp.
+**Pros:** reduces boundary bursts with less state than sliding log. **Cons:** it is an approximation; accuracy depends on window splitting and request distribution. Often suitable for distributed rate limiting with low state overhead.
 
-### 4.4. Token bucket
+### 4.4. Token Bucket
 
-Token bucket có một dung lượng token tối đa. Token được nạp lại theo tốc độ cố định; mỗi request tiêu thụ một số token theo cost. Nếu còn đủ token thì request được chấp nhận.
+A token bucket has a maximum token capacity. Tokens are refilled at a fixed rate; each request consumes a number of tokens according to its cost. If enough tokens remain, the request is accepted.
 
 ```mermaid
 flowchart LR
-    T[Token refill theo thời gian] --> B[(Bucket: capacity)]
-    R[Incoming request] --> C{Đủ token?}
+    T[Token refill over time] --> B[(Bucket: capacity)]
+    R[Incoming request] --> C{Enough tokens?}
     B --> C
-    C -- Có --> A[Trừ token và cho phép]
-    C -- Không --> X[Từ chối hoặc trì hoãn]
+    C -- Yes --> A[Deduct tokens and allow]
+    C -- No --> X[Reject or delay]
 ```
 
-Ví dụ bucket có capacity 20 và refill 2 token/giây. Client có thể gửi burst tối đa 20 request khi bucket đầy, sau đó trung bình được bổ sung 2 token mỗi giây. Một request đắt có thể tiêu thụ nhiều token hơn request thường.
+For example, a bucket with capacity 20 and refill rate of 2 tokens/second. A client can send a burst of up to 20 requests when the bucket is full, then receive an average of 2 tokens every second. An expensive request can consume more tokens than a normal one.
 
-**Ưu điểm:** cho phép burst có giới hạn nhưng giữ tốc độ trung bình; phù hợp API có lưu lượng không đều. **Nhược điểm:** cần cập nhật token và timestamp nguyên tử; phải xử lý clock, TTL và state phân tán.
+**Pros:** allows bounded bursts while maintaining an average rate; fits APIs with uneven traffic. **Cons:** requires atomic token and timestamp updates; must handle clock, TTL, and distributed state.
 
-### 4.5. Leaky bucket
+### 4.5. Leaky Bucket
 
-Leaky bucket đưa request vào hàng đợi và xử lý theo tốc độ ổn định. Nếu hàng đợi đầy, request mới bị từ chối hoặc trì hoãn theo hợp đồng.
+Leaky bucket places requests into a queue and processes them at a steady rate. If the queue is full, new requests are rejected or delayed per contract.
 
-**Ưu điểm:** làm mượt lưu lượng tới downstream, hữu ích cho worker hoặc tích hợp có giới hạn tốc độ. **Nhược điểm:** tăng latency và cần giới hạn queue size, thời gian chờ, hủy tác vụ và backpressure. Nếu queue không giới hạn, hệ thống chỉ chuyển quá tải từ CPU sang bộ nhớ và thời gian chờ.
+**Pros:** smooths traffic to downstreams, useful for workers or rate-capped integrations. **Cons:** increases latency and requires bounds on queue size, wait time, task cancellation, and backpressure. If the queue is unbounded, the system merely shifts overload from CPU to memory and wait times.
 
-### 4.6. So sánh và lựa chọn
+### 4.6. Comparison and Selection
 
-| Thuật toán | Burst | Độ chính xác cửa sổ | State/chi phí | Trường hợp phù hợp |
+| Algorithm | Burst | Window Accuracy | State/Cost | Best Fit |
 |---|---|---|---|---|
-| Fixed window | Có thể có burst lớn ở ranh giới | Thấp ở boundary | Thấp | Quota đơn giản, giới hạn thô |
-| Sliding log | Kiểm soát chặt theo cửa sổ | Cao | Cao | Operation nhạy cảm, lưu lượng vừa phải |
-| Sliding window counter | Giảm boundary burst | Xấp xỉ | Trung bình/thấp | API có lưu lượng lớn, cần cân bằng chi phí |
-| Token bucket | Burst trong capacity | Giới hạn tốc độ trung bình | Thấp/trung bình | API tương tác, traffic không đều |
-| Leaky bucket/queue | Làm mượt đầu ra | Theo tốc độ xử lý | Queue state | Downstream cần tốc độ ổn định |
+| Fixed window | Large bursts possible at boundaries | Low at boundaries | Low | Simple quotas, coarse limits |
+| Sliding log | Strictly controlled per window | High | High | Sensitive operations, moderate traffic |
+| Sliding window counter | Reduces boundary bursts | Approximate | Medium/low | High-traffic APIs needing cost balance |
+| Token bucket | Burst up to capacity | Enforces average rate | Low/medium | Interactive APIs, uneven traffic |
+| Leaky bucket/queue | Smooths output | By processing rate | Queue state | Downstreams requiring steady rate |
 
-Không có thuật toán tốt nhất cho mọi endpoint. Có thể kết hợp token bucket ở gateway, concurrency limit trong service và quota nghiệp vụ ở database.
+There is no single best algorithm for every endpoint. You can combine token bucket at the gateway, concurrency limits inside the service, and business quotas in the database.
 
-## 5. Thiết kế key giới hạn theo nhiều chiều
+## 5. Designing Multi-Dimensional Limit Keys
 
-### 5.1. Chọn principal phù hợp
+### 5.1. Selecting Appropriate Principals
 
-Không nên chỉ dùng IP. Một policy có thể kết hợp nhiều bucket:
+Do not rely solely on IP. A policy can combine multiple buckets:
 
-| Chiều | Ví dụ key | Mục đích |
+| Dimension | Key Example | Purpose |
 |---|---|---|
-| Source network | `ip:203.0.113.10` hoặc prefix mạng đã chuẩn hóa | Chặn một nguồn gửi quá nhanh |
-| Client identity | `client:partner-a` | Giới hạn tích hợp hoặc API key |
-| User identity | `user:1842` | Giới hạn hoạt động theo tài khoản đã xác thực |
-| Tenant | `tenant:42` | Bảo vệ quota và fairness giữa tổ chức |
-| Route/action | `route:POST:/payments` | Giới hạn operation nhạy cảm |
-| Resource | `event:summer-2026` | Bảo vệ một sự kiện hoặc tài nguyên khan hiếm |
-| Global | `global:payment-provider` | Giữ tổng traffic dưới capacity downstream |
+| Source network | `ip:203.0.113.10` or normalized network prefix | Block a single source sending too fast |
+| Client identity | `client:partner-a` | Limit an integration or API key |
+| User identity | `user:1842` | Limit activity per authenticated account |
+| Tenant | `tenant:42` | Protect quotas and fairness across organizations |
+| Route/action | `route:POST:/payments` | Limit sensitive operations |
+| Resource | `event:summer-2026` | Protect a specific event or scarce resource |
+| Global | `global:payment-provider` | Keep total traffic below downstream capacity |
 
-Request chỉ được xử lý khi đáp ứng tất cả bucket bắt buộc. Một user có thể được phép 30 request/phút nhưng tenant của họ chỉ còn quota 100 request; request tiếp theo phải tuân theo cả hai chính sách.
+A request is processed only when it satisfies all mandatory buckets. A user may be permitted 30 requests/minute while their tenant has only 100 requests of quota left; subsequent requests must comply with both policies.
 
-### 5.2. IP address và trusted proxy
+### 5.2. IP Addresses and Trusted Proxies
 
-Nếu ứng dụng nằm sau CDN hoặc reverse proxy, `RemoteAddr` có thể là IP của proxy. Header như `X-Forwarded-For` hoặc `Forwarded` chỉ đáng tin khi request đến từ proxy đã được cấu hình tin cậy và proxy xóa/ghi lại header do client gửi.
+If the application sits behind a CDN or reverse proxy, `RemoteAddr` may be the proxy's IP. Headers like `X-Forwarded-For` or `Forwarded` are trustworthy only when requests arrive from configured trusted proxies and the proxy strips/rewrites client-supplied headers.
 
-Không lấy phần tử đầu tiên của `X-Forwarded-For` một cách mù quáng. Attacker có thể tự gửi header này nếu edge không ghi đè; nhiều proxy nối thêm địa chỉ theo thứ tự khác nhau. Hãy cấu hình danh sách proxy tin cậy, xác định thuật toán chọn client IP từ chuỗi hop và bỏ qua forwarded header từ nguồn không tin cậy.
+Do not blindly take the first element of `X-Forwarded-For`. Attackers can forge this header if the edge does not overwrite it; different proxies append addresses in different orders. Configure a trusted proxy list, define the algorithm for selecting the client IP from the hop chain, and ignore forwarded headers from untrusted sources.
 
-Với IPv6, một client có thể thay đổi địa chỉ trong một prefix. Có thể giới hạn theo prefix mạng trong một số tình huống, nhưng prefix quá rộng có thể ảnh hưởng nhiều người dùng hợp lệ; cần chọn theo dữ liệu thực tế và chính sách mạng. Chuẩn hóa IPv4-mapped IPv6 và định dạng địa chỉ để tránh một nguồn được biểu diễn thành nhiều key khác nhau.
+With IPv6, a client can rotate addresses within a prefix. Limiting by network prefix can be used in some scenarios, though overly broad prefixes can impact many legitimate users; choose based on real traffic data and network policies. Normalize IPv4-mapped IPv6 and address formatting so a single source is not represented as multiple distinct keys.
 
-### 5.3. Tránh key cardinality không giới hạn
+### 5.3. Avoiding Unbounded Key Cardinality
 
-Không tạo bucket dựa trực tiếp trên mọi giá trị do client tự do gửi như `X-Request-ID`, query string tùy ý hoặc một `deviceId` không xác thực. Attacker có thể tạo hàng triệu key để làm đầy Redis hoặc bộ nhớ.
+Do not create buckets directly from arbitrary client-supplied values like `X-Request-ID`, arbitrary query strings, or an unverified `deviceId`. Attackers can generate millions of keys to exhaust Redis or memory.
 
-Chỉ dùng dimensions đã được chuẩn hóa và có giới hạn cardinality; đặt TTL cho state hết hoạt động; giới hạn số key mới theo nguồn; không đưa raw URL/query vào key nếu có thể chuẩn hóa thành route template. Với anonymous traffic, dùng network key và edge controls trước khi tạo state per-session.
+Use only normalized dimensions with bounded cardinality; set TTLs for inactive state; limit new keys per source; avoid putting raw URLs/queries into keys when they can be normalized into route templates. For anonymous traffic, apply network keys and edge controls before creating per-session state.
 
-### 5.4. Thứ tự áp dụng nhiều bucket
+### 5.4. Order of Evaluating Multiple Buckets
 
-Nếu một request cần kiểm tra IP, client, user, tenant và global bucket, việc trừ token cần nhất quán. Nếu trừ IP bucket thành công nhưng tenant bucket bị từ chối, cần quy định token đã tiêu thụ hay được hoàn lại. Với giới hạn quan trọng, kiểm tra và cập nhật nhiều bucket trong một thao tác nguyên tử hoặc thiết kế reservation/commit rõ ràng. Không để retry làm trừ quota nhiều lần ngoài ý muốn.
+If a request must check IP, client, user, tenant, and global buckets, token deduction must be consistent. If deducting from the IP bucket succeeds but the tenant bucket rejects, define whether consumed tokens are kept or refunded. For critical limits, check and update multiple buckets in an atomic operation or design clear reservation/commit semantics. Do not let retries deduct quota multiple times unintentionally.
 
-## 6. Rate limiting phân tán
+## 6. Distributed Rate Limiting
 
-### 6.1. Vì sao bộ đếm local không đủ?
+### 6.1. Why Local Counters Are Not Enough
 
-Giả sử API có 4 instance và mỗi instance cho phép 100 request/phút theo cùng một user. Nếu user phân phối request đều qua 4 instance, tổng giới hạn thực tế có thể thành 400 request/phút. Autoscaling còn làm giới hạn thay đổi theo số instance.
+Suppose an API has 4 instances and each allows 100 requests/minute per user. If a user distributes requests evenly across the 4 instances, the effective total limit becomes 400 requests/minute. Autoscaling also causes the effective limit to fluctuate with the instance count.
 
-Với quota cần nhất quán, các instance cần dùng state dùng chung hoặc một dịch vụ rate-limit tập trung. Có thể dùng Redis, database, API gateway shared policy hoặc một rate-limit service chuyên dụng.
+For quotas requiring consistency, instances must use shared state or a centralized rate-limiting service. Options include Redis, databases, API gateway shared policies, or a dedicated rate-limit service.
 
-### 6.2. Cập nhật counter phải nguyên tử
+### 6.2. Counter Updates Must Be Atomic
 
-Hai request đồng thời có thể cùng đọc count là 99, rồi cả hai cùng tăng lên 100 và đều được chấp nhận dù giới hạn là 100. Dùng thao tác atomic increment, transaction, script hoặc primitive đồng bộ phù hợp. Việc kiểm tra rồi cập nhật bằng hai lệnh độc lập là lỗi race condition.
+Two concurrent requests can both read a count of 99, increment it to 100, and both get accepted even though the limit is 100. Use atomic increments, transactions, scripts, or appropriate synchronization primitives. Checking then updating in two independent commands is a race condition bug.
 
-Ví dụ pseudocode cho token bucket dùng state chia sẻ:
+Example pseudocode for a token bucket using shared state:
 
 ```text
 atomic operation for bucket key:
@@ -255,155 +255,155 @@ atomic operation for bucket key:
     return allowed, tokens
 ```
 
-Thao tác đọc, tính token, quyết định và ghi state phải được thực hiện nguyên tử đối với một bucket. Đồng hồ cần nhất quán; ưu tiên thời gian từ cùng hệ thống lưu state hoặc có chiến lược clock skew rõ ràng. TTL phải đủ dài để giữ trạng thái cần thiết nhưng không làm state tồn tại vô hạn.
+Reading, calculating tokens, deciding, and writing state must execute atomically for a given bucket. Clocks must be consistent; prefer time from the state store itself or use a clear clock-skew strategy. TTLs must be long enough to retain necessary state without leaving state alive indefinitely.
 
-### 6.3. Redis và distributed limiter
+### 6.3. Redis and Distributed Limiters
 
-Redis thường được dùng cho counter và token bucket nhờ atomic commands, Lua scripts và TTL. Khi triển khai:
+Redis is commonly used for counters and token buckets thanks to atomic commands, Lua scripts, and TTLs. When implementing:
 
-- Dùng script/transaction để kết hợp read-modify-write.
-- Đặt key có namespace, route template và principal ID đã chuẩn hóa.
-- Dùng TTL để dọn bucket hết hoạt động.
-- Xác định behavior khi Redis timeout, failover hoặc mất dữ liệu.
-- Tránh một hot key global gây nghẽn; có thể phân vùng hoặc dùng local pre-limit kết hợp global cap.
-- Nếu dùng Redis Cluster, các key cần cập nhật cùng script/transaction phải tuân theo yêu cầu hash slot của cluster.
-- Theo dõi latency, evictions, memory, key cardinality và replication lag.
+- Use scripts/transactions to combine read-modify-write.
+- Namespace keys with route templates and normalized principal IDs.
+- Use TTLs to clean up inactive buckets.
+- Define behavior on Redis timeouts, failovers, or data loss.
+- Avoid global hot keys causing contention; shard or use local pre-limits combined with global caps.
+- With Redis Cluster, keys updated within the same script/transaction must adhere to cluster hash slot requirements.
+- Monitor latency, evictions, memory, key cardinality, and replication lag.
 
-Không mặc định Redis là bộ đếm hoàn hảo trong mọi failure mode. Failover có thể làm mất một số cập nhật gần nhất tùy cấu hình durability/replication; policy phải chấp nhận mức sai số hoặc dùng cơ chế mạnh hơn cho quota tài chính/nghiệp vụ.
+Do not assume Redis is a perfect counter under all failure modes. Failover can lose some recent updates depending on durability/replication settings; policies must tolerate slight drift or use stronger mechanisms for financial/business quotas.
 
-### 6.4. Local limit kết hợp global limit
+### 6.4. Local Limits Combined with Global Limits
 
-Một mô hình thường dùng là local token bucket ở mỗi instance để chặn burst nhanh, kết hợp global limiter để kiểm soát tổng quota. Local limit giảm round trip và bảo vệ instance; global limit giữ giới hạn toàn hệ thống.
+A common pattern is a local token bucket on each instance to stop fast bursts, paired with a global limiter to enforce total quotas. Local limits reduce round trips and protect instances; global limits enforce system-wide caps.
 
-Nếu phân bổ quota tĩnh cho từng instance, cần xử lý autoscaling và phân bổ không đều. Nếu dùng local cache của token, phải tính đến oversubscription khi nhiều instance cùng cấp token. Không dùng local limit làm nguồn chân lý cho giới hạn tài chính hoặc điều kiện “chỉ được một lần”.
+If allocating static quotas per instance, handle autoscaling and uneven distribution. If caching tokens locally, account for oversubscription when multiple instances dispense tokens simultaneously. Do not use local limits as the source of truth for financial limits or "once-only" conditions.
 
-### 6.5. Khi kho rate-limit không sẵn sàng
+### 6.5. When the Rate-Limit Store Is Unavailable
 
-Không có một chính sách fail-open/fail-closed phù hợp cho mọi endpoint:
+No single fail-open/fail-closed policy fits every endpoint:
 
-- Endpoint công khai rủi ro thấp có thể dùng local fallback với giới hạn chặt và thời gian ngắn.
-- Endpoint gửi OTP, tạo chi phí, thanh toán hoặc thao tác quản trị thường cần fail closed hoặc giảm chức năng an toàn khi không xác minh được quota.
-- Với global capacity, có thể load shed để bảo vệ hệ thống thay vì cho phép vô hạn.
-- Phải đo và cảnh báo khi fallback được kích hoạt; không để fallback trở thành chế độ hoạt động lâu dài.
+- Low-risk public endpoints can fall back locally with tight limits and short durations.
+- Endpoints sending OTPs, incurring costs, processing payments, or performing admin actions typically must fail closed or degrade safely when quotas cannot be verified.
+- For global capacity, load shed to protect the system rather than allowing unlimited traffic.
+- Measure and alert whenever fallback activates; never let fallback become a permanent operating mode.
 
-Quyết định cần dựa trên tác động của việc chặn nhầm và tác động của việc cho phép vượt giới hạn. Không âm thầm bỏ toàn bộ rate limit khi Redis lỗi.
+Decisions must weigh the impact of false blocks against the impact of allowing excess traffic. Never silently disable all rate limiting when Redis errors occur.
 
-## 7. Concurrency limit, backpressure và load shedding
+## 7. Concurrency Limits, Backpressure, and Load Shedding
 
-Rate limit giới hạn tốc độ request mới, nhưng không trực tiếp giới hạn số request đang chạy. Nếu một request mất 30 giây, 20 request/giây có thể tạo ra hàng trăm request đồng thời.
+Rate limits cap the rate of new requests, not the number of requests actively running. If a request takes 30 seconds, 20 requests/second can accumulate hundreds of concurrent requests.
 
-### 7.1. Concurrency limit
+### 7.1. Concurrency Limits
 
-Giới hạn số operation đang chạy theo service, tenant, principal hoặc downstream. Khi đạt ngưỡng, hệ thống có thể từ chối sớm hoặc đưa request vào queue có giới hạn.
+Limit active operations per service, tenant, principal, or downstream. When the threshold is reached, reject early or enqueue into a bounded queue.
 
-Ví dụ:
+Examples:
 
-- Tối đa 20 report export đồng thời trên toàn hệ thống.
-- Tối đa 2 export đồng thời cho mỗi tenant.
-- Tối đa 50 request đồng thời tới payment provider.
+- Maximum 20 concurrent report exports system-wide.
+- Maximum 2 concurrent exports per tenant.
+- Maximum 50 concurrent requests to a payment provider.
 
-Semaphore/worker pool cần giải phóng permit trong mọi đường kết thúc, kể cả exception và timeout. Permit có lease/TTL nếu process có thể chết khi đang giữ permit; cần tránh lease hết hạn trong khi tác vụ cũ vẫn chạy dẫn tới vượt giới hạn.
+Semaphores/worker pools must release permits on every exit path, including exceptions and timeouts. Permits should have leases/TTLs in case processes crash while holding them; avoid having leases expire while long tasks are still running, which leads to exceeding limits.
 
-### 7.2. Backpressure và queue
+### 7.2. Backpressure and Queues
 
-Backpressure báo cho upstream giảm tốc độ khi downstream không xử lý kịp. Queue chỉ giúp hấp thụ burst tạm thời; queue phải có max size, TTL, giới hạn theo tenant và chính sách từ chối khi đầy.
+Backpressure signals upstreams to slow down when downstreams cannot keep up. Queues only absorb temporary bursts; queues must have max sizes, TTLs, per-tenant limits, and rejection policies when full.
 
-Không đưa mọi request vào queue không giới hạn. Điều đó làm latency tăng, memory/storage cạn và người dùng nhận kết quả muộn mà không biết request đã được nhận hay chưa. Với API async, trả `202 Accepted` chỉ khi tác vụ đã được ghi nhận bền vững và có trạng thái tra cứu rõ.
+Do not enqueue every request into an unbounded queue. Doing so increases latency, exhausts memory/storage, and leaves users waiting without knowing whether their request was accepted. For async APIs, return `202 Accepted` only after the task is durably recorded with clear status lookup.
 
-### 7.3. Load shedding
+### 7.3. Load Shedding
 
-Khi service gần quá tải, có thể từ chối sớm request ưu tiên thấp hoặc operation tốn kém để bảo vệ chức năng cốt lõi. Quy tắc cần công bằng và minh bạch: ví dụ bảo vệ health/authentication hoặc giao dịch đã bắt đầu, giảm report/export, giới hạn tenant chiếm quá nhiều tài nguyên.
+When a service nears overload, shed low-priority requests or expensive operations early to protect core functions. Rules must be fair and transparent: for instance, protect health/authentication or in-flight transactions, shed reports/exports, and throttle tenants consuming disproportionate resources.
 
-Load shedding nên dùng các tín hiệu như queue depth, CPU, memory, latency, connection pool và downstream saturation. Không chờ tới khi process hết bộ nhớ mới bắt đầu từ chối.
+Load shedding should use signals such as queue depth, CPU, memory, latency, connection pools, and downstream saturation. Do not wait until the process runs out of memory before shedding load.
 
-### 7.4. Timeout, retry và circuit breaker
+### 7.4. Timeouts, Retries, and Circuit Breakers
 
-Đặt timeout cho toàn request và từng dependency. Retry chỉ với lỗi có thể phục hồi và operation an toàn/idempotent; dùng exponential backoff, jitter và giới hạn tổng số lần. Retry storm có thể nhân lưu lượng lên nhiều lần khi downstream đang lỗi.
+Set timeouts for the entire request and each dependency. Retry only on recoverable errors and safe/idempotent operations; use exponential backoff, jitter, and a cap on total retries. Retry storms can multiply traffic severalfold while a downstream is failing.
 
-Circuit breaker giúp tạm ngừng gọi dependency đang lỗi; bulkhead tách pool để một dependency không chiếm toàn bộ thread/connection. Những cơ chế này bổ sung cho rate limit, không thay thế quota và authorization.
+Circuit breakers temporarily stop calling failing dependencies; bulkheads isolate pools so one dependency cannot consume all threads/connections. These complement rate limiting rather than replacing quotas and authorization.
 
-## 8. Nhận diện và giảm thiểu bot automation
+## 8. Detecting and Mitigating Bot Automation
 
-### 8.1. Dùng nhiều tín hiệu thay vì một dấu hiệu
+### 8.1. Using Multiple Signals Instead of a Single Indicator
 
-Bot detection nên kết hợp tín hiệu theo ngữ cảnh:
+Bot detection should combine contextual signals:
 
-| Nhóm tín hiệu | Ví dụ | Giới hạn cần hiểu |
+| Signal Group | Examples | Limitations to Understand |
 |---|---|---|
-| Request behavior | Tốc độ, burst, nhịp request, chuỗi endpoint, tỷ lệ lỗi | Người dùng hợp lệ cũng có thể hoạt động nhanh hoặc lặp lại |
-| Session/account | Tuổi tài khoản, lịch sử đăng nhập, trạng thái xác minh, session consistency | Tài khoản thật có thể bị chiếm hoặc được dùng tự động |
-| Network | IP reputation, ASN, proxy/VPN, nguồn datacenter | NAT, VPN doanh nghiệp và mạng di động có thể dùng chung IP |
-| Client signals | Header consistency, JavaScript capability, cookie/session | Có thể bị giả lập; không phải bằng chứng mật mã |
-| Device signals | Tính nhất quán thiết bị hoặc browser characteristics | Có rủi ro quyền riêng tư và false positive |
-| Business outcome | Tỷ lệ checkout, hủy, claim, failed payment, scrape volume | Cần gắn với mục tiêu nghiệp vụ và baseline |
+| Request behavior | Rate, bursts, request cadence, endpoint sequences, error rates | Legitimate users can also act fast or repetitively |
+| Session/account | Account age, login history, verification status, session consistency | Real accounts can be hijacked or automated |
+| Network | IP reputation, ASN, proxy/VPN, datacenter origin | NAT, corporate VPNs, and mobile networks share IPs |
+| Client signals | Header consistency, JavaScript capability, cookies/sessions | Can be spoofed; not cryptographic proof |
+| Device signals | Device consistency or browser characteristics | Privacy implications and false positives |
+| Business outcome | Checkout, cancel, claim, failed payment rates, scrape volume | Must tie to business objectives and baselines |
 
-Không coi `User-Agent`, `Referer`, `Origin` hoặc một header do client gửi là bằng chứng đáng tin cậy về người dùng hay thiết bị. Các tín hiệu này có thể hữu ích cho risk scoring nhưng phải được kết hợp với danh tính và hành vi.
+Do not treat `User-Agent`, `Referer`, `Origin`, or any client-sent header as reliable proof of a user or device. These signals can assist risk scoring but must be combined with identity and behavior.
 
-### 8.2. Progressive friction
+### 8.2. Progressive Friction
 
-Thay vì chặn mọi request đáng ngờ ngay lập tức, có thể tăng mức ma sát theo rủi ro:
+Instead of blocking every suspicious request immediately, escalate friction based on risk:
 
-1. Rủi ro thấp: xử lý bình thường với quota cơ bản.
-2. Rủi ro tăng: giảm tốc độ, giới hạn số trang hoặc yêu cầu đăng nhập.
-3. Rủi ro trung bình: yêu cầu CAPTCHA/challenge hoặc xác minh bổ sung.
-4. Rủi ro cao: tạm dừng operation nhạy cảm, step-up authentication hoặc review.
-5. Có bằng chứng lạm dụng: khóa credential/session hoặc chặn nguồn theo quy trình phản ứng.
+1. Low risk: process normally with baseline quotas.
+2. Elevated risk: slow down, limit page counts, or require login.
+3. Medium risk: require a CAPTCHA/challenge or additional verification.
+4. High risk: pause sensitive operations, require step-up authentication, or send to review.
+5. Confirmed abuse: lock credentials/sessions or block the source per response procedures.
 
-Challenge phải gắn với session/request context, có thời hạn và được xác minh ở server. Không để client gửi `captchaPassed=true` mà server không kiểm tra token challenge. CAPTCHA không thay thế rate limit, authorization hoặc business eligibility.
+Challenges must be bound to session/request context, time-limited, and verified server-side. Do not let clients send `captchaPassed=true` without the server validating the challenge token. CAPTCHA does not replace rate limits, authorization, or business eligibility.
 
-### 8.3. Bảo vệ endpoint authentication
+### 8.3. Protecting Authentication Endpoints
 
-Login, password reset, OTP và account recovery cần policy riêng vì attacker có thể thử nhiều username, password hoặc đích gửi OTP. Kiểm soát có thể gồm:
+Login, password reset, OTP, and account recovery need dedicated policies because attackers can probe many usernames, passwords, or OTP destinations. Controls may include:
 
-- Rate limit theo account identifier đã chuẩn hóa, source network và client/session.
-- Không tiết lộ account có tồn tại hay không trong response.
-- Cooldown và giới hạn số lần xác minh, gửi lại OTP hoặc reset.
-- MFA/step-up và phát hiện credential stuffing.
-- Bảo vệ chống account lockout abuse: không cho attacker dễ dàng khóa tài khoản nạn nhân chỉ bằng request lặp.
-- Giám sát tỷ lệ thành công/thất bại và các cụm nguồn có hành vi giống nhau.
+- Rate limits by normalized account identifier, source network, and client/session.
+- Not disclosing whether an account exists in responses.
+- Cooldowns and limits on verification attempts, OTP resends, or resets.
+- MFA/step-up and credential stuffing detection.
+- Account lockout abuse protection: prevent attackers from easily locking out victim accounts via repeated requests.
+- Monitoring success/failure ratios and source clusters with identical behavior.
 
-Không chỉ giới hạn theo IP vì botnet phân tán; cũng không chỉ giới hạn theo username vì attacker có thể gửi nhiều username và gây từ chối dịch vụ cho nạn nhân.
+Do not limit solely by IP because botnets are distributed; nor solely by username because attackers can send requests across many usernames and cause denial of service to victims.
 
-### 8.4. Fairness và quyền riêng tư
+### 8.4. Fairness and Privacy
 
-Bot mitigation có thể ảnh hưởng người dùng hợp lệ, đặc biệt người dùng chung NAT, thiết bị dùng chung, mạng di động hoặc công nghệ hỗ trợ. Cần:
+Bot mitigation can impact legitimate users, especially those sharing NAT, shared devices, mobile networks, or assistive technologies. Ensure you:
 
-- Đo false positive và tỷ lệ challenge thất bại.
-- Có đường hỗ trợ hoặc xác minh thay thế cho người dùng hợp lệ.
-- Hạn chế thu thập fingerprint và dữ liệu thiết bị ở mức cần thiết.
-- Xác định mục đích, quyền truy cập và thời hạn lưu dữ liệu risk signals.
-- Tránh dùng một tín hiệu yếu làm lý do khóa tài khoản vĩnh viễn.
+- Measure false positives and challenge failure rates.
+- Provide support paths or alternative verification for legitimate users.
+- Minimize collection of fingerprints and device data to what is necessary.
+- Define purpose, access permissions, and retention periods for risk signal data.
+- Avoid using a single weak signal to permanently lock accounts.
 
-## 9. Bảo vệ các đường gọi và tránh bypass
+## 9. Protecting Call Paths and Preventing Bypass
 
-Rate limit chỉ hiệu quả nếu mọi đường truy cập liên quan đều được kiểm soát. Cần rà soát:
+Rate limiting is only effective if all related access paths are controlled. Review:
 
-- API version cũ, route alias và HTTP method khác nhau.
-- Direct origin access bỏ qua CDN hoặc gateway.
-- Internal endpoint có thể bị gọi từ workload không được phép.
-- Batch endpoint có thể gói hàng trăm operation trong một request.
-- GraphQL query có thể yêu cầu độ sâu, số node hoặc resolver cost lớn.
-- WebSocket hoặc streaming connection có thể duy trì tài nguyên lâu dài.
-- File upload, download, export và background job có quota riêng.
-- API key/client ID có thể được chia sẻ giữa nhiều ứng dụng.
+- Legacy API versions, route aliases, and different HTTP methods.
+- Direct origin access bypassing the CDN or gateway.
+- Internal endpoints callable by unauthorized workloads.
+- Batch endpoints capable of bundling hundreds of operations in a single request.
+- GraphQL queries capable of requesting high depth, node counts, or resolver costs.
+- WebSockets or streaming connections holding long-lived resources.
+- File uploads, downloads, exports, and background jobs requiring dedicated quotas.
+- API keys/client IDs shared across multiple applications.
 
-Với GraphQL, giới hạn cả request rate, query depth, complexity/cost, alias count, batch size và resolver concurrency. Với WebSocket, giới hạn số connection, message rate, frame size và thời gian idle. Với batch, giới hạn số item và cost tổng, không chỉ số HTTP request.
+For GraphQL, limit request rate, query depth, complexity/cost, alias count, batch size, and resolver concurrency. For WebSockets, limit connection count, message rate, frame size, and idle time. For batch endpoints, limit item count and total cost, not just HTTP request count.
 
-Origin server nên chỉ nhận traffic từ edge/gateway được phép hoặc có lớp authentication riêng; nếu attacker gọi thẳng origin, edge rate limit có thể bị bỏ qua. Network ACL cần được duy trì cùng xác thực tại service.
+Origin servers should only accept traffic from authorized edge/gateway nodes or enforce an independent authentication layer; if attackers call the origin directly, edge rate limits can be bypassed. Network ACLs must be maintained alongside service-level authentication.
 
-## 10. HTTP response và contract khi vượt giới hạn
+## 10. HTTP Responses and Contracts When Limits Are Exceeded
 
-Khi client vượt rate limit, response thường dùng `429 Too Many Requests`. Có thể trả `Retry-After` nếu server biết thời điểm hợp lý để thử lại. Với quá tải toàn hệ thống hoặc dependency không sẵn sàng, `503 Service Unavailable` có thể phù hợp hơn.
+When a client exceeds rate limits, responses typically use `429 Too Many Requests`. Include `Retry-After` if the server knows an appropriate retry time. For system-wide overload or unavailable dependencies, `503 Service Unavailable` may be more appropriate.
 
-| Tình huống | Status thường dùng | Hành vi client nên thực hiện |
+| Situation | Common Status | Expected Client Behavior |
 |---|---|---|
-| Vượt giới hạn theo client/user/tenant | `429` | Tôn trọng `Retry-After`, giảm tốc độ và tránh retry ngay lập tức |
-| Service quá tải hoặc đang bảo trì | `503` | Retry có backoff và jitter nếu operation an toàn |
-| Payload vượt kích thước cho phép | `413` | Giảm kích thước request; không retry nguyên payload |
-| Không xác thực được | `401` | Thực hiện lại authentication theo flow |
-| Đã xác thực nhưng không có quyền | `403` | Không retry để tìm cách vượt quyền |
+| Exceeded client/user/tenant limit | `429` | Respect `Retry-After`, slow down, and avoid immediate retries |
+| Service overloaded or under maintenance | `503` | Retry with backoff and jitter if the operation is safe |
+| Payload exceeds allowed size | `413` | Reduce request size; do not retry the same payload |
+| Failed authentication | `401` | Re-authenticate according to the auth flow |
+| Authenticated but unauthorized | `403` | Do not retry to bypass permissions |
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -418,21 +418,21 @@ Content-Type: application/problem+json
 }
 ```
 
-Response không nên tiết lộ ngưỡng nội bộ, thuật toán phát hiện bot hoặc thông tin về các principal khác. Header quota/reset có thể hữu ích cho client tin cậy nếu contract cho phép; hãy tránh làm lộ thông tin vận hành nhạy cảm.
+Responses should not leak internal thresholds, bot detection algorithms, or information about other principals. Quota/reset headers can be helpful for trusted clients if permitted by the contract; avoid exposing sensitive operational details.
 
-Client cần retry có kiểm soát. Nếu nhiều client cùng nhận `429` rồi retry ngay khi `Retry-After` hết hạn, chúng có thể tạo burst mới. Dùng jitter và giới hạn retry để phân tán thời điểm thử lại.
+Clients must retry in a controlled manner. If many clients receive `429` and retry immediately when `Retry-After` expires, they can create a new burst. Use jitter and retry caps to spread out retry timing.
 
-## 11. Ví dụ thiết kế policy cho API
+## 11. Example API Policy Design
 
-Giả sử hệ thống có ba endpoint:
+Suppose a system has three endpoints:
 
-| Endpoint | Chi phí/rủi ro | Giới hạn minh họa |
+| Endpoint | Cost/Risk | Illustrative Limits |
 |---|---|---|
-| `GET /catalog` | Rẻ, cache được | Token bucket theo IP/client và global edge limit |
-| `POST /reports/export` | Tốn CPU, DB và storage | Quota theo tenant, tối đa 2 tác vụ đồng thời, cost budget và queue có giới hạn |
-| `POST /auth/otp` | Tạo chi phí SMS và ảnh hưởng người khác | Limit theo account/đích nhận, IP/client, cooldown và global provider budget |
+| `GET /catalog` | Cheap, cacheable | Token bucket by IP/client and global edge limit |
+| `POST /reports/export` | High CPU, DB, and storage cost | Per-tenant quota, max 2 concurrent tasks, cost budget, and bounded queue |
+| `POST /auth/otp` | Generates SMS cost and affects others | Limits by account/destination, IP/client, cooldown, and global provider budget |
 
-Một policy có thể kết hợp:
+A policy can combine checks:
 
 ```text
 request = normalizeRouteAndPrincipal(httpRequest)
@@ -454,83 +454,83 @@ executeWithTimeoutAndAudit()
 releaseConcurrencyPermit()
 ```
 
-Đây là pseudocode minh họa thứ tự. Trong hệ thống thực tế, không nhất thiết phải tạo mọi bucket cho mọi endpoint. Chọn dimensions dựa trên rủi ro và đảm bảo principal được xác thực trước khi dùng ID của nó làm key. Với request anonymous, chỉ dùng các nguồn có thể xác định an toàn ở edge.
+This pseudocode illustrates ordering. In real systems, not every bucket is needed for every endpoint. Select dimensions based on risk and ensure principals are authenticated before using their IDs as keys. For anonymous requests, use only sources safely identifiable at the edge.
 
-Nếu nhiều bucket phải được cập nhật đồng thời, thiết kế một thao tác nguyên tử hoặc chính sách debit/rollback rõ ràng. Concurrency permit phải được giải phóng kể cả khi validation, downstream hoặc response gặp exception.
+If multiple buckets must be updated together, design an atomic operation or clear debit/rollback semantics. Concurrency permits must be released even when validation, downstreams, or responses throw exceptions.
 
-## 12. Kiểm thử rate limit và bot mitigation
+## 12. Testing Rate Limits and Bot Mitigation
 
-Kiểm thử không chỉ xác nhận một client gửi request quá nhanh bị `429`. Cần mô phỏng nhiều instance, nhiều nguồn, proxy, người dùng hợp lệ và lỗi hạ tầng.
+Testing should not merely confirm that one client sending too fast receives `429`. Simulate multiple instances, multiple sources, proxies, legitimate users, and infrastructure failures.
 
-| Nhóm kiểm thử | Kịch bản | Kết quả mong đợi |
+| Test Group | Scenario | Expected Result |
 |---|---|---|
-| Burst | Gửi nhiều request sát nhau và quanh ranh giới fixed window | Burst được giới hạn theo thuật toán đã chọn |
-| Sustained traffic | Duy trì traffic trong thời gian dài | Trung bình không vượt refill/quota |
-| Distributed sources | Cùng principal gửi qua nhiều IP/instance | Giới hạn theo principal vẫn có hiệu lực |
-| Shared NAT | Nhiều user hợp lệ dùng chung IP | Không bị khóa toàn bộ chỉ vì IP chung |
-| Proxy spoofing | Client tự gửi `X-Forwarded-For` giả | IP được xác định theo trusted proxy chain |
-| IPv6 | Một nguồn thay đổi địa chỉ trong prefix | Chuẩn hóa và policy prefix hoạt động theo thiết kế |
-| Multi-bucket | IP bucket cho phép nhưng tenant/global bucket từ chối | Không vượt bucket bắt buộc; state được cập nhật nhất quán |
-| Concurrency | Request chậm vượt số tác vụ đồng thời | Permit giới hạn và được giải phóng đúng cách |
-| Distributed race | Nhiều instance cùng tăng counter | Atomic update không cho vượt ngưỡng ngoài sai số đã định nghĩa |
-| Key cardinality | Gửi hàng triệu ID/header ngẫu nhiên | Không tạo state vô hạn hoặc làm đầy kho limiter |
-| Limiter outage | Redis timeout/failover | Fallback đúng policy; endpoint nhạy cảm không tự bỏ giới hạn |
-| Bot behavior | Automation đổi IP, user-agent hoặc nhịp request | Risk signals kết hợp; không phụ thuộc một header |
-| Challenge | Token challenge giả, hết hạn hoặc dùng lại | Server từ chối challenge không hợp lệ/replay |
-| Retry storm | Nhiều client retry sau `429`/`503` | Backoff/jitter phân tán request |
-| Bypass | Gọi API version cũ hoặc direct origin | Cùng lớp giới hạn và authorization được áp dụng |
-| Cost abuse | Một request tạo nhiều DB/third-party calls | Cost budget, timeout và concurrency bảo vệ downstream |
+| Burst | Sending tightly clustered requests and around fixed-window boundaries | Bursts are bounded per selected algorithm |
+| Sustained traffic | Maintaining traffic over an extended period | Average does not exceed refill/quota |
+| Distributed sources | Same principal calling across multiple IPs/instances | Per-principal limit remains enforced |
+| Shared NAT | Multiple legitimate users sharing an IP | All users are not blocked solely due to shared IP |
+| Proxy spoofing | Client sends forged `X-Forwarded-For` | IP is resolved via trusted proxy chain |
+| IPv6 | One source rotates addresses within a prefix | Normalization and prefix policies work as designed |
+| Multi-bucket | IP bucket allows but tenant/global bucket rejects | Mandatory buckets are not exceeded; state updates consistently |
+| Concurrency | Slow requests exceed concurrent task limit | Permits cap concurrency and release properly |
+| Distributed race | Multiple instances increment counter concurrently | Atomic updates prevent exceeding thresholds beyond defined tolerances |
+| Key cardinality | Sending millions of random IDs/headers | Does not create unbounded state or fill the limiter store |
+| Limiter outage | Redis timeout/failover | Fallback follows policy; sensitive endpoints do not silently drop limits |
+| Bot behavior | Automation rotates IPs, user-agents, or cadence | Combined risk signals detect; does not depend on one header |
+| Challenge | Forged, expired, or replayed challenge tokens | Server rejects invalid/replayed challenges |
+| Retry storm | Multiple clients retry after `429`/`503` | Backoff/jitter spreads out requests |
+| Bypass | Calling legacy API version or direct origin | Same limit and authorization layers apply |
+| Cost abuse | One request triggers many DB/third-party calls | Cost budgets, timeouts, and concurrency protect downstreams |
 
-Load test cần có nhiều profile: steady state, burst ngắn, burst lặp lại, traffic phân tán và traffic hỗn hợp có request đắt. Đo latency p50/p95/p99, tỷ lệ `429`, queue depth, CPU, memory, DB pool, Redis latency và chi phí downstream. Xác định ngưỡng trước khi chạy để không nhầm thử tải với traffic production.
+Load testing should include multiple profiles: steady state, short bursts, repeated bursts, distributed traffic, and mixed traffic with expensive requests. Measure p50/p95/p99 latency, `429` rate, queue depth, CPU, memory, DB pool, Redis latency, and downstream costs. Define thresholds beforehand to avoid mistaking load tests for production traffic.
 
-## 13. Logging, metrics và phản ứng sự cố
+## 13. Logging, Metrics, and Incident Response
 
-### 13.1. Metrics cần theo dõi
+### 13.1. Metrics to Track
 
-- Request rate theo route, client, tenant và kết quả status.
-- Số request bị giới hạn theo từng policy và bucket.
-- Token balance/refill hoặc counter utilization ở mức aggregate.
-- Số request đồng thời, queue depth, thời gian chờ và số tác vụ bị hủy.
-- Redis/rate-limit latency, timeout, error, memory, eviction và cardinality.
-- Challenge rate, challenge completion, false positive và account/session bị đánh dấu rủi ro.
-- Downstream latency, retry count, circuit breaker state và cost units.
-- Traffic tới origin không đi qua edge/gateway.
+- Request rates by route, client, tenant, and status outcome.
+- Number of throttled requests per policy and bucket.
+- Token balances/refills or counter utilization in aggregate.
+- Concurrent requests, queue depth, wait times, and canceled tasks.
+- Redis/rate-limit latency, timeouts, errors, memory, evictions, and cardinality.
+- Challenge rates, completion rates, false positives, and accounts/sessions flagged for risk.
+- Downstream latency, retry counts, circuit breaker states, and cost units.
+- Traffic reaching the origin directly without passing through edge/gateway.
 
-### 13.2. Log có ngữ cảnh nhưng không lộ dữ liệu
+### 13.2. Contextual Logs Without Data Exposure
 
-Log nên ghi policy ID, route template, client/user/tenant ID đã chuẩn hóa, source network ở mức cần thiết, quyết định allow/deny, cost estimate và correlation ID. Không log token, API key, cookie, challenge secret hoặc payload nhạy cảm. Dùng sampling cho traffic lớn và giữ đủ log chi tiết cho sự kiện bảo mật quan trọng.
+Logs should record policy ID, route template, normalized client/user/tenant ID, source network at the necessary granularity, allow/deny decision, cost estimate, and correlation ID. Do not log tokens, API keys, cookies, challenge secrets, or sensitive payloads. Apply sampling for high-volume traffic while preserving detailed logs for critical security events.
 
-### 13.3. Khi traffic bất thường xảy ra
+### 13.3. When Abnormal Traffic Occurs
 
-1. Xác định endpoint, nguồn, principal và tài nguyên đang bị ảnh hưởng.
-2. Phân biệt volumetric traffic, burst hợp lệ, bot automation và lỗi retry của client.
-3. Tăng bảo vệ ở edge/gateway; siết policy theo route hoặc principal bị ảnh hưởng.
-4. Bảo vệ downstream bằng concurrency limit, timeout, circuit breaker và load shedding.
-5. Nếu có business abuse, kiểm tra quota, reservation, transaction và side effect đã tạo.
-6. Giữ khả năng truy cập cho người dùng hợp lệ; tránh chặn toàn bộ NAT hoặc tenant chỉ dựa trên một tín hiệu.
-7. Sau sự cố, điều chỉnh ngưỡng dựa trên số liệu, thêm test tái hiện và cập nhật capacity plan.
+1. Identify affected endpoints, sources, principals, and resources.
+2. Distinguish volumetric traffic, legitimate bursts, bot automation, and client retry bugs.
+3. Tighten protections at the edge/gateway; constrain policies for affected routes or principals.
+4. Protect downstreams with concurrency limits, timeouts, circuit breakers, and load shedding.
+5. If business abuse occurred, audit quotas, reservations, transactions, and created side effects.
+6. Preserve access for legitimate users; avoid blocking entire NATs or tenants based on a single signal.
+7. Post-incident, tune thresholds using telemetry, add regression tests, and update capacity plans.
 
-Không thay đổi giới hạn toàn hệ thống một cách tùy tiện khi đang sự cố nếu chưa hiểu tác động tới các endpoint khác. Mỗi policy nên có owner, phạm vi, giá trị mặc định và cách rollback.
+Do not arbitrarily alter system-wide limits during an incident without understanding the impact on other endpoints. Each policy should have an owner, scope, default values, and rollback procedure.
 
-## 14. Checklist trước khi phát hành
+## 14. Pre-Release Checklist
 
-- [ ] Đã phân loại burst, distributed traffic, bot automation và volumetric DDoS.
-- [ ] Mỗi endpoint có cost model, burst allowance và capacity limit phù hợp.
-- [ ] Rate limit, quota và concurrency limit được định nghĩa riêng.
-- [ ] Thuật toán được chọn dựa trên burst, độ chính xác, state và chi phí.
-- [ ] Có giới hạn theo source network, client, user, tenant, route, resource và global capacity khi cần.
-- [ ] Forwarded IP chỉ được tin từ proxy/CDN đã cấu hình; header giả mạo bị loại bỏ.
-- [ ] Key dimensions được chuẩn hóa, có TTL và không tạo cardinality không giới hạn.
-- [ ] Distributed counter được cập nhật nguyên tử; failure mode của kho limiter được xác định.
-- [ ] Local và global limit không gây oversubscription ngoài mức chấp nhận.
-- [ ] Có concurrency limit, queue bound, timeout, backpressure và load shedding cho endpoint đắt.
-- [ ] Bot detection kết hợp nhiều tín hiệu, có progressive challenge và đo false positive.
-- [ ] Login, OTP, recovery và các operation gây chi phí có policy riêng.
-- [ ] API version, batch, GraphQL, WebSocket, direct origin và internal route không bypass policy.
-- [ ] Response `429`/`503` và `Retry-After` có contract rõ; client dùng backoff/jitter.
-- [ ] Có test burst, distributed sources, NAT, IPv6, race, Redis outage, key cardinality và bypass.
-- [ ] Metrics/log đủ điều tra nhưng không làm lộ credential hoặc dữ liệu nhạy cảm.
+- [ ] Burst, distributed traffic, bot automation, and volumetric DDoS are distinguished.
+- [ ] Each endpoint has an appropriate cost model, burst allowance, and capacity limit.
+- [ ] Rate limits, quotas, and concurrency limits are defined separately.
+- [ ] Algorithms are chosen based on burst behavior, accuracy, state, and cost.
+- [ ] Limits exist by source network, client, user, tenant, route, resource, and global capacity where needed.
+- [ ] Forwarded IPs are trusted only from configured proxies/CDNs; forged headers are stripped.
+- [ ] Key dimensions are normalized, have TTLs, and do not produce unbounded cardinality.
+- [ ] Distributed counters update atomically; limiter store failure modes are defined.
+- [ ] Local and global limits do not cause oversubscription beyond acceptable levels.
+- [ ] Expensive endpoints have concurrency limits, queue bounds, timeouts, backpressure, and load shedding.
+- [ ] Bot detection combines multiple signals, applies progressive challenges, and measures false positives.
+- [ ] Login, OTP, recovery, and cost-incurring operations have dedicated policies.
+- [ ] Legacy API versions, batching, GraphQL, WebSockets, direct origin, and internal routes cannot bypass policies.
+- [ ] `429`/`503` responses and `Retry-After` have clear contracts; clients use backoff/jitter.
+- [ ] Tests cover bursts, distributed sources, NAT, IPv6, race conditions, Redis outages, key cardinality, and bypasses.
+- [ ] Metrics/logs suffice for investigation without leaking credentials or sensitive data.
 
-## Kết luận
+## Conclusion
 
-Burst, distributed traffic và bot automation cần được kiểm soát ở nhiều lớp vì mỗi nguồn hoặc mỗi request riêng lẻ có thể trông hợp lệ trong khi tổng lưu lượng gây quá tải hoặc lạm dụng API. Hãy chọn thuật toán rate limit theo đặc tính endpoint, kết hợp giới hạn theo principal và global capacity, cập nhật state phân tán nguyên tử, bảo vệ concurrency và downstream, đồng thời dùng nhiều tín hiệu để nhận diện bot. Trusted proxy handling, key cardinality, failure policy, fairness và kiểm thử phân tán là các phần thiết yếu để giới hạn hoạt động hiệu quả trong production.
+Burst, distributed traffic, and bot automation must be controlled across multiple layers because individual sources or requests may look valid while aggregate traffic overloads or abuses the API. Choose rate-limiting algorithms matching endpoint characteristics, combine per-principal limits with global capacity, update distributed state atomically, protect concurrency and downstreams, and use multiple signals to detect bots. Proper trusted proxy handling, bounded key cardinality, failure policies, fairness, and distributed testing are essential for limits to work effectively in production.

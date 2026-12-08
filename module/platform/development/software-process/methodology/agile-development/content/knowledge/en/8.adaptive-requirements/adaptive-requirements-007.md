@@ -1,540 +1,540 @@
-# Quản lý thay đổi mà vẫn giữ dấu vết mục tiêu và quyết định
+# Managing Change While Preserving Goals and Decision Trails
 
-> **Trọng tâm:** Agile chấp nhận yêu cầu thay đổi khi xuất hiện thông tin mới, nhưng mọi thay đổi đáng kể cần trả lời được: **Vì sao đổi? Ai quyết định? Mục tiêu nào được phục vụ? Điều gì đã bị thay thế? Làm sao biết thay đổi tạo ra kết quả mong muốn?** Dấu vết đủ rõ giúp nhóm thích ứng mà không mất định hướng, không lặp lại tranh luận cũ và không đánh đổi chất lượng.
+> **Core focus:** Agile welcomes requirement changes when new information arrives, yet every significant change must answer: **Why change? Who decided? Which goal is served? What was replaced? How do we know the change produced the desired outcome?** A clear enough trail helps the team adapt without losing direction, repeating old debates, or compromising quality.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao **khả năng thích ứng** và **khả năng truy vết quyết định** bổ trợ cho nhau trong phát triển phần mềm Agile.
-2. Phân biệt **phản hồi**, **yêu cầu**, **giả thuyết**, **quyết định**, **Product Backlog Item**, **tiêu chí chấp nhận** và **bằng chứng kiểm chứng**.
-3. Thiết kế chuỗi liên kết vừa đủ giữa **Product Goal → phản hồi và giả định → quyết định → backlog/user story → kiểm thử → Increment → kết quả sản phẩm**.
-4. Xử lý yêu cầu mới trong và ngoài Sprint, làm rõ đánh đổi về phạm vi, giá trị, rủi ro và năng lực thực hiện.
-5. Dùng mẫu **nhật ký quyết định** ngắn, lịch sử thay đổi của backlog và liên kết tới kiểm thử để người đến sau hiểu được lý do thay đổi.
-6. Phối hợp thực hành **Scrum, Kanban và XP** nhằm giữ mục tiêu rõ, luồng công việc minh bạch và khả năng thay đổi mã an toàn.
-7. Đánh giá hiệu quả quản lý thay đổi qua **kết quả sản phẩm, dòng công việc, chất lượng và khả năng tìm lại quyết định**.
+1. Explain why **adaptability** and **decision traceability** reinforce each other in Agile software development.
+2. Distinguish **feedback**, **requirement**, **hypothesis**, **decision**, **Product Backlog Item**, **acceptance criteria**, and **verification evidence**.
+3. Design a just-enough chain linking **Product Goal → feedback & assumptions → decision → backlog/user story → tests → Increment → product outcome**.
+4. Handle new requests inside and outside a Sprint, making trade-offs in scope, value, risk, and capacity explicit.
+5. Use a concise **decision log** template, backlog change history, and test links so future teammates understand why changes happened.
+6. Coordinate **Scrum, Kanban, and XP** practices to keep goals clear, workflow transparent, and code safe to change.
+7. Evaluate change management effectiveness via **product outcomes, workflow, quality, and ability to trace decisions**.
 
-## 2. Tại sao Agile vẫn cần dấu vết?
+## 2. Why Does Agile Still Need a Trail?
 
-Giả sử nhóm đang làm tính năng kích hoạt tài khoản qua email. Một bên liên quan muốn thêm đăng nhập bằng mạng xã hội; bộ phận hỗ trợ báo nhiều email xác thực đến chậm; kỹ sư vận hành nhận thấy hệ thống gửi lại email đôi khi tạo nhiều liên kết xác thực còn hiệu lực. Cả ba thông tin đều có thể dẫn đến yêu cầu mới, nhưng **mức khẩn cấp, giá trị và tác động không giống nhau**.
+Suppose a team is building email account activation. A stakeholder wants social login added; support reports many verification emails arrive slowly; an operations engineer notices email retries sometimes leave multiple active verification links valid. All three inputs can lead to new requirements, yet **their urgency, value, and impact differ**.
 
-Nếu nhóm cố giữ nguyên mọi điều đã lên kế hoạch, họ có thể bỏ qua lỗi ảnh hưởng trực tiếp người dùng. Nếu nhóm nhận tất cả yêu cầu ngay lập tức, Sprint Goal dễ mất ý nghĩa, người làm việc liên tục chuyển ngữ cảnh và không biết yêu cầu nào được ưu tiên vì lý do gì.
+If the team clings rigidly to everything initially planned, it risks ignoring defects directly hurting users. If the team accepts every incoming request immediately, the Sprint Goal loses meaning, team members constantly context-switch, and nobody remembers why items were prioritized.
 
-Một cách quản lý thay đổi có trách nhiệm phải đồng thời thực hiện hai việc:
+Responsible change management must do two things simultaneously:
 
-- **Cho phép học và điều chỉnh:** phản hồi mới có thể làm thay đổi Product Backlog, tiêu chí chấp nhận, cách triển khai hoặc kế hoạch phát hành.
-- **Giữ trí nhớ chung của nhóm:** mục tiêu, lý do chọn phương án, phần phạm vi đổi, rủi ro còn lại và bằng chứng cần kiểm chứng phải dễ tìm.
+- **Enable learning and adjustment:** new feedback can reshape the Product Backlog, acceptance criteria, implementation, or release plan.
+- **Preserve shared team memory:** goals, rationale behind choices, changed scope, remaining risks, and required verification evidence must stay easy to locate.
 
-Tuyên ngôn Agile ưu tiên **phản hồi trước thay đổi hơn là bám sát kế hoạch**. Điều đó không có nghĩa kế hoạch, tài liệu hay sự thống nhất ban đầu vô giá trị. Những thứ đó vẫn hữu ích khi giúp nhóm quyết định và phối hợp. **Truy vết trong Agile phục vụ quyết định và học hỏi**, không nhất thiết phải là một ma trận tài liệu lớn cho mọi chi tiết.
+The Agile Manifesto values **responding to change over following a plan**. That does not render plans, docs, or initial agreements worthless. They remain useful whenever they help teams decide and align. **Traceability in Agile serves decisions and learning**, not necessarily a massive traceability matrix for every tiny detail.
 
-### Minh họa hai kiểu thay đổi
+### Illustrating Two Ways to Handle Change
 
-| Tình huống | Cách xử lý thiếu kiểm soát | Cách xử lý có dấu vết |
-|---|---|---|
-| Người dùng báo email kích hoạt thường đến chậm | Developer sửa ngay ở đâu đó, không rõ nguyên nhân hay phạm vi | Ghi tín hiệu và mức ảnh hưởng; làm rõ mục tiêu; chọn cách khắc phục; cập nhật acceptance criteria, kiểm thử và kết quả quan sát |
-| Bên kinh doanh đề xuất đăng nhập mạng xã hội giữa Sprint | Bổ sung vào Sprint vì người đề xuất có vị trí cao | Làm rõ giá trị và thời hạn; so với Sprint Goal; quyết định xử lý ngay hay đưa vào Product Backlog, ghi tác động lên việc đang làm |
-| Quy tắc xác thực thay đổi vì yêu cầu an toàn mới | Chỉnh code và thông báo miệng | Liên kết yêu cầu an toàn, người chịu trách nhiệm phê duyệt theo chính sách, điều kiện nghiệm thu, kiểm thử và bản phát hành |
-| Một quyết định cũ bị đặt câu hỏi sau ba tháng | Thành viên nhớ khác nhau và tranh luận lại | Tra được bối cảnh, giả định, lựa chọn từng xem xét, quyết định và bằng chứng khiến nhóm đổi hướng |
+| Situation | Uncontrolled Handling | Traceable Handling |
+| --- | --- | --- |
+| Users report activation emails often arrive late | Developer patches something somewhere without clear root cause or scope | Log signal and impact; clarify goal; choose fix; update acceptance criteria, tests, and observed outcome |
+| Business proposes social login mid-Sprint | Added straight into Sprint because requester holds seniority | Clarify value and deadline; compare against Sprint Goal; decide whether to act now or place in Product Backlog, noting impact on active work |
+| Validation rules change due to a new security need | Code tweaked and mentioned verbally | Link security requirement, policy-appropriate approver, acceptance conditions, tests, and release |
+| An old decision is questioned three months later | Teammates remember differently and re-argue it | Look up context, assumptions, options weighed, decision, and evidence that prompted the shift |
 
-## 3. Phân biệt các đối tượng trong chuỗi thay đổi
+## 3. Distinguishing Objects in the Change Chain
 
-Một lỗi phổ biến là gọi mọi ý kiến hoặc mong muốn là “yêu cầu đã được phê duyệt”. Cần tách các lớp thông tin:
+A common mistake is calling every opinion or wish an “approved requirement.” Separate these layers of information:
 
-| Đối tượng | Vai trò | Ví dụ |
-|---|---|---|
-| **Tín hiệu/phản hồi** | Điều đã được báo cáo hoặc quan sát, chưa đủ để kết luận cách giải quyết | “Người dùng phải chờ email xác thực lâu.” |
-| **Vấn đề cần giải quyết** | Tác động thật lên người dùng hay tổ chức | “Một số người không thể hoàn tất kích hoạt đúng lúc.” |
-| **Giả định/giả thuyết** | Lời giải thích hoặc dự đoán cần kiểm chứng | “Chậm nhận email là nguyên nhân chính gây bỏ dở đăng ký.” |
-| **Mục tiêu (goal/outcome)** | Kết quả nhóm muốn cải thiện, làm tiêu chí ưu tiên | “Người đăng ký mới có thể kích hoạt tài khoản đáng tin cậy.” |
-| **Đề xuất thay đổi** | Một lựa chọn giải pháp có thể được đánh giá | “Thêm chức năng gửi lại email có kiểm soát.” |
-| **Quyết định** | Lựa chọn có người chịu trách nhiệm, lý do và đánh đổi | “Ưu tiên sửa lỗi gửi lại email; đánh giá social login sau Sprint.” |
-| **Product Backlog Item (PBI)/user story** | Công việc sản phẩm được mô tả, sắp thứ tự và làm rõ dần | “Là người đăng ký, tôi muốn gửi lại liên kết xác thực khi chưa nhận được email.” |
-| **Acceptance criteria** | Điều kiện nghiệp vụ cụ thể để xác nhận hành vi của PBI | “Gửi lại không tạo cơ hội lạm dụng và liên kết cũ được xử lý theo chính sách.” |
-| **Definition of Done (DoD)** | Chuẩn chất lượng chung để Increment được coi là hoàn thành | Kiểm thử thích hợp, tích hợp đạt, kiểm soát an toàn và tài liệu vận hành liên quan |
-| **Bằng chứng/kết quả** | Quan sát sau thử nghiệm, kiểm thử hoặc phát hành | Tỷ lệ kích hoạt, thời gian email đến, lỗi phát sinh và phản hồi người dùng |
+| Object | Role | Example |
+| --- | --- | --- |
+| **Signal / feedback** | What was reported or observed, not yet enough to prescribe a solution | “Users wait a long time for verification emails.” |
+| **Problem to solve** | Real impact on users or the organization | “Some people cannot finish activation in time.” |
+| **Assumption / hypothesis** | Explanation or prediction needing validation | “Slow email delivery is the main cause of signup drop-off.” |
+| **Goal / outcome** | Result the team wants to improve, anchoring priority | “New registrants can activate accounts reliably.” |
+| **Change proposal** | One candidate solution option to evaluate | “Add rate-limited resend-email functionality.” |
+| **Decision** | Choice with accountable owner, rationale, and trade-offs | “Prioritize fixing email resend bugs; evaluate social login after Sprint.” |
+| **Product Backlog Item (PBI) / user story** | Product work described, ordered, and progressively clarified | “As a registrant, I want to resend my verification link when no email arrives.” |
+| **Acceptance criteria** | Specific business conditions verifying PBI behavior | “Resending prevents abuse and handles old links per policy.” |
+| **Definition of Done (DoD)** | Shared quality bar for an Increment to count as complete | Appropriate tests, clean integration, security controls, and related ops docs |
+| **Evidence / outcome** | Observations after experiments, tests, or release | Activation rate, email delivery latency, error count, user feedback |
 
-**Dấu vết không có nghĩa mọi đối tượng đều phải thành một tệp riêng.** Với thay đổi nhỏ, một PBI kèm lý do, tiêu chí chấp nhận và liên kết tới pull request có thể đủ. Với thay đổi kiến trúc, bảo mật, hợp đồng hoặc nhiều nhóm, cần bản quyết định rõ hơn.
+**Traceability does not mean every object needs its own separate file.** For small changes, a PBI with rationale, acceptance criteria, and pull request link suffices. For architectural, security, contract, or cross-team shifts, write a clearer decision record.
 
-### Phân biệt output và outcome
+### Distinguishing Output and Outcome
 
-- **Output:** nhóm đã triển khai nút “Gửi lại email”, thêm API hoặc hoàn thành ba story.
-- **Outcome:** người dùng kích hoạt thành công dễ hơn và ít phải liên hệ hỗ trợ.
+- **Output:** the team built a “Resend email” button, added an API, or closed three stories.
+- **Outcome:** users activate accounts more easily and contact support less often.
 
-Nếu chỉ ghi “đã hoàn thành yêu cầu” mà không quan sát outcome, nhóm chưa biết quyết định thay đổi có giải quyết đúng vấn đề hay không.
+If a team only logs “requirement completed” without observing outcomes, it never knows whether the change decision actually solved the problem.
 
-## 4. Mô hình dấu vết nhẹ: từ mục tiêu đến bằng chứng
+## 4. A Lightweight Traceability Model: From Goal to Evidence
 
-Một chuỗi liên kết đủ dùng có thể được trình bày như sau:
+A just-enough link chain can be structured as follows:
 
 ~~~mermaid
 flowchart TD
-    A["Product Goal / kết quả người dùng"] --> B["Tín hiệu, phản hồi, giả thuyết"]
-    B --> C["Quyết định ưu tiên và đánh đổi"]
+    A["Product Goal / user outcome"] --> B["Signals, feedback, hypotheses"]
+    B --> C["Prioritization decisions and trade-offs"]
     C --> D["Product Backlog Item / user story"]
-    D --> E["Acceptance criteria và kiểm thử"]
-    E --> F["Increment đạt Definition of Done"]
-    F --> G["Phát hành, phản hồi và số liệu thực tế"]
-    G --> H["Đánh giá giả thuyết, quyết định tiếp"]
+    D --> E["Acceptance criteria and tests"]
+    E --> F["Increment meeting Definition of Done"]
+    F --> G["Release, feedback, and live metrics"]
+    G --> H["Evaluate hypothesis, next decision"]
     H --> C
     H --> A
 ~~~
 
-Sơ đồ này thể hiện **logic truy vết**, không quy định bắt buộc phải làm theo thứ tự cứng nhắc. Có khi phản hồi phát hiện lỗi sản xuất cần xử lý ngay; có khi phải làm spike kỹ thuật hoặc phỏng vấn trước khi tạo PBI. Chuỗi vẫn hữu ích để đặt câu hỏi về mục đích và bằng chứng.
+This diagram shows **traceability logic**, not a rigid waterfall sequence. Sometimes production feedback exposes a defect needing immediate repair; sometimes a technical spike or user interview happens before creating a PBI. Either way, the chain helps ask sharp questions about purpose and evidence.
 
-### 4.1. Liên kết những gì có ích, tránh nhân bản tài liệu
+### 4.1. Link What Is Useful, Avoid Duplicating Docs
 
-Một nhóm dùng issue tracker và Git có thể chọn:
+A team using an issue tracker and Git can choose:
 
-| Nơi lưu | Thông tin nên có | Liên kết hữu ích |
-|---|---|---|
-| **Product Goal / mục tiêu sản phẩm** | Kết quả muốn đạt, bối cảnh và cách nhận biết tiến triển | Epic/chủ đề backlog và nguồn dữ liệu outcome |
-| **PBI hoặc user story** | Ai có nhu cầu, vì sao có giá trị, trạng thái, tiêu chí chấp nhận | Mục tiêu, phản hồi đầu vào, quyết định liên quan |
-| **Nhật ký quyết định** | Lựa chọn, lý do, các phương án đã cân nhắc, đánh đổi, ngày và người chịu trách nhiệm | PBI, tài liệu chính sách, thử nghiệm hoặc bằng chứng |
-| **Pull request, commit, test** | Điều được thay đổi trong hệ thống và cách kiểm chứng | Mã PBI, acceptance criteria, bản build |
-| **Release note / dashboard** | Phần đã phát hành, tác động đã biết và kết quả quan sát | PBI, quyết định và tín hiệu chất lượng/outcome |
+| Storage Place | Info to Include | Useful Links |
+| --- | --- | --- |
+| **Product Goal / product objective** | Desired outcome, context, and how progress is recognized | Backlog epic/theme and outcome data source |
+| **PBI or user story** | Who needs it, why valuable, status, acceptance criteria | Goal, input feedback, related decisions |
+| **Decision log** | Choice made, rationale, options weighed, trade-offs, date, and owner | PBI, policy docs, experiments, or evidence |
+| **Pull request, commit, tests** | What changed in the system and how it was verified | PBI ID, acceptance criteria, build |
+| **Release notes / dashboard** | What shipped, known impact, observed results | PBI, decisions, and quality/outcome signals |
 
-Ví dụ một luồng liên kết **hoàn toàn minh họa**:
+A **purely illustrative** link chain:
 
 ~~~text
-PG-01: Người mới kích hoạt tài khoản thành công
-  └── OBS-08: Phản hồi email xác thực đến chậm
-      └── DEC-017: Ưu tiên sửa luồng gửi lại, chưa làm social login
-          └── PBI-184: Gửi lại liên kết xác thực có kiểm soát
-              ├── AC-1: Có phản hồi trạng thái rõ ràng
-              ├── AC-2: Chặn lạm dụng gửi lặp
-              ├── TEST-184: Kiểm thử hành vi chính và lỗi
-              └── PR-245: Thực hiện và kiểm tra thay đổi
-                  └── RELEASE-1.8: Bản triển khai có chức năng mới
-                      └── METRIC-ACT: Tỷ lệ kích hoạt và lỗi gửi lại
+PG-01: New users activate accounts successfully
+  └── OBS-08: Feedback that verification emails arrive slowly
+      └── DEC-017: Prioritize fixing resend flow, defer social login
+          └── PBI-184: Controlled verification-link resend
+              ├── AC-1: Clear status feedback
+              ├── AC-2: Block duplicate resend abuse
+              ├── TEST-184: Verify main and error behaviors
+              └── PR-245: Implement and test change
+                  └── RELEASE-1.8: Deployment with new capability
+                      └── METRIC-ACT: Activation rate and resend errors
 ~~~
 
-Các mã ở trên là ví dụ để nhìn thấy **đường dẫn lý do → thực hiện → kiểm chứng**, không phải quy ước bắt buộc. Nếu công cụ đã hỗ trợ đường liên kết hai chiều, tận dụng nó trước khi tự xây bảng Excel hoặc sao chép nội dung sang nhiều nơi.
+These IDs illustrate **the path from rationale → implementation → verification**, not a mandatory naming convention. If your tools already support bidirectional links, leverage them instead of building spreadsheets or copying text across multiple places.
 
-### 4.2. Cần mức truy vết nào?
+### 4.2. How Much Traceability Is Needed?
 
-| Mức thay đổi | Ví dụ | Dấu vết tối thiểu gợi ý |
-|---|---|---|
-| **Nhỏ, phạm vi hẹp** | Sửa lỗi chính tả hoặc cải thiện thông báo không đổi logic | Issue/PR, mục đích ngắn và cách xác minh |
-| **Có tác động nghiệp vụ** | Đổi quy tắc khóa tài khoản hoặc luồng gửi lại email | PBI, tiêu chí chấp nhận trước/sau, quyết định, kiểm thử, kết quả |
-| **Ảnh hưởng nhiều nhóm hoặc kiến trúc** | Thay cơ chế xác thực hoặc hợp đồng API giữa nhiều hệ thống | Bản quyết định riêng, lựa chọn và đánh đổi, người tham vấn, kế hoạch chuyển đổi |
-| **An toàn, bảo mật, quy định hoặc giao dịch quan trọng** | Đổi kiểm soát truy cập hay quy tắc lưu dữ liệu | Dấu vết theo chính sách tổ chức và nghĩa vụ áp dụng, bằng chứng kiểm chứng, phê duyệt khi thực sự bắt buộc |
+| Change Scale | Example | Suggested Minimum Trail |
+| --- | --- | --- |
+| **Small, narrow scope** | Typo fix or copy tweak without logic change | Issue/PR, brief purpose, how verified |
+| **Business-impacting** | Changing account-lock rules or email resend flow | PBI, before/after acceptance criteria, decision, tests, outcome |
+| **Cross-team or architectural** | Changing auth mechanism or multi-system API contract | Dedicated decision record, options & trade-offs, consulted owners, migration plan |
+| **Safety, security, regulatory, or critical transactions** | Changing access controls or data retention rules | Trail matching org policy and obligations, verification evidence, approvals where required |
 
-Quy tắc thực dụng: **càng nhiều người bị ảnh hưởng, chi phí đảo ngược càng cao hoặc rủi ro càng lớn, dấu vết càng cần rõ**. Không biến một thay đổi một dòng văn bản thành hồ sơ phê duyệt nhiều trang.
+Pragmatic rule: **the more people affected, the higher the reversal cost, or the greater the risk, the clearer the trail needs to be**. Never turn a one-line text edit into a multi-page approval dossier.
 
-## 5. Quy trình xử lý yêu cầu thay đổi từ đầu đến cuối
+## 5. End-to-End Process for Handling Change Requests
 
-Thay đổi có thể xuất hiện bất kỳ lúc nào; điều quan trọng là nhóm biết **ai có trách nhiệm quyết định và làm thế nào mọi người biết quyết định đó**.
+Changes can appear anytime; what matters is that the team knows **who decides and how everyone learns of the decision**.
 
-### Bước 1 — Ghi nhận tín hiệu, chưa vội chốt giải pháp
+### Step 1 — Capture the Signal Without Rushing to Lock a Solution
 
-Khi tiếp nhận yêu cầu, hãy nêu rõ:
+When receiving a request, state clearly:
 
-- **Nguồn:** phản hồi khách hàng, quan sát vận hành, số liệu, nghiên cứu, thay đổi quy định hay giả định nội bộ?
-- **Vấn đề:** người dùng bị ảnh hưởng thế nào, mức nghiêm trọng và tần suất ra sao?
-- **Thông tin đã xác nhận:** có ví dụ tái hiện, log phù hợp, dữ liệu hoặc liên hệ người nắm nghiệp vụ không?
-- **Phần chưa biết:** nguyên nhân, phạm vi ảnh hưởng, lựa chọn khắc phục và rủi ro nào còn là giả định?
+- **Source:** customer feedback, ops observation, metrics, research, regulation change, or internal assumption?
+- **Problem:** how are users affected, with what severity and frequency?
+- **Confirmed facts:** reproduction examples, relevant logs, data, or domain contact?
+- **Unknowns:** what root causes, blast radius, fix options, and risks remain assumptions?
 
-Thí dụ, “Cần thêm social login ngay” là **đề xuất giải pháp**, chưa chỉ ra vấn đề đang tồn tại. Câu hỏi tốt hơn: “Nhóm người dùng nào không thể hoàn thành đăng ký bằng phương thức hiện tại, và có bằng chứng gì?”
+For example, “Add social login right now” is a **proposed solution**, not yet stating the underlying problem. A better question: “Which user segment fails to finish registration with current methods, and what evidence shows it?”
 
-### Bước 2 — Phân loại mức cần phản ứng
+### Step 2 — Triage Required Response Speed
 
-| Loại | Cách ưu tiên xem xét |
-|---|---|
-| **Sự cố đang gây mất dữ liệu, lỗi nghiêm trọng hoặc rủi ro an toàn** | Kích hoạt cách ứng phó theo chính sách, xử lý ngay với người có trách nhiệm và ghi lại tác động |
-| **Thay đổi bắt buộc có thời hạn bên ngoài** | Xác minh ràng buộc, hạn và trách nhiệm; nêu rõ việc nào phải dịch chuyển |
-| **Phản hồi làm thay đổi giả thuyết về sản phẩm** | So với Product Goal, cân nhắc điều chỉnh backlog hoặc phạm vi thử nghiệm |
-| **Ý tưởng hữu ích nhưng chưa cấp bách** | Đưa vào Product Backlog, bổ sung bằng chứng và sắp xếp thứ tự thích hợp |
-| **Chi tiết triển khai kỹ thuật** | Developers trao đổi và điều chỉnh trong phạm vi trách nhiệm, miễn đạt tiêu chí và chuẩn chất lượng |
+| Category | Prioritization Approach |
+| --- | --- |
+| **Incident causing data loss, critical failure, or safety risk** | Trigger policy-aligned incident response, act immediately with owners, log impact |
+| **Mandatory change with external deadline** | Verify constraints, deadline, and owners; clarify what other work must shift |
+| **Feedback altering product hypotheses** | Compare with Product Goal, consider adjusting backlog or experiment scope |
+| **Useful but non-urgent idea** | Add to Product Backlog, gather supporting evidence, order appropriately |
+| **Technical implementation detail** | Developers discuss and adapt within their scope while meeting criteria and quality bars |
 
-Phân loại để **chọn nhịp phản ứng**, không để loại bỏ ý kiến của bất kỳ bên nào. Mức khẩn cấp phải có căn cứ; nếu mọi yêu cầu đều được gắn “khẩn”, nhóm sẽ mất khả năng bảo vệ công việc đang diễn ra.
+Triaging sets **response cadence**, not excuses to dismiss stakeholders. Urgency must be justified; if everything gets tagged “urgent,” the team loses its ability to protect active work.
 
-### Bước 3 — Liên hệ với mục tiêu và giả định
+### Step 3 — Connect to Goals and Assumptions
 
-Hỏi:
+Ask:
 
-1. Yêu cầu giúp đạt **Product Goal**, mục tiêu người dùng hoặc nghĩa vụ nào?
-2. Có liên quan **Sprint Goal** hay chính sách luồng hiện tại không?
-3. Nếu không làm lúc này, hậu quả và chi phí cơ hội là gì?
-4. Dữ liệu mới có đủ để đổi quyết định trước đây, hay cần thử nghiệm nhỏ?
+1. Which **Product Goal**, user goal, or mandatory obligation does this serve?
+2. Does it relate to the current **Sprint Goal** or flow policy?
+3. If deferred for now, what are the real consequences and opportunity cost?
+4. Is the new data strong enough to reverse an earlier decision, or should we run a small experiment?
 
-Không phải yêu cầu nào không liên quan Sprint Goal cũng bị từ chối. Yêu cầu ấy có thể có giá trị lớn cho Product Backlog, cho kế hoạch sau hoặc cho hoạt động khám phá độc lập. Việc xác định **điểm phù hợp trong dòng công việc** giúp tránh chen ngang tùy hứng.
+Not every request outside the Sprint Goal is rejected. It may hold huge value for the Product Backlog, next plan, or separate discovery. Finding **the right spot in the workflow** prevents arbitrary interruptions.
 
-### Bước 4 — Cân nhắc phương án và đánh đổi
+### Step 4 — Weigh Options and Trade-Offs
 
-Đừng chỉ hỏi “Có làm hay không?”. Một quyết định tốt thường cân nhắc ít nhất các lựa chọn:
+Never ask only “Do we do it or not?” Sound decisions usually compare at least these options:
 
-- **Thực hiện ngay** và thay đổi các hạng mục đang làm với tác động được công khai.
-- **Giải quyết một lát cắt nhỏ** đủ giảm rủi ro hoặc kiểm chứng giả định.
-- **Đưa vào backlog** để làm rõ và sắp xếp thứ tự sau.
-- **Chưa thực hiện** vì bằng chứng, lợi ích hoặc tính khả thi chưa đủ.
+- **Do it now** and adapt active work with openly communicated impact.
+- **Tackle a small slice** enough to cut risk or test an assumption.
+- **Place in the backlog** to refine and order later.
+- **Decline for now** due to insufficient evidence, benefit, or feasibility.
 
-Xem giá trị, mức khẩn, rủi ro, phụ thuộc, năng lực nhóm, cơ hội học hỏi và **công việc buộc phải lùi hoặc bỏ**. Ước lượng vừa đủ để quyết định; không phải mọi đề xuất đều cần một dự án nghiên cứu lớn.
+Weigh value, urgency, risk, dependencies, capacity, learning potential, and **what must be delayed or dropped**. Estimate just enough to decide; not every proposal warrants a major research project.
 
-### Bước 5 — Xác nhận quyết định và trách nhiệm
+### Step 5 — Confirm Decision and Accountability
 
-Đối với **Product Backlog**, Product Owner chịu trách nhiệm tối đa hóa giá trị sản phẩm và quản lý hiệu quả Product Backlog trong Scrum; các bên liên quan đóng góp thông tin. Developers chịu trách nhiệm lập kế hoạch thực hiện và chất lượng công việc trong phạm vi của họ.
+For the **Product Backlog**, the Product Owner is accountable for maximizing product value and effective Product Backlog management in Scrum; stakeholders contribute input. Developers are accountable for execution planning and work quality within their scope.
 
-Với thay đổi liên quan an toàn, hợp đồng, dữ liệu hoặc quy định, có thể có người/phòng ban khác cần tham vấn hoặc chấp thuận theo chính sách hiện hành. **Không tự coi Product Owner là người được phép miễn trừ mọi ràng buộc.**
+For changes touching safety, contracts, data, or regulations, other owners or departments may need consultation or sign-off per policy. **Never assume the Product Owner can unilaterally waive mandatory constraints.**
 
-Quyết định nên ghi tối thiểu **lựa chọn, lý do, người chịu trách nhiệm, thời điểm và tác động lên kế hoạch/cam kết**.
+Record at minimum **choice made, rationale, accountable owner, timestamp, and impact on plans/commitments**.
 
-### Bước 6 — Cập nhật những nơi thực sự chịu ảnh hưởng
+### Step 6 — Update Only Affected Artifacts
 
-Tùy trường hợp, cập nhật:
+Depending on the case, update:
 
-- Thứ tự và nội dung **Product Backlog**.
-- **Sprint Backlog** hoặc chính sách Kanban để phản ánh việc thay đổi thứ tự, phạm vi hay công việc đang thực hiện.
-- **User story và acceptance criteria**, ví dụ bình thường, trường hợp biên và lỗi.
-- **Kiểm thử**, mã nguồn, tài liệu tích hợp và vận hành liên quan.
-- **Bản ghi quyết định** nếu thay đổi giải pháp hoặc ràng buộc có tác động đáng kể.
+- **Product Backlog** order and content.
+- **Sprint Backlog** or Kanban policies to reflect shifted priorities, scope, or active work.
+- **User story and acceptance criteria**, normal examples, boundaries, and errors.
+- **Tests**, code, and relevant integration or operational docs.
+- **Decision log** if changing solutions or constraints carries major impact.
 
-Không nhất thiết lập lại mọi tài liệu từ đầu. Điều cốt yếu là **không để acceptance criteria đang áp dụng khác với cách code và test được thực hiện mà không có lý do giải thích được**.
+Do not rewrite every document from scratch. What is essential is **never letting active acceptance criteria diverge from implemented code and tests without an explainable reason**.
 
-### Bước 7 — Kiểm chứng Increment và xem lại outcome
+### Step 7 — Verify the Increment and Revisit Outcomes
 
-Sau khi thực hiện, cần xác nhận:
+After implementation, confirm:
 
-- Phần đã giao **đạt Definition of Done** và những ràng buộc chất lượng áp dụng.
-- Hành vi mới đáp ứng acceptance criteria đã thống nhất.
-- Không phá vỡ các hành vi cần duy trì, đặc biệt với luồng an toàn và nghiệp vụ quan trọng.
-- Dữ liệu sau phát hành có xác nhận giả thuyết ban đầu không, có tác dụng phụ không?
+- Delivered work **meets Definition of Done** and applicable quality constraints.
+- New behavior satisfies agreed acceptance criteria.
+- Existing required behavior did not regress, especially critical safety and business flows.
+- Post-release data validates the original hypothesis without harmful side effects.
 
-Nếu kết quả không đạt, tiếp tục học và cập nhật quyết định thay vì chỉ kết luận “ticket đã Done”.
+If outcomes fall short, keep learning and updating decisions rather than declaring “ticket is Done.”
 
-## 6. Mẫu ghi quyết định ngắn, dễ sử dụng lại
+## 6. Short, Reusable Decision Log Template
 
-Không cần viết một biên bản dài cho mọi thay đổi. Với quyết định quan trọng, một **decision log/decision record** có thể gói trong một thẻ hoặc trang ngắn:
+You do not need lengthy minutes for every tweak. For significant decisions, a **decision log / decision record** fits onto one short card or page:
 
 ~~~markdown
-## DEC-017 — Ưu tiên ổn định xác thực email
+## DEC-017 — Prioritize Stabilizing Email Verification
 
-- Ngày: 2026-11-23 (ví dụ minh họa)
-- Trạng thái: Đã chọn, chờ kiểm chứng kết quả
-- Người chịu trách nhiệm quyết định: Product Owner
-- Mục tiêu liên quan: PG-01 — Người đăng ký mới kích hoạt thành công
-- Tín hiệu: OBS-08 — Email xác thực đến chậm ở một số trường hợp
-- Vấn đề: Người dùng bỏ dở trước khi kích hoạt; nguyên nhân chưa rõ đủ
-- Lựa chọn đã xem xét:
-  1. Làm social login ngay trong Sprint
-  2. Sửa luồng gửi lại email và đo kết quả
-  3. Không đổi phạm vi hiện tại
-- Quyết định: Chọn (2); đưa social login vào backlog để làm rõ giá trị
-- Lý do: Phù hợp Sprint Goal; xử lý tín hiệu đang cản luồng chính
-- Đánh đổi: Hoãn đánh giá social login; giảm một phần UI thứ yếu
-- Tiêu chí kiểm chứng: PBI-184, AC-1..AC-3, TEST-184
-- Theo dõi: Tỷ lệ kích hoạt, lỗi gửi lại, phản hồi hỗ trợ
-- Điểm xem lại: Sau khi có dữ liệu sử dụng đủ cho quyết định tiếp
-- Liên kết: PBI-184, PR-245, tài liệu vận hành liên quan
+- Date: 2026-11-23 (illustrative example)
+- Status: Selected, awaiting outcome verification
+- Accountable decision maker: Product Owner
+- Related goal: PG-01 — New registrants activate successfully
+- Signal: OBS-08 — Verification emails arrive slowly in some cases
+- Problem: Users abandon before activating; root cause not yet fully clear
+- Options considered:
+  1. Build social login immediately in this Sprint
+  2. Fix email resend flow and measure outcome
+  3. Keep current scope unchanged
+- Decision: Choose (2); move social login to backlog to clarify value
+- Rationale: Aligns with Sprint Goal; tackles signal blocking main flow
+- Trade-offs: Defer social login evaluation; trim secondary UI polish
+- Verification criteria: PBI-184, AC-1..AC-3, TEST-184
+- Monitoring: Activation rate, resend errors, support feedback
+- Review point: Once sufficient usage data arrives for next decision
+- Links: PBI-184, PR-245, related ops docs
 ~~~
 
-Các mã và ngày trong mẫu đều **minh họa**. Nhóm có thể chỉ giữ 5–7 trường nếu phần còn lại đã nằm trong issue tracker. Quan trọng nhất là ai đọc lại cũng có thể hiểu: **quyết định nào được đưa ra, trên căn cứ nào và khi nào cần xem lại**.
+IDs and dates in the template are **illustrative**. A team may keep only 5–7 fields if the rest lives in the issue tracker. What matters is that any reader can tell **what was decided, on what grounds, and when to revisit**.
 
-### 6.1. Quyết định có thể thay đổi nhưng lịch sử phải hiểu được
+### 6.1. Decisions Can Change, Yet History Must Stay Readable
 
-Khi bằng chứng mới xuất hiện, **không âm thầm sửa quyết định cũ thành điều hiện tại** khiến người đọc tưởng nhóm đã luôn biết trước kết quả. Có thể:
+When new evidence arrives, **do not silently overwrite an old decision with the new one** as if the team always knew. Instead:
 
-- Đánh dấu quyết định cũ là **“được thay thế”** và liên kết tới bản mới.
-- Ghi ngắn **bằng chứng mới** khiến nhóm đổi hướng.
-- Cập nhật PBI, tiêu chí chấp nhận và kiểm thử liên quan.
+- Mark the old record as **“superseded”** and link to the new record.
+- Briefly note the **new evidence** prompting the pivot.
+- Update related PBIs, acceptance criteria, and tests.
 
-Ví dụ: DEC-017 ưu tiên email. Sau khi quan sát đủ, nhóm phát hiện người dùng ở một phân khúc có thể không truy cập email trong thời gian cần thiết; quyết định mới có thể ưu tiên một phương thức xác minh khác. Cả hai quyết định đều có thể **hợp lý ở thời điểm của mình** khi điều kiện và bằng chứng khác nhau.
+Example: DEC-017 prioritized email. After gathering enough data, the team finds a user segment lacks timely email access; a new decision prioritizes an alternative verification method. Both decisions can be **sound in their own time** under differing conditions and evidence.
 
-### 6.2. Phân biệt bản ghi quyết định sản phẩm và kiến trúc
+### 6.2. Distinguishing Product vs. Architectural Decision Records
 
-Nếu thay đổi ảnh hưởng giao diện, hành vi người dùng và ưu tiên sản phẩm, quyết định thường liên kết trực tiếp PBI và outcome. Nếu thay đổi liên quan **kiến trúc lâu dài** (chẳng hạn chuyển nền tảng xử lý sự kiện), một **Architecture Decision Record (ADR)** có thể ghi thêm bối cảnh kỹ thuật, phương án, ràng buộc, hệ quả và cách di chuyển.
+If a change affects UI, user behavior, and product priorities, decisions usually link straight to PBIs and outcomes. If a change involves **long-lived architecture** (e.g., migrating an event platform), an **Architecture Decision Record (ADR)** captures technical context, options, constraints, consequences, and migration path.
 
-Không ép mọi câu hỏi nhỏ thành ADR. Cũng không để một quyết định kiến trúc có hệ quả nhiều năm chỉ nằm trong tin nhắn cá nhân.
+Do not force every minor question into an ADR. Nor leave multi-year architectural choices buried in private chat messages.
 
-## 7. Quản lý thay đổi trong Scrum: mục tiêu ổn định, phạm vi được học thêm
+## 7. Managing Change in Scrum: Stable Goals, Adaptive Scope
 
-Scrum dựa trên **minh bạch, kiểm tra và thích ứng**. Product Backlog là danh sách công việc của sản phẩm được cập nhật khi nhóm hiểu biết hơn. Sprint Backlog gồm Sprint Goal, các PBI được chọn và kế hoạch thực hiện; kế hoạch được Developers điều chỉnh khi học thêm.
+Scrum rests on **transparency, inspection, and adaptation**. The Product Backlog is an emergent list updated as understanding grows. The Sprint Backlog holds the Sprint Goal, selected PBIs, and an actionable plan; Developers adapt the plan as they learn.
 
-### 7.1. Ba điểm cần phân biệt
+### 7.1. Three Elements to Distinguish
 
-| Thành phần | Mức độ ổn định và cơ chế điều chỉnh | Ý nghĩa khi yêu cầu đổi |
-|---|---|---|
-| **Product Goal** | Mục tiêu dài hơn giúp định hướng Product Backlog; được xem xét khi bối cảnh thay đổi quan trọng | Đặt câu hỏi thay đổi có phục vụ kết quả sản phẩm không |
-| **Sprint Goal** | Mục tiêu duy nhất của Sprint, tạo tính tập trung | Không chấp nhận thay đổi làm nguy hại Sprint Goal khi Sprint đang diễn ra |
-| **Phạm vi chi tiết/Sprint Backlog** | Có thể làm rõ, cập nhật và thương lượng khi hiểu biết tăng | Developers cùng Product Owner có thể thương lượng phạm vi mà vẫn bảo vệ Sprint Goal |
+| Element | Stability and Adjustment Mechanism | Meaning When Requirements Change |
+| --- | --- | --- |
+| **Product Goal** | Longer-term objective guiding the Product Backlog; revisited on major context shifts | Ask whether the change serves the product outcome |
+| **Sprint Goal** | Single objective for the Sprint, creating focus | Never accept changes that endanger the Sprint Goal mid-Sprint |
+| **Detailed scope / Sprint Backlog** | Clarified, updated, and negotiated as learning grows | Developers and Product Owner negotiate scope while protecting the Sprint Goal |
 
-Theo Scrum Guide, **không đưa ra thay đổi gây nguy hại Sprint Goal và chất lượng không được suy giảm**. Nếu Sprint Goal trở nên lỗi thời, **Product Owner có quyền hủy Sprint**. Đây là cơ chế dành cho thay đổi bối cảnh thực sự, không phải cách xử lý mọi yêu cầu chen ngang.
+Per the Scrum Guide, **no changes are made that would endanger the Sprint Goal and quality does not decrease**. If the Sprint Goal becomes obsolete, **the Product Owner has the authority to cancel the Sprint**. That mechanism is for genuine context shifts, not routine interruption handling.
 
-Trong Sprint, một yêu cầu mới nên được xét theo mục tiêu. Ví dụ sửa lỗi gửi email có thể giúp đạt Sprint Goal; thêm social login có thể làm mất tập trung nếu chưa chứng minh nó cần thiết cho kết quả hiện tại.
+Mid-Sprint, evaluate new requests against the goal. Fixing an email-sending bug may support the Sprint Goal; adding social login likely fractures focus unless proven essential for the current objective.
 
-### 7.2. Trao đổi trong các sự kiện Scrum
+### 7.2. Discussions Across Scrum Events
 
-- **Sprint Planning:** dùng phản hồi và các quyết định ưu tiên để xác định vì sao Sprint có giá trị, lựa chọn công việc và lập kế hoạch đạt Sprint Goal.
-- **Daily Scrum:** Developers kiểm tra tiến độ tới Sprint Goal, nhận diện điểm bị chặn và điều chỉnh kế hoạch. Không biến sự kiện thành buổi xin phép mọi thay đổi kỹ thuật.
-- **Sprint Review:** cùng bên liên quan kiểm tra Increment và bối cảnh hiện tại; thông tin mới có thể dẫn đến điều chỉnh Product Backlog.
-- **Sprint Retrospective:** kiểm tra hiệu quả cách phối hợp, gồm cách yêu cầu mới đến nhóm, thời gian chờ quyết định và tác động của việc đổi ưu tiên; chọn cải tiến có thể thực hiện.
+- **Sprint Planning:** use feedback and priority decisions to define why the Sprint is valuable, pick work, and plan how to achieve the Sprint Goal.
+- **Daily Scrum:** Developers inspect progress toward the Sprint Goal, spot blockers, and adapt their plan. Do not turn it into a permission gate for every technical adjustment.
+- **Sprint Review:** inspect the Increment and current context with stakeholders; new insights can lead to Product Backlog adaptations.
+- **Sprint Retrospective:** inspect collaboration effectiveness, including how new requests arrive, decision wait times, and priority-shift impacts; pick actionable improvements.
 
-Ghi chú: **Backlog refinement** có thể diễn ra thường xuyên để làm rõ và chia nhỏ PBI, nhưng không phải một sự kiện chính thức cố định trong Scrum Guide.
+Note: **Backlog refinement** can happen continuously to clarify and split PBIs, though it is not a fixed official Scrum event in the Scrum Guide.
 
-## 8. Quản lý thay đổi với Kanban và XP
+## 8. Managing Change with Kanban and XP
 
-### 8.1. Kanban: minh bạch tác động lên dòng công việc
+### 8.1. Kanban: Making Workflow Impact Visible
 
-Khi công việc đến liên tục, nhóm có thể dùng bảng:
+When work arrives continuously, teams can use a board:
 
 ~~~text
-Chưa ưu tiên -> Sẵn sàng -> Đang thực hiện -> Kiểm chứng -> Hoàn thành
-                    |            WIP            |
-                    +--- Việc bị chặn được hiển thị ---+
+Unprioritized -> Ready -> In Progress -> Verifying -> Done
+                   |          WIP         |
+                   +--- Blocked items shown ---+
 ~~~
 
-Tên cột và mức WIP là **thỏa thuận tùy ngữ cảnh**, không phải mẫu bắt buộc. Khi một yêu cầu gấp xuất hiện, hỏi:
+Column names and WIP limits are **context-specific agreements**, not mandatory templates. When an urgent request arrives, ask:
 
-1. Có thực sự cần ưu tiên vượt các công việc hiện tại không?
-2. Nếu nhận ngay, **việc nào phải dừng/chờ** và ai cần biết?
-3. Việc đang xử lý bị chặn do thiếu quyết định nào?
-4. Chính sách xử lý việc khẩn có được ghi rõ và áp dụng nhất quán không?
+1. Does this genuinely need to jump ahead of active work?
+2. If pulled immediately, **what must pause or wait**, and who needs to know?
+3. Which active items are blocked waiting on decisions?
+4. Is the expedited-work policy clearly documented and applied consistently?
 
-Kanban có thể giúp đo **WIP, cycle time, throughput và work item age**. Một thay đổi ưu tiên tưởng là “nhanh” nhưng khiến nhiều việc già đi hoặc tăng chuyển ngữ cảnh cần được nhìn thấy. Không dùng số việc hoàn thành làm tiêu chí duy nhất để ép nhóm nhận thêm yêu cầu.
+Kanban helps measure **WIP, cycle time, throughput, and work item age**. A supposedly “quick” priority swap that ages multiple other items or spikes context-switching becomes visible. Never use completed-item count alone to pressure the team into taking more requests.
 
-### 8.2. XP: thay đổi yêu cầu nhưng vẫn bảo vệ hành vi
+### 8.2. XP: Changing Requirements While Protecting Behavior
 
-Thay đổi yêu cầu thường dẫn đến thay đổi code. Các thực hành của **Extreme Programming (XP)** giúp giảm chi phí và rủi ro:
+Requirement changes usually trigger code changes. **Extreme Programming (XP)** practices lower cost and risk:
 
-- **Kiểm thử hành vi và TDD khi phù hợp:** thể hiện quy tắc mới qua ví dụ kiểm chứng được.
-- **Continuous Integration:** phát hiện nhanh xung đột và hồi quy khi nhiều thay đổi được tích hợp.
-- **Refactoring:** giữ cấu trúc mã dễ sửa mà không vô tình đổi hành vi còn hợp lệ.
-- **Pair programming/code review:** chia sẻ cách hiểu và làm rõ ranh giới nghiệp vụ/thiết kế.
-- **Phát hành từng phần và quan sát:** giới hạn ảnh hưởng của thay đổi khi hệ thống hỗ trợ.
+- **Behavioral tests and TDD where helpful:** express new rules via verifiable examples.
+- **Continuous Integration:** spot conflicts and regressions quickly as changes merge.
+- **Refactoring:** keep code easy to modify without accidentally breaking still-valid behavior.
+- **Pair programming / code review:** share understanding and clarify business/design boundaries.
+- **Incremental release and observation:** limit change blast radius where the system supports it.
 
-Không phải cứ có nhiều kiểm thử tự động là đã xác nhận **giá trị sản phẩm**. Kiểm thử kỹ thuật xác nhận hệ thống hoạt động theo quy tắc; số liệu và phản hồi sau phát hành giúp kiểm tra quy tắc đó có giải quyết đúng vấn đề người dùng hay không.
+Lots of automated tests alone do not confirm **product value**. Technical tests confirm rules execute as specified; post-release metrics and feedback confirm those rules actually solve user problems.
 
-## 9. Tình huống xuyên suốt: yêu cầu mới xuất hiện giữa Sprint
+## 9. End-to-End Scenario: A New Request Arrives Mid-Sprint
 
-### 9.1. Bối cảnh trước thay đổi
+### 9.1. Context Before Change
 
-Một nhóm đang phát triển nền tảng học trực tuyến. **Product Goal** hiện tại là giúp người học mới kích hoạt tài khoản và bắt đầu bài học đầu tiên dễ dàng. Trong Sprint hai tuần, **Sprint Goal** là:
+A team is building an online learning platform. The current **Product Goal** is helping new learners activate accounts and start their first lesson smoothly. In a two-week Sprint, the **Sprint Goal** is:
 
-> “Người đăng ký mới có thể xác thực email theo một luồng rõ ràng, tin cậy và biết cách xử lý khi chưa nhận được thư.”
+> “New registrants can verify their email through a clear, reliable flow and know what to do if the email has not arrived.”
 
-Các PBI liên quan đang gồm: hiển thị trạng thái xác thực, gửi lại email có kiểm soát và thông báo lỗi dễ hiểu. Nhóm đã thống nhất Definition of Done cho kiểm thử, an toàn và khả năng vận hành.
+Related PBIs include showing verification status, rate-limited email resend, and clear error messages. The team has an agreed Definition of Done covering tests, security, and operability.
 
-Giữa Sprint xuất hiện **hai tín hiệu**:
+Mid-Sprint, **two signals** arrive:
 
-- **Tín hiệu A:** bộ phận hỗ trợ đưa ra các trường hợp email xác thực đến muộn hoặc gửi lại gây nhầm lẫn.
-- **Tín hiệu B:** bộ phận kinh doanh đề xuất thêm đăng nhập bằng mạng xã hội vì một khách hàng doanh nghiệp quan tâm.
+- **Signal A:** support shares cases of late verification emails or confusing duplicate resends.
+- **Signal B:** sales asks to add social login because an enterprise prospect expressed interest.
 
-Hai tín hiệu đều đáng nghe, nhưng **không đương nhiên trở thành công việc ngay trong Sprint**.
+Both signals deserve a hearing, yet **neither automatically becomes work inside the current Sprint**.
 
-### 9.2. Phân tích và lựa chọn
+### 9.2. Analysis and Options
 
-| Phương án | Liên hệ mục tiêu | Tác động/rủi ro | Đề xuất |
-|---|---|---|---|
-| Giữ nguyên mọi chi tiết kế hoạch, bỏ qua phản hồi A | Giữ danh sách ban đầu nhưng có thể bỏ qua vấn đề trực tiếp | Rủi ro giao chức năng vẫn gây khó khăn | Không ưu tiên |
-| Làm social login ngay vì có đề xuất B | Có thể có giá trị cho sản phẩm về sau; hiện chưa rõ tác động lên Sprint Goal | Thêm tích hợp, an toàn, kiểm thử, phụ thuộc và chuyển ngữ cảnh | Làm rõ nhu cầu, đưa vào Product Backlog |
-| Làm rõ A và điều chỉnh luồng gửi lại email trong phạm vi Sprint Goal | Gắn trực tiếp với kết quả hiện tại | Cần cập nhật tiêu chí và kiểm thử; có thể giảm một phần UI phụ | **Ưu tiên sau khi kiểm tra mức ảnh hưởng** |
-| Dừng Sprint để thay toàn bộ hướng đi | Chỉ cần cân nhắc khi Sprint Goal thực sự lỗi thời | Gián đoạn lớn; hiện không có bằng chứng như vậy | Chưa có căn cứ |
+| Option | Link to Goal | Impact / Risk | Recommendation |
+| --- | --- | --- | --- |
+| Keep every plan detail untouched, ignore Signal A | Sticks to initial list but ignores a direct user blocker | Risk shipping a feature that still frustrates users | Do not choose |
+| Build social login immediately due to Signal B | Potentially valuable long-term; unclear alignment with Sprint Goal | Adds integration, security, tests, dependencies, and context switching | Clarify need, place in Product Backlog |
+| Clarify A and adjust resend flow within Sprint Goal | Directly serves current outcome | Requires updating criteria and tests; may trim secondary UI | **Prioritize after checking impact** |
+| Cancel Sprint to pivot entirely | Warranted only if Sprint Goal is genuinely obsolete | Severe disruption; no evidence supporting obsolescence | Unwarranted |
 
-**Quyết định minh họa:** Product Owner và Developers trao đổi, chọn kiểm tra và xử lý những trường hợp gửi lại email ảnh hưởng Sprint Goal. Nhóm thương lượng phạm vi một phần giao diện thứ yếu để bảo đảm đủ công kiểm thử tích hợp. Product Owner đưa ý tưởng social login vào Product Backlog để xác định giá trị, ràng buộc và thời điểm ưu tiên phù hợp.
+**Illustrative decision:** Product Owner and Developers collaborate, choosing to investigate and handle resend edge cases threatening the Sprint Goal. They negotiate trimming minor UI polish to protect time for integration testing. The Product Owner places social login in the Product Backlog to validate value, constraints, and future priority.
 
-### 9.3. Cập nhật user story và acceptance criteria
+### 9.3. Updating User Story and Acceptance Criteria
 
-**User story đã làm rõ:**
+**Clarified user story:**
 
-> Là người vừa đăng ký tài khoản, tôi muốn biết phải làm gì nếu chưa nhận được email xác thực để có thể hoàn tất kích hoạt mà không bị gửi những liên kết gây nhầm lẫn.
+> As someone who just registered an account, I want to know what to do if my verification email has not arrived so that I can finish activation without receiving confusing duplicate links.
 
-**Ví dụ tiêu chí chấp nhận sau trao đổi:**
+**Example acceptance criteria after discussion:**
 
 ~~~gherkin
-Tính năng: Gửi lại email xác thực có kiểm soát
+Feature: Controlled verification email resend
 
-Kịch bản: Người dùng chưa xác thực yêu cầu gửi lại
-  Cho trước tài khoản đang ở trạng thái chưa xác thực
-  Và người dùng đủ điều kiện gửi lại theo chính sách hiện hành
-  Khi người dùng yêu cầu gửi lại email xác thực
-  Thì hệ thống xác nhận đã tiếp nhận yêu cầu theo cách không tiết lộ dữ liệu nhạy cảm
-  Và lưu kết quả xử lý để có thể theo dõi lỗi
+Scenario: Unverified user requests a resend
+  Given the account is in unverified status
+  And the user is eligible to resend per current policy
+  When the user requests a verification email resend
+  Then the system confirms the request was accepted without leaking sensitive data
+  And records processing outcomes for error monitoring
 
-Kịch bản: Yêu cầu gửi liên tiếp vượt giới hạn
-  Cho trước người dùng đã vượt giới hạn gửi lại theo chính sách hiện hành
-  Khi người dùng tiếp tục yêu cầu gửi
-  Thì hệ thống không thực hiện gửi không giới hạn
-  Và hiển thị hướng dẫn phù hợp mà không tiết lộ thông tin bảo mật
+Scenario: Consecutive requests exceed limit
+  Given the user has exceeded the resend limit per current policy
+  When the user requests another resend
+  Then the system does not send unlimited emails
+  And displays appropriate guidance without revealing security internals
 
-Kịch bản: Tài khoản đã xác thực
-  Cho trước tài khoản đã được xác thực thành công
-  Khi có yêu cầu gửi lại liên kết xác thực
-  Thì hệ thống không cấp một luồng xác thực mới không cần thiết
-  Và hiển thị trạng thái tài khoản phù hợp
+Scenario: Account already verified
+  Given the account has already been verified
+  When a verification link resend is requested
+  Then the system does not issue an unnecessary new verification flow
+  And displays the appropriate account status
 
-Kịch bản: Dịch vụ gửi gặp lỗi
-  Cho trước hệ thống gửi email gặp lỗi tạm thời
-  Khi một yêu cầu gửi lại được xử lý
-  Thì hệ thống ghi nhận lỗi và xử lý theo chính sách thử lại
-  Và không báo thành công đã gửi khi chưa có bằng chứng tương ứng
+Scenario: Email delivery service fails
+  Given the email delivery service experiences a temporary failure
+  When a resend request is processed
+  Then the system logs the failure and follows the retry policy
+  And does not claim the email was sent without corresponding evidence
 ~~~
 
-Các giới hạn gửi, chính sách hiệu lực của token, khả năng kiểm chứng và thông điệp lỗi phải được thống nhất theo yêu cầu an toàn thực tế. Đừng tự đưa giá trị cụ thể như “gửi tối đa ba lần trong một giờ” nếu nhóm chưa xác minh ràng buộc nghiệp vụ và bảo mật.
+Sending limits, token expiration policies, testability, and error copy must align with real security rules. Never hardcode specific numbers like “max three resends per hour” unless business and security constraints were verified.
 
-### 9.4. Ghi dấu vết trước/sau
+### 9.4. Recording Before/After Traceability
 
-| Câu hỏi truy vết | Trước khi có phản hồi | Sau quyết định |
-|---|---|---|
-| **Mục tiêu** | Người mới xác thực email tin cậy | **Giữ nguyên** |
-| **Thông tin mới** | Chưa có ví dụ chi tiết về lỗi gửi lại | Bổ sung tín hiệu A và trường hợp tái hiện |
-| **Phạm vi** | Luồng hiển thị, gửi lại cơ bản, thông báo lỗi | Làm rõ xử lý trùng, quá giới hạn và thất bại; hoãn UI phụ |
-| **Đề xuất khác** | Chưa có social login trong Sprint | Ghi tín hiệu B, lưu ở Product Backlog để nghiên cứu |
-| **Acceptance criteria** | Chưa mô tả rõ trạng thái lỗi và gửi lặp | Bổ sung trường hợp biên và cách phản hồi phù hợp |
-| **Kiểm thử** | Chủ yếu luồng thành công | Thêm kiểm thử gửi lặp, tài khoản đã xác thực, lỗi dịch vụ |
-| **Quyết định** | Kế hoạch Sprint trước khi nhận phản hồi | Ghi người quyết định, lý do, tác động, liên kết PBI/test |
-| **Bằng chứng kết quả** | Chưa có dữ liệu sau thay đổi | Dự kiến đo tỷ lệ xác thực, lỗi gửi lại, phản hồi hỗ trợ |
+| Traceability Question | Before Feedback | After Decision |
+| --- | --- | --- |
+| **Goal** | New users verify email reliably | **Unchanged** |
+| **New info** | Lacked concrete resend failure examples | Added Signal A and reproduction cases |
+| **Scope** | Display flow, basic resend, error messages | Clarified duplicate handling, rate limits, failures; deferred secondary UI |
+| **Other proposal** | No social login in Sprint | Logged Signal B, placed in Product Backlog for discovery |
+| **Acceptance criteria** | Vague on error states and repeated sends | Added boundaries and appropriate feedback |
+| **Testing** | Mostly happy-path checks | Added tests for retries, verified accounts, service errors |
+| **Decision** | Pre-feedback Sprint plan | Recorded decision maker, rationale, impact, PBI/test links |
+| **Outcome evidence** | No post-change data yet | Plan to track verification rate, resend errors, support volume |
 
-### 9.5. Kiểm tra kết quả sau phát hành
+### 9.5. Checking Outcomes Post-Release
 
-Nhóm không kết luận thành công chỉ vì nút “Gửi lại” hoạt động. Cần quan sát, chẳng hạn:
+The team does not declare success merely because the “Resend” button works. Monitor metrics such as:
 
-- Tỷ lệ tài khoản mới kích hoạt trong khoảng thời gian được định nghĩa nhất quán.
-- Tỷ lệ lỗi khi gửi lại, số yêu cầu gửi lặp và tín hiệu lạm dụng.
-- Số yêu cầu hỗ trợ liên quan email xác thực, có phân biệt thời gian và lượng người dùng.
-- Lỗi nghiêm trọng phát sinh, độ ổn định dịch vụ gửi và phản hồi thực tế.
+- Share of new accounts activating within a consistently defined timeframe.
+- Resend error rates, repeat requests, and abuse signals.
+- Support tickets related to verification emails, normalized by time and user volume.
+- Critical defects, delivery service stability, and real user feedback.
 
-Nếu số liệu tốt lên, nhóm có thêm bằng chứng giữ hoặc mở rộng giải pháp. Nếu lỗi gửi ít hơn nhưng tỷ lệ kích hoạt không thay đổi, có thể phải xem lại giả thuyết về nguyên nhân bỏ dở và khám phá các bước khác của luồng đăng ký.
+If numbers improve, the team gains evidence to keep or expand the solution. If send errors drop yet activation rates stay flat, revisit hypotheses around drop-off causes and inspect other registration steps.
 
-**Điều học được:** dấu vết là một chuỗi giải thích được từ **tín hiệu → mục tiêu → quyết định → hành vi → bằng chứng**, không chỉ là lịch sử chỉnh sửa ticket.
+**Lesson learned:** traceability is an explainable chain from **signal → goal → decision → behavior → evidence**, not merely a ticket edit log.
 
-## 10. Tránh hai cực đoan: thay đổi tùy hứng và quản trị quá nặng
+## 10. Avoiding Two Extremes: Chaotic Change vs. Heavy Bureaucracy
 
-| Cực đoan | Dấu hiệu | Hệ quả | Cách điều chỉnh |
-|---|---|---|---|
-| **Thay đổi tùy hứng** | Yêu cầu chen thẳng vào việc đang làm qua tin nhắn cá nhân | WIP tăng, thiếu ưu tiên, không ai biết vì sao phạm vi đổi | Tạo nguồn công việc chung và quyết định ưu tiên minh bạch |
-| **Đóng băng yêu cầu** | Thông tin mới quan trọng bị bỏ qua vì “đã chốt tài liệu” | Giao đúng đặc tả cũ nhưng sai nhu cầu hiện tại | Xem xét thay đổi theo bằng chứng và giá trị |
-| **Ghi chép quá ít** | Quyết định chỉ tồn tại trong cuộc gọi | Người vắng mặt hiểu khác nhau; lặp lại tranh luận | Tóm tắt lý do, người quyết định, tác động và liên kết tại nơi dễ tìm |
-| **Ghi chép quá nhiều** | Mọi sửa chữ đều yêu cầu nhiều biểu mẫu | Thời gian chờ tăng, tài liệu trùng và lỗi thời | Chọn mức dấu vết theo rủi ro và tác động |
-| **Ưu tiên theo quyền lực** | Người nói lớn nhất đưa mọi việc lên đầu | Mục tiêu và Product Backlog mất ý nghĩa | Yêu cầu nêu vấn đề, bằng chứng và đánh đổi |
-| **Đổi acceptance criteria sau khi xong để hợp thức hóa** | Tiêu chí được viết lại nhằm biến việc chưa đạt thành “Done” | Không còn căn cứ khách quan để đánh giá | Thảo luận thay đổi công khai, giữ lịch sử và kiểm chứng lại |
-| **Đổi mã nhưng bỏ cập nhật kiểm thử** | Hành vi mới không có trường hợp xác nhận | Lỗi hồi quy và hiểu lầm tái phát | Đồng bộ story, acceptance criteria và test liên quan |
-| **Coi mọi thay đổi là khẩn cấp** | Quy tắc ưu tiên bị vượt liên tục | Tắc nghẽn luồng, không thể dự báo | Làm rõ lớp dịch vụ/chính sách khẩn và hậu kiểm |
+| Extreme | Symptoms | Consequence | Fix |
+| --- | --- | --- | --- |
+| **Ad-hoc changes** | Requests dropped straight into active work via DMs | Rising WIP, unclear priority, nobody knows why scope shifted | Route through shared intake and transparent prioritization |
+| **Frozen requirements** | Crucial new info ignored because “the spec was signed off” | Ships exact old spec while missing real needs | Evaluate changes on evidence and value |
+| **Too little recording** | Decisions live only in calls | Absent teammates misunderstand; debates repeat | Summarize rationale, owner, impact, and links in a searchable spot |
+| **Excessive recording** | Every copy tweak needs multi-page forms | Long wait times, duplicated stale docs | Match trail depth to risk and impact |
+| **HIPPO prioritization** | Loudest or highest-ranking voice jumps the queue | Product goals and backlog lose meaning | Require problem statement, evidence, and trade-offs |
+| **Rewriting AC post-hoc to legitimize incomplete work** | Criteria altered to turn unfinished work into “Done” | Loss of objective evaluation baseline | Discuss changes openly, preserve history, re-verify |
+| **Changing code without updating tests** | New behavior lacks confirmation checks | Regressions and recurring misunderstandings | Keep stories, acceptance criteria, and tests synced |
+| **Treating every change as urgent** | Priority rules bypassed constantly | Workflow gridlock, zero predictability | Define service classes / expedite rules and review afterward |
 
-**Nguyên tắc thực hành:** thay đổi nhanh ở nơi có thể đảo ngược với rủi ro thấp; ghi nhận và kiểm chứng kỹ hơn ở nơi gây tác động lớn, khó đảo ngược hoặc cần tuân thủ ràng buộc cụ thể.
+**Practical principle:** change fast where easily reversible with low risk; record and verify more thoroughly where impact is high, reversal is hard, or specific compliance rules apply.
 
-## 11. Đo hiệu quả quản lý thay đổi
+## 11. Measuring Change Management Effectiveness
 
-Số change request được “đóng” không tự chứng minh rằng nhóm quản lý thay đổi tốt. Cần xem **độ rõ của quyết định, tác động lên dòng công việc, chất lượng và giá trị sản phẩm**.
+Closing lots of “change requests” does not prove a team manages change well. Examine **decision clarity, workflow impact, quality, and product value**.
 
-| Tín hiệu | Câu hỏi nó giúp trả lời | Cách dùng thận trọng |
-|---|---|---|
-| **Thời gian chờ quyết định** | Yêu cầu có đủ thông tin phải chờ bao lâu để biết sẽ làm gì? | Tách thời gian chờ thực sự khỏi thời gian cần nghiên cứu |
-| **Số/tuổi hạng mục bị chặn vì yêu cầu mơ hồ** | Nhóm có thường bị kẹt vì thiếu người quyết định hay tiêu chí? | Xem phân loại nguyên nhân, tránh quy lỗi cá nhân |
-| **WIP, cycle time, throughput** | Việc ưu tiên lại có khiến luồng nghẽn, chuyển ngữ cảnh nhiều không? | Giữ định nghĩa đo ổn định và xem đặc tính từng loại việc |
-| **Tần suất mở lại do hiểu sai yêu cầu** | Có bao nhiêu việc phải làm lại vì quyết định hoặc tiêu chí thiếu rõ? | Phân biệt làm lại do hiểu sai với thay đổi hợp lý nhờ phản hồi mới |
-| **Lỗi sau phát hành** | Việc đổi yêu cầu có kéo theo lỗi hồi quy hoặc rủi ro mới? | Cân nhắc độ nghiêm trọng, phạm vi và thời gian quan sát |
-| **Mức độ truy xuất quyết định** | Thành viên mới có tìm được vì sao một quy tắc tồn tại không? | Kiểm tra bằng một số quyết định quan trọng, không yêu cầu ghi mọi thao tác |
-| **Outcome sản phẩm** | Thay đổi có cải thiện vấn đề người dùng đã nêu không? | Xem số liệu trước/sau, phân khúc, yếu tố gây nhiễu và độ tin cậy |
-| **Mức gián đoạn Sprint Goal** | Các thay đổi có liên tục khiến nhóm mất mục tiêu không? | Không coi mọi thay đổi trong Sprint là sai; xem nguyên nhân và giá trị |
+| Signal | Question It Helps Answer | Careful Usage |
+| --- | --- | --- |
+| **Decision wait time** | How long does a well-formed request wait for a go/no-go decision? | Separate true waiting from necessary investigation time |
+| **Count / age of items blocked on vague requirements** | Does the team frequently stall for missing owners or criteria? | Analyze root causes; avoid blaming individuals |
+| **WIP, cycle time, throughput** | Does reprioritization cause bottlenecks and context switching? | Keep measurement definitions stable across work types |
+| **Reopen rate from misunderstood requirements** | How much rework arose from vague decisions or criteria? | Separate misunderstanding rework from valuable learning pivots |
+| **Post-release defects** | Did requirement shifts introduce regressions or new risks? | Weigh severity, blast radius, and observation window |
+| **Decision retrievability** | Can a new teammate find why a rule exists? | Spot-check key decisions rather than forcing logs for every click |
+| **Product outcome** | Did changes actually improve the stated user problem? | Inspect before/after, segments, confounders, and confidence |
+| **Sprint Goal disruption rate** | Do changes repeatedly derail team focus? | Do not label every mid-Sprint change wrong; inspect cause and value |
 
-### Một phép thử cải tiến quy trình
+### A Process Improvement Experiment
 
-**Quan sát:** nhóm phải hỏi lại quy tắc nghiệp vụ ở nhiều PBI; có những quyết định chỉ nằm trong tin nhắn riêng.
+**Observation:** the team has to re-ask business rules across many PBIs; several decisions exist only in private chats.
 
-**Giả thuyết:** với các PBI có ảnh hưởng nghiệp vụ cao, ghi ngắn **mục tiêu, người quyết định, hai trường hợp biên và liên kết đến kiểm thử** sẽ giảm thời gian chờ làm rõ và việc mở lại do hiểu sai.
+**Hypothesis:** for high-business-impact PBIs, recording a brief **goal, decision owner, two edge cases, and test links** will cut clarification waits and misunderstanding reopens.
 
-**Thử nghiệm:** áp dụng mẫu ghi nhẹ ở một số PBI trong hai vòng làm việc, không bắt tất cả yêu cầu nhỏ tạo hồ sơ mới.
+**Experiment:** apply the lightweight template to select PBIs across two cycles, without forcing extra forms on minor edits.
 
-**Đo:** thời gian chờ, số lần mở lại do tiêu chí mơ hồ, lỗi liên quan và thời gian nhóm tốn cho ghi chép.
+**Measure:** wait times, reopens from unclear criteria, related defects, and time spent documenting.
 
-**Đánh giá:** nếu thời gian ghi tăng nhưng không giảm việc hỏi lại hay lỗi, cần điều chỉnh mẫu hoặc cách làm; không tự mặc định thêm tài liệu sẽ có lợi.
+**Evaluate:** if documentation time climbs without lowering re-asking or defects, adjust the template or practice; never assume more docs automatically help.
 
-Thời lượng và số liệu ở đây là **gợi ý thiết kế thử nghiệm**, không phải tiêu chuẩn chung cho mọi nhóm.
+Durations and metrics here are **experiment design suggestions**, not universal standards for every team.
 
-## 12. Checklist thực hành khi nhận thay đổi
+## 12. Practical Checklist When Receiving a Change
 
-Dùng các câu hỏi sau trước khi đưa thay đổi vào phạm vi đang làm:
+Ask these before pulling a change into active work:
 
-1. **Vấn đề thật là gì?** Có ví dụ, tín hiệu hoặc bằng chứng nào; phần nào chỉ là giả định?
-2. **Liên quan mục tiêu nào?** Product Goal, Sprint Goal, outcome người dùng hoặc ràng buộc bắt buộc nào?
-3. **Mức khẩn cấp ra sao?** Nếu chưa làm ngay, hậu quả thực tế là gì?
-4. **Ai chịu trách nhiệm quyết định?** Những ai cần được tham vấn?
-5. **Các lựa chọn và đánh đổi là gì?** Việc nào phải hoãn, bỏ, chia nhỏ hoặc chuyển hướng?
-6. **Cần ghi gì để người đến sau hiểu được?** Lý do, ngày, trạng thái, liên kết PBI, quyết định bị thay thế?
-7. **Hành vi và kiểm thử thay đổi thế nào?** Acceptance criteria, Definition of Done và rủi ro hồi quy đã được xét chưa?
-8. **Khi nào xem lại kết quả?** Dữ liệu nào xác nhận thay đổi tạo giá trị; tín hiệu nào buộc phải dừng hoặc điều chỉnh?
+1. **What is the real problem?** What examples, signals, or evidence exist, and what remains an assumption?
+2. **Which goal does it serve?** Which Product Goal, Sprint Goal, user outcome, or mandatory constraint?
+3. **How urgent is it?** If not done right now, what is the actual consequence?
+4. **Who is accountable to decide?** Who needs to be consulted?
+5. **What are the options and trade-offs?** What must be delayed, dropped, split, or redirected?
+6. **What must be recorded for future readers?** Rationale, date, status, PBI links, superseded decisions?
+7. **How do behavior and tests change?** Have acceptance criteria, Definition of Done, and regression risks been reviewed?
+8. **When do we review outcomes?** Which metrics confirm value; which signals trigger stopping or pivoting?
 
-Nếu không biết mục tiêu của yêu cầu, hãy làm rõ trước khi đầu tư lớn. Nếu có sự cố nghiêm trọng, vẫn hành động khẩn cấp theo trách nhiệm nhưng ghi lại lý do, rủi ro và hậu kiểm ở mức phù hợp.
+If a request’s goal is unclear, clarify before investing heavily. During severe incidents, act urgently as duty requires, then record rationale, risks, and post-incident follow-ups appropriately.
 
-## 13. Bài tập vận dụng
+## 13. Applied Exercises
 
-### Bài tập 1 — Phân loại yêu cầu giữa Sprint
+### Exercise 1 — Triaging Mid-Sprint Requests
 
-Nhóm đang có Sprint Goal “Người mới có thể đăng ký và xác thực tài khoản thành công”. Có ba yêu cầu:
+A team has the Sprint Goal “New users can register and verify accounts successfully.” Three requests arrive:
 
-1. Phát hiện một số liên kết xác thực có thể bị dùng lại trái với chính sách an toàn.
-2. Bộ phận marketing muốn đổi màu biểu tượng trên trang chủ.
-3. Khách hàng đề xuất thêm đăng nhập bằng mạng xã hội nhưng chưa có thông tin về số người bị ảnh hưởng.
+1. A discovery that some verification links can be reused against security policy.
+2. Marketing wants to change an icon color on the homepage.
+3. A customer suggests adding social login, with no data yet on how many users are affected.
 
-**Yêu cầu:** phân loại mức cần phản ứng, xác định ai cần tham gia quyết định, nêu ảnh hưởng lên Sprint Goal và chọn nơi ghi lại kết quả.
+**Task:** classify response urgency, identify who participates in deciding, state Sprint Goal impact, and pick where to record results.
 
-**Gợi ý:** (1) có thể cần ưu tiên xử lý ngay theo mức rủi ro và chính sách; (2) thường vào backlog để sắp xếp sau nếu không có ràng buộc khác; (3) trước tiên làm rõ vấn đề và bằng chứng, rồi mới quyết định ưu tiên.
+**Hint:** (1) likely needs immediate handling based on risk and policy; (2) usually enters the backlog for later ordering absent other constraints; (3) clarify the problem and evidence first before prioritizing.
 
-### Bài tập 2 — Vẽ dấu vết từ mục tiêu tới kiểm chứng
+### Exercise 2 — Mapping Traceability from Goal to Verification
 
-Một hệ thống đặt vé có Product Goal là “Giảm số giao dịch đặt vé không hoàn thành”. Người dùng báo giá vé thay đổi sau khi nhập thông tin thanh toán. Nhóm quyết định hiển thị rõ giá cuối và yêu cầu xác nhận trước bước trả tiền.
+A ticketing system has the Product Goal “Reduce incomplete ticket bookings.” Users report ticket prices changing after entering payment details. The team decides to display the final price clearly and require confirmation right before payment.
 
-**Yêu cầu:** lập chuỗi liên kết gồm:
+**Task:** build a link chain containing:
 
-- Product Goal và tín hiệu ban đầu.
-- Quyết định, lý do và một phương án đã cân nhắc nhưng chưa chọn.
-- Một user story và ít nhất ba acceptance criteria.
-- Kiểm thử liên quan và dữ liệu sau phát hành cần xem.
+- Product Goal and initial signal.
+- Decision, rationale, and one option considered but not chosen.
+- One user story and at least three acceptance criteria.
+- Related tests and post-release metrics to monitor.
 
-**Gợi ý:** cần nêu cách xử lý khi giá thay đổi hoặc nguồn giá không khả dụng; không xác nhận thanh toán bằng mức giá mà người dùng chưa chấp thuận.
+**Hint:** cover what happens when price shifts or price feeds are unavailable; never confirm payment at a price the user has not approved.
 
-### Bài tập 3 — Viết bản ghi quyết định có thể được thay thế
+### Exercise 3 — Writing a Replaceable Decision Record
 
-Giả sử nhóm đang dùng email xác thực và có đề xuất thay bằng mã OTP SMS. Hãy viết bản ghi quyết định tối đa 200 từ gồm: bối cảnh, mục tiêu, phương án, rủi ro an toàn và chi phí, người quyết định, lý do, tiêu chí kiểm chứng và điều kiện xem lại.
+Suppose a team uses email verification and receives a proposal to switch to SMS OTP. Write a decision record under 200 words covering: context, goal, options, security/cost risks, decision owner, rationale, verification criteria, and review triggers.
 
-Sau một tháng, giả sử bằng chứng mới cho thấy SMS không phù hợp với một nhóm người dùng. Hãy bổ sung **một bản quyết định mới có liên kết về bản cũ**, tránh xóa lý do lịch sử.
+One month later, suppose new evidence shows SMS fails for a key user segment. Add **a new decision record linking back to the old one**, without erasing historical rationale.
 
-### Bài tập 4 — Phát hiện quy trình quá nặng
+### Exercise 4 — Spotting Heavyweight Process
 
-Nhóm áp dụng yêu cầu mọi thay đổi câu chữ trên giao diện phải có biên bản năm trang và ba cấp phê duyệt. Nhiều lỗi thông báo đơn giản phải chờ hơn một tuần; nhưng những thay đổi bảo mật lớn lại không có liên kết tới kiểm thử.
+A team requires every UI copy tweak to carry a five-page dossier and three approval tiers. Simple message bugs wait over a week, while major security changes have no links to tests.
 
-**Yêu cầu:** đề xuất chính sách ghi dấu vết **theo rủi ro**, phân biệt sửa nhỏ, đổi nghiệp vụ và thay đổi an toàn. Nêu hai số liệu để kiểm tra chính sách mới có hiệu quả hay không.
+**Task:** propose a **risk-based traceability policy** distinguishing minor fixes, business changes, and security changes. Name two metrics to test whether the new policy works.
 
-**Gợi ý:** việc nhỏ có thể dùng issue/PR; việc ảnh hưởng cao cần record và bằng chứng; đo thời gian chờ quyết định cùng lỗi hoặc việc làm lại.
+**Hint:** minor tasks can use issues/PRs; high-impact changes need decision records and evidence; measure decision wait time alongside defects or rework.
 
-### Bài tập 5 — Tự kiểm tra một thay đổi thực tế
+### Exercise 5 — Auditing a Real Change
 
-Chọn một yêu cầu từng đổi trong dự án của bạn và điền mẫu:
+Pick a requirement that changed in your own project and fill in this template:
 
 ~~~text
-Yêu cầu ban đầu:
-Product Goal / vấn đề người dùng:
-Thông tin mới khiến cần xem lại:
-Phần đã biết / phần còn giả định:
-Các phương án đã cân nhắc:
-Quyết định và người chịu trách nhiệm:
-Lý do, đánh đổi, việc bị dời/bỏ:
-PBI và acceptance criteria bị ảnh hưởng:
-Kiểm thử/tài liệu/phát hành cần cập nhật:
-Bằng chứng sau thay đổi cần quan sát:
-Thời điểm và điều kiện xem lại quyết định:
+Original requirement:
+Product Goal / user problem:
+New info prompting review:
+Confirmed facts / remaining assumptions:
+Options considered:
+Decision and accountable owner:
+Rationale, trade-offs, deferred/dropped work:
+Affected PBIs and acceptance criteria:
+Tests/docs/release updates needed:
+Post-change evidence to observe:
+Decision review timing and conditions:
 ~~~
 
-**Tiêu chí tự đánh giá:** một thành viên chưa tham dự cuộc họp ban đầu có thể dùng dấu vết này để giải thích **vì sao yêu cầu đổi, cái gì đang đúng, và phải kiểm chứng kết quả ra sao** hay chưa?
+**Self-check criterion:** could someone who missed the original meeting use this trail to explain **why the requirement changed, what currently holds true, and how outcomes must be verified**?
 
-## 14. Tổng kết
+## 14. Summary
 
-Agile không quản lý thay đổi bằng cách phủ nhận kế hoạch, cũng không giữ kế hoạch nguyên vẹn bất chấp phản hồi. Một nhóm làm việc thích ứng cần **đường đi rõ từ mục tiêu tới quyết định và từ quyết định tới kết quả**.
+Agile manages change neither by discarding plans nor by defending plans blindly against feedback. An adaptive team needs **a clear path from goals to decisions and from decisions to outcomes**.
 
-Hãy nhớ:
+Remember:
 
-- **Tách phản hồi khỏi yêu cầu đã được chọn:** nghe người dùng, làm rõ vấn đề, kiểm tra bằng chứng và cân nhắc phương án.
-- **Giữ mục tiêu làm điểm tựa:** Product Goal và Sprint Goal giúp biết khi nào cần đổi phạm vi và khi nào cần bảo vệ sự tập trung.
-- **Ghi lý do và đánh đổi ở mức vừa đủ:** quyết định, người chịu trách nhiệm, liên kết và thời điểm đánh giá lại quan trọng hơn số trang tài liệu.
-- **Đồng bộ hành vi với tiêu chí và kiểm thử:** thay đổi phải đi qua acceptance criteria, Definition of Done và kiểm chứng phù hợp.
-- **Làm lộ chi phí của việc chen ngang:** Kanban và các chỉ số dòng công việc giúp nhóm thấy tác động lên WIP, thời gian chờ và khả năng hoàn tất việc.
-- **Dùng kỹ thuật XP để đổi hướng an toàn:** CI, kiểm thử, refactoring và cộng tác kỹ thuật giảm rủi ro hồi quy.
-- **Khép vòng phản hồi:** quan sát outcome sau phát hành, giữ lịch sử và sẵn sàng thay thế quyết định cũ khi có bằng chứng tốt hơn.
+- **Separate feedback from committed requirements:** listen to users, clarify the problem, check evidence, and weigh options.
+- **Anchor on goals:** Product Goal and Sprint Goal clarify when to shift scope and when to protect focus.
+- **Record rationale and trade-offs just enough:** decisions, owners, links, and review triggers matter far more than page counts.
+- **Keep behavior synced with criteria and tests:** changes must flow through acceptance criteria, Definition of Done, and proper verification.
+- **Expose the cost of interruptions:** Kanban and flow metrics reveal impacts on WIP, wait times, and completion capability.
+- **Use XP engineering practices to pivot safely:** CI, tests, refactoring, and technical collaboration reduce regression risk.
+- **Close the feedback loop:** observe post-release outcomes, preserve history, and stay ready to supersede old decisions when stronger evidence arrives.
 
-> **Câu hỏi ghi nhớ:** “Nếu sáu tháng sau có người hỏi vì sao nhóm chọn cách này thay vì cách khác, họ có thể tìm được mục tiêu, bằng chứng, người quyết định, thay đổi đã thực hiện và kết quả để tự đánh giá hay không?”
+> **Guiding question:** “If someone asks six months from now why the team chose this path over another, can they find the goal, evidence, decision maker, implemented changes, and outcomes to judge for themselves?”
 
-### Tài liệu tham khảo
+### References
 
-- [Manifesto for Agile Software Development](https://agilemanifesto.org/) và [12 Principles](https://agilemanifesto.org/principles.html) — giá trị phản hồi trước thay đổi, hợp tác, giao phần mềm tăng dần và cải tiến liên tục.
-- [The Scrum Guide](https://scrumguides.org/scrum-guide.html) — Product Goal, Product Backlog, Sprint Goal, Sprint Backlog, kiểm tra/thích ứng, Definition of Done và trách nhiệm trong Scrum.
-- [The Kanban Guide](https://kanbanguides.org/) — định nghĩa workflow, chính sách luồng, WIP và các phép đo theo dõi công việc.
-- [Agile Alliance — Extreme Programming](https://agilealliance.org/glossary/xp/) — thực hành kỹ thuật giảm chi phí thay đổi và tăng phản hồi sớm.
+- [Manifesto for Agile Software Development](https://agilemanifesto.org/) and [12 Principles](https://agilemanifesto.org/principles.html) — valuing responding to change, collaboration, incremental software, and continuous improvement.
+- [The Scrum Guide](https://scrumguides.org/scrum-guide.html) — Product Goal, Product Backlog, Sprint Goal, Sprint Backlog, inspection/adaptation, Definition of Done, and Scrum accountabilities.
+- [The Kanban Guide](https://kanbanguides.org/) — workflow definition, flow policies, WIP, and work-tracking metrics.
+- [Agile Alliance — Extreme Programming](https://agilealliance.org/glossary/xp/) — technical practices lowering the cost of change and accelerating early feedback.

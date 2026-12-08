@@ -1,57 +1,57 @@
-# Ghi rate limit, validation và dependency failure
+# Logging rate limit, validation, and dependency failures
 
-API logging cần giúp đội vận hành trả lời được request nào bị giới hạn, loại dữ liệu đầu vào nào thường xuyên không hợp lệ và dependency nào đang lỗi. Ba nhóm sự kiện này vừa có giá trị vận hành vừa có ý nghĩa bảo mật: rate limit có thể phát hiện lạm dụng, validation failure có thể chỉ ra fuzzing hoặc dò endpoint, còn dependency failure có thể làm lộ vấn đề availability, retry storm hoặc hành vi fallback nguy hiểm.
+API logging must help operations teams determine which requests were rate-limited, what types of input data frequently fail validation, and which dependencies are failing. These three event groups carry both operational value and security significance: rate limits can reveal abuse, validation failures can indicate fuzzing or endpoint probing, and dependency failures can expose availability issues, retry storms, or dangerous fallback behavior.
 
-Log tốt phải ghi đủ ngữ cảnh để điều tra nhưng không sao chép token, secret, dữ liệu cá nhân hoặc toàn bộ payload vào hệ thống log. Cần phân biệt log sự kiện, metric tổng hợp, distributed trace và audit record; mỗi loại có mục đích, mức chi tiết, quyền truy cập và thời hạn lưu khác nhau.
+Good logging records enough context to investigate without copying tokens, secrets, personal data, or full payloads into the logging system. Distinguish event logs, aggregate metrics, distributed traces, and audit records; each has different purposes, detail levels, access permissions, and retention periods.
 
-## 1. Mục tiêu và ranh giới của logging
+## 1. Goals and boundaries of logging
 
-Với mỗi request, hệ thống nên có khả năng xác định:
+For each request, the system should be able to identify:
 
-- Route template, HTTP method, API version và kết quả xử lý.
-- Rate limit policy nào được áp dụng, bucket nào bị chạm ngưỡng và quyết định allow/deny.
-- Validation thất bại ở nhóm quy tắc nào, tại bước nào và có bị từ chối trước side effect hay không.
-- Dependency nào được gọi, operation nào thất bại, lỗi thuộc timeout, connection, HTTP response hay circuit breaker.
-- Request/trace nào liên kết được log ở gateway, API, worker và dependency.
-- Có dấu hiệu lạm dụng, lỗi cấu hình hoặc sự cố availability cần cảnh báo không.
+- Route template, HTTP method, API version, and processing outcome.
+- Which rate limit policy applied, which bucket hit its threshold, and the allow/deny decision.
+- Which rule group failed validation, at which step, and whether it was rejected before any side effects.
+- Which dependency was called, which operation failed, and whether the error was a timeout, connection failure, HTTP response error, or circuit breaker rejection.
+- Which request/trace links logs across gateways, APIs, workers, and dependencies.
+- Whether there are signs of abuse, misconfiguration, or availability incidents requiring alerts.
 
-Logging không thay thế authorization, rate limiting, input validation, circuit breaker hoặc audit. Nó ghi lại kết quả và ngữ cảnh của các cơ chế đó để con người và hệ thống giám sát hiểu chuyện gì đã xảy ra.
+Logging does not replace authorization, rate limiting, input validation, circuit breakers, or auditing. It records the outcomes and context of those controls so humans and monitoring systems understand what happened.
 
-### 1.1. Phân biệt log, metric, trace và audit
+### 1.1. Distinguishing logs, metrics, traces, and audits
 
-| Loại telemetry | Câu hỏi chính | Ví dụ |
+| Telemetry type | Primary question | Example |
 |---|---|---|
-| Structured log | Một sự kiện cụ thể đã xảy ra như thế nào? | Request bị `429` bởi policy `orders-read-per-user` |
-| Metric | Sự kiện xảy ra bao nhiêu lần và xu hướng ra sao? | Tỷ lệ `429` theo route và client tier |
-| Distributed trace | Request đi qua những service nào và chậm ở đâu? | Span gọi payment provider mất 2,4 giây rồi timeout |
-| Audit record | Ai đã thực hiện hành động bảo mật/nghiệp vụ nào? | Principal bị từ chối thao tác `payments:refund` trên resource |
+| Structured log | How did a specific event happen? | Request received `429` due to policy `orders-read-per-user` |
+| Metric | How often does an event occur and what is the trend? | `429` rate by route and client tier |
+| Distributed trace | Which services did a request traverse and where was latency spent? | Span calling payment provider took 2.4 seconds then timed out |
+| Audit record | Who performed which security/business action? | Principal was denied `payments:refund` on a resource |
 
-Không dùng log thay cho metric bằng cách đếm mọi dòng log ở dashboard nếu metric có thể được phát trực tiếp. Không dùng trace để lưu payload nhạy cảm. Audit record cần độ bền, quyền truy cập và retention riêng vì có thể được dùng cho điều tra hoặc tuân thủ.
+Do not use logs as metrics by counting every log line in dashboards if metrics can be emitted directly. Do not use traces to store sensitive payloads. Audit records require dedicated durability, access control, and retention because they may be used for investigations or compliance.
 
-## 2. Thiết kế structured log nhất quán
+## 2. Designing consistent structured logs
 
-Ưu tiên log có cấu trúc như JSON thay vì ghép chuỗi tự do. Các field ổn định giúp truy vấn, lọc, tổng hợp và cảnh báo chính xác hơn.
+Prefer structured logs such as JSON over free-form string concatenation. Stable fields make querying, filtering, aggregating, and alerting accurate.
 
-Một schema log request có thể gồm:
+A request log schema might include:
 
-| Field | Ý nghĩa | Ví dụ |
+| Field | Meaning | Example |
 |---|---|---|
-| `timestamp` | Thời điểm sự kiện UTC | `2026-11-18T10:15:30.125Z` |
-| `level` | Mức độ log | `INFO`, `WARN`, `ERROR` |
-| `event` | Tên sự kiện có kiểm soát | `api.rate_limit.denied` |
-| `service` | Tên service | `orders-api` |
-| `environment` | Môi trường | `production` |
-| `route` | Route template, không phải raw URL | `/api/orders/{orderId}` |
+| `timestamp` | UTC event timestamp | `2026-11-18T10:15:30.125Z` |
+| `level` | Log severity level | `INFO`, `WARN`, `ERROR` |
+| `event` | Controlled event name | `api.rate_limit.denied` |
+| `service` | Service name | `orders-api` |
+| `environment` | Environment | `production` |
+| `route` | Route template, not raw URL | `/api/orders/{orderId}` |
 | `method` | HTTP method | `GET` |
 | `status_code` | HTTP status | `429` |
-| `request_id` | Correlation ID nội bộ | `req_8f2c` |
+| `request_id` | Internal correlation ID | `req_8f2c` |
 | `trace_id` | Distributed trace ID | `4bf92f3577b34da6a3ce929d0e0e4736` |
-| `principal_ref` | Định danh đã được pseudonymize nếu cần | `usr_hmac_92ab` |
-| `tenant_ref` | Tenant reference được phép ghi log | `tnt_hmac_14ef` |
-| `duration_ms` | Thời gian xử lý | `34` |
-| `outcome` | Kết quả tổng quát | `denied`, `invalid`, `timeout` |
+| `principal_ref` | Pseudonymized identifier if needed | `usr_hmac_92ab` |
+| `tenant_ref` | Permitted tenant reference | `tnt_hmac_14ef` |
+| `duration_ms` | Processing time | `34` |
+| `outcome` | General outcome | `denied`, `invalid`, `timeout` |
 
-Ví dụ một log JSON:
+Example JSON log:
 
 ```json
 {
@@ -74,24 +74,24 @@ Ví dụ một log JSON:
 }
 ```
 
-Field name, event name và kiểu dữ liệu nên được chuẩn hóa giữa service. Không đưa raw URL có query string vào `route`; query có thể chứa email, token, search term hoặc dữ liệu cá nhân. Route template giúp giảm cardinality và tránh lưu ID riêng tư trong log.
+Field names, event names, and data types should be standardized across services. Do not put raw URLs with query strings into `route`; queries may contain emails, tokens, search terms, or personal data. Route templates reduce cardinality and avoid storing private IDs in logs.
 
-## 3. Ghi nhận rate limit decision
+## 3. Logging rate limit decisions
 
-Khi rate limiter từ chối request, log nên giúp xác định policy và phạm vi giới hạn mà không tiết lộ credential hoặc giá trị bucket nội bộ.
+When a rate limiter rejects a request, logs should identify the policy and limit scope without exposing credentials or internal bucket values.
 
-### 3.1. Những thông tin nên ghi
+### 3.1. What to log
 
-- Event name, ví dụ `api.rate_limit.allowed` hoặc `api.rate_limit.denied`.
-- Route template và method.
-- Policy ID/version đã áp dụng.
-- Dimension của limit: principal, API client, tenant, IP hoặc route class.
-- Limit, window và retry-after nếu có.
-- Số lần request hoặc trạng thái bucket ở dạng cần thiết.
-- Principal/client/tenant reference đã pseudonymize nếu cần điều tra theo chủ thể.
-- HTTP status và correlation/trace ID.
+- Event name, e.g., `api.rate_limit.allowed` or `api.rate_limit.denied`.
+- Route template and method.
+- Applied policy ID/version.
+- Limit dimension: principal, API client, tenant, IP, or route class.
+- Limit, window, and retry-after if applicable.
+- Request count or bucket state in a minimal form where needed.
+- Pseudonymized principal/client/tenant reference if subject-level investigation is required.
+- HTTP status and correlation/trace ID.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -110,33 +110,33 @@ Ví dụ:
 }
 ```
 
-### 3.2. Không log rate-limit key hoặc credential thô
+### 3.2. Do not log raw rate-limit keys or credentials
 
-Rate limiter có thể tạo key từ API key, user ID, tenant ID hoặc IP. Không ghi nguyên giá trị key nếu nó chứa credential hoặc định danh cá nhân. Không ghi `Authorization`, cookie, API key hoặc session ID.
+Rate limiters may derive keys from API keys, user IDs, tenant IDs, or IPs. Do not log raw key values if they contain credentials or personal identifiers. Do not log `Authorization`, cookies, API keys, or session IDs.
 
-Nếu cần nối nhiều sự kiện của cùng principal, dùng reference pseudonymized bằng HMAC với khóa logging riêng, hoặc ID nội bộ đã được phê duyệt cho mục đích log. Hash không khóa của email hoặc ID dễ đoán có thể bị dò ngược bằng dictionary; không coi SHA-256 thuần là pseudonymization đủ mạnh cho dữ liệu ít entropy.
+If multiple events for the same principal must be correlated, use an HMAC-pseudonymized reference with a dedicated logging key, or an internal ID approved for logging. Unkeyed hashes of emails or predictable IDs can be reversed via dictionary attacks; do not treat plain SHA-256 as sufficient pseudonymization for low-entropy data.
 
-IP address có thể là dữ liệu cá nhân theo bối cảnh pháp lý. Chỉ lưu khi có mục đích bảo mật rõ, giới hạn quyền truy cập và retention; cân nhắc rút gọn IPv4/IPv6 hoặc dùng tokenized reference. Không lấy `X-Forwarded-For` tùy ý từ client làm IP thật; chỉ tin forwarding header từ proxy nằm trong trusted proxy list và dùng đúng quy tắc chọn hop.
+IP addresses may constitute personal data depending on legal context. Store them only with a clear security purpose, restricted access, and defined retention; consider truncating IPv4/IPv6 or using tokenized references. Do not take arbitrary `X-Forwarded-For` values from clients as the real IP; trust forwarding headers only from proxies in a trusted proxy list using proper hop selection rules.
 
-### 3.3. Chọn log level và tránh log flood
+### 3.3. Choosing log levels and avoiding log floods
 
-Một request `429` có thể là hành vi bình thường khi client chạm quota đã công bố. Không nhất thiết ghi từng request ở mức `WARN` hoặc `ERROR`; điều đó có thể tạo alert fatigue và biến log thành bề mặt DoS.
+A `429` request can be normal behavior when a client hits a published quota. You do not necessarily need to log each request at `WARN` or `ERROR`; doing so can cause alert fatigue and turn logging into a DoS surface.
 
-Gợi ý:
+Recommendations:
 
-| Tình huống | Logging gợi ý |
+| Scenario | Recommended logging |
 |---|---|
-| Client chạm quota bình thường | Metric/counter; log `INFO` có sampling hoặc theo ngưỡng |
-| Một principal vượt limit lặp lại bất thường | `WARN` hoặc security event tổng hợp |
-| Nhiều principal/IP tạo burst có dấu hiệu tấn công | Security alert/aggregate event |
-| Rate limiter store không truy cập được | `ERROR` cho dependency failure, kèm policy fallback |
-| Policy cấu hình sai hoặc limit bị bỏ qua ngoài dự kiến | `ERROR`/audit event và cảnh báo vận hành |
+| Client hits normal quota | Metric/counter; sampled or threshold-based `INFO` log |
+| One principal repeatedly exceeds limits abnormally | `WARN` or aggregated security event |
+| Multiple principals/IPs create attack-like bursts | Security alert/aggregate event |
+| Rate limiter store unreachable | `ERROR` for dependency failure, including fallback policy |
+| Misconfigured policy or limits unexpectedly bypassed | `ERROR`/audit event and operational alert |
 
-Không log mọi request được allow ở mức chi tiết cao nếu lưu lượng lớn. Có thể dùng metric cho toàn bộ traffic, log sampling cho request bình thường và log đầy đủ cho các quyết định bất thường có rủi ro cao.
+Do not log every allowed request at high detail when traffic is heavy. Use metrics for all traffic, sampled logs for normal requests, and full logs for high-risk anomalous decisions.
 
-### 3.4. Ghi rõ hành vi fail-open hoặc fail-closed
+### 3.4. Explicitly log fail-open or fail-closed behavior
 
-Nếu Redis hoặc rate-limit service không sẵn sàng, hệ thống có thể fail-open hoặc fail-closed tùy endpoint và threat model. Quyết định đó phải được ghi nhận rõ:
+If Redis or the rate-limit service is unavailable, the system may fail-open or fail-closed depending on the endpoint and threat model. That decision must be logged explicitly:
 
 ```json
 {
@@ -151,43 +151,43 @@ Nếu Redis hoặc rate-limit service không sẵn sàng, hệ thống có thể
 }
 ```
 
-Không chỉ ghi “rate limit error”. Cần biết hệ thống đã cho request đi qua hay từ chối khi limiter lỗi, đặc biệt với endpoint tạo thanh toán, gửi OTP, đăng nhập hoặc export dữ liệu.
+Do not merely log "rate limit error". You need to know whether the system allowed the request through or rejected it when the limiter failed, especially on payment creation, OTP sending, login, or data export endpoints.
 
-## 4. Ghi nhận validation failure
+## 4. Logging validation failures
 
-Validation failure có thể đến từ client tích hợp sai, bug frontend, schema drift, fuzzing hoặc attacker cố đưa dữ liệu vượt qua parser. Log cần giúp phân biệt các nhóm nguyên nhân mà không sao chép giá trị đầu vào.
+Validation failures can stem from misintegrated clients, frontend bugs, schema drift, fuzzing, or attackers attempting to bypass parsers. Logs must help distinguish these root causes without copying input values.
 
-### 4.1. Phân loại lỗi validation
+### 4.1. Classifying validation errors
 
-Có thể chuẩn hóa các nhóm mã:
+Standardize error code categories:
 
-| Nhóm | Ví dụ | Event/code gợi ý |
+| Category | Example | Recommended event/code |
 |---|---|---|
-| Syntax/parse | JSON malformed, encoding sai | `request.parse_failed` |
-| Missing field | Thiếu field bắt buộc | `request.validation_failed` / `REQUIRED_FIELD_MISSING` |
-| Type mismatch | String thay cho integer | `TYPE_MISMATCH` |
-| Format | UUID, date hoặc email sai định dạng | `INVALID_FORMAT` |
-| Range/length | Số âm, chuỗi quá dài | `VALUE_OUT_OF_RANGE` |
-| Enum/allowlist | Method, sort hoặc status không hỗ trợ | `UNSUPPORTED_VALUE` |
-| Cross-field rule | `from` sau `to` | `CONSTRAINT_VIOLATION` |
-| Business validation | Trạng thái không cho phép chuyển tiếp | `BUSINESS_RULE_REJECTED` |
-| Resource limit | Body, array hoặc nesting vượt ngưỡng | `INPUT_LIMIT_EXCEEDED` |
+| Syntax/parse | Malformed JSON, wrong encoding | `request.parse_failed` |
+| Missing field | Required field omitted | `request.validation_failed` / `REQUIRED_FIELD_MISSING` |
+| Type mismatch | String instead of integer | `TYPE_MISMATCH` |
+| Format | Invalid UUID, date, or email format | `INVALID_FORMAT` |
+| Range/length | Negative number, oversized string | `VALUE_OUT_OF_RANGE` |
+| Enum/allowlist | Unsupported method, sort, or status | `UNSUPPORTED_VALUE` |
+| Cross-field rule | `from` after `to` | `CONSTRAINT_VIOLATION` |
+| Business validation | State does not allow transition | `BUSINESS_RULE_REJECTED` |
+| Resource limit | Body, array, or nesting exceeds threshold | `INPUT_LIMIT_EXCEEDED` |
 
-Không dùng raw exception class hoặc message thư viện làm event code công khai. Mã lỗi nên ổn định, có danh sách kiểm soát và không chứa nội dung do client tùy ý tạo.
+Do not use raw exception classes or library messages as public event codes. Error codes should be stable, drawn from a controlled list, and free of arbitrary client-supplied content.
 
-### 4.2. Những gì nên ghi
+### 4.2. What to log
 
-- Event name và validation code.
+- Event name and validation code.
 - Route template, method, API version.
-- Tên field hoặc JSON Pointer đã chuẩn hóa nếu không nhạy cảm.
-- Vị trí lỗi ở dạng index/path có giới hạn.
-- Schema version hoặc validator version.
-- Content type và kích thước body theo bucket nếu hữu ích.
-- Principal/client/tenant reference đã pseudonymize.
-- HTTP status, request ID và trace ID.
-- Có side effect hay chưa; thông thường validation phải xảy ra trước side effect.
+- Normalized field name or JSON Pointer if non-sensitive.
+- Error location in a bounded index/path format.
+- Schema version or validator version.
+- Content type and bucketed body size if helpful.
+- Pseudonymized principal/client/tenant reference.
+- HTTP status, request ID, and trace ID.
+- Whether side effects started; normally validation must occur before any side effects.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -207,17 +207,17 @@ Ví dụ:
 }
 ```
 
-### 4.3. Không ghi giá trị field hoặc toàn bộ payload theo mặc định
+### 4.3. Do not log field values or full payloads by default
 
-Không ghi password, access token, refresh token, API key, số thẻ, dữ liệu sức khỏe, địa chỉ hoặc nội dung request đầy đủ chỉ để giải thích validation. Thay vào đó, ghi tên field, loại lỗi, độ dài hoặc bucket giá trị nếu thực sự cần.
+Do not log passwords, access tokens, refresh tokens, API keys, card numbers, health data, addresses, or full request contents just to explain a validation failure. Instead, log the field name, error type, length, or value bucket when genuinely needed.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```text
 Validation failed: password=CorrectHorseBatteryStaple123
 ```
 
-Ví dụ phù hợp hơn:
+Better example:
 
 ```json
 {
@@ -228,54 +228,54 @@ Ví dụ phù hợp hơn:
 }
 ```
 
-Ngay cả tên field cũng có thể chứa dữ liệu nếu API cho phép map key động. Cần giới hạn độ dài, loại bỏ control character và tránh ghi nguyên JSON Pointer do client tạo nếu nó có thể chứa dữ liệu tùy ý.
+Even field names can contain data if an API accepts dynamic map keys. Limit length, strip control characters, and avoid logging raw client-created JSON Pointers if they can hold arbitrary data.
 
-### 4.4. Tránh biến validation logging thành log injection
+### 4.4. Prevent validation logging from becoming log injection
 
-Client có thể gửi newline, tab, ANSI escape hoặc chuỗi giả JSON trong header/field. Structured logger thường serialize an toàn, nhưng vẫn cần giới hạn và sanitize field do client kiểm soát.
+Clients can send newlines, tabs, ANSI escapes, or spoofed JSON strings inside headers/fields. Structured loggers generally serialize safely, yet caller-controlled fields still require bounds and sanitization.
 
-Không ghép raw input vào một dòng log tự do. Dùng field có cấu trúc, encode đúng format, giới hạn độ dài và loại control character. Không để attacker tạo một giá trị `event`, `level`, `service` hoặc `principal` ghi đè metadata hệ thống.
+Never concatenate raw input into a free-form log line. Use structured fields, encode according to format, cap lengths, and strip control characters. Never let an attacker supply a value that overrides system metadata such as `event`, `level`, `service`, or `principal`.
 
-### 4.5. Phân biệt lỗi client với dấu hiệu tấn công
+### 4.5. Distinguish client bugs from attack indicators
 
-Một validation failure đơn lẻ thường là lỗi request bình thường. Một chuỗi payload bất thường, nhiều schema violation khác nhau, path traversal probe hoặc request lặp ở tốc độ cao có thể cần security alert.
+An isolated validation failure is usually a normal request error. A sequence of anomalous payloads, varied schema violations, path traversal probes, or high-rate repeated invalid requests may warrant a security alert.
 
-Không nâng mọi lỗi `400` thành cảnh báo bảo mật. Kết hợp tần suất, principal/client, route, loại lỗi và hành vi trước/sau để phát hiện pattern. Cần giới hạn số event chi tiết để attacker không thể làm cạn log storage bằng cách gửi payload sai liên tục.
+Do not escalate every `400` error into a security alert. Combine frequency, principal/client, route, error type, and surrounding behavior to spot patterns. Cap detailed events so attackers cannot exhaust log storage by continuously sending malformed payloads.
 
-## 5. Ghi nhận dependency failure
+## 5. Logging dependency failures
 
-Dependency failure xảy ra khi API gọi database, cache, message broker, identity provider, payment provider hoặc service nội bộ nhưng không nhận được kết quả mong đợi. Log cần phân biệt lỗi ở dependency với lỗi request của caller và cho biết hệ thống đã retry, fallback hoặc mở circuit breaker như thế nào.
+Dependency failures occur when an API calls a database, cache, message broker, identity provider, payment provider, or internal service and does not receive the expected result. Logs must distinguish dependency errors from caller request errors and show how the system retried, fell back, or opened a circuit breaker.
 
-### 5.1. Phân loại failure
+### 5.1. Classifying failures
 
-| Loại | Ví dụ | Ý nghĩa vận hành |
+| Type | Example | Operational meaning |
 |---|---|---|
-| Connection failure | DNS, TCP connect refused, TLS handshake | Không thiết lập được kết nối |
-| Timeout | Connect/read/request timeout | Không có kết quả trong thời hạn |
-| Upstream HTTP error | `429`, `500`, `502`, `503`, `504` | Dependency trả response lỗi |
-| Protocol/parse error | Response sai content type hoặc schema | Dependency phản hồi không đúng hợp đồng |
-| Authentication failure | Credential service hết hạn, audience sai | Service identity hoặc token exchange lỗi |
-| Authorization failure | Upstream từ chối scope/permission | Cấu hình quyền hoặc policy không khớp |
-| Circuit open | Circuit breaker ngăn lời gọi | Dependency đang được bảo vệ khỏi request mới |
-| Bulkhead rejection | Hết concurrency slot/thread pool | Hạn mức tài nguyên nội bộ đã chạm ngưỡng |
-| Retry exhausted | Đã hết số lần retry | Request không thể hoàn tất sau retry policy |
-| Fallback used | Trả cache/stale/default hoặc degraded result | Kết quả không đến từ dependency chính |
+| Connection failure | DNS, TCP connect refused, TLS handshake | Could not establish connection |
+| Timeout | Connect/read/request timeout | No result within deadline |
+| Upstream HTTP error | `429`, `500`, `502`, `503`, `504` | Dependency returned error response |
+| Protocol/parse error | Wrong content type or schema in response | Dependency responded out of contract |
+| Authentication failure | Service credential expired, wrong audience | Service identity or token exchange failed |
+| Authorization failure | Upstream rejected scope/permission | Permission or policy misconfiguration |
+| Circuit open | Circuit breaker blocked the call | Dependency is being protected from new requests |
+| Bulkhead rejection | Out of concurrency slots/thread pool | Internal resource limit reached |
+| Retry exhausted | Retry limit reached | Request could not complete under retry policy |
+| Fallback used | Returned cached/stale/default or degraded result | Result did not come from primary dependency |
 
-Không gom tất cả thành `UPSTREAM_ERROR`. Phân loại rõ giúp xác định sự cố do network, dependency, credential, schema hay giới hạn tài nguyên nội bộ.
+Do not lump everything into `UPSTREAM_ERROR`. Clear classification helps determine whether an incident stems from networking, the dependency, credentials, schemas, or internal resource limits.
 
-### 5.2. Field nên có trong dependency log
+### 5.2. Fields to include in dependency logs
 
-- Tên dependency logic, ví dụ `payment-provider` hoặc `customer-profile-service`.
-- Operation, ví dụ `authorize-payment`, `lookup-customer`.
-- Upstream status hoặc failure type.
-- Timeout budget và elapsed time.
-- Retry attempt, retry limit và backoff nếu có.
-- Circuit breaker state hoặc bulkhead result.
-- Fallback/degraded mode đã áp dụng.
-- Request/trace ID để nối span upstream.
-- Kết quả cuối cùng đối với API caller.
+- Logical dependency name, e.g., `payment-provider` or `customer-profile-service`.
+- Operation, e.g., `authorize-payment`, `lookup-customer`.
+- Upstream status or failure type.
+- Timeout budget and elapsed time.
+- Retry attempt, retry limit, and backoff if applicable.
+- Circuit breaker state or bulkhead result.
+- Applied fallback/degraded mode.
+- Request/trace ID to link upstream spans.
+- Final outcome returned to the API caller.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -296,33 +296,33 @@ Ví dụ:
 }
 ```
 
-### 5.3. Không làm lộ thông tin kết nối và credential
+### 5.3. Do not leak connection details and credentials
 
-Không log URL upstream đầy đủ nếu query string có API key hoặc signed parameter. Không ghi `Authorization`, cookie, client secret, database connection string, TLS private key hoặc nội dung response có dữ liệu nhạy cảm.
+Do not log full upstream URLs if query strings contain API keys or signed parameters. Do not log `Authorization`, cookies, client secrets, database connection strings, TLS private keys, or response bodies containing sensitive data.
 
-Log tên dependency logic và operation thường đủ để điều tra. Nếu cần host/region để phân biệt instance, dùng identifier đã được phê duyệt như `upstream_cluster` hoặc `region`, không ghi URL tùy ý do response điều khiển.
+Logging the logical dependency name and operation is usually sufficient for investigation. If host/region is needed to distinguish instances, use approved identifiers like `upstream_cluster` or `region` rather than arbitrary response-controlled URLs.
 
-Không trả exception message của HTTP client trực tiếp cho caller; message có thể chứa hostname, internal IP, path, query hoặc credential. Response công khai nên dùng error code và correlation ID, còn chi tiết kỹ thuật nằm trong log được bảo vệ.
+Never return HTTP client exception messages directly to callers; messages may contain hostnames, internal IPs, paths, queries, or credentials. Public responses should return an error code and correlation ID, keeping technical details in protected logs.
 
-### 5.4. Ghi rõ retry và fallback
+### 5.4. Explicitly log retries and fallbacks
 
-Retry có thể khuếch đại sự cố nếu nhiều request cùng retry liên tục. Log nên cho biết attempt hiện tại, retry limit, backoff và lý do retry. Tránh ghi một stack trace đầy đủ ở mọi attempt; có thể ghi event ngắn cho từng attempt và một exception chi tiết ở lần cuối hoặc theo sampling.
+Retries can amplify incidents when many requests retry continuously. Logs should indicate the current attempt, retry limit, backoff, and retry reason. Avoid logging a full stack trace on every attempt; log a concise event per attempt and one detailed exception on the final failure or via sampling.
 
-Nếu dùng fallback, ghi chính xác fallback nào được áp dụng:
+When a fallback is used, log the exact fallback applied:
 
-- Cache hit/stale data.
-- Degraded response với một số field bị thiếu.
-- Queue hóa tác vụ để xử lý sau.
-- Circuit breaker từ chối sớm.
-- Fail-open hoặc fail-closed đối với dependency bảo mật.
+- Cache hit / stale data.
+- Degraded response with missing fields.
+- Queued task for deferred processing.
+- Circuit breaker short-circuit rejection.
+- Fail-open or fail-closed for security dependencies.
 
-Không ghi `success` chung khi API chỉ trả dữ liệu stale hoặc đã bỏ qua một bước kiểm tra. Kết quả degraded cần được thể hiện rõ để dashboard và người vận hành không nhầm với thành công đầy đủ.
+Do not log a generic `success` when the API only returned stale data or skipped a verification step. Degraded outcomes must be clearly represented so dashboards and operators do not mistake them for full success.
 
-## 6. Liên kết rate limit, validation và dependency failure bằng correlation
+## 6. Linking rate limit, validation, and dependency failures via correlation
 
-Một request có thể tạo nhiều sự kiện: validation pass, rate limit allow, dependency timeout, retry và cuối cùng trả `503`. Cần một correlation ID ổn định trong phạm vi request để nối các log.
+A single request can generate multiple events: validation pass, rate limit allow, dependency timeout, retry, and finally returning `503`. A stable request-scoped correlation ID is needed to link these logs.
 
-Ví dụ chuỗi sự kiện:
+Example event sequence:
 
 ```mermaid
 sequenceDiagram
@@ -343,78 +343,78 @@ sequenceDiagram
     A-->>C: 503 + correlation ID
 ```
 
-Các log có thể cùng chứa `request_id`, `trace_id`, route template và outcome tương ứng. Không dùng correlation ID làm credential hoặc quyền truy cập log. Nếu client được phép gửi request ID, server cần validate định dạng/độ dài hoặc tạo ID nội bộ mới; không tin một giá trị tùy ý để nối các sự kiện bảo mật.
+Logs can share `request_id`, `trace_id`, route template, and respective outcomes. Never use correlation IDs as credentials or log access keys. If clients are allowed to send a request ID, the server must validate its format/length or generate a new internal ID; do not trust an arbitrary value to link security events.
 
-### 6.1. Trace context từ bên ngoài
+### 6.1. External trace context
 
-W3C `traceparent` có thể được dùng để nối distributed trace, nhưng trace context do client gửi là metadata quan sát, không phải danh tính. Kiểm tra cú pháp, giới hạn kích thước và không đưa dữ liệu nhạy cảm vào `tracestate` hoặc baggage.
+W3C `traceparent` can link distributed traces, but client-sent trace context is observability metadata, not identity. Validate syntax, enforce size limits, and never put sensitive data into `tracestate` or baggage.
 
-Không đưa access token, email, tenant secret hoặc payload vào span attribute. Span name nên dùng route template, không dùng URL chứa ID hoặc query. Nếu cần liên kết principal, dùng reference pseudonymized trong log bảo mật thay vì đưa raw identity vào mọi trace.
+Do not place access tokens, emails, tenant secrets, or payloads into span attributes. Span names should use route templates rather than URLs containing IDs or queries. If principal linkage is required, use a pseudonymized reference in security logs rather than putting raw identities into every trace.
 
-## 7. Từ log sang metric và cảnh báo
+## 7. From logs to metrics and alerts
 
-Log giải thích sự kiện; metric giúp phát hiện xu hướng. Nên phát metric riêng cho ba nhóm:
+Logs explain events; metrics reveal trends. Emit dedicated metrics for these three groups:
 
-| Metric | Label gợi ý | Mục đích |
+| Metric | Suggested labels | Purpose |
 |---|---|---|
-| `api_rate_limit_decisions_total` | `route`, `policy`, `decision` | Theo dõi allow/deny theo policy |
-| `api_validation_failures_total` | `route`, `validation_code`, `schema_version` | Phát hiện client lỗi hoặc input probing |
-| `api_dependency_failures_total` | `dependency`, `operation`, `failure_type` | Theo dõi dependency degradation |
-| `api_dependency_duration_seconds` | `dependency`, `operation` | Đo latency upstream |
-| `api_dependency_retries_total` | `dependency`, `operation` | Phát hiện retry storm |
-| `api_circuit_breaker_state` | `dependency`, `state` | Quan sát trạng thái bảo vệ |
+| `api_rate_limit_decisions_total` | `route`, `policy`, `decision` | Track allow/deny by policy |
+| `api_validation_failures_total` | `route`, `validation_code`, `schema_version` | Detect client bugs or input probing |
+| `api_dependency_failures_total` | `dependency`, `operation`, `failure_type` | Track dependency degradation |
+| `api_dependency_duration_seconds` | `dependency`, `operation` | Measure upstream latency |
+| `api_dependency_retries_total` | `dependency`, `operation` | Detect retry storms |
+| `api_circuit_breaker_state` | `dependency`, `state` | Observe protection state |
 
-Không dùng `user_id`, `request_id`, raw IP, email hoặc resource ID làm label metric vì cardinality có thể tăng không giới hạn. Các giá trị này phù hợp hơn với log có kiểm soát.
+Never use `user_id`, `request_id`, raw IP, email, or resource ID as metric labels because cardinality can grow unbounded. Those values belong in access-controlled logs.
 
-### 7.1. Ví dụ cảnh báo
+### 7.1. Alert examples
 
-- Tỷ lệ `429` tăng đột biến trên endpoint đăng nhập, OTP hoặc export.
-- Validation failure của cùng một client tăng mạnh hoặc xuất hiện nhiều mã lỗi bất thường.
-- Dependency timeout vượt ngưỡng trong một cửa sổ thời gian.
-- Retry rate tăng nhanh trong khi upstream success rate giảm.
-- Circuit breaker mở liên tục hoặc không đóng lại sau thời gian dự kiến.
-- Rate limiter store lỗi khiến policy chuyển sang fail-open.
-- Một dependency trả schema không hợp lệ hoặc authentication failure hàng loạt.
+- Sudden spike in `429` rates on login, OTP, or export endpoints.
+- Sharp increase in validation failures from a single client or emergence of unusual error codes.
+- Dependency timeouts exceeding thresholds over a time window.
+- Rising retry rates accompanied by falling upstream success rates.
+- Circuit breaker opening repeatedly or failing to close after expected intervals.
+- Rate limiter store failure causing policies to fall back to fail-open.
+- A dependency returning invalid schemas or widespread authentication failures.
 
-Alert cần dựa trên tỷ lệ, thời lượng và mức ảnh hưởng, không chỉ một dòng log `ERROR`. Có thể dùng burn rate hoặc SLO để tránh cảnh báo từ một lỗi thoáng qua.
+Alerts should rely on rates, durations, and impact rather than a single `ERROR` log line. Burn rates or SLOs can prevent alerting on transient glitches.
 
-## 8. Bảo vệ log khỏi lộ dữ liệu và bị giả mạo
+## 8. Protecting logs against data leaks and tampering
 
-Log là một kho dữ liệu nhạy cảm. Nó có thể chứa định danh người dùng, hành vi bảo mật, tenant reference, lỗi dependency và thông tin hạ tầng.
+Logs are a sensitive data store. They may hold user identifiers, security behaviors, tenant references, dependency errors, and infrastructure details.
 
-### 8.1. Redaction và data minimization
+### 8.1. Redaction and data minimization
 
-Không ghi các dữ liệu sau theo mặc định:
+Do not log the following by default:
 
-- Password, access token, refresh token, API key, session cookie.
-- Private key, HMAC secret, client secret và database credential.
-- Toàn bộ request/response body nếu có dữ liệu cá nhân hoặc tài chính.
-- Số thẻ, mã xác thực, OTP hoặc dữ liệu định danh đầy đủ.
-- URL có signed query parameter hoặc credential.
-- Stack trace/exception message vào kênh log mà người dùng không được phép xem.
+- Passwords, access tokens, refresh tokens, API keys, session cookies.
+- Private keys, HMAC secrets, client secrets, and database credentials.
+- Full request/response bodies containing personal or financial data.
+- Card numbers, verification codes, OTPs, or full identifying data.
+- URLs with signed query parameters or credentials.
+- Stack traces/exception messages sent to log channels that unauthorized users can read.
 
-Thay bằng mã lỗi, field name, kích thước theo bucket, dependency ID, route template và reference đã pseudonymize. Redaction cần chạy trước khi log được gửi tới collector; không chỉ ẩn dữ liệu trên dashboard.
+Substitute error codes, field names, bucketed sizes, dependency IDs, route templates, and pseudonymized references. Redaction must run before logs leave for collectors; do not merely mask data on dashboards.
 
-### 8.2. Phân quyền và bảo vệ integrity
+### 8.2. Access control and integrity protection
 
-- Chỉ cấp quyền đọc log theo vai trò và nhu cầu điều tra.
-- Tách quyền xem audit/security log khỏi quyền vận hành thông thường khi phù hợp.
-- Mã hóa khi truyền và khi lưu.
-- Giới hạn retention theo mục đích; có quy trình xóa hoặc archive.
-- Bảo vệ log khỏi sửa/xóa trái phép bằng immutable storage hoặc cơ chế integrity phù hợp.
-- Đồng bộ thời gian hệ thống để timestamp giữa service có thể so sánh.
-- Ghi nhận truy cập, export và thay đổi cấu hình logging.
-- Không cho client kiểm soát `level`, `event`, `service` hoặc timestamp tùy ý.
+- Grant log read access strictly by role and investigative need.
+- Separate audit/security log access from general operational access where appropriate.
+- Encrypt in transit and at rest.
+- Limit retention by purpose; establish deletion or archiving procedures.
+- Protect logs against unauthorized modification/deletion using immutable storage or appropriate integrity controls.
+- Synchronize system clocks so timestamps across services are comparable.
+- Log all access, exports, and logging configuration changes.
+- Prevent clients from controlling `level`, `event`, `service`, or timestamps arbitrarily.
 
-### 8.3. Sampling có kiểm soát
+### 8.3. Controlled sampling
 
-Sampling giúp giảm chi phí nhưng không được làm mất mọi sự kiện bảo mật quan trọng. Có thể sampling request thành công bình thường, nhưng giữ metric đầy đủ và ghi log cho các quyết định deny, failure quan trọng hoặc một tỷ lệ đại diện theo policy.
+Sampling reduces cost but must never drop critical security events. You may sample normal successful requests while preserving full metrics and logging denials, major failures, or a representative sample per policy.
 
-Nếu log theo ngưỡng, ghi cả aggregate count và khoảng thời gian. Đừng để attacker tạo nhiều sự kiện khiến hệ thống chỉ giữ lại mẫu ngẫu nhiên mà bỏ qua tín hiệu đầu tiên hoặc principal quan trọng.
+When logging by threshold, record both aggregate counts and time windows. Do not allow an attacker to generate high event volume that causes random sampling to drop the initial signal or important principals.
 
-## 9. Ví dụ triển khai trong Java/Spring
+## 9. Implementation examples in Java/Spring
 
-Ví dụ dưới đây minh họa cách log validation failure bằng mã lỗi có kiểm soát. Không serialize toàn bộ request DTO vào log.
+The example below illustrates logging validation failures using controlled error codes. Do not serialize the entire request DTO into logs.
 
 ```java
 @RestControllerAdvice
@@ -457,9 +457,9 @@ public class ValidationLogHandler {
 }
 ```
 
-Các hàm `routeTemplate()` và `requestId()` cần lấy dữ liệu đã chuẩn hóa từ framework hoặc middleware tin cậy. Không dùng raw request URI có query string. Trong production, cần giới hạn số field lỗi, tránh log cùng một payload quá nhiều lần và không ghi `error.getRejectedValue()`.
+The `routeTemplate()` and `requestId()` helpers must retrieve normalized data from the framework or trusted middleware. Never use raw request URIs with query strings. In production, limit the number of reported error fields, avoid logging the same payload excessively, and never log `error.getRejectedValue()`.
 
-### 9.1. Ví dụ log dependency failure
+### 9.1. Dependency failure logging example
 
 ```java
 try {
@@ -478,9 +478,9 @@ try {
 }
 ```
 
-Không log `ex.getMessage()` nếu thư viện có thể đưa URL, header hoặc query nhạy cảm vào message. Stack trace đầy đủ có thể được giữ trong log nội bộ có kiểm soát, nhưng nên tránh lặp lại trên mọi retry.
+Do not log `ex.getMessage()` if the library might embed sensitive URLs, headers, or queries in the message. Full stack traces may be kept in restricted internal logs, though repetition across every retry should be avoided.
 
-### 9.2. Ví dụ ghi rate limit decision
+### 9.2. Rate limit decision logging example
 
 ```java
 void logRateLimitDenied(
@@ -503,85 +503,85 @@ void logRateLimitDenied(
 }
 ```
 
-`principalRef` phải được tạo từ nguồn identity đã xác minh và pseudonymize theo logging policy. Không truyền raw API key hoặc token vào hàm logging.
+`principalRef` must be derived from a verified identity source and pseudonymized per logging policy. Never pass raw API keys or tokens into logging functions.
 
-## 10. Kiểm thử logging
+## 10. Testing logging
 
-Không chỉ kiểm tra code có gọi logger. Cần xác minh log được phát ra với field cần thiết, không chứa dữ liệu cấm và có thể liên kết với metric/trace.
+Do not merely test whether the code calls the logger. Verify that logs are emitted with required fields, contain no forbidden data, and correlate with metrics/traces.
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | Outcome to verify |
 |---|---|
-| Request bị rate limit | Có event/policy/route/status/retry-after phù hợp |
-| Request allow bình thường | Metric được cập nhật; log chi tiết tuân theo sampling |
-| Rate-limit store timeout | Ghi dependency failure và quyết định fail-open/closed thực tế |
-| JSON malformed | Có parse failure code; không log raw body |
-| Field validation sai | Có field/code/schema version; không log rejected value nhạy cảm |
-| Input chứa newline/control character | Không thể tạo log injection hoặc giả mạo field hệ thống |
-| Payload quá lớn | Log kích thước/bucket và limit; không sao chép payload |
-| Dependency connect/read timeout | Có dependency, operation, failure type và elapsed time |
-| Retry nhiều lần | Attempt/retry limit được ghi rõ; không tạo stack trace flood |
-| Circuit breaker open | Log/metric phản ánh trạng thái và request outcome |
-| Fallback được dùng | Ghi đúng degraded mode, không báo success đầy đủ |
-| Token hoặc API key fixture | Secret không xuất hiện trong log, trace, error report |
-| Query string có email/token giả | Raw query không bị ghi vào access log |
-| Nhiều tenant/principal | Log reference không làm lộ định danh ngoài policy |
-| Correlation ID từ client bất thường | Được validate hoặc thay bằng ID nội bộ |
-| Log collector unavailable | Hành vi buffering/drop/backpressure được xác định, không làm sập API |
+| Rate-limited request | Appropriate event/policy/route/status/retry-after present |
+| Normal allowed request | Metrics updated; detailed logs follow sampling |
+| Rate-limit store timeout | Logs dependency failure and actual fail-open/closed decision |
+| Malformed JSON | Parse failure code present; raw body not logged |
+| Invalid field validation | Field/code/schema version present; sensitive rejected value not logged |
+| Input with newline/control characters | Cannot inject logs or spoof system fields |
+| Oversized payload | Logs size/bucket and limit; does not copy payload |
+| Dependency connect/read timeout | Dependency, operation, failure type, and elapsed time present |
+| Multiple retries | Attempt/retry limit clearly logged; no stack trace flood |
+| Circuit breaker open | Logs/metrics reflect state and request outcome |
+| Fallback used | Accurate degraded mode logged, not full success |
+| Token or API key fixture | Secret does not appear in logs, traces, or error reports |
+| Query string with fake email/token | Raw query is omitted from access logs |
+| Multiple tenants/principals | Log references do not expose out-of-policy identifiers |
+| Anomalous client correlation ID | Validated or replaced with internal ID |
+| Log collector unavailable | Buffering/drop/backpressure behavior defined, API does not crash |
 
-Nên dùng secret fixture giả có thể tìm kiếm trong log test để xác nhận redaction. Kiểm thử ở cả application logger, gateway/access log, APM agent và log collector vì một lớp có thể ghi dữ liệu mà lớp khác đã che.
+Use searchable fake secret fixtures in log tests to confirm redaction. Test across application loggers, gateway/access logs, APM agents, and log collectors, because one layer might log data that another layer redacted.
 
-## 11. Xử lý khi hệ thống logging gặp sự cố
+## 11. Handling logging system failures
 
-Logging pipeline cũng là dependency. Nếu collector chậm hoặc không sẵn sàng, ứng dụng có thể bị block bởi appender đồng bộ, đầy disk hoặc tạo backpressure.
+The logging pipeline is also a dependency. If the collector is slow or unavailable, the application could block on synchronous appenders, fill up disk, or experience backpressure.
 
-Thiết kế cần xác định:
+Design must define:
 
-- Appender đồng bộ hay bất đồng bộ và queue capacity.
-- Hành vi khi queue đầy: drop, block hay ghi buffer cục bộ.
-- Log nào bắt buộc phải giữ, log nào có thể sampling/drop.
-- Cảnh báo khi log loss hoặc collector lag vượt ngưỡng.
-- Disk quota, rotation và bảo vệ file log cục bộ.
-- Không để attacker tạo validation failure hàng loạt làm cạn disk.
+- Synchronous vs. asynchronous appenders and queue capacity.
+- Behavior when queue is full: drop, block, or buffer locally.
+- Which logs are mandatory to keep vs. which can be sampled/dropped.
+- Alerts when log loss or collector lag exceeds thresholds.
+- Disk quotas, rotation, and protection of local log files.
+- Preventing attackers from triggering mass validation failures to exhaust disk space.
 
-Không nên làm API ngừng toàn bộ chỉ vì log debug không gửi được. Với audit/security event bắt buộc phải lưu, có thể cần durable queue hoặc transactional outbox riêng; quyết định này phải được thiết kế theo mức quan trọng của sự kiện. Không âm thầm drop audit record bắt buộc.
+Do not halt the entire API simply because debug logs fail to ship. For mandatory audit/security events, a durable queue or separate transactional outbox may be required; decide this based on event criticality. Never silently drop mandatory audit records.
 
-## 12. Ma trận giám sát vận hành
+## 12. Operational monitoring matrix
 
-| Tín hiệu | Nguồn | Hành động điều tra |
+| Signal | Source | Investigative action |
 |---|---|---|
-| `429` tăng trên một route | Rate-limit metric/log | Kiểm tra client, policy, traffic burst và khả năng abuse |
-| Validation failure tăng theo schema version | Validation metric | Kiểm tra client rollout, schema drift hoặc fuzzing |
-| Một principal thử nhiều loại field/path bất thường | Security log | Đánh giá probing, enumeration hoặc automation độc hại |
-| Dependency timeout tăng | Dependency metric/trace | Kiểm tra latency, network, pool và upstream health |
-| Retry tăng cùng upstream error | Retry metric | Kiểm tra retry storm, backoff và idempotency |
-| Circuit breaker liên tục open | Circuit metric/log | Kiểm tra dependency và ngưỡng breaker |
-| Rate limiter fail-open | Security/operational event | Đánh giá rủi ro endpoint và khôi phục limiter |
-| Log collector lag hoặc drop | Logging pipeline metric | Kiểm tra queue, storage, network và backpressure |
-| Secret xuất hiện trong log scan | DLP/redaction test | Xử lý credential exposure và sửa redaction path |
+| Rising `429` on a route | Rate-limit metric/log | Inspect clients, policies, traffic bursts, and potential abuse |
+| Validation failures rising by schema version | Validation metric | Check client rollouts, schema drift, or fuzzing |
+| A principal tries varied unusual fields/paths | Security log | Assess probing, enumeration, or malicious automation |
+| Rising dependency timeouts | Dependency metric/trace | Inspect latency, network, connection pools, and upstream health |
+| Retries rising alongside upstream errors | Retry metric | Check retry storms, backoff, and idempotency |
+| Circuit breaker stays open | Circuit metric/log | Inspect dependency and breaker thresholds |
+| Rate limiter fail-open | Security/operational event | Assess endpoint risk and restore limiter |
+| Log collector lag or drops | Logging pipeline metric | Inspect queues, storage, network, and backpressure |
+| Secret detected in log scan | DLP/redaction test | Handle credential exposure and fix redaction path |
 
-Dashboard nên phân biệt traffic hợp lệ bị quota với abuse, validation lỗi do client rollout với input probing, và dependency failure với lỗi do chính API. Tránh dashboard chỉ đếm `ERROR` vì nhiều sự kiện rate limit hoặc validation bình thường không phải lỗi hệ thống.
+Dashboards should distinguish legitimate traffic hitting quotas from abuse, client-rollout validation bugs from input probing, and dependency failures from API bugs. Avoid dashboards that merely count `ERROR`, since many normal rate limit or validation events are not system errors.
 
-## 13. Checklist logging cho rate limit, validation và dependency failure
+## 13. Logging checklist for rate limit, validation, and dependency failures
 
-- [ ] Log có cấu trúc, event name và field schema nhất quán.
-- [ ] Route dùng template, không ghi raw URL/query string.
-- [ ] Rate limit log có policy ID, dimension, limit/window và retry-after phù hợp.
-- [ ] Rate-limit key, API key, token, cookie và session ID không bị ghi thô.
-- [ ] Principal/IP/tenant reference được xử lý theo privacy policy.
-- [ ] Validation log ghi error code, field/schema context cần thiết, không ghi rejected value hoặc payload.
-- [ ] Input do client kiểm soát được giới hạn/sanitize để tránh log injection.
-- [ ] Dependency log phân biệt connection, timeout, HTTP, parse, auth, circuit và retry failure.
-- [ ] Retry/fallback/fail-open/fail-closed được ghi đúng outcome thực tế.
-- [ ] Exception message và upstream URL không làm lộ credential hoặc internal detail.
-- [ ] Request ID/trace ID liên kết được các tầng nhưng không được dùng làm credential.
-- [ ] Metric label có cardinality giới hạn; không dùng user/resource ID tùy ý.
-- [ ] Log level, sampling và alert threshold tránh log flood/alert fatigue.
-- [ ] Log storage có access control, encryption, retention và integrity protection.
-- [ ] Có test redaction ở app, gateway, APM và collector.
-- [ ] Có monitoring cho log loss, queue lag và collector outage.
+- [ ] Logs are structured with consistent event names and field schemas.
+- [ ] Routes use templates; raw URLs/query strings are not logged.
+- [ ] Rate limit logs include policy ID, dimension, limit/window, and retry-after where applicable.
+- [ ] Rate-limit keys, API keys, tokens, cookies, and session IDs are not logged in raw form.
+- [ ] Principal/IP/tenant references are handled per privacy policy.
+- [ ] Validation logs record error code and necessary field/schema context, without rejected values or payloads.
+- [ ] Client-controlled inputs are bounded/sanitized to prevent log injection.
+- [ ] Dependency logs distinguish connection, timeout, HTTP, parse, auth, circuit, and retry failures.
+- [ ] Retry/fallback/fail-open/fail-closed behavior reflects the true outcome.
+- [ ] Exception messages and upstream URLs do not leak credentials or internal details.
+- [ ] Request IDs/trace IDs correlate layers without being used as credentials.
+- [ ] Metric labels have bounded cardinality; arbitrary user/resource IDs are excluded.
+- [ ] Log levels, sampling, and alert thresholds prevent log floods and alert fatigue.
+- [ ] Log storage has access control, encryption, retention, and integrity protection.
+- [ ] Redaction is tested at app, gateway, APM, and collector layers.
+- [ ] Monitoring covers log loss, queue lag, and collector outages.
 
-## 14. Nguyên tắc thiết kế
+## 14. Design principles
 
-Rate limit logging cần cho biết policy nào quyết định allow/deny và giới hạn nào đã chạm mà không lưu credential hoặc định danh thô. Validation logging cần phân loại lỗi theo mã ổn định, ghi field/schema context vừa đủ và tránh sao chép payload. Dependency failure logging cần phân biệt loại lỗi, operation, timeout, retry, circuit breaker và fallback để đội vận hành hiểu trạng thái thực tế.
+Rate limit logging must show which policy allowed/denied a request and which limit was reached without storing raw credentials or identifiers. Validation logging must categorize errors using stable codes, record minimal field/schema context, and avoid copying payloads. Dependency failure logging must distinguish failure types, operations, timeouts, retries, circuit breakers, and fallbacks so operations teams understand the real system state.
 
-Hãy dùng structured log, correlation/trace ID đã kiểm soát, metric có cardinality thấp và audit record riêng cho sự kiện cần độ bền. Bảo vệ log như một kho dữ liệu nhạy cảm, kiểm thử redaction ở mọi tầng và xác định hành vi khi logging pipeline lỗi. **Log hữu ích là log đủ để điều tra và hành động, nhưng không biến dữ liệu đầu vào, credential hoặc thông tin nội bộ thành một bề mặt rò rỉ mới.**
+Use structured logs, validated correlation/trace IDs, low-cardinality metrics, and dedicated audit records for events requiring durability. Protect logs like sensitive data stores, test redaction at every tier, and define behavior when the logging pipeline fails. **Useful logs provide enough detail to investigate and act, without turning input data, credentials, or internal details into a new leak surface.**

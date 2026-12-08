@@ -1,37 +1,37 @@
-# Cú pháp Groovy cần thiết để đọc và viết build script Gradle
+# Essential Groovy Syntax for Reading and Writing Gradle Build Scripts
 
-## 1. Groovy DSL là gì và cần học đến mức nào?
+## 1. What Is Groovy DSL and How Much Do You Need to Learn?
 
-Gradle hỗ trợ viết script bằng **Groovy DSL** (tệp `build.gradle`, `settings.gradle`) hoặc **Kotlin DSL** (tệp `build.gradle.kts`, `settings.gradle.kts`). Với Groovy DSL, các biểu thức như `plugins { id 'java' }`, `repositories { mavenCentral() }` và `tasks.register('hello') { ... }` đều dựa trên **ngôn ngữ Groovy kết hợp API của Gradle**.
+Gradle supports writing scripts in **Groovy DSL** (`build.gradle`, `settings.gradle` files) or **Kotlin DSL** (`build.gradle.kts`, `settings.gradle.kts` files). With Groovy DSL, expressions such as `plugins { id 'java' }`, `repositories { mavenCentral() }`, and `tasks.register('hello') { ... }` are all based on **the Groovy language combined with the Gradle API**.
 
-Để đọc và viết build script, bạn cần nắm những phần Groovy thực sự xuất hiện trong cấu hình build: biểu thức, biến, chuỗi, danh sách/map, gọi phương thức, closure, cách tra cứu thuộc tính và phạm vi thực thi. Không cần học toàn bộ lập trình hướng đối tượng hay metaprogramming của Groovy trước khi dùng Gradle.
+To read and write build scripts, you need to understand the parts of Groovy that actually appear in build configurations: expressions, variables, strings, lists/maps, method calls, closures, property lookup rules, and execution scope. You do not need to learn all of Groovy object-oriented programming or metaprogramming before using Gradle.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-- Đọc được cấu trúc một `build.gradle` và hiểu cú pháp Groovy đằng sau từng khối cấu hình.
-- Phân biệt thứ thuộc **ngôn ngữ Groovy** (`def`, list/map, closure, nội suy chuỗi) với thứ thuộc **API/Plugin Gradle** (`plugins`, `dependencies`, `tasks.register`, `doLast`).
-- Viết một task đơn giản, cấu hình plugin và dependency, dùng biến/collection mà không gây lỗi phạm vi.
-- Hiểu vì sao cùng một dấu `{ ... }` có lúc dùng để **cấu hình**, có lúc dùng để **chạy action** của task.
-- Biết cách đọc tài liệu Gradle để xác định đối tượng chịu trách nhiệm cho một thuộc tính/phương thức.
+- Read the structure of a `build.gradle` file and understand the Groovy syntax behind each configuration block.
+- Distinguish what belongs to **the Groovy language** (`def`, lists/maps, closures, string interpolation) from what belongs to **the Gradle API/Plugins** (`plugins`, `dependencies`, `tasks.register`, `doLast`).
+- Write a simple task, configure plugins and dependencies, and use variables/collections without causing scope errors.
+- Understand why the same `{ ... }` braces are sometimes used to **configure** and other times used to **run a task action**.
+- Know how to read Gradle documentation to identify the object responsible for a property or method.
 
-## 2. Ngữ cảnh của script: `settings.gradle` khác `build.gradle`
+## 2. Script Context: `settings.gradle` vs. `build.gradle`
 
-Cả hai đều có cú pháp Groovy nhưng cấu hình **đối tượng khác nhau**:
+Both use Groovy syntax, but they configure **different objects**:
 
-| Tệp | Đối tượng chính | Trách nhiệm điển hình |
+| File | Primary object | Typical responsibilities |
 | --- | --- | --- |
-| `settings.gradle` | `Settings` | Đặt tên build gốc, khai báo project con, quản lý plugin/dependency repositories ở cấp settings khi cần. |
-| `build.gradle` tại project gốc | `Project` tương ứng với `:` | Áp dụng plugin, khai báo dependency, thiết lập group/version, đăng ký task cho project gốc. |
-| `app/build.gradle` | `Project` tương ứng với `:app` | Cấu hình plugin, dependency, task riêng của project `:app`. |
+| `settings.gradle` | `Settings` | Name the root build, declare subprojects, and manage settings-level plugin/dependency repositories when needed. |
+| `build.gradle` in the root project | `Project` corresponding to `:` | Apply plugins, declare dependencies, set group/version, and register tasks for the root project. |
+| `app/build.gradle` | `Project` corresponding to `:app` | Configure plugins, dependencies, and tasks specific to the `:app` project. |
 
-Ví dụ, trong `settings.gradle`:
+For example, in `settings.gradle`:
 
 ```groovy
 rootProject.name = 'groovy-dsl-lab'
 include 'app'
 ```
 
-Ở đây `rootProject` và `include` là API của **Settings**. Trong `app/build.gradle`:
+Here `rootProject` and `include` are **Settings** APIs. In `app/build.gradle`:
 
 ```groovy
 plugins {
@@ -42,20 +42,20 @@ group = 'org.example'
 version = '1.0.0'
 ```
 
-`plugins`, `group` và `version` thuộc ngữ cảnh cấu hình của **Project**. Những dòng này không phải từ khóa của bản thân ngôn ngữ Groovy. Lệnh `./gradlew :app:tasks` truy vấn task của project `:app`, còn `./gradlew tasks` mặc định bắt đầu từ project hiện hành (thường là root khi chạy tại thư mục gốc).
+`plugins`, `group`, and `version` belong to the configuration context of **Project**. These lines are not keywords of the Groovy language itself. The command `./gradlew :app:tasks` queries tasks of the `:app` project, while `./gradlew tasks` starts from the current project by default (usually the root project when run from the root directory).
 
-## 3. Cú pháp cơ bản: câu lệnh, chú thích, biến và kiểu
+## 3. Basic Syntax: Statements, Comments, Variables, and Types
 
-Groovy gần Java về biểu thức nhưng ít dấu câu hơn. Dấu chấm phẩy cuối câu thường **không bắt buộc**, chuỗi có thể dùng nháy đơn, và Groovy cho phép khai báo biến bằng `def`.
+Groovy is close to Java in expressions, with less punctuation. Semicolons at the end of statements are usually **optional**, strings can use single quotes, and Groovy allows declaring variables with `def`.
 
 ```groovy
-// Đây là chú thích một dòng.
+// This is a single-line comment.
 /*
-   Đây là chú thích
-   nhiều dòng.
+   This is a multi-line
+   comment.
 */
-def count = 3             // Biến local, kiểu suy ra động.
-String title = 'Gradle'   // Biến có khai báo kiểu rõ ràng.
+def count = 3             // Local variable, type inferred dynamically.
+String title = 'Gradle'   // Variable with an explicit type declaration.
 boolean enabled = true
 def rate = 1.5
 
@@ -63,19 +63,19 @@ count += 2
 println "count=${count}"   // count=5
 ```
 
-- `def` khai báo biến local trong phạm vi script/block/method. `def` **không đồng nghĩa** với khai báo thuộc tính của `Project`.
-- Các kiểu thường gặp: `String`, `int`/`Integer`, `boolean`/`Boolean`, `List`, `Map`, `File`. Groovy cũng hỗ trợ kiểu tĩnh khi cần.
-- Toán tử `+`, `-`, `*`, `/`, `%`; phép so sánh `==`, `!=`, `<`, `>`; toán tử logic `&&`, `||`, `!` hoạt động theo quy tắc của Groovy.
-- Gán thuộc tính dùng `=`: `version = '1.0.0'`. Truy cập thuộc tính dùng dấu chấm: `project.version`, `tasks.named('build')`.
-- Có thể dùng `if`, `for` và phép lặp Groovy, nhưng hạn chế logic phức tạp chạy sớm trong giai đoạn cấu hình build.
+- `def` declares a local variable within the script/block/method scope. `def` is **not equivalent** to declaring a `Project` property.
+- Common types: `String`, `int`/`Integer`, `boolean`/`Boolean`, `List`, `Map`, `File`. Groovy also supports static typing when needed.
+- Operators `+`, `-`, `*`, `/`, `%`; comparison operators `==`, `!=`, `<`, `>`; logical operators `&&`, `||`, `!` work according to Groovy rules.
+- Property assignment uses `=`: `version = '1.0.0'`. Property access uses dot notation: `project.version`, `tasks.named('build')`.
+- You can use `if`, `for`, and Groovy iteration methods, but avoid complex logic running early during the build configuration phase.
 
-Ví dụ điều kiện và vòng lặp:
+Conditional and loop example:
 
 ```groovy
 def profiles = ['dev', 'test', 'prod']
 
 if (profiles.contains('prod')) {
-    println 'Có profile prod'
+    println 'Prod profile present'
 }
 
 profiles.each { profile ->
@@ -83,39 +83,39 @@ profiles.each { profile ->
 }
 ```
 
-Ở cấp trên cùng của `build.gradle`, các lệnh `println` này chạy **khi Gradle đánh giá script để cấu hình build**, không đợi đến lúc một task tùy biến được thực thi.
+At the top level of `build.gradle`, these `println` statements run **when Gradle evaluates the script to configure the build**, without waiting for a custom task to execute.
 
-### Groovy truth: giá trị nào được xem là đúng?
+### Groovy truth: which values are treated as true?
 
-Trong điều kiện `if`, Groovy có cách chuyển đổi giá trị sang boolean (thường gọi là *Groovy truth*): `null`, `false`, số `0`, chuỗi rỗng và collection rỗng thường được xem là false; các giá trị phù hợp khác là true.
+In an `if` condition, Groovy converts values to boolean (commonly called *Groovy truth*): `null`, `false`, the number `0`, empty strings, and empty collections are typically treated as false; other appropriate values are true.
 
 ```groovy
 def options = [enabled: false, retries: 0]
 
 if (!options.enabled) {
-    println 'Tính năng đang tắt'
+    println 'Feature is disabled'
 }
 
 def retries = options.retries ?: 3
-// retries là 3 vì 0 bị xem là false.
+// retries is 3 because 0 is treated as false.
 ```
 
-**Lỗi hay gặp:** dùng `value ?: defaultValue` khi `0`, `false` hoặc chuỗi rỗng lại là giá trị hợp lệ. Nếu chỉ muốn thay khi `null`, viết điều kiện rõ ràng: `value != null ? value : defaultValue`.
+**Common pitfall:** using `value ?: defaultValue` when `0`, `false`, or an empty string is actually a valid value. If you only want a fallback for `null`, write an explicit condition: `value != null ? value : defaultValue`.
 
-## 4. Chuỗi: nháy đơn, nháy kép, GString và escape
+## 4. Strings: Single Quotes, Double Quotes, GString, and Escaping
 
-Đây là khác biệt quan trọng trong Groovy:
+This is an important distinction in Groovy:
 
-| Cú pháp | Ý nghĩa |
+| Syntax | Meaning |
 | --- | --- |
-| `'hello'` | Chuỗi thông thường, **không nội suy** biến. |
-| `"hello"` | Chuỗi có thể nội suy `${expression}` hoặc `$variable`, tạo `GString` khi có nội suy. |
-| `'''...'''` | Chuỗi nhiều dòng, không nội suy. |
-| `"""..."""` | Chuỗi nhiều dòng, có thể nội suy. |
-| `'\n'` | Cách viết chứa ký tự xuống dòng theo quy tắc escape của Groovy. |
-| `'\$'` trong chuỗi nháy kép | Dùng dấu gạch chéo ngược trước `$` khi muốn in dấu `$` thay vì nội suy. |
+| `'hello'` | Plain string, **no variable interpolation**. |
+| `"hello"` | String supporting `${expression}` or `$variable` interpolation, producing a `GString` when interpolated. |
+| `'''...'''` | Multi-line string, no interpolation. |
+| `"""..."""` | Multi-line string, supports interpolation. |
+| `'\n'` | Notation containing a newline character according to Groovy escape rules. |
+| `'\$'` inside double-quoted strings | Use a backslash before `$` when you want to print a literal `$` instead of interpolating. |
 
-Ví dụ:
+Example:
 
 ```groovy
 def moduleName = 'core'
@@ -125,7 +125,7 @@ println "Module: ${moduleName}"
 println "Uppercase: ${moduleName.toUpperCase()}"
 ```
 
-Phần output do ba dòng `println` tạo ra:
+Output produced by the three `println` lines:
 
 ```text
 Module: ${moduleName}
@@ -133,13 +133,13 @@ Module: core
 Uppercase: CORE
 ```
 
-**Lưu ý thời điểm đánh giá:** nếu tạo chuỗi `"version=${version}"` ở cấp script, biểu thức nội suy được đánh giá khi tạo chuỗi. Nó không tự động cập nhật mỗi khi một giá trị cấu hình thay đổi sau này. Với dữ liệu Gradle có tính trì hoãn, ưu tiên `Provider` (mục 9) thay vì nội suy giá trị quá sớm.
+**Evaluation timing note:** if you create the string `"version=${version}"` at the script level, the interpolated expression is evaluated when the string is created. It does not automatically update whenever a configuration value changes later. For deferred Gradle data, prefer `Provider` (Section 9) instead of interpolating values too early.
 
-**Đường dẫn:** dùng dấu `/` trong đường dẫn tương đối để dễ dùng đa nền tảng, ví dụ `file('src/main/java')`. Nếu phải viết đường dẫn Windows chứa `\` trong literal, cần escape thích hợp, chẳng hạn `'C:\\work\\demo'`; không ghép đường dẫn bằng cách đoán dấu phân cách khi API Gradle đã có `file(...)` hoặc `layout`.
+**Paths:** use `/` in relative paths for cross-platform compatibility, for example `file('src/main/java')`. If you must write a Windows path containing `\` in a literal, escape it properly, such as `'C:\\work\\demo'`; do not concatenate paths by guessing separators when Gradle APIs already provide `file(...)` or `layout`.
 
-## 5. List và Map: dạng dữ liệu xuất hiện khắp build script
+## 5. List and Map: Data Structures Used Throughout Build Scripts
 
-`List` biểu diễn một dãy có thứ tự, `Map` là các cặp khóa–giá trị. Dấu `[]` biểu diễn list rỗng; `[:]` biểu diễn map rỗng.
+`List` represents an ordered sequence, and `Map` represents key–value pairs. `[]` represents an empty list; `[:]` represents an empty map.
 
 ```groovy
 def stages = ['dev', 'test', 'prod']
@@ -154,9 +154,9 @@ println retriesByStage['test']          // 2
 println stages.join(', ')               // dev, test, prod
 ```
 
-Trong `[dev: 1]`, khóa `dev` được hiểu là chuỗi `'dev'`. Nếu khóa được tính bằng một biểu thức/biến, hãy dùng cú pháp khóa động của Groovy hoặc tạo map qua phép gán rõ ràng; đừng mặc định `[variable: value]` sẽ đọc giá trị của biến `variable`.
+In `[dev: 1]`, the key `dev` is interpreted as the string `'dev'`. If the key is computed from an expression or variable, use Groovy dynamic key syntax or create the map via explicit assignment; do not assume `[variable: value]` will read the value of the variable `variable`.
 
-Các thao tác hữu ích là `each` (duyệt), `collect` (biến đổi), `findAll` (lọc):
+Useful operations include `each` (iterate), `collect` (transform), and `findAll` (filter):
 
 ```groovy
 def numbers = [1, 2, 3, 4]
@@ -168,11 +168,11 @@ println doubled                        // [2, 4, 6, 8]
 println even                           // [2, 4]
 ```
 
-`it` là tham số ngầm khi closure có đúng một đối số và bạn không đặt tên cho đối số đó. Khi cần rõ ràng, viết `{ n -> n * 2 }`. Map cũng có thể chứa các tùy chọn cấu hình, nhưng **không phải mọi khối Gradle đều nhận map**; phải xem chữ ký API tương ứng.
+`it` is the implicit parameter when a closure takes a single argument and you do not name that argument. When clarity matters, write `{ n -> n * 2 }`. Maps can also hold configuration options, but **not every Gradle block accepts a map**; check the corresponding API signature.
 
-## 6. Gọi phương thức: vì sao Gradle trông giống ngôn ngữ riêng?
+## 6. Method Calls: Why Does Gradle Look Like Its Own Language?
 
-Groovy cho phép bỏ cặp ngoặc tròn trong nhiều trường hợp gọi phương thức có tham số:
+Groovy allows omitting parentheses in many method calls that take arguments:
 
 ```groovy
 println('Hello')
@@ -182,7 +182,7 @@ file('src/main/java')
 tasks.named('build')
 ```
 
-Trong Groovy DSL, các cách viết sau thể hiện cùng ý tưởng gọi một phương thức có tham số (với API cho phép):
+In Groovy DSL, the following notations express the same idea of calling a method with arguments (where the API permits):
 
 ```groovy
 plugins {
@@ -194,9 +194,9 @@ repositories {
 }
 ```
 
-`id 'java'` là dạng rút gọn của gọi `id('java')`. `mavenCentral()` không cần đối số nên vẫn có `()`. Dạng `repositories { ... }` là lời gọi một phương thức, với **closure** `{ ... }` được truyền làm đối số cuối.
+`id 'java'` is a shorthand form of calling `id('java')`. `mavenCentral()` takes no arguments, so it keeps `()`. The `repositories { ... }` form is a method call with a **closure** `{ ... }` passed as the last argument.
 
-Ví dụ một khai báo dependency khi **đã áp dụng Java plugin**:
+Example of declaring dependencies when **the Java plugin has been applied**:
 
 ```groovy
 repositories {
@@ -209,13 +209,13 @@ dependencies {
 }
 ```
 
-Trong ví dụ này, `implementation '...'` tương ứng với `implementation('...')`. Hai tên `implementation` và `testImplementation` do các configuration/API Gradle được plugin Java cung cấp; **không phải hàm dựng sẵn của Groovy**. Khối `repositories` khai báo nơi Gradle có thể lấy module ngoài; việc resolve/download thực tế xảy ra khi build cần artifact. Đoạn này minh họa cú pháp và cần kết nối repository/cached artifact nếu chạy.
+In this example, `implementation '...'` corresponds to `implementation('...')`. The names `implementation` and `testImplementation` come from Gradle configurations/APIs provided by the Java plugin; **they are not built-in Groovy functions**. The `repositories` block declares where Gradle can fetch external modules; actual resolution/downloading happens when the build needs the artifacts. This snippet illustrates syntax and requires repository access or cached artifacts if executed.
 
-**Cách đọc một dòng DSL:** tìm tên được gọi, đối số của nó, closure cuối cùng (nếu có), rồi xác định đối tượng Gradle đang được cấu hình. Đừng đoán một từ là “từ khóa Groovy” chỉ vì nó không có dấu ngoặc.
+**How to read a DSL line:** find the called name, its arguments, the trailing closure (if any), and then identify the Gradle object being configured. Do not guess that a word is a "Groovy keyword" just because it has no parentheses.
 
-## 7. Closure — chìa khóa để hiểu dấu `{ ... }`
+## 7. Closures — The Key to Understanding `{ ... }`
 
-Closure trong Groovy là một khối mã có thể truyền như một giá trị. Nó có thể có tham số tường minh, truy cập biến ở phạm vi ngoài và trả về giá trị của biểu thức cuối.
+A closure in Groovy is a block of code that can be passed around as a value. It can have explicit parameters, access variables from an enclosing scope, and return the value of its last expression.
 
 ```groovy
 def multiply = { int a, int b -> a * b }
@@ -227,19 +227,19 @@ println square(5)         // 25
 println upper('gradle')   // GRADLE
 ```
 
-Cú pháp:
+Syntax:
 
-- `{ ... }`: closure không viết tham số tường minh; nếu được gọi với một đối số, có thể truy cập đối số qua `it`.
-- `{ x -> ... }`: đặt tên tham số.
-- `{ a, b -> ... }`: nhiều tham số.
-- `{ -> ... }`: tuyên bố closure không nhận tham số.
-- `->`: ngăn cách danh sách tham số và phần thân.
+- `{ ... }`: closure without explicit parameters; if called with one argument, that argument can be accessed via `it`.
+- `{ x -> ... }`: named parameter.
+- `{ a, b -> ... }`: multiple parameters.
+- `{ -> ... }`: declares a closure that takes no parameters.
+- `->`: separates the parameter list from the body.
 
-Closure **khác với dấu ngoặc nhọn tạo khối thông thường** ở chỗ closure là đối tượng có thể truyền vào phương thức và được Gradle cấu hình/hoãn thực thi tùy API.
+A closure **differs from ordinary block braces** in that a closure is an object that can be passed to a method and configured/deferred by Gradle depending on the API.
 
-### Closure trong một build script được “delegate” cho đối tượng nào?
+### Which object is a closure in a build script "delegated" to?
 
-Xét:
+Consider:
 
 ```groovy
 repositories {
@@ -248,24 +248,24 @@ repositories {
 
 tasks.register('hello') {
     group = 'learning'
-    description = 'In lời chào'
+    description = 'Print greeting'
     doLast {
         println 'Hello from Gradle'
     }
 }
 ```
 
-- `repositories { ... }` cấu hình `RepositoryHandler`; `mavenCentral()` được tra cứu theo ngữ cảnh đối tượng đó.
-- `tasks.register('hello') { ... }` cấu hình task `hello`; `group` và `description` là thuộc tính của task.
-- `doLast { ... }` **đăng ký action** chạy khi task được thực thi; `println` ở bên trong được gọi lúc chạy action, không phải ngay khi đọc `build.gradle`.
+- `repositories { ... }` configures `RepositoryHandler`; `mavenCentral()` is looked up in that object's context.
+- `tasks.register('hello') { ... }` configures the `hello` task; `group` and `description` are properties of the task.
+- `doLast { ... }` **registers an action** that runs when the task executes; `println` inside it is called when the action runs, not immediately when reading `build.gradle`.
 
-Về mặt Groovy, closure có những khái niệm như `owner`, `thisObject` và `delegate`. Gradle sử dụng cơ chế cấu hình/ủy quyền để các method/property không ghi tên đối tượng vẫn được tìm đúng chỗ. Với tên mơ hồ hoặc bị trùng, hãy ghi rõ `project.version`, `tasks.named('hello')`, `project.file('...')` hoặc dùng biến cục bộ có tên rõ nghĩa. Tránh dựa vào hiệu ứng ngầm của nhiều tầng closure lồng nhau.
+In Groovy terms, a closure has concepts such as `owner`, `thisObject`, and `delegate`. Gradle uses configuration/delegation mechanisms so that unqualified methods/properties are still resolved to the right target. For ambiguous or shadowed names, explicitly write `project.version`, `tasks.named('hello')`, `project.file('...')`, or use clearly named local variables. Avoid relying on implicit effects across multiple levels of nested closures.
 
-**Quy tắc quan trọng:** muốn biết bên trong một khối có những property/method nào, tra **API của đối tượng mà closure đang cấu hình**. `repositories` → `RepositoryHandler`; `dependencies` → `DependencyHandler`; `tasks.register` → `Task` (hoặc loại task cụ thể); `application` → extension của Application plugin.
+**Key rule:** to know which properties/methods are available inside a block, check **the API of the object that the closure is configuring**. `repositories` → `RepositoryHandler`; `dependencies` → `DependencyHandler`; `tasks.register` → `Task` (or a specific task type); `application` → the Application plugin extension.
 
-## 8. Nhận diện cấu trúc thường gặp trong `build.gradle`
+## 8. Recognizing Common Structures in `build.gradle`
 
-Đây là minh họa phần cú pháp của một project Java dùng Groovy DSL:
+Here is a syntax illustration of a Java project using Groovy DSL:
 
 ```groovy
 plugins {
@@ -294,52 +294,52 @@ tasks.named('compileJava') {
 }
 ```
 
-Đọc theo lớp:
+Reading layer by layer:
 
-| Biểu thức | Ý nghĩa trong Groovy | Ý nghĩa trong Gradle |
+| Expression | Meaning in Groovy | Meaning in Gradle |
 | --- | --- | --- |
-| `plugins { ... }` | Gọi phương thức kèm closure. | Áp dụng plugin vào Project; khối `plugins` có các quy tắc cú pháp/giá trị hạn chế riêng. |
-| `id 'java'` | Gọi phương thức bỏ ngoặc tròn. | Chọn plugin Java của Gradle. |
-| `group = 'org.example'` | Gán thuộc tính. | Gán thuộc tính `group` cho Project. |
-| `repositories { mavenCentral() }` | Closure lồng lời gọi không đối số. | Cấu hình nơi tìm module dependency. |
-| `dependencies { implementation '...' }` | Gọi phương thức với chuỗi. | Khai báo module trong configuration `implementation`. |
-| `java { toolchain { ... } }` | Closure lồng nhau, property assignment. | Cấu hình extension do Java plugin tạo ra. |
-| `JavaLanguageVersion.of(17)` | Gọi phương thức tĩnh trên class. | Tạo giá trị phiên bản toolchain Java 17. |
-| `tasks.named('compileJava') { ... }` | Gọi phương thức với chuỗi và closure. | Cấu hình task đã có theo cách trì hoãn (khi plugin Java tạo task đó). |
+| `plugins { ... }` | Method call with closure. | Applies plugins to the Project; the `plugins` block has its own restricted syntax/value rules. |
+| `id 'java'` | Method call omitting parentheses. | Selects Gradle's Java plugin. |
+| `group = 'org.example'` | Property assignment. | Sets the `group` property on the Project. |
+| `repositories { mavenCentral() }` | Closure wrapping a zero-argument call. | Configures where to find module dependencies. |
+| `dependencies { implementation '...' }` | Method call with a string. | Declares a module in the `implementation` configuration. |
+| `java { toolchain { ... } }` | Nested closures, property assignment. | Configures the extension created by the Java plugin. |
+| `JavaLanguageVersion.of(17)` | Static method call on a class. | Creates the Java 17 toolchain version value. |
+| `tasks.named('compileJava') { ... }` | Method call with a string and closure. | Lazily configures an existing task (created by the Java plugin). |
 
-**Các giới hạn cần nhớ:**
+**Limitations to remember:**
 
-1. Khối `plugins { }` có quy tắc Gradle riêng; không tự ý tính toán plugin id hoặc thêm các câu lệnh Groovy tùy ý bên trong. Để áp dụng plugin bên ngoài, theo cú pháp phiên bản và plugin repositories phù hợp.
-2. Khối `java { ... }` và task `compileJava` chỉ có khi áp dụng plugin cung cấp chúng.
-3. `implementation` không tồn tại như một configuration khai báo dependency của project thuần nếu chưa có plugin tạo nó.
-4. Tùy API, thuộc tính có thể là giá trị thường hoặc `Property<T>`/`Provider<T>` của Gradle; hãy theo đúng kiểu cấu hình được tài liệu mô tả. Ví dụ `languageVersion = JavaLanguageVersion.of(17)` là gán vào property do Java toolchain hỗ trợ.
-5. Các ví dụ không có nghĩa mọi plugin đều dùng chung khối/thuộc tính; Groovy chỉ cung cấp cú pháp, plugin mới quyết định DSL cụ thể.
+1. The `plugins { }` block has special Gradle rules; do not dynamically compute plugin IDs or insert arbitrary Groovy statements inside it. To apply external plugins, follow the appropriate version and plugin repository syntax.
+2. The `java { ... }` block and `compileJava` task only exist when a plugin that provides them is applied.
+3. `implementation` does not exist as a dependency configuration on a plain project unless a plugin creates it.
+4. Depending on the API, a property may be a plain value or a Gradle `Property<T>`/`Provider<T>`; follow the configuration type documented for that API. For example, `languageVersion = JavaLanguageVersion.of(17)` assigns to a property backed by Java toolchain.
+5. These examples do not mean every plugin shares the same blocks/properties; Groovy only provides the syntax, while the plugin defines the specific DSL.
 
-## 9. Biến `def`, extra property và Provider của Gradle
+## 9. `def` Variables, Extra Properties, and Gradle `Provider`
 
-Ba trường hợp này trông giống nhau nhưng có vòng đời và phạm vi khác nhau.
+These three look similar, but they have different lifecycles and scopes.
 
-### Biến local bằng `def`
+### Local variables with `def`
 
 ```groovy
 def stageNames = ['dev', 'prod']
 def releaseLabel = 'internal'
 ```
 
-`stageNames` và `releaseLabel` là biến local của script; có thể được closure ở phạm vi phù hợp capture, nhưng **không tự trở thành thuộc tính của Project** và không nên dùng chúng như một API chia sẻ giữa các project.
+`stageNames` and `releaseLabel` are local variables of the script; they can be captured by closures in the appropriate scope, but **they do not automatically become `Project` properties** and should not be used as a shared API across projects.
 
-### Extra properties do Gradle cung cấp
+### Extra properties provided by Gradle
 
 ```groovy
 ext.releaseLabel = 'internal'
 println project.ext.releaseLabel
 ```
 
-`ext` là extension của Gradle cho phép thêm thuộc tính động. Nó khác từ khóa `def` của Groovy. Dùng khi cần tương thích cấu hình hiện có; với cấu hình build phức tạp, extension có kiểu và `Provider` thường dễ kiểm tra hơn nhiều thuộc tính động.
+`ext` is a Gradle extension that allows adding dynamic properties. It differs from Groovy's `def` keyword. Use it when compatibility with existing configurations is needed; for complex build configurations, typed extensions and `Provider`s are usually easier to validate than many dynamic properties.
 
-### Provider cho giá trị có thể chỉ biết khi chạy
+### `Provider` for values that may only be known at runtime
 
-Ví dụ nhận thuộc tính từ command line `-Pstage=prod`:
+Example reading a property from the command line `-Pstage=prod`:
 
 ```groovy
 def stageProvider = providers.gradleProperty('stage').orElse('dev')
@@ -351,36 +351,36 @@ tasks.register('showStage') {
 }
 ```
 
-Lệnh `./gradlew -q showStage` in `stage=dev` theo mặc định; `./gradlew -q showStage -Pstage=prod` in `stage=prod`. `stageProvider` là một `Provider<String>` (khái niệm của Gradle), không phải chuỗi Groovy thông thường. Việc dùng `get()` trong task action giúp tránh ép Gradle lấy giá trị sớm khi chưa cần; trong các API hỗ trợ Provider, ưu tiên **nối các Provider** với nhau thay vì gọi `get()` chỉ để chuyển chúng về chuỗi.
+`./gradlew -q showStage` prints `stage=dev` by default; `./gradlew -q showStage -Pstage=prod` prints `stage=prod`. `stageProvider` is a `Provider<String>` (a Gradle concept), not a regular Groovy string. Calling `get()` inside the task action avoids forcing Gradle to resolve the value prematurely when not yet needed; for APIs that support `Provider`, prefer **chaining Providers** together instead of calling `get()` just to convert them into strings.
 
-### Safe navigation và Elvis khi đọc dữ liệu tùy chọn
+### Safe navigation and Elvis when reading optional data
 
 ```groovy
 def config = null
-def timeout = config?.timeout       // null; không ném lỗi null dereference
+def timeout = config?.timeout       // null; does not throw null dereference error
 def safeTimeout = timeout ?: 30      // 30
 ```
 
-`?.` giúp truy cập an toàn khi đối tượng có thể `null`. `?:` chọn giá trị dự phòng theo Groovy truth; như đã nói, nó cũng thay `0`/`false`/giá trị rỗng. Đừng dùng `?:` khi cần phân biệt chính xác `null` với `false`.
+`?.` provides safe access when an object might be `null`. `?:` picks a fallback value using Groovy truth; as noted earlier, it also replaces `0`/`false`/empty values. Do not use `?:` when you need to distinguish `null` from `false` accurately.
 
-## 10. Đăng ký task: cú pháp và thời điểm thực thi
+## 10. Registering Tasks: Syntax and Execution Timing
 
-Với task Gradle, phải phân biệt **cấu hình task** và **thực thi action**.
+For Gradle tasks, you must distinguish **task configuration** from **action execution**.
 
 ```groovy
 tasks.register('greet') {
     group = 'learning'
-    description = 'In lời chào khi được yêu cầu'
+    description = 'Print greeting when requested'
 
     doLast {
-        println 'Xin chào từ task greet'
+        println 'Hello from task greet'
     }
 }
 ```
 
-`tasks.register('greet')` trả về `TaskProvider`, hỗ trợ Gradle trì hoãn việc hiện thực hóa/cấu hình task không cần thiết. Hai phép gán `group` và `description` thuộc phần cấu hình task; `doLast` gắn action sẽ chạy khi người dùng yêu cầu `greet`. Nếu task không nằm trong đồ thị thực thi, action không chạy.
+`tasks.register('greet')` returns a `TaskProvider`, helping Gradle defer unnecessary task realization/configuration. The `group` and `description` assignments belong to task configuration; `doLast` attaches an action that runs when the user requests `greet`. If the task is not in the execution graph, the action does not run.
 
-Định nghĩa phụ thuộc giữa task:
+Defining task dependencies:
 
 ```groovy
 def prepare = tasks.register('prepare') {
@@ -397,41 +397,41 @@ tasks.register('runDemo') {
 }
 ```
 
-Khi chạy `./gradlew -q runDemo`, output của hai action là:
+When running `./gradlew -q runDemo`, the output of the two actions is:
 
 ```text
 prepare
 runDemo
 ```
 
-`dependsOn prepare` được viết theo cú pháp gọi phương thức Groovy và sử dụng `TaskProvider` của Gradle. Có thể viết `dependsOn tasks.named('prepare')` nếu cần lấy task theo tên. Việc gọi `tasks.named('...') { ... }` để cấu hình task hiện có thường tốt hơn những dạng truy cập task theo tên có thể làm task được tạo quá sớm. `mustRunAfter` và `shouldRunAfter` chỉ quy định thứ tự nếu hai task cùng có trong đồ thị; chúng không mang nghĩa `dependsOn`.
+`dependsOn prepare` is written using Groovy method call syntax and uses Gradle's `TaskProvider`. You can write `dependsOn tasks.named('prepare')` if you need to look up a task by name. Calling `tasks.named('...') { ... }` to configure an existing task is generally better than task-by-name access forms that may instantiate the task too early. `mustRunAfter` and `shouldRunAfter` only specify ordering if both tasks are in the graph; they do not imply `dependsOn`.
 
-**Hai tình huống dễ nhầm:**
+**Two easily confused situations:**
 
 ```groovy
-println 'Cấu hình build'              // Chạy khi script được đánh giá.
+println 'Configuring build'              // Runs when the script is evaluated.
 
 tasks.register('example') {
-    println 'Cấu hình task'           // Chạy khi task được hiện thực hóa/cấu hình.
+    println 'Configuring task'           // Runs when the task is realized/configured.
     doLast {
-        println 'Thực thi task'       // Chạy khi action của task được thực thi.
+        println 'Executing task'         // Runs when the task action executes.
     }
 }
 ```
 
-Không kết luận rằng dòng `println 'Cấu hình task'` chạy ngay khi Gradle nhìn thấy `tasks.register`: registration có thể trì hoãn cấu hình task. Muốn làm công việc có side effect lúc chạy, đặt nó vào task action/API task thích hợp, không đặt ở cấp script hoặc một configuration closure.
+Do not assume that `println 'Configuring task'` runs immediately when Gradle sees `tasks.register`: registration can defer task configuration. To perform work with runtime side effects, place it in a task action or appropriate task API, not at script top level or in a configuration closure.
 
-## 11. Ví dụ hoàn chỉnh: một build Groovy DSL chạy được
+## 11. Complete Example: A Runnable Groovy DSL Build
 
-Ví dụ này cố ý chỉ dùng plugin `base` có sẵn trong Gradle, không cần tải thư viện Java bên ngoài. Dùng JDK 17+ và bản Gradle tương thích với JDK đang dùng. Từ thư mục `groovy-dsl-lab`, tạo đúng hai tệp sau.
+This example intentionally uses only Gradle's built-in `base` plugin, requiring no external Java libraries to be downloaded. Use JDK 17+ and a Gradle version compatible with your JDK. From the `groovy-dsl-lab` directory, create these exact two files.
 
-**Tệp `settings.gradle`:**
+**File `settings.gradle`:**
 
 ```groovy
 rootProject.name = 'groovy-dsl-lab'
 ```
 
-**Tệp `build.gradle`:**
+**File `build.gradle`:**
 
 ```groovy
 plugins {
@@ -449,7 +449,7 @@ def makeLabel = { String env ->
 
 tasks.register('inspectDsl') {
     group = 'learning'
-    description = 'Minh họa cú pháp Groovy trong Gradle'
+    description = 'Demonstrate Groovy syntax in Gradle'
 
     doLast {
         def evenNumbers = [1, 2, 3, 4].findAll { it % 2 == 0 }
@@ -486,7 +486,7 @@ tasks.register('showStage') {
 }
 ```
 
-**Cách chạy trên macOS/Linux** (ở thư mục `groovy-dsl-lab`):
+**How to run on macOS/Linux** (in the `groovy-dsl-lab` directory):
 
 ```bash
 ./gradlew -q inspectDsl
@@ -494,9 +494,9 @@ tasks.register('showStage') {
 ./gradlew -q showStage -Pstage=prod
 ```
 
-Nếu chưa có Gradle Wrapper, dùng Gradle đã cài trên máy chạy `gradle wrapper` một lần để tạo `gradlew`, `gradlew.bat` và các file wrapper. Lần đầu sử dụng wrapper có thể cần tải Gradle distribution đã cấu hình. Trên Windows chạy `gradlew.bat -q inspectDsl` và các lệnh tương tự.
+If you do not have the Gradle Wrapper yet, use an installed Gradle binary to run `gradle wrapper` once to generate `gradlew`, `gradlew.bat`, and the wrapper files. The first time you use the wrapper, it may need to download the configured Gradle distribution. On Windows, run `gradlew.bat -q inspectDsl` and the corresponding commands.
 
-**Output của `./gradlew -q inspectDsl`:**
+**Output of `./gradlew -q inspectDsl`:**
 
 ```text
 project=groovy-dsl-lab
@@ -506,44 +506,44 @@ label=PROD-1.0.0
 even=2, 4
 ```
 
-**Output của `./gradlew -q runDemo`:**
+**Output of `./gradlew -q runDemo`:**
 
 ```text
 prepareDemo
 runDemo
 ```
 
-**Output của `./gradlew -q showStage -Pstage=prod`:**
+**Output of `./gradlew -q showStage -Pstage=prod`:**
 
 ```text
 stage=prod
 ```
 
-Điều gì vừa xảy ra?
+What just happened?
 
-1. `plugins { id 'base' }` áp dụng một plugin có sẵn; bản thân `id` là lời gọi method trong DSL Gradle.
-2. `group` và `version` gán các thuộc tính của root Project.
-3. `environments` là `List`, `retriesByEnv` là `Map`, `makeLabel` là closure capture giá trị version của Project khi được gọi.
-4. `inspectDsl` minh họa truy cập property, nội suy chuỗi, `findAll`, tham số ngầm `it` và gọi closure.
-5. `runDemo` phụ thuộc vào `prepareDemo`: thứ tự action do đồ thị task quyết định, không phụ thuộc vị trí khai báo trong script.
-6. `showStage` nhận command-line project property thông qua Provider và đọc nó khi chạy action.
-7. `-q` làm gọn log Gradle; các dòng ở trên là output do mã `println` tạo ra. Cấu hình hệ thống hoặc plugin khác vẫn có thể in thông tin riêng nếu người dùng bổ sung chúng.
+1. `plugins { id 'base' }` applies a built-in plugin; `id` itself is a method call in the Gradle DSL.
+2. `group` and `version` assign properties of the root Project.
+3. `environments` is a `List`, `retriesByEnv` is a `Map`, and `makeLabel` is a closure that captures the Project's `version` value when invoked.
+4. `inspectDsl` demonstrates property access, string interpolation, `findAll`, the implicit parameter `it`, and closure invocation.
+5. `runDemo` depends on `prepareDemo`: action order is determined by the task graph, not by declaration order in the script.
+6. `showStage` accepts a command-line project property through a `Provider` and reads it when the action runs.
+7. `-q` trims Gradle logs; the lines above are the output produced by `println`. Other system configurations or plugins may still print their own information if added.
 
-Ví dụ không chứa mã Java, vì mục tiêu là **đọc và viết cú pháp Groovy của build script**. Đối với Java/Spring Boot thực tế, plugin sẽ bổ sung thêm `sourceSets`, Java toolchain, dependency configurations và các task tương ứng.
+This example contains no Java code because the goal is **reading and writing Groovy syntax in build scripts**. For real-world Java/Spring Boot projects, plugins will add `sourceSets`, Java toolchains, dependency configurations, and their corresponding tasks.
 
-## 12. Cách đọc và sửa một build script thực tế
+## 12. How to Read and Modify a Real-World Build Script
 
-Khi gặp một đoạn DSL chưa hiểu, đi theo thứ tự sau:
+When encountering an unfamiliar DSL snippet, follow this order:
 
-1. **Xác định tệp và project:** `settings.gradle` hay `build.gradle`? Project gốc hay module con? Đối tượng `Settings` hay `Project` đang được cấu hình?
-2. **Nhìn vào dấu câu:** `foo = x` là gán property; `foo(...)` hoặc `foo x` thường là gọi method; `foo { ... }` là gọi method kèm closure.
-3. **Tìm plugin:** `java`, `application`, `java-library` và plugin cộng đồng có thể tạo ra các khối DSL, configuration hoặc task khác nhau.
-4. **Tìm đối tượng delegate của closure:** bên trong `repositories` là repository handler, bên trong `tasks.register` là task; bên trong `dependencies` là dependency handler.
-5. **Kiểm tra phạm vi biến:** `def` local, `ext` của Gradle, project property và `Provider` có ý nghĩa khác nhau; tránh đặt cùng tên dẫn đến tra cứu nhầm.
-6. **Kiểm tra thời điểm thực thi:** phần cấp script, configuration closure, task action và dữ liệu Provider không chạy/lấy giá trị cùng thời điểm.
-7. **Đối chiếu Gradle API:** nếu không chắc một phương thức/thuộc tính, kiểm tra tài liệu của loại object đang cấu hình trước khi sửa.
+1. **Identify the file and project:** `settings.gradle` or `build.gradle`? Root project or submodule? Is `Settings` or `Project` being configured?
+2. **Look at punctuation:** `foo = x` is property assignment; `foo(...)` or `foo x` is usually a method call; `foo { ... }` is a method call with a closure.
+3. **Find the plugins:** `java`, `application`, `java-library`, and community plugins can create different DSL blocks, configurations, or tasks.
+4. **Find the closure's delegate object:** inside `repositories` is the repository handler, inside `tasks.register` is a task, and inside `dependencies` is the dependency handler.
+5. **Check variable scope:** local `def`, Gradle `ext`, project properties, and `Provider` have different meanings; avoid reusing the same names and causing wrong lookups.
+6. **Check execution timing:** script top-level code, configuration closures, task actions, and `Provider` values do not run or resolve at the same time.
+7. **Cross-check the Gradle API:** if unsure about a method/property, check the documentation for the object type being configured before editing.
 
-Một số lệnh hỗ trợ quan sát:
+Useful inspection commands:
 
 ```bash
 ./gradlew help
@@ -554,27 +554,27 @@ Một số lệnh hỗ trợ quan sát:
 ./gradlew inspectDsl --stacktrace
 ```
 
-`--dry-run` cho thấy các task Gradle dự định chạy nhưng không thực thi action; vì vậy không thấy output `println` trong action là bình thường. `--stacktrace` hiển thị stack trace khi một lệnh lỗi (không tự gây lỗi để in stack trace). `tasks --all` giúp biết task nào thực sự được plugin/script tạo ra.
+`--dry-run` shows which tasks Gradle plans to run without executing actions; therefore, seeing no `println` output from actions is expected. `--stacktrace` displays the stack trace when a command fails (it does not intentionally cause an error just to print a stack trace). `tasks --all` helps determine which tasks are actually created by plugins or scripts.
 
-## 13. Lỗi Groovy/Gradle thường gặp
+## 13. Common Groovy/Gradle Errors
 
-| Triệu chứng | Nguyên nhân hay gặp | Cách khắc phục |
+| Symptom | Common cause | Fix |
 | --- | --- | --- |
-| `Could not find method implementation()` | Chưa áp dụng plugin cung cấp configuration `implementation`, viết sai tên hoặc gọi sai ngữ cảnh. | Kiểm tra `plugins { id 'java' }` hoặc plugin tương đương và vị trí khối `dependencies`. |
-| `Could not get unknown property 'foo'` | Sai chính tả, biến `def` ngoài phạm vi, hoặc gán nhầm ngữ cảnh delegate. | Xác định object hiện hành; dùng `project.foo`/biến đúng phạm vi khi phù hợp. |
-| Nhầm `'${name}'` với `"${name}"` | Nháy đơn không nội suy biến. | Dùng nháy kép khi cần nội suy, hoặc nối chuỗi một cách rõ ràng. |
-| `plugins` từ chối một biểu thức Groovy động | Khối này có ràng buộc cú pháp Gradle riêng. | Dùng literal/biểu thức hợp lệ theo tài liệu plugins DSL; đừng đặt vòng lặp hay method tùy ý trong đó. |
-| Task in ra chữ ngay khi `gradle help` | `println` nằm ở cấp script/cấu hình thay vì action. | Đưa side effect cần chạy vào `doLast` hoặc task có loại phù hợp. |
-| Task không thấy khi chạy | Đăng ký vào project khác hoặc dùng sai tên/path task. | Dùng `./gradlew tasks --all` hoặc `./gradlew :module:tasks --all` để kiểm tra. |
-| `val`, `fun` hoặc cú pháp `tasks.register<T>` bị báo lỗi | Đã dán Kotlin DSL vào `build.gradle` Groovy. | Chọn cú pháp đúng với đuôi `.gradle`; Kotlin DSL dùng `.gradle.kts`. |
-| `0`/`false` bị thay bằng giá trị mặc định | Dùng Elvis `?:` với Groovy truth. | Dùng kiểm tra `null` tường minh nếu 0/false hợp lệ. |
-| Truy cập `tasks.getByName(...)` làm cấu hình chậm | Ép hiện thực hóa task sớm. | Ưu tiên `tasks.register(...)`, `tasks.named(...)` và `configureEach` theo API. |
-| Build chạy được nhưng sai khi thay thứ tự cấu hình | Truy cập giá trị sớm hoặc giả định một closure luôn chạy ngay. | Dựa vào Provider, task graph và API trì hoãn cấu hình; hạn chế logic ở cấp script. |
-| Dependency ngoài không resolve được | Thiếu repository, sai tọa độ/version, offline hoặc mạng không sẵn. | Khai báo repository phù hợp và kiểm tra dependency resolution. |
+| `Could not find method implementation()` | Plugin providing `implementation` configuration not applied, typo, or wrong context. | Check `plugins { id 'java' }` or equivalent plugin and the `dependencies` block location. |
+| `Could not get unknown property 'foo'` | Typo, `def` variable out of scope, or wrong delegate context. | Identify the current object; use `project.foo` or properly scoped variable where appropriate. |
+| Confusing `'${name}'` with `"${name}"` | Single quotes do not interpolate variables. | Use double quotes when interpolation is needed, or concatenate strings explicitly. |
+| `plugins` rejects a dynamic Groovy expression | This block has special Gradle syntax restrictions. | Use valid literals/expressions per plugins DSL docs; do not put loops or arbitrary methods inside it. |
+| Task prints output immediately on `gradle help` | `println` is at script/configuration level instead of inside an action. | Move runtime side effects into `doLast` or an appropriate task type. |
+| Task not found when running | Registered on a different project or wrong task name/path used. | Run `./gradlew tasks --all` or `./gradlew :module:tasks --all` to check. |
+| `val`, `fun`, or `tasks.register<T>` syntax causes errors | Kotlin DSL pasted into a Groovy `build.gradle`. | Match syntax to file extension; `.gradle.kts` is for Kotlin DSL. |
+| `0`/`false` replaced by fallback value | Using Elvis `?:` with Groovy truth. | Use an explicit `null` check if `0`/`false` are valid values. |
+| Calling `tasks.getByName(...)` slows down configuration | Forces eager task realization. | Prefer `tasks.register(...)`, `tasks.named(...)`, and `configureEach` per the API. |
+| Build runs but produces wrong behavior when configuration order changes | Early value access or assuming a closure always runs immediately. | Rely on `Provider`, task graph, and lazy configuration APIs; limit script-level logic. |
+| External dependency fails to resolve | Missing repository, wrong coordinates/version, offline mode, or network unavailable. | Declare the proper repository and verify dependency resolution. |
 
-### Hai ví dụ cần tránh vì dễ hiểu sai
+### Two anti-patterns to avoid because they are easily misunderstood
 
-**Ví dụ A: nội suy quá sớm trong cấu hình.**
+**Example A: premature interpolation during configuration.**
 
 ```groovy
 def snapshot = "version=${project.version}"
@@ -587,9 +587,9 @@ tasks.register('printSnapshot') {
 }
 ```
 
-Trong script thông thường, `snapshot` được tạo trước khi `version` được gán `2.0.0`. Nó phản ánh version tại **thời điểm tạo chuỗi**, không tự biến thành `version=2.0.0` về sau. Nếu muốn lấy version khi action chạy, đọc `project.version` bên trong action hoặc dùng Provider/configuration API phù hợp.
+In a regular script, `snapshot` is created before `version` is assigned `'2.0.0'`. It reflects the version at **the time the string was created**, and does not automatically become `version=2.0.0` later. If you want to read the version when the action runs, read `project.version` inside the action or use the appropriate Provider/configuration API.
 
-**Ví dụ B: nhầm dependency của phần mềm với phụ thuộc của task.**
+**Example B: confusing software dependencies with task dependencies.**
 
 ```groovy
 dependencies {
@@ -599,30 +599,30 @@ dependencies {
 tasks.register('afterCompile') {
     dependsOn tasks.named('compileJava')
     doLast {
-        println 'Đã qua bước compileJava'
+        println 'Passed compileJava step'
     }
 }
 ```
 
-`implementation project(':core')` khai báo dependency project cho classpath; `dependsOn tasks.named('compileJava')` khai báo quan hệ thực thi giữa hai task. Đoạn này chỉ hợp lệ khi `:core` đã được khai báo trong `settings.gradle` và plugin của project hiện tại cung cấp `implementation`/`compileJava`. Chúng giải quyết hai vấn đề khác nhau.
+`implementation project(':core')` declares a project dependency on the classpath; `dependsOn tasks.named('compileJava')` declares an execution relationship between two tasks. This snippet is only valid when `:core` is declared in `settings.gradle` and the current project's plugin provides `implementation`/`compileJava`. They solve two different problems.
 
-## 14. Những nguyên tắc viết Groovy DSL dễ bảo trì
+## 14. Principles for Writing Maintainable Groovy DSL
 
-- Ưu tiên cú pháp đơn giản; dùng ngoặc tròn ở chỗ giúp người đọc thấy rõ đối số và method call, dù Groovy cho phép bỏ ngoặc.
-- Dùng `def` cho biến local ngắn gọn, đặt tên tránh trùng với property của Gradle; đừng dùng `ext` cho mọi cấu hình.
-- Tránh metaprogramming phức tạp hoặc dựa vào thứ tự side effect để “điều khiển” Gradle. Build script chủ yếu nên **mô tả** cấu hình.
-- Dùng `tasks.register` khi tạo task, `tasks.named` khi cấu hình task hiện có; ưu tiên API lazy/Provider để không buộc xử lý mọi task trong mỗi lần chạy Gradle.
-- Với task có đầu ra thực, dùng task type và khai báo input/output phù hợp để hưởng incremental build, up-to-date check và build cache khi đủ điều kiện; `doLast` minh họa ở đây chỉ dùng cho bài tập.
-- Để một task làm công việc thật trong giai đoạn execution, tránh đọc file, gọi mạng hay tạo artifact ở cấp script chỉ vì Groovy cho phép chạy code ở đó.
-- Dùng plugin và configuration đúng ngữ cảnh: Gradle DSL là các API có điều kiện tồn tại, không phải một bộ tên toàn cục luôn dùng được.
+- Prefer simple syntax; keep parentheses where they help readers clearly see arguments and method calls, even when Groovy allows omitting them.
+- Use `def` for short-lived local variables, choosing names that do not collide with Gradle properties; do not use `ext` for every configuration setting.
+- Avoid complex metaprogramming or relying on side-effect ordering to "drive" Gradle. Build scripts should primarily **describe** configuration.
+- Use `tasks.register` when creating tasks and `tasks.named` when configuring existing ones; prefer lazy/Provider APIs so Gradle does not have to process every task on every invocation.
+- For tasks with real outputs, use proper task types and declare inputs/outputs to benefit from incremental builds, up-to-date checks, and the build cache where applicable; `doLast` shown here is only for exercises.
+- Let tasks perform real work during the execution phase; avoid reading files, making network calls, or generating artifacts at script top level just because Groovy allows executing code there.
+- Use plugins and configurations in the right context: Gradle DSL consists of conditionally available APIs, not a globally available set of names.
 
-**Mô hình ghi nhớ:** dấu `=` thường biểu diễn gán property; `tên(x)` hoặc `tên x` biểu diễn gọi method; `tên { ... }` truyền closure; `def`, `[]`, `[:]`, `${...}`, `?.` và `?:` là cú pháp Groovy; còn `plugins`, `repositories`, `dependencies`, `tasks`, `Provider` và `doLast` là khả năng từ Gradle hoặc plugin. Khi hiểu ranh giới đó, bạn có thể đọc build script như mã cấu hình có đối tượng và vòng đời rõ ràng.
+**Mental model:** `=` usually represents property assignment; `name(x)` or `name x` represents a method call; `name { ... }` passes a closure; `def`, `[]`, `[:]`, `${...}`, `?.`, and `?:` are Groovy syntax; while `plugins`, `repositories`, `dependencies`, `tasks`, `Provider`, and `doLast` are capabilities from Gradle or plugins. Once you understand that boundary, you can read build scripts as configuration code with clear objects and lifecycles.
 
-### Tài liệu chính thức
+### Official Documentation
 
-- [A Groovy Build Script Primer](https://docs.gradle.org/current/userguide/groovy_build_script_primer.html): cách đọc property, method, closure và delegate trong Gradle.
-- [Writing Build Scripts](https://docs.gradle.org/current/userguide/writing_build_scripts_intermediate.html): đối tượng Settings/Project, cấu trúc script và biến.
-- [Build File Basics](https://docs.gradle.org/current/userguide/build_file_basics.html): thành phần cơ bản của build script.
-- [Creating and Registering Tasks](https://docs.gradle.org/current/userguide/writing_tasks.html): task và action.
-- [Avoiding Unnecessary Task Configuration](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): `register`, `named` và các API trì hoãn cấu hình.
-- [The Apache Groovy Language](https://groovy-lang.org/syntax.html): ngữ pháp Groovy về chuỗi, list/map, closure và toán tử.
+- [A Groovy Build Script Primer](https://docs.gradle.org/current/userguide/groovy_build_script_primer.html): how to read properties, methods, closures, and delegates in Gradle.
+- [Writing Build Scripts](https://docs.gradle.org/current/userguide/writing_build_scripts_intermediate.html): Settings/Project objects, script structure, and variables.
+- [Build File Basics](https://docs.gradle.org/current/userguide/build_file_basics.html): basic components of a build script.
+- [Creating and Registering Tasks](https://docs.gradle.org/current/userguide/writing_tasks.html): tasks and actions.
+- [Avoiding Unnecessary Task Configuration](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): `register`, `named`, and lazy configuration APIs.
+- [The Apache Groovy Language](https://groovy-lang.org/syntax.html): Groovy syntax for strings, lists/maps, closures, and operators.

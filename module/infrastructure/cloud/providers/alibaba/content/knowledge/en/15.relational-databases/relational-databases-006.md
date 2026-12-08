@@ -1,52 +1,52 @@
-# PolarDB và mô hình cluster cho workload quan hệ trên Alibaba Cloud
+# PolarDB and Cluster Models for Relational Workloads on Alibaba Cloud
 
-## 1. Bài toán: cơ sở dữ liệu quan hệ phải vừa xử lý giao dịch vừa mở rộng đọc
+## 1. Problem Statement: Relational Databases Must Handle Both Transactions and Read Scaling
 
-Nền tảng Orders có API tạo đơn hàng, cập nhật thanh toán, truy vấn lịch sử giao dịch và chạy báo cáo bán hàng. Khi lượng người dùng tăng, một máy chủ MySQL duy nhất bắt đầu gặp giới hạn: nhiều câu `SELECT` cạnh tranh CPU với `INSERT/UPDATE`, số kết nối tăng theo số Pod ACK, việc nâng cấp instance có rủi ro gián đoạn, trong khi sao lưu và phục hồi phải tuân theo mục tiêu RPO/RTO.
+The Orders platform runs APIs that create orders, update payments, query transaction history, and generate sales reports. As user traffic grows, a single MySQL server hits limits: heavy `SELECT`s compete with `INSERT`/`UPDATE` for CPU, connection counts climb with ACK Pod counts, instance upgrades risk disruption, and backups/recovery must meet RPO/RTO targets.
 
-**Alibaba Cloud PolarDB** là nhóm cơ sở dữ liệu quan hệ cloud-native. Với **PolarDB for MySQL**, mô hình đặc trưng của **Cluster Edition** là **tách tầng tính toán khỏi lưu trữ (compute–storage separation)**, có **một primary node đọc/ghi và nhiều read-only nodes**, dùng **shared distributed storage** và **PolarProxy** để cân bằng tải, định tuyến SQL, áp dụng mức độ nhất quán đọc và hỗ trợ chuyển đổi khi node lỗi. Điều này giúp scale read capacity mà không cần mỗi read replica lưu một bản sao đầy đủ như nhiều mô hình replication truyền thống.
+**Alibaba Cloud PolarDB** is a cloud-native relational database family. For **PolarDB for MySQL**, the signature **Cluster Edition** architecture separates **compute from storage (compute–storage separation)**, featuring **one read/write primary node and multiple read-only nodes** over **shared distributed storage**, with **PolarProxy** handling load balancing, SQL routing, read consistency levels, and node-failure switchovers. This scales read capacity without forcing every read replica to maintain a full separate data copy as in traditional replication models.
 
-Trong chương **Cơ sở dữ liệu quan hệ** thuộc module **CLOUD_PROVIDERS_ALIBABA**, bài học liên hệ PolarDB với Spring Boot/API hoặc các ứng dụng trên ECS/ACK, VPC, RAM, OSS, database migration, quan sát, bảo mật và kiểm soát chi phí. Trọng tâm thực hành là **PolarDB for MySQL**, bởi các edition/engine PolarDB for PostgreSQL, PolarDB for Oracle-compatible và PolarDB-X có khả năng khác nhau; không áp dụng máy móc tên API, số node, replication hoặc read/write splitting của MySQL sang engine khác.
+In the **Relational Databases** chapter of the **CLOUD_PROVIDERS_ALIBABA** module, this lesson connects PolarDB to Spring Boot/APIs or workloads on ECS/ACK, VPC, RAM, OSS, database migration, observability, security, and cost governance. The hands-on focus is **PolarDB for MySQL**, because PolarDB for PostgreSQL, Oracle-compatible PolarDB, and PolarDB-X have distinct capabilities; never mechanically copy MySQL API names, node counts, replication rules, or read/write splitting assumptions to other engines.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài, học viên có thể:
+After this lesson, learners can:
 
-1. Giải thích **cluster**, **primary/read-only compute nodes**, **shared storage** và **PolarProxy**.
-2. Phân biệt PolarDB for MySQL **Standard Edition**, **Enterprise Cluster Edition**, **Serverless**, **Multi-master** và GDN ở mức kiến trúc phù hợp workload.
-3. Lựa chọn **primary endpoint**, **cluster endpoint** và **custom/read-only endpoint**; hiểu tác động đến routing, consistency và connection pooling.
-4. Thiết kế `session consistency`, `eventual consistency` hoặc `global consistency` theo yêu cầu đọc sau ghi, transaction và cross-session.
-5. Xây dựng ứng dụng Orders kết nối database qua VPC, IP whitelist, TLS, account ít quyền và connection pool có giới hạn.
-6. Chọn topology single-AZ/multi-AZ, xác định failover, capacity dự phòng và chiến lược DR liên Region.
-7. Lập kế hoạch backup, PITR, khôi phục bảng/database, migration MySQL/RDS, giám sát, tối ưu truy vấn và FinOps.
-8. Thực hiện bài lab có SQL, kiểm thử failover giả lập, read/write splitting và checklist nghiệm thu.
+1. Explain **cluster**, **primary/read-only compute nodes**, **shared storage**, and **PolarProxy**.
+2. Distinguish PolarDB for MySQL **Standard Edition**, **Enterprise Cluster Edition**, **Serverless**, **Multi-master**, and GDN at an architectural fit level.
+3. Choose among **primary endpoint**, **cluster endpoint**, and **custom/read-only endpoints**, understanding their effects on routing, consistency, and connection pooling.
+4. Design `session consistency`, `eventual consistency`, or `global consistency` for read-after-write, transaction, and cross-session requirements.
+5. Build an Orders app connecting over VPC, IP whitelists, TLS, least-privilege accounts, and bounded connection pools.
+6. Pick single-AZ/multi-AZ topologies, plan failover and reserve capacity, and design cross-Region DR.
+7. Plan backups, PITR, database/table restoration, MySQL/RDS migration, monitoring, query tuning, and FinOps.
+8. Complete a lab involving SQL, simulated failover planning, read/write splitting, and an acceptance checklist.
 
-## 2. PolarDB khác MySQL trên một ECS hay RDS như thế nào?
+## 2. How Does PolarDB Differ from MySQL on ECS or RDS?
 
-Trên ECS tự quản, đội vận hành chịu trách nhiệm cài MySQL, OS, backup, replication, patching và giám sát. ApsaraDB RDS giảm nhiều công việc đó bằng dịch vụ managed database. PolarDB bổ sung một hướng kiến trúc cloud-native: **nhiều compute nodes cùng chia sẻ tầng lưu trữ phân tán**, làm rõ hai nhóm tài nguyên được mở rộng độc lập ở các edition hỗ trợ.
+With self-managed MySQL on ECS, ops owns MySQL installation, OS, backups, replication, patching, and monitoring. ApsaraDB RDS removes much of that toil as a managed service. PolarDB introduces a cloud-native architecture: **multiple compute nodes sharing a distributed storage layer**, letting the two resource tiers scale independently in supported editions.
 
-| Tiêu chí | MySQL trên ECS | ApsaraDB RDS for MySQL | PolarDB for MySQL |
+| Criterion | MySQL on ECS | ApsaraDB RDS for MySQL | PolarDB for MySQL |
 | --- | --- | --- | --- |
-| Ai quản trị OS/runtime | Đội vận hành | Alibaba Cloud quản lý phần dịch vụ | Alibaba Cloud quản lý phần dịch vụ |
-| Kiểu kiến trúc chính | Một VM hoặc tự triển khai primary/replicas | Managed relational instance, replication tùy edition | Tách compute/storage, shared storage theo edition |
-| Mở rộng đọc | Tự tạo và đồng bộ replica | Read-only instances/replicas theo edition | Thêm RO compute nodes, dùng PolarProxy định tuyến đọc |
-| Định tuyến đọc/ghi | App/proxy tự thiết kế | Theo tính năng RDS/endpoint | Cluster endpoint với read/write splitting tích hợp |
-| Độ trễ đồng bộ replica | Phụ thuộc replication, network, tải | Phụ thuộc RDS topology | Shared storage và đồng bộ metadata/redo vẫn có **replica lag** |
-| Failover | Tự động hóa/đội vận hành | Theo RDS HA edition | Theo PolarDB HA mode và trạng thái node |
-| Scaling storage | Disk/instance theo kiến trúc | RDS storage plans theo engine | PSL4/PSL5 có thể tăng theo usage; ESSD có quy tắc capacity riêng |
-| Trường hợp hợp lý | Custom DB/OS, lab | Nhu cầu MySQL managed truyền thống | Tải quan hệ cần read scale, HA hoặc compute elasticity |
+| Who manages OS/runtime | Operations team | Managed by Alibaba Cloud | Managed by Alibaba Cloud |
+| Core architecture | Single VM or self-managed primary/replicas | Managed relational instance, replication per edition | Compute/storage separation, shared storage per edition |
+| Read scaling | Self-provision and sync replicas | Read-only instances/replicas per edition | Add RO compute nodes, PolarProxy routes reads |
+| Read/write routing | Self-built in app/proxy | Per RDS/endpoint features | Integrated read/write splitting via cluster endpoint |
+| Replica sync lag | Depends on replication, network, load | Depends on RDS topology | Shared storage + metadata/redo sync still have **replica lag** |
+| Failover | Self-automated/ops-run | Per RDS HA edition | Per PolarDB HA mode and node state |
+| Storage scaling | Disk/instance per architecture | RDS storage plans per engine | PSL4/PSL5 can grow with usage; ESSD has capacity rules |
+| Best fit | Custom DB/OS, labs | Traditional managed MySQL needs | Relational loads needing read scale, HA, or compute elasticity |
 
-**Không đồng nghĩa PolarDB luôn tốt hơn RDS.** Với database nhỏ, tải ổn định, ngân sách hạn chế và ít yêu cầu mở rộng đọc, một RDS MySQL phù hợp có thể đơn giản và kinh tế. Với ứng dụng phụ thuộc phiên bản MySQL, plugin, stored procedure hoặc tính năng không tương thích, phải thử migration thật; “compatible” không phải cam kết mọi extension/cấu hình chạy giống nhau.
+**PolarDB is not universally “better” than RDS.** For small databases, steady traffic, tight budgets, and modest read-scaling needs, an appropriate RDS MySQL tier is often simpler and more economical. For apps depending on specific MySQL versions, plugins, stored procedures, or niche behaviors, test real migration—“compatible” does not promise every extension/setting behaves identically.
 
-### 2.1. Các tên sản phẩm không nên trộn lẫn
+### 2.1. Product Names Not to Confuse
 
-- **PolarDB for MySQL:** engine tương thích MySQL; trọng tâm bài này.
-- **PolarDB for PostgreSQL:** phiên bản/tính năng theo PostgreSQL, không dùng MySQL SQL hints, protocol hay giới hạn node.
-- **PolarDB for Oracle:** cung cấp mức tương thích Oracle và đặc tính riêng theo dịch vụ; không coi là Oracle Database cài nguyên bản.
-- **PolarDB-X:** distributed relational SQL/sharding với kiến trúc và giới hạn giao dịch riêng, không phải tên khác của một PolarDB MySQL Cluster Edition thông thường.
-- **RDS for MySQL:** dịch vụ database managed khác; có đường migration hoặc đồng bộ bằng DTS.
+- **PolarDB for MySQL:** MySQL-compatible engine; main focus of this lesson.
+- **PolarDB for PostgreSQL:** PostgreSQL-based versions/features; does not use MySQL SQL hints, protocols, or node limits.
+- **PolarDB for Oracle:** provides Oracle compatibility and service-specific behavior; do not treat as native Oracle Database.
+- **PolarDB-X:** distributed relational SQL/sharding with its own architecture and transaction limits—not another name for standard PolarDB MySQL Cluster Edition.
+- **RDS for MySQL:** distinct managed DB service; supports migration or sync via DTS.
 
-## 3. Kiến trúc PolarDB for MySQL Cluster Edition
+## 3. PolarDB for MySQL Cluster Edition Architecture
 
 ```mermaid
 flowchart TD
@@ -60,85 +60,85 @@ flowchart TD
     RO2 --> STORAGE
 ```
 
-### 3.1. Tầng compute
+### 3.1. Compute Layer
 
-**Primary node (read/write)** xử lý transaction thay đổi dữ liệu và có thể xử lý đọc. **Read-only nodes** nhận truy vấn đọc, giúp phân bổ QPS/CPU; trong Cluster Edition, một read-only node đủ điều kiện có thể được promote thành primary khi primary lỗi. Các compute nodes dùng engine tương thích MySQL, có cấu hình CPU/memory và có thể được scale theo edition/quota.
+The **Primary node (read/write)** processes data-modifying transactions and can also serve reads. **Read-only nodes** handle read queries, distributing QPS/CPU; in Cluster Edition, an eligible read-only node can be promoted to primary if the primary fails. Compute nodes run the MySQL-compatible engine with configured CPU/memory and can scale per edition/quotas.
 
-Theo tài liệu FAQ tháng 10/2026, giới hạn tham khảo **Enterprise Edition tối đa 15 read-only nodes**, **Standard Edition tối đa 7** ở cấu hình được hỗ trợ; số node tối thiểu/tối đa và HA behavior thực tế phải xem edition, Region và thông tin trên trang mua. **Có một RO không đồng nghĩa chịu được lỗi cả Availability Zone**, vì AZ deployment là lựa chọn riêng.
+Per **10/2026** FAQ docs, reference limits are **up to 15 read-only nodes in Enterprise Edition** and **up to 7 in Standard Edition** in supported configs; actual min/max node counts and HA behavior depend on edition, Region, and the purchase page. **Having one RO does not imply surviving an entire Availability Zone failure**, because AZ placement is a separate choice.
 
-### 3.2. Tầng shared storage
+### 3.2. Shared Storage Layer
 
-**Shared storage** chứa data files, redo logs và dữ liệu bền vững của cluster. Compute nodes truy cập cùng dữ liệu logic, không cần nhân đủ một bản database theo từng node đọc. Enterprise Cluster Edition có PolarStore với lưu trữ phân tán và mạng hiệu năng cao; Standard Edition có tùy chọn ESSD/cloud disk hoặc PolarStore theo điều kiện sản phẩm.
+**Shared storage** holds data files, redo logs, and durable cluster state. Compute nodes access the same logical data without duplicating full database copies per read node. Enterprise Cluster Edition uses PolarStore with high-performance distributed storage and networking; Standard Edition offers ESSD/cloud disk or PolarStore options per product rules.
 
-**Một copy logic không có nghĩa chỉ tồn tại đúng một bản vật lý.** Distributed storage có replica để bảo vệ trước lỗi thiết bị; khi bật HA đa AZ có thể tồn tại cả bản hot standby ở secondary zone. Tránh dùng phát biểu “không replication” để suy ra không có durability hoặc RO đọc ngay lập tức.
+**One logical copy does not mean only one physical copy exists.** Distributed storage maintains replicas against hardware failures; enabling multi-AZ HA may also keep a hot standby copy in a secondary zone. Avoid saying “there is no replication” to imply zero durability or instant RO reads.
 
 ### 3.3. PolarProxy
 
-**PolarProxy** nằm giữa ứng dụng và database compute nodes. Tùy endpoint/settings, proxy hỗ trợ:
+**PolarProxy** sits between applications and database compute nodes. Depending on endpoints/settings, it supports:
 
-- Định tuyến đọc/ghi và cân bằng tải giữa read-only nodes.
-- Connection pooling ở session/transaction level.
-- Consistency coordination: eventual, session, global theo chế độ/phiên bản.
-- Bảo vệ quá tải và các tính năng proxy được edition hỗ trợ.
-- Duy trì endpoint logic khi primary failover; kết nối đang mở vẫn có thể bị ngắt.
+- Read/write routing and load balancing across read-only nodes.
+- Session- or transaction-level connection pooling.
+- Consistency coordination: eventual, session, or global per mode/version.
+- Overload protection and edition-supported proxy features.
+- Keeping the logical endpoint stable during primary failover (open connections can still drop).
 
-**Proxy không phải cache SQL và không giúp một câu query thiếu index tự trở nên nhanh.** Primary write contention, lock và RDS/network capacity vẫn là giới hạn nghiệp vụ.
+**Proxy is not a SQL cache and will not fix a query missing an index.** Primary write contention, locks, and I/O/network capacity remain real bottlenecks.
 
-### 3.4. Sự khác nhau giữa read scaling và write scaling
+### 3.4. Difference Between Read Scaling and Write Scaling
 
 ```text
-Read QPS tăng:
-  -> tối ưu index/query
-  -> kiểm tra RO utilization/lag
-  -> thêm read-only node (scale-out)
-  -> PolarProxy phân bổ SELECT theo endpoint và consistency
+Read QPS rises:
+  -> optimize indexes/queries
+  -> check RO utilization/lag
+  -> add read-only nodes (scale-out)
+  -> PolarProxy distributes SELECTs per endpoint and consistency
 
-Write TPS tăng:
-  -> đo transaction/lock/redo, index/write amplification
-  -> tối ưu schema, batch và truy vấn
-  -> tăng cấu hình primary/cluster hoặc dùng serverless phù hợp
-  -> cân nhắc kiến trúc sharding/multi-master chỉ khi có yêu cầu
+Write TPS rises:
+  -> measure transactions/locks/redo, index/write amplification
+  -> tune schema, batching, and queries
+  -> scale up primary/cluster specs or use serverless if fitting
+  -> evaluate sharding/multi-master only when justified
 ```
 
-Thêm RO **không biến một primary thành nhiều writers**. Multi-master là sản phẩm/edition và bài toán chuyên biệt; phải xác minh mô hình phân vùng dữ liệu, routing và compatibility riêng, không thêm RO rồi kết luận có multi-writer.
+Adding ROs **never turns one primary into multiple writers**. Multi-master is a specialized product/edition feature requiring explicit verification of data partitioning, routing, and compatibility—never add ROs and claim multi-writer support.
 
-## 4. Chọn edition và mô hình cluster theo workload
+## 4. Choosing Edition and Cluster Topology by Workload
 
-| Mô hình | Ý nghĩa | Tình huống phù hợp | Điểm phải kiểm tra |
+| Model | Meaning | Suitable Scenarios | Things to Verify |
 | --- | --- | --- | --- |
-| **Standard Edition, một node** | Compute/storage tách lớp theo thiết kế Standard nhưng chỉ một compute node | Dev/test, hệ thống nhỏ nhạy chi phí | Một node có giới hạn HA; proxy không tự tạo failover node thứ hai |
-| **Standard Edition, nhiều node** | Primary + read-only nodes, storage lựa chọn theo edition | Workload nhỏ–trung bình cần read scale | Giới hạn node, storage ESSD/PolarStore, HA features |
-| **Enterprise Cluster Edition** | Primary + RO nodes trên shared PolarStore, PolarProxy | Production OLTP có tải đọc lớn, HA và throughput | Số RO, hot standby/AZ, storage class và giá |
-| **Enterprise Multi-master** | Nhiều writer theo tính năng chuyên dụng | Workload có yêu cầu phân vùng hoặc nhiều điểm ghi | Không mặc định thay primary/RO; cần hiểu phạm vi transaction và giới hạn |
-| **PolarDB Serverless** | Co giãn CPU/memory tính bằng PCU và số RO trong giới hạn | Tải biến động, môi trường theo mùa, workload thay đổi | PCU min/max, latency scaling, QoS, engine/Region support |
-| **GDN (Global Database Network)** | Nối primary cluster với secondary clusters liên Region | Regional DR, local reads, geo-distribution | Cross-region lag, latency ghi, failover plan và phí |
+| **Standard Edition, single node** | Standard compute/storage separation with only one compute node | Dev/test, cost-sensitive small systems | Single node limits HA; proxy doesn't create a second failover node |
+| **Standard Edition, multi-node** | Primary + read-only nodes, storage chosen per edition | Small–medium workloads needing read scale | Node limits, ESSD/PolarStore storage, HA features |
+| **Enterprise Cluster Edition** | Primary + RO nodes on shared PolarStore, PolarProxy | Production OLTP with heavy reads, HA, high throughput | RO count, hot standby/AZ, storage class and price |
+| **Enterprise Multi-master** | Multiple writers via dedicated feature | Workloads needing partitioning or multi-write points | Does not replace primary/RO by default; understand transaction scope/limits |
+| **PolarDB Serverless** | Dynamic CPU/memory in PCUs and bounded RO scaling | Variable/seasonal loads, spiky traffic | Min/max PCU, scaling latency, QoS, engine/Region support |
+| **GDN (Global Database Network)** | Links primary cluster to secondary clusters across Regions | Regional DR, local reads, geo-distribution | Cross-region lag, write latency, failover plan, and fees |
 
-**Quyết định khởi đầu:** hệ thống Orders hoạt động 24/7 với nhiều microservice, cần SLA và đọc/ghi tách tải, hãy khảo sát **Enterprise Cluster Edition với một primary và tối thiểu một read-only node**, chọn HA mode theo RPO/RTO. Nếu workload nhỏ ổn định, so sánh cả RDS MySQL và Standard Edition; nếu tải tăng giảm mạnh, benchmark Serverless.
+**Starting decision:** for a 24/7 Orders system across microservices needing SLAs and read/write separation, examine **Enterprise Cluster Edition with one primary and at least one read-only node**, selecting an HA mode matching RPO/RTO. For small steady workloads, compare RDS MySQL and Standard Edition; for bursty workloads, benchmark Serverless.
 
-### 4.1. Quy mô node không phải quy mô database
+### 4.1. Node Count Is Not Database Size
 
-Một cluster có hai compute nodes không tự gấp đôi sức ghi. Compute node count ảnh hưởng read capacity/HA, còn storage usage phát sinh từ data pages, indexes, binlogs/redo/temporary files theo engine và edition. Hãy đo **read/write mix, p95 latency, CPU, active connections, IOPS và replication lag** trước khi mua node bổ sung.
+A cluster with two compute nodes does not double write capacity. Compute node count affects read capacity/HA, whereas storage usage comes from data pages, indexes, binlogs/redo/temp files per engine and edition. Measure **read/write mix, p95 latency, CPU, active connections, IOPS, and replication lag** before purchasing extra nodes.
 
-### 4.2. Serverless: PCU không phải vCPU cố định
+### 4.2. Serverless: PCU Is Not Fixed vCPU
 
-PolarDB Serverless cho phép cấu hình khoảng **PolarDB Capacity Unit (PCU)** tối thiểu/tối đa cho mỗi node, số RO nodes tối thiểu/tối đa và logic co giãn compute theo tải. Bản Serverless cluster theo tài liệu tạo mới tháng 10/2026 không hỗ trợ engine MySQL 5.6; availability GPU, CPU architecture và tính năng khác phụ thuộc edition.
+PolarDB Serverless configures min/max **PolarDB Capacity Units (PCU)** per node, min/max RO node counts, and load-driven compute scaling. Per **10/2026** cluster creation docs, new Serverless clusters do not support MySQL 5.6; CPU architectures and features vary by edition.
 
-Đừng giả định mọi fixed-spec cluster đều có cùng chính sách autoscaling. Theo tài liệu 2026, **auto scaling truyền thống** ở một số đường sản phẩm chủ yếu áp cho MySQL 5.6, trong khi các engine đời mới có chế độ **Serverless** hoặc **serverless cho fixed-spec clusters**. Các tính năng từ Database Autonomy Service (DAS) có điều kiện riêng, không nên trộn với autoscaling PCU.
+Do not assume all fixed-spec clusters share the same autoscaling rules. Per 2026 docs, **traditional auto scaling** in certain product paths applies primarily to MySQL 5.6, while newer engines offer **Serverless** or **serverless for fixed-spec clusters**. Database Autonomy Service (DAS) features carry separate rules and should not be conflated with PCU autoscaling.
 
-## 5. Endpoint kết nối: primary, cluster và custom/read-only
+## 5. Connection Endpoints: Primary, Cluster, and Custom/Read-Only
 
-Một ứng dụng không nên hardcode IP của một compute node. Sử dụng **hostname endpoint do PolarDB Console cấp**, thường qua private network trong VPC; mỗi endpoint có host và port (MySQL thường dùng `3306`).
+Applications must never hardcode a compute node's IP. Use the **Console-assigned hostname endpoint**, typically over private VPC networking; each endpoint has a host and port (MySQL typically `3306`).
 
-| Endpoint | Chức năng | Khi nào dùng | Cạm bẫy |
+| Endpoint | Function | When to Use | Pitfalls |
 | --- | --- | --- | --- |
-| **Primary endpoint** | Kết nối primary node, xử lý đọc/ghi | Giao dịch cần route chắc chắn tới writer, migration/DBA | Đọc dồn vào primary; scaling RO không giảm tải |
-| **Cluster endpoint — Read/Write** | Qua PolarProxy tự chia SQL writes/reads theo policy | **Đường kết nối mặc định hợp lý** cho API/OLTP | Read-after-write phụ thuộc consistency và session/transaction |
-| **Custom cluster endpoint** | Chọn subset node, routing/consistency/pooling riêng | Tách reporting reads, BI, batch khỏi API | Bỏ sót RO nodes, config không phù hợp khiến lệch tải |
-| **Read-only cluster endpoint** | Chỉ đưa query đến read-only nodes được cấu hình | Dashboard/reporting có thể chấp nhận lag | Không gửi DML/transactions cần write; không có primary fallback theo mode |
+| **Primary endpoint** | Connects to primary node for reads/writes | Transactions strictly needing writer routing, migrations/DBA | All reads hit primary; adding ROs won't offload it |
+| **Cluster endpoint — Read/Write** | Routes writes/reads through PolarProxy per policy | **Sensible default** for APIs/OLTP | Read-after-write depends on consistency and session/transaction |
+| **Custom cluster endpoint** | Selects node subset with custom routing/consistency/pooling | Isolate reporting reads, BI, batch jobs from APIs | Omitting RO nodes or misconfiguring causes skewed load |
+| **Read-only cluster endpoint** | Sends queries exclusively to configured read-only nodes | Dashboards/reporting tolerating lag | Never send DML/write transactions; may lack primary fallback per mode |
 
-Theo tài liệu kết nối, **read-only endpoint chỉ chứa RO nodes**, không hỗ trợ endpoint read-only chỉ có primary. Cluster endpoint có thể có chế độ read/write hoặc read-only; hãy xem **Network and Endpoints** trong Console thay vì suy luận từ tên DNS.
+Per connectivity docs, **read-only endpoints contain only RO nodes**—you cannot configure a read-only endpoint holding only the primary. Cluster endpoints can run in read/write or read-only mode; check **Network and Endpoints** in the Console instead of guessing from DNS names.
 
-### 5.1. Kiến trúc ví dụ: một API, hai nhóm workload
+### 5.1. Example Architecture: One API, Two Workload Classes
 
 ```text
 Orders API (insert/update order, checkout)
@@ -147,87 +147,87 @@ Orders API (insert/update order, checkout)
   |      -> primary: writes/transactions
   |      -> RO A/B: eligible reads
   |
-Reporting Job (nhiều truy vấn nặng, SLA khác)
+Reporting Job (heavy queries, different SLA)
   |
   +-- DB_REPORT_RO_HOST (custom read-only endpoint)
-         -> RO B hoặc RO chuyên dụng
+         -> RO B or dedicated RO
 ```
 
-Phải cấu hình đúng **cluster endpoint scope và node list**; không có bảo đảm report read không làm ảnh hưởng API nếu vẫn dùng chung storage/IO/compute. Với báo cáo analytical nặng, cần xem index/IMCI hoặc hệ phân tích phù hợp thay vì chỉ mua RO.
+Configure **cluster endpoint scope and node lists** carefully; there is no guarantee heavy report reads will not affect the API if they share storage/I/O/compute. For heavy analytical reporting, evaluate indexes/IMCI or a dedicated analytics engine rather than just adding ROs.
 
-### 5.2. Transaction và routing
+### 5.2. Transactions and Routing
 
-Trong chế độ split, các lệnh **DML** (`INSERT`, `UPDATE`, `DELETE`), `SELECT ... FOR UPDATE` và các câu trong transaction thường được định tuyến đến primary theo quy tắc PolarProxy. Đừng mở một transaction rồi cố gắng ép một `SELECT` tới read-only node bằng hint để tối ưu nếu không hiểu semantics/engine.
+In split mode, **DML** (`INSERT`, `UPDATE`, `DELETE`), `SELECT ... FOR UPDATE`, and statements inside transactions normally route to primary per PolarProxy rules. Never open a transaction and try to force a `SELECT` onto an RO via hints unless you fully understand the engine semantics.
 
-Với một yêu cầu checkout gồm `INSERT order` và `UPDATE stock`, giữ cùng transaction trên writer. Việc tách SQL của **một transaction nghiệp vụ** sang nhiều connection/read-only nodes có thể làm mất ACID/consistency.
+For a checkout flow doing `INSERT order` and `UPDATE stock`, keep the entire transaction on the writer. Splitting SQL of **one business transaction** across multiple connections/read-only nodes can violate ACID/consistency.
 
-## 6. Read/write splitting và ba mức consistency thường dùng
+## 6. Read/Write Splitting and Three Common Consistency Levels
 
-### 6.1. Vì sao shared storage vẫn có độ trễ đọc?
+### 6.1. Why Shared Storage Still Has Read Lag
 
-Mặc dù compute nodes chia sẻ một bản dữ liệu logic, các RO nodes vẫn cần đồng bộ **redo/metadata và trạng thái replay**, có thể chậm hơn primary. Một `SELECT` ngay sau `INSERT` có thể nhìn thấy dữ liệu cũ nếu proxy định tuyến tới RO chưa bắt kịp.
+Even though compute nodes share one logical data store, RO nodes must still sync **redo/metadata and replay state**, which can lag behind the primary. An immediate `SELECT` after `INSERT` can see stale data if the proxy routes it to an RO that hasn't finished replaying.
 
 ```text
 T0: Session A INSERT order=1001 -> primary COMMIT
-T1: Session B SELECT order=1001 -> RO A chưa replay xong
-T2: Session B thấy "not found"
-T3: RO A bắt kịp -> SELECT mới nhìn thấy order
+T1: Session B SELECT order=1001 -> RO A has not replayed yet
+T2: Session B sees "not found"
+T3: RO A catches up -> SELECT now sees the order
 ```
 
-### 6.2. Bảng chọn consistency
+### 6.2. Consistency Selection Table
 
-| Mức | Cam kết và cơ chế | Phù hợp | Trade-off |
+| Level | Guarantee and Mechanism | Suitable For | Trade-off |
 | --- | --- | --- | --- |
-| **Eventual consistency** | RO phục vụ đọc không cần chờ trạng thái mới nhất; sau một thời gian sẽ theo kịp | Catalog công khai, dashboard chấp nhận trễ | Có thể đọc stale cả sau khi vừa ghi |
-| **Session consistency** | Read-your-writes trong cùng session/connection khi dùng endpoint phù hợp | Phần lớn API OLTP | Cross-session chưa chắc thấy bản mới ngay |
-| **Global consistency** | Đảm bảo dữ liệu mới nhất giữa sessions theo cơ chế proxy/replay | Quy trình cần cross-session read freshness | Có thể tăng chờ/áp lực primary |
-| **Global consistency — high-performance mode** | Chế độ tối ưu do kernel hỗ trợ ở một số MySQL versions | Yêu cầu strong consistency với version/Region hỗ trợ | Phải kiểm tra version, semantics và benchmark |
+| **Eventual consistency** | ROs serve reads immediately without waiting for latest state; catch up over time | Public catalogs, lag-tolerant dashboards | Can read stale data even right after writing |
+| **Session consistency** | Read-your-writes within the same session/connection on an eligible endpoint | Most OLTP APIs | Different sessions may not see new writes immediately |
+| **Global consistency** | Ensures latest data across sessions via proxy/replay coordination | Workflows needing cross-session freshness | Can add wait latency/primary pressure |
+| **Global consistency — high-performance mode** | Kernel-assisted optimization on specific MySQL versions | Strong consistency needs on supported versions/Regions | Must check versions, semantics, and benchmark |
 
-Theo tài liệu PolarDB tháng 06/2026, **Session consistency** là lựa chọn khởi đầu phù hợp đa số trường hợp. Mức cao hơn không miễn phí về latency/CPU và có yêu cầu version. **Không bật Global trên mọi endpoint chỉ vì tên nghe an toàn hơn**: phải chứng minh có yêu cầu cross-session và đo chi phí hiệu năng.
+Per **06/2026** PolarDB docs, **Session consistency** is a sensible default for most cases. Higher levels cost latency/CPU and carry version prerequisites. **Never turn on Global across every endpoint just because the name sounds safer**: prove cross-session requirements exist and measure the performance overhead.
 
-### 6.3. Session consistency và connection pooling
+### 6.3. Session Consistency and Connection Pooling
 
-Ví dụ request HTTP tạo đơn bằng DB connection X, rồi request HTTP khác đọc đơn qua DB connection Y từ application pool. **Đó là hai database sessions**; `session consistency` không cam kết rằng Y nhìn thấy ngay ghi của X. Khi endpoint/driver thay session, cần global consistency, force writer cho truy vấn quan trọng hoặc thiết kế response/API để không phụ thuộc đọc ngay.
+Suppose an HTTP request creates an order using DB connection X, and a subsequent HTTP request fetches it using DB connection Y from the app pool. **Those are two distinct database sessions**; `session consistency` does not promise Y immediately sees X's write. When endpoints/drivers change sessions, use global consistency, force critical queries to the writer, or return committed state directly from the write API response.
 
-Với truy vấn cần đặc biệt chính xác, tài liệu PolarDB có SQL hint `/* FORCE_MASTER */` để định tuyến về primary qua proxy. Hints là **công cụ có phạm vi**, không phải lý do bỏ consistency policy hoặc chuyển toàn bộ report queries sang writer.
+For queries requiring strict accuracy, PolarDB supports the SQL hint `/* FORCE_MASTER */` to route to primary via proxy. Hints are **scoped tools**, not an excuse to abandon consistency policies or dump all reporting onto the writer.
 
 ```sql
--- Ví dụ read theo đơn hàng ngay sau một workflow ghi ở session khác.
+-- Example reading an order immediately after a write workflow in another session.
 /* FORCE_MASTER */ SELECT status, total_amount
 FROM orders WHERE id = 1001;
 ```
 
-Kiểm tra cú pháp hint và SQL driver của version PolarDB thật; trước Production cần kiểm thử execution plan, transaction và proxy mode.
+Verify hint syntax and SQL driver compatibility on your real PolarDB version; test execution plans, transactions, and proxy modes before production.
 
-## 7. Connection pooling: ứng dụng và PolarProxy là hai tầng khác nhau
+## 7. Connection Pooling: App and PolarProxy Are Two Separate Layers
 
-Một ACK Deployment có 20 Pods, mỗi Pod mở pool 30 connections có thể tạo **600 client connections** tới database. Nếu proxy mở connection backend theo mỗi node/route, số session bên trong có thể cao hơn dự kiến và ảnh hưởng `max_connections`, memory hoặc thread contention.
+An ACK Deployment with 20 Pods each opening a 30-connection pool can create **600 client connections** to the database. If the proxy opens backend connections per node/route, internal sessions can grow higher than expected, impacting `max_connections`, memory, or thread contention.
 
-PolarProxy có hai hình thức pooling:
+PolarProxy offers two pooling modes:
 
-| Kiểu | Khi nên cân nhắc | Hạn chế quan trọng |
+| Type | When to Consider | Important Limitations |
 | --- | --- | --- |
-| **Không bật pool proxy** | Ứng dụng đã có pool bền vững với vài connections/Pod | Scale các app pools cần giới hạn tổng |
-| **Session-level pool** | Nhiều connections ngắn, tiết kiệm handshake | Giảm tạo kết nối, **không** giảm concurrency hoạt động; idle backend connection vẫn chiếm slot |
-| **Transaction-level pool** | Nhiều client connections đến serverless/PHP/lambda nhưng transaction ngắn | Session state, prepared statements, temporary tables, user variables có thể pin connection, giảm hiệu quả multiplex |
+| **Proxy pooling disabled** | App already maintains stable pools with few connections/Pod | Scaling app pools requires capping the total |
+| **Session-level pool** | Many short-lived connections, saves handshakes | Reduces connection churn, **does not** reduce active concurrency; idle backend connections hold slots |
+| **Transaction-level pool** | Many client connections from serverless/PHP/lambda with short transactions | Session state, prepared statements, temp tables, user vars can pin connections, reducing multiplexing |
 
-**Khuyến nghị:** nếu Spring Boot dùng HikariCP hoặc một app pool khác, mặc định khảo sát **không bật proxy pooling** rồi đo thực nghiệm. Tài liệu PolarDB tháng 07/2026 nêu proxy pool độc lập với app pool; không bật cả hai kiểu một cách thiếu kiểm chứng.
+**Recommendation:** if Spring Boot uses HikariCP or another app pool, start by evaluating **proxy pooling disabled** and test empirically. PolarDB **07/2026** docs note proxy pools operate independently of app pools; never stack both unverified.
 
-### 7.1. Công thức capacity ban đầu
+### 7.1. Initial Capacity Formula
 
 ```text
 upper_bound_client_connections
   = replica_count × maximum_pool_size_per_replica
-  + connections của admin/jobs/BI
+  + connections for admin/jobs/BI
 
-20 Pods × 15 connection / Pod = 300 app connections
+20 Pods × 15 connections / Pod = 300 app connections
 ```
 
-Đây là trần cấu hình, không phải số active queries. Khi Autoscaling tăng Pods, trần này tăng theo. Hãy đảm bảo database, proxy, network và query latency chịu được tình huống peak, đồng thời đặt connection timeout và circuit breaker; không để mọi Pod tái kết nối dồn dập sau failover.
+This is a configured ceiling, not active query concurrency. As autoscaling adds Pods, this ceiling rises. Ensure database, proxy, network, and query latency tolerate peak load, enforce connection timeouts and circuit breakers, and prevent all Pods from reconnecting simultaneously after failover.
 
-## 8. Mẫu schema và giao dịch cho Orders
+## 8. Sample Schema and Transactions for Orders
 
-SQL dưới đây dùng MySQL 8-compatible syntax. Chỉ chạy trong database lab được phép.
+The SQL below uses MySQL 8-compatible syntax. Run only in an authorized lab database.
 
 ```sql
 CREATE DATABASE IF NOT EXISTS orders_lab
@@ -260,7 +260,7 @@ CREATE TABLE order_items (
 ) ENGINE=InnoDB;
 ```
 
-### 8.1. Giao dịch tạo order
+### 8.1. Order Creation Transaction
 
 ```sql
 START TRANSACTION;
@@ -273,13 +273,13 @@ VALUES (1001, 1, 5001, 2, 75000.00);
 
 COMMIT;
 
--- Dùng đúng session hoặc chỉ đọc từ writer khi cần tức thời.
+-- Use the same session or read from writer when immediate visibility is needed.
 SELECT id, status, total_amount FROM orders WHERE id=1001;
 ```
 
-Nếu lỗi xảy ra giữa hai câu `INSERT` mà transaction `ROLLBACK`, không được tạo order rỗng còn items thiếu. Nếu client mất kết nối sau `COMMIT`, **không thể suy ra transaction thất bại**; ứng dụng phải có `orderId`/request idempotency key và kiểm tra trạng thái trước khi retry, tránh tạo đơn trùng. Failover database không thay thế retry logic an toàn của ứng dụng.
+If an error occurs between the two `INSERT`s, `ROLLBACK` prevents orphaned orders missing items. If the client loses connection during `COMMIT`, **you cannot assume the transaction failed**; use an `orderId`/request idempotency key and check state before retrying to prevent duplicate orders. Database failover never replaces safe app retry logic.
 
-### 8.2. Query nặng và index
+### 8.2. Heavy Queries and Indexes
 
 ```sql
 EXPLAIN
@@ -291,9 +291,9 @@ WHERE status = 'PAID'
 GROUP BY customer_id;
 ```
 
-Kiểm tra `EXPLAIN`, cardinality/index, rows examined, scan và memory; không dựa vào RO scale-out để chữa query full scan trên hàng trăm triệu dòng. Báo cáo nặng có thể phù hợp chạy qua **custom read-only endpoint**, tính năng IMCI hoặc hệ OLAP riêng tùy nhu cầu consistency và latency.
+Inspect `EXPLAIN`, cardinality/indexes, rows examined, scans, and memory; never rely on RO scale-out to cure full scans across hundreds of millions of rows. Heavy reports may belong on a **custom read-only endpoint**, IMCI features, or a separate OLAP store depending on consistency and latency needs.
 
-## 9. VPC, IP whitelist, TLS và tài khoản database
+## 9. VPC, IP Whitelists, TLS, and Database Accounts
 
 ```text
 VPC orders-prod: 10.42.0.0/16
@@ -303,94 +303,94 @@ VPC orders-prod: 10.42.0.0/16
    |
    +-- PolarDB private cluster endpoint: 3306
             |
-            +-- DB app user (DML phù hợp)
+            +-- DB app user (appropriate DML)
             +-- read-only report user
             +-- restricted migration/admin user
 ```
 
-**Địa chỉ trên là ví dụ**, không phải VPC/bucket/endpoint có thật. Ưu tiên dùng **private endpoint** khi ECS/ACK và PolarDB cùng VPC hoặc có network path được hỗ trợ; không yêu cầu IP public nếu ứng dụng ở trong cloud.
+**Addresses above are examples**, not real VPCs/endpoints. Prefer **private endpoints** when ECS/ACK and PolarDB share a VPC or supported network link; never request a public IP for intra-cloud apps.
 
-### 9.1. Bốn lớp quyền cần đồng thời đúng
+### 9.1. Four Permission Layers That Must Align
 
-| Lớp | Cần cấu hình | Lỗi phổ biến |
+| Layer | What to Configure | Common Mistakes |
 | --- | --- | --- |
-| Networking | VPC/vSwitch, route, DNS và port 3306 | Pod không phân giải endpoint hoặc không có đường đi |
-| Whitelist của PolarDB | Client IP/CIDR hoặc SG được cho phép | Network thông nhưng database từ chối nguồn IP |
-| DB Account / GRANT | App user, report user, quyền theo schema | `Access denied for user`, thiếu SELECT/INSERT |
-| Encryption / credential | TLS/SSL certificate, secret lifecycle, KMS/TDE theo nhu cầu | Password nhúng code, cert hết hạn, dữ liệu truyền không mã hóa |
+| Networking | VPC/vSwitch, routes, DNS, and port 3306 | Pod cannot resolve endpoint or has no route |
+| PolarDB whitelist | Allowed client IPs/CIDRs or SGs | Network reachable yet DB rejects source IP |
+| DB Account / `GRANT` | App user, report user, schema-scoped rights | `Access denied for user`, missing `SELECT`/`INSERT` |
+| Encryption / credentials | TLS/SSL certificates, secret lifecycle, KMS/TDE as needed | Hardcoded passwords, expired certs, unencrypted transit |
 
-**RAM** kiểm soát ai được tạo/xóa cluster, đổi whitelist/endpoint/backup qua Alibaba Cloud APIs; **MySQL account** kiểm soát ai được thực thi SQL trong database. Một RAM Role có quyền xem PolarDB Console **không tự có quyền SELECT trong MySQL**.
+**RAM** controls who can create/delete clusters or edit whitelists/endpoints/backups via Alibaba Cloud APIs; **MySQL accounts** control who executes SQL inside the DB. A RAM Role authorized to view the PolarDB Console **does not automatically gain `SELECT` rights in MySQL**.
 
-### 9.2. Quy trình cấu hình an toàn
+### 9.2. Secure Setup Procedure
 
-1. Tạo PolarDB cluster trong Region/VPC phù hợp, chọn private network.
-2. Từ ACK/ECS, xác định IP nguồn thực tế của connection (với Terway/VPC NAT cần kiểm chứng).
-3. Tạo whitelist group giới hạn client IP/subnet hoặc security group đúng; **không dùng `0.0.0.0/0` cho Production**.
-4. Tạo database account ít quyền cho ứng dụng, tách account migration/admin khỏi runtime.
-5. Bật và kiểm tra SSL/TLS theo endpoint và policy; test CA verification và certificate rotation.
-6. Lưu DB credentials trong secrets manager/Kubernetes Secret được mã hóa/quyền RBAC phù hợp; không commit YAML secret literal vào Git.
-7. Kiểm tra audit, slow SQL, backup và alert trước khi mở traffic.
+1. Create the PolarDB cluster in the matching Region/VPC with private networking.
+2. From ACK/ECS, verify the actual connection source IP (confirm with Terway/VPC NAT).
+3. Create a whitelist group scoped to exact client IPs/subnets or security groups; **never use `0.0.0.0/0` in Production**.
+4. Create a least-privilege database account for the app, separating migration/admin accounts from runtime.
+5. Enable and test SSL/TLS per endpoint and policy; verify CA validation and certificate rotation.
+6. Store DB credentials in a secrets manager or RBAC/encryption-protected Kubernetes Secret; never commit YAML literal secrets to Git.
+7. Verify auditing, slow SQL, backups, and alerts before opening live traffic.
 
-### 9.3. Lệnh kết nối thử từ bastion/ECS lab
+### 9.3. Test Connection Command from Lab Bastion/ECS
 
 ```bash
-# HOSTNAME do PolarDB Console cung cấp, không đoán IP.
-# Không điền password thật trong tham số dòng lệnh.
+# Use the HOSTNAME from PolarDB Console, never guess an IP.
+# Never supply a real password on the command line.
 mysql --host="REPLACE_WITH_PRIVATE_CLUSTER_ENDPOINT" \
       --port=3306 --user="orders_app" --password \
       --database="orders_lab"
 ```
 
-Client sẽ hỏi password tương tác. Nếu tổ chức bật SSL bắt buộc, cần thêm `--ssl-mode=VERIFY_IDENTITY` và CA phù hợp với phiên bản MySQL client/PolarDB; đừng dùng TLS `DISABLED` chỉ để “đăng nhập cho được”. Không chạy MySQL client qua Internet public khi VPC connection đã đáp ứng nhu cầu.
+The client prompts interactively for the password. If SSL enforcement is enabled, add `--ssl-mode=VERIFY_IDENTITY` and the matching CA for your MySQL client/PolarDB version; never use TLS `DISABLED` just to “get logged in”. Never run MySQL clients over the public Internet when VPC access works.
 
-## 10. Triển khai PolarDB for MySQL trên Console: từng quyết định và tác động
+## 10. Provisioning PolarDB for MySQL in Console: Decisions and Impacts
 
-Tạo cluster phải dựa vào **workload và failure domain**, không chỉ chọn cấu hình rẻ nhất ở trang mua. Các tên mục Console có thể thay đổi, nhưng quy trình về mặt thiết kế như sau.
+Cluster creation must be driven by **workload and failure domains**, not just picking the cheapest option on the purchase page. Console labels can evolve, yet the design sequence stays consistent.
 
-### 10.1. Bước 1 — Khảo sát workload và yêu cầu SLO
+### 10.1. Step 1 — Survey Workload and SLO Requirements
 
-Trước khi tạo cluster, đo hoặc ước tính:
+Before creating a cluster, measure or estimate:
 
-| Câu hỏi | Ví dụ Orders | Tác động |
+| Question | Orders Example | Impact |
 | --- | --- | --- |
-| Engine/version | MySQL 8.0-compatible | Giới hạn SQL, drivers, edition và migration |
-| Tổng dữ liệu hiện tại | 250 GiB, tăng 20 GiB/tháng | Loại storage và backup retention |
-| Read/write mix | 80% `SELECT`, 20% DML | Cân nhắc RO nodes, PolarProxy |
-| Kết nối cực đại | 300 app connections | Proxy/app pool và số compute nodes |
-| SLO p95 | API đọc đơn dưới ngưỡng nội bộ | Kiểm thử session consistency và cache |
-| HA | Chịu được mất một node, cân nhắc mất AZ | RO failover, hot standby và placement |
-| RPO/RTO | Do nghiệp vụ phê duyệt | Backup/PITR, GDN, restore drills |
-| Ngân sách | Có budget và cảnh báo | Compute, storage, backup, DAS, network |
+| Engine/version | MySQL 8.0-compatible | SQL limits, drivers, edition, and migration |
+| Current total data | 250 GiB, growing 20 GiB/month | Storage type and backup retention |
+| Read/write mix | 80% `SELECT`, 20% DML | Sizing RO nodes, PolarProxy |
+| Peak connections | 300 app connections | Proxy/app pools and compute node count |
+| p95 SLO | Single read API below internal threshold | Session consistency and cache testing |
+| HA | Survive single node loss, consider AZ loss | RO failover, hot standby, and placement |
+| RPO/RTO | Business-approved targets | Backup/PITR, GDN, restore drills |
+| Budget | Budget with alerts | Compute, storage, backups, DAS, network |
 
-Số liệu trong bảng là giả định, **không phải mức cam kết PolarDB**. Đừng lấy claim marketing “scale theo giây” làm SLO ứng dụng nếu chưa đo thời gian warm-up connection, transaction backlog và query latency.
+Numbers in the table are hypothetical, **not PolarDB commitments**. Do not treat marketing claims like “scales in seconds” as app SLOs without measuring connection warm-up, transaction backlogs, and query latency.
 
-### 10.2. Bước 2 — Chọn engine, edition, billing và Region
+### 10.2. Step 2 — Choose Engine, Edition, Billing, and Region
 
-Trong **PolarDB Console → Clusters → Create Cluster**, chọn **PolarDB for MySQL**, engine version, **Standard hoặc Enterprise/Cluster Edition**, billing **Subscription/Pay-as-you-go/Serverless** theo lựa chọn đang được hỗ trợ. Chọn Region gần ECS/ACK và dịch vụ phụ thuộc, xét dịch vụ HA/GDN và yêu cầu đặt dữ liệu.
+In **PolarDB Console → Clusters → Create Cluster**, pick **PolarDB for MySQL**, engine version, **Standard or Enterprise/Cluster Edition**, and **Subscription/Pay-as-you-go/Serverless** billing per current options. Choose a Region close to ECS/ACK and dependent services, factoring in HA/GDN availability and data residency.
 
-**Không chọn Serverless chỉ vì job batch có tải đột biến**: cần đánh giá cả độ trễ scale-in/scale-out, mức PCU tối thiểu, trạng thái warm-up và độ nhạy cảm của workload với cold paths. Với workload 24/7, fixed spec có thể tiết kiệm hơn nếu utilization cao.
+**Do not choose Serverless just because a batch job spikes**: evaluate scale-in/scale-out latency, minimum PCUs, warm-up behavior, and sensitivity to cold paths. For steady 24/7 loads, fixed specs can be cheaper at high utilization.
 
-### 10.3. Bước 3 — Chọn topology node và HA mode
+### 10.3. Step 3 — Choose Node Topology and HA Mode
 
-Với môi trường lab ngân sách nhỏ, chọn cấu hình được Console cung cấp và ghi rõ đó không phải Production HA. Với Production, ưu tiên có ít nhất **một RO node để node-level failover** và cân nhắc **dual-zone hot standby** hoặc chế độ HA nhiều AZ theo nhu cầu DR.
+For low-budget labs, pick an entry Console configuration and explicitly note it is not Production HA. For Production, prefer at least **one RO node for node-level failover** and consider **dual-zone hot standby** or multi-AZ HA modes based on DR requirements.
 
-Phải xác định liệu chế độ mua có **compute standby trong secondary zone** hay chỉ hot standby storage. Hai lựa chọn đó khác nhau về thời gian phục hồi/capacity và chi phí. Hệ thống chỉ có RO trong một AZ không đồng nghĩa sẽ tự đứng dậy nhanh khi **toàn bộ AZ** mất.
+Verify whether the selected mode includes **compute standby in the secondary zone** or hot standby storage only. Those two differ in recovery time/post-failover capacity and cost. Having an RO in one AZ does not guarantee fast recovery if **the entire AZ** goes down.
 
-### 10.4. Bước 4 — Network và account
+### 10.4. Step 4 — Network and Accounts
 
-Chọn VPC/vSwitch phù hợp, IP whitelist hoặc security group giới hạn, tạo database account riêng cho runtime. Dùng **private cluster endpoint** trong ACK/ECS khi có thể. Bật SSL/TLS và xác minh cấu hình certificate trên endpoint thực tế.
+Select the right VPC/vSwitch, tight IP whitelist or security group, and create a dedicated runtime database account. Use the **private cluster endpoint** from ACK/ECS whenever possible. Enable SSL/TLS and verify certificate validation on the real endpoint.
 
-### 10.5. Bước 5 — Khởi tạo schema, backup và quan sát
+### 10.5. Step 5 — Initialize Schema, Backups, and Observability
 
-Tạo database/schema bằng migration tool (Flyway/Liquibase hoặc quy trình DDL được tổ chức sử dụng), chọn backup retention, bật slow SQL/metrics/alerting, lập bộ lệnh kết nối và benchmark. Sau đó mới trỏ traffic ứng dụng vào endpoint.
+Initialize databases/schemas via migration tools (Flyway/Liquibase or approved DDL workflows), set backup retention, enable slow SQL/metrics/alerts, prepare connection checks and benchmarks, and only then route app traffic to the endpoint.
 
-## 11. High availability: failover node khác failover AZ
+## 11. High Availability: Node Failover vs AZ Failover
 
-### 11.1. Failover primary trong cùng cụm
+### 11.1. Primary Failover Within the Same Cluster
 
-Khi primary compute node lỗi, PolarDB có thể chọn một read-only node phù hợp để trở thành primary. Endpoint logic tiếp tục được dùng, nhưng các **connections và transactions đang mở có thể bị ngắt** trong thời gian chuyển đổi.
+When the primary compute node fails, PolarDB can promote an eligible read-only node to primary. The logical endpoint remains valid, though **open connections and active transactions may drop** during the switch.
 
-Theo tài liệu PolarDB for MySQL cập nhật **15/09/2026**, failover có thể gây ngắt kết nối khoảng **20–30 giây** khi không bật hot standby read-only node, hoặc **5–10 giây** khi bật theo điều kiện sản phẩm. Trong trường hợp cực đoan, khoảng gián đoạn có thể tăng tới vài phút. Đây là **thông tin sản phẩm để lập kế hoạch**, không phải RTO mà mọi ứng dụng đều đạt được.
+Per PolarDB for MySQL docs updated **15/09/2026**, failover can interrupt connections for roughly **20–30 seconds** without a hot standby read-only node, or **5–10 seconds** when enabled under product prerequisites. In extreme cases, disruption can stretch to several minutes. This is **product planning guidance**, not an RTO guaranteed to every app.
 
 ```mermaid
 sequenceDiagram
@@ -399,47 +399,47 @@ sequenceDiagram
     participant P as Primary A
     participant R as Read-only B
     App->>Proxy: BEGIN; UPDATE orders...
-    Proxy->>P: Giao dịch ghi
-    Note over P: Primary gặp lỗi
-    P--xProxy: Connection mất
+    Proxy->>P: Write transaction
+    Note over P: Primary fails
+    P--xProxy: Connection lost
     Proxy-->>App: Error / disconnect
-    Note over Proxy,R: Chọn primary mới theo cơ chế PolarDB
-    App->>App: Reconnect + xác minh kết quả transaction cũ
-    App->>Proxy: Retry an toàn bằng request idempotency key
-    Proxy->>R: R đã trở thành Primary mới
-    R-->>App: Kết quả nghiệp vụ đã đối soát
+    Note over Proxy,R: Elect new primary per PolarDB mechanism
+    App->>App: Reconnect + verify old transaction outcome
+    App->>Proxy: Safe retry using request idempotency key
+    Proxy->>R: R has become new Primary
+    R-->>App: Reconciled business result
 ```
 
-**Điểm cốt lõi:** Khi TCP connection mất giữa `COMMIT`, ứng dụng **không chắc** transaction đã commit hay rollback. Không retry blindly một lệnh thanh toán hoặc `INSERT` với ID mới. Hãy dùng business key duy nhất, transaction idempotency/outbox, kiểm tra kết quả trước khi thực hiện lại.
+**Core point:** when a TCP connection drops mid-`COMMIT`, the app **cannot tell** whether the transaction committed or rolled back. Never blindly retry a payment or `INSERT` with a new ID. Use unique business keys, transaction idempotency/outbox, and check state before retrying.
 
-### 11.2. Topology một AZ, hai AZ, ba AZ
+### 11.2. Single-AZ, Dual-AZ, and Three-AZ Topologies
 
-| HA mode | Compute và storage | Phù hợp | Rủi ro/cost |
+| HA Mode | Compute and Storage | Suitable For | Risk / Cost |
 | --- | --- | --- | --- |
-| **Single-AZ** | Compute và storage chính trong primary zone, không hot standby storage secondary AZ | Lab, dev/test hoặc workload chấp nhận AZ outage | Khi toàn AZ lỗi, phục hồi lâu hơn |
-| **Dual-AZ hot standby storage** | Compute chính ở primary AZ, bản storage dự phòng ở secondary AZ | Production phổ biến cần dự phòng data center | Có phí storage replica; khi chuyển AZ có thể mất thời gian cấp compute |
-| **Dual-AZ storage + compute standby** | Storage dự phòng và compute standby ở AZ thứ hai | Production yêu cầu capacity sau failover | Compute standby và storage tăng phí |
-| **Three-AZ với logger node** | Cơ chế đồng bộ/replication giữa ba AZ theo sản phẩm | Tải giao dịch critical, yêu cầu HA/consistency cao | Region hỗ trợ hạn chế, cần kiểm chứng SLA và giá |
+| **Single-AZ** | Primary compute and storage in primary zone, no secondary-AZ hot standby storage | Labs, dev/test, or workloads tolerating AZ outages | Slower recovery if entire AZ fails |
+| **Dual-AZ hot standby storage** | Primary compute in primary AZ, standby storage copy in secondary AZ | Common production needing datacenter redundancy | Storage replica cost; AZ switchover may need time to spin up compute |
+| **Dual-AZ storage + compute standby** | Standby storage and standby compute in second AZ | Production requiring immediate post-failover capacity | Compute standby and storage raise cost |
+| **Three-AZ with logger node** | Sync/replication across three AZs per product | Critical transactional loads needing high HA/consistency | Limited Region support; verify SLAs and pricing |
 
-Theo tài liệu HA tháng **08/2026**, không phải Region nào cũng hỗ trợ mọi mode. Có thể chuyển đổi một số HA mode nhưng **không phải mọi hướng đều hỗ trợ**; chế độ ba AZ có giới hạn chuyển đổi đặc biệt. Cần chốt trước khi purchase hoặc thay kiến trúc.
+Per **08/2026** HA docs, not every Region supports every mode. Certain HA modes can be converted, yet **not all conversion directions are supported**; three-AZ mode carries special conversion restrictions. Decide before purchasing or re-architecting.
 
-### 11.3. Phân biệt lỗi node và lỗi AZ
+### 11.3. Distinguishing Node Failures from AZ Failures
 
 ```text
-Node A (primary) lỗi, AZ vẫn khỏe:
-  -> RO B đủ điều kiện trong cụm được promote, endpoint còn nhưng connection reset
+Node A (primary) fails, AZ stays healthy:
+  -> Eligible RO B in the cluster is promoted; endpoint persists, connections reset
 
-AZ A mất toàn bộ:
-  -> nếu không có secondary AZ/hot standby, cluster khó phục vụ từ AZ khác
-  -> nếu dual-/three-AZ đúng mode, có thể failover theo cấu hình
-  -> ứng dụng phải có capacity, route, DNS và kết nối dự phòng
+AZ A fails completely:
+  -> without secondary AZ/hot standby, cluster struggles to serve from another AZ
+  -> with eligible dual-/three-AZ mode, fails over per configuration
+  -> app must also have capacity, routes, DNS, and spare connections
 ```
 
-**Không tự áp số liệu failover primary node cho mất AZ.** RTO/RPO ở cấp AZ phụ thuộc hot standby mode, replication mode, network và sự cố. Nếu có cross-zone automatic switchover, phải kiểm tra feature đã bật và làm rehearsal trong phạm vi được phép.
+**Never extrapolate primary-node failover times to full-AZ outages.** AZ-level RTO/RPO depends on hot standby mode, replication mode, network, and failure specifics. If cross-zone automatic switchover is available, verify it is enabled and rehearse within authorized bounds.
 
-## 12. Global Database Network (GDN): mở rộng DR sang Region khác
+## 12. Global Database Network (GDN): Extending DR Across Regions
 
-**Global Database Network** kết nối một **primary cluster** với các **secondary clusters** ở Region khác theo cấu hình được hỗ trợ. Mỗi secondary có thể phục vụ local reads; writes thường được forward về primary cluster qua mạng liên Region. Replication thường mang tính **bất đồng bộ**, nên secondary có thể có độ trễ và không nên coi mọi Region đều có kết quả tức thời.
+**Global Database Network** connects a **primary cluster** to **secondary clusters** in other Regions per supported configurations. Each secondary serves local reads; writes are normally forwarded back to the primary cluster over inter-Region links. Replication is typically **asynchronous**, so secondaries can lag and must not be assumed universally up to the millisecond.
 
 ```mermaid
 flowchart LR
@@ -451,125 +451,125 @@ flowchart LR
     EB -->|"Writes forwarded to primary"| PA
 ```
 
-**Ghi chú sơ đồ:** Mũi tên replication logic là từ **primary → secondary**; luồng ghi từ secondary endpoint **được chuyển về primary**, không phải hai clusters tùy ý tự ghi độc lập. Chi tiết traffic nội bộ/proxy khác theo version và GDN edition.
+**Diagram note:** logical replication flows **primary → secondary**; writes sent to a secondary endpoint **forward back to primary**, rather than two clusters accepting independent writes. Internal proxy/traffic details vary by version and GDN edition.
 
-### 12.1. Khi nào cần GDN?
+### 12.1. When Is GDN Needed?
 
-- Ứng dụng có người dùng ở nhiều Region, mong giảm độ trễ đọc bằng local secondary.
-- Nhu cầu **regional disaster recovery** và điều phối primary switchover có kiểm soát.
-- Chính sách tổ chức yêu cầu bản sao dữ liệu ở vị trí thứ hai theo khả năng và quy định được chấp thuận.
+- Apps serving users across multiple Regions wanting lower read latency via local secondaries.
+- **Regional disaster recovery** needs with controlled primary switchovers.
+- Organizational policies requiring secondary data copies in another location per approved rules.
 
-### 12.2. Khi nào GDN không giải quyết bài toán?
+### 12.2. What GDN Does Not Solve
 
-- **Không biến mọi Region thành multi-writer**: writes forwarded về primary có RTT liên Region.
-- **Không thay backup bất biến**: lỗi `DELETE FROM orders` ở primary có thể được replicate.
-- **Không bảo đảm zero data loss trên mọi kịch bản**: async replication có lag, cần RPO được phê duyệt.
-- **Không tự xử lý API/network failover của ứng dụng**: có thể cần global domain, routing/circuit breaker và runbook.
+- **Does not turn Regions into multi-writers**: forwarded writes still incur cross-Region RTT.
+- **Does not replace immutable backups**: an accidental `DELETE FROM orders` on primary replicates.
+- **Does not guarantee zero data loss across all outages**: async replication has lag; align with approved RPO.
+- **Does not handle app-tier API/network failover automatically**: requires global DNS, routing/circuit breakers, and runbooks.
 
-Tài liệu tháng 10/2026 nêu GDN MySQL có điều kiện **Enterprise Cluster Edition**, engine/minor version, RO nodes và danh sách Region hỗ trợ; một số giới hạn như restore database/table trong GDN có ràng buộc. **Đừng tạo GDN chỉ bằng cách nối hai bất kỳ PolarDB Standard clusters** rồi giả định tương thích.
+**10/2026** docs note GDN MySQL prerequisites covering **Enterprise Cluster Edition**, engine/minor versions, RO nodes, and supported Region lists; features like database/table restore inside GDN carry constraints. **Never assume you can join any two arbitrary PolarDB Standard clusters into a GDN.**
 
-### 12.3. Runbook chuyển Region
+### 12.3. Region Switchover Runbook
 
-1. Theo dõi lag, kích thước dữ liệu và trạng thái primary/secondary.
-2. Trước switchover có chủ đích, hạn chế writes và chờ replication bắt kịp theo quy trình sản phẩm.
-3. Đảm bảo security/network và app endpoints của Region đích có thể nhận traffic.
-4. Thực hiện switchover bằng **GDN Console/API**, không đổi database thành multi-writer thủ công.
-5. Kiểm tra DNS/global endpoint, connection reset, business idempotency và missing writes.
-6. Đối soát dữ liệu, cập nhật trạng thái và thử phương án trở về sau khi hệ thống ổn định.
+1. Monitor lag, data size, and primary/secondary health.
+2. Before a planned switchover, throttle writes and wait for replication catch-up per product workflow.
+3. Ensure target-Region security/networking and app endpoints are ready for traffic.
+4. Execute switchover via **GDN Console/API**, never manually turning both into writers.
+5. Verify DNS/global endpoints, connection resets, business idempotency, and check for missing writes.
+6. Reconcile data, update status, and plan failback once stable.
 
-## 13. Scale cluster: read-only nodes, tăng cấu hình, Serverless và tối ưu truy vấn
+## 13. Scaling Clusters: Read-Only Nodes, Spec Upgrades, Serverless, and Query Tuning
 
-### 13.1. Scale read bằng RO nodes
+### 13.1. Scaling Reads via RO Nodes
 
-Khi RO CPU/active queries cao, thêm read-only node qua PolarDB Console theo quota/edition. PolarProxy có thể phân bổ các truy vấn đọc đủ điều kiện tới node mới nếu endpoint chọn node đó. Đánh giá:
+When RO CPU/active queries climb, add read-only nodes via PolarDB Console within quota/edition limits. PolarProxy automatically distributes eligible reads to new nodes if included in the endpoint. Evaluate:
 
-- **Node count và specs**, trước/sau theo metric per node.
-- Consistency policy: global consistency hoặc transaction load có thể ép nhiều reads về primary.
-- Connection distribution: proxy/client pool có thể làm traffic không đều.
-- Long-running queries, full scans, hot rows và lock contention vẫn có thể giới hạn.
-- Cost: thêm RO node tăng phí compute, không nhất thiết tăng dung lượng data copy ở Enterprise shared storage.
+- **Node counts and specs**, before/after per-node metrics.
+- Consistency policy: global consistency or transaction load can force reads back to primary.
+- Connection distribution: proxy/client pools can skew traffic.
+- Long-running queries, full scans, hot rows, and lock contention still bottleneck.
+- Cost: adding RO nodes raises compute fees without necessarily duplicating data storage in Enterprise shared storage.
 
-### 13.2. Scale write không chỉ bằng thêm RO
+### 13.2. Write Scaling Requires More Than Adding ROs
 
-Khi primary CPU cao do `INSERT/UPDATE`, xem slow SQL, index write amplification, transaction length, locks/deadlocks, batch size và connections. Có thể tăng cấu hình compute nodes hoặc chuyển lên tier cao hơn; Serverless/fixed-spec dynamic adjustment có giới hạn theo edition. Chỉ khảo sát multi-master/sharding khi workload có yêu cầu write scale vượt một primary và đội có năng lực vận hành logic phân vùng.
+When primary CPU spikes on `INSERT`/`UPDATE`, inspect slow SQL, index write amplification, transaction duration, locks/deadlocks, batch sizes, and connections. You can scale up compute node specs or move up tiers; Serverless/fixed-spec dynamic adjustments have edition-specific bounds. Only consider multi-master/sharding when write load truly exceeds one primary and the team can operate partitioning logic.
 
-### 13.3. Serverless cần đặt min/max hợp lý
+### 13.3. Setting Sensible Serverless Min/Max Bounds
 
-Ví dụ cấu hình giả định:
+Hypothetical configuration example:
 
 ```text
 Workload: Checkout API + nightly reports
-Primary PCU range:  2 .. 16   (chỉ minh họa, kiểm tra console)
-RO node count:      1 .. 3    (tùy edition và quota)
-Scale trigger:      do nền tảng quyết định theo CPU/workload
-Observation:        p95 checkout, CPU/PCU, slow SQL, cost, lag
+Primary PCU range:  2 .. 16   (illustrative only, check console)
+RO node count:      1 .. 3    (depends on edition and quota)
+Scale trigger:      platform-managed per CPU/workload
+Observation:        checkout p95, CPU/PCU, slow SQL, cost, lag
 ```
 
-Đừng gán các giá trị này là cấu hình universal. Serverless có giới hạn PCU step, billing, node scaling và minimum capacity theo engine/Region; doanh nghiệp cần load test spike và đo p95 trước/sau scale.
+Never treat these numbers as universal defaults. Serverless has limits on PCU steps, billing, node scaling, and minimum capacity per engine/Region; load-test spikes and measure p95 before/after scaling.
 
-### 13.4. Những cách scale không đòi thêm node
+### 13.4. Scaling Without Adding Nodes
 
-| Vấn đề | Hướng xử lý trước |
+| Problem | First Action |
 | --- | --- |
-| Query full scan | Tạo index theo selectivity và kế hoạch truy vấn |
-| Giao dịch khóa bảng/hàng lâu | Giảm transaction duration, thiết kế concurrency |
-| Nhiều connections idle | Giảm app pool, xem proxy pooling theo profile |
-| Report query lớn | Custom read-only endpoint/IMCI/OLAP |
-| Bảng chứa lịch sử vô hạn | Partition/archive/OSS phù hợp nghiệp vụ |
-| Mất dữ liệu do cache stale | Sửa consistency và invalidation, không mua thêm RO |
-| RDS connection burst khi ACK scale-out | Backpressure, pool limit và health probes |
+| Full-scan query | Add indexes matching selectivity and query plans |
+| Long table/row locks | Shorten transaction duration, improve concurrency design |
+| Many idle connections | Shrink app pools, evaluate proxy pooling by profile |
+| Heavy report queries | Custom read-only endpoint/IMCI/OLAP |
+| Unbounded historical tables | Partition/archive/offload to OSS per business rules |
+| Stale-cache data bugs | Fix consistency and invalidation, do not buy more ROs |
+| Connection burst when ACK scales out | Backpressure, pool caps, and health probe tuning |
 
-## 14. Backup, PITR và restore: shared storage không thay backup
+## 14. Backups, PITR, and Restore: Shared Storage Does Not Replace Backups
 
-Storage replicated cung cấp durability và HA ở lớp hạ tầng, nhưng **người dùng vẫn có thể xóa bảng hoặc ghi sai giá trị trên mọi node**. Cần backup và kế hoạch phục hồi độc lập khỏi node failover.
+Replicated storage delivers infrastructure durability and HA, yet **users can still drop tables or overwrite wrong values across all nodes**. Independent backups and recovery plans remain essential.
 
-Theo tài liệu PolarDB for MySQL cập nhật **12/10/2026**:
+Per PolarDB for MySQL docs updated **12/10/2026**:
 
-- **Data backup** là snapshot dữ liệu cluster tại một thời điểm.
-- **Physical log backup** ghi thay đổi tăng dần sau snapshot.
-- Tổ hợp backup + redo/log trong thời hạn lưu giữ cho phép **Point-in-Time Recovery (PITR)**.
-- Có các workflow khôi phục **toàn cluster**, **database/table** theo edition/version với tác động khác nhau; kiểm tra thật trước khi chọn.
-- Chi phí backup files có thể phát sinh khi vượt mức miễn phí/retention hoặc tính năng đặc biệt; backup có thể được giữ trong recycle bin sau khi giải phóng cluster theo lựa chọn.
+- **Data backup** snapshots cluster data at a point in time.
+- **Physical log backup** captures incremental changes after snapshots.
+- Combined backups + redo/logs within retention enable **Point-in-Time Recovery (PITR)**.
+- **Cluster-wide** and **database/table-level** restore workflows exist per edition/version with distinct impacts; test before relying on them.
+- Backup storage fees can accrue beyond free quotas/retention or for special features; backups can optionally remain in a recycle bin after cluster release.
 
-### 14.1. Phân biệt các kiểu khôi phục
+### 14.1. Distinguishing Restore Workflows
 
-| Tình huống | Phương án | Chú ý |
+| Scenario | Approach | Caution |
 | --- | --- | --- |
-| Cluster bị lỗi hoặc cần trở về thời điểm T | Cluster PITR/restore từ backup set theo sản phẩm | Có thể tạo cluster mới hoặc khôi phục current theo workflow cụ thể, kiểm tra endpoint |
-| Một bảng `orders` bị xóa nhầm | Database/table restore tới T trước sự cố | Không ghi đè mọi bảng nếu chỉ một bảng lỗi |
-| Dữ liệu một hàng bị cập nhật sai | Restore bảng vào tên tạm, đối chiếu và merge theo nghiệp vụ | Không khôi phục toàn DB nếu có giao dịch hợp lệ mới |
-| Sự cố AZ | HA failover nếu topology hỗ trợ | Failover không sửa thao tác `DELETE` sai |
-| Sự cố cả Region | GDN/DR + backup độc lập | Lag/RPO và thủ tục chuyển traffic |
+| Cluster corrupted or needs reverting to time T | Cluster PITR/restore from backup set per product | May create a new cluster or restore in-place per workflow; check endpoints |
+| `orders` table accidentally dropped | Database/table restore to T before incident | Avoid overwriting every table when only one broke |
+| Single row updated wrongly | Restore table under temp name, compare and merge per business | Avoid full-DB restore if valid newer transactions exist |
+| AZ outage | HA failover if supported by topology | Failover never undoes a bad `DELETE` |
+| Full Region outage | GDN/DR + independent backups | Lag/RPO and traffic cutover runbooks |
 
-**Cẩn trọng:** khi restore database/table, có thể cần tạo node tạm, thời gian và chi phí phụ trợ; khi dùng GDN, một số phương thức restore database/table **không hỗ trợ trực tiếp**. Đừng lập runbook mà chưa đọc limitation của cluster thật.
+**Caution:** database/table restores may spin up temporary nodes, take time, and incur extra fees; inside GDN, certain database/table restore methods **are unsupported directly**. Never write a runbook without verifying your actual cluster's limitations.
 
-### 14.2. RPO và RTO
+### 14.2. RPO and RTO
 
 ```text
-RPO = lượng dữ liệu tối đa được phép mất (thời gian)
-RTO = thời gian tối đa chấp nhận từ lúc lỗi đến khi phục vụ lại
+RPO = maximum acceptable data loss (in time)
+RTO = maximum acceptable time from failure to service recovery
 
-Ví dụ yêu cầu nghiệp vụ:
-  RPO <= 5 phút
-  RTO <= 30 phút
+Example business targets:
+  RPO <= 5 minutes
+  RTO <= 30 minutes
 ```
 
-Đây là **yêu cầu mẫu**, không phải SLA PolarDB. Cần đối chiếu backup log retention, replication lag, failover mode, thời gian restore test và thủ tục cutover để chứng minh có thể đạt. Tăng backup frequency mà không test restore chưa đảm bảo RTO.
+These are **sample targets**, not PolarDB SLAs. Verify backup log retention, replication lag, failover mode, measured restore times, and cutover procedures to prove feasibility. Raising backup frequency without testing restores does not prove RTO.
 
-### 14.3. Diễn tập PITR trong lab
+### 14.3. Rehearsing PITR in a Lab
 
-1. Tạo bảng test và ghi dữ liệu, ghi lại thời điểm T0.
-2. Gây thay đổi sai có kiểm soát ở T1 (chỉ bảng lab), xác minh query nhìn thấy dữ liệu sai.
-3. Dùng Console **Backup and Restoration** để chọn snapshot/log timestamp trước T1 theo chế độ hỗ trợ.
-4. Khôi phục vào môi trường/bảng tạm khi có thể, so checksum/row count và dữ liệu.
-5. Chọn cách đưa dữ liệu hợp lệ trở lại mà không làm mất giao dịch khác sau T0.
-6. Ghi RTO thực đo, kết quả, chi phí snapshot/restore và quyền thực hiện.
+1. Create a test table, insert data, and record timestamp T0.
+2. Make a controlled bad change at T1 (lab table only) and confirm queries see the bad state.
+3. Open Console **Backup and Restoration** and pick a snapshot/log timestamp before T1 per supported mode.
+4. Restore to a temporary environment/table where possible; compare checksums/row counts and records.
+5. Plan how to restore valid data without clobbering legitimate transactions after T0.
+6. Record measured RTO, results, snapshot/restore fees, and required permissions.
 
-Không dùng `DROP DATABASE` trên Production làm bài test. Trước khi phục hồi toàn cluster, cần người duyệt và kế hoạch rollback SQL/ứng dụng.
+Never run `DROP DATABASE` in Production as a test. Before any full-cluster restore, secure approvals and SQL/app rollback plans.
 
-## 15. Migration từ RDS MySQL hoặc MySQL tự quản lên PolarDB
+## 15. Migrating from RDS MySQL or Self-Managed MySQL to PolarDB
 
-Alibaba Cloud hỗ trợ đường **RDS MySQL → PolarDB MySQL** qua tính năng upgrade/migration và **Data Transmission Service (DTS)** cho schema/full/incremental synchronization theo cấu hình.
+Alibaba Cloud supports **RDS MySQL → PolarDB MySQL** upgrades/migrations and **Data Transmission Service (DTS)** for schema/full/incremental sync per config.
 
 ```mermaid
 flowchart LR
@@ -578,54 +578,54 @@ flowchart LR
     DTS --> DST["PolarDB for MySQL cluster"]
     TEST["App compatibility + data validation"] --> DST
     DST --> CUT{"Cutover approved?"}
-    CUT -->|Có| APP["Orders API -> PolarDB endpoint"]
+    CUT -->|Yes| APP["Orders API -> PolarDB endpoint"]
 ```
 
-### 15.1. Những bước cần làm trước cutover
+### 15.1. Steps Before Cutover
 
-1. **Compatibility assessment:** MySQL version, collations, character set, storage engine, triggers, stored procedures, events, SQL mode, transaction isolation, `binlog`, JSON/DDL và driver.
-2. **Chọn target topology:** Enterprise/Standard, compute, storage, AZ HA, VPC/whitelist và endpoint.
-3. **Thiết lập DTS:** schema migration, full data migration, incremental sync theo phương án và hỗ trợ sản phẩm. Với on-prem, cấu hình network/VPN/Express Connect/CEN, source binlog và quyền account.
-4. **Đo tác động:** full copy tiêu tốn I/O/CPU/network và có thể làm nguồn bị slow queries; giới hạn tốc độ DTS khi cần.
-5. **Chạy song song và test:** so row counts, checksum, sample queries, transaction latency, write consistency, user grants và output nghiệp vụ.
-6. **Cutover có phê duyệt:** dừng/giảm writes tại nguồn, đợi DTS lag về mức yêu cầu, điều chỉnh read/write roles và chuyển app endpoint.
-7. **Giám sát sau chuyển:** errors, latency, deadlocks, 5xx, replication/migration status và data consistency. Chỉ đóng source sau rollback window đã thống nhất.
+1. **Compatibility assessment:** MySQL version, collations, charsets, storage engines, triggers, stored procedures, events, SQL modes, transaction isolation, `binlog`, JSON/DDL, and drivers.
+2. **Choose target topology:** Enterprise/Standard, compute, storage, AZ HA, VPC/whitelist, and endpoints.
+3. **Configure DTS:** schema migration, full data load, and incremental sync per product capabilities. For on-prem, set up VPN/Express Connect/CEN, source binlogs, and account privileges.
+4. **Measure source impact:** full copies consume I/O/CPU/network and can trigger slow queries on the source; throttle DTS speed if needed.
+5. **Dual-run and test:** compare row counts, checksums, sample queries, transaction latency, write consistency, user grants, and business outputs.
+6. **Approved cutover:** pause/quiesce source writes, wait for DTS lag to reach target, adjust read/write roles, and switch app endpoints.
+7. **Post-switch monitoring:** watch errors, latency, deadlocks, 5xx, replication/migration state, and data consistency. Keep the source until the agreed rollback window closes.
 
-**Đừng thiết lập cả source và target cùng chấp nhận writes độc lập** trong lúc sync một chiều, vì dễ phát sinh split-brain và mất tính nhất quán. Sau cutover, rollback sang source cần reverse replication hoặc chiến lược đồng bộ dữ liệu mới, không chỉ đổi lại hostname.
+**Never allow both source and target to take independent writes** during one-way sync, risking split-brain and corruption. Post-cutover rollback to source requires reverse replication or data reconciliation—never just flipping the hostname back.
 
-### 15.2. Các rủi ro migration phổ biến
+### 15.2. Common Migration Risks
 
-| Rủi ro | Biện pháp |
+| Risk | Mitigation |
 | --- | --- |
-| DTS lag cao | Giới hạn tốc độ full copy, tăng capacity, giải quyết source slow SQL |
-| Schema không tương thích | Thử DDL, collation và SQL mode trên Staging |
-| Source có bảng không PK | Bổ sung PK khi hợp lý, kiểm tra CDC behavior |
-| Cutover còn writes trên source | Freeze writes và xác minh final catch-up |
-| Target endpoint chưa whitelist app | Kiểm tra connectivity/TLS trước go-live |
-| Report dùng read-only endpoint gây stale read | Đặt consistency phù hợp và chạy bài test read-after-write |
-| Rollback sau target đã nhận writes mới | Cần reverse sync/reconciliation, có quyết định RPO |
+| High DTS lag | Throttle full copy, scale capacity, tune slow source SQL |
+| Incompatible schema | Test DDL, collations, and SQL modes in Staging |
+| Source tables lacking PK | Add PKs where feasible, verify CDC behavior |
+| Stray writes on source at cutover | Freeze writes and verify final catch-up |
+| App not whitelisted on target endpoint | Test connectivity/TLS before go-live |
+| Reporting hits read-only endpoint causing stale reads | Set proper consistency and run read-after-write tests |
+| Rollback after target accepts new writes | Requires reverse sync/reconciliation and RPO sign-off |
 
-Tài liệu DTS tháng 09/2026 có cảnh báo về **foreign-key cascade/constraint checks** khi schema/full/incremental phases trong một số kiểu sync; cần kiểm tra đặc tính DTS job được sử dụng thay vì cam kết migration “zero downtime” tuyệt đối.
+**09/2026** DTS docs warn about **foreign-key cascades/constraint checks** during schema/full/incremental phases in certain sync modes; verify your specific DTS task characteristics rather than promising absolute “zero-downtime” migration.
 
-## 16. Monitoring và tối ưu hiệu năng: nhìn primary, RO và proxy riêng
+## 16. Monitoring and Performance Tuning: Inspect Primary, RO, and Proxy Separately
 
-Đo mỗi `CPU 30%` toàn cluster là chưa đủ. Cần biết primary có đang bị write lock, RO có bị CPU spike, proxy có overload và application pool có quá nhiều connections hay không. **PolarDB Console → Performance Monitoring** hiển thị thông tin theo cluster, **Database Proxy** và **compute node**; **Database Autonomy Service (DAS)** cung cấp slow SQL, Performance Insight và phân tích SQL theo quyền/tính năng hỗ trợ.
+Checking only “cluster CPU 30%” is inadequate. You must know whether primary has write locks, an RO has a CPU spike, the proxy is saturated, or app pools hold too many connections. **PolarDB Console → Performance Monitoring** breaks down metrics by cluster, **Database Proxy**, and **compute node**; **Database Autonomy Service (DAS)** adds slow SQL, Performance Insight, and SQL analysis where supported.
 
-### 16.1. Nhóm metric quan trọng
+### 16.1. Key Metric Groups
 
-| Thành phần | Metric/điểm đo | Dấu hiệu bất thường | Câu hỏi điều tra |
+| Component | Metrics / Signals | Anomaly | Diagnostic Question |
 | --- | --- | --- | --- |
-| Primary | CPU, active sessions, transactions/s, row locks/deadlocks | CPU cao, writes chậm, lock wait tăng | SQL nào khóa hàng? Có index write amplification? |
-| Read-only nodes | CPU/QPS, latency, replay/replication lag | RO A 90% còn RO B 10% | Proxy endpoint có chọn cả hai? Connection distribution? |
-| PolarProxy | Client/backend connections, throughput, routing | Connections tăng vọt, errors sau scale ACK | Pool config, node weights, consistency level? |
-| Storage | Used bytes, IOPS, throughput, read/write latency | I/O bottleneck, temp files tăng | Index/scan, storage class/PL, query design? |
-| SQL | Slow queries, rows examined, plan, p95/p99 | Scan nhiều, filesort/temp table | Có composite index? Cardinality thay đổi? |
-| HA | Node state, failover events, endpoint changes | Kết nối reset, node role đổi | App có reconnect và idempotency? |
-| Backup | Latest snapshot/log backup, retention, restore job | Backup gap hoặc PITR window ngắn | Có đáp ứng RPO và diễn tập restore? |
-| Security | Failed login, whitelist/role changes, TLS expiry | Authentication errors | RAM/DB privileges, cert rotation? |
-| Cost | Compute node-hours, storage byte-hours, backup/traffic | Budget tăng theo RO/HA | Node idle, retention/capacity, GDN fees? |
+| Primary | CPU, active sessions, TPS, row locks/deadlocks | High CPU, slow writes, rising lock waits | Which SQL locks rows? Index write amplification? |
+| Read-only nodes | CPU/QPS, latency, replay/replication lag | RO A 90% vs RO B 10% | Does proxy endpoint include both? Skewed connections? |
+| PolarProxy | Client/backend connections, throughput, routing | Connection spikes, errors after ACK scale-out | Pool settings, node weights, consistency level? |
+| Storage | Used bytes, IOPS, throughput, read/write latency | I/O bottleneck, temp file growth | Indexes/scans, storage class/PL, query shape? |
+| SQL | Slow queries, rows examined, plans, p95/p99 | Large scans, filesort/temp tables | Missing composite index? Cardinality shift? |
+| HA | Node state, failover events, endpoint changes | Connection resets, role flips | Does app reconnect cleanly with idempotency? |
+| Backup | Latest snapshot/log backup, retention, restore jobs | Backup gaps or short PITR window | Meets RPO and passes restore drills? |
+| Security | Failed logins, whitelist/role edits, TLS expiry | Auth failures | RAM/DB privileges, cert rotation? |
+| Cost | Compute node-hours, storage byte-hours, backup/traffic | Budget climbs with RO/HA | Idle nodes, retention/capacity, GDN fees? |
 
-### 16.2. Lệnh SQL chẩn đoán
+### 16.2. Diagnostic SQL Commands
 
 ```sql
 SELECT VERSION() AS mysql_compatible_version;
@@ -639,21 +639,21 @@ SHOW VARIABLES LIKE 'max_connections';
 SHOW FULL PROCESSLIST;
 ```
 
-Chỉ chạy bằng account có quyền quan sát. `SHOW FULL PROCESSLIST` có thể hiển thị SQL/tên người dùng nhạy cảm; hạn chế xuất log ra nơi công khai. Các biến engine có thể khác theo phiên bản, vì vậy cần đối chiếu Console metrics và tài liệu.
+Run only with an observation-scoped account. `SHOW FULL PROCESSLIST` can expose sensitive SQL/usernames; avoid posting outputs publicly. Engine variables vary by version, so cross-check against Console metrics and docs.
 
-### 16.3. Quy trình tối ưu slow SQL
+### 16.3. Slow SQL Tuning Workflow
 
-1. Xem top SQL templates theo **total execution time**, frequency, p95 và số hàng quét.
-2. Chọn một template, chạy `EXPLAIN` trong môi trường an toàn; xác nhận index usage và join order.
-3. Tối ưu query, composite index, pagination hoặc transaction scope; tránh đổi global parameter để che slow SQL.
-4. Đo lại CPU/IO/latency trước–sau và ảnh hưởng tới writes do tạo index.
-5. Mới cân nhắc thêm RO/tăng PCU hoặc chuyển storage performance tier nếu còn bottleneck.
+1. Rank top SQL templates by **total execution time**, frequency, p95, and rows examined.
+2. Pick one template and run `EXPLAIN` safely; inspect index usage and join order.
+3. Optimize the query, composite indexes, pagination, or transaction scope; avoid tweaking global parameters to mask bad SQL.
+4. Re-measure CPU/I/O/latency before–after and write overhead from added indexes.
+5. Only then consider adding ROs, raising PCUs, or upgrading storage performance tiers if bottlenecks remain.
 
-Tài liệu Slow SQL tháng 09/2026 lưu ý log câu lệnh dài có thể bị cắt; với SQL lớn cần xem query digest và mã nguồn tương ứng.
+**09/2026** Slow SQL docs note long statements may be truncated; inspect query digests and application source code for large SQL.
 
-## 17. Ứng dụng Spring Boot/ACK kết nối PolarDB an toàn
+## 17. Connecting Spring Boot/ACK Securely to PolarDB
 
-Mẫu Spring Boot sử dụng MySQL Connector/J và HikariCP. **Đây là cấu hình minh họa**, chưa có TLS truststore hoàn chỉnh và chưa được benchmark:
+Sample Spring Boot configuration using MySQL Connector/J and HikariCP. **This is illustrative**, lacking complete TLS truststore setup and workload benchmarking:
 
 ```yaml
 spring:
@@ -671,137 +671,137 @@ spring:
     open-in-view: false
 ```
 
-Đọc các biến từ runtime secret/config đã phê duyệt; không commit password vào Git. Bật **SSL/TLS và xác minh CA/hostname** theo MySQL Connector/J, phiên bản PolarDB và policy của tổ chức. URI ví dụ không tự bật xác minh chứng chỉ.
+Inject variables from approved runtime secrets/configs; never commit passwords to Git. Enable **SSL/TLS and verify CA/hostname** matching MySQL Connector/J, PolarDB version, and org policy. The sample URI does not enable certificate verification automatically.
 
-### 17.1. Tính tổng kết nối theo replicas
+### 17.1. Summing Connections Across Replicas
 
-Nếu ACK có tối đa 25 replicas, `maximum-pool-size=12` thì mức trần ứng dụng khoảng **300 connections**, chưa kể admin/reporting/jobs. Tính theo **maxReplicas** của HPA chứ không chỉ số Pod hiện tại. Sau primary failover, nhiều Pod có thể reconnect cùng lúc; dùng backoff/jitter và connection readiness để tránh thundering herd.
+If ACK scales up to 25 replicas with `maximum-pool-size=12`, the app ceiling is roughly **300 connections**, excluding admin/reporting/jobs. Budget using HPA **`maxReplicas`**, not current Pod count. After primary failover, many Pods reconnect at once; use backoff/jitter and tuned readiness probes to prevent thundering herds.
 
-### 17.2. Read-after-write qua nhiều HTTP requests
+### 17.2. Read-After-Write Across Multiple HTTP Requests
 
-Request `POST /orders` có thể đến Pod A, request `GET /orders/1001` kế tiếp đến Pod B qua connection khác. Với **Session Consistency**, hai requests như vậy không nhất thiết là cùng database session.
+`POST /orders` may hit Pod A while the immediate `GET /orders/1001` hits Pod B on a different connection. Under **Session Consistency**, two requests are not guaranteed to share a database session.
 
-- Nếu nghiệp vụ yêu cầu tức thời, dùng **Global Consistency** trên endpoint phù hợp hoặc route truy vấn tới writer.
-- Nếu chấp nhận eventual consistency, công bố rõ trạng thái bất đồng bộ và cho client polling với deadline.
-- Có thể trả ngay dữ liệu đã commit từ response POST thay vì gọi thêm một SELECT từ RO.
-- Dùng order version/revision để phát hiện stale response nếu workflow phức tạp.
+- If immediate visibility is mandatory, use **Global Consistency** on the appropriate endpoint or route the query to the writer.
+- If eventual consistency is acceptable, surface asynchronous status clearly and let the client poll within a deadline.
+- Often the `POST` response can return committed data directly instead of issuing a second `SELECT` from an RO.
+- Use order versions/revisions to detect stale responses in complex flows.
 
-**Không dùng `sleep 100ms` cố định sau mỗi write** để chữa replica lag; tải và thời gian replay biến động.
+**Never insert fixed `sleep 100ms` calls after writes** to hide replica lag; load and replay times fluctuate.
 
-### 17.3. Failover và retry giao dịch
+### 17.3. Failover and Transaction Retries
 
 ```text
-1. POST /orders mang orderId hoặc idempotencyKey cố định.
-2. App BEGIN; INSERT với UNIQUE(orderId/idempotencyKey); COMMIT.
-3. Nếu mất connection giữa COMMIT:
-   - reconnect với backoff,
-   - SELECT theo key nghiệp vụ xác nhận transaction trước đó,
-   - đã có bản hợp lệ: trả kết quả cũ,
-   - chưa có: retry có điều kiện với cùng key, không tạo ID mới.
-4. Nếu có payment/email side effects: reconcile riêng, tránh gọi lặp.
+1. POST /orders carries a fixed orderId or idempotencyKey.
+2. App runs BEGIN; INSERT with UNIQUE(orderId/idempotencyKey); COMMIT.
+3. If connection drops mid-COMMIT:
+   - reconnect with backoff,
+   - SELECT by business key to check if prior transaction committed,
+   - already exists: return existing result,
+   - absent: conditionally retry with the same key, never minting a new ID.
+4. If external payment/email side effects exist: reconcile separately to avoid repeats.
 ```
 
-Trong Spring, retry phải có transaction boundary phù hợp; không tái sử dụng JDBC Connection đã hỏng. Đừng retry toàn bộ transaction có side effect ngoài database nếu downstream không có idempotency.
+In Spring, retries must align cleanly with transaction boundaries; never reuse broken JDBC connections. Never retry transactions with external side effects unless downstream services are idempotent.
 
-### 17.4. Tách reporting
+### 17.4. Isolating Reporting
 
-Với query phân tích dài, dùng **custom read-only endpoint** cho batch/reporting và pool riêng, query timeout, lịch chạy ngoài giờ cao điểm. Nếu report vẫn cạnh tranh storage IO, đánh giá IMCI, data warehouse hoặc precomputed aggregates thay vì chỉ thêm RO node.
+For long analytical queries, use a **custom read-only endpoint** with a dedicated batch/reporting pool, query timeouts, and off-peak scheduling. If reports still contend for storage I/O, evaluate IMCI, a data warehouse, or precomputed aggregates instead of simply adding RO nodes.
 
-## 18. Bảo mật: TLS, TDE, RAM và audit
+## 18. Security: TLS, TDE, RAM, and Auditing
 
-### 18.1. SSL/TLS connection
+### 18.1. SSL/TLS Connections
 
-Theo tài liệu PolarDB for MySQL cập nhật tháng 08/2026:
+Per PolarDB for MySQL docs updated **08/2026**:
 
-- Có giới hạn SSL theo **endpoint**; một cluster có thể chỉ hỗ trợ mã hóa cho **một endpoint tại một thời điểm** theo phiên bản.
-- Certificate phải được gia hạn/rotate trước khi hết hạn; ứng dụng cập nhật CA/truststore đúng lịch.
-- Bật/tắt TLS hoặc đổi certificate/endpoint có thể **restart cluster** và gây gián đoạn tạm thời.
-- TLS có overhead, nhưng không được tắt verification chỉ vì muốn tối ưu latency.
+- SSL carries **per-endpoint** limits; depending on version, a cluster may only enable encryption on **one endpoint at a time**.
+- Certificates must be renewed/rotated before expiry, updating app CAs/truststores on schedule.
+- Enabling/disabling TLS or changing certificates/endpoints can **restart the cluster**, causing brief downtime.
+- TLS adds overhead, yet verification must never be disabled just to chase latency.
 
 ### 18.2. Transparent Data Encryption (TDE)
 
-**TDE** mã hóa data files khi lưu ở storage; **không thay TLS khi truyền dữ liệu**. Theo tài liệu năm 2026:
+**TDE** encrypts data files at rest in storage; **it does not replace TLS for data in transit**. Per 2026 docs:
 
-- Chọn service-managed key hoặc custom key trong **Key Management Service (KMS)** theo edition.
-- Bật TDE là hành động **không thể tắt lại** theo giới hạn sản phẩm và cần cluster restart.
-- Custom KMS key bị vô hiệu hóa hoặc mất có thể gây mất khả năng truy cập database khi restart.
-- Serverless, GDN và engine versions có ràng buộc riêng; phải xem compatibility trước.
+- Choose service-managed keys or custom **Key Management Service (KMS)** keys per edition.
+- Enabling TDE is **irreversible** per product restrictions and triggers a cluster restart.
+- Disabling or losing a custom KMS key can render the database inaccessible upon restart.
+- Serverless, GDN, and specific engine versions have extra constraints; check compatibility first.
 
-Không thử phá KMS key trên cluster có dữ liệu thật. Có runbook rotation, backup và restore test trước khi bật TDE.
+Never test breaking a KMS key on a cluster holding real data. Establish rotation runbooks, backups, and restore tests before enabling TDE.
 
-### 18.3. Tách quyền theo trách nhiệm
+### 18.3. Separation of Duties
 
-| Vai trò | Quyền phù hợp | Quyền hạn chế |
+| Role | Appropriate Rights | Restricted Rights |
 | --- | --- | --- |
-| Platform/SRE | Cluster topology, backup, endpoints theo approval | Xóa cluster hoặc hạ retention không review |
-| DB admin | DDL/migration/account grants theo quy trình | Nhúng admin credential vào ứng dụng |
-| Orders API | DML theo schema nghiệp vụ | DROP/GRANT trên toàn database |
-| Reporting worker | SELECT qua custom RO endpoint | DML/DB administration |
-| DTS/migration account | Đọc nguồn, ghi đích đúng scope | Giữ quyền mạnh sau cutover |
-| Auditor | Đọc log/trạng thái backup và cấu hình | Sửa/xóa business data |
+| Platform/SRE | Cluster topology, backups, endpoints per approval | Deleting clusters or cutting retention unreviewed |
+| DB admin | DDL/migrations/account grants per process | Embedding admin credentials in apps |
+| Orders API | Business-schema DML | Cluster-wide `DROP`/`GRANT` |
+| Reporting worker | `SELECT` via custom RO endpoint | DML/DB administration |
+| DTS/migration account | Scoped source read, target write | Retaining broad rights post-cutover |
+| Auditor | Read logs/backup status and configurations | Editing/deleting business data |
 
-**RAM** giới hạn thao tác quản lý cloud; **SQL GRANT** giới hạn query trong database. Ghi audit thay đổi whitelist, endpoint, backup, account và encryption. Log SQL có thể chứa dữ liệu cá nhân, nên bảo vệ retention/quyền đọc.
+**RAM** restricts cloud control-plane actions; **SQL `GRANT`s** restrict in-database queries. Audit edits to whitelists, endpoints, backups, accounts, and encryption. Because SQL logs can capture PII, safeguard their retention and read permissions.
 
-## 19. FinOps: nhìn toàn bộ phí PolarDB và dịch vụ liên quan
+## 19. FinOps: Accounting for All PolarDB and Related Costs
 
-| Nhóm | Phát sinh từ | Cách quản trị |
+| Category | Driven By | Governance |
 | --- | --- | --- |
-| Compute nodes | Primary/RO node specifications và runtime | Right-size, đo read load trước khi thêm RO |
-| Serverless compute | PCU × thời gian × mode được chọn | Đặt min/max hợp lý, xem billing thực tế |
-| Storage | PSL4/PSL5 usage hoặc ESSD provisioned capacity | Theo dõi data/index/temp/log và loại storage |
-| HA hot standby | Storage replica và compute standby theo topology | Mua theo RPO/RTO, không chọn chỉ vì giá |
-| Backup | Snapshots/log retention vượt quota, restore temporary resources | Xem retention/cost/cleanup |
-| GDN | Secondary cluster và inter-region bandwidth | Có regional DR/local read requirement mới dùng |
-| DTS | Migration task/incremental synchronization | Tính thời gian chạy song song hai database |
-| Monitoring/audit | DAS/SQL audit/CloudMonitor/SLS | Giữ log đủ cho forensic, tránh thừa |
-| Application/network | ECS/ACK, VPC/NAT và traffic theo dịch vụ | Cost allocation theo app/env/owner |
+| Compute nodes | Primary/RO node specs and runtime | Right-size; measure read load before adding ROs |
+| Serverless compute | PCU × duration × chosen mode | Bound min/max PCU; monitor actual billing |
+| Storage | PSL4/PSL5 actual usage or ESSD provisioned capacity | Track data/index/temp/log growth and storage type |
+| HA hot standby | Storage replica and compute standby per topology | Buy to match RPO/RTO, not price alone |
+| Backups | Snapshots/log retention past free quota, temp restore nodes | Review retention/costs/cleanup |
+| GDN | Secondary clusters and cross-region bandwidth | Use only when regional DR/local read requirements exist |
+| DTS | Migration tasks/incremental sync | Budget duration of parallel dual-DB operation |
+| Monitoring/audits | DAS/SQL audit/CloudMonitor/SLS | Keep forensic-grade logs without bloat |
+| App/networking | ECS/ACK, VPC/NAT, service traffic | Allocate costs by app/env/owner |
 
-**Storage có cơ chế billing khác nhau:** PSL4/PSL5 Enterprise có thể tính theo dữ liệu thực sử dụng và thời gian; ESSD Standard tùy cấu hình có capacity provisioned và hạn mức auto scale. Bật dual-AZ hot standby có thể tăng storage costs; thêm compute standby cũng có thể có phí riêng. Không dùng một đơn giá GiB cho mọi Region/edition.
+**Storage billing differs by model:** Enterprise PSL4/PSL5 may bill by actual data used over time, while Standard ESSD bills provisioned capacity and auto-scaling limits. Enabling dual-AZ hot standby can raise storage fees; adding compute standby also adds fees. Never apply one GiB unit price across all Regions/editions.
 
 ```text
 Cost_month ≈
   sum(compute_node_hours × node_unit_price)
-  + sum(serverless_PCU_seconds × PCU_unit_price)  [nếu có]
+  + sum(serverless_PCU_seconds × PCU_unit_price)  [if applicable]
   + storage_billable_GB_hours × storage_rate
   + HA_standby + backups + DTS + GDN/network + monitoring
 ```
 
-Ví dụ một primary và hai RO hoạt động 24/7 trong 30 ngày tương đương **3 × 720 = 2.160 node-hours** nếu đủ tháng, trước discount và giá từng node. Con số này không phải dự toán hóa đơn: phải tra bảng giá hiện hành của Region, loại node, storage, HA và retention.
+For example, one primary and two ROs running 24/7 for 30 days equals **3 × 720 = 2,160 node-hours** for a full month, before discounts and node-tier differences. This is not a bill estimate: check live pricing for your exact Region, node classes, storage, HA, and retention.
 
-## 20. Khắc phục sự cố theo từng lớp
+## 20. Layer-by-Layer Troubleshooting
 
-### 20.1. Đường điều tra khi Orders API báo lỗi database
+### 20.1. Diagnostic Flow When Orders API Reports DB Errors
 
 ```text
-Orders API lỗi kết nối?
-  -> Hostname private cluster endpoint/port đúng không?
-  -> DNS/VPC/vSwitch/route có thông không?
-  -> PolarDB whitelist có đúng source IP/SG không?
-  -> TLS CA/hostname certificate còn hợp lệ không?
-  -> MySQL account/password/grants đúng không?
-  -> Proxy và database nodes có Running không?
-  -> App pool max/connection timeout và concurrency?
-  -> SQL/transaction/lock có lỗi riêng?
+Orders API connection error?
+  -> Are private cluster endpoint hostname/port exact?
+  -> Are DNS/VPC/vSwitch/routes healthy?
+  -> Does PolarDB whitelist allow the exact source IP/SG?
+  -> Are TLS CA/hostname certificates valid?
+  -> Are MySQL account/password/grants valid?
+  -> Are Proxy and database nodes Running?
+  -> App pool max/connection timeout and concurrency?
+  -> Separate SQL/transaction/lock errors?
 ```
 
-| Triệu chứng | Giả thuyết | Cách xác minh |
+| Symptom | Hypothesis | How to Verify |
 | --- | --- | --- |
-| `Communications link failure` | DNS, network, TLS, failover hoặc proxy | DNS/TCP, Console node/events, logs ứng dụng |
-| `Access denied for user` | DB credential/grants, client host | Account, whitelist, role; không dùng admin password để chữa |
-| `Too many connections` | ACK tăng Pods, pool quá lớn, backend limit | Replicas × pool, Threads_connected, proxy metrics |
-| Read sau write không thấy order | Eventual/session khác connection | Endpoint mode và consistency, SQL routing |
-| Report vẫn chậm sau khi thêm RO | Query plan kém, thiếu index, storage IO chung | DAS Slow SQL, `EXPLAIN`, per-node CPU |
-| RO A cao hơn RO B | Proxy endpoint không chọn B, session routing lệch | Custom endpoint node list, per-node QPS |
-| Primary CPU 100% | Write-heavy/locks/transactions hoặc reads về primary | Lock waits, query templates, proxy mode |
-| App error sau failover | Transaction/connection cũ mất, không reconnect | Failover events, pool health, retry logs |
-| Restore thiếu dữ liệu | Backup/log retention thiếu hoặc sai timestamp | Backup catalog, PITR window, restore runbook |
-| DTS lag cao | Source load/missing PK/target IOPS/network | DTS task details và data validation |
-| Phí tăng bất thường | RO/HA/GDN/backup, storage growth | Bill theo loại tài nguyên, tags và retention |
+| `Communications link failure` | DNS, network, TLS, failover, or proxy | DNS/TCP checks, Console node/events, app logs |
+| `Access denied for user` | DB credentials/grants, client host | Account, whitelist, role; never fix with admin password |
+| `Too many connections` | ACK Pod scale-up, oversized pools, backend caps | Replicas × pool, `Threads_connected`, proxy metrics |
+| Read after write misses order | Eventual/session across different connections | Endpoint mode, consistency level, SQL routing |
+| Reports still slow after adding RO | Poor query plan, missing index, shared storage I/O | DAS Slow SQL, `EXPLAIN`, per-node CPU |
+| RO A hotter than RO B | Proxy endpoint excludes B, skewed sessions | Custom endpoint node list, per-node QPS |
+| Primary CPU 100% | Write-heavy/locks/transactions or reads hitting primary | Lock waits, query templates, proxy mode |
+| App errors after failover | Old transactions/connections lost, no reconnect | Failover events, pool health, retry logs |
+| Restore missing data | Insufficient backup/log retention or wrong timestamp | Backup catalog, PITR window, restore runbook |
+| High DTS lag | Source load/missing PK/target IOPS/network | DTS task details and data validation |
+| Unexpected bill spike | RO/HA/GDN/backups, storage growth | Billing breakdown by resource, tags, and retention |
 
-### 20.2. Phép thử connectivity chỉ đọc
+### 20.2. Read-Only Connectivity Checks
 
 ```bash
-# Thực hiện từ ECS/bastion lab có quyền, thay hostname thực.
+# Run from an authorized lab ECS/bastion; substitute real hostname.
 getent hosts REPLACE_WITH_PRIVATE_CLUSTER_ENDPOINT
 nc -zv REPLACE_WITH_PRIVATE_CLUSTER_ENDPOINT 3306
 ```
@@ -812,49 +812,49 @@ SHOW GLOBAL STATUS LIKE 'Threads_connected';
 SHOW GLOBAL STATUS LIKE 'Threads_running';
 ```
 
-DNS/TCP thành công chưa chứng minh SQL permission/TLS hoặc workload correctness. **Không mở whitelist `0.0.0.0/0` trên Production** chỉ vì một kết nối thất bại; xác định source IP và route, tách network errors khỏi MySQL auth errors.
+DNS/TCP success does not prove SQL permissions, TLS, or workload correctness. **Never open `0.0.0.0/0` in Production** just because one connection failed; trace source IPs and routes, separating network faults from MySQL auth errors.
 
-## 21. Bài thực hành: chọn PolarDB cluster và kiểm chứng read/write
+## 21. Lab Exercise: Selecting a PolarDB Cluster and Verifying Read/Write Behavior
 
-### 21.1. Môi trường lab
+### 21.1. Lab Environment
 
-Tạo **PolarDB for MySQL cluster lab** được phép, cùng VPC với ECS hoặc ACK workload lab, có database `orders_lab` và dữ liệu giả lập. Nếu quyền/budget hỗ trợ, dùng một cấu hình có ít nhất một read-only node để quan sát read/write splitting. Bật budget alert và ghi lại edition/HA mode trước khi tạo.
+Provision an authorized **lab PolarDB for MySQL cluster** in the same VPC as a lab ECS or ACK workload, with database `orders_lab` and synthetic data. If quota/budget allows, include at least one read-only node to observe read/write splitting. Enable budget alerts and record edition/HA mode before creating.
 
-**Nếu không có quota hoặc ngân sách, nộp bản thiết kế/SQL/runbook với expected results; không trình bày như đã chạy thật.**
+**If quota or budget is unavailable, submit designs/SQL/runbooks with expected results; never present unexecuted work as live measurements.**
 
-Giả định ban đầu:
+Initial assumptions:
 
 ```text
 Workload read/write mix: 70% SELECT, 30% DML
 Peak connections:       200–400 app clients
-Orders API replicas:    4 hiện tại, HPA max 20
+Orders API replicas:    4 current, HPA max 20
 Cluster:                PolarDB for MySQL
-Primary node:           một writer
-Read-only node(s):      từ 1 nếu edition/quota cho phép
+Primary node:           one writer
+Read-only node(s):      >= 1 if edition/quota permits
 Application endpoint:   private cluster endpoint, RW + session consistency
-Report endpoint:        custom RO nếu cần tách tải
-Data:                   hoàn toàn giả lập
+Report endpoint:        custom RO if isolating load
+Data:                   100% synthetic
 ```
 
-### 21.2. Nhiệm vụ
+### 21.2. Tasks
 
-1. **Phân tích workload:** chọn Standard/Enterprise/Serverless, số RO và HA mode, có bảng chi phí/risks.
-2. **Sơ đồ cluster:** vẽ primary, RO nodes, PolarProxy, shared storage, VPC, HA zones và ứng dụng.
-3. **Kết nối:** lấy cluster endpoint private, cấu hình whitelist, account ít quyền và TLS theo chính sách.
-4. **Kiểm tra consistency:** chọn Session cho Orders API, Eventual cho báo cáo khi được phép; mô tả tình huống cross-session.
-5. **Tạo schema:** chạy SQL bảng `orders` và `order_items` của bài, tạo ít nhất hai orders giả lập.
-6. **Transaction:** thử COMMIT/ROLLBACK trên lab; xác minh order không bị lưu nửa chừng.
-7. **Đọc/ghi:** chạy có giới hạn concurrency, đo CPU/QPS ở primary và RO, p95 latency.
-8. **Scale read:** nếu đủ quota, thêm RO, kiểm tra endpoint node list và metric trước/sau.
-9. **Tối ưu SQL:** dùng `EXPLAIN` cho query báo cáo, thử index và so sánh plan trên lab.
-10. **Failover plan:** thiết kế primary switchover/reconnect, idempotency; nếu test thật phải có maintenance window.
-11. **Backup/PITR:** restore data test tại một timestamp, so nội dung/row count và đo thời gian.
-12. **Migration design:** viết kế hoạch DTS từ RDS MySQL, bao gồm source freeze, lag, cutover và rollback data.
-13. **FinOps:** phân biệt phí primary/RO, storage, standby, backup, DTS, GDN và network.
+1. **Workload analysis:** pick Standard/Enterprise/Serverless, RO count, and HA mode with a cost/risk table.
+2. **Cluster diagram:** draw primary, RO nodes, PolarProxy, shared storage, VPC, HA zones, and apps.
+3. **Connectivity:** retrieve private cluster endpoint, set whitelist, least-privilege account, and TLS per policy.
+4. **Consistency check:** set Session for Orders API and Eventual for approved reports; explain cross-session behavior.
+5. **Create schema:** run the lesson's `orders` and `order_items` SQL, inserting at least two dummy orders.
+6. **Transactions:** test `COMMIT`/`ROLLBACK` in lab, verifying no partial orders persist.
+7. **Read/write load:** run bounded concurrency; record primary and RO CPU/QPS plus p95 latency.
+8. **Scale reads:** if quota permits, add an RO, checking endpoint node lists and before/after metrics.
+9. **SQL tuning:** run `EXPLAIN` on reporting queries, test an index, and compare plans in lab.
+10. **Failover plan:** design primary switchover/reconnect and idempotency; live tests require a maintenance window.
+11. **Backup/PITR:** restore test data to a timestamp, comparing content/row counts and measuring duration.
+12. **Migration design:** draft a DTS plan from RDS MySQL covering source freeze, lag, cutover, and data rollback.
+13. **FinOps:** itemize primary/RO, storage, standby, backup, DTS, GDN, and network costs.
 
-### 21.3. Kiểm tra read-after-write giữa hai sessions
+### 21.3. Testing Read-After-Write Across Two Sessions
 
-Session A qua cluster endpoint:
+Session A via cluster endpoint:
 
 ```sql
 INSERT INTO orders (id, customer_id, status, total_amount)
@@ -862,35 +862,35 @@ VALUES (2001, 99, 'CREATED', 39000.00);
 COMMIT;
 ```
 
-Session B **mở connection khác** qua cluster endpoint:
+Session B **on a separate connection** via cluster endpoint:
 
 ```sql
 SELECT id, status FROM orders WHERE id=2001;
 ```
 
-Kết quả có thể khác khi dùng **Eventual Consistency** nếu RO chưa replay, trong khi Session Consistency chỉ bảo vệ read-your-writes **trong cùng session**. Để chứng minh, cần biết truy vấn thực tế đã đi qua RO hay chưa bằng proxy/metrics; một SELECT nhìn thấy dữ liệu đúng không chứng minh hệ thống sẽ không stale trong mọi tình huống.
+Results can diverge under **Eventual Consistency** if the RO hasn't replayed, while Session Consistency only guarantees read-your-writes **within the same session**. To prove behavior, check proxy/metrics to confirm whether the query actually hit an RO; one `SELECT` returning fresh data does not prove staleness cannot occur.
 
-### 21.4. Ma trận nghiệm thu
+### 21.4. Acceptance Matrix
 
-| Mã | Thao tác | Điều kiện đạt |
+| ID | Action | Passing Condition |
 | --- | --- | --- |
-| T01 | Chọn edition/RO | Có lý do theo tải, HA, chi phí và limits Region |
-| T02 | Network private | ECS/ACK kết nối, whitelist đúng, không mở toàn Internet |
-| T03 | DB accounts | Runtime không có DROP/GRANT admin |
-| T04 | Transaction Orders | COMMIT/ROLLBACK nhất quán trên hai bảng |
-| T05 | Cluster endpoint | Routing read/write theo PolarProxy đúng cấu hình |
-| T06 | Cross-session read | Phân biệt Session vs Eventual vs Global consistency |
-| T07 | RO scale | Có metric per-node trước/sau, không hứa performance khi chưa test |
-| T08 | Slow SQL | `EXPLAIN` trước/sau index và kiểm tra regression |
-| T09 | Failover | Có reconnect, idempotency và RTO mục tiêu |
-| T10 | Backup/PITR | Restore dữ liệu lab đúng timestamp |
-| T11 | DTS design | Có incremental lag, source freeze, cutover và rollback |
-| T12 | TLS/TDE security | Certificate/KMS lifecycle rõ, account và whitelist phù hợp |
-| T13 | AZ HA | Không nhầm node failover với mất cả AZ |
-| T14 | Cost | Compute/storage/standby/backup/other phân biệt |
-| T15 | Cleanup | Không còn phí ngoài resource retention được phê duyệt |
+| T01 | Choose edition/RO | Justified by load, HA, cost, and Region limits |
+| T02 | Private networking | ECS/ACK connects, tight whitelist, no Internet exposure |
+| T03 | DB accounts | Runtime lacks admin `DROP`/`GRANT` |
+| T04 | Orders transaction | `COMMIT`/`ROLLBACK` atomic across both tables |
+| T05 | Cluster endpoint | PolarProxy routes reads/writes per configuration |
+| T06 | Cross-session read | Clearly distinguishes Session vs Eventual vs Global |
+| T07 | RO scaling | Before/after per-node metrics; no unverified performance claims |
+| T08 | Slow SQL | Before/after `EXPLAIN` with indexes and regression checks |
+| T09 | Failover | Reconnect, idempotency, and target RTO defined |
+| T10 | Backup/PITR | Lab data restored to exact timestamp |
+| T11 | DTS design | Covers incremental lag, source freeze, cutover, and rollback |
+| T12 | TLS/TDE security | Clear cert/KMS lifecycle, accounts, and whitelists |
+| T13 | AZ HA | Distinguishes node failover from full-AZ loss |
+| T14 | Cost | Compute/storage/standby/backups/other itemized |
+| T15 | Cleanup | No lingering charges beyond approved retained resources |
 
-### 21.5. Biểu mẫu báo cáo
+### 21.5. Report Template
 
 ```text
 Cluster ID / Region / Edition / MySQL version:
@@ -906,76 +906,73 @@ Expected cost by category:
 Remaining risks / go-no-go decision:
 ```
 
-Không đưa password, AccessKey, hóa đơn thật hoặc signed credentials vào bài nộp. Cleanup cluster chỉ sau khi kiểm tra dữ liệu, retention, snapshot và phí tài nguyên còn lại.
+Never include passwords, AccessKeys, real invoices, or signed credentials in submissions. Only clean up the cluster after verifying data, retention, snapshots, and remaining resource charges.
 
-## 22. Cây quyết định và checklist Production
+## 22. Decision Tree and Production Checklist
 
-### 22.1. Chọn sản phẩm theo workload
+### 22.1. Choosing Product by Workload
 
 ```mermaid
 flowchart TD
-    A["Relational workload"] --> B{"Managed MySQL, tải nhỏ và ổn định?"}
-    B -->|Có| C["So sánh RDS MySQL / PolarDB Standard"]
-    B -->|Không| D{"Tải đọc lớn hoặc cần compute/storage elasticity?"}
-    D -->|Có| E["PolarDB Enterprise Cluster Edition"]
-    D -->|Không| C
-    E --> F{"Tải tăng giảm mạnh?"}
-    F -->|Có| S["Kiểm thử PolarDB Serverless / PCU"]
-    F -->|Không| N["Primary + RO fixed-spec"]
-    E --> H{"Mức HA cần tới đâu?"}
+    A["Relational workload"] --> B{"Managed MySQL, small & steady load?"}
+    B -->|Yes| C["Compare RDS MySQL / PolarDB Standard"]
+    B -->|No| D{"Heavy reads or compute/storage elasticity needed?"}
+    D -->|Yes| E["PolarDB Enterprise Cluster Edition"]
+    D -->|No| C
+    E --> F{"Sharp traffic spikes?"}
+    F -->|Yes| S["Test PolarDB Serverless / PCU"]
+    F -->|No| N["Fixed-spec Primary + RO"]
+    E --> H{"Required HA level?"}
     H -->|Node| X["RO failover + reconnect"]
-    H -->|AZ| Y["HA mode dual-/three-AZ"]
-    H -->|Region| Z["GDN + backup + regional DR runbook"]
+    H -->|AZ| Y["Dual-/three-AZ HA mode"]
+    H -->|Region| Z["GDN + backups + regional DR runbook"]
 ```
 
-Các lựa chọn không loại trừ nhau: Enterprise Cluster Edition có thể kết hợp HA đa AZ và GDN khi sản phẩm/Region/version cho phép. Chọn cuối cùng bằng benchmark, compatibility, RPO/RTO, quyền và báo giá thực tế.
+Options are not mutually exclusive: Enterprise Cluster Edition can combine multi-AZ HA and GDN where supported by product/Region/version. Make final selections using benchmarks, compatibility tests, RPO/RTO, permissions, and live quotes.
 
 ### 22.2. Checklist
 
-- [ ] MySQL/PolarDB compatibility, charset, collation, SQL mode, driver đã được kiểm thử.
-- [ ] Chọn đúng Standard/Enterprise/Serverless/Multi-master; không nhầm PolarDB-X với Cluster Edition.
-- [ ] Có sơ đồ primary, RO, shared storage, proxy và vùng lỗi.
-- [ ] Endpoint là hostname của PolarDB, dùng private VPC, whitelist và DB account ít quyền.
-- [ ] Chọn session/eventual/global consistency theo hành vi same-session và cross-session.
-- [ ] Transactions không bị chia sai connection; retries có business idempotency.
-- [ ] App/proxy connection pools tính theo ACK HPA maxReplicas và backend limits.
-- [ ] Read scale không được dùng thay cho tối ưu SQL/primary write contention.
-- [ ] Có failover/reconnect/backoff và biết các connection đang mở có thể bị reset.
-- [ ] Phân biệt node-level HA với AZ HA và regional GDN DR.
-- [ ] Có snapshot/log retention/PITR và **restore drill đã xác minh**, không chỉ shared storage.
-- [ ] TLS/CA rotation, TDE/KMS key lifecycle và DB/RAM permission có owner.
-- [ ] Giám sát primary/RO/proxy, slow SQL, storage, failover, backup và cost.
-- [ ] Migration DTS có compatibility test, incremental lag checkpoint, cutover và rollback plan.
-- [ ] Storage billing phù hợp PSL4/PSL5/ESSD, đã tính HA standby/backup/GDN.
-- [ ] Có quyết định dựa trên workload và SLO, không mặc định bật mọi tính năng đắt nhất.
+- [ ] Tested MySQL/PolarDB compatibility, charsets, collations, SQL modes, and drivers.
+- [ ] Selected exact Standard/Enterprise/Serverless/Multi-master; did not confuse PolarDB-X with Cluster Edition.
+- [ ] Documented diagram of primary, ROs, shared storage, proxy, and failure domains.
+- [ ] Endpoint is a PolarDB hostname over private VPC with tight whitelists and least-privilege DB accounts.
+- [ ] Chose session/eventual/global consistency matching same-session and cross-session needs.
+- [ ] Transactions never split across wrong connections; retries enforce business idempotency.
+- [ ] App/proxy connection pools sized for ACK HPA `maxReplicas` and backend caps.
+- [ ] Read scaling never substituted for SQL tuning/primary write-contention fixes.
+- [ ] Failover/reconnect/backoff implemented, accounting for open connection resets.
+- [ ] Distinguished node-level HA from AZ HA and regional GDN DR.
+- [ ] Snapshot/log retention/PITR configured with **verified restore drills**, not shared storage alone.
+- [ ] TLS/CA rotation, TDE/KMS key lifecycle, and DB/RAM permissions have clear owners.
+- [ ] Monitoring covers primary/RO/proxy, slow SQL, storage, failover, backups, and cost.
+- [ ] DTS migration plan includes compatibility tests, incremental lag checkpoints, cutover, and rollback.
+- [ ] Storage billing matches PSL4/PSL5/ESSD with HA standby/backup/GDN included.
+- [ ] Decision backed by workload and SLOs, avoiding blindly enabling the most expensive features.
 
-## 23. Tài liệu Alibaba Cloud tham khảo
+## 23. Alibaba Cloud Reference Documentation
 
-Đối chiếu các nguồn chính thức dưới đây tại thời điểm triển khai thực tế. Những thông số version, edition, node limit, HA mode và giá có thể khác theo Region và thay đổi theo thời gian:
+Cross-check these official sources at actual deployment time. Versions, editions, node limits, HA modes, and pricing vary by Region and change over time:
 
-- [PolarDB — Product introduction](https://www.alibabacloud.com/help/en/polardb/product-introduction) — compute/storage separation và các engine.
-- [PolarDB for MySQL — Enterprise editions](https://www.alibabacloud.com/help/en/polardb/polardb-for-mysql/enterprise-edition-product-series) — Cluster Edition, primary/RO và PolarStore.
+- [PolarDB — Product introduction](https://www.alibabacloud.com/help/en/polardb/product-introduction) — compute/storage separation and engines.
+- [PolarDB for MySQL — Enterprise editions](https://www.alibabacloud.com/help/en/polardb/polardb-for-mysql/enterprise-edition-product-series) — Cluster Edition, primary/RO, and PolarStore.
 - [PolarDB for MySQL — Standard Edition](https://www.alibabacloud.com/help/en/polardb/polardb-for-mysql/what-is-polardb-for-mysql-standard-edition) — Standard cluster architecture.
 - [PolarDB for MySQL — Connection endpoints](https://www.alibabacloud.com/help/en/polardb/polardb-for-mysql/user-guide/connection-connection-endpoints) — primary/cluster/custom/read-only endpoints.
 - [PolarDB for MySQL — Read/write splitting](https://www.alibabacloud.com/help/en/polardb/polardb-for-mysql/user-guide/read-or-write-splitting-2) — PolarProxy SQL routing.
 - [PolarDB for MySQL — Consistency levels](https://www.alibabacloud.com/help/en/polardb/polardb-for-mysql/user-guide/consistency-levels) — eventual/session/global (06/2026).
 - [PolarDB for MySQL — Connection pools](https://www.alibabacloud.com/help/en/polardb/polardb-for-mysql/user-guide/connection-pools) — session/transaction pooling (07/2026).
-- [PolarDB for MySQL — Connect to database](https://www.alibabacloud.com/help/en/polardb/polardb-for-mysql/user-guide/connect-to-polardb/) — VPC, whitelist, account (09/2026).
-- [PolarDB for MySQL — Automatic/manual failover](https://www.alibabacloud.com/help/en/polardb/polardb-for-mysql/user-guide/automatic-failover-and-manual-failover) — ngắt kết nối khi failover (09/2026).
+- [PolarDB for MySQL — Connect to database](https://www.alibabacloud.com/help/en/polardb/polardb-for-mysql/user-guide/connect-to-polardb/) — VPC, whitelist, accounts (09/2026).
+- [PolarDB for MySQL — Automatic/manual failover](https://www.alibabacloud.com/help/en/polardb/polardb-for-mysql/user-guide/automatic-failover-and-manual-failover) — disconnects on failover (09/2026).
 - [PolarDB for MySQL — High availability modes](https://www.alibabacloud.com/help/en/polardb/polardb-for-mysql/user-guide/cluster-hot-standby) — single-/dual-/three-AZ (08/2026).
-- [PolarDB for MySQL — Cross-zone automatic switchover](https://www.alibabacloud.com/help/en/polardb/polardb-for-mysql/user-guide/automatic-zone-switching) — điều kiện chuyển AZ.
-- [PolarDB for MySQL — GDN](https://www.alibabacloud.com/help/en/polardb/polardb-for-mysql/user-guide/global-database-network/) — regional DR và local reads.
-- [PolarDB for MySQL — Create Serverless cluster](https://www.alibabacloud.com/help/en/polardb/polardb-for-mysql/user-guide/create-a-serverless-cluster) — PCU và co giãn RO (10/2026).
-- [PolarDB for MySQL — Backup and recovery](https://www.alibabacloud.com/help/en/polardb/polardb-for-mysql/user-guide/backup-and-restoration) — snapshot, redo logs và PITR (10/2026).
-- [PolarDB for MySQL — Database/table PITR](https://www.alibabacloud.com/help/en/polardb/polardb-for-mysql/database-and-table-restoration-restore-data-to-a-previous-point-in-time) — yêu cầu restore theo phạm vi (10/2026).
-- [PolarDB for MySQL — RDS migration](https://www.alibabacloud.com/help/en/polardb/polardb-for-mysql/user-guide/upgrade-steps-for-rds-mysql-to-polardb-mysql) — DTS và kiểm thử migration.
+- [PolarDB for MySQL — Cross-zone automatic switchover](https://www.alibabacloud.com/help/en/polardb/polardb-for-mysql/user-guide/automatic-zone-switching) — AZ switching prerequisites.
+- [PolarDB for MySQL — GDN](https://www.alibabacloud.com/help/en/polardb/polardb-for-mysql/user-guide/global-database-network/) — regional DR and local reads.
+- [PolarDB for MySQL — Create Serverless cluster](https://www.alibabacloud.com/help/en/polardb/polardb-for-mysql/user-guide/create-a-serverless-cluster) — PCUs and RO elasticity (10/2026).
+- [PolarDB for MySQL — Backup and recovery](https://www.alibabacloud.com/help/en/polardb/polardb-for-mysql/user-guide/backup-and-restoration) — snapshots, redo logs, and PITR (10/2026).
+- [PolarDB for MySQL — Database/table PITR](https://www.alibabacloud.com/help/en/polardb/polardb-for-mysql/database-and-table-restoration-restore-data-to-a-previous-point-in-time) — scoped restore prerequisites (10/2026).
+- [PolarDB for MySQL — RDS migration](https://www.alibabacloud.com/help/en/polardb/polardb-for-mysql/user-guide/upgrade-steps-for-rds-mysql-to-polardb-mysql) — DTS and migration testing.
 - [PolarDB for MySQL — Performance monitoring](https://www.alibabacloud.com/help/en/polardb/polardb-for-mysql/user-guide/view-performance-monitoring-data) — cluster/proxy/node metrics (06/2026).
 - [PolarDB for MySQL — Slow SQL](https://www.alibabacloud.com/help/en/polardb/polardb-for-mysql/user-guide/slow-sql-query) — DAS diagnostics (09/2026).
 - [PolarDB for MySQL — SSL encryption](https://www.alibabacloud.com/help/en/polardb/polardb-for-mysql/user-guide/configure-ssl-encryption) — TLS certificate lifecycle (08/2026).
-- [PolarDB for MySQL — TDE](https://www.alibabacloud.com/help/en/polardb/polardb-for-mysql/user-guide/configure-tde-for-a-polardb-for-mysql-cluster) — KMS và encryption at rest (08/2026).
-- [PolarDB for MySQL — Storage billing](https://www.alibabacloud.com/help/en/polardb/polardb-for-mysql/storage-space) — PSL4/PSL5/ESSD và HA costs.
+- [PolarDB for MySQL — TDE](https://www.alibabacloud.com/help/en/polardb/polardb-for-mysql/user-guide/configure-tde-for-a-polardb-for-mysql-cluster) — KMS and encryption at rest (08/2026).
+- [PolarDB for MySQL — Storage billing](https://www.alibabacloud.com/help/en/polardb/polardb-for-mysql/storage-space) — PSL4/PSL5/ESSD and HA costs.
 
-**Lưu ý cuối:** Các Cluster ID, CIDR, số node, dữ liệu Orders, endpoint và PCU trong bài là giả định học tập. PolarDB là managed database nhưng không loại bỏ trách nhiệm thiết kế transaction, security, backup, retry/idempotency và diễn tập phục hồi. **Shared storage và failover không tự bảo đảm ứng dụng đạt RPO/RTO hoặc đọc ngay dữ liệu vừa ghi từ một database session khác.**
-
-
-
+**Final note:** Cluster IDs, CIDRs, node counts, Orders data, endpoints, and PCUs in this lesson are educational assumptions. PolarDB is a managed database, yet it never removes responsibility for transaction design, security, backups, retry/idempotency, and recovery drills. **Shared storage and failover do not by themselves guarantee the application meets RPO/RTO or reads newly written data immediately from a separate database session.**

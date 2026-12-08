@@ -1,84 +1,84 @@
-# Invariant migration — Chuyển đổi bất biến nghiệp vụ an toàn
+# Invariant migration
 
-## 1. Khi quy tắc mới gặp dữ liệu và chương trình cũ
+## 1. When new rules meet legacy data and programs
 
-Trong chương **Security Invariants** của module **Business Logic Security** (`SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`), **invariant migration** là quá trình đưa hệ thống từ cách biểu đạt hoặc thực thi một bất biến sang cách mới, đồng thời kiểm soát tính đúng của dữ liệu và hành động trong suốt quá trình.
+In the **Security Invariants** chapter of the **Business Logic Security** module (`SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`), **invariant migration** is the process of moving a system from an old way of expressing or enforcing an invariant to a new one while maintaining control over data correctness and actions throughout the transition.
 
-Thay đổi có thể là:
+Changes may involve:
 
-- Tăng mức bảo đảm: từ “đã có phê duyệt” sang “được phê duyệt cho đúng phiên bản nội dung”.
-- Đổi mô hình dữ liệu: từ một cờ boolean sang đối tượng quyết định có scope và bằng chứng.
-- Đổi nơi thực thi: từ một transaction trong một dịch vụ sang cơ chế phối hợp giữa nhiều dịch vụ.
-- Thay quy tắc nghiệp vụ: từ một lần hoàn toàn bộ sang nhiều lần hoàn một phần có hạn mức chung.
+- Strengthening guarantees: from "has approval" to "approved for the exact content version."
+- Changing the data model: from a boolean flag to a decision object with scope and evidence.
+- Changing enforcement location: from a single-service transaction to multi-service coordination.
+- Changing business rules: from a single full refund to multiple partial refunds sharing a limit.
 
-Khó khăn không nằm riêng ở việc thêm cột. Hệ thống có thể còn dữ liệu không đủ chứng minh quy tắc mới, worker cũ đang xử lý, message đã phát và tác động bên ngoài không thể hoàn tác bằng rollback database.
+The difficulty is not merely adding columns. The system may still hold data insufficient to prove the new rule, old workers still processing, already-emitted messages, and external side effects irreversible via database rollback.
 
-Mục tiêu cần đạt là:
+The objective to achieve is:
 
-> Quy tắc đích có ý nghĩa rõ ràng; dữ liệu được phân loại trung thực; mọi hành động trong giai đoạn chuyển tiếp có bảo đảm đã định; việc cutover không tạo cơ hội bỏ qua quyền, phê duyệt, hạn mức hoặc tính duy nhất.
+> Target rules have clear semantics; data is classified honestly; every action during the transition period carries defined guarantees; cutover creates no opportunity to bypass authorization, approvals, limits, or uniqueness.
 
-Một migration hoàn tất về schema chưa chứng minh invariant mới đã được giữ.
+Completing a schema migration alone does not prove the new invariant holds.
 
-## 2. Phân biệt những thứ đang thay đổi
+## 2. Distinguish what is changing
 
-### 2.1. Bất biến, cách biểu đạt và cơ chế thực thi
+### 2.1. Invariant, representation, and enforcement mechanism
 
-| Thành phần | Ví dụ | Rủi ro khi nhầm lẫn |
+| Element | Example | Risk when confused |
 | --- | --- | --- |
-| Bất biến | Đơn được xác nhận phải có phê duyệt đúng nội dung | Đổi dữ liệu nhưng giữ lời khẳng định cũ mơ hồ |
-| Cách biểu đạt | `approval = true` đổi thành `approvedRevision` và bằng chứng | Gán dữ liệu mới mà không có căn cứ |
-| Cơ chế thực thi | Domain guard, constraint, khóa hoặc kiểm soát phiên bản | Nghĩ rằng cột mới tự bảo vệ mọi đường ghi |
-| Ranh giới nhất quán | Một transaction hoặc giao thức nhiều dịch vụ | Mất tính nguyên tử khi di chuyển trách nhiệm |
-| Phạm vi áp dụng | Mọi hành động mới từ cutover, hoặc toàn bộ dữ liệu | Gọi dữ liệu lịch sử chưa xác minh là đã thỏa quy tắc mới |
+| Invariant | Confirmed orders must have approval matching exact content | Changing data while keeping vague old claims |
+| Representation | `approval = true` becomes `approvedRevision` and evidence | Populating new data without actual basis |
+| Enforcement mechanism | Domain guards, constraints, locks, or version control | Assuming a new column protects all write paths automatically |
+| Consistency boundary | One transaction or multi-service protocol | Losing atomicity when moving responsibilities |
+| Applicability scope | All new actions from cutover, or all data | Calling unverified historical data compliant with the new rule |
 
-Một migration có thể thay một hoặc nhiều thành phần. Kế hoạch cần nói rõ phần nào giữ nguyên, phần nào được thay và vì sao.
+A migration can change one or several elements. The plan must specify what stays unchanged, what changes, and why.
 
-### 2.2. Quy tắc được tăng cường hay chỉ đổi biểu diễn?
+### 2.2. Is the rule strengthened or only re-represented?
 
-Nếu chỉ đổi biểu diễn, cần chứng minh dữ liệu mới giữ cùng ý nghĩa với dữ liệu cũ.
+If only re-representing, prove the new data preserves the same semantics as the old data.
 
-Nếu tăng cường quy tắc, không được mặc nhiên cho rằng mọi trạng thái hợp lệ cũ đều hợp lệ theo quy tắc mới.
+If strengthening the rule, do not assume every previously valid state satisfies the new rule.
 
-Ví dụ:
+Example:
 
 ```text
-Dữ liệu cũ:
+Old data:
     approved = true
 
-Quy tắc mới cần:
-    đúng người duyệt
-    đúng đối tượng
-    đúng phiên bản nội dung
-    quyết định có nguồn gốc đáng tin cậy
+New rule requires:
+    valid approver
+    exact target object
+    exact content version
+    trustworthy decision provenance
 ```
 
-Một boolean không chứa đủ thông tin để suy ra tất cả các thành phần đó.
+A single boolean lacks enough information to deduce all of those elements.
 
-Nếu chính sách được nới lỏng hợp lệ, cần ghi rõ thay đổi thẩm quyền và điều kiện. Bỏ kiểm tra chỉ để dữ liệu cũ đi qua mà không có quyết định nghiệp vụ không phải là bằng chứng migration an toàn.
+If policy is intentionally relaxed, record the authority change and conditions explicitly. Dropping checks merely to let legacy data pass without a business decision is not evidence of a safe migration.
 
-### 2.3. Invariant mới có thể áp dụng theo thời điểm hoặc tập đối tượng
+### 2.3. New invariants can apply by cutoff time or object set
 
-Có hai mục tiêu khác nhau:
+There are two distinct targets:
 
 ```text
-Mục tiêu tiến tới:
-    Mọi lần xác nhận theo chính sách mới từ cutover
-    đều dùng bằng chứng phê duyệt đúng nội dung.
+Forward-looking target:
+    Every confirmation under the new policy from cutover onward
+    uses approval evidence matching exact content.
 
-Mục tiêu toàn bộ:
-    Mọi đơn trong phạm vi dữ liệu tuyên bố,
-    gồm cả lịch sử, đều chứng minh được quy tắc mới.
+Full-dataset target:
+    Every order within the declared data scope,
+    including history, proves the new rule.
 ```
 
-Mục tiêu tiến tới có thể đạt trong khi vẫn còn dữ liệu lịch sử chưa xác minh. Khi đó phải thể hiện đúng phạm vi, bảo vệ các hành động tiếp theo và có cách quản lý phần còn lại.
+A forward-looking target can be achieved while unverified historical records remain. In that case, represent scope honestly, protect subsequent actions, and manage the remainder properly.
 
-Không dùng nhãn “legacy” để bỏ qua quy tắc đối với một hành động mới mà chính sách đã yêu cầu áp dụng invariant mới.
+Never use a "legacy" label to skip rules for a new action where policy already requires the new invariant.
 
-## 3. Ví dụ xuyên suốt: từ cờ phê duyệt sang phê duyệt theo revision
+## 3. Running example: from approval flag to revision-bound approval
 
-### 3.1. Mô hình cũ
+### 3.1. Legacy model
 
-Giả sử hệ thống lưu:
+Suppose the system stores:
 
 ```text
 Order
@@ -90,15 +90,15 @@ Order
     updatedAt
 ```
 
-Lệnh xác nhận chủ yếu dựa vào `status = APPROVED` và `approved = true`.
+Confirmation relies primarily on `status = APPROVED` and `approved = true`.
 
-Một số đơn có lịch sử phê duyệt kèm snapshot đáng tin cậy. Một số chỉ có cờ boolean hoặc log không đủ để xác định nội dung người duyệt đã xem.
+Some orders have approval history with reliable snapshots. Others only have the boolean flag or logs insufficient to tell which content the approver reviewed.
 
-Đây là mô hình giả định phục vụ bài học, không phải kết luận về mã nguồn thực tế.
+This is a hypothetical model for educational purposes, not a claim about any real codebase.
 
-### 3.2. Mô hình đích
+### 3.2. Target model
 
-Mô hình mới có thêm:
+The new model adds:
 
 ```text
 contentRevision
@@ -109,235 +109,235 @@ approvalModelVersion
 rowVersion
 ```
 
-Trong đó:
+Where:
 
-- `contentRevision` thay đổi khi nội dung ảnh hưởng quyết định duyệt thay đổi.
-- `approvedRevision` chỉ phiên bản mà quyết định thực sự áp dụng.
-- `approvalEvidence` liên kết tới bằng chứng có nguồn gốc đáng tin cậy.
-- `rowVersion` giúp phát hiện cập nhật cạnh tranh theo thiết kế.
-- `approvalModelVersion` phân biệt ngữ nghĩa biểu diễn, do hệ thống kiểm soát.
+- `contentRevision` increments whenever content affecting approval decisions changes.
+- `approvedRevision` indicates which revision the decision actually covers.
+- `approvalEvidence` links to evidence of trustworthy provenance.
+- `rowVersion` detects concurrent updates by design.
+- `approvalModelVersion` distinguishes representation semantics, controlled by the system.
 
-Các trường liên quan tới quyết định như số lượng, giá, giảm giá, tiền tệ hoặc người nhận phải được xác định theo chính sách của luồng.
+Decision-relevant fields such as quantity, price, discount, currency, or recipient must be defined per workflow policy.
 
-### 3.3. Bất biến đích
+### 3.3. Target invariant
 
-Với một lần xác nhận thuộc chính sách mới:
+For a confirmation under the new policy:
 
 ```text
-CONFIRM được chấp nhận
-⇒ đúng tenant và đối tượng
-   ∧ actor có quyền xác nhận
-   ∧ trạng thái nguồn cho phép
-   ∧ có bằng chứng phê duyệt hợp lệ
-   ∧ approvedRevision = contentRevision đang được xác nhận
-   ∧ không tạo thêm kết quả cho cùng nghĩa vụ ngoài chính sách
+CONFIRM accepted
+⇒ exact tenant and object
+   ∧ actor authorized to confirm
+   ∧ source status permits transition
+   ∧ valid approval evidence exists
+   ∧ approvedRevision = contentRevision being confirmed
+   ∧ creates no extra outcome for the same obligation outside policy
 ```
 
-Phần cốt lõi của migration là đưa dữ liệu và các đường ghi tới khả năng thực thi mệnh đề này.
+The core of the migration is bringing data and write paths to the point of enforcing this predicate.
 
-### 3.4. Không tạo bằng chứng bằng cách sao chép hiện trạng
+### 3.4. Do not fabricate evidence by copying current state
 
-Một cách điền dữ liệu nguy hiểm:
+A dangerous backfill shortcut:
 
 ```text
-Nếu approved = true:
+If approved = true:
     contentRevision = 1
     approvedRevision = 1
 ```
 
-Sau phép gán, hai số bằng nhau. Nhưng nếu nội dung đã bị sửa sau lần phê duyệt cũ, sự bằng nhau được tạo ra không chứng minh điều gì về quyết định thật.
+After assignment, the two numbers match. Yet if content was modified after the old approval, manufactured equality proves nothing about a genuine decision.
 
-Tương tự, hash của nội dung hiện tại chỉ giúp nhận diện nội dung đó. Nó không chứng minh một người có thẩm quyền đã duyệt nó trong quá khứ.
+Similarly, hashing current content only identifies that content. It does not prove an authorized person approved it in the past.
 
-## 4. Kiểm kê dữ liệu, đường ghi và thẩm quyền
+## 4. Inventorying data, write paths, and authority
 
-### 4.1. Phân loại theo bằng chứng
+### 4.1. Classify by evidence
 
-| Nhóm dữ liệu | Điều biết được | Hướng xử lý có thể áp dụng |
+| Data group | What is known | Possible handling |
 | --- | --- | --- |
-| Chưa có quyết định duyệt | Không cần giữ hiệu lực một quyết định cũ | Khởi tạo revision và tiếp tục quy trình mới |
-| Có bằng chứng duyệt gắn với snapshot, nội dung hiện tại khớp | Có cơ sở chuyển nghĩa của quyết định nếu các điều kiện khác đạt | Chuyển đổi có đối chiếu và lưu provenance |
-| Có bằng chứng duyệt nhưng nội dung hiện tại khác | Quyết định không chứng minh nội dung hiện tại | Vô hiệu hóa hiệu lực cũ cho hành động mới, yêu cầu xử lý phù hợp |
-| Chỉ có cờ hoặc bằng chứng không đủ | Chưa chứng minh được điều kiện mới | Đánh dấu chưa xác minh, yêu cầu duyệt lại hoặc xử lý theo chính sách |
-| Đã có nghĩa vụ hoặc tác động bên ngoài | Không thể coi như chưa xảy ra | Đối soát, bảo vệ bước tiếp theo và sửa chữa có dấu vết |
+| Not yet approved | No prior decision needs preserving | Initialize revision and continue under new flow |
+| Approval evidence with snapshot; current content matches | Grounds exist to translate decision semantics if other conditions hold | Migrate with verification and store provenance |
+| Approval evidence exists; current content differs | Decision does not prove current content | Invalidate prior authority for new actions; require appropriate handling |
+| Flag only or insufficient evidence | Cannot prove new condition | Mark unverified; require re-approval or handle per policy |
+| External obligation or effect already occurred | Cannot pretend it never happened | Reconcile, protect next steps, remediate with audit trail |
 
-“Có log” chưa chắc là “có bằng chứng”. Log cần đủ liên kết giữa người quyết định, đối tượng và nội dung được quyết định theo yêu cầu.
+"Has logs" does not always mean "has evidence." Logs must sufficiently link decision maker, object, and decided content per requirements.
 
-Việc snapshot khớp cũng cần dùng biểu diễn có ý nghĩa và nguồn lịch sử đáng tin cậy. Không chỉ so một cột total nếu quyết định còn bao gồm người nhận hoặc các trường khác.
+Matching snapshots also requires meaningful representations and trustworthy historical sources. Do not compare only a `total` column if decisions also cover recipients or other fields.
 
-### 4.2. Đừng xử lý đơn đã thực hiện như đơn nháp
+### 4.2. Do not treat executed orders as drafts
 
-Nếu một đơn đã confirmed và tiền đã được thu, không nên tự đổi thành draft để buộc duyệt lại rồi vô tình chạy lại quá trình.
+If an order is already confirmed and payment captured, do not reset it to draft to force re-approval and accidentally re-run execution.
 
-Có thể cần phân loại lịch sử, hạn chế hành động tiếp theo, xác minh hoặc tạo điều chỉnh. Cách làm phụ thuộc nghĩa vụ đã phát sinh và chính sách xử lý thiếu bằng chứng.
+You may need historical classification, restricting further actions, verification, or adjustments. The approach depends on accrued obligations and policy for missing evidence.
 
-Giữ dữ liệu lịch sử để điều tra không có nghĩa cho phép dùng nó làm căn cứ cho mọi hành động mới.
+Retaining historical data for investigation does not mean allowing it as grounds for arbitrary new actions.
 
-### 4.3. Kiểm kê mọi đường có thể ghi
-
-```text
-API người dùng
-API quản trị
-Job theo lịch
-Consumer và worker retry
-Luồng nhập dữ liệu
-Script sửa chữa
-Tích hợp đối tác
-Migration hoặc backfill khác
-Các phiên bản cũ còn triển khai
-```
-
-Nếu một đường sửa giá không tăng revision, invariant mới có thể bị phá dù tất cả API chính đã được cập nhật.
-
-### 4.4. Kiểm kê quyền chọn mô hình
-
-Người gọi không được tự gửi `approvalModelVersion = 1` để chọn quy tắc cũ.
-
-Quyền quyết định phiên bản áp dụng, phân loại legacy và trạng thái migration phải thuộc thành phần có thẩm quyền. Một điều kiện SQL chỉ áp dụng kiểm tra khi version bằng 2 không đủ nếu client hoặc writer cũ vẫn có thể tự hạ version.
-
-## 5. Định nghĩa bảo đảm cho giai đoạn chuyển tiếp
-
-### 5.1. Cần một hợp đồng chuyển tiếp
-
-Gọi:
+### 4.3. Inventory every path able to write
 
 ```text
-I_old: quy tắc và cách biểu đạt cũ.
-I_new: bất biến đích.
-I_bridge: các điều kiện bắt buộc trong thời gian cùng tồn tại.
+User APIs
+Admin APIs
+Scheduled jobs
+Consumers and retry workers
+Data import flows
+Repair scripts
+Partner integrations
+Other migrations or backfills
+Still-deployed older versions
 ```
 
-Không thể chỉ yêu cầu “đọc được cả hai schema”. Cần nói những hành động nào được chấp nhận trên từng nhóm dữ liệu và từ thời điểm nào phải áp dụng I_new.
+If one price-editing path fails to increment `contentRevision`, the new invariant can be broken even after all primary APIs are updated.
 
-Một I_bridge cho ví dụ có thể gồm:
+### 4.4. Audit authority to select the model
 
-1. Không tạo bằng chứng phê duyệt nếu không có nguồn đủ tin cậy.
-2. Từ mốc áp dụng mới, mọi xác nhận liên quan đi qua đường quyết định thực thi I_new; dữ liệu chưa đủ điều kiện không được xác nhận bằng fallback boolean.
-3. Bản ghi đã chuyển sang ngữ nghĩa mới không bị writer cũ sửa theo cách bỏ qua revision.
-4. Migration không chạy lại một nghĩa vụ hay tác động đã thực hiện.
-5. Các đối tượng chưa giải quyết được có trạng thái và người xử lý rõ ràng.
-6. Định danh nghiệp vụ, tenant và liên kết bằng chứng không bị đổi ngoài quy trình.
+Callers must never send `approvalModelVersion = 1` to choose legacy rules.
 
-Mốc áp dụng có thể theo toàn hệ thống hoặc từng nhóm tenant do máy chủ kiểm soát. Phạm vi từng đợt phải rõ và không cho caller tự chọn luật yếu hơn.
+Authority over active model version, legacy classification, and migration state must belong to authoritative components. A SQL constraint checking only when version equals 2 fails if clients or legacy writers can downgrade the version.
 
-### 5.2. Chọn cách xử lý đường cũ
+## 5. Defining guarantees for the transition period
 
-Tùy khả năng triển khai, có thể cần:
+### 5.1. You need a transition contract
 
-- Bản tương thích có khả năng đọc cũ nhưng mọi ghi nhạy cảm giữ quy tắc mới.
-- Định tuyến qua một đường quyết định chung đã được bảo vệ.
-- Tạm giữ các hành động không thể thực hiện an toàn trong thời gian chuyển đổi.
-- Thu hồi khả năng ghi của worker hoặc công cụ chưa hỗ trợ.
-- Chuyển từng nhóm dữ liệu sau khi các writer liên quan đã sẵn sàng.
-
-Nếu một chương trình cũ vẫn có quyền sửa nội dung mà không tham gia giao thức revision, thêm cột hoặc feature flag ở chương trình mới chưa ngăn được nó.
-
-Đọc tương thích và ghi tương thích là hai yêu cầu khác nhau.
-
-### 5.3. Không dùng mức trung bình để kết luận bảo đảm
-
-“99% đơn đã backfill” không chứng minh mọi hành động mới đều đúng. Một phần nhỏ dữ liệu chưa xử lý vẫn có thể là mục tiêu dễ tiếp cận.
-
-Readiness cần dựa trên cả:
+Let:
 
 ```text
-Nhóm nào đã đạt điều kiện?
-Nhóm nào còn bị giữ hoặc hạn chế?
-Có đường nào đi vòng điều kiện đó không?
-Những writer nào còn hoạt động?
+I_old: legacy rules and representation.
+I_new: target invariant.
+I_bridge: mandatory conditions during coexistence.
 ```
 
-Số lượng giúp vận hành; điều kiện chấp nhận quyết định bảo đảm.
+You cannot require merely "able to read both schemas." Specify which actions are accepted on each data group and from what point `I_new` must apply.
 
-## 6. Mở rộng schema và triển khai khả năng tương thích
+An `I_bridge` for this example may include:
 
-### 6.1. Thêm dữ liệu mới mà không bịa nghĩa cho dữ liệu cũ
+1. Never fabricate approval evidence without sufficiently trustworthy sources.
+2. From the new enforcement cutoff, all relevant confirmations traverse the decision path enforcing `I_new`; ineligible records must not confirm via boolean fallback.
+3. Records migrated to new semantics cannot be mutated by old writers in ways skipping revision updates.
+4. Migration never re-executes an already completed obligation or effect.
+5. Unresolved objects have explicit status and assigned owners.
+6. Business identities, tenants, and evidence links cannot be altered out of process.
 
-Giai đoạn mở rộng có thể thêm các trường hoặc bảng cần thiết, cho phép biểu đạt “chưa xác minh” một cách rõ ràng.
+Cutoffs can be system-wide or per server-controlled tenant cohort. Scope per wave must be explicit and disallow callers from picking weaker rules.
 
-Không nên dùng giá trị mặc định khiến:
+### 5.2. Choosing how to handle legacy paths
+
+Depending on deployment capabilities, you may need:
+
+- Compatibility builds that read old shapes while enforcing new rules on sensitive writes.
+- Routing through a shared protected decision path.
+- Holding actions that cannot execute safely during transition.
+- Revoking write access of unsupported workers or tools.
+- Migrating data cohorts after relevant writers are ready.
+
+If an old program retains permission to mutate content without participating in the revision protocol, adding columns or feature flags in new code does not stop it.
+
+Read compatibility and write compatibility are distinct requirements.
+
+### 5.3. Do not use averages to claim guarantees
+
+"99% of orders backfilled" does not prove every new action is safe. Even a small unmigrated slice remains an accessible target.
+
+Readiness must examine:
 
 ```text
-chưa có bằng chứng
+Which cohorts meet criteria?
+Which cohorts remain held or restricted?
+Are there paths bypassing those conditions?
+Which writers remain active?
 ```
 
-bị diễn giải thành:
+Counts aid operations; acceptance criteria determine guarantees.
+
+## 6. Schema expansion and compatible rollout
+
+### 6.1. Add new fields without inventing meaning for old data
+
+The expansion phase can add needed columns or tables allowing explicit expression of "unverified."
+
+Avoid default values that cause:
 
 ```text
-đã duyệt đúng phiên bản.
+no evidence yet
 ```
 
-Ví dụ, revision ban đầu phục vụ mô hình mới có thể được khởi tạo có kiểm soát. Việc đó không tự kéo theo `approvedRevision` và bằng chứng duyệt.
-
-### 6.2. Tách phiên bản biểu diễn khỏi quyền bỏ kiểm tra
-
-`approvalModelVersion` mô tả cách dữ liệu cần được hiểu. Nó không phải một tham số mà client có thể hạ để xin dùng quy trình cũ.
-
-Nếu có constraint chỉ kiểm tra các bản ghi version mới, vẫn phải có cơ chế kiểm soát việc tạo hoặc sửa bản ghi version cũ sau cutover.
-
-Một ràng buộc có điều kiện không bảo vệ được quy tắc nếu actor có thể tự thay điều kiện để thoát khỏi ràng buộc.
-
-### 6.3. Xác định nguồn có thẩm quyền trong dual write
-
-Nếu cần giữ cả trường cũ và mới trong một thời gian, phải định nghĩa:
+to be interpreted as:
 
 ```text
-Nguồn nào quyết định nội dung?
-Nguồn nào quyết định hiệu lực phê duyệt?
-Các trường cũ được suy ra từ đâu?
-Nếu hai biểu diễn khác nhau, hành động nào được phép?
+approved at the right version.
 ```
 
-Nếu cùng một database, các ghi liên quan thường cần nằm trong cùng transaction của quyết định.
+For example, an initial revision for the new model may be initialized controllably. Doing so must not implicitly populate `approvedRevision` and approval evidence.
 
-Nếu ghi sang hai dịch vụ, không giả định hai lần ghi riêng là nguyên tử. Outbox và đồng bộ có thể truyền thay đổi bền vững, nhưng còn độ trễ và trạng thái chưa hoàn tất. Đường ra quyết định phải xét điều đó.
+### 6.2. Separate representation version from check-bypass authority
 
-### 6.4. Tránh dual read trở thành đường hạ bảo đảm
+`approvalModelVersion` describes how data is interpreted. It is not a parameter clients can downgrade to invoke old flows.
 
-Một fallback nguy hiểm:
+If constraints enforce rules only on new-version rows, you still need controls over creating or editing old-version rows after cutover.
+
+A conditional constraint does not protect a rule if actors can change the condition themselves to escape the constraint.
+
+### 6.3. Define the source of truth during dual writes
+
+If maintaining both old and new fields temporarily, define:
 
 ```text
-Nếu không có approvedRevision:
-    dùng approved = true để cho confirm.
+Which source determines content?
+Which source determines approval validity?
+Where are legacy fields derived from?
+If the two representations diverge, which actions are permitted?
 ```
 
-Fallback này giữ lại đúng điểm yếu mà migration muốn loại bỏ.
+Within one database, related writes typically belong in the same decision transaction.
 
-Có thể đọc dữ liệu cũ để hiển thị lịch sử hoặc phân loại. Quyền cho phép một hành động mới phải dựa vào chính sách và bằng chứng thích hợp cho hành động đó.
+When writing across two services, do not assume two separate writes are atomic. Outbox and sync can propagate changes durably, yet lag and intermediate states exist. Decision paths must account for them.
 
-## 7. Backfill theo bằng chứng và có kiểm soát cạnh tranh
+### 6.4. Prevent dual reads from becoming a downgrade path
 
-### 7.1. Mỗi bản ghi cần một quyết định chuyển đổi
-
-Một luồng có thể là:
+A dangerous fallback:
 
 ```text
-1. Tải đối tượng trong đúng tenant.
-2. Đọc nội dung và bằng chứng lịch sử cần thiết.
-3. Đối chiếu các trường thuộc quyết định.
-4. Phân loại:
-       đủ bằng chứng để chuyển;
-       cần duyệt lại;
-       cần đối soát hoặc xử lý thủ công.
-5. Ghi kết quả theo trạng thái và phiên bản mong đợi.
-6. Lưu nguồn bằng chứng và định danh lần chuyển đổi.
+If approvedRevision is missing:
+    use approved = true to allow confirm.
 ```
 
-Cách phân loại phải nhất quán và có thể kiểm tra lại. Không nên chọn kết quả “đã duyệt” chỉ để đạt tỷ lệ hoàn thành cao.
+This fallback preserves the exact weakness the migration aims to eliminate.
 
-### 7.2. Nếu nội dung thay đổi trong lúc backfill
+You may read old fields to display history or classify records. Permitting a new action must rely on policy and evidence suited to that action.
 
-Giả sử:
+## 7. Evidence-based backfill with concurrency control
+
+### 7.1. Each record requires a migration decision
+
+A workflow can be:
 
 ```text
-A đọc snapshot và thấy khớp quyết định cũ.
-B sửa nội dung.
-A ghi approvedRevision cho nội dung hiện tại mà không phát hiện B.
+1. Load object within the exact tenant.
+2. Read content and needed historical evidence.
+3. Cross-check decision-relevant fields.
+4. Classify:
+       sufficient evidence to migrate;
+       requires re-approval;
+       requires reconciliation or manual handling.
+5. Write outcome conditionally on expected state and version.
+6. Save evidence provenance and migration run identifier.
 ```
 
-Migration đã tự tạo một quyết định sai.
+Classification must remain consistent and auditable. Never pick "approved" merely to hit a high completion rate.
 
-Có thể sử dụng khóa phù hợp hoặc cập nhật có điều kiện. Ví dụ sau chỉ minh họa nhánh đã có đủ bằng chứng và một baseline revision được xác định hợp lệ:
+### 7.2. If content changes during backfill
+
+Suppose:
+
+```text
+A reads snapshot and finds it matches old decision.
+B modifies content.
+A writes approvedRevision for current content without detecting B.
+```
+
+The migration just forged an invalid decision.
+
+Use appropriate locking or conditional updates. The example below illustrates only the branch with sufficient evidence and a validly determined baseline revision:
 
 ```sql
 UPDATE purchase_order
@@ -352,403 +352,403 @@ WHERE tenant_id = :tenant_id
   AND row_version = :expected_row_version;
 ```
 
-Các tham số “verified” phải đến từ bước xác minh được bảo vệ, không phải từ request hoặc phép sao chép mặc định.
+"Verified" parameters must come from protected verification steps, never from requests or blind copying.
 
-Số dòng tác động bằng 0 có nghĩa điều kiện không còn khớp; cần đọc lại hoặc đưa vào xử lý thích hợp. Không bỏ điều kiện rồi ghi đè để lô chạy tiếp.
+Zero affected rows means preconditions no longer match; re-read or route to appropriate handling. Never drop conditions and overwrite just to keep a batch moving.
 
-Điều kiện quan trọng: mọi writer có thể thay dữ liệu đang được kiểm chứng phải tham gia cơ chế version hoặc giao thức phối hợp tương đương. Nếu writer cũ không tăng `rowVersion`, chỉ so version không phát hiện được thay đổi của nó.
+Critical requirement: every writer able to change verified data must participate in versioning or an equivalent coordination protocol. If old writers do not increment `rowVersion`, version checks alone fail to detect their edits.
 
-### 7.3. Backfill phải chịu được chạy lại và lỗi một phần
+### 7.3. Backfills must tolerate re-runs and partial failures
 
-Một tác vụ chuyển đổi nên biết:
-
-```text
-Đối tượng nào đã hoàn tất?
-Quy tắc chuyển đổi và phiên bản nào được dùng?
-Nguồn bằng chứng nào đã được áp dụng?
-Đối tượng nào bị xung đột hoặc chưa đủ thông tin?
-Nếu chạy lại, có tạo thêm quyết định hoặc sự kiện không?
-```
-
-Checkpoint giúp tiếp tục công việc nhưng không thay thế tính đúng theo từng bản ghi. Một lô có thể đã commit một phần trước khi tiến trình dừng.
-
-Không chạy lại lệnh thu tiền, hoàn tiền hoặc gửi hàng chỉ vì tác vụ đang “tạo lại dữ liệu” cho migration. Chuẩn hóa lịch sử và thực hiện tác động mới cần được phân biệt.
-
-### 7.4. Dữ liệu không đủ bằng chứng cần một lối xử lý thật
-
-Với đơn chưa có nghĩa vụ cuối, có thể yêu cầu duyệt lại hoặc giữ hành động cho tới khi đủ điều kiện.
-
-Với đơn đã phát sinh tác động, cần đối soát và quyết định sửa chữa phù hợp. Nếu có điều chỉnh, giữ liên kết với giao dịch gốc thay vì xóa lịch sử thiếu sót.
-
-Không gán một người dùng hệ thống làm approver chỉ để vượt constraint khi không có quyết định tương ứng.
-
-## 8. Cập nhật mọi đường ghi trước khi dựa vào revision mới
-
-### 8.1. Nội dung thay đổi phải được nhận diện nhất quán
-
-Một command sửa nội dung có ý nghĩa cần:
+A migration job should know:
 
 ```text
-Kiểm tra quyền và trạng thái.
-Tính nội dung và tổng từ nguồn có thẩm quyền.
-Tăng contentRevision.
-Vô hiệu hóa quyết định không còn khớp.
-Cập nhật biểu diễn tương thích nếu cần.
-Lưu nhất quán và phát sự kiện theo cơ chế đã chọn.
+Which objects are complete?
+Which conversion rules and version were applied?
+Which evidence source was used?
+Which objects conflicted or lacked sufficient info?
+If re-run, will it duplicate decisions or events?
 ```
 
-Một command duyệt cần ràng buộc quyết định với revision mà người duyệt đã xem. Một command xác nhận cần đối chiếu lại và bảo vệ quyết định trước cạnh tranh.
+Checkpoints help resume work without replacing per-record correctness. A batch may commit partially before a process stops.
 
-Công cụ quản trị hoặc job không được chỉ sửa total, recipient hay status mà bỏ bước tương ứng.
+Do not re-run payments, refunds, or shipments simply because a job is "rebuilding data" for migration. Distinguish normalizing history from executing new effects.
 
-### 8.2. Message cũ không được tự chuyển thành ý định mới
+### 7.4. Data lacking evidence needs a real handling path
 
-Một command cũ có thể không mang `expectedContentRevision`.
+For orders without final obligations, you can require re-approval or hold actions until conditions are met.
 
-Không nên tự điền revision hiện tại rồi thực hiện, vì actor có thể đã quyết định trên nội dung khác.
+For orders with external effects already emitted, reconcile and decide appropriate remediation. When adjusting, retain links to original transactions rather than erasing incomplete history.
 
-Cần chính sách cho message cũ: xác minh từ bằng chứng đủ tin cậy, chuyển sang quy trình đánh giá lại, từ chối có theo dõi hoặc cách chuyển đổi được đặc tả.
+Never assign a system user as approver just to satisfy a constraint when no corresponding decision existed.
 
-Tương tự, command có tenant hoặc actor chưa rõ không được chạy bằng tenant mặc định hay toàn bộ quyền của service.
+## 8. Update all write paths before relying on the new revision
 
-### 8.3. Giữ nguyên danh tính nghiệp vụ và xử lý retry
+### 8.1. Content changes must be detected consistently
 
-Một command đã hoàn thành theo chính sách trước đó có thể được gửi lại sau migration. Cần nhận diện tác động gốc và trả kết quả theo hợp đồng, không thực hiện lại chỉ vì model version đã đổi.
-
-Nếu command mới cần quy tắc mới, không được dùng kết quả idempotency của một command khác nội dung hoặc khác phạm vi để bỏ kiểm tra.
-
-Định danh nghĩa vụ và tính duy nhất phải xuyên qua các đường cũ và mới. Hai bảng hoặc hai service mỗi bên chống trùng riêng chưa bảo đảm toàn hệ thống không thực hiện hai lần.
-
-### 8.4. Rào writer cũ phải có hiệu lực thực tế
-
-Có thể dùng một thế hệ ghi hoặc phiên bản hợp đồng để phân biệt writer được phép. Nhưng một trường `migrationEpoch` chỉ được chương trình mới kiểm tra không ngăn chương trình cũ bỏ qua trường đó.
-
-Rào có thể cần nằm ở đường ghi chung, quyền database, cơ chế dữ liệu hoặc việc dừng và thu hồi quyền của consumer cũ theo kế hoạch.
-
-Cần kiểm chứng rằng writer cũ thật sự không còn tạo được trạng thái trái quy tắc trong phạm vi đã chuyển.
-
-## 9. Cutover dựa trên điều kiện, rồi mới thu hẹp mô hình cũ
-
-### 9.1. Các điều kiện sẵn sàng
-
-Một nhóm dữ liệu có thể chuyển sang chỉ ra quyết định bằng mô hình mới khi:
-
-- Các writer liên quan đã tham gia giao thức mới hoặc bị ngăn ghi nhạy cảm.
-- Dữ liệu đủ bằng chứng đã được chuyển đúng.
-- Dữ liệu chưa đủ bằng chứng có đường xử lý hoặc bị giới hạn theo chính sách.
-- Command cũ và tác vụ đang chờ được phân loại.
-- Constraint và authorization cần thiết có hiệu lực trên cấu hình thực tế.
-- Đã kiểm tra concurrency, replay và các tổ hợp phiên bản còn tồn tại.
-- Có quan sát và quy trình phục hồi cho lỗi sau cutover.
-
-Không cần mọi dữ liệu lịch sử trở thành “đã xác minh” nếu mục tiêu đã chọn chỉ áp dụng tiến tới, nhưng không được để lịch sử chưa rõ làm căn cứ tự động cho hành động mới trái quy tắc.
-
-### 9.2. Shadow comparison chỉ quan sát, không tạo quyền
-
-Có thể tính thử quyết định theo mô hình mới để so sánh với mô hình cũ.
-
-Kết quả so sánh giúp phát hiện khác biệt, nhưng không phải bằng chứng rằng người có thẩm quyền đã đưa ra một quyết định còn thiếu. Cũng cần bảo đảm đường shadow không phát tác động thật hoặc sửa dữ liệu như một quyết định chính thức.
-
-Các sai khác cần được giải thích theo chính sách và dữ liệu. Không chỉnh quy tắc mới chỉ để hai tỷ lệ giống nhau.
-
-### 9.3. Thu hẹp và loại bỏ phần cũ
-
-Sau khi không còn consumer hoặc đường ghi hợp lệ phụ thuộc vào biểu diễn cũ, có thể tiến tới bỏ fallback, quyền ghi và các trường không cần thiết theo kế hoạch.
-
-Trước khi xóa dữ liệu hoặc bảng hỗ trợ, cần xét:
+A command altering meaningful content must:
 
 ```text
-Message có thể replay bao lâu?
-Bản ghi idempotency hoặc tombstone còn bảo vệ điều gì?
-Công cụ điều tra cần bằng chứng nào?
-Rollback hoặc phục hồi có cần dữ liệu đó không?
+Verify permissions and status.
+Compute content and totals from authoritative sources.
+Increment contentRevision.
+Invalidate decisions that no longer match.
+Update compatibility representations if required.
+Persist consistently and emit events per chosen mechanism.
 ```
 
-Loại bỏ một thành phần là một thay đổi có tác động bảo mật, không chỉ là dọn schema.
+An approval command must bind the decision to the revision reviewed by the approver. A confirm command must re-verify and guard the decision against contention.
 
-## 10. Khi migration di chuyển nơi thực thi bất biến
+Admin tools or jobs must not directly mutate `total`, `recipient`, or `status` while skipping those steps.
 
-### 10.1. Đổi chủ sở hữu dữ liệu có thể đổi bảo đảm
+### 8.2. Legacy messages must not silently convert into new intents
 
-Giả sử giới hạn hoàn tiền trước đây được giữ trong một transaction:
+An old command might omit `expectedContentRevision`.
+
+Do not automatically fill in the current revision and execute, because the actor may have decided on different content.
+
+Establish policy for legacy messages: verify from trustworthy evidence, route to re-evaluation, reject with tracking, or apply a specified conversion.
+
+Similarly, commands with unclear tenant or actor must not execute under a default tenant or full service privileges.
+
+### 8.3. Preserve business identity and handle retries
+
+A command completed under prior policy may be retried after migration. Identify the original effect and return the outcome per contract rather than re-executing merely because the model version changed.
+
+If a new command requires new rules, never use an idempotency record from a command with different content or scope to skip checks.
+
+Obligation identity and uniqueness must span old and new paths. Two tables or services deduplicating separately do not guarantee the whole system avoids executing twice.
+
+### 8.4. Fencing old writers must be genuinely enforceable
+
+A write generation or contract version can distinguish allowed writers. Yet a `migrationEpoch` column checked only by new code does not stop old code from ignoring it.
+
+Fencing may need to live at shared write paths, database permissions, storage constraints, or planned shutdown and credential revocation of old consumers.
+
+Verify that old writers truly cannot produce off-rule states within migrated scope.
+
+## 9. Cut over on conditions, then contract legacy structures
+
+### 9.1. Readiness criteria
+
+A data cohort can switch to deciding solely under the new model when:
+
+- Relevant writers participate in the new protocol or are blocked from sensitive writes.
+- Data with sufficient evidence is accurately migrated.
+- Data lacking evidence has handling paths or policy restrictions.
+- Legacy commands and pending tasks are classified.
+- Needed constraints and authorizations are active in real configuration.
+- Concurrency, replays, and surviving version combinations are tested.
+- Observability and post-cutover recovery procedures exist.
+
+Not all historical data must become "verified" if a forward-looking target was chosen, yet unclear history must not automatically serve as grounds for off-rule new actions.
+
+### 9.2. Shadow comparison observes only; it creates no authority
+
+You can compute decisions under the new model in shadow to compare with the old model.
+
+Comparison results reveal discrepancies, not proof that an authorized person made a missing decision. Also ensure shadow paths emit no real effects or mutate state as official decisions.
+
+Explain differences according to policy and data. Do not tweak new rules just to make two rates match.
+
+### 9.3. Contracting and removing legacy components
+
+Once no valid consumers or writers rely on old representations, proceed to remove fallbacks, write privileges, and obsolete fields per plan.
+
+Before deleting tables or supporting data, assess:
+
+```text
+How long can messages replay?
+What do idempotency or tombstone records still protect?
+Which evidence do investigation tools require?
+Does rollback or recovery need that data?
+```
+
+Removing a component is a security-impacting change, not merely schema cleanup.
+
+## 10. When migration moves the invariant enforcement point
+
+### 10.1. Changing data ownership can change guarantees
+
+Suppose refund limits previously held inside a single transaction:
 
 ```text
 refundedConfirmed + refundReserved <= refundableLimit
 ```
 
-Sau khi tách dịch vụ, một service quản lý số tiền đã thu, một service khác quản lý lệnh hoàn. Hai service cùng đọc “còn đủ” rồi tự cập nhật không tự tạo ra cùng mức bảo đảm cũ.
+After splitting services, one service manages captured amounts while another manages refund commands. Two services independently reading "enough remaining" and updating themselves do not automatically provide the old guarantee.
 
-Cần xác định thành phần hoặc giao thức nào có thẩm quyền chiếm hạn mức và cách mọi đường thực hiện tham gia.
+Determine which component or protocol holds authority to claim limit capacity and how every execution path participates.
 
-### 10.2. Giữ một điểm quyết định có thể lập luận
+### 10.2. Keep a single reason-able decision point
 
-Các thiết kế có thể dựa vào:
+Designs can rely on:
 
-- Một nơi cấp reservation cho hạn mức chung.
-- Một giao thức chuyển quyền sử dụng tài nguyên có định danh và chống lặp.
-- Phân bổ hạn mức thành các phần độc lập, trong đó tổng phần cấp không vượt giới hạn chung.
-- Một mô hình trạng thái chờ và phối hợp phù hợp với yêu cầu nghiệp vụ.
+- One authority issuing reservations against the shared limit.
+- A resource-usage transfer protocol with identity and deduplication.
+- Partitioning limits into independent slices where total granted slices never exceed the overall limit.
+- A pending-state and coordination model suited to business requirements.
 
-Mỗi lựa chọn cần chứng minh các điều kiện riêng. Ví dụ, phân bổ hạn mức chỉ đúng nếu việc cấp, thu hồi và chuyển phần được phân bổ không làm cùng một phần được dùng ở hai nơi.
+Each choice must prove its own conditions. For instance, limit partitioning holds only if issuing, revoking, and transferring slices never let two places use the same slice.
 
-Outbox giúp ghi nhận ý định phát tin cùng transaction cục bộ. Nó không tự làm một kiểm tra xuyên hai service trở thành nguyên tử.
+An outbox durably records intent to publish within a local transaction. It does not by itself make a check spanning two services atomic.
 
-### 10.3. Không để hai nơi đồng thời là nguồn quyết định độc lập
+### 10.3. Never let two places act as independent decision authorities simultaneously
 
-Trong thời gian chạy song song, service cũ và mới có thể mỗi bên đều nghĩ mình còn quyền thực hiện.
+During parallel runs, old and new services may each believe they hold execution authority.
 
-Cần một quy tắc sở hữu có hiệu lực:
-
-```text
-Đối tượng nào do nơi nào quyết định?
-Từ mốc hoặc thế hệ nào?
-Lệnh đang chờ thuộc bên nào?
-Retry được định tuyến ra sao?
-Bên cũ bị ngăn tạo tác động mới bằng cơ chế nào?
-```
-
-Chỉ sao chép dữ liệu giữa hai bên không giải quyết được việc cả hai cùng ra quyết định. Các định danh và cơ chế chống trùng cũng cần hoạt động trên toàn nghĩa vụ, không bị chia tách theo nơi lưu trữ mới.
-
-## 11. Kiểm chứng dữ liệu và hành vi trong quá trình migration
-
-### 11.1. Oracle phải theo đúng phạm vi áp dụng
-
-Với mục tiêu áp dụng tiến tới, một oracle có thể là:
+Enforce clear ownership rules:
 
 ```text
-Với mỗi lần xác nhận được chấp nhận:
-    Nếu đối tượng thuộc phạm vi đã cutover tại thời điểm quyết định:
-        phiên bản policy phải được hệ thống cho phép;
-        tenant và đối tượng phải khớp bằng chứng;
-        nội dung được xác nhận phải có phê duyệt tương ứng;
-        số lần tác động phải tuân theo tính duy nhất nghiệp vụ.
+Which object is decided where?
+From which checkpoint or generation?
+Which side owns pending commands?
+How are retries routed?
+What mechanism blocks the old side from creating new effects?
 ```
 
-Không chỉ lọc những bản ghi tự ghi version mới rồi kết luận an toàn. Một writer cũ có thể tạo bản ghi version cũ sau cutover; đó chính là hành vi cần phát hiện.
+Merely replicating data between both sides does not solve concurrent dual decision-making. Identifiers and deduplication must also span the entire obligation rather than splitting at new storage boundaries.
 
-Nếu mục tiêu là toàn bộ dữ liệu, cần một kiểm tra tương ứng trên toàn bộ phạm vi đã tuyên bố, gồm cả phần lịch sử. Mục tiêu đó đòi hỏi kế hoạch xử lý những trường hợp không có bằng chứng.
+## 11. Verifying data and behavior during migration
 
-### 11.2. Ma trận kiểm thử
+### 11.1. Oracles must match applicability scope
 
-| Tình huống | Kết quả cần chứng minh |
+For a forward-looking target, an oracle can state:
+
+```text
+For every accepted confirmation:
+    If the object belongs to cutover scope at decision time:
+        policy version must be permitted by the system;
+        tenant and object must match evidence;
+        confirmed content must have matching approval;
+        effect count must obey business uniqueness.
+```
+
+Do not filter only rows carrying the new version and declare safety. An old writer might create old-version rows post-cutover; that is precisely what you need to catch.
+
+If targeting the full dataset, run matching checks across the entire declared scope, including history. That goal requires a plan for records lacking evidence.
+
+### 11.2. Test matrix
+
+| Scenario | Outcome to prove |
 | --- | --- |
-| Đơn chưa duyệt được chuyển | Có revision hợp lệ nhưng không tự có phê duyệt |
-| Có snapshot duyệt khớp đủ dữ liệu | Chuyển đúng quyết định và provenance |
-| Snapshot khác nội dung hiện tại | Không gắn hiệu lực duyệt cho nội dung mới |
-| Chỉ có boolean approved | Không tự tạo bằng chứng bằng revision mặc định |
-| Hai tenant có ID cục bộ trùng | Không đối chiếu hoặc ghi nhầm bằng chứng |
-| Người dùng sửa trong lúc backfill | Không gán phê duyệt dựa trên snapshot lỗi thời |
-| Writer cũ không hỗ trợ revision cố ghi | Bị ngăn hoặc xử lý theo hợp đồng chuyển tiếp, không phá dữ liệu mới |
-| Client chọn model version cũ | Không hạ quy tắc áp dụng |
-| Backfill dừng sau một số commit rồi chạy lại | Không nhân đôi quyết định, sự kiện hoặc tác động |
-| Backfill và approve chạy đồng thời | Không ghi đè quyết định hoặc nội dung mới hơn |
-| Reader cũ gặp bản ghi chưa xác minh | Không dùng nhãn cũ để cho phép hành động mới trái quy tắc |
-| Message cũ thiếu revision | Không tự áp dụng ý định cho nội dung hiện tại |
-| Retry command đã hoàn thành trước migration | Không tạo lần xác nhận hoặc thanh toán mới |
-| Đường cũ và mới cùng nhận một nghĩa vụ | Chỉ có số tác động được chính sách cho phép |
-| Đơn confirmed lịch sử thiếu bằng chứng | Không bị chạy lại như đơn mới hoặc được gọi là đã xác minh vô căn cứ |
-| Lỗi giữa hai ghi tương thích | Không tạo quyết định từ biểu diễn chưa nhất quán |
-| Shadow chạy cùng luồng chính | Không tạo tác động nghiệp vụ thật |
-| Cutover từng nhóm | Đúng nhóm được áp dụng và không có đường tự chọn nhóm yếu hơn |
-| Rollback sau khi có dữ liệu mới | Không làm chương trình cũ ghi sai ngữ nghĩa mới |
-| Khôi phục backup rồi replay | Không quên tác động ngoài hệ thống đã xảy ra |
-| Xóa bảng hoặc trường cũ | Không làm mất bằng chứng hoặc bảo vệ replay còn cần |
-| Hoàn tất migration | Luồng hợp lệ vẫn tạo, duyệt và xác nhận được |
+| Unapproved order migrated | Gets valid revision without auto-receiving approval |
+| Matching approval snapshot with full data | Migrates decision and provenance accurately |
+| Snapshot differs from current content | Does not attach prior approval to modified content |
+| Only boolean `approved` exists | Does not fabricate evidence with default revisions |
+| Two tenants share colliding local IDs | Does not cross-match or overwrite wrong evidence |
+| User edits order during backfill | Does not assign approval from stale snapshot |
+| Old writer lacking revision support tries to write | Blocked or handled under transition contract without corrupting new data |
+| Client picks legacy model version | Does not downgrade enforced rules |
+| Backfill stops mid-way and restarts | Does not duplicate decisions, events, or effects |
+| Backfill and approve run concurrently | Does not overwrite newer decisions or content |
+| Old reader encounters unverified row | Does not use legacy flags to authorize forbidden new actions |
+| Legacy message lacks revision | Does not apply intent blindly to current content |
+| Retry of command completed pre-migration | Does not trigger a second confirmation or payment |
+| Old and new paths receive same obligation | Only policy-permitted effect count occurs |
+| Historical confirmed order lacks evidence | Neither re-executed as new nor baselessly marked verified |
+| Failure between dual compatibility writes | Never decides from inconsistent representations |
+| Shadow runs alongside main flow | Produces no real business effects |
+| Cohort-by-cohort cutover | Exact cohort enforced; no path chooses a weaker cohort |
+| Rollback after new data exists | Old code does not overwrite new semantics erroneously |
+| Restore backup then replay | Does not forget already-occurred external effects |
+| Drop legacy tables or fields | Does not lose needed evidence or replay protection |
+| Migration complete | Valid flows still create, approve, and confirm properly |
 
-Ma trận là kế hoạch minh họa, không phải kết quả đã chạy trên repository.
+This matrix is an illustrative plan, not results executed against a repository.
 
-### 11.3. Kiểm tra ở nhiều cấp
+### 11.3. Verify at multiple levels
 
-Unit test phù hợp với cách phân loại dữ liệu, ánh xạ snapshot và guard.
+Unit tests fit data classification, snapshot mapping, and guards.
 
-Integration test cần thiết cho constraint, transaction, khóa, optimistic locking và cập nhật cạnh tranh.
+Integration tests are required for constraints, transactions, locks, optimistic locking, and concurrent updates.
 
-Kiểm thử hợp đồng cần cho tổ hợp reader, writer, producer và consumer khác phiên bản.
+Contract tests cover combinations of cross-version readers, writers, producers, and consumers.
 
-Kiểm thử phục hồi cần cho checkpoint, lỗi một phần, replay và tác động ngoài hệ thống.
+Recovery tests cover checkpoints, partial failures, replays, and external effects.
 
-Một test dữ liệu backfill đúng khi không có traffic chưa chứng minh hệ thống đúng khi các writer chạy đồng thời.
+A backfill test passing with zero traffic does not prove correctness under concurrent writers.
 
-### 11.4. Kiểm tra quyền thực thi và cấu hình thật
+### 11.4. Verify real execution privileges and configuration
 
-Nếu kế hoạch dựa vào việc writer cũ không còn được ghi, cần kiểm tra quyền hoặc đường ghi thực tế của nó.
+If the plan relies on old writers losing write access, verify their actual permissions or paths.
 
-Nếu dựa vào constraint, cần xác nhận constraint có hiệu lực trên các dữ liệu và đường tác động liên quan.
+If relying on constraints, verify constraints are active across relevant tables and effect paths.
 
-Nếu dựa vào version, cần xác định writer nào tăng version và câu lệnh nào có thể bỏ qua.
+If relying on versions, identify which writers increment versions and which statements could skip them.
 
-Không nên kiểm thử bằng một role hạn chế rồi vận hành bằng role có quyền bỏ qua chính sách mà không đánh giá khác biệt.
+Never test under a restricted role while running production under a role able to bypass policies without evaluating the difference.
 
-## 12. Rollback, sửa tiến tới và giới hạn của hoàn tác
+## 12. Rollback, roll-forward, and limits of undoing
 
-### 12.1. Rollback code không tự đảo ngược ngữ nghĩa dữ liệu
+### 12.1. Code rollback does not reverse data semantics
 
-Một chương trình cũ có thể đọc cột approved, nhưng không hiểu:
+Older code may read the `approved` column without understanding:
 
 ```text
 contentRevision
 approvedRevision
-bằng chứng chưa xác minh
-command đang gắn với revision
-quy tắc phân loại legacy
+unverified evidence markers
+revision-bound commands
+legacy classification rules
 ```
 
-Nếu cho nó ghi lại, nó có thể làm mất liên kết mà migration mới tạo.
+If allowed to write again, it can destroy links created by the new migration.
 
-Kế hoạch rollback cần nói phiên bản nào còn giữ được bảo đảm, những đường ghi nào tiếp tục bị rào và dữ liệu nào không thể đổi ngược mà vẫn giữ đủ nghĩa.
+Rollback plans must state which versions still preserve guarantees, which write paths stay fenced, and which data cannot revert cleanly without losing semantics.
 
-### 12.2. Không khôi phục khả năng bỏ qua để giảm lỗi
+### 12.2. Do not restore bypasses just to cut error rates
 
-Sau cutover, một số đối tượng có thể bị chặn vì thiếu bằng chứng. Bật lại fallback boolean sẽ làm chúng đi qua, nhưng đồng thời hạ bảo đảm đã cam kết.
+Post-cutover, some objects may be blocked for lacking evidence. Re-enabling boolean fallback lets them pass while downgrading committed guarantees.
 
-Cần phân biệt lỗi triển khai với dữ liệu thật sự không đủ điều kiện. Hướng xử lý có thể là sửa code, bổ sung bằng chứng hợp lệ, yêu cầu duyệt lại hoặc giải quyết theo quy trình ngoại lệ có thẩm quyền.
+Distinguish implementation bugs from genuinely ineligible data. Remediate by fixing code, supplying valid evidence, requiring re-approval, or resolving through an authorized exception process.
 
-Ngoại lệ cũng phải có phạm vi và không được giả mạo quyết định đã xảy ra.
+Exceptions must also be scoped and never fabricate past decisions.
 
-### 12.3. Tác động bên ngoài cần đối soát riêng
+### 12.3. External effects require separate reconciliation
 
-Khôi phục một backup cũ không hoàn tác khoản thu, khoản hoàn hoặc hàng đã giao.
+Restoring an old backup does not undo captures, refunds, or shipments.
 
-Nếu dữ liệu nội bộ lùi về trước một tác động, hệ thống cần nhận diện nghĩa vụ gốc và đối chiếu trước khi mở lại xử lý có thể tạo tác động mới.
+If internal data rolls back prior to an effect, identify original obligations and reconcile before re-enabling processing that could trigger new effects.
 
-Giữ định danh ổn định, lịch sử cần thiết và cơ chế chống lặp là một phần của kế hoạch phục hồi. Không chỉ sao lưu schema mới.
+Preserving stable IDs, necessary history, and deduplication mechanisms is part of recovery planning—not just backing up the new schema.
 
-### 12.4. Sửa tiến tới có thể giữ được nhiều thông tin hơn
+### 12.4. Roll-forward can preserve more information
 
-Khi một bản ghi mới đã có bằng chứng và liên kết đầy đủ, có thể phù hợp hơn khi sửa lỗi bằng một phiên bản tương thích tiếp theo thay vì ép dữ liệu trở về biểu diễn cũ làm mất thông tin.
+When new records already hold full evidence and links, fixing bugs via a forward-compatible release may beat forcing data back into lossy legacy shapes.
 
-Nếu cần điều chỉnh dữ liệu hoặc sổ cái, nên giữ liên kết và lý do của điều chỉnh theo mô hình nghiệp vụ.
+If data or ledger adjustments are needed, keep links and adjustment rationales per the business model.
 
-Lựa chọn rollback hay sửa tiến tới cần dựa trên khả năng giữ invariant, trạng thái tác động và kế hoạch đã được kiểm chứng.
+Choosing rollback versus roll-forward should rest on invariant preservation, effect state, and tested plans.
 
-## 13. Theo dõi tiến độ và điều kiện hoàn tất
+## 13. Tracking progress and completion criteria
 
-### 13.1. Các số liệu cần có ý nghĩa nghiệp vụ
+### 13.1. Business-meaningful metrics
 
-Có thể theo dõi:
+Track:
 
-| Nhóm tín hiệu | Mục đích |
+| Signal group | Purpose |
 | --- | --- |
-| Số đối tượng theo phân loại | Biết phần đã xác minh, cần duyệt lại và cần đối soát |
-| Xung đột khi backfill | Phát hiện dữ liệu thay đổi và cơ chế retry |
-| Writer cũ bị từ chối | Xác nhận còn đường ghi chưa chuyển hoặc routing sai |
-| Hành động mới dùng biểu diễn cũ | Phát hiện đường hạ bảo đảm sau cutover |
-| Chênh lệch giữa hai biểu diễn | Kiểm tra dual write hoặc quy tắc ánh xạ |
-| Command tồn đọng theo phiên bản | Chuẩn bị xử lý và loại bỏ phần cũ |
-| Vi phạm invariant hoặc constraint | Phát hiện dữ liệu hay hành vi sai |
-| Tác động trùng hoặc chưa xác định | Giữ kiểm soát nghĩa vụ ngoài hệ thống |
-| Thời gian chờ xử lý dữ liệu thiếu bằng chứng | Tránh nhóm chưa giải quyết bị bỏ quên |
+| Object counts by classification | Know verified, re-approval-needed, and reconciliation-needed slices |
+| Backfill conflicts | Detect live mutations and retry behavior |
+| Rejected legacy writers | Confirm remaining un-migrated writers or misrouted traffic |
+| New actions using legacy representation | Detect post-cutover downgrade paths |
+| Divergence between dual representations | Check dual writes or mapping rules |
+| Backlogged commands by version | Plan handling and deprecation |
+| Invariant or constraint violations | Catch invalid data or behavior |
+| Duplicate or unknown effects | Keep control over external obligations |
+| Age of evidence-missing records awaiting action | Prevent unresolved groups from being forgotten |
 
-Số liệu phải có scope và mốc quan sát phù hợp. Khi dữ liệu vẫn phát sinh, tổng ở hai thời điểm khác nhau không đủ để kết luận mất hoặc nhân đôi bản ghi.
+Metrics need proper scope and observation checkpoints. While live data changes, comparing counts at two timestamps cannot prove missing or duplicated records.
 
-### 13.2. Đối soát từ nguồn có thẩm quyền
+### 13.2. Reconcile from authoritative sources
 
-Cần kiểm tra quan hệ giữa:
+Check relationships among:
 
 ```text
-Nội dung hoặc snapshot được xác nhận
-Bằng chứng phê duyệt
-Phiên bản biểu diễn và policy áp dụng
-Command và kết quả
-Tác động hoặc nghĩa vụ bên ngoài
-Lịch sử chuyển đổi
+Confirmed content or snapshot
+Approval evidence
+Representation version and applied policy
+Commands and outcomes
+External effects or obligations
+Migration history
 ```
 
-Việc count hai bảng bằng nhau không chứng minh bằng chứng được gắn đúng đơn hoặc đúng người duyệt.
+Matching row counts across two tables does not prove evidence links to the right order or approver.
 
-Một tiến trình kiểm tra lại phải tránh tự sửa dữ liệu để hai bên trông giống nhau mà mất thông tin về nguyên nhân.
+Verification processes must avoid mutating data just to make two sides look identical while erasing clues about root causes.
 
-### 13.3. Tiêu chí hoàn tất cần ghi rõ phạm vi
+### 13.3. Completion criteria must state exact scope
 
-Một migration có thể đạt mốc hoàn tất đã chọn khi:
+A migration reaches its chosen completion milestone when:
 
-1. Mọi hành động thuộc phạm vi đích đều được thực thi bằng quy tắc và cơ chế đích.
-2. Không còn writer có thể đi vòng các điều kiện bắt buộc.
-3. Dữ liệu được phân loại và xử lý theo chính sách; phần chưa xác minh không bị trình bày sai hoặc dùng sai.
-4. Tính duy nhất, tenant và danh tính nghiệp vụ được giữ qua đường cũ và mới.
-5. Message tồn đọng, replay và phục hồi có cách xử lý.
-6. Có bằng chứng cho concurrency, tổ hợp phiên bản và các nhánh lỗi quan trọng.
-7. Phần cũ được giữ hoặc loại bỏ theo điều kiện đã định.
-8. Các ngoại lệ và rủi ro còn lại có người theo dõi và điều kiện xem lại.
+1. Every action within target scope is enforced by target rules and mechanisms.
+2. No writer remains able to bypass mandatory conditions.
+3. Data is classified and handled per policy; unverified data is neither misrepresented nor misused.
+4. Uniqueness, tenant boundaries, and business identities hold across old and new paths.
+5. Backlogged messages, replays, and recovery have defined handling.
+6. Evidence exists for concurrency, version combinations, and key failure branches.
+7. Legacy parts are retained or retired per defined criteria.
+8. Remaining exceptions and risks have owners and review criteria.
 
-Nếu mục tiêu chỉ áp dụng tiến tới, báo cáo cần nói điều đó. Không đổi tên thành “toàn bộ lịch sử đã đạt invariant mới” khi dữ liệu cũ vẫn không đủ bằng chứng.
+If only a forward-looking goal was targeted, reports must state that explicitly. Never relabel it "all history meets the new invariant" when old records still lack evidence.
 
-### 13.4. Những cách làm thường khiến migration thất bại về bảo mật
+### 13.4. Practices that commonly cause migrations to fail security
 
-| Cách làm | Hậu quả |
+| Practice | Consequence |
 | --- | --- |
-| Điền approvedRevision từ revision hiện tại cho mọi đơn approved | Tạo sự khớp giả giữa quyết định và nội dung |
-| Dùng client model version để chọn rule | Tạo đường hạ bảo đảm |
-| Dual write không có nguồn quyết định rõ | Hai biểu diễn có thể cho kết luận khác nhau |
-| Dựa vào rowVersion trong khi writer cũ không tăng nó | Không phát hiện đủ cập nhật cạnh tranh |
-| Chỉ bảo vệ endpoint chính | Job và công cụ quản trị có thể phá invariant |
-| Tạo ID nghĩa vụ mới khi chuyển hệ thống | Mất khả năng nhận diện tác động đã xảy ra |
-| Giải quyết legacy bằng cách chạy lại workflow | Có thể thu, hoàn hoặc gửi hàng lần nữa |
-| Xóa dữ liệu chống lặp quá sớm | Replay cũ có thể trông như command mới |
-| Rollback code mà mở lại quyền ghi cũ | Dữ liệu mới bị sửa bằng ngữ nghĩa không phù hợp |
-| Chỉ đo tỷ lệ backfill | Không biết hành động ngoài nhóm đã chuyển có đi vòng không |
+| Filling `approvedRevision` from current revision for all `approved` orders | Creates false alignment between decision and content |
+| Using client model version to choose rules | Opens a downgrade bypass |
+| Dual writing without a clear decision authority | Two representations can yield conflicting conclusions |
+| Relying on `rowVersion` while old writers skip incrementing it | Fails to catch concurrent updates |
+| Protecting only primary endpoints | Jobs and admin tools can break invariants |
+| Minting new obligation IDs during system move | Loses recognition of already-occurred effects |
+| Resolving legacy records by re-running workflow | Can charge, refund, or ship a second time |
+| Purging deduplication data too soon | Old replays look like new commands |
+| Rolling back code while re-opening old write rights | New data corrupted under incompatible semantics |
+| Measuring only backfill percentage | Misses whether actions outside migrated cohorts bypass controls |
 
-## 14. Mẫu kế hoạch invariant migration
+## 14. Invariant migration plan template
 
 ```text
-Tên migration:
-Phạm vi và người sở hữu:
+Migration name:
+Scope and owners:
 
-Bất biến cũ:
-Bất biến đích:
-Thay đổi về cách biểu đạt:
-Thay đổi về nơi thực thi:
-Mục tiêu tiến tới hay toàn bộ dữ liệu:
+Legacy invariant:
+Target invariant:
+Representation changes:
+Enforcement location changes:
+Forward-looking or full-dataset goal:
 
-Dữ liệu và bằng chứng:
-Các nhóm dữ liệu:
-Điều kiện đủ để chuyển:
-Dữ liệu không thể chứng minh:
-Chính sách với nghĩa vụ đã phát sinh:
-Provenance cần giữ:
+Data and evidence:
+Data classifications:
+Sufficient criteria to migrate:
+Unprovable records:
+Policy for accrued obligations:
+Provenance to retain:
 
-Hợp đồng chuyển tiếp:
-Mốc áp dụng:
-Writer và reader còn tồn tại:
-Các hành động bị giữ hoặc giới hạn:
-Cách ngăn hạ phiên bản:
-Cách giữ tenant và quyền:
+Transition contract:
+Enforcement cutoff:
+Remaining writers and readers:
+Held or restricted actions:
+Version-downgrade prevention:
+Preserving tenants and permissions:
 
-Kế hoạch kỹ thuật:
-Mở rộng schema:
-Nguồn quyết định trong dual write:
-Quy tắc dual read:
-Giao thức cạnh tranh:
-Backfill và checkpoint:
-Xử lý lỗi một phần và chạy lại:
-Command cũ, retry và idempotency:
+Technical plan:
+Schema expansion:
+Decision authority during dual write:
+Dual-read rules:
+Concurrency protocol:
+Backfill and checkpoints:
+Partial-failure and re-run handling:
+Legacy commands, retries, and idempotency:
 
 Cutover:
-Điều kiện sẵn sàng:
-Nhóm chuyển:
-Cách xác minh writer cũ đã bị rào:
-Constraint và cấu hình cần có:
-Cách loại bỏ fallback và phần cũ:
+Readiness criteria:
+Migration cohorts:
+How legacy writer fencing is verified:
+Required constraints and config:
+Fallback and legacy removal plan:
 
-Kiểm chứng:
+Verification:
 Oracle:
-Dữ liệu đối chứng:
+Control datasets:
 Concurrency:
-Tổ hợp phiên bản:
-Replay và phục hồi:
-Bằng chứng và giới hạn kết luận:
+Version combinations:
+Replay and recovery:
+Evidence and conclusion limits:
 
-Rollback hoặc sửa tiến tới:
-Điều kiện được phép:
-Dữ liệu không thể đổi ngược:
-Tác động ngoài hệ thống cần đối soát:
+Rollback or roll-forward:
+Permitted conditions:
+Irreversible data:
+External effects requiring reconciliation:
 
-Vận hành:
-Metric và cảnh báo:
-Đối soát:
-Người xử lý ngoại lệ:
-Tiêu chí hoàn tất:
-Rủi ro còn lại và điều kiện xem lại:
+Operations:
+Metrics and alerts:
+Reconciliation:
+Exception owners:
+Completion criteria:
+Remaining risks and review criteria:
 ```
 
-Với ví dụ phê duyệt theo revision, điều cần chứng minh sau cutover là một nội dung mới không thể được xác nhận bằng cờ hoặc quyết định cũ không đủ bằng chứng. Dữ liệu lịch sử chưa rõ phải tiếp tục được quản lý trung thực, còn các đường ghi và phục hồi phải giữ cùng ý nghĩa đó.
+In the revision-bound approval example, what must be proven post-cutover is that modified content cannot be confirmed using flags or prior decisions lacking sufficient evidence. Unclear historical records must continue to be governed honestly, while all write paths and recovery flows preserve that exact guarantee.

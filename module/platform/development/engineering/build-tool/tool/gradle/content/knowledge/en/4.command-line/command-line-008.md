@@ -1,133 +1,133 @@
-# Dùng offline, refresh-dependencies, rerun-tasks đúng tình huống
+# Using offline, refresh-dependencies, and rerun-tasks in the Right Situations
 
-**Chủ đề:** Build Tool Gradle  
-**Nhóm:** Dòng lệnh
+**Topic:** Gradle Build Tool  
+**Group:** Command Line
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích chính xác sự khác nhau giữa ba tùy chọn **--offline**, **--refresh-dependencies** và **--rerun-tasks** của Gradle.
-2. Xác định vấn đề xảy ra ở bước **phân giải dependency** hay **thực thi task**, thay vì thêm các flag theo cảm tính.
-3. Chọn lệnh phù hợp khi mất mạng, metadata dependency bị cũ, bản SNAPSHOT thay đổi, hoặc task báo UP-TO-DATE nhưng cần chạy lại.
-4. Thực hành bằng dự án Java 17 có unit test và một task tự tạo; quan sát các trạng thái EXECUTED, UP-TO-DATE, FROM-CACHE, NO-SOURCE.
-5. Biết giới hạn của từng flag đối với build cache, Gradle Wrapper, plugin, task có truy cập mạng, CI và khả năng tái lập build.
+1. Explain accurately the differences among Gradle's three options **--offline**, **--refresh-dependencies**, and **--rerun-tasks**.
+2. Identify whether an issue occurs during **dependency resolution** or **task execution**, instead of adding flags by guesswork.
+3. Choose the right command when offline, when dependency metadata is stale, when a SNAPSHOT changes, or when a task reports UP-TO-DATE yet needs to re-run.
+4. Practice on a Java 17 project with unit tests and a custom task; observe EXECUTED, UP-TO-DATE, FROM-CACHE, and NO-SOURCE statuses.
+5. Know each flag's limits with respect to the build cache, Gradle Wrapper, plugins, network-accessing tasks, CI, and build reproducibility.
 
-**Nguyên tắc quan trọng:** Cả ba flag đều điều khiển **một lần chạy Gradle**. Chúng không thay thế việc sửa dependency sai, khai báo input/output của task, cấu hình repository, hoặc thiết lập môi trường đúng.
+**Key principle:** All three flags control **a single Gradle invocation**. They do not replace fixing broken dependencies, declaring task inputs/outputs, configuring repositories, or setting up the environment properly.
 
-## 1. Bắt đầu bằng hai câu hỏi: dependency hay task?
+## 1. Start with Two Questions: Dependency or Task?
 
-Trong một build, Gradle thực hiện các hoạt động có liên quan nhưng khác cơ chế:
+During a build, Gradle performs related activities with distinct mechanisms:
 
-- **Dependency resolution:** xác định phiên bản module và lấy metadata/artifact cho thư viện hoặc plugin mà build cần. Ví dụ, resolve JUnit từ Maven Central.
-- **Task execution:** chạy công việc như compileJava, test, jar hoặc task tùy chỉnh. Gradle có thể bỏ qua hành động của một task khi kết quả vẫn hợp lệ hoặc lấy output từ build cache.
+- **Dependency resolution:** determines module versions and fetches metadata/artifacts for libraries or plugins needed by the build. For example, resolving JUnit from Maven Central.
+- **Task execution:** runs work such as compileJava, test, jar, or custom tasks. Gradle can skip a task's action when outputs remain valid or retrieve outputs from the build cache.
 
-Đối với mỗi triệu chứng, hỏi:
+For any symptom, ask:
 
-- **Thiếu hoặc nghi ngờ thư viện đang dùng?** Xem dependency cache, repository, phiên bản và chế độ online/offline.
-- **Thư viện đúng nhưng một công việc cần thực hiện lại?** Xem task inputs/outputs, trạng thái task và --rerun-tasks.
+- **Missing or suspecting the wrong library version?** Look at the dependency cache, repositories, versions, and online/offline mode.
+- **Libraries are fine, yet a piece of work needs to run again?** Look at task inputs/outputs, task status, and --rerun-tasks.
 
-Cách nhìn này giúp phân biệt các cache:
+This perspective separates the different caches:
 
-| Loại dữ liệu/cache | Mục đích | Liên quan đến flag nào? |
+| Data / Cache Type | Purpose | Related Flag(s) |
 |---|---|---|
-| **Dependency cache** trong Gradle User Home | Lưu metadata, kết quả chọn phiên bản và các artifact thư viện đã tải | --offline và --refresh-dependencies |
-| **Task output** trong thư mục build/ | Chứa class, báo cáo, JAR và các tệp do task tạo | --rerun-tasks tác động đến quyết định chạy task; clean có thể xóa output |
-| **Build cache** (local/remote nếu bật) | Tái sử dụng output của task đủ điều kiện khi đầu vào phù hợp | --rerun-tasks bỏ qua khả năng lấy task output từ cache khi buộc chạy |
-| **Configuration cache** (nếu bật và tương thích) | Tái sử dụng trạng thái pha cấu hình build | Không phải đối tượng chính của ba flag trong bài này |
-| **Gradle distribution do Wrapper dùng** | Chứa bản Gradle mà dự án chọn | Wrapper có thể cần tải trước khi Gradle xử lý các flag |
+| **Dependency cache** in Gradle User Home | Stores metadata, version-selection results, and downloaded library artifacts | --offline and --refresh-dependencies |
+| **Task outputs** in build/ | Holds classes, reports, JARs, and task-generated files | --rerun-tasks affects task execution decisions; clean can delete outputs |
+| **Build cache** (local/remote if enabled) | Reuses eligible task outputs when inputs match | --rerun-tasks bypasses retrieving task outputs from cache when forcing execution |
+| **Configuration cache** (if enabled and compatible) | Reuses build configuration phase state | Not the primary target of the three flags in this lesson |
+| **Gradle distribution used by Wrapper** | Contains the Gradle version selected by the project | Wrapper may need to download before Gradle processes flags |
 
-**Tránh nhầm:** Dependency cache chứa thư viện; build cache chứa đầu ra công việc. Xóa thư mục build/ không đồng nghĩa xóa các thư viện trong Gradle User Home. Một dependency đã cache không bảo đảm task compileJava hay test được bỏ qua; còn task UP-TO-DATE không có nghĩa dependency cache đã được làm mới.
+**Avoid confusion:** The dependency cache holds libraries; the build cache holds task outputs. Deleting build/ does not delete libraries in Gradle User Home. A cached dependency does not guarantee compileJava or test will be skipped; conversely, an UP-TO-DATE task does not mean the dependency cache was refreshed.
 
-## 2. --offline: dùng dependency đã cache, không phân giải qua mạng
+## 2. --offline: Use Cached Dependencies Without Network Resolution
 
-### 2.1. Cơ chế
+### 2.1. Mechanism
 
-Khi thêm **--offline**, Gradle phân giải dependency bằng dữ liệu đã có trong cache cục bộ và không truy cập repository qua mạng để tìm hoặc tải module mới. Những metadata về phiên bản động hoặc dependency dạng changing đã cache có thể được dùng ngay cả khi thông thường đã tới lúc kiểm tra lại.
+When **--offline** is added, Gradle resolves dependencies using data already in the local cache and does not access remote repositories over the network to look up or download new modules. Cached metadata for dynamic versions or changing dependencies can be reused even if it would normally be due for revalidation.
 
-Ví dụ trên Linux/macOS:
+Examples on Linux/macOS:
 
 ~~~bash
 ./gradlew test --offline
 ./gradlew build --offline
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 .\gradlew.bat test --offline
 .\gradlew.bat build --offline
 ~~~
 
-Trong các ví dụ, dùng **Gradle Wrapper** đã commit vào dự án để chọn phiên bản Gradle nhất quán. Dấu ./gradlew là cách gọi file script trên Linux/macOS; trên Windows dùng .\gradlew.bat.
+In the examples, use the **Gradle Wrapper** committed to the project for a consistent Gradle version. `./gradlew` invokes the script on Linux/macOS; on Windows use `.\gradlew.bat`.
 
-Nếu dependency bắt buộc chưa từng được resolve/tải đủ vào cache đang sử dụng, build offline **thất bại**. Gradle không tự tạo một thư viện thiếu hoặc đoán nội dung của repository. Vì thế, --offline không có nghĩa là "luôn build thành công khi mất mạng".
+If a required dependency has never been fully resolved/downloaded into the active cache, an offline build **fails**. Gradle cannot fabricate a missing library or guess repository contents. Therefore, --offline does not mean "every build always succeeds without internet".
 
-### 2.2. Tình huống phù hợp
+### 2.2. Appropriate Scenarios
 
-- Bạn đang trên máy bay hoặc mạng yếu, dự án đã build thành công trước đó và các dependency cần thiết đã có.
-- Muốn chạy test hoặc thử một nhánh code mà không thay đổi kết quả dependency resolution do repository từ xa.
-- Hệ thống CI dùng cache đã được chuẩn bị đầy đủ và **có chủ đích** hoạt động không cần truy vấn repository; quy trình phải bảo đảm nội dung cache phù hợp.
+- You are on a flight or on a weak connection, the project previously built successfully, and all needed dependencies are present.
+- You want to run tests or try a code branch without remote repositories changing dependency resolution results.
+- A CI system uses a pre-warmed cache and **intentionally** runs without querying repositories; the pipeline must ensure the cache contents match.
 
-Nên chuẩn bị khi đang online: chạy đúng những task sẽ cần dùng offline để Gradle thực sự tải cả metadata **và artifact** cần thiết. Chỉ chạy task dependencies để xem cây dependency chưa chắc đã đưa mọi JAR vào cache dùng cho compile/test. Plugin từ plugin portal, các thành phần build logic hoặc các dependency khác cũng phải có sẵn.
+Prepare while online: run the exact tasks you will need offline so Gradle downloads both the metadata **and artifacts** required. Simply running the dependencies task to inspect the dependency tree does not guarantee every JAR needed for compilation/testing is cached. Plugins from the plugin portal, build logic components, and other dependencies must also be present.
 
-### 2.3. Những giới hạn thường bị bỏ qua
+### 2.3. Frequently Overlooked Limitations
 
-1. **Wrapper có thể cần mạng trước khi Gradle khởi động.** Nếu bản Gradle được khai báo trong gradle/wrapper/gradle-wrapper.properties chưa có trên máy, script gradlew có thể cần tải distribution. Flag --offline của Gradle không ngăn hoặc thay thế bước bootstrap Wrapper.
-2. **Task tùy chỉnh có thể tự truy cập mạng.** --offline chủ yếu điều khiển Gradle dependency resolution; không phải quy tắc firewall cho mọi plugin, shell command, API call hoặc chương trình chạy trong task. Một task tải file bằng HTTP vẫn có thể cố gọi mạng nếu code không tuân thủ chế độ offline.
-3. **JDK/toolchain phải sẵn có.** Nếu build yêu cầu JDK 17 mà máy chưa cài, khả năng tự tải toolchain còn tùy cấu hình resolver và môi trường. Chuẩn bị JDK trước khi làm việc offline.
-4. **Cache phụ thuộc ngữ cảnh.** Máy khác, Gradle User Home khác, repository khác hoặc phiên bản Gradle khác có thể không có đủ dữ liệu cần thiết, dù một máy trước đó build tốt.
-5. **Không xác nhận dependency mới nhất.** Khi offline, Gradle không kiểm tra cập nhật remote; với dependency động/changing, bản cache có thể cũ.
+1. **The Wrapper may need network access before Gradle starts.** If the Gradle distribution declared in gradle/wrapper/gradle-wrapper.properties is not yet on the machine, the gradlew script may need to download it. Gradle's --offline flag does not prevent or replace Wrapper bootstrapping.
+2. **Custom tasks can make network calls on their own.** --offline primarily controls Gradle dependency resolution; it is not a firewall rule for every plugin, shell command, API call, or program executed by a task. A task downloading a file over HTTP can still attempt network calls if its code does not honor offline mode.
+3. **The JDK/toolchain must be available.** If the build requires JDK 17 and the machine lacks it, automatic toolchain downloading depends on resolver setup and environment. Prepare the JDK before working offline.
+4. **Caches are context-dependent.** Another machine, a different Gradle User Home, different repositories, or another Gradle version may lack required cache entries even if another setup built fine.
+5. **No verification of latest dependencies.** While offline, Gradle does not check remote updates; with dynamic/changing dependencies, the cached copy may be stale.
 
-**Không dùng --offline để chữa lỗi repository hoặc sai tọa độ dependency.** Nếu online không resolve được dependency do group/artifact/version sai, chuyển offline chỉ thay nguồn dữ liệu và có thể che giấu vấn đề bằng cache cũ.
+**Do not use --offline to fix repository errors or wrong dependency coordinates.** If online resolution fails due to an incorrect group/artifact/version, switching offline only swaps the data source and may mask the real issue with stale cache entries.
 
-## 3. --refresh-dependencies: kiểm tra lại trạng thái dependency
+## 3. --refresh-dependencies: Re-Verify Dependency State
 
-### 3.1. Cơ chế
+### 3.1. Mechanism
 
-Tùy chọn **--refresh-dependencies** (viết ngắn **-U**) yêu cầu Gradle thực hiện lại việc phân giải dependency, bỏ qua kết quả cache tương ứng và xác minh thông tin cần thiết từ các repository đã cấu hình:
+The **--refresh-dependencies** option (short form **-U**) instructs Gradle to re-run dependency resolution, bypassing the corresponding cache validation windows and verifying needed information from configured repositories:
 
 ~~~bash
 ./gradlew test --refresh-dependencies
 ./gradlew dependencies --configuration testRuntimeClasspath --refresh-dependencies
 ~~~
 
-Khi phù hợp, Gradle kiểm tra metadata, danh sách phiên bản, checksum và artifact. **Không có nghĩa tất cả JAR sẽ bị tải lại bất kể có thay đổi hay không.** Gradle có thể kiểm tra từ xa rồi tái sử dụng artifact cục bộ có checksum phù hợp; lưu lượng mạng và số file thực tế tải lại tùy repository và nội dung thay đổi.
+When applicable, Gradle checks metadata, version listings, checksums, and artifacts. **This does not mean every JAR is unconditionally re-downloaded regardless of changes.** Gradle can query remotely and reuse local artifacts whose checksums match; actual network traffic and re-downloaded files depend on the repository and what changed.
 
-Có thể dùng -U tương đương:
+You can use -U equivalently:
 
 ~~~bash
 ./gradlew test -U
 ~~~
 
-### 3.2. Khi nào nên dùng?
+### 3.2. When Should You Use It?
 
-- Bạn nghi dependency dạng **dynamic version**, ví dụ 1.+, đang cho kết quả cũ vì metadata cache.
-- Một module **changing** (ví dụ bản SNAPSHOT được công bố lại theo đúng quy ước) đã thay đổi trên repository, nhưng Gradle vẫn dùng dữ liệu đã cache.
-- Repository từng cấu hình sai, thiếu metadata rồi đã được sửa và bạn cần kiểm tra lại trạng thái hiện tại.
-- Kết quả dependency resolution giữa máy/CI có dấu hiệu lệch và bạn đã kiểm tra repository, phiên bản và các cấu hình liên quan.
+- You suspect a **dynamic version** dependency, e.g. 1.+, is returning stale results due to metadata caching.
+- A **changing** module (e.g. a properly republished SNAPSHOT) changed in the repository, yet Gradle is still using cached data.
+- A repository was misconfigured or missing metadata and has now been fixed, and you need to re-verify current state.
+- Dependency resolution seems to diverge between machines/CI and you have already checked repositories, versions, and configurations.
 
-Gradle mặc định cache kết quả phiên bản động và changing module trong một khoảng thời gian; mặc định thường là **24 giờ** cho từng loại, và build có thể cấu hình lại thời hạn. --refresh-dependencies là lựa chọn cho **một lần chạy** khi thật sự cần kiểm tra ngay, không phải thay thế cho chiến lược chọn phiên bản ổn định.
+By default, Gradle caches dynamic version and changing module resolutions for a period—typically **24 hours** for each—and builds can override that duration. --refresh-dependencies is a **single-run** option when you genuinely need immediate revalidation, not a substitute for a stable versioning strategy.
 
-### 3.3. Những việc --refresh-dependencies KHÔNG làm
+### 3.3. What --refresh-dependencies Does NOT Do
 
-- Không xóa thư mục build/ như task clean.
-- Không bắt buộc chạy lại compileJava/test nếu đầu vào và output không thay đổi. Sau khi resolve lại dependency mà artifact vẫn giống nhau, task có thể tiếp tục báo UP-TO-DATE.
-- Không sửa group/artifact/version sai, repository chưa đăng ký, lỗi authentication, proxy, chứng chỉ TLS hoặc quyền truy cập.
-- Không bảo đảm chọn phiên bản mới nếu bạn khai báo phiên bản cố định và artifact tương ứng không đổi.
-- Không nên dùng cùng --offline để kỳ vọng vừa cấm network vừa kiểm tra dữ liệu mới từ remote; hai mục tiêu trái nhau. Khi cần cập nhật từ repository, hãy chạy online.
+- Does not delete build/ like the clean task.
+- Does not force compileJava/test to re-run if inputs and outputs did not change. If after re-resolving dependencies the artifacts are identical, tasks can remain UP-TO-DATE.
+- Does not fix wrong group/artifact/version coordinates, unregistered repositories, authentication failures, proxy issues, TLS certificates, or access permissions.
+- Does not guarantee selecting a newer version if you declared a fixed version and its artifact has not changed.
+- Should not be combined with --offline expecting to both forbid networking and fetch fresh remote data; those two goals contradict each other. When refreshing from repositories, run online.
 
-**Dấu hiệu tốt để dùng:** vừa xác nhận repository đã có bản SNAPSHOT mới và muốn thử cập nhật ngay. **Dấu hiệu không tốt:** test không chạy vì báo UP-TO-DATE; trong trường hợp đó, xem --rerun-tasks.
+**Good reason to use it:** you just confirmed a repository published a new SNAPSHOT and want to pick it up immediately. **Wrong reason:** tests did not run because they were UP-TO-DATE; in that case, look at --rerun-tasks.
 
-### 3.4. Lưu ý về tính tái lập
+### 3.4. Reproducibility Note
 
-Dependency động/changing làm tăng nguy cơ cùng một commit nhưng các thời điểm khác nhau nhận artifact khác nhau. Trong CI/phát hành, ưu tiên version rõ ràng, dependency locking/verification khi phù hợp và quản trị repository đúng quy trình. Refresh chỉ giúp Gradle đối chiếu lại dữ liệu; nó không làm dependency vốn thay đổi trở nên bất biến.
+Dynamic and changing dependencies raise the risk that the same commit resolves different artifacts at different times. In CI and releases, prefer explicit versions, dependency locking/verification where appropriate, and disciplined repository governance. Refreshing only helps Gradle re-check data; it does not make an inherently mutable dependency immutable.
 
-## 4. --rerun-tasks: chạy lại hành động task dù output đã có
+## 4. --rerun-tasks: Re-Run Task Actions Even When Outputs Exist
 
-### 4.1. Cơ chế
+### 4.1. Mechanism
 
-Khi thêm **--rerun-tasks**, Gradle buộc thực thi các task thuộc đồ thị cần chạy, bỏ qua kiểm tra UP-TO-DATE và khả năng lấy đầu ra task từ **build cache** cho các task đó:
+When **--rerun-tasks** is added, Gradle forces execution of tasks in the execution graph, bypassing UP-TO-DATE checks and retrieving task outputs from the **build cache** for those tasks:
 
 ~~~bash
 ./gradlew test --rerun-tasks
@@ -135,61 +135,61 @@ Khi thêm **--rerun-tasks**, Gradle buộc thực thi các task thuộc đồ th
 ./gradlew build --rerun-tasks
 ~~~
 
-Flag này tác động đến **task được yêu cầu và các task phụ thuộc thuộc execution graph**, không có nghĩa tất cả task của mọi project đều được chạy. Ví dụ, yêu cầu test sẽ khiến các bước biên dịch cần thiết trong đồ thị được thực thi lại dù trước đó chúng UP-TO-DATE, nhưng một task triển khai không liên quan sẽ không tự chạy.
+This flag affects **the requested tasks and their dependencies in the execution graph**; it does not mean every task in every project runs. For instance, requesting test causes required compilation steps in the graph to re-execute even if previously UP-TO-DATE, whereas an unrelated deployment task will not run automatically.
 
-So với:
+Compared to:
 
 ~~~bash
 ./gradlew clean test
 ~~~
 
-thì **--rerun-tasks không yêu cầu xóa toàn bộ build/** trước khi thực hiện. Tương tự ở mục tiêu chạy lại bước build, nhưng khác rõ ràng về việc giữ các file output sẵn có; clean có thể xóa thêm nhiều artifact và ảnh hưởng những task khác. Không coi hai lệnh là tương đương tuyệt đối.
+**--rerun-tasks does not delete the entire build/ directory** beforehand. Both aim to re-run build steps, yet they clearly differ in preserving existing output files; clean can delete additional artifacts and affect other tasks. Do not treat the two commands as strictly equivalent.
 
-### 4.2. Khi nào nên dùng?
+### 4.2. When Should You Use It?
 
-- Cần kiểm chứng một test có thực sự chạy và liệu kết quả có còn ổn định khi không lấy output từ cache.
-- Điều tra một task có hành vi không ổn định hoặc nghi khai báo input/output sai.
-- Muốn có một lượt thực thi task thật để quan sát log, profiler hoặc lỗi chỉ phát sinh trong action.
-- Sau khi sửa công cụ hoặc môi trường, muốn chạy lại toàn bộ chuỗi task liên quan mà chưa muốn xóa artifact bằng clean.
+- You need to verify that a test actually runs and produces stable results without pulling outputs from cache.
+- Investigating a flaky task or suspecting incorrect input/output declarations.
+- Wanting a real task execution pass to inspect logs, run a profiler, or reproduce a failure that only happens inside the action.
+- After updating tooling or environment, wanting to re-run the entire relevant task chain without deleting artifacts via clean.
 
-**Lưu ý:** Đây là biện pháp chẩn đoán. Nếu task đọc một file không khai báo là input nên Gradle đánh dấu UP-TO-DATE sai, sửa mô hình input/output mới là giải pháp lâu dài. Dùng --rerun-tasks thường xuyên chỉ che giấu vấn đề và làm build chậm.
+**Note:** This is a diagnostic measure. If a task reads an undeclared input file causing Gradle to falsely mark it UP-TO-DATE, fixing the input/output model is the long-term solution. Using --rerun-tasks routinely only masks the bug and slows builds.
 
-### 4.3. Những việc --rerun-tasks KHÔNG làm
+### 4.3. What --rerun-tasks Does NOT Do
 
-- Không yêu cầu Gradle tải metadata hoặc dependency mới từ repository. Nó vẫn có thể dùng dependency cache theo quy tắc bình thường.
-- Không bật network nếu đang --offline.
-- Không chạy task ngoài đồ thị, không bỏ qua lỗi build và không bảo đảm những task không có source hoặc bị vô hiệu hóa sẽ có action thực hiện. Các trạng thái **NO-SOURCE**, **SKIPPED** hoặc điều kiện onlyIf vẫn có ý nghĩa.
-- Không sửa lỗi do code/test sai và không làm JUnit test xuất hiện khi dự án không có test hoặc chưa cấu hình test.
-- Không tương đương với việc xóa sạch cache của Gradle User Home.
+- Does not tell Gradle to download fresh metadata or dependencies from repositories. It still uses the dependency cache under normal rules.
+- Does not enable network access if --offline is also set.
+- Does not run tasks outside the graph, ignore build failures, or force actions on tasks with no sources or disabled conditions. **NO-SOURCE**, **SKIPPED**, and onlyIf conditions still apply.
+- Does not fix broken code/tests or make JUnit tests appear when a project has no tests or test setup.
+- Is not equivalent to wiping Gradle User Home caches.
 
-Nếu vấn đề là "**đang dùng JAR cũ**", hãy kiểm tra dependency resolution và cân nhắc --refresh-dependencies; nếu "**test bị UP-TO-DATE nhưng tôi cần chạy lại**", hãy cân nhắc --rerun-tasks.
+If the problem is "**using an old JAR**", check dependency resolution and consider --refresh-dependencies; if "**tests are UP-TO-DATE and I need them to run again**", consider --rerun-tasks.
 
-## 5. Chọn flag theo triệu chứng
+## 5. Choosing Flags by Symptom
 
-| Tình huống thực tế | Lệnh gợi ý | Vì sao? | Kiểm tra thêm |
+| Real-World Situation | Suggested Command | Why? | Additional Checks |
 |---|---|---|---|
-| Mất Internet, lần trước build đã tải đủ dependency | ./gradlew test --offline | Chỉ dùng dependency cache hiện có | Wrapper distribution, JDK, plugin, toàn bộ artifact đã sẵn chưa? |
-| Mất mạng, dependency chưa từng được tải | Chưa có lệnh nào bảo đảm thành công | Cache thiếu module bắt buộc | Kết nối online để tải trước hoặc dùng repository/cache được chuẩn bị |
-| Bản SNAPSHOT trên repository vừa thay đổi, muốn kiểm tra ngay | ./gradlew test --refresh-dependencies | Resolve lại trạng thái dependency | Changing dependency đã được đánh dấu đúng? |
-| Bản dynamic 1.+ chưa chọn bản được công bố gần đây | ./gradlew dependencies --refresh-dependencies | Làm mới metadata chọn version | Có nên pin/lock version thay vì dùng bản động? |
-| Task test UP-TO-DATE nhưng cần chứng kiến chạy lại | ./gradlew test --rerun-tasks | Bỏ qua UP-TO-DATE và build cache của các task được thực thi | Test thực sự tồn tại, được cấu hình và không bị skip? |
-| Task compileJava UP-TO-DATE mặc dù input bên ngoài thay đổi | Chạy --rerun-tasks để chẩn đoán; sau đó sửa task input | Rerun xác nhận triệu chứng, sửa cấu hình để bền vững | Input/output khai báo đã đầy đủ chưa? |
-| Vừa sửa dependency mà test vẫn UP-TO-DATE | Trước tiên xem dependency thực tế được resolve | Có thể artifact không đổi hoặc task không chịu ảnh hưởng | dependencies, dependencyInsight, --info |
-| Cần kiểm chứng cả metadata dependency mới và thực thi mọi task liên quan | ./gradlew test --refresh-dependencies --rerun-tasks | Hai flag điều khiển hai khía cạnh riêng | Chỉ kết hợp khi cả hai nhu cầu có căn cứ |
-| Muốn xóa output build trước khi dựng lại | ./gradlew clean build | clean xóa output mà task clean quản lý | Không đồng nghĩa xóa dependency cache |
-| Lỗi “Could not resolve” do sai repository/credentials | Sửa cấu hình, quyền truy cập trước | Flag không sửa được thông tin sai | Repository, proxy, TLS, token và logs |
+| No internet; previous build already downloaded dependencies | ./gradlew test --offline | Uses existing dependency cache only | Are Wrapper distribution, JDK, plugins, and all artifacts cached? |
+| Offline; dependencies were never downloaded | No command can guarantee success | Cache lacks required modules | Connect online to download first or use a pre-populated repo/cache |
+| SNAPSHOT on repository just updated; want to check immediately | ./gradlew test --refresh-dependencies | Re-resolves dependency status | Is the changing dependency marked properly? |
+| Dynamic 1.+ version not picking up a recently published release | ./gradlew dependencies --refresh-dependencies | Refreshes version-selection metadata | Should you pin/lock versions instead of dynamic ranges? |
+| `test` task is UP-TO-DATE but you need to see it re-run | ./gradlew test --rerun-tasks | Bypasses UP-TO-DATE and build cache for executed tasks | Do tests actually exist, configured and not skipped? |
+| `compileJava` is UP-TO-DATE despite external input changing | Run --rerun-tasks to diagnose; then fix task inputs | Rerun confirms the symptom; fix config for permanence | Are declared inputs/outputs complete? |
+| Just changed a dependency yet `test` stayed UP-TO-DATE | First inspect which dependency actually resolved | Artifact may be unchanged or task unaffected | dependencies, dependencyInsight, --info |
+| Need to verify both fresh dependency metadata and real task execution | ./gradlew test --refresh-dependencies --rerun-tasks | Two flags control two separate aspects | Combine only when both needs are justified |
+| Want to delete build outputs before rebuilding | ./gradlew clean build | clean deletes outputs managed by the clean task | Not equivalent to clearing dependency cache |
+| "Could not resolve" error due to wrong repo/credentials | Fix configuration and permissions first | Flags cannot fix invalid settings | Repositories, proxy, TLS, tokens, and logs |
 
-**Thứ tự xử lý lỗi:** đọc thông báo lỗi → xác định tầng dependency hay task → chọn **một** biện pháp sát nguyên nhân → quan sát kết quả → sửa cấu hình gốc nếu cần. Đừng thêm cả ba flag vào lệnh CI mặc định.
+**Troubleshooting sequence:** read the error message → identify dependency layer vs. task layer → apply **one** flag matching the cause → observe output → fix the root configuration if needed. Do not add all three flags to default CI commands.
 
-## 6. Thực hành: Java 17 + JUnit 5 + một task có output
+## 6. Practice: Java 17 + JUnit 5 + a Task with Output
 
-Ví dụ sau được thiết kế để quan sát **cả hai cơ chế**: dependency resolution (JUnit 5) và quyết định chạy task (writeReport, compileJava, test). Dự án dùng Groovy DSL, Java toolchain 17 và một file output được khai báo đúng.
+The following example is designed to observe **both mechanisms**: dependency resolution (JUnit 5) and task execution decisions (writeReport, compileJava, test). The project uses Groovy DSL, Java 17 toolchain, and a properly declared output file.
 
-### 6.1. Chuẩn bị
+### 6.1. Setup
 
-Cần một JDK phù hợp để chạy Gradle, JDK 17 có thể được tìm thấy bởi toolchain, và bản Gradle tương thích. Lần đầu cần mạng nếu chưa tải Gradle distribution/JUnit. Ví dụ giả định đã có Wrapper của dự án; nếu chưa, dùng bản Gradle đã cài chạy **gradle wrapper** một lần, sau đó dùng ./gradlew (Linux/macOS) hoặc .\gradlew.bat (Windows).
+You need a suitable JDK to run Gradle, JDK 17 discoverable by toolchains, and a compatible Gradle version. The first run requires network access if the Gradle distribution or JUnit is not cached yet. The example assumes the project already has a Wrapper; if not, run **gradle wrapper** once with an installed Gradle, then use ./gradlew (Linux/macOS) or .\gradlew.bat (Windows).
 
-Cấu trúc:
+Structure:
 
 ~~~text
 gradle-flags-lab/
@@ -205,7 +205,7 @@ gradle-flags-lab/
     └── test/java/demo/HelloTest.java
 ~~~
 
-Nếu chưa tạo Wrapper, lúc đầu chỉ cần settings.gradle, build.gradle, src/; các file Wrapper sẽ được tạo sau.
+If the Wrapper is not generated yet, you only need settings.gradle, build.gradle, and src/ initially; the Wrapper files will be created afterwards.
 
 **settings.gradle**
 
@@ -239,9 +239,9 @@ tasks.named('test') {
     useJUnitPlatform()
 }
 
-// Đầu vào và đầu ra rõ ràng cho một task có thể UP-TO-DATE.
+// Explicit input and output for a task that can become UP-TO-DATE.
 def messageProvider = providers.gradleProperty('reportMessage')
-    .orElse('Xin chao Gradle')
+    .orElse('Hello Gradle')
 def reportFile = layout.buildDirectory.file('reports/flag-demo.txt')
 
 tasks.register('writeReport') {
@@ -267,7 +267,7 @@ public final class Hello {
     }
 
     public static String message() {
-        return "Xin chao Java 17";
+        return "Hello Java 17";
     }
 
     public static void main(String[] args) {
@@ -287,128 +287,128 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class HelloTest {
     @Test
     void messageIsStable() {
-        assertEquals("Xin chao Java 17", Hello.message());
+        assertEquals("Hello Java 17", Hello.message());
     }
 }
 ~~~
 
-**Giải thích:** Plugin java cung cấp các task compileJava, compileTestJava và test. JUnit được khai báo cho test và lấy từ Maven Central khi resolve. Java toolchain chọn JDK 17 cho những task Java được plugin quản lý. Task writeReport có input property và output file nên có thể được đánh dấu UP-TO-DATE ở lần chạy sau nếu không thay đổi. Nó không phụ thuộc JUnit; vì vậy có thể dùng riêng để quan sát task execution.
+**Explanation:** The java plugin provides compileJava, compileTestJava, and test. JUnit is declared for tests and fetched from Maven Central during resolution. The Java toolchain selects JDK 17 for Java tasks managed by the plugin. The writeReport task has an input property and an output file, so it can be marked UP-TO-DATE on subsequent runs if nothing changes. It does not depend on JUnit, so it can be used independently to observe task execution.
 
-### 6.2. Quan sát task có và không bị chạy lại
+### 6.2. Observing When a Task Does and Does Not Re-Run
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew writeReport --console=plain
 ./gradlew writeReport --console=plain
 ./gradlew writeReport --rerun-tasks --console=plain
-./gradlew writeReport -PreportMessage="Noi dung moi" --console=plain
+./gradlew writeReport -PreportMessage="New content" --console=plain
 ~~~
 
-Trong lần đầu, **dòng do action writeReport in ra** là:
+On the first run, **the line printed by the writeReport action** is:
 
 ~~~text
-Generated: Xin chao Gradle
+Generated: Hello Gradle
 ~~~
 
-Ở lần thứ hai, nếu file output còn nguyên và không có input thay đổi, Gradle thường báo:
+On the second run, if the output file is intact and no input changed, Gradle typically reports:
 
 ~~~text
 > Task :writeReport UP-TO-DATE
 ~~~
 
-Khi chạy --rerun-tasks, task thực thi lại action nên xuất hiện:
+When running with --rerun-tasks, the task re-executes its action, producing:
 
 ~~~text
-Generated: Xin chao Gradle
+Generated: Hello Gradle
 ~~~
 
-Lần cuối với -PreportMessage, do input reportMessage thay đổi, action chạy mà **không cần** --rerun-tasks:
+On the last run with -PreportMessage, because the reportMessage input changed, the action runs **without needing** --rerun-tasks:
 
 ~~~text
-Generated: Noi dung moi
+Generated: New content
 ~~~
 
-File build/reports/flag-demo.txt tương ứng chứa một dòng thông điệp, thêm ký tự xuống dòng ở cuối. Các log khác của Gradle (thời gian chạy, tổng số task) không cố định và không được trình bày như stdout nguyên vẹn.
+The corresponding build/reports/flag-demo.txt file contains a single message line ending with a newline. Other Gradle log lines (elapsed time, task count) are not fixed and are not shown as verbatim stdout.
 
-Điểm học được: có input/output rõ ràng giúp Gradle quyết định chính xác lúc nào cần chạy lại; --rerun-tasks chỉ ép chạy trong một lần cụ thể.
+Takeaway: explicit inputs and outputs let Gradle decide accurately when to re-run; --rerun-tasks simply forces execution for one specific run.
 
-### 6.3. Quan sát dependency cache với test JUnit
+### 6.3. Observing the Dependency Cache with JUnit Tests
 
-Lần đầu khi **đang online**:
+First time **while online**:
 
 ~~~bash
 ./gradlew test --console=plain
 ~~~
 
-Nếu JDK/repository/mạng phù hợp, Gradle tải và resolve những thành phần JUnit cần dùng, biên dịch mã và chạy test. **Khi test thành công, JUnit không mặc nhiên in thông báo “test passed” từ test code**; theo dõi trạng thái task và báo cáo kiểm thử trong build/reports/tests/test/.
+With suitable JDK, repository, and network, Gradle downloads and resolves the needed JUnit artifacts, compiles code, and runs tests. **When tests pass, JUnit does not print "test passed" from test code by default**; monitor task status and the test report in build/reports/tests/test/.
 
-Ngay sau đó, thử:
+Immediately afterwards, try:
 
 ~~~bash
 ./gradlew test --offline --console=plain
 ~~~
 
-Khi dependency cần thiết đã có trong cache của **chính Gradle User Home** đó, lệnh offline có thể thành công mà không truy vấn Maven Central. Task test có thể UP-TO-DATE; thành công của offline ở đây chứng tỏ build dùng được dependency cục bộ, **không chứng tỏ test đã chạy lại**.
+When required dependencies are already in the cache of **that same Gradle User Home**, the offline command can succeed without querying Maven Central. The test task may be UP-TO-DATE; succeeding offline here proves the build can use local dependencies, **not that tests re-executed**.
 
-Nếu muốn **vừa không resolve qua mạng vừa buộc thực thi lại test**, chạy:
+If you want to **both skip network resolution and force tests to execute again**, run:
 
 ~~~bash
 ./gradlew test --offline --rerun-tasks --console=plain
 ~~~
 
-Hai flag không xung đột: offline quản lý việc dùng dependency, rerun-tasks quản lý hành động task. Chúng không bảo đảm những task hoặc plugin tùy biến không tự gọi network.
+The two flags do not conflict: offline governs dependency usage, while rerun-tasks governs task actions. Neither guarantees that custom tasks or plugins will not make network calls of their own.
 
-### 6.4. Quan sát refresh-dependencies
+### 6.4. Observing refresh-dependencies
 
-Sau lần build online đầu tiên, chạy:
+After the initial online build, run:
 
 ~~~bash
 ./gradlew test --refresh-dependencies --info --console=plain
 ~~~
 
-Quan sát log phân giải dependency: Gradle có thể kiểm tra lại metadata và artifact trong repository. Vì các phiên bản JUnit của ví dụ được pin và nội dung không đổi, việc refresh có thể **không tải lại JAR** và task test vẫn có thể UP-TO-DATE. Điều đó là hợp lý, không phải flag bị lỗi.
+Inspect the dependency resolution logs: Gradle can re-check metadata and artifacts in the repository. Because the JUnit versions in the example are pinned and unchanged, refreshing may **not re-download JARs** and the test task can still be UP-TO-DATE. That is expected, not a broken flag.
 
-Có thể xem cấu hình dependency bằng:
+You can inspect dependency configurations via:
 
 ~~~bash
 ./gradlew dependencies --configuration testRuntimeClasspath
 ./gradlew dependencyInsight --dependency junit-jupiter --configuration testRuntimeClasspath
 ~~~
 
-Hai lệnh trên giúp phân tích **phiên bản được chọn và lý do chọn**; chúng không thay thế hoàn toàn việc chạy task test để chuẩn bị artifact cần thiết cho offline. Khi dùng --refresh-dependencies với dependencies, Gradle có thể làm mới resolution nhưng vẫn không chạy test.
+These two commands help analyze **which versions were selected and why**; they do not completely substitute for running the test task when priming all artifacts needed for offline use. Using --refresh-dependencies with dependencies refreshes resolution without running tests.
 
-### 6.5. Chạy riêng ứng dụng Java
+### 6.5. Running the Java Application Separately
 
-Sau khi Java đã được biên dịch:
+Once Java has compiled:
 
 ~~~bash
 ./gradlew classes
 java -cp build/classes/java/main demo.Hello
 ~~~
 
-**Đầu ra đúng của lớp Java** (không tính log Gradle) là:
+**The exact output of the Java class** (excluding Gradle logs) is:
 
 ~~~text
-Xin chao Java 17
+Hello Java 17
 ~~~
 
-Đây là bước đối chiếu rằng mã Java 17 chạy được độc lập với quyết định resolve JUnit của các task test. Trên Windows cũng có thể chạy class từ build/classes/java/main với classpath đúng hệ điều hành.
+This confirms that the Java 17 code runs independently of JUnit resolution for test tasks. On Windows, you can likewise run the class from build/classes/java/main with the OS-appropriate classpath.
 
-## 7. Chẩn đoán bằng trạng thái task và log
+## 7. Diagnosing with Task Statuses and Logs
 
-Một số trạng thái thường thấy:
+Common statuses:
 
-| Trạng thái | Ý nghĩa cơ bản | Cách đọc đúng |
+| Status | Basic Meaning | Accurate Interpretation |
 |---|---|---|
-| **UP-TO-DATE** | Gradle xác định input/output phù hợp và không cần chạy lại task action | Không phải lỗi; --rerun-tasks dùng khi cần ép thực thi |
-| **FROM-CACHE** | Output được lấy từ build cache đủ điều kiện | Không có nghĩa dependency từ repository vừa được tải mới |
-| **NO-SOURCE** | Task không có nguồn cần xử lý | --rerun-tasks không tạo ra source hay test mới |
-| **SKIPPED** | Task bị skip theo điều kiện/logic phù hợp | Kiểm tra enabled, onlyIf, task configuration |
-| **FAILED** | Task/step thất bại | Đọc nguyên nhân trong log, có thể liên quan code, dependency hoặc môi trường |
-| **EXECUTED** (thường thể hiện bằng dòng task không có hậu tố skip/cache) | Hành động task thực sự được chạy | Không suy ra mọi dependency đã được kiểm tra mới |
+| **UP-TO-DATE** | Gradle determined inputs/outputs match and no re-execution is needed | Not an error; use --rerun-tasks when forcing execution |
+| **FROM-CACHE** | Outputs were retrieved from an eligible build cache | Does not mean dependencies were freshly downloaded from a repo |
+| **NO-SOURCE** | Task has no source inputs to process | --rerun-tasks will not conjure missing sources or tests |
+| **SKIPPED** | Task was skipped per applicable condition/logic | Check enabled, onlyIf, and task configuration |
+| **FAILED** | Task/step failed | Read logs for cause; could be code, dependency, or environment |
+| **EXECUTED** (typically shown by a task line with no skip/cache suffix) | Task action actually executed | Does not imply all dependencies were freshly checked |
 
-Lệnh hữu ích:
+Useful commands:
 
 ~~~bash
 ./gradlew test --info --console=plain
@@ -417,12 +417,12 @@ Lệnh hữu ích:
 ./gradlew help --task test
 ~~~
 
-- **--info** tăng thông tin vì sao task được/không được thực thi và các hoạt động liên quan.
-- **--stacktrace** phù hợp khi cần xem stack trace lỗi Gradle/plugin; lỗi business logic trong test vẫn cần đọc test report.
-- **dependencies** hiển thị dependency tree của configuration cần xem.
-- **help --task** cho biết task và các option được hỗ trợ.
+- **--info** adds detail on why tasks ran or were skipped and related activity.
+- **--stacktrace** is useful for Gradle/plugin error stack traces; test assertion failures still require reading test reports.
+- **dependencies** prints the dependency tree of the target configuration.
+- **help --task** shows the task and its supported options.
 
-Trong multi-project build, chỉ rõ project để tránh nhìn nhầm:
+In multi-project builds, specify the project explicitly to avoid looking at the wrong scope:
 
 ~~~bash
 ./gradlew :service:test --offline
@@ -430,113 +430,113 @@ Trong multi-project build, chỉ rõ project để tránh nhìn nhầm:
 ./gradlew :service:test --rerun-tasks
 ~~~
 
-Các lệnh với :service: chỉ đúng khi project thực sự có subproject tên service và task tương ứng.
+Commands with :service: are valid only when the project actually has a subproject named service and the corresponding task.
 
-## 8. Lỗi phổ biến: nhận diện nguyên nhân và hành động
+## 8. Common Errors: Identifying Causes and Actions
 
-### 8.1. "Could not resolve" khi --offline
+### 8.1. "Could not resolve" with --offline
 
-**Triệu chứng:** Gradle báo không có module/metadata/artifact trong cache offline.
+**Symptom:** Gradle reports a missing module, metadata, or artifact in the offline cache.
 
-**Nguyên nhân có thể:** Chưa chạy task cần artifact đó khi online; dependency phiên bản mới; đổi Gradle User Home, máy, repository hoặc plugin; JDK/Wrapper chưa được chuẩn bị.
+**Possible causes:** Never ran a task needing that artifact while online; newer dependency version; switched Gradle User Home, machine, repository, or plugin; JDK/Wrapper not prepared yet.
 
-**Cách xử lý:** Khi có mạng, kiểm tra repository và phiên bản, chạy task cần thiết để tải đủ; dùng đúng Gradle User Home; sau đó thử offline lại. Không giải quyết bằng --rerun-tasks, vì flag này chỉ điều khiển task execution.
+**Resolution:** While online, verify repositories and versions and run the needed tasks to download everything; use the right Gradle User Home; then retry offline. Do not try fixing with --rerun-tasks, since that flag only controls task execution.
 
-### 8.2. Cùng phiên bản nhưng artifact đã bị publish lại
+### 8.2. Same Version Yet Artifact Was Republished
 
-**Triệu chứng:** Repository chứa artifact thay đổi, nhưng môi trường đang dùng artifact cũ.
+**Symptom:** The repository contains an updated artifact, but the local environment keeps using the old one.
 
-**Cách xử lý:** Xác minh cách publish và chính sách changing. Với SNAPSHOT/phiên bản động, dùng --refresh-dependencies để xác minh cập nhật. Với phiên bản release bất biến, **không nên publish lại cùng tọa độ/version**; đặt phiên bản mới đáng tin cậy sẽ tốt hơn. Đừng cho rằng refresh mặc nhiên sửa được lỗi cơ chế publish.
+**Resolution:** Verify publishing practices and changing-module policy. For SNAPSHOTs/dynamic versions, use --refresh-dependencies to check updates. For immutable release versions, **do not republish under the same coordinates/version**; publishing a new version is much more reliable. Do not assume refresh automatically fixes broken publishing workflows.
 
-### 8.3. Test không chạy vì UP-TO-DATE
+### 8.3. Tests Did Not Run Because UP-TO-DATE
 
-**Triệu chứng:** Task test UP-TO-DATE, bạn muốn thu thập log từ lần chạy thật.
+**Symptom:** The test task is UP-TO-DATE, and you want logs from a fresh execution.
 
-**Cách xử lý:** Thử --rerun-tasks. Nếu test được báo NO-SOURCE, kiểm tra thư mục src/test/java, plugin và test framework. Nếu test bị SKIPPED, xem task configuration, enabled/onlyIf và filter. --refresh-dependencies không phải lệnh ép chạy test.
+**Resolution:** Try --rerun-tasks. If tests report NO-SOURCE, check src/test/java, plugins, and test framework setup. If tests are SKIPPED, inspect task configuration, enabled/onlyIf, and filters. --refresh-dependencies is not a command to force tests to re-run.
 
-### 8.4. Rerun làm build chậm hoặc lỗi không biến mất
+### 8.4. Rerun Slows Builds or Errors Persist
 
-**Nguyên nhân:** Nhiều task phụ thuộc được thực thi lại, kể cả các bước biên dịch, không thể tận dụng UP-TO-DATE/build cache như bình thường. Nếu lỗi là do mã hoặc dependency sai, thực thi lại vẫn thất bại.
+**Cause:** Many dependent tasks re-execute, including compilation steps, unable to leverage UP-TO-DATE or build cache normally. If the error is broken code or bad dependencies, re-running still fails.
 
-**Cách xử lý:** Chỉ rerun khi cần chẩn đoán; sửa input/output, plugin hoặc code/test thực chất. Đừng thêm --rerun-tasks mặc định vào mọi pipeline vì mất hiệu năng và che khuất cấu hình task không đúng.
+**Resolution:** Rerun only for diagnostics; fix task inputs/outputs, plugins, or code/tests properly. Do not add --rerun-tasks by default to every pipeline, as it hurts performance and hides improper task configuration.
 
-### 8.5. Refresh không làm task test chạy lại
+### 8.5. Refresh Did Not Cause Tests to Re-Run
 
-**Nguyên nhân:** Metadata đã được kiểm tra mới nhưng các artifact và input của task không thay đổi. Trạng thái UP-TO-DATE vì thế vẫn hợp lý.
+**Cause:** Metadata was re-checked, yet the resolved artifacts and task inputs did not change. Keeping UP-TO-DATE is therefore still valid.
 
-**Cách xử lý:** Nếu mục tiêu là chạy lại test, cân nhắc --rerun-tasks. Nếu mục tiêu là dùng dependency khác, kiểm tra dependency tree, version constraint, repository và cách publish.
+**Resolution:** If the goal is to re-run tests, consider --rerun-tasks. If the goal is to pick up a different dependency, inspect the dependency tree, version constraints, repositories, and publishing state.
 
-### 8.6. Offline vẫn xuất hiện kết nối mạng ở nơi khác
+### 8.6. Offline Still Produces Network Activity Elsewhere
 
-**Nguyên nhân:** Wrapper đang bootstrap distribution, toolchain cần cung cấp JDK, hoặc plugin/task/Java process tự gọi một dịch vụ mạng ngoài Gradle dependency resolution.
+**Cause:** Wrapper bootstrapping a distribution, toolchain provisioning a JDK, or a plugin/task/Java process making its own network call outside Gradle dependency resolution.
 
-**Cách xử lý:** Phân loại nơi khởi phát request; chuẩn bị công cụ và dependency trước; cấu hình task/plugin để tôn trọng chế độ offline nếu công cụ đó hỗ trợ. Đừng dựa vào --offline như một lớp ngăn mọi truy cập mạng của hệ điều hành.
+**Resolution:** Identify which component initiated the request; pre-stage tools and dependencies; configure tasks/plugins to honor offline mode if they support it. Do not treat --offline as an OS-level network blocker.
 
-### 8.7. "Chữa" mọi lỗi bằng clean, refresh, rerun cùng lúc
+### 8.7. "Fixing" Every Error with clean, refresh, and rerun Together
 
-**Hậu quả:** Tốn mạng và CPU, thay đổi nhiều yếu tố một lúc, khó nhận diện nguyên nhân, làm mất lợi ích cache.
+**Consequence:** Wastes network and CPU, alters multiple variables at once, obscures the root cause, and discards cache benefits.
 
-**Cách xử lý:** Lặp lại lỗi bằng lệnh tối thiểu, thêm đúng một flag phù hợp, ghi nhận thay đổi rồi sửa nguyên nhân. Chỉ kết hợp khi có hai yêu cầu độc lập và đã xác minh.
+**Resolution:** Reproduce with a minimal command, add only the one relevant flag, observe changes, and fix the underlying cause. Combine flags only when two independent needs are verified.
 
-## 9. Khi áp dụng trong CI và làm việc nhóm
+## 9. Applying in CI and Team Workflows
 
-1. **Ưu tiên Wrapper** và khai báo phiên bản plugin/dependency nhất quán. Wrapper có thể chuẩn hóa Gradle nhưng không tự đóng băng mọi dependency hoặc JDK.
-2. **Bình thường chạy build/test không kèm ba flag.** Gradle tự quyết định có thể bỏ qua việc nào, và dependency cache giúp giảm tải mạng.
-3. **Tách chiến lược cache.** Cache dependency hỗ trợ resolution, còn build cache hỗ trợ task output; mỗi loại có nguyên tắc bảo toàn và bảo mật khác nhau.
-4. **Chỉ bật --offline có điều kiện**, khi đã chủ động chuẩn bị cache và dự kiến không cần repository từ xa. Cache trống trên CI mới dựng không thể tự hoàn thiện offline.
-5. **Dùng --refresh-dependencies có chọn lọc** để điều tra metadata/artifact có khả năng cũ; nếu pipeline thường xuyên phải refresh mới đúng, nên sửa chính sách phiên bản, repository, locking và publish.
-6. **Dùng --rerun-tasks có chọn lọc** khi cần thực thi task thật để chẩn đoán; không thay thế khai báo input/output và không cần thiết cho mọi lần CI.
-7. **Giữ bằng chứng:** lưu lệnh chạy, phiên bản Gradle/JDK, tên task, dependency coordinates, thông báo lỗi và log có lọc secret. Điều này giúp xác định một lỗi thuộc độ tươi của dependency hay cơ chế bỏ qua task.
+1. **Prefer the Wrapper** and consistent plugin/dependency versions. The Wrapper standardizes Gradle, though it does not freeze every dependency or JDK by itself.
+2. **Normally run builds/tests without any of the three flags.** Let Gradle decide what can be skipped, and let the dependency cache reduce network load.
+3. **Separate cache strategies.** The dependency cache supports resolution, while the build cache supports task outputs; each has distinct retention and security rules.
+4. **Enable --offline conditionally**, only when caches are proactively populated and no remote repositories are needed. An empty cache on a fresh CI runner cannot populate itself offline.
+5. **Use --refresh-dependencies selectively** to investigate potentially stale metadata/artifacts; if a pipeline routinely needs refresh to work, fix versioning, repositories, locking, and publishing policies.
+6. **Use --rerun-tasks selectively** when real task execution is needed for diagnosis; do not treat it as a substitute for declared inputs/outputs or use it on every CI run.
+7. **Keep evidence:** save the exact command, Gradle/JDK versions, task names, dependency coordinates, error messages, and secret-scrubbed logs. This clarifies whether an issue stems from dependency freshness or task-skipping logic.
 
-Ví dụ quy trình kiểm tra có căn cứ:
+Example evidence-based decision flow:
 
 ~~~text
-Test lỗi do không tìm được artifact?
-  -> Xác minh repository + phiên bản; khi online, cân nhắc --refresh-dependencies.
+Tests fail because an artifact cannot be found?
+  -> Verify repository + version; when online, consider --refresh-dependencies.
 
-Không có mạng và cache đã đủ?
-  -> Dùng --offline; nếu fail, xác định dependency/plugin/toolchain còn thiếu.
+No network and cache is already populated?
+  -> Use --offline; if it fails, identify missing dependencies/plugins/toolchain.
 
-Test bị UP-TO-DATE nhưng cần chạy lại?
-  -> Dùng --rerun-tasks cho task liên quan.
+Tests are UP-TO-DATE yet must run again?
+  -> Use --rerun-tasks for the relevant task.
 
-Cả dependency mới lẫn thực thi task thật đều cần kiểm chứng?
-  -> Kết hợp --refresh-dependencies --rerun-tasks khi đang online.
+Need to verify both fresh dependencies and real task execution?
+  -> Combine --refresh-dependencies --rerun-tasks while online.
 
-Task sai kết quả vì không khai báo input?
-  -> Sửa input/output của task; không dùng flag để che lỗi lâu dài.
+Task gives wrong output due to undeclared inputs?
+  -> Fix task inputs/outputs; do not mask the bug long-term with flags.
 ~~~
 
-## 10. Tự kiểm tra kiến thức
+## 10. Knowledge Check
 
-**Câu 1.** Bạn chuẩn bị demo trong chuyến bay, đã chạy test thành công online trước đó. Chọn flag nào và cần bảo đảm những thành phần nào đã có?
+**Question 1.** You are preparing a demo for a flight and already ran tests successfully online beforehand. Which flag do you choose, and what components must already be present?
 
-**Câu 2.** Module my-lib:1.0-SNAPSHOT vừa được cập nhật trên repository; project vẫn dùng bản cũ. Nên thử flag nào? Vì sao flag ấy không bắt buộc tải lại mọi JAR?
+**Question 2.** Module my-lib:1.0-SNAPSHOT was just updated on the repository; your project still uses the old copy. Which flag should you try? Why does it not force re-downloading every JAR?
 
-**Câu 3.** Task test in UP-TO-DATE nhưng bạn muốn thu lại kết quả từ một lần thực thi thật. Chọn flag nào? Nó có bắt buộc tải lại JUnit không?
+**Question 3.** The test task prints UP-TO-DATE, yet you want fresh output from a real run. Which flag do you choose? Does it force re-downloading JUnit?
 
-**Câu 4.** Sau khi chạy --refresh-dependencies, test vẫn UP-TO-DATE. Gradle có làm sai không?
+**Question 4.** After running --refresh-dependencies, test is still UP-TO-DATE. Did Gradle do something wrong?
 
-**Câu 5.** Một task tải tài nguyên qua HTTP bằng code tự viết. --offline có bảo đảm request sẽ bị ngăn không? Tại sao?
+**Question 5.** A task downloads resources over HTTP using custom code. Does --offline guarantee the request is blocked? Why?
 
-**Câu 6.** Khi nào kết hợp --offline và --rerun-tasks có ý nghĩa? Khi nào kết hợp --refresh-dependencies và --rerun-tasks có ý nghĩa?
+**Question 6.** When does combining --offline and --rerun-tasks make sense? When does combining --refresh-dependencies and --rerun-tasks make sense?
 
-**Gợi ý đáp án:**
+**Suggested Answers:**
 
-1. --offline; bảo đảm Wrapper distribution, JDK/toolchain, plugin, dependency metadata và artifact cần thiết sẵn có; task custom có thể cần kiểm tra riêng.
-2. --refresh-dependencies; Gradle kiểm tra lại resolution/metadata và chỉ tải artifact mới khi thực sự cần.
-3. --rerun-tasks; flag đó không mặc nhiên refresh dependency.
-4. Không; refresh xử lý dependency, còn UP-TO-DATE thuộc quyết định thực thi task và có thể vẫn đúng.
-5. Không; task tự quản lý HTTP không nhất thiết tuân theo Gradle offline mode.
-6. Offline + rerun khi cần chạy lại với artifact đã cache; refresh + rerun khi cần kiểm tra dependency mới **và** ép thực thi task trong một lượt online.
+1. --offline; ensure the Wrapper distribution, JDK/toolchain, plugins, dependency metadata, and required artifacts are present; custom tasks may require separate verification.
+2. --refresh-dependencies; Gradle re-validates resolution/metadata and downloads new artifacts only when actually needed.
+3. --rerun-tasks; that flag does not refresh dependencies by default.
+4. No; refresh handles dependencies, whereas UP-TO-DATE is a task execution decision and may still be valid.
+5. No; custom HTTP code inside a task does not necessarily respect Gradle's offline mode.
+6. Offline + rerun when re-running against cached artifacts; refresh + rerun when verifying both fresh dependencies **and** forced task execution in one online run.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Gradle User Manual — Command-Line Interface](https://docs.gradle.org/current/userguide/command_line_interface.html): mô tả ba flag, task graph và force task execution.
-- [Gradle User Manual — Dependency Caching](https://docs.gradle.org/current/userguide/dependency_caching.html): cache metadata/artifact, offline mode, dynamic/changing dependencies và refresh.
-- [Gradle User Manual — Understanding Tasks](https://docs.gradle.org/current/userguide/more_about_tasks.html): task input/output, UP-TO-DATE và build cache.
-- [Gradle User Manual — Adopting the Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache_adoption.html): phân biệt tác dụng --rerun-tasks khi cần thực thi task actions.
-- [Gradle User Manual — The Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): cách Wrapper chọn và tải Gradle distribution.
-- [Gradle User Manual — Dependency Locking](https://docs.gradle.org/current/userguide/dependency_locking.html): quản trị phiên bản dependency để cải thiện khả năng tái lập.
+- [Gradle User Manual — Command-Line Interface](https://docs.gradle.org/current/userguide/command_line_interface.html): descriptions of the three flags, task graph, and forcing task execution.
+- [Gradle User Manual — Dependency Caching](https://docs.gradle.org/current/userguide/dependency_caching.html): metadata/artifact caching, offline mode, dynamic/changing dependencies, and refresh.
+- [Gradle User Manual — Understanding Tasks](https://docs.gradle.org/current/userguide/more_about_tasks.html): task inputs/outputs, UP-TO-DATE, and build cache.
+- [Gradle User Manual — Adopting the Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache_adoption.html): distinguishing the effect of --rerun-tasks when task actions must execute.
+- [Gradle User Manual — The Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): how the Wrapper selects and downloads the Gradle distribution.
+- [Gradle User Manual — Dependency Locking](https://docs.gradle.org/current/userguide/dependency_locking.html): managing dependency versions for improved reproducibility.
 
-**Ghi nhớ:** **--offline** sử dụng dependency cache thay vì cập nhật qua repository; **--refresh-dependencies** kiểm tra lại dependency resolution từ repository; **--rerun-tasks** buộc thực thi lại các task thuộc đồ thị, bỏ qua UP-TO-DATE và task output cache. Chọn flag theo **triệu chứng đã xác minh**, sau đó sửa nguyên nhân build nếu cần.
+**Key takeaway:** **--offline** uses the dependency cache instead of updating from repositories; **--refresh-dependencies** re-verifies dependency resolution against repositories; **--rerun-tasks** forces tasks in the graph to re-execute, bypassing UP-TO-DATE and task output caching. Choose flags based on **verified symptoms**, then fix the underlying build cause if needed.

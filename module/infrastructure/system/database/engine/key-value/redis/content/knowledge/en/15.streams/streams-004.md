@@ -1,47 +1,47 @@
-# XREAD và đọc chặn từ một hay nhiều stream
+# XREAD and Blocking Reads from One or Multiple Streams
 
-## 1. XREAD giải quyết bài toán nào?
+## 1. What Problem Does XREAD Solve?
 
-Redis Streams là cấu trúc dữ liệu lưu **chuỗi bản ghi có thứ tự theo ID**. Mỗi bản ghi gồm một ID và các cặp field–value; producer ghi bằng `XADD`, còn client có thể đọc bằng `XRANGE`, `XREVRANGE`, `XREAD` hoặc các lệnh consumer group. Trong hệ thống Java, Streams thường được dùng cho sự kiện nghiệp vụ, đồng bộ trạng thái, thông báo thay đổi và một số loại hàng đợi.
+Redis Streams is a data structure storing **a sequence of entries ordered by ID**. Each record consists of an ID and field–value pairs; producers write with `XADD`, while clients can read using `XRANGE`, `XREVRANGE`, `XREAD`, or consumer group commands. In Java systems, Streams are commonly used for business events, state synchronization, change notifications, and certain types of queues.
 
-Giả sử dịch vụ bán hàng phát sự kiện khi đơn hàng được tạo:
+Suppose a sales service emits events when an order is created:
 
 ~~~redis
 XADD orders:events * type created orderId 1001
 XADD orders:events * type paid orderId 1001
 ~~~
 
-Dịch vụ theo dõi muốn:
+A monitoring service wants to:
 
-- Đọc những sự kiện **sau một ID đã xử lý** mà không tải lại toàn bộ Stream.
-- Khi chưa có sự kiện mới, **chờ** Redis thông báo thay vì liên tục gọi lệnh polling.
-- Có thể theo dõi **nhiều Stream** bằng một kết nối đọc.
-- Khôi phục đúng vị trí đọc sau khi tạm ngắt kết nối.
+- Read events **after a processed ID** without reloading the entire Stream.
+- When no new events exist, **wait** for Redis to notify it instead of polling continuously.
+- Monitor **multiple Streams** over a single read connection.
+- Resume from the exact read position after a temporary disconnect.
 
-`XREAD` đáp ứng phần đọc theo cursor và có thể chờ dữ liệu mới bằng tùy chọn `BLOCK`. Tuy nhiên, **XREAD không tạo cơ chế xác nhận (ack), pending list hoặc phân chia công việc giữa các consumer**. Nếu cần worker group chia việc và khôi phục message chưa ack, phải đánh giá `XREADGROUP`, `XACK`, `XPENDING` và `XAUTOCLAIM`.
+`XREAD` handles cursor-based reading and can wait for new data using the `BLOCK` option. However, **XREAD does not provide acknowledgements (ack), a pending list, or work distribution across consumers**. If you need worker groups sharing work and recovering un-acked messages, evaluate `XREADGROUP`, `XACK`, `XPENDING`, and `XAUTOCLAIM`.
 
-Trong module Redis, bài này thuộc chương **Streams**. Mục tiêu là hiểu sâu lệnh `XREAD`, nhất là khi đọc chặn từ một hoặc nhiều Stream, và biết kết nối với những chủ đề khác như TTL, persistence, replication, Redis Cluster, Java client và chẩn đoán hiệu năng.
+In the Redis module, this lesson belongs to the **Streams** chapter. The goal is to deeply understand the `XREAD` command—especially blocking reads from one or more Streams—and connect it with topics like TTL, persistence, replication, Redis Cluster, Java clients, and performance diagnostics.
 
-### Kết quả cần đạt
+### Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Viết đúng cú pháp `XREAD` với `COUNT`, `BLOCK`, `STREAMS` và danh sách ID.
-2. Phân biệt `0-0`, ID cuối đã nhận và ký hiệu `$`.
-3. Thiết kế vòng lặp đọc chặn và cập nhật cursor **riêng cho từng Stream**.
-4. Xử lý timeout, mất mạng, restart và trường hợp bản ghi bị trim trước khi đọc.
-5. Giải thích khác biệt giữa XREAD không có consumer group và XREADGROUP.
-6. Triển khai ví dụ bằng `redis-cli` và Java Lettuce, với các ràng buộc vận hành thích hợp.
+1. Write valid `XREAD` syntax with `COUNT`, `BLOCK`, `STREAMS`, and ID lists.
+2. Distinguish `0-0`, the last received ID, and the `$` symbol.
+3. Design a blocking read loop and maintain **separate cursors for each Stream**.
+4. Handle timeouts, network drops, restarts, and records trimmed before being read.
+5. Explain the differences between non-grouped `XREAD` and `XREADGROUP`.
+6. Implement examples using `redis-cli` and Java Lettuce with appropriate operational safeguards.
 
-## 2. Hiểu cấu trúc một Stream và ID bản ghi
+## 2. Understanding Stream Structure and Record IDs
 
-Producer thêm dữ liệu bằng:
+Producers append data with:
 
 ~~~text
 XADD key * field value [field value ...]
 ~~~
 
-Ví dụ trong Redis CLI:
+Example in Redis CLI:
 
 ~~~redis
 XADD lab:orders * type created orderId 1001 source web
@@ -50,69 +50,69 @@ XLEN lab:orders
 # (integer) 2
 ~~~
 
-Redis trả một ID cho mỗi bản ghi. Khi để Redis tự sinh ID bằng `*`, ID thường có dạng:
+Redis returns an ID for each record. When letting Redis auto-generate IDs with `*`, IDs typically have the form:
 
 ~~~text
 <millisecondsTime>-<sequence>
 
-Ví dụ minh họa:
+Illustrative examples:
 1795900000123-0
 1795900000123-1
 1795900000140-0
 ~~~
 
-Phần đầu biểu diễn giá trị thời gian theo mili giây do Redis dùng khi cấp ID; phần sau phân biệt nhiều bản ghi trong cùng mốc hoặc duy trì thứ tự tăng. Không coi ID là bằng chứng đồng hồ chính xác tuyệt đối giữa **các Stream trên các server khác nhau**. Ứng dụng cũng không được tự suy luận rằng ID là một số liên tục tăng 1.
+The first part represents the millisecond timestamp value used by Redis when issuing the ID; the second distinguishes multiple records within the same timestamp or maintains monotonic ordering. Do not treat IDs as absolute clock proof across **Streams on different servers**. Applications must also never assume IDs are contiguous integers incrementing by 1.
 
-Kiểm tra nội dung:
+Inspecting contents:
 
 ~~~redis
 XRANGE lab:orders - +
 ~~~
 
-Lệnh trả những bản ghi đã lưu theo thứ tự ID, mỗi bản ghi gồm ID và các cặp field–value. Trong bài này, mỗi khi viết `id-1`, `id-2`, đó là **ký hiệu minh họa** cho ID thực được Redis trả, không phải chuỗi phải nhập nguyên văn vào mọi lệnh.
+The command returns stored records in ID order, each with its ID and field–value pairs. Throughout this lesson, whenever `id-1` or `id-2` is written, it is an **illustrative placeholder** for an actual ID returned by Redis—not a literal string to type into commands.
 
-### Phân biệt stream, entry và cursor
+### Distinguishing Stream, Entry, and Cursor
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| Stream key | Tên khóa, ví dụ `lab:orders` |
-| Entry | Bản ghi mang ID và danh sách field–value |
-| Entry ID | Mốc định vị và sắp thứ tự bản ghi trong **một** Stream |
-| Cursor của reader | ID cuối mà reader quyết định sẽ dùng để đọc tiếp |
-| `XADD` | Ghi thêm bản ghi |
-| `XREAD` | Trả bản ghi có ID **lớn hơn** cursor được truyền |
-| `BLOCK` | Cho phép reader chờ khi chưa có entry phù hợp |
+| Stream key | Key name, e.g., `lab:orders` |
+| Entry | Record carrying an ID and a list of field–value pairs |
+| Entry ID | Position marker and ordering key within **one** Stream |
+| Reader cursor | Last ID the reader decides to use as its starting point for the next read |
+| `XADD` | Appends a record |
+| `XREAD` | Returns records with IDs **greater than** the supplied cursor |
+| `BLOCK` | Lets the reader wait when no matching entries exist yet |
 
-**Mấu chốt:** ID truyền vào `XREAD` là mốc **loại trừ**; Redis trả các entry có ID **lớn hơn**, không trả lặp lại entry đúng bằng ID đó.
+**Key point:** the ID passed to `XREAD` is an **exclusive** marker; Redis returns entries with IDs **greater than** it, never repeating the entry matching that exact ID.
 
-## 3. Cú pháp đầy đủ của XREAD
+## 3. Full Syntax of XREAD
 
 ~~~text
 XREAD [COUNT count] [BLOCK milliseconds]
       STREAMS key [key ...] id [id ...]
 ~~~
 
-Ví dụ với một Stream:
+Single-Stream example:
 
 ~~~redis
 XREAD COUNT 10 STREAMS lab:orders 0-0
 ~~~
 
-Ví dụ với hai Stream:
+Two-Stream example:
 
 ~~~redis
 XREAD COUNT 10 BLOCK 5000 STREAMS lab:orders lab:payments 0-0 0-0
 ~~~
 
-Các thành phần:
+Components:
 
-- `COUNT count`: giới hạn số entry trả về **cho mỗi Stream** trong một lần đọc. Nó không hứa trả đủ `count` entry nếu dữ liệu hiện có ít hơn.
-- `BLOCK milliseconds`: cho phép chờ đến khi có entry mới; `0` nghĩa là chờ không thời hạn ở phía Redis.
-- `STREAMS`: tách phần tùy chọn khỏi **danh sách tên Stream và danh sách ID**.
-- `key [key ...]`: một hoặc nhiều Stream cần theo dõi.
-- `id [id ...]`: **mỗi key tương ứng chính xác một ID** theo đúng thứ tự đã liệt kê.
+- `COUNT count`: limits the number of entries returned **per Stream** in a single read. It does not guarantee `count` entries if fewer are available.
+- `BLOCK milliseconds`: waits until new entries arrive; `0` means wait indefinitely on the Redis side.
+- `STREAMS`: separates options from the **list of Stream names and list of IDs**.
+- `key [key ...]`: one or more Streams to watch.
+- `id [id ...]`: **each key corresponds to exactly one ID** in the exact same listed order.
 
-Khi truyền hai key, thứ tự đối số là:
+When passing two keys, the argument order is:
 
 ~~~text
 STREAMS       key-A      key-B      id-for-A   id-for-B
@@ -120,120 +120,120 @@ STREAMS       key-A      key-B      id-for-A   id-for-B
                  KEY LIST                ID LIST
 ~~~
 
-**Không viết** `STREAMS key-A id-A key-B id-B`. Cú pháp đó làm Redis hiểu sai đâu là tên Stream, đâu là ID.
+**Never write** `STREAMS key-A id-A key-B id-B`. That syntax causes Redis to misinterpret which arguments are Stream names and which are IDs.
 
-### Điều kiện phiên bản
+### Version Requirements
 
-`XREAD` và Redis Streams xuất hiện từ **Redis 5.0**. Các thư viện Java hoặc managed service có thể giới hạn cú pháp/chức năng theo phiên bản. Tài liệu của phiên bản Redis thực tế vẫn là nguồn xác minh cuối cùng khi triển khai.
+`XREAD` and Redis Streams were introduced in **Redis 5.0**. Java libraries or managed services may restrict syntax or features by version. Your actual Redis server's documentation remains the final source of truth during deployment.
 
-## 4. XREAD không chặn: đọc những entry đang có
+## 4. Non-Blocking XREAD: Reading Existing Entries
 
-Đầu tiên, tạo dữ liệu nhỏ:
+First, create some small test data:
 
 ~~~redis
 XADD lab:read:basic * event created orderId 1
 XADD lab:read:basic * event paid orderId 1
 ~~~
 
-Đọc tất cả entry từ trước đến nay:
+Read all entries from the beginning:
 
 ~~~redis
 XREAD STREAMS lab:read:basic 0-0
 ~~~
 
-Kết quả có dạng cấu trúc:
+The output has a structured form:
 
 ~~~text
 1) "lab:read:basic"
-   1) ID thứ nhất
+   1) First ID
       event -> created
       orderId -> 1
-   2) ID thứ hai
+   2) Second ID
       event -> paid
       orderId -> 1
 ~~~
 
-Đây là dạng mô tả logic; cách `redis-cli` hiển thị phụ thuộc chế độ RESP và phiên bản công cụ.
+This is a logical description; how `redis-cli` renders it depends on RESP mode and tool version.
 
-Nếu đọc với cursor là **ID của entry thứ nhất**, Redis chỉ trả entry có ID lớn hơn:
-
-~~~redis
-XREAD STREAMS lab:read:basic <ID-cua-entry-thu-nhat>
-~~~
-
-Trong lệnh trên, placeholder phải được thay bằng ID thực nhận được từ `XADD` hoặc `XRANGE`.
-
-Khi chưa có entry mới phù hợp, `XREAD` **không có `BLOCK`** trả kết quả rỗng/nil ngay lập tức:
+If you read with the cursor set to the **ID of the first entry**, Redis returns only entries with greater IDs:
 
 ~~~redis
-XREAD STREAMS lab:read:basic <ID-cua-entry-cuoi>
-# (nil) nếu không có entry nào có ID lớn hơn
+XREAD STREAMS lab:read:basic <ID-of-first-entry>
 ~~~
 
-Không chặn thích hợp cho các lần kiểm tra nhanh, job chạy theo lịch hoặc luồng ứng dụng tự quản lý polling. Nếu cứ gửi lệnh liên tục trong một vòng lặp không nghỉ khi không có sự kiện, ứng dụng sẽ tạo traffic không cần thiết.
+In the command above, the placeholder must be replaced with the real ID obtained from `XADD` or `XRANGE`.
 
-## 5. ID 0-0, ID cuối và ký hiệu $ không giống nhau
+When no matching new entry exists, `XREAD` **without `BLOCK`** returns an empty/nil result immediately:
 
-Ba cách chọn điểm bắt đầu phổ biến:
+~~~redis
+XREAD STREAMS lab:read:basic <ID-of-last-entry>
+# (nil) if no entry has a greater ID
+~~~
 
-| Điểm bắt đầu | Ý nghĩa khi đọc bằng XREAD | Trường hợp sử dụng |
+Non-blocking reads suit quick checks, scheduled jobs, or application loops managing their own polling. Sending commands nonstop in a tight loop with no pause when no events exist creates unnecessary traffic.
+
+## 5. `0-0`, Last ID, and `$` Are Not the Same
+
+Three common ways to choose a starting point:
+
+| Starting Point | Meaning When Reading with XREAD | Use Case |
 |---|---|---|
-| `0-0` | Đọc các entry có ID lớn hơn `0-0`, thường là toàn bộ lịch sử còn lưu | Đọc lại/backfill từ đầu Stream |
-| ID cuối đã nhận | Đọc tiếp **sau ID đó** | Theo dõi liên tục, resume sau lần trước |
-| `$` | Dùng ID cuối **hiện có lúc Redis xử lý yêu cầu** để chỉ chờ entry đến sau đó | Bắt đầu nghe **sự kiện mới**, cố ý bỏ qua lịch sử |
+| `0-0` | Read entries with IDs greater than `0-0`, usually all retained history | Re-reading / backfilling from the start of the Stream |
+| Last received ID | Continue reading **after that ID** | Continuous tailing, resuming after the previous batch |
+| `$` | Use the latest ID **currently present when Redis handles the request** so it waits only for entries arriving afterward | Start listening for **new events**, intentionally skipping history |
 
-### 5.1. Đọc lịch sử từ đầu bằng 0-0
+### 5.1. Reading History from the Beginning with `0-0`
 
 ~~~redis
 XREAD COUNT 100 STREAMS lab:read:basic 0-0
 ~~~
 
-Phù hợp khi muốn duyệt lịch sử còn giữ. Nếu kết quả nhiều hơn `COUNT`, cần lấy ID cuối trong kết quả và lặp để đọc tiếp.
+Suitable when you want to scan retained history. If there are more results than `COUNT`, take the last ID from the result and loop to read further.
 
-### 5.2. Resume với ID cuối đã xử lý
+### 5.2. Resuming with the Last Processed ID
 
 ~~~text
-Lần 1: XREAD COUNT 2 STREAMS stream 0-0
-       trả ID A, B
+Call 1: XREAD COUNT 2 STREAMS stream 0-0
+        returns IDs A, B
 
-Lần 2: XREAD COUNT 2 STREAMS stream B
-       trả những entry có ID > B
+Call 2: XREAD COUNT 2 STREAMS stream B
+        returns entries with ID > B
 ~~~
 
-**Không tăng bằng tay** một ID như số nguyên thường. Redis ID có hai thành phần và có thể nhảy theo thời gian; hãy truyền **nguyên ID đã nhận**.
+**Never manually increment** an ID like an ordinary integer. Redis IDs have two parts and can jump in time; pass the **exact ID received**.
 
-### 5.3. Dùng $ khi chỉ muốn nghe sự kiện tương lai
+### 5.3. Using `$` When Only Listening for Future Events
 
 ~~~redis
 XREAD BLOCK 5000 STREAMS lab:read:basic $
 ~~~
 
-Nếu đã có nhiều entry trong Stream, ký hiệu `$` **bỏ qua chúng** và cho phép chờ những entry đến sau mốc hiện tại.
+If the Stream already has many entries, `$` **skips them** and waits for entries arriving after the current point.
 
-**Lỗi rất dễ gặp:** đặt `$` ở **mọi vòng lặp**:
+**Very common mistake:** putting `$` on **every loop iteration**:
 
 ~~~text
 while running:
     XREAD BLOCK 5000 STREAMS stream $
 ~~~
 
-Nếu producer thêm vài entry giữa hai lần gọi, lần tiếp theo dùng `$` sẽ lấy mốc mới và **bỏ qua** những entry đó. Cách đúng là dùng `$` **một lần khi bắt đầu nếu cố ý bỏ lịch sử**, sau đó lưu ID của entry mới nhất đã nhận rồi dùng ID ấy cho lần đọc tiếp.
+If a producer adds entries between two calls, the next call with `$` grabs a new cutoff and **skips** those entries. The right approach is to use `$` **once at startup if intentionally skipping history**, then save the ID of the newest entry received and use that ID for subsequent reads.
 
-### Ký hiệu $ và consumer group
+### The `$` Symbol and Consumer Groups
 
-Trong `XREAD`, `$` có nghĩa “sau entry mới nhất hiện có”. Cú pháp `>` thường thấy trong `XREADGROUP` có ý nghĩa riêng liên quan đến consumer group; **không thay `$` bằng `>` trong XREAD thông thường**.
+In `XREAD`, `$` means "after the newest entry currently present". The `>` symbol often seen in `XREADGROUP` has a specific consumer-group meaning; **do not replace `$` with `>` in ordinary `XREAD`**.
 
-## 6. BLOCK: chờ dữ liệu thay vì polling liên tục
+## 6. BLOCK: Waiting for Data Instead of Continuous Polling
 
-Không có `BLOCK`, `XREAD` không chờ khi chưa có dữ liệu. Khi thêm:
+Without `BLOCK`, `XREAD` does not wait when no data is available. Adding:
 
 ~~~redis
 XREAD BLOCK 5000 STREAMS lab:notify $
 ~~~
 
-Redis có thể giữ lệnh đang chờ **tối đa 5.000 mili giây** nếu chưa có entry mới; khi có dữ liệu phù hợp, nó trả kết quả. Nếu hết thời gian mà vẫn chưa có entry, kết quả là nil/không có dữ liệu.
+allows Redis to hold the command waiting **up to 5,000 milliseconds** if no new entries exist yet; as soon as matching data arrives, it returns the result. If the timeout expires without new entries, the result is nil/empty.
 
-### Thí nghiệm hai terminal
+### Two-Terminal Experiment
 
 **Terminal A — reader:**
 
@@ -241,15 +241,15 @@ Redis có thể giữ lệnh đang chờ **tối đa 5.000 mili giây** nếu ch
 XREAD BLOCK 5000 STREAMS lab:notify $
 ~~~
 
-**Terminal B — producer, chạy trong lúc A đang chờ:**
+**Terminal B — producer, run while A is waiting:**
 
 ~~~redis
 XADD lab:notify * event ping source terminal-b
 ~~~
 
-Terminal A được đánh thức và nhận entry mới cùng ID Redis cấp. Để bài thử nhất quán, nên bảo đảm Terminal A đã bắt đầu chờ trước khi producer gửi.
+Terminal A wakes up and receives the new entry along with the Redis-assigned ID. For a consistent test, ensure Terminal A starts waiting before the producer sends.
 
-Nếu trong 5 giây không có producer ghi, Terminal A trả nil. Khi đó ứng dụng có thể kiểm tra trạng thái shutdown rồi tiếp tục gọi `XREAD`.
+If no producer writes within 5 seconds, Terminal A returns nil. The application can then check its shutdown flag and call `XREAD` again.
 
 ### BLOCK 0
 
@@ -257,65 +257,65 @@ Nếu trong 5 giây không có producer ghi, Terminal A trả nil. Khi đó ứn
 XREAD BLOCK 0 STREAMS lab:notify $
 ~~~
 
-`BLOCK 0` nghĩa là **chờ không giới hạn thời gian ở phía server**, cho đến khi có dữ liệu hoặc kết nối/lệnh bị ngắt bởi một yếu tố khác. Nó không bảo đảm kết nối tồn tại mãi; network, proxy, load balancer, Redis failover hoặc quá trình shutdown vẫn có thể cắt kết nối.
+`BLOCK 0` means **wait indefinitely on the server side**, until data arrives or the connection/command is interrupted by another factor. It does not guarantee the connection stays alive forever; networks, proxies, load balancers, Redis failovers, or shutdowns can still close the connection.
 
-Trong ứng dụng Java, **BLOCK hữu hạn** (ví dụ vài giây) thường dễ quản lý vòng đời thread và shutdown hơn. Nếu dùng `BLOCK 0`, phải có cách hủy/đóng kết nối và cấu hình timeout của client phù hợp, tránh hiểu nhầm idle timeout hoặc command timeout là một lần đọc không có dữ liệu.
+In Java applications, a **finite `BLOCK`** (e.g., a few seconds) usually makes thread lifecycle and shutdown easier to manage. If using `BLOCK 0`, you must have a way to cancel/close the connection and configure appropriate client timeouts, avoiding mistaking an idle timeout or command timeout for an empty read.
 
-### BLOCK không luôn khiến lệnh chờ
+### BLOCK Does Not Always Make the Command Wait
 
-Nếu tồn tại entry có ID lớn hơn cursor truyền vào, Redis **trả ngay** với dữ liệu hiện có, kể cả khi có `BLOCK 5000`.
+If entries already exist with IDs greater than the supplied cursor, Redis **returns immediately** with the available data, even when `BLOCK 5000` is specified.
 
 ~~~text
 XREAD BLOCK 5000 STREAMS stream 0-0
 ~~~
 
-Nếu Stream đã có dữ liệu, lệnh này có thể trả gần như tức thì, **không đợi 5 giây**. BLOCK chỉ phát huy tác dụng khi hiện tại chưa có entry nào phù hợp.
+If the Stream already holds data, this command can return almost instantaneously **without waiting 5 seconds**. `BLOCK` only takes effect when no matching entries currently exist.
 
-## 7. COUNT và kích thước mỗi lần trả về
+## 7. COUNT and Batch Size per Return
 
 ~~~redis
 XREAD COUNT 2 STREAMS lab:read:basic 0-0
 ~~~
 
-`COUNT 2` giới hạn số entry trả cho Stream trong lần đọc đó. Nếu Stream có 10.000 entry, ứng dụng có thể duyệt thành nhiều lần:
+`COUNT 2` caps how many entries are returned for the Stream in that read. If a Stream has 10,000 entries, the application can scan them in batches:
 
 ~~~text
 cursor = "0-0"
 repeat:
     batch = XREAD COUNT 100 STREAMS key cursor
-    if batch rỗng:
+    if batch is empty:
         stop
-    xử lý từng entry theo thứ tự
-    cursor = ID cuối của batch
+    process each entry in order
+    cursor = last ID of batch
 ~~~
 
-Đây là mô hình duyệt **lịch sử hiện còn lưu**. Nếu dữ liệu liên tục được append, chưa chắc có một thời điểm tự nhiên để dừng ở “cuối cùng” tuyệt đối; ứng dụng cần định nghĩa mục tiêu backfill và thời điểm chuyển sang theo dõi liên tục.
+This is the model for scanning **currently retained history**. If data is continuously appended, there may not be a natural "final" end point; the application needs to define its backfill target and when to switch to live tailing.
 
-### COUNT không bảo đảm số entry luôn bằng giới hạn
+### COUNT Does Not Guarantee Exactly That Many Entries
 
-- Nếu chỉ có một entry mới, Redis có thể chỉ trả một.
-- Nếu reader đang chặn và producer vừa ghi một entry, Redis có thể thức dậy với một entry, không phải chờ đủ `COUNT`.
-- Với nhiều Stream, mỗi Stream có thể trả số entry khác nhau.
-- `COUNT` không giới hạn kích thước **byte** tuyệt đối; một entry có field/value cực lớn vẫn có thể gây response lớn.
+- If only one new entry exists, Redis may return just one.
+- If a reader is blocking and a producer writes one entry, Redis can wake up with that one entry rather than waiting for `COUNT` entries.
+- With multiple Streams, each Stream can return a different number of entries.
+- `COUNT` does not cap absolute **byte** size; a single entry with huge fields/values can still produce a large response.
 
-Muốn chống quá tải, ngoài `COUNT` còn cần giới hạn **payload size** phía producer, timeout, concurrency, queue nội bộ và memory của client Java.
+To prevent overload, besides `COUNT`, limit **payload size** at the producer, timeouts, concurrency, internal queues, and Java client memory.
 
-## 8. XREAD từ hai hoặc nhiều Stream trong một lệnh
+## 8. Reading from Two or More Streams in One XREAD Command
 
-Một ứng dụng có thể theo dõi nhiều nguồn:
+An application can watch multiple sources:
 
 ~~~redis
 XADD lab:multi:orders * event order-created id 101
 XADD lab:multi:payments * event payment-authorized id 101
 ~~~
 
-Đọc tất cả dữ liệu đang có:
+Read all currently available data:
 
 ~~~redis
 XREAD COUNT 10 STREAMS lab:multi:orders lab:multi:payments 0-0 0-0
 ~~~
 
-Cấu trúc logic:
+Logical structure:
 
 ~~~text
 lab:multi:orders:
@@ -325,44 +325,44 @@ lab:multi:payments:
   - <ID-payment-1> event=payment-authorized id=101
 ~~~
 
-Redis trả **các nhóm kết quả theo từng Stream**, không bảo đảm trộn mọi entry thành một danh sách toàn cục theo thời gian. Nếu cần quan hệ nhân quả giữa sự kiện đơn hàng và thanh toán, phải lưu thêm correlation ID, phiên bản trạng thái hoặc sequence của nghiệp vụ.
+Redis returns **result groups per Stream**, without guaranteeing a merged global chronological list. If causal ordering between order and payment events is required, store an additional correlation ID, state version, or business sequence.
 
-### Đọc chặn nhiều Stream
+### Blocking Read Across Multiple Streams
 
 ~~~redis
 XREAD COUNT 10 BLOCK 5000 STREAMS lab:multi:orders lab:multi:payments $ $
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-1. `$` thứ nhất thuộc `lab:multi:orders`.
-2. `$` thứ hai thuộc `lab:multi:payments`.
-3. Redis có thể thức dậy khi **một trong các Stream** có dữ liệu mới.
-4. Lần trả về có thể chỉ chứa **Stream phát sinh sự kiện**, không nhất thiết chứa cả hai.
+1. The first `$` belongs to `lab:multi:orders`.
+2. The second `$` belongs to `lab:multi:payments`.
+3. Redis can wake up when **any one of the Streams** gets new data.
+4. The returned batch may contain **only the Stream that produced an event**, not necessarily both.
 
-Nếu một Stream trống, đừng coi việc nó vắng trong kết quả là lỗi. Nếu hết thời gian chặn mà không có dữ liệu phù hợp từ Stream nào, lệnh trả nil.
+If one Stream is empty, do not treat its absence from the reply as an error. If the block timeout expires with no matching data from any Stream, the command returns nil.
 
-### Lưu ý danh sách key và ID phải có cùng số phần tử
+### Key List and ID List Must Have the Same Length
 
-Đúng:
+Correct:
 
 ~~~redis
 XREAD BLOCK 5000 STREAMS stream:A stream:B idA idB
 ~~~
 
-Trong đó `idA` và `idB` là placeholder.
+Where `idA` and `idB` are placeholders.
 
-Sai về cấu trúc:
+Structurally wrong:
 
 ~~~text
 XREAD BLOCK 5000 STREAMS stream:A idA stream:B idB
 ~~~
 
-Redis không tự nhận biết đây là hai cặp key–ID nối tiếp. Hãy tổ chức code xây đối số từ hai danh sách cùng thứ tự.
+Redis does not automatically interpret this as two consecutive key–ID pairs. Structure your code to assemble the arguments from two aligned lists.
 
-## 9. Mỗi Stream cần một cursor riêng
+## 9. Each Stream Needs Its Own Cursor
 
-Với hai Stream, không nên dùng **một ID lớn nhất chung** làm cursor cho cả hai. Ví dụ:
+With two Streams, do not use **one shared highest ID** as the cursor for both. For example:
 
 ~~~text
 Stream orders:
@@ -372,24 +372,24 @@ Stream payments:
   900-0, 901-0, 902-0
 ~~~
 
-Nếu reader dùng cursor toàn cục `1002-0` để đọc `payments`, nó có thể bỏ qua các entry `900-0` đến `902-0` mà chưa từng xử lý.
+If a reader uses a global cursor `1002-0` to read `payments`, it could skip entries `900-0` through `902-0` without ever processing them.
 
-Phải lưu:
+You must store:
 
 ~~~text
 lastIds["orders"]   = "1002-0"
 lastIds["payments"] = "901-0"
 ~~~
 
-Lần đọc tiếp:
+Next read:
 
 ~~~redis
 XREAD COUNT 10 BLOCK 5000 STREAMS lab:multi:orders lab:multi:payments 1002-0 901-0
 ~~~
 
-Các ID trong đoạn này là số **minh họa** cho nguyên tắc cursor; không nhất thiết là ID có trong các Stream của bài lab.
+The IDs in this section are **illustrative** numbers demonstrating the cursor rule; they do not necessarily match the IDs in the lab Streams.
 
-### Vòng lặp khái niệm với nhiều nguồn
+### Conceptual Loop with Multiple Sources
 
 ~~~text
 streams = [orders, payments]
@@ -409,11 +409,11 @@ while running:
             lastId[stream] = entry.id
 ~~~
 
-**Quan trọng:** chỉ cập nhật cursor của Stream **thực sự trả dữ liệu và đã được xử lý theo chính sách**. Khi một Stream không xuất hiện trong kết quả, giữ nguyên cursor của nó.
+**Important:** update the cursor only for a Stream that **actually returned data and was processed per policy**. When a Stream does not appear in the result, keep its cursor unchanged.
 
-Nếu ứng dụng phải restart mà vẫn nhớ vị trí, cần lưu cursor vào nơi bền vững (database, file được quản lý, hoặc Redis key riêng có persistence phù hợp). Một biến Java trong RAM chỉ hỗ trợ đọc liên tục trong một tiến trình còn sống.
+If the application must remember its position across restarts, persist cursors in a durable store (database, managed file, or a dedicated Redis key with suitable persistence). A Java map in RAM only supports continuous reads within a living process.
 
-## 10. Luồng thực thi khi producer đánh thức reader bị chặn
+## 10. Execution Flow When a Producer Wakes a Blocked Reader
 
 ~~~mermaid
 sequenceDiagram
@@ -421,34 +421,34 @@ sequenceDiagram
     participant R as Redis
     participant P as Producer
     C->>R: XREAD BLOCK 5000 STREAMS orders lastId
-    Note over R,C: Chưa có entry > lastId, reader đang chờ
+    Note over R,C: No entry > lastId yet, reader is waiting
     P->>R: XADD orders * type created orderId 102
     R-->>P: new-entry-id
-    R-->>C: orders + entry mới
-    C->>C: Xử lý và cập nhật cursor
+    R-->>C: orders + new entry
+    C->>C: Process and update cursor
     C->>R: XREAD BLOCK 5000 STREAMS orders new-entry-id
 ~~~
 
-Một producer ghi vào Stream có nhiều reader đang chờ có thể phải phục vụ **nhiều kết nối bị chặn**. Trong một số trường hợp, chi phí của `XADD` có thể tăng theo số client cần được đánh thức/phục vụ. Không nên tạo hàng chục nghìn kết nối `XREAD BLOCK` vô hạn chỉ để mỗi kết nối nghe cùng một Stream mà không đo tác động.
+A producer writing to a Stream with many waiting readers may cause Redis to service **many blocked connections**. In some situations, `XADD` cost can grow with the number of clients to wake and serve. Avoid opening tens of thousands of indefinite `XREAD BLOCK` connections all listening to the same Stream without measuring the impact.
 
-### BLOCK không phải push subscription
+### BLOCK Is Not a Push Subscription
 
-Về mặt giao thức, Redis **giữ phản hồi của một lệnh XREAD** cho đến khi thỏa điều kiện hoặc timeout. Đây là lệnh request/response có khả năng block, **không** phải một kênh Pub/Sub được server tự ý đẩy sự kiện vô hạn trên một subscription duy nhất.
+At the protocol level, Redis **holds the response of a single `XREAD` command** until the condition is met or it times out. It is a blocking request/response command, **not** a Pub/Sub channel where the server pushes events indefinitely over one subscription.
 
-Khi trả một batch, lệnh `XREAD` đã hoàn thành. Client phải **gọi XREAD lần tiếp theo** với cursor mới nếu muốn nghe tiếp.
+Once a batch is returned, that `XREAD` command has finished. The client must **issue the next `XREAD`** with the updated cursor to keep listening.
 
-## 11. XREAD là fan-out: nhiều reader có thể đọc cùng một entry
+## 11. XREAD Is Fan-Out: Multiple Readers Can Read the Same Entry
 
-Nếu hai client gọi:
+If two clients call:
 
 ~~~text
 Reader A: XREAD BLOCK 5000 STREAMS orders 0-0
 Reader B: XREAD BLOCK 5000 STREAMS orders 0-0
 ~~~
 
-cả hai có thể đọc **cùng những entry**. XREAD không tự gán từng entry cho một reader duy nhất.
+both can read **the exact same entries**. `XREAD` does not assign each entry exclusively to a single reader.
 
-Điều này phù hợp với các dịch vụ độc lập cần cùng nhìn thấy sự kiện:
+This fits independent services that all need to observe the same events:
 
 ~~~text
 orders stream
@@ -458,60 +458,60 @@ orders stream
     +--> audit reader
 ~~~
 
-Mỗi dịch vụ lưu cursor riêng và xử lý theo mục tiêu của nó. Nếu hai instance thực thi **cùng một nghiệp vụ không được phép chạy hai lần**, XREAD fan-out có thể gây xử lý trùng. Trong trường hợp đó cần phân phối công việc qua consumer group hoặc cơ chế điều phối khác.
+Each service keeps its own cursor and processes according to its purpose. If two instances execute **the same business action that must not run twice**, `XREAD` fan-out can cause duplicate processing. In that case, distribute work using a consumer group or another coordination mechanism.
 
-### Không có ack hay pending trong XREAD thường
+### No Ack or Pending in Plain XREAD
 
-Một entry được trả về không bị xóa khỏi Stream. Redis **không biết** ứng dụng đã xử lý thành công hay chỉ vừa nhận byte qua socket. XREAD thường không tạo Pending Entries List (PEL) cho reader. Vì vậy:
+Returned entries are not removed from the Stream. Redis **does not know** whether the application processed them successfully or merely received bytes over the socket. Plain `XREAD` does not create a Pending Entries List (PEL) for the reader. Consequently:
 
-- Không có `XACK` tương ứng cho từng entry nhận bằng XREAD thường.
-- Không có bản ghi server-side tự động “reader A đã nhận nhưng chưa xử lý”.
-- Redis không tự giao lại entry chưa xử lý cho instance khác khi reader A chết.
+- There is no `XACK` for entries received via plain `XREAD`.
+- There is no automatic server-side record saying "reader A received this but has not processed it".
+- Redis does not automatically reassign unprocessed entries to another instance if reader A crashes.
 
-Ứng dụng cần chủ động thiết kế cursor và chính sách xử lý lặp, hoặc chuyển sang **consumer group** khi đúng bài toán.
+The application must proactively design cursors and duplicate-handling policies, or switch to **consumer groups** when appropriate.
 
-## 12. XREAD và XREADGROUP: lựa chọn theo mục tiêu
+## 12. XREAD vs. XREADGROUP: Choosing by Goal
 
-| Tiêu chí | XREAD | XREADGROUP |
+| Criterion | XREAD | XREADGROUP |
 |---|---|---|
-| Đơn vị đọc | Stream + cursor do client giữ | Stream + consumer group + consumer |
-| Nhiều client nhận cùng entry? | Có thể, nếu cursor cho phép | Trong một group, entry mới được phân phối cho consumer theo cơ chế group |
-| Theo dõi trạng thái pending | Không | Có PEL |
-| Xác nhận xử lý qua XACK | Không áp dụng | Có |
-| Khôi phục entry đang pending | Tự quản lý bằng cursor | Dùng cơ chế đọc pending/claim như `XAUTOCLAIM` |
-| Fan-out cho nhiều dịch vụ độc lập | Tự nhiên với mỗi reader có cursor riêng | Có thể tạo **group riêng cho từng dịch vụ** |
-| Chia việc cho nhiều worker cùng nhóm | Không tự làm | Phù hợp hơn |
-| Đơn giản để đọc stream theo ID | Rất phù hợp | Cần quản lý group và consumer |
+| Read unit | Stream + client-maintained cursor | Stream + consumer group + consumer |
+| Can multiple clients receive the same entry? | Yes, if cursors overlap | Within one group, new entries are distributed across consumers per group mechanics |
+| Pending state tracking | No | Yes (PEL) |
+| Completion ack via XACK | Not applicable | Yes |
+| Recovering pending entries | Self-managed via cursors | Uses pending reads/claiming such as `XAUTOCLAIM` |
+| Fan-out to independent services | Natural with each reader keeping its own cursor | Can create **separate groups per service** |
+| Sharing work among workers in one pool | Does not do this automatically | Better suited |
+| Simplicity for reading a stream by ID | Very suitable | Requires managing groups and consumers |
 
-Ví dụ luồng worker group (chỉ minh họa ý tưởng):
+Worker group flow example (conceptual illustration):
 
 ~~~redis
 XGROUP CREATE lab:orders workers 0 MKSTREAM
 XREADGROUP GROUP workers worker-1 COUNT 10 BLOCK 5000 STREAMS lab:orders >
 ~~~
 
-Khi xử lý xong một entry của group, consumer có thể dùng `XACK lab:orders workers <entry-id>`. Khác với XREAD thường, dấu `>` trong XREADGROUP chỉ những entry **chưa từng được giao cho group** theo cơ chế của group.
+After finishing an entry in the group, the consumer can call `XACK lab:orders workers <entry-id>`. Unlike plain `XREAD`, the `>` symbol in `XREADGROUP` means entries **never previously delivered to the group** under group semantics.
 
-XREADGROUP không tự bảo đảm exactly-once cho tác động nghiệp vụ. Consumer có thể xử lý thành công rồi chết trước `XACK`, khiến entry được giao lại và xử lý lặp; vẫn cần idempotency.
+`XREADGROUP` does not automatically guarantee end-to-end exactly-once business effects. A consumer can finish processing and crash before `XACK`, causing redelivery and duplicate execution; idempotency is still required.
 
-## 13. Đọc chặn không đồng nghĩa dữ liệu được bảo toàn
+## 13. Blocking Reads Do Not Guarantee Data Preservation
 
-Một reader dùng `BLOCK` vẫn có thể mất dữ liệu trong những tình huống sau:
+A reader using `BLOCK` can still lose data in the following situations:
 
-1. Reader dùng `$` ở mỗi vòng, bỏ qua entry được tạo giữa hai lần gọi.
-2. Reader chỉ giữ cursor trong RAM và restart rồi dùng `$`, bỏ qua lịch sử trong thời gian offline.
-3. Producer hoặc job retention thực hiện trim trước khi reader đọc kịp.
-4. Stream bị xóa bởi `DEL`, hết hạn TTL hoặc eviction theo chính sách Redis.
-5. Dữ liệu vừa ghi chưa được persistence/replication đủ theo yêu cầu và bị mất sau crash/failover.
-6. Logic ứng dụng cập nhật cursor **trước khi xử lý xong**, sau đó bị crash.
+1. The reader uses `$` on every iteration, missing entries written between calls.
+2. The reader stores its cursor only in RAM, restarts, and uses `$`, skipping history from its offline window.
+3. Producers or retention jobs trim entries before the reader fetches them.
+4. The Stream is deleted with `DEL`, expires via TTL, or is evicted under Redis memory policy.
+5. Newly written data was not persisted/replicated enough for requirements and is lost after a crash/failover.
+6. Application logic updates the cursor **before finishing processing** and then crashes.
 
-`BLOCK` chỉ giúp **chờ sự kiện mới** mà không cần polling liên tục. Nó không tự cấp quyền lưu bền, xác nhận xử lý hay chính sách retention.
+`BLOCK` only lets you **wait for new events** without continuous polling. It does not provide durability, processing acknowledgements, or retention policies.
 
-## 14. Lưu cursor khi restart: đánh đổi at-most-once và at-least-once
+## 14. Persisting Cursors Across Restarts: At-Most-Once vs. At-Least-Once Trade-Off
 
-Giả sử reader nhận entry ID `E` và cần gọi một dịch vụ bên ngoài.
+Suppose a reader receives entry ID `E` and needs to call an external service.
 
-### Lưu cursor trước khi xử lý
+### Saving the Cursor Before Processing
 
 ~~~text
 read E
@@ -519,9 +519,9 @@ save lastId = E
 call external API
 ~~~
 
-Nếu tiến trình chết sau khi lưu cursor nhưng trước khi gọi API thành công, lần sau bắt đầu từ E và **bỏ qua E**. Đây là nguy cơ **mất xử lý**.
+If the process crashes after saving the cursor but before the API call succeeds, the next run starts after `E` and **skips `E`**. This creates a risk of **lost processing**.
 
-### Lưu cursor sau khi xử lý
+### Saving the Cursor After Processing
 
 ~~~text
 read E
@@ -529,65 +529,65 @@ call external API successfully
 save lastId = E
 ~~~
 
-Nếu tiến trình chết sau khi API thành công nhưng trước khi lưu cursor, lần sau đọc lại E và **có thể gọi API lần thứ hai**. Đây là nguy cơ **xử lý trùng**.
+If the process crashes after the API succeeds but before saving the cursor, the next run re-reads `E` and **may call the API a second time**. This creates a risk of **duplicate processing**.
 
-Giải pháp thực tế cho mục tiêu at-least-once:
+Practical approach for an at-least-once goal:
 
-- Lưu checkpoint **sau khi xử lý**.
-- Dùng một **idempotency key** theo ID sự kiện/ID nghiệp vụ để tác động lặp không gây sai.
-- Khi side effect liên quan database, cố gắng lưu kết quả nghiệp vụ và checkpoint/idempotency trong **một transaction của hệ thống có thẩm quyền**.
-- Có đường retry và dead-letter/error handling cho entry không xử lý được.
-- Định nghĩa thứ tự xử lý cần bảo toàn **trong từng Stream**.
+- Save the checkpoint **after processing**.
+- Use an **idempotency key** derived from the event ID or business ID so repeated execution causes no harm.
+- When side effects touch a database, try to commit business results and checkpoint/idempotency records in **one transaction in the authoritative system**.
+- Provide retry paths and dead-letter/error handling for unprocessable entries.
+- Define any ordering invariants that must hold **within each Stream**.
 
-Không có một thao tác XREAD đơn lẻ nào commit nguyên tử cùng transaction SQL hoặc cùng yêu cầu HTTP sang hệ thống khác.
+No single `XREAD` operation commits atomically with a SQL transaction or an HTTP call to an external system.
 
-### Cursor ứng dụng nên biểu thị “đã nhận” hay “đã xử lý”?
+### Should the Application Cursor Represent "Received" or "Processed"?
 
-Trong bài học này, nếu mục tiêu không mất công việc, cursor bền vững nên là **ID cuối đã xử lý thành công**. Nếu chỉ là dashboard best-effort, có thể dùng cursor cuối đã nhận và chấp nhận mất sự kiện sau lỗi. Phải ghi rõ hợp đồng thay vì dùng cùng biến `lastId` cho hai ý nghĩa.
+In this lesson, if the goal is not to drop work, the durable cursor should represent the **last ID successfully processed**. For a best-effort dashboard, you might use the last received ID and accept losing events on failure. Document the contract explicitly instead of overloading the same `lastId` variable with two meanings.
 
-## 15. Trim và retention: entry có thể biến mất trước khi reader kịp đọc
+## 15. Trimming and Retention: Entries Can Vanish Before a Reader Reads Them
 
-Redis Streams không nên tăng vô hạn mà thiếu chính sách dung lượng. Producer có thể ghi và giới hạn số entry xấp xỉ:
+Redis Streams should not grow unbounded without a capacity policy. Producers can write while capping approximate entry count:
 
 ~~~redis
 XADD lab:retention MAXLEN ~ 1000 * event created id 1001
 ~~~
 
-Hoặc quản trị viên có thể dùng `XTRIM`:
+Or administrators can run `XTRIM`:
 
 ~~~redis
 XTRIM lab:retention MAXLEN ~ 1000
 ~~~
 
-`~` là chính sách trim **xấp xỉ**, thường hiệu quả hơn trim chính xác; số entry thực còn lại có thể lớn hơn mốc được yêu cầu. Các phương án retention theo ID/time trên phiên bản Redis phù hợp cũng có thể hữu ích khi mô hình dữ liệu yêu cầu.
+`~` specifies **approximate** trimming, typically more efficient than exact trimming; actual retained entries may exceed the requested threshold. ID/time-based retention options on supported Redis versions can also help when the data model calls for them.
 
-### Tác động tới XREAD
+### Impact on XREAD
 
-Giả sử reader checkpoint tại ID `1000-0`, nhưng khi nó quay lại, entry bắt đầu từ `1100-0` do các entry cũ đã bị trim. Lệnh:
+Suppose a reader checkpointed at ID `1000-0`, but when it reconnects, remaining entries start at `1100-0` because older entries were trimmed. The command:
 
 ~~~redis
 XREAD STREAMS lab:retention 1000-0
 ~~~
 
-trả những entry **hiện còn** có ID lớn hơn cursor; Redis **không tự báo đầy đủ những entry đã biến mất**, cũng không tự phục hồi các entry bị trim.
+returns only **currently existing** entries with IDs greater than the cursor; Redis **does not automatically report all missing entries**, nor does it recover trimmed entries.
 
-Muốn phát hiện một khoảng mất dữ liệu, cần metadata bổ sung: ID/sequence nghiệp vụ liên tục, offset nguồn, số lượng đã phát, watermark retention hoặc đối chiếu với database. ID Stream của Redis không phải dãy số nguyên liên tiếp, nên chỉ nhìn hai ID cách xa nhau không đủ chứng minh chính xác bao nhiêu entry đã mất.
+To detect a data gap, additional metadata is needed: contiguous business IDs/sequences, source offsets, emitted counts, retention watermarks, or database reconciliation. Redis Stream IDs are not contiguous integers, so comparing two distant IDs cannot prove exactly how many entries were lost.
 
-### Định nghĩa SLA giữ dữ liệu
+### Defining a Data Retention SLA
 
-Nếu reader có thể offline 24 giờ, hãy đặt retention đủ dài cho lưu lượng đỉnh trong ít nhất khoảng đó **cộng dự phòng**. Nếu trim chỉ theo `MAXLEN`, lưu lượng tăng đột biến có thể khiến dữ liệu bị loại sớm hơn dự kiến về mặt thời gian.
+If a reader can be offline for 24 hours, set retention long enough for peak traffic over at least that duration **plus a safety margin**. If trimming only by `MAXLEN`, traffic spikes can cause data to be evicted earlier in wall-clock time than expected.
 
-Không dùng TTL toàn khóa Stream để thay thế retention từng entry:
+Do not use whole-key Stream TTL to replace per-entry retention:
 
 ~~~redis
 EXPIRE lab:retention 86400
 ~~~
 
-Lệnh này làm **cả Stream key** hết hạn sau 24 giờ, không phải mỗi entry tự hết hạn 24 giờ sau khi được ghi. Nếu producer liên tục append vào một Stream có TTL mà không quản lý lại thời hạn, toàn bộ Stream có thể biến mất khi deadline tới.
+This expires **the entire Stream key** after 24 hours, rather than expiring each entry 24 hours after it was written. If a producer keeps appending to a Stream with a TTL without managing the deadline, the entire Stream can vanish when the deadline hits.
 
-## 16. XREAD từ nhiều Stream không phải thứ tự toàn cục
+## 16. XREAD from Multiple Streams Is Not a Global Order
 
-Giả sử hai hệ thống tạo event:
+Suppose two systems emit events:
 
 ~~~text
 orders:
@@ -597,87 +597,87 @@ payments:
   payment-authorized, payment-refunded
 ~~~
 
-Trong phản hồi `XREAD STREAMS orders payments ...`, Redis nhóm entry **theo Stream**. Ứng dụng không được hiểu thứ tự các nhóm trong phản hồi là một chuỗi transaction toàn cục.
+In an `XREAD STREAMS orders payments ...` reply, Redis groups entries **by Stream**. Applications must not treat the order of Stream groups in the response as a global transaction timeline.
 
-Vì sao?
+Why?
 
-- Mỗi Stream quản lý thứ tự ID của **chính nó**.
-- Hai producer có thể sử dụng đồng hồ, node và độ trễ khác nhau.
-- Một giao dịch nghiệp vụ có thể tạo sự kiện ở Stream A rồi B nhưng B được đọc/nhìn thấy trước ở một phía khác.
-- Trộn nhiều nguồn theo phần timestamp của ID không bảo đảm thứ tự nhân quả nghiệp vụ.
+- Each Stream manages **its own** ID sequence.
+- Two producers may have different clocks, nodes, and latencies.
+- One business transaction might write to Stream A then B, while B is observed first by another consumer.
+- Merging multiple sources by the ID's timestamp component does not guarantee business causal order.
 
-Nếu cần xử lý theo thứ tự cho **một đơn hàng**, có thể sử dụng một Stream chung chứa các event có cùng `orderId`, một version/counter nghiệp vụ hoặc lưu trạng thái chuyển đổi có CAS/transaction phù hợp. Nếu cần total ordering thật, phải thiết kế nguồn tuần tự hóa chung hoặc cơ chế có thẩm quyền; không suy ra nó miễn phí từ `XREAD` nhiều Stream.
+If ordered processing for **a single order** is needed, use one shared Stream carrying events for that `orderId`, a business version/counter, or state transitions guarded by CAS/transactions. If true total ordering is required, build a shared sequencer or authoritative source; never assume `XREAD` across multiple Streams gives it for free.
 
-## 17. Redis Cluster: nhiều Stream phải có ràng buộc hash slot
+## 17. Redis Cluster: Multiple Streams Must Respect Hash-Slot Constraints
 
-`XREAD` với **một key** trên Redis Cluster có thể được định tuyến đến node sở hữu hash slot của key đó. Với **nhiều key trong một lệnh**, Redis Cluster có ràng buộc các key thuộc **cùng hash slot**; nếu khác slot có thể nhận:
+`XREAD` on **one key** in Redis Cluster routes to the node owning that key's hash slot. With **multiple keys in one command**, Redis Cluster requires keys to belong to the **same hash slot**; otherwise you may receive:
 
 ~~~text
 (error) CROSSSLOT Keys in request don't hash to the same slot
 ~~~
 
-Ví dụ tên khóa không bảo đảm cùng slot:
+Example key names not guaranteed to share a slot:
 
 ~~~text
 orders:tenant-42:events
 payments:tenant-42:events
 ~~~
 
-Nếu nghiệp vụ thường đọc chúng **trong cùng XREAD**, có thể sử dụng hash tag:
+If the business frequently reads them **in the same XREAD**, you can use a hash tag:
 
 ~~~text
 orders:{tenant-42}:events
 payments:{tenant-42}:events
 ~~~
 
-Phần trong ngoặc nhọn `{tenant-42}` là hash tag; các key có tag giống nhau được đưa vào **cùng slot**, giúp lệnh XREAD nhiều key tương thích với hạn chế này.
+The substring in braces `{tenant-42}` is the hash tag; keys sharing the same tag hash to the **same slot**, keeping multi-key `XREAD` compatible with this restriction.
 
-### Đánh đổi khi gom nhiều Stream
+### Trade-Offs of Co-Locating Multiple Streams
 
-- Các Stream cùng hash tag sẽ dồn lên một shard, có thể tạo **hot slot** nếu cùng có lưu lượng rất cao.
-- Dữ liệu của các tenant khác nhau nên cân nhắc khả năng phân phối tải; không gom tất cả tenant vào một tag chung.
-- Đọc nhiều Stream từ nhiều shard bằng **một lệnh XREAD** không được bảo đảm; có thể cần nhiều reader/connection rồi phối hợp kết quả ở Java.
-- Một lệnh không xuyên slot cũng không có nghĩa ứng dụng có transaction toàn cục giữa các Stream trên các node khác nhau.
+- Streams sharing a hash tag land on the same shard, potentially creating a **hot slot** under very high traffic.
+- Data for different tenants should consider load distribution; do not put every tenant under one shared tag.
+- Reading multiple Streams across multiple shards in **a single XREAD command** is not supported; you may need multiple readers/connections and coordinate results in Java.
+- Even when a command does not cross slots, that does not give the application global transactions across Streams on different nodes.
 
-Với Redis Sentinel/standalone, không có giới hạn hash slot như Redis Cluster, nhưng vẫn phải xác định đúng primary/replica và hành vi reconnect sau failover.
+With Redis Sentinel or standalone Redis, there is no hash-slot restriction like Redis Cluster, though you still must account for primary/replica roles and reconnect behavior after failover.
 
-## 18. Kết nối bị chặn, timeout và pool của Java client
+## 18. Blocked Connections, Timeouts, and Java Client Pools
 
-Một lệnh `XREAD BLOCK 5000` có thể giữ kết nối chờ đến 5 giây. Nếu trên cùng kết nối còn các lệnh Redis khác, cách client quản lý kết nối và multiplexing quyết định những lệnh đó có bị ảnh hưởng hay không.
+An `XREAD BLOCK 5000` command can hold a connection waiting for up to 5 seconds. If other Redis commands share that same connection, how the client manages connections and multiplexing determines whether those commands are impacted.
 
-**Thiết kế nên dùng:** một **kết nối dành riêng cho các lệnh đọc chặn** hoặc một tập kết nối reader có giới hạn, tách khỏi pool phục vụ thao tác GET/SET nóng. Đặc biệt khi dùng API synchronous, thread gọi `xread` sẽ chờ kết quả và không nên dùng để phục vụ một request HTTP cần phản hồi ngay.
+**Recommended design:** use a **dedicated connection for blocking reads** or a bounded pool of reader connections, separate from the pool serving hot `GET`/`SET` operations. Especially with synchronous APIs, the thread calling `xread` blocks waiting for results and must not be used to serve an immediate-response HTTP request.
 
-### Kiểm soát số lượng kết nối
+### Controlling Connection Counts
 
-Ví dụ 10.000 request HTTP đồng thời mà mỗi request mở một `XREAD BLOCK 0` có thể khiến Redis giữ nhiều client và buffer, tạo chi phí đánh thức writer, vượt hạn mức kết nối hoặc gặp idle timeout. Thay vì mỗi HTTP request một kết nối Redis blocking:
+For example, 10,000 concurrent HTTP requests each opening an `XREAD BLOCK 0` can force Redis to hold massive numbers of clients and buffers, incur wake-up overhead on writers, hit connection limits, or trigger idle timeouts. Instead of one blocking Redis connection per HTTP request:
 
 ~~~text
 Redis Stream
       |
-  N reader bounded
+  N bounded readers
       |
  application event bus / cache
       |
-  nhiều HTTP/WebSocket clients
+  many HTTP/WebSocket clients
 ~~~
 
-Thiết kế thực tế tùy yêu cầu realtime và phạm vi phát sự kiện; không coi một kết nối blocking cho mỗi người dùng là lựa chọn mặc định.
+The actual design depends on real-time requirements and broadcast scope; do not treat one blocking connection per user as a default choice.
 
-### Phối hợp timeout
+### Coordinating Timeouts
 
-| Tham số | Tác động | Lưu ý |
+| Parameter | Effect | Notes |
 |---|---|---|
-| Redis `BLOCK 5000` | Chờ tối đa 5 giây khi không có dữ liệu | Nil là timeout **bình thường** |
-| Command timeout của client | Thời gian client chấp nhận chờ phản hồi | Phải lớn hơn hoặc phù hợp với `BLOCK` và độ trễ mạng |
-| Socket/idle timeout của proxy | Có thể đóng đường truyền ít hoạt động | `BLOCK 0` có nguy cơ gặp idle close |
-| Application shutdown | Cần dừng vòng lặp/đóng connection | BLOCK hữu hạn dễ shutdown |
-| Retry backoff | Giảm vòng lỗi sau mất kết nối | Đừng retry tức thì vô hạn khi Redis không sẵn sàng |
+| Redis `BLOCK 5000` | Waits up to 5 seconds when no data is available | Nil is a **normal** timeout |
+| Client command timeout | How long the client waits for a reply | Must exceed or accommodate `BLOCK` plus network latency |
+| Proxy socket/idle timeout | Can close quiet connections | `BLOCK 0` risks idle disconnects |
+| Application shutdown | Must stop the loop and close connections | Finite `BLOCK` eases clean shutdown |
+| Retry backoff | Throttles error loops after disconnect | Do not tight-loop retry immediately when Redis is down |
 
-Nếu client ném exception do timeout socket trong khi Redis đang chờ, điều đó **khác** với phản hồi nil do `BLOCK` hết hạn. Logic retry cần phân biệt “không có sự kiện” với “không có kết nối”.
+If the client throws a socket timeout exception while Redis is waiting, that is **different** from a nil reply when `BLOCK` expires. Retry logic must distinguish "no events" from "no connection".
 
-## 19. Java Lettuce: đọc chặn một Stream
+## 19. Java Lettuce: Blocking Read on One Stream
 
-Lettuce là Java client Redis thường gặp. Dưới đây là **ví dụ học tập** với Redis standalone cục bộ; chương trình dùng một connection đọc và một producer riêng để tạo entry. Cấu hình Redis lab không yêu cầu xác thực.
+Lettuce is a common Java Redis client. Below is a **learning example** against a local standalone Redis; the program uses a reader connection and a separate producer connection to add an entry. The lab Redis setup requires no authentication.
 
 ~~~java
 import io.lettuce.core.RedisClient;
@@ -702,7 +702,7 @@ public class RedisBlockingXReadDemo {
             RedisCommands<String, String> read = reader.sync();
             String stream = "lab:java:orders:events";
 
-            // Lab: ghi trước để có thể đọc lịch sử bằng 0-0.
+            // Lab: write first so history can be read from 0-0.
             write.xadd(stream, Map.of("type", "created", "orderId", "1001"));
 
             String lastId = "0-0";
@@ -714,7 +714,7 @@ public class RedisBlockingXReadDemo {
             if (messages != null) {
                 for (StreamMessage<String, String> message : messages) {
                     System.out.println(message.getId() + " " + message.getBody());
-                    // Ứng dụng thực tế chỉ checkpoint sau xử lý thành công.
+                    // Real applications only checkpoint after processing succeeds.
                     lastId = message.getId();
                 }
             }
@@ -727,23 +727,23 @@ public class RedisBlockingXReadDemo {
 }
 ~~~
 
-Đây là ví dụ cấu trúc API phổ biến của Lettuce. Phương thức/tên overload cụ thể cần đối chiếu với **phiên bản dependency** của ứng dụng; nếu cần producer và reader chạy thật song song, hãy đưa chúng vào các thread/service riêng. Ví dụ trên ghi trước rồi đọc từ `0-0` nên thường trả ngay, mặc dù có tùy chọn `BLOCK`. Để quan sát reader **thực sự chờ**, hãy dùng cursor cuối hiện tại và chạy producer trong tiến trình hoặc terminal thứ hai.
+This shows typical Lettuce API structure. Exact method names/overloads must be verified against **your dependency version**; if producer and reader need to run truly concurrently, place them in separate threads or services. The example above writes first and reads from `0-0`, so it normally returns immediately despite `BLOCK`. To observe the reader **actually waiting**, use the current last ID and run the producer in a second process or terminal.
 
-### Không cập nhật cursor chỉ vì đã nhận batch
+### Do Not Update the Cursor Just Because a Batch Arrived
 
-Nếu `process(message)` có thể lỗi, vòng lặp nên có cấu trúc:
+If `process(message)` can fail, the loop should follow this structure:
 
 ~~~text
 for message in batch:
-    process(message)           # có thể gây side effect
-    saveCheckpoint(message.id) # chỉ sau xử lý thành công
+    process(message)           # may cause side effects
+    saveCheckpoint(message.id) # only after processing succeeds
 ~~~
 
-Khi một entry trong batch thất bại, đừng tự nhảy cursor tới ID của entry cuối trong batch. Làm vậy có thể bỏ qua entry thất bại. Đưa ra chính sách retry/dead-letter hoặc tạm dừng theo thứ tự Stream.
+When an entry in a batch fails, never jump the cursor to the ID of the last entry in the batch. Doing so can skip the failed entry. Apply a retry/dead-letter policy or pause per Stream order.
 
-## 20. Java Lettuce: đọc chặn hai Stream và giữ hai cursor
+## 20. Java Lettuce: Blocking Read Across Two Streams with Two Cursors
 
-Ví dụ sau nhấn mạnh **mapping key → cursor**, chứ không giả định rằng một ID dùng được cho mọi Stream:
+The following example emphasizes **`key → cursor` mapping**, rather than assuming one ID works for every Stream:
 
 ~~~java
 import io.lettuce.core.RedisClient;
@@ -770,8 +770,8 @@ public class MultiStreamReaderDemo {
             RedisCommands<String, String> redis = connection.sync();
             XReadArgs args = XReadArgs.Builder.count(20).block(Duration.ofSeconds(5));
 
-            // Minh họa một lượt đọc; trong dịch vụ thật đặt trong vòng lặp
-            // có điều kiện dừng, backoff và checkpoint bền vững.
+            // Demonstrates one read pass; in a real service place inside a loop
+            // with stop condition, backoff, and durable checkpoints.
             List<StreamMessage<String, String>> messages = redis.xread(
                 args,
                 StreamOffset.from(orders, cursors.get(orders)),
@@ -783,8 +783,8 @@ public class MultiStreamReaderDemo {
                     String stream = msg.getStream();
                     System.out.println(stream + "/" + msg.getId() + ": " + msg.getBody());
 
-                    // Phải xử lý thành công và lưu checkpoint trước khi
-                    // coi cursor mới là trạng thái bền vững.
+                    // Must process successfully and save checkpoint before
+                    // treating the new cursor as durable state.
                     cursors.put(stream, msg.getId());
                 }
             }
@@ -795,13 +795,13 @@ public class MultiStreamReaderDemo {
 }
 ~~~
 
-**Định nghĩa quan trọng:** map `cursors` trong code chỉ nằm trong bộ nhớ JVM. Khi muốn resume sau restart, thay bằng kho checkpoint có độ bền và thỏa chính sách xác nhận công việc. Không để producer cập nhật cursor của reader.
+**Key point:** the `cursors` map in this code lives only in JVM memory. To resume across restarts, replace it with a durable checkpoint store aligned with your work acknowledgement policy. Never let producers update the reader's cursor.
 
-Nếu dùng Redis Cluster, hai Stream phải ở cùng hash slot trong một lời gọi `XREAD`. Các thư viện cluster-aware có thể giúp định tuyến kết nối đến node đúng, nhưng không thể bỏ qua giới hạn đa khóa của server.
+When using Redis Cluster, both Streams must reside in the same hash slot for a single `XREAD` call. Cluster-aware libraries route connections to the right node, but cannot bypass the server's multi-key slot constraint.
 
-## 21. Ví dụ vòng lặp reader có khả năng phục hồi
+## 21. Resilient Reader Loop Example
 
-Pseudocode sau thể hiện những điểm chính mà code production cần có:
+The following pseudocode highlights key elements production code needs:
 
 ~~~text
 streamNames = [orders, payments]
@@ -831,21 +831,21 @@ while serviceRunning:
         break
 ~~~
 
-Các điều cần bổ sung tùy mức độ sản xuất:
+Additions needed depending on production requirements:
 
-- **Checkpoint theo stream:** cặp `streamName, entryId`, không chỉ một scalar `lastId`.
-- **Idempotency:** tránh ghi trùng lên database khi retry sau timeout/crash.
-- **Dead-letter:** chính sách xử lý entry không hợp schema hoặc lỗi không hồi phục.
-- **Backpressure:** giới hạn số entry in-flight, tốc độ xử lý và queue trong JVM.
-- **Shutdown:** dừng nhận batch mới, hoàn tất phần đã nhận hoặc lưu trạng thái an toàn.
-- **Tracing:** correlation ID của sự kiện, thời điểm xử lý, độ trễ và lỗi.
-- **Khả năng đọc bù:** nếu checkpoint quá cũ nhưng entry đã bị trim, phát hiện và quyết định backfill từ nguồn khác.
+- **Per-stream checkpoints:** `(streamName, entryId)` pairs, not a single scalar `lastId`.
+- **Idempotency:** prevent duplicate database writes on retries after timeout/crash.
+- **Dead-lettering:** policy for handling schema-invalid entries or unrecoverable failures.
+- **Backpressure:** cap in-flight entries, processing rate, and JVM queues.
+- **Shutdown:** stop accepting new batches, finish in-flight items or save safe state.
+- **Tracing:** event correlation IDs, processing timestamps, latency, and errors.
+- **Gap recovery:** if a checkpoint is too old and entries were trimmed, detect it and decide on backfilling from another source.
 
-Vòng lặp trên giả định xử lý **tuần tự theo thứ tự từng Stream**. Nếu xử lý song song một batch, không được checkpoint ID cuối khi các entry có ID nhỏ hơn chưa thành công; cần watermark của phần **đã hoàn tất liên tục**, hoặc một cơ chế acknowledgement riêng.
+The loop above assumes **sequential processing per Stream**. If processing a batch in parallel, never checkpoint the last ID while smaller IDs have not succeeded yet; use a **contiguous-completion watermark** or a separate acknowledgement mechanism.
 
-## 22. Quan sát Stream và reader khi chẩn đoán
+## 22. Inspecting Streams and Readers During Diagnostics
 
-Các lệnh hữu ích để kiểm tra một Stream:
+Useful commands to inspect a Stream:
 
 ~~~redis
 TYPE lab:orders
@@ -855,64 +855,64 @@ XRANGE lab:orders - + COUNT 5
 XREVRANGE lab:orders + - COUNT 5
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `TYPE` nên cho `stream` nếu khóa đang là Stream.
-- `XLEN` trả số entry hiện có trong Stream, không phải tổng số entry đã từng được tạo.
-- `XINFO STREAM` cung cấp thông tin tổng quan như chiều dài và các mốc entry; trường cụ thể phụ thuộc Redis version.
-- `XRANGE` xem các entry từ ID thấp đến cao.
-- `XREVRANGE` xem từ ID cao xuống thấp.
+- `TYPE` should return `stream` if the key is a Stream.
+- `XLEN` returns the current entry count in the Stream, not total entries ever created.
+- `XINFO STREAM` provides overview details like length and boundary entries; exact fields depend on the Redis version.
+- `XRANGE` inspects entries from lowest to highest ID.
+- `XREVRANGE` inspects from highest to lowest ID.
 
-### Chẩn đoán reader có bị chặn không
+### Diagnosing Whether Readers Are Blocked
 
-Trên môi trường được cấp quyền, có thể quan sát các client:
+In authorized environments, you can inspect connected clients:
 
 ~~~redis
 CLIENT LIST
 INFO clients
 ~~~
 
-Thông tin client có thể hiển thị trạng thái chặn/lệnh gần nhất tùy phiên bản Redis và chế độ quan sát. Tránh dùng `MONITOR` không kiểm soát trên instance tải lớn vì lệnh có thể tạo thêm tải và làm lộ nội dung lệnh/field nhạy cảm.
+Client details may show blocking status and recent commands depending on Redis version and observability settings. Avoid running `MONITOR` unchecked on high-load instances, as it adds overhead and exposes sensitive commands/field contents.
 
-### Các chỉ số nên theo dõi
+### Metrics to Monitor
 
-| Nhóm chỉ số | Ý nghĩa vận hành |
+| Metric Group | Operational Meaning |
 |---|---|
-| Stream length/bytes | Khối lượng dữ liệu còn lưu, nguy cơ retention quá ngắn |
-| Read lag theo thời gian nghiệp vụ | Reader xử lý chậm bao nhiêu so với producer |
-| Số batch và số entry mỗi batch | Hiệu quả sử dụng COUNT và BLOCK |
-| Thời gian xử lý entry | Xác định nghẽn tại business logic hoặc hệ thống bên ngoài |
-| Số lần reconnect/timeout | Phân biệt Redis không có event với lỗi hạ tầng |
-| Số kết nối blocked | Đánh giá tải reader chờ và chi phí đánh thức producer |
-| Dead-letter/retry | Phát hiện schema lỗi hoặc side effect thất bại |
-| Cursor checkpoint age | Khả năng khôi phục trước khi dữ liệu bị trim |
+| Stream length / bytes | Retained data volume, risk of overly short retention |
+| Business-time read lag | How far behind the producer the reader is running |
+| Batch count and entries per batch | Effectiveness of `COUNT` and `BLOCK` tuning |
+| Entry processing time | Pinpoints bottlenecks in business logic or external systems |
+| Reconnect / timeout count | Distinguishes quiet Redis from infrastructure errors |
+| Blocked connection count | Assesses waiting reader load and producer wake-up cost |
+| Dead-letter / retry rate | Detects malformed schemas or failing side effects |
+| Cursor checkpoint age | Recoverability margin before data gets trimmed |
 
-Không suy ra “không có event” chỉ từ việc `XREAD BLOCK` trả nil một lần: có thể đúng là Stream im lặng, nhưng cũng có thể reader đang dùng cursor quá cao, endpoint sai hoặc chính sách dữ liệu khác với kỳ vọng.
+Do not conclude "there are no events" solely from a single `XREAD BLOCK` returning nil: the Stream may indeed be quiet, or the reader may have too high a cursor, the wrong endpoint, or unexpected data policies.
 
-## 23. Lỗi thường gặp khi dùng XREAD
+## 23. Common Errors When Using XREAD
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| `XREAD` trả nil ngay | Không có entry có ID lớn hơn cursor; không đặt BLOCK | Kiểm tra cursor, `XRANGE`, thêm `BLOCK` nếu cần chờ |
-| `XREAD BLOCK` trả nil sau vài giây | Hết thời gian BLOCK mà chưa có entry mới | Xem như timeout bình thường và tiếp tục vòng lặp |
-| `XREAD BLOCK` trả ngay dù dự kiến sẽ chờ | Có entry lịch sử sau cursor | Kiểm tra ID; dùng `$` khi thật sự chỉ muốn nghe tương lai |
-| Bỏ lỡ entry giữa các lần đọc | Dùng `$` ở mọi vòng lặp | Chỉ dùng `$` lúc khởi đầu; sau đó dùng ID cuối nhận được |
-| Đọc lại entry sau restart | Checkpoint chưa được lưu sau xử lý | Thiết kế idempotency và checkpoint bền vững |
-| Mất xử lý entry sau crash | Lưu checkpoint trước side effect | Lưu sau xử lý hoặc có transaction/idempotency |
-| Đọc một Stream mới nhưng không thấy lịch sử | Khởi tạo cursor bằng `$` | Chọn `0-0` nếu phải đọc lịch sử còn lưu |
-| Một trong hai Stream không xuất hiện trong response | Stream đó không có entry mới | Giữ nguyên cursor của Stream ấy |
-| Bỏ qua dữ liệu ở Stream chậm hơn | Dùng ID lớn nhất chung cho mọi key | Lưu cursor theo từng Stream |
-| `CROSSSLOT` | Multi-key XREAD trên các hash slot khác nhau | Dùng hash tag hoặc tách reader theo shard |
-| `WRONGTYPE` | Khóa đang là String/Hash/Set thay vì Stream | Kiểm tra `TYPE` và key naming |
-| `NOAUTH` / `NOPERM` | Kết nối chưa xác thực hoặc ACL thiếu quyền | Xem AUTH/HELLO, quyền lệnh và pattern khóa |
-| Command timeout từ Lettuce | Thời gian client ngắn hơn BLOCK hoặc lỗi kết nối | Cấu hình timeout hợp lý; phân biệt exception với nil |
-| Reader offline quá lâu, thiếu entry cũ | XTRIM/MAXLEN/MINID, DEL, TTL, eviction | Rà retention và backfill từ nguồn có thẩm quyền |
-| Hai instance cùng xử lý một entry | XREAD fan-out với cursor riêng | Dùng consumer group nếu muốn chia công việc |
-| Dữ liệu đến sai thứ tự nghiệp vụ | Giả định ID nhiều Stream là thứ tự toàn cục | Dùng sequence/version/correlation do nghiệp vụ quản lý |
+| `XREAD` returns nil immediately | No entry has ID > cursor; `BLOCK` not set | Check cursor, `XRANGE`, add `BLOCK` if waiting is desired |
+| `XREAD BLOCK` returns nil after a few seconds | `BLOCK` timeout expired without new entries | Treat as normal timeout and continue loop |
+| `XREAD BLOCK` returns immediately when expected to wait | Existing historical entries exist after cursor | Check ID; use `$` if only future events are wanted |
+| Missing entries between reads | Used `$` on every loop iteration | Use `$` only at startup; afterward use last received ID |
+| Re-reading entries after restart | Checkpoint not saved after processing | Design idempotency and durable checkpoints |
+| Lost entry processing after crash | Saved checkpoint before side effect | Save after processing or use transaction/idempotency |
+| Reading a new Stream sees no history | Initialized cursor with `$` | Use `0-0` if retained history must be read |
+| One of two Streams absent from response | That Stream has no new entries | Keep that Stream's cursor unchanged |
+| Skipping data on slower Stream | Used a single shared highest ID across all keys | Maintain separate cursors per Stream |
+| `CROSSSLOT` | Multi-key `XREAD` across different hash slots | Use hash tags or split readers by shard |
+| `WRONGTYPE` | Key holds String/Hash/Set instead of Stream | Check `TYPE` and key naming |
+| `NOAUTH` / `NOPERM` | Unauthenticated connection or missing ACL permissions | Check `AUTH`/`HELLO`, command permissions, and key patterns |
+| Command timeout from Lettuce | Client timeout shorter than `BLOCK` or connection error | Configure reasonable timeouts; distinguish exceptions from nil |
+| Reader offline too long, old entries missing | `XTRIM`/`MAXLEN`/`MINID`, `DEL`, TTL, eviction | Review retention and backfill from authoritative source |
+| Two instances process the same entry | `XREAD` fan-out with independent cursors | Use consumer groups to share work |
+| Data arrives out of business order | Assumed IDs across multiple Streams give global order | Use application-managed sequences/versions/correlation |
 
-## 24. Thực hành 1 — Đọc từ đầu và tiếp tục theo cursor
+## 24. Lab 1 — Reading from the Start and Resuming with a Cursor
 
-Trên Redis thử nghiệm, dùng một khóa lab riêng:
+On a test Redis instance, use a dedicated lab key:
 
 ~~~redis
 XADD lab:exercise:history * type created orderId 501
@@ -920,27 +920,27 @@ XADD lab:exercise:history * type confirmed orderId 501
 XADD lab:exercise:history * type shipped orderId 501
 ~~~
 
-Ghi lại ba ID được Redis trả, gọi lần lượt là `A`, `B` và `C`.
+Record the three IDs returned by Redis, calling them `A`, `B`, and `C`.
 
-Đọc hai entry đầu:
+Read the first two entries:
 
 ~~~redis
 XREAD COUNT 2 STREAMS lab:exercise:history 0-0
 ~~~
 
-Đọc tiếp từ `B` bằng cách thay placeholder:
+Continue reading from `B` by replacing the placeholder:
 
 ~~~text
 XREAD COUNT 2 STREAMS lab:exercise:history <ID-B>
 ~~~
 
-**Kỳ vọng:** lần thứ nhất trả hai entry có ID A và B; lần thứ hai trả entry C. `XREAD` không trả lại B vì ID được truyền vào là mốc loại trừ.
+**Expected:** the first read returns two entries with IDs `A` and `B`; the second read returns entry `C`. `XREAD` does not return `B` again because the passed ID is an exclusive boundary.
 
-**Tự kiểm tra:** nếu đọc tiếp từ `A` thay vì B, entry nào có thể xuất hiện lại? Đáp án: B và C vẫn lớn hơn A.
+**Self-check:** if you read from `A` instead of `B`, which entries could reappear? Answer: `B` and `C` are both still greater than `A`.
 
-## 25. Thực hành 2 — BLOCK hữu hạn và BLOCK vô hạn
+## 25. Lab 2 — Finite BLOCK and Indefinite BLOCK
 
-Mở hai terminal kết nối cùng Redis.
+Open two terminals connected to the same Redis instance.
 
 **Terminal A:**
 
@@ -948,76 +948,76 @@ Mở hai terminal kết nối cùng Redis.
 XREAD COUNT 10 BLOCK 5000 STREAMS lab:exercise:block $
 ~~~
 
-**Terminal B**, chạy ngay khi A đang chờ:
+**Terminal B**, run immediately while A is waiting:
 
 ~~~redis
 XADD lab:exercise:block * message hello source terminal-b
 ~~~
 
-**Kỳ vọng:** A nhận entry vừa được B tạo. Nếu B không ghi trước khi 5 giây kết thúc, A trả nil.
+**Expected:** A receives the entry just created by B. If B does not write before 5 seconds elapse, A returns nil.
 
-Thử lại với:
+Try again with:
 
 ~~~redis
 XREAD BLOCK 0 STREAMS lab:exercise:block $
 ~~~
 
-Đây là lệnh có thể chờ cho đến khi producer ghi một entry mới. **Không thực hiện trên kết nối đang dùng cho các công việc khác**, và cần biết cách ngắt lệnh hoặc đóng terminal.
+This command can wait until a producer writes a new entry. **Do not run on a connection shared with other tasks**, and know how to cancel the command or close the terminal.
 
-**Câu hỏi:** tại sao Redis trả ngay nếu thay `$` bằng `0-0` và Stream đã có lịch sử? Vì đã có entry với ID lớn hơn cursor.
+**Question:** why does Redis return immediately if `$` is replaced by `0-0` when the Stream already has history? Because entries already exist with IDs greater than the cursor.
 
-## 26. Thực hành 3 — Đọc chặn hai Stream
+## 26. Lab 3 — Blocking Read on Two Streams
 
-Khởi tạo:
+Initialize:
 
 ~~~redis
 XADD lab:exercise:orders * event order-created id 601
 XADD lab:exercise:payments * event payment-received id 601
 ~~~
 
-Đọc lịch sử:
+Read history:
 
 ~~~redis
 XREAD COUNT 10 STREAMS lab:exercise:orders lab:exercise:payments 0-0 0-0
 ~~~
 
-Sau đó, muốn chỉ theo dõi entry mới của cả hai:
+Next, to watch only for new entries on both:
 
 ~~~redis
 XREAD COUNT 10 BLOCK 5000 STREAMS lab:exercise:orders lab:exercise:payments $ $
 ~~~
 
-Trong terminal khác:
+In another terminal:
 
 ~~~redis
 XADD lab:exercise:payments * event payment-refunded id 601
 ~~~
 
-**Kỳ vọng:** reader có thể nhận nhóm `lab:exercise:payments` mà không có nhóm orders. Khi cập nhật cursor, chỉ thay cursor của payments; giữ nguyên cursor orders.
+**Expected:** the reader can receive the `lab:exercise:payments` group without an orders group. When updating cursors, update only the payments cursor; leave the orders cursor unchanged.
 
-**Câu hỏi:** có thể dùng ID của payment-refunded để đọc tiếp orders không? Không nên: hai Stream có ID và tiến độ độc lập.
+**Question:** can you use `payment-refunded`'s ID to continue reading `orders`? You should not: the two Streams have independent IDs and progress.
 
-## 27. Thực hành 4 — XREAD không phải hàng đợi phân chia công việc
+## 27. Lab 4 — XREAD Is Not a Work-Sharing Queue
 
-Tạo một sự kiện:
+Create an event:
 
 ~~~redis
 XADD lab:exercise:fanout * event published id 701
 ~~~
 
-Mở **hai terminal reader** và thực hiện cùng lệnh:
+Open **two reader terminals** and run the same command:
 
 ~~~redis
 XREAD STREAMS lab:exercise:fanout 0-0
 ~~~
 
-**Kỳ vọng:** cả hai terminal đều nhìn thấy cùng entry. Không có lệnh nào “giành quyền sở hữu” và loại entry khỏi Stream.
+**Expected:** both terminals see the same entry. Neither command "claims ownership" or removes the entry from the Stream.
 
-**Câu hỏi:** nếu hai worker gửi email từ cùng entry này, có thể gửi trùng không? Có. Khi cần một công việc giao cho một consumer trong một group, hãy thiết kế `XREADGROUP`, ack, retry và idempotency.
+**Question:** if two workers send emails from this same entry, can duplicate emails be sent? Yes. When each job should go to one consumer in a group, design `XREADGROUP`, ack, retry, and idempotency.
 
-## 28. Thực hành 5 — Kiểm tra giới hạn của retention
+## 28. Lab 5 — Testing Retention Limits
 
-Trên Redis lab:
+On lab Redis:
 
 ~~~redis
 XADD lab:exercise:trim * event a
@@ -1026,7 +1026,7 @@ XADD lab:exercise:trim * event c
 XRANGE lab:exercise:trim - +
 ~~~
 
-Ghi lại các ID. Tiếp đó dùng:
+Record the IDs. Next run:
 
 ~~~redis
 XTRIM lab:exercise:trim MAXLEN 1
@@ -1034,61 +1034,61 @@ XRANGE lab:exercise:trim - +
 XREAD STREAMS lab:exercise:trim 0-0
 ~~~
 
-**Kỳ vọng:** với trim **chính xác** đến 1 entry, Stream còn một entry gần nhất. `XREAD` từ `0-0` chỉ đọc dữ liệu còn lưu; không khôi phục hai entry đã trim.
+**Expected:** with **exact** trimming to 1 entry, the Stream keeps the most recent entry. `XREAD` from `0-0` reads only retained data; it does not restore the two trimmed entries.
 
-**Câu hỏi:** reader offline mà chưa đọc hai entry cũ sẽ được Redis báo “missed two entries” tự động không? Không. Cần metadata nghiệp vụ hoặc nguồn dữ liệu phục hồi khác.
+**Question:** will an offline reader that missed the two old entries automatically be told "missed two entries" by Redis? No. Business metadata or another recovery source is needed.
 
-## 29. Thực hành 6 — Thiết kế checkpoint bền vững
+## 29. Lab 6 — Designing Durable Checkpoints
 
-Cho luồng xử lý:
+Given the processing pipeline:
 
 ~~~text
-XREAD -> gọi API gửi hóa đơn -> lưu lastId
+XREAD -> call invoice-sending API -> save lastId
 ~~~
 
-Hãy phân tích ba tình huống:
+Analyze three scenarios:
 
-1. Reader chết sau khi XREAD nhưng trước khi gọi API.
-2. Reader gọi API thành công rồi chết trước khi lưu lastId.
-3. Reader lưu lastId thành công nhưng Redis Stream đã trim mất entry chưa được xử lý ở một tiến trình khác.
+1. Reader crashes after `XREAD` but before calling the API.
+2. Reader calls the API successfully, then crashes before saving `lastId`.
+3. Reader saves `lastId` successfully, but the Redis Stream already trimmed away an entry not yet processed by another pipeline.
 
-**Gợi ý đáp án:**
+**Suggested answers:**
 
-- Tình huống 1: nếu chưa lưu checkpoint, entry còn cơ hội được đọc lại.
-- Tình huống 2: entry có thể được xử lý **lần hai**; API cần idempotency key.
-- Tình huống 3: nếu checkpoint sai tiến độ hoặc retention quá ngắn, có thể mất dữ liệu; cần backfill/reconciliation theo nguồn có thẩm quyền.
+- Scenario 1: since the checkpoint was not saved, the entry still has a chance to be re-read.
+- Scenario 2: the entry may be processed **a second time**; the API needs an idempotency key.
+- Scenario 3: if the checkpoint fell behind or retention was too short, data may be missed; backfill/reconcile from the authoritative source.
 
-Thiết kế một bảng checkpoint có khóa `consumerName + streamName`, lưu ID cuối đã xử lý, thời gian cập nhật và trạng thái lỗi để hỗ trợ vận hành.
+Design a checkpoint table keyed by `consumerName + streamName`, storing the last processed ID, update timestamp, and error state to support operations.
 
-## 30. Thực hành 7 — Phân tích hệ thống Redis Cluster
+## 30. Lab 7 — Analyzing a Redis Cluster System
 
-Giả sử có hai Stream:
+Suppose there are two Streams:
 
 ~~~text
 orders:tenant-42:events
 payments:tenant-42:events
 ~~~
 
-Ứng dụng gọi:
+The application calls:
 
 ~~~text
 XREAD BLOCK 5000 STREAMS orders:tenant-42:events payments:tenant-42:events $ $
 ~~~
 
-**Hỏi:** tại sao lệnh có thể lỗi CROSSSLOT trên Redis Cluster?
+**Question:** why can this command fail with `CROSSSLOT` on Redis Cluster?
 
-**Đáp án:** tiền tố hoặc hậu tố giống nhau không bảo đảm cùng hash slot. Có thể đổi schema:
+**Answer:** matching prefixes or suffixes do not guarantee the same hash slot. You can adjust the naming schema:
 
 ~~~text
 orders:{tenant-42}:events
 payments:{tenant-42}:events
 ~~~
 
-Nếu muốn gom chúng cùng một lệnh XREAD. Sau đó phải đánh giá nguy cơ dồn tải tenant lớn vào một shard. Nếu không muốn dồn slot, tách việc đọc thành các kết nối/lời gọi theo shard.
+if you want to group them in a single `XREAD` command. Then evaluate the risk of concentrating a large tenant's load onto one shard. If you prefer not to co-locate slots, split reads into separate per-shard connections/calls.
 
-## 31. Case study — Notification và đồng bộ đơn hàng
+## 31. Case Study — Notifications and Order Synchronization
 
-Một hệ thống bán hàng có producer `order-service` và hai dịch vụ độc lập:
+A sales platform has producer `order-service` and two independent services:
 
 ~~~text
 order-service
@@ -1101,63 +1101,63 @@ order-service
           XREAD (cursor N)            XREAD (cursor A)
 ~~~
 
-Hai reader có nhiệm vụ khác nhau:
+The two readers have different duties:
 
-- Notification gửi thông báo cho người dùng khi đơn hàng thanh toán thành công.
-- Analytics tăng số liệu bán hàng theo ngày.
+- Notification sends user alerts when an order payment succeeds.
+- Analytics increments daily sales metrics.
 
-Nếu cả hai dùng XREAD với cursor riêng, mỗi dịch vụ có thể nhận cùng event và xử lý độc lập. Tuy nhiên:
+If both use `XREAD` with separate cursors, each service receives the same events and processes independently. However:
 
-1. Notification phải dùng **idempotency key** để tránh gửi trùng sau crash.
-2. Analytics phải tránh tăng counter hai lần cho cùng event.
-3. Producer cần giới hạn kích thước event và xác định schema version.
-4. Retention phải đủ dài cho dịch vụ offline lâu nhất hoặc có nguồn backfill.
-5. Nếu nhân bản thêm nhiều instance notification-service cùng thực hiện gửi thông báo, nên cân nhắc **consumer group riêng cho notification-service** để chia việc, thay vì mọi instance đọc toàn bộ sự kiện qua XREAD.
-6. Dữ liệu nghiệp vụ có thẩm quyền (trạng thái đơn hàng, giao dịch thanh toán) cần nằm ở hệ thống phù hợp; Redis Stream không tự tạo transaction giữa hai service.
+1. Notification must use an **idempotency key** to avoid sending duplicate alerts after a crash.
+2. Analytics must avoid incrementing counters twice for the same event.
+3. The producer needs to cap event size and specify a schema version.
+4. Retention must exceed the longest offline window of either service, or have a backfill source.
+5. If scaling out multiple `notification-service` instances that all send alerts, consider **a dedicated consumer group for notification-service** to split work, rather than having every instance read every event via `XREAD`.
+6. Authoritative business data (order status, payment transactions) must live in appropriate systems; Redis Streams do not create transactions across services.
 
-Đây là lý do việc chọn XREAD hay XREADGROUP phụ thuộc yêu cầu **fan-out** hoặc **work distribution**, không chỉ phụ thuộc lệnh nào có khả năng BLOCK.
+This is why choosing `XREAD` vs. `XREADGROUP` depends on **fan-out** vs. **work distribution** requirements, not merely which command supports `BLOCK`.
 
-## 32. Những nhầm lẫn thường gặp
+## 32. Common Confusions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Confusion | Accurate Understanding |
 |---|---|
-| “XREAD trả entry có ID bằng ID đã truyền.” | Nó chỉ trả entry **lớn hơn** ID đó. |
-| “`0-0` và `$` đều có nghĩa đọc từ đầu.” | `0-0` đọc lịch sử còn lưu, `$` bỏ qua lịch sử để đợi dữ liệu mới. |
-| “Luôn dùng `$` trong vòng lặp.” | Có thể bỏ lỡ entry giữa hai lần gọi; phải chuyển sang ID cuối đã nhận. |
-| “BLOCK 5000 luôn đợi 5 giây.” | Nếu có entry phù hợp ngay, trả ngay. |
-| “BLOCK 0 bảo đảm kết nối không bao giờ gián đoạn.” | Network, proxy, failover, shutdown vẫn có thể ngắt. |
-| “COUNT 10 nghĩa là chờ đủ 10 entry.” | COUNT giới hạn số trả, không bắt buộc chờ đủ. |
-| “Đọc hai Stream dùng một ID chung.” | Mỗi Stream cần cursor riêng. |
-| “XREAD nhiều Stream trộn tất cả theo thời gian toàn cục.” | Kết quả nhóm theo Stream; không có total ordering nghiệp vụ tự động. |
-| “Một entry chỉ được một XREAD client nhận.” | XREAD có thể fan-out cho nhiều reader. |
-| “Đã nhận event nghĩa là đã ack.” | XREAD thường không có PEL/XACK; ứng dụng tự quản checkpoint. |
-| “BLOCK ngăn mất entry khi reader offline.” | Retention, checkpoint, persistence và reconnect vẫn quyết định nguy cơ mất. |
-| “XADD trả ID nghĩa là mọi replica đã lưu bền.” | Xử lý lệnh khác với độ bền AOF/RDB và replication. |
-| “XREAD nhiều Stream chạy tự do trên mọi shard.” | Trong Redis Cluster phải tuân thủ ràng buộc cùng hash slot. |
-| “Redis Stream ID liên tục nên có thể cộng 1 để lấy ID tiếp.” | ID là cặp thời gian–sequence; dùng ID đã nhận, không tự tăng. |
-| “Một kết nối XREAD BLOCK vô hạn phù hợp cho mọi HTTP request.” | Có thể cạn connection và gây khó shutdown; cần bounded readers. |
+| "`XREAD` returns the entry matching the passed ID." | It returns only entries **greater than** that ID. |
+| "`0-0` and `$` both mean read from the start." | `0-0` reads retained history; `$` skips history to wait for new data. |
+| "Always use `$` in the loop." | Can miss entries between calls; must switch to the last received ID. |
+| "`BLOCK 5000` always waits 5 seconds." | If matching entries exist, it returns immediately. |
+| "`BLOCK 0` guarantees the connection never breaks." | Networks, proxies, failovers, and shutdowns can still disconnect it. |
+| "`COUNT 10` means wait until 10 entries exist." | `COUNT` caps the return size; it does not wait to fill up. |
+| "Reading two Streams uses one shared ID." | Each Stream needs its own cursor. |
+| "Multi-Stream `XREAD` merges everything in global time order." | Results are grouped by Stream; no automatic global business order exists. |
+| "An entry is received by only one `XREAD` client." | `XREAD` can fan out to multiple readers. |
+| "Receiving an event means it is acked." | `XREAD` has no PEL/`XACK`; the application manages checkpoints itself. |
+| "`BLOCK` prevents losing entries while offline." | Retention, checkpoints, persistence, and reconnects still determine loss risk. |
+| "`XADD` returning an ID means every replica persisted it." | Command execution differs from AOF/RDB durability and replication. |
+| "Multi-Stream `XREAD` runs freely across all shards." | In Redis Cluster it must obey same-hash-slot constraints. |
+| "Redis Stream IDs are sequential so you can add 1 for the next ID." | IDs are timestamp–sequence pairs; use the received ID, never increment manually. |
+| "One indefinite `XREAD BLOCK` connection per HTTP request is fine." | Can exhaust connections and complicate shutdown; use bounded readers. |
 
-## 33. Checklist trước khi đưa XREAD vào ứng dụng
+## 33. Checklist Before Using XREAD in Production
 
-- [ ] Đã xác định ứng dụng cần **đọc lịch sử**, **theo dõi tương lai** hay cả hai?
-- [ ] Cursor khởi tạo là `0-0`, ID checkpoint hay `$` có chủ đích?
-- [ ] Có tránh dùng `$` ở mọi vòng lặp sau khi bắt đầu không?
-- [ ] Nếu đọc nhiều Stream, mỗi Stream có cursor riêng và đúng thứ tự đối số không?
-- [ ] `COUNT` đã được chọn theo throughput và kích thước payload thực tế chưa?
-- [ ] `BLOCK` hữu hạn hay vô hạn; command/socket timeout và cách shutdown có phù hợp không?
-- [ ] Reader có connection dành riêng và giới hạn concurrency không?
-- [ ] Checkpoint được lưu **sau xử lý** với idempotency, hoặc đã chấp nhận semantics khác chưa?
-- [ ] Có phân biệt timeout nil, lỗi Redis, mất mạng và lỗi schema?
-- [ ] Retention có đủ cho thời gian offline và lưu lượng đỉnh của reader chậm nhất không?
-- [ ] Có quy trình phát hiện/backfill khi entry đã bị trim hoặc Stream bị xóa không?
-- [ ] Có cần consumer group, PEL, XACK, retry và phân phối công việc thay vì XREAD fan-out không?
-- [ ] Redis Cluster có ràng buộc cùng slot cho multi-key XREAD chưa?
-- [ ] Có theo dõi XLEN, backlog, read lag, reconnect, processing latency và lỗi không?
-- [ ] Có đánh giá persistence, replication, failover, ACL/TLS và nguồn dữ liệu có thẩm quyền không?
-- [ ] Các field/value của entry có schema, giới hạn kích thước, correlation ID và kiểm soát dữ liệu nhạy cảm chưa?
+- [ ] Determined whether the app needs **history reads**, **future tailing**, or both?
+- [ ] Initial cursor is intentionally `0-0`, a saved checkpoint ID, or `$`?
+- [ ] Avoided using `$` on every loop iteration after startup?
+- [ ] When reading multiple Streams, each Stream has its own cursor and correct argument order?
+- [ ] `COUNT` chosen according to actual throughput and payload sizes?
+- [ ] Finite vs. indefinite `BLOCK`, command/socket timeouts, and shutdown strategy aligned?
+- [ ] Reader has dedicated connections and bounded concurrency?
+- [ ] Checkpoints saved **after processing** with idempotency, or alternative semantics explicitly accepted?
+- [ ] Distinguished nil timeouts, Redis errors, network drops, and schema errors?
+- [ ] Retention sufficient for the slowest reader's offline window and peak traffic?
+- [ ] Detection/backfill procedure in place if entries are trimmed or the Stream is deleted?
+- [ ] Evaluated whether consumer groups, PEL, `XACK`, retries, and work distribution are needed instead of `XREAD` fan-out?
+- [ ] Same-slot constraints verified for multi-key `XREAD` on Redis Cluster?
+- [ ] Monitoring `XLEN`, backlog, read lag, reconnects, processing latency, and errors?
+- [ ] Assessed persistence, replication, failover, ACL/TLS, and authoritative data sources?
+- [ ] Entry fields/values have schemas, size limits, correlation IDs, and sensitive-data controls?
 
-## 34. Tổng kết
+## 34. Summary
 
-`XREAD` là lệnh đọc Redis Streams bằng **cursor theo ID**, có thể đọc một hoặc nhiều Stream và dùng `BLOCK` để chờ sự kiện mới. Với `COUNT`, ứng dụng giới hạn số entry trong mỗi lần lấy; với nhiều Stream, phải cung cấp danh sách key trước danh sách ID và duy trì **một cursor riêng cho từng Stream**. `0-0` dùng để đọc lịch sử còn lưu, ID cuối đã nhận dùng để tiếp tục, còn `$` chỉ phù hợp khi bắt đầu theo dõi **tương lai** và chấp nhận bỏ qua lịch sử.
+`XREAD` is a **cursor-by-ID** command for reading Redis Streams that can read from one or multiple Streams and use `BLOCK` to wait for new events. With `COUNT`, applications cap the entries fetched per call; with multiple Streams, you must supply all keys before all IDs and maintain **a separate cursor per Stream**. `0-0` reads retained history, the last received ID resumes reading, and `$` is only appropriate when starting to tail **future** events while intentionally skipping history.
 
-XREAD giúp xây dựng reader theo dõi sự kiện hiệu quả hơn polling liên tục nhưng **không tự bảo đảm ack, retry, phân chia công việc hay lưu bền**. Ứng dụng Java phải xử lý checkpoint, idempotency, timeout, kết nối blocking, retention, lỗi sau failover và ràng buộc cùng hash slot của Redis Cluster. Nếu nhiều worker cần chia việc và khôi phục entry chưa ack, hãy dùng consumer group phù hợp; nếu nhiều dịch vụ cần cùng thấy sự kiện, XREAD với cursor độc lập là mô hình dễ hiểu và hữu ích.
+`XREAD` enables event-watching readers that are far more efficient than continuous polling, but it **does not automatically provide acks, retries, work sharing, or durability**. Java applications must handle checkpoints, idempotency, timeouts, blocking connections, retention, failover errors, and Redis Cluster same-slot constraints. When multiple workers need to split tasks and recover un-acked entries, use a consumer group; when multiple independent services all need to see the events, `XREAD` with independent cursors is a clear and effective model.

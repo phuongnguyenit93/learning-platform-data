@@ -1,29 +1,29 @@
-# Cấu hình Bootstrap cho client
+# Configuring Bootstrap for Clients
 
-Trong module **`RUNTIME_NETWORK_ENGINE_NETTY`**, chúng ta học xây dựng client/server mạng bất đồng bộ bằng Netty, hiểu `EventLoop`, `Channel`, pipeline handler, codec, transport TCP/UDP; đồng thời rèn kỹ năng quản lý `ByteBuf`, reference counting, backpressure, TLS, kiểm thử `EmbeddedChannel` và tránh chặn event loop. Ở chương **Khởi tạo ứng dụng**, `Bootstrap` là điểm bắt đầu để một **client tạo và thiết lập Channel** theo cấu hình mong muốn.
+In the **`RUNTIME_NETWORK_ENGINE_NETTY`** module, we learn to build asynchronous network clients/servers with Netty, understand `EventLoop`, `Channel`, pipeline handlers, codecs, and TCP/UDP transports; and practice managing `ByteBuf`, reference counting, backpressure, TLS, testing with `EmbeddedChannel`, and avoiding blocking the event loop. In the **Application Bootstrap** chapter, `Bootstrap` is the starting point for a **client to create and set up a Channel** with the desired configuration.
 
-Một TCP client tối thiểu cần trả lời bốn câu hỏi: **EventLoop nào quản lý I/O? Dùng loại Channel nào? Dữ liệu được xử lý qua pipeline nào? Kết nối tới địa chỉ nào?** `Bootstrap` tập hợp những quyết định đó để Netty có thể tạo Channel mới và khởi động kết nối bất đồng bộ.
+A minimal TCP client must answer four questions: **Which EventLoop manages I/O? Which Channel type is used? Through which pipeline is data processed? Which address is connected to?** `Bootstrap` brings those decisions together so Netty can create a new Channel and initiate the asynchronous connection.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `Bootstrap` dành cho client/endpoint với `ServerBootstrap` dành cho TCP listener.
-2. Giải thích vai trò của `group(...)`, `channel(...)`, `handler(...)`, `option(...)`, `attr(...)`, `remoteAddress(...)` và `localAddress(...)`.
-3. Tạo TCP client dùng `NioEventLoopGroup`, `NioSocketChannel`, framing và codec UTF-8.
-4. Hiểu vòng đời `connect()`, `ChannelFuture`, `channelActive`, `closeFuture()` và thời điểm đóng `EventLoopGroup`.
-5. Cấu hình timeout kết nối, xử lý lỗi, giới hạn tải và chính sách reconnect phù hợp.
-6. Phân biệt kết nối TCP thành công với TLS handshake và với việc nhận được phản hồi nghiệp vụ.
-7. Nhận diện giới hạn của `SO_KEEPALIVE`, `TCP_NODELAY`, `AUTO_READ` và write-buffer watermark.
-8. Biết cách kiểm thử bằng `EmbeddedChannel` và integration test qua socket thật.
+1. Distinguish `Bootstrap` for a client/endpoint from `ServerBootstrap` for a TCP listener.
+2. Explain the roles of `group(...)`, `channel(...)`, `handler(...)`, `option(...)`, `attr(...)`, `remoteAddress(...)`, and `localAddress(...)`.
+3. Create a TCP client using `NioEventLoopGroup`, `NioSocketChannel`, framing, and a UTF-8 codec.
+4. Understand the lifecycle of `connect()`, `ChannelFuture`, `channelActive`, `closeFuture()`, and when to shut down the `EventLoopGroup`.
+5. Configure connection timeouts, error handling, load limits, and an appropriate reconnect policy.
+6. Distinguish a successful TCP connection from a TLS handshake and from receiving a business response.
+7. Recognize the limitations of `SO_KEEPALIVE`, `TCP_NODELAY`, `AUTO_READ`, and write-buffer watermarks.
+8. Know how to test with `EmbeddedChannel` and integration tests over real sockets.
 
-## 2. Bootstrap nằm ở đâu trong kiến trúc Netty?
+## 2. Where Does Bootstrap Fit in Netty's Architecture?
 
-`io.netty.bootstrap.Bootstrap` là lớp **cấu hình và khởi tạo Channel** cho các ứng dụng sử dụng một Channel tại mỗi lần khởi tạo, điển hình là **TCP client** hoặc **UDP endpoint**. Nó không phải một kết nối mạng đã được thiết lập, cũng không phải handler thực hiện nghiệp vụ.
+`io.netty.bootstrap.Bootstrap` is the **Channel configuration and initialization** class for applications that use one Channel per initialization, typically a **TCP client** or a **UDP endpoint**. It is neither an already-established network connection nor a handler that executes business logic.
 
 ```mermaid
 flowchart TB
-    App["Ứng dụng client"]
+    App["Client application"]
     Boot["Bootstrap<br/>group + channel + options + handler + remote"]
     EL["EventLoopGroup<br/>NioEventLoopGroup"]
     Ch["Channel<br/>NioSocketChannel"]
@@ -38,33 +38,33 @@ flowchart TB
     Ch --> OS --> Peer
 ```
 
-Khi gọi `bootstrap.connect(...)`, Netty dựa vào cấu hình để:
+When `bootstrap.connect(...)` is called, Netty uses the configuration to:
 
-1. Tạo một **Channel mới** bằng loại Channel đã chọn.
-2. Áp dụng các tùy chọn `ChannelOption` và attribute.
-3. Khởi tạo pipeline thông qua `handler(...)`.
-4. Đăng ký Channel với một EventLoop của nhóm đã cấu hình.
-5. Yêu cầu transport mở kết nối tới địa chỉ đích.
-6. Trả về `ChannelFuture` để ứng dụng quan sát kết quả, thay vì bắt thread gọi phải đợi cho toàn bộ I/O kết thúc.
+1. Create a **new Channel** of the selected Channel type.
+2. Apply `ChannelOption` settings and attributes.
+3. Initialize the pipeline via `handler(...)`.
+4. Register the Channel with an EventLoop from the configured group.
+5. Request the transport to open a connection to the target address.
+6. Return a `ChannelFuture` so the application can observe the outcome, instead of forcing the calling thread to wait for all I/O to finish.
 
-Trình tự chi tiết của các callback phụ thuộc transport và trạng thái thành công/thất bại; không nên dựa vào một thứ tự log giữa các thread không liên quan.
+The exact order of callbacks depends on the transport and on success/failure state; you should not rely on a specific log ordering across unrelated threads.
 
-### Bootstrap và ServerBootstrap khác nhau như thế nào?
+### How Do Bootstrap and ServerBootstrap Differ?
 
-| Tiêu chí | `Bootstrap` | `ServerBootstrap` |
+| Criterion | `Bootstrap` | `ServerBootstrap` |
 |---|---|---|
-| Dùng chủ yếu cho | TCP client, UDP endpoint | TCP server lắng nghe kết nối mới |
-| EventLoopGroup | Thường một nhóm `group(group)` | Thường `group(bossGroup, workerGroup)` |
-| Channel điển hình | `NioSocketChannel`, `NioDatagramChannel` | `NioServerSocketChannel` |
-| Pipeline nghiệp vụ | `handler(...)` | `childHandler(...)` cho từng accepted child |
-| Thao tác chính | `connect(...)` với TCP client; `bind(...)` tùy transport | `bind(...)` để mở listener |
-| Kết quả | Một Channel cho mỗi lần tạo/kết nối | Listener Channel, từ đó accept nhiều child Channel |
+| Primarily used for | TCP client, UDP endpoint | TCP server listening for new connections |
+| EventLoopGroup | Usually one group `group(group)` | Usually `group(bossGroup, workerGroup)` |
+| Typical Channel | `NioSocketChannel`, `NioDatagramChannel` | `NioServerSocketChannel` |
+| Business pipeline | `handler(...)` | `childHandler(...)` for each accepted child |
+| Primary operation | `connect(...)` for TCP client; `bind(...)` depending on transport | `bind(...)` to open the listener |
+| Result | One Channel per creation/connection | Listener Channel, from which multiple child Channels are accepted |
 
-Đừng dùng `ServerBootstrap` để tạo một TCP client thông thường. Ngược lại, đừng chọn `NioServerSocketChannel` làm Channel của `Bootstrap` khi cần kết nối tới server.
+Do not use `ServerBootstrap` to create a standard TCP client. Conversely, do not choose `NioServerSocketChannel` as the Channel of a `Bootstrap` when you need to connect to a server.
 
-## 3. Các bước cấu hình một TCP client
+## 3. Steps to Configure a TCP Client
 
-Cấu hình khung tối thiểu:
+Minimal configuration skeleton:
 
 ```java
 EventLoopGroup group = new NioEventLoopGroup(1);
@@ -80,50 +80,50 @@ Bootstrap bootstrap = new Bootstrap()
     })
     .remoteAddress("127.0.0.1", 8080);
 
-// MyClientHandler là handler do ứng dụng tự triển khai.
+// MyClientHandler is an application-implemented handler.
 ChannelFuture connectFuture = bootstrap.connect();
 ```
 
-Đây là **trích đoạn cấu hình**; trong chương trình hoàn chỉnh phải import các lớp liên quan, định nghĩa `MyClientHandler`, xử lý lỗi kết nối, đóng Channel và shutdown `group`.
+This is a **configuration snippet**; in a complete program you must import the relevant classes, define `MyClientHandler`, handle connection errors, close the Channel, and shut down `group`.
 
-Các thành phần quan trọng:
+Key components:
 
-| API | Mục đích | Điều cần lưu ý |
+| API | Purpose | Important Notes |
 |---|---|---|
-| `group(EventLoopGroup)` | Chọn nhóm điều phối I/O và task | Phải tồn tại khi Channel hoạt động; cần shutdown có kiểm soát |
-| `channel(ChannelClass)` | Chọn hiện thực transport | `NioSocketChannel` đi với nhóm NIO |
-| `handler(ChannelHandler)` | Khởi tạo pipeline của Channel mới | Handler có state nên tạo riêng từng kết nối |
-| `option(ChannelOption, value)` | Cấu hình tham số trên Channel mới | Loại Channel/OS có thể không hỗ trợ mọi option |
-| `attr(AttributeKey, value)` | Gắn metadata ứng dụng theo Channel | Không phải TCP socket option và không tự đồng bộ state |
-| `remoteAddress(host, port)` | Đặt địa chỉ đích mặc định | Có thể thay bằng tham số trực tiếp của `connect(...)` |
-| `localAddress(host, port)` | Đặt endpoint nguồn được yêu cầu | Thường không cần; có thể gây lỗi nếu IP/port local không hợp lệ |
-| `resolver(...)` | Chọn cách phân giải địa chỉ chưa resolved | Cần cân nhắc DNS/timeout và cách thực thi |
-| `connect(...)` | Khởi tạo quá trình kết nối | Trả `ChannelFuture`, không chờ đồng bộ theo mặc định |
+| `group(EventLoopGroup)` | Selects the I/O and task coordinator group | Must stay alive while the Channel is active; requires controlled shutdown |
+| `channel(ChannelClass)` | Selects the transport implementation | `NioSocketChannel` pairs with the NIO group |
+| `handler(ChannelHandler)` | Initializes the new Channel's pipeline | Stateful handlers should be created per connection |
+| `option(ChannelOption, value)` | Configures parameters on the new Channel | Channel/OS may not support every option |
+| `attr(AttributeKey, value)` | Attaches application metadata per Channel | Not a TCP socket option and does not automatically synchronize state |
+| `remoteAddress(host, port)` | Sets the default target address | Can be overridden by passing the address directly to `connect(...)` |
+| `localAddress(host, port)` | Sets the requested source endpoint | Usually unnecessary; may fail if the local IP/port is invalid |
+| `resolver(...)` | Chooses how unresolved addresses are resolved | Must account for DNS/timeouts and execution behavior |
+| `connect(...)` | Initiates the connection process | Returns `ChannelFuture`, does not block synchronously by default |
 
-### `group(...)`: chọn bộ điều phối I/O
+### `group(...)`: Selecting the I/O Dispatcher
 
-Với Java NIO transport:
+With the Java NIO transport:
 
 ```java
 EventLoopGroup group = new NioEventLoopGroup();
 bootstrap.group(group);
 ```
 
-`NioEventLoopGroup` chứa một tập các EventLoop, có thể phục vụ **nhiều TCP Channel**. Một EventLoop có thể xử lý nhiều connection, không phải mỗi connection cần một Java thread. `new NioEventLoopGroup(1)` là lựa chọn gọn cho demo; hệ thống thật chọn số EventLoop theo CPU và đặc điểm tải, không suy rằng nhiều thread hơn luôn nhanh hơn.
+`NioEventLoopGroup` contains a set of EventLoops that can serve **multiple TCP Channels**. A single EventLoop can handle many connections—you do not need one Java thread per connection. `new NioEventLoopGroup(1)` is a compact choice for demos; real systems choose the EventLoop count based on CPU and workload characteristics, without assuming more threads is always faster.
 
-**Quyền sở hữu lifecycle:** nhóm EventLoop thường tồn tại bằng hoặc dài hơn các Channel dùng nó. Không shutdown nhóm ngay sau khi gọi `connect()` nếu ứng dụng vẫn cần kết nối hoạt động.
+**Lifecycle ownership:** The EventLoop group typically lives at least as long as the Channels using it. Do not shut down the group immediately after calling `connect()` if the application still needs the connection to remain active.
 
-### `channel(...)`: ghép đúng transport
+### `channel(...)`: Matching the Right Transport
 
 ```java
 bootstrap.channel(NioSocketChannel.class);
 ```
 
-Với TCP client NIO, `NioSocketChannel` là hiện thực phù hợp. Nếu chuyển sang native epoll/kqueue, cần chuyển **cả loại Channel và EventLoopGroup** sang cùng transport, đồng thời bảo đảm dependency và môi trường hỗ trợ. Ghép EventLoopGroup NIO với native Channel là sai cấu hình.
+For an NIO TCP client, `NioSocketChannel` is the appropriate implementation. If switching to native epoll/kqueue, you must switch **both the Channel type and the EventLoopGroup** to the same transport, while ensuring dependencies and environment support are in place. Pairing an NIO EventLoopGroup with a native Channel is a misconfiguration.
 
-### `handler(...)`: tạo pipeline cho từng kết nối
+### `handler(...)`: Building the Pipeline for Each Connection
 
-`handler(...)` gắn một handler để cấu hình/đón sự kiện trên Channel mới. Cách thường dùng là `ChannelInitializer`:
+`handler(...)` attaches a handler to configure or receive events on the new Channel. The common approach is `ChannelInitializer`:
 
 ```java
 bootstrap.handler(new ChannelInitializer<SocketChannel>() {
@@ -138,25 +138,25 @@ bootstrap.handler(new ChannelInitializer<SocketChannel>() {
 });
 ```
 
-Các import tương ứng: `ChannelInitializer`, `SocketChannel`, `LineBasedFrameDecoder`, `StringDecoder`, `StringEncoder` và `StandardCharsets`; `ClientBusinessHandler` là handler của ứng dụng.
+Corresponding imports: `ChannelInitializer`, `SocketChannel`, `LineBasedFrameDecoder`, `StringDecoder`, `StringEncoder`, and `StandardCharsets`; `ClientBusinessHandler` is the application handler.
 
-Một instance `Bootstrap` có thể được dùng để khởi tạo **nhiều kết nối theo thời gian**. Vì vậy, không nên đưa một handler có state thay đổi theo connection vào pipeline của mọi Channel mà không kiểm soát việc chia sẻ. Trong `initChannel`, tạo **handler riêng cho mỗi Channel**, hoặc dùng handler `@Sharable` chỉ khi thực sự an toàn.
+A single `Bootstrap` instance can be used to initiate **multiple connections over time**. Therefore, you should not put a handler with per-connection mutable state into every Channel's pipeline without controlling sharing. Inside `initChannel`, create a **separate handler for each Channel**, or use a `@Sharable` handler only when it is genuinely safe.
 
-## 4. Option và attr: cấu hình transport khác metadata nghiệp vụ
+## 4. `option` and `attr`: Transport Configuration vs. Business Metadata
 
-`Bootstrap.option(...)` đặt option áp dụng cho những Channel client mới được tạo. Một số tùy chọn thực tế:
+`Bootstrap.option(...)` sets options applied to newly created client Channels. Practical options include:
 
-| Option | Mục đích | Những giới hạn cần nhớ |
+| Option | Purpose | Limitations to Remember |
 |---|---|---|
-| `CONNECT_TIMEOUT_MILLIS` | Giới hạn thời gian Netty chờ thiết lập TCP connection | Không phải timeout chờ server trả lời hoặc TLS handshake |
-| `TCP_NODELAY` | Điều chỉnh việc sử dụng thuật toán Nagle trên TCP | Không bảo đảm latency cố định; chỉ có ý nghĩa với TCP |
-| `SO_KEEPALIVE` | Bật TCP keepalive theo hệ điều hành | Mốc thời gian probe phụ thuộc OS; không thay heartbeat/idle timeout ứng dụng |
-| `SO_RCVBUF` | Gợi ý kích thước receive socket buffer | Hệ điều hành có thể điều chỉnh/giới hạn giá trị |
-| `SO_SNDBUF` | Gợi ý kích thước send socket buffer | Khác với Netty outbound write buffer |
-| `AUTO_READ` | Bật/tắt việc Netty chủ động đọc inbound | Tắt cần có logic gọi `read()` hoặc bật lại; dễ khiến client ngừng nhận |
-| `WRITE_BUFFER_WATER_MARK` | Cấu hình ngưỡng low/high cho pending outbound write | Là tín hiệu backpressure, không phải giới hạn bộ nhớ cứng |
+| `CONNECT_TIMEOUT_MILLIS` | Limits how long Netty waits to establish the TCP connection | Not a timeout for server reply or TLS handshake |
+| `TCP_NODELAY` | Controls use of Nagle's algorithm on TCP | Does not guarantee fixed latency; only meaningful for TCP |
+| `SO_KEEPALIVE` | Enables OS-level TCP keepalive | Probe intervals depend on the OS; does not replace application heartbeat/idle timeout |
+| `SO_RCVBUF` | Hints the receive socket buffer size | The OS may adjust or cap the value |
+| `SO_SNDBUF` | Hints the send socket buffer size | Distinct from Netty's outbound write buffer |
+| `AUTO_READ` | Enables/disables Netty proactively reading inbound data | Disabling requires logic to call `read()` or re-enable; easy to stall the client |
+| `WRITE_BUFFER_WATER_MARK` | Configures low/high thresholds for pending outbound writes | A backpressure signal, not a hard memory cap |
 
-Ví dụ:
+Example:
 
 ```java
 bootstrap
@@ -169,11 +169,11 @@ bootstrap
     );
 ```
 
-Tùy chọn được kiểm tra/áp dụng theo hiện thực Channel và transport; đừng giả định mọi option đều được hỗ trợ trên UDP hoặc mọi OS. Khi cần chẩn đoán, kiểm tra kết quả cấu hình và log của Netty thay vì chỉ dựa vào việc lời gọi `option(...)` không ném lỗi.
+Options are validated/applied by the Channel and transport implementation; do not assume every option is supported on UDP or on every OS. When diagnosing issues, verify the configured result and Netty logs rather than relying solely on `option(...)` not throwing an error.
 
-### `attr(...)` dùng cho trạng thái liên quan một Channel
+### `attr(...)` for Per-Channel State
 
-`AttributeKey<T>` cho phép lưu metadata gắn với một Channel, như mã client hoặc cấu hình logic của phiên:
+`AttributeKey<T>` lets you store metadata attached to a Channel, such as a client identifier or logical session configuration:
 
 ```java
 AttributeKey<String> labelKey =
@@ -181,56 +181,56 @@ AttributeKey<String> labelKey =
 
 bootstrap.attr(labelKey, "client-demo");
 
-// Sau khi Channel được tạo:
+// After the Channel is created:
 String label = channel.attr(labelKey).get();
 ```
 
-`attr` **không cấu hình kernel TCP**. Attribute phù hợp với dữ liệu nhỏ có vòng đời theo Channel; không nên dùng để giữ một hàng đợi vô hạn hoặc chia sẻ state nhiều luồng mà không có quy tắc sở hữu. Đặt tên `AttributeKey` nhất quán trong ứng dụng để tránh nhầm type hoặc trùng ý nghĩa.
+`attr` **does not configure the TCP kernel**. Attributes are suited for small data tied to the Channel's lifecycle; do not use them to hold an unbounded queue or share state across multiple threads without ownership rules. Name `AttributeKey` consistently across the application to avoid type mismatches or name collisions.
 
-## 5. Remote address, local address và DNS
+## 5. Remote Address, Local Address, and DNS
 
-Với TCP client, địa chỉ quan trọng nhất là **remote endpoint**, ví dụ `127.0.0.1:8080`. Có hai cách viết tương đương về ý định:
+For a TCP client, the most important address is the **remote endpoint**, for example `127.0.0.1:8080`. There are two equivalent ways to express the intent:
 
 ```java
-// Cách 1: Đặt mặc định trên Bootstrap rồi connect().
+// Option 1: Set a default on Bootstrap then call connect().
 bootstrap.remoteAddress("127.0.0.1", 8080);
 ChannelFuture connectionA = bootstrap.connect();
 
-// Cách 2: Truyền địa chỉ trực tiếp vào connect().
+// Option 2: Pass the address directly to connect().
 ChannelFuture connectionB = bootstrap.connect("127.0.0.1", 8080);
 ```
 
-Hai lệnh `connect` ở đây là **hai kết nối riêng nếu đều được gọi**; khi thực hành hãy chọn một cách phù hợp. Địa chỉ chuyển trực tiếp vào `connect(...)` được dùng cho lần gọi đó.
+These two `connect` calls create **two separate connections if both are invoked**; in practice, pick the appropriate approach. An address passed directly to `connect(...)` is used for that call.
 
-`Bootstrap.localAddress(...)` là tùy chọn:
+`Bootstrap.localAddress(...)` is optional:
 
 ```java
 bootstrap.localAddress("192.168.1.20", 0);
 ```
 
-Ý nghĩa: yêu cầu sử dụng một IP local cụ thể và để hệ điều hành tự chọn port nguồn. Địa chỉ `192.168.1.20` là **ví dụ**; nó phải thực sự hợp lệ trên máy/network namespace đang chạy client. Đa số TCP client không cần đặt local address: routing và hệ điều hành sẽ chọn local IP/ephemeral port thích hợp.
+Meaning: requests using a specific local IP and lets the OS pick an ephemeral source port. The address `192.168.1.20` is an **example**; it must actually be valid on the host/network namespace running the client. Most TCP clients do not need to set a local address: routing and the OS will select an appropriate local IP and ephemeral port.
 
-| Khái niệm | Phía client TCP | Phía server TCP accepted child |
+| Concept | TCP Client Side | Server TCP Accepted Child Side |
 |---|---|---|
-| `localAddress()` | Endpoint nguồn mà client dùng sau khi connect | Endpoint server nhận kết nối |
-| `remoteAddress()` | Endpoint server mà client kết nối tới | Endpoint client mà server nhìn thấy |
-| `parent()` | Thường `null` | Trỏ đến listening server Channel |
+| `localAddress()` | Source endpoint the client uses after connect | Server endpoint that accepted the connection |
+| `remoteAddress()` | Server endpoint the client connects to | Client endpoint as seen by the server |
+| `parent()` | Usually `null` | Points to the listening server Channel |
 
-Nếu server nằm sau NAT, proxy hoặc load balancer, hai phía có thể nhìn thấy địa chỉ/cổng đã được dịch khác nhau. `remoteAddress()` phản ánh peer của socket hiện tại, không nhất thiết là danh tính người dùng cuối.
+If the server sits behind NAT, a proxy, or a load balancer, the two sides may observe translated addresses/ports. `remoteAddress()` reflects the peer of the current socket, not necessarily the end-user's original identity.
 
-### `localhost`, IPv4, IPv6 và phân giải hostname
+### `localhost`, IPv4, IPv6, and Hostname Resolution
 
-- `127.0.0.1` là IPv4 loopback; `::1` là IPv6 loopback. Chúng thường chỉ truy cập được trong **cùng network namespace**, chẳng hạn cùng máy hoặc cùng container tương ứng.
-- `localhost` có thể phân giải thành IPv4 hoặc IPv6 tùy môi trường; test nên dùng IP family cụ thể nếu muốn kết quả xác định.
-- `0.0.0.0` hoặc `::` dùng chủ yếu làm **địa chỉ bind wildcard**; không phải tên đích thông thường để client kết nối.
-- Hostname thực như `api.example.test` cần được phân giải thành IP. `CONNECT_TIMEOUT_MILLIS` không phải một ngân sách bao trùm chắc chắn mọi bước DNS, TLS và request/response; ứng dụng nên thiết kế deadline tổng nếu cần.
-- Netty có các resolver phù hợp từng nhu cầu, bao gồm những giải pháp DNS bất đồng bộ. Khi yêu cầu không chặn EventLoop, cần kiểm tra `resolver(...)`, cơ chế cache, timeout và hành vi khi DNS lỗi.
+- `127.0.0.1` is IPv4 loopback; `::1` is IPv6 loopback. They are usually reachable only within the **same network namespace**, such as the same host or the same container.
+- `localhost` may resolve to IPv4 or IPv6 depending on the environment; tests should use an explicit IP family when deterministic behavior is needed.
+- `0.0.0.0` or `::` is used mainly as a **wildcard bind address**; it is not a normal destination address for a client to connect to.
+- Real hostnames such as `api.example.test` must be resolved to an IP. `CONNECT_TIMEOUT_MILLIS` is not a guaranteed budget covering all DNS, TLS, and request/response steps; applications should design an overall deadline if needed.
+- Netty provides resolvers suited to different needs, including asynchronous DNS solutions. When the EventLoop must not be blocked, check `resolver(...)`, caching, timeouts, and behavior on DNS failure.
 
-**Một TCP Channel đã kết nối chỉ tới một remote endpoint trong một thời điểm.** Nếu hostname trả nhiều IP và cần thử nhiều địa chỉ, failover hay load balancing, ứng dụng phải định nghĩa chính sách riêng (hoặc sử dụng thư viện client có hỗ trợ tương ứng).
+**A connected TCP Channel points to only one remote endpoint at a time.** If a hostname returns multiple IPs and you need to try multiple addresses, failover, or load balancing, the application must define its own policy (or use a client library with built-in support).
 
-## 6. Hiểu đúng vòng đời connect và ChannelFuture
+## 6. Understanding the Connect Lifecycle and ChannelFuture Correctly
 
-`bootstrap.connect(...)` khởi tạo việc kết nối và **trả về ngay một `ChannelFuture`** theo mô hình Netty. Khi future hoàn tất, hãy kiểm tra:
+`bootstrap.connect(...)` initiates connection establishment and **immediately returns a `ChannelFuture`** per Netty's asynchronous model. When the future completes, inspect it:
 
 ```java
 ChannelFuture future = bootstrap.connect("127.0.0.1", 8080);
@@ -245,11 +245,11 @@ future.addListener((ChannelFutureListener) result -> {
 });
 ```
 
-Trong ví dụ này, `bootstrap` đã được cấu hình đủ `group`, `channel` và `handler`.
+In this example, `bootstrap` is already configured with `group`, `channel`, and `handler`.
 
-**`isSuccess()` và `cause()`** xác định kết quả của lần kết nối; nếu lỗi, ứng dụng phải quyết định dừng, báo lỗi hay thử lại. `connect()` không có nghĩa connection đã active ngay khi hàm trả về.
+**`isSuccess()` and `cause()`** determine the outcome of the connection attempt; on failure, the application must decide whether to stop, report an error, or retry. Returning from `connect()` does not mean the connection is already active.
 
-### Thứ tự và ý nghĩa của các mốc
+### Order and Meaning of Milestones
 
 ```mermaid
 sequenceDiagram
@@ -259,45 +259,45 @@ sequenceDiagram
     participant Sock as TCP transport
     participant Peer as Server
     App->>Boot: connect(remote)
-    Boot->>Loop: tạo & register Channel
+    Boot->>Loop: create & register Channel
     Loop->>Sock: non-blocking connect
     Boot-->>App: ChannelFuture
     Sock->>Peer: TCP handshake
-    Peer-->>Sock: kết nối được thiết lập
+    Peer-->>Sock: connection established
     Sock-->>Loop: connect complete
     Loop-->>App: channelActive / future success
     App->>Loop: writeAndFlush(message)
-    Loop->>Sock: flush dữ liệu khi có thể
+    Loop->>Sock: flush data when possible
 ```
 
-Đây là **sơ đồ khái niệm**, không phải thứ tự callback tuyệt đối cho mọi transport hay mọi lỗi. Đặc biệt, logic trong `channelActive` và listener của connect future đều chạy quanh thời điểm kết nối thành công; **đừng phụ thuộc vào thứ tự log giữa các callback nếu giao thức của bạn chưa định nghĩa rõ**.
+This is a **conceptual diagram**, not a guaranteed strict callback order across every transport or failure path. In particular, logic in `channelActive` and a connect future listener both run around the time the connection succeeds; **do not depend on log ordering between callbacks if your protocol does not explicitly define it**.
 
-| Mốc | Chứng minh | Chưa chứng minh |
+| Milestone | Proves | Does Not Yet Prove |
 |---|---|---|
-| `connectFuture.isSuccess()` | TCP connect đã thành công theo transport | TLS handshake thành công hoặc server xử lý nghiệp vụ |
-| `channelActive(...)` | Channel đã active theo transport | Peer đủ nhanh, có dữ liệu hoặc đã xác thực |
-| `writeFuture.isSuccess()` | Netty hoàn thành thao tác ghi theo transport | Peer đã đọc, decode hay commit dữ liệu |
-| `channelRead(...)` nhận phản hồi | Có bytes/message inbound đến pipeline | Phản hồi hợp lệ nếu chưa validate giao thức |
-| `closeFuture()` hoàn tất | Channel đã đóng | Server đã nhận và lưu trữ mọi thông điệp trước khi đóng |
+| `connectFuture.isSuccess()` | TCP connect succeeded at the transport layer | TLS handshake succeeded or server processed business logic |
+| `channelActive(...)` | Channel is active at the transport layer | Peer is responsive enough, has data, or is authenticated |
+| `writeFuture.isSuccess()` | Netty completed the write operation at the transport layer | Peer read, decoded, or committed the data |
+| `channelRead(...)` receives reply | Inbound bytes/message reached the pipeline | Reply is valid if protocol validation hasn't run yet |
+| `closeFuture()` completes | Channel has closed | Server received and persisted every message before closing |
 
-### Khi nào dùng `sync()`?
+### When to Use `sync()`?
 
-`connectFuture.sync()` **chặn thread gọi** cho tới khi future hoàn tất và báo lỗi bằng exception nếu cần. Cách này thích hợp trong ví dụ đơn giản khi gọi từ **`main` hoặc luồng quản lý riêng**, không phải callback EventLoop.
+`connectFuture.sync()` **blocks the calling thread** until the future completes and rethrows any exception if needed. This is suitable in simple examples when called from **`main` or a dedicated management thread**, never inside an EventLoop callback.
 
-Trong `channelActive`, `channelRead`, `channelWritabilityChanged` và callback chạy trên EventLoop, dùng `addListener(...)` hoặc luồng điều khiển bất đồng bộ. Gọi `sync()`/`await()` trên future chưa hoàn thành trong chính EventLoop có thể làm tắc xử lý, thậm chí gây deadlock.
+In `channelActive`, `channelRead`, `channelWritabilityChanged`, and callbacks running on an EventLoop, use `addListener(...)` or asynchronous control flow. Calling `sync()`/`await()` on an incomplete future inside its own EventLoop can stall processing or even cause a deadlock.
 
-## 7. Ví dụ đầy đủ: Bootstrap TCP client gửi request và nhận phản hồi
+## 7. Complete Example: Bootstrap TCP Client Sending a Request and Receiving a Reply
 
-Ứng dụng dưới đây sử dụng API **Netty 4.1.x** và giao thức thử nghiệm đơn giản: một dòng UTF-8 có ký tự kết thúc `\n`. Client:
+The application below uses **Netty 4.1.x** APIs and a simple test protocol: one UTF-8 line terminated by `\n`. The client:
 
-1. Tạo một `NioEventLoopGroup`, cấu hình `NioSocketChannel`.
-2. Cấu hình connect timeout, TCP_NODELAY, SO_KEEPALIVE và watermark.
-3. Khởi tạo `ChannelPipeline` với `LineBasedFrameDecoder`, `StringDecoder` và `StringEncoder`.
-4. Kết nối đến `127.0.0.1:8080`.
-5. Khi Channel active, gửi `ping\n`, đợi phản hồi tối đa 10 giây.
-6. Khi nhận một dòng phản hồi, in dữ liệu và đóng kết nối; dọn EventLoopGroup trong `finally`.
+1. Creates a `NioEventLoopGroup` and configures `NioSocketChannel`.
+2. Configures connect timeout, `TCP_NODELAY`, `SO_KEEPALIVE`, and watermarks.
+3. Initializes `ChannelPipeline` with `LineBasedFrameDecoder`, `StringDecoder`, and `StringEncoder`.
+4. Connects to `127.0.0.1:8080`.
+5. When the Channel becomes active, sends `ping\n` and waits up to 10 seconds for a response.
+6. Upon receiving a response line, prints the data and closes the connection; cleans up `EventLoopGroup` in `finally`.
 
-Lưu mã sau vào `BootstrapTcpClientDemo.java` của một dự án có dependency Netty:
+Save the following code as `BootstrapTcpClientDemo.java` in a project with the Netty dependency:
 
 ```java
 import io.netty.bootstrap.Bootstrap;
@@ -354,7 +354,7 @@ public final class BootstrapTcpClientDemo {
                     }
                 });
 
-            // Chỉ chờ đồng bộ trong thread main của demo.
+            // Only wait synchronously on the demo's main thread.
             ChannelFuture connect = bootstrap.connect().sync();
             Channel channel = connect.channel();
 
@@ -363,10 +363,10 @@ public final class BootstrapTcpClientDemo {
                 ", remote=" + channel.remoteAddress()
             );
 
-            // Handler đóng Channel khi nhận reply hoặc hết thời gian.
+            // Handler closes the Channel upon receiving reply or timeout.
             channel.closeFuture().sync();
         } finally {
-            // Không shutdown EventLoopGroup khi Channel còn cần hoạt động.
+            // Do not shut down EventLoopGroup while the Channel still needs to run.
             group.shutdownGracefully().syncUninterruptibly();
         }
     }
@@ -378,13 +378,13 @@ public final class BootstrapTcpClientDemo {
 
         @Override
         public void channelActive(ChannelHandlerContext ctx) {
-            // Timeout phản hồi, KHÁC với connect timeout.
+            // Response timeout, DIFFERENT from connect timeout.
             responseTimeout = ctx.executor().schedule(() -> {
                 System.err.println("Timed out waiting for reply");
                 ctx.close();
             }, 10, TimeUnit.SECONDS);
 
-            // LineBasedFrameDecoder cần dấu kết thúc dòng từ peer.
+            // LineBasedFrameDecoder expects a line delimiter from the peer.
             ctx.writeAndFlush("ping\n")
                 .addListener((ChannelFutureListener) future -> {
                     if (!future.isSuccess()) {
@@ -401,7 +401,7 @@ public final class BootstrapTcpClientDemo {
         protected void channelRead0(ChannelHandlerContext ctx,
                                     String response) {
             System.out.println("Reply: " + response);
-            ctx.close(); // Đóng sau một phản hồi trong demo.
+            ctx.close(); // Close after one response in the demo.
         }
 
         @Override
@@ -423,20 +423,20 @@ public final class BootstrapTcpClientDemo {
 }
 ```
 
-**Điểm cần đọc trong mã:**
+**Key points to note in the code:**
 
-- `connect().sync()` chỉ đặt tại `main`; nếu kết nối lỗi, exception được ném ra và `finally` vẫn shutdown nhóm EventLoop.
-- `ReplyHandler` được tạo mới trong `initChannel`, nên `responseTimeout` thuộc riêng Channel đó.
-- `channelActive` gửi request ngay khi TCP Channel active. Nếu thêm TLS, phải điều chỉnh thời điểm gửi theo handshake và yêu cầu của giao thức.
-- `LineBasedFrameDecoder` khôi phục một dòng dù TCP chia/gộp các lần nhận bytes. `StringDecoder` chuyển frame thành `String`; `StringEncoder` chuyển chuỗi outbound thành bytes.
-- `ctx.writeAndFlush("ping\n")` đi ngược pipeline qua `StringEncoder` vì encoder đứng **trước** `ReplyHandler`.
-- Timeout phản hồi dùng `ctx.executor().schedule(...)`, không dùng `Thread.sleep(...)` trong EventLoop.
-- `SimpleChannelInboundHandler<String>` nhận message dạng String; không cần tự quản lý `ByteBuf` tại handler này vì decoder đã xử lý lớp byte.
-- Watermark chỉ cung cấp tín hiệu backpressure; ví dụ gửi một request nhỏ nên chưa cần producer có cơ chế pause/resume.
+- `connect().sync()` is only placed in `main`; if the connection fails, an exception is thrown and `finally` still shuts down the EventLoop group.
+- `ReplyHandler` is newly created in `initChannel`, so `responseTimeout` belongs exclusively to that Channel.
+- `channelActive` sends the request as soon as the TCP Channel becomes active. If TLS is added, the send timing must be adjusted according to the handshake and protocol requirements.
+- `LineBasedFrameDecoder` reassembles a line even if TCP splits or coalesces byte reads. `StringDecoder` converts the frame to `String`; `StringEncoder` converts outbound strings to bytes.
+- `ctx.writeAndFlush("ping\n")` travels backward up the pipeline through `StringEncoder` because the encoder is placed **before** `ReplyHandler`.
+- The response timeout uses `ctx.executor().schedule(...)`, not `Thread.sleep(...)` on the EventLoop.
+- `SimpleChannelInboundHandler<String>` receives `String` messages; there is no need to manually manage `ByteBuf` in this handler because the decoder already handles the byte layer.
+- Watermarks only provide a backpressure signal; this example sends a single small request so it does not yet need a producer with pause/resume logic.
 
-### Bài test tự chứa: server Echo tối giản
+### Self-Contained Test Fixture: Minimal Echo Server
 
-Để chạy demo mà không cần dịch vụ bên ngoài, có thể mở một server Netty nhỏ trong **tiến trình riêng**. Lưu thành `BootstrapEchoFixture.java`:
+To run the demo without an external service, you can start a small Netty server in a **separate process**. Save as `BootstrapEchoFixture.java`:
 
 ```java
 import io.netty.bootstrap.ServerBootstrap;
@@ -510,33 +510,33 @@ public final class BootstrapEchoFixture {
 }
 ```
 
-Chạy `BootstrapEchoFixture` trước, sau đó chạy `BootstrapTcpClientDemo`. Một đầu ra **minh họa** của client:
+Run `BootstrapEchoFixture` first, then run `BootstrapTcpClientDemo`. An **illustrative** output from the client:
 
 ```text
 Connected: local=/127.0.0.1:53000, remote=/127.0.0.1:8080
 Reply: echo: ping
 ```
 
-Port local `53000` do hệ điều hành cấp trong ví dụ, có thể thay đổi ở mỗi lần chạy. Server sẽ tiếp tục lắng nghe cho đến khi được dừng. Đoạn code fixture chỉ phục vụ học tập trên loopback; chưa cấu hình TLS, auth, quotas hoặc graceful shutdown theo tín hiệu dừng.
+Local port `53000` is OS-assigned in the example and may vary on each run. The server keeps listening until stopped. This fixture code is for local loopback learning only; it does not configure TLS, auth, quotas, or graceful shutdown on stop signals.
 
-## 8. Đọc chiều outbound đúng với vị trí handler
+## 8. Reading Outbound Direction Correctly Relative to Handler Position
 
-Trong Netty, các handler nằm trong `ChannelPipeline` theo thứ tự khai báo. Với pipeline của demo:
+In Netty, handlers sit in `ChannelPipeline` in declaration order. For the demo's pipeline:
 
 ```text
-Inbound (bytes từ socket):
+Inbound (bytes from socket):
 HEAD -> LineBasedFrameDecoder -> StringDecoder -> StringEncoder
      -> ReplyHandler -> TAIL
 
-Outbound từ ReplyHandler:
+Outbound from ReplyHandler:
 ReplyHandler -> StringEncoder -> ... -> HEAD -> socket
 ```
 
-`StringEncoder` là outbound handler; nó được bỏ qua ở đường inbound, còn `LineBasedFrameDecoder`/`StringDecoder` là inbound handlers.
+`StringEncoder` is an outbound handler; it is skipped on the inbound path, whereas `LineBasedFrameDecoder`/`StringDecoder` are inbound handlers.
 
-**`channel.writeAndFlush(msg)`** bắt đầu outbound từ **đuôi pipeline**, trong khi **`ctx.writeAndFlush(msg)`** bắt đầu từ **context đang gọi**. Nếu đặt encoder **sau** handler nghiệp vụ rồi gọi `ctx.writeAndFlush(String)`, outbound có thể không đi qua encoder, dẫn đến lỗi kiểu message hoặc không gửi được.
+**`channel.writeAndFlush(msg)`** starts outbound propagation from the **tail of the pipeline**, while **`ctx.writeAndFlush(msg)`** starts from the **calling context**. If you place an encoder **after** the business handler and call `ctx.writeAndFlush(String)`, outbound may bypass the encoder, resulting in a message type error or a send failure.
 
-Một cách bố trí dễ kiểm soát:
+An easy-to-reason-about layout:
 
 ```java
 ch.pipeline()
@@ -546,43 +546,43 @@ ch.pipeline()
     .addLast(new ReplyHandler());
 ```
 
-Đừng nhầm `write` và `flush`: `write(msg)` đưa message vào outbound pipeline, còn `flush()` yêu cầu transport đẩy các write đang chờ theo khả năng hiện tại. `writeAndFlush(msg)` là tiện ích kết hợp. Ghi thành công **không đồng nghĩa** server đã xử lý yêu cầu nghiệp vụ; cần ACK tầng ứng dụng nếu nghiệp vụ yêu cầu xác nhận.
+Do not confuse `write` and `flush`: `write(msg)` puts the message into the outbound pipeline, whereas `flush()` asks the transport to push pending writes as currently possible. `writeAndFlush(msg)` is a convenience combination. A successful write **does not mean** the server has processed the business request; an application-level ACK is required if the business logic needs confirmation.
 
-## 9. Timeout phải đặt theo từng giai đoạn
+## 9. Timeouts Must Be Placed Per Stage
 
-Một client TCP đáng tin cậy thường cần nhiều loại giới hạn thời gian:
+A reliable TCP client typically needs several types of time limits:
 
-| Timeout | Bắt đầu/kết thúc theo sự kiện nào? | Ví dụ công cụ |
+| Timeout | Starts/Ends on Which Event? | Example Tooling |
 |---|---|---|
-| DNS resolution | Bắt đầu tra cứu hostname, chờ kết quả | Cấu hình DNS resolver, deadline tổng |
-| TCP connect | Bắt đầu connect, chờ establish hoặc lỗi | `CONNECT_TIMEOUT_MILLIS` |
-| TLS handshake | TCP đã kết nối, chờ xác thực/bắt tay TLS | `SslHandler` handshake future, handshake timeout |
-| Response timeout | Đã gửi request, chờ phản hồi nghiệp vụ | `schedule(...)`, handler hoặc request tracker |
-| Read idle / write idle | Không có hoạt động đọc/ghi trong một khoảng thời gian | `IdleStateHandler` và chính sách xử lý event |
-| Deadline tổng | Kết thúc toàn bộ một thao tác logic | Tính thời gian còn lại qua DNS/connect/TLS/request |
+| DNS resolution | Starts hostname lookup, waits for result | DNS resolver config, overall deadline |
+| TCP connect | Starts connect, waits for establishment or error | `CONNECT_TIMEOUT_MILLIS` |
+| TLS handshake | TCP connected, waits for TLS authentication/handshake | `SslHandler` handshake future, handshake timeout |
+| Response timeout | Request sent, waits for business reply | `schedule(...)`, handler or request tracker |
+| Read idle / write idle | No read/write activity for a period | `IdleStateHandler` and event handling policy |
+| Overall deadline | End of an entire logical operation | Computing remaining time across DNS/connect/TLS/request |
 
-Các giai đoạn có thể chồng lấp tùy giao thức nhưng **không nên dùng connect timeout để thay thế response timeout**. Khi hết hạn, phải quyết định hủy, đóng Channel, đánh dấu request thất bại và giải phóng pending state.
+Stages can overlap depending on the protocol, but **you should not use connect timeout to replace response timeout**. When expired, you must decide to cancel, close the Channel, mark the request failed, and release pending state.
 
-### SO_KEEPALIVE không phải heartbeat nghiệp vụ
+### `SO_KEEPALIVE` Is Not a Business Heartbeat
 
-`SO_KEEPALIVE` bật cơ chế keepalive TCP của OS, thường có chu kỳ mặc định dài và khác nhau giữa môi trường. Nó không chứng minh server vẫn xử lý request đúng và không phải sự thay thế cho deadline/heartbeat ứng dụng.
+`SO_KEEPALIVE` enables the OS's TCP keepalive mechanism, which typically has long default intervals and varies across environments. It does not prove the server is still processing requests properly and is not a replacement for application deadlines/heartbeats.
 
-Nếu ứng dụng cần phát hiện kết nối nhàn rỗi trong 30 giây, hãy thiết kế thời gian và hành vi ở tầng ứng dụng, ví dụ dùng `IdleStateHandler` phát sự kiện `IdleStateEvent` và đóng hoặc gửi ping, tùy giao thức.
+If the application needs to detect an idle connection within 30 seconds, design the timing and behavior at the application layer—for example, using `IdleStateHandler` to emit an `IdleStateEvent` and either closing or sending a ping depending on the protocol.
 
-## 10. Kết nối lỗi, ngắt mạng và reconnect
+## 10. Connection Failures, Disconnections, and Reconnect
 
-Kết nối có thể thất bại vì server không lắng nghe, firewall, DNS lỗi, timeout hoặc mất mạng. `ChannelFuture.cause()` cho biết nguyên nhân ở tầng Netty/transport tại thời điểm lỗi.
+A connection can fail because the server is not listening, due to a firewall, DNS failure, timeout, or network loss. `ChannelFuture.cause()` reports the cause at the Netty/transport layer at the time of failure.
 
-**Không biến mọi lỗi thành vòng lặp reconnect vô hạn.** Một chính sách retry hợp lý cần:
+**Do not turn every error into an infinite reconnect loop.** A sound retry policy must:
 
-- Chỉ thử lại khi lỗi có khả năng tạm thời; phân biệt lỗi cấu hình, chứng chỉ TLS sai hoặc thông tin xác thực sai.
-- Tạo **Channel mới cho lần connect mới**; không cố `connect` lại một TCP Channel đã đóng.
-- Đặt giới hạn số lần thử hoặc deadline tổng, dùng exponential backoff có jitter để tránh nhiều client dồn reconnect cùng lúc.
-- Chỉ có **một lần reconnect đang được lên lịch** cho mỗi client logic; hủy khi ứng dụng shutdown.
-- Không lưu vô hạn request đang chờ trong thời gian offline. Phải quy định queue size, TTL, idempotency và cách thông báo lỗi cho người gọi.
-- Khi reconnect thành công, xác định lại session/auth/subscription theo giao thức; TCP connection mới không có nghĩa session cũ còn hợp lệ.
+- Retry only when the error is likely transient; distinguish configuration errors, invalid TLS certificates, or bad credentials.
+- Create a **new Channel for each new connect attempt**; do not try to `connect` again on an already-closed TCP Channel.
+- Set a maximum attempt limit or overall deadline, using exponential backoff with jitter to avoid many clients reconnecting simultaneously.
+- Have at most **one scheduled reconnect** per logical client; cancel it when the application shuts down.
+- Not buffer pending requests unboundedly while offline. Define queue size, TTL, idempotency, and how errors are reported to callers.
+- When reconnect succeeds, re-establish session/auth/subscriptions per protocol; a new TCP connection does not mean the old session is still valid.
 
-Giả mã minh họa:
+Illustrative pseudocode:
 
 ```text
 attempt = 0
@@ -609,16 +609,16 @@ shutdown():
     shutdown EventLoopGroup gracefully
 ```
 
-Đây là **pseudocode**, không phải Java đầy đủ. Khi triển khai, xử lý thêm race giữa reconnect, timeout, đóng channel, callback đến muộn và shutdown EventLoopGroup. Không gọi `Thread.sleep()` ngay trong EventLoop để trì hoãn retry.
+This is **pseudocode**, not complete Java. In real implementations, also handle races between reconnect, timeout, channel close, late callbacks, and EventLoopGroup shutdown. Never call `Thread.sleep()` directly inside an EventLoop to delay a retry.
 
-## 11. TLS client: TCP connected chưa phải phiên bảo mật sẵn sàng
+## 11. TLS Client: TCP Connected Does Not Mean a Secure Session Is Ready
 
-Để dùng TLS, thêm `SslHandler` đúng vị trí pipeline (thường **trước** framing/codec và business handler theo chiều inbound). Có thể xây dựng `SslContext` với `SslContextBuilder.forClient()` và tạo handler với peer hostname/port phù hợp:
+To use TLS, add `SslHandler` at the proper position in the pipeline (typically **before** framing/codecs and business handlers in the inbound direction). You can build `SslContext` with `SslContextBuilder.forClient()` and create the handler with the appropriate peer hostname/port:
 
 ```java
-// Minh họa bên trong ChannelInitializer.
-// sslContext đã được xây dựng bằng SslContextBuilder.forClient().
-// host là hostname thực của server, port là cổng TLS.
+// Illustration inside ChannelInitializer.
+// sslContext has been built with SslContextBuilder.forClient().
+// host is the server's real hostname, port is the TLS port.
 SslHandler ssl = sslContext.newHandler(ch.alloc(), host, port);
 
 ch.pipeline()
@@ -631,20 +631,20 @@ ch.pipeline()
     .addLast("business", new ClientBusinessHandler());
 ```
 
-Đoạn này là **trích đoạn**, cần import `SslHandler` và các thành phần liên quan, định nghĩa `sslContext`, `host`, `port` và `ClientBusinessHandler`. Với TLS trong thực tế, cần cấu hình kiểm tra **chuỗi chứng chỉ, tên hostname (endpoint identification), trust roots, SNI, giao thức và cipher** theo chính sách bảo mật; không nên dùng trust manager bỏ qua xác thực trong sản phẩm.
+This is a **snippet**; you must import `SslHandler` and related types and define `sslContext`, `host`, `port`, and `ClientBusinessHandler`. In real TLS deployments, configure **certificate chain validation, hostname verification (endpoint identification), trust roots, SNI, protocols, and ciphers** per security policy; do not use a trust manager that skips validation in production.
 
-Quan trọng:
+Important:
 
-- `connectFuture.isSuccess()` cho biết **TCP connect thành công**, chưa chắc TLS handshake đã thành công.
-- Để chỉ gửi request nghiệp vụ khi TLS sẵn sàng, lắng nghe `ssl.handshakeFuture()` hoặc sự kiện handshake phù hợp. Phải xử lý trường hợp handshake lỗi/timeout và đóng channel.
-- Nếu ứng dụng cần giới hạn thời gian từ bắt đầu đến khi TLS và request hoàn tất, phải áp dụng **deadline tổng** thay vì chỉ trông chờ `CONNECT_TIMEOUT_MILLIS`.
-- `SslHandler` và codec có thể giữ bộ đệm riêng; cân nhắc backpressure, giới hạn kích thước frame và bộ nhớ trên mỗi connection.
+- `connectFuture.isSuccess()` indicates **TCP connect succeeded**, not that the TLS handshake succeeded.
+- To send business requests only when TLS is ready, listen on `ssl.handshakeFuture()` or the appropriate handshake event. Handle handshake failures/timeouts and close the channel.
+- If the application needs to bound total time from start until TLS and the request finish, enforce an **overall deadline** rather than relying solely on `CONNECT_TIMEOUT_MILLIS`.
+- `SslHandler` and codecs may maintain internal buffers; consider backpressure, frame size limits, and per-connection memory.
 
-Không chuyển sang TLS bằng cách chỉ bật một `ChannelOption`: TLS là giao thức và handler trong pipeline, cùng với chính sách xác thực chứng chỉ/hostname.
+You cannot switch to TLS merely by enabling a `ChannelOption`: TLS is a protocol and pipeline handler paired with certificate/hostname verification policies.
 
-## 12. ByteBuf và quyền sở hữu khi client gửi/nhận dữ liệu
+## 12. ByteBuf and Ownership When Sending/Receiving Client Data
 
-Demo dùng `StringDecoder`/`StringEncoder` để tránh quản lý buffer trực tiếp trong handler nghiệp vụ. Nhưng nhiều client thực sử dụng `ByteBuf` vì xử lý giao thức nhị phân:
+The demo uses `StringDecoder`/`StringEncoder` to avoid direct buffer management in the business handler. However, many real clients use `ByteBuf` because they handle binary protocols:
 
 ```java
 ByteBuf payload = channel.alloc().buffer();
@@ -654,23 +654,23 @@ channel.writeAndFlush(payload).addListener(
     ChannelFutureListener.FIRE_EXCEPTION_ON_FAILURE
 );
 
-// Sau writeAndFlush, không tự release payload ở đây:
-// quyền sở hữu thường đã chuyển cho outbound pipeline.
+// After writeAndFlush, do not release payload here yourself:
+// ownership has normally transferred to the outbound pipeline.
 ```
 
-Khi thao tác với `ByteBuf`:
+When working with `ByteBuf`:
 
-- Sau khi chuyển message cho `write`/`writeAndFlush`, **không tự release lần nữa** cùng quyền sở hữu.
-- Nếu cần giữ dữ liệu cho retry hoặc gửi tới nơi khác, tạo bản copy hoặc `retain()` đúng lúc, và `release()` cân bằng khi không còn cần. Không tái dùng một `ByteBuf` đã bị giải phóng.
-- `SimpleChannelInboundHandler<ByteBuf>` mặc định giải phóng inbound message nó xử lý sau `channelRead0`; muốn đưa buffer sang tác vụ async phải copy/retain trước khi callback kết thúc.
-- `ChannelInboundHandlerAdapter` không tự release message; handler phải chuyển tiếp, bàn giao ownership hoặc giải phóng khi tiêu thụ xong.
-- Không giữ hàng nghìn `ByteBuf` trong queue không giới hạn khi chưa kết nối hoặc remote chậm. Reference counting đúng vẫn không ngăn ứng dụng chiếm quá nhiều RAM.
+- After passing a message to `write`/`writeAndFlush`, **do not release it again yourself** under the same ownership.
+- If you need to keep data for retry or sending elsewhere, make a copy or call `retain()` at the right time, and balance it with `release()` when no longer needed. Never reuse a `ByteBuf` that has already been released.
+- `SimpleChannelInboundHandler<ByteBuf>` by default releases the inbound message it handles after `channelRead0`; to pass a buffer to an async task, copy or retain it before the callback returns.
+- `ChannelInboundHandlerAdapter` does not auto-release messages; the handler must forward it, transfer ownership, or release it once consumed.
+- Do not hold thousands of `ByteBuf`s in an unbounded queue while disconnected or when the remote is slow. Correct reference counting still will not stop an application from consuming excessive RAM.
 
-## 13. Backpressure: client cũng có thể gửi nhanh hơn mạng
+## 13. Backpressure: Clients Can Also Send Faster Than the Network
 
-Một client stream dữ liệu lớn có thể ghi nhanh hơn server đọc hoặc nhanh hơn đường truyền. Nếu producer cứ gọi `writeAndFlush(...)` liên tục, outbound pending data có thể tăng.
+A client streaming large data can write faster than the server reads or faster than the link allows. If the producer keeps calling `writeAndFlush(...)` continuously, outbound pending data can grow.
 
-Netty cung cấp:
+Netty provides:
 
 ```java
 boolean writable = channel.isWritable();
@@ -679,7 +679,7 @@ long bytesUntilUnwritable = channel.bytesBeforeUnwritable();
 long bytesUntilWritable = channel.bytesBeforeWritable();
 ```
 
-Để quan sát thay đổi:
+To observe changes:
 
 ```java
 @Override
@@ -693,15 +693,15 @@ public void channelWritabilityChanged(ChannelHandlerContext ctx) {
 }
 ```
 
-`resumeProducing()` và `pauseProducing()` trong ví dụ là **hàm ứng dụng tự định nghĩa**, không phải API Netty có sẵn.
+`resumeProducing()` and `pauseProducing()` in the example are **application-defined methods**, not built-in Netty APIs.
 
-**`isWritable() == false` không tự cấm `write`.** Ứng dụng phải tạm dừng nguồn hoặc giảm tốc độ tạo message, giới hạn số byte/request chờ; khi writable trở lại, tiếp tục theo batch nhỏ. `WRITE_BUFFER_WATER_MARK` chỉ theo dõi một phần outbound pending trong Netty, không đại diện cho toàn bộ buffer ở TLS, ứng dụng hoặc kernel socket.
+**`isWritable() == false` does not automatically block `write`.** The application must pause the source or slow down message generation and limit pending bytes/requests; when writable again, resume in small batches. `WRITE_BUFFER_WATER_MARK` only tracks part of pending outbound data inside Netty, not all buffers in TLS, application queues, or the kernel socket.
 
-Với chiều inbound, `ChannelOption.AUTO_READ=false` tạm ngừng việc Netty tự chủ động đọc, có thể giúp kiểm soát lượng request tiếp nhận. Nhưng nếu bật cấu hình này mà không có logic `channel.read()` hoặc bật lại auto-read, client có thể ngừng xử lý phản hồi và chờ vô hạn.
+On the inbound side, `ChannelOption.AUTO_READ=false` pauses Netty's proactive reads, which can help control accepted request volume. However, if enabled without logic to call `channel.read()` or re-enable auto-read, the client may stop processing responses and wait forever.
 
-## 14. Có thể dùng Bootstrap cho UDP client không?
+## 14. Can Bootstrap Be Used for a UDP Client?
 
-Có. `Bootstrap` không giới hạn ở TCP. Với UDP, có thể cấu hình `NioDatagramChannel`:
+Yes. `Bootstrap` is not limited to TCP. For UDP, you can configure `NioDatagramChannel`:
 
 ```java
 EventLoopGroup group = new NioEventLoopGroup(1);
@@ -719,11 +719,11 @@ Bootstrap udp = new Bootstrap()
         }
     });
 
-// Ví dụ bind local UDP endpoint để có cổng nhận datagram.
+// Example: bind a local UDP endpoint to get a port for receiving datagrams.
 Channel datagramChannel =
     udp.bind("127.0.0.1", 0).sync().channel();
 
-// Ví dụ gửi đến một UDP peer xác định:
+// Example: send to a specific UDP peer:
 ByteBuf bytes = datagramChannel.alloc().buffer(1);
 bytes.writeByte(42);
 datagramChannel.writeAndFlush(
@@ -731,48 +731,48 @@ datagramChannel.writeAndFlush(
         new InetSocketAddress("127.0.0.1", 9999))
 );
 
-// Cần đóng Channel và group khi ngừng ứng dụng.
+// Close the Channel and group when stopping the application.
 ```
 
-Đây là **trích đoạn**, yêu cầu import `Bootstrap`, `EventLoopGroup`, `NioEventLoopGroup`, `NioDatagramChannel`, `SimpleChannelInboundHandler`, `DatagramPacket`, `ByteBuf`, `Channel`, `ChannelHandlerContext`, `InetSocketAddress` và xử lý lỗi/đóng tài nguyên. `sync()` nằm ở thread khởi động, không dùng trong handler.
+This is a **snippet**, requiring imports for `Bootstrap`, `EventLoopGroup`, `NioEventLoopGroup`, `NioDatagramChannel`, `SimpleChannelInboundHandler`, `DatagramPacket`, `ByteBuf`, `Channel`, `ChannelHandlerContext`, `InetSocketAddress`, plus error handling and resource cleanup. `sync()` is in the startup thread, not inside handlers.
 
-Khác biệt lớn:
+Major differences:
 
-- UDP là **datagram**, không phải byte stream; mỗi packet có `sender()`/`recipient()`.
-- Một UDP Channel có thể nhận dữ liệu từ nhiều peer; không có accepted child Channel cho mỗi peer như TCP server.
-- `udp.connect(remote)` chọn peer mặc định trong ngữ nghĩa UDP; nó **không** tạo TCP handshake và không chứng minh remote đã nhận dữ liệu.
-- `CONNECT_TIMEOUT_MILLIS` của TCP **không được dùng như một bảo đảm tìm thấy UDP peer**.
-- UDP không có TCP receive window, tự truyền lại hay bảo đảm thứ tự; ứng dụng phải tự định nghĩa reliability/rate limit nếu cần.
+- UDP is **datagram-based**, not a byte stream; each packet has `sender()`/`recipient()`.
+- A single UDP Channel can receive data from multiple peers; there is no accepted child Channel per peer like a TCP server.
+- `udp.connect(remote)` selects a default peer under UDP semantics; it **does not** perform a TCP handshake and does not prove the remote received data.
+- TCP's `CONNECT_TIMEOUT_MILLIS` **must not be used as a guarantee of finding a UDP peer**.
+- UDP has no TCP receive window, automatic retransmission, or ordering guarantee; the application must define reliability/rate limiting if needed.
 
-Hãy luôn chọn loại `Channel` và operation (`bind`/`connect`) theo transport thực tế, rồi mới đưa business handler vào pipeline.
+Always choose the `Channel` type and operation (`bind`/`connect`) according to the actual transport before placing business handlers in the pipeline.
 
-## 15. Sử dụng Bootstrap cho nhiều client connection
+## 15. Using Bootstrap for Multiple Client Connections
 
-`Bootstrap` chứa **cấu hình để tạo Channel mới**, không phải một singleton connection. Một ứng dụng có thể tái sử dụng cấu hình Bootstrap cho nhiều lần `connect(...)`, ví dụ kết nối đến nhiều endpoint hoặc tạo các phiên độc lập.
+`Bootstrap` holds the **configuration for creating new Channels**, not a singleton connection. An application can reuse a Bootstrap configuration across multiple `connect(...)` calls, such as connecting to multiple endpoints or creating independent sessions.
 
 ```java
-// Một Bootstrap đã cấu hình group/channel/handler.
+// A Bootstrap already configured with group/channel/handler.
 ChannelFuture first = bootstrap.connect("127.0.0.1", 8080);
 ChannelFuture second = bootstrap.connect("127.0.0.1", 8081);
 
-// Mỗi connect tạo một Channel riêng, có pipeline và state riêng.
+// Each connect creates a separate Channel with its own pipeline and state.
 ```
 
-Điều cần quản lý:
+Things to manage:
 
-- **Không thay đổi cấu hình Bootstrap tùy tiện trong khi nhiều thread đang sử dụng cùng đối tượng**; tốt nhất hoàn tất cấu hình trước, sau đó tái sử dụng cho việc tạo kết nối.
-- `ChannelInitializer` phải tạo handler có state riêng cho mỗi Channel; handler `@Sharable` cần thật sự được thiết kế cho chia sẻ.
-- Quản lý số connection tối đa, tổng request đang chờ, timeout, DNS, TLS, tài nguyên `ByteBuf` và giới hạn hàng đợi.
-- Nếu nhiều endpoint cần cấu hình khác nhau, có thể dùng `bootstrap.clone()` rồi điều chỉnh bản sao trước khi connect.
-- Lớp quản lý client (connection manager) cần nắm vòng đời của các Channel và `EventLoopGroup`; shutdown nhóm chung khi một kết nối đơn lẻ đóng sẽ ảnh hưởng các kết nối khác.
+- **Do not arbitrarily mutate Bootstrap configuration while multiple threads share the same object**; it is best to finish configuration first and then reuse it to create connections.
+- `ChannelInitializer` must create handlers with per-Channel state; `@Sharable` handlers must genuinely be designed for sharing.
+- Manage max connections, total pending requests, timeouts, DNS, TLS, `ByteBuf` resources, and queue limits.
+- If multiple endpoints need different configurations, you can call `bootstrap.clone()` and adjust the copy before connecting.
+- The client management layer (connection manager) must own the lifecycle of the Channels and `EventLoopGroup`; shutting down a shared group when a single connection closes will break other connections.
 
-Một TCP `Channel` đơn lẻ có thể gửi nhiều request tuần tự, hoặc multiplex nếu giao thức hỗ trợ; `Bootstrap` chỉ tạo connection và pipeline, **không tự cung cấp connection pool hay request multiplexing**.
+A single TCP `Channel` can send multiple sequential requests, or multiplex if the protocol supports it; `Bootstrap` only creates connections and pipelines—it **does not automatically provide a connection pool or request multiplexing**.
 
-## 16. Kiểm thử Bootstrap: cái gì cần socket thật?
+## 16. Testing Bootstrap: What Requires Real Sockets?
 
-### Unit test handler bằng EmbeddedChannel
+### Unit Testing Handlers with EmbeddedChannel
 
-`EmbeddedChannel` cho phép kiểm tra framing, codec và handler mà **không mở TCP connection thật**:
+`EmbeddedChannel` lets you test framing, codecs, and handlers without **opening a real TCP connection**:
 
 ```java
 import io.netty.channel.embedded.EmbeddedChannel;
@@ -807,61 +807,61 @@ public final class ClientDecoderCheck {
 }
 ```
 
-Kiểm thử này xác nhận **framing của decoder**; không kiểm tra DNS, `connectFuture`, socket options, TCP retransmission hoặc TLS handshake thực.
+This test verifies **decoder framing**; it does not test DNS, `connectFuture`, socket options, TCP retransmission, or real TLS handshakes.
 
-### Integration test Bootstrap qua TCP thật
+### Integration Testing Bootstrap Over Real TCP
 
-Bài client/server demo có thể mở rộng bằng các tình huống:
+The client/server demo can be extended with these scenarios:
 
-1. **Đường hạnh phúc:** server Echo đang chạy, client nhận một dòng và đóng sạch.
-2. **Không có server:** tắt fixture rồi chạy client, xác minh connect future lỗi và group được shutdown.
-3. **Server im lặng:** mở server chỉ accept nhưng không trả lời, xác minh response timeout đóng kết nối.
-4. **Server đóng đột ngột:** kiểm tra `channelInactive`, write failure, pending request được giải phóng.
-5. **Phản hồi dài quá giới hạn:** thử frame dài hơn mức `LineBasedFrameDecoder`, xác minh pipeline nhận lỗi và đóng kết nối theo chính sách.
-6. **Nhiều connection:** tạo nhiều lần `bootstrap.connect(...)`, bảo đảm handler/state riêng, không rò rỉ Channel khi shutdown.
-7. **TLS:** test hostname/certificate hợp lệ và không hợp lệ, handshake timeout, xử lý kết nối thất bại.
-8. **Client gửi nhanh/server đọc chậm:** quan sát writability và giới hạn queue, không để producer tạo vô hạn.
+1. **Happy path:** Echo server running, client receives a line and closes cleanly.
+2. **No server:** Stop the fixture and run the client, verifying the connect future fails and the group shuts down.
+3. **Silent server:** Start a server that accepts without replying, verifying the response timeout closes the connection.
+4. **Abrupt server close:** Verify `channelInactive`, write failure, and pending request cleanup.
+5. **Oversized response:** Test a frame exceeding `LineBasedFrameDecoder`'s limit, verifying the pipeline raises an error and closes the connection per policy.
+6. **Multiple connections:** Invoke `bootstrap.connect(...)` multiple times, ensuring isolated handlers/state and no leaked Channels on shutdown.
+7. **TLS:** Test valid and invalid hostnames/certificates, handshake timeout, and failed connection handling.
+8. **Fast client / slow server:** Observe writability and queue limits so the producer does not queue unboundedly.
 
-Khi kiểm thử, chọn port `0` cho server test để tránh xung đột port, rồi lấy địa chỉ listener đã bind thay vì giả định một port cố định. Các khác biệt thời điểm TCP, DNS và scheduler phụ thuộc hệ điều hành nên tránh assertion về thứ tự log liên thread hay thời gian hoàn thành chính xác tới mili-giây.
+When testing, bind the test server to port `0` to avoid port collisions and read the actual bound listener address rather than assuming a fixed port. Because TCP timing, DNS, and scheduler behavior depend on the OS, avoid assertions on cross-thread log order or exact millisecond completion times.
 
-## 17. Các lỗi thường gặp khi cấu hình client
+## 17. Common Client Configuration Pitfalls
 
-| Triệu chứng hoặc sai lầm | Nguyên nhân cần xem xét | Cách xử lý |
+| Symptom or Mistake | Root Cause to Check | Fix |
 |---|---|---|
-| `IllegalStateException` khi gọi `connect` | Chưa cấu hình `group`, `channel` hoặc `handler` đầy đủ | Kiểm tra cấu hình Bootstrap trước lần connect |
-| Chọn `NioServerSocketChannel` cho TCP client | Nhầm listener với connected Channel | Dùng `NioSocketChannel` |
-| Dùng `EpollSocketChannel` cùng `NioEventLoopGroup` | Ghép transport không tương thích | Chọn đúng cặp EventLoopGroup/Channel |
-| `Connection refused` | TCP server không lắng nghe tại endpoint đã chọn | Kiểm tra server, địa chỉ và port |
-| `ConnectTimeoutException` hoặc kết nối rất lâu | Routing, firewall, DNS, môi trường mạng | Kiểm tra DNS, connect timeout và deadline tổng |
-| Connect thành công nhưng client không nhận reply | Thiếu framing, peer không phản hồi, `AUTO_READ` bị tắt hoặc sai pipeline | Kiểm tra codec, read path và response timeout |
-| `writeAndFlush(String)` báo lỗi kiểu message | Chưa gắn `StringEncoder` đúng vị trí outbound | Kiểm tra pipeline và dùng đúng write context |
-| `sync()`/`await()` trong handler | Chặn EventLoop và các Channel khác | Dùng `ChannelFutureListener` hoặc callback |
-| Client tiếp tục gửi khi server đọc chậm | Producer bỏ qua writability và queue limit | Pause/resume, batch và giới hạn in-flight |
-| TCP active nhưng TLS chưa sẵn sàng | Nhầm connect future với TLS handshake | Quan sát handshake future, xác thực hostname/chứng chỉ |
-| Reconnect làm rò tài nguyên | Không đóng Channel cũ, task retry, pending buffer | Một retry được lên lịch, cleanup và shutdown có kiểm soát |
-| Client tự giữ `ByteBuf` đã gửi rồi gửi lại | Quyền sở hữu chuyển vào outbound pipeline | Copy/retain/release đúng cách trước khi reuse |
-| Chạy được trên host nhưng lỗi trong container | Sai loopback, DNS, network namespace, port mapping | Kiểm tra địa chỉ/route từ chính môi trường client |
+| `IllegalStateException` when calling `connect` | Incomplete `group`, `channel`, or `handler` configuration | Verify Bootstrap configuration before connecting |
+| Choosing `NioServerSocketChannel` for a TCP client | Confusing listener with connected Channel | Use `NioSocketChannel` |
+| Using `EpollSocketChannel` with `NioEventLoopGroup` | Incompatible transport pairing | Match the EventLoopGroup/Channel pair |
+| `Connection refused` | TCP server is not listening at the chosen endpoint | Check server, address, and port |
+| `ConnectTimeoutException` or very slow connect | Routing, firewall, DNS, network environment | Check DNS, connect timeout, and overall deadline |
+| Connect succeeds but client gets no reply | Missing framing, peer not responding, `AUTO_READ` disabled, or wrong pipeline | Check codec, read path, and response timeout |
+| `writeAndFlush(String)` reports message type error | `StringEncoder` missing or misplaced in outbound path | Inspect pipeline and use the right write context |
+| `sync()`/`await()` inside a handler | Blocks EventLoop and other Channels | Use `ChannelFutureListener` or callbacks |
+| Client keeps sending while server reads slowly | Producer ignores writability and queue limits | Pause/resume, batch, and limit in-flight items |
+| TCP active but TLS not ready | Confusing connect future with TLS handshake | Observe handshake future and verify hostname/cert |
+| Reconnect leaks resources | Failing to close old Channel, retry tasks, pending buffers | Keep one scheduled retry, clean up, and shut down cleanly |
+| Client retains sent `ByteBuf` and resends it | Ownership transferred to the outbound pipeline | Copy/retain/release properly before reuse |
+| Works on host but fails in container | Wrong loopback, DNS, network namespace, port mapping | Check address/route from within the client's environment |
 
-## 18. Bài tập củng cố
+## 18. Practice Exercises
 
-**Bài 1 — Chỉ ra từng vai trò.** Từ demo `BootstrapTcpClientDemo`, hãy xác định dòng code chọn EventLoopGroup, transport Channel, TCP remote address, connect timeout, pipeline và handler logic. Sau đó giải thích vì sao `Bootstrap` chỉ là cấu hình tạo connection, còn `Channel` mới là kết nối I/O đang hoạt động.
+**Exercise 1 — Identify each role.** From the `BootstrapTcpClientDemo`, identify the lines selecting the EventLoopGroup, transport Channel, TCP remote address, connect timeout, pipeline, and logic handler. Then explain why `Bootstrap` is only the connection-creation configuration while `Channel` is the active I/O connection.
 
-**Bài 2 — Không chặn EventLoop.** Viết lại phần `connect().sync()` của `main` thành `connect().addListener(...)` để xử lý thành công/thất bại bất đồng bộ. Bảo đảm shutdown `EventLoopGroup` khi ứng dụng thực sự kết thúc, kể cả khi connect lỗi.
+**Exercise 2 — Don't block the EventLoop.** Rewrite `connect().sync()` in `main` using `connect().addListener(...)` to handle success/failure asynchronously. Ensure `EventLoopGroup` is shut down when the application actually finishes, including when connect fails.
 
-**Bài 3 — Phân biệt ba loại timeout.** Dịch vụ có DNS chậm, server TCP chưa mở, hoặc server đã connect nhưng không trả lời. Hãy chỉ ra loại timeout/deadline nào xử lý từng tình huống và thông tin lỗi nào cần log.
+**Exercise 3 — Distinguish three timeout types.** A service experiences slow DNS, a closed TCP server, or a connected server that never replies. Specify which timeout/deadline handles each scenario and what error details should be logged.
 
-**Bài 4 — Quản lý nhiều kết nối.** Dùng một Bootstrap cấu hình hoàn chỉnh để tạo hai Channel tới cùng Echo server. Gắn label riêng cho từng Channel qua attribute hoặc handler state. Kiểm tra hai Channel có `id()`, `localAddress()`, pipeline và vòng đời riêng.
+**Exercise 4 — Manage multiple connections.** Use a single fully configured Bootstrap to open two Channels to the same Echo server. Attach a distinct label to each Channel via attribute or handler state. Verify the two Channels have separate `id()`, `localAddress()`, pipeline, and lifecycle.
 
-**Bài 5 — Đặt codec đúng vị trí.** Thử đưa `StringEncoder` phía sau handler nghiệp vụ nhưng vẫn gọi `ctx.writeAndFlush(String)`. Giải thích vì sao có thể không qua encoder. Đặt lại pipeline đúng và kiểm tra phản hồi.
+**Exercise 5 — Position codecs properly.** Try placing `StringEncoder` after the business handler while still calling `ctx.writeAndFlush(String)`. Explain why outbound may bypass the encoder. Restore the proper pipeline order and verify the response.
 
-**Bài 6 — Client chậm hoặc server chậm.** Thay `ping` bằng producer tạo nhiều message lớn, giới hạn số in-flight và dừng khi `channel.isWritable() == false`. Đặt watermark thấp để quan sát sự kiện writability, không dùng vòng lặp liên tục trên EventLoop.
+**Exercise 6 — Slow client or slow server.** Replace `ping` with a producer generating many large messages, capping in-flight count and pausing when `channel.isWritable() == false`. Set a low watermark to observe writability events without spinning in a loop on the EventLoop.
 
-**Bài 7 — Từ TCP sang TLS.** Mô tả những thay đổi cần thiết để kết nối tới server TLS: `SslContext`, `SslHandler`, xác thực chứng chỉ/hostname, handshake future và thời điểm gửi message nghiệp vụ. Giải thích vì sao tăng `CONNECT_TIMEOUT_MILLIS` không thay thế timeout TLS.
+**Exercise 7 — From TCP to TLS.** Describe the changes needed to connect to a TLS server: `SslContext`, `SslHandler`, certificate/hostname verification, handshake future, and when to send business messages. Explain why increasing `CONNECT_TIMEOUT_MILLIS` does not replace a TLS timeout.
 
-**Câu hỏi nhanh:** (a) `Bootstrap.group(...)` có tự tạo một thread mới cho mỗi kết nối không? **Không.** (b) `ChannelFuture` connect thành công đã bảo đảm có phản hồi chưa? **Chưa.** (c) `SO_KEEPALIVE` có phải timeout response không? **Không.** (d) Có cần `ServerBootstrap` cho UDP client không? **Không, thường dùng `Bootstrap` với `NioDatagramChannel`.** (e) `isWritable() == false` có tự cấm mọi write không? **Không, producer phải điều tiết.**
+**Quick check:** (a) Does `Bootstrap.group(...)` automatically create a new thread per connection? **No.** (b) Does a successful connect `ChannelFuture` guarantee a reply has arrived? **No.** (c) Is `SO_KEEPALIVE` a response timeout? **No.** (d) Is `ServerBootstrap` needed for a UDP client? **No, usually `Bootstrap` with `NioDatagramChannel` is used.** (e) Does `isWritable() == false` automatically forbid all writes? **No, the producer must throttle itself.**
 
-## 19. Ghi nhớ khi sử dụng Bootstrap trong ứng dụng Netty
+## 19. Key Takeaways for Using Bootstrap in Netty Applications
 
-**`Bootstrap` mô tả cách tạo một client Channel**, thông qua nhóm EventLoop, loại transport, pipeline, option, metadata và địa chỉ kết nối. `connect(...)` khởi động quá trình thiết lập kết nối bất đồng bộ, trả về `ChannelFuture` để ứng dụng quyết định bước tiếp theo.
+**`Bootstrap` describes how to create a client Channel** through its EventLoop group, transport type, pipeline, options, metadata, and target address. `connect(...)` starts asynchronous connection setup and returns a `ChannelFuture` so the application can decide the next step.
 
-Khi triển khai client thực tế, hãy bảo đảm năm điều: **chọn đúng transport, khởi tạo pipeline/codec theo giao thức, phân biệt connect với TLS và phản hồi nghiệp vụ, xử lý timeout/lỗi/đóng tài nguyên đầy đủ, và không chặn EventLoop**. Với luồng dữ liệu lớn, bổ sung backpressure và quản lý `ByteBuf` chính xác; với nhiều kết nối, quản lý lifecycle và quota ở tầng ứng dụng. Những nguyên tắc này giúp sử dụng Netty để xây dựng client mạng bất đồng bộ có thể mở rộng mà vẫn kiểm soát được tính đúng và tài nguyên.
+When building real clients, ensure five things: **choose the matching transport, initialize the pipeline/codecs for the protocol, distinguish connect from TLS and business responses, handle timeouts/errors/resource cleanup thoroughly, and never block the EventLoop**. For high-volume streams, add backpressure and accurate `ByteBuf` ownership; for multiple connections, manage lifecycle and quotas at the application layer. These principles enable you to build scalable asynchronous network clients in Netty while keeping correctness and resource usage under control.

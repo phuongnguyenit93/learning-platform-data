@@ -1,180 +1,180 @@
-# Ngẫu nhiên hóa việc chọn pivot và phân bố khóa
+# Randomizing Pivot Selection and Key Distribution
 
-## 1. Ngẫu nhiên hóa giải quyết vấn đề gì?
+## 1. What problem does randomization solve?
 
-Trong các thuật toán phụ thuộc mạnh vào thứ tự dữ liệu, một lựa chọn cố định có thể vô tình biến một đầu vào bình thường thành trường hợp xấu nhất. Ví dụ, QuickSort luôn chọn phần tử đầu làm pivot dễ phân hoạch lệch khi đầu vào đã tăng dần hoặc giảm dần. Với bảng băm, hàm h(k)=k mod m có thể dồn tất cả các khóa là bội số của m vào cùng một bucket.
+In algorithms heavily dependent on data ordering, a fixed choice can accidentally turn an ordinary input into the worst case. For instance, QuickSort always picking the first element as pivot tends to partition poorly when the input is already ascending or descending. In hash tables, h(k)=k mod m can pile all keys that are multiples of m into the exact same bucket.
 
-**Ngẫu nhiên hóa** đưa lựa chọn ngẫu nhiên vào thuật toán để hành vi ít phụ thuộc vào cách sắp đặt đầu vào và tạo cơ sở phân tích thời gian **kỳ vọng**. Hai ví dụ trọng tâm:
+**Randomization** introduces random choices into the algorithm so behavior depends less on input arrangement and provides a foundation for **expected** time analysis. Two central examples:
 
-- **Chọn pivot ngẫu nhiên:** chọn một chỉ số trong đoạn QuickSort hoặc Quickselect đang xét, rồi phân hoạch theo giá trị tại chỉ số ấy.
-- **Phân bố khóa ngẫu nhiên:** chọn một hàm băm có tham số ngẫu nhiên từ một họ hàm đã phân tích; cùng tập khóa có thể được rải vào các bucket khác nhau theo seed.
+- **Random pivot selection:** pick an index in the active QuickSort or Quickselect segment, then partition by the value at that index.
+- **Random key distribution:** pick a hash function with random parameters from an analyzed family; the same set of keys can scatter into different buckets depending on the seed.
 
-Điều cần nhớ: ngẫu nhiên hóa **không biến worst-case thành điều không thể xảy ra**. QuickSort vẫn có thể mất O(n²), các bucket hash vẫn có thể va chạm, và một seed đã bị lộ không phải lá chắn chống đối thủ chủ động điều chỉnh khóa.
+Thing to remember: randomization **does not make the worst case impossible**. QuickSort can still take O(n²), hash buckets can still collide, and an exposed seed is no shield against an adversary actively crafting keys.
 
-### 1.1. Xác suất nằm ở đâu?
+### 1.1. Where does probability live?
 
-Đối với **thuật toán Las Vegas**, kết quả phải đúng trên mọi dãy lựa chọn ngẫu nhiên hợp lệ; ngẫu nhiên chỉ ảnh hưởng thời gian chạy/đường thực thi. Randomized QuickSort và Quickselect trong bài là Las Vegas: kết quả sắp xếp hoặc chọn thứ hạng luôn đúng, chỉ số lượng phép so sánh khác nhau.
+For **Las Vegas algorithms**, the output must be right for every valid sequence of random choices; randomness only affects running time/execution path. Randomized QuickSort and Quickselect in this lesson are Las Vegas: sorting or rank-selection results are always right, only comparison counts vary.
 
-Đối với **thuật toán Monte Carlo**, có thể đánh đổi một xác suất sai nhỏ để đạt tốc độ mong muốn. Ví dụ một phép kiểm đồng nhất dựa vào fingerprint ngẫu nhiên có xác suất va chạm, nên không được trình bày như kiểm chứng tuyệt đối.
+For **Monte Carlo algorithms**, a small error probability can be traded for desired speed. For example, an equality check based on a random fingerprint has a collision probability, so it must not be presented as absolute verification.
 
-Việc đặt một seed cố định cho bài kiểm thử là để **tái hiện** lỗi; khi muốn chống các đầu vào bị thiết kế sẵn theo seed, cần hạt giống mới khó đoán hoặc một cơ chế chống đối thủ thích hợp.
+Setting a fixed seed in tests is for **reproducing** bugs; to defend against inputs crafted around a seed, a fresh unpredictable seed or an appropriate anti-adversary mechanism is needed.
 
-## 2. Pivot: phân hoạch và sự khác nhau giữa chỉ số với giá trị
+## 2. Pivot: partitioning and the difference between index and value
 
-Trong QuickSort, chọn pivot p, rồi chia đoạn thành ba nhóm:
+In QuickSort, pick a pivot p, then split the range into three groups:
 
-**nhỏ hơn p | bằng p | lớn hơn p**.
+**less than p | equal to p | greater than p**.
 
-Ta chỉ sắp xếp đệ quy hai nhóm nhỏ hơn và lớn hơn; nhóm bằng p đã đứng đúng vùng theo thứ tự giá trị. Với Quickselect tìm phần tử có thứ hạng k (0-based), ta chỉ tiếp tục ở nhóm chứa k, hoặc trả ngay p nếu k rơi vào vùng bằng.
+We recursively sort only the less-than and greater-than groups; the equal-to-p group is already in its right value-order region. In Quickselect finding the element of rank k (0-based), we continue only in the group containing k, or return p immediately if k falls in the equal region.
 
-**Pivot được chọn đều trên các vị trí** còn lại, không nhất thiết đều trên các *giá trị phân biệt*. Ví dụ dãy [5,5,5,5,8] có xác suất chọn giá trị 5 là 4/5 khi lấy vị trí đều, và giá trị 8 là 1/5. Điều này là đúng theo thuật toán; nhầm lựa chọn vị trí với lựa chọn giá trị sẽ dẫn đến phân tích xác suất sai.
+**The pivot is chosen uniformly over remaining positions**, not necessarily uniformly over *distinct values*. For instance, [5,5,5,5,8] picks value 5 with probability 4/5 when sampling positions uniformly, and value 8 with probability 1/5. This is intended by the algorithm; confusing position selection with value selection leads to wrong probability analysis.
 
-### 2.1. Chọn pivot đúng trong Java
+### 2.1. Choosing the pivot properly in Java
 
-Đối với đoạn nửa mở [lo,hi), có hi>lo, gọi rng.nextInt(hi-lo) để nhận một số nguyên trong [0,hi-lo). Do đó chỉ số pivot là lo + rng.nextInt(hi-lo).
+For a half-open range [lo,hi) with hi>lo, call rng.nextInt(hi-lo) to get an integer in [0,hi-lo). Thus the pivot index is lo + rng.nextInt(hi-lo).
 
 ```java
 int index = lo + rng.nextInt(hi - lo);
 int pivot = a[index];
 ```
 
-Không lấy rng.nextInt() % (hi-lo) vì modulo số âm có thể âm và phép lấy dư trực tiếp có thể tạo bias. Không dùng Math.abs(rng.nextInt()) vì Math.abs(Integer.MIN_VALUE) vẫn âm. API nextInt(bound) xử lý việc lấy mẫu trên đoạn giới hạn an toàn hơn.
+Do not use rng.nextInt() % (hi-lo) because modulo on negative integers can be negative and direct remainder can introduce bias. Do not use Math.abs(rng.nextInt()) because Math.abs(Integer.MIN_VALUE) stays negative. The nextInt(bound) API handles bounded range sampling more safely.
 
-Đừng tạo lại new Random(cùngSeed) **ở mỗi phân hoạch**: như vậy có thể lặp một kiểu lựa chọn có tính hệ thống. Truyền một RNG nhất quán xuống các lời gọi, hoặc sử dụng nguồn ngẫu nhiên phù hợp với môi trường chạy.
+Do not recreate new Random(sameSeed) **at every partition**: doing so can repeat a systematic selection pattern. Pass a consistent RNG down through calls, or use a randomness source suited to the runtime environment.
 
-## 3. Phân hoạch ba chiều (Dutch National Flag)
+## 3. Three-way partitioning (Dutch National Flag)
 
-Đặt p là pivot, và bốn vùng trong đoạn [lo,hi):
-
-```text
-[lo,lt)    : các phần tử < p
-[lt,i)     : các phần tử = p
-[i,gt)     : chưa phân loại
-[gt,hi)    : các phần tử > p
-```
-
-Khởi tạo lt=i=lo và gt=hi. Khi i<gt:
-
-- Nếu a[i]<p, đổi chỗ a[i] với a[lt], tăng cả lt và i.
-- Nếu a[i]>p, giảm gt rồi đổi chỗ a[i] với a[gt]; **không tăng i** vì phần tử vừa đổi vào vị trí i chưa được xét.
-- Nếu a[i]==p, chỉ tăng i.
-
-Khi vòng lặp dừng, i=gt và mọi phần tử đã phân loại. Hai ranh giới trả về là lt,gt: vùng bằng pivot là [lt,gt), phần tử nhỏ hơn ở trước lt và phần tử lớn hơn từ gt trở đi.
-
-### 3.1. Ví dụ có nhiều khóa trùng
+Let p be the pivot, with four regions in [lo,hi):
 
 ```text
-Dữ liệu      : [7,2,7,-3,0,8,2,2]
-Chọn pivot 2 : [-3,0] | [2,2,2] | [7,7,8]
-Trước lt     : <2
-Vùng [lt,gt) : =2
-Sau gt       : >2
+[lo,lt)    : elements < p
+[lt,i)     : elements = p
+[i,gt)     : unclassified
+[gt,hi)    : elements > p
 ```
 
-Thứ tự **bên trong** nhóm nhỏ/lớn không nhất thiết đã được sắp xếp; ví dụ chỉ minh họa ba tập giá trị sau phân hoạch. QuickSort tiếp tục hai nhóm ngoài. Nếu toàn bộ dãy bằng nhau, chỉ một lần phân hoạch O(n) là đủ và không có nhánh đệ quy lớn nào.
+Initialize lt=i=lo and gt=hi. While i<gt:
 
-Đối với 2-way partition thiếu xử lý bằng, n khóa trùng nhau có thể tiếp tục tạo các phân hoạch lệch và rơi vào O(n²), dù pivot được chọn ngẫu nhiên. **3-way partition** là giải pháp quan trọng cho dữ liệu nhiều duplicate.
+- If a[i]<p, swap a[i] with a[lt], increment both lt and i.
+- If a[i]>p, decrement gt and swap a[i] with a[gt]; **do not increment i** because the element just swapped into position i has not been examined yet.
+- If a[i]==p, increment only i.
 
-### 3.2. Chứng minh đúng của bước phân hoạch
+When the loop ends, i=gt and every element is classified. The two returned boundaries are lt,gt: the equal-to-pivot region is [lt,gt), smaller elements lie before lt, and larger elements from gt onward.
 
-Trong mỗi vòng, bốn vùng trên duy trì bất biến: phần tử trước lt nhỏ hơn p, từ lt đến i-1 bằng p, từ i đến gt-1 chưa xét, từ gt tới hi-1 lớn hơn p. Mỗi trường hợp dịch ranh giới đúng theo giá trị phần tử được xét. Độ dài vùng chưa xét (gt-i) giảm đúng một đơn vị ở mỗi vòng nên thuật toán kết thúc sau O(hi-lo) phép phân loại.
+### 3.1. Example with many duplicate keys
 
-Kết thúc khi i=gt, vùng chưa xét rỗng; mảng là một hoán vị của đầu vào vì chỉ dùng swap. Không thể mất hoặc tạo thêm khóa. Việc phân hoạch có thể thay đổi thứ tự của những phần tử bằng nhau, nên **QuickSort này không ổn định (unstable)**.
+```text
+Data         : [7,2,7,-3,0,8,2,2]
+Pivot 2      : [-3,0] | [2,2,2] | [7,7,8]
+Before lt    : <2
+Range [lt,gt): =2
+From gt on   : >2
+```
+
+Order **within** the smaller/larger groups need not be sorted yet; the example merely illustrates the three value sets after partitioning. QuickSort continues on the two outer groups. If the entire array is equal, a single O(n) partition suffices with no large recursive branches.
+
+With a 2-way partition lacking equal-key grouping, n duplicate keys can keep creating skewed partitions and degrade to O(n²), even when pivots are picked randomly. **3-way partition** is an essential fix for duplicate-heavy data.
+
+### 3.2. Correctness proof of the partition step
+
+In every iteration, the four regions maintain the invariant: elements before lt are <p, from lt to i-1 are =p, from i to gt-1 are unexamined, and from gt to hi-1 are >p. Each case shifts boundaries accurately according to the examined element. The unexamined region length (gt-i) shrinks by 1 each iteration, so the algorithm terminates after O(hi-lo) classifications.
+
+Upon exit when i=gt, the unexamined region is empty; the array is a permutation of the input because only swaps are used. No keys can be lost or fabricated. Partitioning can reorder equal elements, so **this QuickSort is unstable**.
 
 ## 4. Randomized QuickSort
 
-Chọn một pivot đều trên các chỉ số của đoạn hiện tại, 3-way partition, rồi sắp xếp riêng nhóm <p và >p:
+Pick a pivot uniformly over indices in the active range, 3-way partition, and sort the <p and >p groups separately:
 
 ```text
 sort(a, lo, hi):
-    nếu hi-lo <= 1: return
+    if hi-lo <= 1: return
     p = a[lo + randomInt(hi-lo)]
     (lt,gt) = partition3(a,lo,hi,p)
     sort(a,lo,lt)
     sort(a,gt,hi)
 ```
 
-**Đúng đắn:** nhóm bên trái chứa toàn bộ giá trị <p, nhóm giữa toàn bộ giá trị =p, nhóm phải toàn bộ giá trị >p. Theo quy nạp, sau khi hai nhóm ngoài được sắp xếp, nối ba nhóm cho một đoạn đã sắp xếp.
+**Correctness:** the left group holds all values <p, the middle group all values =p, and the right group all values >p. By induction, after both outer groups are sorted, concatenating the three groups yields a sorted segment.
 
-### 4.1. Kỳ vọng O(n log n) và worst-case O(n²)
+### 4.1. Expected O(n log n) and worst-case O(n²)
 
-Với n khóa phân biệt và pivot có hạng được chọn đều ở mỗi phân hoạch, thời gian kỳ vọng của QuickSort là O(n log n). Nếu các pivot liên tục cực lệch (nhỏ nhất hoặc lớn nhất), công thức thời gian có thể thành T(n)=T(n-1)+O(n), tức O(n²). Ngẫu nhiên hóa làm chuỗi xấu khó xảy ra dưới giả thiết lựa chọn độc lập nhưng **không xóa worst-case**.
+For n distinct keys with pivot rank chosen uniformly at each partition, QuickSort’s expected time is O(n log n). If pivots are repeatedly maximally skewed (smallest or largest), the recurrence can become T(n)=T(n-1)+O(n), i.e., O(n²). Randomization makes bad sequences unlikely under independent choices, yet **does not erase the worst case**.
 
-Một cách phân tích số phép so sánh: sắp các khóa phân biệt là z1<z2<...<zn. Hai khóa zi và zj (i<j) được đem so sánh trực tiếp trong dạng phân hoạch chuẩn theo pivot nếu một trong hai được chọn làm pivot trước các khóa nằm giữa chúng. Xác suất là 2/(j-i+1). Do tuyến tính của kỳ vọng:
+One way to analyze comparison counts: order distinct keys as z1<z2<...<zn. Two keys zi and zj (i<j) are compared directly in standard pivot partitioning if one of them is chosen as pivot before any key strictly between them. The probability is 2/(j-i+1). By linearity of expectation:
 
-**E[comparisons] = tổng với i<j của 2/(j-i+1) = O(n log n).**
+**E[comparisons] = sum over i<j of 2/(j-i+1) = O(n log n).**
 
-Đối với 3-way partition và khóa trùng, cách đếm cặp theo hạng phân biệt cần điều chỉnh; khẳng định O(n log n) kỳ vọng là mô hình thông thường với chọn pivot đều và phân hoạch cân đối theo phân bố khóa. Với các khóa đều bằng nhau, 3-way đạt O(n), thường tốt hơn công thức n log n.
+For 3-way partitioning with duplicate keys, pair counting by distinct rank needs adjustment; the expected O(n log n) claim holds under the standard model of uniform pivot choices and key-distribution-balanced partitioning. When all keys are equal, 3-way achieves O(n), better than n log n.
 
-### 4.2. Giới hạn bộ nhớ ngăn xếp
+### 4.2. Bounding call-stack memory
 
-Đệ quy cả hai phía theo cách ngây thơ có thể sâu O(n) khi phân hoạch lệch. Có thể **đệ quy phía nhỏ hơn và xử lý phía lớn hơn bằng vòng while**. Vì mỗi lần đệ quy xử lý một đoạn không quá một nửa kích thước hiện tại, độ sâu call stack là O(log(n+1)) ngay cả trong chuỗi pivot xấu; worst-case thời gian vẫn có thể O(n²). Mã Java áp dụng mẹo này.
+Recursing on both sides naively can reach O(n) depth on skewed partitions. You can **recurse on the smaller side and handle the larger side via a while loop**. Since every recursive call processes a segment at most half the current size, call-stack depth is O(log(n+1)) even on bad pivot sequences; time worst-case can still be O(n²). The Java code uses this technique.
 
-Để có bảo đảm worst-case O(n log n) cho sort, một giải pháp công nghiệp là introsort: nếu độ sâu phân hoạch vượt ngưỡng thì chuyển sang heapsort. Randomized QuickSort thuần túy không tự có bound worst-case này.
+To guarantee O(n log n) worst-case sorting, an industrial solution is introsort: if partition depth exceeds a threshold, switch to heapsort. Pure randomized QuickSort lacks this worst-case bound by itself.
 
 ## 5. Randomized Quickselect
 
-Quickselect trả phần tử có hạng k trong mảng sau khi sắp tăng dần (**k là chỉ số 0-based**). Nó cũng chọn pivot ngẫu nhiên và 3-way partition, nhưng sau phân hoạch:
+Quickselect returns the element of rank k in the ascending-sorted array (**k is a 0-based index**). It likewise picks a random pivot and runs 3-way partition, but after partitioning:
 
-- Nếu k<lt, chỉ tiếp tục trên [lo,lt).
-- Nếu lt<=k<gt, trả pivot ngay vì k nằm trong các phần tử bằng pivot.
-- Nếu k>=gt, chỉ tiếp tục trên [gt,hi).
+- If k<lt, continue only on [lo,lt).
+- If lt<=k<gt, return pivot immediately since k falls among elements equal to pivot.
+- If k>=gt, continue only on [gt,hi).
 
-Ví dụ với [7,2,7,-3,0,8,2,2], dãy đã sort là [-3,0,2,2,2,7,7,8]. Vậy k=3 trả 2; k=6 trả 7. Quickselect **làm thay đổi thứ tự mảng đầu vào**, nhưng không bắt buộc sắp toàn bộ.
+For example, with [7,2,7,-3,0,8,2,2], the sorted sequence is [-3,0,2,2,2,7,7,8]. So k=3 returns 2; k=6 returns 7. Quickselect **mutates the order of the input array**, without needing to sort the whole array.
 
-### 5.1. Kỳ vọng O(n) và worst-case
+### 5.1. Expected O(n) and worst-case
 
-Mỗi phân hoạch tốn tuyến tính theo chiều dài đoạn hiện tại. Pivot có thứ hạng nằm trong phần giữa tương đối đều đặn với xác suất không đổi, khiến đoạn còn lại thu nhỏ đáng kể đủ thường xuyên; tổng chi phí kỳ vọng là O(n) với lựa chọn đều, độc lập. Nếu cứ chọn pivot cực lệch nhiều lần, chỉ bỏ một phần tử mỗi lần, dẫn tới O(n²).
+Each partition takes linear time in the current segment length. A pivot whose rank lands in the middle band occurs with constant probability, shrinking the remaining segment substantially often enough; total expected cost is O(n) under uniform independent draws. Repeatedly hitting extreme pivots trims only one element per pass, causing O(n²).
 
-**Không nói Quickselect bảo đảm O(n) mọi đầu vào/mọi lựa chọn ngẫu nhiên**. Nếu bài bắt buộc worst-case tuyến tính, có thể dùng median-of-medians (BFPRT) theo cách cài phù hợp; nếu cần nhanh và bảo đảm thời gian có thể dùng lựa chọn nội suy/hybrid với ngưỡng an toàn.
+**Do not claim Quickselect guarantees O(n) for every input/every random choice**. If linear worst-case is mandatory, median-of-medians (BFPRT) can be used with proper implementation; if both speed and time guarantees are needed, hybrid/introselect with a safe fallback threshold can be used.
 
-### 5.2. Pivot với nhiều duplicate
+### 5.2. Pivots with many duplicates
 
-3-way partition cho phép bỏ hẳn vùng bằng pivot. Nếu phần tử hạng k rơi vào vùng này, không cần chạy tiếp dù vùng bằng có hàng nghìn phần tử. Đây là khác biệt quan trọng so với một bản Quickselect 2-way sơ sài.
+3-way partitioning discards the entire equal-to-pivot region. If the rank-k element lands in this region, execution finishes immediately even if the equal region holds thousands of elements. This is a major difference from a naive 2-way Quickselect.
 
-## 6. Fisher–Yates: ngẫu nhiên hóa thứ tự trước khi xử lý
+## 6. Fisher–Yates: randomizing order before processing
 
-Thay vì lấy pivot ngẫu nhiên trong mỗi bước, một cách thường gặp khác là **xáo trộn toàn bộ dãy** bằng Fisher–Yates rồi dùng một chiến lược pivot cố định thích hợp. Phép xáo trộn đúng được viết:
+Instead of picking a random pivot at every step, another common approach is **shuffling the entire sequence** with Fisher–Yates and then using an appropriate fixed pivot strategy. Proper shuffling is written:
 
 ```text
 for i = n-1 down to 1:
-    j = randomInt(i+1)   // j đều trên [0,i]
+    j = randomInt(i+1)   // j uniform on [0,i]
     swap(a[i],a[j])
 ```
 
-Giả sử mỗi lần chọn j là đều và các lựa chọn độc lập, mỗi hoán vị có xác suất 1/n!: ở lượt i có i+1 cách, toàn bộ tích n*(n-1)*...*2=n!. Mọi bước chỉ đổi chỗ nên vẫn bảo toàn đa tập giá trị.
+Assuming each draw of j is uniform and independent, every permutation has probability 1/n!: step i has i+1 choices, giving product n*(n-1)*...*2=n!. Every step only swaps elements, preserving the value multiset.
 
-**Cẩn trọng:** Fisher–Yates ngẫu nhiên hóa thứ tự, không ngẫu nhiên hóa *giá trị* của khóa và không làm biến mất những khóa trùng. Không được sử dụng cách sort với comparator ngẫu nhiên: comparator có thể mất tính bắc cầu và vi phạm hợp đồng sắp xếp.
+**Caution:** Fisher–Yates randomizes order, not key *values*, and does not eliminate duplicate keys. Never sort using a random comparator: the comparator can lose transitivity and violate the sorting contract.
 
-Không nhất thiết vừa shuffle vừa chọn random pivot; đó là hai nguồn ngẫu nhiên khác nhau và có thể là công việc thừa nếu mục tiêu chỉ là randomized Quicksort.
+You do not need to both shuffle and pick random pivots; those are two separate randomness sources and may be redundant work if the sole goal is randomized QuickSort.
 
-## 7. Phân bố khóa và hash bucket
+## 7. Key distribution and hash buckets
 
-Một bảng băm có m bucket ánh xạ khóa k thành chỉ số h(k) trong [0,m). Với khóa phân bố đều và n phần tử, tải trung bình là **alpha=n/m**. Trong mô hình băm độc lập và gần đều, độ dài chain trung bình liên quan đến alpha; xác suất có va chạm tăng khi n gần m.
+A hash table with m buckets maps key k to index h(k) in [0,m). With uniformly distributed keys and n elements, average load is **alpha=n/m**. Under an independent near-uniform hashing model, average chain length relates to alpha; collision likelihood grows as n approaches m.
 
-Hàm đơn giản h(k)=k%m có thể rất tệ nếu k có cấu trúc. Ví dụ m=5 và khóa [0,5,10,15]: mọi khóa đều vào bucket 0. Điều đó không có nghĩa mọi đầu vào đều xấu, mà cho thấy **phân bố khóa** là một phần của bài toán, không thể nhìn chỉ số lượng phần tử.
+Simple h(k)=k%m can perform terribly if k has structure. For example, m=5 and keys [0,5,10,15]: every key lands in bucket 0. That does not mean every input is bad, but shows **key distribution** is part of the problem rather than looking solely at element count.
 
-### 7.1. Randomized hashing: chọn hàm thay vì cố định hàm
+### 7.1. Randomized hashing: picking a function instead of fixing one
 
-Chọn một họ hàm h_{a,b} bằng hai tham số ngẫu nhiên, rồi dùng cùng hàm cho toàn bộ vòng đời bảng (hoặc tới lần rehash). Khóa cố định có thể được phân tán khác nhau khi đổi a,b. Ta đang lấy kỳ vọng theo **hàm băm ngẫu nhiên**, chứ không giả định người dùng gửi khóa ngẫu nhiên.
+Pick a function family h_{a,b} using two random parameters, then reuse that same function for the table’s lifetime (or until rehash). Fixed keys can scatter differently when changing a,b. Expectation is taken over the **random hash function**, rather than assuming users supply random keys.
 
-Một họ dễ phân tích trên trường nguyên tố P:
+An easily analyzed family over prime field P:
 
-**H_{a,b}(k) = (a*k+b) mod P**, với k thuộc {0,...,P-1}, a,b chọn độc lập đều trong {0,...,P-1}.
+**H_{a,b}(k) = (a*k+b) mod P**, with k in {0,...,P-1}, and a,b drawn independently and uniformly in {0,...,P-1}.
 
-Để đưa về m bucket, tính **h(k)=H_{a,b}(k) mod m**.
+To map to m buckets, compute **h(k)=H_{a,b}(k) mod m**.
 
-Ở cấp phần tử trường F_P, với hai khóa **khác nhau** k1!=k2, cặp (H(k1),H(k2)) độc lập và đều trên F_P^2. Nguyên nhân: hệ hai phương trình u=a*k1+b, v=a*k2+b có nghiệm duy nhất (a,b) cho mọi u,v vì k1-k2 khác 0 modulo P.
+At the finite-field level F_P, for any two **distinct** keys k1!=k2, the pair (H(k1),H(k2)) is independent and uniform on F_P^2. Reason: the two-equation system u=a*k1+b, v=a*k2+b has a unique solution (a,b) for every (u,v) because k1-k2 is nonzero modulo P.
 
-Điểm tinh tế: sau phép lấy dư m, vì P thường không chia hết cho m, xác suất mỗi bucket **không hoàn toàn bằng 1/m**. Nếu P=q*m+r với 0<=r<m, có r bucket nhận q+1 số dư trường và m-r bucket nhận q số dư. Với hai khóa phân biệt, xác suất hai bucket trùng là:
+Subtle point: after taking mod m, because P usually does not divide evenly by m, bucket probabilities are **not strictly 1/m**. If P=q*m+r with 0<=r<m, r buckets receive q+1 field residues and m-r buckets receive q residues. For two distinct keys, the probability of landing in the same bucket is:
 
 **Pr[h(k1)=h(k2)] = 1/m + r*(m-r)/(m*P*P).**
 
-Vì P rất lớn so với m, sai khác thường rất nhỏ. **Không** khẳng định modulo m bảo toàn chính xác phân bố đều nếu P không chia hết cho m.
+Since P is huge relative to m, the discrepancy is typically tiny. **Do not** claim mod m preserves exact uniformity when P is not divisible by m.
 
-### 7.2. Ví dụ một seed cụ thể
+### 7.2. Example with a specific seed
 
-Chọn môđun đồ chơi P=17, a=3, b=2, m=5. Với khóa [0,5,10,15]:
+Pick toy modulus P=17, a=3, b=2, m=5. With keys [0,5,10,15]:
 
 | k | (3k+2) mod 17 | Bucket mod 5 |
 |---:|---:|---:|
@@ -183,77 +183,77 @@ Chọn môđun đồ chơi P=17, a=3, b=2, m=5. Với khóa [0,5,10,15]:
 | 10 | 15 | 0 |
 | 15 | 13 | 3 |
 
-Khác với h(k)=k mod 5 dồn cả bốn khóa vào bucket 0, lần chọn affine này phân vào bucket 0,2,3. **Đây chỉ là một ví dụ**, không có bảo đảm mọi seed đều rải đều. Nếu chọn a=0 trong họ, hàm là hằng số; điều ấy có xác suất 1/P dưới mô hình lý tưởng, rất nhỏ nhưng không phải không thể. Giữ a=0 trong họ nêu trên giúp tính độc lập từng cặp ở cấp trường là chính xác.
+Unlike h(k)=k mod 5 putting all four keys in bucket 0, this affine draw spreads them across buckets 0,2,3. **This is just one example**, with no guarantee every seed spreads evenly. Choosing a=0 in the family produces a constant function; that happens with probability 1/P under the ideal model, very small yet not impossible. Keeping a=0 in the family makes field-level pairwise independence exact.
 
-### 7.3. Cùng khóa có thể trùng và khác khóa có thể va chạm
+### 7.3. Equal keys always match and distinct keys can still collide
 
-Với khóa trùng nhau, ví dụ k=10 xuất hiện hai lần, hai lần băm luôn ra **cùng bucket**; ngẫu nhiên hóa không thể thay đổi định nghĩa bằng nhau của khóa. Với hai khóa khác nhau, phân bố ngẫu nhiên giúp xác suất va chạm thấp theo giả thiết nhưng **không** loại va chạm.
+For duplicate keys, e.g., k=10 appearing twice, hashing twice always yields the **same bucket**; randomization cannot change key equality semantics. For distinct keys, random dispersion keeps collision probability low under assumptions yet **does not** eliminate collisions.
 
-Giả sử có n khóa phân biệt và xác suất va chạm của một cặp là p_coll, kỳ vọng số cặp va chạm là C(n,2)*p_coll theo tuyến tính kỳ vọng; **không cần** giả định các cặp va chạm độc lập với nhau. Với khóa trùng, thêm những cặp trùng bắt buộc vào số va chạm.
+Suppose there are n distinct keys and pairwise collision probability is p_coll; expected colliding pairs is C(n,2)*p_coll by linearity of expectation; **no assumption** of independence across pairs is needed. With duplicate keys, forced equal-key pairs add to collision counts.
 
-### 7.4. Mô hình xác suất và PRNG thực tế
+### 7.4. Probability model vs. practical PRNGs
 
-Phép chứng minh độc lập từng cặp ở trên giả định a,b là hai biến ngẫu nhiên **độc lập và đều lý tưởng** trên F_P. Mã Java dùng java.util.Random để tái hiện và học thuật; nó là PRNG hữu hạn trạng thái, **không phải nguồn entropy mật mã**, nên không thể coi là chứng nhận bảo mật của hệ thống trực tiếp trước người tấn công có khả năng quan sát/đoán seed.
+The pairwise independence proof above assumes a,b are **ideally independent and uniform** on F_P. The Java code uses java.util.Random for reproducibility and study; it is a finite-state PRNG, **not a cryptographic entropy source**, so it cannot serve directly as a security certification against an attacker capable of observing/guessing the seed.
 
-Đối với khóa do đối thủ chủ động chọn, có thể cần một hàm băm có khóa bí mật hoặc phương án chống tấn công độ phức tạp dữ liệu; chỉ đổi java.util.Random sang SecureRandom mà giữ nguyên toàn bộ mô hình yếu hoặc để lộ tham số cũng chưa đảm bảo phòng vệ hoàn chỉnh.
+For adversarially chosen keys, a secret-keyed hash function or algorithmic-complexity-attack defense may be needed; merely swapping java.util.Random for SecureRandom while leaving a weak model or exposed parameters does not ensure complete defense.
 
-## 8. Miền khóa, kiểu dữ liệu và tràn số
+## 8. Key domain, numeric types, and overflow
 
-Để minh họa chính xác, mã Java chỉ nhận khóa **int không âm trong [0,P)** với P=1_000_000_007. Điều này là **hợp đồng đầu vào**, không phải hàm băm tổng quát cho mọi int hay String. Khóa âm hoặc >=P bị từ chối thay vì âm thầm co về cùng phần dư và làm mất giả thiết khóa phân biệt ở F_P.
+For exact illustration, the Java code accepts only **nonnegative int keys in [0,P)** with P=1_000_000_007. This is an **input contract**, not a universal hash function for arbitrary ints or Strings. Negative or >=P keys are rejected rather than silently folded onto the same residues and breaking distinctness in F_P.
 
-Vì a,k,b đều nhỏ hơn P, biểu thức long a*k+b có giá trị nhỏ hơn khoảng 10^18+10^9, vẫn thấp hơn Long.MAX_VALUE≈9.22e18, nên phép nhân modulo P trong mã không tràn long. Nếu nâng P lên gần 2^32 hoặc dùng các khóa unsigned 32/64-bit, tích có thể tràn; khi đó cần thuật toán nhân modulo an toàn, BigInteger hoặc họ băm 64-bit được chứng minh riêng.
+Because a,k,b are all smaller than P, the long expression a*k+b stays below roughly 10^18+10^9, still under Long.MAX_VALUE≈9.22e18, so modulo-P multiplication in the code never overflows `long`. If raising P near 2^32 or supporting unsigned 32/64-bit keys, products can overflow; safe modular multiplication, BigInteger, or a dedicated proved 64-bit hash family would then be needed.
 
-Giới hạn minh họa m<=100000 bucket để việc cấp phát mảng histogram không gây bộ nhớ khổng lồ. Nếu cần cấu trúc bảng băm thực tế, còn phải tính chi phí collision resolution, rehash, resizing và đặc tính của khóa.
+Demo bucket count is capped at m<=100000 so histogram allocation never consumes huge memory. Real hash tables must also account for collision resolution, rehashing, resizing, and key characteristics.
 
-## 9. Seed, công bằng, độc lập và khả năng tái lập
+## 9. Seeds, fairness, independence, and reproducibility
 
-### 9.1. Seed dùng để làm gì?
+### 9.1. What is a seed for?
 
-Seed cố định giúp chạy lại chính xác cùng dữ liệu, cùng code và cùng chuỗi lựa chọn giả ngẫu nhiên, hữu ích cho regression tests. Seed thay đổi giữa các lần chạy làm đường thực thi và hàm hash thay đổi, nhưng không sửa được những lỗi logic như phân hoạch sai hoặc comparator không bắc cầu.
+A fixed seed re-runs the exact same data, code, and pseudorandom choice sequence, useful for regression tests. Changing seeds across runs changes execution paths and hash functions, yet cannot fix logic bugs like faulty partitioning or non-transitive comparators.
 
-### 9.2. Cơ chế lấy mẫu không thiên lệch
+### 9.2. Unbiased sampling mechanism
 
-java.util.Random.nextInt(bound) trả số trong [0,bound) bằng cơ chế tránh thiên lệch modulo; điều kiện bound>0 phải được bảo đảm. Fisher–Yates dùng bound=i+1. Pivot trong [lo,hi) dùng bound=hi-lo. Đừng ép ngẫu nhiên về một phạm vi bằng % với số nguyên signed rồi xem là đều.
+java.util.Random.nextInt(bound) returns a value in [0,bound) avoiding modulo bias; bound>0 must hold. Fisher–Yates uses bound=i+1. Pivot in [lo,hi) uses bound=hi-lo. Never force randomness into a range via `%` on signed integers and treat it as uniform.
 
-### 9.3. Ngẫu nhiên độc lập trong phân tích
+### 9.3. Independent randomness in analysis
 
-Phân tích QuickSort giả định những lựa chọn pivot có phân bố đều thích hợp cho mỗi đoạn khi điều kiện trên lựa chọn trước đó; phân tích hash giả định a,b độc lập đều trên trường. Một PRNG có seed hữu hạn giúp **mô phỏng** mô hình, nhưng không thể biến các giả thiết xác suất lý tưởng thành bảo đảm mật mã vô điều kiện.
+QuickSort analysis assumes pivot choices follow an appropriate uniform distribution for each segment conditioned on prior choices; hash analysis assumes a,b are independent and uniform over the field. A finite-seed PRNG **simulates** the model, yet cannot turn ideal probability assumptions into unconditional cryptographic guarantees.
 
-### 9.4. Tương quan giữa khóa và seed
+### 9.4. Correlation between keys and seed
 
-Nếu tập khóa được cố định **trước** khi chọn hàm bí mật ngẫu nhiên, phân tích va chạm kỳ vọng theo hàm có ý nghĩa. Nếu đối thủ biết tham số a,b và được chọn khóa **sau**, họ có thể tìm các khóa rơi vào cùng bucket trong miền đủ lớn; không được dùng công thức kỳ vọng cho khóa được chọn thích nghi như một bảo đảm an ninh.
+If the key set is fixed **before** picking a secret random function, expected-collision analysis over the function makes sense. If an adversary learns a,b and chooses keys **afterward**, they can find keys landing in the same bucket given a large enough domain; expectation formulas for non-adaptive keys must not be claimed as a security guarantee.
 
-## 10. Giám sát phân bố khóa trên hệ thống thật
+## 10. Monitoring key distribution in real systems
 
-Đừng chỉ nhìn trung bình alpha=n/m. Với chained hash, nên xem **số phần tử mỗi bucket**, bucket lớn nhất, histogram độ dài chain, tổng số cặp va chạm và thời gian truy vấn. Với open addressing, theo dõi load factor, probe length, cụm hóa và chiến lược xử lý va chạm (linear/quadratic probing, double hashing), vì các chỉ số này có ý nghĩa vận hành khác nhau.
+Do not look solely at average load alpha=n/m. For chained hashing, inspect **counts per bucket**, maximum bucket size, chain-length histograms, total colliding pairs, and query latency. For open addressing, track load factor, probe length, clustering, and collision strategy (linear/quadratic probing, double hashing), as these metrics carry distinct operational meaning.
 
-**Số cặp va chạm** trong mảng đếm c[0..m-1] là:
+The **number of colliding pairs** in bucket counts c[0..m-1] is:
 
 **Collisions = sum_j c[j]*(c[j]-1)/2.**
 
-Đây là số cặp vị trí khóa có cùng bucket, **không phải** số lần probing hoặc số lần thực sự gọi equals. Với m=7, n=12, theo nguyên lý Dirichlet, ngay cả phân bố cân đối nhất vẫn có ít nhất 5 cặp va chạm (năm bucket có 2 phần tử, hai bucket có 1).
+This counts pairs of key positions sharing a bucket, **not** probe count or actual `equals` calls. With m=7, n=12, by the pigeonhole principle, even the most balanced distribution has at least 5 colliding pairs (five buckets of 2, two buckets of 1).
 
-Khi quá tải, tăng kích thước bảng, chọn seed/hàm mới phù hợp và rehash có thể tốt hơn việc chỉ thử thêm những khóa. Một seed tốt không thay thế thiết kế capacity và chiến lược giải quyết collision.
+When overloaded, growing table capacity, picking a fresh suitable seed/function, and rehashing beats merely retrying keys. A good seed cannot substitute for proper capacity planning and collision resolution.
 
-## 11. So sánh ngẫu nhiên hóa pivot và phân bố hash
+## 11. Comparing pivot randomization vs. hash distribution
 
-| Khía cạnh | Pivot ngẫu nhiên | Hàm băm ngẫu nhiên |
+| Aspect | Random pivot | Random hash function |
 |---|---|---|
-| Biến ngẫu nhiên | Vị trí pivot mỗi lần chia | Tham số hàm chọn cho bảng |
-| Đầu ra | Cùng thứ tự sort/giá trị kth | Bucket có thể khác giữa seed |
-| Độ chính xác | Không phụ thuộc pivot nếu partition đúng | Lookup vẫn phải kiểm equality khi collision |
-| Phân tích | Expected comparisons / time | Expected occupancy / collisions |
-| Trường hợp xấu | O(n²) QuickSort/Quickselect | Nhiều khóa cùng bucket |
-| Cách giảm rủi ro | 3-way; giới hạn depth; introsort/BFPRT | Capacity, rehash, bucket balancing, keyed security |
-| Đầu vào trùng | 3-way giúp gộp cả vùng bằng | Khóa giống nhau luôn cùng bucket |
-| Seed cố định | Debug dễ nhưng đường chạy dự đoán được | Phân bố cố định, đối thủ có thể khai thác nếu biết |
+| Random variable | Pivot position at each split | Function parameters chosen for the table |
+| Output | Identical sorted order / kth value | Buckets can differ across seeds |
+| Correctness | Independent of pivot if partition is right | Lookup must still check equality on collisions |
+| Analysis | Expected comparisons / time | Expected occupancy / collisions |
+| Worst case | O(n²) QuickSort/Quickselect | Many keys in one bucket |
+| Risk mitigation | 3-way; depth cap; introsort/BFPRT | Capacity, rehash, bucket balancing, keyed security |
+| Duplicate inputs | 3-way collapses whole equal region | Identical keys always share a bucket |
+| Fixed seed | Easy debugging yet predictable paths | Fixed distribution, exploitable if known |
 
-**Không nhầm ngẫu nhiên hóa với sửa thuật toán:** dù pivot chọn đều, nếu partition sai dấu hoặc xử lý i/gt sai thì kết quả có thể sai. Dù hash có seed, nếu không giải quyết collision bằng so sánh khóa thì tra cứu sẽ sai. Ngẫu nhiên hóa chủ yếu ảnh hưởng chi phí kỳ vọng, không miễn kiểm tính đúng.
+**Do not confuse randomization with fixing a buggy algorithm:** even with uniform pivots, wrong partition signs or i/gt bugs yield wrong results. Even with a seeded hash, failing to resolve collisions via key equality breaks lookups. Randomization primarily affects expected cost, never waiving correctness proofs.
 
 
-## 12. Chương trình Java 17+ độc lập
+## 12. Standalone Java 17+ program
 
-Tệp Java sau cài **3-way randomized QuickSort**, **3-way randomized Quickselect**, Fisher–Yates, affine randomized hashing trên miền khóa giới hạn, histogram bucket, số cặp va chạm, và bộ oracle so sánh với thư viện Java/số học BigInteger. Tệp cần lưu có tên `RandomPivotAndKeysDemo.java`.
+The Java file below implements **3-way randomized QuickSort**, **3-way randomized Quickselect**, Fisher–Yates, affine randomized hashing over a bounded key domain, bucket histograms, colliding pair counts, and an oracle suite comparing against Java’s library/BigInteger arithmetic. Save the file as `RandomPivotAndKeysDemo.java`.
 
 ```java
 import java.math.BigInteger;
@@ -545,14 +545,14 @@ public final class RandomPivotAndKeysDemo {
 }
 ```
 
-### 12.1. Biên dịch và chạy
+### 12.1. Compile and run
 
 ```bash
 javac -encoding UTF-8 RandomPivotAndKeysDemo.java
 java RandomPivotAndKeysDemo
 ```
 
-**Đầu ra xác định:**
+**Deterministic output:**
 
 ```text
 Sorted sample: [-3, 0, 2, 2, 2, 7, 7, 8]
@@ -570,155 +570,155 @@ Select oracle: 2500 PASS
 Hash BigInteger oracle: 1500 PASS
 ```
 
-### 12.2. Các bất biến và hợp đồng cần hiểu
+### 12.2. Invariants and contracts to understand
 
-- `partition3` không chọn pivot trong hàm này; nó nhận *giá trị pivot* và phân loại mọi vị trí của đoạn. Đảm bảo [lo,lt)<p, [lt,gt)=p, [gt,hi)>p, không làm mất phần tử.
-- `quickSort3` chọn pivot ngẫu nhiên trên đoạn hiện tại rồi xử lý phía nhỏ hơn bằng đệ quy; worst-case thời gian vẫn O(n²), độ sâu call stack O(log n).
-- `quickSelect3` nhận k từ 0 đến n-1 và thay đổi mảng. Với k nằm trong đoạn bằng pivot, trả ngay pivot. Với mảng rỗng, mọi k đều không hợp lệ và hàm ném lỗi.
-- `shuffle` bảo toàn đa tập khóa, không đổi giá trị phần tử; cùng seed và cùng đầu vào cho cùng hoán vị.
-- `AffineHash` nhận khóa nguyên trong [0,P) và m từ 1 tới 100000; không nhận trực tiếp khóa âm, String hay toàn bộ miền 32-bit. Một seed cố định làm h có thể lặp lại để debug.
-- `bucketCounts` đếm số phần tử được ánh xạ tới từng bucket; tổng tất cả count bằng số phần tử đầu vào, kể cả duplicates.
-- `collisionPairs` tính tổng c*(c-1)/2 theo bucket, không tính trực tiếp số probe trong một bảng open addressing.
-- `hashOracle` dùng BigInteger cho phép nhân và modulo độc lập với phép nhân long ở `bucket`, giúp kiểm các giá trị sát cận.
+- `partition3` does not pick a pivot itself; it takes a *pivot value* and classifies every position in the range. Guarantees [lo,lt)<p, [lt,gt)=p, [gt,hi)>p without dropping elements.
+- `quickSort3` picks a random pivot on the active range and recurses on the smaller side; worst-case time remains O(n²), call-stack depth O(log n).
+- `quickSelect3` takes k from 0 to n-1 and mutates the array. When k falls in the equal-to-pivot range, returns pivot immediately. On an empty array, every k is invalid and throws.
+- `shuffle` preserves the key multiset without changing element values; same seed and same input give the same permutation.
+- `AffineHash` takes integer keys in [0,P) and m from 1 to 100000; does not directly accept negative keys, Strings, or the full 32-bit range. A fixed seed makes h repeatable for debugging.
+- `bucketCounts` counts elements mapped to each bucket; sum of all counts equals input element count, including duplicates.
+- `collisionPairs` sums c*(c-1)/2 across buckets, not directly counting probes in an open-addressing table.
+- `hashOracle` uses BigInteger for multiplication and modulo independently of `long` arithmetic in `bucket`, verifying boundary values.
 
-### 12.3. Ý nghĩa của bộ kiểm thử
+### 12.3. Meaning of the test suite
 
-Chương trình tạo **2.500** mảng có độ dài 1..70, gồm nhiều khóa trùng và đôi khi có Integer.MIN_VALUE/Integer.MAX_VALUE. Kết quả QuickSort được so với Arrays.sort trên mảng sao; Quickselect được so với phần tử tại vị trí k trong mảng tham chiếu đã sort.
+The program creates **2,500** arrays of lengths 1..70, including many duplicate keys and occasional Integer.MIN_VALUE/Integer.MAX_VALUE. QuickSort outputs are compared against Arrays.sort on a clone; Quickselect is compared against index k in the sorted reference array.
 
-Với băm affine, chương trình tạo **1.500** bộ tham số/kích thước bucket, mỗi bộ thử 20 khóa với oracle BigInteger và kiểm tổng histogram 20. Đây là kiểm thử **tính đúng phép tính** chứ không tự chứng minh phân bố đều thống kê hay bảo mật trước đối thủ.
+For affine hashing, the program creates **1,500** parameter/bucket-size configurations, testing 20 keys each against the BigInteger oracle and checking histogram sum equals 20. This tests **arithmetic correctness** rather than proving statistical uniformity or adversarial security.
 
-Không có phép kiểm nào cần dựa vào một thứ tự pivot cụ thể để quyết định kết quả sort/select. Đây là thuộc tính quan trọng của thuật toán Las Vegas: sự đúng đắn không phụ thuộc seed.
+No check relies on a specific pivot order to determine sort/select outputs. That is a hallmark of Las Vegas algorithms: correctness is seed-independent.
 
-## 13. Phân tích kỹ hơn độ phức tạp và độ an toàn
+## 13. Deeper analysis of complexity and safety
 
-| Tác vụ | Thời gian trung bình/kỳ vọng | Trường hợp xấu | Bộ nhớ phụ |
+| Operation | Average / expected time | Worst case | Auxiliary memory |
 |---|---|---|---|
-| Fisher–Yates n phần tử | O(n) | O(n) | O(1) |
-| Randomized 3-way QuickSort | O(n log n) kỳ vọng | O(n²) | O(log n) stack bản cài đệ quy phía nhỏ |
-| Randomized 3-way Quickselect | O(n) kỳ vọng | O(n²) | O(1) ngoài mảng và phân hoạch ngắn |
-| Partition3 một đoạn t phần tử | O(t) | O(t) | O(1) (hai ranh giới) |
-| Tính hash một khóa | O(1) trên long cố định | O(1) | O(1) |
-| Đếm n khóa vào m bucket | O(n+m) | O(n+m) | O(m) |
-| Tính số cặp collision từ m count | O(m) | O(m) | O(1) |
+| Fisher–Yates n elements | O(n) | O(n) | O(1) |
+| Randomized 3-way QuickSort | O(n log n) expected | O(n²) | O(log n) stack for smaller-side recursion |
+| Randomized 3-way Quickselect | O(n) expected | O(n²) | O(1) beyond array and small locals |
+| Partition3 on a t-element segment | O(t) | O(t) | O(1) (two boundaries) |
+| Hashing one key | O(1) on fixed long | O(1) | O(1) |
+| Counting n keys into m buckets | O(n+m) | O(n+m) | O(m) |
+| Counting collision pairs from m counts | O(m) | O(m) | O(1) |
 
-Các con số expected QuickSort/Quickselect giả định lựa chọn ngẫu nhiên đủ công bằng theo phân tích. Chúng không phải một lời hứa thời gian thực với giới hạn cứng. Khi yêu cầu worst-case, dùng thuật toán có bảo đảm tương ứng hoặc ngưỡng chuyển phương pháp.
+Expected figures for QuickSort/Quickselect assume random choices are sufficiently fair per the analysis. They are not a hard real-time promise. When worst-case guarantees are mandatory, use an algorithm with matching guarantees or a fallback threshold.
 
-### 13.1. Phát hiện phân hoạch lỗi bằng oracle
+### 13.1. Catching partition bugs with an oracle
 
-Nếu partition3 tăng i sau khi đổi chỗ với phần tử ở gt, một phần tử mới chưa xét có thể bị bỏ qua. Sort đôi khi vẫn đúng ở ví dụ nhỏ nhưng sai ở bộ kiểm thử ngẫu nhiên. Vì thế nên kiểm cả **đa tập phần tử**, thứ tự sau sort, và thứ hạng của Quickselect với nhiều duplicate.
+If partition3 increments i after swapping with the element at gt, a newly swapped unexamined element can be skipped. Sorting can sometimes pass small examples yet fail randomized tests. Thus verify both the **element multiset**, sorted order, and Quickselect ranks with many duplicates.
 
-### 13.2. Phát hiện hàm băm lỗi bằng oracle
+### 13.2. Catching hash bugs with an oracle
 
-Ngay cả khi tổng bucket count đúng n, hàm hash vẫn có thể đặt sai bucket. So từng khóa với phép tính BigInteger sẽ bắt lỗi modulo/tràn ở biểu thức a*k+b. Nếu keys vượt miền F_P mà hàm tự co modulo P, hai khóa nguyên khác nhau có thể có cùng phần tử trường, phá giả thiết về tính độc lập cho các khóa nguyên ấy.
+Even if total bucket counts equal n, the hash function can still map keys to the wrong buckets. Checking individual keys with BigInteger catches modulo/overflow bugs in a*k+b. If keys exceed F_P and the function silently wraps mod P, two distinct integer keys can map to the same field element, breaking independence assumptions for those integer keys.
 
-### 13.3. Năng lực chống đầu vào bất lợi
+### 13.3. Resilience against adverse inputs
 
-Với pivot random, nguy cơ xấu có thể giảm khi đầu vào được chọn trước và seed khó dự đoán, nhưng 3-way partition và giới hạn stack vẫn cần thiết. Với hash random, cần thiết kế capacity, collision resolution và một chính sách seed phù hợp mức đe dọa; java.util.Random không phải PRNG mật mã.
+With random pivots, worst-case risk shrinks when inputs are chosen beforehand and seeds are hard to predict, yet 3-way partitioning and stack limits remain necessary. With random hashing, you still need capacity planning, collision resolution, and a seed policy matching the threat model; java.util.Random is not a cryptographic PRNG.
 
-**Không hứa rằng hash ngẫu nhiên luôn nhanh**, cũng không diễn giải mức expected dưới giả thiết khóa cố định như bảo đảm cho đối thủ thấy seed rồi chọn khóa thích nghi.
+**Never promise random hashing is always fast**, nor interpret expected bounds under fixed-key assumptions as guarantees against an adversary who observes the seed and chooses keys adaptively.
 
 
-## 14. Những lỗi thường gặp
+## 14. Common mistakes
 
-| Sai lầm | Hậu quả | Cách làm đúng |
+| Mistake | Consequence | Right practice |
 |---|---|---|
-| Pivot luôn cố định ở đầu đoạn | Dễ lệch khi dữ liệu đã sort | Random pivot hoặc shuffle, kiểm worst-case |
-| Chọn rng.nextInt() % n | Có thể âm/thiên lệch | rng.nextInt(n) với n>0 |
-| Dùng Math.abs cho mọi số nguyên ngẫu nhiên | Integer.MIN_VALUE vẫn âm | Dùng bounded API |
-| Tạo new Random(cùng seed) ở mỗi bước | Lựa chọn lặp có cấu trúc | Truyền một RNG xuống lời gọi |
-| Nhầm chọn đều theo vị trí với chọn đều theo giá trị | Phân tích sai khi nhiều duplicates | Pivot rank lấy theo multiplicity |
-| Partition 2-way không xử lý bằng | Kém khi nhiều khóa bằng nhau | 3-way partition |
-| Khi swap với gt lại tăng i | Bỏ sót phần tử chưa phân loại | Giữ i để xét lại |
-| Cho rằng randomized QuickSort có worst O(n log n) | Có thể O(n²) | Introsort/guard |
-| Cho rằng randomized Quickselect luôn O(n) | Vẫn có O(n²) | Nêu expected, dùng BFPRT nếu cần bound |
-| Đệ quy cả phía lớn trong mọi trường hợp | Stack có thể O(n) | Đệ quy phía nhỏ, lặp phía lớn |
-| Shuffle bằng comparator ngẫu nhiên | Comparator mất bắc cầu | Fisher–Yates |
-| Dùng key % m cho các khóa đều là bội số m | Toàn bộ vào một bucket | Randomized hash phù hợp và collision handling |
-| Không phân biệt hash residue với bucket | Khẳng định nhầm phân bố đều | Chỉ ra bias do mod m |
-| Chọn a khác 0 nhưng chứng minh pairwise independence của a,b đều | Giả thiết chứng minh không khớp họ | Dùng đúng family và giả thiết |
-| Dùng một seed cố định như công cụ bảo mật | Đối thủ đoán được | Định nghĩa threat model và keyed hashing khi cần |
-| Nhầm duplicate key với collision giữa khóa khác | Đếm nhầm số va chạm có thể tránh | Khóa trùng luôn chung bucket |
-| Áp family F_P cho mọi int bằng k mod P âm thầm | Mất giả thiết phân biệt khóa | Kiểm miền hoặc hash 32-bit riêng |
-| Nhân a*k bằng int | Tràn trước modulo | Dùng long và chứng minh bound |
-| Chỉ đo average load mà bỏ max bucket | Che bucket quá tải | Xem histogram và collision pairs |
-| Mượn test Random seed cố định làm chứng minh xác suất | Không chứng minh phân bố kỳ vọng | Chứng minh riêng, test chỉ kiểm implementation |
+| Always fixing pivot at start of segment | Skews on already-sorted data | Random pivot or shuffle, check worst-case |
+| Picking rng.nextInt() % n | Can be negative/biased | rng.nextInt(n) with n>0 |
+| Using Math.abs on arbitrary random ints | Integer.MIN_VALUE stays negative | Use bounded API |
+| Creating new Random(same seed) every step | Structured repeating choices | Pass one RNG down calls |
+| Confusing uniform over positions with uniform over values | Wrong analysis with many duplicates | Pivot rank counts multiplicities |
+| 2-way partition ignoring equal keys | Slow on many equal keys | 3-way partition |
+| Incrementing i when swapping with gt | Skips unclassified element | Keep i to inspect swapped value |
+| Assuming randomized QuickSort has O(n log n) worst case | Can hit O(n²) | Introsort/guard |
+| Assuming randomized Quickselect is always O(n) | Can hit O(n²) | State expected, use BFPRT if bound needed |
+| Recursing on larger side in all cases | Stack can reach O(n) | Recurse on smaller, loop on larger |
+| Shuffling with random comparator | Comparator loses transitivity | Fisher–Yates |
+| Using key % m for keys all multiples of m | Everything lands in one bucket | Suitable randomized hash and collision handling |
+| Not distinguishing hash residue from bucket | Falsely claiming uniform buckets | Point out bias from mod m |
+| Requiring a!=0 while citing pairwise independence of uniform a,b | Proof assumptions mismatch family | Match family and assumptions |
+| Using a fixed seed as a security tool | Adversary can guess it | Define threat model and keyed hashing when needed |
+| Confusing duplicate keys with collisions across distinct keys | Miscounts avoidable collisions | Identical keys always share a bucket |
+| Applying F_P family to arbitrary ints via silent k mod P | Loses distinct-key assumption | Validate domain or use dedicated 32-bit hash |
+| Multiplying a*k in int | Overflows before modulo | Use long and prove bounds |
+| Measuring only average load while ignoring max bucket | Hides overloaded buckets | Inspect histograms and collision pairs |
+| Treating fixed-seed Random tests as probability proofs | Does not prove expected distribution | Separate proof; tests check implementation |
 
-## 15. Bài tập có đáp án
+## 15. Exercises with answers
 
-**Bài 1.** Randomized QuickSort là Las Vegas hay Monte Carlo trong mô hình chuẩn? *Đáp án:* Las Vegas; kết quả sort đúng nếu partition đúng, randomness ảnh hưởng chi phí.
+**Exercise 1.** Is randomized QuickSort Las Vegas or Monte Carlo in the standard model? *Answer:* Las Vegas; sorting result is right if partition is right, randomness affects cost.
 
-**Bài 2.** Khi chọn pivot trên [lo,hi), viết biểu thức Java nào? *Đáp án:* lo + rng.nextInt(hi-lo), với hi>lo.
+**Exercise 2.** When picking a pivot on [lo,hi), what Java expression do you write? *Answer:* lo + rng.nextInt(hi-lo), with hi>lo.
 
-**Bài 3.** Dãy [5,5,5,5,8] có xác suất pivot mang giá trị 5 là bao nhiêu? *Đáp án:* 4/5 khi lấy đều vị trí.
+**Exercise 3.** In [5,5,5,5,8], what is the probability the pivot has value 5? *Answer:* 4/5 when sampling positions uniformly.
 
-**Bài 4.** Tại sao nhiều duplicates cần 3-way partition? *Đáp án:* loại toàn bộ vùng bằng pivot khỏi nhánh xử lý tiếp.
+**Exercise 4.** Why do many duplicates require 3-way partitioning? *Answer:* Eliminates the entire equal-to-pivot region from further processing.
 
-**Bài 5.** Bất biến vùng [lt,i) là gì? *Đáp án:* mọi giá trị bằng pivot.
+**Exercise 5.** What is the invariant of region [lt,i)? *Answer:* Every value equals pivot.
 
-**Bài 6.** Khi a[i]>p, sau swap với --gt có tăng i không? *Đáp án:* không, vì a[i] mới chưa được xét.
+**Exercise 6.** When a[i]>p, after swapping with --gt do you increment i? *Answer:* No, because the new a[i] has not been inspected yet.
 
-**Bài 7.** Độ phức tạp kỳ vọng của randomized QuickSort với khóa phân biệt? *Đáp án:* O(n log n).
+**Exercise 7.** Expected complexity of randomized QuickSort on distinct keys? *Answer:* O(n log n).
 
-**Bài 8.** Worst-case QuickSort random có còn O(n²) không? *Đáp án:* có, nếu pivot cực lệch nhiều lần.
+**Exercise 8.** Does randomized QuickSort still have O(n²) worst case? *Answer:* Yes, if pivots are repeatedly maximally skewed.
 
-**Bài 9.** Vì sao xác suất so sánh hai khóa ở hạng i<j là 2/(j-i+1)? *Đáp án:* khóa đầu tiên được chọn làm pivot trong đoạn hạng [i,j] phải là một trong hai đầu.
+**Exercise 9.** Why is the comparison probability of two keys at ranks i<j equal to 2/(j-i+1)? *Answer:* The first pivot chosen within the rank interval [i,j] must be one of the two endpoints.
 
-**Bài 10.** Cách hạn chế độ sâu call stack cho QuickSort? *Đáp án:* đệ quy phía nhỏ, xử lý phía lớn bằng vòng lặp.
+**Exercise 10.** How do you limit call-stack depth for QuickSort? *Answer:* Recurse on the smaller side, handle the larger side via a loop.
 
-**Bài 11.** Quickselect trả giá trị nào khi k=3 trong [-3,0,2,2,2,7,7,8]? *Đáp án:* 2.
+**Exercise 11.** What value does Quickselect return for k=3 in [-3,0,2,2,2,7,7,8]? *Answer:* 2.
 
-**Bài 12.** Kỳ vọng của randomized Quickselect? *Đáp án:* O(n), worst O(n²).
+**Exercise 12.** Expected complexity of randomized Quickselect? *Answer:* O(n), worst case O(n²).
 
-**Bài 13.** Nếu bắt buộc selection worst-case O(n) có thể chọn gì? *Đáp án:* median-of-medians/BFPRT.
+**Exercise 13.** If O(n) worst-case selection is mandatory, what can you choose? *Answer:* Median-of-medians/BFPRT.
 
-**Bài 14.** Với Fisher–Yates, j ở lượt i được chọn trong khoảng nào? *Đáp án:* [0,i] bao gồm i.
+**Exercise 14.** In Fisher–Yates, what range is j drawn from at step i? *Answer:* [0,i] inclusive of i.
 
-**Bài 15.** Số hoán vị của n phần tử phân biệt và xác suất của mỗi hoán vị sau shuffle đều? *Đáp án:* n! và 1/n!.
+**Exercise 15.** Number of permutations of n distinct elements and probability of each after uniform shuffle? *Answer:* n! and 1/n!.
 
-**Bài 16.** Hash k mod 5 với khóa [0,5,10,15] ra bucket nào? *Đáp án:* tất cả bucket 0.
+**Exercise 16.** Hash k mod 5 on keys [0,5,10,15] maps to which bucket? *Answer:* All go to bucket 0.
 
-**Bài 17.** Với P=17,a=3,b=2,m=5, khóa 15 thuộc bucket nào? *Đáp án:* (45+2) mod17=13, 13 mod5=3.
+**Exercise 17.** With P=17,a=3,b=2,m=5, which bucket does key 15 belong to? *Answer:* (45+2) mod17=13, 13 mod5=3.
 
-**Bài 18.** Vì sao không khẳng định bucket modulo m đều hoàn toàn? *Đáp án:* P thường không chia hết cho m, bucket nhận số residue khác nhau.
+**Exercise 18.** Why should we not claim buckets modulo m are strictly uniform? *Answer:* P usually does not divide evenly by m, so buckets receive differing residue counts.
 
-**Bài 19.** Family a*k+b mod P chọn a,b độc lập đều có pairwise independence cho khóa nào? *Đáp án:* hai khóa khác nhau trong trường F_P.
+**Exercise 19.** Family a*k+b mod P with a,b chosen independently and uniformly is pairwise independent for which keys? *Answer:* Any two distinct keys in the field F_P.
 
-**Bài 20.** Hai bản sao cùng khóa có thể vào hai bucket khác nhau cùng một hàm hash không? *Đáp án:* không, hash nhất quán phải cho cùng bucket.
+**Exercise 20.** Can two copies of the same key land in two different buckets under one hash function? *Answer:* No, consistent hashing must yield the same bucket.
 
-**Bài 21.** Mảng c[j] bucket counts có bao nhiêu cặp chung bucket? *Đáp án:* tổng c[j]*(c[j]-1)/2.
+**Exercise 21.** How many same-bucket pairs exist in bucket count array c[j]? *Answer:* Sum of c[j]*(c[j]-1)/2.
 
-**Bài 22.** Với 12 khóa và 7 bucket, số cặp chung bucket nhỏ nhất? *Đáp án:* 5, khi phân bố tối ưu 2,2,2,2,2,1,1.
+**Exercise 22.** With 12 keys and 7 buckets, what is the minimum number of same-bucket pairs? *Answer:* 5, achieved by the optimal distribution 2,2,2,2,2,1,1.
 
-**Bài 23.** Tại sao kiểm [0,P) cho key ở ví dụ Java? *Đáp án:* giữ injective domain trong trường, không co nhiều khóa int khác nhau về một residue.
+**Exercise 23.** Why validate [0,P) for keys in the Java example? *Answer:* Maintains an injective domain in the field, avoiding folding distinct int keys onto one residue.
 
-**Bài 24.** Vì sao dùng BigInteger làm oracle hash? *Đáp án:* kiểm độc lập phép nhân và modulo, tránh cùng một lỗi tràn trên long.
+**Exercise 24.** Why use BigInteger as the hash oracle? *Answer:* Independently checks multiplication and modulo, avoiding shared long-overflow bugs.
 
-**Bài 25.** new Random(seed) có bảo đảm chống đối thủ thấy seed không? *Đáp án:* không, là PRNG để kiểm thử và ứng dụng không yêu cầu bảo mật.
+**Exercise 25.** Does new Random(seed) guarantee resistance against an adversary who observes the seed? *Answer:* No, it is a PRNG for testing and non-security applications.
 
-**Bài 26.** Ngẫu nhiên hóa có làm thuật toán tự đúng nếu partition/hash lookup sai không? *Đáp án:* không; chứng minh tính đúng và kiểm tra collision vẫn bắt buộc.
+**Exercise 26.** Does randomization automatically make an algorithm correct if partition/hash lookup is buggy? *Answer:* No; correctness proofs and collision checks remain mandatory.
 
-## 16. Checklist trước khi áp dụng
+## 16. Pre-application checklist
 
-1. Pivot chọn đều trên chỉ số của **đoạn hiện tại** và RNG không reset liên tục?
-2. Partition có bất biến rõ cho vùng nhỏ/bằng/lớn, i không bị bỏ sót?
-3. Dữ liệu nhiều khóa trùng có dùng 3-way?
-4. Đã phân biệt correctness với expected time, nói rõ worst-case?
-5. Có giới hạn stack, time budget hoặc worst-case fallback khi bắt buộc?
-6. Quickselect dùng k 0-based và xử lý k không hợp lệ?
-7. Shuffle đúng Fisher–Yates, không dùng comparator ngẫu nhiên?
-8. Nếu băm, đã chọn họ hash, miền khóa, m bucket và cách xử lý collision?
-9. Có chứng minh bound kiểu số và tránh tràn trước modulo?
-10. Có phân biệt phần tử trường, bucket, xác suất đều và modulo bias?
-11. Đã nghĩ đến duplicate keys, structured keys và load factor?
-12. Có quan sát max bucket và collision pairs, không chỉ giá trị trung bình?
-13. Seed phục vụ tái hiện hay bảo mật? Threat model có cho phép đối thủ biết seed?
-14. Có so sort/select với oracle và hash arithmetic với BigInteger trên ca biên?
-15. Có kiểm chứng mô hình xác suất, không coi vài lần test là chứng minh thống kê?
+1. Is the pivot drawn uniformly over indices of the **active segment**, without repeatedly resetting the RNG?
+2. Does partition have clear invariants for less/equal/greater regions, with i never skipping unexamined items?
+3. Does duplicate-heavy data use 3-way partitioning?
+4. Have you distinguished correctness from expected time, clearly noting the worst case?
+5. Are stack bounds, time budgets, or worst-case fallbacks present when required?
+6. Does Quickselect use 0-based k and reject invalid k?
+7. Does shuffling use proper Fisher–Yates rather than a random comparator?
+8. If hashing, have you chosen the hash family, key domain, m buckets, and collision handling?
+9. Have numeric type bounds been proved to prevent pre-modulo overflow?
+10. Have you distinguished field elements, buckets, uniform probabilities, and modulo bias?
+11. Have duplicate keys, structured keys, and load factor been considered?
+12. Are max bucket size and collision pairs monitored, not just averages?
+13. Is the seed for reproducibility or security? Does the threat model permit an adversary to know the seed?
+14. Are sort/select verified against an oracle and hash arithmetic against BigInteger on boundary cases?
+15. Has the probabilistic model been verified, rather than treating a few tests as a statistical proof?
 
-## Kết luận
+## Conclusion
 
-**Ngẫu nhiên hóa pivot** giúp QuickSort đạt thời gian kỳ vọng O(n log n) và Quickselect đạt O(n) trong mô hình chuẩn, nhưng worst-case O(n²) vẫn tồn tại. **Phân hoạch ba chiều** là phần thiết yếu khi có khóa lặp, vì một lần phân hoạch có thể gộp toàn bộ vùng bằng pivot.
+**Randomizing pivots** gives QuickSort expected O(n log n) time and Quickselect expected O(n) time in the standard model, though O(n²) worst cases still exist. **Three-way partitioning** is essential when duplicate keys exist, since a single partition collapses the entire equal-to-pivot region.
 
-**Ngẫu nhiên hóa phân bố khóa** bằng một họ hàm băm được phân tích giúp hạn chế phụ thuộc vào cấu trúc khóa, nhưng không bảo đảm mọi seed đều tốt, không xóa va chạm và không tự bảo vệ trước đối thủ chủ động. Hãy kiểm miền khóa, bound số nguyên, capacity, chiến lược xử lý collision và nguồn seed.
+**Randomizing key distribution** with an analyzed hash family reduces dependence on key structure, yet does not guarantee every seed is good, eliminate collisions, or automatically protect against an active adversary. Check key domains, integer bounds, capacity, collision resolution, and seed sources.
 
-Nguyên tắc chung: **ngẫu nhiên làm thay đổi phân bố chi phí, không thay thế chứng minh tính đúng**; dùng seed cố định để kiểm thử tái hiện, và nêu giả thiết xác suất rõ ràng khi đưa ra kết luận kỳ vọng.
+General rule: **randomness changes cost distributions, never replacing correctness proofs**; use fixed seeds for reproducible testing, and state probabilistic assumptions clearly when making expected-case claims.

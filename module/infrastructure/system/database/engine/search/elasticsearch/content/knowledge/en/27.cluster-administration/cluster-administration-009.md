@@ -1,78 +1,78 @@
-# Rolling restart, full-cluster restart và kiểm tra sau khởi động
+# Rolling Restarts, Full-Cluster Restarts, and Post-Startup Checks
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Trong module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**, Elasticsearch vận hành dưới dạng cluster gồm các node đảm nhiệm vai trò master, data, ingest, coordinating và các role chuyên biệt khác. Cluster lưu dữ liệu trong shard, phân phối primary/replica giữa các node và dùng elected master để quản lý cluster state.
+In the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module, Elasticsearch operates as a cluster of nodes serving master, data, ingest, coordinating, and other specialized roles. The cluster stores data in shards, distributes primaries/replicas across nodes, and uses an elected master to manage cluster state.
 
-Khi cần vá hệ điều hành, thay đổi cấu hình tĩnh, cập nhật phần cứng hoặc khởi động lại dịch vụ, người vận hành phải chọn quy trình restart phù hợp. Restart sai thứ tự có thể làm mất quorum của master-eligible nodes, gây shard allocation không cần thiết, kéo dài recovery hoặc khiến cluster không hình thành lại đúng cluster cũ.
+When OS patching, static configuration changes, hardware updates, or service restarts are required, operators must choose the appropriate restart procedure. Restarting in the wrong order can break master-eligible quorum, trigger unnecessary shard allocation, prolong recovery, or prevent the cluster from reforming as the original cluster.
 
-Bài học phân biệt hai quy trình:
+This lesson distinguishes two procedures:
 
-- **Rolling restart**: lần lượt dừng và khởi động từng node trong khi các node còn lại tiếp tục phục vụ cluster. Quy trình này có thể duy trì dịch vụ nếu cluster còn đủ quorum và shard copies.
-- **Full-cluster restart**: dừng toàn bộ node, sau đó khởi động lại cluster theo thứ tự có kiểm soát. Trong thời gian dừng, Elasticsearch không phục vụ request.
+- **Rolling restart**: stopping and starting nodes one by one while remaining nodes continue serving the cluster. This procedure can maintain service availability if the cluster retains sufficient quorum and shard copies.
+- **Full-cluster restart**: stopping all nodes, then restarting the cluster in a controlled sequence. During the stop window, Elasticsearch does not serve requests.
 
-Phần cuối xây dựng checklist kiểm tra sau khi khởi động, bao gồm cluster identity, master election, node membership, shard health, allocation settings, recovery, pending tasks và smoke test.
+The final section provides a post-startup verification checklist covering cluster identity, master election, node membership, shard health, allocation settings, recovery, pending tasks, and smoke tests.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Chọn rolling restart hay full-cluster restart theo mục tiêu bảo trì.
-2. Đánh giá quorum của master-eligible nodes trước khi dừng node.
-3. Chuẩn bị snapshot, workload và disk capacity trước restart.
-4. Tạm dừng replica allocation để tránh recovery thừa trong thời gian bảo trì.
-5. Thực hiện rolling restart từng node và xác nhận cluster ổn định giữa các lần dừng.
-6. Dừng và khởi động full cluster theo trình tự master nodes rồi data nodes.
-7. Tránh cấu hình lại `cluster.initial_master_nodes` khi restart cluster đã bootstrap.
-8. Kiểm tra cluster health, node membership, shard allocation và recovery sau startup.
-9. Chẩn đoán các lỗi thường gặp như thiếu quorum, node join sai cluster, disk watermark và allocation bị tắt.
-10. Lập runbook có điều kiện dừng, tiêu chí tiếp tục và phương án rollback.
+1. Choose between a rolling restart and a full-cluster restart based on maintenance goals.
+2. Evaluate master-eligible quorum before stopping nodes.
+3. Prepare snapshots, workloads, and disk capacity before restarting.
+4. Pause replica allocation to avoid redundant recovery during maintenance.
+5. Perform a per-node rolling restart and confirm cluster stability between stops.
+6. Stop and start a full cluster in master-then-data node order.
+7. Avoid reconfiguring `cluster.initial_master_nodes` when restarting an already bootstrapped cluster.
+8. Verify cluster health, node membership, shard allocation, and recovery after startup.
+9. Diagnose common issues such as quorum loss, nodes joining the wrong cluster, disk watermarks, and disabled allocation.
+10. Write a runbook with abort conditions, continuation criteria, and a rollback plan.
 
-## 2. Chọn đúng loại restart
+## 2. Choosing the Right Restart Type
 
-### 2.1. Rolling restart
+### 2.1. Rolling Restart
 
-Rolling restart dừng một node tại một thời điểm. Các node còn lại duy trì elected master và tiếp tục xử lý request nếu cluster còn đủ khả năng phục vụ.
+A rolling restart stops one node at a time. Remaining nodes maintain the elected master and continue processing requests if the cluster still has sufficient serving capacity.
 
-Phù hợp khi:
+Suitable when:
 
-- Cần restart node sau thay đổi cấu hình tĩnh.
-- Cần bảo trì hệ điều hành hoặc phần cứng từng node.
-- Cần áp dụng thay đổi cần restart mà phiên bản và quy trình hỗ trợ rolling.
-- Cluster có đủ master quorum, replica copies và capacity để chịu việc một node tạm thời vắng mặt.
+- Nodes need restarting after static configuration changes.
+- OS or hardware maintenance is needed per node.
+- Applying changes requiring restarts where the version and procedure support rolling.
+- The cluster has enough master quorum, replica copies, and capacity to tolerate one node's temporary absence.
 
-Trong rolling restart, shard copies trên node đang dừng có thể tạm thời unassigned. Vì vậy cluster có thể chuyển yellow trong từng giai đoạn nếu replica bị thiếu, nhưng primary phải tiếp tục active. Cần chờ node quay lại, shard ổn định và master voting configuration được cập nhật trước khi dừng node kế tiếp.
+During a rolling restart, shard copies on the stopped node can temporarily become unassigned. Thus, the cluster may turn yellow during each step if replicas are missing, while primaries must stay active. Wait for the node to return, shards to stabilize, and master voting configuration to update before stopping the next node.
 
-### 2.2. Full-cluster restart
+### 2.2. Full-Cluster Restart
 
-Full-cluster restart dừng tất cả node rồi khởi động lại cluster. Quy trình này làm dịch vụ Elasticsearch ngừng hoạt động trong khoảng thời gian bảo trì.
+A full-cluster restart stops every node and then restarts the cluster. This procedure takes the Elasticsearch service offline during the maintenance window.
 
-Phù hợp khi:
+Suitable when:
 
-- Thay đổi `cluster.name`, cần full restart theo yêu cầu cấu hình.
-- Thay đổi đồng bộ nhiều cấu hình hoặc hạ tầng không thể triển khai rolling.
-- Cần dừng toàn bộ cluster theo một maintenance window.
-- Một quy trình vận hành/upgrade được tài liệu phiên bản yêu cầu full-cluster restart.
+- Changing `cluster.name`, requiring a full restart per configuration rules.
+- Synchronously applying multiple configurations or infrastructure changes that cannot be rolled.
+- Shutting down the entire cluster for a maintenance window.
+- An operational/upgrade procedure in version documentation requires a full-cluster restart.
 
-Full restart cần đặc biệt chú ý đến cluster identity, master election, local shard recovery và replica allocation. Khi các node đã được bootstrap thành một cluster, chúng phải khởi động lại và tái gia nhập cluster cũ.
+A full restart requires special attention to cluster identity, master election, local shard recovery, and replica allocation. Once nodes have bootstrapped into a cluster, they must restart and rejoin the original cluster.
 
-### 2.3. So sánh nhanh
+### 2.3. Quick Comparison
 
-| Tiêu chí | Rolling restart | Full-cluster restart |
+| Criterion | Rolling restart | Full-cluster restart |
 | --- | --- | --- |
-| Số node dừng cùng lúc | Một node tại một thời điểm | Tất cả node |
-| Thời gian gián đoạn dịch vụ | Có thể tránh gián đoạn nếu cluster đủ khả năng chịu lỗi | Dịch vụ dừng trong thời gian restart |
-| Master quorum | Phải duy trì trong toàn bộ quy trình | Không cần quorum khi tất cả node đang tắt; cần đủ node để bầu master khi startup |
-| Shard allocation | Tạm hạn chế replica allocation trong mỗi bước | Tạm hạn chế replica allocation trong lúc dừng và khởi động |
-| Trình tự startup | Khởi động node vừa dừng, xác nhận ổn định, rồi tiếp tục | Master-eligible nodes trước nếu có dedicated masters, sau đó data nodes |
-| Điều kiện tiếp tục | Node đã join, shard ổn định, voting config cập nhật | Tất cả node join, primary recovery xong rồi mới bật replica allocation |
-| Rủi ro chính | Mất quorum nếu dừng quá nhiều master-eligible nodes; thiếu replica/capacity | Không hình thành lại cluster cũ, thiếu local primary copies, recovery cascade |
+| Nodes stopped at once | One node at a time | All nodes |
+| Service interruption | Can avoid downtime if cluster has sufficient fault tolerance | Service stops during restart |
+| Master quorum | Must be maintained throughout the procedure | Not needed while all nodes are down; enough nodes needed to elect master on startup |
+| Shard allocation | Temporarily restrict replica allocation at each step | Temporarily restrict replica allocation during shutdown and startup |
+| Startup sequence | Start stopped node, confirm stability, then proceed | Master-eligible nodes first if dedicated masters exist, then data nodes |
+| Continuation condition | Node joined, shards stable, voting config updated | All nodes joined, primary recovery done, then re-enable replica allocation |
+| Primary risks | Losing quorum if too many master-eligible nodes stop; insufficient replicas/capacity | Failing to reform original cluster, missing local primary copies, recovery cascade |
 
-Rolling restart không đồng nghĩa với nâng cấp phiên bản. Với version upgrade, cần làm theo ma trận tương thích và upgrade procedure của đúng phiên bản nguồn/đích; không áp dụng máy móc runbook restart thông thường.
+A rolling restart is not synonymous with a version upgrade. For version upgrades, follow the compatibility matrix and upgrade procedure for your exact source/target versions; do not mechanically apply a routine restart runbook.
 
-## 3. Chuẩn bị trước khi restart
+## 3. Pre-Restart Preparation
 
-### 3.1. Xác định cluster và node inventory
+### 3.1. Capture Cluster and Node Inventory
 
-Trước maintenance, ghi lại cluster name, cluster UUID, version, số node, node roles và elected master:
+Before maintenance, record cluster name, cluster UUID, version, node count, node roles, and elected master:
 
 ```http
 GET /
@@ -81,34 +81,34 @@ GET /_cat/master?v=true
 GET /_cluster/health?level=cluster
 ```
 
-Response của `GET /` có `cluster_name`, `cluster_uuid` và version. Cluster UUID giúp nhận diện cluster đã bootstrap. Không được nhầm cluster cũ với một cluster mới chỉ có cùng tên.
+The `GET /` response contains `cluster_name`, `cluster_uuid`, and `version`. The Cluster UUID identifies the bootstrapped cluster. Never confuse the original cluster with a new cluster that merely shares the same name.
 
-Ghi lại:
+Record:
 
-- Node nào là master-eligible, dedicated master, data, ingest hoặc coordinating-only.
-- Node nào đang giữ primary/replica shard copies quan trọng.
-- Số data nodes ở từng tier và availability zone.
-- Elected master và tình trạng pending cluster-state tasks.
-- Index/data stream nào đang có health yellow/red từ trước.
+- Which nodes are master-eligible, dedicated master, data, ingest, or coordinating-only.
+- Which nodes hold critical primary/replica shard copies.
+- Data node counts per tier and availability zone.
+- Elected master and pending cluster-state tasks status.
+- Any indices/data streams already yellow/red beforehand.
 
-Không bắt đầu maintenance khi chưa hiểu các shard unassigned hoặc lỗi tồn tại trước đó. Một cluster đã yellow/red trước restart sẽ khó phân biệt lỗi cũ và lỗi do bảo trì.
+Do not begin maintenance without understanding pre-existing unassigned shards or errors. A cluster already yellow/red before restarting makes it hard to separate prior issues from maintenance issues.
 
-### 3.2. Kiểm tra master quorum
+### 3.2. Check Master Quorum
 
-Elasticsearch dùng voting configuration để quyết định bầu master và commit cluster state. Một quyết định cần hơn một nửa số node trong voting configuration phản hồi.
+Elasticsearch uses a voting configuration to decide master elections and commit cluster state. A decision requires responses from more than half of the nodes in the voting configuration.
 
-Quy tắc vận hành:
+Operational rules:
 
-- Không dừng đồng thời một nửa hoặc nhiều hơn số node trong voting configuration.
-- Với ba hoặc bốn master-eligible voting nodes, cluster có thể chịu một node unavailable.
-- Nếu voting configuration có hai node hoặc ít hơn, tất cả phải duy trì hoạt động để cluster tiếp tục có quorum.
-- Sau khi một master-eligible node rời hoặc gia nhập cluster, chờ elected master cập nhật voting configuration trước khi dừng node khác.
+- Never simultaneously stop half or more of the nodes in the voting configuration.
+- With three or four master-eligible voting nodes, the cluster can tolerate one unavailable node.
+- If the voting configuration has two or fewer nodes, all must remain running for the cluster to maintain quorum.
+- After a master-eligible node leaves or joins, wait for the elected master to update the voting configuration before stopping another node.
 
-Voting configuration có thể khác với danh sách toàn bộ master-eligible nodes đang chạy. Vì vậy không chỉ đếm node từ inventory; hãy kiểm tra cluster state/logs và tuân thủ giới hạn quorum.
+The voting configuration may differ from the list of all running master-eligible nodes. Therefore, do not merely count nodes from inventory; inspect cluster state/logs and adhere to quorum limits.
 
-Master election và shard allocation là hai việc khác nhau. Việc một data node không phải master dừng vẫn có thể làm mất shard copies; việc một master-eligible node dừng có thể ảnh hưởng khả năng commit cluster state dù mọi data nodes vẫn còn.
+Master election and shard allocation are separate concerns. Stopping a non-master data node still removes shard copies; stopping a master-eligible node can disrupt cluster state commits even when all data nodes remain online.
 
-### 3.3. Kiểm tra cluster health và shard state
+### 3.3. Check Cluster Health and Shard State
 
 ```http
 GET /_cluster/health?level=indices
@@ -116,93 +116,93 @@ GET /_cat/shards?v=true&h=index,shard,prirep,state,node,unassigned.reason
 GET /_cluster/pending_tasks
 ```
 
-Điều kiện khởi đầu nên là:
+Starting conditions should be:
 
-- Cluster green hoặc có ngoại lệ yellow đã được hiểu và chấp nhận.
-- Không có primary shard unassigned.
-- Không có recovery hoặc relocation bất thường chưa được giải thích.
-- Pending tasks không tăng liên tục.
-- Không có node đang mất kết nối hoặc vừa join nhưng chưa ổn định.
+- Cluster green, or yellow exceptions already understood and accepted.
+- No unassigned primary shards.
+- No unexplained abnormal recovery or relocation.
+- Pending tasks not growing continuously.
+- No disconnected nodes or recently joined nodes that have not stabilized.
 
-Nếu cluster red, dừng kế hoạch restart thông thường và xử lý primary shard trước. Nếu cluster yellow, xác định replica nào thiếu và vì sao; không giảm thêm redundancy khi chưa hiểu nguyên nhân.
+If the cluster is red, halt a routine restart plan and address primary shards first. If yellow, identify missing replicas and why; do not reduce redundancy further before understanding the cause.
 
-### 3.4. Kiểm tra disk và capacity
+### 3.4. Check Disk and Capacity
 
-Node có disk usage vượt low watermark có thể khởi động chậm hoặc không nhận shard allocation. Trước restart:
+Nodes with disk usage above the low watermark may start slowly or fail to receive shard allocations. Before restarting:
 
 ```http
 GET /_cat/allocation?v=true&h=node,shards,disk.percent,disk.avail,disk.used
 GET /_nodes/stats/fs,process,jvm
 ```
 
-Kiểm tra:
+Verify:
 
-- Disk còn đủ chỗ cho local recovery, translog và shard allocation.
-- Không có node vượt low/high/flood-stage watermark.
-- Node còn lại có đủ CPU, heap, disk và network để phục vụ workload trong rolling restart.
-- Replica của shard quan trọng có thể được đặt ở node/failure domain khác.
-- Recovery bandwidth và số recovery đồng thời không gây quá tải.
+- Disk has enough space for local recovery, translog, and shard allocation.
+- No node exceeds low/high/flood-stage watermarks.
+- Remaining nodes have enough CPU, heap, disk, and network to serve the workload during a rolling restart.
+- Replicas of critical shards can be placed on different nodes/failure domains.
+- Recovery bandwidth and concurrent recoveries do not cause overload.
 
-Không bắt đầu restart node khi disk đã đầy hoặc node còn lại không đủ capacity. Giải phóng/mở rộng disk và xác minh lại allocation trước.
+Do not begin restarting nodes when disks are full or remaining nodes lack capacity. Free/expand disk and re-verify allocation first.
 
-### 3.5. Snapshot và khả năng khôi phục
+### 3.5. Snapshots and Recoverability
 
-Replica giúp chịu lỗi node nhưng không thay thế backup. Trước một maintenance quan trọng, xác nhận snapshot repository hoạt động và có snapshot gần đây theo RPO đã định:
+Replicas protect against node failure, not backups. Before major maintenance, confirm snapshot repositories work and a recent snapshot exists meeting defined RPO:
 
 ```http
 GET /_snapshot
 GET /_snapshot/my_repository/_all
 ```
 
-Tên repository trong ví dụ là placeholder. Thay bằng repository đã đăng ký của cluster.
+Repository names in examples are placeholders. Substitute your cluster's registered repository.
 
-Không dùng filesystem copy của data directory làm backup. Elasticsearch yêu cầu snapshot/restore API để sao lưu và khôi phục dữ liệu được hỗ trợ. Với thay đổi có rủi ro cao, kiểm tra cả khả năng restore trên môi trường thử nghiệm.
+Do not use filesystem copies of the data directory as backups. Elasticsearch requires the Snapshot/Restore API for supported data backup and recovery. For high-risk changes, also verify restore capability in a test environment.
 
-### 3.6. Kiểm tra cấu hình và phiên bản
+### 3.6. Check Configuration and Versions
 
-Trước khi restart, đối chiếu:
+Before restarting, cross-check:
 
 - `cluster.name`, `node.name`, `node.roles`.
-- `discovery.seed_hosts` và địa chỉ transport.
-- TLS certificates, keystore, truststore và quyền file.
-- Plugin và plugin version trên node.
-- JVM options, heap, system limits và bootstrap checks.
-- `path.data` và `path.logs` giữ nguyên như cấu hình đã được phê duyệt.
-- Phiên bản Elasticsearch và compatibility của plugin/client.
+- `discovery.seed_hosts` and transport addresses.
+- TLS certificates, keystores, truststores, and file permissions.
+- Plugins and plugin versions on nodes.
+- JVM options, heap, system limits, and bootstrap checks.
+- Keep `path.data` and `path.logs` unchanged per approved configuration.
+- Elasticsearch version and plugin/client compatibility.
 
-Không thay đổi `path.data` tùy tiện và không để hai node dùng chung data path. Không xóa hoặc sửa file bên trong data directory.
+Do not arbitrarily change `path.data` and never share a data path between two nodes. Do not delete or edit files inside the data directory.
 
-### 3.7. Không bootstrap lại cluster cũ
+### 3.7. Do Not Re-Bootstrap an Old Cluster
 
-`cluster.initial_master_nodes` chỉ dùng khi tạo một cluster mới lần đầu. Sau khi cluster bootstrap thành công, setting này phải được gỡ khỏi cấu hình và không được thêm lại khi:
+`cluster.initial_master_nodes` is used only when creating a new cluster for the first time. After the cluster bootstraps successfully, this setting must be removed from configuration and must not be re-added when:
 
-- Restart một node.
-- Rolling restart.
-- Full-cluster restart.
-- Cho node mới gia nhập cluster hiện hữu.
+- Restarting a node.
+- Rolling restarting.
+- Full-cluster restarting.
+- Adding a new node to an existing cluster.
 
-Nếu đặt lại setting này khi restart, có nguy cơ tạo cluster mới độc lập thay vì khôi phục cluster cũ. Hãy dùng `discovery.seed_hosts` để node tìm các master-eligible nodes hiện hữu; không thực hiện bootstrap lần đầu thêm lần nữa.
+Re-setting this value on restart risks creating a separate new cluster instead of recovering the original cluster. Use `discovery.seed_hosts` so nodes find existing master-eligible nodes; never perform initial bootstrap a second time.
 
-### 3.8. Chuẩn bị workload và dịch vụ phụ thuộc
+### 3.8. Prepare Workloads and Dependent Services
 
-Trước maintenance:
+Before maintenance:
 
-- Thông báo cửa sổ bảo trì cho các ứng dụng phụ thuộc.
-- Kiểm tra load balancer/client retry và connection pool.
-- Dừng hoặc giảm ingest không thiết yếu nếu cần.
-- Xác định các tác vụ ML/datafeed, transform, snapshot, ILM hoặc task dài hạn đang chạy.
-- Xác nhận queue phía ứng dụng đủ khả năng giữ dữ liệu trong thời gian gián đoạn.
-- Ghi lại tiêu chí rollback và người có quyền quyết định dừng maintenance.
+- Notify dependent applications of the maintenance window.
+- Check load balancers/client retries and connection pools.
+- Stop or throttle non-essential ingest if needed.
+- Identify active ML/datafeed tasks, transforms, snapshots, ILM, or long-running tasks.
+- Confirm client-side queues can buffer data during interruption.
+- Record rollback criteria and who holds authority to halt maintenance.
 
-Với Machine Learning, có thể dùng upgrade mode hoặc dừng datafeeds/đóng jobs theo yêu cầu vận hành. Đây là bước tùy chọn và phụ thuộc tính năng/giấy phép đang dùng.
+For Machine Learning, you can use upgrade mode or stop datafeeds/close jobs per operational needs. This is optional and depends on features/licensing in use.
 
-## 4. Rolling restart từng node
+## 4. Per-Node Rolling Restart
 
-### 4.1. Hiểu setting allocation trong thời gian bảo trì
+### 4.1. Understanding Allocation Settings During Maintenance
 
-Khi một data node rời cluster, Elasticsearch có thể tạo replica thay thế trên node khác sau khoảng delayed allocation. Setting `index.unassigned.node_left.delayed_timeout` mặc định là một phút. Nếu node chỉ tạm dừng để restart, việc tạo replica mới rồi lại chuyển dữ liệu về node cũ là I/O không cần thiết.
+When a data node leaves the cluster, Elasticsearch may create replacement replicas on other nodes after delayed allocation expires. `index.unassigned.node_left.delayed_timeout` defaults to one minute. If a node is only pausing briefly for a restart, building new replicas only to move data back to the original node creates unnecessary I/O.
 
-Trước khi dừng node, giới hạn allocation trong tương lai ở primary shards:
+Before stopping a node, restrict future allocations to primary shards:
 
 ```http
 PUT /_cluster/settings
@@ -213,13 +213,13 @@ PUT /_cluster/settings
 }
 ```
 
-`primaries` cho phép allocation primary shards nhưng ngăn việc phân bổ replica mới trong thời gian bảo trì. Setting này:
+`primaries` allows allocation of primary shards while preventing new replica allocations during maintenance. This setting:
 
-- Chỉ ảnh hưởng các allocation mới; không tự di chuyển hay unassign shard đang chạy.
-- Không ngăn local primary shard recovery khi node khởi động lại và allocation ID của shard phù hợp với cluster state.
-- Là dynamic cluster setting, không cần restart cluster để thay đổi.
+- Affects only new allocations; does not move or unassign running shards.
+- Does not prevent local primary shard recovery when the node restarts and shard allocation IDs match cluster state.
+- Is a dynamic cluster setting requiring no cluster restart to change.
 
-Không để setting này tồn tại sau maintenance. Khi hoàn tất một node, khôi phục allocation về mặc định bằng cách xóa persistent override:
+Do not leave this setting active after maintenance. When done with a node, restore default allocation by clearing the persistent override:
 
 ```http
 PUT /_cluster/settings
@@ -230,72 +230,72 @@ PUT /_cluster/settings
 }
 ```
 
-Nếu cluster có transient override hoặc cấu hình khác từ automation, kiểm tra toàn bộ effective settings trước khi kết luận allocation đã được bật lại.
+If the cluster has transient overrides or other settings from automation, inspect all effective settings before concluding allocation is re-enabled.
 
-### 4.2. Quy trình cho một node
+### 4.2. Procedure for One Node
 
-Lặp lại quy trình sau cho từng node, không chạy đồng thời trên nhiều node:
+Repeat the following procedure for each node, never running concurrently on multiple nodes:
 
-**Bước 1 — Xác nhận điều kiện trước khi dừng**
+**Step 1 — Verify conditions before stopping**
 
-- Cluster vẫn có elected master.
-- Master voting configuration còn quorum nếu node sắp dừng là master-eligible.
-- Primary shards vẫn active.
-- Node còn lại có capacity và shard copies phù hợp.
-- Không có recovery bất thường hoặc cluster-state tasks đang ùn tắc.
+- Cluster still has an elected master.
+- Master voting configuration retains quorum if the node about to stop is master-eligible.
+- Primary shards remain active.
+- Remaining nodes have adequate capacity and shard copies.
+- No abnormal recovery or backed-up cluster-state tasks.
 
-**Bước 2 — Tạm hạn chế replica allocation**
+**Step 2 — Temporarily restrict replica allocation**
 
-Chạy request `cluster.routing.allocation.enable: primaries` ở mục 4.1. Có thể kiểm tra lại:
+Run the `cluster.routing.allocation.enable: primaries` request from section 4.1. You can verify:
 
 ```http
 GET /_cluster/settings?flat_settings=true&include_defaults=true
 ```
 
-**Bước 3 — Giảm workload và flush nếu phù hợp**
+**Step 3 — Reduce workload and flush if appropriate**
 
-Có thể tiếp tục indexing trong rolling restart. Tuy nhiên, nếu workload cho phép, dừng ingest không thiết yếu và flush để recovery sau restart nhanh hơn:
+Indexing can continue during a rolling restart. However, if workload permits, pause non-essential ingest and flush to speed up post-restart recovery:
 
 ```http
 POST /_flush
 ```
 
-Flush là bước tối ưu thời gian recovery, không phải snapshot backup và không thay thế backup.
+Flushing optimizes recovery time; it is not a snapshot backup and does not replace backups.
 
-**Bước 4 — Dừng đúng một node**
+**Step 4 — Stop exactly one node**
 
-Trên Linux dùng systemd:
+On Linux with systemd:
 
 ```bash
 sudo systemctl stop elasticsearch.service
 ```
 
-Với Docker, Kubernetes hoặc Elastic Cloud, dùng cơ chế quản lý của nền tảng tương ứng. Không xóa container volume, persistent volume hoặc data directory.
+For Docker, Kubernetes, or Elastic Cloud, use the respective platform's management mechanism. Do not delete container volumes, persistent volumes, or data directories.
 
-**Bước 5 — Thực hiện thay đổi đã lên kế hoạch**
+**Step 5 — Apply planned changes**
 
-Ví dụ: bảo trì OS, thay đổi cấu hình node, certificate hoặc phần cứng. Chỉ thay đổi các file/setting đã được kiểm tra; bảo đảm các node khác vẫn dùng cấu hình tương thích.
+For example: OS maintenance, node configuration changes, certificates, or hardware. Apply only tested files/settings; ensure other nodes still run compatible configurations.
 
-**Bước 6 — Khởi động node**
+**Step 6 — Start the node**
 
-Trên Linux dùng systemd:
+On Linux with systemd:
 
 ```bash
 sudo systemctl start elasticsearch.service
 ```
 
-Kiểm tra log để xác nhận node qua bootstrap checks, kết nối transport và gia nhập cluster hiện hữu. Dùng API:
+Inspect logs to confirm the node passed bootstrap checks, established transport connectivity, and joined the existing cluster. Use APIs:
 
 ```http
 GET /_cat/nodes?v=true&h=name,ip,node.role,master,version
 GET /_cluster/health?level=cluster
 ```
 
-Node xuất hiện trong `_cat/nodes` là điều kiện cần, chưa đủ để kết luận shard recovery đã xong.
+Seeing the node in `_cat/nodes` is necessary, but not sufficient to conclude shard recovery is finished.
 
-**Bước 7 — Bật lại allocation**
+**Step 7 — Re-enable allocation**
 
-Khi node đã join và cluster state ổn định, xóa override:
+Once the node has joined and cluster state is stable, clear the override:
 
 ```http
 PUT /_cluster/settings
@@ -306,7 +306,7 @@ PUT /_cluster/settings
 }
 ```
 
-Theo dõi shard recovery và cluster health:
+Monitor shard recovery and cluster health:
 
 ```http
 GET /_cluster/health?wait_for_status=green&wait_for_no_relocating_shards=true&timeout=10m
@@ -315,57 +315,57 @@ GET /_cat/recovery?v=true&active_only=true
 GET /_cluster/pending_tasks
 ```
 
-Nếu thiết kế cluster cố ý để replica unassigned hoặc cluster có trạng thái yellow đã được phê duyệt, tiêu chí hoàn tất phải ghi rõ ngoại lệ đó. Với cluster HA thông thường, chờ green và recovery ổn định trước khi tiếp tục.
+If cluster design intentionally leaves replicas unassigned or has an approved yellow status, completion criteria must document that exception. For standard HA clusters, wait for green and stable recovery before continuing.
 
-**Bước 8 — Chờ voting configuration ổn định**
+**Step 8 — Wait for voting configuration to stabilize**
 
-Nếu node vừa restart là master-eligible, chờ elected master cập nhật voting configuration sau khi node rời/nhập cluster. Không dừng master-eligible node tiếp theo chỉ vì node trước đã xuất hiện trong `_cat/nodes`.
+If the restarted node is master-eligible, wait for the elected master to update the voting configuration after the node left/joined. Do not stop the next master-eligible node merely because the previous node appeared in `_cat/nodes`.
 
-**Bước 9 — Chuyển sang node kế tiếp**
+**Step 9 — Move to the next node**
 
-Chỉ bắt đầu khi node vừa restart đã ổn định, shard allocation đạt tiêu chí, recovery không còn bất thường và master quorum còn nguyên. Lặp lại từ bước 1.
+Proceed only once the just-restarted node is stable, shard allocation meets criteria, recovery has no anomalies, and master quorum is intact. Repeat from Step 1.
 
-### 4.3. Thứ tự node trong rolling restart
+### 4.3. Node Order in a Rolling Restart
 
-Không có một thứ tự duy nhất cho mọi topology. Cần xem node roles và failure domains:
+There is no single fixed order for every topology. Consider node roles and failure domains:
 
-- Master-eligible nodes: duy trì quorum; restart từng node và chờ voting configuration ổn định sau mỗi lần.
-- Data nodes: bảo đảm primary/replica copies còn đủ và node khác có capacity trong lúc một node vắng mặt.
-- Ingest/coordinating nodes: có thể ảnh hưởng đến request routing, pipeline và load balancer; kiểm tra upstream routing trước khi dừng.
-- Node có ML workloads: quyết định để job migrate sang node khác hay tạm dừng theo kế hoạch.
+- Master-eligible nodes: preserve quorum; restart one by one and wait for voting configuration stability each time.
+- Data nodes: ensure primary/replica copies remain sufficient and other nodes have capacity while one node is absent.
+- Ingest/coordinating nodes: can impact request routing, pipelines, and load balancers; check upstream routing before stopping.
+- Nodes running ML workloads: decide whether jobs migrate to other nodes or pause per plan.
 
-Trong cluster có dedicated master nodes, không restart nhiều master-eligible nodes cùng lúc. Data node restart không nhất thiết phải chờ cluster green ở mọi bước nếu đã có tiêu chí bảo trì được thiết kế, nhưng phải giữ primary availability và capacity phù hợp.
+In clusters with dedicated master nodes, never restart multiple master-eligible nodes concurrently. Data node restarts do not necessarily have to wait for green at every step if maintenance criteria were designed accordingly, but primary availability and sufficient capacity must be maintained.
 
-### 4.4. Kết thúc rolling restart
+### 4.4. Concluding a Rolling Restart
 
-Sau node cuối cùng:
+After the final node:
 
-1. Xác nhận mọi node đã join đúng cluster UUID và version mong muốn.
-2. Xác nhận `cluster.routing.allocation.enable` đã trở về mặc định.
-3. Chờ primary/replica allocation và recovery đạt trạng thái mục tiêu.
-4. Kiểm tra pending tasks và logs không còn lỗi lặp.
-5. Kiểm tra ingest/search smoke tests.
-6. Khôi phục workload, ML jobs/datafeeds và lịch automation đã tạm dừng.
-7. Lưu lại version, thời gian, node đã restart và kết quả kiểm tra.
+1. Confirm all nodes joined the right cluster UUID and expected version.
+2. Confirm `cluster.routing.allocation.enable` has returned to default.
+3. Wait for primary/replica allocation and recovery to reach target status.
+4. Confirm pending tasks and logs have no recurring errors.
+5. Run ingest/search smoke tests.
+6. Resume paused workloads, ML jobs/datafeeds, and automation schedules.
+7. Record versions, timestamps, restarted nodes, and verification results.
 
-## 5. Full-cluster restart
+## 5. Full-Cluster Restart
 
-### 5.1. Khi nào cần full-cluster restart?
+### 5.1. When Is a Full-Cluster Restart Needed?
 
-Full restart phù hợp khi maintenance yêu cầu dừng tất cả node hoặc cấu hình không thể thay đổi theo rolling procedure. Trước khi chọn, xác nhận downtime được chấp thuận và ứng dụng có cách xử lý request trong thời gian Elasticsearch không hoạt động.
+A full restart applies when maintenance requires stopping all nodes or configurations cannot be rolled out node by node. Before choosing it, verify downtime is approved and applications can handle requests while Elasticsearch is unavailable.
 
-Nếu chỉ thay đổi dynamic setting, thường không cần restart. Nếu chỉ một node cần bảo trì và cluster đủ điều kiện, rolling restart giảm downtime và tránh toàn cluster mất khả năng phục vụ.
+If changing only dynamic settings, a restart is usually unnecessary. If only one node needs maintenance and the cluster qualifies, a rolling restart minimizes downtime and avoids taking the entire cluster offline.
 
-### 5.2. Trình tự full-cluster restart
+### 5.2. Full-Cluster Restart Sequence
 
-**Bước 1 — Chốt maintenance window và dừng ingest**
+**Step 1 — Lock in maintenance window and stop ingest**
 
-- Tạm dừng producer hoặc chuyển request vào durable queue.
-- Dừng indexing và các tác vụ ghi có thể tạo thêm load.
-- Chờ các request đang chạy hoàn tất hoặc timeout có kiểm soát.
-- Ghi lại baseline cluster state, node list và shard health.
+- Pause producers or route requests into durable queues.
+- Stop indexing and write tasks that create extra load.
+- Wait for in-flight requests to finish or time out cleanly.
+- Capture baseline cluster state, node list, and shard health.
 
-**Bước 2 — Tạm hạn chế replica allocation**
+**Step 2 — Temporarily restrict replica allocation**
 
 ```http
 PUT /_cluster/settings
@@ -376,59 +376,59 @@ PUT /_cluster/settings
 }
 ```
 
-Setting này giúp tránh việc cluster bắt đầu tạo replica mới khi data nodes lần lượt dừng, vì các node sắp được khởi động lại và có thể giữ local shard copies.
+This prevents the cluster from creating new replicas as data nodes stop sequentially, since those nodes are about to restart and still hold local shard copies.
 
-**Bước 3 — Flush**
+**Step 3 — Flush**
 
-Sau khi dừng indexing, thực hiện flush:
+After stopping indexing, perform a flush:
 
 ```http
 POST /_flush
 ```
 
-Flush có thể rút ngắn shard recovery sau restart. Nó không bảo đảm khôi phục sau mất toàn bộ dữ liệu và không thay thế snapshot.
+Flushing can shorten post-restart shard recovery. It does not guarantee recovery after total data loss and does not replace snapshots.
 
-**Bước 4 — Tạm dừng ML jobs/datafeeds nếu cần**
+**Step 4 — Pause ML jobs/datafeeds if needed**
 
-Nếu cluster chạy ML jobs/datafeeds, có thể tạm bật upgrade mode:
+If the cluster runs ML jobs/datafeeds, you can temporarily enable upgrade mode:
 
 ```http
 POST /_ml/set_upgrade_mode?enabled=true
 ```
 
-Sau khi cluster phục hồi, tắt upgrade mode:
+After cluster recovery, disable upgrade mode:
 
 ```http
 POST /_ml/set_upgrade_mode?enabled=false
 ```
 
-Đây là bước tùy chọn. Với hệ thống không dùng ML, bỏ qua. Nếu chọn đóng jobs và dừng datafeeds để lưu model state chính xác, cần ghi lại danh sách jobs/datafeeds để mở lại sau restart.
+This step is optional. For systems not using ML, skip it. If choosing to close jobs and stop datafeeds to persist exact model state, record the list of jobs/datafeeds to reopen after restarting.
 
-**Bước 5 — Dừng tất cả Elasticsearch nodes**
+**Step 5 — Stop all Elasticsearch nodes**
 
-Trên từng host Linux dùng systemd:
+On each Linux host using systemd:
 
 ```bash
 sudo systemctl stop elasticsearch.service
 ```
 
-Thực hiện dừng trên tất cả node trong cluster. Nếu dùng container/orchestrator, dùng quy trình graceful shutdown của nền tảng. Không xóa data path hoặc persistent volumes.
+Stop all nodes in the cluster. With containers/orchestrators, use the platform's graceful shutdown process. Do not delete data paths or persistent volumes.
 
-**Bước 6 — Thực hiện thay đổi**
+**Step 6 — Apply changes**
 
-Áp dụng cấu hình/hạ tầng đã được phê duyệt. Kiểm tra file cấu hình và certificate trên tất cả node liên quan. Giữ nguyên cluster identity và data paths. Không thêm `cluster.initial_master_nodes` vào cấu hình restart.
+Apply approved config/infrastructure updates. Check configuration files and certificates across all relevant nodes. Preserve cluster identity and data paths. Do not add `cluster.initial_master_nodes` to restart configurations.
 
-**Bước 7 — Khởi động master-eligible nodes trước**
+**Step 7 — Start master-eligible nodes first**
 
-Nếu cluster có dedicated master nodes, khởi động các master-eligible nodes trước. Chờ chúng discovery lẫn nhau và bầu được elected master trước khi khởi động data nodes.
+If the cluster has dedicated master nodes, start master-eligible nodes first. Wait for them to discover each other and elect a master before starting data nodes.
 
-Trên Linux dùng systemd:
+On Linux with systemd:
 
 ```bash
 sudo systemctl start elasticsearch.service
 ```
 
-Kiểm tra log và API sau khi master quorum hình thành:
+Inspect logs and APIs after master quorum forms:
 
 ```http
 GET /_cat/master?v=true
@@ -436,26 +436,26 @@ GET /_cat/nodes?v=true&h=name,ip,node.role,master,version
 GET /_cluster/health
 ```
 
-Nếu không có dedicated master nodes, khởi động đủ master-eligible nodes theo topology để cluster hình thành lại. Không khởi động một nhóm node thiếu quorum rồi cố tạo cluster mới.
+If there are no dedicated master nodes, start enough master-eligible nodes per topology for the cluster to reform. Do not start a subset lacking quorum and try to form a new cluster.
 
-**Bước 8 — Khởi động data nodes và các role còn lại**
+**Step 8 — Start data nodes and remaining roles**
 
-Sau khi elected master hoạt động, khởi động data nodes. Tiếp theo khởi động ingest/coordinating nodes hoặc các role chuyên biệt theo topology. Xác nhận node gia nhập cluster cũ và local shard copies bắt đầu recovery.
+Once the elected master is active, start data nodes. Next start ingest/coordinating nodes or specialized roles per topology. Verify nodes join the old cluster and local shard copies begin recovering.
 
-**Bước 9 — Chờ tất cả local primary shards phục hồi**
+**Step 9 — Wait for all local primary shards to recover**
 
-Trong lúc replica allocation vẫn bị hạn chế, cluster có thể khởi đầu red rồi chuyển yellow khi các primary shards có local copies đã được phục hồi. Chờ tất cả node tham gia và primary shards active trước khi bật replica allocation.
+While replica allocation remains restricted, the cluster may start red and transition to yellow as primary shards with local copies recover. Wait for all nodes to join and primary shards to become active before enabling replica allocation.
 
 ```http
 GET /_cluster/health?level=cluster
 GET /_cat/shards?v=true&h=index,shard,prirep,state,node
 ```
 
-Không bật replica allocation quá sớm khi data nodes vẫn chưa join và local primary recovery chưa xong; điều đó có thể khiến Elasticsearch tạo replica copies mới rồi phải di chuyển lại khi các node có local copies xuất hiện.
+Do not re-enable replica allocation too early while data nodes have not yet joined and local primary recovery is incomplete; doing so can make Elasticsearch create new replica copies only to move them again when nodes holding local copies appear.
 
-**Bước 10 — Bật lại replica allocation**
+**Step 10 — Re-enable replica allocation**
 
-Khi tất cả node đã join và primary shards đã phục hồi, xóa override:
+Once all nodes have joined and primary shards have recovered, clear the override:
 
 ```http
 PUT /_cluster/settings
@@ -466,7 +466,7 @@ PUT /_cluster/settings
 }
 ```
 
-Elasticsearch bắt đầu tạo replica copies còn thiếu và cân bằng shard theo allocation rules. Theo dõi:
+Elasticsearch begins creating missing replica copies and balancing shards per allocation rules. Monitor:
 
 ```http
 GET /_cat/health?v=true
@@ -475,22 +475,22 @@ GET /_cluster/health?wait_for_status=green&wait_for_no_relocating_shards=true&ti
 GET /_cluster/pending_tasks
 ```
 
-Có thể resume indexing/searching khi mọi primary shards đã active và hệ thống đã đạt điều kiện an toàn đã định. Tuy nhiên, chờ green và recovery hoàn tất thường giúp cluster nhanh chóng trở lại mức redundancy đầy đủ.
+Indexing/searching can resume once all primary shards are active and the system meets defined safety conditions. However, waiting for green and completed recovery generally restores full redundancy faster.
 
-**Bước 11 — Khôi phục dịch vụ phụ thuộc**
+**Step 11 — Restore dependent services**
 
-- Tắt ML upgrade mode nếu đã bật.
-- Mở lại ML jobs/datafeeds nếu đã đóng.
-- Khôi phục producer và ingest pipeline.
-- Khôi phục scheduled tasks, transform hoặc automation đã tạm dừng.
-- Kiểm tra load balancer, client connection pools và error rate.
-- Chạy smoke tests rồi mới kết thúc maintenance window.
+- Disable ML upgrade mode if enabled.
+- Reopen ML jobs/datafeeds if closed.
+- Resume producers and ingest pipelines.
+- Resume paused scheduled tasks, transforms, or automation.
+- Verify load balancers, client connection pools, and error rates.
+- Run smoke tests before closing the maintenance window.
 
-## 6. Kiểm tra sau khởi động
+## 6. Post-Startup Checks
 
-### 6.1. Xác nhận node gia nhập đúng cluster
+### 6.1. Verify Nodes Joined the Right Cluster
 
-Chạy:
+Run:
 
 ```http
 GET /
@@ -498,17 +498,17 @@ GET /_cat/master?v=true
 GET /_cat/nodes?v=true&h=name,ip,node.role,master,version
 ```
 
-Đối chiếu:
+Cross-check:
 
-- `cluster_name` và `cluster_uuid` giống baseline trước maintenance.
-- Elected master đã xuất hiện.
-- Số node và node roles đúng với inventory.
-- Các node dùng version mong muốn và plugin/configuration tương thích.
-- Không có node join nhầm cluster hoặc node trùng tên bất thường.
+- `cluster_name` and `cluster_uuid` match the pre-maintenance baseline.
+- Elected master is present.
+- Node counts and node roles match inventory.
+- Nodes run expected versions and compatible plugins/configurations.
+- No node joined the wrong cluster or exhibits abnormal duplicate naming.
 
-Nếu cluster UUID khác baseline, dừng bước tiếp theo và điều tra discovery/data path. Cùng `cluster.name` không có nghĩa là cùng một cluster. Không xóa data path hoặc tạo cluster mới để xử lý nhanh.
+If cluster UUID differs from baseline, stop further steps and investigate discovery/data paths. Sharing `cluster.name` does not mean it is the same cluster. Never delete data paths or form a new cluster as a quick fix.
 
-### 6.2. Kiểm tra master và cluster coordination
+### 6.2. Check Master and Cluster Coordination
 
 ```http
 GET /_cat/master?v=true
@@ -516,25 +516,25 @@ GET /_cluster/pending_tasks
 GET /_cluster/state?filter_path=cluster_name,master_node,metadata.cluster_coordination
 ```
 
-Xác nhận có elected master và pending tasks không bị tồn đọng kéo dài. Sau khi master-eligible node join hoặc leave, chờ voting configuration ổn định trước khi kết thúc maintenance hoặc dừng node tiếp theo.
+Confirm there is an elected master and pending tasks are not backing up continuously. After master-eligible nodes join or leave, wait for the voting configuration to stabilize before ending maintenance or stopping another node.
 
-Nếu không có master:
+If there is no master:
 
-- Kiểm tra log discovery/election trên các master-eligible nodes.
-- Xác minh transport network, DNS, port và certificate.
-- Xác nhận đủ voting quorum.
-- Kiểm tra cấu hình seed hosts và cluster name.
-- Không thêm lại `cluster.initial_master_nodes` cho cluster đã bootstrap.
+- Check discovery/election logs on master-eligible nodes.
+- Verify transport networking, DNS, ports, and certificates.
+- Confirm voting quorum is met.
+- Check seed hosts and cluster name configuration.
+- Do not re-add `cluster.initial_master_nodes` for an already bootstrapped cluster.
 
-### 6.3. Kiểm tra allocation setting
+### 6.3. Check Allocation Settings
 
-Đây là bước thường bị bỏ sót sau maintenance. Đọc effective settings:
+This is an often-overlooked post-maintenance step. Read effective settings:
 
 ```http
 GET /_cluster/settings?flat_settings=true&include_defaults=true
 ```
 
-Nếu `cluster.routing.allocation.enable` còn là `primaries`, replica allocation vẫn bị hạn chế. Xóa persistent override:
+If `cluster.routing.allocation.enable` remains `primaries`, replica allocation is still restricted. Clear the persistent override:
 
 ```http
 PUT /_cluster/settings
@@ -545,39 +545,39 @@ PUT /_cluster/settings
 }
 ```
 
-Sau đó kiểm tra lại settings để xác nhận giá trị effective trở về mặc định `all`. Nếu có transient override hoặc automation tự đặt lại setting, xử lý nguồn cấu hình đó trước.
+Then re-check settings to confirm the effective value reverted to default `all`. If a transient override or automation re-applies the setting, fix that configuration source first.
 
-### 6.4. Kiểm tra cluster health
+### 6.4. Check Cluster Health
 
 ```http
 GET /_cluster/health?level=cluster
 GET /_cluster/health?wait_for_status=green&wait_for_no_initializing_shards=true&wait_for_no_relocating_shards=true&timeout=30m
 ```
 
-Các chỉ số cần đọc:
+Metrics to check:
 
-| Field | Điều cần xác nhận |
+| Field | What to verify |
 | --- | --- |
-| `status` | Green nếu mọi shard copies đã assign; yellow nếu chỉ còn replica unassigned; red nếu có primary unassigned. |
-| `number_of_nodes` | Đủ node theo topology. |
-| `number_of_data_nodes` | Đủ data nodes theo từng tier. |
-| `active_primary_shards` | Tất cả primary shards cần thiết đã active. |
-| `active_shards` | Số shard copies active tăng về mức mong muốn. |
-| `initializing_shards` | Giảm về 0 sau recovery. |
-| `relocating_shards` | Giảm về 0 khi rebalance hoàn tất. |
-| `unassigned_shards` | Bằng 0 hoặc có ngoại lệ được hiểu và chấp nhận. |
-| `number_of_pending_tasks` | Không còn backlog bất thường. |
+| `status` | Green if all shard copies are assigned; yellow if only replicas remain unassigned; red if any primary is unassigned. |
+| `number_of_nodes` | All nodes present per topology. |
+| `number_of_data_nodes` | Sufficient data nodes per tier. |
+| `active_primary_shards` | All required primary shards are active. |
+| `active_shards` | Active shard copies growing back to desired count. |
+| `initializing_shards` | Drops to 0 after recovery. |
+| `relocating_shards` | Drops to 0 once rebalancing finishes. |
+| `unassigned_shards` | Equals 0 or reflects understood and accepted exceptions. |
+| `number_of_pending_tasks` | No abnormal backlog remains. |
 
-`wait_for_status=green` là cách chờ đến khi cluster đạt green hoặc timeout. Nó không tự sửa nguyên nhân unassigned. Nếu timeout, tiếp tục điều tra allocation thay vì lặp request vô hạn.
+`wait_for_status=green` is a way to wait until the cluster turns green or times out. It does not fix unassigned causes by itself. If it times out, continue investigating allocation rather than looping requests indefinitely.
 
-### 6.5. Kiểm tra shard allocation
+### 6.5. Check Shard Allocation
 
 ```http
 GET /_cat/shards?v=true&h=index,shard,prirep,state,node,unassigned.reason
 GET /_cat/allocation?v=true&h=node,shards,disk.percent,disk.avail
 ```
 
-Nếu có shard unassigned, dùng Allocation Explain cho đúng index/shard/role:
+If shards remain unassigned, run Allocation Explain for the exact index/shard/role:
 
 ```http
 GET /_cluster/allocation/explain
@@ -588,49 +588,49 @@ GET /_cluster/allocation/explain
 }
 ```
 
-Đọc `can_allocate`, `allocate_explanation` và các `deciders`. Các nguyên nhân thường gặp gồm allocation bị disable, disk watermark, awareness/filter, thiếu node ở tier phù hợp, giới hạn shard per node hoặc recovery failure.
+Read `can_allocate`, `allocate_explanation`, and `deciders`. Common causes include disabled allocation, disk watermarks, awareness/filters, missing nodes in a matching tier, per-node shard limits, or recovery failure.
 
-Nếu primary unassigned, ưu tiên khôi phục local copy hoặc xử lý node/data path liên quan. Không force-allocate stale/empty primary chỉ để đổi health sang green.
+If a primary is unassigned, prioritize restoring local copies or resolving involved nodes/data paths. Do not force-allocate a stale/empty primary just to turn health green.
 
-### 6.6. Kiểm tra recovery
+### 6.6. Check Recovery
 
 ```http
 GET /_cat/recovery?v=true&active_only=true
 GET /orders/_recovery?human=true&detailed=true
 ```
 
-Kiểm tra recovery:
+Inspect recovery:
 
-- Có đang tiến triển hay bị kẹt ở một stage.
-- Source/target node có đúng không.
-- File bytes và translog operations có tiếp tục tăng không.
-- Có recovery failure lặp lại không.
-- Disk, network và CPU còn đủ cho recovery cùng workload ứng dụng không.
+- Is it progressing or stuck at a stage?
+- Are source/target nodes right?
+- Do file bytes and translog operations keep advancing?
+- Are there repeated recovery failures?
+- Do disk, network, and CPU have headroom for recovery alongside application workloads?
 
-Không kết luận cluster đã hoàn tất maintenance chỉ vì tất cả node đã xuất hiện. Node có thể join nhưng shard vẫn đang initializing, relocating hoặc replica chưa in-sync.
+Do not conclude maintenance is finished simply because all nodes appeared. Nodes may have joined while shards are still initializing, relocating, or replicas are not yet in-sync.
 
-### 6.7. Kiểm tra node resources và logs
+### 6.7. Check Node Resources and Logs
 
 ```http
 GET /_nodes/stats/jvm,fs,process,thread_pool,transport,indices
 ```
 
-So sánh với baseline:
+Compare against baseline:
 
-- JVM heap và garbage collection.
-- Disk available, disk I/O và filesystem errors.
+- JVM heap and garbage collection.
+- Available disk, disk I/O, and filesystem errors.
 - CPU/process health.
-- Thread pool queues và rejected tasks.
-- Transport connections và network errors.
-- Search/indexing throughput và latency.
+- Thread pool queues and rejected tasks.
+- Transport connections and network errors.
+- Search/indexing throughput and latency.
 
-Đọc Elasticsearch logs trên từng node để phát hiện bootstrap check failure, plugin load failure, TLS errors, transport connection failures, corrupted shard warnings hoặc repeated allocation failures.
+Read Elasticsearch logs on each node to detect bootstrap check failures, plugin load failures, TLS errors, transport connection failures, corrupted shard warnings, or repeated allocation failures.
 
-### 6.8. Smoke test đọc/ghi
+### 6.8. Read/Write Smoke Test
 
-Chạy smoke test trên canary index riêng đã được dành cho kiểm tra vận hành. Không ghi document thử vào index nghiệp vụ tùy tiện.
+Run smoke tests on a dedicated canary index reserved for operational verification. Do not arbitrarily write test documents into business indices.
 
-Ví dụ nếu index `restart-smoke-009` chưa tồn tại:
+For example, if index `restart-smoke-009` does not exist yet:
 
 ```http
 PUT /restart-smoke-009
@@ -648,7 +648,7 @@ PUT /restart-smoke-009
 }
 ```
 
-Ghi, đọc và search:
+Write, read, and search:
 
 ```http
 PUT /restart-smoke-009/_doc/probe-1?refresh=wait_for
@@ -669,53 +669,53 @@ GET /restart-smoke-009/_search
 }
 ```
 
-Kết thúc test, xóa index canary sau khi xác nhận đúng tên:
+When finished testing, delete the canary index after verifying the exact name:
 
 ```http
 DELETE /restart-smoke-009
 ```
 
-Ngoài API test, xác nhận ứng dụng thật có thể kết nối qua load balancer, TLS/authentication hoạt động, ingest/search không có error spike và client retry không tạo duplicate nghiệp vụ.
+Beyond API tests, confirm real applications can connect through load balancers, TLS/authentication works, ingest/search show no error spikes, and client retries do not create business duplicates.
 
-### 6.9. Khôi phục workload theo từng nhóm
+### 6.9. Resume Workloads in Batches
 
-Không mở lại toàn bộ producer, batch jobs và ML tasks cùng lúc nếu cluster vừa trải qua recovery lớn. Khôi phục theo từng nhóm:
+Do not reopen all producers, batch jobs, and ML tasks simultaneously if the cluster just underwent heavy recovery. Resume in stages:
 
-1. Bật lại ingest quan trọng và theo dõi indexing latency/rejections.
-2. Bật lại search traffic và theo dõi search latency/rejections.
-3. Mở lại scheduled jobs, transforms, datafeeds và ML workloads.
-4. Theo dõi shard relocation, pending tasks, disk và heap.
-5. Xác nhận error rate và backlog của upstream queue trở lại bình thường.
+1. Re-enable critical ingest and watch indexing latency/rejections.
+2. Re-enable search traffic and watch search latency/rejections.
+3. Reopen scheduled jobs, transforms, datafeeds, and ML workloads.
+4. Monitor shard relocation, pending tasks, disk, and heap.
+5. Verify error rates and upstream queue backlogs return to normal.
 
-Nếu cluster chưa green nhưng tất cả primary shards đã active, chỉ resume workload khi runbook cho phép và ứng dụng chấp nhận mức redundancy giảm trong thời gian recovery.
+If the cluster is not yet green while all primary shards are active, resume workloads only if the runbook allows and applications accept reduced redundancy during recovery.
 
-## 7. Troubleshooting sau restart
+## 7. Post-Restart Troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| Không bầu được master | Thiếu voting quorum, transport network lỗi hoặc master nodes không discovery được nhau | Kiểm tra voting configuration, logs, seed hosts, DNS, port và TLS. |
-| Node không join cluster | Sai cluster name, sai discovery, certificate/transport lỗi hoặc data path không đúng | So sánh cấu hình và cluster UUID; dừng node sai cấu hình, điều tra trước khi cho join lại. |
-| Node tạo cluster UUID mới | Bootstrap nhầm cluster hoặc cấu hình `cluster.initial_master_nodes` bị thêm lại | Dừng node bị bootstrap nhầm, bảo toàn data path, khôi phục cấu hình cluster hiện hữu và xác minh UUID. |
-| Cluster red sau startup | Một hoặc nhiều primary shards chưa được phục hồi | Kiểm tra local shard copies, node logs và Allocation Explain; không xóa shard data. |
-| Cluster yellow kéo dài | Replica allocation còn disable, delayed allocation, thiếu node hoặc disk watermark | Kiểm tra effective cluster settings, allocation deciders và disk. |
-| Replica không được phân bổ | `cluster.routing.allocation.enable` còn `primaries`/`none` hoặc node không đáp ứng rules | Xóa override về null khi phù hợp, sửa filter/awareness/capacity. |
-| Recovery chậm | Disk/network hạn chế, shard lớn hoặc nhiều recovery đồng thời | Theo dõi CAT Recovery, disk, CPU và network trước khi thay recovery limits. |
-| Bootstrap check thất bại | Host/system/JVM settings không đáp ứng production checks | Sửa file descriptors, memory map, network/discovery hoặc system settings theo log. |
-| Plugin không load | Plugin version không tương thích hoặc thiếu trên node | Cài đúng plugin/version trên các node liên quan rồi restart theo quy trình. |
-| TLS handshake thất bại | Certificate hết hạn, SAN/CA sai hoặc keystore khác nhau | Kiểm tra certificate chain, hostname, thời hạn và quyền file. |
-| Pending tasks tăng liên tục | Cluster state update chậm, master quá tải hoặc nhiều allocation changes | Kiểm tra master resources, task backlog và allocation churn. |
-| Cluster green nhưng ứng dụng lỗi | Load balancer, credentials, TLS, endpoint hoặc client pool chưa phục hồi | Chạy application-level smoke tests và kiểm tra log/client retry. |
-| Node vượt low watermark | Disk gần đầy khiến startup/allocation chậm hoặc bị chặn | Giải phóng/mở rộng disk và xác minh allocation; không nâng watermark để che lỗi. |
+| Cannot elect master | Missing voting quorum, transport network error, or master nodes cannot discover each other | Check voting configuration, logs, seed hosts, DNS, ports, and TLS. |
+| Node does not join cluster | Wrong cluster name, wrong discovery, certificate/transport error, or wrong data path | Compare config and cluster UUID; stop misconfigured node and investigate before rejoining. |
+| Node creates new cluster UUID | Accidental cluster bootstrap or `cluster.initial_master_nodes` re-added | Stop the accidentally bootstrapped node, preserve data path, restore existing cluster config, and verify UUID. |
+| Cluster red after startup | One or more primary shards not yet recovered | Check local shard copies, node logs, and Allocation Explain; do not delete shard data. |
+| Prolonged yellow cluster | Replica allocation still disabled, delayed allocation, missing nodes, or disk watermark | Check effective cluster settings, allocation deciders, and disk. |
+| Replicas not allocated | `cluster.routing.allocation.enable` still `primaries`/`none` or nodes fail rules | Clear override to `null` when appropriate; fix filters/awareness/capacity. |
+| Slow recovery | Disk/network limits, large shards, or many concurrent recoveries | Monitor CAT Recovery, disk, CPU, and network before changing recovery limits. |
+| Bootstrap check failure | Host/system/JVM settings fail production checks | Fix file descriptors, memory map, network/discovery, or system settings per logs. |
+| Plugin fails to load | Incompatible plugin version or missing on node | Install matching plugin/version on involved nodes and restart per procedure. |
+| TLS handshake failure | Expired certificate, wrong SAN/CA, or mismatched keystores | Check certificate chain, hostnames, expiry, and file permissions. |
+| Pending tasks grow steadily | Slow cluster state updates, overloaded master, or heavy allocation changes | Check master resources, task backlog, and allocation churn. |
+| Cluster green but applications error | Load balancer, credentials, TLS, endpoint, or client pool not recovered | Run application-level smoke tests and check logs/client retries. |
+| Node exceeds low watermark | Nearly full disk slows or blocks startup/allocation | Free/expand disk and verify allocation; do not raise watermarks to mask errors. |
 
-### 7.1. Nếu allocation vẫn bị disable
+### 7.1. If Allocation Remains Disabled
 
-Kiểm tra:
+Check:
 
 ```http
 GET /_cluster/settings?flat_settings=true&include_defaults=true
 ```
 
-Nếu setting bị giữ ở `primaries`, khôi phục:
+If the setting remains `primaries`, restore:
 
 ```http
 PUT /_cluster/settings
@@ -726,23 +726,23 @@ PUT /_cluster/settings
 }
 ```
 
-Sau đó theo dõi shard recovery. Không chỉ dựa vào cluster health ngay sau khi bật setting; allocation cần thời gian để hoàn tất.
+Then monitor shard recovery. Do not rely solely on cluster health immediately after flipping the setting; allocation takes time to complete.
 
-### 7.2. Nếu cluster không có elected master
+### 7.2. If the Cluster Has No Elected Master
 
-Không tiếp tục restart các node còn lại và không tạo cluster mới. Kiểm tra:
+Do not keep restarting remaining nodes and do not create a new cluster. Check:
 
-- Bao nhiêu master-eligible nodes đang chạy.
-- Voting configuration cần bao nhiêu phiếu.
-- Node có cùng cluster UUID và cluster name không.
-- Transport addresses có resolve và kết nối được không.
-- Log có báo `master not discovered`, election failure hoặc cluster UUID mismatch không.
+- How many master-eligible nodes are running.
+- How many votes the voting configuration requires.
+- Whether nodes share the same cluster UUID and cluster name.
+- Whether transport addresses resolve and connect.
+- Whether logs show `master not discovered`, election failures, or cluster UUID mismatches.
 
-Khôi phục đủ master-eligible nodes thuộc cluster cũ và xử lý lỗi network/configuration. Không thêm `cluster.initial_master_nodes` hoặc xóa data directory để ép bầu master.
+Restore enough master-eligible nodes from the original cluster and fix network/configuration errors. Do not add `cluster.initial_master_nodes` or delete data directories to force a master election.
 
-### 7.3. Nếu primary shard chưa phục hồi
+### 7.3. If a Primary Shard Has Not Recovered
 
-Kiểm tra shard state và allocation explanation:
+Inspect shard state and allocation explanation:
 
 ```http
 GET /_cat/shards?v=true&h=index,shard,prirep,state,node,unassigned.reason
@@ -754,13 +754,13 @@ GET /_cluster/allocation/explain
 }
 ```
 
-Xác minh node cũ có thể trở lại và giữ local shard copy hợp lệ hay không. Nếu không còn in-sync copy, ưu tiên snapshot restore theo quy trình đã kiểm chứng. Force allocate stale/empty primary là thao tác chấp nhận mất dữ liệu, không phải bước troubleshooting mặc định.
+Verify whether the old node can return and holds a valid local shard copy. If no in-sync copy remains, prioritize snapshot restore per a verified procedure. Force-allocating a stale/empty primary is an operation accepting data loss, not a default troubleshooting step.
 
-## 8. Thực hành: runbook restart trên cluster lab
+## 8. Practice: Restart Runbook on a Lab Cluster
 
-Lab dùng cluster Elasticsearch self-managed có ba master-eligible/data nodes hoặc một topology tương đương. Các lệnh dừng/khởi động service phải chạy trên đúng host lab. Không thực hiện trên production hoặc cluster dùng chung.
+This lab uses a self-managed Elasticsearch cluster with three master-eligible/data nodes or an equivalent topology. Service stop/start commands must run on the exact lab hosts. Do not run on production or shared clusters.
 
-### 8.1. Ghi baseline
+### 8.1. Record Baseline
 
 ```http
 GET /
@@ -771,13 +771,13 @@ GET /_cat/shards?v=true&h=index,shard,prirep,state,node
 GET /_cluster/pending_tasks
 ```
 
-Ghi cluster UUID, node names, node roles, elected master, cluster health và shard allocation. Chỉ bắt đầu khi cluster ổn định và có đủ master quorum.
+Record cluster UUID, node names, node roles, elected master, cluster health, and shard allocation. Begin only when the cluster is stable and has sufficient master quorum.
 
-### 8.2. Rolling restart một data node
+### 8.2. Rolling Restart a Data Node
 
-**1. Xác định node data cần restart** bằng `_cat/nodes` và `_cat/shards`. Xác nhận primary shards vẫn có bản sao active trên node khác.
+**1. Identify the data node to restart** using `_cat/nodes` and `_cat/shards`. Confirm primary shards still have active copies on other nodes.
 
-**2. Tạm dừng replica allocation:**
+**2. Pause replica allocation:**
 
 ```http
 PUT /_cluster/settings
@@ -788,32 +788,32 @@ PUT /_cluster/settings
 }
 ```
 
-**3. Flush nếu muốn giảm recovery work:**
+**3. Flush if wanting to reduce recovery work:**
 
 ```http
 POST /_flush
 ```
 
-**4. Dừng đúng node trên host lab:**
+**4. Stop the exact node on the lab host:**
 
 ```bash
 sudo systemctl stop elasticsearch.service
 ```
 
-**5. Khởi động lại node:**
+**5. Start the node again:**
 
 ```bash
 sudo systemctl start elasticsearch.service
 ```
 
-**6. Xác nhận node đã join:**
+**6. Confirm the node joined:**
 
 ```http
 GET /_cat/nodes?v=true&h=name,ip,node.role,master,version
 GET /_cluster/health?level=cluster
 ```
 
-**7. Bật lại allocation:**
+**7. Re-enable allocation:**
 
 ```http
 PUT /_cluster/settings
@@ -824,7 +824,7 @@ PUT /_cluster/settings
 }
 ```
 
-**8. Chờ cluster ổn định:**
+**8. Wait for cluster stability:**
 
 ```http
 GET /_cluster/health?wait_for_status=green&wait_for_no_relocating_shards=true&timeout=10m
@@ -832,13 +832,13 @@ GET /_cat/recovery?v=true&active_only=true
 GET /_cluster/pending_tasks
 ```
 
-Nếu node là master-eligible, kiểm tra elected master và chờ voting configuration cập nhật trước khi lặp lại. Chỉ sau đó mới restart node kế tiếp.
+If the node is master-eligible, check the elected master and wait for the voting configuration to update before repeating. Only then restart the next node.
 
-### 8.3. Full-cluster restart trong lab
+### 8.3. Full-Cluster Restart in the Lab
 
-**1. Ghi lại baseline** như bước 8.1 và xác nhận snapshot/recovery readiness.
+**1. Record baseline** as in step 8.1 and verify snapshot/recovery readiness.
 
-**2. Tạm dừng indexing và hạn chế replica allocation:**
+**2. Pause indexing and restrict replica allocation:**
 
 ```http
 PUT /_cluster/settings
@@ -851,37 +851,37 @@ PUT /_cluster/settings
 POST /_flush
 ```
 
-**3. Dừng Elasticsearch trên tất cả node lab:**
+**3. Stop Elasticsearch on all lab nodes:**
 
 ```bash
 sudo systemctl stop elasticsearch.service
 ```
 
-Chạy trên từng host trong cluster lab. Không xóa data path hoặc volume.
+Run on each host in the lab cluster. Do not delete data paths or volumes.
 
-**4. Khởi động master-eligible nodes trước** nếu topology có dedicated masters:
+**4. Start master-eligible nodes first** if the topology has dedicated masters:
 
 ```bash
 sudo systemctl start elasticsearch.service
 ```
 
-Chờ elected master hình thành:
+Wait for an elected master to form:
 
 ```http
 GET /_cat/master?v=true
 GET /_cat/nodes?v=true
 ```
 
-**5. Khởi động data nodes và các role còn lại.** Xác nhận mọi node gia nhập cluster cũ và local primary shards bắt đầu recovery.
+**5. Start data nodes and remaining roles.** Confirm every node joins the old cluster and local primary shards begin recovery.
 
-**6. Chờ tất cả primary shards active** trong khi replica allocation vẫn bị hạn chế:
+**6. Wait for all primary shards to become active** while replica allocation remains restricted:
 
 ```http
 GET /_cluster/health?level=cluster
 GET /_cat/shards?v=true&h=index,shard,prirep,state,node
 ```
 
-**7. Bật lại replica allocation:**
+**7. Re-enable replica allocation:**
 
 ```http
 PUT /_cluster/settings
@@ -892,7 +892,7 @@ PUT /_cluster/settings
 }
 ```
 
-**8. Chờ green và kiểm tra recovery:**
+**8. Wait for green and inspect recovery:**
 
 ```http
 GET /_cluster/health?wait_for_status=green&wait_for_no_initializing_shards=true&wait_for_no_relocating_shards=true&timeout=30m
@@ -900,83 +900,83 @@ GET /_cat/recovery?v=true&active_only=true
 GET /_cluster/pending_tasks
 ```
 
-**9. Chạy smoke test** bằng canary index, sau đó khôi phục producer và workload.
+**9. Run smoke tests** using a canary index, then resume producers and workloads.
 
-### 8.4. Tiêu chí pass của lab
+### 8.4. Lab Pass Criteria
 
-- Cluster UUID trước và sau restart giống nhau.
-- Tất cả node đã gia nhập cluster đúng role/version.
-- Có elected master và master quorum hoạt động.
-- `cluster.routing.allocation.enable` đã trở về mặc định.
-- Không có primary shard unassigned.
-- Replica shards đã phục hồi theo cấu hình.
-- Cluster đạt health mong muốn, thường là green.
-- Read/write/search smoke tests thành công.
-- Không có pending tasks hoặc recovery failures bất thường.
+- Cluster UUID before and after restart is identical.
+- All nodes joined the cluster with the right roles/versions.
+- An elected master exists and master quorum works.
+- `cluster.routing.allocation.enable` returned to default.
+- Zero unassigned primary shards.
+- Replica shards recovered per configuration.
+- Cluster reached desired health, usually green.
+- Read/write/search smoke tests succeeded.
+- No abnormal pending tasks or recovery failures.
 
-## 9. Checklist trước, trong và sau maintenance
+## 9. Checklists Before, During, and After Maintenance
 
-### Trước restart
+### Before Restart
 
-1. Đã xác định rolling hay full-cluster restart và lý do lựa chọn chưa?
-2. Maintenance window, downtime và người phê duyệt đã rõ chưa?
-3. Đã ghi cluster UUID, version, node roles và elected master chưa?
-4. Cluster health và shard allocation có baseline rõ ràng không?
-5. Master voting configuration có đủ quorum cho từng bước không?
-6. Snapshot repository có snapshot gần đây và restore procedure đã được kiểm chứng chưa?
-7. Disk usage có dưới low watermark và node còn lại đủ capacity không?
-8. Plugin, TLS, JVM và discovery configuration có nhất quán không?
-9. Có bảo đảm `cluster.initial_master_nodes` không được thêm lại khi restart cluster cũ không?
-10. Producer, queue, ML jobs và scheduled tasks đã có kế hoạch chưa?
+1. Have you chosen rolling or full-cluster restart and documented why?
+2. Are maintenance window, downtime, and approvers clear?
+3. Have you recorded cluster UUID, version, node roles, and elected master?
+4. Do cluster health and shard allocation have a clear baseline?
+5. Does the master voting configuration retain quorum at every step?
+6. Does the snapshot repository hold a recent snapshot and is the restore procedure verified?
+7. Is disk usage below the low watermark and do remaining nodes have enough capacity?
+8. Are plugins, TLS, JVM, and discovery configurations consistent?
+9. Have you ensured `cluster.initial_master_nodes` is not re-added when restarting the old cluster?
+10. Do producers, queues, ML jobs, and scheduled tasks have a plan?
 
-### Trong rolling restart
+### During Rolling Restart
 
-1. Chỉ một node được dừng tại một thời điểm chưa?
-2. Replica allocation đã được hạn chế phù hợp chưa?
-3. Node vừa dừng đã khởi động và join đúng cluster chưa?
-4. Shard recovery và health đã đạt tiêu chí trước khi dừng node tiếp theo chưa?
-5. Master voting configuration đã ổn định sau mỗi master-eligible node chưa?
-6. Allocation setting đã được khôi phục trước bước tiếp theo chưa?
+1. Is only one node stopped at a time?
+2. Has replica allocation been appropriately restricted?
+3. Has the stopped node started and joined the right cluster?
+4. Have shard recovery and health met criteria before stopping the next node?
+5. Has the master voting configuration stabilized after each master-eligible node?
+6. Was the allocation setting restored before the next step?
 
-### Trong full-cluster restart
+### During Full-Cluster Restart
 
-1. Indexing đã dừng và flush đã hoàn tất chưa?
-2. Replica allocation đã được hạn chế trước khi dừng data nodes chưa?
-3. Tất cả node đã dừng graceful chưa?
-4. Dedicated master nodes đã khởi động và bầu master trước data nodes chưa?
-5. Tất cả node đã join cluster UUID cũ chưa?
-6. Local primary shards đã phục hồi trước khi bật replica allocation chưa?
-7. Replica allocation đã được bật lại chưa?
+1. Was indexing stopped and flush completed?
+2. Was replica allocation restricted before stopping data nodes?
+3. Did all nodes stop gracefully?
+4. Did dedicated master nodes start and elect a master before data nodes?
+5. Did all nodes join the old cluster UUID?
+6. Did local primary shards recover before re-enabling replica allocation?
+7. Was replica allocation re-enabled?
 
-### Sau restart
+### After Restart
 
-1. Cluster UUID, node roles và version có đúng baseline/kế hoạch không?
-2. Elected master và pending tasks có ổn định không?
-3. Allocation settings đã trở về mặc định chưa?
-4. Không còn primary shard unassigned chứ?
-5. Replica recovery và relocation đã hoàn tất hoặc có ngoại lệ được phê duyệt chưa?
-6. Disk, heap, CPU, network và thread pools có bình thường không?
-7. Read/write/search và ứng dụng thực tế có hoạt động không?
-8. Producer, ML jobs/datafeeds và scheduled tasks đã được khôi phục chưa?
-9. Error rate, latency và upstream backlog có trở về mức bình thường không?
-10. Maintenance log và kết quả kiểm tra đã được lưu lại chưa?
+1. Do cluster UUID, node roles, and versions match the baseline/plan?
+2. Are elected master and pending tasks stable?
+3. Have allocation settings returned to default?
+4. Are there zero remaining unassigned primary shards?
+5. Have replica recovery and relocation completed, or are exceptions approved?
+6. Are disk, heap, CPU, network, and thread pools normal?
+7. Do reads/writes/searches and real applications work?
+8. Have producers, ML jobs/datafeeds, and scheduled tasks resumed?
+9. Have error rates, latency, and upstream backlogs returned to normal?
+10. Have maintenance logs and verification results been saved?
 
-## 10. Bài tập củng cố
+## 10. Reinforcement Exercises
 
-1. **Chọn restart strategy:** đưa ra ba tình huống bảo trì và giải thích tình huống nào dùng rolling restart, tình huống nào cần full-cluster restart.
-2. **Quorum:** với voting configuration có 3, 4 và 5 nodes, tính số node tối đa có thể unavailable cùng lúc mà cluster vẫn có quorum.
-3. **Allocation:** giải thích vì sao đặt `cluster.routing.allocation.enable` thành `primaries` trước khi restart và vì sao phải khôi phục setting sau đó.
-4. **Rolling lab:** restart từng node một trong cluster lab, ghi lại cluster health, master và recovery giữa các lần.
-5. **Full restart:** dừng toàn cluster, khởi động dedicated master nodes trước rồi data nodes, quan sát red → yellow → green.
-6. **Bootstrap:** giải thích vì sao không thêm `cluster.initial_master_nodes` khi restart cluster đã bootstrap.
-7. **Startup checks:** lập danh sách API cần chạy để xác nhận cluster UUID, elected master, nodes, shards, recovery và pending tasks.
-8. **Disk watermark:** mô phỏng node không đủ disk để nhận shard allocation; dùng CAT Allocation và Allocation Explain để tìm nguyên nhân.
-9. **Application smoke test:** thiết kế canary index và kiểm tra create/get/search/delete sau restart.
-10. **Incident runbook:** viết quy trình dừng maintenance khi node không join, quorum mất hoặc primary shard không phục hồi.
+1. **Choosing a restart strategy:** propose three maintenance scenarios and explain which use a rolling restart and which require a full-cluster restart.
+2. **Quorum:** for voting configurations of 3, 4, and 5 nodes, compute the maximum number of nodes that can be unavailable simultaneously while keeping quorum.
+3. **Allocation:** explain why setting `cluster.routing.allocation.enable` to `primaries` before restarting helps, and why the setting must be restored afterward.
+4. **Rolling lab:** restart nodes one by one in a lab cluster, recording cluster health, master, and recovery between steps.
+5. **Full restart:** stop the entire cluster, start dedicated master nodes first and then data nodes, observing red → yellow → green.
+6. **Bootstrap:** explain why `cluster.initial_master_nodes` must not be added when restarting an already bootstrapped cluster.
+7. **Startup checks:** list the APIs to run to verify cluster UUID, elected master, nodes, shards, recovery, and pending tasks.
+8. **Disk watermark:** simulate a node lacking disk for shard allocation; use CAT Allocation and Allocation Explain to find the cause.
+9. **Application smoke test:** design a canary index and test create/get/search/delete after restart.
+10. **Incident runbook:** write a maintenance abort procedure for when a node fails to join, quorum is lost, or a primary shard fails to recover.
 
-**Tiêu chí hoàn thành:** người học chọn được loại restart phù hợp, duy trì quorum trong rolling restart, khởi động full cluster theo đúng trình tự, khôi phục replica allocation và xác nhận cluster/application hoạt động qua các kiểm tra sau startup.
+**Completion criteria:** learners choose the appropriate restart type, preserve quorum during rolling restarts, start a full cluster in the right sequence, restore replica allocation, and verify cluster/application operation through post-startup checks.
 
-## 11. Tài liệu tham khảo chính thức
+## 11. Official References
 
 - [Elastic — Full Cluster restart and rolling restart procedures](https://www.elastic.co/docs/deploy-manage/maintenance/start-stop-services/full-cluster-restart-rolling-restart-procedures)
 - [Elastic — Quorum-based decision making](https://www.elastic.co/docs/deploy-manage/distributed-architecture/discovery-cluster-formation/modules-discovery-quorums)
@@ -988,4 +988,4 @@ GET /_cluster/pending_tasks
 - [Elastic — Diagnose unassigned shards](https://www.elastic.co/docs/troubleshoot/elasticsearch/diagnose-unassigned-shards)
 - [Elastic — Snapshot and restore](https://www.elastic.co/docs/deploy-manage/tools/snapshot-and-restore)
 
-Các bước restart ở đây mô tả Elasticsearch self-managed. Với Elastic Cloud hoặc Kubernetes/operator-managed deployments, dùng quy trình rolling/full restart của nền tảng quản lý tương ứng. Tên API, default và trạng thái hỗ trợ có thể thay đổi theo version; hãy xác nhận tài liệu của đúng phiên bản trước maintenance.
+The restart steps here describe self-managed Elasticsearch. For Elastic Cloud or Kubernetes/operator-managed deployments, use the respective platform's rolling/full restart procedures. API names, defaults, and supported states may change by version; verify documentation for the exact version before maintenance.

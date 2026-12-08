@@ -1,123 +1,123 @@
-# Phân biệt điểm trong mã nguồn với điểm trong luồng thực thi
+# Distinguishing Source-Code Locations From Execution-Flow Points
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Khi học Aspect-Oriented Programming (**AOP**), rất dễ nhìn vào một dòng mã như `service.process()` rồi nghĩ rằng đó chính là “một join point”. Cách nói này thiếu một lớp phân biệt quan trọng: **vị trí viết trong chương trình** là một mô tả tĩnh, còn **lần thực sự xảy ra của thao tác khi chương trình chạy** là sự kiện động. Một vị trí trong mã có thể được thực thi không lần nào, một lần hoặc hàng triệu lần; một lần chạy có thể đi qua nhiều điểm can thiệp khác nhau.
+When learning Aspect-Oriented Programming (**AOP**), it is easy to look at a line of code like `service.process()` and think that itself is "one join point". That phrasing misses a vital distinction: **the location written in the program** is a static description, whereas **an actual occurrence of the operation when the program runs** is a dynamic event. One location in code may execute zero times, once, or millions of times; one run may pass through multiple different join points.
 
-Sau bài này, bạn sẽ:
+After this lesson, you will be able to:
 
-- Phân biệt **source location / call site / vị trí mã tĩnh** với **runtime event / lần xảy ra của join point**.
-- Hiểu khái niệm **join-point shadow** trong những mô hình AOP có định nghĩa thuật ngữ đó, và không mặc định mọi công cụ dùng cùng thuật ngữ.
-- Phân biệt **method call** với **method execution**, kể cả khi cú pháp nguồn khiến chúng trông giống nhau.
-- Dự đoán số lần advice chạy khi có vòng lặp, nhánh điều kiện, đa hình, đệ quy, bất đồng bộ và lời gọi đi vòng qua proxy.
-- Thiết kế pointcut và kiểm thử theo **đường chạy thực tế**, tránh đếm dòng mã hoặc số method declaration để suy ra số lần can thiệp.
-- Giải thích được ranh giới giữa những gì AOP chọn ở **mức cấu trúc chương trình** và những gì cần kiểm tra tiếp ở **runtime**.
+- Distinguish **source location / call site / static code location** from **runtime event / join point occurrence**.
+- Understand the **join-point shadow** concept in AOP models that define that term, without assuming every tool uses the same terminology.
+- Distinguish **method call** from **method execution**, even when source syntax makes them look identical.
+- Predict how many times advice runs under loops, conditional branches, polymorphism, recursion, asynchrony, and calls bypassing proxies.
+- Design pointcuts and tests around **actual execution paths**, avoiding counting lines of code or method declarations to infer intervention counts.
+- Explain the boundary between what AOP selects at **the program-structure level** and what must still be verified at **runtime**.
 
-Bài học nói về AOP **nói chung**. Các điểm can thiệp mà một ngôn ngữ hay công cụ cụ thể hỗ trợ có thể khác nhau; không suy rộng khả năng của một kiểu proxy sang mọi kỹ thuật AOP.
+This lesson discusses AOP **in general**. Which join points a specific language or tool supports can vary; do not generalize the capabilities of one proxy style to every AOP technique.
 
-## 1. Hai câu hỏi khác nhau: “ở đâu?” và “đã xảy ra lúc nào?”
+## 1. Two Different Questions: "Where?" and "When Did It Happen?"
 
-Xét mã:
+Consider the code:
 
 ```java
 for (int i = 0; i < 3; i++) {
-    service.execute(i);   // một vị trí lời gọi trong mã nguồn
+    service.execute(i);   // one call expression in source code
 }
 ```
 
-Có **một biểu thức lời gọi** `service.execute(i)` trong phần thân vòng lặp, nhưng nếu vòng lặp chạy đủ ba lần và không bị ngắt trước lời gọi, sẽ có **ba lần gọi xảy ra khi thực thi**.
+There is **one call expression** `service.execute(i)` in the loop body, yet if the loop completes all three iterations without breaking before the call, **three calls occur at runtime**.
 
-Nếu đổi điều kiện thành `i < 0`, vẫn còn nguyên dòng mã ấy nhưng không có lần gọi nào xảy ra. Nếu gọi `execute` từ nhiều vị trí khác nữa, số vị trí mã tăng; số lần thực thi vẫn phụ thuộc đường đi, dữ liệu và lịch chạy.
+If you change the condition to `i < 0`, the exact same line of code remains while zero calls occur. If `execute` is called from several other places too, the number of source locations increases; the number of executions still depends on paths, data, and scheduling.
 
-| Góc nhìn | Điểm trong mã nguồn | Điểm trong luồng thực thi |
+| Perspective | Point in source code | Point in execution flow |
 | --- | --- | --- |
-| Câu hỏi | “Thao tác được viết/biểu diễn ở chỗ nào?” | “Một thao tác cụ thể đã xảy ra khi nào?” |
-| Tính chất | Tương đối tĩnh theo phiên bản chương trình hoặc artifact. | Động, phụ thuộc input, nhánh, vòng lặp, lịch chạy, exception. |
-| Ví dụ | Biểu thức `service.execute(i)` trong một thân vòng lặp. | Lượt `execute(0)`, `execute(1)`, `execute(2)` thực sự xảy ra. |
-| Số lượng | Một call site ở đoạn mã đã cho. | Có thể bằng 0, 1, 3 hoặc rất nhiều lượt. |
-| Dữ liệu sẵn có | Chữ ký, kiểu tĩnh, modifier, metadata, cấu trúc mã. | Đối tượng thực, giá trị đối số, thread/context, thời điểm, kết quả/lỗi. |
-| Công việc kiểm chứng | Phân tích cấu trúc hoặc bytecode, xem pointcut dự kiến chọn vị trí nào. | Chạy chương trình và quan sát đúng các sự kiện có/không được advice xử lý. |
+| Question | "Where is the operation written/represented?" | "When did a specific operation occur?" |
+| Nature | Relatively static per program version or artifact. | Dynamic; depends on inputs, branches, loops, scheduling, exceptions. |
+| Example | The expression `service.execute(i)` inside a loop body. | Actual occurrences `execute(0)`, `execute(1)`, `execute(2)`. |
+| Count | One call site in the given snippet. | Can be 0, 1, 3, or very many turns. |
+| Available data | Signature, static types, modifiers, metadata, code structure. | Real object, argument values, thread/context, timestamp, result/error. |
+| Verification work | Analyze structure or bytecode to see which locations a pointcut is expected to select. | Run the program and observe exact events handled or not handled by advice. |
 
-**Ý chính:** Vị trí mã là **ứng viên có thể phát sinh sự kiện**, không phải bằng chứng rằng sự kiện đã xảy ra. Đây là nền tảng để hiểu join point trong AOP.
+**Main idea:** A code location is a **candidate capable of emitting events**, not proof that an event occurred. This is the foundation for understanding join points in AOP.
 
-## 2. Join point là gì trong sự phân biệt này?
+## 2. What Is a Join Point Under This Distinction?
 
-Trong nhiều mô hình AOP, **join point** là một điểm hoặc sự kiện có ý nghĩa xác định trong **luồng thực thi** mà công cụ có thể chèn hành vi hoặc quan sát, chẳng hạn “một lần thực thi phương thức `save`” hay “một lần gọi phương thức `save`”. **Pointcut** là quy tắc chọn các join point quan tâm; **advice** là hành vi được áp dụng ở những điểm được chọn; **weaving** là cách kết hợp advice với chương trình.
+In many AOP models, a **join point** is a well-defined point or event in **the execution flow** where a tool can insert behavior or observe—for instance, "one execution of method `save`" or "one call to method `save`". A **pointcut** is a rule selecting join points of interest; **advice** is behavior applied at selected points; **weaving** is how advice is combined with the program.
 
-Điều quan trọng là từ “điểm” không bắt buộc có nghĩa “một dòng source”. Một lần thực thi method có thể bắt đầu tại bytecode đã biên dịch, chạy qua hàng loạt statement, và kết thúc bằng return hoặc throw. Một join point được công cụ mô hình hóa như sự kiện có thể có **ngữ cảnh**, **thời gian tồn tại** hoặc khả năng bao quanh một vùng thực thi. Cách biểu diễn cụ thể là hợp đồng của công cụ.
+Crucially, the word "point" does not have to mean "one line of source". A method execution can begin in compiled bytecode, traverse numerous statements, and end via return or throw. A join point modeled as an event by a tool can have **context**, a **lifespan**, or the ability to wrap an execution region. Exact representation is part of the tool's contract.
 
-### 2.1. Join-point shadow là khái niệm hữu ích nhưng không phổ quát
+### 2.1. Join-Point Shadow Is a Useful Concept, Though Not Universal
 
-Trong một số hệ thống AOP có phân biệt tĩnh/động, **join-point shadow** là vị trí trong mã (thường được xem ở source hoặc bytecode) **có thể tạo ra join point khi được thực thi**.
+In some AOP systems that separate static and dynamic layers, a **join-point shadow** is a location in code (typically viewed in source or bytecode) **that can produce join points when executed**.
 
-Ví dụ với vòng lặp `service.execute(i)`:
+Example with the `service.execute(i)` loop:
 
-- **Shadow tiềm năng:** vị trí thao tác gọi `execute` được công cụ nhận diện trong mã.
-- **Join-point occurrences:** những lần thao tác ấy thực sự diễn ra ở runtime.
-- **Pointcut match:** quy tắc có thể chọn shadow theo thông tin tĩnh, có thể cần kiểm tra bổ sung theo ngữ cảnh runtime.
-- **Advice executions:** những lần advice thực sự chạy sau khi cơ chế can thiệp được kích hoạt và các điều kiện chọn được thỏa.
+- **Potential shadow:** the location of the `execute` call operation recognized by the tool in code.
+- **Join-point occurrences:** the times that operation actually takes place at runtime.
+- **Pointcut match:** a rule may select shadows by static info, and may require extra checks against runtime context.
+- **Advice executions:** the times advice actually runs after the interception mechanism triggers and all selection conditions hold.
 
-Không phải mọi công cụ AOP công bố khái niệm *shadow*, và không phải loại join point nào cũng có một địa chỉ dòng source tương ứng duy nhất. Với proxy thuần runtime, ta có thể quan sát lời gọi qua proxy mà không cần một bộ chọn vị trí nguồn. Thuật ngữ shadow nên dùng **khi mô hình đang học hỗ trợ nó**, không dùng như tiêu chuẩn bắt buộc của mọi AOP.
+Not every AOP tool publishes the *shadow* concept, and not every join point kind has a unique corresponding source line number. With pure runtime proxies, you can observe calls passing through the proxy without a source-location selector. Use the term shadow **when the model you are studying supports it**, not as a mandatory standard for all AOP.
 
-### 2.2. Không đồng nhất số shadow, join point và lần chạy advice
+### 2.2. Do Not Equate Shadow Counts, Join Points, and Advice Runs
 
-Số liệu này có thể khác nhau:
+These counts can differ:
 
 ```text
-01 vị trí lời gọi trong mã
+01 call location in code
        |
-       | vòng lặp chạy 10 lần
+       | loop runs 10 times
        v
-10 lần gọi ở runtime
+10 calls at runtime
        |
-       | chỉ 6 lần thỏa điều kiện động của pointcut
+       | only 6 satisfy the pointcut's dynamic condition
        v
-06 lần advice được kích hoạt
+06 advice triggers
 ```
 
-Sơ đồ có tính minh họa: một công cụ có thể chọn ở mức method execution thay vì call site, hoặc không có điều kiện động. Nó nhấn mạnh **ba phép đếm khác nhau**. Không dùng phép đếm dòng mã để dự báo lượng log, overhead hay số lần advice.
+The diagram is illustrative: a tool may select at method execution rather than call sites, or have no dynamic condition. It emphasizes **three distinct counts**. Never use source line counts to estimate log volume, overhead, or advice execution counts.
 
-## 3. Method call và method execution là hai loại join point khác nhau
+## 3. Method Call and Method Execution Are Two Different Join Point Kinds
 
-Xét một đoạn chương trình:
+Consider a snippet:
 
 ```java
 class ReportService {
     void generate() {
-        save("Q4");       // vị trí gọi
+        save("Q4");       // call site
     }
 
     void save(String name) {
-        System.out.println(name); // phần thân được thực thi
+        System.out.println(name); // executed body
     }
 }
 ```
 
-Nếu một mô hình AOP hỗ trợ phân biệt hai loại sau:
+If an AOP model supports distinguishing the following two kinds:
 
-- **Method-call join point:** sự kiện ở phía thao tác **gọi** `save("Q4")` từ `generate()`. Vị trí liên quan nằm ở phía caller.
-- **Method-execution join point:** sự kiện khi **phần thực thi của `save`** bắt đầu/chạy theo định nghĩa của mô hình. Vị trí liên quan nằm ở phía callee.
+- **Method-call join point:** an event on the side of the operation **calling** `save("Q4")` from `generate()`. The associated location is on the caller side.
+- **Method-execution join point:** an event when **the execution of `save`** begins/runs as defined by the model. The associated location is on the callee side.
 
-Lược đồ:
+Schematic:
 
 ```text
 generate()
     |
-    |  call-site: save("Q4")  <-- method-call join point (nếu được hỗ trợ)
+    |  call-site: save("Q4")  <-- method-call join point (if supported)
     v
 save(name)
-    |                     <-- method-execution join point (nếu được hỗ trợ)
+    |                     <-- method-execution join point (if supported)
     v
-in "Q4"
+print "Q4"
 ```
 
-Một lần gọi thông thường có thể liên quan cả sự kiện call và execution trong những mô hình hỗ trợ cả hai. Tuy nhiên, chúng **không phải cùng join point**. Nếu `save` được gọi từ ba call site khác nhau, ba vị trí call tĩnh có thể dẫn đến các lượt thực thi của cùng thân method. Một call site trong vòng lặp có thể làm phát sinh nhiều lượt call và execution.
+A normal call can involve both a call event and an execution event in models supporting both. However, they are **not the same join point**. If `save` is called from three distinct call sites, three static call locations can lead to executions of the same method body. One call site inside a loop can produce many calls and executions.
 
-Đặc biệt, các kỹ thuật chỉ chặn lời gọi qua **proxy** không nhất thiết hiện thực được một join-point model phân biệt call/execution theo cấu trúc source. Ở đó, cách mô tả chính xác hơn là **handler chạy khi có lời gọi đi qua proxy**, chứ không suy luận rằng công cụ hỗ trợ mọi call site hoặc mọi method execution trong chương trình.
+In particular, techniques that only intercept calls via **proxies** do not necessarily implement a join-point model separating call/execution by source structure. There, a more accurate description is **a handler runs when a call passes through the proxy**, rather than inferring the tool supports every call site or every method execution in the program.
 
-### 3.1. Đa hình khiến “dòng gọi” và “thân code chạy” càng khác nhau
+### 3.1. Polymorphism Separates "Call Line" From "Running Code Body" Even Further
 
-Xét:
+Consider:
 
 ```java
 interface Operation {
@@ -137,24 +137,24 @@ class SafeOperation implements Operation {
 }
 ```
 
-Biểu thức `operation.run()` tại một call site có kiểu tĩnh `Operation`, nhưng đối tượng runtime có thể là `FastOperation` hoặc `SafeOperation`. Vì vậy:
+The expression `operation.run()` at a call site has static type `Operation`, yet the runtime object can be `FastOperation` or `SafeOperation`. Therefore:
 
-- Một vị trí gọi tĩnh **không xác định duy nhất** thân triển khai nào sẽ được chạy.
-- Một pointcut dựa vào **chữ ký tĩnh** có thể chọn khác với pointcut phụ thuộc **loại target runtime**.
-- Advice ở phía method-execution có thể gắn với một triển khai cụ thể, trong khi call site có thể dispatch đến nhiều triển khai khác nhau.
-- Kết quả quan sát chịu ảnh hưởng các quy tắc overload, override, dynamic dispatch, bridge method và giới hạn của cơ chế AOP cụ thể.
+- One static call location **does not uniquely determine** which implementation body will run.
+- A pointcut based on **static signature** can select differently from a pointcut depending on **runtime target type**.
+- Method-execution advice may attach to a specific implementation, while a call site can dispatch to multiple different implementations.
+- Observed results are affected by overloading, overriding, dynamic dispatch, bridge methods, and limits of the specific AOP mechanism.
 
-Cần tránh lập luận “dòng này gọi interface X, vậy advice trên implementation Y chắc chắn sẽ chạy”; phải chứng minh receiver thực và đường can thiệp tại runtime.
+Avoid arguing "this line calls interface X, so advice on implementation Y will definitely run"; verify the actual receiver and interception path at runtime.
 
-### 3.2. Static dispatch và dynamic dispatch là hai trục khác
+### 3.2. Static Dispatch and Dynamic Dispatch Are Two Separate Axes
 
-Một lệnh gọi `static` không có cơ chế virtual dispatch tương tự một instance method, nhưng nó vẫn có thể có **vị trí lời gọi** và **lần xảy ra lúc runtime**. Công cụ có chặn được hay không phụ thuộc vào join-point model và cách triển khai. Tương tự, `private`, `final` hay constructor không thể bị chặn bằng mọi kiểu subclass proxy, nhưng có thể thuộc tập điểm mà một số cơ chế weaving hỗ trợ.
+A `static` call lacks virtual dispatch like an instance method, yet it can still have a **call location** and **runtime occurrences**. Whether a tool can intercept it depends on the join-point model and implementation approach. Likewise, `private`, `final`, or constructors cannot be intercepted by every subclass-proxy style, yet may belong to the point set supported by certain weaving mechanisms.
 
-Do đó, luôn tách hai câu hỏi: “Điểm nào xuất hiện theo ngữ nghĩa thực thi?” và “Cơ chế AOP hiện tại **quan sát được** điểm nào?”.
+Therefore, always separate two questions: "Which points occur under execution semantics?" and "Which points does the current AOP mechanism **observe**?".
 
-## 4. Bốn tình huống làm số điểm runtime thay đổi
+## 4. Four Situations That Change Runtime Point Counts
 
-### 4.1. Điều kiện: một vị trí có thể không được thực thi
+### 4.1. Conditionals: A Location May Not Execute
 
 ```java
 if (enabled) {
@@ -162,9 +162,9 @@ if (enabled) {
 }
 ```
 
-Nếu `enabled == false`, biểu thức vẫn có trong source nhưng **không phát sinh lời gọi**. Advice không thể “ghi nhận sự kiện đã xảy ra” cho lời gọi vốn không diễn ra. Có thể một advice khác chạy ở điểm bao quanh `if` hoặc ở caller nếu công cụ hỗ trợ loại điểm ấy, nhưng đó là join point khác.
+If `enabled == false`, the expression still exists in source code yet **produces no call**. Advice cannot "log that the event occurred" for a call that never happened. Other advice might run around the `if` or at the caller if the tool supports such points, but that is a different join point.
 
-### 4.2. Vòng lặp: một vị trí phát sinh nhiều lượt
+### 4.2. Loops: One Location Emits Multiple Passes
 
 ```java
 for (int i = 0; i < 100; i++) {
@@ -172,9 +172,9 @@ for (int i = 0; i < 100; i++) {
 }
 ```
 
-Có một call site ở đoạn mã nhưng có thể có 100 lần gọi. Nếu advice đo thời gian chạy mỗi lần, lượng dữ liệu/chi phí sẽ tính theo **100 sự kiện runtime**, không theo một dòng source.
+There is one call site in the code, yet there can be 100 calls. If advice measures runtime per pass, data volume and overhead scale with **100 runtime events**, not one source line.
 
-### 4.3. Đệ quy: một thân phương thức có nhiều lần được kích hoạt
+### 4.3. Recursion: One Method Body Activates Multiple Times
 
 ```java
 static int factorial(int n) {
@@ -185,42 +185,42 @@ static int factorial(int n) {
 }
 ```
 
-Với `factorial(4)`, phần thân được vào cho `n = 4, 3, 2, 1`: **bốn lần thực thi** của cùng method. Có một biểu thức gọi đệ quy tại phần thân, được thực hiện **ba lần** ở lượt `n = 4, 3, 2`; lời gọi ban đầu tới `factorial(4)` xuất phát từ một vị trí khác. Vì thế count của *call* tại riêng vị trí đệ quy khác count *execution* của method.
+With `factorial(4)`, the body is entered for `n = 4, 3, 2, 1`: **four executions** of the same method. There is one recursive call expression in the body, evaluated **three times** on turns `n = 4, 3, 2`; the initial call to `factorial(4)` comes from another location. Thus the *call* count at the recursive site alone differs from the *execution* count of the method.
 
-Cũng không thể mặc định một proxy thuần runtime chặn lời gọi đệ quy nội bộ. Với wrapper/proxy thường gặp, lời gọi trên `this` hoặc gọi trực tiếp method trong target có thể đi **ngoài** wrapper. Weaving và các cơ chế khác có khả năng can thiệp khác. Phải kiểm tra call path thật.
+Nor can you assume a pure runtime proxy intercepts internal recursive calls. With common wrappers/proxies, calls on `this` or direct intra-target calls can go **around** the wrapper. Weaving and other mechanisms have different interception capabilities. Verify the real call path.
 
-### 4.4. Thread và bất đồng bộ: sự kiện còn phụ thuộc lịch chạy
+### 4.4. Threads and Asynchrony: Events Also Depend on Scheduling
 
-Một call site gửi task có thể chạy một lần, nhưng task được thực hiện sau đó, ở thread khác, thậm chí không hoàn tất do cancellation. Một method trả `Future` hoặc một handle không đồng nghĩa kết quả công việc đã hoàn thành.
+A call site submitting a task may run once, while the task executes later on another thread, or never finishes due to cancellation. A method returning a `Future` or handle does not mean the work has completed.
 
 ```text
 Thread A                         Worker thread B
     |                                  |
     | submit(task)                      |
-    |---- call xảy ra ----> queue ------+--> task.run() bắt đầu
+    |---- call happens ----> queue ------+--> task.run() starts
     |                                  |
-    +-- submit trả handle               +--> task.run() kết thúc
+    +-- submit returns handle           +--> task.run() ends
 ```
 
-Nếu advice chọn điểm `submit`, nó quan sát **giai đoạn gửi**. Nếu chọn điểm `task.run` hoặc completion, nó quan sát **giai đoạn thực thi/hoàn tất** (với điều kiện công cụ nhìn thấy các điểm ấy). Không đồng nhất ba thời điểm. Thứ tự các sự kiện giữa thread có thể khác nhau, nên log cần thông tin tương quan và đồng hồ phù hợp; không suy ra thứ tự thời gian chỉ từ thứ tự dòng source ở các thread khác nhau.
+If advice selects `submit`, it observes the **submission phase**. If it selects `task.run` or completion, it observes the **execution/completion phase** (provided the tool sees those points). Do not conflate the three timestamps. Event order across threads can vary, so logs require correlation info and suitable clocks; never infer chronological order merely from source line order across threads.
 
-## 5. Pointcut có thể xét tĩnh, xét động hoặc kết hợp cả hai
+## 5. Pointcuts Can Check Statically, Dynamically, or Both
 
-Một pointcut chọn **loại sự kiện nào** theo một số thông tin:
+A pointcut selects **which kinds of events** using several pieces of information:
 
-| Thông tin | Thường xác định được từ cấu trúc chương trình | Có thể cần dữ liệu runtime |
+| Information | Usually determinable from program structure | May require runtime data |
 | --- | --- | --- |
-| Method name, chữ ký, modifier | Có. | Thường không, trừ cơ chế đặc thù. |
-| Package, class, inheritance khai báo | Có thể phân tích tĩnh nếu toàn bộ kiểu có sẵn. | Một số quan hệ kiểu/receiver cần xét thêm. |
-| Annotation có trong artifact | Có thể xác định lúc build/weaving hoặc đọc metadata. | Nếu công cụ chọn tại runtime, phải thực hiện tra cứu tương ứng. |
-| Kiểu thực của receiver | Không nhất thiết biết từ kiểu khai báo tại call site. | Có thể cần kiểm tra object thực. |
-| Đối số có giá trị cụ thể | Không biết đầy đủ ở thời điểm phân tích source. | Phải quan sát từng lần gọi. |
-| Thread ID, request context, luồng điều khiển | Không gắn cố định với vị trí source. | Cần ngữ cảnh của sự kiện runtime. |
-| Kết quả/exception | Chưa xuất hiện trước khi thực thi. | Chỉ biết sau khi điểm liên quan trả về hoặc ném lỗi. |
+| Method name, signature, modifiers | Yes. | Usually no, barring specialized mechanisms. |
+| Package, class, declared inheritance | Statically analyzable if all types are available. | Some type/receiver relationships require extra checks. |
+| Annotations in the artifact | Determinable at build/weaving time or via metadata reads. | If selected at runtime, requires corresponding lookup. |
+| Actual receiver type | Not necessarily known from declared type at call site. | May need to inspect the actual object. |
+| Specific argument values | Not fully known during source analysis. | Must observe each invocation. |
+| Thread ID, request context, control flow | Not fixed to a source location. | Needs runtime event context. |
+| Result/exception | Does not exist prior to execution. | Known only after the relevant point returns or throws. |
 
-Không phải mọi công cụ hỗ trợ tất cả loại matcher. Một engine có thể **lọc tĩnh** một số vị trí ứng viên rồi chèn kiểm tra điều kiện động cho từng lượt thực thi. Một proxy runtime đơn giản có thể chọn theo `Method` và args ngay trong handler. Hệ thống khác có thể kết hợp điều kiện ngay lúc biên dịch/weaving.
+Not every tool supports all matcher types. An engine may **statically filter** candidate locations and insert dynamic checks for each execution pass. A simple runtime proxy can select by `Method` and args inside its handler. Another system may combine conditions right at compile/weaving time.
 
-Giả mã mô tả một pointcut, **không phải cú pháp của thư viện cụ thể**:
+Pseudocode describing a pointcut, **not syntax of a specific library**:
 
 ```text
 select:
@@ -229,22 +229,22 @@ select:
     AND runtimeArgument("enabled") == true
 ```
 
-Giả sử trong mã có **một vị trí** method execution phù hợp tên/marker, nhưng nó chạy 10 lần và chỉ 4 lần có `enabled = true`. Nếu engine thực sự hỗ trợ kiểm tra đối số như trên và advice được cài đúng, advice có thể chạy **4 lần**. Không thể lấy số điểm tĩnh nhân một hằng số tùy ý để suy ra số lần can thiệp.
+Suppose code has **one** method execution location matching the name/marker, yet it runs 10 times and only 4 runs have `enabled = true`. If the engine truly supports checking arguments like that and advice is installed properly, advice can run **4 times**. You cannot multiply the number of static points by an arbitrary constant to infer interception counts.
 
-### 5.1. Khi đọc biểu thức pointcut cần trả lời bốn câu hỏi
+### 5.1. Four Questions to Answer When Reading a Pointcut Expression
 
-1. **Nó chọn loại join point gì?** Call, execution, field access, constructor hay event do wrapper cung cấp?
-2. **Phần nào cố định trong chương trình?** Chữ ký, package, metadata hay vị trí bytecode?
-3. **Phần nào được đánh giá theo từng lần xảy ra?** Đối tượng, đối số, context, return/throw?
-4. **Lời gọi có thực sự đi qua cơ chế AOP không?** Proxy, weaving, instrumenter, compile transform đã được áp vào artifact đang chạy chưa?
+1. **Which join point kind does it select?** Call, execution, field access, constructor, or a wrapper-provided event?
+2. **Which part is fixed in the program?** Signature, package, metadata, or bytecode location?
+3. **Which part is evaluated per occurrence?** Object, arguments, context, return/throw?
+4. **Does the call actually pass through the AOP mechanism?** Has proxy, weaving, instrumenter, or compile transform been applied to the running artifact?
 
-Bỏ câu số 4 là nguyên nhân phổ biến của nhận định sai rằng “pointcut trông có vẻ khớp thì advice chắc chắn phải chạy”.
+Skipping question 4 is a common cause of the mistaken claim "the pointcut looks like it matches, so advice must definitely run".
 
-## 6. Thực hành Java 17: một call site, nhiều lần runtime, nhiều implementation
+## 6. Java 17 Practice: One Call Site, Many Runtime Passes, Many Implementations
 
-Ví dụ dưới dùng **Java thuần**, chưa cài engine AOP, để bạn thấy rõ khác biệt giữa một biểu thức gọi trong source và từng lần thực thi. Các dòng `CALL` và `EXECUTE` là log do ta chủ động đặt, **không phải advice tự động**.
+The example below uses **pure Java**, with no AOP engine installed, so you clearly see the difference between a call expression in source and individual executions. The `CALL` and `EXECUTE` lines are logs we place explicitly, **not automatic advice**.
 
-Tạo tệp `SourceVsRuntimeDemo.java`:
+Create file `SourceVsRuntimeDemo.java`:
 
 ```java
 public class SourceVsRuntimeDemo {
@@ -284,14 +284,14 @@ public class SourceVsRuntimeDemo {
 }
 ```
 
-Biên dịch và chạy (JDK 17 trở lên):
+Compile and run (JDK 17 or newer):
 
 ```bash
 javac SourceVsRuntimeDemo.java
 java SourceVsRuntimeDemo
 ```
 
-Kết quả chuẩn:
+Standard output:
 
 ```text
 CALL dispatch site value=1
@@ -305,23 +305,23 @@ EXECUTE SquareHandler.handle 1
 RESULT square=1
 ```
 
-Phân tích theo đúng từng phép đếm:
+Analyze each count precisely:
 
-- Trong `dispatch` có **một biểu thức** `handler.handle(i)` đóng vai trò call site nguồn.
-- `dispatch(DoubleHandler, 2)` cho hai lượt, `dispatch(SquareHandler, 1)` cho một lượt, `dispatch(DoubleHandler, 0)` không cho lượt nào. Tổng cộng có **ba lần gọi runtime** từ chính call site ấy.
-- Runtime dispatch chọn body `DoubleHandler.handle` **hai lần**, `SquareHandler.handle` **một lần**; cùng một call site, nhưng khác target implementation.
-- Không thể suy luận “một dòng `handle` = một lần advice” hoặc “interface `Handler` = một body duy nhất”.
-- Nếu mô hình AOP có join point dạng **method-call**, điểm phía caller có thể là ba occurrence từ một vị trí `handler.handle(i)`. Nếu có **method-execution**, ta có hai occurrence thực thi body `DoubleHandler.handle` và một occurrence `SquareHandler.handle`. Đây là diễn giải khái niệm theo mô hình **nếu có hỗ trợ hai loại join point**; ví dụ Java trên không tự tạo AOP.
+- In `dispatch`, there is **one expression** `handler.handle(i)` acting as the source call site.
+- `dispatch(DoubleHandler, 2)` produces two passes, `dispatch(SquareHandler, 1)` produces one pass, and `dispatch(DoubleHandler, 0)` produces zero passes. In total there are **three runtime calls** from that exact call site.
+- Runtime dispatch selects the `DoubleHandler.handle` body **twice** and `SquareHandler.handle` **once**; same call site, different target implementations.
+- You cannot infer "one `handle` line = one advice run" or "interface `Handler` = one single body".
+- If an AOP model has **method-call** join points, the caller-side point can have three occurrences from one `handler.handle(i)` site. If it has **method-execution**, we have two occurrences executing `DoubleHandler.handle` and one executing `SquareHandler.handle`. This is a conceptual interpretation **if both join point kinds are supported**; the Java example above does not create AOP on its own.
 
-**Tự thử:** Đổi `dispatch(new SquareHandler(), 1)` thành `dispatch(new SquareHandler(), 3)`. Vị trí call-site không đổi nhưng sẽ có thêm hai lần gọi; hãy dự đoán toàn bộ stdout trước khi chạy.
+**Try it yourself:** Change `dispatch(new SquareHandler(), 1)` to `dispatch(new SquareHandler(), 3)`. The call-site location does not change, yet two extra calls occur; predict the entire stdout before running.
 
-## 7. Ví dụ cơ chế AOP một phần: proxy quan sát lần gọi chứ không “sở hữu dòng source”
+## 7. Example of a Partial AOP Mechanism: Proxy Observes Calls Rather Than "Owning Source Lines"
 
-JDK cung cấp **dynamic proxy theo interface**. Handler có thể chạy mỗi khi caller gọi phương thức thông qua đối tượng proxy. Kỹ thuật này minh họa một điểm quan trọng: **một cơ chế can thiệp có thể nhận runtime event mà không có biểu thức chọn địa chỉ source call site**.
+The JDK provides **interface-based dynamic proxies**. A handler can run whenever a caller invokes a method through the proxy object. This technique illustrates a crucial point: **an interception mechanism can receive runtime events without having a selector for source call-site addresses**.
 
-Để đơn giản, demo dùng một interface `Gateway`, một target thật và một proxy. Handler chỉ ghi sự kiện cho phương thức `send`. Đây là **minh họa một cơ chế theo tư duy AOP**, không phải một engine AOP đầy đủ; nó không định nghĩa tập pointcut hoặc join-point shadow của mọi công nghệ.
+For simplicity, the demo uses one `Gateway` interface, one real target, and one proxy. The handler only logs events for `send`. This is an **illustration of one mechanism following AOP thinking**, not a full AOP engine; it does not define the pointcut set or join-point shadows of every technology.
 
-Tạo tệp `RuntimeInterceptionDemo.java`:
+Create file `RuntimeInterceptionDemo.java`:
 
 ```java
 import java.lang.reflect.InvocationTargetException;
@@ -385,14 +385,14 @@ public class RuntimeInterceptionDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac RuntimeInterceptionDemo.java
 java RuntimeInterceptionDemo
 ```
 
-Stdout kỳ vọng:
+Expected stdout:
 
 ```text
 CALL through proxy 1
@@ -413,165 +413,165 @@ ADVICE throwing send
 CALLER caught empty message
 ```
 
-### 7.1. Đếm đúng các sự kiện
+### 7.1. Counting Events Correctly
 
-- Biểu thức `proxy.send("M" + i)` có **một vị trí nguồn**, được thực thi hai lần; handler quan sát **hai** lượt.
-- Biểu thức `target.send("M3")` là vị trí khác, nhưng **không qua proxy**, nên không có dòng advice.
-- Biểu thức `proxy.send("")` là một vị trí nữa và tạo thêm **một** lần handler được kích hoạt ở đường exception.
-- Tổng số lần `RealGateway.send` chạy: **bốn**; tổng số lần handler ghi `ADVICE before send`: **ba**. Sự khác nhau đến từ **đường gọi**, không phải do source code của `send` thay đổi.
-- `Method.invoke` bọc exception do target ném trong `InvocationTargetException`; handler truyền tiếp `ex.getCause()` để caller nhận `IllegalArgumentException` gốc.
+- The expression `proxy.send("M" + i)` has **one source location**, executed twice; the handler observes **two** passes.
+- The expression `target.send("M3")` is another location, yet **does not go through the proxy**, so no advice line prints.
+- The expression `proxy.send("")` is yet another location and produces **one** more handler activation on the exception path.
+- Total times `RealGateway.send` ran: **four**; total times handler logged `ADVICE before send`: **three**. The difference comes from the **call path**, not from `send`'s source code changing.
+- `Method.invoke` wraps exceptions thrown by the target in `InvocationTargetException`; the handler forwards `ex.getCause()` so the caller receives the original `IllegalArgumentException`.
 
-### 7.2. Điều gì xảy ra nếu có self-invocation?
+### 7.2. What Happens on Self-Invocation?
 
-Nếu `RealGateway.send` tự gọi một phương thức khác trên `this`, lời gọi đó **không tự đi qua proxy** ở ví dụ này. Một số cơ chế weaving có thể can thiệp điểm nằm bên trong target; không được suy từ hạn chế của ví dụ proxy ra mọi công nghệ AOP.
+If `RealGateway.send` calls another method on `this`, that call **does not automatically pass through the proxy** in this example. Some weaving mechanisms can advise points inside the target; do not generalize limits of the proxy example to all AOP technologies.
 
-### 7.3. Tại sao handler không đủ để tìm “dòng source đã gọi”?
+### 7.3. Why Is a Handler Not Enough to Find "Which Source Line Called"?
 
-Handler nhận `Method`, args và đối tượng target mà mã thiết kế cho nó nắm giữ. Nó **không tự được cung cấp một ánh xạ chính xác** từ sự kiện tới dòng source của caller. Có thể dùng stack trace hoặc công cụ instrumentation để hỗ trợ truy xuất, nhưng line numbers có thể không tồn tại hoặc không còn 1:1 sau compile, tạo mã, inlining hoặc tối ưu. Một bộ AOP có hỗ trợ method-call join point tại source/bytecode có thể nắm vị trí khác, tùy thiết kế.
+The handler receives `Method`, args, and whatever target reference design gives it. It **is not automatically supplied an exact mapping** from the event to the caller's source line. Stack traces or instrumentation tools can assist retrieval, yet line numbers may not exist or remain 1:1 after compilation, code generation, inlining, or optimization. An AOP weaver supporting method-call join points at source/bytecode may know locations differently, depending on design.
 
-## 8. Từ source đến bytecode: đừng mặc định ánh xạ một-một
+## 8. From Source to Bytecode: Do Not Assume a One-to-One Mapping
 
-Trong thực tế, mã được biên dịch hoặc biến đổi:
+In practice, code is compiled or transformed:
 
 ```text
-Mã nguồn
-  -> biểu diễn compiler / bytecode / mã được sinh
-  -> linking, class loading, instrumentation, JIT (nếu có)
-  -> sự kiện thực thi được quan sát
+Source code
+  -> compiler representation / bytecode / generated code
+  -> linking, class loading, instrumentation, JIT (if applicable)
+  -> observed execution events
 ```
 
-Tùy ngôn ngữ và công cụ:
+Depending on language and tool:
 
-- Một biểu thức nguồn có thể tạo **nhiều instruction hoặc helper method**. Lambda, generic bridge, coroutine state machine, synthetic accessors và code generation có thể làm cấu trúc runtime khác source.
-- Một method source có thể không còn cấu trúc dễ nhận diện sau inlining/tối ưu. Công cụ weaving hoặc profiler có cách bảo toàn/nghiệm lại ngữ nghĩa riêng; không suy ra số sự kiện từ bytecode một cách tùy tiện.
-- Một vị trí bytecode có thể được thực thi nhiều lần. Một lần dynamic event có thể không có thông tin dòng source nếu artifact không chứa debug symbols.
-- Cơ chế source weaving và bytecode weaving có thể mô tả “vị trí tĩnh” ở tầng khác nhau; proxy thuần runtime lại quan sát qua **đối tượng đại diện**.
+- One source expression can produce **multiple instructions or helper methods**. Lambdas, generic bridges, coroutine state machines, synthetic accessors, and code generation can make runtime structure differ from source.
+- One source method may lose recognizable structure after inlining/optimization. Weaving tools or profilers have their own ways to preserve/interpret semantics; do not infer event counts arbitrarily from bytecode.
+- One bytecode location can execute many times. A dynamic event may lack source line info if the artifact has no debug symbols.
+- Source weaving and bytecode weaving mechanisms can describe "static locations" at different layers; pure runtime proxies observe through **intermediary objects**.
 
-Vì thế, từ “điểm trong mã nguồn” trong lời giải thích thường là lối nói dễ học cho **vị trí tĩnh có thể xác định**, nhưng khi làm kỹ thuật thực tế cần chỉ rõ tầng đang xét: source syntax, AST, bytecode, instruction, method descriptor hay runtime proxy entry.
+Hence the phrase "a point in source code" in explanations is a learner-friendly shorthand for **an identifiable static location**, whereas in real engineering you must specify the layer under discussion: source syntax, AST, bytecode, instruction, method descriptor, or runtime proxy entry.
 
-### Phân biệt nơi đặt hook với nơi xảy ra kết quả
+### Distinguishing Where a Hook Is Placed From Where Outcomes Happen
 
-Một advice around có thể bao quanh cả method execution; pointcut chọn từ chữ ký tĩnh nhưng advice đo một **khoảng thời gian runtime**. Nếu method ném exception ở dòng sâu trong thân, cùng join point execution đó kết thúc theo đường throwing. Đừng nghĩ mỗi nhánh return/throw đòi hỏi một “dòng source mới” để advice có thể quan sát, trừ khi công cụ mô hình hóa chúng thành những join point khác.
+An around advice can wrap an entire method execution; the pointcut selects from a static signature while advice measures a **runtime span**. If the method throws an exception deep inside its body, that same execution join point terminates via the throwing path. Do not think each return/throw branch requires a "new source line" for advice to observe it, unless the tool models them as separate join points.
 
-## 9. Từ một vị trí tĩnh đến nhiều sự kiện khi áp dụng pointcut
+## 9. From One Static Location to Many Events When Applying a Pointcut
 
-Giả sử có pointcut mô tả:
+Suppose a pointcut describes:
 
 ```text
 execution method whose name is "send"
 AND runtime argument message is nonempty
 ```
 
-Đây là **giả mã**, không phải cú pháp hợp lệ chung. Trong một công cụ hỗ trợ bộ điều kiện này:
+This is **pseudocode**, not universally valid syntax. In a tool supporting this condition set:
 
-1. Quy tắc theo tên/chữ ký có thể thu hẹp tập điểm **theo cấu trúc chương trình**.
-2. Kiểm tra đối số không rỗng cần dùng giá trị ở **mỗi lần gọi runtime**.
-3. Advice được áp dụng cho các lần thỏa **toàn bộ điều kiện**, qua cơ chế weaving/proxy đã được kích hoạt.
-4. Hai lần thực thi cùng method có thể cho kết quả matching khác nhau vì args khác.
+1. Name/signature rules narrow down the candidate set **by program structure**.
+2. Checking nonempty arguments requires using values at **each runtime call**.
+3. Advice applies to runs satisfying **all conditions**, via the enabled weaving/proxy mechanism.
+4. Two executions of the same method can yield different matching outcomes because args differ.
 
-Bảng đối chiếu:
+Comparison table:
 
-| Tình huống | Cùng một vị trí tĩnh? | Có sự kiện runtime? | Advice có nhất thiết chạy? |
+| Situation | Same static location? | Runtime event occurs? | Does advice necessarily run? |
 | --- | --- | --- | --- |
-| Method không bao giờ được gọi | Có vị trí khả dĩ. | Không. | Không có sự kiện tương ứng để áp dụng advice. |
-| Call site trong loop chạy 5 lần | Một call site. | Có thể 5 lần call. | Tùy loại pointcut, điều kiện và đường can thiệp. |
-| Method được gọi hai lần với args khác nhau | Có thể cùng call site/method. | Hai sự kiện. | Có thể chọn một, cả hai hoặc không sự kiện nào. |
-| Target được gọi trực tiếp, không qua proxy | Source method vẫn tồn tại. | Có execution thật. | Handler trên proxy không chạy cho đường gọi đó. |
-| Method được weave vào bytecode | Vị trí trong artifact đã được biến đổi. | Mỗi lần thực thi có thể kích hoạt hook. | Còn phụ thuộc pointcut, điều kiện và triển khai thực tế. |
-| Gửi task async rồi task chưa chạy | Call site submit có thể đã xảy ra. | Sự kiện submit có; task execution có thể chưa. | Phụ thuộc chọn điểm submit hay task execution/completion. |
+| Method is never called | Potential location exists. | No. | No corresponding event exists to advise. |
+| Call site in a loop running 5 times | One call site. | Possibly 5 calls. | Depends on pointcut kind, conditions, and interception path. |
+| Method called twice with different args | Can be same call site/method. | Two events. | May select one, both, or neither. |
+| Target called directly, bypassing proxy | Source method still exists. | Real execution occurs. | Proxy handler does not run for that call path. |
+| Method woven into bytecode | Location in artifact transformed. | Each execution can trigger hook. | Still depends on pointcut, conditions, and real deployment. |
+| Async task submitted, not yet executed | Submit call site may have occurred. | Submit event exists; task execution may not yet. | Depends on selecting submit vs. task execution/completion. |
 
-Nếu mục tiêu là **đếm số lần xử lý**, phải định nghĩa rõ bạn đếm **invocation attempted**, **execution entered**, **completed successfully**, **thrown**, hay **logical operation**. Chúng khác nhau khi retry, cancellation, timeout, lỗi trước target, hoặc kết quả trả về là handle bất đồng bộ.
+If the goal is **counting processed items**, define clearly whether you count **invocation attempted**, **execution entered**, **completed successfully**, **thrown**, or **logical operation**. They differ on retries, cancellation, timeouts, pre-target errors, or when the return value is an asynchronous handle.
 
-## 10. Hậu quả thiết kế: chọn pointcut ở sai tầng tạo ra lỗi khó nhận ra
+## 10. Design Consequences: Choosing a Pointcut at the Wrong Layer Creates Subtle Bugs
 
-### 10.1. Muốn áp dụng vào một nhóm method nhưng chọn theo call site
+### 10.1. Wanting to Advise a Group of Methods Yet Selecting by Call Site
 
-Một chính sách đo thời gian của `save` có thể cần bao phủ mọi lần thực thi của method. Nếu pointcut chỉ chọn vài vị trí **gọi** trong module A mà lời gọi từ module B bị bỏ qua, kết quả đếm có thể thiếu. Ngược lại, một chính sách gắn với caller cụ thể có thể cần method-call join point để biết ngữ cảnh phía caller.
+A timing policy for `save` may need to cover every execution of the method. If the pointcut selects only a few **call** sites in module A while calls from module B are missed, counts can be incomplete. Conversely, a policy tied to a specific caller may need a method-call join point to know caller-side context.
 
-**Đặt câu hỏi nghiệp vụ kỹ thuật:** Muốn chặn “hành vi method được thực thi” hay “caller ở một nơi cụ thể thực hiện lời gọi”? Sau đó mới chọn loại join point.
+**Ask the engineering/business question:** Do you want to intercept "the method behavior being executed" or "a caller at a specific place issuing the call"? Only then choose the join point kind.
 
-### 10.2. Log và overhead phụ thuộc số sự kiện, không phải số dòng
+### 10.2. Logging and Overhead Depend on Event Counts, Not Line Counts
 
-Pointcut khớp một call site trong hot loop có thể tạo triệu advice executions mỗi giây. Một dòng log ở mỗi lượt có thể gây áp lực I/O lớn. Phải benchmark theo **tần suất runtime**, sampling và workload thật. Đếm có bao nhiêu dòng source được weave chỉ giúp hiểu **phạm vi vị trí**, không đủ để ước lượng tổng overhead.
+A pointcut matching one call site in a hot loop can trigger millions of advice executions per second. One log line per pass can cause massive I/O pressure. Benchmark against **runtime frequency**, sampling, and real workloads. Counting how many source lines are woven helps understand **location scope**, not total overhead.
 
-### 10.3. Điểm tĩnh trông khớp nhưng advice không chạy
+### 10.3. Static Point Looks Like It Matches, Yet Advice Does Not Run
 
-Những nguyên nhân cần xét:
+Causes to check:
 
-- Nhánh code chưa được đi qua; event chưa xảy ra.
-- Dữ liệu runtime không thỏa điều kiện pointcut.
-- Lời gọi đi trực tiếp vào target thay vì qua proxy.
-- Pointcut đặt ở loại join point khác (call thay vì execution, hoặc ngược lại).
-- Đối tượng runtime/overload/implementation thực không như giả định.
-- Aspect chưa được đăng ký, class chưa được weave hoặc artifact chạy khác artifact được kiểm tra.
-- Giới hạn ngôn ngữ/công cụ: `final`, `private`, constructor, module, classloader hoặc loại join point chưa hỗ trợ.
+- The code branch was not taken; the event did not occur.
+- Runtime data failed pointcut conditions.
+- The call went directly to the target instead of through the proxy.
+- The pointcut was placed on the wrong join point kind (call instead of execution, or vice versa).
+- Actual runtime object/overload/implementation differed from expectations.
+- The aspect was not registered, the class was not woven, or the running artifact differed from the inspected artifact.
+- Language/tool limitations: `final`, `private`, constructors, modules, classloaders, or unsupported join point kinds.
 
-Kiểm tra từng nguyên nhân bằng quan sát có kiểm soát; không kết luận chỉ từ việc biểu thức pointcut “nhìn đúng”.
+Verify each cause with controlled observation; never conclude solely from a pointcut expression "looking right".
 
-### 10.4. Advice chạy nhiều lần hơn dự tính
+### 10.4. Advice Runs More Times Than Expected
 
-Những nguyên nhân:
+Causes:
 
-- Một call site được lặp hoặc tái gọi bởi recursion.
-- Thao tác bị retry do hệ thống khác hoặc do chính around advice gọi tiếp nhiều lần.
-- Có nhiều caller dẫn đến cùng method execution.
-- Nhiều advice/instance của aspect khớp cùng sự kiện.
-- Nested wrapper hoặc instrumentation đôi có thể làm một logical operation đi qua nhiều lớp.
-- Tác vụ được chạy lại sau lỗi, timeout hoặc cơ chế delivery ít nhất một lần.
+- A call site is looped or re-entered via recursion.
+- Operations are retried by another system or by around advice itself proceeding multiple times.
+- Multiple callers reach the same method execution.
+- Multiple advice/aspect instances match the same event.
+- Nested wrappers or double instrumentation send one logical operation through multiple layers.
+- Tasks are re-run after errors, timeouts, or at-least-once delivery.
 
-Khi điều tra, cần gắn correlation ID cho **logical operation** và phân biệt nó với invocation ID cho **mỗi lần chạy**. Không nên gộp chúng thành một con số nếu nghiệp vụ cần phân biệt.
+When investigating, attach a correlation ID for the **logical operation** and distinguish it from an invocation ID for **each run**. Do not merge them into one number if the domain needs them separated.
 
-## 11. Cách kiểm thử ranh giới source/runtime
+## 11. How to Test the Source/Runtime Boundary
 
-Một bộ test tốt cần vừa chứng minh **positive matching** vừa chứng minh **negative matching**, đồng thời kiểm tra số occurrence thực tế.
+A good test suite must demonstrate both **positive matching** and **negative matching**, while verifying actual occurrence counts.
 
-| Ca kiểm thử | Thiết lập | Kỳ vọng cần xác nhận |
+| Test case | Setup | Expectation to confirm |
 | --- | --- | --- |
-| Zero occurrence | Nhánh bỏ qua call site hoặc loop 0 lượt. | Không có advice do sự kiện đó gây ra. |
-| One occurrence | Gọi một lần qua đường được can thiệp. | Advice chạy đúng số lượt và đúng thứ tự đã thiết kế. |
-| Many occurrences | Gọi cùng call site N lượt. | Số lần advice tỷ lệ với những occurrence thực sự thỏa rule, không theo số dòng. |
-| Polymorphic target | Cùng call site nhưng hai implementation. | Kết quả chọn theo chữ ký tĩnh/kiểu runtime đúng hợp đồng. |
-| Direct target vs proxy | Gọi qua proxy và trực tiếp. | Xác nhận giới hạn đường can thiệp của proxy. |
-| Method-call vs execution | Dùng công cụ hỗ trợ cả hai loại. | Quan sát đúng nơi caller/callee, không lẫn các loại. |
-| Recursion/nested call | Gọi method đệ quy hoặc method khác trong target. | Đếm và thứ tự rõ; đặc biệt kiểm tra self-invocation. |
-| Dynamic filter | Đổi giá trị args/context trên cùng call site. | Chỉ những occurrence thỏa predicate được chọn. |
-| Exception path | Target ném lỗi. | Advice after-throwing/finally hoạt động theo hợp đồng; caller nhận lỗi đúng. |
-| Async | Gửi task rồi hoàn tất ở thời điểm sau. | Tách submit event, execute event, completion event. |
-| Weaving/config mismatch | Chạy đúng artifact sản xuất. | Xác nhận hook thật sự được cài, không chỉ khớp ở bản demo. |
+| Zero occurrence | Branch skips call site or 0-iteration loop. | No advice triggered by that event. |
+| One occurrence | Call once through intercepted path. | Advice runs the exact designed count and order. |
+| Many occurrences | Call same call site N times. | Advice count scales with occurrences meeting the rule, not line count. |
+| Polymorphic target | Same call site with two implementations. | Selection by static signature/runtime type matches contract. |
+| Direct target vs. proxy | Call through proxy and directly. | Confirms proxy interception boundary limits. |
+| Method-call vs. execution | Use a tool supporting both kinds. | Observes right caller/callee place without mixing kinds. |
+| Recursion/nested call | Call recursive method or another method on target. | Counts and order are clear; specifically test self-invocation. |
+| Dynamic filter | Change args/context values at same call site. | Only occurrences satisfying predicate are selected. |
+| Exception path | Target throws error. | After-throwing/finally advice act per contract; caller gets right error. |
+| Async | Submit task then complete later. | Separate submit event, execute event, completion event. |
+| Weaving/config mismatch | Run actual production artifact. | Confirms hooks are genuinely installed, not only matching in a demo. |
 
-Nên lấy bằng chứng từ output, metric, trace hoặc bộ đếm trong **môi trường có cơ chế AOP thật**, không chỉ từ unit test gọi thẳng vào đối tượng target. Với những công cụ hỗ trợ công bố join-point matching hoặc inspect bytecode, kết hợp thông tin đó với test runtime để xác nhận cả “nơi có khả năng tác động” và “nơi đã xảy ra sự kiện”.
+Collect evidence from outputs, metrics, traces, or counters in **an environment with the real AOP mechanism active**, not just unit tests calling the target directly. With tools that report join-point matching or inspect bytecode, combine that info with runtime tests to confirm both "where it can apply" and "where events actually fired".
 
-### Một phép kiểm chứng bằng số
+### A Numerical Verification Check
 
-Giả sử có hai method:
+Suppose there are two methods:
 
-- `A.save()` được gọi 10 lượt và thỏa pointcut ở cả 10.
-- `B.save()` được gọi 7 lượt nhưng 3 lượt có args không thỏa điều kiện động.
-- Hai method được gọi bằng đường AOP đang can thiệp đầy đủ, mỗi occurrence được chọn chỉ chạy một advice duy nhất, không có retry.
+- `A.save()` is called 10 times and matches the pointcut on all 10.
+- `B.save()` is called 7 times, yet 3 runs have args failing the dynamic condition.
+- Both methods are called via a fully intercepting AOP path, each selected occurrence runs one advice only, and there are no retries.
 
-Khi đó số lần advice kỳ vọng là **10 + (7 − 3) = 14**, dù số method declaration chỉ bằng 2. Kết quả 14 dựa trên giả thiết đường chạy và điều kiện rõ ràng; thay dữ liệu, scheduling, retry hoặc cấu hình thì phép đếm phải tính lại.
+Then the expected advice count is **10 + (7 − 3) = 14**, even though the number of method declarations is only 2. The result 14 rests on explicit path and condition assumptions; change data, scheduling, retries, or configuration and the count must be recalculated.
 
-## 12. Các lỗi tư duy phổ biến
+## 12. Common Conceptual Mistakes
 
-**“Có một lời gọi trong source thì sẽ có một join point.”** Chưa đủ. Cần nêu loại join point và hiểu một vị trí có thể tạo 0, 1 hoặc nhiều occurrence.
+**"There is one call in source, so there will be one join point."** Incomplete. Specify the join point kind and recognize one location can emit 0, 1, or many occurrences.
 
-**“Join point chính là số dòng code.”** Không. Line number chỉ là thông tin vị trí phục vụ người đọc/debug; nhiều statement có thể cùng dòng, một statement có thể trải nhiều dòng, compiler có thể sinh code và loại bỏ thông tin debug.
+**"A join point is just a line number."** No. Line numbers are location metadata for readers/debuggers; multiple statements can share a line, one statement can span lines, and compilers can generate code or strip debug info.
 
-**“Method-call và method-execution tương đương.”** Không. Một bên gắn với phía gọi, một bên với lúc thực thi body; tập điểm được chọn và ngữ cảnh khác nhau.
+**"Method-call and method-execution are equivalent."** No. One attaches to the calling side, the other to executing the body; selected points and contexts differ.
 
-**“Pointcut khớp chữ ký là advice nhất định chạy.”** Sai nếu runtime không đi qua điểm đó, điều kiện động sai hoặc cơ chế can thiệp không được kích hoạt/bao phủ đường gọi.
+**"If a pointcut matches the signature, advice is guaranteed to run."** False if runtime never reaches that point, dynamic conditions fail, or interception is inactive/does not cover the call path.
 
-**“Mọi lượt thực thi một method đều đi qua interface proxy.”** Sai: còn đường gọi trực tiếp vào target và lời gọi nội bộ. Phạm vi phụ thuộc mô hình AOP cụ thể.
+**"Every execution of a method passes through an interface proxy."** False: direct calls to the target and internal calls also exist. Scope depends on the specific AOP model.
 
-**“Đếm aspect advice bằng số method có annotation.”** Sai: đó có thể chỉ là số ứng viên, trong khi số advice executions phụ thuộc từng lượt thực thi và điều kiện.
+**"Count aspect advice by counting annotated methods."** False: that gives at most candidate counts, whereas advice execution counts depend on each execution pass and conditions.
 
-**“Sau khi async method trả về là tác vụ đã xong.”** Sai với các API trả handle trước thời điểm completion. Cần đặt hook tại đúng loại sự kiện muốn đo.
+**"Once an async method returns, the task is done."** False for APIs returning a handle before completion. Place hooks at the exact event kind you intend to measure.
 
-**“Một kết quả nghiệp vụ đồng nghĩa một lần invocation.”** Không nhất thiết: retry, idempotency, phân tán, batching và cancellation có thể tạo quan hệ nhiều-một hoặc không có kết quả.
+**"One business outcome equals one invocation."** Not necessarily: retries, idempotency, distributed calls, batching, and cancellation can produce many-to-one or zero-outcome relationships.
 
-## 13. Bài tập tự đánh giá
+## 13. Self-Assessment Exercises
 
-### Câu 1 — Loop và condition
+### Question 1 — Loops and Conditions
 
 ```java
 for (int i = 0; i < 6; i++) {
@@ -581,28 +581,28 @@ for (int i = 0; i < 6; i++) {
 }
 ```
 
-Có bao nhiêu biểu thức gọi `task.run(i)` trong đoạn mã, và bao nhiêu lần gọi thực sự diễn ra nếu vòng lặp chạy bình thường? **Đáp án:** một vị trí mã; ba lần gọi với `i = 0, 2, 4`.
+How many `task.run(i)` call expressions are in the snippet, and how many calls actually happen if the loop runs normally? **Answer:** one code location; three calls for `i = 0, 2, 4`.
 
-### Câu 2 — Đa hình
+### Question 2 — Polymorphism
 
-Một biến kiểu `Processor` nhận lần lượt đối tượng `SafeProcessor` và `FastProcessor` ở hai vòng lặp. Cùng một biểu thức `processor.process()` được gọi 5 lần trên mỗi đối tượng. Có bao nhiêu vị trí call site và bao nhiêu occurrence? **Đáp án:** một call site trong giả thiết đoạn code chỉ viết biểu thức đó một lần; 10 occurrence; body thực thi được quyết định bởi target runtime.
+A variable of type `Processor` receives `SafeProcessor` and `FastProcessor` objects across two loops. The same `processor.process()` expression is called 5 times on each object. How many call-site locations and how many occurrences? **Answer:** one call site assuming the snippet writes that expression once; 10 occurrences; executed body is determined by the runtime target.
 
-### Câu 3 — Đệ quy
+### Question 3 — Recursion
 
-`factorial(4)` có bao nhiêu lần vào phần thân `factorial` và bao nhiêu lần thực thi biểu thức gọi đệ quy `factorial(n - 1)`? **Đáp án:** bốn lượt execution của thân method, ba lượt call tại biểu thức đệ quy. Lời gọi ban đầu xuất phát từ caller.
+For `factorial(4)`, how many times does execution enter `factorial`'s body and how many times does it evaluate the recursive call expression `factorial(n - 1)`? **Answer:** four body executions, three recursive-call evaluations. The initial call comes from the caller.
 
-### Câu 4 — Proxy
+### Question 4 — Proxy
 
-Một lời gọi `proxy.save()` được handler ghi nhận, nhưng `target.save()` không được ghi nhận. Điều này có mâu thuẫn với thực tế cả hai chạy cùng method nghiệp vụ không? **Đáp án:** không. Handler được gắn vào **đường gọi qua proxy**, không tự chặn mọi execution của target.
+A call `proxy.save()` is recorded by the handler, whereas `target.save()` is not recorded. Does this contradict both running the same business method? **Answer:** no. The handler is attached to **the call path through the proxy**, not automatically intercepting every execution of the target.
 
-### Câu 5 — Điểm đặt đo thời gian
+### Question 5 — Placement for Timing
 
-Bạn cần đo toàn bộ thời gian hoàn tất job bất đồng bộ, nhưng advice after-returning chỉ quan sát lúc phương thức gửi job trả `Future`. Nên làm gì? **Đáp án:** xác định và instrument thêm sự kiện hoàn tất của future/task; phân biệt submit latency với end-to-end latency và xử lý exception/cancellation.
+You need to measure the full completion time of an async job, yet `after-returning` advice only observes when the job-submitting method returns a `Future`. What should you do? **Answer:** identify and additionally instrument the completion event of the future/task; separate submit latency from end-to-end latency and handle exceptions/cancellation.
 
-### Câu 6 — Kiểm chứng pointcut
+### Question 6 — Pointcut Verification
 
-Một marker xuất hiện trên method nhưng không thấy advice. Nêu ít nhất ba khả năng khác nhau. **Đáp án gợi ý:** marker đặt trên vị trí metadata mà matcher không đọc; đường gọi bỏ qua proxy; method chưa từng được chạy; điều kiện runtime không thỏa; engine chưa kích hoạt hoặc artifact chưa được weave.
+A marker appears on a method yet no advice is seen. List at least three distinct possibilities. **Suggested answer:** marker placed on metadata not read by the matcher; call path bypassed the proxy; method never ran; runtime condition unsatisfied; engine not activated or artifact not woven.
 
-## Kết luận
+## Conclusion
 
-Trong AOP, **vị trí mã tĩnh** trả lời “chương trình có thể tạo ra điểm can thiệp ở đâu?”, còn **sự kiện runtime** trả lời “điều gì đã thật sự xảy ra tại lần chạy này?”. Với các mô hình hỗ trợ khái niệm *join-point shadow*, shadow nối giữa hai góc nhìn; với proxy hay kỹ thuật khác, ranh giới quan sát được xác định theo đường gọi và hợp đồng triển khai. Một source call site có thể tạo vô số lần runtime, có thể chọn nhiều implementation và có thể bị bỏ qua hoàn toàn. Vì vậy, trước khi đếm advice hoặc đặt pointcut, hãy xác định **loại join point, tầng mã đang xét, điều kiện động và con đường thật mà chương trình chạy qua**.
+In AOP, **static code locations** answer "where can the program produce join points?", while **runtime events** answer "what actually happened during this run?". In models supporting the *join-point shadow* concept, shadows bridge the two views; with proxies or other techniques, observation boundaries are determined by call paths and implementation contracts. A single source call site can produce countless runtime passes, select multiple implementations, or be skipped altogether. Therefore, before counting advice runs or writing pointcuts, identify **the join point kind, code layer under consideration, dynamic conditions, and the actual path the program executes**.

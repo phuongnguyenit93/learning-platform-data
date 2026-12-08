@@ -1,60 +1,60 @@
-# Xử lý nhu cầu dữ liệu bên ngoài mà không kéo hạ tầng vào mô hình
+# Handling External Data Needs Without Pulling Infrastructure into the Model
 
-Trong Domain-Driven Design (DDD), có những quy tắc nghiệp vụ cần thông tin mà một aggregate hiện tại không sở hữu. Ví dụ, chính sách bán chịu cần biết hồ sơ tín dụng từ một tổ chức bên ngoài; tính giá bằng ngoại tệ cần tỷ giá tại một thời điểm; tính thuế cần thông tin địa điểm và mức thuế có hiệu lực. Những dữ liệu này có thể đến từ database, API, message broker hoặc một nhà cung cấp dịch vụ.
+In Domain-Driven Design (DDD), some business rules require information that the current aggregate does not own. For example, a credit-sales policy needs a credit profile from an external agency; pricing in foreign currency needs an exchange rate at a point in time; tax calculation needs location data and effective tax rates. This data may come from a database, API, message broker, or service provider.
 
-Vấn đề là quy tắc nghiệp vụ vẫn cần được mô hình hóa rõ ràng, nhưng domain model không nên phụ thuộc trực tiếp vào HTTP client, SQL, SDK hay framework. Nếu `Order` tự gọi API của tổ chức tín dụng, đối tượng miền vừa phải bảo vệ trạng thái đơn vừa phải biết cách kết nối mạng, xử lý timeout và giải mã JSON. Mô hình trở nên khó kiểm thử, khó thay thế nhà cung cấp và khó hiểu bằng ngôn ngữ nghiệp vụ.
+The challenge is that the business rule still needs to be modeled clearly, yet the domain model should not depend directly on HTTP clients, SQL, SDKs, or frameworks. If `Order` calls a credit bureau's API directly, the domain object must simultaneously protect order state, manage network connections, handle timeouts, and parse JSON. The model becomes hard to test, hard to swap providers in, and hard to understand in business language.
 
-Domain service giúp biểu diễn quy tắc không thuộc tự nhiên về một entity hoặc value object cụ thể. Khi quy tắc cần dữ liệu bên ngoài, đội cần quyết định dữ liệu đó được lấy ở đâu, được chuyển thành khái niệm miền như thế nào và được đưa vào quy tắc bằng cách nào. Thông thường, application layer lấy dữ liệu qua một port/adapter, chuyển thành kiểu miền rồi truyền vào domain service. Trong một số trường hợp, domain có thể khai báo một abstraction mang ý nghĩa nghiệp vụ để truy vấn năng lực bên ngoài; infrastructure triển khai abstraction đó.
+A domain service helps express a rule that does not naturally belong to a specific entity or value object. When the rule needs external data, the team must decide where that data is fetched, how it is translated into domain concepts, and how it is supplied to the rule. Typically, the application layer fetches data through a port/adapter, converts it to domain types, and passes it into the domain service. In some cases, the domain may declare a business-meaningful abstraction to query an external capability; infrastructure implements that abstraction.
 
-## Sau bài học này
+## After This Lesson
 
-Bạn có thể:
+You will be able to:
 
-- Nhận diện khi nào một quy tắc cần domain service và khi nào chỉ cần hành vi của entity/value object.
-- Phân biệt dữ liệu miền, dữ liệu kỹ thuật và dữ liệu do hệ thống bên ngoài sở hữu.
-- Tổ chức việc lấy dữ liệu bên ngoài ở application/infrastructure mà không để domain phụ thuộc framework.
-- Chuyển dữ liệu ngoài thành value object hoặc kiểu dữ liệu có ý nghĩa trong bounded context.
-- Chọn giữa truyền dữ liệu vào domain service và sử dụng một domain-oriented port.
-- Xử lý dữ liệu lỗi thời, thiếu, không xác định hoặc nguồn dữ liệu tạm thời không khả dụng.
-- Thiết kế kiểm thử, transaction và hành vi lỗi cho quy tắc cần dữ liệu bên ngoài.
+- Recognize when a rule needs a domain service and when entity/value object behavior suffices.
+- Distinguish domain data, technical data, and data owned by external systems.
+- Organize fetching external data in application/infrastructure without coupling the domain to frameworks.
+- Translate external data into value objects or types meaningful within the bounded context.
+- Choose between passing data into a domain service and using a domain-oriented port.
+- Handle stale, missing, indeterminate data, or temporarily unavailable data sources.
+- Design tests, transactions, and error behavior for rules requiring external data.
 
-## 1. Vấn đề: quy tắc miền cần dữ liệu mà aggregate không sở hữu
+## 1. The Problem: A Domain Rule Needs Data Not Owned by the Aggregate
 
-Hãy xét use case bán hàng cho khách hàng theo hình thức ghi nợ. `Order` có thông tin đơn hàng và tổng tiền, nhưng quyết định có cho phép bán chịu hay không còn phụ thuộc vào:
+Consider a use case for selling to a customer on credit. `Order` holds order details and the total amount, yet deciding whether to permit credit sales also depends on:
 
-- Hạn mức tín dụng đã được cấp.
-- Dư nợ hiện tại của khách hàng.
-- Điểm hoặc hồ sơ tín dụng do nhà cung cấp bên ngoài cung cấp.
-- Chính sách rủi ro của doanh nghiệp.
+- Granted credit limit.
+- The customer's current exposure.
+- A credit score or profile supplied by an external provider.
+- The company's risk policy.
 
-Không nên thêm tất cả dữ liệu này vào `Order` chỉ vì use case xác nhận đơn cần chúng. `Order` không sở hữu hồ sơ tín dụng và không nên tự truy cập API bên ngoài.
+Do not add all of this data into `Order` simply because the order confirmation use case needs it. `Order` does not own the credit profile and should not access external APIs itself.
 
-Một quy tắc như “khách hàng chỉ được mua chịu nếu dư nợ sau giao dịch không vượt hạn mức và hồ sơ tín dụng còn hiệu lực” là quy tắc miền. Nếu quy tắc kết hợp nhiều khái niệm và không thuộc tự nhiên về một entity cụ thể, có thể biểu diễn bằng domain service, chẳng hạn `CreditPolicy`.
+A rule such as “a customer may buy on credit only if post-transaction exposure does not exceed the credit limit and the credit profile is valid” is a domain rule. If the rule combines multiple concepts and does not naturally belong to a specific entity, it can be represented by a domain service such as `CreditPolicy`.
 
-Domain service cần dữ liệu đầu vào để quyết định. Dữ liệu ấy có thể được application service tải từ các nguồn tương ứng rồi truyền vào. Nhờ vậy, `CreditPolicy` chỉ làm việc với các khái niệm miền như `CreditProfile`, `CreditLimit` và `Money`, không cần biết dữ liệu đến từ REST API hay database.
+The domain service needs input data to decide. That data can be loaded by the application service from the respective sources and passed in. Thus, `CreditPolicy` operates purely on domain concepts like `CreditProfile`, `CreditLimit`, and `Money`, without knowing whether data came from a REST API or a database.
 
-### Domain service không phải nơi chứa mọi thứ chưa biết đặt ở đâu
+### A Domain Service Is Not a Home for Everything Without an Obvious Place
 
-Một domain service phù hợp khi:
+A domain service is appropriate when:
 
-- Quy tắc có ý nghĩa nghiệp vụ rõ ràng.
-- Hành vi không thuộc tự nhiên về một entity hoặc value object riêng lẻ.
-- Quy tắc có thể cần phối hợp nhiều khái niệm hoặc nhiều đối tượng miền.
-- Tên và tham số của service có thể diễn đạt bằng ngôn ngữ chung.
+- The rule has clear business meaning.
+- The behavior does not naturally belong to an individual entity or value object.
+- The rule coordinates multiple concepts or multiple domain objects.
+- The service's name and parameters can be expressed in the Ubiquitous Language.
 
-Nếu hành vi chỉ thay đổi trạng thái của một aggregate, hãy ưu tiên đặt nó trên aggregate root. Nếu logic chỉ điều phối tải dữ liệu, gọi repository, quản lý transaction và lưu kết quả, đó thường là trách nhiệm của application service.
+If a behavior only mutates the state of a single aggregate, prefer placing it on the aggregate root. If the logic only coordinates loading data, calling repositories, managing transactions, and persisting results, that is usually an application service responsibility.
 
-## 2. Phân biệt ba loại trách nhiệm
+## 2. Separating Three Responsibilities
 
-Khi cần dữ liệu bên ngoài, hãy tách rõ quy tắc nghiệp vụ, điều phối use case và cơ chế truy cập dữ liệu.
+When external data is needed, clearly separate business rules, use case orchestration, and data access mechanisms.
 
-| Thành phần | Trách nhiệm | Ví dụ |
+| Component | Responsibility | Example |
 | --- | --- | --- |
-| Domain service | Áp dụng quy tắc nghiệp vụ trên dữ liệu miền đã được cung cấp hoặc qua abstraction mang ý nghĩa miền. | `CreditPolicy.evaluate(...)` quyết định khách hàng có đủ điều kiện bán chịu. |
-| Application service | Điều phối use case, lấy aggregate, gọi các port, chuẩn bị dữ liệu và quản lý transaction. | `ApproveCreditSaleHandler` tải khách hàng, dư nợ và hồ sơ tín dụng rồi gọi policy. |
-| Infrastructure adapter | Giao tiếp với công nghệ hoặc hệ thống ngoài và chuyển đổi giao thức/dữ liệu. | `BureauHttpClient` gọi API, giải mã JSON và chuyển DTO sang kiểu miền. |
+| Domain service | Applies business rules on supplied domain data or through a domain-meaningful abstraction. | `CreditPolicy.evaluate(...)` decides whether a customer qualifies for credit terms. |
+| Application service | Orchestrates the use case, loads aggregates, calls ports, prepares data, and manages transactions. | `ApproveCreditSaleHandler` loads customer, exposure, and credit profile, then invokes the policy. |
+| Infrastructure adapter | Communicates with external technologies or systems and translates protocols/data. | `BureauHttpClient` calls the API, parses JSON, and maps DTOs to domain types. |
 
-Một luồng điển hình:
+A typical flow:
 
 ```mermaid
 flowchart TD
@@ -72,13 +72,13 @@ flowchart TD
     G --> H
 ```
 
-Application service quyết định khi nào cần gọi nguồn dữ liệu, xử lý lỗi giao tiếp và đưa dữ liệu về đúng kiểu. Domain service quyết định ý nghĩa nghiệp vụ của dữ liệu đó. Infrastructure adapter chịu trách nhiệm HTTP, serialization, authentication và các chi tiết kỹ thuật khác.
+The application service decides when to call data sources, handles communication errors, and brings data into the proper types. The domain service decides the business meaning of that data. The infrastructure adapter is responsible for HTTP, serialization, authentication, and other technical details.
 
-## 3. Chiến lược ưu tiên: lấy dữ liệu trước, truyền vào domain service
+## 3. Preferred Strategy: Fetch Data First, Pass It into the Domain Service
 
-Nếu domain service chỉ cần một dữ kiện để thực hiện phép tính hoặc quyết định, cách đơn giản và dễ kiểm thử thường là application service lấy dữ liệu rồi truyền vào.
+If a domain service only needs a piece of data to perform a calculation or decision, the simplest and most testable approach is usually for the application service to fetch the data and pass it in.
 
-Ví dụ, `CreditPolicy` không cần biết ai cung cấp hồ sơ tín dụng. Nó chỉ cần nhận hồ sơ đã được xác thực và các giá trị miền liên quan:
+For example, `CreditPolicy` does not need to know who supplies the credit profile. It only needs to receive the validated profile and relevant domain values:
 
 ```java
 public record CreditProfile(
@@ -99,8 +99,8 @@ public record CreditProfile(
 
 public record CreditDecision(boolean approved, String reason) {}
 
-// Các port này thuộc application layer trong ví dụ vì use case
-// chịu trách nhiệm chuẩn bị dữ liệu trước khi gọi chính sách miền.
+// These ports belong to the application layer in this example because the use case
+// is responsible for preparing data before invoking the domain policy.
 public interface CreditProfileProvider {
     CreditProfile getFor(CustomerId customerId);
 }
@@ -134,13 +134,13 @@ public final class CreditPolicy {
 }
 ```
 
-Đây là ví dụ minh họa. Ngưỡng điểm `600` và thang điểm `0..1000` không phải quy tắc chung; chúng phải được xác nhận với chuyên gia nghiệp vụ và hợp đồng của nguồn dữ liệu. Ví dụ cũng giả định các khoản `Money` đã cùng loại tiền tệ và `compareTo` được định nghĩa theo ngữ nghĩa miền.
+This is an illustrative example. The threshold `600` and scale `0..1000` are not universal rules; they must be confirmed with domain experts and the data source's contract. The example also assumes all `Money` amounts share the same currency and `compareTo` is defined with domain semantics.
 
-Điểm quan trọng là `CreditPolicy` nhận các giá trị có ý nghĩa miền. Nó không nhận `HttpResponse`, JSON string, `ResultSet` hoặc object của SDK nhà cung cấp.
+The key point is that `CreditPolicy` receives values with domain meaning. It does not accept `HttpResponse`, JSON strings, `ResultSet`, or vendor SDK objects.
 
-Domain service như `CreditPolicy` thường không giữ trạng thái nghiệp vụ có thể thay đổi giữa các lần gọi. Nó nhận các dữ kiện cần thiết, áp dụng quy tắc và trả kết quả. Các dependency kỹ thuật hoặc nguồn dữ liệu không nên được giấu trong một singleton mutable dùng chung.
+A domain service like `CreditPolicy` usually holds no mutable business state between calls. It receives the required facts, applies the rule, and returns a decision. Technical dependencies or data sources should not be hidden inside a shared mutable singleton.
 
-### Application service chuẩn bị dữ liệu
+### Application Service Preparing the Data
 
 ```java
 public final class ApproveCreditSaleHandler {
@@ -177,21 +177,21 @@ public final class ApproveCreditSaleHandler {
 }
 ```
 
-Ví dụ đã lược giản transaction, kiểm tra quyền và việc xác minh hồ sơ có thuộc đúng khách hàng hay không. Trong triển khai thực tế, application service phải bảo đảm `CreditProfile.customerId()` khớp khách hàng đang xét, dữ liệu còn hiệu lực theo chính sách và quyết định được lưu cùng thông tin cần thiết để truy vết.
+The example omits transactions, authorization checks, and verifying whether the profile matches the customer. In a real implementation, the application service must ensure `CreditProfile.customerId()` matches the customer under evaluation, that the data is still valid under policy, and that the decision is persisted along with audit details.
 
-### Lợi ích của cách truyền dữ liệu vào
+### Benefits of Passing Data In
 
-- Domain service không phụ thuộc vào HTTP, database, framework hoặc nhà cung cấp.
-- Có thể kiểm thử quy tắc bằng dữ liệu đầu vào cố định.
-- Application quyết định thời điểm gọi nguồn dữ liệu và xử lý timeout/retry.
-- Dễ thay nguồn dữ liệu vì chỉ cần thay adapter hoặc cách chuẩn bị dữ liệu.
-- Có thể lưu snapshot của dữ liệu đã dùng để giải thích quyết định về sau.
+- The domain service does not depend on HTTP, databases, frameworks, or providers.
+- Rules can be tested with fixed input data.
+- The application decides when to call data sources and handles timeouts/retries.
+- Data sources are easy to swap by changing only the adapter or data preparation logic.
+- A snapshot of the data used can be stored to explain decisions later.
 
-Đây thường là lựa chọn tốt khi dữ liệu bên ngoài là một đầu vào của quy tắc, còn domain không cần kiểm soát cách truy xuất dữ liệu.
+This is usually the best option when external data is an input to the rule and the domain does not need to control how data is retrieved.
 
-## 4. Khai báo port mang ý nghĩa miền khi cần thiết
+## 4. Declaring Domain-Meaningful Ports When Necessary
 
-Có những trường hợp yêu cầu truy vấn nguồn ngoài là một phần rõ ràng của chính sách miền. Ví dụ, quy tắc định giá yêu cầu lấy tỷ giá có hiệu lực tại thời điểm giao dịch theo một chính sách đã được doanh nghiệp định nghĩa. Khi đó, domain có thể khai báo một abstraction với tên miền, chẳng hạn `ExchangeRateProvider`.
+There are cases where querying an external source is an explicit part of the domain policy itself. For example, a pricing rule requires fetching the exchange rate effective at transaction time under a policy defined by the business. In that case, the domain can declare an abstraction with a domain name, such as `ExchangeRateProvider`.
 
 ```java
 public interface ExchangeRateProvider {
@@ -203,7 +203,7 @@ public interface ExchangeRateProvider {
 }
 ```
 
-Domain service có thể nhận abstraction này qua constructor:
+A domain service can receive this abstraction via its constructor:
 
 ```java
 public final class CurrencyConversionPolicy {
@@ -222,46 +222,46 @@ public final class CurrencyConversionPolicy {
 }
 ```
 
-Infrastructure triển khai interface bằng cách gọi API hoặc đọc nguồn dữ liệu. Domain chỉ biết khái niệm `ExchangeRateProvider` và `ExchangeRate`, không biết giao thức cụ thể.
+Infrastructure implements the interface by calling an API or reading a data source. The domain only knows the concepts `ExchangeRateProvider` and `ExchangeRate`, without knowing the concrete protocol.
 
-Khác với ví dụ `CreditProfileProvider` ở trên, interface `ExchangeRateProvider` có thể được đặt trong domain vì chính sách chuyển đổi tiền tệ định nghĩa yêu cầu nghiệp vụ về tỷ giá có hiệu lực tại một thời điểm. Nếu application chỉ cần tải tỷ giá rồi truyền `ExchangeRate` vào một hàm chuyển đổi thuần, port có thể thuộc application thay vì domain. Vị trí được quyết định bởi quyền sở hữu ý nghĩa hợp đồng.
+Unlike the `CreditProfileProvider` example above, the `ExchangeRateProvider` interface can reside in the domain because the currency conversion policy defines the business requirement for an exchange rate effective at a point in time. If the application only needs to load a rate and pass `ExchangeRate` into a pure conversion function, the port can belong to the application instead of the domain. Placement is decided by who owns the semantic meaning of the contract.
 
-### Khi nào nên dùng domain-oriented port?
+### When Should You Use a Domain-Oriented Port?
 
-Hướng này có thể phù hợp khi:
+This approach may fit when:
 
-- Việc lấy dữ liệu là một phần ngữ nghĩa của chính sách miền, không chỉ là bước chuẩn bị dữ liệu của use case.
-- Domain cần yêu cầu dữ liệu theo một khái niệm rõ, ví dụ tỷ giá có hiệu lực tại thời điểm định giá.
-- Cần thay thế nhiều nguồn cung cấp mà vẫn giữ một hợp đồng miền ổn định.
-- Đội có thể kiểm soát rõ lỗi, timeout và tính xác định của lời gọi.
+- Fetching data is semantically part of the domain policy, not merely a use case preparation step.
+- The domain needs to request data using a clear concept, such as an exchange rate effective at pricing time.
+- Multiple providers need to be swapped while preserving a stable domain contract.
+- The team can explicitly handle errors, timeouts, and call determinism.
 
-Tuy nhiên, domain service lúc này có phụ thuộc runtime vào một port có thể thực hiện I/O. Điều đó làm service khó xem như một hàm thuần và có thể khiến lời gọi miền trở nên chậm hoặc thất bại do mạng. Cần cân nhắc kỹ.
+However, the domain service now has a runtime dependency on a port that may perform I/O. That makes it harder to treat the service as a pure function and can cause domain calls to become slow or fail due to networking. Weigh this carefully.
 
-### Không biến port thành một interface kỹ thuật chung chung
+### Do Not Turn a Port into a Generic Technical Interface
 
-Tên như `HttpClient`, `DataFetcher`, `ExternalService` hoặc `GenericRepository` không diễn đạt yêu cầu miền. Hợp đồng nên mô tả khả năng nghiệp vụ: `ExchangeRateProvider`, `CreditProfileProvider` hoặc `TaxRatePolicySource`.
+Names like `HttpClient`, `DataFetcher`, `ExternalService`, or `GenericRepository` do not express domain needs. Contracts should describe business capabilities: `ExchangeRateProvider`, `CreditProfileProvider`, or `TaxRatePolicySource`.
 
-Nếu interface chỉ là wrapper quanh một SDK và chỉ application cần dùng, nó thường thuộc application layer hơn là domain. Vị trí của port phụ thuộc vào bên nào sở hữu ý nghĩa hợp đồng, không phải vào tên gọi “port”.
+If an interface is merely a wrapper around an SDK and only the application needs it, it usually belongs in the application layer rather than the domain. A port's placement depends on who owns the contract's meaning, not on the label “port.”
 
-## 5. Chọn giữa truyền dữ liệu và domain port
+## 5. Choosing Between Passing Data and a Domain Port
 
-Hai cách trên đều có thể đúng. Điểm quyết định là ai chịu trách nhiệm về yêu cầu dữ liệu và liệu domain có cần điều khiển việc truy vấn hay không.
+Both approaches can be right. The deciding factor is who is responsible for the data requirement and whether the domain needs to drive the query.
 
-| Câu hỏi | Truyền dữ liệu vào domain service | Domain-oriented port |
+| Question | Passing Data into Domain Service | Domain-Oriented Port |
 | --- | --- | --- |
-| Ai quyết định thời điểm lấy dữ liệu? | Application service | Domain service có thể yêu cầu qua abstraction; application vẫn điều phối use case tổng thể |
-| Domain service có cần I/O khi chạy? | Không | Có thể có, qua port |
-| Kiểm thử domain service | Truyền dữ liệu mẫu trực tiếp | Dùng fake/stub cho port và kiểm thử lỗi truy vấn |
-| Phù hợp khi | Dữ liệu là đầu vào của phép tính/quyết định | Việc truy vấn có ý nghĩa nghiệp vụ và là một phần của chính sách |
-| Rủi ro chính | Application phải biết dữ liệu nào cần chuẩn bị | Domain service bị phụ thuộc vào tính sẵn sàng và độ trễ của nguồn dữ liệu |
+| Who decides when to fetch data? | Application service | Domain service can request via abstraction; application still orchestrates the overall use case |
+| Does the domain service perform I/O at runtime? | No | Possibly, via the port |
+| Testing the domain service | Pass sample data directly | Use fake/stub for the port and test query errors |
+| Fits best when | Data is an input to a calculation/decision | Querying has business meaning and is part of the policy |
+| Primary risk | Application must know which data to prepare | Domain service becomes dependent on data source availability and latency |
 
-Hãy ưu tiên truyền dữ liệu vào nếu application có thể lấy và xác thực dữ liệu trước khi gọi quy tắc. Chỉ đưa port vào domain khi hợp đồng thực sự thuộc ngôn ngữ miền và việc truy vấn không thể tách hợp lý khỏi chính sách.
+Prefer passing data in whenever the application can fetch and validate data before invoking the rule. Bring a port into the domain only when the contract genuinely belongs to domain language and querying cannot be reasonably separated from the policy.
 
-## 6. Chuyển đổi dữ liệu ngoài thành mô hình miền
+## 6. Translating External Data into the Domain Model
 
-Hệ thống bên ngoài có thể dùng tên trường, enum, đơn vị và quy tắc khác với bounded context hiện tại. Không nên đưa DTO hoặc kiểu SDK của đối tác trực tiếp vào domain model.
+External systems may use different field names, enums, units, and rules than the current bounded context. Do not allow partner DTOs or SDK types directly into the domain model.
 
-Ví dụ, nhà cung cấp tín dụng trả về JSON:
+For example, a credit provider returns JSON:
 
 ```json
 {
@@ -272,7 +272,7 @@ Ví dụ, nhà cung cấp tín dụng trả về JSON:
 }
 ```
 
-Infrastructure adapter nhận payload và chuyển đổi sang kiểu nội bộ:
+The infrastructure adapter receives the payload and translates it into internal types:
 
 ```java
 public record BureauResponse(
@@ -294,96 +294,96 @@ public final class CreditProfileMapper {
 }
 ```
 
-Trong code thực tế, tên field Java nên tuân theo quy ước camelCase và annotation serialization có thể ánh xạ tên JSON. Ví dụ giữ tên gần payload để làm rõ việc chuyển đổi. Mapper cần kiểm tra dữ liệu thiếu, mã khách hàng, khoảng điểm và trạng thái mà nhà cung cấp công bố.
+In real code, Java field names should follow camelCase conventions and serialization annotations can map JSON field names. The example keeps names close to the payload to clarify the translation. The mapper needs to validate missing data, customer IDs, score bounds, and statuses published by the provider.
 
 ### Anti-Corruption Layer
 
-Khi mô hình ngoài khác biệt đáng kể, một **Anti-Corruption Layer (ACL)** giúp bảo vệ mô hình nội bộ. ACL không chỉ đổi tên field; nó chuyển ngữ nghĩa từ hợp đồng bên ngoài sang khái niệm trong bounded context.
+When external models differ significantly, an **Anti-Corruption Layer (ACL)** protects the internal model. An ACL does more than rename fields; it translates semantics from the external contract into concepts within the bounded context.
 
-Ví dụ, nhà cung cấp trả `risk_band=B`, trong khi miền nội bộ dùng `CreditRisk.MEDIUM`. Mapper/ACL phải dựa trên tài liệu và quy tắc được xác nhận để ánh xạ. Nếu nhà cung cấp bổ sung `UNASSESSED`, không nên mặc định ánh xạ thành `LOW`; cần có giá trị miền như `UNKNOWN` hoặc yêu cầu xử lý bổ sung.
+For example, a provider returns `risk_band=B`, whereas the internal domain uses `CreditRisk.MEDIUM`. The mapper/ACL must map according to confirmed documentation and rules. If the provider adds `UNASSESSED`, do not default-map it to `LOW`; there should be a domain value such as `UNKNOWN` or additional handling required.
 
-ACL thường nằm ở ranh giới tích hợp/infrastructure. Nó chuyển DTO bên ngoài thành value object, enum hoặc command nội bộ. Domain service chỉ nhận mô hình miền đã được dịch.
+The ACL typically lives at the integration/infrastructure boundary. It translates external DTOs into internal value objects, enums, or commands. The domain service receives only the already-translated domain model.
 
-## 7. Dữ liệu bên ngoài cần có ngữ cảnh về thời gian và nguồn
+## 7. External Data Needs Time and Source Context
 
-Một giá trị có thể đúng ở thời điểm nhận nhưng không còn đúng khi quyết định được thực hiện. Ví dụ, tỷ giá, điểm tín dụng, giá thị trường hoặc mức thuế có thể thay đổi.
+A value may be valid when received yet no longer valid when a decision is made. For instance, exchange rates, credit scores, market prices, or tax rates can change.
 
-Vì vậy, value object hoặc cấu trúc miền liên quan có thể cần lưu:
+Therefore, relevant value objects or domain structures may need to retain:
 
-- Giá trị và đơn vị/loại tiền tệ.
-- Thời điểm dữ liệu có hiệu lực (`effectiveAt`).
-- Thời điểm hệ thống nhận dữ liệu (`receivedAt`).
-- Nguồn hoặc mã tham chiếu nguồn (`sourceReference`).
-- Phiên bản hoặc loại đánh giá nếu nguồn cung cấp.
-- Thời điểm hết hiệu lực hoặc chính sách freshness.
+- Value and unit/currency.
+- Effective time of the data (`effectiveAt`).
+- Time the system received the data (`receivedAt`).
+- Source or source reference identifier (`sourceReference`).
+- Version or assessment type if provided by the source.
+- Expiration time or freshness policy.
 
-Không phải mọi domain object đều cần tất cả trường này. Chỉ giữ thông tin cần thiết để áp dụng quy tắc, giải thích quyết định, kiểm toán hoặc tái hiện kết quả.
+Not every domain object needs all of these fields. Retain only the information necessary to apply rules, explain decisions, audit, or reproduce results.
 
-### Phân biệt thời điểm có hiệu lực và thời điểm nhận
+### Distinguishing Effective Time from Received Time
 
-`effectiveAt` cho biết dữ liệu áp dụng cho thời điểm nghiệp vụ nào. `receivedAt` cho biết hệ thống nhận nó khi nào. Hai thời điểm này có thể khác nhau đáng kể nếu nguồn dữ liệu phát thông điệp trễ hoặc gửi dữ liệu hồi tố.
+`effectiveAt` indicates which business point in time the data applies to. `receivedAt` indicates when the system received it. These two timestamps can differ significantly if the data source delivers messages late or sends retroactive data.
 
-Ví dụ, một tỷ giá được công bố lúc 10:00 nhưng hệ thống nhận lúc 10:05. Nếu đơn được định giá lúc 10:02, chính sách cần quyết định tỷ giá nào có hiệu lực tại thời điểm đó. Chỉ dùng thời điểm nhận có thể tạo kết quả sai.
+For example, an exchange rate is published at 10:00, yet the system receives it at 10:05. If an order is priced at 10:02, policy must decide which rate was effective at that time. Relying solely on received time can yield wrong results.
 
-### Snapshot khi quyết định cần tái hiện được
+### Snapshots When Decisions Must Be Reproducible
 
-Nếu quyết định nghiệp vụ cần giải thích về sau, hãy lưu snapshot của các dữ kiện đã dùng. Ví dụ, một đơn được bán chịu có thể lưu điểm tín dụng, thời điểm đánh giá, hạn mức và phiên bản chính sách tại thời điểm phê duyệt.
+If a business decision must be explainable later, store a snapshot of the facts used. For example, an approved credit sale can record the credit score, assessment timestamp, credit limit, and policy version at approval time.
 
-Không nên chỉ truy vấn lại nguồn hiện tại khi kiểm tra quyết định cũ. Dữ liệu nguồn có thể đã thay đổi và không còn tái hiện được lý do của quyết định ban đầu.
+Do not simply re-query the current source when auditing an old decision. Source data may have changed and can no longer reproduce the rationale behind the original decision.
 
-## 8. Xử lý dữ liệu thiếu, cũ hoặc nguồn ngoài không khả dụng
+## 8. Handling Missing, Stale, or Unavailable External Sources
 
-Không nên mặc định rằng nguồn ngoài luôn trả dữ liệu hợp lệ và sẵn sàng. Đây là một phần của thiết kế use case.
+Never assume an external source always returns valid, available data. This is part of use case design.
 
-Các trường hợp thường gặp:
+Common scenarios:
 
-| Tình huống | Câu hỏi nghiệp vụ | Cách xử lý có thể có |
+| Scenario | Business Question | Possible Handling |
 | --- | --- | --- |
-| Không tìm thấy hồ sơ | Không có hồ sơ có nghĩa là rủi ro thấp, chưa được đánh giá hay không đủ điều kiện? | Từ chối, yêu cầu bổ sung hoặc chuyển sang rà soát thủ công theo chính sách. |
-| Dữ liệu quá cũ | Bao lâu thì hồ sơ hết hiệu lực? | Yêu cầu đánh giá mới, dùng dữ liệu đã lưu nếu chính sách cho phép hoặc chuyển trạng thái chờ. |
-| API timeout | Có thể chờ, thử lại hay tiếp tục bằng dữ liệu cũ? | Retry có giới hạn, tra cứu trạng thái hoặc đánh dấu `PENDING_REVIEW`. |
-| Giá trị không nhận diện | Nhà cung cấp thêm một risk band mới có nghĩa gì? | Không tự suy đoán; cách ly dữ liệu và cập nhật ACL/hợp đồng. |
-| Hai nguồn mâu thuẫn | Nguồn nào có thẩm quyền cho quyết định này? | Áp dụng quy tắc ưu tiên nguồn đã được nghiệp vụ phê duyệt. |
-| Dữ liệu thay đổi trong lúc xử lý | Quyết định dùng snapshot hay phải lấy lại dữ liệu mới? | Xác định thời điểm chốt và cơ chế kiểm tra lại. |
+| Profile not found | Does no profile mean low risk, unassessed, or ineligible? | Reject, request additional info, or route to manual review per policy. |
+| Data too old | How long before a profile expires? | Request a fresh assessment, reuse stored data if policy permits, or enter pending state. |
+| API timeout | Can we wait, retry, or proceed with cached data? | Bounded retry, status lookup, or mark `PENDING_REVIEW`. |
+| Unrecognized value | What does a new risk band added by the provider mean? | Do not guess; quarantine data and update ACL/contract. |
+| Conflicting sources | Which source is authoritative for this decision? | Apply business-approved source precedence rules. |
+| Data changes mid-processing | Should the decision use a snapshot or fetch fresh data? | Define cutoff time and revalidation mechanism. |
 
-### Không dùng fallback tùy tiện
+### Do Not Use Arbitrary Fallbacks
 
-Nếu không lấy được điểm tín dụng, không nên tự gán điểm cao để use case tiếp tục. Nếu không lấy được tỷ giá, không nên dùng tỷ giá mặc định mà không có chính sách. Fallback phải là một quyết định nghiệp vụ có chủ sở hữu, giới hạn và khả năng truy vết.
+If a credit score cannot be fetched, do not assign a high score just to let the use case proceed. If an exchange rate cannot be fetched, do not use a default rate without a policy. Any fallback must be an explicit business decision with an owner, bounds, and auditability.
 
-### Phân loại lỗi kỹ thuật và kết quả nghiệp vụ
+### Separating Technical Errors from Business Outcomes
 
-“Khách hàng không đủ điều kiện tín dụng” là kết quả nghiệp vụ. “Credit bureau không phản hồi” là lỗi hoặc trạng thái kỹ thuật. Hai trường hợp cần cách xử lý khác nhau. Không nên biến timeout thành `CreditRejected` nếu nghiệp vụ chưa đưa ra quyết định từ chối.
+“Customer is not eligible for credit” is a business outcome. “Credit bureau did not respond” is a technical error or status. The two require different handling. Do not turn a timeout into `CreditRejected` if the business has not made a rejection decision.
 
-Application service có thể trả trạng thái chờ hoặc lỗi tạm thời cho caller; domain service chỉ quyết định dựa trên dữ liệu miền hợp lệ mà nó nhận được.
+The application service can return a pending status or transient error to the caller; the domain service decides solely based on the valid domain data it receives.
 
-## 9. Transaction và lời gọi hệ thống ngoài
+## 9. Transactions and External System Calls
 
-Không nên giữ transaction database mở trong lúc chờ API bên ngoài nếu có thể tránh. Lời gọi mạng có độ trễ không ổn định; nếu giữ lock trong suốt thời gian chờ, hệ thống có thể tăng contention và giảm thông lượng.
+Avoid holding a database transaction open while waiting on an external API whenever possible. Network calls have unpredictable latency; holding locks throughout the wait increases contention and reduces throughput.
 
-Một trình tự thường dùng:
+A common sequence:
 
-1. Application nhận yêu cầu và tải dữ liệu nội bộ cần thiết.
-2. Gọi nguồn ngoài qua port/adapter trước transaction ghi nếu nghiệp vụ cho phép.
-3. Chuyển đổi và xác thực dữ liệu nhận được.
-4. Gọi domain service để tính quyết định.
-5. Mở transaction ngắn, tải lại hoặc kiểm tra version của aggregate nếu cần.
-6. Áp dụng quyết định lên aggregate và lưu snapshot/dữ liệu cần truy vết.
-7. Ghi outbox cùng transaction nếu cần phát event.
-8. Commit rồi để publisher gửi thông điệp sau đó.
+1. Application receives request and loads necessary internal data.
+2. Call the external source via port/adapter before the write transaction if business rules allow.
+3. Translate and validate the received data.
+4. Call the domain service to compute the decision.
+5. Open a short transaction, reload or verify aggregate versions if needed.
+6. Apply the decision to the aggregate and save snapshot/audit data.
+7. Write to the outbox within the same transaction if events must be published.
+8. Commit, then let the publisher dispatch messages afterward.
 
-Thứ tự chính xác phụ thuộc vào quy tắc. Nếu dữ liệu ngoài phải được kiểm tra ngay tại thời điểm commit, có thể cần revalidation hoặc một cơ chế khóa/đặt chỗ với nguồn sở hữu. Không nên giả định kết quả lấy trước transaction vẫn còn đúng mãi.
+Exact ordering depends on the rules. If external data must be checked right at commit time, revalidation or a locking/reservation mechanism with the owning source may be required. Do not assume results fetched before the transaction remain valid indefinitely.
 
-### Tránh khoảng thời gian giữa kiểm tra và sử dụng
+### Avoiding Time-of-Check to Time-of-Use Gaps
 
-Giả sử application kiểm tra hạn mức tín dụng còn đủ, nhưng một giao dịch khác làm tăng dư nợ trước khi đơn được ghi nhận. Nếu hai use case cùng có thể sử dụng hạn mức, chỉ kiểm tra bằng một read model có thể dẫn đến vượt hạn mức.
+Suppose the application checks that enough credit limit remains, yet another transaction increases exposure before the order is recorded. If two use cases can consume the same limit concurrently, checking only against a read model can exceed the limit.
 
-Giải pháp có thể là một aggregate sở hữu hạn mức và thao tác giữ hạn mức nguyên tử, một reservation có thời hạn, optimistic locking hoặc một dịch vụ có thẩm quyền xử lý việc cấp tín dụng. Domain service tính quy tắc; cơ chế ghi nhận và đồng bộ bảo vệ tính đúng đắn khi có cạnh tranh.
+Solutions include an aggregate owning the limit with an atomic reservation operation, a time-bound reservation, optimistic locking, or an authoritative service handling credit allocation. The domain service evaluates rules; recording and synchronization mechanisms protect correctness under contention.
 
-## 10. Quy trình kéo dài: dùng trạng thái và event thay vì chờ đồng bộ
+## 10. Long-Running Processes: Using States and Events Instead of Synchronous Waiting
 
-Một số nguồn ngoài không trả lời ngay hoặc quy trình cần người phê duyệt. Khi đó, application có thể tạo trạng thái chờ và tiếp tục khi nhận kết quả.
+Some external sources do not reply immediately, or a workflow requires human approval. In such cases, the application can create a pending state and continue when the result arrives.
 
-Ví dụ:
+Example:
 
 ```mermaid
 flowchart TD
@@ -404,13 +404,13 @@ flowchart TD
     D -->|Unavailable or timeout| H --> I
 ```
 
-Một process manager hoặc saga có thể theo dõi yêu cầu đánh giá, timeout, retry và quyết định tiếp theo. Nó điều phối quy trình; domain service vẫn thực hiện chính sách tín dụng khi dữ liệu đã sẵn sàng.
+A process manager or saga can track the assessment request, timeouts, retries, and next decisions. It orchestrates the workflow; the domain service still executes the credit policy once data is ready.
 
-Nếu provider gửi callback hoặc event, cần xác thực nguồn, xử lý message trùng lặp và đối chiếu correlation ID với yêu cầu ban đầu. Không nên để một callback bất kỳ cập nhật trực tiếp trạng thái aggregate mà bỏ qua hành vi miền.
+If the provider sends callbacks or events, authenticate the source, handle duplicate messages, and correlate the correlation ID back to the original request. Do not let an arbitrary callback mutate aggregate state directly while bypassing domain behavior.
 
-## 11. Kiểm thử domain service khi có dữ liệu bên ngoài
+## 11. Testing Domain Services When External Data Is Involved
 
-Nếu domain service nhận dữ liệu đầu vào, unit test có thể dùng các value object được tạo trực tiếp:
+If a domain service receives input data, unit tests can construct value objects directly:
 
 ```java
 class CreditPolicyTest {
@@ -438,9 +438,9 @@ class CreditPolicyTest {
 }
 ```
 
-Đây là mã minh họa, giả định có factory `Money.usd(...)` và `CreditPolicy` được tạo không cần dependency. Test có thể kiểm tra các ngưỡng, hồ sơ hết hạn, loại tiền không khớp và mức dư nợ vượt hạn mức.
+This is illustrative code, assuming a `Money.usd(...)` factory and a dependency-free `CreditPolicy`. Tests can cover thresholds, expired profiles, currency mismatches, and exposure exceeding limits.
 
-Nếu domain service dùng domain-oriented port, hãy dùng fake/stub thay vì gọi API thật trong unit test:
+If the domain service uses a domain-oriented port, use a fake/stub instead of calling real APIs in unit tests:
 
 ```java
 ExchangeRateProvider fixedRates = (source, target, at) ->
@@ -449,64 +449,64 @@ ExchangeRateProvider fixedRates = (source, target, at) ->
 CurrencyConversionPolicy policy = new CurrencyConversionPolicy(fixedRates);
 ```
 
-Sau đó, kiểm thử adapter riêng bằng contract/integration test để xác nhận mapping, authentication, timeout và schema của provider.
+Then test the adapter separately with contract/integration tests to verify mapping, authentication, timeouts, and provider schemas.
 
-### Những lớp kiểm thử cần có
+### Test Layers Needed
 
-- **Domain unit test:** kiểm tra quy tắc và invariant với dữ liệu miền xác định.
-- **Application test:** kiểm tra use case gọi provider, xử lý lỗi và điều phối đúng.
-- **Adapter contract test:** kiểm tra payload ngoài được ánh xạ đúng sang kiểu miền.
-- **Integration test:** kiểm tra kết nối thật hoặc môi trường giả lập của nhà cung cấp.
-- **Workflow test:** kiểm tra timeout, callback trùng, retry, trạng thái chờ và can thiệp thủ công.
+- **Domain unit tests:** verify rules and invariants with deterministic domain data.
+- **Application tests:** verify the use case calls providers, handles failures, and orchestrates properly.
+- **Adapter contract tests:** verify external payloads map accurately to domain types.
+- **Integration tests:** verify real connections or provider sandbox environments.
+- **Workflow tests:** verify timeouts, duplicate callbacks, retries, pending states, and manual interventions.
 
-Không nên để unit test domain phụ thuộc mạng hoặc dịch vụ bên thứ ba. Điều đó làm test chậm, không ổn định và khó tái hiện lỗi.
+Do not let domain unit tests depend on the network or third-party services. That makes tests slow, flaky, and hard to reproduce.
 
-## 12. Những sai lầm thường gặp
+## 12. Common Mistakes
 
-- **Để entity gọi HTTP hoặc database:** domain object biết giao thức và công nghệ, khó kiểm thử và thay thế.
-- **Đưa DTO bên ngoài vào domain:** ngôn ngữ và cấu trúc của provider lan vào mô hình nội bộ.
-- **Đặt mọi truy vấn vào domain service:** domain service trở thành application service trá hình và sở hữu quá nhiều I/O.
-- **Đặt mọi quy tắc vào application service:** application chứa logic miền thay vì điều phối, khiến quy tắc bị lặp và khó bảo vệ.
-- **Dùng interface kỹ thuật chung chung trong domain:** tên `HttpClient` hoặc `DataFetcher` không diễn đạt nhu cầu nghiệp vụ.
-- **Đưa port vào domain chỉ để tuân theo mẫu kiến trúc:** nếu application chỉ cần gọi một API và truyền kết quả vào domain, interface có thể thuộc application.
-- **Không kiểm tra độ mới của dữ liệu:** một kết quả hợp lệ về cấu trúc có thể đã hết hiệu lực.
-- **Dùng fallback không có chính sách:** timeout bị biến thành quyết định nghiệp vụ sai.
-- **Gọi API trong transaction dài:** giữ lock khi chờ mạng và tăng rủi ro nghẽn hệ thống.
-- **Không lưu dữ kiện của quyết định:** không thể giải thích tại sao một đơn được duyệt hoặc từ chối sau khi dữ liệu nguồn thay đổi.
-- **Tin rằng timeout nghĩa là provider chưa xử lý:** thử lại có thể tạo yêu cầu trùng nếu thiếu idempotency/correlation.
+- **Letting entities call HTTP or databases:** domain objects learn protocols and technologies, becoming hard to test and replace.
+- **Bringing external DTOs into the domain:** provider language and structure leak into the internal model.
+- **Putting all queries into domain services:** domain services become disguised application services owning too much I/O.
+- **Putting all rules into application services:** the application holds domain logic instead of orchestrating, causing rules to duplicate and lose protection.
+- **Using generic technical interfaces in the domain:** names like `HttpClient` or `DataFetcher` do not express business needs.
+- **Putting ports in the domain solely to follow a pattern:** if the application only needs to call an API and pass the result into the domain, the interface can belong in the application.
+- **Not checking data freshness:** a structurally valid result may already be expired.
+- **Using unapproved fallbacks:** timeouts turn into wrong business decisions.
+- **Calling APIs inside long transactions:** holds locks while waiting on networks and increases system contention risk.
+- **Not storing decision facts:** unable to explain why an order was approved or rejected after source data changes.
+- **Assuming a timeout means the provider did not process the request:** retries can create duplicate requests if idempotency/correlation is missing.
 
-## 13. Quy trình thiết kế domain service cần dữ liệu ngoài
+## 13. Process for Designing Domain Services Needing External Data
 
-Khi một quy tắc miền cần dữ liệu ngoài, hãy thực hiện theo các bước:
+When a domain rule needs external data, follow these steps:
 
-1. **Xác định quy tắc:** mô tả quyết định bằng ngôn ngữ nghiệp vụ và xác định ai sở hữu nó.
-2. **Xác định dữ liệu cần thiết:** liệt kê giá trị, đơn vị, thời điểm hiệu lực và nguồn có thẩm quyền.
-3. **Phân loại trách nhiệm:** quy tắc thuộc domain; lấy dữ liệu và điều phối thuộc application; giao tiếp kỹ thuật thuộc infrastructure.
-4. **Chọn cách cung cấp dữ liệu:** truyền value object vào domain service hoặc khai báo domain-oriented port nếu truy vấn là một phần của chính sách miền.
-5. **Dịch dữ liệu tại biên:** dùng mapper/ACL để chuyển DTO và enum ngoài thành khái niệm nội bộ.
-6. **Định nghĩa freshness và snapshot:** quy định dữ liệu có hiệu lực bao lâu, thời điểm nào được dùng và cần lưu gì để giải thích quyết định.
-7. **Thiết kế lỗi:** phân biệt từ chối nghiệp vụ, dữ liệu thiếu, dữ liệu cũ, timeout và giá trị không nhận diện.
-8. **Giữ transaction ngắn:** tránh chờ mạng trong transaction; kiểm tra lại version hoặc trạng thái nếu có cạnh tranh.
-9. **Thiết kế workflow nếu cần:** trạng thái chờ, callback, event, retry, timeout và manual review.
-10. **Kiểm thử từng ranh giới:** domain, application, adapter, hợp đồng và workflow.
+1. **Identify the rule:** describe the decision in business language and identify who owns it.
+2. **Identify needed data:** list values, units, effective times, and authoritative sources.
+3. **Classify responsibilities:** rules belong to domain; fetching data and orchestration belong to application; technical communication belongs to infrastructure.
+4. **Choose how data is supplied:** pass value objects into the domain service or declare a domain-oriented port if querying is part of the domain policy.
+5. **Translate data at the boundary:** use mappers/ACLs to convert external DTOs and enums into internal concepts.
+6. **Define freshness and snapshots:** specify how long data stays valid, which timestamp is used, and what must be persisted to explain decisions.
+7. **Design error handling:** distinguish business rejection, missing data, stale data, timeouts, and unrecognized values.
+8. **Keep transactions short:** avoid waiting on networks inside transactions; recheck versions or state under contention.
+9. **Design workflows if needed:** pending states, callbacks, events, retries, timeouts, and manual review.
+10. **Test each boundary:** domain, application, adapter, contracts, and workflows.
 
-## Checklist rà soát
+## Review Checklist
 
-- [ ] Domain service chứa một quy tắc nghiệp vụ có tên và mục đích rõ.
-- [ ] Hành vi không thuộc tự nhiên về một entity/value object cụ thể.
-- [ ] Domain không phụ thuộc HTTP client, SQL, SDK hoặc framework.
-- [ ] Dữ liệu ngoài được chuyển thành value object/kiểu miền trước khi áp dụng quy tắc.
-- [ ] Application service điều phối việc tải dữ liệu và gọi domain service.
-- [ ] Nếu có domain port, hợp đồng mang ngữ nghĩa miền và có lý do rõ ràng.
-- [ ] Nguồn dữ liệu có thẩm quyền, thời điểm hiệu lực và freshness đã được xác định.
-- [ ] Dữ liệu cần kiểm toán được lưu snapshot hoặc reference phù hợp.
-- [ ] Timeout, dữ liệu thiếu, lỗi mapping và giá trị chưa biết có cách xử lý.
-- [ ] Không dùng fallback để tự ý thay đổi quyết định nghiệp vụ.
-- [ ] Lời gọi ngoài không giữ transaction database mở quá lâu.
-- [ ] Có idempotency/correlation cho retry và callback nếu cần.
-- [ ] Unit test domain không gọi dịch vụ ngoài.
-- [ ] Adapter có contract/integration test cho mapping và giao tiếp.
+- [ ] The domain service contains a business rule with a clear name and purpose.
+- [ ] The behavior does not naturally belong to a specific entity/value object.
+- [ ] The domain does not depend on HTTP clients, SQL, SDKs, or frameworks.
+- [ ] External data is translated into value objects/domain types before applying rules.
+- [ ] The application service orchestrates data loading and invoking the domain service.
+- [ ] If a domain port exists, its contract carries domain semantics and has a clear rationale.
+- [ ] Authoritative sources, effective timestamps, and freshness rules are defined.
+- [ ] Data needed for auditing is stored as appropriate snapshots or references.
+- [ ] Timeouts, missing data, mapping errors, and unknown values have defined handling.
+- [ ] Fallbacks are not used to arbitrarily alter business decisions.
+- [ ] External calls do not hold database transactions open unnecessarily.
+- [ ] Idempotency/correlation exists for retries and callbacks when needed.
+- [ ] Domain unit tests do not call external services.
+- [ ] Adapters have contract/integration tests for mapping and communication.
 
-## Kết luận
+## Conclusion
 
-Khi một quy tắc nghiệp vụ cần dữ liệu bên ngoài, hãy giữ ý nghĩa của quy tắc trong domain model và tách việc truy xuất dữ liệu khỏi chi tiết hạ tầng. Cách thường dùng là application service lấy dữ liệu qua port/adapter, chuyển thành value object rồi truyền vào domain service. Chỉ khai báo port ở domain khi khả năng truy vấn thực sự mang ý nghĩa của chính sách miền. Dù chọn cách nào, domain chỉ nên làm việc với ngôn ngữ và kiểu dữ liệu của bounded context; application điều phối, infrastructure giao tiếp và các quyết định về freshness, lỗi, transaction cùng snapshot phải được thiết kế rõ.
+When a business rule needs external data, keep the meaning of the rule in the domain model and separate data retrieval from infrastructure details. The common pattern is for the application service to fetch data through a port/adapter, translate it into value objects, and pass it into the domain service. Declare a port in the domain only when the querying capability genuinely carries the meaning of a domain policy. Either way, the domain should work only with the bounded context's language and data types; the application orchestrates, infrastructure communicates, and decisions on freshness, errors, transactions, and snapshots must be designed explicitly.

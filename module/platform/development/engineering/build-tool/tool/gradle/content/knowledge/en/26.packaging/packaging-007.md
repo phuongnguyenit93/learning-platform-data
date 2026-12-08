@@ -1,56 +1,56 @@
-# Giữ archive ổn định về thứ tự tệp và timestamp trong Gradle
+# Keeping Archives Stable Across File Order and Timestamps in Gradle
 
-Cùng một phiên bản mã nguồn Java được build hai lần nhưng thu được hai file `.jar` hoặc `.zip` có **SHA-256 khác nhau** là một tình huống đáng điều tra. Có khi class Java và resource bên trong giống nhau, nhưng **thứ tự các entry** trong archive khác nhau hoặc mỗi entry mang **timestamp của file nguồn** tại thời điểm đóng gói. Khi đó checksum thay đổi dù hành vi chương trình không đổi.
+Building the exact same Java source version twice and getting two `.jar` or `.zip` files with **different SHA-256 hashes** is a situation worth investigating. Often the Java classes and resources inside are identical, yet **the order of entries** inside the archive differs or each entry carries **the source file's timestamp** at packaging time. As a result, the checksum changes even though program behavior does not.
 
-Trong Gradle, đây là bài toán **reproducible archives**: tạo ra JAR/ZIP/TAR/WAR/EAR có cấu trúc và metadata ổn định khi đầu vào thực chất không đổi. Hai công tắc cốt lõi là:
+In Gradle, this is the **reproducible archives** problem: producing JAR/ZIP/TAR/WAR/EAR files with stable structure and metadata when the underlying inputs have not changed. The two core switches are:
 
-- `reproducibleFileOrder = true`: duyệt tệp đầu vào theo thứ tự xác định, không phụ thuộc thứ tự liệt kê của filesystem.
-- `preserveFileTimestamps = false`: không sao chép thời điểm sửa đổi tệp nguồn vào metadata archive; Gradle sử dụng timestamp chuẩn hóa theo loại archive.
+- `reproducibleFileOrder = true`: traverses input files in a deterministic order, independent of filesystem enumeration order.
+- `preserveFileTimestamps = false`: does not copy source file modification times into archive metadata; Gradle writes a standardized timestamp per archive type.
 
-**Lưu ý quan trọng về phiên bản:** bắt đầu từ **Gradle 9.0**, các archive task kế thừa `AbstractArchiveTask` mặc định có file order tái lập, timestamp cố định và permissions chuẩn hóa. Với Gradle **8.x** hoặc khi muốn chính sách thể hiện rõ trong build script dùng chung nhiều phiên bản, nên cấu hình hai flag trên **tường minh**; permissions cũng có thể cần được chuẩn hóa. Chính sách này được nêu trong tài liệu Gradle “Reproducible archives” và hướng dẫn nâng cấp Gradle 9.
+**Important version note:** starting in **Gradle 9.0**, archive tasks inheriting from `AbstractArchiveTask` enable reproducible file ordering, fixed timestamps, and normalized permissions by default. For Gradle **8.x**, or when keeping the policy explicit in build scripts shared across versions, configure both flags **explicitly**; permissions may also need normalization. This policy is documented in Gradle's "Reproducible archives" guide and the Gradle 9 upgrade guide.
 
-Bài thuộc nhóm **Đóng gói** của **Build Tool Gradle**, có tiêu đề **“Giữ archive ổn định về thứ tự tệp và timestamp”**. Phần thực hành sử dụng **Java 17, Gradle Wrapper, Jar và Zip**, xây hai lần từ source giống nhau, so sánh **byte-for-byte**, thứ tự entry, timestamp entry bằng chương trình Java có thể chạy trực tiếp với `javac`/`java`.
+This lesson belongs to the **Packaging** section of **Build Tool Gradle**, titled **"Keeping Archives Stable Across File Order and Timestamps"**. The hands-on lab uses **Java 17, Gradle Wrapper, `Jar`, and `Zip`**, builds twice from identical sources, and compares **byte-for-byte**, entry order, and entry timestamps using a Java program runnable directly with `javac`/`java`.
 
-Sau bài học, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **tệp trong archive**, **thứ tự entry**, **entry timestamp**, **permissions**, **nội dung file** và **checksum archive**.
-2. Cấu hình đúng `AbstractArchiveTask` cho Gradle 8.x/9.x, trong Groovy DSL và Kotlin DSL.
-3. Xác minh kết quả bằng **hai lần clean build**, so sánh hash và metadata bằng Java 17.
-4. Hiểu vì sao chỉ sửa hai flag chưa đủ nếu manifest, file generated, JDK, compression hay nội dung dependency thay đổi.
-5. Giữ ổn định archive trên CI và nhiều hệ điều hành, tránh xóa metadata có ý nghĩa nghiệp vụ hoặc làm hỏng quyền thực thi script.
-6. Chẩn đoán JAR khác hash theo từng tầng thay vì vô hiệu hóa cache hoặc cố sửa timestamp của JAR bên ngoài.
+1. Distinguish **files in an archive**, **entry order**, **entry timestamps**, **permissions**, **file contents**, and **archive checksums**.
+2. Configure `AbstractArchiveTask` properly for Gradle 8.x/9.x in both Groovy DSL and Kotlin DSL.
+3. Verify results via **two clean builds**, comparing hashes and metadata with Java 17.
+4. Understand why toggling two flags alone is insufficient if manifests, generated files, JDKs, compression, or dependencies change.
+5. Keep archives stable across CI and multiple OSes without stripping meaningful business metadata or breaking script execute permissions.
+6. Diagnose differing JAR hashes layer by layer rather than disabling caching or tampering with external JAR timestamps.
 
-## 1. Tại sao “build thành công” chưa có nghĩa archive tái lập được?
+## 1. Why "Build Succeeded" Does Not Mean an Archive Is Reproducible
 
-Giả sử hai máy biên dịch cùng mã nguồn:
+Suppose two machines compile the same source code:
 
 ```text
-Máy A (10:00):
+Machine A (10:00):
   build/libs/app-1.0.jar
   sha256: X...
 
-Máy B (16:00):
+Machine B (16:00):
   build/libs/app-1.0.jar
   sha256: Y...
 ```
 
-Hai file có thể cùng chứa `demo/Main.class`, `config.properties`, `META-INF/MANIFEST.MF` nhưng ZIP/JAR lưu **metadata và thứ tự entry** trong cấu trúc nhị phân. Chỉ cần thay đổi một số byte ở metadata, toàn bộ file archive đã khác checksum.
+Both files may contain `demo/Main.class`, `config.properties`, and `META-INF/MANIFEST.MF`, yet ZIP/JAR stores **metadata and entry ordering** in its binary layout. Changing just a few metadata bytes changes the entire archive's checksum.
 
-Điều đó gây tác động thực tế:
+This has real operational impact:
 
-- **Kiểm chứng phát hành:** khó xác nhận artifact tải từ repository được build từ source và công cụ đã công bố.
-- **Supply-chain security:** việc tái tạo một artifact để so hash khó hơn khi metadata phụ thuộc thời điểm build.
-- **Cache và deduplication:** cùng một nội dung logic nhưng hash archive khác làm giảm hiệu quả của cache theo content hash.
-- **Release comparison:** không phân biệt được byte khác vì code thay đổi hay vì hệ thống tạo ZIP ghi mtime khác.
-- **Điều tra sự cố:** hai pipeline được báo “cùng commit” nhưng tạo hai JAR khác byte.
+- **Release verification:** harder to confirm an artifact downloaded from a repository was built from the published source and tools.
+- **Supply-chain security:** reproducing an artifact to verify its hash is harder when metadata depends on build time.
+- **Caching and deduplication:** identical logical contents with varying archive hashes reduce content-hash cache hit rates.
+- **Release comparison:** impossible to tell whether bytes changed due to code edits or because the ZIP writer recorded a different `mtime`.
+- **Incident investigation:** two pipelines reported "same commit" yet emitted two byte-different JARs.
 
-Tuy nhiên **reproducible archive không đồng nghĩa toàn bộ build đã reproducible**. Còn rất nhiều đầu vào khác: Java compiler/JDK patch version, ký tự xuống dòng, encoding, nội dung phụ thuộc, plugin versions, locale/timezone, danh sách files được chọn, native binaries và dữ liệu có tính thời gian.
+However, **reproducible archives do not mean the entire build is reproducible**. Many other inputs matter: Java compiler/JDK patch versions, line endings, encoding, dependency contents, plugin versions, locale/timezone, selected file sets, native binaries, and time-dependent data.
 
-## 2. Archive thực sự chứa những gì?
+## 2. What Does an Archive Actually Contain?
 
-Một file JAR là một dạng ZIP, còn WAR/EAR cũng dùng cấu trúc ZIP. TAR là định dạng khác nhưng cùng quan tâm đến thứ tự, timestamp và permission metadata.
+A JAR file is a form of ZIP, and WAR/EAR also use the ZIP structure. TAR is a different format, yet shares concerns around ordering, timestamps, and permission metadata.
 
-Một archive có thể chứa:
+An archive can contain:
 
 ```text
 demo-1.0.jar
@@ -63,28 +63,28 @@ demo-1.0.jar
     └── app.properties
 ```
 
-Mỗi **entry** có thể có nhiều thông tin:
+Each **entry** carries multiple pieces of information:
 
-| Trường | Ví dụ | Có thể làm checksum khác? |
+| Field | Example | Can alter the checksum? |
 | --- | --- | --- |
-| **Tên/đường dẫn entry** | `demo/Main.class` | Có, tên và encoding của tên nằm trong archive. |
-| **Nội dung entry** | Bytecode Java hoặc UTF-8 text | Có; đây là thay đổi ngữ nghĩa thường quan trọng nhất. |
-| **Thứ tự entry** | `META-INF/` trước `demo/` | Có; cùng set file nhưng trình tự ghi ZIP bytes khác. |
-| **Modification time** | Thời điểm sửa đổi của file nguồn | Có; entry metadata có thể khác. |
-| **Unix permissions/mode** | `0644` hoặc `0755` | Có với archive định dạng lưu metadata này. |
-| **Compression/extra fields** | DEFLATE, level, ZIP header | Có; khác implementation/options có thể tạo bytes khác. |
-| **Directory entries** | `demo/` | Có nếu archive tạo/bỏ entry directory khác nhau. |
-| **Manifest/metadata** | `Created-By`, `Implementation-Version` | Có nếu giá trị đổi theo máy/thời gian. |
+| **Entry name/path** | `demo/Main.class` | Yes; entry names and their encoding are stored in the archive. |
+| **Entry contents** | Java bytecode or UTF-8 text | Yes; usually the most semantically significant change. |
+| **Entry order** | `META-INF/` before `demo/` | Yes; the same file set written in a different sequence changes ZIP bytes. |
+| **Modification time** | Source file modification timestamp | Yes; entry metadata can differ. |
+| **Unix permissions/mode** | `0644` or `0755` | Yes for archive formats storing this metadata. |
+| **Compression/extra fields** | DEFLATE, level, ZIP headers | Yes; differing implementations/options produce different bytes. |
+| **Directory entries** | `demo/` | Yes if archives include or omit directory entries differently. |
+| **Manifest/metadata** | `Created-By`, `Implementation-Version` | Yes if values vary by machine or build time. |
 
-Một file `demo/Main.class` có mtime hiện tại trên ổ đĩa không nhất thiết làm JAR thay đổi khi archive task **không preserve** timestamp. Gradle sẽ dùng timestamp có thể dự đoán trong archive thay vì mtime của file đầu vào.
+A `demo/Main.class` file with a fresh `mtime` on disk does not automatically change the JAR when the archive task **does not preserve** timestamps. Gradle writes a predictable timestamp inside the archive instead of the input file's `mtime`.
 
-### Hai khái niệm dễ nhầm
+### Two Easily Confused Concepts
 
-**Thứ tự trên filesystem** là thứ tự OS trả về khi liệt kê thư mục; nó không phải bảo đảm rằng `alpha.txt` luôn được đọc trước `beta.txt`. `reproducibleFileOrder=true` làm **Gradle duyệt nguồn theo thứ tự ổn định**, nhưng không bắt buộc toàn bộ entry hiển thị trong ZIP phải là một danh sách sort tuyệt đối theo tên từ đầu đến cuối, nhất là khi có nhiều CopySpec, manifest và directory entries.
+**Filesystem order** is the order the OS returns when listing a directory; it does not guarantee `alpha.txt` is always read before `beta.txt`. `reproducibleFileOrder=true` makes **Gradle traverse sources in a stable order**, though it does not force every visible ZIP entry to form one strictly alphabetical list from top to bottom—especially with multiple `CopySpec`s, manifests, and directory entries.
 
-**Timestamp bên trong archive** khác **mtime của chính file archive** trong hệ điều hành. Sau hai clean build, file `build/libs/app.jar` có thể được OS gán hai mtime khác nhau vì được tạo ở hai thời điểm khác, nhưng **các bytes bên trong vẫn có thể giống hệt**. Kiểm chứng đúng dùng SHA-256 hoặc byte comparison, không so mtime của file JAR bên ngoài.
+**Timestamps inside the archive** differ from **the `mtime` of the archive file itself** on the OS. After two clean builds, `build/libs/app.jar` receives two different OS `mtime` values because it was created at two different times, yet **the bytes inside can still be identical**. Verify properly using SHA-256 or byte comparisons, not by comparing the external JAR file's `mtime`.
 
-## 3. Cơ chế hai flag của Gradle
+## 3. Mechanics of Gradle's Two Flags
 
 ### 3.1. `reproducibleFileOrder`
 
@@ -94,16 +94,16 @@ tasks.withType(AbstractArchiveTask).configureEach {
 }
 ```
 
-Flag này yêu cầu Gradle **duyệt các tệp từ thư mục nguồn theo thứ tự có thể tái lập**, tránh phụ thuộc vào thứ tự filesystem trả về. Nó áp dụng cho những task kế thừa `AbstractArchiveTask`, chẳng hạn `Jar`, `Zip`, `Tar`, `War`, `Ear` khi được đăng ký trong build.
+This flag instructs Gradle to **traverse files from source directories in a reproducible order**, avoiding dependence on filesystem enumeration order. It applies to tasks extending `AbstractArchiveTask`, such as `Jar`, `Zip`, `Tar`, `War`, and `Ear` registered in the build.
 
-Flag **không**:
+The flag **does not**:
 
-- Tự sort một file CSV do task khác sinh ra.
-- Đảm bảo generator tạo file theo cùng cách trên mọi máy.
-- Loại bỏ timestamps/nội dung động bên trong từng entry.
-- Ép một plugin đã tự ghi ZIP bằng thư viện khác tuân theo Gradle `AbstractArchiveTask`.
+- Sort rows inside a CSV file generated by another task.
+- Guarantee a generator creates files identically across machines.
+- Strip timestamps or dynamic content inside individual entries.
+- Force a plugin that writes ZIPs via an external library to obey Gradle's `AbstractArchiveTask`.
 
-Nếu plugin dùng `ZipOutputStream` của Java hoặc một công cụ CLI ngoài để tự tạo ZIP, cần kiểm tra **API riêng của nó**; flag Gradle không tự điều khiển mọi archive writer bên ngoài.
+If a plugin uses Java's `ZipOutputStream` or an external CLI tool directly to create ZIPs, inspect **its own API**; Gradle's flags do not control external archive writers.
 
 ### 3.2. `preserveFileTimestamps`
 
@@ -113,28 +113,28 @@ tasks.withType(AbstractArchiveTask).configureEach {
 }
 ```
 
-Khi `false`, Gradle **không sao chép mtime của tệp nguồn** sang từng entry. Nó ghi timestamp được chuẩn hóa, theo quy tắc của từng định dạng. Từ Gradle 9.0, đây là mặc định; với Gradle 8.x cần đặt tường minh nếu muốn ổn định.
+When `false`, Gradle **does not copy the source file's `mtime`** onto each entry. It records a normalized timestamp following each format's rules. From Gradle 9.0 onward, this is the default; on Gradle 8.x, set it explicitly for stability.
 
-Khi `true`, archive có thể lưu thời điểm sửa đổi trên filesystem. Chẳng hạn, hai developer checkout source ở hai thời điểm hoặc một task compiler tạo class mới sẽ có timestamps khác nhau, khiến archive byte khác dù nội dung Java cùng nghĩa.
+When `true`, the archive records filesystem modification times. For example, two developers checking out sources at different times or a compiler regenerating classes will yield different timestamps, altering archive bytes despite semantically identical Java code.
 
-**Không nên sửa mtime từng file bằng `touch` hay command shell để chữa output khác hash**: bạn chỉ chuyển vấn đề sang một bước thủ công dễ bị lệch theo OS/timezone. Hãy cấu hình archive task ở đúng cấp.
+**Do not try to fix mismatched hashes by running `touch` or shell commands on every file**: you only shift the problem onto a fragile manual step sensitive to OS and timezone. Configure the archive task at the proper level instead.
 
-### 3.3. Default thay đổi ở Gradle 9.0
+### 3.3. Default Changes in Gradle 9.0
 
-| Hành vi của archive task | Gradle 8.x khi không cấu hình | Gradle 9.0+ khi không override |
+| Archive task behavior | Gradle 8.x when unconfigured | Gradle 9.0+ when not overridden |
 | --- | --- | --- |
-| Thứ tự file trong archive | Không bảo đảm reproducible; thường phụ thuộc thứ tự nguồn/filesystem | Reproducible by default. |
-| Timestamp mỗi entry | Thường preserve source timestamps | Fixed/reproducible timestamps. |
-| Permissions | Có thể theo filesystem/source metadata | File `0644`, directory `0755` mặc định. |
-| Cấu hình nên ghi | Đặt flags rõ và cân nhắc permissions | Có thể giữ defaults, hoặc đặt flags để nói rõ chính sách. |
+| File ordering inside archive | Not guaranteed reproducible; often follows source/filesystem order | Reproducible by default. |
+| Per-entry timestamps | Usually preserves source timestamps | Fixed/reproducible timestamps. |
+| Permissions | May follow filesystem/source metadata | Files `0644`, directories `0755` by default. |
+| Recommended configuration | Set flags explicitly and consider permissions | Can keep defaults, or set flags to state the policy clearly. |
 
-Các thuộc tính order/timestamp đã tồn tại từ Gradle **3.4**, nhưng chỉ tới Gradle **9.0.0** Gradle mới mặc định bật reproducible archive behavior. Vì thế tài liệu/tutorial Gradle 7/8 cũ có thể khuyên thêm hai flag, còn tutorial Gradle 9 mới bảo không cần.
+The order and timestamp properties have existed since Gradle **3.4**, yet only in Gradle **9.0.0** did Gradle enable reproducible archive behavior by default. Older Gradle 7/8 tutorials recommend adding both flags, whereas newer Gradle 9 guides say they are unnecessary.
 
-**Không áp dụng một hướng dẫn version-agnostic mù quáng.** Với build hỗ trợ nhiều Gradle versions, đặt flags tường minh vẫn là lựa chọn rõ ràng. Với Gradle 9+, việc giữ default giúp ít cấu hình hơn nhưng bạn phải chắc plugin khác không đổi chúng.
+**Do not follow a version-agnostic guide blindly.** For builds supporting multiple Gradle versions, setting flags explicitly remains clear. On Gradle 9+, relying on defaults keeps scripts shorter as long as you verify no other plugin overrides them.
 
-## 4. Cấu hình một chính sách chung cho mọi archive tasks
+## 4. Configuring a Shared Policy for All Archive Tasks
 
-Đây là mẫu **Groovy DSL** được dùng phổ biến khi project có nhiều JAR/ZIP/WAR:
+This **Groovy DSL** pattern is commonly used when a project produces multiple JARs/ZIPs/WARs:
 
 ```groovy
 tasks.withType(AbstractArchiveTask).configureEach {
@@ -143,7 +143,7 @@ tasks.withType(AbstractArchiveTask).configureEach {
 }
 ```
 
-Đặt trong `build.gradle` của project phù hợp sau khi Gradle có task container. `configureEach` giúp cấu hình các task hiện có và task được đăng ký sau đó mà không bắt buộc hiện thực hóa tất cả task ngay lập tức.
+Place it in the appropriate project's `build.gradle` once Gradle's task container is available. `configureEach` configures existing tasks and tasks registered later without eagerly realizing every task upfront.
 
 **Kotlin DSL**:
 
@@ -156,26 +156,26 @@ tasks.withType<AbstractArchiveTask>().configureEach {
 }
 ```
 
-Lưu ý chữ **`is`** ở Kotlin DSL: đây là boolean properties được Java/Gradle API expose theo Kotlin naming; Groovy thường gán `preserveFileTimestamps` và `reproducibleFileOrder`.
+Notice the **`is`** prefix in Kotlin DSL: these are boolean properties exposed by Java/Gradle APIs under Kotlin naming conventions; Groovy assigns `preserveFileTimestamps` and `reproducibleFileOrder`.
 
-### Nên đặt ở cấp nào?
+### At Which Level Should You Place It?
 
-- **Một project:** đặt block ở `build.gradle(.kts)` của chính project.
-- **Multi-project:** dùng **convention plugin** cho các project tạo archives, hoặc cấu hình riêng từng project phù hợp.
-- **Plugin nội bộ:** định nghĩa chính sách trong plugin/convention được áp dụng vào module cần đóng gói.
-- **Build dùng included builds:** chú ý mỗi included build có cấu hình riêng; root project block không tự điều khiển archive tasks của tất cả independent builds.
-- **Distribution do plugin tạo:** xem task type thực tế. Nếu là `Zip`/`Tar` thì `withType(AbstractArchiveTask)` thường bao phủ; nếu plugin gọi external packaging tool, phải xử lý riêng.
+- **Single project:** place the block in that project's `build.gradle(.kts)`.
+- **Multi-project:** use a **convention plugin** for projects creating archives, or configure each relevant project individually.
+- **Internal plugin:** define the policy in the convention plugin applied to packaging modules.
+- **Included builds:** note that each included build has its own configuration; a root project block does not control archive tasks in independent builds.
+- **Plugin-created distributions:** check the actual task type. If it is `Zip`/`Tar`, `withType(AbstractArchiveTask)` usually covers it; if the plugin invokes an external packaging tool, handle it separately.
 
-**Tránh** đặt cùng block ở root mà kỳ vọng mọi child project đương nhiên được cấu hình. Gradle không tự kế thừa task configuration từ root Project sang các subprojects. Dùng convention plugin được áp dụng cho từng project để tránh root cross-project configuration khó bảo trì.
+**Avoid** putting this block at the root and assuming every child project inherits it automatically. Gradle does not propagate task configuration from root to subprojects by inheritance. Use a convention plugin applied to each subproject rather than hard-to-maintain cross-project configuration from the root.
 
-## 5. Permissions cũng ảnh hưởng khả năng tái lập
+## 5. Permissions Also Affect Reproducibility
 
-Gradle 9.0+ dùng permissions mặc định ổn định:
+Gradle 9.0+ uses stable default permissions:
 
 - Directory entries: `0755` (`rwxr-xr-x`).
 - File entries: `0644` (`rw-r--r--`).
 
-Ở các bản cũ hơn, permissions từ filesystem/source có thể được giữ lại và ảnh hưởng metadata archive. Với Gradle 8.10.2 trong lab, chúng ta chuẩn hóa tường minh qua CopySpec API có sẵn từ Gradle 8.3:
+In older versions, filesystem/source permissions could be preserved into archive metadata. With Gradle 8.10.2 in this lab, we normalize them explicitly via the `CopySpec` API available since Gradle 8.3:
 
 ```groovy
 tasks.withType(AbstractArchiveTask).configureEach {
@@ -191,9 +191,9 @@ tasks.withType(AbstractArchiveTask).configureEach {
 }
 ```
 
-**Nhưng permissions phải phù hợp mục đích.** Nếu archive chứa `bin/start.sh` cần executable bit, ép `0644` cho mọi file có thể khiến script không chạy trực tiếp sau khi giải nén. Khi đó hãy chỉ định permission **ổn định nhưng đúng nghĩa** cho script đó (ví dụ `0755`), thay vì bảo toàn `chmod` ngẫu nhiên của máy người build.
+**However, permissions must match their purpose.** If an archive contains `bin/start.sh` needing an execute bit, forcing `0644` on all files can prevent the script from running directly after extraction. Assign **stable yet accurate** permissions to that script (such as `0755`) instead of preserving arbitrary `chmod` bits from a developer's machine.
 
-Một ví dụ kiểm soát khi đóng gói distribution:
+Controlled example when packaging a distribution:
 
 ```groovy
 tasks.register('scriptsZip', Zip) {
@@ -207,27 +207,27 @@ tasks.register('scriptsZip', Zip) {
 }
 ```
 
-Đây là **snippet**, chỉ có tác dụng khi thư mục `scripts` và các script thật sự tồn tại. Nếu thư mục chứa cả tài liệu không cần executable, hãy tách CopySpec riêng cho scripts và docs để đặt permission chính xác.
+This is a **snippet** that works only when `scripts` and its script files exist. If a directory holds both scripts and non-executable docs, use separate `CopySpec` blocks for scripts and docs to assign accurate permissions.
 
-Ở Gradle 9, có API `useFileSystemPermissions()` để chủ động quay về permissions của nguồn, và `org.gradle.archives.use-file-system-permissions=true` để thay đổi chính sách. Chỉ bật khi metadata permissions **là một yêu cầu thật** và được quản lý ổn định bằng version control/OS policy, không dùng vô điều kiện trong CI đa nền tảng.
+In Gradle 9, `useFileSystemPermissions()` lets you opt back into source permissions, and `org.gradle.archives.use-file-system-permissions=true` adjusts the policy. Enable it only when permission metadata **is a genuine requirement** managed consistently by version control/OS policy—never unconditionally in cross-platform CI.
 
-## 6. Lab Java 17: tạo JAR và ZIP từ cùng source cố định
+## 6. Java 17 Lab: Building a JAR and ZIP from Identical Fixed Sources
 
-Bài thực hành tạo:
+This lab creates:
 
-- **JAR**: mã Java 17 + resource của Java source set.
-- **ZIP**: một package gồm output Java đã biên dịch và hai file text của `payload/`.
-- **Java `ArchiveVerifier`**: mở hai archives bằng `ZipFile`, so sánh **bytes**, **entry order** và **entry timestamps**.
-- **Hai lần clean build**: tạo `first.jar`/`second.jar` và `first.zip`/`second.zip` bên ngoài `build/`, rồi chạy verifier.
+- **JAR**: Java 17 code + a resource from the Java source set.
+- **ZIP**: a bundle containing compiled Java outputs and two text files from `payload/`.
+- **Java `ArchiveVerifier`**: opens both archives via `ZipFile`, comparing **bytes**, **entry order**, and **entry timestamps**.
+- **Two clean builds**: saves `first.jar`/`second.jar` and `first.zip`/`second.zip` outside `build/`, then runs the verifier.
 
-Điều kiện:
+Prerequisites:
 
-1. JDK **17** được Gradle nhận biết; nếu không có, cần cài Java toolchain 17 hoặc cấu hình resolver hợp lệ.
-2. Có Gradle Wrapper **8.10.2** hoặc bản 8.10.x/9.x tương thích; vì policy được đặt tường minh, ví dụ có thể dùng ở cả hai dòng, lưu ý APIs/behavior bổ sung của các phiên bản mới hơn.
-3. Dự án không cần tải external libraries vì chỉ dùng `java` plugin và Java Standard Library.
-4. Giữ nguyên nội dung các file trong hai lần build, cùng Gradle/JDK và môi trường chính để quan sát kết quả mong đợi.
+1. JDK **17** recognized by Gradle; if missing, install Java 17 or configure a valid toolchain resolver.
+2. Gradle Wrapper **8.10.2** or a compatible 8.10.x/9.x version; because the policy is set explicitly, the example works on both lines, keeping newer API/default differences in mind.
+3. No external library downloads needed, as it uses only the `java` plugin and the Java Standard Library.
+4. Keep file contents identical between both builds, using the same Gradle/JDK and environment to observe the expected result.
 
-### 6.1. Cây thư mục
+### 6.1. Directory Tree
 
 ```text
 reproducible-archive-lab/
@@ -254,15 +254,15 @@ reproducible-archive-lab/
                 └── app.properties
 ```
 
-Hai thư mục `archive-snapshots/` và `manual-classes/` sẽ được tạo trong bước kiểm chứng, **không phải source được commit vào JAR**.
+The `archive-snapshots/` and `manual-classes/` directories will be created during verification; they **are not sources committed into the JAR**.
 
-Các file Wrapper phải được tạo thật; nếu chưa có và máy có Gradle tương thích:
+Wrapper files must be genuinely generated; if absent and a compatible Gradle is installed:
 
 ```bash
 gradle wrapper --gradle-version 8.10.2
 ```
 
-Chỉ dùng lệnh này để **khởi tạo hoặc nâng Wrapper có chủ đích**, không phải ở mọi build. Các bản phân phối Gradle có thể yêu cầu JDK phù hợp để chạy daemon; lab yêu cầu toolchain Java 17 cho JavaCompile.
+Use this command only to **initialize or upgrade the Wrapper intentionally**, not on every build. Gradle distributions require a compatible JDK to run the daemon; the lab requires a Java 17 toolchain for `JavaCompile`.
 
 ### 6.2. `settings.gradle`
 
@@ -270,7 +270,7 @@ Chỉ dùng lệnh này để **khởi tạo hoặc nâng Wrapper có chủ đí
 rootProject.name = 'reproducible-archive-lab'
 ```
 
-### 6.3. `build.gradle` hoàn chỉnh, Groovy DSL
+### 6.3. Complete `build.gradle`, Groovy DSL
 
 ```groovy
 plugins {
@@ -291,13 +291,13 @@ tasks.withType(JavaCompile).configureEach {
     options.release = 17
 }
 
-// Chính sách cho tất cả Jar, Zip, Tar... thuộc AbstractArchiveTask.
+// Policy for all Jar, Zip, Tar... extending AbstractArchiveTask.
 tasks.withType(AbstractArchiveTask).configureEach {
     preserveFileTimestamps = false
     reproducibleFileOrder = true
 
-    // Gradle 9 đã có defaults tương đương.
-    // Đặt rõ để lab Gradle 8.10.2 không phụ thuộc chmod nguồn.
+    // Gradle 9 already has equivalent defaults.
+    // Set explicitly so the Gradle 8.10.2 lab ignores source chmod bits.
     filePermissions {
         unix('644')
     }
@@ -306,7 +306,7 @@ tasks.withType(AbstractArchiveTask).configureEach {
     }
 }
 
-// Nội dung manifest được xác định bởi thông tin ổn định.
+// Manifest contents determined by stable inputs.
 tasks.named('jar', Jar) {
     manifest {
         attributes(
@@ -316,7 +316,7 @@ tasks.named('jar', Jar) {
     }
 }
 
-// ZIP độc lập chứa payload và output Java đã biên dịch.
+// Standalone ZIP holding payload and compiled Java outputs.
 tasks.register('bundleZip', Zip) {
     group = 'distribution'
     description = 'Bundle Java classes/resources and fixed payload'
@@ -336,22 +336,22 @@ tasks.register('bundleZip', Zip) {
 }
 ```
 
-**Tại sao dùng `tasks.withType(AbstractArchiveTask).configureEach`?**
+**Why use `tasks.withType(AbstractArchiveTask).configureEach`?**
 
-- `Jar` và `Zip` đều nằm trong họ `AbstractArchiveTask`.
-- Tạo một chính sách thay vì copy hai flag vào từng task.
-- Cấu hình áp dụng cả cho `jar` được Java plugin cung cấp và `bundleZip` được đăng ký sau đó.
-- Không ép eager realization của những archive tasks chưa cần chạy.
+- Both `Jar` and `Zip` belong to the `AbstractArchiveTask` hierarchy.
+- Establishes one shared policy instead of duplicating two flags on every task.
+- Applies to `jar` provided by the Java plugin as well as `bundleZip` registered afterward.
+- Avoids forcing eager realization of archive tasks that do not need to run.
 
-**Tại sao `bundleZip` có `dependsOn classes`?**
+**Why does `bundleZip` declare `dependsOn classes`?**
 
-`sourceSets.main.output` chứa compiled classes/resource outputs, nhưng một clean workspace cần task producer chạy trước khi ZIP đọc file. `dependsOn tasks.named('classes')` làm quan hệ rõ ràng cho người học: JavaCompile + ProcessResources chuẩn bị đầu vào, Zip đóng gói sau.
+`sourceSets.main.output` holds compiled classes and processed resources, so a clean workspace needs the producer tasks to run before the ZIP reads them. `dependsOn tasks.named('classes')` makes the relationship explicit for learners: `JavaCompile` + `ProcessResources` prepare inputs, and `Zip` packages afterward.
 
-**Tại sao `archiveVersion` và manifest cố định?**
+**Why are `archiveVersion` and manifest values fixed?**
 
-Tên artifact có version dễ nhận diện; `1.0.0` là version đã chọn cho lab. Trong project thật, version lấy từ release policy đã chốt. Tránh tạo manifest chứa `new Date()` hoặc build time chỉ để có dòng thông tin trông “hữu ích” vì nó làm byte archive thay đổi.
+Versioned artifact names are easy to track; `1.0.0` is the chosen lab version. In real projects, derive version from an agreed release policy. Avoid writing `new Date()` or build times into the manifest just to look "informative," as that mutates archive bytes.
 
-**Phạm vi của file permissions:** chuẩn hóa `0644` và `0755` phù hợp ở lab này vì không có file shell script cần chạy. Khi đóng gói distribution thực, những entry cần executable bit phải được xử lý riêng và ổn định.
+**Scope of file permissions:** normalizing `0644` and `0755` works for this lab because there are no shell scripts to execute. When packaging real distributions, entries needing an execute bit must be configured separately and consistently.
 
 ### 6.4. `src/main/java/demo/Main.java`
 
@@ -381,7 +381,7 @@ public final class Main {
 }
 ```
 
-Resource được đọc từ **Java classpath**, không đọc qua đường dẫn tuyệt đối của một máy. Chương trình dùng API có trong Java 17 (mặc dù một số API cũng tồn tại ở những phiên bản Java trước).
+The resource is read from the **Java classpath**, not via a machine-specific absolute path. The program uses Java 17 APIs (though some also exist in earlier Java releases).
 
 ### 6.5. `src/main/resources/config/app.properties`
 
@@ -389,7 +389,7 @@ Resource được đọc từ **Java classpath**, không đọc qua đường d�
 mode=stable
 ```
 
-Để stdout không lẫn comment/timestamp do generator tạo, ta sử dụng **file text tĩnh**. `Main.main` đọc toàn bộ file và `.trim()`, vì vậy kết quả là `resource=mode=stable` kể cả khi file có newline ở cuối.
+To prevent stdout from picking up generator-emitted comments or timestamps, we use a **static text file**. `Main.main` reads the entire file and calls `.trim()`, so the output is `resource=mode=stable` whether or not a trailing newline is present.
 
 ### 6.6. File `payload/alpha.txt`
 
@@ -403,11 +403,11 @@ alpha
 beta
 ```
 
-Hai file giúp bài kiểm tra có ít nhất một thư mục lồng, thuận lợi để quan sát entry order và directory metadata của ZIP. File nguồn có thể được copy/touch giữa hai lần build trong bài kiểm chứng nâng cao, nhưng **không được thay bytes nội dung** nếu muốn yêu cầu output giống hệt.
+These two files ensure the test includes at least one nested directory, useful for observing entry ordering and ZIP directory metadata. Source files can be copied or `touch`ed between builds in advanced experiments, yet **their content bytes must not change** if identical outputs are expected.
 
-## 7. Chương trình Java 17 đọc ZIP/JAR và so sánh ba điều
+## 7. Java 17 Program to Read ZIP/JAR Archives and Compare Three Properties
 
-Ta không chỉ dùng hash (điều này cho biết **có khác byte hay không**) mà còn so **entry order** và **entry timestamps** để biết hai nguồn gây khác biệt thường gặp.
+We do not rely solely on hashing (which tells us **whether bytes differ**); we also compare **entry order** and **entry timestamps** to diagnose two of the most common causes of differences.
 
 ### 7.1. `src/main/java/demo/ArchiveVerifier.java`
 
@@ -464,7 +464,7 @@ public final class ArchiveVerifier {
         Snapshot a = inspect(first);
         Snapshot b = inspect(second);
 
-        // Files.mismatch == -1 nghĩa là toàn bộ bytes giống nhau.
+        // Files.mismatch == -1 means all bytes match identically.
         System.out.println(
                 "sameBytes=" + (Files.mismatch(first, second) == -1L)
         );
@@ -479,20 +479,20 @@ public final class ArchiveVerifier {
 }
 ```
 
-**Tại sao chương trình này chạy được với cả JAR và ZIP?** `java.util.zip.ZipFile` đọc được cấu trúc ZIP; JAR cũng là dạng ZIP. Hai file `.zip` và `.jar` trong lab đều có cấu trúc ZIP hợp lệ. `ArchiveVerifier` dùng **Java record** (`Snapshot`), phù hợp Java 17.
+**Why does this program work for both JAR and ZIP files?** `java.util.zip.ZipFile` reads ZIP archives, and JARs use the ZIP format. Both `.zip` and `.jar` files in the lab are valid ZIP archives. `ArchiveVerifier` uses a **Java record** (`Snapshot`), appropriate for Java 17.
 
-**Tại sao dùng `Files.mismatch` thay vì đọc toàn bộ file vào RAM?** API này so sánh hai files và trả `-1` khi bằng nhau, tránh tự nạp cả archive lớn vào hai byte arrays. Cách viết cần Java 12+; Java 17 đáp ứng.
+**Why use `Files.mismatch` instead of reading whole files into RAM?** This API compares two files and returns `-1` when identical, avoiding loading huge archives into two byte arrays. It requires Java 12+, which Java 17 satisfies.
 
-**Giới hạn của chương trình:**
+**Program limitations:**
 
-- `sameEntryOrder=true` chỉ xác nhận **danh sách tên entry theo thứ tự** giống nhau giữa hai archives. Nó không bắt buộc thứ tự là alphabetical.
-- `sameEntryTimestamps=true` chỉ xác nhận **danh sách timestamp** theo thứ tự đã duyệt giống nhau. Nếu tên files khác nhưng timestamp ngẫu nhiên trùng nhau, giá trị này có thể vẫn `true`; cần xem kết hợp với entry order và bytes.
-- `sameBytes=true` là phép kiểm tra mạnh nhất ở **hai file cụ thể**: mọi metadata, compression bytes, contents... đều khớp.
-- Chương trình không tự chứng minh hai máy có cùng JDK/Gradle/plugin versions; những đầu vào ấy cần được kiểm soát trong phép thử cross-environment.
+- `sameEntryOrder=true` only confirms **the ordered list of entry names** matches across the two archives. It does not require alphabetical ordering.
+- `sameEntryTimestamps=true` only confirms **the sequence of entry timestamps** matches in traversal order. If filenames differed yet timestamps happened to match, this could still be `true`; evaluate it alongside entry order and bytes.
+- `sameBytes=true` is the strongest check for **two specific files**: all metadata, compressed bytes, and contents match.
+- This program does not verify that two machines share the same JDK/Gradle/plugin versions; those inputs must be controlled in cross-environment tests.
 
-### 7.2. Biên dịch và chạy chương trình Java độc lập
+### 7.2. Compiling and Running the Java Program Standalone
 
-Từ root lab, dùng **JDK 17 trên PATH**:
+From the lab root using **JDK 17 on `PATH`**:
 
 ```bash
 mkdir -p manual-classes
@@ -501,7 +501,7 @@ javac --release 17 -d manual-classes \
     src/main/java/demo/ArchiveVerifier.java
 ```
 
-Có thể chạy `Main` thủ công, nhưng phải copy resource vào đúng classpath:
+You can run `Main` manually after copying its resource onto the classpath:
 
 ```bash
 mkdir -p manual-classes/config
@@ -510,16 +510,16 @@ cp src/main/resources/config/app.properties \
 java -cp manual-classes demo.Main
 ```
 
-Stdout của `Main`:
+Stdout of `Main`:
 
 ```text
 resource=mode=stable
 Hello, reproducible archive!
 ```
 
-Khi lệnh Java thuần chạy, **Gradle không tham gia**; vì vậy thao tác này xác nhận source Java/resource chạy được, nhưng không thay thế build ZIP/JAR và phép đối chiếu archive.
+When running plain Java commands, **Gradle is not involved**; this confirms Java sources and resources work, yet does not replace building the ZIP/JAR or comparing the archives.
 
-Trên Windows PowerShell, tương đương:
+On Windows PowerShell, the equivalent is:
 
 ```powershell
 New-Item -ItemType Directory -Force manual-classes/config | Out-Null
@@ -528,13 +528,13 @@ Copy-Item src/main/resources/config/app.properties manual-classes/config/app.pro
 java -cp manual-classes demo.Main
 ```
 
-## 8. Hai lần clean build: so file cùng nguồn với thời gian khác
+## 8. Two Clean Builds: Comparing Files from Identical Sources Over Time
 
-Bây giờ thực hiện phép thử chính. Thư mục `archive-snapshots/` được tạo **bên ngoài `build/`** để task `clean` không xóa những file chụp ở lần build thứ nhất.
+Now run the main experiment. `archive-snapshots/` is created **outside `build/`** so `clean` does not delete the files captured from the first build.
 
-### 8.1. Lần build thứ nhất
+### 8.1. First Build
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ```bash
 ./gradlew clean jar bundleZip
@@ -545,20 +545,20 @@ cp build/distributions/demo-bundle-1.0.0.zip \
    archive-snapshots/first.zip
 ```
 
-Gradle làm việc sau:
+Gradle performs:
 
-1. `clean` xóa output cũ trong `build/`.
-2. `compileJava` tạo class files từ `Main.java` và `ArchiveVerifier.java` bằng Java 17 toolchain.
-3. `processResources` đưa `config/app.properties` vào `build/resources/main`.
-4. `jar` đóng gói main classes/resources cùng manifest ổn định.
-5. `bundleZip` đóng gói `payload/` và main output dưới `app/`.
-6. Cấu hình `AbstractArchiveTask` kiểm soát thứ tự, timestamps và permissions của hai archives.
+1. `clean` removes old outputs in `build/`.
+2. `compileJava` compiles `Main.java` and `ArchiveVerifier.java` using the Java 17 toolchain.
+3. `processResources` copies `config/app.properties` into `build/resources/main`.
+4. `jar` packages main classes/resources with a stable manifest.
+5. `bundleZip` packages `payload/` and main outputs under `app/`.
+6. `AbstractArchiveTask` configuration controls ordering, timestamps, and permissions for both archives.
 
-**Chú ý:** tên artifact ở đây xuất phát từ `rootProject.name`, `version`, `archiveBaseName`. Nếu bạn tùy chỉnh `archiveFileName` hoặc project name, đường dẫn phải đổi theo kết quả thực tế.
+**Note:** artifact filenames here come from `rootProject.name`, `version`, and `archiveBaseName`. If you customize `archiveFileName` or the project name, adjust paths to match actual outputs.
 
-### 8.2. Lần build thứ hai
+### 8.2. Second Build
 
-Không thay source/build scripts/Java toolchain:
+Without changing sources, build scripts, or the Java toolchain:
 
 ```bash
 ./gradlew clean jar bundleZip
@@ -568,9 +568,9 @@ cp build/distributions/demo-bundle-1.0.0.zip \
    archive-snapshots/second.zip
 ```
 
-Bạn có thể thực hiện hai lần ở những thời điểm cách nhau vài phút, hoặc trên cùng máy sau một lần restart. Không cần chỉnh mtime thủ công; `clean` khiến các output classes được tạo lại và có thể có mtime filesystem mới.
+You can run the two builds several minutes apart, or on the same machine after a reboot. No manual `mtime` adjustments are needed; `clean` forces output classes to be regenerated with fresh filesystem timestamps.
 
-### 8.3. Chạy Java verifier trên hai file JAR
+### 8.3. Running the Java Verifier on Both JAR Files
 
 ```bash
 java -cp manual-classes demo.ArchiveVerifier \
@@ -578,7 +578,7 @@ java -cp manual-classes demo.ArchiveVerifier \
     archive-snapshots/second.jar
 ```
 
-Khi inputs, Gradle/JDK/plugin version và môi trường có liên quan không đổi, stdout kỳ vọng:
+When inputs, Gradle/JDK/plugin versions, and relevant environment settings are unchanged, expected stdout is:
 
 ```text
 sameBytes=true
@@ -586,7 +586,7 @@ sameEntryOrder=true
 sameEntryTimestamps=true
 ```
 
-### 8.4. Chạy Java verifier trên hai file ZIP
+### 8.4. Running the Java Verifier on Both ZIP Files
 
 ```bash
 java -cp manual-classes demo.ArchiveVerifier \
@@ -594,7 +594,7 @@ java -cp manual-classes demo.ArchiveVerifier \
     archive-snapshots/second.zip
 ```
 
-Stdout kỳ vọng **tương tự**:
+Expected stdout is **identical**:
 
 ```text
 sameBytes=true
@@ -602,11 +602,11 @@ sameEntryOrder=true
 sameEntryTimestamps=true
 ```
 
-Nếu nhận `sameBytes=false` nhưng hai trường kia `true`, điều đó chỉ có nghĩa entry names và timestamps trùng nhau; **nội dung entry, compression bytes, permissions hoặc metadata khác** vẫn có thể khác. Hãy phân tích sâu hơn bằng `jar tf`, giải nén/sơ đồ file, so binary entry và plugin/compiler versions.
+If you get `sameBytes=false` while the other two are `true`, that only indicates entry names and timestamps match; **entry contents, compressed bytes, permissions, or other metadata** still differ. Dig deeper with `jar tf`, unpack/inspect files, compare binary entries, and check plugin/compiler versions.
 
-Nếu nhận `sameEntryOrder=false`, hãy kiểm tra order reproducibility, danh sách inputs và các plugin can thiệp thứ tự. Nếu nhận `sameEntryTimestamps=false`, kiểm tra `preserveFileTimestamps` ở **task thực sự tạo file** và các entries được tạo bởi tool ngoài.
+If `sameEntryOrder=false`, check order reproducibility, input lists, and plugins altering ordering. If `sameEntryTimestamps=false`, check `preserveFileTimestamps` on **the task that actually creates the file** and any entries created by external tools.
 
-### 8.5. Lệnh tương đương trên Windows PowerShell
+### 8.5. Equivalent Commands on Windows PowerShell
 
 ```powershell
 .\gradlew.bat clean jar bundleZip
@@ -622,11 +622,11 @@ java -cp manual-classes demo.ArchiveVerifier archive-snapshots/first.jar archive
 java -cp manual-classes demo.ArchiveVerifier archive-snapshots/first.zip archive-snapshots/second.zip
 ```
 
-Trước khi chạy verifier trên Windows, bạn phải biên dịch Java như ở mục 7.2; file `manual-classes/demo/ArchiveVerifier.class` không tự xuất hiện từ một task Gradle vì chúng ta đang chạy `java -cp manual-classes` thủ công. Bạn cũng có thể chạy chương trình từ `build/classes/java/main` sau Gradle `classes`, nhưng cách dùng `manual-classes` làm phép kiểm tra độc lập minh bạch.
+Before running the verifier on Windows, compile the Java classes as in section 7.2; `manual-classes/demo/ArchiveVerifier.class` is not generated by a Gradle task because we invoke `java -cp manual-classes` manually. You could also run from `build/classes/java/main` after Gradle `classes`, though `manual-classes` keeps the standalone check transparent.
 
-### 8.6. Dùng checksum OS để đối chiếu bổ sung
+### 8.6. Additional Verification with OS Checksums
 
-Linux/macOS khi có `sha256sum`:
+Linux/macOS with `sha256sum`:
 
 ```bash
 sha256sum archive-snapshots/first.jar
@@ -635,7 +635,7 @@ sha256sum archive-snapshots/first.zip
 sha256sum archive-snapshots/second.zip
 ```
 
-macOS có thể có `shasum -a 256` thay cho `sha256sum`. Trong PowerShell:
+macOS may provide `shasum -a 256` instead of `sha256sum`. In PowerShell:
 
 ```powershell
 Get-FileHash archive-snapshots/first.jar -Algorithm SHA256
@@ -644,11 +644,11 @@ Get-FileHash archive-snapshots/first.zip -Algorithm SHA256
 Get-FileHash archive-snapshots/second.zip -Algorithm SHA256
 ```
 
-**Không bịa một giá trị SHA-256 cố định.** Hash thực tế phụ thuộc toàn bộ file: JDK/Gradle/OS/plugin versions và cấu hình cụ thể. Điều cần đối chiếu ở lab là **hash của first.jar bằng hash của second.jar**, tương tự cặp ZIP, trong điều kiện đã kiểm soát.
+**Never fabricate a fixed SHA-256 value.** Real hashes depend on every byte: JDK, Gradle, OS, plugin versions, and exact configuration. What the lab checks is that **`first.jar`'s hash equals `second.jar`'s hash**, and likewise for the ZIP pair, under controlled conditions.
 
-## 9. Kotlin DSL tương đương cho lab
+## 9. Equivalent Kotlin DSL for the Lab
 
-Nếu dùng Kotlin DSL, thay `settings.gradle` bằng `settings.gradle.kts`, và `build.gradle` bằng `build.gradle.kts`. Java sources và payload/resources giữ nguyên.
+For Kotlin DSL, replace `settings.gradle` with `settings.gradle.kts`, and `build.gradle` with `build.gradle.kts`. Java sources, payload, and resources remain unchanged.
 
 **`settings.gradle.kts`:**
 
@@ -721,20 +721,20 @@ tasks.register<Zip>("bundleZip") {
 }
 ```
 
-Điểm cần nắm:
+Key takeaways:
 
-- Kotlin DSL dùng `tasks.withType<AbstractArchiveTask>().configureEach { ... }`.
-- Boolean properties thường có `isPreserveFileTimestamps`, `isReproducibleFileOrder`.
-- Các file/archive destinations có Provider/Property, dùng `.set(...)`.
-- `sourceSets.main.get().output` lấy `SourceSetOutput` theo accessor của Java plugin.
-- Manifest attributes ở Kotlin là các pairs `"key" to "value"`.
-- `filePermissions { unix("644") }` và `dirPermissions { unix("755") }` áp dụng chính sách permission ổn định cho mọi archives.
+- Kotlin DSL uses `tasks.withType<AbstractArchiveTask>().configureEach { ... }`.
+- Boolean properties use `isPreserveFileTimestamps` and `isReproducibleFileOrder`.
+- File/archive destinations are Providers/Properties, using `.set(...)`.
+- `sourceSets.main.get().output` retrieves `SourceSetOutput` via the Java plugin accessor.
+- Manifest attributes in Kotlin use `"key" to "value"` pairs.
+- `filePermissions { unix("644") }` and `dirPermissions { unix("755") }` apply a stable permission policy across all archives.
 
-Với cùng Gradle 8.10.2, Java 17 và cấu trúc đầu vào, **kết quả đối chiếu first/second** vẫn kỳ vọng ba dòng `true` cho từng cặp archive. Nếu đổi đồng thời DSL và Gradle version rồi so hash xuyên hai môi trường, đó **không còn là phép thử cùng điều kiện**; cần xét metadata và toolchain.
+With the same Gradle 8.10.2, Java 17, and input tree, **comparing first and second builds** still expects three `true` lines for each archive pair. Changing both DSL and Gradle version at once while comparing hashes across environments is **no longer an apples-to-apples test**; account for metadata and toolchains.
 
-## 10. Kiểm tra thứ tự entry, không chỉ tên tệp hiện diện
+## 10. Inspecting Entry Order, Not Just Entry Presence
 
-Dùng:
+Run:
 
 ```bash
 jar tf archive-snapshots/first.jar
@@ -743,9 +743,9 @@ jar tf archive-snapshots/first.zip
 jar tf archive-snapshots/second.zip
 ```
 
-`jar tf` liệt kê các entry được lưu trong archive. Không nên hard-code một danh sách đầy đủ cho mọi Gradle version vì JAR có thể có manifest/directories; lab còn chứa `ArchiveVerifier.class` và nested record `ArchiveVerifier$Snapshot.class` nếu compiler tạo class tương ứng.
+`jar tf` lists entries stored in the archive. Do not hardcode an exhaustive list across Gradle versions because JARs may differ in manifest/directory entries; the lab also includes `ArchiveVerifier.class` and the nested record `ArchiveVerifier$Snapshot.class` if emitted by the compiler.
 
-Một số entry có ý nghĩa cần tìm:
+Key entries to look for:
 
 ```text
 META-INF/MANIFEST.MF
@@ -754,9 +754,9 @@ demo/ArchiveVerifier.class
 config/app.properties
 ```
 
-Đây là **các entry kỳ vọng của JAR**, không phải stdout đầy đủ và không cố khẳng định chúng xuất hiện đúng theo thứ tự viết ở trên.
+These are **expected JAR entries**, not complete stdout, and not an assertion that they must appear in that exact written sequence.
 
-Với ZIP:
+For the ZIP:
 
 ```text
 payload/alpha.txt
@@ -765,49 +765,49 @@ app/demo/Main.class
 app/config/app.properties
 ```
 
-Đây là những đường dẫn ZIP kỳ vọng, không phải thứ tự tuyệt đối cần copy. Điều cần chứng minh là **hai lần build liệt kê cùng danh sách theo cùng trình tự**.
+These are expected ZIP paths, not a fixed absolute sequence to hardcode. What must be verified is that **both builds list the same entries in the exact same order**.
 
-Một ZIP có thể bao gồm directory entries `payload/`, `app/`, `app/demo/` tùy CopySpec/writer; đừng cho rằng việc có hoặc không directory entries là lỗi. Nhưng nếu hai lần build cùng input mà directory entry set thay đổi, checksum sẽ khác và cần điều tra nguồn thêm/xóa directory.
+A ZIP may include directory entries `payload/`, `app/`, `app/demo/` depending on `CopySpec`/writer; do not treat the presence or absence of directory entries as an error. However, if two builds with identical inputs emit different directory entry sets, checksums will differ and you must investigate where directories are added or dropped.
 
-### Vì sao `sort filenames` không phải là tất cả?
+### Why `sort filenames` Is Not Everything
 
-Một file JAR có manifest được plugin tạo, có thể ghi manifest trước rồi đến classes/resources; Zip task có nhiều CopySpecs với thứ tự đã được đăng ký. `reproducibleFileOrder` **không hứa mọi entry đứng theo sort toàn cục ký tự**; nó hứa cách duyệt file từ directories độc lập với filesystem order. Đừng viết một test kiểm tra `entries.equals(entries.sorted())` làm điều kiện bắt buộc nếu build không có hợp đồng đó.
+A JAR includes a plugin-generated manifest that may be written first followed by classes/resources; a `Zip` task may define multiple `CopySpec` blocks in registered order. `reproducibleFileOrder` **does not promise every entry is globally sorted lexicographically**; it promises directory traversal is independent of filesystem order. Never write a test asserting `entries.equals(entries.sorted())` unless your build enforces that contract explicitly.
 
-**Thứ tự có thể dự đoán được** là điều cần, không nhất thiết phải là **một kiểu sort do bạn tự đặt ra**.
+**Predictable order** is what matters, not necessarily **an arbitrary sort order you imposed**.
 
-## 11. Timestamp bên trong archive và timestamp bên ngoài archive
+## 11. Timestamps Inside the Archive vs. Timestamps Outside the Archive
 
-Hãy phân biệt ba tầng:
+Distinguish three layers:
 
-1. **mtime của file nguồn**: khi `src/main/resources/config/app.properties` hoặc `build/classes/java/main/demo/Main.class` được tạo/sửa trên filesystem.
-2. **timestamp của entry trong JAR/ZIP**: metadata được archive writer ghi vào ZIP central directory/local records theo format.
-3. **mtime của file JAR/ZIP bên ngoài**: lúc OS tạo hoặc sửa `build/libs/....jar`.
+1. **Source file `mtime`:** when `src/main/resources/config/app.properties` or `build/classes/java/main/demo/Main.class` is created/modified on the filesystem.
+2. **Entry timestamp inside the JAR/ZIP:** metadata written by the archive writer into ZIP central directory / local file headers per format rules.
+3. **External JAR/ZIP file `mtime`:** when the OS creates or updates `build/libs/....jar`.
 
-`preserveFileTimestamps=false` tác động trực tiếp lên **tầng 2**; nó không xóa mtime ở tầng 1 hoặc 3.
+`preserveFileTimestamps=false` directly controls **layer 2**; it does not alter `mtime` at layer 1 or layer 3.
 
-Trong lab, sau khi chạy:
+In the lab, after running:
 
 ```bash
 ./gradlew clean jar
 ```
 
-file `build/libs/reproducible-archive-lab-1.0.0.jar` sẽ có mtime mới trên filesystem. Điều đó **không làm** `sameBytes` phải `false`, vì mtime **bên ngoài JAR** không được lưu thành một entry trong chính file JAR.
+`build/libs/reproducible-archive-lab-1.0.0.jar` gets a fresh `mtime` on the filesystem. That **does not force** `sameBytes` to be `false`, because the **external `mtime` of the JAR** is not stored as an entry inside the JAR itself.
 
-### ZIP time resolution và giá trị chuẩn hóa
+### ZIP Time Resolution and Normalized Values
 
-ZIP có cách biểu diễn timestamp với độ phân giải/giới hạn riêng; không thể tùy ý lưu mọi mốc thời gian và mọi timezone giống nhau. TAR cũng có quy tắc khác.
+ZIP represents timestamps with its own resolution and bounds; it cannot store arbitrary instants or timezones identically. TAR has different rules as well.
 
-Trong Gradle hiện đại, timestamp chuẩn hóa cho mỗi định dạng có thể khác nhau. **Đừng viết test bắt buộc tất cả JAR entry phải có `1970-01-01T00:00:00Z`**. Tài liệu Gradle hiện hành nêu giới hạn tối thiểu của timestamp ZIP là **1980-02-01 00:00**, còn TAR là **1970-01-02T00:00:00Z** khi dùng cơ chế `reproducibleFileTimestamp` mới; cũng có các khác biệt về độ phân giải theo archive format.
+In modern Gradle, normalized timestamps per format can differ. **Never write a test asserting every JAR entry must equal `1970-01-01T00:00:00Z`**. Current Gradle documentation cites a minimum ZIP timestamp of **1980-02-01 00:00**, and TAR **1970-01-02T00:00:00Z** when using the new `reproducibleFileTimestamp` mechanism; there are also resolution differences by archive format.
 
-**Test an toàn nhất ở bài này**: so timestamp cùng vị trí entry của **hai lần build** từ cùng đầu vào và cùng công cụ, thay vì hard-code một con số timestamp của ZIP reader. Một số CLI `unzip -l` hiển thị thời gian theo múi giờ, nên chỉ nhìn text hiển thị có thể gây hiểu nhầm.
+**The safest test in this lesson**: compare timestamps at matching entry positions across **two builds** from identical inputs and tools, rather than hardcoding a ZIP reader's numeric timestamp. Some `unzip -l` CLIs display timestamps in the local timezone, so eyeballing formatted text can mislead.
 
-## 12. Tùy chọn timestamp do bạn chọn ở Gradle mới
+## 12. Choosing Your Own Timestamp in Newer Gradle
 
-Ngoài việc dùng timestamp chuẩn hóa mặc định, các phiên bản Gradle mới có API **`reproducibleFileTimestamp`** cho `AbstractArchiveTask`. Theo API Gradle, property này xuất hiện **từ Gradle 9.7.0**, có trạng thái **incubating** khi được tài liệu hóa.
+Beyond default normalized timestamps, recent Gradle versions offer **`reproducibleFileTimestamp`** on `AbstractArchiveTask`. Per Gradle API docs, this property arrived **in Gradle 9.7.0** with **incubating** status when documented.
 
-Nó cho phép chọn một mốc **có ý nghĩa nhưng ổn định**, ví dụ timestamp lấy từ `SOURCE_DATE_EPOCH` của release, thay vì timestamp cố định mặc định.
+It lets you choose a **meaningful yet stable** timestamp—for example, from `SOURCE_DATE_EPOCH` for a release—instead of the default constant timestamp.
 
-**Đây là snippet chỉ dành cho Gradle 9.7+; không thêm vào lab Gradle 8.10.2**:
+**This snippet is for Gradle 9.7+ only; do not add it to the Gradle 8.10.2 lab**:
 
 ```groovy
 tasks.withType(AbstractArchiveTask).configureEach {
@@ -821,7 +821,7 @@ tasks.withType(AbstractArchiveTask).configureEach {
 }
 ```
 
-Kotlin DSL tương đương, cũng chỉ trên API phiên bản hỗ trợ:
+Equivalent Kotlin DSL, also only on supporting versions:
 
 ```kotlin
 import java.time.Instant
@@ -838,53 +838,53 @@ tasks.withType<AbstractArchiveTask>().configureEach {
 }
 ```
 
-**Vì sao cần chuyển đổi?** `SOURCE_DATE_EPOCH` phổ biến biểu diễn **giây từ Unix epoch**, còn Gradle property nhận **mili giây**. `Instant.ofEpochSecond(...).toEpochMilli()` thực hiện phép chuyển đúng đơn vị.
+**Why convert units?** `SOURCE_DATE_EPOCH` conventionally holds **seconds since the Unix epoch**, whereas the Gradle property expects **milliseconds**. `Instant.ofEpochSecond(...).toEpochMilli()` performs the exact unit conversion.
 
-Điều kiện quan trọng:
+Important conditions:
 
-- `preserveFileTimestamps` phải là **`false`** khi thiết lập custom reproducible timestamp; nếu không, Gradle có thể fail.
-- `SOURCE_DATE_EPOCH` cần được đặt bởi pipeline/release policy và ổn định với cùng source revision.
-- API này **không có trong Gradle 8.10.2**; không copy vào build cũ rồi kết luận Gradle không hỗ trợ reproducible archive.
-- Mốc thời gian có thể bị ràng buộc bởi archive format: ZIP có min/max và độ phân giải riêng; TAR cũng vậy.
-- Không đọc thời gian hiện tại để gán cho `SOURCE_DATE_EPOCH` mỗi lần build; như thế bạn chỉ chuyển nondeterminism từ filesystem mtime sang một biến environment mới.
+- `preserveFileTimestamps` must be **`false`** when setting a custom reproducible timestamp; otherwise Gradle may fail.
+- `SOURCE_DATE_EPOCH` must be supplied by pipeline/release policy and stay constant for a given source revision.
+- This API **does not exist in Gradle 8.10.2**; do not paste it into older builds and conclude Gradle lacks reproducible archive support.
+- Timestamps may still be constrained by archive format: ZIP has its own min/max bounds and resolution, as does TAR.
+- Never assign the current wall-clock time to `SOURCE_DATE_EPOCH` on every build; doing so merely shifts nondeterminism from filesystem `mtime` into an environment variable.
 
-### Khi nào nên dùng `SOURCE_DATE_EPOCH`?
+### When Should You Use `SOURCE_DATE_EPOCH`?
 
-Có thể hữu ích khi muốn archive entries mang **một thời điểm release hoặc commit đã xác định**, phục vụ provenance/auditing. Nhưng nếu mục tiêu chỉ là **hai build có cùng bytes**, dùng timestamp chuẩn hóa mặc định thường đơn giản và ít rủi ro hơn.
+It is useful when archive entries should carry **a deterministic release or commit timestamp** for provenance and auditing. However, if the goal is strictly **two builds producing identical bytes**, the default normalized timestamp is simpler and less error-prone.
 
-Một điểm cần kiểm chứng: ngay cả khi bạn đặt timestamp này cho Gradle archive, **các file content do task khác sinh ra** có thể vẫn chứa timestamp, như `BuildInfo.java` với `Instant.now()`. Property chỉ kiểm soát **metadata của archive entries**, không chỉnh nội dung những file đó.
+One detail to verify: even if you set this timestamp on Gradle archives, **file contents generated by other tasks** may still embed timestamps, such as `BuildInfo.java` using `Instant.now()`. The property controls only **archive entry metadata**, not the contents of those files.
 
-## 13. Generated files: nguồn phổ biến khiến hash vẫn khác
+## 13. Generated Files: A Common Reason Hashes Still Differ
 
-Giả sử một task tạo file `build/generated/build-info.properties`:
+Suppose a task creates `build/generated/build-info.properties`:
 
 ```properties
 build.time=2026-11-09T09:00:00Z
 ```
 
-Nếu mỗi build ghi thời gian chạy thật, file nội dung sẽ đổi. Khi archive copy file đó vào JAR:
+If every build writes the real execution time, the file contents change. When an archive copies that file into the JAR:
 
-- `preserveFileTimestamps=false` chỉ chuẩn hóa **mtime entry**.
-- `reproducibleFileOrder=true` chỉ chuẩn hóa **thứ tự entry**.
-- Nhưng nội dung `build.time=...` khác, nên **archive bytes vẫn khác**.
+- `preserveFileTimestamps=false` only normalizes **entry `mtime`**.
+- `reproducibleFileOrder=true` only normalizes **entry order**.
+- Because `build.time=...` contents differ, **archive bytes still differ**.
 
-Không sửa bằng cách gọi `tasks.jar { ... }` để bỏ qua metadata không mong muốn mà không xem file thực tế. Hãy đặt policy:
+Do not try to hack around this in `tasks.jar { ... }` by dropping metadata blindly without checking actual files. Set a clear policy:
 
-1. Những file mô tả build phải chỉ phụ thuộc **đầu vào ổn định** như version đã chọn, commit hash hoặc `SOURCE_DATE_EPOCH` có provenance rõ.
-2. Nếu không cần timestamp trong artifact, **đừng tạo nó**.
-3. Nếu cần timestamp để audit runtime, cân nhắc giữ nó **ngoài artifact**, ví dụ trong release manifest/SBOM/provenance riêng, hoặc chấp nhận artifact không tái lập theo chính sách đã ghi.
-4. Các task generator cần **inputs/outputs** đúng, tránh đọc đồng hồ, random seed hoặc network mà không được kiểm soát.
-5. Không build từ thư mục chứa file ngoài version control mà mỗi máy có nội dung khác nhau.
+1. Build-descriptor files must depend solely on **stable inputs** like the release version, commit hash, or a provenance-backed `SOURCE_DATE_EPOCH`.
+2. If a timestamp is not needed inside the artifact, **do not generate it**.
+3. If runtime auditing needs a timestamp, keep it **outside the artifact**—such as in a separate release manifest/SBOM/provenance record—or explicitly document the artifact as non-reproducible.
+4. Generator tasks need accurate **inputs/outputs** and must avoid reading clocks, random seeds, or uncontrolled network state.
+5. Never build from a workspace containing untracked machine-specific files.
 
-### Tình huống `java.util.Properties.store()`
+### The `java.util.Properties.store()` Case
 
-Java `Properties.store(OutputStream, comments)` có thể thêm một dòng comment chứa thời gian, khiến file khác byte qua các lần chạy dù các cặp key/value giống nhau. Nếu đó là file input của archive, hai flags không thể sửa được.
+Java's `Properties.store(OutputStream, comments)` writes a comment line containing the current timestamp, making outputs differ byte-for-byte across runs even with identical key/value pairs. When such a file feeds an archive, the two archive flags cannot fix it.
 
-Gradle có task **`WriteProperties`** với cơ chế tạo output tái lập hơn (không thêm timestamp comment và sắp xếp properties theo quy tắc của task). Nếu cần tạo properties trong build, dùng API/typed task phù hợp và xác nhận byte output của producer trước khi so JAR.
+Gradle provides the **`WriteProperties`** task, which produces more reproducible output (omitting the timestamp comment and sorting properties deterministically). When generating properties during a build, use that API/typed task and verify the producer's byte output before comparing JARs.
 
-## 14. Manifest: nội dung nhỏ nhưng ảnh hưởng toàn bộ JAR
+## 14. The Manifest: Small Content That Affects the Whole JAR
 
-JAR thường chứa `META-INF/MANIFEST.MF`. Một manifest có thể có các thuộc tính:
+A JAR normally contains `META-INF/MANIFEST.MF`. A manifest may contain attributes such as:
 
 ```text
 Manifest-Version: 1.0
@@ -892,9 +892,9 @@ Implementation-Title: Reproducible Archive Lab
 Implementation-Version: 1.0.0
 ```
 
-Đây là **ví dụ nội dung**, không phải cam kết exact byte order/line wrapping của manifest ở mọi phiên bản tool.
+This is **illustrative content**, not a guarantee of exact byte ordering or line wrapping across all tool versions.
 
-Nếu bạn thêm:
+If you add:
 
 ```groovy
 tasks.named('jar', Jar) {
@@ -904,9 +904,9 @@ tasks.named('jar', Jar) {
 }
 ```
 
-đây là **anti-pattern cố ý**: build time thay đổi từng lần. Dù entry timestamp của `META-INF/MANIFEST.MF` đã fixed, **bytes bên trong manifest** vẫn khác và kéo hash JAR khác.
+this is an **intentional anti-pattern**: build time changes on every run. Even though the `META-INF/MANIFEST.MF` entry timestamp is fixed, **the bytes inside the manifest** change and alter the JAR hash.
 
-Mẫu hợp lý hơn:
+A better pattern:
 
 ```groovy
 tasks.named('jar', Jar) {
@@ -918,22 +918,22 @@ tasks.named('jar', Jar) {
 }
 ```
 
-Mảnh này chỉ tái lập nếu `project.version` cũng là input ổn định, ví dụ version release được version control/CI cấp nhất quán. Nếu `project.version` lấy từ `-Pversion=` hoặc môi trường và mỗi lần một giá trị, artifact có lý do thực sự để khác.
+This remains reproducible only if `project.version` is also a stable input—for instance, supplied consistently from version control or CI. If `project.version` comes from `-Pversion=` or environment variables and varies per run, the artifact has a genuine reason to differ.
 
-### Các metadata cần chú ý
+### Metadata to Watch Out For
 
-- `Created-By`, `Build-Jdk`, `Build-User` nếu plugin tự thêm theo môi trường.
-- File `git.properties` do plugin ngoài sinh.
-- Build number/time trong manifest.
-- SBOM/provenance được nhúng vào archive.
-- Generated source file có chú thích timestamp.
-- Services registration files (`META-INF/services`) được ghép với thứ tự không xác định.
+- `Created-By`, `Build-Jdk`, `Build-User` if added by plugins from environment state.
+- `git.properties` files generated by external plugins.
+- Build numbers or timestamps inside the manifest.
+- Embedded SBOMs or provenance inside the archive.
+- Generated source files containing timestamped comments.
+- Service registration files (`META-INF/services`) merged in nondeterministic order.
 
-**Không mặc định mọi plugin thêm những trường trên.** Hãy mở JAR/manifest thực tế, kiểm tra byte content và plugin documentation trước khi kết luận nguyên nhân.
+**Do not assume every plugin injects these fields.** Open the real JAR/manifest, inspect actual byte contents, and check plugin documentation before concluding the cause.
 
-## 15. Thư mục, trùng tên và thứ tự của CopySpec
+## 15. Directories, Duplicates, and `CopySpec` Ordering
 
-Archive tasks kế thừa các mô hình **CopySpec**:
+Archive tasks implement **`CopySpec`**:
 
 ```groovy
 tasks.register('assetsZip', Zip) {
@@ -952,17 +952,17 @@ tasks.register('assetsZip', Zip) {
 }
 ```
 
-Đây là snippet chỉ dùng được khi các thư mục nguồn tồn tại. Thứ tự khai báo các CopySpecs là một phần của build definition. **Cố định thứ tự duyệt tệp** không đồng nghĩa Gradle tự quyết định thứ tự giữa hai CopySpecs theo tên path một cách độc lập với script; bản thân cấu hình script cũng phải ổn định.
+This snippet works only when the source directories exist. The declaration order of `CopySpec` blocks is part of the build definition. **Fixing file traversal order** does not mean Gradle ignores script order and sorts across two `CopySpec`s by path; the build script configuration itself must remain deterministic.
 
-### Trùng entry name
+### Entry Name Collisions
 
-Giả sử bạn thêm từ hai nguồn khác nhau cùng entry `config/app.properties`. Có thể sinh ra duplicate ZIP entries hoặc lỗi tùy `duplicatesStrategy` và Gradle/plugin defaults. Điều này gây rắc rối:
+Suppose two sources contribute the same entry `config/app.properties`. Depending on `duplicatesStrategy` and Gradle/plugin defaults, this can create duplicate ZIP entries or fail. That causes problems:
 
-- Một số ZIP/JAR readers có thể chọn bản entry đầu tiên.
-- Reader khác có thể chọn bản sau.
-- So hash có thể vẫn bằng nhau dù archive chứa duplicate không mong muốn, khiến behavior runtime sai.
+- Some ZIP/JAR readers pick the first entry.
+- Others pick the later entry.
+- Two builds might even match hashes while holding unintended duplicates that break runtime behavior.
 
-Nếu bạn **không chủ đích cho duplicate**, nên cấu hình rõ:
+If duplicates are **not intentional**, configure explicitly:
 
 ```groovy
 import org.gradle.api.file.DuplicatesStrategy
@@ -972,19 +972,19 @@ tasks.named('assetsZip', Zip) {
 }
 ```
 
-Đây là **snippet bổ sung** cho task `assetsZip` ở trên. Nó yêu cầu fail khi gặp duplicate path, giúp phát hiện packaging lỗi sớm. Không dùng `EXCLUDE` để âm thầm che hai file khác nội dung trùng tên nếu không hiểu thứ tự chọn file.
+This is a **supplementary snippet** for `assetsZip` above. It fails on duplicate paths, catching packaging bugs early. Never use `EXCLUDE` to silently mask two distinct files sharing a name without understanding selection order.
 
-**Không dùng `reproducibleFileOrder` để “sửa” duplicate content**, vì flag chỉ quyết định thứ tự, không chọn nội dung đúng.
+**Do not use `reproducibleFileOrder` to "fix" duplicate contents**, because the flag controls traversal order rather than picking the right file.
 
-### Empty directories
+### Empty Directories
 
-Một số archive writer lưu directory entries; cấu hình `includeEmptyDirs`/CopySpec có thể ảnh hưởng việc tạo các entries rỗng. Nếu source tree có thư mục rỗng khác nhau ở hai môi trường (một máy có file bị ẩn/untracked), ZIP bytes có thể khác dù files có nội dung giống.
+Some archive writers emit directory entries; `includeEmptyDirs` and `CopySpec` settings affect empty directory handling. If a source tree contains differing empty directories across environments (such as hidden/untracked folders on one machine), ZIP bytes can differ even when file contents match.
 
-Với release artifact, chọn rõ policy có cần empty dirs không; tránh vô tình đóng gói `.DS_Store`, `Thumbs.db`, file tạm editor hoặc output của lần build trước.
+For release artifacts, define an explicit policy for empty directories and avoid accidentally bundling `.DS_Store`, `Thumbs.db`, editor temp files, or outputs from previous builds.
 
-### Tránh đóng gói `build/` ngược vào chính ZIP
+### Avoid Packaging `build/` Back into the ZIP Itself
 
-Đoạn sau nguy hiểm:
+The following is dangerous:
 
 ```groovy
 tasks.register('badZip', Zip) {
@@ -993,25 +993,25 @@ tasks.register('badZip', Zip) {
 }
 ```
 
-Nó có thể bao gồm cả `build/`, output cũ, archive đang tạo, `.gradle`, IDE config hoặc secrets tùy thư mục. Điều đó làm inputs phình to, nondeterministic và có thể tự tham chiếu. **Chỉ định những thư mục/Provider thực sự là đầu vào**, như `from('payload')` hoặc `sourceSets.main.output`.
+It can pull in `build/`, stale outputs, the archive currently being written, `.gradle`, IDE configs, or secrets. Inputs bloat, turn nondeterministic, and can self-reference. **Specify only actual input directories or Providers**, such as `from('payload')` or `sourceSets.main.output`.
 
-## 16. Ổn định filenames, encoding và line endings
+## 16. Stabilizing Filenames, Encoding, and Line Endings
 
-Reproducible file order chưa đủ nếu **tên file** hoặc **nội dung text** thay đổi theo hệ điều hành.
+Reproducible file order is not enough if **filenames** or **text contents** vary across operating systems.
 
-### File name encoding
+### Filename Encoding
 
-Một ZIP/JAR có thể chứa entry tên Unicode. Khi nhiều tool/platform xử lý tên tệp không thống nhất encoding, archive bytes có thể khác. Giữ tên path rõ ràng, tránh phụ thuộc default charset của OS khi plugin tự ghi ZIP. Gradle có các API như `metadataCharset` trên ZIP-related tasks cho những trường hợp cần kiểm soát encoding tên tệp.
+A ZIP/JAR can hold Unicode entry names. When platforms or tools handle filename encoding differently, archive bytes can diverge. Keep paths clean and avoid relying on OS default charsets when plugins write ZIPs. Gradle exposes `metadataCharset` on ZIP-based tasks for cases requiring explicit filename encoding control.
 
-Không dùng một tên file chứa dấu tiếng Việt làm test cross-platform đầu tiên nếu môi trường có filesystem normalization khác nhau; bắt đầu bằng fixture ASCII, sau đó mới kiểm thử Unicode như một yêu cầu riêng.
+Do not use filenames with Vietnamese diacritics as your first cross-platform reproducibility test when filesystems normalize Unicode differently; start with ASCII fixtures, then test Unicode as an explicit requirement.
 
-### Line endings
+### Line Endings
 
-File text có thể dùng `LF` hoặc `CRLF`, và Git checkout/config của nhóm có thể chuyển đổi giữa OS. Nếu `payload/alpha.txt` trên Linux có bytes `alpha\\n`, còn trên Windows có `alpha\\r\\n`, archive chắc chắn khác **content**, không phải lỗi file order/timestamp.
+Text files use either `LF` or `CRLF`, and team Git checkout settings can convert line endings per OS. If `payload/alpha.txt` has bytes `alpha\n` on Linux yet `alpha\r\n` on Windows, the archives definitely differ in **content**, not because of file ordering or timestamps.
 
-Có thể quản lý line endings bằng `.gitattributes` hoặc bước normalization có chủ đích. Nếu chỉ muốn minh họa cách sửa trong Java/Gradle, phải chỉ rõ output encoding và newline; đừng chỉnh file text khi bản thực thi không cần.
+Manage line endings via `.gitattributes` or deliberate normalization. If normalizing in Java/Gradle, specify output encoding and newlines explicitly; avoid altering text files when executables do not need it.
 
-Một ví dụ ý niệm `.gitattributes` của repository:
+Conceptual repository `.gitattributes` example:
 
 ```gitattributes
 *.java text eol=lf
@@ -1019,17 +1019,17 @@ Một ví dụ ý niệm `.gitattributes` của repository:
 *.txt text eol=lf
 ```
 
-Đây là **ví dụ chính sách**, không phải file mà bài lab bắt buộc phải tạo. Đối với một số tài nguyên binary hoặc script Windows, cần quy tắc khác phù hợp. Không đổi toàn bộ repo sang LF mà chưa kiểm tra điều kiện của các công cụ.
+This is a **policy example**, not a file required by the lab. Binary assets or Windows scripts may require different rules. Never flip an entire repository to LF without checking tool requirements.
 
-### Path separator
+### Path Separators
 
-Trong archive, tên entry thường dùng dấu `/` theo ZIP convention. Dùng Gradle File APIs/`CopySpec` thay vì tự ghép `C:\\...\\folder` thành tên entry. Nếu cần paths từ user input, validate để tránh `../` hoặc absolute path được đưa vào archive.
+Inside archives, entry names use `/` per ZIP convention. Use Gradle File APIs/`CopySpec` rather than building `C:\...\folder` strings as entry names. When paths come from user input, validate them to keep `../` or absolute paths out of the archive.
 
-## 17. JDK/compiler/toolchains là nguồn sai khác khác với timestamp
+## 17. JDK/Compiler/Toolchains as Sources of Variance Beyond Timestamps
 
-Nếu cùng `Main.java` nhưng một máy dùng `javac` của JDK 17 và máy khác dùng JDK 21, class files **có thể khác** ngay cả khi bạn cố giữ source/target compatibility. Những khác biệt có thể đến từ compiler implementation, patch release hoặc mặc định đã thay đổi.
+Given the exact same `Main.java`, if one machine compiles with JDK 17's `javac` and another compiles with JDK 21, emitted `.class` files **can still differ** even when targeting identical source/target compatibility. Differences can arise from compiler implementation changes, patch releases, or altered defaults.
 
-Lab đặt:
+The lab specifies:
 
 ```groovy
 java {
@@ -1043,176 +1043,176 @@ tasks.withType(JavaCompile).configureEach {
 }
 ```
 
-Đây là một hợp đồng:
+This forms a contract:
 
-- `java.toolchain` chọn Java compiler version theo chính sách.
-- `options.release=17` yêu cầu compiler phát ra bytecode/API target Java 17.
-- Dùng cùng JDK distribution/vendor/patch level trong phép thử **byte-for-byte cross-machine** khi cần độ tin cậy cao, không chỉ cùng major 17.
+- `java.toolchain` selects the Java compiler version per policy.
+- `options.release=17` instructs the compiler to emit Java 17 bytecode and APIs.
+- Use the exact same JDK distribution, vendor, and patch level for high-confidence **byte-for-byte cross-machine** checks, not merely the same major version 17.
 
-**Đừng nhầm Java toolchain với Gradle JVM.** Gradle daemon có thể chạy JDK khác trong phạm vi tương thích, còn JavaCompile dùng toolchain Java 17. Tuy vậy Gradle/plugins và compression implementations cũng cần được pin/kiểm thử nếu muốn hai archives giống byte trên máy khác OS.
+**Do not confuse the Java toolchain with the Gradle JVM.** The Gradle daemon can run on a different compatible JDK while `JavaCompile` uses toolchain 17. Still, Gradle, plugins, and compression implementations should also be pinned and tested if byte-identical outputs across different OSes are required.
 
-### Đừng kỳ vọng `--release 17` chuẩn hóa mọi metadata của task khác
+### Do Not Expect `--release 17` to Normalize Other Tasks' Metadata
 
-`--release` điều chỉnh JavaCompile. Nó không thay timestamp do plugin generator đưa vào resource, không sửa manifest từ một WAR plugin và không điều khiển compression library của một ZIP tool ngoài.
+`--release` governs `JavaCompile`. It does not strip timestamps inserted into resources by generator plugins, fix manifests emitted by a WAR plugin, or control compression libraries used by external ZIP tools.
 
-## 18. Compression, ZIP format và phiên bản công cụ
+## 18. Compression, ZIP Format, and Tool Versions
 
-Hai archive có thể chứa cùng các entry bytes, tên và timestamp nhưng file ZIP tổng thể vẫn khác. Vì sao?
+Two archives can contain identical entry bytes, names, and timestamps yet produce different overall ZIP files. Why?
 
-- **Compression algorithm/level** có thể khác.
-- **ZIP extra fields** hoặc ZIP64 settings có thể khác.
-- **Archive writer implementation** thay đổi giữa các phiên bản Gradle/JDK/third-party plugin.
-- **Permissions/owner/group metadata** khác.
-- **Directory entries** và flag bits khác.
-- **TAR headers** hoặc gzip wrapper metadata khác, nếu build `.tar.gz`.
+- **Compression algorithm or level** may differ.
+- **ZIP extra fields** or ZIP64 settings may differ.
+- **Archive writer implementations** evolve across Gradle, JDK, and third-party plugin versions.
+- **Permissions, owner, and group metadata** differ.
+- **Directory entries** and bit flags differ.
+- **TAR headers** or gzip wrapper metadata differ when building `.tar.gz`.
 
-Vì vậy **sameEntryOrder=true + sameEntryTimestamps=true không đủ** để chứng minh full reproducibility. `sameBytes=true` mới xác nhận hai file archive **đang so sánh** giống byte-for-byte.
+Thus, **`sameEntryOrder=true` + `sameEntryTimestamps=true` is not enough** to prove full reproducibility. Only `sameBytes=true` confirms two compared archive files match byte-for-byte.
 
 ### `ZipEntryCompression`
 
-Gradle `Zip`/`Jar` có thể cấu hình compression theo API tương ứng, chẳng hạn sử dụng DEFLATED hoặc STORED trong các trường hợp phù hợp. Hãy pin các lựa chọn compression nếu sản phẩm của bạn cần hỗ trợ nhiều công cụ giải nén và chính sách byte-level; đừng đổi compression chỉ để đuổi theo một checksum khi chưa kiểm tra nguyên nhân.
+Gradle `Zip`/`Jar` tasks allow configuring compression (e.g., `DEFLATED` or `STORED`) via their APIs where appropriate. Pin compression choices if your product relies on specific extraction tools and byte-level policies; never alter compression just to chase a checksum without diagnosing the root cause.
 
 ### Zip64
 
-`zip64` cho phép ZIP chứa file lớn hoặc rất nhiều entries vượt giới hạn ZIP cổ điển. Bật/tắt Zip64 có thể thay cách ghi headers/extra fields. Không bật Zip64 nếu không cần và consumer không hỗ trợ; cũng không coi Zip64 là cơ chế ổn định timestamp.
+`zip64` lets ZIP archives hold large files or more entries than classic ZIP limits allow. Toggling Zip64 alters how headers and extra fields are written. Do not enable Zip64 unless required and supported by consumers; nor is Zip64 a timestamp-stabilization feature.
 
-### TAR và `.tar.gz`
+### TAR and `.tar.gz`
 
-TAR lưu metadata khác ZIP: filename, mode, mtime và có thể owner/group. Nếu dùng `Tar` rồi gzip, **gzip header** cũng có thể chứa thông tin thay đổi nếu một tool ngoài tự tạo compression. Kiểm chứng cả file `.tar.gz` cuối, không chỉ TAR bên trong. Gradle `AbstractArchiveTask` flags điều chỉnh những phần thuộc trách nhiệm của Gradle; custom compression pipeline cần xem từng công đoạn.
+TAR stores different metadata from ZIP: filename, mode, `mtime`, and optionally owner/group. When gzipping a TAR, the **gzip header** can also vary if an external tool performs compression. Always verify the final `.tar.gz` file, not just the inner TAR. Gradle's `AbstractArchiveTask` flags govern what Gradle writes; custom compression pipelines require checking each stage.
 
-## 19. Thứ tự entry có ảnh hưởng runtime không?
+## 19. Does Entry Order Affect Runtime?
 
-Trong đa số JAR đơn giản, thay thứ tự các class entries không thay Java program behavior. Tuy nhiên không nên xem thứ tự entry hoàn toàn vô nghĩa:
+In most simple JARs, reordering class entries does not alter Java program behavior. Still, never assume entry order is completely irrelevant:
 
-- Một số công cụ đọc entries tuần tự và xử lý theo thứ tự xuất hiện.
-- Service loader resources hoặc duplicate paths có thể có vấn đề nếu packaging không được định nghĩa rõ.
-- JAR signing/verification cần cấu trúc metadata phù hợp.
-- ZIP consumers có thể quan tâm directory entries, entry order hoặc compression layout.
+- Some tools scan entries sequentially and act in encounter order.
+- Service loader resources or duplicate paths can misbehave if packaging is poorly defined.
+- JAR signing and verification depend on structured metadata placement.
+- ZIP consumers may care about directory entries, ordering, or compression layout.
 
-**Reproducible file order không phải API cam kết class-loading order của Java.** Nếu ứng dụng dựa vào thứ tự entries để chọn một resource “đầu tiên”, thiết kế đó mong manh; nên chọn theo tên/metadata rõ ràng.
+**Reproducible file order is not a Java class-loading order guarantee.** If an application relies on entry order to pick a "first" resource, that design is brittle; select explicitly by name or metadata instead.
 
-Khi định nghĩa một package format có consumers nhạy với order, cần **bài kiểm thử compatibility của consumer** và policy packaging cụ thể. Không tự sort lại một JAR đã được ký hoặc một ZIP phát hành bằng tool ngẫu nhiên sau khi build, vì điều đó có thể phá signature hoặc metadata xác thực.
+When targeting a package format whose consumers are order-sensitive, maintain **consumer compatibility tests** and explicit packaging rules. Never re-sort a signed JAR or released ZIP post-build with a random utility, as that can break signatures or verification metadata.
 
-## 20. Incremental build, build cache và reproducibility
+## 20. Incremental Builds, Build Cache, and Reproducibility
 
-Ba khái niệm thường bị trộn lẫn:
+Three concepts are often conflated:
 
-| Cơ chế | Mục tiêu | Có chứng minh byte reproducible không? |
+| Mechanism | Goal | Proves byte reproducibility? |
 | --- | --- | --- |
-| **UP-TO-DATE check** | Không chạy task nếu inputs/outputs khớp snapshot theo Gradle | **Không**; task có thể bị bỏ qua. |
-| **Build cache** | Tái sử dụng outputs của task cacheable khi inputs giống nhau | **Không tự chứng minh** output build sạch sẽ giống nhau. |
-| **Reproducible archive** | Giữ output archive ổn định khi inputs/build policy tương đương | Là một phần quan trọng nhưng chưa bao phủ mọi generated input. |
-| **Two clean builds + byte/hash compare** | Kiểm tra hai artifact được xây độc lập dưới điều kiện đã kiểm soát | Bằng chứng trực tiếp cho hai lần build cụ thể. |
+| **`UP-TO-DATE` check** | Skip task when inputs/outputs match Gradle snapshots | **No**; the task may simply be skipped. |
+| **Build cache** | Reuse cacheable task outputs when inputs match | **Does not prove** clean builds match each other. |
+| **Reproducible archive** | Keep archive outputs stable for equivalent inputs/policies | Crucial piece, yet does not cover every generated input. |
+| **Two clean builds + byte/hash comparison** | Verify two independently built artifacts under controlled conditions | Direct evidence for those two builds. |
 
-Nếu chỉ chạy:
+If you merely run:
 
 ```bash
 ./gradlew jar
 ./gradlew jar
 ```
 
-lần thứ hai có thể in `UP-TO-DATE`: Gradle không xây lại archive nên bạn đang so **cùng file**, chứ không thử một lần tái tạo độc lập.
+the second run reports `UP-TO-DATE`: Gradle did not rebuild the archive, so you are comparing **the exact same file**, not testing independent reproduction.
 
-Bài lab dùng `clean` giữa hai lần để buộc tạo lại outputs. Khi nghi build cache vẫn phục hồi artifact, có thể chạy một lần điều tra:
+This lab uses `clean` between runs to force output recreation. If you suspect the build cache is restoring outputs, investigate with:
 
 ```bash
 ./gradlew clean jar bundleZip --no-build-cache --console=plain
 ```
 
-Cần nhớ `--no-build-cache` **không tắt mọi cơ chế cache** (ví dụ dependency cache, configuration cache), và `clean` không sửa một nguồn nondeterminism thực sự. Dùng chúng để **kiểm tra**, không biến mọi build developer thành clean build tốn thời gian.
+Keep in mind `--no-build-cache` **does not disable every cache** (such as the dependency cache or configuration cache), and `clean` does not cure an actual source of nondeterminism. Use them for **verification**, not to turn every developer build into a slow clean build.
 
-### Khi nào dùng `--rerun-tasks`?
+### When to Use `--rerun-tasks`
 
 ```bash
 ./gradlew jar bundleZip --rerun-tasks
 ```
 
-`--rerun-tasks` yêu cầu chạy lại actions thay vì dùng kết quả up-to-date bình thường, hữu ích khi điều tra. Nhưng hai lần clean build với snapshots riêng thường trực quan hơn để minh họa reproducibility.
+`--rerun-tasks` forces task actions to re-execute instead of reusing up-to-date outputs, which helps during investigation. Still, two clean builds saved to separate snapshot files are clearer for demonstrating reproducibility.
 
-**Lưu ý:** không nên tạo task Gradle tự gọi `gradle clean jar` bằng Exec bên trong cùng build một cách tùy tiện: có thể gây nested builds, deadlock hoặc xóa output mà task graph khác cần. Việc chụp hai artifacts trong lab được thực hiện **ngoài** một invocation, minh bạch hơn.
+**Note:** never register a Gradle task that spawns `gradle clean jar` via `Exec` inside the same build arbitrarily: that risks nested builds, deadlocks, or deleting outputs needed by other tasks in the graph. Capturing two snapshots **externally** across separate invocations in the lab is much cleaner.
 
-## 21. Chẩn đoán khi hai JAR khác checksum
+## 21. Diagnosing Why Two JARs Have Different Checksums
 
-Đừng mở đầu bằng cách xóa sạch `~/.gradle`. Hãy so theo **tầng**:
+Never start by wiping `~/.gradle`. Compare **layer by layer**:
 
 ```mermaid
 flowchart TD
     A["Two clean builds / same commit?"] --> B{"Hashes equal?"}
-    B -- "Yes" --> C["Archive reproducible trong phép thử"]
-    B -- "No" --> D["So entry names/order"]
-    D --> E["So entry timestamps"]
-    E --> F["So permissions/metadata"]
-    F --> G["So nội dung entries, manifest, generated resources"]
-    G --> H["So Gradle/JDK/plugin/compression, OS, locale"]
-    H --> I["Sửa nguồn nondeterminism; chạy lại clean builds"]
+    B -- "Yes" --> C["Archive reproducible in this test"]
+    B -- "No" --> D["Compare entry names/order"]
+    D --> E["Compare entry timestamps"]
+    E --> F["Compare permissions/metadata"]
+    F --> G["Compare entry contents, manifest, generated resources"]
+    G --> H["Compare Gradle/JDK/plugin/compression, OS, locale"]
+    H --> I["Fix nondeterminism source; rerun clean builds"]
 ```
 
-Quy trình thực tế:
+Practical workflow:
 
-1. **Cùng Git commit?** Xác nhận `settings.gradle`, build scripts, plugin versions, source files và resources không khác.
-2. **Cùng Wrapper?** Chạy `./gradlew --version`, so `gradle-wrapper.properties`.
-3. **Cùng Java toolchain?** Chạy `./gradlew javaToolchains` và xem JDK được JavaCompile sử dụng.
-4. **Cùng source lists?** Loại trừ untracked files, OS hidden files, generated outputs cũ và folder được `from('.')` quá rộng.
-5. **Order có khác?** Chạy `jar tf` hoặc chương trình `ArchiveVerifier`.
-6. **Timestamps có khác?** Xem flags ở task thực sự tạo archive; đừng chỉ xem một block chưa được apply.
-7. **Nội dung có khác?** Giải nén vào hai thư mục tạm rồi hash các entries, hoặc dùng công cụ diff ZIP an toàn.
-8. **Manifest có gì động?** Tìm build time, username, hostname, commit date không được chuẩn hóa.
-9. **Generated files có thời gian/random/network?** Sửa producer task trước khi sửa archive.
-10. **Permissions/compression/Zip64 có khác?** Xem archive metadata và bản Gradle/plugin.
-11. **Có JAR signing, shading hoặc post-processing?** Xem giai đoạn nào thật sự làm bytes khác.
-12. **Sau sửa:** chạy hai clean builds mới, so byte/hash và lưu kết quả.
+1. **Same Git commit?** Confirm `settings.gradle`, build scripts, plugin versions, source files, and resources match.
+2. **Same Wrapper?** Run `./gradlew --version` and compare `gradle-wrapper.properties`.
+3. **Same Java toolchain?** Run `./gradlew javaToolchains` and check which JDK `JavaCompile` uses.
+4. **Same source list?** Rule out untracked files, OS hidden files, stale generated outputs, and overly broad `from('.')`.
+5. **Order differs?** Run `jar tf` or `ArchiveVerifier`.
+6. **Timestamps differ?** Check flags on the task actually producing the archive rather than an unapplied block.
+7. **Contents differ?** Extract into two temporary directories and hash individual entries, or use a safe ZIP diff tool.
+8. **Dynamic manifest?** Look for unnormalized build times, usernames, hostnames, or commit dates.
+9. **Generated files contain time/random/network data?** Fix the producer task before blaming the archive task.
+10. **Permissions/compression/Zip64 differ?** Inspect archive metadata and Gradle/plugin versions.
+11. **JAR signing, shading, or post-processing involved?** Identify which stage alters bytes.
+12. **After fixing:** run two fresh clean builds, compare bytes/hashes, and archive the results.
 
-Nếu `sameEntryOrder=true` nhưng `sameEntryTimestamps=false`, khả năng đầu tiên là `preserveFileTimestamps` chưa đặt ở **đúng task tạo archive** hoặc ZIP được tạo bởi một tool khác; không tự thêm `reproducibleFileOrder` lần nữa để sửa lỗi timestamp.
+If `sameEntryOrder=true` yet `sameEntryTimestamps=false`, the primary suspect is `preserveFileTimestamps` missing on **the actual archive-creating task** or a ZIP written by an external tool; adding `reproducibleFileOrder` again will not fix a timestamp mismatch.
 
-Nếu **nội dung entries khác**, chỉnh `preserveFileTimestamps` không thể biến `Main.class` hoặc `build-info.properties` khác byte thành giống nhau.
+If **entry contents differ**, toggling `preserveFileTimestamps` cannot make byte-different `Main.class` or `build-info.properties` files identical.
 
-## 22. Tình huống thường gặp với các plugin đóng gói
+## 22. Common Scenarios with Packaging Plugins
 
-### Shadow/Fat JAR
+### Shadow / Fat JAR
 
-Plugin tạo fat JAR thường gom nhiều dependency JAR vào một archive. Khác biệt bytes có thể đến từ:
+Fat-JAR plugins merge multiple dependency JARs into one archive. Byte differences can come from:
 
-- Version/byte của transitive dependency.
-- Entry order khi merge JAR.
-- Duplicate resources và cách chọn bản giữ lại.
-- Merge service files.
-- Metadata từ các JAR nguồn.
-- Plugin's own manifest handling.
+- Transitive dependency versions/bytes.
+- Entry ordering when merging JARs.
+- Duplicate resources and which copy wins.
+- Merging service files.
+- Metadata inherited from source JARs.
+- The plugin's own manifest handling.
 
-Nếu task đóng gói là một subtype của `AbstractArchiveTask`, có thể hưởng các flags. Nhưng **không chắc** mọi transform/shading stage tái lập được chỉ nhờ chúng. Hãy kiểm chứng **file fat JAR cuối cùng**, không chỉ `jar` của module.
+If the packaging task subtypes `AbstractArchiveTask`, it can inherit these flags. However, **it is not guaranteed** that every transform/shading stage is deterministic from these flags alone. Verify **the final fat JAR file**, not just the module's thin `jar`.
 
 ### Spring Boot `bootJar`
 
-Một executable JAR có layout và metadata do Boot plugin quản lý, chứa nhiều nested libraries. Một số phần sử dụng Gradle archive task infrastructure, nhưng nested dependencies, build-info, layers và launch scripts cũng cần được kiểm tra. Đừng cho rằng chỉ vì `jar` tái lập được, `bootJar` chắc chắn có hash giống nhau.
+An executable JAR with layout and metadata managed by the Boot plugin contains many nested libraries. Parts rely on Gradle's archive task infrastructure, yet nested dependencies, `build-info`, layers, and launch scripts must also be checked. Do not assume that because `jar` is reproducible, `bootJar` automatically yields identical hashes.
 
-### WAR/EAR
+### WAR / EAR
 
-WAR/EAR đóng gói web resources, descriptors, thư viện và đôi khi generated metadata. Nếu tạo bằng Gradle archive tasks, hai flags về order/timestamp là điểm khởi đầu. Kiểm tra `web.xml`, filtered resources và plugin logic. Tệp được copy từ output của task bên ngoài vẫn có thể mang nội dung thay đổi.
+WAR/EAR archives package web resources, descriptors, libraries, and sometimes generated metadata. When built with Gradle archive tasks, the order/timestamp flags are a good starting point. Check `web.xml`, filtered resources, and plugin logic. Files copied from external tasks can still inject varying content.
 
-### Android APK/AAB
+### Android APK / AAB
 
-APK/AAB sử dụng Android Gradle Plugin và các công cụ đóng gói/signing riêng, **không thể suy ra** behavior toàn package từ `tasks.withType(AbstractArchiveTask)` trong Java/Zip lab. Cần tài liệu AGP và kiểm chứng artifact cuối cùng.
+APKs and AABs use the Android Gradle Plugin and specialized packaging/signing tools; you **cannot infer** full package behavior from `tasks.withType(AbstractArchiveTask)` in a Java/Zip lab. Consult AGP documentation and verify the final artifact directly.
 
-### npm/Node distribution, Docker image, native archive
+### npm/Node Distributions, Docker Images, Native Archives
 
-Dù được Gradle điều phối, các output do external tools tạo có thể có policy timestamp, tar layer, mtimes và compression khác. Tái lập được `Zip` task không tự làm Docker image reproducible. Mỗi bước packaging phải được kiểm soát theo công cụ thực sự sử dụng.
+Even when orchestrated by Gradle, outputs created by external tools follow their own timestamp, tar layer, `mtime`, and compression rules. Making a `Zip` task reproducible does not automatically make a Docker image reproducible. Each packaging step must be controlled using its actual underlying tool.
 
-## 23. CI và kiểm chứng xuyên môi trường
+## 23. CI and Cross-Environment Verification
 
-Một pipeline build đáng tin thường có:
+A trustworthy build pipeline typically enforces:
 
-1. Source revision được khóa (commit SHA cụ thể).
-2. **Gradle Wrapper** đã review, không dùng phiên bản cài sẵn ngẫu nhiên.
-3. Java toolchain/JDK distribution và patch level được kiểm soát khi so byte.
-4. Version catalog/BOM/dependency lock nếu có third-party libraries.
-5. Plugins và nguồn tải được pin/kiểm chứng.
-6. Build input không phụ thuộc clock, username, random seed hoặc file không kiểm soát.
-7. Archive tasks áp dụng `reproducibleFileOrder=true` và `preserveFileTimestamps=false`; permissions theo policy.
-8. Artifact cuối cùng được kiểm bằng SHA-256 và có metadata provenance.
-9. Nếu dùng `SOURCE_DATE_EPOCH`, giá trị được xác định bởi release/commit, không lấy `now()`.
-10. Tối thiểu có một phép thử **hai clean builds** từ cùng source trong môi trường đã biết; nâng cao hơn là tái tạo trên máy khác.
+1. Locked source revision (exact commit SHA).
+2. Reviewed **Gradle Wrapper**, never an arbitrary pre-installed version.
+3. Controlled Java toolchain/JDK distribution and patch level when comparing bytes.
+4. Version catalog/BOM/dependency locking when third-party libraries exist.
+5. Pinned and verified plugins and repositories.
+6. Build inputs independent of wall clock, username, random seeds, or uncontrolled files.
+7. Archive tasks configured with `reproducibleFileOrder=true` and `preserveFileTimestamps=false`; permissions per policy.
+8. Final artifacts hashed with SHA-256 and paired with provenance metadata.
+9. If `SOURCE_DATE_EPOCH` is used, derive it deterministically from the release/commit, never `now()`.
+10. At minimum, test **two clean builds** from identical sources in a known environment; higher assurance tests reproduction across separate machines.
 
-### Một quy trình CI tối thiểu
+### Minimal CI Workflow
 
 ```bash
 ./gradlew --version
@@ -1221,188 +1221,188 @@ sha256sum build/libs/reproducible-archive-lab-1.0.0.jar
 sha256sum build/distributions/demo-bundle-1.0.0.zip
 ```
 
-Đó là **một lần build và đo hash**, chưa phải phép thử hai lần. Để chứng minh byte-for-byte cùng điều kiện, hãy xây lần thứ hai ở workspace/build directory sạch, lưu output từ lần thứ nhất riêng, rồi chạy `ArchiveVerifier`.
+That runs **one build and prints hashes**, not yet a two-build comparison. To prove byte-for-byte repeatability under identical conditions, run a second build in a clean workspace/build directory, save the first output separately, and invoke `ArchiveVerifier`.
 
-Nếu CI có artifact upload, tránh ghi đè file của lần build thứ nhất trước khi so. Đừng upload `archive-snapshots/` lên public CI nếu project chứa thông tin proprietary hoặc credentials trong archive.
+If CI uploads artifacts, do not overwrite the first build's output before comparing. Never upload `archive-snapshots/` to public CI if the project embeds proprietary code or credentials.
 
-### Reproducible across machines: tiêu chuẩn mạnh hơn
+### Reproducible Across Machines: A Higher Bar
 
-Tái tạo **trên cùng máy hai lần** kiểm tra được ảnh hưởng của timestamp hiện tại, order và output generated khác thời điểm. Nhưng **không chứng minh** archive sẽ giống byte trên Windows và Linux hay trên hai JDK vendors.
+Reproducing **twice on the same machine** tests resistance to current timestamps, traversal order, and time-varying generated outputs. It **does not prove** archives match byte-for-byte across Windows and Linux or across two JDK vendors.
 
-Để kiểm tra mạnh hơn:
+For stronger cross-machine verification:
 
-- Dùng source tarball/version control snapshot được kiểm soát.
-- Cùng Gradle Wrapper/plugin/JDK distribution.
-- Cùng line endings và source resource bytes.
-- Cùng repository artifacts đã được verification hoặc pin.
-- Cùng locale/timezone hoặc output độc lập với chúng.
-- Kiểm tra native binaries hay archive permissions.
-- So SHA-256 từ hai môi trường riêng, không chỉ `sameEntryOrder`.
+- Start from a controlled source tarball or version-control snapshot.
+- Match the Gradle Wrapper, plugins, and JDK distribution.
+- Match line endings and source resource bytes.
+- Use verified or pinned repository artifacts.
+- Match locale/timezone or ensure outputs are independent of them.
+- Inspect native binaries and archive permissions.
+- Compare SHA-256 across two separate environments, not just `sameEntryOrder`.
 
-Nếu hashes khác, đó là dữ liệu để debug, không phải lý do tự động ép artifacts thành giống bằng cách xóa/ghi lại ZIP metadata sau build.
+If hashes diverge, treat it as diagnostic data to debug rather than forcing artifacts to match by stripping/rewriting ZIP metadata post-build.
 
-## 24. Tính năng liên quan nhưng không thay thế reproducible archives
+## 24. Related Features That Do Not Replace Reproducible Archives
 
-| Công cụ/chính sách | Làm gì? | Có thay thế hai archive flags không? |
+| Tool / Policy | What it does | Replaces the two archive flags? |
 | --- | --- | --- |
-| **Gradle Wrapper** | Cố định Gradle distribution | Không; bản cũ vẫn cần flags tường minh. |
-| **Java toolchain** | Chọn Java compiler/runtime thích hợp | Không; không thay ZIP timestamps. |
-| **Dependency locking** | Kiểm soát selected versions trong graph | Không; bytes metadata của archive vẫn có thể đổi. |
-| **Dependency verification** | Xác thực checksums/signatures của dependency artifacts | Không; không điều khiển JAR mới đang build. |
-| **Build cache** | Tái sử dụng output khi inputs match | Không; có thể che task không deterministic khi không clean rebuild. |
-| **`SOURCE_DATE_EPOCH`** | Mốc thời gian có thể tái lập theo release policy | Không; còn order và content. |
-| **Reproducible file order** | Ổn định cách duyệt files | Không; cần xử lý timestamps/content. |
-| **No preserved timestamps** | Chuẩn hóa entry timestamps | Không; còn order/content/permissions. |
-| **SHA-256 comparison** | Phát hiện files khác byte | Không sửa nguyên nhân; nó là phép kiểm chứng. |
-| **Reproducible Build plugin/tool** | Tùy ecosystem kiểm soát thêm metadata | Phải đọc API và kiểm thử output cụ thể. |
+| **Gradle Wrapper** | Pins Gradle distribution | No; older releases still need explicit flags. |
+| **Java toolchain** | Selects Java compiler/runtime | No; does not alter ZIP timestamps. |
+| **Dependency locking** | Locks selected graph versions | No; archive metadata bytes can still vary. |
+| **Dependency verification** | Verifies checksums/signatures of downloaded deps | No; does not govern the newly built JAR. |
+| **Build cache** | Reuses outputs on matching inputs | No; can mask nondeterministic tasks without clean rebuilds. |
+| **`SOURCE_DATE_EPOCH`** | Reproducible release timestamp per policy | No; ordering and contents still matter. |
+| **Reproducible file order** | Stabilizes file traversal | No; timestamps and contents still need control. |
+| **No preserved timestamps** | Normalizes entry timestamps | No; order/content/permissions still matter. |
+| **SHA-256 comparison** | Detects byte-different files | Does not fix root causes; it is a verification check. |
+| **Reproducible Build plugin/tool** | Ecosystem-specific extra metadata controls | Read APIs and test actual outputs. |
 
-**Không có công tắc duy nhất** bảo đảm mọi JAR, Docker image, APK và ZIP từ một repository đều byte-for-byte reproducible.
+**No single switch** guarantees every JAR, Docker image, APK, and ZIP from a repository is byte-for-byte reproducible.
 
-## 25. Lỗi phổ biến và cách sửa
+## 25. Common Errors and Fixes
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra và sửa |
+| Symptom | Possible cause | Inspection and fix |
 | --- | --- | --- |
-| JAR khác hash dù class source không đổi | Entry timestamps preserve theo filesystem | Đặt `preserveFileTimestamps=false` trên đúng `Jar`/`AbstractArchiveTask`. |
-| Hai clean builds có entry order khác | File traversal phụ thuộc OS/filesystem hoặc tool ngoài | Đặt `reproducibleFileOrder=true`; kiểm tra plugin writer. |
-| ZIP entries cùng order/time nhưng bytes khác | Entry content, permissions, compression metadata | So từng entry, manifest, metadata, Gradle/JDK versions. |
-| Hash đổi khi tăng build number | Build number nhúng trong manifest/filename/content | Quy định release version ổn định; thay đổi có chủ đích thì hash đổi là đúng. |
-| Java `.class` khác byte giữa hai máy | JDK compiler/vendor/patch options khác | Pin Java toolchain và compiler options; so class files. |
-| Resource `.properties` có dòng thời gian | Producer dùng `Properties.store` hoặc ghi clock | Dùng `WriteProperties`/generator deterministic. |
-| ZIP chứa `.DS_Store` hoặc output cũ | `from('.')` quá rộng | Giới hạn thư mục input, exclude files không thuộc artifact. |
-| Script trong distribution không chạy sau giải nén | Ép permission `0644` cho script executable | Đặt permission `0755` có chủ đích cho scripts. |
-| `reproducibleFileTimestamp` không tồn tại | Dùng Gradle trước 9.7 | Dùng default normalized timestamps, không thêm API mới vào Gradle 8. |
-| File mới có mtime khác dù checksum bằng nhau | Nhầm mtime của artifact bên ngoài với entry metadata | So bytes/hash và entry timestamps, không so filesystem mtime của JAR. |
-| Archive order đổi sau thêm CopySpec mới | Build definition/input thay đổi thực sự | Review CopySpecs và bản phát hành; kỳ vọng hash thay khi cấu trúc khác. |
-| Bản phát hành bị fail vì duplicates | Hai nguồn tạo cùng entry path | Chỉnh CopySpec hoặc đặt `DuplicatesStrategy.FAIL` và sửa nguồn. |
-| FAT JAR khác hash dù thin JAR ổn định | Shading/dependency merge/build-info khác | Kiểm tra task fat jar và nested metadata. |
-| CI hash khác local dù hai flags đúng | Toolchains, line endings, dependencies, OS/permissions khác | Đồng bộ inputs và build environments trước. |
-| Thêm `touch` vào build để “cố định” timestamps | Cách làm không portable/đúng tầng | Dùng Gradle archive properties, không sửa mtime thủ công. |
-| Chỉ có một lần `jar` thành công | Không có bằng chứng tái lập | Làm hai clean builds và byte compare. |
-| `UP-TO-DATE` xuất hiện lần 2 | Gradle reuse output, không xây độc lập | Dùng `clean` hoặc kiểm soát `--rerun-tasks` khi thử. |
-| Signed JAR khác dù unsigned JAR giống | Signing metadata/time/randomness | Kiểm tra signing tool/policy; không tự thay đổi JAR đã ký. |
-| `jar tf` hiển thị order không alphabetic | Hiểu sai nghĩa của reproducible order | So entry sequence qua hai lần build; không bắt buộc global sort. |
-| Bản Gradle 9.0 output khác Gradle 8.x | Defaults/implementation đổi | Pin Wrapper khi so; hiểu upgrade behavior và test lại. |
+| JAR hash differs despite unchanged Java source | Entry timestamps preserved from filesystem | Set `preserveFileTimestamps=false` on the actual `Jar`/`AbstractArchiveTask`. |
+| Two clean builds have different entry order | OS/filesystem traversal order or external writer | Set `reproducibleFileOrder=true`; inspect plugin writer. |
+| ZIP entries match order/time yet bytes differ | Entry contents, permissions, compression metadata | Compare per-entry contents, manifest, metadata, Gradle/JDK versions. |
+| Hash changes when incrementing build number | Build number embedded in manifest/filename/content | Use stable release versions; if intentionally changed, hash change is expected. |
+| Java `.class` bytes differ across two machines | Different JDK compiler/vendor/patch options | Pin Java toolchain and compiler options; compare class files. |
+| `.properties` resource has a timestamp comment | Producer uses `Properties.store` or wall clock | Switch to `WriteProperties` or deterministic generator. |
+| ZIP contains `.DS_Store` or stale outputs | Overly broad `from('.')` | Narrow input directories; exclude non-artifact files. |
+| Script in distribution fails to run after extraction | Forced `0644` permissions on executable script | Set `0755` intentionally for scripts. |
+| `reproducibleFileTimestamp` does not exist | Using Gradle prior to 9.7 | Use default normalized timestamps; do not use new API on Gradle 8. |
+| Fresh file has a new `mtime` despite matching checksum | Confusing external artifact `mtime` with entry metadata | Compare bytes/hashes and entry timestamps, not JAR filesystem `mtime`. |
+| Archive order changed after adding a `CopySpec` | Build definition/input actually changed | Review `CopySpec`s and releases; expect hash changes when layout changes. |
+| Release build fails on duplicates | Two sources map to the same entry path | Fix `CopySpec` or keep `DuplicatesStrategy.FAIL` and fix sources. |
+| Fat JAR hash differs while thin JAR is stable | Shading/dependency merge/build-info variance | Inspect fat JAR task and nested metadata. |
+| CI hash differs from local despite both flags set | Toolchains, line endings, deps, OS/permissions differ | Align inputs and build environments first. |
+| Adding `touch` to build to "fix" timestamps | Non-portable and wrong layer | Use Gradle archive properties instead of manual `mtime` edits. |
+| Only one `jar` build succeeded | No proof of repeatability | Run two clean builds and compare bytes. |
+| `UP-TO-DATE` appears on the second run | Gradle reused output instead of rebuilding independently | Use `clean` or controlled `--rerun-tasks` when testing. |
+| Signed JAR differs despite identical unsigned JAR | Signing metadata/timestamps/randomness | Check signing tool/policy; do not mutate signed JARs manually. |
+| `jar tf` order is not alphabetical | Misunderstanding reproducible order | Compare entry sequences across builds; global sort is not guaranteed. |
+| Gradle 9.0 output differs from Gradle 8.x | Changed defaults/implementation | Pin Wrapper during comparisons; understand upgrade changes and retest. |
 
-## 26. Bài tập tự kiểm tra và đáp án
+## 26. Self-Check Exercises and Answers
 
-**Câu 1.** Hai JAR chứa cùng class entries nhưng SHA-256 khác nhau, có chắc Java code khác không?
+**Q1.** Two JARs contain the same class entries yet have different SHA-256 hashes; is the Java code guaranteed to be different?
 
-**Đáp án:** Không. Thứ tự entry, timestamps, permissions, compression hoặc manifest metadata có thể khác dù nội dung class cùng nghĩa.
+**Answer:** No. Entry order, timestamps, permissions, compression, or manifest metadata can differ even when class contents are semantically identical.
 
-**Câu 2.** `reproducibleFileOrder=true` làm gì?
+**Q2.** What does `reproducibleFileOrder=true` do?
 
-**Đáp án:** Yêu cầu Gradle duyệt source files trong archive task theo thứ tự ổn định, tránh phụ thuộc thứ tự filesystem.
+**Answer:** It instructs Gradle to traverse source files in an archive task in a stable order rather than depending on filesystem enumeration order.
 
-**Câu 3.** `preserveFileTimestamps=false` có xóa mtime của file Java trên ổ đĩa không?
+**Q3.** Does `preserveFileTimestamps=false` erase the `mtime` of `.java` files on disk?
 
-**Đáp án:** Không. Nó điều chỉnh timestamp metadata của **archive entry**, không sửa mtime nguồn hay mtime JAR bên ngoài.
+**Answer:** No. It sets **archive entry** timestamp metadata without modifying source `mtime` or the external JAR file's `mtime`.
 
-**Câu 4.** Từ Gradle version nào archives mặc định reproducible theo docs chính thức?
+**Q4.** Starting from which Gradle version are archives reproducible by default according to official docs?
 
-**Đáp án:** **Gradle 9.0.0**.
+**Answer:** **Gradle 9.0.0**.
 
-**Câu 5.** Với Gradle 8.10.2, hai flags cần khai báo cụ thể là gì?
+**Q5.** For Gradle 8.10.2, which two flags should be declared explicitly?
 
-**Đáp án:** `reproducibleFileOrder = true` và `preserveFileTimestamps = false`, thường qua `tasks.withType(AbstractArchiveTask).configureEach`.
+**Answer:** `reproducibleFileOrder = true` and `preserveFileTimestamps = false`, typically via `tasks.withType(AbstractArchiveTask).configureEach`.
 
-**Câu 6.** `AbstractArchiveTask` bao phủ những task thông dụng nào?
+**Q6.** Which common tasks are covered by `AbstractArchiveTask`?
 
-**Đáp án:** `Jar`, `Zip`, `Tar` và các dạng archive task như `War`, `Ear` kế thừa type đó; không tự bao phủ mọi external ZIP writer.
+**Answer:** `Jar`, `Zip`, `Tar`, and archive task types extending it such as `War` and `Ear`; it does not automatically cover external ZIP writers.
 
-**Câu 7.** `sameBytes=true` trong `ArchiveVerifier` có nghĩa gì?
+**Q7.** What does `sameBytes=true` mean in `ArchiveVerifier`?
 
-**Đáp án:** Hai file archive được kiểm tra **giống byte-for-byte**, bao gồm entries, metadata và compression output.
+**Answer:** Both inspected archive files match **byte-for-byte**, including entries, metadata, and compressed bytes.
 
-**Câu 8.** Nếu `sameEntryOrder=true` và `sameEntryTimestamps=true`, có chắc `sameBytes=true`?
+**Q8.** If `sameEntryOrder=true` and `sameEntryTimestamps=true`, is `sameBytes=true` guaranteed?
 
-**Đáp án:** Không. Nội dung file, compression, permissions, extra fields hoặc manifest vẫn có thể khác.
+**Answer:** No. File contents, compression, permissions, extra fields, or manifest contents can still differ.
 
-**Câu 9.** Cần làm gì để tránh so hai lần task `UP-TO-DATE` mà không thực sự rebuild?
+**Q9.** How do you avoid comparing two `UP-TO-DATE` runs without actually rebuilding?
 
-**Đáp án:** Chạy hai clean builds (hoặc dùng cơ chế kiểm soát re-execution), lưu hai bản artifact riêng và so bytes/hash.
+**Answer:** Run two clean builds (or controlled re-execution), save the two artifacts separately, and compare bytes/hashes.
 
-**Câu 10.** Vì sao snapshot archives nên đặt ngoài `build/` trong lab?
+**Q10.** Why should snapshot archives be saved outside `build/` in the lab?
 
-**Đáp án:** Task `clean` xóa build outputs; nếu đặt first.jar trong `build/`, nó có thể bị xóa trước khi có second.jar.
+**Answer:** The `clean` task wipes build outputs; saving `first.jar` inside `build/` would delete it before `second.jar` is built.
 
-**Câu 11.** Stdout kỳ vọng của chương trình `demo.Main` sau khi copy resource vào classpath?
+**Q11.** What is the expected stdout of `demo.Main` after copying the resource to the classpath?
 
-**Đáp án:**
+**Answer:**
 
 ```text
 resource=mode=stable
 Hello, reproducible archive!
 ```
 
-**Câu 12.** Java `ArchiveVerifier` dùng API nào để so full bytes mà không tự load cả ZIP vào RAM?
+**Q12.** Which API does Java `ArchiveVerifier` use to compare full bytes without loading entire ZIPs into RAM?
 
-**Đáp án:** `Files.mismatch(Path, Path)`, trả `-1` khi hai file giống byte-for-byte.
+**Answer:** `Files.mismatch(Path, Path)`, which returns `-1` when two files are byte-for-byte identical.
 
-**Câu 13.** Vì sao không nên kiểm tra mọi entry ZIP theo `entries.sorted()`?
+**Q13.** Why should you avoid asserting `entries.sorted()` on ZIP entries?
 
-**Đáp án:** Reproducible traversal không hứa global alphabetical sorting; CopySpecs, manifest và directory entries có thứ tự riêng nhưng có thể **ổn định** qua builds.
+**Answer:** Reproducible traversal does not promise global alphabetical sorting; `CopySpec`s, manifests, and directory entries follow their own structure, yet stay **stable** across builds.
 
-**Câu 14.** Điều gì xảy ra nếu manifest có `Build-Time: new Date()`?
+**Q14.** What happens if the manifest sets `Build-Time: new Date()`?
 
-**Đáp án:** Nội dung `META-INF/MANIFEST.MF` thay đổi mỗi build; hash JAR đổi dù timestamps entry được chuẩn hóa.
+**Answer:** `META-INF/MANIFEST.MF` contents change on every build; the JAR hash changes even when entry timestamps are normalized.
 
-**Câu 15.** Vì sao trên Windows và Linux cùng `payload/alpha.txt` vẫn có thể khác bytes?
+**Q15.** Why can identical `payload/alpha.txt` still differ in bytes between Windows and Linux?
 
-**Đáp án:** Line endings `CRLF`/`LF` hoặc encoding có thể khác nếu checkout/filter policy không thống nhất.
+**Answer:** `CRLF`/`LF` line endings or encodings may differ if checkout/filter policies are inconsistent.
 
-**Câu 16.** File permission `0644` có phù hợp với shell script cần được chạy trực tiếp sau khi giải nén không?
+**Q16.** Is file permission `0644` suitable for a shell script meant to execute directly after extraction?
 
-**Đáp án:** Không. Script cần executable bit, ví dụ permission `0755`; phải chuẩn hóa đúng theo loại file.
+**Answer:** No. Scripts require an execute bit, such as `0755`; normalize permissions according to file role.
 
-**Câu 17.** `reproducibleFileTimestamp` dùng từ Gradle version nào theo API mới?
+**Q17.** From which Gradle version is `reproducibleFileTimestamp` available per newer API docs?
 
-**Đáp án:** **Gradle 9.7.0**, là API incubating ở tài liệu hiện hành; không dùng trong Gradle 8.10.2.
+**Answer:** **Gradle 9.7.0**, marked incubating in current documentation; do not use it in Gradle 8.10.2.
 
-**Câu 18.** `SOURCE_DATE_EPOCH` thường dùng đơn vị nào, còn Gradle reproducibleFileTimestamp nhận đơn vị nào?
+**Q18.** Which unit does `SOURCE_DATE_EPOCH` normally use, and which unit does Gradle's `reproducibleFileTimestamp` expect?
 
-**Đáp án:** `SOURCE_DATE_EPOCH` thường là **giây** từ Unix epoch, còn Gradle property nhận **mili giây**.
+**Answer:** `SOURCE_DATE_EPOCH` uses **seconds** since the Unix epoch, whereas the Gradle property expects **milliseconds**.
 
-**Câu 19.** Nếu một plugin ngoài tự sinh ZIP bằng CLI riêng, block `tasks.withType(AbstractArchiveTask)` có tự điều chỉnh ZIP đó không?
+**Q19.** If an external plugin generates a ZIP via its own CLI, does `tasks.withType(AbstractArchiveTask)` adjust that ZIP?
 
-**Đáp án:** Không. Cần kiểm tra task/CLI thật sự tạo archive và cấu hình reproducibility của công cụ ấy.
+**Answer:** No. Inspect the actual archive-producing task/CLI and configure reproducibility in that tool.
 
-**Câu 20.** Tại sao dùng cùng Gradle Wrapper vẫn có thể cho checksum khác trên hai máy?
+**Q20.** Why can two machines using the exact same Gradle Wrapper still produce different checksums?
 
-**Đáp án:** JDK/compiler, dependency bytes, source line endings, permissions, locale, ZIP compression implementation, generated data hoặc environment vẫn có thể khác.
+**Answer:** JDK/compiler, dependency bytes, source line endings, permissions, locale, ZIP compression implementation, generated data, or environment can still differ.
 
-**Câu 21.** Archive reproducible có nghĩa nội dung `Instant.now()` trong generated resource được tự sửa không?
+**Q21.** Does a reproducible archive automatically fix `Instant.now()` inside a generated resource?
 
-**Đáp án:** Không. Flags của archive không sửa nội dung file; phải sửa generator hoặc release metadata policy.
+**Answer:** No. Archive flags do not alter file contents; fix the generator or release metadata policy.
 
-**Câu 22.** Có nên đặt `duplicatesStrategy=EXCLUDE` để tránh lỗi mà không xem nguồn trùng không?
+**Q22.** Should you set `duplicatesStrategy=EXCLUDE` to silence errors without inspecting colliding sources?
 
-**Đáp án:** Không. Nó có thể che một packaging conflict; nên hiểu nguồn và chọn policy minh bạch, thường fail với duplicate không mong muốn.
+**Answer:** No. That can mask a packaging conflict; understand the sources and choose an explicit policy, typically failing on unexpected duplicates.
 
-**Câu 23.** Trong một multi-project build, đặt flags ở root `build.gradle` có đảm bảo mọi subproject Jar/Zip hưởng không?
+**Q23.** In a multi-project build, does placing these flags in root `build.gradle` ensure every subproject's `Jar`/`Zip` inherits them?
 
-**Đáp án:** Không tự động. Cấu hình theo project/convention plugin được áp dụng cho đúng modules.
+**Answer:** Not automatically. Configure per project or via a convention plugin applied to the target modules.
 
-**Câu 24.** Có nên sửa ZIP/JAR đã ký sau khi build để đổi timestamp rồi publish không?
+**Q24.** Should you modify a signed JAR/ZIP post-build to overwrite timestamps before publishing?
 
-**Đáp án:** Không tùy tiện. Việc chỉnh bytes có thể làm mất hiệu lực chữ ký và provenance; sửa reproducibility trong pipeline tạo artifact và signing policy.
+**Answer:** Never arbitrarily. Modifying bytes can invalidate signatures and provenance; fix reproducibility in the build and signing pipeline itself.
 
-**Câu 25.** Nếu `first.jar` và `second.jar` có `sameBytes=true`, điều này chứng minh gì và chưa chứng minh gì?
+**Q25.** If `first.jar` and `second.jar` report `sameBytes=true`, what does that prove and what does it not prove?
 
-**Đáp án:** Chứng minh **hai files trong phép thử giống byte hoàn toàn**. Nó chưa chứng minh mọi máy, mọi thời điểm, mọi OS/plugin/JDK đều tạo được cùng artifact nếu chưa thử trong các môi trường đó.
+**Answer:** It proves **the two tested files are byte-identical**. It does not prove every machine, time, OS, plugin, or JDK produces identical bytes unless tested across those environments.
 
-## 27. Nguồn tham khảo chính thức
+## 27. Official References
 
-- [Gradle — Working With Files: Reproducible Archives](https://docs.gradle.org/current/userguide/working_with_files.html): cơ chế order/timestamp/permissions cho archive tasks, khác biệt phiên bản, CopySpec và tùy chọn mới.
-- [Gradle — Upgrading to 9.0: Reproducible Archive Tasks](https://docs.gradle.org/current/userguide/upgrading_major_version_9.html): thay đổi defaults từ Gradle 9.0.0 và cách opt out.
-- [Gradle — AbstractArchiveTask API](https://docs.gradle.org/current/javadoc/org/gradle/api/tasks/bundling/AbstractArchiveTask.html): `preserveFileTimestamps`, `reproducibleFileOrder`, `reproducibleFileTimestamp` và semantics.
-- [Gradle — Zip DSL](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.bundling.Zip.html): destination, archive name, CopySpec, compression và Zip64.
-- [Gradle — Jar DSL](https://docs.gradle.org/current/dsl/org.gradle.jvm.tasks.Jar.html): JAR manifest, CopySpec, timestamp/order flags.
-- [Gradle — Best Practices: Build Output Should Be Byte-for-Byte Reproducible](https://docs.gradle.org/current/userguide/best_practices_security.html): compiler/toolchain, timestamps, order và supply-chain rationale.
-- [Gradle — Working with Files: Permissions](https://docs.gradle.org/current/userguide/working_with_files.html#sec:file_permissions): `filePermissions`, `dirPermissions`, Unix modes và ảnh hưởng khi copy/archive.
-- [Gradle — Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html): `compileJava`, `processResources`, `jar`, source sets và output.
-- [Gradle — Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html): cố định Java compiler/version dùng build.
-- [Gradle — Incremental Builds](https://docs.gradle.org/current/userguide/incremental_build.html): input/output tracking và up-to-date checks.
-- [Gradle — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): vì sao output tái lập hữu ích cho cache.
-- [Reproducible Builds](https://reproducible-builds.org/docs/): nguyên tắc reproducible software artifacts, thời gian build và metadata.
+- [Gradle — Working With Files: Reproducible Archives](https://docs.gradle.org/current/userguide/working_with_files.html): order/timestamp/permission mechanisms for archive tasks, version differences, `CopySpec`, and newer options.
+- [Gradle — Upgrading to 9.0: Reproducible Archive Tasks](https://docs.gradle.org/current/userguide/upgrading_major_version_9.html): default changes from Gradle 9.0.0 and how to opt out.
+- [Gradle — AbstractArchiveTask API](https://docs.gradle.org/current/javadoc/org/gradle/api/tasks/bundling/AbstractArchiveTask.html): `preserveFileTimestamps`, `reproducibleFileOrder`, `reproducibleFileTimestamp`, and semantics.
+- [Gradle — Zip DSL](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.bundling.Zip.html): destination, archive name, `CopySpec`, compression, and Zip64.
+- [Gradle — Jar DSL](https://docs.gradle.org/current/dsl/org.gradle.jvm.tasks.Jar.html): JAR manifest, `CopySpec`, timestamp/order flags.
+- [Gradle — Best Practices: Build Output Should Be Byte-for-Byte Reproducible](https://docs.gradle.org/current/userguide/best_practices_security.html): compiler/toolchain, timestamps, ordering, and supply-chain rationale.
+- [Gradle — Working with Files: Permissions](https://docs.gradle.org/current/userguide/working_with_files.html#sec:file_permissions): `filePermissions`, `dirPermissions`, Unix modes, and copy/archive impact.
+- [Gradle — Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html): `compileJava`, `processResources`, `jar`, source sets, and outputs.
+- [Gradle — Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html): pinning the Java compiler/version used by the build.
+- [Gradle — Incremental Builds](https://docs.gradle.org/current/userguide/incremental_build.html): input/output tracking and up-to-date checks.
+- [Gradle — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): why reproducible outputs benefit caching.
+- [Reproducible Builds](https://reproducible-builds.org/docs/): principles of reproducible software artifacts, build time, and metadata.
 
-**Kết luận:** để giữ archive ổn định, hãy **cố định thứ tự duyệt tệp** (`reproducibleFileOrder=true`) và **chuẩn hóa timestamps của entries** (`preserveFileTimestamps=false`); với Gradle 9.0+ đây là mặc định cùng permissions ổn định, còn Gradle 8.x nên khai báo tường minh. Nhưng một build chỉ thật sự có khả năng tái lập khi **nội dung nguồn, generated files, manifest, permissions, toolchain, dependencies và công cụ đóng gói** cũng được kiểm soát. Kiểm chứng bằng **hai lần clean build và so byte/hash**, không chỉ dựa vào `BUILD SUCCESSFUL`, mtime của file JAR ngoài filesystem hay hai flags đặt trên một task không thực sự tạo artifact cuối.
+**Conclusion:** To keep archives stable, **fix file traversal order** (`reproducibleFileOrder=true`) and **normalize entry timestamps** (`preserveFileTimestamps=false`); in Gradle 9.0+ these are defaults alongside stable permissions, while Gradle 8.x should declare them explicitly. Yet a build is only truly reproducible when **source contents, generated files, manifests, permissions, toolchains, dependencies, and packaging tools** are also controlled. Verify with **two clean builds and byte/hash comparisons**—never rely merely on `BUILD SUCCESSFUL`, the external JAR file's filesystem `mtime`, or two flags placed on a task that does not actually build the final artifact.

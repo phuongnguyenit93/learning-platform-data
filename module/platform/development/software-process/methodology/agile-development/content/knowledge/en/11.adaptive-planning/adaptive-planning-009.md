@@ -1,128 +1,128 @@
-# Phân biệt dự báo thực hiện với cam kết thời hạn cố định trong Agile
+# Distinguishing Execution Forecasts from Fixed-Date Commitments in Agile
 
-> **Trọng tâm:** Dự báo trả lời “**Với những gì hiện biết, khi nào công việc *có khả năng* hoàn thành và mức bất định là bao nhiêu?**”. Cam kết thời hạn cố định trả lời “**Điều gì phải có trước một mốc không được tự ý dời, ai chịu trách nhiệm và chúng ta sẽ quản lý đánh đổi ra sao?**”. Phát triển phần mềm Agile cần cả khả năng dự báo trung thực lẫn trách nhiệm với cam kết, nhưng không nên biến một con số ước lượng thành lời hứa chắc chắn.
+> **Core idea:** A forecast answers "**Given what we know right now, when is this work *likely* to finish and how uncertain is it?**". A fixed-date commitment answers "**What must exist before an immovable milestone, who is accountable, and how will we manage trade-offs?**". Agile software development needs both honest forecasting and commitment accountability, without turning an estimate into a guaranteed promise.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **ước lượng (estimate)**, **dự báo (forecast)**, **mục tiêu thời hạn (target date)** và **cam kết thời hạn cố định (fixed-date commitment)**.
-2. Giải thích vì sao kế hoạch Agile cần cập nhật khi xuất hiện dữ liệu mới, dù nhóm vẫn có thể chịu ràng buộc về thời gian.
-3. Dùng dữ liệu **throughput, cycle time, lead time, work item age và WIP** để đặt câu hỏi và lập dự báo có điều kiện.
-4. Nhận diện giới hạn của dự báo dựa trên velocity, trung bình, các phân vị hoặc mô phỏng Monte Carlo.
-5. Làm rõ **phạm vi tối thiểu, chất lượng, mốc quyết định, phụ thuộc và phương án dự phòng** trước một ngày phát hành bắt buộc.
-6. Phối hợp **Scrum, Kanban và các thực hành kỹ thuật XP** để giảm bất định và giao phần mềm tăng dần.
-7. Trình bày dự báo, thay đổi dự báo và nguy cơ trễ hạn một cách minh bạch cho Product Owner, nhóm phát triển và bên liên quan.
+1. Distinguish **estimate**, **forecast**, **target date**, and **fixed-date commitment**.
+2. Explain why Agile plans must update when new data arrives, even when the team faces real time constraints.
+3. Use **throughput, cycle time, lead time, work item age, and WIP** data to ask better questions and build conditional forecasts.
+4. Recognize limits of forecasts based on velocity, averages, percentiles, or Monte Carlo simulation.
+5. Clarify **minimum scope, quality, decision gates, dependencies, and fallbacks** ahead of a mandatory release date.
+6. Combine **Scrum, Kanban, and XP engineering practices** to cut uncertainty and deliver software incrementally.
+7. Communicate forecasts, forecast updates, and deadline risks transparently to the Product Owner, development team, and stakeholders.
 
-## 2. Tình huống mở đầu: “Bao giờ xong?” có hai ý nghĩa
+## 2. Opening Scenario: "When Will It Be Done?" Has Two Meanings
 
-Một nhóm xây dựng nền tảng học trực tuyến đang chuẩn bị phiên bản cho đối tác dùng thử. Người phụ trách sản phẩm hỏi: **“Bao giờ hoàn thành chức năng học và lưu tiến độ?”**
+A team building an online learning platform is preparing a build for a partner pilot. The product lead asks: **"When will the lesson-playback and progress-saving feature be finished?"**
 
-Nhóm có thể trả lời:
+The team could answer:
 
-> “Theo phạm vi hiện tại và dữ liệu các tuần trước, nhóm dự kiến cần thêm khoảng bốn đến sáu tuần. Chúng ta cần xem lại sau khi kiểm chứng phần đồng bộ tiến độ vì còn phụ thuộc hệ thống lưu trữ.”
+> "Given current scope and recent weekly data, we expect roughly four to six more weeks. We need to re-check after validating progress sync because it depends on the storage service."
 
-Đó là **dự báo**: dựa vào dữ liệu và giả định hiện có, chứa khoảng bất định và có thể cập nhật.
+That is a **forecast**: grounded in current data and assumptions, carrying uncertainty, and open to updates.
 
-Nhưng nếu hợp đồng ghi ngày **30/06/2027** phải có bản dùng thử với một số khả năng tối thiểu, câu hỏi khác xuất hiện:
+Yet if the contract states a pilot with specific minimum capabilities must be ready on **2027-06-30**, a different question arises:
 
-> “Đến ngày 30/06/2027, chúng ta phải giao được **luồng nào**, đạt **chuẩn chất lượng nào**, cần **ai chấp thuận**, và nếu một tính năng chưa kịp thì xử lý ra sao?”
+> "By 2027-06-30, **which flows** must we deliver, at **what quality bar**, requiring **whose sign-off**, and what happens if one feature runs behind?"
 
-Đó là vấn đề của **cam kết thời hạn**. Ngày đã được xác lập có thể không tự động đổi theo dự báo, nhưng **phạm vi, cách triển khai, lộ trình và quyết định chấp nhận rủi ro** cần được quản lý chủ động. Nếu yêu cầu không thể thỏa mãn với nguồn lực và ràng buộc hiện có, nhóm phải báo sớm để các bên có thẩm quyền thương lượng.
+That is the realm of **fixed-date commitment**. An established date may not shift automatically with forecasts, yet **scope, implementation options, sequencing, and risk acceptance** must be managed proactively. If demands cannot be met with current resources and constraints, the team must escalate early so authorized parties can negotiate.
 
-Hai câu trả lời không mâu thuẫn: **dự báo cung cấp bằng chứng để quản lý cam kết**. Sai lầm xảy ra khi nhóm trình bày dự báo “có thể xong cuối tháng” thành “chắc chắn xong cuối tháng”, hoặc dùng sự tồn tại của deadline để phủ nhận mọi rủi ro thực tế.
+The two answers do not contradict: **forecasts provide evidence to manage commitments**. Mistakes happen when teams turn a forecast of "might finish month-end" into "guaranteed by month-end," or use a deadline's existence to deny real risks.
 
-## 3. Bốn khái niệm cần phân biệt
+## 3. Four Concepts to Distinguish
 
-| Khái niệm | Bản chất | Ví dụ | Cần nói rõ |
-|---|---|---|---|
-| **Ước lượng (estimate)** | Nhận định về quy mô, công sức hoặc độ phức tạp của một việc | “Tích hợp lưu tiến độ có thể cần 3–5 ngày làm việc.” | Cơ sở, người tham gia, điều chưa biết và khoảng biến động |
-| **Dự báo (forecast)** | Nhận định về kết quả tương lai dựa trên dữ liệu, giả định và cách mô hình hóa | “Nếu throughput và phạm vi tương tự hiện tại, có khả năng hoàn tất nhóm PBI trong 4–6 tuần.” | Ngữ cảnh, điều kiện, mốc tính, mức độ tin cậy, lúc cập nhật |
-| **Ngày mục tiêu (target date)** | Mốc nhóm muốn đạt; có thể điều chỉnh khi học được thông tin mới | “Muốn phát hành bản thử trong tháng 6.” | Lý do chọn mốc và ai quyết định khi phải đổi |
-| **Cam kết thời hạn cố định (fixed-date commitment)** | Nghĩa vụ phải đáp ứng một mốc thời gian đã xác lập với các điều kiện cụ thể | “Bản dùng thử tối thiểu phải được cung cấp cho đối tác vào 30/06/2027.” | Kết quả bắt buộc, tiêu chí nghiệm thu, trách nhiệm, hệ quả khi không đạt và cách xử lý |
+| Concept | Nature | Example | What Must Be Stated |
+| --- | --- | --- | --- |
+| **Estimate** | Judgment on size, effort, or complexity of a single item | "Progress-save integration may take 3–5 working days." | Basis, contributors, unknowns, and variance range |
+| **Forecast** | Projection of future outcomes based on data, assumptions, and modeling | "If throughput and scope stay similar, this PBI group may take 4–6 weeks." | Context, conditions, reference point, confidence, update timing |
+| **Target date** | Milestone the team aims to hit; adjustable when new facts emerge | "Aiming to release the trial in June." | Reason for picking date and who decides changes |
+| **Fixed-date commitment** | Obligation to meet an established date under specific conditions | "Minimum pilot build must be delivered to partner on 2027-06-30." | Required outcomes, acceptance criteria, owners, consequences if missed, fallback |
 
-**Một ước lượng không tự là dự báo.** Cộng các ước lượng công việc rồi ghi ngày hoàn thành có thể bỏ sót thời gian chờ, phụ thuộc, năng lực thực tế, lỗi, tích hợp và sự thay đổi phạm vi.
+**An estimate is not a forecast by itself.** Summing task estimates to name a finish date ignores wait times, dependencies, realistic capacity, bugs, integration, and scope changes.
 
-**Một dự báo không tự là cam kết.** Dự báo có thể thay đổi mà vẫn trung thực khi điều kiện đầu vào thay đổi. Trách nhiệm ở đây là cung cấp căn cứ, cập nhật sớm và giải thích nguyên nhân.
+**A forecast is not a commitment by itself.** Forecasts can change honestly when input conditions change. Accountability means providing evidence, updating early, and explaining why.
 
-**Một cam kết cũng không khiến bất định biến mất.** Nếu ngày phải giữ, nhóm phải chủ động lựa chọn phạm vi và cách làm khả thi hoặc thông báo rõ khi tổ hợp điều kiện hiện tại không thể bảo đảm.
+**A commitment does not erase uncertainty either.** If a date must hold, teams must actively choose feasible scope and methods—or state clearly when current constraints cannot sustain it.
 
-### 3.1. Cam kết về điều gì?
+### 3.1. Commitments About What?
 
-Trong Scrum Guide, có ba **commitment** gắn với ba artifact:
+In the Scrum Guide, three **commitments** correspond to three artifacts:
 
-- **Product Backlog → Product Goal:** cam kết về trạng thái tương lai của sản phẩm.
-- **Sprint Backlog → Sprint Goal:** cam kết về mục tiêu duy nhất của Sprint.
-- **Increment → Definition of Done:** cam kết về trạng thái chất lượng cần đạt để được coi là hoàn thành.
+- **Product Backlog → Product Goal:** commitment to a future state of the product.
+- **Sprint Backlog → Sprint Goal:** commitment to the single objective of the Sprint.
+- **Increment → Definition of Done:** commitment to the quality state required to be considered complete.
 
-Đó **không phải** ba lời hứa rằng tất cả Product Backlog Item (PBI) sẽ xong vào một ngày cố định. **Sprint có timebox cố định**, tối đa một tháng, nhưng Sprint Goal khác với việc bắt buộc hoàn thành mọi hạng mục từng được chọn trong Sprint. Trong Sprint, Developers có thể cùng Product Owner làm rõ hoặc thương lượng phạm vi khi hiểu biết tăng, miễn không làm nguy hại Sprint Goal; chất lượng không được suy giảm.
+These are **not** three promises that every Product Backlog Item (PBI) finishes on a fixed calendar day. **A Sprint has a fixed timebox**, one month or less, yet the Sprint Goal differs from forcing completion of every selected item. Within a Sprint, Developers can clarify or negotiate scope with the Product Owner as understanding grows, provided the Sprint Goal is not endangered and quality never drops.
 
-Cam kết hợp đồng, cam kết với đối tác hoặc mốc pháp lý là **loại ràng buộc khác**, có thể tồn tại bên cạnh Scrum. Cần diễn đạt tường minh nghĩa vụ nào bắt buộc và ai có quyền thương lượng thay đổi.
+Contractual commitments, partner obligations, or regulatory dates are **a separate class of constraint** that can coexist with Scrum. Explicitly state which obligations are mandatory and who holds authority to negotiate changes.
 
-## 4. Vì sao dự báo phần mềm có bất định?
+## 4. Why Do Software Forecasts Carry Uncertainty?
 
-Công việc phát triển phần mềm bao gồm nhiều hoạt động khám phá. Hai user story cùng được ước lượng “nhỏ” có thể hoàn thành rất khác nhau vì phụ thuộc dịch vụ ngoài, dữ liệu chưa được làm rõ, lỗi hồi quy hoặc thời gian chờ phản hồi nghiệp vụ.
+Software development involves significant discovery. Two user stories both estimated "small" can finish very differently due to external service dependencies, unclarified data, regression defects, or wait times for business answers.
 
-Các nguồn bất định thường gặp:
+Common sources of uncertainty:
 
-| Nguồn | Biểu hiện | Việc có thể làm |
-|---|---|---|
-| **Độ rõ yêu cầu** | Người dùng hoặc bên liên quan còn hiểu khác nhau về hành vi | Làm rõ bằng ví dụ, acceptance criteria, thử nghiệm nhỏ |
-| **Bất định kỹ thuật** | API, kiến trúc hoặc dữ liệu chưa được kiểm chứng | Spike giới hạn thời gian, kiểm thử tích hợp sớm |
-| **Biến động năng lực** | Nghỉ phép, hỗ trợ sự cố, thành viên chuyển nhiệm vụ | Dự báo dựa trên năng lực thực tế, cập nhật khi thay đổi |
-| **Phụ thuộc ngoài nhóm** | Chờ môi trường, dữ liệu, phê duyệt hoặc đơn vị tích hợp | Công khai phụ thuộc, người phụ trách, điểm phải có quyết định |
-| **Chất lượng và làm lại** | Lỗi kiểm thử, yêu cầu sai, thay đổi kéo theo hồi quy | Definition of Done, tự động hóa kiểm thử phù hợp, CI |
-| **Thay đổi phạm vi** | Thêm PBI, đổi yêu cầu hoặc phát hiện công việc còn thiếu | Giữ Product Backlog minh bạch, phân biệt việc thêm mới với dự báo cũ |
-| **Độ lớn hạng mục** | Một PBI quá lớn, khó thấy tiến triển và khó dự báo | Chia theo lát cắt giá trị có thể hoàn tất |
-| **Thời gian chờ và WIP** | Nhiều việc đang dở nhưng ít việc thật sự hoàn thành | Giới hạn WIP, tháo điểm tắc, ưu tiên hoàn tất |
+| Source | Symptom | Possible Action |
+| --- | --- | --- |
+| **Requirement clarity** | Users or stakeholders hold differing expectations of behavior | Clarify with examples, acceptance criteria, small tests |
+| **Technical uncertainty** | API, architecture, or data unverified | Timeboxed spikes, early integration testing |
+| **Capacity swings** | Leave, incident support, members reassigned | Forecast using realistic capacity, update when shifts occur |
+| **External dependencies** | Waiting on environments, data, approvals, or partner teams | Surface dependencies, owners, and decision deadlines |
+| **Quality and rework** | Test bugs, wrong requirements, changes causing regressions | Definition of Done, suitable test automation, CI |
+| **Scope changes** | Added PBIs, changed rules, or newly discovered missing work | Keep Product Backlog transparent; separate added scope from old forecasts |
+| **Item size** | A PBI too big to show progress or forecast well | Split into completable value slices |
+| **Wait times and WIP** | Lots in flight yet little actually finishing | Limit WIP, clear bottlenecks, prioritize finishing |
 
-Không phải mọi bất định đều có thể hoặc nên triệt tiêu trước khi bắt đầu. Agile tạo vòng phản hồi ngắn: làm rõ phần gần, giao Increment nhỏ, kiểm tra thực tế và **cập nhật dự báo khi có bằng chứng mới**.
+Not all uncertainty can or should be eliminated before starting. Agile creates short feedback loops: clarify near-term work, ship small Increments, inspect reality, and **update forecasts with new evidence**.
 
-### 4.1. Ba câu hỏi trước khi dự báo
+### 4.1. Three Questions Before Forecasting
 
-1. **Phạm vi đang được dự báo là gì?** Bao nhiêu PBI, loại công việc nào, có còn hạng mục chưa khám phá hoặc yêu cầu đang tăng không?
-2. **Năng lực và dòng công việc có đủ tương đồng với dữ liệu trước không?** Nhóm, công cụ, quy trình, loại việc và phụ thuộc có thay đổi đáng kể không?
-3. **Mức bất định được trình bày thế nào?** Đây là điểm ước lượng, khoảng kịch bản hay xác suất đạt một mốc cụ thể?
+1. **What scope is being forecast?** How many PBIs, what work types, any undiscovered items or growing requests?
+2. **Are capacity and workflow comparable enough to past data?** Have team makeup, tools, process, work types, or dependencies shifted sharply?
+3. **How is uncertainty expressed?** Point estimate, scenario range, or probability of meeting a specific date?
 
-Nếu không trả lời được, có thể bắt đầu bằng **dự báo thô kèm giả định**, nhưng không nên gắn một ngày chính xác để tạo cảm giác chắc chắn giả.
+If these cannot be answered yet, start with a **rough forecast plus assumptions**, avoiding pinning an exact date that projects false certainty.
 
-## 5. Lập kế hoạch thích ứng theo nhiều chân trời
+## 5. Adaptive Planning Across Multiple Horizons
 
-Thay vì lập một kế hoạch chi tiết cứng nhắc cho toàn bộ dự án, nhóm có thể tăng mức chi tiết khi thời điểm thực hiện đến gần.
+Instead of making one rigid detailed plan for an entire project, increase detail as execution nears.
 
-| Chân trời | Điều muốn hiểu | Mức chi tiết hợp lý | Nhịp cập nhật |
-|---|---|---|---|
-| **Product Goal/định hướng sản phẩm** | Kết quả dài hơn cần đạt cho người dùng | Mục tiêu, giả thuyết giá trị, rủi ro chính | Khi có bằng chứng hoặc thay đổi bối cảnh đáng kể |
-| **Release/roadmap** | Khi nào có khả năng giao nhóm năng lực phục vụ một mục đích? | Các lát cắt, phụ thuộc, mốc quyết định và phạm vi tối thiểu | Khi throughput, phạm vi hoặc rủi ro thay đổi |
-| **Sprint hoặc chu kỳ ngắn** | Trong vài ngày/tuần, nhóm cần đạt kết quả nào? | Mục tiêu cụ thể, PBI được chọn, kế hoạch thực hiện có thể sửa | Kiểm tra thường xuyên trong chu kỳ |
-| **Ngày làm việc/luồng hiện tại** | Công việc nào đang nghẽn và ai cần phối hợp? | Việc đang làm, blocker, ưu tiên hoàn tất | Khi công việc và thông tin thay đổi |
+| Horizon | What to Understand | Reasonable Detail | Update Cadence |
+| --- | --- | --- | --- |
+| **Product Goal / direction** | Longer-term outcomes for users | Goals, value hypotheses, major risks | When major evidence or context shifts occur |
+| **Release / roadmap** | When can capabilities serving a goal likely ship? | Slices, dependencies, decision gates, minimum scope | When throughput, scope, or risks change |
+| **Sprint or short cycle** | Over days/weeks, what result must the team achieve? | Concrete goal, selected PBIs, adaptable execution plan | Inspected regularly during the cycle |
+| **Workday / active flow** | What is blocked and who needs to coordinate? | Active items, blockers, finishing priorities | As work and facts change |
 
-Đây là ví dụ của **rolling-wave planning**: lập kế hoạch chi tiết cho phạm vi gần, giữ nhiều lựa chọn cho phạm vi xa còn bất định. Nó khác với “không lập kế hoạch”; thực tế nhóm phải liên tục so sánh mục tiêu với những gì đã học.
+This exemplifies **rolling-wave planning**: detailed plans for near-term scope, open options for uncertain distant scope. It differs from "not planning"; teams constantly compare goals against what they have learned.
 
-Nếu deadline không thể dời, mốc đó là **ràng buộc ở chân trời release**, nhưng nội dung các chu kỳ gần vẫn được điều chỉnh để giữ một kết quả tối thiểu đáng tin.
+If a deadline cannot move, that milestone acts as a **constraint at the release horizon**, while contents of near-term cycles still adapt to protect a reliable minimum outcome.
 
-## 6. Các số đo dòng công việc hỗ trợ dự báo
+## 6. Workflow Metrics Supporting Forecasts
 
-Kanban cung cấp các phép đo giúp nhóm nhận biết công việc đi qua workflow như thế nào. Một định nghĩa nhất quán quan trọng hơn việc chọn tên cột “đúng chuẩn”.
+Kanban offers measures showing how work flows through a workflow. Consistent definitions matter far more than picking "textbook" column names.
 
-| Phép đo | Ý nghĩa | Câu hỏi hỗ trợ |
-|---|---|---|
-| **Throughput** | Số hạng mục **hoàn thành** trong một khoảng thời gian | “Thông thường mỗi tuần nhóm hoàn tất được bao nhiêu hạng mục cùng loại?” |
-| **Cycle time** | Thời gian từ khi một hạng mục **bắt đầu thực hiện** đến lúc hoàn thành, theo quy tắc nhóm | “Việc đã được bắt đầu thường cần bao lâu để đi hết luồng?” |
-| **Work in Progress (WIP)** | Số hạng mục đã bắt đầu nhưng chưa hoàn thành | “Nhóm có đang mở quá nhiều việc so với năng lực hoàn tất?” |
-| **Work item age** | Thời gian trôi qua từ khi bắt đầu đối với **hạng mục chưa hoàn thành** | “Việc nào đang già đi và có nguy cơ vượt mức thường thấy?” |
-| **Lead time** | Thời gian từ một mốc yêu cầu/cam kết được nhóm định nghĩa đến hoàn thành | “Người yêu cầu phải chờ bao lâu từ lúc bắt đầu tính nhu cầu?” |
+| Metric | Meaning | Question It Helps Answer |
+| --- | --- | --- |
+| **Throughput** | Count of **completed** items in a time window | "How many similar items does the team typically finish each week?" |
+| **Cycle time** | Time from when an item **starts execution** to completion per team rules | "How long do started items usually take to traverse the workflow?" |
+| **Work in Progress (WIP)** | Count of items started but not finished | "Is the team opening too much work relative to finishing capacity?" |
+| **Work item age** | Elapsed time since starting for **unfinished items** | "Which item is aging and risking exceeding typical durations?" |
+| **Lead time** | Time from a team-defined request/commitment point to completion | "How long do requesters wait from intake?" |
 
-**Lưu ý:** định nghĩa lead time khác nhau theo tổ chức; có nơi tính từ khi yêu cầu được gửi, nơi khác tính từ lúc chấp nhận. Muốn so sánh, phải công bố điểm bắt đầu/kết thúc và giữ nhất quán.
+**Note:** lead time definitions vary by organization—some start at submission, others at acceptance. To compare, state start/end boundaries explicitly and stay consistent.
 
-Một PBI được chuyển vào “Done” chỉ để làm đẹp dashboard nhưng chưa đạt Definition of Done sẽ làm sai số liệu và gây dự báo lạc quan giả.
+Moving a PBI into "Done" just to polish dashboards before meeting the Definition of Done corrupts metrics and drives overly optimistic forecasts.
 
-### 6.1. Ví dụ throughput đơn giản
+### 6.1. Simple Throughput Example
 
-Giả sử một nhóm đã hoàn thành số PBI tương đối đồng nhất ở sáu tuần gần nhất như sau:
+Suppose a team completed relatively uniform PBIs across six recent weeks:
 
-| Tuần | Số PBI hoàn thành |
-|---|---:|
+| Week | Completed PBIs |
+| --- | ---: |
 | 1 | 8 |
 | 2 | 10 |
 | 3 | 9 |
@@ -130,427 +130,427 @@ Giả sử một nhóm đã hoàn thành số PBI tương đối đồng nhất 
 | 5 | 7 |
 | 6 | 10 |
 
-Tổng cộng **55 PBI trong sáu tuần**, trung bình khoảng **9,2 PBI/tuần**. Nếu còn **38 PBI** có đặc điểm tương tự, một tính toán nhanh là:
+Total **55 PBIs over six weeks**, averaging roughly **9.2 PBIs/week**. If **38 similar PBIs** remain, a quick calculation is:
 
 \[
-\frac{38}{9{,}2} \approx 4{,}1\ \text{tuần}.
+\frac{38}{9{,}2} \approx 4{,}1\ \text{weeks}.
 \]
 
-Khi xét mức throughput từng tuần đã quan sát là **7–11 PBI**, các kịch bản rất thô cho thấy khoảng **4–6 tuần** (làm tròn lên số tuần trọn). Đây là **khoảng kịch bản**, chưa phải khoảng tin cậy thống kê hay lời hứa “chắc chắn trong sáu tuần”.
+Considering observed weekly throughput ranged **7–11 PBIs**, very rough scenarios point to **4–6 weeks** (rounding up to whole weeks). This is a **scenario range**, not a statistical confidence interval or a guarantee of "definitely within six weeks."
 
-Dự báo sẽ khác đi nếu 38 PBI có kích thước rất lớn, chưa tách được, phải chờ tích hợp hoặc trong đó có nhiều việc chưa biết. Nên ghi rõ **cơ sở tính và thời điểm chụp backlog** trước khi đưa kết quả ra quyết định.
+Forecasts will shift if the 38 PBIs turn out huge, unsplit, blocked on integration, or hide unknown work. Note the **calculation basis and backlog snapshot time** before making decisions from the output.
 
-### 6.2. Phân vị cycle time và Service Level Expectation
+### 6.2. Cycle Time Percentiles and Service Level Expectation
 
-Giả sử 20 PBI đã hoàn thành có cycle time (ngày) sắp tăng:
+Suppose 20 finished PBIs had sorted cycle times (in days):
 
 ~~~text
 2, 3, 3, 4, 4, 5, 5, 5, 6, 6,
 7, 7, 7, 8, 9, 9, 10, 12, 15, 19
 ~~~
 
-Có **17/20 PBI (85%)** hoàn thành trong **10 ngày hoặc ít hơn**. Nhóm có thể xem “85% hạng mục tương tự hoàn tất trong vòng 10 ngày” là một **Service Level Expectation (SLE)** tham khảo nếu phép đo, loại việc và workflow vẫn phù hợp. SLE là dự báo về thời gian luồng với một mức xác suất/khả năng, không phải cam kết thời hạn cho từng PBI.
+**17 of 20 PBIs (85%)** finished in **10 days or less**. The team can treat "85% of similar items finish within 10 days" as a reference **Service Level Expectation (SLE)** provided measurement rules, item types, and workflow remain comparable. An SLE is a probabilistic flow forecast, not a per-PBI deadline guarantee.
 
-Ba hạng mục còn lại trong mẫu mất 12, 15 và 19 ngày. Một người dùng cần giao đúng ngày có thể rơi vào những trường hợp kéo dài này, đặc biệt nếu có rủi ro mới.
+The remaining three items took 12, 15, and 19 days. A stakeholder needing an exact-date item could land in that tail, especially if new risks appear.
 
-**Vì vậy:**
+**Therefore:**
 
-- Không diễn đạt P85 = 10 ngày thành “mọi PBI sẽ xong trước ngày thứ 10”.
-- Không áp dụng phân vị của PBI nhỏ cho một epic lớn chưa được chia.
-- Không áp dụng cycle time của **một PBI** để kết luận ngày hoàn tất **toàn bộ 38 PBI** mà không xem throughput, phụ thuộc và việc làm song song.
-- Không coi mẫu 20 quan sát là bằng chứng đủ mạnh cho mọi thời điểm; cần xem xu hướng và tính đại diện.
+- Never translate P85 = 10 days as "every PBI finishes before day 10."
+- Never apply small-PBI percentiles to an unsplit large epic.
+- Never use **one PBI's** cycle time to predict when **all 38 PBIs** finish without looking at throughput, dependencies, and concurrency.
+- Never treat 20 samples as permanent proof for all conditions; check trends and representativeness.
 
-SLE giúp đặt kỳ vọng, nhận diện work item age đáng chú ý và kích hoạt trao đổi trước khi công việc bị kẹt quá lâu.
+An SLE helps set expectations, spot notable work item age, and prompt conversations before work stalls too long.
 
-## 7. Dự báo theo xác suất: từ khoảng kịch bản đến Monte Carlo
+## 7. Probabilistic Forecasting: From Scenario Ranges to Monte Carlo
 
-### 7.1. Khi nào dự báo định tính là đủ?
+### 7.1. When Qualitative Scenarios Suffice
 
-Khi backlog còn chưa rõ, dữ liệu quá ít hoặc loại việc khác biệt lớn, nhóm có thể bắt đầu bằng kịch bản:
+When the backlog is still blurry, data is scarce, or work types vary widely, start with scenarios:
 
-| Kịch bản | Giả định | Cách trình bày |
-|---|---|---|
-| **Thuận lợi** | Ít lỗi tích hợp, không thêm phạm vi, throughput giữ ở mức cao gần đây | “Có thể đạt bản thử trong khoảng bốn tuần nếu các điều kiện này đúng.” |
-| **Cơ sở** | Tốc độ tương tự dữ liệu đa số các tuần, một số việc cần làm rõ | “Nên chuẩn bị kế hoạch khoảng năm tuần và kiểm tra mỗi tuần.” |
-| **Bất lợi** | Phụ thuộc kéo dài, nhiều lỗi hoặc yêu cầu tăng | “Có nguy cơ sáu tuần hoặc hơn; phải điều chỉnh phạm vi/nguồn lực nếu giữ ngày cố định.” |
+| Scenario | Assumptions | How to Present |
+| --- | --- | --- |
+| **Favorable** | Few integration bugs, no added scope, throughput holds near recent highs | "Trial build could arrive in roughly four weeks if these conditions hold." |
+| **Baseline** | Pace near most weeks' history, some clarification needed | "Plan around five weeks and inspect weekly." |
+| **Adverse** | Prolonged dependencies, heavy bugs, or scope growth | "Risks six weeks or more; must adjust scope/resources to keep fixed date." |
 
-Các kịch bản làm rõ điều kiện, **không tự gắn được xác suất đáng tin** nếu chưa có dữ liệu hoặc mô hình phù hợp.
+Scenarios clarify conditions; they **cannot reliably carry probabilities** without sufficient data or modeling.
 
-### 7.2. Mô phỏng Monte Carlo hoạt động như thế nào?
+### 7.2. How Does Monte Carlo Simulation Work?
 
-Khi có lịch sử throughput đủ đại diện, mô phỏng Monte Carlo có thể tạo ra **phân phối các thời điểm hoàn thành** bằng cách lấy mẫu nhiều kịch bản tương lai từ dữ liệu hoặc một mô hình xác định trước.
+With sufficiently representative throughput history, Monte Carlo simulation generates a **distribution of completion durations** by sampling many future runs from historical data or a defined model.
 
-Một cách khái niệm:
+Conceptually:
 
 ~~~text
-Đầu vào:
-  Số PBI còn lại, lịch sử throughput theo tuần,
-  các điều kiện về phạm vi và năng lực nhóm.
+Inputs:
+  Remaining PBIs, weekly throughput history,
+  scope and team capacity conditions.
 
-Cho mỗi lần mô phỏng:
-  remaining = số PBI còn lại
+For each simulation trial:
+  remaining = count of remaining PBIs
   weeks = 0
-  Trong khi remaining > 0:
-      Lấy mẫu throughput của một tuần từ dữ liệu/mô hình
-      remaining -= throughput được lấy mẫu
+  While remaining > 0:
+      Sample one week's throughput from data/model
+      remaining -= sampled throughput
       weeks += 1
-  Ghi lại weeks
+  Record weeks
 
-Lặp lại nhiều lần:
-  Tổng hợp số tuần trong các kịch bản mô phỏng.
-  Xem tỷ lệ kịch bản hoàn thành trước mốc cần quyết định.
+Repeat many times:
+  Aggregate week counts across simulated trials.
+  Check percentage of trials finishing before decision milestone.
 ~~~
 
-Ví dụ cách diễn đạt kết quả **minh họa, không phải kết quả tính từ dữ liệu ở trên**:
+Example phrasing (**illustrative, not computed from the table above**):
 
-> “Theo mô hình và giả định hiện tại, khoảng 70% các kịch bản mô phỏng hoàn thành phạm vi đã xác định trước ngày mục tiêu. Con số này chỉ có ý nghĩa với phạm vi, lịch sử và cách lấy mẫu đang dùng; nếu tăng phạm vi hoặc có phụ thuộc mới, chúng ta phải dự báo lại.”
+> "Under current model and assumptions, roughly 70% of simulated runs complete the defined scope before the target date. This figure applies only to current scope, history, and sampling method; if scope expands or new dependencies appear, we must re-forecast."
 
-Mô phỏng không xóa được bất định do thay đổi kiến trúc, yêu cầu mới, tương quan giữa các tuần hay các sự cố chưa xuất hiện trong dữ liệu. Dùng các kết quả xác suất để **chuẩn bị quyết định và phương án dự phòng**, không để gắn “bảo đảm 95%” khi giả định yếu.
+Simulation cannot remove uncertainties from architecture shifts, new requirements, week-to-week correlations, or unprecedented incidents. Use probabilistic outputs to **prepare decisions and contingencies**, not to slap "95% guaranteed" onto weak assumptions.
 
-### 7.3. Chọn mức tin cậy phù hợp với rủi ro
+### 7.3. Matching Confidence Levels to Risk
 
-Một buổi demo nội bộ có thể chấp nhận mức bất định cao hơn một mốc chuyển dữ liệu không thể đảo ngược. Cần làm rõ **hậu quả nếu trễ hoặc giao thiếu**, người có quyền chấp nhận rủi ro và mức dư địa phù hợp.
+An internal demo can tolerate higher uncertainty than an irreversible data migration milestone. Clarify **consequences of delay or partial delivery**, who holds authority to accept risk, and appropriate margins.
 
-Không có ngưỡng “85%” hay “95%” bắt buộc cho mọi nhóm. Mức tin cậy cần được thảo luận trong ngữ cảnh tác động, chi phí dự phòng và độ tin cậy của dữ liệu.
+No single "85%" or "95%" threshold fits every team. Discuss confidence levels in light of impact, contingency cost, and data reliability.
 
-## 8. Làm thế nào để quản lý deadline thật sự cố định?
+## 8. How to Manage Truly Fixed Deadlines
 
-Một mốc cố định có thể đến từ hội nghị ra mắt, thời điểm hợp đồng, nghĩa vụ pháp lý, hạn chuyển đổi của hệ thống cũ hoặc lịch làm việc với đối tác. Khi không thể dời ngày, nhóm cần biến cam kết thành **kết quả cụ thể có thể xác nhận**, không chỉ là “toàn bộ backlog phải Done”.
+A fixed milestone can come from a launch conference, contract clause, regulatory obligation, legacy system sunset, or partner schedule. When dates cannot move, turn commitments into **specific verifiable outcomes**, rather than "the entire backlog must be Done."
 
-### 8.1. Xác định phần không thể thương lượng
+### 8.1. Identify Non-Negotiables
 
-Một thỏa thuận phát hành cần làm rõ:
+A release agreement should clarify:
 
-1. **Ngày và múi giờ:** ví dụ 30/06/2027 lúc 17:00 ICT, nếu thực sự được thống nhất.
-2. **Kết quả tối thiểu phải có:** người dùng nào phải hoàn thành được luồng nào?
-3. **Tiêu chí nghiệm thu:** điều kiện nghiệp vụ và bằng chứng kiểm chứng nào?
-4. **Chuẩn chất lượng bắt buộc:** Definition of Done, bảo mật, an toàn dữ liệu, tuân thủ và khả năng vận hành.
-5. **Phạm vi có thể thương lượng:** chức năng nào có thể hoãn, chia đợt hoặc thay bằng giải pháp tạm có kiểm soát?
-6. **Phụ thuộc và người chịu trách nhiệm:** ai cần cung cấp API, dữ liệu, phê duyệt, môi trường hay thiết bị?
-7. **Quyền quyết định và xử lý trượt hạn:** ai có quyền đổi phạm vi, điều chỉnh ngày, kích hoạt phương án dự phòng hoặc không phát hành?
+1. **Date and time zone:** e.g., 2027-06-30 at 17:00 ICT, if truly agreed.
+2. **Minimum required outcomes:** which users must complete which flows?
+3. **Acceptance criteria:** what business conditions and verification evidence?
+4. **Mandatory quality standards:** Definition of Done, security, data safety, compliance, and operability.
+5. **Negotiable scope:** which features can defer, phase, or use controlled interim workarounds?
+6. **Dependencies and owners:** who must supply APIs, data, approvals, environments, or devices?
+7. **Decision authority and miss handling:** who can alter scope, move dates, trigger contingencies, or stop release?
 
-Nếu cả **ngày, phạm vi lớn, nguồn lực và chất lượng** đều được coi là cố định trong khi dự báo cho thấy không khả thi, nhóm phải làm rõ mâu thuẫn thay vì biến nó thành áp lực âm thầm cho Developers.
+If **date, large scope, resources, and quality** are all held rigid while forecasts show infeasibility, surface the contradiction rather than turning it into silent pressure on Developers.
 
-### 8.2. Giữ ngày bằng cách quản lý phạm vi, không che trạng thái
+### 8.2. Keep Dates by Managing Scope, Not Hiding Status
 
-Một cách làm thường phù hợp:
+A commonly suitable grouping:
 
-- **Must-have:** phần thực sự không thể thiếu để đạt kết quả cam kết và đáp ứng ràng buộc.
-- **Should-have:** giá trị cao nhưng có thể giao sau mà luồng cốt lõi vẫn hữu ích.
-- **Could-have:** cải tiến mong muốn nếu còn năng lực, không dựa vào chúng để xác nhận nghĩa vụ chính.
-- **Không làm trong đợt này:** những ý tưởng chưa có bằng chứng, phụ thuộc cao hoặc không phục vụ mục tiêu gần.
+- **Must-have:** genuinely indispensable to deliver the committed outcome and meet constraints.
+- **Should-have:** high value yet shippable later while core flows stay useful.
+- **Could-have:** welcome improvements if capacity allows, not relied upon for main obligations.
+- **Not in this wave:** ideas lacking evidence, heavy dependencies, or unrelated to near-term goals.
 
-Đây là cách phân nhóm ưu tiên có tính tham khảo, không phải thứ tự chính thức của Scrum. “Must-have” phải được kiểm tra bằng câu hỏi: **Nếu bỏ hạng mục này, người dùng còn hoàn thành mục tiêu tối thiểu không? Có vi phạm chuẩn an toàn hoặc ràng buộc đã cam kết không?**
+This is a reference prioritization aid, not an official Scrum ordering rule. Test "Must-have" by asking: **If we drop this item, can users still achieve the minimum goal? Does dropping it break safety bars or committed obligations?**
 
-Không được gọi một phần là “hoàn thành” nếu chưa đạt DoD. Nếu giải pháp tạm cần thiết, phải mô tả rõ phạm vi, giới hạn, rủi ro và việc còn phải hoàn tất.
+Never call an item "finished" before meeting DoD. If a temporary workaround is needed, state its scope, limits, risks, and remaining follow-up work explicitly.
 
-### 8.3. Khi thật sự không thể đáp ứng
+### 8.3. When Truly Impossible to Meet
 
-Nhóm nên chủ động đưa ra những lựa chọn cụ thể:
+Proactively bring concrete options:
 
-| Lựa chọn | Khi có thể cân nhắc | Đánh đổi/rủi ro |
-|---|---|---|
-| **Giảm hoặc tách phạm vi** | Có một luồng tối thiểu vẫn tạo giá trị và đáp ứng nghĩa vụ | Chức năng phụ giao sau, cần thông báo rõ |
-| **Phát hành theo giai đoạn** | Có thể giới hạn nhóm người dùng hoặc khu vực mà không vi phạm điều kiện bắt buộc | Cần giám sát, khả năng quay lui và hỗ trợ |
-| **Giải quyết phụ thuộc sớm** | Điểm tắc nằm ở môi trường, API hoặc quyết định bị chờ | Có thể cần phối hợp thêm các nhóm khác |
-| **Điều chỉnh nguồn lực/cách phối hợp** | Có kỹ năng và công việc có thể chia hiệu quả | Thêm người có chi phí hòa nhập; không bảo đảm tốc độ tăng tuyến tính |
-| **Đàm phán điều chỉnh thời hạn** | Người có thẩm quyền chấp nhận thay đổi ngày | Có thể ảnh hưởng hợp đồng hoặc kế hoạch bên liên quan |
-| **Không phát hành khi chưa đạt điều kiện an toàn** | Có lỗi nghiêm trọng, mất dữ liệu hoặc rủi ro không thể chấp nhận | Cần kích hoạt kênh thông báo, phương án dự phòng và trách nhiệm phù hợp |
+| Option | When to Consider | Trade-off / Risk |
+| --- | --- | --- |
+| **Trim or split scope** | A minimum flow still delivers value and meets obligations | Secondary features ship later; communicate clearly |
+| **Phased release** | Can restrict to a user group or region without breaching obligations | Requires monitoring, rollback capability, and support |
+| **Clear dependencies early** | Bottleneck sits in unready environment, API, or decision | May need cross-team coordination |
+| **Adjust resources/collaboration** | Skills and work can split effectively | Adding people adds onboarding drag; never speeds linearly |
+| **Renegotiate deadline** | Authorized parties accept date adjustment | May impact contracts or partner schedules |
+| **Hold release when unsafe** | Severe defects, data loss, or unacceptable risk exist | Must trigger communication channels, backups, and accountability |
 
-**Phương án không nên chọn:** đổi tên hạng mục thành Done, bỏ kiểm thử quan trọng, giấu lỗi hoặc yêu cầu làm thêm giờ kéo dài như cơ chế mặc định để bù cho mọi dự báo sai.
+**Options never to pick:** relabeling unfinished items Done, skipping critical tests, hiding bugs, or relying on sustained overtime as the default fix for every forecast miss.
 
-## 9. Tình huống xuyên suốt: ngày bàn giao cố định cho đối tác
+## 9. End-to-End Scenario: Fixed Partner Delivery Date
 
-### 9.1. Bối cảnh
+### 9.1. Context
 
-Nhóm phát triển nền tảng học trực tuyến có mục tiêu sản phẩm: **người mới có thể đăng ký, mở bài và tiếp tục học mà không mất tiến độ**. Một đối tác đã đặt lịch nhận bản dùng thử vào **30/06/2027** (ngày ví dụ).
+An online learning platform team has the product goal: **newcomers can enroll, open lessons, and continue studying without losing progress**. A partner scheduled delivery of a pilot build on **2027-06-30** (example date).
 
-Danh sách triển khai đầy đủ hiện còn **38 PBI**. Dữ liệu throughput của sáu tuần trước là **8, 10, 9, 11, 7, 10 PBI/tuần**, nhưng PBI tương đối đồng nhất mới chỉ là một giả định cần kiểm tra. Vào thời điểm lập kế hoạch, còn **năm tuần** đến mốc bàn giao.
+Full planned list currently holds **38 PBIs**. Past six weeks' throughput was **8, 10, 9, 11, 7, 10 PBIs/week**, though uniform PBI size remains an assumption to check. At planning time, **five weeks** remain until delivery.
 
-### 9.2. Dự báo phạm vi đầy đủ
+### 9.2. Full-Scope Forecast
 
-Nếu dùng mức cao **11 PBI/tuần**, hoàn tất 38 việc cần ít nhất khoảng **bốn tuần**. Với mức thấp từng quan sát **7 PBI/tuần**, cần khoảng **sáu tuần**. Trung bình khoảng **9,2 PBI/tuần** gợi ý khoảng **năm tuần** khi làm tròn tuần.
+At the recent high of **11 PBIs/week**, finishing 38 items needs at least roughly **four weeks**. At the observed low of **7 PBIs/week**, it needs roughly **six weeks**. The average around **9.2 PBIs/week** suggests roughly **five weeks** rounded to full weeks.
 
-Kết quả là:
+Conclusion:
 
-> “Trong điều kiện giống lịch sử và không đổi phạm vi, toàn bộ 38 PBI có thể cần khoảng 4–6 tuần. Vì mốc bàn giao còn năm tuần, **khả năng hoàn tất toàn bộ phạm vi chưa đủ chắc chắn**. Dự báo phải cập nhật khi làm rõ các PBI chưa biết và dữ liệu tiến độ tiếp theo.”
+> "Under historical conditions and unchanged scope, all 38 PBIs could take roughly 4–6 weeks. With five weeks left until delivery, **completing full scope is not certain enough**. The forecast must update as unknown PBIs clarify and incoming progress data arrives."
 
-Đây vẫn chỉ là phép nhìn nhanh từ throughput, **không phải phân phối xác suất có kiểm chứng**. Nếu một số PBI lớn bất thường hoặc chứa phụ thuộc chưa giải quyết, nguy cơ cao hơn.
+This remains a quick throughput check, **not a validated probability distribution**. If several PBIs prove unusually large or hide unresolved dependencies, risk rises further.
 
-### 9.3. Thỏa thuận lại nội dung tối thiểu
+### 9.3. Renegotiating Minimum Content
 
-Product Owner, Developers và các bên liên quan xác định bản bàn giao phải có:
+The Product Owner, Developers, and stakeholders agree the pilot must include:
 
-- **Luồng đăng ký và đăng nhập** hoạt động đúng cho nhóm người dùng thử.
-- **Luồng mở bài đầu tiên và lưu tiến độ** sử dụng được trên thiết bị mục tiêu.
-- **Hành vi khi lỗi mạng/lưu tiến độ** được kiểm soát, không tuyên bố lưu thành công khi chưa có kết quả.
-- **Kiểm thử, quyền truy cập, an toàn dữ liệu và khả năng hỗ trợ** theo chuẩn áp dụng.
-- **Hướng dẫn sử dụng và kênh hỗ trợ** cho đối tác trong phạm vi dùng thử.
+- **Registration and sign-in flow** working accurately for pilot users.
+- **Opening the first lesson and saving progress** working on target devices.
+- **Error behavior on network/progress-save failure** controlled, never claiming saved success when unconfirmed.
+- **Testing, permissions, data safety, and supportability** meeting applicable standards.
+- **User guides and support channel** for the partner during trial scope.
 
-Sau khi chia nhỏ và thương lượng, giả sử phần tối thiểu tương đương **24 PBI** có đặc tính tương đối giống công việc trước. Các chức năng như bảng xếp hạng, chủ đề giao diện bổ sung hoặc báo cáo phân tích nâng cao được chuyển sang đợt sau.
+After splitting and negotiating, suppose minimum scope equals **24 PBIs** broadly similar to past work. Features like leaderboards, extra UI themes, or advanced analytics move to a later wave.
 
-Với throughput **7–11 PBI/tuần**, 24 PBI có thể cần khoảng **3–4 tuần** trong kịch bản đơn giản, tạo thêm dư địa trong năm tuần còn lại. Điều này **giảm áp lực theo giả định hiện có nhưng không bảo đảm deadline**: việc còn có thể phát sinh lỗi, phụ thuộc, yêu cầu hợp đồng hoặc công việc chưa khám phá.
+With throughput of **7–11 PBIs/week**, 24 PBIs might take roughly **3–4 weeks** under straightforward conditions, leaving breathing room within five weeks. This **lowers pressure under current assumptions without guaranteeing the deadline**: defects, dependencies, contract demands, or undiscovered work can still surface.
 
-### 9.4. Lập bảng điều kiện và quyết định
+### 9.4. Setting Conditions and Decision Checkpoints
 
-| Điểm kiểm tra | Bằng chứng cần xem | Quyết định có thể kích hoạt |
-|---|---|---|
-| Sau tuần 1 | Số PBI đạt DoD, lỗi tích hợp, phụ thuộc hệ thống lưu tiến độ | Điều chỉnh dự báo, sớm tách chức năng phụ |
-| Sau tuần 2 | Luồng đăng nhập → mở bài → lưu tiến độ có chạy đầu–cuối không? | Ưu tiên chốt lát cắt cốt lõi, giảm việc mở mới |
-| Sau tuần 3 | Kiểm thử hồi quy, work item age, lỗi nghiêm trọng, khả năng vận hành thử | Kích hoạt phương án phát hành giới hạn nếu phù hợp |
-| Trước ngày bàn giao | Bằng chứng nghiệm thu, trạng thái triển khai, hỗ trợ và phương án quay lui | Quyết định có đủ điều kiện phát hành, hoặc báo và xử lý không đạt |
+| Checkpoint | Evidence to Inspect | Decisions Triggered |
+| --- | --- | --- |
+| After week 1 | PBIs meeting DoD, integration bugs, progress-storage dependency | Refresh forecast, split off secondary features early |
+| After week 2 | Does sign-in → open lesson → save progress run end-to-end? | Focus on locking core slice, curb starting new items |
+| After week 3 | Regression tests, work item age, severe defects, pilot ops readiness | Trigger limited release path if warranted |
+| Before delivery day | Acceptance evidence, deploy status, support, rollback plan | Decide release readiness, or escalate and execute miss handling |
 
-Các điểm kiểm tra là **mốc ra quyết định**, không phải lời hứa rằng cứ hết tuần là tất cả việc của tuần đó đã xong. Nhóm có thể cập nhật chúng theo thông tin mới, nhưng phải giữ tính minh bạch của nghĩa vụ với đối tác.
+Checkpoints are **decision gates**, not promises that each week's planned items finish every Friday. Update them with new facts while keeping partner obligations transparent.
 
-### 9.5. Mẫu báo cáo dự báo cho bên liên quan
+### 9.5. Sample Stakeholder Forecast Report
 
 ~~~text
-Mục tiêu: Bản thử đăng ký -> mở bài -> lưu tiến độ
-Deadline bên ngoài: 30/06/2027 (ví dụ)
-Phạm vi bắt buộc: 24 PBI đã được làm rõ cùng các điều kiện nghiệm thu
-Phạm vi hoãn: 14 PBI còn lại của kế hoạch đầy đủ
-Dữ liệu dự báo: throughput 6 tuần gần nhất = 8, 10, 9, 11, 7, 10
-Nhận định hiện tại: phần tối thiểu có kịch bản hoàn thành khoảng 3-4 tuần
-Điều kiện: backlog ổn định, loại việc tương tự, phụ thuộc không trễ lớn
-Rủi ro lớn: tích hợp lưu tiến độ, kiểm thử dữ liệu khi mất kết nối
-Tín hiệu phải xem: throughput, tuổi việc mở, lỗi nghiêm trọng, luồng đầu-cuối
-Mốc xem lại: cuối tuần tiếp theo và ngay khi giả định thay đổi
-Người quyết định phạm vi sản phẩm: Product Owner theo trách nhiệm Scrum
-Phê duyệt phát hành/rủi ro: theo chính sách và thẩm quyền thực tế
-Phương án dự phòng: giới hạn nhóm dùng thử hoặc thương lượng với đối tác
+Goal: Pilot for enroll -> open lesson -> save progress
+External deadline: 2027-06-30 (example)
+Mandatory scope: 24 clarified PBIs with acceptance conditions
+Deferred scope: Remaining 14 PBIs from full plan
+Forecast data: recent 6-week throughput = 8, 10, 9, 11, 7, 10
+Current assessment: minimum scope has ~3-4 week completion scenario
+Conditions: stable backlog, similar work types, no major dependency delays
+Top risks: progress-save integration, data checks on connection drop
+Signals to watch: throughput, open item age, severe bugs, end-to-end flow
+Review checkpoints: end of next week and whenever assumptions shift
+Product scope owner: Product Owner per Scrum accountability
+Release/risk sign-off: per actual organizational policy and authority
+Contingency plan: restrict pilot cohort or negotiate with partner
 ~~~
 
-Mẫu minh họa không tự tạo thẩm quyền cho Product Owner đối với hợp đồng hoặc rủi ro an toàn. Vai trò ký kết, nghiệm thu và phê duyệt phát hành cần theo thực tế tổ chức.
+This illustrative template does not grant the Product Owner unilateral authority over contracts or safety risks. Contracting, acceptance, and release sign-off must follow real organizational governance.
 
-### 9.6. Sau khi phát hành, còn phải kiểm chứng giá trị
+### 9.6. After Release, Value Must Still Be Validated
 
-Đạt ngày bàn giao chỉ cho biết một mốc đã được đáp ứng. Nhóm vẫn phải xem liệu người học **mở bài, hoàn thành bài và giữ được tiến độ** có ổn định không. Một Increment chạy đúng theo acceptance criteria và DoD là điều kiện cần, nhưng **không tự chứng minh Product Goal đã đạt**.
+Hitting a delivery date only shows a milestone was met. The team still checks whether learners **open lessons, finish lessons, and retain progress** reliably. An Increment passing acceptance criteria and DoD is necessary, yet **does not automatically prove the Product Goal succeeded**.
 
-Nhờ phản hồi sớm, Product Backlog có thể thay đổi thứ tự: nếu người dùng vướng ở việc chọn bài, ưu tiên trải nghiệm khởi đầu; nếu nhiều lỗi lưu tiến độ, sửa chất lượng trước khi thêm báo cáo nâng cao.
+Through early feedback, Product Backlog ordering can adapt: if users struggle picking lessons, prioritize onboarding UX; if progress-save bugs occur often, fix reliability before adding advanced reports.
 
-## 10. Scrum, Kanban và XP hỗ trợ quản lý dự báo như thế nào?
+## 10. How Do Scrum, Kanban, and XP Support Managing Forecasts?
 
-### 10.1. Scrum: thời gian Sprint cố định, kế hoạch có thể điều chỉnh
+### 10.1. Scrum: Fixed Sprint Duration, Adaptable Plans
 
-Trong Scrum:
+In Scrum:
 
-- **Product Owner** chịu trách nhiệm tối đa hóa giá trị và quản lý hiệu quả Product Backlog.
-- **Developers** tạo và điều chỉnh kế hoạch Sprint Backlog, chịu trách nhiệm chất lượng theo Definition of Done.
-- **Sprint Planning** hình thành Sprint Goal, chọn PBI và lập kế hoạch; không tự biến mọi ước lượng PBI thành lời bảo đảm hoàn thành.
-- **Daily Scrum** kiểm tra tiến độ tới Sprint Goal và điều chỉnh kế hoạch trong ngày.
-- **Sprint Review** kiểm tra Increment và bối cảnh mới, làm đầu vào cho việc thích ứng Product Backlog.
-- **Sprint Retrospective** giúp cải thiện quy trình, gồm cách làm rõ và dự báo công việc.
+- **Product Owner** is accountable for maximizing value and effective Product Backlog management.
+- **Developers** build and adapt the Sprint Backlog plan, accountable for quality per the Definition of Done.
+- **Sprint Planning** shapes the Sprint Goal, selects PBIs, and builds a plan; it does not turn every PBI estimate into a guaranteed completion promise.
+- **Daily Scrum** inspects progress toward the Sprint Goal and adapts daily plans.
+- **Sprint Review** inspects the Increment and new context to inform Product Backlog adaptation.
+- **Sprint Retrospective** improves processes, including how work is clarified and forecast.
 
-Sprint có thời lượng cố định, **không quá một tháng**. Nếu Sprint Goal trở nên lỗi thời, Product Owner có thể hủy Sprint; đây không phải công cụ thông thường để “giải quyết” dự báo trễ vài PBI.
+Sprints have a fixed length of **one month or less**. If the Sprint Goal becomes obsolete, the Product Owner may cancel the Sprint; that is not a routine tool to "solve" forecasts missing a few PBIs.
 
-**Velocity**, nếu nhóm dùng, có thể giúp dự báo năng lực của **chính nhóm đó** dựa trên cách ước lượng nhất quán. Story point không phải giờ công chuẩn, cũng không dùng để so sánh năng suất giữa các nhóm hoặc áp chỉ tiêu velocity phải tăng đều. Khi cách chia story thay đổi, dự báo từ lịch sử cũ phải được xem lại.
+**Velocity**, if used, can help forecast **that same team's** capacity under consistent estimation. Story points are not standard hours, nor for comparing team productivity or pressuring velocity upward. When story-splitting habits change, revisit forecasts from older history.
 
-### 10.2. Kanban: dự báo từ luồng và dấu hiệu trễ sớm
+### 10.2. Kanban: Flow-Based Forecasting and Early Delay Signals
 
-Kanban tập trung quản lý luồng công việc. **Throughput** có ích cho câu hỏi “Bao nhiêu việc có khả năng hoàn thành trong thời hạn?”, còn **cycle time/SLE** cho câu hỏi “Một hạng mục đã bắt đầu thường mất bao lâu?”. **Work item age** giúp phát hiện một việc đang đi chậm hơn lịch sử trong khi vẫn chưa Done.
+Kanban focuses on managing workflow. **Throughput** answers "How many items can likely finish in a timeframe?", while **cycle time/SLE** answers "How long does a started item typically take?". **Work item age** catches an active item moving slower than history before it becomes late.
 
-Giới hạn **WIP** giúp nhóm ưu tiên hoàn tất việc đang dở, giảm chuyển ngữ cảnh và làm điểm tắc hiển thị. Điều chỉnh WIP, phân loại công việc và chính sách khẩn cần dựa trên quan sát, không chỉ vì muốn làm các biểu đồ đẹp hơn.
+**WIP limits** help finish in-progress work, cut context switching, and expose bottlenecks. Tune WIP, work classification, and urgent policies from observation—not just to make charts look prettier.
 
-Nếu áp dụng **lớp dịch vụ có ngày cố định (fixed-date class of service)** trong một hệ thống Kanban, nhóm có thể dành quy tắc xử lý đặc biệt cho việc phải hoàn thành trước mốc đã biết. Cách tổ chức này **không xóa rủi ro**, và không thể thay thế việc đàm phán phạm vi, phụ thuộc và điều kiện nghiệm thu.
+If applying a **fixed-date class of service** in Kanban, a team can give special handling rules to items due by a known milestone. That setup **does not eliminate risk**, nor replace negotiating scope, dependencies, and acceptance conditions.
 
-### 10.3. XP: giảm bất định kỹ thuật để dự báo đáng tin hơn
+### 10.3. XP: Reducing Technical Uncertainty for Trustworthy Forecasts
 
-Một kế hoạch có vẻ khả thi có thể trễ mạnh nếu tích hợp cuối kỳ mới phát hiện lỗi. Các thực hành **Extreme Programming (XP)** như kiểm thử tự động, TDD khi phù hợp, tích hợp liên tục, refactoring và cộng tác kỹ thuật giúp:
+A plan looking feasible can slip badly if late integration uncovers defects. **Extreme Programming (XP)** practices like automated testing, TDD where fitting, continuous integration, refactoring, and technical collaboration help:
 
-- Phát hiện sớm khác biệt giữa hành vi mong muốn và sản phẩm chạy thật.
-- Giao lát cắt tích hợp thường xuyên thay vì chờ gộp cuối giai đoạn.
-- Giảm chi phí làm lại do lỗi hồi quy.
-- Thay đổi phạm vi an toàn hơn khi bằng chứng mới xuất hiện.
+- Spot gaps between expected behavior and running software early.
+- Deliver integrated slices frequently instead of waiting for end-of-phase merges.
+- Cut rework from regression defects.
+- Adjust scope more safely when new evidence arrives.
 
-Những thực hành này hỗ trợ dự báo bằng cách **giảm biến động và rủi ro kỹ thuật**, không bảo đảm rằng mọi yêu cầu sẽ hoàn thành đúng ngày bất kể độ phức tạp.
+These practices support forecasts by **cutting technical variance and risk**, without guaranteeing every requirement finishes on date regardless of complexity.
 
-## 11. Giao tiếp dự báo và rủi ro mà không tạo cam kết giả
+## 11. Communicating Forecasts and Risks Without False Commitments
 
-### 11.1. Câu trả lời nên có cấu trúc
+### 11.1. Structured Answers
 
-Khi bên liên quan hỏi “Có kịp không?”, nên trả lời với bốn phần:
+When stakeholders ask "Will we make it?", answer in four parts:
 
-1. **Phạm vi:** chúng ta đang nói tới phần sản phẩm nào và tiêu chí hoàn thành nào?
-2. **Dự báo hiện tại:** ngày hoặc khoảng thời gian, nếu có dữ liệu thì thêm mức tin cậy và cách tính.
-3. **Giả định/rủi ro:** điều gì phải đúng; yếu tố nào có thể làm thay đổi kết quả?
-4. **Hành động và thời điểm cập nhật:** nhóm đang giảm bất định như thế nào và khi nào bên liên quan có thông tin mới?
+1. **Scope:** which product slice and completion bar are we discussing?
+2. **Current forecast:** date or range, plus confidence and method if data supports.
+3. **Assumptions/risks:** what must hold; what factors could alter results?
+4. **Actions and update timing:** how is the team cutting uncertainty and when will stakeholders hear next?
 
-Ví dụ cách trình bày:
+Example phrasing:
 
-> “Đối với luồng đăng ký và lưu tiến độ đã chốt, dự báo hiện tại là ba đến bốn tuần theo throughput của sáu tuần gần nhất. Mốc đối tác là năm tuần nữa. Rủi ro lớn nhất là tích hợp lưu tiến độ trên mạng không ổn định; nhóm sẽ kiểm thử đầu–cuối trong tuần này và cập nhật dự báo sau đó. Các phần báo cáo nâng cao đã được để sang đợt sau.”
+> "For the agreed enrollment and progress-saving flows, the current forecast is three to four weeks based on the past six weeks' throughput. Partner milestone is five weeks out. Biggest risk is progress-save integration over unstable networks; the team will run end-to-end tests this week and refresh the forecast afterward. Advanced reporting items have been deferred to a later wave."
 
-Cách diễn đạt này hữu ích hơn cả “chắc chắn kịp” khi chưa có căn cứ lẫn “không thể biết” khi thực ra nhóm có dữ liệu để dự báo có điều kiện.
+This beats both unfounded "definitely on time" and unhelpful "impossible to tell" when the team actually holds data for a conditional forecast.
 
-### 11.2. Khi dự báo thay đổi, cần thông báo điều gì?
+### 11.2. What to Communicate When a Forecast Changes?
 
-| Nội dung | Ví dụ báo cáo |
-|---|---|
-| **Điều đã thay đổi** | Phát hiện phụ thuộc API mới hoặc ước lượng sai độ phức tạp lưu tiến độ |
-| **Tác động** | Dự báo phạm vi đầy đủ dịch từ 4–6 sang 5–7 tuần theo giả định mới |
-| **Ảnh hưởng cam kết** | Mốc đối tác còn năm tuần nên cần giảm phạm vi hoặc thương lượng |
-| **Lựa chọn** | Bàn giao luồng cốt lõi, phát hành giới hạn hoặc đổi mốc theo thẩm quyền |
-| **Quyết định và người chịu trách nhiệm** | Product Owner/bên có thẩm quyền chốt phạm vi, nhóm cập nhật kế hoạch |
-| **Điểm xem lại** | Sau kiểm thử tích hợp và cập nhật số liệu luồng tuần tới |
+| Item | Sample Report |
+| --- | --- |
+| **What changed** | Uncovered a new API dependency or underestimated progress-sync complexity |
+| **Impact** | Full-scope forecast shifted from 4–6 to 5–7 weeks under new assumptions |
+| **Commitment effect** | Partner milestone is five weeks away, so scope cuts or negotiation are needed |
+| **Options** | Deliver core flow, do limited release, or move milestone via authorized channels |
+| **Decision and owner** | Product Owner/authorized roles finalize scope; team updates plan |
+| **Review point** | After integration tests and next week's flow metrics |
 
-**Trách nhiệm không phải giữ nguyên con số dự báo cũ.** Trách nhiệm là làm rõ điều gì đã thay đổi, vì sao và quyết định nào cần đưa ra.
+**Accountability is not keeping the old forecast number frozen.** Accountability is clarifying what changed, why, and which decisions are required.
 
-### 11.3. Không tạo áp lực để dữ liệu trông tốt
+### 11.3. Never Pressure Data to Look Better
 
-Những hành vi có thể làm sai dự báo:
+Behaviors that corrupt forecasts:
 
-- Chuyển PBI sang Done dù chưa đạt Definition of Done.
-- Chia ticket chỉ để throughput trông tăng, không giữ tính tương đồng loại việc.
-- Tăng điểm ước lượng để velocity cao hơn mà không thay đổi giá trị hay năng lực.
-- Loại khỏi báo cáo những PBI bị chặn hoặc lỗi khó.
-- Dùng trung bình một vài Sprint tốt nhất rồi bỏ qua tuần có sự cố.
-- Gắn xác suất 90% khi chưa nêu mô hình, dữ liệu và giả định.
-- Đổi định nghĩa “bắt đầu”, “hoàn thành” giữa các kỳ mà vẫn so sánh như cũ.
+- Moving PBIs to Done without meeting the Definition of Done.
+- Splitting tickets purely to inflate throughput without keeping comparable work units.
+- Inflating point estimates to boost velocity without changing value or capacity.
+- Excluding blocked PBIs or tough bugs from metrics.
+- Averaging a few peak Sprints while ignoring incident weeks.
+- Claiming 90% probability without stating model, data, and assumptions.
+- Changing "started" or "completed" definitions across periods while comparing them as identical.
 
-Số liệu chỉ giúp lập kế hoạch tốt khi **trung thực về cách ghi nhận**.
+Metrics aid planning only when **recorded honestly**.
 
-## 12. Những ngộ nhận phổ biến
+## 12. Common Misconceptions
 
-| Ngộ nhận | Hệ quả | Cách hiểu phù hợp |
-|---|---|---|
-| “Agile là không cam kết deadline.” | Các bên không có cơ sở phối hợp với sự kiện/hợp đồng thực | Vẫn có thể quản lý deadline, nhưng cần xác định kết quả tối thiểu và đánh đổi |
-| “Có deadline thì dự báo không còn cần thiết.” | Rủi ro bị che đến sát ngày | Dùng forecast để cập nhật khả năng đáp ứng cam kết |
-| “Estimate 5 ngày tức là chắc chắn xong sau 5 ngày.” | Nhầm ước lượng với kết quả tương lai | Nêu giả định, biến động, thời gian chờ và phụ thuộc |
-| “Sprint kết thúc cố định nên mọi PBI phải hoàn thành.” | Hạ chất lượng hoặc báo cáo sai Done | Bảo vệ Sprint Goal, điều chỉnh phạm vi khi cần, giữ DoD |
-| “Velocity càng tăng thì ngày hoàn thành càng chắc chắn.” | Động cơ tăng điểm ước lượng, bỏ qua outcome | Dùng velocity trong bối cảnh nhóm, xem chất lượng và năng lực thực |
-| “P85 cycle time nghĩa là 100% việc xong ở mốc đó.” | Tạo cam kết không có căn cứ | P85 là mức quan sát/phân vị, vẫn có việc vượt mốc |
-| “Monte Carlo cho ra ngày chính xác tuyệt đối.” | Quên giả định về dữ liệu, biến động và phạm vi | Diễn giải như phân phối kịch bản có điều kiện |
-| “Thêm người vào cuối dự án là lập tức tăng tốc tương ứng.” | Chi phí phối hợp, hòa nhập và lỗi có thể tăng | Chỉ thêm nguồn lực khi công việc chia được và lợi ích khả thi |
-| “Để kịp ngày có thể bỏ kiểm thử.” | Lỗi sản phẩm và rủi ro sau phát hành tăng | Điều chỉnh phạm vi/ngày và giữ chuẩn chất lượng bắt buộc |
-| “Báo rủi ro là thể hiện không cam kết.” | Nhóm giấu vấn đề, giảm cơ hội xử lý sớm | Báo rủi ro có căn cứ là hành vi có trách nhiệm |
-| “Phạm vi đã đưa vào roadmap thì không được đổi.” | Đầu tư vào tính năng ít giá trị khi bối cảnh đổi | Ưu tiên lại backlog theo phản hồi và nghĩa vụ thực |
+| Misconception | Consequence | Appropriate Understanding |
+| --- | --- | --- |
+| "Agile means no deadline commitments." | Partners cannot coordinate real events or contracts | Deadlines can be managed by defining minimum outcomes and trade-offs |
+| "With a deadline, forecasts aren't needed." | Risks stay hidden until the last minute | Use forecasts to track likelihood of meeting commitments |
+| "A 5-day estimate guarantees finishing in 5 days." | Confuses estimate with future outcome | State assumptions, variance, wait times, and dependencies |
+| "Sprints are fixed-length so every PBI must finish." | Lowered quality or fake Done reporting | Protect Sprint Goal, adjust scope when needed, keep DoD |
+| "Higher velocity guarantees earlier delivery." | Incentivizes point inflation, ignores outcomes | Use velocity inside team context; watch quality and real capability |
+| "P85 cycle time means 100% finish by that day." | Creates unfounded commitments | P85 is an observed percentile; items still exceed it |
+| "Monte Carlo gives exact release dates." | Ignores assumptions on data, variance, and scope | Interpret as a conditional scenario distribution |
+| "Adding people late immediately speeds work proportionally." | Coordination, onboarding, and defect costs can climb | Add capacity only when work splits cleanly and payoff is realistic |
+| "To hit dates we can skip testing." | Post-release bugs and risks spike | Adjust scope/dates while preserving mandatory quality bars |
+| "Reporting risks shows lack of commitment." | Teams hide issues, missing early fixes | Surfacing evidence-based risk is responsible behavior |
+| "Scope placed on the roadmap cannot change." | Investing in low-value features after context shifts | Reprioritize backlog based on feedback and real obligations |
 
-## 13. Bộ câu hỏi cho một buổi lập kế hoạch phát hành
+## 13. Questions for a Release Planning Session
 
-Trước khi công bố ngày, Product Owner, Developers và các bên liên quan có thể cùng làm rõ:
+Before announcing dates, the Product Owner, Developers, and stakeholders can clarify together:
 
-### Về mục tiêu và phạm vi
+### On Goals and Scope
 
-- **Product Goal** hoặc kết quả người dùng nào mà bản phát hành cần phục vụ?
-- Những luồng sử dụng **bắt buộc** và acceptance criteria là gì?
-- Hạng mục nào là lựa chọn thêm nếu còn thời gian?
-- Có giả định nghiệp vụ nào cần kiểm chứng trước khi chốt phạm vi không?
+- Which **Product Goal** or user outcome must this release serve?
+- What are the **mandatory** user flows and acceptance criteria?
+- Which items are optional extras if time remains?
+- Are any business assumptions unverified before locking scope?
 
-### Về dữ liệu và rủi ro
+### On Data and Risks
 
-- Lịch sử throughput/cycle time có đại diện cho công việc sắp tới không?
-- Có bao nhiêu PBI chưa được chia nhỏ hoặc chưa rõ phụ thuộc?
-- Những hạng mục đang bị chặn hoặc già bất thường là gì?
-- Phạm vi mới có bao gồm bảo mật, dữ liệu, vận hành và kiểm thử chưa?
+- Does throughput/cycle time history represent upcoming work?
+- How many PBIs remain unsplit or have unclear dependencies?
+- Which active items are blocked or unusually aged?
+- Does new scope cover security, data, ops, and testing?
 
-### Về cam kết và lựa chọn
+### On Commitments and Options
 
-- Ngày là **mục tiêu nội bộ** hay **nghĩa vụ cố định**?
-- Ai có quyền đổi ngày, phạm vi và ra quyết định phát hành?
-- Phải có bằng chứng nào để gọi bản phát hành là hoàn thành?
-- Nếu dự báo cho thấy nguy cơ trễ, phần nào có thể hoãn và khi nào cần quyết định?
-- Khi nào cập nhật dự báo, ai nhận thông tin và ở đâu tìm được lịch sử?
+- Is the date an **internal target** or a **fixed obligation**?
+- Who holds authority to move dates, change scope, and approve release?
+- What evidence proves the release is complete?
+- If forecasts warn of delay, what can defer and when must decisions happen?
+- When will forecasts refresh, who gets informed, and where is history kept?
 
-Không nhất thiết cần một cuộc họp dài cho mọi câu hỏi. Có thể chuẩn bị dữ liệu bất đồng bộ, tập trung hội thoại vào những điểm chưa rõ rồi ghi lại quyết định.
+No single marathon meeting is needed for all questions. Gather data asynchronously, focus discussion on unclear points, and record decisions.
 
-## 14. Bài tập vận dụng
+## 14. Practice Exercises
 
-### Bài tập 1 — Phân biệt lời nói
+### Exercise 1 — Classifying Statements
 
-Xác định mỗi phát biểu sau là **estimate**, **forecast**, **target** hay **fixed-date commitment**; nêu thông tin còn thiếu:
+Classify each statement as **estimate**, **forecast**, **target**, or **fixed-date commitment**, and note missing info:
 
-1. “Dựa trên 8 tuần gần đây, phần backlog này có khả năng mất 5–7 tuần nếu không thêm yêu cầu.”
-2. “Tích hợp API có vẻ cần khoảng 3 ngày sau khi nhận tài liệu đầy đủ.”
-3. “Chúng ta muốn công bố bản thử trong tháng 8.”
-4. “Hợp đồng yêu cầu bàn giao luồng tra cứu đơn trước 17:00 ngày 15/09/2027.”
-5. “Tôi hứa 100% mọi PBI sẽ xong trong Sprint vì Sprint chỉ có hai tuần.”
+1. "Based on the last 8 weeks, this backlog portion will likely take 5–7 weeks if no requests are added."
+2. "API integration looks like roughly 3 days once full docs arrive."
+3. "We want to announce the pilot in August."
+4. "The contract requires delivering order-status lookup before 17:00 on 2027-09-15."
+5. "I promise 100% of PBIs will finish this Sprint because Sprints are two weeks."
 
-**Gợi ý:** (1) là forecast cần mức bất định và giả định; (2) estimate; (3) target; (4) fixed-date commitment cần làm rõ tiêu chí nghiệm thu, múi giờ và thẩm quyền; (5) là khẳng định thiếu căn cứ, đồng thời hiểu sai commitment của Scrum.
+**Hint:** (1) forecast needing uncertainty and assumptions; (2) estimate; (3) target; (4) fixed-date commitment needing acceptance criteria, time zone, and authority; (5) unfounded assertion misunderstanding Scrum commitments.
 
-### Bài tập 2 — Dự báo từ throughput
+### Exercise 2 — Forecasting from Throughput
 
-Nhóm có throughput sáu tuần là **8, 10, 9, 11, 7, 10** hạng mục/tuần và còn **38** hạng mục tương tự.
+A team has six-week throughput of **8, 10, 9, 11, 7, 10** items/week with **38** similar items left.
 
-1. Tính tổng throughput và giá trị trung bình mỗi tuần.
-2. Tính kịch bản thời gian từ mức **7** và **11** hạng mục/tuần, làm tròn lên tuần.
-3. Giải thích vì sao khoảng thời gian này **chưa phải xác suất đạt deadline**.
-4. Nếu chỉ còn năm tuần, đề xuất **hai biện pháp** giảm rủi ro mà không hạ Definition of Done.
+1. Calculate total throughput and weekly average.
+2. Compute time scenarios from **7** and **11** items/week, rounded up to weeks.
+3. Explain why this range **is not yet a deadline probability**.
+4. With only five weeks left, propose **two risk-reduction actions** without lowering the Definition of Done.
 
-**Gợi ý:** tổng 55, trung bình khoảng 9,2/tuần. Kịch bản thô là **4–6 tuần**. Cần kiểm tra kích thước việc, phạm vi, phụ thuộc, lỗi, dữ liệu lịch sử và có thể tách một lát cắt tối thiểu.
+**Hint:** total 55, average ~9.2/week. Rough scenarios are **4–6 weeks**. Check item sizes, scope, dependencies, bugs, historical data, and consider splitting out a minimum slice.
 
-### Bài tập 3 — Đọc Service Level Expectation
+### Exercise 3 — Reading a Service Level Expectation
 
-Trong 20 hạng mục hoàn thành, có 17 hạng mục mất **10 ngày hoặc ít hơn** kể từ khi bắt đầu; ba việc còn lại mất nhiều hơn.
+Out of 20 completed items, 17 took **10 days or less** after starting; three took longer.
 
-1. Tỷ lệ quan sát trong 10 ngày là bao nhiêu?
-2. Vì sao nhóm không thể hứa mọi việc đều xong trong 10 ngày?
-3. Một PBI đang mở 13 ngày cho thấy điều gì cần kiểm tra?
-4. Nếu workflow thay đổi mạnh, cần làm gì với SLE cũ?
+1. What is the observed rate within 10 days?
+2. Why cannot the team promise every item finishes within 10 days?
+3. What does an active PBI at 13 days open signal?
+4. If the workflow changes sharply, what happens to the old SLE?
 
-**Gợi ý:** 85%; đây là tín hiệu dự báo theo mẫu quan sát, không phải thời hạn bảo đảm. Work item age 13 ngày cần được xem blocker/phụ thuộc; SLE phải được xem lại khi dữ liệu không còn đại diện.
+**Hint:** 85%; this is a forecast signal from observed samples, not a guaranteed deadline. A 13-day work item age calls for checking blockers/dependencies; the SLE must be revisited when data ceases to be representative.
 
-### Bài tập 4 — Đàm phán mốc bàn giao cố định
+### Exercise 4 — Negotiating a Fixed Delivery Milestone
 
-Một đối tác yêu cầu bản dùng thử vào ngày đã ký hợp đồng. Nhóm dự báo cần **6–8 tuần** để hoàn thành toàn bộ chức năng, trong khi chỉ còn **5 tuần**.
+A partner requires a pilot build on a contracted date. The team forecasts **6–8 weeks** to finish all features, while only **5 weeks** remain.
 
-Hãy viết một phương án thương lượng gồm:
+Write a negotiation plan covering:
 
-- **Luồng tối thiểu** thật sự cần giao và bằng chứng nghiệm thu.
-- Những chức năng có thể hoãn hoặc chia đợt.
-- Những ràng buộc bảo mật, dữ liệu và chất lượng không được bỏ qua.
-- Hai rủi ro lớn và cách giảm bất định trong tuần đầu.
-- Mốc kiểm tra tiếp theo, người cần quyết định và cách thông báo nguy cơ trượt.
+- **Minimum flow** genuinely needed and acceptance evidence.
+- Features that can defer or phase out.
+- Non-negotiable security, data, and quality constraints.
+- Two major risks and how to cut uncertainty in week one.
+- Next checkpoint, decision-makers, and how to report slippage risks.
 
-**Gợi ý:** không tự khẳng định “thêm người sẽ kịp”; cần nêu tác động và năng lực thực tế. Nếu hợp đồng không cho điều chỉnh phạm vi, việc thương lượng phải do bên có thẩm quyền thực hiện.
+**Hint:** never assert "adding people will make it"; cite real impact and capacity. If the contract prohibits scope cuts, authorized parties must conduct renegotiation.
 
-### Bài tập 5 — Sửa báo cáo làm sai lệch cam kết
+### Exercise 5 — Fixing a Report That Distorts Commitments
 
-Một nhóm báo cáo: “Sprint đã đạt 60 story point, nên chắc chắn bàn giao đúng ngày.” Nhưng một số PBI chưa đạt DoD, nhiều lỗi tích hợp chưa được giải quyết và cả hai tuần gần nhất đều có việc phát sinh ngoài kế hoạch.
+A team reports: "Sprint hit 60 story points, so delivery on schedule is guaranteed." Yet several PBIs missed DoD, many integration defects remain unresolved, and the past two weeks both had unplanned emergent work.
 
-**Yêu cầu:** chỉ ra ít nhất **bốn thiếu sót** của kết luận; viết lại báo cáo ngắn có **phạm vi, dữ liệu, bất định, rủi ro và hành động cập nhật**.
+**Task:** identify at least **four flaws** in the conclusion; rewrite a brief report covering **scope, data, uncertainty, risks, and update actions**.
 
-**Gợi ý:** story point không tự đo outcome hay thời gian hoàn tất; PBI chưa đạt DoD không thể coi là Increment hoàn thành; việc phát sinh và lỗi tích hợp phải được tính vào dự báo.
+**Hint:** story points do not measure outcomes or calendar completion; PBIs missing DoD cannot count as finished Increments; emergent work and integration bugs must factor into forecasts.
 
-### Bài tập 6 — Lập thẻ dự báo cho dự án của bạn
+### Exercise 6 — Creating a Forecast Card for Your Project
 
-Điền mẫu sau bằng một dự án thực tế:
+Fill this template using a real project:
 
 ~~~text
-Product Goal / kết quả người dùng:
-Ngày cần giao và tính chất ngày (target / fixed commitment):
-Phạm vi tối thiểu và acceptance criteria:
-Định nghĩa hoàn thành / Definition of Done:
-Hạng mục còn lại và mức độ đồng nhất của chúng:
-Dữ liệu throughput / cycle time hoặc lý do chưa có dữ liệu:
-Dự báo hiện tại (khoảng, xác suất nếu có căn cứ):
-Các giả định của dự báo:
-Ba rủi ro/phụ thuộc quan trọng nhất:
-Phạm vi có thể thương lượng:
-Phương án dự phòng:
-Người quyết định và người cần được thông báo:
-Ngày/điểm kiểm tra tiếp theo:
-Bằng chứng giúp cập nhật dự báo:
+Product Goal / user outcome:
+Delivery date needed and date type (target / fixed commitment):
+Minimum scope and acceptance criteria:
+Definition of Done:
+Remaining items and their uniformity:
+Throughput / cycle time data or why data is missing:
+Current forecast (range, probability if method-backed):
+Forecast assumptions:
+Top three risks/dependencies:
+Negotiable scope:
+Contingency plan:
+Decision-makers and people to notify:
+Next check date/point:
+Evidence that will update the forecast:
 ~~~
 
-**Tự đánh giá:** một người chưa tham gia dự án có phân biệt được **điều nhóm dự kiến**, **điều nhóm đã thực sự cam kết**, **điều kiện để giữ cam kết** và **việc cần làm khi dự báo đổi** hay không?
+**Self-assessment:** could someone outside the project distinguish **what the team projects**, **what the team committed to**, **conditions to hold the commitment**, and **actions if the forecast shifts**?
 
-## 15. Tổng kết
+## 15. Summary
 
-Trong Agile, lập kế hoạch không phải dự đoán chính xác tương lai rồi không được đổi. Nhóm sử dụng **phản hồi sớm, sản phẩm giao tăng dần và dữ liệu luồng công việc** để cải thiện quyết định dưới sự bất định.
+In Agile, planning is not predicting the future accurately and forbidding change. Teams use **early feedback, incremental delivery, and workflow data** to improve decisions under uncertainty.
 
-Ghi nhớ các điểm sau:
+Remember these points:
 
-1. **Estimate** mô tả quy mô hoặc nỗ lực dự kiến; **forecast** mô tả kết quả tương lai có điều kiện; **target** là mốc mong muốn; **fixed-date commitment** là ràng buộc cần quản lý và đáp ứng theo điều kiện đã thống nhất.
-2. **Scrum có cam kết về Product Goal, Sprint Goal và Definition of Done**; một Sprint có thời lượng cố định không có nghĩa mọi PBI ban đầu đều được hứa chắc chắn sẽ hoàn thành.
-3. **Throughput, cycle time, WIP, work item age và SLE** giúp nhóm nhìn vào lịch sử thật; mô phỏng Monte Carlo có thể bổ sung phân phối kịch bản khi dữ liệu và giả định phù hợp.
-4. **Deadline cố định cần phạm vi tối thiểu rõ, tiêu chí nghiệm thu, chuẩn chất lượng, người có thẩm quyền và phương án dự phòng.** Nếu điều kiện không khả thi, báo sớm và thương lượng có căn cứ.
-5. **Scrum hỗ trợ kiểm tra và thích ứng theo nhịp, Kanban hỗ trợ dự báo luồng, XP giảm rủi ro thay đổi kỹ thuật.** Không phương pháp nào biến bất định thành lời hứa tuyệt đối.
-6. **Cập nhật dự báo là một hành động có trách nhiệm** khi bối cảnh hoặc bằng chứng đổi. Điều nguy hiểm là giữ nguyên con số cũ rồi che đi vấn đề.
+1. **Estimates** describe expected size or effort; **forecasts** describe conditional future outcomes; **targets** are desired milestones; **fixed-date commitments** are constraints managed and satisfied under agreed conditions.
+2. **Scrum holds commitments for Product Goal, Sprint Goal, and Definition of Done**; a fixed-duration Sprint does not mean every initial PBI is guaranteed finished.
+3. **Throughput, cycle time, WIP, work item age, and SLE** ground teams in real history; Monte Carlo simulations add scenario distributions when data and assumptions fit.
+4. **Fixed deadlines need clear minimum scope, acceptance criteria, quality bars, decision authority, and contingencies.** When constraints are infeasible, escalate early and negotiate with facts.
+5. **Scrum supports cadenced inspection and adaptation, Kanban supports flow forecasting, and XP cuts technical change risk.** No method turns uncertainty into absolute promises.
+6. **Updating forecasts is responsible behavior** when context or evidence shifts. What is dangerous is freezing old numbers and hiding problems.
 
-> **Câu hỏi ghi nhớ:** “Mốc này là điều chúng ta *muốn đạt*, điều chúng ta *dự báo có thể đạt*, hay điều chúng ta *đã cam kết phải đáp ứng* — và bằng chứng nào đủ để phân biệt ba điều đó?”
+> **Key question to remember:** "Is this milestone something we *hope to reach*, something we *forecast we can reach*, or something we *committed to meet*—and what evidence separates those three?"
 
-### Tài liệu tham khảo
+### References
 
-- [Manifesto for Agile Software Development](https://agilemanifesto.org/) và [12 Principles](https://agilemanifesto.org/principles.html) — phản hồi sớm, giao giá trị tăng dần, thích ứng và nhịp phát triển bền vững.
-- [The Scrum Guide](https://scrumguides.org/scrum-guide.html) — Product Goal, Sprint Goal, Definition of Done, Sprint timebox và kiểm tra/thích ứng.
-- [The Kanban Guide](https://kanbanguides.org/) — throughput, cycle time, work item age, WIP và Service Level Expectation.
-- [Agile Alliance — Extreme Programming](https://agilealliance.org/glossary/xp/) — thực hành kỹ thuật giúp tích hợp thường xuyên, kiểm thử và thay đổi an toàn.
+- [Manifesto for Agile Software Development](https://agilemanifesto.org/) and [12 Principles](https://agilemanifesto.org/principles.html) — early feedback, incremental value delivery, adaptation, and sustainable pace.
+- [The Scrum Guide](https://scrumguides.org/scrum-guide.html) — Product Goal, Sprint Goal, Definition of Done, Sprint timebox, and inspection/adaptation.
+- [The Kanban Guide](https://kanbanguides.org/) — throughput, cycle time, work item age, WIP, and Service Level Expectation.
+- [Agile Alliance — Extreme Programming](https://agilealliance.org/glossary/xp/) — technical practices enabling frequent integration, testing, and safe change.

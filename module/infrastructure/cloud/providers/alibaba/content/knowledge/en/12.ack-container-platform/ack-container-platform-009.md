@@ -1,80 +1,80 @@
-# CSI driver và sử dụng cloud disk hoặc NAS trong Alibaba Cloud ACK
+# CSI Drivers and Using Cloud Disks or NAS in Alibaba Cloud ACK
 
-## 1. Bối cảnh: Pod bị tạo lại thì dữ liệu ở đâu?
+## 1. Context: Where Does Data Go When a Pod Is Recreated?
 
-Đội vận hành ứng dụng Orders trên **Alibaba Cloud Container Service for Kubernetes (ACK)**. Một Pod ghi file hóa đơn vào thư mục `/data`. Khi node được nâng cấp, Pod bị xóa rồi tạo lại trên node khác; toàn bộ file viết trong lớp filesystem tạm của container không còn. Ở một dịch vụ khác, hai replica API cần cùng đọc và cập nhật thư mục báo cáo, nhưng từng Pod có filesystem riêng nên không nhìn thấy dữ liệu của nhau.
+A team operates the Orders app on **Alibaba Cloud Container Service for Kubernetes (ACK)**. One Pod writes invoice files to `/data`. When the node is upgraded, the Pod is deleted and recreated on another node; all files written to the container's ephemeral filesystem are gone. In another service, two API replicas need to read and update a shared reports directory simultaneously, yet each Pod has an isolated filesystem and cannot see the other's data.
 
-Đây là hai bài toán khác nhau:
+These are two distinct storage problems:
 
-- **Dữ liệu bền vững dành cho một workload/stateful replica**: ưu tiên **Alibaba Cloud disk (ESSD/cloud disk)** thông qua CSI, thường với quyền `ReadWriteOnce`, gắn vào node tương thích trong cùng Availability Zone (AZ).
-- **Thư mục tệp chia sẻ cho nhiều Pod**: cân nhắc **File Storage NAS** thông qua CSI, với `ReadWriteMany`, giao thức NFS và mount target trong mạng VPC phù hợp.
+- **Durable data for a single workload/stateful replica:** prefer **Alibaba Cloud disk (ESSD/cloud disk)** via CSI, typically with `ReadWriteOnce`, attached to a compatible node in the same Availability Zone (AZ).
+- **Shared file directory across multiple Pods:** consider **File Storage NAS** via CSI, with `ReadWriteMany`, NFS protocol, and a mount target inside the appropriate VPC network.
 
-Trong chương **Nền tảng container ACK** thuộc module **CLOUD_PROVIDERS_ALIBABA**, bài này nối kiến thức Kubernetes với các thành phần Alibaba Cloud như ECS, VPC/vSwitch, cloud disk, NAS, OSS, RAM, mã hóa, giám sát, sao lưu và quản trị chi phí. Trọng tâm là **triển khai và vận hành PersistentVolume bằng Container Storage Interface (CSI)**, không chỉ chạy một lệnh mount trên node.
+In the **ACK Container Platform** chapter of the **CLOUD_PROVIDERS_ALIBABA** module, this lesson bridges Kubernetes concepts with Alibaba Cloud components including ECS, VPC/vSwitch, cloud disks, NAS, OSS, RAM, encryption, monitoring, backups, and cost governance. The focus is on **deploying and operating PersistentVolumes through Container Storage Interface (CSI)**, rather than merely running a node mount command.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài, người học có thể:
+After this lesson, learners can:
 
-1. Diễn giải mối quan hệ `StorageClass → PersistentVolumeClaim (PVC) → PersistentVolume (PV) → CSI driver → dịch vụ lưu trữ`.
-2. Phân biệt `csi-plugin` và `csi-provisioner` trên ACK, kiểm tra và nâng cấp theo đúng thứ tự phụ thuộc.
-3. Chọn cloud disk hoặc NAS dựa vào kiểu dữ liệu, `ReadWriteOnce/ReadWriteMany`, tính bền vững, AZ và profile I/O.
-4. Tạo StorageClass/PVC và mount cloud disk vào Pod; hiểu `WaitForFirstConsumer`, node affinity và giới hạn AZ.
-5. Kết nối NAS đã có qua mount target, dùng PV tĩnh hoặc StorageClass NAS động với `subpath/sharepath`.
-6. Quản lý quyền truy cập, mã hóa, reclaim policy, mở rộng dung lượng, snapshot/backup và khôi phục.
-7. Chẩn đoán Pod `Pending`, PVC `Pending`, `FailedAttachVolume`, `FailedMount`, lỗi NFS và quyền filesystem.
-8. Thực hành kiểm tra dữ liệu tồn tại sau khi thay Pod và chia sẻ tệp giữa hai Pod.
+1. Explain the relationship `StorageClass → PersistentVolumeClaim (PVC) → PersistentVolume (PV) → CSI driver → storage service`.
+2. Distinguish `csi-plugin` and `csi-provisioner` on ACK, and inspect/upgrade them in proper dependency order.
+3. Choose between cloud disk and NAS based on data model, `ReadWriteOnce/ReadWriteMany`, durability, AZs, and I/O profile.
+4. Create StorageClasses/PVCs and mount cloud disks into Pods; understand `WaitForFirstConsumer`, node affinity, and AZ constraints.
+5. Connect existing NAS via mount targets using static PVs or dynamic NAS StorageClasses with `subpath/sharepath`.
+6. Manage access permissions, encryption, reclaim policies, volume expansion, snapshots/backups, and restores.
+7. Diagnose Pod `Pending`, PVC `Pending`, `FailedAttachVolume`, `FailedMount`, NFS errors, and filesystem permissions.
+8. Practice verifying data persistence across Pod replacement and file sharing between two Pods.
 
-## 2. CSI giải quyết điều gì trong Kubernetes?
+## 2. What Does CSI Solve in Kubernetes?
 
-Filesystem của container thường không phải nơi lưu trạng thái quan trọng lâu dài. Một Pod có thể bị xóa, được điều phối lại, bị thay bởi phiên bản Deployment mới hoặc chạy trên node khác. Kubernetes cung cấp **Volume**, **PV**, **PVC** và **StorageClass** để tách vòng đời dữ liệu khỏi vòng đời container.
+A container's writable layer is not built for durable critical state. A Pod can be deleted, rescheduled, replaced by a new Deployment revision, or moved to another node. Kubernetes provides **Volumes**, **PVs**, **PVCs**, and **StorageClasses** to decouple data lifecycle from container lifecycle.
 
 ```mermaid
 flowchart TD
-    APP["Pod / Deployment / StatefulSet"] --> PVC["PersistentVolumeClaim<br/>nhu cầu: size, access mode, class"]
-    PVC --> SC["StorageClass<br/>driver, tham số, reclaim, binding"]
+    APP["Pod / Deployment / StatefulSet"] --> PVC["PersistentVolumeClaim<br/>need: size, access mode, class"]
+    PVC --> SC["StorageClass<br/>driver, parameters, reclaim, binding"]
     SC --> CSI["CSI provisioner/controller"]
     CSI --> PV["PersistentVolume<br/>volumeHandle + topology"]
-    PV --> BACKEND["Alibaba Cloud disk hoặc NAS"]
-    CSI --> NODE["csi-plugin tại node"]
+    PV --> BACKEND["Alibaba Cloud disk or NAS"]
+    CSI --> NODE["csi-plugin on node"]
     NODE --> APP
 ```
 
-**Cách đọc:** nhà phát triển khai báo PVC, không nhất thiết phải tạo một disk thủ công. Nếu PVC dùng StorageClass cho phép cấp phát động, bộ điều khiển CSI tạo tài nguyên lưu trữ và PV tương ứng. Khi Pod được đặt lên node, CSI node plugin thực hiện các bước attach/stage/publish/mount cần thiết. PV/PVC có vòng đời riêng; xóa Pod **không đồng nghĩa** xóa dữ liệu.
+**How to read this:** developers declare a PVC without necessarily provisioning a disk manually. When the PVC references a dynamically provisioned StorageClass, the CSI controller creates the underlying storage resource and matching PV. When a Pod is scheduled onto a node, the CSI node plugin executes attach/stage/publish/mount steps. PV/PVC lifecycles are independent; deleting a Pod **does not delete** the underlying data.
 
-| Thành phần | Vai trò | Có thể thấy bằng |
+| Component | Role | Inspect via |
 | --- | --- | --- |
-| `StorageClass` | Mẫu cấp phát volume: CSI provisioner, loại disk, reclaim policy, binding mode | `kubectl get sc` |
-| `PersistentVolumeClaim` (PVC) | Yêu cầu dung lượng, access mode và class trong namespace | `kubectl get pvc -A` |
-| `PersistentVolume` (PV) | Tài nguyên lưu trữ được cấp phát hoặc đăng ký trước; gắn CSI volumeHandle | `kubectl get pv` |
-| `Pod.spec.volumes` | Tham chiếu PVC | `kubectl describe pod` |
-| `volumeMounts` | Đường dẫn container nhìn thấy volume | `kubectl exec ... -- df -h` |
-| CSI controller/provisioner | Tạo, xóa, resize, snapshot và quản lý tập volume theo khả năng driver | ACK Add-ons, events/logs |
-| CSI node plugin | Gắn/mount/unmount volume trên node | ACK Add-ons, DaemonSet và events/logs |
-| Dịch vụ lưu trữ thật | Cloud disk của ECS hoặc NAS file system/mount target | ECS/NAS Console |
+| `StorageClass` | Volume provisioning template: CSI provisioner, disk type, reclaim policy, binding mode | `kubectl get sc` |
+| `PersistentVolumeClaim` (PVC) | Request for size, access mode, and class in a namespace | `kubectl get pvc -A` |
+| `PersistentVolume` (PV) | Provisioned or pre-registered storage resource; holds CSI `volumeHandle` | `kubectl get pv` |
+| `Pod.spec.volumes` | References the PVC | `kubectl describe pod` |
+| `volumeMounts` | Mount path visible inside container | `kubectl exec ... -- df -h` |
+| CSI controller/provisioner | Creates, deletes, resizes, snapshots volumes per driver capabilities | ACK Add-ons, events/logs |
+| CSI node plugin | Attaches/mounts/unmounts volumes on nodes | ACK Add-ons, DaemonSet, and events/logs |
+| Real storage backend | ECS cloud disk or NAS file system/mount target | ECS/NAS Console |
 
-### 2.1. Static provisioning và dynamic provisioning
+### 2.1. Static Provisioning vs. Dynamic Provisioning
 
-**Static provisioning:** người quản trị tạo sẵn cloud disk/NAS và định nghĩa PV tham chiếu tài nguyên đó; developer tạo PVC để bind. Hợp với dữ liệu đã tồn tại, cần kiểm soát storage ID hoặc migration.
+**Static provisioning:** an administrator pre-creates the cloud disk/NAS and defines a PV pointing to it; developers create PVCs to bind. Fits pre-existing data, strict storage ID control, or migrations.
 
-**Dynamic provisioning:** developer tạo PVC với `storageClassName`; CSI provisioner cấp phát volume/PV theo StorageClass. Hợp với StatefulSet có nhiều replica, môi trường tạo/xóa thường xuyên và hạ tầng tự động hóa.
+**Dynamic provisioning:** developers create a PVC specifying `storageClassName`; the CSI provisioner creates the backend storage and PV automatically. Fits multi-replica StatefulSets, ephemeral environments, and automated infra.
 
-Hai loại provisioning có thể cùng tồn tại trong một ACK cluster. **Đừng nhầm** mount path trong Pod (như `/data`) với đích NAS mount target hoặc device của cloud disk; chúng nằm ở những lớp khác nhau.
+Both modes can coexist in an ACK cluster. **Do not confuse** the Pod mount path (like `/data`) with the NAS mount target or cloud disk device; they operate at different layers.
 
-### 2.2. PV không phải dữ liệu nghiệp vụ
+### 2.2. A PV Is Not a Business Data Backup
 
-PV là đối tượng Kubernetes mô tả storage. Xóa PV/PVC không nhất thiết xóa dữ liệu, nhưng **có thể xóa cả backend storage** nếu reclaim policy và driver yêu cầu. Ngược lại, giữ PV `Retain` cũng **không phải một bản backup** nếu cùng cloud disk bị lỗi logic, ghi đè hoặc bị xóa thủ công.
+A PV is a Kubernetes object describing storage. Deleting a PV/PVC may leave data intact, yet **can delete the backend storage too** if reclaim policy and driver dictate it. Conversely, setting `Retain` on a PV is **not a backup** if the cloud disk itself suffers logical corruption, overwrites, or manual deletion.
 
-## 3. Các thành phần CSI trên ACK: kiểm tra trước khi tạo volume
+## 3. CSI Components on ACK: Inspect Before Creating Volumes
 
-Theo tài liệu ACK cập nhật tháng 9/2026, cụm ACK managed mặc định cài các add-on CSI sau:
+Per ACK documentation updated September 2026, managed ACK clusters install these CSI add-ons by default:
 
-- **`csi-plugin`**: chạy trên worker node (thông thường bằng DaemonSet) và thực hiện thao tác filesystem/node như mount/unmount, format khi phù hợp.
-- **`csi-provisioner`**: thành phần controller để cấp phát động, resize, delete và snapshot; triển khai dưới dạng Deployment khi ở chế độ unmanaged.
-- **`storage-operator`**: quản trị vòng đời các thành phần storage, có thứ tự phụ thuộc khi upgrade.
+- **`csi-plugin`**: runs on worker nodes (typically as a DaemonSet) and handles node/filesystem operations such as mount/unmount and formatting when applicable.
+- **`csi-provisioner`**: controller component handling dynamic provisioning, resizing, deletion, and snapshots; runs as a Deployment when in unmanaged mode.
+- **`storage-operator`**: manages lifecycles of storage components, including dependency order during upgrades.
 
-**Điểm quan trọng:** Cụm ACK mới có thể dùng chế độ **managed `csi-provisioner`**, do ACK quản lý, vì vậy không thấy Pod provisioner trong `kube-system` là **không đủ để kết luận add-on bị thiếu**. Nguồn kiểm tra chính là ACK Console → **Clusters → chọn cluster → Components and Add-ons → Volumes** và các thông tin trạng thái/version.
+**Important:** Newer ACK clusters may use **managed `csi-provisioner` mode**, run by ACK itself, so seeing no provisioner Pod in `kube-system` is **insufficient evidence that the add-on is missing**. The authoritative check is ACK Console → **Clusters → select cluster → Components and Add-ons → Volumes** for status and version info.
 
-Các lệnh chỉ đọc hữu ích trên cluster được cấp quyền:
+Useful read-only commands on an authorized cluster:
 
 ```bash
 kubectl get storageclass
@@ -85,122 +85,122 @@ kubectl get daemonset -n kube-system
 kubectl get events -A --sort-by=.lastTimestamp
 ```
 
-Không dùng lệnh `kubectl delete daemonset csi-plugin` để “reset” storage trong Production. Một thành phần mount đang bị tắt có thể ảnh hưởng nhiều ứng dụng cùng lúc.
+Never run `kubectl delete daemonset csi-plugin` to "reset" storage in Production. Taking down mount plugins impacts multiple running workloads simultaneously.
 
-### 3.1. Thứ tự nâng cấp CSI
+### 3.1. CSI Upgrade Order
 
-Theo tài liệu quản lý add-on: **`storage-operator → csi-provisioner → csi-plugin`**. Trước khi nâng cấp, kiểm tra Kubernetes version, changelog plugin/provisioner, môi trường đã chuyển từ FlexVolume hay chưa, tính tương thích các PV hiện hữu và lịch bảo trì.
+Per add-on management docs: **`storage-operator → csi-provisioner → csi-plugin`**. Before upgrading, verify Kubernetes version, plugin/provisioner changelogs, whether FlexVolume migration is complete, compatibility with existing PVs, and maintenance windows.
 
-ACK còn lưu ý CSI plugin cần đọc **ECS instance metadata** để xác định Region/AZ/node. Nếu khóa metadata service quá chặt mà không dùng phương án hardened được hỗ trợ, CSI có thể lỗi dù Pod ứng dụng không bị chặn mạng thông thường. Đừng sửa bằng cách mở rộng toàn bộ quyền RAM; kiểm tra hướng dẫn đúng version của add-on.
+ACK also notes `csi-plugin` must read **ECS instance metadata** to determine Region/AZ/node. Locking down the metadata service overly aggressively without using supported hardened modes can break CSI even when app Pods have normal networking. Never fix it by opening broad RAM permissions; check docs for your exact add-on version.
 
-### 3.2. FlexVolume và thông tin tài liệu cũ
+### 3.2. FlexVolume and Legacy Documentation
 
-Alibaba Cloud từng sử dụng **FlexVolume**. Các ví dụ có `alicloud/disk`, `alicloud/nas` hoặc `flexVolume:` có thể áp dụng cho cluster cũ; với ACK hiện hành, ưu tiên **CSI**:
+Alibaba Cloud previously used **FlexVolume**. Examples containing `alicloud/disk`, `alicloud/nas`, or `flexVolume:` apply to legacy clusters; on modern ACK, prefer **CSI**:
 
 ```text
 Cloud disk CSI: diskplugin.csi.alibabacloud.com
 NAS CSI:        nasplugin.csi.alibabacloud.com
-OSS CSI:        ossplugin.csi.alibabacloud.com (ngoài phạm vi bài)
+OSS CSI:        ossplugin.csi.alibabacloud.com (outside lesson scope)
 ```
 
-Việc chuyển từ FlexVolume sang CSI phải tuân theo thủ tục migration và tương thích release; **không đổi bằng cách sửa tên `provisioner` trên StorageClass cũ** khi đang có dữ liệu Production.
+Migrating from FlexVolume to CSI must follow official migration procedures and release compatibility; **never switch by editing `provisioner` on an existing StorageClass** holding Production data.
 
-## 4. Chọn cloud disk hay NAS: tiêu chí quyết định
+## 4. Cloud Disk vs. NAS: Decision Criteria
 
-| Tiêu chí | Cloud disk (ESSD/ESSD AutoPL...) | File Storage NAS |
+| Criterion | Cloud disk (ESSD/ESSD AutoPL...) | File Storage NAS |
 | --- | --- | --- |
-| Kiểu truy cập | Block device, filesystem trên disk | File share qua NFS |
-| Trường hợp chính | Stateful replica cần I/O ổn định: DB, middleware, queue partition | Nhiều Pod cần cùng thư mục: file upload, shared assets, dataset |
+| Access model | Block device, filesystem on disk | File share via NFS |
+| Primary use cases | Stateful replicas needing steady I/O: DBs, middleware, queue partitions | Multiple Pods sharing directories: file uploads, shared assets, datasets |
 | CSI provisioner | `diskplugin.csi.alibabacloud.com` | `nasplugin.csi.alibabacloud.com` |
-| Access mode thông dụng | `ReadWriteOnce` (RWO) | `ReadWriteMany` (RWX) |
-| AZ | Thường chỉ gắn tới node cùng AZ với disk | NAS dùng chung qua nhiều node/AZ trong phạm vi Region/VPC hỗ trợ |
-| Dữ liệu mỗi replica | Thường mỗi replica có disk/PVC riêng | Có thể một PVC chia sẻ giữa nhiều Pod |
-| Storage performance | Theo loại ESSD, PL/IOPS/throughput và instance | Theo NAS tier, network, metadata và client concurrency |
-| Provisioning | Static hoặc dynamic | Static; dynamic `subpath/sharepath/filesystem` theo CSI version |
-| Bảo vệ dữ liệu | Snapshot cloud disk, backup ứng dụng/DB | NAS recycle bin/backup, snapshot theo loại dịch vụ |
-| Mạng đến backend | Disk attach đến node ECS | NAS mount target, VPC, NFS permission group, route |
-| Reclaim | Xóa PVC có thể xóa cloud disk nếu `Delete` | Tùy StorageClass, `archiveOnDelete`, cách provision NAS |
+| Common access mode | `ReadWriteOnce` (RWO) | `ReadWriteMany` (RWX) |
+| AZ scope | Typically attaches only to nodes in the same AZ as the disk | NAS shared across nodes/AZs within supported Region/VPC |
+| Data per replica | Usually each replica has its own disk/PVC | One PVC can be shared across multiple Pods |
+| Storage performance | Depends on ESSD tier, PL/IOPS/throughput, and ECS instance | Depends on NAS tier, network, metadata, and client concurrency |
+| Provisioning | Static or dynamic | Static; dynamic `subpath/sharepath/filesystem` per CSI version |
+| Data protection | Cloud disk snapshots, app/DB backups | NAS recycle bin/backups, snapshots per service tier |
+| Backend connectivity | Disk attached directly to ECS node | NAS mount target, VPC, NFS permission group, routes |
+| Reclaim | Deleting PVC can delete cloud disk if `Delete` | Depends on StorageClass, `archiveOnDelete`, and NAS mode |
 
-**OSS không phải một thay thế trực tiếp cho hai loại trên.** Nếu ứng dụng thao tác object qua API, OSS phù hợp ảnh, video, document và dữ liệu lưu trữ lâu dài; mount OSS qua CSI/FUSE có semantics khác filesystem POSIX và cần cân nhắc riêng. `emptyDir` hoặc `hostPath` không thay cloud disk/NAS khi Pod/node bị thay.
+**OSS is not a direct substitute for either type.** For apps accessing objects via API, OSS suits images, videos, documents, and long-term archiving; mounting OSS via CSI/FUSE has non-POSIX filesystem semantics and distinct trade-offs. Neither `emptyDir` nor `hostPath` replaces cloud disks/NAS across Pod/node replacements.
 
-### 4.1. Hai tình huống minh họa
+### 4.1. Two Illustrative Scenarios
 
-**Orders database nội bộ:** một Pod PostgreSQL cần volume riêng, IOPS và latency có thể đo, không muốn hai Pod mount chung cùng volume dữ liệu. Chọn cloud disk `ReadWriteOnce` nếu engine/kiến trúc được thiết kế phù hợp; Production vẫn cần replication/backup. Thông thường doanh nghiệp có thể chọn RDS thay vì tự vận hành PostgreSQL trong ACK.
+**Internal Orders database:** one PostgreSQL Pod needs an isolated volume with measurable IOPS and latency, and two Pods must never mount the same data directory simultaneously. Choose `ReadWriteOnce` cloud disk if the engine/architecture fits; Production still needs replication/backups. Typically enterprises choose RDS rather than self-hosting PostgreSQL on ACK.
 
-**Orders API upload hóa đơn:** hai hoặc nhiều Pods trên node khác nhau phải cùng đọc và ghi `/srv/invoices`. Chọn General-purpose NAS NFS + `ReadWriteMany`, nhưng phải thiết kế tên file duy nhất, permission và kiểm soát concurrent writes. Nếu đối tượng là PDF/ảnh thuần, cân nhắc gọi OSS SDK.
+**Orders API invoice uploads:** two or more Pods on different nodes must read and write `/srv/invoices` concurrently. Choose General-purpose NAS NFS + `ReadWriteMany`, while designing unique filenames, permissions, and concurrent-write controls. If files are immutable PDFs/images, consider calling the OSS SDK instead.
 
-## 5. Hiểu đúng RWO, RWX và phạm vi AZ
+## 5. Understanding RWO, RWX, and AZ Scope
 
-Kubernetes định nghĩa access mode như sau:
+Kubernetes defines access modes as follows:
 
-| Mode | Viết tắt | Ý nghĩa chính | Ví dụ |
+| Mode | Abbreviation | Core meaning | Example |
 | --- | --- | --- | --- |
-| `ReadWriteOnce` | RWO | Volume được mount read-write từ **một node** tại một thời điểm | Cloud disk |
-| `ReadOnlyMany` | ROX | Có thể mount read-only từ nhiều node | Một số nguồn dữ liệu phù hợp |
-| `ReadWriteMany` | RWX | Có thể mount read-write từ nhiều node | NAS NFS |
-| `ReadWriteOncePod` | RWOP | Chỉ một Pod sử dụng volume nếu driver/cluster hỗ trợ | Workload cần single-Pod writer |
+| `ReadWriteOnce` | RWO | Volume can be mounted read-write by **one node** at a time | Cloud disk |
+| `ReadOnlyMany` | ROX | Can be mounted read-only by many nodes | Suitable read-only datasets |
+| `ReadWriteMany` | RWX | Can be mounted read-write by many nodes | NAS NFS |
+| `ReadWriteOncePod` | RWOP | Only one Pod uses the volume if driver/cluster supports it | Workloads needing single-Pod writer |
 
-**RWO là giới hạn theo node, không đồng nghĩa tuyệt đối một Pod duy nhất.** Một số trường hợp nhiều Pods trên cùng node vẫn có thể cùng mount volume RWO; không dựa vào RWO như cơ chế lock nghiệp vụ. Nếu muốn một writer duy nhất, chọn kiến trúc StatefulSet/leader election/database locking hoặc RWOP khi thực sự được CSI driver hỗ trợ.
+**RWO is a node-level limit, not strictly single-Pod exclusivity.** Multiple Pods on the same node can sometimes mount the same RWO volume simultaneously; never rely on RWO as a business lock. If a single writer is mandatory, use StatefulSet/leader election/DB locking, or RWOP when truly supported by the CSI driver.
 
-### 5.1. Cloud disk gắn với AZ nào?
+### 5.1. Which AZ Does a Cloud Disk Belong To?
 
-Phần lớn Alibaba Cloud disk là tài nguyên **zonal**; disk ở AZ A không được attach vào ECS node ở AZ B. Tài liệu ACK năm 2026 lưu ý ngoại lệ **ESSD zone-redundant cloud disk** nếu Region, disk type và tính năng cluster phù hợp. Không áp dụng ngoại lệ này cho mọi ESSD.
+Most Alibaba Cloud disks are **zonal** resources; a disk in AZ A cannot attach to an ECS node in AZ B. 2026 ACK docs note **ESSD zone-redundant cloud disks** as an exception where Region, disk type, and cluster features support it. Do not assume this exception applies to every ESSD.
 
 ```text
 AZ A:
-  Pod orders-db-0 -> PVC -> PV -> Cloud disk ở AZ A
+  Pod orders-db-0 -> PVC -> PV -> Cloud disk in AZ A
 
 AZ B:
-  Pod orders-db-1 -> PVC -> PV -> Cloud disk riêng ở AZ B
+  Pod orders-db-1 -> PVC -> PV -> Separate cloud disk in AZ B
 
-Pod orders-db-0 bị schedule sang AZ B
-  -> cloud disk AZ A thông thường KHÔNG attach được
-  -> cần node AZ A hoặc chiến lược DR/migration đúng loại disk
+Pod orders-db-0 rescheduled to AZ B
+  -> standard AZ A cloud disk CANNOT attach
+  -> requires AZ A node or disk-compatible DR/migration strategy
 ```
 
-Đặt hai replica StatefulSet ở hai AZ **không sao chép dữ liệu giữa hai disk**. Tính nhất quán/replication do database, ứng dụng hoặc dịch vụ backup đảm nhiệm.
+Running two StatefulSet replicas across two AZs **does not replicate data between the two disks**. Consistency/replication is handled by the database, application, or backup service.
 
-### 5.2. NAS chia sẻ qua AZ khác nhau
+### 5.2. NAS Shared Across Different AZs
 
-General-purpose NAS có thể phục vụ client ở nhiều AZ trong cùng Region và network phù hợp. Nó không tự xử lý concurrency an toàn khi hai ứng dụng sửa cùng file; lựa chọn NFSv3/v4.0 và ứng dụng phải có chiến lược locking, atomic rename, retry và kiểm thử. Với Extreme NAS, đặt compute cùng AZ NAS theo hướng dẫn hiệu năng.
+General-purpose NAS can serve clients across multiple AZs within the same Region and valid network. It does not automatically coordinate safe concurrency when two apps edit the same file; choose NFSv3/v4.0 carefully and implement locking, atomic renames, retries, and tests in the app. For Extreme NAS, co-locate compute in the same AZ as NAS per performance guidelines.
 
-**Kết luận:** Cloud disk thường mang tính **volume riêng theo AZ**, NAS mang tính **file share qua mạng**; lựa chọn dựa trên semantics và failure domain, không chỉ so sánh giá GiB.
+**Conclusion:** Cloud disks behave as **per-AZ isolated volumes**, while NAS behaves as a **networked file share**; pick based on semantics and failure domains, not GiB price alone.
 
-## 6. Chuẩn bị trước khi triển khai StorageClass
+## 6. Preparing Before Deploying StorageClasses
 
-### 6.1. VPC, vSwitch, AZ và capacity
+### 6.1. VPC, vSwitches, AZs, and Capacity
 
-Giả sử một ACK managed Pro cluster trong Region có hai AZ:
+Suppose an ACK managed Pro cluster in a two-AZ Region:
 
 ```text
 VPC orders-prod:      10.42.0.0/16
 Node vSwitch AZ A:    10.42.0.0/24
 Node vSwitch AZ B:    10.42.1.0/24
-Pod/ENI IP pool:      theo CNI (Terway/Flannel) đang dùng
-NAS mount target:     endpoint NFS trong cùng VPC
-Disk resource:        cloud disk được tạo đúng AZ node
-Cloud credentials:    RAM role đã cấu hình theo ACK CSI
+Pod/ENI IP pool:      per active CNI (Terway/Flannel)
+NAS mount target:     NFS endpoint inside the same VPC
+Disk resource:        cloud disk created in node's AZ
+Cloud credentials:    RAM role configured per ACK CSI
 ```
 
-**Kiểm tra đầu vào:** đủ IP/ENI cho node/Pod; Region/AZ hỗ trợ loại cloud disk yêu cầu; quota số disk/node; RAM Role cho CSI; NAS file system/mount target **Available** và permission group cho phép nguồn NFS; cluster/add-on CSI đúng version.
+**Pre-flight checks:** sufficient IPs/ENIs for nodes/Pods; Region/AZ supports target cloud disk type; disk/node quotas; CSI RAM role; NAS file system/mount target **Available** with permission group allowing NFS clients; cluster/CSI add-on versions compatible.
 
-### 6.2. StorageClass có thể có sẵn
+### 6.2. Built-in StorageClasses
 
-ACK thường cung cấp StorageClass mặc định, ví dụ:
+ACK often provisions default StorageClasses, for example:
 
-- `alicloud-disk-topology-alltype` – tự chọn loại disk phù hợp, dùng `WaitForFirstConsumer` và được Alibaba Cloud khuyến nghị cho đa AZ.
-- `alicloud-disk-essd` – ESSD, mặc định PL1 theo tài liệu hiện hành.
-- `alicloud-disk-ssd` hoặc `alicloud-disk-efficiency` – khi Region/type và instance hỗ trợ.
+- `alicloud-disk-topology-alltype` – auto-selects compatible disk types, uses `WaitForFirstConsumer`, recommended by Alibaba Cloud for multi-AZ.
+- `alicloud-disk-essd` – ESSD, defaulting to PL1 per current docs.
+- `alicloud-disk-ssd` or `alicloud-disk-efficiency` – where Region/type and instances support them.
 
-Dùng `kubectl get sc` và `kubectl describe sc <ten-sc>` để xem **cluster thật**; không giả định mọi cluster đều có các tên giống hệt ví dụ. Không sửa StorageClass mặc định do ACK quản lý chỉ để đổi `Delete` sang `Retain`; nên tạo một StorageClass **tên mới** có chính sách của ứng dụng.
+Run `kubectl get sc` and `kubectl describe sc <sc-name>` on the **real cluster** rather than assuming identical names everywhere. Never edit ACK-managed default StorageClasses just to change `Delete` to `Retain`; create a **new named** StorageClass with your application's policy.
 
-### 6.3. Kiểm tra quyền và quyền vận hành
+### 6.3. Permissions and Operational Separation
 
-Role điều phối CSI cần quyền cloud disk/NAS phù hợp. Developer Kubernetes cần quyền tạo PVC trong namespace nhưng **không nhất thiết có quyền tạo/xóa disk trực tiếp qua ECS API**. Phân quyền RAM điều khiển dịch vụ cloud và Kubernetes RBAC điều khiển đối tượng cluster. Nếu dùng role KMS/encrypted disk, cần thêm quyền sử dụng khóa theo thiết kế.
+The CSI controller/node add-on needs cloud disk/NAS RAM rights. Kubernetes developers need RBAC permission to create PVCs in their namespace, **not necessarily ECS API permission to create/delete cloud disks directly**. RAM governs cloud services while Kubernetes RBAC governs cluster objects. If using KMS/encrypted disks, ensure required key permissions are included.
 
-## 7. Thực hành cloud disk: StorageClass với WaitForFirstConsumer
+## 7. Cloud Disk Practice: StorageClass with WaitForFirstConsumer
 
-Ví dụ dưới đây minh họa một **ESSD** với filesystem `ext4` và reclaim policy bảo toàn backend. Cấu hình chỉ sử dụng trong **cluster lab được phép** và phải đối chiếu quota/loại disk ở AZ trước khi chạy.
+The example below illustrates an **ESSD** with `ext4` filesystem and backend-preserving reclaim policy. Run only in an **authorized lab cluster** after checking AZ disk quotas/types.
 
 ```yaml
 # disk-sc.yaml
@@ -218,18 +218,18 @@ allowVolumeExpansion: true
 volumeBindingMode: WaitForFirstConsumer
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `provisioner`: ACK Disk CSI driver sẽ tạo PV/cloud disk.
-- `type: cloud_essd`: chọn ESSD; việc hỗ trợ loại này phụ thuộc AZ/instance family.
-- `performanceLevel: PL1`: ví dụ hiệu năng; phải kiểm tra kích thước và hiệu năng tối thiểu của ESSD.
-- `reclaimPolicy: Retain`: sau khi PVC bị xóa, disk còn tồn tại để operator quyết định xử lý.
-- `allowVolumeExpansion: true`: cho phép mở rộng PVC nếu cluster/CSI/disk đáp ứng điều kiện.
-- `WaitForFirstConsumer`: trì hoãn tạo disk cho đến khi scheduler xác định node/AZ của Pod sử dụng PVC.
+- `provisioner`: ACK Disk CSI driver provisions PVs/cloud disks.
+- `type: cloud_essd`: selects ESSD; availability depends on AZ/instance family.
+- `performanceLevel: PL1`: performance tier example; verify minimum size and performance thresholds for ESSD.
+- `reclaimPolicy: Retain`: preserves the disk after PVC deletion for operator handling.
+- `allowVolumeExpansion: true`: permits PVC expansion if cluster/CSI/disk satisfy requirements.
+- `WaitForFirstConsumer`: defers disk creation until the scheduler picks the node/AZ for the consuming Pod.
 
-**Tại sao không `Immediate`?** Với `Immediate`, disk có thể được cấp phát ở AZ A trước khi Pod được đặt lên node. Nếu Pod chỉ có node phù hợp ở AZ B thì PVC đã `Bound` vẫn có thể khiến Pod `Pending` do volume node affinity. `WaitForFirstConsumer` phối hợp CSI và scheduler để tránh lỗi loại này.
+**Why not `Immediate`?** With `Immediate`, a disk may provision in AZ A before any Pod is scheduled. If eligible nodes only exist in AZ B, the `Bound` PVC leaves the Pod `Pending` due to volume node affinity. `WaitForFirstConsumer` coordinates CSI with the scheduler to avoid this mismatch.
 
-### 7.1. PVC yêu cầu cloud disk
+### 7.1. PVC Requesting a Cloud Disk
 
 ```yaml
 # disk-pvc.yaml
@@ -247,9 +247,9 @@ spec:
       storage: 20Gi
 ```
 
-Tài liệu ACK nêu ESSD PL1 mặc định có **dung lượng tối thiểu 20 GiB** cho các class ví dụ. Hãy xác minh giới hạn theo type/PL và billing thực tế; không dùng PVC 1Gi rồi mặc định driver sẽ tạo disk 1Gi ở mọi loại.
+ACK docs note ESSD PL1 defaults to a **20 GiB minimum** in example classes. Verify limits per disk type/PL and actual billing; do not specify `1Gi` expecting every disk type to support 1Gi provisioning.
 
-Tạo namespace và các tài nguyên:
+Create the namespace and resources:
 
 ```bash
 kubectl create namespace orders-lab
@@ -259,12 +259,12 @@ kubectl get pvc -n orders-lab
 kubectl get sc orders-essd-retain
 ```
 
-**Hiện tượng bình thường:** nếu StorageClass là `WaitForFirstConsumer`, PVC có thể vẫn `Pending` đến khi Pod đầu tiên sử dụng nó được scheduler đặt vào node. **Đừng vội sửa StorageClass hoặc xóa PVC** chỉ vì thấy Pending ngay sau lệnh apply; hãy đọc events.
+**Expected behavior:** with `WaitForFirstConsumer`, the PVC remains `Pending` until the first Pod referencing it is scheduled onto a node. **Do not rush to edit the StorageClass or delete the PVC** simply seeing `Pending` immediately after apply; read events.
 
-### 7.2. Pod đọc/ghi dữ liệu trên disk
+### 7.2. Pod Reading/Writing Data on Disk
 
 ```yaml
-# disk-pod.yaml - ví dụ Pod thử nghiệm, không phải database Production
+# disk-pod.yaml - test Pod example, NOT a Production database
 apiVersion: v1
 kind: Pod
 metadata:
@@ -291,7 +291,7 @@ spec:
         claimName: orders-disk-pvc
 ```
 
-Lệnh triển khai:
+Deployment commands:
 
 ```bash
 kubectl apply -f disk-pod.yaml
@@ -302,16 +302,16 @@ kubectl describe pvc orders-disk-pvc -n orders-lab
 kubectl exec -n orders-lab orders-disk-check -- cat /data/heartbeat.txt
 ```
 
-Khi Pod `Running`, disk được gắn/mount vào node ở AZ đã chọn. Để kiểm tra tính bền vững, trong **lab** có thể xóa Pod rồi tạo lại Pod từ cùng manifest và PVC; dữ liệu trên volume phải tiếp tục tồn tại nếu disk/claim không bị xóa. Nếu scheduler chọn node ở AZ khác với disk hiện có, Pod có thể cần chờ node đúng AZ; đây là giới hạn topology, không phải dữ liệu tự động chuyển vùng.
+Once the Pod is `Running`, the disk is attached/mounted on the node in the chosen AZ. To verify durability in **lab**, delete only the Pod and recreate it from the same manifest and PVC; data on the volume persists as long as disk/claim remain untouched. If the scheduler tries picking a node in a different AZ than the existing disk, the Pod waits for a matching-AZ node; that is a topology constraint, not data migrating automatically across zones.
 
-**Cẩn trọng:** đây là Pod thử nghiệm ghi liên tục. Khi ứng dụng thật dùng cloud disk, cần graceful shutdown và đồng bộ dữ liệu; không xóa node/volume đang chứa database Production như một phép kiểm thử.
+**Caution:** this test Pod writes continuously. Real applications using cloud disks need graceful shutdown and flushing; never delete nodes/volumes holding Production databases as a test.
 
-## 8. StatefulSet: mỗi replica thường có PVC và cloud disk riêng
+## 8. StatefulSet: Each Replica Usually Gets Its Own PVC and Cloud Disk
 
-Đối với database, queue hoặc Stateful workload, **StatefulSet `volumeClaimTemplates`** tạo PVC riêng cho từng replica. Ví dụ:
+For databases, queues, or stateful workloads, **StatefulSet `volumeClaimTemplates`** creates a separate PVC per replica. Example:
 
 ```yaml
-# Phần trích dẫn từ StatefulSet, không phải manifest đầy đủ
+# StatefulSet excerpt, not a complete manifest
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -345,50 +345,50 @@ spec:
             storage: 20Gi
 ```
 
-Tên PVC được sinh có dạng `data-orders-stateful-0`, `data-orders-stateful-1`; mỗi claim có PV/disk riêng. Ví dụ dùng image `.invalid` để **không bị nhầm là triển khai chạy được ngay**; muốn chạy thật phải tạo Service phù hợp, image và entrypoint thật, cấu hình app/data replication.
+Generated PVCs are named `data-orders-stateful-0`, `data-orders-stateful-1`; each claim binds its own PV/disk. Using `.invalid` image prevents mistaking this for a runnable deployment; running for real requires a matching headless Service, valid image/entrypoint, and app/data replication setup.
 
-**Hai disk riêng không tự đồng bộ.** Nếu đây là PostgreSQL replicas, phải cấu hình streaming replication hoặc cơ chế do DB hỗ trợ. Nếu một Pod bị chuyển sang AZ không phù hợp, PVC vẫn gắn theo topology disk; cần scheduling rules, capacity trong AZ và kế hoạch failover dữ liệu.
+**Two separate disks do not sync automatically.** For PostgreSQL replicas, configure streaming replication or DB-supported mechanisms. If a Pod moves to an incompatible AZ, its PVC stays bound to the disk's AZ; plan scheduling rules, per-AZ capacity, and data failover.
 
-## 9. Cloud disk và xử lý AZ khi thay Pod hoặc node
+## 9. Cloud Disks and AZ Handling Across Pod or Node Replacement
 
-### 9.1. Điều gì xảy ra khi node lỗi?
+### 9.1. What Happens When a Node Fails?
 
-**Cùng AZ:** nếu node A lỗi, cloud disk thường có thể được detach khỏi node hỏng rồi attach sang node B trong **cùng AZ** theo cơ chế được hỗ trợ. Quá trình này có thể mất thời gian do fencing, detach/attach, mount và kiểm tra filesystem.
+**Same AZ:** if node A fails, the cloud disk can generally detach from the failed node and attach to node B in the **same AZ** per supported workflows. This takes time for fencing, detach/attach, mount, and filesystem checks.
 
-**Khác AZ:** nếu disk là loại zonal thông thường ở AZ A và scheduler muốn đặt Pod ở AZ B, attach sẽ không thành công. Thêm node ở AZ B **không biến** disk AZ A thành multi-AZ. Để xử lý mất cả AZ, cần replica dữ liệu trên AZ khác, backup/restore hoặc zone-redundant disk **nếu sản phẩm và trường hợp sử dụng thực sự hỗ trợ**.
+**Different AZ:** if the disk is standard zonal in AZ A and the scheduler tries placing the Pod in AZ B, attachment fails. Adding nodes in AZ B **does not turn** an AZ A disk into multi-AZ storage. Surviving a whole-AZ outage requires cross-AZ data replication, backups/restores, or zone-redundant disks **if product and workload truly support them**.
 
-### 9.2. Dùng `volumeBindingMode` đúng
+### 9.2. Choosing `volumeBindingMode` Correctly
 
-| Tình huống | `Immediate` | `WaitForFirstConsumer` |
+| Scenario | `Immediate` | `WaitForFirstConsumer` |
 | --- | --- | --- |
-| Cluster chỉ một AZ, node cùng AZ | Có thể phù hợp | Cũng dùng được |
-| Cluster nhiều AZ | Có nguy cơ disk/provisioning ở AZ khác Pod | **Khuyến nghị** để phù hợp Pod topology |
-| PVC chưa có Pod sử dụng | Có thể tạo PV sớm | `Pending` là bình thường |
-| Pod có nodeAffinity/selector theo AZ | Phải khớp AZ disk đã tạo | Provisioner chọn AZ theo scheduling |
-| PVC/PV đã gắn với disk cũ | Không tự di chuyển disk | Không thay topology sau khi disk đã tạo |
+| Single-AZ cluster, co-located nodes | May work | Also works |
+| Multi-AZ cluster | Risks provisioning disk in a different AZ than Pod | **Recommended** to align with Pod topology |
+| PVC without consuming Pod yet | May create PV immediately | `Pending` is normal |
+| Pod has AZ nodeAffinity/selector | Must match already-created disk AZ | Provisioner picks AZ per scheduling |
+| PVC/PV already bound to old disk | Does not move disk | Does not alter topology once disk exists |
 
-Với nhiều AZ, nên khai báo StorageClass topology phù hợp và kiểm tra node labels bằng `kubectl get nodes -L topology.kubernetes.io/zone`. **Không dùng `spec.nodeName` trực tiếp để ép Pod trên một node với PVC WaitForFirstConsumer**: cách này có thể bỏ qua một phần scheduler và khiến PVC vẫn Pending. Ưu tiên `nodeSelector`, `nodeAffinity` hoặc topology spread constraints.
+With multiple AZs, configure topology-aware StorageClasses and check node labels via `kubectl get nodes -L topology.kubernetes.io/zone`. **Never set `spec.nodeName` directly to force a Pod onto a node with a `WaitForFirstConsumer` PVC**: doing so bypasses parts of the scheduler and can leave the PVC stuck Pending. Prefer `nodeSelector`, `nodeAffinity`, or topology spread constraints.
 
-### 9.3. Limits/quota
+### 9.3. Limits and Quotas
 
-Số disk attach được còn phụ thuộc ECS instance type, node, disk family, quota ECS và giới hạn CSI. Trong lúc scale StatefulSet, lỗi attach có thể do hết slot disk của node dù AZ còn storage. Đo số volume/node, dung lượng, IOPS, startup time và dự phòng tài nguyên.
+Attachable disk count also depends on ECS instance type, node limits, disk family, ECS quotas, and CSI limits. During StatefulSet scaling, attach failures can stem from exhausting per-node disk slots even when the AZ has plenty of storage. Track volumes/node, capacity, IOPS, startup times, and headroom.
 
-## 10. Mở rộng cloud disk và sao lưu snapshot
+## 10. Online Cloud Disk Expansion and Snapshots
 
-### 10.1. Online expansion
+### 10.1. Online Expansion
 
-Theo tài liệu ACK cập nhật 16/07/2026, cloud disk CSI có thể **mở rộng online** bằng cách tăng yêu cầu dung lượng trong PVC nếu:
+Per ACK docs updated 16/07/2026, cloud disk CSI supports **online expansion** by increasing the storage request in the PVC when:
 
-- Kubernetes cluster đạt version hỗ trợ (tài liệu nêu 1.16+).
-- StorageClass có `allowVolumeExpansion: true`.
-- Backend disk loại có thể resize online; basic disk không được hỗ trợ.
-- Pod sử dụng disk đang `Running` và driver/filesystem hỗ trợ thao tác resize.
-- Operator đã tạo **snapshot/backup trước khi resize**.
+- Kubernetes cluster meets the supported version (docs cite 1.16+).
+- StorageClass sets `allowVolumeExpansion: true`.
+- Underlying disk category supports online resize; basic disks are unsupported.
+- Consuming Pod is `Running` and driver/filesystem support resizing.
+- Operator created a **snapshot/backup prior to resizing**.
 
-Ví dụ trong lab, nâng PVC từ 20Gi lên 40Gi:
+Lab example expanding PVC from 20Gi to 40Gi:
 
 ```bash
-# Chỉ thực hiện khi đã xác nhận snapshot/backup và hỗ trợ resize.
+# Run only after confirming snapshots/backups and resize support.
 kubectl patch pvc orders-disk-pvc -n orders-lab \
   --type merge -p '{"spec":{"resources":{"requests":{"storage":"40Gi"}}}}'
 kubectl get pvc orders-disk-pvc -n orders-lab
@@ -396,38 +396,38 @@ kubectl describe pvc orders-disk-pvc -n orders-lab
 kubectl exec -n orders-lab orders-disk-check -- df -h /data
 ```
 
-**Mở rộng không đồng nghĩa thu nhỏ.** Kubernetes PVC không có quy trình shrink phổ thông tương ứng; nếu muốn giảm disk size/chi phí, thường phải copy dữ liệu sang volume mới theo cách có kiểm soát rồi thay workload. Với `StorageClass` hiện có không bật expansion, không tự sửa StorageClass do ACK quản lý; tạo class mới và lập phương án migration phù hợp.
+**Expansion does not mean shrinking.** Kubernetes PVCs have no standard shrink workflow; reducing disk size/cost typically requires controlled data copy to a smaller new volume and workload swap. If an existing StorageClass lacks `allowVolumeExpansion`, do not edit ACK-managed StorageClasses directly; create a new class and plan migration.
 
-### 10.2. Snapshot của disk volume
+### 10.2. Disk Volume Snapshots
 
-ACK hỗ trợ cơ chế Kubernetes `VolumeSnapshot`, `VolumeSnapshotClass` và `VolumeSnapshotContent` qua driver CSI khi tính năng và CRD đã được cài. Snapshot được lưu dựa trên ECS snapshot và **phát sinh phí lưu trữ snapshot**. Có thể dùng `dataSource` của PVC để tạo volume mới từ snapshot theo điều kiện hỗ trợ.
+ACK supports Kubernetes `VolumeSnapshot`, `VolumeSnapshotClass`, and `VolumeSnapshotContent` via CSI when features and CRDs are installed. Snapshots rely on ECS snapshots and **incur snapshot storage fees**. A new PVC can use `dataSource` to restore from a snapshot under supported conditions.
 
 ```text
-PVC của app -> PV -> Cloud disk
-                     |
-                VolumeSnapshot
-                     |
-             ECS disk snapshot
-                     |
-           PVC mới từ dataSource
-                     |
-               Pod kiểm thử restore
+App PVC -> PV -> Cloud disk
+                   |
+              VolumeSnapshot
+                   |
+           ECS disk snapshot
+                   |
+         New PVC via dataSource
+                   |
+           Restore-test Pod
 ```
 
-Không cần xóa PVC hiện tại để thử snapshot restore. Tạo **PVC mới và Pod mới trong lab**, kiểm tra checksum/dữ liệu rồi mới lên kế hoạch chuyển ứng dụng. Với database đang ghi liên tục, snapshot ở mức disk có thể cần **quiesce/backup ứng dụng** để đảm bảo nhất quán; không tự cho rằng mọi snapshot là transaction-consistent.
+You do not need to delete the existing PVC to test a snapshot restore. Create a **new PVC and new Pod in lab**, verify checksums/data, and only then plan application cutover. For actively writing databases, disk-level snapshots may require **application quiescing/DB backups** for consistency; never assume raw snapshots are transaction-consistent.
 
-**Chú ý:** loại `VolumeSnapshotClass` do ACK Backup Center quản lý không nên bị sửa/xóa tùy tiện; Kubernetes snapshot CRD/controller và CSI version cần được kiểm tra trước khi tạo manifest.
+**Note:** `VolumeSnapshotClass` objects managed by ACK Backup Center should not be edited/deleted arbitrarily; inspect installed snapshot CRDs/controllers and CSI versions before applying manifests.
 
-## 11. NAS: file system và mount target phải tồn tại trước
+## 11. NAS: File System and Mount Target Must Exist First
 
-Khác với cloud disk thông thường được tạo cho từng PVC, cách phổ biến để dùng NAS là:
+Unlike standard cloud disks provisioned per PVC, the typical NAS workflow is:
 
-1. Tạo **General-purpose NAS file system** bằng NAS Console/API.
-2. Chọn giao thức **NFS** khi tạo file system để dùng cùng ACK NAS CSI.
-3. Tạo hoặc dùng **mount target** ở **cùng VPC** với ACK cluster theo hướng dẫn.
-4. Gắn **permission group** cho mount target để cho phép nguồn client/node truy cập.
-5. Chọn một thư mục NAS như `/orders` hay `/k8s` (cần có hoặc để CSI tạo theo chế độ).
-6. Đăng ký NAS vào ACK bằng PV tĩnh hoặc StorageClass động.
+1. Create a **General-purpose NAS file system** via NAS Console/API.
+2. Select the **NFS** protocol at creation for ACK NAS CSI compatibility.
+3. Create or use a **mount target** in the **same VPC** as the ACK cluster per instructions.
+4. Attach a **permission group** to the mount target permitting client/node source access.
+5. Choose a NAS directory like `/orders` or `/k8s` (pre-created or auto-created by CSI per mode).
+6. Register NAS in ACK via a static PV or dynamic StorageClass.
 
 ```text
 ACK Cluster / VPC orders-prod
@@ -439,29 +439,29 @@ ACK Cluster / VPC orders-prod
                          shared directory
 ```
 
-**VPC bắt buộc chú ý:** tài liệu NAS CSI cho ACK yêu cầu mount target trong **cùng VPC** với cluster đối với phương án triển khai được hướng dẫn. Các thiết kế cross-VPC/on-prem hoặc kết nối qua CEN cần xác minh riêng; không coi NAS mount target là endpoint công khai có thể truy cập tùy ý từ Internet.
+**Critical VPC rule:** ACK NAS CSI docs require the mount target to reside in the **same VPC** as the cluster for standard deployments. Cross-VPC/on-prem or CEN designs need dedicated validation; never treat a NAS mount target as a public endpoint open to the Internet.
 
-### 11.1. General-purpose hay Extreme NAS?
+### 11.1. General-Purpose vs. Extreme NAS
 
-| NAS loại | Giao thức/tính chất | Gợi ý lựa chọn |
+| NAS type | Protocol/properties | Selection hint |
 | --- | --- | --- |
-| General-purpose NAS | NFSv3/NFSv4.0 cho file system NFS, hỗ trợ cross-zone mount theo hướng dẫn | Shared web files, volumes RWX, dataset đa node |
-| Extreme NAS | NFSv3, tối ưu workload yêu cầu hiệu năng cao theo mức provisioned | Ứng dụng latency thấp, đặt compute cùng AZ để giảm độ trễ |
-| SMB NAS | File share cho Windows/SMB | Không dùng trực tiếp ví dụ **NFS NAS CSI** để mount SMB |
+| General-purpose NAS | NFSv3/NFSv4.0 for NFS file systems, supports cross-zone mounting per guides | Shared web files, RWX volumes, multi-node datasets |
+| Extreme NAS | NFSv3, optimized for provisioned high-performance workloads | Low-latency apps; co-locate compute in same AZ to cut latency |
+| SMB NAS | File share for Windows/SMB | Do not reuse these **NFS NAS CSI** examples to mount SMB |
 
-Đối với ACK managed CSI trong bài, dùng **NFS**; đừng thay `nasplugin.csi.alibabacloud.com` thành driver SMB mà chưa xác minh tính năng được hỗ trợ.
+For ACK managed CSI in this lesson, use **NFS**; never swap `nasplugin.csi.alibabacloud.com` onto SMB without verifying feature support.
 
-### 11.2. NFS access controls
+### 11.2. NFS Access Controls
 
-NAS mount target và permission group kiểm soát **nguồn IP/CIDR**, mức RO/RW và một số lựa chọn squash. Tuy nhiên, mount thành công không đảm bảo process trong Pod ghi được file: còn **POSIX UID/GID/mode/ACL**, root squash và `securityContext` của container.
+NAS mount targets and permission groups restrict **source IPs/CIDRs**, RO/RW access, and squash behavior. Still, a successful mount does not guarantee Pod processes can write files: **POSIX UID/GID/mode/ACL**, root squash, and container `securityContext` also govern writes.
 
-Không cấp phép mọi dải IP VPC và root/no_squash rộng rãi chỉ để tránh `Permission denied`; xác định chính xác IP nguồn node/CSI và user ứng dụng.
+Never whitelist all VPC IP ranges with unrestricted `no_root_squash` just to bypass `Permission denied`; identify exact node/CSI source IPs and application UIDs.
 
-## 12. NAS tĩnh: PV và PVC chia sẻ từ file system hiện có
+## 12. Static NAS: Shared PV and PVC from an Existing File System
 
-**Static NAS PV** phù hợp khi dữ liệu đã nằm trong một thư mục NAS và đội Platform muốn biết chính xác backend nào được mount. Manifest dưới đây dùng **địa chỉ mount target minh họa**; thay bằng địa chỉ thật từ NAS Console trước khi áp dụng.
+**Static NAS PVs** suit pre-existing NAS directories where the Platform team wants explicit control over which backend mounts. The manifest below uses an **illustrative mount target address**; replace it with the real address from the NAS Console before applying.
 
-### 12.1. PV tĩnh `ReadWriteMany`
+### 12.1. Static `ReadWriteMany` PV
 
 ```yaml
 # nas-static-pv.yaml
@@ -487,15 +487,15 @@ spec:
     - "vers=3"
 ```
 
-Lưu ý:
+Notes:
 
-- `volumeHandle` phải là tên định danh PV duy nhất và đúng quy tắc driver; ví dụ tĩnh này dùng cùng `metadata.name`.
-- `server` phải là **mount target DNS name thực tế**, không có placeholder sau khi vận hành.
-- `path: /orders` là NAS directory (General-purpose NAS); với Extreme NAS, root là `/share` và đường dẫn cần bắt đầu bằng `/share`.
-- `storage: 5Gi` ở **NAS PV tĩnh** chủ yếu phục vụ việc match PVC; **không phải quota cứng** hạn chế mọi ghi trên NAS thành đúng 5Gi.
-- `Retain` giúp bảo toàn backend khi PVC bị xóa, nhưng operator vẫn phải kiểm soát ai được mount/rebind volume và dọn dữ liệu.
+- `volumeHandle` must be a unique PV identifier following driver rules; this static example matches `metadata.name`.
+- `server` must be the **actual mount target DNS name**, with no leftover placeholders.
+- `path: /orders` is the NAS directory (General-purpose NAS); on Extreme NAS, root is `/share` and paths must start with `/share`.
+- `storage: 5Gi` on a **static NAS PV** primarily serves PVC matching; it is **not a hard quota** capping NAS writes at 5Gi.
+- `Retain` preserves the backend when the PVC is deleted, yet operators must still control who can mount/rebind the volume and handle cleanup.
 
-### 12.2. PVC gắn chính xác PV tĩnh
+### 12.2. PVC Binding Exactly to the Static PV
 
 ```yaml
 # nas-static-pvc.yaml
@@ -514,7 +514,7 @@ spec:
       storage: 5Gi
 ```
 
-`storageClassName: ""` có chủ ý để PVC không dùng default StorageClass của cluster. `volumeName` chỉ rõ PV muốn bind; nếu volume access mode/class/size không khớp, PVC có thể vẫn Pending.
+`storageClassName: ""` intentionally prevents using the cluster's default StorageClass. `volumeName` pins the exact PV to bind; mismatched access modes, classes, or sizes leave the PVC Pending.
 
 ```bash
 kubectl apply -f nas-static-pv.yaml
@@ -523,11 +523,11 @@ kubectl get pv orders-nas-pv
 kubectl get pvc orders-nas-pvc -n orders-lab
 ```
 
-Khi PVC đã `Bound`, Pod có thể mount; vẫn cần node có network đến NAS mount target, client NFS đúng và permission group/UID hợp lệ.
+Once `Bound`, Pods can mount the PVC; nodes still need network reachability to the NAS mount target, NFS client support, and matching permission group/UIDs.
 
-## 13. NAS với nhiều Pod: một PVC được mount đồng thời
+## 13. NAS with Multiple Pods: One PVC Mounted Concurrently
 
-Ví dụ Deployment gồm hai Pod cùng mount `orders-nas-pvc`. Mỗi Pod ghi **file riêng** để tránh tranh chấp ghi cùng tên:
+Example Deployment with two Pods mounting `orders-nas-pvc`. Each Pod writes to a **separate file** to avoid concurrent-write races on the same filename:
 
 ```yaml
 # nas-shared-deploy.yaml
@@ -572,25 +572,25 @@ kubectl get pvc orders-nas-pvc -n orders-lab
 kubectl exec -n orders-lab deployment/orders-nas-check -- ls -l /shared
 ```
 
-Khi hai Pod chạy trên node khác nhau, thư mục NAS là cùng một dataset. Tên file bao gồm hostname/Pod name giúp demo quan sát được từng writer. Trong Production, nếu hai Pod đồng thời sửa **cùng một file**, ứng dụng phải dùng cơ chế lock/transaction/atomic rename thích hợp. **RWX chỉ nói về khả năng mount, không bảo đảm correctness cho concurrent writes.**
+Even when the two Pods run on different nodes, the NAS directory exposes the exact same dataset. Filenames containing hostnames/Pod names let the demo show both writers. In Production, if two Pods modify **the same file** simultaneously, the application must implement proper locking, transactions, or atomic renames. **RWX governs mountability, not application-level write safety.**
 
-### 13.1. Tại sao hai PVC không mặc định chia sẻ dữ liệu?
+### 13.1. Why Don't Two PVCs Automatically Share Data?
 
-Một NAS file system có thể có nhiều PV/PVC. Với cách cấp phát **`subpath`**, mỗi PVC thường trỏ đến thư mục riêng, không nhìn thấy file của PVC khác. Với **`sharepath`**, các PV được tạo từ một StorageClass đều trỏ đến cùng đường dẫn NAS, và nhiều PVC có thể thấy cùng dữ liệu. Chọn đúng mode để tránh vô tình chia sẻ dữ liệu giữa namespaces/ứng dụng.
+One NAS file system can back many PVs/PVCs. With **`subpath`** provisioning, each PVC maps to its own dedicated subdirectory and cannot see another PVC's files. With **`sharepath`**, PVs created from that StorageClass point to the same NAS path, letting multiple PVCs view the same dataset. Choose the right mode to prevent accidental cross-namespace data leakage.
 
-## 14. NAS động: `subpath`, `sharepath` và `filesystem`
+## 14. Dynamic NAS: `subpath`, `sharepath`, and `filesystem`
 
-Alibaba Cloud NAS CSI hiện có các mô hình động:
+Alibaba Cloud NAS CSI supports these dynamic provisioning modes:
 
-| `volumeAs` | Cách map PV vào NAS | Nên dùng khi | Rủi ro |
-| --- | --- | --- | --- |
-| `subpath` | CSI tạo một subdirectory riêng cho mỗi PV/PVC trong NAS file system hiện có | Nhiều ứng dụng cần cô lập thư mục nhưng cùng dùng NAS | Không tự là boundary bảo mật tuyệt đối; phải có UID/GID/ACL |
-| `sharepath` | Mọi PV tham chiếu cùng directory của StorageClass | Nhiều PVC cần truy cập cùng dataset | Dễ chia sẻ nhầm data giữa namespaces |
-| `filesystem` | Tạo NAS file system/mount target riêng theo PVC theo khả năng driver | Yêu cầu cô lập ở mức file system | Thường chi phí và quota cao hơn; không khuyến nghị mặc định |
+| `volumeAs` | How PV maps to NAS | When to use | Risk |
+|---|---|---|---|
+| `subpath` | CSI creates a unique subdirectory per PV/PVC inside an existing NAS file system | Many apps need directory isolation on one shared NAS | Not an absolute security boundary by itself; pair with UID/GID/ACL |
+| `sharepath` | All PVs point to the same StorageClass directory | Multiple PVCs need access to one shared dataset | Easy to leak data across namespaces unintentionally |
+| `filesystem` | Provisions a dedicated NAS file system/mount target per PVC per driver support | Requires file-system-level isolation | Usually higher cost and quota consumption; not recommended by default |
 
-Theo tài liệu NAS cập nhật tháng 10/2026, `subpath` yêu cầu **CSI plugin phiên bản 1.31.4 trở lên**. Kiểm tra add-on version trước khi dùng, tránh sao chép YAML mới vào cluster CSI cũ.
+Per NAS docs updated October 2026, `subpath` requires **CSI plugin version 1.31.4 or later**. Verify your add-on version before use rather than copying newer YAML onto older CSI clusters.
 
-### 14.1. Ví dụ StorageClass động dùng `subpath`
+### 14.1. Dynamic StorageClass Example Using `subpath`
 
 ```yaml
 # nas-dynamic-sc.yaml
@@ -609,11 +609,11 @@ mountOptions:
   - "vers=3"
 ```
 
-Đường dẫn `:/k8s` là prefix NAS muốn dùng, không phải mount path trong Pod. Với General-purpose NAS, root là `:/`; nếu thư mục `/k8s` chưa tồn tại, phải làm theo khả năng driver (một số trường hợp CSI tự tạo đường dẫn). Với Extreme NAS, đường dẫn phải bắt đầu `/share`.
+The `:/k8s` suffix is the target NAS prefix, not the mount path inside Pods. On General-purpose NAS, root is `:/`; if `/k8s` does not exist yet, follow driver behavior (CSI auto-creates paths in supported modes). On Extreme NAS, paths must begin with `/share`.
 
-**`archiveOnDelete` chỉ quan trọng khi reclaim policy là `Delete`**. Với `archiveOnDelete: "true"`, tài liệu NAS mô tả dữ liệu subdirectory được đổi tên thành `archived-{pvName}.{timestamp}` thay vì xóa hẳn khi giải phóng PV; với `false`, có thể xóa vĩnh viễn subdirectory. **`Retain` ở ví dụ này bảo toàn PV/data**, nên không dựa vào archive option như backup.
+**`archiveOnDelete` only matters when `reclaimPolicy` is `Delete`.** With `archiveOnDelete: "true"`, NAS docs state the subdirectory is renamed to `archived-{pvName}.{timestamp}` instead of hard deletion when releasing the PV; with `"false"`, the subdirectory can be permanently deleted. **`Retain` in this example preserves the PV/data**, so never rely on `archiveOnDelete` as a backup.
 
-### 14.2. PVC sử dụng StorageClass NAS động
+### 14.2. PVC Using Dynamic NAS StorageClass
 
 ```yaml
 # nas-dynamic-pvc.yaml
@@ -638,71 +638,71 @@ kubectl get pvc reports-nas-pvc -n orders-lab
 kubectl get pv
 ```
 
-Với NAS, `5Gi` trong PVC/StorageClass không luôn là quota filesystem cứng. **Directory quota cho dynamic NAS** là tính năng riêng, chỉ được hỗ trợ theo điều kiện của **General-purpose NAS** và CSI version; cần cấu hình các tham số liên quan như `allowVolumeExpansion` và kiểm thử enforcement, không tự cho rằng PVC `5Gi` sẽ chặn mọi ghi ở byte thứ 5Gi.
+With NAS, `5Gi` in a PVC/StorageClass is not always an enforced filesystem quota. **Directory quota for dynamic NAS** is a separate feature supported conditionally on **General-purpose NAS** and qualifying CSI versions; configure required parameters such as `allowVolumeExpansion` and test enforcement rather than assuming a `5Gi` PVC stops writes at byte 5Gi.
 
-### 14.3. `sharepath` và isolation
+### 14.3. `sharepath` and Isolation
 
-Nếu có yêu cầu hai namespace cùng đọc dataset, có thể dùng `volumeAs: sharepath` với cùng `server:/path`. Nhưng nếu dữ liệu chứa hồ sơ khách hàng, không dùng cùng `sharepath` cho mọi đội chỉ vì đơn giản hơn: dữ liệu có thể đọc/ghi chéo nếu permission group và POSIX/ACL không tách biệt. `subpath` thường là điểm xuất phát tốt hơn cho từng ứng dụng.
+If two namespaces intentionally share a dataset, `volumeAs: sharepath` pointing to the same `server:/path` works. However, for customer records, never share one `sharepath` across teams purely for convenience: data can be cross-read or overwritten unless permission groups and POSIX/ACLs isolate it. `subpath` is usually a safer starting point per app.
 
-## 15. Reclaim policy: thao tác nhỏ có thể xóa cả dữ liệu thật
+## 15. Reclaim Policy: A Small Operation Can Delete Real Data
 
 ```text
-Pod bị xóa
-   └── PVC/PV vẫn tồn tại (thông thường)
+Pod deleted
+   └── PVC/PV remain intact (normally)
 
-PVC bị xóa
+PVC deleted
    ├── reclaimPolicy = Delete
-   │     └── CSI xử lý PV và backend theo driver/type
-   │           cloud disk: có thể xóa disk
-   │           NAS subpath: có thể archive/xóa directory theo cấu hình
+   │     └── CSI cleans up PV and backend per driver/type
+   │           cloud disk: may delete the disk
+   │           NAS subpath: may archive/delete directory per config
    │
    └── reclaimPolicy = Retain
-         └── PV Released, backend storage được giữ lại
-               cần operator quản lý thao tác rebind và dọn dữ liệu
+         └── PV becomes Released, backend storage preserved
+               operator must manage rebinding and data cleanup
 ```
 
-| Policy | Cloud disk CSI | NAS CSI | Rủi ro |
+| Policy | Cloud disk CSI | NAS CSI | Risk |
 | --- | --- | --- | --- |
-| `Delete` | Xóa PV và cloud disk backing theo quy tắc driver | Tùy `volumeAs` và `archiveOnDelete`, có thể dọn data/subdirectory hoặc whole filesystem trong mode tương ứng | Mất dữ liệu vĩnh viễn nếu chưa backup |
-| `Retain` | Giữ cloud disk để operator xử lý | Giữ NAS backend/data và PV cần quản trị | Tồn dư storage tính phí, cần quy trình thu hồi |
+| `Delete` | Deletes PV and backing cloud disk per driver rules | Depending on `volumeAs` and `archiveOnDelete`, cleans subdirectory or whole filesystem in matching mode | Permanent data loss without backups |
+| `Retain` | Preserves cloud disk for operator action | Preserves NAS backend/data and PV requiring admin action | Lingering storage charges; needs cleanup workflow |
 
-**Thực tế quan trọng:** sau khi xóa PVC với `Retain`, PV thường chuyển trạng thái `Released` và còn `claimRef` của PVC cũ. Tạo lại PVC cùng tên **không chắc tự bind lại** PV đó; người vận hành phải làm theo quy trình reclaim/rebind phù hợp với dữ liệu và quyền quản trị. Không xóa `claimRef` hoặc PV thủ công trên Production khi chưa hiểu cơ chế và xác nhận đúng disk/file system.
+**Important operational reality:** after deleting a PVC with `Retain`, the PV typically enters `Released` state holding the old PVC's `claimRef`. Recreating a PVC with the same name **will not automatically rebind** that PV; operators must execute a reviewed reclaim/rebind procedure matching data and governance rules. Never delete `claimRef` or PVs manually in Production without understanding the mechanics and verifying the exact disk/file system.
 
-### 15.1. Quy tắc dọn lab an toàn
+### 15.1. Safe Lab Cleanup Rules
 
-1. Sao lưu kết quả cần giữ và kiểm tra tất cả Pod đang dùng PVC.
-2. Xóa **Pod/Deployment** thử nghiệm trước, chờ volume unmount.
-3. Kiểm tra `kubectl get pvc,pv`, `reclaimPolicy` và backend ID ở ECS/NAS Console.
-4. Chỉ xóa PVC sau khi đã hiểu tác động; với `Delete`, backend có thể bị xóa.
-5. Với `Retain`, lập kế hoạch giải phóng cloud disk/file riêng và chi phí snapshot khi không còn phụ thuộc.
-6. Không xóa NAS mount target khi vẫn có Pod đang mount, vì có thể gây treo I/O trên node.
+1. Back up outputs worth keeping and check all Pods still referencing the PVC.
+2. Delete test **Pods/Deployments** first and wait for volumes to unmount.
+3. Inspect `kubectl get pvc,pv`, `reclaimPolicy`, and backend IDs in ECS/NAS Console.
+4. Delete PVCs only after confirming impact; with `Delete`, backends may be destroyed.
+5. With `Retain`, schedule releasing orphaned cloud disks/files and snapshots once unneeded.
+6. Never delete a NAS mount target while Pods still mount it, as doing so hangs node I/O.
 
-**Production:** backup/restore và data owner approval phải có trước mọi thay đổi reclaim policy hoặc cleanup.
+**Production:** backups/restores and data owner approval must precede any reclaim policy change or cleanup.
 
-## 16. Bảo mật đường đi dữ liệu: RAM, Security Group, NAS permission và POSIX
+## 16. Securing the Data Path: RAM, Security Groups, NAS Permissions, and POSIX
 
-### 16.1. Hai tầng quyền độc lập
+### 16.1. Two Independent Permission Tiers
 
-**Alibaba Cloud RAM:** CSI controller/node add-on cần quyền gọi API ECS/NAS/KMS theo phạm vi được hỗ trợ để provision/attach/detach volume. Developer dùng Kubernetes RBAC để tạo PVC nhưng không nên tự nhận được quyền quản lý toàn bộ cloud disks của account.
+**Alibaba Cloud RAM:** the CSI controller/node add-ons need scoped ECS/NAS/KMS API rights to provision/attach/detach volumes. Developers get Kubernetes RBAC to create PVCs, not blanket RAM access to manage every cloud disk in the account.
 
-**Quyền tại storage:** NAS permission group giới hạn nguồn IP/CIDR và read/write, trong khi POSIX UID/GID/mode, ACL hoặc root squash giới hạn process nào được thao tác file. Cloud disk đã mount vào Pod có quyền dựa trên filesystem/OS và `securityContext`; encrypted disk còn phụ thuộc cấu hình KMS.
+**Storage-level permissions:** NAS permission groups restrict source IPs/CIDRs and read/write, while POSIX UID/GID/mode, ACLs, or root squash control which processes can read/write files. Mounted cloud disks follow filesystem/OS permissions and `securityContext`; encrypted disks also depend on KMS settings.
 
-| Kiểm soát | Cloud disk | NAS |
+| Control | Cloud disk | NAS |
 | --- | --- | --- |
-| IAM/RAM | Quyền tạo/attach/resize/snapshot disk | Quyền tạo NAS/mount target và thay policy |
-| Kubernetes RBAC | Ai được tạo PVC/Pod và gắn volume | Ai được tạo PVC/PV và dùng shared dataset |
-| VPC/SG/network | Node phải gắn được disk trong AZ hỗ trợ | Route/DNS/TCP 2049, NFS permission group |
-| File permissions | UID/GID, filesystem, mount path | UID/GID/ACL/root squash trên NAS |
-| Encryption at rest | Cloud disk encryption/KMS theo type | NAS encryption/KMS theo loại file system |
-| Encryption in transit | Disk attach theo cơ chế hạ tầng, app TLS độc lập | NFS thông thường không mặc định có TLS; đánh giá NAS access point/TLS khi cần |
-| Audit | ECS API/CSI events và snapshot changes | NAS config changes, filesystem access theo giải pháp logging |
+| IAM/RAM | Rights to create/attach/resize/snapshot disks | Rights to create NAS/mount targets and edit policies |
+| Kubernetes RBAC | Who creates PVCs/Pods and mounts volumes | Who creates PVCs/PVs and mounts shared datasets |
+| VPC/SG/network | Node must attach disks in supported AZ | Routes/DNS/TCP 2049, NFS permission group |
+| File permissions | UID/GID, filesystem, mount path | UID/GID/ACL/root squash on NAS |
+| Encryption at rest | Cloud disk encryption/KMS per type | NAS encryption/KMS per file system type |
+| Encryption in transit | Infrastructure disk attach; app TLS independent | Plain NFS lacks TLS by default; evaluate NAS access points/TLS if required |
+| Audit | ECS API/CSI events and snapshot changes | NAS config changes, filesystem access per logging solution |
 
-### 16.2. `fsGroup` và thời gian Pod khởi động
+### 16.2. `fsGroup` and Pod Startup Latency
 
-Khi container chạy bằng UID không phải root, nhiều đội thêm:
+When containers run as non-root UIDs, teams often add:
 
 ```yaml
-# Trích đoạn Pod securityContext, chỉ dùng sau khi kiểm tra ownership.
+# Pod securityContext excerpt; use only after checking ownership.
 spec:
   securityContext:
     runAsUser: 10001
@@ -710,69 +710,69 @@ spec:
     fsGroup: 10001
 ```
 
-Tuy nhiên, tài liệu NAS CSI cảnh báo `fsGroup` có thể khiến kubelet chạy `chown`/`chmod` đệ quy sau mount. Với thư mục NAS có hàng triệu file, Pod startup có thể chậm đáng kể. Ưu tiên chuẩn hóa owner/group của NAS directory bằng quy trình riêng, kiểm tra `fsGroupChangePolicy` và khả năng driver khi áp dụng.
+However, NAS CSI docs warn that `fsGroup` can cause kubelet to recursively `chown`/`chmod` after mounting. On NAS directories holding millions of files, Pod startup can slow dramatically. Prefer pre-normalizing NAS directory ownership via a dedicated process, and inspect `fsGroupChangePolicy` and driver support.
 
-**Không xử lý lỗi Permission denied bằng cách `chmod -R 777` toàn bộ share**. Cần xem user runtime, root squash, permission group, đường dẫn, mount options và đặc tính NAS thực.
+**Never fix `Permission denied` by running `chmod -R 777` across the share.** Inspect runtime user, root squash, permission groups, paths, mount options, and actual NAS traits.
 
-### 16.3. Tính riêng tư và multi-tenancy
+### 16.3. Privacy and Multi-Tenancy
 
-Một PVC `ReadWriteMany` có thể được nhiều Pod tham chiếu; đây là cơ chế chia sẻ dữ liệu có chủ đích, không phải boundary cô lập tenant. Với dữ liệu khách hàng thuộc đội khác nhau, nên tách NAS directory/file system, quota, UID/ACL, namespace/RBAC và quyền runtime. Nếu yêu cầu tách biệt mạnh hơn, cân nhắc mỗi workload có cloud disk riêng hoặc NAS filesystem riêng theo chính sách tổ chức.
+One `ReadWriteMany` PVC can be mounted by many Pods; it is an intentional data-sharing mechanism, not a tenant-isolation boundary. For customer data owned by different teams, separate NAS directories/file systems, quotas, UIDs/ACLs, namespaces/RBAC, and runtime permissions. Where stronger separation is mandatory, give each workload its own cloud disk or NAS filesystem per organizational policy.
 
-## 17. Hiệu năng, mở rộng và HA: những gì CSI không làm thay ứng dụng
+## 17. Performance, Scaling, and HA: What CSI Does Not Do for Your App
 
-### 17.1. Cloud disk
+### 17.1. Cloud Disk
 
-- Đo IOPS, throughput, p95/p99 latency và dung lượng theo disk type/PL, kích thước disk và hạn mức ECS instance.
-- Dùng `ReadWriteOnce` cho workload cần disk riêng; không biến disk thành shared filesystem chỉ bằng thêm `ReadWriteMany` vào PVC.
-- `WaitForFirstConsumer` giải quyết khớp AZ lúc tạo volume, **không biến disk zonal thành volume cross-AZ**.
-- Nếu node bị thay, thời gian detach/attach có thể kéo dài; với DB, cần kiểm tra crash recovery và transaction consistency.
-- Đối với HPA/replica tăng giảm, cân nhắc StatefulSet và data replication thay vì cho nhiều process cùng viết vào một disk.
+- Measure IOPS, throughput, p95/p99 latency, and capacity against disk type/PL, disk size, and ECS instance limits.
+- Use `ReadWriteOnce` for isolated disks; do not turn a disk into a shared filesystem simply by putting `ReadWriteMany` in a PVC.
+- `WaitForFirstConsumer` aligns AZ at volume creation, **not turning a zonal disk into a cross-AZ volume**.
+- On node replacement, detach/attach takes time; for DBs, verify crash recovery and transaction consistency.
+- For HPA/scaling replicas, use StatefulSets and data replication instead of letting multiple processes write to one disk.
 
 ### 17.2. NAS
 
-- Đo throughput, IOPS, metadata latency, số file nhỏ, số client và network bandwidth.
-- Hai Pods có thể cùng mount NAS RWX, nhưng có thể đụng file locks, race conditions hoặc đọc chưa thấy dữ liệu mới ngay theo cache/coherence semantics.
-- NFSv3 thường được tài liệu NAS khuyến nghị cho performance, NFSv4.0 có locking semantics khác; chọn theo nhu cầu và loại NAS.
-- NAS qua các AZ có thể tăng độ trễ; Extreme NAS cần đặc biệt quan tâm cùng AZ với compute.
-- Không cấu hình một NFS mount target chung mà không giám sát availability, DNS, permission group, timeouts và backup.
+- Measure throughput, IOPS, metadata latency, small-file counts, client concurrency, and network bandwidth.
+- Two Pods mounting RWX NAS can still hit file locks, race conditions, or stale client caches under NFS coherence semantics.
+- NFSv3 is commonly recommended in NAS docs for performance, while NFSv4.0 has different locking semantics; pick by workload and NAS type.
+- Cross-AZ NAS adds latency; Extreme NAS especially favors co-location in the same AZ as compute.
+- Never deploy a shared NFS mount target without monitoring availability, DNS, permission groups, timeouts, and backups.
 
-### 17.3. HA khác backup
+### 17.3. HA Differs from Backups
 
-| Sự cố | Cloud disk/PVC | NAS/PVC | Kế hoạch bổ sung |
+| Incident | Cloud disk/PVC | NAS/PVC | Supplementary plan |
 | --- | --- | --- | --- |
-| Pod bị xóa | Data thường còn nếu PVC/backend giữ | Data thường còn trên NAS | Kiểm thử Pod recreate |
-| Node lỗi trong cùng AZ | Detach/attach disk sang node phù hợp | Node mới remount NAS | Readiness, restart và timeout |
-| Cả AZ lỗi | Disk zonal thường không attach AZ khác | NAS có thể dùng từ AZ khác theo loại/Region và network | Replica/DR và capacity còn lại |
-| Người dùng xóa file | File có thể mất | File có thể mất cho mọi Pod | Snapshot, NAS recycle bin/backup |
-| Xóa nhầm PVC có `Delete` | Disk có thể bị xóa | Directory/backend có thể bị xóa | Retain/approval/backup trước cleanup |
-| DB schema hoặc app ghi sai | Snapshot chưa chắc transaction-consistent | File share không giải quyết correctness | Backup app/database và restore test |
+| Pod deleted | Data persists if PVC/backend kept | Data persists on NAS | Test Pod recreation |
+| Node fails in same AZ | Detach/attach disk to healthy node | New node remounts NAS | Readiness, restarts, and timeouts |
+| Entire AZ fails | Zonal disk normally cannot attach in other AZs | NAS may remain usable from other AZs per type/Region/network | Replicas/DR and spare capacity |
+| User deletes files | Files lost | Files lost for all Pods | Snapshots, NAS recycle bin/backups |
+| Accidental deletion of `Delete` PVC | Disk may be deleted | Directory/backend may be deleted | `Retain`/approval/backup before cleanup |
+| Bad DB schema or app write | Snapshots may not be transaction-consistent | File share does not fix correctness | App/DB backups and restore drills |
 
-Khả năng bền vững của dịch vụ storage **không đồng nghĩa** ứng dụng đạt RTO/RPO. Mỗi team cần diễn tập lỗi Pod/node, restore từ snapshot/backup và kiểm tra dữ liệu nghiệp vụ.
+Storage service durability **does not guarantee** application RTO/RPO. Each team must rehearse Pod/node failures, snapshot/backup restores, and business data validation.
 
-## 18. Chẩn đoán: Pod Pending, PVC Pending, lỗi mount và quyền
+## 18. Diagnostics: Pod Pending, PVC Pending, Mount Errors, and Permissions
 
-### 18.1. Chuỗi kiểm tra có thứ tự
+### 18.1. Ordered Diagnostic Chain
 
 ```text
 Pod Pending / ContainerCreating?
   |
-  +-- Có PVC? Đúng namespace và storageClassName?
+  +-- Has PVC? Right namespace and storageClassName?
   |
-  +-- PVC Pending do WaitForFirstConsumer chưa có Pod schedule?
+  +-- PVC Pending because WaitForFirstConsumer awaits Pod scheduling?
   |
-  +-- CSI driver/provisioner hoạt động? Events thông báo gì?
+  +-- CSI driver/provisioner healthy? What do Events say?
   |
-  +-- Cloud disk đúng AZ, type, quota và số attach slots?
-  |         hoặc
-  +-- NAS mount target DNS/VPC/permission group/port đúng?
+  +-- Cloud disk right AZ, type, quota, and attach slots?
+  |         or
+  +-- NAS mount target DNS/VPC/permission group/port valid?
   |
-  +-- PV/PVC Bound? VolumeAttachment/Node mount thành công?
+  +-- PV/PVC Bound? VolumeAttachment/Node mount succeeded?
   |
-  +-- Pod Running nhưng app không đọc/ghi?
+  +-- Pod Running yet app cannot read/write?
             -> UID/GID, ACL, root squash, fsGroup, filesystem
 ```
 
-Lệnh chẩn đoán chỉ đọc:
+Read-only diagnostic commands:
 
 ```bash
 kubectl get pods -A -o wide
@@ -786,124 +786,124 @@ kubectl get volumeattachments.storage.k8s.io
 kubectl get nodes -L topology.kubernetes.io/zone
 ```
 
-**Kiểm tra Console:** ACK Add-ons/Volumes, ECS Disks (disk AZ, state/attach count) và NAS File Systems/Mount Targets/Permission Groups. Nếu `csi-provisioner` ở chế độ managed, không dùng việc thiếu Pod provisioner trong kube-system làm bằng chứng lỗi.
+**Console checks:** ACK Add-ons/Volumes, ECS Disks (disk AZ, state/attach count), and NAS File Systems/Mount Targets/Permission Groups. When `csi-provisioner` runs in managed mode, never treat the absence of a provisioner Pod in `kube-system` as a failure.
 
-### 18.2. Những lỗi thường gặp
+### 18.2. Common Errors
 
-| Triệu chứng/event | Nguyên nhân cần xét | Hành động |
+| Symptom/event | Likely cause | Action |
 | --- | --- | --- |
-| PVC `Pending` ngay sau tạo với `WaitForFirstConsumer` | Chưa có Pod consumer được scheduler đặt vào node | Tạo Pod hợp lệ; xem scheduling events |
-| `pod has unbound immediate PersistentVolumeClaims` | PVC Immediate không bind do class/driver/quota | Xem `kubectl describe pvc`, StorageClass và CSI |
-| `FailedAttachVolume` / volume node affinity conflict | Disk zonal sai AZ hoặc node không hỗ trợ | Kiểm tra PV topology, node AZ, scheduling, disk type |
-| `InvalidDataDiskCategory.NotSupported` | AZ/instance không hỗ trợ cloud disk type | Đổi loại disk/sc/placement theo dữ liệu Region |
-| Cloud disk có slot attach giới hạn | Node đạt giới hạn number of volumes | Kiểm tra instance family, spread workloads/node pool |
-| `MountVolume.SetUp failed` với NAS | DNS mount target, SG, NFS port, permission group | Test network, CIFS/NFS type và endpoint |
-| `access denied by server while mounting` | Permission group chặn nguồn, sai export path | Xác minh client CIDR, NAS server và `:/`/`:/share` |
-| NAS PVC `Bound` nhưng Pod `Permission denied` | POSIX user/group/ACL hoặc root squash | `id`, `stat`, quyền thực tế trong container |
-| Pod startup chậm sau mount NAS | `fsGroup` thay quyền đệ quy trên nhiều file | Kiểm tra fsGroup policy/ownership và CSI logs |
-| PV `Released` không bind lại | `claimRef` và reclaim lifecycle chưa xử lý | Quy trình reclaim/rebind có review, tránh xóa nhầm data |
-| Xóa PVC làm mất disk | StorageClass reclaim `Delete` | Tìm snapshot/backup, sửa chính sách cho lần sau |
-| NAS báo I/O treo khi xóa mount target | Target bị xóa khi còn client mount | Khôi phục network/target theo runbook, không force unmount bừa |
-| CSI plugin lỗi sau hardening | Metadata access/role hoặc CSI version | Đối chiếu compatibility và RAM, không cấp quyền root tùy tiện |
-| Nâng cấp CSI lỗi | Plugin và provisioner lệch version/FlexVolume migration | Kiểm tra `storage-operator → provisioner → plugin` |
+| PVC `Pending` right after creation with `WaitForFirstConsumer` | No consumer Pod scheduled onto a node yet | Create valid Pod; inspect scheduling events |
+| `pod has unbound immediate PersistentVolumeClaims` | Immediate PVC cannot bind due to class/driver/quota | Run `kubectl describe pvc`, inspect StorageClass and CSI |
+| `FailedAttachVolume` / volume node affinity conflict | Zonal disk in wrong AZ or incompatible node | Check PV topology, node AZ, scheduling, disk type |
+| `InvalidDataDiskCategory.NotSupported` | AZ/instance does not support cloud disk category | Update disk category/SC/placement per Region support |
+| Cloud disk attach slot limit hit | Node reached maximum attached volumes | Check instance family, spread workloads/node pools |
+| `MountVolume.SetUp failed` with NAS | Mount target DNS, SG, NFS port, permission group | Test network, CIFS/NFS type, and endpoint |
+| `access denied by server while mounting` | Permission group blocks client or wrong export path | Verify client CIDR, NAS server, and `:/` vs. `:/share` |
+| NAS PVC `Bound` yet Pod hits `Permission denied` | POSIX user/group/ACL or root squash | Check `id`, `stat`, and actual permissions inside container |
+| Slow Pod startup after mounting NAS | `fsGroup` recursively changing ownership on many files | Inspect `fsGroup` policy/ownership and CSI logs |
+| `Released` PV will not rebind | Unhandled `claimRef` and reclaim lifecycle | Follow reviewed reclaim/rebind runbook; avoid data loss |
+| Deleting PVC wiped the disk | StorageClass reclaim set to `Delete` | Recover from snapshot/backup; fix policy going forward |
+| NAS I/O hangs after deleting mount target | Target deleted while clients still mounted | Restore network/target per runbook; avoid reckless force unmounts |
+| CSI plugin fails after node hardening | Blocked metadata access/role or CSI version | Check compatibility and RAM; never blindly grant root |
+| CSI upgrade fails | Plugin/provisioner skew or pending FlexVolume migration | Check `storage-operator → provisioner → plugin` |
 
-**Đặc biệt:** PVC `Bound` chưa đủ để kết luận dữ liệu dùng được; phải kiểm tra Pod mount thành công và request đọc/ghi thực tế. Đồng thời, Pod `Running` chưa đủ chứng minh snapshot/backup khôi phục được.
+**Especially:** a `Bound` PVC is not enough to prove data works; verify the Pod mounts successfully and passes real read/write checks. Likewise, a `Running` Pod does not prove snapshots/backups restore cleanly.
 
-## 19. Chi phí và quản trị vòng đời
+## 19. Cost and Lifecycle Governance
 
-| Khoản phí | Cloud disk | NAS | Ghi chú vận hành |
+| Cost item | Cloud disk | NAS | Operational notes |
 | --- | --- | --- | --- |
-| Storage | Dung lượng provisioned/loại disk và performance | Dung lượng sử dụng hoặc provisioned theo NAS tier | PVC logical size khác billing backend |
-| Snapshots/backup | ECS snapshot, backup lịch và storage | NAS snapshot/recycle bin/Cloud Backup theo loại dịch vụ | Đừng đánh đồng retention với HA |
-| Compute | ECS nodes, attach và backend application | ECS nodes sử dụng NAS, không phải NAS tự chạy Pod | ECS còn tính phí dù Pod idle |
-| Network | Inter-AZ/Region và liên quan hạ tầng theo bảng giá | NFS network traffic, cross-zone/VPC theo tuyến | Kiểm tra Region/route và biểu phí thực tế |
-| Add-ons/log | CSI/observability/backup controller | CSI/observability/CNFS nếu dùng | Phí phụ trợ có thể đáng kể |
-| Reclaim `Retain` | Disk còn tồn tại và phát sinh phí | NAS data còn tồn tại và phát sinh phí | Kiểm kê PVC/PV/backend orphan |
+| Storage | Provisioned capacity/disk type and performance level | Used or provisioned capacity per NAS tier | Logical PVC size differs from backend billing |
+| Snapshots/backups | ECS snapshots, scheduled backups, and storage | NAS snapshots/recycle bin/Cloud Backup per service | Never equate retention with HA |
+| Compute | ECS nodes, attachments, and app workloads | ECS nodes consuming NAS (NAS itself does not run Pods) | ECS bills even when Pods are idle |
+| Network | Inter-AZ/Region and infra charges per price list | NFS traffic, cross-zone/VPC per path | Check Region/routes and real price sheets |
+| Add-ons/logs | CSI/observability/backup controller | CSI/observability/CNFS if used | Auxiliary fees can be significant |
+| Reclaim `Retain` | Preserved disks continue accruing charges | Preserved NAS data continues accruing charges | Audit orphaned PVCs/PVs/backends |
 
-**Kịch bản FinOps:** một StatefulSet có 10 replica, mỗi replica yêu cầu ESSD 100Gi sẽ có xấp xỉ 10 disk riêng, không phải một disk 100Gi dùng chung. Ngược lại, một NAS file system 1TiB với `subpath` cho 10 PVC có thể vẫn dùng cùng backend; `spec.resources.requests.storage` của từng PVC **không tự bảo đảm** quota hoặc billing 10 × số GiB đã ghi.
+**FinOps scenario:** a 10-replica StatefulSet each requesting a 100Gi ESSD provisions roughly 10 separate disks, not one shared 100Gi disk. Conversely, a 1TiB NAS file system backing 10 `subpath` PVCs may share one backend; each PVC's `spec.resources.requests.storage` **does not automatically enforce** quotas or mean billing equals 10 × requested GiB.
 
-Chính sách nên có owner/tag cho PVC/PV, backup trước Delete, Retain cho dữ liệu quan trọng, quy trình dọn disk/NAS không dùng và cảnh báo về quota/cost. Khi chuyển cluster hoặc xóa namespace, kiểm tra reclaim policy **trước** thao tác xóa.
+Policies should mandate owners/tags on PVCs/PVs, backups before `Delete`, `Retain` for critical data, cleanup workflows for unused disks/NAS, and quota/cost alerts. Before migrating clusters or deleting namespaces, inspect reclaim policies **prior** to deletion.
 
-## 20. Bài thực hành: cloud disk giữ dữ liệu và NAS chia sẻ giữa hai Pod
+## 20. Lab Exercise: Durable Cloud Disk and NAS Shared Between Two Pods
 
-### 20.1. Môi trường lab
+### 20.1. Lab Environment
 
-Chuẩn bị một ACK managed cluster có CSI add-ons, tối thiểu một ECS worker node, và nếu thử AZ thì có worker nodes ở hai AZ hỗ trợ. Tạo file system **General-purpose NAS NFS** cùng VPC với cluster, mount target khả dụng và permission group cho phép node truy cập. Xác minh tài khoản lab có quota ESSD và ngân sách.
+Prepare an ACK managed cluster with CSI add-ons, at least one ECS worker node, and nodes in two supported AZs if testing AZ topology. Provision a **General-purpose NAS NFS** file system in the same VPC with an active mount target and permission group allowing node access. Confirm lab account ESSD quotas and budget.
 
-**Không dùng namespace, disk hoặc NAS Production.** Các ID, miền `REPLACE_WITH_REAL_NAS_MOUNT_TARGET` và CIDR ví dụ phải được thay bằng tài nguyên lab được phép; nếu chưa có quota/phí, nộp thiết kế và expected output, không mô tả bài chưa chạy như đã nghiệm thu.
+**Never use Production namespaces, disks, or NAS.** Replace IDs, `REPLACE_WITH_REAL_NAS_MOUNT_TARGET`, and example CIDRs with authorized lab resources; without quota/budget, submit the design and expected outputs without claiming live verification.
 
-### 20.2. Nhiệm vụ A – Cloud disk
+### 20.2. Task A – Cloud Disk
 
-1. Dùng `kubectl get sc` và ACK Add-ons xác nhận driver, CSI version và default StorageClasses.
-2. Tạo `orders-essd-retain` StorageClass với `WaitForFirstConsumer`, sau đó tạo PVC `orders-disk-pvc`.
-3. Ghi nhận PVC Pending **trước** khi có Pod; lý giải vì sao trạng thái này là hợp lệ.
-4. Tạo `orders-disk-check`, xác nhận PVC/PV Bound và disk được tạo trong AZ phù hợp với node.
-5. Ghi file rồi xóa **chỉ Pod** (không xóa PVC), tạo lại và kiểm tra dữ liệu vẫn tồn tại.
-6. Khi được cho phép, thử resize online từ 20Gi lên 40Gi sau khi có snapshot; xác minh capacity và filesystem.
-7. Giải thích nếu node ở AZ A mất toàn bộ thì disk zonal có/không thể mount ở AZ B như thế nào.
+1. Run `kubectl get sc` and check ACK Add-ons to confirm drivers, CSI versions, and default StorageClasses.
+2. Create `orders-essd-retain` StorageClass with `WaitForFirstConsumer`, then create PVC `orders-disk-pvc`.
+3. Observe PVC `Pending` **before** any Pod exists; explain why this state is valid.
+4. Create `orders-disk-check`, confirm PVC/PV `Bound`, and verify the disk was created in the node's AZ.
+5. Write data, delete **only the Pod** (keep PVC), recreate it, and confirm data survives.
+6. If permitted, test online expansion from 20Gi to 40Gi after taking a snapshot; verify capacity and filesystem size.
+7. Explain whether/how the zonal disk could attach in AZ B if all nodes in AZ A fail.
 
-### 20.3. Nhiệm vụ B – NAS
+### 20.3. Task B – NAS
 
-1. Xác định NAS type, mount target DNS, Region/VPC, permission group và NFS version.
-2. Tạo PV tĩnh `orders-nas-pv` RWX tham chiếu mount target, rồi tạo PVC `orders-nas-pvc`.
-3. Chạy Deployment 2 Pod dùng cùng PVC và chứng minh cả hai nhìn thấy hai file khác nhau.
-4. Tạo một StorageClass `subpath` động nếu CSI đủ version; tạo PVC `reports-nas-pvc` và quan sát subdirectory/PV được tạo.
-5. Giải thích vì sao hai PVC động `subpath` không mặc định cùng dataset còn `sharepath` có thể cùng dataset.
-6. Thử trong lab một tình huống `Permission denied` bằng user không có quyền hoặc permission group được kiểm soát, rồi khôi phục chính sách.
-7. Đánh giá startup khi thư mục chứa nhiều file và có `fsGroup`; nếu không có dữ liệu đo, chỉ nêu giả thuyết.
+1. Identify NAS type, mount target DNS, Region/VPC, permission group, and NFS version.
+2. Create static RWX PV `orders-nas-pv` pointing to the mount target, then create PVC `orders-nas-pvc`.
+3. Run a 2-replica Deployment sharing the PVC and prove both Pods see each other's files.
+4. Create a dynamic `subpath` StorageClass if CSI version supports it; create `reports-nas-pvc` and observe the created subdirectory/PV.
+5. Explain why two dynamic `subpath` PVCs isolate datasets by default while `sharepath` shares datasets.
+6. Safely simulate a `Permission denied` scenario in lab via unprivileged UID or controlled permission group, then restore policy.
+7. Assess startup impact when directories contain many files and `fsGroup` is set; if unmeasured, state explicitly as a hypothesis.
 
-### 20.4. Ma trận kiểm thử
+### 20.4. Acceptance Test Matrix
 
-| Mã | Hành động | Tiêu chí đạt và bằng chứng |
+| Code | Action | Passing criteria and evidence |
 | --- | --- | --- |
-| T01 | CSI Add-ons | `csi-plugin`, `csi-provisioner` có trạng thái hỗ trợ; managed mode không bị hiểu nhầm là thiếu |
-| T02 | Cloud disk PVC trước Pod | Pending được giải thích bởi WaitForFirstConsumer |
-| T03 | Pod cloud disk Running | PV Bound, disk cùng AZ node, mount `/data` thành công |
-| T04 | Thay Pod, giữ PVC | File `heartbeat.txt` còn tồn tại |
-| T05 | Resize PVC theo điều kiện | Capacity tăng, dữ liệu còn nguyên, có snapshot trước |
-| T06 | NAS static PVC | PV/PVC Bound, mount target và permission đúng |
-| T07 | Hai Pods NAS | File từ Pod A nhìn thấy ở Pod B và ngược lại |
-| T08 | NAS dynamic subpath | Mỗi PVC có subdirectory/volume phù hợp |
-| T09 | NAS permission denied | Chẩn đoán bằng UID/GID/SG/NAS permission group |
-| T10 | Reclaim policy | Hiểu Delete/Retain, không xóa backend quan trọng |
-| T11 | Failover AZ trong thiết kế | Disk zonal không tự cross-AZ; NAS multi-AZ có điều kiện |
-| T12 | Cost review | Đối chiếu disk, NAS, snapshot và resource còn sau cleanup |
+| T01 | CSI Add-ons | `csi-plugin`, `csi-provisioner` in supported state; managed mode not mistaken as missing |
+| T02 | Cloud disk PVC before Pod | `Pending` explained by `WaitForFirstConsumer` |
+| T03 | Cloud disk Pod Running | PV Bound, disk in node's AZ, `/data` mounted cleanly |
+| T04 | Replace Pod, keep PVC | `heartbeat.txt` persists |
+| T05 | Resize PVC conditionally | Capacity increases, data intact, snapshot taken first |
+| T06 | Static NAS PVC | PV/PVC Bound, mount target and permissions valid |
+| T07 | Two NAS Pods | File written by Pod A visible in Pod B and vice versa |
+| T08 | Dynamic NAS subpath | Each PVC gets an isolated subdirectory/volume |
+| T09 | NAS permission denied | Diagnosed via UID/GID/SG/NAS permission group |
+| T10 | Reclaim policy | Understands Delete/Retain, avoids wiping critical backends |
+| T11 | AZ failover in design | Zonal disk stays single-AZ; NAS multi-AZ conditional |
+| T12 | Cost review | Accounts for disks, NAS, snapshots, and lingering resources post-cleanup |
 
-**Đầu ra:** sơ đồ CSI/PVC/PV, YAML, thông tin node AZ/disk ID, NAS target, trạng thái `kubectl get` và events, file kiểm chứng, bảng permission, biên bản snapshot/restore và runbook cleanup. Không phải thực hiện xóa VolumeAttachment, PV Production hoặc thử mất cả AZ để đạt yêu cầu bài học.
+**Deliverables:** CSI/PVC/PV diagram, YAML files, node AZ/disk ID, NAS target, `kubectl get` and event outputs, verification files, permission table, snapshot/restore log, and cleanup runbook. Never delete Production VolumeAttachments/PVs or take down an AZ to complete the lab.
 
-## 21. Checklist Production
+## 21. Production Checklist
 
-- [ ] Đã phân loại workload cần cloud disk riêng hay NAS shared, và có đánh giá OSS/RDS khi phù hợp.
-- [ ] CSI `storage-operator/csi-provisioner/csi-plugin` đúng phiên bản, không còn blocker FlexVolume.
-- [ ] Namespace/RBAC và RAM roles cho CSI/developer được giới hạn đúng trách nhiệm.
-- [ ] StorageClass do đội quản lý được tạo riêng, không tự sửa class mặc định của ACK.
-- [ ] Cloud disk dùng `WaitForFirstConsumer` ở cluster đa AZ và có kế hoạch node affinity/DR.
-- [ ] Cloud disk `ReadWriteOnce` không bị nhầm thành một shared filesystem nhiều node.
-- [ ] NAS dùng mount target NFS trong VPC phù hợp và permission group giới hạn nguồn.
-- [ ] NAS `ReadWriteMany`, UID/GID/ACL, root squash và khóa file được kiểm tra bằng ứng dụng thực.
-- [ ] Đã xác minh dynamic NAS `subpath/sharepath` theo CSI version và ranh giới dữ liệu.
-- [ ] Reclaim policy `Retain/Delete` được phê duyệt, có runbook reclaim/rebind và cleanup.
-- [ ] Đã có snapshot/backup định kỳ và đã **thử khôi phục**, không chỉ bật tính năng.
-- [ ] Mở rộng PVC được kiểm chứng đúng driver/StorageClass, không giả định hỗ trợ shrink.
-- [ ] Có alert Pod/PVC Pending, FailedMount/FailedAttach, dung lượng, IOPS/latency và chi phí.
-- [ ] Có HA nhiều AZ cho ứng dụng và dữ liệu, tách rõ failure domain của cloud disk/NAS.
-- [ ] Không xóa NAS mount target hoặc disk đang mount trong lúc ứng dụng phục vụ.
+- [ ] Classified workloads needing dedicated cloud disks vs. shared NAS, evaluating OSS/RDS where appropriate.
+- [ ] CSI `storage-operator/csi-provisioner/csi-plugin` at supported versions, no FlexVolume blockers.
+- [ ] Namespace/RBAC and RAM roles for CSI/developers scoped to least privilege.
+- [ ] Team-managed StorageClasses created separately without altering ACK defaults.
+- [ ] Cloud disks use `WaitForFirstConsumer` in multi-AZ clusters with node affinity/DR plans.
+- [ ] `ReadWriteOnce` cloud disks not misused as multi-node shared filesystems.
+- [ ] NAS uses NFS mount targets in the right VPC with source-restricted permission groups.
+- [ ] NAS `ReadWriteMany`, UID/GID/ACLs, root squash, and file locking tested with real apps.
+- [ ] Verified dynamic NAS `subpath/sharepath` per CSI version and data boundaries.
+- [ ] `Retain/Delete` reclaim policies approved with reclaim/rebind and cleanup runbooks.
+- [ ] Scheduled snapshots/backups in place and **restore tested**, not merely enabled.
+- [ ] PVC expansion verified per driver/StorageClass without assuming shrink support.
+- [ ] Alerts configured for Pod/PVC Pending, FailedMount/FailedAttach, capacity, IOPS/latency, and cost.
+- [ ] Multi-AZ HA designed for apps and data with clear cloud disk/NAS failure domains.
+- [ ] Safeguards against deleting NAS mount targets or actively mounted disks during live traffic.
 
-## 22. Nguồn tài liệu Alibaba Cloud tham khảo
+## 22. Official Alibaba Cloud Reference Sources
 
-Các tài liệu sau được ưu tiên đối chiếu khi vận hành ACK phiên bản hiện hành:
+Prioritize checking these docs against your active ACK version in production:
 
-- [ACK – Storage basics](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/storage-basics) — PV/PVC/StorageClass, access modes, static/dynamic provisioning và binding.
-- [ACK – Manage csi-plugin and csi-provisioner](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/install-and-upgrade-the-csi-plug-in) — managed/unmanaged mode, add-ons và upgrade order (09/2026).
-- [ACK – Use dynamic cloud disk volumes](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/use-dynamically-provisioned-disk-volumes) — `WaitForFirstConsumer`, ESSD, PVC và scheduling topology.
-- [ACK – Disk volume overview](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/disk-volume-overview-2/) — giới hạn AZ, disk types, attach và security.
-- [ACK – Expand a cloud disk online](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/expand-a-disk-volume-without-service-interruptions) — điều kiện online resize và snapshot trước khi đổi.
-- [ACK – Create disk volume snapshots](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/use-volume-snapshots-created-from-disks) — VolumeSnapshot, dataSource và phí snapshot.
-- [NAS – Mount a static NFS volume in ACK](https://www.alibabacloud.com/help/en/nas/user-guide/mount-a-statically-provisioned-nas-volume-by-using-nfs) — PV tĩnh và CSI volumeAttributes.
-- [NAS – Mount dynamic NFS volumes in ACK](https://www.alibabacloud.com/help/en/nas/user-guide/mount-a-dynamically-provisioned-nas-volume-by-using-nfs) — subpath/sharepath/filesystem, CSI version và `archiveOnDelete` (10/2026).
-- [ACK – NAS volume overview](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/nas-volume-overview-1/) — file system types, CNFS và cấu hình NFS.
-- [ACK – Expand NAS volume directory quota](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/expand-a-nas-volume) — directory quota cho General-purpose NAS.
+- [ACK – Storage basics](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/storage-basics) — PV/PVC/StorageClass, access modes, static/dynamic provisioning, and binding.
+- [ACK – Manage csi-plugin and csi-provisioner](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/install-and-upgrade-the-csi-plug-in) — managed/unmanaged modes, add-ons, and upgrade order (09/2026).
+- [ACK – Use dynamic cloud disk volumes](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/use-dynamically-provisioned-disk-volumes) — `WaitForFirstConsumer`, ESSD, PVCs, and scheduling topology.
+- [ACK – Disk volume overview](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/disk-volume-overview-2/) — AZ limits, disk types, attach mechanics, and security.
+- [ACK – Expand a cloud disk online](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/expand-a-disk-volume-without-service-interruptions) — online resize prerequisites and pre-change snapshots.
+- [ACK – Create disk volume snapshots](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/use-volume-snapshots-created-from-disks) — VolumeSnapshot, dataSource, and snapshot fees.
+- [NAS – Mount a static NFS volume in ACK](https://www.alibabacloud.com/help/en/nas/user-guide/mount-a-statically-provisioned-nas-volume-by-using-nfs) — static PVs and CSI `volumeAttributes`.
+- [NAS – Mount dynamic NFS volumes in ACK](https://www.alibabacloud.com/help/en/nas/user-guide/mount-a-dynamically-provisioned-nas-volume-by-using-nfs) — subpath/sharepath/filesystem, CSI versions, and `archiveOnDelete` (10/2026).
+- [ACK – NAS volume overview](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/nas-volume-overview-1/) — file system types, CNFS, and NFS configuration.
+- [ACK – Expand NAS volume directory quota](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/expand-a-nas-volume) — directory quotas for General-purpose NAS.
 - [ACK – CSI storage FAQ](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/faq-about-csi) — PVC Pending, PV Released, attach/mount troubleshooting.
-- [ACK – Backup Center overview](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/backup-center-overview/) — backup/restore cluster application và disk volumes.
+- [ACK – Backup Center overview](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/backup-center-overview/) — cluster application and disk volume backup/restore.
 
-**Ghi chú áp dụng:** Những CIDR, storage sizes, tên file, image và mount target trong bài là giả định phục vụ học tập. Các tính năng CSI, disk type, zone-redundant disk, NAS quota, giá và API có thể thay đổi theo Region, version và loại ACK/ACS. Trước khi triển khai Production, phải xác nhận add-on/version, thử nghiệm trên cluster được phép và kiểm tra dữ liệu end-to-end; **PVC ở trạng thái Bound không thay thế kiểm thử ghi/đọc, snapshot/restore và phục hồi ứng dụng**.
+**Implementation note:** CIDRs, storage sizes, filenames, images, and mount targets in this lesson are hypothetical for study. CSI features, disk types, zone-redundant disks, NAS quotas, pricing, and APIs can vary by Region, version, and ACK/ACS mode. Before Production rollout, verify add-ons/versions, test on an authorized cluster, and verify data end-to-end; **a `Bound` PVC does not replace read/write, snapshot/restore, and application recovery tests**.

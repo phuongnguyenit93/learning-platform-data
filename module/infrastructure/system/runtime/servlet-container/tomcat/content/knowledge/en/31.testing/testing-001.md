@@ -1,114 +1,114 @@
-# Kiểm thử cấu hình và khởi động container
+# Testing Configuration and Container Startup
 
-## 1. Mục tiêu bài học và phạm vi
+## 1. Lesson Objectives and Scope
 
-Một instance Apache Tomcat có thể khởi động JVM nhưng chưa mở được cổng HTTP; Connector có thể lắng nghe TCP nhưng không hoàn tất TLS handshake; trang ROOT có thể trả 200 nhưng WAR nghiệp vụ không deploy; và ứng dụng có thể deploy thành công nhưng không đọc được JNDI DataSource khi nhận request đầu tiên. Do đó, **kiểm thử cấu hình và khởi động container** không thể chỉ là nhìn thấy một dòng “Server startup”.
+An Apache Tomcat instance can start a JVM without opening its HTTP port; a Connector can listen on TCP yet fail TLS handshakes; the ROOT page can return 200 while the business WAR fails to deploy; and an application can deploy successfully yet fail to look up a JNDI `DataSource` on its first request. Therefore, **testing configuration and container startup** cannot stop at seeing a single "Server startup" log line.
 
-Trong chương **Kiểm thử** của module vận hành Apache Tomcat, bài này thiết kế một chuỗi bằng chứng từ cấu hình tĩnh đến khả năng phục vụ request thật. Phạm vi gồm Connector, vòng đời Catalina, Host/Context và WAR deployment, classloader, session/JNDI, TLS, logging, giám sát, hiệu năng cơ bản và những tình huống dễ gây sự cố production.
+In the **Testing** chapter of the Apache Tomcat operations module, this lesson designs an evidence chain from static configuration checks to serving real requests. The scope spans Connectors, Catalina lifecycle, Host/Context and WAR deployment, classloaders, sessions/JNDI, TLS, logging, monitoring, baseline performance, and common production pitfalls.
 
-Sau bài học, người đọc có thể:
+After this lesson, readers will be able to:
 
-- Phân biệt kiểm tra cú pháp XML, kiểm thử Catalina configtest, startup smoke test, readiness test và end-to-end test.
-- Xác định đúng CATALINA_HOME, CATALINA_BASE, JAVA_HOME/JRE_HOME, user và JVM process trước khi thử.
-- Dùng catalina.sh configtest hoặc catalina.bat configtest theo cách có kiểm soát, hiểu điều gì chúng **không** bảo đảm.
-- Xác minh cấu hình hiệu lực của Server, Service, Connector, Engine, Host, Context, Executor, Realm, Valve và Listener.
-- Kiểm tra port bindings, health qua HTTP/HTTPS, TLS certificate/SNI/ALPN, AJP trust boundary và reverse proxy headers.
-- Phát hiện sai version Java/Servlet/Jakarta, classloader conflicts, lỗi deploy WAR, servlet/filter registration và JNDI.
-- Thiết kế negative tests để cố ý tạo lỗi trên staging mà không phá production.
-- Viết smoke script có timeout, assertion status/body và cleanup; biết khi nào nên dùng hệ thống test chuyên dụng.
-- Đọc đúng startup logs, phân biệt lỗi container với lỗi của một web application.
-- Kiểm thử khởi động dưới systemd, Windows Service, Docker/Kubernetes và môi trường nhiều Tomcat instances.
-- Đặt acceptance gates cho CI/CD, canary, rollback và runbook xử lý sự cố.
+- Distinguish XML syntax checks, Catalina `configtest`, startup smoke tests, readiness tests, and end-to-end tests.
+- Verify `CATALINA_HOME`, `CATALINA_BASE`, `JAVA_HOME`/`JRE_HOME`, service user, and JVM process before testing.
+- Use `catalina.sh configtest` or `catalina.bat configtest` in a controlled way and understand what they **do not** guarantee.
+- Verify the effective configuration of `Server`, `Service`, `Connector`, `Engine`, `Host`, `Context`, `Executor`, `Realm`, `Valve`, and `Listener`.
+- Verify port bindings, HTTP/HTTPS health, TLS certificates/SNI/ALPN, AJP trust boundaries, and reverse proxy headers.
+- Detect mismatched Java/Servlet/Jakarta versions, classloader conflicts, WAR deployment errors, servlet/filter registrations, and JNDI issues.
+- Design negative tests that intentionally inject faults in staging without disrupting production.
+- Write smoke scripts with bounded timeouts, status/body assertions, and cleanup; know when to use dedicated test frameworks.
+- Read startup logs accurately and distinguish container errors from single-webapp errors.
+- Test startup under `systemd`, Windows Services, Docker/Kubernetes, and multi-instance Tomcat environments.
+- Define acceptance gates for CI/CD, canaries, rollbacks, and incident runbooks.
 
-Ví dụ dùng **Tomcat 10.1, Java 17/21, Jakarta Servlet 6.0**, cổng HTTP thử nghiệm 8080 và HTTPS 8443; đây là giá trị minh họa chứ không phải cấu hình bắt buộc. Không thực thi các lệnh khởi động/dừng service trong nội dung bài này trên production khi chưa có quyền vận hành.
+Examples use **Tomcat 10.1, Java 17/21, Jakarta Servlet 6.0**, HTTP port 8080, and HTTPS port 8443; these are illustrative values rather than mandatory defaults. Never run start/stop service commands from this lesson on production without operational authorization.
 
-## 2. Thế nào là “khởi động thành công”?
+## 2. What Does "Successful Startup" Mean?
 
-Một startup hợp lệ có nhiều mức:
+A valid startup has multiple layers:
 
 ~~~mermaid
 flowchart TD
-    A["Đúng artifact, JDK, cấu hình và quyền"]
+    A["Valid artifact, JDK, config, and permissions"]
     B["Config syntax + Catalina configtest"]
-    C["JVM/process chạy và Catalina Server start"]
-    D["Connector bind đúng IP/port, không lỗi TLS"]
-    E["Engine/Host/Context và WAR deploy thành công"]
+    C["JVM/process running and Catalina Server started"]
+    D["Connector bound to right IP/port, no TLS errors"]
+    E["Engine/Host/Context and WAR deployed successfully"]
     F["App readiness: DB, JNDI, migrations, dependencies"]
-    G["Request thật qua LB/TLS/auth trả kết quả đúng"]
-    H["Quan sát ổn định + rollback được"]
+    G["Real requests via LB/TLS/auth return expected results"]
+    H["Stable observability + verified rollback"]
     A --> B --> C --> D --> E --> F --> G --> H
 ~~~
 
-Mỗi bước có thể đạt dù bước sau thất bại. Chẳng hạn:
+Each layer can pass even while a later layer fails. For example:
 
-| Bằng chứng | Khẳng định được | Chưa khẳng định được |
+| Evidence | What It Proves | What It Does Not Prove |
 |---|---|---|
-| server.xml là XML hợp lệ | Tài liệu XML well-formed | Tomcat hiểu attribute, class và resource |
-| catalina configtest thành công | Catalina parse/load phần cấu hình trong phạm vi test | Connector thực bind được; WAR usable; LB route đúng |
-| Process java tồn tại | JVM còn sống | Port, Context, ứng dụng đã sẵn sàng |
-| TCP connect 8080 thành công | Có listener trên địa chỉ đó | Listener đúng Tomcat, HTTP/TLS/Servlet chạy đúng |
-| HTTP 200 từ / | Có một endpoint trả 200 | App nghiệp vụ /orders cũng sẵn sàng |
-| /orders/health trả 200 | Health contract của app trả 200 | Tất cả user journeys, DB và auth đều hoạt động |
-| Transaction test hoàn tất | Một workflow cụ thể thành công | Hệ thống chịu được peak load/failover |
+| `server.xml` is valid XML | XML document is well-formed | Tomcat understands attributes, classes, and resources |
+| `catalina configtest` succeeds | Catalina parses/loads config within test scope | Connector can actually bind; WAR is usable; LB routes cleanly |
+| `java` process exists | JVM is alive | Ports, Contexts, or apps are ready |
+| TCP connect to 8080 succeeds | Something listens on that address | Listener is Tomcat, or HTTP/TLS/Servlets work |
+| HTTP 200 from `/` | One endpoint returns 200 | Business app `/orders` is ready |
+| `/orders/health` returns 200 | App health contract returns 200 | All user journeys, DB, and auth work |
+| Transaction test completes | One specific workflow succeeds | System handles peak load or failover |
 
-**Nguyên tắc đánh giá:** mỗi test cần nêu rõ *phạm vi*, *điều kiện pass/fail*, *bằng chứng*, *cleanup* và *phạm vi tác động*. Không lấy một tín hiệu ở tầng thấp làm bảo chứng cho toàn bộ hệ thống.
+**Evaluation principle:** Every test must state its *scope*, *pass/fail criteria*, *evidence*, *cleanup*, and *blast radius*. Never treat a low-layer signal as proof of whole-system health.
 
-### 2.1. Liveness, readiness và startup probe khác nhau
+### 2.1. Liveness, Readiness, and Startup Probes Differ
 
-- **Startup probe:** ứng dụng đã hoàn tất giai đoạn khởi tạo quan trọng chưa? Dùng để cho hệ điều phối chờ startup ban đầu, tránh kill/restart app còn đang khởi động hợp lệ.
-- **Liveness:** tiến trình còn hoạt động theo contract đã định chưa? Không nên yêu cầu database luôn khỏe nếu mục tiêu chỉ phát hiện process không thể tự phục hồi.
-- **Readiness:** instance có đủ điều kiện **nhận traffic** không? Có thể phụ thuộc Servlet Context, migrations, service dependencies hoặc local warming theo hệ thống.
+- **Startup probe:** Has the application finished its initial boot sequence? Lets orchestrators wait during slow startup instead of prematurely killing and restarting a healthy booting app.
+- **Liveness:** Is the process still functioning per contract? It should not fail merely because a remote database is temporarily down if its purpose is detecting unrecoverable process hangs.
+- **Readiness:** Is the instance ready to **admit traffic**? It may depend on Servlet Context initialization, migrations, service dependencies, or local warm-up per system design.
 
-Tomcat thuần không tự cung cấp một endpoint readiness hợp đồng nghiệp vụ cho mọi WAR. Có thể triển khai app-specific endpoint; nếu dùng Spring Boot Actuator, cần thiết kế readiness group và bảo mật phù hợp. Không coi “server port mở” là readiness.
+Plain Tomcat does not provide a built-in business readiness endpoint for arbitrary WARs. You can implement an app-specific endpoint; if using Spring Boot Actuator, design readiness groups and secure them appropriately. Never equate "server port open" with readiness.
 
-### 2.2. Test startup khác test chịu tải
+### 2.2. Startup Testing Differs from Load Testing
 
-Smoke test với vài HTTP requests chỉ chứng minh chức năng tối thiểu. Nó không chứng minh maxThreads, connection pool, heap, GC hoặc p99 chịu được tải production. Kiểm thử performance/load/failover là lớp riêng sau khi startup đã đúng.
+A smoke test of a few HTTP requests proves minimal functionality only. It does not prove `maxThreads`, connection pools, heap sizing, GC, or p99 latency hold up under production traffic. Performance, load, and failover testing belong to a separate layer after startup is verified.
 
-### 2.3. Thế nào là một test có thể lặp lại?
+### 2.3. What Makes a Test Repeatable?
 
-Một kết quả đáng tin cần ghi:
+A trustworthy test record captures:
 
 ~~~text
 Tomcat version/build
-JDK vendor/version và JVM thực chạy service
+JDK vendor/version and actual service JVM
 OS/container image
-CATALINA_BASE và cấu hình đã version hóa
+CATALINA_BASE and versioned configuration
 WAR name/version/checksum
-Thời điểm bắt đầu/kết thúc test
+Test start/end timestamps
 HTTP endpoint/status/expected assertions
-Log excerpt có giới hạn, không chứa secrets
-PASS/FAIL cùng nguyên nhân và người/automation thực hiện
+Bounded log excerpt containing no secrets
+PASS/FAIL with root cause and executing person/automation
 ~~~
 
-Không lưu password, session cookie, private key hoặc toàn bộ environment vào test artifact chỉ để tiện debug.
+Never store passwords, session cookies, private keys, or full process environments inside test artifacts just for debugging convenience.
 
-## 3. Các nguồn cấu hình cần kiểm thử
+## 3. Configuration Sources to Test
 
-Tomcat có nhiều phạm vi cấu hình khác nhau. Một file sửa đúng nhưng process không đọc nó vẫn gây sự cố.
+Tomcat spans multiple configuration scopes. Editing the right file in the wrong path still causes outages.
 
-| Vị trí/nguồn | Vai trò | Bài test tương ứng |
+| Location / Source | Role | Corresponding Test |
 |---|---|---|
-| CATALINA_HOME | Bản cài/biên bản Tomcat engine, bin/lib | Version và checksum/trust của distribution |
-| CATALINA_BASE | Cấu hình/runtime của một instance | Path, permissions, conf/logs/temp/work/webapps |
-| conf/server.xml | Server/Service/Connector/Engine/Host/Realm/Cluster | XML, configtest, bind ports, routing |
-| conf/context.xml | Defaults của webapp Context | Session/resources/default behavior |
-| conf/Catalina/localhost/*.xml | Per-context descriptor (Host mặc định) | Context path, JNDI, docBase và deploy |
-| conf/web.xml | Webapp defaults | MIME, DefaultServlet, filters, sessions |
-| WEB-INF/web.xml | Descriptor của WAR | Servlet/filter/listener mappings, security |
-| META-INF/context.xml | Context packaging tùy Host deploy policy | Resource/Context config thực sự được phép dùng |
-| conf/catalina.properties | Common/shared/server loader, package access | Class loading, property substitution |
-| conf/logging.properties | JULI logging | Startup/error logs và rotation |
-| bin/setenv.sh/.bat | JVM opts/environment khi chạy qua scripts | Java options, heap, agents, sysprops |
-| systemd/Windows service manager | Env, args, user, restart policy | Quyền, effective options và process lifecycle |
-| Reverse proxy/LB | TLS termination, Host/path forwarding, health | End-to-end headers, routing, cookie, timeouts |
-| Keystore/truststore/secrets | TLS/SSL, client auth, credentials | Certificate chain, expiry, permissions |
-| JNDI Resources / external DB | Datasource/transaction/messaging | Naming lookup và connection borrow |
+| `CATALINA_HOME` | Tomcat installation binaries and `bin`/`lib` | Distribution version and checksum/integrity |
+| `CATALINA_BASE` | Runtime/config of a specific instance | Paths, permissions, `conf`/`logs`/`temp`/`work`/`webapps` |
+| `conf/server.xml` | `Server`/`Service`/`Connector`/`Engine`/`Host`/`Realm`/`Cluster` | XML, `configtest`, bound ports, routing |
+| `conf/context.xml` | Default webapp `Context` settings | Sessions, resources, default behavior |
+| `conf/Catalina/localhost/*.xml` | Per-context descriptor (default Host) | Context path, JNDI, `docBase`, deployment |
+| `conf/web.xml` | Webapp defaults | MIME types, `DefaultServlet`, filters, sessions |
+| `WEB-INF/web.xml` | WAR deployment descriptor | Servlet/filter/listener mappings, security |
+| `META-INF/context.xml` | Packaged Context depending on Host deploy policy | Actually permitted Resource/Context config |
+| `conf/catalina.properties` | Common/shared/server loaders, package access | Classloading, property substitution |
+| `conf/logging.properties` | JULI logging | Startup/error logs and rotation |
+| `bin/setenv.sh`/`.bat` | JVM opts/env when launched via scripts | Java options, heap, agents, system properties |
+| `systemd` / Windows service manager | Env, args, user, restart policy | Permissions, effective options, process lifecycle |
+| Reverse proxy / LB | TLS termination, Host/path forwarding, health | End-to-end headers, routing, cookies, timeouts |
+| Keystore / truststore / secrets | TLS/SSL, client auth, credentials | Certificate chain, expiry, permissions |
+| JNDI Resources / external DB | Datasource, transactions, messaging | Naming lookup and connection borrow |
 | WAR artifact | Classes, libraries, Servlet 6 metadata | Deploy, context init, HTTP smoke |
 
-Tomcat có thể dùng nhiều CATALINA_BASE trên cùng CATALINA_HOME. Luôn xác định **instance đang kiểm thử** trước khi đọc kết quả hoặc copy WAR.
+Multiple `CATALINA_BASE` instances can share one `CATALINA_HOME`. Always identify **which instance is under test** before reading results or deploying a WAR.
 
-### 3.1. CATALINA_HOME so với CATALINA_BASE
+### 3.1. `CATALINA_HOME` vs. `CATALINA_BASE`
 
 ~~~text
 CATALINA_HOME=/opt/tomcat-10.1
@@ -120,53 +120,53 @@ CATALINA_BASE/logs/
 CATALINA_BASE/webapps/
 ~~~
 
-Đây là cấu trúc minh họa. Trong một số mô hình, home và base cùng đường dẫn; trong mô hình nhiều instance, chúng khác nhau. Một lệnh configtest với BASE sai có thể PASS cho file không liên quan bản cấu hình dự kiến.
+This layout is illustrative. In single-instance installs, home and base share a directory; in multi-instance setups, they differ. Running `configtest` against the wrong `CATALINA_BASE` can PASS on files unrelated to the intended instance.
 
-### 3.2. Cấu hình cấp JVM và cấp webapp
+### 3.2. JVM-Wide vs. Webapp-Scoped Configuration
 
-JVM options -D... và environment variables của process có thể ảnh hưởng **tất cả** webapps chạy trong JVM. Trong khi đó, WEB-INF/web.xml, application.properties hoặc Context descriptors thường scope theo application/Context theo quy tắc framework.
+Process-level `-D...` JVM options and environment variables can affect **every** webapp running inside the JVM. By contrast, `WEB-INF/web.xml`, `application.properties`, and Context descriptors normally scope per application/Context per framework rules.
 
-Khi kiểm thử nhiều WAR cùng JVM, không đặt một profile hoặc credential system property chung rồi mặc định chỉ một WAR nhìn thấy. Đánh giá namespace và quyền của từng Context.
+When hosting multiple WARs in one JVM, never set a global profile or credential system property assuming only one WAR reads it. Evaluate namespaces and isolation per Context.
 
-### 3.3. Source of truth của cấu hình
+### 3.3. Configuration Source of Truth
 
-Hệ thống production nên có cấu hình được version hóa, kết hợp secret injection và hạ tầng quản lý theo quyền. Test cần được chạy trên **cấu hình sẽ triển khai** chứ không chỉ một bản server.xml rút gọn trong laptop.
+Production systems should store versioned configuration paired with secret injection and access-controlled infrastructure. Tests must run against **the exact configuration to be deployed**, not a stripped-down `server.xml` on a laptop.
 
-Nếu CI xác minh một config nhưng orchestration lại thay env, mount Context descriptor hoặc JDK khác ở deploy, kết quả CI không bảo đảm production giống nhau. Cần kiểm tra drift.
+If CI validates one config while orchestration swaps env vars, mounts another Context descriptor, or picks a different JDK at deploy time, CI results do not guarantee production parity. Always check for configuration drift.
 
-## 4. Bậc thang kiểm thử cấu hình và startup
+## 4. Configuration and Startup Testing Ladder
 
 ~~~mermaid
 flowchart TD
     A["Static review/lint/XML parse"]
     B["catalina configtest"]
-    C["Khởi động sandbox JVM"]
+    C["Isolated sandbox JVM startup"]
     D["TCP + HTTP/HTTPS/AJP policy test"]
     E["WAR/context/JNDI smoke"]
-    F["End-to-end qua proxy và auth"]
+    F["End-to-end via proxy and auth"]
     G["Failure injection + restart/redeploy"]
-    H["Canary + rollout production"]
+    H["Canary + production rollout"]
     A --> B --> C --> D --> E --> F --> G --> H
 ~~~
 
-| Lớp | Tốc độ/tác động | Cái gì quan sát được? | Rủi ro bỏ sót |
+| Layer | Speed / Impact | What It Observes | Risk of Blind Spots |
 |---|---|---|---|
-| Static lint | Nhanh, không chạy Tomcat | XML structure, policy rules, file references | Runtime classpath, ports, DB |
-| configtest | Nhanh hơn startup đầy đủ; có thể load components | Catalina config parse/initialization phạm vi test | Bind thực, WAR behavior |
-| Sandbox startup | Mở JVM/ports thật trong môi trường cô lập | Connector, keystore, Context deploy | Proxy và production network |
-| Functional smoke | HTTP/HTTPS/JNDI interaction | Endpoint/status/cookie/DB path | Peak/concurrency/failover |
-| Security/negative | Có kiểm soát staging | Fail closed, unsafe bindings | Unknown traffic patterns |
-| Production canary | Tác động giới hạn nhưng thật | Real config/traffic/proxy | Blast radius nếu không có guardrail |
+| Static lint | Fast, Tomcat not running | XML structure, policy rules, file references | Runtime classpath, ports, DB |
+| `configtest` | Faster than full startup; loads components | Catalina config parse/init within test scope | Real binds, WAR runtime behavior |
+| Sandbox startup | Opens real JVM/ports in isolation | Connectors, keystores, Context deployment | Proxies and production network |
+| Functional smoke | HTTP/HTTPS/JNDI interactions | Endpoints, status, cookies, DB path | Peak load, concurrency, failover |
+| Security / negative | Controlled staging | Fail-closed behavior, unsafe bindings | Unseen traffic patterns |
+| Production canary | Bounded real impact | Real config, traffic, proxy | Blast radius without guardrails |
 
-Chỉ chạy unit test cho utility Java không thay thế được startup test của Tomcat. Ngược lại, không cần tải production thật chỉ để biết XML thiếu dấu đóng tag.
+Unit tests on Java utilities cannot replace Tomcat startup tests. Conversely, you do not need live production traffic just to catch a missing XML closing tag.
 
-## 5. Preflight: đúng binary, Java runtime và permissions
+## 5. Preflight: Verify Binary, Java Runtime, and Permissions
 
-Trước mọi lệnh chẩn đoán, cần xác định process và service manager đích.
+Before running diagnostics, identify the target process and service manager.
 
-### 5.1. Kiểm tra Tomcat và Java qua scripts
+### 5.1. Checking Tomcat and Java via Scripts
 
-Linux/macOS với bộ scripts Tomcat:
+Linux/macOS with Tomcat scripts:
 
 ~~~sh
 export CATALINA_HOME=/opt/tomcat-10.1
@@ -175,7 +175,7 @@ export CATALINA_BASE=/srv/tomcat/test-instance
 java -version
 ~~~
 
-Windows PowerShell, với ví dụ đường dẫn riêng:
+Windows PowerShell, with separate example paths:
 
 ~~~powershell
 $env:CATALINA_HOME = 'C:\tomcat\apache-tomcat-10.1'
@@ -184,25 +184,25 @@ $env:CATALINA_BASE = 'C:\tomcat\instances\test'
 java -version
 ~~~
 
-Output java -version ở terminal chưa chắc là JVM chạy Tomcat dưới systemd/Windows Service. Với service đã khởi động, kiểm tra command line/process/service configuration hoặc Tomcat version/JVM info qua kênh quản trị bảo vệ.
+Terminal `java -version` may differ from the JVM running Tomcat under `systemd` or Windows Service. For a running service, verify its effective command line, process/service config, or Tomcat/JVM version via a protected admin channel.
 
-### 5.2. Một số directory cần quyền thích hợp
+### 5.2. Directories Requiring Proper Permissions
 
-Thường gặp:
+Typical layout:
 
 ~~~text
-CATALINA_BASE/conf      đọc config, giữ bí mật
-CATALINA_BASE/logs      ghi log
-CATALINA_BASE/temp      ghi temporary files
-CATALINA_BASE/work      ghi compiled JSP/session work
-CATALINA_BASE/webapps   đọc/deploy WAR theo Host policy
+CATALINA_BASE/conf      read config, protect secrets
+CATALINA_BASE/logs      write logs
+CATALINA_BASE/temp      write temporary files
+CATALINA_BASE/work      write compiled JSPs/session work
+CATALINA_BASE/webapps   read/deploy WARs per Host policy
 ~~~
 
-Tomcat không nên chạy mặc định bằng root hoặc tài khoản admin trên production. Cần thử **bằng user/service identity thực tế** (quyền đọc keystore, ghi logs/work/temp, bind port) trong sandbox tương đương; chạy configtest thành công dưới user root có thể che lỗi permission của service account.
+Tomcat should not run as `root` or an admin account in production by default. Test **using the real service account identity** (permissions to read keystores, write `logs`/`work`/`temp`, bind ports) in an equivalent sandbox; passing `configtest` as `root` masks permission errors for the service user.
 
-### 5.3. JVM options phải nhất quán
+### 5.3. Consistent JVM Options
 
-Ví dụ minh họa startup options:
+Illustrative startup options:
 
 ~~~sh
 CATALINA_OPTS="$CATALINA_OPTS -Xms512m -Xmx1024m"
@@ -210,50 +210,50 @@ CATALINA_OPTS="$CATALINA_OPTS -Dfile.encoding=UTF-8"
 export CATALINA_OPTS
 ~~~
 
-Các con số heap chỉ là ví dụ staging. Khi chạy với Windows Service, systemd, Docker hoặc Kubernetes, setenv.sh có thể **không được đọc**, vì launcher có thể không dùng catalina.sh. Hãy kiểm tra actual JVM arguments, startup env và quyền user thay vì tin rằng file setenv.sh tồn tại là đã có hiệu lực.
+Heap sizes above are staging illustrations. Under Windows Service, `systemd`, Docker, or Kubernetes, `setenv.sh` may **not be sourced** if the launcher bypasses `catalina.sh`. Inspect actual JVM arguments, startup environment, and user permissions rather than assuming `setenv.sh` took effect merely because it exists.
 
-### 5.4. Kiểm tra cổng trước khi startup
+### 5.4. Check Ports Before Startup
 
-Không giả định 8080 đang rảnh. Có thể xem listener trên Linux:
+Never assume 8080 is free. Inspect listeners on Linux:
 
 ~~~sh
 ss -lnt
 ~~~
 
-hoặc PowerShell:
+or PowerShell:
 
 ~~~powershell
 Get-NetTCPConnection -State Listen
 ~~~
 
-Cần đối chiếu port *và địa chỉ bind* (127.0.0.1, 0.0.0.0, IPv6) cùng process owner. Không xóa/kill process nghe trên cổng chỉ vì nó trùng cấu hình Tomcat; có thể đó là production service khác.
+Match both port *and bind address* (`127.0.0.1`, `0.0.0.0`, IPv6) plus the owning process. Never kill a process listening on a port simply because it collides with Tomcat config; it may be another production service.
 
-## 6. Kiểm thử tĩnh cho XML và cấu hình có chính sách
+## 6. Static Testing for XML and Policy-Driven Configuration
 
-### 6.1. Well-formed XML là mức đầu tiên
+### 6.1. Well-Formed XML Is Step One
 
-server.xml, context.xml, web.xml có thể chứa lỗi cú pháp như thiếu dấu đóng tag hoặc attribute trùng. Có thể dùng XML parser an toàn trong CI:
+`server.xml`, `context.xml`, and `web.xml` can suffer syntax errors like unclosed tags or duplicate attributes. Run a safe XML parser in CI:
 
 ~~~sh
 xmllint --noout "$CATALINA_BASE/conf/server.xml"
 ~~~
 
-Lệnh trên cần xmllint được cài sẵn và môi trường tin cậy; không mặc định có trên Windows hoặc Tomcat distribution. Với các nguồn XML không tin cậy, phải vô hiệu hóa external entity resolution/network access theo XML parser policy để tránh XXE.
+This requires `xmllint` in a trusted environment; it is not bundled with Windows or Tomcat. For untrusted XML inputs, disable external entity resolution and network access in your XML parser policy to prevent XXE.
 
-**Giới hạn:** file XML hợp lệ không đồng nghĩa Tomcat chấp nhận className hoặc attribute value. Ví dụ tên class Valve sai, tên Executor không tồn tại, certificate alias sai hoặc default khác mong đợi đều có thể vượt qua kiểm tra cú pháp.
+**Limitation:** Well-formed XML does not guarantee Tomcat accepts `className` or attribute values. A typoed Valve class, nonexistent Executor name, mismatched certificate alias, or unexpected default still passes XML syntax checks.
 
-### 6.2. Ví dụ lỗi cú pháp
+### 6.2. Syntax Error Example
 
 ~~~xml
-<!-- Sai: Connector chưa kết thúc đúng -->
+<!-- Invalid: Connector tag is not closed properly -->
 <Connector port="8080"
            protocol="HTTP/1.1"
 <Engine name="Catalina" defaultHost="localhost">
 ~~~
 
-XML parser sẽ báo lỗi, và configtest thường không thể load cấu hình này.
+An XML parser catches this immediately, and `configtest` cannot load the file.
 
-### 6.3. Ví dụ XML hợp lệ nhưng cấu hình sai ý định
+### 6.3. Example of Valid XML with Wrong Operational Intent
 
 ~~~xml
 <Connector port="8080"
@@ -261,35 +261,35 @@ XML parser sẽ báo lỗi, và configtest thường không thể load cấu hì
            maxThreads="200" />
 ~~~
 
-Đoạn trên hợp lệ, nhưng nếu Tomcat thực sử dụng shared Executor, maxThreads của Connector có thể không có hiệu lực. Một test chỉ parse XML sẽ không biết tiêu chí vận hành đang kỳ vọng internal pool hay shared Executor.
+This XML is valid, yet if Tomcat uses a shared `Executor`, `maxThreads` on the `Connector` may have no effect. A syntax-only test does not know whether operations expects an internal pool or a shared `Executor`.
 
-Một ví dụ khác: Host có autoDeploy=false; WAR được copy vào appBase sau lúc khởi động nhưng không có cơ chế deploy thủ công. XML hoàn toàn hợp lệ; Context vẫn không xuất hiện.
+Another example: `Host` sets `autoDeploy="false"`; a WAR copied into `appBase` after startup has no manual deployment trigger. The XML is completely valid, yet the Context never appears.
 
-### 6.4. Property substitution và secrets
+### 6.4. Property Substitution and Secrets
 
-Tomcat cấu hình có thể dùng property replacement qua Catalina Properties/system properties tùy cơ chế và phiên bản, ví dụ giá trị cổng/đường dẫn hoặc certificate file. Một CI parser nhìn XML thô không biết process thật cung cấp giá trị gì.
+Tomcat config may use property substitution via Catalina properties or system properties depending on mechanism and version—for ports, paths, or certificate files. A CI parser reading raw XML does not see what values the live process injects.
 
-Để test đầy đủ cần kiểm tra **resolved configuration** tại runtime hoặc khởi động sandbox với cùng env/secret injection, không đưa secret thẳng vào test logs. Tránh ghi giá trị password trong XML example rồi commit như production config.
+To test completely, verify the **resolved configuration** at runtime or start a sandbox with equivalent env/secret injection without printing secrets into logs. Never embed real passwords in XML examples committed as production config.
 
-### 6.5. Static security checks
+### 6.5. Static Security Checks
 
-Automated config policy có thể kiểm tra:
+Automated config policy checks can verify:
 
-- Không bật TRACE/DirectoryListing ngoài ý muốn.
-- AJP không public, có secret và chỉ accessible bởi proxy tin cậy.
-- Shutdown port của Tomcat không public; có thể dùng port=-1 theo policy.
-- Tomcat Manager/Host Manager không expose trên Internet.
-- Connector HTTP/HTTPS bind address theo network design.
-- Realm/Valve không cho bypass authentication/authorization.
-- Host deployOnStartup/autoDeploy đúng quy trình phát hành.
-- TLS protocols/certificates/keystore alias và secret source phù hợp.
-- File permissions hợp lý; không world-readable keystore/private keys.
+- `TRACE` and directory listings are disabled unless explicitly intended.
+- AJP is not public, requires a `secret`, and accepts traffic only from trusted proxies.
+- Tomcat shutdown port is not public; `port="-1"` may be used per policy.
+- Tomcat Manager and Host Manager are never exposed on the Internet.
+- HTTP/HTTPS Connector bind addresses match network architecture.
+- Realms and Valves do not permit authn/authz bypasses.
+- `Host` `deployOnStartup`/`autoDeploy` match the release workflow.
+- TLS protocols, certificates, keystore aliases, and secret sources comply with policy.
+- File permissions are strict; keystores and private keys are never world-readable.
 
-Không hardcode mọi giá trị mặc định thành policy mà không đối chiếu Tomcat 10.1 bản vá đang dùng và security requirements của tổ chức.
+Never hardcode every Tomcat default into static rules without checking your exact Tomcat 10.1 patch and organizational security requirements.
 
-## 7. catalina configtest: kiểm tra gì và không kiểm tra gì?
+## 7. `catalina configtest`: What It Checks and What It Misses
 
-Tomcat có chế độ **configtest** trong Catalina startup command. Đây là một bước kiểm tra cấu hình trước khi phát hành, đặc biệt hữu ích để phát hiện XML sai và một số lỗi load/khởi tạo components.
+Tomcat provides a **`configtest`** command in Catalina's startup CLI. It is a pre-release configuration check especially useful for catching malformed XML and certain component load/init errors.
 
 ### 7.1. Linux/macOS
 
@@ -299,7 +299,7 @@ export CATALINA_BASE=/srv/tomcat/test-instance
 "$CATALINA_HOME/bin/catalina.sh" configtest
 ~~~
 
-Nếu lệnh thất bại, lưu exit code và error output; nếu PASS, vẫn phải chạy startup/HTTP smoke tests. Không giả định configtest sẽ tự khởi động một Tomcat production riêng để có thể kiểm thử tải.
+If it fails, capture exit code and error output; if it PASSES, still run startup and HTTP smoke tests. Never assume `configtest` launches an isolated production Tomcat suitable for load testing.
 
 ### 7.2. Windows
 
@@ -312,127 +312,127 @@ Write-Output "Tomcat configtest exit code: $code"
 if ($code -ne 0) { throw "configtest failed" }
 ~~~
 
-PowerShell không tự suy từ một dòng log INFO thành test success; sử dụng exit code và kiểm tra diagnostics cụ thể. Với một số launcher/version, vẫn nên kiểm tra output STDERR/logs, vì một số sai sót cấu hình được cảnh báo nhưng không làm process trả về mã thất bại.
+PowerShell should not infer success from an `INFO` log line; check `$LASTEXITCODE` and inspect diagnostics. Across launchers/versions, also check STDERR/logs because some config mistakes emit warnings without returning a non-zero exit code.
 
-### 7.3. configtest kiểm tra tới đâu?
+### 7.3. How Far Does `configtest` Go?
 
-Theo Catalina startup API, configtest dùng đường load/parse để kiểm thử configuration. Nó có thể tạo/khởi tạo các đối tượng server/container và phát sinh log/warnings khi các class được load; vì vậy **không** coi nó là parser XML hoàn toàn không tác động.
+Per Catalina's startup API, `configtest` exercises the configuration load/parse path. It can instantiate server/container objects and emit logs/warnings as classes load, so **do not** treat it as a completely side-effect-free XML linter.
 
-Tuy nhiên configtest **không thay thế quá trình start() hoàn chỉnh và request handling thực**. Nó không chứng minh:
+However, `configtest` **does not replace full `start()` and live request handling**. It does not prove:
 
-1. Cổng HTTP, HTTPS hoặc AJP cuối cùng bind được trong môi trường thực.
-2. Reverse proxy/LB truy cập được Tomcat.
-3. WAR được deploy và ServletContextListener khởi động đúng.
-4. Filter/Servlet mappings được đăng ký và xử lý request đúng.
-5. JNDI DataSource thực sự mượn Connection thành công.
-6. TLS hostname/certificate chain/SNI handshake đúng từ client.
-7. JVM còn đủ memory/threads và uptime ổn định sau startup.
-8. Application readiness được đáp ứng.
+1. HTTP, HTTPS, or AJP ports actually bind in the live environment.
+2. Reverse proxies or load balancers can reach Tomcat.
+3. WARs deploy and `ServletContextListener`s initialize cleanly.
+4. Filter and Servlet mappings register and serve requests properly.
+5. JNDI `DataSource`s actually borrow database connections.
+6. Client TLS hostname, certificate chain, and SNI handshakes succeed.
+7. The JVM has enough memory/threads and stays healthy post-startup.
+8. Application readiness is satisfied.
 
-Một test hợp lý là **configtest PASS + startup sandbox PASS + health/contract tests PASS**, không phải chỉ configtest PASS.
+A solid test gate requires **`configtest` PASS + sandbox startup PASS + health/contract tests PASS**, not `configtest` PASS alone.
 
-### 7.4. Nhìn cả warnings, không chỉ exit code
+### 7.4. Inspect Warnings, Not Only Exit Codes
 
-Những tình huống XML syntax đúng nhưng ý nghĩa sai:
+Cases where XML syntax is valid yet semantics fail:
 
-- Attribute của một Tomcat component bị viết nhầm, bị bỏ qua hoặc dùng default.
-- Custom Valve/Realm class không có trong effective classpath.
-- Connector tham chiếu Executor sai name.
-- Context descriptor được đặt nhầm Host.
-- TLS keystore alias không khớp certificate.
-- Host/Context WAR collision.
+- A Tomcat component attribute is misspelled, ignored, and silently falls back to default.
+- A custom `Valve` or `Realm` class is absent from the effective classpath.
+- A `Connector` references a nonexistent `Executor` name.
+- A Context descriptor sits under the wrong `Host`.
+- A TLS keystore alias misses the intended certificate.
+- Host/Context WAR naming collisions.
 
-Tùy lỗi và thời điểm khởi tạo, có thể xuất hiện warning/error trong log, hoặc chỉ lỗi khi startup. Vì vậy pipeline nên kiểm tra known-dangerous messages trong output và có bước live smoke. Không viết quy tắc grep mọi từ WARNING là build fail vì một số warnings đã biết có thể không liên quan; cần allowlist/denylist có giải trình.
+Depending on the error and init timing, warnings/errors appear in logs or only fail at startup. Pipelines should scan output for known-dangerous log messages alongside live smoke tests. Do not naively fail builds on every occurrence of `WARNING` without justification; maintain a documented allowlist/denylist.
 
-### 7.5. Chỉ sửa trong staging trước khi test
+### 7.5. Modify Only in Staging Before Testing
 
-Không sửa server.xml production, chạy configtest rồi coi như có thể restart bất kỳ lúc nào. Configtest phải sử dụng bản cấu hình được sinh/tập hợp đầy đủ như deploy thật, có secrets được cấp an toàn và nằm trong sandbox/test BASE.
+Never edit production `server.xml`, run `configtest`, and assume restarting anytime is safe. `configtest` must run on the fully assembled deployment config with secure secret injection inside a sandbox/test `CATALINA_BASE`.
 
-Tránh chạy configtest song song với test startup nếu cả hai vô tình viết chung logs/work/temp hoặc dùng cùng service files trong một CATALINA_BASE không được cách ly.
+Avoid running `configtest` concurrently with a startup test if both share `logs`/`work`/`temp` or files inside an unisolated `CATALINA_BASE`.
 
-### 7.6. Ví dụ một negative test
+### 7.6. Negative Test Example
 
-Trong **bản sao cấu hình staging**, đổi một XML tag thành không well-formed; chạy configtest:
+In a **copy of staging config**, intentionally break an XML tag so it is not well-formed, then run `configtest`:
 
 ~~~text
 Expected:
-  EXIT != 0 hoặc log cho thấy parsing/startup failure được test harness đánh dấu FAIL
-  Không có production config nào bị thay đổi
-  Bản sao được khôi phục sau bài test
+  EXIT != 0 or logs show parsing/startup failure flagged FAIL by the test harness
+  Zero production configs modified
+  Config copy restored after the test
 ~~~
 
-Negative test phải có oracles độc lập và cleanup. Không cố làm hỏng server.xml của node đang phục vụ traffic thật để “xem configtest có bắt được không”.
+Negative tests require independent oracles and teardown cleanup. Never break `server.xml` on a live node serving traffic just to "see if `configtest` catches it."
 
-## 8. Vòng đời khởi động Tomcat và các điểm kiểm thử
+## 8. Tomcat Startup Lifecycle and Checkpoints
 
-Một mô hình rút gọn của quá trình start:
+A simplified model of startup:
 
 ~~~mermaid
 flowchart TD
     A["Scripts/service manager launch JVM"]
     B["Bootstrap + Catalina classloader setup"]
-    C["Parse server.xml: Digester tạo Server/Service/Connector..."]
+    C["Parse server.xml: Digester builds Server/Service/Connector..."]
     D["Catalina.load(): initialize server components"]
     E["Server.start(): Engine/Host/Connector lifecycle"]
-    F["Host deploy webapps: Contexts và WAR init"]
+    F["Host deploys webapps: Contexts and WAR init"]
     G["Servlet initializer/listener/filter setup"]
-    H["Connector xử lý HTTP request thật"]
-    I["Readiness và traffic qua LB"]
+    H["Connector serves real HTTP requests"]
+    I["Readiness and traffic through LB"]
     A --> B --> C --> D --> E --> F --> G --> H --> I
 ~~~
 
-Thứ tự chính xác của connector bind, context deployment và log messages có thể khác theo lifecycle component, Tomcat version, Host setup và concurrency; sơ đồ trên là **đường kiểm tra logic**, không phải một trace events bảo đảm hoàn toàn tuần tự.
+Exact ordering of connector binds, context deployments, and log messages varies by lifecycle component, Tomcat version, Host config, and concurrency; this diagram illustrates **logical verification steps**, not a strictly sequential event trace.
 
-### 8.1. Kiểm tra launcher thực
+### 8.1. Test the Real Launcher
 
-Có ít nhất bốn cách khởi chạy:
+At least four launch paths exist:
 
-- Shell scripts: catalina.sh run/start, startup.sh.
-- systemd/init wrapper, có thể dùng catalina.sh hoặc gọi java trực tiếp.
-- Windows Service wrapper/Procrun.
-- Container entrypoint/Kubernetes workload.
+- Shell scripts: `catalina.sh run/start`, `startup.sh`.
+- `systemd`/init wrappers invoking `catalina.sh` or `java` directly.
+- Windows Service wrapper / Procrun.
+- Container entrypoints / Kubernetes workloads.
 
-Các phương án dùng env/working directory, stdout/stderr, restart policy và shutdown behavior khác nhau. Chọn lệnh test trùng cách launch production để tránh bỏ sót vấn đề đặc thù của service manager.
+Each differs in env vars, working directory, stdout/stderr handling, restart policies, and shutdown behavior. Test using the same launch mechanism production uses so service-manager quirks are caught early.
 
-### 8.2. JVM process tồn tại nhưng chưa ready
+### 8.2. JVM Process Exists Does Not Mean Ready
 
-Một lệnh như:
+A command like:
 
 ~~~sh
 pgrep -f org.apache.catalina.startup.Bootstrap
 ~~~
 
-có thể tìm PID có chứa Bootstrap trong command line, nhưng không phải lúc nào cũng đúng với service wrapper hoặc embedded Tomcat; chỉ dùng như một manh mối. Kể cả process đang chạy cũng chưa chứng minh HTTP Connector đã listen.
+finds a PID containing `Bootstrap` on its command line, yet may fail for service wrappers or embedded Tomcat; treat it purely as a clue. Even a live process never proves the HTTP Connector is listening.
 
-### 8.3. Connector đã bind nhưng WAR lỗi
+### 8.3. Connector Bound While WAR Fails
 
-Tomcat cho phép một Context khởi động thất bại trong khi server/Connector vẫn chạy và Context khác vẫn phục vụ HTTP. Log startup tổng quát có thể ghi một số “Server startup in ... milliseconds”, nhưng WAR /orders có thể fail và client thấy 404/503.
+Tomcat allows one Context to fail startup while the server, Connector, and sibling Contexts keep serving HTTP. The overall startup log may even print "Server startup in ... milliseconds" while `/orders` failed and clients see `404` or `503`.
 
-CI nên xác minh **danh sách Context dự kiến** và từng ứng dụng, không chỉ một request tới ROOT hoặc Tomcat default page.
+CI should verify **the expected Context inventory** and every individual app rather than hitting only `ROOT` or Tomcat's default page.
 
-### 8.4. WAR đã deployed nhưng application chưa ready
+### 8.4. WAR Deployed Does Not Mean Application Ready
 
-Ví dụ ServletContextListener tạo background migration, warm cache hoặc DB pool được khởi tạo lười; deployment complete không đồng nghĩa tất cả side effects đã xong.
+For example, a `ServletContextListener` may launch background migrations, cache warm-ups, or lazy DB pool initialization; completing WAR deployment does not guarantee those side effects are done.
 
-Với ứng dụng có external dependencies, readiness contract cần kiểm tra các tài nguyên thiết yếu theo mức chấp nhận của hệ thống, tránh khiến mọi liveness checks đồng thời query database và làm sự cố nặng thêm.
+For apps with external dependencies, readiness contracts should check essential resources within system tolerances without causing every liveness probe to hammer the database simultaneously during an outage.
 
-### 8.5. Lỗi ở một lớp có thể biểu hiện tại lớp khác
+### 8.5. Failures in One Layer Manifest in Another
 
-| Lỗi thực | Dấu hiệu người dùng thấy | Bước test tìm ra |
+| Actual Root Cause | User-Visible Symptom | Test Step That Catches It |
 |---|---|---|
-| Java runtime thiếu API hoặc class file version | 503/404 sau deploy | Service startup log/classloading |
-| Cổng 8080 bị chiếm | Connection refused/proxy 502 | Bind check + Catalina log |
-| TLS certificate sai hostname | Browser certificate warning | TLS handshake/client hostname verification |
-| Filter init fail | Context unavailable | WAR startup/Filter logs |
-| JNDI Resource không có | HTTP 500 tại endpoint dùng DB | JNDI smoke/borrow test |
-| Reverse proxy rewrite sai path | HTTP 404 dù app hoạt động nội bộ | End-to-end qua proxy |
-| LB không đánh dấu readiness | Traffic gửi tới node chưa ready | LB readiness/config test |
+| Missing Java runtime API or class file version | `503`/`404` after deploy | Service startup logs / classloading |
+| Port 8080 already occupied | Connection refused / proxy `502` | Bind check + Catalina logs |
+| TLS cert hostname mismatch | Browser certificate warning | TLS handshake / hostname verification |
+| Filter init failure | Context unavailable | WAR startup / Filter logs |
+| Missing JNDI Resource | HTTP `500` on DB-backed endpoint | JNDI smoke / borrow test |
+| Reverse proxy rewrites path wrongly | HTTP `404` despite working internally | End-to-end test via proxy |
+| LB ignores readiness | Traffic hits unready node | LB readiness / config test |
 
-## 9. Cách khởi động test instance có kiểm soát
+## 9. Controlled Startup of a Test Instance
 
-### 9.1. Dùng catalina.sh run trong terminal foreground
+### 9.1. Using `catalina.sh run` in the Foreground
 
-Với sandbox độc lập:
+In an isolated sandbox:
 
 ~~~sh
 export CATALINA_HOME=/opt/tomcat-10.1
@@ -440,49 +440,49 @@ export CATALINA_BASE=/srv/tomcat/test-instance
 "$CATALINA_HOME/bin/catalina.sh" run
 ~~~
 
-Chế độ foreground giúp nhìn startup output và dừng process theo session. Không chọn CATALINA_BASE của production hoặc port đang phục vụ người dùng. Khi cần chạy CI không tương tác, dùng service/container harness có quản lý process, timeout và cleanup.
+Foreground mode streams startup output directly and stops cleanly with the session. Never target production `CATALINA_BASE` or live user ports. In non-interactive CI, use a service/container harness managing process ownership, timeouts, and cleanup.
 
-### 9.2. startup.sh không có nghĩa startup đã hoàn tất
+### 9.2. `startup.sh` Returning Does Not Mean Startup Finished
 
-startup.sh thường kích hoạt lệnh khởi động nền và trả control về shell. Exit code của shell script có thể chỉ nói quá trình launch đã được yêu cầu; nó không chứng minh Connector lắng nghe và WAR ready.
+`startup.sh` forks background startup and returns immediately to the shell. Its exit code merely confirms the launch was requested, not that Connectors are listening or WARs are ready.
 
-Sau launcher cần các điều kiện độc lập:
+Follow launch with independent checks:
 
 ~~~text
-Process còn sống sau startup grace period
-Expected bind address/port có listener
-HTTP/HTTPS request kết nối và trả status phù hợp
-Context/WAR startup không có fatal error
-Readiness contract đạt
+Process stays alive past startup grace window
+Expected bind address/port has an active listener
+HTTP/HTTPS request connects and returns expected status
+Context/WAR startup logs show no fatal errors
+Readiness contract passes
 ~~~
 
-### 9.3. Test riêng CATALINA_BASE
+### 9.3. Isolate Each Test `CATALINA_BASE`
 
-Để không va chạm, tạo test instance có conf/logs/temp/work/webapps riêng, cổng riêng và không ghi vào shared production files. Không dùng một Tomcat production BASE rồi đổi port tạm thời trong cùng server.xml.
+To avoid collisions, give each test instance its own `conf`/`logs`/`temp`/`work`/`webapps`, distinct ports, and zero writes to shared production files. Never reuse a production `CATALINA_BASE` while temporarily editing ports in its `server.xml`.
 
-### 9.4. Một startup pass cần có timeout
+### 9.4. Bound Every Startup Pass with a Timeout
 
-Tùy WAR và migration, một ứng dụng có thể khởi động trong 5 giây hoặc lâu hơn. Pipeline nên có startup deadline được chọn theo baseline và percentile, kết hợp log + readiness. Nếu vượt deadline, đánh dấu FAIL hoặc cần triage; không chờ vô hạn.
+Depending on WAR size and migrations, startup may take 5 seconds or several minutes. Pipelines need a startup deadline derived from baselines and percentiles, combining logs with readiness polling. Exceeding the deadline must fail or trigger triage—never wait forever.
 
-Deadline quá ngắn làm test flaky, quá dài che lỗi treo. Nên thu duration theo phiên bản WAR và theo dõi regression.
+Too short a deadline makes tests flaky; too long masks hangs. Track startup duration across WAR releases to catch regressions.
 
-### 9.5. Stop/cleanup là một phần của test
+### 9.5. Stop and Cleanup Are Part of the Test
 
-Sau smoke test cần:
+After smoke tests complete:
 
-- Gửi shutdown/drain theo cách container được vận hành.
-- Xác minh cổng được giải phóng và process kết thúc.
-- Kiểm tra stdout/logs cho vấn đề unclosed resources.
-- Xóa test artifact và temporary files theo chính sách.
-- Không kill nhầm Tomcat instance khác chỉ vì trùng tên java.
+- Send shutdown/drain via the container's normal mechanism.
+- Verify ports are released and the process exits cleanly.
+- Check stdout/logs for unclosed resources.
+- Remove test artifacts and temp files per policy.
+- Never kill unrelated Tomcat instances just because their process name is `java`.
 
-Với CI container, cleanup bằng orchestration; với VM, ghi PID từ process được test harness sở hữu và sử dụng systemd/service manager tương ứng.
+In CI containers, orchestrators handle cleanup; on VMs, track the exact PID owned by the test harness or manage via `systemd`/service manager.
 
-## 10. Kiểm tra port bind, network và Connector
+## 10. Verifying Port Bindings, Networking, and Connectors
 
-Tomcat có thể chạy nhưng không nghe đúng địa chỉ hoặc port như mong đợi. Cần kiểm tra network endpoint thực, không chỉ nhìn server.xml.
+Tomcat may run without listening on the expected IP address or port. Test live network endpoints, not `server.xml` alone.
 
-### 10.1. Kiểm tra listener ở local host
+### 10.1. Checking Local Listeners
 
 Linux:
 
@@ -498,67 +498,67 @@ Get-NetTCPConnection -State Listen -LocalPort 8080
 curl.exe --connect-timeout 2 --max-time 5 -i http://127.0.0.1:8080/
 ~~~
 
-HTTP 404 ở ROOT không nhất thiết là startup thất bại nếu không có ROOT webapp. Cần kiểm tra đúng ứng dụng/path, ví dụ /orders/health thay vì chỉ /.
+HTTP `404` on `ROOT` does not mean startup failed if no `ROOT` webapp is deployed. Test the real application path, e.g. `/orders/health`, instead of `/`.
 
-### 10.2. Bind address 127.0.0.1 khác 0.0.0.0
+### 10.2. Binding `127.0.0.1` vs. `0.0.0.0`
 
-Connector có thể được cấu hình:
+A Connector configured as:
 
 ~~~xml
 <Connector address="127.0.0.1" port="8080" protocol="HTTP/1.1" />
 ~~~
 
-Khi đó loopback health request có thể PASS nhưng request từ reverse proxy trên host khác bị refused. Đây có thể là cấu hình **đúng** nếu proxy cùng host; nếu proxy cần truy cập qua mạng, phải chọn listening address và firewall policy theo kiến trúc.
+passes loopback health checks while refusing requests from a reverse proxy on another host. That is **correct** when the proxy shares the host; if the proxy sits on another host, select the listening address and firewall policy to match your architecture.
 
-Một Connector bind trên 0.0.0.0 nghĩa là nó có thể nghe trên mọi interface IPv4 khả dụng; cần kiểm soát network exposure, không mặc định “mọi interface” là lựa chọn an toàn.
+Binding `0.0.0.0` listens on every available IPv4 interface; verify network exposure rather than assuming "all interfaces" is safe.
 
-### 10.3. Kiểm thử nhiều Connectors
+### 10.3. Testing Multiple Connectors
 
-Một Server có thể có HTTP 8080, HTTPS 8443 và AJP 8009 (nếu sử dụng). Cần kiểm tra từng Connector theo protocol/địa chỉ/secret policy. Một Connector start thành công không bảo đảm Connector khác cũng chạy.
+A `Server` may expose HTTP 8080, HTTPS 8443, and AJP 8009 (if used). Test each Connector's protocol, bind address, and secret policy individually. One healthy Connector never proves sibling Connectors started cleanly.
 
-### 10.4. maxThreads, maxConnections, acceptCount
+### 10.4. `maxThreads`, `maxConnections`, `acceptCount`
 
-Các tham số này có ý nghĩa khác nhau:
+Distinguish these parameters:
 
-- maxThreads hạn chế request-processing threads của internal Connector pool.
-- maxConnections điều khiển concurrent connections do connector chấp nhận/xử lý theo implementation.
-- acceptCount liên quan tới backlog khi connector không còn capacity, còn chịu OS constraints.
-- Khi Connector dùng shared Executor, maxThreads ở Connector có thể không còn là giới hạn có hiệu lực; cần kiểm tra Executor thực.
+- `maxThreads` caps request-processing threads in the Connector's internal pool.
+- `maxConnections` governs concurrent connections accepted/handled by the Connector per implementation.
+- `acceptCount` relates to OS-constrained accept backlog when the connector hits connection capacity.
+- When a Connector references a shared `Executor`, `maxThreads` on the Connector may be ignored; inspect the effective `Executor`.
 
-Startup smoke không thể chứng minh throughput/queuing ở tải lớn. Dùng staging load test, JMX metrics (currentThreadsBusy, requestCount, errors) và proxy timings để kiểm tra capacity sau khi đã xác nhận startup.
+Startup smoke tests cannot verify high-load throughput or queuing. Use staging load tests, JMX metrics (`currentThreadsBusy`, `requestCount`, `errors`), and proxy timings after verifying startup.
 
-### 10.5. HTTP status không phải một quy tắc duy nhất
+### 10.5. HTTP Status Codes Are Contract-Specific
 
-Các assertions theo contract:
+Contract assertions:
 
-| Endpoint | Expected result | Giải thích |
+| Endpoint | Expected Result | Explanation |
 |---|---|---|
-| /orders/health/live | HTTP 200 khi app sống | Không yêu cầu mọi dependency bên ngoài |
-| /orders/health/ready | HTTP 200 khi đủ điều kiện nhận traffic | 503 khi chưa ready tùy contract |
-| /orders/nonexistent | 404 | Đảm bảo routing/Context hoạt động |
-| /manager/html không được cấp quyền | 401/403 hoặc không có route | Không vô tình public quản trị |
-| /orders/WEB-INF/web.xml | Không được trả nội dung file | Đúng security boundary Servlet |
+| `/orders/health/live` | HTTP 200 when app is alive | Does not require all external dependencies |
+| `/orders/health/ready` | HTTP 200 when ready for traffic | `503` when unready per contract |
+| `/orders/nonexistent` | 404 | Confirms Context routing works |
+| Unauthorized `/manager/html` | 401/403 or unrouted | Admin console not accidentally public |
+| `/orders/WEB-INF/web.xml` | Must never return file contents | Enforces Servlet security boundary |
 
-Điều quan trọng là chọn chính xác URL/cơ chế của app; Tomcat không tự có các endpoint /orders/health/live/ready nêu trên.
+Choose your application's actual URLs and health mechanism; Tomcat does not provide `/orders/health/live` or `/ready` out of the box.
 
-### 10.6. Readiness với Host header và virtual hosts
+### 10.6. Readiness with `Host` Headers and Virtual Hosts
 
-Nếu Engine có nhiều Host theo tên, request IP/localhost không gửi Host tương ứng có thể đi tới defaultHost thay vì webapp bạn muốn kiểm tra.
+If an `Engine` defines multiple named `Host`s, requests to an IP or `localhost` without the matching `Host` header land on `defaultHost` instead of your target webapp.
 
-Ví dụ với host nội bộ:
+Testing an internal virtual host:
 
 ~~~sh
 curl --resolve orders.example.internal:8080:127.0.0.1 \
      -i http://orders.example.internal:8080/orders/health/ready
 ~~~
 
-Ví dụ này giúp kiểm tra routing dựa trên Host đến cùng TCP endpoint; không thay cho DNS/proxy test cuối cùng. Tránh đặt Host header được client không tin cậy cung cấp vào quyết định authorization.
+This tests `Host`-based routing against the same TCP endpoint without replacing final DNS/proxy tests. Never rely on untrusted client `Host` headers for authorization decisions.
 
-## 11. Kiểm thử TLS/HTTPS: không chỉ “cổng mở”
+## 11. Testing TLS/HTTPS: Beyond "Port Is Open"
 
-Với HTTPS, TCP connect chỉ là một bước. Client còn cần negotiation TLS, certificate chain hợp lệ, hostname matching, key/keystore, giao thức/cipher, SNI và có thể client certificate/mTLS.
+For HTTPS, TCP connectivity is just step one. Clients also require TLS negotiation, a valid certificate chain, hostname matching, keystore/key integrity, protocols/ciphers, SNI, and possibly client certificates (mTLS).
 
-### 11.1. Cấu hình mẫu TLS trên Tomcat 10.1
+### 11.1. Sample Tomcat 10.1 TLS Configuration
 
 ~~~xml
 <Connector port="8443"
@@ -574,20 +574,20 @@ Với HTTPS, TCP connect chỉ là một bước. Client còn cần negotiation 
 </Connector>
 ~~~
 
-Đây là ví dụ cấu trúc, không phải hướng dẫn hardcode password production. Với Tomcat sử dụng JSSE/OpenSSL implementations, thuộc tính TLS có thể thay đổi theo kiểu cấu hình và keystore; chọn theo tài liệu 10.1 tại bản đang chạy và dùng secret provider được kiểm soát.
+This illustrates structure, not hardcoding production passwords. Tomcat's JSSE and OpenSSL implementations vary in TLS attributes by config style and keystore format; consult Tomcat 10.1 docs for your exact release and inject passwords via a managed secret provider.
 
-### 11.2. Kiểm tra keystore trước khi startup
+### 11.2. Inspecting the Keystore Before Startup
 
 ~~~sh
 keytool -list -v -storetype PKCS12 \
         -keystore /srv/tomcat/test-instance/conf/https.p12
 ~~~
 
-Command có thể hỏi mật khẩu theo kênh tương tác thay vì đưa mật khẩu lên command line. Trong CI, dùng secret injection và hạn chế log; không echo password. Kiểm tra alias, private key entry, validity dates và certificate chain phù hợp SNI hostname.
+`keytool` can prompt interactively instead of putting passwords on the CLI. In CI, inject secrets cleanly and restrict logs; never echo passwords. Check aliases, private key entries, validity dates, and chains matching SNI hostnames.
 
-### 11.3. Kiểm tra handshake, SNI và hostname từ client
+### 11.3. Testing Handshake, SNI, and Hostname from Clients
 
-Với môi trường staging:
+In staging:
 
 ~~~sh
 openssl s_client -connect 127.0.0.1:8443 \
@@ -595,9 +595,9 @@ openssl s_client -connect 127.0.0.1:8443 \
         -verify_hostname orders.example.internal
 ~~~
 
-Lệnh s_client hữu ích để xem certificate được server trả và chuỗi TLS negotiation. Nhưng việc một handshake có thể hoàn tất **không tự đảm bảo** toàn bộ policy chain/hostname đã được thực thi đúng trong mọi phiên bản/cú pháp openssl; cần xem verify return code, thiết lập trust anchors và dùng một HTTPS client kiểm tra certificate thực.
+`s_client` reveals the served certificate and TLS negotiation details. However, handshake completion **does not automatically verify** full chain/hostname policy across all OpenSSL versions/flags; check verify return codes, pass trust anchors explicitly, and verify with a real HTTPS client.
 
-Ví dụ với CA nội bộ đã được phê duyệt:
+Example with an approved internal CA:
 
 ~~~sh
 curl --cacert /secure/ca/staging-ca.pem \
@@ -605,27 +605,27 @@ curl --cacert /secure/ca/staging-ca.pem \
      -i https://orders.example.internal:8443/orders/health/ready
 ~~~
 
-Không dùng curl -k/--insecure làm một bài test TLS PASS: tùy chọn ấy bỏ qua verification và có thể che expired, wrong-host hoặc untrusted certificate.
+Never treat `curl -k`/`--insecure` as a PASSing TLS test: it disables verification and hides expired, wrong-host, or untrusted certificates.
 
-### 11.4. Các tình huống cần test
+### 11.4. Scenarios to Test
 
-| Tình huống | Expected outcome |
+| Scenario | Expected Outcome |
 |---|---|
-| Certificate đúng hostname, chain trusted, còn hạn | HTTPS thành công |
-| Certificate sai hostname | Client có verify phải reject |
-| Certificate expired | Client reject theo trust policy |
-| Keystore không tồn tại/không đọc được | Connector init/start fail, có diagnostics |
-| Keystore password sai | Init certificate/key fail, không silently fallback |
-| Alias sai hoặc không có private key | Không phục vụ cert đúng; startup/handshake error |
-| SNI hostname A và B | Mỗi tên dùng certificate được cấu hình phù hợp |
-| HTTP/2 được bật có chủ đích | Client negotiate ALPN h2 nếu server/proxy hỗ trợ |
-| TLS protocol quá cũ bị cấm | Handshake bị từ chối |
+| Valid hostname, trusted chain, unexpired cert | HTTPS succeeds |
+| Wrong certificate hostname | Verifying client rejects |
+| Expired certificate | Client rejects per trust policy |
+| Missing or unreadable keystore file | Connector init/start fails with clear diagnostics |
+| Wrong keystore password | Cert/key init fails loudly without silent fallback |
+| Wrong alias or missing private key | Cannot serve intended cert; startup/handshake error |
+| SNI hostnames A and B | Each hostname receives its configured certificate |
+| HTTP/2 intentionally enabled | Client negotiates ALPN `h2` if server/proxy supports |
+| Deprecated TLS protocols disabled | Handshake rejected |
 
-Các phép thử negative TLS phải được tổ chức trên staging hoặc client giả lập, không thay thế/cố ý làm hỏng production keystore.
+Run negative TLS tests in staging or against simulated clients—never alter or break production keystores.
 
-### 11.5. TLS termination ở reverse proxy
+### 11.5. TLS Termination at a Reverse Proxy
 
-Nếu browser dùng HTTPS tới load balancer nhưng balancer gọi Tomcat HTTP 8080, hai vùng kiểm tra riêng:
+When browsers speak HTTPS to a load balancer that dials Tomcat over HTTP 8080, test two distinct zones:
 
 ~~~mermaid
 flowchart LR
@@ -634,35 +634,35 @@ flowchart LR
     T["Tomcat HTTP 8080"]
     A["WAR"]
     B -->|"TLS + hostname verification"| P
-    P -->|"HTTP nội bộ đã kiểm soát"| T
+    P -->|"Controlled internal HTTP"| T
     T --> A
 ~~~
 
-Hãy test cả certificate ở proxy và các forwarded headers/secure cookie/redirect URLs mà app nhìn thấy. Không bắt Tomcat tự phục vụ HTTPS trên 8443 chỉ vì client endpoint ngoài là 443.
+Test both the proxy's certificate and the forwarded headers, `Secure` cookies, and redirect URLs observed by the app. Never force Tomcat to serve HTTPS on 8443 merely because the external edge listens on 443.
 
-### 11.6. Đừng bỏ qua mTLS
+### 11.6. Do Not Overlook mTLS
 
-Nếu Tomcat hoặc proxy yêu cầu client certificate:
+If Tomcat or the proxy requires client certificates:
 
-- Positive: trusted client certificate có quyền được chấp nhận.
-- Negative: không có cert, hết hạn hoặc không trusted thì bị từ chối.
-- Chứng minh identity/authentication mapping đúng; chứng thư hợp lệ chưa tự có quyền admin.
-- Không export private key ra log/ticket để debug.
+- Positive: Authorized, trusted client certificates are accepted.
+- Negative: Missing, expired, or untrusted certs are rejected.
+- Prove identity/authorization mapping works; a valid certificate alone does not grant admin access.
+- Never export private keys into logs or tickets while debugging.
 
-## 12. Kiểm thử AJP và reverse proxy boundary
+## 12. Testing AJP and Reverse Proxy Boundaries
 
-AJP là giao thức dành cho kết nối proxy-to-Tomcat ở một số deployment, không phải HTTP. Không dùng curl HTTP để “ping” trực tiếp port AJP rồi kết luận AJP fail.
+AJP is a proxy-to-Tomcat protocol used in certain deployments, not HTTP. Never run HTTP `curl` directly against an AJP port and conclude AJP is broken.
 
-### 12.1. Những điều cần kiểm tra
+### 12.1. What to Check
 
-1. Connector AJP được bật **chỉ khi có nhu cầu** và có địa chỉ bind phù hợp.
-2. secretRequired và secret được cấu hình phù hợp với Tomcat 10.1, trừ một kiến trúc đã chứng minh safe alternative.
-3. Chỉ trusted proxy có quyền TCP tới cổng AJP; không expose ra Internet.
-4. Proxy thực truyền đúng secret và request attributes đã được allowlist.
-5. Host/context mapping và client IP/trusted headers đi đúng.
-6. Khi proxy fail hoặc secret mismatch, các requests bị reject thay vì bypass.
+1. The AJP Connector is enabled **only when needed** and bound to an appropriate address.
+2. `secretRequired` and `secret` are configured per Tomcat 10.1 requirements, unless a verified alternative architecture is documented.
+3. Only trusted proxies have TCP access to the AJP port; never expose it to the Internet.
+4. The proxy sends the matching `secret` and allowlisted request attributes.
+5. Host/context mapping, client IP, and trusted headers propagate cleanly.
+6. Proxy failures or secret mismatches reject requests instead of bypassing security.
 
-### 12.2. Ví dụ cấu hình AJP mang tính khái niệm
+### 12.2. Conceptual AJP Configuration Example
 
 ~~~xml
 <Connector port="8009"
@@ -672,149 +672,149 @@ AJP là giao thức dành cho kết nối proxy-to-Tomcat ở một số deploym
            secret="REPLACE_WITH_SECURE_SHARED_SECRET" />
 ~~~
 
-Ví dụ này chỉ hợp lý khi proxy và Tomcat ở cùng host hoặc cùng network namespace. Nếu proxy ở host khác, 127.0.0.1 không truy cập được từ proxy ấy. Không thay bằng 0.0.0.0 chỉ để tránh lỗi mà không thiết lập firewall/ACL và trust boundary.
+This works only when proxy and Tomcat share a host or network namespace. If the proxy sits on another host, `127.0.0.1` is unreachable from it. Never swap to `0.0.0.0` just to make connections work without firewalls/ACLs and trust boundaries.
 
-### 12.3. Kiểm tra từ đường proxy thật
+### 12.3. Testing Through the Real Proxy Path
 
-Test một HTTP request vào proxy endpoint, xác minh status, Host, context path, secure cookies và remote user policy. Quan sát Tomcat AJP Connector logs/request metrics. Không lấy việc port 8009 LISTEN làm bằng chứng secret/auth policy đúng.
+Send HTTP requests to the proxy endpoint and verify status, `Host`, context path, `Secure` cookies, and remote-user policy. Inspect Tomcat AJP Connector logs and metrics. Seeing port 8009 `LISTEN` never proves the secret or auth policy is enforced.
 
-### 12.4. Negative security test
+### 12.4. Negative Security Tests
 
-Trên môi trường sandbox, cấu hình proxy gửi wrong secret hoặc nguồn không được allowlist; request phải bị reject theo policy. Không cố probing một AJP public server không thuộc quyền quản lý. Không lưu shared secret trong ví dụ/CI stdout.
+In a sandbox, configure the proxy with a wrong secret or an unlisted source; requests must be rejected per policy. Never probe external AJP servers you do not manage, and never print shared secrets in examples or CI stdout.
 
-## 13. Kiểm thử Host, Context và deployment WAR
+## 13. Testing `Host`, `Context`, and WAR Deployment
 
-Tomcat có cấu trúc Server → Service → Engine → Host → Context. Một WAR có thể load vào một Host khác, có Context path khác, hoặc bị descriptor override.
+Tomcat nests `Server → Service → Engine → Host → Context`. A WAR can load into an unexpected `Host`, receive a different Context path, or be overridden by a descriptor.
 
-### 13.1. Mapping theo filename
+### 13.1. Filename-to-Context Mapping
 
-| Artifact mẫu | Context path thường được tạo khi auto-deploy |
+| Sample Artifact | Context Path Created by Auto-Deploy |
 |---|---|
-| ROOT.war | / (root context) |
-| orders.war | /orders |
-| orders#api.war | /orders/api |
-| orders##v2.war | /orders với version v2 trong parallel deployment |
+| `ROOT.war` | `/` (root context) |
+| `orders.war` | `/orders` |
+| `orders#api.war` | `/orders/api` |
+| `orders##v2.war` | `/orders` with version `v2` in parallel deployment |
 
-Tên version path và naming conventions chịu Tomcat deployment rules; khi Host dùng external context descriptors, mapping có thể được xác định từ descriptor, không chỉ WAR filename.
+Version paths and naming conventions follow Tomcat deployment rules; when using external Context descriptors, mappings may be governed by the descriptor rather than the WAR filename alone.
 
-### 13.2. Test context path bằng endpoint thật
+### 13.2. Testing Context Paths via Real Endpoints
 
-Giả sử WAR orders.war định nghĩa GET /health:
+Assuming `orders.war` exposes `GET /health`:
 
 ~~~sh
 curl --fail-with-body --max-time 5 \
      http://127.0.0.1:8080/orders/health
 ~~~
 
---fail-with-body yêu cầu curl tương đối mới; nếu toolchain CI cũ, sử dụng -f kết hợp assertions phù hợp. Một response 404 từ /health nhưng 200 từ /orders/health có thể đơn giản là thiếu Context prefix.
+`--fail-with-body` requires a fairly recent `curl`; on older CI toolchains use `-f` with suitable assertions. Getting 404 on `/health` while getting 200 on `/orders/health` often means you simply omitted the Context prefix.
 
-### 13.3. Host defaultHost và virtual-host request
+### 13.3. `Engine` `defaultHost` and Virtual-Host Requests
 
-Nếu Engine defaultHost là localhost còn Host cho orders.example.internal có một WAR riêng, request tới 127.0.0.1 có thể không đến đúng Host. Dùng curl --resolve như mục 10 để test Host routing, rồi kiểm tra cấu hình ở proxy.
+If `Engine` sets `defaultHost="localhost"` while `orders.example.internal` defines its own `Host` and WAR, requests to `127.0.0.1` may miss that `Host`. Use `curl --resolve` as in Section 10 to test `Host` routing, then verify proxy forwarding.
 
-### 13.4. Context descriptor conflict
+### 13.4. Context Descriptor Conflicts
 
-Tomcat có thể load Context từ:
+Tomcat may load Context config from:
 
 ~~~text
 conf/Catalina/localhost/orders.xml
 webapps/orders.war
 WEB-INF/web.xml
-META-INF/context.xml bên trong WAR (nếu Host policy cho phép)
+META-INF/context.xml inside the WAR (if permitted by Host policy)
 ~~~
 
-Điểm quan trọng là **thứ tự ưu tiên và vai trò khác nhau**: web.xml mô tả ứng dụng Servlet, còn Context descriptor mô tả tài nguyên/container Context. Không viết cùng Context path ở nhiều chỗ trái nhau và mặc định Tomcat sẽ chọn một bản theo ý developer.
+Notice **precedence and roles differ**: `web.xml` describes the Servlet application, whereas Context descriptors define container resources and Context settings. Never declare conflicting definitions for the same Context path across multiple locations expecting Tomcat to guess your intent.
 
-### 13.5. webapps default apps không phải test cho orders
+### 13.5. Default `webapps` Are Not a Test for `orders`
 
-Một Tomcat distribution có thể có ROOT/docs/examples/manager/host-manager ở các mức mặc định khác nhau. Trả 200 từ trang Tomcat default hoặc 404 vì ROOT không có là tín hiệu không đủ để biết orders.war đã chạy. Test đúng Context và kiểm tra application startup.
+A Tomcat distribution may ship `ROOT`, `docs`, `examples`, `manager`, or `host-manager`. Receiving 200 from Tomcat's default page—or 404 when `ROOT` is absent—proves nothing about `orders.war`. Test the target Context and inspect app startup logs.
 
-### 13.6. Kiểm tra classloader và library scopes
+### 13.6. Checking Classloaders and Library Scopes
 
-Với Tomcat 10.1, WAR dùng Jakarta Servlet APIs. Một WAR legacy dùng javax.servlet.* của Tomcat 9 có thể fail. Kiểm tra:
+On Tomcat 10.1, WARs use Jakarta Servlet APIs. Legacy WARs built against Tomcat 9's `javax.servlet.*` will fail. Verify:
 
-- JDK bytecode target.
-- WEB-INF/classes và WEB-INF/lib có application libraries đầy đủ.
-- Không lẫn Servlet container implementation incompatible trong WEB-INF/lib.
-- JNDI JDBC driver nằm trong classloader do factory quản lý.
-- Các ServletContainerInitializer/filters và annotations đã được scan.
+- Target JDK bytecode version.
+- `WEB-INF/classes` and `WEB-INF/lib` contain required application libraries.
+- No incompatible Servlet container implementation JARs slipped into `WEB-INF/lib`.
+- JNDI JDBC drivers sit in the classloader managed by the factory.
+- `ServletContainerInitializer`s, filters, and annotations were scanned cleanly.
 
-Một lỗi ClassNotFoundException có thể xuất hiện sau khi Context được deploy về mặt file nhưng trước khi servlet được phục vụ. Xem root cause, đừng chỉ nhìn HTTP 404.
+A `ClassNotFoundException` may surface after the WAR file deploys yet before any servlet serves requests. Inspect root causes rather than stopping at HTTP 404.
 
-### 13.7. Auto-deploy không phải một guarantee
+### 13.7. Auto-Deploy Is Not Guaranteed
 
-Nếu Host có autoDeploy=false/deployOnStartup=false, copy WAR vào appBase không tự tạo Context. Mô hình production có thể dùng Manager text API, external Context descriptors, orchestration hoặc restart có kiểm soát.
+If `Host` sets `autoDeploy="false"` and `deployOnStartup="false"`, copying a WAR into `appBase` does not automatically create a Context. Production may use Manager text APIs, external Context descriptors, orchestrators, or controlled restarts.
 
-Test đường deploy **thực được chọn** và quyền của user thực hiện. Không bật autoDeploy chỉ để một smoke test PASS nếu production policy cấm.
+Test the **actual chosen deployment method** and executor permissions. Never enable `autoDeploy` solely to make a smoke test pass when production policy forbids it.
 
-### 13.8. Khởi động nhiều WAR có tác động lẫn nhau
+### 13.8. Multiple WARs in One JVM Affect Each Other
 
-Một WAR có ServletContextListener hỏng có thể không chạy nhưng những Context khác vẫn hoạt động. Ngược lại, một WAR start tạo memory/threads quá nhiều có thể ảnh hưởng toàn JVM.
+One WAR with a broken `ServletContextListener` may fail while sibling Contexts keep serving. Conversely, one WAR allocating excessive memory or threads on startup can starve the entire JVM.
 
-Cần có expected context inventory và acceptance gate per-app. Khi deploy nhiều WAR cùng JVM, kiểm tra log theo Context name, không gom một dòng ERROR của app A thành lỗi của app B hoặc bỏ qua app A fail vì app B trả 200.
+Maintain an expected Context inventory and per-app acceptance gates. When hosting multiple WARs in one JVM, inspect logs per Context name rather than blaming app B for app A's `ERROR`, or ignoring app A's failure because app B returned 200.
 
-## 14. Servlet, Filter, Listener và session smoke tests
+## 14. Servlet, Filter, Listener, and Session Smoke Tests
 
-Sau khi WAR được deploy, kiểm thử ở tầng Servlet specification:
+Once the WAR deploys, test at the Servlet specification layer:
 
-### 14.1. Servlet mapping đúng
+### 14.1. Accurate Servlet Mappings
 
-Một endpoint có thể trả 404 vì:
+An endpoint can return 404 due to:
 
-- Context path/Host sai.
-- Servlet URL pattern không match.
-- Annotation scanning bị disable.
-- Spring DispatcherServlet chưa được đăng ký.
-- Security filter chuyển hướng/deny.
-- Controller được scan thiếu package.
+- Wrong Context path or `Host`.
+- Mismatched Servlet URL pattern.
+- Disabled annotation scanning.
+- Unregistered Spring `DispatcherServlet`.
+- Security filter redirecting or denying.
+- Missing package scan for controllers.
 
-So log startup và hành vi của đúng request path. Không sửa Connector port để chữa một URL pattern sai.
+Compare startup logs against live request behavior. Never tweak Connector ports to "fix" a bad URL pattern.
 
-### 14.2. Filter chain và authentication
+### 14.2. Filter Chains and Authentication
 
 Test:
 
 ~~~text
-GET /orders/public/health       -> allowed theo policy
-GET /orders/account            -> 401/redirect nếu chưa login
-GET /orders/admin              -> 403 với account không đủ role
-POST /orders/checkout          -> CSRF validation theo thiết kế
+GET /orders/public/health       -> allowed per policy
+GET /orders/account            -> 401/redirect when unauthenticated
+GET /orders/admin              -> 403 for insufficient role
+POST /orders/checkout          -> CSRF validation per design
 ~~~
 
-Đây là expected statuses minh họa; một ứng dụng OAuth2 có thể dùng redirect thay 401. Mục đích là kiểm tra enforcement và không có double registration của filters khi chuyển WAR.
+These statuses are illustrative; OAuth2 apps may redirect instead of returning 401. The goal is verifying policy enforcement and confirming Filters are not double-registered when packaging as a WAR.
 
-### 14.3. Session creation/invalidation
+### 14.3. Session Creation and Invalidation
 
-Test session rotation sau login, cookie flags Secure/HttpOnly/SameSite, maxInactiveInterval/expiration, logout invalidation và behavior sau node restart. Nếu chạy nhiều Tomcat nodes, local sessions không tự chia sẻ; phải test stickiness, clustering hoặc external session store theo kiến trúc đã chọn.
+Test post-login session ID rotation, `Secure`/`HttpOnly`/`SameSite` cookie flags, `maxInactiveInterval`/expiry, logout invalidation, and node-restart behavior. Across multiple Tomcat nodes, local sessions do not replicate automatically; test stickiness, clustering, or external session stores per chosen architecture.
 
-### 14.4. Servlet async
+### 14.4. Async Servlets
 
-Một endpoint dùng AsyncContext.startAsync có thể trả HTTP response muộn sau khi request thread đã được trả về pool. Kiểm thử timeout, error dispatch, client disconnect, response completion và cleanup. Đừng coi thread-return là request đã hoàn tất.
+Endpoints using `AsyncContext.startAsync` may return responses after the initial request thread returns to the pool. Test timeouts, error dispatches, client disconnects, response completion, and cleanup. Never treat thread-return as request completion.
 
-### 14.5. WAR startup hooks
+### 14.5. WAR Startup Hooks
 
-ServletContextListener, framework initialization, migrations/schedulers có thể chạy khi Context startup, gây chậm hoặc fail. Test startup duration, retry policies và idempotency khi redeploy. Một @Scheduled job trong hai nodes có thể chạy hai lần dù từng Context chỉ start một lần.
+`ServletContextListener`s, framework bootstrapping, migrations, and schedulers execute during Context startup, slowing or failing boot. Test startup duration, retry policies, and redeploy idempotency. An `@Scheduled` job across two nodes runs twice even if each Context starts only once.
 
-### 14.6. Static/WEB-INF security
+### 14.6. Static and `WEB-INF` Security
 
 Test:
 
 ~~~text
-/orders/static/app.css                 -> 200 nếu resource tồn tại/public
-/orders/WEB-INF/web.xml                -> không trả nội dung file
-/orders/WEB-INF/classes/...            -> không public
-/orders/META-INF/...                    -> không public theo Servlet rules
+/orders/static/app.css                 -> 200 if resource exists and is public
+/orders/WEB-INF/web.xml                -> must never return file contents
+/orders/WEB-INF/classes/...            -> never public
+/orders/META-INF/...                   -> never public per Servlet rules
 ~~~
 
-Không tạo test server bằng cách tạm chuyển files bí mật khỏi WEB-INF ra static directory rồi “sau đó sẽ đưa lại”; có thể bị commit/deploy nhầm.
+Never build test servers by temporarily copying private files out of `WEB-INF` into a static directory intending to "move them back later"; they easily get committed or deployed by mistake.
 
-## 15. JNDI DataSource và external dependencies
+## 15. JNDI `DataSource` and External Dependencies
 
-Tomcat có thể start Connector và Context nhưng ứng dụng chỉ thực sự chạm JNDI DataSource lúc request đầu tiên.
+Tomcat can start both Connector and Context cleanly while the application only touches its JNDI `DataSource` on the first live request.
 
-### 15.1. Resource ở Context
+### 15.1. Context `Resource`
 
-Ví dụ:
+Example:
 
 ~~~xml
 <Context>
@@ -830,21 +830,21 @@ Ví dụ:
 </Context>
 ~~~
 
-Đây là một cấu trúc Tomcat DataSource minh họa. Không đặt secrets thật trong repository, output command hoặc documents công khai. Nếu dùng factory pool khác, các thuộc tính cần đúng implementation.
+This illustrates a Tomcat `DataSource` config. Never embed real secrets in repositories, command output, or public docs. If using a different pool factory, match its attributes.
 
-### 15.2. Ba mức kiểm tra khác nhau
+### 15.2. Three Distinct Verification Levels
 
-| Mức | Phép thử | Chứng minh |
+| Level | Test | What It Proves |
 |---|---|---|
-| JNDI binding tồn tại | Lookup java:comp/env/jdbc/OrdersDB | Resource name/factory đăng ký được |
-| Borrow Connection | dataSource.getConnection() | Pool có thể kết nối DB trong thời điểm test |
-| SQL nghiệp vụ | SELECT 1 hoặc query app-safe trong transaction | Connection/query semantics và DB permission |
+| JNDI binding exists | Lookup `java:comp/env/jdbc/OrdersDB` | Resource name and factory registered |
+| Borrow Connection | `dataSource.getConnection()` | Pool can reach the DB right now |
+| Business SQL | `SELECT 1` or app-safe transactional query | Query semantics and DB permissions |
 
-Không chạy một câu query có side effects trên production chỉ để kiểm tra connectivity. SELECT 1 cũng chỉ chứng minh kết nối/query đơn giản, chưa chứng minh migrations/schema/business permissions đúng.
+Never run mutating queries on production just to test connectivity. Likewise, `SELECT 1` proves basic connectivity only, not migrations, schema compatibility, or business permissions.
 
-### 15.3. Global ResourceLink
+### 15.3. Global `ResourceLink`
 
-Nếu resource đặt trong GlobalNamingResources, mỗi webapp muốn dùng phải có ResourceLink phù hợp:
+When resources live in `GlobalNamingResources`, each consuming webapp needs a matching `ResourceLink`:
 
 ~~~xml
 <Context>
@@ -854,87 +854,87 @@ Nếu resource đặt trong GlobalNamingResources, mỗi webapp muốn dùng ph�
 </Context>
 ~~~
 
-NameNotFoundException gợi ý local binding/Context descriptor sai; SQLException khi getConnection gợi ý pool/driver/auth/network/DB. Hai loại lỗi cần cách điều tra khác nhau.
+`NameNotFoundException` points to a wrong local binding or Context descriptor; `SQLException` during `getConnection()` points to pool, driver, auth, network, or DB issues. Each requires a different diagnostic path.
 
-### 15.4. Database down có làm fail startup không?
+### 15.4. Does a Down Database Fail Startup?
 
-Không phải luôn luôn. Một DataSource có thể được khởi tạo lười và chỉ thất bại khi mượn Connection. Tương tự, framework migrations có thể làm fail-fast startup nếu bắt buộc DB sẵn sàng. Phải định nghĩa readiness policy theo app, không xem một chiến lược là mặc định cho mọi WAR.
+Not always. A `DataSource` may initialize lazily and fail only upon borrowing a connection. Conversely, framework migrations may fail startup fast when a DB is required. Define readiness policy per app rather than assuming one behavior fits all WARs.
 
-### 15.5. Những dependencies cần test theo phạm vi
+### 15.5. Dependencies to Scope-Test
 
-- Redis/session store nếu auth cần state bên ngoài.
-- Message broker hoặc JNDI JMS resources nếu app dùng.
-- DNS/TLS của remote HTTP service.
-- Filesystem/mount/bucket permissions cho upload.
-- Certificate/private key secrets.
-- Configuration server hoặc service discovery.
+- Redis or session stores if auth requires external state.
+- Message brokers or JNDI JMS resources if used.
+- DNS and TLS for remote HTTP services.
+- Filesystem, mount, or bucket permissions for uploads.
+- Certificate and private key secret mounts.
+- Config servers or service discovery.
 
-Không bắt mọi liveness probe ping toàn bộ hệ thống phân tán ở mỗi giây: có thể tạo thác lỗi và làm vấn đề dependency nặng hơn.
+Never make every 1-second liveness probe ping the entire distributed stack: that creates cascading failures and worsens dependency outages.
 
-## 16. Logs là bằng chứng khởi động, không phải chỉ để đọc sau sự cố
+## 16. Logs Are Startup Evidence, Not Just Post-Mortem Tools
 
-Tomcat dùng hệ thống logging JULI và có thể chuyển logs tới files, stdout, systemd journal hoặc container log aggregation tùy launcher. Webapp có thể dùng SLF4J/Logback/Log4j2 riêng.
+Tomcat uses JULI logging, routing to files, stdout, `systemd` journal, or container log aggregators depending on the launcher. Webapps may use SLF4J, Logback, or Log4j2 separately.
 
-### 16.1. Nguồn logs thường thấy
+### 16.1. Common Log Sources
 
 ~~~text
 CATALINA_BASE/logs/catalina.YYYY-MM-DD.log
 CATALINA_BASE/logs/localhost.YYYY-MM-DD.log
 CATALINA_BASE/logs/localhost_access_log.YYYY-MM-DD.txt
-stdout/stderr: catalina.out, journald hoặc container logs theo setup
+stdout/stderr: catalina.out, journald, or container logs per setup
 application-specific log destination
 ~~~
 
-File names và patterns phụ thuộc conf/logging.properties và AccessLogValve; không assume mọi Tomcat luôn có catalina.out hoặc localhost_access_log. Đọc service manager logging configuration để tìm output thực.
+Exact filenames and patterns depend on `conf/logging.properties` and `AccessLogValve`; never assume every Tomcat setup produces `catalina.out` or `localhost_access_log`. Check your service manager logging config to locate actual outputs.
 
-### 16.2. Startup logs cần quan tâm
+### 16.2. Startup Log Entries to Inspect
 
-- Java/Tomcat version, CATALINA_BASE và startup environment.
-- Catalina.load và Server/Service initialization.
-- ProtocolHandler init/start cho từng Connector.
-- HostConfig deploy Context và WAR.
-- ServletContextListener/framework ApplicationContext startup.
-- Lỗi JSP scanning, classloading hoặc listener/filter registration.
-- Keystore/SSLContext initialization, AJP secret/Connector config.
-- JNDI Resource factory và DataSource initialization theo thời điểm.
+- Java/Tomcat versions, `CATALINA_BASE`, and startup environment.
+- `Catalina.load` and Server/Service initialization.
+- `ProtocolHandler` init/start for each Connector.
+- `HostConfig` deploying Contexts and WARs.
+- `ServletContextListener` / framework `ApplicationContext` startup.
+- JSP scanning, classloading, or listener/filter registration errors.
+- Keystore/`SSLContext` init, AJP secret/Connector config.
+- JNDI Resource factory and `DataSource` initialization timing.
 
-Không suy “không có ERROR trong stdout” là thành công khi JULI ghi lỗi sang một file khác hoặc logging config thất bại.
+Never equate "no `ERROR` in stdout" with success if JULI logs errors to another file or logging configuration failed.
 
-### 16.3. Phân loại các lỗi trong startup log
+### 16.3. Classifying Startup Log Errors
 
-| Marker | Diễn giải cần xem |
+| Marker | What to Investigate |
 |---|---|
-| SEVERE/Error starting child | Một Context/Host/Service có thể startup fail |
-| LifecycleException | Một lifecycle component không init/start được |
-| BindException | Port/address đã bị sử dụng hoặc bind bị cấm |
-| ClassNotFoundException/NoClassDefFoundError | Library missing, classloader/JDK/namespace conflict |
-| UnsupportedClassVersionError | WAR/JAR compiled cho Java mới hơn runtime |
-| NamingException/NameNotFoundException | JNDI Resource name/link/factory mismatch |
-| SSLHandshakeException/UnrecoverableKeyException | TLS key/truststore/alias/permissions |
-| IllegalArgumentException khi parse config | Invalid attribute/value hoặc property substitution |
-| JDBC SQLException | DB auth/network/pool/query layer, không nhất thiết JNDI name |
+| `SEVERE` / `Error starting child` | A Context, Host, or Service may have failed startup |
+| `LifecycleException` | A lifecycle component failed init or start |
+| `BindException` | Port/address already bound or permission denied |
+| `ClassNotFoundException` / `NoClassDefFoundError` | Missing library, classloader, JDK, or namespace conflict |
+| `UnsupportedClassVersionError` | WAR/JAR compiled for newer Java than runtime |
+| `NamingException` / `NameNotFoundException` | JNDI Resource name, link, or factory mismatch |
+| `SSLHandshakeException` / `UnrecoverableKeyException` | TLS keystore/truststore, alias, or permissions |
+| `IllegalArgumentException` during config parse | Invalid attribute/value or broken property substitution |
+| JDBC `SQLException` | DB auth, network, pool, or query issue (not necessarily JNDI name) |
 
-Một error log không tự chứng minh mọi WAR fail; phải xác định component/context/connector đích và liệu request vẫn hoạt động hay không.
+One error line does not automatically mean every WAR failed; identify the affected component, Context, or Connector and check whether requests succeed.
 
-### 16.4. Không parse logs bằng một regex duy nhất
+### 16.4. Never Parse Logs with One Brittle Regex
 
-Tomcat log formats và text có thể đổi theo phiên bản/locale. CI có thể dùng assertions dựa vào known exceptions và effective expected behavior, nhưng nên lấy **HTTP probe thành công** và **context inventory** làm test oracle chính thay vì yêu cầu một câu “Server startup in ...” xuất hiện chính xác.
+Tomcat log formats and wording shift across versions and locales. CI may scan for known fatal exceptions alongside effective config, yet should treat **passing HTTP probes** and **Context inventory** as primary oracles rather than grepping for an exact `"Server startup in ..."` string.
 
-### 16.5. Xác nhận AccessLogValve thực ghi
+### 16.5. Verify `AccessLogValve` Actually Writes
 
-Nếu thiết kế cần access logs, hãy gửi một test request và xác minh có record với method/path/status/duration theo format được phê duyệt. Không tự ghi Authorization/Cookie/token/PII vào access log. Nếu log aggregator chưa thu được bản ghi, app vẫn có thể chạy nhưng observability chưa đạt readiness vận hành.
+If architecture requires access logs, send a test request and verify a record appears with method, path, status, and duration in the approved format. Never log `Authorization`, `Cookie`, tokens, or PII in access logs. If log shippers fail to collect records, the app may run while operational readiness fails.
 
-### 16.6. Startup log privacy
+### 16.6. Startup Log Privacy
 
-Startup exceptions có thể chứa JDBC URLs, JNDI names, stack traces hoặc file paths; test framework nên lưu excerpt đã làm sạch, có retention/access control. Không xuất toàn bộ JVM options khi chúng chứa secrets trong command line.
+Startup exceptions can expose JDBC URLs, JNDI names, stack traces, and filesystem paths; test frameworks should retain sanitized excerpts under access/retention controls. Never print full JVM flags when secrets appear on command lines.
 
-## 17. Kiểm thử với systemd trên Linux
+## 17. Testing with `systemd` on Linux
 
-Trong production Linux, Tomcat thường chạy với service account và systemd unit. Test chạy từ một developer shell chưa đủ vì systemd có environment, working directory, permissions và limits khác.
+In Linux production, Tomcat usually runs under a dedicated service account and `systemd` unit. Testing from a developer shell misses `systemd`'s distinct environment, working directory, permissions, and resource limits.
 
-### 17.1. Kiểm tra service health và logs
+### 17.1. Checking Service Health and Logs
 
-Ví dụ cho unit tên tomcat-orders.service:
+Example for `tomcat-orders.service`:
 
 ~~~sh
 systemctl status tomcat-orders.service
@@ -942,84 +942,84 @@ systemctl is-active tomcat-orders.service
 journalctl -u tomcat-orders.service --since "15 minutes ago" --no-pager
 ~~~
 
-Tên unit, privileges và journald permissions tùy môi trường. Không dùng systemctl restart trên production chỉ để thử khi chưa có change window/authorization.
+Unit names, privileges, and `journald` permissions vary by host. Never run `systemctl restart` on production for ad-hoc testing without a change window and authorization.
 
-### 17.2. Những thuộc tính unit cần xác minh
+### 17.2. Unit Settings to Verify
 
-| Unit setting | Tác động nếu sai |
+| Unit Setting | Impact When Misconfigured |
 |---|---|
-| User/Group | Không đọc cert/conf hoặc không ghi work/logs |
-| Environment/EnvironmentFile | JVM opts, CATALINA_BASE, secrets và paths không đúng |
-| ExecStart | Gọi nhầm CATALINA_HOME hoặc script không tồn tại |
-| WorkingDirectory | Relative config paths không đúng |
-| Type | systemd hiểu readiness/process lifecycle sai |
-| Restart/RestartSec | Crash loop hoặc thậm chí restart quá nhanh che lỗi |
-| TimeoutStartSec/TimeoutStopSec | Kill process đang initialize/deploy hoặc không cleanup |
-| LimitNOFILE/TasksMax/MemoryMax | Resource exhaustion dưới tải |
-| ProtectSystem/ReadWritePaths | Không ghi temp/work/logs nếu sandbox restrictions quá chặt |
+| `User`/`Group` | Cannot read certs/conf or write `work`/`logs` |
+| `Environment`/`EnvironmentFile` | Wrong JVM opts, `CATALINA_BASE`, secrets, or paths |
+| `ExecStart` | Points to wrong `CATALINA_HOME` or missing script |
+| `WorkingDirectory` | Relative config paths resolve wrongly |
+| `Type` | `systemd` misinterprets readiness and process lifecycle |
+| `Restart`/`RestartSec` | Crash loops or fast restarts masking failures |
+| `TimeoutStartSec`/`TimeoutStopSec` | Kills initializing/deploying apps or aborts cleanup |
+| `LimitNOFILE`/`TasksMax`/`MemoryMax` | Resource exhaustion under load |
+| `ProtectSystem`/`ReadWritePaths` | Blocks writes to `temp`/`work`/`logs` if sandbox is too tight |
 
-Không áp đặt Type=forking hoặc simple mà không biết launcher dùng foreground hay forking. Nếu service wrapper tự fork mà unit không theo dõi PID chính xác, systemd có thể báo active sai hoặc không kill đúng child process.
+Never guess `Type=forking` vs. `simple` without checking whether the launcher runs foreground or forks. If a wrapper forks without tracking the PID accurately, `systemd` can misreport `active` or fail to stop child processes.
 
-### 17.3. Restart policy không thay readiness
+### 17.3. Restart Policy Is Not Readiness
 
-systemd có thể báo active khi Java process tồn tại. Nếu Connector bind thành công nhưng WAR fail, service vẫn có thể ở trạng thái active. Cần readiness probe ở tầng ứng dụng và LB admission policy bên ngoài trạng thái systemd.
+`systemd` reports `active` whenever the Java process exists. If the Connector binds while the WAR fails, the unit stays `active`. Enforce app-level readiness probes and LB admission policies outside `systemd` state.
 
-### 17.4. Startup timeout
+### 17.4. Startup Timeouts
 
-Nếu một WAR mất vài phút để migrate hoặc warm cache, TimeoutStartSec có thể hết trước khi app ready hoặc ngược lại service type báo startup complete quá sớm. Test với startup duration thực, chọn timeout hợp lý và loại bỏ work không cần thiết khỏi critical startup path khi có thể.
+If a WAR spends minutes migrating or warming caches, `TimeoutStartSec` may expire early, or `simple` units may report started prematurely. Test realistic startup durations, pick matching timeouts, and move non-critical work off the startup path where feasible.
 
-### 17.5. Systemd cleanup
+### 17.5. `systemd` Cleanup
 
-Kiểm tra ứng dụng có stop hooks, Executor shutdown và DB pool cleanup; sau systemctl stop ở sandbox, port được giải phóng và process không còn worker orphan. Không khẳng định clean shutdown chỉ vì systemd command trả exit code 0; xem logs/process.
+Verify stop hooks, Executor shutdowns, and DB pool closures; after `systemctl stop` in a sandbox, confirm ports release and zero orphan workers linger. Never declare clean shutdown solely because `systemctl` exited 0; inspect logs and processes.
 
-## 18. Windows Service và catalina.bat khác nhau
+## 18. Windows Services and `catalina.bat` Differ
 
-Tomcat trên Windows có thể chạy dưới service wrapper (Procrun), không đi qua cùng logic startup environment của catalina.bat được gọi thủ công.
+On Windows, Tomcat often runs via a service wrapper (Procrun) that bypasses `catalina.bat` startup logic.
 
-### 18.1. Kiểm tra service configuration
+### 18.1. Checking Service Configuration
 
 ~~~powershell
 Get-Service -Name 'TomcatOrders'
 sc.exe qc TomcatOrders
 ~~~
 
-Tên service chỉ là ví dụ. Trên Windows, sc.exe là binary hệ điều hành; trong PowerShell, tránh gọi sc vì có thể là alias Set-Content.
+Service names are illustrative. On Windows, `sc.exe` is the OS binary; in PowerShell avoid bare `sc`, which aliases `Set-Content`.
 
-### 18.2. Kiểm tra JVM options của Windows Service
+### 18.2. Checking Windows Service JVM Options
 
-Đừng mặc định CATALINA_OPTS trong setenv.bat đã được Windows Service wrapper sử dụng. Xem cấu hình service/procrun JVM tab hoặc command line/process options thực bằng công cụ được phép. Một Windows Service có thể cấu hình Jvm, JvmOptions, Startup/Shutdown Class, WorkingPath riêng.
+Do not assume `CATALINA_OPTS` in `setenv.bat` applies to the Windows Service wrapper. Inspect the service/Procrun JVM settings or live process command-line options with authorized tools. A Windows Service defines its own `Jvm`, `JvmOptions`, startup/shutdown classes, and `WorkingPath`.
 
-### 18.3. Test file permission/keystore
+### 18.3. Testing File and Keystore Permissions
 
-Service chạy bằng LocalService/NetworkService hoặc domain service account có quyền khác terminal của administrator. Một key trong Windows certificate store hoặc file PKCS12/JKS có thể đọc được từ terminal nhưng không đọc được bởi service account. Thử startup bằng service identity thực, xác nhận quyền private key.
+Services running as `LocalService`, `NetworkService`, or a domain service account hold different privileges from an administrator's terminal. A key in the Windows Certificate Store or PKCS12/JKS file readable in your shell may fail under the service account. Test startup under the real service identity to verify private-key ACLs.
 
-### 18.4. Windows paths có space và escape
+### 18.4. Windows Paths with Spaces and Escaping
 
-Ví dụ đường dẫn:
+Example paths:
 
 ~~~text
 C:\Program Files\Apache Software Foundation\Tomcat 10.1
 C:\tomcat\instances\orders
 ~~~
 
-Yêu cầu quoting phù hợp trong service config và scripts. Một biến môi trường có dấu backslash hoặc space không phải lý do tự ý chuyển secrets sang một directory public để giảm lỗi permissions.
+Quote paths properly in service configs and scripts. Backslashes or spaces in paths are never a reason to move secrets into a public directory to avoid permission errors.
 
-### 18.5. Kiểm tra shutdown/restart
+### 18.5. Testing Shutdown and Restart
 
-Chỉ dùng service manager trên sandbox đã được phép:
+Use the service manager only in an authorized sandbox:
 
 ~~~powershell
 Stop-Service -Name 'TomcatOrders'
 Start-Service -Name 'TomcatOrders'
 ~~~
 
-Đây là lệnh mô tả test, không thực thi trên service đang phục vụ traffic. Sau restart, kiểm tra đúng PID/JVM, ports, HTTPS, WAR readiness và log files.
+These commands illustrate testing, never to run blindly on live traffic nodes. Post-restart, verify the new PID/JVM, ports, HTTPS, WAR readiness, and logs.
 
-## 19. Docker/Kubernetes: startup test trong môi trường điều phối
+## 19. Docker/Kubernetes: Startup Tests in Orchestrated Environments
 
-Một container image có thể chứa đúng WAR và Tomcat version nhưng fail khi chạy với security context, volume mounts, environment và resource limits của cluster.
+A container image can pack the right WAR and Tomcat version yet fail under cluster security contexts, volume mounts, env vars, and resource limits.
 
-### 19.1. Không chỉ test docker build
+### 19.1. Do Not Stop at `docker build`
 
 ~~~text
 Image build success
@@ -1029,11 +1029,11 @@ Image build success
     != Kubernetes Service endpoint healthy
 ~~~
 
-Build đảm bảo layer/artifact tạo thành công; cần run/deploy test.
+Building verifies only image assembly; run and deployment tests are still required.
 
-### 19.2. File paths và non-root user
+### 19.2. File Paths and Non-Root Users
 
-Image có thể dùng:
+Images commonly lay out:
 
 ~~~text
 /usr/local/tomcat/
@@ -1044,13 +1044,13 @@ Image có thể dùng:
   work/
 ~~~
 
-Đây là cấu trúc phổ biến của một số image Tomcat nhưng không phải chuẩn bất biến. Khi chuyển sang runAsNonRoot, cần kiểm tra ownership và write permissions ở logs/temp/work/webapps theo Host deploy policy.
+This is common across official Tomcat images, though not universal. Under `runAsNonRoot`, check ownership and write permissions on `logs`/`temp`/`work`/`webapps` per Host deploy policy.
 
-Đừng test image bằng root rồi deploy production bằng non-root mà không chạy test với user/securityContext tương đương.
+Never test an image as `root` and deploy it to production as non-root without testing the matching `securityContext` user.
 
-### 19.3. Kubernetes probes
+### 19.3. Kubernetes Probes
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ~~~yaml
 startupProbe:
@@ -1073,79 +1073,79 @@ livenessProbe:
   failureThreshold: 3
 ~~~
 
-Các URLs **không tồn tại mặc định** trong Tomcat; app phải triển khai chúng hoặc cấu hình health endpoint phù hợp. Ngưỡng thời gian chỉ để minh họa, phải lấy từ startup distribution và application SLO.
+These URLs **do not exist by default** in Tomcat; apps must implement or configure matching health endpoints. Time thresholds are illustrative and must be tuned from real startup distributions and SLOs.
 
-### 19.4. Không dùng readiness == liveness bằng mọi giá
+### 19.4. Never Blindly Set Readiness Equal to Liveness
 
-Nếu DB ngừng hoạt động, readiness có thể trở thành false để tránh gửi requests mới tới node không phục vụ được. Nhưng nếu liveness cũng fail vì DB ngoài, Kubernetes có thể restart liên tục tất cả Tomcat pods khi DB outage, làm mất logs/in-flight work mà không sửa dependency.
+If the database goes down, readiness should turn false so traffic stops hitting unready Pods. If liveness also fails on external DB outages, Kubernetes enters a restart loop across every Tomcat Pod, wiping logs and in-flight work without fixing the DB.
 
-Liveness nên phản ánh tình huống process bị kẹt không thể tự phục hồi; readiness phản ánh ability to serve. Startup probe bảo vệ app trong giai đoạn warm-up.
+Liveness signals unrecoverable process wedging; readiness signals ability to serve; startup probes guard initial warm-up.
 
-### 19.5. Graceful shutdown
+### 19.5. Graceful Shutdown
 
-Khi pod bị terminate, readiness/drain, SIGTERM và terminationGracePeriodSeconds phải đủ cho in-flight requests hoàn tất trong giới hạn an toàn, Servlet listeners và connection pools cleanup. Nếu grace period quá ngắn, pod bị SIGKILL trước khi WAR shutdown, có thể mất session in-memory và request state.
+On Pod termination, readiness/draining, `SIGTERM`, and `terminationGracePeriodSeconds` must give in-flight requests time to finish safely and let Servlet listeners and pools clean up. Too short a grace period triggers `SIGKILL` before WAR shutdown completes, losing in-memory sessions and request state.
 
-### 19.6. Version và artifact identity
+### 19.6. Version and Artifact Identity
 
-Pin Tomcat image digest và JDK version, xác nhận WAR checksum được deploy. Khi image thay version tự động theo floating tag, configtest của CI có thể chạy trên một image khác với production. Gắn build metadata trong deployment logs/metrics để xác minh consistency.
+Pin Tomcat image digests and JDK versions, and confirm the deployed WAR checksum. When floating tags auto-update upstream, CI `configtest` may run against a different image than production. Emit build metadata into deployment logs/metrics to audit consistency.
 
-### 19.7. Observability container
+### 19.7. Container Observability
 
-Log stdout/stderr có thể được thu trực tiếp bởi cluster logging; Tomcat JULI cũng có thể ghi file không được ship. Trong test, gửi một request và xác nhận startup/access/error logs tới đúng hệ thống thu thập, không cần bật debug logs chứa secrets.
+Cluster logging often captures stdout/stderr while Tomcat JULI writes unshipped local files. In tests, send a request and confirm startup, access, and error logs reach the log collector without enabling secret-leaking debug logs.
 
-## 20. Kiểm thử giới hạn tài nguyên và ổn định sau startup
+## 20. Testing Resource Limits and Post-Startup Stability
 
-Một process Tomcat có thể startup đúng ở tải thấp nhưng sụp khi traffic tăng. Sau smoke test nên có bài thử capacity baseline trên staging.
+A Tomcat process can boot cleanly under zero load and collapse as traffic arrives. Follow smoke tests with a staging capacity baseline.
 
-### 20.1. Những nguồn tài nguyên chính
+### 20.1. Core Resource Constraints
 
-| Resource | Mất cân bằng thường gặp | Quan sát |
+| Resource | Common Imbalance | Observation |
 |---|---|---|
-| Heap | OutOfMemoryError: Java heap space, GC pressure | JMX/JFR/GC logs |
-| Native memory | Direct buffers, metaspace, thread stacks | RSS/native memory/JVM diagnostics |
-| Request workers | currentThreadsBusy gần limit | Tomcat ThreadPool/Executor metrics |
-| TCP connections | maxConnections/backlog | Connector/OS/proxy metrics |
-| JDBC pool | Active=max, waiters tăng | Pool/JNDI metrics |
-| HTTP client pool | Acquire wait, socket timeout | HTTP client metrics/traces |
-| File descriptors | Too many open files | OS limits/FD count |
-| Disk | logs/work/temp đầy | Disk, fs permission/quotas |
-| CPU/GC | startup warm-up hoặc hot paths | CPU profiling/JFR/GC logs |
-| Threads/pids | unable to create native thread | Thread count, cgroup PID limits |
+| Heap | `OutOfMemoryError: Java heap space`, GC pressure | JMX / JFR / GC logs |
+| Native memory | Direct buffers, metaspace, thread stacks | RSS / native memory / JVM diagnostics |
+| Request workers | `currentThreadsBusy` near cap | Tomcat ThreadPool / Executor metrics |
+| TCP connections | `maxConnections` / backlog saturation | Connector / OS / proxy metrics |
+| JDBC pool | `Active == max`, rising waiters | Pool / JNDI metrics |
+| HTTP client pool | Acquire waits, socket timeouts | HTTP client metrics / traces |
+| File descriptors | `Too many open files` | OS limits / FD count |
+| Disk | `logs`/`work`/`temp` full | Disk usage, fs permissions / quotas |
+| CPU / GC | Startup warm-up or hot paths | CPU profiling / JFR / GC logs |
+| Threads / PIDs | `unable to create native thread` | Thread count, cgroup PID limits |
 
-### 20.2. Warm-up khác steady state
+### 20.2. Warm-Up Differs from Steady State
 
-JIT compilation, classloading, JSP compilation, Spring bean initialization, database pool warm-up và lazy caches có thể khiến request đầu tiên chậm. Đo startup readiness threshold và warm-up request riêng, tránh coi một request sau startup là p99 representative cho production.
+JIT compilation, classloading, JSP compilation, Spring bean init, DB pool warm-up, and lazy caches make early requests slow. Measure startup readiness and warm-up separately so first-request latency is never reported as steady-state production p99.
 
-### 20.3. Đừng tăng pool theo phản xạ
+### 20.3. Never Reflexively Grow Thread Pools
 
-Nếu 200 request-processing threads đều chờ một JDBC pool 20 connections, tăng maxThreads lên 400 không làm database nhanh hơn. Dùng thread dumps, JDBC pool metrics và traces để xác định root cause. Startup/load test phải ghi cả error rate và saturation, không chỉ throughput.
+If 200 worker threads block waiting on a 20-connection JDBC pool, bumping `maxThreads` to 400 will not speed up the database. Use thread dumps, JDBC pool metrics, and traces to locate the bottleneck. Startup/load tests must record error rates and saturation alongside throughput.
 
-### 20.4. Kiểm tra không rò rỉ sau restart/redeploy
+### 20.4. Check for Leaks Across Restarts and Redeploys
 
-Chạy một chu kỳ:
+Run a bounded loop:
 
 ~~~text
 Start Tomcat -> deploy WAR -> smoke
 Undeploy/redeploy WAR -> smoke
-Repeat vài lần -> so thread count/metaspace/heap
-Stop Tomcat -> kiểm tra process/ports/resources release
+Repeat several times -> compare thread count/metaspace/heap
+Stop Tomcat -> verify process/ports/resources released
 ~~~
 
-Không yêu cầu số thread/heap chính xác bằng nhau sau từng lần (JVM JIT/GC/cache thay đổi), mà tìm xu hướng bất thường và Tomcat leak warnings. Một thread leak có thể chỉ xuất hiện sau nhiều lần redeploy.
+Do not demand identical thread/heap numbers on every iteration (JIT/GC/caches fluctuate); look for monotonic growth and Tomcat leak warnings. Thread leaks often surface only after repeated redeploys.
 
-### 20.5. Không biến performance test thành stress test production
+### 20.5. Never Turn Performance Tests into Production Stress Tests
 
-Test resource limits cần sandbox/canary với request rate và data fixtures giới hạn. Không gây intentional OOM, exhaustion hoặc port saturation trên node production đang phục vụ khách hàng nếu chưa có một change/chaos plan được phê duyệt.
+Test resource limits in a sandbox or tightly capped canary with bounded request rates and fixtures. Never trigger intentional OOMs, resource exhaustion, or port saturation on live customer nodes without an approved change/chaos plan.
 
-## 21. Tự động hóa preflight và startup smoke trong CI
+## 21. Automating Preflight and Startup Smoke in CI
 
-Một test harness tốt có thể chạy nhiều lần, cho FAIL rõ ràng, giới hạn thời gian và không động vào instance không thuộc quyền sở hữu. Những script dưới đây là **mẫu học tập cho CATALINA_BASE sandbox**, không được copy chạy trên production chưa kiểm tra.
+A solid harness is repeatable, fails unambiguously, enforces timeouts, and never touches unowned instances. The scripts below are **educational examples for a sandbox `CATALINA_BASE`**—never copy and run blindly on production.
 
-### 21.1. Thiết kế test harness an toàn
+### 21.1. Safe Test Harness Design
 
 ~~~text
 Inputs:
-  CATALINA_HOME, CATALINA_BASE sandbox, expected WAR Context
+  CATALINA_HOME, sandbox CATALINA_BASE, expected WAR Context
   expected HTTP URL, startup deadline
 
 Actions:
@@ -1154,16 +1154,16 @@ Actions:
   Start Tomcat test process
   Poll HTTP readiness with bounded retries
   Save sanitized logs and exit status
-  Stop only process launched by the harness
+  Stop only the process launched by the harness
 
 Outputs:
   PASS/FAIL + duration, version, reason
-  Logs có kiểm soát
+  Controlled logs
 ~~~
 
-Không tạo script kill mọi process có tên java hoặc delete toàn bộ thư mục /tmp/tomcat theo pattern. Test harness phải có identity của process/container nó sở hữu và isolation riêng.
+Never write scripts that `kill` every process named `java` or `rm -rf /tmp/tomcat*`. Harnesses must track the exact process/container ID they own inside isolated workspaces.
 
-### 21.2. Bash preflight với configtest
+### 21.2. Bash Preflight with `configtest`
 
 ~~~sh
 #!/usr/bin/env bash
@@ -1183,11 +1183,11 @@ echo "Running Tomcat configtest for test instance"
 echo "CONFIGTEST_PASS"
 ~~~
 
-Script trên **chỉ làm preflight**; nó không chứng minh port, WAR hay readiness. Với set -u, biến chưa khai báo sẽ làm script thất bại; điều kiện -z ở trên còn phát hiện biến được khai báo nhưng rỗng. Trong harness thực, cần kiểm tra resolved paths nằm trong staging workspace và user chạy đúng quyền. Không chạy script khi các biến trỏ tới production instance.
+This script performs **preflight only**; it does not verify ports, WARs, or readiness. With `set -u`, unset variables fail; `-z` catches declared-but-empty variables. Real harnesses must also verify resolved paths sit inside the staging workspace under the proper service user. Never run this pointing at production.
 
-### 21.3. Ví dụ bounded readiness polling
+### 21.3. Bounded Readiness Polling Example
 
-Đoạn sau giả định Tomcat sandbox **đã được launch** bằng service/container harness khác; URL là endpoint readiness do ứng dụng tạo:
+Assumes the sandbox Tomcat was **already launched** by a service/container supervisor, and the URL is an app-defined readiness endpoint:
 
 ~~~sh
 #!/usr/bin/env bash
@@ -1217,15 +1217,15 @@ fi
 echo "READINESS_PASS"
 ~~~
 
-Ở đây --fail coi HTTP 4xx/5xx là lỗi; kiểm thử phù hợp khi endpoint readiness trả 2xx chỉ khi ready. Nếu endpoint có contract cần đúng 200 và JSON body cụ thể, phải assert status/body/schema riêng, không chỉ curl exit code.
+Here `--fail` treats HTTP 4xx/5xx as errors, suitable when readiness returns 2xx only once ready. If the contract demands exact `200` and a specific JSON payload, assert status, body, and schema explicitly rather than relying on `curl`'s exit code alone.
 
-Đừng đưa Authorization Bearer token vào command line/CI logs chỉ để probe endpoint. Dùng một health endpoint chỉ accessible từ mạng quản trị phù hợp và không để lộ dữ liệu nhạy cảm.
+Never pass `Authorization: Bearer` tokens on command lines or in CI logs just to probe health. Keep health endpoints on restricted management networks without leaking sensitive data.
 
-### 21.4. Chú ý tổng deadline
+### 21.4. Watch the Total Deadline
 
-30 attempts × (curl timeout tối đa 3s + sleep 2s) có thể kéo dài nhiều phút. Cần tính **total test deadline** cho CI/rollout, không chỉ max-time trên từng request. Với automation production, dùng deadline theo wall clock của test harness để tránh một process kẹt vô hạn.
+30 attempts × (up to 3s curl timeout + 2s sleep) can stretch across several minutes. Enforce a **total wall-clock deadline** on the CI harness rather than per-request timeouts alone so a stuck process cannot hang indefinitely.
 
-### 21.5. Ví dụ PowerShell configtest + probe
+### 21.5. PowerShell `configtest` + Probe Example
 
 ~~~powershell
 $ErrorActionPreference = 'Stop'
@@ -1257,7 +1257,7 @@ for ($i = 0; $i -lt 30; $i++) {
             break
         }
     } catch {
-        # Chưa ready: thử lại trong khoảng thời gian bị giới hạn.
+        # Not ready yet: retry within bounded attempts.
     }
     Start-Sleep -Seconds 2
 }
@@ -1269,11 +1269,11 @@ if (-not $healthy) {
 Write-Output 'READINESS_PASS'
 ~~~
 
-Đây là sample dự kiến chạy bằng PowerShell 5.1+ trên Windows CI staging. Invoke-WebRequest/HTTP behavior khác theo PowerShell versions; xác minh script trên runner thực. Nó **không tự start/stop** Tomcat; container/service harness khác phải quản lý lifecycle sandbox. Không dùng script để probe production nếu policy không cho phép.
+Intended for PowerShell 5.1+ on Windows CI staging. `Invoke-WebRequest` behavior differs across PowerShell versions; verify on your actual runner. This script **does not start or stop** Tomcat; an external supervisor manages the sandbox lifecycle. Never probe production without authorization.
 
-### 21.6. Tách configtest khỏi deployment test
+### 21.6. Separate `configtest` from Deployment Tests
 
-Pipeline có thể tổ chức stages:
+Pipelines can organize stages as:
 
 ~~~mermaid
 flowchart LR
@@ -1287,43 +1287,43 @@ flowchart LR
     A --> B --> C --> D --> E --> F --> G
 ~~~
 
-Ở các tổ chức có nhiều webapps, build artifact và Tomcat config có thể đến từ các pipelines khác nhau. Quan trọng là **tổng hợp đúng versions** khi integration test: WAR version X phải được deploy trên Tomcat config revision Y/JDK Z giống bản cuối cùng sẽ dùng.
+In multi-webapp organizations, WAR artifacts and Tomcat config may come from separate pipelines. Ensure integration tests **combine the exact target versions**: WAR version X deployed onto the exact Tomcat config revision Y and JDK Z headed to production.
 
-### 21.7. Dùng staging database và fixtures nhỏ
+### 21.7. Use Staging Databases and Minimal Fixtures
 
-Smoke tests về JNDI/DB không được sửa dữ liệu production hoặc tạo hàng trăm business records rồi quên cleanup. Dùng database test namespace, transaction rollback/fixtures, hoặc query read-only có giá trị kiểm tra rõ. Không chạy destructive migrations trong một smoke CI chia sẻ.
+JNDI/DB smoke tests must never mutate production data or leave hundreds of orphaned records behind. Use dedicated test namespaces, rolled-back transactions, or clean read-only validation queries. Never run destructive migrations inside a shared CI smoke step.
 
-## 22. Failure injection: kiểm tra fail-safe thay vì chỉ happy path
+## 22. Failure Injection: Verify Fail-Safe Behavior Beyond the Happy Path
 
-Các negative tests giúp xác nhận Tomcat/ứng dụng **từ chối** cấu hình không an toàn và cung cấp tín hiệu lỗi hữu ích. Chỉ thử trên staging/sandbox do team sở hữu.
+Negative tests prove Tomcat and the application **reject** unsafe configs and emit actionable diagnostics. Run them only in team-owned staging/sandboxes.
 
-### 22.1. Ma trận thí nghiệm
+### 22.1. Experiment Matrix
 
-| Lỗi cố ý trên bản sao staging | Bằng chứng mong đợi | Điều không được làm |
+| Intentional Fault on Staging Copy | Expected Evidence | What Never to Do |
 |---|---|---|
-| server.xml thiếu tag đóng | XML/configtest FAIL | Sửa production server.xml |
-| Connector port trùng process khác | Startup/bind FAIL có log rõ | Kill process lạ trên host |
-| Sai JDK major class version | WAR ClassVersion ERROR | Tự cài JDK khác lên production |
-| Không có required keystore file | TLS Connector fail hoặc handshake unavailable | Copy private key vào public webapps |
-| Sai certificate hostname | HTTPS client verification FAIL | Dùng curl -k rồi ghi PASS |
-| AJP thiếu required secret | Connector bị từ chối startup theo policy | Tắt secretRequired để che lỗi |
-| Context descriptor sai Resource name | JNDI lookup FAIL | Đổi quyền DB bừa bãi |
-| DB outage tại readiness | Ready false; liveness theo contract | Restart mọi Tomcat nodes vô hạn |
-| Missing WAR class/incorrect Servlet version | Context deployment FAIL | Copy Tomcat libs ngẫu nhiên |
-| Directory listing bị bật ngoài policy | Security test FAIL | Public thư mục hệ thống |
-| Access log path không ghi được | Logging/permission test FAIL | Chạy Tomcat bằng root |
-| TLS reverse proxy thiếu forwarded proto | Redirect/cookie test FAIL | Trust headers của client bất kỳ |
-| WAR không còn deployment mapping | HTTP expected route FAIL | Kết luận do CPU/memory |
-| Executor/DB pool bị giới hạn thấp | Saturation/tracing test chỉ staging | Stress trên production |
-| Ứng dụng tạo thread leak khi redeploy | Resource trend/warning FAIL | Restart liên tục che leak |
+| `server.xml` missing closing tag | XML/`configtest` FAIL | Edit production `server.xml` |
+| Connector port clashes with existing process | Startup/bind FAIL with clear log | Kill unknown host processes |
+| Wrong JDK major class version | WAR `ClassVersion` ERROR | Install arbitrary JDK on production |
+| Missing required keystore file | TLS Connector fails or handshake unavailable | Copy private keys into public `webapps` |
+| Wrong certificate hostname | HTTPS client verification FAIL | Pass `curl -k` and mark PASS |
+| AJP missing `required` secret | Connector startup rejected per policy | Disable `secretRequired` to hide error |
+| Context descriptor wrong Resource name | JNDI lookup FAIL | Grant broad DB permissions recklessly |
+| DB outage at readiness | Ready false; liveness obeys contract | Restart all Tomcat nodes endlessly |
+| Missing WAR class / wrong Servlet version | Context deployment FAIL | Drop random JARs into Tomcat `lib` |
+| Directory listing enabled contrary to policy | Security test FAIL | Expose system directories |
+| Unwritable access log path | Logging/permission test FAIL | Run Tomcat as `root` |
+| TLS reverse proxy missing forwarded proto | Redirect/cookie test FAIL | Trust headers from arbitrary clients |
+| WAR lacks expected deployment mapping | Expected HTTP route FAIL | Blame CPU or memory |
+| Executor/DB pool capped low | Saturation/trace test in staging only | Stress production |
+| App leaks threads on redeploy | Resource trend/warning FAIL | Restart continuously to mask leaks |
 
-### 22.2. Test khởi động bị lỗi có thể vẫn exit 0 ở launcher
+### 22.2. Failed Startup Can Still Exit 0 at the Launcher
 
-Trong một số setup, shell/service manager có thể trả success cho thao tác “launch process” dù WAR thất bại sau đó. Test oracle phải là **cặp kết quả**: process lifecycle và HTTP/context readiness, không chỉ lệnh start trả exit code 0.
+In some setups, a shell script or service manager returns success for "launched process" even when the WAR fails seconds later. The test oracle must check **the pair**: process lifecycle AND HTTP/Context readiness, never just start-command exit code 0.
 
-### 22.3. Chỉ một Context fail không phải tất cả Connector fail
+### 22.3. One Context Failing Does Not Mean Every Connector Failed
 
-Nếu application war bị lỗi init nhưng HTTP Connector vẫn hoạt động, testcase nên đánh dấu FAIL **cho app** mà không mô tả sai là Tomcat process đã chết. Alert và rollback scope phải phân biệt:
+If a WAR fails init while the HTTP Connector keeps listening, mark the **app test FAIL** without falsely claiming the Tomcat process died. Separate alerting and rollback scopes:
 
 ~~~text
 Server process availability
@@ -1332,197 +1332,197 @@ Webapp Context availability
 Business readiness
 ~~~
 
-### 22.4. Kiểm tra startup timeout
+### 22.4. Check Startup Timeouts
 
-Một WAR tốn 90 giây khởi tạo hợp lệ nhưng readiness deadline chỉ 30 giây có thể fail do test threshold sai. Cần xác định baseline startup distribution, đặt startup deadline có ý nghĩa và xem log để phân biệt slow-but-progressing với deadlock/hung startup.
+A WAR legitimately taking 90 seconds to boot will fail a 30-second readiness deadline because of a bad threshold. Measure real baseline startup distributions, pick realistic deadlines, and read logs to distinguish slow-but-progressing boots from deadlocked hangs.
 
-### 22.5. Negative test về auth/management
+### 22.5. Negative Auth and Management Tests
 
-Trên staging, yêu cầu không auth tới một endpoint protected phải bị từ chối đúng policy. Cần test Tomcat Manager/Host Manager không exposed ngoài management network, AJP không public, server info không bị lộ ngoài ý muốn và default examples/docs phù hợp policy.
+In staging, unauthenticated requests to protected endpoints must be rejected per policy. Verify Tomcat Manager/Host Manager are unreachable outside management networks, AJP is not public, server banners are constrained per policy, and default `examples`/`docs` comply with policy.
 
-Không thử brute-force password hoặc gửi payload khai thác tới dịch vụ không sở hữu; mục tiêu là verify những bảo vệ đã khai báo trên environment được phê duyệt.
+Never brute-force passwords or send exploit payloads to unowned systems; verify declared protections within approved boundaries.
 
-### 22.6. Kiểm tra tính idempotent sau restart
+### 22.6. Test Idempotency Across Restarts
 
-Một app khởi động lại có thể chạy migration/scheduler/job registration lần nữa. Test restart nhiều lần và xác nhận các side effects (schema migration, message subscription, scheduled jobs) không nhân đôi không mong muốn. Container lifecycle đúng về mặt Servlet chưa chắc nghiệp vụ idempotent.
+Restarting an app can re-run migrations, schedulers, or job registrations. Test repeated restarts and verify side effects (schema migrations, message subscriptions, scheduled jobs) do not duplicate unexpectedly. Clean Servlet lifecycle callbacks alone do not guarantee business idempotency.
 
-## 23. Năm ca sự cố thực tế để phân tích
+## 23. Five Real-World Incident Scenarios to Analyze
 
-### 23.1. Case A: configtest PASS, Tomcat không nghe 8080
+### 23.1. Case A: `configtest` PASSES, Tomcat Fails to Listen on 8080
 
-**Bối cảnh:** CI chạy configtest đạt, nhưng staging Tomcat startup báo BindException.
+**Context:** CI `configtest` passes, yet staging Tomcat startup throws `BindException`.
 
-**Bằng chứng:** một process khác đã bind địa chỉ/port mà Connector cần. Configtest đã parse cấu hình nhưng không chứng minh hoàn tất runtime binding.
+**Evidence:** Another process already holds the Connector's IP/port. `configtest` parsed the config without binding live sockets.
 
-**Hướng xử lý:**
+**Resolution:**
 
-1. Kiểm tra process/port owner bằng OS tools có quyền.
-2. Đối chiếu Connector address/port với topology.
-3. Chọn cổng staging riêng hoặc sửa deployment config có phê duyệt.
-4. Restart sandbox và test HTTP.
-5. Bổ sung live port bind test sau configtest.
+1. Identify the port-owning process using authorized OS tools.
+2. Check Connector address/port against environment topology.
+3. Assign a dedicated staging port or update deployment config with approval.
+4. Restart the sandbox and verify HTTP.
+5. Add live port-bind verification after `configtest`.
 
-Không xóa/kill process hiện hữu mà chưa xác minh ownership.
+Never kill an existing process without confirming ownership.
 
-### 23.2. Case B: Tomcat trả 200 ở ROOT, WAR orders báo 404
+### 23.2. Case B: Tomcat Returns 200 on `ROOT`, `/orders` WAR Returns 404
 
-**Bối cảnh:** Monitor gọi / và thấy HTTP 200, nhưng user gọi /orders/api/orders bị 404.
+**Context:** Monitoring hits `/` and sees HTTP 200, while users calling `/orders/api/orders` get 404.
 
-**Khả năng:**
+**Possibilities:**
 
-- orders.war chưa được deploy theo Host autoDeploy policy.
-- Context name khác (orders##v2, Context descriptor khác).
-- WAR được deploy nhưng ServletContext startup fail.
-- Servlet/Controller mapping không match.
-- Request tới nhầm virtual Host hoặc proxy rewrite sai.
+- `orders.war` was not deployed per `Host` `autoDeploy` policy.
+- Context name differs (`orders##v2`, external Context descriptor).
+- WAR deployed, yet `ServletContext` startup failed.
+- Servlet/Controller mapping mismatch.
+- Request hit the wrong virtual `Host` or proxy rewrote the path.
 
-**Hướng xử lý:** kiểm tra context inventory, HostConfig logs, Context path và root-cause exceptions. Sửa readiness probe để trỏ tới đúng app, không dùng ROOT thay thế.
+**Resolution:** Check Context inventory, `HostConfig` logs, Context path, and root-cause exceptions. Point readiness probes at the real app rather than `ROOT`.
 
-### 23.3. Case C: HTTPS port mở nhưng browser báo certificate error
+### 23.3. Case C: HTTPS Port Open, Browser Shows Certificate Error
 
-**Bối cảnh:** 8443 LISTEN, curl -k trả HTTP 200, nhưng browser từ chối.
+**Context:** Port 8443 is `LISTEN` and `curl -k` returns 200, yet browsers refuse the connection.
 
-**Nguyên nhân gợi ý:** certificate expired, hostname mismatch, chain missing hoặc CA không trusted. Từ việc curl -k thành công không thể kết luận TLS đúng.
+**Likely causes:** Expired cert, hostname mismatch, missing intermediate chain, or untrusted CA. `curl -k` succeeding proves nothing about TLS trust.
 
-**Hướng xử lý:** keytool/openssl s_client với SNI, curl --cacert/host verification, kiểm tra certificate chain và server certificate selection, sau đó test lại qua proxy/host thực.
+**Resolution:** Inspect with `keytool` and `openssl s_client` using SNI, test `curl --cacert` with hostname verification, fix chain and cert selection, and retest through the real host/proxy.
 
-### 23.4. Case D: WAR deploy, DB lỗi ở request đầu tiên
+### 23.4. Case D: WAR Deploys, First Request Fails on DB
 
-**Bối cảnh:** Catalina startup logs có thể báo deploy thành công, readiness đơn giản trả 200, nhưng request /orders/checkout nhận 500 với SQLException.
+**Context:** Catalina startup logs look clean and naive readiness returns 200, yet `/orders/checkout` throws 500 with `SQLException`.
 
-**Nguyên nhân gợi ý:** DataSource được khởi tạo lười; JNDI lookup hoặc pool borrow chỉ được gọi khi business request chạy. Hoặc schema migration/permission chưa đúng.
+**Likely causes:** `DataSource` initializes lazily; JNDI lookup or pool borrow runs only on the first business call, or schema migrations/DB permissions are wrong.
 
-**Hướng xử lý:** chia ba test JNDI lookup, Connection borrow, query read-only/contract. Cập nhật readiness policy có đo dependency thiết yếu nhưng không tạo query storm.
+**Resolution:** Split checks into JNDI lookup, `Connection` borrow, and safe read-only query. Update readiness to cover essential dependencies without triggering query storms.
 
-### 23.5. Case E: Windows Service không đọc keystore nhưng catalina.bat chạy được
+### 23.5. Case E: Windows Service Cannot Read Keystore While `catalina.bat` Works
 
-**Bối cảnh:** Admin mở terminal thử catalina.bat run thì HTTPS được, nhưng Windows Service báo UnrecoverableKeyException/file permission error.
+**Context:** Admin runs `catalina.bat run` in a terminal and HTTPS works, yet the Windows Service throws `UnrecoverableKeyException` or file permission errors.
 
-**Khả năng:** service account khác user terminal; JvmOptions/JDK khác; Windows Certificate Store private key permission không kế thừa; service working directory khác.
+**Possibilities:** Different service account vs. interactive user; different `JvmOptions`/JDK; Windows Certificate Store private-key ACLs not granted to the service user; different working directory.
 
-**Hướng xử lý:** xác minh effective service account, Java runtime/JVM options, certificate alias/key ACL và resolved file path; test lại bằng service wrapper trên staging.
+**Resolution:** Check the effective service account, Java runtime/JVM options, certificate alias/key ACLs, and resolved file path; retest via the service wrapper in staging.
 
-Không chuyển private key vào một thư mục world-readable để “sửa nhanh”.
+Never move a private key into a world-readable folder as a "quick fix."
 
-## 24. Troubleshooting nhanh: triệu chứng → lớp cần kiểm tra
+## 24. Quick Troubleshooting: Symptom → Layer to Check
 
-| Triệu chứng | Nghi vấn | Bằng chứng/test đầu tiên |
+| Symptom | Suspect | First Evidence / Test |
 |---|---|---|
-| configtest XML parse FAIL | server.xml/context.xml lỗi well-formed | XML parser, dòng/cột lỗi |
-| configtest PASS nhưng service không start | Port, permission, JVM options hoặc component start error | Catalina lifecycle logs + bind check |
-| systemd active nhưng không có HTTP | JVM còn sống, Connector không bind | ss/curl/JMX/Connector logs |
-| Windows Service fail, script CLI chạy | Service account/JvmOptions/working directory khác | Service wrapper config, certificate ACL |
-| HTTP connect refused | Không có listener đúng IP/port | OS port/process owner |
-| HTTP connect timeout | Firewall/proxy/routing/backlog | Network ACL, proxy log, Connector metrics |
-| HTTP 404 ở ROOT | Không có ROOT app; có thể bình thường | Test đúng Context path |
-| HTTP 404 ở expected WAR | Context không deploy, Host/path hoặc servlet mapping sai | HostConfig logs, Context inventory |
-| HTTP 503 ở app | Context unavailable, readiness fail, dependency outage | App/Catalina logs và ready contract |
-| HTTP 500 ở startup request | Bean/listener/JNDI/DB failure | Root cause/stack trace, DataSource test |
-| NoClassDefFoundError | WAR missing library, classloader mismatch | WEB-INF/lib, JDK/Servlet version |
-| UnsupportedClassVersionError | Build target mới hơn Tomcat JVM | Actual Java runtime, class file major |
-| Servlet/Filter ClassCastException | javax.servlet/jakarta.servlet mismatch | Dependency tree, Tomcat major |
-| TLS handshake fail | Keystore/key/truststore/ciphers | SSLHostConfig logs, keytool/openssl |
-| Browser certificate warning | Hostname/chain/expiry/trust issue | curl --cacert, SNI verification |
-| curl -k PASS, curl verify FAIL | TLS verification bị vô hiệu khi test | Bỏ -k, kiểm CA/hostname |
-| AJP disabled hoặc refused | SecretRequired, bind address, proxy config | AJP logs + trusted proxy smoke |
-| Redirect loop qua proxy | Scheme/Host/X-Forwarded-* processing | RemoteIpValve/proxy trust/cookie flags |
-| Login thành công một node, fail node khác | Local session/stickiness/replication | Cross-node session test |
-| JNDI NameNotFoundException | Resource/ResourceLink hoặc scope Context sai | JNDI lookup |
-| JNDI lookup PASS, DB FAIL | Driver/pool/auth/network/schema | getConnection + read-only query |
-| App chỉ fail lúc request đầu tiên | Lazy init hoặc resource thiếu | App-specific readiness + logs |
-| No access logs | AccessLogValve/logging config/permission | Gửi probe rồi kiểm log sink |
-| Tomcat logs không đến monitoring | JULI stdout/file shipping config sai | Collector/agent verification |
-| OOM khi WAR deploy | Heap/metaspace/native memory/GC pressure | JVM logs/JFR/limits |
-| Unable to create native thread | OS pids/cgroup/native memory exhaustion | Thread count/limits |
-| Cổng đúng nhưng HTTPS sai vhost | SNI/Host mapping mismatch | curl --resolve + certificate |
-| Sau restart có duplicate scheduled jobs | Nhiều WAR nodes/contexts hoặc listener double-start | Context inventory, job logs |
-| Redeploy lâu ngày làm RAM tăng | Classloader/thread/pool leak | Tomcat leak warnings, JFR/heap |
-| Kubernetes liveness restart loop | Probe lệ thuộc DB hoặc startup deadline thấp | Pod events/probe stats |
-| Health 200 nhưng p99 cực cao | Endpoint không phản ánh queue/downstream | Load metrics, thread dump/traces |
+| `configtest` XML parse FAIL | Malformed `server.xml`/`context.xml` | XML parser line/column error |
+| `configtest` PASS, service fails start | Port, permissions, JVM opts, or init error | Catalina lifecycle logs + bind check |
+| `systemd` active, no HTTP | JVM alive, Connector failed bind | `ss`/`curl`/JMX/Connector logs |
+| Windows Service fails, CLI works | Different service account/`JvmOptions`/cwd | Service wrapper config, cert ACLs |
+| HTTP connection refused | No listener on IP/port | OS port/process owner |
+| HTTP connect timeout | Firewall, proxy, routing, or backlog | Network ACL, proxy logs, Connector metrics |
+| HTTP 404 on `ROOT` | No `ROOT` app (often normal) | Test the real Context path |
+| HTTP 404 on expected WAR | Undeployed Context, wrong Host/path/mapping | `HostConfig` logs, Context inventory |
+| HTTP 503 on app | Context unavailable, readiness fail, dep outage | App/Catalina logs and readiness contract |
+| HTTP 500 on first request | Bean, listener, JNDI, or DB failure | Root cause stack trace, `DataSource` test |
+| `NoClassDefFoundError` | Missing WAR library or classloader mismatch | `WEB-INF/lib`, JDK/Servlet version |
+| `UnsupportedClassVersionError` | Compiled for newer Java than Tomcat JVM | Live Java runtime, class major version |
+| Servlet/Filter `ClassCastException` | `javax.servlet`/`jakarta.servlet` mismatch | Dependency tree, Tomcat major version |
+| TLS handshake fails | Keystore, key, truststore, or ciphers | `SSLHostConfig` logs, `keytool`/`openssl` |
+| Browser cert warning | Hostname, chain, expiry, or untrusted CA | `curl --cacert`, SNI verification |
+| `curl -k` PASS, verify FAIL | Test disabled TLS verification | Drop `-k`, check CA/hostname |
+| AJP disabled or refused | `secretRequired`, bind address, proxy config | AJP logs + trusted proxy smoke |
+| Redirect loop via proxy | Scheme/Host/`X-Forwarded-*` processing | `RemoteIpValve`, proxy trust, cookie flags |
+| Login works on node 1, fails node 2 | Local session, stickiness, or replication | Cross-node session test |
+| JNDI `NameNotFoundException` | Wrong `Resource`/`ResourceLink` or Context scope | JNDI lookup |
+| JNDI PASS, DB FAIL | Driver, pool, auth, network, or schema | `getConnection` + read-only query |
+| Fails only on first request | Lazy init or missing runtime resource | App-specific readiness + logs |
+| Missing access logs | `AccessLogValve`/logging config/permissions | Send probe and inspect log sink |
+| Logs absent from monitoring | Wrong JULI stdout/file shipping config | Collector/agent verification |
+| OOM on WAR deploy | Heap, metaspace, native memory, GC limits | JVM logs, JFR, cgroup limits |
+| `Unable to create native thread` | OS PIDs/cgroup/native memory exhaustion | Thread count / OS limits |
+| Port right, HTTPS wrong vhost | SNI / `Host` mapping mismatch | `curl --resolve` + certificate |
+| Duplicate scheduled jobs on restart | Multiple nodes/contexts or double listener start | Context inventory, job logs |
+| RAM climbs over repeated redeploys | Classloader, thread, or pool leak | Tomcat leak warnings, JFR/heap |
+| Kubernetes liveness restart loop | Probe depends on DB or startup deadline too short | Pod events and probe stats |
+| Health 200 yet p99 spikes | Endpoint ignores queue/downstream saturation | Load metrics, thread dumps/traces |
 
-### 24.1. Thứ tự ưu tiên khi điều tra
+### 24.1. Investigation Order
 
-1. Đúng node/process/version/port/Context không?
-2. Có error trước hoặc ngay khi Catalina.load/Server.start không?
-3. Connector đã bind, protocol/TLS đúng chưa?
-4. WAR deploy thành công, ServletContext đã init chưa?
-5. Readiness/DB/JNDI và security chain có hoạt động không?
-6. Reverse proxy và load balancer có route đến đúng instance/Host chưa?
-7. Có resource saturation hoặc regression sau startup không?
+1. Right node, process, version, port, and Context?
+2. Errors before or during `Catalina.load` / `Server.start`?
+3. Connector bound with right protocol and TLS?
+4. WAR deployed and `ServletContext` initialized?
+5. Readiness, DB/JNDI, and security chains functioning?
+6. Reverse proxy and load balancer routing to right instance/Host?
+7. Post-startup resource saturation or regression?
 
-Phân loại này giúp tránh tình huống sửa connectionTimeout để chữa lỗi ClassNotFoundException hoặc tăng heap để chữa TLS certificate mismatch.
+Following this order avoids changing `connectionTimeout` to fix a `ClassNotFoundException` or raising heap to fix a TLS hostname mismatch.
 
-### 24.2. Đừng sửa bằng cách hạ security defaults
+### 24.2. Never Fix by Weakening Security Defaults
 
-Những workaround nguy hiểm:
+Dangerous workarounds to forbid:
 
-- Bật AJP secretRequired=false và bind all interfaces.
-- Dùng curl --insecure nhưng vẫn đánh dấu TLS gate PASS.
-- Cho phép directory listing hoặc expose webapps/WEB-INF.
-- Chạy Tomcat bằng root vì không đọc được keystore.
-- Mở Manager với password yếu cho test deploy.
-- Tin X-Forwarded-For từ bất kỳ client thay vì trusted proxy.
+- Setting AJP `secretRequired="false"` and binding all interfaces.
+- Using `curl --insecure` while marking the TLS gate PASS.
+- Enabling directory listings or exposing `webapps`/`WEB-INF`.
+- Running Tomcat as `root` because keystore permissions failed.
+- Leaving Manager open with weak passwords for test deploys.
+- Trusting `X-Forwarded-For` from arbitrary clients instead of trusted proxies.
 
-Khi test fail, sửa nguyên nhân và cấu hình quyền đúng; không tắt ranh giới bảo vệ để có kết quả màu xanh.
+When tests fail, fix the root cause and permissions—never disable security boundaries for a green build.
 
-## 25. Cổng chất lượng (release gates) trong CI/CD
+## 25. CI/CD Quality Gates (Release Gates)
 
-Trước khi triển khai một bản Tomcat config/WAR mới, có thể đặt acceptance gates:
+Before rolling out a new Tomcat config or WAR, enforce acceptance gates:
 
 ~~~mermaid
 flowchart TB
     A["PR: static review + config lint"]
     B["Configtest: load/parse"]
     C["Package: WAR/JDK/libs/version"]
-    D["Integration: startup sandbox"]
+    D["Integration: sandbox startup"]
     E["Functional: HTTP/TLS/JNDI/security"]
     F["Failure tests: startup/DB/TLS/port (staging)"]
-    G["Canary: traffic giới hạn"]
-    H{"SLO và alerts đạt?"}
-    I["Rollout rộng theo lộ trình"]
-    R["Rollback / sửa root cause"]
+    G["Canary: limited traffic"]
+    H{"SLOs and alerts met?"}
+    I["Staged broad rollout"]
+    R["Rollback / fix root cause"]
     A --> B --> C --> D --> E --> F --> G --> H
-    H -->|Có| I
-    H -->|Không| R
+    H -->|Yes| I
+    H -->|No| R
 ~~~
 
-### 25.1. Tiêu chí PASS rõ ràng
+### 25.1. Clear PASS Criteria
 
-| Gate | PASS khi | Fail khi |
+| Gate | PASS When | Fail When |
 |---|---|---|
-| Static review | XML parse; policy baseline đạt | XML invalid, secret hardcoded, unsafe exposure |
-| configtest | Tool chạy đúng BASE; diagnostics không có blocking errors | Invalid Catalina config/class load |
-| Startup | Process tồn tại, bind expected ports đúng deadline | Bind fail, service exits, timeout |
-| Context deploy | Mọi expected Context ở trạng thái phục vụ được | WAR fails, wrong Host/context |
-| HTTP readiness | Expected status/body từ app đúng | 404/500/503 không nằm trong contract |
-| HTTPS | Cert chain/hostname/expiry verified | TLS verification fail, wrong SNI |
-| Security | Unauthorized routes deny đúng, WEB-INF private | Auth bypass, admin exposure |
-| JNDI/DB | Lookup/borrow/query read-only theo requirement | Missing resource, pool/auth failure |
-| Cleanup | Shutdown giải phóng ports/process/threads | JVM orphan, leak warnings nghiêm trọng |
-| Canary | p99/5xx/resource/ready đạt ngưỡng | Regression, elevated errors, rollback trigger |
+| Static review | XML parses; security policy baseline passes | Invalid XML, hardcoded secrets, unsafe exposure |
+| `configtest` | Runs on right `BASE`; diagnostics free of blocking errors | Invalid Catalina config or class load failure |
+| Startup | Process stays up, expected ports bind within deadline | Bind failure, process exit, timeout |
+| Context deploy | Every expected Context is serving | WAR fails, wrong Host/Context |
+| HTTP readiness | App returns expected status/body | Uncontracted 404/500/503 |
+| HTTPS | Cert chain, hostname, expiry verified | TLS verification fail, wrong SNI |
+| Security | Unauthorized routes denied, `WEB-INF` private | Auth bypass, admin exposure |
+| JNDI / DB | Lookup, borrow, read-only query pass per requirement | Missing resource, pool/auth failure |
+| Cleanup | Shutdown frees ports, processes, threads | Orphan JVM, severe leak warnings |
+| Canary | p99, 5xx, resources, readiness within bounds | Regression, elevated errors, rollback trigger |
 
-Không nên yêu cầu mọi functional test chạy lại với mỗi thay đổi nhỏ nếu chi phí quá cao, nhưng **configtest + startup/Context/HTTP smoke** là minimum hợp lý với thay đổi ảnh hưởng startup. Với TLS/AJP/security-sensitive config, cần negative/security tests bổ sung.
+Not every trivial change needs every heavy functional suite if cost is prohibitive, yet **`configtest` + startup/Context/HTTP smoke** is the minimum baseline for startup-affecting changes. TLS, AJP, and security-sensitive changes require extra negative/security tests.
 
-### 25.2. Version matrix
+### 25.2. Version Matrix
 
-Khi có nhiều environments:
+Across environments:
 
 ~~~text
-Tomcat 10.1.x (patch đã xác minh)
-JDK 17 hoặc 21 (runtime thực)
-WAR được build cho Jakarta Servlet 6.0
-Servlet filters, listeners, JSP/EL/JSTL libraries tương thích
-JDBC driver/JNDI pool versions và TLS provider phù hợp
+Tomcat 10.1.x (verified patch)
+JDK 17 or 21 (actual runtime)
+WAR built for Jakarta Servlet 6.0
+Compatible Servlet filters, listeners, JSP/EL/JSTL libraries
+Matching JDBC driver/JNDI pool versions and TLS provider
 ~~~
 
-Không coi “cùng Tomcat major 10” là đủ: Tomcat 10.0 Servlet 5.0 và Tomcat 10.1 Servlet 6.0 khác nhau; Tomcat 9 dùng javax.servlet.*, Tomcat 11 dùng Servlet 6.1. Phải xác minh support matrix của WAR và framework thực.
+"Same major Tomcat 10" is insufficient: Tomcat 10.0 uses Servlet 5.0 while Tomcat 10.1 uses Servlet 6.0 with API changes; Tomcat 9 uses `javax.servlet.*`, and Tomcat 11 uses Servlet 6.1. Verify the support matrix of your actual WAR and frameworks.
 
-### 25.3. Artifact provenance và kiểm soát drift
+### 25.3. Artifact Provenance and Drift Control
 
-Lưu manifest:
+Record a manifest:
 
 ~~~text
-config_revision: <Git commit hoặc hash>
+config_revision: <Git commit or hash>
 tomcat_distribution: <version + checksum>
 jdk_runtime: <vendor/build>
 war_artifact: <name + checksum>
@@ -1530,194 +1530,194 @@ proxy_config_revision: <version>
 test_results: <CI run ID / timestamp>
 ~~~
 
-Các dấu ngoặc trong mẫu chỉ là placeholders **trong bài học**, không phải file sẽ được deploy. Khi CI thay đổi config bằng template/secret injection, phải đối chiếu revision cuối cùng chứ không chỉ bản template chưa render.
+Angle-bracketed strings are placeholders **in this lesson**, not literal deploy values. When CI renders configs via templates and secret injection, audit the final rendered artifact rather than just the unrendered template.
 
-### 25.4. Canary có nghĩa phải có rollback
+### 25.4. Canary Means Rollback Must Be Ready
 
-Trước canary cần biết:
+Before canarying, confirm:
 
-- Artifact/config cũ sẽ khôi phục như thế nào?
-- Node nào đang canary và traffic percentage bao nhiêu?
-- Session/state đang nằm ở đâu, drain in-flight requests thế nào?
-- Database migrations có backward-compatible không?
-- Health/rollback trigger có tự động hoặc manual được audit không?
+- How old artifacts and configs are restored.
+- Which node is canarying and at what traffic share.
+- Where session/state lives and how in-flight requests drain.
+- Whether database migrations are backward-compatible.
+- Whether health/rollback triggers are automated or audited manually.
 
-Rollback một WAR không tự rollback database schema hay shared session state. Đừng coi copy lại file .war là đủ nếu thay đổi có side effects bên ngoài container.
+Rolling back a WAR does not roll back database schemas or shared session state. Never assume copying back an old `.war` suffices when changes touch external persistent state.
 
-## 26. Runbook sự cố khởi động Tomcat sau triển khai
+## 26. Post-Deploy Tomcat Startup Incident Runbook
 
-### Bước 1. Đóng băng thay đổi và xác định phạm vi
+### Step 1. Freeze Changes and Scope the Impact
 
-Xác nhận deployment timestamp, node names, config revision, WAR checksum, JDK version và những node đã/còn chưa rollout. Tránh restart tất cả nodes ngay nếu lỗi chỉ mới trên một canary.
+Record deployment timestamp, affected nodes, config revision, WAR checksum, JDK version, and rollout progress. Do not blindly restart all nodes if failure is isolated to a single canary.
 
-### Bước 2. Xác định tín hiệu client
+### Step 2. Identify Client Signals
 
-Ghi nhận 502/503/404/500, TLS handshake error hoặc connection refused; chúng thuộc các tầng khác nhau. Xem proxy/LB logs và request path/Host thực, không chỉ URL rút gọn.
+Distinguish 502/503/404/500, TLS handshake errors, and connection refused; each points to a different layer. Check proxy/LB logs and full request paths/Hosts rather than abbreviated URLs.
 
-### Bước 3. Kiểm tra process và service manager
+### Step 3. Inspect Process and Service Manager
 
-Kiểm tra systemd/Windows Service/Kubernetes status, runtime JVM, CATALINA_BASE/working directory và exit reason. Nếu service liên tục restart, lưu log của lần startup đầu tiên trước khi logs bị rotation.
+Check `systemd`/Windows Service/Kubernetes status, runtime JVM, `CATALINA_BASE`/working directory, and exit reasons. If a service is crash-looping, preserve logs from the very first failed startup before rotation overwrites them.
 
-### Bước 4. Xem Catalina và webapp startup logs
+### Step 4. Read Catalina and Webapp Startup Logs
 
-Tìm LifecycleException, BindException, ClassNotFoundException, NamingException, keystore error. Đọc cause chain đến nguyên nhân gốc; xác định component/Context/Connector bị ảnh hưởng.
+Look for `LifecycleException`, `BindException`, `ClassNotFoundException`, `NamingException`, and keystore errors. Follow the cause chain to the root cause and pinpoint which component, Context, or Connector failed.
 
-### Bước 5. Xác nhận cấu hình thực
+### Step 5. Verify Effective Runtime Configuration
 
-Đối chiếu server.xml, Context descriptor, JVM options, env/secret injection và container mounts của node lỗi với release được kiểm thử. Không in secrets, chỉ so nguồn/identity/permission.
+Compare the failing node's `server.xml`, Context descriptors, JVM options, env/secret injections, and container mounts against the tested release. Compare sources, identities, and permissions without printing secrets.
 
-### Bước 6. Kiểm tra port và protocol
+### Step 6. Verify Ports and Protocols
 
-TCP listener có tồn tại đúng IP/port không? Nếu HTTPS, kiểm certificate/hostname/SNI; nếu AJP, kiểm proxy secret/trust. Nếu proxy route tới một host sai, Tomcat có thể hoàn toàn khỏe dù client thấy 404.
+Is the TCP listener bound to the expected IP/port? For HTTPS, check cert/hostname/SNI; for AJP, check proxy secret/trust. If the proxy routes to a mismatched `Host`, Tomcat can be totally healthy while clients see 404.
 
-### Bước 7. Kiểm tra expected Context
+### Step 7. Verify Expected Contexts
 
-Xem WAR đã được deploy chưa, có ServletContextListener/filter/Servlet SCI exception không. Có thể Tomcat process active nhưng /orders không hoạt động.
+Check whether the WAR deployed and whether `ServletContextListener`, Filter, or SCI exceptions occurred. Tomcat can be active while `/orders` never initialized.
 
-### Bước 8. Kiểm tra readiness/dependencies
+### Step 8. Check Readiness and Dependencies
 
-JNDI lookup/DB pool/Redis/messaging readiness có lỗi không? Nếu chỉ một dependency bên ngoài chết, chọn fail-safe policy của ứng dụng; không thay đổi security/authentication state để che lỗi.
+Did JNDI lookup, DB pool, Redis, or messaging readiness fail? If an external dependency is down, follow the app's fail-safe policy rather than weakening auth/security to mask errors.
 
-### Bước 9. Chọn hành động an toàn nhất
+### Step 9. Take the Safest Mitigation
 
-- Nếu canary fail, ngừng đưa traffic đến canary và rollback artifact/config theo runbook.
-- Nếu port conflict, sửa phân bổ port/instance theo quyền; không kill process lạ.
-- Nếu keystore permissions sai, sửa ACL/secret deployment; không bỏ TLS verification.
-- Nếu WAR classloader mismatch, sửa dependency/Servlet baseline, build lại.
-- Nếu dependency ngoài chết, điều tra store/broker/DB và isolation; restart Tomcat có thể không giúp.
+- If a canary fails, pull traffic off the canary and roll back artifact/config per runbook.
+- On port conflict, fix port allocation with proper ownership; never kill unknown processes.
+- On keystore permission errors, fix ACLs/secret deployment; never drop TLS verification.
+- On WAR classloader mismatch, fix dependencies/Servlet baseline and rebuild.
+- On external dependency outages, fix the store/broker/DB and isolation; restarting Tomcat rarely helps.
 
-### Bước 10. Khôi phục dần
+### Step 10. Recover Gradually
 
-Trên sandbox/canary, chạy configtest, startup, đúng Context readiness và TLS/HTTP smoke lại. Sau đó điều phối rollout theo batch, quan sát 5xx/p99/threads/memory, để rollback nếu regress.
+In sandbox/canary, rerun `configtest`, startup, target Context readiness, and TLS/HTTP smoke. Then roll out in controlled batches while monitoring 5xx, p99, threads, and memory, ready to roll back on regression.
 
-### Bước 11. Kiểm tra shutdown/redeploy
+### Step 11. Verify Shutdown / Redeploy Cleanliness
 
-Xác minh process cũ và ports đã giải phóng, không tồn tại WAR hoặc listener cũ được nạp song song. Nếu Host parallel deployment có nhiều versions theo chủ đích, kiểm tra route/session handling đúng.
+Confirm old processes and ports closed cleanly and no duplicate WARs or stale listeners remain loaded. If `Host` parallel deployment intentionally runs multiple versions, check version routing and sessions.
 
-### Bước 12. Ghi root cause và bổ sung regression test
+### Step 12. Document Root Cause and Add a Regression Test
 
-Ghi vấn đề cụ thể, ví dụ “systemd service user không có quyền đọc private key” hoặc “WAR compiled cho Java 21 trong Tomcat JVM 17”, thay vì “Tomcat không lên”. Thêm test/preflight tương ứng vào pipeline.
+Write down the concrete root cause—e.g. "`systemd` service user lacked read permission on private key" or "WAR compiled for Java 21 ran on Tomcat JVM 17"—instead of "Tomcat wouldn't start." Add the matching check/preflight to CI.
 
-## 27. Checklist cho một Tomcat production release
+## 27. Tomcat Production Release Checklist
 
-1. Có danh sách expected Server/Service/Connectors/Contexts/ports theo topology.
-2. CATALINA_HOME và CATALINA_BASE của instance được xác minh.
-3. Distribution Tomcat có version/checksum được phê duyệt.
-4. JVM vendor/version thực của service phù hợp WAR/framework/Servlet baseline.
-5. File server.xml/context.xml/web.xml well-formed và được review theo policy.
-6. catalina configtest chạy đúng BASE/user, có lưu exit code/diagnostics.
-7. Không xem configtest là thay thế startup thực.
-8. Cấu hình có nguồn sự thật/version, không drift với production render.
-9. Service account có quyền đọc config/keystore và ghi logs/temp/work.
-10. Không chạy Tomcat bằng root/admin trừ trường hợp đặc biệt đã kiểm soát.
-11. Connector bind đúng address/port, không conflict với process khác.
-12. maxThreads/Executor/maxConnections/acceptCount được hiểu và đo đúng.
-13. Các Connector không cần thiết đã tắt; AJP không public, dùng secret/trust boundary.
-14. Shutdown port được bảo vệ/disable theo policy.
-15. TLS keystore private key/alias/expiry/hostname/chain và SNI đã được test.
-16. HTTPS client verification thật, không dùng curl -k để ghi PASS.
-17. Reverse proxy forwarded headers/Host/path rewrite đã test từ nguồn tin cậy.
-18. Mỗi expected WAR có startup/Context test độc lập.
-19. Context path và virtual Host được kiểm tra bằng URL/Host header đúng.
-20. WEB-INF/META-INF internal resources không bị public.
-21. WAR Jakarta Servlet API/JDK bytecode/classloader dependencies tương thích.
-22. Servlet/Filter/Listener/SCI startup được xác nhận, không đăng ký trùng.
-23. Authentication/authorization/CSRF/session routes đã thử positive và negative.
-24. JNDI Resource/ResourceLink lookup đã thử trong đúng Context.
-25. Nếu app cần DB, có borrow/query read-only test theo policy.
-26. Startup và readiness không bị phụ thuộc vào endpoint/DB check gây thác lỗi.
-27. Liveness, startup và readiness probes có contract/deadline riêng.
-28. systemd/Windows Service/container env/JvmOptions và user được so với staging.
-29. Log startup/error/access được thu tới đúng sinks, không tiết lộ secrets.
-30. Có timeout, retry bound và cleanup của test harness.
-31. Có negative tests cho config syntax, port conflict, TLS/JNDI/permission trên staging.
-32. Đã kiểm thử graceful shutdown, redeploy và không có classloader/thread leak rõ rệt.
-33. Có baseline startup duration, heap/GC, busy workers và resource limits.
-34. Có performance smoke/load test phù hợp nhưng không stress production ngoài kế hoạch.
-35. Canary/rollback kế hoạch rõ và tiêu chí SLO 5xx/p99 được giám sát.
-36. CI artifacts lưu versions/checksums/timestamps, không lưu session cookie/private key.
-37. Mọi test hoàn thành PASS ở lớp tương ứng chứ không suy từ một HTTP 200 của ROOT.
-38. Khi test FAIL có runbook phân loại và không tự tắt bảo mật để pass.
+1. Inventory of expected `Server`/`Service`/`Connectors`/`Contexts`/ports matches topology.
+2. Instance `CATALINA_HOME` and `CATALINA_BASE` verified.
+3. Tomcat distribution version and checksum approved.
+4. Live service JVM vendor/version matches WAR/framework/Servlet baseline.
+5. `server.xml`/`context.xml`/`web.xml` are well-formed and policy-reviewed.
+6. `catalina configtest` ran against exact `BASE`/user with exit code/diagnostics saved.
+7. `configtest` is never treated as a substitute for live startup tests.
+8. Versioned configuration source of truth matches production rendering without drift.
+9. Service account can read config/keystores and write `logs`/`temp`/`work`.
+10. Tomcat never runs as `root`/admin unless explicitly justified and tightly controlled.
+11. Connectors bind expected addresses/ports without process conflicts.
+12. `maxThreads`/`Executor`/`maxConnections`/`acceptCount` understood and measured.
+13. Unneeded Connectors disabled; AJP non-public with `secret` and trust boundary.
+14. Shutdown port secured or disabled per policy.
+15. TLS keystore private key, alias, expiry, hostname, chain, and SNI tested.
+16. HTTPS clients verify certificates; `curl -k` never counted as PASS.
+17. Reverse proxy forwarded headers, `Host`, and path rewrites tested from trusted peers.
+18. Every expected WAR has an independent startup/Context test.
+19. Context path and virtual `Host` verified using proper URLs and `Host` headers.
+20. `WEB-INF` and `META-INF` internals blocked from public access.
+21. WAR Jakarta Servlet API, JDK bytecode, and classloader dependencies compatible.
+22. Servlet/Filter/Listener/SCI startup verified without duplicate registrations.
+23. Authn/authz, CSRF, and session routes tested positively and negatively.
+24. JNDI `Resource`/`ResourceLink` lookups tested inside the exact Context.
+25. Where DB is required, safe connection borrow and read-only query tested per policy.
+26. Startup and readiness do not cause cascading failures on external DB checks.
+27. Liveness, startup, and readiness probes define separate contracts and deadlines.
+28. `systemd`/Windows Service/container env, `JvmOptions`, and user match staging tests.
+29. Startup, error, and access logs reach approved sinks without exposing secrets.
+30. Test harnesses enforce timeouts, bounded retries, and cleanup.
+31. Negative tests cover config syntax, port conflicts, TLS/JNDI, and permissions in staging.
+32. Graceful shutdown, redeploy, and absence of obvious classloader/thread leaks verified.
+33. Baselines recorded for startup duration, heap/GC, busy workers, and resource limits.
+34. Appropriate performance smoke/load tests ran in staging without stressing live production.
+35. Canary/rollback plan documented and 5xx/p99 SLOs actively monitored.
+36. CI artifacts preserve versions, checksums, and timestamps without session cookies or keys.
+37. Every layer passes independently rather than trusting HTTP 200 on `ROOT`.
+38. Failures follow a triage runbook without disabling security to force green checks.
 
-## 28. Bài thực hành có hướng dẫn
+## 28. Guided Hands-On Exercises
 
-### Bài 1. Từ XML parse đến configtest
+### Exercise 1. From XML Parse to `configtest`
 
-1. Tạo một bản Tomcat 10.1 staging với CATALINA_BASE riêng.
-2. Xác định version, JDK và những files cấu hình đang được đọc.
-3. Chạy XML parser và catalina configtest trên bản cấu hình hợp lệ.
-4. Tạo một bản sao server.xml lỗi syntax để kiểm tra test fail.
-5. Khôi phục bản hợp lệ và ghi lại sự khác nhau giữa XML parse và Catalina load.
+1. Provision a Tomcat 10.1 staging instance with its own `CATALINA_BASE`.
+2. Identify exact Tomcat version, JDK, and loaded configuration files.
+3. Run an XML parser and `catalina configtest` on the valid config.
+4. Break XML syntax on a staging copy to verify negative test failure.
+5. Restore valid config and document differences between XML parsing and Catalina load.
 
-**Tiêu chí:** test thu exit code/log phù hợp và không làm production bị thay đổi.
+**Criteria:** Harness captures exit code and logs cleanly without touching production.
 
-### Bài 2. Start và Context path
+### Exercise 2. Startup and Context Path
 
-1. Triển khai một WAR Servlet/Jakarta test với endpoint /health/ready.
-2. Start Tomcat staging trên cổng 18080 theo service/container harness.
-3. Test TCP/HTTP request tới đúng Context path và Host.
-4. Gọi ROOT path để thấy nó có thể 404 hoặc trả default page khác.
-5. Xác minh readiness test đúng app, không dựa vào ROOT.
+1. Deploy a Jakarta Servlet test WAR exposing `/health/ready`.
+2. Start staging Tomcat on port 18080 via the service/container harness.
+3. Send TCP/HTTP requests to the real Context path and `Host`.
+4. Hit `ROOT` `/` to observe it returning 404 or a different default page.
+5. Verify readiness tests the actual app rather than `ROOT`.
 
-**Tiêu chí:** status/body assertion đúng; cleanup process/ports sau bài test.
+**Criteria:** Status/body assertions pass; processes and ports cleaned up afterward.
 
-### Bài 3. TLS verification
+### Exercise 3. TLS Verification
 
-1. Tạo staging CA và certificate/keystore theo quy trình test, không dùng prod private keys.
-2. Cấu hình HTTPS Connector staging ở cổng riêng.
-3. Dùng curl --cacert và --resolve kiểm tra hostname/chain.
-4. Dùng wrong hostname và expired/untrusted cert trong sandbox.
-5. Xác nhận các trường hợp không an toàn bị client từ chối.
+1. Create a staging CA and test cert/keystore using lab procedures, never production keys.
+2. Configure an HTTPS Connector on a dedicated staging port.
+3. Run `curl --cacert` and `--resolve` to verify hostname and chain.
+4. Test wrong hostname and expired/untrusted certs in the sandbox.
+5. Confirm clients reject all unsafe certificates.
 
-**Tiêu chí:** không dùng --insecure để ghi PASS.
+**Criteria:** Never pass `--insecure` to mark PASS.
 
-### Bài 4. JNDI và lazy connection
+### Exercise 4. JNDI and Lazy Connections
 
-1. Tạo Resource jdbc/TestDB trong Context test.
-2. Viết một endpoint nội bộ lookup DataSource.
-3. Kiểm tra lookup thành công.
-4. Thử getConnection tới DB test và query read-only.
-5. Trong sandbox, thay resource name thành sai, chụp root cause và khôi phục.
+1. Define `Resource jdbc/TestDB` in the test Context.
+2. Add an internal endpoint looking up the `DataSource`.
+3. Verify lookup succeeds.
+4. Test `getConnection` against a test DB with a read-only query.
+5. In the sandbox, intentionally misname the resource, capture root cause, and restore.
 
-**Tiêu chí:** phân biệt NameNotFoundException với SQLException và response readiness đúng.
+**Criteria:** Distinguish `NameNotFoundException` from `SQLException` with accurate readiness behavior.
 
-### Bài 5. Service manager và permissions
+### Exercise 5. Service Manager and Permissions
 
-1. Chạy Tomcat sandbox với service account hạn chế.
-2. Test đọc conf, cert và ghi logs/temp/work.
-3. Mô phỏng thiếu quyền một file test không chứa secret thật.
-4. Đối chiếu kết quả giữa CLI user và service user.
-5. Khôi phục ACL và xác minh startup đạt.
+1. Run sandbox Tomcat under a restricted service account.
+2. Test reading `conf`/certs and writing `logs`/`temp`/`work`.
+3. Simulate missing permissions on a non-secret test file.
+4. Compare interactive CLI user results against service user results.
+5. Restore ACLs and confirm startup succeeds.
 
-**Tiêu chí:** không chuyển Tomcat sang root/admin để che lỗi.
+**Criteria:** Never elevate Tomcat to `root`/admin to bypass permission errors.
 
-### Bài 6. Failure injection + canary gate
+### Exercise 6. Failure Injection + Canary Gate
 
-1. Dùng một node staging canary có traffic test giới hạn.
-2. Cố ý cấu hình wrong port hoặc wrong JNDI name trong bản sao.
-3. Xác minh readiness fail và canary không nhận traffic.
-4. Rollback config/artifact theo version đã lưu.
-5. Chạy lại configtest + startup + HTTP/TLS/DB smoke.
+1. Use a staging canary node receiving bounded test traffic.
+2. Intentionally configure a wrong port or wrong JNDI name on a copy.
+3. Verify readiness fails and the canary receives zero traffic.
+4. Roll back config/artifact to the saved version.
+5. Rerun `configtest` + startup + HTTP/TLS/DB smoke.
 
-**Tiêu chí:** phản hồi lỗi được phân loại, rollback không xóa hoặc sửa dữ liệu ngoài phạm vi.
+**Criteria:** Errors are accurately classified and rollback leaves external data intact.
 
-## 29. Kết luận
+## 29. Conclusion
 
-Kiểm thử cấu hình và khởi động Apache Tomcat là một **chuỗi kiểm chứng**, không phải một lệnh duy nhất. XML well-formed và catalina configtest giúp phát hiện sớm vấn đề cấu hình, nhưng chỉ startup thật mới kiểm tra được Connector bind, TLS/JVM permissions và phần lớn lifecycle. Chỉ request thật đến đúng Host/Context mới kiểm chứng được Servlet/Filter, JNDI và readiness của ứng dụng.
+Testing Apache Tomcat configuration and startup is a **verification chain**, never a single command. Well-formed XML and `catalina configtest` catch config mistakes early, yet only real startup tests Connector binds, TLS/JVM permissions, and container lifecycles. Only live requests against the right `Host` and `Context` prove Servlets, Filters, JNDI, and application readiness work.
 
-Ba nguyên tắc quan trọng:
+Three core principles:
 
-1. **Đúng runtime:** kiểm tra đúng CATALINA_BASE, service user, JDK, Tomcat, artifact và network topology thực.
-2. **Đúng phạm vi:** process sống, cổng mở, Context deploy và application ready là bốn kết quả khác nhau; không dùng một HTTP 200 của ROOT làm chứng chỉ cho mọi WAR.
-3. **Đúng rủi ro:** negative testing trong staging, TLS verification nghiêm ngặt, credential/keystore được bảo vệ, bounded retries/timeouts và có cleanup/rollback trước production rollout.
+1. **Right runtime:** Verify the exact `CATALINA_BASE`, service user, JDK, Tomcat, artifact, and network topology.
+2. **Right scope:** Process alive, port open, Context deployed, and app ready are four distinct states; never treat HTTP 200 on `ROOT` as health for every WAR.
+3. **Right risk controls:** Run negative tests in staging, enforce strict TLS verification, protect credentials/keystores, bound retries/timeouts, and verify cleanup and rollback before production rollout.
 
-Khi hệ thống có nhiều nodes, shared Executor, reverse proxy, sessions, JNDI và TLS, cần test cả **container riêng** lẫn **đường đi end-to-end**; kết hợp logs, metrics, traces và fault injection để bảo đảm hành vi có thể dự đoán khi startup lỗi hoặc một dependency không sẵn sàng.
+In systems combining multiple nodes, shared Executors, reverse proxies, sessions, JNDI, and TLS, test both **the isolated container** and **the end-to-end path**—pairing logs, metrics, traces, and fault injection to ensure predictable behavior whenever startup fails or a dependency is unavailable.
 
-## 30. Tài liệu tham khảo
+## 30. References
 
-- Apache Tomcat 10.1 — Introduction, CATALINA_BASE và cấu hình: https://tomcat.apache.org/tomcat-10.1-doc/introduction.html
+- Apache Tomcat 10.1 — Introduction, `CATALINA_BASE`, and Configuration: https://tomcat.apache.org/tomcat-10.1-doc/introduction.html
 - Apache Tomcat 10.1 — Architecture Startup: https://tomcat.apache.org/tomcat-10.1-doc/architecture/startup.html
-- Apache Tomcat 10.1 — Catalina Startup API và configtest: https://tomcat.apache.org/tomcat-10.1-doc/api/org/apache/catalina/startup/Catalina.html
+- Apache Tomcat 10.1 — Catalina Startup API and `configtest`: https://tomcat.apache.org/tomcat-10.1-doc/api/org/apache/catalina/startup/Catalina.html
 - Apache Tomcat 10.1 — RUNNING.txt: https://tomcat.apache.org/tomcat-10.1-doc/RUNNING.txt
 - Apache Tomcat 10.1 — Configuration Index: https://tomcat.apache.org/tomcat-10.1-doc/config/
 - Apache Tomcat 10.1 — HTTP Connector: https://tomcat.apache.org/tomcat-10.1-doc/config/http.html

@@ -1,118 +1,118 @@
-# Kết nối HTTPS, chứng chỉ CA và thông tin xác thực trong Elasticsearch
+# HTTPS Connections, CA Certificates, and Authentication in Elasticsearch
 
-Elasticsearch lưu trữ và tìm kiếm các document có thể chứa dữ liệu nghiệp vụ, thông tin khách hàng hoặc dữ liệu vận hành. Khi ứng dụng truy cập cluster, kết nối thành công mới là điều kiện ban đầu: ứng dụng còn phải xác minh đúng máy chủ và chứng minh mình có quyền truy cập. Bài này giải thích cách kết hợp **HTTPS/TLS**, **chứng chỉ CA**, **Basic authentication**, **API key** và **phân quyền** để kết nối an toàn, phát hiện lỗi và vận hành bền vững.
+Elasticsearch stores and searches documents that may contain business data, customer records, or operational telemetry. When an application connects to a cluster, establishing a network connection is only the first step: the application must also verify the server's identity and prove its own authorization to access resources. This lesson explains how **HTTPS/TLS**, **CA certificates**, **Basic authentication**, **API keys**, and **authorization** work together for secure, debuggable, and resilient connectivity.
 
-Đây là bài thuộc chương **Môi trường** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng tới lập chỉ mục và tìm kiếm toàn văn, mapping, analyzer, Query DSL, relevance scoring, aggregation, vector search, quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và kết nối Java/Spring Data Elasticsearch. Trong phạm vi bài này, ta xây dựng lớp kết nối tin cậy trước khi sử dụng các chức năng đó.
+This lesson belongs to the **Environment** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module covers document indexing and full-text search, mappings, analyzers, Query DSL, relevance scoring, aggregations, vector search, shard administration, query optimization, security, backups, and Java/Spring Data Elasticsearch integration. Within this lesson, we build a trustworthy connection layer before using those features.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt mã hóa đường truyền, xác minh danh tính máy chủ, xác thực client và phân quyền.
-2. Giải thích vai trò của CA certificate, server certificate, hostname/SAN và truststore.
-3. Kết nối HTTPS bằng `curl`/`curl.exe` mà không tắt kiểm tra chứng chỉ.
-4. Chọn Basic authentication hoặc API key, sử dụng quyền tối thiểu và quản lý bí mật.
-5. Cấu hình kết nối HTTPS cho Java hoặc Spring Boot/Spring Data Elasticsearch.
-6. Nhận diện lỗi TLS, `401 Unauthorized` và `403 Forbidden`.
+1. Distinguish transport encryption, server identity verification, client authentication, and authorization.
+2. Explain the roles of CA certificates, server certificates, hostnames/SANs, and truststores.
+3. Connect over HTTPS using `curl`/`curl.exe` without disabling certificate verification.
+4. Choose between Basic authentication and API keys, apply least privilege, and manage secrets.
+5. Configure HTTPS connectivity for Java or Spring Boot/Spring Data Elasticsearch.
+6. Diagnose TLS errors, `401 Unauthorized`, and `403 Forbidden`.
 
-## 2. Bốn lớp kiểm tra một kết nối Elasticsearch
+## 2. Four Verification Layers of an Elasticsearch Connection
 
-Giả sử ứng dụng gọi `https://es.example.internal:9200`. Để request được thực thi, các lớp sau cần phù hợp:
+Suppose an application calls `https://es.example.internal:9200`. For a request to execute, the following layers must align:
 
-| Lớp | Cơ chế | Câu hỏi |
+| Layer | Mechanism | Question |
 |---|---|---|
-| Kênh truyền | HTTPS/TLS | Dữ liệu có được mã hóa và bảo vệ tính toàn vẹn khi truyền? |
-| Danh tính máy chủ | Chứng chỉ X.509, CA, hostname/SAN | Đây có phải đúng server cần kết nối? |
-| Danh tính client | Username/password, API key hoặc cơ chế tương đương | Elasticsearch nhận diện client là ai? |
-| Phân quyền | Role, index/cluster privileges | Danh tính đó được thực hiện thao tác gì? |
+| Transport channel | HTTPS/TLS | Is traffic encrypted and integrity-protected in transit? |
+| Server identity | X.509 certificate, CA, hostname/SAN | Is this actually the intended server? |
+| Client identity | Username/password, API key, or equivalent mechanism | Who does Elasticsearch recognize the client as? |
+| Authorization | Roles, index/cluster privileges | What actions is that identity permitted to perform? |
 
 ```text
-Ứng dụng (curl, Java, Spring Boot)
+Application (curl, Java, Spring Boot)
      |
-     | 1. TLS handshake: server gửi chứng chỉ
-     | 2. Client kiểm tra CA, chuỗi, thời hạn và hostname
-     | 3. Client gửi HTTP Authorization qua TLS
+     | 1. TLS handshake: server presents certificate
+     | 2. Client checks CA, chain, expiration, and hostname
+     | 3. Client sends HTTP Authorization over TLS
      v
-Elasticsearch HTTPS API (thường là :9200)
+Elasticsearch HTTPS API (typically :9200)
      |
-     | 4. Xác thực danh tính
-     | 5. Kiểm tra quyền trên API/index
+     | 4. Authenticate identity
+     | 5. Check permissions on API/index
      v
-Tìm kiếm / ghi document / aggregation / quản trị
+Search / index documents / aggregation / admin
      |
      v
-HTTP response qua kênh HTTPS
+HTTP response over HTTPS channel
 ```
 
-**HTTPS không tự cấp quyền truy cập.** Client có thể kiểm tra chứng chỉ thành công nhưng nhận `401` vì chưa có credential hợp lệ. Client đã xác thực vẫn có thể nhận `403` nếu không được phép gọi API. Ngược lại, request chưa qua TLS handshake thường chưa thể nhận HTTP status do Elasticsearch trả về.
+**HTTPS does not automatically grant access.** A client can pass certificate verification yet receive `401` because valid credentials were not sent. An authenticated client can still receive `403` if it lacks permission for the requested API. Conversely, a request that fails the TLS handshake never reaches the stage of receiving an HTTP status from Elasticsearch.
 
-Lưu ý hai kênh TLS khác nhau:
+Note two distinct TLS channels:
 
-- **HTTP TLS:** bảo vệ REST API phía client, thường ở cổng `9200`.
-- **Transport TLS:** bảo vệ liên lạc giữa các node Elasticsearch, thường ở cổng `9300`.
+- **HTTP TLS:** protects client-facing REST API traffic, typically on port `9200`.
+- **Transport TLS:** protects communication between Elasticsearch nodes, typically on port `9300`.
 
-Chứng chỉ/CA và cách cấu hình hai kênh có thể khác nhau; khi cấu hình ứng dụng, cần đúng **HTTP CA** hoặc trust chain của endpoint HTTPS thực tế.
+Certificates/CAs and settings for these two channels can differ; when configuring an application, make sure to use the **HTTP CA** or trust chain of the actual HTTPS endpoint.
 
-## 3. CA, chứng chỉ máy chủ và truststore
+## 3. CAs, Server Certificates, and Truststores
 
-### 3.1. Chứng chỉ CA để làm gì?
+### 3.1. What Is a CA Certificate For?
 
-Máy chủ trình một chứng chỉ X.509 trong TLS handshake. Chứng chỉ chứa khóa công khai, tên máy chủ được phép sử dụng, tổ chức cấp phát và thời hạn hiệu lực. Chứng chỉ máy chủ thường được ký trực tiếp hoặc gián tiếp bởi một **Certificate Authority (CA)**. Client xác minh chữ ký và chuỗi tin cậy tới CA mà mình chấp nhận.
+The server presents an X.509 certificate during the TLS handshake. The certificate contains a public key, allowed hostnames, issuing authority, and validity period. A server certificate is signed directly or via intermediate certificates by a **Certificate Authority (CA)**. The client verifies the signature and trust chain up to a CA it trusts.
 
-| Thuật ngữ | Vai trò | Cần bảo vệ như bí mật? |
+| Term | Role | Needs Protection as a Secret? |
 |---|---|---|
-| CA certificate | Chứng chỉ công khai để client xác minh chuỗi tin cậy | Không, nhưng phải kiểm tra nguồn gốc đáng tin |
-| Server certificate | Chứng chỉ mà endpoint HTTPS trình cho client | Không, nhưng phải hợp lệ và đúng server |
-| Server private key | Khóa riêng tương ứng chứng chỉ máy chủ | **Có, tuyệt đối không phát cho client** |
-| Truststore | Kho CA/chứng chỉ tin cậy mà client sử dụng | Bảo vệ tính toàn vẹn; thường không chứa khóa riêng |
-| Keystore | Nơi giữ chứng chỉ và có thể cả private key của một chủ thể | Có nếu chứa private key hoặc mật khẩu |
+| CA certificate | Public certificate used by clients to verify the trust chain | No, though its origin must be verified as trustworthy |
+| Server certificate | Certificate presented by the HTTPS endpoint to clients | No, though it must be valid and match the server |
+| Server private key | Private key paired with the server certificate | **Yes; never distribute to clients** |
+| Truststore | Store of trusted CAs/certificates used by a client | Protect integrity; normally contains no private keys |
+| Keystore | Store holding certificates and potentially private keys of an entity | Yes if it holds private keys or passwords |
 
-Với CA công khai đã được hệ điều hành/JVM tin cậy, client có thể không cần CA file riêng. Nếu Elasticsearch dùng CA nội bộ, self-signed CA hoặc CA được sinh tự động, client phải được cung cấp CA đáng tin cậy qua kênh phù hợp.
+With public CAs already trusted by the OS/JVM, clients may not need a separate CA file. If Elasticsearch uses an internal CA, self-signed CA, or auto-generated CA, clients must be supplied the trusted CA via a secure channel.
 
-### 3.2. Tại sao CA đúng vẫn có thể lỗi?
+### 3.2. Why Can a Valid CA Still Fail?
 
-Client còn kiểm tra **hostname verification**. Ví dụ, chứng chỉ chỉ có SAN `DNS:es-node.internal` nhưng ứng dụng gọi `https://127.0.0.1:9200` thì TLS có thể bị từ chối, dù chứng chỉ được ký bởi CA tin cậy.
+Clients also enforce **hostname verification**. For instance, if the certificate only contains SAN `DNS:es-node.internal` while the application calls `https://127.0.0.1:9200`, TLS can fail even though the certificate is signed by a trusted CA.
 
-Quá trình xác minh thường bao gồm:
+Verification typically checks:
 
-1. Chuỗi chữ ký dẫn tới CA được tin.
-2. Chứng chỉ còn hạn, thời gian hệ thống hợp lệ.
-3. Tên DNS/IP của URL khớp với **Subject Alternative Name (SAN)**.
-4. Mục đích sử dụng chứng chỉ, giao thức và bộ mã phù hợp.
+1. Signature chain leads to a trusted CA.
+2. Certificate is within its validity dates and system clocks are accurate.
+3. The URL's DNS name or IP matches a **Subject Alternative Name (SAN)**.
+4. Certificate usage constraints, TLS protocol, and cipher suites match.
 
-**Đổi từ DNS sang IP hoặc ngược lại có thể làm TLS thất bại.** Cách xử lý đúng là truy cập đúng hostname trong SAN hoặc cấp lại chứng chỉ cho tên cần dùng.
+**Switching between DNS and IP can break TLS.** The proper fix is to connect using a hostname listed in the SAN or reissue the certificate covering the required name.
 
-### 3.3. Elasticsearch cung cấp HTTP CA ở đâu?
+### 3.3. Where Does Elasticsearch Place the HTTP CA?
 
-Ở một số kiểu cài đặt Elasticsearch 8.x mới, tính năng tự cấu hình bảo mật tạo HTTPS cho HTTP layer, tài khoản quản trị ban đầu và tệp CA thường mang tên `config/certs/http_ca.crt`. Tuy nhiên, vị trí thực tế phụ thuộc package, container, volume và cấu hình. Cluster đã tồn tại hoặc cấu hình PKI riêng có thể không có tệp này.
+In many recent Elasticsearch 8.x installations, automatic security setup configures HTTPS on the HTTP layer, creates initial admin credentials, and writes a CA file commonly named `config/certs/http_ca.crt`. However, the exact path depends on the package, container, volumes, and setup. Existing clusters or custom PKI deployments may not have this file.
 
-Không nên giả định tất cả cluster đều dùng CA mặc định. Cần xác định **endpoint HTTPS thực**, **CA/chain đúng**, **tên trong chứng chỉ** và **credential phù hợp** từ người quản trị hoặc quy trình triển khai.
+Never assume every cluster uses the default auto-generated CA. Obtain the **actual HTTPS endpoint**, **correct CA/chain**, **certificate hostname**, and **appropriate credentials** from your cluster administrator or deployment process.
 
-## 4. Chuẩn bị thông tin kết nối
+## 4. Preparing Connection Details
 
-Trước khi chạy lệnh, xác nhận những thông tin sau:
+Before running commands, confirm the following details:
 
-| Thông tin | Ví dụ minh họa | Lưu ý |
+| Item | Illustrative Example | Notes |
 |---|---|---|
-| Endpoint | `https://es.example.internal:9200` | Hostname phải khớp SAN; cổng đúng với REST API |
-| HTTP CA | `http_ca.crt` | Lấy từ nguồn tin cậy nếu dùng CA riêng |
-| Username | `app_reader` | Tài khoản có quyền phù hợp |
-| Password/API key | Giá trị lấy từ secret manager | Không lưu trong Git, code, log |
-| Phạm vi thao tác | `read` với index `products_demo` | Ưu tiên tối thiểu quyền |
-| Nơi chạy client | Local, Docker, Kubernetes, VM | DNS và đường dẫn CA phải hợp lệ trong môi trường chạy |
+| Endpoint | `https://es.example.internal:9200` | Hostname must match SAN; port matches REST API |
+| HTTP CA | `http_ca.crt` | Obtained from a trusted source when using a private CA |
+| Username | `app_reader` | Account with appropriate permissions |
+| Password/API key | Value retrieved from secret manager | Never store in Git, code, or logs |
+| Operation scope | `read` on index `products_demo` | Prefer least privilege |
+| Client runtime | Local, Docker, Kubernetes, VM | DNS and CA path must be valid inside the runtime environment |
 
-### 4.1. Xác minh fingerprint của HTTP CA
+### 4.1. Verifying the HTTP CA Fingerprint
 
-Lệnh OpenSSL kiểm tra nội dung chứng chỉ:
+OpenSSL commands to inspect certificate details:
 
 ```bash
 openssl x509 -in http_ca.crt -noout -subject -issuer -dates
 openssl x509 -in http_ca.crt -noout -fingerprint -sha256
 ```
 
-Đối chiếu fingerprint với thông tin nhận **qua kênh đáng tin cậy, độc lập với endpoint chưa xác minh**. Việc tự tải CA từ một máy chủ chưa tin cậy rồi tin ngay fingerprint của nó không đủ để chứng minh danh tính máy chủ.
+Compare the fingerprint against information received **through a trusted channel independent of the unverified endpoint**. Downloading a CA from an untrusted host and immediately trusting its fingerprint does not prove the server's identity.
 
-Có thể quan sát chuỗi chứng chỉ đang được trình diện:
+You can also inspect the certificate chain presented live by the server:
 
 ```bash
 openssl s_client -connect es.example.internal:9200 \
@@ -121,13 +121,13 @@ openssl s_client -connect es.example.internal:9200 \
   -CAfile http_ca.crt </dev/null
 ```
 
-Kiểm tra verify status, ngày hết hạn và SAN của chứng chỉ máy chủ. Lệnh dùng shell POSIX và OpenSSL; trên Windows cần điều chỉnh cú pháp hoặc chạy trong môi trường bash.
+Inspect the verification status, expiration date, and server certificate SANs. These commands assume a POSIX shell and OpenSSL; on Windows, adjust syntax or run inside a bash environment.
 
-## 5. Kết nối HTTPS bằng curl
+## 5. Connecting Over HTTPS with curl
 
 ### 5.1. Linux/macOS/bash
 
-Giả sử Elasticsearch test đang ở `localhost:9200` và chứng chỉ hợp lệ cho `localhost`:
+Assuming a test Elasticsearch instance at `localhost:9200` with a certificate valid for `localhost`:
 
 ```bash
 curl --cacert ./http_ca.crt \
@@ -135,9 +135,9 @@ curl --cacert ./http_ca.crt \
   'https://localhost:9200/'
 ```
 
-`--cacert` chỉ rõ CA dùng để xác minh server; `--user elastic` cho phép curl hỏi password tương tác khi cần. Nếu thành công, `GET /` thường trả về JSON mô tả cluster và phiên bản.
+`--cacert` specifies the CA used to verify the server; `--user elastic` lets curl prompt interactively for the password when needed. On success, `GET /` typically returns JSON describing the cluster and version.
 
-Ví dụ tìm kiếm:
+Search example:
 
 ```bash
 curl --cacert ./http_ca.crt \
@@ -148,37 +148,37 @@ curl --cacert ./http_ca.crt \
   --data '{"query":{"match_all":{}},"size":2}'
 ```
 
-Index `products_demo` chỉ là ví dụ; nó phải tồn tại và tài khoản phải có quyền tương ứng. Tài khoản `elastic` là superuser thường dùng khi dựng môi trường thử nghiệm; ứng dụng thật nên dùng danh tính riêng ít quyền hơn.
+The `products_demo` index is illustrative; it must exist and the account must hold appropriate permissions. The `elastic` account is a superuser typically used while setting up test environments; production applications should use dedicated identities with minimal privileges.
 
 ### 5.2. Windows PowerShell
 
-Trong Windows PowerShell, gọi `curl.exe` để tránh nhầm với alias `curl` của một số phiên bản PowerShell:
+In Windows PowerShell, invoke `curl.exe` to avoid the built-in `curl` alias in some PowerShell versions:
 
 ```powershell
 curl.exe --cacert ".\http_ca.crt" --user elastic "https://localhost:9200/"
 ```
 
-Ví dụ lấy tối đa hai kết quả từ một index, không cần gửi body JSON:
+Example retrieving up to two results from an index without sending a JSON body:
 
 ```powershell
 curl.exe --cacert ".\http_ca.crt" --user elastic "https://localhost:9200/products_demo/_search?size=2"
 ```
 
-Lưu ý quy tắc trích dẫn chuỗi JSON của PowerShell khác `cmd.exe`; nên kiểm tra cách truyền body nếu viết lệnh phức tạp. Tránh đưa password thật vào tham số `--user elastic:password` vì command line và lịch sử shell có thể bị ghi nhận.
+Keep in mind that PowerShell JSON quoting rules differ from `cmd.exe`; test body quoting carefully for complex requests. Avoid passing real passwords inline via `--user elastic:password`, as command-line arguments and shell history may be logged.
 
-### 5.3. Đọc kết quả đúng cách
+### 5.3. Interpreting Responses Correctly
 
-- **TLS handshake lỗi:** thường xuất hiện thông báo chứng chỉ, hostname hoặc giao thức; request chưa tới tầng API.
-- **HTTP `200`:** endpoint đã xử lý request thành công trong bối cảnh quyền hiện tại.
-- **HTTP `401 Unauthorized`:** thiếu credential hoặc credential không hợp lệ.
-- **HTTP `403 Forbidden`:** danh tính đã xác thực nhưng không được phép thực hiện thao tác.
-- **HTTP `404 Not Found`:** đường dẫn/tài nguyên không tồn tại theo ngữ cảnh request, không đồng nghĩa TLS hỏng.
+- **TLS handshake failure:** typically reports certificate, hostname, or protocol errors; the request never reached the API layer.
+- **HTTP `200`:** the endpoint processed the request successfully under the current permissions.
+- **HTTP `401 Unauthorized`:** missing or invalid credentials.
+- **HTTP `403 Forbidden`:** identity authenticated successfully, but lacks permission for the operation.
+- **HTTP `404 Not Found`:** path or resource does not exist in the request context; does not mean TLS failed.
 
-## 6. Thông tin xác thực: Basic và API key
+## 6. Credentials: Basic Authentication and API Keys
 
-### 6.1. Basic authentication
+### 6.1. Basic Authentication
 
-HTTP Basic dùng header dạng `Authorization: Basic <base64(username:password)>`. Base64 chỉ là cách biểu diễn dữ liệu; **không bảo vệ bí mật khỏi người có thể đọc HTTP traffic**, vì vậy phải dùng HTTPS.
+HTTP Basic uses a header formatted as `Authorization: Basic <base64(username:password)>`. Base64 is merely encoding; it **does not protect secrets from anyone who can read HTTP traffic**, which is why HTTPS is mandatory.
 
 ```http
 GET /_security/_authenticate HTTP/1.1
@@ -186,13 +186,13 @@ Host: es.example.internal:9200
 Authorization: Basic <BASE64_CREDENTIAL>
 ```
 
-Đây là định dạng minh họa. Thực tế, `curl --user` và các HTTP client thường tự tạo header. Danh tính được xác minh bởi realm do Elasticsearch cấu hình. Tài khoản phù hợp khi cần quản lý người dùng/role; ứng dụng chạy tự động cần cân nhắc phương án quản lý password và vòng đời secret.
+This shows the wire format for illustration. In practice, `curl --user` and HTTP clients generate the header automatically. Identity is verified against Elasticsearch's configured authentication realms. User accounts suit human/role management; automated applications must also plan password management and secret lifecycles.
 
-Không đặt password thật vào URL, tệp cấu hình commit lên Git, câu lệnh lưu trong pipeline log hoặc ví dụ đào tạo.
+Never put real passwords in URLs, configuration files committed to Git, commands logged in CI/CD pipelines, or training materials.
 
-### 6.2. API key cho service
+### 6.2. API Keys for Services
 
-API key phù hợp khi ứng dụng cần một danh tính với phạm vi quyền cụ thể, có thể thu hồi và hết hạn. Ví dụ tạo API key đọc index bằng Kibana Dev Tools, với danh tính đã có quyền tạo API key:
+API keys suit applications needing a scoped identity that can expire and be revoked independently. Example creating an index-read API key from Kibana Dev Tools using an identity authorized to create API keys:
 
 ```http
 POST /_security/api_key
@@ -212,9 +212,9 @@ POST /_security/api_key
 }
 ```
 
-Quyền API key còn chịu giới hạn từ quyền của danh tính tạo key. Key trong ví dụ nhằm phục vụ đọc dữ liệu, không cấp quyền ghi document hoặc quản trị cluster.
+API key permissions are also bounded by the permissions of the identity that created the key. The key above is scoped to reading data, without permission to write documents or administer the cluster.
 
-Response tạo key có thể có `id`, `api_key`, `encoded`; `encoded` là Base64 của `id:api_key` để dùng trong header:
+The creation response typically contains `id`, `api_key`, and `encoded`; `encoded` is the Base64 representation of `id:api_key` used in the header:
 
 ```http
 GET /products_demo/_search HTTP/1.1
@@ -222,7 +222,7 @@ Host: es.example.internal:9200
 Authorization: ApiKey <ENCODED_API_KEY>
 ```
 
-Tương đương với curl:
+Equivalent with curl:
 
 ```bash
 curl --cacert ./http_ca.crt \
@@ -230,9 +230,9 @@ curl --cacert ./http_ca.crt \
   'https://es.example.internal:9200/products_demo/_search'
 ```
 
-Trong ví dụ, `<ENCODED_API_KEY>` là placeholder. Ở môi trường thực, lấy key từ secret manager hoặc cơ chế injection của nền tảng. Không chép key thật vào câu lệnh có thể lưu trong lịch sử shell; nên dùng HTTP client cấu hình credential từ secret store. Giá trị key bí mật thường chỉ được trả về khi tạo; nếu mất hoặc nghi bị lộ, hãy tạo key mới và thu hồi key cũ.
+In this example, `<ENCODED_API_KEY>` is a placeholder. In real environments, load the key from a secret manager or platform injection mechanism. Do not paste real keys into commands recorded in shell history; configure your HTTP client to read credentials from a secret store. The secret key value is normally returned only at creation time; if lost or suspected compromised, issue a new key and invalidate the old one.
 
-Thu hồi key qua API `_invalidate` khi có quyền phù hợp:
+Invalidate a key via the `_invalidate` API with appropriate privileges:
 
 ```http
 POST /_security/api_key/_invalidate
@@ -241,23 +241,23 @@ POST /_security/api_key/_invalidate
 }
 ```
 
-Vòng đời vận hành nên có: tạo key với quyền tối thiểu → lưu an toàn → giới hạn thời hạn → rotation → invalidate key cũ. Tránh một API key siêu quyền chung cho nhiều ứng dụng.
+Operational lifecycle should follow: create least-privilege key → store securely → set expiration → rotate → invalidate old key. Avoid sharing a single over-privileged API key across multiple applications.
 
-### 6.3. Client certificate và mutual TLS
+### 6.3. Client Certificates and Mutual TLS
 
-Một số hệ thống yêu cầu client trình chứng chỉ riêng trong TLS handshake (**mTLS**); Elasticsearch có thể tích hợp PKI realm để xác thực client phù hợp cấu hình. Khi đó cần client certificate và private key **của client**.
+Some environments require clients to present their own certificate during the TLS handshake (**mTLS**); Elasticsearch can integrate a PKI realm to authenticate clients accordingly. This requires a client certificate and private key **belonging to the client**.
 
-Đây là cơ chế khác với việc client chỉ nạp **CA của server** để xác minh HTTPS. Nếu cluster chỉ yêu cầu Basic hoặc API key, việc client có CA tin cậy không có nghĩa phải cấu hình mTLS.
+This differs from a client merely loading the **server's CA** to verify HTTPS. If a cluster only requires Basic auth or API keys, having a trusted CA on the client does not mean you need to configure mTLS.
 
-## 7. Java: sử dụng CA để thiết lập SSLContext
+## 7. Java: Using a CA to Build an SSLContext
 
-Java thường dùng truststore của JVM hoặc truststore/SSLContext cấu hình riêng. Có ba cách tiếp cận:
+Java typically relies on the JVM truststore or a dedicated truststore/`SSLContext`. There are three approaches:
 
-1. Tin các CA công khai trong JVM mặc định khi phù hợp.
-2. Tạo truststore riêng chứa CA của Elasticsearch.
-3. Nạp CA PEM bằng Java và xây dựng `SSLContext` riêng cho HTTP client.
+1. Trust public CAs in the default JVM truststore when applicable.
+2. Create a dedicated truststore containing Elasticsearch's CA.
+3. Load the PEM CA in Java and construct a custom `SSLContext` for the HTTP client.
 
-Ví dụ dưới đây dùng **Elasticsearch Java API Client 8.x** với REST client và Apache HttpClient 4.x tương thích. Với phiên bản client khác, lớp HTTP transport và dependency có thể đổi; hãy kiểm tra đúng phiên bản trước khi áp dụng.
+The example below uses **Elasticsearch Java API Client 8.x** with the REST client and compatible Apache HttpClient 4.x. On other client versions, the HTTP transport classes and dependencies may differ; check your exact client version before applying.
 
 ```java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -325,17 +325,17 @@ public class ElasticsearchTlsExample {
 }
 ```
 
-Điểm quan trọng:
+Key points:
 
-- `ES_CA_CERT` chỉ tới CA certificate PEM mà client đã xác minh nguồn gốc.
-- `ES_USERNAME` và `ES_PASSWORD` được truyền từ môi trường chạy; không log các biến chứa bí mật.
-- Host `es.example.internal` phải khớp chứng chỉ endpoint HTTPS. Nếu triển khai có load balancer, dùng tên DNS của endpoint được cấp chứng chỉ.
-- Index `products_demo` phải tồn tại và credential phải có quyền `read`; truy vấn thử trả về tối đa một hit.
-- Ví dụ sử dụng Basic để minh họa rõ ràng; nếu dùng API key thì cấu hình header `Authorization: ApiKey ...` theo cơ chế của HTTP client/SDK phù hợp.
+- `ES_CA_CERT` points to the PEM CA certificate whose provenance the client has verified.
+- `ES_USERNAME` and `ES_PASSWORD` are supplied from the runtime environment; never log variables holding secrets.
+- The host `es.example.internal` must match the HTTPS endpoint's certificate. If deployed behind a load balancer, use the DNS name covered by the endpoint certificate.
+- The `products_demo` index must exist and the credentials must hold `read` permission; the test query returns at most one hit.
+- The example uses Basic auth for clarity; to use an API key, configure the `Authorization: ApiKey ...` header via the appropriate HTTP client/SDK mechanism.
 
-## 8. Spring Boot và Spring Data Elasticsearch
+## 8. Spring Boot and Spring Data Elasticsearch
 
-Với phiên bản Spring Boot **có hỗ trợ SSL bundles và tích hợp bundle cho Elasticsearch REST client**, có thể cấu hình CA PEM và Basic credential:
+On Spring Boot versions **supporting SSL bundles and bundle integration for the Elasticsearch REST client**, you can configure a PEM CA and Basic credentials:
 
 ```yaml
 spring:
@@ -355,110 +355,110 @@ spring:
         bundle: es-http
 ```
 
-Ví dụ minh họa cho dòng Spring Boot 3.x có hỗ trợ nhóm thuộc tính tương ứng; tên thuộc tính và hành vi có thể khác khi nâng cấp Spring Boot/Spring Data hoặc Elasticsearch client. Cần đối chiếu tài liệu phiên bản đang dùng.
+This illustrates a Spring Boot 3.x release supporting the corresponding properties; property names and behavior may differ when upgrading Spring Boot/Spring Data or the Elasticsearch client. Always verify against the documentation for your version.
 
-Khi kết hợp `spring-boot-starter-data-elasticsearch`, các repository hay `ElasticsearchOperations` vẫn dựa trên quyền của credential được cấp. Cấu hình HTTPS thành công không đảm bảo ứng dụng có quyền tạo index, ghi document hoặc xem metadata.
+When using `spring-boot-starter-data-elasticsearch`, repositories and `ElasticsearchOperations` still operate under the permissions of the configured credentials. Successful HTTPS connectivity does not guarantee the application has permission to create indices, write documents, or inspect metadata.
 
-### 8.1. Đường dẫn CA trong container
+### 8.1. CA Paths Inside Containers
 
-Khi ứng dụng chạy trong Docker/Kubernetes:
+When running the application in Docker/Kubernetes:
 
-- `file:/etc/app/certs/http_ca.crt` phải tồn tại **bên trong container ứng dụng**.
-- `localhost` của container ứng dụng trỏ về chính container đó, không tự trỏ sang container Elasticsearch.
-- DNS/service name dùng để truy cập cluster phải nằm trong SAN của chứng chỉ trình diện.
-- Mount CA và inject secret từ nguồn quản lý của môi trường. Không copy private key máy chủ vào image ứng dụng.
+- `file:/etc/app/certs/http_ca.crt` must exist **inside the application container**.
+- `localhost` inside the application container resolves to that container itself, not automatically to the Elasticsearch container.
+- The DNS/service name used to reach the cluster must appear in the presented certificate's SAN.
+- Mount the CA and inject secrets from the environment's secret management system. Never bake server private keys into application images.
 
-### 8.2. Dùng API key với Spring
+### 8.2. Using API Keys with Spring
 
-Properties `spring.elasticsearch.username`/`password` trong ví dụ dùng Basic. Nếu muốn API key, cần cấu hình HTTP client/transport để gửi `Authorization: ApiKey <encoded>` và lấy key từ secret store. Vị trí customizer hoặc cấu hình transport phụ thuộc bản Spring Boot/Spring Data đang dùng; không mặc định rằng điền key vào thuộc tính `password` sẽ tạo API key authentication.
+`spring.elasticsearch.username`/`password` properties in the example configure Basic auth. To use an API key, configure the HTTP client/transport to send `Authorization: ApiKey <encoded>` and retrieve the key from a secret store. The exact customizer or transport configuration hook depends on your Spring Boot/Spring Data version; never assume putting an API key into the `password` property produces API key authentication.
 
-## 9. Chẩn đoán lỗi kết nối
+## 9. Diagnosing Connection Errors
 
-| Dấu hiệu | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-`curl: (60) SSL certificate problem` | CA/chuỗi chứng chỉ không được tin | Kiểm tra `--cacert`, chain, intermediate CA |
-`PKIX path building failed` trong Java | Truststore/SSLContext của Java thiếu CA | Đảm bảo đúng CA và HTTP client sử dụng SSLContext mong muốn |
-`No subject alternative names matching` | URL không khớp SAN | Dùng tên DNS/IP đã cấp trong chứng chỉ hoặc cấp lại chứng chỉ |
-`certificate has expired` | Chứng chỉ hết hạn hoặc giờ hệ thống sai | Kiểm tra thời gian, thay chứng chỉ đúng quy trình |
-`wrong version number` hay handshake failure | HTTP/HTTPS sai hoặc TLS không tương thích | Xác minh scheme, cổng và endpoint TLS |
-`Connection refused` hoặc timeout | Kết nối mạng/dịch vụ | Kiểm tra service, firewall, DNS, proxy, network policy |
-HTTP `401` | Credential vắng mặt, sai, hết hạn hoặc bị thu hồi | Kiểm tra Basic/API key và định dạng header |
-HTTP `403` | Thiếu quyền | Kiểm tra role, index privileges, API key descriptor |
-HTTP `404` | Tài nguyên/path không tồn tại | Kiểm tra endpoint, index và đường dẫn sau khi TLS/auth đúng |
+| `curl: (60) SSL certificate problem` | Untrusted CA or certificate chain | Verify `--cacert`, chain, and intermediate CAs |
+| `PKIX path building failed` in Java | Java truststore/`SSLContext` missing CA | Confirm the right CA and verify the HTTP client uses the intended `SSLContext` |
+| `No subject alternative names matching` | URL does not match SAN | Use a DNS/IP listed in the certificate or reissue the certificate |
+| `certificate has expired` | Certificate expired or wrong system clock | Verify system time and replace certificate per procedure |
+| `wrong version number` or handshake failure | HTTP/HTTPS mismatch or TLS incompatibility | Confirm scheme, port, and TLS endpoint |
+| `Connection refused` or timeout | Network or service issue | Check service status, firewall, DNS, proxy, and network policies |
+| HTTP `401` | Credentials missing, wrong, expired, or revoked | Verify Basic/API key credentials and header format |
+| HTTP `403` | Insufficient privileges | Check roles, index privileges, and API key descriptors |
+| HTTP `404` | Missing resource or path | Verify endpoint, index, and path once TLS/auth succeed |
 
-### 9.1. Quy trình kiểm tra theo từng lớp
+### 9.1. Layered Troubleshooting Sequence
 
-**Bước 1.** Xác minh URL và cổng; REST API thường ở `9200`, không nhầm transport port. Kiểm tra DNS, kết nối mạng, reverse proxy hoặc load balancer.
+**Step 1.** Verify URL and port; the REST API is typically on `9200`, not the transport port. Check DNS, network reachability, reverse proxies, and load balancers.
 
-**Bước 2.** Xác minh CA fingerprint từ nguồn đáng tin, chain của server và hostname trong SAN. Không dùng CA ngẫu nhiên hoặc bỏ qua hostname verification.
+**Step 2.** Verify the CA fingerprint from a trusted source, the server chain, and the hostname in SAN. Never trust an arbitrary CA or skip hostname verification.
 
-**Bước 3.** Dùng `curl --cacert ... --user ...` gọi `GET /`. Nếu TLS lỗi, tập trung vào trust và endpoint trước khi kiểm tra tài khoản.
+**Step 3.** Run `curl --cacert ... --user ...` against `GET /`. If TLS fails, focus on trust and endpoint configuration before debugging accounts.
 
-**Bước 4.** Nếu nhận `401`, kiểm tra credential/header. Có thể gọi `GET /_security/_authenticate` để quan sát Elasticsearch nhận diện danh tính nào, miễn là cơ chế bảo mật cho phép.
+**Step 4.** If you get `401`, check credentials and headers. You can call `GET /_security/_authenticate` to see which identity Elasticsearch resolves, if the security setup allows it.
 
-**Bước 5.** Nếu nhận `403`, kiểm tra quyền trên API và index cụ thể. Ví dụ API key chỉ có `read` có thể tìm kiếm nhưng không ghi document; không nên cấp quyền superuser chỉ để làm lỗi biến mất.
+**Step 5.** If you get `403`, inspect permissions on the specific API and index. For instance, an API key with only `read` can search but cannot write documents; never grant superuser privileges just to make errors go away.
 
-**Bước 6.** Khi `curl` thành công nhưng Java thất bại, so sánh SSLContext/truststore JVM, host trong URL, file mount, proxy, biến môi trường và phiên bản HTTP client.
+**Step 6.** When `curl` succeeds but Java fails, compare JVM `SSLContext`/truststore, URL hostname, mounted files, proxies, environment variables, and HTTP client versions.
 
-### 9.2. Tại sao không dùng `-k` hoặc `--insecure`?
+### 9.2. Why Not Use `-k` or `--insecure`?
 
-Các tùy chọn này bỏ qua kiểm tra chứng chỉ của curl. Chúng có thể che lỗi CA/hostname nhưng cũng làm mất bước phát hiện server giả mạo. Khi gửi Basic/API key, client có nguy cơ tiết lộ credential cho đầu mối không đáng tin cậy.
+These options bypass curl's certificate verification. They can mask CA/hostname errors while completely removing protection against spoofed servers. When sending Basic or API key credentials, the client risks leaking secrets to an untrusted endpoint.
 
-Thay vì tắt xác minh TLS, hãy sửa nguyên nhân: dùng CA chính thức, bổ sung chain, dùng DNS/SAN phù hợp, đồng bộ thời gian và thay chứng chỉ hết hạn.
+Instead of disabling TLS verification, fix the root cause: use the legitimate CA, include the full chain, align DNS/SANs, synchronize clocks, and rotate expired certificates.
 
-## 10. Vận hành an toàn
+## 10. Secure Operations
 
-### 10.1. Danh tính và quyền
+### 10.1. Identities and Permissions
 
-- Dùng tài khoản ứng dụng hoặc API key riêng theo service và tác vụ; không dùng chung superuser `elastic` cho nghiệp vụ.
-- Chỉ cấp quyền trên index và API thật sự cần, ví dụ phân biệt `read` với `write`, `manage` và quyền cluster.
-- Giới hạn thời hạn key phù hợp, có quy trình rotation và invalidate; thu hồi ngay khi nghi bị lộ.
-- Không dựa duy nhất vào filter do client tự gửi để cách ly dữ liệu nhạy cảm; phân quyền phải được thực thi ở tầng tin cậy.
+- Use dedicated application accounts or API keys per service and task; do not share the `elastic` superuser across business workloads.
+- Grant only the index and API privileges truly needed—for example, separating `read` from `write`, `manage`, and cluster permissions.
+- Set appropriate key expirations, maintain rotation and invalidation procedures, and revoke immediately upon suspected exposure.
+- Never rely solely on client-supplied query filters to isolate sensitive data; enforce authorization at a trusted layer.
 
-### 10.2. Quản lý chứng chỉ và bí mật
+### 10.2. Managing Certificates and Secrets
 
-- Phân phối CA certificate từ nguồn đáng tin; giữ bí mật server private key và CA private key.
-- Không ghi password, API key hoặc header Authorization vào Git, log, tài liệu công khai hay ảnh chụp màn hình.
-- Cẩn thận với verbose/trace logging vì có thể vô tình ghi request header.
-- Theo dõi thời hạn chứng chỉ, ca rotation, thay key có kiểm soát và cập nhật truststore ứng dụng khi thay CA.
-- Kiểm tra thời gian hệ thống của client/server vì thời hạn chứng chỉ phụ thuộc đồng hồ.
+- Distribute CA certificates from trusted channels; keep server private keys and CA private keys strictly confidential.
+- Never record passwords, API keys, or Authorization headers in Git, logs, public docs, or screenshots.
+- Be cautious with verbose/trace logging, which can inadvertently log request headers.
+- Monitor certificate expiration dates, schedule CA/certificate rotations, perform controlled key replacement, and update application truststores when rotating CAs.
+- Monitor system clocks on clients and servers because certificate validity depends on accurate time.
 
-### 10.3. Khi có load balancer hoặc reverse proxy
+### 10.3. Behind a Load Balancer or Reverse Proxy
 
 ```text
 Java client -- HTTPS --> Load balancer / reverse proxy
                                  |
-                                 | HTTPS hoặc kênh nội bộ bảo vệ phù hợp
+                                 | HTTPS or appropriately secured internal channel
                                  v
                             Elasticsearch HTTP API
 
 Elasticsearch node A <-- transport TLS --> Elasticsearch node B
 ```
 
-Client xác minh **chứng chỉ được trình diện ở điểm kết thúc HTTPS bên ngoài**. Nếu TLS được terminate tại proxy, chứng chỉ/CA mà client cần tin có thể khác chứng chỉ HTTP mà Elasticsearch sử dụng ở backend. Cần bảo vệ cả đường truyền từ proxy đến Elasticsearch theo kiến trúc và yêu cầu bảo mật thực tế.
+The client verifies the **certificate presented at the outer HTTPS termination endpoint**. If TLS terminates at the proxy, the certificate/CA the client must trust may differ from the HTTP certificate Elasticsearch uses on the backend. Protect the hop from proxy to Elasticsearch as well, according to your architecture and security requirements.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercises
 
-**Bài 1 — Kết nối HTTPS được xác minh.** Trong cluster thử nghiệm, lấy endpoint và HTTP CA theo quy trình tin cậy; đối chiếu SHA-256 fingerprint, chạy `curl --cacert` tới `GET /`, ghi lại HTTP status và cách xác nhận hostname. Không ghi mật khẩu vào báo cáo.
+**Exercise 1 — Verified HTTPS connection.** On a test cluster, obtain the endpoint and HTTP CA via a trusted process; verify the SHA-256 fingerprint, run `curl --cacert` against `GET /`, and record the HTTP status and how hostname matching was confirmed. Do not include passwords in your report.
 
-**Bài 2 — Phân biệt lỗi CA và credential.** Trong môi trường test được kiểm soát, dùng CA sai để quan sát lỗi TLS, sau đó dùng CA đúng nhưng password sai để quan sát `401`. Chỉ thay một biến tại một thời điểm; không dùng `--insecure`.
+**Exercise 2 — Distinguishing CA vs. credential errors.** In a controlled test environment, pass a wrong CA to observe a TLS failure, then use the right CA with a wrong password to observe `401`. Change only one variable at a time; never use `--insecure`.
 
-**Bài 3 — API key tối thiểu quyền.** Tạo index test và API key có `read` trên index. Thử `_search` rồi thử thao tác ghi; giải thích vì sao thao tác ghi bị từ chối. Thu hồi key khi kết thúc bài tập.
+**Exercise 3 — Least-privilege API key.** Create a test index and an API key granted `read` on that index. Test `_search`, then attempt a write operation and explain why the write is rejected. Invalidate the key when finished.
 
-**Bài 4 — Spring Boot với CA nội bộ.** Cấu hình HTTPS URI, SSL bundle nếu phiên bản hỗ trợ, credential qua biến môi trường. Chạy ứng dụng trong container và kiểm tra CA path, DNS, SAN; đối chiếu với kết quả gọi `curl` từ cùng môi trường.
+**Exercise 4 — Spring Boot with an internal CA.** Configure the HTTPS URI, SSL bundle (if supported by your version), and credentials via environment variables. Run the app in a container and verify the CA path, DNS, and SAN; compare against `curl` output from the same environment.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. CA certificate khác private key máy chủ ở điểm nào? Tệp nào cần đưa cho client?
-2. Vì sao một client có CA đúng vẫn bị lỗi hostname verification?
-3. Vì sao `401` và `403` không đồng nghĩa TLS thất bại?
-4. API key chỉ có `read` nên thực hiện được và không được thao tác nào?
-5. Vì sao `curl --insecure` là một giải pháp sai cho lỗi CA khi dùng credential?
-6. Nếu `curl --cacert` thành công nhưng Java báo `PKIX path building failed`, nên kiểm tra những gì?
-7. Khi truy cập Elasticsearch qua load balancer, client cần tin chứng chỉ của thành phần nào?
+1. How does a CA certificate differ from a server private key? Which file should be given to clients?
+2. Why can a client with the right CA still fail hostname verification?
+3. Why do `401` and `403` not mean TLS failed?
+4. What operations should a `read`-only API key be permitted and denied?
+5. Why is `curl --insecure` the wrong fix for a CA error when sending credentials?
+6. If `curl --cacert` succeeds while Java throws `PKIX path building failed`, what should you inspect?
+7. When accessing Elasticsearch through a load balancer, which component's certificate must the client trust?
 
-## 12. Ghi nhớ và hướng học tiếp
+## 12. Takeaways and Next Steps
 
-Một kết nối Elasticsearch đáng tin cậy cần **đúng HTTPS endpoint**, **đúng chuỗi tin cậy và hostname**, **credential hợp lệ** và **quyền đúng thao tác**. Hãy chẩn đoán từng lớp từ mạng/TLS đến authentication và authorization, thay vì cố vượt qua lỗi bằng cách tắt xác minh chứng chỉ.
+A reliable Elasticsearch connection requires the **right HTTPS endpoint**, a **valid trust chain and hostname**, **valid credentials**, and **scoped permissions**. Troubleshoot layer by layer—from networking/TLS up to authentication and authorization—rather than bypassing errors by turning off certificate verification.
 
-Sau khi làm chủ lớp kết nối, bạn có thể thực hành mapping, lập chỉ mục, Query DSL, relevance scoring, aggregation, vector search và truy cập thông qua Java/Spring Data Elasticsearch; đồng thời thiết kế timeout, retry, giám sát, bảo mật, snapshot và luân chuyển certificate/credential cho môi trường vận hành thực tế.
+Once the connectivity layer is solid, you can safely practice mappings, indexing, Query DSL, relevance scoring, aggregations, vector search, and Java/Spring Data Elasticsearch integration, while also designing timeouts, retries, monitoring, security, snapshots, and certificate/credential rotation for real operations.

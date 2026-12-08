@@ -1,61 +1,61 @@
-# Phân hoạch ba phía khi có nhiều khóa trùng
+# Three-Way Partitioning with Many Duplicate Keys
 
-Trong nhóm thuật toán **sắp xếp so sánh**, thao tác *phân hoạch* (*partition*) chia một đoạn dữ liệu quanh một giá trị **chốt** (*pivot*). Nếu có nhiều phần tử mang cùng khóa, **phân hoạch ba phía** (*three-way partition*, còn gọi là *Dutch National Flag partition*) thường hiệu quả hơn cách chỉ chia hai phía: sau một lần quét, nó tách rõ ba vùng **nhỏ hơn**, **bằng**, và **lớn hơn** pivot.
+In **comparison sorting**, *partitioning* splits a data segment around a **pivot** value. When many elements share the same key, **three-way partitioning** (also called *Dutch National Flag partitioning*) is often more effective than two-way splitting: in a single scan, it cleanly separates elements **less than**, **equal to**, and **greater than** the pivot.
 
-Điểm mấu chốt: các phần tử **bằng pivot đã nằm đúng nhóm của mình**, nên thuật toán sắp xếp kiểu quicksort **không cần đưa nhóm đó vào các lời gọi đệ quy**. Khi dữ liệu chứa rất nhiều khóa trùng, cách này tránh lặp lại vô ích việc xử lý các bản sao bằng nhau.
+The key insight: elements **equal to the pivot are already in their final group**, so a quicksort-style algorithm **does not need to pass that group into recursive calls**. When data contains heavy key duplication, this avoids uselessly reprocessing equal copies.
 
-Bài học tập trung vào cách xác định ba vùng, bất biến vòng lặp, chứng minh kết thúc/tính đúng, áp dụng trong quicksort, phân tích chi phí và chương trình Java 17+ hoàn chỉnh.
+This lesson covers defining the three regions, the loop invariant, proving termination/correctness, applying it in quicksort, cost analysis, and a complete Java 17+ program.
 
-## 1. Phân hoạch ba phía là gì?
+## 1. What Is Three-Way Partitioning?
 
-Giả sử ta phân hoạch **đoạn chỉ số đóng [lo, hi]** của mảng `a` theo pivot `p`. Kết quả cần có hai ranh giới `lt` và `gt` thỏa:
+Suppose we partition the **closed index range `[lo, hi]`** of array `a` around pivot `p`. The result requires two boundaries `lt` and `gt` satisfying:
 
-- Vùng trái `a[lo .. lt-1]`: tất cả phần tử **< p**.
-- Vùng giữa `a[lt .. gt]`: tất cả phần tử **= p**.
-- Vùng phải `a[gt+1 .. hi]`: tất cả phần tử **> p**.
+- Left region `a[lo .. lt-1]`: all elements **< p**.
+- Middle region `a[lt .. gt]`: all elements **= p**.
+- Right region `a[gt+1 .. hi]`: all elements **> p**.
 
-Ba vùng ghép lại phải chứa **đúng các phần tử ban đầu của đoạn**, kể cả số lần xuất hiện; không được làm mất hoặc tạo thêm phần tử. Các phần tử bên trong vùng < p và > p **chưa nhất thiết được sắp xếp**.
+Together, the three regions must contain **the exact original elements of the range**, including multiplicities; no element may be dropped or fabricated. Elements inside `< p` and `> p` **do not yet have to be sorted internally**.
 
-Với đoạn ví dụ:
+Example segment:
 
 ```text
-Dữ liệu: [2, 3, 2, 1, 2, 3, 1, 2, 0]
+Data:  [2, 3, 2, 1, 2, 3, 1, 2, 0]
 pivot = 2
 
-Một kết quả phân hoạch hợp lệ:
+One valid partition result:
 [1, 0, 1 | 2, 2, 2, 2 | 3, 3]
    < 2          = 2       > 2
 
-Số phần tử theo từng nhóm: 3 | 4 | 2
-Ranh giới: lt = 3, gt = 6 (đánh chỉ số từ 0)
+Group counts: 3 | 4 | 2
+Boundaries: lt = 3, gt = 6 (0-based indexing)
 ```
 
-Đây chỉ là **một cách sắp thứ tự hợp lệ** sau phân hoạch. Tùy trình tự đổi chỗ, vùng trái có thể là `[1,1,0]` hay `[0,1,1]`; điều bắt buộc là **quan hệ với pivot và số lượng mỗi nhóm**, không phải thứ tự nội bộ.
+This is just **one valid arrangement** after partitioning. Depending on swap order, the left region could be `[1,1,0]` or `[0,1,1]`; what is mandatory is **the relation to the pivot and the count in each group**, not internal order.
 
-### Vì sao hai phía đôi khi kém khi khóa trùng?
+### Why Can Two-Way Partitioning Struggle on Duplicates?
 
-Một số cách phân hoạch nhị phân chia thành hai nhóm `<= pivot` và `> pivot` (hoặc `< pivot` và `>= pivot`). Khi có nhiều khóa bằng nhau, nhiều bản sao có thể vẫn bị đưa vào những bài toán con, khiến các lần so sánh lặp lại. Một cách chia quá lệch (ví dụ mỗi lần chỉ tách được một phần tử) có thể làm quicksort chạy **O(n²)**.
+Some binary partitions split into `<= pivot` and `> pivot` (or `< pivot` and `>= pivot`). When many keys are equal, copies can still be pushed into subproblems, causing repeated comparisons. Extremely lopsided splits (e.g., peeling off one element at a time) can degrade quicksort to **O(n²)**.
 
-Không phải **mọi** thuật toán quicksort hai phía đều xử lý khóa trùng kém: các biến thể như Hoare partition có thể ứng xử khác. Lợi ích đặc trưng của phân hoạch ba phía là **cô lập cả nhóm bằng pivot trong cùng một lượt** và loại nhóm ấy khỏi đệ quy tiếp theo.
+Not **every** two-way quicksort handles duplicate keys poorly: variants like Hoare partitioning behave differently. The specific advantage of three-way partitioning is **isolating the entire equal-to-pivot block in one pass** and excluding it from further recursion.
 
-## 2. Bốn vùng trong lúc xử lý
+## 2. Four Regions During Processing
 
-Để tạo ra **ba vùng cuối**, trong quá trình quét ta duy trì **bốn vùng tạm thời** và ba chỉ số `lt`, `i`, `gt`:
+To produce the **final three regions**, during scanning we maintain **four temporary regions** and three indices `lt`, `i`, `gt`:
 
 ```text
 lo                                                    hi
-|   < pivot   |   = pivot   |    CHƯA BIẾT    |   > pivot   |
+|   < pivot   |   = pivot   |    UNKNOWN      |   > pivot   |
 lo          lt-1 lt        i-1 i            gt gt+1      hi
 ```
 
-Cụ thể:
+Specifically:
 
-1. `a[lo .. lt-1] < pivot`: nhóm nhỏ hơn đã xử lý.
-2. `a[lt .. i-1] == pivot`: nhóm bằng đã xử lý.
-3. `a[i .. gt]`: nhóm **chưa phân loại**.
-4. `a[gt+1 .. hi] > pivot`: nhóm lớn hơn đã xử lý.
+1. `a[lo .. lt-1] < pivot`: processed smaller group.
+2. `a[lt .. i-1] == pivot`: processed equal group.
+3. `a[i .. gt]`: **unclassified** group.
+4. `a[gt+1 .. hi] > pivot`: processed larger group.
 
-Ở ví dụ dùng pivot là `a[lo]`, khởi tạo:
+In the example using `a[lo]` as the pivot, initialize:
 
 ```text
 pivot = a[lo]
@@ -64,35 +64,35 @@ i  = lo + 1
 gt = hi
 ```
 
-Vì `a[lo] == pivot` nên vùng bằng ban đầu gồm đúng một phần tử. Vùng trái và vùng phải đã xử lý đều rỗng; vùng chưa biết chứa các phần tử từ `lo+1` đến `hi`.
+Since `a[lo] == pivot`, the equal region initially holds one element. Both the processed smaller and larger regions are empty; the unknown region spans `lo+1` through `hi`.
 
-**Quy ước khoảng chỉ số:** Các vùng là **đoạn đóng**; một vùng rỗng được biểu diễn bằng điểm đầu lớn hơn điểm cuối (ví dụ `i > gt`). Thực hiện phân hoạch cho đoạn con không được làm thay đổi phần tử nằm ngoài `[lo, hi]`.
+**Index interval convention:** Regions are **closed ranges**; an empty region is represented by start > end (e.g., `i > gt`). Partitioning a subrange must not alter any element outside `[lo, hi]`.
 
-## 3. Ba tình huống khi xét a[i]
+## 3. Three Cases When Inspecting `a[i]`
 
-Trong khi `i <= gt`, phần tử `a[i]` chưa được phân loại. So sánh nó với pivot:
+While `i <= gt`, element `a[i]` is unclassified. Compare it with `pivot`:
 
-**Trường hợp A — a[i] < pivot**
+**Case A — `a[i] < pivot`**
 
-Hoán đổi `a[i]` với `a[lt]`, sau đó tăng **cả lt và i**.
+Swap `a[i]` with `a[lt]`, then increment **both `lt` and `i`**.
 
-- Giá trị nhỏ hơn pivot đã đi về cuối vùng trái.
-- Giá trị bằng pivot vốn nằm tại lt chuyển sang vị trí i cũ (trừ trường hợp các chỉ số trùng nhau, hoán đổi chính nó).
-- Sau khi tăng cả hai con trỏ, vùng trái và vùng bằng đều đúng như bất biến.
+- The smaller-than-pivot value moves to the end of the left region.
+- The equal-to-pivot value that sat at `lt` moves to the old `i` (unless both indices coincide, a self-swap).
+- After incrementing both pointers, both processed regions satisfy the invariant.
 
-**Trường hợp B — a[i] == pivot**
+**Case B — `a[i] == pivot`**
 
-Chỉ tăng **i**. Phần tử này nối dài vùng bằng pivot; không cần hoán đổi.
+Increment only **`i`**. This element extends the equal-to-pivot region; no swap is needed.
 
-**Trường hợp C — a[i] > pivot**
+**Case C — `a[i] > pivot`**
 
-Hoán đổi `a[i]` với `a[gt]`, rồi **giảm gt nhưng không tăng i**.
+Swap `a[i]` with `a[gt]`, then **decrement `gt` without incrementing `i`**.
 
-- Phần tử lớn hơn đã chuyển sang vùng phải.
-- Phần tử mới đến vị trí i được lấy từ vùng **chưa biết**, nên có thể nhỏ hơn/bằng/lớn hơn pivot.
-- Nếu tăng i ngay, ta sẽ **bỏ qua** việc phân loại phần tử vừa được đổi vào: đây là lỗi quan trọng nhất của thuật toán.
+- The larger value moves into the right region.
+- The element arriving at `i` came from the **unknown** region, so it could be `<`, `=`, or `>` the pivot.
+- Incrementing `i` immediately would **skip** classifying that newly swapped element: this is the most critical mistake in the algorithm.
 
-Đoạn mã cốt lõi:
+Core snippet:
 
 ```java
 int pivot = a[lo];
@@ -107,155 +107,155 @@ while (i <= gt) {
         i++;
     } else if (a[i] > pivot) {
         swap(a, i, gt);
-        gt--;          // i giữ nguyên: phần tử mới đến chưa biết
+        gt--;          // Keep i unchanged: incoming element is unknown
     } else {
         i++;
     }
 }
-// Kết quả: a[lo..lt-1] < pivot; a[lt..gt] == pivot;
-//          a[gt+1..hi] > pivot
+// Result: a[lo..lt-1] < pivot; a[lt..gt] == pivot;
+//         a[gt+1..hi] > pivot
 ```
 
-Đây là **đoạn minh họa thuật toán**, cần định nghĩa phương thức `swap` và dữ liệu đầu vào; tệp Java hoàn chỉnh có ở phần 8.
+This is an **illustrative snippet** requiring a `swap` method and input data; the complete Java file is in Section 8.
 
-### Nhìn theo “vùng chưa biết”
+### Viewing Progress Through the "Unknown Region"
 
-Mỗi vòng xử lý **chính xác một phần tử** trong vùng chưa biết:
+Each iteration classifies **exactly one element** from the unknown region:
 
-- Nhánh nhỏ hơn: `i++`, vùng chưa biết rút từ bên trái.
-- Nhánh bằng: `i++`, vùng chưa biết rút từ bên trái.
-- Nhánh lớn hơn: `gt--`, vùng chưa biết rút từ bên phải, còn vị trí i cần xét lại.
+- Less-than branch: `i++`, unknown shrinks from the left.
+- Equal-to branch: `i++`, unknown shrinks from the left.
+- Greater-than branch: `gt--`, unknown shrinks from the right, and position `i` is re-examined.
 
-Ta không cần dự đoán phần tử sẽ đến từ bên phải là gì. Thuật toán bảo đảm mọi phần tử chưa được phân loại sẽ được xem xét trước khi kết thúc.
+We never need to predict what arrives from the right. The algorithm guarantees every unclassified element is examined before terminating.
 
-## 4. Chứng minh tính đúng bằng bất biến vòng lặp
+## 4. Proving Correctness with a Loop Invariant
 
-Giả định đoạn đầu vào hợp lệ `0 <= lo <= hi < a.length`; pivot được giữ trong biến riêng nên dù vị trí a[lo] thay đổi trong lúc hoán đổi, **giá trị pivot không thay đổi**.
+Assume valid input bounds `0 <= lo <= hi < a.length`; `pivot` is stored in a separate variable so even as `a[lo]` changes during swaps, **the pivot value never changes**.
 
-**Bất biến I:** Trước mỗi vòng, bốn vùng có tính chất:
+**Invariant I:** Before each iteration, the four regions satisfy:
 
-1. Mọi giá trị trong `[lo, lt)` đều nhỏ hơn pivot.
-2. Mọi giá trị trong `[lt, i)` đều bằng pivot.
-3. Các phần tử trong `[i, gt]` chưa có ràng buộc so sánh.
-4. Mọi giá trị trong `(gt, hi]` đều lớn hơn pivot.
-5. Các phần tử bên ngoài `[lo, hi]` giữ nguyên; trong đoạn đang phân hoạch, mọi thao tác là hoán đổi, nên giữ nguyên **đa tập** các giá trị.
+1. Every value in `[lo, lt)` is strictly less than `pivot`.
+2. Every value in `[lt, i)` is equal to `pivot`.
+3. Elements in `[i, gt]` have no comparison constraint yet.
+4. Every value in `(gt, hi]` is strictly greater than `pivot`.
+5. Elements outside `[lo, hi]` remain untouched; inside the partitioned range, every operation is a swap, preserving the **multiset** of values.
 
-**Khởi tạo:** `lt=lo` nên vùng nhỏ hơn rỗng. `i=lo+1` nên vùng bằng chứa đúng a[lo]=pivot. `gt=hi` nên vùng lớn hơn rỗng. Mọi điều kiện đều đúng.
+**Initialization:** `lt=lo` makes the less-than region empty. `i=lo+1` makes the equal region hold `a[lo]=pivot`. `gt=hi` makes the greater-than region empty. All conditions hold.
 
-**Duy trì:** Xét lần lượt ba nhánh trong phần 3:
+**Maintenance:** Check each of the three branches from Section 3:
 
-- Nhỏ hơn: chuyển đúng giá trị nhỏ hơn vào vị trí lt; vị trí i nhận một phần tử bằng pivot từ vùng bằng, nên khi lt/i cùng tăng, hai vùng đã xử lý vẫn đúng.
-- Bằng: tăng i để nhập thêm phần tử bằng vào vùng bằng.
-- Lớn hơn: chuyển đúng phần tử lớn vào vị trí gt; giảm gt khiến nó nằm trong vùng lớn hơn, còn phần tử chuyển vào i vẫn ở vùng chưa biết.
+- Less than: moves a strictly smaller value to `lt`; `i` receives an equal-to-pivot value from the equal region, so after advancing both `lt` and `i`, both processed regions remain valid.
+- Equal: incrementing `i` absorbs the equal element into the equal region.
+- Greater than: moves a strictly larger value to `gt`; decrementing `gt` places it inside the greater-than region, while the element moved into `i` remains in the unknown region.
 
-Vì vậy bất biến vẫn đúng sau mọi vòng.
+Thus the invariant holds after every iteration.
 
-**Kết thúc:** Vòng lặp dừng khi `i > gt`, tức vùng chưa biết rỗng. Từ bất biến suy ra **toàn bộ đoạn [lo,hi] đã được chia thành ba nhóm đúng quan hệ với pivot**. Tính chất bảo toàn đa tập bảo đảm không mất và không nhân đôi phần tử. Hai ranh giới `lt` và `gt` chỉ ra chính xác vùng bằng pivot.
+**Termination:** The loop exits when `i > gt`, making the unknown region empty. By the invariant, **all of `[lo,hi]` is divided into three groups with exact relations to `pivot`**. Multiset preservation guarantees no element is lost or duplicated. Boundaries `lt` and `gt` pinpoint the equal-to-pivot region.
 
-### Chứng minh vòng lặp dừng
+### Proving Loop Termination
 
-Chọn đại lượng nguyên không âm `V = gt - i + 1` khi `i <= gt`, là **số phần tử chưa phân loại**.
+Choose the non-negative integer quantity `V = gt - i + 1` while `i <= gt`, which is **the number of unclassified elements**.
 
-- Trong nhánh nhỏ hơn/bằng, i tăng 1 nên V giảm 1.
-- Trong nhánh lớn hơn, gt giảm 1 nên V cũng giảm 1.
-- V không âm trong lúc điều kiện vòng lặp đúng và cuối cùng trở về 0.
+- In the less-than or equal branch, `i` increases by 1 so `V` decreases by 1.
+- In the greater-than branch, `gt` decreases by 1 so `V` also decreases by 1.
+- `V` stays non-negative while the loop runs and eventually reaches 0.
 
-Vì V giảm nghiêm ngặt mỗi lượt, vòng lặp kết thúc. Có đúng `hi - lo` lượt phân loại sau khi chọn a[lo] làm pivot, do vị trí lo đã thuộc vùng bằng từ đầu. Mỗi lượt làm số hữu hạn phép so sánh/hoán đổi, nên **thời gian phân hoạch một đoạn dài m = hi−lo+1 là Θ(m)**, dùng **O(1)** bộ nhớ phụ.
+Since `V` strictly decreases each iteration, the loop terminates. There are exactly `hi - lo` classification iterations after picking `a[lo]` as pivot, since `lo` starts in the equal region. Each iteration takes finitely many comparisons/swaps, so **partitioning a segment of length `m = hi−lo+1` runs in `Θ(m)` time** with **`O(1)` auxiliary space**.
 
-## 5. Tại sao phân hoạch ba phía hữu ích cho quicksort?
+## 5. Why Is Three-Way Partitioning Useful for Quicksort?
 
-Quicksort dựa trên quy tắc:
+Quicksort follows the pattern:
 
-1. Chọn một pivot trong đoạn cần sắp xếp.
-2. Phân hoạch theo pivot.
-3. Sắp xếp đệ quy những phần tử **nhỏ hơn** và **lớn hơn** pivot.
-4. **Không cần sắp xếp lại vùng bằng** vì mọi phần tử ở đó có cùng khóa, và chúng đều nằm sau mọi phần tử nhỏ hơn, trước mọi phần tử lớn hơn.
+1. Pick a pivot inside the range to sort.
+2. Partition around the pivot.
+3. Recursively sort elements **less than** and **greater than** the pivot.
+4. **Skip re-sorting the equal region** because all its elements share the same key and already lie after all smaller elements and before all larger elements.
 
-Sau phân hoạch trả `lt, gt`:
+After partitioning returns `lt, gt`:
 
 ```text
-quicksort(a, lo, lt-1)  // vùng < pivot
-     a[lt..gt]          // vùng = pivot: bỏ qua
-quicksort(a, gt+1, hi)  // vùng > pivot
+quicksort(a, lo, lt-1)  // region < pivot
+     a[lt..gt]          // region = pivot: skip
+quicksort(a, gt+1, hi)  // region > pivot
 ```
 
-Nếu cả đoạn có cùng một khóa, **toàn bộ đoạn trở thành vùng bằng sau một lượt**, không còn bài toán con cần xử lý. Đó là lợi thế lớn khi dữ liệu chứa nhiều bản sao.
+If the whole range shares one key, **the entire range becomes the equal region after one pass**, leaving zero subproblems. This is a major advantage on data with heavy duplication.
 
-Ví dụ:
+Example:
 
 ```text
 a = [7, 7, 7, 7, 7, 7, 7]
 pivot = 7
 
-< 7: rỗng       = 7: toàn bộ 7 phần tử       > 7: rỗng
-Không còn lời gọi đệ quy trên phần tử nào.
+< 7: empty       = 7: all 7 elements       > 7: empty
+No recursive calls on any element.
 ```
 
-Một lớp ứng dụng khác là **quickselect**: sau phân hoạch, nếu vị trí thứ k rơi trong vùng bằng, đã tìm được khóa cần chọn; nếu không, chỉ tiếp tục xét **một phía** chứa k. Tuy nhiên việc trả về một phần tử theo thứ hạng, quản lý chỉ số và độ phức tạp của quickselect là một bài toán riêng, không phải mặc nhiên suy ra mảng đã được sắp xếp.
+Another class of applications is **quickselect**: after partitioning, if the k-th rank lands inside the equal region, the target key is already found; otherwise, continue into **only the one side** containing `k`. However, returning an order statistic, index management, and quickselect's complexity constitute a separate problem and do not imply the whole array is sorted.
 
-## 6. Phức tạp thời gian và không gian
+## 6. Time and Space Complexity
 
-Gọi n là tổng số phần tử; m là kích thước một đoạn được phân hoạch.
+Let `n` be total elements and `m` be the length of a partitioned segment.
 
-| Công việc hoặc tình huống | Thời gian | Bộ nhớ phụ |
+| Operation or Case | Time | Auxiliary Space |
 | --- | --- | --- |
-| Phân hoạch ba phía một đoạn dài m | **Θ(m)** | **O(1)** |
-| Quicksort ba phía, pivot chọn ngẫu nhiên, trung bình/kỳ vọng | **O(n log n)** | Phụ thuộc triển khai đệ quy |
-| Tất cả n phần tử bằng nhau | **Θ(n)** cho cả sắp xếp ba phía | O(1) cho phân hoạch, cộng stack |
-| Trường hợp xấu của quicksort (pivot liên tục lệch) | **O(n²)** | Phụ thuộc cách giới hạn độ sâu stack |
-| Duyệt một vùng bằng pivot sau phân hoạch | **O(1)** để có hai biên | Không cần duyệt lại phần tử bằng |
+| Three-way partition of segment of length `m` | **Θ(m)** | **O(1)** |
+| Three-way quicksort, random pivot, average/expected | **O(n log n)** | Depends on recursion implementation |
+| All `n` elements equal | **Θ(n)** for full three-way sort | O(1) for partition, plus stack |
+| Quicksort worst case (consistently skewed pivots) | **O(n²)** | Depends on stack-depth bounding |
+| Inspecting equal-to-pivot region after partition | **O(1)** to get both bounds | No need to re-scan equal elements |
 
-**Giải thích thời gian:**
+**Time explanation:**
 
-- Một lần phân hoạch có **O(m)** thao tác vì mỗi vòng giảm số phần tử chưa phân loại đúng một.
-- Nếu pivot chia các bài toán con tương đối cân bằng, phương trình kiểu `T(n) = T(n₁) + T(n₂) + Θ(n)` với `n₁+n₂ <= n−1` cho tổng gần O(n log n).
-- Khi **mọi phần tử bằng nhau**, `n₁=n₂=0` sau phân hoạch đầu, nên toàn bộ sắp xếp hoàn tất trong O(n).
-- Nếu dữ liệu chủ yếu chứa các khóa phân biệt và pivot bị chọn lệch liên tục (ví dụ nhóm nhỏ hơn rỗng, nhóm lớn hơn gần n), tổng công việc vẫn có thể là O(n²). **Phân hoạch ba phía không tự loại bỏ trường hợp xấu của quicksort**.
-- Chọn pivot **ngẫu nhiên** làm giảm nguy cơ lặp lại phân hoạch lệch có hệ thống trên một kiểu đầu vào cụ thể và cho phân tích **kỳ vọng** O(n log n). Không phải bảo đảm mọi lần chạy đều O(n log n).
+- One partition pass takes **O(m)** operations because each loop step reduces unclassified elements by one.
+- When pivots split subproblems fairly evenly, a recurrence like `T(n) = T(n₁) + T(n₂) + Θ(n)` with `n₁+n₂ <= n−1` yields roughly O(n log n).
+- When **all elements are equal**, `n₁=n₂=0` after the first partition, so sorting completes in O(n).
+- If data consists mostly of distinct keys and pivots are repeatedly skewed (e.g., smaller group empty, larger group near `n`), total work can still reach O(n²). **Three-way partitioning alone does not eliminate quicksort's worst case**.
+- Picking pivots **randomly** avoids systematic skew on fixed input patterns and gives **expected** O(n log n) analysis, though not a worst-case guarantee for every run.
 
-**Giải thích bộ nhớ:** Phân hoạch tại chỗ cần ba chỉ số và một pivot, nên O(1). Nếu viết quicksort với hai lời gọi đệ quy trực tiếp, độ sâu stack có thể là O(n) ở trường hợp xấu. Trong chương trình ở phần 8, ta **chỉ đệ quy trên phía nhỏ hơn** và dùng một vòng lặp để xử lý phía lớn hơn; điều này giữ **O(log n) độ sâu lời gọi trong trường hợp xấu**, dù thời gian xấu nhất vẫn là O(n²). Không nên gọi cả thuật toán quicksort là “O(1) bộ nhớ” chỉ vì bước phân hoạch là tại chỗ.
+**Space explanation:** In-place partitioning needs three indices and a pivot, hence O(1). Writing quicksort with two direct recursive calls can create O(n) stack depth in the worst case. In Section 8's program, we **recurse only on the smaller side** and loop over the larger side; this keeps **O(log n) worst-case call depth**, even though worst-case time stays O(n²). Do not call all of quicksort "O(1) space" merely because partitioning is in-place.
 
-### “Khóa trùng nhiều” là bao nhiêu?
+### How Many Duplicates Count as "Many"?
 
-Không có một tỷ lệ cố định mà sau đó ba phía luôn thắng mọi cách khác: kết quả còn phụ thuộc cách chọn pivot, mức độ trùng, việc đổi chỗ, chi phí so sánh, bộ nhớ và hiện thực hai phía.
+There is no fixed threshold beyond which three-way always beats every alternative: outcome depends on pivot choice, duplication density, swap volume, comparison cost, memory behavior, and the two-way implementation.
 
-Với dữ liệu có **rất ít khóa phân biệt nhưng rất nhiều bản sao**, vùng bằng lớn có thể cắt giảm đáng kể các bài toán con. Với hầu hết khóa phân biệt, vùng bằng thường chỉ dài 1 và hành vi tổng thể gần quicksort thông thường; vẫn cần đo hiệu năng thực tế nếu chọn thuật toán cho hệ thống lớn.
+On data with **very few distinct keys and huge numbers of copies**, large equal regions shrink subproblems dramatically. On mostly distinct keys, equal regions typically have length 1 and overall behavior stays close to standard quicksort; measure actual performance when choosing an algorithm for large systems.
 
-## 7. Chọn pivot và tính ổn định
+## 7. Pivot Selection and Stability
 
-### Chọn pivot
+### Pivot Selection
 
-Trong ví dụ phân hoạch độc lập, ta dùng **a[lo]** làm pivot vì dễ kiểm chứng bất biến. Khi áp dụng trong quicksort, luôn chọn phần tử đầu trên dữ liệu đã có cấu trúc có thể khiến phân hoạch lệch nghiêm trọng. Một cách cải thiện phổ biến là:
+In the standalone partition example, we use **`a[lo]`** as pivot so the invariant is easy to check. Inside quicksort, always picking the first element on structured data can cause severe skew. A common improvement is:
 
-1. Chọn chỉ số pivot ngẫu nhiên trong **[lo, hi]**.
-2. Hoán đổi phần tử đó về vị trí lo.
-3. Gọi thuật toán phân hoạch ba phía dùng a[lo] làm pivot.
+1. Pick a random pivot index in **[lo, hi]**.
+2. Swap that element to position `lo`.
+3. Run three-way partitioning using `a[lo]` as the pivot.
 
-Ta cũng có thể chọn pivot kiểu “trung vị của ba” hoặc kết hợp các chiến lược khác; điều đó không tự tạo bảo đảm tuyệt đối về trường hợp xấu.
+You can also use "median-of-three" or combine strategies; none of these alone create an absolute worst-case guarantee.
 
-### Phân hoạch ba phía thường **không ổn định**
+### Three-Way Partitioning Is Usually **Unstable**
 
-**Ổn định (stable sort)** nghĩa là hai bản ghi có khóa bằng nhau vẫn giữ nguyên thứ tự xuất hiện ban đầu. Phân hoạch tại chỗ kiểu Dutch National Flag dùng **hoán đổi xa**, nên **không bảo đảm ổn định**. Với mảng int, các bản sao bằng nhau trông giống hệt, nhưng với đối tượng có khóa trùng và dữ liệu phụ (ví dụ ID), thứ tự ID có thể bị đảo.
+**Stability** means two records with equal keys preserve their original arrival order. In-place Dutch National Flag partitioning uses **long-distance swaps**, so it is **not guaranteed stable**. On `int` arrays, equal copies look identical, yet on objects carrying keys and payloads (e.g., IDs), ID order can be scrambled.
 
-Nếu bài toán yêu cầu giữ thứ tự các bản ghi có cùng khóa, nên chọn thuật toán/cấu trúc có cam kết ổn định (hoặc dùng bộ đệm bổ sung cho phân hoạch ổn định). Việc một đoạn bằng pivot liên tục **không đồng nghĩa** thứ tự nội bộ của các phần tử bằng pivot được giữ nguyên.
+If the problem requires keeping equal-key record order, pick a guaranteed-stable algorithm/structure (or use extra buffers for stable partitioning). Grouping equal-to-pivot elements contiguously **does not mean** their internal relative order is preserved.
 
-### Số học và so sánh
+### Arithmetic and Comparisons
 
-Với khóa kiểu `int`, dùng `a[i] < pivot` và `a[i] > pivot`. Không nên so sánh bằng phép trừ `a[i] - pivot` vì có thể tràn số khi gặp `Integer.MIN_VALUE` và `Integer.MAX_VALUE`.
+For `int` keys, use `a[i] < pivot` and `a[i] > pivot`. Do not compare via subtraction `a[i] - pivot`, which can overflow on `Integer.MIN_VALUE` and `Integer.MAX_VALUE`.
 
-Với đối tượng, sử dụng một `Comparator` có quy tắc nhất quán; ba nhóm được xác định bởi dấu của `compare(element, pivot)`. Nếu comparator không nhất quán hoặc thay đổi trong lúc sắp xếp, bất biến phân hoạch có thể mất hiệu lực.
+For objects, use a consistent `Comparator`; the three groups are determined by the sign of `compare(element, pivot)`. If the comparator is inconsistent or mutates mid-sort, the partition invariant breaks down.
 
-## 8. Chương trình Java 17+ chạy được
+## 8. Runnable Java 17+ Program
 
-Chương trình dưới đây triển khai:
+The program below implements:
 
-- `partition3`: phân hoạch một đoạn theo phần tử đầu, trả hai biên `lt` và `gt`.
-- `quickSort3`: quicksort ba phía, **chọn pivot ngẫu nhiên** rồi hoán đổi về đầu đoạn.
-- **Giới hạn độ sâu stack:** dùng đệ quy cho phía nhỏ hơn và tiếp tục lặp trên phía lớn hơn.
-- Hàm `isValidPartition` để kiểm tra ba nhóm trong ví dụ toàn mảng.
-- Các kiểm tra: nhiều khóa trùng, tất cả khóa bằng nhau, mảng rỗng, một phần tử và số âm.
+- `partition3`: partitions a range around its first element, returning boundaries `lt` and `gt`.
+- `quickSort3`: three-way quicksort with **random pivot selection** swapped to the start of the range.
+- **Stack-depth bounding:** recurses on the smaller side and loops over the larger side.
+- `isValidPartition`: checks the three groups in the full-array example.
+- Tests: many duplicates, all equal keys, empty array, singleton, and negative numbers.
 
-Lưu file **`ThreeWayPartitionDemo.java`**:
+Save as **`ThreeWayPartitionDemo.java`**:
 
 ```java
 import java.util.Arrays;
@@ -271,7 +271,7 @@ public class ThreeWayPartitionDemo {
         a[j] = temp;
     }
 
-    // Phân hoạch đoạn đóng [lo, hi]; pivot là a[lo].
+    // Partitions closed range [lo, hi]; pivot is a[lo].
     static Bounds partition3(int[] a, int lo, int hi) {
         Objects.requireNonNull(a, "array must not be null");
         if (lo < 0 || lo > hi || hi >= a.length) {
@@ -290,7 +290,7 @@ public class ThreeWayPartitionDemo {
                 i++;
             } else if (a[i] > pivot) {
                 swap(a, i, gt);
-                gt--; // Khong tang i: phan tu moi chua duoc xet
+                gt--; // Do not increment i: incoming element is unexamined
             } else {
                 i++;
             }
@@ -298,14 +298,14 @@ public class ThreeWayPartitionDemo {
         return new Bounds(lt, gt);
     }
 
-    // Sap xep tai cho; xu ly mang rong va mang 1 phan tu.
+    // Sorts in-place; handles empty and single-element arrays.
     static void quickSort3(int[] a) {
         Objects.requireNonNull(a, "array must not be null");
         Random random = new Random();
         quickSort3(a, 0, a.length - 1, random);
     }
 
-    // Chi de quy phia nho hon, lap tren phia lon hon.
+    // Recurses only on smaller side, loops on larger side.
     private static void quickSort3(
             int[] a, int lo, int hi, Random random) {
         while (lo < hi) {
@@ -326,7 +326,7 @@ public class ThreeWayPartitionDemo {
         }
     }
 
-    // Chi dung cho vi du phan hoach toan mang.
+    // Used only for full-array partition example.
     static boolean isValidPartition(
             int[] a, int pivot, Bounds bounds) {
         for (int i = 0; i < bounds.lt(); i++) {
@@ -384,14 +384,14 @@ public class ThreeWayPartitionDemo {
 }
 ```
 
-Lệnh biên dịch và chạy (JDK 17 trở lên):
+Compile and run commands (JDK 17 or later):
 
 ```bash
 javac ThreeWayPartitionDemo.java
 java ThreeWayPartitionDemo
 ```
 
-**Stdout** (không phụ thuộc vị trí pivot ngẫu nhiên trong các lượt sắp xếp vì kết quả cuối đã được sắp tăng):
+**Stdout** (independent of random pivot positions across sort runs since final output is ascending):
 
 ```text
 Group counts (<,=,>): 3, 4, 2
@@ -404,69 +404,69 @@ Empty: []
 Single: [42]
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- Trong ví dụ phân hoạch, pivot=2; có ba giá trị nhỏ hơn (1,1,0), bốn giá trị bằng và hai giá trị lớn hơn (3,3). Hai biên của vùng bằng là **lt=3, gt=6**.
-- `Arrays.copyOfRange(demo, lt, gt+1)` chỉ sao chép **vùng bằng** để hiển thị; thuật toán `partition3` bản thân **không cấp phát mảng con**.
-- `isValidPartition` kiểm tra quan hệ ba vùng cho ví dụ **phân hoạch toàn mảng**. Việc kiểm tra này là công cụ minh họa, không nằm trong các vòng phân hoạch của quicksort.
-- `quickSort3` thay đổi mảng được truyền vào **tại chỗ**. Với mảng rỗng và một phần tử, `lo >= hi` nên vòng xử lý không chạy.
-- Kết quả sắp xếp cuối cùng luôn tăng không giảm, dù trình tự hoán đổi trung gian phụ thuộc pivot được chọn.
+- In the partition example, `pivot=2`; there are three smaller values (`1,1,0`), four equal values, and two larger values (`3,3`). The equal-region bounds are **`lt=3, gt=6`**.
+- `Arrays.copyOfRange(demo, lt, gt+1)` only copies the **equal block** for display; `partition3` itself **allocates no subarrays**.
+- `isValidPartition` checks the three-region relations for the **full-array partition** demo. This check is an illustration helper, not part of quicksort's partition loop.
+- `quickSort3` mutates the passed array **in-place**. For empty and single-element arrays, `lo >= hi` so the loop does not run.
+- Final sorted output is always non-decreasing, regardless of intermediate swap sequences from random pivots.
 
-### Vì sao phiên bản này có stack O(log n) ngay cả khi phân hoạch lệch?
+### Why Does This Version Have O(log n) Stack Even Under Skewed Partitions?
 
-Giả sử mỗi đoạn có m phần tử. Sau phân hoạch, hai vùng cần sắp tiếp có kích thước l và r với `l + r <= m - 1`. Ta **gọi đệ quy vùng nhỏ hơn**, có kích thước không quá `(m-1)/2`; vùng lớn hơn được xử lý bởi vòng `while` trong **cùng khung gọi hàm**. Vì kích thước bài toán ở mỗi mức đệ quy thực sự giảm ít nhất khoảng một nửa, độ sâu ngăn xếp tối đa O(log n) ngay cả khi một phía rất lớn. Điều này **không** biến thời gian trường hợp xấu O(n²) thành O(n log n); nó chỉ giảm nhu cầu stack.
+Suppose each segment has `m` elements. After partitioning, the two regions left to sort have sizes `l` and `r` with `l + r <= m - 1`. We **recurse on the smaller side**, whose size is at most `(m-1)/2`; the larger side is handled by the `while` loop in the **same stack frame**. Because problem size at every recursive frame drops by at least roughly half, maximum stack depth is O(log n) even when one side is huge. This does **not** turn O(n²) worst-case time into O(n log n); it only bounds stack space.
 
-Trong mã, nhánh xử lý vùng nhỏ hơn có thể được gọi với `lo > hi` (vùng rỗng). Vì vòng `while(lo < hi)` trả về ngay, việc đó là hợp lệ.
+In the code, the recursive call on the smaller side may be invoked with `lo > hi` (empty region). Since `while(lo < hi)` returns immediately, that is valid.
 
-## 9. Những sai lầm thường gặp
+## 9. Common Mistakes
 
-1. **Tăng i sau khi đổi a[i] với a[gt].** Phần tử vừa vào vị trí i chưa được phân loại; phải giữ i, chỉ giảm gt.
-2. **Quên tăng lt sau nhánh nhỏ hơn.** Khi đó vùng nhỏ hơn không mở rộng, bất biến bốn vùng bị phá.
-3. **Dùng pivot = a[lo] xuyên suốt mà không lưu riêng.** Sau các hoán đổi, giá trị tại a[lo] có thể thay đổi; cần lưu `int pivot = a[lo]` trước vòng.
-4. **Cho rằng mọi phần tử trong ba vùng đã sắp thứ tự nội bộ.** Phân hoạch chỉ đảm bảo quan hệ với pivot, không phải toàn bộ thứ tự tăng.
-5. **Gọi đệ quy cả vùng bằng.** Mục tiêu của ba phía là bỏ qua toàn bộ các phần tử bằng pivot ở bước tiếp theo; gọi lại vùng này sẽ tạo việc làm dư thừa.
-6. **Nhầm mảng con với toàn mảng.** Khi xử lý đoạn [lo,hi], chỉ đổi phần tử trong đoạn ấy; ranh giới lt,gt là **chỉ số tuyệt đối trên mảng**.
-7. **Đồng nhất độ phức tạp phân hoạch với độ phức tạp sắp xếp.** Một lần phân hoạch O(m) không đồng nghĩa toàn bộ quicksort O(n), vì có nhiều mức phân hoạch.
-8. **Gọi thuật toán ổn định vì có vùng bằng liên tiếp.** Các phép swap không giữ thứ tự ban đầu của những bản ghi có khóa bằng nhau.
-9. **So sánh khóa bằng phép trừ.** Với int, phép trừ có thể tràn; so sánh trực tiếp hoặc dùng comparator.
-10. **Chọn pivot đầu rồi khẳng định quicksort luôn O(n log n).** Quicksort vẫn có trường hợp xấu O(n²); pivot ngẫu nhiên chỉ cho cận kỳ vọng.
-11. **Sai điều kiện dừng.** Khi `i > gt` mới hết vùng chưa biết. Nếu dừng khi `i == gt`, còn một phần tử chưa được phân loại.
-12. **Giả định mọi bản sao bằng nhau là cùng một bản ghi.** Với đối tượng mang khóa và ID, các bản sao cùng khóa vẫn có thể khác ID; nếu cần giữ thứ tự ID, phải dùng chiến lược ổn định.
+1. **Incrementing `i` after swapping `a[i]` with `a[gt]`.** The element newly placed at `i` is unclassified; keep `i` unchanged and only decrement `gt`.
+2. **Forgetting to increment `lt` in the less-than branch.** The less-than region fails to expand, breaking the four-region invariant.
+3. **Reading `a[lo]` directly as pivot instead of saving it separately.** After swaps, the value at `a[lo]` can change; save `int pivot = a[lo]` before the loop.
+4. **Assuming elements inside all three regions are internally sorted.** Partitioning guarantees only relations to the pivot, not full ascending order.
+5. **Recursing on the equal region too.** Three-way partitioning aims to skip all equal-to-pivot elements next; recursing into it creates wasted work.
+6. **Confusing subrange indices with whole-array indices.** When working on `[lo,hi]`, swap only within that range; `lt` and `gt` are **absolute array indices**.
+7. **Equating partition complexity with sort complexity.** One `O(m)` partition pass does not make full quicksort `O(n)`, because there are multiple partition levels.
+8. **Calling the algorithm stable because equal values sit together.** Swaps scramble the original order of equal-key records.
+9. **Comparing keys via subtraction.** For `int`, subtraction can overflow; compare directly or use a comparator.
+10. **Picking the first pivot and claiming quicksort is always O(n log n).** Quicksort still has an O(n²) worst case; random pivots only yield an expected bound.
+11. **Wrong loop stopping condition.** Only when `i > gt` is the unknown region empty. Stopping at `i == gt` leaves one element unclassified.
+12. **Assuming all equal copies are identical records.** For objects carrying keys and IDs, copies sharing a key can still differ in ID; if ID order must be preserved, use a stable strategy.
 
-## 10. Câu hỏi tự kiểm tra có đáp án
+## 10. Self-Check Questions with Answers
 
-**Câu 1.** Với `a=[2,3,2,1,2,3,1,2,0]` và pivot=2, ba vùng cuối có bao nhiêu phần tử?
+**Question 1.** For `a=[2,3,2,1,2,3,1,2,0]` and `pivot=2`, how many elements are in each of the three final regions?
 
-**Đáp án:** Nhỏ hơn 2 có 3 phần tử (1,1,0), bằng 2 có 4 phần tử, lớn hơn 2 có 2 phần tử (3,3). Ranh giới vùng bằng là lt=3, gt=6 khi phân hoạch toàn mảng.
+**Answer:** Less than 2 has 3 elements (`1,1,0`), equal to 2 has 4 elements, and greater than 2 has 2 elements (`3,3`). The equal-region bounds are `lt=3, gt=6` when partitioning the full array.
 
-**Câu 2.** Tại sao sau nhánh `a[i] > pivot` phải giữ nguyên i?
+**Question 2.** Why must `i` stay unchanged after the `a[i] > pivot` branch?
 
-**Đáp án:** Vì a[gt] thuộc vùng chưa phân loại. Swap đưa giá trị chưa biết từ gt sang i; nếu i tăng ngay thì giá trị này chưa được kiểm tra và có thể ở sai vùng.
+**Answer:** Because `a[gt]` came from the unclassified region. Swapping moves an unknown value from `gt` to `i`; incrementing `i` right away skips examining that value and risks leaving it in the wrong region.
 
-**Câu 3.** Bất biến nào quan trọng nhất để chứng minh kết thúc?
+**Question 3.** Which invariant is most critical for proving termination?
 
-**Đáp án:** Độ dài vùng chưa biết `gt-i+1` là số nguyên không âm khi vòng còn chạy và giảm đúng 1 ở mỗi lượt: nhánh nhỏ hơn/bằng tăng i; nhánh lớn hơn giảm gt. Không thể có chuỗi giảm nghiêm ngặt vô hạn trong số nguyên không âm.
+**Answer:** The length of the unknown region `gt-i+1` is a non-negative integer while the loop runs and shrinks by exactly 1 on each pass: less-than/equal increments `i`; greater-than decrements `gt`. No infinite strictly decreasing sequence exists in non-negative integers.
 
-**Câu 4.** Một mảng có 1.000 phần tử đều bằng 7. Quicksort ba phía xử lý bao nhiêu bài toán con không rỗng sau phân hoạch đầu?
+**Question 4.** An array has 1,000 elements all equal to 7. How many non-empty subproblems does three-way quicksort process after the first partition?
 
-**Đáp án:** **0.** Tất cả nằm trong vùng bằng; phân hoạch đầu O(n) đã đủ để có mảng đúng thứ tự.
+**Answer:** **0.** All elements land in the equal region; the first O(n) partition already leaves the array ordered.
 
-**Câu 5.** Ba phía có bảo đảm quicksort O(n log n) trường hợp xấu không?
+**Question 5.** Does three-way partitioning guarantee O(n log n) worst-case quicksort time?
 
-**Đáp án:** **Không.** Nếu các khóa phần lớn phân biệt và pivot liên tục tạo phân hoạch lệch, vẫn có O(n²). Ngẫu nhiên hóa pivot giúp có kỳ vọng O(n log n), không phải bảo đảm cho mọi lần chạy.
+**Answer:** **No.** If keys are mostly distinct and pivots repeatedly cause skewed splits, O(n²) still occurs. Randomizing pivots provides expected O(n log n), not a guarantee for every run.
 
-**Câu 6.** Sau phân hoạch pivot=4, một đoạn có các nhóm `[1,3,2] | [4,4] | [7,5]`. Đã được sắp xếp hoàn toàn chưa?
+**Question 6.** After partitioning with `pivot=4`, a range has groups `[1,3,2] | [4,4] | [7,5]`. Is it completely sorted?
 
-**Đáp án:** **Chưa.** Các nhóm đã đúng tương quan với pivot, nhưng nhóm <4 đang có 3 trước 2, nhóm >4 có 7 trước 5. Cần tiếp tục sắp xếp hai nhóm ngoài.
+**Answer:** **No.** The groups satisfy relations to the pivot, yet the `<4` group has 3 before 2 and the `>4` group has 7 before 5. Both outer groups still need sorting.
 
-**Câu 7.** Phân hoạch ba phía có giữ thứ tự của các bản ghi cùng khóa không?
+**Question 7.** Does three-way partitioning preserve the order of records with equal keys?
 
-**Đáp án:** Không có bảo đảm. Thuật toán hoán đổi tại chỗ làm thay đổi thứ tự tương đối; muốn ổn định phải dùng thuật toán/cách phân hoạch có cam kết giữ thứ tự.
+**Answer:** Not guaranteed. In-place swapping changes relative order; to guarantee stability, use an algorithm/partitioning approach committed to preserving order.
 
-**Câu 8.** Vì sao “đệ quy phía nhỏ hơn, lặp phía lớn hơn” giúp giảm stack?
+**Question 8.** Why does "recurse on the smaller side, loop on the larger side" reduce stack usage?
 
-**Đáp án:** Phía nhỏ hơn có kích thước không quá một nửa đoạn hiện tại, nên mỗi mức đệ quy thực sự giảm nhanh kích thước còn xử lý. Phía lớn hơn dùng lại cùng khung gọi hàm, làm độ sâu stack O(log n) ngay cả trong trường hợp phân hoạch lệch.
+**Answer:** The smaller side has size at most half the current range, so every recursive frame shrinks remaining work rapidly. The larger side reuses the same stack frame, bounding stack depth to O(log n) even under skewed splits.
 
-## Ghi nhớ
+## Remember
 
-Phân hoạch ba phía chia đoạn quanh pivot thành **< pivot | = pivot | > pivot** bằng cách duy trì bốn vùng trong lúc quét: đã nhỏ, đã bằng, chưa biết, đã lớn. Dùng ba chỉ số `lt, i, gt`; **chỉ tăng i khi phần tử tại i đã được phân loại**, giữ i khi đổi với gt. Vòng lặp chạy **Θ(m)** trên đoạn m phần tử, dùng **O(1)** bộ nhớ phụ và trả về hai biên của nhóm bằng. Trong quicksort, **bỏ qua nhóm bằng pivot** giúp tránh xử lý lặp lại nhiều khóa trùng; thời gian kỳ vọng O(n log n), với trường hợp tất cả khóa bằng nhau có thể xuống Θ(n), nhưng thời gian trường hợp xấu vẫn O(n²).
+Three-way partitioning splits a segment around a pivot into **`< pivot | = pivot | > pivot`** by maintaining four regions while scanning: less-than, equal-to, unknown, and greater-than. Use three indices `lt, i, gt`; **increment `i` only once `a[i]` is classified**, keeping `i` unchanged when swapping with `gt`. The loop runs in **Θ(m)** on an `m`-element range using **O(1)** auxiliary memory and returns the two boundaries of the equal block. In quicksort, **skipping the equal-to-pivot block** avoids reprocessing duplicate keys; expected time is O(n log n), dropping to Θ(n) when all keys are equal, though worst-case time remains O(n²).

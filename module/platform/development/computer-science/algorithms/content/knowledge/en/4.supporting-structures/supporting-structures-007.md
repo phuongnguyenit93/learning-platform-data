@@ -1,114 +1,114 @@
-# Heap và hàng đợi ưu tiên để chọn phần tử tốt nhất
+# Heaps and Priority Queues for Selecting the Best Element
 
-Nhiều thuật toán thường xuyên cần trả lời một câu hỏi: **“Trong số những ứng viên hiện có, phần tử nào tốt nhất theo một tiêu chí đã định?”** Ví dụ: xử lý tác vụ khẩn cấp nhất, lấy khoảng thời gian kết thúc sớm nhất, chọn đỉnh có khoảng cách tạm thời nhỏ nhất, hoặc lấy phần tử nhỏ nhất trong nhiều dãy đã sắp xếp.
+Many algorithms repeatedly need to answer one question: **"Among the current candidates, which element is best according to a defined criterion?"** Examples include handling the most urgent task, picking the earliest-finishing interval, selecting the vertex with the smallest tentative distance, or pulling the smallest element across multiple sorted sequences.
 
-Một cách làm là mỗi lần lại duyệt tất cả ứng viên để tìm phần tử tốt nhất. Tuy đơn giản, cách này tốn thời gian nếu thao tác “thêm ứng viên” và “lấy ứng viên tốt nhất” diễn ra liên tục. **Hàng đợi ưu tiên** (priority queue) mô tả các thao tác cần có; **heap** là một cách cài đặt rất phổ biến để hỗ trợ những thao tác đó hiệu quả.
+One approach is scanning all candidates every time to find the best element. Although simple, this becomes slow when "add candidate" and "extract best candidate" happen repeatedly. A **priority queue** defines the required operations; a **heap** is a very common implementation supporting those operations efficiently.
 
-Điểm cốt lõi là xác định **“tốt nhất” nghĩa là gì**, bảo toàn đúng thứ tự ưu tiên khi dữ liệu thay đổi, và chứng minh việc luôn lấy phần tử ưu tiên nhất thực sự phù hợp với thuật toán tổng thể.
+The key is defining **what "best" means**, preserving priority order as data changes, and proving that always picking the highest-priority element is actually valid for the overall algorithm.
 
-## 1. Phân biệt hàng đợi ưu tiên và heap
+## 1. Distinguishing priority queues and heaps
 
-### 1.1. Hàng đợi ưu tiên là giao diện thao tác trừu tượng
+### 1.1. A priority queue is an abstract operational interface
 
-Hàng đợi thông thường (FIFO) lấy phần tử đã vào trước. Hàng đợi ưu tiên lấy phần tử đứng đầu theo **quan hệ ưu tiên** do bài toán định nghĩa, bất kể phần tử ấy được thêm trước hay sau.
+A regular (FIFO) queue extracts whichever element entered first. A priority queue extracts the leading element according to a **priority relation** defined by the problem, regardless of whether it was added earlier or later.
 
-Các thao tác chính:
+Core operations:
 
-- **insert / offer:** thêm một ứng viên cùng khóa ưu tiên của nó.
-- **peek / find-min hoặc find-max:** xem ứng viên tốt nhất mà chưa xóa.
-- **extract-min / extract-max, poll:** lấy và xóa ứng viên tốt nhất.
-- **isEmpty / size:** kiểm tra số ứng viên đang có.
+- **`insert` / `offer`:** add a candidate along with its priority key.
+- **`peek` / `find-min` or `find-max`:** inspect the best candidate without removing it.
+- **`extract-min` / `extract-max`, `poll`:** retrieve and remove the best candidate.
+- **`isEmpty` / `size`:** check how many candidates are present.
 
-Tùy ứng dụng còn cần xóa phần tử bất kỳ, đổi mức ưu tiên, tìm một phần tử theo danh tính; những thao tác này **không được mọi triển khai priority queue hỗ trợ hiệu quả**.
+Depending on the application, you may also need arbitrary element removal, priority updates, or lookup by identity; these operations **are not supported efficiently by every priority queue implementation**.
 
-“Ưu tiên cao hơn” không nhất thiết là số lớn hơn:
-- Bệnh nhân có **mức khẩn cấp lớn nhất** có thể được xử lý trước (max-priority).
-- Đường đi có **khoảng cách tạm thời nhỏ nhất** được xét trước (min-priority).
-- Công việc có **deadline sớm nhất** đứng trước.
-- Khi hai khóa bằng nhau, bài toán có thể yêu cầu quy tắc phụ như “đến trước xử lý trước”.
+"Higher priority" does not automatically mean a larger number:
+- Patients with the **highest urgency** may be treated first (max-priority).
+- Paths with the **smallest tentative distance** are explored first (min-priority).
+- Jobs with the **earliest deadline** come first.
+- When two keys tie, the problem may require a secondary rule such as "earlier arrival first."
 
-Muốn dùng đúng cấu trúc, phải nêu rõ **khóa**, **chiều so sánh** và **cách xử lý hòa**.
+To use the structure properly, specify the **key**, **comparison direction**, and **tie-breaking rule**.
 
-### 1.2. Heap là cấu trúc lưu trữ có bất biến
+### 1.2. A heap is a storage structure with an invariant
 
-**Binary heap** là cây nhị phân **gần đầy theo từng tầng** (complete binary tree), thường lưu bằng mảng. Nó duy trì tính chất cục bộ:
+A **binary heap** is a **complete binary tree** (filled level by level from left to right), typically stored in an array. It maintains a local heap property:
 
-- **Min-heap:** khóa của nút cha **không lớn hơn** khóa của các nút con.
-- **Max-heap:** khóa của nút cha **không nhỏ hơn** khóa của các nút con.
+- **Min-heap:** every parent's key is **less than or equal to** its children's keys.
+- **Max-heap:** every parent's key is **greater than or equal to** its children's keys.
 
-Từ bất biến này, **gốc là phần tử tốt nhất**, nhưng các phần tử còn lại **không được sắp xếp hoàn toàn**. Ví dụ mảng biểu diễn min-heap có thể là \`[1, 2, 6, 7]\`: đây là heap hợp lệ dù không có cam kết thứ tự tăng dần giữa các nhánh.
+From this invariant, **the root is the best element**, while the remaining elements **are not fully sorted**. For instance, a valid min-heap array can be `[1, 2, 6, 7]`: it satisfies the heap invariant even though sibling branches carry no global ascending guarantee.
 
-Với chỉ số mảng bắt đầu từ 0:
-- Nút cha của i > 0: \`parent(i) = (i - 1) / 2\` (chia lấy phần nguyên).
-- Con trái: \`left(i) = 2 * i + 1\`.
-- Con phải: \`right(i) = 2 * i + 2\`.
-- Nút con chỉ tồn tại nếu chỉ số của nó nhỏ hơn n.
+With 0-based array indexing:
+- Parent of `i > 0`: `parent(i) = (i - 1) / 2` (integer division).
+- Left child: `left(i) = 2 * i + 1`.
+- Right child: `right(i) = 2 * i + 2`.
+- A child exists only if its index is less than `n`.
 
-Không cần lưu con trỏ trái/phải của từng nút; tính chất cây gần đầy giúp cách đánh số mảng liên tục, tiết kiệm overhead liên kết.
+No explicit left/right pointers are needed per node; the complete-tree shape maps seamlessly onto contiguous indices, saving pointer overhead.
 
-## 2. Vì sao heap giúp chọn phần tử tốt nhất nhanh?
+## 2. Why do heaps select the best element quickly?
 
-Giả sử đang có n ứng viên:
+Suppose there are `n` candidates:
 
-| Cách lưu ứng viên | Thêm phần tử | Xem phần tử tốt nhất | Lấy và xóa tốt nhất |
+| Candidate storage | Insert element | Peek best element | Extract and delete best |
 | --- | ---: | ---: | ---: |
-| Mảng/danh sách chưa sắp xếp | O(1) cuối dãy (amortized với mảng động) | O(n) | O(n) để tìm (và xóa phù hợp) |
-| Mảng/danh sách luôn sắp xếp | O(n) nếu phải dời phần tử | O(1) ở đầu/cuối thích hợp | O(1) nếu xóa từ đầu/cuối không cần dời |
-| Binary heap | O(log n) | O(1) | O(log n) |
+| Unsorted array/list | `O(1)` at tail (amortized for dynamic array) | `O(n)` | `O(n)` to find (and delete suitably) |
+| Always-sorted array/list | `O(n)` if shifting elements | `O(1)` at appropriate end | `O(1)` if removing from the end needing no shifts |
+| Binary heap | `O(log n)` | `O(1)` | `O(log n)` |
 
-Bảng mô tả chi phí tiệm cận trong cách tổ chức dữ liệu phù hợp. Nếu cần xóa từ **đầu** ArrayList thì dịch chuyển mất O(n), còn nếu giữ giá trị tốt nhất ở **cuối** mảng đã sắp xếp, thao tác xóa cuối có thể O(1). Sự lựa chọn biểu diễn và đầu lấy dữ liệu phải nhất quán.
+The table reflects asymptotic costs under matching data layouts. Deleting from the **front** of an `ArrayList` shifts in `O(n)`, whereas keeping the best element at the **back** of a sorted array allows `O(1)` tail removal. Representation and extraction end must align.
 
-Heap dùng **O(n)** bộ nhớ để chứa n phần tử. Dựng heap từ mảng có sẵn bằng cách hiệu chỉnh từ các nút không phải lá ngược lên gốc (**bottom-up heapify**) tốn **O(n)**, dù lặp lại từng thao tác offer từ một heap rỗng có thể tốn O(n log n).
+A heap uses **`O(n)`** memory for `n` elements. Building a heap from an existing array by sifting down from non-leaf nodes up to the root (**bottom-up heapify**) takes **`O(n)`**, even though inserting elements one by one via `offer` into an empty heap can take `O(n log n)`.
 
-Vì sao bottom-up heapify là O(n)? Phần lớn nút nằm gần lá nên cần rất ít bước đi xuống; chỉ một số ít nút gần gốc có thể đi xuống nhiều tầng. Cộng chi phí theo chiều cao cho toàn bộ nút cho tổng thời gian tuyến tính, không phải “n nút × log n” trong trường hợp này.
+Why is bottom-up heapify `O(n)`? Most nodes sit near the leaves and move down very few levels; only a tiny fraction near the root can travel many levels. Summing height-bounded work across all nodes yields linear total time, not "`n` nodes × `log n`" in this case.
 
-### 2.1. Thêm phần tử: đẩy lên (sift up)
+### 2.1. Inserting an element: sift up
 
-Đưa phần tử mới vào vị trí cuối mảng để giữ dạng cây gần đầy. Nếu nó đứng trước nút cha theo quan hệ ưu tiên, hoán đổi với cha và tiếp tục đi lên. Dừng khi không còn vi phạm hoặc lên đến gốc.
+Append the new element at the end of the array to preserve the complete-tree shape. If it outranks its parent under the priority relation, swap with the parent and continue upward. Stop when no violation remains or the root is reached.
 
-Ví dụ min-heap với các khóa 7, 2, 6, 1:
-1. Thêm 7 → \`[7]\`.
-2. Thêm 2 → \`[2, 7]\` (2 đổi chỗ với 7).
-3. Thêm 6 → \`[2, 7, 6]\`.
-4. Thêm 1 → ban đầu \`[2, 7, 6, 1]\`, đẩy lên qua 7 rồi 2 → \`[1, 2, 6, 7]\`.
+Min-heap example with keys `7, 2, 6, 1`:
+1. Add `7` → `[7]`.
+2. Add `2` → `[2, 7]` (`2` swaps with `7`).
+3. Add `6` → `[2, 7, 6]`.
+4. Add `1` → initially `[2, 7, 6, 1]`, sifts up past `7` then `2` → `[1, 2, 6, 7]`.
 
-Mỗi lần đẩy lên tối đa chiều cao cây là O(log n).
+Each sift-up traverses at most tree height `O(log n)`.
 
-### 2.2. Lấy phần tử tốt nhất: đẩy xuống (sift down)
+### 2.2. Extracting the best element: sift down
 
-Gốc là phần tử được trả về. Đưa phần tử cuối mảng lên gốc, giảm kích thước heap, rồi so sánh với hai con. Nếu vi phạm thứ tự, đổi chỗ với **nút con có ưu tiên tốt nhất** và tiếp tục đi xuống.
+The root is returned. Move the last array element to the root, shrink heap size, and compare against both children. If order is violated, swap with the **higher-priority child** and continue downward.
 
-Từ \`[1, 2, 6, 7]\`:
-1. Lấy 1; tạm đưa 7 lên gốc: \`[7, 2, 6]\`.
-2. Trong hai con 2 và 6, con 2 tốt hơn; đổi 7 và 2 → \`[2, 7, 6]\`.
-3. Heap lại hợp lệ; phần tử ưu tiên nhất tiếp theo là 2.
+Starting from `[1, 2, 6, 7]`:
+1. Extract `1`; move `7` temporarily to the root: `[7, 2, 6]`.
+2. Between children `2` and `6`, `2` has higher priority; swap `7` and `2` → `[2, 7, 6]`.
+3. The heap invariant is restored; the next best element is `2`.
 
-Nếu heap có một phần tử, lấy nó sẽ khiến heap rỗng; không cần bước đổi chỗ nào. Nếu có giá trị trùng, bất biến dùng ≤ hoặc ≥ nên nhiều cấu hình hợp lệ; heap **không tự đảm bảo thứ tự xuất hiện giữa các phần tử cùng ưu tiên**.
+If the heap has one element, extracting it leaves the heap empty with no swaps needed. With duplicate values, the invariant uses `≤` or `≥`, allowing multiple valid layouts; a heap **does not automatically preserve insertion order among equal-priority items**.
 
-## 3. Chọn đúng khóa so sánh và quy tắc hòa
+## 3. Choosing the right comparison key and tie-breaking rule
 
-Đối với bài “xử lý tác vụ khẩn cấp”, cần làm rõ:
-- Số ưu tiên nhỏ hơn hay lớn hơn được chọn trước?
-- Nếu bằng nhau, tác vụ đến trước hay có mã nhỏ hơn được chọn trước?
-- Mức ưu tiên có thay đổi sau khi tác vụ đã vào hàng đợi hay không?
-- Có quy định thời gian chờ tối đa để tránh một nhóm tác vụ liên tục bị trì hoãn không?
+For an "urgent task scheduling" problem, clarify:
+- Does a smaller or larger priority number get picked first?
+- On ties, is the earlier-arriving task or smaller ID picked first?
+- Can priority change after a task enters the queue?
+- Is there a max wait threshold to prevent starvation of lower-priority tasks?
 
-Ví dụ tác vụ \`(tên, mức ưu tiên, thứ tự đến)\`, trong đó **mức càng nhỏ càng quan trọng**, nếu cùng mức thì tác vụ **đến trước** được chọn trước. Ta so sánh theo:
-1. \`priority\` tăng dần.
-2. \`arrival\` tăng dần để phá hòa.
+For example, given tasks `(name, priority, arrival)` where **smaller numbers mean higher priority** and ties go to the **earlier arrival**, compare by:
+1. `priority` ascending.
+2. `arrival` ascending to break ties.
 
-Khi viết comparator trong Java, nên dùng \`Comparator.comparingInt\`, \`Integer.compare\` hoặc \`Long.compare\`; tránh viết \`return a.priority - b.priority\` vì phép trừ có thể **tràn int** và làm sai kết quả so sánh.
+When writing Java comparators, use `Comparator.comparingInt`, `Integer.compare`, or `Long.compare`; avoid `return a.priority - b.priority` because subtraction can **overflow `int`** and flip the comparison sign.
 
-**Khác biệt cần nhớ:** Java \`PriorityQueue\` là hàng đợi ưu tiên dựa trên heap. Tính toán lấy đúng phần tử đầu theo comparator, nhưng **không bảo đảm FIFO khi comparator đánh giá hai phần tử ngang nhau**. Nếu cần ổn định thứ tự, hãy đưa thứ tự đến vào khóa phụ; bảo đảm trường đó là duy nhất/được quản lý nhất quán nếu bài yêu cầu trật tự hoàn toàn xác định.
+**Crucial distinction:** Java's `PriorityQueue` is a heap-based priority queue. It extracts the leading element according to the comparator, but **does not guarantee FIFO when the comparator considers two elements equal**. If deterministic stability is needed, add arrival order as a secondary key, ensuring that field is unique or consistently managed when total determinism is required.
 
-Một comparator dùng cho \`PriorityQueue\` phải xác định thứ tự nhất quán: kết quả đối xứng theo dấu, có tính bắc cầu, ổn định đối với các khóa đang nằm trong heap. Thay đổi một thuộc tính tham gia so sánh **sau khi đã chèn** có thể khiến bất biến heap không còn phản ánh ưu tiên mới.
+A comparator for `PriorityQueue` must define a consistent order: antisymmetric, transitive, and stable for keys currently in the heap. Mutating a compared field **after insertion** breaks the heap invariant without re-sorting it.
 
-## 4. Ví dụ Java 17 hoàn chỉnh: lập lịch ưu tiên và trộn k dãy
+## 4. Complete Java 17 example: priority scheduling and merging `k` sequences
 
-Chương trình minh họa **hai mục đích**:
+The program demonstrates **two use cases**:
 
-1. Lập lịch theo mức ưu tiên nhỏ nhất, dùng thời điểm đến làm khóa phụ.
-2. Trộn nhiều dãy **đã sắp xếp tăng dần** thành một dãy tăng dần bằng min-heap. Mỗi lúc heap chỉ giữ **phần tử đầu tiên chưa lấy** của mỗi dãy không rỗng.
+1. Scheduling by smallest priority number, using arrival time as a tie-breaker.
+2. Merging multiple **ascending sorted arrays** into one ascending list using a min-heap. At any moment, the heap holds only the **first unconsumed element** of each non-empty array.
 
 ~~~java
 import java.util.ArrayList;
@@ -184,101 +184,101 @@ public class HeapPriorityQueueDemo {
 }
 ~~~
 
-Lưu thành **HeapPriorityQueueDemo.java** rồi chạy với **JDK 17+**:
+Save as **HeapPriorityQueueDemo.java** and run with **JDK 17+**:
 
 ~~~bash
 javac HeapPriorityQueueDemo.java
 java HeapPriorityQueueDemo
 ~~~
 
-Kết quả đúng:
+Exact output:
 
 ~~~text
 job order: B, C, D, A
 merged: [1, 1, 2, 3, 4, 4, 5, 6]
 ~~~
 
-**Giải thích phần lập lịch.** B và C đều có \`priority = 1\`; B đến trước nên được chọn trước C. Tiếp đó là D (2), rồi A (3). Hai lần \`poll()\` liên tiếp đều dựa trên ưu tiên, **không dựa vào thứ tự offer**.
+**Explaining the scheduling part.** Both `B` and `C` have `priority = 1`; `B` arrived earlier so it is selected before `C`. Next comes `D` (`2`), then `A` (`3`). Successive `poll()` calls follow priority, **not `offer` insertion order**.
 
-**Giải thích phần trộn dãy.** Ban đầu các ứng viên là 1 (dãy 0), 2 (dãy 1), 1 (dãy 3). Khi lấy 1 từ dãy 0, phần tử tiếp theo 4 của dãy 0 mới được đưa vào heap. Khi lấy 1 từ dãy 3, phần tử 3 của dãy 3 được đưa vào heap. Dãy rỗng không tạo ứng viên. Kết quả giữ đủ **hai số 1 và hai số 4** vì bài toán trộn dãy yêu cầu bảo toàn số lần xuất hiện.
+**Explaining the merge part.** Initial candidates are `1` (array 0), `2` (array 1), and `1` (array 3). After polling `1` from array 0, the next element `4` from array 0 enters the heap. After polling `1` from array 3, `3` from array 3 enters the heap. Empty arrays contribute no candidate. The output preserves **two `1`s and two `4`s** because merging sequences preserves multiplicity.
 
-\`Arrays\` được import trong ví dụ nhưng không sử dụng; có thể bỏ import đó mà không ảnh hưởng kết quả. Các \`record\` dùng thành phần bất biến sau khi tạo, tránh lỗi thay đổi khóa ưu tiên bên trong heap.
+`Arrays` is imported in the example without being used; removing that import does not affect the result. Both `record` types use immutable components after creation, preventing accidental mutation of priority keys inside the heap.
 
-## 5. Vì sao trộn k dãy bằng heap đúng?
+## 5. Why is merging `k` sequences with a heap correct?
 
-Giả sử có k dãy, **mỗi dãy đã sắp tăng không giảm**, tổng cộng N phần tử. Thuật toán giữ bất biến:
+Suppose there are `k` sequences, **each sorted in non-decreasing order**, with `N` elements total. The algorithm maintains the invariant:
 
-> Với mỗi dãy còn phần tử chưa lấy, heap chứa **đúng phần tử đầu tiên chưa lấy** của dãy đó; mỗi dãy như vậy có đúng một mục trong heap.
+> For every sequence with remaining unconsumed elements, the heap holds **exactly the first unconsumed element** of that sequence; each such sequence has exactly one entry in the heap.
 
-**Khởi tạo:** thêm phần tử đầu của từng dãy không rỗng, bất biến đúng.
+**Initialization:** inserting the head of every non-empty sequence establishes the invariant.
 
-**Duy trì:** vì mỗi dãy đã sắp, phần tử đầu chưa lấy là phần tử nhỏ nhất còn lại trong chính dãy đó. Phần tử nhỏ nhất trong **toàn bộ** dữ liệu chưa lấy phải nằm trong tập các đầu dãy, tức nằm trong heap. \`poll()\` chọn chính phần tử nhỏ nhất toàn cục; sau đó thêm phần tử kế tiếp của cùng dãy để giữ bất biến.
+**Maintenance:** because each sequence is sorted, its first unconsumed element is the smallest remaining element in that sequence. The global minimum across **all** remaining elements must be among those sequence heads, and therefore resides in the heap. `poll()` extracts that global minimum; inserting the next element from that same sequence restores the invariant.
 
-**Kết thúc:** mỗi vòng lặp đưa đúng một phần tử vào kết quả, nên sau N vòng không còn phần tử nào, heap rỗng. Dãy kết quả tăng không giảm và chứa đúng tất cả phần tử đầu vào, kể cả phần tử trùng.
+**Termination:** each iteration appends one element to the result, so after `N` iterations no elements remain and the heap is empty. The output sequence is non-decreasing and contains all input elements, duplicates included.
 
-**Độ phức tạp:** duyệt k dãy để đưa đầu dãy vào heap tốn O(k) thao tác kiểm tra; có tối đa k ứng viên trong heap tại bất kỳ thời điểm nào. Mỗi phần tử được thêm và lấy tối đa một lần, mỗi thao tác heap tốn O(log(k + 1)). Tổng thời gian **O(k + N log(k + 1))**; heap dùng **O(k)** bộ nhớ bổ sung, ngoài bộ nhớ dành cho kết quả O(N). Đối chiếu với cách mỗi lần quét đầu của cả k dãy để chọn nhỏ nhất: khi cả k dãy đều còn dữ liệu, chi phí mỗi lượt có thể là O(k), tổng xấu nhất O(Nk).
+**Complexity:** scanning `k` sequences to seed initial heads takes `O(k)` checks; at most `k` candidates coexist in the heap at any time. Every element is offered and polled at most once, with each heap operation taking `O(log(k + 1))`. Total time is **`O(k + N log(k + 1))`**; the heap uses **`O(k)`** auxiliary space, aside from the `O(N)` output list. Compare this with scanning all `k` heads on each step: when all `k` arrays still have items, each step costs `O(k)`, totaling `O(Nk)` worst-case.
 
-**Giả thiết không được bỏ qua:** nếu một dãy chưa sắp xếp, phần tử đầu chưa lấy chưa chắc nhỏ nhất của dãy đó, nên việc chỉ giữ đầu dãy có thể cho kết quả sai. Heap hoạt động chính xác ở đây vì bất biến của **bài toán và biểu diễn đầu dãy**, không phải vì bản thân heap tự sắp xếp dữ liệu ở mọi dãy nguồn.
+**Assumptions that must not be overlooked:** if any sequence is unsorted, its unconsumed head need not be its minimum, so keeping only heads breaks correctness. The heap works here because of the **problem and head-cursor invariant**, not because a heap somehow sorts unsorted source sequences.
 
-## 6. Dùng heap trong những thuật toán khác
+## 6. Using heaps in other algorithms
 
-### 6.1. Chọn k giá trị lớn nhất trong dòng dữ liệu
+### 6.1. Selecting the `k` largest values in a data stream
 
-Bài có n số và cần giữ **k phần tử lớn nhất**, k nhỏ hơn n nhiều. Dùng **min-heap với tối đa k phần tử**:
-1. Với mỗi số x, nếu heap chưa đủ k phần tử thì đưa vào.
-2. Nếu heap đủ k, so sánh x với phần tử nhỏ nhất đang được giữ tại gốc.
-3. Nếu x lớn hơn gốc, loại gốc và đưa x vào; nếu không thì bỏ x.
-4. Cuối cùng heap chứa k giá trị lớn nhất (tính cả phần tử trùng nếu yêu cầu giữ k vị trí đầu vào), dù thứ tự khi duyệt heap không nhất thiết đã sắp xếp.
+Given `n` numbers, maintain the **`k` largest elements**, where `k` is much smaller than `n`. Use a **min-heap of at most `k` elements**:
+1. For each number `x`, if the heap has fewer than `k` elements, insert `x`.
+2. Once the heap has `k` elements, compare `x` against the smallest element at the root.
+3. If `x` is greater than the root, poll the root and offer `x`; otherwise discard `x`.
+4. At the end, the heap holds the `k` largest values (including duplicates if keeping `k` input positions), though iterating the heap is not guaranteed to be sorted.
 
-**Lý do:** mọi phần tử bị loại đều không tốt hơn phần tử nhỏ nhất trong k phần tử được giữ ở thời điểm loại. Các phần tử tương lai chỉ có thể làm ngưỡng này tăng hoặc giữ nguyên. Với \`1 ≤ k ≤ n\`, thời gian **O(n log(k + 1))**, bộ nhớ bổ sung **O(k)**. Nếu k = 0, kết quả rỗng và không có thao tác \`peek()\` trên heap rỗng. Với các phần tử bằng nhau, cần làm rõ đề bài yêu cầu *giá trị* hay *bản ghi có danh tính* để có khóa phụ phù hợp.
+**Rationale:** every evicted element is no better than the smallest of the `k` elements kept at the time of eviction. Future elements can only raise or keep that threshold. For `1 ≤ k ≤ n`, time is **`O(n log(k + 1))`**, and auxiliary space is **`O(k)`**. When `k = 0`, the result is empty and `peek()` must never be called on an empty heap. With equal values, clarify whether the problem tracks *values* or *identifiable records* so an appropriate secondary key can be added.
 
-Nếu muốn lấy phần tử **lớn nhất trong toàn bộ tập ứng viên** nhiều lần, một **max-heap** (Java: \`new PriorityQueue<Integer>(Comparator.reverseOrder())\`) phù hợp hơn. Nhưng để giữ k giá trị lớn nhất, **min-heap kích thước k** là cách đặt “phần tử kém nhất trong nhóm đang giữ” ở gốc để thay thế nhanh.
+If you repeatedly need the **single largest element across all candidates**, a **max-heap** (Java: `new PriorityQueue<Integer>(Comparator.reverseOrder())`) is appropriate. Yet to keep the `k` largest values, a **min-heap of size `k`** keeps "the weakest element in the kept group" at the root for fast eviction.
 
-### 6.2. Dijkstra: chọn đỉnh có khoảng cách tạm thời nhỏ nhất
+### 6.2. Dijkstra: picking the vertex with the smallest tentative distance
 
-Trong Dijkstra, mỗi bước xét trạng thái có **khoảng cách tạm thời nhỏ nhất**. Min-heap giữ các cặp \`(distance, vertex)\`. Khi tìm đường đi tốt hơn tới một đỉnh, chương trình có thể thêm một cặp mới vào heap.
+In Dijkstra's algorithm, each step selects the state with the **smallest tentative distance**. A min-heap holds `(distance, vertex)` pairs. Whenever a shorter path to a vertex is discovered, a new pair is added to the heap.
 
-Một lưu ý quan trọng với Java \`PriorityQueue\`: nó **không có thao tác decrease-key trực tiếp** cho đối tượng đã nằm trong heap. Cách cài đặt thường dùng là **lazy deletion**:
-- Mỗi lần cập nhật khoảng cách tốt hơn cho v, thêm cặp \`(newDistance, v)\`.
-- Khi lấy \`(distance, v)\`, nếu \`distance\` khác \`dist[v]\` hiện hành thì bỏ qua mục đã cũ.
-- Chỉ xử lý các cạnh đi ra từ v khi lấy được trạng thái còn hợp lệ.
+An important Java `PriorityQueue` detail: it **does not provide a direct decrease-key operation** for items already inside the heap. The standard implementation uses **lazy deletion**:
+- Whenever a better distance to `v` is found, offer `(newDistance, v)`.
+- When polling `(distance, v)`, if `distance` differs from the current `dist[v]`, discard the stale entry.
+- Only relax outgoing edges of `v` when popping a still-valid entry.
 
-Điều kiện trọng số cạnh **không âm** là một giả thiết then chốt để lựa chọn khoảng cách nhỏ nhất theo Dijkstra có chứng minh đúng. Heap chỉ làm nhanh việc chọn ứng viên; nó **không làm Dijkstra đúng trên đồ thị có cạnh âm**. Với cách giữ các mục cũ trong heap, số mục có thể lên tới O(E), nên có thể dùng cận thời gian **O((V + E) log(V + E))** cho đồ thị có V đỉnh, E cạnh trong mô hình phân tích chuẩn, kèm bộ nhớ cho các mục heap; cài đặt cụ thể và cách xử lý cập nhật ảnh hưởng cận chi tiết.
+Non-negative edge weights are a critical precondition for Dijkstra's greedy selection proof. A heap only speeds up candidate extraction; it **does not make Dijkstra valid on graphs with negative-weight edges**. Because stale entries remain in the heap, heap size can reach `O(E)`, giving a standard time bound of **`O((V + E) log(V + E))`** for `V` vertices and `E` edges, plus heap entry storage; exact implementation and update patterns affect tight bounds.
 
-### 6.3. Hàng đợi sự kiện và lập lịch
+### 6.3. Event queues and scheduling
 
-Trong mô phỏng theo sự kiện, mỗi mục có thời gian diễn ra. Min-heap theo thời gian luôn trả về sự kiện đến sớm nhất. Khi xử lý một sự kiện, hệ thống có thể sinh thêm sự kiện mới vào heap. Nếu có nhiều sự kiện cùng thời gian, khóa phụ như thứ tự tạo hoặc mã sự kiện giúp kết quả xác định.
+In event-driven simulation, each event has a timestamp. A min-heap ordered by timestamp always returns the earliest event. Handling an event may schedule new events into the heap. If multiple events share a timestamp, a secondary key like creation sequence or event ID ensures deterministic ordering.
 
-Trong lập lịch, định nghĩa “ưu tiên cao nhất” có thể kết hợp mức khẩn cấp, deadline hoặc độ trễ. Tuy nhiên, liên tục lấy mục ưu tiên nhất **không tự động tối ưu** số việc hoàn thành, độ trễ trung bình hay công bằng. Muốn chứng minh một chính sách lập lịch tối ưu, phải dựa trên đặc tả mục tiêu và các giả thiết của bài toán, chứ không chỉ dựa vào việc dùng priority queue.
+In scheduling, "highest priority" may combine urgency, deadline, or slack. However, greedily picking the highest-priority item **does not automatically optimize** throughput, average lateness, or fairness. Proving a scheduling policy optimal requires checking the objective function and problem assumptions, not merely deploying a priority queue.
 
-## 7. Java PriorityQueue: hành vi quan trọng cần nhớ
+## 7. Java `PriorityQueue`: critical behaviors to remember
 
-\`java.util.PriorityQueue<E>\` thường dùng **min-heap** theo thứ tự tự nhiên của phần tử hoặc theo \`Comparator\` được truyền vào constructor.
+`java.util.PriorityQueue<E>` implements a **min-heap** by default using natural element ordering or a `Comparator` passed to the constructor.
 
-| Thao tác Java | Ý nghĩa | Chi phí điển hình |
+| Java operation | Meaning | Typical cost |
 | --- | --- | --- |
-| \`offer(x)\` | Thêm x vào heap | O(log n) |
-| \`peek()\` | Xem phần tử ưu tiên nhất, không xóa | O(1) |
-| \`poll()\` | Lấy và xóa phần tử ưu tiên nhất | O(log n) |
-| \`size()\`, \`isEmpty()\` | Kiểm tra số phần tử | O(1) |
-| \`contains(x)\` | Tìm phần tử bất kỳ theo \`equals\` | O(n) |
-| \`remove(x)\` | Tìm và xóa phần tử bất kỳ | O(n) để tìm, sau đó sửa heap |
-| Duyệt qua iterator | Duyệt các phần tử hiện có | **Không bảo đảm thứ tự ưu tiên** |
+| `offer(x)` | Insert `x` into heap | `O(log n)` |
+| `peek()` | View highest-priority element without removal | `O(1)` |
+| `poll()` | Retrieve and remove highest-priority element | `O(log n)` |
+| `size()`, `isEmpty()` | Check element count | `O(1)` |
+| `contains(x)` | Search for arbitrary element via `equals` | `O(n)` |
+| `remove(x)` | Find and delete arbitrary element | `O(n)` to find, then restore heap |
+| Iterating via iterator | Traverse current elements | **No priority order guaranteed** |
 
-Chi phí \`offer\` và \`poll\` tăng theo chiều cao heap, không phải theo toàn bộ n phần tử. Cần tránh hiểu lầm rằng mọi thao tác của PriorityQueue đều O(log n): kiểm tra một phần tử bất kỳ hoặc xóa theo giá trị thường phải duyệt tìm.
+`offer` and `poll` scale with heap height, not total element count `n`. Avoid thinking every `PriorityQueue` method is `O(log n)`: checking membership or deleting an arbitrary value requires linear scanning.
 
-Một số chi tiết API:
-- Khi rỗng, \`peek()\` và \`poll()\` trả **null**; \`element()\` và \`remove()\` dạng không tham số ném \`NoSuchElementException\`.
-- \`PriorityQueue\` **không nhận phần tử null**. Nếu không truyền comparator, các phần tử phải so sánh được với nhau theo thứ tự tự nhiên.
-- \`PriorityQueue\` không đồng bộ để dùng chung từ nhiều luồng mà không có cơ chế phối hợp; nếu cần hàng đợi ưu tiên an toàn giữa nhiều luồng, hãy chọn cấu trúc đồng thời phù hợp và hiểu rõ hành vi của nó.
-- Thứ tự duyệt bằng \`iterator\` hoặc \`for-each\` **không tương đương** thứ tự \`poll()\`. Muốn lấy toàn bộ theo thứ tự ưu tiên, cần lần lượt \`poll()\` (làm thay đổi hàng đợi), hoặc tạo bản sao rồi \`poll()\` trên bản sao.
-- Thay đổi trường được comparator sử dụng trên đối tượng **đang nằm trong heap** không tự sắp xếp lại heap. Hãy ưu tiên khóa bất biến; nếu mức ưu tiên đổi, dùng cấu trúc hỗ trợ cập nhật khóa hoặc thêm trạng thái mới và loại trạng thái cũ bằng cơ chế rõ ràng.
+API details:
+- When empty, `peek()` and `poll()` return **`null`**; the zero-argument `element()` and `remove()` throw `NoSuchElementException`.
+- `PriorityQueue` **disallows `null` elements**. Without a comparator, elements must be mutually comparable via natural ordering.
+- `PriorityQueue` is not thread-safe for concurrent access without external coordination; for multi-threaded priority queues, pick an appropriate concurrent structure and understand its semantics.
+- Iterating with `iterator` or `for-each` **does not match `poll()` order**. To extract all elements in priority order, `poll()` repeatedly (mutating the queue) or copy and `poll()` the copy.
+- Mutating a compared field on an object **already in the heap** does not re-heapify it. Prefer immutable keys; if priority changes, use a structure supporting key updates or insert a new entry and invalidate stale ones explicitly.
 
-### Sai lầm về comparator và số nguyên
+### Comparator and integer pitfalls
 
-Comparator kiểu \`(a, b) -> a.score() - b.score()\` có thể tràn int. Ví dụ \`Integer.MAX_VALUE - (-1)\` vượt khả năng biểu diễn int và cho dấu sai. Hãy viết \`Comparator.comparingInt(Item::score)\` hoặc \`Integer.compare(a.score(), b.score())\`.
+A comparator written as `(a, b) -> a.score() - b.score()` can overflow `int`. For instance, `Integer.MAX_VALUE - (-1)` wraps around and produces the wrong sign. Use `Comparator.comparingInt(Item::score)` or `Integer.compare(a.score(), b.score())`.
 
-Đảo ngược toàn bộ comparator gồm nhiều khóa phụ có thể vô tình đảo cả thứ tự phá hòa. Nếu muốn **điểm cao nhất trước nhưng người đến trước trước khi điểm bằng nhau**, một cách phù hợp là:
+Calling `.reversed()` on a multi-key comparator can accidentally reverse tie-breakers too. If you want **highest score first, then earliest arrival on ties**, write:
 
 ~~~java
 Comparator<Job> higherPriorityFirst =
@@ -287,80 +287,80 @@ Comparator<Job> higherPriorityFirst =
         .thenComparingInt(Job::arrival);
 ~~~
 
-Đây là **đoạn mã minh họa** dùng \`Job\` record khai báo trong chương trình đầy đủ ở trên, không phải chương trình độc lập. \`reversed()\` ở đây chỉ đảo khóa \`priority\`, sau đó mới thêm khóa phụ \`arrival\` tăng dần. Định nghĩa chiều ưu tiên ở đây **ngược** với ví dụ chạy chính (nơi số nhỏ được ưu tiên trước); cả hai đều hợp lệ nếu nhất quán với đặc tả.
+This is an **illustrative snippet** referencing the `Job` record declared in the full program above, not a standalone program. Here `.reversed()` reverses only the `priority` key before chaining `arrival` ascending. This priority direction is the **opposite** of the main runnable example (where smaller numbers had higher priority); either convention is valid as long as it matches the specification.
 
-## 8. Khi nào heap là lựa chọn hợp lý?
+## 8. When is a heap the right choice?
 
-Hãy xét đúng chuỗi thao tác mà bài toán cần:
+Examine the exact sequence of operations required:
 
-| Nhu cầu nổi bật | Biểu diễn nên cân nhắc | Lý do |
+| Dominant need | Representation to consider | Reason |
 | --- | --- | --- |
-| Thêm ứng viên và lấy tốt nhất lặp lại | Heap / priority queue | Cân bằng O(log n) cho thêm và lấy |
-| Chỉ cần tìm min/max một lần | Một vòng quét | O(n), không cần dựng heap |
-| Cần toàn bộ kết quả đã sắp xếp và ít cập nhật | Sắp xếp mảng/list | Dễ duyệt tuần tự; thường O(n log n) |
-| Lấy k phần tử lớn nhất với k nhỏ | Min-heap kích thước k | O(n log(k + 1)), O(k) bộ nhớ |
-| Cần tìm và xóa tùy ý theo khóa | TreeMap, cấu trúc có chỉ mục, hoặc heap + map vị trí | Heap thường không tối ưu cho tra cứu tùy ý |
-| Cần lấy phần tử theo thứ tự đến | Queue FIFO | Quy tắc “đến trước” mới là tiêu chí |
-| Ưu tiên thay đổi liên tục | Indexed heap/decrease-key hoặc lazy entries | Heap thường không tự phản ánh khóa đã đổi |
+| Repeatedly add candidates and extract best | Heap / priority queue | Balanced `O(log n)` insert and extract |
+| Find min/max just once | Single linear scan | `O(n)`, no heap construction needed |
+| Need full sorted output with rare updates | Sort array/list | Easy sequential traversal; typically `O(n log n)` |
+| Maintain `k` largest elements with small `k` | Min-heap of size `k` | `O(n log(k + 1))`, `O(k)` space |
+| Frequent arbitrary key lookups and deletions | `TreeMap`, indexed structure, or heap + index map | Standard heap is poor at arbitrary key lookup |
+| Extract elements strictly in arrival order | FIFO queue | Arrival order itself is the rule |
+| Priorities change continuously | Indexed heap with decrease-key or lazy entries | Standard heap does not auto-reposition mutated keys |
 
-So sánh nên tính cả **chi phí tạo cấu trúc**, số lần chèn/lấy, số phần tử tối đa, độ phức tạp bộ nhớ và ý nghĩa của việc phá hòa. Chỉ vì một bài có chữ “tốt nhất” chưa chắc đã dùng được quy tắc tham lam; cần phân biệt **chọn tốt nhất trong số ứng viên hiện tại** với **lời giải tối ưu cho toàn bộ bài**.
+Comparisons should include **build cost**, operation counts, peak size, space complexity, and tie-breaking semantics. Simply seeing the word "best" in a problem does not validate a greedy heap approach; distinguish **picking the current best candidate** from **proving global optimality**.
 
-## 9. Các tình huống biên và cách kiểm tra
+## 9. Edge cases and testing strategies
 
-1. **Heap rỗng:** trước khi \`poll()\`, xác định thuật toán có kiểm tra rỗng chưa. Nếu rỗng thì \`poll()\` trả null; không được gọi phương thức trên đối tượng null.
-2. **Chỉ một phần tử:** \`peek()\` trả đúng phần tử đó, \`poll()\` trả nó rồi heap rỗng.
-3. **Nhiều phần tử cùng ưu tiên:** kết quả được chọn phải đúng mức ưu tiên; nếu bài yêu cầu thứ tự ổn định, thêm khóa phụ nhất quán.
-4. **Giá trị âm và cực trị:** min-heap vẫn dùng được với số âm; comparator viết bằng phép trừ có nguy cơ tràn.
-5. **Chèn xen kẽ lấy ra:** thường dễ lộ lỗi sift-up/sift-down hơn trường hợp chỉ chèn hết rồi lấy hết.
-6. **Dữ liệu nguồn rỗng trong trộn k dãy:** bỏ qua dãy đó khi tạo heap; kết quả rỗng nếu tất cả dãy rỗng.
-7. **Giá trị trùng trong top-k/trộn dãy:** có giữ từng lần xuất hiện hay chỉ giữ giá trị phân biệt? Cấu trúc \`PriorityQueue\` có thể chứa phần tử trùng; đừng tự dùng \`Set\` nếu bài yêu cầu bội số.
-8. **Ưu tiên thay đổi sau khi chèn:** hoặc loại và thêm lại theo giao thức chính xác, hoặc dùng kỹ thuật lazy entries có điều kiện bỏ bản cũ.
-9. **K rất nhỏ so với N:** giữ heap chỉ có k phần tử có thể tiết kiệm bộ nhớ hơn đưa toàn bộ n ứng viên vào.
-10. **Thuật toán cần biết vị trí/phần tử bất kỳ:** không giả định heap hỗ trợ tìm kiếm ngẫu nhiên O(log n); đó không phải tính chất của binary heap.
+1. **Empty heap:** before calling `poll()`, ensure the algorithm checks emptiness. On empty, `poll()` returns `null`; never dereference it.
+2. **Single element:** `peek()` returns that element, `poll()` returns it and leaves the heap empty.
+3. **Many tied priorities:** ensure the selected priority is correct; if stable order is required, include a consistent tie-breaker key.
+4. **Negative and extreme values:** min-heaps handle negative numbers naturally; subtraction-based comparators risk overflow.
+5. **Interleaved insertions and extractions:** expose sift-up/sift-down bugs far better than insert-all-then-poll-all tests.
+6. **Empty source arrays in `k`-way merge:** skip empty sources when seeding the heap; return empty if all sources are empty.
+7. **Duplicates in top-`k` / merge:** should duplicate occurrences be preserved or deduplicated? `PriorityQueue` allows duplicates; do not switch to a `Set` if multiplicity matters.
+8. **Priority changes after insertion:** either remove and re-insert cleanly under protocol or use lazy entries discarding stale records.
+9. **`k` much smaller than `n`:** bounding heap size to `k` saves substantial memory over storing all `n` candidates.
+10. **Algorithms needing arbitrary element positions:** do not assume a binary heap supports `O(log n)` arbitrary search.
 
-Một bộ kiểm thử cho priority queue có thể bắt đầu từ chuỗi:
-- \`offer(7)\`, \`offer(2)\`, \`offer(6)\`, \`offer(1)\`; \`peek()\` phải cho 1.
-- \`poll()\` lần lượt phải cho 1, 2, 6, 7.
-- Thêm 3 và 3, lấy hai lần phải nhận hai giá trị 3; nếu mỗi mục có danh tính và quy tắc phá hòa, kiểm tra thêm thứ tự theo danh tính.
-- \`poll()\` tiếp khi rỗng phải trả null.
+A baseline test sequence for a priority queue:
+- `offer(7)`, `offer(2)`, `offer(6)`, `offer(1)`; `peek()` must return `1`.
+- Successive `poll()` calls must return `1, 2, 6, 7`.
+- Insert `3` and `3`, poll twice to receive two `3`s; if items have IDs and tie-breaking rules, verify order by ID too.
+- Calling `poll()` again when empty must return `null`.
 
-Với mã tự cài heap, sau **mỗi thao tác** nên kiểm tra: số phần tử đúng, cây còn gần đầy và mọi cặp cha/con đều thỏa bất biến. Với Java \`PriorityQueue\`, có thể đối chiếu thứ tự \`poll()\` với một bản danh sách nhỏ đã sắp xếp bằng comparator để kiểm thử hành vi ứng dụng.
+For custom heap implementations, assert after **every operation**: size matches, tree shape is complete, and every parent/child pair satisfies the heap invariant. For Java `PriorityQueue`, compare `poll()` output against a small list sorted with the same comparator.
 
-## 10. Những lỗi tư duy phổ biến
+## 10. Common conceptual mistakes
 
-- **Nhầm heap với mảng đã sắp:** chỉ gốc bảo đảm có ưu tiên tốt nhất; các nhánh không được sắp xếp toàn cục.
-- **Nhầm priority queue với FIFO:** phần tử thêm sau vẫn có thể được lấy trước nếu có ưu tiên cao hơn.
-- **Không xác định thứ tự phá hòa:** hai tác vụ cùng khóa có thể được lấy theo thứ tự không mong muốn.
-- **Chọn sai min-heap/max-heap:** k giá trị lớn nhất thường dùng min-heap kích thước k, không phải cứ “lớn nhất” là dùng max-heap.
-- **Quên các mục cũ khi ưu tiên thay đổi:** đặc biệt khi dùng \`PriorityQueue\` cho đường đi ngắn nhất.
-- **Tin rằng truy vấn tùy ý O(log n):** binary heap chỉ ưu tiên phần tử ở gốc; tìm phần tử theo giá trị không phải thế mạnh.
-- **Bỏ qua tiền điều kiện thuật toán:** trộn k dãy cần từng dãy đã sắp; Dijkstra cần trọng số không âm theo phiên bản chuẩn.
-- **Lấy được phần tử nhỏ nhất rồi kết luận lời giải tối ưu:** dùng heap không thay thế chứng minh tham lam, quy hoạch động hay chứng minh bất biến.
-- **Đọc iterator và tưởng đã có thứ tự ưu tiên:** cần lấy bằng \`poll()\` để có thứ tự trả về chính xác.
-- **Tối ưu cấu trúc quá sớm:** nếu chỉ tìm một giá trị tốt nhất trong n số một lần, duyệt O(n) thường đơn giản hơn dựng heap.
+- **Confusing a heap with a sorted array:** only the root is guaranteed to hold the top priority; branches are not globally sorted.
+- **Confusing a priority queue with FIFO:** a later element can be extracted earlier if it has higher priority.
+- **Leaving tie-breaking unspecified:** equal-key tasks may emerge in unexpected order.
+- **Picking the wrong heap polarity (min vs. max):** keeping the `k` largest values uses a min-heap of size `k`, not blindly picking a max-heap just because the problem says "largest."
+- **Forgetting stale entries when priorities update:** especially in shortest-path algorithms with `PriorityQueue`.
+- **Believing arbitrary queries are `O(log n)`:** a binary heap optimizes root access, not value search.
+- **Ignoring algorithm preconditions:** `k`-way merge requires sorted input sequences; standard Dijkstra requires non-negative weights.
+- **Assuming greedy extraction implies global optimality:** using a heap does not replace greedy proofs, DP, or invariant proofs.
+- **Iterating the heap expecting priority order:** use `poll()` to retrieve elements in priority order.
+- **Over-optimizing prematurely:** finding a single global min/max once over `n` numbers is simpler with an `O(n)` scan than building a heap.
 
-## 11. Tự luyện và đáp án tham khảo
+## 11. Practice exercises and reference answers
 
-**Bài 1.** Cho min-heap rỗng, lần lượt thêm 7, 2, 6, 1. Hãy ghi trạng thái mảng sau mỗi lần thêm và sau một lần lấy phần tử nhỏ nhất.
+**Exercise 1.** Starting from an empty min-heap, insert `7, 2, 6, 1` in order. Write the array state after each insertion and after one `poll()`.
 
-*Đáp án:* \`[7]\` → \`[2, 7]\` → \`[2, 7, 6]\` → \`[1, 2, 6, 7]\`; lấy 1, sửa heap thành \`[2, 7, 6]\`.
+*Answer:* `[7]` → `[2, 7]` → `[2, 7, 6]` → `[1, 2, 6, 7]`; polling `1` restores the heap to `[2, 7, 6]`.
 
-**Bài 2.** Tại sao trộn k dãy đã sắp xếp chỉ cần giữ một ứng viên cho mỗi dãy trong min-heap, thay vì đưa cả N phần tử vào heap?
+**Exercise 2.** Why does merging `k` sorted arrays only need one candidate per array in the min-heap instead of loading all `N` elements at once?
 
-*Đáp án:* Ứng viên đầu chưa lấy của mỗi dãy luôn là phần tử nhỏ nhất còn lại trong chính dãy đó. Phần tử nhỏ nhất toàn cục phải thuộc các đầu dãy; heap giữ tối đa k ứng viên và mỗi lượt chỉ thêm đầu tiếp theo của dãy vừa lấy.
+*Answer:* The first unconsumed element of each array is always that array's smallest remaining value. The global minimum must therefore be among the `k` current heads; keeping at most `k` entries and replenishing from the polled array suffices.
 
-**Bài 3.** Có 1.000.000 số đến lần lượt, cần giữ 100 số lớn nhất tại mọi thời điểm. Nên giữ một max-heap toàn bộ dữ liệu hay min-heap tối đa 100 phần tử?
+**Exercise 3.** One million numbers stream in one by one, and you must retain the `100` largest at all times. Should you keep a max-heap of all elements or a min-heap capped at `100` elements?
 
-*Đáp án:* Min-heap tối đa 100 phần tử. Gốc là phần tử nhỏ nhất đang thuộc nhóm 100 tốt nhất; số mới chỉ thay thế gốc khi tốt hơn. Bộ nhớ O(100), mỗi lần cập nhật O(log 100). Cần xác định cách xử lý giá trị trùng nếu bài quan tâm đến danh tính các bản ghi.
+*Answer:* A min-heap capped at `100` elements. The root holds the smallest member of the top-`100` group; an incoming number replaces the root only when strictly better. Memory is `O(100)` and each update is `O(log 100)`. Clarify tie handling if record identities matter.
 
-**Bài 4.** Nếu ta muốn ưu tiên thời điểm đến sớm khi mức ưu tiên bằng nhau, chỉ đưa \`priority\` vào comparator đã đủ chưa?
+**Exercise 4.** If we want earlier arrivals first when priorities tie, is putting only `priority` in the comparator enough?
 
-*Đáp án:* Chưa. \`PriorityQueue\` không bảo đảm FIFO khi hai khóa được comparator xem là bằng nhau. Phải thêm \`arrival\` vào khóa thứ hai (và khóa tiếp theo nếu cần bảo đảm thứ tự hoàn toàn xác định).
+*Answer:* No. `PriorityQueue` does not guarantee FIFO when keys compare equal. Add `arrival` as a secondary key (and a tertiary unique key if total determinism is required).
 
-**Bài 5.** Dijkstra đang có \`dist[v] = 5\`, heap vẫn còn mục cũ \`(9, v)\`. Khi lấy mục này, phải làm gì với cài đặt lazy entries?
+**Exercise 5.** In Dijkstra, `dist[v] = 5`, while the heap still holds stale entry `(9, v)`. What should a lazy-entry implementation do when polling `(9, v)`?
 
-*Đáp án:* Bỏ qua mục \`(9, v)\` vì khoảng cách của nó không còn bằng \`dist[v]\`. Chỉ xử lý trạng thái có khóa còn khớp với khoảng cách tốt nhất hiện tại.
+*Answer:* Discard `(9, v)` because its distance no longer equals `dist[v]`. Process only states whose distance matches the current best known distance.
 
-## Ghi nhớ
+## Takeaway
 
-**Priority queue** diễn tả yêu cầu “chọn ứng viên ưu tiên nhất”; **binary heap** là cách cài hiệu quả dựa trên bất biến **cha không kém con**. Heap cho \`peek\` O(1), thêm/lấy O(log n), dựng bottom-up O(n) và bộ nhớ O(n). Điều làm một lời giải thành công là chọn đúng **khóa ưu tiên, quy tắc phá hòa, điều kiện duy trì ứng viên**, đồng thời chứng minh rằng chọn ứng viên ấy phù hợp với mục tiêu tổng thể.
+A **priority queue** expresses the contract "extract the highest-priority candidate"; a **binary heap** implements it efficiently using the **parent-outranks-children** invariant. Heaps provide `O(1)` `peek`, `O(log n)` `offer`/`poll`, `O(n)` bottom-up build, and `O(n)` space. A correct solution hinges on choosing the right **priority key, tie-breaking rules, and candidate-maintenance conditions**, while proving that greedy selection matches the overall objective.

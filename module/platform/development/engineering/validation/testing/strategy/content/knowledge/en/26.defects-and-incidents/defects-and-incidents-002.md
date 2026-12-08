@@ -1,489 +1,489 @@
-# Phân biệt mức nghiêm trọng với mức ưu tiên sửa
+# Distinguishing Severity from Fix Priority
 
-Trong module **VALIDATION_TESTING_STRATEGY**, khi phát hiện lỗi phần mềm, nhóm cần đánh giá hai câu hỏi khác nhau: lỗi gây ảnh hưởng nghiêm trọng đến mức nào và cần xử lý sớm đến mức nào. Hai câu hỏi này thường được biểu diễn bằng **mức nghiêm trọng (severity)** và **mức ưu tiên sửa (priority)**. Nếu dùng hai khái niệm thay thế cho nhau, nhóm có thể tập trung sai nguồn lực, trì hoãn lỗi cần xử lý gấp hoặc làm gián đoạn kế hoạch chỉ vì một lỗi có mức ảnh hưởng lớn nhưng chưa cần sửa ngay.
+In the **VALIDATION_TESTING_STRATEGY** module, when a software defect is found, the team must evaluate two distinct questions: how serious is the defect's impact, and how soon must it be addressed? These two questions are commonly expressed as **severity** and **priority**. Using the two concepts interchangeably can cause the team to misallocate resources, delay urgent issues, or disrupt plans solely because a high-impact defect does not yet require immediate fixing.
 
-**Severity** mô tả mức độ tác động của lỗi đối với chức năng, dữ liệu, người dùng, hoạt động nghiệp vụ, bảo mật hoặc các thuộc tính chất lượng. **Priority** mô tả thứ tự và mức khẩn cấp mà tổ chức cần xử lý lỗi so với các công việc khác, xét đến thời điểm phát hành, rủi ro, cam kết và nguồn lực. Severity chủ yếu trả lời “nếu lỗi xảy ra, hậu quả lớn đến đâu?”; priority trả lời “cần giải quyết lỗi này khi nào và trước những việc nào?”.
+**Severity** describes the degree of impact a defect has on functionality, data, users, business operations, security, or quality attributes. **Priority** describes the order and urgency with which the organization needs to address the defect relative to other work, considering release timing, risk, commitments, and resources. Severity primarily answers "if this defect occurs, how bad is the consequence?"; priority answers "when and ahead of what else must we resolve this defect?".
 
-Một lỗi có thể có severity cao nhưng priority chưa phải cao nhất nếu lỗi hiếm gặp, có phương án giảm thiểu an toàn và chưa ảnh hưởng đến bản phát hành hiện tại. Ngược lại, một lỗi có severity thấp vẫn có thể có priority cao nếu xuất hiện trên trang chủ trước một sự kiện lớn, ảnh hưởng nhiều khách hàng hoặc vi phạm cam kết đã công bố. Không có quy tắc phổ quát rằng severity cao luôn đồng nghĩa priority cao; quyết định cần dựa trên tác động, khả năng xảy ra, phạm vi, thời điểm và bối cảnh kinh doanh.
+A defect can have high severity without having the highest priority if it occurs rarely, has a safe mitigation, and does not affect the current release. Conversely, a low-severity defect can still have high priority if it appears on the homepage right before a major event, affects many customers, or violates a published commitment. There is no universal rule that high severity always equals high priority; decisions must weigh impact, likelihood, scope, timing, and business context.
 
-Bài học này trình bày cách định nghĩa hai thang đánh giá, thu thập dữ liệu để phân loại, sử dụng ma trận severity–priority, tổ chức triage, phân định trách nhiệm, cập nhật quyết định khi bối cảnh thay đổi và báo cáo nhất quán. Mục tiêu là giúp nhóm đánh giá lỗi minh bạch, ưu tiên đúng việc và giải thích được vì sao một lỗi được xử lý ở thời điểm cụ thể.
+This lesson explains how to define both rating scales, gather data for classification, use a severity–priority matrix, run triage, clarify accountability, update decisions as context changes, and report consistently. The goal is to help teams evaluate defects transparently, prioritize the right work, and explain why a defect is handled at a specific time.
 
-## 1. Hiểu đúng severity và priority
+## 1. Understanding Severity and Priority
 
-### 1.1. Mức nghiêm trọng (severity)
+### 1.1. Severity
 
-Severity mô tả mức độ hậu quả khi lỗi xảy ra trong điều kiện xác định. Nó tập trung vào tác động của lỗi, không trực tiếp quyết định lịch sửa.
+Severity describes the extent of consequences when a defect occurs under defined conditions. It focuses on the defect's impact rather than directly dictating the fix schedule.
 
-Các khía cạnh có thể ảnh hưởng severity:
+Aspects that can affect severity:
 
-- Chức năng cốt lõi có bị ngừng hoặc hoạt động sai không?
-- Có mất, sai lệch, rò rỉ hoặc hỏng dữ liệu không?
-- Có ảnh hưởng đến bảo mật, quyền riêng tư hoặc quyền truy cập không?
-- Có làm gián đoạn quy trình nghiệp vụ quan trọng không?
-- Có bao nhiêu người dùng, tổ chức hoặc giao dịch bị ảnh hưởng?
-- Người dùng có thể tiếp tục bằng cách khác không?
-- Hậu quả có thể đảo ngược hoặc phục hồi được không?
-- Có rủi ro an toàn, pháp lý, tài chính hoặc uy tín không?
+- Is core functionality stopped or behaving incorrectly?
+- Is data lost, corrupted, leaked, or damaged?
+- Are security, privacy, or access controls impacted?
+- Does it disrupt a critical business process?
+- How many users, organizations, or transactions are affected?
+- Can users proceed via another path?
+- Are the consequences reversible or recoverable?
+- Are there safety, legal, financial, or reputational risks?
 
-Severity nên được đánh giá theo hậu quả có thể xác minh, với điều kiện tái hiện và phạm vi ảnh hưởng rõ ràng. Một lỗi hiển thị sai màu thường có severity thấp; một lỗi làm lộ dữ liệu của tenant khác có thể có severity rất cao dù chỉ cần một request để tái hiện.
+Severity should be evaluated based on verifiable consequences, with clear reproduction conditions and impact scope. A wrong display color usually has low severity; a defect exposing another tenant's data can have very high severity even if it takes only one request to reproduce.
 
-### 1.2. Mức ưu tiên sửa (priority)
+### 1.2. Priority
 
-Priority mô tả mức độ khẩn cấp và thứ tự xử lý lỗi trong kế hoạch. Nó tập trung vào thời điểm cần hành động và chi phí của việc trì hoãn.
+Priority describes the urgency and scheduling order of fixing a defect within the plan. It focuses on when action is needed and the cost of delay.
 
-Các yếu tố ảnh hưởng priority:
+Factors that influence priority:
 
-- Lỗi có đang ảnh hưởng người dùng hoặc hoạt động thực tế không?
-- Có ảnh hưởng đến phát hành, triển khai hoặc mốc cam kết không?
-- Có workaround an toàn và khả thi không?
-- Tác động có đang tăng nhanh theo thời gian không?
-- Có sự kiện, chiến dịch hoặc thời hạn sắp tới không?
-- Lỗi có ảnh hưởng đến nhiều nhóm hoặc phụ thuộc khác không?
-- Việc sửa có cần thiết trước khi triển khai thay đổi liên quan không?
-- Chi phí trì hoãn có lớn hơn chi phí sửa hoặc rủi ro hồi quy không?
-- Có yêu cầu pháp lý, hợp đồng hoặc chính sách cần đáp ứng ngay không?
+- Is the defect currently affecting live users or operations?
+- Does it impact an upcoming release, deployment, or milestone commitment?
+- Is there a safe and feasible workaround?
+- Is the impact growing rapidly over time?
+- Is there an upcoming event, campaign, or deadline?
+- Does the defect affect multiple teams or other dependencies?
+- Is the fix required before deploying a related change?
+- Does the cost of delay outweigh the fix effort or regression risk?
+- Is there a legal, contractual, or policy requirement needing immediate compliance?
 
-Priority là quyết định quản lý công việc, thường do Product Owner, người quản lý phát hành, support lead hoặc vai trò được tổ chức giao quyền quyết định. Tester cung cấp bằng chứng và phân tích rủi ro; không nên tự quyết lịch sửa nếu không có thẩm quyền.
+Priority is a work-management decision, typically made by the Product Owner, release manager, support lead, or an authorized role. Testers provide evidence and risk analysis; they should not unilaterally decide fix schedules without authority.
 
-### 1.3. So sánh trực tiếp
+### 1.3. Direct Comparison
 
-| Khía cạnh | Severity | Priority |
+| Aspect | Severity | Priority |
 |---|---|---|
-| Câu hỏi chính | Hậu quả của lỗi nghiêm trọng đến đâu? | Cần xử lý sớm đến mức nào? |
-| Trọng tâm | Tác động và mức độ thiệt hại | Tính khẩn cấp và thứ tự công việc |
-| Căn cứ | Chức năng, dữ liệu, người dùng, bảo mật, nghiệp vụ | Tác động hiện tại, thời hạn, phát hành, workaround, nguồn lực |
-| Người đóng góp | Tester, developer, support, nghiệp vụ, security | Product Owner, release owner, quản lý sản phẩm hoặc người được ủy quyền |
-| Thay đổi khi nào? | Khi có bằng chứng mới về tác động hoặc phạm vi | Khi bối cảnh, thời hạn, workaround hoặc kế hoạch thay đổi |
-| Ví dụ | Giao dịch bị ghi nhận sai số tiền | Cần sửa trước đợt đối soát cuối ngày |
+| Core question | How serious are the defect's consequences? | How soon does it need to be handled? |
+| Focus | Impact and magnitude of harm | Urgency and work order |
+| Basis | Functionality, data, users, security, business | Current impact, deadlines, release, workaround, resources |
+| Contributors | Tester, developer, support, business, security | Product Owner, release owner, product management, or delegate |
+| When it changes | When new evidence about impact or scope emerges | When context, deadlines, workarounds, or plans change |
+| Example | Transaction recorded with wrong amount | Must be fixed before end-of-day reconciliation |
 
-Severity và priority có liên quan nhưng không đồng nhất. Severity là đánh giá tác động của lỗi; priority là quyết định xử lý trong bối cảnh tổ chức.
+Severity and priority are related but not identical. Severity assesses the defect's impact; priority is a handling decision within the organizational context.
 
-### 1.4. Severity không phải mức độ dễ sửa
+### 1.4. Severity Is Not Ease of Fixing
 
-Một lỗi khó tái hiện hoặc cần thay đổi kiến trúc có thể có severity thấp; một lỗi sửa bằng một dòng cấu hình có thể có severity rất cao. Effort sửa, độ phức tạp kỹ thuật và severity là các thuộc tính khác nhau.
+A defect that is hard to reproduce or requires architectural changes may have low severity; a defect fixed with a single configuration line may have very high severity. Fix effort, technical complexity, and severity are separate attributes.
 
-Tương tự, priority không phải cách thể hiện ai đã báo lỗi trước hoặc ai có chức danh cao hơn. Lỗi cần được ưu tiên theo tác động và mục tiêu đã thống nhất, không theo áp lực cá nhân hoặc số lần nhắc.
+Likewise, priority does not reflect who reported the bug first or who holds a higher title. Defects must be prioritized by agreed-upon impact and goals, not by personal pressure or how often someone follows up.
 
-## 2. Xây dựng thang severity rõ ràng
+## 2. Building a Clear Severity Scale
 
-### 2.1. Vì sao cần thang đánh giá thống nhất?
+### 2.1. Why a Unified Rating Scale Matters
 
-Nếu mỗi người tự hiểu “Critical”, “Major” hoặc “Minor”, cùng một lỗi có thể được phân loại khác nhau giữa các nhóm. Thang severity cần mô tả mức tác động bằng tiêu chí có thể quan sát và ví dụ đại diện.
+If everyone interprets "Critical," "Major," or "Minor" differently, the same defect may be classified inconsistently across teams. A severity scale must define impact levels using observable criteria and representative examples.
 
-Tên mức và số lượng mức phụ thuộc quy trình tổ chức. Một thang bốn mức thường dễ áp dụng, nhưng không phải tiêu chuẩn bắt buộc cho mọi dự án.
+Level names and counts depend on organizational processes. A four-level scale is often easy to adopt, though not mandatory for every project.
 
-### 2.2. Ví dụ thang severity bốn mức
+### 2.2. Example Four-Level Severity Scale
 
-| Mức | Tên minh họa | Đặc điểm tác động | Ví dụ |
+| Level | Illustrative Name | Impact Characteristics | Example |
 |---|---|---|---|
-| S1 | Critical / Nghiêm trọng đặc biệt | Hệ thống hoặc chức năng trọng yếu không thể sử dụng; có nguy cơ lớn về dữ liệu, bảo mật, an toàn hoặc tài chính; không có biện pháp giảm thiểu chấp nhận được | Lộ dữ liệu giữa tenant; ghi nhận hoặc chuyển tiền sai diện rộng; mất dữ liệu không thể phục hồi |
-| S2 | High / Cao | Chức năng quan trọng bị lỗi đáng kể; nhiều người dùng hoặc quy trình bị ảnh hưởng; workaround hạn chế hoặc tốn kém | Không thể thanh toán qua phương thức chính; không thể tạo đơn cho một nhóm khách hàng lớn |
-| S3 | Medium / Trung bình | Một phần chức năng hoạt động sai nhưng tác vụ chính còn có thể hoàn tất bằng cách khác; phạm vi hoặc hậu quả có giới hạn | Bộ lọc tìm kiếm sai trong một điều kiện; một trường phụ không lưu đúng nhưng có thể sửa bằng luồng khác |
-| S4 | Low / Thấp | Lỗi nhỏ về trình bày, nội dung hoặc trải nghiệm; không làm sai kết quả nghiệp vụ trọng yếu | Lệch khoảng cách giao diện; lỗi chính tả ở nội dung không quan trọng |
+| S1 | Critical | System or critical function unusable; major data, security, safety, or financial risk; no acceptable mitigation | Cross-tenant data leak; widespread incorrect money transfers; unrecoverable data loss |
+| S2 | High | Important function severely impaired; many users or processes affected; limited or costly workaround | Cannot pay via primary method; cannot create orders for a large customer segment |
+| S3 | Medium | Partial function misbehaves, but primary task can still complete via another path; limited scope or consequence | Search filter fails under one condition; secondary field fails to save but can be edited via another flow |
+| S4 | Low | Minor presentation, content, or UX issue; does not corrupt critical business outcomes | Minor UI spacing offset; typo in non-critical content |
 
-Đây là thang minh họa. Tổ chức cần điều chỉnh định nghĩa theo sản phẩm, mức rủi ro và yêu cầu tuân thủ. Không nên dùng ví dụ như một quy tắc tuyệt đối nếu hậu quả thực tế khác nhau theo bối cảnh.
+This is an illustrative scale. Organizations must adapt definitions to their product, risk appetite, and compliance requirements. Do not treat examples as rigid rules if real consequences vary by context.
 
-### 2.3. Xác định severity dựa trên hậu quả
+### 2.3. Determining Severity Based on Consequences
 
-Khi đánh giá, hãy lần lượt hỏi:
+When evaluating, ask in sequence:
 
-1. Hành vi mong đợi là gì và thực tế đã xảy ra điều gì?
-2. Chức năng hoặc quy trình nào bị ảnh hưởng?
-3. Dữ liệu có bị mất, sai, trùng hoặc lộ không?
-4. Người dùng nào và bao nhiêu người bị ảnh hưởng?
-5. Tác động có thể phục hồi hoặc đảo ngược không?
-6. Có rủi ro bảo mật, an toàn, tài chính hoặc tuân thủ không?
-7. Điều kiện nào kích hoạt lỗi và hậu quả có thể mở rộng không?
+1. What is the expected behavior and what actually happened?
+2. Which function or process is affected?
+3. Was data lost, corrupted, duplicated, or exposed?
+4. Which users and how many are affected?
+5. Is the impact recoverable or reversible?
+6. Are there security, safety, financial, or compliance risks?
+7. What conditions trigger the defect, and can the consequences expand?
 
-Không nên suy severity chỉ từ mức độ gây khó chịu của người báo lỗi. Cần xác minh tác động bằng dữ liệu, tái hiện, log, phản hồi hỗ trợ hoặc phân tích nghiệp vụ.
+Do not infer severity solely from the reporter's frustration. Verify impact using data, reproduction, logs, support feedback, or business analysis.
 
-### 2.4. Phân biệt phạm vi ảnh hưởng và mức hậu quả
+### 2.4. Separating Impact Scope from Consequence Magnitude
 
-Một lỗi ảnh hưởng ít người vẫn có thể nghiêm trọng nếu hậu quả với từng người rất lớn. Ví dụ, một lỗi chỉ ảnh hưởng người dùng có quyền truy cập dữ liệu tài chính nhưng làm lộ dữ liệu đó có thể là severity cao.
+A defect affecting few users can still be severe if the consequence per user is huge. For example, a defect affecting only users with financial data access that leaks that data can be high severity.
 
-Ngược lại, lỗi ảnh hưởng nhiều người nhưng chỉ làm lệch một chi tiết trang trí có thể có severity thấp hơn, dù priority có thể tăng do độ phủ lớn hoặc thời điểm xuất hiện.
+Conversely, a defect affecting many users that only shifts a decorative element may have lower severity, even if priority rises due to broad visibility or timing.
 
-Do đó, số người dùng bị ảnh hưởng là một yếu tố quan trọng nhưng không phải yếu tố duy nhất.
+Thus, affected user count is an important factor, but not the only one.
 
-### 2.5. Phân loại khi chưa đủ thông tin
+### 2.5. Classifying When Information Is Incomplete
 
-Nếu chưa xác định được hậu quả, không nên khẳng định mức severity thấp chỉ vì chưa có bằng chứng. Có thể ghi:
+If consequences are not yet determined, do not assume low severity simply for lack of evidence. Record:
 
-- Severity tạm thời.
-- Mức tác động đã quan sát.
-- Điều chưa biết.
-- Bằng chứng cần thu thập.
-- Người chịu trách nhiệm xác minh.
-- Thời điểm xem xét lại.
+- Provisional severity.
+- Observed impact so far.
+- Unknowns.
+- Evidence needed.
+- Person responsible for verification.
+- Re-evaluation timing.
 
-Với dấu hiệu liên quan bảo mật, dữ liệu hoặc an toàn, cần chuyển đúng kênh chuyên môn để đánh giá ngay theo quy trình tổ chức, kể cả khi phạm vi chưa rõ.
+For signs involving security, data, or safety, escalate immediately through the appropriate specialist channel per organizational policy, even if scope is unclear.
 
-## 3. Xây dựng thang priority phù hợp với quy trình
+## 3. Building a Priority Scale Fit for the Process
 
-### 3.1. Priority biểu thị thời điểm xử lý
+### 3.1. Priority Indicates Handling Timing
 
-Priority thường được dùng để sắp xếp backlog hoặc xác định yêu cầu phải sửa trước một mốc. Một thang bốn mức có thể được định nghĩa như sau:
+Priority is commonly used to order the backlog or specify fixes required before a milestone. A four-level scale can be defined as follows:
 
-| Mức | Tên minh họa | Hướng xử lý |
+| Level | Illustrative Name | Handling Guidance |
 |---|---|---|
-| P1 | Urgent / Khẩn cấp | Hành động ngay; có thể cần dừng phát hành, giảm thiểu sự cố hoặc triển khai hotfix theo quy trình |
-| P2 | High / Cao | Xử lý trong chu kỳ hoặc bản phát hành gần nhất; cần kế hoạch và chủ sở hữu rõ |
-| P3 | Normal / Bình thường | Đưa vào kế hoạch backlog theo năng lực và giá trị |
-| P4 | Low / Thấp | Có thể xử lý khi phù hợp hoặc gộp với cải tiến liên quan |
+| P1 | Urgent | Act immediately; may require halting release, mitigating incident, or deploying a hotfix per process |
+| P2 | High | Address in the current cycle or nearest release; needs clear plan and owner |
+| P3 | Normal | Schedule in the backlog according to capacity and value |
+| P4 | Low | Handle when convenient or bundle with related improvements |
 
-Mốc thời gian cụ thể cần được quy định bởi tổ chức. Ví dụ “P1 trong vòng 4 giờ” chỉ có ý nghĩa nếu có SLA, người trực và quy trình đáp ứng tương ứng. Không nên gán thời hạn tùy ý cho nhãn priority.
+Specific timeframes must be defined by the organization. For instance, "P1 within 4 hours" is meaningful only if backed by matching SLAs, on-call coverage, and response workflows. Do not attach arbitrary deadlines to priority labels.
 
-### 3.2. Các yếu tố quyết định priority
+### 3.2. Factors Determining Priority
 
-**Tác động hiện tại:** lỗi đã xảy ra ở production hay chỉ được phát hiện trong môi trường test? Có bao nhiêu giao dịch hoặc người dùng đang chịu ảnh hưởng?
+**Current impact:** is the defect occurring in production or only detected in test environments? How many transactions or users are impacted right now?
 
-**Tính khẩn cấp:** có mốc phát hành, thời hạn hợp đồng, chiến dịch hoặc hoạt động nghiệp vụ sắp diễn ra không?
+**Urgency:** is there an upcoming release milestone, contract deadline, campaign, or business event?
 
-**Workaround:** người dùng có cách thay thế an toàn, dễ hiểu và có thể mở rộng không? Workaround có tạo thêm rủi ro hoặc chi phí vận hành không?
+**Workaround:** do users have a safe, clear, and scalable alternative? Does the workaround add risk or operational cost?
 
-**Phạm vi và tốc độ lan rộng:** lỗi chỉ ảnh hưởng một tài khoản hay toàn bộ khách hàng? Tác động có tăng theo thời gian không?
+**Scope and spread rate:** does it affect one account or all customers? Is the impact escalating over time?
 
-**Phụ thuộc:** lỗi có chặn nhóm khác, pipeline, migration hoặc release train không?
+**Dependencies:** does the defect block other teams, pipelines, migrations, or the release train?
 
-**Chi phí trì hoãn:** nếu không sửa ngay, có thể phát sinh mất dữ liệu, giao dịch sai, vi phạm cam kết hoặc chi phí hỗ trợ lớn hơn không?
+**Cost of delay:** if not fixed immediately, could it cause data loss, wrong transactions, SLA breaches, or higher support costs?
 
-**Khả năng sửa và rủi ro hồi quy:** một bản sửa vội có thể gây hại hơn nếu chưa đủ kiểm chứng. Priority cao có thể yêu cầu hành động giảm thiểu trước, rồi sửa triệt để sau.
+**Fixability and regression risk:** a rushed fix may cause more harm if under-verified. High priority may require mitigation first, followed by a thorough fix later.
 
-### 3.3. Priority không chỉ là “khách hàng đang phàn nàn”
+### 3.3. Priority Is Not Just "Customers Are Complaining"
 
-Phản hồi khách hàng là tín hiệu quan trọng, nhưng cần đặt trong bối cảnh:
+Customer feedback is a vital signal, but it must be placed in context:
 
-- Mức độ ảnh hưởng thực tế.
-- Số lượng khách hàng gặp vấn đề.
-- Phân khúc hoặc quy trình bị tác động.
-- Có giải pháp thay thế không.
-- Cam kết dịch vụ hoặc hợp đồng.
-- Khả năng tái hiện và bằng chứng.
-- Rủi ro nếu chờ đến release kế tiếp.
+- Actual severity of impact.
+- Number of customers experiencing the issue.
+- Affected segment or workflow.
+- Availability of an alternative.
+- Service or contract commitments.
+- Reproducibility and evidence.
+- Risk of waiting until the next release.
 
-Một lỗi được nhiều người báo có thể cần priority cao vì phạm vi lớn. Tuy nhiên, một lỗi bảo mật chưa có báo cáo khách hàng vẫn có thể cần xử lý khẩn cấp do hậu quả tiềm tàng.
+An issue reported by many users may need high priority due to wide scope. However, a security vulnerability with zero customer reports may still demand urgent handling due to potential consequences.
 
-### 3.4. Priority có thể thay đổi theo thời gian
+### 3.4. Priority Can Change Over Time
 
-Một lỗi có thể chuyển từ P3 sang P1 nếu:
+A defect may escalate from P3 to P1 if:
 
-- Một tính năng được bật rộng hơn.
-- Lỗi xuất hiện trong production.
-- Workaround không còn khả thi.
-- Sự kiện hoặc mốc cam kết sắp đến.
-- Phạm vi ảnh hưởng tăng.
-- Một phát hiện mới cho thấy có rủi ro dữ liệu hoặc bảo mật.
-- Một bản phát hành sắp tới phụ thuộc vào phần đang lỗi.
+- A feature is rolled out more broadly.
+- The defect appears in production.
+- A workaround ceases to be viable.
+- An event or commitment deadline approaches.
+- Impact scope expands.
+- New findings reveal data or security risks.
+- An upcoming release depends on the broken area.
 
-Ngược lại, priority có thể giảm nếu lỗi đã được giảm thiểu, tính năng bị tắt, mốc phát hành thay đổi hoặc một phương án thay thế an toàn được xác nhận. Lịch sử quyết định cần được giữ để giải thích vì sao priority thay đổi.
+Conversely, priority may drop if the defect is mitigated, the feature is turned off, the release date shifts, or a safe alternative is confirmed. Decision history must be preserved to explain why priority changed.
 
-## 4. Ma trận severity và priority
+## 4. The Severity and Priority Matrix
 
-### 4.1. Hai chiều đánh giá độc lập
+### 4.1. Two Independent Evaluation Dimensions
 
-Ma trận giúp thảo luận hai thuộc tính cùng lúc mà không đồng nhất chúng. Một cách nhìn đơn giản:
+A matrix helps teams discuss both attributes together without conflating them. A simple view:
 
-| Severity  Priority | P1 Khẩn cấp | P2 Cao | P3 Bình thường | P4 Thấp |
+| Severity \ Priority | P1 Urgent | P2 High | P3 Normal | P4 Low |
 |---|---|---|---|---|
-| S1 Critical | Có thể chặn phát hành hoặc cần xử lý sự cố ngay | Có thể dùng khi đã giảm thiểu và có kế hoạch kiểm soát | Chỉ khi có căn cứ đặc biệt và người có thẩm quyền chấp nhận | Hiếm; cần xem lại phân loại |
-| S2 High | Nếu tác động hiện tại hoặc mốc gần | Thường cần xử lý sớm | Có thể chấp nhận khi workaround và kế hoạch rõ | Cần giải thích vì sao trì hoãn |
-| S3 Medium | Có thể xảy ra khi độ phủ hoặc thời điểm rất quan trọng | Có thể cần trước một mốc cụ thể | Phổ biến trong backlog | Có thể để sau nếu tác động thấp |
-| S4 Low | Có thể nếu lỗi nhỏ nhưng ảnh hưởng chiến dịch hoặc cam kết gần | Có thể khi sửa nhanh và cần trước phát hành | Thường phù hợp | Thường phù hợp |
+| S1 Critical | May block release or require immediate incident response | Usable when mitigated with an active control plan | Only with special justification and authorized sign-off | Rare; review classification |
+| S2 High | If active impact or imminent milestone | Typically requires prompt handling | Acceptable with clear workaround and plan | Needs explanation for deferral |
+| S3 Medium | Possible when visibility or timing is critical | May be needed before a specific milestone | Common in backlog | Can wait if impact is low |
+| S4 Low | Possible if minor defect impacts an imminent campaign or commitment | Possible for quick fixes needed before release | Typically appropriate | Typically appropriate |
 
-Ma trận này không tự động gán priority từ severity. Nó nêu các tổ hợp có thể xảy ra và những câu hỏi cần giải thích. Mọi ngoại lệ, đặc biệt S1 với P3/P4, cần có lý do, biện pháp giảm thiểu và người chấp nhận rủi ro.
+This matrix does not automatically derive priority from severity. It highlights plausible combinations and the questions that require justification. Any exception—especially S1 with P3/P4—requires documented rationale, mitigations, and risk acceptance.
 
-### 4.2. Ví dụ S1 nhưng priority không phải P1
+### 4.2. Example of S1 with Non-P1 Priority
 
-Giả sử một lỗi nghiêm trọng được phát hiện trong một công cụ nội bộ chưa được triển khai cho người dùng. Lỗi có thể làm sai lệch dữ liệu nếu một thao tác đặc biệt xảy ra, nên severity được đánh giá cao. Tuy nhiên:
+Suppose a critical defect is discovered in an internal tool not yet rolled out to users. It could corrupt data under a specific operation, so severity is rated high. However:
 
-- Tính năng đang bị tắt bằng feature flag.
-- Không có dữ liệu thật đi qua luồng đó.
-- Có biện pháp ngăn kích hoạt.
-- Không có release nào sử dụng tính năng trong vài tháng.
-- Chủ sở hữu sản phẩm và kỹ thuật đã thống nhất kế hoạch sửa trước khi bật tính năng.
+- The feature is disabled behind a feature flag.
+- No real data passes through that path.
+- Controls prevent accidental activation.
+- No release uses the feature for several months.
+- Product and engineering owners agreed on a plan to fix it before enabling the feature.
 
-Trong bối cảnh đó, priority có thể thấp hơn mức khẩn cấp ngay lập tức, nhưng cần ghi rõ điều kiện không được bật tính năng khi chưa sửa. Nếu điều kiện thay đổi, priority phải được đánh giá lại.
+In this context, priority may be lower than immediate emergency, provided the condition not to enable the feature unfixed is documented. If conditions change, priority must be reassessed.
 
-### 4.3. Ví dụ S4 nhưng priority cao
+### 4.3. Example of S4 with High Priority
 
-Một lỗi chính tả nhỏ xuất hiện trên trang đăng ký công khai ngay trước chiến dịch tuyển sinh lớn. Lỗi không làm sai chức năng nên severity thấp. Tuy nhiên, trang là điểm tiếp xúc chính, nội dung đã được phê duyệt và chiến dịch sắp bắt đầu. Sửa lỗi có thể cần priority cao vì thời điểm và uy tín.
+A minor typo appears on the public registration page right before a major enrollment campaign. It breaks no functionality, so severity is low. However, the page is a primary touchpoint, copy was already approved, and the campaign is about to launch. Fixing it may warrant high priority due to timing and reputation.
 
-Điều này không có nghĩa mọi lỗi giao diện trước release đều phải P1. Cần đánh giá độ phủ, mức độ nhìn thấy, cam kết nội dung và chi phí trì hoãn.
+This does not mean every pre-release UI bug must be P1. Evaluate coverage, visibility, content commitments, and cost of delay.
 
-### 4.4. Ma trận không thay thế phán đoán
+### 4.4. The Matrix Does Not Replace Judgment
 
-Không nên tạo quy tắc cứng như “S1 luôn P1” hoặc “S4 luôn P4” nếu sản phẩm có nhiều bối cảnh. Ma trận là công cụ để làm rõ lý do. Các yêu cầu pháp lý, bảo mật, an toàn hoặc chính sách bắt buộc có thể áp đặt thời hạn xử lý độc lập với ma trận thông thường.
+Do not enforce rigid rules like "S1 is always P1" or "S4 is always P4" when the product operates across varied contexts. The matrix is a tool to clarify reasoning. Legal, security, safety, or mandatory policy requirements may impose fix deadlines independent of the normal matrix.
 
-## 5. Thu thập bằng chứng trước khi phân loại
+## 5. Gathering Evidence Before Classification
 
-### 5.1. Mô tả lỗi có thể tái hiện
+### 5.1. Reproducible Defect Description
 
-Một báo cáo lỗi hữu ích cần có:
+A useful defect report needs:
 
-- Tiêu đề mô tả triệu chứng.
-- Phiên bản, build và môi trường.
-- Tiền điều kiện và dữ liệu.
-- Các bước tái hiện.
-- Kết quả mong đợi.
-- Kết quả thực tế.
-- Tần suất tái hiện.
-- Phạm vi người dùng hoặc dữ liệu bị ảnh hưởng.
-- Ảnh, video, request, response, log hoặc trace phù hợp.
-- Workaround đã thử và hiệu quả.
-- Thời điểm phát hiện và lần cuối xác nhận.
+- Symptom-describing title.
+- Version, build, and environment.
+- Preconditions and data.
+- Reproduction steps.
+- Expected result.
+- Actual result.
+- Reproduction frequency.
+- Scope of affected users or data.
+- Relevant screenshots, videos, requests, responses, logs, or traces.
+- Attempted workarounds and their effectiveness.
+- Detection timestamp and last confirmed time.
 
-Báo cáo cần tách quan sát khỏi giả thuyết. “API trả 500 ở bước xác nhận thanh toán” là quan sát; “database bị lỗi” là giả thuyết nếu chưa có bằng chứng.
+The report must separate observation from hypothesis. "API returns 500 on payment confirmation" is an observation; "database is failing" is a hypothesis until backed by evidence.
 
-### 5.2. Đánh giá phạm vi ảnh hưởng
+### 5.2. Assessing Impact Scope
 
-Cần xác định:
+Determine:
 
-- Một người dùng, một tenant hay nhiều tenant?
-- Một trình duyệt, thiết bị hoặc cấu hình hay mọi nền tảng?
-- Một giao dịch hay một loại giao dịch?
-- Một phiên bản hay nhiều phiên bản đang được sử dụng?
-- Có dữ liệu đã bị sai hoặc chỉ hành động mới bị chặn?
-- Có thể xác định các bản ghi đã bị ảnh hưởng không?
+- One user, one tenant, or multiple tenants?
+- One browser, device, or configuration, or all platforms?
+- One transaction or an entire transaction type?
+- One version or multiple active versions?
+- Is data already corrupted, or are only new actions blocked?
+- Can affected records be identified?
 
-Nếu chưa biết phạm vi, ghi rõ “chưa xác định” và tạo hành động điều tra. Không mặc định phạm vi nhỏ chỉ vì mới nhận được một báo cáo.
+If scope is unknown, state "undetermined" and create an investigation action. Do not assume small scope just because only one report arrived.
 
-### 5.3. Xác minh tần suất và điều kiện kích hoạt
+### 5.3. Verifying Frequency and Trigger Conditions
 
-Tần suất có thể ảnh hưởng priority và đánh giá rủi ro. Ghi:
+Frequency can influence priority and risk assessment. Record:
 
-- Luôn xảy ra hay chỉ đôi khi?
-- Có phụ thuộc dữ liệu, thời điểm, tải hoặc thứ tự thao tác không?
-- Có xảy ra trên môi trường production không?
-- Có thể tái hiện bằng test case ổn định không?
-- Có xuất hiện sau một thay đổi cụ thể không?
-- Tỷ lệ lỗi trên tổng số lần thực hiện là bao nhiêu nếu có dữ liệu?
+- Always happens or only intermittently?
+- Depends on data, timing, load, or operation sequence?
+- Occurs in production?
+- Reproducible via a stable test case?
+- Appeared after a specific change?
+- Error rate over total attempts, if data is available?
 
-Không dùng tần suất thấp để hạ severity nếu mỗi lần xảy ra gây hậu quả nghiêm trọng. Tần suất là một yếu tố của khả năng xảy ra, không xóa bỏ mức hậu quả.
+Never use low frequency to downgrade severity if each occurrence causes severe consequences. Frequency is a component of likelihood; it does not erase consequence magnitude.
 
-### 5.4. Đánh giá khả năng phục hồi và workaround
+### 5.4. Evaluating Recoverability and Workarounds
 
-Workaround chỉ làm giảm urgency khi thực sự khả thi:
+A workaround reduces urgency only when genuinely viable:
 
-- Người dùng có biết cách sử dụng không?
-- Có áp dụng được cho mọi trường hợp bị ảnh hưởng không?
-- Có cần hỗ trợ thủ công hoặc quyền đặc biệt không?
-- Có làm tăng nguy cơ sai dữ liệu hoặc gian lận không?
-- Có tạo chi phí đáng kể hoặc vi phạm chính sách không?
-- Có thể duy trì đến khi bản sửa sẵn sàng không?
+- Do users know how to apply it?
+- Does it work for all affected cases?
+- Does it require manual support or special privileges?
+- Does it increase the risk of bad data or fraud?
+- Does it incur significant cost or violate policy?
+- Can it be sustained until the fix is ready?
 
-Ví dụ, hướng dẫn người dùng thử lại có thể là workaround an toàn cho lỗi tải tạm thời. Yêu cầu nhân viên nhập tay số tiền hoàn hoặc chia sẻ dữ liệu qua email không an toàn không phải workaround chấp nhận được.
+For example, instructing users to retry may be a safe workaround for a transient load failure. Asking staff to manually enter refund amounts or share data via unencrypted email is not an acceptable workaround.
 
-## 6. Quy trình triage lỗi
+## 6. Defect Triage Process
 
-### 6.1. Triage là gì?
+### 6.1. What Is Triage?
 
-Triage là hoạt động xem xét, phân loại và quyết định cách xử lý các lỗi mới hoặc lỗi đang tồn đọng. Triage cần thống nhất:
+Triage is the activity of reviewing, classifying, and deciding how to handle new or outstanding defects. Triage must align on:
 
-- Lỗi có hợp lệ và có thể tái hiện không?
-- Mức severity là gì?
-- Priority hiện tại là gì?
-- Có cần giảm thiểu hoặc hành động sự cố ngay không?
-- Ai chịu trách nhiệm xử lý?
-- Khi nào cần sửa hoặc xem xét lại?
-- Cần kiểm thử xác nhận và hồi quy nào?
+- Is the defect valid and reproducible?
+- What is the severity?
+- What is the current priority?
+- Are immediate mitigation or incident actions required?
+- Who is responsible for handling it?
+- When must it be fixed or re-reviewed?
+- What confirmation and regression tests are needed?
 
-Triage không chỉ là chọn nhãn trong công cụ quản lý lỗi. Đó là quyết định dựa trên bằng chứng, rủi ro và kế hoạch.
+Triage is more than picking labels in an issue tracker. It is a decision grounded in evidence, risk, and planning.
 
-### 6.2. Quy trình triage gợi ý
+### 6.2. Suggested Triage Flow
 
-1. **Tiếp nhận:** kiểm tra thông tin tối thiểu và loại trùng.
-2. **Xác minh:** tái hiện hoặc xác định bằng chứng đủ tin cậy.
-3. **Đánh giá tác động:** chức năng, dữ liệu, người dùng, bảo mật và nghiệp vụ.
-4. **Gán severity:** theo thang định nghĩa của nhóm.
-5. **Đánh giá urgency:** thời điểm, phạm vi hiện tại, workaround, mốc phát hành và phụ thuộc.
-6. **Gán priority:** người có thẩm quyền xác định thứ tự xử lý.
-7. **Phân công:** owner, thời hạn và hành động tiếp theo.
-8. **Theo dõi:** cập nhật khi có bằng chứng hoặc bối cảnh mới.
-9. **Đóng:** xác nhận bản sửa, hồi quy và bằng chứng giải quyết.
+1. **Intake:** check minimum required info and deduplicate.
+2. **Verification:** reproduce or confirm credible evidence.
+3. **Impact assessment:** functionality, data, users, security, and business.
+4. **Assign severity:** per team-defined scale.
+5. **Assess urgency:** timing, current scope, workaround, release milestones, and dependencies.
+6. **Assign priority:** authorized role sets handling order.
+7. **Assignment:** owner, deadline, and next action.
+8. **Follow-up:** update when new evidence or context arrives.
+9. **Closure:** confirm fix, regression, and resolution evidence.
 
-### 6.3. Ai tham gia và ai quyết định?
+### 6.3. Who Participates and Who Decides?
 
-Vai trò có thể khác nhau theo tổ chức, nhưng nên phân định:
+Roles vary by organization, but responsibilities should be defined:
 
-| Vai trò | Đóng góp chính |
+| Role | Primary Contribution |
 |---|---|
-| Tester / QA | Tái hiện, mô tả tác động, bằng chứng, severity đề xuất và phạm vi kiểm thử |
-| Developer | Phân tích nguyên nhân, phạm vi kỹ thuật, phương án sửa và rủi ro hồi quy |
-| Product Owner / Business | Xác định tác động nghiệp vụ, khách hàng, workaround và giá trị ưu tiên |
-| Support / Operations | Cung cấp dữ liệu production, tần suất, người dùng ảnh hưởng và biện pháp giảm thiểu |
-| Security / Privacy | Đánh giá rủi ro bảo mật, quyền riêng tư và quy trình xử lý chuyên biệt |
-| Release owner / Manager | Điều phối mốc phát hành, nguồn lực và quyết định promotion theo thẩm quyền |
+| Tester / QA | Reproduction, impact description, evidence, proposed severity, and test scope |
+| Developer | Root cause analysis, technical scope, fix options, and regression risk |
+| Product Owner / Business | Business impact, customer impact, workarounds, and priority value |
+| Support / Operations | Production data, frequency, affected users, and mitigations |
+| Security / Privacy | Security/privacy risk assessment and specialized handling workflows |
+| Release owner / Manager | Release milestones, resources, and promotion decisions per authority |
 
-Không nhất thiết mọi vai trò tham dự mọi buổi triage. Lỗi bảo mật cần đúng kênh bảo mật; lỗi nội dung nhỏ có thể được xử lý trong backlog thông thường. Người có quyền quyết định priority cần được xác định trước.
+Not every role needs to attend every triage meeting. Security defects go through security channels; minor copy bugs can go through normal backlog grooming. Priority decision makers must be established upfront.
 
-### 6.4. Triage khẩn cấp và triage định kỳ
+### 6.4. Emergency Triage vs. Regular Triage
 
-- **Triage khẩn cấp:** dành cho lỗi đang gây tác động nghiêm trọng, rủi ro bảo mật, mất dữ liệu hoặc gián đoạn dịch vụ. Cần kích hoạt quy trình incident/escalation phù hợp, không đợi cuộc họp backlog tiếp theo.
-- **Triage định kỳ:** xem xét lỗi mới, backlog, priority thay đổi và kế hoạch release.
-- **Triage theo release:** xác nhận lỗi nào chặn phát hành, lỗi nào có thể chấp nhận kèm biện pháp và người phê duyệt.
+- **Emergency triage:** for defects causing severe active impact, security risks, data loss, or service outages. Trigger the incident/escalation process immediately rather than waiting for the next backlog meeting.
+- **Regular triage:** reviews new defects, backlog, priority shifts, and release plans.
+- **Release triage:** confirms which defects block release and which can be accepted with mitigations and approvers.
 
-Thời gian phản hồi và kênh escalation cần được quy định theo tổ chức và mức độ dịch vụ.
+Response times and escalation channels should be defined by organizational and service-level standards.
 
-## 7. Severity và priority trong bối cảnh khác nhau
+## 7. Severity and Priority in Different Contexts
 
-### 7.1. Lỗi trong môi trường phát triển hoặc kiểm thử
+### 7.1. Defects in Development or Test Environments
 
-Một lỗi được phát hiện trong môi trường test chưa chắc có priority thấp. Nếu nó cho thấy lỗ hổng nghiêm trọng có thể xuất hiện ở production, cần xử lý sớm trước khi triển khai.
+A defect found in a test environment does not automatically have low priority. If it indicates a serious flaw that could reach production, address it promptly before deployment.
 
-Ngược lại, một lỗi chỉ xảy ra do dữ liệu seed sai trong môi trường test có thể không phải defect của sản phẩm. Cần phân biệt lỗi test, lỗi môi trường và lỗi ứng dụng trước khi gán severity.
+Conversely, a failure caused only by bad seed data in a test environment may not be a product defect. Distinguish test defects, environment issues, and application defects before assigning severity.
 
-### 7.2. Lỗi đang ảnh hưởng production
+### 7.2. Defects Affecting Production
 
-Khi lỗi đã ảnh hưởng production, priority thường tăng do tác động hiện tại và chi phí trì hoãn. Tuy nhiên, severity vẫn phải mô tả hậu quả của lỗi; priority quyết định hành động như giảm thiểu, hotfix, rollback hoặc sửa trong release kế tiếp.
+When a defect already affects production, priority usually increases due to ongoing impact and cost of delay. However, severity must still describe the defect's consequences; priority governs actions like mitigation, hotfix, rollback, or fixing in the next release.
 
-Nếu lỗi gây gián đoạn dịch vụ, cần xử lý theo incident management. Không chờ hoàn tất mọi phân tích nguyên nhân gốc mới thực hiện biện pháp giảm thiểu an toàn.
+If the defect causes a service disruption, handle it under incident management. Do not wait for complete root cause analysis before executing safe mitigations.
 
-### 7.3. Lỗi bảo mật và quyền riêng tư
+### 7.3. Security and Privacy Defects
 
-Lỗi liên quan đến xác thực, phân quyền, rò rỉ dữ liệu hoặc lỗ hổng có thể cần quy trình phân loại riêng. Không nên đưa chi tiết nhạy cảm vào ticket công khai. Cần:
+Defects involving authentication, authorization, data leaks, or vulnerabilities may require a dedicated triage process. Do not place sensitive details in public tickets. You must:
 
-- Chuyển đến kênh security/privacy được phê duyệt.
-- Bảo vệ bằng chứng và giới hạn người truy cập.
-- Xác định phạm vi dữ liệu hoặc tài khoản có thể bị ảnh hưởng.
-- Đánh giá nghĩa vụ thông báo hoặc xử lý theo chính sách.
-- Thực hiện giảm thiểu và theo dõi theo người chịu trách nhiệm.
+- Route to approved security/privacy channels.
+- Protect evidence and restrict access.
+- Determine the scope of potentially affected data or accounts.
+- Assess notification or remediation obligations under policy.
+- Execute mitigations and track under an accountable owner.
 
-Severity và priority cần tuân theo chính sách chuyên môn; không hạ mức chỉ vì chưa có khiếu nại hoặc chưa xác nhận khai thác.
+Severity and priority must follow specialist policies; do not downgrade merely because no complaints arrived or exploitation is unconfirmed.
 
-### 7.4. Lỗi nội dung và trải nghiệm
+### 7.4. Content and User Experience Defects
 
-Lỗi nội dung, giao diện hoặc khả năng truy cập có thể có severity khác nhau theo tác động. Một lỗi chính tả ở trang phụ có thể thấp; nhãn sai trên nút thanh toán hoặc thông báo lỗi khiến người dùng không thể hoàn thành tác vụ có thể cao hơn.
+Content, UI, or accessibility defects can vary in severity depending on impact. A typo on a secondary page may be low; a mislabeled checkout button or error message preventing task completion can be higher.
 
-Priority phụ thuộc vào độ phủ, thời điểm, khả năng thay thế và mức độ quan trọng của hành trình. Không nên coi tất cả lỗi giao diện là cosmetic.
+Priority depends on reach, timing, alternatives, and journey criticality. Never dismiss all UI defects as cosmetic.
 
-### 7.5. Lỗi hiếm gặp nhưng hậu quả lớn
+### 7.5. Rare Defects with Major Consequences
 
-Một lỗi chỉ xuất hiện trong điều kiện hiếm vẫn có thể có severity cao. Ví dụ, lỗi xử lý số tiền rất lớn hoặc một chuỗi retry đặc biệt gây ghi nhận giao dịch trùng. Cần đánh giá khả năng kích hoạt, điều kiện bảo vệ, hậu quả và khả năng phát hiện.
+A defect occurring only under rare conditions can still have high severity. For example, mishandling very large amounts or a specific retry sequence creating duplicate transactions. Assess trigger likelihood, safeguards, consequences, and detectability.
 
-Priority có thể phụ thuộc vào việc điều kiện đó có thể xảy ra trong release hiện tại hay không, nhưng rủi ro phải được ghi lại và có điều kiện tái đánh giá.
+Priority may depend on whether the trigger can occur in the current release, but the risk must be documented with re-evaluation criteria.
 
-## 8. Ví dụ thực tế phân biệt severity và priority
+## 8. Practical Examples Distinguishing Severity and Priority
 
-### 8.1. Ví dụ 1: Không thể thanh toán bằng phương thức chính
+### 8.1. Example 1: Unable to Pay via Primary Method
 
-**Quan sát:** khách hàng không thể hoàn tất thanh toán bằng thẻ; các đơn đã tạo vẫn ở trạng thái chờ.
+**Observation:** customers cannot complete card payments; created orders stay pending.
 
-- Severity đề xuất: S2 hoặc S1 tùy mức độ ảnh hưởng, phạm vi và khả năng sử dụng phương thức khác.
-- Priority đề xuất: P1 nếu đang ảnh hưởng nhiều khách hàng và không có workaround khả thi.
-- Bằng chứng cần có: tỷ lệ lỗi, số giao dịch, provider response, thời điểm bắt đầu và phương thức thanh toán thay thế.
-- Hành động: kích hoạt quy trình incident nếu đang ảnh hưởng production, cân nhắc chuyển traffic hoặc tắt phương thức lỗi theo quy trình an toàn.
+- Proposed severity: S2 or S1 depending on impact level, scope, and availability of alternative methods.
+- Proposed priority: P1 if affecting many customers right now with no viable workaround.
+- Required evidence: error rate, transaction volume, provider responses, start time, and fallback payment methods.
+- Action: trigger incident process if affecting production, consider routing traffic or safely disabling the broken method.
 
-Severity không thể xác định chỉ từ một ảnh chụp lỗi; cần dữ liệu về giao dịch và phạm vi.
+Severity cannot be determined from a single error screenshot; transaction and scope data are needed.
 
-### 8.2. Ví dụ 2: Lỗi chính tả trên trang giới thiệu
+### 8.2. Example 2: Typo on About Page
 
-**Quan sát:** một từ trên trang giới thiệu bị sai chính tả, không ảnh hưởng chức năng.
+**Observation:** one word on the About page is misspelled, with no functional impact.
 
-- Severity đề xuất: S4.
-- Priority đề xuất: P4 trong điều kiện bình thường.
-- Có thể tăng priority nếu trang chuẩn bị xuất hiện trong chiến dịch hoặc tài liệu đã được phê duyệt phải phát hành đúng hạn.
-- Bằng chứng: URL, ảnh chụp, nội dung đúng đã được xác nhận.
+- Proposed severity: S4.
+- Proposed priority: P4 under normal conditions.
+- Priority may rise if the page is about to feature in a campaign or approved content must ship on time.
+- Evidence: URL, screenshot, confirmed correct copy.
 
-Severity vẫn thấp dù priority có thể tăng do thời điểm.
+Severity remains low even if priority rises due to timing.
 
-### 8.3. Ví dụ 3: Lộ dữ liệu giữa hai tenant
+### 8.3. Example 3: Cross-Tenant Data Exposure
 
-**Quan sát:** người dùng tenant A có thể đọc hồ sơ của tenant B bằng cách thay ID trong request.
+**Observation:** a user in tenant A can read tenant B's profile by changing the ID in the request.
 
-- Severity đề xuất: S1 do vi phạm ranh giới dữ liệu và quyền truy cập.
-- Priority đề xuất: P1, cần chuyển quy trình bảo mật ngay.
-- Bằng chứng: request/response đã được bảo vệ, tài khoản thử, phạm vi tenant và log liên quan.
-- Hành động: giảm thiểu truy cập, xác định phạm vi ảnh hưởng, xử lý theo quy trình security/privacy.
+- Proposed severity: S1 due to violation of data boundaries and access controls.
+- Proposed priority: P1, requiring immediate escalation to the security workflow.
+- Evidence: protected request/response, test accounts, tenant scope, and relevant logs.
+- Action: restrict access, scope impact, and handle via security/privacy process.
 
-Không cần đợi xác nhận có bao nhiêu người đã xem dữ liệu mới bắt đầu giảm thiểu rủi ro.
+Do not wait to confirm how many people viewed the data before mitigating the risk.
 
-### 8.4. Ví dụ 4: Báo cáo sai định dạng ở một locale ít dùng
+### 8.4. Example 4: Misformatted Report in an Uncommon Locale
 
-**Quan sát:** số tiền trong báo cáo dùng dấu phân cách không đúng locale đã chọn; giá trị lưu trữ không bị thay đổi.
+**Observation:** amounts in a report use the wrong separator for the selected locale; stored values are unaltered.
 
-- Severity đề xuất: S3 hoặc S2 tùy khả năng người dùng hiểu nhầm và ra quyết định sai.
-- Priority đề xuất: P2 nếu báo cáo được dùng cho kỳ đối soát sắp tới; P3 nếu có cách xuất dữ liệu chính xác và chưa đến kỳ.
-- Bằng chứng: locale, dữ liệu, ảnh hiển thị, giá trị nội bộ và quy tắc định dạng.
-- Hành động: xác định phạm vi locale và báo cáo bị ảnh hưởng, sửa formatter và kiểm tra hồi quy.
+- Proposed severity: S3 or S2 depending on risk of user misinterpretation and wrong decisions.
+- Proposed priority: P2 if the report is used for an upcoming reconciliation period; P3 if accurate export exists and the period is not imminent.
+- Evidence: locale, data, display screenshot, internal value, and formatting rules.
+- Action: scope affected locales and reports, fix formatter, and run regression.
 
-Nếu định dạng khiến số tiền bị diễn giải sai trong chứng từ tài chính, severity có thể cao hơn.
+If the formatting causes amounts to be misread on financial documents, severity may be higher.
 
-### 8.5. Ví dụ 5: Kiểm thử tự động không ổn định
+### 8.5. Example 5: Unstable Automated Test
 
-**Quan sát:** một test E2E thất bại ngẫu nhiên do timing nhưng chức năng sản phẩm chưa có bằng chứng lỗi.
+**Observation:** an E2E test fails intermittently due to timing, with no evidence of a product bug.
 
-- Severity: chưa gán cho sản phẩm nếu chưa xác nhận defect; có thể ghi loại vấn đề test/flaky.
-- Priority: có thể P2 nếu test nằm trong release gate và chặn pipeline thường xuyên; thấp hơn nếu là test không quan trọng và có phạm vi riêng.
-- Bằng chứng: lịch sử lần chạy, log, trace, điều kiện môi trường và tần suất.
-- Hành động: điều tra nguyên nhân test, cô lập khỏi gate theo quy trình nếu cần và giữ lịch sử thất bại.
+- Severity: do not assign product severity until a defect is confirmed; log as a test/flaky issue.
+- Priority: potentially P2 if the test sits in a release gate and frequently blocks the pipeline; lower if non-critical and isolated.
+- Evidence: run history, logs, traces, environment conditions, and frequency.
+- Action: investigate test cause, quarantine from gate per process if needed, and preserve failure history.
 
-Không nên gán severity sản phẩm chỉ vì test đỏ.
+Do not assign product severity simply because a test turns red.
 
-### 8.6. Bảng tổng hợp ví dụ
+### 8.6. Summary Table of Examples
 
-| Tình huống | Severity minh họa | Priority có thể có | Lý do priority |
+| Scenario | Illustrative Severity | Possible Priority | Priority Rationale |
 |---|---|---|---|
-| Lộ dữ liệu giữa tenant | S1 | P1 | Rủi ro bảo mật và dữ liệu cần xử lý ngay |
-| Thanh toán chính bị gián đoạn | S1/S2 | P1 | Tác động đang xảy ra và ảnh hưởng doanh thu |
-| Sai chính tả trang giới thiệu | S4 | P4 hoặc P2 | Phụ thuộc thời điểm chiến dịch |
-| Báo cáo sai định dạng locale | S2/S3 | P2/P3 | Phụ thuộc kỳ đối soát và nguy cơ diễn giải sai |
-| Flaky test chặn pipeline | Chưa xác định severity sản phẩm | P2/P3 | Phụ thuộc mức độ chặn release và tần suất |
-| Lỗi hiếm trong luồng phục hồi dữ liệu | S1/S2 | P2 hoặc P1 | Phụ thuộc khả năng kích hoạt và biện pháp giảm thiểu |
+| Cross-tenant data leak | S1 | P1 | Security and data risk requiring immediate action |
+| Primary payment disrupted | S1/S2 | P1 | Ongoing impact affecting revenue |
+| Typo on About page | S4 | P4 or P2 | Depends on campaign timing |
+| Report locale formatting error | S2/S3 | P2/P3 | Depends on reconciliation cycle and misinterpretation risk |
+| Flaky test blocking pipeline | Product severity undetermined | P2/P3 | Depends on release blocking and frequency |
+| Rare bug in data recovery flow | S1/S2 | P2 or P1 | Depends on trigger likelihood and mitigations |
 
-Các mức trong bảng chỉ là ví dụ. Cần dùng thang đã được tổ chức phê duyệt và bằng chứng của sản phẩm.
+Table levels are illustrative. Always apply organization-approved scales and product evidence.
 
-## 9. Ghi nhận severity và priority trong hệ thống quản lý lỗi
+## 9. Recording Severity and Priority in Defect Tracking Systems
 
-### 9.1. Các trường nên có
+### 9.1. Recommended Fields
 
-Một defect record nên lưu:
+A defect record should capture:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Defect ID | Định danh lỗi |
-| Summary | Mô tả ngắn triệu chứng |
-| Environment / Build | Điều kiện phát hiện |
-| Reproduction steps | Các bước tái hiện |
-| Expected / Actual | Kết quả mong đợi và thực tế |
-| Evidence | Log, trace, ảnh, request hoặc dữ liệu |
-| Impact scope | Người dùng, tenant, chức năng và dữ liệu bị ảnh hưởng |
-| Severity | Mức hậu quả theo thang đã thống nhất |
-| Priority | Thứ tự xử lý hiện tại |
-| Workaround | Biện pháp tạm thời và giới hạn |
-| Owner | Người hoặc nhóm chịu trách nhiệm |
-| Target release / Due date | Mốc dự kiến xử lý |
-| Status | Trạng thái vòng đời lỗi |
-| Decision rationale | Lý do gán hoặc thay đổi mức |
-| Review trigger | Điều kiện cần đánh giá lại |
+| Defect ID | Defect identifier |
+| Summary | Brief symptom description |
+| Environment / Build | Detection conditions |
+| Reproduction steps | Steps to reproduce |
+| Expected / Actual | Expected and actual results |
+| Evidence | Logs, traces, screenshots, requests, or data |
+| Impact scope | Affected users, tenants, functions, and data |
+| Severity | Consequence level per agreed scale |
+| Priority | Current handling order |
+| Workaround | Temporary measure and limitations |
+| Owner | Accountable person or team |
+| Target release / Due date | Planned resolution milestone |
+| Status | Defect lifecycle state |
+| Decision rationale | Reason for assigning or changing ratings |
+| Review trigger | Condition requiring re-evaluation |
 
-Không phải công cụ nào cũng có trường severity và priority riêng. Nếu hệ thống dùng một field, cần có quy ước bổ sung để không làm mất sự khác biệt giữa tác động và urgency.
+Not every tool provides separate severity and priority fields. If a system uses one field, establish conventions so the distinction between impact and urgency is not lost.
 
-### 9.2. Ghi lý do phân loại
+### 9.2. Documenting Classification Rationale
 
-Không chỉ điền S2/P1. Thêm một câu giải thích:
+Do not enter only S2/P1. Add a sentence explaining why:
 
-> Severity S2 vì luồng thanh toán thẻ bị chặn với một nhóm giao dịch; dữ liệu đơn vẫn được giữ và phương thức chuyển khoản còn hoạt động. Priority P1 vì lỗi đang ảnh hưởng production trong giờ cao điểm và không có workaround phù hợp cho khách dùng thẻ.
+> Severity S2 because card checkout is blocked for a subset of transactions; order data is preserved and bank transfer still works. Priority P1 because the bug is impacting production during peak hours with no suitable workaround for card users.
 
-Lý do giúp người khác hiểu quyết định và đánh giá lại khi có thông tin mới.
+Rationale helps others understand the decision and reassess when new information arrives.
 
-### 9.3. Lưu lịch sử thay đổi
+### 9.3. Preserving Change History
 
-Khi severity hoặc priority thay đổi, ghi:
+When severity or priority changes, record:
 
-- Giá trị cũ và mới.
-- Thời điểm.
-- Người thay đổi.
-- Bằng chứng hoặc bối cảnh mới.
-- Lý do thay đổi.
-- Hành động tiếp theo.
+- Old and new values.
+- Timestamp.
+- Who made the change.
+- New evidence or context.
+- Reason for change.
+- Next action.
 
-Không ghi đè lịch sử khiến nhóm không thể giải thích vì sao lỗi từng bị xem là thấp rồi trở thành khẩn cấp, hoặc vì sao một lỗi được hạ priority sau khi có workaround.
+Do not overwrite history in ways that prevent the team from explaining why a defect was once deemed low and later became urgent, or why priority dropped after a workaround was found.
 
-## 10. Theo dõi từ triage đến xác nhận sửa
+## 10. Tracking from Triage to Fix Verification
 
-### 10.1. Severity và priority không thay thế trạng thái lỗi
+### 10.1. Severity and Priority Do Not Replace Defect Status
 
-Một lỗi có thể đi qua các trạng thái:
+A defect may transition through statuses:
 
 ~~~mermaid
 stateDiagram-v2
@@ -502,104 +502,104 @@ stateDiagram-v2
     Closed --> [*]
 ~~~
 
-Tên trạng thái phụ thuộc công cụ và quy trình. Severity và priority là thuộc tính phân loại; status cho biết lỗi đang ở giai đoạn xử lý nào.
+Status names depend on tools and workflows. Severity and priority are classification attributes; status indicates which processing stage the defect is in.
 
-### 10.2. Xác nhận bản sửa
+### 10.2. Verifying the Fix
 
-Khi developer báo đã sửa:
+When a developer reports a fix:
 
-- Xác nhận đúng build hoặc commit chứa bản sửa.
-- Tái hiện lại trường hợp gốc nếu điều kiện cho phép.
-- Xác nhận hành vi mong đợi.
-- Kiểm tra dữ liệu hoặc tác dụng phụ liên quan.
-- Chạy hồi quy trên vùng chức năng có rủi ro.
-- Kiểm tra workaround hoặc cấu hình tạm có còn cần không.
-- Lưu bằng chứng retest.
+- Confirm the exact build or commit containing the fix.
+- Reproduce the original case if conditions permit.
+- Confirm expected behavior.
+- Check related data or side effects.
+- Run regression on at-risk areas.
+- Check whether workarounds or temporary configs are still needed.
+- Save retest evidence.
 
-Không đóng lỗi chỉ vì code đã merge hoặc deployment hoàn tất. Cần xác minh hành vi trong môi trường và điều kiện phù hợp.
+Never close a defect simply because code was merged or deployed. Verify behavior under appropriate environments and conditions.
 
-### 10.3. Đóng, mở lại hoặc hoãn
+### 10.3. Closing, Reopening, or Deferring
 
-- **Closed:** có bằng chứng xác nhận lỗi đã được giải quyết theo tiêu chí.
-- **Reopened:** lỗi vẫn xảy ra hoặc tái xuất hiện.
-- **Deferred:** quyết định hoãn có lý do, người chịu trách nhiệm và mốc xem xét.
-- **Duplicate:** liên kết đến lỗi gốc, không xóa mất bằng chứng riêng nếu chúng thể hiện phạm vi khác.
-- **Won't fix / Accepted:** chỉ dùng theo quy trình, ghi rõ lý do và người có thẩm quyền.
+- **Closed:** evidence confirms the defect is resolved per criteria.
+- **Reopened:** the defect still occurs or recurred.
+- **Deferred:** deferral decision has rationale, an accountable owner, and a review milestone.
+- **Duplicate:** linked to the original defect without deleting distinct evidence if it shows additional scope.
+- **Won't fix / Accepted:** used only per process, recording rationale and authorized approver.
 
-Một lỗi được hoãn không có nghĩa severity đã giảm. Priority có thể thay đổi do quyết định kế hoạch, nhưng tác động của lỗi vẫn cần được mô tả chính xác.
+Deferring a defect does not lower its severity. Priority may shift due to planning decisions, but the defect's impact must still be accurately described.
 
-## 11. Quản lý backlog và rà soát priority định kỳ
+## 11. Backlog Management and Periodic Priority Review
 
-### 11.1. Sắp xếp backlog theo nhiều yếu tố
+### 11.1. Ordering the Backlog Using Multiple Factors
 
-Backlog không nên chỉ được sắp theo severity. Có thể xem xét:
+The backlog should not be sorted by severity alone. Consider:
 
-- Priority hiện tại.
-- Severity và tác động.
-- Giá trị hoặc rủi ro nghiệp vụ.
-- Số lượng người dùng và phạm vi.
-- Mốc phát hành hoặc thời hạn.
-- Workaround và chi phí duy trì.
-- Phụ thuộc kỹ thuật.
-- Effort sửa và rủi ro hồi quy.
-- Tuổi lỗi và thời gian đã chờ.
-- Lỗi lặp lại hoặc có xu hướng tăng.
+- Current priority.
+- Severity and impact.
+- Business value or risk.
+- Affected user count and scope.
+- Release milestones or deadlines.
+- Workaround and maintenance cost.
+- Technical dependencies.
+- Fix effort and regression risk.
+- Defect age and wait time.
+- Recurring defects or upward trends.
 
-Effort sửa có thể ảnh hưởng thứ tự khi các lỗi có urgency tương đương, nhưng không nên làm giảm mức độ hậu quả của lỗi.
+Fix effort can break ties among defects of equal urgency, but it should never reduce the defect's assessed consequence level.
 
-### 11.2. Rà soát lỗi tồn đọng
+### 11.2. Reviewing Outstanding Defects
 
-Theo chu kỳ, xem xét:
+Periodically review:
 
-- Lỗi P1/P2 còn mở.
-- Lỗi severity cao chưa có kế hoạch.
-- Lỗi bị deferred lâu.
-- Lỗi không có owner.
-- Lỗi đã có workaround nhưng workaround sắp hết hiệu lực.
-- Lỗi có liên quan đến thay đổi hoặc release mới.
-- Lỗi có báo cáo mới hoặc phạm vi ảnh hưởng tăng.
+- Open P1/P2 defects.
+- Unscheduled high-severity defects.
+- Long-deferred defects.
+- Unowned defects.
+- Defects with expiring workarounds.
+- Defects related to upcoming changes or releases.
+- Defects with new reports or growing impact scope.
 
-Một lỗi P4 tồn đọng lâu không tự động trở thành P1. Tuổi lỗi là tín hiệu để rà soát, không phải công thức tự nâng priority.
+An old P4 defect does not automatically become P1. Age is a signal to review, not a formula to auto-escalate priority.
 
-### 11.3. Tránh dùng severity/priority để đánh giá cá nhân
+### 11.3. Avoiding Severity/Priority for Individual Evaluation
 
-Không dùng số lượng lỗi severity cao do một developer sửa hoặc số lỗi được tester báo để đánh giá năng suất cá nhân. Số lượng và mức phân loại chịu ảnh hưởng của phạm vi sản phẩm, độ phức tạp, khả năng phát hiện và chính sách triage.
+Do not use the count of high-severity bugs fixed by a developer or reported by a tester to evaluate individual performance. Counts and classifications depend on product scope, complexity, detectability, and triage policies.
 
-Các chỉ số nên phục vụ cải tiến hệ thống như thời gian xử lý, lỗi tái mở, lỗi lọt production, nguyên nhân lặp lại và thời gian chờ theo priority.
+Metrics should serve system improvement, such as resolution time, reopen rates, production escapes, recurring causes, and wait time by priority.
 
-## 12. Những sai lầm thường gặp
+## 12. Common Mistakes
 
-1. **Đồng nhất severity với priority:** giả định lỗi nghiêm trọng luôn phải sửa trước mọi việc khác.
-2. **Gán severity theo độ khó sửa:** nhầm hậu quả với effort kỹ thuật.
-3. **Gán priority theo chức danh người báo:** ưu tiên theo áp lực cá nhân thay vì tác động.
-4. **Dựa vào tần suất để hạ severity:** bỏ qua hậu quả rất lớn của lỗi hiếm.
-5. **Coi workaround là hết rủi ro:** không kiểm tra tính an toàn và khả năng mở rộng của workaround.
-6. **Gán mức khi chưa có bằng chứng:** không ghi giả định hoặc điều chưa biết.
-7. **Dùng thang không có định nghĩa:** mỗi nhóm diễn giải S1/P1 khác nhau.
-8. **Coi mọi lỗi production là P1:** không phân biệt phạm vi và mức khẩn cấp.
-9. **Coi mọi lỗi UI là thấp:** bỏ qua tác động đến hoàn thành tác vụ hoặc khả năng truy cập.
-10. **Không cập nhật priority khi bối cảnh đổi:** giữ nguyên quyết định cũ dù phạm vi ảnh hưởng đã tăng.
-11. **Không ghi lý do phân loại:** người khác không hiểu vì sao lỗi được xử lý theo thứ tự hiện tại.
-12. **Dùng priority để thay trạng thái:** không phân biệt lỗi đang chờ, đang sửa, đã xác minh hay bị hoãn.
-13. **Đóng lỗi khi chỉ mới merge code:** chưa xác nhận hành vi sau triển khai.
-14. **Dùng số lỗi để xếp hạng cá nhân:** tạo động cơ phân loại sai và làm mất tính minh bạch.
+1. **Equating severity with priority:** assuming critical bugs must always be fixed ahead of everything else.
+2. **Assigning severity by fix difficulty:** confusing consequences with technical effort.
+3. **Assigning priority by reporter's title:** prioritizing by personal pressure rather than impact.
+4. **Using frequency to lower severity:** ignoring catastrophic consequences of rare bugs.
+5. **Treating a workaround as zero risk:** failing to verify the workaround's safety and scalability.
+6. **Rating without evidence:** omitting assumptions or unknowns.
+7. **Using undefined scales:** every team interpreting S1/P1 differently.
+8. **Treating every production bug as P1:** failing to distinguish scope and urgency.
+9. **Treating all UI bugs as low:** overlooking task-completion or accessibility impacts.
+10. **Failing to update priority when context changes:** keeping stale decisions as impact grows.
+11. **Omitting classification rationale:** others cannot understand the current handling order.
+12. **Using priority to replace status:** failing to track waiting, in-progress, verified, or deferred states.
+13. **Closing defects right after code merge:** skipping post-deployment verification.
+14. **Using defect counts to rank individuals:** creating incentives to misclassify and destroying transparency.
 
-## 13. Checklist phân biệt mức nghiêm trọng với mức ưu tiên sửa
+## 13. Checklist for Distinguishing Severity from Fix Priority
 
-- [ ] Severity và priority được định nghĩa riêng trong quy trình.
-- [ ] Thang severity mô tả hậu quả về chức năng, dữ liệu, người dùng, bảo mật và nghiệp vụ.
-- [ ] Thang priority mô tả urgency, thứ tự và kỳ vọng thời điểm xử lý.
-- [ ] Báo cáo lỗi có bước tái hiện, expected/actual và bằng chứng.
-- [ ] Phạm vi ảnh hưởng, tần suất và điều kiện kích hoạt được đánh giá.
-- [ ] Khả năng phục hồi và workaround được xác minh.
-- [ ] Severity phản ánh hậu quả, không phụ thuộc độ khó sửa.
-- [ ] Priority phản ánh bối cảnh, thời hạn, phát hành và chi phí trì hoãn.
-- [ ] Ma trận severity–priority được dùng để thảo luận, không tự động quyết định.
-- [ ] Lỗi bảo mật, dữ liệu hoặc an toàn được chuyển đúng quy trình chuyên môn.
-- [ ] Người có thẩm quyền gán priority và quyết định ngoại lệ được xác định.
-- [ ] Lý do gán mức và lịch sử thay đổi được lưu.
-- [ ] Lỗi P1/P2, lỗi severity cao và lỗi deferred được rà soát định kỳ.
-- [ ] Bản sửa được retest và hồi quy trước khi đóng.
-- [ ] Kết luận và rủi ro còn lại được liên kết với release hoặc quyết định sản phẩm.
+- [ ] Severity and priority are defined separately in the process.
+- [ ] Severity scale describes consequences on functionality, data, users, security, and business.
+- [ ] Priority scale describes urgency, ordering, and expected response timing.
+- [ ] Defect reports include reproduction steps, expected/actual, and evidence.
+- [ ] Impact scope, frequency, and trigger conditions are assessed.
+- [ ] Recoverability and workarounds are verified.
+- [ ] Severity reflects consequences, independent of fix difficulty.
+- [ ] Priority reflects context, deadlines, releases, and cost of delay.
+- [ ] The severity–priority matrix guides discussion rather than automating decisions.
+- [ ] Security, data, or safety defects route through specialist workflows.
+- [ ] Authority to set priority and approve exceptions is defined.
+- [ ] Classification rationale and change history are preserved.
+- [ ] P1/P2, high-severity, and deferred defects are reviewed periodically.
+- [ ] Fixes are retested and regression-checked before closure.
+- [ ] Conclusions and residual risks are linked to releases or product decisions.
 
-Phân biệt severity với priority giúp nhóm mô tả đúng hậu quả của lỗi và quyết định đúng thời điểm xử lý. Khi thang đánh giá rõ ràng, bằng chứng được thu thập đầy đủ, quyền quyết định được phân định và các thay đổi được ghi lại, hoạt động triage trở nên nhất quán hơn, nguồn lực được tập trung vào rủi ro phù hợp và quyết định phát hành có căn cứ hơn.
+Distinguishing severity from priority helps teams describe a defect's consequences accurately and decide the right timing to fix it. When rating scales are clear, evidence is thorough, decision authority is defined, and changes are recorded, triage becomes more consistent, resources focus on the right risks, and release decisions are better grounded.

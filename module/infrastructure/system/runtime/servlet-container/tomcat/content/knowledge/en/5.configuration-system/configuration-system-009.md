@@ -1,23 +1,23 @@
-# Thứ tự áp dụng cấu hình theo phạm vi máy chủ và ứng dụng
+# Order of Applying Configuration Across Server and Application Scopes
 
-## 1. Vì sao phải hiểu phạm vi cấu hình?
+## 1. Why Must Configuration Scopes Be Understood?
 
-Tomcat có nhiều lớp cấu hình vì một tiến trình có thể phục vụ nhiều Connector, virtual host và ứng dụng web. Một số thiết lập áp dụng cho toàn bộ JVM hoặc máy chủ; một số chỉ áp dụng cho một Connector, Host hay Context; một số khác thuộc riêng ứng dụng Java. Khi đặt cùng một giá trị ở nhiều nơi, kết quả phụ thuộc vào loại cấu hình và quy tắc hợp nhất của thành phần đó.
+Tomcat has multiple configuration layers because a single process can serve multiple Connectors, virtual hosts, and web applications. Some settings apply to the entire JVM or server; some apply only to a Connector, Host, or Context; others belong exclusively to the Java application. When the same setting is placed in multiple locations, the outcome depends on the configuration type and the merging rules of that component.
 
-Ví dụ, `maxThreads` là giới hạn luồng xử lý của Connector hoặc Executor, còn `session-timeout` trong `WEB-INF/web.xml` là cấu hình phiên của một ứng dụng web. Đặt `session-timeout` trong `server.xml` không biến nó thành cấu hình session cho mọi ứng dụng; hai thuộc tính thuộc hai tầng khác nhau.
+For example, `maxThreads` is the processing thread limit of a Connector or Executor, whereas `session-timeout` in `WEB-INF/web.xml` is the session configuration of a single web application. Putting `session-timeout` in `server.xml` does not turn it into a session configuration for all applications; the two settings belong to different layers.
 
-Mục tiêu khi thiết kế cấu hình là biết rõ:
+The goal when designing configuration is to know clearly:
 
-- Ai sở hữu thiết lập: JVM, Tomcat Server, Connector, Host, Context hay ứng dụng?
-- Thiết lập được đọc lúc khởi động JVM, lúc khởi động Tomcat, lúc deploy ứng dụng hay trong từng request?
-- Khi có nhiều nguồn, chúng được kế thừa, hợp nhất, ghi đè hay chỉ một nguồn được chọn?
-- Thay đổi có cần restart JVM, reload Context hay chỉ cập nhật cấu hình ứng dụng?
+- Who owns the setting: JVM, Tomcat Server, Connector, Host, Context, or application?
+- Is the setting read at JVM startup, Tomcat startup, application deployment, or per request?
+- When multiple sources exist, are they inherited, merged, overridden, or is only one source selected?
+- Does changing it require restarting the JVM, reloading the Context, or only updating application configuration?
 
-Không có một thứ tự ghi đè duy nhất áp dụng cho mọi file cấu hình. Cần phân biệt các lớp cấu hình của Tomcat với cơ chế cấu hình riêng mà ứng dụng Java sử dụng.
+There is no single override order applying to all configuration files. Distinguish Tomcat's configuration layers from the separate configuration mechanisms used by the Java application.
 
-## 2. Cây phạm vi cấu hình của Tomcat
+## 2. Tomcat's Configuration Scope Tree
 
-Có thể hình dung phạm vi từ rộng đến hẹp như sau:
+Scopes can be visualized from broadest to narrowest as follows:
 
 ```text
 JVM / process environment
@@ -26,35 +26,35 @@ JVM / process environment
         ├── Connector (HTTP, HTTPS, AJP...)
         └── Engine
             └── Host
-                └── Context (một ứng dụng web)
+                └── Context (one web application)
                     ├── Servlet / Filter / Listener
-                    └── Cấu hình riêng của ứng dụng
+                    └── Application-specific configuration
 ```
 
-| Phạm vi | Nguồn cấu hình tiêu biểu | Ví dụ thiết lập |
+| Scope | Typical configuration sources | Example settings |
 |---|---|---|
-| JVM và tiến trình | Environment, `setenv.sh`/`setenv.bat`, tham số Java, system properties | Heap, GC, encoding, truststore, logging JVM, system properties |
-| Tomcat Server | `conf/server.xml`, `conf/catalina.properties`, `conf/logging.properties` | Server, Service, GlobalNamingResources, class loader chung, logging Tomcat |
-| Connector | Phần tử `Connector` trong `server.xml` | Port, bind address, TLS, timeout, maxConnections, protocol |
-| Engine | Phần tử `Engine` trong `server.xml` | defaultHost, Realm/Valve ở cấp Engine |
-| Host | Phần tử `Host`, HostConfig và thư mục cấu hình Host | Tên miền, Alias, appBase, deploy policy, access log theo Host |
-| Context | Context descriptor và cấu hình Context | docBase, Resource, session manager, Loader, Valve, cookie/session context |
-| Ứng dụng web | `WEB-INF/web.xml`, `web-fragment.xml`, annotation và code khởi tạo | Servlet, Filter, Listener, security constraint, session timeout |
-| Logic ứng dụng | File properties/YAML, environment, secret store hoặc config service do ứng dụng tích hợp | URL dịch vụ, feature flag, cấu hình nghiệp vụ |
+| JVM and process | Environment, `setenv.sh`/`setenv.bat`, Java flags, system properties | Heap, GC, encoding, truststore, JVM logging, system properties |
+| Tomcat Server | `conf/server.xml`, `conf/catalina.properties`, `conf/logging.properties` | Server, Service, GlobalNamingResources, shared classloaders, Tomcat logging |
+| Connector | `Connector` element in `server.xml` | Port, bind address, TLS, timeouts, maxConnections, protocol |
+| Engine | `Engine` element in `server.xml` | defaultHost, Engine-level Realm/Valve |
+| Host | `Host` element, HostConfig, and Host configuration directory | Domain name, Alias, appBase, deploy policy, per-Host access log |
+| Context | Context descriptor and Context configuration | docBase, Resource, session manager, Loader, Valve, context cookie/session |
+| Web application | `WEB-INF/web.xml`, `web-fragment.xml`, annotations, and startup code | Servlet, Filter, Listener, security constraints, session timeout |
+| Application logic | Properties/YAML files, environment, secret store, or app-integrated config service | Service URLs, feature flags, business configuration |
 
-Đây là bản đồ phạm vi để tìm đúng nơi cấu hình. Nó không có nghĩa tất cả giá trị ở tầng trên tự động được truyền xuống và có thể bị tầng dưới ghi đè. Ví dụ, một ứng dụng không thể dùng `web.xml` để đổi cổng lắng nghe của Connector; một Context không thể tự thay heap của JVM.
+This is a scope map for finding the right configuration location. It does not mean every upper-layer value automatically cascades downward and can be overridden by lower layers. For instance, an application cannot use `web.xml` to change a Connector's listening port; a Context cannot resize the JVM heap on its own.
 
-## 3. JVM và cấu hình tiến trình
+## 3. JVM and Process Configuration
 
-Trước khi Tomcat đọc `server.xml`, JVM đã được khởi chạy với một môi trường và tập tham số nhất định. Những giá trị thường gặp gồm:
+Before Tomcat reads `server.xml`, the JVM has already been launched with a specific environment and set of flags. Common values include:
 
-- `CATALINA_HOME`: thư mục cài đặt Tomcat.
-- `CATALINA_BASE`: thư mục cấu hình và dữ liệu của instance.
-- `JAVA_HOME` hoặc `JRE_HOME`: vị trí Java runtime được script sử dụng.
-- `CATALINA_OPTS` và `JAVA_OPTS`: tham số JVM do script Tomcat nhận.
-- System properties truyền qua `-Dname=value`, ví dụ `-Duser.timezone=UTC`.
+- `CATALINA_HOME`: Tomcat installation directory.
+- `CATALINA_BASE`: instance configuration and data directory.
+- `JAVA_HOME` or `JRE_HOME`: Java runtime location used by scripts.
+- `CATALINA_OPTS` and `JAVA_OPTS`: JVM flags accepted by Tomcat scripts.
+- System properties passed via `-Dname=value`, such as `-Duser.timezone=UTC`.
 
-Ví dụ file `setenv.sh` trong `CATALINA_BASE/bin`:
+Example `setenv.sh` in `CATALINA_BASE/bin`:
 
 ```bash
 #!/bin/sh
@@ -62,23 +62,23 @@ CATALINA_OPTS="${CATALINA_OPTS} -Xms512m -Xmx2g -Duser.timezone=UTC"
 export CATALINA_OPTS
 ```
 
-Trên Windows, có thể dùng `setenv.bat` trong thư mục `bin` của base:
+On Windows, `setenv.bat` in the base `bin` directory can be used:
 
 ```bat
 set "CATALINA_OPTS=%CATALINA_OPTS% -Xms512m -Xmx2g -Duser.timezone=UTC"
 ```
 
-`CATALINA_OPTS` dành cho JVM chạy Tomcat; `JAVA_OPTS` được script dùng cho nhiều lệnh Java hơn, kể cả một số lệnh quản trị. Hãy chọn biến đúng mục đích và tránh khai báo lặp cùng tham số ở cả service manager, `setenv` và môi trường shell.
+`CATALINA_OPTS` is specifically for the JVM running Tomcat; `JAVA_OPTS` is used by scripts for more Java commands, including administrative commands. Pick the variable fitting the purpose and avoid duplicating the same flags across the service manager, `setenv`, and shell environment.
 
-System property có thể được Tomcat hoặc ứng dụng đọc, nhưng không phải mọi system property đều là cấu hình Tomcat. Chẳng hạn, `-Dapp.mode=production` chỉ có ý nghĩa nếu ứng dụng hoặc thư viện thực sự đọc property đó. Tomcat không tự hiểu một property tùy ý và biến nó thành cấu hình nghiệp vụ.
+A system property can be read by Tomcat or an application, but not every system property is a Tomcat setting. For instance, `-Dapp.mode=production` is only meaningful if the application or a library actually reads that property. Tomcat does not automatically interpret an arbitrary property and turn it into business configuration.
 
-Các giá trị JVM được xác định khi tiến trình khởi động. Đổi heap hoặc system property thường cần restart JVM; reload một Context không thay đổi được heap của tiến trình đang chạy. Với nhiều Tomcat instance, mỗi tiến trình có thể nhận JVM options riêng thông qua service hoặc `setenv` của `CATALINA_BASE` tương ứng.
+JVM values are fixed when the process starts. Changing heap or system properties usually requires restarting the JVM; reloading a Context cannot resize the heap of a running process. With multiple Tomcat instances, each process can receive its own JVM options via its service or corresponding `CATALINA_BASE/bin/setenv`.
 
-## 4. server.xml và phạm vi máy chủ
+## 4. server.xml and Server Scope
 
-`$CATALINA_BASE/conf/server.xml` là cấu hình chính để dựng cây thành phần Catalina. File này khai báo `Server`, `Service`, `Connector`, `Engine`, `Host` và một số tài nguyên cấp máy chủ.
+`$CATALINA_BASE/conf/server.xml` is the primary configuration for building Catalina's component tree. This file declares `Server`, `Service`, `Connector`, `Engine`, `Host`, and several server-level resources.
 
-Ví dụ rút gọn:
+Abbreviated example:
 
 ```xml
 <Server port="8005" shutdown="SHUTDOWN">
@@ -104,50 +104,50 @@ Ví dụ rút gọn:
 </Server>
 ```
 
-Đây là ví dụ cấu trúc để minh họa phạm vi, không phải cấu hình hoàn chỉnh có thể sao chép nguyên trạng. Placeholder `${db.password}` chỉ hoạt động khi cơ chế property replacement đã được cấu hình phù hợp và property được cung cấp an toàn; không nên ghi mật khẩu thật vào `server.xml` trong repository.
+This is a structural example illustrating scope, not a complete configuration to copy verbatim. The `${db.password}` placeholder only works when property replacement is properly configured and the property is supplied securely; real passwords should not be written into `server.xml` in a repository.
 
-Các thiết lập cấp Server/Service/Connector ảnh hưởng đến nhiều ứng dụng đi qua cùng thành phần. Ví dụ, đổi cổng Connector tác động đến mọi Host và Context nhận request qua Connector đó. Đổi `defaultHost` tác động đến cách Engine định tuyến các request không khớp tên Host. Đây là lý do các thiết lập dùng chung cần được quản lý tập trung và thay đổi có kiểm soát.
+Server/Service/Connector-level settings affect multiple applications passing through the same component. For example, changing a Connector port impacts every Host and Context receiving requests on that Connector. Changing `defaultHost` affects how the Engine routes requests not matching any Host name. That is why shared settings must be centrally managed and modified in a controlled manner.
 
-Không nên nhồi mọi cấu hình ứng dụng vào `server.xml`. Dù Tomcat cho phép khai báo Context bên trong Host trong một số cấu hình, việc quản lý Context qua descriptor riêng thường rõ ràng hơn và phù hợp với cơ chế deploy/redeploy tự động. `server.xml` nên giữ các thành phần cấp máy chủ và những cấu hình thật sự cần thiết ở phạm vi đó.
+Do not stuff all application configuration into `server.xml`. Although Tomcat permits declaring Context inside Host in some setups, managing Context via separate descriptors is usually clearer and aligns better with automatic deploy/redeploy mechanisms. `server.xml` should retain server-level components and settings genuinely needed at that scope.
 
-## 5. Cấu hình mặc định và cấu hình riêng của Context
+## 5. Default Configuration and Per-Context Configuration
 
-Context là ranh giới cấu hình của một ứng dụng web. Tomcat hỗ trợ các lớp Context descriptor để đặt giá trị mặc định cho mọi ứng dụng, mặc định cho một Host và giá trị riêng cho một ứng dụng.
+Context is the configuration boundary of a single web application. Tomcat supports layered Context descriptors for setting defaults across all applications, defaults for a Host, and settings specific to one application.
 
-Các vị trí thường gặp:
+Common locations:
 
-| Vị trí | Phạm vi |
+| Location | Scope |
 |---|---|
-| `$CATALINA_BASE/conf/context.xml` | Cấu hình Context mặc định áp dụng cho các ứng dụng trong instance. |
-| `$CATALINA_BASE/conf/<engine>/<host>/context.xml.default` | Cấu hình Context mặc định cho các ứng dụng thuộc Host tương ứng. |
-| `$CATALINA_BASE/conf/<engine>/<host>/<context>.xml` | Context descriptor bên ngoài cho một ứng dụng cụ thể. |
-| `META-INF/context.xml` trong ứng dụng | Context descriptor được đóng gói cùng ứng dụng; việc chấp nhận phụ thuộc cấu hình triển khai như `deployXML`. |
+| `$CATALINA_BASE/conf/context.xml` | Default Context configuration applied to applications in the instance. |
+| `$CATALINA_BASE/conf/<engine>/<host>/context.xml.default` | Default Context configuration for applications belonging to the corresponding Host. |
+| `$CATALINA_BASE/conf/<engine>/<host>/<context>.xml` | External Context descriptor for a specific application. |
+| `META-INF/context.xml` inside the application | Context descriptor packaged with the application; acceptance depends on deployment settings like `deployXML`. |
 
-Ví dụ, nếu Engine tên `Catalina`, Host tên `app.example.com`, Context `/orders`, descriptor bên ngoài thường nằm tại:
+For example, if Engine is `Catalina`, Host is `app.example.com`, and Context is `/orders`, the external descriptor typically sits at:
 
 ```text
 $CATALINA_BASE/conf/Catalina/app.example.com/orders.xml
 ```
 
-Tomcat áp dụng cấu hình mặc định toàn instance, cấu hình mặc định của Host và cấu hình dành riêng cho Context theo cơ chế nạp Context. Cấu hình riêng được dùng để điều chỉnh ứng dụng cụ thể so với các giá trị mặc định. Khi có Context descriptor bên ngoài cho ứng dụng, nó được ưu tiên so với descriptor `META-INF/context.xml` đóng gói trong ứng dụng. Chi tiết triển khai còn phụ thuộc phiên bản và chính sách `deployXML`; hãy kiểm tra tài liệu đúng phiên bản đang chạy.
+Tomcat applies the instance-wide default configuration, the Host default configuration, and Context-specific configuration according to its Context loading mechanism. Per-application configuration tunes a specific app relative to defaults. When an external Context descriptor exists for an application, it takes precedence over the `META-INF/context.xml` descriptor packaged inside the application. Deployment details also depend on the version and `deployXML` policy; consult the documentation for the exact version running.
 
-Ví dụ cấu hình mặc định trong `conf/context.xml` có thể đặt một Valve hoặc chính sách tài nguyên áp dụng chung. Một ứng dụng đặc biệt có thể có descriptor riêng để cấu hình `docBase`, `Resources` hoặc `Manager`. Chỉ đặt giá trị dùng chung ở lớp mặc định khi mọi ứng dụng thực sự có thể tuân theo cùng chính sách.
+For example, default configuration in `conf/context.xml` might set a shared Valve or resource policy. A special application might have its own descriptor configuring `docBase`, `Resources`, or `Manager`. Place shared values in the default layer only when every application can genuinely adhere to the same policy.
 
-Không sao chép nguyên một Context descriptor hoàn chỉnh vào nhiều vị trí mà không hiểu cách Tomcat kết hợp chúng. Một số thành phần là danh sách, một số là thuộc tính đơn, và một số thành phần con có quy tắc thay thế riêng. Hãy coi descriptor mặc định là lớp cấu hình nền và descriptor riêng là lớp tùy chỉnh theo tài liệu Tomcat, sau đó xác minh cấu hình thực tế sau deploy.
+Do not copy an entire full Context descriptor into multiple places without understanding how Tomcat merges them. Some components are lists, some are single attributes, and some child elements have specific replacement rules. Treat the default descriptor as the baseline layer and the specific descriptor as the customization layer per Tomcat documentation, then verify the effective configuration after deployment.
 
-## 6. web.xml, web-fragment.xml và annotation
+## 6. web.xml, web-fragment.xml, and Annotations
 
-Sau khi Context được tạo, Tomcat xây dựng cấu hình triển khai web từ descriptor và metadata của ứng dụng. Các nguồn thường gặp gồm:
+Once the Context is created, Tomcat constructs the web deployment configuration from the application's descriptors and metadata. Common sources include:
 
-- `$CATALINA_BASE/conf/web.xml`: descriptor mặc định của Tomcat, cung cấp cấu hình nền cho các ứng dụng.
-- `WEB-INF/web.xml`: descriptor triển khai của chính ứng dụng.
-- `META-INF/web-fragment.xml`: descriptor của thư viện nằm trong `WEB-INF/lib`.
-- Annotation như `@WebServlet`, `@WebFilter`, `@WebListener` nếu annotation scanning được bật.
-- Đăng ký bằng API trong `ServletContainerInitializer`, `ServletContextListener` hoặc `ServletContext` khi khởi tạo ứng dụng.
+- `$CATALINA_BASE/conf/web.xml`: Tomcat's default descriptor, providing baseline configuration for applications.
+- `WEB-INF/web.xml`: the application's own deployment descriptor.
+- `META-INF/web-fragment.xml`: descriptors of libraries inside `WEB-INF/lib`.
+- Annotations such as `@WebServlet`, `@WebFilter`, `@WebListener` if annotation scanning is enabled.
+- Programmatic registration via APIs in `ServletContainerInitializer`, `ServletContextListener`, or `ServletContext` during application initialization.
 
-`conf/web.xml` cung cấp các khai báo mặc định của Tomcat. `WEB-INF/web.xml` khai báo cấu hình của ứng dụng và được hợp nhất với cấu hình mặc định theo quy tắc Servlet deployment. Khi các giá trị mặc định có thể được ứng dụng ghi đè, descriptor ứng dụng là nơi thể hiện lựa chọn riêng. Tuy nhiên, không phải mọi phần tử đều là một cặp key-value có thể ghi đè; một số khai báo được hợp nhất, một số xung đột khiến ứng dụng không deploy được.
+`conf/web.xml` provides Tomcat's default declarations. `WEB-INF/web.xml` declares the application's configuration and is merged with default settings per Servlet deployment rules. Where default values can be overridden by the application, the application descriptor expresses the custom choice. However, not every element is a simple overridable key-value pair; some declarations are merged while conflicts can prevent the application from deploying.
 
-Ví dụ `WEB-INF/web.xml`:
+Example `WEB-INF/web.xml`:
 
 ```xml
 <web-app xmlns="https://jakarta.ee/xml/ns/jakartaee"
@@ -170,17 +170,17 @@ Ví dụ `WEB-INF/web.xml`:
 </web-app>
 ```
 
-Ví dụ dùng namespace Jakarta Servlet 6.0; ứng dụng chạy trên Tomcat 9 hoặc Servlet API cũ cần namespace/schema `javax` tương ứng. Không trộn `javax.servlet` và `jakarta.servlet` trong cùng một ứng dụng vì đây là hai namespace API khác nhau.
+The example uses the Jakarta Servlet 6.0 namespace; applications running on Tomcat 9 or older Servlet APIs require the corresponding `javax` namespace/schema. Do not mix `javax.servlet` and `jakarta.servlet` in the same application because they are two distinct API namespaces.
 
-Các `web-fragment.xml` có thể được ghép vào cấu hình ứng dụng. Thứ tự ghép có thể được điều khiển bằng `<absolute-ordering>` trong `web.xml` hoặc `<ordering>` trong fragment. Annotation scanning và fragment processing cũng có thể bị ảnh hưởng bởi `metadata-complete` và các thiết lập triển khai. Vì thế, thứ tự không nên được suy luận chỉ từ vị trí file hoặc thời điểm thư viện xuất hiện trong classpath.
+`web-fragment.xml` files can be merged into the application's configuration. Merging order can be controlled via `<absolute-ordering>` in `web.xml` or `<ordering>` inside a fragment. Annotation scanning and fragment processing can also be affected by `metadata-complete` and deployment settings. Therefore, ordering should not be inferred merely from file locations or the order libraries appear on the classpath.
 
-Khi cùng một servlet/filter được khai báo bằng nhiều cơ chế, cần kiểm tra quy tắc hợp nhất, tên định danh, URL mapping và thứ tự filter. Cấu hình xung đột có thể khiến Tomcat từ chối deploy hoặc khiến ứng dụng hoạt động khác dự kiến. Nên chọn một nguồn khai báo chính cho từng thành phần để dễ bảo trì.
+When the same servlet/filter is declared via multiple mechanisms, verify merging rules, identifiers, URL mappings, and filter ordering. Conflicting configurations can cause Tomcat to reject deployment or behave unexpectedly. Pick one primary declaration source per component for maintainability.
 
-## 7. Cấu hình tài nguyên JNDI ở cấp toàn cục và ứng dụng
+## 7. Global and Application-Level JNDI Resource Configuration
 
-JNDI là ví dụ rõ về cấu hình theo phạm vi. Tomcat có thể khai báo tài nguyên dùng chung trong `<GlobalNamingResources>` của `server.xml`, rồi cho từng Context tham chiếu bằng `ResourceLink`. Ứng dụng khai báo nhu cầu sử dụng tài nguyên trong `web.xml` qua `resource-ref`.
+JNDI is a clear example of scoped configuration. Tomcat can declare shared resources in `<GlobalNamingResources>` inside `server.xml`, and let each Context reference them via `ResourceLink`. The application declares its need for the resource in `web.xml` via `resource-ref`.
 
-Khai báo resource toàn cục (được giản lược):
+Global resource declaration (simplified):
 
 ```xml
 <GlobalNamingResources>
@@ -196,7 +196,7 @@ Khai báo resource toàn cục (được giản lược):
 </GlobalNamingResources>
 ```
 
-Liên kết resource vào Context trong Context descriptor:
+Linking the resource into a Context in the Context descriptor:
 
 ```xml
 <Context>
@@ -207,7 +207,7 @@ Liên kết resource vào Context trong Context descriptor:
 </Context>
 ```
 
-Khai báo tham chiếu trong `WEB-INF/web.xml`:
+Declaring the reference in `WEB-INF/web.xml`:
 
 ```xml
 <resource-ref>
@@ -218,17 +218,17 @@ Khai báo tham chiếu trong `WEB-INF/web.xml`:
 </resource-ref>
 ```
 
-`GlobalNamingResources` định nghĩa tài nguyên ở phạm vi Server. `ResourceLink` đưa tài nguyên đó vào namespace JNDI của Context; `resource-ref` mô tả dependency mà ứng dụng cần. Ba phần có vai trò khác nhau, không phải ba bản khai báo trùng lặp. Nếu mỗi ứng dụng cần datasource, credential hoặc pool khác nhau, có thể định nghĩa Resource riêng theo Context thay vì dùng một resource toàn cục.
+`GlobalNamingResources` defines the resource at the Server scope. `ResourceLink` brings that resource into the Context's JNDI namespace; `resource-ref` describes the dependency required by the application. The three parts have distinct roles, not three duplicate declarations. If each application needs different datasources, credentials, or pools, define separate Resources per Context instead of using one global resource.
 
-Không nên chia sẻ một datasource toàn cục giữa các ứng dụng nếu chúng cần quyền database khác nhau hoặc chính sách pool riêng. Resource dùng chung làm giảm trùng lặp nhưng cũng tạo phạm vi ảnh hưởng rộng hơn khi đổi credential, pool size hoặc endpoint database.
+Do not share a global datasource across applications if they require separate database privileges or pool policies. Shared resources reduce duplication but also widen the blast radius when changing credentials, pool sizes, or database endpoints.
 
-## 8. Cấu hình của ứng dụng Java nằm ngoài cấu hình Tomcat
+## 8. Java Application Configuration Outside Tomcat Configuration
 
-Tomcat quản lý container và môi trường thực thi Servlet. Các giá trị nghiệp vụ như endpoint dịch vụ thanh toán, feature flag, giới hạn đơn hàng hay khóa tích hợp thường do chính ứng dụng hoặc framework quản lý.
+Tomcat manages the container and Servlet execution environment. Business values such as payment service endpoints, feature flags, order limits, or integration keys are usually managed by the application or framework itself.
 
-Một ứng dụng Spring Boot chạy trên Tomcat embedded có thể dùng quy tắc property source của Spring Boot. Một ứng dụng WAR chạy trên Tomcat external có thể đọc environment variable, system property, file cấu hình riêng hoặc secret store thông qua framework. Thứ tự ưu tiên giữa các nguồn này là quy tắc của framework/ứng dụng, không phải thứ tự cấu hình Context của Tomcat.
+A Spring Boot application running on embedded Tomcat may use Spring Boot's property source rules. A WAR application running on external Tomcat may read environment variables, system properties, dedicated config files, or a secret store through a framework. Precedence among those sources follows the framework/application rules, not Tomcat's Context configuration order.
 
-Ví dụ một ứng dụng có thể đọc endpoint từ environment variable:
+For example, an application can read an endpoint from an environment variable:
 
 ```java
 String paymentUrl = System.getenv("PAYMENT_SERVICE_URL");
@@ -237,96 +237,96 @@ if (paymentUrl == null || paymentUrl.isBlank()) {
 }
 ```
 
-Trong ví dụ này, Tomcat chỉ truyền môi trường tiến trình cho JVM. Chính code ứng dụng quyết định đọc biến, kiểm tra giá trị và xử lý khi thiếu. Nếu nhiều ứng dụng chạy trong cùng một Tomcat process, environment variable và system property cấp JVM thường được chia sẻ giữa các Context; không dùng chúng để chứa secret khác nhau cho từng ứng dụng nếu không có cơ chế cô lập thích hợp.
+In this example, Tomcat merely passes the process environment to the JVM. Application code itself decides to read the variable, validate the value, and handle missing values. If multiple applications run inside the same Tomcat process, JVM-level environment variables and system properties are generally shared across Contexts; do not use them to hold different secrets per application without an appropriate isolation mechanism.
 
-Nếu cần giá trị riêng theo ứng dụng, hãy đặt trong secret/config store có phân quyền theo service identity hoặc dùng cơ chế cấu hình riêng của ứng dụng. Tránh ghi mật khẩu, token và private key trực tiếp vào Git, file cấu hình đọc được bởi nhiều ứng dụng hoặc command line có thể bị lộ qua process listing.
+If per-application values are needed, place them in a secret/config store with service-identity access control or use the application's own configuration mechanism. Avoid writing passwords, tokens, and private keys directly into Git, configuration files readable by multiple applications, or command lines exposed via process listings.
 
-## 9. Cách xác định thay đổi cần reload hay restart
+## 9. Determining Whether a Change Needs a Reload or Restart
 
-Không phải thay đổi cấu hình nào cũng có cùng phạm vi tác động. Bảng sau là hướng dẫn vận hành tổng quát; hành vi chính xác phụ thuộc thành phần và phiên bản Tomcat:
+Not all configuration changes have the same blast radius. The following table provides a general operational guide; exact behavior depends on the component and Tomcat version:
 
-| Thay đổi | Phạm vi tác động thường gặp | Hành động thường cần |
+| Change | Typical blast radius | Usually required action |
 |---|---|---|
-| Heap, GC, JVM system property, Java runtime | Toàn bộ JVM | Restart tiến trình Tomcat. |
-| `server.xml` như Connector port, protocol, Engine/Host | Server hoặc Service liên quan | Thường cần restart Tomcat để dựng lại cây thành phần và socket. |
-| `catalina.properties`, class loader dùng chung, logging bootstrap | JVM/Tomcat process | Thường cần restart để nạp lại cấu hình bootstrap. |
-| Context descriptor | Một ứng dụng web | Reload/redeploy Context theo cơ chế triển khai và thuộc tính liên quan. |
-| `WEB-INF/web.xml`, thư viện hoặc WAR | Một ứng dụng web | Redeploy/reload ứng dụng; cần kiểm tra session và request đang chạy. |
-| File cấu hình nghiệp vụ được ứng dụng đọc động | Ứng dụng | Có thể không cần reload nếu ứng dụng hỗ trợ refresh; nếu không thì restart/reload theo thiết kế ứng dụng. |
+| Heap, GC, JVM system properties, Java runtime | Entire JVM | Restart the Tomcat process. |
+| `server.xml` such as Connector port, protocol, Engine/Host | Server or related Service | Usually requires restarting Tomcat to rebuild component tree and sockets. |
+| `catalina.properties`, shared classloaders, bootstrap logging | JVM/Tomcat process | Usually requires a restart to reload bootstrap configuration. |
+| Context descriptor | Single web application | Reload/redeploy Context per deployment mechanism and relevant attributes. |
+| `WEB-INF/web.xml`, libraries, or WAR | Single web application | Redeploy/reload application; check active sessions and in-flight requests. |
+| Business config file read dynamically by application | Application | May not need reload if application supports refresh; otherwise restart/reload per app design. |
 
-Reload Context không giống restart JVM. Reload thường hủy và tạo lại trạng thái ứng dụng, classloader và một số tài nguyên Context; session trong bộ nhớ có thể mất tùy cấu hình và cơ chế persistence. Restart JVM tác động đến toàn bộ Host và Context trong instance. Hãy chọn thao tác nhỏ nhất đáp ứng thay đổi, nhưng phải xác minh ứng dụng đã nạp giá trị mới.
+Reloading a Context is not the same as restarting the JVM. Reloading typically destroys and recreates application state, the classloader, and certain Context resources; in-memory sessions may be lost depending on configuration and persistence mechanisms. Restarting the JVM impacts every Host and Context in the instance. Choose the smallest action satisfying the change, while still verifying the application picked up the new value.
 
-Không sửa `server.xml` rồi giả định Tomcat tự nhận cấu hình ngay lập tức. Với nhiều thành phần cấp Server, cần lên kế hoạch restart và kiểm tra Connector đã bind cổng mới. Tương tự, cập nhật một WAR không đảm bảo ứng dụng đã redeploy nếu `autoDeploy` tắt hoặc quy trình triển khai không kích hoạt reload.
+Do not edit `server.xml` and assume Tomcat automatically applies the configuration immediately. For many Server-level components, schedule a restart and verify the Connector bound the new port. Similarly, updating a WAR does not guarantee the application redeployed if `autoDeploy` is disabled or the deployment process did not trigger a reload.
 
-## 10. Ví dụ: thiết lập timeout session ở từng phạm vi
+## 10. Example: Setting Session Timeouts at Each Scope
 
-Giả sử Tomcat có hai ứng dụng `/shop` và `/admin`. Có thể đặt cấu hình session mặc định trong `conf/web.xml`, sau đó khai báo giá trị cụ thể cho từng ứng dụng trong `WEB-INF/web.xml`:
+Suppose Tomcat hosts two applications, `/shop` and `/admin`. Default session configuration can live in `conf/web.xml`, while specific values are declared per application in `WEB-INF/web.xml`:
 
 ```xml
-<!-- WEB-INF/web.xml của ứng dụng shop -->
+<!-- WEB-INF/web.xml of the shop application -->
 <session-config>
     <session-timeout>30</session-timeout>
 </session-config>
 ```
 
 ```xml
-<!-- WEB-INF/web.xml của ứng dụng admin -->
+<!-- WEB-INF/web.xml of the admin application -->
 <session-config>
     <session-timeout>15</session-timeout>
 </session-config>
 ```
 
-Giá trị timeout trong descriptor được tính bằng phút. Hai ứng dụng có thể có chính sách session khác nhau dù chạy cùng Host và Connector. Nếu không khai báo ở ứng dụng, cấu hình mặc định của container có thể được sử dụng theo quy tắc descriptor. Khi cần cấu hình động, ứng dụng có thể dùng API Servlet phù hợp trong giai đoạn khởi tạo, nhưng cần tránh nhiều nơi cùng thay đổi cùng một thuộc tính khiến kết quả khó dự đoán.
+The timeout value in the descriptor is measured in minutes. The two applications can have different session policies even while running under the same Host and Connector. If omitted by the application, the container's default configuration may be used per descriptor rules. When dynamic configuration is needed, the application can use appropriate Servlet APIs during initialization, while avoiding multiple places modifying the same setting unpredictably.
 
-Ví dụ này cũng cho thấy phạm vi cấu hình: Connector điều khiển kết nối HTTP; Context chứa session manager/cấu hình phiên của ứng dụng; `web.xml` khai báo session timeout theo ứng dụng. Không dùng `keepAliveTimeout` của Connector để thay thế `session-timeout`.
+This example also illustrates configuration scope: the Connector controls HTTP connections; the Context holds the application's session manager/session config; `web.xml` declares the session timeout per application. Do not use Connector `keepAliveTimeout` as a substitute for `session-timeout`.
 
-## 11. Quy trình tìm nguồn của một giá trị cấu hình
+## 11. Workflow for Tracing the Source of a Configuration Value
 
-Khi một giá trị không đúng như mong đợi, hãy truy ngược từ thành phần sử dụng nó:
+When a value differs from expectations, trace backward from the component consuming it:
 
-1. Xác định tên chính xác của thuộc tính và thành phần đọc thuộc tính đó. Ví dụ `maxThreads`, `session-timeout` và `spring.datasource.url` thuộc ba cơ chế khác nhau.
-2. Xác định phạm vi: JVM, Server, Connector, Engine, Host, Context hay ứng dụng.
-3. Liệt kê các nguồn hợp lệ của thuộc tính trong đúng phiên bản Tomcat/framework.
-4. Kiểm tra giá trị mặc định, cấu hình được kế thừa và cấu hình riêng của ứng dụng; chú ý cơ chế merge hoặc override của từng nguồn.
-5. Kiểm tra biến môi trường và system property của đúng tiến trình Java, không chỉ terminal đang mở.
-6. Kiểm tra log startup/deploy, JMX hoặc endpoint chẩn đoán để xác nhận giá trị thực tế.
-7. Thực hiện reload/redeploy/restart đúng phạm vi rồi kiểm tra lại hành vi.
+1. Identify the exact property name and the component reading it. For instance, `maxThreads`, `session-timeout`, and `spring.datasource.url` belong to three distinct mechanisms.
+2. Identify the scope: JVM, Server, Connector, Engine, Host, Context, or application.
+3. List all valid sources of that property in the exact Tomcat/framework version.
+4. Inspect default values, inherited settings, and application-specific settings; pay attention to each source's merge or override semantics.
+5. Inspect environment variables and system properties of the actual Java process, not just the currently open terminal.
+6. Check startup/deploy logs, JMX, or diagnostic endpoints to confirm the live runtime value.
+7. Execute reload/redeploy/restart at the right scope and re-verify behavior.
 
-Ví dụ, nếu datasource của `/orders` vẫn kết nối database cũ, cần kiểm tra Context descriptor và ResourceLink của chính ứng dụng, resource toàn cục, property replacement và credential được cung cấp cho tiến trình. Sửa `server.xml` ở một thuộc tính không liên quan hoặc chỉ reload một ứng dụng khác sẽ không giải quyết được nguyên nhân.
+For instance, if `/orders`'s datasource still connects to an old database, check that application's Context descriptor and `ResourceLink`, the global resource, property replacement, and credentials supplied to the process. Editing an unrelated attribute in `server.xml` or reloading a different application will not solve the root cause.
 
-Một số nguồn hữu ích khi điều tra:
+Useful sources during investigation:
 
-- Log `catalina` và log triển khai để biết descriptor nào được nạp, Context nào deploy thất bại.
-- JMX để xem thuộc tính runtime của Connector, ThreadPool, Manager hoặc DataSource pool nếu component hỗ trợ.
-- Access log và log ứng dụng để xác định request thực sự đi qua Host/Context nào.
-- Process manager và thông tin tiến trình để xác nhận Java executable, JVM arguments và environment đã được cấp.
+- `catalina` and deployment logs to see which descriptors were loaded and which Contexts failed to deploy.
+- JMX to inspect runtime attributes of Connectors, ThreadPools, Managers, or DataSource pools if supported by the component.
+- Access logs and application logs to confirm which Host/Context actually handled the request.
+- Process manager and process details to verify the Java executable, JVM arguments, and environment provided.
 
-## 12. Lỗi thường gặp khi tổ chức cấu hình nhiều tầng
+## 12. Common Errors When Organizing Multi-Layered Configuration
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Đổi `server.xml` nhưng cổng vẫn cũ | Tomcat chưa restart hoặc đang chạy bằng `CATALINA_BASE` khác. | Xác nhận base của tiến trình, restart đúng instance và kiểm tra socket. |
-| Một ứng dụng có timeout session khác ứng dụng còn lại | `WEB-INF/web.xml` hoặc cấu hình khởi tạo ứng dụng khai báo giá trị riêng. | Kiểm tra descriptor và code khởi tạo của đúng Context. |
-| Context không nhận ResourceLink | Tên JNDI toàn cục và tên local không khớp, Resource chưa được tạo hoặc descriptor không được nạp. | Đối chiếu `GlobalNamingResources`, `ResourceLink`, `resource-ref` và log deploy. |
-| Ứng dụng không đọc được system property | Property chưa truyền vào đúng JVM hoặc code đọc sai key. | Kiểm tra JVM arguments của tiến trình và nơi ứng dụng truy cập property. |
-| Thay đổi `WEB-INF/web.xml` không có hiệu lực | Ứng dụng chưa redeploy hoặc file được đóng gói trong WAR khác với file đã sửa. | Kiểm tra artifact thực tế và log reload/deploy. |
-| Một thay đổi ảnh hưởng tất cả ứng dụng | Thiết lập được đặt ở JVM, Server, Connector hoặc cấu hình mặc định toàn instance. | Xác định lại phạm vi và chuyển cấu hình xuống Context/app nếu thuộc riêng một ứng dụng. |
-| Hai file cùng khai báo một giá trị nhưng kết quả khó hiểu | Cơ chế merge khác nhau theo loại descriptor hoặc có nguồn cấu hình động. | Kiểm tra quy tắc cụ thể, loại bỏ khai báo dư và quan sát giá trị runtime. |
+| Changed `server.xml` but port stays the same | Tomcat not restarted yet or running under a different `CATALINA_BASE`. | Confirm the process base, restart the right instance, and check sockets. |
+| One application has a different session timeout than another | `WEB-INF/web.xml` or app startup code declares a custom value. | Check the descriptor and startup code of that exact Context. |
+| Context ignores `ResourceLink` | Global JNDI name and local name mismatch, Resource not created, or descriptor not loaded. | Cross-check `GlobalNamingResources`, `ResourceLink`, `resource-ref`, and deploy logs. |
+| Application cannot read system property | Property not passed to the right JVM or code reads wrong key. | Check the process JVM arguments and where the app accesses the property. |
+| Changing `WEB-INF/web.xml` has no effect | Application not redeployed yet or file packaged in WAR differs from edited file. | Inspect the actual artifact and reload/deploy logs. |
+| One change affects every application | Setting was placed at JVM, Server, Connector, or instance-wide default config. | Re-evaluate scope and move configuration down to Context/app if app-specific. |
+| Two files declare the same setting with confusing results | Merge mechanics differ by descriptor type or a dynamic config source exists. | Check specific rules, remove redundant declarations, and inspect runtime values. |
 
-Không nên xử lý xung đột bằng cách thêm một bản khai báo thứ ba vào một file khác. Trước tiên phải tìm thành phần thực sự đọc giá trị, hiểu quy tắc hợp nhất của nó và loại bỏ nguồn cấu hình không còn cần thiết.
+Do not resolve conflicts by adding a third declaration in yet another file. First find the component actually reading the value, understand its merging rules, and remove obsolete configuration sources.
 
-## 13. Checklist quản lý cấu hình production
+## 13. Production Configuration Management Checklist
 
-- Ghi rõ phạm vi của từng thuộc tính: JVM, Server, Connector, Host, Context hay ứng dụng.
-- Quản lý `CATALINA_BASE` riêng cho từng Tomcat instance và lưu cấu hình theo môi trường.
-- Đặt thiết lập cấp máy chủ trong `server.xml` và file cấu hình Tomcat tương ứng; không đưa cấu hình nghiệp vụ vào đó.
-- Dùng Context descriptor cho tài nguyên và chính sách ở phạm vi ứng dụng.
-- Dùng `WEB-INF/web.xml`, fragment và annotation cho thành phần Servlet theo quy tắc Servlet deployment.
-- Xác định rõ cấu hình mặc định và cấu hình riêng; tránh khai báo trùng không có chủ đích.
-- Quản lý secret bằng secret store hoặc cơ chế bảo vệ phù hợp; không commit credential thật.
-- Kiểm tra tương thích `javax`/`jakarta` và schema descriptor theo phiên bản Tomcat.
-- Ghi nhận thay đổi nào cần reload Context, redeploy ứng dụng hay restart JVM.
-- Sau thay đổi, xác minh giá trị runtime bằng log, JMX, process arguments và request thực tế.
-- Lưu version, owner, môi trường và lịch sử thay đổi của cấu hình để có thể rollback.
+- Document the scope of every setting: JVM, Server, Connector, Host, Context, or application.
+- Maintain separate `CATALINA_BASE` per Tomcat instance and store configuration by environment.
+- Put server-level settings in `server.xml` and corresponding Tomcat files; keep business configuration out of them.
+- Use Context descriptors for application-scoped resources and policies.
+- Use `WEB-INF/web.xml`, fragments, and annotations for Servlet components per Servlet deployment rules.
+- Clearly distinguish defaults from overrides; avoid unintended duplicate declarations.
+- Manage secrets using a secret store or proper protection mechanism; never commit real credentials.
+- Verify `javax`/`jakarta` compatibility and descriptor schemas against the Tomcat version.
+- Document which changes require Context reload, application redeploy, or JVM restart.
+- After changes, verify runtime values via logs, JMX, process arguments, and real requests.
+- Save version, owner, environment, and change history for configuration to enable rollback.
 
-Thứ tự áp dụng cấu hình trong Tomcat được quyết định theo phạm vi và cơ chế của từng loại thành phần. Khi tách rõ JVM, Server, Connector, Host, Context và cấu hình Servlet/ứng dụng, ta có thể đặt mỗi giá trị đúng nơi, dự đoán phạm vi ảnh hưởng và xác minh chính xác nguồn đang có hiệu lực.
+The order in which configuration applies in Tomcat is governed by the scope and mechanics of each component type. By cleanly separating JVM, Server, Connector, Host, Context, and Servlet/application configuration, you can place each value in the right layer, predict blast radius, and verify accurately which source is in effect.

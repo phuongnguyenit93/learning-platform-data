@@ -1,27 +1,27 @@
-# Khối đơn thể mô-đun và vi dịch vụ trong kiến trúc kết hợp
+# Modular Monoliths and Microservices in a Hybrid Architecture
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt modular monolith (khối đơn thể mô-đun) và microservices ở cấp độ mã nguồn, dữ liệu, tiến trình, triển khai và quyền sở hữu.
-2. Giải thích vì sao một hệ thống có thể kết hợp hai mô hình thay vì buộc mọi capability phải nằm trong cùng một ứng dụng hoặc tách thành service riêng.
-3. Thiết kế module boundary theo bounded context, business capability, ownership và vòng đời thay đổi.
-4. Nhận diện module nào nên giữ trong cùng tiến trình và module nào có lý do đủ mạnh để tách thành microservice.
-5. Thiết kế giao tiếp giữa module nội bộ và service từ xa, đồng thời tránh biến lời gọi trong tiến trình thành dependency mạng không cần thiết.
-6. Quản lý transaction, database ownership, event, API contract, read model và consistency trong kiến trúc kết hợp.
-7. Áp dụng strangler pattern, branch by abstraction và expand–migrate–contract để chuyển đổi từng phần có kiểm soát.
-8. Tổ chức build, test, deploy, observability, security và on-call cho cả ứng dụng mô-đun lẫn service độc lập.
-9. Đánh giá chi phí, rủi ro, khả năng mở rộng và lợi ích tổ chức trước khi tách hoặc gộp một capability.
-10. Xây dựng lộ trình tiến hóa kiến trúc dựa trên bằng chứng thay vì đặt mục tiêu số lượng microservice.
+1. Distinguish a modular monolith from microservices at the levels of source code, data, processes, deployment, and ownership.
+2. Explain why a system can combine both models rather than forcing every capability into a single application or splitting every one into separate services.
+3. Design module boundaries aligned with bounded contexts, business capabilities, ownership, and change lifecycles.
+4. Identify which modules belong in the same process and which have strong enough reasons to be extracted into microservices.
+5. Design communication between internal modules and remote services while avoiding turning in-process calls into unnecessary network dependencies.
+6. Manage transactions, database ownership, events, API contracts, read models, and consistency in a hybrid architecture.
+7. Apply the strangler pattern, branch by abstraction, and expand–migrate–contract for controlled incremental transitions.
+8. Organize builds, tests, deployments, observability, security, and on-call for both modular applications and independent services.
+9. Evaluate costs, risks, scalability, and organizational benefits before splitting or merging a capability.
+10. Build an evidence-based architectural evolution roadmap rather than targeting an arbitrary microservice count.
 
-Một kiến trúc kết hợp có thể giữ phần lớn domain trong một **modular monolith**, đồng thời triển khai riêng một số capability có nhu cầu độc lập rõ ràng dưới dạng microservices. Cách tiếp cận này cho phép chọn ranh giới triển khai theo nhu cầu thực tế của từng phần hệ thống.
+A hybrid architecture can keep most domains inside a **modular monolith** while deploying selected capabilities with clear independence needs as microservices. This approach lets deployment boundaries follow each system part's actual requirements.
 
-## 1. Hai mô hình và điểm khác biệt
+## 1. Two Models and Their Differences
 
-**Modular monolith** là một ứng dụng được triển khai như một đơn vị, nhưng mã nguồn được chia thành các module có trách nhiệm, interface và quy tắc phụ thuộc rõ. Các module thường chạy trong cùng tiến trình và có thể dùng chung transaction hoặc một database được quản lý theo module.
+A **Modular monolith** is an application deployed as a single unit, yet its codebase is partitioned into modules with clear responsibilities, interfaces, and dependency rules. Modules typically run in the same process and may share transactions or a database managed per module.
 
-**Microservices** là các service có ranh giới runtime riêng, thường sở hữu dữ liệu và được triển khai độc lập. Chúng giao tiếp qua API, RPC, event hoặc message broker; mỗi service cần xử lý network failure, version compatibility và dữ liệu phân tán.
+**Microservices** are services with separate runtime boundaries, typically owning their data and deployed independently. They communicate via APIs, RPC, events, or message brokers; each service must handle network failures, version compatibility, and distributed data.
 
 ~~~text
 MODULAR MONOLITH
@@ -60,31 +60,31 @@ HYBRID ARCHITECTURE
   own data boundary      own data boundary
 ~~~
 
-Khác biệt cốt lõi không phải cách đặt tên thư mục. Đó là ranh giới tiến trình, dữ liệu, giao tiếp, triển khai và trách nhiệm vận hành.
+The core difference is not directory naming. It lies in process, data, communication, deployment, and operational responsibility boundaries.
 
-| Khía cạnh | Modular monolith | Microservices |
+| Aspect | Modular Monolith | Microservices |
 | --- | --- | --- |
-| Runtime | Nhiều module trong cùng process | Nhiều process/service |
-| Deployment | Thường một artifact | Artifact riêng theo service |
-| Giao tiếp nội bộ | Function/interface call | HTTP, gRPC, event hoặc message |
-| Transaction | Có thể dùng transaction cục bộ | Thường cần workflow phân tán |
-| Data ownership | Có thể dùng chung DB nhưng cần module ownership | Service sở hữu dữ liệu riêng |
-| Failure mode | Lỗi process có thể ảnh hưởng nhiều module | Có partial failure và network failure |
-| Scaling | Thường scale application; có thể tách worker | Có thể scale từng service |
-| Testing | Module/component tests trong cùng ứng dụng | Contract/integration tests giữa service |
-| Vận hành | Ít runtime unit hơn | Nhiều deployable unit và dependency |
-| Autonomy | Module boundary ở code | Có thể độc lập cả code, data và deploy |
+| Runtime | Multiple modules in one process | Multiple processes/services |
+| Deployment | Usually one artifact | Separate artifact per service |
+| Internal communication | Function/interface calls | HTTP, gRPC, events, or messages |
+| Transactions | Can use local transactions | Usually require distributed workflows |
+| Data ownership | May share a DB but needs module ownership | Services own separate data |
+| Failure modes | Process failure can impact multiple modules | Partial and network failures occur |
+| Scaling | Typically scale application; workers can split | Each service can scale independently |
+| Testing | Module/component tests in one app | Contract/integration tests across services |
+| Operations | Fewer runtime units | Many deployable units and dependencies |
+| Autonomy | Module boundaries in code | Independence across code, data, and deployment |
 
-Một modular monolith có thể có cấu trúc rất tốt và dễ thay đổi. Một hệ thống microservices có thể vẫn coupling chặt nếu mọi thay đổi phải phát hành cùng lúc hoặc truy cập database của nhau.
+A modular monolith can be well-structured and easy to evolve. A microservices system can remain tightly coupled if every change must release simultaneously or services access each other's databases.
 
-## 2. Kiến trúc kết hợp là gì?
+## 2. What Is a Hybrid Architecture?
 
-Kiến trúc kết hợp (hybrid architecture) dùng các kiểu triển khai khác nhau cho những capability khác nhau. Ví dụ:
-- Order, Customer và Support nằm trong một modular monolith vì thường thay đổi cùng nhau và cần transaction cục bộ.
-- Catalog tách thành service riêng vì traffic đọc cao, cache/search và scaling khác biệt.
-- Payment tích hợp nhà cung cấp ngoài, có security boundary, quota và vận hành riêng.
-- Notification chạy worker/service riêng vì workload bất đồng bộ và có thể scale theo queue.
-- Data Platform xử lý pipeline và analytics với vòng đời khác ứng dụng giao dịch.
+A hybrid architecture uses different deployment styles for different capabilities. For example:
+- Order, Customer, and Support sit inside a modular monolith because they frequently change together and require local transactions.
+- Catalog is extracted into a separate service due to heavy read traffic, caching/search, and distinct scaling needs.
+- Payment integrates with external providers and has separate security boundaries, quotas, and operations.
+- Notification runs as a dedicated worker/service because its workload is asynchronous and scales with queues.
+- The Data Platform handles pipelines and analytics with a lifecycle distinct from transactional applications.
 
 ~~~text
                          Clients
@@ -108,67 +108,67 @@ Kiến trúc kết hợp (hybrid architecture) dùng các kiểu triển khai kh
                +---- Event -------> Data Platform
 ~~~
 
-Trong ví dụ, các module nội bộ vẫn có boundary rõ. Khi một module có nhu cầu độc lập đủ lớn, nó có thể được tách ra thành service mà không phải tách tất cả module khác cùng lúc.
+In this example, internal modules still maintain crisp boundaries. When a module develops sufficient need for independence, it can be extracted into a service without splitting every other module at the same time.
 
-**Hybrid không phải trạng thái nửa vời.** Đây là một lựa chọn có chủ đích: dùng boundary trong tiến trình khi nó đủ tốt, và tạo boundary phân tán khi lợi ích của triển khai riêng lớn hơn chi phí.
+**Hybrid is not a half-baked state.** It is an intentional choice: keep in-process boundaries where they work well, and introduce distributed boundaries where the benefits of independent deployment outweigh the costs.
 
-## 3. Vì sao không cần tách mọi module thành microservice?
+## 3. Why Not Extract Every Module into a Microservice?
 
-Mỗi service mới tạo thêm một đơn vị cần build, deploy, monitor, bảo mật và hỗ trợ. Nếu hai capability:
-- Thường xuyên thay đổi cùng nhau.
-- Cần transaction đồng bộ trên cùng một thao tác nghiệp vụ.
-- Có cùng owner và cùng SLO.
-- Có tải và nhu cầu tài nguyên tương tự.
-- Chưa có lý do rõ ràng về failure isolation.
-- Chưa có contract ổn định giữa chúng.
+Every new service adds a unit to build, deploy, monitor, secure, and support. If two capabilities:
+- Frequently change together.
+- Require synchronous transactions within the same business operation.
+- Share the same owner and SLOs.
+- Have similar load and resource profiles.
+- Lack a clear need for failure isolation.
+- Lack a stable contract between them.
 
-thì giữ chúng trong cùng modular monolith có thể đơn giản và kinh tế hơn.
+keeping them in the same modular monolith can be simpler and more economical.
 
-Ví dụ Order và OrderLine thường thuộc cùng một aggregate hoặc transaction. Nếu tách thành hai service chỉ vì chúng là hai entity, mỗi lần tạo đơn có thể cần network call, saga và reconciliation mà không tạo lợi ích tổ chức tương ứng.
+For example, `Order` and `OrderLine` usually belong to the same aggregate or transaction. Splitting them into two services just because they are two entities could turn every order creation into network calls, sagas, and reconciliation without corresponding organizational benefits.
 
-Ngược lại, Catalog có thể có lượng đọc rất lớn và thay đổi độc lập với Order; tách Catalog có thể cho phép cache, search và scaling riêng mà không cần nhân bản toàn bộ ứng dụng.
+Conversely, Catalog may face massive read traffic and evolve independently from Order; extracting Catalog permits dedicated caching, search, and scaling without replicating the entire application.
 
-**Chọn ranh giới theo business capability và lý do vận hành**, không theo số class, bảng hay controller.
+**Choose boundaries based on business capabilities and operational drivers**, not class, table, or controller counts.
 
-## 4. Bounded context và module boundary
+## 4. Bounded Contexts and Module Boundaries
 
-Một module nên đại diện cho một phần domain có ngôn ngữ, quy tắc và trách nhiệm rõ. Domain-driven design gọi ranh giới ngữ nghĩa đó là bounded context.
+A module should represent a slice of the domain with clear language, rules, and responsibilities. Domain-driven design calls this semantic boundary a bounded context.
 
-Ví dụ trong thương mại điện tử:
-- Catalog quản lý mô tả, danh mục và thuộc tính sản phẩm.
-- Pricing quản lý giá và chính sách khuyến mãi.
-- Order quản lý vòng đời đơn hàng.
-- Payment quản lý giao dịch thanh toán.
-- Inventory quản lý khả năng giữ và xuất kho.
-- Customer quản lý hồ sơ khách hàng.
-- Notification quản lý kênh gửi thông báo.
+Examples in e-commerce:
+- Catalog manages product descriptions, categories, and attributes.
+- Pricing manages prices and promotional policies.
+- Order manages order lifecycles.
+- Payment manages payment transactions.
+- Inventory manages stock reservations and fulfillment stock.
+- Customer manages customer profiles.
+- Notification manages delivery channels.
 
-Không phải tất cả bounded context đều cần một microservice. Chúng có thể bắt đầu là module trong một ứng dụng, sau đó chỉ tách những context cần runtime independence.
+Not every bounded context needs a microservice. Contexts can start as modules inside one application, extracting only those requiring runtime independence.
 
-### Dấu hiệu một module boundary tốt
+### Signs of a Good Module Boundary
 
-- Có tên và mục đích nghiệp vụ dễ hiểu.
-- Có owner chịu trách nhiệm.
-- Dữ liệu được truy cập qua interface do module sở hữu.
-- Module khác không sửa trực tiếp bảng hoặc entity nội bộ.
-- Business rule được thực thi trong module sở hữu.
-- Dependency direction rõ và ít vòng lặp.
-- Có thể kiểm thử module mà không khởi chạy mọi module khác.
-- Có thể thay implementation mà không buộc caller thay đổi.
+- Has an understandable business name and purpose.
+- Has an accountable owner.
+- Data is accessed through interfaces owned by the module.
+- Other modules do not directly modify internal tables or entities.
+- Business rules are enforced inside the owning module.
+- Dependency direction is clear with minimal cycles.
+- Can be tested without booting every other module.
+- Implementations can change without forcing callers to change.
 
-### Dấu hiệu boundary yếu
+### Signs of Weak Boundaries
 
-- Các module import entity/repository nội bộ của nhau.
-- Một bảng có nhiều nhóm ghi trực tiếp.
-- Thay đổi một field làm hàng loạt module compile lại.
-- Business logic bị chia giữa controller của module A và repository của module B.
-- Một use case cần gọi vòng qua nhiều module để hoàn tất.
-- Tên module theo tầng kỹ thuật (common, utils, shared) nhưng không có domain ownership.
-- Mọi module đều phụ thuộc vào một shared model khổng lồ.
+- Modules import one another's internal entities/repositories.
+- Multiple teams write directly to the same table.
+- Changing one field forces recompilation across many modules.
+- Business logic is split between module A's controller and module B's repository.
+- One use case bounces around multiple modules to complete.
+- Modules are named after technical layers (`common`, `utils`, `shared`) without domain ownership.
+- Every module depends on a giant shared model.
 
-## 5. Cấu trúc modular monolith trong Spring Boot
+## 5. Modular Monolith Structure in Spring Boot
 
-Một ứng dụng Spring Boot có thể chia package theo module:
+A Spring Boot application can organize packages by module:
 
 ~~~text
 commerce-app/
@@ -201,9 +201,9 @@ commerce-app/
     support/
 ~~~
 
-Cấu trúc package là bước đầu. Cần quy định package nào public, package nào internal và module nào được phụ thuộc vào module nào.
+Package structure is the first step. You must define which packages are public, which are internal, and which modules may depend on which.
 
-Một interface của Order module có thể là:
+An Order module interface might look like:
 
 ~~~java
 package com.example.commerce.order.api;
@@ -213,7 +213,7 @@ public interface OrderQueries {
 }
 ~~~
 
-Implementation nằm trong module Order:
+Its implementation sits inside the Order module:
 
 ~~~java
 package com.example.commerce.order.application;
@@ -221,29 +221,29 @@ package com.example.commerce.order.application;
 import com.example.commerce.order.api.OrderQueries;
 
 public class OrderQueryService implements OrderQueries {
-    // Inject repository thuộc sở hữu Order.
+    // Inject repositories owned by Order.
 }
 ~~~
 
-Customer hoặc Support có thể gọi interface được công bố thay vì truy cập OrderRepository hoặc OrderEntity trực tiếp.
+Customer or Support calls the published interface rather than directly accessing `OrderRepository` or `OrderEntity`.
 
-Mã ví dụ chỉ minh họa boundary; trong ứng dụng thật cần định nghĩa DTO, validation, exception và cách đăng ký bean phù hợp.
+This snippet merely illustrates boundaries; a real application requires DTOs, validation, exception handling, and appropriate bean registration.
 
-### Dùng Spring Modulith khi phù hợp
+### Using Spring Modulith Where Appropriate
 
-Spring Modulith cung cấp cơ chế hỗ trợ tổ chức và kiểm tra module trong ứng dụng Spring Boot. Có thể dùng để:
-- Xác định module theo package.
-- Kiểm tra dependency giữa module.
-- Phát hiện truy cập package nội bộ.
-- Viết integration test theo module.
-- Ghi nhận quan hệ module bằng tài liệu/diagram.
-- Hỗ trợ event publication trong ứng dụng.
+Spring Modulith provides mechanisms to organize and verify modules inside a Spring Boot app. It can help:
+- Define modules by package.
+- Verify inter-module dependencies.
+- Detect access to internal packages.
+- Write module-scoped integration tests.
+- Document module relationships via generated diagrams.
+- Support application event publication.
 
-Không bắt buộc mọi modular monolith dùng Spring Modulith. Có thể bắt đầu bằng package convention, ArchUnit hoặc các test kiến trúc riêng. Điều quan trọng là boundary được kiểm tra tự động và không phụ thuộc hoàn toàn vào quy ước miệng.
+Not every modular monolith must use Spring Modulith. You can start with package conventions, ArchUnit, or custom architecture tests. What matters is automated boundary verification rather than relying solely on verbal agreements.
 
-## 6. Kiểm soát dependency giữa các module
+## 6. Controlling Dependencies Between Modules
 
-Ví dụ dependency mong muốn:
+Desired dependency structure:
 
 ~~~text
 Web/API Layer
@@ -262,29 +262,29 @@ Order Module ---> Pricing Public API
 Order Module ---> Internal Order Repository
 ~~~
 
-Một module nên phụ thuộc vào public interface của module khác. Tránh để Order import CustomerEntity rồi dùng entity đó làm dữ liệu nghiệp vụ nội bộ.
+A module should depend only on the public interfaces of other modules. Prevent Order from importing `CustomerEntity` and using it as internal business data.
 
-Có thể áp dụng:
-- Java package visibility và module boundaries.
-- Gradle subprojects hoặc Maven modules khi cần build isolation.
-- ArchUnit tests kiểm tra dependency rule.
+Mechanisms to apply:
+- Java package visibility and module boundaries.
+- Gradle subprojects or Maven modules when build isolation is needed.
+- ArchUnit tests verifying dependency rules.
 - Spring Modulith module verification.
-- API/DTO riêng cho từng module.
-- Code review rule không import internal package.
+- Dedicated APIs/DTOs per module.
+- Code review rules banning internal package imports.
 
-### Có nên tạo một Gradle subproject cho mỗi module?
+### Should You Create One Gradle Subproject per Module?
 
-Không nhất thiết. Package/module boundary có thể đủ khi build vẫn nhanh và các module dùng chung artifact. Tạo subproject có ích nếu cần:
-- Compile/test riêng.
-- Dependency graph rõ hơn.
-- Tách API artifact khỏi implementation.
-- Build cache và task isolation tốt hơn.
+Not necessarily. Package/module boundaries may suffice while builds remain fast and modules share one artifact. Subprojects help if you need:
+- Independent compilation/testing.
+- A clearer dependency graph.
+- Separating API artifacts from implementations.
+- Better build caching and task isolation.
 
-Nhưng mỗi subproject thêm cấu hình và có thể làm build phức tạp. Không tạo module build chỉ để mỗi folder có một build.gradle.
+However, each subproject adds configuration and build complexity. Do not create build modules just so every folder has a `build.gradle`.
 
-## 7. Quy tắc sở hữu dữ liệu trong kiến trúc kết hợp
+## 7. Data Ownership Rules in a Hybrid Architecture
 
-Một vấn đề thường gặp là modular monolith dùng chung database, trong khi microservices sở hữu database riêng. Hai cách này có thể cùng tồn tại nếu quy tắc truy cập rõ.
+A common tension is that modular monoliths often share a database, whereas microservices own separate databases. Both can coexist if access rules are explicit.
 
 ~~~text
 Commerce DB
@@ -299,43 +299,43 @@ Payment Service
   +-- Payment DB         (Payment owns)
 ~~~
 
-Trong Commerce DB, các module có thể cùng dùng một database engine/schema hoặc schema riêng. Nhưng **mỗi module cần quyền sở hữu logic đối với bảng của mình**:
-- Chỉ Order module thay đổi order tables.
-- Customer module công bố API để đọc/cập nhật hồ sơ.
-- Support dùng API hoặc query interface được công bố.
-- Migration của một module không được tự ý phá dữ liệu module khác.
+Inside `Commerce DB`, modules may share a database engine/schema or use separate schemas. Yet **each module must have logical ownership over its tables**:
+- Only the Order module modifies order tables.
+- The Customer module exposes APIs to read/update profiles.
+- Support uses published APIs or query interfaces.
+- Migrations for one module must never arbitrarily break another module's data.
 
-Khi một module được tách ra, cần chuyển quyền sở hữu dữ liệu và đường truy cập. Việc tạo database mới nhưng vẫn cho monolith truy cập trực tiếp cả hai nơi có thể duy trì coupling lâu dài.
+When a module is extracted, transfer data ownership and access paths. Creating a new database while letting the monolith write directly to both perpetuates coupling.
 
-### Shared database có phải luôn sai?
+### Is a Shared Database Always Wrong?
 
-Không. Một database cluster có thể phục vụ nhiều schema/module nếu:
-- Có ownership rõ.
-- Quyền DB tách theo role/schema khi phù hợp.
-- Migration có kiểm soát.
-- Không truy cập bảng nội bộ của module khác.
-- Backup/restore và capacity được quản lý.
-- Không tạo một transaction cross-service khó kiểm soát khi module được tách.
+No. A database cluster can serve multiple schemas/modules if:
+- Ownership is explicit.
+- DB privileges are separated by role/schema where appropriate.
+- Migrations are controlled.
+- Internal tables of other modules are never queried directly.
+- Backup/restore and capacity are managed.
+- Extracting a module does not leave behind unmanageable cross-service transactions.
 
-Logical data ownership có thể đi trước physical database separation. Đây thường là bước chuyển đổi thực tế hơn.
+Logical data ownership can precede physical database separation. That is often a more pragmatic migration path.
 
-## 8. Giao tiếp nội bộ và giao tiếp giữa service
+## 8. Internal Communication vs. Inter-Service Communication
 
-Trong modular monolith, module gọi public interface bằng function call trong cùng process. Khi capability được tách thành microservice, giao tiếp chuyển qua network hoặc message broker.
+In a modular monolith, modules call public interfaces via in-process function calls. When a capability is extracted into a microservice, communication moves across a network or message broker.
 
-| Tình huống | Trong modular monolith | Trong hybrid |
+| Scenario | In Modular Monolith | In Hybrid |
 | --- | --- | --- |
-| Order cần thông tin Customer | Customer public API/interface | HTTP/gRPC hoặc snapshot/event |
-| Order cần xác nhận Payment | Payment port/adapter | Payment API hoặc command/event |
-| Catalog thay đổi sản phẩm | Module event nội bộ | Integration event từ Catalog Service |
-| Notification gửi email | Application event/job | Queue và Notification Worker |
-| Reporting đọc dữ liệu | Query module được công bố | Data product/read model |
+| Order needs Customer info | Customer public API/interface | HTTP/gRPC or snapshot/event |
+| Order needs Payment confirmation | Payment port/adapter | Payment API or command/event |
+| Catalog updates products | Internal module event | Integration event from Catalog Service |
+| Notification sends email | Application event/job | Queue and Notification Worker |
+| Reporting reads data | Published query module | Data product/read model |
 
-Không nên giữ nguyên một interface đồng bộ rồi thay implementation bằng HTTP mà không xem xét timeout, retry, partial failure và latency. Một method call nội bộ có thể trả kết quả ngay; network call có thể timeout sau khi server đã thực hiện side effect.
+Do not keep an identical synchronous interface and swap its implementation to HTTP without considering timeouts, retries, partial failures, and latency. An in-process method call returns immediately; a network call can time out after the server already executed the side effect.
 
-### Ports and adapters
+### Ports and Adapters
 
-Có thể định nghĩa một port trong Order:
+Order can define a port:
 
 ~~~java
 public interface PaymentPort {
@@ -343,23 +343,23 @@ public interface PaymentPort {
 }
 ~~~
 
-Trong modular monolith, implementation có thể là adapter gọi module Payment nội bộ. Khi tách Payment thành service, implementation thay bằng HTTP/gRPC client. Use case Order vẫn phụ thuộc vào abstraction, nhưng contract và semantics phải đủ rõ để hai cách triển khai tương đương.
+Inside the modular monolith, the implementation can adapt to the internal Payment module. Once Payment becomes a separate service, swap in an HTTP/gRPC client implementation. Order use cases still depend on the abstraction, though contracts and semantics must be explicit enough for both implementations to behave equivalently.
 
-Không dùng abstraction để che giấu distributed failure. Adapter từ xa phải thể hiện timeout, lỗi retryable, idempotency và trạng thái pending đúng trong application model.
+Never use abstractions to hide distributed failures. Remote adapters must surface timeouts, retryable errors, idempotency, and pending states accurately in the application model.
 
-## 9. Khi nào giao tiếp đồng bộ, khi nào dùng event?
+## 9. When Synchronous Communication vs. Events?
 
-**Synchronous API** phù hợp khi caller cần câu trả lời ngay và nghiệp vụ không thể tiếp tục nếu chưa có kết quả. Ví dụ lấy báo giá hiện tại hoặc kiểm tra quyền trước khi thực hiện một thao tác.
+**Synchronous APIs** fit when the caller needs an immediate answer and business logic cannot proceed without it—such as retrieving a live quote or checking permissions before an action.
 
-**Asynchronous event/command** phù hợp khi công việc có thể xử lý sau, cần tách thời gian sống của producer và consumer, hoặc có nhiều consumer phản ứng với một thay đổi. Ví dụ gửi email sau khi đơn được xác nhận hoặc cập nhật analytics.
+**Asynchronous events/commands** fit when work can happen later, producer and consumer lifecycles must be decoupled, or multiple consumers react to one change—such as sending confirmation emails or updating analytics.
 
-Trong hybrid architecture:
-- Giao tiếp giữa module nội bộ có thể là interface/event trong process.
-- Giao tiếp qua boundary microservice cần contract rõ.
-- Không đưa mọi lời gọi nội bộ lên broker chỉ để “đồng nhất kiến trúc”.
-- Không dùng synchronous call xuyên nhiều service cho mọi bước nếu có thể xử lý bằng workflow bất đồng bộ.
+In a hybrid architecture:
+- Inter-module calls inside the process can use in-process interfaces/events.
+- Calls across microservice boundaries require explicit contracts.
+- Do not push every internal call onto a broker just for "architectural uniformity".
+- Do not chain synchronous calls across multiple services for every step when an asynchronous workflow works better.
 
-### Ví dụ tạo đơn
+### Order Creation Example
 
 ~~~text
 Client
@@ -388,63 +388,63 @@ Commerce App / Order Module
       Order state update
 ~~~
 
-Thiết kế thực tế cần xác định bước nào đồng bộ, bước nào bất đồng bộ, khi nào đơn được coi là accepted/confirmed, cách retry và cách bù trừ khi giữ hàng hoặc thanh toán thất bại.
+Real designs must specify which steps are sync vs. async, when an order is considered accepted vs. confirmed, retry strategies, and compensation if reservation or payment fails.
 
-## 10. Transaction trong module và giữa microservice
+## 10. Transactions Within Modules vs. Across Microservices
 
-Trong modular monolith, nhiều module có thể tham gia cùng một database transaction nếu domain và schema cho phép. Ví dụ Order và OrderLine cùng commit một giao dịch trong Order boundary.
+In a modular monolith, multiple modules can participate in a single database transaction when the domain and schema permit. For instance, `Order` and `OrderLine` commit atomically inside the Order boundary.
 
-Khi tách module thành service, transaction đó có thể trở thành distributed workflow. Cần dùng:
+When a module splits into a service, that transaction can turn into a distributed workflow requiring:
 - Saga orchestration/choreography.
-- Transactional outbox.
-- Idempotent command/event consumer.
-- Reservation và compensation.
-- State machine cho trạng thái trung gian.
-- Reconciliation khi một bước không có kết quả rõ.
+- Transactional outboxes.
+- Idempotent command/event consumers.
+- Reservations and compensation.
+- State machines for intermediate states.
+- Reconciliation when a step's outcome is unclear.
 
-Không nên tách một module có transaction xuyên suốt dày đặc nếu chưa có cách phân chia business invariant hợp lý.
+Avoid extracting a module tightly entangled in dense cross-module transactions before figuring out how to partition business invariants cleanly.
 
-### Transaction boundary là tín hiệu chọn service boundary
+### Transaction Boundaries Signal Service Boundaries
 
-Hãy quan sát những dữ liệu luôn phải cập nhật nguyên tử. Nếu một thao tác thường xuyên ghi Order, Payment và Inventory trong cùng một transaction, việc tách ba phần có thể tăng chi phí đáng kể. Có thể giữ phần có invariant chặt trong cùng module hoặc thiết kế workflow bất đồng bộ nếu nghiệp vụ cho phép trạng thái trung gian.
+Observe which data must always update atomically. If an operation routinely writes Order, Payment, and Inventory in a single transaction, splitting all three can raise costs sharply. Keep tightly coupled invariants in one module, or design an asynchronous workflow if the business allows intermediate states.
 
-Không phải mọi transaction cross-module đều cấm tách; câu hỏi là tần suất, độ nhạy của invariant và khả năng chấp nhận eventual consistency.
+Not every cross-module transaction forbids splitting; evaluate frequency, invariant sensitivity, and tolerance for eventual consistency.
 
-## 11. Consistency trong kiến trúc kết hợp
+## 11. Consistency in a Hybrid Architecture
 
-Modular monolith có thể đọc dữ liệu trong cùng transaction và thường có consistency mạnh hơn giữa module dùng chung DB. Microservice có data store riêng thường phải chấp nhận replication lag hoặc eventual consistency cho một số read model.
+A modular monolith can read within the same transaction and generally offers stronger consistency among modules sharing a DB. Microservices with dedicated datastores must often tolerate replication lag or eventual consistency for certain read models.
 
-Ví dụ Catalog Service phát ProductUpdated; Commerce App nhận event và cập nhật một projection phục vụ màn hình hỗ trợ. Trong khoảng event chưa được xử lý, projection có thể cũ.
+For example, Catalog Service emits `ProductUpdated`; Commerce App consumes the event and updates a support-screen projection. Until the event is processed, the projection may be stale.
 
-Cần xác định:
-- Nguồn dữ liệu chuẩn cho từng field.
-- Read-after-write requirement.
-- Freshness SLA cho projection.
-- Cách xử lý duplicate/out-of-order.
-- Cơ chế rebuild/replay.
-- Những quyết định nghiệp vụ nào bắt buộc đọc nguồn chuẩn.
+Define:
+- The authoritative source for each field.
+- Read-after-write requirements.
+- Projection freshness SLAs.
+- Duplicate/out-of-order handling.
+- Rebuild/replay mechanisms.
+- Which business decisions must consult the authoritative source.
 
-Không dùng projection eventual-consistent để quyết định giao dịch nhạy cảm nếu nó có thể stale ngoài mức nghiệp vụ chấp nhận.
+Never rely on an eventually consistent projection to decide sensitive transactions if staleness exceeds business tolerance.
 
-### Snapshot nghiệp vụ
+### Business Snapshots
 
-Order có thể lưu product name và unit price tại thời điểm đặt hàng. Đây là snapshot có chủ đích để giữ lịch sử giao dịch, không phải bản sao cần luôn đồng bộ với Catalog. Hợp đồng phải phân biệt dữ liệu snapshot và dữ liệu tham chiếu hiện hành.
+Order can store the product name and unit price at the time of purchase. This is an intentional snapshot preserving transaction history, not a replica that must stay in sync with Catalog. Contracts must distinguish snapshot data from live reference data.
 
-## 12. Chiến lược tách module thành microservice
+## 12. Strategy for Extracting a Module into a Microservice
 
-Một module trong modular monolith không tự động trở thành microservice chỉ bằng cách chuyển package sang repository khác. Cần lần lượt xử lý:
-1. Ownership và domain boundary.
-2. Public interface và contract.
+A module in a modular monolith does not automatically become a microservice simply by moving its package to another repository. Address step by step:
+1. Ownership and domain boundaries.
+2. Public interfaces and contracts.
 3. Database ownership.
-4. Giao tiếp đồng bộ/bất đồng bộ.
-5. Migration dữ liệu và cutover.
-6. Build/test/deploy pipeline riêng.
-7. Observability, security, capacity và on-call.
-8. Rollback và loại bỏ đường cũ.
+4. Synchronous/asynchronous communication.
+5. Data migration and cutover.
+6. Dedicated build/test/deploy pipelines.
+7. Observability, security, capacity, and on-call.
+8. Rollback and retiring the old path.
 
-### Strangler pattern
+### Strangler Pattern
 
-Strangler pattern chuyển dần traffic hoặc capability từ monolith sang service mới:
+The strangler pattern incrementally shifts traffic or capabilities from the monolith to the new service:
 
 ~~~text
 Before:
@@ -462,13 +462,13 @@ After:
                          -> Commerce App
 ~~~
 
-Ban đầu monolith có thể đóng vai trò facade hoặc adapter, chuyển một số request tới service mới. Sau khi mọi caller đã chuyển, logic cũ được loại bỏ.
+Initially, the monolith can act as a facade or adapter, forwarding selected requests to the new service. Once all callers migrate, the old logic is removed.
 
-Lợi ích là có thể chuyển theo lát nhỏ và giữ hệ thống hoạt động. Chi phí là phải duy trì một thời gian bridge, dual-read/dual-write hoặc routing logic; cần deadline và điều kiện xóa đường cũ để tránh lớp chuyển tiếp tồn tại vĩnh viễn.
+The benefit is migrating in small slices while keeping the system live. The cost is maintaining temporary bridges, dual-reads/dual-writes, or routing logic; set deadlines and removal criteria so transition layers do not become permanent.
 
-## 13. Branch by abstraction
+## 13. Branch by Abstraction
 
-Khi code hiện tại gọi trực tiếp implementation nội bộ, có thể tạo abstraction trước khi thay đổi vị trí triển khai.
+When existing code calls an internal implementation directly, introduce an abstraction before relocating deployment.
 
 ~~~text
 Before:
@@ -490,67 +490,67 @@ Step 3:
   Remove local implementation after cutover
 ~~~
 
-Các bước:
-1. Đặt interface tại boundary do caller sở hữu.
-2. Chuyển caller sử dụng interface, giữ behavior cũ.
-3. Viết implementation remote và kiểm tra contract.
-4. Chuyển traffic bằng config/feature flag nếu cần.
-5. Đối soát kết quả, quan sát latency/error.
-6. Xóa implementation cũ khi không còn consumer.
+Steps:
+1. Place an interface at the boundary owned by the caller.
+2. Switch callers to the interface, keeping existing behavior.
+3. Build the remote implementation and verify contracts.
+4. Shift traffic via configuration/feature flags as needed.
+5. Reconcile results and monitor latency/errors.
+6. Delete the old implementation once no consumers remain.
 
-Đây là cách giảm rủi ro vì phần lớn thay đổi cấu trúc được thực hiện trước khi chuyển network boundary.
+This reduces risk because most structural refactoring happens before crossing a network boundary.
 
-## 14. Di chuyển dữ liệu từ monolith sang service mới
+## 14. Migrating Data from Monolith to New Service
 
-Giả sử Catalog data đang nằm trong Commerce DB và cần chuyển sang Catalog DB.
+Suppose Catalog data resides in `Commerce DB` and must move to `Catalog DB`.
 
-Một lộ trình minh họa:
-1. Xác định bảng, owner, foreign key và mọi truy vấn direct access.
-2. Tạo schema mới ở Catalog Service.
-3. Backfill dữ liệu hiện tại với checkpoint và kiểm tra số lượng/hash nghiệp vụ.
-4. Thiết lập CDC/outbox hoặc một cơ chế đồng bộ thay đổi phát sinh trong lúc backfill.
-5. Chuyển một phần read traffic sang service mới.
-6. So sánh kết quả cũ/mới và đo latency.
-7. Chuyển write ownership sang Catalog.
-8. Ngừng ghi vào bảng cũ sau khi các caller đã chuyển.
-9. Xóa read/write path cũ khi điều kiện hoàn tất được đáp ứng.
+Illustrative path:
+1. Inventory tables, owners, foreign keys, and all direct queries.
+2. Create the new schema in Catalog Service.
+3. Backfill existing data with checkpoints and row-count/business-hash verification.
+4. Set up CDC/outbox or synchronization for changes occurring during backfill.
+5. Shift a portion of read traffic to the new service.
+6. Compare old vs. new outputs and measure latency.
+7. Transfer write ownership to Catalog.
+8. Stop writes to old tables once callers have migrated.
+9. Remove old read/write paths after completion gates are met.
 
-### Dual-write có nguy cơ mất nhất quán
+### Dual-Write Risks Inconsistency
 
-Nếu monolith ghi DB cũ rồi gọi Catalog API để ghi DB mới, một trong hai có thể thành công còn một bên thất bại. Không có transaction nguyên tử tự động giữa hai hệ thống.
+If the monolith writes to the old DB and then calls the Catalog API to write to the new DB, one can succeed while the other fails. There is no automatic atomic transaction spanning both systems.
 
-Có thể dùng outbox, CDC hoặc một source of truth duy nhất trong giai đoạn chuyển. Nếu dual-write bắt buộc, cần idempotency, reconciliation và cơ chế xử lý conflict rõ. Tránh để hai nơi cùng là nguồn chuẩn lâu dài.
+Use outboxes, CDC, or a single source of truth during transition. If dual-writing is unavoidable, establish explicit idempotency, reconciliation, and conflict handling. Avoid leaving two sources of truth permanently.
 
-### Backfill và event ordering
+### Backfill and Event Ordering
 
-Trong khi backfill, một ProductUpdated mới có thể tới trước hoặc sau snapshot cũ. Cần version/timestamp/sequence đáng tin để không để dữ liệu cũ ghi đè dữ liệu mới. Kiểm tra cả record bị xóa trong lúc backfill và tombstone.
+During backfill, a newer `ProductUpdated` event may arrive before or after an older snapshot. Use reliable versions, timestamps, or sequences so stale data never overwrites newer data. Also handle records deleted during backfill and tombstones.
 
-## 15. Expand–migrate–contract cho schema và API
+## 15. Expand–Migrate–Contract for Schemas and APIs
 
-Một thay đổi breaking nên được chia pha:
+Breaking changes should be phased:
 
 **Expand**
-- Thêm bảng/cột/API/event mới.
-- Giữ cấu trúc cũ hoạt động.
-- Deploy producer bridge và kiểm thử tương thích.
+- Add new tables/columns/APIs/events.
+- Keep existing structures working.
+- Deploy producer bridges and verify compatibility.
 
 **Migrate**
-- Backfill dữ liệu.
-- Chuyển consumer sang interface mới.
-- Dual-read hoặc adapter theo kế hoạch.
-- Quan sát traffic, errors và reconciliation.
+- Backfill data.
+- Switch consumers to new interfaces.
+- Dual-read or adapt as planned.
+- Monitor traffic, errors, and reconciliation.
 
 **Contract**
-- Xác nhận không còn consumer hợp lệ dùng đường cũ.
-- Ngừng ghi/đọc cũ.
-- Xóa cột, endpoint, package hoặc adapter.
-- Cập nhật catalog, tài liệu và runbook.
+- Confirm no valid consumers still use the old path.
+- Stop old writes/reads.
+- Drop obsolete columns, endpoints, packages, or adapters.
+- Update catalogs, docs, and runbooks.
 
-Đừng xóa database column trong cùng release đầu tiên thêm cột mới nếu pod cũ vẫn đang chạy. Đừng bỏ endpoint monolith trước khi mobile/partner/worker đã chuyển.
+Never drop a database column in the same first release that adds a new column while older pods are still running. Never remove a monolith endpoint before mobile apps, partners, and workers have migrated.
 
-## 16. Hybrid architecture trong monorepo
+## 16. Hybrid Architecture in a Monorepo
 
-Một monorepo có thể chứa modular monolith và một số microservice:
+A monorepo can house the modular monolith alongside microservices:
 
 ~~~text
 platform/
@@ -575,7 +575,7 @@ platform/
   build-logic/
 ~~~
 
-Có thể build riêng:
+Each can build separately:
 
 ~~~bash
 ./gradlew :commerce-app:test
@@ -583,39 +583,39 @@ Có thể build riêng:
 ./gradlew :payment-service:check
 ~~~
 
-Nếu service phụ thuộc contract artifact trong cùng repository, task graph có thể build phần contract cần thiết. Nhưng không nên để build Catalog tự động compile toàn bộ Commerce App.
+If services depend on contract artifacts in the same repository, the task graph builds only the required contracts. Building Catalog should not automatically compile all of Commerce App.
 
-Monorepo giúp phối hợp thay đổi xuyên boundary trong một pull request, nhưng cần:
+A monorepo simplifies cross-boundary changes in a single pull request, though it requires:
 - Path/dependency-aware CI.
-- Ownership theo thư mục/module.
-- CODEOWNERS hoặc review policy phù hợp.
-- Versioning artifact/contract rõ.
-- Build convention được test.
-- Quy tắc không import implementation module ngoài boundary.
+- Directory/module ownership.
+- `CODEOWNERS` or tailored review policies.
+- Explicit artifact/contract versioning.
+- Tested build conventions.
+- Rules barring imports of implementation modules across boundaries.
 
-## 17. Hybrid architecture trong multi-repo
+## 17. Hybrid Architecture in Multi-Repo
 
-Một lựa chọn khác:
-- Commerce modular monolith trong một repo.
-- Catalog Service trong repo riêng.
-- Payment Service trong repo riêng.
-- Notification Worker trong repo riêng.
-- Contract/schema trong registry hoặc repository được version.
+An alternative layout:
+- Commerce modular monolith in one repo.
+- Catalog Service in its own repo.
+- Payment Service in its own repo.
+- Notification Worker in its own repo.
+- Contracts/schemas in a versioned registry or dedicated repository.
 
-Ưu điểm là ownership và pipeline rõ, service có nhịp phát hành riêng. Chi phí là thay đổi xuyên repo cần pull request ở nhiều nơi, dependency artifact cần publish và consumer phải theo dõi compatibility.
+Benefits include clear ownership and pipelines with independent release cadences. Costs include multi-repo pull requests for cross-cutting changes, publishing dependency artifacts, and consumers tracking compatibility.
 
-Có thể dùng một repository contract riêng, hoặc publish OpenAPI/Protobuf/JSON Schema artifact từ producer. Không cần share implementation source giữa service chỉ để dùng chung DTO.
+You can use a dedicated contracts repository or publish OpenAPI/Protobuf/JSON Schema artifacts from producers. Avoid sharing implementation source across services solely to share DTOs.
 
-## 18. CI/CD và release trong kiến trúc kết hợp
+## 18. CI/CD and Releases in a Hybrid Architecture
 
-Mỗi deployable unit nên có pipeline phù hợp:
-- Modular monolith build/test/package một artifact.
-- Catalog service build/deploy riêng.
-- Payment service có release/security gates phù hợp.
-- Worker có kiểm thử message và consumer contract riêng.
-- Contract change kích hoạt kiểm tra các consumer liên quan.
+Each deployable unit should have an appropriate pipeline:
+- Modular monolith builds/tests/packages one artifact.
+- Catalog service builds/deploys independently.
+- Payment service enforces appropriate release/security gates.
+- Workers run dedicated message and consumer-contract tests.
+- Contract changes trigger verification for affected consumers.
 
-Một pipeline mẫu:
+Sample pipeline:
 
 ~~~text
 Change detected
@@ -645,15 +645,15 @@ Deploy selected unit
 Canary + SLO verification
 ~~~
 
-Nếu một thay đổi chỉ tác động Catalog, không nhất thiết phải build/deploy Payment. Nhưng nếu contract Catalog thay đổi, consumer verification của Order/Commerce cần chạy theo impact graph.
+If a change only touches Catalog, Payment does not need building or deploying. Yet if Catalog's contract changes, consumer verification for Order/Commerce must run per the impact graph.
 
-### Build độc lập không đồng nghĩa bỏ kiểm thử hệ thống
+### Independent Builds Do Not Eliminate System Testing
 
-Vẫn cần một số E2E cho checkout, payment, inventory và các hành trình quan trọng. Mục tiêu là không bắt mọi PR chạy mọi service trong mọi test; chọn phạm vi theo dependency và risk.
+Some end-to-end tests are still required for checkout, payment, inventory, and critical journeys. The goal is avoiding running every service in every PR test; scope tests by dependency and risk.
 
-## 19. API gateway và routing trong giai đoạn chuyển đổi
+## 19. API Gateway and Routing During Transition
 
-Khi tách một capability, gateway có thể route một số endpoint sang service mới và giữ endpoint khác ở monolith.
+When extracting a capability, a gateway can route certain endpoints to the new service while keeping others on the monolith:
 
 ~~~text
 /api/catalog/**  ---> Catalog Service
@@ -661,237 +661,237 @@ Khi tách một capability, gateway có thể route một số endpoint sang ser
 /api/customers/** ---> Commerce App
 ~~~
 
-Gateway cần quản lý:
-- Authentication/authorization và tenant context.
-- Rate limit và quota.
-- Routing/version.
+The gateway must manage:
+- Authentication/authorization and tenant context.
+- Rate limits and quotas.
+- Routing/versioning.
 - Request/response headers.
-- Correlation ID và trace propagation.
-- Timeout và retry có giới hạn.
-- Canary/traffic splitting nếu phù hợp.
+- Correlation IDs and trace propagation.
+- Timeouts and bounded retries.
+- Canary/traffic splitting where applicable.
 
-Không đưa business logic phức tạp vào gateway chỉ để tránh sửa consumer. Gateway là lớp định tuyến/policy; logic domain nên thuộc service sở hữu.
+Do not place complex business logic in the gateway merely to avoid updating consumers. The gateway is a routing/policy layer; domain logic belongs in the owning service.
 
-Trong giai đoạn chuyển, tránh hai route cùng ghi một nguồn dữ liệu mà không có ownership rõ. Routing cần xác định một writer có thẩm quyền cho từng capability.
+During transitions, prevent two routes from writing to the same data source without clear ownership. Routing must enforce a single authoritative writer per capability.
 
-## 20. Security boundary trong mô hình kết hợp
+## 20. Security Boundaries in a Hybrid Model
 
-Module cùng process thường có thể chia sẻ identity/context trong ứng dụng, nhưng microservice có network boundary riêng. Khi tách:
-- Service-to-service authentication cần rõ.
-- Authorization theo user/tenant phải được truyền an toàn.
-- Không tin header do client tự gửi nếu gateway chưa xác thực/ghi đè.
-- Secret/certificate có vòng đời và rotation.
-- Network policy giới hạn caller.
-- API/event payload được phân loại và tối thiểu hóa.
-- Audit access và data retention.
-- Không dùng database credential chung cho mọi service nếu cần isolation.
+Modules in the same process can share in-app identity/context, while microservices enforce separate network boundaries. When splitting:
+- Service-to-service authentication must be explicit.
+- User/tenant authorization must propagate securely.
+- Never trust client-supplied headers unless validated/overwritten by the gateway.
+- Secrets/certificates require lifecycles and rotation.
+- Network policies restrict callers.
+- API/event payloads are classified and minimized.
+- Access auditing and data retention are enforced.
+- Do not share database credentials across services when isolation is needed.
 
-Một service tách riêng có thể tạo security boundary mạnh hơn, nhưng chỉ khi identity, authorization, network và secret được cấu hình đúng. Tách process mà tất cả service dùng cùng quyền database/admin không đem lại isolation đáng kể.
+An extracted service can provide a stronger security boundary, but only when identity, authorization, networking, and secrets are configured properly. Splitting processes while sharing the same DB admin privileges provides minimal isolation.
 
-## 21. Observability và vận hành xuyên boundary
+## 21. Observability and Operations Across Boundaries
 
-Một request có thể đi từ monolith sang Catalog, Payment và Notification. Cần correlation/trace context thống nhất để điều tra.
+A request may flow from the monolith to Catalog, Payment, and Notification. Unified correlation/trace context is required for debugging.
 
-Theo dõi:
-- Latency và error rate theo module/service.
-- Request volume và fan-out.
-- Dependency timeout/retry/circuit breaker.
-- Queue lag và event processing age.
-- DB connection, lock, query latency.
-- Resource usage và autoscaling.
-- Contract mismatch, schema decode failure.
-- Business outcome như checkout success, payment completion.
+Monitor:
+- Latency and error rates per module/service.
+- Request volume and fan-out.
+- Dependency timeouts/retries/circuit breakers.
+- Queue lag and event processing age.
+- DB connections, locks, and query latency.
+- Resource usage and autoscaling.
+- Contract mismatches and schema decode failures.
+- Business outcomes such as checkout success and payment completion.
 
-Trong modular monolith, metrics theo module giúp biết module nào đang gây tải hoặc lỗi dù cùng process. Trong microservice, service-level metrics và distributed tracing giúp khoanh vùng network/dependency.
+In a modular monolith, per-module metrics reveal which module drives load or errors within the shared process. In microservices, service-level metrics and distributed tracing isolate network and dependency issues.
 
-Không chỉ đo CPU và memory. Một Payment Service CPU thấp nhưng bị provider rate limit vẫn có thể là điểm nghẽn của checkout.
+Do not monitor only CPU and memory. A Payment Service with low CPU that is hitting provider rate limits can still bottleneck checkout.
 
-## 22. SLO và failure isolation
+## 22. SLOs and Failure Isolation
 
-Hybrid architecture cần định nghĩa SLO ở cả service và journey:
-- Catalog p95 dưới ngưỡng.
-- Payment success/error rate theo provider behavior.
+A hybrid architecture needs SLOs at both service and user-journey levels:
+- Catalog p95 latency under threshold.
+- Payment success/error rates aligned with provider behavior.
 - Checkout completion rate.
 - Notification delivery age.
 - Data projection freshness.
 
-Khi Catalog down, Order có thể dùng snapshot giá/metadata nếu nghiệp vụ cho phép; khi Payment down, checkout có thể ở trạng thái pending; khi Notification down, đơn vẫn có thể được tạo và thông báo gửi sau. Fallback phải theo domain semantics, không chỉ trả một response mặc định.
+When Catalog is down, Order may use price/metadata snapshots if business rules permit; when Payment is down, checkout may stay pending; when Notification is down, orders can still be created and alerts sent later. Fallbacks must obey domain semantics rather than returning generic default responses.
 
-### Failure mode khác nhau
+### Distinct Failure Modes
 
-- Module trong cùng process có thể bị ảnh hưởng bởi JVM crash, memory pressure hoặc thread pool exhaustion.
-- Microservice có thể lỗi riêng nhưng tạo timeout và retry storm ở caller.
-- Shared database/cache/broker có thể là điểm lỗi chung.
-- Gateway có thể trở thành bottleneck.
-- Một lỗi trong module có thể chiếm thread pool chung và ảnh hưởng module khác.
+- Modules in the same process share blast radius from JVM crashes, memory pressure, or thread pool exhaustion.
+- Microservices fail independently, yet can trigger timeouts and retry storms at callers.
+- Shared databases/caches/brokers remain shared points of failure.
+- Gateways can become bottlenecks.
+- A bug in one module can exhaust a shared thread pool and starve others.
 
-Tách service chỉ cải thiện isolation khi có resource boundary, timeout, concurrency limit, fallback và dependency topology phù hợp.
+Splitting services improves isolation only when paired with proper resource boundaries, timeouts, concurrency limits, fallbacks, and dependency topologies.
 
-## 23. Scaling theo nhu cầu
+## 23. Scaling on Demand
 
-Một lợi ích của hybrid là chỉ scale capability cần thiết.
+A key hybrid benefit is scaling only the capabilities that need it.
 
-Ví dụ:
-- Catalog Service scale từ 3 lên 15 replica trong flash sale.
-- Commerce App giữ 5 replica vì Order/Customer có tải thấp hơn.
-- Notification Worker scale theo queue lag.
-- Payment Adapter bị giới hạn bởi quota provider, nên dùng rate limiter thay vì tăng pod vô hạn.
+Examples:
+- Catalog Service scales from 3 to 15 replicas during flash sales.
+- Commerce App stays at 5 replicas because Order/Customer traffic is lower.
+- Notification Worker scales based on queue lag.
+- Payment Adapter is bounded by provider quotas, using rate limiting rather than scaling pods indefinitely.
 
-Nhưng nếu Commerce App vẫn chứa Catalog logic hoặc mọi request Order gọi Catalog đồng bộ nhiều lần, phần tải có thể vẫn bị coupling. Sau khi tách, phải loại bỏ logic cũ và tối ưu fan-out/cache.
+However, if Commerce App still holds Catalog logic or every Order request synchronously calls Catalog multiple times, load stays coupled. After extraction, remove legacy logic and optimize fan-out/caching.
 
-### Scale độc lập cần capacity của dependency
+### Independent Scaling Requires Dependency Capacity
 
-Catalog scale lên 15 pod nhưng database Catalog chỉ chịu 500 connection hoặc Search cluster đã nghẽn thì service không tăng throughput tương ứng. Hãy tính connection pool tổng, DB IOPS, cache, broker và provider quota.
+Scaling Catalog to 15 pods helps little if Catalog's database caps at 500 connections or the Search cluster is saturated. Account for total connection pools, DB IOPS, caches, brokers, and provider quotas.
 
-## 24. Chi phí và trade-off của kiến trúc kết hợp
+## 24. Costs and Trade-offs of a Hybrid Architecture
 
-| Hạng mục | Lợi ích | Chi phí/rủi ro |
+| Item | Benefits | Costs / Risks |
 | --- | --- | --- |
-| Modular monolith core | Transaction và code flow đơn giản | Một artifact, blast radius process chung |
-| Microservice chọn lọc | Scale/deploy/ownership riêng | Network, data consistency, on-call |
-| Shared platform | Chuẩn hóa build, observability, security | Chi phí platform và dependency chung |
-| API/event contracts | Ranh giới rõ và consumer tự chủ | Versioning, compatibility và migration |
-| Data replication | Read model phù hợp từng workload | Lag, replay, reconciliation |
-| Selective extraction | Giảm rủi ro big-bang | Giai đoạn bridge và dual-run |
-| Monorepo | Dễ thay đổi xuyên boundary | CI/ownership cần quản lý |
-| Multi-repo | Pipeline/release rõ | Coordination và dependency artifacts |
+| Modular monolith core | Simpler transactions and code flows | Single artifact, shared process blast radius |
+| Selective microservices | Independent scaling/deployment/ownership | Networking, data consistency, on-call |
+| Shared platform | Standardized builds, observability, security | Platform costs and shared dependencies |
+| API/event contracts | Clear boundaries and consumer autonomy | Versioning, compatibility, and migrations |
+| Data replication | Read models tailored per workload | Lag, replay, reconciliation |
+| Selective extraction | Avoids big-bang rewrite risk | Temporary bridges and dual-run phases |
+| Monorepo | Easier cross-boundary changes | CI and ownership governance required |
+| Multi-repo | Crisp pipelines/releases | Coordination and dependency artifacts |
 
-TCO phải tính cả:
-- Runtime baseline của mỗi process.
-- CI/CD, artifact registry và image scanning.
-- Database, broker, cache và storage.
-- Logs, metrics, traces và alert.
-- Security, secret, certificate và audit.
-- Testing nhiều phiên bản.
-- Team coordination, on-call và incident.
-- Migration, dual-run và cleanup đường cũ.
+TCO must include:
+- Baseline runtime footprint per process.
+- CI/CD, artifact registries, and image scanning.
+- Databases, brokers, caches, and storage.
+- Logs, metrics, traces, and alerts.
+- Security, secrets, certificates, and audits.
+- Multi-version testing.
+- Team coordination, on-call, and incident response.
+- Migrations, dual-runs, and retiring legacy paths.
 
-Kiến trúc kết hợp không mặc định rẻ hơn. Nó giúp chọn đúng nơi chấp nhận chi phí phân tán và nơi nên giữ đơn giản.
+A hybrid architecture is not inherently cheaper. It lets you intentionally choose where to pay distributed systems costs and where to keep things simple.
 
-## 25. Khi nào nên giữ capability trong modular monolith?
+## 25. When to Keep a Capability in the Modular Monolith
 
-Giữ module nội bộ thường hợp lý khi:
-- Business rules thay đổi cùng nhau.
-- Có nhiều transaction cần atomicity cục bộ.
-- Tải và SLO tương tự các module khác.
-- Không cần failure/security boundary riêng.
-- Cùng một team sở hữu và vận hành.
-- Giao tiếp giữa module rất thường xuyên và đồng bộ.
-- Chi phí tách dữ liệu/API lớn hơn lợi ích.
-- Domain chưa ổn định, boundary còn đang học hỏi.
+Keeping a module internal is usually sensible when:
+- Business rules change together.
+- Many transactions require local atomicity.
+- Load and SLOs resemble other modules.
+- Separate failure or security boundaries are unnecessary.
+- The same team owns and operates it.
+- Inter-module communication is very frequent and synchronous.
+- Costs of splitting data/APIs outweigh benefits.
+- The domain is still unstable and boundaries are evolving.
 
-Ví dụ Order và OrderLine có thể nên ở cùng module; Customer và Support có thể ở chung ứng dụng nhưng tách module nếu ownership/data boundary rõ. Quyết định phụ thuộc nghiệp vụ, không có danh sách module luôn phải tách.
+For instance, `Order` and `OrderLine` usually belong together; `Customer` and `Support` can live in one application as separate modules if ownership and data boundaries are clear. Decisions follow business reality—there is no universal list of modules that must always be split.
 
-## 26. Khi nào nên tách thành microservice?
+## 26. When to Extract into a Microservice
 
-Tách khi có bằng chứng về một hoặc nhiều nhu cầu:
-- Một capability cần deploy theo nhịp riêng thường xuyên.
-- Workload cần scaling khác biệt đáng kể.
-- Cần failure isolation hoặc security boundary riêng.
-- Data ownership đã rõ và có thể chuyển khỏi shared DB.
-- Một team có thể sở hữu từ code tới production.
-- Contract với consumer ổn định và kiểm thử được.
-- Hạ tầng/observability/on-call đủ trưởng thành.
-- Có thể chấp nhận consistency model và workflow mới.
-- Lợi ích đo được lớn hơn migration và vận hành bổ sung.
+Extract when evidence supports one or more drivers:
+- A capability needs to deploy frequently on its own cadence.
+- Workloads have starkly different scaling profiles.
+- Separate failure isolation or security boundaries are needed.
+- Data ownership is clear and separable from shared DBs.
+- A team can own it from code to production.
+- Consumer contracts are stable and testable.
+- Infrastructure, observability, and on-call practices are mature enough.
+- The new consistency model and workflows are acceptable.
+- Measurable benefits outweigh migration and operational overhead.
 
-Không tách chỉ vì module có nhiều class, nhiều bảng hoặc muốn dùng một công nghệ khác. Một module lớn có thể cần refactor nội bộ trước khi có lý do triển khai riêng.
+Do not split merely because a module has many classes, many tables, or wants a different technology stack. A large module may just need internal refactoring before justifying separate deployment.
 
-## 27. Một ví dụ lựa chọn boundary: Commerce
+## 27. Boundary Selection Example: Commerce
 
-Giả sử hệ thống có:
-- Catalog: 70% traffic đọc, nhiều cache/search, cập nhật không quá thường xuyên.
-- Order: nghiệp vụ giao dịch, nhiều invariant và cần transaction rõ.
-- Payment: tích hợp provider ngoài, quota và security riêng.
-- Notification: tác vụ bất đồng bộ, retry và queue.
-- Support: giao diện nội bộ, thay đổi cùng Order/Customer.
+Suppose a system has:
+- Catalog: 70% read traffic, heavy caching/search, infrequent updates.
+- Order: transactional business rules, heavy invariants, explicit transaction needs.
+- Payment: external provider integration, distinct quotas and security.
+- Notification: asynchronous tasks, retries, and queues.
+- Support: internal UI, evolving alongside Order/Customer.
 
-Một phương án kết hợp:
-- Tách Catalog thành microservice.
-- Tách Payment khi có ownership và quota management rõ.
-- Tách Notification Worker vì workload queue độc lập.
-- Giữ Order, Customer và Support trong modular monolith nếu chúng cần thay đổi/transaction cùng nhau.
-- Định nghĩa contract cho Catalog, Payment và Notification.
-- Giữ module boundary nội bộ để sau này có thể tách thêm nếu bằng chứng xuất hiện.
+A hybrid option:
+- Extract Catalog into a microservice.
+- Extract Payment once ownership and quota management are clear.
+- Extract Notification Worker because queue workloads are independent.
+- Keep Order, Customer, and Support inside the modular monolith if they evolve and transact together.
+- Define contracts for Catalog, Payment, and Notification.
+- Preserve internal module boundaries so further extraction remains straightforward if evidence emerges.
 
-Đây là lựa chọn minh họa. Nếu Order và Customer có nhịp thay đổi độc lập hoặc cần security isolation, ranh giới có thể khác. Nếu Catalog và Order luôn cần transaction mạnh cùng dữ liệu, tách Catalog có thể không phù hợp như ví dụ.
+This is an illustrative choice. If Order and Customer develop independent release cadences or need security isolation, boundaries may shift. If Catalog and Order strictly require strong shared transactions on the same data, extracting Catalog may not fit as shown.
 
-## 28. Roadmap tiến hóa từ monolith sang hybrid
+## 28. Evolution Roadmap from Monolith to Hybrid
 
-Một roadmap thực tế có thể gồm:
+A practical roadmap may consist of:
 
-**Giai đoạn 1 — Làm rõ cấu trúc**
-- Lập domain map và dependency graph.
-- Xác định module owner.
-- Tách package theo capability.
-- Ngăn truy cập package/database nội bộ.
-- Thêm architecture tests.
+**Phase 1 — Clarify Structure**
+- Build a domain map and dependency graph.
+- Assign module owners.
+- Partition packages by capability.
+- Block access to internal packages/databases.
+- Add architecture tests.
 
-**Giai đoạn 2 — Tăng chất lượng build và test**
-- Build/test theo module.
-- CI có dependency impact analysis.
-- Contract và integration tests cho boundary.
-- Observability theo module/use case.
-- Chuẩn hóa config và release.
+**Phase 2 — Strengthen Builds and Testing**
+- Per-module builds/tests.
+- Dependency impact analysis in CI.
+- Contract and integration tests at boundaries.
+- Per-module/use-case observability.
+- Standardized configuration and releases.
 
-**Giai đoạn 3 — Chọn capability để tách**
-- Dựa vào release wait, scaling, failure, data ownership.
-- Định nghĩa API/event contract.
-- Thiết kế migration, data ownership và rollback.
-- Tạo service mới với pipeline và owner riêng.
+**Phase 3 — Select Capabilities to Extract**
+- Base choices on release waits, scaling, failures, and data ownership.
+- Define API/event contracts.
+- Design migrations, data ownership, and rollback.
+- Stand up the new service with its own pipeline and owner.
 
-**Giai đoạn 4 — Chuyển traffic và dữ liệu**
-- Backfill, CDC/outbox nếu cần.
-- Branch by abstraction/strangler routing.
-- Canary và reconciliation.
-- Chuyển write ownership.
-- Loại bỏ đường cũ sau khi đạt gate.
+**Phase 4 — Shift Traffic and Data**
+- Backfill and set up CDC/outbox as needed.
+- Apply branch by abstraction/strangler routing.
+- Canary and reconcile.
+- Transfer write ownership.
+- Retire old paths once gates pass.
 
-**Giai đoạn 5 — Đo và điều chỉnh**
-- So sánh SLO, lead time, deployment autonomy và TCO.
-- Kiểm tra incident, on-call và dependency wait.
-- Giữ, tách thêm hoặc gộp lại theo dữ liệu.
+**Phase 5 — Measure and Adjust**
+- Compare SLOs, lead time, deployment autonomy, and TCO.
+- Review incidents, on-call load, and dependency waits.
+- Hold steady, extract more, or re-consolidate based on data.
 
-Không cần cam kết trước rằng cuối cùng mọi module sẽ thành microservice. Có thể dừng ở một kiến trúc kết hợp ổn định trong nhiều năm.
+There is no requirement to promise every module will eventually become a microservice. A system can thrive in a stable hybrid architecture for years.
 
-## 29. Rollback và trạng thái chuyển tiếp
+## 29. Rollback and Transitional States
 
-Trong quá trình tách, có thể xảy ra:
-- Service mới lỗi sau khi traffic đã chuyển.
-- Backfill thiếu record.
-- Event bị duplicate/out-of-order.
-- Monolith và service mới ghi lệch nhau.
-- Consumer cũ không tương thích.
-- Database mới không đủ capacity.
+During extraction, things can go wrong:
+- The new service fails after traffic shifts.
+- Backfill misses records.
+- Events arrive duplicated or out of order.
+- Monolith and new service writes diverge.
+- Legacy consumers break compatibility.
+- The new database lacks capacity.
 
-Kế hoạch rollback cần trả lời:
-1. Ai là nguồn dữ liệu chuẩn trong mỗi pha?
-2. Có thể route traffic về monolith trong bao lâu?
-3. Những write đã phát sinh ở service mới có cần đồng bộ ngược không?
-4. Event đã publish có thể được replay như thế nào?
-5. Khi nào không thể rollback vì schema/data đã thay đổi?
-6. Cần forward-fix thay vì rollback trong tình huống nào?
-7. Có reconciliation và idempotency để không nhân đôi giao dịch không?
+Rollback plans must answer:
+1. Who is the authoritative data source in each phase?
+2. How long can traffic be routed back to the monolith?
+3. Must writes made in the new service be synced back?
+4. How can already-published events be replayed?
+5. At what point is rollback impossible because schemas/data diverged?
+6. When is forward-fixing preferable to rolling back?
+7. Do reconciliation and idempotency prevent duplicate transactions?
 
-Không thiết kế rollback chỉ bằng cách đổi URL gateway nếu dữ liệu đã có ở hai nơi và mỗi nơi có thể ghi độc lập.
+Never design rollback solely as flipping a gateway URL if writes have already occurred independently in two places.
 
-## 30. Architecture fitness functions
+## 30. Architecture Fitness Functions
 
-Có thể kiểm tra một số thuộc tính kiến trúc tự động:
-- Module không import package internal của module khác.
-- Chỉ owner module truy cập repository/table thuộc module.
-- Không có vòng phụ thuộc module.
-- Mỗi microservice có build task/test riêng.
-- API/event schema có compatibility checks.
-- Không dùng shared entity cho persistence của nhiều service.
-- Các service bắt buộc có health, metrics và trace context.
-- Consumer contracts đang được hỗ trợ đều pass.
-- Tỷ lệ coordinated deployment được theo dõi.
-- Không còn direct DB dependency ngoài inventory.
+Certain architectural properties can be verified automatically:
+- Modules do not import internal packages of other modules.
+- Only the owning module accesses its repositories/tables.
+- No cyclic dependencies among modules.
+- Each microservice has dedicated build/test tasks.
+- API/event schemas undergo compatibility checks.
+- No shared persistence entities across services.
+- Services include mandatory health checks, metrics, and trace context.
+- Supported consumer contracts pass.
+- Coordinated deployment rates are tracked.
+- Zero uninventoried direct DB dependencies remain.
 
-Các kiểm tra này là **fitness functions**: quy tắc tự động giúp kiến trúc không suy giảm dần khi code thay đổi. Chúng không thay thế domain review; một module có thể pass package rules nhưng boundary nghiệp vụ vẫn sai.
+These checks are **fitness functions**: automated rules preventing architectural decay as code changes. They do not replace domain reviews; a module can pass package rules while still having flawed business boundaries.
 
-### Ví dụ ArchUnit
+### ArchUnit Example
 
 ~~~java
 @AnalyzeClasses(packages = "com.example.commerce")
@@ -906,84 +906,84 @@ class ModuleBoundaryTest {
 }
 ~~~
 
-Mẫu minh họa một quy tắc kiến trúc; cần cấu hình ArchUnit dependency và package thực tế của ứng dụng. Có thể thêm rule cho module khác hoặc dùng Spring Modulith để xác định module dependencies.
+This snippet illustrates one architectural rule; configure the ArchUnit dependency and your application's actual packages. Add rules for other modules or use Spring Modulith to verify module dependencies.
 
-## 31. Các anti-pattern trong kiến trúc kết hợp
+## 31. Anti-Patterns in Hybrid Architecture
 
-**Modulith chỉ là package naming:** mọi module vẫn truy cập bảng/entity của nhau. Cần public API, dependency rules và architecture tests.
+**Modulith in package naming only:** modules still directly read/write each other's tables/entities. Enforce public APIs, dependency rules, and architecture tests.
 
-**Distributed monolith:** nhiều service nhưng phải deploy cùng nhau, dùng chung database và gọi đồng bộ chặt. Cần giảm coupling và xác lập ownership.
+**Distributed monolith:** multiple services that must deploy together, share a database, and make tightly coupled synchronous calls. Reduce coupling and establish ownership.
 
-**Shared database không owner:** service nào cũng ghi cùng bảng, không ai kiểm soát migration. Cần module/service ownership và role/schema policy.
+**Ownerless shared database:** every service writes to the same tables with no migration control. Enforce module/service ownership and role/schema policies.
 
-**Tách một transaction thành nhiều network call:** tăng latency và tạo trạng thái trung gian mà business không chấp nhận. Giữ boundary transaction phù hợp hoặc thiết kế saga có chủ đích.
+**Splitting one transaction into many network calls:** raises latency and introduces intermediate states the business rejects. Keep appropriate transaction boundaries or design intentional sagas.
 
-**Giữ hai nguồn chuẩn lâu dài:** monolith và service cùng ghi một dữ liệu, không có reconciliation. Cần một writer owner và lộ trình cutover.
+**Keeping two long-term sources of truth:** monolith and service both write to the same data without reconciliation. Establish one authoritative writer and a cutover plan.
 
-**Gateway chứa domain logic:** routing layer biến thành một monolith mới. Đưa business rules về service sở hữu.
+**Gateway holding domain logic:** the routing layer turns into a new monolith. Move business rules back to owning services.
 
-**Common module khổng lồ:** mọi module phụ thuộc DTO/entity/domain model chung. Tách contract/library nhỏ và version hóa.
+**Giant common module:** every module depends on shared DTOs/entities/domain models. Extract small, versioned contracts/libraries.
 
-**Tách theo entity/table:** mỗi bảng thành service riêng, làm nghiệp vụ cần nhiều network call. Chọn theo business capability/aggregate.
+**Splitting by entity/table:** every table becomes a service, forcing business flows across many network hops. Partition by business capability/aggregate.
 
-**Tách nhưng không có on-call:** service có pipeline riêng nhưng không ai vận hành. Owner phải chịu trách nhiệm production.
+**Extracting without on-call ownership:** services have separate pipelines with nobody operating them. Owners must carry production responsibility.
 
-**Không có compatibility window:** producer và consumer deploy khác thời điểm làm hỏng runtime. Dùng expand–migrate–contract.
+**Skipping compatibility windows:** producer and consumer deploy out of sync and break at runtime. Use expand–migrate–contract.
 
-**Dual-write không đối soát:** hai DB lệch nhau mà không biết. Có source of truth, outbox/CDC và reconciliation.
+**Unreconciled dual-writes:** two DBs silently drift apart. Enforce single sources of truth, outbox/CDC, and reconciliation.
 
-**Không dọn adapter chuyển tiếp:** strangler proxy/compatibility layer tồn tại mãi và tăng complexity. Đặt owner, metric và sunset criteria.
+**Never cleaning up transition adapters:** strangler proxies and compatibility shims linger forever, adding complexity. Assign owners, metrics, and sunset criteria.
 
-**Scale service nhưng quên dependency:** tăng replica làm DB/cache/provider quá tải. Capacity planning toàn tuyến.
+**Scaling services while forgetting dependencies:** adding replicas overwhelms DBs, caches, or providers. Plan capacity end-to-end.
 
-**Đo thành công bằng số microservice:** tăng số deployable unit nhưng lead time/TCO không cải thiện. Đo outcome và autonomy thật.
+**Measuring success by microservice count:** deployable count rises while lead time and TCO fail to improve. Measure real outcomes and autonomy.
 
-## 32. Checklist thiết kế kiến trúc kết hợp
+## 32. Hybrid Architecture Design Checklist
 
-- [ ] Domain/bounded context được xác định và có owner.
-- [ ] Module boundary trong modular monolith có public API và dependency rules.
-- [ ] Các module không truy cập persistence nội bộ của nhau.
-- [ ] Service được tách có lý do deployment/scaling/failure/security rõ.
-- [ ] Mỗi microservice sở hữu dữ liệu và migration của mình.
-- [ ] Shared DB có ownership, permission và migration policy.
-- [ ] API/event contract có schema, semantics, version và consumer inventory.
-- [ ] Giao tiếp sync/async được chọn theo yêu cầu nghiệp vụ.
-- [ ] Transaction boundary và eventual consistency được định nghĩa.
-- [ ] Outbox, idempotency, retry và reconciliation có nơi sở hữu.
-- [ ] Migration có backfill, cutover, rollback và cleanup path.
-- [ ] Build/test/deploy pipeline có thể chạy theo deployable unit.
-- [ ] Contract tests bao phủ consumer được hỗ trợ.
-- [ ] Observability xuyên boundary có correlation và owner.
-- [ ] Security identity, secret, tenant và data retention được quản lý.
-- [ ] Capacity và SLO của shared dependencies được tính.
-- [ ] On-call/runbook cho mỗi service đã có.
-- [ ] TCO bao gồm platform, network, data và coordination.
-- [ ] Có metric trước/sau migration và tiêu chí dừng.
-- [ ] Không đặt mục tiêu tách tất cả module nếu chưa có lợi ích chứng minh.
+- [ ] Domains/bounded contexts are identified with clear owners.
+- [ ] Module boundaries in the modular monolith have public APIs and dependency rules.
+- [ ] Modules do not access each other's internal persistence.
+- [ ] Extracted services have explicit deployment/scaling/failure/security drivers.
+- [ ] Each microservice owns its data and migrations.
+- [ ] Shared DBs enforce ownership, permissions, and migration policies.
+- [ ] API/event contracts specify schemas, semantics, versions, and consumer inventories.
+- [ ] Sync/async communication aligns with business requirements.
+- [ ] Transaction boundaries and eventual consistency are defined.
+- [ ] Outboxes, idempotency, retries, and reconciliation have clear owners.
+- [ ] Migrations define backfill, cutover, rollback, and cleanup paths.
+- [ ] Build/test/deploy pipelines run per deployable unit.
+- [ ] Contract tests cover supported consumers.
+- [ ] Cross-boundary observability has correlation and ownership.
+- [ ] Security identities, secrets, tenant scopes, and data retention are managed.
+- [ ] Capacity and SLOs of shared dependencies are accounted for.
+- [ ] On-call rotations and runbooks exist for every service.
+- [ ] TCO includes platform, network, data, and coordination overhead.
+- [ ] Pre/post-migration metrics and stop criteria are defined.
+- [ ] No mandate to extract every module without proven benefit.
 
-## 33. Bài tập thực hành
+## 33. Practice Exercise
 
-Một nền tảng thương mại điện tử hiện là một Spring Boot monolith. Trong ứng dụng có các module Catalog, Order, Customer, Payment, Notification và Support. Catalog chiếm phần lớn traffic đọc; Payment tích hợp nhà cung cấp ngoài; Notification xử lý email/SMS qua queue; Order và Customer thường xuyên tham gia cùng một giao dịch; Support chủ yếu đọc dữ liệu.
+An e-commerce platform is currently a Spring Boot monolith containing modules for Catalog, Order, Customer, Payment, Notification, and Support. Catalog handles most read traffic; Payment integrates with external providers; Notification processes emails/SMS via queues; Order and Customer frequently share transactions; Support is primarily read-only.
 
-Hãy đề xuất một kiến trúc kết hợp và giải thích:
+Propose a hybrid architecture and explain:
 
-1. Module nào nên ở trong modular monolith, module nào có thể tách thành microservice? Nêu bằng chứng cần thu thập trước khi quyết định.
-2. Sơ đồ runtime và data ownership sau khi tách.
-3. Public interface và dependency rules giữa các module nội bộ.
-4. API/event contract giữa Commerce App, Catalog, Payment và Notification.
-5. Transaction boundary của Order và cách xử lý Payment/Inventory nếu có.
-6. Lộ trình chuyển Catalog data từ database monolith sang Catalog DB.
-7. Cách dùng outbox/CDC, backfill, dual-read và reconciliation.
-8. CI/build/deploy riêng cho từng deployable unit trong monorepo hoặc multi-repo.
-9. Observability, SLO, security và capacity cần có.
-10. Rollback khi Catalog Service đã nhận write nhưng Commerce App còn chạy phiên bản cũ.
-11. Các fitness functions bảo vệ module boundary.
-12. Metric và TCO để quyết định có tách tiếp Payment hay giữ trong ứng dụng.
+1. Which modules belong in the modular monolith, and which can be extracted as microservices? State what evidence to gather beforehand.
+2. Runtime diagram and data ownership after extraction.
+3. Public interfaces and dependency rules among internal modules.
+4. API/event contracts across Commerce App, Catalog, Payment, and Notification.
+5. Order transaction boundaries and how Payment/Inventory are handled if applicable.
+6. Roadmap to migrate Catalog data from the monolith database to Catalog DB.
+7. How to use outbox/CDC, backfill, dual-reads, and reconciliation.
+8. Independent CI/build/deploy per deployable unit in a monorepo or multi-repo.
+9. Required observability, SLOs, security, and capacity planning.
+10. Rollback when Catalog Service has accepted writes while Commerce App still runs an older version.
+11. Fitness functions protecting module boundaries.
+12. Metrics and TCO to decide whether to extract Payment next or keep it inside the application.
 
-Hãy đưa ra hai phương án: một phương án ưu tiên modular monolith và một phương án tách nhiều service hơn. So sánh lợi ích, chi phí và rủi ro của từng phương án, sau đó chọn theo các giả định được nêu rõ.
+Present two options: one favoring the modular monolith and one extracting more services. Compare benefits, costs, and risks of each, then make a selection under clearly stated assumptions.
 
-## Kết luận
+## Conclusion
 
-Modular monolith và microservices có thể cùng tồn tại trong một kiến trúc có chủ đích. Modular monolith giữ những capability cần transaction, thay đổi và ownership gần nhau trong một ứng dụng nhưng vẫn có module boundary rõ. Microservices được dùng cho những capability có nhu cầu triển khai, mở rộng, cách ly hoặc ownership độc lập đã được chứng minh.
+Modular monoliths and microservices can coexist intentionally in a single architecture. A modular monolith keeps capabilities that share tight transactions, change rates, and ownership inside one application while preserving crisp module boundaries. Microservices are reserved for capabilities with proven needs for independent deployment, scaling, isolation, or ownership.
 
-Một lộ trình kết hợp bền vững bắt đầu bằng domain/module boundaries, sau đó tách có chọn lọc qua contract, data ownership, backfill, outbox, cutover và reconciliation. Build, test, deploy, security và observability phải theo đúng ranh giới mới; những module còn trong ứng dụng vẫn cần được bảo vệ bằng architecture tests. Thành công được đo bằng khả năng thay đổi, SLO, chi phí và quyền tự chủ thực tế của các nhóm, không phải số lượng microservice được tạo ra.
+A sustainable hybrid roadmap starts with domain/module boundaries, then extracts selectively via contracts, data ownership, backfills, outboxes, cutovers, and reconciliation. Builds, tests, deployments, security, and observability must align with the new boundaries, while remaining internal modules stay protected by architecture tests. Success is measured by change velocity, SLOs, costs, and real team autonomy—not by the number of microservices created.

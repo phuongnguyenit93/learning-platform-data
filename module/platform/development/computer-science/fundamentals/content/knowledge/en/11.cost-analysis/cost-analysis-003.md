@@ -1,91 +1,91 @@
-# Trường hợp tốt nhất, xấu nhất và trung bình
+# Best Case, Worst Case, and Average Case
 
-Hai lần chạy cùng một thuật toán trên hai đầu vào có **cùng kích thước** chưa chắc tốn cùng thời gian. Tìm một phần tử ở đầu danh sách có thể chỉ cần một lần so sánh; tìm một phần tử không tồn tại có thể phải xem hết danh sách. Trong sắp xếp, một dãy đã có thứ tự thường dễ xử lý hơn một dãy đảo ngược. Để hiểu và dự đoán chi phí, khoa học máy tính phân biệt **trường hợp tốt nhất**, **trường hợp xấu nhất** và **trường hợp trung bình**.
+Two runs of the same algorithm on two inputs of the **same size** do not necessarily take the same time. Finding an element at the beginning of a list may require only one comparison; searching for an absent element may require inspecting the entire list. In sorting, an already ordered sequence is often easier to process than a reversed sequence. To understand and predict costs, computer science distinguishes **best case**, **worst case**, and **average case**.
 
-Ba khái niệm này là một phần của **phân tích chi phí thuật toán**. Chúng cho phép trả lời ba câu hỏi khác nhau: “Thuật toán có thể nhanh đến mức nào?”, “Nó có thể tốn tối đa bao nhiêu trong điều kiện đã nêu?” và “Nếu đầu vào xuất hiện theo một phân phối cụ thể, chi phí kỳ vọng là bao nhiêu?”. Câu trả lời không chỉ phụ thuộc mã nguồn: nó còn phụ thuộc **kích thước đầu vào, cấu trúc dữ liệu, mô hình chi phí và giả định xác suất**.
+These three concepts are part of **algorithm cost analysis**. They allow us to answer three different questions: "How fast can the algorithm possibly be?", "At most how much can it cost under the stated conditions?", and "If inputs occur according to a specific distribution, what is the expected cost?". The answer depends not only on source code: it also depends on **input size, data structures, cost model, and probability assumptions**.
 
-Trong mô-đun nền tảng khoa học máy tính, bài học nối toán học rời rạc và xác suất với thuật toán, cấu trúc dữ liệu, độ phức tạp, tính đúng chương trình và các quyết định thực tế trên hệ điều hành, mạng, cơ sở dữ liệu. Người học sẽ tính được các đại lượng này, chứng minh các kết quả cơ bản và tránh dùng sai thuật ngữ “trung bình” khi chưa có mô hình phân phối.
+Within the computer science fundamentals module, this lesson connects discrete mathematics and probability with algorithms, data structures, complexity, program correctness, and practical decisions on operating systems, networks, and databases. Learners will be able to compute these quantities, prove basic results, and avoid misusing the term "average" when no distribution model exists.
 
-## 1. Mục tiêu học tập và câu hỏi cần phân biệt
+## 1. Learning Objectives and Questions to Distinguish
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Xác định **độ lớn đầu vào** \(n\) và phép toán cơ sở để đo chi phí.
-2. Phát biểu chính xác \(T_{\mathrm{best}}(n)\), \(T_{\mathrm{worst}}(n)\), \(T_{\mathrm{avg}}(n)\).
-3. Tính số so sánh của tìm kiếm tuyến tính ở ba trường hợp, kể cả khi có tìm thấy và không tìm thấy.
-4. Giải thích vì sao **trường hợp trung bình bắt buộc gắn với phân phối đầu vào**.
-5. So sánh tìm kiếm nhị phân, sắp xếp chèn, quicksort và bảng băm dưới những điều kiện phù hợp.
-6. Phân biệt phân tích **trường hợp trung bình**, **chi phí kỳ vọng của thuật toán ngẫu nhiên** và **chi phí khấu hao**.
-7. Dùng kết quả phân tích để chọn thuật toán hoặc cấu trúc dữ liệu cho hệ thống thực, đồng thời hiểu giới hạn khi chuyển Big-O thành độ trễ đo được.
+1. Identify **input size** \(n\) and the basic operation for measuring cost.
+2. State \(T_{\mathrm{best}}(n)\), \(T_{\mathrm{worst}}(n)\), and \(T_{\mathrm{avg}}(n)\) accurately.
+3. Compute the comparison counts of linear search in all three cases, including both found and not-found outcomes.
+4. Explain why the **average case strictly depends on an input distribution**.
+5. Compare binary search, insertion sort, quicksort, and hash tables under appropriate conditions.
+6. Distinguish **average-case** analysis, **expected cost of a randomized algorithm**, and **amortized cost**.
+7. Use analysis results to choose algorithms or data structures for real systems, while understanding the limits of translating Big-O into measured latency.
 
-Ba trường hợp không phải ba “chế độ chạy” do người dùng lựa chọn. Chúng là ba phép **tổng hợp chi phí trên những đầu vào hoặc lần thực thi** mà mô hình cho phép.
+The three cases are not three "execution modes" selected by a user. They are three ways of **aggregating costs across valid inputs or executions** permitted by the model.
 
-## 2. Cần định nghĩa chi phí trước khi so sánh
+## 2. Defining Cost Before Comparing
 
-### 2.1. Kích thước đầu vào \(n\)
+### 2.1. Input Size \(n\)
 
-Trong nhiều bài toán, \(n\) là số phần tử của mảng hoặc danh sách. Nhưng không phải mọi bài toán đều có một biến kích thước duy nhất:
+In many problems, \(n\) is the number of elements in an array or list. Yet not every problem has a single size variable:
 
-- Với đồ thị: có thể cần cả \(V\) là số đỉnh và \(E\) là số cạnh.
-- Với chuỗi: có thể dùng độ dài ký tự, số byte hoặc số mã Unicode, tùy thao tác.
-- Với phép tính trên số nguyên rất lớn: độ dài **bit** có thể quan trọng hơn giá trị số.
-- Với truy vấn cơ sở dữ liệu: số hàng, độ chọn lọc, số trang đĩa và chỉ mục đều có thể ảnh hưởng.
-- Với mạng: số thông điệp, dung lượng dữ liệu, số lượt trao đổi và độ trễ mỗi lượt có thể là các tham số độc lập.
+- For graphs: both \(V\) (number of vertices) and \(E\) (number of edges) may be needed.
+- For strings: character length, byte count, or Unicode code point count may be used, depending on the operation.
+- For operations on very large integers: **bit** length may matter more than numeric value.
+- For database queries: row count, selectivity, disk page count, and indexes can all have an effect.
+- For networks: message count, data volume, exchange rounds, and per-round latency may be independent parameters.
 
-Không thể kết luận “thuật toán này \(O(n)\)” một cách có ý nghĩa nếu chưa biết **n đại diện cho cái gì**.
+One cannot meaningfully conclude "this algorithm is \(O(n)\)" without knowing **what n represents**.
 
-### 2.2. Chọn mô hình chi phí
+### 2.2. Choosing a Cost Model
 
-Để phân tích thuật toán, thường gán chi phí hằng số cho một phép toán sơ cấp: so sánh hai số nhỏ, gán biến, truy cập một ô mảng hoặc tăng chỉ số. Từ đó, chi phí \(T(x)\) là tổng chi phí các bước khi chạy trên đầu vào cụ thể \(x\).
+To analyze an algorithm, we commonly assign constant cost to a primitive operation: comparing two small numbers, assigning a variable, accessing an array cell, or incrementing an index. From there, the cost \(T(x)\) is the total cost of steps when running on a specific input \(x\).
 
-Ví dụ với tìm kiếm trong một mảng, có thể dùng **số lần so sánh khóa** làm thước đo, vì mỗi lần lặp thực hiện một phép so sánh quan trọng. Đây là mô hình trừu tượng, không phải đơn vị mili giây.
+For example, when searching an array, we can use **number of key comparisons** as the metric, since each iteration performs one key comparison. This is an abstract model, not milliseconds.
 
-Nếu so sánh chuỗi dài, thao tác so sánh có thể tốn thời gian tỷ lệ với độ dài tiền tố chung. Nếu dữ liệu nằm trên ổ đĩa hoặc được tải qua mạng, việc đọc một phần tử không nhất thiết là \(O(1)\) theo thời gian thực. Khi ấy phải sửa mô hình hoặc bổ sung chi phí I/O.
+When comparing long strings, a comparison operation may take time proportional to the common prefix length. When data resides on disk or is fetched over a network, reading one element is not necessarily \(O(1)\) in real time. In such cases, the model must be revised or I/O cost must be added.
 
-### 2.3. Phân biệt chi phí thực thi và độ phức tạp tiệm cận
+### 2.3. Distinguishing Execution Cost from Asymptotic Complexity
 
-Với một đầu vào \(x\) có kích thước \(n\), ký hiệu \(T_A(x)\) là số phép toán hoặc chi phí theo mô hình của thuật toán A. Các hàm như \(T_{\mathrm{worst}}(n)\) gộp chi phí theo **tất cả đầu vào cùng kích thước**, còn ký hiệu \(O\), \(\Omega\) và \(\Theta\) mô tả **tốc độ tăng của một hàm theo n**.
+For a specific input \(x\) of size \(n\), let \(T_A(x)\) denote the operation count or modeled cost of algorithm A. Functions like \(T_{\mathrm{worst}}(n)\) aggregate cost across **all inputs of the same size**, whereas \(O\), \(\Omega\), and \(\Theta\) describe the **growth rate of a function in n**.
 
-Ví dụ:
-- \(T_{\mathrm{worst}}(n)=3n+5\) là công thức chi phí trong một mô hình cụ thể.
-- \(T_{\mathrm{worst}}(n)\in O(n)\) là một **cận trên tiệm cận**.
-- \(T_{\mathrm{worst}}(n)\in\Theta(n)\) là một **cận chặt tiệm cận**, tức có cả cận trên và dưới bậc tuyến tính.
+For example:
+- \(T_{\mathrm{worst}}(n)=3n+5\) is a cost formula in a specific model.
+- \(T_{\mathrm{worst}}(n)\in O(n)\) is an **asymptotic upper bound**.
+- \(T_{\mathrm{worst}}(n)\in\Theta(n)\) is an **asymptotically tight bound**, having both linear upper and lower bounds.
 
-Không được dùng “worst case” như từ đồng nghĩa với “Big-O”, hoặc “best case” như từ đồng nghĩa với \(\Omega\). **Trường hợp** xác định cách chọn đầu vào; **ký hiệu tiệm cận** xác định cách chặn hàm chi phí đã chọn.
+Do not use "worst case" as a synonym for "Big-O", or "best case" as a synonym for \(\Omega\). The **case** specifies how inputs are aggregated; **asymptotic notation** specifies how the chosen cost function is bounded.
 
-## 3. Định nghĩa toán học của ba trường hợp
+## 3. Mathematical Definitions of the Three Cases
 
-Cho \(X_n\) là tập các đầu vào hợp lệ có kích thước \(n\), giả sử tập này không rỗng và chi phí \(T_A(x)\) đã được định nghĩa. Trước tiên xét thuật toán **tất định**.
+Let \(X_n\) be the set of valid inputs of size \(n\), assumed non-empty, with cost \(T_A(x)\) defined. First consider a **deterministic** algorithm.
 
-### 3.1. Trường hợp tốt nhất (best case)
+### 3.1. Best Case
 
 \[
 T_{\mathrm{best}}(n)=\min_{x\in X_n}T_A(x).
 \]
 
-Đây là chi phí **nhỏ nhất có thể đạt được** trong những đầu vào hợp lệ kích thước n. Ví dụ, tìm kiếm tuyến tính thấy mục tiêu ngay phần tử đầu tiên.
+This is the **smallest achievable** cost among valid inputs of size n. For example, linear search finds the target at the very first element.
 
-Trường hợp tốt nhất cho biết **giới hạn thuận lợi**, không bảo đảm rằng đầu vào thực tế thường thuận lợi. Một kết quả best-case \(O(1)\) không đủ để cam kết hệ thống luôn phản hồi nhanh.
+The best case shows a **favorable limit**, not a guarantee that real inputs are usually favorable. A best-case \(O(1)\) result is insufficient to promise fast system response.
 
-### 3.2. Trường hợp xấu nhất (worst case)
+### 3.2. Worst Case
 
 \[
 T_{\mathrm{worst}}(n)=\max_{x\in X_n}T_A(x).
 \]
 
-Đây là chi phí **lớn nhất trong mô hình và miền đầu vào đã nêu**. Ví dụ, khi tìm kiếm tuyến tính không thấy mục tiêu, chương trình có thể phải so sánh với toàn bộ n phần tử.
+This is the **largest cost within the stated model and input domain**. For example, when linear search does not find the target, the program may have to compare against all n elements.
 
-Trường hợp xấu nhất quan trọng khi cần bảo đảm chi phí cho từng lần gọi, phân bổ tài nguyên, xử lý thời gian thực hoặc giảm nguy cơ đầu vào bất lợi. Tuy nhiên, “xấu nhất” không có nghĩa “lúc nào cũng xảy ra”, cũng không bảo đảm độ trễ mili giây nếu mô hình bỏ qua lịch trình CPU, I/O, bộ nhớ đệm hoặc lỗi môi trường.
+The worst case matters when guaranteeing per-call cost, allocating resources, handling real-time workloads, or mitigating adversarial inputs. However, "worst" does not mean "always happens", nor does it guarantee millisecond latency if the model ignores CPU scheduling, I/O, caches, or environmental faults.
 
-### 3.3. Trường hợp trung bình (average case)
+### 3.3. Average Case
 
-Để lấy trung bình có ý nghĩa, cần xác định xác suất \(p_n(x)\) cho từng đầu vào \(x\in X_n\), với:
+For an average to be meaningful, we must assign probability \(p_n(x)\) to each input \(x\in X_n\), with:
 
 \[
 p_n(x)\geq0,\qquad \sum_{x\in X_n}p_n(x)=1.
 \]
 
-Khi đó:
+Then:
 
 \[
 T_{\mathrm{avg}}(n)
@@ -93,13 +93,13 @@ T_{\mathrm{avg}}(n)
 =\sum_{x\in X_n}p_n(x)T_A(x).
 \]
 
-Với đầu vào liên tục, công thức tổng được thay bằng tích phân theo phân phối thích hợp. Điều cốt lõi là **phân phối phải được nêu rõ**.
+For continuous inputs, the sum is replaced by an integral under an appropriate distribution. The core point is that **the distribution must be stated explicitly**.
 
-Một giả định thường dùng là mọi đầu vào kích thước n đều có xác suất bằng nhau. Nhưng giả định **đồng đều** không tự nhiên đúng trong mọi ứng dụng. Dữ liệu tìm kiếm thực tế có thể tập trung vào vài khóa phổ biến, gần như đã sắp xếp hoặc chịu tác động cố ý của người dùng.
+A common assumption is that all inputs of size n are equally likely. Yet a **uniform** assumption does not hold automatically in every application. Real search data may concentrate on a few popular keys, be nearly sorted, or be intentionally crafted by users.
 
-### 3.4. Quan hệ giữa ba đại lượng
+### 3.4. Relationship Between the Three Quantities
 
-Với thuật toán tất định, mọi chi phí được xác định, phân phối chỉ đặt trọng số trên các đầu vào hợp lệ, ta luôn có:
+For a deterministic algorithm with all costs defined and a distribution placing weight only on valid inputs, we always have:
 
 \[
 T_{\mathrm{best}}(n)
@@ -107,30 +107,30 @@ T_{\mathrm{best}}(n)
 \leq T_{\mathrm{worst}}(n).
 \]
 
-Lý do: mỗi giá trị \(T_A(x)\) nằm giữa min và max, và kỳ vọng là **trung bình có trọng số không âm, tổng trọng số bằng 1**. Hệ quả này không có nghĩa:
+Reason: each value \(T_A(x)\) lies between min and max, and expectation is a **non-negative weighted average whose weights sum to 1**. This does not mean:
 
 \[
 T_{\mathrm{avg}}(n)
 =\frac{T_{\mathrm{best}}(n)+T_{\mathrm{worst}}(n)}2.
 \]
 
-Biểu thức “lấy trung điểm của hai đầu” nhìn đơn giản nhưng thường **sai**. Kỳ vọng phụ thuộc xác suất của từng trường hợp và chi phí của **mọi** đầu vào, không chỉ hai giá trị cực trị.
+"Taking the midpoint of the two extremes" looks simple yet is usually **wrong**. Expectation depends on the probability of each case and the cost of **every** input, not just the two extreme values.
 
-### 3.5. Một ví dụ nhỏ về trung bình có trọng số
+### 3.5. A Small Example of Weighted Average
 
-Giả sử một chương trình có ba kiểu đầu vào cùng kích thước, với các chi phí lần lượt 1, 2, 10 phép toán. Nếu ba kiểu có xác suất 0,7; 0,2; 0,1, thì:
+Suppose a program has three input types of the same size, costing 1, 2, and 10 operations respectively. If the three types have probabilities 0.7, 0.2, and 0.1, then:
 
 \[
-T_{\mathrm{avg}}=0{,}7\cdot1+0{,}2\cdot2+0{,}1\cdot10=2{,}1.
+T_{\mathrm{avg}}=0.7\cdot1+0.2\cdot2+0.1\cdot10=2.1.
 \]
 
-Best = 1, worst = 10, nhưng trung bình **không phải** \((1+10)/2=5{,}5\). Thay đổi phân phối đầu vào sẽ thay đổi trung bình, dù best và worst giữ nguyên.
+Best = 1, worst = 10, yet the average is **not** \((1+10)/2=5.5\). Changing the input distribution changes the average, even though best and worst stay the same.
 
-Nếu chi phí có thể rất lớn ở một số trường hợp hiếm, giá trị trung bình cũng không nói hết **độ biến thiên, phân vị 95/99 hoặc nguy cơ độ trễ đột biến**.
+If cost can be very large in rare cases, the average also does not reveal **variance, 95th/99th percentiles, or spike latency risks**.
 
-## 4. Ví dụ nền tảng: tìm kiếm tuyến tính
+## 4. Foundational Example: Linear Search
 
-Cho mảng \(A\) gồm n phần tử và khóa cần tìm \(x\). **Tìm kiếm tuyến tính (linear search)** duyệt từ trái sang phải cho tới khi thấy x hoặc duyệt hết mảng.
+Given an array \(A\) of n elements and a search key \(x\). **Linear search** scans from left to right until it finds x or reaches the end of the array.
 
 ~~~python
 def linear_search(a: list[int], target: int) -> int:
@@ -145,35 +145,35 @@ assert linear_search([5, 9, 2], 2) == 2
 assert linear_search([5, 9, 2], 7) == -1
 ~~~
 
-Đặc tả là trả **vị trí xuất hiện đầu tiên** hoặc -1 nếu không tồn tại. Không cần mảng đã sắp xếp. Ta đo chi phí bằng **số phép so sánh value == target**; tạm bỏ qua chi phí khởi tạo vòng lặp và trả kết quả.
+The specification is to return the **first occurrence index** or -1 if absent. The array does not need to be sorted. We measure cost by **the number of comparisons `value == target`**; loop initialization and return costs are temporarily omitted.
 
-### 4.1. Trường hợp tốt nhất
+### 4.1. Best Case
 
-Với \(n\geq1\), nếu phần tử đầu tiên bằng x, thuật toán thực hiện đúng 1 phép so sánh:
+For \(n\geq1\), if the first element equals x, the algorithm performs exact 1 comparison:
 
 \[
 C_{\mathrm{best}}(n)=1\in\Theta(1).
 \]
 
-Với n=0, vòng lặp không chạy và có 0 so sánh. Khi phân tích tiệm cận, các kết luận thường xét n đủ lớn, nên trường hợp rỗng cần được nhắc riêng nhưng không thay đổi bậc \(\Theta(1)\) của best case cho n≥1.
+For n=0, the loop does not run and there are 0 comparisons. In asymptotic analysis, conclusions typically consider sufficiently large n, so the empty case should be noted separately without altering the \(\Theta(1)\) best-case order for n≥1.
 
-### 4.2. Trường hợp xấu nhất
+### 4.2. Worst Case
 
-Nếu x không có trong mảng hoặc lần xuất hiện đầu tiên nằm ở vị trí cuối, ta thực hiện n phép so sánh:
+If x is not in the array or its first occurrence is at the last position, we perform n comparisons:
 
 \[
 C_{\mathrm{worst}}(n)=n\in\Theta(n).
 \]
 
-Cần phân biệt “không thấy” với “thấy cuối”: cả hai có cùng số so sánh n, nhưng đầu ra lần lượt là -1 và n-1.
+Distinguish "not found" from "found at the end": both take the same n comparisons, but the outputs are -1 and n-1, respectively.
 
-### 4.3. Trường hợp trung bình khi chắc chắn tìm thấy
+### 4.3. Average Case When Guaranteed to Be Found
 
-Giả sử \(n\geq1\), x **chắc chắn có trong mảng**, lần xuất hiện đầu tiên ở mỗi vị trí \(0,1,\ldots,n-1\) đều có xác suất \(1/n\). Nếu vị trí đầu tiên là i (đánh số từ 0), chương trình so sánh \(i+1\) lần. Vì vậy:
+Suppose \(n\geq1\), x is **guaranteed to be in the array**, and its first occurrence at each position \(0,1,\ldots,n-1\) has equal probability \(1/n\). If the first position is i (0-indexed), the program compares \(i+1\) times. Therefore:
 
 \[
 \begin{aligned}
-\mathbb E[C\mid\text{có kết quả}]
+\mathbb E[C\mid\text{found}]
  &=\frac1n\sum_{i=0}^{n-1}(i+1)\\
  &=\frac{1+2+\cdots+n}{n}\\
  &=\frac{n+1}{2}
@@ -181,41 +181,41 @@ Giả sử \(n\geq1\), x **chắc chắn có trong mảng**, lần xuất hiện
 \end{aligned}
 \]
 
-Giả định **vị trí tìm thấy đầu tiên phân bố đều** là một mô hình cụ thể. Nếu mảng có giá trị trùng nhau hoặc người dùng tìm một số khóa thường xuyên hơn, vị trí đầu tiên có thể không đồng đều. Khi đó không thể dùng công thức này mà không kiểm tra giả định.
+Assuming **uniformly distributed first-match position** is a specific model. If the array contains duplicate values or users search for some keys more often, the first position may not be uniform. In that case, you cannot use this formula without checking the assumption.
 
-### 4.4. Trộn tìm thấy và không tìm thấy
+### 4.4. Mixing Found and Not-Found Queries
 
-Giả sử xác suất truy vấn tìm thấy là \(q\), với \(0\leq q\leq1\). Khi tìm thấy, vị trí đầu tiên phân bố đều như trên; khi không tìm thấy, thuật toán luôn duyệt n phần tử. Theo **công thức kỳ vọng toàn phần**:
+Suppose the probability of a query succeeding is \(q\), with \(0\leq q\leq1\). When found, the first position is uniform as above; when not found, the algorithm always scans n elements. By the **law of total expectation**:
 
 \[
 \begin{aligned}
 \mathbb E[C]
- &=q\cdot\mathbb E[C\mid\text{tìm thấy}]
- +(1-q)\cdot\mathbb E[C\mid\text{không tìm thấy}]\\
+ &=q\cdot\mathbb E[C\mid\text{found}]
+ +(1-q)\cdot\mathbb E[C\mid\text{not found}]\\
  &=q\frac{n+1}{2}+(1-q)n.
 \end{aligned}
 \]
 
-Ví dụ n=5, q=0,6: khi tìm thấy, số so sánh trung bình là 3; khi không tìm thấy là 5. Suy ra:
+For example, n=5, q=0.6: when found, average comparisons are 3; when not found, 5. Hence:
 
 \[
-\mathbb E[C]=0{,}6\cdot3+0{,}4\cdot5=3{,}8.
+\mathbb E[C]=0.6\cdot3+0.4\cdot5=3.8.
 \]
 
-| Điều kiện | Số so sánh |
+| Condition | Number of comparisons |
 | --- | ---: |
-| Tìm thấy ở chỉ số 0 | 1 |
-| Tìm thấy ở chỉ số 1 | 2 |
-| Tìm thấy ở chỉ số 2 | 3 |
-| Tìm thấy ở chỉ số 3 | 4 |
-| Tìm thấy ở chỉ số 4 | 5 |
-| Không tìm thấy | 5 |
-| Trung bình khi tìm thấy ở vị trí đều | 3 |
-| Trung bình với q=0,6 | 3,8 |
+| Found at index 0 | 1 |
+| Found at index 1 | 2 |
+| Found at index 2 | 3 |
+| Found at index 3 | 4 |
+| Found at index 4 | 5 |
+| Not found | 5 |
+| Average when found at uniform position | 3 |
+| Average with q=0.6 | 3.8 |
 
-Nếu q là hằng số bất kỳ từ 0 đến 1 và vị trí tìm thấy phân bố đều khi thành công, kỳ vọng vẫn thuộc \(\Theta(n)\): nó nằm giữa \((n+1)/2\) và n. Nhưng nếu xác suất tìm thấy đầu mảng gần như bằng 1, phân phối khác có thể dẫn tới chi phí trung bình nhỏ hơn nhiều.
+If q is any constant between 0 and 1 and successful positions are uniform, the expectation remains \(\Theta(n)\): it lies between \((n+1)/2\) and n. Yet if the probability of finding at the very front of the array is nearly 1, a different distribution can yield a much smaller average cost.
 
-### 4.5. Thực hiện đếm số so sánh trong mã
+### 4.5. Counting Comparisons in Code
 
 ~~~python
 def linear_search_with_count(a: list[int], target: int) -> tuple[int, int]:
@@ -233,71 +233,71 @@ assert linear_search_with_count([8, 3, 9], 7) == (-1, 3)
 assert linear_search_with_count([], 7) == (-1, 0)
 ~~~
 
-Hàm này **không đo thời gian đồng hồ**, mà đo số phép so sánh theo mô hình đã chọn. Đối chiếu kết quả với công thức cho phép kiểm tra một phần lập luận, nhưng chạy vài ví dụ chưa chứng minh công thức với mọi n.
+This function **does not measure wall-clock time**, but counts comparisons under the chosen model. Comparing outputs against the formula checks part of the reasoning, though running a few examples does not prove the formula for all n.
 
-**Bài học quan trọng:** Khi nói “tìm kiếm tuyến tính trung bình mất \(n/2\) phép so sánh”, ta cần diễn đạt chính xác hơn: với **truy vấn chắc chắn thành công và vị trí xuất hiện đầu tiên phân bố đều**, kỳ vọng là \((n+1)/2\). Nếu có truy vấn thất bại hoặc phân phối vị trí khác, kết quả thay đổi.
+**Key takeaway:** Instead of saying "linear search takes \(n/2\) comparisons on average", state it more precisely: for **queries guaranteed to succeed with uniformly distributed first occurrence**, the expectation is \((n+1)/2\). If there are failing queries or a different position distribution, the result changes.
 
-## 5. Phân phối đầu vào quyết định trường hợp trung bình
+## 5. Input Distribution Determines the Average Case
 
-Kết quả trung bình không phải một tính chất cố định của thuật toán tách khỏi môi trường sử dụng. Cần trả lời **những đầu vào nào có thể xuất hiện** và **chúng xuất hiện với xác suất bao nhiêu**.
+The average-case result is not a fixed property of an algorithm detached from its usage environment. We must answer **which inputs can appear** and **with what probabilities they appear**.
 
-### 5.1. Trường hợp trung bình có thể thay đổi bậc tăng
+### 5.1. The Average Case Can Change Growth Order
 
-Xét tìm kiếm tuyến tính trên n phần tử, giả sử truy vấn luôn thành công. Nếu vị trí xuất hiện đầu tiên \(J\) được đánh số từ 1, số so sánh là C=J.
+Consider linear search over n elements, assuming queries always succeed. If the first occurrence position \(J\) is 1-indexed, the comparison count is C=J.
 
-- **Phân phối đều:** \(P(J=j)=1/n\), khi đó \(\mathbb E[C]=(n+1)/2=\Theta(n)\).
-- **90% tìm thấy ngay đầu, 10% ở cuối:** \(\mathbb E[C]=0{,}9\cdot1+0{,}1\cdot n=\Theta(n)\) khi n tăng, dù với n vừa phải hệ thống có thể rất nhanh.
-- **Với n≥2, xác suất \(1-1/n\) ở đầu, \(1/n\) ở cuối:** \(\mathbb E[C]=(1-1/n)\cdot1+(1/n)\cdot n=2-1/n=\Theta(1)\).
+- **Uniform distribution:** \(P(J=j)=1/n\), giving \(\mathbb E[C]=(n+1)/2=\Theta(n)\).
+- **90% found at front, 10% at end:** \(\mathbb E[C]=0.9\cdot1+0.1\cdot n=\Theta(n)\) as n grows, though for moderate n the system may be very fast.
+- **For n≥2, probability \(1-1/n\) at front, \(1/n\) at end:** \(\mathbb E[C]=(1-1/n)\cdot1+(1/n)\cdot n=2-1/n=\Theta(1)\).
 
-Ba mô hình này dùng **cùng thuật toán** và cùng n nhưng có bậc kỳ vọng khác nhau. Không có mâu thuẫn: các **phân phối giả định khác nhau và có thể phụ thuộc n**.
+These three models use the **same algorithm** and the same n yet have different expected growth orders. There is no contradiction: the **assumed distributions differ and can depend on n**.
 
-Lưu ý mô hình cuối là một ví dụ toán học nhằm minh họa sự phụ thuộc vào phân phối; nó không phải mặc định hợp lý cho ứng dụng thật. Nếu doanh nghiệp nói “90% tra cứu trúng phần tử đầu”, vẫn còn 10% có thể phải duyệt n phần tử; theo n tăng, kỳ vọng vẫn bậc tuyến tính.
+Note that the last model is a mathematical example illustrating dependence on distribution; it is not a reasonable default for real applications. If a business says "90% of lookups hit the first element", 10% may still scan n elements; as n grows, the expectation remains linear.
 
-### 5.2. Các xác suất có điều kiện phải tách riêng
+### 5.2. Conditional Probabilities Must Be Separated
 
-Giả sử hệ thống tra cứu ID:
+Suppose an ID-lookup system has:
 
-- \(q=P(\text{ID tồn tại})\).
-- \(P(J=j\mid\text{ID tồn tại})=p_j\), với \(j=1,\ldots,n\).
-- Nếu không tồn tại, tra cứu tuyến tính mất n so sánh.
+- \(q=P(\text{ID exists})\).
+- \(P(J=j\mid\text{ID exists})=p_j\), for \(j=1,\ldots,n\).
+- If absent, linear lookup takes n comparisons.
 
-Khi đó công thức đúng hơn là:
+Then a more accurate formula is:
 
 \[
 \mathbb E[C]
 =q\sum_{j=1}^n j\,p_j+(1-q)n.
 \]
 
-Chỉ khi \(p_j=1/n\) mới thu được biểu thức \(\frac{q(n+1)}2+(1-q)n\).
+Only when \(p_j=1/n\) do we obtain \(\frac{q(n+1)}2+(1-q)n\).
 
-Nếu một ID có thể xuất hiện nhiều lần, \(J\) phải là vị trí **lần xuất hiện đầu tiên** vì code dừng tại đó. Việc lấy “vị trí của một lần xuất hiện ngẫu nhiên” thay cho “lần xuất hiện đầu tiên” có thể làm sai kỳ vọng.
+If an ID can appear multiple times, \(J\) must be the position of its **first occurrence** because the code stops there. Using "position of a random occurrence" instead of "first occurrence" can distort the expectation.
 
-### 5.3. Một trung bình không nói hết rủi ro
+### 5.3. An Average Does Not Capture All Risk
 
-Hai thuật toán có thể có cùng kỳ vọng nhưng phân bố độ trễ khác nhau. Ví dụ:
+Two algorithms can have the same expectation yet different latency distributions. For example:
 
-- A luôn tốn 20 đơn vị.
-- B tốn 1 đơn vị với xác suất 0,9 và 191 đơn vị với xác suất 0,1.
+- A always takes 20 units.
+- B takes 1 unit with probability 0.9 and 191 units with probability 0.1.
 
-Cả hai đều có kỳ vọng 20, vì \(0{,}9\cdot1+0{,}1\cdot191=20\). Nhưng B có thể gây trễ nghiêm trọng trong một số lượt. Với ứng dụng tương tác, giao dịch quan trọng hoặc tác vụ thời gian thực, cần nhìn thêm **xác suất vượt ngưỡng**, phân vị (p95/p99), giới hạn tối đa, mức tải và khả năng phục hồi.
+Both have expectation 20, since \(0.9\cdot1+0.1\cdot191=20\). However, B can cause severe delays on some runs. For interactive apps, critical transactions, or real-time tasks, one must also inspect **exceedance probabilities**, percentiles (p95/p99), maximum limits, load levels, and recovery capability.
 
-Giá trị **trung vị** là mức mà ít nhất một nửa xác suất ở mỗi phía theo quy ước; nó không nhất thiết bằng kỳ vọng. Trong ví dụ B, trung vị là 1 còn kỳ vọng là 20.
+The **median** is the level with at least half the probability on each side by convention; it does not necessarily equal the expectation. In example B, the median is 1 while the expectation is 20.
 
-### 5.4. Số liệu sản xuất khác giả định trên giấy
+### 5.4. Production Metrics Differ from Paper Assumptions
 
-Từ dữ liệu log, ta có thể ước lượng xác suất truy vấn thành công, phân phối vị trí tìm thấy và độ trễ thực tế. Nhưng log không tự bảo đảm dữ liệu đại diện cho ngày mai: hành vi người dùng thay đổi, cache làm tập truy vấn nóng khác tập truy vấn lạnh, dữ liệu tăng trưởng và kẻ tấn công có thể cố ý tạo đầu vào bất lợi.
+From logs, we can estimate query success rates, match position distributions, and actual latencies. Yet logs do not automatically guarantee representativeness for tomorrow: user behavior changes, caches make hot queries differ from cold ones, data grows, and attackers can craft adversarial inputs.
 
-Cần phân biệt:
+Distinguish:
 
-1. **Trung bình lý thuyết:** kỳ vọng dưới mô hình xác suất được phát biểu.
-2. **Trung bình thực nghiệm:** tổng chi phí quan sát chia số lượt được quan sát.
-3. **Cam kết cho mọi đầu vào:** cận worst-case dưới các giả định mô hình.
+1. **Theoretical average:** expectation under a stated probability model.
+2. **Empirical average:** total observed cost divided by number of observed runs.
+3. **Guarantee for all inputs:** worst-case bound under model assumptions.
 
-Ba số liệu có thể hỗ trợ nhau, nhưng không thay thế lẫn nhau.
+These three metrics can support one another, but do not replace one another.
 
-## 6. Tìm kiếm nhị phân: ba trường hợp trong một thuật toán khác
+## 6. Binary Search: Three Cases in Another Algorithm
 
-Trên **mảng được sắp xếp tăng dần** và hỗ trợ truy cập ngẫu nhiên, tìm kiếm nhị phân có thể loại một nửa khoảng ứng viên sau mỗi bước. Với phiên bản **tìm một vị trí bất kỳ bằng khóa** (không nhất thiết là vị trí đầu tiên khi trùng lặp):
+On an **array sorted in ascending order** supporting random access, binary search eliminates half of the candidate interval each step. For a variant that **finds any matching key position** (not necessarily the first when duplicates exist):
 
 ~~~python
 def binary_search(a: list[int], target: int) -> int:
@@ -321,57 +321,57 @@ assert binary_search([1, 3, 5, 7, 9, 11, 13], 7) == 3
 assert binary_search([1, 3, 5, 7, 9, 11, 13], 4) == -1
 ~~~
 
-Ta đếm **số vị trí mid được kiểm tra**, không phải số biểu thức so sánh Python: một vòng lặp có thể thực hiện cả phép so sánh bằng và phép so sánh nhỏ hơn.
+We count **the number of `mid` positions checked**, not the number of Python comparison expressions: one iteration may perform both equality and less-than comparisons.
 
-### 6.1. Trường hợp tốt nhất: kiểm tra lần đầu là trúng
+### 6.1. Best Case: Hit on the First Check
 
-Với \(n\geq1\), nếu target bằng phần tử tại mid đầu tiên, thuật toán trả sau **một lượt kiểm tra**:
+For \(n\geq1\), if `target` equals the element at the initial `mid`, the algorithm returns after **one check**:
 
 \[
 C_{\mathrm{best}}(n)=1\in\Theta(1).
 \]
 
-Với dãy có 7 số trên, target=7 là best case. Điều này chỉ áp dụng cho phiên bản **được phép trả ngay khi bằng**. Một thuật toán tìm **vị trí đầu tiên có phần tử không nhỏ hơn x (lower bound)** thường tiếp tục thu hẹp khoảng kể cả khi tìm thấy giá trị bằng x; không được sao chép công thức best-case của phiên bản này sang thuật toán khác.
+With the 7-number sequence above, `target=7` is the best case. This applies only to the variant **allowed to return immediately on equality**. An algorithm finding the **first position with element ≥ x (lower bound)** often keeps narrowing the range even after seeing x; do not copy this variant's best-case formula to a different algorithm.
 
-### 6.2. Trường hợp xấu nhất: số lượt kiểm tra tăng theo logarit
+### 6.2. Worst Case: Check Count Grows Logarithmically
 
-Mỗi lần không trúng, khoảng cần tìm giảm gần một nửa. Sau k lần chia, kích thước còn cỡ \(n/2^k\); để còn nhiều nhất một ứng viên, cần k ở bậc \(\log_2 n\).
+Each miss shrinks the search interval by roughly half. After k splits, the remaining size is about \(n/2^k\); to have at most one candidate left, k needs to be of order \(\log_2 n\).
 
-Với n≥1, số lượt trong trường hợp xấu nhất của phiên bản trên có thể chặn bằng một số bậc \(\lfloor\log_2 n\rfloor+1\). Do đó:
+For n≥1, the worst-case number of checks for the variant above can be bounded by an order of \(\lfloor\log_2 n\rfloor+1\). Hence:
 
 \[
 C_{\mathrm{worst}}(n)\in\Theta(\log(n+1)).
 \]
 
-Ta dùng \(\log(n+1)\) để diễn đạt gọn cả biên n=0 trong các công thức tiệm cận; với dãy rỗng code không thực hiện lượt kiểm tra nào. Những công thức chính xác phụ thuộc quy ước đếm thao tác và cách lấy mid, nhưng bậc logarit là điểm quan trọng.
+We use \(\log(n+1)\) to express the n=0 boundary cleanly in asymptotic formulas; for an empty sequence the code performs zero checks. Exact formulas depend on operation-counting conventions and how `mid` is computed, but the logarithmic order is the main point.
 
-### 6.3. Trường hợp trung bình dưới mô hình vị trí đều
+### 6.3. Average Case Under Uniform Position Model
 
-Xét mảng n=7 gồm bảy khóa phân biệt đã sắp xếp; giả sử mọi khóa được chọn làm target với xác suất \(1/7\). Cây quyết định của phiên bản trên có dạng:
+Consider an array of n=7 distinct sorted keys; suppose every key is chosen as `target` with probability \(1/7\). The decision tree of the variant above looks like:
 
 ~~~text
-                  vị trí 3       (kiểm tra thứ 1)
-                 /         \
-         vị trí 1            vị trí 5    (thứ 2)
-          /     \             /    \
-       vị trí 0 vị trí 2   vị trí 4 vị trí 6 (thứ 3)
+                  pos 3          (1st check)
+                 /     \
+             pos 1     pos 5     (2nd)
+             /   \     /   \
+          pos 0 pos 2 pos 4 pos 6 (3rd)
 ~~~
 
-Có một khóa tìm thấy sau 1 lượt, hai khóa sau 2 lượt và bốn khóa sau 3 lượt:
+One key is found after 1 check, two keys after 2 checks, and four keys after 3 checks:
 
 \[
-\mathbb E[C\mid n=7,\text{thành công, đồng đều}]
+\mathbb E[C\mid n=7,\text{success, uniform}]
 =\frac{1\cdot1+2\cdot2+4\cdot3}{7}
-=\frac{17}{7}\approx2{,}43.
+=\frac{17}{7}\approx2.43.
 \]
 
-Với các kích thước lớn và phân phối **đều trên vị trí khóa thành công**, độ sâu trung bình của cây tìm kiếm nhị phân cũng thuộc \(\Theta(\log n)\). Nhưng nếu người dùng phần lớn tìm đúng khóa giữa đầu tiên, kỳ vọng có thể thấp hơn nhiều. Nếu truy vấn thất bại, cần mô hình hóa các **khoảng giữa các khóa** và xác suất rơi vào từng khoảng.
+For large sizes and a **uniform distribution over successful key positions**, the average depth of the binary search tree is also \(\Theta(\log n)\). Yet if users mostly look up the exact middle key first, the expectation can be much lower. For failing queries, one must model the **gaps between keys** and the probabilities of falling into each gap.
 
-**Điểm then chốt:** Tìm kiếm nhị phân thường có cả worst-case và average-case logarit theo mô hình quen thuộc, nhưng điều này cần **mảng đã sắp xếp và chi phí truy cập ngẫu nhiên phù hợp**. Trên danh sách liên kết, đi tới “phần tử giữa” có thể đòi hỏi nhiều bước di chuyển; thời gian thực tế không còn tương đương với tìm kiếm trên mảng.
+**Key point:** Binary search typically has both logarithmic worst case and average case in the familiar model, yet this requires **a sorted array and suitable random-access cost**. On a linked list, reaching the "middle element" can require many traversal steps; actual runtime is no longer equivalent to array search.
 
-## 7. Sắp xếp chèn: đầu vào đã sắp xếp và số nghịch thế
+## 7. Insertion Sort: Sorted Inputs and Inversions
 
-**Sắp xếp chèn (insertion sort)** duy trì đoạn đầu của mảng đã có thứ tự. Mỗi lần lấy một phần tử mới, thuật toán dịch những phần tử lớn hơn nó sang phải để tạo vị trí chèn.
+**Insertion sort** maintains an ordered prefix of the array. Each time it picks a new element, it shifts larger elements to the right to make room for insertion.
 
 ~~~python
 def insertion_sort(a: list[int]) -> list[int]:
@@ -394,38 +394,38 @@ assert insertion_sort([5, 2, 4, 1]) == [1, 2, 4, 5]
 assert insertion_sort([1, 2, 3]) == [1, 2, 3]
 ~~~
 
-Bản trên tạo một **bản sao** của mảng đầu vào để không sửa mảng của bên gọi. Nếu sắp xếp **ngay trên mảng đầu vào**, phần bộ nhớ phụ phục vụ thuật toán chèn có thể là \(O(1)\). Vì có thao tác copy, **hàm Python này** dùng \(O(n)\) bộ nhớ bổ sung cho bản sao, dù phần lõi sắp xếp là chèn tại chỗ. Phân biệt thuật toán lõi với lựa chọn giao diện hàm giúp tránh kết luận sai về bộ nhớ.
+This version makes a **copy** of the input array to avoid mutating the caller's array. If sorting **in-place on the input array**, the auxiliary space for insertion sort can be \(O(1)\). Because of the copy operation, **this Python function** uses \(O(n)\) extra space for the copy, even though the sorting core is in-place insertion. Distinguishing the core algorithm from function-interface choices prevents wrong space conclusions.
 
-### 7.1. Trường hợp tốt nhất: mảng đã tăng dần
+### 7.1. Best Case: Ascending Array
 
-Nếu mỗi phần tử mới đều không nhỏ hơn phần tử trước, điều kiện bên trong **result[j] > key** sai ngay lần đầu kiểm tra. Mỗi lượt ngoài chỉ cần một so sánh khóa và không có phép dịch phần tử:
+If every new element is no smaller than the preceding element, the inner condition `result[j] > key` is false on its very first check. Each outer iteration needs only one key comparison and zero shifts:
 
 \[
 C_{\mathrm{best}}(n)=n-1\in\Theta(n)\quad (n\geq1).
 \]
 
-Vòng lặp ngoài vẫn duyệt gần n lần, nên best-case không phải \(\Theta(1)\). Với n=0 hoặc n=1, không có lần so sánh khóa nào.
+The outer loop still iterates roughly n times, so best case is not \(\Theta(1)\). For n=0 or n=1, zero key comparisons occur.
 
-### 7.2. Trường hợp xấu nhất: mảng giảm dần
+### 7.2. Worst Case: Descending Array
 
-Nếu mảng gồm các khóa phân biệt và sắp xếp giảm nghiêm ngặt, ở lượt ngoài thứ i (i từ 1 đến n-1), phần tử mới nhỏ hơn cả i phần tử trước. Nó bị dịch qua toàn bộ i phần tử:
+If the array consists of distinct keys sorted strictly descending, on outer iteration i (for i from 1 to n-1), the new element is smaller than all i preceding elements. It is shifted past all i elements:
 
 \[
 \begin{aligned}
-\text{số lần dịch}
+\text{shifts}
  &=1+2+\cdots+(n-1)\\
  &=\frac{n(n-1)}2
  \in\Theta(n^2).
 \end{aligned}
 \]
 
-Số so sánh khóa cũng là \(\frac{n(n-1)}2\) trong bản vòng lặp đã nêu, nếu chỉ đếm các lần đánh giá điều kiện **result[j] > key** và không tính phép kiểm tra j≥0.
+The number of key comparisons is also \(\frac{n(n-1)}2\) in the loop version above, if counting only evaluations of `result[j] > key` and excluding the check j≥0.
 
-### 7.3. Trường hợp trung bình từ nghịch thế
+### 7.3. Average Case via Inversions
 
-Với mảng gồm n khóa **phân biệt** và phân phối đều trên tất cả \(n!\) hoán vị, xét **nghịch thế (inversion)** là một cặp chỉ số \(i<j\) nhưng \(a_i>a_j\).
+For an array of n **distinct** keys uniformly distributed over all \(n!\) permutations, define an **inversion** as a pair of indices \(i<j\) with \(a_i>a_j\).
 
-Với mỗi cặp hai giá trị phân biệt, trong hoán vị ngẫu nhiên đều, xác suất chúng xuất hiện theo thứ tự đảo là \(1/2\). Có \(\binom n2=n(n-1)/2\) cặp, nên bằng **tính tuyến tính của kỳ vọng**:
+For every pair of two distinct values, in a uniform random permutation, the probability they appear in reversed order is \(1/2\). There are \(\binom n2=n(n-1)/2\) pairs, so by **linearity of expectation**:
 
 \[
 \mathbb E[\text{inversions}]
@@ -433,24 +433,24 @@ Với mỗi cặp hai giá trị phân biệt, trong hoán vị ngẫu nhiên đ
 =\frac{n(n-1)}4.
 \]
 
-Mỗi lần dịch phần tử lớn hơn key trong insertion sort loại bỏ đúng một nghịch thế của các phần tử đã xét. Vì thế **số lần dịch** bằng số nghịch thế ban đầu, và:
+Each shift of an element larger than `key` in insertion sort removes exact one inversion among the already-processed elements. Hence the **number of shifts** equals the initial number of inversions, and:
 
 \[
-\mathbb E[\text{số lần dịch}]
+\mathbb E[\text{shifts}]
 =\frac{n(n-1)}4\in\Theta(n^2).
 \]
 
-Trong bản vòng lặp, số so sánh khóa khác số dịch nhiều nhất n-1, vì mỗi lần chèn có thể có thêm một phép so sánh cuối cùng không dẫn tới dịch. Do đó số so sánh trung bình cũng thuộc \(\Theta(n^2)\).
+In the loop version, the number of key comparisons differs from shifts by at most n-1, because each insertion may have one final comparison that does not trigger a shift. Thus average comparisons are also \(\Theta(n^2)\).
 
-| Đầu vào / giả định | Số so sánh/dịch chủ đạo | Bậc thời gian |
+| Input / assumption | Dominant comparisons/shifts | Time order |
 | --- | --- | --- |
-| Đã sắp xếp tăng dần | Không dịch; khoảng n so sánh | \(\Theta(n)\) |
-| Giảm dần, khóa phân biệt | \(n(n-1)/2\) dịch | \(\Theta(n^2)\) |
-| Hoán vị đều, khóa phân biệt | Kỳ vọng \(n(n-1)/4\) dịch | \(\Theta(n^2)\) |
+| Sorted ascending | 0 shifts; ~n comparisons | \(\Theta(n)\) |
+| Descending, distinct keys | \(n(n-1)/2\) shifts | \(\Theta(n^2)\) |
+| Uniform permutation, distinct keys | Expected \(n(n-1)/4\) shifts | \(\Theta(n^2)\) |
 
-Nếu dữ liệu **gần như sắp xếp**, số nghịch thế nhỏ thì insertion sort có thể rất hiệu quả dù worst-case là bậc hai. Nhưng nếu phân phối đầu vào không phải hoán vị đều, ta không được khẳng định công thức trung bình \(\frac{n(n-1)}4\) vẫn đúng.
+If data is **nearly sorted**, the small number of inversions can make insertion sort very effective despite its quadratic worst case. Yet if the input distribution is not uniform over permutations, one cannot claim the average formula \(\frac{n(n-1)}4\) still holds.
 
-### 7.4. Đo số so sánh và phép dịch
+### 7.4. Measuring Comparisons and Shifts
 
 ~~~python
 def insertion_sort_with_counts(a: list[int]) -> tuple[list[int], int, int]:
@@ -463,7 +463,7 @@ def insertion_sort_with_counts(a: list[int]) -> tuple[list[int], int, int]:
         j = i - 1
 
         while j >= 0:
-            comparisons += 1  # So sánh b[j] với key.
+            comparisons += 1  # Compare b[j] with key.
             if b[j] <= key:
                 break
             b[j + 1] = b[j]
@@ -479,30 +479,30 @@ assert insertion_sort_with_counts([1, 2, 3])[1:] == (2, 0)
 assert insertion_sort_with_counts([3, 2, 1])[1:] == (3, 3)
 ~~~
 
-Đoạn mã đếm một phép so sánh **khóa–khóa** cho mỗi lần thực sự kiểm tra b[j] với key, không tính điều kiện j≥0. Điều này làm các công thức của phần phân tích và phép đo trong chương trình có cùng ý nghĩa.
+The code counts one **key–key** comparison per actual check of `b[j]` against `key`, excluding the `j >= 0` check. This aligns the analytical formulas with the program's measurements.
 
-## 8. Quicksort: xấu nhất bậc hai, kỳ vọng thường bậc n log n
+## 8. Quicksort: Quadratic Worst Case, Typically n log n Expected
 
-**Quicksort** chọn một phần tử làm **pivot**, phân hoạch mảng thành các phần tử nhỏ hơn/lớn hơn theo quy tắc đã chọn, rồi sắp xếp đệ quy các phần. Với các khóa phân biệt và phép phân hoạch tuyến tính, một lần phân hoạch n phần tử thường cần \(\Theta(n)\) phép toán.
+**Quicksort** selects an element as a **pivot**, partitions the array into smaller/larger elements according to the chosen rule, and recursively sorts the parts. With distinct keys and linear partitioning, partitioning n elements typically takes \(\Theta(n)\) operations.
 
-Giả sử pivot có hạng k trong n khóa (có k khóa nhỏ hơn pivot). Khi đó hai bài toán con có kích thước k và n-k-1. Công thức truy hồi theo số so sánh chủ đạo:
+Suppose the pivot has rank k among n keys (k keys are smaller than the pivot). Then the two subproblems have sizes k and n-k-1. Recurrence for dominant comparisons:
 
 \[
 C(n)=C(k)+C(n-k-1)+(n-1).
 \]
 
-Giá trị k quyết định trường hợp tốt, xấu và trung bình.
+The value k determines the best, worst, and average cases.
 
-### 8.1. Phân hoạch lệch hoàn toàn: trường hợp xấu nhất
+### 8.1. Completely Skewed Partition: Worst Case
 
-Nếu pivot luôn là phần tử nhỏ nhất hoặc lớn nhất, các phần con có kích thước 0 và n-1:
+If the pivot is always the smallest or largest element, the subparts have sizes 0 and n-1:
 
 \[
 C_{\mathrm{worst}}(n)
 =C_{\mathrm{worst}}(n-1)+(n-1).
 \]
 
-Suy ra:
+Hence:
 
 \[
 C_{\mathrm{worst}}(n)
@@ -511,21 +511,21 @@ C_{\mathrm{worst}}(n)
 \in\Theta(n^2).
 \]
 
-Ví dụ, một quicksort luôn chọn phần tử **cuối cùng** làm pivot có thể bị phân hoạch lệch khi đầu vào đã tăng dần hoặc giảm dần, tùy cách phân hoạch. Đây là lý do chọn pivot không nên là một chi tiết bị bỏ qua trong phân tích.
+For instance, a quicksort that always picks the **last** element as pivot can suffer skewed partitions when the input is already ascending or descending, depending on the partitioning scheme. This is why pivot selection must not be omitted from analysis.
 
-### 8.2. Phân hoạch cân bằng: trường hợp rất thuận lợi
+### 8.2. Balanced Partition: Very Favorable Case
 
-Nếu ở mỗi mức hai phần con có kích thước gần bằng nhau:
+If at every level the two subparts are nearly equal in size:
 
 \[
 C(n)\approx2C(n/2)+\Theta(n).
 \]
 
-Có khoảng \(\log_2 n\) mức, mỗi mức xử lý tổng số phần tử bậc n, nên chi phí \(\Theta(n\log n)\). Với quicksort so sánh thông thường trên các khóa phân biệt và cách phân hoạch tuyến tính, đây cũng là **bậc tốt nhất điển hình cho quy trình quicksort kiểu này**; không phải \(\Theta(n)\) chỉ vì pivot được chọn tốt.
+There are roughly \(\log_2 n\) levels, each processing a total of order n elements, giving \(\Theta(n\log n)\) cost. For standard comparison quicksort on distinct keys with linear partitioning, this is also the **typical best order for this kind of quicksort procedure**; it does not drop to \(\Theta(n)\) merely because pivots are well chosen.
 
-### 8.3. Kỳ vọng dưới giả định pivot ngẫu nhiên
+### 8.3. Expectation Under Random Pivot Assumption
 
-Nếu ở mỗi lời gọi đệ quy, pivot được chọn **đều trên các phần tử hiện có**, độc lập theo cách tương thích với phân tích, thì với n khóa phân biệt, số so sánh kỳ vọng của quicksort cổ điển là:
+If at each recursive call the pivot is chosen **uniformly among current elements**, independently in a manner compatible with the analysis, then for n distinct keys the expected comparison count of classical quicksort is:
 
 \[
 \mathbb E[C(n)]
@@ -533,460 +533,460 @@ Nếu ở mỗi lời gọi đệ quy, pivot được chọn **đều trên các
 \in\Theta(n\log n),
 \]
 
-với \(H_n=\sum_{i=1}^n\frac1i\) là số điều hòa và \(H_n\in\Theta(\log n)\).
+where \(H_n=\sum_{i=1}^n\frac1i\) is the harmonic number and \(H_n\in\Theta(\log n)\).
 
-Điểm tinh tế: công thức kỳ vọng này có thể được chứng minh **với bất kỳ tập n khóa phân biệt cố định**, khi tính trung bình trên **các lựa chọn pivot ngẫu nhiên**, chứ không bắt buộc các đầu vào của người dùng phân bố đều.
+Subtle point: this expectation formula can be proved **for any fixed set of n distinct keys**, averaging over **random pivot choices**, without requiring user inputs to be uniformly distributed.
 
-Tuy vậy, trong một chuỗi lựa chọn pivot cực kỳ bất lợi, thuật toán ngẫu nhiên vẫn có thể thực hiện \(\Theta(n^2)\) phép so sánh. **Kỳ vọng tốt không đồng nghĩa có cận worst-case tốt cho mọi lần chạy.**
+Still, on an extremely unlucky sequence of pivot choices, the randomized algorithm can still perform \(\Theta(n^2)\) comparisons. **A good expectation does not imply a good worst-case bound for every run.**
 
-### 8.4. Cần nói rõ biến thể của quicksort
+### 8.4. Specify the Quicksort Variant
 
-Khi có nhiều khóa trùng nhau, lựa chọn phân hoạch hai nhánh hoặc ba nhánh có thể ảnh hưởng mạnh đến số bước. Bộ nhớ stack cũng phụ thuộc độ cân bằng: một bản đệ quy ngây thơ có thể dùng \(O(n)\) độ sâu stack khi phân hoạch lệch, trong khi phân hoạch cân bằng dùng \(O(\log n)\) mức. Một số bản triển khai dùng xử lý nhánh nhỏ trước hoặc lược bỏ đệ quy đuôi để giảm stack trong trường hợp xấu.
+When there are many duplicate keys, choosing two-way vs. three-way partitioning can strongly affect step counts. Stack space also depends on balance: a naive recursive version can reach \(O(n)\) stack depth under skewed partitions, while balanced partitions use \(O(\log n)\) levels. Some implementations process the smaller branch first or eliminate tail recursion to reduce worst-case stack.
 
-Không nên áp các phân tích chính xác của quicksort **khóa phân biệt, pivot đều** lên một bản code xử lý khóa trùng khác biệt mà chưa kiểm tra.
+Do not apply exact analyses of **distinct-key, uniform-pivot** quicksort to code handling duplicates differently without verifying.
 
-## 9. Bảng băm: kỳ vọng gần hằng số không phải bảo đảm tuyệt đối
+## 9. Hash Tables: Near-Constant Expectation Is Not an Absolute Guarantee
 
-**Bảng băm (hash table)** dùng hàm băm để ánh xạ khóa tới vị trí lưu trữ, nhờ đó thao tác tìm kiếm, chèn và xóa thường rất nhanh. Một lời giới thiệu phổ biến là “tra cứu trong bảng băm có thời gian \(O(1)\)”. Phát biểu này thiếu điều kiện nếu không nói rõ **trường hợp nào** và **giả định nào về hàm băm, tải của bảng và cách giải quyết va chạm**.
+A **hash table** uses a hash function to map keys to storage slots, so search, insert, and delete operations are typically very fast. A common claim is "hash table lookup takes \(O(1)\) time". This statement lacks conditions unless we specify **which case** and **what assumptions on the hash function, table load, and collision resolution**.
 
-### 9.1. Mô hình dùng danh sách liên kết tại mỗi bucket
+### 9.1. Chaining Model with Linked Lists per Bucket
 
-Giả sử bảng có m bucket, chứa n khóa; các khóa cùng bucket được lưu trong một chuỗi. Đặt:
+Suppose the table has m buckets containing n keys; keys in the same bucket are stored in a chain. Let:
 
 \[
 \alpha=\frac{n}{m}
 \]
 
-là **hệ số tải (load factor)**. Nếu hàm băm phân bố khóa gần đều và truy vấn tuân theo mô hình xác suất thích hợp, độ dài bucket trung bình khoảng \(\alpha\). Khi \(\alpha=O(1)\), chi phí kỳ vọng để kiểm tra khóa thường là \(O(1)\), chưa kể chi phí tính hash và so sánh khóa.
+be the **load factor**. If the hash function distributes keys nearly uniformly and queries follow a suitable probability model, average bucket length is around \(\alpha\). When \(\alpha=O(1)\), the expected cost to check a key is usually \(O(1)\), aside from hashing and key comparison costs.
 
-Một số giả định quan trọng:
+Important assumptions:
 
-- Hàm băm phải phân phối khóa đủ đồng đều đối với tập khóa đang sử dụng.
-- Bảng phải được mở rộng hoặc quản lý tải để \(\alpha\) không tăng không kiểm soát.
-- Chi phí tính hash và so sánh khóa cần được tính; với chuỗi dài, chúng có thể không là hằng số theo độ dài khóa.
-- Loại thao tác (tìm thành công, tìm thất bại, chèn, xóa) và chính sách xử lý va chạm ảnh hưởng công thức kỳ vọng.
+- The hash function must distribute keys sufficiently evenly for the key set in use.
+- The table must resize or manage load so \(\alpha\) does not grow unchecked.
+- Hashing and key comparison costs must be counted; for long strings, they may not be constant in key length.
+- Operation type (successful lookup, failed lookup, insert, delete) and collision policy affect expectation formulas.
 
-### 9.2. Trường hợp xấu nhất do va chạm
+### 9.2. Worst Case Due to Collisions
 
-Nếu tất cả n khóa vào cùng một bucket và bucket là danh sách tuyến tính, tìm kiếm một khóa nằm cuối hoặc không có trong bucket có thể cần n so sánh:
+If all n keys land in the same bucket and the bucket is a linear list, searching for a key at the end or absent from the bucket can take n comparisons:
 
 \[
 T_{\mathrm{worst}}(n)\in\Theta(n)
 \]
 
-cho cách xử lý va chạm đã nêu. Với một số triển khai dùng cấu trúc khác tại bucket hoặc có cách bảo vệ trước tấn công va chạm, cận worst-case có thể khác; không được gán một kết luận cho mọi hash table.
+for the stated collision handling. In some implementations using different bucket structures or collision-attack protections, worst-case bounds may differ; do not assign one conclusion to all hash tables.
 
-Bảng băm là ví dụ điển hình của khoảng cách giữa **kỳ vọng thực tế tốt** và **chi phí xấu nhất trong điều kiện bất lợi**. Khi nhận khóa từ nguồn không đáng tin, kẻ tấn công có thể tìm cách gây va chạm để làm tăng thời gian xử lý. Chọn cơ chế hash, seed, giới hạn yêu cầu và thiết kế chống suy giảm hiệu năng phù hợp có thể cần thiết.
+Hash tables are a classic example of the gap between **good practical expectation** and **worst-case cost under adverse conditions**. When accepting keys from untrusted sources, an attacker may induce collisions to inflate processing time. Choosing appropriate hash mechanisms, seeds, request limits, and degradation defenses may be necessary.
 
-### 9.3. “Best”, “worst” và “average” của tra cứu
+### 9.3. "Best", "Worst", and "Average" Lookup
 
-| Trường hợp | Điều kiện minh họa | Chi phí trong mô hình bucket dạng danh sách |
+| Case | Illustrative condition | Cost in linear-bucket model |
 | --- | --- | --- |
-| Tốt nhất | Bucket rỗng hoặc khóa ở đầu bucket | \(\Theta(1)\) |
-| Xấu nhất | Bucket chứa n khóa, cần xem toàn bộ | \(\Theta(n)\) |
-| Trung bình/kỳ vọng | Phân phối hash phù hợp, tải \(\alpha=O(1)\) | \(O(1)\) kỳ vọng, với giả định chi phí khóa hằng số |
+| Best | Bucket empty or key at head of bucket | \(\Theta(1)\) |
+| Worst | Bucket holds n keys, entire bucket scanned | \(\Theta(n)\) |
+| Average/expected | Suitable hash distribution, load \(\alpha=O(1)\) | \(O(1)\) expected, assuming constant key cost |
 
-Khi thiết kế hệ thống, còn phải xét tài nguyên phụ: để giữ \(\alpha\) nhỏ, bảng cần **bộ nhớ dành cho các bucket**. Đánh đổi giữa RAM và thời gian tra cứu là một phần quan trọng của phân tích chi phí.
+When designing systems, also consider auxiliary resources: to keep \(\alpha\) small, the table needs **memory for buckets**. The trade-off between RAM and lookup time is an important part of cost analysis.
 
-## 10. Trung bình trên đầu vào và kỳ vọng do ngẫu nhiên nội bộ
+## 10. Average Over Inputs vs. Expectation from Internal Randomness
 
-Một thuật toán **tất định** có kết quả và vết thực thi cố định khi đầu vào và môi trường được cố định. Khi tính trung bình, biến ngẫu nhiên đến từ **đầu vào** theo phân phối \(D_n\):
+A **deterministic** algorithm has fixed output and execution trace once input and environment are fixed. When taking an average, the random variable comes from the **input** under distribution \(D_n\):
 
 \[
 T_{\mathrm{avg}}(n)=\mathbb E_{x\sim D_n}[T_A(x)].
 \]
 
-Nhưng thuật toán **ngẫu nhiên (randomized algorithm)** sử dụng các lựa chọn ngẫu nhiên ngay trong quá trình chạy, ví dụ chọn pivot ngẫu nhiên. Khi đó, dù đầu vào x được giữ cố định, số bước vẫn là một biến ngẫu nhiên phụ thuộc lựa chọn \(R\):
+By contrast, a **randomized algorithm** uses random choices during execution, such as picking a random pivot. Then, even if input x is held fixed, step count is a random variable depending on choices \(R\):
 
 \[
 \mathbb E_R[T_A(x,R)].
 \]
 
-Đây là **thời gian chạy kỳ vọng trên ngẫu nhiên nội bộ**. Nó khác với việc nói người dùng đưa vào các mảng theo phân phối đều.
+This is **expected runtime over internal randomness**. It differs from saying users supply uniformly distributed arrays.
 
-### 10.1. Hai mức lấy kỳ vọng
+### 10.1. Two Levels of Expectation
 
-Có thể cùng lúc xét đầu vào ngẫu nhiên và lựa chọn nội bộ ngẫu nhiên:
+One can simultaneously consider random inputs and random internal choices:
 
 \[
 \mathbb E_{x\sim D_n,R}[T_A(x,R)].
 \]
 
-Một bảo đảm mạnh và hữu ích hơn cho thuật toán ngẫu nhiên là:
+A stronger and more useful guarantee for a randomized algorithm is:
 
 \[
 \max_{x\in X_n}\mathbb E_R[T_A(x,R)]
 \in O(n\log n).
 \]
 
-Phát biểu này có nghĩa: **với mọi đầu vào hợp lệ kích thước n**, số bước kỳ vọng trên lựa chọn ngẫu nhiên của thuật toán bị chặn bởi bậc \(n\log n\). Nó không có nghĩa rằng mọi lần chạy cụ thể đều đạt cận ấy.
+This statement means: **for every valid input of size n**, the expected number of steps over the algorithm's random choices is bounded by order \(n\log n\). It does not mean every individual run achieves that bound.
 
-Ngược lại, cận worst-case trên cả đầu vào và chuỗi lựa chọn:
+Conversely, the worst-case bound over both inputs and choice sequences:
 
 \[
 \max_{x\in X_n,\ r\in\mathcal R}T_A(x,r)
 \]
 
-có thể cao hơn nhiều. Ví dụ randomized quicksort có kỳ vọng \(O(n\log n)\) với mọi bộ n khóa phân biệt cố định nhưng vẫn có một số chuỗi pivot khiến số so sánh đạt \(\Theta(n^2)\).
+can be much higher. For example, randomized quicksort has \(O(n\log n)\) expectation for any fixed set of n distinct keys yet still has pivot sequences causing \(\Theta(n^2)\) comparisons.
 
-### 10.2. Thuật toán ngẫu nhiên không nhất thiết trả kết quả ngẫu nhiên
+### 10.2. Randomized Algorithms Do Not Necessarily Return Random Outputs
 
-Một thuật toán có thể dùng ngẫu nhiên để quyết định **cách tìm**, nhưng vẫn luôn trả **kết quả đúng** nếu kết thúc; chi phí mới là ngẫu nhiên. Đây là tinh thần của các thuật toán **Las Vegas**. Randomized quicksort là một ví dụ về kết quả sắp xếp luôn đúng theo mô hình các phép toán được định nghĩa, còn số so sánh thay đổi theo lựa chọn pivot.
+An algorithm may use randomness to decide **how to search**, while always returning the **correct answer** if it terminates; only the cost is random. This is the spirit of **Las Vegas** algorithms. Randomized quicksort is an example where sorting output is always correct under the defined operations, while comparisons vary with pivot choices.
 
-Một kiểu khác, thường được gọi là **Monte Carlo**, có thời gian chạy được giới hạn theo thiết kế nhưng có thể chấp nhận một xác suất sai theo một cơ chế kiểm chứng cụ thể. Việc thuật toán thuộc kiểu nào tùy bài toán và bản triển khai; không được kết luận “có random nghĩa là kết quả thiếu chính xác”.
+Another type, often called **Monte Carlo**, has runtime bounded by design yet may accept a small error probability under a specific verification mechanism. Which type an algorithm belongs to depends on the problem and implementation; never conclude "uses randomness means inaccurate results".
 
-### 10.3. Kỳ vọng nhỏ có đảm bảo không gặp ca rất chậm?
+### 10.3. Does a Small Expectation Guarantee No Very Slow Cases?
 
-Không. **Kỳ vọng** là giá trị trung bình của phân phối chi phí, không phải cận trên cho mọi mẫu. Một bất đẳng thức tổng quát cho biến chi phí không âm X là **Markov**:
+No. **Expectation** is the mean of the cost distribution, not an upper bound on every sample. A general inequality for a nonnegative cost variable X is **Markov's inequality**:
 
 \[
 P(X\geq a)\leq\frac{\mathbb E[X]}{a},\qquad a>0.
 \]
 
-Nó cho một cận xác suất đơn giản nhưng có thể khá lỏng. Nếu cần đảm bảo “không quá 100 ms trong 99,9% yêu cầu”, phải xem xét phân phối, phân vị, số đo thực nghiệm và, khi cần, các cận xác suất đuôi riêng cho thuật toán và môi trường.
+It provides a simple probability bound, though it can be quite loose. If you must guarantee "no more than 100 ms for 99.9% of requests", you must examine distributions, percentiles, empirical measurements, and, where needed, algorithm- and environment-specific tail bounds.
 
-Trong môi trường có đối thủ, nguồn ngẫu nhiên yếu hoặc dễ đoán có thể làm suy yếu lợi ích chống đầu vào bất lợi của một số thiết kế. Cần đánh giá thuật toán cùng mô hình đe dọa, không chỉ kỳ vọng trong điều kiện lý tưởng.
+In adversarial environments, weak or predictable randomness can undermine the anti-adversarial benefits of certain designs. Evaluate algorithms alongside threat models, not merely expectations under ideal conditions.
 
-## 11. Chi phí khấu hao không phải trường hợp trung bình
+## 11. Amortized Cost Is Not Average Case
 
-**Phân tích khấu hao (amortized analysis)** phân tích **một dãy thao tác**, rồi phân bổ các thao tác đắt tiền hiếm gặp lên nhiều thao tác rẻ. Nó **không yêu cầu** giả định rằng đầu vào hoặc thao tác được lấy ngẫu nhiên theo một phân phối.
+**Amortized analysis** analyzes **a sequence of operations**, distributing rare expensive operations across many cheap ones. It **does not require** assuming inputs or operations are randomly drawn from a distribution.
 
-Ba cách phân tích cần tách biệt:
+Three analysis types to keep separate:
 
-| Cách phân tích | Tính trung bình trên cái gì? | Có cần giả định xác suất? |
+| Analysis type | Averaged over what? | Needs probability assumptions? |
 | --- | --- | --- |
-| Best/worst-case của một thao tác | Min/max trên đầu vào hợp lệ | Không |
-| Average-case | Các đầu vào theo phân phối đã chọn | Có |
-| Amortized | Chi phí của **cả dãy** thao tác, chia hoặc tính cho mỗi thao tác | Không nhất thiết |
+| Best/worst-case of one operation | Min/max over valid inputs | No |
+| Average-case | Inputs under a chosen distribution | Yes |
+| Amortized | Cost of a **whole sequence** of operations, divided or charged per operation | Not necessarily |
 
-### 11.1. Ví dụ: mảng động tự mở rộng
+### 11.1. Example: Self-Expanding Dynamic Array
 
-Giả sử một mảng động bắt đầu với sức chứa (capacity) bằng 1. Mỗi lần thêm phần tử:
+Suppose a dynamic array starts with capacity 1. Each insertion:
 
-- Nếu còn chỗ: ghi một phần tử mới, chi phí 1.
-- Nếu hết chỗ: cấp vùng mới có sức chứa **gấp đôi**, sao chép các phần tử cũ, rồi ghi phần tử mới.
+- If space remains: write one new element, cost 1.
+- If full: allocate a new region of **double** capacity, copy old elements, then write the new element.
 
-Một lần thêm đúng lúc đầy có thể phải sao chép \(k\) phần tử, nên **worst-case của một thao tác append** là \(\Theta(k)\), với k là số phần tử hiện có. Nhưng khi thực hiện n lần thêm từ mảng rỗng, số lần sao chép tổng cộng bị chặn bởi tổng cấp số nhân:
+An insertion right when full can require copying \(k\) elements, so the **worst-case of one append operation** is \(\Theta(k)\), where k is the current element count. Yet across n insertions starting from an empty array, total copies are bounded by a geometric sum:
 
 \[
 1+2+4+\cdots+2^j<2n
 \]
 
-với các lần mở rộng đã xảy ra trong n thao tác, theo mô hình nhân đôi sức chứa. Chi phí ghi n phần tử mới là n. Vì vậy tổng chi phí cho n lần append:
+for the expansions occurring within n operations under the capacity-doubling model. Writing n new elements costs n. Thus total cost for n appends:
 
 \[
 T_{\mathrm{sequence}}(n)<3n+O(1)\in O(n).
 \]
 
-Chi phí **khấu hao mỗi append** là \(O(1)\), dù một lần append riêng lẻ có thể tốn \(\Theta(n)\).
+The **amortized cost per append** is \(O(1)\), even though an individual append can cost \(\Theta(n)\).
 
-Kết luận không dựa vào giả định “mỗi lần append có xác suất như nhau” hoặc “input ngẫu nhiên”. Nó dựa vào một tính chất **deterministic** của lịch mở rộng sức chứa.
+The conclusion does not rely on assuming "every append is equally likely" or "random input". It rests on a **deterministic** property of the capacity-expansion schedule.
 
-### 11.2. Ba phương pháp quen thuộc
+### 11.2. Three Familiar Methods
 
-1. **Aggregate method (phân tích tổng):** Chặn trực tiếp tổng chi phí của n thao tác rồi chia n.
-2. **Accounting method (phương pháp kế toán):** Tính thêm “tín dụng” ở thao tác rẻ để trả cho thao tác đắt trong tương lai.
-3. **Potential method (phương pháp thế năng):** Gắn với trạng thái cấu trúc dữ liệu một hàm thế năng không âm và phân tích chênh lệch thế năng qua mỗi thao tác.
+1. **Aggregate method:** Directly bound the total cost of n operations and divide by n.
+2. **Accounting method:** Charge extra "credit" on cheap operations to pay for future expensive operations.
+3. **Potential method:** Associate a nonnegative potential function with the data structure's state and analyze potential differences across each operation.
 
-Trong phương pháp thế năng, chi phí khấu hao của thao tác i có thể được định nghĩa:
+In the potential method, the amortized cost of operation i can be defined as:
 
 \[
 \widehat c_i
 =c_i+\Phi(D_i)-\Phi(D_{i-1}),
 \]
 
-với \(c_i\) là chi phí thực, \(D_i\) là trạng thái cấu trúc sau thao tác, \(\Phi\) là hàm thế năng. Khi cộng qua n thao tác, các hạng thế năng triệt tiêu theo kiểu lồng nhau:
+where \(c_i\) is the actual cost, \(D_i\) is the structure state after the operation, and \(\Phi\) is the potential function. Summing over n operations, potential terms telescope:
 
 \[
 \sum_{i=1}^{n}\widehat c_i
 =\sum_{i=1}^{n}c_i+\Phi(D_n)-\Phi(D_0).
 \]
 
-Nếu \(\Phi(D_0)=0\) và \(\Phi(D_n)\geq0\), tổng chi phí thực không vượt tổng chi phí khấu hao. Phương pháp này tạo bảo đảm cho **cả dãy thao tác**, không phải xác suất của một thao tác ngẫu nhiên.
+If \(\Phi(D_0)=0\) and \(\Phi(D_n)\geq0\), total actual cost does not exceed total amortized cost. This method gives a guarantee for **the whole operation sequence**, not the probability of a random operation.
 
-### 11.3. Ý nghĩa trong triển khai
+### 11.3. Implementation Implications
 
-Một append có chi phí khấu hao \(O(1)\) vẫn có thể gây **độ trễ đột biến** lúc mở rộng. Nếu hệ thống cần thời hạn chặt cho **từng thao tác**, cận khấu hao không đủ; có thể phải dùng cấp phát trước, tăng dần theo từng bước, giới hạn kích thước hoặc cấu trúc có cận worst-case phù hợp.
+An append with \(O(1)\) amortized cost can still cause a **latency spike** upon expansion. If a system requires strict deadlines for **every single operation**, an amortized bound is insufficient; pre-allocation, incremental resizing, size limits, or structures with suitable worst-case bounds may be required.
 
-Đây là một khác biệt rất thực tế: hệ thống xử lý dữ liệu thông thường có thể ưu tiên thông lượng trung bình, còn hệ thống điều khiển thời gian thực quan tâm nhiều đến mỗi lần chậm bất thường.
+This is a very practical distinction: batch data-processing systems may prioritize average throughput, whereas real-time control systems care heavily about every anomalous delay.
 
-## 12. Chi phí bộ nhớ cũng có best, worst và average case
+## 12. Space Complexity Also Has Best, Worst, and Average Cases
 
-Phân tích trường hợp không chỉ áp dụng cho thời gian. Ta có thể định nghĩa \(S_A(x)\) là số byte hoặc ô nhớ phụ tối đa mà thuật toán sử dụng khi chạy trên đầu vào x, rồi lấy min/max hoặc kỳ vọng theo phân phối:
+Case analysis does not apply only to time. We can define \(S_A(x)\) as the maximum auxiliary bytes or memory cells used by the algorithm when running on input x, then take min/max or expectation under a distribution:
 
 \[
 S_{\mathrm{best}}(n)=\min_{x\in X_n}S_A(x),\quad
 S_{\mathrm{worst}}(n)=\max_{x\in X_n}S_A(x).
 \]
 
-Khi có phân phối \(p_n\):
+Given a distribution \(p_n\):
 
 \[
 S_{\mathrm{avg}}(n)=\mathbb E_{x\sim p_n}[S_A(x)].
 \]
 
-Ở đây \(S_A(x)\) là **đỉnh bộ nhớ phụ của một lần chạy**, nên \(\mathbb E[\max_t S_t]\) không giống \(\max_t\mathbb E[S_t]\) nói chung. Phải xác định đang phân tích bộ nhớ **đỉnh**, bộ nhớ **tại một thời điểm** hay **tổng số cấp phát**.
+Here \(S_A(x)\) is the **peak auxiliary memory of a single run**, so \(\mathbb E[\max_t S_t]\) is not the same as \(\max_t\mathbb E[S_t]\) in general. Be clear whether you are analyzing **peak** memory, memory **at a point in time**, or **total allocations**.
 
-### 12.1. Ví dụ đệ quy quicksort
+### 12.1. Recursive Quicksort Example
 
-Nếu quicksort đệ quy trên cả hai nhánh một cách ngây thơ:
+If quicksort recurses naively on both branches:
 
-- Khi phân hoạch cân bằng, độ sâu call stack là \(O(\log n)\).
-- Khi phân hoạch rất lệch, độ sâu có thể đạt \(O(n)\).
-- Với pivot ngẫu nhiên trong mô hình thích hợp, độ sâu stack kỳ vọng thường có bậc logarit, nhưng vẫn có thể gặp những lần rất sâu.
+- Under balanced partitions, call-stack depth is \(O(\log n)\).
+- Under heavily skewed partitions, depth can reach \(O(n)\).
+- With a random pivot in an appropriate model, expected stack depth is typically logarithmic, though very deep runs can still occur.
 
-Nếu bản quicksort tạo **mảng con mới ở mỗi bước**, lượng bộ nhớ thực có thể lớn hơn chỉ tính stack. Cần đọc đúng bản hiện thực thay vì lấy cận bộ nhớ của quicksort **in-place** áp lên code tạo nhiều bản sao.
+If a quicksort implementation allocates **new subarrays at every step**, actual memory can be much larger than stack alone. Read the actual implementation rather than applying memory bounds of **in-place** quicksort to code creating many copies.
 
-### 12.2. Tách input, output và auxiliary memory
+### 12.2. Separating Input, Output, and Auxiliary Memory
 
-Trong một hàm sắp xếp:
+In a sorting function:
 
-- Mảng đầu vào n phần tử chiếm \(\Theta(n)\) ô nhớ.
-- Nếu hàm tạo một mảng kết quả mới, kết quả đó cũng chiếm \(\Theta(n)\).
-- Bộ nhớ phụ cho biến đếm, bộ đệm hoặc stack có thể được tính riêng theo quy ước.
+- Input array of n elements occupies \(\Theta(n)\) memory cells.
+- If the function creates a new result array, that output also occupies \(\Theta(n)\).
+- Auxiliary memory for counters, buffers, or stack can be accounted for separately by convention.
 
-Một chương trình có **auxiliary space \(O(1)\)** không có nghĩa tổng bộ nhớ tiến trình là hằng số. Khi so sánh hai thuật toán, phải dùng **cùng quy ước tính bộ nhớ**.
+A program having **\(O(1)\) auxiliary space** does not mean total process memory is constant. When comparing two algorithms, use the **same memory-accounting convention**.
 
-### 12.3. Đổi tài nguyên lấy hiệu năng
+### 12.3. Trading Resources for Performance
 
-Bảng băm thường dùng thêm bộ nhớ để hỗ trợ tra cứu nhanh; thuật toán đệ quy có thể dễ đọc nhưng sử dụng stack; lưu kết quả trung gian (memoization) dùng bộ nhớ để tránh tính lại. Độ phức tạp thời gian và bộ nhớ là hai chiều độc lập, không được mặc định tối ưu một chiều sẽ tối ưu chiều còn lại.
+Hash tables typically use extra memory to support fast lookups; recursive algorithms can be easy to read yet use stack space; memoization uses memory to avoid recomputation. Time and space complexity are two independent dimensions; never assume optimizing one automatically optimizes the other.
 
-Trong hệ thống thực, cache, phân trang, garbage collection, cấp phát và thu hồi bộ nhớ có thể khiến thời gian chạy biến thiên mạnh. Vì vậy mô hình chi phí số phép toán cần được bổ sung bằng phép đo khi đưa ra quyết định vận hành.
+In real systems, caches, paging, garbage collection, allocation, and deallocation can cause runtime to vary sharply. Hence operation-count cost models must be complemented by measurement when making operational decisions.
 
-## 13. Bảng tổng hợp các ví dụ, với đúng giả định
+## 13. Summary Table of Examples, with Proper Assumptions
 
-| Thuật toán / thao tác | Best-case | Worst-case | Average-case / kỳ vọng có điều kiện |
+| Algorithm / operation | Best-case | Worst-case | Average-case / conditional expectation |
 | --- | --- | --- | --- |
-| Tìm kiếm tuyến tính trong mảng n≥1 | \(\Theta(1)\) | \(\Theta(n)\) | \(\Theta(n)\) nếu vị trí thành công phân bố đều; công thức đổi theo q |
-| Tìm kiếm nhị phân, trả bất kỳ khóa khớp | \(\Theta(1)\) | \(\Theta(\log n)\) | \(\Theta(\log n)\) khi chọn đều một khóa trong n khóa phân biệt |
-| Sắp xếp chèn | \(\Theta(n)\) | \(\Theta(n^2)\) | \(\Theta(n^2)\) nếu các hoán vị khóa phân biệt đồng đều |
-| Quicksort cổ điển, phân hoạch tuyến tính | \(\Theta(n\log n)\) với phân hoạch cân bằng | \(\Theta(n^2)\) | \(\Theta(n\log n)\) với pivot đều hoặc giả định thích hợp về hoán vị |
-| Hash table bucket tuyến tính | \(\Theta(1)\) | \(\Theta(n)\) | \(O(1)\) kỳ vọng nếu hash phân bố tốt, tải được giới hạn, chi phí khóa hằng số |
-| Append vào mảng động nhân đôi | \(O(1)\) cho lượt không mở rộng | \(\Theta(n)\) cho lượt phải sao chép n phần tử | **Khấu hao** \(O(1)\) mỗi append trên dãy thao tác, không phải average-case |
+| Linear search in array n≥1 | \(\Theta(1)\) | \(\Theta(n)\) | \(\Theta(n)\) if successful position uniform; formula changes with q |
+| Binary search, returning any matching key | \(\Theta(1)\) | \(\Theta(\log n)\) | \(\Theta(\log n)\) when uniformly picking among n distinct keys |
+| Insertion sort | \(\Theta(n)\) | \(\Theta(n^2)\) | \(\Theta(n^2)\) if distinct-key permutations are uniform |
+| Classical quicksort, linear partition | \(\Theta(n\log n)\) with balanced split | \(\Theta(n^2)\) | \(\Theta(n\log n)\) with uniform pivot or suitable permutation assumption |
+| Linear-bucket hash table | \(\Theta(1)\) | \(\Theta(n)\) | \(O(1)\) expected if hash distributes well, load bounded, constant key cost |
+| Append to doubling dynamic array | \(O(1)\) for non-expanding step | \(\Theta(n)\) for step copying n elements | **Amortized** \(O(1)\) per append over operation sequence, not average-case |
 
-Bảng là công cụ định hướng, không thay thế hợp đồng kỹ thuật. Với n=0 hoặc n=1, một số thao tác có chi phí 0; các ký hiệu tiệm cận được hiểu khi n lớn. Một biến thể thuật toán khác có thể có best-case hoặc chi phí bộ nhớ khác.
+The table is an orientation guide, not a replacement for technical specifications. For n=0 or n=1, some operations have cost 0; asymptotic notations apply as n grows large. A different algorithm variant may have a different best case or memory cost.
 
-**Quan trọng:** Không được suy rằng “best-case \(O(1)\)” cho tìm kiếm tuyến tính có nghĩa mảng lớn không cần chỉ mục; cũng không được suy rằng “hash trung bình \(O(1)\)” bảo đảm truy vấn sẽ luôn nhanh, hoặc “quicksort trung bình \(O(n\log n)\)” bảo đảm mọi lựa chọn pivot đều cân bằng.
+**Important:** Do not infer that "best-case \(O(1)\)" for linear search means large arrays need no index; nor that "hash average \(O(1)\)" guarantees every query is fast, or "quicksort average \(O(n\log n)\)" ensures every pivot choice is balanced.
 
-## 14. Đưa ba trường hợp vào quyết định thiết kế hệ thống
+## 14. Bringing the Three Cases into System Design Decisions
 
-### 14.1. Tra cứu danh sách người dùng
+### 14.1. User-List Lookup
 
-Giả sử một dịch vụ cần tìm mã người dùng trong danh sách có n bản ghi:
+Suppose a service needs to find a user ID in a list of n records:
 
-- Nếu dữ liệu không được sắp xếp và mỗi lần chỉ có vài chục bản ghi, **quét tuyến tính** có thể đơn giản, dễ bảo trì và đủ nhanh.
-- Nếu dữ liệu đã sắp xếp trên một **mảng**, tìm kiếm nhị phân có worst-case \(O(\log n)\) lần truy cập/so sánh trong mô hình RAM.
-- Nếu cần tra cứu theo khóa thường xuyên, **bảng băm** có thể cho kỳ vọng gần \(O(1)\) với tải và hàm băm thích hợp, nhưng cần thêm bộ nhớ và xử lý va chạm.
-- Nếu còn phải truy vấn theo **khoảng khóa hoặc thứ tự**, chỉ một hash table không cung cấp trực tiếp các thao tác có thứ tự; cây tìm kiếm, B-tree hoặc chỉ mục DB có thể phù hợp hơn.
+- If data is unsorted and each list holds only a few dozen records, **linear scan** can be simple, maintainable, and fast enough.
+- If data is sorted in an **array**, binary search has \(O(\log n)\) worst-case accesses/comparisons in the RAM model.
+- If frequent key lookups are needed, a **hash table** can offer near-\(O(1)\) expectation with suitable load and hash function, at the expense of extra memory and collision handling.
+- If **range or order queries** are also needed, a hash table alone does not directly provide ordered operations; search trees, B-trees, or DB indexes may be better suited.
 
-Quyết định không chỉ dựa trên độ phức tạp của **một lần tìm**. Nếu ban đầu phải sắp xếp n bản ghi với chi phí \(O(n\log n)\), sau đó chỉ tìm đúng một lần, tổng chi phí có thể cao hơn quét tuyến tính. Nếu có hàng triệu lần tìm trên dữ liệu ít thay đổi, chi phí xây dựng chỉ mục có thể được “bù” qua nhiều truy vấn.
+The decision does not rest solely on the complexity of **one lookup**. If n records must first be sorted at \(O(n\log n)\) cost and only one lookup follows, total cost can exceed linear scan. If millions of lookups occur on rarely changing data, index-construction cost can be amortized across many queries.
 
-### 14.2. Cơ sở dữ liệu: trường hợp trung bình của truy vấn
+### 14.2. Databases: Average Case of Queries
 
-Một câu truy vấn có thể sử dụng chỉ mục hoặc quét nhiều hàng. Hai truy vấn trên cùng một bảng n hàng có thể có chi phí khác nhau vì:
+A query may use an index or scan many rows. Two queries on the same n-row table can have different costs due to:
 
-- **Độ chọn lọc:** Bao nhiêu hàng thỏa điều kiện?
-- **Phân phối khóa:** Giá trị đều hay tập trung vào vài nhóm?
-- **Cấu trúc chỉ mục:** B-tree, hash index, chỉ mục ghép, vùng phủ dữ liệu.
-- **Cache:** Dữ liệu đã ở RAM hay phải đọc từ lưu trữ?
-- **Tính cạnh tranh:** Có khóa, chờ I/O, truy vấn khác đang tiêu thụ tài nguyên?
-- **Kế hoạch thực thi:** Bộ tối ưu có thể chọn chiến lược khác theo thống kê.
+- **Selectivity:** How many rows match the condition?
+- **Key distribution:** Are values uniform or skewed toward a few groups?
+- **Index structure:** B-tree, hash index, composite index, data coverage.
+- **Cache:** Is data already in RAM or must it be read from storage?
+- **Contention:** Are there locks, I/O waits, or other queries consuming resources?
+- **Execution plan:** The optimizer may choose a different strategy based on statistics.
 
-Vì thế, “truy vấn DB có Big-O là \(O(\log n)\)” thường quá đơn giản. Phải nói rõ **kiểu truy vấn, chỉ mục, số hàng kết quả, kích thước dữ liệu và mô hình chi phí I/O**. Đo thời gian thực tế và xem kế hoạch thực thi là bổ sung cần thiết cho phân tích thuật toán.
+Thus, "DB query has Big-O \(O(\log n)\)" is usually oversimplified. Specify **query type, index, result row count, data size, and I/O cost model**. Measuring real runtimes and inspecting execution plans are necessary supplements to algorithm analysis.
 
-### 14.3. Hệ thống có deadline: nhìn worst-case và tail latency
+### 14.3. Systems with Deadlines: Look at Worst Case and Tail Latency
 
-Một tác vụ xử lý tín hiệu phải hoàn thành trước thời hạn có thể không chấp nhận một thuật toán thỉnh thoảng chạy lâu gấp 100 lần dù kỳ vọng nhỏ. Trong môi trường thời gian thực, cần một cận trên cho **thời gian thực thi trường hợp xấu nhất** trên phần cứng và môi trường đã xác định (WCET), có xét lập lịch, I/O, ngắt, bộ nhớ đệm và tài nguyên.
+A signal-processing task that must finish before a deadline may not tolerate an algorithm that occasionally runs 100 times slower despite a small expectation. In real-time environments, an upper bound on **worst-case execution time** on defined hardware and environment (WCET) is needed, accounting for scheduling, I/O, interrupts, caches, and resources.
 
-Big-O worst-case của **số phép toán** là bước đầu, không phải bản thân WCET. Một thuật toán có \(O(n)\) bước vẫn có thể trễ nếu mỗi bước chờ đĩa hoặc mạng với thời gian không bị chặn. Ngược lại, một thuật toán \(\Theta(n\log n)\) có thể thực thi ổn định hơn một thuật toán phụ thuộc nặng vào dữ liệu và cấp phát không đoán trước được.
+Worst-case Big-O of **operation counts** is a starting point, not WCET itself. An \(O(n)\) algorithm can still miss deadlines if each step waits on disk or network with unbounded latency. Conversely, a \(\Theta(n\log n)\) algorithm can execute more predictably than one heavily dependent on unpredictable data and allocations.
 
-### 14.4. Mạng và cơ chế thử lại: kỳ vọng hữu hạn, xấu nhất vô hạn
+### 14.4. Networks and Retries: Finite Expectation, Unbounded Worst Case
 
-Một dịch vụ thử gửi yêu cầu cho tới khi thành công. Giả sử **mỗi lần thử độc lập**, xác suất thành công cố định là \(p\in(0,1]\), và mỗi lần thử có chi phí bằng nhau theo mô hình. Số lần thử \(N\) có phân phối hình học:
+A service retries sending a request until it succeeds. Suppose **each attempt is independent**, with fixed success probability \(p\in(0,1]\), and each attempt has equal modeled cost. The number of attempts \(N\) follows a geometric distribution:
 
 \[
 P(N=k)=(1-p)^{k-1}p,\qquad k=1,2,\ldots
 \]
 
-và:
+and:
 
 \[
 \mathbb E[N]=\frac1p.
 \]
 
-Nếu \(p=0{,}5\), số lượt thử trung bình là 2. **Tốt nhất** là 1 lượt; nhưng nếu cho phép thử lại không giới hạn, **không có cận hữu hạn cho số lần thử của mọi lần chạy**, vì vẫn có khả năng thất bại liên tiếp lâu tùy ý.
+If \(p=0.5\), the average number of attempts is 2. **Best case** is 1 attempt; yet if unlimited retries are permitted, **there is no finite bound on attempts across all runs**, because arbitrarily long consecutive failures remain possible.
 
-Điều này minh họa rõ sự khác biệt giữa **kỳ vọng hữu hạn** và **bảo đảm worst-case hữu hạn**. Trong hệ thống thật, các lần thử có thể **không độc lập** và xác suất thành công không cố định (máy chủ có thể đang ngừng hoạt động), nên kết quả \(1/p\) không được áp dụng máy móc. Cần cân nhắc giới hạn số lần thử, thời gian chờ, backoff, mã idempotency và chính sách xử lý kết quả chưa rõ.
+This clearly illustrates the difference between **finite expectation** and **finite worst-case guarantee**. In real systems, attempts may **not be independent** and success probability is not fixed (a server may be down), so \(1/p\) must not be applied mechanically. Consider retry limits, timeouts, backoff, idempotency keys, and policies for ambiguous outcomes.
 
-### 14.5. Phân tích thời gian và bộ nhớ là hai tiêu chí riêng
+### 14.5. Time and Space Analysis Are Two Separate Criteria
 
-Nếu một giải pháp nhanh nhưng tốn nhiều RAM, nó có thể làm máy bị phân trang và trở nên chậm hơn khi triển khai. Nếu một giải pháp ít bộ nhớ nhưng quét lại dữ liệu nhiều lần, CPU và I/O có thể tăng. Chi phí phụ thuộc môi trường:
+If a solution is fast yet uses lots of RAM, it can trigger paging and become slower in deployment. If a solution uses little memory yet rescans data repeatedly, CPU and I/O can rise. Cost depends on the environment:
 
 ~~~text
-Đặc tả + miền đầu vào
+Specification + input domain
           |
           v
-Chọn thuật toán + cấu trúc dữ liệu
+Choose algorithm + data structure
           |
           v
-Best / worst / average theo mô hình chi phí
+Best / worst / average under cost model
           |
           v
-Kiểm tra RAM, I/O, mạng, đồng thời, giới hạn số
+Check RAM, I/O, network, concurrency, numeric limits
           |
           v
-Đo thời gian thực, độ trễ đuôi, thông lượng
+Measure real time, tail latency, throughput
           |
           v
-Quyết định trong điều kiện hệ thống cần đáp ứng
+Decide within system requirements
 ~~~
 
-Không nên chọn thuật toán chỉ vì một ô trong bảng Big-O có vẻ nhỏ nhất. **Giá trị kỹ thuật** là hiểu ô ấy được suy ra từ những giả định nào và áp dụng được đến đâu.
+Do not pick an algorithm just because a cell in a Big-O table looks smallest. **Engineering value** lies in understanding which assumptions produced that cell and how far they apply.
 
-## 15. Quy trình phân tích một thuật toán bất kỳ
+## 15. Procedure for Analyzing Any Algorithm
 
-Khi gặp một bài toán mới, có thể dùng quy trình sau:
+When encountering a new problem, you can follow this procedure:
 
-**Bước 1 — Viết rõ đặc tả.** Đầu vào hợp lệ gồm những gì? Các phần tử có được trùng nhau, mảng có cần sắp xếp, kết quả khi không tìm thấy là gì?
+**Step 1 — Write a clear specification.** What are valid inputs? Are duplicates allowed, must the array be sorted, what is returned when not found?
 
-**Bước 2 — Xác định kích thước.** Dùng n phần tử, \(|V|+|E|\) của đồ thị, độ dài bit hay kích thước dữ liệu đo bằng byte? Nếu có nhiều tham số quan trọng, đừng ép tất cả vào một chữ n.
+**Step 2 — Define size.** Use n elements, \(|V|+|E|\) for graphs, bit length, or data size in bytes? When multiple parameters matter, do not force everything into one letter n.
 
-**Bước 3 — Chọn một phép đo thống nhất.** Có thể đếm so sánh khóa, lượt lặp, phép ghi, số bước I/O hoặc bộ nhớ đỉnh. Không so sánh số lần so sánh của A với độ trễ I/O của B rồi kết luận trực tiếp.
+**Step 3 — Choose a consistent metric.** Count key comparisons, iterations, writes, I/O steps, or peak memory. Do not directly compare A's comparison count with B's I/O latency.
 
-**Bước 4 — Tìm đầu vào thuận lợi nhất.** Với n cố định, xây dựng trường hợp chi phí nhỏ, chứng minh không thể nhỏ hơn theo mô hình. Đừng chỉ nêu một ví dụ thuận lợi nếu không biết có thể còn trường hợp tốt hơn.
+**Step 4 — Find the most favorable input.** For fixed n, construct the minimum-cost case and prove it cannot be smaller under the model. Do not just give one favorable example without knowing if an even better case exists.
 
-**Bước 5 — Tìm đầu vào bất lợi nhất.** Xây dựng trường hợp xấu và chứng minh cận trên. Để kết luận \(\Theta(f(n))\), cần cả ví dụ đạt bậc \(\Omega(f(n))\) và cận trên \(O(f(n))\).
+**Step 5 — Find the most adverse input.** Construct the worst case and prove an upper bound. To conclude \(\Theta(f(n))\), you need both an example achieving \(\Omega(f(n))\) and an \(O(f(n))\) upper bound.
 
-**Bước 6 — Chọn phân phối cho average case.** Xác định xác suất của các đầu vào hoặc biến quan tâm. Nêu rõ các điều kiện như “khóa chắc chắn có trong mảng”, “hoán vị đồng đều”, “pivot đều” hoặc “hash phân phối tốt”.
+**Step 6 — Choose a distribution for the average case.** Define probabilities of inputs or variables of interest. State conditions such as "key guaranteed in array", "uniform permutation", "uniform pivot", or "well-distributed hash".
 
-**Bước 7 — Tính kỳ vọng.** Dùng \(\sum p_i c_i\), kỳ vọng có điều kiện, biến chỉ báo hoặc công thức truy hồi thích hợp. Kiểm tra kỳ vọng nằm giữa best và worst khi đang dùng cùng thước đo trên thuật toán tất định.
+**Step 7 — Compute expectation.** Use \(\sum p_i c_i\), conditional expectation, indicator variables, or suitable recurrences. Verify that expectation lies between best and worst when using the same metric on a deterministic algorithm.
 
-**Bước 8 — Phân tích tiệm cận.** Sau khi có công thức, mới dùng \(O,\Omega,\Theta\) để diễn đạt tốc độ tăng. Nếu công thức theo nhiều tham số, giữ những tham số ấy khi cần.
+**Step 8 — Perform asymptotic analysis.** Only after obtaining formulas, use \(O,\Omega,\Theta\) to express growth rates. Retain multiple parameters when formulas depend on them.
 
-**Bước 9 — Phân tích thêm tài nguyên.** Bộ nhớ phụ, độ sâu stack, cấp phát, số lần I/O, thông điệp mạng và chi phí chuẩn bị dữ liệu có thể làm thay đổi lựa chọn thuật toán.
+**Step 9 — Analyze additional resources.** Auxiliary space, stack depth, allocations, I/O operations, network messages, and data-preparation costs can change algorithm choice.
 
-**Bước 10 — Kiểm chứng và trình bày giả định.** Dùng các ca kiểm thử biên, đo chi phí, so sánh với phân tích và báo cáo phạm vi áp dụng. Nếu đo đạc khác lý thuyết, kiểm tra mô hình chi phí, dữ liệu đầu vào và lỗi hiện thực trước khi cho rằng toán học sai.
+**Step 10 — Verify and report assumptions.** Use boundary tests, measure costs, compare against analysis, and report scope of applicability. If measurements diverge from theory, check the cost model, input data, and implementation bugs before assuming the math is wrong.
 
-### 15.1. Mẫu điền phân tích ngắn
+### 15.1. Short Analysis Template
 
 ~~~text
-Thuật toán:
-Bài toán:
-Tiền điều kiện:
-Kích thước đầu vào n:
-Mô hình chi phí:
-Hàm chi phí cho đầu vào cụ thể T(x):
+Algorithm:
+Problem:
+Preconditions:
+Input size n:
+Cost model:
+Cost function for specific input T(x):
 
 Best-case:
-  Đầu vào đạt best:
-  Công thức:
-  Độ phức tạp:
+  Input achieving best:
+  Formula:
+  Complexity:
 
 Worst-case:
-  Đầu vào đạt worst:
-  Công thức:
-  Độ phức tạp:
+  Input achieving worst:
+  Formula:
+  Complexity:
 
 Average-case / expected:
-  Nguồn ngẫu nhiên (đầu vào hay thuật toán):
-  Phân phối hoặc xác suất:
-  Công thức kỳ vọng:
-  Độ phức tạp:
+  Source of randomness (input or algorithm):
+  Distribution or probabilities:
+  Expectation formula:
+  Complexity:
 
-Bộ nhớ phụ:
-Giả định về môi trường:
-Giới hạn và trường hợp biên:
-Bằng chứng / kiểm thử hỗ trợ:
+Auxiliary space:
+Environment assumptions:
+Limitations and edge cases:
+Supporting evidence / tests:
 ~~~
 
-Mẫu này tránh bỏ sót phân phối và không trộn lẫn số phép toán, độ phức tạp và thời gian thực tế.
+This template prevents omitting distributions and avoids mixing operation counts, complexity, and actual runtime.
 
-## 16. Những ngộ nhận phổ biến
+## 16. Common Misconceptions
 
-| Ngộ nhận | Vì sao sai | Cách hiểu đúng |
+| Misconception | Why it is wrong | Correct understanding |
 | --- | --- | --- |
-| “Best, worst, average lần lượt là \(\Omega,O,\Theta\)” | Các ký hiệu tiệm cận không ấn định loại trường hợp | Có thể dùng cả \(O,\Omega,\Theta\) cho **bất kỳ** hàm best/worst/average |
-| “Average = (best + worst) / 2” | Bỏ qua xác suất và các chi phí ở giữa | Tính kỳ vọng theo phân phối |
-| “Trung bình luôn là phân phối đều” | Dữ liệu thực tế thường lệch | Nêu giả định hoặc ước lượng từ dữ liệu |
-| “Worst-case là đầu vào có n lớn nhất” | Best/worst phải so trên **cùng n** trước | Cố định n, rồi tìm min/max trên tập đầu vào kích thước n |
-| “Quicksort trung bình \(O(n\log n)\) nên không bao giờ \(n^2\)” | Kỳ vọng không phải cận từng lần chạy | Vẫn có lựa chọn pivot rất xấu |
-| “Hash lookup \(O(1)\) mọi trường hợp” | Va chạm và tải có thể làm tăng chi phí | Phát biểu kỳ vọng và các giả định hash |
-| “Amortized \(O(1)\) tức lần nào cũng \(O(1)\)” | Một lần mở rộng mảng có thể sao chép nhiều phần tử | Cận khấu hao áp dụng cho dãy thao tác |
-| “Average-case thấp nghĩa là p99 thấp” | Trung bình không mô tả đầy đủ đuôi phân phối | Phân tích cả phân vị và xác suất vượt ngưỡng |
-| “Đếm vòng lặp là đo đúng mili giây” | Một lượt có thể tốn I/O, so sánh dài hoặc chờ | Nêu mô hình chi phí và đo thực tế |
-| “Bản đệ quy và vòng lặp dùng RAM như nhau” | Stack đệ quy có thể tăng theo số lời gọi | Tính cả bộ nhớ phụ và stack |
-| “Có một đầu vào xấu là đủ để kết luận worst-case \(\Theta(n^2)\)” | Ví dụ chỉ chứng minh cận dưới | Cần thêm cận trên |
-| “Một vài bài test chứng minh average-case” | Mẫu kiểm thử có thể không đại diện phân phối | Xác định phân phối, phương pháp lấy mẫu, độ bất định |
+| "Best, worst, average correspond to \(\Omega,O,\Theta\)" | Asymptotic notations do not dictate case type | Any of \(O,\Omega,\Theta\) can be used for **any** best/worst/average function |
+| "Average = (best + worst) / 2" | Ignores probabilities and intermediate costs | Compute expectation according to distribution |
+| "Average always means uniform distribution" | Real data is often skewed | State assumptions or estimate from data |
+| "Worst-case is the input with largest n" | Best/worst must first compare on **the same n** | Fix n, then take min/max over inputs of size n |
+| "Quicksort averages \(O(n\log n)\) so it is never \(n^2\)" | Expectation is not a per-run bound | Very bad pivot sequences still exist |
+| "Hash lookup is \(O(1)\) in all cases" | Collisions and load can raise cost | State expectation and hash assumptions |
+| "Amortized \(O(1)\) means every call is \(O(1)\)" | One array resize can copy many elements | Amortized bound applies to a sequence of operations |
+| "Low average-case means low p99" | Mean does not fully describe distribution tail | Also analyze percentiles and exceedance probabilities |
+| "Counting loops measures exact milliseconds" | One iteration may incur I/O, long comparisons, or waits | State cost model and measure empirically |
+| "Recursive and iterative versions use the same RAM" | Recursion stack can grow with call count | Count auxiliary space and stack |
+| "One bad input suffices for worst-case \(\Theta(n^2)\)" | An example only proves a lower bound | An upper bound is also needed |
+| "A few tests prove average-case" | Test samples may not represent the distribution | Define distribution, sampling method, uncertainty |
 
-## 17. Bài tập tự luyện và hướng giải
+## 17. Self-Practice Exercises and Solutions
 
-### Bài tập 1 — Trung bình tìm kiếm tuyến tính thành công
+### Exercise 1 — Average of Successful Linear Search
 
-Cho n=8, tìm kiếm tuyến tính và giả sử khóa chắc chắn tồn tại, vị trí xuất hiện đầu tiên phân bố đều. Hãy tìm số phép so sánh tốt nhất, xấu nhất và trung bình.
+Given n=8, linear search assuming the key definitely exists and its first occurrence is uniformly distributed. Find the best, worst, and average number of comparisons.
 
-**Đáp án:** Best = 1, worst = 8, average = \((8+1)/2=4{,}5\) phép so sánh. Trung bình không phải \((1+8)/2\) vì “tình cờ”; ở bài này hai kết quả trùng nhau do các chi phí 1,2,...,8 phân bố đều. Đổi phân phối sẽ làm công thức thay đổi.
+**Answer:** Best = 1, worst = 8, average = \((8+1)/2=4.5\) comparisons. The average is not \((1+8)/2\) "by coincidence"; here the two values coincide because costs 1,2,...,8 are uniformly distributed. Changing the distribution changes the formula.
 
-### Bài tập 2 — Có cả truy vấn không tìm thấy
+### Exercise 2 — Including Not-Found Queries
 
-Vẫn n=8, xác suất tìm thấy là \(q=0{,}25\). Khi tìm thấy, vị trí phân bố đều; khi thất bại mất 8 so sánh. Tính kỳ vọng.
+Still n=8, success probability is \(q=0.25\). When found, position is uniform; when failing, 8 comparisons occur. Compute the expectation.
 
-**Đáp án:**
+**Answer:**
 
 \[
 \mathbb E[C]
-=0{,}25\cdot4{,}5+0{,}75\cdot8
-=1{,}125+6
-=7{,}125.
+=0.25\cdot4.5+0.75\cdot8
+=1.125+6
+=7.125.
 \]
 
-Dù dữ liệu có cùng n, trung bình lớn hơn trường hợp luôn thành công vì xác suất thất bại cao.
+Even at the same n, the average is higher than the always-succeeding case due to the high failure probability.
 
-### Bài tập 3 — Phân phối lệch có làm thay đổi Big-O không?
+### Exercise 3 — Does a Skewed Distribution Change Big-O?
 
-Trong dãy n≥2 phần tử, khóa luôn tồn tại. 90% truy vấn có lần xuất hiện đầu tiên ở chỉ số 0; 10% ở chỉ số n-1. Tính kỳ vọng và bậc tăng khi n lớn.
+In a sequence of n≥2 elements, the key always exists. 90% of queries have their first occurrence at index 0; 10% at index n-1. Compute the expectation and growth order as n becomes large.
 
-**Đáp án:** \(\mathbb E[C]=0{,}9+0{,}1n\in\Theta(n)\). Số truy vấn nhanh chiếm phần lớn nhưng xác suất cố định 10% duyệt cả dãy làm kỳ vọng vẫn tăng tuyến tính theo n.
+**Answer:** \(\mathbb E[C]=0.9+0.1n\in\Theta(n)\). Fast queries make up the majority, yet a fixed 10% probability of scanning the full sequence keeps the expectation linear in n.
 
-### Bài tập 4 — Số nghịch thế
+### Exercise 4 — Number of Inversions
 
-Mảng gồm n=6 khóa phân biệt, thứ tự đầu vào là một hoán vị được chọn đồng đều. Tính số nghịch thế kỳ vọng và số dịch worst-case của insertion sort.
+An array consists of n=6 distinct keys, with input order chosen uniformly among permutations. Compute the expected number of inversions and worst-case shifts of insertion sort.
 
-**Đáp án:** Kỳ vọng \(6\cdot5/4=7{,}5\) nghịch thế/dịch. Worst-case \(6\cdot5/2=15\) dịch khi thứ tự đảo ngược. Số nghịch thế kỳ vọng có thể là số không nguyên vì đó là **trung bình qua nhiều hoán vị**, dù từng mảng riêng lẻ có số nghịch thế nguyên.
+**Answer:** Expected \(6\cdot5/4=7.5\) inversions/shifts. Worst-case \(6\cdot5/2=15\) shifts when reversed. Expected inversions can be non-integer because it is an **average over many permutations**, even though every individual array has an integer inversion count.
 
-### Bài tập 5 — Quicksort ngẫu nhiên
+### Exercise 5 — Randomized Quicksort
 
-Một quicksort chọn pivot đều tại mỗi lần phân hoạch. Có thể khẳng định mọi lần chạy đều dùng \(O(n\log n)\) phép so sánh không?
+A quicksort chooses a pivot uniformly at each partition. Can we claim every run uses \(O(n\log n)\) comparisons?
 
-**Đáp án:** Không. Với khóa phân biệt, có bảo đảm kỳ vọng \(O(n\log n)\) trên lựa chọn ngẫu nhiên phù hợp, nhưng vẫn có chuỗi pivot lệch liên tiếp tạo chi phí \(\Theta(n^2)\). Nếu cần cận worst-case cho từng lần chạy, phải dùng hoặc bổ sung chiến lược có bảo đảm tương ứng.
+**Answer:** No. For distinct keys, there is an \(O(n\log n)\) expectation guarantee over suitable random choices, yet consecutive skewed pivot sequences still produce \(\Theta(n^2)\) cost. If a per-run worst-case bound is required, a strategy with corresponding guarantees must be used or added.
 
-### Bài tập 6 — Mảng động nhân đôi
+### Exercise 6 — Doubling Dynamic Array
 
-Mảng động bắt đầu sức chứa 1, rỗng và được thêm 8 phần tử, mỗi lần ghi phần tử mới tính chi phí 1, mỗi lần sao chép phần tử cũ cũng tính chi phí 1; bỏ qua chi phí cấp phát. Số phần tử được sao chép khi mở rộng là bao nhiêu? Tổng chi phí bao nhiêu?
+A dynamic array starts with capacity 1, empty, and has 8 elements appended; writing a new element costs 1, copying an old element also costs 1; ignore allocation cost. How many elements are copied during expansions? What is the total cost?
 
-**Đáp án:** Mở rộng khi có 1, 2 và 4 phần tử; số phần tử sao chép lần lượt 1, 2, 4, tổng là 7. Có 8 lần ghi phần tử mới, nên tổng chi phí là 15 đơn vị. Dù một lượt mở rộng tốn nhiều, tổng cho 8 lượt vẫn là bậc tuyến tính. Nếu tiếp tục thêm phần tử, tổng chi phí khấu hao mỗi lần thêm vẫn là \(O(1)\).
+**Answer:** Expansions occur at 1, 2, and 4 elements; copied elements are 1, 2, 4, totaling 7. There are 8 new element writes, so total cost is 15 units. Although an expansion step costs more, the total for 8 steps remains linear. If appending continues, amortized cost per append stays \(O(1)\).
 
-### Bài tập 7 — Phân biệt cận trên và cận chặt
+### Exercise 7 — Distinguishing Upper Bound from Tight Bound
 
-Một người chứng minh được \(T_{\mathrm{worst}}(n)\leq 4n^2+5\) cho n≥1. Người ấy kết luận \(T_{\mathrm{worst}}(n)\in\Theta(n^2)\). Kết luận đã đủ căn cứ chưa?
+Someone proves \(T_{\mathrm{worst}}(n)\leq 4n^2+5\) for n≥1 and concludes \(T_{\mathrm{worst}}(n)\in\Theta(n^2)\). Is the conclusion justified?
 
-**Đáp án:** Chưa. Bất đẳng thức chỉ cho cận trên \(O(n^2)\). Cần chứng minh thêm rằng với n đủ lớn, chi phí worst-case đạt ít nhất \(c n^2\) cho hằng số \(c>0\). Nếu thật ra worst-case chỉ tăng như n, cận trên \(O(n^2)\) vẫn đúng nhưng không chặt.
+**Answer:** Not yet. The inequality only gives an upper bound \(O(n^2)\). One must also prove that for sufficiently large n, worst-case cost reaches at least \(c n^2\) for some constant \(c>0\). If worst case actually grows only like n, the \(O(n^2)\) upper bound is still true yet not tight.
 
-### Bài tập 8 — Hệ thống thử lại yêu cầu
+### Exercise 8 — Request Retry System
 
-Mỗi lần gửi yêu cầu độc lập có xác suất thành công \(p=0{,}2\), thử tới khi thành công và không giới hạn số lượt. Tính kỳ vọng số lượt, best-case và worst-case.
+Each independent request attempt succeeds with probability \(p=0.2\), retrying until success with unlimited attempts. Compute the expected attempts, best case, and worst case.
 
-**Đáp án:** \(\mathbb E[N]=1/p=5\), best = 1. Không có cận worst-case hữu hạn cho mọi chuỗi kết quả thử: có thể thất bại liên tiếp nhiều lần tùy ý. Trong thực tế cần giới hạn retry và timeout để có ràng buộc tài nguyên/delay, đồng thời làm rõ giao dịch phía xa có thể đã thành công dù phía gọi không nhận được phản hồi.
+**Answer:** \(\mathbb E[N]=1/p=5\), best = 1. There is no finite worst-case bound across all attempt outcomes: failures can occur consecutively arbitrarily many times. In practice, retry caps and timeouts are needed to bound resources/delays, alongside clarifying that a remote transaction may have succeeded even if the caller received no response.
 
-### Bài tập 9 — Tự chọn cấu trúc dữ liệu
+### Exercise 9 — Choosing a Data Structure
 
-Một ứng dụng lưu 2 triệu mã sản phẩm, thực hiện nhiều truy vấn **theo mã chính xác**, ít khi thêm/xóa. Hãy so sánh quét tuyến tính, tìm kiếm nhị phân trên mảng đã sắp xếp và hash table. Nêu điều gì còn thiếu để khẳng định “hash là tốt nhất”.
+An application stores 2 million product IDs, serving many **exact-ID** queries with rare insertions/deletions. Compare linear scan, binary search on a sorted array, and a hash table. State what is still missing before claiming "hash is best".
 
-**Gợi ý:** Quét tuyến tính worst-case \(O(n)\); tìm kiếm nhị phân worst-case \(O(\log n)\) với mảng sắp xếp và truy cập ngẫu nhiên; hash table có kỳ vọng tra cứu gần \(O(1)\) với giả định tốt, worst-case có thể tăng do va chạm. Cần biết RAM, loại khóa và chi phí hash, tần suất truy vấn, độ tin cậy của nguồn khóa, cache, nhu cầu truy vấn khoảng, chi phí tạo chỉ mục, cách triển khai và mức độ quan trọng của tail latency. Không đủ dữ kiện để tuyên bố một cấu trúc luôn tối ưu.
+**Hint:** Linear scan worst case \(O(n)\); binary search worst case \(O(\log n)\) with sorted array and random access; hash table has near-\(O(1)\) expected lookup under good assumptions, while worst case can grow due to collisions. One needs to know RAM, key type and hashing cost, query frequency, trustworthiness of key sources, caches, range-query needs, index-creation cost, implementation, and importance of tail latency. Data is insufficient to declare one structure universally optimal.
 
-## 18. Tổng kết
+## 18. Summary
 
-Đối với một kích thước đầu vào n, **trường hợp tốt nhất** là chi phí nhỏ nhất trong các đầu vào hợp lệ; **trường hợp xấu nhất** là chi phí lớn nhất; **trường hợp trung bình** là kỳ vọng dưới một **phân phối được phát biểu rõ ràng**. Ba đại lượng trả lời ba câu hỏi khác nhau và phải dùng cùng cách đếm chi phí khi so sánh.
+For a given input size n, the **best case** is the smallest cost among valid inputs; the **worst case** is the largest cost; the **average case** is the expectation under a **clearly stated distribution**. The three quantities answer three different questions and must use the same cost-counting method when compared.
 
-Tìm kiếm tuyến tính cho thấy best-case có thể là \(\Theta(1)\), worst-case \(\Theta(n)\) và average-case phụ thuộc phân phối. Tìm kiếm nhị phân khai thác thứ tự để giảm chi phí xấu nhất xuống bậc logarit. Sắp xếp chèn có best-case tuyến tính nhưng trung bình và xấu nhất thường bậc hai trong những mô hình quen thuộc. Quicksort cho thấy **kỳ vọng tốt không đồng nghĩa mọi lần chạy đều tốt**; bảng băm cho thấy điều kiện phân phối và va chạm quan trọng; mảng động cho thấy **khấu hao là một hình thức phân tích khác với trung bình xác suất**.
+Linear search shows that best case can be \(\Theta(1)\), worst case \(\Theta(n)\), and average case distribution-dependent. Binary search exploits order to reduce worst-case cost to logarithmic. Insertion sort has a linear best case yet typically quadratic average and worst cases in familiar models. Quicksort shows that **good expectation does not mean every run is good**; hash tables show the importance of distribution conditions and collisions; dynamic arrays show that **amortization is a form of analysis distinct from probabilistic averaging**.
 
-Khi áp dụng vào chương trình và hệ thống thực, hãy giữ ba tầng suy luận tách biệt: **công thức chi phí trong mô hình**, **độ phức tạp tiệm cận** và **độ trễ/tài nguyên được đo dưới môi trường vận hành**. Một kết luận có giá trị không chỉ nói “\(O(n)\)” hay “trung bình \(O(1)\)”, mà giải thích **trên miền đầu vào nào, theo phân phối nào, dùng phép toán nào và có những giới hạn nào**. Đó là nền tảng để lựa chọn thuật toán đúng với nhu cầu hiệu năng, độ tin cậy và tài nguyên của hệ thống.
+When applying this to real programs and systems, keep three levels of reasoning separate: **cost formula in the model**, **asymptotic complexity**, and **latency/resources measured in the operating environment**. A valuable conclusion does not merely say "\(O(n)\)" or "average \(O(1)\)", but explains **over which input domain, under which distribution, using which operations, and with what limitations**. That is the foundation for choosing algorithms aligned with a system's performance, reliability, and resource needs.

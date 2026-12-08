@@ -1,26 +1,26 @@
-# MSET, MGET và truy cập nhiều khóa trong Redis
+# MSET, MGET, and Multi-Key Access in Redis
 
-> **Chương:** Chuỗi và bộ đếm  
-> **Phạm vi:** Redis Open Source; lệnh `MSET`, `MGET` và những lựa chọn liên quan khi ứng dụng cần đọc/ghi nhiều key String. Nội dung liên hệ đến TTL, pipeline, Redis Cluster, Java client, cache và hiệu năng.
+> **Chapter:** Strings and Counters  
+> **Scope:** Open Source Redis; `MSET`, `MGET`, and related options when an application needs to read or write multiple String keys. Topics connect to TTL, pipelining, Redis Cluster, Java clients, caching, and performance.
 
-Redis lưu dữ liệu dưới dạng các **key** trỏ tới giá trị thuộc nhiều kiểu như String, Hash, Set, Sorted Set và Streams. Trong một request HTTP, ứng dụng Java có thể cần đọc nhiều key String: tên hiển thị, hình đại diện, cờ tính năng, giá trị cache hay các bộ đếm. Gọi `GET` lần lượt cho từng key rất dễ viết, nhưng nhiều lần đi lại qua mạng có thể làm tăng độ trễ. Redis cung cấp `MGET` để **lấy nhiều giá trị String bằng một lệnh** và `MSET` để **ghi nhiều cặp key–value String bằng một lệnh**.
+Redis stores data as **keys** pointing to values of various types such as String, Hash, Set, Sorted Set, and Streams. Within a single HTTP request, a Java application might need to read multiple String keys: display name, avatar URL, feature flags, cached values, or counters. Calling `GET` sequentially for each key is easy to write, but multiple network round-trips can increase latency. Redis provides `MGET` to **fetch multiple String values in one command** and `MSET` to **write multiple String key–value pairs in one command**.
 
-Điểm quan trọng không chỉ là giảm số lần gọi. Cần phân biệt **tính nguyên tử của một lệnh Redis**, **số lượng dữ liệu truyền qua mạng**, **cách xử lý key không tồn tại hoặc sai kiểu**, **TTL khi ghi đè**, và **ràng buộc nhiều key trong Redis Cluster**. Một batch lớn không tự động tốt hơn những batch vừa đủ; một thao tác ghép nhiều key cũng không có nghĩa toàn bộ workflow của ứng dụng trở thành transaction.
+The key takeaway is not only reducing the number of calls. You must distinguish **the atomicity of a single Redis command**, **the amount of data transferred over the network**, **how missing or wrong-type keys are handled**, **TTL behavior on overwrite**, and **multi-key constraints in Redis Cluster**. A larger batch is not automatically better than an appropriately sized batch; an operation spanning multiple keys also does not turn an entire application workflow into a transaction.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích cú pháp, kết quả và chi phí của `MGET`, `MSET`, `MSETNX`.
-- Ánh xạ kết quả `MGET` vào đúng key đầu vào, kể cả khi giá trị thiếu.
-- Phân biệt `MGET` với `HMGET`, pipeline và các lần gọi `GET` tuần tự.
-- Nêu tác động của `MSET` lên TTL của key cũ và chọn cách đặt TTL an toàn.
-- Tổ chức truy cập nhiều key trong Redis Cluster với hash tag đúng phạm vi.
-- Thiết kế batch có giới hạn và triển khai ví dụ bằng Java Jedis.
+- Explain the syntax, output, and cost of `MGET`, `MSET`, and `MSETNX`.
+- Map `MGET` results back to the right input keys, even when values are missing.
+- Distinguish `MGET` from `HMGET`, pipelining, and sequential `GET` calls.
+- Describe the impact of `MSET` on existing keys' TTLs and choose safe ways to apply TTLs.
+- Organize multi-key access in Redis Cluster using properly scoped hash tags.
+- Design bounded batches and implement examples using Java Jedis.
 
-## 1. Nền tảng: String trong Redis và đơn vị thao tác
+## 1. Foundation: Redis Strings and Units of Operation
 
-Redis String là một giá trị có thể chứa văn bản, JSON đã tuần tự hóa, số nguyên ở dạng biểu diễn chuỗi hoặc dữ liệu nhị phân. `GET key` trả giá trị của một key kiểu String; `SET key value` tạo mới hoặc thay thế giá trị của một key.
+A Redis String is a value that can hold text, serialized JSON, string-encoded integers, or binary data. `GET key` returns the value of one String key; `SET key value` creates or replaces the value of one key.
 
-Ví dụ:
+Example:
 
 ```redis
 SET user:17:name "An"
@@ -29,35 +29,35 @@ GET user:17:name
 GET user:17:city
 ```
 
-Đây là **hai key riêng biệt**. Redis có thể quản lý TTL riêng trên từng key. So với một Hash `user:17` chứa các field `name`, `city`, mô hình tách thành hai String key cho phép ghi và hết hạn theo key, nhưng cũng tạo thêm metadata và có thể tăng số key phải theo dõi.
+These are **two separate keys**. Redis can manage separate TTLs on each key. Compared to a single Hash `user:17` holding fields `name` and `city`, splitting into two String keys allows per-key writes and expirations, but creates additional metadata and increases the number of keys to track.
 
-| Mục tiêu | Lệnh thường dùng | Phạm vi |
+| Goal | Common Command | Scope |
 | --- | --- | --- |
-| Đọc một String key | `GET key` | Một key |
-| Ghi một String key | `SET key value` | Một key, có tùy chọn TTL và điều kiện |
-| Đọc nhiều String key | `MGET key1 key2 ...` | Nhiều key độc lập |
-| Ghi nhiều String key | `MSET key1 val1 key2 val2 ...` | Nhiều cặp key–value độc lập |
-| Ghi nhiều String key chỉ khi tất cả chưa tồn tại | `MSETNX key1 val1 ...` | Điều kiện áp dụng cho toàn bộ nhóm |
-| Đọc nhiều field của *một Hash* | `HMGET hash field1 field2 ...` | Nhiều field bên trong một key Hash |
+| Read one String key | `GET key` | One key |
+| Write one String key | `SET key value` | One key, supports TTL and conditional options |
+| Read multiple String keys | `MGET key1 key2 ...` | Multiple independent keys |
+| Write multiple String keys | `MSET key1 val1 key2 val2 ...` | Multiple independent key–value pairs |
+| Write multiple String keys only if none exist | `MSETNX key1 val1 ...` | Condition applies to the entire group |
+| Read multiple fields of *one Hash* | `HMGET hash field1 field2 ...` | Multiple fields inside one Hash key |
 
-Tên lệnh `MGET`/`MSET` bắt đầu bằng chữ **M (multiple)**: số lượng key được truyền vào tăng nhưng kiểu giá trị trực tiếp mà hai lệnh xử lý vẫn là String. `MGET` không duyệt các member của Set và cũng không đọc từng field của Hash.
+The command names `MGET`/`MSET` begin with **M (multiple)**: the number of passed keys increases, while the direct value type handled by both commands remains String. `MGET` does not iterate over members of a Set and does not read individual fields of a Hash.
 
-## 2. MGET: một lệnh trả các giá trị theo đúng thứ tự key
+## 2. MGET: One Command Returning Values in Key Order
 
-Cú pháp:
+Syntax:
 
 ```redis
 MGET key [key ...]
 ```
 
-Ví dụ trên Redis standalone hoặc các key hợp lệ trong cùng hash slot:
+Example on standalone Redis or keys residing in the same hash slot:
 
 ```redis
 MSET lab:multi:name "An" lab:multi:city "Hue" lab:multi:plan "pro"
 MGET lab:multi:city lab:multi:name lab:multi:missing lab:multi:plan
 ```
 
-Kết quả minh họa:
+Illustrative output:
 
 ```text
 1) "Hue"
@@ -66,16 +66,16 @@ Kết quả minh họa:
 4) "pro"
 ```
 
-Redis giữ **vị trí phản hồi tương ứng với vị trí key đầu vào**. Giá trị thứ nhất thuộc `lab:multi:city`, giá trị thứ hai thuộc `lab:multi:name`, v.v. Không được sắp xếp kết quả rồi ghép với danh sách key ban đầu theo thứ tự khác.
+Redis preserves **positional correspondence between each reply element and each input key**. The first value belongs to `lab:multi:city`, the second to `lab:multi:name`, and so on. Never sort the results and pair them with the original key list in a different order.
 
-### 2.1. Không tồn tại và sai kiểu đều có thể trả nil
+### 2.1. Missing Keys and Wrong-Type Keys Both Return `nil`
 
-Theo tài liệu Redis, `MGET` trả `nil` cho:
+According to Redis documentation, `MGET` returns `nil` for:
 
-1. Key không tồn tại.
-2. Key tồn tại nhưng **không chứa giá trị String**, ví dụ là Hash hoặc Set.
+1. A key that does not exist.
+2. A key that exists but **does not hold a String value**, such as a Hash or Set.
 
-Ví dụ:
+Example:
 
 ```redis
 HSET lab:multi:profile name "An"
@@ -83,33 +83,33 @@ MGET lab:multi:profile lab:multi:missing
 TYPE lab:multi:profile
 ```
 
-`MGET` trả hai giá trị `nil`, còn `TYPE lab:multi:profile` cho biết key thứ nhất là `hash`.
+`MGET` returns two `nil` entries, while `TYPE lab:multi:profile` shows the first key is a `hash`.
 
-Đối chiếu:
+Contrast:
 
 ```redis
 GET lab:multi:profile
 ```
 
-`GET` trực tiếp trên key Hash thường trả lỗi `WRONGTYPE`. Vì vậy, nếu ứng dụng cần phân biệt **cache miss** và **sai mô hình dữ liệu**, không nên coi mọi phần tử `nil` của `MGET` đều là key hoàn toàn không tồn tại. Quy ước namespace và kiểu dữ liệu phải nhất quán; trong trường hợp cần chẩn đoán, có thể dùng `TYPE` hoặc các số liệu kiểm tra có chủ đích.
+Calling `GET` directly on a Hash key normally returns a `WRONGTYPE` error. Therefore, if an application needs to distinguish between a **cache miss** and a **data-modeling mismatch**, it must not assume every `nil` element from `MGET` means the key does not exist at all. Namespace conventions and data types must remain consistent; for diagnostics, `TYPE` or targeted checks can be used.
 
-### 2.2. Các trường hợp biên
+### 2.2. Edge Cases
 
-- Chỉ truyền một key vẫn hợp lệ: `MGET k1` có phản hồi dạng danh sách một phần tử.
-- Truyền cùng một key nhiều lần làm kết quả chứa giá trị của key đó ở nhiều vị trí; việc này lãng phí dữ liệu nếu không có lý do.
-- Lệnh có nhiều key trả về danh sách có **đúng số vị trí tương ứng số key** trong phạm vi hoạt động hợp lệ; mỗi giá trị có thể là `nil`.
-- Redis không bảo đảm kết quả luôn nhỏ: một key có thể chứa String kích thước lớn, khiến toàn bộ phản hồi `MGET` rất nặng.
-- Kết quả trong code Java có thể được thư viện chuyển `nil` thành `null`; luôn kiểm tra tài liệu kiểu trả về của phiên bản client.
+- Passing a single key is valid: `MGET k1` returns a single-element list reply.
+- Passing the same key multiple times produces that key's value at multiple positions in the result; this wastes bandwidth unless intentional.
+- A multi-key command returns a list with **the exact number of positions matching the requested keys** within valid execution scope; any entry may be `nil`.
+- Redis does not guarantee responses will always be small: one key might hold a large String, making the entire `MGET` response heavy.
+- In Java code, the client library typically converts `nil` to `null`; always verify the return-type behavior in your client version's documentation.
 
-## 3. MSET: ghi nhiều cặp key–value String bằng một lệnh
+## 3. MSET: Writing Multiple String Key–Value Pairs in One Command
 
-Cú pháp:
+Syntax:
 
 ```redis
 MSET key value [key value ...]
 ```
 
-Ví dụ:
+Example:
 
 ```redis
 MSET lab:multi:feature:17 "on" lab:multi:counter:17 "100" lab:multi:theme:17 "dark"
@@ -117,49 +117,49 @@ GET lab:multi:feature:17
 MGET lab:multi:counter:17 lab:multi:theme:17
 ```
 
-`MSET` trả `OK` khi thực thi thành công. Nó tạo key chưa tồn tại hoặc **ghi đè toàn bộ giá trị của key đã có**, tương tự `SET`. Nếu key cũ là kiểu khác, việc thay thế sẽ làm key trở thành String.
+`MSET` returns `OK` on success. It creates nonexistent keys or **overwrites the entire value of existing keys**, just like `SET`. If an existing key held another type, replacing it turns that key into a String.
 
-| Khía cạnh | `SET` | `MSET` |
+| Aspect | `SET` | `MSET` |
 | --- | --- | --- |
-| Số key được ghi trong một lệnh | Một | Một hoặc nhiều |
-| Kiểu giá trị trực tiếp | String | String |
-| Ghi đè key tồn tại | Có theo cách gọi mặc định | Có |
-| Gắn TTL ngay trong cùng lệnh | Có `EX`, `PX`, `EXAT`, `PXAT` | Không có tham số TTL riêng cho từng cặp |
-| Giữ TTL cũ khi ghi đè | Có tùy chọn `KEEPTTL` | Không có `KEEPTTL` cho nhóm |
-| Điều kiện chỉ ghi khi key chưa tồn tại | `SET ... NX` | Dùng lệnh khác là `MSETNX` |
-| Kết quả thông dụng | `OK` hoặc theo tùy chọn | `OK` |
+| Number of keys written in one command | One | One or more |
+| Direct value type | String | String |
+| Overwrites existing keys | Yes by default | Yes |
+| Attach TTL in the same command | Supports `EX`, `PX`, `EXAT`, `PXAT` | No per-pair TTL parameter |
+| Keep old TTL when overwriting | Supports `KEEPTTL` option | No group-wide `KEEPTTL` |
+| Write only if key does not exist | `SET ... NX` | Use a separate command: `MSETNX` |
+| Typical return value | `OK` or option-dependent | `OK` |
 
-Với các key String nhỏ, `MSET` giảm số round-trip so với nhiều lệnh `SET` liên tiếp. Tuy nhiên, nó không tự sinh TTL, không xác thực schema của giá trị JSON và không ngăn một client khác cập nhật dữ liệu sau khi lệnh hoàn tất.
+For small String keys, `MSET` reduces round-trips compared to consecutive `SET` commands. However, it does not attach TTLs automatically, does not validate JSON value schemas, and does not prevent another client from updating the keys after the command finishes.
 
-### 3.1. Atomicity: một lệnh hoàn tất như một đơn vị tại một Redis node
+### 3.1. Atomicity: One Command Completes as a Single Unit on a Redis Node
 
-Tài liệu Redis mô tả `MSET` là **atomic**: trong quá trình lệnh thực thi trên cùng Redis node, client khác không quan sát được trạng thái mà chỉ một số key trong nhóm đã được thay thế còn những key khác chưa được thay thế. `MGET` cũng đọc các key trong **một lần thực thi lệnh**, thay vì cho client khác chen lệnh vào giữa từng thao tác đọc nội bộ trên node đó.
+Redis documentation describes `MSET` as **atomic**: during execution on a single Redis node, another client cannot observe an intermediate state where some keys in the group have been replaced while others have not. `MGET` likewise reads the keys within **a single command execution**, without allowing another client's command to interleave between internal reads on that node.
 
-Ví dụ:
+Example:
 
 ```text
-Trước MSET:  config:version = "v1", config:enabled = "off"
+Before MSET: config:version = "v1", config:enabled = "off"
 MSET:        config:version "v2" config:enabled "on"
-Sau MSET:    config:version = "v2", config:enabled = "on"
+After MSET:  config:version = "v2", config:enabled = "on"
 ```
 
-Một `MGET config:version config:enabled` chạy **trước hoặc sau** `MSET` đó không nhìn thấy tình trạng chỉ có một key đã đổi từ `v1` sang `v2` do lệnh `MSET` đang thực thi. Nhưng atomicity của **một lệnh** không kéo dài qua hai lần gọi riêng biệt: `MGET` có thể đọc trạng thái trước một lần `MSET` sau đó một `GET` khác đọc trạng thái mới.
+An `MGET config:version config:enabled` running **before or after** that `MSET` will never see only one key updated from `v1` to `v2` mid-`MSET`. However, the atomicity of **one command** does not span two separate calls: `MGET` could read the pre-`MSET` state, and a subsequent `GET` could read the new state.
 
-**Không đánh đồng:**
+**Do not conflate:**
 
-- *Atomic command*: một lời gọi `MSET` hoặc `MGET` trên cùng Redis node được thực thi như một lệnh độc lập.
-- *Atomic workflow*: chuỗi thao tác `MSET → EXPIRE → GET` hoặc `MGET → tính toán → MSET` không tự trở thành transaction.
-- *Durability*: phản hồi `OK` không tự bảo đảm dữ liệu đã được đồng bộ bền vững trên đĩa hoặc replica. Cần xem chính sách AOF/RDB, replication và ngữ nghĩa failover riêng.
+- *Atomic command*: a single `MSET` or `MGET` call on one Redis node executes as a standalone command.
+- *Atomic workflow*: a sequence such as `MSET → EXPIRE → GET` or `MGET → compute → MSET` does not automatically become a transaction.
+- *Durability*: an `OK` reply does not by itself guarantee data has been durably synced to disk or replicas. Evaluate AOF/RDB policies, replication, and failover semantics separately.
 
-## 4. MSETNX: chỉ ghi khi tất cả key đều chưa tồn tại
+## 4. MSETNX: Write Only If All Keys Do Not Exist
 
-Đôi khi ứng dụng muốn tạo một nhóm key lần đầu và từ chối ghi nếu bất kỳ key nào đã tồn tại. Redis cung cấp:
+Sometimes an application wants to initialize a group of keys for the first time and abort all writes if any key already exists. Redis provides:
 
 ```redis
 MSETNX key value [key value ...]
 ```
 
-Ví dụ:
+Example:
 
 ```redis
 MSETNX lab:multi:once:a "A" lab:multi:once:b "B"
@@ -167,96 +167,96 @@ MSETNX lab:multi:once:b "changed" lab:multi:once:c "C"
 MGET lab:multi:once:a lab:multi:once:b lab:multi:once:c
 ```
 
-Trong môi trường thử nghiệm các key ban đầu chưa tồn tại:
+In a test environment where the keys initially do not exist:
 
-- Lần `MSETNX` thứ nhất trả `1` và tạo cả `a`, `b`.
-- Lần thứ hai trả `0` vì `b` đã tồn tại; **không** ghi `changed` cho `b` và **không** tạo `c`.
-- `MGET` cuối trả `A`, `B`, `nil`.
+- The first `MSETNX` returns `1` and creates both `a` and `b`.
+- The second returns `0` because `b` already exists; it **does not** write `changed` to `b` and **does not** create `c`.
+- The final `MGET` returns `A`, `B`, `nil`.
 
-`MSETNX` có tính nguyên tử cho điều kiện **toàn bộ key chưa tồn tại**. Nó không phải thao tác cập nhật có điều kiện theo phiên bản và cũng không tự làm việc như transaction nhiều lệnh có TTL.
+`MSETNX` is atomic with respect to the condition that **all keys are absent**. It is not a version-based conditional update and does not behave like a multi-command transaction with TTLs.
 
-So sánh `SET k v NX` và `MSETNX k1 v1 k2 v2`: lệnh đầu có một điều kiện cho một key; lệnh sau dùng một điều kiện chung cho cả nhóm. Nếu yêu cầu nghiệp vụ là “chỉ sửa khi version đang là 7”, phải thiết kế thêm cơ chế kiểm tra/ghi nguyên tử phù hợp như Lua script, Redis Function hoặc một lệnh điều kiện chuyên dụng nếu phiên bản hỗ trợ.
+Comparing `SET k v NX` and `MSETNX k1 v1 k2 v2`: the former applies a condition to one key; the latter applies one shared condition to the entire group. If the business rule is "update only when version is 7," you must design an appropriate atomic check-and-write mechanism such as a Lua script, Redis Function, or a specialized conditional command if supported by your version.
 
-## 5. Chi phí lệnh, round-trip và kích thước phản hồi
+## 5. Command Cost, Round-Trips, and Response Size
 
-Theo tài liệu lệnh Redis:
+Per Redis command documentation:
 
-| Lệnh | Độ phức tạp | Biến quan trọng |
+| Command | Time Complexity | Key Variables |
 | --- | --- | --- |
-| `GET key` | `O(1)` theo tra cứu key | Kích thước giá trị trả về |
-| `SET key value` | `O(1)` theo mô tả lệnh | Byte đầu vào, cấp phát/ghi đè |
-| `MGET k1 ... kN` | `O(N)` | **N là số key** và tổng byte phản hồi |
-| `MSET k1 v1 ... kN vN` | `O(N)` | **N là số cặp** và tổng byte cần ghi |
-| `MSETNX k1 v1 ... kN vN` | `O(N)` | Số key phải kiểm tra và/hoặc ghi |
+| `GET key` | `O(1)` for key lookup | Size of returned value |
+| `SET key value` | `O(1)` per command spec | Input bytes, allocation/overwrite |
+| `MGET k1 ... kN` | `O(N)` | **N is the number of keys** and total response bytes |
+| `MSET k1 v1 ... kN vN` | `O(N)` | **N is the number of pairs** and total bytes written |
+| `MSETNX k1 v1 ... kN vN` | `O(N)` | Number of keys to check and/or write |
 
-Big-O không trực tiếp chuyển thành số millisecond. Chẳng hạn `MGET` 100 String, mỗi String 50 byte, có kích thước phản hồi rất khác với `MGET` 100 String, mỗi String 2 MB. Chi phí mạng, bộ nhớ phía client và thời gian giải mã tăng theo byte ngay cả khi số key giống nhau.
+Big-O does not translate directly into milliseconds. For instance, `MGET` of 100 Strings of 50 bytes each has a vastly different response size than `MGET` of 100 Strings of 2 MB each. Network cost, client memory, and decoding time scale with byte volume even when the key count is identical.
 
-### 5.1. So sánh thời gian chờ mạng
+### 5.1. Comparing Network Wait Time
 
-Giả định minh họa có 40 key nhỏ, mỗi lần gọi tuần tự qua mạng cần khoảng 3 ms cho một round-trip:
+Consider an illustrative scenario of 40 small keys, where each sequential network call takes roughly 3 ms per round-trip:
 
 ```text
-40 GET tuần tự:    khoảng 40 lượt chờ × 3 ms = 120 ms chỉ xét RTT
-1 MGET 40 key:     khoảng  1 lượt chờ × 3 ms =   3 ms chỉ xét RTT
+40 sequential GETs: ~40 round-trips × 3 ms = 120 ms in RTT alone
+1 MGET of 40 keys:   ~1 round-trip  × 3 ms =   3 ms in RTT alone
 ```
 
-Phép tính cố ý **bỏ qua** thời gian xử lý, kích thước dữ liệu, queue và thời gian truyền, nên không phải benchmark hay cam kết hiệu năng. Tổng thời gian thực tế phụ thuộc số key, payload, RTT, contention, socket, GC, cấu hình Redis và cách client đọc phản hồi.
+This calculation intentionally **omits** processing time, payload size, queuing, and transmission time, so it is neither a benchmark nor a performance SLA. Actual total latency depends on key count, payload sizes, RTT, contention, socket handling, GC, Redis configuration, and how the client reads replies.
 
-`MGET` giảm số lần chờ round-trip và overhead điều phối so với các lần `GET` tuần tự; nó vẫn phải tìm và xuất từng giá trị. Khi số key trong lệnh quá nhiều, chi phí của chính lệnh lớn có thể ảnh hưởng độ trễ request khác trên Redis node.
+`MGET` reduces round-trip waits and dispatch overhead compared to sequential `GET` calls; it still must look up and serialize every value. When a single command contains too many keys, the cost of that large command itself can degrade latency for other requests on the Redis node.
 
-### 5.2. Một batch lớn không phải lúc nào cũng tốt
+### 5.2. A Huge Batch Is Not Always Better
 
-Hãy định nghĩa giới hạn theo:
+Define batch limits based on:
 
-1. **Số key mỗi batch**, ví dụ bắt đầu thử 50–200 key rồi đo theo workload.
-2. **Ước lượng tổng byte trả về**, đặc biệt khi có JSON hoặc ảnh được lưu dưới dạng String lớn.
-3. **Mục tiêu latency** của API và số request đồng thời.
-4. **Giới hạn bộ nhớ** và khả năng xử lý phản hồi của Java client.
-5. **Số slot/node** trong Redis Cluster và khả năng gom key hợp lệ.
+1. **Number of keys per batch**, e.g., start testing around 50–200 keys and measure against your workload.
+2. **Estimated total response bytes**, especially if values include JSON or large Strings.
+3. **API latency targets** and concurrent request volume.
+4. **Memory limits** and response-handling capacity of the Java client.
+5. **Slots/nodes** in Redis Cluster and whether keys can be validly grouped.
 
-Các con số trên chỉ là điểm xuất phát để thử nghiệm; batch phù hợp cần được xác định bằng đo p95/p99, CPU, network và heap. Không đưa hàng trăm nghìn key vào một `MGET` trong đường HTTP chỉ để giảm số lệnh.
+These numbers are only starting points for experimentation; optimal batch sizes must be determined by measuring p95/p99 latency, CPU, network, and heap usage. Never shove hundreds of thousands of keys into a single `MGET` on an HTTP request path just to lower the command count.
 
-## 6. MGET/MSET, pipeline và truy cập Hash khác nhau thế nào?
+## 6. How MGET/MSET, Pipelining, and Hash Access Differ
 
-| Giải pháp | Khi nào phù hợp | Đặc tính đáng chú ý |
+| Approach | When Suitable | Notable Characteristics |
 | --- | --- | --- |
-| Nhiều `GET` / `SET` tuần tự | Chỉ vài key, hoặc thao tác sau phụ thuộc kết quả trước | Dễ hiểu, có nhiều lượt chờ mạng |
-| `MGET` | Cần giá trị String của nhiều key | Một lệnh, kết quả theo thứ tự, key sai kiểu trả `nil` |
-| `MSET` | Cần ghi một nhóm key String đồng thời trên cùng node | Một lệnh atomic, ghi đè giá trị và TTL cũ |
-| `MSETNX` | Chỉ tạo cả nhóm nếu chưa key nào tồn tại | Toàn bộ thành công hoặc toàn bộ không ghi |
-| `HMGET` | Cần vài field trong *một Hash* | Chỉ một key Hash, không thay thế `MGET` nhiều key |
-| Pipeline nhiều `GET`/`SET` | Các lệnh độc lập, có thể nhiều kiểu, cần giảm round-trip | Vẫn là nhiều lệnh; **pipeline không tự tạo atomicity** |
-| `MULTI`/`EXEC` hoặc script | Một nhóm thao tác cần quy tắc nguyên tử phức tạp hơn | Cần cùng connection và tuân thủ ràng buộc slot/kiểu lệnh |
+| Sequential `GET` / `SET` calls | Only a few keys, or later steps depend on earlier results | Simple to understand, incurs multiple network round-trips |
+| `MGET` | Need String values of multiple keys | Single command, positional output, non-String keys return `nil` |
+| `MSET` | Need to write a group of String keys together on one node | Single atomic command, overwrites values and clears old TTLs |
+| `MSETNX` | Create a group only if none of the keys exist | All succeed or none are written |
+| `HMGET` | Need several fields within *one Hash* | Single Hash key only; does not replace multi-key `MGET` |
+| Pipelining multiple `GET`/`SET` | Independent commands, possibly mixed types, reducing round-trips | Still multiple separate commands; **pipelining does not provide atomicity** |
+| `MULTI`/`EXEC` or scripts | A group of operations needing complex atomic rules | Requires same connection and adherence to slot/command rules |
 
-Ví dụ một user profile:
+Example user profile:
 
-**Mô hình nhiều String key:**
+**Multi-String-key model:**
 
 ```redis
 MSET user:17:name "An" user:17:city "Hue" user:17:tier "gold"
 MGET user:17:name user:17:tier
 ```
 
-**Mô hình một Hash:**
+**Single-Hash model:**
 
 ```redis
 HSET user:17 name "An" city "Hue" tier "gold"
 HMGET user:17 name tier
 ```
 
-Hai mô hình có thể trả cùng dữ liệu cho endpoint, nhưng khác về đơn vị TTL, số key, bộ nhớ metadata, khả năng định tuyến Redis Cluster và quyền mở rộng field. Không nhất thiết dùng nhiều String key chỉ vì có `MGET`. Nếu mọi field cùng vòng đời và luôn thuộc một bản ghi logic, Hash có thể dễ quản lý hơn; nếu các mẩu cache độc lập với TTL riêng, nhiều key có thể hợp lý.
+Both models can return the same data for an endpoint, but they differ in TTL granularity, key count, metadata memory, Redis Cluster routing, and field extensibility. You do not have to split an object into multiple String keys merely because `MGET` exists. If all fields share one lifecycle and always belong to a single logical record, a Hash can be easier to manage; if independent cache pieces require separate TTLs, separate keys may make sense.
 
-### 6.1. Pipeline có tương đương MGET không?
+### 6.1. Is Pipelining Equivalent to MGET?
 
-Giả sử client gửi `GET k1`, `GET k2`, `GET k3` mà không chờ giữa các lệnh. Pipeline giúp giảm round-trip, nhưng Redis vẫn xử lý **ba lệnh GET riêng biệt**. Lệnh của client khác có thể xen vào giữa các lệnh pipeline, nên ba kết quả không có cùng bảo đảm đọc atomic của **một lệnh MGET** trên một node.
+Suppose a client sends `GET k1`, `GET k2`, `GET k3` without waiting between commands. Pipelining reduces network round-trips, yet Redis still executes **three separate `GET` commands**. Commands from other clients can interleave between pipelined commands, so the three results lack the atomic single-command read guarantee of **one `MGET`** on a node.
 
-Ngược lại, nếu `MGET` không đáp ứng do các key ở slot khác nhau, một cluster-aware client có thể cung cấp phương thức *scatter–gather* (gửi các lệnh riêng đến nhiều node rồi tập hợp kết quả). Đó là **nhiều thao tác**, không phải một `MGET` atomic trên toàn cluster; tính nhất quán phụ thuộc cách driver thực hiện.
+Conversely, if `MGET` cannot run natively because keys reside in different slots, a cluster-aware client may offer a *scatter–gather* method (dispatching separate commands to multiple nodes and assembling the results). That consists of **multiple operations**, not one cluster-wide atomic `MGET`; consistency depends on how the driver implements it.
 
-## 7. TTL: tác dụng phụ dễ bị bỏ qua của MSET
+## 7. TTL: The Easily Overlooked Side Effect of MSET
 
-TTL là thời hạn tồn tại của một key; `TTL` trả số giây còn lại, `-1` nếu key tồn tại nhưng không có hạn và `-2` nếu key không tồn tại. Các lệnh `SET` thành công khi ghi đè thường xóa TTL trước đó, trừ khi dùng tùy chọn như `KEEPTTL`. **`MSET` thay thế giá trị theo ngữ nghĩa `SET` nên cũng có thể làm mất TTL của key bị ghi đè.**
+TTL is the expiration lifetime of a key; `TTL` returns remaining seconds, `-1` if the key exists without expiration, and `-2` if the key does not exist. Successful `SET` overwrites normally clear any prior TTL unless an option such as `KEEPTTL` is specified. **Because `MSET` replaces values with `SET` semantics, it also clears the TTL of any overwritten key.**
 
-Thử trên Redis test:
+Test on a lab Redis instance:
 
 ```redis
 SET lab:multi:ttl "old" EX 120
@@ -265,20 +265,20 @@ MSET lab:multi:ttl "new" lab:multi:other "x"
 TTL lab:multi:ttl
 ```
 
-Lệnh `TTL` cuối dự kiến trả `-1` vì `MSET` đã ghi đè key và loại bỏ thời hạn cũ. Nếu key vốn được dùng làm cache tự hết hạn, điều này có thể làm dữ liệu sống lâu ngoài dự kiến.
+The final `TTL` is expected to return `-1` because `MSET` overwrote the key and stripped the old expiration. If the key was meant to be a self-expiring cache entry, this can cause data to linger indefinitely.
 
-**`MGET` chỉ đọc nên không gia hạn TTL.** Đọc thường xuyên bằng `MGET` không tạo sliding expiration. Nếu muốn gia hạn thời hạn khi truy cập, ứng dụng phải thiết kế thao tác riêng, ví dụ `EXPIRE` sau khi đọc hoặc giải pháp nguyên tử phù hợp khi có điều kiện nghiệp vụ.
+**`MGET` is read-only and does not extend TTL.** Frequent reads via `MGET` do not create sliding expiration. If access should refresh expiration, the application must issue a separate TTL-updating operation, such as `EXPIRE` after reading or an appropriate atomic construct when business conditions apply.
 
-### 7.1. Muốn ghi nhiều key và áp TTL cho tất cả?
+### 7.1. Need to Write Multiple Keys and Apply TTL to All?
 
-Redis không có tham số `EX seconds` cho từng cặp trong `MSET`. Một số lựa chọn:
+Redis does not have a per-pair `EX seconds` argument inside `MSET`. Options include:
 
-- Với một key, dùng `SET key value EX 300` hoặc `SET key value KEEPTTL` nếu muốn giữ TTL hiện tại.
-- Với nhiều key và yêu cầu cùng thời hạn, có thể dùng `MULTI`, `MSET`, các lệnh `EXPIRE`, rồi `EXEC` trên cùng Redis node/slot.
-- Với API yêu cầu điều kiện phức tạp, xem xét Lua script hoặc Redis Function và xác minh ràng buộc slot.
-- Nếu không cần atomicity giữa giá trị và thời hạn, có thể batch/pipeline `SET ... EX` cho từng key và chấp nhận mô hình lỗi của nhiều lệnh độc lập.
+- For a single key, use `SET key value EX 300`, or `SET key value KEEPTTL` to preserve an existing TTL.
+- For multiple keys needing the same expiration, use `MULTI`, `MSET`, individual `EXPIRE` commands, and `EXEC` on the same Redis node/slot.
+- For APIs requiring complex conditions, consider a Lua script or Redis Function and verify slot constraints.
+- If atomicity between values and expirations is unnecessary, batch/pipeline individual `SET ... EX` commands and accept the failure model of independent commands.
 
-Ví dụ transaction đơn giản trên Redis standalone:
+Simple transaction example on standalone Redis:
 
 ```redis
 MULTI
@@ -288,13 +288,13 @@ EXPIRE lab:multi:exp:b 300
 EXEC
 ```
 
-Tại `EXEC`, Redis thực thi nhóm lệnh liên tiếp mà không cho lệnh của client khác xen vào. Tuy vậy Redis transaction **không có rollback tổng quát cho lỗi runtime**; phải hiểu điều kiện đầu vào và xử lý lỗi. Trong Redis Cluster, mọi key mà nhóm lệnh truy cập phải tương thích với quy tắc hash slot.
+At `EXEC`, Redis executes the queued commands consecutively without interleaving commands from other clients. However, Redis transactions **do not provide general rollback on runtime errors**; you must understand input preconditions and error handling. In Redis Cluster, all keys accessed by the group must obey hash slot rules.
 
-Nếu dùng `SET ... KEEPTTL`, ứng dụng cần kiểm tra phiên bản Redis; tùy chọn này chỉ áp dụng cho từng `SET`, không biến `MSET` thành phương thức giữ TTL hàng loạt.
+If using `SET ... KEEPTTL`, verify your Redis version; that option applies to individual `SET` commands and does not turn `MSET` into a bulk TTL-preserving operation.
 
-## 8. Thiết kế tên key và truy cập theo nhóm
+## 8. Key Naming Design and Group Access
 
-Tên key nên thể hiện rõ namespace, loại dữ liệu và định danh nghiệp vụ. Ví dụ:
+Key names should clearly express namespace, data type, and business identifier. Example:
 
 ```text
 cache:product:17:price
@@ -303,34 +303,34 @@ cache:product:17:stock
 cache:product:18:price
 ```
 
-Để lấy thông tin hiển thị của hai sản phẩm, ứng dụng có thể dùng `MGET` cho các key cần thiết. Tuy nhiên, mỗi trường độc lập tạo thêm key. Nếu cả price/currency/stock cần cập nhật đồng bộ, nên xem liệu một Hash hoặc một String JSON đại diện cho toàn bộ bản ghi có phù hợp hơn hay không.
+To fetch display info for two products, the application can call `MGET` for the needed keys. However, each independent field adds another key. If price/currency/stock are always updated together, evaluate whether a single Hash or a JSON String representing the full record is cleaner.
 
-Đặt quy ước rõ về:
+Establish clear conventions for:
 
-- **Kiểu dữ liệu:** namespace nào chứa String để tránh `MGET` trả `nil` vì nhầm Hash.
-- **TTL:** mỗi key có TTL độc lập hay phải hết hạn cùng nhau; cách refresh có làm mất TTL?
-- **Phiên bản schema:** khi đổi cấu trúc cache, cân nhắc dùng `cache:v2:...` để tránh đọc nhầm giá trị cũ.
-- **Chủ sở hữu key:** dịch vụ nào được ghi/đọc, có được phép ghi đè hay không.
-- **Kích thước dữ liệu:** giá trị String nhỏ giúp `MGET` có phản hồi gọn hơn; dữ liệu lớn nên phân trang/tách phù hợp.
+- **Data type:** which namespaces hold Strings so `MGET` does not return `nil` due to an unexpected Hash.
+- **TTL:** whether keys expire independently or together, and whether refreshes accidentally strip TTLs.
+- **Schema versioning:** when cache layouts change, consider `cache:v2:...` to avoid reading stale formats.
+- **Key ownership:** which service reads/writes each key and whether overwrites are allowed.
+- **Data size:** small String values keep `MGET` replies compact; large payloads should be paginated or split appropriately.
 
-Một key có nhiều người đọc không nhất thiết chậm chỉ vì bị “hot”. Nhưng nếu rất nhiều request đồng thời luôn `MGET` cùng nhóm key hoặc cùng một String lớn, network, cache miss hoặc tải trên Redis node có thể trở thành nút thắt. Hãy đo truy cập thực tế trước khi tái phân mảnh mô hình.
+A frequently read key is not automatically slow just for being "hot." However, if high concurrency repeatedly calls `MGET` on the same key group or a large String, network bandwidth, cache misses, or load on a Redis node can become a bottleneck. Measure actual access patterns before re-sharding your model.
 
-## 9. Redis Cluster: nhiều key phải chú ý hash slot
+## 9. Redis Cluster: Multi-Key Operations Must Respect Hash Slots
 
-Redis Cluster chia key vào **16.384 hash slot**. Trong chế độ Redis Open Source Cluster thông thường, một lệnh nhiều key như `MSET`/`MGET` yêu cầu các key thuộc **cùng slot**. Nếu truyền key ở slot khác nhau, server có thể trả:
+Redis Cluster partitions keys across **16,384 hash slots**. In standard Open Source Redis Cluster mode, a multi-key command such as `MSET`/`MGET` requires all keys to belong to the **same slot**. Passing keys from different slots causes the server to return:
 
 ```text
 CROSSSLOT Keys in request don't hash to the same slot
 ```
 
-Hai key có tiền tố giống nhau **không tự động cùng slot**:
+Keys sharing a common prefix **do not automatically map to the same slot**:
 
 ```text
 user:17:name
 user:17:city
 ```
 
-Muốn buộc các key liên quan vào cùng slot, dùng **hash tag** là phần nằm trong dấu ngoặc nhọn:
+To force related keys into the same slot, use a **hash tag**, which is the substring enclosed in curly braces:
 
 ```text
 user:{17}:name
@@ -338,20 +338,20 @@ user:{17}:city
 user:{17}:tier
 ```
 
-Redis tính hash slot dựa trên chuỗi `17` bên trong dấu ngoặc, nên các key này có cùng slot trong Redis Cluster thông thường. Có thể kiểm chứng trên môi trường Cluster:
+Redis computes the hash slot from the substring `17` inside the braces, placing these keys in the same slot in standard Redis Cluster. You can verify this in a Cluster environment:
 
 ```redis
 CLUSTER KEYSLOT user:{17}:name
 CLUSTER KEYSLOT user:{17}:city
 ```
 
-Hai lệnh trên sẽ trả cùng giá trị slot. Khi đó `MGET user:{17}:name user:{17}:city` và `MSET` trên cùng nhóm key có thể hoạt động theo ràng buộc slot.
+Both commands return the same slot number. Then `MGET user:{17}:name user:{17}:city` and `MSET` over that group satisfy the slot constraint.
 
-### 9.1. Hash tag quá rộng có thể tạo hot slot
+### 9.1. Overly Broad Hash Tags Can Create Hot Slots
 
-Không nên đặt **mọi** dữ liệu của ứng dụng vào `{all}` hoặc một hash tag chung chỉ để tất cả `MGET` đều hợp lệ. Việc đó dồn nhiều key vào một slot, làm giảm phân phối tải/bộ nhớ giữa các node. Hãy chọn tag theo **đơn vị nghiệp vụ cần thao tác nguyên tử cùng nhau**, chẳng hạn một user, một đơn hàng hoặc một aggregate có kích thước được kiểm soát.
+Do not put **all** application data under `{all}` or a single shared hash tag merely so every `MGET` works. Doing so forces huge numbers of keys into one slot, defeating load and memory distribution across nodes. Scope tags to the **business aggregate that genuinely requires atomic multi-key operations**, such as one user, one order, or a bounded aggregate.
 
-Ví dụ:
+Example:
 
 ```text
 order:{1001}:header
@@ -360,21 +360,21 @@ order:{1002}:header
 order:{1002}:status
 ```
 
-Nhóm theo order hỗ trợ đọc/ghi các key của đơn hàng trong cùng slot mà không buộc toàn bộ đơn hàng của hệ thống về một node. Nhưng nếu một order sinh số key khổng lồ hoặc nhận mọi traffic, chính order đó vẫn tạo hotspot.
+Grouping by order allows reading/writing an order's keys in one slot without pinning every order in the system onto one node. Still, if a single order generates huge numbers of keys or absorbs disproportionate traffic, that individual order can still create a hotspot.
 
-### 9.2. Driver Cluster có thể có trợ giúp riêng
+### 9.2. Cluster Drivers May Provide Additional Helpers
 
-Một số client cluster-aware hỗ trợ chia lệnh theo node/slot và gom kết quả. Cần phân biệt rõ:
+Some cluster-aware clients support splitting commands by node/slot and aggregating results. Distinguish clearly between:
 
-- **Native `MGET`/`MSET` trên một slot:** một lệnh với các bảo đảm ở phạm vi Redis node đó.
-- **Thư viện chia nhiều lệnh vào nhiều node:** có thể thuận tiện hơn về API, nhưng không cung cấp cùng atomicity trên mọi node.
-- **Pipeline nhiều node:** giảm overhead chờ mạng nhưng không biến nhiều lệnh thành một transaction toàn cluster.
+- **Native single-slot `MGET`/`MSET`:** a single command with guarantees scoped to that Redis node.
+- **Library splitting across multiple nodes:** convenient API ergonomics, but does not offer cross-node atomicity.
+- **Multi-node pipelining:** reduces network wait overhead, yet does not turn multiple commands into a cluster-wide transaction.
 
-Hành vi cụ thể của `JedisCluster`, Lettuce hoặc Redis Cloud phụ thuộc phiên bản/client và chế độ triển khai. Khi cần giao dịch nhiều key, hãy xem tài liệu Redis Cluster và tài liệu driver đang sử dụng.
+Exact behavior of `JedisCluster`, Lettuce, or Redis Cloud depends on client/server versions and deployment mode. When multi-key operations are needed, consult both Redis Cluster documentation and your driver's docs.
 
-## 10. Java Jedis: đọc/ghi nhiều String key
+## 10. Java Jedis: Reading and Writing Multiple String Keys
 
-Ví dụ tối giản với Jedis trên **Redis test standalone** tại `127.0.0.1:6379`. Đặt dependency Jedis phù hợp với phiên bản dự án; ví dụ tập trung vào cách truyền key và xử lý kết quả.
+Minimal example with Jedis against a **standalone test Redis** at `127.0.0.1:6379`. Configure the Jedis dependency matching your project version; the example focuses on passing keys and handling results.
 
 ```java
 import redis.clients.jedis.Jedis;
@@ -387,13 +387,13 @@ public class MultiKeyDemo {
         String missingKey = "lab:multi:{17}:unknown";
 
         try (Jedis jedis = new Jedis("127.0.0.1", 6379)) {
-            // Một lệnh ghi hai key String.
+            // Single command writing two String keys.
             String status = jedis.mset(
                     nameKey, "An",
                     cityKey, "Hue");
             System.out.println("MSET = " + status);
 
-            // Một lệnh đọc ba key, kết quả theo đúng thứ tự key.
+            // Single command reading three keys, results preserve key order.
             List<String> values = jedis.mget(nameKey, missingKey, cityKey);
             String[] keys = {nameKey, missingKey, cityKey};
 
@@ -404,14 +404,14 @@ public class MultiKeyDemo {
                         value == null ? "<missing or non-string>" : value);
             }
 
-            // Chỉ dọn đúng key do ví dụ tạo ra.
+            // Clean up only the keys created by this example.
             jedis.unlink(nameKey, cityKey);
         }
     }
 }
 ```
 
-Kết quả minh họa:
+Illustrative output:
 
 ```text
 MSET = OK
@@ -420,11 +420,11 @@ lab:multi:{17}:unknown = <missing or non-string>
 lab:multi:{17}:city = Hue
 ```
 
-Ví dụ dùng hash tag nhất quán để các key vẫn có thể cùng slot khi mang sang Cluster; **bản thân `new Jedis(...)` ở trên là client kết nối Redis standalone**, không xử lý tự động topology Cluster. Trong ứng dụng thật, cần cấu hình ACL/TLS, connect timeout, command timeout, pool hoặc client được quản lý theo vòng đời ứng dụng. Không tạo mới một kết nối TCP cho mỗi request HTTP.
+The example uses consistent hash tags so the keys would still share a slot if moved to Cluster; **`new Jedis(...)` itself connects to standalone Redis** and does not handle Cluster topology automatically. In real applications, configure ACL/TLS, connect/command timeouts, connection pooling, or a lifecycle-managed client. Never open a new TCP connection per HTTP request.
 
-### 10.1. Bao kết quả theo key và giới hạn batch
+### 10.1. Mapping Results Back to Keys and Bounding Batches
 
-Một API thường cần cấu trúc map thay vì danh sách giá trị. Hàm dưới đây lấy tối đa 100 key/lần, giữ thứ tự, và không vô tình bỏ key có giá trị `null`.
+APIs often prefer a map rather than a positional list of values. The helper below fetches at most 100 keys per call, preserves order, and does not accidentally drop keys whose value is `null`.
 
 ```java
 import java.util.LinkedHashMap;
@@ -454,11 +454,11 @@ public class BatchReader {
 }
 ```
 
-Lưu ý: `Map.of` không cho phép giá trị `null` nhưng ở đây chỉ dùng cho map rỗng; `LinkedHashMap` cho phép giá trị `null`. Đầu vào có key trùng lặp sẽ bị ghi đè tại cùng một entry trong map; nếu cần giữ **mỗi vị trí request**, hãy trả danh sách có key và value hoặc từ chối duplicate key. Với lượng key lớn, chia thành nhiều batch và có giới hạn tổng request. Trên Cluster, hàm này giả định tất cả key trong batch cùng slot và API client hỗ trợ thao tác tương ứng.
+Note: `Map.of` forbids `null` values, though it is only used here for an empty map; `LinkedHashMap` permits `null` values. Duplicate keys in the input overwrite the same map entry; if **every request position** must be preserved, return a list of key–value entries or reject duplicate keys. For large key sets, split into multiple batches and bound total request size. On Cluster, this method assumes all keys in the batch share a slot and the client API supports the operation.
 
-## 11. Bài toán thực tế: lấy nhiều cache entry cho trang sản phẩm
+## 11. Practical Scenario: Fetching Multiple Cache Entries for a Product Listing Page
 
-Một trang danh sách hiển thị 24 sản phẩm, mỗi sản phẩm có JSON tóm tắt lưu dưới một key:
+A listing page displays 24 products, each with a summary JSON stored under a key:
 
 ```text
 cache:product:101:summary
@@ -467,89 +467,89 @@ cache:product:102:summary
 cache:product:124:summary
 ```
 
-Giả sử tất cả ở Redis standalone, ứng dụng có thể:
+Assuming standalone Redis, the application can:
 
-1. Tạo danh sách 24 key theo đúng thứ tự sản phẩm cần hiển thị.
-2. `MGET` 24 key trong một lần.
-3. Ghép giá trị theo index; với giá trị `nil`, đánh dấu cache miss.
-4. Chỉ truy vấn database nguồn cho các sản phẩm chưa có cache.
-5. Ghi cache theo TTL phù hợp và trả kết quả theo thứ tự ban đầu.
+1. Build the list of 24 keys in the exact display order of the products.
+2. Call `MGET` on all 24 keys in one request.
+3. Pair values by index; mark any `nil` entry as a cache miss.
+4. Query the backing database only for the products missing from the cache.
+5. Populate the cache with an appropriate TTL and return the assembled results in the original order.
 
-Ví dụ luồng xử lý:
+Example processing flow:
 
 ```mermaid
 flowchart TD
-    A[Danh sách 24 product ID] --> B[Tạo danh sách key có thứ tự]
-    B --> C[MGET 24 key]
-    C --> D[Ghép theo vị trí]
-    D --> E{Giá trị có sẵn?}
-    E -->|Có| F[Đọc JSON cache]
-    E -->|Không| G[Đọc dữ liệu từ DB nguồn]
-    G --> H[Cache lại với TTL]
-    F --> I[Ghép response]
+    A[List of 24 product IDs] --> B[Build ordered key list]
+    B --> C[MGET 24 keys]
+    C --> D[Pair by position]
+    D --> E{Value present?}
+    E -->|Yes| F[Read cached JSON]
+    E -->|No| G[Fetch data from backing DB]
+    G --> H[Cache back with TTL]
+    F --> I[Assemble response]
     H --> I
 ```
 
-**Bài toán Cluster:** các key của 24 sản phẩm thường không cùng slot. Không thể dựa vào một lệnh native `MGET` cross-slot của Redis Cluster chuẩn. Phương án gồm chia batch theo slot/node qua client cluster-aware hoặc thay đổi mô hình để đọc từng nhóm hợp lệ. Đừng đặt tất cả product ID vào cùng hash tag chỉ để dùng một `MGET` nếu điều đó làm mất khả năng phân tán tải.
+**Cluster challenge:** keys for 24 distinct products will normally map to different slots. You cannot rely on a native cross-slot `MGET` in standard Redis Cluster. Options include splitting batches by slot/node via a cluster-aware client or adjusting the data model to read valid groups. Do not put all product IDs under the same hash tag solely to issue a single `MGET` if that defeats load distribution.
 
-**Bài toán TTL:** nếu cache có hạn 5 phút, cần chọn `SET ... EX 300` cho từng key, hoặc quy trình ghi nhiều key + TTL được thiết kế rõ. Dùng `MSET` để refresh 24 key mà quên TTL có thể làm chúng tồn tại vô hạn cho tới khi bị xóa hoặc evict.
+**TTL challenge:** if the cache expires after 5 minutes, use `SET ... EX 300` per key or an explicitly designed multi-key write-with-TTL workflow. Using `MSET` to refresh 24 keys while forgetting TTL leaves them living indefinitely until deleted or evicted.
 
-**Bài toán stampede:** khi nhiều request cùng thấy `nil` trên một nhóm key, chúng có thể đồng loạt truy vấn database. Có thể dùng TTL jitter, giới hạn số request rebuild cùng lúc hoặc cơ chế phối hợp cache miss. `MGET` giảm round-trip nhưng không tự giải quyết cache stampede.
+**Stampede challenge:** when many concurrent requests observe `nil` across a group of keys, they may hit the database simultaneously. Mitigations include TTL jitter, bounding concurrent rebuilds, or coordinating cache misses. `MGET` reduces round-trips, but it does not by itself prevent cache stampedes.
 
-## 12. Bảo đảm tính đúng đắn khi có cập nhật đồng thời
+## 12. Ensuring Correctness Under Concurrent Updates
 
-### 12.1. Một MGET atomic không bảo đảm dữ liệu của hệ thống luôn mới nhất
+### 12.1. An Atomic MGET Does Not Guarantee the System Data Is Always Latest
 
-Trong Redis standalone, `MGET` đọc các key trong một lệnh, tránh việc một client khác thay đổi key giữa các phần đọc nội bộ. Nhưng dữ liệu được trả có thể không còn là dữ liệu mới nhất ngay khi Java nhận phản hồi: một writer khác có thể gửi `MSET` hoặc `SET` sau khi lệnh đọc hoàn thành. Đây là tính chất bình thường của hệ thống đồng thời.
+In standalone Redis, `MGET` reads the keys within a single command, preventing another client from modifying keys between internal reads. However, the returned data can become stale the instant Java receives the reply: another writer may execute `MSET` or `SET` right after the read completes. This is normal behavior in concurrent systems.
 
-Nếu dữ liệu cần một **phiên bản nhất quán** qua nhiều bước nghiệp vụ, cân nhắc lưu dữ liệu chung thành một aggregate, đưa trường version vào giá trị hoặc dùng transaction/script với kiểm tra điều kiện. Không đọc bằng `MGET`, thay đổi dựa trên giá trị cũ rồi `MSET` mà mặc định không có lost update.
+If business steps require a **consistent version** across multiple operations, consider storing the data as a single aggregate, embedding a version field in the value, or using transactions/scripts with conditional checks. Never read with `MGET`, compute from old values, and write back with `MSET` assuming lost updates cannot occur.
 
-### 12.2. Timeout sau MSET không nói chắc lệnh chưa chạy
+### 12.2. A Timeout After MSET Does Not Mean the Command Failed to Run
 
-Giả sử Java gửi:
+Suppose Java sends:
 
 ```redis
 MSET payment:123:state "approved" payment:123:version "2"
 ```
 
-Sau đó kết nối đứt trước khi client nhận `OK`. Redis có thể đã thực thi toàn bộ lệnh, hoặc lệnh chưa tới server. Từ một lỗi timeout đơn thuần, client không xác định chắc trạng thái.
+Then the connection drops before the client receives `OK`. Redis may have executed the entire command, or the command may never have reached the server. From a timeout error alone, the client cannot determine the exact state.
 
-Retry `MSET` với **cùng giá trị bất biến** có thể có kết quả cuối giống nhau nếu không có writer khác xen vào. Nhưng retry một bản ghi cũ sau khi giao dịch khác đã cập nhật có thể **ghi đè dữ liệu mới**. Với dữ liệu quan trọng, dùng idempotency key, số phiên bản, trạng thái workflow và cơ chế cập nhật có điều kiện phù hợp.
+Retrying `MSET` with **identical immutable values** can yield the same final state if no other writer interleaved. However, retrying a stale write after another transaction has already updated the keys can **overwrite newer data**. For critical data, use idempotency keys, version numbers, workflow states, and appropriate conditional updates.
 
-### 12.3. Không coi Redis MSET là transaction phân tán
+### 12.3. Do Not Treat Redis MSET as a Distributed Transaction
 
-Một lệnh `MSET` chỉ có hiệu lực trong phạm vi một Redis node/slot và dữ liệu Redis nó xử lý. Nó **không** tự làm transaction cùng PostgreSQL, Kafka, HTTP service hay filesystem. Nếu ghi database rồi `MSET` cache, thất bại giữa hai bước vẫn có thể tạo bất đồng. Giải pháp thường là cache invalidation, versioned key, event/outbox hoặc quy trình eventual consistency theo nghiệp vụ.
+An `MSET` command only applies within one Redis node/slot and the Redis keys it touches. It **does not** form an atomic transaction across PostgreSQL, Kafka, external HTTP services, or a filesystem. Writing to a database and then calling `MSET` on a cache can still leave inconsistencies if failure strikes in between. Common patterns include cache invalidation, versioned keys, event/outbox pipelines, or eventual consistency workflows aligned with business requirements.
 
-## 13. Quan sát hiệu năng và tài nguyên
+## 13. Observing Performance and Resources
 
-| Câu hỏi | Chỉ số/công cụ hữu ích | Diễn giải |
+| Question | Useful Metric / Tool | Interpretation |
 | --- | --- | --- |
-| Mỗi lệnh MGET/MSET chạy bao nhiêu lần? | `INFO commandstats` | Số lệnh và thống kê thời gian xử lý trên Redis; so delta giữa hai lần đo |
-| Có lệnh MGET lớn bất thường? | `SLOWLOG GET` | Chỉ đo thời gian thực thi lệnh server, không gồm network I/O |
-| Client bị chậm đọc phản hồi? | `CLIENT LIST` | Xem output buffer và tình trạng connection theo phiên bản |
-| Có spike độ trễ Redis? | `LATENCY DOCTOR` | Phụ thuộc bật latency monitor và loại sự kiện |
-| Tổng bytes / giây và kết nối? | `INFO stats`, `INFO clients` | Kiểm tra với metric JVM và mạng |
-| Tải lớn trên một key? | Phân tích pattern key và số liệu ứng dụng | Redis có thể không cho số lượt đọc riêng từng key; tránh quét production vô tội vạ |
-| Java chậm dù Redis xử lý nhanh? | Timer p95/p99, queue, pool wait, GC, RTT | Có thể nghẽn client/network chứ không do Big-O |
+| How often do MGET/MSET commands run? | `INFO commandstats` | Call counts and Redis server execution time stats; compare deltas between samples |
+| Are unusually slow MGET calls occurring? | `SLOWLOG GET` | Measures server-side command execution time only, excluding network I/O |
+| Is the client slow reading replies? | `CLIENT LIST` | Inspect output buffers and connection state per version |
+| Are there Redis latency spikes? | `LATENCY DOCTOR` | Depends on latency monitoring being enabled and event types |
+| Total bytes/sec and connections? | `INFO stats`, `INFO clients` | Correlate with JVM and network metrics |
+| Heavy load on a single key? | Analyze key patterns and app metrics | Redis may not report per-key read counts; avoid reckless production scans |
+| Java slow even though Redis is fast? | p95/p99 timers, queues, pool wait, GC, RTT | Bottleneck may be client/network rather than Big-O |
 
-Lưu ý khi dùng `SLOWLOG`: một lần `MGET` có thể trả dữ liệu lớn khiến Java chậm đọc/giải mã mà không xuất hiện trong slowlog của Redis, vì slowlog không đo thời gian trao đổi mạng. Cũng cần đo tổng bytes trong response và memory peak của ứng dụng.
+Note on `SLOWLOG`: an `MGET` returning a huge payload can make Java slow to read and decode without appearing in Redis's slowlog, because slowlog excludes network transfer time. Always measure total response bytes and application peak memory as well.
 
-Mỗi lần thử benchmark nên ghi **N key**, kích thước từng value, tổng payload, RTT, kết nối đồng thời, tần suất cập nhật, cài đặt Redis, Java client version và p50/p95/p99. Không so `MGET` 10 key nhỏ với `GET` một String 50 MB rồi kết luận lệnh nào “tốt hơn”.
+Every benchmark should record **N keys**, individual value sizes, total payload, RTT, concurrent connections, update frequency, Redis configuration, Java client version, and p50/p95/p99 latencies. Never compare an `MGET` of 10 tiny keys against a `GET` of a 50 MB String and generalize which command is "better."
 
-## 14. Thực hành: MSET, MGET, MSETNX và TTL trên Redis test
+## 14. Lab Exercises: MSET, MGET, MSETNX, and TTL on Test Redis
 
-Thực hiện trên instance Redis **dành riêng cho học tập** hoặc database được phép ghi thử; tất cả key dưới đây có prefix `lab:multi:`.
+Run against a Redis instance **dedicated to learning** or a database authorized for testing; all keys below use the `lab:multi:` prefix.
 
-### 14.1. Viết và đọc nhiều key
+### 14.1. Writing and Reading Multiple Keys
 
 ```redis
 MSET lab:multi:lesson:name "An" lab:multi:lesson:city "Hue" lab:multi:lesson:count "5"
 MGET lab:multi:lesson:city lab:multi:lesson:name lab:multi:lesson:missing
 ```
 
-Hãy ghi lại danh sách kết quả và giải thích tại sao `nil` nằm ở vị trí thứ ba dù key thứ nhất/nhì đều tồn tại.
+Record the output list and explain why `nil` appears in the third position even though the first and second keys exist.
 
-### 14.2. Kiểm tra key sai kiểu
+### 14.2. Checking Wrong-Type Keys
 
 ```redis
 HSET lab:multi:lesson:profile name "An"
@@ -557,9 +557,9 @@ MGET lab:multi:lesson:profile lab:multi:lesson:name
 TYPE lab:multi:lesson:profile
 ```
 
-Giải thích tại sao phần tử đầu của `MGET` trả `nil` nhưng `TYPE` trả `hash`.
+Explain why the first element of `MGET` returns `nil` while `TYPE` returns `hash`.
 
-### 14.3. Kiểm tra MSETNX
+### 14.3. Testing MSETNX
 
 ```redis
 MSETNX lab:multi:lesson:new:a "A" lab:multi:lesson:new:b "B"
@@ -567,9 +567,9 @@ MSETNX lab:multi:lesson:new:b "B2" lab:multi:lesson:new:c "C"
 MGET lab:multi:lesson:new:a lab:multi:lesson:new:b lab:multi:lesson:new:c
 ```
 
-Dự kiến hai lần `MSETNX` lần lượt trả `1` và `0` khi các key `new:*` ban đầu chưa có. Nếu chạy lại bài trên dữ liệu còn sót, kết quả có thể khác; hãy dọn đúng các key thử nghiệm trước khi thử lại.
+Expect the two `MSETNX` calls to return `1` and `0` respectively when the `new:*` keys do not initially exist. If re-running over leftover keys, results will differ; clean up only the test keys before retrying.
 
-### 14.4. Kiểm tra TTL khi MSET ghi đè
+### 14.4. Observing TTL When MSET Overwrites
 
 ```redis
 SET lab:multi:lesson:ttl "old" EX 120
@@ -578,9 +578,9 @@ MSET lab:multi:lesson:ttl "new" lab:multi:lesson:extra "value"
 TTL lab:multi:lesson:ttl
 ```
 
-Giải thích tại sao TTL ban đầu dương, còn TTL cuối có thể là `-1`. Nếu thực hành mất hơn 120 giây trước khi gọi `MSET`, kết quả trung gian có thể đã là `-2`; hãy chạy liên tiếp để kiểm tra đúng hành vi.
+Explain why the initial TTL is positive while the final TTL becomes `-1`. If more than 120 seconds pass before running `MSET`, the intermediate result could already be `-2`; run the commands sequentially in quick succession to observe the exact behavior.
 
-### 14.5. Dọn đúng key thực hành
+### 14.5. Cleaning Up Only the Lab Keys
 
 ```redis
 UNLINK lab:multi:lesson:name lab:multi:lesson:city lab:multi:lesson:count lab:multi:lesson:profile
@@ -588,54 +588,54 @@ UNLINK lab:multi:lesson:new:a lab:multi:lesson:new:b lab:multi:lesson:new:c
 UNLINK lab:multi:lesson:ttl lab:multi:lesson:extra
 ```
 
-Không dùng `FLUSHDB`, `FLUSHALL` hoặc `KEYS *` để dọn một bài thực hành trên môi trường dùng chung. Nếu đang có phần Java ví dụ tại mục 10, các key `lab:multi:{17}:*` đã được xóa trong code sau khi thành công; nếu chương trình bị ngắt sớm, chỉ dọn đúng các key bạn đã tạo.
+Never run `FLUSHDB`, `FLUSHALL`, or `KEYS *` to clean up an exercise in a shared environment. If you ran the Java example in Section 10, the `lab:multi:{17}:*` keys were already deleted in code upon completion; if the program exited early, delete only the keys you created.
 
-## 15. Sai lầm thường gặp và cách xử lý
+## 15. Common Mistakes and Fixes
 
-| Sai lầm | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Ghép giá trị MGET sai thứ tự | Gán thông tin người này sang key người khác | Ánh xạ theo chỉ số hoặc API trả key–value đúng quy tắc |
-| Coi mọi `nil` đều là key không tồn tại | Che giấu sai kiểu dữ liệu | Kiểm soát namespace và kiểm tra `TYPE` khi chẩn đoán |
-| `MSET` ghi đè cache có TTL mà không đặt lại TTL | Cache sống vô hạn ngoài ý định | Dùng `SET ... EX`, transaction/script hoặc chiến lược TTL rõ ràng |
-| Nghĩ `MSET` + `EXPIRE` gọi riêng là transaction | Có khoảng thao tác chưa áp TTL | Gói trong `MULTI`/`EXEC` khi cần atomicity và cùng slot |
-| Nghĩ pipeline nhiều `SET` là MSET atomic | Có thể thấy một phần thay đổi | Dùng lệnh atomic hoặc transaction khi yêu cầu |
-| Gửi hàng chục nghìn key hoặc MB quá lớn vào một lệnh | Buffer/heap cao, p99 tăng | Giới hạn số key và byte mỗi batch, đo đạc |
-| Dùng MGET cho các key Hash | Giá trị bị `nil` dù key tồn tại | Dùng `HMGET` cho field của một Hash |
-| Dùng nhiều key khác slot trong Redis Cluster | `CROSSSLOT`, lỗi client | Hash tag theo aggregate hoặc chia theo slot |
-| Đưa tất cả key vào một hash tag chung | Hot slot, phân phối tải kém | Đặt tag ở đơn vị nghiệp vụ thực sự cần multi-key |
-| Retry MSET cũ sau timeout | Có thể ghi đè dữ liệu mới | Idempotency, versioning và cập nhật có điều kiện |
+| Pairing `MGET` values in the wrong order | Assigns one entity's data to another key | Map strictly by index or use an API returning proper key–value pairs |
+| Treating every `nil` as a nonexistent key | Masks data-type mismatches | Enforce namespace conventions and inspect `TYPE` during diagnostics |
+| Overwriting a TTL-bearing cache key with `MSET` without reapplying TTL | Cache persists indefinitely unintentionally | Use `SET ... EX`, a transaction/script, or an explicit TTL strategy |
+| Assuming separate `MSET` + `EXPIRE` calls form a transaction | Leaves a window without TTL | Wrap in `MULTI`/`EXEC` when atomicity is needed on the same slot |
+| Assuming pipelined `SET` commands equal atomic `MSET` | Partial state can be observed | Use atomic commands or transactions when required |
+| Sending tens of thousands of keys or oversized MBs in one command | High buffer/heap usage, p99 spikes | Cap key count and byte size per batch and measure |
+| Calling `MGET` on Hash keys | Values return `nil` despite keys existing | Use `HMGET` for fields of a single Hash |
+| Using keys across slots in Redis Cluster | `CROSSSLOT` client errors | Apply aggregate-scoped hash tags or split batches by slot |
+| Putting all keys under one global hash tag | Hot slot, poor load distribution | Scope tags to the business aggregate that needs multi-key operations |
+| Retrying stale `MSET` writes after a timeout | Can overwrite newer updates | Use idempotency, versioning, and conditional updates |
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**Câu 1.** `MGET a b c` trả `["A", nil, "C"]`. Có thể khẳng định `b` không tồn tại không? Cần làm gì nếu muốn biết lý do `nil`?
+**Question 1.** `MGET a b c` returns `["A", nil, "C"]`. Can you conclude `b` does not exist? What should you do to determine why `nil` was returned?
 
-**Câu 2.** Vì sao 20 lần `GET` tuần tự có thể chậm hơn một lần `MGET` dù mỗi `GET` tra cứu key khoảng `O(1)`? `MGET` có phải `O(1)` không?
+**Question 2.** Why can 20 sequential `GET` calls be slower than one `MGET` even though each `GET` key lookup is roughly `O(1)`? Is `MGET` `O(1)`?
 
-**Câu 3.** `MSET a 1 b 2` có bảo đảm một client khác không nhìn thấy chỉ `a` mới còn `b` cũ trong thời gian thực thi lệnh không? Sau `MSET`, dữ liệu đã chắc chắn bền vững trên đĩa chưa?
+**Question 3.** Does `MSET a 1 b 2` guarantee another client cannot see only the new `a` with the old `b` while the command executes? After `MSET` returns, is the data guaranteed to be persisted on disk?
 
-**Câu 4.** Redis trả `0` cho `MSETNX a 1 b 2`. Điều đó nói gì về việc các key đã được ghi?
+**Question 4.** Redis returns `0` for `MSETNX a 1 b 2`. What does that tell you about whether any keys were written?
 
-**Câu 5.** Một key có `TTL = 100` trước khi `MSET` ghi đè. Sau `MSET`, điều gì có thể xảy ra với TTL? Nếu muốn ghi hai key có TTL 300 giây và không có trạng thái trung gian, phải thiết kế thế nào?
+**Question 5.** A key has `TTL = 100` before `MSET` overwrites it. After `MSET`, what can happen to its TTL? If you want to write two keys with a 300-second TTL and no intermediate un-expired state, how should you design it?
 
-**Câu 6.** `MGET user:17:name user:17:city` báo `CROSSSLOT` trên Redis Cluster. Vì sao tên key chung prefix không đủ, và hash tag nào có thể dùng?
+**Question 6.** `MGET user:17:name user:17:city` returns `CROSSSLOT` on Redis Cluster. Why is sharing a key prefix insufficient, and what hash tag can be used?
 
-**Câu 7.** Một pipeline 5 `GET` và một `MGET` 5 key đều giảm lượt chờ mạng so với 5 lệnh tuần tự. Chúng có cùng bảo đảm atomicity và cùng mô hình lỗi không?
+**Question 7.** Both a pipeline of 5 `GET`s and a 5-key `MGET` reduce network round-trips compared to 5 sequential commands. Do they offer the same atomicity guarantee and failure model?
 
-**Câu 8.** Khi Java nhận timeout từ `MSET`, có được mặc định gửi lại dữ liệu cũ nếu một service khác có thể đang cập nhật cùng key không?
+**Question 8.** When Java encounters a timeout on `MSET`, should it unconditionally resend the old data if another service might be updating the same keys?
 
-**Gợi ý đáp án:** (1) Không; key sai kiểu String cũng trả `nil`, cần kiểm tra namespace/`TYPE`. (2) Do round-trip và overhead; `MGET` là `O(N)` theo số key. (3) Có atomicity ở phạm vi lệnh trên một node, nhưng không tự bảo đảm durability. (4) Ít nhất một key đã tồn tại và toàn bộ nhóm **không được ghi**. (5) Ghi đè có thể bỏ TTL; dùng transaction gồm `MSET` và `EXPIRE` hoặc giải pháp nguyên tử phù hợp. (6) Slot dựa vào hash key; dùng `user:{17}:name` và `user:{17}:city`. (7) Không; pipeline vẫn là nhiều lệnh, còn `MGET` là một lệnh. (8) Không; phải xem xét tính cũ/mới, idempotency và điều kiện phiên bản.
+**Suggested answers:** (1) No; a non-String key also returns `nil`, so verify namespace/`TYPE`. (2) Because of network round-trips and per-call overhead; `MGET` is `O(N)` in the number of keys. (3) Yes for command-level atomicity on one node, but it does not by itself guarantee durability. (4) At least one key already existed and **none** of the keys in the group were written. (5) Overwriting can drop the TTL; use a transaction combining `MSET` and `EXPIRE` or another appropriate atomic mechanism. (6) Slot assignment hashes the key; use `user:{17}:name` and `user:{17}:city`. (7) No; a pipeline remains multiple separate commands, whereas `MGET` is a single command. (8) No; evaluate staleness, idempotency, and version conditions first.
 
-## Tài liệu tham khảo
+## References
 
-- [Redis MGET — cú pháp, kết quả, `O(N)` và key sai kiểu](https://redis.io/docs/latest/commands/mget/)
-- [Redis MSET — ghi nhiều String key, atomicity và ghi đè](https://redis.io/docs/latest/commands/mset/)
-- [Redis MSETNX — điều kiện tất cả key chưa tồn tại](https://redis.io/docs/latest/commands/msetnx/)
-- [Redis SET — TTL, NX/XX và KEEPTTL](https://redis.io/docs/latest/commands/set/)
-- [Redis TTL — kết quả `-1` và `-2`](https://redis.io/docs/latest/commands/ttl/)
-- [Redis pipelining — tiết kiệm round-trip, giới hạn batch](https://redis.io/docs/latest/develop/using-commands/pipelining/)
-- [Redis Cluster specification — hash slots và hash tags](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/)
-- [Redis multi-key operations — ràng buộc theo chế độ triển khai](https://redis.io/docs/latest/develop/using-commands/multi-key-operations/)
-- [Jedis — Java client chính thức trong tài liệu Redis](https://redis.io/docs/latest/develop/clients/jedis/)
-- [Redis INFO và SLOWLOG — quan sát hiệu năng](https://redis.io/docs/latest/commands/info/) · [SLOWLOG](https://redis.io/docs/latest/commands/slowlog/)
+- [Redis MGET — syntax, output, `O(N)`, and wrong-type keys](https://redis.io/docs/latest/commands/mget/)
+- [Redis MSET — writing multiple String keys, atomicity, and overwrites](https://redis.io/docs/latest/commands/mset/)
+- [Redis MSETNX — all-keys-absent condition](https://redis.io/docs/latest/commands/msetnx/)
+- [Redis SET — TTL, NX/XX, and KEEPTTL](https://redis.io/docs/latest/commands/set/)
+- [Redis TTL — `-1` and `-2` results](https://redis.io/docs/latest/commands/ttl/)
+- [Redis pipelining — saving round-trips and batch limits](https://redis.io/docs/latest/develop/using-commands/pipelining/)
+- [Redis Cluster specification — hash slots and hash tags](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/)
+- [Redis multi-key operations — deployment-mode constraints](https://redis.io/docs/latest/develop/using-commands/multi-key-operations/)
+- [Jedis — official Java client in Redis documentation](https://redis.io/docs/latest/develop/clients/jedis/)
+- [Redis INFO and SLOWLOG — performance observability](https://redis.io/docs/latest/commands/info/) · [SLOWLOG](https://redis.io/docs/latest/commands/slowlog/)
 
-Các nguyên tắc trên áp dụng theo cơ chế Redis Open Source phổ biến. Khi sử dụng Redis Cluster, Redis Software/Cloud hoặc client có tính năng gom lệnh riêng, cần đối chiếu tính năng theo **phiên bản Redis, chế độ triển khai và thư viện Java thực tế**, đặc biệt là bảo đảm nguyên tử và khả năng truy cập nhiều slot.
+These principles apply to standard Open Source Redis mechanics. When using Redis Cluster, Redis Software/Cloud, or clients with custom command-batching features, verify exact behavior against your **Redis version, deployment topology, and Java library version**, particularly regarding atomicity guarantees and multi-slot access.

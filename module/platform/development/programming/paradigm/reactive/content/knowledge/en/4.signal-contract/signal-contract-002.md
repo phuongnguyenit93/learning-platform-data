@@ -1,40 +1,40 @@
-# Tín hiệu kết thúc và giới hạn phát dữ liệu sau khi kết thúc
+# Terminal Signals and Prohibition of Post-Termination Emission
 
-Trong Reactive Streams, Publisher phát các phần tử dữ liệu qua `onNext(value)` và kết thúc một subscription bằng một trong hai tín hiệu: `onComplete()` hoặc `onError(error)`. Hai tín hiệu này đánh dấu ranh giới cuối cùng của luồng. Sau khi đã phát một tín hiệu kết thúc, Publisher không được phát thêm phần tử dữ liệu hay tín hiệu kết thúc khác trên cùng subscription.
+In Reactive Streams, a Publisher emits data elements via `onNext(value)` and terminates a subscription with one of two signals: `onComplete()` or `onError(error)`. These two signals mark the final boundary of the stream. Once a terminal signal has been emitted, the Publisher must not emit any further data elements or another terminal signal on the same subscription.
 
-Quy tắc này giúp Subscriber biết chính xác khi nào có thể ngừng chờ dữ liệu, giải phóng tài nguyên và chuyển sang bước tiếp theo. Nó cũng ngăn một luồng rơi vào trạng thái mơ hồ, chẳng hạn đã báo hoàn tất nhưng sau đó lại phát thêm kết quả.
+This rule allows the Subscriber to know exactly when it can stop waiting for data, release resources, and move on to the next step. It also prevents a stream from entering an ambiguous state—such as reporting completion and then emitting additional results afterward.
 
-## 1. Hai tín hiệu kết thúc của một subscription
+## 1. The two terminal signals of a subscription
 
-Một subscription có thể kết thúc theo hai cách:
+A subscription can terminate in two ways:
 
-- **Hoàn tất bình thường — `onComplete()`:** Publisher đã phát xong các phần tử dữ liệu dự kiến.
-- **Kết thúc do lỗi — `onError(Throwable error)`:** Publisher không thể tiếp tục luồng vì một lỗi.
+- **Normal completion — `onComplete()`:** The Publisher has finished emitting all expected data elements.
+- **Error termination — `onError(Throwable error)`:** The Publisher cannot continue the stream because of an error.
 
-Cả hai đều là tín hiệu vòng đời, không phải phần tử dữ liệu kiểu `T`. Chúng được gửi từ Publisher đến Subscriber và không tiêu thụ demand đã được yêu cầu bằng `request(n)`.
+Both are lifecycle signals, not data elements of type `T`. They are sent from the Publisher to the Subscriber and do not consume demand requested via `request(n)`.
 
-Ví dụ, một luồng phát ba mã đơn hàng rồi hoàn tất:
+For example, a stream that emits three order IDs and then completes:
 
 ~~~java
 Flux<String> orderIds = Flux.just("ORD-101", "ORD-102", "ORD-103");
 ~~~
 
-Khi có Subscriber đăng ký và yêu cầu đủ dữ liệu, Publisher phát ba lần `onNext`, sau đó phát một lần `onComplete`. Nếu nguồn kết thúc sớm hơn số phần tử Subscriber đã yêu cầu, Publisher vẫn có thể phát `onComplete` ngay sau phần tử cuối cùng. Tín hiệu hoàn tất không phải chờ Subscriber sử dụng hết demand.
+When a Subscriber subscribes and requests enough data, the Publisher emits `onNext` three times, followed by one `onComplete`. If the source finishes earlier than the number of elements the Subscriber requested, the Publisher can still emit `onComplete` right after the last element. The completion signal does not have to wait for the Subscriber to exhaust all demand.
 
-Một nguồn khác có thể kết thúc bằng lỗi:
+Another source may terminate with an error:
 
 ~~~java
 Flux<String> orderIds = Flux.concat(
     Flux.just("ORD-101", "ORD-102"),
-    Flux.error(new IllegalStateException("Không thể đọc đơn hàng tiếp theo"))
+    Flux.error(new IllegalStateException("Cannot read next order"))
 );
 ~~~
 
-Subscriber nhận hai phần tử dữ liệu, sau đó nhận `onError`. Với subscription này, Publisher không được phát thêm `onNext` sau lỗi.
+The Subscriber receives two data elements, then receives `onError`. For this subscription, the Publisher must not emit any further `onNext` after the error.
 
-## 2. Vòng đời: từ hoạt động đến kết thúc
+## 2. Lifecycle: from active to terminated
 
-Có thể mô hình hóa vòng đời của một subscription bằng các trạng thái sau:
+The lifecycle of a subscription can be modeled with the following states:
 
 ~~~mermaid
 stateDiagram-v2
@@ -48,28 +48,28 @@ stateDiagram-v2
     Cancelled --> [*]
 ~~~
 
-Khi ở trạng thái hoạt động, Publisher có thể phát các phần tử dữ liệu theo demand. Subscription rời trạng thái hoạt động khi xảy ra một trong ba tình huống:
+While in the active state, the Publisher may emit data elements according to demand. The subscription leaves the active state when one of three situations occurs:
 
-- Publisher hoàn tất bình thường.
-- Publisher kết thúc bằng lỗi.
-- Subscriber yêu cầu hủy bằng `cancel()`.
+- The Publisher completes normally.
+- The Publisher terminates with an error.
+- The Subscriber requests cancellation via `cancel()`.
 
-Hai trạng thái đầu được thông báo bằng tín hiệu terminal đến Subscriber. Hủy subscription là thao tác điều khiển từ Subscriber; nó không tạo ra callback `onCancelled()` và không bắt buộc Publisher phải gửi `onComplete()` để xác nhận.
+The first two states are communicated to the Subscriber via terminal signals. Cancelling a subscription is a control operation from the Subscriber; it does not produce an `onCancelled()` callback and does not require the Publisher to send `onComplete()` as confirmation.
 
-Một khi `onComplete()` hoặc `onError()` đã được phát, subscription được xem là đã kết thúc. Không thể quay lại trạng thái hoạt động bằng cách gọi `request()` thêm lần nữa. Nếu ứng dụng cần chạy một luồng mới, nó phải tạo subscription mới hoặc đăng ký một Publisher khác.
+Once `onComplete()` or `onError()` has been emitted, the subscription is considered terminated. It cannot return to the active state by calling `request()` again. If the application needs to run a new stream, it must create a new subscription or subscribe to another Publisher.
 
-## 3. Quy tắc không phát tín hiệu sau terminal
+## 3. Rules prohibiting signals after termination
 
-Reactive Streams yêu cầu Publisher tuân thủ các quy tắc kết thúc:
+Reactive Streams requires a Publisher to follow these termination rules:
 
-1. Một subscription chỉ có thể kết thúc bằng tối đa một tín hiệu `onComplete()` hoặc `onError()`.
-2. Sau tín hiệu terminal, Publisher không được phát thêm `onNext`, `onError` hay `onComplete` trên subscription đó.
-3. Nếu Publisher kết thúc bình thường, nó phải báo `onComplete()`.
-4. Nếu Publisher kết thúc do lỗi, nó phải báo `onError(error)`.
-5. Tín hiệu `onNext`, `onError` và `onComplete` phải được phát tuần tự, không chồng lấn theo cách vi phạm hợp đồng.
-6. Sau khi subscription bị hủy, Publisher phải ngừng phát tín hiệu đến Subscriber. Việc dừng ở nguồn có thể cần thời gian để hoàn tất nếu đang có công việc hoặc tín hiệu trong quá trình thực thi.
+1. A subscription may terminate with at most one `onComplete()` or `onError()` signal.
+2. After a terminal signal, the Publisher must not emit any more `onNext`, `onError`, or `onComplete` on that subscription.
+3. If the Publisher terminates normally, it must signal `onComplete()`.
+4. If the Publisher terminates due to an error, it must signal `onError(error)`.
+5. `onNext`, `onError`, and `onComplete` signals must be emitted serially, without overlapping in a way that violates the contract.
+6. After a subscription is cancelled, the Publisher must stop emitting signals to the Subscriber. Stopping at the source may take time to finish if work or signals are already in flight.
 
-Có thể nhìn quy tắc terminal qua một chuỗi tín hiệu hợp lệ:
+You can see the terminal rule through a valid signal sequence:
 
 ~~~text
 onSubscribe(subscription)
@@ -78,25 +78,25 @@ onNext(value2)
 onComplete()
 ~~~
 
-Chuỗi sau không hợp lệ:
+The following sequence is invalid:
 
 ~~~text
 onSubscribe(subscription)
 onNext(value1)
 onComplete()
-onNext(value2)       // Không được phát sau onComplete
-onError(error)       // Không được phát terminal lần thứ hai
+onNext(value2)       // Must not emit after onComplete
+onError(error)       // Must not emit a second terminal signal
 ~~~
 
-Tương tự, sau `onError(error)` cũng không được phát thêm `onNext` hoặc `onComplete`. Publisher không được dùng `onComplete()` như một tín hiệu phụ sau lỗi; lỗi đã là tín hiệu kết thúc duy nhất của subscription đó.
+Similarly, after `onError(error)`, no further `onNext` or `onComplete` may be emitted. A Publisher must not use `onComplete()` as a secondary signal after an error; the error is already the sole terminal signal for that subscription.
 
-Các quy tắc này áp dụng cho từng subscription. Một Publisher có thể phục vụ nhiều Subscriber độc lập; việc một subscription kết thúc không có nghĩa mọi subscription khác của Publisher cũng đã kết thúc.
+These rules apply per subscription. A single Publisher can serve multiple independent Subscribers; the termination of one subscription does not mean all other subscriptions to that Publisher have terminated.
 
-## 4. Terminal không phụ thuộc vào demand
+## 4. Terminal signals do not depend on demand
 
-`request(n)` điều khiển số phần tử dữ liệu mà Subscriber cho phép Publisher phát. Demand chỉ đếm các lần `onNext(value)`, không đếm `onSubscribe`, `onError` hay `onComplete`.
+`request(n)` controls the number of data elements that the Subscriber allows the Publisher to emit. Demand only counts `onNext(value)` calls, not `onSubscribe`, `onError`, or `onComplete`.
 
-Ví dụ, Subscriber yêu cầu năm phần tử nhưng nguồn chỉ có hai phần tử:
+For example, a Subscriber requests five elements, but the source only has two elements:
 
 ~~~java
 Flux<Integer> source = Flux.just(10, 20);
@@ -114,52 +114,52 @@ source.subscribe(new BaseSubscriber<Integer>() {
 
     @Override
     protected void hookOnComplete() {
-        log.info("Nguồn đã phát hết dữ liệu");
+        log.info("Source finished emitting data");
     }
 });
 ~~~
 
-Publisher chỉ phát `10` và `20`, sau đó phát `onComplete()`. Không cần ba phần tử còn lại để hoàn tất. Tín hiệu terminal có thể đi qua ngay cả khi demand chưa được sử dụng hết.
+The Publisher emits only `10` and `20`, then emits `onComplete()`. The remaining three elements are not needed to complete. A terminal signal can pass through even when demand has not been fully consumed.
 
-Một nguồn rỗng cũng có thể hoàn tất mà không phát phần tử nào:
+An empty source can also complete without emitting any elements:
 
 ~~~java
 Mono<String> optionalName = Mono.empty();
 Flux<Integer> noEvents = Flux.empty();
 ~~~
 
-Khi đăng ký, các Publisher này phát `onComplete()` mà không phát `onNext`. Đây là hành vi hợp lệ và thường được dùng để biểu diễn kết quả không có dữ liệu nhưng thao tác đã hoàn tất bình thường.
+When subscribed to, these Publishers emit `onComplete()` without emitting `onNext`. This is valid behavior and is commonly used to represent an operation that produced no data but completed normally.
 
-Ngược lại, Publisher có thể phát `onError()` mà không phát bất kỳ phần tử dữ liệu nào:
+Conversely, a Publisher can emit `onError()` without emitting any data elements:
 
 ~~~java
 Mono<Order> failedOrder =
-    Mono.error(new IllegalArgumentException("Mã đơn hàng không hợp lệ"));
+    Mono.error(new IllegalArgumentException("Invalid order ID"));
 ~~~
 
-Vì vậy, không nên suy luận rằng một subscription phải phát ít nhất một phần tử dữ liệu mới có thể kết thúc.
+Therefore, you should not infer that a subscription must emit at least one data element before it can terminate.
 
-## 5. Hủy subscription khác với kết thúc bằng tín hiệu
+## 5. Cancelling a subscription vs. terminating with a signal
 
-`cancel()` được Subscriber gọi trên Subscription để thông báo rằng nó không còn muốn nhận dữ liệu. Publisher phải ngừng phát tín hiệu cho Subscriber đó và giải phóng tài nguyên có thể giải phóng.
+`cancel()` is called by the Subscriber on the Subscription to indicate that it no longer wants to receive data. The Publisher must stop emitting signals to that Subscriber and release any releasable resources.
 
-Tuy nhiên, cancellation khác với terminal:
+However, cancellation differs from a terminal signal:
 
-| Hành vi | Ai khởi tạo? | Subscriber nhận tín hiệu gì? | Có cần `onComplete()` không? |
+| Behavior | Who initiates? | What signal does the Subscriber receive? | Is `onComplete()` required? |
 |---|---|---|---|
-| Hoàn tất bình thường | Publisher | `onComplete()` | Đây chính là tín hiệu hoàn tất. |
-| Kết thúc do lỗi | Publisher | `onError(error)` | Không. |
-| Hủy subscription | Subscriber | Không có callback xác nhận hủy riêng | Không. |
+| Normal completion | Publisher | `onComplete()` | This is the completion signal itself. |
+| Error termination | Publisher | `onError(error)` | No. |
+| Subscription cancellation | Subscriber | No dedicated cancellation confirmation callback | No. |
 
-Hủy subscription có tính hợp tác. Nếu một tác vụ I/O đã được gửi xuống driver hoặc hệ thống bên ngoài, việc gọi `cancel()` không bảo đảm mọi công việc vật lý dừng ngay lập tức. Tầng nguồn cần hỗ trợ cancellation để có thể dừng tác vụ và thu hồi tài nguyên hiệu quả.
+Subscription cancellation is cooperative. If an I/O operation has already been dispatched to a driver or external system, calling `cancel()` does not guarantee that all physical work stops immediately. The source layer needs to support cancellation in order to stop work and reclaim resources effectively.
 
-Việc hủy cũng có thể cạnh tranh với một tín hiệu đang được phát. Một tín hiệu đã bắt đầu trước khi Publisher xử lý xong yêu cầu hủy có thể đang trên đường đến Subscriber. Hợp đồng yêu cầu Publisher cuối cùng phải ngừng phát; ứng dụng không nên dựa vào giả định rằng mọi tầng bên dưới dừng đồng bộ ngay tại thời điểm gọi `cancel()`.
+Cancellation can also race with a signal being emitted. A signal that started before the Publisher finished processing the cancellation request may already be on its way to the Subscriber. The contract requires the Publisher to eventually stop emitting; the application should not rely on the assumption that every underlying layer stops synchronously at the exact instant `cancel()` is called.
 
-Ví dụ, toán tử `take(2)` chỉ cho downstream nhận hai phần tử. Khi đủ số lượng, nó hủy subscription upstream và hoàn tất luồng downstream:
+For example, the `take(2)` operator lets downstream receive only two elements. Once that count is reached, it cancels the upstream subscription and completes the downstream stream:
 
 ~~~java
 Flux<Integer> firstTwo = Flux.range(1, 100)
-    .doOnCancel(() -> log.info("Upstream nhận yêu cầu hủy"))
+    .doOnCancel(() -> log.info("Upstream received cancel request"))
     .take(2);
 
 StepVerifier.create(firstTwo)
@@ -167,16 +167,16 @@ StepVerifier.create(firstTwo)
     .verifyComplete();
 ~~~
 
-Ở đây có hai sự kiện khác nhau: upstream nhận cancellation do `take(2)` không cần thêm dữ liệu; downstream nhận `onComplete()` vì Publisher do `take` tạo ra đã hoàn tất sau hai phần tử. Không nên diễn giải việc upstream bị hủy thành việc upstream đã phát `onComplete()`.
+Here there are two distinct events: upstream receives cancellation because `take(2)` needs no more data; downstream receives `onComplete()` because the Publisher created by `take` has completed after two elements. You should not interpret upstream cancellation as upstream having emitted `onComplete()`.
 
-## 6. Xử lý lỗi không làm sống lại subscription đã kết thúc
+## 6. Error handling does not revive a terminated subscription
 
-Khi một Publisher phát `onError`, subscription upstream đó đã kết thúc. Trong Project Reactor, các toán tử như `onErrorResume` có thể thay thế nhánh lỗi bằng một Publisher dự phòng để downstream tiếp tục nhận dữ liệu.
+When a Publisher emits `onError`, that upstream subscription has terminated. In Project Reactor, operators like `onErrorResume` can replace the error branch with a fallback Publisher so downstream continues receiving data.
 
 ~~~java
 Flux<String> result = Flux.concat(
         Flux.just("A", "B"),
-        Flux.error(new IllegalStateException("Nguồn gặp lỗi"))
+        Flux.error(new IllegalStateException("Source encountered an error"))
     )
     .onErrorResume(error -> Flux.just("FALLBACK"));
 
@@ -185,69 +185,69 @@ StepVerifier.create(result)
     .verifyComplete();
 ~~~
 
-Downstream nhận `A`, `B`, rồi `FALLBACK` và hoàn tất bình thường. Điều này không có nghĩa Publisher ban đầu đã phát dữ liệu sau `onError`. Khi lỗi xảy ra, nhánh nguồn ban đầu đã kết thúc; `onErrorResume` đăng ký hoặc sử dụng Publisher dự phòng và nối kết quả của nhánh đó vào luồng downstream.
+Downstream receives `A`, `B`, then `FALLBACK`, and completes normally. This does not mean the original Publisher emitted data after `onError`. When the error occurred, the original source branch terminated; `onErrorResume` subscribes to or uses the fallback Publisher and appends the results of that branch to the downstream stream.
 
-Tương tự, `onErrorReturn` chuyển lỗi thành một giá trị dự phòng:
+Similarly, `onErrorReturn` turns an error into a fallback value:
 
 ~~~java
 Mono<String> displayName = loadName()
-    .onErrorReturn("Không thể tải tên");
+    .onErrorReturn("Could not load name");
 ~~~
 
-Nếu cần thử lại nguồn, `retry` cũng tạo một lần đăng ký mới với Publisher nguồn. Nó không xóa tín hiệu lỗi đã xảy ra trong subscription cũ hoặc tiếp tục subscription cũ từ vị trí bị lỗi.
+If the source needs to be retried, `retry` also creates a new subscription to the source Publisher. It does not erase the error signal that occurred on the old subscription or resume the old subscription from the failure point.
 
 ~~~java
 Mono<Order> order = loadOrder(orderId)
     .retry(2);
 ~~~
 
-Mỗi lần thử lại là một lần subscribe mới. Nếu tất cả lần thử đều thất bại, lỗi cuối cùng sẽ được truyền đến downstream bằng `onError`, trừ khi một toán tử phía sau tiếp tục xử lý lỗi.
+Each retry attempt is a new subscription. If all attempts fail, the final error is propagated downstream via `onError`, unless a subsequent operator handles the error.
 
-Điểm quan trọng là các toán tử phục hồi lỗi xây dựng một luồng downstream mới hoặc thay thế nhánh xử lý. Chúng không cho phép Publisher vi phạm quy tắc terminal trên subscription ban đầu.
+The key point is that error recovery operators build a new downstream stream or switch to an alternate processing branch. They do not allow a Publisher to violate the terminal rule on the original subscription.
 
-## 7. Biểu diễn các trường hợp kết thúc trong Reactor
+## 7. Representing termination cases in Reactor
 
-Project Reactor có các Publisher thể hiện trực tiếp những kết quả vòng đời khác nhau:
+Project Reactor has Publishers that directly express different lifecycle outcomes:
 
-| Publisher | Phần tử dữ liệu | Tín hiệu kết thúc |
+| Publisher | Data elements | Terminal signal |
 |---|---|---|
 | `Flux.just("A", "B")` | `A`, `B` | `onComplete()` |
-| `Flux.empty()` | Không có | `onComplete()` |
-| `Mono.empty()` | Không có | `onComplete()` |
-| `Mono.error(error)` | Không có | `onError(error)` |
+| `Flux.empty()` | None | `onComplete()` |
+| `Mono.empty()` | None | `onComplete()` |
+| `Mono.error(error)` | None | `onError(error)` |
 | `Flux.concat(Flux.just("A"), Flux.error(error))` | `A` | `onError(error)` |
 
-Có thể quan sát các trường hợp này bằng `doFinally`:
+You can observe these cases using `doFinally`:
 
 ~~~java
 Flux<String> source = Flux.just("A", "B")
     .doFinally(signalType ->
-        log.info("Kết thúc subscription: {}", signalType)
+        log.info("Subscription ended: {}", signalType)
     );
 ~~~
 
-`doFinally` được gọi khi subscription kết thúc do hoàn tất, lỗi hoặc hủy. Tham số `SignalType` giúp phân biệt `ON_COMPLETE`, `ON_ERROR` và `CANCEL`. Đây là hook quan sát vòng đời; nó không thay đổi tín hiệu terminal đã gửi đến Subscriber.
+`doFinally` is invoked when the subscription ends due to completion, error, or cancellation. The `SignalType` parameter distinguishes `ON_COMPLETE`, `ON_ERROR`, and `CANCEL`. This is a lifecycle observation hook; it does not change the terminal signal sent to the Subscriber.
 
-Một số toán tử hữu ích khác:
+Several other useful operators:
 
-- `doOnComplete` quan sát hoàn tất bình thường.
-- `doOnError` quan sát lỗi.
-- `doOnCancel` quan sát yêu cầu hủy.
-- `onErrorResume` chuyển sang Publisher dự phòng khi có lỗi.
-- `retry` đăng ký lại Publisher nguồn theo chính sách thử lại.
-- `take(n)` giới hạn số phần tử downstream nhận và có thể hủy upstream khi đã đủ.
+- `doOnComplete` observes normal completion.
+- `doOnError` observes an error.
+- `doOnCancel` observes a cancellation request.
+- `onErrorResume` switches to a fallback Publisher on error.
+- `retry` re-subscribes to the source Publisher according to a retry policy.
+- `take(n)` limits the number of elements downstream receives and can cancel upstream once enough elements are received.
 
-Khi đọc log, cần phân biệt hook nào quan sát terminal ở upstream và hook nào quan sát terminal ở downstream. Một toán tử phục hồi lỗi có thể khiến upstream kết thúc bằng lỗi trong khi downstream hoàn tất bình thường sau khi nhận Publisher dự phòng.
+When reading logs, distinguish which hook observes upstream termination and which hook observes downstream termination. An error-recovery operator can cause upstream to terminate with an error while downstream completes normally after receiving the fallback Publisher.
 
-## 8. Kiểm thử hợp đồng kết thúc bằng StepVerifier
+## 8. Testing the termination contract with StepVerifier
 
-`StepVerifier` cho phép xác minh thứ tự phần tử và tín hiệu kết thúc mà không cần chạy một ứng dụng đầy đủ.
+`StepVerifier` lets you verify element ordering and terminal signals without running a full application.
 
-Kiểm thử hoàn tất bình thường:
+Testing normal completion:
 
 ~~~java
 @Test
-void luongHoanTatSauHaiPhanTu() {
+void streamCompletesAfterTwoElements() {
     StepVerifier.create(Flux.just("A", "B"))
         .expectNext("A")
         .expectNext("B")
@@ -255,15 +255,15 @@ void luongHoanTatSauHaiPhanTu() {
 }
 ~~~
 
-`verifyComplete()` yêu cầu Publisher phát `onComplete()` sau các phần tử đã khai báo. Nếu Publisher phát lỗi hoặc không kết thúc trong thời hạn kiểm thử, phép thử sẽ thất bại.
+`verifyComplete()` requires the Publisher to emit `onComplete()` after the declared elements. If the Publisher emits an error or does not terminate within the test timeout, the test fails.
 
-Kiểm thử kết thúc do lỗi:
+Testing error termination:
 
 ~~~java
 @Test
-void luongKetThucBangLoi() {
+void streamTerminatesWithError() {
     RuntimeException expected =
-        new IllegalStateException("Không đọc được nguồn");
+        new IllegalStateException("Cannot read source");
 
     StepVerifier.create(
             Flux.concat(Flux.just("A"), Flux.error(expected))
@@ -274,13 +274,13 @@ void luongKetThucBangLoi() {
 }
 ~~~
 
-Kiểm thử này xác nhận `A` được phát trước và subscription kết thúc bằng lỗi mong đợi. Không có bước `expectNext` nào sau `expectError`, vì không được có phần tử dữ liệu sau terminal.
+This test verifies that `A` is emitted first and the subscription ends with the expected error. There is no `expectNext` step after `expectError`, because no data element is allowed after a terminal signal.
 
-Kiểm thử hủy subscription:
+Testing subscription cancellation:
 
 ~~~java
 @Test
-void huySubscriptionDungViecNhanThemDuLieu() {
+void cancellingSubscriptionStopsReceivingMoreData() {
     StepVerifier.create(Flux.interval(Duration.ofMillis(100)))
         .expectNext(0L)
         .thenCancel()
@@ -288,26 +288,26 @@ void huySubscriptionDungViecNhanThemDuLieu() {
 }
 ~~~
 
-Trong trường hợp này, `thenCancel()` yêu cầu StepVerifier hủy subscription. Publisher không cần phát `onComplete()` để xác nhận thao tác hủy. Khi kiểm thử nguồn bất đồng bộ, có thể dùng virtual time để tránh chờ đồng hồ thực.
+In this case, `thenCancel()` tells StepVerifier to cancel the subscription. The Publisher does not need to emit `onComplete()` to confirm cancellation. When testing asynchronous sources, you can use virtual time to avoid waiting on real wall-clock time.
 
-Ngoài ra, nên kiểm tra các tình huống sau:
+In addition, you should test the following scenarios:
 
-- Publisher rỗng phát `onComplete()` mà không có `onNext`.
-- Publisher lỗi ngay từ đầu phát `onError()` mà không có `onNext`.
-- Publisher phát một số phần tử rồi lỗi thì không phát thêm phần tử sau lỗi.
-- `onErrorResume` tạo kết quả dự phòng downstream và kết thúc đúng theo Publisher dự phòng.
-- `retry` thực hiện subscription mới theo số lần thử được cấu hình.
-- Khi `take(n)` đủ số phần tử, upstream nhận cancellation và downstream hoàn tất.
+- An empty Publisher emits `onComplete()` without `onNext`.
+- A Publisher that fails immediately emits `onError()` without `onNext`.
+- A Publisher that emits some elements and then fails emits no further elements after the error.
+- `onErrorResume` produces fallback results downstream and terminates according to the fallback Publisher.
+- `retry` performs new subscriptions up to the configured retry count.
+- When `take(n)` receives enough elements, upstream receives cancellation and downstream completes.
 
-## 9. Cách chẩn đoán lỗi vi phạm terminal
+## 9. How to diagnose terminal contract violations
 
-Nếu log cho thấy một phần tử được phát sau `onComplete()` hoặc `onError()`, hãy kiểm tra Publisher tùy chỉnh, adapter callback và cách đồng bộ hóa giữa các thread. Một Publisher tự triển khai có thể phát terminal quá sớm, phát tín hiệu cạnh tranh hoặc tiếp tục gọi Subscriber sau khi subscription đã kết thúc.
+If logs show an element emitted after `onComplete()` or `onError()`, inspect custom Publishers, callback adapters, and synchronization across threads. A hand-written Publisher may emit a terminal signal prematurely, emit signals concurrently, or continue calling the Subscriber after the subscription has already ended.
 
-Nếu Subscriber nhận hai terminal signals trên cùng subscription, hãy tìm nhánh lỗi và nhánh hoàn tất đang cùng phát tín hiệu. Ví dụ, một callback có thể gọi `onError` trong khi một callback khác gọi `onComplete` mà không có cơ chế tuần tự hóa hoặc trạng thái kết thúc dùng chung.
+If a Subscriber receives two terminal signals on the same subscription, look for an error branch and a completion branch emitting simultaneously. For example, one callback might call `onError` while another calls `onComplete` without serialization or shared terminal state.
 
-Nếu log chỉ ghi nhận `cancel()` mà không có `onComplete()`, điều đó thường là hành vi bình thường. Hủy là yêu cầu ngừng nhận dữ liệu; nó không phải một terminal callback gửi đến Subscriber.
+If logs only record `cancel()` without `onComplete()`, that is usually normal behavior. Cancellation is a request to stop receiving data; it is not a terminal callback sent to the Subscriber.
 
-Một cách đọc log hữu ích là ghép các tín hiệu theo từng subscription:
+A useful way to read logs is to group signals per subscription:
 
 ~~~text
 onSubscribe
@@ -317,7 +317,6 @@ onNext(B)
 onComplete
 ~~~
 
-Nếu thấy `onNext(C)` sau `onComplete`, Publisher đã vi phạm hợp đồng. Nếu thấy `cancel` nhưng không có terminal callback, cần kiểm tra xem tầng nguồn có dừng công việc và giải phóng tài nguyên hay không, thay vì chờ một `onComplete` không bắt buộc.
+If you see `onNext(C)` after `onComplete`, the Publisher has violated the contract. If you see `cancel` without a terminal callback, verify whether the source layer actually stopped its work and released resources, rather than waiting for an optional `onComplete` that is not required.
 
-Trong ứng dụng Java, việc tuân thủ ranh giới terminal giúp các pipeline `Mono` và `Flux` có vòng đời rõ ràng, tránh phát dữ liệu muộn, quản lý tài nguyên đúng lúc và xử lý lỗi nhất quán. Đây là điều kiện nền tảng để xây dựng các luồng bất đồng bộ đáng tin cậy bằng Reactive Streams và Project Reactor.
-
+In Java applications, respecting terminal boundaries gives `Mono` and `Flux` pipelines a clear lifecycle, prevents late data emissions, ensures timely resource management, and provides consistent error handling. This is a foundational requirement for building reliable asynchronous streams with Reactive Streams and Project Reactor.

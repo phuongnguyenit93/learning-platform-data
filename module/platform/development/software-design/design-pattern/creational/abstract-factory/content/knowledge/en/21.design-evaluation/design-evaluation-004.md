@@ -1,46 +1,46 @@
-# Chứng minh đổi biến thể bằng cấu hình và kiểm thử mà không sửa logic nghiệp vụ
+# Proving Variant Switching via Configuration and Testing Without Modifying Business Logic
 
-> **Chương:** Đánh giá thiết kế  
-> **Học phần:** `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` — Học về Abstract Factory trong Design Pattern.  
-> **Mục tiêu:** Chứng minh bằng ví dụ chạy được và phép kiểm thử rằng ứng dụng có thể thay **họ sản phẩm** qua cấu hình, trong khi mã nghiệp vụ vẫn hoạt động theo cùng một quy tắc và không cần chỉnh sửa khi chuyển biến thể.
+> **Chapter:** Design Evaluation  
+> **Module:** `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` — Learning about Abstract Factory in Design Patterns.  
+> **Objective:** Prove through a runnable example and test checks that an application can swap **product families** via configuration, while business code continues operating under the same rules and needs no edits when switching variants.
 
-## 1. Đánh giá thiết kế cần bằng chứng gì?
+## 1. What Evidence Does Design Evaluation Require?
 
-Một lợi ích thường được nhắc tới của mẫu thiết kế **Abstract Factory** là: khi ứng dụng cần các họ đối tượng khác nhau, mã sử dụng có thể làm việc với các interface chung thay vì phụ thuộc vào từng lớp cụ thể. Tuy nhiên, chỉ nhìn vào sơ đồ lớp và nói “dễ mở rộng” chưa đủ để đánh giá giải pháp.
+A commonly cited benefit of the **Abstract Factory** design pattern is that when an application needs different families of objects, calling code can work against shared interfaces instead of depending on concrete classes. However, merely looking at a class diagram and saying "easy to extend" is not enough to evaluate a solution.
 
-Ta cần chứng minh ba điều có thể quan sát và kiểm thử:
+We need to prove three observable and testable facts:
 
-1. **Đổi cấu hình → đổi đúng họ đối tượng:** cấu hình Windows phải tạo `WindowsButton` và `WindowsCheckbox`; cấu hình macOS phải tạo `MacButton` và `MacCheckbox`.
-2. **Đổi cấu hình → hành vi khác biệt mong đợi:** giao diện được tạo và hiển thị theo biến thể đã chọn.
-3. **Đổi cấu hình → quy tắc nghiệp vụ không thay đổi:** cùng dữ liệu đầu vào phải cho cùng kết quả nghiệp vụ, bất kể giao diện đang dùng Windows hay macOS.
+1. **Change configuration → switch to the right object family:** Windows configuration must create `WindowsButton` and `WindowsCheckbox`; macOS configuration must create `MacButton` and `MacCheckbox`.
+2. **Change configuration → expected behavioral difference:** the UI is created and rendered according to the selected variant.
+3. **Change configuration → business rules remain unchanged:** identical input data must yield identical business results, regardless of whether the UI uses Windows or macOS.
 
-Ngoài ra, để khẳng định **không phải sửa logic nghiệp vụ**, cần kiểm tra sự phân chia phụ thuộc: việc đọc cấu hình và chọn concrete factory phải nằm ở **điểm lắp ghép ứng dụng** (*composition root*); lớp nghiệp vụ không biết tên nền tảng và không tự `new` concrete product.
+In addition, to claim **business logic does not need modification**, we must inspect dependency separation: reading configuration and selecting the concrete factory must live in the **application wiring point** (*composition root*); business classes do not know platform names and do not call `new` on concrete products themselves.
 
-Đây là tiêu chí đánh giá thiết kế, không phải lời khẳng định rằng mọi thay đổi biến thể luôn miễn phí. Một biến thể mới vẫn phải có concrete product và concrete factory phù hợp; mục tiêu là **giữ các thay đổi đó ra khỏi logic nghiệp vụ đang ổn định**.
+This is a design evaluation criterion, not a claim that every variant change is always free. A new variant still requires matching concrete products and a concrete factory; the goal is to **keep those changes out of stable business logic**.
 
-## 2. Tình huống: màn hình thanh toán Windows và macOS
+## 2. Scenario: Windows and macOS Checkout Screen
 
-Ứng dụng bán hàng có màn hình thanh toán gồm:
+A sales application has a checkout screen consisting of:
 
-- Nút **Thanh toán** (`Button`).
-- Ô chọn **Xuất hóa đơn** (`Checkbox`).
-- Quy tắc tính số tiền cần thanh toán (`CheckoutService`).
+- A **Thanh toán** (Pay) button (`Button`).
+- An **Xuất hóa đơn** (Issue invoice) checkbox (`Checkbox`).
+- A rule calculating the payable total (`CheckoutService`).
 
-Yêu cầu giao diện:
+UI requirements:
 
-| Cấu hình `ui.platform` | Button được tạo | Checkbox được tạo |
+| `ui.platform` Config | Button Created | Checkbox Created |
 | --- | --- | --- |
 | `WINDOWS` | `WindowsButton` | `WindowsCheckbox` |
 | `MACOS` | `MacButton` | `MacCheckbox` |
 
-Yêu cầu nghiệp vụ của ví dụ:
+Business requirements of the example:
 
-- `unitPrice` là đơn giá không âm.
-- `quantity` là số lượng nguyên dương.
-- Khi mua từ **3 sản phẩm trở lên**, giảm **10%** tổng tiền trước giảm (làm tròn phần giảm xuống đơn vị tiền nguyên).
-- Quy tắc này **không phụ thuộc** nền tảng giao diện.
+- `unitPrice` is a non-negative unit price.
+- `quantity` is a positive integer quantity.
+- When purchasing **3 or more items**, apply a **10%** discount on the subtotal before discount (rounding the discount amount down to whole currency units).
+- This rule **does not depend** on the UI platform.
 
-Với đơn giá **100.000** và số lượng **3**, kết quả phải là:
+With unit price **100,000** and quantity **3**, the result must be:
 
 ~~~text
 Tạm tính = 100.000 × 3 = 300.000
@@ -48,38 +48,38 @@ Giảm giá = 300.000 × 10% = 30.000
 Thành tiền = 270.000
 ~~~
 
-Hai lần chạy trên Windows và macOS phải cùng trả về `270000`. Chỉ có cách thể hiện Button và Checkbox được phép thay đổi theo cấu hình.
+Both Windows and macOS runs must return `270000`. Only how Button and Checkbox are presented may vary with configuration.
 
-> Các widget trong ví dụ bên dưới là lớp mô phỏng trả về chuỗi. Chúng minh họa cấu trúc Abstract Factory, **không phải widget native thật** và cũng không thực hiện giao dịch thanh toán.
+> The widgets in the example below are simulated classes returning strings. They illustrate the Abstract Factory structure, **not real native widgets**, and they do not execute real payment transactions.
 
-## 3. Tách ba vùng trách nhiệm để việc đổi cấu hình không lan vào nghiệp vụ
+## 3. Separating Three Responsibility Zones So Config Changes Do Not Leak into Business Logic
 
 ~~~mermaid
 flowchart TD
-    C["Cấu hình khởi động: ui.platform"] --> R["Composition root: parse + chọn factory"]
+    C["Startup configuration: ui.platform"] --> R["Composition root: parse + select factory"]
     R --> W["WindowsFactory"]
     R --> M["MacFactory"]
     W --> A["GUIFactory interface"]
     M --> A
-    A --> S["CheckoutScreen nhận GUIFactory"]
+    A --> S["CheckoutScreen receives GUIFactory"]
     S --> B["Button"]
     S --> X["Checkbox"]
-    S --> D["CheckoutService: tính tổng và giảm giá"]
-    D --> O["Kết quả nghiệp vụ"]
+    S --> D["CheckoutService: computes subtotal and discount"]
+    D --> O["Business result"]
 ~~~
 
-Sơ đồ diễn đạt các vai trò cần có:
+The diagram expresses the required roles:
 
-| Vùng mã | Biết gì? | Không nên phải biết gì? |
+| Code Zone | What It Knows | What It Should Not Have to Know |
 | --- | --- | --- |
-| **Composition root** | Giá trị `ui.platform`, cách chọn `WindowsFactory` hoặc `MacFactory` | Quy tắc tính tiền |
-| **GUIFactory và ConcreteFactory** | Cách tạo Button/Checkbox của từng họ | Giảm giá, đơn giá, số lượng |
-| **CheckoutScreen** | Cách gọi factory và dịch vụ qua hợp đồng | Quy tắc chọn factory theo chuỗi cấu hình |
-| **CheckoutService** | Cách tính tổng tiền và giảm giá | `Platform`, `WindowsButton`, `MacCheckbox` và tên concrete factory |
+| **Composition root** | `ui.platform` value, how to select `WindowsFactory` or `MacFactory` | Pricing calculation rules |
+| **GUIFactory and ConcreteFactory** | How to create Button/Checkbox of each family | Discounts, unit price, quantity |
+| **CheckoutScreen** | How to invoke factory and service via contracts | Rules for choosing a factory from a config string |
+| **CheckoutService** | How to compute subtotal and discount | `Platform`, `WindowsButton`, `MacCheckbox`, and concrete factory names |
 
-Trong mẫu Abstract Factory, màn hình cần một **bộ sản phẩm đồng nhất**. Nó nhận một `GUIFactory`, sau đó gọi `createButton()` và `createCheckbox()` trên **cùng factory đó**.
+In the Abstract Factory pattern, the screen needs a **consistent product set**. It receives one `GUIFactory`, then calls `createButton()` and `createCheckbox()` on **that same factory**.
 
-Quy tắc thiết kế được mô tả như sau:
+The design rule is described as follows:
 
 ~~~text
 factory = resolveFactory(readConfiguration())
@@ -91,35 +91,35 @@ family(button) == family(checkbox) == selectedPlatform
 businessResult(input, WINDOWS) == businessResult(input, MACOS)
 ~~~
 
-Biểu thức `family(...)` là cách diễn đạt yêu cầu cùng họ, không bắt buộc là phương thức Java cần xuất hiện trong product interface.
+The `family(...)` notation expresses the same-family requirement and is not required to be a Java method present in product interfaces.
 
-Điều kiện cuối cùng về kết quả nghiệp vụ **chỉ đúng khi sự khác biệt giữa các biến thể không được yêu cầu làm thay đổi nghiệp vụ**. Trong bài toán này, Windows và macOS là các họ widget hiển thị, nên quy tắc giảm giá phải nhất quán.
+The final condition on business results **holds only when differences between variants are not required to alter business rules**. In this problem, Windows and macOS are display widget families, so the discount rule must stay consistent.
 
-## 4. Dùng cấu hình JVM để chọn biến thể
+## 4. Using JVM Configuration to Select the Variant
 
-Thay vì viết điều kiện tạo factory bên trong màn hình, ứng dụng đọc tham số cấu hình **`ui.platform`** từ lúc khởi động.
+Instead of writing factory-creation conditionals inside the screen, the application reads the **`ui.platform`** configuration parameter at startup.
 
-Ví dụ hai lệnh chạy ứng dụng với hai cấu hình khác nhau:
+Example of two commands running the application with two different configurations:
 
 ~~~bash
 java -Dui.platform=WINDOWS VariantConfigEvaluationDemo
 java -Dui.platform=MACOS VariantConfigEvaluationDemo
 ~~~
 
-`-Dui.platform=...` là **JVM system property**. Đây là một dạng cấu hình bên ngoài mã nguồn: cùng một bản biên dịch Java có thể nhận giá trị khác nhau ở từng lần khởi chạy.
+`-Dui.platform=...` is a **JVM system property**. This is a form of configuration external to the source code: the exact same compiled Java build can receive different values on each launch.
 
-Ưu điểm của cách này trong bài học:
+Advantages of this approach in the lesson:
 
-- Không phải sửa hoặc biên dịch lại `CheckoutService` để chuyển từ Windows sang macOS.
-- Không cần file cấu hình riêng cho ví dụ nhỏ.
-- Có thể xác minh bằng cách chạy lại chương trình với giá trị khác.
-- Dễ thử cấu hình không hợp lệ, ví dụ `-Dui.platform=LINUX` khi chưa có hỗ trợ Linux.
+- No need to edit or recompile `CheckoutService` to switch from Windows to macOS.
+- No separate config file required for a small example.
+- Verifiable simply by re-running the program with a different value.
+- Easy to test invalid configurations, such as `-Dui.platform=LINUX` when Linux support does not exist yet.
 
-Ứng dụng thực tế cũng có thể đọc từ file `.properties`, biến môi trường hoặc trình quản lý cấu hình. Bất kể nguồn nào, **hãy chuyển giá trị cấu hình thành một enum hoặc định danh hợp lệ ở ranh giới ứng dụng**, sau đó chọn factory một lần cho phạm vi cần dùng.
+Real applications can also read from `.properties` files, environment variables, or a configuration manager. Regardless of source, **convert the config value into a valid enum or identifier at the application boundary**, then select the factory once for the scope in which it is used.
 
-### Tránh fallback sai khi gặp biến thể lạ
+### Avoiding Wrong Fallbacks on Unknown Variants
 
-Không nên viết:
+Do not write:
 
 ~~~java
 GUIFactory factory = "WINDOWS".equals(rawPlatform)
@@ -127,16 +127,16 @@ GUIFactory factory = "WINDOWS".equals(rawPlatform)
         : new MacFactory();
 ~~~
 
-Đoạn mã này biến mọi giá trị khác `"WINDOWS"`, kể cả `"LINUX"` hay lỗi chính tả, thành macOS một cách âm thầm.
+This snippet silently turns every value other than `"WINDOWS"`, including `"LINUX"` or typos, into macOS.
 
-Giải pháp nên phân biệt:
+The solution should distinguish:
 
-- **Cấu hình không cung cấp**: có thể dùng mặc định đã được công bố, chẳng hạn Windows.
-- **Cấu hình cung cấp nhưng không hợp lệ hoặc chưa hỗ trợ**: báo lỗi rõ ràng, tránh tạo giao diện sai kỳ vọng.
+- **Configuration not provided**: may use a documented default, such as Windows.
+- **Configuration provided but invalid or unsupported**: report a clear error, avoiding creating an unexpected UI.
 
-## 5. Ví dụ Java hoàn chỉnh: đổi cấu hình, giữ nguyên mã nghiệp vụ
+## 5. Complete Java Example: Switching Configuration, Keeping Business Code Untouched
 
-Lưu toàn bộ đoạn mã sau thành `VariantConfigEvaluationDemo.java`. Ví dụ dùng Java tiêu chuẩn, không yêu cầu thư viện bên ngoài. Nó còn chứa một chế độ `--test` để tự kiểm tra các bằng chứng cần thiết.
+Save the entire code below as `VariantConfigEvaluationDemo.java`. The example uses standard Java and requires no external libraries. It also includes a `--test` mode to self-verify the required evidence.
 
 ~~~java
 import java.util.Locale;
@@ -144,12 +144,12 @@ import java.util.Objects;
 
 public class VariantConfigEvaluationDemo {
 
-    // 1. Các biến thể được ứng dụng hỗ trợ.
+    // 1. Variants supported by the application.
     enum Platform {
         WINDOWS, MACOS
     }
 
-    // 2. AbstractProduct: hợp đồng UI chung.
+    // 2. AbstractProduct: shared UI contract.
     interface Button {
         String render();
     }
@@ -158,7 +158,7 @@ public class VariantConfigEvaluationDemo {
         String render();
     }
 
-    // 3. Các ConcreteProduct thuộc họ Windows.
+    // 3. ConcreteProducts belonging to the Windows family.
     static final class WindowsButton implements Button {
         private final String label;
 
@@ -185,7 +185,7 @@ public class VariantConfigEvaluationDemo {
         }
     }
 
-    // 4. Các ConcreteProduct thuộc họ macOS.
+    // 4. ConcreteProducts belonging to the macOS family.
     static final class MacButton implements Button {
         private final String label;
 
@@ -212,13 +212,13 @@ public class VariantConfigEvaluationDemo {
         }
     }
 
-    // 5. AbstractFactory: tạo trọn họ widget.
+    // 5. AbstractFactory: creates a complete widget family.
     interface GUIFactory {
         Button createButton(String label);
         Checkbox createCheckbox(String label);
     }
 
-    // 6. ConcreteFactory: đúng sản phẩm của từng họ.
+    // 6. ConcreteFactory: right products of each family.
     static final class WindowsFactory implements GUIFactory {
         @Override
         public Button createButton(String label) {
@@ -243,7 +243,7 @@ public class VariantConfigEvaluationDemo {
         }
     }
 
-    // 7. Business logic: độc lập hoàn toàn với nền tảng UI.
+    // 7. Business logic: completely independent of the UI platform.
     static final class CheckoutService {
         int calculateTotal(int unitPrice, int quantity) {
             if (unitPrice < 0 || quantity <= 0) {
@@ -254,12 +254,12 @@ public class VariantConfigEvaluationDemo {
             long subtotal = (long) unitPrice * quantity;
             long discount = quantity >= 3 ? subtotal / 10 : 0;
 
-            // Không âm do đã kiểm tra input; phát hiện tràn int rõ ràng.
+            // Non-negative due to input check; detects int overflow explicitly.
             return Math.toIntExact(subtotal - discount);
         }
     }
 
-    // 8. Client: biết các interface, không chọn nền tảng.
+    // 8. Client: knows interfaces, does not choose the platform.
     static final class CheckoutScreen {
         private final Button payButton;
         private final Checkbox invoiceCheckbox;
@@ -269,7 +269,7 @@ public class VariantConfigEvaluationDemo {
             Objects.requireNonNull(factory);
             this.service = Objects.requireNonNull(service);
 
-            // Cả hai product đến từ cùng một factory.
+            // Both products come from the same factory.
             this.payButton = factory.createButton("Thanh toán");
             this.invoiceCheckbox = factory.createCheckbox("Xuất hóa đơn");
         }
@@ -283,7 +283,7 @@ public class VariantConfigEvaluationDemo {
         }
     }
 
-    // 9. Composition root: chỉ ở đây mới đọc và chọn biến thể.
+    // 9. Composition root: only here is config read and the variant selected.
     static Platform parsePlatform(String raw) {
         Objects.requireNonNull(raw, "ui.platform");
 
@@ -310,7 +310,7 @@ public class VariantConfigEvaluationDemo {
         }
     }
 
-    // 10. Phép kiểm tra không cần JUnit hay thư viện ngoài.
+    // 10. Checks without needing JUnit or external libraries.
     private static int passed;
 
     static void check(boolean condition, String message) {
@@ -324,7 +324,7 @@ public class VariantConfigEvaluationDemo {
         GUIFactory windowsFactory = resolveFactory(Platform.WINDOWS);
         GUIFactory macFactory = resolveFactory(Platform.MACOS);
 
-        // Bằng chứng A: factory tạo đúng họ sản phẩm.
+        // Evidence A: factory creates the right product family.
         check(windowsFactory.createButton("test")
                 instanceof WindowsButton, "Wrong Windows Button");
         check(windowsFactory.createCheckbox("test")
@@ -341,7 +341,7 @@ public class VariantConfigEvaluationDemo {
         CheckoutScreen mac = new CheckoutScreen(
                 macFactory, sameBusinessService);
 
-        // Bằng chứng B: kết quả UI khác theo biến thể.
+        // Evidence B: UI output differs by variant.
         check(windows.render().contains("Windows Button:"),
                 "Windows UI is missing its Button");
         check(windows.render().contains("Windows Checkbox:"),
@@ -353,7 +353,7 @@ public class VariantConfigEvaluationDemo {
         check(!windows.render().equals(mac.render()),
                 "UI should be different between the families");
 
-        // Bằng chứng C: cùng dữ liệu, cùng quy tắc nghiệp vụ.
+        // Evidence C: same data, same business rule.
         int windowsTotal = windows.checkout(100_000, 3);
         int macTotal = mac.checkout(100_000, 3);
 
@@ -364,13 +364,13 @@ public class VariantConfigEvaluationDemo {
         check(windowsTotal == macTotal,
                 "Business behavior changed with UI platform");
 
-        // Trường hợp chưa đạt ngưỡng giảm giá.
+        // Case below the discount threshold.
         check(windows.checkout(100_000, 2) == 200_000,
                 "Wrong Windows non-discount total");
         check(mac.checkout(100_000, 2) == 200_000,
                 "Wrong macOS non-discount total");
 
-        // Bằng chứng D: cấu hình được chuyển đổi đúng.
+        // Evidence D: configuration is parsed correctly.
         check(parsePlatform(" windows ") == Platform.WINDOWS,
                 "Cannot parse Windows platform");
         check(parsePlatform("macos") == Platform.MACOS,
@@ -402,7 +402,7 @@ public class VariantConfigEvaluationDemo {
             return;
         }
 
-        // Giá trị mặc định chỉ dùng khi chưa cung cấp property.
+        // Default value applies only when the property is not provided.
         String raw = System.getProperty("ui.platform", "WINDOWS");
         Platform platform = parsePlatform(raw);
 
@@ -417,31 +417,31 @@ public class VariantConfigEvaluationDemo {
 }
 ~~~
 
-### Điểm cần quan sát trong mã nguồn
+### Points to Observe in the Source Code
 
-**`CheckoutService` không chứa một tham chiếu nào đến `Platform`, `GUIFactory`, `WindowsButton` hay `MacButton`.** Đầu vào của nó là `unitPrice` và `quantity`; đầu ra là tổng tiền được tính theo một quy tắc cố định.
+**`CheckoutService` contains not a single reference to `Platform`, `GUIFactory`, `WindowsButton`, or `MacButton`.** Its inputs are `unitPrice` and `quantity`; its output is the total computed under a fixed rule.
 
-**`CheckoutScreen` không có `switch(platform)` và không gọi `new WindowsButton(...)`.** Nó tạo sản phẩm thông qua `GUIFactory` đã được truyền vào constructor.
+**`CheckoutScreen` has no `switch(platform)` and does not call `new WindowsButton(...)`.** It creates products through the `GUIFactory` passed into its constructor.
 
-**Chỉ `parsePlatform(...)`, `resolveFactory(...)` và `main(...)` biết cách cấu hình được chuyển thành một concrete factory.** Các lớp sản phẩm vẫn được tạo theo đúng họ do factory đảm nhiệm.
+**Only `parsePlatform(...)`, `resolveFactory(...)`, and `main(...)` know how configuration is converted into a concrete factory.** Product classes are still created in the right family under the factory's responsibility.
 
-Điều này giúp thay đổi biến thể theo cấu hình mà không phải chạm vào lớp nghiệp vụ. Các phép kiểm thử ngay trong tệp là **mã kiểm tra minh họa**, được gọi riêng bằng `--test`; ứng dụng chạy thông thường không phải kiểm tra kiểu cụ thể bằng `instanceof`.
+This allows switching variants via configuration without touching business classes. The checks right inside the file are **illustrative verification code**, invoked separately with `--test`; normal application execution does not need to check concrete types with `instanceof`.
 
-## 6. Thực hiện phép chứng minh bằng ba lần chạy
+## 6. Performing the Proof in Three Runs
 
-Lưu tệp ở dạng UTF-8 và biên dịch một lần bằng JDK:
+Save the file in UTF-8 and compile once with the JDK:
 
 ~~~bash
 javac -encoding UTF-8 VariantConfigEvaluationDemo.java
 ~~~
 
-### Lần 1 — Cấu hình Windows
+### Run 1 — Windows Configuration
 
 ~~~bash
 java -Dui.platform=WINDOWS VariantConfigEvaluationDemo
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 selected=WINDOWS
@@ -450,13 +450,13 @@ Windows Checkbox: Xuất hóa đơn
 total=270000
 ~~~
 
-### Lần 2 — Cấu hình macOS
+### Run 2 — macOS Configuration
 
 ~~~bash
 java -Dui.platform=MACOS VariantConfigEvaluationDemo
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 selected=MACOS
@@ -465,78 +465,78 @@ macOS Checkbox: Xuất hóa đơn
 total=270000
 ~~~
 
-Hai lệnh chạy dùng **cùng một tệp `.class`** được biên dịch từ cùng mã nguồn; chỉ khác giá trị JVM property.
+Both commands run **the exact same `.class` files** compiled from the same source code; only the JVM property value differs.
 
-| Giá trị kiểm chứng | Lần Windows | Lần macOS | Nhận xét |
+| Verified Value | Windows Run | macOS Run | Observation |
 | --- | --- | --- | --- |
-| Cấu hình đã chọn | `WINDOWS` | `MACOS` | Khác nhau |
-| Chuỗi render Button | Windows | macOS | Thay theo biến thể |
-| Chuỗi render Checkbox | Windows | macOS | Thay theo biến thể |
-| `unitPrice` | `100000` | `100000` | Giữ nguyên |
-| `quantity` | `3` | `3` | Giữ nguyên |
-| `total` | `270000` | `270000` | **Bất biến theo nền tảng** |
-| Mã `CheckoutService` | Một implementation | Chính implementation đó | **Không cần chỉnh sửa** |
+| Selected config | `WINDOWS` | `MACOS` | Different |
+| Button render string | Windows | macOS | Changes with variant |
+| Checkbox render string | Windows | macOS | Changes with variant |
+| `unitPrice` | `100000` | `100000` | Unchanged |
+| `quantity` | `3` | `3` | Unchanged |
+| `total` | `270000` | `270000` | **Platform-invariant** |
+| `CheckoutService` code | One implementation | Same implementation | **No modification needed** |
 
-Ở đây “không sửa logic nghiệp vụ” được chứng minh ở hai góc độ: **cùng artifact biên dịch** được chạy với hai cấu hình khác nhau và **cùng quy tắc nghiệp vụ** trả về cùng kết quả.
+Here "without modifying business logic" is proven from two angles: **the same compiled artifact** runs under two configurations, and **the same business rule** returns the same result.
 
-Chỉ so sánh một cặp kết quả chưa chứng minh được mọi trường hợp; vì vậy còn cần các bài kiểm thử ở mục tiếp theo.
+Comparing just one pair of outputs does not prove every case; therefore, the tests in the next section are also needed.
 
-### Lần 3 — Chạy các kiểm thử
+### Run 3 — Running the Tests
 
 ~~~bash
 java VariantConfigEvaluationDemo --test
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 PASS: 18 checks
 ~~~
 
-Các phép kiểm tra sử dụng `AssertionError` để dừng khi điều kiện sai; nếu không có ngoại lệ và in ra thông báo PASS, bộ điều kiện trong `selfTest()` đã đạt. Đây là bộ kiểm thử tự chứa để minh họa; trong dự án thật, nên chuyển chúng thành các test tự động của hệ thống kiểm thử đang dùng.
+The checks use `AssertionError` to halt when a condition fails; if no exception occurs and the PASS message prints, the conditions in `selfTest()` have passed. This is a self-contained test suite for demonstration; in real projects, move them into automated tests using your testing framework.
 
-> Nếu chạy thử với `-Dui.platform=LINUX`, `parsePlatform(...)` sẽ từ chối vì ứng dụng chưa công bố biến thể Linux. Chạy với cấu hình không hợp lệ không được âm thầm đổi sang macOS.
+> If you test with `-Dui.platform=LINUX`, `parsePlatform(...)` will reject it because the application has not declared a Linux variant. Running with an invalid config must not silently switch to macOS.
 
-## 7. Ma trận kiểm thử: tách đúng các dạng bằng chứng
+## 7. Test Matrix: Separating the Right Types of Evidence
 
-Một bộ kiểm thử tốt phải xem xét nhiều hơn việc “chạy không lỗi”. Có thể chia theo các mục tiêu độc lập:
+A good test suite must examine more than "runs without crashing." It can be split by independent goals:
 
-| Mục tiêu | Cách kiểm chứng | Lỗi được phát hiện |
+| Goal | How to Verify | Defects Caught |
 | --- | --- | --- |
-| **Phân giải cấu hình** | `" windows "` → `WINDOWS`, `"macos"` → `MACOS` | Lỗi chuẩn hóa/chuyển đổi tên |
-| **Từ chối cấu hình lạ** | `"LINUX"` khi chưa hỗ trợ → exception | Fallback âm thầm sang họ sai |
-| **Nhất quán theo họ** | `WindowsFactory` trả đúng WindowsButton và WindowsCheckbox | Factory tạo trộn họ |
-| **Biến thể thực sự khác** | Kết quả render của hai màn hình khác nhau | Factory tạo sai biến thể hoặc vô tình dùng chung implementation |
-| **Nghiệp vụ bất biến** | `calculateTotal(100000, 3)` → `270000` cho cả hai màn hình | Logic bị phụ thuộc nền tảng |
-| **Nhánh không giảm giá** | `calculateTotal(100000, 2)` → `200000` cho cả hai | Sai nhánh điều kiện nghiệp vụ |
-| **Dữ liệu không hợp lệ** | `quantity=0` phải bị từ chối | Thiếu kiểm tra quy tắc nghiệp vụ |
-| **Ranh giới phụ thuộc** | Review mã: `CheckoutService` không import/nhận `Platform` hoặc concrete GUI | Coupling không mong muốn |
+| **Config resolution** | `" windows "` → `WINDOWS`, `"macos"` → `MACOS` | Normalization/name-conversion bugs |
+| **Rejecting unknown config** | `"LINUX"` when unsupported → exception | Silent fallback to the wrong family |
+| **Within-family consistency** | `WindowsFactory` returns WindowsButton and WindowsCheckbox | Factory mixing families |
+| **Variants genuinely differ** | Render outputs of the two screens differ | Factory creating wrong variant or accidentally sharing one implementation |
+| **Business invariance** | `calculateTotal(100000, 3)` → `270000` for both screens | Logic coupled to platform |
+| **Non-discount branch** | `calculateTotal(100000, 2)` → `200000` for both | Wrong business conditional branch |
+| **Invalid data** | `quantity=0` must be rejected | Missing business validation |
+| **Dependency boundary** | Code review: `CheckoutService` does not import/receive `Platform` or concrete GUI | Unwanted coupling |
 
-Những mục tiêu trên giải đáp các câu hỏi khác nhau:
+These goals answer different questions:
 
-- Test factory đúng họ nói rằng việc **tạo đối tượng** nhất quán.
-- Test render nói rằng **thay biến thể có hiệu lực**.
-- Test tổng tiền nói rằng **kết quả nghiệp vụ không đổi** với cùng dữ liệu.
-- Review phụ thuộc giúp chứng minh rằng **logic nghiệp vụ không cần sửa** vì ranh giới kiến trúc đã đúng.
+- Testing the factory for the right family states that **object creation** is consistent.
+- Testing rendering states that **variant switching takes effect**.
+- Testing totals states that **business results do not change** for the same data.
+- Reviewing dependencies helps prove that **business logic needs no edits** because architectural boundaries are sound.
 
-Việc xuất hiện một test đúng kết quả chưa thể tự chứng minh cả kiến trúc không phụ thuộc vào nền tảng. Ngược lại, nhìn thấy interface sạch cũng chưa bảo đảm một concrete factory không vô tình trả sai sản phẩm. **Cần kết hợp kiểm thử hành vi với kiểm tra phụ thuộc.**
+Seeing one test pass with the right result does not by itself prove the entire architecture is platform-independent. Conversely, seeing clean interfaces does not guarantee a concrete factory cannot accidentally return the wrong product. **Behavioral testing must be combined with dependency inspection.**
 
-### Cách nâng cấp thành kiểm thử tự động ở dự án
+### How to Upgrade This to Automated Project Tests
 
-Nếu dự án sử dụng JUnit, có thể kiểm thử theo bảng tham số gồm `WINDOWS` và `MACOS`, rồi khẳng định kết quả nghiệp vụ bằng nhau trên cùng bộ dữ liệu. Với kiểm thử tạo họ, đặt test ở package có quyền truy cập concrete product để xác nhận wiring. Với kiểm thử cấu trúc, có thể dùng quy tắc phân tích dependency hoặc quy ước review để bảo đảm package nghiệp vụ không phụ thuộc vào package GUI cụ thể.
+If the project uses JUnit, you can write parameterized tests over `WINDOWS` and `MACOS` and assert equal business results on the same dataset. For family creation tests, place tests in a package with access to concrete products to verify wiring. For structural tests, use dependency-analysis rules or review conventions to ensure business packages do not depend on concrete GUI packages.
 
-Bài này dùng `selfTest()` không có thư viện bên ngoài nhằm bảo đảm người học có thể tự tái tạo kết quả trước khi tích hợp vào hạ tầng test.
+This lesson uses `selfTest()` without external libraries so learners can reproduce the results themselves before integrating into test infrastructure.
 
-## 8. Kiểm tra thay đổi mã nguồn khi chuyển biến thể
+## 8. Checking Source Code Changes When Switching Variants
 
-Với ứng dụng đã được thiết kế như ví dụ, việc chuyển từ Windows sang macOS **trong một lần chạy mới** chỉ là thay tham số:
+With an application designed like the example, switching from Windows to macOS **in a new launch** is merely changing a parameter:
 
 ~~~text
-Trước: java -Dui.platform=WINDOWS VariantConfigEvaluationDemo
-Sau:   java -Dui.platform=MACOS VariantConfigEvaluationDemo
+Before: java -Dui.platform=WINDOWS VariantConfigEvaluationDemo
+After:  java -Dui.platform=MACOS VariantConfigEvaluationDemo
 ~~~
 
-Không có thay đổi nào ở các lớp:
+There are no changes in any of these classes:
 
 ~~~text
 CheckoutService
@@ -548,41 +548,41 @@ WindowsFactory
 MacFactory
 ~~~
 
-Khi đánh giá một mã nguồn thực tế, có thể xác nhận điều này bằng kiểm tra thay đổi trong hệ thống quản lý phiên bản. Ví dụ, nếu cấu hình được lưu trong file và hai lần triển khai chỉ khác giá trị `ui.platform`, so sánh commit hoặc cấu hình phát hành phải cho thấy **không có diff trong mã nghiệp vụ**.
+When evaluating a real codebase, this can be verified by inspecting changes in version control. For example, if configuration is stored in a file and two deployments differ only in `ui.platform`, comparing commits or release configs should show **zero diff in business code**.
 
-Tuy nhiên, hai trường hợp cần tách rõ:
+However, two cases must be kept distinct:
 
-**Chuyển giữa hai biến thể đã hỗ trợ.** Thường chỉ cần đổi cấu hình và khởi tạo lại các thành phần theo factory được chọn. Đây là trường hợp đang được chứng minh.
+**Switching between two already-supported variants.** Usually only requires changing configuration and reinitializing components from the chosen factory. This is the case being proven.
 
-**Bổ sung một biến thể hoàn toàn mới.** Vẫn cần viết các concrete product tương ứng, một concrete factory và đăng ký nó tại composition root. Lợi ích nằm ở việc `CheckoutService` và `CheckoutScreen` **không phải thêm nhánh chọn nền tảng**. Trong ví dụ hiện tại, `Platform` và `resolveFactory` sẽ phải mở rộng nếu thêm Linux.
+**Adding a completely new variant.** Still requires writing matching concrete products, a concrete factory, and registering it at the composition root. The benefit is that `CheckoutService` and `CheckoutScreen` **do not need to add platform-selection branches**. In the current example, `Platform` and `resolveFactory` will need to be extended if Linux is added.
 
-Một test hồi quy nên xác nhận quy tắc nghiệp vụ cho **mọi biến thể đang hỗ trợ**, đặc biệt sau khi có thêm factory mới.
+A regression test should verify business rules for **every supported variant**, especially after adding a new factory.
 
-## 9. Đánh giá tác động của cách lựa chọn factory đến kiến trúc
+## 9. Evaluating the Architectural Impact of How the Factory Is Selected
 
-### Cách làm không phù hợp: nghiệp vụ tự đọc cấu hình
+### Unsuitable Approach: Business Logic Reads Configuration Directly
 
 ~~~java
-// Minh họa chống mẫu: trộn quyết định biến thể vào nghiệp vụ.
+// Anti-pattern illustration: mixing variant decision into business logic.
 final class CheckoutServiceWithPlatform {
     int calculateTotal(int unitPrice, int quantity) {
         String platform = System.getProperty("ui.platform");
 
         if ("WINDOWS".equals(platform)) {
-            // Một nhánh xử lý riêng cho Windows...
+            // A Windows-specific branch...
         } else {
-            // Một nhánh xử lý riêng cho macOS...
+            // A macOS-specific branch...
         }
 
-        // Quy tắc tổng tiền giờ phụ thuộc vào cấu hình giao diện.
+        // The total rule now depends on UI configuration.
         return unitPrice * quantity;
     }
 }
 ~~~
 
-Đây không phải một implementation hoàn chỉnh của quy tắc giảm giá ở mục 2. Đoạn mã chỉ minh họa **lỗi thiết kế**: lớp tính tiền đã trực tiếp biết đến nền tảng giao diện. Nó vừa làm thay đổi trách nhiệm, vừa tạo nguy cơ hai nhánh nghiệp vụ hành xử khác nhau.
+This is not a complete implementation of the discount rule in Section 2. The snippet merely illustrates a **design flaw**: the pricing class now directly knows the UI platform. It both alters responsibilities and creates the risk of the two business branches behaving differently.
 
-### Cách làm phù hợp: lắp ghép ở ranh giới
+### Suitable Approach: Wiring at the Boundary
 
 ~~~java
 Platform chosen = parsePlatform(
@@ -592,74 +592,73 @@ CheckoutService service = new CheckoutService();
 CheckoutScreen screen = new CheckoutScreen(factory, service);
 ~~~
 
-Ở đây, việc chọn nền tảng xảy ra tại một chỗ. Sau đó:
+Here, platform selection happens in one place. Afterward:
 
-- `CheckoutScreen` sử dụng factory thông qua interface chung.
-- `CheckoutService` thực hiện nghiệp vụ thông qua dữ liệu nghiệp vụ.
-- `WindowsFactory` và `MacFactory` quyết định lớp cụ thể của các sản phẩm GUI.
+- `CheckoutScreen` uses the factory via a shared interface.
+- `CheckoutService` executes business logic using business data.
+- `WindowsFactory` and `MacFactory` decide concrete classes of the GUI products.
 
-Hướng phụ thuộc này giúp việc kiểm thử đơn giản hơn: có thể truyền một factory giả khi muốn kiểm thử màn hình, và kiểm thử `CheckoutService` trực tiếp mà không cần khởi động GUI hoặc giả lập hệ điều hành.
+This dependency direction simplifies testing: a fake factory can be passed when testing the screen, and `CheckoutService` can be tested directly without launching a GUI or simulating an OS.
 
-## 10. Các trường hợp dễ hiểu sai khi đọc kết quả
+## 10. Common Misunderstandings When Reading Results
 
-### 10.1. Kết quả tổng tiền bằng nhau không tự chứng minh không có coupling
+### 10.1. Equal Totals Alone Do Not Prove Absence of Coupling
 
-Một implementation có thể chứa `if (platform == WINDOWS)` và `else` nhưng cả hai nhánh tạm thời vẫn trả cùng giá trị. Vì vậy, kết quả số học bằng nhau **chỉ chứng minh hành vi trên dữ liệu đã kiểm thử**; muốn chứng minh ranh giới thiết kế cần kiểm tra mã và hướng phụ thuộc.
+An implementation might contain `if (platform == WINDOWS)` and `else` while both branches temporarily still return the same value. Thus, matching numerical outputs **only prove behavior on tested data**; proving design boundaries requires inspecting code and dependency directions.
 
-### 10.2. Không được “chuyển họ” giữa chừng mà không tạo lại màn hình
+### 10.2. Do Not "Switch Families" Mid-Run Without Recreating the Screen
 
-Trong ví dụ, factory được chọn khi `main()` chạy và mỗi `CheckoutScreen` giữ các sản phẩm đã tạo. Đổi JVM property sau khi màn hình đang tồn tại **không tự biến `WindowsButton` thành `MacButton`**.
+In the example, the factory is selected when `main()` runs and each `CheckoutScreen` holds the products it created. Changing the JVM property after a screen already exists **does not automatically turn a `WindowsButton` into a `MacButton`**.
 
-Nếu ứng dụng yêu cầu đổi theme trong lúc chạy, cần quy định cách tạo lại màn hình, đổi toàn bộ nhóm sản phẩm hoặc dùng cơ chế theme động riêng. Không nên tạo Button mới theo macOS trong khi Checkbox cũ vẫn thuộc Windows.
+If an application requires switching themes at runtime, you must specify how to recreate the screen, replace the entire product group, or use a dedicated dynamic theme mechanism. Do not create a new macOS Button while keeping an old Windows Checkbox.
 
-### 10.3. Đúng loại sản phẩm chưa chắc đã đúng họ
+### 10.3. Right Product Type Does Not Guarantee Right Family
 
-Một factory có thể trả `WindowsButton` và `MacCheckbox` mà vẫn biên dịch vì các phương thức trả về `Button` và `Checkbox`. Vì vậy, kiểm thử tính **cùng họ** là phần cần thiết của việc chứng minh đổi biến thể đúng.
+A factory could return `WindowsButton` and `MacCheckbox` and still compile because the methods return `Button` and `Checkbox`. Therefore, testing **same-family** consistency is a necessary part of proving correct variant switching.
 
-### 10.4. Abstract Factory không bảo đảm nghiệp vụ bất biến một cách tự động
+### 10.4. Abstract Factory Does Not Automatically Guarantee Business Invariance
 
-Nếu sản phẩm nghiệp vụ có ý định hỗ trợ quy tắc giảm giá khác nhau theo quốc gia, mức thành viên hoặc hợp đồng, cùng dữ liệu đầu vào chưa chắc phải có cùng kết quả trên các biến thể ấy. Khi đó, test phải kiểm chứng các quy tắc đã được định nghĩa cho từng biến thể.
+If a business product intentionally supports different discount rules by country, membership tier, or contract, identical input data may not yield identical results across those variants. In that case, tests must verify the rules defined for each variant.
 
-Trong bài học này, biến thể là **Windows/macOS của giao diện**, nên tính tiền không thay đổi là yêu cầu hợp lý và có thể kiểm chứng.
+In this lesson, the variant is **Windows/macOS for the UI**, so invariant pricing calculation is a reasonable and testable requirement.
 
-### 10.5. Không nên dùng enum của nền tảng xuyên suốt tầng nghiệp vụ
+### 10.5. Do Not Pass a Platform Enum Throughout the Business Layer
 
-Dù enum an toàn hơn chuỗi tự do, truyền `Platform` vào mọi lớp không tự tạo ra tính độc lập. Thiết kế chỉ thật sự có lợi khi lớp sử dụng nhận được **đúng hợp đồng nó cần**, chẳng hạn `GUIFactory` hoặc các `Button` và `Checkbox` đã tạo, còn `CheckoutService` nhận dữ liệu đơn hàng.
+Even though an enum is safer than raw strings, passing `Platform` into every class does not automatically create independence. A design only truly benefits when consuming classes receive **the exact contract they need**, such as `GUIFactory` or created `Button` and `Checkbox` instances, while `CheckoutService` receives order data.
 
-### 10.6. Không cần Abstract Factory cho mọi thay đổi giao diện
+### 10.6. Abstract Factory Is Not Needed for Every UI Change
 
-Nếu Windows và macOS chỉ khác màu sắc và font nhưng có thể dùng một implementation widget chung với stylesheet, đổi theme có thể đơn giản hơn. Abstract Factory hữu ích khi cần tạo **nhiều sản phẩm thuộc những họ implementation tương thích**, đặc biệt khi hành vi hoặc cách tích hợp của từng sản phẩm thực sự khác nhau.
+If Windows and macOS only differ in colors and fonts and can share one widget implementation with stylesheets, theme switching can be simpler. Abstract Factory is useful when you need to create **multiple products belonging to compatible implementation families**, especially when behavior or integration of each product genuinely differs.
 
-## 11. Bài tập đánh giá thiết kế
+## 11. Design Evaluation Exercises
 
-**Bài 1 — Thêm Linux.** Mở rộng enum, viết `LinuxButton`, `LinuxCheckbox`, `LinuxFactory` và bổ sung một nhánh vào `resolveFactory`. Hãy dự đoán kết quả `checkout(100_000, 3)`, viết phép kiểm thử mới xác nhận giao diện Linux và chỉ ra những lớp **không phải sửa**.
+**Exercise 1 — Add Linux.** Extend the enum, write `LinuxButton`, `LinuxCheckbox`, `LinuxFactory`, and add a branch to `resolveFactory`. Predict the result of `checkout(100_000, 3)`, write a new test confirming the Linux UI, and point out which classes **do not need to be modified**.
 
-**Bài 2 — Kiểm tra lỗi trộn họ.** Cố ý cho `MacFactory.createCheckbox()` trả về `WindowsCheckbox`. Chạy `--test` và giải thích tại sao test factory cần kiểm tra kiểu concrete ngay cả khi mã client chỉ dùng interface.
+**Exercise 2 — Test family-mixing error.** Intentionally make `MacFactory.createCheckbox()` return `WindowsCheckbox`. Run `--test` and explain why factory tests need to inspect concrete types even when client code uses only interfaces.
 
-**Bài 3 — Kiểm tra nhánh nghiệp vụ.** Bổ sung các trường hợp: `quantity=1`, `quantity=3`, `quantity=10`, `unitPrice=0` và `unitPrice=-1`. Xác nhận hai biến thể GUI trả về cùng kết quả hoặc cùng kiểu lỗi nghiệp vụ.
+**Exercise 3 — Test business branches.** Add cases: `quantity=1`, `quantity=3`, `quantity=10`, `unitPrice=0`, and `unitPrice=-1`. Verify that both UI variants return the same result or the same business error type.
 
-**Bài 4 — Cấu hình không hợp lệ.** Thử `-Dui.platform=ANDROID`. Giải thích vì sao ứng dụng nên từ chối thay vì âm thầm chọn Windows/macOS. Nếu sản phẩm cho phép fallback, hãy thiết kế chính sách và thêm test tương ứng.
+**Exercise 4 — Invalid configuration.** Try `-Dui.platform=ANDROID`. Explain why the application should reject it rather than silently picking Windows/macOS. If the product allows a fallback, design the policy and add corresponding tests.
 
-**Bài 5 — Đánh giá ranh giới phụ thuộc.** Một đồng nghiệp thêm `String platform = System.getProperty("ui.platform")` vào `CheckoutService` để “dễ tùy chỉnh”. Hãy xác định lý do thay đổi đó không phù hợp với mục tiêu của bài, đồng thời đề xuất vị trí đúng để xử lý cấu hình.
+**Exercise 5 — Evaluate dependency boundaries.** A teammate adds `String platform = System.getProperty("ui.platform")` inside `CheckoutService` to make it "easy to customize." Identify why that change conflicts with this lesson's objective, and propose the right place to handle configuration.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Ba bằng chứng nào cho thấy đổi cấu hình có hiệu lực nhưng không đổi kết quả nghiệp vụ?
-2. Tại sao cần kiểm thử cả việc tạo đúng họ và kết quả sử dụng sản phẩm?
-3. Đâu là khác biệt giữa **đổi biến thể đã có** và **thêm một biến thể hoàn toàn mới**?
-4. Vì sao truyền `GUIFactory` qua constructor giúp đánh giá phụ thuộc dễ hơn?
-5. Nếu hai lần chạy trả cùng tổng tiền, còn cần kiểm tra điều gì để khẳng định thiết kế không gắn logic nghiệp vụ với hệ điều hành?
+1. Which three pieces of evidence show that changing configuration takes effect without changing business results?
+2. Why is it necessary to test both right-family creation and product usage outcomes?
+3. What is the difference between **switching an existing variant** and **adding a completely new variant**?
+4. Why does passing `GUIFactory` through the constructor make dependency evaluation easier?
+5. If two runs return the same total, what else must be checked to confirm the design does not couple business logic to the OS?
 
-## 12. Kết luận đánh giá
+## 12. Evaluation Conclusion
 
-| Tiêu chí | Bằng chứng trong ví dụ | Kết luận trong phạm vi bài |
+| Criterion | Evidence in the Example | Conclusion Within Lesson Scope |
 | --- | --- | --- |
-| Chuyển họ qua cấu hình | Hai lệnh `-Dui.platform` chạy trên cùng bản biên dịch | Đạt |
-| Factory cung cấp sản phẩm đúng họ | Kiểm tra `WindowsButton/WindowsCheckbox` và `MacButton/MacCheckbox` | Đạt khi test PASS |
-| Biến thể tác động đến UI | Kết quả render Windows và macOS khác nhau | Đạt |
-| Nghiệp vụ nhất quán | Cùng input trả `270000`; có thêm nhánh không giảm giá | Đạt với dữ liệu đã kiểm thử |
-| Nghiệp vụ không phụ thuộc UI | `CheckoutService` chỉ dùng đơn giá và số lượng | Đạt theo cấu trúc mã được trình bày |
-| Lỗi cấu hình được phát hiện | Biến thể không thuộc enum bị từ chối | Đạt khi test PASS |
+| Switch family via config | Two `-Dui.platform` commands running on the same compiled build | Met |
+| Factory supplies right-family products | Checks on `WindowsButton/WindowsCheckbox` and `MacButton/MacCheckbox` | Met when tests PASS |
+| Variant affects UI | Windows and macOS render outputs differ | Met |
+| Business consistency | Same input returns `270000`; non-discount branch also tested | Met for tested data |
+| Business logic independent of UI | `CheckoutService` uses only unit price and quantity | Met per presented code structure |
+| Invalid config detected | Variants outside enum are rejected | Met when tests PASS |
 
-**Điểm cốt lõi:** Một thiết kế Abstract Factory tốt cho bài toán này cho phép cấu hình quyết định **họ sản phẩm tại composition root**, để client thao tác qua **product interface** và để quy tắc nghiệp vụ tiếp tục nằm trong lớp nghiệp vụ độc lập. Kết luận cần được kiểm tra bằng **chạy hai cấu hình, test tạo đúng họ, test kết quả nghiệp vụ và review hướng phụ thuộc**, không chỉ dựa vào sự hiện diện của tên lớp `AbstractFactory`.
-
+**Core takeaway:** A good Abstract Factory design for this problem lets configuration decide the **product family at the composition root**, lets the client operate via **product interfaces**, and keeps business rules inside an independent business class. Conclusions must be verified by **running two configurations, testing right-family creation, testing business outputs, and reviewing dependency directions**, not merely by checking for the presence of an `AbstractFactory` class name.

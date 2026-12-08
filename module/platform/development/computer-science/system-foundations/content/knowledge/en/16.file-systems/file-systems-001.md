@@ -1,49 +1,49 @@
-# Tệp, thư mục, đường dẫn tuyệt đối và đường dẫn tương đối
+# Files, Directories, Absolute Paths, and Relative Paths
 
-Máy tính lưu chương trình, tài liệu, hình ảnh, cấu hình và nhiều loại dữ liệu khác trên các thiết bị lưu trữ. Để người dùng và chương trình có thể tìm lại dữ liệu, hệ điều hành cần một cách tổ chức thống nhất: dữ liệu được đặt trong **tệp**, tệp được sắp xếp qua **thư mục**, và mỗi đối tượng có thể được xác định bằng một **đường dẫn** (*path*).
+Computers store programs, documents, images, configurations, and many other kinds of data on storage devices. For users and programs to find data again, the operating system needs a unified way to organize it: data is placed in **files**, files are arranged through **directories**, and each object can be identified by a **path**.
 
-Hệ thống tệp (*file system*) cung cấp cách đặt tên, tổ chức, truy cập và quản lý dữ liệu trên thiết bị lưu trữ. Những khái niệm này xuất hiện trong mọi môi trường máy tính: máy cá nhân, máy chủ, máy ảo, container và hệ thống phân tán. Nắm vững tệp, thư mục và đường dẫn giúp người học hiểu cách hệ điều hành tìm dữ liệu, cách chương trình mở tệp, cũng như nguyên nhân thường gặp của lỗi không tìm thấy đường dẫn hoặc không đủ quyền truy cập.
+A **file system** provides the way to name, organize, access, and manage data on storage devices. These concepts appear in every computing environment: personal computers, servers, virtual machines, containers, and distributed systems. Mastering files, directories, and paths helps learners understand how the operating system locates data, how programs open files, and the common causes of path-not-found or insufficient-permission errors.
 
-## 1. Hệ thống tệp là gì?
+## 1. What is a file system?
 
-**Hệ thống tệp** là cơ chế mà hệ điều hành sử dụng để tổ chức dữ liệu thành các đối tượng có tên, lưu trữ thông tin mô tả chúng và cung cấp thao tác truy cập. Hệ thống tệp thường quản lý:
+A **file system** is the mechanism an operating system uses to organize data into named objects, store descriptive information about them, and provide access operations. A file system typically manages:
 
-- **Đặt tên và tra cứu:** xác định một đối tượng thông qua tên và vị trí của nó trong cấu trúc thư mục.
-- **Tổ chức dữ liệu:** lưu nội dung tệp và ánh xạ dữ liệu đó vào các vùng lưu trữ.
-- **Siêu dữ liệu** (*metadata*): ghi nhận kích thước, thời điểm, quyền truy cập, chủ sở hữu và các thuộc tính khác.
-- **Quản lý không gian:** theo dõi vùng lưu trữ còn trống và vùng đã được cấp phát.
-- **Kiểm soát truy cập:** xác định người dùng hoặc tiến trình nào được phép đọc, ghi, thực thi hay liệt kê thư mục.
-- **Tính nhất quán và phục hồi:** áp dụng các cơ chế như ghi nhật ký (*journaling*) hoặc copy-on-write ở những hệ thống có hỗ trợ để giảm nguy cơ cấu trúc dữ liệu bị hỏng khi sự cố xảy ra.
+- **Naming and lookup:** identifying an object through its name and its position in the directory structure.
+- **Data organization:** storing file contents and mapping that data onto storage regions.
+- **Metadata:** recording size, timestamps, access permissions, owner, and other attributes.
+- **Space management:** tracking free storage space and allocated regions.
+- **Access control:** determining which users or processes are permitted to read, write, execute, or list a directory.
+- **Consistency and recovery:** applying mechanisms such as journaling or copy-on-write on supported systems to reduce the risk of data structure corruption when failures occur.
 
-Thiết bị lưu trữ, phân vùng và hệ thống tệp là các khái niệm liên quan nhưng khác nhau. Ổ SSD hoặc HDD là thiết bị vật lý; phân vùng hoặc volume là một vùng lưu trữ được hệ điều hành nhận diện; hệ thống tệp quy định cách tổ chức dữ liệu bên trong vùng đó. Một thiết bị có thể chứa nhiều phân vùng, và một hệ thống tệp cũng có thể được xây dựng trên nhiều loại thiết bị hoặc lớp lưu trữ khác nhau.
+Storage devices, partitions, and file systems are related but distinct concepts. An SSD or HDD is the physical device; a partition or volume is a storage region recognized by the operating system; a file system defines how data is organized inside that region. One device can contain multiple partitions, and a file system can also be built on top of different types of devices or storage layers.
 
-Khi hệ thống tệp được kết nối vào cây thư mục đang hoạt động, thao tác này thường được gọi là **gắn kết** (*mount*). Trên Linux và nhiều hệ thống Unix, hệ thống tệp có thể được gắn tại một thư mục như /mnt/data. Trên Windows, volume thường được truy cập thông qua ký tự ổ đĩa như D: hoặc thông qua một điểm gắn kết trong cây thư mục.
+When a file system is connected into the active directory tree, this operation is commonly called **mounting** (*mount*). On Linux and many Unix systems, a file system can be mounted at a directory such as `/mnt/data`. On Windows, a volume is typically accessed through a drive letter such as `D:` or through a mount point in the directory tree.
 
-## 2. Tệp là gì?
+## 2. What is a file?
 
-**Tệp** (*file*) là một đối tượng dữ liệu được hệ điều hành cung cấp để lưu trữ và truy cập thông tin. Với người dùng, tệp thường xuất hiện dưới dạng một tên như bao-cao.pdf hoặc anh-dai-dien.png. Với hệ điều hành, tệp còn có nội dung, siêu dữ liệu và các tham chiếu đến vùng lưu trữ.
+A **file** is a data object provided by the operating system for storing and accessing information. To users, a file typically appears as a name such as `bao-cao.pdf` or `anh-dai-dien.png`. To the operating system, a file also has contents, metadata, and references to storage regions.
 
-Một tệp thông thường có các thành phần hoặc thuộc tính sau:
+A regular file typically has the following components or attributes:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 |---|---|---|
-| Tên | Thành phần tên dùng để nhận diện trong thư mục | bao-cao |
-| Phần mở rộng | Quy ước thường dùng để gợi ý định dạng | .pdf, .txt, .png |
-| Nội dung | Dữ liệu mà tệp lưu trữ | Văn bản, byte ảnh, mã chương trình |
-| Kích thước | Số byte nội dung hoặc kích thước được hệ thống báo cáo | 18.432 byte |
-| Thời gian | Các mốc như tạo, sửa đổi hoặc truy cập gần nhất, tùy hệ thống | Thời điểm sửa đổi |
-| Quyền và chủ sở hữu | Thông tin kiểm soát ai có thể truy cập tệp | Chủ sở hữu, nhóm, quyền đọc/ghi |
-| Định danh nội bộ | Thông tin hệ thống tệp dùng để tham chiếu đối tượng | inode trên nhiều hệ thống Unix |
+| Name | The name component used for identification within a directory | bao-cao |
+| Extension | A common convention used to hint at the format | .pdf, .txt, .png |
+| Contents | The data stored by the file | Text, image bytes, program code |
+| Size | The number of content bytes or the size reported by the system | 18,432 bytes |
+| Timestamps | Milestones such as creation, modification, or last access, depending on the system | Modification time |
+| Permissions and owner | Information controlling who can access the file | Owner, group, read/write permissions |
+| Internal identifier | Information the file system uses to reference the object | inode on many Unix systems |
 
-Phần mở rộng thường chỉ là quy ước đặt tên. Đổi tên tệp từ report.txt thành report.pdf không tự chuyển nội dung văn bản thành định dạng PDF. Ứng dụng đọc tệp thường dựa vào nội dung, cấu trúc dữ liệu hoặc quy tắc định dạng; phần mở rộng giúp người dùng và hệ điều hành chọn ứng dụng phù hợp.
+An extension is usually only a naming convention. Renaming a file from `report.txt` to `report.pdf` does not automatically convert text content into PDF format. Applications that read files usually rely on the contents, data structures, or format rules; the extension helps users and the operating system choose the appropriate application.
 
-Không phải mọi đối tượng trong hệ thống tệp đều là tệp dữ liệu thông thường. Nhiều hệ thống còn biểu diễn thư mục, liên kết tượng trưng, thiết bị hoặc các đối tượng đặc biệt khác trong cùng một không gian tên. Cách biểu diễn cụ thể phụ thuộc hệ điều hành và hệ thống tệp.
+Not every object in a file system is a regular data file. Many systems also represent directories, symbolic links, devices, or other special objects within the same namespace. The specific representation depends on the operating system and the file system.
 
-## 3. Thư mục và cấu trúc cây
+## 3. Directories and tree structure
 
-**Thư mục** (*directory* hoặc *folder*) là đối tượng dùng để tổ chức các mục bên trong nó. Một mục trong thư mục có thể trỏ đến tệp, thư mục con hoặc một loại đối tượng hệ thống tệp khác. Vì thư mục có thể chứa thư mục con, dữ liệu thường được tổ chức thành cấu trúc cây.
+A **directory** (or **folder**) is an object used to organize the entries inside it. An entry in a directory can point to a file, a subdirectory, or another type of file system object. Because directories can contain subdirectories, data is usually organized into a tree structure.
 
-Ví dụ, một thư mục dự án có thể được tổ chức như sau:
+For example, a project directory can be organized as follows:
 
     /home/mai/
     ├── Documents/
@@ -57,79 +57,79 @@ Ví dụ, một thư mục dự án có thể được tổ chức như sau:
             ├── tests/
             └── README.md
 
-Trong ví dụ này:
+In this example:
 
-- / là thư mục gốc của cây thư mục.
-- /home là thư mục con của thư mục gốc.
-- /home/mai là thư mục cá nhân của người dùng mai.
-- Documents và Pictures là các thư mục con của /home/mai.
-- report.pdf là một tệp nằm trong Documents.
-- src và tests là các thư mục con của dự án learning-app.
+- `/` is the root directory of the directory tree.
+- `/home` is a subdirectory of the root directory.
+- `/home/mai` is the home directory of user `mai`.
+- `Documents` and `Pictures` are subdirectories of `/home/mai`.
+- `report.pdf` is a file located inside `Documents`.
+- `src` and `tests` are subdirectories of the `learning-app` project.
 
-Thư mục gốc (*root directory*) là điểm bắt đầu của cây thư mục trong một không gian tên. Trên Linux và các hệ thống Unix, ký hiệu / biểu thị thư mục gốc. Windows thường có các cây thư mục gắn với volume, chẳng hạn C:\ hoặc D:\; ngoài ra còn hỗ trợ đường dẫn mạng UNC.
+The **root directory** is the starting point of the directory tree in a namespace. On Linux and Unix systems, the `/` symbol denotes the root directory. Windows usually has directory trees attached to volumes, such as `C:\` or `D:\`; it also supports UNC network paths.
 
-Một thư mục có thể chứa nhiều mục cùng cấp, nhưng trong cùng một thư mục không thể có hai mục trùng tên theo quy tắc đặt tên của hệ thống tệp đó. Tên có phân biệt chữ hoa và chữ thường hay không phụ thuộc nền tảng và cấu hình. Nhiều hệ thống Linux phân biệt Report.txt với report.txt; hệ thống Windows thường xử lý tên tệp không phân biệt hoa thường trong cấu hình phổ biến, dù có các ngoại lệ và tùy chọn khác.
+A directory can contain multiple entries at the same level, but within the same directory there cannot be two entries with duplicate names according to the naming rules of that file system. Whether names are case-sensitive depends on the platform and configuration. Many Linux systems distinguish `Report.txt` from `report.txt`; Windows systems commonly treat filenames as case-insensitive in standard configurations, though there are exceptions and other options.
 
-### Các mục đặc biệt trong đường dẫn
+### Special entries in paths
 
-Nhiều hệ điều hành hiểu hai tên thư mục đặc biệt:
+Many operating systems understand two special directory names:
 
-- Dấu chấm đơn (.) chỉ thư mục hiện tại.
-- Hai dấu chấm (..) chỉ thư mục cha.
+- A single dot (`.`) refers to the current directory.
+- Two dots (`..`) refer to the parent directory.
 
-Ví dụ, nếu thư mục hiện tại là /home/mai/projects, thì ./learning-app chỉ thư mục learning-app bên trong thư mục hiện tại, còn ../Documents chỉ thư mục Documents nằm trong thư mục cha /home/mai.
+For example, if the current directory is `/home/mai/projects`, then `./learning-app` refers to the `learning-app` directory inside the current directory, while `../Documents` refers to the `Documents` directory located in the parent directory `/home/mai`.
 
-Không nên nhầm ký hiệu ~ với một thành phần đường dẫn phổ quát. Trên nhiều shell Unix, ~ được shell mở rộng thành thư mục home của người dùng trước khi chạy chương trình. Bản thân mọi API hệ thống tệp không nhất thiết tự hiểu ký hiệu này.
+The `~` symbol should not be confused with a universal path component. In many Unix shells, `~` is expanded by the shell into the user's home directory before running a program. Not every file system API itself necessarily understands this symbol directly.
 
-## 4. Đường dẫn xác định vị trí của tệp hoặc thư mục
+## 4. Paths identify the location of a file or directory
 
-**Đường dẫn** (*path*) là chuỗi mô tả cách đi qua cấu trúc thư mục để xác định một đối tượng. Đường dẫn thường gồm các thành phần tên được ngăn cách bằng dấu phân cách thư mục.
+A **path** is a string describing how to traverse the directory structure to identify an object. A path typically consists of name components separated by a directory separator.
 
-Trên Linux và macOS, dấu phân cách phổ biến là dấu gạch chéo /:
-
-    /home/mai/Documents/report.pdf
-
-Trên Windows, dấu gạch chéo ngược \\ thường được dùng:
-
-    C:\Users\Mai\Documents\report.pdf
-
-Windows cũng chấp nhận dấu / trong nhiều giao diện và công cụ, nhưng khi viết lệnh hoặc làm việc với API cụ thể, nên tuân theo quy tắc của môi trường đang sử dụng.
-
-Một đường dẫn có thể xác định tệp hoặc thư mục. Thành phần cuối cùng thường là tên đối tượng cần tìm; các thành phần trước đó xác định những thư mục phải đi qua để đến đối tượng đó.
-
-## 5. Đường dẫn tuyệt đối
-
-**Đường dẫn tuyệt đối** (*absolute path*) xác định vị trí bắt đầu từ gốc của một không gian tên, vì vậy việc diễn giải nó không phụ thuộc thư mục làm việc hiện tại của tiến trình.
-
-Ví dụ trên Linux:
+On Linux and macOS, the standard separator is the forward slash `/`:
 
     /home/mai/Documents/report.pdf
 
-Đường dẫn này bắt đầu từ /, đi qua home, mai, Documents rồi đến report.pdf. Dù chương trình đang làm việc tại /tmp hay /var/log, ý nghĩa của đường dẫn vẫn bắt đầu từ cùng thư mục gốc trong không gian tên mà chương trình nhìn thấy.
-
-Ví dụ trên Windows:
+On Windows, the backslash `\` is commonly used:
 
     C:\Users\Mai\Documents\report.pdf
 
-Đường dẫn này bắt đầu từ gốc của volume C:. Một đường dẫn mạng UNC cũng có thể xác định vị trí tuyệt đối trong không gian tên mạng:
+Windows also accepts `/` in many interfaces and tools, but when writing commands or working with specific APIs, you should follow the conventions of the environment in use.
+
+A path can identify a file or a directory. The last component is usually the name of the target object; the preceding components identify the directories that must be traversed to reach that object.
+
+## 5. Absolute paths
+
+An **absolute path** identifies a location starting from the root of a namespace, so its interpretation does not depend on the process's current working directory.
+
+Example on Linux:
+
+    /home/mai/Documents/report.pdf
+
+This path starts at `/`, passes through `home`, `mai`, `Documents`, and reaches `report.pdf`. Whether the program is currently working in `/tmp` or `/var/log`, the meaning of the path still starts from the same root directory in the namespace seen by the program.
+
+Example on Windows:
+
+    C:\Users\Mai\Documents\report.pdf
+
+This path starts from the root of volume `C:`. A UNC network path can also identify an absolute location in a network namespace:
 
     \\fileserver\team-share\design\spec.docx
 
-Đường dẫn UNC bắt đầu bằng tên máy chủ và tên chia sẻ, sau đó là các thư mục và đối tượng bên trong vùng chia sẻ.
+A UNC path starts with the server name and share name, followed by directories and objects inside the share.
 
-Đường dẫn tuyệt đối hữu ích khi cần chỉ rõ một vị trí độc lập với thư mục làm việc hiện tại, chẳng hạn cấu hình dịch vụ hoặc thao tác quản trị. Tuy nhiên, đường dẫn tuyệt đối có thể phụ thuộc môi trường: /home/mai trên máy này có thể không tồn tại trên máy khác; volume C: có thể không được gán cùng dữ liệu ở một máy Windows khác.
+Absolute paths are useful when it is necessary to specify a location independent of the current working directory, such as in service configurations or administrative operations. However, absolute paths can be environment-dependent: `/home/mai` on one machine might not exist on another; volume `C:` might not hold the same data on another Windows machine.
 
-## 6. Đường dẫn tương đối
+## 6. Relative paths
 
-**Đường dẫn tương đối** (*relative path*) mô tả vị trí tính từ một thư mục tham chiếu, thường là **thư mục làm việc hiện tại** (*current working directory – CWD*) của tiến trình.
+A **relative path** describes a location relative to a reference directory, usually the **current working directory (CWD)** of the process.
 
-Giả sử thư mục làm việc hiện tại là:
+Suppose the current working directory is:
 
     /home/mai/projects/learning-app
 
-Khi đó:
+Then:
 
-| Đường dẫn tương đối | Vị trí được diễn giải |
+| Relative path | Interpreted location |
 |---|---|
 | README.md | /home/mai/projects/learning-app/README.md |
 | src/main.c | /home/mai/projects/learning-app/src/main.c |
@@ -137,156 +137,156 @@ Khi đó:
 | ../shared/data.csv | /home/mai/projects/shared/data.csv |
 | ../../Documents/notes.txt | /home/mai/Documents/notes.txt |
 
-Có thể hình dung việc diễn giải một đường dẫn tương đối như sau:
+You can visualize the interpretation of a relative path as follows:
 
-    Đường dẫn tuyệt đối kết quả
-        = thư mục làm việc hiện tại
-        + đường dẫn tương đối
-        + bước chuẩn hóa các thành phần . và ..
+    Resulting absolute path
+        = current working directory
+        + relative path
+        + step normalizing . and .. components
 
-Đây là cách hình dung ở mức khái niệm. Việc phân giải thật sự còn phải tra cứu từng thư mục, kiểm tra quyền, xử lý liên kết và điểm gắn kết theo quy tắc của hệ điều hành.
+This is a conceptual way to picture it. Actual resolution must still look up each directory, check permissions, and handle links and mount points according to the operating system's rules.
 
-Đường dẫn tương đối ngắn gọn và giúp dự án dễ di chuyển giữa các máy. Ví dụ, chương trình có thể mở config/settings.json tương đối với thư mục gốc dự án thay vì ghi cứng đường dẫn cá nhân của người phát triển. Đổi lại, chương trình phải chạy với thư mục làm việc đúng như mong đợi.
+Relative paths are concise and help make projects portable across machines. For example, a program can open `config/settings.json` relative to the project root instead of hardcoding a developer's personal path. In return, the program must run with the expected working directory.
 
-### Thư mục làm việc hiện tại ảnh hưởng thế nào?
+### How does the current working directory affect it?
 
-Giả sử cùng một chương trình mở tệp bằng đường dẫn data/input.csv:
+Suppose the same program opens a file using the path `data/input.csv`:
 
-- Nếu CWD là /home/mai/project, chương trình tìm /home/mai/project/data/input.csv.
-- Nếu CWD là /home/mai, chương trình tìm /home/mai/data/input.csv.
+- If the CWD is `/home/mai/project`, the program looks for `/home/mai/project/data/input.csv`.
+- If the CWD is `/home/mai`, the program looks for `/home/mai/data/input.csv`.
 
-Mã nguồn và câu lệnh mở tệp có thể giống hệt nhau, nhưng kết quả khác nhau vì thư mục làm việc hiện tại khác nhau. Đây là nguyên nhân phổ biến khiến chương trình chạy được trong IDE nhưng thất bại khi chạy từ terminal, hoặc chạy được trên máy phát triển nhưng lỗi trong môi trường triển khai.
+The source code and the file-opening statement may be identical, yet the result differs because the current working directory is different. This is a common reason a program runs successfully inside an IDE but fails when launched from a terminal, or works on a development machine but errors in a deployment environment.
 
-Thư mục làm việc hiện tại thuộc về tiến trình. Nó không mặc nhiên là thư mục chứa tệp mã nguồn, thư mục chứa tệp thực thi hay thư mục mà người dùng đang nhìn thấy trong một cửa sổ quản lý tệp.
+The current working directory belongs to the process. It is not automatically the directory containing the source code files, the directory containing the executable, or the directory the user is currently viewing in a file manager window.
 
-## 7. Cách hệ điều hành phân giải một đường dẫn
+## 7. How the operating system resolves a path
 
-Khi chương trình yêu cầu mở một đường dẫn, hệ điều hành phải chuyển chuỗi tên đó thành đối tượng hệ thống tệp tương ứng. Quá trình này thường được gọi là **phân giải đường dẫn** (*path resolution*).
+When a program requests to open a path, the operating system must turn that name string into the corresponding file system object. This process is usually called **path resolution**.
 
-Với một đường dẫn dạng /home/mai/Documents/report.pdf, có thể mô tả các bước khái quát như sau:
+For a path like `/home/mai/Documents/report.pdf`, the general steps can be described as follows:
 
-1. Xác định điểm bắt đầu. Đường dẫn tuyệt đối bắt đầu từ thư mục gốc; đường dẫn tương đối bắt đầu từ thư mục làm việc hiện tại hoặc thư mục tham chiếu do API quy định.
-2. Đọc từng thành phần tên theo thứ tự, tra cứu mục tương ứng trong thư mục hiện tại.
-3. Kiểm tra quyền cần thiết để đi qua thư mục và truy cập đối tượng.
-4. Xử lý các thành phần đặc biệt như . và .., cùng các liên kết tượng trưng nếu có.
-5. Khi đến thành phần cuối, xác định đối tượng đích và thực hiện thao tác được yêu cầu, chẳng hạn mở để đọc hoặc ghi.
+1. Determine the starting point. An absolute path starts from the root directory; a relative path starts from the current working directory or a reference directory specified by the API.
+2. Read each name component in order, looking up the corresponding entry in the current directory.
+3. Check the permissions required to traverse directories and access the object.
+4. Process special components such as `.` and `..`, as well as symbolic links if present.
+5. Upon reaching the final component, identify the target object and perform the requested operation, such as opening for reading or writing.
 
-Ví dụ, để mở /home/mai/Documents/report.pdf, hệ thống phải có khả năng tra cứu home trong thư mục gốc, mai trong home, Documents trong mai, rồi report.pdf trong Documents. Nếu một thành phần không tồn tại hoặc tiến trình không có quyền đi qua thư mục, việc mở tệp có thể thất bại.
+For example, to open `/home/mai/Documents/report.pdf`, the system must be able to look up `home` in the root directory, `mai` in `home`, `Documents` in `mai`, and then `report.pdf` in `Documents`. If any component does not exist or the process lacks permission to traverse a directory, opening the file can fail.
 
-### Liên kết tượng trưng
+### Symbolic links
 
-Một **liên kết tượng trưng** (*symbolic link* hoặc symlink) là một đối tượng chứa đường dẫn tham chiếu đến một đối tượng khác. Khi phân giải đường dẫn đi qua symlink, hệ điều hành có thể tiếp tục tra cứu theo đường dẫn đích của liên kết.
+A **symbolic link** (or symlink) is an object containing a path that references another object. When path resolution passes through a symlink, the operating system can continue the lookup along the link's target path.
 
-Ví dụ trên Linux:
+Example on Linux:
 
     /home/mai/current -> /home/mai/projects/release-2
 
-Nếu current là symlink, đường dẫn /home/mai/current/README.md có thể dẫn đến tệp /home/mai/projects/release-2/README.md. Symlink có thể chứa đường dẫn tuyệt đối hoặc tương đối; đường dẫn tương đối trong symlink thường được diễn giải dựa trên thư mục chứa chính symlink đó.
+If `current` is a symlink, the path `/home/mai/current/README.md` can lead to the file `/home/mai/projects/release-2/README.md`. A symlink can contain an absolute or relative path; a relative path inside a symlink is typically interpreted relative to the directory containing the symlink itself.
 
-Symlink hữu ích khi cần tạo bí danh hoặc trỏ một vị trí ổn định đến phiên bản dữ liệu đang thay đổi. Tuy nhiên, liên kết hỏng, vòng lặp liên kết hoặc đích không có quyền truy cập đều có thể khiến việc phân giải thất bại.
+Symlinks are useful when you need an alias or want to point a stable location to a changing version of data. However, broken links, link loops, or an inaccessible target can all cause resolution to fail.
 
-### Điểm gắn kết
+### Mount points
 
-Trong một cây thư mục đã gắn kết, một thư mục có thể là điểm bắt đầu để truy cập hệ thống tệp khác. Chẳng hạn, /mnt/archive có thể là điểm gắn kết của một ổ đĩa hoặc phân vùng riêng. Người dùng vẫn truy cập tệp bằng đường dẫn trong cùng cây thư mục, dù dữ liệu bên dưới được cung cấp bởi hệ thống tệp khác.
+In a mounted directory tree, a directory can serve as the starting point to access another file system. For example, `/mnt/archive` can be the mount point for a separate disk or partition. Users still access files via paths within the same directory tree, even though the underlying data is provided by another file system.
 
-Trên Windows, volume thường có ký tự ổ đĩa riêng như D:\. Windows cũng hỗ trợ gắn volume vào thư mục trống, do đó có thể truy cập volume qua một đường dẫn thư mục. Trong môi trường máy chủ, thư mục mạng hoặc hệ thống tệp mạng cũng có thể được gắn vào cây thư mục.
+On Windows, volumes usually have their own drive letters such as `D:\`. Windows also supports mounting a volume into an empty folder, allowing the volume to be accessed via a directory path. In server environments, network folders or network file systems can also be mounted into the directory tree.
 
-## 8. Khác biệt quan trọng giữa đường dẫn trên Linux và Windows
+## 8. Key differences between paths on Linux and Windows
 
-Hai nền tảng cùng có tệp, thư mục và đường dẫn, nhưng cú pháp và một số quy tắc không giống nhau.
+Both platforms have files, directories, and paths, but their syntax and several rules are not identical.
 
-| Đặc điểm | Linux và hệ thống Unix phổ biến | Windows phổ biến |
+| Characteristic | Linux and common Unix systems | Common Windows |
 |---|---|---|
-| Dấu phân cách | / | \ (nhiều công cụ cũng chấp nhận /) |
-| Gốc | Một gốc / cho không gian tên | Thường có gốc theo volume như C:\ hoặc D:\ |
-| Ví dụ tuyệt đối | /var/log/app.log | C:\Logs\app.log |
-| Thư mục hiện tại | . | . |
-| Thư mục cha | .. | .. |
-| Phân biệt hoa thường | Thường có | Thường không trong cấu hình phổ biến, nhưng có ngoại lệ |
-| Đường dẫn mạng | Thường được gắn vào cây thư mục | Có thể dùng UNC như \\server\share\folder |
+| Separator | / | \ (many tools also accept /) |
+| Root | A single root / for the namespace | Typically per-volume roots such as C:\ or D:\ |
+| Absolute example | /var/log/app.log | C:\Logs\app.log |
+| Current directory | . | . |
+| Parent directory | .. | .. |
+| Case sensitivity | Usually yes | Usually no in common configurations, though with exceptions |
+| Network path | Usually mounted into the directory tree | Can use UNC such as \\server\share\folder |
 
-Một số dạng đường dẫn Windows dễ gây nhầm:
+Some Windows path forms are easy to confuse:
 
-- C:\Logs\app.log là đường dẫn đầy đủ bắt đầu từ gốc volume C:.
-- C:Logs\app.log là đường dẫn tương đối theo thư mục hiện tại đang được ghi nhớ cho ổ C:, không tương đương với C:\Logs\app.log.
-- \Logs\app.log bắt đầu từ gốc của ổ đĩa hiện hành, nhưng không tự chỉ rõ ký tự ổ đĩa.
-- \\server\share\Logs\app.log là đường dẫn UNC đến vùng chia sẻ mạng.
+- `C:\Logs\app.log` is a full path starting from the root of volume `C:`.
+- `C:Logs\app.log` is a path relative to the current directory remembered for drive `C:`, not equivalent to `C:\Logs\app.log`.
+- `\Logs\app.log` starts from the root of the current drive, but does not itself specify the drive letter.
+- `\\server\share\Logs\app.log` is a UNC path to a network share.
 
-Vì vậy, khi cần một đường dẫn Windows độc lập với thư mục hiện tại, cần chỉ rõ cả volume hoặc dùng một đường dẫn UNC đầy đủ phù hợp.
+Therefore, when a Windows path needs to be independent of the current directory, you must specify both the volume or use an appropriate full UNC path.
 
-## 9. Tệp, thư mục và quyền truy cập
+## 9. Files, directories, and access permissions
 
-Biết đường dẫn chưa đủ để bảo đảm một thao tác thành công. Hệ điều hành còn kiểm tra quyền truy cập của người dùng và tiến trình.
+Knowing a path is not enough to guarantee an operation will succeed. The operating system also checks the permissions of the user and process.
 
-Trên hệ thống Unix, quyền cơ bản thường được biểu diễn cho ba nhóm: chủ sở hữu, nhóm và những người dùng khác. Các quyền phổ biến gồm:
+On Unix systems, basic permissions are typically represented for three groups: owner, group, and others. Common permissions include:
 
-- **Đọc (r):** đọc nội dung tệp; với thư mục, quyền đọc cho phép liệt kê các tên mục trong thư mục.
-- **Ghi (w):** sửa nội dung tệp; với thư mục, quyền ghi kết hợp với quyền đi qua phù hợp cho phép tạo, xóa hoặc đổi tên mục.
-- **Thực thi (x):** chạy tệp thực thi; với thư mục, quyền này thường mang nghĩa tìm kiếm hoặc đi qua thư mục để truy cập các mục bên trong.
+- **Read (r):** read file contents; for directories, read permission allows listing entry names inside the directory.
+- **Write (w):** modify file contents; for directories, write permission combined with appropriate traversal permission allows creating, deleting, or renaming entries.
+- **Execute (x):** run an executable file; for directories, this permission usually means searching or traversing the directory to access entries inside it.
 
-Ví dụ, một tiến trình có thể biết đường dẫn /home/mai/private/secret.txt nhưng vẫn không mở được tệp nếu thiếu quyền đi qua thư mục private hoặc thiếu quyền đọc tệp. Trên Windows, quyền thường được kiểm soát thông qua ACL (*Access Control List*) và các quyền hiệu lực của người dùng hoặc nhóm.
+For example, a process might know the path `/home/mai/private/secret.txt` and still fail to open the file if it lacks permission to traverse the `private` directory or lacks read permission on the file. On Windows, permissions are typically controlled through ACLs (*Access Control Lists*) and the effective permissions of users or groups.
 
-Khi chẩn đoán lỗi, cần phân biệt một số tình huống:
+When diagnosing errors, distinguish among several situations:
 
-| Tình huống | Nguyên nhân có thể |
+| Situation | Possible causes |
 |---|---|
-| Không tìm thấy tệp hoặc thư mục | Sai tên, sai CWD, sai chữ hoa/thường, thiếu thành phần hoặc đích đã bị di chuyển |
-| Bị từ chối truy cập | Thiếu quyền trên tệp, thư mục cha hoặc vùng chia sẻ |
-| Không thể ghi | Tệp chỉ đọc, thư mục không cho tạo mục, volume đầy hoặc quota đã hết |
-| Đường dẫn không hợp lệ | Cú pháp sai, tên chứa ký tự không được phép hoặc vượt giới hạn của môi trường |
-| Đường dẫn mạng không truy cập được | Máy chủ, mạng, vùng chia sẻ hoặc thông tin xác thực có vấn đề |
+| File or directory not found | Wrong name, wrong CWD, wrong letter case, missing component, or target was moved |
+| Access denied | Missing permissions on the file, parent directory, or share |
+| Cannot write | Read-only file, directory disallows creating entries, volume full, or quota exhausted |
+| Invalid path | Syntax error, name contains disallowed characters, or exceeds environment limits |
+| Network path unreachable | Issue with server, network, share, or credentials |
 
-Thông báo lỗi cụ thể và cách phân loại có thể khác nhau giữa hệ điều hành, thư viện và ứng dụng.
+Exact error messages and classification can vary across operating systems, libraries, and applications.
 
-## 10. Thực hành quan sát đường dẫn
+## 10. Practice observing paths
 
-Các lệnh sau giúp quan sát thư mục làm việc, liệt kê nội dung và kiểm tra một đường dẫn. Cú pháp được chia theo môi trường.
+The following commands help inspect the working directory, list contents, and check a path. Syntax is grouped by environment.
 
-### Trên Linux hoặc macOS
+### On Linux or macOS
 
-    # In thư mục làm việc hiện tại
+    # Print the current working directory
     pwd
 
-    # Liệt kê các mục trong thư mục hiện tại
+    # List entries in the current directory
     ls -la
 
-    # Chuyển đến thư mục con
+    # Change into a subdirectory
     cd Documents
 
-    # Chuyển lên thư mục cha
+    # Move up to the parent directory
     cd ..
 
-    # Hiển thị đường dẫn tuyệt đối sau khi phân giải
+    # Show the resolved absolute path
     realpath ../shared/report.txt
 
-    # Xem siêu dữ liệu của một tệp
+    # View metadata of a file
     stat report.txt
 
-### Trên Windows PowerShell
+### On Windows PowerShell
 
-    # In thư mục làm việc hiện tại
+    # Print the current working directory
     Get-Location
 
-    # Liệt kê các mục trong thư mục hiện tại
+    # List entries in the current directory
     Get-ChildItem
 
-    # Chuyển đến thư mục con
+    # Change into a subdirectory
     Set-Location .\Documents
 
-    # Chuyển lên thư mục cha
+    # Move up to the parent directory
     Set-Location ..
 
-    # Phân giải đường dẫn thành đường dẫn đầy đủ
+    # Resolve a path to a full path
     Resolve-Path ..\shared\report.txt
 
-    # Xem thông tin của một mục
+    # View information about an item
     Get-Item .\report.txt
 
-Kết quả của Resolve-Path thường yêu cầu đường dẫn đích đã tồn tại. Nếu cần chuẩn hóa một đường dẫn chưa tồn tại, phải dùng API hoặc cách xử lý phù hợp với ngôn ngữ và môi trường.
+The result of `Resolve-Path` usually requires that the target path already exists. If you need to normalize a path that does not yet exist, you must use an API or handling method appropriate for the language and environment.
 
-### Ví dụ về lỗi do CWD
+### Example of a CWD-related error
 
-Giả sử dự án có cấu trúc:
+Suppose a project has the structure:
 
     learning-app/
     ├── data/
@@ -294,37 +294,37 @@ Giả sử dự án có cấu trúc:
     └── src/
         └── main.py
 
-Chương trình mở data/input.csv. Nếu tiến trình được khởi chạy với CWD là learning-app, đường dẫn trỏ đến tệp hiện có. Nếu CWD là learning-app/src, chương trình sẽ tìm learning-app/src/data/input.csv và có thể báo không tìm thấy tệp.
+The program opens `data/input.csv`. If the process is launched with a CWD of `learning-app`, the path points to the existing file. If the CWD is `learning-app/src`, the program will look for `learning-app/src/data/input.csv` and may report file not found.
 
-Một cách xử lý là quy định rõ thư mục làm việc khi khởi chạy chương trình. Một cách khác là xây dựng đường dẫn từ vị trí dự án đã được xác định rõ trong ứng dụng. Lựa chọn phù hợp tùy vào mục tiêu triển khai; điều quan trọng là phải biết API đang diễn giải đường dẫn tương đối dựa trên thư mục nào.
+One way to handle this is to explicitly define the working directory when launching the program. Another is to construct paths from a well-defined project location inside the application. Which choice fits best depends on the deployment goal; what matters is knowing which directory the API uses to interpret relative paths.
 
-## 11. Đường dẫn trong máy ảo, container và hệ thống phân tán
+## 11. Paths in virtual machines, containers, and distributed systems
 
-Đường dẫn là một phần của không gian tên mà một tiến trình nhìn thấy. Trong máy ảo, hệ điều hành khách có thể tổ chức hệ thống tệp riêng, với các volume và điểm gắn kết của nó. Một đường dẫn tồn tại trên máy chủ không nhất thiết tồn tại trong máy ảo.
+Paths are part of the namespace visible to a process. In a virtual machine, the guest operating system can organize its own file system, with its own volumes and mount points. A path that exists on the host machine does not necessarily exist inside the virtual machine.
 
-Container thường sử dụng các cơ chế của hệ điều hành để cung cấp một cây thư mục gốc và không gian tên tệp riêng cho tiến trình bên trong container. Ví dụ, chương trình trong container có thể nhìn thấy /app/data/input.csv dù dữ liệu thực tế được lưu trong một thư mục trên máy chủ và được gắn vào container. Vì vậy, cần phân biệt đường dẫn nhìn từ bên trong container với đường dẫn trên máy chủ.
+Containers typically use operating system mechanisms to provide a separate root directory tree and file namespace for processes inside the container. For example, a program inside a container might see `/app/data/input.csv` even though the actual data is stored in a directory on the host machine and mounted into the container. Therefore, you must distinguish the path seen from inside the container from the path on the host.
 
-Trong hệ thống phân tán, dữ liệu có thể được cung cấp qua hệ thống tệp mạng hoặc dịch vụ lưu trữ từ xa. Một đường dẫn mạng có thể cho phép nhiều máy truy cập cùng một dữ liệu, nhưng độ trễ, quyền truy cập, khả năng kết nối và quy tắc nhất quán có thể khác so với đĩa cục bộ. Một số hệ thống phân tán còn cung cấp giao diện dạng đối tượng hoặc URI thay vì mô hình thư mục tệp truyền thống.
+In distributed systems, data may be provided through a network file system or a remote storage service. A network path can allow multiple machines to access the same data, but latency, access permissions, connectivity, and consistency rules can differ from local disks. Some distributed systems also provide object-style interfaces or URIs instead of the traditional file-and-directory model.
 
-Những khác biệt này có ý nghĩa khi triển khai phần mềm: chương trình cần biết dữ liệu nằm trong không gian tên nào, cách gắn kết được cấu hình ra sao và tiến trình có quyền truy cập ở môi trường thực thi hay không.
+These differences matter when deploying software: the program needs to know which namespace the data resides in, how mounts are configured, and whether the process has access permissions in the runtime environment.
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common misconceptions
 
-- **Đường dẫn tương đối không mặc nhiên tính từ thư mục chứa mã nguồn.** Thông thường nó được tính từ CWD của tiến trình hoặc thư mục tham chiếu mà API quy định.
-- **Đổi phần mở rộng không chuyển đổi định dạng nội dung.** Đổi tên file.txt thành file.pdf không tạo ra tài liệu PDF hợp lệ.
-- **Đường dẫn tuyệt đối vẫn phụ thuộc môi trường.** /home/mai/file.txt hoặc C:\Users\Mai\file.txt có thể không tồn tại trên máy khác.
-- **Ký hiệu ~ thường do shell mở rộng.** Không phải mọi chương trình hoặc API đều tự hiểu ~ là thư mục home.
-- **Tên tệp có thể phân biệt chữ hoa và chữ thường.** Không nên giả định quy tắc của máy phát triển giống máy triển khai.
-- **Có quyền đọc tệp chưa chắc đã truy cập được tệp.** Tiến trình còn cần quyền đi qua các thư mục cha và quyền phù hợp trên các thành phần liên quan.
-- **Đường dẫn hiển thị trong container có thể khác đường dẫn trên máy chủ.** Cần xác định góc nhìn của tiến trình khi chẩn đoán lỗi.
+- **Relative paths are not automatically calculated from the directory containing the source code.** Usually they are calculated from the process's CWD or a reference directory specified by the API.
+- **Changing the extension does not convert the content format.** Renaming `file.txt` to `file.pdf` does not create a valid PDF document.
+- **Absolute paths are still environment-dependent.** `/home/mai/file.txt` or `C:\Users\Mai\file.txt` might not exist on another machine.
+- **The `~` symbol is usually expanded by the shell.** Not every program or API automatically understands `~` as the home directory.
+- **Filenames can be case-sensitive.** You should not assume the development machine's rules match the deployment machine's.
+- **Having read permission on a file does not guarantee access to the file.** The process also needs permission to traverse parent directories and appropriate permissions on related components.
+- **Paths visible inside a container can differ from paths on the host.** You need to determine the process's point of view when diagnosing errors.
 
-## 13. Tự kiểm tra
+## 13. Self-check
 
-1. Hệ thống tệp quản lý những loại thông tin và thao tác nào ngoài nội dung byte của tệp?
-2. Với thư mục làm việc hiện tại là /home/mai/projects/app, đường dẫn tương đối ../data/input.csv được diễn giải thành đường dẫn tuyệt đối nào?
-3. Vì sao đường dẫn /home/mai/report.txt là tuyệt đối nhưng vẫn có thể không dùng được trên một máy khác?
-4. Trên Windows, C:Logs\app.log khác C:\Logs\app.log ở điểm nào?
-5. Vì sao một tiến trình có thể gặp lỗi truy cập dù tệp đích tồn tại và đường dẫn được viết đúng?
-6. Một tệp được gắn vào container tại /app/data/input.csv. Vì sao không thể mặc định dùng chính đường dẫn đó để tìm tệp từ máy chủ?
+1. Besides the bytes of file content, what kinds of information and operations does a file system manage?
+2. With a current working directory of `/home/mai/projects/app`, what absolute path does the relative path `../data/input.csv` resolve to?
+3. Why is the path `/home/mai/report.txt` absolute yet still potentially unusable on another machine?
+4. On Windows, how does `C:Logs\app.log` differ from `C:\Logs\app.log`?
+5. Why can a process encounter an access error even when the target file exists and the path is written correctly?
+6. A file is mounted into a container at `/app/data/input.csv`. Why cannot you assume that exact same path can be used to find the file from the host machine?
 
-Khi trả lời được các câu hỏi này, người học có thể đọc cấu trúc thư mục, phân biệt đường dẫn tuyệt đối và tương đối, dự đoán kết quả phân giải đường dẫn và xác định những yếu tố cần kiểm tra khi chương trình không truy cập được tệp.
+Once you can answer these questions, you can read directory structures, distinguish absolute and relative paths, predict path resolution outcomes, and identify what factors to check when a program cannot access a file.

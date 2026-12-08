@@ -1,146 +1,146 @@
-# Renewal authorization: kiểm soát quyền gia hạn đăng ký
+# Renewal authorization: controlling subscription renewal authority
 
-## 1. Gia hạn cần một căn cứ cho phép rõ ràng
+## 1. Renewal requires an explicit basis of authorization
 
-Trong chương **Subscription Rules**, renewal authorization là việc xác định một lần gia hạn đăng ký có được phép thực hiện hay không, do ai yêu cầu, cho kỳ nào và theo điều kiện thương mại nào. Quyết định này phải được đưa ra trước khi phát sinh hiệu lực như thu tiền hoặc cấp thêm thời gian sử dụng.
+In the **Subscription Rules** chapter, renewal authorization is determining whether a subscription renewal is permitted to proceed, who requested it, for which period, and under what commercial terms. This decision must be made before side effects occur, such as collecting payment or granting additional service time.
 
-Một đăng ký đang hoạt động không tự chứng minh rằng hệ thống được phép thu tiền cho kỳ kế tiếp. Tương tự, có thẻ đã lưu, có token thanh toán hoặc có một worker chạy đúng lịch cũng chưa đủ để kết luận một lần gia hạn được cho phép.
+An active subscription alone does not prove the system is allowed to charge for the next period. Likewise, having a saved card, a payment token, or a scheduled worker running on time is insufficient to conclude a renewal is authorized.
 
-Bài học thuộc module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`, tập trung bảo vệ quy tắc nghiệp vụ khỏi việc bỏ bước xác nhận, sửa giá, dùng sai quyền hoặc gửi yêu cầu trùng. Các điều kiện dưới đây là mô hình sản phẩm minh họa, không phải mô tả quy tắc bắt buộc của mọi dịch vụ đăng ký.
+This lesson belongs to module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`, focusing on protecting business rules against step skipping, price tampering, improper privilege use, and duplicate requests. The conditions below are an illustrative product model, not mandatory rules for every subscription service.
 
-Sau bài học, bạn cần phân biệt và phối hợp được bốn lớp quyết định:
+After this lesson, you should be able to distinguish and coordinate four decision layers:
 
-1. **Quyền thao tác:** người dùng hoặc tiến trình có được tác động đến đúng đăng ký không?
-2. **Căn cứ thương mại:** người có thẩm quyền đã đồng ý gia hạn theo gói, giá, kỳ hạn và phạm vi nào?
-3. **Quyền sử dụng phương tiện thanh toán:** phương tiện đó có được dùng cho đúng bên trả tiền và mục đích không?
-4. **Điều kiện thực thi hiện tại:** lần gia hạn này còn hợp lệ khi xét hủy đăng ký, thay đổi chính sách, thử lại và trạng thái kỳ đã xử lý không?
+1. **Operational authority:** is the calling user or process permitted to act on this exact subscription?
+2. **Commercial basis:** has an authorized party agreed to renew under specific plan, price, term, and scope rules?
+3. **Payment method authority:** is that payment method permitted for the right payer and purpose?
+4. **Current execution conditions:** is this renewal still valid considering cancellations, policy changes, retries, and already processed period states?
 
-Thanh toán thành công là bằng chứng về một kết quả thu tiền. Nó không thay thế toàn bộ các kiểm tra trên và không tự cho phép mở lại một đăng ký đã hết quyền gia hạn.
+A successful payment is evidence of a collection outcome. It does not replace all the checks above and does not automatically reopen a subscription whose renewal authority has ended.
 
-## 2. Tình huống xuyên suốt và phạm vi mô hình
+## 2. Running scenario and model scope
 
-Giả sử một dịch vụ quản lý đăng ký theo tổ chức có dữ liệu sau:
+Suppose an organization-based subscription management service has the following data:
 
-| Thuộc tính | Giá trị minh họa |
+| Attribute | Illustrative value |
 | --- | --- |
-| Tenant | Tổ chức A |
-| Đăng ký | `sub_801`, gói Pro |
-| Kỳ hiện tại | Từ đầu ngày 01/12/2026 đến đầu ngày 01/01/2027 |
-| Múi giờ chốt kỳ | `Asia/Ho_Chi_Minh` |
-| Kỳ cần gia hạn | Từ đầu ngày 01/01/2027 đến đầu ngày 01/02/2027 |
-| Giá kỳ mới | 300.000 VND, giả định không có phí hoặc thuế bổ sung |
-| Bên trả tiền | Tài khoản thanh toán của tổ chức A |
-| Căn cứ tự động gia hạn | Một bản chấp thuận còn hiệu lực, tham chiếu phiên bản điều khoản cụ thể |
+| Tenant | Organization A |
+| Subscription | `sub_801`, Pro plan |
+| Current period | Start of 2026-12-01 to start of 2027-01-01 |
+| Period boundary timezone | `Asia/Ho_Chi_Minh` |
+| Period to renew | Start of 2027-01-01 to start of 2027-02-01 |
+| New period price | 300,000 VND, assuming no extra fees or taxes |
+| Payer | Organization A's billing account |
+| Auto-renewal basis | An active consent record referencing a specific terms version |
 
-Hệ thống chốt các mốc kỳ thành thời điểm xác định, chẳng hạn lưu timestamp UTC và giữ quy tắc múi giờ đã dùng. Không cộng tùy tiện 30 ngày để thay cho một tháng lịch nếu hợp đồng dùng tháng lịch.
+The system resolves period boundaries into deterministic timestamps, such as storing UTC timestamps while retaining the timezone rules used. Never arbitrarily add 30 days instead of a calendar month when the contract uses calendar months.
 
-Mô hình của bài có các giả định:
+This lesson's model assumes:
 
-- Tự động gia hạn chỉ áp dụng cho đăng ký đủ điều kiện và có chấp thuận hợp lệ.
-- Mỗi kỳ có một định danh ổn định; nhiều lần gửi lại cùng kỳ không tạo nhiều lần cấp quyền sử dụng.
-- Một lần gia hạn trả phí cần kết quả thanh toán được xác minh trước khi cấp kỳ mới. Nếu sản phẩm có thời gian ân hạn, quyền dùng tạm phải được mô hình hóa riêng.
-- Hủy trước khi lần thực thi được nhận quyền xử lý sẽ chặn kỳ đó. Khi lần thực thi đã bắt đầu và kết quả thanh toán chưa rõ, hệ thống phải trả trạng thái đang xử lý và xử lý hủy theo chính sách được công bố; không hứa đã chắc chắn ngăn một khoản thu đang diễn ra.
+- Auto-renewal applies only to eligible subscriptions with valid consent.
+- Each period has a stable identifier; multiple retries for the same period do not grant multiple periods of access.
+- Paid renewals require a verified payment outcome before granting the new period. If the product offers a grace period, temporary usage rights must be modeled separately.
+- Canceling before an execution attempt claims processing rights blocks that period. Once execution has begun and payment outcome is uncertain, the system must return an in-progress status and handle cancellation per published policy; never promise that an in-flight charge was definitely prevented.
 
-Ví dụ, người dùng đồng ý tự động gia hạn Pro với giá 300.000 VND không có nghĩa là worker được tự đổi sang gói Enterprise 2.000.000 VND. Một điều chỉnh giá chỉ được thực hiện tự động nếu nằm trong phạm vi chấp thuận và quy tắc sản phẩm đã xác định; nếu không, phải yêu cầu xác nhận phù hợp trước khi thu tiền.
+For example, a user consenting to auto-renew Pro at 300,000 VND does not allow a worker to automatically switch to an Enterprise plan at 2,000,000 VND. A price adjustment may occur automatically only if within the consented scope and defined product rules; otherwise, proper confirmation is required before charging.
 
-## 3. Các khái niệm dễ bị trộn lẫn
+## 3. Concepts commonly conflated
 
-| Khái niệm | Nó chứng minh điều gì? | Nó chưa chứng minh điều gì? |
+| Concept | What it proves | What it does not prove |
 | --- | --- | --- |
-| Đăng nhập thành công | Có danh tính được xác thực | Có quyền gia hạn đăng ký đang được chỉ định |
-| Vai trò quản trị tổ chức | Có một tập quyền trong tổ chức | Luôn được dùng mọi phương tiện thanh toán hoặc bỏ qua điều kiện thương mại |
-| `ACTIVE` | Đăng ký đang ở trạng thái hoạt động | Được tự động thu tiền kỳ tiếp theo |
-| `autoRenew = true` | Có cấu hình mong muốn tự gia hạn | Còn tồn tại căn cứ chấp thuận hợp lệ cho kỳ, giá và bên trả tiền hiện tại |
-| Token thanh toán | Có tham chiếu kỹ thuật đến phương tiện thanh toán | Được phép sử dụng token cho đối tượng hoặc mục đích bất kỳ |
-| Worker có service token | Tiến trình được gọi chức năng được cấp quyền | Được tự tạo chấp thuận thay người có thẩm quyền |
-| Thanh toán thành công | Một lần thu tiền có kết quả thành công đã được xác minh | Số tiền đúng, kỳ đúng và quyền cấp dịch vụ đúng nếu chưa đối chiếu |
+| Successful login | Authenticated identity | Authority to renew the specified subscription |
+| Organization admin role | Holds a set of permissions within the organization | Always allowed to use any payment method or bypass commercial terms |
+| `ACTIVE` | Subscription is currently active | Permitted to automatically charge for the next period |
+| `autoRenew = true` | Configuration desires auto-renewal | Valid consent still exists for current period, price, and payer |
+| Payment token | Technical reference to a payment method | Authorized to use the token for any object or purpose |
+| Worker with service token | Process is allowed to invoke authorized functions | Allowed to manufacture consent on behalf of an authorized party |
+| Successful payment | A verified successful collection occurred | Right amount, right period, and right service grant if not yet reconciled |
 
-Trong hệ thống tổ chức, bản chấp thuận có thể thuộc thẩm quyền của tổ chức và tiếp tục có hiệu lực khi nhân viên đã thiết lập nó rời tổ chức, nếu đó là chính sách đã chọn. Ngược lại, quyền thao tác thủ công của nhân viên phải được đánh giá theo tư cách hiện tại. Không dùng một session cá nhân đã hết hiệu lực làm căn cứ chạy tác vụ định kỳ, cũng không mặc định việc nhân viên rời tổ chức tự động hủy mọi cam kết của tổ chức.
+In an organizational system, consent may belong to the organization's authority and remain valid after the employee who configured it leaves, if that is the chosen policy. Conversely, an employee's manual action permissions must be evaluated against their current standing. Never use an expired personal session as the basis for running recurring tasks, nor assume an employee's departure automatically cancels all organizational commitments.
 
-## 4. Mô hình dữ liệu giúp kiểm tra đúng đối tượng
+## 4. Data model enabling accurate object checks
 
-Một mô hình tối thiểu có thể tách các đối tượng sau:
+A minimal model can separate the following objects:
 
-| Đối tượng | Dữ liệu quan trọng | Mục đích |
+| Object | Key data | Purpose |
 | --- | --- | --- |
-| `Subscription` | Tenant, chủ thể sử dụng, gói, mốc kỳ, trạng thái, phiên bản | Xác định đối tượng được gia hạn và trạng thái hiện tại |
-| `RenewalConsent` | Người hoặc tổ chức chấp thuận, phạm vi, điều khoản, phiên bản, thời điểm hiệu lực và thu hồi | Lưu căn cứ cho phép gia hạn |
-| `BillingAccount` | Tenant, bên trả tiền, quyền ủy nhiệm | Xác định chủ thể chịu khoản thu |
-| `PaymentMethodReference` | Bên sở hữu, token nhà cung cấp, trạng thái và phạm vi sử dụng | Tránh dùng sai phương tiện thanh toán |
-| `RenewalCycle` | Đăng ký, đầu kỳ, cuối kỳ, giá trị phải trả, consent version, trạng thái | Đại diện cho một kỳ cần xử lý |
-| `PaymentAttempt` | Cycle, định danh lệnh bên ngoài, số tiền, loại tiền, trạng thái | Theo dõi một lần thực thi thanh toán |
-| `EntitlementGrant` | Cycle nguồn, phạm vi quyền, thời gian hiệu lực | Chống cấp thêm quyền sử dụng nhiều lần |
+| `Subscription` | Tenant, consuming entity, plan, period boundaries, status, version | Identifies the renewal target and current state |
+| `RenewalConsent` | Consenting user or org, scope, terms, version, effective and revocation times | Stores the basis authorizing renewal |
+| `BillingAccount` | Tenant, payer, delegation authority | Identifies the entity bearing charges |
+| `PaymentMethodReference` | Owner, provider token, status, and usage scope | Prevents misuse of payment methods |
+| `RenewalCycle` | Subscription, period start, period end, amount due, consent version, status | Represents a single period to process |
+| `PaymentAttempt` | Cycle, external command ID, amount, currency, status | Tracks a single payment execution |
+| `EntitlementGrant` | Source cycle, permission scope, validity window | Prevents granting usage rights multiple times |
 
-Các mối liên kết phải được kiểm tra, không chỉ kiểm tra từng bản ghi tồn tại:
+Links between objects must be verified, not merely whether each record exists:
 
 ```text
 subscription.tenant_id = renewal_cycle.tenant_id
 renewal_cycle.subscription_id = subscription.id
 consent.subscription_id = subscription.id
-billing_account là bên trả tiền được phép cho subscription
-payment_method được phép dùng bởi billing_account
+billing_account is an authorized payer for subscription
+payment_method is permitted for use by billing_account
 payment_attempt.cycle_id = renewal_cycle.id
 entitlement_grant.source_cycle_id = renewal_cycle.id
 ```
 
-Có thể có thanh toán hộ hoặc ủy nhiệm giữa các chủ thể. Khi đó phải biểu diễn bằng quan hệ ủy nhiệm rõ ràng; không bỏ toàn bộ kiểm tra sở hữu vì một sản phẩm có hỗ trợ thanh toán hộ.
+Third-party billing or delegation between entities may exist. In such cases, represent it via an explicit delegation relationship; never discard all ownership checks just because a product supports paying on another's behalf.
 
-Bản chấp thuận cần lưu được nội dung đã được chấp thuận hoặc tham chiếu đến một phiên bản bất biến. Một cờ boolean không đủ để giải thích người dùng đã đồng ý giá nào, gói nào, kỳ nào hay phạm vi tự động điều chỉnh nào.
+Consent records must store the consented terms or reference an immutable version. A boolean flag cannot explain what price, plan, period, or automatic adjustment range the user agreed to.
 
-## 5. Các bất biến của renewal authorization
+## 5. Invariants of renewal authorization
 
-Với một kỳ `K` thuộc đăng ký `S`, quyết định được phép bắt đầu thu tiền có thể mô tả bằng các điều kiện đồng thời:
+For a cycle `K` belonging to subscription `S`, the decision permitting charge initiation can be expressed as concurrent conditions:
 
 ```text
-Đúng tenant và đúng quan hệ sở hữu hoặc ủy nhiệm
-AND S đủ điều kiện gia hạn tại thời điểm thực thi
-AND K là kỳ hợp lệ theo lịch và chính sách của S
-AND K chưa được hoàn tất hoặc bị hủy có hiệu lực
-AND căn cứ chấp thuận còn hiệu lực và bao phủ nội dung K
-AND giá, loại tiền, gói và thời hạn lấy từ nguồn máy chủ có thẩm quyền
-AND bên trả tiền và phương tiện thanh toán được phép sử dụng
-AND chưa có lần thu tiền khác đang có khả năng thành công cho cùng K
+Correct tenant and valid ownership or delegation relationship
+AND S is eligible for renewal at execution time
+AND K is a valid cycle per S's schedule and policy
+AND K has not been completed or validly canceled
+AND consent basis remains active and covers K's terms
+AND price, currency, plan, and term come from authoritative server sources
+AND payer and payment method are authorized for use
+AND no other potentially succeeding charge attempt exists for the same K
 ```
 
-Các bất biến sau cần đúng qua mọi transaction và lần gửi lại:
+The following invariants must hold across all transactions and retries:
 
-1. Không tạo kỳ mới chỉ vì client thay idempotency key.
-2. Một kỳ không được tự động chuyển thành một kỳ dài hơn hoặc gói đắt hơn ngoài phạm vi đã cho phép.
-3. Hủy hoặc thu hồi chấp thuận có hiệu lực phải chặn việc bắt đầu những lần thu mới thuộc phạm vi bị chặn.
-4. Không tạo thêm lần thu khi kết quả lần trước còn chưa xác định.
-5. Mỗi kỳ đã được cấp quyền có tối đa một bản ghi hiệu lực nghiệp vụ tương ứng theo mô hình đã chọn.
-6. Khoản thu thành công được đối chiếu đúng bên nhận tiền, kỳ, số tiền và loại tiền trước khi áp dụng.
-7. Kết quả gửi lại, callback trùng hoặc worker chạy lại không kéo dài thời gian sử dụng lần nữa.
+1. Never create a new cycle simply because the client changed the idempotency key.
+2. A cycle must not automatically convert into a longer term or more expensive plan outside authorized bounds.
+3. Valid cancellation or consent revocation must block starting new charges within the blocked scope.
+4. Never create an additional charge attempt while the previous attempt's outcome remains uncertain.
+5. Each granted cycle has at most one corresponding business-effect record per the chosen model.
+6. Successful charges are reconciled against the exact payee, cycle, amount, and currency before application.
+7. Replayed responses, duplicate callbacks, or worker reruns never extend usage time again.
 
-Cơ sở dữ liệu cục bộ có thể ngăn hệ thống tự tạo nhiều lệnh hoặc áp dụng nhiều lần. Bảo đảm không thu trùng ở nhà cung cấp còn cần cơ chế idempotency, truy vấn trạng thái và đối soát tương ứng của nhà cung cấp; một unique constraint cục bộ không kiểm soát được mọi hiệu lực bên ngoài.
+The local database can prevent the system from creating multiple internal commands or applying effects twice. Guaranteeing no duplicate charges at the provider also requires the provider's idempotency, status lookup, and reconciliation mechanisms; a local unique constraint alone cannot control all external effects.
 
-## 6. Quyền thủ công, tự động và quyền của nhân viên vận hành
+## 6. Manual, automated, and operator permissions
 
-### 6.1. Gia hạn thủ công
+### 6.1. Manual renewal
 
-Với lệnh do người dùng gửi, máy chủ phải kiểm tra người đó có quyền trên đúng đăng ký trong tenant hiện tại. Không lấy `tenantId`, `ownerId` hoặc một vai trò tự khai trong request body làm nguồn thẩm quyền.
+For user-submitted commands, the server must verify the user has permission on the exact subscription in the current tenant. Never treat `tenantId`, `ownerId`, or a self-declared role in the request body as authoritative.
 
-Lựa chọn “thanh toán cho kỳ này” cũng không mặc nhiên là “bật tự động gia hạn cho các kỳ sau”. Hai ý định có phạm vi khác nhau và phải có trạng thái, nội dung xác nhận tương ứng.
+Choosing "pay for this period" also does not imply "enable auto-renewal for future periods." The two intents have different scopes and must have distinct state and confirmation content.
 
-Nếu cho người dùng chuyển phương tiện thanh toán khi gia hạn, phải kiểm tra phương tiện mới thuộc bên trả tiền hợp lệ hoặc có ủy nhiệm phù hợp. Biết một token không phải là được quyền dùng nó.
+If users can switch payment methods during renewal, verify the new method belongs to a valid payer or has proper delegation. Knowing a token does not mean having permission to use it.
 
-### 6.2. Tác vụ tự động
+### 6.2. Automated tasks
 
-Worker chỉ được thực thi một quyền đã tồn tại theo chính sách; worker không tự tạo ra sự đồng ý. Một job đã được xếp lịch từ hôm trước phải đọc lại trạng thái trước khi bắt đầu thu tiền hôm nay.
+Workers may only execute existing authority per policy; workers never fabricate consent. A job scheduled yesterday must re-read current state before initiating a charge today.
 
-Ví dụ, tại lúc xếp hàng, `autoRenew = true`, nhưng sau đó người dùng đã tắt tự động gia hạn. Payload cũ trong hàng đợi không được dùng để ghi đè lựa chọn mới hoặc bỏ qua việc kiểm tra phiên bản.
+For example, when queued, `autoRenew = true`, but afterward the user disabled auto-renewal. Stale payloads in a queue must never overwrite newer choices or bypass version checks.
 
-Service account nên có phạm vi chức năng và tenant phù hợp. Việc nó được đọc nhiều đăng ký để lập lịch không đồng nghĩa nó được bỏ qua quy tắc về bên trả tiền hoặc giá của từng đăng ký.
+Service accounts should have narrow functional and tenant scopes. Being allowed to read multiple subscriptions for scheduling does not mean bypassing payer or pricing rules for individual subscriptions.
 
-### 6.3. Nhân viên vận hành và ngoại lệ
+### 6.3. Operators and exceptions
 
-Quyền hỗ trợ khách hàng không tự cho phép đánh dấu đã thanh toán hoặc gia hạn miễn phí. Nếu sản phẩm có quyền cấp thêm ngày, bỏ phí hoặc xử lý đặc biệt, cần loại thao tác, giới hạn, lý do và bằng chứng phê duyệt tương ứng.
+Customer support permissions do not inherently allow marking invoices as paid or renewing for free. If the product allows granting extra days, waiving fees, or special handling, dedicated operation types, limits, reasons, and approval evidence are required.
 
-Không thêm cờ `force=true` vào API gia hạn thông thường để bỏ mọi kiểm tra. Một ngoại lệ có thẩm quyền vẫn phải ghi rõ điều kiện nào được thay thế và ai cho phép; các kiểm tra tenant, đúng đối tượng và chống thực thi trùng vẫn phải giữ.
+Never add a `force=true` flag to the standard renewal API to skip all checks. An authorized exception must still record which condition was overridden and who approved it; tenant checks, object checks, and duplicate-execution protection must remain intact.
 
-## 7. Giá và thời hạn phải nằm trong phạm vi đã được phép
+## 7. Prices and terms must stay within authorized scope
 
-Máy chủ cần xây một ảnh chụp điều kiện cho kỳ, chẳng hạn:
+The server should build a conditions snapshot for the cycle, such as:
 
 ```text
 subscription_id
@@ -154,152 +154,152 @@ consent_id, consent_version
 policy_version
 ```
 
-Ảnh chụp này giúp chứng minh đã quyết định trên nội dung nào. Nó không có nghĩa là mọi giá trị đều được phép cũ mãi: trước khi nhận quyền thực thi, phải xác định ảnh chụp còn phù hợp với các điều kiện đang có hiệu lực hay cần lập lại hoặc yêu cầu xác nhận mới.
+This snapshot helps prove what terms a decision was based on. It does not mean values remain valid indefinitely: before claiming execution rights, verify whether the snapshot still aligns with active conditions or needs recalculation or reconfirmation.
 
-Ví dụ:
+Examples:
 
-- Giá được chấp thuận là 300.000 VND, giá mới thành 450.000 VND và vượt phạm vi đồng ý: không tự lấy giá mới để thu.
-- Client gửi `amountMinor = 1` cho kỳ giá 300.000 VND: không dùng giá của client.
-- Coupon chỉ hợp lệ cho kỳ đầu: không tiếp tục áp dụng vì payload gia hạn cũ chứa mã coupon.
-- Có 10 seat nhưng hợp đồng đã chốt 25 seat cho kỳ mới: cần đối chiếu số lượng và phạm vi đồng ý, không chỉ kiểm tra đơn giá.
-- Người dùng đổi gói giữa kỳ: phải có quy tắc xác định gói nào áp dụng tại ranh giới gia hạn; không để thứ tự job ngẫu nhiên quyết định giá.
+- Consented price was 300,000 VND, new price became 450,000 VND outside consented bounds: never charge the new price automatically.
+- Client sends `amountMinor = 1` for a 300,000 VND cycle: never use the client's price.
+- Coupon was valid only for the first period: never keep applying it because an old renewal payload contained the coupon code.
+- 10 seats currently exist, but contract locked 25 seats for the new period: reconcile both quantity and consented scope, not just unit price.
+- User switches plans mid-cycle: a rule must define which plan applies at the renewal boundary; never let random job ordering decide the price.
 
-Số tiền dùng kiểu số nguyên theo đơn vị tiền hệ thống hỗ trợ hoặc kiểu thập phân chính xác với quy tắc làm tròn rõ ràng. Kiểm tra miền giá trị và phép tính tràn số; không dùng số dấu phẩy động để so sánh số tiền đã thanh toán với số tiền phải trả.
+Monetary amounts use integers in the system's supported currency unit or exact decimals with explicit rounding rules. Check value bounds and arithmetic overflow; never use floating-point numbers to compare paid amounts against amounts due.
 
-Mốc kỳ được máy chủ tính theo lịch đã thống nhất. Khi gặp callback trễ, không đổi kỳ thành “một tháng kể từ lúc nhận callback” nếu ý định ban đầu là một kỳ lịch cố định.
+Cycle boundaries are calculated by the server per the agreed calendar. On late callbacks, never shift the cycle to "one month from callback receipt" if the original intent was a fixed calendar period.
 
-## 8. Máy trạng thái và cuộc đua với lệnh hủy
+## 8. State machine and races with cancellation
 
-Có thể tách trạng thái đăng ký khỏi trạng thái một lần gia hạn. `ACTIVE`, `CANCEL_AT_PERIOD_END`, `EXPIRED` mô tả vòng đời đăng ký; `PLANNED`, `PAYMENT_PENDING`, `APPLIED` mô tả tiến trình của một kỳ.
+Subscription state can be separated from single-renewal execution state. `ACTIVE`, `CANCEL_AT_PERIOD_END`, and `EXPIRED` describe the subscription lifecycle; `PLANNED`, `PAYMENT_PENDING`, and `APPLIED` describe a cycle's progress.
 
-Máy trạng thái minh họa cho kỳ:
+Illustrative state machine for a cycle:
 
 ```mermaid
 stateDiagram-v2
     [*] --> PLANNED
-    PLANNED --> AWAITING_REAUTH: Thiếu chấp thuận phù hợp
-    AWAITING_REAUTH --> PLANNED: Có chấp thuận mới hợp lệ
-    PLANNED --> AUTHORIZED: Kiểm tra nội dung và quyền
-    PLANNED --> CANCELLED: Hủy trước thực thi
-    AUTHORIZED --> CANCELLED: Hủy trước khi nhận quyền thực thi
-    AUTHORIZED --> EXECUTION_CLAIMED: Kiểm tra lại và nhận quyền xử lý
-    EXECUTION_CLAIMED --> PAYMENT_PENDING: Đã gửi, đang chờ kết quả
-    EXECUTION_CLAIMED --> OUTCOME_UNKNOWN: Không xác định kết quả gửi
-    PAYMENT_PENDING --> OUTCOME_UNKNOWN: Chưa xác định kết quả cuối
-    PAYMENT_PENDING --> PAID: Xác minh thành công
-    OUTCOME_UNKNOWN --> PAID: Đối soát xác nhận thành công
-    OUTCOME_UNKNOWN --> FAILED: Xác nhận thất bại cuối cùng
-    PAYMENT_PENDING --> FAILED: Xác nhận thất bại cuối cùng
-    PAID --> APPLIED: Cấp quyền sử dụng đúng một lần
+    PLANNED --> AWAITING_REAUTH: Missing suitable consent
+    AWAITING_REAUTH --> PLANNED: Valid new consent obtained
+    PLANNED --> AUTHORIZED: Content and permissions verified
+    PLANNED --> CANCELLED: Canceled before execution
+    AUTHORIZED --> CANCELLED: Canceled before claiming execution
+    AUTHORIZED --> EXECUTION_CLAIMED: Re-checked and processing claimed
+    EXECUTION_CLAIMED --> PAYMENT_PENDING: Sent, awaiting result
+    EXECUTION_CLAIMED --> OUTCOME_UNKNOWN: Send outcome uncertain
+    PAYMENT_PENDING --> OUTCOME_UNKNOWN: Final outcome not yet determined
+    PAYMENT_PENDING --> PAID: Verification succeeded
+    OUTCOME_UNKNOWN --> PAID: Reconciliation confirmed success
+    OUTCOME_UNKNOWN --> FAILED: Final failure confirmed
+    PAYMENT_PENDING --> FAILED: Final failure confirmed
+    PAID --> APPLIED: Usage rights granted exactly once
     CANCELLED --> [*]
     FAILED --> [*]
     APPLIED --> [*]
 ```
 
-`AUTHORIZED` chỉ ghi nhận kiểm tra đã đạt ở một thời điểm; bước sang `EXECUTION_CLAIMED` vẫn phải kiểm tra lại điều kiện có thể thay đổi. Một thao tác gia hạn thủ công có thể đi theo cùng máy trạng thái nhưng căn cứ chấp thuận là xác nhận cụ thể của người có quyền thay vì chấp thuận tự động.
+`AUTHORIZED` only records that checks passed at a point in time; transitioning to `EXECUTION_CLAIMED` still requires re-checking mutable preconditions. A manual renewal can follow the same state machine, with the authorization basis being an explicit confirmation from an authorized person rather than auto-renewal consent.
 
-Sơ đồ này giản lược một kỳ có một lần thu. Nếu sản phẩm cho thử lại sau một thất bại cuối cùng, cần mô hình `PaymentAttempt` riêng dưới cùng cycle, với điều kiện tạo lần thử mới rõ ràng. Không chuyển lỗi chưa rõ thành thất bại cuối cùng để tạo thêm lệnh thu.
+This diagram simplifies to one charge per cycle. If the product allows retrying after a final failure, model separate `PaymentAttempt` records under the same cycle, with explicit rules for creating new attempts. Never convert an uncertain error into a final failure just to create an additional charge command.
 
-### 8.1. Điểm phân xử giữa hủy và bắt đầu thực thi
+### 8.1. Arbitration point between cancellation and starting execution
 
-Một chính sách có thể dùng transaction nhận quyền xử lý làm điểm phân xử:
+A policy can use the execution-claim transaction as the arbitration point:
 
-- Nếu lệnh hủy commit trước khi cycle được `EXECUTION_CLAIMED`, không tạo ý định thu cho kỳ đó.
-- Nếu nhận quyền xử lý commit trước, hệ thống báo kỳ đang xử lý; yêu cầu hủy phải nói rõ hiệu lực đối với kỳ hiện tại và các kỳ sau.
+- If cancellation commits before the cycle reaches `EXECUTION_CLAIMED`, do not create a charge intent for that cycle.
+- If execution claim commits first, the system reports the cycle as in progress; the cancellation response must clearly state its effective scope for the current cycle and future cycles.
 
-Cả hai luồng phải khóa hoặc kiểm soát phiên bản trên cùng dữ liệu điều phối. Chỉ kiểm tra `autoRenew` ở worker rồi gọi mạng sau đó không tạo được ranh giới nhất quán.
+Both flows must lock or version-check the same coordination data. Simply checking `autoRenew` in a worker and calling the network afterward does not create a consistent boundary.
 
-Điểm nhận quyền xử lý không có nghĩa tiền đã bị thu. Nó xác định rằng hệ thống đã bắt đầu một lần thực thi mà việc hủy ngay có thể cần phối hợp với bên ngoài. Nếu sản phẩm cam kết vẫn có thể ngăn lần thu sau điểm này, phải thiết kế thêm cơ chế hủy hoặc xác minh với nhà cung cấp trước khi xác nhận lời hứa đó.
+Claiming execution does not mean money has been collected. It marks that the system has started an execution where immediate cancellation may require external coordination. If the product promises charges can still be stopped past this point, an additional cancellation or verification mechanism with the provider must be built before making that promise.
 
-### 8.2. Tắt tự động gia hạn không được làm mất dấu một khoản thu
+### 8.2. Disabling auto-renewal must not lose track of a charge
 
-Nếu người dùng tắt tự động gia hạn trong lúc kết quả thanh toán đang chưa rõ, hệ thống phải ngăn các lần thu mới theo hiệu lực đã xác định, đồng thời tiếp tục đối soát lần đang diễn ra. Không xóa cycle, bỏ qua callback hoặc đổi nó thành `CANCELLED` khi chưa biết có bị thu tiền hay không.
+If a user disables auto-renewal while a payment outcome is uncertain, the system must block new charges per the defined effective scope while continuing to reconcile the in-flight attempt. Never delete the cycle, ignore callbacks, or flip it to `CANCELLED` when it is unknown whether funds were collected.
 
-Trong chính sách minh họa, hủy sau khi đã nhận quyền xử lý có thể áp dụng từ kỳ sau, nên thành công của kỳ đang xử lý vẫn được áp dụng nếu đúng điều kiện đã chốt. Nếu chính sách yêu cầu hủy kỳ hiện tại và hoàn tiền khi khoản thu đã xảy ra, đó là luồng xử lý riêng có trạng thái và bằng chứng, không phải sửa lịch sử thanh toán thành thất bại.
+In the illustrative policy, canceling after execution has already been claimed may apply starting the next cycle, so success for the in-progress cycle still applies if finalized terms hold. If policy requires canceling the current cycle and refunding when capture already occurred, that is a separate workflow with its own state and evidence—not rewriting payment history to failed.
 
-## 9. Định danh kỳ, idempotency và thử lại thanh toán
+## 9. Cycle identity, idempotency, and payment retries
 
-### 9.1. Kỳ gia hạn phải có định danh ổn định
+### 9.1. Renewal cycles must have stable identifiers
 
-Client có thể gửi lại cùng yêu cầu với cùng key hoặc key mới; scheduler cũng có thể quét cùng đăng ký nhiều lần. Vì vậy, ngoài idempotency của HTTP, cần ràng buộc duy nhất cho một kỳ nghiệp vụ.
+Clients can resend the same request with the same key or a new key; schedulers can also scan the same subscription multiple times. Therefore, beyond HTTP idempotency, a unique constraint for a business cycle is required.
 
-Ví dụ, với hợp đồng không có nhiều kỳ song song:
+For example, for contracts without parallel cycles:
 
 ```text
 UNIQUE(tenant_id, subscription_id, period_start)
 ```
 
-`period_start` do máy chủ tính theo lịch của đăng ký. `period_end` và các điều kiện của kỳ được lưu và đối chiếu; thay đổi thời hạn phải đi theo nghiệp vụ thích hợp, không tạo một cycle mới chồng lên cùng đầu kỳ để tránh ràng buộc.
+`period_start` is calculated by the server per the subscription schedule. `period_end` and cycle terms are stored and verified; changing the term must go through proper business logic rather than creating an overlapping new cycle with the same period start to evade constraints.
 
-Đừng đưa `consent_version`, `worker_run_id` hoặc idempotency key vào thành phần làm một kỳ trở nên duy nhất. Nếu mỗi lần đổi chấp thuận hoặc mỗi lần chạy job lại tạo một cycle mới cho cùng kỳ, kẻ lạm dụng có thể đi vòng cơ chế chống trùng.
+Do not include `consent_version`, `worker_run_id`, or idempotency keys in the fields making a cycle unique. If every consent update or job run created a new cycle for the same period, abusers could bypass deduplication.
 
-Với hợp đồng có nhiều thành phần độc lập, phải định nghĩa khóa nghiệp vụ tương ứng, chẳng hạn thêm định danh thành phần hợp đồng. Điểm cần giữ là định danh phản ánh nghĩa vụ thực tế, không phải một giá trị tùy ý đổi được khi gửi lại.
+For contracts with multiple independent components, define the corresponding business key, such as adding a contract-component identifier. The key principle is that the identifier reflects the real obligation, not a mutable value sent on retry.
 
-### 9.2. Idempotency của lệnh từ client
+### 9.2. Client command idempotency
 
-Khóa idempotency có thể được lưu trong phạm vi:
+Idempotency keys can be stored within the scope:
 
 ```text
 (tenant_id, principal_or_client_id, operation, idempotency_key)
 ```
 
-Máy chủ gắn nó với fingerprint của nội dung có ý nghĩa và định danh cycle hoặc lệnh đã tạo:
+The server binds it to the fingerprint of meaningful content and the created cycle or command identifier:
 
-- Cùng key và cùng nội dung: trả cùng tài nguyên hoặc kết quả, không tạo ý định mới.
-- Cùng key nhưng đổi đăng ký, kỳ hoặc phương tiện thanh toán: trả xung đột theo hợp đồng.
-- Khác key nhưng cùng kỳ: ràng buộc nghiệp vụ vẫn dẫn về cùng cycle, không tạo kỳ thanh toán thứ hai.
+- Same key and same content: return the same resource or result, creating no new intent.
+- Same key but changed subscription, cycle, or payment method: return conflict per contract.
+- Different key but same cycle: business uniqueness constraint still resolves to the same cycle, creating no second billing period.
 
-Việc lưu key và tạo tài nguyên kết quả phải nhất quán. Khi trả lại kết quả cũ, vẫn xác thực và kiểm tra quyền hiện tại; một key không cấp quyền xem thông tin thanh toán của tổ chức khác.
+Storing the key and creating the resulting resource must be consistent. When returning a stored result, still authenticate and verify current authorization; a key never grants access to view another organization's billing info.
 
-### 9.3. Idempotency với nhà cung cấp
+### 9.3. Provider idempotency
 
-Mỗi `PaymentAttempt` có định danh lệnh ổn định đã được lưu trước khi gửi ra ngoài. Khi bị timeout hoặc worker chạy lại, dùng lại định danh của chính lần thử đó theo hợp đồng của nhà cung cấp.
+Each `PaymentAttempt` has a stable command identifier persisted before sending externally. On timeout or worker retry, reuse that exact attempt's identifier per the provider's contract.
 
 ```text
 Cycle K
-  └── Attempt A1: merchant_reference cố định
-        ├── Gửi lần đầu
-        ├── Gửi lại cùng ý định nếu nhà cung cấp bảo đảm idempotency
-        └── Tra cứu hoặc đối soát theo cùng định danh
+  └── Attempt A1: fixed merchant_reference
+        ├── Initial send
+        ├── Resend same intent if provider guarantees idempotency
+        └── Lookup or reconcile using same identifier
 ```
 
-Không tạo A2 chỉ vì chưa nhận được response của A1. Khi A1 còn có thể thành công, A2 có thể tạo một khoản thu thứ hai cho cùng kỳ.
+Never create A2 merely because A1's response was not received. While A1 can still succeed, A2 can produce a second charge for the same cycle.
 
-Nếu nhà cung cấp xác nhận A1 đã thất bại cuối cùng và không thể thành công về sau, sản phẩm có thể cho phép A2. Trước A2 phải kiểm tra lại quyền, hiệu lực chấp thuận, việc hủy, giới hạn thử lại và số tiền kỳ hiện tại. Không tự đổi phương tiện, số tiền hoặc điều kiện ngoài phạm vi cho phép.
+If the provider confirms A1 failed terminally and can never succeed later, the product may allow A2. Before A2, re-verify permissions, consent validity, cancellations, retry limits, and current cycle amount. Never silently switch methods, amounts, or terms outside authorized bounds.
 
-Một lần từ chối tạm thời không phải lúc nào cũng là bằng chứng về thất bại cuối cùng; trạng thái và mã lỗi phải được hiểu theo hợp đồng tích hợp. Nếu key bên ngoài hết thời gian bảo đảm chống trùng, không mặc định gửi lại vẫn an toàn; cần truy vấn hoặc đối soát trước khi phát sinh thêm hiệu lực.
+A temporary decline is not always proof of final failure; statuses and error codes must be interpreted per the integration contract. If an external key's deduplication window has expired, do not assume resending is safe; query or reconcile before causing further side effects.
 
-### 9.4. Cấp quyền sử dụng chỉ một lần
+### 9.4. Granting usage rights exactly once
 
-Một ràng buộc điển hình là:
+A typical constraint is:
 
 ```text
-UNIQUE(source_cycle_id) trên bản ghi cấp quyền cho kỳ
+UNIQUE(source_cycle_id) on the cycle entitlement grant record
 ```
 
-Nếu một kỳ sinh nhiều quyền con, dùng bản ghi áp dụng kỳ duy nhất ở cấp cha hoặc ràng buộc trên từng loại quyền phù hợp. Không đặt unique khiến một kỳ hợp lệ không thể có nhiều quyền con, cũng không để mỗi callback tự tạo cả một bộ quyền mới.
+If a cycle produces multiple sub-entitlements, use a unique parent cycle-application record or constraints per entitlement type as appropriate. Never set a unique constraint that prevents a valid cycle from having multiple sub-entitlements, nor let every callback mint a whole new set of entitlements.
 
-Không dùng cách sau cho mỗi callback thành công:
+Never use the following pattern on each success callback:
 
 ```text
-subscription.current_period_end += 1 tháng
+subscription.current_period_end += 1 month
 ```
 
-Callback trùng sẽ cộng thêm một tháng nữa. Thay vào đó, áp dụng đúng `cycle_start` và `cycle_end` đã chốt, kèm một dấu áp dụng duy nhất trong cùng transaction. Với mô hình các kỳ liền nhau của bài, còn cần kiểm tra đầu kỳ mới khớp ranh giới kỳ đã có. Nếu có khoảng trống hoặc chồng lấn, xử lý theo chính sách rõ ràng, không tự sửa bằng cách lấy giá trị ngày lớn hơn.
+Duplicate callbacks will add yet another month. Instead, apply the finalized `cycle_start` and `cycle_end` alongside a unique application marker in the same transaction. In this lesson's contiguous-cycle model, also check that the new period start matches the existing period boundary. If gaps or overlaps occur, handle per explicit policy rather than silently fixing by taking the greater date.
 
-## 10. Transaction nhận quyền thực thi và outbox
+## 10. Execution-claim transaction and outbox
 
-Các thao tác sau cần nằm trong cùng một quyết định cục bộ nhất quán:
+The following operations must sit inside the same consistent local decision:
 
-1. Đọc và bảo vệ đăng ký cùng cycle đang xử lý.
-2. Kiểm tra quyền người gọi hoặc quyền tiến trình đối với đúng đối tượng.
-3. Kiểm tra thời điểm được phép chạy, trạng thái hủy, phiên bản điều kiện và căn cứ chấp thuận.
-4. Kiểm tra bên trả tiền, phương tiện thanh toán và các lần thử đã tồn tại.
-5. Chuyển cycle sang trạng thái nhận quyền thực thi, tạo attempt và ghi outbox chứa ý định thu tiền.
+1. Read and protect the subscription and target cycle.
+2. Verify caller or process authorization for the exact object.
+3. Verify eligibility window, cancellation status, terms version, and consent basis.
+4. Verify payer, payment method, and existing attempts.
+5. Transition the cycle to execution-claimed, create the attempt, and write an outbox entry containing the charge intent.
 
-Thời điểm được phép chạy lấy từ đồng hồ máy chủ và lịch đã lưu, không từ `clientNow` hoặc một cờ `isDue` trong request. Một scheduler chạy sớm không được tự bỏ quy tắc chốt kỳ; nếu sản phẩm cho thu trước ngày bắt đầu kỳ thì cửa sổ đó phải được mô hình hóa.
+The eligible run time comes from the server clock and stored schedule, never from `clientNow` or an `isDue` flag in the request. A scheduler running early must not bypass period-closing rules; if the product collects before the period start date, that window must be modeled explicitly.
 
-Mã giả Java dưới đây minh họa cách tách quyết định cục bộ khỏi gọi mạng. Nó giả định các dữ liệu điều phối và chính sách được lưu hoặc được kiểm chứng theo phiên bản trong cùng ranh giới nhất quán. Đây không phải mã triển khai đầy đủ.
+The Java pseudocode below illustrates separating local decisions from network calls. It assumes coordination data and policies are persisted or version-checked within the same consistency boundary. This is not production-ready code.
 
 ```java
 @Transactional
@@ -312,7 +312,7 @@ public RenewalReceipt claimRenewal(
 
     access.requireCanInitiateRenewal(actor, sub);
 
-    // Đầu kỳ phải khớp lịch máy chủ; client không tự chọn kỳ tùy ý.
+    // Period start must match server schedule; clients cannot pick arbitrary cycles.
     schedule.requireKnownCycleStart(sub, cycleStart);
     var cycle = cycles.findOrCreateForUpdate(sub, cycleStart);
     // UNIQUE(tenantId, subscriptionId, periodStart).
@@ -328,7 +328,7 @@ public RenewalReceipt claimRenewal(
         .orElseThrow(ReauthorizationRequired::new);
     var terms = pricing.resolveAuthoritativeTerms(sub, cycle);
 
-    // Không âm thầm thay số tiền hoặc gói ngoài nội dung đã cho phép.
+    // Never silently alter amount or plan outside consented terms.
     consent.requireCovers(terms, cycle);
     cycle.requireTermsConsistentOrRequireReauthorization(terms);
 
@@ -342,7 +342,7 @@ public RenewalReceipt claimRenewal(
     var attempt = attempts.create(
         cycle.id(), terms.amountMinor(), terms.currency(),
         payer.id(), method.id(), consent.id(), consent.version()
-    ); // Tạo merchantReference ổn định và lưu trước khi gọi mạng.
+    ); // Generate stable merchantReference and persist before network call.
 
     cycle.claimExecution(attempt.id(), consent.version(), terms);
     outbox.appendChargeRequested(attempt.id());
@@ -351,63 +351,63 @@ public RenewalReceipt claimRenewal(
 }
 ```
 
-Các giả định cần được thực hiện trong hệ thống thật:
+Assumptions required in a real system:
 
-- Các hàm `ForUpdate` thật sự khóa trạng thái cần bảo vệ; không chỉ mang tên như vậy.
-- Cả luồng hủy, sửa điều kiện và nhận quyền xử lý dùng cùng quy tắc khóa hoặc so sánh phiên bản. Khóa một dòng không tự bảo vệ thay đổi độc lập ở dịch vụ khác.
-- `findOrCreateForUpdate` xử lý xung đột unique khi hai worker cùng tạo cycle; nó không chỉ là “SELECT rồi INSERT” thiếu bảo vệ.
-- Hàm kiểm tra đủ điều kiện giới hạn trạng thái nguồn. Ví dụ này không dùng gia hạn để tự khôi phục một đăng ký `EXPIRED` hoặc thay đổi một trial chưa có chấp thuận thu tiền; các trường hợp đó cần luồng tương ứng.
-- Khi cùng thao tác nhiều đối tượng, mọi luồng liên quan tuân theo thứ tự khóa nhất quán. Deadlock hoặc xung đột phiên bản được thử lại toàn bộ với dữ liệu mới.
-- Không có lời gọi thu tiền trong transaction cơ sở dữ liệu này. Outbox chỉ được gửi sau commit.
-- Consumer của outbox xử lý lại cùng attempt, không tạo attempt mới cho mỗi lần nhận thông điệp.
-- Việc retry một attempt đã xác nhận thất bại dùng quy trình riêng có kiểm tra lại; không đi vòng bằng cách đổi kỳ.
+- `ForUpdate` methods genuinely lock the protected state, rather than merely carrying the name.
+- Cancellation, terms-editing, and execution-claim flows use the same locking protocol or version comparison. Locking one row does not automatically protect independent changes in another service.
+- `findOrCreateForUpdate` handles unique conflicts when two workers concurrently create the cycle; it is not an unprotected "SELECT then INSERT."
+- Eligibility checks restrict source states. This example does not use renewal to revive an `EXPIRED` subscription or alter a trial lacking charge consent; those cases require dedicated workflows.
+- When acting on multiple objects, all related flows follow a consistent lock order. Deadlocks or version conflicts retry the whole operation with fresh data.
+- No charge calls occur inside this database transaction. The outbox dispatches only after commit.
+- Outbox consumers reprocess the same attempt rather than creating a new attempt per message delivery.
+- Retrying a confirmed-failed attempt uses a separate re-checked workflow; never bypass it by changing the cycle.
 
-Nếu transaction rollback, không tồn tại ý định thu đã commit để worker thực thi. Nếu commit nhưng process chết trước khi gửi, outbox còn đó để phục hồi. Nếu gửi thành công rồi process chết trước khi lưu kết quả, hệ thống phải dùng định danh attempt để truy vấn hoặc nhận lại kết quả, không suy ra rằng chưa thu tiền.
+If the transaction rolls back, no committed charge intent exists for workers to execute. If it commits and the process crashes before sending, the outbox remains for recovery. If sending succeeds and the process crashes before saving the result, the system uses the attempt identifier to query or recover the result rather than assuming no charge occurred.
 
-## 11. Xác minh thanh toán và áp dụng kỳ
+## 11. Verifying payment and applying the cycle
 
-### 11.1. Callback là dữ liệu bên ngoài
+### 11.1. Callbacks are external data
 
-Không cho client gọi một endpoint với `paymentStatus = SUCCESS` để tự mở khóa kỳ mới. Callback hoặc sự kiện tích hợp phải được xác minh theo cơ chế của nhà cung cấp; khi cần, đối chiếu lại bằng truy vấn server-to-server.
+Never let a client call an endpoint with `paymentStatus = SUCCESS` to unlock a new period. Callbacks or integration events must be verified per the provider's mechanism; when needed, cross-check via server-to-server queries.
 
-Sau khi xác minh nguồn gửi, vẫn cần đối chiếu ý nghĩa nghiệp vụ:
+After authenticating the sender, still reconcile business semantics:
 
-| Trường cần đối chiếu | Rủi ro nếu bỏ qua |
+| Fields to reconcile | Risk if skipped |
 | --- | --- |
-| Định danh merchant hoặc bên nhận tiền | Dùng một giao dịch thuộc tài khoản nhận tiền khác |
-| Định danh giao dịch và attempt | Gắn một khoản thu cho nhiều cycle |
-| Số tiền và loại tiền | Dùng giao dịch giá thấp hoặc sai đơn vị để mở gói đắt hơn |
-| Bên trả tiền và tham chiếu đã chốt | Gán kết quả của đối tượng khác cho đăng ký hiện tại |
-| Trạng thái có đủ điều kiện áp dụng | Nhầm đang xử lý hoặc mới được chấp thuận thanh toán với kết quả hoàn tất cần thiết |
-| Cycle và phiên bản nội dung | Áp dụng khoản thu cũ vào kỳ hoặc gói mới |
+| Merchant or payee identifier | Accepting a transaction belonging to another receiving account |
+| Transaction and attempt identifier | Applying one payment to multiple cycles |
+| Amount and currency | Using a low-value or wrong-currency transaction to unlock a pricier plan |
+| Payer and finalized references | Crediting another entity's outcome to the current subscription |
+| Status eligible for application | Confusing pending or merely authorized payment with required settlement |
+| Cycle and terms revision | Applying an old payment to a new period or plan |
 
-Chỉ đối chiếu các thuộc tính thực sự được nhà cung cấp cam kết trả về hoặc có thể xác minh. Nếu không thể kiểm chứng một quan hệ cần thiết, cần thiết kế thêm tham chiếu hoặc bước đối soát; không tự tin vào một trường do phía gọi tự gắn vào.
+Only reconcile attributes that the provider actually guarantees in responses or that can be verified. If a needed link cannot be verified, design an additional reference or reconciliation step; never blindly trust a field attached by the calling party.
 
-### 11.2. Transaction áp dụng kết quả
+### 11.2. Result-application transaction
 
-Với một khoản thu thành công hợp lệ, transaction cục bộ có thể:
+For a valid successful charge, the local transaction can:
 
-1. Khóa hoặc kiểm soát phiên bản trên đăng ký, cycle và attempt theo thứ tự đã thống nhất.
-2. Ghi nhận định danh giao dịch bên ngoài với ràng buộc duy nhất trong phạm vi nhà cung cấp và merchant thích hợp.
-3. Chuyển attempt và cycle sang kết quả thành công nếu chuyển trạng thái hợp lệ.
-4. Tạo dấu áp dụng hoặc `EntitlementGrant` duy nhất cho cycle.
-5. Cập nhật ranh giới kỳ theo lịch đã chốt và lưu sự kiện outbox để thông báo.
+1. Lock or version-check the subscription, cycle, and attempt in the agreed order.
+2. Record the external transaction identifier with a unique constraint scoped to the provider and merchant.
+3. Transition the attempt and cycle to success if the transition is valid.
+4. Create the unique application marker or `EntitlementGrant` for the cycle.
+5. Update period boundaries per the finalized schedule and write an outbox event for notification.
 
-Nếu dấu áp dụng đã tồn tại, trả lại kết quả cũ. Không thực hiện phép cộng ngày lần nữa.
+If the application marker already exists, return the prior outcome. Never perform date addition again.
 
-Nếu nghiệp vụ thu tiền và cấp quyền thuộc hai dịch vụ, một transaction không bao trùm cả hai. Dịch vụ cấp quyền cần chống trùng theo cycle hoặc định danh sự kiện nghiệp vụ, còn phía thanh toán cần trạng thái bền vững để tiếp tục gửi đến khi được xử lý. Không đánh dấu đã áp dụng chỉ vì đã phát một thông điệp chưa có bằng chứng xử lý.
+If billing and entitlement management live in separate services, one transaction cannot span both. The entitlement service must deduplicate by cycle or business event identifier, while the payment side needs durable state to keep delivering until processed. Never mark applied merely because a message was published without processing proof.
 
-### 11.3. Sự kiện đến trễ hoặc sai thứ tự
+### 11.3. Late or out-of-order events
 
-Một sự kiện `PENDING` cũ không được kéo lùi kết quả đã xác minh `PAID`. Sự kiện thất bại không chắc chắn không được ghi đè thành công đã có bằng chứng. Nếu nhận hai kết quả cuối mâu thuẫn hoặc một giao dịch không khớp, lưu dữ liệu và đối soát thay vì chọn theo thời điểm nhận gần nhất.
+An old `PENDING` event must not regress a verified `PAID` result. An uncertain failure event must not overwrite an evidenced success. If two conflicting terminal results arrive or a transaction mismatches, persist the data and reconcile rather than picking whichever arrived most recently.
 
-Sau khi khoản thu của một lần thực thi đã được cho phép thành công, việc chấp thuận cho các lần thu tương lai bị thu hồi không phải lý do để bỏ qua khoản thu đó. Cần giải quyết nghĩa vụ hiện có theo chính sách hủy, cấp dịch vụ hoặc hoàn tiền tương ứng. Xác minh kết quả cũ không đồng nghĩa được tạo thêm lệnh thu mới.
+Once an authorized execution's charge has succeeded, revoking consent for future charges is no reason to ignore that payment. Settle the existing obligation via the appropriate cancellation, service grant, or refund policy. Verifying a past outcome does not authorize creating a new charge command.
 
-Nếu bị thu trùng bên ngoài dù hệ thống chỉ muốn một lần, ghi nhận khoản bất thường và xử lý bù có kiểm soát. Không cấp thêm tháng để che đi sự cố và không xóa bằng chứng của khoản thu thứ hai.
+If charged twice externally despite intending once, record the anomaly and handle compensation in a controlled manner. Never grant extra months to hide the incident, and never delete evidence of the second charge.
 
-## 12. Hợp đồng API tránh cho client tự cấp quyền
+## 12. API contracts preventing client self-granting
 
-Một API gia hạn thủ công có thể nhận ý định và phiên bản điều kiện đã được hiển thị:
+A manual renewal API can accept intent and the displayed terms version:
 
 ```http
 POST /subscriptions/sub_801/renewal-requests
@@ -422,18 +422,18 @@ Content-Type: application/json
 }
 ```
 
-Máy chủ kiểm tra quote còn hiệu lực, thuộc đúng đăng ký và người có quyền, rồi đối chiếu giá, kỳ, bên trả tiền và phương tiện thanh toán. `quoteId` không phải chứng cứ xác nhận nếu người gọi chưa có hành động chấp thuận theo hợp đồng sản phẩm; endpoint này phải có ý nghĩa rõ ràng là yêu cầu thực hiện nội dung đã hiển thị.
+The server checks that the quote is valid, belongs to the right subscription and an authorized caller, and reconciles price, cycle, payer, and payment method. `quoteId` is not confirmation proof unless the caller performed an explicit acceptance action per the product contract; this endpoint must clearly mean requesting execution of the displayed terms.
 
-Các trường sau không được dùng làm nguồn thẩm quyền từ client:
+The following fields must never be trusted as authoritative from the client:
 
 ```text
 isAuthorized, paymentStatus, approvedBy, tenantId,
 renewedUntil, consentVersionToTrust, totalPaid, forceRenewal
 ```
 
-Nếu client gửi chúng, API xử lý theo hợp đồng giới hạn trường được phép ghi và không gán thẳng vào entity. Đặc biệt, `renewedUntil` phải do máy chủ tính từ cycle hợp lệ; không nhận một ngày bất kỳ rồi lưu làm quyền sử dụng mới.
+If clients send them, the API enforces a strict writable-fields contract and never binds them directly to entities. In particular, `renewedUntil` must be computed server-side from the valid cycle; never accept an arbitrary date and save it as new usage rights.
 
-Một response chờ xử lý có thể là:
+A pending response might look like:
 
 ```json
 {
@@ -446,95 +446,95 @@ Một response chờ xử lý có thể là:
 }
 ```
 
-Hai mốc UTC này tương ứng đầu ngày 01/01/2027 và 01/02/2027 theo múi giờ của ví dụ. Response chỉ nói hệ thống đang xử lý; client không được coi đó là bằng chứng đã gia hạn thành công. Trạng thái quyền sử dụng phải lấy từ nguồn máy chủ có thẩm quyền.
+These two UTC timestamps correspond to the start of 2027-01-01 and 2027-02-01 in the example's timezone. The response only states the system is processing; clients must not treat it as proof that renewal succeeded. Entitlement status must come from an authoritative server source.
 
-Cập nhật tự động gia hạn và hủy cần endpoint có ngữ nghĩa riêng. Bật lại tự động gia hạn phải có hành động đủ thẩm quyền và căn cứ chấp thuận còn phù hợp; không để một request gia hạn cũ đến trễ tự bật lại cờ đã bị tắt.
+Updating auto-renewal and canceling require endpoints with distinct semantics. Re-enabling auto-renewal requires an authorized action and valid consent basis; never let a stale late-arriving renewal request re-enable a disabled flag.
 
-## 13. Kiểm thử các tình huống lạm dụng logic
+## 13. Testing logic abuse scenarios
 
-Sau mỗi kiểm thử, đọc cycle, attempt, trạng thái chấp thuận, lệnh thu đã phát, dấu áp dụng và mốc quyền sử dụng. Chỉ kiểm tra mã HTTP sẽ bỏ sót trường hợp API trả lỗi nhưng đã có hiệu lực bên ngoài.
+After every test, inspect the cycle, attempt, consent status, dispatched charge commands, application markers, and entitlement timestamps. Checking HTTP status codes alone misses cases where an API returned an error yet external side effects still occurred.
 
-| Tình huống | Cách tạo tình huống | Kết quả cần chứng minh |
+| Scenario | How to trigger | Outcome to prove |
 | --- | --- | --- |
-| Sai tenant | Đổi `subscriptionId` sang tổ chức khác | Không lộ dữ liệu hoặc tạo ý định gia hạn ngoài quyền |
-| Sai người trả tiền | Chọn phương tiện của bên khác không có ủy nhiệm | Không phát lệnh thu |
-| Chỉ có thẻ đã lưu | Tự gia hạn khi không có chấp thuận phù hợp | Bị chặn hoặc yêu cầu xác nhận mới |
-| Bỏ xác nhận | Gửi `isAuthorized=true` hoặc gọi thẳng endpoint nội bộ | Không thay thế được căn cứ chấp thuận |
-| Giá ngoài phạm vi | Giá từ 300.000 lên 450.000 ngoài điều kiện cho phép | Không tự thu theo giá mới |
-| Sửa quote hoặc kỳ | Dùng quote của đăng ký khác, quote hết hạn hoặc ngày do client bịa | Không tạo cycle trái lịch hoặc dùng điều kiện sai |
-| Đã tắt tự động gia hạn | Để job cũ chạy sau khi lệnh tắt đã commit | Job không bắt đầu lần thu mới bị chặn bởi hiệu lực hủy |
-| Hai worker cùng kỳ | Đồng thời nhận xử lý cùng đăng ký và đầu kỳ | Một cycle và một quyền thực thi hợp lệ cho kỳ |
-| Đổi idempotency key | Gửi nhiều key cho cùng kỳ | Không tạo nhiều cycle hoặc nhiều lần thu đang còn khả năng thành công |
-| Timeout sau khi gửi | Nhà cung cấp đã nhận nhưng response bị mất | Không tạo attempt mới khi kết quả cũ chưa rõ |
-| Callback trùng | Gửi lại cùng bằng chứng thành công nhiều lần | Một dấu áp dụng, mốc kết thúc không tăng lặp |
-| Callback sai tiền | Thành công với số tiền hoặc loại tiền khác | Không cấp quyền như thể đã trả đúng |
-| Callback sai thứ tự | Thành công rồi nhận thông báo chờ cũ | Không kéo lùi trạng thái đã chốt |
-| Hủy cạnh tranh với claim | Đồng bộ hai transaction tại điểm quyết định | Kết quả tuân theo điểm phân xử và phản hồi đúng hiệu lực hủy |
-| Mất quyền thao tác | Người dùng bị gỡ quyền rồi gửi lại lệnh thủ công | Không thực hiện thao tác mới dựa vào session hoặc quote cũ |
-| Lỗi khi cấp quyền | Thanh toán thành công nhưng transaction áp dụng rollback | Giữ bằng chứng thanh toán, có thể áp dụng lại đúng một lần |
-| Gia hạn chạy sớm | Scheduler gọi trước cửa sổ được phép | Không bỏ kiểm tra thời gian vì là tác vụ hệ thống |
-| Bật lại ngoài ý muốn | Request cũ đến sau khi đã tắt tự động gia hạn | Không tự tái lập chấp thuận hoặc bật lại cấu hình |
+| Wrong tenant | Swap `subscriptionId` to another organization | Neither leaks data nor creates unauthorized renewal intent |
+| Wrong payer | Pick another entity's method without delegation | No charge command dispatched |
+| Saved card only | Attempt auto-renewal without valid consent | Blocked or requires fresh confirmation |
+| Bypass confirmation | Send `isAuthorized=true` or call internal endpoint directly | Cannot substitute for consent basis |
+| Out-of-scope price | Price increases from 300,000 to 450,000 outside allowed terms | Does not auto-charge the new price |
+| Tamper quote or cycle | Use another subscription's quote, expired quote, or client-invented dates | Does not create off-schedule cycles or use wrong terms |
+| Auto-renewal turned off | Run stale job after disable command commits | Job does not initiate a new charge blocked by cancellation |
+| Two workers on same cycle | Concurrently claim the same subscription and period start | One cycle and one valid execution claim for the period |
+| Change idempotency key | Submit multiple keys for the same cycle | Does not create multiple cycles or concurrent live charge attempts |
+| Timeout after send | Provider received request but response lost | No new attempt created while prior outcome is uncertain |
+| Duplicate callback | Replay identical success evidence multiple times | One application marker; period end does not increment repeatedly |
+| Mismatched callback amount | Success with different amount or currency | Does not grant rights as if paid correctly |
+| Out-of-order callback | Success followed by stale pending notice | Does not regress finalized state |
+| Cancel racing with claim | Synchronize two transactions at decision point | Outcome follows arbitration point and reflects accurate cancel effect |
+| Lost operational authority | Revoke user permissions then replay manual command | No new action executed using old session or quote |
+| Failure granting rights | Payment succeeds but apply transaction rolls back | Preserves payment evidence; can be re-applied exactly once |
+| Early renewal run | Scheduler runs before allowed window | Does not skip time checks simply because it is a system job |
+| Unintended re-enable | Stale request arrives after auto-renewal disabled | Does not re-establish consent or re-enable configuration |
 
-### 13.1. Kiểm thử đồng thời phải có điểm tranh chấp thật
+### 13.1. Concurrency tests need real contention points
 
-Hai request nối tiếp không đủ chứng minh cơ chế chống race condition. Dùng hai transaction hoặc kết nối độc lập, có điểm đồng bộ để hai luồng cùng cạnh tranh trên trạng thái ban đầu.
+Two sequential requests do not prove race protection. Use two independent transactions or connections with a synchronization barrier so both threads contend on the initial state.
 
-Với hai worker cùng gia hạn một kỳ, cần kiểm tra:
-
-```text
-Số cycle của cùng khóa nghiệp vụ = 1
-Số attempt đang có khả năng thành công cho kỳ <= 1
-Số ý định thu độc lập = 1
-Số lần áp dụng quyền sử dụng <= 1
-Mốc kỳ sau áp dụng = cycle_end đã chốt
-```
-
-Outbox có thể phát lại cùng thông điệp, nên số lần truyền mạng không nhất thiết bằng một. Cần chứng minh các lần phát lại dùng cùng định danh và không tạo hiệu lực kinh tế mới, thay vì chỉ đếm số lần hàm gửi được gọi.
-
-Với hủy và claim, chạy được cả hai thứ tự commit. Nếu hủy thắng, không có ý định thu cho kỳ bị chặn. Nếu claim thắng, phản hồi hủy phải thể hiện lần hiện tại đang xử lý và hiệu lực tiếp theo, đồng thời không tạo thêm lần thu mới sau hiệu lực thu hồi.
-
-### 13.2. Kiểm thử theo chuỗi hành động
-
-Các chuỗi sau giúp phát hiện lỗi mà kiểm thử từng endpoint riêng lẻ khó thấy:
+With two workers renewing the same cycle, assert:
 
 ```text
-Chấp thuận → xếp lịch → tắt tự động gia hạn → worker chạy
-Lấy quote → đổi giá → xác nhận quote cũ
-Claim → gửi thanh toán → timeout → worker khởi động lại
-Thanh toán thành công → callback trùng → callback cũ đến trễ
-Thu hồi chấp thuận → gửi lại request bật cũ
-Thất bại cuối cùng → đổi phương tiện → thử lại trong cùng cycle
-Hủy cạnh tranh với claim → callback thành công đến trễ
+Cycles with same business key = 1
+Potentially succeeding attempts for cycle <= 1
+Independent charge intents = 1
+Entitlement applications <= 1
+Period boundary after apply = finalized cycle_end
 ```
 
-Có thể sinh các chuỗi và kiểm tra bất biến sau mỗi bước đã commit: không gia hạn ngoài quyền, không tạo nhiều nghĩa vụ cho cùng kỳ, không thử thu mới khi còn kết quả chưa rõ và không áp dụng một kỳ nhiều lần.
+The outbox may redeliver the same message, so network transmission count is not necessarily one. Prove that retries reuse the same identifier and create no new economic effect, rather than simply counting how many times a send function was called.
 
-## 14. Audit, đối soát và phát hiện lạm dụng
+For cancel vs. claim, test both commit orders. If cancel wins, no charge intent exists for the blocked period. If claim wins, the cancel response must reflect that the current cycle is processing and show effective timing for future cycles, while creating no new charges past revocation effect.
 
-Dấu vết cần giải thích được vì sao một lần gia hạn được phép, không chỉ ghi rằng “job chạy thành công”. Những dữ liệu quan trọng gồm:
+### 13.2. Sequence-based testing
 
-- Tenant, đăng ký, cycle và khoảng thời gian được gia hạn.
-- Người hoặc tiến trình khởi tạo; danh tính có thẩm quyền chấp thuận và phạm vi ủy nhiệm.
-- Consent ID, phiên bản điều khoản, giá, gói, chính sách và điều kiện đã chốt.
-- Bên trả tiền và tham chiếu phương tiện; không ghi bí mật thanh toán hoặc token truy cập vào log.
-- Thời điểm nhận quyền thực thi, thời điểm yêu cầu hủy và hiệu lực hủy được xác nhận.
-- Attempt ID, định danh đối chiếu bên ngoài, kết quả xác minh và dấu áp dụng quyền sử dụng.
+The following sequences uncover bugs hard to spot by testing endpoints in isolation:
 
-Bằng chứng của thay đổi thành công phải được lưu bền vững cùng ranh giới thích hợp. Nếu cần lưu một quyết định bị từ chối, lưu qua cơ chế sự kiện bảo mật phù hợp; một dòng audit nằm trong transaction đã rollback sẽ không còn tồn tại.
+```text
+Consent → schedule → disable auto-renewal → worker runs
+Fetch quote → change price → confirm old quote
+Claim → send payment → timeout → worker restarts
+Payment succeeds → duplicate callback → stale late callback
+Revoke consent → replay old enable request
+Final failure → switch method → retry in same cycle
+Cancel racing with claim → late success callback arrives
+```
 
-Đối soát cần phát hiện ít nhất: đã thu nhưng chưa cấp quyền, đã cấp quyền nhưng chưa có căn cứ thu hoặc miễn phí hợp lệ, nhiều khoản thu cho cùng kỳ, số tiền không khớp và cycle chưa rõ kết quả quá lâu. Xử lý các chênh lệch qua quy trình có thẩm quyền, giữ nguyên bằng chứng gốc.
+Sequence generation can be automated and invariants verified after every committed step: no unauthorized renewal, no multiple obligations for the same cycle, no new charge attempt while outcome is uncertain, and no applying the same cycle more than once.
 
-Tín hiệu lạm dụng có thể là nhiều yêu cầu đổi key cho cùng kỳ, lặp lại việc chọn phương tiện không thuộc quyền, liên tục thử gia hạn ngoài cửa sổ, hoặc nhân viên vận hành dùng ngoại lệ trên nhiều tổ chức. Cảnh báo hỗ trợ phát hiện; kiểm tra quyền và bất biến vẫn phải chặn ngay trong luồng thực thi.
+## 14. Audit, reconciliation, and abuse detection
 
-## 15. Tự đánh giá thiết kế
+Audit trails must explain why a renewal was authorized, not merely log "job succeeded." Key data includes:
 
-1. Hệ thống chứng minh quyền gia hạn bằng dữ liệu nào ngoài `ACTIVE` và `autoRenew=true`?
-2. Bản chấp thuận có bao phủ đúng gói, số tiền, kỳ, bên trả tiền và phương tiện hiện tại không?
-3. Job cũ có thể vượt một lệnh hủy mới không, và đâu là điểm phân xử giữa hai luồng?
-4. Nếu client đổi key hoặc scheduler chạy lại, điều gì vẫn giữ cùng một định danh kỳ?
-5. Nếu nhà cung cấp timeout, điều gì ngăn tạo một lần thu mới khi lần cũ còn có thể thành công?
-6. Callback được đối chiếu những gì trước khi cấp quyền, và callback trùng bị chặn ở đâu?
-7. Hệ thống áp dụng mốc kỳ đã chốt hay cộng thêm thời gian mỗi lần nhận thông báo?
-8. Khi chấp thuận bị thu hồi, hệ thống ngăn các lần thu mới và xử lý kết quả cũ khác nhau như thế nào?
+- Tenant, subscription, cycle, and renewed period window.
+- Initiating user or process; authoritative consenting identity and delegation scope.
+- Consent ID, terms version, price, plan, policy, and finalized conditions.
+- Payer and method reference; never log payment secrets or access tokens.
+- Execution claim timestamp, cancellation request time, and confirmed cancellation effect.
+- Attempt ID, external reconciliation identifier, verification result, and entitlement application marker.
 
-Renewal authorization an toàn gắn một kỳ gia hạn với đúng chủ thể, căn cứ chấp thuận và điều kiện thực thi. Quyền thao tác, thanh toán và quyền sử dụng cần có quan hệ kiểm chứng được, cùng cơ chế chống trùng và phục hồi để vẫn đúng khi hủy, thử lại, callback đến trễ hoặc nhiều worker hoạt động đồng thời.
+Evidence of successful changes must be persisted durably within the appropriate boundary. If denied decisions must be logged, use an appropriate security event mechanism; an audit row inside a rolled-back transaction ceases to exist.
+
+Reconciliation must detect at least: charged without granting entitlements, granted entitlements without valid payment or free-tier basis, multiple charges for the same cycle, mismatched amounts, and cycles stuck with uncertain outcomes too long. Resolve discrepancies via an authorized workflow while preserving original evidence.
+
+Abuse signals may include repeated requests rotating keys for the same cycle, repeatedly selecting unauthorized payment methods, continuously probing renewals outside windows, or operators applying overrides across many organizations. Alerts support detection; authorization checks and invariants must still block directly inside the execution path.
+
+## 15. Design self-review
+
+1. Besides `ACTIVE` and `autoRenew=true`, what data proves renewal authorization?
+2. Does the consent cover the exact current plan, amount, cycle, payer, and payment method?
+3. Can a stale job bypass a new cancellation command, and where is the arbitration point between the two flows?
+4. If a client rotates keys or a scheduler reruns, what preserves the single cycle identity?
+5. If the provider times out, what prevents creating a new charge while the old one might still succeed?
+6. What is reconciled on callbacks before granting entitlements, and where are duplicate callbacks blocked?
+7. Does the system apply finalized cycle boundaries, or add time on every notification received?
+8. When consent is revoked, how does the system treat blocking new charges differently from handling past outcomes?
+
+Safe renewal authorization binds a renewal cycle to the exact principal, consent basis, and execution preconditions. Operational permissions, billing, and usage rights require verifiable links alongside deduplication and recovery mechanisms so behavior remains correct across cancellations, retries, late callbacks, and concurrent workers.

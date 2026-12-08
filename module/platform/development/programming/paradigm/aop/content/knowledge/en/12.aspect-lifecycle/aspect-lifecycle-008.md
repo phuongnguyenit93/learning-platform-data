@@ -1,32 +1,32 @@
-# Nguy cơ rò rỉ bộ nhớ và giữ đối tượng ngoài ý muốn trong vòng đời aspect (AOP)
+# Memory Leak Risks and Unintended Object Retention in Aspect Lifecycles (AOP)
 
-Trong lập trình hướng khía cạnh (**Aspect-Oriented Programming – AOP**), một **aspect** chứa mã cắt ngang (*advice*) áp dụng tại các **điểm can thiệp** (*join point*) được **pointcut** lựa chọn. Aspect có thể tồn tại suốt vòng đời ứng dụng, theo từng đối tượng, từng luồng điều khiển hoặc theo một chính sách instantiation riêng nếu công nghệ hỗ trợ. Chính sự chênh lệch giữa **vòng đời của aspect** và **vòng đời dữ liệu mà advice quan sát** tạo ra nguy cơ rò rỉ bộ nhớ (*memory leak*) hoặc giữ đối tượng lâu hơn dự kiến (*unintended retention*).
+In **Aspect-Oriented Programming (AOP)**, an **aspect** contains cross-cutting code (*advice*) applied at **join points** selected by **pointcuts**. An aspect may live for the entire application lifecycle, per object, per control flow, or under another instantiation policy if supported by the technology. The mismatch between **the aspect's lifecycle** and **the lifecycle of the data observed by advice** creates risks of *memory leaks* or *unintended retention* (keeping objects alive longer than expected).
 
-Ví dụ, một aspect dùng chung suốt ứng dụng ghi `lastRequest = request` trong field. Sau khi xử lý xong, request lẽ ra không cần thiết nữa, nhưng **aspect vẫn giữ tham chiếu mạnh tới request**. Nếu request còn giữ một payload lớn, session, user context hoặc cây đối tượng, những đối tượng ấy có thể tiếp tục *reachable* từ một gốc GC (*GC root*) và chưa được thu gom.
+For example, an application-wide shared aspect assigns `lastRequest = request` in a field. Once processing finishes, the request should no longer be needed, yet **the aspect still holds a strong reference to the request**. If the request retains a large payload, session, user context, or object tree, those objects remain *reachable* from a *GC root* and are not collected.
 
-Nguy cơ không chỉ là một field. Listener đăng ký ở singleton event bus, `ThreadLocal` trên thread pool, cache metadata khóa theo `Class`/`ClassLoader`, callback bất đồng bộ hoặc proxy được lưu trong registry sống lâu đều có thể làm **vòng đời của một đối tượng ngắn hạn bị kéo dài**. Ngược lại, **không phải mọi đối tượng còn sống sau một lời gọi đều là leak**: cache có giới hạn và dữ liệu cần được giữ theo hợp đồng vẫn có thể là retention hợp lệ.
+The risk is not limited to a single field. Listeners registered on a singleton event bus, `ThreadLocal` values on thread pools, metadata caches keyed by `Class`/`ClassLoader`, asynchronous callbacks, or proxies stored in long-lived registries can all **extend the lifetime of short-lived objects**. Conversely, **not every object staying alive after a call is a leak**: bounded caches and data retained intentionally per contract can still be valid retention.
 
-Bài học này trình bày **AOP tổng quát**, phân biệt chiến lược vòng đời aspect với vòng đời object/tài nguyên; đưa ra mô hình tham chiếu, cách phòng tránh, kiểm thử và ví dụ Java 17 chạy độc lập. Khả năng của mỗi cơ chế weaving/proxy, định nghĩa instance per-target/per-flow và cleanup hook khác nhau theo công nghệ; không giả định mọi AOP có cùng API hoặc tự thu hồi tài nguyên hộ người lập trình.
+This lesson presents **general AOP**, distinguishing aspect lifecycle strategies from object/resource lifecycles; it provides reference models, prevention strategies, testing methods, and a standalone runnable Java 17 example. Capabilities of each weaving/proxy mechanism, definitions of per-target/per-flow instances, and cleanup hooks vary by technology; do not assume all AOP tools share identical APIs or automatically reclaim resources for the programmer.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **memory leak**, **giữ đối tượng ngoài ý muốn**, **tăng bộ nhớ tạm thời** và **rò rỉ tài nguyên ngoài heap**.
-2. Giải thích cơ chế **GC root → strong reference → aspect/proxy/context → object ngắn hạn** khiến đối tượng còn reachable.
-3. Đánh giá rủi ro của singleton aspect, aspect theo đối tượng, aspect theo luồng điều khiển và các trạng thái lưu trong advice.
-4. Nhận diện listener/callback chưa hủy, `ThreadLocal` trên thread pool, cache không giới hạn và class-loader retention.
-5. Hiểu vì sao vòng tham chiếu đơn thuần không nhất thiết là leak trong JVM dùng tracing garbage collection.
-6. Thiết kế **ownership**, lifecycle, đăng ký/hủy đăng ký, `try/finally`, `AutoCloseable` và giới hạn cache phù hợp.
-7. Đọc ví dụ Java 17 cho thấy event bus giữ aspect qua listener và cách một scope `ThreadLocal` được khôi phục khi lồng nhau/throw.
-8. Kiểm tra leak bằng phép đo retention và heap analysis, không dựa vào `System.gc()` để khẳng định thu hồi đúng thời điểm.
-9. Giữ advice theo dõi đơn giản, ít dữ liệu nhạy cảm và không làm thay kết quả hoặc ngoại lệ nghiệp vụ.
+1. Distinguish **memory leak**, **unintended object retention**, **temporary memory growth**, and **off-heap/resource leak**.
+2. Explain the chain **GC root → strong reference → aspect/proxy/context → short-lived object** that keeps objects reachable.
+3. Assess risks in singleton aspects, per-object aspects, per-control-flow aspects, and state stored inside advice.
+4. Identify unregistered listeners/callbacks, `ThreadLocal` on thread pools, unbounded caches, and class-loader retention.
+5. Understand why simple reference cycles are not necessarily leaks in a JVM using tracing garbage collection.
+6. Design **ownership**, lifecycles, register/unregister patterns, `try/finally`, `AutoCloseable`, and appropriate cache bounds.
+7. Read a Java 17 example demonstrating an event bus retaining aspects via listeners and how a `ThreadLocal` scope is restored across nesting/throws.
+8. Test for leaks using retention measurements and heap analysis, rather than relying on `System.gc()` to assert timely collection.
+9. Keep observational advice simple, minimal in sensitive data, and non-intrusive to business results or exceptions.
 
-## 2. Memory leak trong Java có nghĩa gì?
+## 2. What Does Memory Leak Mean in Java?
 
-Một chương trình Java được JVM thu gom rác, nhưng GC chỉ có thể thu gom những đối tượng **không còn reachable từ các GC root** theo mô hình collector. Các GC root có thể bao gồm những tham chiếu trên stack của thread đang chạy, các trường static, JNI handle hoặc những root nội bộ khác.
+A Java program is garbage-collected by the JVM, yet GC can only reclaim objects that are **no longer reachable from GC roots** under the collector's model. GC roots include references on running thread stacks, static fields, JNI handles, or other internal roots.
 
-Nếu một object không còn cần cho nghiệp vụ nhưng vẫn reachable từ root qua chuỗi tham chiếu, nó **không được thu gom** dù không ai trong logic mong muốn sử dụng nữa.
+If an object is no longer needed by business logic yet remains reachable from a root via a reference chain, it **is not collected** even though no application logic intends to use it again.
 
 ```text
 GC ROOT (static holder)
@@ -43,36 +43,36 @@ Long-lived Aspect instance
               BigPayload
 ```
 
-Nếu `lastRequest` vẫn trỏ tới `RequestContext` sau khi lời gọi xong, object và những object nó tham chiếu có thể còn reachable.
+If `lastRequest` still points to `RequestContext` after the call completes, that object and everything it references remain reachable.
 
-### 2.1. Leak không đồng nghĩa luôn tăng mãi
+### 2.1. A leak does not always mean unbounded growth
 
-Một field `lastRequest` giữ **một** request cuối có thể tạo retention không mong muốn nhưng không nhất thiết làm heap tăng mãi theo số request. Ngược lại, một `List<Request>` chỉ thêm mà không xóa có thể tăng tỷ lệ thuận với số lượt gọi.
+A `lastRequest` field retaining **one** last request causes unintended retention without necessarily growing the heap endlessly with request count. In contrast, a `List<Request>` that only adds without removing grows proportionally with call count.
 
-Cần phân biệt:
+Distinguish:
 
-| Hiện tượng | Mô tả | Kết luận nên thận trọng |
+| Phenomenon | Description | Prudent conclusion |
 | --- | --- | --- |
-| **Unintended retention** | Dữ liệu đã hết nhu cầu nhưng vẫn được tham chiếu | Cần xem vòng đời và ownership |
-| **Unbounded growth** | Số phần tử giữ lại tăng mà không có giới hạn phù hợp | Nguy cơ lớn dẫn tới thiếu bộ nhớ |
-| **Valid cache retention** | Dữ liệu còn được giữ có chủ đích trong ngân sách | Chưa chắc là leak |
-| **Temporary allocation spike** | Nhiều object được tạo trong một đợt tải | Có thể GC về sau, chưa chứng minh leak |
-| **Off-heap/resource leak** | File handle, socket, direct buffer, connection không được trả đúng lúc | Có thể gây lỗi dù heap không tăng |
-| **GC cycle** | A trỏ B và B trỏ A, không còn reachable từ root | JVM có thể thu gom chu trình này |
+| **Unintended retention** | Data no longer needed is still referenced | Examine lifecycle and ownership |
+| **Unbounded growth** | Retained items increase with no proper cap | High risk of running out of memory |
+| **Valid cache retention** | Data intentionally retained within budget | Not necessarily a leak |
+| **Temporary allocation spike** | Many objects allocated during a burst | May be GC'd later; does not prove a leak |
+| **Off-heap/resource leak** | File handles, sockets, direct buffers, connections not returned on time | Can cause failures even if heap stays flat |
+| **GC cycle** | A points to B and B points to A, both unreachable from roots | The JVM can reclaim this cycle |
 
-Một **vòng tham chiếu không tự tạo leak** trên JVM dùng tracing GC. Nguy cơ là **đường tham chiếu tới một GC root sống quá lâu**.
+A **reference cycle does not create a leak by itself** on a JVM using tracing GC. The danger is **a reference path to an overly long-lived GC root**.
 
-### 2.2. Không lấy việc GC chưa chạy làm bằng chứng leak
+### 2.2. Do not treat “GC hasn't run yet” as proof of a leak
 
-Sau một lượt request, heap có thể vẫn hiển thị vùng nhớ cũ vì JVM chưa cần thu gom hoặc vẫn giữ vùng heap đã cấp. Quan trọng là **số object còn được giữ sau những đợt GC phù hợp**, đường giữ tham chiếu, tuổi thọ/khả năng tiếp tục tăng và hợp đồng nghiệp vụ.
+After a request, the heap may still show old allocations because the JVM had no need to collect or kept committed heap regions. What matters is **objects remaining retained after appropriate GC cycles**, retention paths, age/continued growth, and business contracts.
 
-`System.gc()` chỉ là yêu cầu/hint trong những cấu hình JVM, không bảo đảm object đã được thu gom ngay hoặc một đối tượng cụ thể phải biến mất. Vì thế ví dụ chạy được trong bài **không đo leak bằng cách chờ WeakReference trở thành null**; nó đo cấu trúc tham chiếu và số đăng ký một cách xác định.
+`System.gc()` is only a request/hint in JVM configurations, guaranteeing neither immediate collection nor that a specific object disappears. Therefore, the runnable example in this article **does not test for leaks by waiting for a `WeakReference` to become null**; it deterministically measures reference structures and registration counts.
 
-## 3. Vì sao vòng đời aspect tạo nguy cơ riêng?
+## 3. Why Aspect Lifecycles Create Specific Risks
 
-Trong AOP, developer thường viết advice như một đoạn “chạy thêm tại nhiều nơi”, nhưng các field của **aspect instance** có thể sống lâu hơn rất nhiều so với biến cục bộ của mỗi advice invocation.
+In AOP, developers often write advice thinking of it as code “tacked onto many places,” yet fields on an **aspect instance** can live far longer than local variables of an advice invocation.
 
-Giả sử:
+Suppose:
 
 ```java
 class TrackingAspect {
@@ -84,40 +84,40 @@ class TrackingAspect {
 }
 ```
 
-Đây là đoạn minh họa, không phải một aspect hoàn chỉnh. Nếu `TrackingAspect` là singleton sống suốt ứng dụng, field `lastArguments` tiếp tục giữ mảng đối số và các object được mảng ấy tham chiếu **sau khi phương thức nghiệp vụ kết thúc**. Nếu array chứa request, payload hoặc kết nối, retention lan theo đồ thị object.
+This is an illustrative snippet, not a complete aspect. If `TrackingAspect` is an application-long singleton, `lastArguments` continues holding the argument array and its referenced objects **after the business method finishes**. If the array holds requests, payloads, or connections, retention cascades through the object graph.
 
-Sửa bằng cách giữ **thông tin nhỏ, bất biến và có chủ đích**, chẳng hạn số lượng lời gọi, loại join point hoặc một ID đã được xử lý an toàn; hoặc giữ dữ liệu trong biến cục bộ và không xuất nó sang một holder sống lâu.
+Fix this by storing **small, immutable, intentional info**, such as call counts, join point kind, or a safely processed ID; or keep data in local variables without exporting it to a long-lived holder.
 
-### 3.1. Từng kiểu instantiation có phạm vi retention khác
+### 3.1. Each instantiation policy has a different retention scope
 
-| Chính sách vòng đời | Gắn instance với | Nguy cơ khi giữ state |
+| Lifecycle policy | Binds instance to | Risks when holding state |
 | --- | --- | --- |
-| **Shared/singleton aspect** | Một instance dùng chung theo phạm vi công nghệ | Field có thể giữ dữ liệu từ bất kỳ request nào; nguy cơ lẫn dữ liệu concurrent |
-| **Per-target/per-this** nếu hỗ trợ | Đối tượng target/`this` tương ứng | Instance sống theo quan hệ giữ target; có thể tạo vòng tham chiếu hoặc retention qua registry |
-| **Per-control-flow** nếu hỗ trợ | Một activation luồng điều khiển động | Context không pop/remove khi return/throw; nested flow khôi phục sai; async propagation sai |
-| **Per-type** nếu hỗ trợ | Loại/lớp tương ứng | Metadata hoặc cache có thể giữ class loader lâu sau khi cần unload |
-| **Per-invocation state** trong biến cục bộ | Một lần advice chạy | Thường ngắn hơn, trừ khi escape vào callback/cache/closure |
-| **Custom scope** | Token hoặc context do chương trình cấp | Ownership và teardown do chương trình định nghĩa |
+| **Shared/singleton aspect** | One shared instance within technology scope | Fields can retain data from any request; risk of concurrent mixing |
+| **Per-target/per-this** if supported | Corresponding target/`this` object | Instance lives with target-holding relation; can form cycles or registry retention |
+| **Per-control-flow** if supported | One dynamic control-flow activation | Context not popped/removed on return/throw; wrong nested restore; wrong async propagation |
+| **Per-type** if supported | Corresponding type/class | Metadata or caches may retain class loaders past unload time |
+| **Per-invocation state** in local vars | Single advice execution | Usually short-lived, unless escaped into callbacks/caches/closures |
+| **Custom scope** | Program-issued token or context | Ownership and teardown defined by the program |
 
-Từ “per-target” **không tự bảo đảm không leak**. Một cache toàn cục ánh xạ target → aspect instance có thể giữ target sống mãi nếu khóa được giữ mạnh. Ngược lại, một aspect có field trỏ target và target trỏ aspect tạo chu trình nhưng **nếu toàn bộ chu trình không reachable từ root**, GC vẫn có thể thu gom.
+The phrase “per-target” **does not guarantee zero leaks**. A global cache mapping target → aspect instance can keep targets alive forever if keys are strongly held. Conversely, an aspect holding a target field while the target holds the aspect creates a cycle, yet **if the entire cycle is unreachable from roots**, GC can still reclaim it.
 
-### 3.2. Instance aspect không phải resource manager tự động
+### 3.2. An aspect instance is not an automatic resource manager
 
-Khi một aspect instance hết phạm vi sử dụng, Java **không gọi một destructor đáng tin theo thời gian thực** để đóng socket hoặc file. Một công nghệ có thể cung cấp callback/lifecycle hook, nhưng phải kiểm tra hợp đồng cụ thể.
+When an aspect instance goes out of scope, Java **does not invoke a reliable real-time destructor** to close sockets or files. A technology may provide lifecycle hooks/callbacks, so verify the specific contract.
 
-Không đồng nhất:
+Do not equate:
 
-- **Instance không còn active ở flow:** không còn dùng cho luồng đó.
-- **Instance không còn reachable:** GC có thể thu gom sau này.
-- **Tài nguyên đã được đóng:** phải có hành vi `close`/release đúng quyền sở hữu.
+- **Instance no longer active in flow:** no longer used by that flow.
+- **Instance no longer reachable:** GC can reclaim it later.
+- **Resource closed:** must have explicit `close`/release following ownership.
 
-Ba sự kiện có thể xảy ra ở **thời điểm khác nhau**.
+These three events can happen at **different times**.
 
-## 4. Nguyên nhân 1: field trong aspect dùng chung giữ request
+## 4. Cause 1: Fields in Shared Aspects Retaining Requests
 
-Một singleton aspect tiện cho counter/timing aggregator, nhưng không phù hợp để lưu mọi đối tượng request.
+A singleton aspect is convenient for counters/timing aggregators, yet inappropriate for storing all request objects.
 
-Mã nguy hiểm về mặt cấu trúc:
+Structurally dangerous code:
 
 ```java
 final class UnsafeAspect {
@@ -130,9 +130,9 @@ final class UnsafeAspect {
 }
 ```
 
-Đây là code minh họa **không có chương trình `main`**. Nếu `before` được gọi cho mỗi request và danh sách không có chính sách xóa/bounded retention, số phần tử tăng theo thời gian. Hơn nữa, `Object` có thể là một đồ thị dữ liệu lớn, chứ không chỉ một chuỗi ngắn.
+This is illustrative code **without a `main` program**. If `before` is called on every request and the list lacks removal/bounded retention, element count grows indefinitely over time. Furthermore, `Object` may be a huge data graph rather than a tiny string.
 
-Một hướng thiết kế tốt hơn:
+A better design:
 
 ```java
 final class CountingAspect {
@@ -149,29 +149,29 @@ final class CountingAspect {
 }
 ```
 
-`LongAdder` thích hợp cho một số bộ đếm concurrent có tải cao. Giá trị `sum()` có thể không biểu diễn một snapshot tuyến tính hoàn hảo khi có các cập nhật đồng thời, nên không dùng nó làm bằng chứng giao dịch nếu cần consistency mạnh. Nhưng nó tránh việc lưu **toàn bộ request** chỉ để đếm lượt gọi.
+`LongAdder` suits certain high-load concurrent counters. `sum()` may not represent a strictly linearizable snapshot during concurrent updates, so do not use it as transactional proof if strong consistency is required. Yet it avoids retaining **entire requests** just to count calls.
 
-### 4.1. Lưu “last request” vẫn có vấn đề
+### 4.1. Storing “last request” is still problematic
 
-Một trường đơn `lastRequest` giữ lại **ít nhất một request** ngoài vòng đời cần thiết. Nếu chứa credential, dữ liệu người dùng hoặc stream, hậu quả không chỉ là bộ nhớ: còn có rủi ro riêng tư và tài nguyên bị giữ.
+Even a single `lastRequest` field retains **at least one request** beyond its needed lifetime. If it holds credentials, user data, or streams, the impact goes beyond memory: privacy risks and retained resources.
 
-Nếu cần debug dữ liệu cuối cùng, hãy đặt **thời hạn, kích thước giới hạn, làm mờ thông tin nhạy cảm, quyền truy cập và mục đích sử dụng**. Không lưu `this`, `target` hoặc `args` nguyên dạng một cách vô thức.
+If you need to inspect recent debug data, enforce **expiration, bounded size, masking of sensitive info, access controls, and purpose limits**. Do not blindly store raw `this`, `target`, or `args`.
 
-### 4.2. Thread safety là vấn đề kèm theo
+### 4.2. Thread safety is an accompanying issue
 
-Field của aspect singleton có thể bị nhiều advice chạy đồng thời đọc/ghi. Nếu dùng một field `currentRequest`, request A có thể đọc giá trị B đã ghi; đây vừa là lỗi chức năng vừa có thể giữ tham chiếu ngoài ý muốn.
+Fields of a singleton aspect can be read/written concurrently by multiple advice executions. With a `currentRequest` field, request A can read a value written by B; this is simultaneously a functional bug and unintended retention.
 
-Biến cục bộ theo invocation không có cùng rủi ro chia sẻ trực tiếp; tuy vậy nếu object cục bộ **escape** vào future/listener/cache thì vòng đời của nó lại phụ thuộc holder.
+Per-invocation local variables do not share that direct interference risk; however, if a local object **escapes** into a future, listener, or cache, its lifetime becomes governed by that holder.
 
-## 5. Nguyên nhân 2: đăng ký listener/callback nhưng không hủy
+## 5. Cause 2: Registering Listeners/Callbacks Without Unregistering
 
-Một advice có thể đăng ký callback để theo dõi sự kiện, timer hoặc transaction outcome:
+Advice may register callbacks to observe events, timers, or transaction outcomes:
 
 ```text
-Global event bus / dispatcher (sống lâu)
+Global event bus / dispatcher (long-lived)
      |
      v
-Listener hoặc lambda được đăng ký
+Registered listener or lambda
      |
      v
 Captured aspect / target / request
@@ -180,13 +180,13 @@ Captured aspect / target / request
 Payload, session, closure data
 ```
 
-Với callback dạng `aspect::onEvent`, đối tượng method reference thường giữ **receiver `aspect`**. Khi event bus giữ callback trong danh sách dài hạn, aspect cũng còn reachable. Nếu aspect giữ payload lớn, **cả payload bị giữ theo**.
+With a callback like `aspect::onEvent`, the method reference object usually retains **the `aspect` receiver**. While the event bus keeps that callback in a long-lived list, the aspect also stays reachable. If the aspect holds a large payload, **the payload is retained too**.
 
-Đây là dạng retention đặc biệt dễ nhầm vì lời gọi nghiệp vụ đã kết thúc nhưng registry vẫn còn.
+This form of retention is particularly deceptive because the business call has ended yet the registry still holds on.
 
-### 5.1. Thiết kế registration có quyền đóng
+### 5.1. Design registrations with closing handles
 
-Tốt nhất API đăng ký trả về một **handle có thể hủy**:
+Ideally, registration APIs return a **cancellable handle**:
 
 ```text
 registration = bus.register(listener)
@@ -196,13 +196,13 @@ finally:
     registration.close()
 ```
 
-Đây là giả mã. Việc gọi `close` phải loại listener khỏi registry, xử lý đóng nhiều lần nếu hợp đồng yêu cầu và không làm hỏng phiên xử lý khác.
+This is pseudocode. Calling `close` must remove the listener from the registry, handle repeated closes if required by contract, and avoid disrupting other active handlers.
 
-Không phải mọi listener thuộc scope ngắn: listener cấp ứng dụng tồn tại đến khi ứng dụng dừng có thể là hợp lệ. Nhưng người quản lý phải định nghĩa **lúc nào tháo đăng ký**; không thể dựa vào GC để xóa một callback đang được registry giữ mạnh.
+Not every listener is short-scoped: an application-wide listener living until app shutdown can be valid. Yet its manager must define **when to unregister**; you cannot rely on GC to delete a callback strongly held by a registry.
 
-### 5.2. Listener giữ đối tượng thông qua lambda
+### 5.2. Listeners retaining objects via lambdas
 
-Ví dụ một lambda:
+Lambda example:
 
 ```java
 void subscribe(EventBus bus, RequestContext request) {
@@ -210,13 +210,13 @@ void subscribe(EventBus bus, RequestContext request) {
 }
 ```
 
-Đây là **đoạn minh họa với kiểu chưa định nghĩa**. Lambda capture `request` và có thể capture receiver hoặc biến khác cần cho `audit`. Nếu `bus` sống lâu, nó có thể giữ `request` lâu theo. Việc code nằm trong advice không làm capture đó yếu đi.
+This is an **illustrative snippet with undefined types**. The lambda captures `request` and may also capture the receiver or other variables needed by `audit`. If `bus` is long-lived, it keeps `request` alive just as long. Putting this code inside advice does not weaken the capture.
 
-Giải pháp là hủy registration đúng lifecycle hoặc truyền **dữ liệu tối thiểu không nhạy cảm** thay vì giữ nguyên request.
+The solution is unregistering at the proper lifecycle point or passing **minimal non-sensitive data** instead of retaining the entire request.
 
-## 6. Nguyên nhân 3: `ThreadLocal` chưa được dọn trên thread pool
+## 6. Cause 3: Uncleaned `ThreadLocal` on Thread Pools
 
-`ThreadLocal` có thể dùng để lưu context của một luồng thực thi đồng bộ:
+`ThreadLocal` can store context for a synchronous execution flow:
 
 ```text
 Thread pool worker
@@ -230,11 +230,11 @@ Thread pool worker
        Large request graph
 ```
 
-Thread pool có thể giữ thread sống qua nhiều request. Nếu advice `set(context)` nhưng quên `remove()`/khôi phục giá trị cũ, context có thể ở lại trên thread và bị request sau nhìn thấy. Vấn đề là **retention và rò rỉ ngữ cảnh**, không chỉ heap.
+Thread pools keep worker threads alive across many requests. If advice calls `set(context)` and forgets `remove()` or restoring the prior value, the context lingers on the thread and is seen by subsequent requests. The issue is **retention and context leakage**, not just heap usage.
 
-### 6.1. Dọn đúng trong `finally`
+### 6.1. Proper cleanup in `finally`
 
-Mẫu căn bản khi chắc chắn **không có scope cha**:
+Basic pattern when certain **no parent scope exists**:
 
 ```java
 CONTEXT.set(context);
@@ -245,9 +245,9 @@ try {
 }
 ```
 
-Đây là **giả mã có tên chưa định nghĩa**. `finally` bao cả đường trả về bình thường và ném ngoại lệ sau khi scope đã vào `try`. Nhưng một tình huống **scope lồng nhau** cần phức tạp hơn: nếu context cha đang tồn tại thì phải **khôi phục cha**, không xóa toàn bộ.
+This is **pseudocode with undefined names**. `finally` covers both normal returns and exceptions after entering `try`. Yet **nested scopes** require more care: if a parent context already exists, you must **restore the parent**, not wipe everything.
 
-### 6.2. Nested scope: lưu trước và khôi phục sau
+### 6.2. Nested scope: save before and restore after
 
 ```java
 Context previous = CONTEXT.get();
@@ -263,54 +263,54 @@ try {
 }
 ```
 
-Đây là đoạn minh họa. Nó giúp outer scope sống tiếp sau khi inner scope kết thúc. Tuy nhiên, nếu `null` có thể là **giá trị context hợp lệ cần phân biệt với không có mapping**, phải có chính sách trạng thái rõ hơn hoặc cấu trúc stack; `ThreadLocal.get()==null` đơn thuần không phân biệt được hai trạng thái.
+This is an illustrative snippet. It lets outer scopes survive after inner scopes finish. However, if `null` can be a **valid context value distinct from “no mapping”**, a clearer state policy or stack structure is required; plain `ThreadLocal.get() == null` cannot distinguish the two.
 
-### 6.3. Vì sao `ThreadLocal` không đồng nghĩa request scope?
+### 6.3. Why `ThreadLocal` does not equal request scope
 
-Một request có thể chuyển qua nhiều thread; một thread có thể xử lý nhiều request tuần tự. Với executor, giá trị `ThreadLocal` từ thread gửi tác vụ **không tự truyền** sang worker.
+One request can span multiple threads; one thread can handle multiple requests sequentially. With executors, `ThreadLocal` values from the submitting thread **do not automatically transfer** to workers.
 
-Kể cả khi dùng cơ chế propagation có chủ đích, phải có luật **khôi phục trạng thái trước đó trên worker và dọn ở cuối task**. Truyền nguyên instance aspect có dữ liệu mutable sang nhiều luồng cũng đòi hỏi kiểm soát concurrency.
+Even with deliberate propagation, you need rules to **restore prior state on the worker and clean up at task end**. Passing an entire aspect instance with mutable data across threads also demands concurrency control.
 
-### 6.4. Weak key của ThreadLocal không cứu được strong value
+### 6.4. `ThreadLocal`'s weak keys do not rescue strong values
 
-Một số cấu trúc `ThreadLocalMap` của JVM có cách giữ key yếu nhưng value mạnh. Điều đó không có nghĩa quên `remove()` là an toàn: **value vẫn có thể còn bị giữ** qua entry chưa được dọn, nhất là khi thread sống lâu.
+Certain JVM `ThreadLocalMap` implementations hold keys weakly yet values strongly. That does not make forgetting `remove()` safe: **values can still be retained** via unexpunged entries, especially on long-lived threads.
 
-Tránh lập luận “ThreadLocal tự được GC khi key mất”, hoặc “ThreadLocal mới cho mỗi request thì không cần cleanup”. Cách phòng tránh đáng tin là **ownership và teardown**.
+Avoid arguing “ThreadLocal gets GC'd automatically when the key disappears,” or “a new ThreadLocal per request needs no cleanup.” Reliable prevention rests on **ownership and teardown**.
 
-## 7. Nguyên nhân 4: cache không có giới hạn trong aspect
+## 7. Cause 4: Unbounded Caches in Aspects
 
-Aspect thường cache dữ liệu để giảm chi phí reflection hoặc chọn pointcut:
+Aspects often cache data to reduce reflection or pointcut matching overhead:
 
-- Metadata `Method`, `Class`, annotation;
-- Kết quả phân tích chữ ký;
-- Đối tượng proxy/target;
-- Thông tin caller;
-- Các kết quả nghiệp vụ;
-- Idempotency keys hoặc dữ liệu tracking.
+- `Method`, `Class`, and annotation metadata;
+- Signature parsing results;
+- Proxy/target objects;
+- Caller information;
+- Business results;
+- Idempotency keys or tracking data.
 
-Nếu dùng một `static Map<Key, Value>` không có giới hạn, nó có thể giữ cả key và value vô hạn. Việc cache chỉ một vài metadata ở ứng dụng nhỏ có thể hoàn toàn hợp lệ; rủi ro phát sinh khi **số key tăng vô hạn, object lớn hoặc class loader cần được unload**.
+An unbounded `static Map<Key, Value>` can retain both keys and values indefinitely. Caching a small fixed set of metadata in a small app can be completely fine; risk arises when **key counts grow unboundedly, objects are large, or class loaders must be unloaded**.
 
-### 7.1. Nguy cơ với class loader
+### 7.1. Risks with class loaders
 
-Trong môi trường plugin, container hoặc reload:
+In plugin, container, or hot-reload environments:
 
 ```text
 Application-wide static cache
    |
-   +--> Class<?> hoặc Method
+   +--> Class<?> or Method
            |
            v
        Class metadata / defining ClassLoader
            |
            v
-      Classes và dữ liệu có liên quan
+      Associated classes and data
 ```
 
-Nếu cache thuộc một loader sống lâu nhưng key/value giữ lớp được nạp bởi loader ngắn hạn, lớp/loader cũ có thể không được giải phóng đúng thời điểm. Đây là **class-loader retention**, có thể ảnh hưởng heap hoặc vùng metadata, tùy cơ chế JVM.
+If a cache lives in a long-lived loader while keys/values retain classes loaded by a short-lived loader, old classes/loaders may fail to be freed on time. This is **class-loader retention**, affecting heap or metadata regions depending on JVM internals.
 
-### 7.2. `WeakHashMap` không phải bảo đảm tuyệt đối
+### 7.2. `WeakHashMap` is not an absolute guarantee
 
-Java có `WeakHashMap` với **weak keys**, nhưng values được giữ theo hợp đồng của map và có thể **tham chiếu ngược lại keys**. Ví dụ:
+Java provides `WeakHashMap` with **weak keys**, yet values are held strongly per map contract and can **reference keys back**. For example:
 
 ```text
 WeakHashMap weak key -> strongly held value
@@ -318,24 +318,24 @@ WeakHashMap weak key -> strongly held value
                               +--> references the same key
 ```
 
-Nếu value giữ key mạnh, key vẫn reachable từ map thông qua value; weak key **không giải quyết** vòng giữ đó.
+If a value strongly holds the key, the key stays reachable from the map via the value; weak keys **cannot break** that retention path.
 
-Với cache lâu dài, cần xác định:
+For long-lived caches, determine:
 
-- Key và value có giữ đối tượng/class loader của scope ngắn hay không;
-- Giá trị có thời hạn hết hạn/giới hạn kích thước;
-- Cách xóa khi plugin/module/target kết thúc;
-- Mức concurrency và atomicity khi tính/cache;
-- Dữ liệu có thể tái tạo sau eviction không;
-- Có cần một cache gắn đúng vòng đời class loader thay vì static global không.
+- Whether keys and values retain objects/class loaders from shorter scopes;
+- Whether entries have expiration/size limits;
+- How entries are cleared when plugins/modules/targets end;
+- Concurrency and atomicity levels during computation/caching;
+- Whether data can be recomputed after eviction;
+- Whether a cache scoped to the class loader lifecycle is needed instead of a global static one.
 
-### 7.3. Giữ `Method` hoặc `Class` có thể có hệ quả riêng
+### 7.3. Retaining `Method` or `Class` has specific consequences
 
-Một `Method` tham chiếu thông tin lớp khai báo. Một cache toàn cục lưu nhiều `Method` từ class loader được tạo động có thể giữ dữ liệu liên quan lâu hơn mong muốn. Không dùng weak references một cách máy móc; **thiết kế theo ownership của lớp và phạm vi cache** đáng tin hơn.
+A `Method` references its declaring class metadata. A global cache storing many `Method` objects from dynamically generated class loaders can retain related metadata longer than desired. Do not apply weak references mechanically; **designing around class ownership and cache scope** is more reliable.
 
-## 8. Nguyên nhân 5: proxy, target và registry sống lâu
+## 8. Cause 5: Long-Lived Proxies, Targets, and Registries
 
-AOP qua proxy tạo thêm các đường tham chiếu:
+Proxy-based AOP introduces additional reference paths:
 
 ```text
 Long-lived registry
@@ -351,53 +351,53 @@ Interceptor chain
       +--> Captured context
 ```
 
-Nếu một global registry giữ proxy mãi, cả interceptor chain và target mà proxy còn trỏ tới cũng có thể bị giữ. Một target còn tham chiếu về proxy tạo **chu trình**, nhưng chu trình đó không tự là leak nếu không còn đường từ GC root.
+If a global registry keeps a proxy alive forever, the interceptor chain and target pointed to by the proxy stay alive too. A target holding a back-reference to its proxy forms a **cycle**, yet that cycle is not a leak by itself if unreachable from GC roots.
 
-Điều quan trọng là **registry/static singleton/session map** thực sự đang nắm giữ cái gì, và khi một module hoặc đối tượng hết vòng đời, registry có được cập nhật hay không.
+What matters is what **registries, static singletons, and session maps** actually hold, and whether registries are updated when a module or object reaches the end of its lifecycle.
 
-### 8.1. Per-target aspect cũng có thể bị giữ lâu
+### 8.1. Per-target aspects can also be retained too long
 
-Một số chiến lược tạo aspect instance theo target hoặc `this`. Nếu cơ chế phải duy trì ánh xạ từ target tới instance và ánh xạ ấy có vòng đời quá dài, nó có thể giữ target hoặc aspect sống ngoài ý muốn.
+Some strategies create aspect instances per target or per `this`. If the mechanism maintains a mapping from target to instance and that mapping lives too long, it can keep targets or aspects alive unintentionally.
 
-Không kết luận mọi per-target policy đều dùng strong map gây leak; cách lưu instance/weak reference và teardown là **chi tiết triển khai**. Nhưng trách nhiệm kiểm tra vòng đời target và cơ chế registry vẫn cần thiết.
+Do not conclude every per-target policy uses a leaky strong map; instance storage, weak references, and teardown are **implementation details**. Still, verifying target lifetimes and registry mechanics remains necessary.
 
-### 8.2. Self-invocation và đường bypass không phải leak
+### 8.2. Self-invocation and bypass paths are not leaks
 
-Gọi thẳng target hoặc `this.otherMethod()` có thể bypass proxy. Đây là **lỗi độ phủ AOP** khác với memory retention. Tuy nhiên nó có thể gián tiếp gây retention nếu advice cleanup chỉ chạy khi đi qua proxy nhưng một đường khác lại cấp tài nguyên mà không được đóng.
+Calling a target directly or invoking `this.otherMethod()` can bypass a proxy. This is an **AOP coverage bug**, distinct from memory retention. However, it can indirectly cause retention if cleanup advice runs only through the proxy while another path allocates resources without closing them.
 
-Cần tách câu hỏi “pointcut và cơ chế có áp đúng?” khỏi “tài nguyên/trạng thái nào đang được giữ?”. Không sửa leak bằng cách nới wildcard mà không hiểu đường thực thi.
+Separate “are pointcuts and interception applied properly?” from “which resources/state are being retained?”. Never fix leaks by loosening wildcards without understanding execution paths.
 
-## 9. Nguyên nhân 6: callback, future và tác vụ bất đồng bộ
+## 9. Cause 6: Callbacks, Futures, and Asynchronous Tasks
 
-Một advice có thể đăng ký callback sau khi tạo `CompletableFuture`:
+Advice may attach a callback after creating a `CompletableFuture`:
 
 ```java
 future.whenComplete((result, error) -> {
-    // Callback này có thể capture context hoặc instance aspect.
+    // This callback may capture context or the aspect instance.
 });
 ```
 
-Đây là đoạn minh họa. Khi future chưa hoàn tất và còn được giữ bởi scheduler, queue hoặc ứng dụng, callback và những object nó capture có thể còn reachable. Ngay cả khi future đã hoàn tất, **mức độ giữ lại phụ thuộc vào các tham chiếu và hiện thực của tác vụ**, không thể suy chỉ từ chữ ký `whenComplete`.
+This is an illustrative snippet. While the future is incomplete and held by a scheduler, queue, or application, the callback and its captured objects stay reachable. Even once the future finishes, **retention depends on task references and implementation**, which cannot be inferred solely from `whenComplete`'s signature.
 
-### 9.1. Completion đồng bộ khác completion thực của tác vụ
+### 9.1. Synchronous return differs from actual task completion
 
-Một phương thức trả `CompletableFuture` đang pending đã **trả về bình thường**, nên advice kiểu after-returning quanh phương thức tạo future có thể chạy trước khi công việc thực sự xong. Nếu advice dọn context/tài nguyên ngay ở return, task có thể mất context hoặc dùng tài nguyên đã đóng.
+A method returning a pending `CompletableFuture` has **returned normally**, so after-returning advice around the future-creating method runs before the actual work finishes. Cleaning up context/resources immediately at return can strip the task of context or close resources mid-flight.
 
-Ngược lại, nếu advice giữ context mãi chỉ vì không biết khi nào future xong, nó có thể tạo leak. Phải xác định **owner của tác vụ**, callback completion và điều kiện hủy/timeout phù hợp.
+Conversely, holding context forever just because you do not know when the future ends causes leaks. Identify the **task owner**, completion callbacks, and appropriate cancellation/timeout conditions.
 
-### 9.2. Hủy tác vụ không tự giải phóng mọi tham chiếu
+### 9.2. Task cancellation does not automatically free all references
 
-Cancel có thể không hủy ngay công việc phía dưới hoặc callback đã đăng ký. Một task bị treo có thể giữ stack, local variables, closure và những object được capture. Cần ngân sách thời gian, quy tắc cleanup và cơ chế dừng/đối soát theo tính chất tác vụ.
+Cancelling may not immediately halt underlying work or drop registered callbacks. A hung task can retain its stack, local variables, closures, and captured objects. Enforce time budgets, cleanup rules, and termination/reconciliation mechanisms fitting the task's nature.
 
-Không dùng một `finally` quanh **hàm lên lịch** rồi khẳng định tài nguyên của **hàm chạy bất đồng bộ** đã được trả.
+Never put a `finally` around **the scheduling function** and claim resources of **the asynchronous task** have been released.
 
-## 10. Ví dụ Java 17: listener giữ aspect và cách tháo đăng ký
+## 10. Java 17 Example: Listeners Retaining Aspects and How to Unregister
 
-Ví dụ này cố ý dựng **một registry có vòng đời ứng dụng** và các aspect chứa payload minh họa. Nó chứng minh cấu trúc giữ tham chiếu qua **số listener còn đăng ký**, không dựa vào GC chạy đúng lúc.
+This example intentionally builds **an application-lifecycle registry** and aspects carrying illustrative payloads. It proves reference retention deterministically via **registered listener counts**, rather than relying on timely GC runs.
 
-Chương trình cũng có một mô hình **scope theo luồng** có phục hồi context cha và dọn context khi lỗi. Đây là ví dụ Java thuần mô phỏng vòng đời dữ liệu của aspect; **không phải bộ weaver AOP đầy đủ**.
+The program also includes a **thread-scoped** model that restores parent context and cleans up on errors. This is plain Java simulating aspect data lifecycles; **not a full AOP weaver**.
 
-Lưu vào tệp `AspectRetentionDemo.java`:
+Save to `AspectRetentionDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -485,7 +485,7 @@ public class AspectRetentionDemo {
     public static void main(String[] args) {
         for (int i = 1; i <= 2; i++) {
             TraceAspect aspect = new TraceAspect("leaky-" + i);
-            GLOBAL_BUS.register(aspect::onEvent); // Không đóng handle.
+            GLOBAL_BUS.register(aspect::onEvent); // Handle never closed.
         }
         System.out.println("LEAKY retained=" + GLOBAL_BUS.count());
         GLOBAL_BUS.publish("PING");
@@ -523,14 +523,14 @@ public class AspectRetentionDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac -encoding UTF-8 AspectRetentionDemo.java
 java AspectRetentionDemo
 ```
 
-Stdout được xác định theo chương trình:
+Deterministic stdout produced by the program:
 
 ```text
 LEAKY retained=2
@@ -549,9 +549,9 @@ CAUGHT bad input
 AFTER_FAILURE none
 ```
 
-### 10.1. Vì sao `GLOBAL_BUS` giữ aspect?
+### 10.1. Why does `GLOBAL_BUS` retain the aspects?
 
-`GLOBAL_BUS` là static, còn `listeners` là danh sách strong references. Một callback tạo từ `aspect::onEvent` giữ receiver aspect. Đường giữ:
+`GLOBAL_BUS` is static, and `listeners` is a list of strong references. A callback created via `aspect::onEvent` retains the `aspect` receiver. Retention path:
 
 ```text
 Static GLOBAL_BUS
@@ -561,124 +561,124 @@ Static GLOBAL_BUS
             -> byte[] snapshot
 ```
 
-Trong vòng lặp “leaky”, code không giữ `Registration` trả về để đóng; listener vẫn tồn tại trong `GLOBAL_BUS`. Sau vòng lặp, biến cục bộ `aspect` không còn là lý do chính khiến đối tượng bị giữ: **registry sống lâu vẫn giữ callback**.
+In the “leaky” loop, the code does not keep the returned `Registration` to close it; listeners remain in `GLOBAL_BUS`. After the loop ends, the local `aspect` variable is no longer the main reason objects stay alive: **the long-lived registry still retains the callbacks**.
 
-`LEAKY retained=2` **không đo số byte leak thực tế** và không chứng minh JVM đã hoặc chưa chạy GC. Nó cho thấy registry đang giữ hai đăng ký, mỗi callback có đường tham chiếu tới một aspect có snapshot.
+`LEAKY retained=2` **does not measure actual leaked bytes** and does not prove whether the JVM ran GC. It shows the registry holds two registrations, each callback referencing an aspect holding a snapshot.
 
-### 10.2. Vì sao khối `try-with-resources` tránh giữ listener ngoài scope?
+### 10.2. Why does `try-with-resources` prevent retaining listeners outside scope?
 
-`scopedBus.register(...)` trả một `Registration` triển khai `AutoCloseable`. Khi `try` kết thúc, Java gọi `close()` kể cả khi thân try ném lỗi trong những đường điều khiển được bảo vệ. `close()` xóa đúng callback khỏi list.
+`scopedBus.register(...)` returns a `Registration` implementing `AutoCloseable`. When `try` finishes, Java calls `close()` even if the `try` body throws on guarded control paths. `close()` removes that exact callback from the list.
 
-Vì vậy mỗi vòng lặp in `SAFE retained=0`. Không cần gọi `System.gc()`, và không có tuyên bố object đã được giải phóng tức thì; chỉ có bảo đảm quan sát được là **registry không còn giữ listener đã đóng**.
+Thus each iteration prints `SAFE retained=0`. No `System.gc()` is needed, and no claim is made that objects were immediately freed; only the observable guarantee that **the registry no longer retains closed listeners**.
 
-### 10.3. Vì sao `Registration.close()` idempotent trong ví dụ?
+### 10.3. Why is `Registration.close()` idempotent in the example?
 
-Sau lần đóng đầu, nó đặt `bus=null` và `listener=null`. Nếu bị gọi lại, nhánh `if (bus != null)` không chạy, tránh unregister hai lần. Đây là một thiết kế tiện lợi cho **handle hủy đăng ký**.
+After the first close, it sets `bus=null` and `listener=null`. If called again, `if (bus != null)` does not run, preventing double unregistration. This is a convenient pattern for **unregistration handles**.
 
-Nếu event bus thật có listener cùng danh tính được đăng ký nhiều lần, concurrency hoặc yêu cầu đóng theo token, cần thiết kế API registration mạnh hơn là `List.remove(listener)`; ví dụ chỉ chạy tuần tự và mỗi listener là một callback riêng.
+If a real event bus allows the same listener identity to be registered multiple times, concurrency, or token-based closing, a stronger registration API than `List.remove(listener)` is needed; the example runs sequentially and each listener is a distinct callback.
 
-### 10.4. Vì sao scope inner trả lại outer?
+### 10.4. Why does the inner scope restore outer?
 
-`withScope` lưu `previous=CURRENT.get()` trước khi thay context. Khi inner kết thúc, finally đặt lại `previous=outer`, nên dòng `RESTORED outer` đúng. Khi outer kết thúc mà không có previous, code gọi `CURRENT.remove()`.
+`withScope` saves `previous=CURRENT.get()` before replacing context. When inner ends, `finally` puts back `previous=outer`, making `RESTORED outer` work. When outer ends with no previous value, code calls `CURRENT.remove()`.
 
-Nếu inner luôn gọi `CURRENT.remove()`, outer bị mất context trước khi hoàn tất. Nếu không cleanup khi có ngoại lệ, dòng `AFTER_FAILURE` có thể nhìn thấy state cũ trên thread tái sử dụng.
+If inner always called `CURRENT.remove()`, outer would lose its context before finishing. If cleanup were missing on exceptions, `AFTER_FAILURE` could see stale state on a reused thread.
 
-### 10.5. Điểm hạn chế cần nhớ
+### 10.5. Limitations to remember
 
-- Ví dụ không có AOP compiler, pointcut language, bytecode weaving hoặc proxy tự động.
-- `snapshot` chỉ minh họa đồ thị giữ bộ nhớ, không là dữ liệu nghiệp vụ.
-- Không dùng GC để xác nhận lifetime vật lý của object.
-- `EventBus` dùng `ArrayList`, không an toàn cho thay đổi đăng ký đồng thời; chương trình chỉ chạy tuần tự.
-- `ThreadLocal` chỉ chứng minh cơ chế context theo thread và nested scope; không có propagation sang executor/async.
-- Cleanup registration không tự hủy effect ngoài hệ thống, file hoặc giao dịch; mỗi tài nguyên có hợp đồng riêng.
-- Trong chương trình thật, không nên giữ thông tin nhạy cảm trong snapshot hoặc dump chúng vào log.
+- The example has no AOP compiler, pointcut language, bytecode weaving, or automatic proxies.
+- `snapshot` only illustrates memory retention graphs, not real business data.
+- Do not use GC to verify physical object lifetimes.
+- `EventBus` uses `ArrayList`, unsafe for concurrent registration changes; the program runs sequentially.
+- `ThreadLocal` only demonstrates per-thread context and nested scopes; no propagation to executors/async exists.
+- Cleaning up a registration does not undo external effects, files, or transactions; each resource has its own contract.
+- In real programs, do not store sensitive info inside snapshots or dump it to logs.
 
-## 11. Dùng strong, weak và soft reference thế nào?
+## 11. How to Use Strong, Weak, and Soft References?
 
-Java có một số loại tham chiếu với ngữ nghĩa khác nhau. Cần hiểu chúng trước khi định thay mọi field aspect thành `WeakReference`.
+Java offers several reference types with different semantics. Understand them before blindly replacing every aspect field with `WeakReference`.
 
-| Loại | Ý nghĩa khái quát | Lưu ý |
+| Type | General meaning | Caveats |
 | --- | --- | --- |
-| **Strong reference** | Giữ object reachable theo cách thông thường | Phù hợp khi object thực sự thuộc vòng đời holder |
-| **WeakReference** | Không tự giữ object sống chỉ nhờ weak ref | Có thể được clear khi GC quyết định; không dùng cho dữ liệu bắt buộc phải tồn tại |
-| **SoftReference** | Có thể được collector giải phóng theo chính sách bộ nhớ | Không thay thế cache có ngân sách và chính sách eviction |
-| **PhantomReference** | Phục vụ cơ chế quan sát giai đoạn thu gom với `ReferenceQueue` | Không phải handle đóng tài nguyên đồng bộ, phải thiết kế phối hợp phù hợp |
+| **Strong reference** | Keeps object reachable normally | Right when the object genuinely belongs to the holder's lifecycle |
+| **WeakReference** | Does not by itself keep object alive solely via the weak ref | Can be cleared whenever GC decides; do not use for data that must stay alive |
+| **SoftReference** | May be cleared by collector per memory policy | Does not replace budgeted caches with eviction policies |
+| **PhantomReference** | For observing collection stages with `ReferenceQueue` | Not a synchronous resource-closing handle; requires coordinated design |
 
-Nếu dữ liệu phải còn tồn tại cho một nghiệp vụ đang xử lý, chuyển sang weak ref có thể làm **mất dữ liệu hợp lệ bất ngờ**. Nếu dữ liệu không còn cần, loại bỏ strong reference ở **đúng ownership boundary** thường đơn giản và đúng hơn.
+If data must remain present for an active business task, switching to weak refs can cause **unexpected loss of valid data**. If data is no longer needed, dropping strong references at the **right ownership boundary** is usually simpler and cleaner.
 
-### 11.1. Không dùng weak reference như cách né cleanup
+### 11.1. Do not use weak references to dodge cleanup
 
-Một callback trong registry không được tháo đăng ký vẫn có thể tiêu thụ tài nguyên hoặc chạy logic không mong muốn, ngay cả khi nó chỉ giữ weak ref tới target. Nếu listener được gọi sau khi target đã biến mất, cần xử lý kết quả null; listener bản thân nó có thể tiếp tục nằm trong registry mãi.
+An unregistered callback left in a registry can still consume resources or execute unwanted logic even if it holds only a weak ref to the target. If the listener runs after the target vanished, it must handle null results; the listener itself may stay in the registry forever.
 
-Có thể dùng weak listener khi kiến trúc thật cần và API hỗ trợ, nhưng **hủy đăng ký rõ ràng** vẫn là cơ chế dễ kiểm chứng.
+Weak listeners can be used when the architecture genuinely needs them and APIs support them, yet **explicit unregistration** remains easier to verify.
 
-### 11.2. Weak-key cache có vòng tham chiếu qua value
+### 11.2. Weak-key caches with reference cycles through values
 
-Với `WeakHashMap<K,V>`, key có thể yếu nhưng value thường được map giữ mạnh. Nếu V chứa K thì vẫn có đường mạnh từ map qua value tới K. Người lập trình phải kiểm tra **toàn bộ đồ thị tham chiếu**, không chỉ loại map.
+With `WeakHashMap<K,V>`, keys are weak yet values are held strongly by the map. If `V` holds `K`, a strong path from map through value to `K` still exists. Programmers must inspect **the whole reference graph**, not just the map type.
 
-## 12. Làm sao chẩn đoán leak trong ứng dụng AOP?
+## 12. How to Diagnose Leaks in AOP Applications?
 
-Một cách chẩn đoán có hệ thống:
+A systematic diagnostic approach:
 
-1. **Xác định triệu chứng:** tăng heap dùng sau GC, tăng số instance/registrations, độ trễ GC, OOME hay tài nguyên ngoài heap bị cạn.
-2. **Tạo workload lặp lại có kiểm soát:** cùng tập request, số vòng tăng, không thay ngẫu nhiên dữ liệu.
-3. **Chờ điều kiện ổn định hợp lý:** phân biệt object ngắn hạn với object còn sống thật.
-4. **Đo retained objects:** số instance aspect, request context, payload, callback, proxy, cache entry và thread local value.
-5. **Lấy heap dump ở môi trường phù hợp:** chú ý dữ liệu nhạy cảm trong dump.
-6. **Tìm paths to GC roots:** từ object lẽ ra đã chết theo registry/static field/thread/callback/class loader nào.
-7. **Xem dominator tree/retained size:** holder nào chịu trách nhiệm giữ toàn bộ đồ thị lớn.
-8. **Kiểm tra sau teardown:** registration đã close? scope đã remove? cache đã evict? module có unload?
-9. **Sửa theo owner thực sự:** không chỉ `System.gc()`, đặt object thành null ở một nơi không sở hữu ref hoặc tăng heap.
-10. **Chạy lại workload:** so sánh cùng thông số và giữ regression test.
+1. **Identify symptoms:** rising post-GC heap usage, growing instance/registration counts, GC latency, OOME, or exhausted off-heap resources.
+2. **Create a controlled repeatable workload:** same request set, increasing iterations, no random data variation.
+3. **Wait for reasonable steady state:** distinguish short-lived objects from truly retained objects.
+4. **Measure retained objects:** aspect instances, request contexts, payloads, callbacks, proxies, cache entries, and thread-local values.
+5. **Take heap dumps in an appropriate environment:** watch out for sensitive data in dumps.
+6. **Find paths to GC roots:** trace which registry, static field, thread, callback, or class loader keeps supposedly dead objects alive.
+7. **Inspect dominator tree / retained size:** which holder is responsible for retaining the whole large graph.
+8. **Check after teardown:** were registrations closed, scopes removed, caches evicted, modules unloaded?
+9. **Fix at the true owner:** not by calling `System.gc()`, nulling non-owning refs, or merely increasing heap size.
+10. **Re-run workload:** compare identical metrics and keep a regression test.
 
-### 12.1. Công cụ chẩn đoán thường gặp trong JVM
+### 12.1. Common JVM diagnostic tools
 
-Có thể dùng **Java Flight Recorder (JFR)**, công cụ phân tích heap dump, Java Mission Control hoặc các lệnh JDK như `jcmd` theo khả năng môi trường. Ví dụ cú pháp tổng quát trên JDK phù hợp:
+You can use **Java Flight Recorder (JFR)**, heap dump analyzers, Java Mission Control, or JDK commands like `jcmd` as supported by your environment. Example generic syntax on suitable JDKs:
 
 ```bash
 jcmd <PID> GC.class_histogram
 jcmd <PID> GC.heap_dump heap.hprof
 ```
 
-`<PID>` là placeholder cần thay bằng PID thực; đây là **lệnh mẫu để chẩn đoán**, không phải đoạn tự chạy nguyên văn. Tên tùy chọn, quyền truy cập và tác động của lệnh cần kiểm tra theo JDK/JVM đang sử dụng. Heap dump có thể chứa token, thông tin cá nhân hoặc dữ liệu nghiệp vụ; chỉ tạo/lưu/chia sẻ theo chính sách bảo mật và ngân sách vận hành phù hợp.
+`<PID>` is a placeholder to replace with the actual PID; these are **sample diagnostic commands**, not commands to run verbatim. Exact option names, permissions, and overhead must be checked for the JDK/JVM in use. Heap dumps can contain tokens, PII, or business data; create/store/share them only under proper security policies and operational budgets.
 
-**Class histogram** cho biết số object/byte theo lớp tại thời điểm chụp, nhưng không tự giải thích **ai đang giữ** chúng. Heap analysis với **path to GC root** và **retained size** giúp truy ra registry/cache/aspect tương ứng.
+A **class histogram** shows object/byte counts per class at snapshot time, yet does not explain **who is retaining** them. Heap analysis with **paths to GC roots** and **retained size** traces back to the responsible registry/cache/aspect.
 
-### 12.2. “Retained size” khác “shallow size”
+### 12.2. “Retained size” differs from “shallow size”
 
-Một object `TraceAspect` có thể có **shallow size** nhỏ nhưng giữ `byte[]`, request và nhiều object khác. **Retained size** là khái niệm về lượng bộ nhớ có thể trở thành không reachable nếu bỏ một holder khỏi đồ thị (tùy phép phân tích/dominator). Vì thế tìm object có retained size lớn thường hữu ích hơn chỉ nhìn kích thước instance aspect.
+A `TraceAspect` object can have a tiny **shallow size** while holding `byte[]`, requests, and many other objects. **Retained size** represents the memory that would become unreachable if a holder were removed from the graph (per dominator analysis). Therefore finding holders with large retained size is usually more informative than inspecting aspect instance size alone.
 
-### 12.3. Đo theo baseline và chu kỳ lặp
+### 12.3. Measure against baselines across repeated cycles
 
-Một bài test tốt có thể:
+A good test can:
 
-- Tạo N lần request/bắt đầu và kết thúc scope;
-- Kiểm tra số registration sau mỗi vòng phải về **0** nếu không có listener dài hạn;
-- Kiểm tra cache không vượt ngân sách được thiết kế;
-- Kiểm tra context thread pool không rò sang công việc tiếp theo;
-- Chụp/so sánh heap trên nhiều chu kỳ sau khi hệ thống đã khởi động ổn định.
+- Run N requests / open and close scopes;
+- Check registration counts return to **0** after each cycle when no long-lived listeners exist;
+- Check caches stay within designed budgets;
+- Check thread-pool contexts do not leak to subsequent jobs;
+- Capture/compare heaps across multiple cycles once the system reaches steady state.
 
-Đừng suy từ một ảnh heap đơn lẻ rằng mọi object lớn đều bị leak. Hãy gắn **kỳ vọng lifetime** với các bằng chứng retention cụ thể.
+Do not conclude from a single heap snapshot that every large object is leaked. Pair **lifetime expectations** with concrete retention evidence.
 
-## 13. Thiết kế ownership rõ ràng để tránh leak
+## 13. Designing Explicit Ownership to Prevent Leaks
 
-Nguyên tắc thực hành: **cơ chế nào tạo/đăng ký/giữ object thì phải biết điều kiện kết thúc quyền sở hữu của nó**.
+Practical rule: **whatever mechanism creates/registers/holds an object must know the condition that ends its ownership**.
 
-| Đối tượng hoặc mối liên kết | Ai thường sở hữu? | Hành vi kết thúc cần cân nhắc |
+| Object or binding | Who usually owns it? | Ending action to consider |
 | --- | --- | --- |
-| Listener theo lần gọi | Advice/scope đã đăng ký | `unregister` hoặc `Registration.close()` |
-| Context theo thread | Scope mở context | Khôi phục parent hoặc `ThreadLocal.remove()` |
-| Cache metadata toàn ứng dụng | Thành phần quản lý cache | Evict theo giới hạn/thời hạn, hủy theo module |
-| Proxy của một target | Container/registry tạo proxy | Bỏ tham chiếu khi target không còn được dùng |
-| Callback async | Chủ tác vụ và pipeline completion | Kết thúc/cancel theo hợp đồng, tháo callback khi phù hợp |
-| Connection/file/lock | Code đã acquire | `close`/`unlock` trên mọi đường thoát hợp lệ |
-| Instance aspect per-flow | Cơ chế instantiation/scope | Dỡ binding sau return/throw, xử lý nested/async |
+| Per-call listener | Advice/scope that registered it | `unregister` or `Registration.close()` |
+| Per-thread context | Scope that opened context | Restore parent or `ThreadLocal.remove()` |
+| App-wide metadata cache | Cache management component | Evict by cap/TTL, clear per module |
+| Proxy for a target | Container/registry creating the proxy | Drop references when target is no longer used |
+| Async callback | Task owner and completion pipeline | Finish/cancel per contract, detach callbacks as appropriate |
+| Connection/file/lock | Code that acquired it | `close`/`unlock` on every valid exit path |
+| Per-flow aspect instance | Instantiation/scope mechanism | Unbind after return/throw, handle nesting/async |
 
-Không phải mọi object phải có `close()`. Một đối tượng Java thuần chỉ cần **không bị giữ mạnh ngoài vòng đời cần thiết**; tài nguyên hữu hạn phải đóng theo hợp đồng riêng.
+Not every object needs `close()`. Plain Java objects simply need **not to be strongly held beyond their required lifetime**; finite resources must be closed per their own contracts.
 
-### 13.1. Đặt state tại mức vòng đời tối thiểu đủ dùng
+### 13.1. Place state at the narrowest sufficient lifecycle
 
-Nếu advice chỉ cần đo thời gian của **một lần gọi**:
+If advice only needs to measure the duration of **a single call**:
 
 ```text
 around:
@@ -689,57 +689,57 @@ around:
         recordElapsed(monotonicClock() - start)
 ```
 
-Đây là giả mã. `start` có thể là **biến cục bộ**, không cần field trên singleton aspect. Khi lời gọi kết thúc, biến cục bộ không tự bị giữ tiếp trừ khi nó được capture/escape.
+This is pseudocode. `start` can be a **local variable**, needing no field on a singleton aspect. When the call ends, local variables are not retained further unless captured/escaped.
 
-Nếu nhiều join point trong một dynamic flow cần chia sẻ state, per-flow scope có thể phù hợp **khi công nghệ hỗ trợ**, nhưng phải có lifecycle và cleanup đúng.
+If multiple join points in a dynamic flow need to share state, per-flow scope can fit **when supported by the technology**, provided lifecycle and cleanup are sound.
 
-### 13.2. Tách dữ liệu quan sát khỏi dữ liệu gốc
+### 13.2. Separate observational data from original business objects
 
-Thay vì lưu `RequestContext`, đôi khi chỉ cần:
+Instead of storing `RequestContext`, sometimes you only need:
 
-- Tên thao tác đã allowlist;
-- Mã tương quan có quy tắc retention rõ;
-- Bộ đếm hoặc tổng thời gian;
-- Nhãn lỗi mức cao không chứa payload;
-- Giá trị đã được rút gọn/ẩn danh theo chính sách.
+- Allowlisted operation name;
+- Correlation ID with clear retention rules;
+- Counters or duration totals;
+- High-level error labels without payload;
+- Values truncated/anonymized per policy.
 
-Lưu các object gốc có thể giữ toàn bộ đồ thị dữ liệu và làm tăng rủi ro lộ thông tin từ heap dump/log.
+Retaining raw objects can hold entire data graphs and increase data-exposure risks in heap dumps/logs.
 
-## 14. Mối liên hệ với pointcut và phạm vi weaving
+## 14. Relationship with Pointcuts and Weaving Scope
 
-Một aspect có thể có pointcut rộng áp vào hàng nghìn join point. Điều này tăng **số lần đăng ký hoặc capture object** nếu advice thực hiện thao tác đó mỗi lần.
+An aspect can have a broad pointcut applying to thousands of join points. That multiplies **registrations or object captures** if advice performs them every time.
 
-Mở rộng pointcut mà không thay lifecycle cleanup có thể biến leak nhỏ thành leak đáng kể. Vì vậy cần kiểm tra:
+Widening a pointcut without adjusting lifecycle cleanup can turn a small leak into a severe leak. Check:
 
-- Những loại join point nào được chọn (method execution/call/field access nếu được hỗ trợ);
-- Advice chạy bao nhiêu lần trên một logical request;
-- Around advice có `proceed` nhiều lần hay không;
-- Có nhiều aspect/ proxy chồng lên nhau không;
-- Đường nào bypass cleanup do không qua proxy hoặc lớp chưa được weave;
-- Nếu có exception ở before advice, scope cleanup đã được thiết lập chưa.
+- Which join point kinds are selected (method execution/call/field access if supported);
+- How many times advice runs per logical request;
+- Whether around advice calls `proceed` multiple times;
+- Whether multiple aspects/proxies stack together;
+- Which paths bypass cleanup by skipping proxies or unwoven classes;
+- If an exception occurs inside `before` advice, whether scope cleanup is already set up.
 
-Đừng cố “sửa leak” chỉ bằng giảm tần suất log mà không xóa **đường giữ tham chiếu mạnh**.
+Do not try to “fix a leak” merely by reducing log frequency without removing **strong retention paths**.
 
-### 14.1. Around advice và retry
+### 14.1. Around advice and retries
 
 ```text
 Retry(RegisterListener(Target))
 RegisterListener(Retry(Target))
 ```
 
-Hai cấu trúc có thể có số lượt đăng ký khác nhau. Trong cấu trúc đầu, mỗi attempt có thể đăng ký một listener; nếu quên close, số listener giữ lại tăng theo attempts. Trong cấu trúc sau, một scope bên ngoài có thể đăng ký một lần cho toàn yêu cầu nếu hiện thực như vậy.
+These two structures can register different numbers of listeners. In the first, each attempt may register a listener; forgetting to close increases retained listeners with attempts. In the second, an outer scope may register once for the whole request if implemented that way.
 
-Thứ tự chỉ là mô hình minh họa; công nghệ có quy tắc precedence riêng. Điều quan trọng là **mỗi lần register thành công phải có teardown đúng số lần và đúng owner**.
+Ordering here is illustrative; technologies have their own precedence rules. What matters is **every successful registration must have matching teardown by the right owner**.
 
-### 14.2. Exception và rò tài nguyên
+### 14.2. Exceptions and resource leaks
 
-Một advice cấp context, sau đó gọi `proceed()`. Nếu target ném lỗi, cleanup chỉ đặt trong after-returning sẽ không được gọi. Một hành vi kiểu `finally`/after-always phù hợp hơn khi cần giải phóng tài nguyên cho cả return lẫn throw.
+Advice allocates context, then calls `proceed()`. If the target throws, cleanup placed only in after-returning will not run. A `finally`/after-always behavior fits better when resources must be released on both returns and throws.
 
-Nhưng nếu cấp phát tài nguyên xảy ra **trước khi vào vùng bảo vệ**, lỗi ngay trong cấp phát có thể làm thiếu cleanup. Quy tắc **acquire → enter protected scope → use → cleanup** phải tính cả cấp phát từng phần.
+Yet if resource allocation happens **before entering the protected region**, an error during partial allocation can miss cleanup. The **acquire → enter protected scope → use → cleanup** discipline must cover partial acquisitions too.
 
-## 15. Concurrent invocation: không lẫn state giữa hai người gọi
+## 15. Concurrent Invocations: Do Not Mix State Across Callers
 
-Aspect singleton thường được dùng đồng thời. Nếu nó giữ một mảng `Object[] lastArgs` hoặc `Request current` trong field, invocation A và B có thể ghi đè lẫn nhau.
+Singleton aspects are often used concurrently. If one stores an `Object[] lastArgs` or `Request current` in a field, invocations A and B can overwrite each other.
 
 ```text
 Thread A: before(A) -> aspect.current = A
@@ -747,41 +747,41 @@ Thread B: before(B) -> aspect.current = B
 Thread A: after()  -> reads B (wrong)
 ```
 
-Đây là lỗi **race condition/logic** ngay cả khi GC chưa gặp vấn đề. Nếu A và B chứa dữ liệu nhạy cảm, việc lưu state chung còn có thể gây rò rỉ thông tin xuyên người dùng.
+This is a **race condition / logic bug** even before GC becomes an issue. If A and B carry sensitive data, shared state can also leak data across users.
 
-Cách thiết kế:
+Design practices:
 
-- Dùng biến cục bộ cho dữ liệu theo lần gọi;
-- Dùng một context scope với teardown rõ khi cần nhiều join point chia sẻ dữ liệu;
-- Dùng cấu trúc concurrent phù hợp cho số liệu **thật sự toàn cục**;
-- Giảm object capture và ràng buộc retention;
-- Kiểm tra listener/registration có thể close đúng dưới cạnh tranh;
-- Không chia sẻ `ArrayList` mutable như EventBus trong ví dụ cho nhiều thread nếu chưa đồng bộ.
+- Use local variables for per-call data;
+- Use a context scope with explicit teardown when multiple join points must share data;
+- Use appropriate concurrent structures for **genuinely global** metrics;
+- Minimize object captures and bound retention;
+- Verify listeners/registrations can close safely under contention;
+- Never share a mutable `ArrayList` like the demo's `EventBus` across threads without synchronization.
 
-## 16. Kiểm thử lifecycle và leak theo tình huống
+## 16. Lifecycle and Leak Testing Matrix by Scenario
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to verify |
 | --- | --- |
-| 1.000 lần gọi bình thường | Không còn 1.000 listener/contexts nếu chỉ cần tạm thời |
-| Target ném ngoại lệ | Context và registration được dọn |
-| Before advice ném lỗi | Tài nguyên cấp trước lỗi được hoàn tác đúng |
-| Nested scope | Inner kết thúc không xóa context outer |
-| Thread pool lặp request | Không còn context từ request trước |
-| Async task được hủy/timeout | Callback/tài nguyên được xử lý đúng ownership |
-| Singleton aspect có field | Không giữ `args`/`target` quá vòng đời |
-| Per-target aspect | Không có registry dài hạn giữ các target đã hết hạn |
-| Per-flow aspect | Dỡ binding khi root return/throw theo công nghệ |
-| Proxy registry | Hủy tham chiếu proxy/target đúng teardown |
-| Hot reload module/plugin | Không giữ class loader cũ qua cache/listener |
-| Cache nhiều key | Không tăng vượt giới hạn/TTL |
-| Weak-key cache | Value không giữ ngược key không cần thiết |
-| Retry nhiều attempts | Số register/close cân bằng cho từng attempt |
-| Advice chỉ ghi log | Không đổi giá trị/ngoại lệ nghiệp vụ |
-| Load cao và concurrency | Không lẫn context, không có race ở cleanup |
+| 1,000 normal calls | Not left with 1,000 listeners/contexts if meant to be temporary |
+| Target throws exception | Context and registrations are cleaned up |
+| Before advice throws | Resources allocated prior to error are rolled back properly |
+| Nested scope | Inner ending does not clear outer context |
+| Thread pool repeats requests | No leftover context from prior request |
+| Async task cancelled/timed out | Callbacks/resources handled per ownership |
+| Singleton aspect with fields | Does not retain `args`/`target` past lifecycle |
+| Per-target aspect | No long-lived registry retaining expired targets |
+| Per-flow aspect | Unbinds on root return/throw per technology |
+| Proxy registry | Drops proxy/target references on teardown |
+| Hot reload module/plugin | Does not retain old class loaders via caches/listeners |
+| Multi-key cache | Does not exceed limits/TTL |
+| Weak-key cache | Values do not point back to keys unnecessarily |
+| Multiple retry attempts | Register/close counts balanced per attempt |
+| Logging-only advice | Does not alter business values/exceptions |
+| High load and concurrency | No mixed context, no races during cleanup |
 
-### 16.1. Các phép assert hữu ích
+### 16.1. Useful assertions
 
-Với event bus có API `listenerCount()`, có thể kiểm tra:
+For an event bus with `listenerCount()`, verify:
 
 ```text
 before = listenerCount()
@@ -789,104 +789,104 @@ openScope(); runOperation(); closeScope()
 assert listenerCount() == before
 ```
 
-Đây là **giả mã**. Với request scope trên thread pool, sau khi task hoàn tất có thể gửi một task kiểm tra trong cùng worker theo một mô hình test phù hợp để bảo đảm context không tồn tại. Khi test memory retention, đối chiếu **path to root** còn mạnh hơn chỉ đếm object.
+This is **pseudocode**. For request scopes on thread pools, after a task finishes you can submit a verification task on the same worker under an appropriate test setup to confirm no context lingers. When testing memory retention, checking **paths to root** is stronger than merely counting objects.
 
-### 16.2. Khi nào không nên assert object đã được GC?
+### 16.2. When should you not assert objects were GC'd?
 
-Nếu test yêu cầu “sau `close()`, `WeakReference.get()` phải thành null trong 50 ms”, test có thể **flaky** vì GC không hứa chạy trong khoảng đó. Thay vào đó, kiểm tra **liên kết đăng ký đã được tháo**, map/scope có kích thước đúng và heap graph không còn đường mạnh sau teardown trong công cụ kiểm tra phù hợp.
+If a test demands “within 50 ms after `close()`, `WeakReference.get()` must be null,” the test will be **flaky** because GC makes no timing guarantee. Instead, assert **registrations were detached**, maps/scopes have expected sizes, and heap graphs show no strong paths after teardown in appropriate inspection tools.
 
-Weak references và ReferenceQueue hữu ích cho một số test/phân tích, nhưng cần thiết kế tránh biến thời gian GC thành tiêu chuẩn hành vi cứng.
+Weak references and `ReferenceQueue` are helpful in some tests/analyses, yet design tests so GC timing is not a rigid pass/fail criterion.
 
-## 17. Lỗi phổ biến
+## 17. Common Mistakes
 
-| Sai lầm | Vì sao nguy hiểm | Cách tránh |
+| Mistake | Why it is dangerous | How to avoid |
 | --- | --- | --- |
-| Lưu `Object[] args` vào singleton aspect | Giữ payload/request theo GC root sống lâu | Chỉ lưu dữ liệu tối thiểu hoặc scope-local |
-| Thêm mọi request vào list để debug | Tăng không giới hạn | Dùng bounded buffer/metrics |
-| Listener đăng ký nhưng không unregister | Event bus giữ callback và captured context | Registration handle + teardown |
-| Quên `ThreadLocal.remove()` | Thread pool giữ state/nhầm request | `try/finally`, restore parent |
-| Inner scope dùng `remove()` vô điều kiện | Mất outer context | Lưu previous và khôi phục |
-| Tin weak key luôn tránh leak | Value có thể giữ ngược key | Kiểm tra graph mạnh, ownership |
-| Coi reference cycle tự tạo leak | Chẩn đoán sai nguyên nhân | Xem path tới GC root |
-| Cache `Class`/`Method` mãi trong global map | Có thể giữ class loader cũ | Cache theo đúng loader/lifecycle và eviction |
-| Giữ proxy trong static registry không dọn | Giữ target/interceptors/graph | Gỡ proxy theo lifecycle |
-| Capture request trong future lâu sống | Giữ dữ liệu/tài nguyên quá lâu | Dùng context tối thiểu, completion/cancel |
-| Dùng `System.gc()` để “sửa leak” | Không xóa strong reference | Loại bỏ đường giữ ngoài ý muốn |
-| Tưởng flow kết thúc tức object biến mất | Nhầm deactivation với GC | Phân biệt logical scope với object reachability |
-| Dựa vào GC để đóng file/socket | Không bảo đảm thời điểm đóng | `AutoCloseable`/finally đúng scope |
-| Chỉ test đường thành công | Leak trên throw/before failure | Test mọi đường thoát |
-| Chỉ tăng heap limit | Che triệu chứng không sửa nguồn giữ | Phân tích retained size/path to root |
-| Log nguyên object để chẩn đoán leak | Rò dữ liệu và tăng overhead | Rút gọn, làm mờ dữ liệu, giới hạn quyền |
+| Storing `Object[] args` in a singleton aspect | Retains payloads/requests from a long-lived GC root | Store only minimal data or keep scope-local |
+| Appending every request to a debug list | Unbounded growth | Use bounded buffers/metrics |
+| Registering listeners without unregistering | Event bus retains callbacks and captured contexts | Registration handles + teardown |
+| Forgetting `ThreadLocal.remove()` | Thread pool retains state / mixes requests | `try/finally`, restore parent |
+| Inner scope calling `remove()` unconditionally | Loses outer context | Save previous and restore |
+| Believing weak keys always prevent leaks | Values can point back to keys | Inspect strong graph and ownership |
+| Thinking reference cycles always leak | Misdiagnoses root cause | Check paths to GC roots |
+| Caching `Class`/`Method` forever in global maps | Can retain old class loaders | Scope caches to loader/lifecycle with eviction |
+| Keeping proxies in uncleaned static registries | Retains targets/interceptors/graphs | Remove proxies per lifecycle |
+| Capturing requests in long-lived futures | Retains data/resources too long | Use minimal context, completion/cancellation handling |
+| Using `System.gc()` to “fix leaks” | Does not remove strong references | Eliminate unintended retention paths |
+| Assuming flow end means object disappears | Confuses deactivation with GC | Separate logical scope from object reachability |
+| Relying on GC to close files/sockets | No guaranteed closing time | `AutoCloseable`/`finally` in right scope |
+| Testing only success paths | Leaks on throws or `before` failures | Test all exit paths |
+| Merely raising heap limits | Masks symptoms without fixing retention source | Analyze retained sizes / paths to root |
+| Logging whole objects to diagnose leaks | Leaks data and increases overhead | Truncate, mask data, restrict access |
 
-## 18. Bài tập vận dụng có đáp án
+## 18. Applied Exercises with Answers
 
-### Bài 1 — Singleton giữ request
+### Exercise 1 — Singleton retaining request
 
-Một singleton aspect có field `lastRequest` được gán ở mỗi lời gọi. Sau khi lời gọi cuối kết thúc, request ấy có chắc sẵn sàng để GC không?
+A singleton aspect has a `lastRequest` field assigned on every call. After the last call finishes, is that request guaranteed ready for GC?
 
-**Đáp án:** Không. Nếu aspect còn sống và field vẫn trỏ tới request, request còn reachable; đồ thị các đối tượng request giữ cũng có thể còn reachable. Không nhất thiết leak tăng vô hạn, nhưng đó có thể là retention ngoài ý muốn.
+**Answer:** No. While the aspect stays alive and the field still points to the request, the request remains reachable; the object graph referenced by the request can also stay reachable. It may not grow unboundedly, yet it can be unintended retention.
 
-### Bài 2 — Listener method reference
+### Exercise 2 — Listener method reference
 
-`GLOBAL_BUS.register(aspect::onEvent)` được gọi cho mỗi request mà không lưu handle. Vì sao các aspect không biến mất khi biến cục bộ kết thúc?
+`GLOBAL_BUS.register(aspect::onEvent)` is called per request without saving the handle. Why do the aspects not vanish when local variables go out of scope?
 
-**Đáp án:** Event bus giữ callback, callback giữ receiver aspect. Đường mạnh từ global bus khiến aspect vẫn reachable. Cần hủy đăng ký theo đúng vòng đời.
+**Answer:** The event bus holds the callback, and the callback holds the aspect receiver. The strong path from the global bus keeps the aspects reachable. Unregister according to lifecycle.
 
-### Bài 3 — Thread pool
+### Exercise 3 — Thread pool
 
-Một advice `CONTEXT.set(request)` nhưng quên `remove()`. Thread được pool tái sử dụng. Nguy cơ nào xuất hiện?
+Advice calls `CONTEXT.set(request)` and forgets `remove()`. The thread is reused by a pool. What risks arise?
 
-**Đáp án:** Request cũ có thể bị giữ và request mới có thể đọc nhầm context cũ. Cleanup nên nằm trong `finally` và xử lý restore parent nếu có nested scope.
+**Answer:** The old request can be retained and a new request can mistakenly read the stale context. Cleanup should be in `finally` and restore parents when nested scopes exist.
 
-### Bài 4 — Cycle
+### Exercise 4 — Cycle
 
-Target có field trỏ proxy, proxy trỏ target. Có phải chắc chắn memory leak không?
+A target has a field pointing to its proxy, and the proxy points to the target. Is this definitely a memory leak?
 
-**Đáp án:** Không. Chu trình tự nó có thể được tracing GC thu gom nếu không còn reachable từ GC roots. Nếu một registry sống lâu vẫn giữ proxy thì cả chu trình có thể tiếp tục được giữ.
+**Answer:** No. A cycle by itself can be reclaimed by tracing GC if unreachable from GC roots. Only if a long-lived registry still holds the proxy does the whole cycle stay retained.
 
-### Bài 5 — WeakHashMap
+### Exercise 5 — WeakHashMap
 
-`WeakHashMap<Class<?>, Metadata>` có value `Metadata` giữ lại chính key `Class<?>`. Weak keys bảo đảm class được thu gom không?
+`WeakHashMap<Class<?>, Metadata>` has `Metadata` values holding the `Class<?>` key back. Do weak keys guarantee the class gets collected?
 
-**Đáp án:** Không. Map giữ value mạnh; value trỏ ngược key tạo đường strong reference tới class. Cần xem object graph đầy đủ, giới hạn cache và lifecycle class loader.
+**Answer:** No. The map holds values strongly; values pointing back to keys create strong paths keeping the class alive. Inspect the full object graph, cache bounds, and class loader lifecycle.
 
-### Bài 6 — Flow kết thúc
+### Exercise 6 — Flow ends
 
-Một aspect per-control-flow được dỡ khỏi activation khi root trả về. Object phải bị GC ngay và tự đóng connection không?
+A per-control-flow aspect is unbound from activation when the root returns. Must the object be GC'd immediately and auto-close connections?
 
-**Đáp án:** Không. Dỡ scope là hành vi logic; GC không bảo đảm thời điểm và tài nguyên ngoài heap cần cleanup theo hợp đồng riêng.
+**Answer:** No. Unbinding scope is logical behavior; GC timing is unguaranteed and off-heap resources need contract-based cleanup.
 
-### Bài 7 — Async
+### Exercise 7 — Async
 
-Advice tạo callback future có capture cả request. Future pending rất lâu. Điều gì có thể bị giữ?
+Advice creates a future callback capturing the entire request. The future stays pending for a long time. What can be retained?
 
-**Đáp án:** Callback có thể tiếp tục giữ request và các object liên quan chừng nào nó còn reachable qua future/task/queue. Cần xét thời hạn task, việc hủy/completion và dữ liệu tối thiểu cần capture.
+**Answer:** The callback can keep the request and related objects alive as long as it stays reachable via the future/task/queue. Consider task deadlines, cancellation/completion, and minimal captured data.
 
-### Bài 8 — Debug leak
+### Exercise 8 — Debugging leaks
 
-Heap histogram hiển thị nhiều instance `RequestContext`. Có thể kết luận singleton aspect là nguyên nhân không?
+A heap histogram shows many `RequestContext` instances. Can we conclude a singleton aspect is the culprit?
 
-**Đáp án:** Chưa. Histogram chỉ cho số object theo lớp; cần tìm **paths to GC roots** và holder/dominator thực sự. Nguồn giữ có thể là cache, listener, queue, ThreadLocal hoặc một phần nghiệp vụ khác.
+**Answer:** Not yet. A histogram only gives object counts by class; you must trace **paths to GC roots** and find the real holder/dominator. Retention could be in a cache, listener, queue, `ThreadLocal`, or business code.
 
-### Bài 9 — Bảo đảm cleanup
+### Exercise 9 — Ensuring cleanup
 
-Advice `register()` rồi gọi target; chỉ unregister trong after-returning. Khi target ném lỗi sẽ ra sao?
+Advice calls `register()` then calls the target, unregistering only in after-returning. What happens if the target throws?
 
-**Đáp án:** After-returning không chạy ở nhánh throw, nên có nguy cơ không unregister. Dùng finally/after-always hoặc handle có teardown rõ trên những đường thoát đã được bảo vệ.
+**Answer:** After-returning does not run on the throw path, risking un-unregistered listeners. Use `finally`/after-always or handles with explicit teardown on guarded exit paths.
 
-### Bài 10 — Retry và registration
+### Exercise 10 — Retries and registrations
 
-Cấu trúc `Retry(Register(Target))` có hai attempts. Nếu mỗi Register tạo listener nhưng không close, số listener có thể tăng bao nhiêu?
+Structure `Retry(Register(Target))` runs two attempts. If each `Register` creates a listener without closing, how many listeners can be added?
 
-**Đáp án:** Trong mô hình retry gọi lại phần đuôi hai lần, có thể thêm hai listener cho một logical request. Cần cleanup cho **mỗi attempt** hoặc tổ chức một scope ngoài đúng trách nhiệm.
+**Answer:** In a model where retry re-executes the inner chain twice, two listeners can be added for one logical request. Clean up **per attempt** or organize an outer scope with the right responsibility.
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
-- **Aspect instance và dữ liệu nó giữ có thể có vòng đời rất khác nhau.** Một holder sống lâu có thể giữ object ngắn hạn ngoài ý muốn.
-- **GC dựa trên reachability từ roots**; reference cycle không tự là leak, còn static/listener/ThreadLocal/cache/proxy có thể tạo đường mạnh.
-- Singleton/per-target/per-flow là **chiến lược lifecycle**, không tự bảo đảm thu hồi object hoặc đóng tài nguyên.
-- **Listener phải được hủy đăng ký đúng lúc**; `ThreadLocal` phải remove/restore; cache cần giới hạn và ownership; async callback cần scope rõ.
-- **WeakReference/WeakHashMap không thay thế teardown có chủ đích**, và `System.gc()` không sửa được đường giữ mạnh.
-- Với Java 17, ưu tiên **biến cục bộ, `try/finally`, `AutoCloseable` và dữ liệu quan sát tối thiểu** cho các scope ngắn.
-- Để chứng minh nguồn leak, hãy tìm **path to GC root và retained size** với workload kiểm soát, không chỉ nhìn con số heap tổng.
-- Advice chỉ để quan sát phải giữ **kết quả, ngoại lệ và số lần chạy nghiệp vụ**, không tích trữ request/target không cần thiết hoặc log dữ liệu nhạy cảm.
+- **An aspect instance and the data it holds can have very different lifecycles.** A long-lived holder can unintentionally retain short-lived objects.
+- **GC relies on reachability from roots**; reference cycles do not automatically leak, while statics/listeners/`ThreadLocal`/caches/proxies can create strong retention paths.
+- Singleton/per-target/per-flow are **lifecycle strategies**, not automatic guarantees of object reclamation or resource closing.
+- **Listeners must be unregistered on time**; `ThreadLocal` must be removed/restored; caches need bounds and ownership; async callbacks need clear scopes.
+- **`WeakReference`/`WeakHashMap` do not replace intentional teardown**, and `System.gc()` cannot fix strong retention paths.
+- In Java 17, prefer **local variables, `try/finally`, `AutoCloseable`, and minimal observational data** for short scopes.
+- To prove a leak source, trace **paths to GC roots and retained sizes** under controlled workloads, rather than staring at total heap numbers alone.
+- Observational advice must preserve **business results, exceptions, and execution counts**, avoiding needless request/target retention or logging sensitive data.

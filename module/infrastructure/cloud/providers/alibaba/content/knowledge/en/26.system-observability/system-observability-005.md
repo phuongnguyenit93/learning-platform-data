@@ -1,48 +1,48 @@
-# Thu thập log ECS, container và ứng dụng Java
+# Collecting Logs from ECS, Containers, and Java Applications
 
-Một dịch vụ Spring Boot chạy trên **Alibaba Cloud ECS** có thể gặp lỗi HTTP 500 mà log nằm rải rác ở nhiều máy. Khi chuyển sang **Container Service for Kubernetes (ACK)**, Pod bị thay thế khiến việc xem log bằng `kubectl logs` không còn đủ để điều tra sự cố quá khứ. Trong khi đó, người trực vận hành cần trả lời nhanh: request nào thất bại, trên instance/Pod nào, do lỗi Java hay RDS/OSS, và lỗi có lan sang các dịch vụ khác không?
+A Spring Boot service running on **Alibaba Cloud ECS** can throw HTTP 500 errors with logs scattered across multiple hosts. When moving to **Container Service for Kubernetes (ACK)**, Pod replacement makes `kubectl logs` insufficient for investigating past incidents. Meanwhile, on-call engineers need quick answers: which request failed, on which instance/Pod, whether the fault lies in Java code or RDS/OSS, and whether the error propagated to other services?
 
-Bài học thuộc chương **Quan sát hệ thống** của module **CLOUD_PROVIDERS_ALIBABA**. Phù hợp mục tiêu xây dựng và vận hành ứng dụng Java trên Alibaba Cloud — từ VPC, ECS, OSS, cơ sở dữ liệu đến container, serverless và sự kiện — bài hướng dẫn chuẩn hóa log Java, thu thập tập trung từ ECS/container bằng **LoongCollector** (thế hệ mới của Logtail), lưu và phân tích bằng **Simple Log Service (SLS)**, liên kết với tracing của **ARMS** và xây cảnh báo, retention cùng các giới hạn chi phí.
+This lesson belongs to the **System Observability** chapter of the **CLOUD_PROVIDERS_ALIBABA** module. Aligned with building and operating Java applications on Alibaba Cloud—from VPC, ECS, OSS, and databases to containers, serverless, and events—it walks through standardizing Java logs, centralizing collection from ECS/containers with **LoongCollector** (the successor to Logtail), storing and analyzing with **Simple Log Service (SLS)**, correlating with **ARMS** tracing, and configuring alerts, retention, and cost guardrails.
 
-Hướng triển khai trong bài ưu tiên **Spring Boot 3.4+**, **SLF4J 2/Logback**, Java 17+, ECS Linux và ACK dùng containerd hoặc Docker được collector hỗ trợ. Với Spring Boot 3.0–3.3 hoặc collector/agent phiên bản khác, cần điều chỉnh cấu hình theo tài liệu của phiên bản đó. Các tên project, Logstore, namespace và cấu hình tài nguyên trong ví dụ chỉ là minh họa, không tồn tại sẵn trong tài khoản.
+Implementation guidance in this lesson prioritizes **Spring Boot 3.4+**, **SLF4J 2/Logback**, Java 17+, ECS Linux, and ACK using collector-supported containerd or Docker. For Spring Boot 3.0–3.3 or other collector/agent versions, adjust configurations per that version's documentation. Project, Logstore, namespace, and resource configurations in examples are illustrative only and do not exist by default in your account.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích đường đi của một log event từ Java process đến ECS file hoặc container stdout, qua collector, tới SLS Project/Logstore và truy vấn/cảnh báo.
-2. Chọn phương án thu thập phù hợp cho ECS, Docker/containerd và ACK; phân biệt **stdout**, **stderr**, **journald**, **application text file** và **SDK push**.
-3. Tạo JSON log một dòng từ Spring Boot, gắn `service`, `environment`, `requestId`, `traceId`, event code và lỗi có cấu trúc mà không làm lộ bí mật.
-4. Thiết lập LoongCollector, machine group/collection rule, log parsing, index, query và kiểm tra heartbeat.
-5. Xử lý Java stack trace, log rotation, restart/rolling update, high-throughput ingestion và vấn đề trùng/mất log.
-6. Liên kết log với trace/metric để khoanh vùng lỗi ECS/ACK/RDS/OSS và xác lập cảnh báo phù hợp.
-7. Thiết kế RAM permissions, phân tách môi trường/tenant, retention, masking, access audit và quản lý chi phí SLS.
-8. Kiểm thử cuối chuỗi thu thập, xử lý sự cố và dọn tài nguyên sandbox sau thực hành.
+1. Explain the path of a log event from a Java process to an ECS file or container stdout, through the collector, to an SLS Project/Logstore, and into queries/alerts.
+2. Choose an appropriate collection approach for ECS, Docker/containerd, and ACK; distinguish **stdout**, **stderr**, **journald**, **application text files**, and **SDK push**.
+3. Produce single-line JSON logs from Spring Boot, attaching `service`, `environment`, `requestId`, `traceId`, event codes, and structured errors without leaking secrets.
+4. Set up LoongCollector, machine groups/collection rules, log parsing, indexing, queries, and heartbeat checks.
+5. Handle Java stack traces, log rotation, restarts/rolling updates, high-throughput ingestion, and duplicate/missing log issues.
+6. Correlate logs with traces/metrics to isolate ECS/ACK/RDS/OSS faults and define meaningful alerts.
+7. Design RAM permissions, environment/tenant isolation, retention, masking, access auditing, and SLS cost controls.
+8. Test the end-to-end collection pipeline, troubleshoot issues, and clean up sandbox resources after practice.
 
-## 2. Log, metric và trace giải quyết những câu hỏi khác nhau
+## 2. Logs, Metrics, and Traces Answer Different Questions
 
-| Tín hiệu | Trả lời tốt nhất | Ví dụ |
+| Signal | Best at answering | Example |
 |---|---|---|
-| **Logs** | Chuyện gì đã xảy ra tại một bước cụ thể? | `payment_request_failed` với error code, requestId |
-| **Metrics** | Lỗi/thời gian chờ có tăng trên toàn hệ thống không? | HTTP 5xx rate, JVM heap, RDS CPU/IOPS |
-| **Traces** | Một request đi qua các dịch vụ và mất thời gian ở đâu? | HTTP API → order service → RDS → OSS |
-| **Events/audit** | Ai thao tác và hệ thống thay đổi trạng thái gì? | Deployment, RAM policy change, instance restart |
+| **Logs** | What happened at a specific step? | `payment_request_failed` with error code, `requestId` |
+| **Metrics** | Are errors/latency rising across the system? | HTTP 5xx rate, JVM heap, RDS CPU/IOPS |
+| **Traces** | Which services did a request traverse and where did it spend time? | HTTP API → order service → RDS → OSS |
+| **Events/audit** | Who acted and what state did the system change? | Deployments, RAM policy changes, instance restarts |
 
-Log cần đủ chi tiết để điều tra nhưng không nên thay thế metric: đếm error bằng cách quét mọi dòng log có thể đắt hơn dùng counter phù hợp. Trace có thể sampled nên không phải mọi request đều có span; log có thể được lọc hoặc thu thập trễ nên không phải bằng chứng hoàn chỉnh của mọi sự kiện bảo mật.
+Logs need enough detail for investigation without replacing metrics: counting errors by scanning every log line can be more expensive than using an appropriate counter. Traces may be sampled, so not every request has spans; logs may be filtered or delayed in collection, so they are not a complete record of every security event.
 
-**Ba lớp cần quan sát cùng lúc** gồm ứng dụng Java, hạ tầng chạy nó (ECS/Pod/node) và dịch vụ phụ thuộc (RDS, OSS, Redis/Tair, API). Chỉ thấy stack trace trong Java mà không thấy trạng thái CPU/connection RDS sẽ khó xác định nguyên nhân gốc.
+**Three layers must be observed together:** the Java application, the infrastructure running it (ECS/Pod/node), and dependent services (RDS, OSS, Redis/Tair, APIs). Seeing a Java stack trace without RDS CPU/connection state makes finding the root cause difficult.
 
-## 3. Kiến trúc thu thập log tập trung trên Alibaba Cloud
+## 3. Centralized Log Collection Architecture on Alibaba Cloud
 
 ~~~mermaid
 flowchart TD
-    subgraph Sources["Nguồn log"]
-      J1["Spring Boot trên ECS: JSON file"]
+    subgraph Sources["Log sources"]
+      J1["Spring Boot on ECS: JSON file"]
       OS["Linux/systemd/Nginx text logs"]
-      J2["Spring Boot trên ACK: stdout JSON"]
+      J2["Spring Boot on ACK: stdout JSON"]
       POD["Container stderr / runtime logs"]
     end
-    J1 --> C1["LoongCollector trên ECS"]
+    J1 --> C1["LoongCollector on ECS"]
     OS --> C1
     J2 --> C2["LoongCollector DaemonSet / sidecar"]
     POD --> C2
@@ -51,94 +51,94 @@ flowchart TD
     PIPE --> SLS["SLS Project / Logstore"]
     SLS --> IDX["Field indexes + Query/SQL"]
     IDX --> DASH["Dashboard + alert"]
-    IDX --> INCIDENT["Điều tra theo requestId/traceId"]
+    IDX --> INCIDENT["Investigate by requestId/traceId"]
     ARMS["ARMS tracing/metrics"] <--> INCIDENT
-    SLS --> ARCH["Shipping/Archive theo retention"]
+    SLS --> ARCH["Shipping/Archive per retention"]
 ~~~
 
-**Các thành phần cốt lõi:**
+**Core components:**
 
-- **Simple Log Service (SLS)**: dịch vụ quản lý luồng thu thập, lưu trữ, tìm kiếm, phân tích, dashboard và alert.
-- **Project**: đơn vị quản lý SLS theo Region; chứa nhiều Logstores và các cấu hình liên quan.
-- **Logstore**: vùng lưu log theo loại dữ liệu, retention, shard/index/billing mode.
-- **LoongCollector**: agent thu thập log từ host/container, tiền xử lý và gửi tới SLS; là thế hệ kế tiếp của **Logtail**. Một số màn hình/tài liệu vẫn dùng tên Logtail.
-- **Machine group**: tập host ECS/VM có collection rule liên kết; heartbeat giúp xác nhận collector kết nối tới SLS.
-- **Collection rule / pipeline**: xác định nguồn dữ liệu, filter, parse và đích xuất; phải được áp vào đúng machine group/collector.
-- **ARMS Application Monitoring**: tracing, JVM/app instrumentation và liên kết trace/log khi cấu hình đúng; không tự động thay thế log ingestion vào SLS.
+- **Simple Log Service (SLS)**: managed service for collection, storage, search, analytics, dashboards, and alerts.
+- **Project**: regional management unit in SLS; contains multiple Logstores and related configurations.
+- **Logstore**: log storage unit partitioned by data type, retention, shards/indexes/billing mode.
+- **LoongCollector**: agent that collects host/container logs, preprocesses them, and sends them to SLS; the next generation of **Logtail**. Some screens/docs still use the name Logtail.
+- **Machine group**: set of ECS/VM hosts bound to collection rules; heartbeats confirm collector connectivity to SLS.
+- **Collection rule / pipeline**: specifies data source, filtering, parsing, and export target; must be applied to the right machine group/collector.
+- **ARMS Application Monitoring**: tracing, JVM/app instrumentation, and trace/log correlation when properly configured; does not automatically replace SLS log ingestion.
 
-Không phải mọi SLS Project có sẵn log ngay khi bật dịch vụ. **Ứng dụng phải ghi log**, collector cần được cài và cấu hình đúng, Logstore phải nhận dữ liệu, cuối cùng index/search mới hỗ trợ truy vấn.
+An SLS Project does not automatically contain logs upon activation. **The application must emit logs**, the collector must be installed and properly configured, the Logstore must ingest data, and finally indexes/search enable querying.
 
-### 3.1. Chọn đường đi cho từng workload
+### 3.1. Choosing the Path for Each Workload
 
-| Workload | Nguồn log ưu tiên | Cách thu thập | Ghi chú |
+| Workload | Preferred log source | Collection method | Notes |
 |---|---|---|---|
-| Spring Boot chạy trực tiếp trên ECS Linux | File JSONL hoặc stdout được ghi ra file/journal có kiểm soát | LoongCollector host file collector | Cần đường dẫn/quyền đọc và rotation |
-| Nginx/reverse proxy trên ECS | Access/error text files | LoongCollector host text collection | Nên tách Logstore access và error |
-| Spring Boot container trên ACK | **stdout** dạng JSON một dòng | LoongCollector DaemonSet | Không phụ thuộc filesystem bên trong Pod |
-| Container cần thu file riêng | File trong volume có mount đúng | LoongCollector file collector hoặc sidecar | Cân nhắc lifecycle/permissions và symlink |
-| Serverless container / workload đặc biệt | stdout hoặc file tùy sản phẩm | Collector được tích hợp hoặc sidecar khi hỗ trợ | Không giả định luôn có node để cài DaemonSet |
-| Java cần enrich log phức tạp | Logback/Log4j2 với context/tracing | JSON → collector; SDK push chỉ khi thực sự cần | Đẩy trực tiếp qua SDK có thể đưa network/backpressure vào hot path |
+| Spring Boot running directly on ECS Linux | JSONL file or stdout redirected cleanly to a file/journal | LoongCollector host file collector | Needs valid paths/read permissions and rotation |
+| Nginx/reverse proxy on ECS | Access/error text files | LoongCollector host text collection | Separate access and error Logstores |
+| Spring Boot containers on ACK | **stdout** as single-line JSON | LoongCollector DaemonSet | Independent of filesystem inside the Pod |
+| Containers needing dedicated file collection | Files on properly mounted volumes | LoongCollector file collector or sidecar | Watch lifecycle/permissions and symlinks |
+| Serverless containers / special workloads | stdout or files depending on product | Built-in collector or sidecar when supported | Do not assume nodes exist for DaemonSets |
+| Java needing complex log enrichment | Logback/Log4j2 with context/tracing | JSON → collector; SDK push only when truly required | Direct SDK push can introduce network/backpressure into hot paths |
 
-**Khuyến nghị mặc định:** với Kubernetes, để ứng dụng Java ghi log ra stdout; với ECS chạy app như service, dùng JSON file ổn định mà collector đọc liên tục. Đừng vừa thu stdout vừa thu cùng nội dung từ file để tránh log bị nhân đôi.
+**Default recommendation:** on Kubernetes, have Java apps write logs to stdout; on ECS running as a host service, use a stable JSON file continuously tailed by the collector. Never collect both stdout and a file containing the same events, or logs will be duplicated.
 
-## 4. Thiết kế Project, Logstore và vùng lưu dữ liệu
+## 4. Designing Projects, Logstores, and Data Boundaries
 
-Trước khi cài agent, cần quyết định log được lưu ở đâu, ai có quyền xem và lưu trong bao lâu.
+Before installing agents, decide where logs live, who can view them, and how long they are kept.
 
-| Đối tượng | Tên ví dụ | Phạm vi |
+| Entity | Example name | Scope |
 |---|---|---|
-| SLS Project dev | `myapp-dev-cn-hangzhou` | Log từ môi trường phát triển |
-| SLS Project production | `myapp-prod-cn-hangzhou` | Tách quyền/chi phí khỏi dev |
-| Logstore ứng dụng | `java-app-logs` | JSON logs Spring Boot |
-| Logstore ingress | `ingress-access-logs` | Nginx/ALB ingress (khi nguồn và luồng thu phù hợp) |
-| Logstore hệ thống | `ecs-system-logs` | syslog/journald export có kiểm soát |
-| Logstore bảo mật/audit | `security-audit-logs` | Quyền đọc hạn chế hơn app logs |
+| Dev SLS Project | `myapp-dev-cn-hangzhou` | Logs from development environments |
+| Production SLS Project | `myapp-prod-cn-hangzhou` | Isolates permissions and costs from dev |
+| Application Logstore | `java-app-logs` | Spring Boot JSON logs |
+| Ingress Logstore | `ingress-access-logs` | Nginx/ALB ingress (when source and flow match) |
+| System Logstore | `ecs-system-logs` | Controlled syslog/journald export |
+| Security/audit Logstore | `security-audit-logs` | Stricter read permissions than app logs |
 
-Tên chỉ minh họa. Không phải mọi loại control-plane/bảo mật log có thể ghi tùy ý vào Logstore tự tạo; một số dịch vụ có **dedicated Logstore** với chính sách riêng.
+Names are illustrative only. Not every control-plane or security log can be written freely into custom Logstores; some services use **dedicated Logstores** with specialized policies.
 
-### 4.1. Chọn loại Logstore
+### 4.1. Choosing Logstore Type
 
-Theo tài liệu SLS hiện hành, **Standard Logstore** hỗ trợ đầy đủ tìm kiếm, SQL analytics, dashboard/alert; **Query Logstore** tối ưu chi phí trong trường hợp chủ yếu tìm kiếm từ khóa và có giới hạn khả năng phân tích. Hãy chọn theo chức năng sử dụng, không chọn loại rẻ hơn rồi kỳ vọng chạy được mọi câu SQL.
+Per current SLS documentation, **Standard Logstores** provide full search, SQL analytics, and dashboards/alerts; **Query Logstores** optimize costs when primarily performing keyword searches and come with analytical limitations. Choose based on required capabilities rather than picking the cheaper type and expecting full SQL support.
 
-SLS có các cơ chế tính phí như **pay-by-feature** (các thành phần usage theo loại) và **pay-by-ingested-data** (dựa vào lượng raw ingestion với điều kiện/tier cụ thể). Tính năng, quota và chi phí có thể thay đổi theo Region, thời điểm và loại Logstore. Vì vậy không hardcode mức giá trong runbook lâu dài; xem bảng giá và tài khoản thực.
+SLS offers billing models such as **pay-by-feature** (itemized usage components) and **pay-by-ingested-data** (based on raw ingestion volume with specific conditions/tiers). Features, quotas, and pricing vary by Region, time, and Logstore type. Do not hardcode prices in long-lived runbooks; consult current pricing tables and your actual account.
 
-### 4.2. Retention và dữ liệu có vòng đời riêng
+### 4.2. Retention and Independent Data Lifecycles
 
-Ví dụ policy vận hành (không phải mặc định của Alibaba Cloud):
+Example operational policy (not Alibaba Cloud defaults):
 
-- Log debug/staging: 3–7 ngày.
-- App production thông thường: 14–30 ngày.
-- Audit/bảo mật: theo yêu cầu pháp lý, hợp đồng và chính sách tổ chức.
-- Archive dài hạn: chuyển sang OSS/kho phù hợp khi có căn cứ lưu giữ.
+- Debug/staging logs: 3–7 days.
+- Standard production app logs: 14–30 days.
+- Audit/security logs: per regulatory, contractual, and organizational policies.
+- Long-term archive: ship to OSS/appropriate storage when retention justifies it.
 
-**Giảm retention trong SLS không tự xóa bản log đã shipping sang OSS/MaxCompute**, và cũng không tự xóa log từ APM, container runtime, backup hoặc hệ thống SIEM. Từng nơi lưu có retention/permission và thủ tục xóa riêng.
+**Shortening retention in SLS does not automatically delete copies shipped to OSS/MaxCompute**, nor does it delete logs stored in APM, container runtimes, backups, or SIEMs. Each destination has its own retention, permissions, and deletion procedures.
 
-### 4.3. Nguyên tắc tổ chức field
+### 4.3. Field Organization Principles
 
-Thống nhất các trường được khai thác xuyên dịch vụ:
+Standardize exploited fields across services:
 
-| Trường logic | Ví dụ | Ghi chú |
+| Logical field | Example | Notes |
 |---|---|---|
-| Timestamp | ISO-8601 UTC | SLS còn có event time riêng `__time__`; không nhầm với thời điểm ingest |
-| `service` | `order-api` | Tên ngắn, ổn định |
-| `environment` | `prod` | Tránh nhầm test/prod |
-| `level` | `INFO`, `WARN`, `ERROR` | Thống nhất cách viết |
-| `event` | `order_created`, `db_timeout` | Low-cardinality, tiện aggregate |
-| `requestId` | `d8f1...` | ID do trusted gateway/app tạo; không chứa PII |
-| `traceId` / `spanId` | Theo trace context | Chỉ có khi tracing active/injected |
-| `tenantAlias` | Mã tenant nội bộ đã kiểm soát | Tránh full customer name/email |
-| `errorCode` | `RDS_CONNECTION_TIMEOUT` | Chuẩn hóa mã lỗi |
-| `durationMs` | `42` | Số để thống kê |
-| `instanceId` / `pod` | Metadata từ collector | Không nên do client tự khai báo |
-| `message` | Mô tả ngắn | Không nhúng raw request body/secret |
+| Timestamp | ISO-8601 UTC | SLS also maintains its own event time `__time__`; do not confuse with ingest time |
+| `service` | `order-api` | Short, stable name |
+| `environment` | `prod` | Prevent test/prod mix-ups |
+| `level` | `INFO`, `WARN`, `ERROR` | Consistent casing |
+| `event` | `order_created`, `db_timeout` | Low-cardinality, convenient for aggregation |
+| `requestId` | `d8f1...` | Generated by trusted gateway/app; contains no PII |
+| `traceId` / `spanId` | From trace context | Present only when tracing is active/injected |
+| `tenantAlias` | Controlled internal tenant code | Avoid full customer names/emails |
+| `errorCode` | `RDS_CONNECTION_TIMEOUT` | Standardized error codes |
+| `durationMs` | `42` | Numeric for statistics |
+| `instanceId` / `pod` | Collector metadata | Should not be self-declared by clients |
+| `message` | Brief description | Never embed raw request bodies or secrets |
 
-Tách trường từ ứng dụng với metadata collector: một Java process trên ECS không cần tự giả mạo `podName`; LoongCollector có thể bổ sung metadata node/Pod/container theo mode hỗ trợ.
+Separate application-emitted fields from collector metadata: a Java process on ECS does not need to fake `podName`; LoongCollector enriches node/Pod/container metadata in supported modes.
 
-## 5. Chuẩn hóa log Java trước khi thu thập
+## 5. Standardizing Java Logs Before Collection
 
-Dòng log tự do dạng `2026-11-29 10:00:00 ERROR ...` có thể tìm kiếm, nhưng khó tổng hợp theo field và dễ vỡ khi Java exception nhiều dòng. **JSON Lines (JSONL) — một JSON object trên một dòng** — giúp parser phân tách rõ từng event.
+Free-form lines like `2026-11-29 10:00:00 ERROR ...` are searchable, yet hard to aggregate by field and brittle when Java exceptions span multiple lines. **JSON Lines (JSONL)—one JSON object per line**—lets parsers split every event cleanly.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~json
 {
@@ -158,13 +158,13 @@ Ví dụ minh họa:
 }
 ~~~
 
-JSON ví dụ được trình bày nhiều dòng để dễ đọc; **dòng ghi thực tế nên là một JSON object/line**. Field `traceId` chỉ dùng khi thực sự có span; không tự gán UUID ngẫu nhiên rồi gọi đó là distributed trace ID. Một `requestId` của ứng dụng khác `RequestId` của Alibaba Cloud API; có thể lưu cả hai theo field phân biệt.
+The example JSON is formatted across multiple lines for readability; **actual output lines must be one JSON object per line**. Only populate `traceId` when a real span exists; do not assign a random UUID and call it a distributed trace ID. An application `requestId` differs from an Alibaba Cloud API `RequestId`; both can be logged under distinct fields.
 
-### 5.1. Spring Boot 3.4+: structured logging có sẵn
+### 5.1. Spring Boot 3.4+: Built-In Structured Logging
 
-Với Spring Boot **3.4 trở lên**, framework cung cấp structured console/file logging và các định dạng như `ecs`, `gelf`, `logstash`. **`ecs` ở đây là Elastic Common Schema, hoàn toàn không liên quan tới Alibaba Cloud Elastic Compute Service (ECS).**
+Starting with Spring Boot **3.4+**, the framework provides built-in structured console/file logging supporting formats such as `ecs`, `gelf`, and `logstash`. **Here `ecs` stands for Elastic Common Schema and is completely unrelated to Alibaba Cloud Elastic Compute Service (ECS).**
 
-Để dễ truy vấn `level`, `message` và các MDC fields, ví dụ này dùng **Logstash JSON**:
+To easily query `level`, `message`, and MDC fields, this example uses **Logstash JSON**:
 
 ~~~yaml
 spring:
@@ -179,17 +179,17 @@ logging:
     example.orders: INFO
 ~~~
 
-Một log có thể trông như sau (rút gọn):
+A log line looks like (abbreviated):
 
 ~~~json
 {"@timestamp":"2026-11-29T09:00:00Z","@version":"1","message":"Order created","logger_name":"example.orders.OrderService","thread_name":"http-nio-8080-exec-1","level":"INFO","level_value":20000,"requestId":"r-6a8b9c","event":"order_created"}
 ~~~
 
-Spring Boot 3.0–3.3 chưa có sẵn cùng nhóm property structured logging này; có thể dùng **Logback JSON encoder** hoặc **Log4j2 JSON layout** tương thích. Không copy property Spring Boot 3.4 vào runtime cũ rồi cho rằng JSON đã bật.
+Spring Boot 3.0–3.3 does not include this exact group of structured logging properties; use a compatible **Logback JSON encoder** or **Log4j2 JSON layout**. Do not copy Spring Boot 3.4 properties into an older runtime and assume JSON logging is enabled.
 
-Nếu dự án có custom `logback-spring.xml` hoặc `log4j2-spring.xml`, cần kiểm tra appender/encoder có tôn trọng lựa chọn structured logging hay không. Trong một số trường hợp custom encoder ghi đè hoàn toàn cấu hình Boot.
+If the project uses a custom `logback-spring.xml` or `log4j2-spring.xml`, verify whether the appender/encoder respects the structured logging configuration. In some setups, custom encoders completely override Boot's defaults.
 
-### 5.2. Ghi log bằng SLF4J 2, không nối JSON thủ công
+### 5.2. Logging with SLF4J 2 Without Manual JSON Concatenation
 
 ~~~java
 package example.orders;
@@ -203,7 +203,7 @@ public final class OrderService {
             LoggerFactory.getLogger(OrderService.class);
 
     public void markCreated(String orderId) {
-        // Chỉ log ID nội bộ đã được phân loại an toàn.
+        // Log only safely categorized internal IDs.
         log.atInfo()
                 .addKeyValue("event", "order_created")
                 .addKeyValue("orderId", orderId)
@@ -220,15 +220,15 @@ public final class OrderService {
 }
 ~~~
 
-Một số encoder/formatters chuyển key-value pairs thành structured fields, một số lại in vào message; **xem output thực** của formatter đang dùng. Không viết thủ công `"{\"message\":\"" + userInput + "\"}"`: input có newline/dấu nháy sẽ làm hỏng JSON hoặc tạo log injection. Encoder đúng phải escape chuỗi.
+Some encoders/formatters turn key-value pairs into structured JSON fields, whereas others inline them into the message; **inspect the actual output** of your formatter. Never manually concatenate `"{\"message\":\"" + userInput + "\"}"`: inputs containing newlines or quotes break JSON or enable log injection. A proper encoder must escape strings.
 
-Exception có thể xuất hiện trong JSON dưới dạng trường stack trace chứa ký tự newline đã được escape; đó vẫn là **một log event**. Nếu formatter in stack trace qua nhiều dòng vật lý, collector cần cấu hình multi-line aggregation phù hợp.
+Exceptions can appear inside JSON as a stack trace field containing escaped newline characters; that remains **a single log event**. If a formatter prints stack traces across multiple physical lines, the collector needs matching multi-line aggregation.
 
-## 6. Gắn requestId và trace context cho Java
+## 6. Attaching `requestId` and Trace Context in Java
 
-### 6.1. Request ID ở tầng Servlet
+### 6.1. Request ID at the Servlet Layer
 
-Mỗi request nên có một correlation ID do **trusted ingress hoặc backend** tạo, đưa vào MDC để các log trong cùng thread mang ID đó. Ví dụ Spring MVC:
+Each request should have a correlation ID created by a **trusted ingress or backend**, placed in MDC so logs on the same thread carry that ID. Spring MVC example:
 
 ~~~java
 package example.observability;
@@ -251,7 +251,7 @@ public final class CorrelationFilter extends OncePerRequestFilter {
             HttpServletResponse response,
             FilterChain chain) throws ServletException, IOException {
 
-        // Demo: backend tự tạo ID, không tin giá trị client tự gửi.
+        // Demo: backend generates the ID itself without trusting client-sent values.
         String requestId = UUID.randomUUID().toString();
 
         MDC.put("requestId", requestId);
@@ -265,45 +265,45 @@ public final class CorrelationFilter extends OncePerRequestFilter {
 }
 ~~~
 
-Khai báo `CorrelationFilter` thành bean trong cấu hình Spring để filter được đăng ký. Nếu hạ tầng API Gateway/ALB đã sinh request ID được tin cậy, có thể nhận một header từ **trusted proxy** với kiểm tra format/length và ingress stripping policy; không lấy tùy ý từ trình duyệt.
+Declare `CorrelationFilter` as a Spring bean so the filter is registered. If an API Gateway/ALB layer generates a trusted request ID, you may accept that header from a **trusted proxy** with format/length validation and an ingress stripping policy; never trust arbitrary values from browsers.
 
-**Giới hạn:** MDC truyền theo platform thread. Với `@Async`, Reactor/WebFlux, virtual threads và message consumers, cần context propagation phù hợp; đừng giả định `ThreadLocal` tự vượt qua thread hop. Với Servlet async dispatch, cấu hình filter và tracing theo đúng framework, sau đó kiểm thử thực. ID đặt trong MDC không tự động lan sang RDS hoặc Alibaba Cloud API.
+**Limitations:** MDC is bound to platform threads. With `@Async`, Reactor/WebFlux, virtual threads, and message consumers, you need proper context propagation; never assume `ThreadLocal` crosses thread hops automatically. For Servlet async dispatch, configure filters and tracing per framework rules and test end-to-end. An ID in MDC does not automatically propagate to RDS or Alibaba Cloud APIs.
 
-### 6.2. Trace ID từ ARMS/OpenTelemetry
+### 6.2. Trace ID from ARMS/OpenTelemetry
 
-- Instrumentation ARMS/OTel có thể sinh/nhận `traceparent` và gắn `traceId`/`spanId` vào tracing context.
-- Nếu ứng dụng và agent hỗ trợ MDC/log injection, bổ sung các field này vào JSON log.
-- **Không dùng requestId tự tạo để giả làm W3C traceId**; chỉ log traceId khi có active span thật.
-- Không in mọi `traceparent`/baggage header: baggage có thể chứa thông tin nhạy cảm nếu cấu hình sai.
-- Khi gọi RDS/OSS/OpenAPI, ghi correlation và mã lỗi/RequestId của cloud API; không log access key hay signed URL.
-- Nhiều trace là sampled, nên một log có traceId không bảo đảm truy được mọi span trong ARMS; kiểm tra sampling và lưu trữ trace.
+- ARMS/OTel instrumentation can generate/extract `traceparent` and attach `traceId`/`spanId` to the tracing context.
+- If the app and agent support MDC/log injection, include these fields in JSON logs.
+- **Do not use a self-generated `requestId` to fake a W3C `traceId`**; log `traceId` only when an active real span exists.
+- Do not blindly print all `traceparent`/baggage headers: baggage can hold sensitive data if misconfigured.
+- When calling RDS/OSS/OpenAPI, log correlation IDs and cloud API error codes/`RequestId`s; never log access keys or signed URLs.
+- Many traces are sampled, so a log containing `traceId` does not guarantee all spans exist in ARMS; check sampling and trace retention.
 
-Tài liệu ARMS mô tả tích hợp **Log4j, Log4j2 và Logback**; một số phiên bản agent có tự động injection trace ID. Tính năng và cấu hình phụ thuộc phiên bản/edition. **Hãy chứng minh bằng một request test**: log có traceId thực và ARMS có trace cùng ID, rồi mới coi correlation đã hoạt động.
+ARMS documentation describes integration with **Log4j, Log4j2, and Logback**; certain agent versions inject trace IDs automatically. Capabilities and setup depend on version and edition. **Prove it with a test request**: verify the log shows a real `traceId` and ARMS contains a trace with that exact ID before considering correlation operational.
 
-## 7. Quy định log level và lỗi Java
+## 7. Log Level Policy and Java Errors
 
-| Level | Nên dùng | Không nên dùng |
+| Level | When to use | When not to use |
 |---|---|---|
-| `TRACE` | Gỡ lỗi cục bộ chuyên sâu trong thời gian ngắn | Bật hàng loạt trên production |
-| `DEBUG` | Luồng kỹ thuật, retry, quyết định routing đã lọc secret | Raw HTTP headers/body, SQL parameter chứa PII |
-| `INFO` | Sự kiện nghiệp vụ/vận hành quan trọng, startup, deploy | Log mỗi vòng lặp hoặc từng byte tệp |
-| `WARN` | Lỗi có thể hồi phục, retry, cấu hình bất thường | Ghi mọi request bình thường như lỗi |
-| `ERROR` | Thao tác thất bại thực sự cần điều tra | Ghi stack trace lặp lại ở nhiều tầng cho cùng một exception |
+| `TRACE` | Short-lived deep local debugging | Enabled broadly in production |
+| `DEBUG` | Technical flows, retries, routing decisions with secrets redacted | Raw HTTP headers/bodies, SQL parameters containing PII |
+| `INFO` | Major business/operational milestones, startup, deploy | Inside tight loops or per file byte |
+| `WARN` | Recoverable errors, retries, abnormal configurations | Logging normal requests as warnings |
+| `ERROR` | Real operational failures requiring investigation | Re-logging the same exception stack trace at multiple layers |
 
-### 7.1. Một lỗi nên có một điểm ghi log chính
+### 7.1. One Error Should Have One Primary Log Site
 
-Khi một exception lan từ repository → service → controller, tránh ghi `ERROR` cùng stack trace ở cả ba tầng. Lý tưởng:
+When an exception propagates repository → service → controller, avoid logging `ERROR` with the stack trace at all three layers. Ideally:
 
-1. Tầng thấp truyền error code/exception có ngữ cảnh.
-2. Tầng xử lý cuối quyết định response HTTP và ghi **một error event chính**.
-3. Trace metrics và upstream RequestId bổ sung bằng fields.
-4. Nếu có retry, log attempts ở mức phù hợp, ghi outcome cuối bằng một event rõ ràng.
+1. Lower layers propagate contextual error codes/exceptions.
+2. The top-level boundary decides the HTTP response and emits **one primary error event**.
+3. Trace metrics and upstream `RequestId`s enrich fields.
+4. On retries, log attempts at an appropriate level and record the final outcome as one clear event.
 
-Không log `exception.getMessage()` như thông tin an toàn mặc định: một số driver/SDK có thể chứa SQL parameters, endpoint, token fragments hoặc request body. Cần kiểm soát loại exception, redaction và audit quyền đọc log.
+Do not treat `exception.getMessage()` as safe by default: certain drivers/SDKs embed SQL parameters, endpoints, token fragments, or request bodies. Enforce exception filtering, redaction, and log read audits.
 
-### 7.2. Java stack trace nhiều dòng
+### 7.2. Multi-Line Java Stack Traces
 
-Collector có thể đọc file line-by-line nên exception như sau có thể bị chia thành nhiều records:
+Collectors may read files line-by-line, splitting exceptions like the following into multiple records:
 
 ~~~text
 2026-11-29 09:00:00 ERROR OrderService - failed
@@ -312,16 +312,16 @@ java.lang.IllegalStateException: demo
     at example.orders.OrderController.create(OrderController.java:19)
 ~~~
 
-Hai giải pháp:
+Two solutions:
 
-- **Ưu tiên:** dùng JSON encoder xuất exception thành chuỗi escaped trong **một dòng JSON**, collector parse bằng JSON plugin.
-- **Legacy text:** cấu hình multi-line dựa trên **điều kiện bắt đầu dòng log** (ví dụ timestamp + level) để ghép các dòng `at ...` và `Caused by:` vào event trước đó; kiểm tra limit, timeout và độ trễ flush.
+- **Preferred:** use a JSON encoder that outputs exceptions as an escaped string inside **one JSON line**, parsed by the collector's JSON plugin.
+- **Legacy text:** configure multi-line parsing based on a **log start-line pattern** (e.g., timestamp + level) to merge `at ...` and `Caused by:` lines into the preceding event; verify limits, timeouts, and flush latency.
 
-Với LoongCollector container, docs ghi có buffer flush multi-line và giới hạn kích thước log entry; một stack trace quá lớn có thể bị cắt hoặc chia. **Không tăng limit vô hạn**: phải sửa nguồn log quá dài, hạn chế recursion/output và test với ngoại lệ thật.
+For LoongCollector container collection, docs note multi-line flush buffers and maximum log entry size limits; huge stack traces can be truncated or split. **Do not raise limits infinitely**: fix overly verbose log sources, curb deep recursion/output, and test with real exceptions.
 
-## 8. ECS Linux: ghi file JSONL ổn định
+## 8. ECS Linux: Writing Stable JSONL Files
 
-Đối với Spring Boot chạy như dịch vụ trực tiếp trên ECS, có thể cấu hình JSON log ra file **thay cho chỉ console**:
+For Spring Boot running directly as a service on ECS, you can configure JSON logs to write to a file **instead of console only**:
 
 ~~~yaml
 spring:
@@ -338,9 +338,9 @@ logging:
     root: INFO
 ~~~
 
-Cấu hình này áp dụng **Spring Boot 3.4+** khi dùng cấu hình logging mặc định; đảm bảo thư mục tồn tại và user chạy Java có quyền ghi. Nếu giữ cả console và file, xác định collector chỉ thu **một bản** của cùng luồng app log.
+This applies to **Spring Boot 3.4+** using default logging configuration; ensure the directory exists and the Java user has write access. If both console and file outputs remain active, ensure the collector harvests **only one copy** of the app log stream.
 
-### 8.1. Đơn vị systemd minh họa
+### 8.1. Illustrative systemd Unit
 
 ~~~ini
 [Unit]
@@ -363,13 +363,13 @@ LimitNOFILE=65535
 WantedBy=multi-user.target
 ~~~
 
-Đây là mẫu **systemd Linux**, đòi hỏi user/group `order-api`, JAR và runtime đã được cài đúng trước khi chạy. `LogsDirectory=order-api` tạo một thư mục dưới `/var/log` theo cơ chế systemd, phù hợp đường dẫn ví dụ khi quyền cho phép. Không để quyền ghi log theo kiểu `chmod 777`; tránh chạy Java bằng root.
+This is a **Linux systemd** template requiring the `order-api` user/group, JAR, and runtime to be provisioned beforehand. `LogsDirectory=order-api` creates a directory under `/var/log` via systemd, matching the example path when permissions allow. Never use `chmod 777` for log write access; avoid running Java as `root`.
 
-Nếu chọn ghi console dưới systemd, log có thể vào **journald**; collector host file của SLS không tự đọc mọi bản ghi journal bằng cách trỏ vào một file JSONL không tồn tại. Cần cấu hình đường thu phù hợp (journal forwarding/agent input được hỗ trợ hoặc xuất console ra file có rotation). Đừng vừa thu journald lẫn file nếu chứa cùng dữ liệu.
+If writing to console under systemd, logs may go to **journald**; SLS host file collectors do not automatically read journal entries by pointing at a nonexistent JSONL file. Configure an appropriate ingestion path (supported journal forwarding/agent input or rotated file redirection). Do not collect both journald and a file if they contain identical data.
 
-### 8.2. Kiểm tra log nguồn trước khi đổ lỗi cho SLS
+### 8.2. Verify Source Logs Before Blaming SLS
 
-Trên ECS sandbox:
+On an ECS sandbox:
 
 ~~~bash
 sudo systemctl status order-api
@@ -378,62 +378,62 @@ sudo ls -lh /var/log/order-api/
 sudo tail -n 5 /var/log/order-api/application.jsonl
 ~~~
 
-`journalctl` hiển thị stdout/stderr nếu systemd capture; `tail` hiển thị file app tạo nếu `logging.file.name` hoạt động. Nếu không có log ở **nguồn**, cài LoongCollector chưa giải quyết được.
+`journalctl` shows stdout/stderr if captured by systemd; `tail` shows the app file if `logging.file.name` is active. If no logs exist at the **source**, installing LoongCollector cannot fix it.
 
-### 8.3. Rotation và permissions
+### 8.3. Rotation and Permissions
 
-Nếu log file tăng không giới hạn, có thể đầy disk ECS, kéo theo hệ thống lỗi. Cần:
+Unbounded log growth can fill an ECS disk and crash the system. You should:
 
-- Chọn rolling file appender (Logback) hoặc logrotate phù hợp; tránh dùng **hai cơ chế rotation độc lập** cho cùng file mà không hiểu tương tác.
-- Giữ số file/ngày và tổng dung lượng hữu hạn; dọn file cũ sau khi collector có cơ hội đọc.
-- Kiểm tra copy-truncate/rename semantics của collector, nhất là khi file quay vòng rất nhanh.
-- Đừng đặt file trong thư mục tạm bị xóa khi reboot hoặc đường dẫn symlink mà collector không hỗ trợ.
-- Giới hạn read permission của agent, không cho người dùng ứng dụng đọc log nhạy cảm của service khác.
+- Pick either a rolling file appender (Logback) or `logrotate`; avoid **two independent rotation mechanisms** operating on the same file without understanding their interaction.
+- Keep file counts/days and total disk usage bounded; delete old files only after the collector has had time to read them.
+- Verify the collector's `copytruncate`/rename semantics, especially under rapid rotation.
+- Never place logs in temporary directories wiped on reboot or behind symlinks unsupported by the collector.
+- Restrict the agent's read permissions; do not grant application users access to sensitive logs from other services.
 
-LoongCollector thường thu **incremental log mới** sau khi cấu hình, không tự ingest tất cả file cũ. Muốn import lịch sử, dùng **one-time collection** hoặc chức năng hỗ trợ tương ứng; không tự cho rằng log thiếu vì file đã có trước khi bật collector.
+LoongCollector normally collects **incremental new logs** after configuration and does not automatically ingest pre-existing files. For historical imports, use **one-time collection** or equivalent supported features; do not assume logs are missing simply because the file predates enabling the collector.
 
-## 9. Cấu hình SLS cho ECS: từ máy đến Logstore
+## 9. Configuring SLS for ECS: From Host to Logstore
 
-### 9.1. Tạo Project và Logstore
+### 9.1. Create Project and Logstore
 
-Trong SLS console:
+In the SLS console:
 
-1. Chọn **Region trùng Region ECS** nếu mô hình thu thập cùng vùng; chọn Project dev/sandbox riêng.
-2. Tạo Logstore `java-app-logs` loại Standard khi cần SQL analytics/alerts.
-3. Đặt retention, capacity/shard và billing mode theo nhu cầu, dự kiến lượng log.
-4. Bật/tạo index **sau khi biết schema log**; bật index toàn văn và/hoặc các field cần truy vấn/SQL.
+1. Select the **same Region as your ECS** for same-region collection; use a dedicated dev/sandbox Project.
+2. Create a Standard Logstore `java-app-logs` when SQL analytics/alerts are needed.
+3. Configure retention, capacity/shards, and billing mode according to requirements and projected volume.
+4. Enable/create indexes **after knowing the log schema**; enable full-text and/or field indexes for queried/SQL fields.
 
-Không dùng root/primary account cho vận hành thường ngày; cài/thiết lập có thể cần quyền quản trị riêng, người đọc log chỉ cần read/query theo phạm vi được cấp.
+Do not use the root/primary account for daily operations; setup may require admin privileges, while log readers only need scoped read/query permissions.
 
-### 9.2. Cài LoongCollector và machine group
+### 9.2. Install LoongCollector and Machine Groups
 
-Tài liệu hiện hành mô tả wizard **Import Data → Text Log → Machine Group** cho ECS cùng account/Region:
+Current documentation outlines the **Import Data → Text Log → Machine Group** wizard for ECS in the same account/Region:
 
-1. Chọn ECS instance sandbox trong wizard, tự động cài LoongCollector nếu chưa có.
-2. Tạo hoặc gắn máy vào machine group, ví dụ `ecs-order-dev`.
-3. Kiểm tra **machine group heartbeat = OK**.
-4. Tạo collection rule nguồn **server text logs**, đường dẫn `/var/log/order-api/application.jsonl` hoặc pattern file tương ứng.
-5. Chọn parser **JSON**, thiết lập key, filter và destination Logstore.
-6. **Áp collection rule vào machine group**, không chỉ tạo rule trong console.
-7. Ghi thêm một event Java thử nghiệm rồi kiểm tra data preview và query trong SLS.
+1. Select the sandbox ECS instance in the wizard, automatically installing LoongCollector if absent.
+2. Create or attach the host to a machine group, e.g., `ecs-order-dev`.
+3. Verify **machine group heartbeat = OK**.
+4. Create a **server text logs** collection rule pointing to `/var/log/order-api/application.jsonl` or matching file pattern.
+5. Select the **JSON** parser, configure keys, filters, and destination Logstore.
+6. **Apply the collection rule to the machine group** rather than merely creating the rule in the console.
+7. Emit a new test Java event, then inspect data preview and query results in SLS.
 
-Nếu ECS và SLS khác account/Region hoặc là máy không thuộc Alibaba Cloud, quy trình cài agent/định danh/endpoint sẽ khác. Không đưa credential có quyền rộng vào shell script rồi ghi lại lên Git.
+If ECS and SLS reside in different accounts/Regions or on non-Alibaba Cloud hosts, agent installation, identification, and endpoint setup differ. Never store broad-privilege credentials inside shell scripts committed to Git.
 
-### 9.3. Heartbeat OK chưa chắc đã thu đúng
+### 9.3. Heartbeat OK Does Not Guarantee Proper Collection
 
-Heartbeat xác nhận kết nối collector tới SLS, **không** chứng minh parser/path/index đúng. Ví dụ:
+Heartbeat confirms collector-to-SLS connectivity, **not** that your parser, path, or indexes are right. For example:
 
-- Heartbeat OK, path sai → không đọc file.
-- Heartbeat OK, parser JSON sai → chỉ có raw content hoặc bị lỗi parse.
-- Ingestion đã có nhưng chưa tạo index → Query & Analysis không trả kết quả như mong muốn.
-- Không phát sinh log mới → collector incremental không có gì để đọc.
-- Một rule chưa được áp vào machine group → file vẫn không được thu.
+- Heartbeat OK, wrong path → file is never read.
+- Heartbeat OK, wrong JSON parser → only raw content appears or parse errors occur.
+- Ingestion works, no index configured → Query & Analysis returns no expected results.
+- No new logs emitted → incremental collector has nothing new to read.
+- Rule not applied to machine group → file remains uncollected.
 
-Do đó kiểm thử phải đi từ **source event → agent → Logstore data preview → index → query**.
+Therefore, verify end-to-end: **source event → agent → Logstore data preview → index → query**.
 
-## 10. Container và ACK: ưu tiên stdout một JSON event trên mỗi dòng
+## 10. Containers and ACK: Prefer Single-Line JSON on stdout
 
-Với Spring Boot chạy container, cấu hình:
+For containerized Spring Boot, configure:
 
 ~~~yaml
 spring:
@@ -447,9 +447,9 @@ logging:
     root: INFO
 ~~~
 
-Không ghi app logs trong image filesystem để rồi mong chúng tồn tại sau khi Pod bị xóa. Container runtime có thể giữ/rotate stdout log cục bộ trên node, nhưng vòng đời và khả năng xem lịch sử bị giới hạn. Thu tập trung trước khi Pod mất là mục tiêu chính của SLS.
+Do not write app logs to the container image filesystem expecting them to survive Pod deletion. Container runtimes keep/rotate stdout locally on nodes, but retention and history are limited. Centralized collection before Pods vanish is the primary purpose of SLS.
 
-### 10.1. Manifest Pod/Deployment minh họa
+### 10.1. Illustrative Pod/Deployment Manifest
 
 ~~~yaml
 apiVersion: apps/v1
@@ -485,9 +485,9 @@ spec:
               memory: "1Gi"
 ~~~
 
-`registry.example.invalid` chỉ là placeholder; manifest phải dùng image đã được triển khai và namespace đã tồn tại. Không đặt AccessKey/SLS secrets vào manifest plain text. LoongCollector DaemonSet trên node cần được cài riêng; deployment app ở trên **không tự bật SLS**.
+`registry.example.invalid` is a placeholder only; manifests must reference real deployed images and existing namespaces. Never place AccessKeys/SLS secrets in plaintext manifests. The LoongCollector DaemonSet on nodes must be installed separately; the app deployment above **does not turn on SLS automatically**.
 
-### 10.2. Kiểm tra từ Kubernetes trước
+### 10.2. Verify from Kubernetes First
 
 ~~~bash
 kubectl get pods -n order-dev -l app=order-api
@@ -495,43 +495,43 @@ kubectl logs -n order-dev deployment/order-api -c app --tail=20
 kubectl logs -n order-dev deployment/order-api -c app --previous --tail=20
 ~~~
 
-`--previous` hữu ích khi container hiện tại đã restart và còn lịch sử của instance trước trên node; không phải kho lưu giữ lâu dài cho Pod đã bị thay thế/xóa. Nếu nhiều Pod và bạn cần kiểm tra một Pod cụ thể, gọi `kubectl logs pod/<pod-name>` thay vì xem ngẫu nhiên một Pod của Deployment.
+`--previous` helps when the current container restarted and previous instance logs remain on the node; it is not durable storage for deleted/replaced Pods. When multiple Pods exist and you need a specific one, run `kubectl logs pod/<pod-name>` instead of letting `deployment/...` pick one arbitrarily.
 
-### 10.3. LoongCollector trên ACK
+### 10.3. LoongCollector on ACK
 
-LoongCollector hỗ trợ:
+LoongCollector supports:
 
-- **DaemonSet:** agent trên mỗi node, thu stdout/file logs của nhiều Pod; thường là lựa chọn mặc định cho ACK.
-- **Sidecar:** agent đi cùng Pod, phù hợp một số môi trường serverless/security/high-throughput/đường file riêng.
-- **Collection rule theo namespace, Pod, container, label và biến môi trường** để tránh thu mọi workload không liên quan.
-- **Metadata enrichment** với Pod, image, namespace và host để truy tìm vị trí log.
-- **Multi-line processing** và masking/JSON parser theo pipeline được chọn.
+- **DaemonSet:** agent per node collecting stdout/file logs for multiple Pods; typically the default choice for ACK.
+- **Sidecar:** agent alongside the Pod, suitable for specific serverless/security/high-throughput/dedicated file-path scenarios.
+- **Collection rules by namespace, Pod, container, label, and environment variable** to avoid harvesting unrelated workloads.
+- **Metadata enrichment** with Pod, image, namespace, and host to pinpoint log origins.
+- **Multi-line processing**, masking, and JSON parsing per selected pipeline.
 
-Tài liệu container SLS hiện mô tả runtime Docker và containerd được hỗ trợ, cùng điều kiện socket/driver/permission. Không áp cùng một cấu hình cho Docker lẫn containerd nếu cách lưu stdout/file khác nhau. **Không bật hai cấu hình trùng nhau trên cùng nguồn log** khi chưa có chủ đích vì sẽ phát sinh double ingestion/chi phí.
+Current SLS container docs describe support for Docker and containerd runtimes along with socket/driver/permission requirements. Do not apply identical configs to Docker and containerd if their stdout/file paths differ. **Never enable two overlapping configs on the same log source** unintentionally, as that causes double ingestion and extra charges.
 
-### 10.4. Thiết lập qua ACK/SLS console
+### 10.4. Setup via ACK/SLS Console
 
-Quy trình tổng quát:
+General workflow:
 
-1. Trong ACK cluster sandbox, kiểm tra add-on LoongCollector/Logtail đã được cài. Với cluster mới/Region được hỗ trợ, ưu tiên LoongCollector.
-2. Xác định SLS Project/Logstore cùng Region và quyền ghi dữ liệu của collector.
-3. Tạo collection configuration cho **container stdout**; filter namespace `order-dev`, container `app`, label `app=order-api`.
-4. Chọn JSON parsing với một event trên một dòng; cấu hình metadata enrichment.
-5. Áp rule, xác nhận collector đã chọn đúng Pod/container trong **container metadata preview**.
-6. Phát một log có `event=collector_probe` và `requestId` duy nhất, kiểm tra Logstore nhận event.
-7. Roll Pod rồi kiểm tra log mới tiếp tục được thu và vẫn có metadata phân biệt Pod cũ/mới.
-8. Chạy một negative test: Pod không khớp filter **không** bị gửi vào Logstore của `order-api`.
+1. In your sandbox ACK cluster, check if the LoongCollector/Logtail add-on is installed. On newer clusters/supported Regions, prefer LoongCollector.
+2. Identify the same-Region SLS Project/Logstore and collector write permissions.
+3. Create a collection configuration for **container stdout**; filter namespace `order-dev`, container `app`, label `app=order-api`.
+4. Choose JSON parsing (one event per line) and enable metadata enrichment.
+5. Apply the rule and verify the collector matched the intended Pods/containers in **container metadata preview**.
+6. Emit a log with `event=collector_probe` and a unique `requestId`, and verify it arrives in the Logstore.
+7. Roll the Pod and confirm new logs continue arriving with metadata distinguishing old and new Pods.
+8. Run a negative test: a Pod not matching the filter is **not** shipped into `order-api`'s Logstore.
 
-Không giả định `kubectl logs` hiển thị 500 dòng hay bao nhiêu là số lượng lưu trong SLS; hiển thị Pod log ở ACK console và bộ lưu trung tâm là hai cơ chế khác nhau.
+Do not equate the line limit shown in `kubectl logs` with what is stored in SLS; ACK console Pod viewing and centralized SLS storage are separate mechanisms.
 
-## 11. Quản lý cấu hình collector bằng CRD/GitOps
+## 11. Managing Collector Configs via CRD/GitOps
 
-Trong ACK, SLS cung cấp các CRD như **ClusterAliyunPipelineConfig (AliyunPipelineConfig)** và **AliyunLogConfig**. Tài liệu mới khuyến nghị AliyunPipelineConfig cho cấu hình theo pipeline, quản lý qua Kubernetes/GitOps.
+On ACK, SLS provides CRDs such as **ClusterAliyunPipelineConfig (AliyunPipelineConfig)** and **AliyunLogConfig**. Current documentation recommends `AliyunPipelineConfig` for pipeline-based configuration managed through Kubernetes/GitOps.
 
-Một CRD khai báo gồm:
+A declarative CRD skeleton:
 
 ~~~yaml
-# Khung minh họa cấu trúc, KHÔNG phải manifest hoàn chỉnh để apply.
+# Structural skeleton only, NOT a complete manifest ready to apply.
 apiVersion: telemetry.alibabacloud.com/v1alpha1
 kind: ClusterAliyunPipelineConfig
 metadata:
@@ -540,12 +540,12 @@ spec:
   project:
     name: myapp-dev-cn-hangzhou
   config:
-    inputs: []       # Phải cấu hình input plugin đúng runtime
-    processors: []   # JSON parse/mask/filter theo nhu cầu
-    flushers: []     # Phải cấu hình flusher_sls đúng region/logstore
+    inputs: []       # Must configure an input plugin matching runtime
+    processors: []   # JSON parse/mask/filter as needed
+    flushers: []     # Must configure flusher_sls with right region/logstore
 ~~~
 
-Khối trên chỉ minh họa **schema tổng thể**, cố ý để `inputs`/`flushers` rỗng nhằm tránh nhầm là cấu hình có thể chạy. Khi triển khai, điền các plugin đúng phiên bản LoongCollector theo tài liệu **AliyunPipelineConfig parameters**; đặc biệt phải chỉ rõ input stdout/file và output `flusher_sls` tới Project/Logstore. Dùng lệnh sau **chỉ khi manifest thực đã hoàn chỉnh**:
+The block above illustrates **overall schema** only and intentionally leaves `inputs`/`flushers` empty so it is not mistaken for a runnable config. When deploying, populate plugins matching your LoongCollector version per **AliyunPipelineConfig parameters** docs, specifying stdout/file inputs and `flusher_sls` pointing to the Project/Logstore. Run the commands below **only with a complete real manifest**:
 
 ~~~bash
 kubectl apply -f order-java-logs.yaml
@@ -553,53 +553,53 @@ kubectl get clusteraliyunpipelineconfigs
 kubectl get clusteraliyunpipelineconfigs order-java-logs -o yaml
 ~~~
 
-Kiểm tra `status.success` và `status.message` (khi controller cung cấp). Khi một collection rule được tạo bởi CR, **CR là source of truth**: sửa trong console có thể bị controller ghi đè. Không đồng thời quản lý cùng một rule bằng console và GitOps. Thay đổi collector trong production phải có review vì parser sai có thể làm mất dữ liệu quan sát hoặc tăng ingestion.
+Inspect `status.success` and `status.message` (when populated by the controller). When a collection rule is managed by a CR, **the CR is the source of truth**: console edits may be overwritten by the controller. Never manage the same rule simultaneously via the console and GitOps. Production collector changes require review because a broken parser can cause telemetry loss or ingestion spikes.
 
-Trong bài thực hành, người mới có thể dùng console wizard trước; khi vận hành nhiều cluster, dùng CRD sau khi team thống nhất schema/policy. Không copy mẫu CRD của Logtail cũ sang LoongCollector mới mà không kiểm tra API group và plugin compatibility.
+In labs, beginners may start with the console wizard; across multiple clusters, adopt CRDs once the team standardizes schemas and policies. Never copy legacy Logtail CRD templates into newer LoongCollector environments without checking API groups and plugin compatibility.
 
-## 12. Thu text file của container: khi nào thực sự cần?
+## 12. Collecting Container Text Files: When Is It Actually Necessary?
 
-Có trường hợp Java cần ghi log file bên trong Pod để kết hợp một sản phẩm/sidecar cũ. Khi đó:
+Sometimes Java must write log files inside a Pod to integrate with a legacy product or sidecar. In that case:
 
-- File phải nằm trên volume/mount mà collector được phép đọc.
-- Đường dẫn cấu hình phù hợp với **physical path**, không dựa vào symbolic link nếu collector không hỗ trợ.
-- LoongCollector phải có quyền truy cập node/container metadata và mount point theo runtime.
-- Xác định rotation/retention của file **trên container và trên node**.
-- Không tạo vòng lặp bằng cách thu file do chính collector ghi log chẩn đoán.
-- Nếu stdout và file chứa cùng một event, chỉ thu một nguồn hoặc chủ động khử trùng.
+- Files must reside on a volume/mount readable by the collector.
+- Configured paths must match the **physical path** rather than relying on symlinks if unsupported by the collector.
+- LoongCollector needs access to node/container metadata and runtime mount points.
+- Define file rotation/retention **inside the container and on the node**.
+- Avoid feedback loops by never collecting the collector's own diagnostic log files.
+- If stdout and the file contain identical events, collect only one source or deduplicate explicitly.
 
-Trên ACK, nguồn **stdout** thường đơn giản và ít phụ thuộc lifecycle file nhất. File collector chỉ nên chọn khi có lợi ích cụ thể (legacy logs, access logs, nhiều loại file) và có kiểm thử rotation/mount.
+On ACK, **stdout** is usually simpler and least coupled to file lifecycles. Choose file collection only when it brings concrete value (legacy logs, access logs, multiple distinct log files) and test rotation/mounts thoroughly.
 
-## 13. JSON parsing, index và SLS Query & Analysis
+## 13. JSON Parsing, Indexing, and SLS Query & Analysis
 
-Sau khi collector ghi dữ liệu vào Logstore, cần cấu hình **index**. Theo tài liệu SLS, keyword search và SQL analysis đều phụ thuộc index thích hợp. Với trường cần tổng hợp bằng `SELECT`, phải tạo **field index** và cho phép analytics theo loại dữ liệu đúng (text/long/double).
+Once the collector writes data into the Logstore, configure **indexes**. Per SLS docs, both keyword search and SQL analysis depend on proper indexes. For fields aggregated with `SELECT`, create **field indexes** with analytics enabled using the right data type (`text`/`long`/`double`).
 
-### 13.1. Kiểm tra dữ liệu thô trước
+### 13.1. Inspect Raw Data First
 
-1. Vào SLS Project → Logstore → **Query & Analysis**.
-2. Chọn đúng time range và time zone (ví dụ 15 phút qua).
-3. Mở Data Preview/Raw Logs, xác nhận event JSON được parse thành các field hay vẫn là `content` string.
-4. Nếu chưa có index, bật index theo field cần thiết: `level`, `service`, `environment`, `event`, `requestId`, `traceId`, `durationMs`, `errorCode`.
-5. Kiểm tra lại tên field **thực**; Logstash JSON có `level`, còn Elastic Common Schema JSON có thể dùng `log.level`.
-6. Chỉ thực thi SQL khi field index và analytics đã sẵn sàng; index mới bật không mặc nhiên làm dữ liệu cũ truy vấn được trọn vẹn nếu chưa reindex khi sản phẩm hỗ trợ.
+1. Open SLS Project → Logstore → **Query & Analysis**.
+2. Select the correct time range and timezone (e.g., last 15 minutes).
+3. Open Data Preview/Raw Logs to confirm JSON events are parsed into fields rather than sitting inside a single `content` string.
+4. If indexes are missing, enable indexes for needed fields: `level`, `service`, `environment`, `event`, `requestId`, `traceId`, `durationMs`, `errorCode`.
+5. Verify **actual** field names; Logstash JSON uses `level`, whereas Elastic Common Schema JSON may use `log.level`.
+6. Run SQL only after field indexes and analytics are ready; newly enabled indexes do not automatically make old data fully queryable unless reindexed where supported.
 
-### 13.2. Câu truy vấn mẫu
+### 13.2. Sample Queries
 
-Các câu truy vấn dưới đây giả định collector đã parse JSON thành **các field cấp cao** và SLS đã index tương ứng:
+The queries below assume the collector parsed JSON into **top-level fields** and SLS indexed them accordingly:
 
-**Tìm log lỗi:**
+**Find error logs:**
 
 ~~~text
 level:ERROR
 ~~~
 
-**Tìm theo requestId:**
+**Find by `requestId`:**
 
 ~~~text
 requestId:"r-6a8b9c"
 ~~~
 
-**Đếm log theo level trong khoảng thời gian được chọn:**
+**Count logs by level in the selected time range:**
 
 ~~~sql
 * | SELECT level, count(*) AS events
@@ -607,7 +607,7 @@ requestId:"r-6a8b9c"
     ORDER BY events DESC
 ~~~
 
-**Top mã lỗi:**
+**Top error codes:**
 
 ~~~sql
 level:ERROR | SELECT errorCode, count(*) AS errors
@@ -616,7 +616,7 @@ level:ERROR | SELECT errorCode, count(*) AS errors
               LIMIT 10
 ~~~
 
-**Thống kê lỗi theo service:**
+**Error breakdown by service:**
 
 ~~~sql
 level:ERROR | SELECT service, count(*) AS errors
@@ -624,17 +624,17 @@ level:ERROR | SELECT service, count(*) AS errors
               ORDER BY errors DESC
 ~~~
 
-**Xem p95 của durationMs (ví dụ field đã index dạng số):**
+**Check p95 of `durationMs` (assuming numeric field index):**
 
 ~~~sql
 event:api_request_completed | SELECT approx_percentile(CAST(durationMs AS DOUBLE), 0.95) AS p95_ms
 ~~~
 
-Hàm `approx_percentile` của SLS nhận giá trị kiểu DOUBLE; ví dụ ép kiểu để tránh lỗi nếu field `durationMs` được index dạng LONG. Field index và SQL engine thực tế vẫn phải hỗ trợ phép ép kiểu đó. Các câu trên cũng không phải chỉ số p95 chuẩn nếu ứng dụng chỉ log event theo sampling/nhóm request, thiếu request hoặc duration field được ghi không đều.
+SLS's `approx_percentile` expects a `DOUBLE` argument; the cast prevents errors if `durationMs` was indexed as `LONG`. Field indexes and the SQL engine must still support that cast. These queries do not represent true p95 if the app logs requests via sampling, drops failed requests, or logs duration inconsistently.
 
-Nếu log JSON còn được lưu nguyên trong `content`, cần parse thành field trước hoặc thay truy vấn bằng cách truy vấn nested/json theo cách SLS thực sự đang index. **Không copy truy vấn trên rồi kết luận “không có log” khi schema thực là khác.**
+If JSON logs remain unparsed inside `content`, parse them into fields first or switch to nested/JSON query syntax matching how SLS indexes them. **Never copy these queries and conclude "no logs exist" when your actual schema differs.**
 
-### 13.3. Ví dụ truy vấn theo thời gian và service
+### 13.3. Example Time-Series Query by Service
 
 ~~~sql
 * | SELECT date_trunc('minute', from_unixtime(__time__)) AS minute,
@@ -644,17 +644,17 @@ Nếu log JSON còn được lưu nguyên trong `content`, cần parse thành fi
     ORDER BY minute
 ~~~
 
-`__time__` là field thời gian SLS dùng cho log event theo cơ chế lưu dữ liệu. Cần phân biệt **event timestamp** trong JSON, thời gian thiết bị và thời gian ingest, nhất là khi ECS lệch NTP hoặc log bị buffer/delay.
+`__time__` is the SLS event time field used for storage/retrieval. Distinguish **event timestamp** inside JSON, host clock time, and ingest time, especially when ECS NTP drifts or logs experience buffering delays.
 
-## 14. Kết hợp log với ARMS traces và metric
+## 14. Combining Logs with ARMS Traces and Metrics
 
-Khi một khách hàng báo “đặt hàng lỗi”, điều tra theo trình tự:
+When a customer reports "order placement failed," investigate in sequence:
 
-1. Xác định request ID do ingress/backend trả về hoặc trace ID thật.
-2. SLS: tìm event `order_request_failed`, service, Pod/instance và `errorCode`.
-3. ARMS trace: xem HTTP spans, thời gian tại RDS, OSS/OpenAPI, retries và downstream.
-4. CloudMonitor/RDS/ACK: kiểm tra CPU, memory, pod restarts, DB connections, QPS, networking tại cùng thời điểm.
-5. Kết luận lỗi nằm ở code, pool kết nối, network hay dịch vụ cloud; tạo incident với bằng chứng có thể đối chiếu.
+1. Obtain the `requestId` returned by ingress/backend or a real `traceId`.
+2. SLS: find `order_request_failed`, service, Pod/instance, and `errorCode`.
+3. ARMS trace: inspect HTTP spans, durations across RDS, OSS/OpenAPI, retries, and downstreams.
+4. CloudMonitor/RDS/ACK: inspect CPU, memory, pod restarts, DB connections, QPS, and networking at the same timestamp.
+5. Conclude whether the fault lies in code, connection pools, networking, or cloud services; file an incident with cross-referenced evidence.
 
 ~~~mermaid
 sequenceDiagram
@@ -670,384 +670,384 @@ sequenceDiagram
     R-->>B: timeout
     B->>S: JSON log {requestId, traceId, errorCode}
     B-->>C: 503 + X-Request-Id
-    C->>B: Báo requestId
-    Note over S,A: Tra log -> trace -> RDS metrics
+    C->>B: Report requestId
+    Note over S,A: Correlate log -> trace -> RDS metrics
 ~~~
 
-Sơ đồ thể hiện **đích quan sát logic**. Với LoongCollector, Java ghi stdout/file trước, agent đẩy sang SLS; không nhất thiết ứng dụng gửi trực tiếp sang SLS khi log event phát sinh. Trace thường được agent gửi riêng đến ARMS.
+The diagram depicts **logical observability targets**. With LoongCollector, Java writes to stdout/file first and the agent ships to SLS; applications do not necessarily push to SLS synchronously on every log event. Traces are typically shipped separately by an agent to ARMS.
 
-### 14.1. Correlation ID nào dùng cho mục đích gì?
+### 14.1. Which Correlation ID Serves Which Purpose?
 
-| ID | Ai tạo/xác nhận | Dùng để |
+| ID | Created/verified by | Used for |
 |---|---|---|
-| `requestId` nội bộ | API Gateway/backend | Ghép log của một HTTP request |
-| `traceId`/`spanId` | OpenTelemetry/ARMS tracing context | Đi theo distributed trace |
-| `RequestId` của OSS/RDS/OpenAPI | Dịch vụ Alibaba Cloud trả về | Tra cứu sự cố với cloud support |
-| `messageId`/`eventId` | Queue/event producer | Đối soát message, retry, idempotency |
-| `jobId` | Batch/scheduler | Gom log tác vụ nền |
+| Internal `requestId` | API Gateway/backend | Correlating logs of a single HTTP request |
+| `traceId`/`spanId` | OpenTelemetry/ARMS tracing context | Following a distributed trace |
+| OSS/RDS/OpenAPI `RequestId` | Returned by Alibaba Cloud services | Troubleshooting tickets with cloud support |
+| `messageId`/`eventId` | Queue/event producer | Reconciling messages, retries, idempotency |
+| `jobId` | Batch/scheduler | Grouping background task logs |
 
-Nếu chỉ lưu request ID trong mỗi request thread mà không truyền vào message/job, phần xử lý async có thể mất liên kết. Với event-driven workflow, mang correlation trong message metadata và tái thiết lập context khi consumer nhận message.
+If a request ID stays only in the request thread without being passed into messages/jobs, async execution loses traceability. In event-driven workflows, carry correlation IDs in message metadata and restore context in the consumer.
 
-## 15. Phân tách log hệ thống, container và ứng dụng
+## 15. Separating System, Container, and Application Logs
 
-Không phải log nào cũng nằm trong cùng Logstore:
+Not all logs belong in the same Logstore:
 
-- **ECS host:** OS syslog/journald, sshd/security events, Nginx, Java service stdout/file.
-- **ACK node/container:** node runtime, kubelet hoặc container logs, app stdout, ingress access logs.
-- **ACK control plane:** API server/audit/controller logs khi dịch vụ/edition hỗ trợ cấu hình xuất; có thể vào dedicated Logstores.
-- **Java app:** business event, exception, latency, connection pools, retries, request context.
-- **Cloud services:** RDS audit/slow logs, OSS access logs, API Gateway/ALB access logs, RAM ActionTrail — mỗi sản phẩm có cơ chế xuất riêng, không tự “xuất hiện” khi cài LoongCollector lên ECS.
+- **ECS host:** OS syslog/journald, sshd/security events, Nginx, Java service stdout/files.
+- **ACK node/container:** node runtime, kubelet or container logs, app stdout, ingress access logs.
+- **ACK control plane:** API server/audit/controller logs when supported by service/edition; typically go to dedicated Logstores.
+- **Java app:** business events, exceptions, latency, connection pools, retries, request context.
+- **Cloud services:** RDS audit/slow logs, OSS access logs, API Gateway/ALB access logs, RAM ActionTrail—each product has its own export mechanism and does not "appear" merely from installing LoongCollector on ECS.
 
-Khi thiết kế dashboard, cần biết **nguồn nào là log từ host**, **nguồn nào là managed service log**. Không cài collector vào RDS/OSS managed service được như cài trên ECS; dùng tích hợp log của sản phẩm.
+When designing dashboards, know **which logs come from hosts** and **which come from managed services**. You cannot install a collector inside managed RDS/OSS instances as on ECS; use each product's native log integration.
 
-## 16. Bảo vệ dữ liệu nhạy cảm trong log
+## 16. Protecting Sensitive Data in Logs
 
-Một tập log có thể chứa payload khách hàng, token và thông tin định danh nếu developer log quá nhiều. Ngay cả khi bucket/file app ban đầu private, việc gom vào SLS tạo thêm một nơi phải bảo vệ.
+Log sets can accumulate customer payloads, tokens, and identifiers if developers over-log. Even if original files/buckets were private, aggregating into SLS creates another store that must be secured.
 
-### 16.1. Những gì không nên ghi
+### 16.1. What Never to Log
 
-- `Authorization: Bearer ...`, API key, AccessKey, STS session token, cookie, mật khẩu.
-- Request/response body chứa hồ sơ khách hàng, số tài khoản, dữ liệu sức khỏe hoặc dữ liệu nhạy cảm.
-- **Full presigned URL OSS** (query có signature và credential).
-- JDBC URL có password, environment dump, Kubernetes Secret values.
-- Prompt/response AI hoặc tài liệu RAG nếu không có quy trình cho phép lưu và retention phù hợp.
-- Stack trace/lỗi driver có thể lộ SQL parameter hoặc request body mà chưa redacted.
+- `Authorization: Bearer ...`, API keys, AccessKeys, STS session tokens, cookies, passwords.
+- Request/response bodies containing customer records, account numbers, health data, or sensitive attributes.
+- **Full OSS presigned URLs** (query strings carry signatures and credentials).
+- JDBC URLs containing passwords, environment dumps, Kubernetes Secret values.
+- AI prompts/responses or RAG documents unless approved storage and retention workflows exist.
+- Driver stack traces/errors that expose unredacted SQL parameters or request bodies.
 
-### 16.2. Thứ tự ưu tiên giảm rủi ro
+### 16.2. Risk-Reduction Hierarchy
 
-1. **Không sinh dữ liệu nhạy cảm trong log**: logging policy, code review, structured fields allowlist.
-2. **Redact tại Java logging layer** khi có dữ liệu phát sinh khó kiểm soát.
-3. **Mask/drop trước khi đưa vào Logstore**, dùng collector processing plugins phù hợp với phiên bản (không đặt tất cả kỳ vọng vào một regex).
-4. **RBAC/RAM cho SLS** theo project/Logstore và trách nhiệm người xem; audit thao tác khi cần.
-5. **Encryption, network, retention và archive policy** theo loại dữ liệu.
-6. **Kiểm thử bằng dữ liệu giả** để phát hiện key/token leaks; bổ sung secret scanning trong CI/log pipeline.
+1. **Never emit sensitive data into logs**: logging policies, code review, structured field allowlists.
+2. **Redact at the Java logging layer** when hard-to-control data arises.
+3. **Mask/drop before entering the Logstore**, using version-compatible collector processing plugins (do not pin all security on one regex).
+4. **RBAC/RAM on SLS** by project/Logstore and viewer role; audit access actions as needed.
+5. **Encryption, network, retention, and archive policies** tailored by data classification.
+6. **Test with synthetic data** to catch key/token leaks; add secret scanning in CI/log pipelines.
 
-**Cảnh báo:** masking sau khi log đã lưu vào SLS hoặc sau khi được shipping không loại bỏ bản gốc khỏi nơi khác. Thiết kế tốt nhất là **không log từ nguồn**.
+**Warning:** masking after logs are stored in SLS or after shipping does not remove originals elsewhere. The best design is **never logging sensitive data at the source**.
 
-### 16.3. RAM permissions tối thiểu
+### 16.3. Least-Privilege RAM Permissions
 
-Các policy quản trị chung như `AliyunLogFullAccess` cấp quyền rộng đối với SLS; `AliyunLogReadOnlyAccess` cấp quyền đọc rộng theo account trong phạm vi policy. Production nên dùng **custom RAM policy** giới hạn project/Logstore và action thích hợp cho nhóm vận hành.
+Broad administrative policies such as `AliyunLogFullAccess` grant sweeping access to SLS; `AliyunLogReadOnlyAccess` grants broad account-wide read access within policy scope. Production should use **custom RAM policies** scoped by project/Logstore and actions appropriate to each operational role.
 
-Tách tối thiểu:
+Separate at minimum:
 
-- **Collector identity:** có quyền ghi log/đọc cấu hình cần thiết vào đúng đích theo cơ chế tích hợp, không có quyền quản trị account.
-- **Developer:** quyền tìm kiếm Logstore dev hoặc dữ liệu production đã được phê duyệt.
-- **SRE/on-call:** truy vấn và quản lý cảnh báo theo trách nhiệm.
-- **Security/audit:** truy cập Logstore nhạy cảm theo approval và retention policy.
-- **Automation:** quyền tạo/cập nhật collection config trong phạm vi được ủy quyền; không cấp full access mọi Project.
+- **Collector identity:** write logs / read needed configs for designated targets via supported integrations, with no account admin rights.
+- **Developer:** query dev Logstores or approved production views.
+- **SRE/on-call:** query logs and manage alerts per responsibility.
+- **Security/audit:** access sensitive Logstores under approval and retention policies.
+- **Automation:** create/update collection configs within authorized scopes; never grant full access across all Projects.
 
-SLS có **Permission Assistant** để tạo policy cụ thể. Cần đọc kỹ các hành động `log:Get*`, `log:List*`, `log:*LogStore` và ARN tài nguyên; một quyền chỉ cho xem project list không tự cho xem nội dung Logstore. Với cross-account, thêm điều kiện truy cập/assume-role phù hợp, tránh lưu static AccessKey lâu dài trong container.
+SLS provides **Permission Assistant** to craft granular policies. Carefully check `log:Get*`, `log:List*`, `log:*LogStore` actions and resource ARNs; permission to list projects does not grant read access to Logstore contents. For cross-account setups, apply appropriate access conditions/assume-role flows and avoid storing long-lived static AccessKeys in containers.
 
-## 17. Retention, index, sampling và chi phí
+## 17. Retention, Indexing, Sampling, and Costs
 
-### 17.1. Một phép tính minh họa
+### 17.1. An Illustrative Calculation
 
-Giả sử dịch vụ có 10 Pod, mỗi Pod ghi **25 sự kiện log/giây**, trung bình **500 bytes/event**:
+Suppose a service runs 10 Pods, each logging **25 events/second** at an average of **500 bytes/event**:
 
 \[
-10 \times 25 \times 500 = 125\,000 \text{ bytes/giây}
+10 \times 25 \times 500 = 125\,000 \text{ bytes/second}
 \]
 
-Trong một ngày:
+In one day:
 
 \[
 125\,000 \times 86\,400
-= 10{,}8\ \text{GB/ngày (thập phân, gần đúng)}
+= 10.8\ \text{GB/day (decimal, approximate)}
 \]
 
-Trong 30 ngày: khoảng **324 GB dữ liệu gốc** trước compression, indexing, metadata, copies và các kiểu billing. Đây không phải ước tính chính xác hóa đơn SLS. Với burst traffic, stack trace và access log lớn, mức thực có thể cao hơn nhiều.
+Over 30 days: roughly **324 GB of raw data** before compression, indexing, metadata, copies, and billing factors. This is not an exact SLS bill estimate. Burst traffic, stack traces, and heavy access logs can push actual volumes much higher.
 
-### 17.2. Các đòn bẩy quản lý chi phí
+### 17.2. Cost-Management Levers
 
-| Quyết định | Cách tối ưu | Rủi ro cần cân nhắc |
+| Decision | Optimization | Risks to weigh |
 |---|---|---|
-| Log level | Production INFO/WARN/ERROR, DEBUG bật có hạn | Quá ít log gây khó điều tra |
-| Event schema | Tránh log body lớn và event lặp | Mất thông tin nếu lọc sai |
-| Field indexes | Index field cần truy vấn/analytics thay vì toàn bộ | Không tìm được trường chưa index |
-| Retention | Chọn số ngày theo nhu cầu và tuân thủ | Xóa dữ liệu trước khi điều tra |
-| Logstore type | Standard để SQL analytics, Query cho search-only | Query không có đầy đủ analytics |
-| Tiering/archive | Dùng storage tier/phương án shipping hợp lý | Khó truy vấn tức thời, phải quản lý vòng đời bản sao |
-| Multi-line | Gom stack trace thành một event | Cần buffer và size limit, có thể tăng delay |
-| Filtering | Bỏ healthcheck thành công/heartbeat không quan trọng | Không loại bỏ toàn bộ bằng chứng lỗi |
-| Sampling | Hạn log debug hoặc sampled successful events | Không được sample mất audit/failure quan trọng |
+| Log level | Production INFO/WARN/ERROR; time-boxed DEBUG | Too little logging hinders troubleshooting |
+| Event schema | Avoid huge bodies and repetitive events | Loss of information if over-filtered |
+| Field indexes | Index queried/analyzed fields instead of everything | Unindexed fields cannot be queried as fields |
+| Retention | Choose days based on needs and compliance | Data purged before investigations finish |
+| Logstore type | Standard for SQL analytics, Query for search-only | Query lacks full analytics |
+| Tiering/archive | Use appropriate storage tiers/shipping | Not instantaneously queryable; must manage copy lifecycles |
+| Multi-line | Merge stack traces into one event | Needs buffering and size caps; can add delay |
+| Filtering | Drop successful healthchecks/routine heartbeats | Never strip away error evidence |
+| Sampling | Cap debug or sample high-volume success events | Never sample away critical audit/failure events |
 
-Không chỉ nhìn “số GB đang lưu”: tùy billing mode còn có **ingestion/index traffic/shards/operations/analytics/shipping/egress** hoặc các khoản khác. Xác minh giá theo Region và tháng, không dùng số phí cố định trong bài.
+Do not look solely at "stored GB": depending on billing mode, charges may include **ingestion, index traffic, shards, operations, analytics, shipping, egress**, or other components. Verify current regional monthly pricing rather than relying on static numbers in articles.
 
-### 17.3. Bảo toàn các sự kiện trọng yếu
+### 17.3. Preserving Critical Events
 
-Có thể hạn log thành công tần suất cao, nhưng không nên sampling bừa bãi:
+You can throttle high-frequency success logs, but never sample indiscriminately:
 
-- Sự kiện security/audit theo policy bắt buộc.
-- Thay đổi quyền RAM/secret.
-- Lỗi thanh toán/ghi dữ liệu khó phục hồi.
-- Resource creation/deletion trên cloud.
-- Sự cố xuyên tenant hoặc unauthorized data access.
+- Mandatory security/audit events per policy.
+- RAM permission or secret changes.
+- Payment or hard-to-recover write failures.
+- Cloud resource creation/deletion.
+- Cross-tenant incidents or unauthorized data access.
 
-Đối với throughput quá cao, giải quyết bằng thiết kế telemetry pipeline, quota/capacity và lưu trữ thích hợp, không che mất sự kiện quan trọng chỉ để giảm chi phí.
+For extreme throughput, solve capacity with telemetry pipeline design, quotas/shards, and appropriate storage—do not hide critical events just to cut costs.
 
-## 18. Monitoring pipeline: log collector cũng cần được giám sát
+## 18. Pipeline Monitoring: The Log Collector Must Also Be Observed
 
-Một quy trình logging có thể hỏng dù ứng dụng vẫn trả HTTP 200. Các nhóm kiểm tra:
+A logging pipeline can fail even while the application returns HTTP 200. Checkpoints to monitor:
 
-| Chặng | Metric/dấu hiệu | Hậu quả |
+| Stage | Metrics / signals | Consequence |
 |---|---|---|
-| Java source | Log count, app errors, stdout/file size, logging exceptions | Không có event đầu vào |
-| ECS/Pod | Disk space, container restarts, file rotation, CPU/memory | Log file bị xóa/không ghi kịp |
-| LoongCollector | Agent heartbeat, CPU/memory, collection errors, retry queue | Drop/delay, parsing failure |
-| SLS ingestion | Ingest bytes/events, rate, latency, write errors/throttle | Log tới muộn hoặc thiếu |
-| SLS index/query | Index status, field types, time range | Có data nhưng không tìm thấy |
-| Alert/delivery | Query execution, false positives, notification delivery | Có lỗi nhưng không ai được báo |
+| Java source | Log counts, app errors, stdout/file size, logging exceptions | No input events emitted |
+| ECS/Pod | Disk space, container restarts, file rotation, CPU/memory | Log files deleted or unwritten |
+| LoongCollector | Agent heartbeat, CPU/memory, collection errors, retry queue | Drops/delays, parsing failures |
+| SLS ingestion | Ingest bytes/events, rate, latency, write errors/throttling | Delayed or missing logs |
+| SLS index/query | Index status, field types, time range | Data exists but cannot be found |
+| Alert/delivery | Query execution, false positives, notification delivery | Failures occur without notifying anyone |
 
-Tài liệu SLS hỗ trợ **Basic Diagnostics** và **Advanced Diagnostics** cho LoongCollector, giúp kiểm tra heartbeat, parse errors, file path, speed và blockages. Một collector quá tải hoặc node churn có thể tạo **mất log**; checkpoint giảm nguy cơ nhưng không tự chứng minh exactly-once delivery từ mọi nguồn.
+SLS docs describe **Basic Diagnostics** and **Advanced Diagnostics** for LoongCollector to inspect heartbeats, parse errors, file paths, speed, and blockages. An overloaded collector or high node churn can cause **log loss**; checkpoints reduce risk but do not guarantee exactly-once delivery across all sources.
 
-### 18.1. Độ trễ end-to-end
+### 18.1. End-to-End Latency
 
-Với event probe có ID duy nhất và timestamp nguồn, đo:
+Using a probe event with a unique ID and source timestamp, measure:
 
-- `T0`: Java ghi event.
-- `T1`: collector đọc event.
-- `T2`: event xuất hiện trong Logstore.
-- `T3`: index sẵn sàng và query trả kết quả.
-- `T4`: alert được kích hoạt (nếu phù hợp).
+- `T0`: Java writes the event.
+- `T1`: collector reads the event.
+- `T2`: event appears in the Logstore.
+- `T3`: index is ready and queries return the event.
+- `T4`: alert triggers (if applicable).
 
-Đừng coi `T2` và `T3` là cùng thời điểm: dữ liệu có thể được ingest trước rồi index chưa hoàn tất. Hạn cảnh báo không nên quá ngắn so với window và độ trễ thực.
+Do not treat `T2` and `T3` as simultaneous: data can be ingested before indexing completes. Alert windows should not be shorter than realistic pipeline lag plus evaluation intervals.
 
-## 19. Alerting: thiết kế để người trực vận hành hành động được
+## 19. Alerting: Designing for Actionable On-Call Response
 
-Các rule phổ biến:
+Common rules:
 
-| Alert | Điều kiện mẫu | Thông tin cần kèm |
+| Alert | Sample condition | Required context |
 |---|---|---|
-| HTTP 5xx burst | Tỷ lệ lỗi vượt ngưỡng trong 5 phút | Service, environment, errorCode, dashboard |
-| RDS timeout | `DB_TIMEOUT` tăng bất thường | Connection pool pending, RDS CPU/IOPS |
-| OSS access denied | `OSS_ACCESS_DENIED` tăng sau deploy | Region, service, role, requestId |
-| LoongCollector silent | Không có heartbeat/data trong ngưỡng hợp lý | Machine group, node, last seen, ingestion lag |
-| Container restart loop | Pod restarts tăng và ứng dụng không có log mới | Namespace, pod, image version |
-| Auth failure spike | Tăng lỗi xác thực theo service | Source category đã ẩn PII, policy response |
+| HTTP 5xx burst | Error ratio exceeds threshold over 5 minutes | Service, environment, `errorCode`, dashboard |
+| RDS timeout | `DB_TIMEOUT` spikes abnormally | Connection pool pending, RDS CPU/IOPS |
+| OSS access denied | `OSS_ACCESS_DENIED` rises after deploy | Region, service, role, `requestId` |
+| LoongCollector silent | No heartbeat/data within reasonable threshold | Machine group, node, last seen, ingestion lag |
+| Container restart loop | Pod restarts rise while app emits no new logs | Namespace, pod, image version |
+| Auth failure spike | Rising auth failures per service | PII-scrubbed source category, policy response |
 
-Không tạo alert dựa trên `ERROR > 0` cho mọi service nếu nhiều lỗi có thể retry bình thường; cần baseline và phân loại severity. Một query chỉ đếm event được log có thể sai khi collector mất dữ liệu; **alert mất telemetry** phải độc lập với alert lỗi ứng dụng.
+Do not alert on `ERROR > 0` for every service when transient retries are normal; establish baselines and classify severities. A query counting logged errors goes blind when the collector stops shipping; **telemetry-loss alerts** must be independent of application error alerts.
 
-### 19.1. Quy trình phản ứng nhanh
+### 19.1. Rapid Response Workflow
 
-1. Alert gồm **service, env, thời điểm, link dashboard/search và owner**.
-2. On-call kiểm tra liệu lỗi lan rộng hay chỉ một instance/tenant.
-3. Dùng `requestId/traceId` để đối chiếu app, RDS và OSS.
-4. Xác minh deployment/config thay đổi gần thời điểm lỗi.
-5. Rollback, giảm concurrency hoặc khôi phục dependency khi có đủ bằng chứng.
-6. Sau sự cố, lưu incident timeline với log đã **lọc secret**, không copy raw SLS logs vào chat công khai.
+1. Alerts include **service, env, timestamp, dashboard/search links, and owner**.
+2. On-call verifies whether the error is widespread or isolated to one instance/tenant.
+3. Use `requestId`/`traceId` to correlate app, RDS, and OSS evidence.
+4. Check deployments/config changes near the onset time.
+5. Roll back, reduce concurrency, or recover dependencies once evidence supports it.
+6. After resolution, record an incident timeline with **secret-scrubbed** logs; never paste raw SLS logs into public chats.
 
-Thông báo ngoài (email/webhook/IM) cũng là nơi lưu thông tin: không gửi raw payload/token/PII trong alert body.
+External notifications (email/webhook/IM) also store data: never send raw payloads, tokens, or PII in alert bodies.
 
-## 20. Troubleshooting khi không thấy log trong SLS
+## 20. Troubleshooting Missing Logs in SLS
 
-### 20.1. Bảng chẩn đoán theo đúng thứ tự
+### 20.1. Ordered Diagnostic Table
 
-| Triệu chứng | Kiểm tra ưu tiên | Cách xử lý |
+| Symptom | Priority checks | Remediation |
 |---|---|---|
-| Không có file trên ECS | Logging config, quyền thư mục, app startup | Sửa `logging.file.name`/systemd permission |
-| `kubectl logs` không có JSON | Sai Boot version/profile hoặc custom Logback | Kiểm tra runtime/config, encoder |
-| Machine group heartbeat FAIL | Agent cài chưa đúng, UID/IP/Region/endpoint/network | Dùng SLS heartbeat diagnostics, xác minh collector |
-| Heartbeat OK nhưng no data | Rule chưa apply, path sai, file không cập nhật | Kiểm tra rule, path, phát log mới |
-| Container không match | Namespace/labels/container name filter sai | Xem container metadata preview, sửa selector |
-| Logstore có data nhưng search rỗng | Chưa index, sai field, sai time range/timezone | Bật field index, chọn thời gian đúng |
-| JSON parse lỗi | Log nhiều dòng, encoder không ổn định, field quá lớn | Thử JSON sample, cấu hình parser/multi-line |
-| Log bị nhân đôi | Thu cả console lẫn file, hoặc hai collection rules | Giữ một nguồn hoặc chủ động dedup |
-| Log tới chậm | Collector backlog, SLS throughput, network | Đo lag, kiểm tra diagnostics, tăng/giảm pipeline capacity |
-| Pod mất log khi restart | Rotation và lifecycle node/container, collector chậm | Thu stdout tập trung, kiểm tra buffer/size |
-| Thiếu traceId | Agent không inject MDC hoặc không có active trace | Kiểm tra ARMS version, tracing propagation và sample |
-| SLS query 403 | RAM chỉ có list project nhưng không có quyền logstore | Cấp custom permission đúng Logstore |
+| No file on ECS | Logging config, directory permissions, app startup | Fix `logging.file.name`/systemd permissions |
+| `kubectl logs` lacks JSON | Wrong Boot version/profile or custom Logback | Check runtime/config and encoder |
+| Machine group heartbeat FAIL | Improper agent install, UID/IP/Region/endpoint/network | Use SLS heartbeat diagnostics; verify collector |
+| Heartbeat OK but no data | Rule not applied, wrong path, file not updating | Check rule, path, emit new log |
+| Container does not match | Wrong namespace/labels/container name filter | Inspect container metadata preview; fix selector |
+| Logstore has data but search empty | Missing index, wrong field, wrong time range/timezone | Enable field index; select right window |
+| JSON parse error | Multi-line logs, unstable encoder, oversized fields | Test JSON sample; tune parser/multi-line |
+| Duplicate logs | Collecting both console and file, or two collection rules | Keep one source or deduplicate explicitly |
+| Logs arrive slowly | Collector backlog, SLS throughput, network | Measure lag, inspect diagnostics, adjust pipeline capacity |
+| Pod loses tail logs on restart | Rotation and node/container lifecycle, slow collector | Collect stdout centrally; tune buffer/size |
+| Missing `traceId` | Agent not injecting MDC or no active trace | Check ARMS version, trace propagation, sampling |
+| SLS query 403 | RAM only permits listing projects, not reading Logstore | Grant custom permissions for target Logstore |
 
-### 20.2. Heartbeat và endpoint
+### 20.2. Heartbeat and Endpoints
 
-Với ECS cùng account/Region, LoongCollector wizard hỗ trợ cài tự động; khi heartbeat không OK, xác minh:
+For ECS in the same account/Region, the LoongCollector wizard supports automatic setup; when heartbeat fails, verify:
 
-- ECS và SLS Project cùng Region (trừ trường hợp cross-region có cấu hình riêng).
-- Agent có thực sự chạy và kết nối được endpoint SLS (public/internal tương ứng với network).
-- Machine group nhận đúng host qua IP/custom identifier.
-- Agent user identifier/UID và RAM permission hợp lệ.
-- Firewall/security group/proxy/DNS có chặn kết nối không.
-- Collection rule đã apply; một số giai đoạn khởi tạo có thể cần thời gian để heartbeat ổn định.
+- ECS and SLS Project share the same Region (unless custom cross-region setup is used).
+- The agent is running and can reach the SLS endpoint (public/internal matching network topology).
+- The machine group recognizes the host via IP or custom identifier.
+- Agent user identifier/UID and RAM permissions are valid.
+- Firewalls, security groups, proxies, or DNS are not blocking traffic.
+- Collection rules are applied; initial startup may take a short time for heartbeats to stabilize.
 
-Tài liệu SLS có phương pháp xem log collector tại `/usr/local/ilogtail/ilogtail.LOG` hoặc các file chẩn đoán đi kèm tùy phiên bản. Đừng sửa/xóa checkpoint khi chưa hiểu tác động: collector có thể đọc lại hoặc bỏ qua dữ liệu.
+SLS docs note viewing collector logs at `/usr/local/ilogtail/ilogtail.LOG` or bundled diagnostic files depending on version. Never edit or delete checkpoints without understanding the effect: the collector could re-read or skip data.
 
-### 20.3. Log format và size
+### 20.3. Log Format and Size Edge Cases
 
-Với Java, test cả các tình huống:
+For Java, test all of these cases:
 
-1. Event JSON ngắn bình thường.
-2. Exception chứa nhiều `Caused by`.
-3. Message chứa Unicode và ký tự newline.
-4. Event gần giới hạn entry size.
-5. Rolling file rename/truncate trong ECS.
-6. Pod restart/schedule lại node.
-7. Mất kết nối SLS vài phút và phục hồi.
+1. Normal short JSON event.
+2. Exception with multiple `Caused by` clauses.
+3. Messages containing Unicode and newline characters.
+4. Events near the entry size limit.
+5. Rolling file rename/truncate on ECS.
+6. Pod restarts/rescheduling onto another node.
+7. Several minutes of SLS disconnect followed by recovery.
 
-Cần đo mất/trùng và độ trễ, không chỉ xác minh một dòng đơn giản.
+Measure loss/duplication and latency rather than checking only a single simple log line.
 
-## 21. Bài thực hành: quan sát Spring Boot trên ECS và ACK
+## 21. Hands-On Lab: Observing Spring Boot on ECS and ACK
 
-**Bối cảnh:** hệ thống quản lý đơn hàng chạy một bản Spring Boot trên ECS để thử nghiệm và một Deployment hai Pod trên ACK. Mỗi request tạo đơn hàng dùng RDS, lưu hóa đơn vào OSS. Mục tiêu: sau khi phát sinh một lỗi giả lập, tìm được request và nguyên nhân trên SLS mà không cần SSH lần lượt vào từng máy.
+**Scenario:** an order management system runs one Spring Boot instance on ECS for testing and a two-Pod Deployment on ACK. Each order creation request touches RDS and saves an invoice to OSS. Goal: after triggering a simulated error, find the request and root cause in SLS without SSHing into hosts one by one.
 
-### Phần A — Chuẩn hóa Java logs
+### Part A — Standardize Java Logs
 
-1. Bật Spring Boot 3.4+ structured logging Logstash JSON.
-2. Ghi event `order_created`, `order_failed`, `invoice_stored` và `collector_probe`, mỗi event có `requestId` và error code khi phù hợp.
-3. Dùng `CorrelationFilter`, tạo requestId một lần cho HTTP request, xác minh MDC được xóa ở cuối.
-4. Tạo một exception giả lập; xác minh stack trace được đóng gói trong JSON một dòng.
-5. Chứng minh log **không** chứa Authorization header, STS token, customer email, raw request body hoặc presigned OSS URL.
+1. Enable Spring Boot 3.4+ Logstash JSON structured logging.
+2. Emit `order_created`, `order_failed`, `invoice_stored`, and `collector_probe` events, each carrying `requestId` and an error code when applicable.
+3. Use `CorrelationFilter` to generate `requestId` once per HTTP request and confirm MDC clears on completion.
+4. Trigger a simulated exception; verify the stack trace is encapsulated inside a single-line JSON object.
+5. Prove logs **never** contain `Authorization` headers, STS tokens, customer emails, raw request bodies, or presigned OSS URLs.
 
-### Phần B — Thu trên ECS
+### Part B — Collect on ECS
 
-1. Tạo SLS Project và Standard Logstore trong Region sandbox.
-2. Cấu hình Java ghi `/var/log/order-api/application.jsonl` với service account không phải root.
-3. Cài LoongCollector qua ECS wizard, tạo machine group, xác nhận heartbeat.
-4. Cấu hình JSON file collection và gắn vào đúng machine group.
-5. Tạo event `collector_probe` mới, xác minh nó xuất hiện trong SLS và tìm được theo `requestId`.
-6. Thử rotation rồi tiếp tục ghi 20 events; thống kê số event nhận để phát hiện thiếu/trùng.
+1. Create an SLS Project and Standard Logstore in a sandbox Region.
+2. Configure Java to write `/var/log/order-api/application.jsonl` under a non-root service account.
+3. Install LoongCollector via the ECS wizard, create a machine group, and verify heartbeat.
+4. Configure JSON file collection and apply it to the machine group.
+5. Emit a new `collector_probe` event, verify it appears in SLS, and look it up by `requestId`.
+6. Trigger log rotation, emit 20 more events, and count received events to detect losses or duplicates.
 
-### Phần C — Thu trên ACK
+### Part C — Collect on ACK
 
-1. Triển khai Spring Boot ghi JSON một dòng ra stdout ở namespace sandbox.
-2. Cài/kích hoạt LoongCollector DaemonSet đã được ACK hỗ trợ.
-3. Tạo collection rule lọc namespace/container/label, gửi tới Logstore riêng hoặc Logstore chung có metadata.
-4. Dùng `kubectl logs` xác nhận nguồn, rồi tìm event `collector_probe` trên SLS.
-5. Rolling restart Deployment, xác minh log từ Pod mới có metadata mới và không mất khả năng truy vấn log lịch sử trong retention.
-6. Tạo container khác không khớp filter và xác minh không bị thu vào Logstore ứng dụng.
+1. Deploy Spring Boot writing single-line JSON to stdout in a sandbox namespace.
+2. Install/enable the ACK-supported LoongCollector DaemonSet.
+3. Create a collection rule filtering namespace/container/label, shipping to a dedicated Logstore or shared Logstore with metadata.
+4. Confirm source output via `kubectl logs`, then locate `collector_probe` in SLS.
+5. Perform a rolling restart of the Deployment; confirm new Pod logs carry updated metadata while historical logs remain queryable within retention.
+6. Run another container not matching the filter and verify it is excluded from the application's Logstore.
 
-### Phần D — Query, cảnh báo và sự cố
+### Part D — Queries, Alerts, and Incidents
 
-1. Bật field index cho `level`, `event`, `service`, `requestId`, `errorCode`.
-2. Viết query đếm `ERROR` theo service, query theo requestId và top error codes.
-3. Cấu hình một alert khi `order_failed` tăng trên ngưỡng thử nghiệm.
-4. Bật/kiểm chứng trace correlation với ARMS nếu account có tính năng.
-5. Thử ngắt LoongCollector trong sandbox có kiểm soát, xem alert telemetry gap và thời gian hồi phục.
-6. Báo cáo ingest GB/ngày ước tính, retention, role quyền đọc log, chi phí và rủi ro lộ dữ liệu.
+1. Enable field indexes for `level`, `event`, `service`, `requestId`, `errorCode`.
+2. Write queries to count `ERROR` by service, filter by `requestId`, and list top error codes.
+3. Configure an alert when `order_failed` exceeds a test threshold.
+4. Enable/verify trace correlation with ARMS if available on your account.
+5. Perform a controlled LoongCollector interruption in sandbox; observe the telemetry-gap alert and recovery time.
+6. Report estimated daily ingest GB, retention, read-role permissions, costs, and data-exposure risks.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- **Đúng nguồn:** ECS file và ACK stdout tạo log JSON parse được.
-- **Đúng đường thu:** collector heartbeat và rule hoạt động, SLS có dữ liệu.
-- **Đúng tìm kiếm:** requestId/traceId và error code query được với index.
-- **Đúng an toàn:** không có secret/raw PII trong log, RAM theo quyền tối thiểu.
-- **Đúng vận hành:** cảnh báo lỗi/mất telemetry, rotation/restart đã được thử.
-- **Đúng chi phí:** retention, field indexes và ước tính ingestion có kiểm soát.
-- **Đúng cleanup:** xóa đúng đối tượng test/Pod/Logstore sandbox khi không cần; tuyệt đối không xóa Logstore production vì **xóa Logstore có thể làm mất log không thể khôi phục**.
+- **Right source:** ECS file and ACK stdout produce parseable JSON logs.
+- **Right pipeline:** collector heartbeat and rules work, and SLS receives data.
+- **Right search:** `requestId`/`traceId` and error codes are queryable via indexes.
+- **Right security:** no secrets/raw PII in logs; least-privilege RAM enforced.
+- **Right operations:** error and telemetry-gap alerts plus rotation/restart tests verified.
+- **Right cost control:** retention, field indexes, and ingestion estimates governed.
+- **Right cleanup:** remove only sandbox test objects/Pods/Logstores when done; never delete a production Logstore because **deleting a Logstore can permanently destroy logs without recovery**.
 
-## 22. Ma trận kiểm thử và các trường hợp góc
+## 22. Test Matrix and Edge Cases
 
-| ID | Thiết lập | Kết quả mong đợi |
+| ID | Setup | Expected outcome |
 |---|---|---|
-| T01 | Log INFO JSON từ Spring Boot | 1 event có `level`, `message`, `service` |
-| T02 | Một HTTP request qua `CorrelationFilter` | Các log trong thread có cùng requestId, response có header |
-| T03 | Hai request liên tiếp dùng lại thread | Không rò requestId cũ do MDC đã cleanup |
-| T04 | Exception Java nhiều dòng | Một event JSON/hoặc được collector gom đúng, không chia vỡ |
-| T05 | Message có Unicode/newline | JSON vẫn hợp lệ, không tạo record giả |
-| T06 | Secret giả lập trong input | Không xuất hiện trong SLS theo policy |
-| T07 | ECS LoongCollector chưa apply rule | Không có data dù agent chạy; sửa rule mới có data |
-| T08 | ECS app file quay vòng | Không mất/trùng ngoài mức chấp nhận đã xác định |
-| T09 | ACK Pod không khớp selector | Không bị thu vào Logstore của service |
-| T10 | ACK container restart | Log mới có metadata Pod/container đúng |
-| T11 | Collector ngừng gửi | Alert telemetry gap trong thời gian mục tiêu |
-| T12 | Có data nhưng chưa index | Không query được như yêu cầu; sau index và dữ liệu mới thì tìm được |
-| T13 | RAM role chỉ có project list | Không truy cập được logstore content ngoài quyền |
-| T14 | Sai Region/endpoint | Heartbeat lỗi, xuất hiện diagnostics |
-| T15 | Log event quá lớn | Collector cắt/từ chối theo giới hạn; app hạn chế event size |
-| T16 | Hai rules thu cùng file/stdout | Phát hiện duplicate ingestion, sửa rule |
-| T17 | Trace sampling | Log có requestId vẫn tìm được dù một trace không sampled |
-| T18 | Hết retention | Dữ liệu cũ không còn trong SLS nhưng phải kiểm tra bản archive khác |
-| T19 | Chi phí tăng khi bật DEBUG | Ingest/GB/ngày tăng, alert hoặc dashboard phát hiện |
-| T20 | Dọn tài nguyên sandbox | Chỉ xóa đúng resources thử nghiệm, không ảnh hưởng log production |
+| T01 | JSON INFO log from Spring Boot | 1 event with `level`, `message`, `service` |
+| T02 | HTTP request through `CorrelationFilter` | Thread logs share `requestId`; response includes header |
+| T03 | Two consecutive requests reusing a thread | No stale `requestId` leak thanks to MDC cleanup |
+| T04 | Multi-line Java exception | One JSON event or properly merged by collector without splitting |
+| T05 | Message with Unicode/newlines | Valid JSON with no spurious split records |
+| T06 | Simulated secret in input | Absent from SLS per masking policy |
+| T07 | ECS LoongCollector rule not applied | No data despite running agent; applying rule starts flow |
+| T08 | ECS app file rotates | No loss/duplication beyond defined tolerance |
+| T09 | ACK Pod not matching selector | Excluded from the service's Logstore |
+| T10 | ACK container restarts | New logs carry accurate Pod/container metadata |
+| T11 | Collector stops shipping | Telemetry-gap alert fires within target time |
+| T12 | Data present without index | Queries fail as expected; new data searchable after indexing |
+| T13 | RAM role only has project list | Cannot read Logstore contents beyond permissions |
+| T14 | Wrong Region/endpoint | Heartbeat fails; diagnostics surface error |
+| T15 | Oversized log event | Collector truncates/rejects per limit; app bounds event size |
+| T16 | Two rules reading same file/stdout | Duplicate ingestion detected; rule fixed |
+| T17 | Trace sampling active | Logs with `requestId` still searchable even if trace unsampled |
+| T18 | Retention expires | Old data purged from SLS; verify separate archive copies |
+| T19 | Cost rises when DEBUG enabled | Ingest GB/day increases; alert or dashboard detects it |
+| T20 | Sandbox cleanup | Only test resources deleted; production logs untouched |
 
-## 23. Những lỗi thiết kế thường gặp
+## 23. Common Design Pitfalls
 
-1. **Tin rằng có Logstore là đủ.** Chưa có agent/rule thì Logstore vẫn trống.
-2. **Dùng `kubectl logs` làm kho lưu lịch sử.** Log cục bộ có thể mất khi Pod/node bị thay thế.
-3. **Thu cùng event qua file và stdout.** Trùng log, sai thống kê và tốn tiền.
-4. **Log request body và Authorization header vì “debug”.** Làm lộ dữ liệu nhạy cảm trên SLS/APM.
-5. **Không chuẩn hóa JSON schema.** SQL analytics và correlation rất khó.
-6. **Không tạo field indexes.** Có data nhưng truy vấn/phân tích không hoạt động như kỳ vọng.
-7. **Sai time range hoặc lệch đồng hồ.** Tưởng log biến mất.
-8. **Bỏ qua RAM.** Mọi developer được xem cả log production chứa customer context.
-9. **Không thiết lập retention.** Storage/shipping tiếp tục phát sinh phí.
-10. **Không test rotation/restart.** Log mất khi ECS disk đầy hoặc Pod thay thế.
-11. **Đưa traceId tự sinh ngẫu nhiên.** Không liên kết được với trace thật trong ARMS.
-12. **Copy CRD từ phiên bản agent cũ không tương thích.** Collection config bị controller từ chối hoặc sai parser.
-13. **Sửa collection rule do CRD quản lý ngay trong console.** Bị GitOps/controller ghi đè.
-14. **Tăng max log size vô hạn.** Buffer/throughput collector giảm, OOM và chi phí tăng.
-15. **Chỉ theo dõi app ERROR, không theo dõi collector silence.** Pipeline logging hỏng mà không ai biết.
-16. **Không tách ECS host logs khỏi managed RDS/OSS logs.** Bỏ sót nguồn dữ liệu cần thiết.
-17. **Lấy audit log như log nghiệp vụ hoặc ngược lại.** Mỗi loại có retention, bảo mật và owner riêng.
-18. **Xóa Logstore để dọn thử nghiệm nhưng nhầm production.** Dữ liệu đã xóa không thể phục hồi theo tài liệu SLS.
+1. **Assuming creating a Logstore is enough.** Without an agent and rule, the Logstore stays empty.
+2. **Using `kubectl logs` as historical storage.** Local logs vanish when Pods or nodes are replaced.
+3. **Collecting the same event from both file and stdout.** Duplicates logs, skews counts, and increases cost.
+4. **Logging request bodies and `Authorization` headers for "debugging."** Exposes sensitive data across SLS/APM.
+5. **Failing to standardize a JSON schema.** Makes SQL analytics and correlation brittle.
+6. **Skipping field indexes.** Data arrives, yet queries and analytics fail to behave as expected.
+7. **Wrong time range or clock skew.** Creates the illusion that logs vanished.
+8. **Ignoring RAM.** Every developer can read production logs carrying customer context.
+9. **Omitting retention policies.** Storage and shipping keep accumulating charges.
+10. **Never testing rotation or restarts.** Logs get lost when ECS disks fill or Pods rotate.
+11. **Injecting randomly generated `traceId`s.** Cannot link to real traces in ARMS.
+12. **Copying incompatible CRDs from older agent versions.** Controllers reject configs or parsers misbehave.
+13. **Editing CRD-managed collection rules in the console.** Changes get overwritten by GitOps/controllers.
+14. **Raising max log size indefinitely.** Collector buffers/throughput degrade, causing OOMs and higher costs.
+15. **Alerting only on app ERRORs without collector silence alerts.** Logging pipelines break silently.
+16. **Failing to separate ECS host logs from managed RDS/OSS logs.** Misses essential diagnostic data sources.
+17. **Treating audit logs like application logs or vice versa.** Each needs distinct retention, security, and ownership.
+18. **Deleting a production Logstore while cleaning up tests.** Deleted data is unrecoverable per SLS docs.
 
-## 24. Checklist triển khai production
+## 24. Production Deployment Checklist
 
-- [ ] Xác định nguồn: ECS file/journald, container stdout, ingress, RDS/OSS managed logs và chủ sở hữu.
-- [ ] Chọn SLS Project/Logstore đúng Region, môi trường, loại dữ liệu và RAM boundary.
-- [ ] Dùng Spring Boot 3.4+ structured logging hoặc JSON encoder tương thích với runtime cũ.
-- [ ] Một event một dòng JSON, schema field ổn định, error/event code rõ ràng.
-- [ ] Có requestId và traceId thật khi trace active; MDC/context được cleanup và propagate đúng.
-- [ ] Không ghi tokens, passwords, signed URL, raw PII/prompt vào logs.
-- [ ] LoongCollector/Logtail được cài đúng phiên bản và topology; không đồng thời hai collector cho cùng nguồn.
-- [ ] ECS machine group heartbeat OK và collection rule đã apply vào đúng máy.
-- [ ] ACK filter namespace/container/label chính xác; DaemonSet/sidecar mode được chọn có căn cứ.
-- [ ] JSON parser và field indexes đúng schema; đã kiểm tra Query & Analysis bằng event probe.
-- [ ] Có kiểm thử exception stack traces, rotation, container restart, pod rollout và log lớn.
-- [ ] Có alert cho app errors **và** ingest/collector silence.
-- [ ] ARMS/CloudMonitor được đối chiếu bằng requestId/traceId/RequestId của cloud service.
-- [ ] Người xem log được cấp RAM tối thiểu; log audit/security được kiểm soát chặt hơn.
-- [ ] Retention, SLS billing mode, index, ingestion volume và shipping archive đã được phê duyệt.
-- [ ] Có runbook chẩn đoán từ nguồn → collector → Logstore → index → alert, và phương án khôi phục.
+- [ ] Identify all sources: ECS files/journald, container stdout, ingress, RDS/OSS managed logs, and owners.
+- [ ] Pick SLS Project/Logstore matching Region, environment, data class, and RAM boundary.
+- [ ] Enable Spring Boot 3.4+ structured logging or a compatible JSON encoder for older runtimes.
+- [ ] Single JSON object per line, stable field schema, clear error/event codes.
+- [ ] Include `requestId` and real `traceId` when traces are active; clean up and propagate MDC/context properly.
+- [ ] Exclude tokens, passwords, signed URLs, raw PII, and prompts from logs.
+- [ ] Install LoongCollector/Logtail at the right version and topology; never run two collectors on one source.
+- [ ] Verify ECS machine group heartbeat OK and collection rules applied to the right hosts.
+- [ ] Verify ACK namespace/container/label filters; justify DaemonSet vs. sidecar choice.
+- [ ] Align JSON parser and field indexes with schema; verify Query & Analysis using a probe event.
+- [ ] Test exception stack traces, rotation, container restarts, pod rollouts, and large logs.
+- [ ] Configure alerts for both app errors **and** ingest/collector silence.
+- [ ] Cross-reference ARMS/CloudMonitor using `requestId`/`traceId`/cloud `RequestId`.
+- [ ] Enforce least-privilege RAM for log viewers; tighten controls on audit/security logs.
+- [ ] Approve retention, SLS billing mode, indexes, ingest volume, and shipping archives.
+- [ ] Maintain a diagnostic runbook from source → collector → Logstore → index → alert, plus recovery procedures.
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-Check Questions
 
-1. Vì sao `kubectl logs` không thể thay thế SLS khi điều tra Pod bị xóa hôm qua?
-2. Khác biệt giữa ECS file collection và ACK container stdout collection là gì?
-3. LoongCollector, Logtail, machine group, collection rule và Logstore có vai trò riêng ra sao?
-4. Vì sao heartbeat OK không bảo đảm log được thu đúng?
-5. Tại sao nên dùng JSON một dòng cho Java exceptions thay vì stack trace text nhiều dòng?
-6. Khi bật `logging.structured.format.console: ecs`, chữ `ecs` là Alibaba Cloud ECS hay Elastic Common Schema?
-7. Một requestId tự tạo có thể thay thế traceId của ARMS/OpenTelemetry không?
-8. Vì sao `@Async` và message consumer thường làm mất MDC nếu không có context propagation?
-9. Có data trong SLS nhưng tìm `level:ERROR` không thấy — cần kiểm tra những gì?
-10. Field index khác full-text index như thế nào đối với SQL analysis?
-11. Nếu một collection rule do `ClusterAliyunPipelineConfig` tạo, nên sửa ở đâu?
-12. Vì sao không thu cả stdout và file của cùng ứng dụng khi chúng chứa cùng event?
-13. Khi log chứa presigned OSS URL, rủi ro khác gì việc log object key?
-14. Retention SLS 7 ngày có xóa bản sao đã shipping lên OSS không?
-15. Những giới hạn nào của Logstore type Query làm nó không phù hợp dashboard SQL?
-16. Một bộ lọc chỉ log lỗi nhưng collector ngừng hoạt động: phải dùng alert nào để phát hiện?
-17. Những khoản phí có thể tăng khi bật DEBUG trên 50 Pod cùng lúc?
-18. Tại sao phải kiểm thử file rotation, container restart và mất network để kết luận pipeline tin cậy?
-19. Vai trò của ARMS trace, CloudMonitor RDS metrics và SLS log trong chẩn đoán một timeout?
-20. Dùng resource nào để phân tách quyền xem log production với log dev?
+1. Why cannot `kubectl logs` replace SLS when investigating a Pod deleted yesterday?
+2. What is the difference between ECS file collection and ACK container stdout collection?
+3. What distinct roles do LoongCollector, Logtail, machine groups, collection rules, and Logstores play?
+4. Why does a healthy heartbeat (`OK`) not guarantee logs are being collected properly?
+5. Why should you use single-line JSON for Java exceptions rather than multi-line text stack traces?
+6. When setting `logging.structured.format.console: ecs`, does `ecs` stand for Alibaba Cloud ECS or Elastic Common Schema?
+7. Can a self-generated `requestId` replace an ARMS/OpenTelemetry `traceId`?
+8. Why do `@Async` and message consumers lose MDC without explicit context propagation?
+9. Data is present in SLS, yet `level:ERROR` returns nothing—what should you check?
+10. How does a field index differ from a full-text index for SQL analysis?
+11. If a collection rule is created by `ClusterAliyunPipelineConfig`, where should edits be made?
+12. Why should you avoid collecting both stdout and a file for the same app when they hold identical events?
+13. How does logging a presigned OSS URL differ in risk from logging an object key?
+14. Does a 7-day SLS retention policy delete copies already shipped to OSS?
+15. What limitations of the Query Logstore type make it unsuitable for SQL dashboards?
+16. If a filter only logs errors and the collector stops running, what alert detects the outage?
+17. Which cost items can increase if DEBUG is enabled across 50 Pods simultaneously?
+18. Why must you test file rotation, container restarts, and network outages before trusting a pipeline?
+19. What roles do ARMS traces, CloudMonitor RDS metrics, and SLS logs play when diagnosing a timeout?
+20. Which resource boundary separates read permissions between production logs and dev logs?
 
-## 26. Tài liệu tham khảo
+## 26. References
 
-Tài liệu chính thức được đối chiếu theo các sản phẩm hiện hành; khả năng hỗ trợ, tên thành phần, UI và chi phí có thể thay đổi theo Region/edition/version:
+Official documentation referenced against current products; support, component names, UI, and pricing may vary by Region/edition/version:
 
-**Alibaba Cloud Simple Log Service và thu thập host:**
+**Alibaba Cloud Simple Log Service and host collection:**
 
-- [SLS — Collect and analyze ECS text logs using LoongCollector](https://www.alibabacloud.com/help/en/sls/getting-started) — quick start từ ECS tới Logstore, truy vấn và cảnh báo.
-- [SLS — Continuously collect text logs from hosts](https://www.alibabacloud.com/help/en/sls/host-text-log-collection-auto-install) — máy ECS, machine group, incremental collection, heartbeat và file path.
-- [SLS — Kubernetes container log collection](https://www.alibabacloud.com/help/en/sls/kubernetes-cluster-container-log-collection-instructions) — stdout, file, metadata, DaemonSet/sidecar và runtime limitations.
-- [ACK — Collect container logs by LoongCollector DaemonSet](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/collect-kubernetes-cluster-text-logs-daemonset) — tích hợp collector trong cluster.
-- [SLS — Use CRs to manage Logtail configurations](https://www.alibabacloud.com/help/en/sls/use-crd-to-manage-collection-configurations/) — AliyunPipelineConfig và AliyunLogConfig, GitOps.
-- [SLS — AliyunPipelineConfig parameters](https://www.alibabacloud.com/help/en/sls/kubernetes-cr-parameter-description) — schema input/processor/flusher và chính sách source of truth.
+- [SLS — Collect and analyze ECS text logs using LoongCollector](https://www.alibabacloud.com/help/en/sls/getting-started) — quick start from ECS to Logstore, queries, and alerts.
+- [SLS — Continuously collect text logs from hosts](https://www.alibabacloud.com/help/en/sls/host-text-log-collection-auto-install) — ECS hosts, machine groups, incremental collection, heartbeats, and file paths.
+- [SLS — Kubernetes container log collection](https://www.alibabacloud.com/help/en/sls/kubernetes-cluster-container-log-collection-instructions) — stdout, files, metadata, DaemonSet/sidecar, and runtime limitations.
+- [ACK — Collect container logs by LoongCollector DaemonSet](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/collect-kubernetes-cluster-text-logs-daemonset) — cluster collector integration.
+- [SLS — Use CRs to manage Logtail configurations](https://www.alibabacloud.com/help/en/sls/use-crd-to-manage-collection-configurations/) — `AliyunPipelineConfig` and `AliyunLogConfig`, GitOps.
+- [SLS — AliyunPipelineConfig parameters](https://www.alibabacloud.com/help/en/sls/kubernetes-cr-parameter-description) — input/processor/flusher schema and source-of-truth policy.
 
-**Truy vấn, quyền, retention và troubleshooting:**
+**Querying, permissions, retention, and troubleshooting:**
 
-- [SLS — Query and analysis quick start](https://www.alibabacloud.com/help/en/sls/quick-guide-to-query-and-analysis) — index, SQL examples và chọn time range.
-- [SLS — Query and analyze JSON logs](https://www.alibabacloud.com/help/en/sls/query-and-analyze-json-logs) — JSON field index và SQL analysis.
+- [SLS — Query and analysis quick start](https://www.alibabacloud.com/help/en/sls/quick-guide-to-query-and-analysis) — indexes, SQL examples, and time range selection.
+- [SLS — Query and analyze JSON logs](https://www.alibabacloud.com/help/en/sls/query-and-analyze-json-logs) — JSON field indexes and SQL analysis.
 - [SLS — Manage a Logstore](https://www.alibabacloud.com/help/en/sls/manage-a-logstore/) — Standard/Query, retention, billing mode, tiering.
-- [SLS — RAM access control](https://www.alibabacloud.com/help/en/sls/log-service-ram-access-control-permissions-configuration) — fine-grained permissions theo Project/Logstore.
-- [SLS — Troubleshoot heartbeat issues](https://www.alibabacloud.com/help/en/sls/troubleshooting-of-abnormal-heartbeat-problems) — cài agent, endpoint, UID/IP, heartbeat.
-- [SLS — Troubleshoot LoongCollector collection issues](https://www.alibabacloud.com/help/en/sls/loongcollector-collection-exception-troubleshooting) — source, parser, rule, collection diagnostics.
-- [SLS — Manage log retention](https://www.alibabacloud.com/help/en/sls/log-management) — data deletion, shipping và archive lifecycle.
+- [SLS — RAM access control](https://www.alibabacloud.com/help/en/sls/log-service-ram-access-control-permissions-configuration) — fine-grained permissions by Project/Logstore.
+- [SLS — Troubleshoot heartbeat issues](https://www.alibabacloud.com/help/en/sls/troubleshooting-of-abnormal-heartbeat-problems) — agent installation, endpoints, UID/IP, heartbeats.
+- [SLS — Troubleshoot LoongCollector collection issues](https://www.alibabacloud.com/help/en/sls/loongcollector-collection-exception-troubleshooting) — sources, parsers, rules, collection diagnostics.
+- [SLS — Manage log retention](https://www.alibabacloud.com/help/en/sls/log-management) — data deletion, shipping, and archive lifecycles.
 
-**Java structured logging, tracing và agent:**
+**Java structured logging, tracing, and agents:**
 
 - [Spring Boot — Logging and structured logging](https://docs.spring.io/spring-boot/reference/features/logging.html) — `logging.structured.format.console/file`, ECS/GELF/Logstash JSON.
-- [Spring — Structured logging in Spring Boot 3.4](https://spring.io/blog/2024/08/23/structured-logging-in-spring-boot-3-4/) — ví dụ output JSON cho Logback/SLF4J.
-- [Alibaba Cloud ARMS — Log analysis and trace ID correlation](https://www.alibabacloud.com/help/en/arms/application-monitoring/user-guide/log-analysis) — liên kết Java logs với tracing.
+- [Spring — Structured logging in Spring Boot 3.4](https://spring.io/blog/2024/08/23/structured-logging-in-spring-boot-3-4/) — JSON output examples for Logback/SLF4J.
+- [Alibaba Cloud ARMS — Log analysis and trace ID correlation](https://www.alibabacloud.com/help/en/arms/application-monitoring/user-guide/log-analysis) — linking Java logs with tracing.
 
-**Ghi nhớ:** để thu log ECS, container và Java hiệu quả, hãy **chuẩn hóa nguồn log trước**, dùng collector phù hợp với ECS/ACK, kiểm tra đường dữ liệu **source → heartbeat/rule → SLS ingest → index → query → alert**, đồng thời giữ **quyền truy cập, bí mật, retention và chi phí** trong phạm vi kiểm soát. Một dashboard đẹp không chứng minh hệ thống quan sát tốt nếu collector có thể mất log hoặc log không liên kết được với request/traces.
+**Key takeaway:** to collect ECS, container, and Java logs effectively, **standardize log sources first**, pick the right collector for ECS/ACK, verify the data path **source → heartbeat/rule → SLS ingest → index → query → alert**, and keep **permissions, secrets, retention, and costs** under control. A pretty dashboard does not prove good observability if collectors can drop logs or logs cannot be correlated to requests/traces.

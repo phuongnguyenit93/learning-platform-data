@@ -1,76 +1,76 @@
-# Tấn công gây va chạm và vai trò của ngẫu nhiên hóa hàm băm
+# Collision Attacks and the Role of Hash Randomization
 
-> **Chương:** Bảng băm  
-> **Học phần:** `COMPUTER_SCIENCE_DATA_STRUCTURES`
+> **Chapter:** Hash Tables  
+> **Course:** `COMPUTER_SCIENCE_DATA_STRUCTURES`
 
-Bảng băm (*hash table*) thường được chọn để cài tập hợp (*set*) và ánh xạ khóa–giá trị (*map*) vì tra cứu, thêm và xóa theo khóa có thể đạt **`O(1)` kỳ vọng**. Kết luận quen thuộc này dựa trên những điều kiện về chất lượng hàm băm, số bucket, hệ số tải và mô hình đầu vào. Khi một tác nhân có thể cố ý chọn nhiều khóa gây **va chạm**, thời gian xử lý có thể tăng mạnh, thậm chí tạo ra dạng từ chối dịch vụ gọi là **hash flooding**.
+A **hash table** is commonly chosen to implement sets and key–value maps because key-based lookup, insertion, and deletion can achieve **expected `O(1)`**. This familiar conclusion rests on conditions about hash quality, bucket count, load factor, and input model. When an actor can deliberately choose many keys causing **collisions**, processing time can spike sharply, even creating a denial-of-service condition called **hash flooding**.
 
-**Ngẫu nhiên hóa hàm băm** là một công cụ quan trọng để tránh cho đối tượng bên ngoài dễ dự đoán vị trí của khóa. Tuy nhiên, nó không làm va chạm biến mất, không tự đảm bảo chi phí xấu nhất `O(1)` và không thể thay thế giới hạn tài nguyên, cấu trúc xử lý va chạm hay thiết kế hệ thống an toàn.
+**Hash randomization** is an important tool for keeping external parties from easily predicting where keys land. However, it does not eliminate collisions, does not automatically guarantee `O(1)` worst-case cost, and cannot replace resource limits, collision-handling structures, or secure system design.
 
-Bài học xây dựng kiến thức từ cơ chế bucket, mô hình đối thủ, chứng minh chi phí đến các phương pháp phòng vệ. Ví dụ chỉ sử dụng **dữ liệu nhỏ, cục bộ, giả lập**, không thực hiện yêu cầu tới dịch vụ bên ngoài. Nội dung gắn với mục tiêu học phần `COMPUTER_SCIENCE_DATA_STRUCTURES`: hiểu **bất biến, thao tác, độ phức tạp thời gian và bộ nhớ** để chọn đúng giữa mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị.
+This lesson builds from bucket mechanics, adversary models, and cost proofs to multi-layered defenses. Examples use only **small, local, simulated data**, making no requests to external services. Content aligns with `COMPUTER_SCIENCE_DATA_STRUCTURES` objectives: understanding **invariants, operations, and time/memory complexity** to pick properly among arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs.
 
-## 1. Vì sao va chạm ảnh hưởng tới hiệu năng?
+## 1. Why do collisions affect performance?
 
-Giả sử một bảng băm có `m > 0` bucket và đang lưu `n` khóa khác nhau. Một hàm băm hoặc một bước ánh xạ mã băm đưa khóa `k` vào bucket:
+Suppose a hash table has `m > 0` buckets and stores `n` distinct keys. A hash function or mapping step sends key `k` to a bucket:
 
 \[
 h(k)\in\{0,1,\ldots,m-1\}.
 \]
 
-Ví dụ, với `m=8` và `h(k)=k\bmod8`:
+For example, with `m=8` and `h(k)=k\bmod8`:
 
-| Khóa | Bucket |
+| Key | Bucket |
 |---:|---:|
 | 2 | 2 |
 | 7 | 7 |
 | 10 | 2 |
 | 18 | 2 |
 
-Các khóa `2,10,18` khác nhau nhưng cùng rơi vào bucket 2. Đây là **va chạm bucket** (*bucket collision*), không có nghĩa ba khóa bằng nhau.
+Keys `2,10,18` are distinct yet all land in bucket 2. This is a **bucket collision**, not an indication that the three keys are equal.
 
-Một bảng băm chính xác phải xử lý va chạm. Hai họ cách cài đặt phổ biến:
+A correct hash table must resolve collisions. Two common implementation families:
 
-- **Separate chaining:** một bucket có thể chứa nhiều mục, chẳng hạn trong danh sách liên kết hoặc mảng nhỏ; phải so sánh khóa thật để tìm mục cần thao tác.
-- **Open addressing:** mỗi slot giữ tối đa một mục; khi vị trí đầu bị chiếm, thuật toán thăm dò những slot tiếp theo theo quy tắc.
+- **Separate chaining:** one bucket can hold multiple entries, e.g., in a linked list or small array; actual keys must be compared to locate the target entry.
+- **Open addressing:** each slot holds at most one entry; when the initial slot is taken, the algorithm probes subsequent slots by rule.
 
 ```text
 Chaining, bucket 2:
 bucket[2] → (2, A) → (10, B) → (18, C)
 
-Open addressing (minh họa):
-slot 2 chứa khóa 2
-khóa 10 thử slot 2, rồi slot khác theo chuỗi probe
-khóa 18 cũng thử theo quy tắc probe của nó
+Open addressing (illustrative):
+slot 2 holds key 2
+key 10 tries slot 2, then another slot along probe sequence
+key 18 also follows its probe rule
 ```
 
-**Một va chạm riêng lẻ là bình thường.** Nếu `n>m`, theo nguyên lý Dirichlet, chắc chắn có va chạm khi ánh xạ `n` khóa vào `m` bucket. Vấn đề hiệu năng phát sinh khi quá nhiều khóa **tập trung** vào cùng bucket hoặc cùng chuỗi thăm dò.
+**An isolated collision is normal.** If `n>m`, by the Dirichlet (pigeonhole) principle, collisions are guaranteed when mapping `n` keys into `m` buckets. Performance issues arise when too many keys **concentrate** into the same bucket or probe sequence.
 
-### 1.1. Những bất biến không được hy sinh
+### 1.1. Invariants that must not be sacrificed
 
-Cơ chế xử lý va chạm vẫn phải giữ:
+Any collision-handling mechanism must preserve:
 
-1. Mỗi khóa logic xuất hiện **một lần** trong map/set không hỗ trợ khóa trùng.
-2. Nếu hai khóa được xem là bằng nhau thì cách tính hash của chúng phải tương thích: `a=b ⇒ H(a)=H(b)`.
-3. Mã băm hoặc bucket giống nhau **không** cho phép kết luận hai khóa bằng nhau; phải kiểm tra equality.
-4. Tra cứu, cập nhật và xóa phải tìm đúng mục sau các lần chèn/xóa/rehash.
-5. Biến `size` phản ánh số mục thực, không phải số bucket hay số lần gọi thêm.
+1. Each logical key appears **once** in a map/set that disallows duplicate keys.
+2. If two keys are considered equal, their hash calculations must be compatible: `a=b ⇒ H(a)=H(b)`.
+3. Equal hash codes or buckets **never** permit concluding two keys are equal; equality must be checked.
+4. Lookup, update, and deletion must locate the right entry across inserts/deletes/rehashes.
+5. `size` reflects actual live entries, not bucket count or insertion call count.
 
-Một hàm băm được ngẫu nhiên hóa nhưng **vi phạm nhất quán với equality** vẫn khiến cấu trúc sai. Hiệu năng chỉ có ý nghĩa sau khi tính đúng đắn được bảo đảm.
+A randomized hash function that **violates consistency with equality** still renders the structure broken. Performance only matters after correctness is guaranteed.
 
-## 2. Va chạm tình cờ khác tấn công gây va chạm
+## 2. Accidental collisions vs. collision attacks
 
-**Va chạm tình cờ** xảy ra do nhiều khóa tự nhiên có cùng bucket. Một bảng băm được thiết kế tốt phải chấp nhận và xử lý được tình huống này.
+**Accidental collisions** occur when normal keys naturally share buckets. Any well-designed hash table must tolerate and handle them cleanly.
 
-**Tấn công gây va chạm** (*collision attack* hoặc *hash flooding* trong ngữ cảnh bảng băm) xảy ra khi một đối tượng có thể chọn dữ liệu đầu vào nhằm làm số thao tác tra cứu/so sánh trong bucket hoặc chuỗi probe tăng bất thường.
+A **collision attack** (or **hash flooding** in hash-table contexts) happens when an actor can choose input keys deliberately to make bucket scans or probe steps spike abnormally.
 
-Điểm khác biệt không nhất thiết nằm ở **nội dung một khóa cụ thể** mà ở khả năng **chủ động điều khiển một tập khóa** để tạo ra phân bố bất lợi cho cấu trúc.
+The difference does not necessarily lie in **any single key's content**, but in the ability to **actively steer a batch of keys** into an unfavorable layout for the data structure.
 
-### 2.1. Ví dụ giáo dục: công thức hash quá dễ dự đoán
+### 2.1. Educational example: an overly predictable hash formula
 
-Với `h(k)=k\bmod8`, các khóa `8,16,24,32` đều vào bucket 0:
+With `h(k)=k\bmod8`, keys `8,16,24,32` all go to bucket 0:
 
 ```text
-Khóa:       8     16     24     32
+Keys:       8     16     24     32
 h(k):       0      0      0      0
 
 bucket 0 → [8, 16, 24, 32]
@@ -80,37 +80,37 @@ bucket 2 → []
 bucket 7 → []
 ```
 
-Đây là ví dụ số học nhỏ để **quan sát sự phân bố**, không phải phương pháp tổng quát tạo va chạm cho mọi thư viện hash. Một hàm băm thực tế có thể trộn bit, dùng hạt giống ngẫu nhiên, thay đổi kích thước bảng hoặc xử lý collision bằng cách khác.
+This is a small arithmetic example to **observe distribution**, not a general recipe to collide real hash libraries. A production hash function may mix bits, use random seeds, resize tables, or handle collisions differently.
 
-Nếu tập dữ liệu tự nhiên chủ yếu chứa bội số của 8, hiện tượng trên cũng có thể xảy ra **không có kẻ tấn công**. Vì vậy cần phân biệt *nguyên nhân* (dữ liệu ngẫu nhiên, có cấu trúc hay bị chọn đối kháng) với *kết quả* (cụm va chạm).
+If a natural dataset consists mainly of multiples of 8, the exact same effect occurs **without any attacker**. Hence distinguish *cause* (random data, structured data, or adversarial choice) from *effect* (collision pile-up).
 
-### 2.2. Tại sao băm tất định có thể là điểm yếu?
+### 2.2. Why can deterministic hashing be a vulnerability?
 
-Giả sử một dịch vụ dùng hàm `h` đã biết, không thay đổi giữa những lần tạo bảng. Nếu một bên có khả năng chọn nhiều khóa và biết được chúng được ánh xạ thế nào, người ấy có thể ưu tiên những khóa rơi vào một nhóm bucket nhỏ, làm hiệu năng tệ hơn trường hợp đầu vào phân tán đều.
+Suppose a service uses a known fixed function `h` that never changes across table creations. If an external party can choose many keys and knows how they map, they can preferentially submit keys falling into a tiny set of buckets, degrading performance below uniform-input expectations.
 
-Điều này không có nghĩa **mọi hàm băm tất định đều yếu như nhau**, hoặc dữ liệu do người dùng nhập luôn gây rủi ro. Mức độ rủi ro phụ thuộc:
+That does not mean **every deterministic hash is equally weak**, nor that user-supplied data always poses a risk. Risk depends on:
 
-- Bên ngoài có kiểm soát được **khóa** hay chỉ kiểm soát giá trị không dùng để hash?
-- Hàm băm và cách chọn bucket có dễ dự đoán không?
-- Bảng có nhận **khối lượng lớn** khóa trong cùng một yêu cầu/khoảng thời gian không?
-- Chiến lược collision là chain tuyến tính, probing, hay có cơ chế chặn độ dài?
-- Hệ thống có giới hạn số mục, kích thước đầu vào và thời gian xử lý không?
+- Does the external party control **keys**, or only unhashed values?
+- How predictable are the hash function and bucket selection?
+- Does the table ingest **large volumes** of keys within a single request/window?
+- Is collision handling linear chaining, probing, or chain-length-bounded?
+- Does the system enforce limits on entry count, input size, and processing time?
 
-## 3. Phân tích chi phí khi nhiều khóa cùng bucket
+## 3. Cost analysis when many keys share a bucket
 
-Xét riêng một bảng **chaining với bucket lưu danh sách tuyến tính**, mỗi thao tác insert-if-absent phải xác minh khóa chưa có trước khi chèn. Giả sử `n` khóa khác nhau đều rơi vào cùng một bucket và thứ tự chèn không cho phép bỏ qua việc so sánh equality.
+Consider specifically a **chained table whose buckets are linear lists**, where each insert-if-absent must confirm the key is not already present before inserting. Suppose `n` distinct keys all land in the same bucket and insertion order offers no shortcut around equality checks.
 
-Khi chèn lần lượt:
+Inserting sequentially:
 
 ```text
-Khóa 1: so sánh với 0 mục có sẵn
-Khóa 2: so sánh với 1 mục
-Khóa 3: so sánh với 2 mục
+Key 1: compare with 0 existing entries
+Key 2: compare with 1 entry
+Key 3: compare with 2 entries
 ...
-Khóa n: so sánh với n-1 mục
+Key n: compare with n-1 entries
 ```
 
-Tổng số so sánh là:
+Total comparisons are:
 
 \[
 0+1+\cdots+(n-1)
@@ -118,125 +118,125 @@ Tổng số so sánh là:
 =\Theta(n^2).
 \]
 
-Nếu giữ cùng bộ khóa trong bảng rồi thực hiện tra cứu một **khóa không có mặt** nhưng rơi vào bucket ấy, có thể phải xét `n` mục, tức `\Theta(n)` cho một lần tra cứu.
+With that same key set stored, looking up an **absent key** that also lands in that bucket inspects `n` entries, costing `\Theta(n)` for a single lookup.
 
-### 3.1. Giới hạn của lập luận trên
+### 3.1. Limits of the argument above
 
-Kết luận `\Theta(n^2)` dùng **các giả định cụ thể**:
+The `\Theta(n^2)` conclusion rests on **specific assumptions**:
 
-- Chaining có bucket là **cấu trúc tìm tuyến tính**.
-- Mỗi lần insert kiểm tra trùng khóa bằng cách duyệt bucket.
-- Các khóa được chọn sao cho vẫn rơi vào cùng bucket trong quá trình xét.
-- Mỗi lần so sánh khóa có chi phí được coi là hằng số.
-- Không có cơ chế thay bucket tuyến tính bằng cấu trúc hiệu quả hơn hoặc giới hạn số khóa.
+- Chaining uses a **linear-search** bucket structure.
+- Every insertion checks duplicate keys by scanning the bucket.
+- Keys are chosen so they keep hitting the same bucket throughout.
+- Each key comparison is treated as constant cost.
+- There is no mechanism converting linear buckets to faster structures or capping key count.
 
-Nếu bucket được chuyển thành một cây tìm kiếm cân bằng, hoặc có một chính sách xử lý va chạm khác, cận thời gian có thể thay đổi. Nếu bảng tăng kích thước và **rehash**, các khóa có thể được phân tán lại dưới quy tắc bucket mới.
+If buckets convert to balanced search trees, or another collision strategy is used, time bounds can change. If the table expands and **rehashes**, keys may disperse under the new bucket rule.
 
-Với **open addressing**, đầu vào gây nhiều collision có thể tạo chuỗi probe dài. Tuy nhiên không được bê nguyên công thức “một chain dài `n`” sang mọi loại probing; cần phân tích theo chuỗi thăm dò và hệ số tải của cách cài đặt cụ thể.
+With **open addressing**, collision-heavy inputs can produce long probe chains. Still, do not copy "one chain of length `n`" verbatim onto every probing variant; analyze each implementation's probe sequence and load factor.
 
-### 3.2. Chi phí thực tế có thể lớn hơn phép đếm bước
+### 3.2. Real cost can exceed step counts
 
-Nếu khóa là chuỗi rất dài, phép tính hash hoặc so sánh equality có thể tốn thời gian theo độ dài chuỗi. Nếu liên tục phân bổ nút, cấp lại bảng, hoặc có cache miss do các nút phân tán, độ trễ thực tế còn phụ thuộc bộ nhớ và phần cứng.
+If keys are very long strings, hashing or equality comparisons can take time proportional to string length. Repeatedly allocating nodes, reallocating tables, or suffering cache misses from scattered nodes also adds real hardware and memory latency.
 
-Bởi vậy, khi phân tích rủi ro, cần xét cả **số khóa `n`**, **độ dài khóa `L`**, **cách collision được xử lý**, và **độ trễ các bước cập nhật/rehash**, chứ không chỉ một công thức Big-O.
+When assessing risk, account for **key count `n`**, **key length `L`**, **collision handling**, and **update/rehash latency**, not just one Big-O expression.
 
-## 4. Mô hình đối thủ: kẻ tấn công biết và kiểm soát điều gì?
+## 4. Adversary model: what does an attacker know and control?
 
-Muốn đánh giá ngẫu nhiên hóa, phải làm rõ nguồn ngẫu nhiên và những gì bên nhập dữ liệu có thể quan sát.
+To evaluate randomization, clarify the randomness source and what the input submitter can observe.
 
-| Mô hình đầu vào | Đặc điểm | Ý nghĩa với phân tích |
+| Input model | Characteristics | Implication for analysis |
 |---|---|---|
-| Dữ liệu tin cậy hoặc định sẵn | Khóa được tạo từ logic hệ thống, không có chủ đích làm hỏng hash | Đo phân bố thực tế và hiệu năng thông thường |
-| Tập khóa cố định **trước khi chọn hash ngẫu nhiên** | Người chọn khóa không biết hàm cụ thể sẽ được chọn | Có thể áp dụng cận kỳ vọng trên phép chọn hàm từ họ phù hợp |
-| Đối tượng biết một hàm băm tất định cố định | Có thể lựa chọn khóa dựa trên quy tắc hash đã biết | Một phân bố bình thường không chứng minh chống va chạm có chủ đích |
-| Đối tượng **thích nghi** | Chọn khóa tiếp theo dựa trên phản hồi, thời gian hoặc dữ liệu đã quan sát | Một cận kỳ vọng chỉ đúng cho tập khóa cố định có thể không còn áp dụng |
-| Đối tượng có thể suy ra/lấy được hạt giống | Ngẫu nhiên hóa trở nên dễ dự đoán | Cần đánh giá tính bí mật của seed và cơ chế quản lý khóa |
+| Trusted or fixed internal data | Keys come from system logic, no intent to break hash | Measure real distribution and typical performance |
+| Key set fixed **before picking random hash** | Key chooser does not know which concrete function gets picked | Expected bounds over choosing from a suitable family apply |
+| Actor knowing a fixed deterministic hash | Can pick keys leveraging known hash behavior | Normal-case distribution does not prove collision resistance |
+| **Adaptive** actor | Picks subsequent keys based on responses, timing, or observed data | Expected bounds valid only for fixed key sets may no longer hold |
+| Actor able to deduce/leak seed | Randomization becomes predictable | Must evaluate seed secrecy and key management |
 
-**Điểm khó:** một chứng minh xác suất có dạng “với mỗi **tập khóa cố định** `S`, kỳ vọng trên hàm băm được chọn ngẫu nhiên là tốt” không tự suy ra phát biểu “với một đối tượng được quan sát hash và **thích nghi chọn `S`**, kỳ vọng cũng tốt”.
+**Subtle point:** a probabilistic proof of the form "for every **fixed key set** `S`, the expectation over a randomly chosen hash function is good" does not imply "for an actor observing hash behavior and **adaptively choosing `S`**, the expectation stays good".
 
-Đó là hai mô hình xác suất khác nhau. Bất kỳ lời bảo đảm an toàn nào cũng cần nêu rõ giả định nào đang được dùng.
+Those are two different probability models. Any security or performance guarantee must state which assumptions apply.
 
-### 4.1. Độ trễ có thể làm lộ thông tin gián tiếp
+### 4.1. Timing can leak information indirectly
 
-Ngay cả khi chương trình không trả ra bucket index, sự khác nhau về thời gian xử lý có thể tiết lộ thông tin thống kê về tình trạng bảng hoặc số lần dò, tùy môi trường. Điều này **không có nghĩa** mọi API đều có lỗ hổng thực tế; mạng, bộ nhớ đệm và các công đoạn khác có thể gây nhiễu mạnh.
+Even if a program never exposes bucket indices, differences in processing latency can leak statistical clues about table state or probe counts, depending on the environment. This **does not mean** every API has a practical vulnerability; networks, caches, and surrounding stages introduce heavy noise.
 
-Vì vậy không nên lập luận rằng “không hiển thị hàm hash” là đủ để chống mọi đối tượng thích nghi. Nếu mức độ tin cậy cao được yêu cầu, cần các cơ chế phòng vệ và đánh giá phù hợp với mô hình đe dọa.
+Still, do not argue "not exposing the hash function" suffices against all adaptive actors. Where high assurance is needed, apply defenses and evaluations suited to the threat model.
 
-## 5. Ngẫu nhiên hóa hàm băm hoạt động theo ý tưởng nào?
+## 5. How does hash randomization work?
 
-Thay vì dùng mãi một hàm băm công khai cố định, chương trình có thể **chọn ngẫu nhiên một hàm** trong một họ hàm, thường tại lúc khởi tạo bảng hoặc tiến trình:
+Instead of relying forever on one fixed public hash function, a program can **pick a function at random** from a family, usually when initializing a table or process:
 
 ```text
-Khởi tạo:
-    chọn seed / tham số ngẫu nhiên r
-    h_r(key) = hàm băm theo r
+Initialization:
+    choose random seed / parameters r
+    h_r(key) = hash function parameterized by r
 
-Khi thao tác:
-    dùng cùng h_r cho insert, lookup, update, delete
-    cho tới khi có quy trình rehash/đổi seed đúng
+During operations:
+    use the same h_r for insert, lookup, update, delete
+    until a proper rehash / re-seeding procedure runs
 ```
 
-Điểm bảo vệ là bên chọn khóa khó **dự đoán trước** cách khóa sẽ rơi vào các bucket, nếu tham số có độ ngẫu nhiên và mức bảo vệ phù hợp.
+Protection comes from making it hard for an external submitter to **predict beforehand** how keys fall into buckets, assuming sufficient seed entropy and secrecy.
 
-### 5.1. Vì sao seed phải ổn định trong vòng đời bảng?
+### 5.1. Why must the seed stay stable over the table's lifetime?
 
-Nếu chèn một khóa theo `h_{r_1}` rồi tra cứu bằng `h_{r_2}` mà **không di chuyển lại các mục**, kết quả tra cứu có thể đi tới bucket khác và báo sai “không tồn tại”.
+If a key is inserted using `h_{r_1}` and later looked up with `h_{r_2}` without **relocating entries**, lookup can go to a different bucket and wrongly report "absent".
 
-Vì vậy một bất biến cần có:
+Thus a required invariant is:
 
-> Mọi khóa hiện đang lưu phải nằm tại vị trí hợp lệ theo **cùng quy tắc hash/probe hiện hành** của bảng.
+> Every currently stored key must reside at a valid location under the table's **current hash/probe rule**.
 
-Thay hạt giống hoặc thay số bucket phải đi kèm **rehash** những mục cần thiết, hoặc một cơ chế chuyển đổi trạng thái đảm bảo mọi mục vẫn tìm được.
+Changing seeds or changing bucket counts must be accompanied by **rehashing** affected entries, or a state-transition mechanism keeping all entries reachable.
 
-### 5.2. Ngẫu nhiên hóa không xóa xác suất va chạm
+### 5.2. Randomization does not eliminate collision probability
 
-Nếu có `m` bucket và `n>m` khóa khác nhau, va chạm **bắt buộc xảy ra**. Ngay khi `n≤m`, các vị trí ngẫu nhiên cũng có thể trùng nhau.
+With `m` buckets and `n>m` distinct keys, collisions are **guaranteed**. Even when `n≤m`, random locations can still overlap.
 
-Ngẫu nhiên hóa không tạo ánh xạ một-một cho mọi tập khóa lớn. Vai trò của nó là **giảm khả năng một tập khóa đã được chọn trước có thể ép bảng vào phân bố xấu**, và cho phép phân tích kỳ vọng trong mô hình phù hợp.
+Randomization does not create a one-to-one mapping for large key spaces. Its role is **preventing pre-chosen key sets from forcing bad layouts**, and enabling expected-cost analysis in the right model.
 
-### 5.3. Từ “random seed” đến “keyed hash”
+### 5.3. From "random seed" to "keyed hash"
 
-Có hai ý tưởng cần tách biệt:
+Two distinct concepts must be separated:
 
-1. **Họ hash chọn ngẫu nhiên trong phân tích xác suất:** chứng minh một cận xác suất va chạm khi hàm được lấy ngẫu nhiên từ họ; mục tiêu chủ yếu là phân tích hiệu năng kỳ vọng.
-2. **Hàm băm có khóa bí mật được thiết kế để chịu đầu vào đối kháng:** mục tiêu là khiến việc dự đoán/xây dựng va chạm hữu dụng trở nên khó dưới mô hình bảo mật, kể cả khi thuật toán công khai.
+1. **Randomly chosen hash families in probability analysis:** prove pairwise collision probability bounds when drawing from a family; primary goal is expected performance analysis.
+2. **Secret-keyed hashes designed for adversarial inputs:** goal is making it hard under a security model to predict or construct useful collisions even when the algorithm is public.
 
-Một họ hàm *universal* đơn giản **không mặc nhiên là hàm băm mật mã an toàn**. Ngược lại, chỉ gắn một số seed vào một hàm có phân bố kém cũng không đủ chứng minh cận kỳ vọng mong muốn.
+A simple *universal* hash family **is not automatically a secure cryptographic/keyed hash**. Conversely, slapping a seed onto a poorly distributing function does not prove desired expected bounds.
 
-Trong thực tế, các cơ chế hash có khóa phù hợp cho khóa chuỗi từ bên ngoài (một họ ví dụ là **SipHash**) được dùng trong một số hệ sinh thái để giảm rủi ro hash flooding. Việc một runtime cụ thể có dùng nó hay không là chi tiết phiên bản/nền tảng; không nên tự giả định mọi `dict` hoặc `unordered_map` đều có bảo vệ giống nhau.
+In practice, suitable keyed hashes for external string keys (one example family is **SipHash**) are used in some ecosystems to mitigate hash flooding. Whether a given runtime uses it is a version/platform detail; do not assume every `dict` or `unordered_map` shares the exact same protection.
 
-## 6. Universal hashing: từ một họ hàm tới cận va chạm
+## 6. Universal hashing: from a function family to a collision bound
 
-Gọi `\mathcal H` là họ các hàm ánh xạ khóa vào `m` bucket. Một định nghĩa **universal** thường dùng là:
+Let `\mathcal H` be a family of functions mapping keys into `m` buckets. A common definition of **universal** is:
 
 \[
 \forall x\ne y,\qquad
 \Pr_{h\leftarrow\mathcal H}[h(x)=h(y)]\le\frac1m.
 \]
 
-Xác suất này lấy trên việc **chọn ngẫu nhiên `h`** từ họ hàm. Nó không nói mỗi tập khóa đã biết sẽ không va chạm, cũng không nói mọi hàm đơn lẻ trong họ đều phân bố đều.
+Probability is over **drawing `h` randomly** from the family. It neither claims a given key set will have zero collisions, nor that every individual function in the family distributes uniformly.
 
-### 6.1. Chứng minh cận kỳ vọng với một truy vấn không tồn tại
+### 6.1. Proving the expected bound for an absent query
 
-Giả sử tập khóa `S` chứa `n` khóa khác nhau và khóa truy vấn `q\notin S` **được cố định độc lập với phép chọn hàm băm**.
+Suppose key set `S` holds `n` distinct keys and query key `q\notin S` **is fixed independently of choosing the hash function**.
 
-Đặt biến chỉ báo:
+Define indicator variables:
 
 \[
 X_k=
 \begin{cases}
 1,& h(k)=h(q),\\
-0,&\text{ngược lại}.
+0,&\text{otherwise}.
 \end{cases}
 \]
 
-Số khóa trong bảng va chạm với bucket truy vấn:
+Number of stored keys colliding in the query's bucket:
 
 \[
 C_q=\sum_{k\in S}X_k.
 \]
 
-Theo tính tuyến tính của kỳ vọng và tính universal:
+By linearity of expectation and universality:
 
 \[
 \mathbb E[C_q]
@@ -245,55 +245,55 @@ Theo tính tuyến tính của kỳ vọng và tính universal:
 =\alpha.
 \]
 
-Ở đây `\alpha=n/m` là hệ số tải.
+Here `\alpha=n/m` is the load factor.
 
-Với **chaining tuyến tính** và chi phí tính hash/so sánh khóa được xem hằng số, tra cứu thất bại cần tìm bucket và so sánh các mục trong bucket ấy:
+With **linear chaining** and constant-cost hashing/key comparison, an unsuccessful lookup finds the bucket and compares entries inside it:
 
 \[
 \mathbb E[T_{\mathrm{miss}}]=O(1+\alpha).
 \]
 
-Nếu chính sách resize giữ `\alpha=O(1)`, ta có chi phí tra cứu thất bại **`O(1)` kỳ vọng** trong mô hình đã nêu.
+If resizing keeps `\alpha=O(1)`, unsuccessful lookup costs **`O(1)` expected** in this model.
 
-### 6.2. Điều gì không nằm trong chứng minh?
+### 6.2. What is not covered by the proof?
 
-Chứng minh trên **không** khẳng định:
+The proof above **does not** assert:
 
-- Mọi lần tra cứu riêng lẻ đều chạy `O(1)`.
-- Một hàm `h` đã chọn có chất lượng tốt trên mọi tập khóa có thể tưởng tượng.
-- Bảng chống được đối tượng **quan sát `h` rồi mới chọn khóa**.
-- Mọi cách probing đều có cận trên tương tự chaining.
-- Chi phí hash một khóa dài là hằng số.
-- Rehash hoàn toàn miễn phí.
+- Every single lookup runs in `O(1)`.
+- A single drawn `h` is good on every imaginable key set.
+- The table resists an actor who **observes `h` before choosing keys**.
+- Every probing method has the same bound as chaining.
+- Hashing a long key takes constant time.
+- Rehashing is free.
 
-Muốn phân tích tra cứu **thành công** hoặc thời gian chèn của một bảng cụ thể, cần xem thêm cách tổ chức bucket, chính sách chèn, thứ tự khóa, resizing và mô hình chọn khóa. Tuy nhiên, cận số va chạm theo cặp là công cụ quan trọng cho các lập luận chi phí kỳ vọng.
+Analyzing **successful** lookups or insertion time in a concrete table also requires examining bucket layout, insertion policy, key order, resizing, and query selection. Still, pairwise collision bounds remain a core tool for expected-cost arguments.
 
-### 6.3. Universal không đồng nghĩa độc lập hoàn toàn
+### 6.3. Universal does not mean full mutual independence
 
-Một họ universal chỉ đảm bảo cận xác suất **va chạm cặp khóa**. Mô hình *simple uniform hashing* lý tưởng thường giả định vị trí của các khóa được chọn **đều và độc lập**; mô hình ấy mạnh hơn yêu cầu universal.
+A universal family bounds only **pairwise collision** probabilities. Idealized *simple uniform hashing* typically assumes key locations are **uniform and mutually independent**; that assumption is much stronger than universality.
 
-Đặc biệt, một họ universal có thể chứa những hàm đơn lẻ gây nhiều va chạm trên một tập khóa nào đó. Mệnh đề bảo đảm là **kỳ vọng trên phép chọn hàm**. Đây là một lý do phải chỉ rõ xác suất đang tính trên thứ gì.
+In particular, a universal family can contain individual functions causing many collisions on a specific key set. The guarantee holds **in expectation over drawing the function**. That is one reason to state explicitly what the probability is taken over.
 
-## 7. Ví dụ họ hàm hash được lấy ngẫu nhiên
+## 7. Example of a randomly chosen hash family
 
-Đối với khóa nguyên trong `\{0,1,\ldots,p-1\}`, lấy `p` là một số nguyên tố, `1≤m≤p`. Chọn:
+For integer keys in `\{0,1,\ldots,p-1\}`, pick prime `p` and `1≤m≤p`. Choose:
 
 \[
 a\in\{1,\ldots,p-1\},\qquad
 b\in\{0,\ldots,p-1\}
 \]
 
-một cách ngẫu nhiên đều, rồi dùng:
+uniformly at random, and use:
 
 \[
 h_{a,b}(x)=\big((ax+b)\bmod p\big)\bmod m.
 \]
 
-Họ hàm này có tính chất universal trong bối cảnh khóa phân biệt thuộc miền trên. Với một cặp khóa cố định, xác suất chúng va chạm qua phép chọn tham số được chặn; tuy nhiên **một lần chọn** vẫn có thể dẫn đến va chạm.
+This family is universal for distinct keys in the domain above. For any fixed pair of keys, their collision probability over parameter choice is bounded; yet **a single random draw** can still produce collisions.
 
-### 7.1. Thử nghiệm offline với miền nhỏ
+### 7.1. Offline experiment on a small domain
 
-Ví dụ Python sau chỉ quan sát các **bucket số học của một tập ID nhỏ**. Nó không nhận đầu vào mạng, không gọi dịch vụ và không tìm cách khai thác một hash table thực.
+The Python snippet below merely observes **arithmetic buckets of a small ID set**. It takes no network input, calls no services, and attempts no attack on any real hash table.
 
 ```python
 from collections import Counter
@@ -328,7 +328,7 @@ def collision_pairs(lengths: list[int]) -> int:
     return sum(n * (n - 1) // 2 for n in lengths)
 
 
-# Dữ liệu đồ chơi có cấu trúc, chỉ 6 khóa.
+# Structured toy data, only 6 keys.
 keys = [8, 16, 24, 32, 40, 48]
 m = 8
 
@@ -338,7 +338,7 @@ fixed = bucket_histogram(
 assert fixed == [6, 0, 0, 0, 0, 0, 0, 0]
 assert collision_pairs(fixed) == 15
 
-# Chọn một hàm ngẫu nhiên từ họ trên miền [0, 100].
+# Draw one random function from the family on [0, 100].
 rng = SystemRandom()
 prime = 101
 a = rng.randrange(1, prime)
@@ -359,277 +359,277 @@ print("Bucket lengths, deterministic:", fixed)
 print("Bucket lengths, one random choice:", randomized)
 ```
 
-Kết quả của nhánh ngẫu nhiên **có thể khác giữa các lần chạy**. Không viết kiểm thử `assert collision_pairs(randomized) < collision_pairs(fixed)`: một hàm được chọn ngẫu nhiên vẫn có thể gây nhiều va chạm trên tập khóa cụ thể; bảo đảm universal là về **xác suất của từng cặp**, không phải “mọi lần thử đều tốt”.
+Outputs from the randomized branch **can differ across runs**. Do not write an assertion `assert collision_pairs(randomized) < collision_pairs(fixed)`: a single randomly drawn function can still produce many collisions on a specific key set; the universal guarantee concerns **pairwise probability**, not "every trial beats fixed".
 
-**Giới hạn minh họa:**
+**Illustration limits:**
 
-- `prime=101` và `m=8` chỉ phục vụ bộ ví dụ nhỏ, không phải cấu hình bảo mật thực tế.
-- `a,b` là các tham số nội bộ. Công thức tuyến tính trên trường hữu hạn **không được dùng làm cơ chế bí mật mật mã** chỉ vì chọn bằng `SystemRandom`.
-- Hàm `bucket_histogram` đếm phân bố, không tự cài map/set hay chứng minh khả năng chống đầu vào thích nghi.
-- Một đồ thị histogram có thể hữu ích để chẩn đoán, nhưng không chứng minh một hàm băm có chống được tấn công thực tế hay không.
+- `prime=101` and `m=8` are only for a tiny example, not a real security config.
+- `a,b` are internal parameters. Linear arithmetic over a finite field **must not serve as a cryptographic secret** against strong adversaries just because `SystemRandom` picked them.
+- `bucket_histogram` counts distribution only; it does not implement a map/set or prove resistance to adaptive inputs.
+- A histogram helps diagnostics, yet cannot prove a hash function withstands real-world attacks.
 
-### 7.2. Một phép đo va chạm không đủ
+### 7.2. One collision metric is not enough
 
-Với các bucket có độ dài `c_0,c_1,\ldots,c_{m-1}`, tổng số **cặp khóa** cùng bucket là:
+Given bucket lengths `c_0,c_1,\ldots,c_{m-1}`, total **key pairs** sharing a bucket is:
 
 \[
 P_{\mathrm{pairs}}=\sum_{j=0}^{m-1}\binom{c_j}{2}
 =\sum_{j=0}^{m-1}\frac{c_j(c_j-1)}2.
 \]
 
-Nếu một bucket có sáu khóa thì riêng bucket đó đã tạo `6\cdot5/2=15` cặp va chạm. Nhưng tổng số cặp **không** nói trực tiếp số thao tác CPU của một bảng dùng probing, không nói thời gian so sánh khóa và không nói rủi ro tràn tài nguyên. Đây chỉ là một **thước đo phân bố**.
+If one bucket holds six keys, that bucket alone yields `6\cdot5/2=15` colliding pairs. Yet pair counts **do not** directly tell CPU steps in a probing table, key comparison times, or resource exhaustion risk. It is just one **distribution metric**.
 
-## 8. Kỳ vọng, khấu hao và xấu nhất không phải cùng một kết luận
+## 8. Expected, amortized, and worst-case are not the same conclusion
 
-Ba khái niệm hay bị trộn lẫn:
+Three commonly conflated concepts:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **Kỳ vọng** (*expected*) | Trung bình trên một nguồn ngẫu nhiên được xác định rõ | Chọn hash từ họ universal, tập khóa cố định, tra cứu miss có kỳ vọng `O(1+\alpha)` |
-| **Khấu hao** (*amortized*) | Phân bổ chi phí của thao tác đắt qua **một chuỗi** thao tác | Rehash đôi lúc `O(n)`, nhưng mở rộng theo cấp số nhân có thể làm chi phí resize khấu hao hằng số trên mỗi lần chèn |
-| **Xấu nhất** (*worst-case*) | Cận trên cho mọi đầu vào/trạng thái thuộc mô hình, không lấy trung bình | Bucket chaining chứa `n` khóa có thể khiến một lần tra cứu tốn `O(n)` |
+| **Expected** | Average over a clearly defined random source | Draw hash from universal family, fixed key set, miss lookup takes `O(1+\alpha)` expected |
+| **Amortized** | Spreading expensive operation costs over **a sequence** of operations | Rehash occasionally takes `O(n)`, yet exponential growth can make resize cost amortized constant per insert |
+| **Worst-case** | Upper bound over all inputs/states in the model, without averaging | A chained bucket holding `n` keys can make one lookup cost `O(n)` |
 
-Một bảng băm thường có hai nguồn chi phí tách biệt:
+A hash table usually has two separate cost sources:
 
-1. **Va chạm:** chi phí tìm đúng khóa trong bucket hoặc chuỗi thăm dò.
-2. **Thay đổi dung lượng:** chi phí cấp thêm bảng và phân phối lại các mục (*rehash*).
+1. **Collisions:** cost of finding the right key in a bucket or probe chain.
+2. **Capacity changes:** cost of allocating a larger table and redistributing entries (*rehash*).
 
-Ngay cả khi ngẫu nhiên hóa làm số va chạm kỳ vọng nhỏ, một lần chèn gây rehash vẫn có thể tốn `\Theta(n)`. Ngược lại, một chính sách resize tốt không cứu được mọi truy vấn nếu hàm băm cố định đưa dữ liệu vào một bucket.
+Even when randomization keeps expected collisions small, an insert triggering rehash can still take `\Theta(n)`. Conversely, a good resize policy cannot rescue queries if a fixed hash dumps data into one bucket.
 
-### 8.1. Bảng so sánh theo mô hình
+### 8.1. Model comparison table
 
-Đặt `n` là số khóa và `\alpha=n/m`. Giả định hash và equality có chi phí hằng số.
+Let `n` be key count and `\alpha=n/m`. Assume constant-cost hash and equality.
 
-| Biểu diễn / tình huống | Tra cứu theo khóa | Nhận xét |
+| Representation / scenario | Key lookup | Notes |
 |---|---|---|
-| Chaining với phân bố hash phù hợp, tải `\alpha=O(1)` | `O(1)` kỳ vọng | Theo giả định xác suất đã nêu |
-| Chaining tuyến tính, mọi khóa cùng bucket | `\Theta(n)` xấu nhất cho miss tại bucket đó | Chất lượng phân bố bị phá hoặc đầu vào bất lợi |
-| Chaining với bucket là cây cân bằng thích hợp | Có thể `O(log n)` theo số khóa trong bucket | Cần điều kiện về thứ tự khóa và cơ chế cây |
-| Open addressing, tải thấp, probing phù hợp | Thường nhanh trong mô hình xác suất thích hợp | Khi gần đầy hoặc clustering nặng, số lần dò tăng |
-| Cây tìm kiếm cân bằng cho toàn bộ map | `O(log n)` xấu nhất | Có thứ tự khóa, bộ nhớ nút/link khác bảng băm |
-| Mảng đánh địa chỉ trực tiếp trên ID miền nhỏ | `O(1)` | Bộ nhớ thường theo kích thước miền ID |
+| Chaining with good hash distribution, load `\alpha=O(1)` | `O(1)` expected | Under stated probability assumptions |
+| Linear chaining, all keys in one bucket | `\Theta(n)` worst-case for miss in that bucket | Poor distribution or adverse input |
+| Chaining with suitable balanced-tree buckets | Potentially `O(log n)` in bucket size | Requires key-ordering condition and tree mechanics |
+| Open addressing, low load, suitable probing | Typically fast under fitting probability models | Near full or heavy clustering raises probe steps |
+| Balanced search tree for whole map | `O(log n)` worst case | Ordered keys, different node/link memory than hash tables |
+| Direct-address array on small ID domain | `O(1)` | Memory usually scales with ID-domain size |
 
-Vì vậy phát biểu “hash table tra cứu `O(1)`” phải được hiểu là **một kết luận có giả định**, không phải định lý xấu nhất áp dụng cho mọi bảng băm.
+Hence "hash table lookup is `O(1)`" must be understood as **a qualified conclusion**, not a universal worst-case theorem for every hash table.
 
-## 9. Phòng vệ nhiều lớp: không dựa vào một seed
+## 9. Defense in depth: do not rely on a single seed
 
-Trong một hệ thống thực, rủi ro không chỉ là “hash nào bị va chạm” mà còn là **có thể tiêu tốn bao nhiêu CPU/bộ nhớ trước khi hệ thống phản hồi hoặc từ chối yêu cầu**. Một thiết kế có thể phối hợp:
+In real systems, risk is not just "which hash collides", but **how much CPU/memory can be burned before the system responds or rejects a request**. A design can combine:
 
-### 9.1. Chọn cơ chế hash phù hợp nguồn dữ liệu
+### 9.1. Pick hashing mechanics suited to data origin
 
-- Với khóa nội bộ **đáng tin**, hàm băm nhanh và có phân bố tốt trên dữ liệu thực tế có thể đủ.
-- Với khóa có nguồn **không tin cậy**, cân nhắc cơ chế hash có khóa bí mật được thiết kế cho mục tiêu chống thao túng bucket.
-- Quản lý seed/secret đúng vòng đời, tránh ghi công khai hoặc tái sử dụng một cách khiến mục tiêu chống dự đoán bị mất.
-- Kiểm tra tính nhất quán hash/equality và chính sách thay đổi seed khi rehash.
+- For **trusted** internal keys, a fast hash distributing well on real data may suffice.
+- For keys from **untrusted** sources, consider secret-keyed hashing designed to resist bucket manipulation.
+- Manage seed/secret lifecycles carefully; avoid leaking them or reusing them in ways that defeat unpredictability.
+- Verify hash/equality consistency and seed-rotation policies during rehashes.
 
-Một cơ chế ngẫu nhiên hóa có thể giảm rủi ro, nhưng **không được tuyên bố chống mọi đối tượng thích nghi** nếu chưa có lập luận phù hợp.
+Randomization reduces risk, yet **must not be claimed immune to all adaptive adversaries** without solid justification.
 
-### 9.2. Giới hạn tài nguyên đầu vào
+### 9.2. Resource bounds on inputs
 
-Có thể áp dụng các giới hạn gắn với yêu cầu nghiệp vụ:
+Enforce limits tied to business requirements:
 
-- Số khóa có thể đưa vào một yêu cầu hoặc một phiên.
-- Độ dài tối đa của một khóa hoặc kích thước dữ liệu sẽ hash.
-- Dung lượng bộ nhớ, thời gian và lượng CPU cấp cho việc phân tích một lô dữ liệu.
-- Tốc độ nhận yêu cầu, số yêu cầu đồng thời và cơ chế từ chối/điều tiết quá tải.
+- Number of keys permitted per request or session.
+- Maximum length of a key or total bytes to hash.
+- Memory, time, and CPU budgets for parsing a batch.
+- Request rate limits, concurrency caps, and overload rejection/throttling.
 
-Các giới hạn này giúp hạn chế tác động ngay cả khi xảy ra nhiều va chạm, đồng thời cũng giảm rủi ro từ **các thuật toán đắt khác** ngoài bảng băm.
+These bounds contain blast radius even when heavy collisions happen, while also mitigating risks from **other costly algorithms** outside the hash table.
 
-### 9.3. Cơ chế xử lý bucket trường hợp xấu
+### 9.3. Worst-case bucket handling mechanisms
 
-Một hệ thống có thể theo dõi độ dài bucket hoặc chi phí probe. Khi một bucket quá đông, tùy thiết kế, có thể chuyển sang biểu diễn có cận tốt hơn, chẳng hạn **cây tìm kiếm cân bằng** nếu khóa có bộ so sánh phù hợp, hoặc áp dụng chính sách xây dựng lại bảng.
+A system can monitor bucket lengths or probe costs. When a bucket grows overly crowded, depending on design, it can switch to a better-bounded representation such as a **balanced search tree** if keys have a compatible comparator, or trigger table rebuild policies.
 
-Không phải map nào cũng hỗ trợ bước chuyển này. Thao tác chuyển đổi cũng có chi phí; cần tính vào giới hạn độ trễ và chứng minh bất biến. Đồng thời, dùng cây cân bằng không loại bỏ chi phí so sánh khóa rất dài nếu phép so sánh không phải hằng số.
+Not every map supports this transition. Converting has overhead too; factor it into latency bounds and invariant proofs. Also, balanced trees do not remove comparison costs for very long keys when comparisons are non-constant.
 
-### 9.4. Giám sát tín hiệu bất thường
+### 9.4. Monitoring anomaly signals
 
-Các chỉ số hữu ích gồm:
+Useful telemetry includes:
 
-- Phân bố độ dài bucket hoặc số bước probe.
-- Hệ số tải `\alpha` và số lượng tombstone với open addressing.
-- Độ trễ `p95/p99` của thêm, tìm và xóa.
-- Tỷ lệ rehash, đỉnh bộ nhớ và số mục.
-- Khối lượng khóa và chi phí xử lý đầu vào trên từng yêu cầu.
+- Distribution of bucket lengths or probe steps.
+- Load factor `\alpha` and tombstone counts in open addressing.
+- `p95/p99` latencies for insert, lookup, and delete.
+- Rehash rates, peak memory, and entry counts.
+- Key volumes and input-processing cost per request.
 
-Giám sát giúp phát hiện suy giảm hiệu năng, nhưng các tín hiệu này có thể do **dữ liệu nghiệp vụ bình thường**, lỗi cấu hình hoặc tải lớn, không nhất thiết chỉ ra có tấn công. Cần phân biệt nguyên nhân trước khi quyết định phản ứng.
+Telemetry detects performance degradation, yet those signals can stem from **normal business data**, misconfiguration, or traffic spikes rather than an attack. Diagnose root causes before reacting.
 
-## 10. Khi nào ngẫu nhiên hóa không đủ?
+## 10. When is randomization insufficient?
 
-### 10.1. Đối thủ có thể quan sát và thích nghi
+### 10.1. Adversaries able to observe and adapt
 
-Nếu một đối tượng có thể học được các đặc điểm của hàm băm đang chạy rồi điều chỉnh đầu vào, một chứng minh kỳ vọng cho tập khóa **cố định trước lúc chọn hash** không còn đủ. Cơ chế bảo mật cần mô hình hóa **khả năng quan sát và học thông tin**, chứ không chỉ chọn một seed bất kỳ.
+If an actor can learn characteristics of the active hash function and tailor further inputs, an expected bound proved for a key set **fixed before choosing the hash** no longer suffices. Security mechanisms must model **observation and adaptive learning**, not merely pick any random seed.
 
-### 10.2. Hàm có cấu trúc dễ suy ra
+### 10.2. Easily inverted algebraic structures
 
-Một hàm kiểu `(a k+b)\bmod p` rất hữu ích cho chứng minh universal khi chọn tham số ngẫu nhiên. Nhưng đây là **công thức đại số đơn giản**, không nên sử dụng như một hệ mật mã bí mật chống đối thủ mạnh. Nguồn seed tốt không biến một hàm dễ phân tích thành hàm băm mật mã.
+A function like `(a k+b)\bmod p` is great for proving universality with random parameters. Yet it is a **simple algebraic formula**, unsuitable as a secret cryptographic shield against determined adversaries. Good seed entropy does not turn an easily analyzed formula into a cryptographic hash.
 
-### 10.3. Tải bảng cao hoặc chiến lược probing kém
+### 10.3. High table load or weak probing strategies
 
-Nếu open addressing gần đầy, ngay cả một hàm phân bố tốt vẫn có thể cần nhiều bước dò để tìm slot trống hoặc chứng minh khóa vắng. Chi phí phụ thuộc **hệ số tải**, hình dạng cụm slot và việc xử lý tombstone.
+When open addressing nears capacity, even a well-dispersed hash can need many probes to find a free slot or confirm absence. Cost depends on **load factor**, slot clustering shapes, and tombstone handling.
 
-Khi `\alpha\to1`, các cận kỳ vọng cho probing trong nhiều mô hình tăng nhanh. Ngẫu nhiên hóa không có nghĩa có thể bỏ qua chính sách mở rộng/thu dọn slot.
+As `\alpha\to1`, probing bounds in many models surge. Randomization does not excuse neglecting expansion/slot-cleanup policies.
 
-### 10.4. Khóa dài, cấp phát và các nút thắt khác
+### 10.4. Long keys, allocations, and other bottlenecks
 
-Ngay cả khi chỉ phải xét một mục, tính hash trên một khóa rất dài hoặc so sánh hai khóa gần giống nhau có thể tốn thời gian đáng kể. Một lượng khóa lớn còn đòi bộ nhớ, cập nhật bộ cấp phát và đôi khi công rehash.
+Even when only a single entry is inspected, hashing a huge key or comparing two nearly identical long keys can take considerable time. Large key volumes also consume RAM, allocator churn, and occasional rehashes.
 
-Do đó chống va chạm không đồng nghĩa chống được **mọi kiểu quá tải tài nguyên**.
+Defending against collisions therefore does not automatically protect against **all resource exhaustion**.
 
-## 11. Mã băm của runtime và tính ổn định giữa các lần chạy
+## 11. Runtime hashes and cross-run stability
 
-Một số runtime hoặc kiểu khóa có cơ chế chọn seed hash ngẫu nhiên theo tiến trình. Điều đó có thể khiến giá trị hash hoặc thứ tự duyệt một cấu trúc phụ thuộc hash khác nhau giữa các lần chạy. Không nên dựa vào hàm hash nội bộ của một runtime để làm:
+Some runtimes or key types randomize hash seeds per process. That can cause hash values or hash-dependent iteration order to vary across runs. Do not rely on a runtime's internal hash function as:
 
-- ID **bền vững** lưu vào cơ sở dữ liệu.
-- Mã phân vùng dữ liệu cần khớp trên mọi máy và mọi phiên chạy.
-- Chữ ký hoặc giá trị xác thực bảo mật.
-- Định dạng trao đổi giữa các ngôn ngữ.
+- **Persistent** IDs stored in a database.
+- Data-sharding keys that must agree across machines and runs.
+- Signatures or security integrity tags.
+- A cross-language wire format.
 
-Nếu ứng dụng cần một mã hash **ổn định và có phiên bản**, hãy định nghĩa riêng thuật toán, cách mã hóa khóa và các tham số. Khi đó chức năng “hash ổn định cho lưu trữ” và “hash để bảo vệ cấu trúc dữ liệu khỏi đầu vào đối kháng” có thể là **hai nhu cầu khác nhau**, không nên trộn làm một.
+If an application needs a **stable, versioned** hash, define the algorithm, key encoding, and parameters explicitly. Then "stable hash for storage" and "hash protecting in-memory structures from adversarial inputs" stay **two separate needs**, never conflated.
 
-### 11.1. Seed phải được dùng nhất quán
+### 11.1. Seeds must be used consistently
 
-Một bảng băm cần bảo đảm mọi thao tác sử dụng cùng quy tắc hash trong một trạng thái nhất định. Nếu ứng dụng đổi seed:
+A hash table must ensure all operations use the same hash rule within a given state. If the application rotates seeds:
 
 ```text
-Trước: key nằm ở bucket h_old(key)
-Đổi seed:
-    phải phân phối lại key theo h_new(key)
+Before: key sits at bucket h_old(key)
+Rotate seed:
+    must redistribute key under h_new(key)
 
-Nếu chỉ đổi công thức lookup mà không di chuyển dữ liệu,
-key có thể "biến mất" về mặt tra cứu.
+If only the lookup formula changes without moving data,
+keys can "disappear" from lookups.
 ```
 
-Đó là lỗi **bất biến biểu diễn**, độc lập với việc seed cũ hay mới có bảo mật tốt đến đâu.
+That is a **representation-invariant bug**, regardless of how strong the old or new seed is.
 
-## 12. Liên hệ với các cấu trúc dữ liệu khác
+## 12. Connection to other data structures
 
-Tấn công gây va chạm nhắc ta rằng **không một cấu trúc nào tốt nhất cho mọi bài toán**. Những lựa chọn khác có thể phù hợp hơn khi cần cận xấu nhất hoặc đặc điểm thao tác khác.
+Collision attacks remind us that **no single structure is best for every problem**. Alternatives can fit better when worst-case guarantees or different operations matter.
 
-| Bài toán | Cấu trúc có thể phù hợp | Lý do |
+| Problem | Suitable structure | Reason |
 |---|---|---|
-| Lookup theo khóa với input thông thường | Hash map / hash set | Kỳ vọng nhanh khi hash và tải phù hợp |
-| Lookup theo khóa nhưng muốn cận xấu nhất dự đoán được | Cây tìm kiếm cân bằng | `O(log n)` xấu nhất với các giả định so sánh và cân bằng |
-| ID nguyên trong miền nhỏ, liên tiếp | Mảng đánh địa chỉ trực tiếp / bitset | Không có va chạm hash; bộ nhớ phụ thuộc kích thước miền |
-| Khóa gần như không thay đổi, cần duyệt nhanh | Mảng sắp xếp | Tìm nhị phân `O(log n)`, locality tốt; cập nhật giữa `O(n)` |
-| Thứ tự vào/ra theo thời gian | Queue hoặc stack | FIFO/LIFO thay vì tra cứu theo hash |
-| Lấy phần tử ưu tiên cao nhất | Heap | Ưu tiên khác thứ tự khóa; xóa theo ID có thể cần map vị trí |
-| Cache LRU | Hash map + danh sách liên kết kép | Lookup theo khóa kết hợp thao tác nút `O(1)` sau khi tìm được |
-| Đánh dấu đỉnh đã thăm trong đồ thị | Bitset/mảng boolean hoặc hash set | Tùy ID liên tiếp hay rời rạc |
+| Key lookup on normal inputs | Hash map / hash set | Expected fast when hash and load fit |
+| Key lookup needing predictable worst-case bounds | Balanced search tree | `O(log n)` worst case under comparison and balance assumptions |
+| Integer IDs in small contiguous domain | Direct-address array / bitset | Zero hash collisions; space scales with ID domain |
+| Nearly static keys needing fast search | Sorted array | `O(log n)` binary search, strong locality; mid-array updates `O(n)` |
+| Chronological in/out order | Queue or stack | FIFO/LIFO rather than hash lookup |
+| Fetching highest-priority item | Heap | Priority differs from key order; delete-by-ID may need position map |
+| LRU cache | Hash map + doubly linked list | Key lookup paired with `O(1)` node move once located |
+| Tracking visited graph vertices | Bitset/boolean array or hash set | Depends on contiguous vs. sparse IDs |
 
-### 12.1. LRU không thoát được chi phí tìm khóa
+### 12.1. LRU cannot escape key-lookup costs
 
-Trong một cache LRU, danh sách liên kết kép có thể chuyển nút đã biết trong `O(1)`. Nhưng nếu hash map dùng để tìm nút gặp va chạm nghiêm trọng, toàn thao tác theo khóa vẫn có thể chậm. Phân tích cấu trúc kết hợp phải cộng cả chi phí **tìm khóa và thay liên kết**.
+In an LRU cache, a doubly linked list moves a known node in `O(1)`. Yet if the hash map locating the node suffers severe collisions, whole key-based operations still slow down. Analyzing composite structures must sum both **key lookup and relinking costs**.
 
-### 12.2. Visited trong BFS/DFS
+### 12.2. Visited sets in BFS/DFS
 
-Nếu các đỉnh được mã hóa `0..V-1`, mảng boolean hoặc bitset có thể lưu trạng thái `visited` trực tiếp theo ID mà không cần hash. Nếu ID là chuỗi thưa và khó ánh xạ về số nguyên gọn, hash set thuận tiện nhưng phải xem khả năng đầu vào đối kháng nếu đỉnh/nhãn do bên ngoài cung cấp.
+If vertices are numbered `0..V-1`, a boolean array or bitset stores `visited` directly by ID without hashing. If IDs are sparse strings hard to map to compact integers, a hash set is convenient, yet check exposure to adversarial inputs if vertex labels come from outside.
 
-Dù chọn cách nào, độ phức tạp duyệt đồ thị vẫn dựa trên số đỉnh/cạnh và chi phí kiểm tra visited; không thể xem toàn BFS/DFS là `O(1)` chỉ vì một lần tra cứu trung bình nhanh.
+Either way, graph traversal complexity still depends on explored vertices/edges and visited-check cost; you cannot call full BFS/DFS `O(1)` just because single lookups are fast on average.
 
-## 13. Kiểm tra chất lượng thiết kế bằng các tình huống thực tế
+## 13. Testing design quality against realistic scenarios
 
-### Tình huống A — Map nội bộ chứa mã số sinh tuần tự
+### Scenario A — Internal map holding sequentially generated codes
 
-Khóa là số nguyên được hệ thống cấp phát tuần tự, không từ bên ngoài. Bảng băm có phân bố tốt trên loại khóa đó, số mục được giới hạn và không có yêu cầu độ trễ xấu nhất quá nghiêm ngặt.
+Keys are integers allocated sequentially by the system itself, never from external input. The hash distributes well on those keys, entry counts are bounded, and there are no ultra-strict worst-case latency requirements.
 
-**Hướng lựa chọn:** có thể dùng hash map tiêu chuẩn. Vẫn kiểm tra tải, bộ nhớ và các lần resize; không nhất thiết chọn cơ chế hash có chi phí cao hơn chỉ vì có thể tưởng tượng một cuộc tấn công không thuộc mô hình đầu vào.
+**Design direction:** standard hash map works well. Still monitor load, memory, and resizes; no need to pay for heavier hash mechanics purely for an attack outside the input model.
 
-### Tình huống B — Dịch vụ nhận tên khóa người dùng
+### Scenario B — Service accepting user-supplied key names
 
-Một dịch vụ nhận một lượng lớn cặp khóa–giá trị từ yêu cầu bên ngoài. Tính chất khóa khó dự đoán, dữ liệu có thể không đáng tin cậy.
+A service ingests large batches of key–value pairs from external requests. Key traits are unpredictable and inputs untrusted.
 
-**Hướng lựa chọn:** dùng cấu trúc và cơ chế hash đã được thiết kế cho đầu vào không tin cậy, đồng thời giới hạn kích thước/khối lượng đầu vào, quan sát độ trễ và có cơ chế từ chối quá tải. Không dựa duy nhất vào câu “trung bình bảng băm `O(1)`”.
+**Design direction:** use structures and hashing mechanics built for untrusted inputs, cap input sizes/volumes, monitor tail latency, and enforce overload rejection. Do not rely solely on "hash tables are `O(1)` on average".
 
-### Tình huống C — Cần hoàn thành trong giới hạn thời gian cứng
+### Scenario C — Hard real-time completion deadlines
 
-Một thành phần xử lý thời gian thực không chấp nhận một lời gọi bất ngờ kéo dài vì rehash hay một bucket có hàng nghìn mục.
+A real-time component cannot tolerate an unexpected call stalling on a rehash or a thousand-item bucket.
 
-**Hướng lựa chọn:** cân nhắc bộ đệm/dung lượng cấp sẵn, cây cân bằng có cận xấu nhất, hoặc cấu trúc khác phù hợp. Nếu vẫn dùng hash, cần phân tích riêng khả năng tệ nhất của **truy vấn, chèn, xóa và tái phân phối**, không chỉ thời gian kỳ vọng.
+**Design direction:** consider pre-allocated buffers/capacities, balanced trees with worst-case bounds, or another fitting structure. If hashing is still used, analyze worst-case **lookup, insert, delete, and redistribution**, not just expected time.
 
-### Tình huống D — Khóa thuộc miền số nguyên nhỏ
+### Scenario D — Keys in a small integer domain
 
-Tập ID có thể có từ 0 tới 4095, mỗi thao tác chỉ cần đánh dấu có/không.
+An ID set spans 0 through 4095, needing only membership flags.
 
-**Hướng lựa chọn:** bitset dùng khoảng `4096/8=512` byte cho dữ liệu bit và truy cập trực tiếp, không cần xử lý va chạm. Đây là ví dụ mà **đổi biểu diễn** có thể hữu ích hơn tinh chỉnh hàm băm.
+**Design direction:** a bitset takes about `4096/8=512` bytes for bit flags with direct indexing and zero collisions. This is where **changing data representation** beats tweaking a hash function.
 
-## 14. Những sai lầm thường gặp
+## 14. Common mistakes
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Mistake | Correct understanding |
 |---|---|
-| “Có collision nghĩa là đã bị tấn công.” | Collision bình thường; cần xem nguyên nhân, phân bố và hành vi đầu vào. |
-| “Hash tốt không bao giờ va chạm.” | Với nhiều khóa hơn bucket, va chạm là bắt buộc. |
-| “Mã băm giống nhau thì khóa giống nhau.” | Phải so sánh equality; va chạm không làm hai khóa trở thành một. |
-| “Tra cứu hash map luôn `O(1)`.” | Thường là **kỳ vọng** trong điều kiện phân bố/tải phù hợp; xấu nhất có thể cao. |
-| “Cứ thêm seed ngẫu nhiên là tránh hết collision.” | Seed không loại bỏ va chạm và cần một hàm/họ hash có tính chất phù hợp. |
-| “Universal hashing là hash mật mã an toàn.” | Universal chỉ chặn xác suất va chạm theo cặp khi chọn hàm ngẫu nhiên. |
-| “Chứng minh cho tập khóa cố định cũng đúng với đối thủ chọn khóa sau khi quan sát hash.” | Không tự đúng; cần mô hình đối thủ thích nghi. |
-| “Không lộ bucket index thì không có rò rỉ.” | Phản hồi/độ trễ vẫn có thể tiết lộ thông tin tùy môi trường; cần đánh giá. |
-| “Chaining insert luôn `O(1)`.” | Nếu phải kiểm tra trùng trong chain dài, insert có thể tuyến tính. |
-| “Rehash không ảnh hưởng tới lookup.” | Nếu đổi seed/dung lượng mà không di chuyển lại mục, lookup có thể sai. |
-| “Hash mạnh giải quyết cả bảng quá đầy.” | Open addressing gần đầy vẫn có thể dò lâu; cần quản lý load factor. |
-| “Chỉ cần đo số cặp va chạm.” | Còn phải đo độ trễ, hash cost, probe, bộ nhớ và phân bố input. |
-| “Một lần chèn trung bình nhanh thì mọi lần đều nhanh.” | Rehash có thể tạo chi phí lớn cho một thao tác riêng lẻ. |
-| “Dữ liệu do người dùng cung cấp luôn là tấn công.” | Dữ liệu có thể chỉ có cấu trúc tự nhiên; phân tích nguyên nhân và mô hình rủi ro. |
-| “Hash của runtime dùng được làm ID lưu trữ.” | Có thể có seed ngẫu nhiên/chi tiết phiên bản; cần hash ổn định có hợp đồng riêng. |
+| "Collisions mean we are under attack." | Collisions are normal; check cause, distribution, and input behavior. |
+| "A good hash never collides." | With more keys than buckets, collisions are mandatory. |
+| "Same hash code means same key." | Must check equality; collisions do not merge keys. |
+| "Hash map lookup is always `O(1)`." | Usually **expected** under suitable distribution/load; worst case can be high. |
+| "Adding a random seed eliminates collisions." | Seeds do not prevent collisions and still need a suitable hash function/family. |
+| "Universal hashing is cryptographically secure." | Universality only bounds pairwise collision probability under random hash selection. |
+| "Proofs for fixed key sets also hold against adaptive attackers." | Not automatically; an adaptive adversary model is needed. |
+| "Hiding bucket indices means zero leakage." | Responses/timings may still leak clues depending on environment; evaluate carefully. |
+| "Chaining insert is always `O(1)`." | If checking duplicates down a long chain, insert can be linear. |
+| "Rehashing never affects lookup." | Changing seeds or capacity without relocating entries breaks lookups. |
+| "A strong hash rescues an overfull table." | Nearly full open addressing still probes long; manage load factor. |
+| "Counting colliding pairs tells the whole story." | Also measure latency, hash cost, probes, memory, and input distributions. |
+| "Fast average insertion means every insertion is fast." | Rehashing can cause a large cost spike on a single call. |
+| "User-supplied data is always an attack." | Data may simply have natural structure; diagnose causes and risk model. |
+| "Runtime hashes work as stored IDs." | May use random seeds/version specifics; use stable hashes under a dedicated contract. |
 
-## 15. Bài tập tự luyện và gợi ý
+## 15. Practice exercises and hints
 
-**Bài 1 — Collision có bắt buộc?** Một bảng có `m=12` bucket và `n=13` khóa khác nhau. Có thể chọn hash để tất cả khóa ở bucket riêng không? Giải thích.
+**Exercise 1 — Mandatory collision?** A table has `m=12` buckets and `n=13` distinct keys. Can a hash put every key in a separate bucket? Explain.
 
-*Gợi ý:* Không. Theo nguyên lý Dirichlet, ít nhất hai khóa phải cùng bucket.
+*Hint:* No. By the pigeonhole principle, at least two keys must share a bucket.
 
-**Bài 2 — Tác động lên chaining.** Một bucket dạng danh sách chứa `n` khóa khác nhau, mỗi insert-if-absent kiểm tra tất cả khóa cũ trong bucket. Tính tổng số so sánh khi chèn đủ `n` khóa.
+**Exercise 2 — Impact on chaining.** A list-backed bucket receives `n` distinct keys, each insert-if-absent checking all prior keys in that bucket. Compute total comparisons across inserting all `n` keys.
 
-*Gợi ý:* `0+1+\cdots+(n-1)=n(n-1)/2=\Theta(n^2)` nếu mọi khóa phải so với các mục đã có.
+*Hint:* `0+1+\cdots+(n-1)=n(n-1)/2=\Theta(n^2)` if every key must compare against existing entries.
 
-**Bài 3 — Khóa cấu trúc.** Cho `h(k)=k\bmod8` và tập `\{8,16,24,32\}`. Liệt kê bucket. Đây có tự động là bằng chứng có kẻ tấn công không?
+**Exercise 3 — Structured keys.** Given `h(k)=k\bmod8` and set `\{8,16,24,32\}`, list their buckets. Is this automatically proof of an attacker?
 
-*Gợi ý:* Tất cả vào bucket 0; một tập khóa tự nhiên có cấu trúc cũng có thể gây kết quả này.
+*Hint:* All go to bucket 0; naturally structured datasets can produce this too.
 
-**Bài 4 — Tập khóa cố định.** Một hệ thống chọn ngẫu nhiên `h` từ họ universal sau khi đã có sẵn tập `S`. Vì sao điều kiện “`S` được chọn độc lập với `h`” quan trọng trong chứng minh kỳ vọng?
+**Exercise 4 — Fixed key set.** A system draws `h` randomly from a universal family after `S` is already chosen. Why does "`S` is chosen independently of `h`" matter in the expected-cost proof?
 
-*Gợi ý:* Nếu được quan sát `h` trước khi chọn `S`, một đối tượng có thể ưu tiên các khóa bất lợi cho chính `h` đó.
+*Hint:* If allowed to observe `h` before picking `S`, an actor could tailor keys unfavorable to that specific `h`.
 
-**Bài 5 — Kỳ vọng số va chạm.** Có `n=600` khóa trong bảng chaining `m=300` bucket. Với họ universal, cận số khóa va chạm kỳ vọng với một khóa truy vấn **khác tất cả khóa đã lưu** là bao nhiêu?
+**Exercise 5 — Expected collisions.** There are `n=600` keys in a chained table with `m=300` buckets. Using a universal family, what is the upper bound on expected colliding keys for a query key **distinct from all stored keys**?
 
-*Gợi ý:* Không quá `n/m=2`, theo tính tuyến tính kỳ vọng và xác suất va chạm cặp ≤ `1/m`.
+*Hint:* At most `n/m=2`, by linearity of expectation and pairwise collision probability ≤ `1/m`.
 
-**Bài 6 — Chi phí tra cứu.** Nếu một bảng chaining giữ `\alpha≤0,75` và dùng hash với bảo đảm va chạm cặp phù hợp, cận kỳ vọng cho tra cứu khóa vắng thuộc bậc nào?
+**Exercise 6 — Lookup cost.** If a chained table maintains `\alpha≤0.75` and uses a hash with suitable pairwise collision bounds, what order is the expected bound for an absent-key lookup?
 
-*Gợi ý:* `O(1+\alpha)=O(1)`, với chi phí hash/equality được xem hằng số và mô hình truy vấn cố định.
+*Hint:* `O(1+\alpha)=O(1)`, treating hash/equality cost as constant under the fixed-query model.
 
-**Bài 7 — Universal có bảo đảm mọi lần tốt?** Khi chạy ví dụ universal hash với sáu khóa, có được viết `assert max(randomized) < max(fixed)` cho mọi lần chạy không?
+**Exercise 7 — Does universal guarantee every run is good?** When running the universal-hash example on six keys, can you assert `max(randomized) < max(fixed)` on every run?
 
-*Gợi ý:* Không. Một lựa chọn ngẫu nhiên vẫn có thể gây va chạm bất lợi; định nghĩa universal chặn **xác suất theo cặp**, không bảo đảm từng kết quả.
+*Hint:* No. A single random draw can still collide unfavorably; universality bounds **pairwise probability**, not every single outcome.
 
-**Bài 8 — Tách kỳ vọng và khấu hao.** Một lần thêm có thể gặp va chạm hoặc gây rehash. Yếu tố nào thuộc phân tích kỳ vọng, yếu tố nào thuộc phân tích khấu hao?
+**Exercise 8 — Separating expected and amortized.** An insertion can hit collisions or trigger a rehash. Which part belongs to expected analysis and which to amortized analysis?
 
-*Gợi ý:* Phân bố hash ảnh hưởng số lần dò/so sánh kỳ vọng; rehash tốn `O(n)` đôi lúc và có thể phân bổ chi phí qua nhiều lần thêm nếu chính sách tăng trưởng phù hợp.
+*Hint:* Hash distribution governs expected probes/comparisons; rehashing costs `O(n)` occasionally and can be amortized across insertions if growth policy fits.
 
-**Bài 9 — Seed thay đổi.** Một hash map đổi seed mà không di chuyển các mục. Điều gì có thể xảy ra với lookup? Bất biến nào bị phá?
+**Exercise 9 — Seed rotation.** A hash map changes its seed without relocating entries. What can happen to lookups? Which invariant breaks?
 
-*Gợi ý:* Mục cũ nằm ở bucket theo hash cũ; lookup tính theo hash mới nên có thể không tìm được. Bất biến vị trí mục theo quy tắc hash hiện hành bị vi phạm.
+*Hint:* Old entries sit at buckets computed by the old hash; lookups compute with the new hash and may miss. The invariant that entries sit where the active hash rule points is violated.
 
-**Bài 10 — Khóa dài.** Tại sao một cơ chế hash tốt về phân bố vẫn có thể xử lý một yêu cầu rất chậm khi khóa là chuỗi cực dài?
+**Exercise 10 — Long keys.** Why can a hash mechanism with great distribution still process a request very slowly when keys are huge strings?
 
-*Gợi ý:* Phải đọc ký tự để hash/so sánh, còn có chi phí bộ nhớ và xử lý đầu vào. Hash tốt không loại bỏ chi phí theo độ dài khóa.
+*Hint:* It must read characters to hash/compare, alongside memory and input-processing costs. Good hashing does not remove cost scaling with key length.
 
-**Bài 11 — Chọn cấu trúc.** Ứng dụng lưu các ID nguyên từ 0 đến 2047 và chỉ cần kiểm tra có mặt. Vì sao bitset có thể phù hợp hơn hash set nếu bộ nhớ quan trọng?
+**Exercise 11 — Choosing a structure.** An application stores integer IDs from 0 to 2047 and only checks membership. Why can a bitset fit better than a hash set if memory matters?
 
-*Gợi ý:* Bitset dùng khoảng `2048/8=256` byte cho bit và không có collision, đổi lại miền giá trị phải biết/gọn.
+*Hint:* A bitset uses around `2048/8=256` bytes for flags with zero collisions, provided the value domain is known and compact.
 
-**Bài 12 — Cận xấu nhất.** Một dịch vụ yêu cầu thao tác tìm theo khóa có cận xấu nhất tương đối dự đoán được và cần duyệt khóa theo thứ tự. Cấu trúc nào đáng cân nhắc hơn hash table thông thường?
+**Exercise 12 — Worst-case bounds.** A service requires key lookups with relatively predictable worst-case bounds and sorted key traversal. Which structure is preferable to a standard hash table?
 
-*Gợi ý:* Cây tìm kiếm cân bằng có cận theo khóa `O(log n)` xấu nhất và hỗ trợ duyệt thứ tự.
+*Hint:* A balanced search tree gives `O(log n)` worst-case key bounds and supports ordered traversal.
 
-**Bài 13 — Phòng vệ nhiều lớp.** Nếu ứng dụng dùng hash có khóa bí mật thích hợp cho dữ liệu không tin cậy, liệu có thể bỏ hết giới hạn số khóa và độ dài input không?
+**Exercise 13 — Defense in depth.** If an application uses a suitable secret-keyed hash for untrusted inputs, can it drop all limits on key count and input length?
 
-*Gợi ý:* Không. Vẫn có thể quá tải do lượng dữ liệu lớn, tính hash chuỗi dài, cấp phát bộ nhớ hoặc các thuật toán khác.
+*Hint:* No. It can still be overloaded by massive input volume, hashing huge strings, memory allocation, or other algorithms.
 
-**Bài 14 — Đánh giá hiệu năng.** Một bảng có histogram bucket khá đều ở 1.000 khóa thử nghiệm. Ta đã chứng minh an toàn trước mọi đầu vào thích nghi chưa? Hãy nêu thêm ba phép đo hoặc kiểm tra nên làm.
+**Exercise 14 — Evaluating performance.** A table shows a fairly uniform bucket histogram on 1,000 test keys. Have we proved safety against adaptive inputs? Name three additional measurements or checks to perform.
 
-*Gợi ý:* Chưa. Có thể xem độ trễ tail, số bước probe, load factor, độ dài khóa, resize, phân bố dữ liệu thật và mô hình đối thủ.
+*Hint:* Not yet. Check tail latency, probe steps, load factor, key length, resizes, real data distributions, and adversary models.
 
 ---
 
-**Điểm cần nắm:** Tấn công gây va chạm khai thác **cách các khóa được phân bố và xử lý trong bảng băm**, có thể biến thao tác nhanh trong kỳ vọng thành chi phí tuyến tính cho một lượt tra cứu hoặc bậc hai cho chuỗi chèn trong mô hình chaining tuyến tính. **Ngẫu nhiên hóa** giúp giảm khả năng một tập khóa chọn trước ép bảng vào phân bố bất lợi; **universal hashing** cho cận xác suất va chạm theo cặp, nhưng không tự là bảo vệ mật mã trước đối thủ thích nghi. Cần phân biệt **kỳ vọng, khấu hao và xấu nhất**, giữ bất biến hash/equality/rehash và kết hợp cơ chế hash phù hợp với **giới hạn tài nguyên, xử lý bucket, giám sát và lựa chọn cấu trúc thay thế**.
+**Key takeaway:** Collision attacks exploit **how keys are distributed and handled inside a hash table**, potentially turning operations fast in expectation into linear cost per lookup or quadratic cost for a batch of insertions under linear chaining. **Randomization** helps keep pre-chosen key sets from forcing bad layouts; **universal hashing** bounds pairwise collision probabilities, yet is not by itself cryptographic defense against adaptive adversaries. Distinguish **expected, amortized, and worst-case**, uphold hash/equality/rehash invariants, and pair suitable hashing with **resource limits, bucket handling, monitoring, and alternative structure choices**.

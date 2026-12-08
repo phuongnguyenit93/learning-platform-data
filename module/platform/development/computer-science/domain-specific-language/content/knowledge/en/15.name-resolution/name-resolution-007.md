@@ -1,12 +1,12 @@
-# Liên kết tham chiếu
+# Reference Binding
 
-## 1. Liên kết tham chiếu trong phân giải tên
+## 1. Reference Binding in Name Resolution
 
-Một ngôn ngữ miền chuyên biệt (Domain-Specific Language — DSL) thường cho phép người viết đặt tên cho biến, trường dữ liệu, hàm, quy tắc, pipeline, tài nguyên hoặc thành phần cấu hình. Khi một tên được khai báo, các vị trí khác trong chương trình có thể dùng tên đó để tham chiếu đến thành phần đã khai báo. Công cụ DSL phải xác định chính xác mỗi lần xuất hiện của tên đang nói đến khai báo nào.
+A Domain-Specific Language (DSL) typically allows authors to name variables, data fields, functions, rules, pipelines, resources, or configuration components. Once a name is declared, other places in the program can use that name to reference the declared component. DSL tooling must determine precisely which declaration each occurrence of a name refers to.
 
-Quá trình xác định mối liên hệ đó được gọi là **liên kết tham chiếu (reference binding)**. Nó là một phần quan trọng của **phân giải tên (name resolution)**. Thay vì chỉ giữ chuỗi ký tự như customerId, công cụ xác định đối tượng khai báo mà tên đó đại diện trong ngữ cảnh cụ thể.
+The process of determining that association is called **reference binding**. It is an important part of **name resolution**. Instead of merely keeping a character string like `customerId`, tooling identifies the declaration object that the name represents in the specific context.
 
-Ví dụ DSL giả định:
+Illustrative hypothetical DSL example:
 
 ~~~text
 let taxRate = 0.08
@@ -18,53 +18,53 @@ rule "calculate-tax" {
 }
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- taxRate ở dòng khai báo là tên được định nghĩa.
-- taxRate trong biểu thức nhân là một tham chiếu đến khai báo ở phía trên.
-- subtotal trong biểu thức nhân tham chiếu đến khai báo subtotal trong khối rule.
-- order có thể là một đối tượng được cung cấp sẵn bởi môi trường hoặc một tên được khai báo ở phạm vi bên ngoài.
+- `taxRate` on the declaration line is the defined name.
+- `taxRate` in the multiplication expression is a reference to the declaration above.
+- `subtotal` in the multiplication expression references the `subtotal` declaration inside the rule block.
+- `order` may be an object pre-supplied by the environment or a name declared in an outer scope.
 
-Nếu công cụ chỉ lưu chuỗi taxRate trong cả hai vị trí, các giai đoạn sau phải tự tìm lại khai báo mỗi lần cần sử dụng. Nếu liên kết được thực hiện trong giai đoạn phân giải tên, nút tham chiếu có thể trỏ đến một symbol đã xác định. Điều này giúp kiểm tra kiểu, kiểm tra quyền, phân tích phụ thuộc, sinh mã và thực thi chính xác hơn.
+If tooling only stores the string `taxRate` in both places, subsequent phases must look up the declaration again every time it is needed. If binding is performed during the name resolution phase, the reference node can point to an identified symbol. This makes type checking, permission checking, dependency analysis, code generation, and execution more accurate.
 
-Liên kết tham chiếu không đơn giản là tìm chuỗi có cùng cách viết. Cùng một tên có thể xuất hiện ở nhiều phạm vi, bị che khuất bởi khai báo gần hơn, được nhập từ module khác hoặc có nhiều phiên bản hàm được phân biệt bằng kiểu tham số. Kết quả phụ thuộc vào quy tắc tên của DSL.
+Reference binding is not simply finding strings spelled the same way. The same name can appear in multiple scopes, be shadowed by a closer declaration, be imported from another module, or have multiple function versions distinguished by parameter types. The result depends on the DSL's naming rules.
 
-## 2. Khai báo, tham chiếu và symbol
+## 2. Declarations, References, and Symbols
 
-Ba khái niệm cần phân biệt:
+Three concepts must be distinguished:
 
-- **Khai báo (declaration):** vị trí tạo ra một tên và giới thiệu một thành phần vào môi trường tên. Ví dụ khai báo biến, hàm, rule hoặc module.
-- **Tham chiếu (reference):** vị trí sử dụng một tên đã được khai báo hoặc được cung cấp bởi môi trường.
-- **Symbol:** bản ghi nội bộ đại diện cho thành phần được khai báo, thường gồm tên, loại, kiểu, phạm vi, vị trí nguồn và metadata khác.
+- **Declaration:** the location that creates a name and introduces a component into the naming environment. For example, declaring a variable, function, rule, or module.
+- **Reference:** the location that uses a name that has already been declared or supplied by the environment.
+- **Symbol:** an internal record representing the declared component, usually containing name, kind, type, scope, source location, and other metadata.
 
-Ví dụ:
+For example:
 
 ~~~text
 let discount = 15
 let finalPrice = price - discount
 ~~~
 
-Trong đoạn này, hai khai báo tạo ra hai symbol: discount và finalPrice. Tên price là một tham chiếu; nếu không có khai báo price trong phạm vi hiện tại hoặc môi trường được phép, công cụ sẽ báo lỗi tên chưa được giải quyết.
+In this snippet, two declarations create two symbols: `discount` and `finalPrice`. The name `price` is a reference; if there is no `price` declaration in the current scope or permitted environment, tooling will report an unresolved name error.
 
-Một symbol thường chứa thông tin như:
+A symbol typically contains information such as:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Symbol ID | Định danh ổn định trong một lần phân tích hoặc phiên bản chương trình |
-| Name | Tên được khai báo |
-| Kind | Loại thành phần: biến, hàm, kiểu, rule, module, field... |
-| Type | Kiểu dữ liệu hoặc kiểu chữ ký nếu có |
-| Declaration location | Vị trí khai báo trong nguồn |
-| Scope | Phạm vi mà symbol có hiệu lực |
-| Visibility | Quy tắc truy cập: local, module, public hoặc private |
-| Owner | Module, lớp miền hoặc khối chứa khai báo |
-| Metadata | Thuộc tính bổ sung phục vụ compiler hoặc runtime |
+| Symbol ID | Stable identifier within an analysis run or program version |
+| Name | Declared name |
+| Kind | Component kind: variable, function, type, rule, module, field... |
+| Type | Data type or signature type, if applicable |
+| Declaration location | Declaration position in source |
+| Scope | Scope in which the symbol is effective |
+| Visibility | Access rules: local, module, public, or private |
+| Owner | Module, domain class, or block containing the declaration |
+| Metadata | Additional attributes for the compiler or runtime |
 
-Không phải mọi DSL cần toàn bộ trường này. Một DSL cấu hình nhỏ có thể chỉ cần tên, loại, vị trí và phạm vi. DSL có module, kiểu dữ liệu, plugin hoặc phân quyền sẽ cần mô hình symbol phong phú hơn.
+Not every DSL needs all of these fields. A small configuration DSL may need only name, kind, location, and scope. A DSL with modules, data types, plugins, or access control will need a richer symbol model.
 
-### 2.1. Tên khai báo và tên tham chiếu trong AST
+### 2.1. Declared Names and Referenced Names in the AST
 
-AST nên phân biệt nút định nghĩa tên với nút sử dụng tên nếu hai vị trí có trách nhiệm khác nhau:
+The AST should distinguish name-definition nodes from name-usage nodes if the two positions have different responsibilities:
 
 ~~~text
 VariableDeclaration
@@ -78,22 +78,22 @@ VariableDeclaration
     └── NameReference("discount")
 ~~~
 
-Sau khi phân giải tên, nút NameReference("discount") có thể được gắn symbol ID trỏ đến khai báo discount. Tên văn bản vẫn được giữ để hiển thị, nhưng các thao tác phân tích có thể dùng liên kết đã xác định.
+After name resolution, the `NameReference("discount")` node can be attached with the symbol ID pointing to the `discount` declaration. The text name is still kept for display, while analysis operations can use the resolved binding.
 
-### 2.2. Tên hiển thị và định danh nội bộ
+### 2.2. Display Names and Internal Identifiers
 
-Tên do người dùng viết không nhất thiết là định danh tốt nhất để dùng trong toàn bộ compiler. Hai phạm vi khác nhau có thể có biến cùng tên x. Vì vậy, compiler thường tạo symbol ID riêng:
+User-written names are not necessarily the best identifiers to use throughout the compiler. Two different scopes can have variables with the same name `x`. Therefore, the compiler usually generates distinct symbol IDs:
 
 ~~~text
 Scope A: x -> symbol-101
 Scope B: x -> symbol-205
 ~~~
 
-Hai tên hiển thị giống nhau nhưng đại diện cho hai symbol khác nhau. Điều này giúp compiler không nhầm lẫn khi phân tích biểu thức nằm trong các phạm vi khác nhau.
+Two display names look identical yet represent two different symbols. This keeps the compiler from confusing expressions located in different scopes.
 
-## 3. Liên kết tham chiếu diễn ra ở giai đoạn nào?
+## 3. At Which Phase Does Reference Binding Occur?
 
-Một pipeline xử lý DSL có thể gồm các giai đoạn:
+A DSL processing pipeline can consist of the following stages:
 
 ~~~text
 Source text
@@ -120,17 +120,17 @@ IR / Execution plan
 Interpreter or code generation
 ~~~
 
-Parser xác định rằng một vị trí là tên định danh theo grammar. Parser có thể tạo nút NameReference nhưng thường chưa biết nó trỏ đến khai báo nào. Name resolver tra cứu tên trong các phạm vi, xác định symbol phù hợp và gắn liên kết vào nút tham chiếu.
+The parser determines that a position is an identifier name according to the grammar. The parser can create a `NameReference` node, but usually does not yet know which declaration it points to. The name resolver looks up the name across scopes, identifies the matching symbol, and attaches the binding to the reference node.
 
-Sau khi liên kết, bộ kiểm tra kiểu có thể dùng symbol để lấy kiểu dữ liệu hoặc chữ ký hàm. Bộ kiểm tra ngữ nghĩa có thể xác nhận symbol có được phép dùng tại vị trí đó hay không. Code generator hoặc interpreter có thể dùng symbol ID để truy cập đúng biến hoặc hàm.
+After binding, the type checker can use the symbol to retrieve the data type or function signature. The semantic analyzer can verify whether the symbol is permitted to be used at that location. The code generator or interpreter can use the symbol ID to access the right variable or function.
 
-Một số DSL nhỏ kết hợp parsing và name resolution trong cùng một lượt. Cách này có thể đơn giản khi ngữ pháp chỉ cho phép khai báo trước khi dùng. Tuy nhiên, tách hai giai đoạn thường hữu ích khi hỗ trợ tham chiếu trước khai báo, module, import, nhiều loại namespace hoặc phân tích gia tăng.
+Some small DSLs combine parsing and name resolution in a single pass. This can be simple when the syntax only allows declaration before use. However, separating the two stages is often helpful when supporting forward references, modules, imports, multiple namespaces, or incremental analysis.
 
-## 4. Phạm vi tên và môi trường tra cứu
+## 4. Name Scope and Lookup Environment
 
-Phạm vi (scope) xác định nơi một khai báo có thể được nhìn thấy. Mỗi tham chiếu được phân giải trong một môi trường tên phù hợp với vị trí của nó.
+Scope determines where a declaration can be seen. Each reference is resolved in a name environment appropriate to its position.
 
-Ví dụ:
+For example:
 
 ~~~text
 let region = "global"
@@ -142,11 +142,11 @@ rule "north-report" {
 }
 ~~~
 
-Nếu DSL dùng phạm vi từ vựng, tham chiếu limit được tìm thấy trong scope của rule; region không có trong scope đó nên resolver đi lên scope cha và tìm thấy khai báo ở cấp ngoài.
+If the DSL uses lexical scoping, the `limit` reference is found in the rule's scope; `region` is not in that scope, so the resolver walks up to the parent scope and finds the outer-level declaration.
 
-### 4.1. Phạm vi từ vựng (lexical scope)
+### 4.1. Lexical Scope
 
-Với lexical scope, nơi một tên được khai báo trong cấu trúc nguồn quyết định những vị trí có thể nhìn thấy nó. Resolver thường bắt đầu ở scope chứa tham chiếu, sau đó lần lượt tra cứu scope cha cho đến khi tìm thấy tên hoặc đến scope gốc.
+With lexical scope, where a name is declared in the source structure determines which locations can see it. The resolver typically starts at the scope containing the reference, then sequentially looks up parent scopes until the name is found or the root scope is reached.
 
 ~~~text
 Global Scope
@@ -157,20 +157,20 @@ Global Scope
               └── threshold
 ~~~
 
-Một tham chiếu trong Step Scope có thể tìm tên theo thứ tự:
+A reference in `Step Scope` can search for names in the order:
 
 1. Step Scope.
 2. Rule Scope.
 3. Global Scope.
-4. Các môi trường được DSL quy định thêm, chẳng hạn built-in symbols.
+4. Additional environments specified by the DSL, such as built-in symbols.
 
-Thứ tự này phải được xác định trong đặc tả. Nếu import hoặc built-in được ưu tiên ở vị trí khác, resolver phải tuân theo thứ tự đã công bố.
+This order must be defined in the specification. If imports or built-ins have precedence at another point, the resolver must follow the published order.
 
-### 4.2. Phạm vi động (dynamic scope)
+### 4.2. Dynamic Scope
 
-Với dynamic scope, việc tìm tên có thể phụ thuộc chuỗi lời gọi tại thời điểm thực thi thay vì cấu trúc khai báo trong nguồn. Cách này ít phổ biến hơn trong DSL hiện đại vì làm kết quả phụ thuộc vào ngữ cảnh chạy và khó phân tích tĩnh.
+With dynamic scope, finding a name can depend on the runtime call chain rather than the declaration structure in source. This approach is less common in modern DSLs because it makes results depend on execution context and harder to analyze statically.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 let rate = 0.05
@@ -185,11 +185,11 @@ function run() {
 }
 ~~~
 
-Với lexical scope, calculate tham chiếu đến rate ở nơi function được định nghĩa. Với dynamic scope, một số ngôn ngữ có thể tra rate theo chuỗi gọi và lấy giá trị trong run. DSL cần nói rõ chính sách nếu hỗ trợ cơ chế tương tự.
+With lexical scope, `calculate` references `rate` where the function is defined. With dynamic scope, some languages may look up `rate` along the call chain and take the value in `run`. The DSL must clearly state its policy if a similar mechanism is supported.
 
-### 4.3. Scope lồng nhau và phạm vi khối
+### 4.3. Nested Scopes and Block Scopes
 
-Một block có thể tạo scope mới:
+A block can create a new scope:
 
 ~~~text
 rule "discount" {
@@ -204,15 +204,15 @@ rule "discount" {
 }
 ~~~
 
-Trong khối if, tên rate có thể trỏ đến khai báo gần nhất trong block if. Sau khi ra khỏi block, tham chiếu rate trỏ lại khai báo trong rule. Đây là hiện tượng shadowing, sẽ được giải thích ở phần sau.
+Inside the `if` block, the name `rate` can point to the nearest declaration inside the `if` block. After leaving the block, the `rate` reference points back to the declaration in the rule. This is shadowing, which will be explained later.
 
-Không phải mọi block cú pháp đều phải tạo scope. DSL cần quy định block nào tạo môi trường tên mới, block nào chỉ nhóm câu lệnh và block nào kế thừa hoặc chia sẻ scope.
+Not every syntactic block must create a scope. The DSL must specify which blocks create a new name environment, which blocks merely group statements, and which blocks inherit or share scope.
 
-## 5. Bảng symbol và cách tra cứu
+## 5. Symbol Tables and Lookup
 
-Symbol table là cấu trúc dữ liệu lưu các khai báo có thể được tra cứu. Một scope thường có bảng symbol riêng và liên kết đến scope cha.
+A symbol table is a data structure storing declarations that can be looked up. Each scope usually has its own symbol table and a link to its parent scope.
 
-Mô hình khái quát:
+Conceptual model:
 
 ~~~text
 Scope
@@ -221,15 +221,15 @@ Scope
   children: List<Scope>
 ~~~
 
-Khi phân giải một tham chiếu tên:
+When resolving a name reference:
 
-1. Tra tên trong bảng symbol của scope hiện tại.
-2. Nếu tìm thấy, kiểm tra loại symbol có phù hợp với cách sử dụng không.
-3. Nếu không tìm thấy, tra scope cha theo quy tắc của DSL.
-4. Tiếp tục cho đến khi tìm thấy hoặc hết môi trường tra cứu.
-5. Nếu không tìm thấy, tạo chẩn đoán unresolved reference.
+1. Look up the name in the current scope's symbol table.
+2. If found, check whether the symbol kind suits the usage.
+3. If not found, look up parent scopes according to DSL rules.
+4. Continue until found or the lookup environment is exhausted.
+5. If not found, create an unresolved reference diagnostic.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ~~~text
 resolve(name, scope):
@@ -241,88 +241,88 @@ resolve(name, scope):
     return UNRESOLVED
 ~~~
 
-Đây là cách tra cứu cơ bản cho một tên đơn trong lexical scope. Ngôn ngữ có namespace, import, overload hoặc tên phân cấp cần thêm bước phân giải tương ứng.
+This is basic lookup for a single name in lexical scope. Languages with namespaces, imports, overloading, or hierarchical names need corresponding additional resolution steps.
 
-### 5.1. Kiểm tra loại symbol
+### 5.1. Checking Symbol Kind
 
-Tìm thấy tên chưa có nghĩa là tham chiếu hợp lệ. Ví dụ:
+Finding a name does not yet mean the reference is valid. For example:
 
 ~~~text
 let retries = 3
 call retries()
 ~~~
 
-Nếu retries là biến số nguyên, nó không thể được gọi như một hàm. Resolver có thể xác định tên đã tồn tại nhưng sai loại; type checker hoặc semantic analyzer sẽ báo lỗi phù hợp.
+If `retries` is an integer variable, it cannot be called as a function. The resolver can determine that the name exists but has the wrong kind; the type checker or semantic analyzer will report an appropriate error.
 
-Do đó cần phân biệt:
+Therefore, distinguish:
 
-- Unresolved: không tìm thấy symbol.
-- Resolved but wrong kind: tìm thấy tên nhưng không đúng loại được yêu cầu.
-- Resolved and valid: tìm thấy symbol phù hợp với ngữ cảnh.
-- Ambiguous: có nhiều symbol cùng phù hợp và không có quy tắc chọn duy nhất.
+- Unresolved: no symbol found.
+- Resolved but wrong kind: name found, but not the required kind.
+- Resolved and valid: symbol found that matches the context.
+- Ambiguous: multiple symbols match equally well without a unique selection rule.
 
-### 5.2. Khóa tra cứu và phân biệt hoa thường
+### 5.2. Lookup Keys and Case Sensitivity
 
-DSL cần xác định tên có phân biệt chữ hoa thường không. Nếu có, Customer và customer là hai tên khác nhau. Nếu không, resolver cần chuẩn hóa tên trước khi tra cứu và xử lý trường hợp hai khai báo khác nhau chỉ bởi cách viết hoa thường.
+The DSL must determine whether names are case-sensitive. If so, `Customer` and `customer` are two different names. If not, the resolver must normalize names before lookup and handle cases where two declarations differ only by casing.
 
-Không nên chuẩn hóa Unicode hoặc thay đổi dấu tiếng Việt tùy tiện. Quy tắc so sánh tên cần được ghi rõ để parser, compiler, formatter và công cụ IDE có cùng kết quả.
+Do not arbitrarily normalize Unicode or strip Vietnamese diacritics. Name comparison rules must be explicitly specified so the parser, compiler, formatter, and IDE tools produce identical results.
 
-## 6. Liên kết tham chiếu theo từng loại tên
+## 6. Reference Binding by Name Kind
 
-Không phải mọi tên đều được tra cứu theo cùng một namespace. DSL có thể có nhiều loại tên:
+Not every name is looked up in the same namespace. A DSL can have multiple name kinds:
 
-| Loại tên | Ví dụ | Nơi tra cứu thường gặp |
+| Name Kind | Example | Typical Lookup Place |
 |---|---|---|
-| Biến | total, region | Scope biến |
-| Trường dữ liệu | customer_id, amount | Schema hoặc kiểu của dữ liệu |
-| Hàm | sum, normalize | Namespace hàm hoặc module |
-| Kiểu | Customer, Money | Namespace kiểu |
-| Rule | eligible-customer | Registry rule hoặc module |
-| Pipeline | daily-report | Registry pipeline |
-| Tài nguyên | warehouse.main | Namespace tài nguyên |
+| Variable | total, region | Variable scope |
+| Data field | customer_id, amount | Data schema or type |
+| Function | sum, normalize | Function or module namespace |
+| Type | Customer, Money | Type namespace |
+| Rule | eligible-customer | Rule registry or module |
+| Pipeline | daily-report | Pipeline registry |
+| Resource | warehouse.main | Resource namespace |
 | Module | billing.tax | Module/import resolver |
 
-Một DSL có thể dùng chung một namespace cho mọi tên. Cách này đơn giản nhưng dễ tạo xung đột. Một DSL khác có thể tách namespace biến, hàm, kiểu và tài nguyên để các tên giống nhau vẫn có thể tồn tại trong các nhóm khác nhau.
+A DSL can share a single namespace for all names. This is simple but easily causes conflicts. Another DSL can separate namespaces for variables, functions, types, and resources so identical names can still exist in different groups.
 
-### 6.1. Trường dữ liệu và biến
+### 6.1. Data Fields and Variables
 
-Trong biểu thức:
+In the expression:
 
 ~~~text
 filter customer.status == "ACTIVE"
 ~~~
 
-customer có thể là biến hoặc đối tượng dữ liệu; status có thể là trường của kiểu Customer. Resolver cần biết customer thuộc scope nào và schema của nó có trường status hay không. Việc tìm trường thường là một bước phân giải thành viên (member resolution), khác với tra cứu biến đơn giản.
+`customer` may be a variable or data object; `status` may be a field of the `Customer` type. The resolver needs to know which scope `customer` belongs to and whether its schema has a `status` field. Finding fields is typically a member resolution step, distinct from simple variable lookup.
 
-### 6.2. Thành viên và chuỗi truy cập
+### 6.2. Members and Access Chains
 
-Với biểu thức:
+With the expression:
 
 ~~~text
 order.customer.address.city
 ~~~
 
-Quá trình có thể diễn ra theo từng bước:
+The process can proceed step by step:
 
-1. Phân giải order thành một symbol hoặc giá trị có kiểu.
-2. Dựa vào kiểu của order để tìm thành viên customer.
-3. Dựa vào kiểu của customer để tìm address.
-4. Dựa vào kiểu của address để tìm city.
+1. Resolve `order` to a symbol or typed value.
+2. Based on the type of `order`, look up member `customer`.
+3. Based on the type of `customer`, look up `address`.
+4. Based on the type of `address`, look up `city`.
 
-Nếu một thành viên không tồn tại hoặc kiểu ở bước trước không có thành viên cần tìm, công cụ báo lỗi tại phần tương ứng. Không nên chỉ báo toàn bộ chuỗi truy cập là không hợp lệ nếu có thể xác định chính xác thành phần gây lỗi.
+If a member does not exist or the type in the preceding step does not have the requested member, tooling reports an error at the corresponding segment. Do not merely report the entire access chain as invalid if the exact failing segment can be identified.
 
-## 7. Tên đủ điều kiện và namespace
+## 7. Qualified Names and Namespaces
 
-Tên đủ điều kiện (qualified name) dùng nhiều thành phần để xác định rõ vị trí của một symbol:
+Qualified names use multiple segments to clearly pinpoint a symbol's location:
 
 ~~~text
 module.submodule.function
 domain.customer.status
 ~~~
 
-Tên đủ điều kiện giúp tránh xung đột giữa các module hoặc nhóm khái niệm. Resolver có thể lần theo từng namespace từ trái sang phải.
+Qualified names prevent conflicts across modules or conceptual groups. The resolver can trace namespaces from left to right.
 
-Ví dụ:
+For example:
 
 ~~~text
 module billing {
@@ -341,11 +341,11 @@ use billing.calculateTax(100)
 use shipping.calculateTax(100)
 ~~~
 
-Hai hàm có cùng tên đơn nhưng khác namespace. Tên đầy đủ xác định chính xác hàm được tham chiếu.
+The two functions share the same simple name but have different namespaces. The qualified name identifies the exact function referenced.
 
-### 7.1. Namespace lồng nhau
+### 7.1. Nested Namespaces
 
-Namespace có thể được tổ chức thành cây:
+Namespaces can be organized as a tree:
 
 ~~~text
 Root
@@ -357,11 +357,11 @@ Root
     └── tax
 ~~~
 
-Resolver đi theo các thành phần của qualified name và báo lỗi tại thành phần đầu tiên không tồn tại. Cần quy định dấu phân cách namespace, cách escape nếu tên chứa dấu đó và quy tắc phân biệt namespace với truy cập thành viên của đối tượng.
+The resolver follows the segments of the qualified name and reports an error at the first non-existent segment. It is necessary to specify the namespace separator, how to escape if a name contains that character, and rules distinguishing namespaces from object member access.
 
-### 7.2. Tên ngắn và tên đủ điều kiện
+### 7.2. Short Names and Qualified Names
 
-Một DSL có thể cho phép dùng tên ngắn khi namespace đã được import:
+A DSL may allow using short names when a namespace has been imported:
 
 ~~~text
 import billing.tax
@@ -369,13 +369,13 @@ import billing.tax
 calculateTax(100)
 ~~~
 
-Nếu có nhiều module cùng export calculateTax, tên ngắn có thể trở nên mơ hồ. Khi đó người viết cần dùng tên đủ điều kiện hoặc alias được DSL hỗ trợ. Import không nên âm thầm thay đổi kết quả tra cứu theo thứ tự không ổn định.
+If multiple modules export `calculateTax`, the short name can become ambiguous. Then the author must use a qualified name or an alias supported by the DSL. Imports should not silently change lookup results in an unstable order.
 
-## 8. Import và liên kết giữa các module
+## 8. Imports and Cross-Module Linking
 
-Với DSL có nhiều tệp hoặc module, tham chiếu có thể trỏ đến khai báo nằm ngoài tệp hiện tại. Import tạo khả năng đưa symbol từ module khác vào môi trường tên hiện tại.
+In DSLs with multiple files or modules, references can point to declarations outside the current file. Imports provide the ability to bring symbols from another module into the current name environment.
 
-Ví dụ:
+For example:
 
 ~~~text
 // module: billing
@@ -391,34 +391,34 @@ import billing.calculateTax
 let tax = calculateTax(250)
 ~~~
 
-Resolver cần:
+The resolver needs to:
 
-1. Xác định module billing.
-2. Tìm symbol calculateTax được export.
-3. Kiểm tra symbol có thể truy cập từ module hiện tại không.
-4. Đưa symbol vào môi trường import hoặc tạo alias theo quy tắc.
-5. Liên kết lời gọi calculateTax với symbol đã tìm thấy.
+1. Locate the `billing` module.
+2. Find the exported symbol `calculateTax`.
+3. Check whether the symbol is accessible from the current module.
+4. Bring the symbol into the import environment or create an alias per rules.
+5. Bind the `calculateTax` call to the found symbol.
 
-### 8.1. Import toàn bộ và import chọn lọc
+### 8.1. Full Imports and Selective Imports
 
-Import toàn bộ đưa một nhóm tên công khai vào phạm vi:
+Full (wildcard) imports bring a group of public names into scope:
 
 ~~~text
 import billing.tax.*
 ~~~
 
-Import chọn lọc chỉ đưa các tên cần dùng:
+Selective imports bring only the needed names:
 
 ~~~text
 import billing.tax.calculateTax
 import billing.tax.TaxPolicy
 ~~~
 
-Import chọn lọc thường làm nguồn gốc tên rõ hơn và giảm nguy cơ xung đột. Import wildcard tiện khi module có nhiều thành phần thường dùng cùng nhau, nhưng cần có quy tắc rõ nếu nhiều module export tên giống nhau.
+Selective imports usually make name origins clearer and reduce conflict risk. Wildcard imports are convenient when a module has many components often used together, but require clear rules if multiple modules export identical names.
 
-### 8.2. Alias import
+### 8.2. Import Aliases
 
-Một số DSL cho phép đổi tên khi import:
+Some DSLs allow renaming on import:
 
 ~~~text
 import billing.tax as taxModule
@@ -426,29 +426,29 @@ import billing.tax as taxModule
 taxModule.calculateTax(250)
 ~~~
 
-Alias giúp tránh trùng namespace và rút gọn tên dài. Resolver phải ghi nhận alias như một liên kết đến module gốc; không nên tạo một bản sao symbol độc lập vì điều đó có thể làm sai danh tính và metadata của khai báo.
+Aliases help avoid namespace collisions and shorten long names. The resolver must record the alias as a link to the original module; it should not create an independent copy of the symbol because that can distort the declaration's identity and metadata.
 
-### 8.3. Visibility và export
+### 8.3. Visibility and Exports
 
-Không phải khai báo nào cũng được module khác truy cập. DSL có thể hỗ trợ:
+Not every declaration is accessible to other modules. A DSL can support:
 
-- private: chỉ dùng trong module hoặc scope quy định.
-- internal: dùng trong một nhóm module.
-- public/export: có thể được module khác import.
+- `private`: used only within the specified module or scope.
+- `internal`: used within a group of modules.
+- `public`/`export`: can be imported by other modules.
 
-Resolver cần phân biệt tên tồn tại nhưng không được phép truy cập với tên hoàn toàn không tồn tại. Thông báo lỗi có thể nói symbol không được export hoặc không có visibility phù hợp mà không tiết lộ các chi tiết nội bộ không cần thiết.
+The resolver needs to distinguish a name that exists but is not permitted to be accessed from a name that does not exist at all. The error message can state that the symbol is not exported or lacks suitable visibility without exposing unnecessary internal details.
 
-### 8.4. Phụ thuộc vòng giữa module
+### 8.4. Circular Dependencies Between Modules
 
-Nếu module A import B và B import A, hệ thống có phụ thuộc vòng. DSL cần quy định có cho phép hay không. Nếu cho phép, resolver có thể cần tách việc đăng ký khai báo khỏi việc phân tích thân hàm, hoặc dùng nhiều lượt để các tên được biết trước khi phân tích tham chiếu.
+If module A imports B and B imports A, the system has a circular dependency. The DSL must specify whether that is allowed. If allowed, the resolver may need to separate registering declarations from analyzing function bodies, or use multiple passes so names are known before analyzing references.
 
-Nếu không cho phép, module loader nên phát hiện chu trình và báo đường đi tạo thành vòng phụ thuộc, ví dụ A -> B -> C -> A.
+If disallowed, the module loader should detect the cycle and report the path forming the dependency cycle, such as `A -> B -> C -> A`.
 
-## 9. Tham chiếu trước khai báo và thứ tự khai báo
+## 9. Forward References and Declaration Order
 
-Một DSL phải quyết định tham chiếu có được phép xuất hiện trước vị trí khai báo hay không.
+A DSL must decide whether a reference is allowed to appear before its declaration site.
 
-Ví dụ:
+For example:
 
 ~~~text
 rule "report" {
@@ -458,32 +458,32 @@ rule "report" {
 let total = 125
 ~~~
 
-Có hai chính sách phổ biến:
+There are two common policies:
 
-- **Khai báo trước khi dùng:** tên chỉ có hiệu lực sau vị trí khai báo. Ví dụ trên không hợp lệ.
-- **Phân giải toàn phạm vi:** compiler thu thập khai báo trước, sau đó liên kết tham chiếu. Ví dụ có thể hợp lệ nếu quy tắc scope cho phép.
+- **Declare before use:** a name is effective only after its declaration site. The example above is invalid.
+- **Scope-wide resolution:** the compiler collects declarations first, then binds references. The example can be valid if scoping rules allow it.
 
-### 9.1. Phân giải một lượt
+### 9.1. Single-Pass Resolution
 
-Trong mô hình một lượt, parser hoặc resolver xử lý theo thứ tự nguồn. Khi gặp khai báo, symbol được thêm vào bảng; khi gặp tham chiếu, resolver tra bảng hiện có.
+In a single-pass model, the parser or resolver processes in source order. When encountering a declaration, the symbol is added to the table; when encountering a reference, the resolver checks the existing table.
 
-Ưu điểm là đơn giản và có thể xử lý trực tuyến. Hạn chế là khó hỗ trợ tham chiếu trước khai báo hoặc khai báo phụ thuộc lẫn nhau.
+The advantage is simplicity and suitability for streaming processing. The limitation is difficulty supporting forward references or mutually dependent declarations.
 
-### 9.2. Phân giải nhiều lượt
+### 9.2. Multi-Pass Resolution
 
-Trong mô hình nhiều lượt:
+In a multi-pass model:
 
-1. Thu thập module và khai báo.
-2. Tạo symbol cho các tên đã khai báo.
-3. Xây dựng scope và quan hệ import.
-4. Duyệt các tham chiếu để liên kết với symbol.
-5. Kiểm tra kiểu và quy tắc ngữ nghĩa.
+1. Collect modules and declarations.
+2. Create symbols for declared names.
+3. Build scopes and import relationships.
+4. Traverse references to bind them to symbols.
+5. Check types and semantic rules.
 
-Cách này hỗ trợ forward reference và nhiều loại phụ thuộc hơn, nhưng cần xử lý khai báo trùng, module vòng và các khai báo có điều kiện.
+This approach supports forward references and more dependency kinds, but needs to handle duplicate declarations, circular modules, and conditional declarations.
 
-### 9.3. Hàm đệ quy và tham chiếu lẫn nhau
+### 9.3. Recursive Functions and Mutual References
 
-Hàm có thể gọi chính nó:
+A function can call itself:
 
 ~~~text
 function factorial(n) {
@@ -494,11 +494,11 @@ function factorial(n) {
 }
 ~~~
 
-Khi phân tích thân hàm, symbol factorial phải có sẵn trong scope để lời gọi đệ quy được liên kết. Với hai hàm gọi lẫn nhau, compiler có thể cần đăng ký cả hai khai báo trước khi phân tích thân của chúng.
+When analyzing the function body, the symbol `factorial` must be available in scope so the recursive call can be bound. For two mutually calling functions, the compiler may need to register both declarations before analyzing their bodies.
 
-## 10. Shadowing và xung đột tên
+## 10. Shadowing and Name Conflicts
 
-Shadowing xảy ra khi một scope con khai báo tên trùng với tên ở scope cha. Trong scope con, tên gần nhất thường che khuất tên bên ngoài.
+Shadowing occurs when a child scope declares a name identical to a name in a parent scope. Within the child scope, the nearest name usually hides the outer name.
 
 ~~~text
 let mode = "production"
@@ -511,45 +511,45 @@ rule "test" {
 use mode
 ~~~
 
-Nếu DSL cho phép shadowing:
+If the DSL allows shadowing:
 
-- mode trong rule test liên kết đến khai báo debug.
-- mode bên ngoài rule liên kết đến khai báo production.
+- `mode` inside rule `test` binds to the `debug` declaration.
+- `mode` outside the rule binds to the `production` declaration.
 
-### 10.1. Khi nào cho phép shadowing?
+### 10.1. When Should Shadowing Be Allowed?
 
-Cho phép shadowing giúp scope con dùng tên tự nhiên mà không cần đặt tên dài. Tuy nhiên, nó cũng có thể khiến người đọc khó nhận ra tham chiếu đang dùng giá trị nào.
+Allowing shadowing lets child scopes use natural names without creating long names. However, it can also make it hard for readers to tell which value a reference uses.
 
-DSL có thể chọn:
+A DSL can choose to:
 
-- Cho phép shadowing ở mọi scope.
-- Chỉ cho phép shadowing giữa một số loại khai báo.
-- Cảnh báo khi tên bị che khuất.
-- Cấm khai báo trùng tên trong scope lồng nhau.
+- Allow shadowing in all scopes.
+- Allow shadowing only between certain declaration kinds.
+- Emit a warning when a name is shadowed.
+- Forbid declaring duplicate names across nested scopes.
 
-Chính sách phải nhất quán và được thể hiện trong thông báo lỗi hoặc cảnh báo.
+The policy must be consistent and reflected in error or warning messages.
 
-### 10.2. Khai báo trùng trong cùng scope
+### 10.2. Duplicate Declarations in the Same Scope
 
-Hai khai báo cùng tên trong cùng scope có thể là lỗi:
+Two declarations with the same name in the same scope can be an error:
 
 ~~~text
 let limit = 10
 let limit = 20
 ~~~
 
-Nếu DSL không hỗ trợ khai báo lại, resolver báo duplicate declaration. Nếu hỗ trợ cập nhật biến, cần phân biệt khai báo mới với phép gán:
+If the DSL does not support redeclaration, the resolver reports a duplicate declaration. If updating variables is supported, a new declaration must be distinguished from an assignment:
 
 ~~~text
 let limit = 10
 limit = 20
 ~~~
 
-Khai báo tạo symbol; phép gán tham chiếu đến symbol đã tồn tại. Không nên xử lý cả hai như cùng một thao tác.
+A declaration creates a symbol; an assignment references an existing symbol. Both should not be processed as the same operation.
 
-### 10.3. Ambiguous reference
+### 10.3. Ambiguous References
 
-Một tham chiếu mơ hồ xảy ra khi có nhiều symbol cùng phù hợp mà quy tắc phân giải không chọn được duy nhất:
+An ambiguous reference occurs when multiple symbols match equally well and resolution rules cannot select a unique one:
 
 ~~~text
 import billing.*
@@ -558,19 +558,19 @@ import shipping.*
 calculateTax(100)
 ~~~
 
-Nếu cả hai module export calculateTax với chữ ký phù hợp và DSL không có quy tắc ưu tiên, công cụ phải báo ambiguous reference. Người viết có thể sửa bằng tên đủ điều kiện:
+If both modules export `calculateTax` with matching signatures and the DSL lacks a precedence rule, tooling must report an ambiguous reference. The author can fix it using a qualified name:
 
 ~~~text
 billing.calculateTax(100)
 ~~~
 
-Không nên âm thầm chọn symbol được import trước hoặc sau nếu kết quả phụ thuộc thứ tự file và không được đặc tả.
+Do not silently pick the symbol imported earlier or later if the result depends on unspecified file order.
 
-## 11. Overload và liên kết lời gọi hàm
+## 11. Overloading and Function Call Binding
 
-Một số DSL cho phép nhiều hàm cùng tên nhưng khác chữ ký (overloading). Khi đó, việc liên kết không chỉ dựa trên tên mà còn cần kiểu của các đối số và ngữ cảnh mong đợi.
+Some DSLs allow multiple functions with the same name but different signatures (overloading). In that case, binding relies not only on the name, but also on argument types and expected context.
 
-Ví dụ:
+For example:
 
 ~~~text
 function format(value: Date) { ... }
@@ -580,31 +580,31 @@ format(orderDate)
 format(totalAmount)
 ~~~
 
-Resolver hoặc overload resolver thực hiện các bước:
+The resolver or overload resolver performs these steps:
 
-1. Tìm tập hàm có tên format trong namespace phù hợp.
-2. Xác định kiểu của từng đối số.
-3. Loại bỏ chữ ký không nhận được kiểu đối số.
-4. Áp dụng quy tắc chuyển đổi kiểu hoặc generic nếu DSL hỗ trợ.
-5. Chọn ứng viên phù hợp nhất hoặc báo lỗi nếu không có ứng viên duy nhất.
+1. Find the set of functions named `format` in the appropriate namespace.
+2. Determine the type of each argument.
+3. Eliminate signatures that cannot accept the argument types.
+4. Apply type conversion rules or generics if supported by the DSL.
+5. Select the best-fitting candidate or report an error if there is no unique candidate.
 
-### 11.1. Không tìm thấy overload phù hợp
+### 11.1. No Matching Overload Found
 
-Nếu không hàm nào nhận kiểu đối số, công cụ báo lỗi no applicable overload và có thể liệt kê chữ ký được hỗ trợ.
+If no function accepts the argument types, tooling reports a `no applicable overload` error and can list the supported signatures.
 
-### 11.2. Nhiều overload cùng phù hợp
+### 11.2. Multiple Overloads Match Equally
 
-Nếu nhiều chữ ký có độ ưu tiên ngang nhau, lời gọi mơ hồ. DSL cần định nghĩa quy tắc chọn overload, ví dụ ưu tiên kiểu chính xác hơn chuyển đổi widening, hoặc yêu cầu người dùng ép kiểu tường minh.
+If multiple signatures have equal priority, the call is ambiguous. The DSL needs to define overload selection rules, such as preferring exact types over widening conversions, or requiring the user to cast explicitly.
 
-### 11.3. Generic và suy luận kiểu
+### 11.3. Generics and Type Inference
 
-Với hàm generic, resolver có thể cần suy luận tham số kiểu từ đối số và kiểu kết quả mong đợi. Nếu DSL có generic, quy tắc suy luận phải xác định rõ trường hợp không suy ra được kiểu hoặc có nhiều nghiệm.
+For generic functions, the resolver may need to infer type parameters from arguments and the expected return type. If the DSL has generics, inference rules must clearly specify cases where types cannot be inferred or where multiple solutions exist.
 
-Không nên để overload resolution phụ thuộc vào thứ tự đăng ký hàm nếu điều đó không được quy định. Tính xác định giúp kết quả biên dịch ổn định giữa các môi trường.
+Overload resolution should not depend on function registration order unless explicitly specified. Determinism keeps compilation results stable across environments.
 
-## 12. Liên kết tham chiếu đến trường và schema dữ liệu
+## 12. Binding References to Fields and Data Schemas
 
-Trong DSL truy vấn hoặc xử lý dữ liệu, tên trường thường được phân giải dựa trên schema của nguồn:
+In query or data-processing DSLs, field names are usually resolved against the source's schema:
 
 ~~~text
 source orders as o
@@ -612,11 +612,11 @@ filter o.status == "PAID"
 aggregate total = sum(o.amount)
 ~~~
 
-Resolver cần biết alias o đại diện cho nguồn orders. Sau đó member resolver kiểm tra status và amount có tồn tại trong schema của orders hay không.
+The resolver needs to know that alias `o` represents the `orders` source. Then the member resolver checks whether `status` and `amount` exist in the `orders` schema.
 
-### 12.1. Alias nguồn
+### 12.1. Source Aliases
 
-Alias tạo tên ngắn cho một nguồn hoặc quan hệ:
+Aliases create a short name for a source or relation:
 
 ~~~text
 source customers as c
@@ -625,41 +625,41 @@ source orders as o
 join c and o on c.id == o.customer_id
 ~~~
 
-Trong biểu thức c.id, c phải liên kết đến alias nguồn customers; id được tìm trong schema tương ứng. Nếu hai nguồn đều có trường id, tiền tố alias giúp phân biệt.
+In the expression `c.id`, `c` must bind to the `customers` source alias; `id` is looked up in the corresponding schema. If both sources have an `id` field, the alias prefix disambiguates them.
 
-### 12.2. Trường không xác định
+### 12.2. Unknown Fields
 
-Nếu viết:
+If written as:
 
 ~~~text
 filter customer_status == "ACTIVE"
 ~~~
 
-nhưng schema không có customer_status, resolver báo unknown field. Chẩn đoán hữu ích có thể nêu nguồn đang được tham chiếu và các tên gần giống nếu việc gợi ý là đáng tin cậy.
+yet the schema lacks `customer_status`, the resolver reports an unknown field. A helpful diagnostic can name the referenced source and similar names if suggestions are reliable.
 
-### 12.3. Trường trùng tên
+### 12.3. Colliding Field Names
 
-Khi join hai nguồn có cùng tên trường, DSL có thể yêu cầu qualified field:
+When joining two sources that share a field name, the DSL can require qualified fields:
 
 ~~~text
 filter c.id == o.customer_id
 ~~~
 
-Nếu DSL cho phép dùng id không có alias, cần quy định cách xử lý khi nhiều nguồn cùng có trường đó. Báo ambiguous field thường an toàn hơn việc chọn tùy tiện một nguồn.
+If the DSL allows using `id` without an alias, it must specify how to handle cases where multiple sources contain that field. Reporting an ambiguous field is generally safer than arbitrarily picking one source.
 
-### 12.4. Schema động
+### 12.4. Dynamic Schemas
 
-Một số nguồn chỉ cung cấp schema tại runtime. Khi đó, resolver có thể liên kết tên trường ở mức biểu tượng tạm thời hoặc trì hoãn kiểm tra đến lúc đọc nguồn. Thông báo lỗi cần phân biệt tên chưa thể xác minh tĩnh với tên đã được xác nhận.
+Some sources provide schemas only at runtime. In that case, the resolver may bind field names at a provisional symbolic level or defer checking until reading the source. Error messages must distinguish names that cannot be statically verified from names that have been verified.
 
-Nếu schema thay đổi theo thời gian, kết quả liên kết có thể cần gắn với phiên bản schema hoặc metadata của nguồn để lần chạy có thể tái lập.
+If schemas change over time, binding results may need to be tied to the schema version or source metadata so runs remain reproducible.
 
-## 13. Liên kết tham chiếu trong AST và IR
+## 13. Reference Bindings in AST and IR
 
-Sau khi resolve, công cụ cần lưu kết quả theo cách ổn định và dễ dùng.
+After resolution, tooling must store the results in a stable and usable form.
 
-### 13.1. Gắn symbol trực tiếp vào nút tham chiếu
+### 13.1. Attaching Symbols Directly to Reference Nodes
 
-Một cách là nút tham chiếu giữ symbol:
+One approach is for reference nodes to hold the symbol:
 
 ~~~text
 NameReference
@@ -667,11 +667,11 @@ NameReference
     symbolId = 205
 ~~~
 
-Ưu điểm là visitor có thể truy cập symbol ngay từ nút. Hạn chế là AST có thể trở nên mutable hoặc phụ thuộc vào symbol table của compilation hiện tại.
+The advantage is that visitors can access the symbol directly from the node. The drawback is that the AST can become mutable or tied to the current compilation's symbol table.
 
-### 13.2. Dùng bảng liên kết riêng
+### 13.2. Using a Separate Binding Table
 
-Một cách khác là giữ AST gần như bất biến và lưu liên kết bên ngoài:
+Another approach keeps the AST largely immutable and stores bindings externally:
 
 ~~~text
 ReferenceBindingTable
@@ -680,11 +680,11 @@ ReferenceBindingTable
     node-61 -> symbol-310
 ~~~
 
-Cách này tách cú pháp khỏi kết quả phân tích. Nó hữu ích khi một AST nguồn cần được dùng bởi nhiều cấu hình hoặc môi trường khác nhau.
+This separates syntax from analysis results. It is useful when a single source AST needs to be used across multiple different configurations or environments.
 
-### 13.3. Chuyển tham chiếu thành symbol reference trong IR
+### 13.3. Converting References to Symbol References in IR
 
-IR có thể thay tên văn bản bằng symbol ID hoặc slot đã xác định:
+The IR can replace textual names with symbol IDs or assigned slots:
 
 ~~~text
 LoadSymbol(symbol-205)
@@ -693,85 +693,85 @@ Multiply
     LoadConstant(0.08)
 ~~~
 
-Khi đó runtime không phải tra tên lại theo chuỗi ở mọi lần thực thi. Việc dùng symbol ID hoặc slot cũng giúp phân biệt các biến cùng tên ở những scope khác nhau.
+Then the runtime does not need to look up names by string on every execution. Using symbol IDs or slots also distinguishes variables with the same name in different scopes.
 
-### 13.4. Bảo toàn thông tin nguồn
+### 13.4. Preserving Source Information
 
-Dù dùng symbol ID trong IR, công cụ vẫn nên giữ source span hoặc source map để báo lỗi và hỗ trợ gỡ lỗi. Một lỗi xảy ra khi đọc symbol-205 cần được ánh xạ về tham chiếu trong file DSL mà người dùng đã viết.
+Even when using symbol IDs in the IR, tooling should still retain source spans or source maps for error reporting and debugging. An error occurring when reading `symbol-205` must map back to the reference in the DSL file that the user wrote.
 
-## 14. Liên kết tham chiếu và thực thi
+## 14. Reference Binding and Execution
 
-Khi chương trình đã được phân giải, runtime có thể truy cập symbol theo cơ chế phù hợp:
+Once a program is resolved, the runtime can access symbols through appropriate mechanisms:
 
-- Biến local được ánh xạ vào slot trong activation frame.
-- Biến môi trường được lưu trong environment object.
-- Hàm được liên kết đến implementation hoặc function handle.
-- Trường dữ liệu được ánh xạ đến cột hoặc vị trí trong record.
-- Resource name được liên kết đến handle đã được kiểm tra quyền.
+- Local variables are mapped to slots in an activation frame.
+- Environment variables are stored in an environment object.
+- Functions are bound to implementations or function handles.
+- Data fields are mapped to columns or record positions.
+- Resource names are bound to permission-checked handles.
 
-Ví dụ:
+For example:
 
 ~~~text
 let threshold = 100
 filter amount > threshold
 ~~~
 
-Sau binding, tham chiếu threshold có thể trỏ đến slot 0 trong frame hiện tại. Khi interpreter chạy biểu thức, nó đọc giá trị từ slot thay vì tìm chuỗi threshold trong một map tổng quát.
+After binding, the `threshold` reference can point to slot 0 in the current frame. When the interpreter evaluates the expression, it reads the value from the slot instead of searching for the string `"threshold"` in a general map.
 
-Tuy nhiên, không phải mọi tham chiếu đều được cố định hoàn toàn khi biên dịch. DSL hỗ trợ dynamic plugin, biến môi trường hoặc schema runtime có thể cần một bước lookup lúc chạy. Trường hợp này nên được xác định rõ và có chính sách lỗi riêng.
+However, not all references are completely fixed at compile time. DSLs supporting dynamic plugins, environment variables, or runtime schemas may require a lookup step at runtime. Such cases should be clearly identified and have separate error policies.
 
-### 14.1. Static binding
+### 14.1. Static Binding
 
-Static binding xác định đích tham chiếu trước khi thực thi. Lợi ích:
+Static binding determines the reference target prior to execution. Benefits:
 
-- Phát hiện tên không tồn tại sớm.
-- Hỗ trợ kiểm tra kiểu và quyền tĩnh.
-- Giảm tra cứu chuỗi trong runtime.
-- Tạo kế hoạch thực thi ổn định và dễ phân tích.
+- Early detection of non-existent names.
+- Supports static type and permission checking.
+- Reduces string lookups at runtime.
+- Produces a stable and analyzable execution plan.
 
-### 14.2. Dynamic lookup
+### 14.2. Dynamic Lookup
 
-Dynamic lookup tìm đích tham chiếu tại thời điểm chạy. Nó có thể cần thiết khi tên phụ thuộc dữ liệu, plugin được nạp muộn hoặc môi trường thực thi. Đổi lại, lỗi có thể chỉ xuất hiện khi thao tác được thực hiện và kết quả có thể phụ thuộc cấu hình runtime.
+Dynamic lookup locates the reference target at runtime. It may be necessary when names depend on data, lazily loaded plugins, or the execution environment. In return, errors may surface only when the operation executes, and results can depend on runtime configuration.
 
-Nếu dùng dynamic lookup, nên giới hạn namespace và quyền truy cập. Không nên để một chuỗi do dữ liệu người dùng cung cấp tự do truy cập mọi hàm hoặc tài nguyên trong engine.
+If dynamic lookup is used, namespaces and access permissions should be restricted. User-supplied data strings should not freely access arbitrary functions or resources in the engine.
 
-## 15. Liên kết tham chiếu, quyền truy cập và an toàn
+## 15. Reference Binding, Access Permissions, and Safety
 
-Việc tìm thấy symbol không đồng nghĩa người dùng được phép sử dụng nó. Resolver có thể xác định tên, nhưng bước kiểm tra visibility hoặc authorization phải xác nhận quyền phù hợp.
+Finding a symbol does not mean the user is permitted to use it. The resolver can identify the name, yet visibility or authorization checks must confirm appropriate permissions.
 
-Ví dụ:
+For example:
 
 ~~~text
 import finance.internal.calculatePayroll
 ~~~
 
-Module có thể tồn tại và export một symbol, nhưng người dùng hiện tại không có quyền gọi nó. Công cụ cần phân biệt:
+The module may exist and export a symbol, yet the current user lacks permission to call it. Tooling needs to distinguish:
 
-- Không tìm thấy module hoặc symbol.
-- Symbol tồn tại nhưng không được export.
-- Symbol được export nhưng caller không có quyền.
-- Symbol được phép dùng nhưng tham số hoặc ngữ cảnh không hợp lệ.
+- Module or symbol not found.
+- Symbol exists but is not exported.
+- Symbol is exported, but the caller lacks permission.
+- Symbol is permitted, yet arguments or context are invalid.
 
-Quyền có thể được kiểm tra tĩnh dựa trên vai trò đã biết, hoặc kiểm tra tại runtime nếu phụ thuộc danh tính phiên chạy và chính sách động.
+Permissions can be checked statically based on known roles, or checked at runtime if dependent on session identity and dynamic policies.
 
-Đặc biệt với DSL cho phép gọi hàm hoặc truy cập tài nguyên, không nên coi name resolution là một cơ chế bảo mật. Việc liên kết tên phải đi kèm kiểm tra quyền ở ranh giới thực thi, vì quyền có thể thay đổi sau khi chương trình được biên dịch.
+Especially in DSLs that allow calling functions or accessing resources, name resolution must not be treated as a security mechanism. Name binding must be paired with permission checks at execution boundaries, because permissions can change after the program is compiled.
 
-## 16. Thông báo lỗi khi liên kết tham chiếu thất bại
+## 16. Error Messages When Reference Binding Fails
 
-Các lỗi liên kết thường gặp:
+Common binding errors:
 
-| Loại lỗi | Tình huống | Chẩn đoán phù hợp |
+| Error Kind | Situation | Appropriate Diagnostic |
 |---|---|---|
-| Unresolved reference | Không tìm thấy tên trong các scope | Tên chưa được khai báo hoặc chưa được import |
-| Duplicate declaration | Hai khai báo cùng tên trong một scope không cho phép | Chỉ rõ cả vị trí khai báo đầu và khai báo trùng |
-| Ambiguous reference | Nhiều symbol cùng phù hợp | Liệt kê các ứng viên và yêu cầu tên đủ điều kiện |
-| Wrong symbol kind | Dùng biến như hàm hoặc kiểu như giá trị | Nêu loại symbol thực tế và loại mong đợi |
-| Inaccessible symbol | Symbol tồn tại nhưng không được phép truy cập | Nêu quy tắc visibility hoặc quyền bị vi phạm |
-| Unknown member | Thành viên không tồn tại trên kiểu hoặc schema | Chỉ rõ receiver và thành viên không tìm thấy |
-| Invalid overload | Không có hoặc có nhiều overload phù hợp | Hiển thị chữ ký và kiểu đối số liên quan |
-| Import cycle | Các module tạo phụ thuộc vòng không được phép | Hiển thị chu trình module |
+| Unresolved reference | Name not found in scopes | Name is undeclared or not imported |
+| Duplicate declaration | Two declarations with the same name in a disallowing scope | Indicate both first and duplicate declaration locations |
+| Ambiguous reference | Multiple symbols match equally | List candidates and request a qualified name |
+| Wrong symbol kind | Using a variable as a function or a type as a value | State actual symbol kind and expected kind |
+| Inaccessible symbol | Symbol exists but access is disallowed | State violated visibility or permission rule |
+| Unknown member | Member does not exist on type or schema | Indicate receiver and missing member |
+| Invalid overload | No matching overload or multiple matching overloads | Show related signatures and argument types |
+| Import cycle | Modules form a forbidden dependency cycle | Show the module cycle |
 
-### 16.1. Ví dụ unresolved reference
+### 16.1. Unresolved Reference Example
 
 ~~~text
 rule "report" {
@@ -779,15 +779,15 @@ rule "report" {
 }
 ~~~
 
-Nếu không có khai báo totalAmount trong scope có thể nhìn thấy, công cụ có thể báo:
+If there is no `totalAmount` declaration in visible scopes, tooling can report:
 
 ~~~text
 report.dsl:2:12: error DSL-NAME-001
-Không tìm thấy tên "totalAmount" trong phạm vi hiện tại.
-Hãy kiểm tra khai báo hoặc import tương ứng.
+Name "totalAmount" not found in the current scope.
+Check the corresponding declaration or import.
 ~~~
 
-### 16.2. Ví dụ ambiguous reference
+### 16.2. Ambiguous Reference Example
 
 ~~~text
 import billing.*
@@ -796,15 +796,15 @@ import shipping.*
 calculateTax(100)
 ~~~
 
-Thông báo nên nêu hai ứng viên billing.calculateTax và shipping.calculateTax, sau đó gợi ý dùng tên đủ điều kiện hoặc alias.
+The message should name both candidates `billing.calculateTax` and `shipping.calculateTax`, then suggest using a qualified name or alias.
 
-### 16.3. Gợi ý tên gần giống
+### 16.3. Suggesting Similar Names
 
-Một resolver có thể đề xuất tên gần giống nếu khoảng cách ký tự nhỏ và namespace đủ rõ. Ví dụ viết cusotmerId có thể được gợi ý customerId. Gợi ý chỉ là trợ giúp; không được tự động liên kết sang một tên khác nếu việc đó có thể thay đổi ý nghĩa.
+A resolver can suggest similar names if edit distance is small and the namespace is clear enough. For instance, writing `cusotmerId` might trigger a suggestion for `customerId`. Suggestions are only an aid; never automatically bind to another name if doing so could alter meaning.
 
-## 17. Triển khai name resolver trong Java
+## 17. Implementing a Name Resolver in Java
 
-Một triển khai đơn giản có thể dùng lớp Scope chứa bảng symbol và tham chiếu đến scope cha.
+A simple implementation can use a `Scope` class holding a symbol table and a reference to a parent scope.
 
 ~~~java
 final class Symbol {
@@ -874,11 +874,11 @@ final class Scope {
 }
 ~~~
 
-Trong ví dụ này, declare từ chối khai báo trùng trong cùng scope. resolve tra scope hiện tại trước rồi đi lên scope cha, do đó hỗ trợ shadowing theo lexical scope. Đây là nền tảng minh họa; triển khai thực tế cần thêm source location, namespace, visibility, overload, import và chẩn đoán.
+In this example, `declare` rejects duplicate declarations in the same scope. `resolve` searches the current scope first and then walks up to parent scopes, thereby supporting lexical-scope shadowing. This is an illustrative foundation; a real implementation must add source locations, namespaces, visibility, overloading, imports, and diagnostics.
 
-### 17.1. Gắn kết quả vào AST
+### 17.1. Attaching Results to the AST
 
-Sau khi resolve, một nút tham chiếu có thể giữ symbol:
+After resolution, a reference node can hold the symbol:
 
 ~~~java
 final class NameReference {
@@ -903,134 +903,134 @@ final class NameReference {
 }
 ~~~
 
-Trong compiler lớn, có thể ưu tiên AST bất biến và lưu binding trong một bảng riêng thay vì sửa trực tiếp node. Nếu dùng cách mutable, cần bảo đảm mỗi tham chiếu chỉ được bind một lần trong một phiên phân tích và không tái sử dụng AST đã bind cho môi trường khác mà không làm mới kết quả.
+In a large compiler, an immutable AST with bindings stored in a separate table may be preferred over mutating nodes directly. If using a mutable approach, ensure each reference is bound only once per analysis session and do not reuse a bound AST for another environment without refreshing results.
 
-### 17.2. Phân biệt khai báo trùng với shadowing
+### 17.2. Distinguishing Duplicate Declarations from Shadowing
 
-Khi thêm symbol, resolver cần biết scope hiện tại và scope cha. Nếu tên đã tồn tại trong scope hiện tại, đó có thể là duplicate declaration. Nếu tên chỉ tồn tại trong scope cha, DSL có thể cho phép hoặc cấm shadowing theo chính sách.
+When adding a symbol, the resolver needs to know the current scope and parent scopes. If the name already exists in the current scope, it may be a duplicate declaration. If the name exists only in a parent scope, the DSL can allow or forbid shadowing according to policy.
 
-Không nên dùng một lệnh put đơn giản rồi ghi đè symbol cũ mà không kiểm tra. Làm như vậy sẽ mất thông tin về khai báo trước và khiến chẩn đoán duplicate hoặc shadowing không chính xác.
+Do not use a simple `put` call that overwrites the old symbol without checking. Doing so loses information about the prior declaration and makes duplicate or shadowing diagnostics inaccurate.
 
-## 18. Phân giải gia tăng và thay đổi chương trình
+## 18. Incremental Resolution and Program Edits
 
-Trong IDE hoặc môi trường chỉnh sửa trực tiếp, người dùng có thể thay đổi một phần DSL liên tục. Phân tích lại toàn bộ dự án sau mỗi ký tự có thể tốn kém. Incremental name resolution cập nhật các liên kết bị ảnh hưởng bởi thay đổi.
+In an IDE or live-editing environment, users may modify parts of a DSL continuously. Re-analyzing the entire project after every character can be costly. Incremental name resolution updates bindings affected by changes.
 
-Ví dụ, nếu người dùng đổi tên biến discount thành rebate, công cụ cần:
+For example, if the user renames the variable `discount` to `rebate`, tooling needs to:
 
-1. Cập nhật symbol của khai báo.
-2. Tìm các tham chiếu đang liên kết đến symbol đó.
-3. Cập nhật hoặc đánh dấu các tham chiếu cần resolve lại.
-4. Báo lỗi ở những vị trí còn dùng tên cũ.
-5. Cập nhật gợi ý hoàn thành và điều hướng trong IDE.
+1. Update the declaration's symbol.
+2. Find references bound to that symbol.
+3. Update or mark references that need re-resolution.
+4. Report errors at sites still using the old name.
+5. Update completion suggestions and navigation in the IDE.
 
-### 18.1. Symbol ID ổn định
+### 18.1. Stable Symbol IDs
 
-Nếu mỗi lần parse lại tạo ID hoàn toàn mới cho mọi symbol, các công cụ IDE khó giữ trạng thái như selection, diagnostics hoặc cache. Một hệ thống có thể duy trì ID ổn định qua các lần chỉnh sửa khi khai báo vẫn được nhận diện là cùng một thành phần.
+If every re-parse generates completely new IDs for all symbols, IDE tools struggle to preserve state such as selection, diagnostics, or caches. A system can maintain stable IDs across edits when a declaration is still recognized as the same component.
 
-Tuy nhiên, ID ổn định cần được quản lý cẩn thận khi di chuyển hoặc sao chép khai báo. Hai khai báo mới không được vô tình dùng chung ID.
+However, stable IDs must be managed carefully when moving or copying declarations. Two new declarations must never accidentally share an ID.
 
-### 18.2. Cache kết quả phân giải
+### 18.2. Caching Resolution Results
 
-Resolver có thể cache kết quả cho tham chiếu dựa trên:
+A resolver can cache results for references based on:
 
-- Node ID hoặc source span.
+- Node ID or source span.
 - Scope ID.
-- Phiên bản symbol table.
-- Phiên bản module và import.
-- Schema hoặc metadata môi trường.
+- Symbol table version.
+- Module and import versions.
+- Schema or environment metadata.
 
-Khi một khai báo hoặc import thay đổi, cache phụ thuộc vào nó cần được vô hiệu hóa. Nếu không, tham chiếu có thể tiếp tục trỏ đến symbol đã lỗi thời.
+When a declaration or import changes, caches depending on it must be invalidated. Otherwise, references may continue pointing to stale symbols.
 
-### 18.3. Rename refactoring
+### 18.3. Rename Refactoring
 
-Một tính năng rename an toàn nên dựa trên symbol binding. Khi đổi tên khai báo, công cụ chỉ cập nhật các tham chiếu liên kết đến symbol đó. Nó không nên thay mọi chuỗi có cùng ký tự, vì một chuỗi có thể là tên ở scope khác, tên trường độc lập hoặc nội dung literal.
+A safe rename feature should rely on symbol bindings. When renaming a declaration, tooling updates only the references bound to that symbol. It should not replace every string with the same characters, because a string might be a name in another scope, an independent field name, or literal content.
 
-## 19. Quy trình liên kết tham chiếu tổng quát
+## 19. General Reference-Binding Workflow
 
-Một quy trình có thể áp dụng cho DSL có scope và module:
+A workflow applicable to DSLs with scopes and modules:
 
-1. **Tạo cấu trúc AST.** Giữ riêng nút khai báo và nút tham chiếu tên.
-2. **Tạo namespace và scope.** Xác định phạm vi cấp chương trình, module, rule, hàm và block.
-3. **Đăng ký khai báo.** Tạo symbol và phát hiện khai báo trùng trong cùng scope.
-4. **Xử lý import và export.** Xác định symbol nào được đưa vào module hiện tại và symbol nào có thể truy cập.
-5. **Phân giải tên đơn.** Tra cứu theo thứ tự scope và namespace đã định nghĩa.
-6. **Phân giải tên đủ điều kiện.** Đi qua các namespace hoặc thành viên theo từng thành phần.
-7. **Chọn overload.** Nếu tên tham chiếu đến nhóm hàm, dùng kiểu đối số và quy tắc overload để chọn một symbol.
-8. **Kiểm tra visibility và loại symbol.** Xác nhận tham chiếu được phép và phù hợp với ngữ cảnh.
-9. **Gắn binding.** Lưu symbol ID hoặc kết quả trong binding table.
-10. **Báo lỗi và cảnh báo.** Xử lý unresolved, duplicate, ambiguous, inaccessible và shadowing.
-11. **Chuyển sang phân tích kiểu hoặc IR.** Các giai đoạn sau dùng liên kết đã xác định.
+1. **Build the AST structure.** Keep declaration nodes and name-reference nodes distinct.
+2. **Create namespaces and scopes.** Define program-level, module, rule, function, and block scopes.
+3. **Register declarations.** Create symbols and detect duplicate declarations in the same scope.
+4. **Process imports and exports.** Determine which symbols are brought into the current module and which symbols are accessible.
+5. **Resolve simple names.** Look up according to the defined scope and namespace order.
+6. **Resolve qualified names.** Traverse namespaces or members segment by segment.
+7. **Select overloads.** If a name references a group of functions, use argument types and overload rules to select one symbol.
+8. **Check visibility and symbol kind.** Confirm the reference is permitted and fits the context.
+9. **Attach bindings.** Store the symbol ID or result in the binding table.
+10. **Report errors and warnings.** Handle unresolved, duplicate, ambiguous, inaccessible, and shadowing cases.
+11. **Proceed to type analysis or IR.** Subsequent stages use the resolved bindings.
 
-Với DSL nhỏ, một số bước có thể gộp. Với DSL nhiều module hoặc có schema động, việc phân tách giúp quản lý phụ thuộc và tái phân tích tốt hơn.
+For small DSLs, some steps can be merged. For multi-module DSLs or dynamic schemas, separating them helps manage dependencies and re-analysis better.
 
-## 20. Những quyết định thiết kế cần ghi rõ
+## 20. Design Decisions to Specify Explicitly
 
-Khi đặc tả liên kết tham chiếu, nhóm thiết kế DSL cần trả lời:
+When specifying reference binding, the DSL design team should answer:
 
-- Tên có phân biệt hoa thường không?
-- Những loại khai báo nào dùng chung namespace?
-- Scope nào được tạo bởi block, function, rule hoặc module?
-- Tra cứu tên đi từ scope trong ra ngoài theo thứ tự nào?
-- Shadowing có được phép không?
-- Khai báo có thể xuất hiện sau tham chiếu không?
-- Có hỗ trợ import wildcard, import chọn lọc và alias không?
-- Có hỗ trợ qualified name và namespace lồng nhau không?
-- Hàm có overload hoặc generic không?
-- Trường dữ liệu được resolve từ schema tĩnh hay schema runtime?
-- Symbol có visibility hoặc quyền truy cập không?
-- Binding được lưu trực tiếp trong AST hay trong bảng riêng?
-- Khi module hoặc schema thay đổi, kết quả binding được cập nhật thế nào?
-- Runtime có cho phép dynamic lookup không và trong phạm vi nào?
+- Are names case-sensitive?
+- Which declaration kinds share a namespace?
+- Which scopes are created by blocks, functions, rules, or modules?
+- In what order does name lookup proceed from inner scopes outward?
+- Is shadowing allowed?
+- Can declarations appear after references?
+- Are wildcard imports, selective imports, and aliases supported?
+- Are qualified names and nested namespaces supported?
+- Do functions have overloading or generics?
+- Are data fields resolved from static schemas or runtime schemas?
+- Do symbols have visibility or access permissions?
+- Are bindings stored directly in the AST or in a separate table?
+- When modules or schemas change, how are binding results updated?
+- Does the runtime allow dynamic lookup, and within what scope?
 
-Những quy tắc này là một phần của ngữ nghĩa ngôn ngữ. Nếu không được đặc tả, cùng một chương trình có thể được các công cụ khác nhau hiểu theo cách khác nhau.
+These rules are part of the language's semantics. Without specification, the same program may be interpreted differently by different tools.
 
-## 21. Những sai lầm thường gặp
+## 21. Common Mistakes
 
-### 21.1. Chỉ so sánh chuỗi tên
+### 21.1. Comparing Only Name Strings
 
-Hai tên giống nhau không nhất thiết là cùng một symbol. Scope, namespace và vị trí khai báo quyết định mối liên hệ. Dùng chuỗi làm định danh duy nhất sẽ gây lỗi khi có shadowing hoặc module.
+Two identical names are not necessarily the same symbol. Scope, namespace, and declaration location determine the relationship. Using strings as unique identifiers causes bugs when shadowing or modules exist.
 
-### 21.2. Gộp khai báo và tham chiếu
+### 21.2. Conflating Declarations and References
 
-Khai báo tạo symbol; tham chiếu sử dụng symbol. Nếu không phân biệt hai vai trò, compiler khó kiểm tra khai báo trùng, tìm tất cả nơi sử dụng và thực hiện rename an toàn.
+A declaration creates a symbol; a reference uses a symbol. Without distinguishing the two roles, the compiler struggles to check duplicate declarations, find all usages, and perform safe renames.
 
-### 21.3. Không định nghĩa thứ tự tra cứu
+### 21.3. Failing to Define Lookup Order
 
-Nếu không rõ local, parent, import và built-in được ưu tiên ra sao, resolver có thể chọn kết quả khác nhau. Cần quy định thứ tự và không dựa vào thứ tự duyệt file ngẫu nhiên.
+If it is unclear how locals, parents, imports, and built-ins are prioritized, the resolver may pick different results. Define a deterministic order and never rely on arbitrary file traversal order.
 
-### 21.4. Cho phép shadowing mà không cảnh báo
+### 21.4. Allowing Shadowing Without Warnings
 
-Shadowing có thể hợp lệ nhưng cũng dễ làm người đọc nhầm giá trị. Cân nhắc cảnh báo hoặc yêu cầu tên đủ rõ ở những miền nhạy cảm.
+Shadowing can be valid, yet it also easily misleads readers about values. Consider emitting warnings or requiring sufficiently clear names in sensitive domains.
 
-### 21.5. Tự chọn một tham chiếu mơ hồ
+### 21.5. Arbitrarily Choosing an Ambiguous Reference
 
-Chọn symbol đầu tiên tìm thấy có thể làm chương trình phụ thuộc thứ tự import. Khi không có quy tắc ưu tiên rõ ràng, phải báo ambiguous reference.
+Picking the first symbol found can make the program depend on import order. When there is no clear precedence rule, report an ambiguous reference.
 
-### 21.6. Coi import là bản sao khai báo
+### 21.6. Treating Imports as Copies of Declarations
 
-Import nên tạo khả năng truy cập đến symbol gốc hoặc alias của nó. Tạo một symbol độc lập không có liên kết đến khai báo gốc có thể làm sai điều hướng, quyền và metadata.
+An import should provide access to the original symbol or an alias of it. Creating an independent symbol without a link to the original declaration can break navigation, permissions, and metadata.
 
-### 21.7. Bỏ qua quyền truy cập
+### 21.7. Ignoring Access Permissions
 
-Resolve thành công không có nghĩa thao tác được phép. Visibility và authorization cần được kiểm tra theo chính sách của DSL và môi trường thực thi.
+Successful resolution does not mean an operation is allowed. Visibility and authorization must be checked according to DSL and runtime policies.
 
-### 21.8. Không cập nhật binding sau chỉnh sửa
+### 21.8. Failing to Update Bindings After Edits
 
-IDE hoặc compiler gia tăng có thể giữ binding cũ sau khi khai báo, import hoặc schema thay đổi. Cần version hóa scope và vô hiệu hóa cache phụ thuộc.
+IDEs or incremental compilers may keep stale bindings after declarations, imports, or schemas change. Version scopes and invalidate dependent caches.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-1. Liên kết tham chiếu là gì? Phân biệt khai báo, tham chiếu và symbol.
-2. Vì sao hai tên giống nhau có thể liên kết đến hai symbol khác nhau?
-3. Mô tả cách resolver tìm một tên trong lexical scope.
-4. Phân biệt lexical scope và dynamic scope.
-5. Qualified name và namespace giúp giải quyết xung đột tên như thế nào?
-6. Import chọn lọc, import wildcard và alias import khác nhau ra sao?
-7. Khi nào cần phân giải nhiều lượt thay vì một lượt?
-8. Shadowing khác duplicate declaration như thế nào?
-9. Vì sao overload resolution cần xét kiểu đối số ngoài tên hàm?
-10. Trong DSL truy vấn, tên trường được liên kết với schema và alias nguồn như thế nào?
-11. So sánh việc gắn symbol trực tiếp vào AST với lưu binding trong bảng riêng.
-12. Vì sao rename refactoring cần dựa trên symbol binding thay vì thay thế chuỗi?
-13. Hãy đề xuất quy tắc phân giải tên cho DSL có module, biến cục bộ, hàm built-in và import.
-14. Nêu các loại lỗi cần báo khi một tham chiếu không thể liên kết duy nhất.
+1. What is reference binding? Distinguish declarations, references, and symbols.
+2. Why can two identical names bind to two different symbols?
+3. Describe how a resolver finds a name in lexical scope.
+4. Distinguish lexical scope and dynamic scope.
+5. How do qualified names and namespaces help resolve name conflicts?
+6. How do selective imports, wildcard imports, and aliased imports differ?
+7. When is multi-pass resolution needed instead of single-pass resolution?
+8. How does shadowing differ from duplicate declaration?
+9. Why does overload resolution need to examine argument types in addition to function names?
+10. In a query DSL, how are field names bound to schemas and source aliases?
+11. Compare attaching symbols directly to the AST with storing bindings in a separate table.
+12. Why should rename refactoring rely on symbol bindings instead of string replacement?
+13. Propose name resolution rules for a DSL with modules, local variables, built-in functions, and imports.
+14. List the kinds of errors to report when a reference cannot be uniquely bound.

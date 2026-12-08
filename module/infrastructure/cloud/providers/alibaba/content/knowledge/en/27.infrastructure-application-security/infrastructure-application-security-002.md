@@ -1,119 +1,119 @@
-# Security Center và quản lý tình trạng bảo mật máy chủ trên Alibaba Cloud
+# Security Center and Server Security Posture Management on Alibaba Cloud
 
-## 1. Mục tiêu và bài toán vận hành
+## 1. Objectives and Operational Challenges
 
-Trong module `CLOUD_PROVIDERS_ALIBABA`, người học xây dựng và vận hành ứng dụng trên Alibaba Cloud qua tài khoản, phân quyền RAM, VPC, ECS, OSS, cơ sở dữ liệu, container, serverless và các dịch vụ sự kiện. Mỗi tài nguyên có cấu hình bảo mật riêng. Ngay cả khi ứng dụng đang hoạt động ổn định, một máy chủ có thể chứa lỗ hổng hệ điều hành, cấu hình SSH yếu, tiến trình bất thường hoặc agent bảo mật ngừng hoạt động.
+In the `CLOUD_PROVIDERS_ALIBABA` module, learners build and operate applications on Alibaba Cloud across accounts, RAM permissions, VPC, ECS, OSS, databases, containers, serverless, and event services. Every resource has its own security configuration. Even when an application is running smoothly, a server may contain OS vulnerabilities, weak SSH configurations, anomalous processes, or a stopped security agent.
 
-**Alibaba Cloud Security Center** là nền tảng quản lý bảo mật cho tài sản cloud, cung cấp khả năng khám phá rủi ro, kiểm tra cấu hình, giám sát mối đe dọa và hỗ trợ xử lý sự cố. Bài học nằm trong chương **Bảo vệ hạ tầng và ứng dụng**, tập trung vào **quản lý tình trạng bảo mật máy chủ** (*server security posture*): biết máy nào đang được bảo vệ, máy nào có rủi ro, rủi ro quan trọng nhất là gì và đã khắc phục thực sự hay chưa.
+**Alibaba Cloud Security Center** is a security management platform for cloud assets that provides risk discovery, configuration checking, threat monitoring, and incident handling support. This lesson belongs to the **Infrastructure and Application Protection** chapter, focusing on **server security posture management**: knowing which servers are protected, which have risks, what the most critical risks are, and whether remediation has truly been verified.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **agent, phạm vi bản quyền bảo vệ, kiểm tra baseline, quản lý lỗ hổng, CSPM và cảnh báo xâm nhập**.
-2. Tổ chức kiểm kê ECS và host liên quan, kiểm tra Security Center agent online, xử lý trường hợp thiếu agent hoặc ngoại tuyến.
-3. Đọc security score, danh sách host có rủi ro và xây quy trình ưu tiên remediation theo mức phơi lộ, khả năng khai thác và tác động kinh doanh.
-4. Lập chính sách baseline host, phát hiện lỗ hổng Linux/Windows và phối hợp kiểm tra sai cấu hình cloud.
-5. Phân loại cảnh báo bảo mật, điều tra có chứng cứ, khắc phục có kiểm soát, quét xác minh và tránh whitelist sai.
-6. Đo mức độ bao phủ host, thời gian xử lý lỗ hổng/cảnh báo, tình trạng cập nhật và chi phí bảo vệ.
+1. Distinguish **agents, protection license scope, baseline checks, vulnerability management, CSPM, and intrusion alerts**.
+2. Organize inventory for ECS and related hosts, verify Security Center agent online status, and handle missing or offline agents.
+3. Interpret the security score and list of at-risk hosts, and build a remediation prioritization process based on exposure, exploitability, and business impact.
+4. Establish host baseline policies, detect Linux/Windows vulnerabilities, and coordinate cloud misconfiguration checks.
+5. Triage security alerts, investigate with evidence, remediate under change control, rescan to verify, and avoid improper whitelisting.
+6. Measure host coverage, vulnerability/alert remediation time, patch status, and protection costs.
 
-**Tình huống xuyên suốt:** ứng dụng Java `order-api` chạy trên nhiều ECS trong VPC và một số node ACK. ECS có Security Group chỉ mở cổng cần thiết, cơ sở dữ liệu ở mạng riêng và OSS lưu đối tượng. Nhóm muốn quản lý một **baseline chuẩn**, phát hiện máy chưa cài agent, ưu tiên vá OpenSSH/OS package, điều tra đăng nhập bất thường và kiểm soát chi phí khi ECS auto scaling.
+**Running scenario:** the Java application `order-api` runs on multiple ECS instances in a VPC and several ACK nodes. ECS instances have Security Groups opening only required ports, the database resides in a private network, and OSS stores objects. The team wants to manage a **standard baseline**, detect servers without agents installed, prioritize OpenSSH/OS package patching, investigate anomalous logins, and control costs when ECS auto-scales.
 
-> **Phạm vi:** ví dụ cấu hình, ngưỡng và thông số dưới đây phục vụ học tập. Tính năng, quyền, chi phí, console và khả năng quét thực tế phụ thuộc edition, model thanh toán, region, hệ điều hành và agent. Không coi hình ảnh Security Score màu xanh là bằng chứng hệ thống không còn lỗ hổng.
+> **Scope:** configuration examples, thresholds, and parameters below are for learning purposes. Actual features, permissions, pricing, console UI, and scanning capabilities depend on edition, billing model, region, operating system, and agent. Do not treat a green Security Score indicator as proof that the system has no vulnerabilities.
 
-## 2. Mô hình bảo mật: tài sản, phát hiện, ưu tiên và xác minh
+## 2. Security Model: Assets, Detection, Prioritization, and Verification
 
 ```mermaid
 flowchart LR
-    A["ECS / host ACK / máy chủ khác"] --> B["Asset Center: phát hiện & nhóm"]
-    A --> C["Security Center agent / agentless khi hỗ trợ"]
-    C --> D["Vulnerability, baseline, malware, hành vi"]
-    B --> E["Hồ sơ bảo mật máy chủ"]
+    A["ECS / ACK hosts / other servers"] --> B["Asset Center: discovery & grouping"]
+    A --> C["Security Center agent / agentless when supported"]
+    C --> D["Vulnerability, baseline, malware, behavior"]
+    B --> E["Server security posture"]
     D --> E
-    F["CSPM: cấu hình RAM/VPC/OSS/RDS..."] --> E
-    E --> G["Ưu tiên theo rủi ro & tác động"]
+    F["CSPM: RAM/VPC/OSS/RDS config..."] --> E
+    E --> G["Prioritize by risk & impact"]
     G --> H["Backup, change, patch, hardening"]
-    H --> I["Verify / rescan / kiểm tra nghiệp vụ"]
+    H --> I["Verify / rescan / business checks"]
     I --> J["Metrics, notifications, audit"]
     J --> G
 ```
 
-Một quy trình có thể kiểm toán cần trả lời các câu hỏi:
+An auditable workflow must answer these questions:
 
-- **Inventory:** có bao nhiêu máy chủ thực sự đang chạy, ai sở hữu, có Internet exposure hay không?
-- **Coverage:** bao nhiêu máy có agent online **và** cấp bảo vệ đúng edition/level? Máy tắt hoặc nằm ngoài scope được phân loại ra sao?
-- **Detection:** điểm yếu nào là OS vulnerability, application vulnerability, baseline misconfiguration hoặc dấu hiệu bị xâm nhập?
-- **Risk:** tài sản có quan trọng không, có nằm sau Security Group/private network không, CVE đã bị khai thác thực tế chưa, hậu quả là gì?
-- **Remediation:** ai sửa, sao lưu ở đâu, dự kiến gián đoạn bao lâu, đã test và rollback được chưa?
-- **Verification:** Security Center quét lại xác nhận trạng thái, ứng dụng vẫn đạt health check, không phát sinh regressions?
+- **Inventory:** how many servers are actually running, who owns them, and do they have Internet exposure?
+- **Coverage:** how many servers have an online agent **and** the proper edition/level protection entitlement? How are stopped or out-of-scope machines classified?
+- **Detection:** which findings are OS vulnerabilities, application vulnerabilities, baseline misconfigurations, or signs of compromise?
+- **Risk:** is the asset critical, is it behind a Security Group/private network, has the CVE been actively exploited, and what is the impact?
+- **Remediation:** who fixes it, where is the backup, what is the expected downtime, and has it been tested with a rollback plan?
+- **Verification:** does Security Center rescan confirm the status, does the application pass health checks, and are there no regressions?
 
-### 2.1. Phân biệt các năng lực quan trọng
+### 2.1. Distinguishing Key Capabilities
 
-| Năng lực | Phát hiện hoặc quản lý | Đầu ra | Giới hạn cần nhớ |
+| Capability | What It Detects or Manages | Output | Limitations to Remember |
 | --- | --- | --- | --- |
-| **Asset Center / Host Assets** | Máy chủ, nhóm, tag, trạng thái agent, exposed/unprotected | Danh mục tài sản và tình trạng bảo vệ | Asset có tên trong console không có nghĩa đã có agent online |
-| **Host security / CWPP** | Tiến trình, malware, login bất thường, web shell và host threats theo edition | Alert, dấu vết tiến trình, hành động xử lý | Phụ thuộc agent, level, OS, kết nối và license |
-| **Vulnerability Management** | CVE và điểm yếu của hệ điều hành/ứng dụng theo loại hỗ trợ | Danh sách ảnh hưởng, độ nghiêm trọng, hướng vá | Không bảo đảm phát hiện mọi CVE hoặc tự vá được |
-| **Baseline Risk Check** | Mật khẩu yếu và cấu hình OS/middleware/container theo rule | Failed/passed check và hướng hardening | Số item và quyền fix khác nhau theo edition/CSPM |
-| **CSPM** | Sai cấu hình cloud resource, identity, network, data và attack path khi có | Configuration risks, lời khuyên sửa | Có thể cần service-linked role và tính phí riêng |
-| **Security Score** | Chỉ số tổng hợp từ rủi ro/alert/phát hiện | Xu hướng quản trị bảo mật | Không thay cho risk register hoặc penetration test |
-| **Notifications** | Cảnh báo đã phát hiện đúng điều kiện chính sách | Email, internal message, DingTalk hoặc kênh hỗ trợ | Không mặc định gửi mọi loại alert/mọi độ nghiêm trọng |
+| **Asset Center / Host Assets** | Servers, groups, tags, agent status, exposed/unprotected | Asset catalog and protection status | An asset listed in the console does not mean its agent is online |
+| **Host security / CWPP** | Processes, malware, anomalous logins, web shells, and host threats by edition | Alerts, process traces, response actions | Depends on agent, level, OS, connectivity, and license |
+| **Vulnerability Management** | CVEs and OS/application weaknesses by supported types | Affected list, severity, fix guidance | Does not guarantee detecting every CVE or auto-patching all issues |
+| **Baseline Risk Check** | Weak passwords and OS/middleware/container configurations against rules | Failed/passed checks and hardening guidance | Number of items and fix permissions vary by edition/CSPM |
+| **CSPM** | Cloud resource, identity, network, data misconfigurations and attack paths when available | Configuration risks, fix recommendations | May require a service-linked role and separate charges |
+| **Security Score** | Composite index from risks/alerts/detections | Security governance trend | Does not replace a risk register or penetration test |
+| **Notifications** | Detected alerts matching policy conditions | Email, internal message, DingTalk, or supported channels | Does not send all alert types/severities by default |
 
-**Điểm khác biệt:** Security Group, RAM, WAF, Cloud Firewall, backup/snapshot, encryption và kiểm thử ứng dụng giải quyết những lớp rủi ro khác. Security Center giúp nhìn thấy, phát hiện và xử lý nhiều vấn đề, **không tự thay thế** các kiểm soát bảo mật đó.
+**Key distinction:** Security Groups, RAM, WAF, Cloud Firewall, backups/snapshots, encryption, and application testing address different risk layers. Security Center helps observe, detect, and remediate many issues; it **does not replace** those security controls.
 
-### 2.2. Agent và khả năng quét không cần agent
+### 2.2. Agent and Agentless Scanning Capabilities
 
-**Agent** là thành phần nhỏ chạy bên trong OS, thu thập dữ liệu tiến trình, network, đăng nhập và hỗ trợ thực thi nhiệm vụ quét/khắc phục mà phiên bản dịch vụ cho phép. Một số chức năng tăng cường dùng plugin; trên Linux, tiến trình bảo vệ phải có đặc quyền cao để theo dõi hành vi ở tầng hệ điều hành.
+The **agent** is a lightweight component running inside the OS that collects process, network, and login telemetry and executes scanning/remediation tasks allowed by the service edition. Some advanced capabilities use plugins; on Linux, the protection process requires elevated privileges to monitor OS-level behavior.
 
-**Agentless** là cách đánh giá bảo mật không yêu cầu cài agent cho một số loại tài sản/tác vụ được dịch vụ hỗ trợ. Dù hữu ích để bao phủ tài sản chưa thể cài agent, agentless **không phải** bản thay thế 1:1 cho mọi khả năng giám sát hành vi theo thời gian thực và hành động phản ứng của host agent.
+**Agentless** scanning is a security assessment method that does not require installing an agent for certain supported asset types/tasks. While useful for covering assets where an agent cannot yet be installed, agentless scanning is **not** a 1:1 replacement for all real-time behavioral monitoring and response actions of a host agent.
 
-Với ACK, cần phân biệt **OS của ECS node**, **container runtime**, **Kubernetes cluster**, **container image** và **Pod/workload**. Có agent trên node ECS không mặc nhiên có đầy đủ **container threat detection, image scanning hoặc Kubernetes posture**; các chức năng này có entitlement và điều kiện riêng.
+With ACK, distinguish **ECS node OS**, **container runtime**, **Kubernetes cluster**, **container images**, and **Pods/workloads**. Having an agent on an ECS node does not automatically provide full **container threat detection, image scanning, or Kubernetes posture**; those capabilities have separate entitlements and prerequisites.
 
-## 3. Phạm vi, edition và ranh giới trách nhiệm
+## 3. Scope, Editions, and Responsibility Boundaries
 
-### 3.1. Những loại server cần theo dõi
+### 3.1. Types of Servers to Monitor
 
-- **ECS public-facing:** web/API host, bastion hoặc jump host; ưu tiên vì có thể lộ ra Internet.
-- **ECS internal:** application, worker, cache/database tự quản lý; vẫn có nguy cơ lateral movement trong VPC.
-- **ACK worker node chạy trên ECS:** theo dõi host OS, kết hợp container/Kubernetes security nếu edition hỗ trợ.
-- **On-premises hoặc server cloud khác:** có thể dùng phương pháp cài agent/tích hợp được hỗ trợ; xác minh tài khoản, mạng và ủy quyền riêng.
-- **Ephemeral/Auto Scaling Group instance:** phải có quy trình đưa vào inventory và bảo vệ khi scale-out, không dựa vào danh sách tĩnh.
-- **Managed services như RDS/OSS:** kiểm tra posture cấu hình thông qua CSPM và tính năng sản phẩm; **không cài host agent** vào OS do nhà cung cấp quản lý.
+- **Public-facing ECS:** web/API hosts, bastions, or jump hosts; prioritized because they may be exposed to the Internet.
+- **Internal ECS:** application, worker, self-managed cache/database hosts; still carry lateral movement risk inside the VPC.
+- **ACK worker nodes running on ECS:** monitor host OS, combined with container/Kubernetes security if supported by the edition.
+- **On-premises or other cloud servers:** can use supported agent installation/integration methods; verify accounts, network, and authorization separately.
+- **Ephemeral / Auto Scaling Group instances:** must have a workflow to enroll into inventory and protection at scale-out rather than relying on static lists.
+- **Managed services like RDS/OSS:** check configuration posture through CSPM and product-native features; **do not install host agents** onto provider-managed OSes.
 
-### 3.2. Bật chức năng và chi phí theo phiên bản
+### 3.2. Enabling Features and Costs by Edition
 
-Security Center có **subscription** theo edition, **pay-as-you-go** theo level/tính năng và các dịch vụ gia tăng. Danh sách edition subscription gồm **Anti-virus, Advanced, Enterprise, Ultimate** cùng các gói bổ sung. Khả năng dùng, quota và giá thực tế thay đổi theo loại thanh toán.
+Security Center offers **subscription** by edition, **pay-as-you-go** by protection level/feature, and value-added services. Subscription editions include **Anti-virus, Advanced, Enterprise, and Ultimate** along with add-on packages. Actual capabilities, quotas, and pricing vary by billing type.
 
-Ví dụ về *phạm vi* (mang tính định hướng, phải xem bảng tính năng hiện hành):
+Illustrative *scope* examples (for orientation only; always check the current feature comparison table):
 
-| Nhóm | Nhu cầu điển hình | Cần xác minh |
+| Tier | Typical Needs | What to Verify |
 | --- | --- | --- |
-| Basic / Free | Xem tình trạng và các kiểm tra/cảnh báo cơ bản | Không mặc định có xử lý alert hoặc vá lỗ hổng đầy đủ |
-| Anti-virus | Chống malware ở host | Một số baseline check và remediations cần add-on |
-| Advanced | Bảo vệ host và vulnerability/baseline cơ bản | Chính sách baseline có thể chỉ gồm mật khẩu yếu và rule mặc định |
-| Enterprise | Host security nâng cao, baseline hệ điều hành/middleware | Container-specific checks có thể không bao gồm |
-| Ultimate | Nhu cầu host + container/Kubernetes security rộng hơn | Kiểm tra quota, loại tài sản, tính năng thực tế |
-| Agentic CSPM/feature add-on | Cloud configuration risk, baseline, attack path theo phạm vi mua | Có thể cần ủy quyền service-linked role và tính phí riêng |
+| Basic / Free | View posture and basic checks/alerts | Does not include full alert handling or vulnerability fixing by default |
+| Anti-virus | Host-level anti-malware | Some baseline checks and remediations require add-ons |
+| Advanced | Host protection and basic vulnerability/baseline | Baseline policies may only cover weak passwords and default rules |
+| Enterprise | Advanced host security, OS/middleware baselines | Container-specific checks may not be included |
+| Ultimate | Broader host + container/Kubernetes security needs | Verify quotas, asset types, and actual features |
+| Agentic CSPM / feature add-ons | Cloud configuration risks, baselines, attack paths by purchased scope | May require service-linked role authorization and separate billing |
 
-**Không cấp thêm bảo vệ chỉ dựa trên việc agent Online.** Trạng thái online cho biết agent liên lạc được; authorization/edition/level quyết định tính năng nào đang bảo vệ máy. Khi số lượng ECS tăng tự động, kiểm tra đủ capacity entitlement hoặc cơ chế burst/pay-as-you-go đã chọn.
+**Do not assume protection is active solely because the agent is Online.** Online status means the agent can communicate; authorization/edition/level determines which features actively protect the host. When ECS instances scale out automatically, verify sufficient capacity entitlement or the chosen burst/pay-as-you-go mechanism.
 
-**Lưu ý cập nhật 2026:** các mục baseline được quản lý trong khu vực **Risk Governance → CSPM / Baseline Risk** ở giao diện mới; một số tài liệu hoặc account cũ dùng tên mục khác. Luôn ưu tiên menu thực tế của tenant.
+**2026 update note:** baseline items are managed under **Risk Governance → CSPM / Baseline Risk** in the newer console UI; some older docs or accounts use different menu names. Always follow the actual tenant menu.
 
-### 3.3. Shared responsibility
+### 3.3. Shared Responsibility
 
-Alibaba Cloud vận hành cơ sở hạ tầng cloud; người sử dụng vẫn chịu trách nhiệm về tài khoản RAM, cấu hình VPC/Security Group, OS và package tự quản, mã ứng dụng, dữ liệu, secret và quy trình patching theo loại sản phẩm. Nếu phát hiện baseline yếu, Security Center **cảnh báo và hỗ trợ**, nhưng nhóm sở hữu máy vẫn phải đánh giá rủi ro và phê duyệt thay đổi.
+Alibaba Cloud operates the cloud infrastructure; users remain responsible for RAM accounts, VPC/Security Group configuration, self-managed OSes and packages, application code, data, secrets, and patching processes per product type. When weak baselines are found, Security Center **alerts and assists**, but the asset-owning team must still assess risk and approve changes.
 
-## 4. Kiểm kê tài sản và thiết lập security baseline
+## 4. Asset Inventory and Establishing a Security Baseline
 
-### 4.1. Xây inventory đủ thông tin để ra quyết định
+### 4.1. Building a Decision-Ready Inventory
 
-Trong **Security Center Console → Asset Center → Host**, chọn đúng vùng tài sản (thường phân theo **Chinese Mainland / Outside Chinese Mainland**), xem **Server** và các nhóm:
+In **Security Center Console → Asset Center → Host**, select the proper asset region (often grouped as **Chinese Mainland / Outside Chinese Mainland**), view **Server** and the categories:
 
-- **All Servers / At Risk:** tổng máy và máy có cảnh báo/lỗ hổng/baseline risk.
-- **Unprotected:** agent offline, paused hoặc máy ở trạng thái không thể bảo vệ.
-- **Unauthorized:** máy chưa có authorization/level bảo vệ theo mô hình thanh toán.
-- **Exposed:** máy có khả năng giao tiếp qua Internet theo đánh giá của sản phẩm.
-- **Shutdown:** máy đã tắt; không cộng vào tỷ lệ agent-online của máy đang hoạt động nếu metric đã loại trừ.
+- **All Servers / At Risk:** total servers and servers with alerts/vulnerabilities/baseline risks.
+- **Unprotected:** agent offline, paused, or host in an unprotectable state.
+- **Unauthorized:** servers without protection authorization/level under the billing model.
+- **Exposed:** servers reachable over the Internet as evaluated by the product.
+- **Shutdown:** stopped servers; excluded from the online-agent ratio of active hosts if metrics filter them out.
 
-Ghi inventory chuẩn theo sơ đồ:
+Record a standardized inventory following this template:
 
 ```text
 asset_id             : i-xxxxxxxx
@@ -132,114 +132,114 @@ risk_owner           : <on-call team/role>
 patch_window         : Sunday maintenance window
 ```
 
-Đây là **template nhập liệu**, không phải output từ API thật. Chỉ lưu thông tin cần quản trị, không ghi mật khẩu/IP nội bộ nhạy cảm vào báo cáo công khai.
+This is an **input template**, not real API output. Store only management-needed metadata; avoid writing passwords or sensitive internal IPs into public reports.
 
-### 4.2. Vì sao cần group và tag?
+### 4.2. Why Are Groups and Tags Needed?
 
-Server group và tag giúp áp dụng policy đúng tập tài sản: theo `environment`, `team`, `criticality`, `public/private`, `os-family` hoặc thời hạn bảo trì. Ví dụ:
+Server groups and tags let you apply policies to the right set of assets: by `environment`, `team`, `criticality`, `public/private`, `os-family`, or maintenance window. Example:
 
-| Nhóm | Chính sách | Người phê duyệt |
+| Group | Policy | Approver |
 | --- | --- | --- |
-| `prod-public` | Agent online; quét vulnerability/baseline; alert 24/7 | Security + owner ứng dụng |
-| `prod-internal` | Agent online; quét theo lịch; theo dõi lateral movement | Chủ hệ thống và security |
-| `staging` | Thử patch/hardening trước prod | DevOps/SRE |
-| `autoscaling-ephemeral` | Agent xuất hiện khi boot, license và group tự áp dụng | Platform team |
-| `legacy-exception` | Exception có thời hạn, compensating controls | Security risk owner |
+| `prod-public` | Agent online; vulnerability/baseline scans; 24/7 alerts | Security + application owner |
+| `prod-internal` | Agent online; scheduled scans; monitor lateral movement | System owner and security |
+| `staging` | Test patches/hardening before prod | DevOps/SRE |
+| `autoscaling-ephemeral` | Agent enrolled at boot, license and group auto-applied | Platform team |
+| `legacy-exception` | Time-bound exception, compensating controls | Security risk owner |
 
-Một máy thuộc nhóm `staging` không nên được miễn bảo mật chỉ vì không phục vụ khách hàng. Chỉ nên giảm độ ưu tiên có chứng cứ; tài khoản thử nghiệm có secret thật vẫn có rủi ro cao.
+A server in `staging` should not be exempted from security merely because it does not serve customers. Lower its priority only with evidence; test environments holding real secrets still carry high risk.
 
-### 4.3. Security Score là chỉ báo, không phải mục tiêu tuyệt đối
+### 4.3. Security Score Is an Indicator, Not an Absolute Goal
 
-Security Center hiển thị **Security Score từ 0 đến 100**, dựa trên các yếu tố như alert, vulnerability và configuration flaws. Có thể chỉnh trọng số trừ điểm theo nhu cầu tổ chức. Điểm cao thường phản ánh ít rủi ro được công cụ phát hiện hơn, nhưng:
+Security Center displays a **Security Score from 0 to 100**, calculated from alerts, vulnerabilities, and configuration flaws. Deduction weights can be customized to organizational needs. A higher score generally indicates fewer tool-detected risks, but:
 
-- Không bảo đảm phần mềm không có lỗ hổng chưa được biết hoặc zero-day.
-- Có thể bị ảnh hưởng nếu edition không bật đủ kiểm tra, agent offline hoặc asset chưa vào inventory.
-- Không thay thế mức độ phơi lộ, mức quan trọng kinh doanh và bằng chứng kiểm soát.
-- Tăng điểm bằng cách **Ignore/Whitelist** không đồng nghĩa rủi ro đã được loại bỏ.
+- It does not guarantee software is free of unknown vulnerabilities or zero-days.
+- It can be skewed if the edition lacks certain checks, agents are offline, or assets are missing from inventory.
+- It does not replace exposure analysis, business criticality, and control verification evidence.
+- Raising the score via **Ignore/Whitelist** does not mean the risk has been eliminated.
 
-Dùng score để nhận biết xu hướng, còn quyết định phải dựa trên **asset coverage, risk register và việc kiểm chứng thực tế**.
+Use the score to track trends, while basing decisions on **asset coverage, the risk register, and actual verification**.
 
-## 5. Cài và kiểm tra Security Center agent trên ECS
+## 5. Installing and Verifying the Security Center Agent on ECS
 
-### 5.1. Chọn cách cài phù hợp
+### 5.1. Choosing the Right Installation Method
 
-| Trường hợp | Phương án | Ghi chú |
+| Scenario | Approach | Notes |
 | --- | --- | --- |
-| ECS mới | Chọn **Security Hardening** khi tạo instance nếu image/region hỗ trợ | Agent có thể được cài tự động; vẫn phải kiểm tra Online |
-| ECS hiện có, VPC và Cloud Assistant | **One-click install** từ Security Center | Không cần đăng nhập host; cần điều kiện OS/region/Cloud Assistant |
-| Host khác hoặc ECS không đáp ứng one-click | **General installation** với lệnh do console sinh | Cần quyền admin/root, endpoint mạng và install token hợp lệ |
-| Môi trường proxy/private/không Internet | Cách cài cho network phức tạp theo tài liệu | Xác minh domain, route egress, proxy và TLS |
-| Nhiều ECS từ custom image | Quy trình image/batch installation riêng | Tránh nhân bản agent ID đã đăng ký |
+| New ECS | Select **Security Hardening** at instance creation if image/region supports it | Agent may be installed automatically; still verify Online status |
+| Existing ECS, VPC, and Cloud Assistant | **One-click install** from Security Center | No host login needed; requires OS/region/Cloud Assistant prerequisites |
+| Other hosts or ECS ineligible for one-click | **General installation** using console-generated command | Requires admin/root privileges, network endpoints, and valid install token |
+| Proxy / private / no-Internet environments | Complex-network installation per documentation | Verify domains, egress routes, proxy, and TLS |
+| Multiple ECS from a custom image | Dedicated custom image / batch installation workflow | Avoid cloning a registered agent ID |
 
-**Không lấy script agent từ blog hoặc đường dẫn lạ.** Lệnh cài thường có key/token đăng ký và hạn sử dụng; chỉ sao chép từ **console chính chủ**, truyền qua kênh an toàn và không commit vào Git, image, user data công khai hay log CI.
+**Never take agent scripts from blogs or untrusted URLs.** Installation commands often contain registration keys/tokens with expiration; copy only from the **official console**, transmit over secure channels, and never commit them to Git, images, public user data, or CI logs.
 
-### 5.2. Quy trình one-click trên ECS
+### 5.2. One-Click Procedure on ECS
 
-1. Đăng nhập Alibaba Cloud console theo RAM role được phép quản trị Security Center.
-2. Vào **Security Center → System Configuration → Feature Settings → Agent**; chọn **Agent Not Installed** (tên mục có thể thay đổi).
-3. Xác nhận server đúng tài khoản/vùng, đang **Running**, ở **VPC** và có **Cloud Assistant** hoạt động; xem region có hỗ trợ one-click hay không.
-4. Chọn server và **Install Agent**; theo dõi task, không tự giả định thành công chỉ vì đã bấm.
-5. Quay lại **Asset Center → Host → Server**; xác nhận trạng thái **Online**, nhóm máy, authorization và thời gian scan.
-6. Ghi kết quả vào inventory/CMDB; thử một đợt security check được cấp phép trên **staging**.
+1. Sign in to the Alibaba Cloud console with a RAM role authorized to manage Security Center.
+2. Go to **Security Center → System Configuration → Feature Settings → Agent**; select **Agent Not Installed** (menu names may vary).
+3. Confirm the server is in the right account/region, in **Running** state, inside a **VPC**, and has **Cloud Assistant** active; check whether the region supports one-click installation.
+4. Select the server and click **Install Agent**; monitor the task instead of assuming success merely by clicking.
+5. Return to **Asset Center → Host → Server**; verify **Online** status, asset group, authorization, and scan time.
+6. Record the result in inventory/CMDB; run an authorized security check on **staging**.
 
-**Nếu ECS không xuất hiện**, kiểm tra region selector, account, thời gian đồng bộ asset, trạng thái ECS và đã cài agent hay chưa. Có thể dùng **Sync Now** khi cần kiểm tra gấp; refresh chưa chắc giúp nếu đang chọn sai vùng.
+**If an ECS instance does not appear**, check the region selector, account, asset sync timing, ECS state, and whether the agent is already installed. You can use **Sync Now** for urgent checks; refreshing the page will not help if the wrong region is selected.
 
-### 5.3. General installation cần thực hiện có kiểm soát
+### 5.3. Controlled General Installation
 
-Với server dùng phương án manual, tạo installation command trong console theo **OS, service provider, nhóm đích, access method và hạn sử dụng**, rồi chạy trên host bằng quyền được phê duyệt. Không dùng một lệnh giả định chung vì payload/token/endpoint phụ thuộc account.
+For servers using manual installation, generate the installation command in the console specifying **OS, service provider, target group, access method, and expiration**, then run it on the host with approved privileges. Do not reuse a generic placeholder command because the payload/token/endpoint depends on the account.
 
-**Các bước kiểm tra read-only trên Linux:**
+**Read-only verification commands on Linux:**
 
 ```bash
-# Xác định OS, kernel, quyền user và trạng thái host.
+# Identify OS, kernel, user privileges, and host status.
 cat /etc/os-release
 uname -r
 id
 date -u
 
-# Xem sơ bộ tiến trình liên quan đến Security Center agent.
-# Tên tiến trình có thể thay đổi theo phiên bản.
+# Inspect processes related to the Security Center agent.
+# Process names may vary by version.
 ps -ef | grep -E '[A]liYunDun|[A]liSecCheck|[A]liYunDunMonitor'
 
-# Xem dung lượng filesystem của agent nếu đã cài.
+# Check filesystem disk usage of the agent if installed.
 df -h /usr/local/aegis
 ```
 
-Không xem tiến trình `AliYunDun` như bằng chứng đủ mạnh: agent có thể chạy nhưng **Offline** trên console vì DNS/TLS/egress hoặc backend chưa nhận heartbeat. Kết quả cuối phải kiểm tra trong Security Center.
+Do not treat a running `AliYunDun` process as sufficient proof: the agent may be running locally yet appear **Offline** in the console due to DNS/TLS/egress issues or missing heartbeats at the backend. Final status must be verified in Security Center.
 
-**Lưu ý custom image:** không clone một image đã khởi động/đăng ký agent đầy đủ sang nhiều ECS rồi giữ chung agent ID. Dùng quy trình **batch installation via custom image** trong hướng dẫn chính thức để mỗi instance tạo định danh riêng khi boot.
+**Custom image note:** do not clone an image that has already booted and fully registered an agent across multiple ECS instances with the same agent ID. Follow the official **batch installation via custom image** procedure so each instance generates its own identity on boot.
 
-### 5.4. Quyền đặc biệt và xung đột
+### 5.4. Elevated Privileges and Conflicts
 
-Agent có thể chạy bằng **root trên Linux / SYSTEM trên Windows** để theo dõi ở tầng OS. Đây là thành phần tin cậy có đặc quyền cao, nên:
+The agent may run as **root on Linux / SYSTEM on Windows** to monitor at the OS layer. Because it is a highly privileged trusted component:
 
-- Cài từ nguồn chính thức và kiểm tra edition/OS/kernel plugin tương thích.
-- Đảm bảo security agent khác không gây xung đột; kiểm tra hướng dẫn hỗ trợ trước khi thay đổi endpoint protection.
-- Hạn chế ai được phép tắt, gỡ hoặc sửa cấu hình agent.
-- Giám sát CPU/RAM của agent trong lúc full scan, nhất là ECS cấu hình nhỏ.
-- Không tắt agent để khắc phục nhanh lỗi hiệu năng mà chưa đánh giá tác động và có kiểm soát bù trừ.
+- Install only from official sources and verify OS/kernel/plugin compatibility for your edition.
+- Ensure other security agents do not conflict; check support documentation before changing endpoint protection.
+- Restrict who can stop, uninstall, or modify agent configuration.
+- Monitor agent CPU/RAM during full scans, especially on small ECS instance types.
+- Do not disable the agent as a quick performance fix without assessing impact and putting compensating controls in place.
 
-## 6. Quản lý lỗ hổng: từ phát hiện đến verify
+## 6. Vulnerability Management: From Detection to Verification
 
-### 6.1. Hiểu danh sách lỗ hổng
+### 6.1. Understanding the Vulnerability List
 
-Trong Security Center, truy cập phần **Risk Governance → Vulnerability Management** hoặc mục tương ứng; chọn region/vùng tài sản. Các loại lỗ hổng có thể bao gồm:
+In Security Center, navigate to **Risk Governance → Vulnerability Management** or the equivalent section; select the asset region. Vulnerability categories may include:
 
-- **Linux Software Vulnerabilities:** package OS và phần mềm liên quan tới distribution.
-- **Windows System Vulnerabilities:** bản vá Windows và thành phần hỗ trợ.
-- **Application / Urgent Vulnerabilities:** sản phẩm/application có lỗ hổng cần kiểm tra riêng.
-- **Container Image Vulnerabilities:** image/layer/container khi tính năng được bật và cấp phép.
+- **Linux Software Vulnerabilities:** OS packages and distribution-managed software.
+- **Windows System Vulnerabilities:** Windows patches and supported components.
+- **Application / Urgent Vulnerabilities:** products/applications requiring dedicated checks.
+- **Container Image Vulnerabilities:** images/layers/containers when enabled and licensed.
 
-Một phát hiện cần gắn với **CVE/điểm yếu, phiên bản, máy bị ảnh hưởng, severity, tính phơi lộ, thời điểm scan, trạng thái remediation và owner**. Không kết luận một CVE vẫn khai thác được chỉ từ tên package nếu distribution có backport bản vá mà version string không hiển thị như upstream. Đối chiếu bản vá được nhà cung cấp OS công bố và kết quả verification.
+Each finding should be tied to **CVE/weakness, version, affected servers, severity, exposure, scan timestamp, remediation status, and owner**. Do not conclude a CVE is exploitable solely from the package name if the distribution backported the fix while keeping an upstream-looking version string. Cross-check OS vendor advisories and verification results.
 
-### 6.2. Ưu tiên theo rủi ro thực tế
+### 6.2. Prioritizing by Actual Risk
 
-Ví dụ hai máy đều có một CVE nghiêm trọng:
+Suppose two servers share the same critical CVE:
 
-- Máy A phục vụ API public, đang mở dịch vụ lỗi thời ra Internet, xử lý thông tin nhạy cảm.
-- Máy B là instance staging cách ly mạng, chưa có dữ liệu thật, có kế hoạch xóa sau thử nghiệm.
+- Server A serves a public API, exposes an outdated service to the Internet, and handles sensitive data.
+- Server B is a network-isolated staging instance with no real data and is scheduled for deletion after testing.
 
-Cùng CVSS không có nghĩa cùng mức khẩn cấp. Đánh giá theo:
+Identical CVSS scores do not mean identical urgency. Evaluate using:
 
 ```text
 priority =
@@ -250,213 +250,213 @@ priority =
   + patch feasibility and deadline
 ```
 
-Đây là **khung tư duy**, không phải thuật toán cộng điểm chính thức của Security Center. Đề xuất SLA nội bộ, ví dụ **Critical khai thác được trên máy public: 24–48 giờ**, High khác: 7 ngày, Medium: 30 ngày. Chỉ là **ví dụ chính sách**, cần điều chỉnh với yêu cầu pháp lý, mức độ sự cố, khả năng rollback và rủi ro tương ứng.
+This is a **mental framework**, not Security Center's official scoring algorithm. Define internal SLAs—for example, **exploitable Critical on public servers: 24–48 hours**, other High: 7 days, Medium: 30 days. These are **policy examples** only and must be adjusted to regulatory obligations, incident severity, rollback capability, and corresponding risk.
 
-### 6.3. Quy trình vá có kiểm soát
+### 6.3. Controlled Patching Workflow
 
 ```mermaid
 flowchart TD
-    D["Vulnerability detected"] --> A["Xác minh asset / phiên bản / exposure"]
-    A --> R["Đánh giá rủi ro và owner"]
-    R --> T["Backup snapshot + kiểm thử staging"]
-    T --> P{"Patch hỗ trợ và thành công?"}
-    P -->|Có| V["Apply trong maintenance window"]
-    P -->|Không| W["Manual fix / version upgrade / compensating control"]
+    D["Vulnerability detected"] --> A["Verify asset / version / exposure"]
+    A --> R["Assess risk and owner"]
+    R --> T["Backup snapshot + staging test"]
+    T --> P{"Patch supported and succeeded?"}
+    P -->|Yes| V["Apply in maintenance window"]
+    P -->|No| W["Manual fix / version upgrade / compensating control"]
     V --> H["Health check + business regression"]
     W --> H
     H --> C["Security Center Verify / rescan"]
-    C --> E{"Còn rủi ro?"}
-    E -->|Có| A
-    E -->|Không| L["Đóng ticket và lưu evidence"]
+    C --> E{"Risk remains?"}
+    E -->|Yes| A
+    E -->|No| L["Close ticket and archive evidence"]
 ```
 
-1. **Xác nhận:** phiên bản OS/application, asset criticality, có bản vá tương thích không, có reboot/kernel upgrade hay không.
-2. **Chuẩn bị:** snapshot ECS hoặc phương án backup được thử khôi phục, note điểm rollback, health check và tác động tới database/distributed workflow.
-3. **Thử staging/canary:** cập nhật bằng công cụ package manager chuẩn của OS hoặc bản ứng dụng mới; chạy smoke/integration test.
-4. **Thực hiện:** vá theo nhóm nhỏ, thực hiện trong maintenance window có owner và rollback plan; nếu ứng dụng chạy trên nhiều ECS sau SLB, drain traffic từng instance trước khi reboot nếu được thiết kế.
-5. **Xác minh:** xem Security Center **Verify/rescan** để xác nhận trạng thái **Fixed**, đồng thời kiểm tra service health và business metrics.
-6. **Báo cáo:** ghi ticket, version trước/sau, snapshot, thời điểm, bằng chứng lỗ hổng hết và rủi ro còn tồn đọng.
+1. **Confirm:** OS/application version, asset criticality, whether a compatible patch exists, and whether a reboot/kernel upgrade is required.
+2. **Prepare:** ECS snapshot or tested backup/restore plan, note rollback points, health checks, and impact on databases/distributed workflows.
+3. **Test in staging/canary:** update using the OS's standard package manager or a new application build; run smoke/integration tests.
+4. **Execute:** patch in small batches during a maintenance window with an owner and rollback plan; if the app runs on multiple ECS instances behind SLB, drain traffic from each instance before rebooting if designed for it.
+5. **Verify:** check Security Center **Verify/rescan** to confirm **Fixed** status, while checking service health and business metrics.
+6. **Report:** record ticket, before/after versions, snapshot, timestamp, evidence the vulnerability is resolved, and any residual risk.
 
-Security Center có **one-click fix/auto-fix** cho một số lỗ hổng và edition, nhưng **không phải mọi CVE đều hỗ trợ**, một số bản vá cần reboot và có thể gián đoạn dịch vụ. Tự động vá kernel/OS trong sản xuất khi chưa thử sẽ làm tăng rủi ro. Dùng console kiểm tra điều kiện và loại lỗ hổng, không nhấn fix hàng loạt chỉ để giảm số lượng cảnh báo.
+Security Center provides **one-click fix/auto-fix** for certain vulnerabilities and editions, but **not every CVE is supported**, and some patches require reboots that can disrupt services. Auto-patching kernels/OSes in production without testing increases outage risk. Check prerequisites and vulnerability types in the console rather than bulk-clicking fix just to lower alert counts.
 
-**Trường hợp chưa vá được:** thực hiện giảm phơi lộ (chặn inbound không cần thiết, WAF/Cloud Firewall/SG, tắt dịch vụ không dùng), ghi risk acceptance có **người phê duyệt và hạn hết hiệu lực**. Risk acceptance không phải trạng thái *Fixed*.
+**When patching is not yet possible:** reduce exposure (block unnecessary inbound traffic, WAF/Cloud Firewall/SG, disable unused services), and record a time-bound risk acceptance with **approver and expiration date**. Risk acceptance is not *Fixed* status.
 
-## 7. Baseline Risk Check và CSPM
+## 7. Baseline Risk Check and CSPM
 
-### 7.1. Baseline bảo mật máy chủ là gì?
+### 7.1. What Is a Server Security Baseline?
 
-**Baseline** là bộ chính sách cấu hình tối thiểu nên có với hệ điều hành, database/middleware hoặc container, ví dụ:
+A **baseline** is the minimum set of configuration policies expected for an OS, database/middleware, or container, for example:
 
-| Hạng mục | Câu hỏi kiểm tra | Hướng khắc phục có kiểm chứng |
+| Item | Check Question | Verifiable Remediation |
 | --- | --- | --- |
-| SSH/RDP | Có mở remote login trực tiếp rộng ra Internet? Có tài khoản yếu? | Giới hạn Security Group, MFA/bastion khi phù hợp, quản lý key |
-| Tài khoản hệ thống | Có user không dùng, tài khoản mặc định hoặc đặc quyền quá rộng? | Gỡ hoặc khóa theo quy trình, quyền sudo tối thiểu |
-| Patch level | OS/agent runtime có nhận cập nhật bảo mật? | Patch theo lịch, lifecycle OS và image |
-| Logging/audit | Có ghi và lưu log đăng nhập/thay đổi nhạy cảm? | auditd/journald/SLS hoặc hệ thống log được chấp thuận |
-| Firewall | Có cổng không cần thiết mở trên host/security group? | Allowlist theo ứng dụng, xác minh luồng thật |
-| File/secret permissions | File chứa credential có quyền rộng? | Quyền filesystem tối thiểu, secret manager |
-| Middleware | Database/cache mở public hoặc không xác thực? | VPC private, auth/TLS, allowlist và rotation |
-| Backup/recovery | Có snapshot/backup và thử restore? | Lịch backup, retention và test khôi phục |
+| SSH/RDP | Is direct remote login widely open to the Internet? Are there weak accounts? | Restrict Security Groups, MFA/bastion as appropriate, key management |
+| System accounts | Are there unused users, default accounts, or overly broad privileges? | Remove or lock via procedure, least-privilege sudo |
+| Patch level | Are OS/agent runtimes receiving security updates? | Scheduled patching, OS and image lifecycle |
+| Logging/audit | Are login and sensitive change logs recorded and retained? | auditd/journald/SLS or approved logging system |
+| Firewall | Are unnecessary ports open on host/Security Group? | Application-based allowlisting, verify actual flows |
+| File/secret permissions | Do credential files have overly broad permissions? | Least filesystem permissions, secret manager |
+| Middleware | Is a database/cache publicly exposed or unauthenticated? | Private VPC, auth/TLS, allowlists, and rotation |
+| Backup/recovery | Are snapshots/backups taken and restore-tested? | Backup schedule, retention, and recovery testing |
 
-Security Center **Baseline Risk Check** có thể quét weak password, system/middleware configurations hoặc container rules tùy edition. Trên console mới, nó nằm trong khu vực **Risk Governance → CSPM → Baseline Risk**. Rule không áp dụng cho một OS cụ thể phải được phân loại **not applicable**, không ép toàn bộ server theo cùng một benchmark.
+Security Center **Baseline Risk Check** can scan weak passwords, system/middleware configurations, or container rules depending on edition. In the newer console, it resides under **Risk Governance → CSPM → Baseline Risk**. Rules inapplicable to a specific OS should be classified as **not applicable** rather than forcing identical benchmarks onto every server.
 
-**Ví dụ:** lệnh đọc trạng thái dịch vụ lắng nghe trên Linux staging:
+**Example:** read-only commands inspecting listening services on Linux staging:
 
 ```bash
-# Chỉ quan sát, không đổi cấu hình bảo mật.
+# Read-only observation; does not alter security configuration.
 ss -lntup
 grep -E '^PRETTY_NAME=' /etc/os-release
 timedatectl status
 
-# Xem chính sách sshd hiệu lực (cần quyền đọc cấu hình).
-# Thay vì sửa trực tiếp, lập change request theo baseline đã duyệt.
+# View effective sshd policy (requires config read permission).
+# Instead of editing directly, file a change request per approved baseline.
 sudo sshd -T | grep -E '^(permitrootlogin|passwordauthentication|pubkeyauthentication) '
 ```
 
-`ss` không thay thế quét bên ngoài Security Group/NAT; cấu hình SSH hiệu lực còn chịu các `Match` block hoặc điều kiện user/source, vì vậy kết quả tổng quát cần được xem cùng cấu hình thực tế. Chỉ dùng lệnh `sshd -T` nếu máy có SSH server và người chạy được cấp phép; không tự đổi `PasswordAuthentication` trên máy chưa xác minh có lối truy cập khác, vì có thể khóa đội vận hành khỏi host.
+`ss` does not replace external scanning of Security Groups/NAT; effective SSH configuration also depends on `Match` blocks and user/source conditions, so summary output must be reviewed alongside the full config. Only run `sshd -T` on servers running SSH where the operator is authorized; never disable `PasswordAuthentication` before verifying an alternate access path, or operations could be locked out of the host.
 
-### 7.2. CSPM kiểm tra ở lớp cloud
+### 7.2. CSPM Checks at the Cloud Layer
 
-Trong khi baseline xem **bên trong OS**, **Cloud Security Posture Management** có thể phát hiện **cloud resource misconfigurations** như:
+While baselines inspect **inside the OS**, **Cloud Security Posture Management (CSPM)** can detect **cloud resource misconfigurations** such as:
 
-- Security Group quá rộng trên port quản trị.
-- RAM user/role có quyền vượt nhu cầu, AccessKey không quản lý/rotation phù hợp.
-- OSS bucket sai chính sách public access hoặc chưa bật kiểm soát dữ liệu.
-- RDS expose hoặc thiếu backup/audit theo chuẩn của nhóm.
-- Cloud logs/audit/monitoring chưa bật cho tài nguyên quan trọng.
-- Attack path giữa identity, resource exposure và dữ liệu nhạy cảm khi tính năng đó được cấp phép.
+- Overly permissive Security Groups on management ports.
+- Over-privileged RAM users/roles, unmanaged or unrotated AccessKeys.
+- Misconfigured OSS bucket public access policies or missing data controls.
+- Exposed RDS instances or missing backups/audits per team standards.
+- Missing cloud logs/audit/monitoring on critical resources.
+- Attack paths across identity, resource exposure, and sensitive data when licensed.
 
-Để đọc cấu hình cloud, CSPM có thể cần **service-linked role** (ví dụ `AliyunServiceRoleForSasCspm`) và cấp quyền tài khoản. Xác nhận quyền trước khi ủy quyền; mỗi action tự sửa phải được review, vì CSPM có thể đưa ra phương án nhưng không hiểu toàn bộ phụ thuộc nghiệp vụ.
+To read cloud configurations, CSPM may require a **service-linked role** (such as `AliyunServiceRoleForSasCspm`) and account authorization. Verify permissions before granting authorization; any auto-remediation action must be reviewed because CSPM may propose fixes without understanding all business dependencies.
 
-### 7.3. Vòng đời baseline
+### 7.3. Baseline Lifecycle
 
-1. Chọn benchmark/chuẩn cho từng nhóm OS và ứng dụng, xác định check items phù hợp với edition.
-2. Chạy kiểm tra ở **staging** và chọn máy canary.
-3. Đánh giá mỗi finding: rủi ro thật, false positive, not applicable hay exception có hạn.
-4. Tạo thay đổi qua IaC, configuration management hoặc AMI/custom image để lần tạo ECS sau dùng baseline mới.
-5. Scan lại và ghi **bằng chứng cấu hình đã sửa**.
-6. Quét định kỳ, theo dõi drift; nếu một nhóm server tái phát finding, điều tra quy trình tạo image/deployment.
+1. Select benchmarks/standards per OS and application group, identifying check items supported by your edition.
+2. Run checks in **staging** and on canary hosts.
+3. Triage each finding: true risk, false positive, not applicable, or time-bound exception.
+4. Apply changes via IaC, configuration management, or AMI/custom images so future ECS launches inherit the updated baseline.
+5. Rescan and record **evidence of the remediated configuration**.
+6. Scan periodically and track drift; if a server group repeatedly exhibits the same finding, investigate the image build/deployment pipeline.
 
-Một thay đổi cấu hình được đánh dấu thành công trong UI **không có nghĩa** đã kiểm tra ứng dụng chạy tốt. Luôn đối chiếu SSH access, agent status, network, Java health endpoint và test kinh doanh.
+A configuration change marked successful in the UI **does not mean** application health has been verified. Always cross-check SSH access, agent status, network reachability, Java health endpoints, and business tests.
 
-## 8. Phát hiện và xử lý cảnh báo xâm nhập
+## 8. Intrusion Detection and Alert Handling
 
-### 8.1. Alert không đồng nghĩa sự cố đã xác nhận
+### 8.1. An Alert Does Not Equal a Confirmed Incident
 
-**Detection and Response → Alerts** hiển thị alert liên quan tới host (CWPP) và các loại tài sản khác tùy edition/Agentic SOC. Ví dụ:
+**Detection and Response → Alerts** displays host-related alerts (CWPP) and other asset types depending on edition/Agentic SOC. Examples:
 
-| Cảnh báo | Giả thuyết cần kiểm tra | Hành động điều tra ban đầu |
+| Alert | Hypothesis to Test | Initial Investigation Actions |
 | --- | --- | --- |
-| Login từ vị trí/IP bất thường | Tài khoản bị lộ, hoặc admin làm việc từ VPN mới | Đối chiếu lịch change, user, IP, MFA, login log |
-| Brute-force / login thành công sau nhiều lần thử | Có thể bị dò mật khẩu | Kiểm tra SSH/RDP, Security Group, account, session |
-| Crypto miner hoặc malware | CPU bị chiếm dụng, process bất thường | Thu evidence process, binary, network và CPU |
-| Web shell | File đáng ngờ trong webroot/deployment | Kiểm tra hash, source release, upload path, quyền file |
-| Reverse shell / command execution bất thường | Khả năng RCE hoặc tool vận hành hợp lệ | Xem process tree, parent, connection và audit events |
-| Agent offline bất thường | Agent bị chặn hoặc không kết nối backend | Kiểm tra process, network, policy và thời điểm |
-| Cloud credential anomaly | AccessKey/RAM bị dùng bất thường | Tra ActionTrail/API calls, credential owner và ảnh hưởng |
+| Login from unusual location/IP | Compromised account, or admin working from new VPN | Check change calendar, user, IP, MFA, login logs |
+| Brute-force / successful login after failures | Possible password guessing | Check SSH/RDP, Security Group, account, active sessions |
+| Crypto miner or malware | Hijacked CPU, anomalous process | Collect process, binary, network, and CPU evidence |
+| Web shell | Suspicious file in webroot/deployment | Check file hash, release source, upload path, file permissions |
+| Reverse shell / unusual command execution | Potential RCE or legitimate ops tool | Inspect process tree, parent process, connections, and audit events |
+| Unexpected offline agent | Agent blocked or unable to reach backend | Check process, network, policy, and timestamp |
+| Cloud credential anomaly | Unusual AccessKey/RAM usage | Query ActionTrail/API calls, credential owner, and impact |
 
-**Không tự động xóa file hoặc terminate process trong lúc chưa đánh giá.** Cần bảo toàn bằng chứng điều tra, tránh làm mất dữ liệu quan trọng hoặc dừng service hợp lệ. Với dấu hiệu xâm nhập đang hoạt động, áp dụng kế hoạch ứng cứu của tổ chức: điều phối owner, security, SRE, hạn chế kết nối ở mức cần thiết, bảo vệ dữ liệu và quyết định cô lập host theo mức độ nghiêm trọng.
+**Do not automatically delete files or terminate processes before assessment.** Preserve investigative evidence and avoid losing critical forensic data or stopping legitimate services. For signs of active intrusion, follow your organization's incident response plan: coordinate owners, security, and SRE, restrict connectivity as necessary, protect data, and decide on host isolation based on severity.
 
-### 8.2. Quy trình xử lý alert
+### 8.2. Alert Triage Workflow
 
 ```mermaid
 flowchart TD
-    A["Security Center alert"] --> B["Xác nhận tài sản và severity"]
-    B --> C["Tập hợp bằng chứng: thời gian, process tree, IP, file, log"]
+    A["Security Center alert"] --> B["Verify asset and severity"]
+    B --> C["Gather evidence: timestamp, process tree, IP, file, logs"]
     C --> D{"True positive?"}
-    D -->|Chưa rõ| E["Phân tích thêm và đối chiếu release/change"]
+    D -->|Unclear| E["Analyze further and cross-check releases/changes"]
     E --> D
-    D -->|Có| F["Containment có phê duyệt"]
-    F --> G["Eradication và sửa root cause"]
-    G --> H["Quét lại, kiểm tra monitor, restore service"]
-    H --> I["Đóng ticket + lessons learned"]
-    D -->|False positive có chứng cứ| J["Ignore theo lần hoặc exception có phạm vi/hạn"]
-    J --> K["Review suppression rule và monitor tái diễn"]
+    D -->|Yes| F["Approved containment"]
+    F --> G["Eradication and root-cause fix"]
+    G --> H["Rescan, verify monitoring, restore service"]
+    H --> I["Close ticket + lessons learned"]
+    D -->|Proven false positive| J["Ignore once or scoped/time-bound exception"]
+    J --> K["Review suppression rule and monitor recurrence"]
 ```
 
-Trên Security Center, **Ignore** chỉ đánh dấu sự kiện hiện tại, không tự sửa nguyên nhân. **Add to Whitelist** có thể khiến cảnh báo tương tự trong tương lai không được thông báo, nên cần phạm vi hẹp, điều kiện chính xác, thời hạn review và ghi risk owner. Không whitelist toàn bộ host/cluster chỉ vì một tiến trình kiểm thử có cảnh báo.
+In Security Center, **Ignore** only marks the current event and does not fix the root cause. **Add to Whitelist** can suppress future similar alerts, so keep its scope narrow, conditions exact, review expiration defined, and risk owner documented. Never whitelist an entire host or cluster just because one test process triggered an alert.
 
-Các hành động như **quarantine file, block IP, terminate process, virus cleanup** có thể cần edition/authorization; đồng thời có thể ảnh hưởng nghiệp vụ. Chỉ áp dụng sau khi xác minh đối tượng và dự kiến tác động, trừ trường hợp playbook ứng cứu đã được phê duyệt trước.
+Actions such as **quarantine file, block IP, terminate process, and virus cleanup** may require specific editions/authorizations and can impact business operations. Only execute them after verifying the target and expected impact, unless pre-approved in an incident response playbook.
 
-### 8.3. Ví dụ điều tra read-only trên ECS Linux
+### 8.3. Read-Only Investigation Example on Linux ECS
 
-Giả định alert nói tiến trình Java bất thường gọi một shell. Đội vận hành không cần chạy script lạ để điều tra:
+Suppose an alert reports an unusual Java process spawning a shell. Operations does not need untrusted scripts to investigate:
 
 ```bash
-# Thời gian và snapshot hệ thống:
+# Timestamp and system snapshot:
 date -u
 uptime
 ps -eo pid,ppid,user,etime,%cpu,%mem,args --sort=-%cpu | head -n 25
 
-# Liệt kê port đang mở, không thay đổi firewall:
+# List listening ports without altering firewall:
 ss -lntup
 
-# Với systemd-based host: xem sự kiện service theo khoảng thời gian.
+# On systemd-based hosts: inspect service events over a time window.
 journalctl --since "30 minutes ago" -p warning --no-pager
 ```
 
-Đối chiếu với process tree/command line trong alert, image digest hoặc package deployment, log audit và lịch CI/CD. Không upload raw process environment hoặc log có secret vào ticket mở rộng. Khi nghi compromise, không tin tuyệt đối vào dữ liệu ghi trên host; cần đối chiếu telemetry bên ngoài, snapshot/evidence theo quy trình IR.
+Cross-check against the process tree/command line in the alert, image digest or deployment package, audit logs, and CI/CD schedule. Do not upload raw process environments or logs containing secrets to broadly accessible tickets. When compromise is suspected, do not blindly trust data recorded on the host itself; correlate with external telemetry and snapshots/evidence per IR procedures.
 
-## 9. Giám sát, thông báo và tích hợp vận hành
+## 9. Monitoring, Notifications, and Operational Integration
 
-### 9.1. Các lớp cảnh báo
+### 9.1. Alerting Layers
 
-Một chính sách thực tế nên có hai tầng:
+A practical policy should have two layers:
 
-**Tầng detection:** Security Center sinh alert khi agent hoặc dịch vụ phát hiện vấn đề, ví dụ Critical/High host alert, malware, brute-force, CSPM configuration drift, lỗ hổng mới.
+**Detection layer:** Security Center raises alerts when the agent or service detects an issue—such as Critical/High host alerts, malware, brute-force attempts, CSPM configuration drift, or new vulnerabilities.
 
-**Tầng operational:** một hệ thống monitoring khác (CloudMonitor/SLS/ARMS hoặc monitoring nội bộ) theo dõi **coverage và độ tin cậy của việc phát hiện**, ví dụ 5 ECS đang chạy nhưng agent offline, scan không chạy theo lịch, backlog ticket Critical hoặc máy mới chưa được cấp bảo vệ.
+**Operational layer:** a separate monitoring system (CloudMonitor/SLS/ARMS or internal monitoring) tracks **detection coverage and reliability**—for example, 5 running ECS instances with offline agents, missed scheduled scans, Critical ticket backlogs, or new servers lacking protection entitlement.
 
-Nếu agent offline, không có alert mới chưa chắc là dấu hiệu an toàn; có thể do **mất khả năng quan sát**.
+If an agent is offline, having zero new alerts is not a sign of safety; it may indicate **loss of visibility**.
 
-### 9.2. Cấu hình Notification Settings
+### 9.2. Configuring Notification Settings
 
-Trong Security Center, vào **System Configuration / System Settings → Notification Settings**, chọn vùng tài sản và:
+In Security Center, go to **System Configuration / System Settings → Notification Settings**, select the asset region, and:
 
-1. Chọn loại event (security alerts, vulnerabilities, baseline risk, agent issue nếu có).
-2. Chọn mức quan tâm **Critical/High/Medium/Low** và lịch nhận (24 giờ hoặc giờ làm việc).
-3. Chọn kênh được hỗ trợ: email, internal message, DingTalk robot hoặc tích hợp CloudMonitor tùy tính năng.
-4. Đặt owner/on-call; bảo vệ webhook URL như secret.
-5. Kiểm tra notification bằng một cảnh báo thử được phép hoặc chức năng Test của console, không tạo malware thật trên production.
-6. Ghi runbook, thời hạn escalation, người chịu trách nhiệm và cách xử lý false positives.
+1. Select event types (security alerts, vulnerabilities, baseline risks, agent issues if available).
+2. Choose severity levels (**Critical/High/Medium/Low**) and notification schedule (24/7 or business hours).
+3. Select supported channels: email, internal message, DingTalk robot, or CloudMonitor integration depending on features.
+4. Assign an owner/on-call rotation; protect webhook URLs like secrets.
+5. Verify notifications using an authorized test alert or the console Test feature; never introduce real malware into production.
+6. Document the runbook, escalation deadline, accountable owner, and false-positive handling steps.
 
-Không áp dụng cùng một policy thông báo cho mọi event. Tình huống phát hiện miner hoặc successful brute-force có thể cần on-call ngay, trong khi baseline mật khẩu yếu trên host staging có thể quản lý qua ticket theo SLA. Nhưng các sự kiện quan trọng liên quan dữ liệu cá nhân có thể đòi báo cáo pháp lý riêng.
+Do not apply the exact same notification policy to every event. Detecting a crypto miner or successful brute-force may require immediate on-call paging, while a weak-password baseline finding on a staging host can be tracked via SLA tickets. However, critical events involving personal data may trigger separate legal/regulatory reporting obligations.
 
-### 9.3. Liên kết với hệ sinh thái Alibaba Cloud
+### 9.3. Integrating with the Alibaba Cloud Ecosystem
 
-| Thành phần | Dữ liệu giúp trả lời | Công việc thực tế |
+| Component | Data It Provides | Practical Operational Use |
 | --- | --- | --- |
-| **Security Center** | Agent coverage, vulnerability, baseline, alert, score | Detect, triage, verify |
-| **ECS/SLB/Auto Scaling** | Instance lifecycle, rollout, server availability | Xác định máy bị ảnh hưởng và giảm traffic khi sửa |
-| **RAM/ActionTrail** | Identity, thay đổi quyền và API activity | Điều tra token/AccessKey bất thường |
-| **VPC/Security Group/Cloud Firewall** | Network exposure, reachability | Giảm attack surface, containment theo playbook |
-| **OSS/RDS** | Cấu hình storage/database, backup/audit | Xác minh CSPM finding |
-| **SLS** | Log ứng dụng/OS, correlation ID | Tìm dấu hiệu trước/sau sự cố và giữ audit logs |
-| **CloudMonitor/ARMS** | CPU, memory, availability, latency | Phát hiện tác động nghiệp vụ và thay đổi hiệu năng sau patch |
-| **ACK/ACR** | Node, image, container và cluster posture | Kiểm tra layer host/container phù hợp edition |
+| **Security Center** | Agent coverage, vulnerabilities, baselines, alerts, score | Detect, triage, verify |
+| **ECS/SLB/Auto Scaling** | Instance lifecycle, rollouts, server availability | Identify affected hosts and drain traffic during remediation |
+| **RAM/ActionTrail** | Identity, permission changes, and API activity | Investigate anomalous tokens/AccessKeys |
+| **VPC/Security Group/Cloud Firewall** | Network exposure, reachability | Reduce attack surface, execute playbook containment |
+| **OSS/RDS** | Storage/database configs, backups/audits | Verify CSPM findings |
+| **SLS** | OS/app logs, correlation IDs | Find pre/post-incident traces and retain audit logs |
+| **CloudMonitor/ARMS** | CPU, memory, availability, latency | Detect business impact and performance changes after patching |
+| **ACK/ACR** | Node, image, container, and cluster posture | Inspect host/container layers per edition |
 
-Trong incident, gom **timeline chuẩn UTC**: thời điểm alert, máy/tài khoản, log/trace, scan, patch/reboot, trạng thái agent và health API. Lưu dữ liệu nhạy cảm ở kho hạn chế quyền.
+During an incident, compile a **UTC-standardized timeline**: alert timestamps, servers/accounts, logs/traces, scans, patches/reboots, agent status, and API health. Store sensitive data in access-restricted repositories.
 
-## 10. Xây chỉ số đo posture có ý nghĩa
+## 10. Building Meaningful Posture Metrics
 
-Một **security score** tốt cần bổ sung KPI để phản ánh mức độ bao phủ và rủi ro tồn đọng, đặc biệt khi có Auto Scaling.
+A good **security score** must be supplemented with KPIs reflecting coverage and open risk backlog, especially when Auto Scaling is active.
 
-| KPI | Cách đo | Vì sao cần |
+| KPI | How to Measure | Why It Matters |
 | --- | --- | --- |
-| **Agent coverage** | Host đang chạy có agent Online / tổng host đang chạy thuộc scope | Nhìn thấy lỗ hổng quan sát |
-| **Authorized coverage** | Host Online với edition/level đáp ứng chuẩn / tổng host thuộc scope | Tránh nhầm agent Online với đủ chức năng |
-| **High/Critical unpatched** | Số finding mức cao chưa sửa, nhóm theo exposed/criticality | Theo dõi backlog ưu tiên |
-| **Mean/median time to remediate** | Thời gian từ finding đến verify Fixed | Đo tốc độ sửa và xác minh |
-| **SLA compliance** | Finding đóng trước deadline / tổng finding có hạn SLA | Đo thực thi thay vì số lần scan |
-| **Baseline compliance** | Check passed / applicable checks trên nhóm asset | Theo dõi hardening và drift |
-| **Agent offline duration** | Tổng thời gian offline của host quan trọng | Bảo vệ khả năng quan sát |
-| **Alert triage latency** | Thời gian nhận đến khi xác nhận true/false positive | Đánh giá ứng trực |
-| **Suppression/exception age** | Tuổi và ngày hết hạn của ignore/whitelist | Giảm rủi ro che mất alert mới |
-| **Post-patch regression** | Sự cố/reboot không thành công sau change | Cân bằng bảo mật với availability |
+| **Agent coverage** | Running hosts with Online agent / total in-scope running hosts | Exposes visibility blind spots |
+| **Authorized coverage** | Online hosts meeting standard edition/level / total in-scope hosts | Prevents mistaking Online agent for full feature protection |
+| **High/Critical unpatched** | Open high-severity findings grouped by exposure/criticality | Tracks prioritized backlog |
+| **Mean/median time to remediate** | Time from finding discovery to Verified Fixed | Measures remediation and verification speed |
+| **SLA compliance** | Findings closed before deadline / total findings with SLA | Measures execution rather than scan frequency |
+| **Baseline compliance** | Passed checks / applicable checks per asset group | Tracks hardening and drift |
+| **Agent offline duration** | Total offline time on critical hosts | Protects observability continuity |
+| **Alert triage latency** | Time from alert receipt to true/false positive determination | Evaluates on-call responsiveness |
+| **Suppression/exception age** | Age and expiration dates of ignores/whitelists | Reduces risk of masking new alerts |
+| **Post-patch regression** | Incidents or failed reboots after changes | Balances security with availability |
 
-### 10.1. Ví dụ tính coverage có denominator đúng
+### 10.1. Example of Coverage Calculation with the Right Denominator
 
-Giả sử inventory có **120 ECS đang Running** trong scope; 105 máy agent Online, 9 Offline, 6 chưa cài. Trong số 105 Online, chỉ **96** có authorization/level đáp ứng baseline nội bộ:
+Suppose inventory shows **120 Running ECS instances** in scope: 105 have Online agents, 9 are Offline, and 6 have no agent installed. Among the 105 Online hosts, only **96** have the authorization/level meeting the internal baseline:
 
 ```text
 agent_coverage = 105 / 120 * 100 = 87.5%
@@ -466,9 +466,9 @@ critical_visibility_gap = 120 - 105 = 15 hosts
 protection_entitlement_gap = 105 - 96 = 9 hosts
 ```
 
-Không báo “100% protected” chỉ vì 100% số **máy xuất hiện trong danh sách đã bảo vệ** đang Online. Phải đối chiếu với ECS inventory thực tế, tài khoản khác, ASG và host mới chưa đồng bộ.
+Never report "100% protected" simply because 100% of **hosts already listed as protected** are Online. Reconcile against actual ECS inventory, other accounts, ASGs, and newly launched unsynced hosts.
 
-### 10.2. Bảng theo dõi risk register tối thiểu
+### 10.2. Minimal Risk Register Schema
 
 ```text
 finding_id | asset_id | environment | severity | exposure | business_owner
@@ -476,146 +476,145 @@ detected_at | remediation_owner | target_due | action_plan | exception_until
 current_status | last_verify_at | evidence_link | change_ticket
 ```
 
-Không đưa secrets vào risk register. Với một finding trên nhiều host, ghi riêng từng asset và phiên bản vì trạng thái sửa khác nhau. Tạo view theo team/region và hiển thị ngày hết SLA cho các finding mở.
+Never store secrets in the risk register. When a single finding affects multiple hosts, track each asset and version separately because remediation status differs per host. Provide views by team/region and surface SLA expiration dates for open findings.
 
-## 11. Chi phí, hiệu năng và khả năng mở rộng
+## 11. Cost, Performance, and Scalability
 
-### 11.1. Dự trù chi phí Security Center
+### 11.1. Budgeting Security Center Costs
 
-Chi phí có thể đến từ **edition subscription theo tài sản/khả năng**, **pay-as-you-go**, add-ons như CSPM, anti-ransomware, Agentic SOC, vulnerability fixing, lưu log và burst protection. Giá thay đổi theo region/gói/thời hạn, vì vậy không ghi một giá USD/host cố định vào bài học.
+Costs can arise from **edition subscriptions by asset/capability**, **pay-as-you-go**, add-ons such as CSPM, anti-ransomware, Agentic SOC, vulnerability fixing, log storage, and burst protection. Pricing varies by region/package/term, so do not hardcode a fixed USD/host price in documentation.
 
-Lập bảng dự toán:
+Build a cost estimation sheet:
 
-| Đầu vào | Ví dụ cần đo | Tác động |
+| Input | Example Metric | Impact |
 | --- | --- | --- |
-| Số host bảo vệ | ECS luôn chạy + đỉnh Auto Scaling | Authorization/instance billing |
-| Loại host | Linux/Windows, ECS/container node/other | Feature compatibility và khác biệt coverage |
-| Protection level | Mức cần cho malware/vulnerability/baseline/containers | Chọn edition hoặc PAYG phù hợp |
-| Số lần chạy scan | Quét nhanh/đầy đủ, baseline, lịch tự động | Tài nguyên agent, quota/add-on |
-| Số alert/log, thời gian lưu | Data volume và retention | Chi phí tính năng bổ sung/SLS |
-| Region/network | Vùng máy và endpoint agent | Network/proxy, residency và vận hành |
+| Number of protected hosts | Steady-state ECS + Auto Scaling peak | Authorization/instance billing |
+| Host types | Linux/Windows, ECS/container node/other | Feature compatibility and coverage differences |
+| Protection level | Requirements for malware/vulnerability/baseline/containers | Choosing suitable edition or PAYG |
+| Scan frequency | Quick/full scans, baselines, auto schedules | Agent resources, quotas/add-ons |
+| Alert/log volume and retention | Data volume and retention period | Add-on / SLS storage costs |
+| Region/network | Host regions and agent endpoints | Network/proxy, residency, and operations |
 
-Nếu dùng hybrid billing, host tăng vượt quota subscription có thể tiêu thụ pay-as-you-go theo chính sách hiện hành. Đặt billing alert, báo cáo usage theo ngày và cập nhật định mức khi ASG thay đổi.
+With hybrid billing, scaling beyond subscription quotas may consume pay-as-you-go capacity under current policies. Set billing alerts, monitor daily usage reports, and update quotas when ASGs change.
 
-### 11.2. Hiệu năng agent và scan
+### 11.2. Agent and Scan Performance
 
-Agent thường nhẹ khi chạy nền nhưng các tác vụ **full scan, vulnerability discovery, malware detection** có thể tăng CPU, RAM và I/O trong thời gian thực hiện. Lập lịch:
+The agent is typically lightweight in the background, but **full scans, vulnerability discovery, and malware detection** can increase CPU, RAM, and I/O while running. Schedule carefully:
 
-- Chạy scan nặng trên staging trước, đo CPU, disk latency và application p95.
-- Chia batch cho nhiều ECS quan trọng thay vì quét đồng loạt.
-- Kiểm tra compatibility với third-party antivirus/EDR trước khi cài.
-- Với ECS nhỏ, ưu tiên giảm tần suất tác vụ nặng và phân lịch phù hợp thay vì tắt agent hoàn toàn.
-- Khi phát hiện agent ảnh hưởng hiệu năng, dùng **Agent Troubleshooting** và log phù hợp, lập incident/ticket; không chỉnh tiến trình agent bằng lệnh kill thiếu hướng dẫn.
+- Run heavy scans on staging first; measure CPU, disk latency, and application p95.
+- Stagger batches across critical ECS hosts rather than scanning all simultaneously.
+- Check compatibility with third-party antivirus/EDR before installation.
+- On smaller ECS instances, reduce heavy scan frequency and schedule off-peak instead of disabling the agent entirely.
+- When an agent impacts performance, use **Agent Troubleshooting** and relevant logs and file an incident/ticket; do not kill agent processes arbitrarily without guidance.
 
-## 12. Lỗi thường gặp và runbook xử lý
+## 12. Common Issues and Troubleshooting Runbooks
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common Causes | How to Check |
 | --- | --- | --- |
-| ECS không xuất hiện ở Asset Center | Sai region/vùng tài sản, chưa đồng bộ, khác account | Chọn Chinese Mainland/Outside, sync và đối chiếu ECS |
-| Agent đã cài nhưng **Offline** | DNS/egress/TLS, process bị dừng, server tắt hoặc proxy lỗi | Agent Diagnostics, process, network, heartbeat; không phỏng đoán |
-| **Unprotected** hoặc **Unauthorized** | Agent tạm dừng/thiếu hoặc authorization không đủ | Xem riêng Agent status và Protection level/edition |
-| Cài agent bằng script thất bại | Key hết hạn, OS không hỗ trợ, thiếu quyền root/admin, kết nối lỗi | Tạo lại từ console, check OS, firewall outbound |
-| Clone ECS image, máy mới không report | Trùng agent ID do tạo image sau khi agent đăng ký sai quy trình | Dùng quy trình batch image chính thức |
-| Không thấy baseline check | Edition hoặc CSPM chưa bật, policy chưa áp vào máy | Kiểm tra entitlement, rule/scope, agent |
-| Security Score tăng nhưng CVE chưa vá | Ignore/whitelist hoặc weighting thay đổi | Đối chiếu risk register và verify thực |
-| One-click fix không hiện | Loại vuln/OS/edition không hỗ trợ | Đọc remediation guidance và manual fix |
-| Vá xong nhưng UI vẫn Unfixed | Chưa Verify, chưa rescan, metadata chưa đồng bộ | Kích hoạt Verify và xác minh OS/app |
-| Lỗi ứng dụng sau hardening SSH/firewall | Chặn luồng hoặc tài khoản service thật | Rollback theo change plan, test business flow |
-| Alert mining tái xuất hiện | Persistence, cron, backdoor hoặc lateral movement | Điều tra process tree, login, network và root cause |
-| False positive bị lặp | Chỉ Ignore current event | Nếu thật sự false positive, dùng rule có scope/hạn rõ |
-| Không nhận thông báo | Sai notification item, severity, lịch, người nhận, region | Kiểm tra Notification Settings và contact |
-| Chi phí tăng sau scale-out | Host entitlement/burst usage/add-on | Kiểm tra số host đang bảo vệ, billing/quota |
+| ECS missing from Asset Center | Wrong region/asset area, not yet synced, different account | Select Chinese Mainland/Outside, sync and reconcile against ECS |
+| Agent installed but **Offline** | DNS/egress/TLS issue, stopped process, host off, or proxy error | Agent Diagnostics, process, network, heartbeat; do not guess |
+| **Unprotected** or **Unauthorized** | Agent paused/missing or insufficient authorization | Check Agent status and Protection level/edition separately |
+| Script installation failed | Expired key, unsupported OS, missing root/admin rights, connectivity failure | Regenerate from console, check OS, outbound firewall |
+| Cloned ECS image; new host does not report | Duplicate agent ID from imaging after agent registered improperly | Follow official batch-image installation workflow |
+| Baseline checks missing | Edition or CSPM not enabled, policy not applied to host | Check entitlement, rule/scope, agent |
+| Security Score rises but CVEs remain unpatched | Ignored/whitelisted or weighting changed | Cross-check risk register and verify on host |
+| One-click fix not shown | Vulnerability/OS/edition unsupported | Read remediation guidance and perform manual fix |
+| Patched but UI still shows Unfixed | Not yet Verified, not rescanned, metadata unsynced | Trigger Verify and confirm OS/app versions |
+| Application breaks after SSH/firewall hardening | Blocked legitimate flow or service account | Roll back per change plan, test business flow |
+| Mining alert recurs | Persistence, cron job, backdoor, or lateral movement | Inspect process tree, logins, network, and root cause |
+| Repeated false positives | Only clicked Ignore on current event | If truly false positive, use a scoped/time-bound rule |
+| Notifications not received | Wrong notification item, severity, schedule, recipient, region | Check Notification Settings and contacts |
+| Cost spike after scale-out | Host entitlement/burst usage/add-ons | Check protected host count, billing/quotas |
 
-### 12.1. Runbook: agent Offline trên ECS production
+### 12.1. Runbook: Offline Agent on Production ECS
 
-1. Xác định **instance ID, region, owner, lần cuối Online, trạng thái Running và loại máy**.
-2. Xem Security Center **Agent Troubleshooting/Diagnostics** và thời điểm heartbeat cuối.
-3. Kiểm tra host còn hoạt động: CPU, disk, clock, process liên quan, các thay đổi agent/OS trong thời gian gần đây.
-4. Kiểm tra tuyến outbound **chỉ đến endpoint chính thức** cần thiết, DNS, proxy, TLS và Security Group/NACL nếu áp dụng. Không mở inbound rộng để chữa lỗi outbound.
-5. Khởi phục theo hướng dẫn agent **đúng phiên bản** hoặc cài lại khi có chỉ dẫn; không clone hay xóa thủ công folder agent khi chưa có quy trình.
-6. Xác nhận **Online + authorization + lần quét/alert mới** và ghi downtime không có telemetry.
+1. Identify **instance ID, region, owner, last Online timestamp, Running state, and host type**.
+2. Check Security Center **Agent Troubleshooting/Diagnostics** and last heartbeat time.
+3. Verify host health: CPU, disk, system clock, related processes, and recent agent/OS changes.
+4. Check outbound path **only to required official endpoints**, DNS, proxy, TLS, and Security Group/NACL if applicable. Never open broad inbound rules to fix an outbound issue.
+5. Recover using the **version-matched** agent guidance or reinstall when instructed; do not manually clone or delete the agent folder without a procedure.
+6. Confirm **Online + authorization + fresh scan/alert** and record the gap without telemetry.
 
-### 12.2. Runbook: phát hiện Critical CVE trên host public
+### 12.2. Runbook: Critical CVE Detected on Public Host
 
-1. Xác định asset owner, gói bị ảnh hưởng, phiên bản, public exposure và advisory; xác minh CVE có áp dụng thực tế.
-2. Đặt mức khẩn cấp và remediation deadline theo risk, chuyển alert/ticket cho owner; đánh giá cần hạn chế inbound trước hay không.
-3. Tạo snapshot/backup và kiểm thử trên canary. Nếu có SLB/ASG, lên kế hoạch drain/replace instance phù hợp.
-4. Vá từng đợt nhỏ, reboot nếu bản vá cần, kiểm tra Java service health, traffic và metric.
-5. Security Center **Verify** hoặc quét lại; chỉ đóng ticket khi chứng cứ cho thấy vấn đề không còn, lưu change ID và kết quả.
-6. Nếu chưa vá được, áp dụng compensating controls và exception có thời hạn, tránh đánh dấu Fixed giả tạo.
+1. Identify asset owner, affected package, version, public exposure, and advisory; verify the CVE actually applies.
+2. Assign urgency and remediation deadline by risk, route alert/ticket to owner; assess whether inbound restrictions are needed first.
+3. Take snapshot/backup and test on canary. With SLB/ASG, plan traffic draining or instance replacement.
+4. Patch in small batches, reboot if required by the patch, and verify Java service health, traffic, and metrics.
+5. Run Security Center **Verify** or rescan; close the ticket only when evidence confirms the issue is resolved, recording change ID and results.
+6. If unpatchable now, apply compensating controls and a time-bound exception rather than falsely marking Fixed.
 
-### 12.3. Runbook: cảnh báo login bất thường
+### 12.3. Runbook: Anomalous Login Alert
 
-1. Xác minh username/host/time/source IP và change window; đối chiếu IAM, VPN/bastion và log SSH/RDP.
-2. Nếu nghi credential bị lộ, thực hiện quy trình IR: hạn chế phiên, rotate khóa/password, rà soát quyền và dấu vết truy cập theo phê duyệt.
-3. Kiểm tra các hoạt động sau đăng nhập: user creation, sudo, file changes, network connection, cron, AccessKey usage.
-4. Đánh giá lateral movement tới ECS khác trong cùng VPC và bảo vệ bằng network/identity controls cần thiết.
-5. Thu bằng chứng, xử lý root cause, theo dõi alert tái xuất hiện và cập nhật playbook.
+1. Verify username/host/timestamp/source IP and change window; cross-check IAM, VPN/bastion, and SSH/RDP logs.
+2. If credential compromise is suspected, follow IR procedures: terminate sessions, rotate keys/passwords, review permissions and access traces with approval.
+3. Inspect post-login activity: user creation, sudo, file changes, network connections, cron, AccessKey usage.
+4. Assess lateral movement to other ECS instances in the same VPC and enforce required network/identity controls.
+5. Collect evidence, fix root cause, monitor alert recurrence, and update playbooks.
 
-## 13. Bài thực hành có tiêu chí nghiệm thu
+## 13. Hands-On Exercise with Acceptance Criteria
 
-**Bối cảnh:** dựng một ECS Linux trong VPC staging để chạy API Java đơn giản. Tạo Security Group chỉ cho phép đúng nguồn quản trị và cổng ứng dụng cần thiết. Nếu có ACK, phân biệt host security trên ECS node và container/K8s security bằng so sánh chức năng trong edition. Không sử dụng môi trường production để cố ý tạo malware hoặc cố tình mở cổng nhạy cảm ra Internet.
+**Context:** Provision a Linux ECS in a staging VPC running a simple Java API. Create a Security Group allowing only authorized management sources and required application ports. If ACK is available, compare host security on ECS nodes with container/K8s security features across editions. Never intentionally introduce malware or expose sensitive ports to the Internet in production.
 
-### Phần A — inventory và agent
+### Part A — Inventory and Agent
 
-1. Kiểm kê ECS trong một region, ghi owner/group/OS/Internet exposure/edition.
-2. Kiểm tra agent; nếu chưa cài, dùng one-click hoặc install command chính thức trên staging được ủy quyền.
-3. Xác minh Online trên Asset Center và trạng thái authorized; ghi thời gian đồng bộ.
-4. Lập báo cáo coverage gồm **denominator tất cả máy Running** trong scope.
+1. Inventory ECS instances in one region, recording owner/group/OS/Internet exposure/edition.
+2. Check agent status; if absent, use one-click or the official install command on authorized staging hosts.
+3. Verify Online status in Asset Center and authorized state; record sync timing.
+4. Produce a coverage report with **all Running hosts in scope as the denominator**.
 
-### Phần B — vulnerability và baseline
+### Part B — Vulnerability and Baseline
 
-1. Bật chức năng scan tương ứng edition; lấy một danh sách finding thật trên staging (nếu không có finding, dùng dữ liệu mẫu **được gắn nhãn mô phỏng**).
-2. Với mỗi finding, phân tích CVE/rule, khả năng phơi lộ, rủi ro nghiệp vụ, owner và khuyến nghị.
-3. Chọn một vấn đề cấu hình **an toàn để thử trong staging**, ví dụ quyền file log/test account không phù hợp hoặc package cần update.
-4. Sao lưu/snapshot, sửa qua change plan, test ứng dụng và chạy Verify/rescan.
-5. Lưu evidence trước/sau và báo cáo kết quả, kể cả khi scan không hỗ trợ auto-fix.
+1. Enable scans supported by your edition; retrieve a real finding list on staging (if none exist, use sample data **explicitly labeled as simulated**).
+2. For each finding, analyze CVE/rule, exposure, business risk, owner, and recommendation.
+3. Choose one **safe-to-test configuration issue in staging**, such as overly broad log file permissions, an unused test account, or an outdated package.
+4. Take a snapshot/backup, remediate via a change plan, test the application, and run Verify/rescan.
+5. Archive before/after evidence and report results, even if auto-fix is unsupported.
 
-### Phần C — tình huống cảnh báo
+### Part C — Alert Scenario
 
-1. Đọc một **alert thật đã được phép truy cập** hoặc bản mô phỏng về đăng nhập bất thường, mô tả time/asset/user/source IP và mức nguy cơ.
-2. Phân tích true positive/false positive bằng log và lịch thay đổi; không dùng chức năng quarantine/kill process ngoài môi trường được phê duyệt.
-3. Viết playbook containment/eradication/verification, và nêu rõ khi nào dùng Ignore, khi nào dùng Whitelist.
+1. Inspect an **authorized real alert** or simulated anomalous login alert, documenting time/asset/user/source IP and risk level.
+2. Determine true positive vs. false positive using logs and change schedules; do not invoke quarantine/kill process actions outside approved environments.
+3. Write a containment/eradication/verification playbook, explaining when to use Ignore vs. Whitelist.
 
-### Phần D — vận hành và báo cáo
+### Part D — Operations and Reporting
 
-1. Tính coverage, số Critical/High mở, baseline compliance và thời gian quét.
-2. Tạo lịch quét phù hợp với CPU/IO ECS và maintenance window.
-3. Thiết lập người nhận notification Critical/High, thử bằng chức năng test của console nếu được hỗ trợ.
-4. Lập bảng dự kiến chi phí theo số ECS hiện tại và tăng trưởng ASG; xác định add-on không dùng tới.
-5. Đánh giá cấu hình mạng và tài khoản RAM song song với Security Center, ghi các khoảng trống ngoài phạm vi agent.
+1. Calculate coverage, open Critical/High counts, baseline compliance, and scan duration.
+2. Design a scan schedule tailored to ECS CPU/I/O and maintenance windows.
+3. Configure Critical/High notification recipients and test via the console test feature if supported.
+4. Estimate costs for current ECS count and ASG growth; identify unused add-ons.
+5. Review network configuration and RAM accounts alongside Security Center to document gaps outside agent visibility.
 
-**Tiêu chí đạt:** có inventory host và coverage hợp lệ; chứng minh ít nhất một ECS staging có agent Online/đúng authorization; hiểu khác biệt giữa vulnerability, baseline và CSPM; có ticket remediation với backup/test/Verify; giải thích một alert theo evidence; xác định được trường hợp agent offline và rủi ro whitelist; có phương án duy trì security posture khi ECS scale hoặc thay máy.
+**Acceptance criteria:** valid host inventory and coverage; proof of at least one staging ECS with an Online agent and proper authorization; clear distinction between vulnerability, baseline, and CSPM; remediation ticket with backup/test/Verify; evidence-based alert explanation; analysis of offline-agent and whitelist risks; and a plan to maintain security posture as ECS scales or replaces hosts.
 
-Nếu chưa có tài khoản Alibaba Cloud hoặc tính năng edition chưa được mua, có thể hoàn thành **phần mô hình/risk register và data giả lập**; không báo đã chạy scan hoặc khắc phục trên Security Center khi chưa có kết quả từ console.
+If you do not have an Alibaba Cloud account or licensed features, complete the **modeling/risk register and simulated data portions**; never report having run scans or fixes in Security Center without actual console outputs.
 
-## 14. Câu hỏi ôn tập và tình huống mở rộng
+## 14. Review Questions and Extended Scenarios
 
-1. Tại sao 100 ECS đã hiển thị trong Asset Center chưa đủ để kết luận 100% được bảo vệ?
-2. Agent Online nhưng server chỉ có Basic/Unprotected entitlement thì có thể bỏ qua lỗ hổng gì?
-3. Một CVE Critical trên máy private và CVE High có exploit công khai trên API public cần xử lý ra sao?
-4. Vì sao phải làm snapshot, kiểm thử staging và Verify lại sau one-click fix?
-5. Sự khác nhau giữa **Baseline Risk Check** (OS/middleware) và **CSPM cloud product configuration** là gì?
-6. Khi một alert bị Ignore, liệu mã độc đã được xóa chưa? Những hệ quả của whitelist rộng là gì?
-7. Làm thế nào để biết security posture thực sự cải thiện khi Security Score tăng?
-8. Auto Scaling tăng từ 20 lên 80 ECS sẽ ảnh hưởng thế nào đến agent coverage, authorization và chi phí?
-9. Khi phát hiện host miner, những bằng chứng nào cần lưu trước khi quyết định cô lập?
-10. Kiểm tra Security Center nên kết hợp thế nào với RAM, VPC, CloudMonitor, SLS và backup để tránh blind spots?
+1. Why are 100 ECS instances appearing in Asset Center insufficient to conclude 100% protection?
+2. If an agent is Online but the server only has Basic/Unprotected entitlement, what vulnerabilities or threats might be missed?
+3. How should a Critical CVE on a private host be prioritized compared to a High CVE with a public exploit on a public API?
+4. Why are snapshots, staging tests, and post-fix Verification required even when using one-click fix?
+5. What is the difference between **Baseline Risk Check** (OS/middleware) and **CSPM cloud product configuration**?
+6. When an alert is Ignored, has malware been removed? What are the consequences of overly broad whitelisting?
+7. How can you verify that security posture actually improved when the Security Score rises?
+8. How does Auto Scaling from 20 to 80 ECS instances affect agent coverage, authorization, and cost?
+9. When a crypto miner is detected on a host, what evidence must be preserved before deciding to isolate?
+10. How should Security Center checks be combined with RAM, VPC, CloudMonitor, SLS, and backups to eliminate blind spots?
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Security Center — Features](https://www.alibabacloud.com/help/en/security-center/functions-and-features) — phân biệt edition, agent, host/container security, baseline và CSPM.
-- [Security Center — Security posture overview](https://www.alibabacloud.com/help/en/security-center/user-guide/security-overview) — Security Score và xu hướng rủi ro.
-- [Security Center — Manage servers](https://www.alibabacloud.com/help/en/security-center/manage-servers) — Asset Center, nhóm tài sản, trạng thái agent/protection.
-- [Security Center — Install the agent](https://www.alibabacloud.com/help/en/security-center/install-the-security-center-agent) — one-click, general installation, custom image, troubleshooting.
-- [Security Center — Supported systems](https://www.alibabacloud.com/help/en/security-center/overview-of-the-security-center-agent) — OS/kernel và plugin được hỗ trợ.
-- [Security Center — Manage vulnerabilities](https://www.alibabacloud.com/help/en/security-center/user-guide/view-and-handle-vulnerabilities) — phát hiện, fix, verify và xuất danh sách.
-- [Security Center — Baseline risk check](https://www.alibabacloud.com/help/en/security-center/user-guide/baseline-check) — check items, policy và mức tính năng.
-- [Security Center — CSPM overview](https://www.alibabacloud.com/help/en/security-center/user-guide/cspm) — cấu hình cloud product, baseline và attack path.
-- [Security Center — Analyze and handle alerts](https://www.alibabacloud.com/help/en/security-center/user-guide/view-and-handle-alert-events) — triage, Ignore/Whitelist và xử lý.
-- [Security Center — Notification settings](https://www.alibabacloud.com/help/en/security-center/use-the-notification-feature) — nhận cảnh báo theo loại, mức độ và kênh.
-- [Security Center — Billing description](https://www.alibabacloud.com/help/en/security-center/billing-overview) — subscription, pay-as-you-go và add-ons.
-- [ECS — Enable host security](https://www.alibabacloud.com/help/en/ecs/user-guide/enable-host-security) — quy trình bật bảo vệ host ECS.
+- [Security Center — Features](https://www.alibabacloud.com/help/en/security-center/functions-and-features) — comparing editions, agent, host/container security, baseline, and CSPM.
+- [Security Center — Security posture overview](https://www.alibabacloud.com/help/en/security-center/user-guide/security-overview) — Security Score and risk trends.
+- [Security Center — Manage servers](https://www.alibabacloud.com/help/en/security-center/manage-servers) — Asset Center, asset groups, agent/protection status.
+- [Security Center — Install the agent](https://www.alibabacloud.com/help/en/security-center/install-the-security-center-agent) — one-click, general installation, custom images, troubleshooting.
+- [Security Center — Supported systems](https://www.alibabacloud.com/help/en/security-center/overview-of-the-security-center-agent) — supported OS/kernels and plugins.
+- [Security Center — Manage vulnerabilities](https://www.alibabacloud.com/help/en/security-center/user-guide/view-and-handle-vulnerabilities) — detection, fixing, verification, and exporting lists.
+- [Security Center — Baseline risk check](https://www.alibabacloud.com/help/en/security-center/user-guide/baseline-check) — check items, policies, and feature tiers.
+- [Security Center — CSPM overview](https://www.alibabacloud.com/help/en/security-center/user-guide/cspm) — cloud product configuration, baselines, and attack paths.
+- [Security Center — Analyze and handle alerts](https://www.alibabacloud.com/help/en/security-center/user-guide/view-and-handle-alert-events) — triage, Ignore/Whitelist, and handling.
+- [Security Center — Notification settings](https://www.alibabacloud.com/help/en/security-center/use-the-notification-feature) — receiving alerts by type, severity, and channel.
+- [Security Center — Billing description](https://www.alibabacloud.com/help/en/security-center/billing-overview) — subscription, pay-as-you-go, and add-ons.
+- [ECS — Enable host security](https://www.alibabacloud.com/help/en/ecs/user-guide/enable-host-security) — enabling ECS host protection.
 
-*Tài liệu được biên soạn với nguồn Alibaba Cloud được kiểm tra đến ngày **29/11/2026**. Trước khi thực hành trong production, xác nhận phiên bản console, region, edition, loại server, chi phí hiện hành và các bước kiểm tra tương ứng. Nội dung bước viết tài liệu chưa thay thế vòng đánh giá học thuật/Content QA ở bước sau.*
-
+*Compiled with Alibaba Cloud sources verified as of **2026-11-29**. Before practicing in production, verify current console versions, regions, editions, server types, pricing, and corresponding checks. This documentation drafting step does not replace subsequent academic/Content QA review.*

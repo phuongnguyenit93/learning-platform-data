@@ -1,30 +1,30 @@
-# Phân biệt số kết nối mở với số request đang xử lý
+# Distinguishing Open Connections from In-Flight Requests
 
-Trong Apache Tomcat, số kết nối mạng đang mở, số request HTTP chưa hoàn tất và số worker thread đang bận là ba đại lượng khác nhau. Một server có thể giữ hàng nghìn TCP connection ở trạng thái `ESTABLISHED` nhưng chỉ có vài chục request đang chạy; ngược lại, một kết nối HTTP/2 có thể mang nhiều request đồng thời. Nếu nhìn số socket rồi suy ra ngay số request hoặc số thread cần thiết, việc capacity planning và xử lý sự cố rất dễ sai.
+In Apache Tomcat, the number of open network connections, the number of incomplete HTTP requests, and the number of busy worker threads are three distinct quantities. A server can hold thousands of TCP connections in the `ESTABLISHED` state while only dozens of requests are running; conversely, a single HTTP/2 connection can carry many concurrent requests. Looking at socket counts and immediately inferring the number of requests or threads needed easily leads to flawed capacity planning and troubleshooting.
 
-Để vận hành đúng, cần tách ba câu hỏi: **có bao nhiêu socket đang tồn tại**, **có bao nhiêu HTTP exchange chưa hoàn tất**, và **có bao nhiêu worker thread đang thực thi công việc**. Với Servlet asynchronous processing, còn cần phân biệt request vẫn đang tồn tại với worker thread đã được giải phóng trong lúc chờ I/O.
+To operate properly, separate three questions: **how many sockets currently exist**, **how many HTTP exchanges are incomplete**, and **how many worker threads are actively executing work**. With Servlet asynchronous processing, you also need to distinguish requests that are still open from worker threads that have already been released while waiting on I/O.
 
-## 1. Ba đại lượng cần phân biệt
+## 1. Three Quantities to Distinguish
 
-| Đại lượng | Ý nghĩa | Ví dụ |
+| Quantity | Meaning | Example |
 |---|---|---|
-| Kết nối mở (open connection) | TCP socket đã được thiết lập và đang được server quản lý | Client giữ HTTP keep-alive nhưng chưa gửi request tiếp theo |
-| Request đang diễn ra (in-flight request) | HTTP request đã được nhận và response tương ứng chưa hoàn tất | Servlet đang truy vấn DB hoặc response đang stream dữ liệu |
-| Worker thread đang bận (busy worker) | Thread trong pool của Tomcat đang thực thi hoặc bị block trong quá trình xử lý | `http-nio-8080-exec-37` đang chạy mã Servlet và chờ DB |
+| Open connection | A TCP socket that has been established and is being managed by the server | Client keeps an HTTP keep-alive connection open without sending the next request yet |
+| In-flight request | An HTTP request that has been received and whose corresponding response is not yet complete | Servlet is querying the DB or the response is streaming data |
+| Busy worker thread | A thread in Tomcat's pool that is actively executing or blocked during processing | `http-nio-8080-exec-37` running Servlet code and waiting on the DB |
 
-Ba đại lượng có quan hệ nhưng không bằng nhau:
+The three quantities are related but not equal:
 
-- Một TCP connection có thể mở trong thời gian dài mà không có request nào đang diễn ra.
-- Một HTTP/1.1 keep-alive connection thường xử lý các request tuần tự; giữa hai request, socket vẫn mở nhưng không có request in-flight.
-- Một HTTP/2 connection có thể mang nhiều stream, mỗi stream tương ứng một HTTP exchange; một socket vì vậy có thể phục vụ nhiều request đồng thời.
-- Một request bất đồng bộ có thể vẫn in-flight trong khi worker thread ban đầu đã được trả về pool.
-- Một WebSocket connection có thể mở lâu sau HTTP Upgrade; các WebSocket frame trao đổi trên connection đó không phải các HTTP request mới.
+- A TCP connection can stay open for a long time with no request in progress.
+- An HTTP/1.1 keep-alive connection typically processes requests sequentially; between two requests, the socket stays open with no in-flight request.
+- An HTTP/2 connection can carry multiple streams, each corresponding to an HTTP exchange; one socket can therefore serve multiple concurrent requests.
+- An asynchronous request can remain in-flight while the initial worker thread has already been returned to the pool.
+- A WebSocket connection can stay open long after the HTTP Upgrade; WebSocket frames exchanged on that connection are not new HTTP requests.
 
-Khi đọc dashboard hoặc log, luôn kiểm tra tên và định nghĩa metric. `connectionCount`, `currentThreadsBusy` và `requestCount` đo các thứ khác nhau; không thể thay thế lẫn nhau.
+When reading dashboards or logs, always check metric names and definitions. `connectionCount`, `currentThreadsBusy`, and `requestCount` measure different things; they are not interchangeable.
 
-## 2. Vòng đời của một TCP connection và HTTP request
+## 2. Lifecycle of a TCP Connection and HTTP Request
 
-Với HTTP/1.1 trên TCP, luồng đơn giản có thể hình dung như sau:
+For HTTP/1.1 over TCP, a simplified flow can be visualized as follows:
 
 ```mermaid
 sequenceDiagram
@@ -35,68 +35,68 @@ sequenceDiagram
     participant A as Servlet application
     C->>K: TCP connect
     K-->>C: Connection established
-    Note over K,P: Socket được giữ mở
-    C->>P: Gửi HTTP request
+    Note over K,P: Socket is kept open
+    C->>P: Send HTTP request
     P->>T: Dispatch request
-    T->>A: Filter và Servlet xử lý
-    A-->>T: Hoàn tất response
-    T-->>C: Gửi HTTP response
-    Note over C,P: Keep-alive: socket vẫn mở, không có request in-flight
-    C->>P: Request kế tiếp trên cùng socket
-    P->>T: Dispatch request mới
+    T->>A: Filter and Servlet process
+    A-->>T: Complete response
+    T-->>C: Send HTTP response
+    Note over C,P: Keep-alive: socket stays open, no in-flight request
+    C->>P: Next request on the same socket
+    P->>T: Dispatch new request
 ```
 
-Các giai đoạn chính:
+Main stages:
 
-1. Client thiết lập TCP connection tới địa chỉ và port của Connector.
-2. Tomcat nhận socket và theo dõi dữ liệu đến qua Endpoint, Acceptor và Poller tùy implementation.
-3. Khi request đến, Connector phân tích HTTP và đưa request vào luồng xử lý của Catalina.
-4. Tomcat dispatch request đến worker thread hoặc Executor; Filter và Servlet chạy.
-5. Ứng dụng tạo response. Khi response hoàn tất, HTTP exchange kết thúc.
-6. Nếu keep-alive được duy trì, socket có thể tiếp tục mở để nhận request tiếp theo; nếu không, một bên đóng kết nối.
+1. Client establishes a TCP connection to the Connector's address and port.
+2. Tomcat accepts the socket and monitors incoming data via Endpoint, Acceptor, and Poller depending on implementation.
+3. When a request arrives, the Connector parses HTTP and passes the request into Catalina's processing flow.
+4. Tomcat dispatches the request to a worker thread or Executor; Filters and Servlets execute.
+5. The application produces a response. When the response finishes, the HTTP exchange ends.
+6. If keep-alive is maintained, the socket can remain open to receive the next request; otherwise, one side closes the connection.
 
-Với NIO/NIO2, một socket đang idle thường được theo dõi bằng I/O non-blocking, nên không cần giữ một worker thread riêng chỉ để chờ dữ liệu trên socket. Socket vẫn tiêu thụ file descriptor/handle, bộ nhớ và trạng thái TLS nếu có, nhưng không đồng nghĩa với một thread đang bận.
+With NIO/NIO2, an idle socket is normally monitored using non-blocking I/O, so there is no need to hold a dedicated worker thread just to wait for data on the socket. The socket still consumes a file descriptor/handle, memory, and TLS state if applicable, but it does not equate to a busy thread.
 
-## 3. Vì sao số connection thường lớn hơn số request đang chạy?
+## 3. Why Is Connection Count Often Larger Than Running Requests?
 
-### 3.1. HTTP keep-alive
+### 3.1. HTTP Keep-Alive
 
-HTTP/1.1 thường dùng persistent connection. Sau khi nhận response, client có thể giữ socket mở để tái sử dụng thay vì thực hiện TCP handshake và TLS handshake cho mỗi request.
+HTTP/1.1 typically uses persistent connections. After receiving a response, the client can keep the socket open for reuse instead of performing a TCP handshake and TLS handshake for every request.
 
-Ví dụ, một trình duyệt mở 6 connection tới một host để tải trang. Tại một thời điểm, 6 socket có thể ở trạng thái `ESTABLISHED`, nhưng tất cả đang chờ; số request in-flight lúc đó là 0. Khi người dùng tải trang khác, một số socket được tái sử dụng để gửi request.
+For example, a browser opens 6 connections to a host to load a page. At one point, all 6 sockets may be in the `ESTABLISHED` state, yet all of them are idle; the number of in-flight requests at that moment is 0. When the user loads another page, some sockets are reused to send requests.
 
-Các tham số liên quan trong Tomcat gồm:
+Related parameters in Tomcat include:
 
-- `maxConnections`: giới hạn số connection mà Connector quản lý.
-- `keepAliveTimeout`: thời gian chờ request tiếp theo trên connection persistent.
-- `maxKeepAliveRequests`: giới hạn số request được phục vụ trên một connection trước khi đóng, tùy phiên bản và cấu hình.
-- `connectionTimeout`: kiểm soát thời gian chờ dữ liệu request ban đầu theo ngữ nghĩa Connector.
+- `maxConnections`: limits the number of connections managed by the Connector.
+- `keepAliveTimeout`: time to wait for the next request on a persistent connection.
+- `maxKeepAliveRequests`: limits the number of requests served on one connection before closing, depending on version and configuration.
+- `connectionTimeout`: controls wait time for initial request data per Connector semantics.
 
-Nếu `keepAliveTimeout` quá dài, nhiều socket idle có thể chiếm phần lớn `maxConnections`. Nếu quá ngắn, client và reverse proxy phải tạo connection mới thường xuyên, làm tăng chi phí handshake và CPU TLS. Cần cân bằng thời gian giữ socket với tỷ lệ tái sử dụng kết nối thực tế.
+If `keepAliveTimeout` is too long, many idle sockets can occupy most of `maxConnections`. If too short, clients and reverse proxies must create new connections frequently, increasing handshake cost and TLS CPU usage. Balance socket retention time against actual connection reuse rate.
 
-### 3.2. Request đến theo từng đợt
+### 3.2. Bursty Request Arrivals
 
-Một client có thể giữ connection mở trong vài phút nhưng chỉ gửi request khi người dùng thao tác. Server có thể có nhiều socket từ browser, mobile app hoặc reverse proxy, trong khi lượng request đến thay đổi theo thời điểm.
+A client may keep a connection open for several minutes while only sending requests when the user interacts. The server may hold many sockets from browsers, mobile apps, or reverse proxies, while incoming request volume varies over time.
 
-Vì vậy, số connection là chỉ số về tài nguyên mạng đang được giữ; nó không phải tốc độ request, không phải số request đồng thời và cũng không phải số người dùng chính xác. Một người dùng có thể mở nhiều connection; nhiều người dùng có thể đi qua một connection từ proxy tới Tomcat.
+Therefore, connection count is a metric of held network resources; it is not request rate, not concurrent request count, and not an exact user count. One user can open multiple connections; many users can pass through a single connection from a proxy to Tomcat.
 
-### 3.3. Kết nối đang chờ dữ liệu
+### 3.3. Connections Waiting for Data
 
-Một socket có thể đã được accept nhưng client gửi request chậm, hoặc chưa gửi request tiếp theo. Connector có thể giữ socket và chờ dữ liệu trong giới hạn timeout. Đây vẫn là connection mở; chưa chắc đã có một request hoàn chỉnh được dispatch đến Servlet.
+A socket may have been accepted while the client sends the request slowly or has not sent the next request yet. The Connector can keep the socket open and wait for data within timeout limits. This is still an open connection; a complete request may not have been dispatched to a Servlet yet.
 
-Các tình huống slow client, mạng di động không ổn định hoặc proxy giữ connection lâu có thể làm tăng socket count. Cần xem timeout, connection state và access log để phân biệt socket idle với request thực sự đang xử lý.
+Slow clients, unstable mobile networks, or proxies holding connections open long can increase socket counts. Inspect timeouts, connection states, and access logs to distinguish idle sockets from requests actually being processed.
 
-## 4. HTTP/1.1 và HTTP/2 có quan hệ connection/request khác nhau
+## 4. HTTP/1.1 and HTTP/2 Have Different Connection/Request Relationships
 
-### 4.1. HTTP/1.1: một exchange hoạt động trên connection theo cách thông thường
+### 4.1. HTTP/1.1: One Active Exchange per Connection Normally
 
-Với HTTP/1.1 persistent connection, client thường gửi một request, chờ response rồi mới gửi request tiếp theo trên cùng connection. HTTP/1.1 có cơ chế pipelining nhưng ít được sử dụng trong trình duyệt và không tạo ra mô hình multiplexing hai chiều như HTTP/2; thứ tự response cũng bị ràng buộc.
+With HTTP/1.1 persistent connections, a client typically sends one request, waits for the response, and then sends the next request on the same connection. HTTP/1.1 has pipelining, but it is rarely used in browsers and does not provide bidirectional multiplexing like HTTP/2; response ordering is also constrained.
 
-Do đó, trong workload HTTP/1.1 thông thường, một connection đang hoạt động thường gắn với tối đa một request exchange tại một thời điểm. Tuy nhiên, một connection idle vẫn được tính là open connection dù không có request đang chạy.
+Therefore, in typical HTTP/1.1 workloads, an active connection is usually associated with at most one request exchange at a time. However, an idle connection is still counted as an open connection even when no request is running.
 
-### 4.2. HTTP/2: nhiều stream trên một connection
+### 4.2. HTTP/2: Multiple Streams on One Connection
 
-HTTP/2 multiplex nhiều stream độc lập trên cùng một TCP connection. Mỗi stream mang một request/response exchange; nhiều stream có thể đồng thời ở trạng thái mở hoặc đang truyền dữ liệu.
+HTTP/2 multiplexes many independent streams over the same TCP connection. Each stream carries a request/response exchange; many streams can simultaneously be open or transferring data.
 
 ```mermaid
 flowchart TB
@@ -109,42 +109,42 @@ flowchart TB
     S3 --> R3[Response 3]
 ```
 
-Ví dụ, một client chỉ mở một TCP connection tới Tomcat nhưng đang có 20 HTTP/2 stream. Khi đó:
+For example, a client opens only one TCP connection to Tomcat while having 20 HTTP/2 streams. In that case:
 
-- Số TCP connection: 1.
-- Số HTTP/2 stream đang hoạt động: có thể lên đến 20.
-- Số request đang xử lý trên worker: phụ thuộc trạng thái dispatch và ứng dụng; có thể thấp hơn 20 nếu một số stream đang chờ dữ liệu hoặc xử lý bất đồng bộ.
+- TCP connection count: 1.
+- Active HTTP/2 streams: can be up to 20.
+- Requests actively processing on workers: depends on dispatch and application state; can be lower than 20 if some streams are waiting on data or processing asynchronously.
 
-Giới hạn stream đồng thời được điều khiển bởi cơ chế HTTP/2, bao gồm SETTINGS `MAX_CONCURRENT_STREAMS` và cấu hình phía server. Trong Tomcat, thuộc tính liên quan có thể là `maxConcurrentStreams` tùy phiên bản HTTP/2 implementation. Cần xem tài liệu của đúng phiên bản thay vì coi `maxConnections` là giới hạn số request HTTP/2.
+Concurrent stream limits are governed by HTTP/2 mechanisms, including SETTINGS `MAX_CONCURRENT_STREAMS` and server-side configuration. In Tomcat, the related attribute may be `maxConcurrentStreams` depending on the HTTP/2 implementation version. Check the documentation for your exact version rather than treating `maxConnections` as a limit on HTTP/2 requests.
 
-### 4.3. Proxy có thể thay đổi tỷ lệ connection/request
+### 4.3. Proxies Can Change the Connection/Request Ratio
 
-Nếu client dùng HTTP/2 tới load balancer nhưng load balancer kết nối tới Tomcat bằng HTTP/1.1, Tomcat không nhìn thấy các connection của từng client. Proxy có thể gom nhiều client request lên một pool backend khác. Ngược lại, proxy có thể mở nhiều backend connection để phân phối tải.
+If clients use HTTP/2 to a load balancer while the load balancer connects to Tomcat over HTTP/1.1, Tomcat does not see each client's connections. The proxy may multiplex many client requests onto a different backend connection pool. Conversely, a proxy may open many backend connections to distribute load.
 
-Vì vậy, metric connection ở browser, load balancer và Tomcat có thể khác nhau mà không có lỗi. Khi phân tích, cần xác định đang đo connection ở hop nào: client → proxy hay proxy → Tomcat.
+Therefore, connection metrics at the browser, load balancer, and Tomcat can differ without any error. When analyzing, identify which hop you are measuring: client → proxy or proxy → Tomcat.
 
-## 5. Request in-flight không đồng nghĩa với worker thread đang bận
+## 5. In-Flight Request Does Not Equal Busy Worker Thread
 
-### 5.1. Servlet xử lý đồng bộ
+### 5.1. Synchronous Servlet Processing
 
-Trong xử lý đồng bộ thông thường, Tomcat lấy worker thread để chạy Filter và Servlet. Worker thread thường được giữ đến khi xử lý xong và response được hoàn tất hoặc trả về container. Nếu request chờ DB, HTTP client hoặc lock, worker vẫn bận trong thời gian chờ đó.
+In standard synchronous processing, Tomcat takes a worker thread to run Filters and Servlets. The worker thread is typically held until processing finishes and the response is completed or handed back to the container. If the request waits on a DB, HTTP client, or lock, the worker remains busy during that wait.
 
-Ví dụ, nếu `maxThreads=200`, tối đa khoảng 200 worker trong pool có thể cùng bận. Nếu 200 request đều đang chờ database, request khác có thể phải chờ worker rảnh dù CPU còn thấp.
+For example, if `maxThreads=200`, up to roughly 200 workers in the pool can be busy simultaneously. If all 200 requests are waiting on the database, other requests may have to wait for a free worker even while CPU remains low.
 
-### 5.2. Servlet asynchronous processing
+### 5.2. Servlet Asynchronous Processing
 
-Servlet API hỗ trợ asynchronous processing qua `request.startAsync()`. Ứng dụng có thể bắt đầu xử lý bất đồng bộ, kết thúc lượt xử lý ban đầu và trả worker thread về pool trong khi chờ một sự kiện I/O hoặc kết quả từ dịch vụ khác. Khi cần tiếp tục, ứng dụng có thể ghi response hoặc gọi `AsyncContext.dispatch()` để container dispatch lại.
+The Servlet API supports asynchronous processing via `request.startAsync()`. The application can start asynchronous processing, finish the initial dispatch turn, and return the worker thread to the pool while waiting for an I/O event or result from another service. When ready to continue, the application can write the response or call `AsyncContext.dispatch()` for the container to dispatch again.
 
-Trong giai đoạn chờ:
+During the wait phase:
 
-- TCP connection vẫn có thể mở.
-- HTTP request vẫn chưa hoàn tất; response chưa kết thúc.
-- AsyncContext và trạng thái ứng dụng vẫn tồn tại.
-- Worker thread ban đầu có thể đã rảnh để phục vụ request khác.
+- The TCP connection can remain open.
+- The HTTP request is still incomplete; the response has not finished.
+- The `AsyncContext` and application state still exist.
+- The initial worker thread may already be free to serve another request.
 
-Vì vậy, số request in-flight có thể lớn hơn `currentThreadsBusy`. Đây là lý do quan trọng khiến không thể lấy số thread bận làm số request đang tồn tại.
+Therefore, the number of in-flight requests can be greater than `currentThreadsBusy`. This is a key reason why you cannot equate busy thread count with active request count.
 
-Ví dụ Servlet asynchronous đơn giản:
+Simple asynchronous Servlet example:
 
 ```java
 @WebServlet(value = "/reports", asyncSupported = true)
@@ -163,7 +163,7 @@ public class ReportServlet extends HttpServlet {
                 asyncResponse.setCharacterEncoding("UTF-8");
                 asyncResponse.getWriter().write(toJson(result));
             } catch (IOException e) {
-                // Ghi log và xử lý lỗi theo chính sách ứng dụng.
+                // Log and handle errors according to application policy.
             } finally {
                 async.complete();
             }
@@ -172,179 +172,179 @@ public class ReportServlet extends HttpServlet {
 }
 ```
 
-Đây là ví dụ minh họa luồng API; `reportService.fetchAsync` phải thực sự bất đồng bộ và dùng Executor có giới hạn. Nếu callback lại chạy trên một thread pool không giới hạn, việc giải phóng Tomcat worker chỉ chuyển điểm nghẽn sang pool khác. Cần xử lý timeout, client disconnect, exception và đảm bảo `complete()` được gọi đúng một lần.
+This example illustrates the API flow; `reportService.fetchAsync` must truly be asynchronous and use a bounded Executor. If the callback runs on an unbounded thread pool, freeing the Tomcat worker only shifts the bottleneck to another pool. Handle timeouts, client disconnects, exceptions, and ensure `complete()` is called exactly once.
 
-### 5.3. Streaming, Server-Sent Events và long polling
+### 5.3. Streaming, Server-Sent Events, and Long Polling
 
-Streaming response và Server-Sent Events (SSE) có thể giữ một HTTP response mở trong thời gian dài. Nếu triển khai đồng bộ và giữ worker trong suốt thời gian stream, một số lượng lớn client có thể chiếm hết `maxThreads`. Dùng Servlet async cho phép giữ request/connection mở mà không chiếm worker thread liên tục.
+Streaming responses and Server-Sent Events (SSE) can keep an HTTP response open for a long time. If implemented synchronously and holding a worker for the entire stream duration, a large number of clients can exhaust `maxThreads`. Using Servlet async lets you keep the request/connection open without occupying a worker thread continuously.
 
-Long polling cũng có đặc điểm tương tự: server giữ request đến khi có dữ liệu hoặc timeout. Nếu xử lý đồng bộ, mỗi long-poll có thể giữ worker; nếu dùng async, worker được giải phóng trong lúc chờ. Dù vậy, mỗi request/connection vẫn tiêu thụ bộ nhớ, trạng thái callback, timer và các tài nguyên ứng dụng khác.
+Long polling shares a similar characteristic: the server holds the request until data arrives or a timeout occurs. If processed synchronously, each long poll can hold a worker; if async is used, the worker is released while waiting. Even so, each request/connection still consumes memory, callback state, timers, and other application resources.
 
-### 5.4. WebSocket sau HTTP Upgrade
+### 5.4. WebSocket After HTTP Upgrade
 
-WebSocket bắt đầu bằng một HTTP handshake, sau đó kết nối được nâng cấp bằng response `101 Switching Protocols`. Sau khi upgrade, client và server trao đổi WebSocket frame trên connection hai chiều. Socket có thể mở nhiều giờ, nhưng các frame không phải các HTTP request mới và không được tính như những request HTTP độc lập.
+WebSocket begins with an HTTP handshake, after which the connection is upgraded via a `101 Switching Protocols` response. After the upgrade, client and server exchange WebSocket frames over a bidirectional connection. The socket can remain open for hours, yet frames are not new HTTP requests and are not counted as independent HTTP requests.
 
-Ứng dụng WebSocket cần quản lý số session, buffer, heartbeat, timeout và tài nguyên theo từng connection. Nếu một WebSocket giữ state trong bộ nhớ, số lượng connection đồng thời có thể trở thành giới hạn bộ nhớ dù số worker thread bận rất thấp.
+WebSocket applications must manage session counts, buffers, heartbeats, timeouts, and per-connection resources. If a WebSocket holds state in memory, concurrent connection count can become a memory limit even when busy worker threads are very low.
 
-## 6. Quan hệ giữa các giới hạn của Tomcat
+## 6. Relationship Between Tomcat Limits
 
-| Cấu hình | Giới hạn gì? | Không giới hạn điều gì? |
+| Setting | What does it limit? | What does it NOT limit? |
 |---|---|---|
-| `maxConnections` | Số connection mà Connector quản lý | Không phải số HTTP/2 stream hay số request in-flight |
-| `maxThreads` | Worker thread trong pool nội bộ của Connector | Không phải số socket tối đa; cũng không nhất thiết bằng số async request |
-| `<Executor maxThreads="...">` | Worker thread khi Connector dùng Executor riêng | Không phải TCP listen backlog |
-| `acceptCount` | Backlog kết nối TCP đang chờ accept ở tầng OS | Không phải queue HTTP request trong Servlet |
-| HTTP/2 concurrent stream limit | Số stream đồng thời trên một HTTP/2 connection | Không phải số TCP connection |
-| Database/HTTP client pool | Kết nối đến dependency | Không phải số request mà Tomcat nhận |
+| `maxConnections` | Connections managed by the Connector | Not HTTP/2 streams or in-flight requests |
+| `maxThreads` | Worker threads in the Connector's internal pool | Not maximum sockets; also not necessarily equal to async requests |
+| `<Executor maxThreads="...">` | Worker threads when the Connector uses a separate Executor | Not the TCP listen backlog |
+| `acceptCount` | OS-level TCP connection listen backlog waiting for accept | Not an HTTP request queue in Servlets |
+| HTTP/2 concurrent stream limit | Concurrent streams on one HTTP/2 connection | Not TCP connections |
+| Database/HTTP client pool | Connections to dependencies | Not requests accepted by Tomcat |
 
-Một Connector NIO có thể giữ nhiều socket idle hơn số worker thread. Khi một request đến, Tomcat dispatch nó đến worker; nếu worker pool bận, request có thể chờ. Nếu Servlet chuyển sang async, worker có thể được giải phóng trong khi request vẫn in-flight. Các giới hạn này bảo vệ những tài nguyên khác nhau và cần được cấu hình theo tải tương ứng.
+An NIO Connector can hold more idle sockets than worker threads. When a request arrives, Tomcat dispatches it to a worker; if the worker pool is busy, the request may wait. If the Servlet switches to async, the worker can be released while the request remains in-flight. These limits protect different resources and must be configured for the respective load.
 
-## 7. Ví dụ số liệu: 3.000 connection nhưng chỉ 80 worker bận
+## 7. Numerical Example: 3,000 Connections but Only 80 Busy Workers
 
-Giả sử một Tomcat nhận traffic qua reverse proxy. Dashboard cho thấy:
+Suppose a Tomcat instance receives traffic through a reverse proxy. The dashboard shows:
 
-| Metric | Giá trị quan sát |
+| Metric | Observed Value |
 |---|---:|
-| TCP connection backend đang mở | 3.000 |
-| Connection idle/keep-alive ước lượng | 2.700 |
-| Request HTTP đang in-flight | 120 |
-| Worker thread đang bận | 80 |
+| Open backend TCP connections | 3,000 |
+| Estimated idle/keep-alive connections | 2,700 |
+| In-flight HTTP requests | 120 |
+| Busy worker threads | 80 |
 | `maxThreads` | 200 |
 
-Các con số có thể đồng thời đúng:
+All of these numbers can be true simultaneously:
 
-- 2.700 socket đang mở nhưng không có request đang chạy.
-- 120 request chưa hoàn tất, trong đó một phần có thể là async request đang chờ dịch vụ bên ngoài.
-- 80 worker đang thực thi hoặc block trong mã xử lý.
-- 40 request in-flight còn lại có thể đang ở giai đoạn async wait, chờ dispatch hoặc đang chờ worker tùy cách đo và thời điểm snapshot.
+- 2,700 sockets are open with no running requests.
+- 120 requests are incomplete, part of which may be async requests waiting on external services.
+- 80 workers are executing or blocked in processing code.
+- The remaining 40 in-flight requests may be in async wait, awaiting dispatch, or awaiting a worker depending on measurement method and snapshot timing.
 
-Nếu chỉ nhìn 3.000 connection và kết luận cần 3.000 thread, cấu hình sẽ lãng phí bộ nhớ và làm tăng context switching. Nếu chỉ nhìn 80 worker bận và kết luận toàn hệ thống đang xử lý đúng 80 request, ta có thể bỏ sót các request async hoặc các stream HTTP/2 đang hoạt động.
+If you look only at 3,000 connections and conclude you need 3,000 threads, the configuration will waste memory and increase context switching. If you look only at 80 busy workers and conclude the entire system is processing exactly 80 requests, you may overlook async requests or active HTTP/2 streams.
 
-## 8. Ước lượng concurrency bằng định luật Little
+## 8. Estimating Concurrency with Little's Law
 
-Định luật Little mô tả quan hệ giữa throughput, thời gian lưu lại trong hệ thống và số công việc trung bình đang tồn tại:
+Little's Law describes the relationship between throughput, residence time in the system, and the average amount of work currently in the system:
 
 \[
 L = \lambda \times W
 \]
 
-Trong đó:
+Where:
 
-- \(L\): số request trung bình đang in-flight.
-- \(\lambda\): tốc độ request hoàn tất/đến ổn định, tính bằng request/giây.
-- \(W\): thời gian trung bình một request tồn tại từ lúc bắt đầu đến khi hoàn tất, tính bằng giây.
+- \(L\): average number of in-flight requests.
+- \(\lambda\): steady arrival/completion rate, in requests/second.
+- \(W\): average time a request exists from start to completion, in seconds.
 
-Ví dụ hệ thống xử lý trung bình 500 request/giây, thời gian từ lúc nhận request đến khi response hoàn tất là 0,2 giây:
+For example, a system processes an average of 500 requests/second, and time from receiving the request until response completion is 0.2 seconds:
 
 \[
 L = 500 \times 0.2 = 100
 \]
 
-Trung bình có khoảng 100 request in-flight. Con số này không cho biết số socket mở vì socket keep-alive có thể tồn tại khi không có request. Nó cũng không cho biết số worker bận nếu ứng dụng dùng async.
+On average, there are about 100 in-flight requests. This number does not tell you open socket count because keep-alive sockets can exist without requests. Nor does it tell you busy worker count if the application uses async.
 
-Để ước lượng worker occupancy, dùng thời gian worker thực sự bị giữ. Nếu cùng 500 request/giây nhưng mỗi request chỉ giữ worker trung bình 0,06 giây do phần lớn thời gian chờ được xử lý bất đồng bộ:
+To estimate worker occupancy, use the time a worker is actually held. If at the same 500 requests/second each request holds a worker for an average of 0.06 seconds because most wait time is handled asynchronously:
 
 \[
 L_{worker} = 500 \times 0.06 = 30
 \]
 
-Mức trung bình tương ứng khoảng 30 worker bận. Đây là ước lượng, không phải giá trị cấu hình trực tiếp; giờ cao điểm, phân phối latency, burst và giới hạn dependency vẫn cần được đo bằng load test.
+The average corresponds to roughly 30 busy workers. This is an estimate, not a direct configuration value; peak hours, latency distributions, bursts, and dependency limits must still be measured via load testing.
 
-Không dùng p95 latency thay cho thời gian trung bình trong công thức Little. p95 hữu ích để đánh giá trải nghiệm và tail latency; Little's Law yêu cầu throughput và thời gian trung bình trên cùng một phạm vi đo.
+Do not substitute p95 latency for the mean time in Little's Law. p95 is useful for evaluating user experience and tail latency; Little's Law requires throughput and mean time over the same measurement scope.
 
-## 9. Đo lường: metric nào trả lời câu hỏi nào?
+## 9. Measurement: Which Metric Answers Which Question?
 
-### 9.1. Số connection mở
+### 9.1. Open Connections
 
-Trên Linux, có thể xem TCP connection theo port:
+On Linux, you can inspect TCP connections by port:
 
 ```bash
 ss -tan state established '( sport = :8080 )'
 ```
 
-Để đếm nhanh:
+For a quick count:
 
 ```bash
 ss -tan state established '( sport = :8080 )' | tail -n +2 | wc -l
 ```
 
-Các lệnh này cho biết socket TCP established có local source port 8080 tại thời điểm lấy mẫu. Nếu Tomcat đứng sau proxy, đây là connection giữa proxy và Tomcat, không phải connection từ mọi browser.
+These commands show established TCP sockets with local source port 8080 at sampling time. If Tomcat sits behind a proxy, these are connections between the proxy and Tomcat, not connections from every browser.
 
-Trên Windows:
+On Windows:
 
 ```powershell
 Get-NetTCPConnection -State Established -LocalPort 8080 |
     Measure-Object | Select-Object -ExpandProperty Count
 ```
 
-Nên phân biệt trạng thái `ESTABLISHED`, `TIME_WAIT`, `CLOSE_WAIT`, `SYN_RECV` và listener. Chúng phản ánh các giai đoạn TCP khác nhau; không cộng tất cả trạng thái thành số connection đang được Tomcat phục vụ.
+Distinguish states such as `ESTABLISHED`, `TIME_WAIT`, `CLOSE_WAIT`, `SYN_RECV`, and listeners. They reflect different TCP stages; do not add all states together as the number of connections being served by Tomcat.
 
-### 9.2. Worker thread đang bận
+### 9.2. Busy Worker Threads
 
-Tomcat JMX có thể cung cấp các thuộc tính của ThreadPool như:
+Tomcat JMX can provide ThreadPool attributes such as:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| `currentThreadCount` | Số thread hiện có trong pool |
-| `currentThreadsBusy` | Số thread đang bận |
-| `maxThreads` | Giới hạn thread của pool |
-| `connectionCount` | Số connection mà endpoint đang quản lý, nếu MBean của phiên bản/implementation cung cấp |
+| `currentThreadCount` | Number of threads currently in the pool |
+| `currentThreadsBusy` | Number of threads currently busy |
+| `maxThreads` | Pool thread limit |
+| `connectionCount` | Number of connections managed by the endpoint, if provided by the version/implementation MBean |
 
-Tên MBean thường có dạng `Catalina:type=ThreadPool,name="http-nio-8080"`, nhưng cần xem MBean thực tế trên Tomcat đang chạy. Nếu `currentThreadsBusy` thường xuyên chạm `maxThreads`, hãy xem thread dump để xác định worker đang chạy CPU, chờ DB, chờ HTTP client hay bị block bởi lock.
+The MBean name typically looks like `Catalina:type=ThreadPool,name="http-nio-8080"`, though you should inspect the actual MBeans on your running Tomcat. If `currentThreadsBusy` frequently hits `maxThreads`, inspect thread dumps to see whether workers are running CPU, waiting on the DB, waiting on HTTP clients, or blocked by locks.
 
-### 9.3. Số request đã xử lý và request đang xử lý
+### 9.3. Processed Requests and Currently Processing Requests
 
-GlobalRequestProcessor MBean thường cung cấp các bộ đếm tích lũy như `requestCount`, `errorCount`, `bytesReceived`, `bytesSent` và `processingTime`. `requestCount` là số request đã được xử lý trong khoảng đời MBean; nó không phải số request đang active tại thời điểm hiện tại.
+The `GlobalRequestProcessor` MBean usually provides cumulative counters such as `requestCount`, `errorCount`, `bytesReceived`, `bytesSent`, and `processingTime`. `requestCount` is the total number of requests processed over the MBean's lifetime; it is not the number of currently active requests.
 
-Để đo request in-flight, thường cần instrumentation ở tầng ứng dụng hoặc metrics/tracing middleware:
+To measure in-flight requests, instrumentation at the application layer or metrics/tracing middleware is usually needed:
 
-- Tăng gauge khi request bắt đầu vào Filter/interceptor.
-- Giảm gauge khi response hoàn tất hoặc request kết thúc, kể cả nhánh exception và async completion.
-- Với async Servlet, giữ trạng thái đo cho đến `AsyncListener.onComplete`, đồng thời xử lý timeout và error.
-- Với HTTP/2, đo HTTP exchange/stream ở tầng protocol hoặc instrumentation ứng dụng, không suy từ TCP socket count.
-- Với WebSocket, đo số session mở riêng thay vì cộng vào active HTTP request.
+- Increment a gauge when a request enters a Filter/interceptor.
+- Decrement the gauge when the response completes or the request ends, including exception branches and async completion.
+- For async Servlets, keep the measurement active until `AsyncListener.onComplete`, while handling timeouts and errors.
+- For HTTP/2, measure HTTP exchanges/streams at the protocol layer or via application instrumentation, not by inferring from TCP socket count.
+- For WebSockets, measure open sessions separately instead of adding them into active HTTP requests.
 
-Access log Tomcat thường ghi một dòng khi request hoàn tất, vì vậy nó hữu ích để phân tích request count, status và thời gian xử lý đã kết thúc. Nó không tự cung cấp một gauge chính xác về request chưa hoàn tất. Cần kết hợp access log, JMX, metrics ứng dụng và tracing.
+Tomcat access logs normally write one line when a request completes, making them useful for analyzing request counts, statuses, and completed processing times. They do not automatically provide an accurate gauge of incomplete requests. Combine access logs, JMX, application metrics, and tracing.
 
-## 10. Chẩn đoán các tình huống dễ nhầm
+## 10. Diagnosing Easily Confused Scenarios
 
-| Triệu chứng | Diễn giải có thể | Cách kiểm tra |
+| Symptom | Possible Interpretation | How to Check |
 |---|---|---|
-| Connection count cao, thread busy thấp | Nhiều keep-alive idle, WebSocket hoặc client giữ socket | Phân nhóm TCP state, xem keep-alive timeout và số WebSocket session |
-| Thread busy cao, connection count vừa phải | Nhiều request trên HTTP/2, request đồng bộ chậm hoặc worker bị block | Xem HTTP/2 stream, thread dump và thời gian chờ dependency |
-| Request latency cao nhưng thread busy thấp | Request async đang chờ, proxy queue hoặc chậm trước khi dispatch | Kiểm tra async metrics, proxy timing và tracing theo request ID |
-| `maxConnections` đạt giới hạn nhưng CPU thấp | Nhiều socket idle hoặc connection lâu sống | Kiểm tra keep-alive, WebSocket, slow clients và connection pool của proxy |
-| `maxThreads` đạt giới hạn, DB pool cũng cạn | Worker bị giữ khi chờ DB | Xem DB pool wait, query latency, thread dump và tổng pool trên toàn cụm |
-| Số request active lớn hơn số worker busy | Async request, HTTP/2 stream hoặc request đang ở queue | Kiểm tra instrumentation request và async lifecycle |
-| TCP connection thấp nhưng request rate cao | HTTP/2 multiplexing hoặc proxy connection reuse | Kiểm tra protocol thực tế ở hop proxy → Tomcat và stream count |
-| WebSocket count cao nhưng HTTP request active thấp | Handshake đã hoàn tất, frame đang trao đổi trên socket | Đo WebSocket sessions và message rate riêng |
+| High connection count, low busy threads | Many idle keep-alives, WebSockets, or clients holding sockets | Group TCP states, check keep-alive timeout and WebSocket sessions |
+| High busy threads, moderate connection count | Many requests over HTTP/2, slow sync requests, or blocked workers | Inspect HTTP/2 streams, thread dumps, and dependency wait times |
+| High request latency yet low busy threads | Async requests waiting, proxy queuing, or delay before dispatch | Check async metrics, proxy timing, and tracing by request ID |
+| `maxConnections` hit yet CPU is low | Many idle sockets or long-lived connections | Check keep-alive, WebSockets, slow clients, and proxy connection pool |
+| `maxThreads` hit, DB pool also exhausted | Workers held while waiting on DB | Inspect DB pool wait, query latency, thread dumps, and cluster-wide pools |
+| Active requests exceed busy workers | Async requests, HTTP/2 streams, or queued requests | Inspect request instrumentation and async lifecycle |
+| Low TCP connections yet high request rate | HTTP/2 multiplexing or proxy connection reuse | Check actual protocol on proxy → Tomcat hop and stream counts |
+| High WebSocket count yet low active HTTP requests | Handshake completed; frames exchanging over sockets | Measure WebSocket sessions and message rates separately |
 
-Khi chẩn đoán, nên đối chiếu cùng một khoảng thời gian và cùng một hop mạng. Snapshot socket lúc 10:00:00 không thể so trực tiếp với request count tích lũy từ lúc JVM khởi động hoặc access log trong một giờ.
+When diagnosing, compare metrics over the same time window and network hop. A socket snapshot at 10:00:00 cannot be directly compared to cumulative request counts since JVM startup or an hour's worth of access logs.
 
-## 11. Quy trình capacity planning và tuning
+## 11. Capacity Planning and Tuning Process
 
-1. **Định nghĩa metric:** xác định dashboard đang đếm TCP connection, HTTP exchange, HTTP/2 stream, WebSocket session hay worker thread.
-2. **Xác định hop:** client → load balancer, load balancer → Tomcat hay Tomcat → dependency.
-3. **Đo baseline:** connection active/idle, request rate, in-flight request, worker busy, p50/p95/p99, error rate, CPU, heap và pool phía sau.
-4. **Phân loại workload:** request ngắn, request chờ DB, streaming, long polling, async hoặc WebSocket.
-5. **Chọn giới hạn đúng lớp:** `maxConnections` cho socket; `maxThreads`/Executor cho worker; HTTP/2 stream limit cho multiplexing; pool riêng cho dependency.
-6. **Load test:** mô phỏng keep-alive, HTTP/2, slow client và request có thời gian xử lý gần production; không chỉ tạo nhiều TCP socket rỗng.
-7. **Đánh giá:** tăng throughput có đi kèm p95/p99 và error rate chấp nhận được không; số socket và thread có nằm trong giới hạn OS không?
-8. **Triển khai có thể rollback:** thay đổi theo từng node, drain traffic, kiểm tra health và theo dõi sau restart.
+1. **Define metrics:** verify whether the dashboard counts TCP connections, HTTP exchanges, HTTP/2 streams, WebSocket sessions, or worker threads.
+2. **Identify the hop:** client → load balancer, load balancer → Tomcat, or Tomcat → dependency.
+3. **Measure baseline:** active/idle connections, request rate, in-flight requests, busy workers, p50/p95/p99, error rate, CPU, heap, and downstream pools.
+4. **Classify workload:** short requests, DB-waiting requests, streaming, long polling, async, or WebSocket.
+5. **Choose limits at the right layer:** `maxConnections` for sockets; `maxThreads`/Executor for workers; HTTP/2 stream limits for multiplexing; dedicated pools for dependencies.
+6. **Load test:** simulate keep-alive, HTTP/2, slow clients, and production-like processing times; do not just open empty TCP sockets.
+7. **Evaluate:** does higher throughput come with acceptable p95/p99 and error rates; are sockets and threads within OS limits?
+8. **Deploy with rollback readiness:** roll out node by node, drain traffic, verify health, and monitor after restart.
 
-Không nên đặt `maxThreads` bằng `maxConnections` theo thói quen. Một ứng dụng nhiều keep-alive idle có thể cần nhiều connection slot hơn worker; một ứng dụng HTTP/2 hoặc async có thể có nhiều request/stream hơn số worker đang bận. Giới hạn cần xuất phát từ loại traffic và điểm nghẽn thật.
+Do not habitually set `maxThreads` equal to `maxConnections`. An application with many idle keep-alives may need far more connection slots than workers; an HTTP/2 or async application may have many more requests/streams than busy workers. Limits must come from traffic patterns and real bottlenecks.
 
-## 12. Checklist khi đọc dashboard Tomcat
+## 12. Checklist When Reading a Tomcat Dashboard
 
-- [ ] Metric connection có đo đúng TCP hop tới Tomcat không?
-- [ ] Có tách socket idle keep-alive khỏi connection đang truyền dữ liệu không?
-- [ ] Có đang dùng HTTP/2 multiplexing hoặc WebSocket không?
-- [ ] Request active có bao gồm async request đang chờ không?
-- [ ] `currentThreadsBusy` có được phân biệt với số request in-flight không?
-- [ ] Request count là counter tích lũy hay gauge hiện tại?
-- [ ] Đã theo dõi DB pool, HTTP client pool và thời gian chờ dependency chưa?
-- [ ] Các metric được lấy cùng thời điểm, cùng node và cùng khoảng thời gian chưa?
+- [ ] Does the connection metric measure the exact TCP hop to Tomcat?
+- [ ] Are idle keep-alive sockets separated from connections actively transferring data?
+- [ ] Is HTTP/2 multiplexing or WebSocket in use?
+- [ ] Do active requests include waiting async requests?
+- [ ] Is `currentThreadsBusy` distinguished from in-flight request count?
+- [ ] Is request count a cumulative counter or a current gauge?
+- [ ] Are DB pools, HTTP client pools, and dependency wait times monitored?
+- [ ] Were metrics collected at the same timestamp, same node, and same time window?
 
-## Kết luận
+## Conclusion
 
-Số connection mở đo socket mà Tomcat đang duy trì; số request in-flight đo các HTTP exchange chưa hoàn tất; số worker busy đo thread đang thực thi hoặc block công việc. Keep-alive tạo socket idle, HTTP/2 cho phép nhiều stream trên một socket, còn Servlet async giữ request tồn tại sau khi worker được giải phóng. Khi vận hành Tomcat, hãy đo riêng từng đại lượng và xác định đúng hop mạng trước khi điều chỉnh `maxConnections`, `maxThreads` hoặc giới hạn stream. Điều đó giúp capacity planning sát thực tế và tránh tăng tài nguyên ở sai tầng.
+Open connections measure sockets maintained by Tomcat; in-flight requests measure incomplete HTTP exchanges; busy workers measure threads executing or blocked on work. Keep-alive creates idle sockets, HTTP/2 allows multiple streams on a single socket, and Servlet async keeps requests alive after workers are released. When operating Tomcat, measure each quantity separately and identify the exact network hop before adjusting `maxConnections`, `maxThreads`, or stream limits. Doing so keeps capacity planning realistic and avoids scaling resources at the wrong layer.

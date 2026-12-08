@@ -1,42 +1,42 @@
-# Độ khó của bài toán và chi phí của một thuật toán cụ thể
+# Problem Hardness and the Cost of a Specific Algorithm
 
-Khi nghe một nhận xét như **“Bài toán này có độ phức tạp O(n²)”**, hãy hỏi ngay: **đang nói về bản thân bài toán, hay chỉ một thuật toán đang dùng để giải nó?**
+When hearing a remark such as **“This problem has O(n²) complexity”**, immediately ask: **are we talking about the problem itself, or just one algorithm being used to solve it?**
 
-Hai khái niệm liên quan nhưng không đồng nhất:
+These two concepts are related but not identical:
 
-- **Chi phí của một thuật toán cụ thể** là số bước tính toán, lượng bộ nhớ, số phép truy cập, số lần hỏi oracle hoặc tài nguyên khác mà **một quy trình đã được định nghĩa** tiêu thụ trên đầu vào kích thước n. Ví dụ, một thuật toán vét cạn tìm hai phần tử có tổng bằng mục tiêu dùng O(n²) phép thử cặp trong trường hợp xấu.
-- **Độ khó tính toán của một bài toán** xem xét tài nguyên cần thiết để giải **mọi đầu vào hợp lệ của bài toán**, cho phép lựa chọn **bất kỳ thuật toán hợp lệ nào** trong một mô hình tính toán xác định. Muốn chứng minh bài toán thật sự cần nhiều tài nguyên, thường phải có một **cận dưới** hoặc kết quả về lớp độ phức tạp, không chỉ một cài đặt chậm.
+- **The cost of a specific algorithm** is the number of computational steps, amount of memory, number of accesses, number of oracle queries, or other resources that **a defined procedure** consumes on an input of size n. For example, a brute-force algorithm that finds two elements summing to a target uses O(n²) pair checks in the worst case.
+- **The computational hardness of a problem** considers the resources required to solve **every valid input of the problem**, allowing the choice of **any valid algorithm** within a specified model of computation. To prove that a problem truly requires significant resources, one usually needs a **lower bound** or a complexity-class result, not merely a slow implementation.
 
-Một bài toán có lời giải O(n²) **không có nghĩa** mọi thuật toán giải bài ấy phải tốn Ω(n²). Nếu tìm được thuật toán O(n log n) hoặc O(n), ta đã cải thiện chi phí của lời giải, còn **bài toán được giải vẫn là cùng một bài toán**.
+A problem having an O(n²) solution **does not mean** every algorithm solving that problem must take Ω(n²). If an O(n log n) or O(n) algorithm is found, we have improved the cost of the solution, while **the problem being solved remains the exact same problem**.
 
-Ngược lại, tìm được một thuật toán rất chậm cho một bài toán dễ không khiến bài toán đó trở thành NP-hard. Ví dụ, sắp xếp n số bằng cách thử mọi hoán vị có thể tốn thời gian giai thừa, nhưng ta vẫn có **merge sort O(n log n)**.
+Conversely, finding a very slow algorithm for an easy problem does not make that problem NP-hard. For example, sorting n numbers by testing every permutation can take factorial time, yet we still have **O(n log n) merge sort**.
 
-Bài thuộc chủ đề **Độ khó bài toán**, trình bày chặt chẽ sự khác biệt giữa:
+This lesson belongs to the **Problem Hardness** topic and rigorously presents the distinction between:
 
-- Đặc tả bài toán, một thể hiện (instance), một thuật toán và một lần chạy.
-- Cận trên/cận dưới, Big O/Ω/Θ và tính tối ưu.
-- Chi phí theo thời gian, bộ nhớ và mô hình tính toán.
-- Phân tích trường hợp xấu, trung bình, kỳ vọng ngẫu nhiên, tốt nhất và khấu hao.
-- Quy mô n, kích thước input theo **bit**, mã hóa số và thuật toán giả đa thức.
-- Lớp **P, NP, NP-hard, NP-complete**, phép quy giảm và giới hạn các kết luận có thể suy ra.
-- Các ví dụ cùng bài toán có nhiều thuật toán với chi phí khác nhau.
-- Chương trình **Java 17+ độc lập** so sánh ba thuật toán cho bài toán Two Sum, xử lý các ca biên số nguyên, kiểm thử độc lập và tiêu chí chọn thuật toán thực tế.
+- Problem specification, an instance, an algorithm, and a run.
+- Upper bounds / lower bounds, Big O / Ω / Θ, and optimality.
+- Cost in time, memory, and model of computation.
+- Worst-case, average-case, randomized expected, best-case, and amortized analysis.
+- Scale n, input size in **bits**, number encoding, and pseudo-polynomial algorithms.
+- Complexity classes **P, NP, NP-hard, NP-complete**, reductions, and the limits of what can be concluded.
+- Examples of the same problem having multiple algorithms with different costs.
+- A standalone **Java 17+** program comparing three algorithms for the Two Sum problem, handling integer edge cases, independent testing, and practical algorithm selection criteria.
 
-**Nguyên tắc đọc bài:** không gọi một chi phí O(f(n)) là “độ khó cố hữu của bài toán” chỉ vì đó là thuật toán đầu tiên nghĩ ra.
+**Reading principle:** never call an O(f(n)) cost the “inherent hardness of the problem” simply because it is the first algorithm that comes to mind.
 
-## 1. Bốn đối tượng cần phân biệt
+## 1. Four entities to distinguish
 
-### Bài toán (problem)
+### Problem
 
-Bài toán là một **quy tắc ánh xạ từ tập đầu vào hợp lệ sang yêu cầu đầu ra**. Ví dụ:
+A problem is a **mapping rule from the set of valid inputs to the required output**. For example:
 
-**TWO-SUM-EXISTS**: cho một mảng n số nguyên và mục tiêu T, hỏi có tồn tại **hai chỉ số khác nhau** i<j sao cho a[i]+a[j]=T hay không.
+**TWO-SUM-EXISTS**: given an array of n integers and a target T, ask whether there exist **two distinct indices** i<j such that a[i]+a[j]=T.
 
-Đầu ra chỉ là **true/false**.
+The output is only **true/false**.
 
-### Thể hiện (instance)
+### Instance
 
-Một thể hiện là **một dữ liệu cụ thể** của bài toán:
+An instance is **one concrete piece of input data** for the problem:
 
 ~~~text
 array = [2, 7, 11, 15]
@@ -44,7 +44,7 @@ target = 9
 answer = true
 ~~~
 
-Một thể hiện khác:
+Another instance:
 
 ~~~text
 array = [1, 2, 3]
@@ -52,159 +52,159 @@ target = 100
 answer = false
 ~~~
 
-Hai thể hiện có cùng quy tắc bài toán, nhưng có thể dẫn đến số bước khác nhau trong một thuật toán.
+Two instances follow the same problem rule, yet can lead to different numbers of steps in an algorithm.
 
-### Thuật toán (algorithm)
+### Algorithm
 
-Thuật toán là một quy trình hữu hạn, được đặc tả đủ rõ để tạo output đúng cho **mọi instance hợp lệ**.
+An algorithm is a finite procedure, specified clearly enough to produce the correct output for **every valid instance**.
 
-TWO-SUM-EXISTS có nhiều thuật toán, ví dụ:
+TWO-SUM-EXISTS has multiple algorithms, for example:
 
-- Thử mọi cặp i<j.
-- Sắp xếp bản sao mảng rồi dùng hai con trỏ.
-- Quét một lần, lưu các số đã thấy trong HashSet.
+- Check every pair i<j.
+- Sort a copy of the array and use two pointers.
+- Scan once, storing seen numbers in a HashSet.
 
-### Lần thực thi (run)
+### Run
 
-Một run là việc áp dụng **một thuật toán cụ thể** lên **một instance cụ thể**, với một môi trường thực thi cụ thể. Nó có chi phí đo được như số phép so sánh, thời gian chạy, heap usage.
+A run is the application of **a specific algorithm** on **a specific instance**, in a specific execution environment. It has measurable costs such as number of comparisons, execution time, and heap usage.
 
-**Không được đồng nhất** thời gian của một run với độ phức tạp tiệm cận của thuật toán, hay với độ khó của cả bài toán.
+**Do not equate** the runtime of a single run with the asymptotic complexity of the algorithm, or with the hardness of the entire problem.
 
-## 2. Đặc tả bài toán quyết định khác bài toán tìm kiếm và liệt kê
+## 2. A decision problem specification differs from search and enumeration problems
 
-Một chủ đề có thể có nhiều biến thể khác nhau về output:
+One topic can have multiple variants differing in their output:
 
-| Bài toán | Input | Output |
+| Problem | Input | Output |
 | --- | --- | --- |
-| Two Sum — quyết định | Mảng và T | Có/không có hai chỉ số khác nhau |
-| Two Sum — tìm một lời giải | Mảng và T | Một cặp chỉ số hợp lệ hoặc không tồn tại |
-| Two Sum — đếm | Mảng và T | Số cặp chỉ số i<j thỏa tổng |
-| Two Sum — liệt kê | Mảng và T | Toàn bộ các cặp chỉ số |
-| Two Sum — gần mục tiêu | Mảng và T | Cặp có tổng gần T nhất theo quy tắc cụ thể |
+| Two Sum — decision | Array and T | Whether two distinct indices exist or not |
+| Two Sum — find one solution | Array and T | One valid pair of indices or non-existence |
+| Two Sum — count | Array and T | Number of index pairs i<j satisfying the sum |
+| Two Sum — enumerate | Array and T | All pairs of indices |
+| Two Sum — closest to target | Array and T | Pair whose sum is closest to T under a specific rule |
 
-Các biến thể này **không mặc nhiên có cùng chi phí tối ưu**.
+These variants **do not automatically have the same optimal cost**.
 
-Ví dụ nếu mọi phần tử của mảng n phần tử đều bằng 0 và T=0, số cặp i<j là:
+For example, if every element of an n-element array equals 0 and T=0, the number of pairs i<j is:
 
 **n(n−1)/2**.
 
-Nếu phải **in toàn bộ cặp**, chỉ riêng output đã có Θ(n²) phần tử. Một chương trình không thể xuất Θ(n²) cặp trong o(n²) thao tác ghi theo mô hình mỗi cặp cần ghi rõ.
+If one must **print all pairs**, the output alone has Θ(n²) elements. A program cannot output Θ(n²) pairs in o(n²) write operations under a model where each pair must be explicitly written.
 
-Nhưng bài **chỉ quyết định có cặp hay không** có thể trả true rất sớm, và về tổng quát có lời giải tốt hơn việc liệt kê toàn bộ.
+However, the problem that **only decides whether a pair exists** can return true very early, and in general has solutions better than enumerating everything.
 
-### Phân biệt mã định danh và chỉ số
+### Distinguishing values from indices
 
-Two Sum trong bài yêu cầu **hai vị trí khác nhau**. Hai phần tử có cùng giá trị vẫn có thể tạo một cặp nếu chúng nằm ở hai vị trí khác nhau.
+Two Sum in this lesson requires **two distinct positions**. Two elements with the same value can still form a pair if they are at two different positions.
 
 ~~~text
 [3, 3], target=6 -> true
 [3], target=6    -> false
 ~~~
 
-Không được dùng một giá trị 3 duy nhất hai lần để tự tạo cặp.
+A single value 3 must not be used twice to pair with itself.
 
-## 3. Chi phí của một thuật toán là một hàm theo input
+## 3. The cost of an algorithm is a function of the input
 
-Cho thuật toán A và instance x. Gọi:
+Given an algorithm A and an instance x. Let:
 
-**T_A(x)** là số bước (hoặc một đại lượng thời gian trừu tượng) mà A thực hiện trên x.
+**T_A(x)** be the number of steps (or an abstract time quantity) that A performs on x.
 
-Nếu n là kích thước input, thời gian trường hợp xấu được định nghĩa bằng cách lấy tối đa trên các instance cùng kích thước:
+If n is the input size, the worst-case time is defined by taking the maximum over instances of the same size:
 
-**T_A^worst(n)=max T_A(x) trên các x có kích thước n**,
+**T_A^worst(n)=max T_A(x) over x of size n**,
 
-khi tập instance cỡ n hữu hạn hoặc dùng supremum nếu phù hợp.
+when the set of instances of size n is finite, or using supremum where appropriate.
 
-Tương tự:
+Similarly:
 
-**S_A(x)** là bộ nhớ dùng trên instance x, và:
+**S_A(x)** is the memory used on instance x, and:
 
-**S_A^worst(n)** là trường hợp xấu theo kích thước n.
+**S_A^worst(n)** is the worst case for size n.
 
-### Cần nói rõ “n” là gì
+### Clarifying what “n” is
 
-- Với mảng số nguyên 32-bit: n thường là **số phần tử**, kích thước encoding là Θ(n) word.
-- Với đồ thị: input size có thể được mô tả bằng **V đỉnh và E cạnh**.
-- Với một số nguyên N mã hóa nhị phân: kích thước input là **Θ(log N) bit**, không phải N.
-- Với chuỗi: n là số ký tự, nhưng kích thước byte còn tùy encoding.
-- Với bài hình học số lớn: thời gian phép nhân tọa độ còn tùy **bit-length** của các tọa độ.
+- For an array of 32-bit integers: n is usually the **number of elements**, and the encoding size is Θ(n) words.
+- For a graph: input size can be described by **V vertices and E edges**.
+- For an integer N encoded in binary: the input size is **Θ(log N) bits**, not N.
+- For a string: n is the number of characters, while byte size also depends on the encoding.
+- For big-integer geometry problems: the time of coordinate multiplication also depends on the **bit-length** of the coordinates.
 
-Nếu ghi O(n) nhưng không xác định n đại diện cho gì, phân tích có thể gây hiểu nhầm.
+If O(n) is written without specifying what n represents, the analysis can be misleading.
 
-## 4. Big O, Big Omega và Big Theta
+## 4. Big O, Big Omega, and Big Theta
 
-Ba ký hiệu tiệm cận có ý nghĩa khác nhau:
+The three asymptotic notations have distinct meanings:
 
-- **f(n)=O(g(n))**: một **cận trên** tiệm cận; tồn tại hằng số c,n₀ sao cho f(n)≤c·g(n) với n≥n₀.
-- **f(n)=Ω(g(n))**: một **cận dưới** tiệm cận; tồn tại c>0,n₀ sao cho f(n)≥c·g(n) với n≥n₀.
-- **f(n)=Θ(g(n))**: đồng thời có cận trên và cận dưới tương ứng.
+- **f(n)=O(g(n))**: an asymptotic **upper bound**; there exist constants c, n₀ such that f(n)≤c·g(n) for n≥n₀.
+- **f(n)=Ω(g(n))**: an asymptotic **lower bound**; there exist c>0, n₀ such that f(n)≥c·g(n) for n≥n₀.
+- **f(n)=Θ(g(n))**: simultaneously has matching upper and lower bounds.
 
-Ví dụ:
+For example:
 
 **3n²+7n+10 = Θ(n²)**.
 
-Do đó cũng đúng rằng hàm này là O(n³) và Ω(n), nhưng hai nhãn rộng ấy **không chặt**.
+Therefore, it is also true that this function is O(n³) and Ω(n), but those two loose labels are **not tight**.
 
-### Big O không tự có nghĩa “trường hợp xấu”
+### Big O does not automatically mean “worst-case”
 
-Ký hiệu Big O chỉ nói về quan hệ tiệm cận. Ta có thể viết:
+Big O notation only states an asymptotic relationship. One can write:
 
 - T_worst(n)=O(n²).
 - T_average(n)=O(n).
 - E[T_random(n)]=O(n log n).
 
-Quan trọng là nói **hàm chi phí nào** đang được chặn bởi Big O.
+What matters is stating **which cost function** is being bounded by Big O.
 
-### Không nhầm hai loại cận dưới
+### Do not confuse two kinds of lower bounds
 
-Một cận dưới trên **chi phí của thuật toán A** không đồng nghĩa cận dưới trên **mọi thuật toán giải bài toán P**. Để chứng minh bài toán thực sự cần Ω(g(n)) trong mô hình M, phải chứng minh mọi thuật toán hợp lệ trong M cần ít nhất mức tài nguyên đó ở một nghĩa được xác định.
+A lower bound on **the cost of algorithm A** is not equivalent to a lower bound on **all algorithms solving problem P**. To prove that a problem truly requires Ω(g(n)) in model M, one must prove that every valid algorithm in M needs at least that amount of resources in a defined sense.
 
-## 5. Độ khó bài toán: tối ưu qua mọi thuật toán hợp lệ
+## 5. Problem hardness: optimal over all valid algorithms
 
-Giả sử chọn một mô hình tính toán M và một cách đo chi phí. Một cách nhìn khái niệm về **độ khó thời gian** của bài toán P là xét:
+Suppose we choose a model of computation M and a cost metric. One conceptual way to view the **time hardness** of problem P is to consider:
 
-**T*_P(n) = inf trên mọi thuật toán A giải P của T_A^worst(n)**,
+**T*_P(n) = inf over all algorithms A solving P of T_A^worst(n)**,
 
-với lưu ý đây là một **mô tả khái niệm**, còn lý thuyết độ phức tạp chính thức thường nghiên cứu các **lớp độ phức tạp, cận trên/cận dưới, mô hình máy và thời gian asymptotic** thay vì một biểu thức T* cụ thể có thể tính ngay.
+noting that this is a **conceptual description**, while formal complexity theory usually studies **complexity classes, upper/lower bounds, machine models, and asymptotic time** rather than an immediately computable concrete expression T*.
 
-Điều quan trọng:
+Key points:
 
-- Chứng minh **tồn tại một thuật toán O(f(n))** tạo **cận trên** cho độ khó bài toán.
-- Chứng minh **mọi thuật toán đều cần Ω(g(n))** tạo **cận dưới** cho bài toán theo mô hình đã chọn.
-- Nếu cận trên và dưới khớp tới hằng số, có thể nói một mức độ phức tạp tối ưu **Θ(f(n))** trong mô hình đó.
-- Nếu chưa có cận dưới khớp, **không nên khẳng định thuật toán đang có là tối ưu**.
+- Proving that **there exists an O(f(n)) algorithm** establishes an **upper bound** on the problem's hardness.
+- Proving that **every algorithm requires Ω(g(n))** establishes a **lower bound** for the problem under the chosen model.
+- If upper and lower bounds match up to a constant factor, one can state an optimal complexity **Θ(f(n))** in that model.
+- Without a matching lower bound, **one should not claim that an existing algorithm is optimal**.
 
-### Một thuật toán chậm không phải chứng cứ bài toán khó
+### A slow algorithm is not evidence that a problem is hard
 
-Nếu một người giải tìm kiếm một phần tử trong mảng bằng thuật toán kiểm tra tất cả các hoán vị, đó chỉ là một cách giải không hiệu quả. Không có lý do kết luận tìm kiếm đơn giản là bài toán khó chỉ từ cài đặt này.
+If someone searches for an element in an array using an algorithm that checks every permutation, that is merely an inefficient solution. There is no reason to conclude that simple search is a hard problem based solely on this implementation.
 
-Tương tự, một thuật toán O(2^n) cho một bài không chứng minh bài ấy **không thể** giải trong thời gian đa thức.
+Similarly, an O(2^n) algorithm for a problem does not prove that the problem **cannot** be solved in polynomial time.
 
-## 6. Ví dụ trung tâm: ba lời giải cùng bài toán Two Sum
+## 6. Central example: three solutions to the same Two Sum problem
 
-Đặc tả cố định:
+Fixed specification:
 
-**Input:** mảng a gồm các số nguyên 32-bit có dấu, độ dài n, và target T kiểu long.
+**Input:** an array a of signed 32-bit integers of length n, and a target T of type long.
 
-**Output:** true khi tồn tại i<j sao cho **(long)a[i]+(long)a[j]=T**, ngược lại false.
+**Output:** true if there exist i<j such that **(long)a[i]+(long)a[j]=T**, and false otherwise.
 
-Ba thuật toán sau cùng trả lời **đúng một câu hỏi**, nhưng chi phí khác nhau.
+The following three algorithms answer **the exact same question**, yet their costs differ.
 
-| Thuật toán | Thời gian | Bộ nhớ phụ | Điều kiện |
+| Algorithm | Time | Auxiliary Space | Conditions |
 | --- | --- | --- | --- |
-| Vét cạn mọi cặp | O(n²) trường hợp xấu | O(1) | Không cần cấu trúc dữ liệu |
-| Merge sort bản sao + hai con trỏ | O(n log n) trường hợp xấu | O(n) | Giữ bản gốc, dùng bộ nhớ sao chép |
-| HashSet các giá trị đã thấy | O(n) **kỳ vọng** | O(n) | Phụ thuộc giả thiết chi phí/độ phân bố hashing |
+| Brute force all pairs | O(n²) worst-case | O(1) | No extra data structures needed |
+| Merge sort copy + two pointers | O(n log n) worst-case | O(n) | Preserves original array, uses copy memory |
+| HashSet of seen values | O(n) **expected** | O(n) | Depends on hashing cost/distribution assumptions |
 
-Không có thuật toán nào đổi ý nghĩa bài toán: cả ba phải dùng **hai chỉ số khác nhau** và xử lý chính xác tổng số nguyên.
+None of the algorithms alters the meaning of the problem: all three must use **two distinct indices** and handle integer sums accurately.
 
-### Cần phân biệt độ phức tạp và kết quả trên một input
+### Distinguishing complexity from the result on a single input
 
-Với [2,7,11,15] và T=9, vét cạn có thể tìm cặp ngay ở lần thử đầu tiên. Trường hợp tốt nhất nhanh không biến độ phức tạp **trường hợp xấu** của vét cạn thành O(1) cho mọi instance.
+With [2,7,11,15] and T=9, brute force can find the pair on the very first check. A fast best-case does not turn the **worst-case** complexity of brute force into O(1) for all instances.
 
-## 7. Thuật toán A: thử mọi cặp
+## 7. Algorithm A: try all pairs
 
-Cách đơn giản:
+Simple approach:
 
 ~~~text
 for i = 0 .. n-1:
@@ -215,89 +215,89 @@ for i = 0 .. n-1:
 return false
 ~~~
 
-### Chứng minh đúng
+### Proof of correctness
 
-Nếu thuật toán trả true, nó vừa tìm thấy i<j và tổng bằng T, nên đáp án đúng.
+If the algorithm returns true, it has just found i<j whose sum equals T, so the answer is correct.
 
-Nếu trả false, thuật toán đã xét **mọi** cặp chỉ số i<j mà không thấy cặp hợp lệ. Do đó không tồn tại lời giải.
+If it returns false, the algorithm has examined **every** pair of indices i<j without finding a valid pair. Therefore no solution exists.
 
-### Chi phí
+### Cost
 
-Số cặp khác nhau là:
+The number of distinct pairs is:
 
 **n(n−1)/2**.
 
-Nếu không có cặp nào thỏa, thuật toán kiểm tra toàn bộ, nên:
+If no pair satisfies the condition, the algorithm checks all of them, so:
 
-**T_worst(n)=Θ(n²)** với n≥2 theo mô hình mỗi phép so sánh/tổng word có chi phí O(1).
+**T_worst(n)=Θ(n²)** for n≥2 under the model where each word comparison/addition costs O(1).
 
-Bộ nhớ phụ O(1) nếu không tính mảng input.
+Auxiliary space is O(1) excluding the input array.
 
-### Khi nào chọn?
+### When to choose it?
 
-- n rất nhỏ.
-- Cần code đơn giản và kiểm chứng dễ.
-- Thiếu RAM cho cấu trúc dữ liệu bổ sung.
-- Dùng làm **oracle vét cạn** kiểm tra những thuật toán tối ưu hơn.
+- n is very small.
+- Simple code and easy verification are needed.
+- Insufficient RAM for additional data structures.
+- Used as a **brute-force oracle** to test more optimal algorithms.
 
-**Không được kết luận Two Sum có độ khó Θ(n²)** chỉ từ lời giải vét cạn.
+**Do not conclude that Two Sum has Θ(n²) hardness** merely from the brute-force solution.
 
-## 8. Thuật toán B: sắp xếp rồi hai con trỏ
+## 8. Algorithm B: sort then two pointers
 
-Đầu tiên sao chép mảng và sắp xếp tăng dần:
+First copy the array and sort it in non-decreasing order:
 
 **b₀≤b₁≤...≤bₙ₋₁**.
 
-Đặt:
+Set:
 
 **left=0**, **right=n−1**.
 
-Khi left<right:
+While left<right:
 
-- Tính **sum=(long)b[left]+b[right]**.
-- Nếu sum=T, trả true.
-- Nếu sum<T, tăng left.
-- Nếu sum>T, giảm right.
+- Compute **sum=(long)b[left]+b[right]**.
+- If sum=T, return true.
+- If sum<T, increment left.
+- If sum>T, decrement right.
 
-Nếu hai con trỏ gặp nhau mà chưa thấy cặp, trả false.
+If the two pointers meet without finding a pair, return false.
 
-### Vì sao loại con trỏ trái khi sum<T?
+### Why discard the left pointer when sum<T?
 
-Vì mảng đã sắp tăng, với mọi j≤right:
+Because the array is sorted in non-decreasing order, for all j≤right:
 
 **b[left]+b[j] ≤ b[left]+b[right] < T**.
 
-Vậy phần tử tại left không thể tạo cặp với bất kỳ phần tử còn lại trong đoạn ứng viên. Loại nó là an toàn.
+Thus the element at left cannot form a valid pair with any remaining element in the candidate range. Discarding it is safe.
 
-### Vì sao loại con trỏ phải khi sum>T?
+### Why discard the right pointer when sum>T?
 
-Đối xứng, với mọi i≥left:
+Symmetrically, for all i≥left:
 
 **b[i]+b[right] ≥ b[left]+b[right] > T**.
 
-Vì vậy phần tử right không thể tham gia cặp hợp lệ trong đoạn hiện tại.
+Therefore the element at right cannot participate in a valid pair within the current range.
 
-### Chi phí và bộ nhớ
+### Cost and space
 
-- Merge sort: **O(n log n)** worst-case, O(n) bộ nhớ phụ.
-- Hai con trỏ: **O(n)** thời gian, O(1) bộ nhớ phụ ngoài mảng đã sắp.
-- Tổng: **O(n log n)** thời gian worst-case và **O(n)** bộ nhớ phụ.
+- Merge sort: **O(n log n)** worst-case, O(n) auxiliary space.
+- Two pointers: **O(n)** time, O(1) auxiliary space beyond the sorted array.
+- Total: **O(n log n)** worst-case time and **O(n)** auxiliary space.
 
-Dùng **merge sort tự cài** trong chương trình Java để cận worst-case O(n log n) là rõ ràng, thay vì tự gán một cận worst-case không được chứng minh cho mọi biến thể QuickSort.
+A **custom merge sort** is used in the Java program so that the O(n log n) worst-case bound is explicit, rather than assuming an unproven worst-case bound for every QuickSort variant.
 
-### Giữ nguyên input hay không?
+### Preserve the input or not?
 
-Nếu được phép sửa input, có thể sắp xếp tại chỗ bằng một thuật toán phù hợp và tiết kiệm bộ nhớ sao chép tùy lựa chọn. Trong bài này chương trình **sắp xếp bản sao** để giữ nguyên input, vì đó là một yêu cầu thiết kế có thể ảnh hưởng chi phí.
+If modifying the input is permitted, one can sort in place with a suitable algorithm and save copy memory depending on the choice. In this lesson, the program **sorts a copy** to preserve the input, because that is a design requirement that can affect cost.
 
-## 9. Thuật toán C: bảng băm
+## 9. Algorithm C: hash table
 
-Quét các phần tử từ trái sang phải, lưu vào HashSet những giá trị đã gặp.
+Scan elements from left to right, storing seen values in a HashSet.
 
-Với phần tử hiện tại x, cần biết trước đó có số:
+For the current element x, we need to know whether the number:
 
 **need=T−x**
 
-hay không.
+appeared earlier.
 
 ~~~text
 seen = empty set
@@ -310,430 +310,430 @@ for each x in array:
 return false
 ~~~
 
-### Chứng minh đúng
+### Proof of correctness
 
-Tại thời điểm xét chỉ số j, tập seen chứa đúng những giá trị ở các chỉ số i<j (có thể bỏ qua bản sao giá trị nhưng vẫn biểu diễn sự tồn tại).
+When examining index j, the set `seen` contains exactly the values at indices i<j (duplicate values may be collapsed while still representing existence).
 
-Nếu need nằm trong seen, có một i<j sao cho a[i]=T−a[j], tức a[i]+a[j]=T.
+If `need` is in `seen`, there is an i<j such that a[i]=T−a[j], meaning a[i]+a[j]=T.
 
-Nếu quét hết mà không tìm thấy, không có cặp i<j; vì mọi cặp có một chỉ số lớn hơn j đều đã được kiểm tra khi đến phần tử ở chỉ số lớn hơn.
+If the entire scan finishes without finding one, no pair i<j exists; because every pair has a larger index and was checked when visiting that larger index.
 
-### Vì sao phải kiểm tra trước khi thêm x?
+### Why check before adding x?
 
-Với input:
+With the input:
 
 ~~~text
 [3], T=6
 ~~~
 
-nếu thêm 3 rồi kiểm tra need=3, thuật toán có thể dùng **chính một phần tử hai lần** và trả true sai.
+if 3 is added first and then `need=3` is checked, the algorithm could use **the same single element twice** and falsely return true.
 
-Thứ tự đúng là **contains(need) trước, add(x) sau**.
+The correct order is **`contains(need)` first, `add(x)` after**.
 
-### Chi phí
+### Cost
 
-Nếu các thao tác HashSet có chi phí **O(1) kỳ vọng** theo mô hình và giả thiết hashing được chọn, tổng thời gian kỳ vọng là **O(n)**.
+If HashSet operations cost **O(1) expected** under the chosen model and hashing assumptions, total expected time is **O(n)**.
 
-Bộ nhớ phụ chứa tối đa n giá trị khác nhau: **O(n)**.
+Auxiliary space holds at most n distinct values: **O(n)**.
 
-Không gọi chi phí O(n) này là bảo đảm **worst-case độc lập với hashing**. Xung đột băm, phân bố khóa, cấu trúc bảng và các chi phí cấp phát có thể ảnh hưởng thực tế.
+Do not call this O(n) cost a **hashing-independent worst-case** guarantee. Hash collisions, key distributions, table structure, and allocation overhead can affect real-world behavior.
 
-### Vì sao có thể nhanh hơn nhưng tốn RAM?
+### Why can it be faster yet consume more RAM?
 
-HashSet cần object/bucket metadata, bộ nhớ phân bổ và tính hash. Vét cạn chỉ cần hai vòng lặp và một vài biến. Khi n nhỏ, constant overhead của HashSet có thể khiến nó chạy chậm hơn dù asymptotic tốt hơn.
+HashSet requires object/bucket metadata, allocated memory, and hash computation. Brute force only needs two loops and a few variables. When n is small, the constant overhead of HashSet can make it run slower despite better asymptotic complexity.
 
-## 10. Vì sao ba thuật toán không chứng minh độ khó tối ưu của Two Sum?
+## 10. Why the three algorithms do not prove the optimal hardness of Two Sum
 
-Ba thuật toán đưa ra các **cận trên** cho bài toán Two Sum trong các mô hình tương ứng:
+The three algorithms provide **upper bounds** for the Two Sum problem in their respective models:
 
-- O(n²) bằng vét cạn.
-- O(n log n) bằng sắp xếp trộn.
-- O(n) kỳ vọng bằng hashing.
+- O(n²) via brute force.
+- O(n log n) via merge sort.
+- O(n) expected via hashing.
 
-Một cận trên tốt hơn **thay thế** cận trên cũ khi cùng điều kiện áp dụng. Nhưng một bảng các thuật toán không tự chứng minh **cận dưới khớp**.
+A better upper bound **supersedes** an older upper bound under the same applicability conditions. However, a table of algorithms does not by itself prove a **matching lower bound**.
 
-Cần xem **mô hình tính toán**:
+We must inspect the **model of computation**:
 
-- Trên word-RAM với số nguyên 32-bit, có thể còn có các kỹ thuật khai thác tập khóa hữu hạn, radix/counting-based methods.
-- Trên mô hình chỉ cho phép so sánh, cấu trúc bài và các lower bound phải được phân tích riêng.
-- Nếu số là arbitrary-precision integer, phép trừ và hash phụ thuộc độ dài bit của các số; phép toán không còn mặc nhiên O(1).
+- On word-RAM with 32-bit integers, techniques exploiting a finite key universe or radix/counting-based methods may exist.
+- In a comparison-only model, problem structure and lower bounds must be analyzed separately.
+- If numbers are arbitrary-precision integers, subtraction and hashing depend on the bit-length of the numbers; operations are no longer automatically O(1).
 
-Không thể suy ra **Two Sum có độ khó Θ(n)** chỉ từ việc thấy một phiên bản HashSet chạy kỳ vọng O(n) mà không phát biểu thêm các giả thiết tương ứng và cận dưới cần thiết.
+One cannot deduce that **Two Sum has Θ(n) hardness** merely from seeing a HashSet version run in O(n) expected time without stating the corresponding assumptions and required lower bound.
 
-### Cận dưới đọc input
+### Input-reading lower bound
 
-Với một bài phải phân biệt nhiều input khác nhau, có thể chứng minh cần đọc một lượng thông tin tối thiểu ở trường hợp xấu trong mô hình xác định. Nhưng một khẳng định Ω(n) phải đi kèm **lập luận adversary/decision-tree hoặc mô hình truy cập**, không phải chỉ vì “mảng có n phần tử” nên mọi thuật toán đều phải chạm mọi ô trong mọi lần chạy.
+For a problem that must distinguish many different inputs, one can prove that a minimum amount of information must be read in the worst case under a specific model. Yet an Ω(n) claim must come with an **adversary/decision-tree argument or access model**, not merely “the array has n elements so every algorithm must touch every cell on every run.”
 
-## 11. Ví dụ cận dưới khớp: sắp xếp bằng so sánh
+## 11. Example of a matching lower bound: comparison-based sorting
 
-Bài toán sắp xếp n khóa phân biệt bằng những câu hỏi **so sánh hai khóa** là một ví dụ chuẩn về cận dưới.
+The problem of sorting n distinct keys using **two-key comparison** queries is a standard example of a lower bound.
 
-Có **n!** hoán vị đầu vào cần phân biệt. Một thuật toán so sánh xác định có thể được mô tả bằng **cây quyết định nhị phân**; để xác định đúng thứ tự ở trường hợp xấu, cây cần đủ lá phân biệt hoán vị.
+There are **n!** input permutations to distinguish. A deterministic comparison algorithm can be represented as a **binary decision tree**; to determine the correct order in the worst case, the tree needs enough leaves to distinguish all permutations.
 
-Vì vậy độ sâu trường hợp xấu ít nhất:
+Therefore the worst-case depth is at least:
 
 **ceil(log₂(n!))=Ω(n log n)**.
 
-Merge sort đạt cận trên:
+Merge sort achieves the upper bound:
 
-**O(n log n)** so sánh ở trường hợp xấu.
+**O(n log n)** comparisons in the worst case.
 
-Suy ra trong **mô hình comparison sorting**, bài toán có độ phức tạp:
+Thus, in the **comparison sorting model**, the problem has complexity:
 
-**Θ(n log n)** theo số phép so sánh trường hợp xấu.
+**Θ(n log n)** in worst-case comparisons.
 
-### Vì sao Counting Sort không mâu thuẫn?
+### Why doesn't Counting Sort contradict this?
 
-Counting sort cho n số nguyên trong miền giá trị gồm K giá trị có thể chạy:
+Counting sort for n integers within a range of K possible values can run in:
 
 **O(n+K)**.
 
-Nó **không chỉ dùng so sánh**, mà khai thác trực tiếp cấu trúc giá trị để lập bảng đếm. Nó cũng phụ thuộc K và bộ nhớ O(n+K) hoặc O(K) cho các biến thể.
+It **does not use comparisons only**, but directly exploits value structure to build a frequency table. It also depends on K and uses O(n+K) or O(K) memory depending on the variant.
 
-Cận dưới Ω(n log n) của **comparison sorting** không áp dụng cho một thuật toán nằm ngoài mô hình so sánh thuần túy.
+The Ω(n log n) lower bound of **comparison sorting** does not apply to an algorithm outside the pure comparison model.
 
-Đây là ví dụ nổi bật cho thấy **độ khó phải gắn với mô hình tính toán và hợp đồng input**.
+This is a prime example showing that **hardness must be tied to the model of computation and the input contract**.
 
-## 12. Giới hạn đầu vào làm thay đổi bài toán
+## 12. Input restrictions change the problem
 
-Hãy so hai bài:
+Compare two problems:
 
-- **Sorting-A:** sắp xếp n khóa chỉ có thể so sánh, không biết biểu diễn bên trong.
-- **Sorting-B:** sắp xếp n số nguyên 0..255.
+- **Sorting-A:** sort n keys that can only be compared, with no knowledge of internal representation.
+- **Sorting-B:** sort n integers in 0..255.
 
-Sorting-B có thêm cấu trúc miền giá trị; Counting Sort chỉ cần 256 bộ đếm và n phần tử output nếu cần ổn định. Sorting-A không có khả năng truy cập chỉ số bảng theo giá trị như vậy.
+Sorting-B has additional value-range structure; Counting Sort only needs 256 counters and n output slots if stability is required. Sorting-A lacks the ability to index into a table by value in that way.
 
-Tương tự:
+Similarly:
 
-- Đường đi ngắn nhất trên **đồ thị không trọng số** có thể giải bằng BFS.
-- Đường đi ngắn nhất với **trọng số không âm** có thể dùng Dijkstra với cấu trúc dữ liệu phù hợp.
-- Nếu cho phép cạnh âm nhưng không có chu trình âm gây ảnh hưởng tới đích, cần thuật toán đúng với giả thiết khác như Bellman–Ford.
+- Shortest path on an **unweighted graph** can be solved with BFS.
+- Shortest path with **nonnegative weights** can use Dijkstra with a suitable data structure.
+- If negative edges are allowed without negative cycles affecting the destination, an algorithm valid under different assumptions such as Bellman–Ford is needed.
 
-Đổi ràng buộc input có thể thay đổi **lớp bài toán**, không chỉ thay implementation detail. Không được áp dụng một thuật toán nhanh hơn nhưng chỉ đúng trên dữ liệu con để tuyên bố đã giải **bài tổng quát**.
+Changing input constraints can change the **problem class**, not merely an implementation detail. One must not apply a faster algorithm that is only valid on a subset of inputs and claim to have solved the **general problem**.
 
-## 13. Worst-case, average-case, expected và best-case
+## 13. Worst-case, average-case, expected, and best-case
 
-Cho cùng một thuật toán, có nhiều loại chi phí:
+For the same algorithm, there are several kinds of cost:
 
-**Best-case:** đầu vào thuận lợi nhất theo n.
+**Best-case:** the most favorable input for a given n.
 
-**Worst-case:** đầu vào bất lợi nhất theo n.
+**Worst-case:** the most unfavorable input for a given n.
 
-**Average-case:** trung bình theo **một phân phối xác suất trên các input** đã được quy định. Không thể nói average-case O(n) nếu chưa nêu phân phối hoặc giả thiết.
+**Average-case:** average over **a specified probability distribution on inputs**. One cannot state average-case O(n) without specifying the distribution or assumptions.
 
-**Expected runtime của thuật toán randomized:** kỳ vọng theo **nguồn ngẫu nhiên nội tại của thuật toán**, có thể xét với một input cố định.
+**Expected runtime of a randomized algorithm:** expectation over the **internal randomness of the algorithm**, which can be evaluated on a fixed input.
 
-### Phân biệt expected với average-case
+### Distinguishing expected from average-case
 
-- Randomized QuickSort có phân tích số phép so sánh **kỳ vọng O(n log n)** với cơ chế pivot ngẫu nhiên phù hợp.
-- QuickSort xác định có thể O(n²) worst-case nếu pivot chọn tệ với một họ input.
-- HashSet thường được phân tích O(1) expected cho thao tác dưới giả thiết hash table; đó không phải một chứng minh rằng mọi run đều dùng O(1) phép xử lý.
+- Randomized QuickSort has an **expected O(n log n)** comparison analysis under a proper random pivot mechanism.
+- Deterministic QuickSort can hit O(n²) worst-case if pivot choices are poor for a family of inputs.
+- HashSet is commonly analyzed as O(1) expected per operation under hash-table assumptions; that is not a proof that every run uses O(1) operations.
 
-Trên một input, hai run của thuật toán randomized có thể tốn thời gian khác nhau. Average-case theo input và expected theo randomness không phải cùng một mệnh đề.
+On a single input, two runs of a randomized algorithm can take different amounts of time. Average-case over inputs and expected over internal randomness are not the same statement.
 
-## 14. Độ phức tạp khấu hao (amortized)
+## 14. Amortized complexity
 
-**Amortized complexity** xem tổng chi phí của một **chuỗi thao tác** để phân bổ chi phí thỉnh thoảng rất lớn cho nhiều thao tác nhỏ.
+**Amortized complexity** examines the total cost of a **sequence of operations** so that occasional large costs are spread across many cheap operations.
 
-Ví dụ dynamic array tăng gấp đôi capacity khi đầy:
+For example, a dynamic array that doubles its capacity when full:
 
-- Một lần append có thể phải copy O(n) phần tử.
-- Nhưng nếu chiến lược tăng capacity gấp đôi và môi trường đáp ứng hợp đồng thông thường, **n lần append** có tổng O(n) thao tác sao chép/chèn.
-- Do đó append có **O(1) khấu hao**.
+- A single append may need to copy O(n) elements.
+- Yet with a capacity-doubling strategy and standard runtime contracts, **n appends** take O(n) total copy/insert operations.
+- Therefore append takes **O(1) amortized**.
 
-Điều này không đồng nghĩa:
+This does not mean:
 
-- Mọi lần append thực tế đều O(1).
-- Chỉ cần random input thì append kỳ vọng O(1).
-- Amortized O(1) là một lower bound của bài toán.
+- Every actual append takes O(1).
+- Simply randomizing inputs makes append O(1) expected.
+- Amortized O(1) is a lower bound of the problem.
 
-Amortized là cách **phân tích chi phí qua nhiều thao tác của một thuật toán/cấu trúc dữ liệu**, không phải một lớp độ khó mới của bài toán.
+Amortized is a method for **analyzing cost across multiple operations of an algorithm/data structure**, not a new problem hardness class.
 
-## 15. Thời gian và bộ nhớ: một lời giải có nhiều loại chi phí
+## 15. Time and space: one solution has multiple kinds of cost
 
-Cùng một thuật toán có thể được đánh giá bằng:
+The same algorithm can be evaluated by:
 
-- **Thời gian**: số bước hoặc phép toán.
-- **Bộ nhớ phụ**: ngoài dữ liệu input, chưa tính output tùy quy ước.
-- **Lượng dữ liệu ghi/đọc**: số thao tác I/O hoặc cache misses.
-- **Số phép so sánh**, **số phép hash**, **số queries tới oracle**, **chi phí mạng**.
-- **Tính khả song song**: độ sâu span, tổng work, số máy.
-- **Độ chính xác và xác suất thành công** cho randomized/approximation algorithms.
+- **Time**: number of steps or operations.
+- **Auxiliary space**: beyond the input data, excluding output depending on convention.
+- **Data read/written**: number of I/O operations or cache misses.
+- **Number of comparisons**, **number of hashes**, **number of oracle queries**, **network cost**.
+- **Parallelizability**: span depth, total work, number of machines.
+- **Accuracy and success probability** for randomized/approximation algorithms.
 
-Vét cạn Two Sum dùng O(1) bộ nhớ phụ; merge sort dùng O(n); hash set cũng dùng O(n). Nếu RAM rất hạn chế, một thuật toán chậm hơn về thời gian có thể là lựa chọn hợp lý.
+Brute-force Two Sum uses O(1) auxiliary space; merge sort uses O(n); hash set also uses O(n). If RAM is severely constrained, a slower-time algorithm can be the sensible choice.
 
-### Không coi Big O là một số giây cụ thể
+### Do not treat Big O as a concrete number of seconds
 
-O(n log n) không cho biết:
+O(n log n) does not tell you:
 
-- Một lần so sánh mất bao lâu.
-- HashSet cấp phát bao nhiêu object và gây GC thế nào.
-- Dữ liệu có nằm trong CPU cache không.
-- JVM JIT đã warm up chưa.
-- Tốc độ I/O và cấu hình môi trường.
+- How long one comparison takes.
+- How many objects HashSet allocates or how much GC it triggers.
+- Whether the data fits in CPU cache.
+- Whether the JVM JIT has warmed up.
+- I/O speed and environment configuration.
 
-Big O mô tả **xu hướng tiệm cận**, không thay được benchmark và profiling thực nghiệm.
+Big O describes **asymptotic trends**, and cannot replace empirical benchmarking and profiling.
 
-## 16. Kích thước input theo bit và chi phí phép toán
+## 16. Input size in bits and operation cost
 
-Một sai lầm lý thuyết rất quan trọng là dùng giá trị số **N** làm kích thước input dù N được viết bằng chỉ:
+A crucial theoretical mistake is using the numeric value **N** as the input size even though N is written using only:
 
-**L=Θ(log₂ N)** bit.
+**L=Θ(log₂ N)** bits.
 
-Ví dụ thuật toán lặp i từ 1 đến N tốn O(N) bước. Nhưng nếu input chỉ là N mã hóa nhị phân, thì:
+For example, an algorithm looping i from 1 to N takes O(N) steps. Yet if the input is just N encoded in binary, then:
 
-**N có thể xấp xỉ 2^L**.
+**N can be roughly 2^L**.
 
-Do đó O(N) là **hàm mũ theo chiều dài bit L**, không phải đa thức theo L.
+Hence O(N) is **exponential in the bit length L**, not polynomial in L.
 
-### Mô hình word-RAM
+### The word-RAM model
 
-Khi phần tử là int 32-bit và phép cộng/so sánh trên word cố định được tính O(1), các bảng O(n) hay O(n²) có ý nghĩa quen thuộc.
+When elements are 32-bit ints and addition/comparison on a fixed word are counted as O(1), familiar O(n) or O(n²) tables have their standard meaning.
 
 ### Bit complexity
 
-Khi số nguyên có B bit, cộng/trừ có thể cần Θ(B) bit operations, còn nhân/chia phụ thuộc thuật toán số học được dùng. Nếu n số có bit-length khác nhau, chi phí đọc, so sánh, hash và tính tổng cũng phải xét tới kích thước bit.
+When integers have B bits, addition/subtraction may require Θ(B) bit operations, while multiplication/division depends on the arithmetic algorithm used. If n numbers have varying bit-lengths, the costs of reading, comparing, hashing, and summing must also account for bit size.
 
-**Không thể đổi toàn bộ số từ int sang BigInteger và giữ nguyên mọi khẳng định O(1) cho phép toán số học** mà không thay mô hình.
+**You cannot switch all numbers from int to BigInteger and keep all O(1) claims for arithmetic operations** without changing the model.
 
-## 17. Giả đa thức: ví dụ Subset Sum và Knapsack
+## 17. Pseudo-polynomial: Subset Sum and Knapsack examples
 
-Cho các số nguyên **không âm** a₁,...,aₙ và mục tiêu S, bài quyết định **SUBSET SUM** hỏi có tập con tổng đúng S hay không.
+Given **nonnegative** integers a₁,...,aₙ and a target S, the **SUBSET SUM** decision problem asks whether there is a subset summing to exactly S.
 
-Một quy hoạch động cơ bản đánh dấu các tổng có thể đạt từ 0 đến S:
+A basic dynamic programming algorithm marks reachable sums from 0 to S:
 
-**O(nS) thời gian**, **O(S) bộ nhớ** cho biến thể 1D phù hợp.
+**O(nS) time**, **O(S) space** for an appropriate 1D variant.
 
-Nhìn theo n và giá trị số S, đây có vẻ là đa thức.
+Viewed in terms of n and the numeric value S, this looks polynomial.
 
-Nhưng S được mã hóa nhị phân bằng:
+However, S is encoded in binary using:
 
-**Θ(log(S+1)) bit**.
+**Θ(log(S+1)) bits**.
 
-Khi S lớn kiểu 2^n, O(nS) là **hàm mũ theo số bit biểu diễn S**. Vì vậy ta gọi thuật toán này là **giả đa thức (pseudo-polynomial)**, không phải thuật toán đa thức tổng quát theo chiều dài input.
+When S is large, on the order of 2^n, O(nS) is **exponential in the number of bits representing S**. Therefore we call this algorithm **pseudo-polynomial**, not a general polynomial-time algorithm in the input length.
 
-### Liên hệ độ khó
+### Connection to hardness
 
-SUBSET SUM quyết định với input nhị phân tổng quát là một bài toán **NP-complete**. Sự tồn tại của DP O(nS) **không mâu thuẫn** với kết quả đó, vì O(nS) không bắt buộc đa thức theo số bit đầu vào.
+The decision problem SUBSET SUM with general binary input is **NP-complete**. The existence of an O(nS) DP **does not contradict** that result, because O(nS) is not necessarily polynomial in the input bit length.
 
-Bài Knapsack 0/1 cũng có các DP giả đa thức theo capacity hoặc tổng giá trị tùy biến thể, nhưng phải nêu rõ variant và miền giá trị.
+The 0/1 Knapsack problem also has pseudo-polynomial DP algorithms by capacity or total value depending on the variant, though the variant and value domain must be clearly stated.
 
-### Khi nào DP vẫn hữu ích?
+### When is DP still useful?
 
-Nếu S nhỏ (ví dụ vài chục nghìn) dù n lớn vừa phải, DP O(nS) có thể rất nhanh trong thực tế. Việc một bài NP-complete không có nghĩa **mọi instance đều khó**.
+If S is small (for example tens of thousands) even with moderate n, O(nS) DP can be very fast in practice. A problem being NP-complete does not mean **every instance is hard**.
 
-## 18. Lớp P: tồn tại ít nhất một thuật toán đa thức
+## 18. Class P: at least one polynomial-time algorithm exists
 
-Trong lý thuyết độ phức tạp, **P** là lớp các **bài toán quyết định** giải được bằng máy Turing xác định trong thời gian đa thức theo **chiều dài input**.
+In complexity theory, **P** is the class of **decision problems** solvable by a deterministic Turing machine in polynomial time with respect to **input length**.
 
-Một điều kiện quan trọng:
+An important condition:
 
-> Bài toán thuộc P nếu **tồn tại một thuật toán đúng cho mọi instance** và chạy trong thời gian đa thức theo kích thước input.
+> A problem belongs to P if **there exists an algorithm correct for every instance** that runs in polynomial time in the input size.
 
-Không phải mọi thuật toán giải bài ấy đều cần đa thức.
+Not every algorithm solving that problem has to be polynomial.
 
-Ví dụ:
+For example:
 
-- Một thuật toán vét cạn không hiệu quả có thể tốn O(2^n).
-- Nếu đã có một thuật toán khác O(n³), bài toán vẫn thuộc P.
+- An inefficient brute-force algorithm might take O(2^n).
+- If another O(n³) algorithm exists, the problem is still in P.
 
-Do đó, **“thuật toán A có thời gian mũ” không chứng minh bài toán không thuộc P**.
+Therefore, **“algorithm A takes exponential time” does not prove that the problem is not in P**.
 
-### Two Sum là ví dụ trong P
+### Two Sum as an example in P
 
-Với dữ liệu là mảng int và target long, thuật toán merge sort + hai con trỏ chạy O(n log n) trên word-RAM, thể hiện một lời giải đa thức. Có thể diễn đạt bằng mô hình máy chuẩn tương ứng để chứng minh bài quyết định này trong P.
+With an int array and a long target, merge sort + two pointers runs in O(n log n) on word-RAM, demonstrating a polynomial solution. It can be expressed in the corresponding standard machine model to show this decision problem is in P.
 
-Ngay cả nếu ai đó viết một phiên bản thử mọi cách ghép cặp có thời gian rất lớn, điều đó không làm thay đổi kết luận tồn tại lời giải đa thức.
+Even if someone writes a version trying all pairings that takes huge time, that does not change the conclusion that a polynomial-time solution exists.
 
-## 19. Lớp NP: có chứng chỉ kiểm tra được trong thời gian đa thức
+## 19. Class NP: a polynomial-time verifiable certificate exists
 
-**NP** là lớp các bài toán quyết định có thể được kiểm tra **chứng chỉ YES** trong thời gian đa thức bằng một verifier xác định, với kích thước chứng chỉ cũng đa thức theo input.
+**NP** is the class of decision problems whose **YES certificates** can be verified in polynomial time by a deterministic verifier, with the certificate size also polynomial in the input.
 
-Một cách tương đương là lớp bài toán quyết định giải được trong thời gian đa thức bởi mô hình máy Turing phi xác định.
+Equivalently, it is the class of decision problems solvable in polynomial time by a nondeterministic Turing machine.
 
-### Ví dụ SAT
+### SAT example
 
-Cho một công thức Boolean. Hỏi có phép gán true/false cho các biến làm công thức đúng không?
+Given a Boolean formula. Is there a true/false assignment to the variables that makes the formula true?
 
-Một chứng chỉ YES là một **phép gán biến**. Ta có thể thay giá trị biến và tính công thức trong thời gian đa thức theo độ dài công thức.
+A YES certificate is a **variable assignment**. We can substitute the variable values and evaluate the formula in time polynomial in the formula length.
 
-Do đó SAT thuộc NP.
+Thus SAT belongs to NP.
 
-Điều này **không nói rằng mọi chứng chỉ NO cũng kiểm tra theo cách tương tự**, cũng không mặc nhiên nói đã có thuật toán xác định đa thức để tìm phép gán.
+This **does not say every NO certificate can also be checked in the same way**, nor does it automatically imply a deterministic polynomial-time algorithm exists to find an assignment.
 
-### P là tập con của NP
+### P is a subset of NP
 
-Nếu giải bài quyết định được trong thời gian đa thức, ta có thể dùng luôn thuật toán giải làm verifier, nên:
+If a decision problem can be solved in polynomial time, we can use the solver itself as the verifier, so:
 
 **P ⊆ NP**.
 
-Câu hỏi **P có bằng NP hay không** vẫn là vấn đề mở. Không được khẳng định P≠NP đã được chứng minh.
+Whether **P equals NP** remains an open problem. One must not claim that P≠NP has been proven.
 
-## 20. NP-hard và NP-complete
+## 20. NP-hard and NP-complete
 
-**NP-hard** (theo quy giảm đa thức phù hợp, thường là many-one reductions) nghĩa là mọi bài toán trong NP đều có thể quy giảm về bài đang xét trong thời gian đa thức.
+**NP-hard** (under an appropriate polynomial-time reduction, usually many-one reductions) means every problem in NP can be reduced to the problem in question in polynomial time.
 
-**NP-complete** nghĩa là đồng thời:
+**NP-complete** means both:
 
-1. Bài thuộc **NP**.
-2. Bài **NP-hard**.
+1. The problem belongs to **NP**.
+2. The problem is **NP-hard**.
 
-### Ví dụ
+### Examples
 
-- **SAT** (quyết định) là NP-complete.
-- **3-SAT** là NP-complete.
-- **SUBSET SUM quyết định** với dữ liệu nhị phân tổng quát là NP-complete.
-- **Hamiltonian Cycle quyết định** là NP-complete.
-- **Traveling Salesperson quyết định** (có tour với tổng chi phí ≤B hay không, theo mã hóa đầu vào thích hợp) là NP-complete.
+- **SAT** (decision) is NP-complete.
+- **3-SAT** is NP-complete.
+- **SUBSET SUM decision** with general binary data is NP-complete.
+- **Hamiltonian Cycle decision** is NP-complete.
+- **Traveling Salesperson decision** (whether there is a tour of total cost ≤B, under a suitable input encoding) is NP-complete.
 
-Những ví dụ này cần hiểu đúng biến thể **decision** và giả thiết encoding.
+These examples must be understood with the proper **decision** variant and encoding assumptions.
 
-### NP-hard không tự có nghĩa “nằm trong NP”
+### NP-hard does not automatically mean “in NP”
 
-Một bài tối ưu, một bài không quyết định hoặc thậm chí bài không quyết định được có thể NP-hard theo một định nghĩa reduction thích hợp. Vì vậy:
+An optimization problem, a non-decision problem, or even an undecidable problem can be NP-hard under an appropriate reduction definition. Therefore:
 
-**NP-hard không đồng nghĩa NP-complete.**
+**NP-hard does not imply NP-complete.**
 
-### NP-complete không tự nói mọi instance đều khó
+### NP-complete does not automatically mean every instance is hard
 
-Một số instance SAT rất dễ, ví dụ công thức chứa x∧¬x thì có thể nhận ra ngay một mâu thuẫn. Độ khó trong lớp phức tạp là phát biểu về **cả họ instance và cận tài nguyên**, thường worst-case, không dự đoán thời gian của một input bất kỳ.
+Some SAT instances are very easy; for instance, a formula containing x∧¬x immediately reveals a contradiction. Complexity-class hardness is a statement about **the entire family of instances and resource bounds**, typically worst-case, and does not predict the runtime of an arbitrary single input.
 
-## 21. Hướng của phép quy giảm rất quan trọng
+## 21. The direction of reduction matters greatly
 
-Để chứng minh bài mới B **NP-hard**, một cách chuẩn là chọn bài A đã biết NP-hard và xây một quy giảm đa thức:
+To prove a new problem B is **NP-hard**, a standard approach is to pick a known NP-hard problem A and construct a polynomial-time reduction:
 
 **A ≤ₚ B**.
 
-Điều này có nghĩa: có thể biến đổi **mọi instance của A** thành instance của B trong thời gian đa thức sao cho kết quả YES/NO được bảo toàn.
+This means: **every instance of A** can be transformed into an instance of B in polynomial time such that the YES/NO answer is preserved.
 
-Nếu B có thuật toán đa thức, ta dùng reduction rồi chạy thuật toán B để giải A đa thức. Vì A đã NP-hard, như vậy B ít nhất “khó” theo nghĩa reduction.
+If B has a polynomial-time algorithm, we apply the reduction and then run B's algorithm to solve A in polynomial time. Since A is already NP-hard, B is at least as “hard” in the sense of the reduction.
 
-### Phản hướng sai thường gặp
+### Common wrong-direction error
 
-Nếu chỉ chứng minh:
+If one only proves:
 
 **B ≤ₚ A**
 
-với A NP-hard, ta chỉ cho thấy B **không khó hơn A** theo kiểu reduction ấy. Điều này **không đủ** chứng minh B là NP-hard.
+with A being NP-hard, one only shows that B is **no harder than A** under that type of reduction. This is **not sufficient** to prove B is NP-hard.
 
-Ví dụ một bài dễ có thể quy giảm về một bài khó; hướng ấy không làm bài dễ trở nên NP-hard.
+For example, an easy problem can be reduced to a hard problem; that direction does not make the easy problem NP-hard.
 
-### Để chứng minh NP-complete
+### To prove NP-complete
 
-Cần hai phần độc lập:
+Two independent parts are needed:
 
-- Chứng minh **B ∈ NP** bằng chứng chỉ/verifier đa thức.
-- Chứng minh **A ≤ₚ B** từ một bài A đã biết NP-hard.
+- Prove **B ∈ NP** via a polynomial-time certificate/verifier.
+- Prove **A ≤ₚ B** from a known NP-hard problem A.
 
-Viết “vì chưa tìm được thuật toán đa thức cho B nên B NP-hard” là **không hợp lệ**.
+Writing “since no polynomial-time algorithm has been found for B, B is NP-hard” is **invalid**.
 
-## 22. Vì sao “chưa có thuật toán nhanh” không phải cận dưới?
+## 22. Why “no fast algorithm yet” is not a lower bound
 
-Có thể một bài toán được nghiên cứu nhiều năm mà chưa biết thuật toán O(n²) hay O(n log n) tối ưu. Điều đó không tự chứng minh mọi thuật toán nhanh hơn đều bất khả thi.
+A problem can be studied for years without anyone knowing an optimal O(n²) or O(n log n) algorithm. That does not by itself prove faster algorithms are impossible.
 
-Để lập **cận dưới** cần một lập luận:
+Establishing a **lower bound** requires a rigorous argument:
 
-- Cây quyết định trong mô hình so sánh.
-- Lập luận adversary về số lượng thông tin phải đọc.
-- Phép quy giảm từ bài toán đã có lower bound/lớp hardness.
-- Các phương pháp đại số, thông tin hoặc kỹ thuật complexity chuyên biệt.
+- Decision trees in a comparison model.
+- Adversary arguments on the amount of information that must be read.
+- Reductions from problems with established lower bounds or hardness classes.
+- Algebraic, information-theoretic, or specialized complexity techniques.
 
-Với nhiều bài toán, **khoảng cách giữa cận trên tốt nhất và cận dưới biết được vẫn còn**.
+For many problems, **a gap still remains between the best upper bound and the known lower bound**.
 
-### Một thuật toán chạy nhanh trong benchmark cũng không phải chứng minh
+### Running fast in a benchmark is not a proof either
 
-Nếu chạy 10.000 trường hợp và thấy gần tuyến tính, ta có một kết quả thực nghiệm. Nó không chứng minh worst-case O(n), bởi có thể tồn tại những input hiếm gây O(n²).
+If we run 10,000 cases and observe near-linear scaling, we have an empirical result. It does not prove worst-case O(n), because rare inputs causing O(n²) may exist.
 
-Tương tự, nếu đo một thuật toán O(n log n) chậm hơn O(n²) với n=20, điều đó không bác bỏ phân tích tiệm cận.
+Similarly, if an O(n log n) algorithm measures slower than O(n²) at n=20, that does not refute asymptotic analysis.
 
-## 23. Kết quả phân lớp phụ thuộc biến thể
+## 23. Classification results depend on the variant
 
-Một chủ đề có thể có:
+A topic can have:
 
-- Bản **quyết định**.
-- Bản **tìm một lời giải**.
-- Bản **tối ưu**.
-- Bản **đếm số lời giải**.
-- Bản **liệt kê toàn bộ lời giải**.
-- Bản **xấp xỉ trong sai số cho phép**.
+- A **decision** version.
+- A **find-one-solution** version.
+- An **optimization** version.
+- A **solution-counting** version.
+- A **full-enumeration** version.
+- An **approximation within tolerance** version.
 
-Các bản có thể liên hệ bằng reduction, nhưng không thể chuyển kết quả phân lớp **tùy tiện**.
+Variants may be related via reductions, yet classification results cannot be transferred **arbitrarily**.
 
-Ví dụ:
+For example:
 
-- SAT: hỏi có phép gán thỏa hay không (decision).
-- #SAT: đếm số phép gán thỏa; đây là vấn đề đếm, không nên gắn nhãn “NP-complete” như một bài quyết định nếu không giải thích phép chuyển dạng.
-- Một bài tối ưu TSP có thể NP-hard, còn biến thể decision với một ngưỡng B phù hợp là NP-complete.
+- SAT: asks whether a satisfying assignment exists (decision).
+- #SAT: counts the number of satisfying assignments; this is a counting problem and should not be labeled “NP-complete” like a decision problem without explaining the transformation.
+- An optimization TSP can be NP-hard, while the decision variant with a suitable threshold B is NP-complete.
 
-### Output size có thể là cận dưới
+### Output size can be a lower bound
 
-Nếu bài yêu cầu in 2^n tập con, chỉ riêng output có kích thước ít nhất Ω(2^n), dù việc kiểm tra tồn tại một tập con theo điều kiện đơn giản có thể nhanh.
+If a problem requires printing 2^n subsets, the output alone has size at least Ω(2^n), even though checking whether a subset satisfying a simple condition exists might be fast.
 
-Không được so một thuật toán liệt kê với một thuật toán quyết định rồi tuyên bố thuật toán quyết định nhanh hơn đã giải được toàn bộ yêu cầu liệt kê.
+One must not compare an enumeration algorithm against a decision algorithm and claim the faster decision algorithm solves the entire enumeration requirement.
 
-## 24. Quy mô thực tế, tham số và thuật toán FPT
+## 24. Practical scale, parameters, and FPT algorithms
 
-Một thuật toán thời gian:
+An algorithm running in time:
 
 **O(2^k · n³)**
 
-là **fixed-parameter tractable (FPT)** theo tham số k nếu n là phần còn lại của input size và k được xem như tham số được phân biệt.
+is **fixed-parameter tractable (FPT)** with respect to parameter k if n is the remainder of the input size and k is treated as a distinguished parameter.
 
-Nó có thể hiệu quả khi k nhỏ, dù thuật toán là hàm mũ theo k. Ngược lại, nếu k tăng cùng n, phần 2^k có thể chi phối hoàn toàn.
+It can be efficient when k is small, even though the algorithm is exponential in k. Conversely, if k grows with n, the 2^k factor can dominate completely.
 
-### Tại sao điều này không mâu thuẫn với độ khó cổ điển?
+### Why doesn't this contradict classical hardness?
 
-Complexity cổ điển thường đo mọi đầu vào theo tổng chiều dài bit. Parameterized complexity thêm một **tham số cấu trúc** có thể phản ánh vì sao nhiều instance thực tế dễ hơn trường hợp xấu tổng quát.
+Classical complexity typically measures all inputs by total bit length. Parameterized complexity introduces a **structural parameter** that can reflect why many practical instances are easier than the general worst case.
 
-Ví dụ, một số bài khó trên đồ thị có thể có thuật toán nhanh khi **treewidth, kích thước nghiệm, số đỉnh ngoại lệ hoặc một tham số khác** nhỏ. Không được tự tuyên bố một bài NP-hard đã thành P chỉ vì có thuật toán FPT theo k.
+For example, some hard graph problems have fast algorithms when **treewidth, solution size, number of outlier vertices, or another parameter** is small. One must not claim an NP-hard problem has become P merely because an FPT algorithm in k exists.
 
-### Số nhỏ và pseudo-polynomial
+### Small numbers and pseudo-polynomiality
 
-Điều kiện “S nhỏ” trong Subset Sum DP là một dạng khai thác cấu trúc số học của input. Bài tổng quát vẫn có thể NP-complete.
+The “small S” condition in Subset Sum DP is a form of exploiting numeric structure in the input. The general problem can still be NP-complete.
 
-## 25. Đọc đúng độ phức tạp trong bài toán đồ thị
+## 25. Reading complexity accurately in graph problems
 
-Trên đồ thị có V đỉnh, E cạnh:
+On a graph with V vertices and E edges:
 
-**BFS:** O(V+E) với danh sách kề và thao tác queue phù hợp. Nhưng nếu input cung cấp **ma trận kề V×V**, chỉ việc quét cạnh có thể cần O(V²) trong biểu diễn đó.
+**BFS:** O(V+E) with an adjacency list and suitable queue operations. However, if the input provides a **V×V adjacency matrix**, merely scanning edges can require O(V²) in that representation.
 
-**Dijkstra:** trên trọng số không âm, chi phí phụ thuộc cấu trúc priority queue, ví dụ O((V+E) log V) với heap nhị phân trong mô hình thích hợp và cài đặt phù hợp.
+**Dijkstra:** on nonnegative weights, cost depends on the priority queue structure, e.g., O((V+E) log V) with a binary heap under the appropriate model and implementation.
 
-**Bellman–Ford:** thường O(VE), có thể xử lý cạnh âm và phát hiện chu trình âm đạt được từ nguồn theo cách chuẩn.
+**Bellman–Ford:** typically O(VE), capable of handling negative edges and detecting negative cycles reachable from the source in the standard way.
 
-Không thể nói “độ khó tìm đường ngắn nhất là O(VE)” chỉ vì đã viết Bellman–Ford, hoặc nói “Dijkstra giải mọi đồ thị nhanh hơn” khi trọng số âm làm điều kiện áp dụng không còn đúng.
+One cannot say “shortest-path hardness is O(VE)” merely from writing Bellman–Ford, or say “Dijkstra solves every graph faster” when negative weights invalidate its applicability condition.
 
-### Định nghĩa input và lời giải phải giữ nguyên
+### Input and solution definitions must stay fixed
 
-Khi so hai thuật toán, cần bảo đảm chúng giải **cùng output** trên **cùng lớp dữ liệu hợp lệ**. Nếu một thuật toán nhanh chỉ giải trường hợp hẹp hơn, đó là một tradeoff của giả thiết đầu vào, không tự động là một cải tiến cho bài toán tổng quát.
+When comparing two algorithms, ensure they solve for the **same output** on the **same class of valid inputs**. If a fast algorithm only solves a narrower case, that is an input-assumption tradeoff, not automatically an improvement for the general problem.
 
-## 26. Mã Java 17+ độc lập: cùng bài toán, ba chi phí khác nhau
+## 26. Standalone Java 17+ code: same problem, three different costs
 
-Chương trình minh họa **TWO-SUM-EXISTS** trên mảng int và target long.
+The program demonstrates **TWO-SUM-EXISTS** on an int array and a long target.
 
-Nó có:
+It includes:
 
-1. **bruteForce:** vét cạn các cặp i<j, O(n²) worst-case, O(1) phụ.
-2. **mergeSortTwoPointers:** copy input, merge sort O(n log n) worst-case rồi hai con trỏ O(n), O(n) phụ.
-3. **hashSetOnePass:** quét một lần, kiểm tra trước khi thêm vào HashSet, O(n) kỳ vọng, O(n) bộ nhớ.
-4. Mười ba ca đầu vào gồm số âm, giá trị trùng, mảng rỗng, hai giá trị Integer.MIN_VALUE/MAX_VALUE, target Long.MIN_VALUE.
-5. Đối chiếu kết quả ba cách trong mỗi ví dụ; nếu khác nhau, ném AssertionError.
+1. **bruteForce:** exhaustively checks pairs i<j, O(n²) worst-case, O(1) auxiliary space.
+2. **mergeSortTwoPointers:** copies input, runs O(n log n) worst-case merge sort then O(n) two pointers, O(n) auxiliary space.
+3. **hashSetOnePass:** single pass, checks before adding to HashSet, O(n) expected time, O(n) space.
+4. Thirteen input cases including negative numbers, duplicate values, empty array, two Integer.MIN_VALUE/MAX_VALUE values, and Long.MIN_VALUE target.
+5. Cross-checks the results of all three methods in each example; if they differ, throws an AssertionError.
 
-### Bảo đảm không tràn số
+### Overflow protection
 
-Tổng hai giá trị int có thể vượt int:
+The sum of two int values can exceed int:
 
 **Integer.MAX_VALUE + Integer.MAX_VALUE = 4294967294**.
 
-Do đó brute và two-pointer ép sang **long trước phép cộng**.
+Therefore brute force and two-pointer cast to **long before addition**.
 
-Thuật toán HashSet tính need=T−x. Để tránh overflow khi target là một long cực trị, chương trình trước hết kiểm tra:
+The HashSet algorithm computes need=T−x. To prevent overflow when target is an extreme long, the program first checks:
 
 **2·Integer.MIN_VALUE ≤ T ≤ 2·Integer.MAX_VALUE**.
 
-Nếu T nằm ngoài khoảng này, không thể có hai số int nào có tổng bằng T; trả false ngay. Sau kiểm tra, T−(long)x có cận nhỏ và chắc chắn vừa long; chỉ ép need sang int sau khi kiểm tra miền int.
+If T lies outside this interval, no two ints can sum to T; return false immediately. After this check, T−(long)x has a bounded range and is guaranteed to fit in long; `need` is cast to int only after checking the int range.
 
-**Lưu tệp: ProblemVsAlgorithmCostDemo.java**
+**Save file: ProblemVsAlgorithmCostDemo.java**
 
 ~~~java
 import java.util.Arrays;
@@ -949,14 +949,14 @@ public class ProblemVsAlgorithmCostDemo {
 }
 ~~~
 
-Biên dịch và chạy với **JDK 17 trở lên**:
+Compile and run with **JDK 17 or later**:
 
 ~~~bash
 javac -encoding UTF-8 ProblemVsAlgorithmCostDemo.java
 java ProblemVsAlgorithmCostDemo
 ~~~
 
-**Đầu ra chuẩn của chương trình:**
+**Expected stdout of the program:**
 
 ~~~text
 Basic: target=9, brute=true, merge=true, hash=true
@@ -974,213 +974,213 @@ Single max: target=4294967294, brute=false, merge=false, hash=false
 Out of range: target=-9223372036854775808, brute=false, merge=false, hash=false
 ~~~
 
-### Điểm cần hiểu từ code
+### Key takeaways from the code
 
-**Cùng output, khác quy trình.** Cả ba hàm dùng cùng đặc tả Two Sum và trả boolean, nên kết quả phải thống nhất.
+**Same output, different procedures.** All three methods follow the same Two Sum specification and return boolean, so their results must agree.
 
-**Vét cạn là oracle tốt.** Thuật toán O(n²) không nên vứt bỏ hoàn toàn: với test nhỏ, cách duyệt mọi cặp rất dễ kiểm tra và làm lời giải tham chiếu độc lập.
+**Brute force is a good oracle.** An O(n²) algorithm should not be discarded entirely: on small tests, checking all pairs is very easy to verify and serves as an independent reference solution.
 
-**Merge sort có cận worst-case.** Code tự triển khai merge sort trên bản sao, nên nhãn O(n log n) worst-case không phụ thuộc giả định về một biến thể thư viện sort cụ thể.
+**Merge sort has a worst-case bound.** The code implements merge sort on a copy itself, so the O(n log n) worst-case label does not depend on assumptions about a particular library sort variant.
 
-**HashSet có kỳ vọng.** Không ghi đơn giản “chắc chắn O(n) trường hợp xấu” khi không có chứng minh bound của hashing và triển khai.
+**HashSet is expected.** Do not casually write “guaranteed O(n) worst-case” without a proof of hashing bounds and implementation details.
 
-**Dùng hai chỉ số khác nhau.** Vét cạn lấy j>i, hai con trỏ chỉ hoạt động khi left<right, HashSet kiểm tra trước khi thêm.
+**Using two distinct indices.** Brute force takes j>i, two pointers operates only while left<right, and HashSet checks before adding.
 
-**Bảo toàn input.** Merge sort làm việc trên copy, không sửa giá trị/cách sắp xếp của mảng gốc. Cả ba hàm đều không làm biến đổi input.
+**Preserving the input.** Merge sort works on a copy and does not modify the values or ordering of the original array. None of the three methods mutates the input.
 
-**Cận target.** Hai số int cộng lại có miền tổng từ 2·Integer.MIN_VALUE đến 2·Integer.MAX_VALUE; target ngoài miền chắc chắn false, không cần phép trừ có nguy cơ overflow.
+**Target bounds.** Two int values sum within the range from 2·Integer.MIN_VALUE to 2·Integer.MAX_VALUE; any target outside this range is guaranteed false, avoiding subtraction that risks overflow.
 
-**Chú ý chi phí thật.** HashSet có thể tốn RAM/GC hơn, merge sort cấp mảng bổ sung, và brute có thể chạy rất nhanh cho n nhỏ. Không có một “tốt nhất tuyệt đối” cho mọi yêu cầu thời gian, RAM và dữ liệu.
+**Mind real-world costs.** HashSet may incur more RAM/GC overhead, merge sort allocates an auxiliary array, and brute force can run very fast for small n. There is no single “absolute best” for every time, RAM, and data requirement.
 
-## 27. Kiểm thử bằng oracle độc lập
+## 27. Testing with an independent oracle
 
-Khi có ba thuật toán, cách kiểm chứng tốt là dùng **vét cạn** làm oracle rồi tạo rất nhiều input nhỏ để so kết quả của merge sort và hashing.
+When three algorithms are available, a strong verification strategy is to use **brute force** as an oracle and generate many small inputs to compare merge sort and hashing against it.
 
-### Các họ test
+### Test families
 
-1. Mảng rỗng, mảng một phần tử.
-2. Hai phần tử bằng nhau, cần dùng cả hai vị trí.
-3. Nhiều bản sao của cùng một giá trị.
-4. Số âm, số 0, số dương.
-5. Mảng đã sắp tăng, sắp giảm, hoàn toàn bằng nhau.
-6. Target âm, bằng 0, dương.
-7. Target bằng Integer.MIN_VALUE hoặc Integer.MAX_VALUE.
-8. Target ở biên tổng hai int: −4294967296 và 4294967294.
-9. Target ngoài miền tổng int: Long.MIN_VALUE hoặc Long.MAX_VALUE.
-10. Cặp đáp án xuất hiện đầu mảng, cuối mảng hoặc không có.
-11. Random arrays có độ dài từ 0 đến vài chục, chứa lặp, cực trị và target lấy từ tổng hai phần tử được chọn.
-12. Kiểm tra **input không bị thay đổi** bởi phiên bản merge sort.
+1. Empty array, single-element array.
+2. Two equal elements where both positions are needed.
+3. Multiple copies of the same value.
+4. Negative numbers, 0, positive numbers.
+5. Arrays already sorted ascending, descending, or all equal.
+6. Negative, zero, and positive targets.
+7. Targets equal to Integer.MIN_VALUE or Integer.MAX_VALUE.
+8. Targets at the boundaries of two-int sums: −4294967296 and 4294967294.
+9. Targets outside the two-int sum range: Long.MIN_VALUE or Long.MAX_VALUE.
+10. Valid pair at the beginning, at the end, or absent.
+11. Random arrays of lengths from 0 to a few dozen, containing duplicates, extreme values, and targets formed by summing two chosen elements.
+12. Verify **the input is unmodified** by the merge sort version.
 
-### Bất biến hữu ích
+### Useful invariants
 
-- Với n<2, đáp án luôn false.
-- Hoán vị mảng không thay đổi **tính tồn tại** của cặp.
-- Nếu đã có cặp đáp án, thêm một phần tử khác không làm mất cặp đó.
-- Nếu tất cả phần tử là 0 thì đáp án true khi và chỉ khi n≥2 và T=0.
-- Nếu target ngoài miền tổng của hai int, đáp án false.
-- Mọi thuật toán phải trả cùng boolean cho cùng dữ liệu đầu vào hợp lệ.
+- For n<2, the answer is always false.
+- Permuting the array does not change the **existence** of a pair.
+- If a valid pair already exists, adding another element does not destroy that pair.
+- If all elements are 0, the answer is true if and only if n≥2 and T=0.
+- If target is outside the sum range of two ints, the answer is false.
+- Every algorithm must return the same boolean for the same valid input data.
 
-### Tránh QA vòng tròn
+### Avoiding circular QA
 
-Không nên chỉ so hai hàm hashing gần như giống hệt nhau; chúng có thể mắc cùng lỗi xử lý duplicate hoặc overflow.
+Do not compare two nearly identical hashing functions; they may share the same bug in handling duplicates or overflow.
 
-Vét cạn dùng hai vòng lặp i<j, merge sort dùng tính đơn điệu của thứ tự, HashSet dùng complement và một tập giá trị đã thấy. Đây là ba cách nhìn đủ khác nhau để kiểm thử chéo có giá trị.
+Brute force uses nested loops i<j, merge sort uses order monotonicity, and HashSet uses complements and a set of seen values. These are three sufficiently distinct perspectives to make cross-testing meaningful.
 
-## 28. Phân tích thực nghiệm: khi nào benchmark có ý nghĩa?
+## 28. Empirical analysis: when is a benchmark meaningful?
 
-Một benchmark có giá trị cần:
+A meaningful benchmark must:
 
-- Nêu kích thước n và phân phối input.
-- Nêu kiểu dữ liệu/target và tỷ lệ instance có nghiệm.
-- Đo nhiều lần, có warm-up JVM JIT nếu phù hợp.
-- Kiểm soát tối thiểu biến động của GC, CPU và môi trường.
-- Báo cả time và memory khi có tradeoff.
-- Tránh tính thời gian sinh dữ liệu/ghi output lẫn vào phần cần so nếu không đó là mục tiêu đo.
-- Với đo hashing, không sử dụng tập input chỉ có một kiểu giá trị rồi suy rộng sang mọi phân phối.
-- Với việc kiểm thử đúng, phải so kết quả trước khi so thời gian.
+- State the size n and the input distribution.
+- State the data types/target and the fraction of solvable instances.
+- Measure multiple times, with JVM JIT warm-up where appropriate.
+- Reasonably control variance from GC, CPU, and environment.
+- Report both time and memory when tradeoffs exist.
+- Avoid mixing data-generation/output-printing time into the measured region unless that is the measurement goal.
+- When benchmarking hashing, do not test only one value pattern and generalize to all distributions.
+- For correctness testing, compare results before comparing timings.
 
-### Vì sao benchmark không chứng minh Big O?
+### Why benchmarks do not prove Big O
 
-Nếu đo n=100,1000,10000 và thấy thời gian tăng chậm, đó chỉ là bằng chứng thực nghiệm trên các n ấy. Các hiệu ứng cache và warm-up có thể lấn át asymptotic trong đoạn nhỏ.
+If measuring n=100, 1000, 10000 shows slow growth, that is only empirical evidence at those values of n. Cache effects and warm-up can overshadow asymptotic behavior at small scales.
 
-Để chứng minh thời gian worst-case, phải phân tích số vòng, số phép gọi, cấu trúc dữ liệu và những input bất lợi, không chỉ fit một đường cong qua các số đo.
+To prove worst-case time, one must analyze loop counts, recursive calls, data structures, and adversarial inputs, not merely fit a curve through measured points.
 
-### Có thể chọn brute cho n=15 không?
+### Can brute force be chosen for n=15?
 
-Có. Số cặp nhiều nhất chỉ:
+Yes. The maximum number of pairs is only:
 
 **15·14/2=105**.
 
-Chi phí tạo HashSet và object có thể không đáng so với 105 phép cộng/so sánh. Đây là quyết định tối ưu **thực tế** chứ không làm thay đổi cận tiệm cận O(n²) của brute.
+The cost of allocating a HashSet and objects may not be worthwhile compared to 105 additions/comparisons. This is a **practical** optimization decision and does not change the asymptotic O(n²) bound of brute force.
 
-## 29. Những lỗi lập luận thường gặp
+## 29. Common reasoning fallacies
 
-1. **“Tôi có code O(n²), vậy độ khó bài toán là Θ(n²).”** Sai: mới có cận trên từ một thuật toán.
-2. **“Một thuật toán exponential ⇒ bài toán NP-hard.”** Sai: phải chứng minh hardness bằng reduction hay lập luận phù hợp.
-3. **“Chưa ai tìm được thuật toán đa thức ⇒ bài toán không thuộc P.”** Sai: không có chứng minh cận dưới.
-4. **“NP nghĩa là không giải được trong đa thức.”** Sai: NP là lớp có verifier YES đa thức, P⊆NP.
-5. **“NP-hard nghĩa là nằm trong NP.”** Sai: NP-hard không tự đảm bảo membership.
-6. **“NP-complete đã chứng minh không có thuật toán P.”** Sai: câu hỏi P=NP vẫn mở.
-7. **“Muốn chứng minh B NP-hard, chỉ cần quy giảm B về một bài NP-hard A.”** Sai hướng: thường cần A≤ₚB.
-8. **“Big O là thời gian thực tế tính bằng giây.”** Sai: Big O là quan hệ tiệm cận.
-9. **“Big O luôn mô tả worst-case.”** Sai: phải chỉ định hàm chi phí đang phân tích.
-10. **“O(n) kỳ vọng của HashSet là bảo đảm worst-case O(n).”** Sai nếu thiếu giả thiết và phân tích hashing cụ thể.
-11. **“Thuật toán nhanh hơn ở n nhỏ ⇒ asymptotic tốt hơn.”** Sai: constant factors và memory ảnh hưởng.
-12. **“Thuật toán O(n log n) luôn tốt hơn O(n²) ở mọi n.”** Sai ở kích thước nhỏ.
-13. **“Cứ xài Dijkstra là giải được mọi cạnh âm.”** Sai điều kiện input.
-14. **“Cận dưới sorting Ω(n log n) cấm Counting Sort O(n+K).”** Sai mô hình.
-15. **“O(nS) là đa thức theo input nhị phân của S.”** Sai: S có thể là mũ theo số bit.
-16. **“Bài NP-complete thì mọi instance đều khó.”** Sai: worst-case là trên một họ instance.
-17. **“Một bài liệt kê Θ(n²) output có thể in trong O(n) thời gian.”** Không trong mô hình output tường minh.
-18. **“Một chứng chỉ YES dễ kiểm tra nghĩa là tìm lời giải cũng dễ.”** Không suy ra thuật toán P.
-19. **“Chỉ một số benchmark là chứng minh thuật toán tối ưu.”** Không có lower bound.
-20. **“Chi phí thời gian là thước đo duy nhất.”** Bỏ RAM, I/O, latency và constraints.
-21. **“Bộ nhớ của HashSet là O(1) vì chỉ có một biến seen.”** Sai: tập chứa O(n) giá trị.
-22. **“Sắp xếp bản gốc không có chi phí phụ.”** Có thể phá yêu cầu giữ nguyên input.
-23. **“Nếu array chứa một số 3, có thể dùng nó hai lần để đạt 6.”** Sai khi hai chỉ số phải khác nhau.
-24. **“Java int+int tự lên long nếu gán vào long.”** Sai: phép cộng xảy ra ở int trước.
-25. **“T−x luôn an toàn với long.”** Sai khi T gần Long.MIN_VALUE và x dương, hoặc T gần Long.MAX_VALUE và x âm.
-26. **“HashSet phải chứa cả phần tử hiện tại rồi mới kiểm tra.”** Sai: có thể trùng chỉ số.
-27. **“Dùng phép so sánh giá trị rồi bỏ qua negative/duplicates là đủ.”** Sai với nhiều ca biên.
-28. **“Tất cả các bài toán gần giống nhau có cùng độ khó.”** Sai: đổi ràng buộc hoặc output có thể đổi lớp.
-29. **“Nếu thuật toán dùng BigInteger thì vẫn O(1) mỗi phép nhân.”** Sai trong mô hình bit.
-30. **“O(n) thời gian đọc mảng không thể bị ảnh hưởng bởi input encoding.”** Sai nếu word/byte layout thay đổi.
-31. **“Amortized O(1) nghĩa là mỗi thao tác đều O(1).”** Sai: có thao tác resize O(n).
-32. **“Average-case không cần phân phối input.”** Sai: phải có mô hình xác suất.
-33. **“Randomized expected và input average là một.”** Sai: nguồn xác suất khác nhau.
-34. **“Một thuật toán FPT theo k có nghĩa tổng quát là P.”** Sai: 2^k có thể lớn.
-35. **“Bài toán decision có cùng output size với enumeration.”** Sai: enumeration có thể xuất rất nhiều kết quả.
-36. **“Một thuật toán mới O(n log n) chứng minh có cận dưới Ω(n log n).”** Sai: chỉ thêm cận trên.
-37. **“Lower bound của một thuật toán đủ kết luận lower bound của bài toán.”** Sai: cần phát biểu về tất cả thuật toán trong mô hình.
-38. **“Nếu một thuật toán không chạy được với n=10^9 thì bài toán không khả thi.”** Sai: có thể có thuật toán, cấu trúc hay model khác.
-39. **“Bài P nhất thiết có mọi cài đặt đa thức.”** Sai: membership chỉ yêu cầu tồn tại một thuật toán.
-40. **“Quy giảm ngược chiều có thể thay thế chứng minh membership NP.”** Sai: membership và hardness là hai điều kiện riêng.
+1. **“I have O(n²) code, so the problem's hardness is Θ(n²).”** False: you only have an upper bound from one algorithm.
+2. **“An exponential algorithm ⇒ the problem is NP-hard.”** False: hardness must be proved via reduction or an appropriate argument.
+3. **“Nobody has found a polynomial algorithm yet ⇒ the problem is not in P.”** False: there is no lower-bound proof.
+4. **“NP means non-polynomial.”** False: NP is the class with polynomial-time verifiable YES certificates, and P⊆NP.
+5. **“NP-hard means in NP.”** False: NP-hard does not automatically guarantee membership.
+6. **“NP-complete proves no P algorithm exists.”** False: the P=NP question remains open.
+7. **“To prove B is NP-hard, just reduce B to an NP-hard problem A.”** Wrong direction: typically you need A≤ₚB.
+8. **“Big O is actual wall-clock time in seconds.”** False: Big O is an asymptotic relation.
+9. **“Big O always describes the worst case.”** False: you must specify which cost function is being analyzed.
+10. **“HashSet's expected O(n) is a worst-case O(n) guarantee.”** False without specific hashing assumptions and analysis.
+11. **“Faster at small n ⇒ better asymptotic complexity.”** False: constant factors and memory affect small n.
+12. **“An O(n log n) algorithm is always better than O(n²) for every n.”** False at small sizes.
+13. **“Just use Dijkstra and it solves any negative edges.”** False: violates input preconditions.
+14. **“The sorting lower bound Ω(n log n) forbids O(n+K) Counting Sort.”** Wrong model.
+15. **“O(nS) is polynomial in the binary input of S.”** False: S can be exponential in the number of bits.
+16. **“For an NP-complete problem, every instance is hard.”** False: worst-case refers to a family of instances.
+17. **“An enumeration problem with Θ(n²) output can print in O(n) time.”** Not in an explicit-output model.
+18. **“An easily verifiable YES certificate means finding a solution is also easy.”** Does not imply a P algorithm.
+19. **“A few benchmarks prove an algorithm is optimal.”** No lower bound is established.
+20. **“Time cost is the only metric.”** Ignores RAM, I/O, latency, and constraints.
+21. **“HashSet space is O(1) because there is only one variable `seen`.”** False: the set holds O(n) values.
+22. **“Sorting the original array has no side cost.”** Can violate input-preservation requirements.
+23. **“If the array contains a single 3, it can be used twice to make 6.”** False when two indices must be distinct.
+24. **“Java `int+int` automatically promotes to `long` when assigned to a `long`.”** False: addition happens in `int` first.
+25. **“T−x is always safe in `long`.”** False when T is near Long.MIN_VALUE and x is positive, or T is near Long.MAX_VALUE and x is negative.
+26. **“HashSet should insert the current element first, then check.”** False: risks reusing the same index.
+27. **“Just comparing values and ignoring negatives/duplicates is enough.”** Fails on many edge cases.
+28. **“All similar-looking problems have the same hardness.”** False: changing constraints or output can change the class.
+29. **“If an algorithm uses BigInteger, each multiplication is still O(1).”** False in the bit model.
+30. **“O(n) array reading time cannot be affected by input encoding.”** False if word/byte layout changes.
+31. **“Amortized O(1) means every operation takes O(1).”** False: a resize operation can take O(n).
+32. **“Average-case does not need an input distribution.”** False: a probabilistic model is required.
+33. **“Randomized expected and input average are the same thing.”** False: the sources of randomness differ.
+34. **“An FPT algorithm in k means the general problem is in P.”** False: 2^k can be huge.
+35. **“A decision problem has the same output size as enumeration.”** False: enumeration can output many results.
+36. **“A new O(n log n) algorithm proves an Ω(n log n) lower bound.”** False: it only adds an upper bound.
+37. **“A lower bound for one algorithm suffices for a lower bound on the problem.”** False: a statement about all algorithms in the model is required.
+38. **“If an algorithm cannot run for n=10^9, the problem is infeasible.”** False: another algorithm, structure, or model may exist.
+39. **“A problem in P must have every implementation run in polynomial time.”** False: membership only requires one such algorithm to exist.
+40. **“A reverse-direction reduction can substitute for an NP membership proof.”** False: membership and hardness are two separate conditions.
 
-## 30. Bài tập tự luyện có đáp án
+## 30. Practice exercises with answers
 
-**Câu 1.** Vét cạn Two Sum chạy O(n²). Có thể kết luận bài toán cần Ω(n²) không?  
-**Đáp án:** Không; O(n²) của vét cạn chỉ là cận trên từ một thuật toán.
+**Q1.** Brute-force Two Sum runs in O(n²). Can we conclude the problem requires Ω(n²)?  
+**A:** No; the O(n²) of brute force is only an upper bound from one algorithm.
 
-**Câu 2.** Hai lời giải O(n²) và O(n log n) giải cùng bài toán. Điều gì thay đổi?  
-**Đáp án:** Thuật toán và cận trên tốt nhất biết được; đặc tả bài toán không đổi.
+**Q2.** An O(n²) solution and an O(n log n) solution solve the same problem. What changes?  
+**A:** The algorithm and the best known upper bound; the problem specification does not change.
 
-**Câu 3.** Khi nào có thể khẳng định Θ(n log n) tối ưu cho sắp xếp?  
-**Đáp án:** Khi nói rõ mô hình sắp xếp bằng so sánh, có lower bound Ω(n log n) và upper bound O(n log n).
+**Q3.** When can we assert that Θ(n log n) is optimal for sorting?  
+**A:** When specifying the comparison-based sorting model, with an Ω(n log n) lower bound and an O(n log n) upper bound.
 
-**Câu 4.** Counting Sort O(n+K) có mâu thuẫn lower bound comparison sorting không?  
-**Đáp án:** Không, vì dùng cấu trúc giá trị và phụ thuộc K, không bị ràng buộc chỉ so sánh.
+**Q4.** Does O(n+K) Counting Sort contradict the comparison sorting lower bound?  
+**A:** No, because it uses value structure and depends on K, and is not restricted to comparisons only.
 
-**Câu 5.** Two Sum trên [3,3], T=6 có đáp án không?  
-**Đáp án:** Có, vì có hai chỉ số khác nhau.
+**Q5.** Does Two Sum on [3,3], T=6 have a solution?  
+**A:** Yes, because there are two distinct indices.
 
-**Câu 6.** Two Sum trên [3], T=6 có đáp án không?  
-**Đáp án:** Không, vì chỉ có một chỉ số.
+**Q6.** Does Two Sum on [3], T=6 have a solution?  
+**A:** No, because there is only one index.
 
-**Câu 7.** Vì sao HashSet cần kiểm tra complement trước khi add?  
-**Đáp án:** Để không dùng một phần tử hai lần.
+**Q7.** Why must HashSet check the complement before adding?  
+**A:** So as not to use the same element twice.
 
-**Câu 8.** Vì sao target và phép cộng hai int cần dùng long?  
-**Đáp án:** Hai int cực đại có tổng 4294967294, vượt Integer.MAX_VALUE.
+**Q8.** Why must target and the sum of two ints use `long`?  
+**A:** Two maximum ints sum to 4294967294, exceeding Integer.MAX_VALUE.
 
-**Câu 9.** Bài có thuật toán O(n³) thuộc P không?  
-**Đáp án:** Nếu đây là bài quyết định và thuật toán chạy đa thức theo kích thước input cho mọi instance, thì có.
+**Q9.** Is a problem with an O(n³) algorithm in P?  
+**A:** If it is a decision problem and the algorithm runs in polynomial time in input size for every instance, then yes.
 
-**Câu 10.** Có thuật toán exponential cho một bài thuộc P được không?  
-**Đáp án:** Có; một thuật toán chậm không thay đổi membership P của bài toán.
+**Q10.** Can a problem in P have an exponential algorithm?  
+**A:** Yes; a slow algorithm does not change the problem's P membership.
 
-**Câu 11.** Điều kiện chứng minh NP-complete?  
-**Đáp án:** Membership NP và NP-hardness theo reduction đa thức phù hợp.
+**Q11.** What are the conditions to prove NP-completeness?  
+**A:** NP membership and NP-hardness under an appropriate polynomial-time reduction.
 
-**Câu 12.** Để chứng minh B NP-hard từ A đã biết NP-hard, reduction theo hướng nào?  
-**Đáp án:** A≤ₚB.
+**Q12.** To prove B is NP-hard from a known NP-hard problem A, which direction is the reduction?  
+**A:** A≤ₚB.
 
-**Câu 13.** SAT thuộc NP vì sao?  
-**Đáp án:** Một phép gán YES có thể được kiểm tra trong thời gian đa thức.
+**Q13.** Why is SAT in NP?  
+**A:** A YES assignment can be verified in polynomial time.
 
-**Câu 14.** P có chắc khác NP không?  
-**Đáp án:** Chưa có chứng minh, đây là câu hỏi mở.
+**Q14.** Is P definitely different from NP?  
+**A:** Not yet proven; it is an open question.
 
-**Câu 15.** O(nS) với S nhập nhị phân có nhất thiết đa thức theo input length không?  
-**Đáp án:** Không; S có thể là hàm mũ theo log₂ S bit.
+**Q15.** Is O(nS) with binary-encoded S necessarily polynomial in input length?  
+**A:** No; S can be exponential in log₂ S bits.
 
-**Câu 16.** Nếu bài yêu cầu in mọi cặp chỉ số của mảng toàn số 0, chi phí output?  
-**Đáp án:** Θ(n²) cặp khi T=0.
+**Q16.** If a problem requires printing all index pairs of an all-zero array, what is the output cost?  
+**A:** Θ(n²) pairs when T=0.
 
-**Câu 17.** Expected hashing O(n) có đồng nghĩa worst-case O(n) không?  
-**Đáp án:** Không; expected phụ thuộc giả thiết/phân phối thao tác hash.
+**Q17.** Does expected O(n) hashing imply worst-case O(n)?  
+**A:** No; expected depends on hashing operation assumptions/distributions.
 
-**Câu 18.** Amortized append O(1) có nghĩa mỗi append đều O(1) không?  
-**Đáp án:** Không; resize có thể tốn O(n) cho một lần.
+**Q18.** Does amortized O(1) append mean every append takes O(1)?  
+**A:** No; a resize can take O(n) for a single operation.
 
-**Câu 19.** Vì sao phân tích BigInteger khác với int?  
-**Đáp án:** Các phép số học còn có chi phí theo số bit, không còn word O(1) tùy tiện.
+**Q19.** Why does BigInteger analysis differ from int?  
+**A:** Arithmetic operations also have bit-length costs and are no longer arbitrarily O(1) word operations.
 
-**Câu 20.** Khi nào chọn brute O(n²) thay hash O(n) kỳ vọng?  
-**Đáp án:** Khi n nhỏ, RAM hạn chế, hoặc cần oracle đơn giản; vẫn phải xét dữ liệu và môi trường.
+**Q20.** When choose O(n²) brute force over O(n) expected hashing?  
+**A:** When n is small, RAM is tight, or a simple oracle is needed; still consider the data and environment.
 
-## 31. Checklist giải bài và kết luận
+## 31. Problem-solving checklist and conclusion
 
-Trước khi phát biểu **“độ khó của bài toán”** hoặc **“độ phức tạp của thuật toán”**, hãy hỏi:
+Before stating **“problem hardness”** or **“algorithm complexity”**, ask:
 
-1. **Đặc tả bài toán chính xác là gì?** Quyết định, tìm kiếm, tối ưu, đếm hay liệt kê?
-2. **Instance hợp lệ gồm những gì?** Có số âm, trùng, trọng số âm, số nguyên lớn, dữ liệu đã sắp chưa?
-3. **Kích thước input được đo bằng gì?** n phần tử, V và E, hay L bit?
-4. **Đang phân tích một thuật toán cụ thể hay mọi thuật toán?**
-5. **Chi phí nào quan tâm?** Time, space, comparisons, I/O, queries hay output size?
-6. **Mô hình tính toán là gì?** Word-RAM, comparison, bit operations, random access hay external memory?
-7. **Big O đang chặn hàm chi phí nào?** Worst-case, average, randomized expected, amortized?
-8. **Có bằng chứng thuật toán đúng cho mọi input hợp lệ không?** Không chỉ benchmark.
-9. **Cận trên đã chứng minh gì?** Tồn tại một cách giải dùng tối đa mức tài nguyên đó.
-10. **Cận dưới đã chứng minh gì?** Mọi thuật toán trong mô hình cần ít nhất mức nào?
-11. **Có lower bound khớp upper bound không?** Nếu không, đừng gọi đang có là tối ưu.
-12. **Có thay đổi bài toán khi thêm giả thiết không?** Ví dụ integer bounded, graph nonnegative hoặc input sorted.
-13. **Nếu nói P/NP/NP-hard/NP-complete, đã đúng biến thể decision và hướng reduction chưa?**
-14. **Một thuật toán giả đa thức có thật sự đa thức theo bit-length không?**
-15. **Nếu dùng HashSet, đã tách expected và worst-case chưa?**
-16. **Nếu output nhiều phần tử, đã tính chi phí xuất output chưa?**
-17. **Nếu RAM hạn chế, có tradeoff với thời gian cần đánh giá không?**
-18. **Nếu benchmark, có thử dữ liệu đối kháng, warm-up, memory và correctness không?**
-19. **Có oracle độc lập cho các thuật toán tối ưu hơn không?**
-20. **Kết luận đã nói rõ phạm vi chứng minh và giả thiết không?**
+1. **What is the exact problem specification?** Decision, search, optimization, counting, or enumeration?
+2. **What constitutes a valid instance?** Are there negatives, duplicates, negative weights, large integers, or sorted data?
+3. **How is input size measured?** n elements, V and E, or L bits?
+4. **Are we analyzing one specific algorithm or all algorithms?**
+5. **Which cost matters?** Time, space, comparisons, I/O, queries, or output size?
+6. **What is the model of computation?** Word-RAM, comparison, bit operations, random access, or external memory?
+7. **Which cost function is Big O bounding?** Worst-case, average, randomized expected, or amortized?
+8. **Is there a proof that the algorithm is correct for all valid inputs?** Not just benchmarks.
+9. **What does an upper bound prove?** There exists a solution using at most that level of resources.
+10. **What does a lower bound prove?** Every algorithm in the model needs at least what level?
+11. **Is there a lower bound matching the upper bound?** If not, do not call the current solution optimal.
+12. **Does adding assumptions change the problem?** E.g., bounded integers, nonnegative graph weights, or sorted input.
+13. **If mentioning P/NP/NP-hard/NP-complete, are the decision variant and reduction direction right?**
+14. **Is a pseudo-polynomial algorithm truly polynomial in bit-length?**
+15. **If using HashSet, are expected and worst-case separated?**
+16. **If the output has many elements, is output-writing cost accounted for?**
+17. **If RAM is constrained, is there a time-space tradeoff to evaluate?**
+18. **If benchmarking, were adversarial inputs, warm-up, memory, and correctness tested?**
+19. **Is there an independent oracle for faster algorithms?**
+20. **Do conclusions clearly state the scope of proof and assumptions?**
 
-**Kết luận:** chi phí của một thuật toán là thuộc tính của **quy trình đang chạy**, còn độ khó của bài toán là câu hỏi về **những gì có thể đạt được với mọi thuật toán hợp lệ trong một mô hình và lớp input đã định nghĩa**. Việc tìm được lời giải nhanh hơn cho cùng một bài toán chứng minh một **cận trên tốt hơn**, không tự cung cấp cận dưới. Hiểu đúng sự phân biệt này là nền tảng để phân tích thuật toán, chứng minh tối ưu, sử dụng các lớp P/NP đúng nghĩa và lựa chọn lời giải phù hợp về thời gian lẫn bộ nhớ.
+**Conclusion:** the cost of an algorithm is a property of **the running procedure**, whereas the hardness of a problem is a question about **what is achievable across all valid algorithms within a defined model and input class**. Finding a faster solution for the same problem establishes a **better upper bound**, and does not by itself supply a lower bound. Understanding this distinction properly is the foundation for analyzing algorithms, proving optimality, using P/NP classes accurately, and choosing solutions suited to both time and memory.

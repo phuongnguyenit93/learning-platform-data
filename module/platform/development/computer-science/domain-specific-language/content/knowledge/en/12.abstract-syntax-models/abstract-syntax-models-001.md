@@ -1,20 +1,20 @@
-﻿# Metamodel là gì
+﻿# What Is a Metamodel
 
-Trong phát triển ngôn ngữ miền chuyên biệt (Domain-Specific Language, DSL), mô hình trừu tượng mô tả những khái niệm và quan hệ quan trọng của miền. Để xác định mô hình đó được phép chứa những thành phần nào, mỗi thành phần có thuộc tính gì và chúng liên kết với nhau ra sao, ta cần một mô hình mô tả cấu trúc của các mô hình. Mô hình ở cấp độ này được gọi là **metamodel (siêu mô hình)**.
+In Domain-Specific Language (DSL) development, an abstract model describes the important concepts and relationships of a domain. To specify what elements that model is allowed to contain, what attributes each element has, and how they link to one another, we need a model that describes the structure of models. A model at this level is called a **metamodel**.
 
-Metamodel định nghĩa ngôn ngữ dùng để tạo ra các mô hình trong một miền hoặc trong một họ ngôn ngữ. Nó quy định những loại phần tử có thể xuất hiện, thuộc tính, quan hệ, bội số, kế thừa và các ràng buộc hợp lệ. Nhờ metamodel, công cụ có thể đọc, kiểm tra, lưu trữ, chỉnh sửa và chuyển đổi mô hình theo cùng một cấu trúc đã được thống nhất.
+A metamodel defines the language used to create models within a domain or a language family. It specifies the kinds of elements that can appear, along with their attributes, relationships, multiplicities, inheritance, and validity constraints. Thanks to a metamodel, tools can read, validate, store, edit, and transform models according to the same unified structure.
 
-Ví dụ, nếu DSL dùng để mô tả quy trình xử lý đơn hàng, một mô hình cụ thể có thể khai báo các bước `ReceiveOrder`, `CheckInventory` và `ShipOrder`. Metamodel của DSL định nghĩa khái niệm `Workflow`, `Task`, `Transition`, quan hệ phụ thuộc giữa các tác vụ và quy tắc như mỗi workflow phải có tên. Metamodel không phải một workflow cụ thể; nó là định nghĩa về những gì một workflow hợp lệ có thể chứa.
+For example, if a DSL is used to describe order-processing workflows, a concrete model might declare the steps `ReceiveOrder`, `CheckInventory`, and `ShipOrder`. The DSL's metamodel defines the concepts `Workflow`, `Task`, `Transition`, dependency relationships between tasks, and rules such as every workflow having to have a name. The metamodel is not a specific workflow; it is the definition of what a valid workflow may contain.
 
-## 1. Phân biệt model, metamodel và meta-metamodel
+## 1. Distinguishing Model, Metamodel, and Meta-Metamodel
 
-Để hiểu metamodel, cần phân biệt ba cấp độ thường gặp trong mô hình hóa.
+To understand metamodels, it is necessary to distinguish three commonly encountered levels in modeling.
 
-- **Model (mô hình):** mô tả một hệ thống, quy trình hoặc đối tượng cụ thể bằng các khái niệm đã được định nghĩa. Ví dụ: workflow `daily-order-processing` với ba tác vụ.
-- **Metamodel (siêu mô hình):** mô tả các loại phần tử và quy tắc mà một model được phép sử dụng. Ví dụ: định nghĩa `Workflow`, `Task`, `Transition`, thuộc tính và quan hệ của chúng.
-- **Meta-metamodel (siêu-siêu mô hình):** định nghĩa các khái niệm và quy tắc dùng để xây dựng metamodel. Ví dụ: các khái niệm tổng quát như `Class`, `Attribute`, `Reference` và `DataType` trong một nền tảng metamodeling.
+- **Model:** describes a specific system, process, or object using already defined concepts. For example: the workflow `daily-order-processing` with three tasks.
+- **Metamodel:** describes the kinds of elements and rules that a model is permitted to use. For example: the definitions of `Workflow`, `Task`, `Transition`, and their attributes and relationships.
+- **Meta-metamodel:** defines the concepts and rules used to construct metamodels. For example: general concepts such as `Class`, `Attribute`, `Reference`, and `DataType` in a metamodeling platform.
 
-Có thể hình dung quan hệ này như sau:
+This relationship can be visualized as follows:
 
 ```mermaid
 flowchart TD
@@ -23,104 +23,104 @@ flowchart TD
     C -->|describes| D[System or domain instance]
 ```
 
-Ví dụ trong một DSL quy trình:
+An example in a workflow DSL:
 
-| Cấp độ | Ví dụ | Vai trò |
+| Level | Example | Role |
 |---|---|---|
-| Meta-metamodel | `Class`, `Attribute`, `Reference` | Cung cấp khái niệm để định nghĩa cấu trúc ngôn ngữ |
-| Metamodel | `Workflow`, `Task`, `Transition` | Định nghĩa các thành phần hợp lệ của DSL quy trình |
-| Model | Workflow `release` gồm `compile`, `test`, `publish` | Mô tả một quy trình cụ thể |
-| Hệ thống được mô tả | Quy trình phát hành phần mềm của một dự án | Đối tượng mà model biểu diễn |
+| Meta-metamodel | `Class`, `Attribute`, `Reference` | Provides concepts to define language structure |
+| Metamodel | `Workflow`, `Task`, `Transition` | Defines valid elements of the workflow DSL |
+| Model | Workflow `release` consisting of `compile`, `test`, `publish` | Describes a specific workflow |
+| Described system | Software release process of a project | The subject that the model represents |
 
-Trong nhiều tài liệu, cấp độ được gọi là M0, M1, M2 và M3:
+In many references, these levels are called M0, M1, M2, and M3:
 
-- M0: các đối tượng hoặc hệ thống thực tế.
-- M1: model mô tả các đối tượng đó.
-- M2: metamodel định nghĩa ngôn ngữ để tạo model.
-- M3: meta-metamodel định nghĩa ngôn ngữ để tạo metamodel.
+- M0: real-world objects or systems.
+- M1: the model describing those objects.
+- M2: the metamodel defining the language to create models.
+- M3: the meta-metamodel defining the language to create metamodels.
 
-Tên gọi và cách đánh số có thể khác tùy tài liệu, nhưng ý tưởng chính là mỗi cấp độ mô tả cấu trúc của cấp độ bên dưới.
+Naming and numbering conventions may vary across references, but the core idea is that each level describes the structure of the level below it.
 
-## 2. Metamodel giải quyết vấn đề gì?
+## 2. What Problems Does a Metamodel Solve?
 
-Nếu không có metamodel, một DSL có thể được triển khai bằng những cấu trúc dữ liệu tùy ý. Một module có thể dùng trường `steps`, module khác lại dùng `actions`; một công cụ xem `next` là quan hệ duy nhất, công cụ khác cho phép nhiều quan hệ. Khi đó, mô hình khó chia sẻ, khó kiểm tra và khó chuyển đổi.
+Without a metamodel, a DSL might be implemented using arbitrary data structures. One module might use a `steps` field while another uses `actions`; one tool might treat `next` as a single relationship while another allows multiple relationships. In that situation, models are hard to share, hard to validate, and hard to transform.
 
-Metamodel tạo ra một hợp đồng cấu trúc chung. Nó giúp:
+A metamodel creates a shared structural contract. It helps:
 
-- **Chuẩn hóa khái niệm miền:** các nhóm cùng hiểu `Task`, `Workflow`, `Event` hoặc `State` theo một định nghĩa thống nhất.
-- **Giới hạn mô hình hợp lệ:** chỉ cho phép các phần tử, thuộc tính và quan hệ đã được công bố.
-- **Hỗ trợ kiểm tra tự động:** công cụ có thể xác thực kiểu, bội số, tham chiếu và ràng buộc.
-- **Tạo công cụ tổng quát:** editor, validator, serializer hoặc generator có thể hoạt động dựa trên metamodel thay vì viết riêng cho từng model.
-- **Hỗ trợ trao đổi dữ liệu:** các công cụ khác nhau có thể hiểu chung một cấu trúc mô hình.
-- **Tách mô hình khỏi cách trình bày:** cùng một model có thể được hiển thị bằng sơ đồ, biểu mẫu, văn bản hoặc cấu hình.
-- **Quản lý sự phát triển:** thay đổi cấu trúc DSL có thể được ghi nhận và kiểm soát qua phiên bản metamodel.
+- **Standardize domain concepts:** teams share a unified definition of `Task`, `Workflow`, `Event`, or `State`.
+- **Restrict valid models:** only declared elements, attributes, and relationships are permitted.
+- **Support automated validation:** tools can validate types, multiplicities, references, and constraints.
+- **Build generic tooling:** editors, validators, serializers, or generators can operate based on the metamodel rather than being written separately for each model.
+- **Support data exchange:** different tools can understand a shared model structure.
+- **Separate the model from its presentation:** the same model can be displayed as a diagram, form, text, or configuration.
+- **Manage evolution:** changes to DSL structure can be recorded and controlled through metamodel versions.
 
-Metamodel đặc biệt hữu ích khi DSL có nhiều loại phần tử, nhiều công cụ cùng thao tác hoặc mô hình cần được lưu trữ và chuyển đổi lâu dài. Với một cấu hình rất nhỏ, cấu trúc dữ liệu đơn giản có thể đã đủ; việc xây dựng metamodel đầy đủ cần tương xứng với lợi ích nhận được.
+A metamodel is especially useful when a DSL has many element types, multiple tools operating on it, or models that must be stored and transformed over the long term. For a very small configuration, a simple data structure may be sufficient; building a full metamodel should be proportional to the benefits gained.
 
-## 3. Các thành phần cốt lõi của metamodel
+## 3. Core Components of a Metamodel
 
-Một metamodel thường gồm các lớp khái niệm, thuộc tính, quan hệ và ràng buộc. Tên cụ thể phụ thuộc vào phương pháp mô hình hóa, nhưng những thành phần sau xuất hiện trong nhiều hệ thống.
+A metamodel typically consists of concept classes, attributes, relationships, and constraints. Specific names depend on the modeling methodology, but the following components appear in many systems.
 
-### 3.1. Class hoặc metaclass
+### 3.1. Class or Metaclass
 
-Class (lớp) định nghĩa một loại phần tử trong model. Trong metamodel, class thường được gọi là metaclass để nhấn mạnh rằng nó mô tả các phần tử của model.
+A class defines a kind of element in a model. In a metamodel, a class is often called a metaclass to emphasize that it describes model elements.
 
-Ví dụ, metamodel của DSL quy trình có thể định nghĩa:
+For example, the metamodel of a workflow DSL might define:
 
-- `Workflow`: một quy trình.
-- `Task`: một tác vụ trong quy trình.
-- `Transition`: quan hệ chuyển từ tác vụ này sang tác vụ khác.
-- `Parameter`: tham số đầu vào của một tác vụ.
+- `Workflow`: a process.
+- `Task`: a task within the workflow.
+- `Transition`: a transition relationship from one task to another.
+- `Parameter`: an input parameter of a task.
 
-Mỗi phần tử cụ thể trong model là một instance của class tương ứng. Chẳng hạn, `compile` là một instance của `Task`.
+Each concrete element in a model is an instance of the corresponding class. For instance, `compile` is an instance of `Task`.
 
 ### 3.2. Attribute
 
-Attribute (thuộc tính) lưu giá trị mô tả một phần tử. Ví dụ, `Task` có thể có `name`, `description`, `timeout` và `enabled`.
+An attribute stores a value describing an element. For example, `Task` might have `name`, `description`, `timeout`, and `enabled`.
 
-Thuộc tính cần có kiểu dữ liệu rõ ràng, chẳng hạn:
+Attributes must have clear data types, such as:
 
-- `String` cho tên hoặc mô tả.
-- `Integer` cho số lần thử lại.
-- `Boolean` cho trạng thái bật/tắt.
-- `Duration` cho thời gian chờ.
-- `Enumeration` cho tập giá trị hữu hạn như `Manual`, `Automatic` hoặc `Scheduled`.
+- `String` for names or descriptions.
+- `Integer` for retry counts.
+- `Boolean` for enabled/disabled states.
+- `Duration` for wait times.
+- `Enumeration` for a finite set of values such as `Manual`, `Automatic`, or `Scheduled`.
 
-Metamodel cũng quy định thuộc tính nào bắt buộc, thuộc tính nào có giá trị mặc định và liệu giá trị có thể vắng mặt hay không.
+The metamodel also specifies which attributes are required, which have default values, and whether a value may be absent.
 
-### 3.3. Reference hoặc association
+### 3.3. Reference or Association
 
-Reference (tham chiếu) biểu diễn quan hệ giữa các phần tử. Ví dụ, `Transition` có thể tham chiếu đến một `sourceTask` và một `targetTask`; `Workflow` có thể chứa nhiều `Task`.
+A reference represents a relationship between elements. For example, `Transition` may reference a `sourceTask` and a `targetTask`; `Workflow` may contain multiple `Task` elements.
 
-Quan hệ cần xác định hướng, kiểu phần tử đích và bội số. Ví dụ, một `Transition` có đúng một tác vụ nguồn và một tác vụ đích; một `Workflow` có thể có từ không đến nhiều tác vụ.
+A relationship must define its direction, target element type, and multiplicity. For example, a `Transition` has exactly one source task and one target task; a `Workflow` can have zero or more tasks.
 
 ### 3.4. Containment
 
-Containment (quan hệ chứa) thể hiện quyền sở hữu cấu trúc giữa các phần tử. Nếu `Workflow` chứa `Task`, tác vụ là một phần trong cấu trúc của workflow. Khi xóa workflow, các tác vụ thuộc nó thường cũng bị loại khỏi model chứa đó.
+Containment expresses structural ownership between elements. If `Workflow` contains `Task`, the task is structurally part of the workflow. When a workflow is deleted, the tasks belonging to it are typically removed from that containing model as well.
 
-Containment khác với tham chiếu thông thường. Một `Task` có thể tham chiếu đến `Service` dùng chung mà không sở hữu service đó. Quan hệ chứa thường tạo thành một cây cấu trúc, trong khi các tham chiếu thông thường có thể tạo thành đồ thị.
+Containment differs from an ordinary reference. A `Task` may reference a shared `Service` without owning that service. Containment relationships usually form a tree structure, whereas ordinary references can form a graph.
 
-### 3.5. Multiplicity và cardinality
+### 3.5. Multiplicity and Cardinality
 
-Multiplicity (bội số) quy định số lượng phần tử được phép ở một đầu quan hệ hoặc số lần một thuộc tính có thể xuất hiện. Ví dụ:
+Multiplicity specifies the number of elements allowed at one end of a relationship or the number of times an attribute may appear. For example:
 
-- `1`: bắt buộc đúng một.
-- `0..1`: tùy chọn, tối đa một.
-- `0..*`: không hoặc nhiều.
-- `1..*`: ít nhất một.
-- `2..5`: từ hai đến năm.
+- `1`: required, exactly one.
+- `0..1`: optional, at most one.
+- `0..*`: zero or more.
+- `1..*`: at least one.
+- `2..5`: from two to five.
 
-Bội số giúp công cụ phát hiện cấu trúc thiếu hoặc thừa. Nếu một `Transition` bắt buộc có `source` và `target`, model thiếu một trong hai tham chiếu là không hợp lệ.
+Multiplicity helps tools detect missing or excessive structures. If a `Transition` requires both `source` and `target`, a model missing either reference is invalid.
 
-### 3.6. Inheritance và specialization
+### 3.6. Inheritance and Specialization
 
-Metamodel có thể dùng kế thừa để chia sẻ thuộc tính và quan hệ chung. Ví dụ, `Task` và `EventHandler` có thể cùng kế thừa từ `WorkflowNode`, nơi khai báo `name` và `description`.
+A metamodel can use inheritance to share common attributes and relationships. For example, `Task` and `EventHandler` can both inherit from `WorkflowNode`, where `name` and `description` are declared.
 
-Kế thừa giúp giảm lặp, nhưng cần tránh hệ phân cấp quá sâu hoặc quá tổng quát. Nếu hai loại phần tử có ý nghĩa và quy tắc khác nhau, không nên gộp chúng chỉ vì có vài thuộc tính giống nhau.
+Inheritance reduces duplication, but overly deep or overly generic hierarchies should be avoided. If two kinds of elements have different meanings and rules, they should not be merged just because they share a few similar attributes.
 
-## 4. Ví dụ metamodel cho DSL quy trình
+## 4. Example Metamodel for a Workflow DSL
 
-Giả sử ta muốn xây dựng DSL mô tả quy trình triển khai phần mềm. Model cụ thể có thể là:
+Suppose we want to build a DSL describing a software deployment workflow. A concrete model might look like:
 
 ```text
 workflow "release" {
@@ -140,7 +140,7 @@ workflow "release" {
 }
 ```
 
-Metamodel cần định nghĩa ít nhất các khái niệm sau:
+The metamodel needs to define at least the following concepts:
 
 ```mermaid
 classDiagram
@@ -166,47 +166,47 @@ classDiagram
     Task "0..*" --> "0..*" Task : dependsOn
 ```
 
-Trong mô hình này:
+In this model:
 
-- `Workflow` có tên và mô tả, đồng thời chứa danh sách tác vụ.
-- `Task` có định danh, tên, loại tác vụ và số lần thử lại.
-- `TaskKind` giới hạn loại tác vụ vào các giá trị đã định nghĩa.
-- `Workflow` chứa không hoặc nhiều `Task`.
-- `Task` có thể phụ thuộc vào nhiều tác vụ khác.
+- `Workflow` has a name and description, and contains a list of tasks.
+- `Task` has an identifier, name, task kind, and retry count.
+- `TaskKind` restricts the task type to defined values.
+- `Workflow` contains zero or more `Task` instances.
+- `Task` can depend on multiple other tasks.
 
-Đây là metamodel ở mức khái niệm. Một triển khai thực tế có thể biểu diễn nó bằng UML, Ecore, JSON Schema, class Java hoặc một định dạng mô hình khác. Cách biểu diễn không làm thay đổi vai trò của metamodel: nó định nghĩa cấu trúc mà model cần tuân theo.
+This is a conceptual metamodel. An actual implementation may represent it using UML, Ecore, JSON Schema, Java classes, or another modeling format. The representation format does not change the role of the metamodel: it defines the structure that models must follow.
 
-## 5. Ràng buộc trong metamodel
+## 5. Constraints in a Metamodel
 
-Các thuộc tính và quan hệ cơ bản chưa đủ để mô tả mọi quy tắc hợp lệ. Metamodel thường đi kèm constraint (ràng buộc) để giới hạn tổ hợp giá trị và quan hệ.
+Basic attributes and relationships are not enough to describe all validity rules. A metamodel is usually accompanied by constraints to restrict combinations of values and relationships.
 
-Ví dụ với DSL quy trình:
+Examples for a workflow DSL:
 
-- Tên workflow phải duy nhất trong phạm vi dự án.
-- Mỗi task phải có định danh không trùng.
-- Task không được phụ thuộc vào chính nó.
-- Mọi dependency phải trỏ đến task thuộc cùng workflow.
-- Đồ thị phụ thuộc không được có chu trình nếu runtime yêu cầu DAG.
-- Số lần thử lại phải không âm.
-- Một workflow đang hoạt động phải có ít nhất một task.
+- The workflow name must be unique within the project scope.
+- Each task must have a unique identifier.
+- A task must not depend on itself.
+- Every dependency must point to a task belonging to the same workflow.
+- The dependency graph must not contain cycles if the runtime requires a DAG.
+- The retry count must be non-negative.
+- An active workflow must have at least one task.
 
-Có thể phân biệt các nhóm ràng buộc:
+Constraints can be grouped into categories:
 
-| Nhóm | Nội dung | Ví dụ |
+| Category | Content | Example |
 |---|---|---|
-| Structural constraint | Cấu trúc, kiểu và bội số | `Transition` phải có một `source` và một `target` |
-| Value constraint | Miền giá trị của thuộc tính | `retries >= 0` |
-| Referential constraint | Tính hợp lệ của tham chiếu | Dependency phải trỏ đến task tồn tại |
-| Global constraint | Quy tắc trên nhiều phần tử | Tên task duy nhất trong workflow |
-| Behavioral constraint | Điều kiện liên quan đến hành vi | Task chỉ chạy sau khi các dependency hoàn tất |
+| Structural constraint | Structure, types, and multiplicities | `Transition` must have one `source` and one `target` |
+| Value constraint | Allowed domain of attribute values | `retries >= 0` |
+| Referential constraint | Validity of references | A dependency must point to an existing task |
+| Global constraint | Rules spanning multiple elements | Task names are unique within a workflow |
+| Behavioral constraint | Conditions related to behavior | A task runs only after its dependencies finish |
 
-Ràng buộc có thể được kiểm tra ở nhiều thời điểm. Ràng buộc cấu trúc và kiểu thường được kiểm tra khi model được tạo hoặc nạp. Ràng buộc phụ thuộc dữ liệu bên ngoài, quyền hoặc trạng thái runtime cần được kiểm tra khi thực thi.
+Constraints can be checked at different times. Structural and type constraints are usually checked when a model is created or loaded. Constraints that depend on external data, permissions, or runtime state need to be checked at execution time.
 
-### 5.1. Biểu diễn constraint bằng OCL
+### 5.1. Expressing Constraints with OCL
 
-Object Constraint Language (OCL) là ngôn ngữ dùng để diễn đạt các ràng buộc trên mô hình UML và các mô hình tương tự. OCL cho phép mô tả điều kiện bất biến, điều kiện trước và điều kiện sau mà không phải viết mã thực thi trực tiếp.
+Object Constraint Language (OCL) is a language used to express constraints on UML models and similar models. OCL makes it possible to describe invariants, preconditions, and postconditions without writing executable code directly.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```ocl
 context Task
@@ -218,54 +218,54 @@ inv UniqueTaskNames:
     self.tasks->isUnique(t | t.name)
 ```
 
-Ràng buộc đầu yêu cầu số lần thử lại không âm. Ràng buộc thứ hai yêu cầu tên các tác vụ trong một workflow là duy nhất.
+The first constraint requires the retry count to be non-negative. The second requires task names within a workflow to be unique.
 
-Cú pháp OCL và khả năng thực thi phụ thuộc phiên bản cùng công cụ sử dụng. Ý tưởng quan trọng là constraint có thể được mô tả tách khỏi cấu trúc class để công cụ kiểm tra model theo một bộ quy tắc thống nhất.
+OCL syntax and executability depend on the version and tooling used. The key idea is that constraints can be described separately from class structure so tools can validate models against a unified rule set.
 
-## 6. Metamodel và mô hình trừu tượng của DSL
+## 6. Metamodel and the Abstract Model of a DSL
 
-Mô hình trừu tượng (abstract model hoặc abstract syntax) biểu diễn nội dung và cấu trúc có ý nghĩa của chương trình, không phụ thuộc hoàn toàn vào cách viết văn bản hay cách trình bày đồ họa.
+An abstract model (or abstract syntax) represents the meaningful content and structure of a program, largely independent of textual notation or graphical presentation.
 
-Ví dụ, người dùng có thể khai báo task bằng DSL dạng văn bản, chỉnh sửa bằng biểu đồ hoặc tạo bằng API. Cả ba cách có thể tạo cùng một model gồm các instance `Workflow` và `Task` theo metamodel.
+For example, users may declare tasks using a textual DSL, edit them via a diagram, or create them through an API. All three approaches can produce the same model consisting of `Workflow` and `Task` instances conforming to the metamodel.
 
-Cần phân biệt:
+It is necessary to distinguish:
 
-- **Concrete syntax:** cách người dùng nhìn thấy và viết mô hình, như văn bản, sơ đồ hoặc biểu mẫu.
-- **Abstract syntax:** cấu trúc khái niệm của mô hình, chẳng hạn class, thuộc tính và quan hệ được metamodel định nghĩa.
-- **Semantics:** ý nghĩa và hành vi của mô hình khi được diễn giải hoặc thực thi.
+- **Concrete syntax:** how users see and write the model, such as text, diagrams, or forms.
+- **Abstract syntax:** the conceptual structure of the model, such as classes, attributes, and relationships defined by the metamodel.
+- **Semantics:** the meaning and behavior of the model when interpreted or executed.
 
-Metamodel chủ yếu định nghĩa abstract syntax. Nó có thể kèm constraint để giới hạn model hợp lệ, nhưng không tự động quy định toàn bộ hành vi runtime. Ngữ nghĩa thực thi thường được định nghĩa bởi interpreter, compiler, transformation hoặc các quy tắc bổ sung.
+A metamodel primarily defines abstract syntax. It may include constraints to restrict valid models, but it does not automatically prescribe all runtime behavior. Execution semantics are typically defined by an interpreter, compiler, transformation, or supplementary rules.
 
-## 7. Metamodel, UML và MOF
+## 7. Metamodel, UML, and MOF
 
-UML (Unified Modeling Language) là ngôn ngữ mô hình hóa tổng quát, trong đó class diagram thường được dùng để mô tả class, thuộc tính, quan hệ và bội số. Một class diagram có thể là cách trực quan để trình bày một phần metamodel.
+UML (Unified Modeling Language) is a general-purpose modeling language in which class diagrams are commonly used to describe classes, attributes, relationships, and multiplicities. A class diagram can serve as a visual way to present part of a metamodel.
 
-MOF (Meta-Object Facility) là chuẩn của OMG cung cấp nền tảng để định nghĩa metamodel. Kiến trúc MOF thường được mô tả qua các tầng M0 đến M3. Ecore trong hệ sinh thái Eclipse Modeling Framework (EMF) là một meta-metamodel phổ biến để định nghĩa mô hình và sinh công cụ.
+MOF (Meta-Object Facility) is an OMG standard providing a foundation for defining metamodels. The MOF architecture is commonly described through layers M0 to M3. Ecore in the Eclipse Modeling Framework (EMF) ecosystem is a popular meta-metamodel for defining models and generating tools.
 
-Một số khái niệm thường gặp trong Ecore:
+Common concepts in Ecore include:
 
-- `EClass`: định nghĩa một loại phần tử.
-- `EAttribute`: thuộc tính dữ liệu của một class.
-- `EReference`: tham chiếu giữa các class.
-- `EDataType`: kiểu dữ liệu như chuỗi, số hoặc kiểu tùy chỉnh.
-- `EEnum`: kiểu liệt kê.
-- `EPackage`: nhóm và định danh các thành phần metamodel.
+- `EClass`: defines an element kind.
+- `EAttribute`: a data attribute of a class.
+- `EReference`: a reference between classes.
+- `EDataType`: a data type such as string, number, or custom type.
+- `EEnum`: an enumeration type.
+- `EPackage`: groups and identifies metamodel components.
 
-Ví dụ, một `EClass` tên `Task` có thể chứa `EAttribute` `name` kiểu `EString`, `retries` kiểu `EInt` và `EReference` `dependencies` trỏ đến `Task` khác với bội số `0..*`.
+For example, an `EClass` named `Task` might contain an `EAttribute` `name` of type `EString`, `retries` of type `EInt`, and an `EReference` `dependencies` pointing to other `Task` instances with multiplicity `0..*`.
 
-Không bắt buộc phải dùng UML, MOF hay EMF để xây dựng DSL. Chúng là các chuẩn và công cụ hữu ích khi cần metamodel có cấu trúc, khả năng sinh code hoặc tích hợp với hệ sinh thái mô hình hóa.
+Using UML, MOF, or EMF is not mandatory to build a DSL. They are useful standards and tools when a structured metamodel, code generation capabilities, or integration with a modeling ecosystem is needed.
 
-## 8. Tạo model từ metamodel
+## 8. Creating Models from a Metamodel
 
-Khi metamodel đã được định nghĩa, model có thể được tạo theo nhiều cách:
+Once a metamodel is defined, models can be created in several ways:
 
-1. Người dùng viết tệp DSL bằng concrete syntax.
-2. Parser đọc văn bản và tạo cấu trúc trừu tượng.
-3. Bộ chuyển đổi ánh xạ cấu trúc cú pháp sang các instance theo metamodel.
-4. Validator kiểm tra kiểu, bội số, tham chiếu và constraint.
-5. Model hợp lệ được lưu, hiển thị, chuyển đổi hoặc thực thi.
+1. A user writes a DSL file in concrete syntax.
+2. A parser reads the text and builds an abstract structure.
+3. A converter maps syntax structures into instances conforming to the metamodel.
+4. A validator checks types, multiplicities, references, and constraints.
+5. Valid models are stored, displayed, transformed, or executed.
 
-Luồng này có thể biểu diễn như sau:
+This flow can be represented as follows:
 
 ```mermaid
 flowchart TD
@@ -279,95 +279,95 @@ flowchart TD
     E --> G[Transformation or execution]
 ```
 
-Metamodel được dùng ở cả bước tạo model và kiểm tra model. Nếu một phần tử không thuộc loại được định nghĩa, thuộc tính sai kiểu hoặc quan hệ vượt bội số, validator có thể báo lỗi trước khi model được thực thi.
+The metamodel is used in both model creation and model validation. If an element is not of a defined type, an attribute has the wrong type, or a relationship violates multiplicity, the validator can report errors before the model is executed.
 
-## 9. Metamodel và công cụ DSL
+## 9. Metamodels and DSL Tooling
 
-Metamodel có thể là nền tảng cho nhiều công cụ phát triển DSL.
+A metamodel can serve as the foundation for many DSL development tools.
 
-### 9.1. Editor và autocomplete
+### 9.1. Editors and Autocomplete
 
-Nếu editor biết metamodel, nó có thể gợi ý những loại phần tử được phép tại vị trí hiện tại, các thuộc tính của một class, giá trị enum và các phần tử có thể được tham chiếu. Ví dụ, trong thuộc tính `depends_on`, editor chỉ nên gợi ý các task có thể tham chiếu trong workflow hiện tại.
+If an editor knows the metamodel, it can suggest the element types permitted at the current position, the attributes of a class, enum values, and elements that can be referenced. For example, in the `depends_on` attribute, the editor should only suggest tasks that can be referenced within the current workflow.
 
 ### 9.2. Validation
 
-Validator có thể kiểm tra các ràng buộc structural, kiểu, bội số và constraint tùy chỉnh. Thông báo lỗi có thể gắn với đúng phần tử hoặc thuộc tính trong model.
+A validator can check structural, type, multiplicity, and custom constraints. Error messages can be attached to the exact element or attribute in the model.
 
-### 9.3. Serialization và persistence
+### 9.3. Serialization and Persistence
 
-Metamodel cho biết cách biểu diễn các phần tử và quan hệ khi lưu ra tệp hoặc cơ sở dữ liệu. Serializer cần bảo toàn định danh, tham chiếu và cấu trúc chứa để model sau khi nạp lại vẫn giữ cùng ý nghĩa.
+The metamodel specifies how elements and relationships are represented when saved to a file or database. A serializer must preserve identifiers, references, and containment structure so that the reloaded model retains the same meaning.
 
-### 9.4. Model transformation và code generation
+### 9.4. Model Transformation and Code Generation
 
-Một model hợp lệ có thể được chuyển thành model ở metamodel khác hoặc sinh mã cho nền tảng đích. Ví dụ, workflow model có thể được chuyển thành cấu hình cho một bộ điều phối tác vụ. Metamodel giúp transformation biết các loại phần tử và quan hệ nào cần xử lý.
+A valid model can be transformed into a model of another metamodel or have code generated for a target platform. For example, a workflow model can be transformed into a configuration for a task orchestrator. The metamodel informs the transformation which element types and relationships need to be handled.
 
-### 9.5. Nhiều concrete syntax
+### 9.5. Multiple Concrete Syntaxes
 
-Cùng một metamodel có thể có editor dạng biểu mẫu, sơ đồ và văn bản. Người dùng chọn cách tương tác phù hợp; các công cụ vẫn làm việc trên cùng abstract model. Điều này giảm nguy cơ mỗi giao diện tạo ra một định dạng dữ liệu khác nhau.
+The same metamodel can have form-based, diagram-based, and text-based editors. Users choose the interaction style that suits them; tools still operate on the same abstract model. This reduces the risk of each interface producing a different data format.
 
-## 10. Metamodel trong thiết kế DSL: quy trình xây dựng
+## 10. Metamodels in DSL Design: Construction Process
 
-Một quy trình thực tế có thể bắt đầu từ miền và dần hình thành metamodel:
+A practical process can start from the domain and gradually shape the metamodel:
 
-1. **Khảo sát miền:** xác định người dùng, nhiệm vụ, khái niệm và quy tắc thường gặp.
-2. **Xác định khái niệm cốt lõi:** chọn các loại phần tử có ý nghĩa riêng, chẳng hạn workflow, task, event hoặc resource.
-3. **Xác định thuộc tính:** liệt kê dữ liệu cần thiết và kiểu phù hợp.
-4. **Xác định quan hệ:** mô tả tham chiếu, containment, hướng và bội số.
-5. **Tổ chức kế thừa:** dùng lớp cha khi các loại phần tử thật sự chia sẻ khái niệm và hành vi.
-6. **Định nghĩa constraint:** mô tả bất biến, tính duy nhất, miền giá trị và quy tắc liên kết.
-7. **Xác định abstract syntax:** bảo đảm cấu trúc độc lập tương đối với cách viết hoặc hiển thị.
-8. **Chọn concrete syntax:** thiết kế văn bản, sơ đồ hoặc API để người dùng tạo model.
-9. **Xây validator và công cụ:** cung cấp kiểm tra, thông báo lỗi và hỗ trợ chỉnh sửa.
-10. **Kiểm thử bằng model thực tế:** dùng ví dụ đại diện và trường hợp biên để đánh giá metamodel.
+1. **Survey the domain:** identify users, tasks, concepts, and common rules.
+2. **Identify core concepts:** select element kinds with distinct meaning, such as workflow, task, event, or resource.
+3. **Define attributes:** list necessary data and appropriate types.
+4. **Define relationships:** describe references, containment, direction, and multiplicity.
+5. **Organize inheritance:** use a parent class when element kinds genuinely share concepts and behavior.
+6. **Define constraints:** describe invariants, uniqueness, value domains, and linking rules.
+7. **Define abstract syntax:** ensure the structure is relatively independent of how it is written or displayed.
+8. **Choose concrete syntax:** design text, diagrams, or APIs for users to create models.
+9. **Build validators and tools:** provide checks, error messages, and editing support.
+10. **Test with real models:** use representative examples and edge cases to evaluate the metamodel.
 
-Không nên bắt đầu bằng việc tạo thật nhiều class. Hãy bắt đầu từ các khái niệm mà người dùng miền thực sự cần thao tác, sau đó chỉ thêm cấu trúc khi có yêu cầu rõ ràng.
+Do not start by creating a large number of classes. Start with the concepts that domain users actually need to manipulate, and add structure only when there is a clear requirement.
 
-## 11. Đánh đổi khi thiết kế metamodel
+## 11. Trade-offs in Metamodel Design
 
-Metamodel quá đơn giản có thể không biểu diễn được các trường hợp thực tế. Metamodel quá phức tạp lại khiến người dùng phải học nhiều khái niệm, validator khó xây dựng và các công cụ trở nên nặng nề.
+A metamodel that is too simple may fail to represent real-world cases. A metamodel that is too complex forces users to learn many concepts, makes validators hard to build, and makes tooling heavyweight.
 
-Một số quyết định cần cân nhắc:
+Decisions to weigh include:
 
-- **Class hay attribute:** nếu một khái niệm có định danh, vòng đời hoặc quan hệ riêng, nó có thể cần class; nếu chỉ là một giá trị đơn giản, attribute thường đủ.
-- **Containment hay reference:** dùng containment khi phần tử thuộc cấu trúc và vòng đời của phần tử cha; dùng reference khi chỉ cần liên kết đến phần tử khác.
-- **Kế thừa hay composition:** kế thừa chia sẻ đặc điểm chung, composition xây cấu trúc từ các thành phần. Không nên dùng kế thừa chỉ để tái sử dụng vài trường dữ liệu.
-- **Constraint tĩnh hay quy tắc runtime:** đưa vào metamodel những gì có thể xác nhận từ model; kiểm tra dữ liệu bên ngoài và quyền ở thời điểm thực thi.
-- **Mức độ mở rộng:** quyết định metamodel có cho phép plugin thêm loại phần tử hay phải giữ tập class cố định.
-- **Tính tương thích:** thay đổi metamodel có thể làm model cũ không còn hợp lệ hoặc mất thông tin khi chuyển đổi.
+- **Class vs. attribute:** if a concept has its own identity, lifecycle, or relationships, it may need a class; if it is just a simple value, an attribute is usually enough.
+- **Containment vs. reference:** use containment when an element belongs to the structure and lifecycle of a parent element; use reference when only a link to another element is needed.
+- **Inheritance vs. composition:** inheritance shares common characteristics, while composition builds structure from components. Do not use inheritance solely to reuse a few data fields.
+- **Static constraints vs. runtime rules:** put into the metamodel what can be verified from the model itself; check external data and permissions at execution time.
+- **Degree of extensibility:** decide whether the metamodel allows plugins to add element types or must keep a fixed set of classes.
+- **Compatibility:** changing the metamodel may render old models invalid or lose information during conversion.
 
-Một metamodel tốt vừa đủ để diễn đạt miền, nhưng không áp đặt các chi tiết triển khai không cần thiết. Nó cần được đánh giá qua các model thật, không chỉ qua sơ đồ class đẹp mắt.
+A good metamodel is just expressive enough for the domain without imposing unnecessary implementation details. It should be evaluated using real models, not merely attractive class diagrams.
 
-## 12. Quản lý phiên bản và tiến hóa metamodel
+## 12. Versioning and Metamodel Evolution
 
-Khi DSL được sử dụng lâu dài, metamodel sẽ thay đổi: thêm thuộc tính, đổi tên class, tách một loại phần tử hoặc điều chỉnh bội số. Những thay đổi này có thể ảnh hưởng đến model đã lưu, parser, editor, validator, serializer và code generator.
+When a DSL is used over a long period, the metamodel will change: adding attributes, renaming classes, splitting an element type, or adjusting multiplicities. These changes can affect saved models, parsers, editors, validators, serializers, and code generators.
 
-Một số loại thay đổi:
+Some types of changes:
 
-- **Thêm thuộc tính tùy chọn:** thường dễ tương thích nếu có giá trị mặc định hợp lý.
-- **Thêm thuộc tính bắt buộc:** model cũ có thể thiếu dữ liệu và cần migration.
-- **Đổi tên thuộc tính hoặc class:** serializer và công cụ cần biết cách ánh xạ tên cũ sang tên mới.
-- **Thay đổi bội số:** có thể khiến model cũ không còn hợp lệ.
-- **Thay đổi kiểu:** cần chuyển đổi dữ liệu và kiểm tra mất mát thông tin.
-- **Thay đổi constraint:** model trước đây hợp lệ có thể bị từ chối theo chính sách mới.
+- **Adding an optional attribute:** usually easy to keep compatible if it has a reasonable default value.
+- **Adding a required attribute:** old models may lack the data and require migration.
+- **Renaming an attribute or class:** serializers and tools must know how to map old names to new names.
+- **Changing multiplicity:** may cause old models to become invalid.
+- **Changing types:** requires data conversion and checking for information loss.
+- **Changing constraints:** previously valid models may be rejected under the new policy.
 
-Nên gắn định danh và phiên bản cho metamodel, ghi lại lịch sử thay đổi và cung cấp migration khi cần. Khi nạp model cũ, hệ thống có thể nhận biết phiên bản nguồn, chuyển đổi sang cấu trúc mới rồi chạy validator. Không nên âm thầm bỏ trường hoặc thay đổi ý nghĩa thuộc tính mà không có quy tắc chuyển đổi.
+It is good practice to assign identifiers and versions to the metamodel, record change history, and provide migrations when needed. When loading an old model, the system can detect the source version, convert it to the new structure, and then run the validator. Do not silently drop fields or change attribute meanings without conversion rules.
 
-## 13. Các lỗi thiết kế metamodel thường gặp
+## 13. Common Metamodel Design Mistakes
 
-- **Mô hình hóa quá nhiều chi tiết kỹ thuật:** đưa tên bảng, cấu trúc JSON nội bộ hoặc tên class runtime vào metamodel dù người dùng miền không cần biết.
-- **Dùng chuỗi cho mọi thứ:** trạng thái, loại tài nguyên và kiểu hành động đều là `String`, khiến validator khó phát hiện giá trị không hợp lệ.
-- **Không xác định bội số:** không rõ quan hệ là bắt buộc, tùy chọn hay có nhiều phần tử.
-- **Nhầm containment với reference:** làm vòng đời và cách lưu trữ phần tử không rõ ràng.
-- **Thiếu constraint:** model có thể đúng cấu trúc nhưng vi phạm các quy tắc cơ bản của miền.
-- **Kế thừa quá sâu:** khó hiểu loại phần tử thực sự và làm thay đổi một class ảnh hưởng nhiều tầng.
-- **Trộn abstract syntax với concrete syntax:** mô hình phụ thuộc vào cách trình bày, khiến việc thêm editor hoặc định dạng mới khó khăn.
-- **Không có chiến lược phiên bản:** model cũ mất khả năng nạp khi metamodel thay đổi.
+- **Modeling too many technical details:** putting table names, internal JSON structures, or runtime class names into the metamodel even though domain users do not need to know them.
+- **Using strings for everything:** making statuses, resource kinds, and action types all `String`, making it hard for validators to catch invalid values.
+- **Failing to specify multiplicity:** leaving unclear whether a relationship is required, optional, or multi-valued.
+- **Confusing containment with reference:** making element lifecycles and storage ambiguous.
+- **Missing constraints:** models may be structurally valid while violating basic domain rules.
+- **Overly deep inheritance:** making true element types hard to understand and causing a change in one class to ripple across many layers.
+- **Mixing abstract syntax with concrete syntax:** making the model dependent on presentation, which makes adding new editors or formats difficult.
+- **No versioning strategy:** old models become unloadable when the metamodel changes.
 
-Những lỗi này thường xuất hiện khi thiết kế metamodel chỉ dựa trên cấu trúc dữ liệu hiện có mà chưa phân tích cách người dùng suy nghĩ về miền. Việc trao đổi với chuyên gia miền và thử nghiệm bằng model thực tế giúp phát hiện sớm.
+These mistakes often arise when designing a metamodel based solely on existing data structures without analyzing how users think about the domain. Collaborating with domain experts and testing with real models helps catch them early.
 
-## 14. Ví dụ tổng hợp: metamodel cho DSL quy tắc
+## 14. Comprehensive Example: Metamodel for a Rule DSL
 
-Giả sử cần tạo DSL để mô tả các quy tắc phê duyệt đơn hàng. Một model cụ thể:
+Suppose we need to create a DSL to describe order-approval rules. A concrete model:
 
 ```text
 rule "large-order-approval" {
@@ -376,16 +376,16 @@ rule "large-order-approval" {
 }
 ```
 
-Metamodel có thể gồm:
+The metamodel might consist of:
 
-- `Rule`: có `name`, `condition` và `action`.
-- `Condition`: biểu diễn điều kiện cần đánh giá.
-- `Comparison`: gồm toán hạng trái, toán tử và toán hạng phải.
-- `FieldReference`: tham chiếu đến thuộc tính của đối tượng miền.
-- `Literal`: giá trị hằng có kiểu.
-- `Action`: hành động được yêu cầu khi điều kiện đúng.
+- `Rule`: has `name`, `condition`, and `action`.
+- `Condition`: represents the condition to be evaluated.
+- `Comparison`: consists of a left operand, an operator, and a right operand.
+- `FieldReference`: references an attribute of a domain object.
+- `Literal`: a typed constant value.
+- `Action`: the action required when the condition is true.
 
-Quan hệ có thể được mô tả:
+Relationships can be described as:
 
 ```mermaid
 classDiagram
@@ -423,23 +423,23 @@ classDiagram
     Comparison --> "2" Expression
 ```
 
-Metamodel này định nghĩa cấu trúc trừu tượng của rule. Parser có thể chuyển cú pháp `order.total >= 5000000 VND` thành một `Comparison`, với `FieldReference` ở vế trái và `Literal` kiểu tiền tệ ở vế phải. Validator kiểm tra hai vế có thể so sánh, loại tiền tương thích và action `requireApproval` có được phép trong ngữ cảnh rule hay không.
+This metamodel defines the abstract structure of a rule. A parser can convert the syntax `order.total >= 5000000 VND` into a `Comparison`, with a `FieldReference` on the left-hand side and a currency-typed `Literal` on the right-hand side. A validator checks whether both sides are comparable, whether the currency type is compatible, and whether the `requireApproval` action is permitted in a rule context.
 
-Nếu sau này muốn thêm biểu thức `and`, `or` hoặc `not`, metamodel có thể thêm các loại `LogicalExpression` tương ứng. Editor và code generator dựa trên metamodel có thể được mở rộng để hỗ trợ các loại biểu thức mới.
+If we later want to add `and`, `or`, or `not` expressions, the metamodel can add corresponding `LogicalExpression` types. Editors and code generators built on the metamodel can then be extended to support the new expression types.
 
-## 15. Khi nào cần metamodel?
+## 15. When Is a Metamodel Needed?
 
-Metamodel phù hợp khi DSL cần cấu trúc rõ, nhiều loại phần tử, nhiều quan hệ hoặc nhiều công cụ cùng làm việc trên mô hình. Nó đặc biệt hữu ích khi model được lưu trữ, trao đổi, kiểm tra, chuyển đổi hoặc sinh mã qua nhiều bước.
+A metamodel is suitable when a DSL needs clear structure, multiple element types, multiple relationships, or multiple tools working on the same model. It is particularly useful when models are stored, exchanged, validated, transformed, or used for code generation across multiple stages.
 
-| Nhu cầu | Có nên đầu tư metamodel? |
+| Need | Should you invest in a metamodel? |
 |---|---|
-| Một tệp cấu hình nhỏ với vài trường cố định | Có thể chỉ cần schema đơn giản |
-| DSL có nhiều loại phần tử và quan hệ | Metamodel giúp chuẩn hóa cấu trúc |
-| Nhiều editor hoặc giao diện cùng tạo model | Metamodel chung rất hữu ích |
-| Cần validator và code generator tổng quát | Metamodel tạo nền tảng tốt |
-| Mô hình cần lưu lâu dài và có phiên bản | Metamodel giúp quản lý tiến hóa |
-| Một đoạn script nhỏ chỉ chạy một lần | Metamodel đầy đủ có thể không cần thiết |
+| A small config file with a few fixed fields | A simple schema may suffice |
+| A DSL with many element types and relationships | A metamodel helps standardize structure |
+| Multiple editors or interfaces creating models | A shared metamodel is very useful |
+| Need for generic validators and code generators | A metamodel provides a strong foundation |
+| Models requiring long-term storage and versioning | A metamodel helps manage evolution |
+| A small one-off script | A full metamodel may be unnecessary |
 
-Không phải mọi DSL đều cần một hệ thống metamodeling lớn. Có thể bắt đầu bằng các class hoặc schema có cấu trúc, sau đó phát triển thành metamodel đầy đủ khi nhu cầu kiểm tra, trao đổi và sinh công cụ tăng lên.
+Not every DSL needs a large metamodeling system. You can start with structured classes or schemas and evolve toward a full metamodel as the needs for validation, exchange, and tool generation grow.
 
-Metamodel là mô hình mô tả cấu trúc và quy tắc của các model trong một ngôn ngữ. Nó định nghĩa những khái niệm, thuộc tính, quan hệ, bội số và constraint mà model hợp lệ cần tuân theo. Khi được thiết kế dựa trên miền thực tế và tách biệt khỏi cách trình bày, metamodel trở thành nền tảng chung cho parser, editor, validator, serializer, transformation và code generation, giúp DSL nhất quán và có thể phát triển lâu dài.
+A metamodel is a model that describes the structure and rules of models in a language. It defines the concepts, attributes, relationships, multiplicities, and constraints that valid models must obey. When designed around the real domain and separated from presentation, a metamodel becomes the shared foundation for parsers, editors, validators, serializers, transformations, and code generation, keeping the DSL consistent and maintainable over the long term.

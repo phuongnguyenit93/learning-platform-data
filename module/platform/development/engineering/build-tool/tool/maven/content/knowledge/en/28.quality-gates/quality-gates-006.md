@@ -1,33 +1,33 @@
-# JaCoCo: thu thập dữ liệu độ bao phủ và tạo báo cáo trong Maven
+# JaCoCo: Collecting Coverage Data and Generating Reports in Maven
 
-**JaCoCo (Java Code Coverage)** là công cụ theo dõi mức độ mã Java được thực thi trong một tập lần chạy, thường là unit tests và integration tests. JaCoCo instrument bytecode bằng **Java agent**, lưu execution data vào `*.exec`, rồi dùng class files và source code tương ứng để tạo các báo cáo **HTML, XML, CSV**. Trong Maven, ba goal cơ bản là `jacoco:prepare-agent`, `jacoco:report` và `jacoco:check`.
+**JaCoCo (Java Code Coverage)** is a tool that tracks how much Java code is executed during a set of test runs, typically unit tests and integration tests. JaCoCo instruments bytecode via a **Java agent**, records execution data into `*.exec` files, and then uses the corresponding class files and source code to generate **HTML, XML, and CSV** reports. In Maven, the three core goals are `jacoco:prepare-agent`, `jacoco:report`, and `jacoco:check`.
 
-**Ba hoạt động cần phân biệt rõ:**
+**Three activities to distinguish clearly:**
 
-1. **Thu thập dữ liệu:** test JVM có JaCoCo agent thì các probes được ghi nhận và lưu thành execution data.
-2. **Tạo báo cáo:** JaCoCo phân tích data + class/source files, sinh báo cáo coverage theo class/package/source file.
-3. **Áp cổng chất lượng:** một quy tắc coverage (ví dụ LINE ≥ 70%) được thực thi bởi `jacoco:check` hoặc CI/quality server. Chỉ tạo HTML đẹp **không làm build fail** khi coverage thấp.
+1. **Data collection:** when the test JVM runs with the JaCoCo agent, probes are recorded and saved as execution data.
+2. **Report generation:** JaCoCo analyzes execution data alongside class and source files to produce coverage reports per class, package, and source file.
+3. **Quality gate enforcement:** a coverage rule (for example `LINE >= 70%`) is enforced by `jacoco:check` or a CI/quality server. Generating a clean HTML report alone **does not fail the build** when coverage is low.
 
-Một dự án có thể `BUILD SUCCESS` nhưng chưa có coverage nếu tests bị skip, Java agent chưa chạy, không có execution data, hoặc goal report/check chưa được bind. Ngược lại, 100% line coverage vẫn không chứng minh mọi assertion tốt hoặc mọi tình huống nghiệp vụ đúng.
+A project can return `BUILD SUCCESS` with zero coverage if tests were skipped, the Java agent did not attach, no execution data exists, or report/check goals were never bound. Conversely, 100% line coverage still does not prove assertions are strong or all business scenarios are correct.
 
-Bài học thuộc nhóm **Cổng chất lượng**, tập trung vào luồng Maven thu thập → báo cáo → kiểm chứng. Có ví dụ **Maven 3.9.x + Java 17 + JUnit Jupiter + Surefire + Failsafe + JaCoCo 0.8.16**: tách dữ liệu unit và integration, gộp thành một `jacoco-merged.exec`, tạo ba báo cáo và áp ngưỡng LINE coverage ở phase `verify`. JaCoCo 0.8.16 là một bản phát hành chính thức ngày 24/10/2026; dùng bản cố định để thuận tiện tái lập, không ngụ ý mọi project phải dùng đúng version này.
+This lesson belongs to the **Quality Gates** group, focusing on the Maven flow: collection -> reporting -> verification. It includes a **Maven 3.9.x + Java 17 + JUnit Jupiter + Surefire + Failsafe + JaCoCo 0.8.16** example: separating unit and integration data, merging them into `jacoco-merged.exec`, generating three reports, and enforcing a LINE coverage threshold in `verify`. JaCoCo 0.8.16 is an official release from October 24, 2026; a fixed version is used for reproducibility, without implying every project must use that exact version.
 
-## 1. JaCoCo đo điều gì?
+## 1. What Does JaCoCo Measure?
 
-Coverage trả lời câu hỏi: **những phần bytecode nào đã thực sự chạy trong test workload?** Không trực tiếp đo test có assert đúng business requirement không, không bảo đảm không có bug, và không thay thế kiểm thử bảo mật, concurrency, performance, migration hay contract.
+Coverage answers the question: **which parts of the bytecode actually executed during the test workload?** It does not directly measure whether tests assert the right business requirements, does not guarantee zero bugs, and does not replace security, concurrency, performance, migration, or contract testing.
 
-| Chỉ số | Ý nghĩa | Lưu ý |
+| Metric | Meaning | Notes |
 | --- | --- | --- |
-| `INSTRUCTION` (C0) | Số bytecode instructions được thực thi hoặc chưa chạy | Độc lập với định dạng source; cơ sở quan trọng của JaCoCo |
-| `BRANCH` (C1) | Các nhánh trong `if` và `switch` được đi qua | JaCoCo không coi exception handling như branch |
-| `LINE` | Dòng Java có instructions được chạy hay chưa | Cần debug line-number information trong class files |
-| `METHOD` | Method có ít nhất một instruction chạy hay chưa | Bao gồm constructors/static initializers phù hợp |
-| `CLASS` | Class có ít nhất một method được thực thi | Không có nghĩa tất cả methods đều được test |
-| `COMPLEXITY` | Cyclomatic complexity và phần đã được covered | Không phải số lượng test methods |
+| `INSTRUCTION` (C0) | Number of bytecode instructions executed or missed | Independent of source formatting; a foundational JaCoCo metric |
+| `BRANCH` (C1) | Branches inside `if` and `switch` statements traversed | JaCoCo does not count exception handling as branches |
+| `LINE` | Java lines whose instructions were executed or missed | Requires debug line-number information in class files |
+| `METHOD` | Whether a method had at least one instruction executed | Includes constructors/static initializers as applicable |
+| `CLASS` | Whether a class had at least one method executed | Does not mean all methods in the class were tested |
+| `COMPLEXITY` | Cyclomatic complexity and the covered portion | Not the count of test methods |
 
-### 1.1. Line coverage và branch coverage không đồng nhất
+### 1.1. Line Coverage and Branch Coverage Are Not Identical
 
-Ví dụ:
+Example:
 
 ```java
 public String label(int quantity) {
@@ -35,29 +35,29 @@ public String label(int quantity) {
 }
 ```
 
-Một test chỉ gọi `label(12)` có thể thực thi dòng `return`, nhưng chưa đi qua nhánh `quantity < 10`. Báo cáo LINE có thể trông tốt hơn BRANCH, và JaCoCo hiển thị partial-branch diamond khi có source line info.
+A test calling only `label(12)` executes the `return` line, yet never exercises the `quantity < 10` branch. The `LINE` report can look better than `BRANCH`, and JaCoCo shows a partial-branch diamond when source line information is present.
 
-Tương tự, một test không có assertion vẫn làm coverage tăng nếu nó gọi code. **Code được thực thi ≠ code được xác minh đúng.**
+Similarly, a test with zero assertions still increases coverage if it invokes code. **Executed code != verified correct code.**
 
-### 1.2. Ý nghĩa màu sắc trong HTML report
+### 1.2. Color Meanings in the HTML Report
 
-Thông thường báo cáo source highlighting dùng:
+Source highlighting in reports typically uses:
 
-- **Đỏ:** không có instruction chạy trên dòng tương ứng.
-- **Vàng:** chỉ một phần instructions/branches được covered.
-- **Xanh:** các instructions trên dòng được covered theo mức JaCoCo hiển thị.
+- **Red:** no instructions executed on that line.
+- **Yellow:** only a subset of instructions or branches were covered.
+- **Green:** instructions on the line were covered per JaCoCo display rules.
 
-JaCoCo tính trên bytecode; Java compiler có thể sinh synthetic instructions, lambda/switch bytecode hoặc constructors ảnh hưởng counters. Không suy từ màu một dòng rằng mọi đường chạy nghiệp vụ đã được xác minh.
+JaCoCo operates on bytecode; the Java compiler can emit synthetic instructions, lambda/switch bytecode, or constructors that affect counters. Never infer from a green line that all business execution paths were verified.
 
-### 1.3. Công thức tỷ lệ coverage
+### 1.3. Coverage Ratio Formula
 
-Trong JaCoCo XML có `counter` với `missed` và `covered`, ví dụ minh họa:
+JaCoCo XML contains `counter` elements with `missed` and `covered`, for example:
 
 ```xml
 <counter type="LINE" missed="20" covered="80"/>
 ```
 
-Khi đó:
+Then:
 
 ```text
 LINE coverage = covered / (missed + covered)
@@ -65,28 +65,28 @@ LINE coverage = covered / (missed + covered)
               = 80%
 ```
 
-Đây là **số minh họa**, không phải output đo từ project bài tập. Nếu `missed + covered = 0`, report có thể không có code được đo; đừng mặc định hiểu là 100%.
+These are **illustrative numbers**, not measured output from the lab project. If `missed + covered = 0`, the report may contain no measured code; never default to treating that as 100%.
 
-## 2. Các thành phần trong luồng JaCoCo Maven
+## 2. Components in the JaCoCo Maven Flow
 
-Sơ đồ:
+Diagram:
 
 ```text
-Source Java 17 → Maven compiler → target/classes
+Java 17 Source -> Maven compiler -> target/classes
                                   |
-                  jacoco:prepare-agent ở initialize
+                  jacoco:prepare-agent at initialize
                                   |
-                  Surefire JVM chạy unit tests
+                  Surefire JVM runs unit tests
                                   |
                            target/jacoco.exec
                                   |
-           jacoco:prepare-agent-integration ở pre-IT
+           jacoco:prepare-agent-integration at pre-IT
                                   |
-                  Failsafe JVM chạy integration tests
+                  Failsafe JVM runs integration tests
                                   |
                           target/jacoco-it.exec
                                   |
-                jacoco:merge ở post-integration-test
+                jacoco:merge at post-integration-test
                                   |
                          target/jacoco-merged.exec
                                   |
@@ -95,46 +95,46 @@ Source Java 17 → Maven compiler → target/classes
                          BUILD SUCCESS / FAILURE
 ```
 
-Những goals ở sơ đồ **phải được khai và bind vào đúng phases**. Maven không tự thực hiện tất cả chỉ vì project thêm dependency JaCoCo hoặc khai JaCoCo trong `pluginManagement`.
+The goals in this diagram **must be declared and bound to the right phases**. Maven does not perform all of this automatically simply by adding a JaCoCo dependency or declaring JaCoCo in `pluginManagement`.
 
-### 2.1. Giải thích từng goal
+### 2.1. Explanation of Each Goal
 
-| Goal | Default/phase phù hợp | Đầu ra/trách nhiệm |
+| Goal | Default / Appropriate Phase | Output / Responsibility |
 | --- | --- | --- |
-| `jacoco:prepare-agent` | `initialize` | Chuẩn bị property `argLine` chứa `-javaagent` để test JVM dùng |
-| `jacoco:report` | `verify` | Phân tích `jacoco.exec`, tạo HTML/XML/CSV tại `target/site/jacoco` |
-| `jacoco:check` | `verify` | Đánh giá coverage rules và fail build nếu violation |
-| `jacoco:prepare-agent-integration` | `pre-integration-test` | Chuẩn bị agent cho IT, mặc định ghi `jacoco-it.exec` |
-| `jacoco:report-integration` | `verify` | Phân tích IT data, tạo `target/site/jacoco-it` |
-| `jacoco:merge` | Bài này bind `post-integration-test` | Gộp nhiều `*.exec` thành một file |
-| `jacoco:report-aggregate` | Trong reporting module của reactor | Báo cáo nhiều projects dựa trên các dependencies của reporting module |
-| `jacoco:dump` | Goal tương tác với agent đã cấu hình TCP/JMX | Thu execution data từ JVM còn chạy |
+| `jacoco:prepare-agent` | `initialize` | Prepares the `argLine` property containing `-javaagent` for the test JVM |
+| `jacoco:report` | `verify` | Analyzes `jacoco.exec`, outputs HTML/XML/CSV to `target/site/jacoco` |
+| `jacoco:check` | `verify` | Evaluates coverage rules and fails the build on violations |
+| `jacoco:prepare-agent-integration` | `pre-integration-test` | Prepares agent for ITs, writing `jacoco-it.exec` by default |
+| `jacoco:report-integration` | `verify` | Analyzes IT data, outputs `target/site/jacoco-it` |
+| `jacoco:merge` | Bound to `post-integration-test` here | Merges multiple `*.exec` files into one file |
+| `jacoco:report-aggregate` | In a reactor reporting module | Reports across multiple projects based on reporting module dependencies |
+| `jacoco:dump` | Interacts with TCP/JMX-configured agent | Collects execution data from a still-running JVM |
 
-JaCoCo có cả offline instrumentation goals nhưng không cần dùng cho ví dụ Surefire/Failsafe thông thường; ưu tiên on-the-fly Java agent vì dễ vận hành hơn.
+JaCoCo also offers offline instrumentation goals, which are unnecessary for standard Surefire/Failsafe examples; prefer the on-the-fly Java agent as it is simpler to operate.
 
-### 2.2. Vì sao file *.exec không phải báo cáo?
+### 2.2. Why `*.exec` Files Are Not Reports
 
-`jacoco.exec` là dữ liệu **nhị phân** do Java agent ghi khi JVM chạy/kết thúc; không phải text, không chứa tỷ lệ phần trăm dạng HTML/XML. Để tạo report, JaCoCo cần:
+`jacoco.exec` is **binary data** written by the Java agent as the JVM runs/exits; it is not human-readable text and does not contain HTML/XML percentages. To build a report, JaCoCo requires:
 
 1. Execution data.
-2. Chính những `.class` tương ứng với code đã chạy.
-3. Source files/line-number information nếu muốn mapping và highlighting từng dòng.
+2. The exact `.class` files corresponding to the executed code.
+3. Source files and debug line-number information for line-by-line mapping and highlighting.
 
-Class files thay đổi giữa test và report có thể gây **class ID mismatch**, dẫn tới class 0% dù có execution data. Không trộn exec file của commit cũ với classes vừa compile lại.
+Class files changing between test execution and report generation cause a **class ID mismatch**, resulting in 0% reported coverage despite existing execution data. Never mix an `.exec` file from an older commit with freshly recompiled classes.
 
-### 2.3. Lý do kết thúc Maven bằng verify
+### 2.3. Why End Maven at `verify`
 
-Trong Maven 3, `mvn test` chạy Surefire nhưng chưa tới phases Failsafe integration-test, post-integration-test và `verify`. Nếu mục tiêu bài tập cần unit + IT + merge + check, phải chạy:
+In Maven 3, `mvn test` runs Surefire without reaching Failsafe's `integration-test`, `post-integration-test`, and `verify` phases. When the workflow includes unit + IT + merge + check, run:
 
 ```bash
 mvn -B clean verify
 ```
 
-`clean` xóa dữ liệu cũ trước khi build. `verify` đi qua packaging, integration-test và hậu xử lý, cuối cùng chạy quality gate. `mvn integration-test` không phải điểm dừng hợp lý cho các bước cleanup/merge/report/check ở các phase phía sau.
+`clean` clears stale data before building. `verify` progresses through packaging, integration tests, and post-processing before running quality gates. `mvn integration-test` is not an appropriate stopping point for cleanup, merge, report, and check goals in subsequent phases.
 
-## 3. Ví dụ Java 17 hoàn chỉnh có JaCoCo và quality gate
+## 3. Complete Java 17 Example with JaCoCo and Quality Gate
 
-**Cấu trúc file:**
+**File structure:**
 
 ```text
 jacoco-quality-lab/
@@ -149,16 +149,16 @@ jacoco-quality-lab/
         └── ReceiptServiceIT.java
 ```
 
-Yêu cầu: Java 17+, Maven 3.9.x, repository có thể resolve plugins/JUnit lần đầu. Không cần DB, Docker hoặc service ngoài. Kết quả dự kiến:
+Prerequisites: Java 17+, Maven 3.9.x, and a repository able to resolve plugins/JUnit on the first run. No DB, Docker, or external services needed. Expected results:
 
-- **5 unit test methods** trong `PriceCalculatorTest`.
-- **1 integration test method** trong `ReceiptServiceIT`.
+- **5 unit test methods** in `PriceCalculatorTest`.
+- **1 integration test method** in `ReceiptServiceIT`.
 - Raw coverage files: `jacoco.exec`, `jacoco-it.exec`, `jacoco-merged.exec`.
-- Ba report directories: `jacoco`, `jacoco-it`, `jacoco-combined`.
-- Quality gate combined LINE coverage ≥30% (chỉ để minh họa).
-- Java main in một dòng chính xác: `total=36;net=33`.
+- Three report directories: `jacoco`, `jacoco-it`, `jacoco-combined`.
+- Combined LINE coverage quality gate >= 30% (for illustration only).
+- Java `main` prints one exact line: `total=36;net=33`.
 
-### 3.1. POM đầy đủ
+### 3.1. Complete POM
 
 File `jacoco-quality-lab/pom.xml`:
 
@@ -339,20 +339,20 @@ File `jacoco-quality-lab/pom.xml`:
 </project>
 ```
 
-**POM này minh họa đủ ba nhiệm vụ độc lập:**
+**This POM clearly illustrates three independent tasks:**
 
-- `prepare-agent` mặc định ở `initialize` đặt `argLine` cho unit-test JVM. Surefire chạy phase `test`, tạo `jacoco.exec`.
-- `prepare-agent-integration` mặc định ở `pre-integration-test` cập nhật `argLine` để IT JVM tạo `jacoco-it.exec`. Failsafe chạy `integration-test` và kiểm kết quả qua `failsafe:verify`.
-- `merge` ở `post-integration-test` chỉ lấy hai file có tên được khai, ghi `jacoco-merged.exec` sau tests nhưng trước báo cáo.
-- Hai goal `report` dùng hai data files/đường output khác nhau: unit default và combined explicit.
-- `report-integration` mặc định dùng `jacoco-it.exec`, output `target/site/jacoco-it`.
-- `check` đọc **merged data** rồi kiểm `LINE/COVEREDRATIO` tại `BUNDLE` với ngưỡng do property `coverage.minimum` điều khiển.
-- `<haltOnFailure>true</...>` làm Maven fail khi có violation. Ngưỡng 0.30 chỉ để học cơ chế; project thật phải chọn policy có ý nghĩa.
+- `prepare-agent` defaults to `initialize` and sets `argLine` for the unit-test JVM. Surefire runs during `test`, producing `jacoco.exec`.
+- `prepare-agent-integration` defaults to `pre-integration-test` and updates `argLine` so the IT JVM produces `jacoco-it.exec`. Failsafe runs `integration-test` and checks results via `failsafe:verify`.
+- `merge` at `post-integration-test` picks up only the two named files and writes `jacoco-merged.exec` after tests and before reporting.
+- Two `report` executions use different data files and output paths: unit default and combined explicit.
+- `report-integration` uses `jacoco-it.exec` by default and writes to `target/site/jacoco-it`.
+- `check` reads the **merged data** and checks `LINE`/`COVEREDRATIO` at `BUNDLE` against the threshold controlled by `coverage.minimum`.
+- `<haltOnFailure>true</...>` fails Maven on violations. The `0.30` threshold is solely for learning the mechanism; real projects must set meaningful policies.
 
-**Một chi tiết quan trọng:** `<argLine>@{argLine}</argLine>` là **late property evaluation** của Surefire/Failsafe, cho test JVM nhận argument mà JaCoCo đã đặt ở phase trước. Không thay nó bằng một `argLine` tùy ý khiến Java agent bị mất.
+**Important detail:** `<argLine>@{argLine}</argLine>` uses Surefire/Failsafe **late property evaluation**, allowing the test JVM to receive the argument set by JaCoCo in an earlier phase. Do not overwrite it with an arbitrary `argLine` that drops the Java agent.
 
 
-### 3.2. Production class PriceCalculator
+### 3.2. Production Class `PriceCalculator`
 
 File `src/main/java/vn/example/coverage/PriceCalculator.java`:
 
@@ -383,9 +383,9 @@ public final class PriceCalculator {
 }
 ```
 
-Có các nhánh invalid input, member/nonmember và phân loại `band`. Method `band` cố tình **chưa được gọi bởi tests**, giúp người học thấy non-100% coverage. `Math.multiplyExact` ném `ArithmeticException` khi integer overflow.
+Includes invalid-input branches, member/non-member pricing, and `band` classification. The `band` method is intentionally **not called by tests** so learners observe non-100% coverage. `Math.multiplyExact` throws `ArithmeticException` on integer overflow.
 
-### 3.3. Production class ReceiptService
+### 3.3. Production Class `ReceiptService`
 
 File `src/main/java/vn/example/coverage/ReceiptService.java`:
 
@@ -418,9 +418,9 @@ public final class ReceiptService {
 }
 ```
 
-`ReceiptService` có hai đường chạy: render không I/O và viết file text bằng JDK Files API. Điều này đủ để ví dụ IT có tương tác filesystem mà không cần Docker/database.
+`ReceiptService` has two paths: I/O-free rendering and writing a text file with the JDK `Files` API. This provides enough filesystem interaction for an IT example without needing Docker or a database.
 
-### 3.4. App main và stdout
+### 3.4. `App` Main and Stdout
 
 File `src/main/java/vn/example/coverage/App.java`:
 
@@ -438,21 +438,21 @@ public final class App {
 }
 ```
 
-Sau khi Maven đóng JAR, chạy:
+After Maven packages the JAR, run:
 
 ```bash
 java -cp target/jacoco-quality-lab-1.0.0.jar vn.example.coverage.App
 ```
 
-**Stdout chính xác của Java program:**
+**Exact stdout of the Java program:**
 
 ```text
 total=36;net=33
 ```
 
-Đây là **plain JAR**, POM không thêm `Main-Class` vào manifest. Vì thế lệnh dùng `-cp` và FQCN, không giả định `java -jar` chạy được. Code production chỉ dùng JDK API; JUnit có scope test nên không cần kèm JUnit JAR ở runtime.
+This is a **plain JAR**; the POM does not add `Main-Class` to the manifest. Therefore the command uses `-cp` and the FQCN rather than assuming `java -jar` works. Production code relies only on JDK APIs; JUnit is in `test` scope and is not needed on the runtime classpath.
 
-### 3.5. Unit test: năm phương thức
+### 3.5. Unit Test: Five Methods
 
 File `src/test/java/vn/example/coverage/PriceCalculatorTest.java`:
 
@@ -500,9 +500,9 @@ class PriceCalculatorTest {
 }
 ```
 
-Surefire theo convention `*Test` chạy năm methods này ở phase `test`. Chúng kiểm một số nhánh của `total` và `net`, nhưng không kiểm `band`. Không thể lấy số lượng 5 tests làm tỷ lệ coverage hoặc branch count.
+Surefire runs these five methods during `test` via the `*Test` convention. They exercise branches of `total` and `net`, but not `band`. Do not confuse the count of 5 tests with coverage percentage or branch count.
 
-### 3.6. Integration test: một phương thức
+### 3.6. Integration Test: One Method
 
 File `src/test/java/vn/example/coverage/ReceiptServiceIT.java`:
 
@@ -538,11 +538,11 @@ class ReceiptServiceIT {
 }
 ```
 
-Failsafe theo convention `*IT` chạy test này ở integration-test phase; `@TempDir` quản lý thư mục tạm. Test minh họa phối hợp production classes và filesystem. Với ứng dụng chạy service trong **JVM/container riêng**, phải gắn JaCoCo agent **vào đúng JVM chứa application code**, không chỉ JVM test gọi HTTP.
+Failsafe runs this test during `integration-test` via the `*IT` convention; `@TempDir` manages the temporary directory. The test exercises collaboration between production classes and the filesystem. When an application runs as a service inside a **separate JVM/container**, attach the JaCoCo agent **to the JVM executing application code**, not just the test JVM sending HTTP calls.
 
-## 4. Chạy Maven và đọc kết quả
+## 4. Running Maven and Reading Results
 
-Từ `jacoco-quality-lab`:
+From `jacoco-quality-lab`:
 
 ```bash
 java -version
@@ -550,19 +550,19 @@ mvn --version
 mvn -B clean verify
 ```
 
-Trong môi trường có JDK 17+, Maven 3.9.x và resolved plugins/dependencies, các bước kỳ vọng:
+In an environment with JDK 17+, Maven 3.9.x, and resolved plugins/dependencies, the expected steps are:
 
-1. `initialize`: JaCoCo unit agent gán Java argument.
-2. `test`: Surefire chạy 5 unit tests, JVM dump `jacoco.exec`.
-3. `package`: Maven JAR Plugin tạo `jacoco-quality-lab-1.0.0.jar`.
-4. `pre-integration-test`: JaCoCo chuyển agent destination sang `jacoco-it.exec`.
-5. `integration-test`: Failsafe chạy 1 IT, ghi raw exec và test XML.
-6. `post-integration-test`: JaCoCo merge file unit/IT.
-7. `verify`: Failsafe chốt kết quả, JaCoCo xuất ba báo cáo và kiểm rule combined coverage.
+1. `initialize`: JaCoCo unit agent assigns the Java argument.
+2. `test`: Surefire runs 5 unit tests; JVM dumps `jacoco.exec`.
+3. `package`: Maven JAR Plugin builds `jacoco-quality-lab-1.0.0.jar`.
+4. `pre-integration-test`: JaCoCo switches agent destination to `jacoco-it.exec`.
+5. `integration-test`: Failsafe runs 1 IT, writing raw exec data and test XML.
+6. `post-integration-test`: JaCoCo merges unit and IT files.
+7. `verify`: Failsafe verifies IT results; JaCoCo generates three reports and checks the combined coverage rule.
 
-**Bài không tuyên bố đã chạy Maven trên máy của người học.** Các test counts và stdout trên là kết quả được dự kiến từ source mẫu, cần đối chiếu bằng build log và report khi thực hành.
+**This lesson does not claim to have executed Maven on the learner's machine.** The test counts and stdout above are expected outcomes from the sample sources and should be verified against your actual build logs and reports.
 
-### 4.1. Cây output quan trọng
+### 4.1. Key Output Tree
 
 ```text
 target/
@@ -590,23 +590,23 @@ target/
         └── jacoco.csv
 ```
 
-Đây là **các file tiêu biểu**, không phải tất cả output của Maven. Bảng đối chiếu:
+These are **representative files**, not every Maven output. Comparison table:
 
-| File | Loại dữ liệu | Ý nghĩa |
+| File | Data Format | Meaning |
 | --- | --- | --- |
-| `jacoco.exec` | Nhị phân JaCoCo | Unit-test execution probes |
-| `jacoco-it.exec` | Nhị phân JaCoCo | Integration-test probes |
-| `jacoco-merged.exec` | Nhị phân JaCoCo | Union execution data unit + IT |
-| `surefire-reports/TEST-*.xml` | JUnit-style XML | Test cases, failures, errors, skips của Surefire |
+| `jacoco.exec` | JaCoCo binary | Unit-test execution probes |
+| `jacoco-it.exec` | JaCoCo binary | Integration-test probes |
+| `jacoco-merged.exec` | JaCoCo binary | Union of unit + IT execution data |
+| `surefire-reports/TEST-*.xml` | JUnit-style XML | Surefire test cases, failures, errors, skips |
 | `failsafe-reports/TEST-*.xml` | JUnit-style XML | Integration test results |
-| `failsafe-summary.xml` | Failsafe XML | Kết quả để goal `failsafe:verify` đánh giá |
+| `failsafe-summary.xml` | Failsafe XML | Summary evaluated by `failsafe:verify` |
 | `site/jacoco/jacoco.xml` | JaCoCo XML | Unit-only coverage counters |
 | `site/jacoco-it/jacoco.xml` | JaCoCo XML | IT-only coverage counters |
 | `site/jacoco-combined/jacoco.xml` | JaCoCo XML | Combined coverage counters |
 
-**Không nạp JaCoCo XML vào JUnit importer**; đó là hai XML schemas phục vụ mục đích khác. Ngược lại, SonarScanner thường cần JaCoCo XML chứ không đọc binary `*.exec` như một coverage report.
+**Do not feed JaCoCo XML into a JUnit importer**; they are different XML schemas for different purposes. Conversely, SonarScanner generally requires JaCoCo XML rather than reading binary `*.exec` directly as a coverage report.
 
-### 4.2. Kiểm tra file tồn tại và không rỗng
+### 4.2. Verifying Files Exist and Are Non-Empty
 
 Linux/macOS:
 
@@ -619,7 +619,7 @@ test -s target/site/jacoco-it/jacoco.xml
 test -s target/site/jacoco-combined/jacoco.xml
 ```
 
-Lệnh `test -s` chỉ trả exit code, không in stdout khi thành công. Presence/size là điều kiện cần, **chưa phải bằng chứng coverage có đúng classes/counters**.
+`test -s` returns only an exit code, printing no stdout on success. Presence and non-zero size are necessary conditions, **not yet proof that coverage contains the right classes or counters**.
 
 Windows PowerShell:
 
@@ -642,9 +642,9 @@ foreach ($file in $files) {
 }
 ```
 
-### 4.3. HTML report cho developer, XML cho máy
+### 4.3. HTML Reports for Developers, XML for Machines
 
-Các HTML entrypoint:
+HTML entrypoints:
 
 ```text
 target/site/jacoco/index.html
@@ -652,13 +652,13 @@ target/site/jacoco-it/index.html
 target/site/jacoco-combined/index.html
 ```
 
-Mở combined HTML và tìm `PriceCalculator.band` chưa covered. Nếu thêm tests cho cả `band(99)` và `band(100)`, một số LINE/BRANCH counters sẽ đổi. Cũng xem `ReceiptService.writeReceipt`, nó được IT chạm vào.
+Open the combined HTML report and observe `PriceCalculator.band` is uncovered. Adding tests for both `band(99)` and `band(100)` updates several `LINE`/`BRANCH` counters. Also inspect `ReceiptService.writeReceipt`, which is covered by the IT.
 
-JaCoCo XML có nhiều `counter` ở class, package và report level. Nếu tự tính tổng, dùng **top-level counter** tương ứng ở XML root, tránh cộng package + class counters gây đếm trùng.
+JaCoCo XML includes `counter` elements at class, package, and report levels. When aggregating manually, use the **top-level counters** at the XML root instead of summing package + class counters and double-counting.
 
-### 4.4. Java main không tự làm coverage tăng
+### 4.4. Running Java `main` Does Not Increase Coverage
 
-Sau Maven verify, chạy:
+After Maven `verify`, run:
 
 ```bash
 java -cp target/jacoco-quality-lab-1.0.0.jar vn.example.coverage.App
@@ -670,11 +670,11 @@ Stdout:
 total=36;net=33
 ```
 
-Lần chạy Java này **không gắn JaCoCo agent**, nên không tự ghi thêm `jacoco.exec`. Đây là khác biệt giữa application chạy bình thường và application chạy dưới instrumentation.
+This Java invocation **does not attach the JaCoCo agent**, so it does not append to `jacoco.exec`. That illustrates the difference between normal execution and instrumented execution.
 
-## 5. Gắn quality gate bằng jacoco:check
+## 5. Enforcing a Quality Gate with `jacoco:check`
 
-Execution trong POM có:
+The POM execution includes:
 
 ```xml
 <rules>
@@ -691,35 +691,35 @@ Execution trong POM có:
 </rules>
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `BUNDLE`: phạm vi bundle/module đang được check.
-- `LINE`: đo độ bao phủ dòng source.
-- `COVEREDRATIO`: tỉ lệ covered lines trên tổng lines JaCoCo tính.
-- `coverage.minimum`: property mặc định `0.30`.
-- `haltOnFailure=true`: goal `check` làm build fail khi ngưỡng không đạt.
+- `BUNDLE`: module/bundle scope being checked.
+- `LINE`: measures source line coverage.
+- `COVEREDRATIO`: ratio of covered lines over total lines computed by JaCoCo.
+- `coverage.minimum`: property defaulting to `0.30`.
+- `haltOnFailure=true`: `check` fails the build when the threshold is missed.
 
-30% là **ngưỡng demo dễ quan sát**. Không dùng nó làm chuẩn tất cả doanh nghiệp. Có thể bổ sung `BRANCH`/`INSTRUCTION`, áp rule ở `CLASS`/`PACKAGE` và đặt giới hạn theo rủi ro module.
+30% is an **easy-to-observe demo threshold**. Never adopt it as a universal corporate standard. You can add `BRANCH`/`INSTRUCTION`, enforce rules at `CLASS`/`PACKAGE` level, and set thresholds based on module risk.
 
-### 5.1. Negative test: chứng minh gate có tác dụng
+### 5.1. Negative Test: Proving the Gate Works
 
 ```bash
 mvn -B -Dcoverage.minimum=1.00 clean verify
 ```
 
-Vì source mẫu có code không được tests gọi (như `PriceCalculator.band` và `App.main`), combined LINE coverage dự kiến dưới 100%. JaCoCo `check` ở verify phải báo **coverage rule violation**, làm Maven trả exit code khác 0.
+Because the sample sources contain unexercised code (such as `PriceCalculator.band` and `App.main`), combined LINE coverage is expected to fall below 100%. JaCoCo `check` at `verify` reports a **coverage rule violation**, causing Maven to return a nonzero exit code.
 
-Chạy lại:
+Re-run:
 
 ```bash
 mvn -B clean verify
 ```
 
-để dùng `coverage.minimum=0.30` theo POM. Nếu các test/agent/goal được thực thi đúng, ngưỡng thấp dự kiến pass. Điều quan trọng là **test âm tính xác minh ngưỡng đã được enforce**, chứ không phải chỉ có XML report.
+to revert to `coverage.minimum=0.30` from the POM. When tests, agent, and goals run properly, the lower threshold passes. What matters is **the negative test proving the threshold is enforced**, not merely having an XML report.
 
-### 5.2. Gate nhiều counter
+### 5.2. Multi-Counter Gate
 
-Ví dụ **policy độc lập**, không thuộc cấu hình runnable mặc định:
+Example **standalone policy**, not part of the default runnable configuration:
 
 ```xml
 <rules>
@@ -741,75 +741,75 @@ Ví dụ **policy độc lập**, không thuộc cấu hình runnable mặc đ�
 </rules>
 ```
 
-Nếu có yêu cầu module nghiệp vụ không được dưới 60% coverage cho bất cứ class nào, có thể đặt rule với `element=CLASS`. Nhưng module `pom`/generated-only hoặc class chỉ chứa cấu hình cần quy định riêng để tránh policy vô lý.
+If business modules must not drop below 60% coverage in any individual class, you can add a rule with `element=CLASS`. However, `pom`/generated-only modules or pure configuration classes require tailored policies to avoid nonsensical failures.
 
-### 5.3. Trường hợp không có dữ liệu
+### 5.3. When Execution Data Is Missing
 
-Cảnh báo: **JaCoCo check/report có thể skip nếu file execution data cần thiết không tồn tại**. Một build chạy `-DskipTests`/`-DskipITs`, không có forks hoặc report data mất vẫn có thể không đánh giá ngưỡng như mong muốn.
+Warning: **JaCoCo `check`/`report` can skip if the required execution data file does not exist.** A build passing `-DskipTests`/`-DskipITs`, disabling forks, or losing report data can skip threshold evaluation silently.
 
-Vì thế release gate phải kiểm:
+Therefore a release gate must verify:
 
-- Không có skip flags ngoài chính sách cho phép.
-- Có Surefire/Failsafe test XML với số test cases phù hợp.
-- Có raw exec file và XML report tương ứng với đúng modules/classes.
-- `jacoco:check` thật sự chạy và trả kết luận, không chỉ skip.
-- CI coi **missing required data/report** là lỗi, không tự xem là “0 failures” hoặc “100% coverage”.
+- No unauthorized skip flags were passed.
+- Surefire/Failsafe test XML exists with expected test counts.
+- Raw `.exec` files and XML reports match the target modules/classes.
+- `jacoco:check` actually executed and returned a verdict rather than skipping.
+- CI treats **missing required data/reports** as an error, never as "0 failures" or "100% coverage."
 
-Đừng đưa `failIfNoTests=true` vào mọi POM module nếu module đó chỉ chứa cấu hình hoặc không yêu cầu IT; đặt chính sách vào đúng nơi bắt buộc có test.
+Do not place `failIfNoTests=true` in every POM module if a module only holds configuration or needs no ITs; scope the policy where tests are genuinely required.
 
 
-## 6. Vì sao unit coverage và IT coverage nên tách khi cần?
+## 6. Why Separate Unit Coverage and IT Coverage When Needed?
 
-Nếu một module có unit tests và integration tests, có hai thiết kế hợp lệ:
+When a module has both unit tests and integration tests, two valid designs exist:
 
-- **Một file exec chung:** cả Surefire/Failsafe cùng attach agent ghi vào một `jacoco.exec` với append phù hợp. Ít cấu hình, chỉ có overall report.
-- **Hai files riêng rồi merge:** `prepare-agent` ghi `jacoco.exec`; `prepare-agent-integration` ghi `jacoco-it.exec`; sau IT, `merge` tạo `jacoco-merged.exec`, như POM demo.
+- **One shared exec file:** both Surefire and Failsafe attach agents writing to a single `jacoco.exec` with appropriate append settings. Minimal config, producing only an overall report.
+- **Two separate files merged afterward:** `prepare-agent` writes `jacoco.exec`; `prepare-agent-integration` writes `jacoco-it.exec`; after ITs, `merge` creates `jacoco-merged.exec`, as in the demo POM.
 
-Cách thứ hai cho phép xem **unit-only**, **IT-only** và **combined**. Combined coverage được tính từ **hợp các probes đã covered**, không cộng phần trăm. Nếu code chạy bởi cả unit lẫn IT, không được tính covered hai lần.
+The second approach lets you inspect **unit-only**, **IT-only**, and **combined** reports. Combined coverage is computed from the **union of covered probes**, not by summing percentages. Code exercised by both unit and integration tests is never counted twice.
 
-### 6.1. Merge phải chạy sau tests
+### 6.1. `merge` Must Run After Tests
 
-Goal `jacoco:merge` có default lifecycle binding riêng trong metadata, nhưng bài **cố tình gắn vào `post-integration-test`**. Nếu merge chạy sớm hơn unit/IT, các exec files chưa có; merged output sẽ thiếu dữ liệu.
+`jacoco:merge` has its own default lifecycle binding in plugin metadata, yet this lesson **explicitly binds it to `post-integration-test`**. If `merge` runs before unit/IT tests, the exec files do not exist yet and merged output will miss data.
 
-Với Maven 3, dừng ở `mvn integration-test` sẽ bỏ qua post-integration-test/verify, nên người học không thấy merged report. Dùng `mvn verify` khi cần chuỗi hoàn chỉnh.
+In Maven 3, stopping at `mvn integration-test` skips `post-integration-test`/`verify`, so learners will not see the merged report. Use `mvn verify` when running the complete chain.
 
-### 6.2. Một file exec có thể thiếu mà merge vẫn xong
+### 6.2. One Exec File Can Be Missing While `merge` Still Finishes
 
-Merge filesets xử lý files thực sự tồn tại. Nếu IT bị skip và `jacoco-it.exec` thiếu, merged file có thể chỉ chứa unit data. Vì vậy **file merged tồn tại không chứng minh IT đã chạy**. Phải kiểm Failsafe XML, test counts và IT exec data theo quality policy.
+Merge filesets process whichever files actually exist. If ITs are skipped and `jacoco-it.exec` is missing, the merged file may contain only unit data. Hence **an existing merged file does not prove ITs ran**. Check Failsafe XML, test counts, and IT exec data per quality policy.
 
-### 6.3. Test thất bại ảnh hưởng báo cáo thế nào?
+### 6.3. How Test Failures Affect Reports
 
-Failsafe thường trì hoãn integration assertion failure tới goal `failsafe:verify`, giúp post-integration-test có cơ hội teardown và merge. Tuy vậy khi Failsafe verify báo failure, các JaCoCo report/check goals chạy sau trong phase verify **có thể không được thực thi** vì Maven dừng.
+Failsafe defers integration assertion failures until `failsafe:verify`, giving `post-integration-test` a chance to tear down resources and merge data. However, once `failsafe:verify` reports failure, subsequent JaCoCo report/check goals in `verify` **may not run** because Maven stops.
 
-Để CI vẫn có dữ liệu khi build đỏ, cấu hình artifact upload trong nhánh **always/finally**, thu raw Surefire/Failsafe XML và JaCoCo exec. Nếu cần report HTML ngay cả khi tests fail, dùng một reporting job riêng có điều kiện và không biến failure thành success.
+To keep diagnostics available in CI on red builds, configure artifact uploads in an **always/finally** step to collect raw Surefire/Failsafe XML and JaCoCo exec files. If HTML reports are required even when tests fail, use a dedicated conditional reporting step without turning build failure into success.
 
-## 7. Những lỗi về JVM fork và argLine
+## 7. JVM Fork and `argLine` Pitfalls
 
-### 7.1. Không đặt forkCount=0
+### 7.1. Do Not Set `forkCount=0`
 
-JaCoCo Maven docs cảnh báo không dùng `forkCount=0` hoặc legacy `forkMode=never` trong Surefire/Failsafe nếu cần test JVM chạy cùng Java agent. Với forkCount 0, test có thể chạy nhưng không nhận agent đúng cách để đo coverage.
+JaCoCo Maven docs warn against using `forkCount=0` or legacy `forkMode=never` in Surefire/Failsafe when the test JVM needs the Java agent. With `forkCount=0`, tests may run without properly receiving the coverage agent.
 
-POM demo dùng:
+The demo POM uses:
 
 ```xml
 <forkCount>1</forkCount>
 <reuseForks>true</reuseForks>
 ```
 
-Không có nghĩa mọi project buộc phải chọn duy nhất 1 fork; nó chỉ giúp bài dễ tái lập. Với parallel forks, ghi exec data phải được thiết kế an toàn để không mất sessions hoặc corrupt file.
+Not every project must use exactly 1 fork; this simply keeps the lab reproducible. With parallel forks, exec file writes must be safely coordinated so sessions are not lost or corrupted.
 
-### 7.2. ArgLine bị ghi đè
+### 7.2. `argLine` Being Overwritten
 
-Cấu hình sau có thể vô tình làm mất `-javaagent` do JaCoCo chuẩn bị:
+The following configuration accidentally wipes out the `-javaagent` prepared by JaCoCo:
 
 ```xml
-<!-- CỐ TÌNH SAI khi thay toàn bộ args JaCoCo -->
+<!-- INTENTIONALLY WRONG when overwriting all JaCoCo args -->
 <configuration>
     <argLine>-Xmx512m</argLine>
 </configuration>
 ```
 
-Một cấu hình tốt hơn:
+A better configuration:
 
 ```xml
 <configuration>
@@ -817,44 +817,44 @@ Một cấu hình tốt hơn:
 </configuration>
 ```
 
-`@{argLine}` là cú pháp Surefire late property evaluation; nó đọc property mà JaCoCo đã gán ở lifecycle trước đó rồi thêm VM args riêng. Dùng ý tưởng tương tự với Failsafe. Nếu có profile chạy Surefire nhưng không chạy JaCoCo prepare-agent, property chưa được tạo có thể làm JVM báo `Could not find or load main class @{argLine}`; lúc đó xác định profile và cung cấp giá trị rỗng mặc định phù hợp.
+`@{argLine}` is Surefire late property evaluation; it reads the property populated earlier by JaCoCo and appends custom VM arguments. Use the same pattern for Failsafe. If a profile runs Surefire without running JaCoCo `prepare-agent`, an undefined property can cause the JVM to fail with `Could not find or load main class @{argLine}`; inspect the profile and supply an empty default property.
 
-### 7.3. Code chạy trong một JVM khác
+### 7.3. Code Running in Another JVM
 
-IT có thể chạy bằng Failsafe test JVM nhưng gọi một HTTP service đang chạy trong container. JaCoCo trong **test JVM** chỉ đo bytecode thực thi ở test JVM. Muốn đo production code trong service process, phải gắn JaCoCo agent vào JVM của service và thu file/dump từ process đó.
+An IT may run in the Failsafe test JVM while calling an HTTP service hosted in a container. JaCoCo in the **test JVM** only measures bytecode executed inside the test JVM. To measure production code inside the service process, attach the JaCoCo agent to the service's JVM and collect the file/dump from that process.
 
-Đối với TCP/JMX dump, kiểm soát interface, port, credentials và mạng thử nghiệm. Không mở agent TCP server ra Internet công cộng hoặc thêm agent debug nhạy cảm vào production chỉ để thu coverage.
+For TCP/JMX dumps, restrict interfaces, ports, credentials, and test networks. Never expose an agent TCP server to the public Internet or attach sensitive debug agents to production merely for coverage.
 
-### 7.4. JVM bị kill hoặc thiếu quyền ghi
+### 7.4. Killed JVMs or Missing Write Permissions
 
-Agent ở output mode file thường ghi dữ liệu khi JVM kết thúc. Nếu process bị kill đột ngột, container bị terminate ngay, filesystem không ghi được, session chưa dump thì file exec có thể không tồn tại hoặc thiếu dữ liệu. Cần kiểm test process lifecycle, quyền thư mục `target`, timeout, logs và khi phù hợp dùng dump có kiểm soát.
+In `file` output mode, the agent typically flushes data when the JVM exits cleanly. If the process is killed abruptly, a container is terminated immediately, the filesystem is read-only, or the session never dumps, the `.exec` file may be absent or incomplete. Inspect test process lifecycles, `target` directory permissions, timeouts, logs, and use controlled dumps where needed.
 
-## 8. Class ID mismatch và 0% coverage giả
+## 8. Class ID Mismatch and False 0% Coverage
 
-JaCoCo gắn execution data với **bytecode class identity**. Nếu runtime thực thi một phiên bản class nhưng lúc tạo report JaCoCo đọc class files khác bytes, các probes không map được; class có thể hiển thị 0% dù test đã gọi method.
+JaCoCo links execution data using **bytecode class identity**. If runtime executes one version of a class while report generation reads class files with different bytes, probes fail to map and the class can show 0% even though tests called its methods.
 
-Dấu hiệu: mở **Sessions** trong HTML report, tìm class có data nhưng không liên kết tới report entry tương ứng. Cách xử lý:
+Symptom: open **Sessions** in the HTML report and notice the class appears with execution data, yet fails to link to the report entry. Fixes:
 
-1. Chạy `mvn -B clean verify` từ cùng commit.
-2. Không kết hợp exec từ nhánh/build khác.
-3. Kiểm instrumented service/container dùng đúng artifact class bytes.
-4. Không sửa classes sau khi test trước khi report.
-5. Kiểm offline instrumentation/custom classloaders/bytecode transforms.
-6. Đối chiếu JaCoCo release và compiler target.
+1. Run `mvn -B clean verify` from the exact same commit.
+2. Never mix `.exec` files across branches or separate builds.
+3. Verify instrumented services/containers run identical artifact class bytes.
+4. Do not recompile or transform classes between testing and reporting.
+5. Inspect offline instrumentation, custom classloaders, or bytecode transforms.
+6. Check JaCoCo release compatibility with the compiler target.
 
-Cũng có thể source highlighting trống vì compiled classes không có debug line info hoặc source paths không tương ứng. Bytecode instruction coverage vẫn có thể được đo dù line mapping bị hạn chế.
+Source highlighting can also be blank if compiled classes lack debug line info or source paths do not match. Bytecode instruction coverage can still be measured even when line mapping is limited.
 
-## 9. Excludes và các con số không đáng tin
+## 9. Excludes and Untrustworthy Numbers
 
-JaCoCo có nhiều điểm để exclude:
+JaCoCo has several places to configure excludes:
 
-- `prepare-agent/excludes`: giới hạn class instrumentation; chỉ dùng khi cần thật, không mặc định.
-- `report/excludes`: loại classes khỏi output report.
-- `check/excludes`: loại classes khỏi quality rule.
-- `report-aggregate`: có includes/excludes ở reporting context.
-- `sonar.coverage.exclusions`: scope của SonarQube, không tự sửa Maven JaCoCo report.
+- `prepare-agent/excludes`: restricts agent instrumentation; use only when truly needed, not by default.
+- `report/excludes`: omits classes from report output.
+- `check/excludes`: exempts classes from quality rules.
+- `report-aggregate`: provides includes/excludes in the aggregate reporting context.
+- `sonar.coverage.exclusions`: SonarQube scope; does not alter Maven JaCoCo reports directly.
 
-Ví dụ **đoạn cấu hình minh họa cho report**, không chép vô điều kiện vào POM thực hành:
+**Illustrative report configuration snippet** (do not blindly paste into the lab POM):
 
 ```xml
 <configuration>
@@ -865,22 +865,22 @@ Ví dụ **đoạn cấu hình minh họa cho report**, không chép vô điều
 </configuration>
 ```
 
-Nếu loại một class khỏi report nhưng check vẫn tính class đó, HTML và gate có thể dùng phạm vi khác nhau. Hãy đồng bộ policy theo ý định và ghi lý do. Không loại domain classes quan trọng chỉ để tăng percentage.
+If a class is excluded from `report` while `check` still counts it, HTML and gate scopes diverge. Keep policies aligned with intent and document rationale. Never exclude critical domain classes just to inflate percentages.
 
-JaCoCo còn có bytecode filters cho một số compiler-generated constructs; không dự đoán một annotation/method luôn bị loại trên mọi JaCoCo release. Kiểm output thực tế và release notes.
+JaCoCo also applies bytecode filters for certain compiler-generated constructs; do not assume a given annotation or method is always filtered across every JaCoCo release. Check actual outputs and release notes.
 
-## 10. Multi-module: JaCoCo report-aggregate
+## 10. Multi-Module: JaCoCo `report-aggregate`
 
-Với Maven reactor gồm `core`, `app` và `coverage-report`, root `<modules>` không tự tạo HTML/XML tổng hợp. JaCoCo `report-aggregate` lấy dữ liệu từ **dependencies của reporting module**.
+In a Maven reactor containing `core`, `app`, and `coverage-report`, root `<modules>` does not automatically produce a combined HTML/XML report. JaCoCo `report-aggregate` pulls data from **dependencies of the reporting module**.
 
-Scope trong reporting POM:
+Scopes in the reporting POM:
 
-| Scope | Cách JaCoCo report-aggregate sử dụng |
+| Scope | How JaCoCo `report-aggregate` Uses It |
 | --- | --- |
-| `compile` / `runtime` / `provided` | Classes, sources và execution data của dependency module |
-| `test` | Chỉ execution data, hữu ích nếu một module integration-tests chỉ chứa tests |
+| `compile` / `runtime` / `provided` | Classes, sources, and execution data of the dependency module |
+| `test` | Execution data only; useful if an integration-tests module contains only tests |
 
-Ví dụ một **đoạn plugin** đặt trong `coverage-report/pom.xml` (chỉ có ý nghĩa khi tồn tại một Maven reactor đầy đủ):
+Example **plugin snippet** placed inside `coverage-report/pom.xml` (meaningful only within a full Maven reactor):
 
 ```xml
 <plugin>
@@ -899,7 +899,7 @@ Ví dụ một **đoạn plugin** đặt trong `coverage-report/pom.xml` (chỉ 
 </plugin>
 ```
 
-Reporting module cần dependencies thực tới các code modules muốn tính:
+The reporting module needs real dependencies on the code modules to include:
 
 ```xml
 <dependencies>
@@ -916,23 +916,23 @@ Reporting module cần dependencies thực tới các code modules muốn tính:
 </dependencies>
 ```
 
-Đây là các **module coordinates minh họa**, không phải artifacts có thể tải công khai. Reporting module nên được build sau code modules nhờ dependency graph. Output mặc định thường là:
+These are **illustrative module coordinates**, not publicly downloadable artifacts. The reporting module builds after the code modules due to the dependency graph. Default outputs are typically:
 
 ```text
 coverage-report/target/site/jacoco-aggregate/index.html
 coverage-report/target/site/jacoco-aggregate/jacoco.xml
 ```
 
-Không lấy trung bình 80% coverage của module A và 50% của B thành 65% nếu modules có kích thước code khác nhau. Aggregate ratio phải dựa trên **tổng covered/missed counters** của scope được chọn.
+Never average 80% coverage in module A and 50% in module B to claim 65% if the modules differ in code size. Aggregate ratios must rely on **summed covered/missed counters** across the selected scope.
 
-JaCoCo `report-aggregate` **tạo báo cáo**, không mặc nhiên áp quality threshold cho toàn reactor. Muốn aggregate gate, CI/server phải đọc report XML và kiểm module completeness + threshold, hoặc đặt per-module `check` phù hợp.
+JaCoCo `report-aggregate` **generates a report** and does not enforce a reactor-wide quality threshold on its own. To enforce an aggregate gate, CI or a quality server must parse the XML report and verify module completeness + thresholds, or pair it with per-module `check` goals.
 
-## 11. CI/CD và SonarQube
+## 11. CI/CD and SonarQube
 
-Một workflow điển hình:
+A typical workflow:
 
 ```text
-Checkout → JDK17 + Maven3.9
+Checkout -> JDK 17 + Maven 3.9
    |
    +-- mvn -B clean verify
    |     ├─ unit + IT test results
@@ -941,14 +941,14 @@ Checkout → JDK17 + Maven3.9
    |     ├─ HTML/XML/CSV reports
    |     └─ JaCoCo check quality gate
    |
-   +-- publish reports (ALWAYS, kể cả build fail)
+   +-- publish reports (ALWAYS, even on build failure)
    |
-   +-- SonarScanner/quality server (nếu dùng)
+   +-- SonarScanner / quality server (if used)
    |
-   +-- merge/deploy chỉ khi mọi required gates PASS
+   +-- merge/deploy only when all required gates PASS
 ```
 
-### 11.1. Report paths cần lưu
+### 11.1. Report Paths to Archive
 
 ```text
 target/surefire-reports/TEST-*.xml
@@ -962,123 +962,123 @@ target/site/jacoco-combined/jacoco.xml
 target/site/jacoco-combined/index.html
 ```
 
-Multi-module dùng `**/target/...` khi CI supports glob. Nếu một test fail, Maven có thể dừng trước khi có tất cả reports; raw Surefire/Failsafe XML và exec files vẫn nên được upload trong CI `always`.
+In multi-module builds, use `**/target/...` when CI supports globs. If a test fails, Maven may stop before generating every report; raw Surefire/Failsafe XML and `.exec` files should still be uploaded in CI `always`.
 
-### 11.2. SonarQube và XML
+### 11.2. SonarQube and XML
 
-SonarScanner thường nhập JaCoCo XML qua property:
+SonarScanner typically imports JaCoCo XML via the property:
 
 ```properties
 sonar.coverage.jacoco.xmlReportPaths=target/site/jacoco-combined/jacoco.xml
 ```
 
-Đây là **ví dụ cấu hình SonarQube**, không phải file Spring application properties. Scanner phải chạy sau khi XML được tạo, và path phải đúng theo scanner working directory/module base dir. Multi-module có thể cần một aggregate XML và đường dẫn tương đối khác.
+This is a **SonarQube configuration example**, not a Spring application properties file. Scanner must run after XML generation, and paths must match the scanner's working/module base directory. Multi-module repos may need an aggregate XML and adjusted relative paths.
 
-**Upload coverage không đồng nghĩa SonarQube quality gate đã PASS.** Pipeline cần cấu hình server-side quality gate và chờ/đọc verdict nếu muốn chặn merge/deploy.
+**Uploading coverage does not mean the SonarQube quality gate passed.** The pipeline must configure a server-side quality gate and poll/await the verdict before allowing merge or deployment.
 
-### 11.3. Bảo vệ tính toàn vẹn kết quả CI
+### 11.3. Protecting CI Integrity
 
-- Không cache `target/jacoco.exec` qua nhiều commits/branches như dữ liệu chung.
-- Chạy `clean` ở full CI build để tránh stale exec/XML.
-- Kiểm test suite counts và report presence thay vì chỉ exit code.
-- Không dùng `mvn -fn` làm release gate vì lệnh có thể trả exit 0 dù có errors.
-- Nếu dùng `-pl` chọn subset modules, báo coverage là **partial**, không so với full-reactor threshold.
-- Khi chạy Maven `-T` hoặc nhiều JVM forks, không cho tất cả ghi đè một file exec dùng chung mà không có cơ chế an toàn.
-- Kiểm chính xác JaCoCo version và JDK/compiler; thay toolchain có thể đổi filters/bytecode counters.
-- Bảo vệ secrets trong Maven/Sonar logs; không đưa tokens, passwords vào POM.
+- Do not cache `target/jacoco.exec` across commits or branches as shared state.
+- Run `clean` in full CI builds to prevent stale `.exec`/XML data.
+- Check test suite counts and report presence rather than relying solely on exit code.
+- Never use `mvn -fn` as a release gate because it can exit `0` despite errors.
+- If using `-pl` to build a subset of modules, label coverage as **partial** and do not compare it against a full-reactor threshold.
+- When running Maven `-T` or multiple JVM forks, avoid having multiple processes overwrite a shared `.exec` file unsafely.
+- Track exact JaCoCo and JDK/compiler versions; changing toolchains can alter filters and bytecode counters.
+- Protect secrets in Maven/Sonar logs; never place tokens or passwords in POMs.
 
-## 12. Bảng chẩn đoán khi JaCoCo không hoạt động
+## 12. Diagnostic Table When JaCoCo Misbehaves
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common Cause | How to Check |
 | --- | --- | --- |
-| Không có `jacoco.exec` | Agent không chạy, tests skip, JVM không fork, destination sai | JaCoCo prepare-agent logs, Surefire fork, test XML |
-| Surefire tests PASS nhưng coverage 0% | `argLine` ghi đè agent, class ID mismatch | Forked JVM args, Sessions trong HTML |
-| Report goal skip | Không có execution data hoặc classes phù hợp | `target` paths, plugin executions |
-| Unit có coverage, IT không có | Failsafe/IT agent chưa bind hoặc IT skip | `failsafe-reports`, `jacoco-it.exec` |
-| Combined report thiếu IT data | Merge chạy sớm/IT exec vắng mặt | Phase order, filesets, data file size |
-| Java test process chạy ở container khác | Agent chỉ được gắn vào test JVM | Attach JaCoCo vào service JVM |
-| HTML không highlight source | Thiếu debug info hoặc source path không khớp | Compiler line numbers, report source root |
-| 100% coverage lạ thường | Report thiếu classes hoặc excludes quá rộng | Class/package inventory, counters |
-| Check không fail khi threshold bị vi phạm | Check chưa bind, data missing/skip, wrong dataFile | Check logs, report XML, negative CLI |
-| JVM báo `@{argLine}` là main class | Property late interpolation thiếu | JaCoCo execution, default argLine |
-| Coverage giảm sau recompile | Bytecode filters/class IDs thay đổi | Clean build, class version, JaCoCo docs |
-| CI không có reports ở build FAIL | Upload artifacts chỉ ở success | Publish luôn ở finally/always |
-| App main chạy không tăng exec | JVM chạy ngoài instrumentation | Chạy main với JaCoCo agent nếu cần đo |
-| Maven root không có jacoco.xml | Reports nằm ở từng module `target` | Kiểm child module hoặc aggregate module |
-| Branch ratio thấp nhưng lines cao | Các đường true/false chưa được test | Xem branch diamonds và thêm edge tests |
+| Missing `jacoco.exec` | Agent didn't run, tests skipped, JVM didn't fork, wrong destination | `prepare-agent` logs, Surefire fork, test XML |
+| Surefire tests PASS yet coverage is 0% | `argLine` overwrote agent, class ID mismatch | Forked JVM args, Sessions in HTML |
+| Report goal skipped | Missing execution data or matching classes | `target` paths, plugin executions |
+| Unit coverage exists, IT coverage missing | Failsafe/IT agent unbound or ITs skipped | `failsafe-reports`, `jacoco-it.exec` |
+| Combined report lacks IT data | Merge ran too early / IT exec missing | Phase order, filesets, data file size |
+| Java test runs against another container | Agent attached only to test JVM | Attach JaCoCo to service JVM |
+| HTML lacks source highlighting | Missing debug info or mismatched source paths | Compiler line numbers, report source root |
+| Suspiciously high 100% coverage | Report missing classes or overly broad excludes | Class/package inventory, counters |
+| `check` doesn't fail on threshold breach | `check` unbound, data missing/skipped, wrong `dataFile` | Logs, report XML, negative CLI test |
+| JVM prints `@{argLine}` as main class | Missing late property interpolation | JaCoCo execution, default `argLine` |
+| Coverage drops after recompile | Bytecode filters/class IDs changed | Clean build, class version, JaCoCo docs |
+| CI lacks reports on failing builds | Artifact upload runs only on success | Upload unconditionally in `finally`/`always` |
+| Running `App.main` doesn't grow `.exec` | JVM ran without instrumentation | Run `main` with JaCoCo agent if measurement needed |
+| Maven root lacks `jacoco.xml` | Reports sit in each module's `target` | Check child modules or aggregate module |
+| Low branch ratio despite high line ratio | True/false paths untested | Inspect branch diamonds and add edge tests |
 
-### 12.1. Quy trình debug theo thứ tự
+### 12.1. Ordered Debugging Workflow
 
-1. `java -version` và `mvn --version` để xác nhận Java/Maven.
-2. `mvn -B clean verify` không có skip flags.
-3. Xem plugin `prepare-agent`/`prepare-agent-integration` và property `argLine` thực tế.
-4. Xem Surefire/Failsafe `TEST-*.xml` có đúng test methods đã chạy không.
-5. Kiểm `jacoco.exec`/`jacoco-it.exec` và `jacoco-merged.exec`.
-6. Kiểm `target/site/jacoco*/jacoco.xml` xuất hiện, có classes/counters mong muốn.
-7. Mở HTML/Sessions để phát hiện class ID mismatch.
-8. Xem `jacoco:check` execution log đã thật sự chạy chưa.
-9. Chạy `-Dcoverage.minimum=1.00` như negative test với project demo.
-10. Với code ở JVM khác, kiểm agent trên **runtime process** thật.
-11. Khôi phục chính sách coverage sau thử nghiệm và lưu báo cáo vào CI.
+1. Run `java -version` and `mvn --version` to verify Java/Maven.
+2. Run `mvn -B clean verify` with no skip flags.
+3. Inspect `prepare-agent`/`prepare-agent-integration` logs and the actual `argLine` property.
+4. Check Surefire/Failsafe `TEST-*.xml` to confirm the expected test methods ran.
+5. Verify `jacoco.exec`/`jacoco-it.exec` and `jacoco-merged.exec`.
+6. Confirm `target/site/jacoco*/jacoco.xml` exists with expected classes and counters.
+7. Open HTML/Sessions to spot any class ID mismatch.
+8. Verify `jacoco:check` execution logs actually ran.
+9. Run `-Dcoverage.minimum=1.00` as a negative test on the demo project.
+10. For code in another JVM, inspect the agent on the actual **runtime process**.
+11. Restore coverage policy after testing and archive reports in CI.
 
-## 13. Câu hỏi tự luyện và đáp án
+## 13. Self-Practice Questions and Answers
 
-**Câu 1.** Chỉ thêm JaCoCo dependency có tự sinh coverage report không?
+**Q1.** Does merely adding a JaCoCo dependency generate a coverage report automatically?
 
-**Đáp án:** Không. Cần Maven plugin/executions, agent trên JVM test và goal report; dependency bình thường không kích hoạt instrumentation.
+**A:** No. You need the Maven plugin/executions, the agent on the test JVM, and the report goal; a regular dependency does not activate instrumentation.
 
-**Câu 2.** File `target/jacoco.exec` có phải là XML để SonarQube nhập không?
+**Q2.** Is `target/jacoco.exec` the XML file imported by SonarQube?
 
-**Đáp án:** Không. Nó là binary execution data. XML report thường là `target/site/jacoco/jacoco.xml` hoặc combined path.
+**A:** No. It is binary execution data. The XML report is typically `target/site/jacoco/jacoco.xml` or the combined path.
 
-**Câu 3.** Có 100% LINE coverage đồng nghĩa các branches và nghiệp vụ đều đúng không?
+**Q3.** Does 100% LINE coverage mean all branches and business logic are correct?
 
-**Đáp án:** Không. Branch coverage là counter khác, còn correctness cần assertions, edge cases và kiểm thử theo yêu cầu.
+**A:** No. Branch coverage is a separate counter, and correctness requires assertions, edge cases, and requirement-based tests.
 
-**Câu 4.** IT gọi API trên một JVM server khác. Agent gắn vào Failsafe JVM có đo code server không?
+**Q4.** An IT calls an API on another server JVM. Does the agent on the Failsafe JVM measure the server's code?
 
-**Đáp án:** Không. Cần gắn agent vào JVM chứa application code, rồi thu data phù hợp.
+**A:** No. Attach the agent to the JVM running the application code and collect data accordingly.
 
-**Câu 5.** Vì sao `forkCount=0` có thể khiến JaCoCo không ghi data?
+**Q5.** Why can `forkCount=0` prevent JaCoCo from recording data?
 
-**Đáp án:** Surefire/Failsafe không chạy test JVM với Java agent command-line theo cách JaCoCo cần; tài liệu JaCoCo cảnh báo trường hợp này.
+**A:** Surefire/Failsafe do not launch a test JVM with the Java agent command-line flags JaCoCo requires; JaCoCo documentation explicitly warns against this.
 
-**Câu 6.** `jacoco:report` và `jacoco:check` khác nhau như thế nào?
+**Q6.** How do `jacoco:report` and `jacoco:check` differ?
 
-**Đáp án:** Report tạo HTML/XML/CSV, check đánh giá threshold/rules và có thể fail Maven build.
+**A:** `report` generates HTML/XML/CSV reports; `check` evaluates thresholds/rules and can fail the Maven build.
 
-**Câu 7.** Vì sao nên gắn `merge` ở `post-integration-test` trong bài mẫu?
+**Q7.** Why bind `merge` to `post-integration-test` in the sample project?
 
-**Đáp án:** Lúc đó cả unit và IT exec files đã được tạo, nhưng reports/check ở verify chưa chạy. Gắn merge quá sớm sẽ thiếu input.
+**A:** By then both unit and IT exec files have been written, while `verify` reports and checks have not run yet. Binding `merge` earlier lacks inputs.
 
-**Câu 8.** Nếu merged exec tồn tại nhưng IT bị skip, có thể tuyên bố full coverage unit+IT không?
+**Q8.** If the merged exec exists while ITs were skipped, can you claim full unit+IT coverage?
 
-**Đáp án:** Không. Merge có thể nhận chỉ unit file; phải kiểm IT report/test count và `jacoco-it.exec`.
+**A:** No. `merge` may have received only the unit file; check IT reports, test counts, and `jacoco-it.exec`.
 
-**Câu 9.** Lệnh nào giúp kiểm tra coverage gate âm tính ở project mẫu?
+**Q9.** Which command verifies the negative coverage gate on the sample project?
 
-**Đáp án:** `mvn -B -Dcoverage.minimum=1.00 clean verify`. Vì một số methods chưa được tests chạy, check dự kiến fail.
+**A:** `mvn -B -Dcoverage.minimum=1.00 clean verify`. Since some methods are uncovered by tests, `check` is expected to fail.
 
-**Câu 10.** Root multi-module có `<modules>` thì report-aggregate tự biết modules cần tính không?
+**Q10.** If a multi-module root has `<modules>`, does `report-aggregate` automatically discover which modules to include?
 
-**Đáp án:** Không. JaCoCo report-aggregate dùng dependencies và scopes của reporting module để lấy classes/sources/exec data.
+**A:** No. JaCoCo `report-aggregate` uses the dependencies and scopes of the reporting module to collect classes, sources, and exec data.
 
-## 14. Checklist hoàn thành bài thực hành
+## 14. Lab Completion Checklist
 
-- [ ] Tạo đầy đủ POM và 5 Java source files đúng package.
-- [ ] Chạy Maven 3.9.x bằng Java 17+; `mvn -B clean verify` đạt.
-- [ ] Surefire có 5 unit tests và Failsafe có 1 integration test.
-- [ ] `jacoco.exec`, `jacoco-it.exec`, `jacoco-merged.exec` tồn tại và có dữ liệu.
-- [ ] Có HTML/XML/CSV tại `target/site/jacoco`, `jacoco-it` và `jacoco-combined`.
-- [ ] HTML combined chứa các production classes và `PriceCalculator.band` chưa covered theo thiết kế.
-- [ ] JaCoCo check rule `BUNDLE/LINE/COVEREDRATIO` được thực thi tại `verify`.
-- [ ] Negative `-Dcoverage.minimum=1.00` thực sự làm Maven build fail.
-- [ ] Java CLI in chính xác `total=36;net=33`.
-- [ ] CI bảo vệ tính đúng đắn test counts, XML paths, report presence, không chấp nhận skipped gate.
-- [ ] Không trộn execution data của commit khác hoặc JVM khác chưa instrument.
-- [ ] Khi chuyển sang reactor, khai reporting module dependencies rõ ràng.
+- [ ] Created the full POM and 5 Java source files in the right packages.
+- [ ] Ran Maven 3.9.x on Java 17+; `mvn -B clean verify` succeeded.
+- [ ] Surefire ran 5 unit tests and Failsafe ran 1 integration test.
+- [ ] `jacoco.exec`, `jacoco-it.exec`, and `jacoco-merged.exec` exist and are non-empty.
+- [ ] HTML/XML/CSV outputs exist under `target/site/jacoco`, `jacoco-it`, and `jacoco-combined`.
+- [ ] Combined HTML shows production classes and `PriceCalculator.band` intentionally uncovered.
+- [ ] JaCoCo check rule `BUNDLE/LINE/COVEREDRATIO` executed at `verify`.
+- [ ] Negative test `-Dcoverage.minimum=1.00` actually failed the Maven build.
+- [ ] Java CLI prints exact stdout `total=36;net=33`.
+- [ ] CI guards test counts, XML paths, and report presence, rejecting skipped gates.
+- [ ] Avoided mixing execution data from different commits or uninstrumented JVMs.
+- [ ] When moving to a reactor, explicitly declared dependencies on the reporting module.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [JaCoCo — Maven Plug-in](https://www.jacoco.org/jacoco/trunk/doc/maven.html)
 - [JaCoCo — Coverage Counters](https://www.jacoco.org/jacoco/trunk/doc/counters.html)

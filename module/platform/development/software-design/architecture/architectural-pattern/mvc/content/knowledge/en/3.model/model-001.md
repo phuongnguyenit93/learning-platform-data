@@ -1,40 +1,40 @@
-# Model biểu diễn dữ liệu, trạng thái và hành vi nghiệp vụ
+# Model Represents Data, State, and Business Behavior
 
-Trong MVC, Model đại diện cho dữ liệu và những quy tắc nghiệp vụ chi phối dữ liệu đó. Model cho ứng dụng biết những khái niệm nào tồn tại, chúng đang ở trạng thái nào và hành động nào được phép thực hiện. Ví dụ trong ứng dụng quản lý công việc, Model có thể biểu diễn một công việc, trạng thái hoàn thành, thời hạn, người phụ trách và các quy tắc như không thể hoàn thành một công việc đã bị hủy.
+In MVC, the Model represents the data and the business rules that govern that data. The Model tells the application which concepts exist, what state they are in, and which actions are permitted. For example, in a task management application, the Model might represent a task, its completion state, deadline, assignee, and rules such as not being able to complete a task that has already been cancelled.
 
-Model là phần giúp ứng dụng duy trì tính nhất quán của nghiệp vụ. View có thể hiển thị dữ liệu, Controller có thể tiếp nhận request, nhưng các quy tắc quyết định trạng thái hợp lệ cần được đặt ở nơi có thể bảo vệ chúng dù thao tác đến từ giao diện web, API, tác vụ nền hay một luồng xử lý khác.
+The Model is the part that helps the application maintain business consistency. The View can display data, and the Controller can receive requests, but the rules that determine valid state must be placed where they can be enforced regardless of whether an operation comes from a web interface, an API, a background job, or another processing flow.
 
-## Model có ý nghĩa gì trong MVC?
+## What Does Model Mean in MVC?
 
-Model không chỉ là cấu trúc chứa vài trường dữ liệu. Nó biểu diễn một phần miền vấn đề mà ứng dụng giải quyết. Một Model có thể bao gồm:
+The Model is not merely a structure holding a few data fields. It represents a part of the problem domain that the application solves. A Model may include:
 
-- **Dữ liệu:** những thông tin ứng dụng cần ghi nhớ, chẳng hạn mã công việc, tiêu đề, thời hạn và người sở hữu.
-- **Trạng thái:** tình trạng hiện tại của đối tượng hoặc quy trình, chẳng hạn mới tạo, đang thực hiện, hoàn thành hoặc bị hủy.
-- **Hành vi nghiệp vụ:** các thao tác hợp lệ trên dữ liệu, chẳng hạn đổi thời hạn, giao việc hoặc đánh dấu hoàn thành.
-- **Quy tắc và bất biến:** những điều kiện phải luôn đúng, chẳng hạn tiêu đề không được rỗng hoặc công việc đã hủy không thể chuyển sang hoàn thành.
-- **Khả năng phối hợp nghiệp vụ:** các dịch vụ và hợp đồng cần thiết để thực hiện một quy trình liên quan đến nhiều đối tượng hoặc nguồn dữ liệu.
+- **Data:** the information the application needs to remember, such as task ID, title, deadline, and owner.
+- **State:** the current condition of an object or process, such as newly created, in progress, completed, or cancelled.
+- **Business behavior:** valid operations on the data, such as changing the deadline, assigning a task, or marking it completed.
+- **Rules and invariants:** conditions that must always hold true, such as the title cannot be blank or a cancelled task cannot transition to completed.
+- **Business coordination capability:** the services and contracts needed to execute a workflow involving multiple objects or data sources.
 
-Model vì vậy trả lời ba câu hỏi cơ bản: ứng dụng đang quản lý điều gì, trạng thái hợp lệ của nó là gì, và những hành động nào có thể làm thay đổi trạng thái đó.
+The Model therefore answers three basic questions: what is the application managing, what are its valid states, and what actions can change that state.
 
-### Phân biệt Model với dữ liệu lưu trữ
+### Distinguishing the Model from Stored Data
 
-Model không đồng nghĩa với bảng cơ sở dữ liệu, hàng dữ liệu hay lớp ánh xạ ORM. Cơ sở dữ liệu mô tả cách lưu trữ; Model mô tả ý nghĩa và quy tắc của dữ liệu trong miền nghiệp vụ. Một bảng `tasks` có thể có cột `status`, nhưng chỉ nhìn vào cột đó chưa thể biết chuyển trạng thái nào là hợp lệ hoặc điều kiện nào phải được thỏa mãn trước khi hoàn thành công việc.
+The Model is not synonymous with a database table, a data row, or an ORM-mapped class. A database describes how data is stored; the Model describes the meaning and rules of data in the business domain. A `tasks` table may have a `status` column, but looking at that column alone does not tell you which state transitions are valid or which conditions must be satisfied before completing a task.
 
-Một lớp entity có thể vừa được ánh xạ ORM vừa chứa hành vi miền, nhưng hai khái niệm vẫn khác nhau. Ứng dụng nhỏ đôi khi dùng cùng một lớp cho cả hai vai trò. Khi yêu cầu nghiệp vụ hoặc lưu trữ phức tạp hơn, có thể tách đối tượng miền khỏi cấu trúc persistence để giảm phụ thuộc vào công nghệ cơ sở dữ liệu.
+An entity class can be both ORM-mapped and contain domain behavior, yet the two concepts remain distinct. Small applications sometimes use the same class for both roles. When business or storage requirements grow more complex, the domain object can be separated from the persistence structure to reduce dependency on database technology.
 
-### Phân biệt Model MVC với `Model` trong Spring MVC
+### Distinguishing the MVC Model from `Model` in Spring MVC
 
-Trong Spring MVC, phương thức Controller thường nhận tham số có kiểu `org.springframework.ui.Model` để đưa thuộc tính vào View, ví dụ `model.addAttribute("tasks", tasks)`. Đối tượng này chủ yếu là vùng chứa dữ liệu dùng trong quá trình render response. Nó không đại diện cho toàn bộ Model nghiệp vụ của kiến trúc MVC.
+In Spring MVC, a Controller method often accepts a parameter of type `org.springframework.ui.Model` to pass attributes into the View, for example `model.addAttribute("tasks", tasks)`. This object is primarily a data container used during response rendering. It does not represent the entire business Model of the MVC architecture.
 
-Khi đọc tài liệu hoặc mã nguồn, cần dựa vào ngữ cảnh để hiểu từ “Model” đang nói đến phần miền nghiệp vụ hay đối tượng truyền dữ liệu cho View của framework.
+When reading documentation or source code, you need to rely on context to understand whether the word "Model" refers to the business domain part or the framework's object for passing data to the View.
 
-## Những trách nhiệm chính của Model
+## Core Responsibilities of the Model
 
-### Biểu diễn khái niệm và trạng thái nghiệp vụ
+### Representing Business Concepts and State
 
-Model mô tả những khái niệm quan trọng của hệ thống bằng các đối tượng, giá trị và mối quan hệ có ý nghĩa. Với ứng dụng quản lý công việc, các khái niệm có thể là `Task`, `User`, `Project`, `Deadline` và `TaskStatus`.
+The Model describes important concepts of the system using meaningful objects, values, and relationships. In a task management application, these concepts might be `Task`, `User`, `Project`, `Deadline`, and `TaskStatus`.
 
-Trạng thái nên được biểu diễn bằng kiểu dữ liệu rõ nghĩa. Ví dụ, dùng enum `TaskStatus` giúp giới hạn tập giá trị thay vì dùng chuỗi tùy ý như `"done"`, `"finished"` hoặc `"complete"` ở nhiều nơi.
+State should be represented by a clearly defined data type. For example, using the `TaskStatus` enum restricts the set of values instead of scattering arbitrary strings such as `"done"`, `"finished"`, or `"complete"` across multiple places.
 
 ```java
 public enum TaskStatus {
@@ -45,17 +45,17 @@ public enum TaskStatus {
 }
 ```
 
-Kiểu trạng thái rõ ràng giúp mã dễ đọc, giảm lỗi chính tả và làm cho các chuyển đổi trạng thái có thể được kiểm soát tại một nơi.
+An explicit state type makes code easier to read, reduces typos, and allows state transitions to be controlled in one place.
 
-### Bảo vệ bất biến
+### Enforcing Invariants
 
-Bất biến là điều kiện phải đúng trong suốt vòng đời của một đối tượng hoặc một nhóm đối tượng. Model cần bảo vệ bất biến ngay cả khi dữ liệu đến từ một Controller khác, một API khác hoặc một tác vụ chạy nền.
+An invariant is a condition that must remain true throughout the lifecycle of an object or a group of objects. The Model must enforce invariants even when data arrives from another Controller, another API, or a background job.
 
-Ví dụ, một công việc không được có tiêu đề rỗng; công việc đã hủy không thể hoàn thành; ngày kết thúc không được sớm hơn ngày bắt đầu. Nếu chỉ kiểm tra những điều kiện này trong biểu mẫu HTML, một client khác vẫn có thể gửi request không hợp lệ.
+For example, a task must not have a blank title; a cancelled task cannot be completed; an end date must not be earlier than a start date. If these conditions are only validated in an HTML form, another client can still send an invalid request.
 
-### Thực hiện hành vi nghiệp vụ
+### Executing Business Behavior
 
-Model không nên chỉ có getter và setter cho mọi trường. Khi một hành động có quy tắc, nên thể hiện hành động đó bằng phương thức có tên theo ý nghĩa nghiệp vụ, chẳng hạn `complete()`, `cancel()` hoặc `assignTo(userId)`. Phương thức có thể kiểm tra trạng thái hiện tại trước khi cập nhật.
+A Model should not consist solely of getters and setters for every field. When an action has rules, it should be expressed as a method named after its business meaning, such as `complete()`, `cancel()`, or `assignTo(userId)`. The method can check the current state before updating.
 
 ```java
 public final class Task {
@@ -65,7 +65,7 @@ public final class Task {
 
     public Task(long id, String title) {
         if (title == null || title.isBlank()) {
-            throw new IllegalArgumentException("Tiêu đề không được để trống");
+            throw new IllegalArgumentException("Title must not be blank");
         }
         this.id = id;
         this.title = title.trim();
@@ -75,7 +75,7 @@ public final class Task {
     public void start() {
         if (status != TaskStatus.OPEN) {
             throw new IllegalStateException(
-                    "Chỉ công việc đang mở mới có thể bắt đầu");
+                    "Only an open task can be started");
         }
         status = TaskStatus.IN_PROGRESS;
     }
@@ -83,7 +83,7 @@ public final class Task {
     public void complete() {
         if (status != TaskStatus.IN_PROGRESS) {
             throw new IllegalStateException(
-                    "Chỉ công việc đang thực hiện mới có thể hoàn thành");
+                    "Only an in-progress task can be completed");
         }
         status = TaskStatus.COMPLETED;
     }
@@ -91,7 +91,7 @@ public final class Task {
     public void cancel() {
         if (status == TaskStatus.COMPLETED) {
             throw new IllegalStateException(
-                    "Không thể hủy công việc đã hoàn thành");
+                    "Cannot cancel a completed task");
         }
         status = TaskStatus.CANCELLED;
     }
@@ -110,49 +110,49 @@ public final class Task {
 }
 ```
 
-Trong ví dụ, mã gọi không thể tự đặt một trạng thái bất kỳ bằng setter. Nó yêu cầu đối tượng thực hiện hành vi có tên rõ ràng. `Task` kiểm tra trạng thái trước khi thay đổi để bảo vệ quy tắc của chính nó.
+In this example, calling code cannot arbitrarily set any status via a setter. It asks the object to perform a clearly named behavior. `Task` checks its status before changing it to protect its own rules.
 
-### Phối hợp nghiệp vụ qua dịch vụ
+### Coordinating Business Logic Through Services
 
-Không phải quy tắc nào cũng thuộc về một entity. Một quy trình có thể liên quan đến nhiều đối tượng, kiểm tra quyền của người dùng, lấy dữ liệu từ repository hoặc gọi một dịch vụ bên ngoài. Khi đó, một dịch vụ nghiệp vụ có thể phối hợp các bước, trong khi entity vẫn bảo vệ các quy tắc gắn trực tiếp với trạng thái của nó.
+Not every rule belongs to a single entity. A workflow may involve multiple objects, check user permissions, fetch data from a repository, or call an external service. In such cases, a business service can coordinate the steps while the entity still enforces rules tied directly to its own state.
 
-Ví dụ, việc giao một công việc có thể cần kiểm tra người được giao còn hoạt động, người yêu cầu có quyền quản lý dự án và công việc thuộc dự án tương ứng. Những kiểm tra liên quan đến nhiều đối tượng phù hợp với dịch vụ nghiệp vụ; quy tắc “công việc đã hủy không thể được giao” vẫn có thể được bảo vệ trong `Task`.
+For example, assigning a task may require checking that the assignee is still active, the requester has permission to manage the project, and the task belongs to the corresponding project. Checks involving multiple objects fit a business service; the rule "a cancelled task cannot be assigned" can still be enforced inside `Task`.
 
-## Các thành phần thường phối hợp với Model
+## Components That Commonly Collaborate with the Model
 
-Trong ứng dụng lớn, Model có thể được triển khai bằng nhiều loại thành phần phối hợp với nhau. Cách chia cụ thể phụ thuộc quy mô và độ phức tạp của miền nghiệp vụ.
+In a large application, the Model may be implemented by several collaborating types of components. The exact division depends on the scale and complexity of the business domain.
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| Entity | Đối tượng có định danh và vòng đời | `Task`, `Project` |
-| Value Object | Giá trị được xác định bởi nội dung, thường bất biến | `EmailAddress`, `Money`, `DateRange` |
-| Domain Service | Quy tắc nghiệp vụ không tự nhiên thuộc về một entity cụ thể | Tính điều kiện phân công công việc |
-| Repository | Cung cấp cách truy xuất và lưu đối tượng miền | `TaskRepository` |
-| Domain Event | Ghi nhận một sự kiện có ý nghĩa nghiệp vụ đã xảy ra | `TaskCompleted` |
+| Entity | An object with an identity and lifecycle | `Task`, `Project` |
+| Value Object | A value defined by its content, typically immutable | `EmailAddress`, `Money`, `DateRange` |
+| Domain Service | Business rules that do not naturally belong to a specific entity | Evaluating task assignment eligibility |
+| Repository | Provides a way to retrieve and store domain objects | `TaskRepository` |
+| Domain Event | Records that a business-significant event has occurred | `TaskCompleted` |
 
-Không phải ứng dụng MVC nào cũng cần tất cả các thành phần này. Một ứng dụng nhỏ có thể chỉ cần một vài lớp Model và một repository. Việc thêm lớp nên xuất phát từ nhu cầu giữ quy tắc rõ ràng, kiểm thử được và dễ thay đổi.
+Not every MVC application needs all of these components. A small application may only need a few Model classes and a repository. Adding classes should stem from the need to keep rules clear, testable, and easy to change.
 
-### Entity và Value Object
+### Entity and Value Object
 
-Entity có định danh ổn định. Hai đối tượng `Task` có cùng tiêu đề vẫn có thể là hai công việc khác nhau vì chúng có mã định danh khác nhau. Entity thường có trạng thái thay đổi theo thời gian.
+An Entity has a stable identity. Two `Task` objects with the same title can still be two different tasks because they have different identifiers. An Entity typically has state that changes over time.
 
-Value Object được xác định bởi giá trị của nó. Hai giá trị `EmailAddress` có cùng địa chỉ có thể được xem là tương đương. Value Object thường bất biến để tránh việc một thay đổi ngoài ý muốn làm thay đổi ý nghĩa của dữ liệu đã được kiểm tra.
+A Value Object is defined by its values. Two `EmailAddress` values with the same address can be considered equivalent. A Value Object is typically immutable to prevent an unintended change from altering the meaning of data that has already been validated.
 
 ```java
 public record EmailAddress(String value) {
     public EmailAddress {
         if (value == null || !value.matches("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$")) {
-            throw new IllegalArgumentException("Địa chỉ email không hợp lệ");
+            throw new IllegalArgumentException("Invalid email address");
         }
     }
 }
 ```
 
-Đây là ví dụ minh họa một Value Object đơn giản; biểu thức kiểm tra email thực tế cần được điều chỉnh theo quy tắc sản phẩm và không thay thế xác minh địa chỉ qua quy trình gửi thư.
+This is an illustrative example of a simple Value Object; real-world email validation expressions should be adjusted to product rules and do not replace address verification through an email delivery workflow.
 
-### Repository và chi tiết lưu trữ
+### Repository and Persistence Details
 
-Repository cung cấp hợp đồng để Model hoặc dịch vụ nghiệp vụ tìm và lưu đối tượng mà không cần biết chi tiết truy vấn SQL, tên bảng hay thư viện ORM. Interface repository thường nằm ở phía nghiệp vụ; phần triển khai cụ thể thuộc tầng lưu trữ hoặc hạ tầng. Ví dụ:
+A Repository provides a contract for the Model or business services to find and save objects without knowing SQL query details, table names, or ORM libraries. The repository interface typically resides on the business side; the concrete implementation belongs to the persistence or infrastructure layer. For example:
 
 ```java
 import java.util.Optional;
@@ -163,45 +163,45 @@ public interface TaskRepository {
 }
 ```
 
-Phần triển khai repository có thể dùng JDBC, JPA hoặc một nguồn lưu trữ khác. Controller không nên tự viết truy vấn để thực hiện quy tắc nghiệp vụ; View cũng không nên truy cập repository trực tiếp.
+The repository implementation may use JDBC, JPA, or another storage source. Controllers should not write queries themselves to enforce business rules; Views should not access repositories directly either.
 
-## Quan hệ giữa Model với Controller và View
+## Relationship Between the Model, Controller, and View
 
-Model, Controller và View phối hợp trong một luồng nhưng không làm thay trách nhiệm của nhau:
+The Model, Controller, and View collaborate in a flow without taking over each other's responsibilities:
 
-- Controller nhận request, chuyển dữ liệu đầu vào thành lệnh phù hợp và gọi dịch vụ hoặc Model.
-- Model kiểm tra quy tắc, đọc hoặc thay đổi trạng thái và cung cấp kết quả nghiệp vụ.
-- Controller diễn giải kết quả thành response, chọn View hoặc định dạng dữ liệu trả về.
-- View trình bày dữ liệu và trạng thái cho người dùng.
+- The Controller receives the request, converts input data into an appropriate command, and invokes a service or the Model.
+- The Model checks rules, reads or updates state, and provides the business result.
+- The Controller interprets the result into a response, selects a View, or formats the returned data.
+- The View presents the data and state to the user.
 
 ```mermaid
 flowchart LR
-    V[View] -->|Request và dữ liệu đầu vào| C[Controller]
-    C -->|Lệnh nghiệp vụ| M[Model]
-    M -->|Kết quả nghiệp vụ| C
-    C -->|Dữ liệu trình bày và response| V
-    M <--> R[(Repository / nguồn lưu trữ)]
+    V[View] -->|Request and input data| C[Controller]
+    C -->|Business command| M[Model]
+    M -->|Business result| C
+    C -->|Presentation data and response| V
+    M <--> R[(Repository / storage source)]
 ```
 
-Model không cần biết request đến từ biểu mẫu nào, URL nào hay template nào. Điều này cho phép cùng một nghiệp vụ được sử dụng bởi nhiều Controller hoặc nhiều kênh giao tiếp. Tương tự, View không cần biết đối tượng được lưu bằng JDBC hay JPA; nó chỉ cần dữ liệu trình bày theo hợp đồng mà Controller cung cấp.
+The Model does not need to know which form, URL, or template the request came from. This allows the same business logic to be used by multiple Controllers or multiple communication channels. Similarly, the View does not need to know whether the object is stored with JDBC or JPA; it only needs presentation data matching the contract provided by the Controller.
 
-### Model không nên phụ thuộc vào giao diện
+### The Model Should Not Depend on the UI
 
-Nếu một entity chứa tên template, mã HTML hoặc thông tin riêng của HTTP request, Model đã bị gắn với một cách trình bày cụ thể. Điều đó khiến cùng một nghiệp vụ khó được sử dụng trong API, ứng dụng di động hoặc tác vụ nền.
+If an entity contains template names, HTML markup, or HTTP request-specific details, the Model has become coupled to a particular presentation mechanism. That makes the same business logic difficult to reuse in an API, a mobile application, or a background job.
 
-Thay vì trả HTML từ Model, hãy trả kết quả có ý nghĩa nghiệp vụ. Controller có thể chuyển kết quả thành thuộc tính View, JSON hoặc response khác tùy kênh giao tiếp.
+Instead of returning HTML from the Model, return a business-meaningful result. The Controller can convert that result into View attributes, JSON, or another response depending on the communication channel.
 
-### Model không nên nhận dữ liệu đầu vào thiếu kiểm soát
+### The Model Should Not Accept Uncontrolled Input Data
 
-Không nên bind trực tiếp toàn bộ request vào entity rồi cho phép thay đổi mọi trường. Request có thể chứa các thuộc tính mà người dùng không được phép sửa như `ownerId`, `role`, `approved` hoặc `status`. Hãy dùng form object hoặc command chỉ chứa các trường được phép, sau đó để dịch vụ nghiệp vụ xác định những giá trị tin cậy từ ngữ cảnh đã xác thực.
+Do not bind the entire request directly into an entity and allow every field to be modified. A request may include attributes the user is not allowed to edit, such as `ownerId`, `role`, `approved`, or `status`. Use a form object or command containing only permitted fields, then let the business service determine trusted values from the authenticated context.
 
-## Luồng xử lý một hành động nghiệp vụ
+## Processing Flow of a Business Action
 
-Giả sử người dùng muốn hoàn thành một công việc. Controller nhận request và gọi dịch vụ. Dịch vụ tìm công việc qua repository, yêu cầu entity thực hiện hành vi `complete()`, rồi lưu thay đổi. Nếu trạng thái hiện tại không cho phép hoàn thành, Model từ chối hành động và Controller chuyển kết quả lỗi thành phản hồi phù hợp.
+Suppose a user wants to complete a task. The Controller receives the request and invokes a service. The service looks up the task via the repository, instructs the entity to execute `complete()`, and saves the change. If the current state does not allow completion, the Model rejects the action and the Controller translates the error result into an appropriate response.
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
+    actor User as User
     participant Controller
     participant Service as TaskService
     participant Repository as TaskRepository
@@ -211,49 +211,49 @@ sequenceDiagram
     Service->>Repository: findById(42)
     Repository-->>Service: Task
     Service->>Task: complete()
-    alt Chuyển trạng thái hợp lệ
-        Task-->>Service: Trạng thái đã cập nhật
+    alt Valid state transition
+        Task-->>Service: State updated
         Service->>Repository: save(Task)
-        Repository-->>Service: Đã lưu
-        Service-->>Controller: Thành công
-    else Vi phạm quy tắc trạng thái
-        Task-->>Service: Báo lỗi nghiệp vụ
-        Service-->>Controller: Kết quả thất bại
+        Repository-->>Service: Saved
+        Service-->>Controller: Success
+    else State rule violation
+        Task-->>Service: Business error raised
+        Service-->>Controller: Failure result
     end
-    Controller-->>User: Redirect hoặc lỗi phù hợp
+    Controller-->>User: Redirect or appropriate error
 ```
 
-Trong ứng dụng thực tế, thao tác đọc, kiểm tra và lưu thường cần nằm trong một ranh giới transaction phù hợp để tránh cập nhật dở dang. Nếu có nhiều request đồng thời thay đổi cùng một đối tượng, cần cân nhắc khóa lạc quan, khóa bi quan hoặc cơ chế đồng bộ phù hợp để bảo vệ trạng thái.
+In a real application, the read, check, and save operations usually need to be inside an appropriate transaction boundary to avoid partial updates. If multiple concurrent requests modify the same object, consider optimistic locking, pessimistic locking, or an appropriate synchronization mechanism to protect state.
 
-## Xử lý lỗi và bảo vệ trạng thái
+## Error Handling and State Protection
 
-Model nên phân biệt lỗi do dữ liệu không hợp lệ với lỗi do hành động không được phép trong trạng thái hiện tại. Ví dụ:
+The Model should distinguish errors caused by invalid data from errors caused by actions not allowed in the current state. For example:
 
-- Tiêu đề rỗng là dữ liệu không hợp lệ khi tạo công việc.
-- Hoàn thành một công việc đã hủy là hành động vi phạm quy tắc trạng thái.
-- Không tìm thấy công việc là kết quả truy xuất không có đối tượng tương ứng.
-- Người dùng không có quyền hoàn thành công việc là lỗi phân quyền, thường được xác định bởi tầng bảo mật hoặc dịch vụ nghiệp vụ dựa trên danh tính đáng tin cậy.
+- A blank title is invalid data when creating a task.
+- Completing a cancelled task is an action violating state rules.
+- Not finding a task is a lookup result with no matching object.
+- A user lacking permission to complete a task is an authorization error, usually determined by the security layer or business service based on a trusted identity.
 
-Controller có trách nhiệm ánh xạ các kết quả này thành trạng thái HTTP hoặc thông báo cho View. Không nên gửi stack trace, câu lệnh SQL hay thông tin nội bộ của hệ thống cho người dùng. Đồng thời, lỗi cần đủ rõ để có thể ghi log và điều tra ở phía máy chủ.
+The Controller is responsible for mapping these results to HTTP statuses or messages for the View. Stack traces, SQL statements, or internal system details should not be sent to the user. At the same time, errors should be clear enough to log and investigate on the server side.
 
-Đối với những thao tác quan trọng, cần xem xét tính nguyên tử: hoặc toàn bộ thay đổi nghiệp vụ được lưu, hoặc không có thay đổi dở dang. Transaction thường được quản lý ở tầng dịch vụ ứng dụng. Model bảo vệ quy tắc đối tượng, còn transaction bảo vệ tính nhất quán của nhóm thao tác lưu trữ.
+For critical operations, consider atomicity: either all business changes are persisted, or no partial changes are left behind. Transactions are typically managed at the application service layer. The Model protects object rules, while transactions protect the consistency of a group of storage operations.
 
-## Kiểm thử Model
+## Testing the Model
 
-Vì Model chứa quy tắc nghiệp vụ, nhiều trường hợp có thể được kiểm thử mà không cần khởi chạy web server, render HTML hay gửi HTTP request.
+Because the Model contains business rules, many cases can be tested without starting a web server, rendering HTML, or sending HTTP requests.
 
-Với `Task`, các trường hợp kiểm thử có thể gồm:
+For `Task`, test cases can include:
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Result |
 |---|---|
-| Tạo công việc với tiêu đề hợp lệ | Công việc có trạng thái `OPEN` |
-| Tạo công việc với tiêu đề rỗng | Từ chối bằng lỗi dữ liệu |
-| Bắt đầu công việc đang mở | Chuyển sang `IN_PROGRESS` |
-| Hoàn thành công việc đang thực hiện | Chuyển sang `COMPLETED` |
-| Hoàn thành công việc đang mở | Từ chối theo quy tắc trạng thái |
-| Hủy công việc đã hoàn thành | Từ chối theo quy tắc trạng thái |
+| Create a task with a valid title | Task has status `OPEN` |
+| Create a task with a blank title | Rejected with a data validation error |
+| Start an open task | Transitions to `IN_PROGRESS` |
+| Complete an in-progress task | Transitions to `COMPLETED` |
+| Complete an open task | Rejected by state rules |
+| Cancel a completed task | Rejected by state rules |
 
-Một kiểm thử đơn vị cho hành vi hoàn thành có thể viết như sau:
+A unit test for completion behavior can be written as follows:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -264,7 +264,7 @@ import org.junit.jupiter.api.Test;
 class TaskTest {
     @Test
     void completesTaskThatIsInProgress() {
-        Task task = new Task(42L, "Viết tài liệu");
+        Task task = new Task(42L, "Write documentation");
         task.start();
 
         task.complete();
@@ -274,38 +274,38 @@ class TaskTest {
 
     @Test
     void cannotCompleteTaskThatIsStillOpen() {
-        Task task = new Task(42L, "Viết tài liệu");
+        Task task = new Task(42L, "Write documentation");
 
         assertThrows(IllegalStateException.class, task::complete);
     }
 }
 ```
 
-Các kiểm thử dịch vụ nghiệp vụ có thể dùng repository giả hoặc mock để xác minh việc tìm đối tượng, phối hợp hành vi và lưu kết quả. Kiểm thử tích hợp riêng sẽ xác minh mapping ORM, transaction và truy vấn thực tế. Không nên dựa hoàn toàn vào kiểm thử Controller để phát hiện mọi lỗi quy tắc miền.
+Business service tests can use fake or mock repositories to verify object lookup, behavior coordination, and saving results. Separate integration tests verify ORM mapping, transactions, and real queries. Do not rely solely on Controller tests to catch every domain rule error.
 
-## Dấu hiệu Model được thiết kế chưa tốt
+## Signs of a Poorly Designed Model
 
-Một số dấu hiệu thường gặp:
+Some common warning signs include:
 
-- **Model chỉ có getter và setter:** mọi quy tắc nằm rải rác trong Controller hoặc dịch vụ khác. Hãy đưa hành vi gắn trực tiếp với trạng thái về đối tượng miền.
-- **Model phụ thuộc HTTP hoặc giao diện:** entity biết URL, session, template hoặc mã HTML. Hãy giữ những chi tiết đó ở ranh giới giao tiếp và trình bày.
-- **Model phụ thuộc ORM quá sâu:** quy tắc nghiệp vụ chỉ hoạt động khi có persistence context hoặc truy vấn cụ thể. Hãy cân nhắc tách hợp đồng lưu trữ và đối tượng miền nếu điều này cản trở kiểm thử.
-- **Controller thay đổi trạng thái tùy ý:** Controller gọi nhiều setter để tạo ra một trạng thái phức tạp mà không kiểm tra chuyển đổi. Hãy cung cấp hành vi có tên rõ ràng để Model bảo vệ quy tắc.
-- **Một lớp Model chứa mọi thứ:** một lớp vừa quản lý tài khoản, thanh toán, thông báo và truy cập mạng. Hãy chia theo khái niệm và trách nhiệm nghiệp vụ có ý nghĩa.
-- **Dùng entity làm form cho mọi thao tác:** request có thể ghi đè trường nhạy cảm. Hãy giới hạn dữ liệu đầu vào bằng form object hoặc command.
+- **The Model has only getters and setters:** all rules are scattered across Controllers or other services. Move behavior directly tied to state back into the domain object.
+- **The Model depends on HTTP or the UI:** entities know about URLs, sessions, templates, or HTML markup. Keep those details at the communication and presentation boundaries.
+- **The Model depends too deeply on the ORM:** business rules only work when a persistence context or specific query is present. Consider separating persistence contracts from domain objects if this hinders testing.
+- **The Controller mutates state arbitrarily:** the Controller calls multiple setters to construct a complex state without checking transitions. Provide clearly named behaviors so the Model enforces its rules.
+- **One Model class contains everything:** a single class manages accounts, billing, notifications, and network access. Split it according to meaningful business concepts and responsibilities.
+- **Using the entity as the form for every operation:** requests can overwrite sensitive fields. Restrict input data using a form object or command.
 
-Không cần áp dụng mô hình miền phức tạp cho mọi ứng dụng. Nếu dữ liệu và quy tắc đơn giản, một lớp Model gọn có thể đủ. Khi trạng thái có nhiều chuyển đổi, quy tắc liên quan đến nhiều đối tượng hoặc yêu cầu lưu trữ thay đổi, hãy tách thành phần dựa trên vấn đề thực tế.
+A complex domain model is not needed for every application. If data and rules are simple, a lean Model class may suffice. When state has many transitions, rules span multiple objects, or storage requirements change, split components based on the actual problem.
 
-## Câu hỏi tự đánh giá
+## Self-Review Questions
 
-Khi xem xét Model của một chức năng, hãy tự hỏi:
+When reviewing the Model of a feature, ask yourself:
 
-1. Những khái niệm nghiệp vụ nào đang được biểu diễn?
-2. Trạng thái nào hợp lệ và những chuyển đổi nào được cho phép?
-3. Bất biến nào phải luôn được bảo vệ?
-4. Hành vi nào thuộc về entity và hành vi nào cần dịch vụ phối hợp?
-5. Chi tiết lưu trữ có đang làm rò rỉ vào quy tắc nghiệp vụ không?
-6. Model có phụ thuộc vào HTTP, Controller hoặc template không?
-7. Có thể kiểm thử quy tắc chính mà không cần dựng giao diện không?
+1. Which business concepts are being represented?
+2. Which states are valid, and which transitions are allowed?
+3. Which invariants must always be protected?
+4. Which behaviors belong on the entity, and which require a coordinating service?
+5. Are storage details leaking into business rules?
+6. Does the Model depend on HTTP, Controllers, or templates?
+7. Can core rules be tested without spinning up the UI?
 
-Một Model tốt làm cho trạng thái và hành vi nghiệp vụ trở nên dễ hiểu, giữ các quy tắc quan trọng ở nơi có thể bảo vệ chúng, và cung cấp hợp đồng ổn định để Controller điều phối còn View trình bày kết quả.
+A good Model makes business state and behavior easy to understand, keeps critical rules where they can be enforced, and provides a stable contract for the Controller to coordinate and the View to present results.

@@ -1,33 +1,33 @@
-# Euclid để tìm ước chung lớn nhất
+# Euclid's Algorithm for Greatest Common Divisor
 
-## 1. Bài toán và định nghĩa
+## 1. Problem and Definition
 
-Cho hai số nguyên a và b, **ước chung lớn nhất** (ƯCLN, GCD — greatest common divisor) là số nguyên dương lớn nhất chia hết cả a lẫn b, miễn là ít nhất một số khác 0. Ký hiệu d | a nghĩa là a = d*k với k nguyên.
+Given two integers `a` and `b`, the **greatest common divisor** (GCD) is the largest positive integer that divides both `a` and `b`, provided at least one of them is nonzero. The notation `d | a` means `a = d*k` for some integer `k`.
 
 ```text
-Ước dương của 48: 1, 2, 3, 4, 6, 8, 12, 16, 24, 48
-Ước dương của 18: 1, 2, 3, 6, 9, 18
-Ước chung: 1, 2, 3, 6
+Positive divisors of 48: 1, 2, 3, 4, 6, 8, 12, 16, 24, 48
+Positive divisors of 18: 1, 2, 3, 6, 9, 18
+Common divisors: 1, 2, 3, 6
 gcd(48,18) = 6
 ```
 
-Thử tất cả các ước phù hợp với số nhỏ, nhưng quá chậm với dữ liệu lớn. **Thuật toán Euclid** dùng phép chia có dư, giải bài toán với rất ít vòng lặp.
+Testing all divisors works for small numbers, but is too slow for large inputs. **Euclid's algorithm** uses division with remainder and solves the problem in very few iterations.
 
-### 1.1. Dấu và số 0
+### 1.1. Signs and Zero
 
-GCD được trả về **không âm**. Đổi dấu không đổi các ước dương, nên gcd(a,b)=gcd(|a|,|b|). Ví dụ gcd(-54,24)=6.
+The returned GCD is **nonnegative**. Changing signs does not change positive divisors, so `gcd(a,b)=gcd(|a|,|b|)`. For example, `gcd(-54,24)=6`.
 
-Nếu a khác 0: gcd(a,0)=gcd(0,a)=|a|. Chẳng hạn gcd(0,-54)=54.
+If `a` is nonzero: `gcd(a,0)=gcd(0,a)=|a|`. For example, `gcd(0,-54)=54`.
 
-Riêng gcd(0,0) **không xác định** theo định nghĩa toán học là ước chung dương lớn nhất, vì mọi số dương đều chia 0. Nhiều thư viện lập trình quy ước gcd(0,0)=0 để tiện gộp GCD. **Mã trong bài này dùng quy ước đó**, không nói 0 là ước dương lớn nhất.
+Specifically, `gcd(0,0)` is **undefined** under the mathematical definition of the greatest positive common divisor, because every positive integer divides `0`. Many programming libraries adopt the convention `gcd(0,0)=0` to make GCD folding convenient. **The code in this lesson uses that convention**, without claiming that `0` is the greatest positive divisor.
 
-### 1.2. Nguyên tố cùng nhau
+### 1.2. Coprime Numbers
 
-Hai số được gọi là nguyên tố cùng nhau (coprime) khi gcd(a,b)=1. Ví dụ gcd(8,15)=1 dù 8 và 15 đều là hợp số. Điều kiện này là quan hệ giữa hai số, không phải yêu cầu cả hai đều là số nguyên tố.
+Two numbers are called coprime when `gcd(a,b)=1`. For example, `gcd(8,15)=1` even though both `8` and `15` are composite. This condition is a relation between the two numbers, not a requirement that both be prime.
 
-## 2. Định lý Euclid từ phép chia có dư
+## 2. Euclid's Theorem from Division with Remainder
 
-Với a không âm, b dương, tồn tại duy nhất thương q và dư r sao cho a=q*b+r và 0<=r<b.
+For nonnegative `a` and positive `b`, there exist a unique quotient `q` and remainder `r` such that `a=q*b+r` and `0<=r<b`.
 
 ```text
 48 = 2 * 18 + 12
@@ -35,21 +35,21 @@ Với a không âm, b dương, tồn tại duy nhất thương q và dư r sao c
 12 = 2 * 6  + 0
 ```
 
-**Định lý trung tâm:** gcd(a,b)=gcd(b,a%b), với b>0 và a,b không âm.
+**Core theorem:** `gcd(a,b)=gcd(b,a%b)`, for `b>0` and `a,b` nonnegative.
 
-### 2.1. Chứng minh tập ước chung được bảo toàn
+### 2.1. Proof That the Set of Common Divisors Is Preserved
 
-Đặt r=a-q*b. Nếu d chia cả a và b, d cũng chia hiệu a-q*b, tức d chia r. Ngược lại, nếu d chia cả b và r, d chia tổng q*b+r=a. Vậy tập ước chung của cặp (a,b) bằng tập ước chung của cặp (b,r); hai cặp có GCD như nhau.
+Let `r=a-q*b`. If `d` divides both `a` and `b`, `d` also divides the difference `a-q*b`, meaning `d` divides `r`. Conversely, if `d` divides both `b` and `r`, `d` divides the sum `q*b+r=a`. Therefore, the set of common divisors of `(a,b)` equals the set of common divisors of `(b,r)`; the two pairs have the same GCD.
 
-Đây là **bất biến**: mỗi vòng lặp thay cặp hiện tại bằng cặp nhỏ hơn mà không thay đổi GCD.
+This is the **invariant**: each iteration replaces the current pair with a smaller pair without changing the GCD.
 
-### 2.2. Chứng minh tính dừng
+### 2.2. Proof of Termination
 
-Khi b>0 và đầu vào đã không âm, r=a%b luôn thỏa 0<=r<b. Sau bước (a,b) -> (b,r), thành phần thứ hai giảm nghiêm ngặt trong tập số nguyên không âm. Không tồn tại dãy giảm vô hạn như thế, nên thuật toán kết thúc tại b=0; khi đó GCD chính là a.
+When `b>0` and the inputs are nonnegative, `r=a%b` always satisfies `0<=r<b`. After the step `(a,b) -> (b,r)`, the second component strictly decreases within the nonnegative integers. No infinite strictly decreasing sequence of nonnegative integers exists, so the algorithm terminates at `b=0`; at that point, the GCD is `a`.
 
-Chứng minh tính đúng hoàn chỉnh gồm: **bất biến bảo toàn GCD**, **tính dừng** và **giá trị trả về đúng khi b=0**.
+A complete correctness proof consists of: **the invariant preserving the GCD**, **termination**, and **returning the right value when `b=0`**.
 
-## 3. Euclid dạng lặp
+## 3. Iterative Euclid's Algorithm
 
 ```text
 gcdNonnegative(a,b):
@@ -60,32 +60,32 @@ gcdNonnegative(a,b):
     return a
 ```
 
-Mô phỏng gcd(48,18):
+Trace of `gcd(48,18)`:
 
-| Vòng | a | b | r=a%b | Cặp mới |
+| Iter | a | b | r=a%b | New pair |
 |---:|---:|---:|---:|---|
 | 1 | 48 | 18 | 12 | (18,12) |
 | 2 | 18 | 12 | 6 | (12,6) |
 | 3 | 12 | 6 | 0 | (6,0) |
 
-Trả 6. Nếu a<b, thuật toán tự hoán vai trò trong vòng đầu: (18,48) -> (48,18). Nếu b=0 từ đầu, không chạy vòng nào và trả a.
+Returns `6`. If `a<b`, the algorithm automatically swaps their roles in the first iteration: `(18,48) -> (48,18)`. If `b=0` initially, zero iterations run and `a` is returned.
 
-### 3.1. Không được cập nhật sai thứ tự
+### 3.1. Do Not Update in the Wrong Order
 
 ```java
-// Sai: mất giá trị a trước khi tính số dư
+// Wrong: loses the old value of a before computing the remainder
 a = b;
 b = a % b;
 
-// Đúng: giữ a cũ trong phép chia dư
+// Right: preserve the old a during the modulo operation
 long r = a % b;
 a = b;
 b = r;
 ```
 
-Và không bao giờ tính phép a%b khi b bằng 0, vì Java ném ArithmeticException cho phép chia/lấy dư số nguyên với 0.
+And never evaluate `a%b` when `b` is `0`, because Java throws `ArithmeticException` on integer division/remainder by zero.
 
-### 3.2. Dạng đệ quy
+### 3.2. Recursive Form
 
 ```java
 static long gcdRecursiveNonnegative(long a, long b) {
@@ -94,19 +94,19 @@ static long gcdRecursiveNonnegative(long a, long b) {
 }
 ```
 
-Đây là đoạn minh họa **không độc lập**, giả định a,b là long không âm. Dạng đệ quy bám sát công thức toán học nhưng dùng thêm stack frame cho từng bước; dạng lặp dùng bộ nhớ phụ hằng số.
+This is a **non-standalone** snippet assuming `a,b` are nonnegative `long` values. The recursive form closely follows the mathematical formula but allocates an extra stack frame per step; the iterative form uses constant auxiliary memory.
 
-## 4. Vì sao dùng modulo thay vì trừ liên tiếp?
+## 4. Why Use Modulo Instead of Repeated Subtraction?
 
-Với a>=b>0, ta cũng có gcd(a,b)=gcd(a-b,b). Nhưng phiên bản trừ số nhỏ khỏi số lớn liên tục có thể rất chậm. Ví dụ a=1_000_000_000, b=1 có thể cần gần một tỷ lần trừ; trong khi a%1=0 ở vòng đầu.
+For `a>=b>0`, we also have `gcd(a,b)=gcd(a-b,b)`. However, repeatedly subtracting the smaller number from the larger one can be extremely slow. For instance, `a=1_000_000_000, b=1` would take nearly one billion subtractions, whereas `a%1=0` in the very first iteration.
 
-Biến thể trừ còn dễ bị lặp vô hạn nếu một đầu vào bằng 0 mà không có điều kiện xử lý. Phép chia có dư gộp nhiều phép trừ vào một phép toán.
+The subtraction variant is also prone to infinite loops if one input is `0` without a special guard. Division with remainder collapses many subtractions into a single operation.
 
-## 5. Độ phức tạp và số Fibonacci
+## 5. Complexity and Fibonacci Numbers
 
-Với a,b cùng dương và M=min(a,b), Euclid thực hiện **O(log M) phép chia có dư**. Trực giác: với a>=b, nếu r=a%b lớn hơn b/2, thì số dư ở bước tiếp theo là b-r nhỏ hơn b/2; nếu r đã không lớn hơn b/2 thì đạt giảm đôi ngay. Như vậy tối đa hai bước làm số thứ hai giảm ít nhất một nửa.
+For positive `a,b` and `M=min(a,b)`, Euclid's algorithm performs **O(log M) divisions with remainder**. Intuition: for `a>=b`, if `r=a%b` is greater than `b/2`, then the next remainder `b-r` is less than `b/2`; if `r` is already at most `b/2`, halving occurs immediately. Thus, at most two steps reduce the second argument by at least half.
 
-Đầu vào là hai số Fibonacci liên tiếp thường làm Euclid cần nhiều bước:
+Inputs consisting of two consecutive Fibonacci numbers typically require many steps:
 
 ```text
 gcd(13,8):
@@ -117,31 +117,31 @@ gcd(13,8):
  2 % 1 = 0
 ```
 
-Trong mô hình RAM với số máy có độ rộng cố định, mỗi phép chia dư được tính là O(1), thời gian là O(log M) và bộ nhớ bản lặp O(1). Nhưng với **BigInteger**, một phép chia trên số dài nhiều bit không phải O(1); số vòng logarithmic không đồng nghĩa tổng thời gian bit chỉ O(log M). Với a=0 hoặc b=0, thuật toán dừng ngay hay sau một vòng, không dùng log(0).
+In the RAM model with fixed-width machine words, each remainder operation is `O(1)`, so time complexity is `O(log M)` and iterative auxiliary space is `O(1)`. With **`BigInteger`**, however, dividing multi-bit numbers is not `O(1)`; a logarithmic number of iterations does not mean total bit complexity is `O(log M)`. When `a=0` or `b=0`, the algorithm stops immediately or after one iteration, without `log(0)`.
 
-## 6. Số âm và bẫy Long.MIN_VALUE
+## 6. Negative Numbers and the `Long.MIN_VALUE` Trap
 
-Java long có miền [-2^63,2^63-1]. Giá trị nhỏ nhất Long.MIN_VALUE=-9223372036854775808; trị tuyệt đối của nó là 9223372036854775808, **không biểu diễn được bằng long dương**. Vì vậy Math.abs(Long.MIN_VALUE) vẫn là số âm.
+Java `long` spans `[-2^63, 2^63-1]`. The minimum value `Long.MIN_VALUE=-9223372036854775808` has absolute value `9223372036854775808`, which **cannot be represented as a positive `long`**. Consequently, `Math.abs(Long.MIN_VALUE)` remains negative.
 
 ```java
 long x = Long.MIN_VALUE;
-long y = Math.abs(x); // y vẫn là Long.MIN_VALUE!
+long y = Math.abs(x); // y is still Long.MIN_VALUE!
 ```
 
-Đặc biệt gcd(Long.MIN_VALUE,0) = 2^63, kết quả **thực sự vượt Long.MAX_VALUE**. Không thể hứa hàm long gcd(long,long) luôn trả chính xác GCD không âm cho mọi signed long.
+In particular, `gcd(Long.MIN_VALUE,0) = 2^63`, a result that **actually exceeds `Long.MAX_VALUE`**. No `long gcd(long,long)` function can promise to always return the exact nonnegative GCD for every signed `long`.
 
-Giải pháp: hoặc **hạn chế đầu vào không âm**, hoặc chuyển số nguyên sang BigInteger trước khi gọi abs(). Chương trình độc lập bên dưới cung cấp hai hàm: gcdLongNonnegative nhận long không âm; gcd(BigInteger,BigInteger) nhận giá trị có dấu và hỗ trợ biên Long.MIN_VALUE.
+Solutions: either **restrict inputs to nonnegative values**, or convert integers to `BigInteger` before calling `abs()`. The standalone program below provides two methods: `gcdLongNonnegative` accepts nonnegative `long`s; `gcd(BigInteger,BigInteger)` accepts signed values and handles the `Long.MIN_VALUE` boundary.
 
-Toán tử Java % trên số âm là remainder có thể âm (ví dụ -7 % 3 == -1). Chứng minh giảm dần ở trên áp dụng cho hai số **không âm**; hàm BigInteger chuẩn hóa dấu trước vòng Euclid.
+Java's `%` operator on negative numbers is a remainder that can be negative (e.g., `-7 % 3 == -1`). The decreasing proof above applies to two **nonnegative** numbers; the `BigInteger` implementation normalizes signs before the Euclidean loop.
 
-## 7. GCD nhiều số, BCNN và phân số
+## 7. Multi-Argument GCD, LCM, and Fraction Reduction
 
-### 7.1. GCD một dãy
+### 7.1. GCD of an Array
 
-GCD có tính kết hợp: gcd(gcd(a,b),c)=gcd(a,gcd(b,c)). Vì gcd(0,x)=|x|, có thể gộp từ g=0:
+GCD is associative: `gcd(gcd(a,b),c)=gcd(a,gcd(b,c))`. Since `gcd(0,x)=|x|`, we can fold starting from `g=0`:
 
 ```text
-Dãy: [0,18,-24,30]
+Sequence: [0,18,-24,30]
 g=0
 g=gcd(0,0)=0
 g=gcd(0,18)=18
@@ -149,62 +149,62 @@ g=gcd(18,-24)=6
 g=gcd(6,30)=6
 ```
 
-GCD cả dãy bằng 6. Với mảng rỗng, chương trình trả 0 theo quy ước fold. Tính kết hợp cũng cho phép xây **segment tree GCD** để truy vấn đoạn.
+The GCD of the entire sequence is `6`. For an empty array, the program returns `0` by fold convention. Associativity also enables building a **GCD segment tree** for range queries.
 
-### 7.2. BCNN (LCM)
+### 7.2. LCM
 
-Với ít nhất một số khác 0: gcd(a,b) * lcm(a,b) = |a*b|. Ta quy ước lcm(a,0)=0, kể cả lcm(0,0)=0.
+When at least one number is nonzero: `gcd(a,b) * lcm(a,b) = |a*b|`. By convention, `lcm(a,0)=0`, including `lcm(0,0)=0`.
 
-Để giảm nguy cơ tràn, tính (|a| / gcd(a,b)) * |b| sau khi kiểm tra a,b khác 0, thay vì nhân a*b trước rồi mới chia. Nhưng ngay cả phép nhân cuối vẫn có thể tràn long: khi cần kết quả chính xác dùng BigInteger.
+To reduce overflow risk, compute `(|a| / gcd(a,b)) * |b|` after checking that `a` and `b` are nonzero, rather than multiplying `a*b` before dividing. Even the final multiplication can still overflow `long`: when exact results are needed, use `BigInteger`.
 
-Ví dụ gcd(21,6)=3, lcm(21,6)=42, và 3*42=126=|21*6|.
+For example, `gcd(21,6)=3`, `lcm(21,6)=42`, and `3*42=126=|21*6|`.
 
-### 7.3. Rút gọn phân số
+### 7.3. Fraction Reduction
 
-Với phân số p/q, yêu cầu q khác 0, đặt g=gcd(p,q) và rút gọn về (p/g)/(q/g). Ví dụ -84/126=-2/3 do g=42. Có thể đổi dấu cả tử/mẫu để mẫu dương. Tuyệt đối không chia cho gcd(0,0)=0 để xử lý phân số 0/0; phân số ấy không hợp lệ.
+For a fraction `p/q`, require `q != 0`, set `g=gcd(p,q)`, and reduce to `(p/g)/(q/g)`. For example, `-84/126=-2/3` since `g=42`. You can flip both numerator and denominator signs to keep the denominator positive. Never divide by `gcd(0,0)=0` to handle `0/0`; that fraction is invalid.
 
-## 8. Euclid mở rộng và hệ số Bézout
+## 8. Extended Euclid and Bézout Coefficients
 
-Euclid mở rộng tìm thêm hai hệ số x,y thỏa **a*x + b*y = gcd(a,b)**. Ví dụ 240*(-9) + 46*47 = 2 và (-54)*(-1) + 24*(-2) = 6.
+Extended Euclid additionally finds two coefficients `x,y` satisfying **`a*x + b*y = gcd(a,b)`**. For example, `240*(-9) + 46*47 = 2` and `(-54)*(-1) + 24*(-2) = 6`.
 
-Đặt A=|a|, B=|b|. Duy trì các bất biến:
+Let `A=|a|`, `B=|b|`. Maintain the invariants:
 
 ```text
 oldR = A*oldS + B*oldT
 r    = A*s    + B*t
 
-Khởi tạo:
+Initialization:
 oldR=A; r=B
 oldS=1; s=0
 oldT=0; t=1
 ```
 
-Với thương q=oldR/r, tính **từ giá trị cũ**: nextR=oldR-q*r, nextS=oldS-q*s, nextT=oldT-q*t. Sau đó chuyển (oldR,r)=(r,nextR), (oldS,s)=(s,nextS), (oldT,t)=(t,nextT). Hai bất biến vẫn đúng vì tổ hợp tuyến tính được bảo toàn.
+With quotient `q=oldR/r`, compute **from old values**: `nextR=oldR-q*r`, `nextS=oldS-q*s`, `nextT=oldT-q*t`. Then shift `(oldR,r)=(r,nextR)`, `(oldS,s)=(s,nextS)`, `(oldT,t)=(t,nextT)`. Both invariants remain true because linear combinations are preserved.
 
-Khi r=0, oldR là GCD của A,B và oldS,oldT là hệ số. Để trả đẳng thức theo a,b có dấu, lấy x=oldS*sign(a), y=oldT*sign(b), quy ước sign(0)=0.
+When `r=0`, `oldR` is the GCD of `A,B`, and `oldS,oldT` are the coefficients. To return the identity for signed `a,b`, set `x=oldS*sign(a)`, `y=oldT*sign(b)`, with convention `sign(0)=0`.
 
-Với (a,b)=(0,0), bản mẫu trả g=0, x=y=0, thỏa 0=0. Không được cập nhật oldR trước khi tính nextR; nếu không, hệ số Bézout có thể sai dù GCD trông đúng.
+For `(a,b)=(0,0)`, the sample returns `g=0, x=y=0`, satisfying `0=0`. Never overwrite `oldR` before computing `nextR`; otherwise, the Bézout coefficients can be wrong even if the GCD looks right.
 
-## 9. Nghịch đảo modulo và đồng dư
+## 9. Modular Inverse and Congruences
 
-Với modulus m>1, x là **nghịch đảo modulo** của a khi a*x ≡ 1 (mod m). Điều kiện cần và đủ: **gcd(a,m)=1**.
+For modulus `m>1`, `x` is the **modular inverse** of `a` if `a*x ≡ 1 (mod m)`. Necessary and sufficient condition: **`gcd(a,m)=1`**.
 
-Nếu có nghịch đảo thì a*x+m*y=1 nên mọi ước chung phải chia 1. Nếu gcd=1 thì đẳng thức Bézout cho a*x+m*y=1 và lấy modulo m được nghịch đảo. Dùng x.mod(m) của BigInteger để trả kết quả không âm.
+If an inverse exists, then `a*x+m*y=1`, so every common divisor must divide `1`. If `gcd=1`, Bézout's identity gives `a*x+m*y=1`, and taking modulo `m` yields the inverse. Use `BigInteger`'s `x.mod(m)` to return a nonnegative result.
 
 ```text
-inverse(3 mod 11) = 4       vì 3*4 = 12 ≡ 1 (mod 11)
-inverse(-3 mod 11) = 7      vì -3*7 = -21 ≡ 1 (mod 11)
-inverse(6 mod 9) = NONE    vì gcd(6,9)=3
+inverse(3 mod 11) = 4       because 3*4 = 12 ≡ 1 (mod 11)
+inverse(-3 mod 11) = 7      because -3*7 = -21 ≡ 1 (mod 11)
+inverse(6 mod 9) = NONE     because gcd(6,9)=3
 ```
 
-Với đồng dư a*x ≡ b (mod m), m>0, đặt d=gcd(a,m). Phương trình có nghiệm nguyên nếu và chỉ nếu d chia b. Ví dụ 6*x ≡ 8 (mod 14) có d=2, tương đương 3*x ≡ 4 (mod 7), suy ra x ≡ 6 (mod 7), ứng với hai lớp 6,13 modulo 14.
+For the congruence `a*x ≡ b (mod m)`, `m>0`, let `d=gcd(a,m)`. The equation has integer solutions if and only if `d` divides `b`. For example, `6*x ≡ 8 (mod 14)` has `d=2`, equivalent to `3*x ≡ 4 (mod 7)`, yielding `x ≡ 6 (mod 7)`, corresponding to the two residue classes `6,13` modulo `14`.
 
-Euclid là thuật toán về **tính chia hết trên số nguyên**: nó không tự tìm mọi thừa số nguyên tố, không áp dụng trực tiếp cho số thực sai số, và không thay một bộ giải phương trình tổng quát.
+Euclid's algorithm is an algorithm about **integer divisibility**: it does not automatically find all prime factors, does not apply directly to floating-point numbers with rounding error, and does not replace a general equation solver.
 
 
-## 10. Chương trình Java 17+ hoàn chỉnh
+## 10. Complete Java 17+ Program
 
-Chương trình tự cài Euclid, Euclid mở rộng, GCD mảng, BCNN và nghịch đảo modulo; kiểm thử GCD bằng **duyệt ước số nhỏ** và **BigInteger.gcd của thư viện**. Tên tệp: `EuclidGcdDemo.java`.
+The program implements Euclid's algorithm, Extended Euclid, array GCD, LCM, and modular inverse; it tests GCD against **brute-force small divisor search** and **the standard library `BigInteger.gcd`**. Filename: `EuclidGcdDemo.java`.
 
 ```java
 import java.math.BigInteger;
@@ -310,7 +310,7 @@ public final class EuclidGcdDemo {
         return z.x().mod(modulus);
     }
 
-    // Oracle theo dinh nghia; chi goi voi |a|,|b| <= 1000.
+    // Oracle by definition; only call with |a|,|b| <= 1000.
     private static int bruteGcdSmall(int a, int b) {
         int x = Math.abs(a), y = Math.abs(b);
         if (x == 0) return y;
@@ -495,14 +495,14 @@ public final class EuclidGcdDemo {
 }
 ```
 
-Lưu mã trong tệp UTF-8 có tên `EuclidGcdDemo.java` và chạy JDK 17+:
+Save the code in a UTF-8 file named `EuclidGcdDemo.java` and run with JDK 17+:
 
 ```bash
 javac -encoding UTF-8 EuclidGcdDemo.java
 java EuclidGcdDemo
 ```
 
-**Đầu ra chuẩn:**
+**Standard output:**
 
 ```text
 gcdLong(48,18)=6
@@ -533,19 +533,19 @@ Random GCD-LCM: 2000
 ```
 
 
-## 11. Kiểm thử độc lập và tính đúng của chương trình
+## 11. Independent Testing and Program Correctness
 
-**Oracle 1 — chia thử ước dương:** với đầu vào nhỏ, kiểm tra từng ước từ 1 đến min(|a|,|b|), chọn ước chung lớn nhất. Đây là cách dựa trên định nghĩa, không dùng recurrence Euclid; phù hợp để phát hiện lỗi cập nhật cặp số.
+**Oracle 1 — trial division of positive divisors:** for small inputs, test every divisor from `1` to `min(|a|,|b|)` and pick the largest common divisor. This is definition-based and does not use Euclid's recurrence, making it effective at catching pair-update bugs.
 
-**Oracle 2 — BigInteger.gcd của thư viện:** với signed long và số 256-bit, so kết quả hàm tự cài với thư viện chuẩn. Không thể chia thử tới căn của những số có hàng trăm bit trong thời gian hợp lý.
+**Oracle 2 — library `BigInteger.gcd`:** for signed `long` and 256-bit numbers, compare our custom implementation against the standard library. Trial division up to the square root of numbers with hundreds of bits is infeasible in reasonable time.
 
-**Oracle 3 — đẳng thức Bézout:** với mỗi kết quả (g,x,y), kiểm a*x+b*y=g và g khớp GCD oracle. Chỉ so g là chưa đủ để phát hiện lỗi hệ số.
+**Oracle 3 — Bézout identity:** for each `(g,x,y)` result, verify `a*x+b*y=g` and that `g` matches the GCD oracle. Comparing `g` alone is insufficient to catch coefficient errors.
 
-**Oracle 4 — hệ thức GCD–LCM:** kiểm gcd(a,b)*lcm(a,b)=|a*b| và lcm>=0, kể cả khi một số bằng 0.
+**Oracle 4 — GCD–LCM relation:** verify `gcd(a,b)*lcm(a,b)=|a*b|` and `lcm>=0`, including when one argument is `0`.
 
-Chương trình dùng seed Random(392L), kiểm 3.000 cặp nhỏ, 2.500 cặp signed long, 1.500 cặp BigInteger 256-bit, 2.000 cặp Bézout và 2.000 cặp GCD–LCM. Những kiểm thử hữu hạn tăng độ tin cậy về implementation, nhưng **không thay thế chứng minh toán học** ở phần 2.
+The program uses seed `Random(392L)`, testing 3,000 small pairs, 2,500 signed `long` pairs, 1,500 256-bit `BigInteger` pairs, 2,000 Bézout pairs, and 2,000 GCD–LCM pairs. These finite tests increase confidence in the implementation, but **do not replace the mathematical proof** in Section 2.
 
-### 11.1. Những ca biên cần tự thử
+### 11.1. Boundary Cases to Test Yourself
 
 ```text
 gcd(48,18)=6
@@ -554,7 +554,7 @@ gcd(13,13)=13
 gcd(-54,24)=6
 gcd(-8,-12)=4
 gcd(0,-54)=54
-gcd(0,0)=0 (quy ước)
+gcd(0,0)=0 (by convention)
 gcd(8,15)=1
 gcd(Long.MIN_VALUE,0)=9223372036854775808
 gcdOf([0,18,-24,30])=6
@@ -564,83 +564,83 @@ inverse(3 mod 11)=4
 inverse(6 mod 9)=NONE
 ```
 
-## 12. Những lỗi thường gặp
+## 12. Common Pitfalls
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Trả số dư 0 thay vì số chia cuối | GCD dương bị báo 0 | Khi b=0 trả a |
-| Gán a=b rồi mới tính a%b | Mất giá trị a cũ | Lưu r trước |
-| Tính a%b với b=0 | Chia cho 0 | Vòng while(b!=0) |
-| Không xử lý số âm | GCD có thể mang dấu sai | Chuẩn hóa trị tuyệt đối an toàn |
-| Math.abs(Long.MIN_VALUE) | Vẫn là số âm | BigInteger hoặc hợp đồng không âm |
-| Hàm long nhận mọi signed long và hứa trả GCD không âm | Không chứa được 2^63 | Trả BigInteger |
-| Không nêu gcd(0,0) | Mơ hồ về kết quả | Quy ước rõ theo API |
-| Trừ liên tiếp cho số lớn | Quá nhiều vòng | Dùng modulo |
-| Nhân a*b trước khi chia GCD để tính LCM | Tràn long | Chia trước hoặc BigInteger |
-| LCM có số 0 nhưng vẫn chia cho GCD | Có thể chia 0 | Xử lý số 0 trước |
-| Nhầm coprime với cả hai số nguyên tố | Kết luận sai | Chỉ kiểm tra GCD=1 |
-| Ghi đè biến trong Euclid mở rộng | Hệ số Bézout sai | nextR/nextS/nextT trước khi gán |
-| Quên dấu a,b khi lấy hệ số | a*x+b*y không bằng g | Chỉnh bằng signum |
-| Tìm inverse khi GCD>1 | Trả nghịch đảo không tồn tại | Kiểm tra gcd(a,m)=1 |
-| Gọi BigInteger.mod với modulus<=0 | Lỗi API | Yêu cầu modulus dương; bài này >1 |
-| Nêu O(log M) như bit complexity BigInteger | Đánh giá thấp chi phí | Phân biệt số vòng và phép chia lớn |
-| Chỉ kiểm thử gcd(48,18) | Bỏ lỗi số 0, âm, biên | Dùng oracle độc lập và các ca biên |
+| Returning remainder `0` instead of the last divisor | Positive GCD reported as `0` | Return `a` when `b=0` |
+| Assigning `a=b` before computing `a%b` | Loses old value of `a` | Store `r` first |
+| Computing `a%b` with `b=0` | Division by zero | Use `while(b!=0)` |
+| Ignoring negative numbers | GCD may have wrong sign | Safely normalize absolute values |
+| `Math.abs(Long.MIN_VALUE)` | Remains negative | Use `BigInteger` or nonnegative contract |
+| `long` method accepting any signed `long` and promising nonnegative GCD | Cannot hold `2^63` | Return `BigInteger` |
+| Leaving `gcd(0,0)` unspecified | Ambiguous result | State convention clearly in API |
+| Repeated subtraction for large numbers | Too many iterations | Use modulo |
+| Multiplying `a*b` before dividing by GCD for LCM | `long` overflow | Divide first or use `BigInteger` |
+| LCM with `0` still dividing by GCD | Possible division by `0` | Handle `0` upfront |
+| Confusing coprime with both numbers being prime | Wrong conclusion | Only check `GCD=1` |
+| Overwriting variables in Extended Euclid | Wrong Bézout coefficients | Compute `nextR/nextS/nextT` before assigning |
+| Forgetting signs of `a,b` when extracting coefficients | `a*x+b*y` does not equal `g` | Adjust using `signum` |
+| Seeking inverse when `GCD>1` | Returns nonexistent inverse | Check `gcd(a,m)=1` |
+| Calling `BigInteger.mod` with `modulus<=0` | API error | Require positive modulus; here `>1` |
+| Stating `O(log M)` as `BigInteger` bit complexity | Underestimates cost | Distinguish iteration count from large division |
+| Only testing `gcd(48,18)` | Misses zero, negative, boundary bugs | Use independent oracles and boundary cases |
 
-## 13. Bài tập tự luyện có đáp án
+## 13. Practice Exercises with Answers
 
-**Bài 1.** Tính gcd(48,18). *Đáp án:* số dư 12,6,0 nên GCD bằng 6.
+**Exercise 1.** Compute `gcd(48,18)`. *Answer:* remainders `12,6,0`, so GCD is `6`.
 
-**Bài 2.** Tính gcd(18,48). *Đáp án:* 6; bước đầu đưa cặp thành (48,18).
+**Exercise 2.** Compute `gcd(18,48)`. *Answer:* `6`; the first step turns the pair into `(48,18)`.
 
-**Bài 3.** Tính gcd(-54,24). *Đáp án:* 6.
+**Exercise 3.** Compute `gcd(-54,24)`. *Answer:* `6`.
 
-**Bài 4.** Tính gcd(0,-54). *Đáp án:* 54.
+**Exercise 4.** Compute `gcd(0,-54)`. *Answer:* `54`.
 
-**Bài 5.** gcd(0,0) trong bài này là gì? *Đáp án:* 0 theo quy ước lập trình; định nghĩa ước chung dương lớn nhất không áp dụng.
+**Exercise 5.** What is `gcd(0,0)` in this lesson? *Answer:* `0` by programming convention; the greatest positive common divisor definition does not apply.
 
-**Bài 6.** Tại sao gcd(a,b)=gcd(b,a%b)? *Đáp án:* từ a=q*b+r, hai cặp có cùng tập ước chung.
+**Exercise 6.** Why does `gcd(a,b)=gcd(b,a%b)` hold? *Answer:* from `a=q*b+r`, the two pairs share the exact same set of common divisors.
 
-**Bài 7.** Tại sao Euclid dừng? *Đáp án:* số dư mới không âm và nhỏ hơn số chia trước.
+**Exercise 7.** Why does Euclid's algorithm terminate? *Answer:* the new remainder is nonnegative and strictly smaller than the previous divisor.
 
-**Bài 8.** Mã a=b;b=a%b sai ở đâu? *Đáp án:* mất giá trị a cũ, cần lưu r trước.
+**Exercise 8.** What is wrong with `a=b;b=a%b`? *Answer:* it loses the old value of `a`; `r` must be saved first.
 
-**Bài 9.** GCD của 13 và 8? *Đáp án:* 1, với dãy dư 5,3,2,1,0.
+**Exercise 9.** What is the GCD of `13` and `8`? *Answer:* `1`, with remainder sequence `5,3,2,1,0`.
 
-**Bài 10.** Vì sao Fibonacci liên tiếp có thể cần nhiều bước? *Đáp án:* dãy dư giảm qua các số Fibonacci trước đó.
+**Exercise 10.** Why can consecutive Fibonacci numbers require many steps? *Answer:* the remainder sequence steps backward through previous Fibonacci numbers.
 
-**Bài 11.** GCD của [0,18,-24,30]? *Đáp án:* 6.
+**Exercise 11.** What is the GCD of `[0,18,-24,30]`? *Answer:* `6`.
 
-**Bài 12.** 8 và 15 có nguyên tố cùng nhau không? *Đáp án:* có, GCD bằng 1.
+**Exercise 12.** Are `8` and `15` coprime? *Answer:* yes, their GCD is `1`.
 
-**Bài 13.** lcm(21,6)? *Đáp án:* 42.
+**Exercise 13.** `lcm(21,6)`? *Answer:* `42`.
 
-**Bài 14.** lcm(0,7) theo quy ước? *Đáp án:* 0.
+**Exercise 14.** `lcm(0,7)` by convention? *Answer:* `0`.
 
-**Bài 15.** GCD của (Long.MIN_VALUE,0) có vừa long không? *Đáp án:* không, kết quả là 2^63.
+**Exercise 15.** Does `gcd(Long.MIN_VALUE,0)` fit in `long`? *Answer:* no, the result is `2^63`.
 
-**Bài 16.** Kiểm tra 240*(-9)+46*47. *Đáp án:* 2, bằng GCD.
+**Exercise 16.** Verify `240*(-9)+46*47`. *Answer:* `2`, which equals the GCD.
 
-**Bài 17.** Hệ số Bézout cho (-54,24)? *Đáp án:* x=-1,y=-2.
+**Exercise 17.** Bézout coefficients for `(-54,24)`? *Answer:* `x=-1, y=-2`.
 
-**Bài 18.** Inverse 3 modulo 11? *Đáp án:* 4.
+**Exercise 18.** Inverse of `3` modulo `11`? *Answer:* `4`.
 
-**Bài 19.** Inverse -3 modulo 11? *Đáp án:* 7.
+**Exercise 19.** Inverse of `-3` modulo `11`? *Answer:* `7`.
 
-**Bài 20.** Tại sao inverse 6 modulo 9 không tồn tại? *Đáp án:* GCD bằng 3.
+**Exercise 20.** Why does the inverse of `6` modulo `9` not exist? *Answer:* their GCD is `3`.
 
-**Bài 21.** Rút gọn -84/126. *Đáp án:* -2/3.
+**Exercise 21.** Reduce `-84/126`. *Answer:* `-2/3`.
 
-**Bài 22.** Giải 6*x ≡ 8 (mod 14). *Đáp án:* x ≡ 6 (mod 7), cho các lớp 6,13 modulo 14.
+**Exercise 22.** Solve `6*x ≡ 8 (mod 14)`. *Answer:* `x ≡ 6 (mod 7)`, giving residue classes `6,13` modulo `14`.
 
-**Bài 23.** 6*x ≡ 5 (mod 14) có nghiệm không? *Đáp án:* không, vì gcd(6,14)=2 không chia 5.
+**Exercise 23.** Does `6*x ≡ 5 (mod 14)` have a solution? *Answer:* no, because `gcd(6,14)=2` does not divide `5`.
 
-**Bài 24.** Vì sao chia thử là oracle tốt? *Đáp án:* nó dùng định nghĩa ước chung, không tái sử dụng chính thuật toán Euclid.
+**Exercise 24.** Why is trial division a good oracle? *Answer:* it uses the definition of common divisors without reusing Euclid's algorithm itself.
 
-## 14. Checklist và ghi nhớ
+## 14. Checklist and Takeaways
 
-Trước khi nộp, kiểm tra điều kiện b!=0 trước modulo; lưu r trước khi đổi a,b; chuẩn hóa âm an toàn; nêu chính sách gcd(0,0); xử lý Long.MIN_VALUE; chứng minh bất biến và tính dừng; phân biệt số phép chia với chi phí bit; xử lý LCM có 0; kiểm tra hệ số Bézout và điều kiện tồn tại nghịch đảo; đối chiếu đầu vào nhỏ bằng oracle độc lập.
+Before submitting, check: verify `b!=0` before modulo; save `r` before updating `a,b`; normalize negatives safely; state the `gcd(0,0)` policy; handle `Long.MIN_VALUE`; prove the invariant and termination; distinguish division count from bit cost; handle `0` in LCM; verify Bézout coefficients and inverse existence conditions; cross-check small inputs with an independent oracle.
 
-**Cốt lõi:** gcd(a,b)=gcd(b,a%b) với b>0 và a,b không âm. Mỗi số dư nhỏ hơn số chia, nên thuật toán dừng. Khi b=0, trả a.
+**Core idea:** `gcd(a,b)=gcd(b,a%b)` for `b>0` and nonnegative `a,b`. Each remainder is smaller than the divisor, so the algorithm terminates. When `b=0`, return `a`.
 
 ```text
 while b != 0:
@@ -650,4 +650,4 @@ while b != 0:
 return a
 ```
 
-Euclid là ví dụ kinh điển của kỹ thuật **biến đổi bài toán nhưng giữ nguyên đáp án**, sau đó dùng một đại lượng giảm nghiêm ngặt để chứng minh kết thúc.
+Euclid's algorithm is a classic example of **transforming a problem while preserving the answer**, then using a strictly decreasing quantity to prove termination.

@@ -1,18 +1,18 @@
-# Hàng đợi bền vững, xác nhận thông điệp và phục hồi bên xử lý
+# Durable Queues, Message Acknowledgements, and Consumer Recovery
 
-Trong một hệ thống phân tán, producer thường gửi công việc tới message broker hoặc queue để consumer xử lý bất đồng bộ. Cách tổ chức này giúp tách thời điểm gửi khỏi thời điểm xử lý, hấp thụ tải tăng đột biến và cho phép mở rộng số worker. Nhưng để hệ thống chịu được lỗi, cần trả lời ba câu hỏi: thông điệp có còn sau khi broker khởi động lại không, producer biết khi nào broker đã nhận an toàn, và consumer phải làm gì nếu tiến trình chết giữa lúc xử lý?
+In a distributed system, producers typically send work to a message broker or queue so consumers can process it asynchronously. This organization decouples send time from processing time, absorbs traffic bursts, and allows scaling the number of workers. Yet for a system to tolerate failures, three questions must be answered: will messages survive a broker restart, how does the producer know when the broker has safely accepted them, and what must a consumer do if its process dies mid-processing?
 
-Ba cơ chế nền tảng là **durable queue/message persistence**, **acknowledgement (xác nhận)** và **consumer recovery (phục hồi bên xử lý)**. Chúng phối hợp để giảm nguy cơ mất thông điệp và khôi phục công việc sau sự cố. Tuy nhiên, ack không tự động bảo đảm một tác vụ chỉ được thực hiện đúng một lần: nếu consumer hoàn tất tác động nghiệp vụ rồi chết trước khi ack, broker có thể gửi lại thông điệp. Vì vậy, thiết kế thực tế thường kết hợp at-least-once delivery với xử lý idempotent.
+Three foundational mechanisms are **durable queues / message persistence**, **acknowledgements**, and **consumer recovery**. They work together to reduce message loss and recover work after incidents. However, acknowledgements do not automatically ensure a task executes only once: if a consumer finishes applying a business effect and then crashes before acking, the broker may redeliver the message. Consequently, practical designs usually pair at-least-once delivery with idempotent processing.
 
-## 1. Producer, broker, queue và consumer
+## 1. Producers, brokers, queues, and consumers
 
-Một message queue thường có các thành phần:
+A message queue typically comprises:
 
-- **Producer:** ứng dụng tạo và gửi thông điệp.
-- **Broker:** dịch vụ nhận, lưu trữ, định tuyến và phân phối thông điệp.
-- **Queue hoặc log:** nơi giữ thông điệp chưa được xử lý/hoàn tất theo mô hình của broker.
-- **Consumer:** ứng dụng nhận thông điệp và thực hiện công việc.
-- **Acknowledgement (ack):** tín hiệu cho broker biết một bước giao nhận hoặc xử lý đã đạt tới mốc xác định.
+- **Producer:** the application that creates and sends messages.
+- **Broker:** the service that receives, stores, routes, and distributes messages.
+- **Queue or log:** storage holding unprocessed/uncompleted messages according to the broker's model.
+- **Consumer:** the application that receives messages and performs work.
+- **Acknowledgement (ack):** a signal telling the broker that a delivery or processing step has reached a defined milestone.
 
 ```mermaid
 flowchart LR
@@ -23,55 +23,55 @@ flowchart LR
     C --> DB[(Database / external service)]
 ```
 
-Producer và consumer không cần hoạt động cùng lúc. Broker có thể giữ thông điệp trong lúc consumer tạm dừng, khởi động lại hoặc đang xử lý các thông điệp trước đó.
+Producers and consumers do not need to run simultaneously. The broker can hold messages while a consumer is paused, restarting, or busy with earlier messages.
 
-Queue là một mô hình hàng đợi công việc; log phân vùng như Kafka có cách lưu và theo dõi tiến độ khác. Các nguyên tắc về durability, acknowledgement, retry và phục hồi vẫn liên quan, nhưng tên gọi và semantics cụ thể khác nhau giữa sản phẩm.
+A queue is a work-queue model; partitioned logs like Kafka store and track progress differently. Principles regarding durability, acknowledgement, retries, and recovery still apply, though exact terms and semantics vary across products.
 
-## 2. Durable queue và persistent message là hai khái niệm khác nhau
+## 2. Durable queues and persistent messages are two distinct concepts
 
-**Durable queue** mô tả khả năng metadata/cấu trúc queue tồn tại qua lần broker khởi động lại. **Persistent message** mô tả yêu cầu lưu bản thân thông điệp vào storage bền vững thay vì chỉ giữ trong RAM.
+A **durable queue** describes the ability of queue metadata/structure to survive a broker restart. A **persistent message** describes the requirement to write the message itself to durable storage rather than keeping it solely in RAM.
 
-Hai khái niệm này không thay thế nhau:
+These two concepts do not substitute for one another:
 
-| Queue | Message | Ý nghĩa khái quát |
+| Queue | Message | General meaning |
 | --- | --- | --- |
-| Durable | Persistent | Queue và message được cấu hình để tồn tại qua restart theo semantics broker. |
-| Durable | Transient/non-persistent | Queue có thể còn sau restart nhưng message có thể mất. |
-| Non-durable | Persistent | Message persistence không bảo đảm queue metadata sẽ còn để phân phối lại sau restart. |
-| Non-durable | Transient | Cả cấu trúc queue và message đều có thể mất khi broker restart. |
+| Durable | Persistent | Both queue and messages are configured to survive restarts per broker semantics. |
+| Durable | Transient / non-persistent | Queue may survive restart, but messages may be lost. |
+| Non-durable | Persistent | Message persistence does not guarantee queue metadata survives to redeliver after restart. |
+| Non-durable | Transient | Both queue structure and messages can be lost on broker restart. |
 
-Chi tiết phụ thuộc broker và loại queue. Ví dụ, trong RabbitMQ, muốn message tồn tại qua restart thường cần queue durable và message được publish với delivery mode persistent; publisher confirms giúp producer biết broker đã xử lý publish tới mốc xác nhận. Durable queue đơn lẻ không biến mọi message thành persistent.
+Details depend on the broker and queue type. For example, in RabbitMQ, surviving restarts typically requires declaring a durable queue and publishing messages with persistent delivery mode; publisher confirms inform the producer when the broker has processed the publish up to its confirmation point. A durable queue alone does not make every message persistent.
 
-Trong Kafka, dữ liệu được ghi vào partition log trên đĩa theo cấu hình retention và replication. Khái niệm queue durable theo kiểu RabbitMQ không ánh xạ trực tiếp sang Kafka; producer acknowledgement và consumer offset commit là hai mốc tiến độ khác nhau.
+In Kafka, data is written to on-disk partition logs according to retention and replication settings. The RabbitMQ-style durable queue concept does not map directly to Kafka; producer acknowledgements and consumer offset commits are two distinct progress milestones.
 
-## 3. Điều gì làm cho thông điệp bền vững?
+## 3. What makes a message durable?
 
-Để một message sống sót qua lỗi, hệ thống cần nhiều lớp bảo vệ:
+For a message to survive faults, multiple layers of protection are needed:
 
-1. **Broker nhận message:** broker chấp nhận publish theo giao thức.
-2. **Ghi vào storage:** message hoặc log record được ghi theo chính sách persistence của broker.
-3. **Replication (nếu có):** bản sao được truyền tới các node replica theo cấu hình.
-4. **Xác nhận publisher:** broker báo producer rằng publish đã đạt mốc xác nhận được định nghĩa.
-5. **Retention/queue policy:** message chưa xử lý không bị xóa do TTL, giới hạn dung lượng hoặc chính sách retention ngoài dự kiến.
+1. **Broker receives message:** broker accepts the publish per protocol.
+2. **Write to storage:** message or log record is written per broker persistence policy.
+3. **Replication (if any):** copies are transmitted to replica nodes per configuration.
+4. **Publisher confirmation:** broker informs the producer that the publish reached the defined confirmation milestone.
+5. **Retention/queue policy:** unprocessed messages are not evicted by unexpected TTL, size limits, or retention policies.
 
-Durability phụ thuộc cả cấu hình lẫn failure model. Một message được xác nhận có thể được bảo vệ trước process restart nhưng chưa chắc chịu được mất toàn bộ ổ đĩa, mất cả vùng hoặc cấu hình replica không đủ. Cần xác định rõ muốn chịu được loại lỗi nào.
+Durability depends on both configuration and failure model. A confirmed message may be protected against a process restart yet still not survive total disk loss, entire zone failure, or insufficient replica configuration. Clearly define which failure classes you intend to tolerate.
 
-### Ghi đĩa và xác nhận
+### Disk writes and confirmation
 
-Broker có thể gom nhiều lần ghi để tăng hiệu năng. Vì vậy, “đã nhận” và “đã được ghi bền vững theo tiêu chí của broker” không phải lúc nào cũng là cùng một thời điểm. Publisher confirm hoặc producer ack có semantics cụ thể theo broker, phiên bản và cấu hình; cần đọc tài liệu của hệ thống đang dùng.
+Brokers may batch multiple writes to improve throughput. Therefore, "received" and "durably written per broker criteria" are not always the same instant. Publisher confirms or producer acks have specific semantics by broker, version, and configuration; consult the documentation for the system in use.
 
-Nếu producer chỉ gửi dữ liệu qua socket rồi đóng kết nối mà không chờ xác nhận, nó không biết broker đã nhận, lưu hay từ chối message. Khi kết nối đứt, producer có thể phải gửi lại và chấp nhận khả năng trùng lặp.
+If a producer simply writes bytes to a socket and closes the connection without waiting for confirmation, it cannot know whether the broker received, stored, or rejected the message. On connection loss, the producer may need to resend and accept possible duplicates.
 
-## 4. Publisher confirmation khác consumer acknowledgement
+## 4. Publisher confirmation vs. consumer acknowledgement
 
-Hai hướng xác nhận thường bị nhầm:
+Two confirmation directions are frequently confused:
 
-| Cơ chế | Hướng | Trả lời câu hỏi |
+| Mechanism | Direction | Question answered |
 | --- | --- | --- |
-| Publisher confirm / producer ack | Broker → Producer | Broker đã nhận publish tới mốc xác nhận nào? |
-| Consumer ack / offset commit | Consumer → Broker | Consumer đã xử lý hoặc ghi nhận tiến độ tới đâu? |
+| Publisher confirm / producer ack | Broker → Producer | Up to which confirmation milestone has the broker accepted the publish? |
+| Consumer ack / offset commit | Consumer → Broker | How far has the consumer processed or recorded progress? |
 
-Publisher confirm không có nghĩa consumer đã xử lý message. Consumer ack cũng không chứng minh producer đã biết message được lưu bền vững. Hai mốc này bảo vệ hai đoạn khác nhau của luồng dữ liệu.
+Publisher confirm does not mean the consumer has processed the message. Consumer ack does not prove the producer knows the message was durably stored. These two milestones protect two different segments of the data pipeline.
 
 ```mermaid
 sequenceDiagram
@@ -85,18 +85,18 @@ sequenceDiagram
     C-->>B: Consumer ack / commit offset
 ```
 
-Trong RabbitMQ, publisher confirms và consumer acknowledgements là hai cơ chế độc lập. Trong Kafka, producer `acks` xác nhận việc ghi record theo cấu hình replication; consumer commit offset ghi nhận vị trí đã xử lý trong partition. Không nên gọi hai cơ chế đó chung chung là “ack message” mà không nói rõ chiều và ý nghĩa.
+In RabbitMQ, publisher confirms and consumer acknowledgements are independent mechanisms. In Kafka, producer `acks` confirm record writes per replication policy; consumer offset commits record processed positions in a partition. Avoid calling both loosely "message ack" without specifying direction and meaning.
 
-## 5. Consumer acknowledgement: khi nào nên ack?
+## 5. Consumer acknowledgement: when should we ack?
 
-Consumer ack báo cho broker rằng message đã được xử lý tới một mốc mà ứng dụng cam kết. Với công việc cần bảo toàn tác động nghiệp vụ, quy tắc an toàn phổ biến là:
+A consumer ack tells the broker that a message has been processed up to a point committed by the application. For work requiring preservation of business effects, the common safe rule is:
 
-1. Nhận message.
-2. Kiểm tra định dạng và tính hợp lệ.
-3. Thực hiện tác động nghiệp vụ bền vững, ví dụ commit transaction vào database.
-4. Chỉ sau khi tác động đã commit thành công, gửi ack hoặc commit offset.
+1. Receive message.
+2. Validate format and legality.
+3. Perform durable business effect, such as committing a database transaction.
+4. Only after the effect commits successfully, send ack or commit offset.
 
-Nếu ack trước khi lưu kết quả, consumer có thể chết ngay sau ack và broker sẽ không gửi lại message; công việc bị mất. Nếu lưu kết quả trước rồi chết trước ack, broker có thể gửi lại; công việc có thể chạy hai lần. Trường hợp thứ hai thường được ưu tiên vì có thể xử lý bằng idempotency.
+If you ack before saving the outcome, the consumer may die right after acking and the broker will not redeliver; the work is lost. If you save the outcome first and then die before acking, the broker may redeliver; the work may run twice. The second case is usually preferred because it can be handled with idempotency.
 
 ```mermaid
 flowchart TD
@@ -108,44 +108,44 @@ flowchart TD
     E --> G[Broker may remove/advance past message]
 ```
 
-“Xử lý xong” phải được định nghĩa rõ. Nếu consumer gọi một dịch vụ bên ngoài, chỉ nhận HTTP 200 có thể chưa đủ nếu dịch vụ đó xử lý bất đồng bộ hoặc chưa commit dữ liệu. Hợp đồng giữa các hệ thống cần xác định ack được gửi sau mốc bền vững nào.
+"Finished processing" must be clearly defined. If a consumer calls an external service, receiving HTTP 200 might not suffice if that service processes asynchronously or has not committed data yet. Inter-system contracts must specify which durable milestone triggers the ack.
 
-## 6. At-most-once, at-least-once và effectively-once
+## 6. At-most-once, at-least-once, and effectively-once
 
-Delivery semantics mô tả cách hệ thống xử lý lỗi và gửi lại message:
+Delivery semantics describe how a system handles failures and message redelivery:
 
-| Semantics | Cách làm điển hình | Đánh đổi |
+| Semantics | Typical approach | Trade-off |
 | --- | --- | --- |
-| At-most-once | Ack/commit trước khi xử lý hoặc không retry | Không xử lý trùng do redelivery, nhưng có thể mất công việc nếu consumer chết sau ack. |
-| At-least-once | Xử lý trước, ack/commit sau khi thành công | Giảm nguy cơ mất message, nhưng có thể xử lý trùng nếu chết trước ack. |
-| Effectively-once | At-least-once kết hợp idempotency, deduplication hoặc transaction phù hợp | Có thể đạt hiệu ứng nghiệp vụ như một lần trong phạm vi được bảo vệ; cần thiết kế trạng thái và khóa trùng. |
+| At-most-once | Ack/commit before processing, or no retries | No duplicate processing from redelivery, but work can be lost if consumer dies after ack. |
+| At-least-once | Process first, ack/commit after success | Reduces risk of message loss, but can duplicate processing if dying before ack. |
+| Effectively-once | At-least-once combined with idempotency, deduplication, or appropriate transactions | Can achieve single-occurrence business effects within protected scope; requires state and dedup-key design. |
 
-**Exactly-once** là cụm từ cần dùng cẩn thận. Một broker có thể cung cấp exactly-once semantics trong một phạm vi nhất định, chẳng hạn xử lý và ghi kết quả trong cùng hệ sinh thái transaction của broker. Khi tác động còn bao gồm database, email, thanh toán hoặc API bên ngoài, việc đảm bảo toàn bộ chuỗi chỉ xảy ra đúng một lần thường cần phối hợp transaction hoặc idempotency ở phía hệ thống đích.
+**Exactly-once** is a phrase to use carefully. A broker can provide exactly-once semantics within a bounded scope, such as processing and writing outputs inside the broker's own transaction ecosystem. When effects also include external databases, emails, payments, or third-party APIs, ensuring the entire chain executes once usually requires coordinating transactions or target-side idempotency.
 
-Không có cách ack nào tự loại bỏ mọi cửa sổ lỗi giữa broker và tác động bên ngoài.
+No ack mechanism alone eliminates every failure window between a broker and external effects.
 
-## 7. Cửa sổ lỗi giữa xử lý và ack
+## 7. Failure windows between processing and ack
 
-Giả sử consumer nhận `message-42`, cập nhật đơn hàng trong database rồi gửi ack. Có các điểm lỗi khác nhau:
+Suppose a consumer receives `message-42`, updates an order in the database, and then sends an ack. There are distinct failure points:
 
-| Thời điểm consumer gặp lỗi | Điều gì có thể xảy ra? | Cách giảm rủi ro |
+| Time consumer fails | What can happen? | Risk mitigation |
 | --- | --- | --- |
-| Trước khi bắt đầu xử lý | Message chưa ack; broker có thể giao lại. | Redelivery và retry. |
-| Trong lúc xử lý, trước commit | Transaction có thể rollback; message chưa ack. | Transaction DB và redelivery. |
-| Sau commit DB, trước ack | DB đã thay đổi nhưng broker chưa ghi nhận ack; message có thể giao lại. | Idempotency/deduplication. |
-| Sau ack | Broker có thể loại message/tiến offset; nếu tác động chưa bền vững thì công việc có thể mất. | Ack chỉ sau commit bền vững. |
+| Before starting processing | Message is unacked; broker can redeliver. | Redelivery and retry. |
+| During processing, before commit | Transaction can roll back; message unacked. | DB transactions and redelivery. |
+| After DB commit, before ack | DB mutated, but broker has not recorded ack; message can redeliver. | Idempotency / deduplication. |
+| After ack | Broker may drop message/advance offset; if effect was not durable, work can be lost. | Ack only after durable commit. |
 
-Đây là lý do thiết kế thường chấp nhận duplicate delivery và làm cho việc xử lý lặp lại an toàn.
+This is why designs normally accept duplicate delivery and make repeated processing safe.
 
-## 8. Idempotent consumer và chống xử lý trùng
+## 8. Idempotent consumers and duplicate protection
 
-Một thao tác **idempotent** có cùng kết quả quan sát được khi thực hiện một lần hoặc nhiều lần với cùng đầu vào.
+An **idempotent** operation produces the same observable outcome whether executed once or multiple times with the same input.
 
-Ví dụ, đặt trạng thái đơn hàng thành `SHIPPED` có thể idempotent nếu thao tác chỉ cập nhật trạng thái tới giá trị đó. Cộng thêm 100 điểm vào tài khoản không idempotent nếu mỗi lần nhận message đều cộng thêm lần nữa.
+For example, setting an order status to `SHIPPED` can be idempotent if the operation merely sets the status to that value. Adding 100 points to an account is not idempotent if each message delivery adds points again.
 
-### Dùng message ID và bảng inbox
+### Using message IDs and an inbox table
 
-Producer gắn một ID ổn định cho mỗi sự kiện, chẳng hạn `event_id`. Consumer lưu ID đã xử lý cùng tác động nghiệp vụ trong một transaction database:
+The producer attaches a stable ID to each event, such as `event_id`. The consumer stores processed IDs alongside the business effect within one database transaction:
 
 ```text
 BEGIN DATABASE TRANSACTION
@@ -163,32 +163,32 @@ IF inserted contains a row:
 COMMIT
 ```
 
-Đây là pseudocode mô tả luồng điều khiển; cú pháp `RETURNING` và cách kiểm tra kết quả insert tùy hệ quản trị cơ sở dữ liệu. Chỉ khi insert thực sự tạo bản ghi mới thì consumer mới cập nhật invoice. Khóa duy nhất trên `(consumer_name, message_id)` ngăn cùng consumer áp dụng lại một message đã xử lý.
+This pseudocode illustrates control flow; `RETURNING` syntax and insert-result checks vary by database engine. Only when the insert actually creates a new row does the consumer update the invoice. A unique key on `(consumer_name, message_id)` prevents the same consumer from re-applying an already-processed message.
 
-Luồng đúng:
+Correct flow:
 
-1. Bắt đầu DB transaction.
-2. Thử ghi message ID vào bảng inbox với unique constraint.
-3. Nếu ID đã tồn tại, bỏ qua tác động nghiệp vụ vì message đã được xử lý trước đó.
-4. Nếu ID mới, thực hiện thay đổi nghiệp vụ trong cùng transaction.
+1. Begin DB transaction.
+2. Attempt to insert the message ID into the inbox table with a unique constraint.
+3. If the ID already exists, skip the business effect because the message was previously processed.
+4. If the ID is new, apply the business mutation inside the same transaction.
 5. Commit transaction.
-6. Ack message với broker.
+6. Ack message to broker.
 
-Nếu consumer chết sau commit nhưng trước ack, message được giao lại. Lần xử lý sau thấy ID đã có trong inbox nên không lặp tác động, sau đó ack message.
+If the consumer dies after commit but before ack, the message is redelivered. The next run sees the ID already present in the inbox, skips the effect, and acks the message.
 
-### Idempotency key ở API bên ngoài
+### Idempotency keys at external APIs
 
-Nếu consumer gọi payment API, có thể gửi một idempotency key ổn định như `payment-order-9001`. Dịch vụ thanh toán cần lưu key và kết quả tương ứng để request lặp lại trả về kết quả cũ thay vì tạo giao dịch mới. Chỉ gửi cùng một key là chưa đủ nếu API đích không thực sự thực thi semantics idempotency.
+If a consumer calls a payment API, it can send a stable idempotency key such as `payment-order-9001`. The payment service must store the key and corresponding outcome so repeated requests return the old result rather than creating a new transaction. Simply sending the same key is insufficient if the target API does not actually enforce idempotency semantics.
 
-## 9. Durable queue trong RabbitMQ
+## 9. Durable queues in RabbitMQ
 
-RabbitMQ minh họa rõ sự khác nhau giữa queue durability, message persistence, publisher confirms và consumer ack.
+RabbitMQ clearly illustrates the differences between queue durability, message persistence, publisher confirms, and consumer acks.
 
-### Queue durable và message persistent
+### Durable queues and persistent messages
 
-Khi khai báo queue, ứng dụng có thể đặt `durable=true`. Khi publish message, ứng dụng có thể đánh dấu delivery mode persistent. Để có khả năng khôi phục message qua broker restart, cần cấu hình phù hợp cho cả queue và message, đồng thời hiểu loại queue đang dùng.
+When declaring a queue, an application can set `durable=true`. When publishing a message, it can set the persistent delivery mode. To recover messages across a broker restart, appropriate configuration is required for both the queue and the messages, along with understanding the queue type in use.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```text
 Declare queue:
@@ -200,11 +200,11 @@ Publish message:
   body = {"order_id": 9001}
 ```
 
-Publisher confirms cho producer biết broker đã xác nhận publish theo semantics của RabbitMQ. Nếu publisher mất kết nối trước khi nhận confirm, producer không biết message đã được broker chấp nhận hay chưa; có thể cần publish lại và dùng message ID/idempotency để xử lý duplicate.
+Publisher confirms inform the producer that the broker confirmed the publish per RabbitMQ semantics. If the publisher loses connection before receiving confirmation, the producer does not know whether the broker accepted the message; it may need to republish and rely on message IDs/idempotency to handle duplicates.
 
 ### Consumer manual ack
 
-Với manual acknowledgement, consumer chỉ ack sau khi xử lý thành công:
+With manual acknowledgement, the consumer acks only after successful processing:
 
 ```text
 on_delivery(message, delivery_tag):
@@ -220,163 +220,163 @@ on_delivery(message, delivery_tag):
         reject_or_route_to_dead_letter(message)
 ```
 
-Đây là pseudocode, không phải API gọi nguyên văn cho mọi client library. Trong RabbitMQ, delivery tag gắn với channel; ack phải được gửi trên đúng channel đã nhận delivery. `basic.ack`, `basic.nack` và `basic.reject` có semantics riêng; tùy chọn requeue quyết định message có được đưa lại hàng đợi hay không.
+This is pseudocode, not a literal API call across all client libraries. In RabbitMQ, delivery tags are bound to a channel; acks must be sent on the same channel that received the delivery. `basic.ack`, `basic.nack`, and `basic.reject` have distinct semantics; the `requeue` flag determines whether the message returns to the queue.
 
-Nếu channel hoặc connection đóng khi còn delivery chưa ack, broker có thể requeue các message đó để consumer khác nhận. Đây là cơ chế phục hồi phổ biến khi consumer crash.
+If a channel or connection closes while unacked deliveries remain, the broker can requeue those messages for other consumers. This is a common recovery mechanism when a consumer crashes.
 
-### Prefetch và số message đang xử lý
+### Prefetch and in-flight message count
 
-QoS/prefetch giới hạn số delivery chưa ack mà broker gửi cho consumer. Prefetch quá cao có thể làm một consumer giữ nhiều message trong khi worker khác rảnh; prefetch quá thấp có thể giảm throughput khi xử lý có latency. Cần cân bằng theo thời gian xử lý, bộ nhớ và mức độ song song.
+QoS/prefetch caps how many unacked deliveries the broker sends to a consumer. Too high a prefetch lets one consumer hoard messages while other workers sit idle; too low a prefetch can lower throughput when processing has latency. Balance it based on processing duration, memory, and desired parallelism.
 
-## 10. Kafka: offset commit thay cho ack từng message kiểu queue
+## 10. Kafka: offset commits instead of queue-style per-message acks
 
-Kafka lưu message thành record trong partition log. Consumer đọc theo offset và theo dõi tiến độ bằng cách commit offset. Offset đã commit thường biểu thị vị trí tiếp theo mà consumer group sẽ đọc lại khi khởi động hoặc rebalance.
+Kafka stores messages as records in a partition log. Consumers read by offset and track progress by committing offsets. The committed offset typically indicates the next position the consumer group will resume reading from on restart or rebalance.
 
-Một điểm quan trọng: Kafka không dùng consumer ack từng message theo cùng mô hình RabbitMQ. Consumer thường poll một batch record, xử lý và commit offset. Commit quá sớm có thể bỏ qua record chưa xử lý; commit muộn có thể khiến record đã xử lý bị đọc lại.
+An important point: Kafka does not use per-message consumer acks like RabbitMQ's queue model. Consumers typically poll a batch of records, process them, and commit offsets. Committing too early can skip unprocessed records; committing late can cause already-processed records to be re-read.
 
-Ví dụ một partition có offset 100, 101, 102:
+Example of a partition with offsets 100, 101, 102:
 
 ```text
 Read:    100  101  102
-Process:  OK   OK   đang xử lý
+Process:  OK   OK   in progress
 Commit next offset = 102
 ```
 
-Commit offset 102 cho biết consumer đã xử lý tới offset 101; khi khởi động lại, consumer bắt đầu từ 102. Nếu consumer commit 103 trước khi xử lý xong record 102 rồi crash, record 102 có thể bị bỏ qua.
+Committing offset 102 indicates the consumer finished up through offset 101; upon restart, the consumer starts at 102. If the consumer commits 103 before finishing record 102 and crashes, record 102 may be skipped.
 
-### Auto commit và manual commit
+### Auto commit and manual commit
 
-- **Auto commit:** client tự commit offset theo cấu hình. Cách này tiện nhưng cần hiểu thời điểm commit so với xử lý batch.
-- **Manual commit:** ứng dụng quyết định commit sau khi xử lý thành công. Cần tránh commit vượt qua record chưa hoàn tất trong cùng partition.
+- **Auto commit:** the client automatically commits offsets per configuration. This is convenient, but you must understand commit timing relative to batch processing.
+- **Manual commit:** the application decides to commit after successful processing. Avoid committing past unfinished records in the same partition.
 
-Với xử lý song song trong một partition, nếu record offset 105 hoàn tất trước 104, không nên commit offset 106 chỉ vì 105 đã xong. Commit đó có thể khiến khi restart bỏ qua 104. Ứng dụng cần theo dõi watermark liên tục đã hoàn tất theo thứ tự offset.
+With concurrent processing within one partition, if record offset 105 finishes before 104, do not commit offset 106 just because 105 finished. That commit could skip 104 on restart. The application must track the contiguous completed watermark in offset order.
 
-### Consumer group và rebalance
+### Consumer groups and rebalancing
 
-Kafka phân chia partition cho các consumer trong cùng group. Khi consumer chết, rời group hoặc số consumer thay đổi, group có thể rebalance và gán partition lại. Consumer mới tiếp tục từ committed offset. Record đã xử lý nhưng offset chưa commit có thể được xử lý lại; record đã commit nhưng chưa thực sự hoàn tất nghiệp vụ có thể bị mất khỏi luồng xử lý.
+Kafka assigns partitions across consumers within the same group. When a consumer dies, leaves the group, or the consumer count changes, the group may rebalance and reassign partitions. A new consumer resumes from the committed offset. Records already processed whose offset was not committed may be reprocessed; records whose offset was committed before business completion may be lost from the pipeline.
 
-## 11. Visibility timeout trong Amazon SQS
+## 11. Visibility timeouts in Amazon SQS
 
-Một mô hình queue khác là visibility timeout. Khi consumer nhận message từ SQS, message tạm thời không hiển thị cho consumer khác trong khoảng visibility timeout. Sau khi xử lý thành công, consumer gọi `DeleteMessage` để xóa message khỏi queue.
+Another queue model is the visibility timeout. When a consumer receives a message from SQS, the message is temporarily hidden from other consumers for the duration of the visibility timeout. After successful processing, the consumer calls `DeleteMessage` to remove the message from the queue.
 
 ```mermaid
 sequenceDiagram
     participant C as Consumer
     participant Q as SQS queue
     C->>Q: ReceiveMessage
-    Q-->>C: Message (ẩn trong visibility timeout)
+    Q-->>C: Message (hidden during visibility timeout)
     C->>C: Process message
-    C->>Q: DeleteMessage sau commit
-    Note over Q: Message được xóa khỏi queue
+    C->>Q: DeleteMessage after commit
+    Note over Q: Message removed from queue
 ```
 
-Nếu consumer không xóa message trước khi visibility timeout hết hạn, message có thể hiển thị lại và được giao cho consumer khác. Vì vậy, visibility timeout phải đủ dài cho thời gian xử lý dự kiến; với công việc dài, consumer có thể gia hạn visibility timeout theo cơ chế của dịch vụ.
+If the consumer fails to delete the message before the visibility timeout expires, the message becomes visible again and can be delivered to another consumer. Therefore, the visibility timeout must exceed expected processing time; for long tasks, consumers can extend the visibility timeout using the service's mechanism.
 
-Visibility timeout không phải khóa độc quyền tuyệt đối cho toàn bộ thời gian xử lý: nếu timeout hết hạn hoặc gia hạn thất bại, hai consumer có thể cùng xử lý một message. Idempotency vẫn cần thiết.
+A visibility timeout is not an absolute exclusive lock for the entire processing duration: if the timeout expires or extension fails, two consumers may process the same message concurrently. Idempotency remains necessary.
 
-## 12. So sánh acknowledgement giữa các broker
+## 12. Comparing acknowledgements across brokers
 
-| Hệ thống | Mốc producer | Mốc consumer | Cách phục hồi điển hình |
+| System | Producer milestone | Consumer milestone | Typical recovery |
 | --- | --- | --- | --- |
-| RabbitMQ | Publisher confirms | Manual consumer ack/nack/reject | Delivery chưa ack được requeue khi channel/connection đóng; retry hoặc DLQ theo cấu hình. |
-| Kafka | Producer `acks` và replication policy | Commit offset theo partition | Consumer group rebalance và đọc lại từ committed offset. |
-| Amazon SQS | API gửi trả message ID khi dịch vụ chấp nhận request | `DeleteMessage` sau xử lý | Message xuất hiện lại khi visibility timeout hết hạn nếu chưa xóa. |
+| RabbitMQ | Publisher confirms | Manual consumer ack/nack/reject | Unacked deliveries requeue on channel/connection close; retry or DLQ per config. |
+| Kafka | Producer `acks` and replication policy | Offset commit per partition | Consumer group rebalances and reads from committed offset. |
+| Amazon SQS | API returns message ID when service accepts request | `DeleteMessage` after processing | Message reappears when visibility timeout expires if not deleted. |
 
-Tên API khác nhau nhưng câu hỏi thiết kế giống nhau: producer biết message đã được chấp nhận ở mức nào, consumer xác nhận tiến độ sau mốc nào, và hệ thống khôi phục ra sao khi consumer biến mất.
+API names differ, yet the design questions are identical: at what level does the producer know a message was accepted, after which milestone does the consumer confirm progress, and how does the system recover when a consumer disappears.
 
-## 13. Retry: xử lý lỗi tạm thời
+## 13. Retries: handling transient errors
 
-Không phải mọi lỗi xử lý đều có cùng nguyên nhân:
+Not all processing errors share the same cause:
 
-- **Transient error:** timeout, lỗi mạng, dịch vụ phụ thuộc tạm thời quá tải; có thể thành công nếu thử lại.
-- **Permanent error:** schema không hợp lệ, thiếu trường bắt buộc, dữ liệu không thể xử lý; retry liên tục thường không giúp ích.
-- **Poison message:** message luôn làm consumer lỗi hoặc crash, có thể do dữ liệu độc hại, lỗi parser hoặc bug xử lý.
+- **Transient error:** timeout, network error, temporarily overloaded dependency; may succeed on retry.
+- **Permanent error:** invalid schema, missing required field, unprocessable payload; continuous retrying rarely helps.
+- **Poison message:** a message that consistently causes consumers to error or crash, due to malformed data, parser bugs, or processing bugs.
 
-Một retry policy nên xác định:
+A retry policy should define:
 
-- Số lần thử tối đa.
-- Khoảng chờ giữa các lần thử.
-- Exponential backoff và jitter.
-- Lỗi nào được retry, lỗi nào chuyển sang DLQ.
-- Thời hạn tối đa của message.
-- Cách tránh retry storm khi dependency đang gặp sự cố.
+- Maximum number of attempts.
+- Wait interval between attempts.
+- Exponential backoff and jitter.
+- Which errors are retried vs. routed to DLQ.
+- Maximum message lifetime.
+- How to avoid retry storms when dependencies are degraded.
 
 ### Exponential backoff
 
-Thay vì retry liên tục, thời gian chờ có thể tăng theo số lần thất bại:
+Instead of retrying continuously, wait duration can grow with failure count:
 
 \[
 delay_n = \min(delay_{max}, delay_{base} \times 2^n) + jitter
 \]
 
-Trong đó `n` là số lần retry đã thực hiện. Jitter ngẫu nhiên giúp nhiều consumer không đồng loạt retry tại cùng thời điểm sau một outage.
+Where `n` is the number of retries performed so far. Random jitter prevents many consumers from retrying simultaneously after an outage.
 
-Ví dụ delay cơ sở 1 giây, giới hạn 30 giây:
+Example with 1-second base delay and 30-second cap:
 
-| Lần retry | Delay cơ sở trước jitter |
+| Retry attempt | Base delay before jitter |
 | ---: | ---: |
-| 1 | 1 giây |
-| 2 | 2 giây |
-| 3 | 4 giây |
-| 4 | 8 giây |
-| 5 | 16 giây |
-| 6 trở đi | Tối đa 30 giây |
+| 1 | 1 second |
+| 2 | 2 seconds |
+| 3 | 4 seconds |
+| 4 | 8 seconds |
+| 5 | 16 seconds |
+| 6 onward | Max 30 seconds |
 
-Không nên dùng vòng lặp retry nóng bên trong consumer mà giữ message unacked quá lâu nếu broker không hỗ trợ hoặc chính sách vận hành không phù hợp. Có thể dùng retry queue có delay, scheduled retry hoặc cơ chế retry của nền tảng.
+Avoid tight retry sleep loops inside a consumer that leave messages unacked for too long if the broker does not support it or operations policies discourage it. Use delayed retry queues, scheduled retries, or platform-native retry mechanisms.
 
-## 14. Dead-letter queue (DLQ)
+## 14. Dead-letter queues (DLQ)
 
-**Dead-letter queue (DLQ)** lưu message không thể xử lý theo luồng bình thường, ví dụ đã vượt số lần retry, bị reject không requeue hoặc hết TTL theo cấu hình dead-letter.
+A **dead-letter queue (DLQ)** stores messages that cannot be processed along the normal path, such as those exceeding retry limits, rejected without requeue, or expiring per dead-letter TTL rules.
 
-DLQ giúp:
+DLQs help:
 
-- Ngăn poison message quay vòng vô hạn trong queue chính.
-- Giữ lại payload và metadata để điều tra.
-- Cho phép sửa lỗi dữ liệu hoặc code rồi redrive có kiểm soát.
-- Theo dõi loại lỗi và tỷ lệ message thất bại.
+- Stop poison messages from looping infinitely in the main queue.
+- Retain payloads and metadata for investigation.
+- Allow fixing data or code bugs followed by controlled redrive.
+- Monitor error types and message failure rates.
 
-Một DLQ cần có quy trình vận hành:
+A DLQ needs an operational process:
 
-1. Ghi lại reason, thời điểm, consumer version và số lần thử.
-2. Giới hạn quyền đọc vì payload có thể chứa dữ liệu nhạy cảm.
-3. Đặt retention phù hợp để DLQ không đầy vô hạn.
-4. Có công cụ xem, lọc, sửa hoặc redrive message.
-5. Tránh redrive toàn bộ cùng lúc gây quá tải lại dependency.
+1. Record the failure reason, timestamp, consumer version, and attempt count.
+2. Restrict read access since payloads may contain sensitive data.
+3. Set appropriate retention so the DLQ does not grow indefinitely.
+4. Provide tooling to inspect, filter, fix, or redrive messages.
+5. Avoid redriving everything at once and re-overloading dependencies.
 
-DLQ không tự sửa lỗi. Nó chỉ cách ly message và hỗ trợ điều tra/phục hồi.
+A DLQ does not fix errors on its own. It only isolates messages and supports investigation/recovery.
 
-## 15. Retry queue và thứ tự thông điệp
+## 15. Retry queues and message ordering
 
-Retry có thể làm thay đổi thứ tự xử lý. Giả sử cùng một đơn hàng có hai message:
+Retries can alter processing order. Suppose the same order has two messages:
 
 ```text
 M1: OrderCreated
 M2: OrderPaid
 ```
 
-Nếu M1 lỗi tạm thời và được chuyển sang retry queue, M2 có thể được xử lý trước. Điều này có thể làm trạng thái nghiệp vụ không hợp lệ.
+If M1 hits a transient error and moves to a retry queue, M2 might be processed first. That can produce an invalid business state.
 
-Các cách xử lý:
+Ways to handle this:
 
-- Phân vùng theo aggregate/entity key để các message cùng entity đi theo một thứ tự.
-- Giữ message sau chờ message trước trong cùng partition hoặc sequence.
-- Thiết kế consumer kiểm tra version/sequence number trước khi áp dụng sự kiện.
-- Đưa các sự kiện phụ thuộc vào cùng transaction hoặc workflow state machine.
-- Chỉ dùng retry queue ngoài luồng chính khi thứ tự không quan trọng hoặc consumer có khả năng xử lý lệch thứ tự.
+- Partition by aggregate/entity key so messages for the same entity follow one ordered lane.
+- Hold later messages behind earlier ones in the same partition or sequence.
+- Design consumers to check version/sequence numbers before applying events.
+- Group dependent events into the same transaction or workflow state machine.
+- Use out-of-band retry queues only when order does not matter or consumers tolerate out-of-order arrival.
 
-Thứ tự toàn cục trên queue phân tán thường ảnh hưởng throughput và khả năng mở rộng. Nhiều hệ thống chỉ cần thứ tự theo key, chẳng hạn theo `order_id`.
+Global ordering on distributed queues usually hurts throughput and scalability. Many systems only require per-key ordering, such as by `order_id`.
 
-## 16. Transactional outbox: tránh mất sự kiện giữa database và broker
+## 16. Transactional outbox: avoiding lost events between database and broker
 
-Một lỗi phổ biến xảy ra khi ứng dụng vừa ghi database vừa publish message:
+A common bug occurs when an application both writes to a database and publishes a message:
 
-1. DB commit thành công.
-2. Ứng dụng crash trước khi publish.
-3. Trạng thái nghiệp vụ đã đổi nhưng không có message để consumer khác biết.
+1. DB commit succeeds.
+2. Application crashes before publishing.
+3. Business state changed, yet no message exists to inform other consumers.
 
-Hoặc publish thành công rồi DB rollback, khiến message mô tả một thay đổi chưa tồn tại.
+Or publishing succeeds and then the DB rolls back, emitting a message describing a change that never existed.
 
-**Transactional outbox pattern** giải quyết vấn đề bằng cách ghi thay đổi nghiệp vụ và một bản ghi outbox trong cùng DB transaction:
+The **Transactional outbox pattern** solves this by writing business changes and an outbox record inside the same DB transaction:
 
 ```mermaid
 flowchart TD
@@ -391,17 +391,17 @@ flowchart TD
     H --> I[Mark outbox event sent]
 ```
 
-Relay đọc các event chưa gửi, publish tới broker và đánh dấu đã gửi sau khi nhận confirm. Nếu relay crash sau publish nhưng trước khi đánh dấu, nó có thể publish lại; do đó consumer vẫn cần idempotency. Outbox ưu tiên bảo đảm event không bị bỏ quên giữa DB commit và publish, chấp nhận khả năng duplicate.
+The relay reads unsent events, publishes them to the broker, and marks them sent after receiving confirmation. If the relay crashes after publishing but before marking sent, it may publish again; thus consumers still need idempotency. Outbox prioritizes ensuring events are not forgotten between DB commit and publish, accepting possible duplicates.
 
-## 17. Transactional inbox và xử lý tác động nghiệp vụ
+## 17. Transactional inbox and applying business effects
 
-Outbox bảo vệ chiều phát event. **Inbox pattern** bảo vệ chiều nhận event bằng cách lưu message ID đã xử lý trong cùng transaction với thay đổi nghiệp vụ.
+Outbox protects the publishing side. The **Inbox pattern** protects the receiving side by saving processed message IDs inside the same transaction as business mutations.
 
 ```mermaid
 flowchart TD
     A[Receive message] --> B[Begin DB transaction]
     B --> C[Insert inbox ID with unique constraint]
-    C --> D{ID mới?}
+    C --> D{New ID?}
     D -->|No| E[Skip duplicate effect]
     D -->|Yes| F[Apply business update]
     E --> G[Commit]
@@ -409,46 +409,46 @@ flowchart TD
     G --> H[Ack / commit broker progress]
 ```
 
-Nếu transaction rollback, cả inbox ID và business update đều rollback. Nếu transaction commit rồi consumer crash trước ack, message được giao lại; unique constraint phát hiện duplicate và consumer có thể ack mà không lặp tác động.
+If the transaction rolls back, both inbox ID and business update roll back. If the transaction commits and the consumer crashes before acking, the message is redelivered; the unique constraint catches the duplicate and the consumer can ack without repeating the effect.
 
-Inbox chỉ bảo vệ tác động nằm trong cùng transaction database. Nếu consumer gọi một dịch vụ bên ngoài, cần idempotency key hoặc một workflow/outbox tiếp theo cho side effect đó.
+Inbox only protects effects inside the same database transaction. If the consumer calls an external service, an idempotency key or downstream workflow/outbox is needed for that side effect.
 
-## 18. Replication, quorum và failure domain
+## 18. Replication, quorum, and failure domains
 
-Durable message trên một node vẫn có thể mất nếu ổ đĩa hoặc máy chủ bị hỏng. Replication lưu bản sao trên nhiều node để giảm nguy cơ mất dữ liệu khi một node lỗi.
+Durable messages on a single node can still be lost if a disk or server fails. Replication stores copies across multiple nodes to reduce data-loss risk when a node fails.
 
-Các khái niệm cần phân biệt:
+Concepts to distinguish:
 
-- **Replication factor:** số bản sao của dữ liệu.
-- **Leader/follower:** node xử lý ghi hoặc điều phối replication theo mô hình broker.
-- **Quorum:** số lượng thành viên cần tham gia để đạt một quyết định hoặc xác nhận an toàn.
-- **Failure domain:** phạm vi có thể cùng hỏng, ví dụ process, máy, rack, availability zone hoặc region.
-- **Acknowledgement policy:** điều kiện để producer nhận xác nhận publish.
+- **Replication factor:** number of data copies.
+- **Leader/follower:** node handling writes or coordinating replication per the broker model.
+- **Quorum:** minimum number of members required to participate to reach a decision or safe confirmation.
+- **Failure domain:** scope capable of failing together, such as process, machine, rack, availability zone, or region.
+- **Acknowledgement policy:** conditions under which a producer receives publish confirmation.
 
-Nhiều bản sao trên cùng một máy hoặc cùng một rack không bảo vệ tốt trước sự cố máy/rack. Cần phân tán replica theo failure domain phù hợp với yêu cầu sẵn sàng và chi phí.
+Multiple replicas on the same host or same rack offer poor protection against host/rack outages. Distribute replicas across failure domains matching availability and cost requirements.
 
-Trong Kafka, producer `acks=all` yêu cầu leader chờ các replica trong tập in-sync replicas theo semantics của Kafka; `min.insync.replicas` đặt ngưỡng ISR tối thiểu để chấp nhận ghi khi cấu hình phù hợp. Cần tránh hiểu `acks=all` là mọi replica từng được cấu hình đều phải xác nhận bất kể trạng thái.
+In Kafka, producer `acks=all` requires the leader to wait for replicas in the in-sync replicas (ISR) set per Kafka semantics; `min.insync.replicas` sets the minimum ISR threshold to accept writes when properly configured. Avoid interpreting `acks=all` as meaning every configured replica regardless of state must acknowledge.
 
-Trong RabbitMQ, quorum queues dùng replication dựa trên quorum để tăng khả năng chịu lỗi so với queue chỉ có một bản sao. Cần chọn loại queue, số replica và failure domain phù hợp; durable queue đơn lẻ không tương đương quorum replication.
+In RabbitMQ, quorum queues use quorum-based replication to improve fault tolerance compared to single-replica queues. Choose queue types, replica counts, and failure domains appropriately; a standalone durable queue is not equivalent to quorum replication.
 
-Replication làm tăng độ bền và khả năng tiếp tục phục vụ khi node lỗi, nhưng tăng chi phí mạng, lưu trữ và có thể ảnh hưởng latency/availability khi quorum không đạt.
+Replication increases durability and availability during node failures, but increases network and storage costs and can impact latency/availability if quorum is not met.
 
-## 19. Consumer recovery sau crash hoặc restart
+## 19. Consumer recovery after crash or restart
 
-Khi consumer chết, broker hoặc consumer group cần xác định phần công việc nào chưa được xác nhận và giao lại cho worker còn sống.
+When a consumer dies, the broker or consumer group must identify unacknowledged work and reassign it to surviving workers.
 
-### Quy trình phục hồi tổng quát
+### General recovery workflow
 
-1. Phát hiện consumer mất kết nối, heartbeat timeout hoặc lease hết hạn.
-2. Xác định delivery chưa ack hoặc offset chưa commit.
-3. Đưa message trở lại trạng thái có thể giao, hoặc gán partition cho consumer khác.
-4. Consumer mới đọc lại message/record từ mốc đã xác nhận gần nhất.
-5. Consumer áp dụng idempotency để xử lý an toàn nếu tác động trước đó đã commit.
-6. Sau khi xử lý thành công, ack/commit tiến độ mới.
+1. Detect consumer disconnect, heartbeat timeout, or lease expiration.
+2. Identify unacked deliveries or uncommitted offsets.
+3. Return messages to deliverable state, or reassign partitions to another consumer.
+4. New consumer re-reads messages/records from the latest confirmed milestone.
+5. Consumer applies idempotency to handle safely if prior effects already committed.
+6. After successful processing, ack/commit new progress.
 
 ```mermaid
 flowchart TD
-    A[Consumer đang xử lý] --> B[Process crash / connection lost]
+    A[Consumer processing] --> B[Process crash / connection lost]
     B --> C[Broker detects failure]
     C --> D[Unacked message requeue / partition reassignment]
     D --> E[New consumer receives or resumes]
@@ -458,142 +458,142 @@ flowchart TD
     H --> I[Ack / commit offset]
 ```
 
-Phục hồi không đồng nghĩa message chắc chắn được giao lại ngay lập tức. Thời gian phát hiện lỗi phụ thuộc heartbeat, connection timeout, visibility timeout, consumer group protocol và cấu hình broker.
+Recovery does not mean messages are immediately redelivered. Failure detection time depends on heartbeats, connection timeouts, visibility timeouts, consumer group protocols, and broker configuration.
 
-### Restart có kiểm soát
+### Controlled restarts
 
-Khi triển khai phiên bản mới hoặc shutdown bình thường, consumer nên:
+During new deployments or normal shutdowns, a consumer should:
 
-1. Ngừng nhận message mới hoặc ngừng poll batch mới.
-2. Chờ các tác vụ đang xử lý hoàn tất trong thời gian grace period.
-3. Commit/ack những tác vụ đã hoàn tất.
-4. Không ack tác vụ chưa hoàn tất; để broker giao lại sau khi đóng connection hoặc hết visibility timeout.
-5. Đóng channel/client connection sạch sẽ.
+1. Stop accepting new messages or stop polling new batches.
+2. Wait for in-flight tasks to complete within a grace period.
+3. Commit/ack completed tasks.
+4. Do not ack incomplete tasks; let the broker redeliver them once the connection closes or visibility timeout expires.
+5. Close channels/client connections cleanly.
 
-Nếu shutdown vượt quá grace period, tiến trình có thể bị kill. Thiết kế idempotent giúp xử lý lại phần công việc chưa được xác nhận.
+If shutdown exceeds the grace period, the process may be killed. Idempotent design safely reprocesses unconfirmed work.
 
-## 20. Visibility timeout, heartbeat và xử lý dài
+## 20. Visibility timeouts, heartbeats, and long-running work
 
-Với queue dùng visibility timeout hoặc lease, thời gian ẩn message phải lớn hơn thời gian xử lý dự kiến hoặc được gia hạn định kỳ. Nếu xử lý lâu hơn timeout mà không gia hạn, broker có thể giao cùng message cho consumer khác trong khi consumer cũ vẫn đang chạy.
+For queues using visibility timeouts or leases, the message hide duration must exceed expected processing time or be renewed periodically. If processing takes longer than the timeout without renewal, the broker may deliver the same message to another consumer while the first consumer is still running.
 
-Với RabbitMQ, heartbeat/connection liveness và unacked delivery liên quan tới việc phát hiện consumer mất kết nối; prefetch và ack timeout (nếu cấu hình) ảnh hưởng hành vi giữ delivery. Với SQS, visibility timeout có thể được gia hạn bằng API phù hợp. Với Kafka, heartbeat và poll interval ảnh hưởng group membership và rebalance.
+In RabbitMQ, heartbeats/connection liveness and unacked deliveries govern detecting disconnected consumers; prefetch and ack timeouts (if configured) affect delivery holding behavior. In SQS, visibility timeouts can be extended via the appropriate API. In Kafka, heartbeats and poll intervals govern group membership and rebalancing.
 
-Các cơ chế này không giống nhau, nhưng đều cần một giới hạn thời gian để hệ thống nhận ra worker không còn tiến triển. Chọn timeout quá ngắn gây redelivery giả; quá dài khiến phục hồi sau crash chậm.
+These mechanisms differ, yet all require a timeout to notice when a worker stops making progress. Too short a timeout causes false redeliveries; too long delays crash recovery.
 
-## 21. Backpressure và giới hạn số message đang xử lý
+## 21. Backpressure and bounding in-flight messages
 
-Nếu producer gửi nhanh hơn consumer xử lý, queue depth tăng. Queue hấp thụ burst trong một khoảng thời gian, nhưng không thể lưu vô hạn. Khi backlog tăng kéo dài, hệ thống cần backpressure hoặc tăng năng lực xử lý.
+If producers send faster than consumers process, queue depth grows. Queues absorb bursts temporarily, but cannot store infinitely. When backlog grows persistently, the system needs backpressure or increased processing capacity.
 
-Các biện pháp:
+Measures:
 
-- Giới hạn số message in-flight/prefetch.
-- Giới hạn concurrency theo CPU, memory và connection pool.
-- Tạm giảm tốc producer hoặc trả tín hiệu overload.
-- Scale consumer khi dependency downstream còn đủ năng lực.
-- Dùng queue quota, TTL và chính sách overflow phù hợp.
-- Tách workload có latency hoặc priority khác nhau thành queue/topic riêng khi cần.
+- Bound in-flight/prefetch message counts.
+- Bound concurrency according to CPU, memory, and connection pools.
+- Slow producers down or return overload signals.
+- Scale consumers when downstream dependencies have remaining capacity.
+- Apply queue quotas, TTLs, and overflow policies.
+- Split workloads with different latencies or priorities into separate queues/topics when needed.
 
-Tăng consumer vô hạn có thể làm database hoặc API downstream quá tải, khiến retry tăng và queue càng lớn. Scale cần dựa trên bottleneck thực tế.
+Scaling consumers endlessly can overload databases or downstream APIs, driving up retries and making queues grow even larger. Scale based on actual bottlenecks.
 
-## 22. Ordering, partition và poison message
+## 22. Ordering, partitions, and poison messages
 
-Một queue FIFO đơn giản có thể duy trì thứ tự giao nhận trong một số điều kiện, nhưng retry, nhiều consumer, redelivery và concurrency có thể làm thứ tự hoàn tất khác thứ tự gửi. Kafka duy trì thứ tự record trong một partition; giữa các partition không có thứ tự tổng thể.
+A simple FIFO queue can maintain delivery order under certain conditions, but retries, multiple consumers, redeliveries, and concurrency can make completion order differ from send order. Kafka maintains record order within a partition; there is no global order across partitions.
 
-Nếu thứ tự theo entity quan trọng:
+If per-entity ordering matters:
 
-- Dùng key ổn định như `customer_id` hoặc `order_id` để phân vùng.
-- Giữ một luồng xử lý tuần tự cho mỗi key khi cần.
-- Gắn sequence/version vào event để phát hiện sự kiện đến muộn.
-- Thiết kế cập nhật có điều kiện, ví dụ chỉ áp dụng version mới hơn.
-- Đưa poison message vào DLQ sau số lần thử giới hạn để tránh chặn tiến độ.
+- Partition using a stable key such as `customer_id` or `order_id`.
+- Maintain sequential processing per key when needed.
+- Attach sequence/version numbers to events to detect late arrivals.
+- Design conditional updates, such as applying only newer versions.
+- Route poison messages to a DLQ after bounded retries to prevent blocking progress.
 
-Thứ tự toàn cục trên queue phân tán thường ảnh hưởng throughput và khả năng mở rộng. Nhiều hệ thống chỉ cần thứ tự theo key, chẳng hạn theo `order_id`.
+Global ordering on distributed queues usually impairs throughput and scalability. Many systems only require per-key ordering, such as by `order_id`.
 
-## 23. Quan sát sức khỏe của queue và consumer
+## 23. Observing queue and consumer health
 
-Các chỉ số nên theo dõi:
+Metrics to monitor:
 
-| Metric | Điều cần phát hiện |
+| Metric | What to detect |
 | --- | --- |
-| Queue depth / backlog | Công việc tồn đọng có tăng liên tục không? |
-| Age of oldest message | Message cũ nhất đã chờ bao lâu? |
-| Publish rate và confirm latency | Producer có gửi được và broker xác nhận chậm không? |
-| Delivery/processing/ack rate | Consumer xử lý và xác nhận có theo kịp không? |
-| Unacked/in-flight count | Consumer giữ quá nhiều message chưa xác nhận không? |
-| Redelivery rate | Có crash, timeout hoặc ack trễ gây gửi lại không? |
-| Retry count và DLQ depth | Có lỗi nghiệp vụ hoặc poison message tăng không? |
-| Consumer lag (Kafka) | Consumer group đang chậm hơn log bao nhiêu record? |
-| Rebalance count/duration | Consumer group có liên tục thay đổi thành viên không? |
-| Processing latency/error rate | Tác vụ chậm hoặc thất bại ở giai đoạn nào? |
+| Queue depth / backlog | Is pending work growing continuously? |
+| Age of oldest message | How long has the oldest message been waiting? |
+| Publish rate and confirm latency | Can producers send and is the broker slow to confirm? |
+| Delivery/processing/ack rate | Are consumers keeping up with processing and acking? |
+| Unacked/in-flight count | Are consumers holding too many unconfirmed messages? |
+| Redelivery rate | Are crashes, timeouts, or late acks causing redeliveries? |
+| Retry count and DLQ depth | Are business errors or poison messages rising? |
+| Consumer lag (Kafka) | How many records behind the log is the consumer group? |
+| Rebalance count/duration | Is consumer group membership thrashing? |
+| Processing latency/error rate | Which stage is slow or failing? |
 
-Queue depth riêng lẻ không đủ để đánh giá sức khỏe. Một queue có depth lớn nhưng consumer vẫn xử lý nhanh và oldest-message age ổn định có thể chỉ đang hấp thụ burst. Ngược lại, depth nhỏ nhưng oldest message rất cũ có thể cho thấy một partition hoặc message bị kẹt.
+Queue depth alone is insufficient to judge health. A queue with high depth where consumers process fast and oldest-message age stays stable may simply be absorbing a burst. Conversely, small depth with a very old oldest message can signal a stuck partition or message.
 
-Log nên có message ID, correlation ID, queue/topic, partition/offset hoặc delivery tag phù hợp, attempt count và consumer version. Tránh log payload nhạy cảm nếu không cần thiết.
+Logs should include message ID, correlation ID, queue/topic, partition/offset or delivery tag as appropriate, attempt count, and consumer version. Avoid logging sensitive payloads unnecessarily.
 
-## 24. Quy trình xử lý sự cố message bị mất hoặc xử lý trùng
+## 24. Troubleshooting lost or duplicated messages
 
-Khi có phản ánh message mất, xử lý hai lần hoặc queue bị kẹt, có thể lần theo chuỗi:
+When investigating reports of missing messages, double processing, or stuck queues, trace the chain:
 
-1. Xác định producer có nhận publisher confirm/producer ack hay không.
-2. Kiểm tra queue/topic tồn tại, durability, message persistence, replication và retention.
-3. Kiểm tra TTL, max length, overflow, dead-letter và retention policy có loại bỏ message không.
-4. Xác định consumer nhận message lúc nào và ack/commit ở thời điểm nào.
-5. Kiểm tra log consumer quanh cửa sổ crash: trước hay sau DB commit, trước hay sau ack.
-6. Kiểm tra redelivery count, visibility timeout, heartbeat, prefetch và consumer group rebalance.
-7. Tìm message ID trong inbox/deduplication store để xác định tác động đã được áp dụng chưa.
-8. Kiểm tra retry queue và DLQ, phân loại transient/permanent error.
-9. Kiểm tra outbox nếu sự kiện được phát sau transaction DB.
-10. Đối chiếu queue depth, oldest age, confirm latency, ack rate và consumer lag.
+1. Determine whether the producer received publisher confirm / producer ack.
+2. Check queue/topic existence, durability, message persistence, replication, and retention.
+3. Check whether TTL, max length, overflow, dead-letter, or retention policies dropped messages.
+4. Identify when the consumer received the message and when it acked/committed.
+5. Inspect consumer logs around crash windows: before or after DB commit, before or after ack.
+6. Check redelivery count, visibility timeout, heartbeats, prefetch, and consumer group rebalances.
+7. Search the message ID in the inbox/deduplication store to see if the effect was applied.
+8. Inspect retry queues and DLQ, classifying transient vs. permanent errors.
+9. Check the outbox if events are published after DB transactions.
+10. Correlate queue depth, oldest age, confirm latency, ack rate, and consumer lag.
 
-Không nên xóa queue, reset offset hoặc purge DLQ để “làm sạch” trước khi lưu lại bằng chứng. Các thao tác đó có thể xóa dữ liệu cần để phục hồi hoặc điều tra.
+Never delete queues, reset offsets, or purge DLQs to "clean up" before preserving evidence. Those actions can destroy data needed for recovery or root-cause analysis.
 
-## 25. Bài tập tự kiểm tra
+## 25. Self-check exercises
 
-### Bài 1: Ack trước hay sau commit?
+### Exercise 1: Ack before or after commit?
 
-Consumer nhận một message yêu cầu tạo hóa đơn. Nên ack trước hay sau khi transaction tạo hóa đơn commit?
+A consumer receives a message requesting invoice creation. Should it ack before or after the invoice-creation transaction commits?
 
-**Lời giải:** Ack sau khi transaction commit thành công. Nếu ack trước rồi consumer crash trước commit, broker có thể không gửi lại và hóa đơn bị mất. Nếu crash sau commit nhưng trước ack, message có thể được giao lại; dùng message ID và inbox/idempotency để tránh tạo hóa đơn lần hai.
+**Solution:** Ack after the transaction commits successfully. If it acks before and crashes prior to commit, the broker may not redeliver and the invoice is lost. If it crashes after commit but before ack, the message may be redelivered; use message IDs and inbox/idempotency to avoid creating a second invoice.
 
-### Bài 2: Durable queue có đủ không?
+### Exercise 2: Is a durable queue enough?
 
-Queue được khai báo durable nhưng producer gửi message dạng transient. Có thể kết luận message chắc chắn còn sau broker restart không?
+A queue is declared durable, yet the producer sends transient messages. Can you conclude messages are guaranteed to survive a broker restart?
 
-**Lời giải:** Không. Durable queue bảo vệ metadata queue; message cần được cấu hình persistence phù hợp và phải xét semantics xác nhận, storage và loại queue.
+**Solution:** No. A durable queue protects queue metadata; messages must be configured with appropriate persistence, and confirmation semantics, storage, and queue type must be accounted for.
 
-### Bài 3: Crash sau commit trước ack
+### Exercise 3: Crash after commit before ack
 
-Consumer cập nhật database thành công rồi bị kill trước khi gửi ack. Điều gì có thể xảy ra khi consumer khác phục hồi?
+A consumer updates the database successfully and is killed before sending ack. What can happen when another consumer recovers?
 
-**Lời giải:** Broker có thể giao lại message. Consumer mới cần phát hiện message ID đã xử lý hoặc thực hiện tác động idempotent, sau đó ack.
+**Solution:** The broker may redeliver the message. The new consumer must detect the already-processed message ID or perform an idempotent effect, then ack.
 
-### Bài 4: Kafka commit offset
+### Exercise 4: Kafka offset commit
 
-Consumer đã đọc offset 20, 21, 22. Offset 20 và 22 xử lý xong nhưng 21 chưa xong. Có nên commit next offset 23 không?
+A consumer has read offsets 20, 21, and 22. Offsets 20 and 22 finished processing, while 21 is still in progress. Should it commit next offset 23?
 
-**Lời giải:** Không, nếu commit 23 thì khi restart consumer có thể bỏ qua offset 21. Chỉ commit qua watermark liên tục đã xử lý xong, ở đây tối đa next offset 21.
+**Solution:** No; committing 23 could cause the consumer to skip offset 21 on restart. Commit only up to the contiguous completed watermark—here, at most next offset 21.
 
-### Bài 5: Visibility timeout
+### Exercise 5: Visibility timeout
 
-Một message cần xử lý 8 phút nhưng visibility timeout là 2 phút và consumer không gia hạn. Rủi ro là gì?
+A message takes 8 minutes to process, yet the visibility timeout is 2 minutes and the consumer does not renew it. What is the risk?
 
-**Lời giải:** Sau 2 phút, message có thể hiển thị lại và được giao cho consumer khác trong khi consumer đầu vẫn xử lý. Cần tăng/gia hạn timeout và bảo vệ tác động bằng idempotency.
+**Solution:** After 2 minutes, the message may become visible again and be delivered to another consumer while the first consumer is still processing it. Increase/renew the timeout and protect effects with idempotency.
 
-### Bài 6: Retry hay DLQ?
+### Exercise 6: Retry or DLQ?
 
-Consumer nhận JSON thiếu trường bắt buộc và lỗi này không thể sửa bằng việc thử lại. Nên retry vô hạn hay chuyển DLQ?
+A consumer receives JSON missing a required field, and retries cannot fix it. Should it retry indefinitely or move to the DLQ?
 
-**Lời giải:** Phân loại là lỗi permanent, đưa vào DLQ hoặc luồng xử lý lỗi có giới hạn để điều tra; retry vô hạn chỉ tạo vòng lặp và làm nghẽn queue.
+**Solution:** Classify it as a permanent error and route it to the DLQ or bounded error handling for investigation; infinite retries only create a loop and clog the queue.
 
-## Ghi nhớ
+## Key takeaways
 
-- Durable queue bảo vệ cấu trúc queue; persistent message bảo vệ nội dung message. Cần cấu hình đúng cả hai theo broker.
-- Publisher confirm/producer ack xác nhận publish; consumer ack/offset commit xác nhận tiến độ xử lý. Đây là hai mốc khác nhau.
-- Ack trước tác động bền vững có thể làm mất công việc; tác động xong nhưng crash trước ack có thể gây duplicate.
-- At-least-once kết hợp idempotent consumer thường là cách thực tế để chống mất message và xử lý trùng.
-- RabbitMQ dùng consumer ack/nack và delivery chưa ack có thể requeue; Kafka theo dõi offset commit theo partition; SQS dùng visibility timeout và DeleteMessage.
-- Retry cần phân loại lỗi, backoff, jitter và giới hạn số lần; poison message nên được cách ly vào DLQ.
-- Outbox bảo vệ chiều publish sau DB commit; inbox/deduplication bảo vệ chiều consumer áp dụng tác động một lần trong transaction.
-- Replication, quorum và failure domain quyết định khả năng chịu lỗi của broker; durability không đồng nghĩa chịu được mọi sự cố.
-- Consumer recovery dựa trên delivery chưa xác nhận, offset/lease và cơ chế redelivery hoặc reassignment.
-- Theo dõi backlog, oldest-message age, unacked, redelivery, retry, DLQ, publish confirm latency và consumer lag để phát hiện lỗi sớm.
+- Durable queues protect queue structure; persistent messages protect message contents. Both must be configured properly per broker.
+- Publisher confirm / producer ack confirms publishing; consumer ack / offset commit confirms processing progress. These are two separate milestones.
+- Acking before durable effects can lose work; finishing effects then crashing before ack can cause duplicates.
+- At-least-once combined with idempotent consumers is typically the practical way to prevent message loss and handle duplicates.
+- RabbitMQ uses consumer ack/nack and unacked deliveries can requeue; Kafka tracks offset commits per partition; SQS uses visibility timeouts and `DeleteMessage`.
+- Retries require error classification, backoff, jitter, and attempt bounds; poison messages should be quarantined in a DLQ.
+- Outbox protects publishing after DB commit; inbox/deduplication protects consumers applying effects once inside a transaction.
+- Replication, quorum, and failure domains determine broker fault tolerance; durability does not equate to surviving every possible outage.
+- Consumer recovery relies on unconfirmed deliveries, offsets/leases, and redelivery or reassignment mechanisms.
+- Monitor backlog, oldest-message age, unacked counts, redeliveries, retries, DLQ depth, publish confirm latency, and consumer lag to detect faults early.

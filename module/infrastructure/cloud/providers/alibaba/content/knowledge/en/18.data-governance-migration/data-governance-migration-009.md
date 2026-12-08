@@ -1,364 +1,364 @@
-# Quản lý dữ liệu thử nghiệm và che dữ liệu nhạy cảm trên Alibaba Cloud
+# Test Data Management and Sensitive Data Masking on Alibaba Cloud
 
-## 1. Bối cảnh, mục tiêu và nguyên tắc an toàn
+## 1. Context, Objectives, and Safety Principles
 
-Trong chương **Quản trị và di chuyển dữ liệu** của module **CLOUD_PROVIDERS_ALIBABA**, hệ thống có thể chạy Spring Boot trên ECS/ACK, lưu dữ liệu nghiệp vụ ở ApsaraDB RDS/PolarDB, tài liệu ở OSS, dữ liệu phân tích ở MaxCompute/Hologres và đồng bộ qua DataWorks/DTS. Các nhóm phát triển, kiểm thử và phân tích cần **dữ liệu đủ thực tế** để phát hiện lỗi, nhưng không nên nhận bản sao production chứa thông tin cá nhân, tài chính hoặc bí mật.
+In the **Data Governance and Migration** chapter of the **CLOUD_PROVIDERS_ALIBABA** module, systems may run Spring Boot on ECS/ACK, store transactional data in ApsaraDB RDS/PolarDB, documents in OSS, analytics in MaxCompute/Hologres, and sync via DataWorks/DTS. Development, QA, and analytics teams need **realistic data** to catch defects, yet should never receive raw production copies packed with personal, financial, or secret data.
 
-Chủ đề **“Quản lý dữ liệu thử nghiệm và che dữ liệu nhạy cảm”** trả lời ba câu hỏi:
+The topic **“Test Data Management and Sensitive Data Masking”** answers three questions:
 
-1. Tạo dữ liệu **dev/test/staging** như thế nào để vừa kiểm thử đúng, vừa giảm rủi ro lộ dữ liệu?
-2. Khi buộc phải sử dụng đặc điểm của dữ liệu production, **che dữ liệu ở đâu, bằng cách nào và chứng minh đã che đúng ra sao**?
-3. Trên Alibaba Cloud, **DMS, DataWorks Data Security Guard và Data Security Center (DSC)** đóng vai trò khác nhau thế nào trong chuỗi kiểm soát?
+1. How do we produce **dev/test/staging** datasets that catch real bugs while minimizing exposure risk?
+2. When production data characteristics are genuinely required, **where and how do we mask data, and how do we prove masking worked**?
+3. On Alibaba Cloud, what distinct roles do **DMS, DataWorks Data Security Guard, and Data Security Center (DSC)** play in the control chain?
 
-**Mục tiêu học tập:** Sau bài này, người học có thể:
-- Phân loại dữ liệu và lập data inventory cho môi trường test.
-- Phân biệt synthetic data, masked subset, anonymization, pseudonymization, encryption, redaction và tokenization.
-- Chọn **static masking** cho bộ dữ liệu test có thể xuất bản và **dynamic masking** cho các đường xem/truy vấn được kiểm soát.
-- Dùng DMS Test Data Generation với điều kiện hỗ trợ đúng; nhận biết các giới hạn một bảng/một task, số dòng và approval.
-- Thiết kế pipeline static masking bằng DSC hoặc DataWorks, có vùng xử lý bảo vệ, validation gate và destination riêng.
-- Giữ khóa ngoại, tính duy nhất, định dạng, phân bố, NULL và nghiệp vụ đúng sau khử nhạy cảm.
-- Ngăn người dùng/sandbox gửi email, SMS, thông báo hoặc thanh toán thật.
-- Quản lý bí mật, vai trò RAM, kết nối VPC, OSS bucket policies, retention, audit và cleanup.
-- Viết test assertions cho tính an toàn và tính hữu dụng của dữ liệu.
-- Lập runbook khi phát hiện PII trong bản sao test và xử lý sự cố.
+**Learning objectives:** After this lesson, learners can:
+- Classify data and build a data inventory for test environments.
+- Distinguish synthetic data, masked subsets, anonymization, pseudonymization, encryption, redaction, and tokenization.
+- Choose **static masking** for publishable test datasets and **dynamic masking** for controlled viewing/query paths.
+- Use DMS Test Data Generation properly within supported constraints: single-table-per-task limits, row caps, and approvals.
+- Design static masking pipelines with DSC or DataWorks featuring protected processing zones, validation gates, and isolated targets.
+- Preserve foreign keys, uniqueness, formats, distributions, `NULL`s, and business invariants after sanitization.
+- Prevent staging environments/sandboxes from sending real emails, SMS, notifications, or payment charges.
+- Manage secrets, RAM roles, VPC connectivity, OSS bucket policies, retention, auditing, and cleanup.
+- Write test assertions validating both data safety and data utility.
+- Build an incident runbook when raw PII surfaces in test copies.
 
-**Giới hạn:** Đây là tài liệu kỹ thuật, không xác nhận một quy trình đã đáp ứng mọi luật tại Việt Nam hoặc thị trường khác. Tính hợp pháp của mục đích xử lý, chuyển vùng, thời gian lưu và cơ sở pháp lý cần được đội pháp chế/bảo mật xem xét theo quy định áp dụng. Các tên bảng, tài khoản, dữ liệu và địa chỉ trong ví dụ đều **giả lập**.
+**Limitations:** This is technical guidance, not legal certification that a workflow satisfies all laws in Vietnam or other jurisdictions. Lawful basis, cross-border transfers, retention durations, and compliance must be reviewed by legal/security owners under applicable regulations. Table names, accounts, values, and addresses here are **synthetic examples**.
 
-## 2. Vì sao copy thẳng database production sang test là nguy hiểm?
+## 2. Why Copying Production Databases Directly to Test Is Dangerous
 
-Một bản copy production có thể chứa:
-- Họ tên, email, số điện thoại, địa chỉ giao hàng, định danh cá nhân.
-- Chi tiết thanh toán, token/identifier từ PSP, số tài khoản, hóa đơn.
-- Dữ liệu về hành vi, vị trí, lịch sử đơn, sức khỏe hoặc nhân sự.
-- Session, API keys, OAuth refresh tokens, OTP/reset tokens, webhooks secrets.
-- URL ảnh/chứng từ OSS, file đính kèm, log ứng dụng chứa dữ liệu nhạy cảm.
-- Dữ liệu tenant khách hàng khác nhau và các quan hệ có thể truy ngược danh tính.
+A raw production copy can contain:
+- Full names, emails, phone numbers, shipping addresses, government IDs.
+- Payment details, PSP tokens/identifiers, bank accounts, invoices.
+- Behavioral, location, order-history, health, or HR records.
+- Sessions, API keys, OAuth refresh tokens, OTP/reset tokens, webhook secrets.
+- OSS image/document URLs, attachments, and app logs holding sensitive data.
+- Multi-tenant customer records and linkable identity graphs.
 
-**Rủi ro không chỉ là tester nhìn thấy một trường email.** Snapshot có thể:
-1. Bị tải xuống laptop hoặc đẩy lên bucket OSS public.
-2. Đi vào log SQL, terminal history, CI artifacts, Slack/ticket.
-3. Truyền tới dịch vụ bên thứ ba từ staging vì webhook/API URL chưa thay.
-4. Tồn tại vô thời hạn ở backup, snapshot, bản export và temporary files.
-5. Có thể bị **tái định danh** khi kết hợp tuổi, postcode, ngày giao hàng và lịch sử mua sắm.
-6. Chứa những secrets production cho phép truy cập tài nguyên thật.
+**The risk isn’t just a tester glimpsing an email column.** Snapshots can:
+1. Be downloaded to laptops or uploaded to public OSS buckets.
+2. Leak into SQL logs, terminal histories, CI artifacts, Slack, or tickets.
+3. Fire outbound to third-party services from staging if webhook/API URLs weren't swapped.
+4. Linger indefinitely in backups, snapshots, exports, and temp files.
+5. Be **re-identified** by combining age, postal code, delivery date, and purchase history.
+6. Embed live production secrets granting access to production systems.
 
-DMS 2026 cũng mô tả production clone là cách chuẩn bị test data **không an toàn, có rủi ro riêng tư**, và cung cấp tính năng sinh test data để giảm nhu cầu copy kiểu này.
+2026 DMS docs likewise flag cloning production as an **unsafe, privacy-risky** test-data method, offering synthetic test-data generation to reduce cloning needs.
 
-### 2.1. Ba câu hỏi quyết định có cần dữ liệu thật hay không
+### 2.1. Three Gate Questions Before Touching Real Data
 
-- **Mục đích kiểm thử nào không thể được tái hiện bằng synthetic data?** Ví dụ skew phân phối, các mã lỗi lịch sử, edge-case đặc biệt.
-- **Bắt buộc lấy những cột/dòng nào?** Không lấy toàn bộ bảng chỉ vì tiện.
-- **Sau khi lấy, có thể chứng minh mọi trường nhạy cảm đã được xử lý và không còn khả năng truy lại cá nhân ở mức rủi ro chấp nhận được hay không?**
+- **Which test objective cannot be reproduced with synthetic data?** E.g., exact skew distributions, historical error codes, rare edge cases.
+- **Which exact columns and rows are strictly mandatory?** Never extract entire tables for convenience.
+- **Once extracted, can you prove every sensitive field was transformed and re-identification risk sits within approved bounds?**
 
-Nếu không trả lời được, ưu tiên **synthetic-only** và tạo tập biên bằng test fixtures có kiểm soát.
+If you cannot answer cleanly, default to **synthetic-only** and construct boundary fixtures under controlled processes.
 
-## 3. Chu trình quản lý dữ liệu thử nghiệm
+## 3. Test-Data Management Lifecycle
 
-Test-data management (TDM) là một quy trình liên tục, không phải một nút Export:
+Test-data management (TDM) is a continuous lifecycle, not a one-click Export button:
 
 ~~~mermaid
 flowchart TD
-    NEED["Yêu cầu test: use case, SLO, dữ liệu cần"] --> CLASS["Inventory và phân loại nhạy cảm"]
-    CLASS --> DECIDE{"Synthetic đủ dùng?"}
-    DECIDE -->|Có| SYN["Sinh dữ liệu giả, không lấy từ production"]
-    DECIDE -->|Không| APPROVE["Duyệt mục đích, scope, thời hạn và owner"]
-    APPROVE --> PROTECTED["Trích subset tại vùng xử lý được bảo vệ"]
+    NEED["Test need: use case, SLO, required data"] --> CLASS["Inventory and sensitivity classification"]
+    CLASS --> DECIDE{"Is synthetic sufficient?"}
+    DECIDE -->|Yes| SYN["Generate fake data, zero production extraction"]
+    DECIDE -->|No| APPROVE["Approve purpose, scope, TTL, and owner"]
+    APPROVE --> PROTECTED["Extract subset inside protected processing zone"]
     PROTECTED --> MASK["Static mask / tokenize / generalize + drop secrets"]
     SYN --> CHECK["Schema/relationship/privacy/quality gates"]
     MASK --> CHECK
-    CHECK --> PASS{"PASS toàn bộ gates?"}
-    PASS -->|Không| QUAR["Cách ly và hủy bản không đạt"]
-    PASS -->|Có| PUBLISH["Cấp phát bản test có TTL, quyền tối thiểu"]
-    PUBLISH --> USE["Dev / QA / performance tests cô lập"]
-    USE --> CLEAN["Hết hạn, thu hồi quyền, xóa và audit"]
+    CHECK --> PASS{"All gates PASS?"}
+    PASS -->|No| QUAR["Quarantine and destroy failed build"]
+    PASS -->|Yes| PUBLISH["Publish test copy with TTL, least privilege"]
+    PUBLISH --> USE["Isolated dev / QA / performance testing"]
+    USE --> CLEAN["Expire, revoke access, delete, and audit"]
 ~~~
 
-Các điểm kiểm soát quan trọng:
-- **Không có đường tắt** từ production snapshot trực tiếp sang tài khoản/laptop dev.
-- Bước masking có thể tiếp xúc dữ liệu gốc nên phải chạy trong **vùng đặc quyền hạn chế**.
-- Không publish dataset trước khi có **privacy gate** và **quality gate**.
-- Không chỉ xóa bảng test; phải kiểm tra **snapshots, OSS exports, logs, caches và CI artifacts**.
-- Mỗi tập dữ liệu nên có owner, version, mục đích, nguồn, thời gian tạo và thời điểm hết hạn.
+Key controls:
+- **No shortcuts** shipping production snapshots directly to dev accounts or laptops.
+- Masking touches raw data and must run inside a **restricted privileged zone**.
+- Never publish datasets before passing both **privacy gates** and **quality gates**.
+- Cleanup covers more than dropping test tables: purge **snapshots, OSS exports, logs, caches, and CI artifacts**.
+- Every dataset tracks an owner, version, purpose, source, creation time, and expiration.
 
-### 3.1. Các môi trường và độ tin cậy
+### 3.1. Environments and Trust Boundaries
 
-| Môi trường | Dữ liệu phù hợp | Quyền | Giới hạn |
+| Environment | Suitable Data | Permissions | Constraints |
 | --- | --- | --- | --- |
-| **Local/dev** | 100% synthetic hoặc fixtures đã chứng minh an toàn | Developer theo project | Không truy cập raw production |
-| **CI/unit tests** | Synthetic deterministic nhỏ | Automation identity | Không gửi kết nối/notification thật |
-| **Integration/staging** | Synthetic thực tế hoặc static-masked subset được duyệt | QA/service accounts | Private VPC, TTL, kiểm tra outbound |
-| **Performance** | Dataset giả có cardinality/skew/size tương đương | Performance team | Rate limits, chống tác động production |
-| **Incident investigation** | Dữ liệu tối thiểu, truy cập đặc biệt được duyệt | On-call có kiểm soát | Audit, hạn sử dụng ngắn, không export tùy ý |
-| **Production** | Dữ liệu thật theo mục đích hợp lệ | Accounts phục vụ business | Không dùng làm sandbox để thử destructive tests |
+| **Local/dev** | 100% synthetic or proven-safe fixtures | Project-scoped developers | Zero access to raw production |
+| **CI/unit tests** | Small deterministic synthetic sets | Automation identities | Zero real outbound connections/notifications |
+| **Integration/staging** | Realistic synthetic or approved static-masked subsets | QA/service accounts | Private VPC, TTL, outbound controls |
+| **Performance** | Synthetic data matching production cardinality/skew/size | Performance team | Rate limits, isolated from production |
+| **Incident investigation** | Minimal data, explicitly approved special access | Controlled on-call | Audited, short TTL, no arbitrary exports |
+| **Production** | Live business data for valid purposes | Production service roles | Never used as a sandbox for destructive tests |
 
-Một clone đã che tốt vẫn có thể rủi ro nếu chứa mô hình hành vi nhạy cảm hoặc liên kết định danh; môi trường nhận vẫn cần bảo mật.
+Even a well-masked clone carries risk if it reveals sensitive behavioral patterns or linkable IDs; target environments still require strict security.
 
-## 4. Phân loại dữ liệu: field nào phải xử lý?
+## 4. Data Classification: Which Fields Need Protection?
 
-Không thể che mọi cột chỉ dựa trên tên field. Một cột **note** có thể chứa số điện thoại viết tự do; một JSON payload có thể chứa cả định danh và bí mật. Cần kết hợp:
-- **Metadata/schema scanning:** tên cột, data types, labels.
-- **Content inspection/sampling:** phát hiện email/phone/ID patterns.
-- **Business context:** tổ hợp order_id, merchant_id, timestamp có khả năng liên kết danh tính.
-- **Security review:** đánh giá dữ liệu đặc thù ngành và nguồn bên ngoài.
+You cannot rely solely on column names to mask safely. A **`note`** column may hold typed phone numbers; a JSON payload can mix IDs and secrets. Combine:
+- **Metadata/schema scanning:** column names, types, labels.
+- **Content inspection/sampling:** detecting email/phone/ID patterns.
+- **Business context:** combinations like `order_id`, `merchant_id`, and timestamp enabling identity linkage.
+- **Security review:** domain-specific regulated data and external feeds.
 
-### 4.1. Ma trận phân loại minh họa
+### 4.1. Illustrative Classification Matrix
 
-| Lớp logic | Ví dụ | Mặc định khi đưa vào test |
+| Logical Tier | Example | Default for Test Environments |
 | --- | --- | --- |
-| Công khai | Tên danh mục hàng công khai | Có thể giữ nếu không kèm metadata nội bộ |
-| Nội bộ | ID SKU, trạng thái đơn, cấu hình không bí mật | Có thể giữ/sinh lại tùy mục đích |
-| Cá nhân | Họ tên, email, phone, địa chỉ | Synthetic hoặc mask/tokenize |
-| Nhạy cảm cao | ID document, thông tin tài chính, dữ liệu y tế | Không trích nếu không cần; ưu tiên synthetic |
-| Bí mật truy cập | Password hash, API keys, refresh tokens, OTP | **Loại bỏ/đổi bằng giá trị giả không sử dụng được** |
-| Dữ liệu kết hợp nhạy cảm | Birth date + locality + occupation + order history | Generalize/suppress/risk review cả tổ hợp |
-| Tài liệu phi cấu trúc | Ảnh ID, file hợp đồng, ghi chú support | Xóa/thay synthetic; nếu cần thì redaction ảnh/text có kiểm chứng |
+| Public | Public product catalog titles | Retain if stripped of internal metadata |
+| Internal | SKU IDs, order statuses, non-secret configs | Retain or regenerate per test needs |
+| Personal | Full names, emails, phones, addresses | Synthetic or masked/tokenized |
+| Highly sensitive | National IDs, financial details, health records | Omit unless essential; prefer synthetic |
+| Access secrets | Password hashes, API keys, refresh tokens, OTPs | **Drop or replace with unusable dummy values** |
+| Sensitive combinations | Birth date + locality + occupation + order history | Generalize/suppress and review combined risk |
+| Unstructured files | ID scans, contracts, support notes | Delete/replace with synthetic; if needed, verify redaction |
 
-Đây là các **lớp tự đề xuất cho bài học**, không phải tên level cố định của Alibaba Cloud.
+These are **lesson-defined logical tiers**, not fixed Alibaba Cloud product labels.
 
-### 4.2. Khác biệt giữa các hệ thống phân loại Alibaba Cloud
+### 4.2. Differences Across Alibaba Cloud Classification Systems
 
-- **DMS:** trường nhạy cảm thường được phân thành **Low, Medium, High**, gắn quyền query/export/change và chính sách hiển thị.
-- **DataWorks Data Security Guard:** có template phân loại nhiều level/category, có thể cấu hình cấp riêng theo nhu cầu.
-- **DSC:** phân loại/tìm dữ liệu nhạy cảm trên cloud assets được ủy quyền, có templates và grade để đánh giá rủi ro.
+- **DMS:** typically grades sensitive columns **Low, Medium, High**, tied to Query/Export/Change permissions and display policies.
+- **DataWorks Data Security Guard:** offers multi-level/category templates customizable to enterprise policies.
+- **DSC:** discovers and classifies sensitive data across authorized cloud assets using templates and risk grades.
 
-**Không giả định level “High” trong DMS tự đồng bộ với cấp L8/L9 của DataWorks.** Nếu dùng nhiều sản phẩm, cần một **catalog chính sách trung tâm** và bảng mapping cấp nhạy cảm, đồng thời ghi rõ phạm vi bảo vệ của từng công cụ.
+**Never assume DMS “High” automatically syncs with DataWorks L8/L9.** Using multiple products requires a **central policy catalog**, level mapping table, and clear boundaries for what each tool protects.
 
-### 4.3. Dữ liệu nhạy cảm nằm cả ngoài DB
+### 4.3. Sensitive Data Lives Outside Databases Too
 
-- **OSS:** CSV/XLSX exports, ảnh giấy tờ, invoices, attachments, JSON archives.
-- **Log Service (SLS):** request/response headers, trace baggage và debug logs.
-- **Message streams:** Kafka/MNS/EventBridge event payloads và DLQ.
-- **CI/CD artifacts:** dataset dump, test report screenshots, HAR files.
-- **Data warehouse:** MaxCompute/Hologres bảng staging, materialized copies.
+- **OSS:** CSV/XLSX exports, ID scans, invoices, attachments, JSON archives.
+- **Log Service (SLS):** request/response headers, trace baggage, debug logs.
+- **Message streams:** Kafka/MNS/EventBridge payloads and DLQs.
+- **CI/CD artifacts:** dataset dumps, test report screenshots, HAR files.
+- **Data warehouses:** MaxCompute/Hologres staging tables and materialized views.
 - **Local systems:** notebooks, dev machines, support tickets.
 
-Một inventory chỉ liệt kê ApsaraDB RDS và bỏ qua OSS/logs không đủ để khẳng định bộ dữ liệu test an toàn.
+An inventory listing only ApsaraDB RDS while ignoring OSS and logs cannot certify a test dataset safe.
 
-## 5. Các khái niệm masking cần phân biệt
+## 5. Masking Concepts to Distinguish
 
-| Thuật ngữ | Bản chất | Có thể khôi phục dữ liệu gốc? | Dùng cho |
+| Technique | Nature | Reversible? | Best For |
 | --- | --- | --- | --- |
-| **Redaction** | Che/xóa một phần hoặc toàn giá trị | Không từ kết quả riêng lẻ; còn dấu vết nếu giữ prefix/suffix | UI/display |
-| **Substitution** | Thay giá trị bằng từ điển/synthetic | Tùy có mapping không | Test names/addresses |
-| **Pseudonymization** | Thay định danh bằng token có thể liên kết | Có thể nếu còn mapping/key; rủi ro liên kết vẫn có | Joins, consistency |
-| **Tokenization** | Tách định danh ra vault/mapping bảo vệ, thay bằng token | Thường có thể qua vault có quyền | Dữ liệu cần map nhất quán |
-| **Hashing/HMAC** | Ánh xạ sang digest (keyed nếu HMAC) | Digest không giải mã, nhưng có thể bị đoán/bruteforce nếu entropy thấp | Deterministic equality matching |
-| **Encryption** | Mã hóa bằng khóa | Có, nếu có khóa | Lưu/truyền dữ liệu cần giải mã |
-| **Generalization** | Giảm độ chi tiết, ví dụ tuổi theo nhóm | Không tái tạo trực tiếp, nhưng còn re-identification risk | Analytics/test phân bố |
-| **Shuffling** | Hoán đổi giá trị giữa bản ghi | Có thể còn phân bố và leak liên kết | Một số thống kê |
-| **Synthetic generation** | Sinh giá trị giả, không lấy record thật | Không liên quan bản gốc nếu độc lập thật sự | Dev/test an toàn hơn |
-| **Anonymization** | Xử lý để cá nhân không còn nhận dạng theo tiêu chí đánh giá | Không thể khẳng định chỉ vì che một cột | Chia sẻ/analytics rủi ro thấp hơn |
+| **Redaction** | Masks/strips part or all of a value | Not from isolated output; prefix/suffix leaks clues | UI / display |
+| **Substitution** | Replaces with dictionary/synthetic values | Only if mapping kept | Test names/addresses |
+| **Pseudonymization** | Replaces identifiers with linkable tokens | Yes if mapping/key remains; linkage risk persists | Joins, consistency |
+| **Tokenization** | Moves raw ID to protected vault, stores token | Usually via authorized vault | Systems needing consistent mapping |
+| **Hashing/HMAC** | Maps to digest (keyed for HMAC) | Uninvertible, yet guessable/brute-forced on low-entropy inputs | Deterministic equality matching |
+| **Encryption** | Ciphertext via cryptographic key | Yes, given key | Protected storage/transit requiring decryption |
+| **Generalization** | Coarsens precision (e.g., age bands) | Not directly reversible, yet re-identification risk remains | Analytics / distribution tests |
+| **Shuffling** | Permutes column values across rows | Preserves distribution yet may leak links | Certain statistical tests |
+| **Synthetic generation** | Generates fake values from scratch | Unrelated to real individuals if truly independent | Safest dev/test default |
+| **Anonymization** | Strips identifiability under strict evaluation | Cannot claim merely from masking one column | Lower-risk sharing/analytics |
 
-### 5.1. Masking không mặc nhiên là anonymization
+### 5.1. Masking Does Not Automatically Mean Anonymization
 
-Một bản dữ liệu có email thay bằng dấu sao nhưng vẫn giữ postcode, nghề nghiệp, ngày sinh, lịch sử mua hiếm có thể bị tái định danh. **Pseudonymized data thường vẫn phải được bảo vệ như dữ liệu cá nhân**, vì vẫn có khả năng liên kết hoặc tái nhận dạng theo ngữ cảnh.
+A dataset replacing emails with asterisks while retaining postal codes, occupations, birth dates, and rare purchase histories remains re-identifiable. **Pseudonymized data typically still requires personal-data safeguards**, because linkage and contextual re-identification remain possible.
 
-### 5.2. Encryption không thay static masking
+### 5.2. Encryption Does Not Replace Static Masking
 
-Nếu clone test chứa ciphertext production và developer vẫn có KMS decryption permission, họ có thể giải mã dữ liệu thật. Một bản sao phù hợp test cần **giá trị mới không dẫn về cá nhân thật** hoặc một vùng token vault tách biệt theo phê duyệt, không chỉ encrypt toàn disk.
+If a test clone holds production ciphertext and developers still hold KMS decryption permissions, they can read real customer data. Test environments need **fresh non-identifying values** or an isolated approved token vault—not simply encrypted disks.
 
-### 5.3. Hash không salt hoặc hash một email dễ đoán
+### 5.3. Unsalted Hashes or Hashing Predictable Emails
 
-Email, phone, ID có không gian giá trị đoán được. SHA-256(email) không đảm bảo anonymity: kẻ tấn công có thể hash các email khả dĩ để so khớp. Với equality matching có thể dùng **HMAC khóa bí mật** quản lý riêng bằng KMS/vault, nhưng token determinism vẫn lộ tương quan và tần suất, và cần đánh giá nguy cơ re-identification.
+Emails, phone numbers, and IDs belong to guessable domains. Unsalted `SHA-256(email)` is not anonymous: attackers simply hash candidate emails to match digests. Equality checks may use **secret-keyed HMAC** with keys isolated in KMS/vaults, yet deterministic tokens still expose correlations and frequency distributions requiring re-identification review.
 
-### 5.4. Che ở UI không đủ cho staging database
+### 5.4. UI Masking Is Insufficient for Staging Databases
 
-Dynamic masking tại trang query có thể làm developer thấy **a***@example** nhưng table nguồn vẫn chứa email thật. Nếu developer/app kết nối DB trực tiếp bằng driver không đi qua masking layer thì **policy hiển thị của công cụ UI có thể không áp dụng**.
+Dynamic masking in a query UI may show `a***@example` to a developer while the underlying table still stores real emails. If apps or drivers connect directly to the DB bypassing the UI layer, **UI display policies may not apply**.
 
-Muốn có **bản sao test có thể sử dụng bởi nhiều ứng dụng**, cần **static sanitization vào destination riêng**, rồi xác minh dataset đó không còn các trường nhạy cảm có thể lộ.
+To create **safe multi-app test databases**, perform **static sanitization into an isolated destination**, then verify no raw sensitive fields remain.
 
-## 6. Static masking và dynamic masking trên Alibaba Cloud
+## 6. Static Masking vs. Dynamic Masking on Alibaba Cloud
 
-### 6.1. So sánh kỹ thuật
+### 6.1. Technical Comparison
 
-| Tiêu chí | Static masking | Dynamic masking |
+| Criterion | Static Masking | Dynamic Masking |
 | --- | --- | --- |
-| Thời điểm | Trước khi publish/sao chép sang target | Khi query/display/API xử lý |
-| Dữ liệu đích | Giá trị đã được biến đổi và lưu mới | Dữ liệu gốc có thể vẫn còn nguyên |
-| Bảo vệ khi dev DB access trực tiếp | Có thể, nếu chỉ được cấp quyền vào bản đã mask | **Không mặc định** |
-| Phù hợp | Tạo staging/test data, chia sẻ subset | SQLConsole, BI, data preview, API response |
-| Giữ FK/joins | Cần thuật toán determinism/mapping | Dữ liệu gốc không đổi nên joins trong nguồn thường giữ |
-| Rollback | Chạy lại từ source được bảo vệ/staging | Thay policy hiển thị |
-| Rủi ro | Bỏ sót cột/dữ liệu nhúng, quên dọn bản trung gian | Bypass endpoint/allowlist/privilege |
-| Công cụ | DSC static task, DataWorks Data Integration, pipeline riêng | DMS masking, DataWorks query/engine layer, DSC API |
+| Timing | Before publishing/copying to target | At query/display/API evaluation time |
+| Target data | Values transformed and persisted as new copy | Original source values remain intact |
+| Safe if dev connects directly to DB? | Yes, if granted access strictly to masked copy | **Not by default** |
+| Best for | Staging/test DBs, sharing subsets | SQLConsole, BI, data previews, API responses |
+| Preserving FKs/joins | Requires deterministic algorithms/mapping | Source unchanged so source joins work naturally |
+| Rollback | Re-run from protected source/staging | Edit display policy |
+| Risks | Missing columns/embedded text; forgetting temp copies | Bypassing endpoints/allowlists/privileges |
+| Tools | DSC static tasks, DataWorks Data Integration, custom pipelines | DMS masking, DataWorks query/engine layer, DSC API |
 
-### 6.2. DSC static masking
+### 6.2. DSC Static Masking
 
-Theo tài liệu **Data Security Center (DSC), cập nhật 20/06/2026**:
-- Có thể tạo task dùng nguồn RDS, PolarDB/PolarDB-X, OceanBase, MaxCompute, AnalyticDB MySQL, tự quản trị trên ECS và các file cấu trúc CSV/TXT/XLS/XLSX ở OSS/local theo giới hạn.
-- Cấu hình **data source, masking rules, destination và lịch chạy**.
-- Output đã mask được lưu vào bảng/file đích; **source không bị sửa** theo FAQ sản phẩm.
-- Dynamic masking của DSC khác: **API ExecDatamask** nhận JSON dữ liệu và ruleList; không nên nhầm với việc tự động chặn mọi driver query vào RDS.
+Per **Data Security Center (DSC) docs updated 2026-06-20**:
+- Supports sources including RDS, PolarDB/PolarDB-X, OceanBase, MaxCompute, AnalyticDB MySQL, self-managed DBs on ECS, and structured CSV/TXT/XLS/XLSX files in OSS/local storage subject to limits.
+- Configures **data sources, masking rules, destinations, and schedules**.
+- Masked outputs write to target tables/files; **the source stays unmodified** per product FAQ.
+- DSC dynamic masking differs: the **`ExecDatamask` API** accepts JSON payloads and `ruleList`—do not mistake it for blocking arbitrary RDS JDBC queries.
 
-**Chú ý:** Loại source, định dạng output OSS và region có những giới hạn khác nhau ở tài liệu 2026. Đừng lấy một ví dụ được hỗ trợ trên RDS làm bảo đảm mọi instance MongoDB, Redis, Hologres hoặc OceanBase Marketplace đều dùng static task như nhau.
+**Note:** supported source types, OSS output formats, and regions carry distinct limits in 2026 docs. Never extrapolate an RDS example as proof that MongoDB, Redis, Hologres, or OceanBase Marketplace instances all share identical static masking support.
 
 ### 6.3. DataWorks Data Security Guard
 
-Theo tài liệu 2026, DataWorks có:
-- Phát hiện, phân loại sensitive fields.
-- **Dynamic masking** ở Data Studio/Data Map, Data Analysis, MaxCompute/Hologres engine layer theo scenario.
-- **Static masking** trong **Data Integration**, ghi kết quả đã mask sang đích.
-- Allowlist để cấp quyền xem nguyên văn trong các trường hợp phù hợp.
-- Risk detection, audit và watermarking/data tracing.
+Per 2026 docs, DataWorks offers:
+- Sensitive field discovery and classification.
+- **Dynamic masking** in Data Studio/Data Map, Data Analysis, and MaxCompute/Hologres engine layers per scenario.
+- **Static masking** inside **Data Integration**, writing masked outputs to destinations.
+- Allowlists granting authorized plaintext access where justified.
+- Risk detection, auditing, and data watermarking/tracing.
 
-Đối với **DataWorks Data Security Guard masking management**, tài liệu 23/06/2026 yêu cầu **Professional Edition trở lên** ở tính năng mô tả và phải bật lựa chọn masking query results tại workspace cho các scenario trang hiển thị; engine-level MaxCompute có điều kiện khác. Các gói/cơ chế bảo mật mới tháng 10/2026 có thể nêu hỗ trợ khác theo edition/region. **Xác minh đúng phiên bản tính năng, edition, region và compute engine; không suy ra mọi môi trường DataWorks được masking toàn bộ.**
+For **DataWorks Data Security Guard masking management**, 2026-06-23 docs require **Professional Edition or higher** for documented features and enabling workspace-level query-result masking for display scenarios; MaxCompute engine-layer masking has separate rules. October 2026 security updates also note edition/region variations. **Verify exact feature versions, editions, regions, and compute engines—never assume universal masking across all DataWorks workspaces.**
 
-### 6.4. DMS field sensitivity và masking
+### 6.4. DMS Field Sensitivity and Masking
 
 **Data Management (DMS)**:
-- Quản lý Low/Medium/High field levels.
-- Phân quyền **Query, Export, Change**.
-- Có thể hiển thị ciphertext hoặc masked value trong DMS SQLConsole khi không có quyền plaintext.
-- Có approval, owner, expiry và revoke cho quyền nhạy cảm.
+- Manages Low/Medium/High field sensitivity levels.
+- Separates **Query, Export, and Change** permissions.
+- Displays masked or ciphertext values in DMS SQLConsole when plaintext rights are withheld.
+- Enforces approvals, owners, expirations, and revocations for sensitive grants.
 
-**Giới hạn:** Theo DMS docs 28/03/2026, field sensitivity controls áp dụng cho DB kết nối **qua DMS hoặc DMS proxy**, không tự bảo vệ ứng dụng third-party truy cập trực tiếp database. Do đó **DMS masking không phải là giải pháp duy nhất để biến production clone thành dataset an toàn**.
+**Limitation:** Per DMS docs (2026-03-28), field sensitivity controls apply to DBs accessed **via DMS or the DMS proxy**, never automatically protecting third-party apps connecting straight to the DB. Therefore **DMS masking alone cannot turn a production clone into a safe test dataset**.
 
-## 7. DMS Test Data Generation: cách tạo dữ liệu giả có kiểm soát
+## 7. DMS Test Data Generation: Controlled Synthetic Data Creation
 
-Tài liệu DMS **20/06/2026** mô tả:
-- Dùng **Database Development → Environment Construction → Test Data Generation** trong DMS 5.0.
-- Chọn database/table, thuật toán cho từng cột, số bản ghi và conflict handling.
-- Tạo ticket, xét duyệt trước khi sinh và ghi vào database đích.
-- Các nhóm thuật toán gồm **random, custom, enumeration**.
-- Tạo **một bảng tại một thời điểm**.
-- Một task tối đa **1 triệu rows**; DMS có throttle để hạn chế quá tải.
-- Hỗ trợ một danh sách DB engine xác định (MySQL, SQL Server, PostgreSQL, MariaDB và một số các dịch vụ tương thích/edition); **không suy rằng MongoDB hoặc mọi NoSQL engine đều nằm trong danh sách**.
+DMS docs (**2026-06-20**) explain:
+- Uses **Database Development → Environment Construction → Test Data Generation** in DMS 5.0.
+- Select database/table, column generation algorithms, row counts, and conflict handling.
+- Generates a ticket requiring approval before populating the target database.
+- Algorithm groups: **random, custom, enumeration**.
+- Generates **one table per task**.
+- Capped at **1 million rows per task** with DMS throttling to avoid overloading DBs.
+- Supports a defined list of DB engines (MySQL, SQL Server, PostgreSQL, MariaDB, and certain compatible services/editions); **never assume MongoDB or arbitrary NoSQL engines are supported**.
 
-### 7.1. Ba thuật toán
+### 7.1. Three Algorithm Categories
 
-| Thuật toán DMS | Ví dụ | Dùng khi |
+| DMS Algorithm | Example | When to Use |
 | --- | --- | --- |
-| **Random** | Số trong khoảng, chuỗi độ dài xác định, thời điểm ngẫu nhiên | Cần nhiều giá trị/độ đa dạng |
-| **Custom** | Tên giả, khu vực giả, thuộc tính mô phỏng | Test định dạng/semantic fixtures |
-| **Enumeration** | CREATED/PAID/SHIPPED/CANCELED | Cần trạng thái theo danh sách hợp lệ |
+| **Random** | Numbers in range, fixed-length strings, random timestamps | Broad value diversity |
+| **Custom** | Fake names, regions, domain-shaped attributes | Format and semantic fixtures |
+| **Enumeration** | `CREATED`/`PAID`/`SHIPPED`/`CANCELED` | Valid domain status lists |
 
-**Lưu ý:** “Random” có thể tạo phân phối đều và bỏ qua skew; load test cần phân phối có chủ đích, không chỉ sinh 1 triệu records rồi coi là đại diện production.
+**Note:** “Random” often produces uniform distributions hiding skew; load tests need intentional skew rather than generating 1 million uniform rows and treating them as production-like.
 
-### 7.2. Quy trình tạo dữ liệu synthetic bằng DMS
+### 7.2. Workflow for Synthetic Generation in DMS
 
-1. Tạo **sandbox database** và bảng đích, không chọn production.
-2. Cấp tài khoản DMS theo quyền tối thiểu và kiểm tra approval workflow.
-3. Mở **Database Development → Environment Construction → Test Data Generation**.
-4. Chọn bảng, cột và thuật toán theo test requirements.
-5. Đặt số rows không vượt giới hạn task; xem conflict policy.
-6. Với cột PK, chọn unique/sequential algorithm phù hợp.
-7. Với status, dùng enumeration giá trị domain hợp lệ.
-8. Gửi ticket và để DBA/approver được giao duyệt.
-9. Sau khi chạy, kiểm tra constraints, data distribution, query patterns.
-10. Ghi dataset ID/version và TTL; dọn staging khi xong.
+1. Provision a dedicated **sandbox database** and target tables—never select production.
+2. Grant DMS least-privilege access and verify the approval workflow.
+3. Open **Database Development → Environment Construction → Test Data Generation**.
+4. Configure tables, columns, and algorithms matching test requirements.
+5. Keep row counts inside task limits and review conflict handling.
+6. Choose appropriate unique/sequential generators for PKs.
+7. Use enumerations for domain-constrained statuses.
+8. Submit the ticket for DBA/approver sign-off.
+9. Post-run, validate constraints, distributions, and query plans.
+10. Record dataset ID/version and TTL; clean up staging once finished.
 
-### 7.3. Một bảng mỗi lần tạo: phải tự xử lý quan hệ
+### 7.3. One Table at a Time: Orchestrate Relationships Yourself
 
-DMS có thể sinh customers, orders, order_items ở **các task khác nhau**. Điều này không tự giữ khóa ngoại, trạng thái chuyển tiếp hoặc business total. Cần orchestrate:
-- Sinh customers trước.
-- Sinh orders với FK tham chiếu customers thật trong sandbox.
-- Sinh order_items theo orders.
-- Sinh payments/mock state transitions.
-- Chạy FK/invariant checks trước khi publish.
+DMS generates `customers`, `orders`, and `order_items` in **separate tasks**, which will not automatically maintain foreign keys, state transitions, or order totals. Orchestrate cleanly:
+- Generate `customers` first.
+- Generate `orders` referencing real sandbox `customer_id`s.
+- Generate `order_items` tied to `orders`.
+- Generate payments/mock transitions.
+- Run FK and business invariant validations before publishing.
 
-### 7.4. Conflict handling có thể phá dữ liệu cũ
+### 7.4. Conflict Handling Can Destroy Existing Data
 
-DMS có lựa chọn **Skip** hoặc **Replace** khi gặp PK/unique conflict. Nếu chọn Replace trên bảng không phải sandbox riêng, có thể ghi đè dữ liệu sẵn có. **Chỉ chạy trên target riêng có thể xóa/tạo lại và được duyệt**, không dùng ticket sinh test data vào production.
+DMS offers **Skip** or **Replace** on PK/unique collisions. Choosing Replace on anything other than an isolated sandbox overwrites existing records. **Execute solely against disposable, approved sandbox targets**, never pointing test-data tickets at production.
 
-## 8. Chọn chiến lược tạo dữ liệu
+## 8. Choosing a Data Strategy
 
-### 8.1. Quy trình quyết định
+### 8.1. Decision Flow
 
 ~~~mermaid
 flowchart TD
-    A["Cần dữ liệu để test"] --> B{"Chỉ cần logic/schema/edge cases?"}
-    B -->|Có| C["Synthetic fixtures / DMS generation"]
-    B -->|Không| D{"Cần phân phối/correlation gần production?"}
-    D -->|Có| E["Synthetic statistical model trước"]
-    D -->|Không| C
-    E --> F{"Synthetic đủ để phát hiện lỗi?"}
-    F -->|Có| C
-    F -->|Không| G["Duyệt controlled masked subset"]
-    G --> H["DSC/DataWorks static mask trong trusted zone"]
+    A["Need data for testing"] --> B{"Only need logic/schema/edge cases?"}
+    B -->|Yes| C["Synthetic fixtures / DMS generation"]
+    B -->|No| D{"Need production-like distributions/correlations?"}
+    D -->|Yes| E["Statistical synthetic model first"]
+    D -->|No| C
+    E --> F{"Synthetic catches target bugs?"}
+    F -->|Yes| C
+    F -->|No| G["Approve controlled masked subset"]
+    G --> H["DSC/DataWorks static mask in trusted zone"]
     H --> I["Privacy + quality validation"]
     I --> J{"Pass?"}
-    J -->|Có| K["Publish non-prod dataset TTL"]
-    J -->|Không| L["Quarantine/reject, không publish"]
+    J -->|Yes| K["Publish non-prod dataset with TTL"]
+    J -->|No| L["Quarantine/reject; do not publish"]
     C --> K
 ~~~
 
-### 8.2. Ma trận lựa chọn
+### 8.2. Selection Matrix
 
-| Mục đích | Giải pháp nên thử trước | Khi cần nâng cấp |
+| Purpose | Try First | When to Escalate |
 | --- | --- | --- |
-| Unit tests, CI | Synthetic deterministic nhỏ | Thêm edge-case fixtures |
-| API contract/integration | Synthetic liên kết FK, payload patterns | Masked subset nếu gặp lỗi dữ liệu thực khó tái hiện |
-| UX demo | Fake names/emails/addresses rõ là giả | Không nên dùng sản phẩm ghi danh tính thật |
-| Performance throughput | Synthetic có đúng skew, size, indexes | Masked subset đã duyệt nếu phân phối khó mô phỏng |
-| Security/privacy regression | Fixtures gồm ví dụ định dạng và pattern nhạy cảm **giả** | Chạy DLP scan trên dataset trước publish |
-| Data science accuracy | Synthetic/generative model được đánh giá disclosure risk | Dataset aggregate/de-identified có phê duyệt và review |
-| Reproduce production defect | Tái tạo **tối thiểu một hoặc vài hồ sơ giả** từ mô tả lỗi | Masked subset có owner/expiry nếu cần |
+| Unit tests, CI | Small deterministic synthetic sets | Add edge-case fixtures |
+| API contract / integration | FK-linked synthetic payloads | Masked subset if subtle real-data bugs resist reproduction |
+| UX demos | Clearly fake names/emails/addresses | Never display real customer identities |
+| Performance throughput | Synthetic matching real skew, size, and indexes | Approved masked subset if distributions prove hard to model |
+| Security/privacy regression | Fixtures using **fake** sensitive-format patterns | Run DLP scans pre-publish |
+| Data science accuracy | Disclosure-risk-assessed synthetic/generative models | Approved, reviewed aggregate/de-identified datasets |
+| Reproducing a prod bug | Minimal **synthetic records** matching the bug description | Time-bound masked subset with owner if unavoidable |
 
-Một “synthetic model” học từ dữ liệu thật có thể **ghi nhớ/nhả lại bản ghi nhạy cảm**; cần đánh giá membership/privacy leakage, không coi mọi dữ liệu do generative model sinh là không nhạy cảm.
+A “synthetic model” trained on real records can **memorize and regurgitate real sensitive rows**; evaluate membership/privacy leakage rather than trusting generative output blindly.
 
-## 9. Dataset contract: yêu cầu nào phải được bảo toàn?
+## 9. Dataset Contract: Which Invariants Must Survive?
 
-Trước khi masking hoặc sinh data, viết một **dataset contract**:
+Before masking or generating data, write a **dataset contract**:
 
-| Thuộc tính | Ví dụ yêu cầu test |
+| Attribute | Example Test Requirement |
 | --- | --- |
-| Schema | Giữ tên bảng, types, NULLability, indexes/FK |
-| Cardinality | 20.000 customers, 150.000 orders, 300.000 order_items |
-| Uniqueness | Mỗi customer_id duy nhất, mỗi external_order_id không trùng |
-| Relationships | orders.customer_id FK hợp lệ, items.order_id tồn tại |
-| Business invariants | sum(line_amount) = order_amount theo cách tính đã định |
-| Status transitions | CREATED → PAID → SHIPPED; CANCELED không được SHIPPED |
-| Time distribution | Peak 12–14h, có events đến muộn và ngày lễ giả lập |
-| Skew | 5% customers tạo 50% orders, merchant VIP có tải cao |
-| NULL distribution | 8% shipping_note null, 12% optional phone null |
-| Locales | UTF-8, Unicode tiếng Việt, timezone ICT và UTC |
-| Sensitive data | Email/phone/ID/secret không được xuất hiện nguyên gốc |
-| Privacy risk | Ngăn singleton/rare combinations và PII in free text |
-| Retention | 7 ngày sau test hoặc theo chính sách đã duyệt |
+| Schema | Preserve table names, types, nullability, indexes/FKs |
+| Cardinality | 20,000 customers, 150,000 orders, 300,000 order_items |
+| Uniqueness | Unique `customer_id`, zero duplicate `external_order_id` |
+| Relationships | Valid `orders.customer_id` FKs and `order_items.order_id` FKs |
+| Business invariants | `sum(line_amount) = order_amount` per defined rules |
+| Status transitions | `CREATED → PAID → SHIPPED`; `CANCELED` never becomes `SHIPPED` |
+| Time distribution | 12–14h peak, late events, simulated holidays |
+| Skew | 5% of customers place 50% of orders; hot VIP merchants |
+| `NULL` distribution | 8% null `shipping_note`, 12% null optional `phone` |
+| Locales | UTF-8, Vietnamese Unicode, ICT and UTC timezones |
+| Sensitive data | Zero raw emails, phones, IDs, or secrets |
+| Privacy risk | Suppress singletons/rare combos and PII in free text |
+| Retention | 7 days post-test or per approved policy |
 | Approval | Dataset owner, security approver, audit reference |
 
-**Ví dụ là mục tiêu thiết kế**, không phải ngưỡng mặc định của Alibaba Cloud hay luật bắt buộc. Quan trọng là có thể kiểm chứng bằng truy vấn và test, thay vì “đã mask rồi chắc an toàn”.
+**Examples are design targets**, not Alibaba Cloud defaults or statutory mandates. Verify contracts via executable queries and tests instead of assuming “masked means safe.”
 
-## 10. Giữ tính toàn vẹn quan hệ qua nhiều bảng
+## 10. Preserving Referential Integrity Across Multiple Tables
 
-Một dữ liệu customer xuất hiện ở:
-- customers.id / email.
-- orders.customer_id.
-- shipping_addresses.customer_id.
-- customer_support.customer_id.
-- analytics.customer_id.
+A customer identifier appears across:
+- `customers.id` / `email`
+- `orders.customer_id`
+- `shipping_addresses.customer_id`
+- `customer_support.customer_id`
+- `analytics.customer_id`
 
-Nếu mỗi bảng dùng random replacement khác nhau, JOIN và FK sẽ hỏng.
+Replacing IDs independently at random per table breaks all `JOIN`s and FKs.
 
-### 10.1. Nguyên tắc deterministic mapping
+### 10.1. Deterministic Mapping Principles
 
-Một phép biến đổi có thể dùng:
+A keyed transform might compute:
 
 \[
 Token = \operatorname{HMAC}_{K}(namespace\mathbin{\|}value)
 \]
 
-Với cùng khóa K, namespace và value đã chuẩn hóa, token ổn định; nhưng **K phải được quản lý tách khỏi dataset**. HMAC không tự biến dữ liệu thành anonymous nếu có khả năng link hoặc mapping/token vault.
+Given the same key `K`, namespace, and normalized value, the token is deterministic; however, **keep `K` strictly separate from the published dataset**. Remember HMAC does not automatically anonymize data if linkability or token-vault leaks exist.
 
-### 10.2. Không nên thay PK số trực tiếp bằng hash chuỗi
+### 10.2. Never Replace Numeric PKs Directly with String Hashes
 
-Nếu database cần customer_id BIGINT:
-- HMAC digest dạng hex không khớp kiểu BIGINT.
-- Cắt digest thành vài chữ số có nguy cơ collision.
-- Mã hóa các số giữ format bằng FPE có giới hạn và không tự bảo đảm uniqueness.
-- Nếu ID có semantics business khác, transform có thể phá FK.
+If the schema mandates `customer_id BIGINT`:
+- Hex HMAC digests do not fit `BIGINT`.
+- Truncating digests to a few digits risks collisions.
+- Format-preserving encryption (FPE) on numbers carries bounds and does not inherently guarantee uniqueness across domains.
+- If IDs carry embedded business semantics, naive transforms break logic.
 
-Một phương án dễ kiểm soát hơn là **bảng ánh xạ tạm trong vùng bảo vệ**:
+A cleaner approach is a **temporary mapping table inside the protected zone**:
 
-| Source customer_id (chỉ trong vùng tin cậy) | Synthetic customer_id |
+| Source `customer_id` (trusted zone only) | Synthetic `customer_id` |
 | --- | --- |
 | 101 | 900001 |
 | 102 | 900002 |
 | 103 | 900003 |
 
-Đây là dữ liệu giả minh họa. Gán unique surrogate IDs một lần, rồi dùng cùng mapping cho **mọi bảng con**; chỉ publish synthetic_customer_id, **không publish mapping gốc**. Mapping cần TTL, access audit và hủy có thể xác minh sau khi dùng.
+Illustrative synthetic numbers. Assign unique surrogate IDs once, apply that identical map across **all child tables**, publish only `synthetic_customer_id`, and **never publish the source mapping**. Enforce a TTL, access audits, and verifiable destruction of the map post-run.
 
-### 10.3. Quy trình chuyển quan hệ
+### 10.3. Relationship-Preserving Pipeline
 
 ~~~mermaid
 flowchart LR
@@ -370,109 +370,109 @@ flowchart LR
     O --> FK
     I --> FK
     FK --> Q{"Privacy + referential PASS?"}
-    Q -->|Có| DST["Publish staging database"]
-    Q -->|Không| HOLD["Quarantine and fix transformation"]
+    Q -->|Yes| DST["Publish staging database"]
+    Q -->|No| HOLD["Quarantine and fix transformation"]
 ~~~
 
-### 10.4. Deterministic masking có thể lộ thống kê
+### 10.4. Deterministic Masking Leaks Statistical Signals
 
-Nếu cùng email luôn thành cùng token, người phân tích có thể suy ra một người có 50.000 đơn dù không biết tên; kết hợp với public information vẫn có rủi ro. Cần cân bằng:
-- Giữ linkability **trong đúng phạm vi cần test**, không qua nhiều dataset khác nhau.
-- Dùng namespace/key khác nhau theo dự án khi không cần JOIN xuyên dự án.
-- Generalize hoặc suppress các nhóm đặc biệt nhạy cảm.
-- Tách mapping vault, quản lý quyền/rotation và retention.
-- Đánh giá de-identification ở **mức bảng liên kết**, không chỉ một trường.
+If the same email always maps to one token, analysts can still observe that one individual placed 50,000 orders and link that pattern against external info. Balance utility and privacy:
+- Restrict linkability strictly to **the scope required for testing**, never across unrelated datasets.
+- Use distinct keys/namespaces per project when cross-project joins aren't needed.
+- Generalize or suppress unusually identifiable outliers.
+- Isolate mapping vaults with tight access, rotation, and retention controls.
+- Evaluate re-identification across **joined tables**, not isolated columns.
 
-## 11. Chọn thuật toán theo kiểu dữ liệu
+## 11. Choosing Algorithms by Data Type
 
-| Field | Điều cần giữ | Biện pháp minh họa | Tránh |
+| Field | What to Preserve | Illustrative Technique | Avoid |
 | --- | --- | --- | --- |
-| customer_id (PK/FK) | Uniqueness + relationships | Surrogate mapping trong trusted zone | Random độc lập mỗi bảng |
-| name | Unicode, độ dài, NULL | Synthetic names từ danh sách giả | Giữ tên thật có sẵn |
-| email | Unique, format, test deliverability | **user0001@example.invalid** | Email thật hoặc domain gửi mail được |
-| phone | NULLability, format theo trường hợp test | Token không thể gọi, hoặc số test được cấp bởi môi trường thử | Số điện thoại thật hay số có thể gọi bất kỳ |
-| national_id | Length/checksum validation | Synthetic theo quy tắc test, không thuộc cá nhân | Copy giá trị thật, che 1 ký tự |
-| address | Region/country/timezone nếu cần | Synthetic/generalized địa chỉ | Giữ số nhà + tọa độ chính xác |
-| birthday | Age distribution | Age band / shift theo người | Giữ ngày sinh thật cùng postcode |
-| order_amount | Sum/percentiles | Sinh theo phân phối, giữ arithmetic invariants | Random mỗi line gây lệch totals |
-| payment token | Không sử dụng được | Replace với sandbox token theo PSP | Cấu hình token production |
-| password hash | Test login flow | Reset toàn bộ sang hash test-user credentials | Copy hash production |
-| API key/OTP/refresh token | Không thể gọi production | NULL/placeholder/revoked test token | Kể cả encrypted secret thật |
-| free_text | Hỗ trợ UI/search không lộ PII | Synthetic text, scanner sau transform | Chỉ regex email, bỏ ID ẩn |
-| OSS invoice/image | File type/size nếu test | Synthetic document/object | URL OSS thật hoặc ảnh chứng từ thật |
-| event metadata | Order, status, timestamp | Retain statistical patterns phù hợp | Lộ user agent/IP/location định danh |
+| `customer_id` (PK/FK) | Uniqueness + relationships | Surrogate mapping in trusted zone | Per-table random replacement |
+| `name` | Unicode, length, `NULL`s | Synthetic names from fake lists | Retaining real names |
+| `email` | Uniqueness, format, safe non-delivery | **`user0001@example.invalid`** | Real emails or deliverable domains |
+| `phone` | Nullability, test-shaped format | Uncallable tokens or environment-issued test numbers | Real numbers or randomly dialable numbers |
+| `national_id` | Length/checksum rules | Synthetic pattern-valid IDs belonging to no real person | Copying real IDs with 1 digit hidden |
+| `address` | Region/country/timezone if needed | Synthetic/generalized addresses | Real street numbers or exact coordinates |
+| `birthday` | Age distribution | Age bands or per-person date shifting | Exact birthdates paired with postal codes |
+| `order_amount` | Sums/percentiles | Sampled distribution keeping arithmetic invariants | Independent random line amounts breaking totals |
+| `payment_token` | Unusable in production | Replace with PSP sandbox tokens | Live production PSP tokens |
+| `password_hash` | Login flow testing | Reset all to fixed test-user credential hashes | Copying production password hashes |
+| `API key`/`OTP`/refresh token | Cannot call production | `NULL`/placeholder/revoked dummy tokens | Even encrypted real secrets |
+| `free_text` | UI/search testing without PII | Synthetic text + post-transform DLP scan | Email-only regexes missing embedded IDs |
+| OSS invoice/image | File type/size if tested | Synthetic documents/objects | Live OSS URLs or real scanned IDs |
+| Event metadata | Order, status, timestamp | Preserve statistical patterns cleanly | Exposing real user agents/IPs/locations |
 
-### 11.1. Dữ liệu format-preserving có thể vẫn nhạy cảm
+### 11.1. Format-Preserving Transforms Can Remain Sensitive
 
-Giữ 4 số cuối thẻ hoặc 3 chữ số đầu phone có thể vô tình làm dữ liệu liên kết lại được. **FPE/format-preserving transforms** bảo toàn shape nhưng không đảm bảo dataset đã anonymous; phải đánh giá domain, key vault, lookup patterns và kiểm soát quyền.
+Retaining the last 4 card digits or first 3 phone digits can enable linkage. **FPE/format-preserving transforms** keep syntax intact without guaranteeing anonymity; evaluate domain entropy, key vaults, lookup patterns, and access controls.
 
-### 11.2. Tự động gửi thông báo là rủi ro vận hành
+### 11.2. Automated Notifications Are an Operational Hazard
 
-Staging dù dùng fake email vẫn có thể gọi SES/DirectMail, SMS, push, webhook hoặc payment provider thật. Cần:
-- **Disable outbound egress** hoặc route mọi thông báo đến mail sink/mock server.
-- Thay SMTP/SMS/payment credentials bằng sandbox credentials.
-- Tắt scheduler/worker tự động trừ khi được bật có chủ đích.
-- Chặn domain/phone không phải test allowlist.
-- Kiểm tra cả **dead-letter replay**, retry và webhook destinations.
+Even with fake emails, staging can still invoke live SES/DirectMail, SMS, push notifications, webhooks, or payment gateways. Always:
+- **Disable outbound egress** or route notifications to a mail sink / mock server.
+- Swap SMTP/SMS/PSP credentials to sandbox credentials.
+- Disable automated schedulers/workers unless explicitly needed.
+- Block non-allowlisted domains/phone numbers.
+- Audit **dead-letter replays**, retries, and webhook URLs too.
 
-Masking dữ liệu **không thay thế việc cách ly tác động ngoài hệ thống**.
+Masking data **never replaces isolating outbound side effects**.
 
-## 12. Bảo toàn thống kê khi thử hiệu năng
+## 12. Preserving Statistical Fidelity for Performance Testing
 
-Synthetic data quá đơn giản khiến performance benchmark lạc quan:
-- Không có hot merchant.
-- Mọi order có một item.
-- Không có NULL/Unicode/long text.
-- Không có dữ liệu cũ/partition skew.
-- Mọi index vừa cache RAM.
-- Không có conflict/deadlock hoặc late messages.
+Overly simplistic synthetic data yields falsely optimistic benchmarks:
+- Zero hot merchants.
+- Every order has exactly one line item.
+- Zero `NULL`s, Unicode edge cases, or long strings.
+- Zero historical bloat or partition skew.
+- Every index fits comfortably inside RAM cache.
+- Zero lock contention, deadlocks, or late-arriving messages.
 
-### 12.1. Các thuộc tính nên mô phỏng
+### 12.1. Properties to Model
 
-- **Distribution:** số đơn/khách, amount, thời gian, trạng thái.
-- **Correlations:** khách VIP đặt nhiều hơn, đơn nhiều items có total cao hơn.
-- **Skew:** 1–10% keys nhận phần lớn reads/writes, theo mô hình thật.
-- **Cardinality:** số distinct user/product/merchant IDs.
-- **Temporal:** spike vào giờ sale, end-of-month batch, event đến muộn.
-- **Shape:** JSON nested, độ dài text, số line items.
-- **Index/cache:** tỷ lệ hot vs cold data, fragmentation, bloat.
-- **Errors:** constraint violations, optimistic locking conflicts và repeated events.
+- **Distributions:** orders per customer, amounts, timestamps, statuses.
+- **Correlations:** VIP buyers order more frequently; multi-item orders carry larger totals.
+- **Skew:** 1–10% of keys drive most reads/writes, matching production.
+- **Cardinality:** distinct user/product/merchant counts.
+- **Temporal shape:** flash-sale spikes, month-end batches, late events.
+- **Payload shape:** JSON nesting, string lengths, line-item counts.
+- **Index/cache behavior:** hot vs. cold ratios, fragmentation, bloat.
+- **Error modes:** constraint violations, optimistic-lock conflicts, duplicate events.
 
-### 12.2. Đừng so trực tiếp một triệu rows synthetic với một triệu rows production
+### 12.2. Never Equate 1M Synthetic Rows with 1M Production Rows
 
-Kích thước rows, index size, key distributions, access patterns có thể khác. Một benchmark hợp lệ cần ghi:
-- Number of rows và bytes.
-- Unique key cardinality.
-- FK distributions.
-- Query mix, read/write ratio.
-- Instance specs/region/network.
-- p50/p95/p99 và errors.
-- Storage/index footprint.
-- Concurrency và time window.
+Row widths, index sizes, key skew, and access patterns differ. Every valid benchmark must record:
+- Row counts and byte sizes.
+- Unique key cardinalities.
+- FK fan-out distributions.
+- Query mix and read/write ratio.
+- Instance specs, region, and network topology.
+- p50/p95/p99 latencies and error rates.
+- Storage and index footprint.
+- Concurrency and measurement window.
 
-### 12.3. Bài toán mẫu
+### 12.3. Sample Skew Scenario
 
-Giả sử 100.000 orders:
-- 5% customers tạo 45% orders.
-- 2% orders có trên 10 line items.
-- 8% notes NULL.
+Suppose 100,000 real orders follow:
+- 5% of customers place 45% of orders.
+- 2% of orders hold >10 line items.
+- 8% of notes are `NULL`.
 
-Nếu bộ sinh test tạo đều mỗi customer một order và mỗi order hai items, nó **không tái hiện** hotspot và join explosion. Cần thêm nhóm VIP, distribution có đuôi dài và fixture riêng cho đơn rất lớn.
+A generator giving every customer one order and every order two items **fails to reproduce** hotspots and join fan-out. Add VIP cohorts, long-tail distributions, and oversized-order fixtures.
 
-## 13. Kiến trúc Alibaba Cloud cho môi trường test an toàn
+## 13. Alibaba Cloud Architecture for Safe Test Environments
 
 ~~~mermaid
 flowchart TD
-    subgraph PROD["Account/VPC production - restricted"]
+    subgraph PROD["Production account/VPC - restricted"]
       DB["RDS / PolarDB / OceanBase"]
       OBJ["OSS raw invoices/exports"]
     end
     DB --> AUTH["Approved secure extraction"]
     OBJ --> AUTH
-    AUTH --> MASK["DSC/DataWorks static masking trong trusted processing zone"]
+    AUTH --> MASK["DSC/DataWorks static masking inside trusted processing zone"]
     MASK --> GATE["Privacy + integrity + side-effect gates"]
     GATE -->|PASS| DST["Non-prod account/VPC: test RDS/OSS"]
-    GATE -->|FAIL| QUAR["Quarantine và xóa bản nháp"]
+    GATE -->|FAIL| QUAR["Quarantine and delete draft"]
     SYN["DMS synthetic data generation"] --> DST
     DST --> APP["ACK/ECS staging apps"]
     APP --> MOCK["Mock payment/email/SMS destinations"]
@@ -481,126 +481,126 @@ flowchart TD
     AUDIT -.-> DST
 ~~~
 
-**Mô hình trên là kiến trúc đề xuất**, không phải một workflow tự động có sẵn chỉ bằng cách bật Data Security Center.
+**This is a reference architecture**, not an out-of-the-box workflow unlocked merely by enabling Data Security Center.
 
-### 13.1. Vùng xử lý đặc quyền
+### 13.1. Trusted Processing Zone
 
-Trusted processing zone phải:
-- Dùng RAM roles/service principals tối thiểu, tách quyền read nguồn và write đích.
-- Dùng VPC/private network và encryption in transit.
-- Không có broad public network egress.
-- Chạy transformation trên compute/pipeline được kiểm soát.
-- Cấm debug logs in giá trị gốc.
-- Có encryption at rest và quyền KMS cần thiết.
-- Hủy temp files/staging copies sau validation.
-- Ghi audit metadata về job, không ghi plaintext PII.
+The trusted processing zone must:
+- Use least-privilege RAM roles/service principals separating source reads from target writes.
+- Run over private VPC networks with encryption in transit.
+- Block broad public Internet egress.
+- Execute transformations on controlled compute/pipelines.
+- Prohibit debug logs from printing raw values.
+- Enforce encryption at rest with scoped KMS access.
+- Purge intermediate temp files/staging copies post-validation.
+- Record job audit metadata without plaintext PII.
 
-### 13.2. Destination không được cùng bảng production
+### 13.2. Destination Must Never Be the Production Table
 
-Static task nên ghi sang **destination database/table/bucket riêng**; không overwrite source. Khi dùng DSC, tài liệu nêu **source giữ nguyên**, destination là tài nguyên do bạn chỉ định; account dùng kết nối đích cần quyền write phù hợp.
+Static masking tasks must write to an **isolated destination database/table/bucket**, never overwriting the source. DSC docs confirm **the source remains untouched** while outputs write to your specified target; grant the target connection write privileges only where needed.
 
-Tách bằng account/VPC, least privilege và định danh environment rõ ràng giúp hạn chế chuyện một operator chọn nhầm production trong task generation.
+Account/VPC isolation, least privilege, and explicit environment tagging prevent operators from mistakenly selecting production in generation/masking tasks.
 
-### 13.3. Namespace/tenant isolation
+### 13.3. Namespace and Tenant Isolation
 
-Nếu ứng dụng SaaS có nhiều merchants:
-- Test dataset phải giữ merchant-scoped access controls.
-- Không để tenant A truy vấn được tenant B chỉ vì ID đã bị pseudonymized.
-- Cross-tenant assertions cần được thử.
-- Dataset owner/approver cần biết những tenants nào được mô phỏng.
-- Privacy test không chỉ kiểm email; còn kiểm object metadata, search index và cached data.
+In multi-merchant SaaS apps:
+- Test datasets must preserve merchant-scoped access boundaries.
+- Never allow Tenant A queries to read Tenant B merely because IDs were pseudonymized.
+- Write negative cross-tenant tests.
+- Ensure dataset owners/approvers know which tenants are represented.
+- Check privacy across object metadata, search indexes, and caches—not just SQL tables.
 
-## 14. Rủi ro tái định danh và dữ liệu kết hợp
+## 14. Re-Identification Risk and Combined Quasi-Identifiers
 
-**Re-identification** là tìm ra một người dù trực tiếp name/email đã bị thay. Các “quasi-identifiers”:
-- Birth year hoặc age band.
-- Thành phố nhỏ, vùng dân cư hiếm.
-- Ngày đặt hàng hoặc địa điểm giao hiếm.
-- Nghề nghiệp hoặc bệnh lý đặc trưng.
-- Lịch sử hàng hóa và thời gian sự kiện.
+**Re-identification** identifies individuals despite swapping direct names/emails, using “quasi-identifiers”:
+- Birth year or narrow age bands.
+- Small towns or sparse localities.
+- Exact order dates or unusual delivery spots.
+- Distinct occupations or medical attributes.
+- Detailed purchase histories and event timestamps.
 
-### 14.1. Ví dụ liên kết dữ liệu
+### 14.1. Record-Linkage Example
 
-Dataset test hiển thị:
+A test table shows:
 
-| Anonymous customer | Age | District | Purchase date | Product |
+| Anonymous Customer | Age | District | Purchase Date | Product |
 | --- | --- | --- | --- | --- |
-| T-001 | 46 | Quận giả A | 2026-10-11 | Sản phẩm phổ biến |
-| T-002 | 97 | Xã giả B | 2026-10-12 | Sản phẩm rất hiếm |
+| T-001 | 46 | Mock District A | 2026-10-11 | Common Item |
+| T-002 | 97 | Mock Commune B | 2026-10-12 | Extremely Rare Item |
 
-Mặc dù tên đã bị bỏ, hàng thứ hai có thể dễ được suy đoán khi kết hợp thông tin bên ngoài. Số liệu/địa danh là **giả lập**. Đừng cho rằng “đã xóa email nên không thể biết là ai”.
+Despite dropping names, the second row becomes trivially linkable against external context. Values and place names here are **synthetic**. Never assume “stripping email makes records anonymous.”
 
-### 14.2. K-anonymity là gợi ý đánh giá, không chứng nhận
+### 14.2. K-Anonymity Is an Assessment Aid, Not Legal Certification
 
-Khái niệm **k-anonymity** nói rằng mỗi nhóm có tổ hợp quasi-identifiers giống nhau cần có ít nhất k records trong dữ liệu được công bố. Tuy nhiên, k-anonymity không bảo vệ khỏi tất cả attribute disclosure, linking, differencing hoặc side-information attacks.
+**k-anonymity** requires every equivalence class sharing identical quasi-identifiers to contain at least `k` records. However, k-anonymity does not defeat attribute disclosure, linking, differencing, or auxiliary-knowledge attacks.
 
-Một kiểm tra mô hình:
+Model check:
 
 \[
 k_{\min}=\min_{g\in Groups}\operatorname{count}(g)
 \]
 
-Với key nhóm (age_band, region), nếu nhóm nhỏ nhất chỉ có một record, cần generalize/suppress trước khi chia sẻ. **Không chọn k=5 hay 10 như một “chuẩn pháp lý” áp dụng mọi tình huống**; đánh giá rủi ro phụ thuộc ngữ cảnh, mục đích và khả năng công khai.
+If grouping by `(age_band, region)` leaves a bucket of size 1, generalize or suppress before sharing. **Never treat k=5 or 10 as a universal “legal safe harbor”**; risk depends on context, purpose, and audience exposure.
 
-### 14.3. Differential privacy không phải “bật thêm hash”
+### 14.3. Differential Privacy Is Not “Just Adding a Hash”
 
-Nếu xuất thống kê tổng hợp, **differential privacy** là một cách giới hạn ảnh hưởng của một cá nhân trong kết quả công bố bằng cơ chế nhiễu và privacy budget phù hợp. Nhưng:
-- Không thể áp một con số epsilon bừa bãi cho tất cả queries.
-- Nhiều lần xuất thống kê sẽ tiêu hao privacy budget.
-- Không biến một dataset nguyên bản thành an toàn chỉ bằng noise trên một cột.
-- Cần đội ngũ có chuyên môn để thiết kế và xác minh.
+For aggregate statistical releases, **differential privacy** bounds individual contribution using calibrated noise and privacy budgets. However:
+- You cannot pick arbitrary epsilon values blindly for all queries.
+- Repeated releases exhaust privacy budgets.
+- Adding noise to one column never makes an individual-level dataset safe.
+- Designing and proving DP requires specialist expertise.
 
-Đối với dev/test thông thường, **synthetic fixtures + static masking + kiểm soát truy cập + xóa đúng hạn** thường là lựa chọn dễ vận hành hơn việc triển khai một hệ thống DP phức tạp.
+For standard dev/test, **synthetic fixtures + static masking + tight access controls + timely deletion** are far more practical to operate securely.
 
-## 15. Pipeline chia sẻ dữ liệu thử nghiệm: quản trị từng bước
+## 15. Test-Data Sharing Pipeline: Step-by-Step Governance
 
-### 15.1. Yêu cầu đề xuất
+### 15.1. Request Proposal Contents
 
-Một yêu cầu test data nên nêu:
-- Owner, project, environment, ticket/change request.
-- Mục đích: integration/performance/incident reproduction.
-- Scope: bảng, cột, partition, date range, số dòng.
-- Nguồn: RDS/OSS/MaxCompute và region.
-- Các field sensitivity tags.
-- Masking algorithm/version và key policy.
+Every test-data request should specify:
+- Owner, project, environment, ticket/change ID.
+- Purpose: integration, performance, or incident reproduction.
+- Scope: tables, columns, partitions, date range, row count.
+- Source: RDS/OSS/MaxCompute and region.
+- Sensitive field tags.
+- Masking algorithm/version and key policy.
 - Destination VPC/account/bucket/database.
-- Role được phép truy cập, thời gian hết hạn, xóa/logging.
-- Các test gates phải đạt trước khi cấp cho nhóm QA.
+- Authorized roles, expiration TTL, cleanup/logging plan.
+- Mandatory test gates before QA handoff.
 
-### 15.2. Chuỗi kiểm soát
+### 15.2. Control Chain
 
-1. **Phân loại** dữ liệu và duyệt nhu cầu trích thật.
-2. **Giảm dữ liệu**: chọn subset/cột tối thiểu ngay từ source.
-3. **Vùng tin cậy**: trích/transform trong môi trường được bảo vệ.
-4. **Static mask** tất cả PII, secrets, semi-structured/free-text/attachments theo quy tắc.
-5. **Giữ quan hệ**: PK/FK/unique, domain constraints, business totals.
-6. **Quét lại** bằng detection rules và custom privacy tests.
-7. **Review re-identification risk**, đặc biệt đối với records hiếm.
-8. **Chặn side effects**: không để dev instance gửi email/tokens/payment production.
-9. **Publish** chỉ sau tất cả gates PASS, ghi dataset version/hash của artifact sanitized.
-10. **Lease TTL và cleanup** bằng job định kỳ, thu hồi quyền, ghi audit.
-11. **Cập nhật schema/rules** khi source thêm field mới.
-12. **Lập incident response** nếu phát hiện bất kỳ bản sao chứa dữ liệu gốc.
+1. **Classify** data and justify extracting from production.
+2. **Minimize**: select minimal columns/rows right at the source.
+3. **Trusted zone**: extract/transform inside a locked-down environment.
+4. **Static mask** all PII, secrets, semi-structured/free-text, and attachments per rules.
+5. **Preserve integrity**: PKs/FKs/uniqueness, domain constraints, business totals.
+6. **Re-scan** with DLP rules and custom privacy assertions.
+7. **Review re-identification risk**, especially rare outliers.
+8. **Block side effects**: verify non-prod cannot trigger real emails/tokens/payments.
+9. **Publish** only after all gates PASS, logging sanitized dataset version/hash.
+10. **Enforce lease TTL and cleanup** via scheduled jobs, revoking grants and auditing.
+11. **Update schemas/rules** whenever the source adds new columns.
+12. **Maintain incident response** if unmasked data is ever spotted.
 
-### 15.3. Không ghi PII vào audit manifest
+### 15.3. Never Put PII in Audit Manifests
 
-Một manifest có thể lưu:
-- Dataset ID, source table IDs, masking rule IDs, record counts.
-- Approval/ticket number, run time, output location, schema fingerprint.
-- Result của privacy scan, FK check và quality check.
-- Expiry date, cleanup status và responsible team.
+A manifest safely records:
+- Dataset ID, source table IDs, masking rule IDs, row counts.
+- Approval/ticket number, runtime, output location, schema fingerprint.
+- Privacy scan, FK check, and quality gate outcomes.
+- Expiry date, cleanup status, and responsible team.
 
-**Không lưu giá trị email/phone, mapping source↔target hoặc bí mật HMAC trong manifest**. Tránh log query parameters/raw failed records chứa PII.
+**Never store real emails/phones, source↔target ID maps, or HMAC secrets inside manifests.** Scrub PII from query parameters and failed-row error logs too.
 
-## 16. Thực hành dữ liệu synthetic: schema, khóa ngoại và test invariants
+## 16. Synthetic Data Lab: Schemas, Foreign Keys, and Invariants
 
-Ví dụ này sử dụng **RDS MySQL 8 sandbox**. Nó **không lấy dữ liệu từ production**, không chứa email hay số điện thoại có thể liên lạc thật và không yêu cầu thông tin định danh cá nhân.
+This example uses an **RDS MySQL 8 sandbox**. It **extracts zero production rows**, uses non-routable synthetic contacts, and needs zero personal data.
 
-### 16.1. Tạo schema trong database sandbox
+### 16.1. Create Schema in Sandbox Database
 
 ~~~sql
--- CHỈ chạy trên một database testlab đã tách riêng.
--- Không chạy CREATE/DROP/DELETE trên production.
+-- Run ONLY in an isolated testlab database.
+-- NEVER run CREATE/DROP/DELETE in production.
 CREATE TABLE qa_customers (
     customer_id BIGINT NOT NULL PRIMARY KEY,
     display_name VARCHAR(100) NOT NULL,
@@ -632,18 +632,18 @@ CREATE TABLE qa_order_items (
 );
 ~~~
 
-Schema nhằm minh họa **quan hệ**. Một thiết kế production có thể có validation cho status, CHECK constraints, bảng payment, multi-currency và thông tin thuế khác. Dùng BIGINT ở đơn vị tiền nhỏ nhất thay vì FLOAT để kiểm tra arithmetic invariants.
+This schema illustrates **referential relationships**. Production designs add status checks, `CHECK` constraints, payments, multi-currency, and taxes. Use `BIGINT` minor currency units rather than `FLOAT` to validate exact arithmetic invariants.
 
-### 16.2. Sinh dữ liệu hoàn toàn giả
+### 16.2. Seed Strictly Synthetic Rows
 
 ~~~sql
 INSERT INTO qa_customers
     (customer_id, display_name, email, phone, region_code, created_at)
 VALUES
-    (900001, 'Khach Hang Thu Nghiem A',
+    (900001, 'Test Customer A',
      'test0001@example.invalid', 'TEST-PHONE-0001', 'TEST-REGION-A',
      '2026-11-01 08:00:00'),
-    (900002, 'Khach Hang Thu Nghiem B',
+    (900002, 'Test Customer B',
      'test0002@example.invalid', NULL, 'TEST-REGION-B',
      '2026-11-01 09:00:00');
 
@@ -661,24 +661,24 @@ VALUES
     (700002, 1, 'TEST-SKU-C', 1, 120000);
 ~~~
 
-**example.invalid** là domain không dành cho gửi email thật. Phone có tiền tố **TEST-PHONE** không thể dùng như số gọi thật. Trong bài test **định dạng số điện thoại cụ thể**, dùng các dải/test numbers do hệ thống/nhà cung cấp test cấp hoặc validation mocks, không tự sinh số có thể thuộc người thật.
+**`example.invalid`** is a reserved non-deliverable domain. **`TEST-PHONE-`** strings cannot dial real phones. When tests require **specific phone-format validation**, use officially reserved test-number ranges or validation mocks—never generate numbers that might belong to real people.
 
-### 16.3. Kiểm tra toàn vẹn quan hệ
+### 16.3. Verify Referential Integrity
 
 ~~~sql
--- Orphan orders: kỳ vọng 0.
+-- Orphan orders: expected 0.
 SELECT COUNT(*) AS orphan_orders
 FROM qa_orders o
 LEFT JOIN qa_customers c ON c.customer_id = o.customer_id
 WHERE c.customer_id IS NULL;
 
--- Orphan order items: kỳ vọng 0.
+-- Orphan order items: expected 0.
 SELECT COUNT(*) AS orphan_items
 FROM qa_order_items i
 LEFT JOIN qa_orders o ON o.order_id = i.order_id
 WHERE o.order_id IS NULL;
 
--- Số tiền của order phải bằng tổng giá dòng.
+-- Order amount must equal sum of line items.
 SELECT o.order_id, o.amount_minor,
        SUM(i.quantity * i.unit_price_minor) AS calculated_minor
 FROM qa_orders o
@@ -687,12 +687,12 @@ GROUP BY o.order_id, o.amount_minor
 HAVING o.amount_minor <> SUM(i.quantity * i.unit_price_minor);
 ~~~
 
-Kỳ vọng truy vấn cuối không trả row. Nếu có nhiều currencies, discounts hoặc refunds, business invariant cần điều chỉnh, không máy móc so bằng cách này.
+The final query should return zero rows. With multi-currency, discounts, or refunds, adapt invariants accordingly rather than copying blindly.
 
-### 16.4. Kiểm tra domain giả và NULL
+### 16.4. Verify Synthetic Domains and `NULL`s
 
 ~~~sql
--- Một kiểm tra đơn giản cho bộ dữ liệu demo, không phải PII scanner.
+-- Simple fixture sanity check, NOT a general PII scanner.
 SELECT COUNT(*) AS unexpected_email_domain
 FROM qa_customers
 WHERE email NOT LIKE '%@example.invalid';
@@ -706,20 +706,20 @@ FROM qa_orders
 GROUP BY status;
 ~~~
 
-Kiểm tra bằng regex/domain chỉ xác nhận **fixture convention**, không chứng minh dataset không có PII trong tên, ghi chú, JSON hoặc tệp đính kèm. Cần dùng classifier và privacy scan riêng cho dữ liệu xuất từ production.
+Regex/domain checks validate only **fixture conventions**—they do not detect PII hidden in names, notes, JSON, or attachments. Run dedicated classifiers and privacy scanners on production-derived datasets.
 
-## 17. Pseudonymization ổn định và bí mật khóa
+## 17. Consistent Pseudonymization and Key Secrecy
 
-Đôi khi một entity ID cần được đổi ổn định giữa nhiều bảng để phục vụ JOIN. Có hai nhóm cách:
+Sometimes entity IDs must map consistently across tables to preserve `JOIN`s. Two approaches:
 
-1. **Surrogate mapping table**: cấp số fake duy nhất cho mỗi source ID trong vùng bảo vệ rồi thay đồng bộ ở bảng con.
-2. **Deterministic keyed token**: ví dụ HMAC-SHA256 với namespace và khóa bí mật khi output type/length cho phép.
+1. **Surrogate mapping table**: assign unique fake IDs per source ID inside the protected zone and substitute identically across child tables.
+2. **Deterministic keyed tokens**: e.g., HMAC-SHA256 with namespace and secret key where string outputs fit column types/lengths.
 
-### 17.1. Ví dụ Python chỉ để giải thích thuật toán
+### 17.1. Illustrative Python Algorithm Explanation
 
 ~~~python
-# PSEUDOCODE MINH HỌA Ý TƯỞNG, KHÔNG CHẠY TRONG BÀI NÀY.
-# Không log input, output mapping hoặc secret thật.
+# ILLUSTRATIVE PSEUDOCODE ONLY; DO NOT EXECUTE IN THIS LESSON.
+# Never log inputs, output mappings, or live secrets.
 import hmac
 import hashlib
 import os
@@ -729,263 +729,263 @@ def pseudonymize(source_id: str, namespace: str) -> str:
     normalized = source_id.strip()
     payload = (namespace + ":" + normalized).encode("utf-8")
     digest = hmac.new(key, payload, hashlib.sha256).hexdigest()
-    return "p_" + digest  # HMAC không phải anonymization.
+    return "p_" + digest  # HMAC is NOT anonymization.
 
-# Ví dụ output trên các giá trị nguồn giả:
+# Example invocation on synthetic input:
 # pseudonymize("test-customer-1", "customer")
 ~~~
 
-**Cảnh báo triển khai:** Ví dụ nhận key qua env cho dễ đọc; production nên dùng **KMS/Secrets Manager và cơ chế cấp quyền tạm**, không đưa key vào test dataset/log. HMAC không giải mã, nhưng người có key và tập input đoán được có thể tạo lại tokens, và deterministic tokens còn lộ linkability. Cần định nghĩa canonicalization rõ ràng (Unicode, case, khoảng trắng), tách namespace, rotation và chính sách retention.
+**Implementation warning:** reading from `os.environ` keeps the snippet readable, yet production must fetch keys via **KMS/Secrets Manager with temporary STS roles**—never leak keys into test datasets or logs. HMAC cannot be inverted mathematically, yet anyone holding the key and a guessable domain can recompute tokens, and deterministic tokens preserve linkability. Specify exact canonicalization (Unicode, casing, whitespace), namespace isolation, rotation, and retention rules.
 
-### 17.2. Khi nào không dùng HMAC token trực tiếp?
+### 17.2. When Not to Use Direct HMAC Tokens?
 
-- Source PK cần BIGINT, token trả string.
-- Khuôn dạng email/phone/ID phải hợp lệ ở domain rules.
-- Key space ngắn, truncate digest gây collision.
-- Cần giữ order/range sorting; HMAC phá quan hệ thứ tự.
-- Cần date-shifting giữ khoảng cách và business periods.
-- Cần ràng buộc unique ở nhiều tables theo tên khác nhau.
+- Source PK is `BIGINT` while tokens are strings.
+- Domain rules require valid email/phone/ID shapes.
+- Short key spaces where truncating digests risks collisions.
+- Order/range sorting must remain intact (HMAC scrambles order).
+- Date-shifting must preserve intervals and business periods.
+- Multi-table uniqueness applies across columns with differing schemas.
 
-Trong những trường hợp này, tạo **mapping vault giới hạn quyền** hoặc synthetic values theo generator có ràng buộc và collision checks.
+In those cases, use an **access-restricted mapping vault** or constrained synthetic generators with collision checking.
 
-### 17.3. Dùng cùng mapping cho bảng con
+### 17.3. Propagate Identical Maps to Child Tables
 
-Nếu customers.id 101 → 900001:
-- orders.customer_id=101 cũng → 900001.
-- addresses.customer_id=101 cũng → 900001.
-- support_tickets.customer_id=101 cũng → 900001.
+If `customers.id` 101 → 900001:
+- `orders.customer_id = 101` → 900001.
+- `addresses.customer_id = 101` → 900001.
+- `support_tickets.customer_id = 101` → 900001.
 
-Không publish mapping nguồn↔đích. Sau khi tất cả bản đích đạt kiểm tra FK/uniqueness, hủy mapping theo policy, lưu lại **chỉ kết quả đánh giá**.
+Never publish the source↔target map. Once all target tables pass FK and uniqueness validation, destroy the temporary map per policy, keeping **only validation summary evidence**.
 
-### 17.4. Mã hóa định dạng và khả năng khôi phục
+### 17.4. Format-Preserving Encryption vs. Irreversibility
 
-FPE hoặc token vault có thể giữ định dạng hoặc cho phép tra ngược. Nếu QA chỉ cần test import CSV/regex, **giá trị giả độc lập** thường an toàn hơn phương án có khả năng hồi phục định danh gốc. Chỉ chọn reversible tokenization khi có lý do nghiệp vụ rõ và quyền unmask tách biệt.
+FPE and token vaults preserve syntax or enable authorized reversal. If QA merely tests CSV imports or regexes, **independent synthetic values** are far safer than reversible transforms. Use reversible tokenization only with a clear business requirement and strict separation of unmask privileges.
 
-## 18. Thực hành DSC static masking: tạo bản sao đã xử lý
+## 18. DSC Static Masking Practice: Producing Sanitized Copies
 
-DSC là một công cụ phù hợp cho pipeline **static masking** nếu source, destination, region và định dạng được sản phẩm hỗ trợ.
+DSC suits **static masking** pipelines when source, target, region, and formats are supported.
 
 ### 18.1. Prerequisites
 
-- Có quyền/ủy quyền để DSC quét/tác động trên nguồn đã phê duyệt.
-- Source RDS hoặc structured file sandbox được hỗ trợ.
-- Target table/bucket **riêng**, đã có quyền ghi cho DSC service connection.
-- Định nghĩa sensitive fields và masking algorithm.
-- Có owner/approver và audit record.
-- Xác minh DSC feature/region/SKU/billing trước khi tạo tài nguyên.
+- Authorized DSC access/consent to scan and read the approved source.
+- Supported source RDS or sandbox structured file.
+- **Separate** target table/bucket with write grants scoped to the DSC service connection.
+- Defined sensitive fields and masking algorithms.
+- Assigned owner, approver, and audit record.
+- Verified DSC feature, region, SKU, and billing before provisioning.
 
-Theo tài liệu **DSC 20/06/2026**, static masking task có input, masking rules, output và trigger schedule. Các định dạng OSS có khác biệt giữa vai trò source/destination; kiểm tra bảng hỗ trợ thực tế trước khi lập task.
+Per **DSC docs (2026-06-20)**, static masking tasks specify inputs, masking rules, outputs, and execution triggers. OSS file support differs between source and destination roles—check live compatibility matrices before task setup.
 
-### 18.2. Các bước cấu hình theo tài liệu
+### 18.2. Documented Configuration Steps
 
-1. Vào DSC Console, chọn đúng region và data asset.
-2. Ủy quyền nguồn database hoặc OSS cần bảo vệ.
-3. Tạo **static masking task**.
-4. Chọn source dataset ở phạm vi đã duyệt (bảng, partitions hoặc files).
-5. Chọn columns, detection rules và masking algorithms.
-6. Với customer_id/order_id, dùng transforms **giữ linkability theo rule/test requirement**; không chọn random mỗi bảng.
-7. Chọn destination **khác source** trong staging/test zone.
-8. Kiểm tra destination write permission; không cấp quyền DDL/DROP trên toàn account.
-9. Test task với dữ liệu giả trước, xem preview/validation mà không log plaintext.
-10. Chọn run manual/schedule theo yêu cầu; đặt owner và expiration.
-11. Sau task PASS, chạy **privacy scan và FK/business validation độc lập**.
-12. Publish dataset được kiểm duyệt, sau đó cleanup temp/intermediate outputs.
+1. Open the DSC Console and select the exact region and data asset.
+2. Authorize the source database or OSS bucket to protect.
+3. Create a **static masking task**.
+4. Select approved source scope (tables, partitions, or files).
+5. Choose columns, detection rules, and masking algorithms.
+6. For `customer_id`/`order_id`, use transforms **preserving linkability per contract**—never random per table.
+7. Pick a **destination distinct from the source** inside staging/test.
+8. Grant minimal destination write rights—never account-wide DDL/DROP.
+9. Test on synthetic data first, checking previews without logging plaintext.
+10. Choose manual or scheduled execution with owner and expiry metadata.
+11. After PASS, run **independent privacy scans and FK/business validations**.
+12. Publish the vetted dataset and purge temporary/intermediate outputs.
 
-### 18.3. Bảo đảm source không bị thay
+### 18.3. Ensuring the Source Stays Untouched
 
-Tài liệu DSC FAQ 09/2026 cho biết static masking **đọc nguồn và ghi giá trị đã che sang đích**, không chỉnh dữ liệu gốc. Tuy nhiên sai sót operator vẫn có thể phát sinh khi chọn sai target hoặc quyền. Kiểm tra destination name, account, schema và environment **trước khi chạy**, không chỉ tin nhãn “static”.
+Per the 09/2026 DSC FAQ, static masking **reads the source and writes masked rows to the destination** without mutating the source. Still, operator error choosing the wrong target can cause damage. Double-check target name, account, schema, and environment **before running**—never trust the “static” label blindly.
 
-### 18.4. Test negative trước khi chia sẻ
+### 18.4. Negative Tests Before Sharing
 
-- Trường email nguồn giả xuất hiện ở target? → **FAIL**.
-- Tất cả email target không có domain test? → FAIL theo contract.
-- Bảng order thiếu customers FK? → FAIL.
-- Mapping source→target bị đặt ở OSS public hoặc log? → FAIL.
-- Tester truy cập được source VPC/DB bằng tài khoản test? → FAIL.
-- Target còn production payment tokens/credentials? → FAIL.
-- Một file export tạm chưa xóa sau publish? → FAIL.
+- Any original synthetic source email appears at target? → **FAIL**.
+- Any target email lacks the designated test domain? → FAIL per contract.
+- Any `orders` row lacks a parent `customers` FK? → FAIL.
+- Source→target mapping leaked into public OSS or logs? → FAIL.
+- Tester credentials can connect to the source VPC/DB? → FAIL.
+- Live payment tokens/credentials remain at target? → FAIL.
+- Temporary export files survived post-publish? → FAIL.
 
-Chỉ pass khi cả **privacy** lẫn **functional correctness** đạt.
+Pass only when both **privacy** and **functional correctness** gates succeed.
 
-## 19. Thực hành DataWorks Data Security Guard
+## 19. DataWorks Data Security Guard Practice
 
-Trong DataWorks, masking cần **scene/rule** cụ thể, không phải công tắc toàn dịch vụ.
+In DataWorks, masking depends on explicit **scenarios and rules**, not one global toggle.
 
-### 19.1. Các bước từ tài liệu 2026
+### 19.1. Steps from 2026 Docs
 
-1. Mở **DataWorks → Data Governance → Security Center** của region phù hợp.
-2. Truy cập **Data Security → Sensitive Data Management / Data Security Guard** theo UI được bật trên tenant.
-3. **Rule Setting → Data classification grading** để thiết lập categories/levels.
-4. Đặt **Sensitive Data Detection rules**, chạy detection và kiểm tra false positives/negatives.
-5. **Rule Setting → Data Masking Management**.
-6. Tạo **masking scenario**, chọn dynamic hoặc Data Integration static theo nhu cầu.
-7. Tạo masking rule cho field type/classification.
-8. Kiểm tra **allowlist/exemptions**; không cấp plaintext rộng.
-9. Chuyển rule trạng thái **Active** (tài liệu nêu rule mới tạo mặc định chưa kích hoạt).
-10. Test user không đặc quyền, user đặc quyền và ứng dụng không đi qua DataWorks.
-11. Kiểm tra kết quả audit/risk monitoring, lưu rule version/owner.
-12. Với **static Data Integration**: kiểm tra target dataset đã xử lý, không chỉ trang preview.
+1. Open **DataWorks → Data Governance → Security Center** in the proper region.
+2. Open **Data Security → Sensitive Data Management / Data Security Guard** per tenant UI.
+3. Under **Rule Setting → Data classification grading**, define categories/levels.
+4. Configure **Sensitive Data Detection rules**, run discovery, and tune false positives/negatives.
+5. Open **Rule Setting → Data Masking Management**.
+6. Create a **masking scenario**, choosing dynamic or Data Integration static as needed.
+7. Define masking rules mapped to field types/classifications.
+8. Configure **allowlists/exemptions** strictly—never grant broad plaintext exemptions.
+9. Flip the rule state to **Active** (docs note new rules default to inactive).
+10. Test non-privileged users, allowlisted users, and apps bypassing DataWorks.
+11. Inspect audit/risk monitoring logs and record rule version/owner.
+12. For **static Data Integration**: verify the materialized target dataset, not just UI previews.
 
-### 19.2. Hạn chế về engine và gói
+### 19.2. Engine and Edition Constraints
 
-Tài liệu 06/2026 về masking rule nêu phạm vi nhạy cảm/masking trong DataWorks Data Security Guard áp dụng các compute engines **EMR, MaxCompute, Hologres** theo scenario, và một số tính năng cần **DataWorks Professional Edition trở lên**. Một bộ tính năng bảo mật mới ở 10/2026 có điều kiện edition và region riêng. Vì vậy:
-- Không tự giả định rule ở DataWorks sẽ che JDBC SELECT vào RDS do ứng dụng Spring Boot gọi trực tiếp.
-- Không mặc định một rule engine-layer có tác động y hệt page display rule.
-- Kiểm tra edition, region, workspace, scenario và engine trước khi triển khai.
-- Với data test RDS/OSS, xem **DSC static** hoặc pipeline sanitization được ủy quyền phù hợp.
+06/2026 masking rule docs specify DataWorks Data Security Guard masking applies to **EMR, MaxCompute, and Hologres** compute engines per scenario, and several features require **DataWorks Professional Edition or higher**. Newer October 2026 security features carry separate edition and region gates. Therefore:
+- Never assume DataWorks rules mask direct Spring Boot JDBC `SELECT`s against RDS.
+- Never assume engine-layer rules behave identically to UI display rules.
+- Verify edition, region, workspace, scenario, and engine before deploying.
+- For RDS/OSS test data, use **DSC static masking** or authorized sanitization pipelines.
 
-### 19.3. Tại sao allowlist phải hạn chế?
+### 19.3. Why Keep Allowlists Strictly Bounded?
 
-Allowlist có thể cho người được phép xem dữ liệu chưa che. Nếu thêm toàn bộ nhóm development vào allowlist thì rule gần như vô dụng trong mục tiêu test-data isolation. Dùng:
-- Người duyệt được định danh.
-- Thời hạn ngắn.
+Allowlists bypass masking for listed principals. Adding an entire engineering org renders masking pointless for test isolation. Require:
+- Named approver.
+- Short expiration window.
 - Ticket justification.
-- Audit theo user và asset.
-- Thu hồi khi hết nhu cầu.
+- Per-user, per-asset auditing.
+- Automatic or verified revocation once finished.
 
-## 20. Thực hành DMS sensitive field management
+## 20. DMS Sensitive Field Management Practice
 
-DMS có hai việc khác nhau:
-- **Test Data Generation** tạo giá trị giả vào database sandbox.
-- **Sensitive field management** kiểm soát query/export/change và masking với database kết nối DMS.
+DMS performs two distinct jobs:
+- **Test Data Generation** seeds fake rows into sandbox databases.
+- **Sensitive field management** enforces query/export/change permissions and masking on DMS-managed connections.
 
-### 20.1. Quy trình quản lý quyền
+### 20.1. Permission Management Flow
 
-1. Đăng nhập DMS 5.0 có role DBA/admin/security admin.
-2. Kích hoạt sensitive data protection cho instance được hỗ trợ.
-3. Vào **Sensitive Data Assets / Sensitive Data List / Field Control** theo UI của phiên bản.
-4. Phân loại field (Low/Medium/High).
-5. Gán masking policy cho nhóm field.
-6. Cấp **Query, Export hoặc Change** khi thực sự cần.
-7. Xem xét lựa chọn user nhận **masked** hay **plaintext**.
-8. Giới hạn expiry theo khoảng cần thiết; ghi ticket/approver.
-9. Dùng user thường query qua DMS SQLConsole để kiểm tra masking.
-10. Dùng user đặc quyền truy vấn theo quy trình kiểm soát, không export dữ liệu gốc ra non-prod.
-11. Thu hồi quyền và kiểm tra export audit sau khi xong.
+1. Log into DMS 5.0 as DBA/admin/security admin.
+2. Enable sensitive data protection on the eligible instance.
+3. Open **Sensitive Data Assets / Sensitive Data List / Field Control** per UI version.
+4. Classify fields (`Low`/`Medium`/`High`).
+5. Bind masking policies to field groups.
+6. Grant **`Query`, `Export`, or `Change`** strictly as needed.
+7. Specify whether the user receives **masked** or **plaintext** output.
+8. Set tight expiration TTLs and log ticket/approver IDs.
+9. Test querying via DMS SQLConsole under a regular user account to confirm masking.
+10. Restrict privileged plaintext troubleshooting strictly within approved workflows—never export raw data to non-prod.
+11. Revoke access and inspect export audits upon completion.
 
-### 20.2. DMS không bảo vệ đường kết nối bypass
+### 20.2. DMS Does Not Guard Bypass Connections
 
-Theo DMS docs **28/03/2026**, field sensitivity/masking gắn với database **được quản lý qua DMS hoặc DMS proxy**. Một tài khoản JDBC trực tiếp vào RDS có quyền SELECT có thể đọc giá trị nguyên bản mà không đi qua UI/proxy rule. Cần DB least privilege, private network, masking static ở dataset non-prod và không cấp production credentials cho developer.
+Per DMS docs (**2026-03-28**), field sensitivity and masking cover connections **routed through DMS or the DMS proxy**. Any direct JDBC account holding `SELECT` on RDS reads raw cleartext values bypassing UI/proxy rules. Enforce DB least privilege, private networking, static masking on non-prod datasets, and never give production credentials to developers.
 
-### 20.3. Permission kiểm soát lâu dài
+### 20.3. Controlling Extended Incident Access
 
-Khi cấp quyền truy vấn field nhạy cảm cho incident investigator, hãy:
-- Chỉ cấp đúng table/columns.
-- Hạn chế đến vài giờ/ngày theo nhu cầu và khả năng UI.
-- Không tự cấp Export nếu chỉ cần Query.
-- Tránh grant cho wildcard roles.
-- Có reviewer khác phê duyệt.
-- Đối chiếu AccessTrail/SLS/DMS audit sau phiên.
+When granting sensitive-field query rights for incident triage:
+- Scope strictly to exact tables/columns.
+- Limit duration to hours/days per ticket and UI capabilities.
+- Never grant `Export` when `Query` suffices.
+- Avoid granting to wildcard roles.
+- Require independent peer approval.
+- Audit ActionTrail/SLS/DMS logs post-session.
 
-## 21. OSS, file phi cấu trúc và dữ liệu trong logs
+## 21. OSS, Unstructured Files, and Data in Logs
 
-Một database đã mask email vẫn có thể lộ qua:
-- **invoice PDF** đính kèm order.
-- **Ảnh chứng minh thư** đặt ở OSS.
-- **support chats** chứa địa chỉ, số tài khoản.
-- **CSV export** nằm trong bucket pipeline.
-- **application logs** chứa request/response JSON.
-- **search index** lưu cache customer profile.
-- **dead-letter queue** chứa event payload thật.
+Even a masked database still leaks via:
+- **Invoice PDFs** attached to orders.
+- **ID card scans** stored in OSS.
+- **Support chat transcripts** containing addresses and account numbers.
+- **CSV exports** resting in pipeline buckets.
+- **Application logs** printing request/response JSON.
+- **Search indexes** caching customer profiles.
+- **Dead-letter queues** holding live event payloads.
 
-### 21.1. Với OSS structured exports
+### 21.1. Structured OSS Exports
 
-DSC static masking mô tả hỗ trợ các structured files như TXT/CSV/XLSX/XLS theo input scope; output format và target phải theo bảng hỗ trợ của phiên bản. Một pipeline tốt:
-1. Inventory bucket/prefix và classification.
-2. Scan sensitive fields trong file, bao gồm header/schema.
-3. Mask file trong trusted zone.
-4. Ghi sang bucket/prefix **test-sanitized** khác.
-5. Đặt bucket **Block Public Access** hoặc chính sách tương đương được hỗ trợ, RAM policy tối thiểu.
-6. Sử dụng encryption at rest/TLS và lifecycle TTL.
-7. Re-scan output, kiểm tra file count, row count và schema.
-8. Xóa temp/source export khỏi vùng test; giữ only approved outputs.
+DSC static masking supports structured formats like TXT/CSV/XLSX/XLS on input; check exact output formats and targets in your version’s matrix. Sound pipeline:
+1. Inventory buckets/prefixes and data classifications.
+2. Scan sensitive columns including headers/schemas.
+3. Mask files inside the trusted zone.
+4. Write outputs to a separate **`test-sanitized`** bucket/prefix.
+5. Enable **Block Public Access** (or equivalent controls) with least-privilege RAM policies.
+6. Enforce encryption at rest, TLS, and lifecycle TTLs.
+7. Re-scan outputs and check file counts, row counts, and schemas.
+8. Delete temporary/raw exports from test areas, keeping only approved outputs.
 
-### 21.2. PDF, ảnh và văn bản tự do
+### 21.2. PDFs, Images, and Free Text
 
-Ảnh/scan chứng từ không thể được coi là an toàn chỉ nhờ che cột filename. Nếu thực sự cần dùng file:
-- Ưu tiên tạo **synthetic PDF/image** với dữ liệu giả.
-- Khi cần bản đã che, dùng công cụ **redaction vĩnh viễn** thay vì chỉ vẽ rectangle có thể bị bỏ lớp.
-- Với PDF, phải kiểm tra cả **embedded text, metadata, thumbnails, form fields và layers**.
-- Với ảnh, phải chú ý OCR-readable contents, EXIF location metadata.
-- Re-render/re-scan sau biến đổi và kiểm tra thủ công sample theo approval.
-- Không lưu nguyên bản raw trong CI artifact hoặc temporary public URL.
+Document scans never become safe merely by masking a filename column. When file fixtures are required:
+- Prefer generating **synthetic PDFs/images** with fake contents.
+- When redacting real samples, use **permanent redaction** tools—never draw removable overlay rectangles.
+- In PDFs, scrub **embedded text, metadata, thumbnails, form fields, and layers**.
+- In images, check OCR-readable text and EXIF GPS metadata.
+- Re-render/re-scan post-transform and manually inspect approved samples.
+- Never store raw originals in CI artifacts or temporary public URLs.
 
-Tài liệu DSC có tính năng **image desensitization** theo asset/region, nhưng **không nhầm** với static masking structured CSV hoặc cho rằng mọi định dạng PDF/ảnh đều được hỗ trợ trong cùng task.
+DSC offers **image desensitization** per asset/region, yet **never confuse it** with structured CSV static masking or assume every PDF/image format works inside the same task.
 
-### 21.3. Logs và observability
+### 21.3. Logs and Observability
 
-- Không log raw request bodies của endpoints chứa PII.
-- Mask trước khi gửi SLS/log sink khi thật sự phải ghi.
-- Không ghi HMAC keys/mapping vault vào SQL logs.
-- Không capture HAR/stacktrace chứa Authorization/Cookie/OTP.
-- Kiểm tra log retention và quyền download.
-- Test payloads phải dùng dữ liệu giả ngay từ đầu; logging mask không phải bảo hiểm cuối duy nhất.
+- Never log raw request bodies of PII-bearing endpoints.
+- Mask fields prior to shipping to SLS/log sinks when logging is mandatory.
+- Never log HMAC keys or mapping vaults in SQL logs.
+- Never save HAR files or stack traces containing `Authorization` headers, cookies, or OTPs.
+- Govern log retention and download privileges.
+- Always run test suites on synthetic payloads; log masking is never the sole safety net.
 
-## 22. RAM, KMS, VPC và bảo mật tầng lưu trữ
+## 22. RAM, KMS, VPC, and Storage-Layer Security
 
-### 22.1. Tách principal theo vai trò
+### 22.1. Role-Separated Principals
 
-| Principal | Quyền tối thiểu theo nhiệm vụ | Không cần mặc định |
+| Principal | Least-Privilege Scope | Should Not Have by Default |
 | --- | --- | --- |
-| Data owner | Duyệt nguồn, loại dataset, mục đích | Tự cấp admin mọi service |
-| Masking service role | Read subset nguồn, write sanitized destination | Query toàn prod và xóa mọi DB |
-| DMS test generator | Tạo records trên sandbox table đã chỉ định | Write production tables |
-| QA user | Read sanitized tables, run tests | Read nguyên bản PII hoặc KMS key |
-| Security reviewer | Xem scan/audit result, approve exceptions | Đọc raw data để “xem cho chắc” |
-| Cleanup automation role | Xóa dataset theo đúng prefix/DB/tag/TTL | Delete wildcard buckets và snapshots khác |
-| Incident responder | Quyền break-glass có audit và expiry | Secret production vĩnh viễn |
+| Data owner | Approves source, dataset tier, purpose | Admin across all cloud services |
+| Masking service role | Reads scoped source subset; writes sanitized target | Query entire prod or drop arbitrary DBs |
+| DMS test generator | Seeds rows in designated sandbox tables | Write access to production tables |
+| QA user | Reads sanitized tables; runs tests | Raw PII access or KMS decryption keys |
+| Security reviewer | Reviews scan/audit outputs; approves exceptions | Reading raw data “just to double-check” |
+| Cleanup automation role | Deletes expired datasets by exact prefix/DB/tag/TTL | Wildcard bucket or unrelated snapshot deletion |
+| Incident responder | Audited, time-bound break-glass access | Permanent production secrets |
 
-### 22.2. Bảo vệ masking key
+### 22.2. Protecting Masking Keys
 
-Nếu dùng deterministic HMAC/tokenization:
-- Giữ key tại KMS/Secrets Manager hoặc vault tương đương.
-- Chỉ pipeline trusted có quyền dùng key, không cấp QA.
-- Dùng identity tạm (RAM role/STS) khi service hỗ trợ.
-- Xác định key version, namespace và rotation.
-- Coi mapping/vault là **dữ liệu nhạy cảm cần bảo vệ**.
-- Không share một key cho mọi tenant/project nếu không có lý do cần linkability.
+When using deterministic HMAC/tokenization:
+- Store keys in KMS/Secrets Manager or an equivalent vault.
+- Grant key usage strictly to trusted pipeline roles—never to QA.
+- Use short-lived credentials (RAM roles/STS) where supported.
+- Track key versions, namespaces, and rotation schedules.
+- Treat mapping tables/vaults as **high-sensitivity data**.
+- Never reuse one key across tenants/projects without explicit cross-project join requirements.
 
-### 22.3. VPC và egress
+### 22.3. VPC and Egress Controls
 
-- Chạy extraction/masking qua private VPC endpoints khi khả dụng.
-- Hạn chế Security Group/CIDR, không mở RDS production cho staging accounts.
-- Cấu hình DNS, TLS và network routes có chủ đích.
-- Cấm hoặc allowlist external egress từ staging để ngăn notification/callback thật.
-- Không tải dump về laptop để xử lý rồi upload lại nếu có thể chạy tại trusted zone.
-- Kiểm tra cross-region data movement và approval, nhất là datasets có yêu cầu lưu trữ địa phương.
+- Route extraction/masking over private VPC endpoints where supported.
+- Lock Security Groups/CIDRs so staging accounts cannot reach production RDS.
+- Manage DNS, TLS, and network routes intentionally.
+- Deny or strictly allowlist external egress from staging to prevent real notifications/callbacks.
+- Never download dumps to laptops to mask locally and re-upload when trusted cloud zones can process them.
+- Verify cross-region transfers and approvals, especially under data residency rules.
 
-### 22.4. Cơ chế bảo vệ nhiều lớp
+### 22.4. Defense in Depth
 
-Data masking chỉ là một lớp. Cần:
-- Encryption at rest/in transit.
-- Data classification và minimal datasets.
-- Access isolation và segmentation.
-- Monitoring/export approval.
-- Retention/cleanup và incident response.
-- Automated tests và human security review.
+Data masking is only one layer. Pair it with:
+- Encryption at rest and in transit.
+- Data classification and minimization.
+- Access isolation and network segmentation.
+- Monitoring and export approvals.
+- Retention/cleanup and incident response.
+- Automated privacy tests and human security reviews.
 
-Không có một công tắc “masking enabled” nào thay thế toàn bộ các lớp này.
+No single “masking enabled” toggle replaces those combined controls.
 
-## 23. Tự động kiểm tra privacy trong CI/CD
+## 23. Automated Privacy Checks in CI/CD
 
-Một dataset pipeline nên **fail closed**: phát hiện PII chưa xử lý hoặc lỗi mapping thì **không publish**.
+Test-data pipelines must **fail closed**: any unmasked PII or broken mapping **blocks publication**.
 
-### 23.1. Các gate
+### 23.1. Validation Gates
 
-| Gate | Kiểm tra | Điều kiện pass |
+| Gate | Checks | Pass Condition |
 | --- | --- | --- |
-| Schema | Types, nullable, columns | Khớp contract |
-| Referential integrity | FK, many-to-one joins | 0 orphan theo rule |
-| Uniqueness | PK và email/test identifiers | Không có duplicates ngoài thiết kế |
-| Secret scan | API keys, passwords, tokens, cert/private keys | 0 unapproved secrets |
-| Sensitive scan | Email/phone/ID patterns, free text, JSON | Không có giá trị gốc, exception được duyệt |
-| Re-identification review | Quasi-ID rare groups, joins cross-dataset | Rủi ro trong ngưỡng đã duyệt |
-| Distribution | Cardinality, percentiles, skew | Đủ tương đồng để test |
-| Side effects | Outbound routes và endpoints | Mock/sandbox-only |
-| Access control | QA role có thấy raw source không? | Không |
-| Retention | TTL/owner/prefix/job | Có và khả năng cleanup được kiểm tra |
+| Schema | Types, nullability, columns | Matches contract |
+| Referential integrity | FKs, many-to-one joins | 0 orphans per rules |
+| Uniqueness | PKs and email/test IDs | No unintended duplicates |
+| Secret scan | API keys, passwords, tokens, certs/private keys | 0 unapproved secrets |
+| Sensitive scan | Email/phone/ID patterns, free text, JSON | Zero raw values; approved exceptions only |
+| Re-identification review | Rare quasi-ID buckets, cross-dataset joins | Risk within approved bounds |
+| Distribution | Cardinalities, percentiles, skew | Sufficient realism for tests |
+| Side effects | Outbound routes and endpoints | Mock/sandbox-only |
+| Access control | Can QA roles read raw source? | No |
+| Retention | TTL/owner/prefix/cleanup job | Present and cleanup dry-run verified |
 
-### 23.2. Pseudocode gate
+### 23.2. Gate Pseudocode
 
 ~~~text
 function publish_test_dataset(candidate, contract):
@@ -1003,145 +1003,145 @@ function publish_test_dataset(candidate, contract):
     audit_metadata_only()
 ~~~
 
-**Pseudocode thiết kế**, không phải API Alibaba Cloud có sẵn. Khi gate fail, không copy candidate sang test bằng tay vì “chỉ một lần”.
+**Design pseudocode**, not an Alibaba Cloud API. When any gate fails, never manually copy the candidate to test “just this once.”
 
-### 23.3. Phân biệt DLP scan và test kết quả
+### 23.3. DLP Scans vs. Outcome Tests
 
-Regex phát hiện email có thể bỏ sót PII trong:
-- Tên viết tắt, nickname.
-- Free text mô tả đơn hàng.
-- Base64/JSON blob.
-- Hình ảnh/chứng từ.
-- User-defined fields thêm sau schema migration.
+Email regexes routinely miss PII inside:
+- Initials and nicknames.
+- Free-text order descriptions.
+- Base64/JSON blobs.
+- Images/documents.
+- User-defined columns added in new schema migrations.
 
-Kết hợp detector của DSC/DataWorks với **custom rules, data owner review và negative tests**. Scanner tự động không đủ để khẳng định mọi dữ liệu đã an toàn.
+Combine DSC/DataWorks detectors with **custom rules, data-owner reviews, and negative tests**. Automated scanners alone never prove a dataset is completely clean.
 
-### 23.4. Chống schema drift
+### 23.4. Guarding Against Schema Drift
 
-Nếu source thêm cột **emergency_contact_phone**, pipeline chỉ mask các cột cũ sẽ lộ dữ liệu. Một cách fail-closed:
-1. So schema fingerprint với contract.
-2. Nếu có **cột mới**, không tự publish.
-3. Tự động classification/detection cột mới.
-4. Data owner chọn transform.
-5. Cập nhật test fixtures và policies.
-6. Re-run privacy gate rồi mới xuất dataset.
+If production adds `emergency_contact_phone`, a pipeline masking only old columns leaks the new column. Fail-closed defense:
+1. Diff source schema fingerprint against the dataset contract.
+2. If **new columns** appear, block automatic publication.
+3. Run automated classification/detection on new columns.
+4. Have the Data Owner assign masking rules.
+5. Update test fixtures and policies.
+6. Re-run all privacy gates before publishing.
 
-Đặc biệt với JSON flexible columns, cần schema/path scanning, không chỉ so tên cột cấp một.
+For flexible JSON columns, scan nested paths/schemas rather than top-level column names alone.
 
-## 24. Làm mới dataset theo lịch và CDC
+## 24. Scheduled Dataset Refreshes and CDC
 
-Một bản test cố định nhanh lỗi thời khi ứng dụng thêm field, index hoặc state transition.
+Static test datasets quickly go stale as apps add columns, indexes, and new state transitions.
 
-### 24.1. Các mô hình refresh
+### 24.1. Refresh Models
 
-| Cách | Phù hợp | Rủi ro/chi phí |
+| Approach | Best Fit | Risks / Costs |
 | --- | --- | --- |
-| Recreate synthetic theo CI | Unit/integration tests | Cần generator theo schema |
-| Nightly synthetic snapshot | Staging ổn định | Storage và cleanup của nhiều versions |
-| Approved periodic static-masked subset | Bắt lỗi phân phối/edge cases | Cần re-mask mỗi lần, data movement |
-| Incremental masked CDC | Khi cần test data gần source | Phức tạp ở updates/deletes/key mapping, nguy cơ bypass |
-| On-demand incident fixture | Tái hiện lỗi cụ thể | Approval, tránh sao chép nhiều hơn cần |
+| Recreate synthetic in CI | Unit/integration tests | Requires maintaining schema-aware generators |
+| Nightly synthetic snapshot | Stable staging | Storage and cleanup across versions |
+| Approved periodic static-masked subset | Catching real skew/edge cases | Re-masking overhead and data movement |
+| Incremental masked CDC | Testing near-live source behavior | Complex deletes/updates/key mapping; bypass risk |
+| On-demand incident fixture | Reproducing specific bugs | Requires approval; avoid over-extracting |
 
-### 24.2. CDC masking không được quên DELETE
+### 24.2. Masked CDC Must Not Forget `DELETE`
 
-Nếu source xóa customer vì chính sách retention, hệ thống sync phải xét:
-- Tombstone/delete event.
-- Xóa customer trong target hoặc chính sách giữ test synthetic riêng.
-- Dọn mapping/vault nếu không còn cần.
-- Giữ FK integrity của orders theo test contract.
-- Không tự tạo lại dữ liệu đã xóa từ snapshot cũ.
+If production deletes a customer under retention policy, sync pipelines must handle:
+- Tombstone/delete events.
+- Deleting the target test customer or maintaining synthetic-only test state.
+- Cleaning expired maps/vault entries.
+- Preserving `orders` FK rules per test contract.
+- Preventing old snapshots from resurrecting deleted subjects.
 
-Không thể chỉ mask INSERT và UPDATE rồi bỏ DELETE/consent changes.
+You cannot mask `INSERT` and `UPDATE` while ignoring `DELETE` or consent changes.
 
-### 24.3. Tính lặp lại và seed
+### 24.3. Reproducibility and Seeds
 
-Synthetic generator có thể dùng deterministic seed để chạy lại bug scenario:
-- Lưu generator version + seed + schema version.
-- Không dùng secret HMAC/KMS làm generator seed public.
-- Thay seed khi muốn dataset diversity.
-- Kiểm tra reproducibility của FK mapping và status transitions.
-- Ghi release ID/test suite ID thay vì PII.
+Synthetic generators can use deterministic seeds to reproduce bug scenarios:
+- Log generator version, seed, and schema version.
+- Never use HMAC/KMS secrets as public generator seeds.
+- Vary seeds intentionally when testing diversity.
+- Verify reproducible FK mappings and state transitions.
+- Tag with release ID / test suite ID instead of PII.
 
-### 24.4. Phân biệt freshness và privacy
+### 24.4. Freshness Does Not Equal Privacy
 
-Một dataset mới hơn không mặc nhiên an toàn hơn. Mỗi refresh cần **re-run privacy gate**. Một static mask thành công hôm qua không chứng minh các field mới được thêm hôm nay đã được che.
+A fresher dataset is not automatically safer. Every refresh must **re-run the privacy gate**: yesterday’s passing static mask does not guarantee new columns added today are covered.
 
-## 25. Vòng đời, TTL và xóa dữ liệu an toàn
+## 25. Lifecycle, TTL, and Safe Dataset Deletion
 
-Test-data lifecycle cần gắn **mốc kết thúc** ngay khi tạo.
+Every test dataset must carry an **expiration anchor** at creation time.
 
-### 25.1. Ví dụ chính sách retention
+### 25.1. Sample Retention Policies
 
-| Dataset | TTL minh họa | Điều kiện xóa |
+| Dataset | Illustrative TTL | Deletion Trigger |
 | --- | --- | --- |
-| Unit test fixtures | Theo CI job | Sau pipeline hoàn tất |
-| Integration test DB | 7 ngày | Sau sprint/test run |
-| Performance sandbox | 3 ngày | Khi load test được chấp thuận kết thúc |
-| Incident masked fixture | 24 giờ | Sau điều tra/ticket đóng |
-| Shared demo environment | 30 ngày | Sau demo/review |
-| Audit metadata | Theo policy audit riêng | Không chứa raw PII |
+| Unit test fixtures | Duration of CI job | Immediately upon pipeline finish |
+| Integration test DB | 7 days | After sprint/test cycle |
+| Performance sandbox | 3 days | Upon approved load-test closeout |
+| Incident masked fixture | 24 hours | After triage/ticket closure |
+| Shared demo environment | 30 days | After demo/review cycle |
+| Audit metadata | Per audit retention policy | Contains zero raw PII |
 
-Các TTL này là **ví dụ**, không phải luật hoặc default của Alibaba Cloud; lựa chọn thực tế phải theo mục đích và nghĩa vụ lưu trữ.
+These TTLs are **illustrative**, not Alibaba Cloud defaults or legal mandates; base real TTLs on purpose and legal retention rules.
 
-### 25.2. Xóa không chỉ database table
+### 25.2. Deletion Goes Beyond Dropping Database Tables
 
-Phải kiểm tra:
-- RDS/PolarDB snapshots và automated backups liên quan.
-- OSS buckets, object versions, multipart uploads, inventory và lifecycle.
-- Hologres/MaxCompute staging tables, materialized copies.
-- SLS logs và trace exports.
+Audit and purge:
+- Related RDS/PolarDB snapshots and automated backups.
+- OSS buckets, object versions, incomplete multipart uploads, inventories, and lifecycle states.
+- Hologres/MaxCompute staging tables and materialized copies.
+- SLS logs and trace exports.
 - Kafka/MNS/DLQ/replay buffers.
-- CI artifacts/download links.
-- Developer local copies nếu cho phép (nên hạn chế ngay từ đầu).
-- Token vault/mapping files ở trusted zone.
+- CI artifacts and download URLs.
+- Local developer copies if permitted (better prohibited upfront).
+- Token vaults and mapping tables in the trusted zone.
 
-Không hứa xóa tức thì khỏi **immutable backups hoặc regulatory archives** nếu retention policy còn giữ bản đó. Cần ghi rõ lịch backup expiry/cryptographic erasure khi được hỗ trợ, hạn chế truy cập và minh chứng thực tế.
+Never promise instant removal from **immutable backups or regulatory archives** under active retention. Document backup expiry or supported cryptographic erasure, restrict access, and capture verification proof.
 
-### 25.3. Cleanup automation
+### 25.3. Cleanup Automation
 
-Một cleanup workflow nên:
-1. Tìm resource theo **dataset_id và environment tag cụ thể**.
-2. Xác minh approved owner/expiry và không còn test run dùng.
-3. Thu hồi quyền truy cập và signed URLs.
-4. Xóa dataset theo exact target list.
-5. Đảm bảo không xóa resource ngoài phạm vi.
-6. Đối chiếu kết quả từ API/Console và theo dõi eventual deletion.
-7. Ghi audit event chứa metadata, không chứa content.
-8. Escalate nếu resource còn tồn tại sau lịch.
+A sound cleanup job should:
+1. Locate assets by exact **`dataset_id` and environment tags**.
+2. Confirm owner approval, expiry, and zero active test runs.
+3. Revoke access grants and signed URLs.
+4. Delete datasets from the exact target manifest.
+5. Guard against deleting unrelated resources.
+6. Confirm completion via API/Console readback, accounting for asynchronous deletes.
+7. Emit metadata-only audit events without content payloads.
+8. Alert if resources survive past deadline.
 
-**Không dùng wildcard delete trên toàn bucket/database** để dọn một dataset. Khi destination là shared storage, phải có prefix-per-dataset và policy rõ ràng.
+**Never use wildcard deletes across shared buckets or databases** to clean one dataset; isolate shared storage with per-dataset prefixes and explicit policies.
 
-## 26. Phạm vi hỗ trợ, region, phiên bản và chi phí
+## 26. Support Scope, Regions, Editions, and Costs
 
-Các tính năng bảo mật là **dịch vụ có phạm vi hỗ trợ**, không phải quyền mặc định với mọi loại database hay mọi region.
+Security features are **scoped capabilities**, not automatically available across every database engine and region.
 
-### 26.1. Không đồng nhất DMS, DataWorks và DSC
+### 26.1. Never Conflate DMS, DataWorks, and DSC
 
-| Sản phẩm | Điểm mạnh khi làm test data | Giới hạn cần xác minh |
+| Product | Strength for Test Data | Limits to Verify |
 | --- | --- | --- |
-| **DMS Test Data Generation** | Sinh records vào bảng test qua ticket/algorithms | Danh sách DB engine, một table/task, tối đa 1 triệu dòng |
-| **DMS Sensitive Data** | Field-level query/export/change permissions và masked display | Chính sách áp dụng qua DMS/DMS proxy, không bao phủ JDBC bypass |
-| **DataWorks Data Security Guard** | Classification, dynamic display/engine masking, static Data Integration, risk audit | Edition, region, scenario, engine; rule phải Active |
-| **Data Security Center (DSC)** | Asset discovery, static masking thành dataset mới, ExecDatamask API, risk monitoring | Asset types, source/destination formats, region, licenses, access rights |
-| **RAM/KMS/OSS/VPC/SLS** | Isolation, key management, storage, network, audit | Không tự động biến production records thành synthetic |
+| **DMS Test Data Generation** | Ticketed synthetic generation into test tables | Supported DB engines, 1 table/task, max 1M rows/task |
+| **DMS Sensitive Data** | Field-level Query/Export/Change grants and masked display | Enforced via DMS/DMS proxy only; doesn’t block direct JDBC |
+| **DataWorks Data Security Guard** | Classification, dynamic display/engine masking, static Data Integration, risk audit | Edition, region, scenario, engine; rules must be Active |
+| **Data Security Center (DSC)** | Asset discovery, static masking to new target, `ExecDatamask` API, risk monitoring | Asset types, source/target formats, region, licensing, authorizations |
+| **RAM/KMS/OSS/VPC/SLS** | Isolation, key management, storage, networking, auditing | Do not automatically turn production records into synthetic data |
 
-### 26.2. Chú ý OceanBase Cloud Marketplace
+### 26.2. Watch OceanBase Cloud Marketplace Scope
 
-Tài liệu **DSC Supported regions** cập nhật **13/10/2026** nêu riêng rằng kết nối dữ liệu cho OceanBase trong DSC chỉ hỗ trợ **cloud database OceanBase instances mua qua cổng chính thức Alibaba Cloud cũ**, và **chưa hỗ trợ các instance OceanBase Cloud mua qua Marketplace** ở phạm vi được mô tả. Trong bài thực hành **không được hứa DSC static masking trực tiếp trên mọi OceanBase Cloud Marketplace instance**. Cần xác minh sản phẩm/provider; nếu không hỗ trợ, chọn synthetic generator hoặc pipeline được ủy quyền theo cách khác.
+**DSC Supported regions** documentation updated **2026-10-13** explicitly notes DSC database connections for OceanBase support **cloud OceanBase instances purchased through official Alibaba Cloud portals**, and **do not yet support OceanBase Cloud instances purchased via Marketplace** within that scope. In exercises, **never promise DSC static masking works on every OceanBase Cloud Marketplace instance**. Verify exact product/channel support; if unsupported, choose synthetic generation or another authorized pipeline.
 
-### 26.3. Không dùng một tài liệu của dịch vụ thay cho matrix hỗ trợ
+### 26.3. Never Substitute One Service’s Docs for Another’s Support Matrix
 
 - **DSC:** asset type + region + module/feature + authorization.
-- **DataWorks:** edition + region + Data Security Guard version + masking scene + compute engine.
+- **DataWorks:** edition + region + Data Security Guard version + masking scenario + compute engine.
 - **DMS:** engine support + sensitive-data protection feature + DMS proxy path + privileges.
-- **OSS:** nguồn/đích + file format + encryption/access policy.
-- **RDS/PolarDB:** engine version, instance permissions và migration route.
+- **OSS:** source/destination + file format + encryption/access policy.
+- **RDS/PolarDB:** engine version, instance permissions, and migration routes.
 
-Tài liệu Alibaba Cloud 2026 có thể được cập nhật sau khi bài học hoàn thành. Trước triển khai thật, kiểm tra **hướng dẫn mới nhất** trên Console/tài liệu của region, account, instance version và hợp đồng dịch vụ.
+2026 Alibaba Cloud docs evolve continuously. Before live rollout, verify the **latest Console/docs** for your exact region, account, instance version, and service contract.
 
-### 26.4. Chi phí test-data management
+### 26.4. Cost of Test-Data Management
 
-Tổng chi phí không chỉ là một task masking:
+Total spend extends far beyond a single masking task:
 
 \[
 Cost_{\text{TDM}} \approx C_{\text{scan}}+C_{\text{mask}}+
@@ -1149,86 +1149,86 @@ C_{\text{compute}}+C_{\text{storage}}+C_{\text{transfer}}+
 C_{\text{backup}}+C_{\text{audit}}
 \]
 
-Công thức minh họa **nhóm chi phí**; không phải bảng giá hoặc hàm billing thật. Cần cộng:
-- DMS/DataWorks/DSC editions và feature billing nếu áp dụng.
-- Database/compute trong trusted zone và target non-prod.
-- OSS data scanned/egress/retention, encryption requests.
-- SLS/log audit storage, snapshots/backup.
-- DataWorks Data Integration runs, Flink/DTS nếu dùng đồng bộ.
-- Chi phí network cross-region và double-run source/target.
-- Công sức tạo synthetic generator, duy trì rules và review.
+This illustrates **cost categories**, not a price table or live billing formula. Account for:
+- DMS/DataWorks/DSC editions and feature licenses where applicable.
+- Trusted-zone and non-prod compute/databases.
+- OSS scanning, egress, retention, and KMS requests.
+- SLS audit storage, snapshots, and backups.
+- DataWorks Data Integration runs and Flink/DTS if streaming.
+- Cross-region networking and dual-running source/target DBs.
+- Engineering effort to build synthetic generators, maintain rules, and review gates.
 
-**Tối ưu đầu tiên:** Giảm bản sao, dùng synthetic-only khi đủ, chỉ trích subset thật sự cần, và gắn TTL.
+**Top cost saver:** minimize copies, default to synthetic-only whenever viable, extract minimal subsets, and enforce strict TTLs.
 
-## 27. Các phép đo chất lượng và mức rủi ro
+## 27. Quality Metrics and Risk Thresholds
 
-Một lần static masking thành công trên Console là **bước xử lý**, chưa phải kết luận về an toàn.
+A green Console status on a static masking job is merely a **processing step**, never final proof of safety.
 
-### 27.1. Chỉ số privacy
+### 27.1. Privacy Metrics
 
-| Chỉ số | Công thức/ý nghĩa | Diễn giải |
+| Metric | Formula / Meaning | Interpretation |
 | --- | --- | --- |
-| Sensitive field coverage | Fields được rule bao phủ / fields đã được phân loại cần xử lý | Thiếu 1 cột vẫn có thể lộ dữ liệu |
-| Scanner findings | Số phát hiện PII/secrets không được duyệt | Phải review false positives/negatives |
-| Raw-value leakage | Số matching values gốc trong target theo đối chiếu an toàn | Mong muốn 0 theo scope |
-| Mapping exposure | Có mapping/key ra khỏi trusted zone? | Bất kỳ có là FAIL |
-| Quasi-identifier risk | Nhóm hiếm và khả năng liên kết sau masking | Cần ngưỡng theo bối cảnh |
-| Role bypass risk | Đường nào đi vòng masking policy? | Test DMS vs direct DB path |
-| Outbound side-effect risk | Có credentials/endpoint thực? | Test non-prod phải bị chặn |
+| Sensitive field coverage | Covered fields / classified fields needing masking | Missing even 1 column leaks data |
+| Scanner findings | Unapproved PII/secret hits detected | Triage false positives/negatives |
+| Raw-value leakage | Original source values matching target under secure check | Target = 0 across scope |
+| Mapping exposure | Did any mapping/key leave the trusted zone? | Any occurrence = FAIL |
+| Quasi-identifier risk | Small equivalence classes and post-mask linkability | Enforce context-specific bounds |
+| Role bypass risk | Paths circumventing masking policy | Test both DMS and direct DB paths |
+| Outbound side-effect risk | Any live credentials/endpoints left in staging? | Must block outbound in non-prod |
 
-**Không đưa raw values vào báo cáo gate.** Đối chiếu matching values có thể chạy ngay trong trusted zone, chỉ xuất count/boolean và các case ID đã tổng hợp.
+**Never include raw values in gate reports.** Run raw-matching comparisons inside the trusted zone, exporting only counts, booleans, and aggregated case IDs.
 
-### 27.2. Chỉ số hữu dụng
+### 27.2. Utility Metrics
 
-| Chỉ số | Mục tiêu |
+| Metric | Target |
 | --- | --- |
-| PK uniqueness | Không trùng key ngoài nghiệp vụ |
-| Orphan rate | Bằng 0 cho FK bắt buộc |
-| Business invariant error | Bằng 0 hoặc theo rule đã duyệt |
-| NULL ratio | Đúng gần contract |
-| Cardinality/skew | Đủ tái hiện query/performance |
-| Time distribution | Giữ peak/off-peak và event-late fixtures |
-| Unicode/JSON edge coverage | Đủ tình huống kiểm thử |
-| Reproducibility | Cùng generator version/seed ra cùng fixtures |
-| Data freshness | Dataset phù hợp schema/release hiện tại |
-| Cleanup success | 100% assets đã hết hạn được xử lý theo policy |
+| PK uniqueness | Zero unintended duplicate keys |
+| Orphan rate | 0 for mandatory FKs |
+| Business invariant error | 0 or within approved rules |
+| `NULL` ratio | Matches dataset contract |
+| Cardinality/skew | Sufficient to reproduce queries/benchmarks |
+| Time distribution | Retains peak/off-peak and late-event fixtures |
+| Unicode/JSON edge coverage | Covers required test cases |
+| Reproducibility | Same generator version + seed produces identical fixtures |
+| Data freshness | Aligns with current schema/release |
+| Cleanup rate | 100% of expired assets purged per policy |
 
-### 27.3. Phân biệt precision và recall của scanner
+### 27.3. Scanner Precision vs. Recall
 
-Một detector có thể:
-- **False positive:** chuỗi giả trông giống số thẻ dù không phải.
-- **False negative:** dữ liệu nhạy cảm viết trong note/ảnh hoặc có định dạng lạ.
+Detectors face two errors:
+- **False positive:** dummy numbers flagged as card numbers.
+- **False negative:** real PII hidden inside free-text notes, images, or unusual formats.
 
-Đừng tăng false positives vô hạn bằng cách chặn mọi chuỗi số; đó có thể khiến QA bỏ qua cảnh báo. Phải dùng mẫu test giả đa dạng, đánh giá detector, nhận phản hồi data owner, và ghi exception có hạn sử dụng.
+Avoid cranking sensitivity blindly so every digit string alarms, which trains QA to ignore alerts. Tune against diverse synthetic edge cases, gather data-owner feedback, and record time-bound exceptions.
 
-### 27.4. Công thức coverage
+### 27.4. Coverage Math
 
-Giả sử phát hiện 120 field có phân loại nhạy cảm, rule coverage được xác minh trên 114 field:
+Suppose discovery flags 120 sensitive fields, and masking rules cover 114:
 
 \[
 Coverage = \frac{114}{120}\times100\%=95\%
 \]
 
-**95% không đủ để tự công bố dataset an toàn.** Sáu fields bỏ sót có thể là password, ID hoặc token cực kỳ nhạy cảm. Privacy gate cần dựa trên **tính bắt buộc theo độ nhạy**, không chỉ một điểm trung bình.
+**95% is never enough to certify a dataset safe.** The missed 6 fields could hold passwords, national IDs, or payment tokens. Privacy gates must enforce **mandatory per-sensitivity coverage**, not average percentages.
 
-## 28. Mô hình quyền phê duyệt và chứng cứ kiểm toán
+## 28. Approval Governance and Audit Evidence
 
-### 28.1. Segregation of duties
+### 28.1. Segregation of Duties
 
-Một quy trình đáng tin cậy nên có ít nhất:
-- **Requester:** nêu mục đích, constraints và thời hạn.
-- **Data owner:** duyệt dataset/scope.
-- **Security/privacy reviewer:** duyệt masking policy và exceptions.
-- **Operator/pipeline identity:** thực thi các steps được phép.
-- **QA consumer:** chỉ được xem sanitized outputs.
-- **Auditor:** xem metadata hoạt động, không cần đọc toàn bộ raw data.
+A sound workflow separates:
+- **Requester:** states purpose, constraints, and TTL.
+- **Data owner:** approves source dataset and scope.
+- **Security/privacy reviewer:** approves masking policies and exceptions.
+- **Operator / pipeline identity:** runs authorized jobs.
+- **QA consumer:** accesses sanitized outputs only.
+- **Auditor:** reviews operational metadata without needing bulk raw data access.
 
-Ở nhóm nhỏ, vai trò có thể kiêm nhiệm, nhưng quyền self-approve/unmask/export nên được hạn chế hoặc theo risk policy.
+Small teams may combine roles, yet restrict self-approval, unmasking, and raw exports by risk tier.
 
-### 28.2. Release manifest
+### 28.2. Release Manifest
 
 ~~~yaml
-# MANIFEST QUẢN TRỊ NỘI BỘ, KHÔNG PHẢI YAML API CHÍNH THỨC CỦA ALIBABA CLOUD.
+# INTERNAL GOVERNANCE MANIFEST; NOT AN OFFICIAL ALIBABA CLOUD API YAML.
 dataset_id: "testdata-order-api-2026-11-29"
 environment: "staging"
 source:
@@ -1256,186 +1256,185 @@ lifecycle:
   cleanup_required: true
 ~~~
 
-Các trường là **ví dụ quy ước nội bộ**. Không ghi key, customer ID gốc, email thật, password hoặc mapping vault trong manifest.
+Fields follow **internal naming conventions**. Never write encryption keys, raw customer IDs, real emails, passwords, or mapping vaults into manifests.
 
-### 28.3. Audit nên trả lời được câu hỏi nào?
+### 28.3. Questions Audits Must Answer
 
-- Ai yêu cầu bộ test data?
-- Ai duyệt sử dụng dữ liệu production?
-- Source và field types nào đã được trích?
-- Policy masking version nào đã chạy?
-- Công việc kết thúc lúc nào, gặp lỗi gì?
-- Output đã được privacy/quality reviewer duyệt chưa?
-- Ai được cấp quyền truy cập dataset?
-- Có export/download nào không?
-- Khi nào dataset hết hạn, cleanup đã xác minh chưa?
+- Who requested the test dataset?
+- Who approved extracting production data?
+- Which sources and field types were extracted?
+- Which masking policy version executed?
+- When did the job finish, and did any errors occur?
+- Did privacy and quality reviewers sign off on outputs?
+- Who holds access to the published dataset?
+- Did any exports/downloads occur?
+- When does the dataset expire, and was cleanup verified?
 
-Dùng DMS tickets, DataWorks audit/risk events và các công cụ quản lý cloud như ActionTrail/SLS trong phạm vi tính năng được triển khai. **Lưu thông tin truy vết hoạt động**, không ghi dữ liệu bí mật vào log audit.
+Correlate DMS tickets, DataWorks audit/risk logs, ActionTrail, and SLS within enabled scopes. **Log operational lineage**, never secrets or raw sensitive data.
 
-## 29. Xử lý sự cố khi tìm thấy PII ở staging
+## 29. Incident Response When Raw PII Surfaces in Staging
 
-### 29.1. Tình huống
+### 29.1. Scenario
 
-Một QA engineer phát hiện field **shipping_note** trong staging có email/số điện thoại thật. Dataset được tạo từ một snapshot cũ; masking rule chỉ xử lý bảng customers.email, không xử lý free text.
+A QA engineer spots real emails/phones inside `shipping_note` in staging. The dataset came from an older snapshot where masking covered `customers.email` yet skipped free-text fields.
 
-**Không tiếp tục chia sẻ file CSV hoặc chụp screenshot có dữ liệu đó để gửi qua chat công khai.**
+**Never forward CSVs or screenshots containing that PII in public chat channels.**
 
 ### 29.2. Runbook
 
-1. **Contain:** tạm dừng truy cập dataset/bucket và jobs export; chặn tiếp xúc rộng hơn.
-2. **Preserve evidence safely:** ghi dataset ID, timestamp, schema/field, query/job ID, người xử lý; hạn chế raw sample.
-3. **Determine scope:** tìm thêm xuất hiện trong DB, OSS exports, backups, caches, logs, search index, CI artifacts và các bản sao đã tải.
-4. **Revoke:** thu hồi URLs/credentials/permissions nếu đang cấp quá rộng.
-5. **Classify incident:** báo đội security/privacy và owner; xác định đối tượng truy cập, thời gian, phạm vi ảnh hưởng.
-6. **Remediate:** sửa rule, làm sạch lại source-derived dataset trong trusted zone; phát hành bản mới sau gates.
-7. **Purge:** xóa bản lỗi và copies theo chính sách, xét immutable backups/retention riêng.
-8. **Notify/escalate:** đội pháp chế/bảo mật quyết định nghĩa vụ thông báo theo quy định và hợp đồng áp dụng.
-9. **Prevent recurrence:** thêm negative test cho free text/JSON, review schema drift và detection rules.
-10. **Verify:** kiểm tra tất cả output paths, xem audit và bằng chứng cleanup.
+1. **Contain:** suspend dataset/bucket access and export jobs immediately to stop spread.
+2. **Preserve evidence safely:** log dataset ID, timestamp, schema/column, job/query ID, and reporter—minimize storing raw samples.
+3. **Determine scope:** search across DBs, OSS exports, backups, caches, logs, search indexes, CI artifacts, and local downloads.
+4. **Revoke:** rotate/revoke overly broad URLs, credentials, and permissions.
+5. **Classify incident:** engage Security/Privacy and Data Owner; assess affected subjects, exposure window, and reach.
+6. **Remediate:** update rules, re-sanitize inside the trusted zone, and republish only after gates pass.
+7. **Purge:** delete the tainted copy and derivatives per policy, documenting immutable backup retention separately.
+8. **Notify/escalate:** legal/security determine external notification duties under applicable laws and contracts.
+9. **Prevent recurrence:** add negative tests for free text/JSON, tighten schema-drift gates, and tune detectors.
+10. **Verify:** re-check all output paths, audits, and cleanup evidence.
 
-### 29.3. Đừng nghĩ “xóa hàng dữ liệu” là đủ
+### 29.3. Never Assume “Deleting the DB Row” Finishes Cleanup
 
-Nếu staging đã bị export ra OSS và một log service giữ query result, xóa database row **không xóa bản đã lộ**. Mọi output/bản trung gian cần được đưa vào incident scope. Với immutable backups, có thể phải chờ retention và quản lý access, không tuyên bố đã xóa toàn bộ khi chưa thể xác minh.
+If staging exported to OSS and logs captured query results, deleting the DB row **leaves leaked copies untouched**. Every derivative path belongs inside incident scope. For immutable backups, enforce retention bounds and access locks rather than falsely claiming complete erasure before expiry.
 
-### 29.4. Post-incident metrics
+### 29.4. Post-Incident Metrics
 
-- Thời gian phát hiện → khóa truy cập.
-- Số bản sao/output paths đã được kiểm kê.
-- Số principal có thể đã truy cập.
-- Tỷ lệ cleanup được xác minh.
-- Số field mới được thêm detection rules.
-- Tests/controls mới và bằng chứng khắc phục.
+- Time from detection to access containment.
+- Count of derivative copies/output paths inventoried.
+- Count of principals with potential access.
+- Percentage of copies with verified cleanup.
+- New fields covered by detection rules.
+- New automated tests/controls and remediation proof.
 
-Không công bố số “affected persons = 0” nếu chưa có bằng chứng đầy đủ.
+Never claim “affected persons = 0” without exhaustive evidence.
 
-## 30. Bài thực hành A: DMS sinh dữ liệu test không lấy từ production
+## 30. Lab Exercise A: Generating Non-Production Test Data in DMS
 
-**Môi trường:** Một RDS MySQL/PostgreSQL hoặc engine nằm trong danh sách DMS Test Data Generation được hỗ trợ, database sandbox tách biệt, quyền DMS phù hợp. Nếu không có tài khoản cloud, thực hiện với fixtures SQL tại mục 16 và ghi rõ chưa chạy DMS.
+**Environment:** RDS MySQL/PostgreSQL or an engine supported by DMS Test Data Generation, an isolated sandbox DB, and appropriate DMS privileges. If lacking cloud access, execute using the SQL fixtures in Section 16 and explicitly note DMS was not run live.
 
-### 30.1. Mục tiêu
+### 30.1. Objective
 
-- Dùng DMS tạo customers, orders và items **giả**.
-- Giữ uniqueness/FK và status hợp lệ.
-- Kiểm tra dataset không chứa PII/token thật.
-- Ghi dataset manifest có TTL.
+- Generate **synthetic** customers, orders, and order items in DMS.
+- Preserve uniqueness, FKs, and valid statuses.
+- Verify the dataset holds zero real PII or tokens.
+- Record a dataset manifest with TTL.
 
-### 30.2. Quy trình
+### 30.2. Procedure
 
-1. Xác minh **RDS instance và database là sandbox**.
-2. Tạo test tables theo schema mục 16 nếu được phép.
-3. Mở DMS **Database Development → Environment Construction → Test Data Generation**.
-4. Sinh customers trước, dùng sequential unique IDs và fake names.
-5. Dùng domain **example.invalid** hoặc synthetic email rule được phê duyệt.
-6. Tạo orders gắn customers theo mappings từ sandbox.
-7. Tạo items gắn đúng order_id, có số lượng/đơn giá hợp lệ.
-8. Dùng enumeration cho status và time range giả.
-9. Kiểm tra ticket approval và **conflict handling** trước khi chạy.
-10. Chạy validation SQL orphan/amount ở mục 16.
-11. Kiểm tra database user QA không có permission production.
-12. Đặt expiry, cleanup và ghi kết quả.
+1. Confirm **RDS instance and database are a sandbox**.
+2. Create the test tables from Section 16 if authorized.
+3. Open DMS **Database Development → Environment Construction → Test Data Generation**.
+4. Generate `customers` first using sequential unique IDs and fake names.
+5. Use **`example.invalid`** or an approved synthetic email pattern.
+6. Generate `orders` linked strictly to existing sandbox customer IDs.
+7. Generate `order_items` tied to valid `order_id`s with sensible quantities/prices.
+8. Use enumerations for statuses and synthetic date ranges.
+9. Verify ticket approvals and **conflict handling** before execution.
+10. Run the orphan/amount validation SQL from Section 16.
+11. Confirm QA DB credentials have zero access to production.
+12. Set expiry, run cleanup, and document results.
 
-**Giới hạn cần nhớ:** DMS sinh một bảng mỗi task và tối đa 1 triệu rows/task theo tài liệu 2026. DMS không tự đảm bảo tất cả FK/business invariants khi chạy nhiều table tasks; cần test và orchestration riêng.
+**Limits to remember:** DMS generates one table per task and caps tasks at 1 million rows per 2026 docs. DMS does not enforce cross-table FKs or business totals across separate table tasks—orchestrate and validate independently.
 
-### 30.3. Phiếu kết quả
+### 30.3. Verification Scorecard
 
-| Kiểm tra | Kết quả thực tế | Pass? |
+| Check | Observed Result | Pass? |
 | --- | --- | --- |
-| Rows customers/orders/items | ... | ... |
+| Customers/orders/items row counts | ... | ... |
 | Orphan orders/items | ... | ... |
 | Unique email/key violations | ... | ... |
 | Amount invariant violations | ... | ... |
-| Contacts đều là fake/non-routable | ... | ... |
-| QA có đường tới prod? | ... | ... |
-| Dataset TTL/cleanup owner | ... | ... |
+| All contacts fake/non-routable | ... | ... |
+| Can QA reach prod? | ... | ... |
+| Dataset TTL / cleanup owner | ... | ... |
 
-Không điền các số liệu như đã đo nếu chỉ mô phỏng bằng tài liệu.
+Never record figures as observed unless genuinely executed.
 
-## 31. Bài thực hành B: DSC static mask trên dữ liệu giả
+## 31. Lab Exercise B: DSC Static Masking on Synthetic Data
 
-**Mục đích:** Thực hành cơ chế **static masking từ nguồn sang đích** và chứng minh source không bị thay, dù toàn bộ dữ liệu ban đầu cũng là fake.
+**Objective:** practice **source-to-target static masking** and verify the source stays unmodified, even when all initial inputs are synthetic.
 
-### 31.1. Chuẩn bị
+### 31.1. Preparation
 
-- Source **sandbox table** có fake email, phone, notes.
-- Destination sandbox table/bucket riêng.
-- DSC được bật với asset/region/format hỗ trợ.
-- Quyền tối thiểu để tạo và chạy static masking task.
-- Rule cho name/email/phone/free_text theo khả năng.
-- Privacy scan/test tool được phép.
+- Source **sandbox table** holding synthetic-format emails, phones, and notes.
+- Separate destination sandbox table/bucket.
+- DSC enabled for a supported asset, region, and format.
+- Minimal permissions to configure and run static masking tasks.
+- Rules for name, email, phone, and `free_text` as supported.
+- Authorized privacy scanner/test script.
 
-### 31.2. Quy trình
+### 31.2. Procedure
 
-1. Tạo vài chục rows giả nhưng **giống định dạng nhạy cảm** để test detector.
-2. Cấu hình data asset authorization trong DSC.
-3. Tạo static masking task, chọn source table.
-4. Chọn cột và thuật toán:
-   - Email → substitution/test domain.
-   - Phone → không giữ giá trị có thể gọi.
+1. Seed a few dozen synthetic rows **resembling sensitive formats** to exercise detectors.
+2. Configure data asset authorization in DSC.
+3. Create a static masking task pointing to the source table.
+4. Configure columns and algorithms:
+   - Email → substitution / test domain.
+   - Phone → non-dialable placeholder values.
    - Name → synthetic replacement.
-   - Notes → suppress hoặc custom safe replacement.
-5. Chỉ định **destination khác source**.
-6. Test run, quan sát log metadata.
-7. Kiểm tra source rows vẫn không đổi.
-8. Kiểm tra destination không có thông tin source đã bị đánh dấu cần che.
-9. Chạy FK/unique/domain checks.
-10. Thử role QA chỉ đọc destination, không đọc source.
-11. Ghi job ID/policy version và cleanup target.
+   - Notes → suppress or safe synthetic replacement.
+5. Specify a **destination distinct from the source**.
+6. Run a test execution and inspect job metadata logs.
+7. Confirm source rows remain completely unchanged.
+8. Confirm destination lacks any source values flagged for masking.
+9. Run FK, uniqueness, and domain checks.
+10. Verify a QA role can read only the destination, never the source.
+11. Log job ID/policy version and clean up targets.
 
-### 31.3. Negative tests
+### 31.3. Negative Tests
 
-- Cố tình bỏ field notes ra khỏi masking rule trong dữ liệu **giả**, scanner phải báo fail.
-- Cho một free-text fake pattern bất thường, kiểm tra detector false negative.
-- Thử đặt destination source table, workflow phải bị review/từ chối theo tổ chức.
-- Thử một QA role truy cập raw source, kiểm tra access denied.
-- Cố gắng export masked dataset vào bucket có public exposure, policy phải ngăn.
+- Intentionally omit `notes` from masking rules on **synthetic** data → scanner must FAIL.
+- Insert an unusual synthetic PII pattern into free text → test for detector false negatives.
+- Attempt setting destination = source table → workflow must reject/require review.
+- Have a QA role query the raw source → must get Access Denied.
+- Attempt exporting masked outputs to a publicly exposed bucket → policy must block.
 
-Không nhập dữ liệu cá nhân thật để “thử detector” khi một tập dữ liệu giả có thể kiểm chứng cùng rule.
+Never feed real personal data “to test the scanner” when synthetic patterns test the exact same rules.
 
-## 32. Bài thực hành C: dynamic masking và kiểm tra đường bypass
+## 32. Lab Exercise C: Dynamic Masking and Bypass Testing
 
-**Mục đích:** Thấy rõ khác biệt **query-time masking** và **static sanitized dataset**.
+**Objective:** contrast **query-time masking** with **statically sanitized datasets**.
 
-### 32.1. Với DMS
+### 32.1. With DMS
 
-1. Tạo customer table chỉ có fake PII-like values trong sandbox.
-2. Bật sensitive-data protection cho instance được hỗ trợ.
-3. Classify email và phone ở mức Medium/High phù hợp.
-4. Cấu hình DMS masking policy.
-5. Tạo user QA chỉ có quyền xem masked output qua DMS SQLConsole.
-6. Query qua DMS, ghi nhận output đã bị che.
-7. Chạy query qua đường **JDBC trực tiếp** bằng một DB user test có quyền phù hợp, để minh họa dữ liệu gốc vẫn nằm trong bảng.
-8. Không diễn giải kết quả DMS là bảo vệ cả đường trực tiếp; sửa bằng DB privilege và static dataset nếu cần.
-9. Thu hồi quyền cấp tạm, kiểm tra audit.
+1. Create a sandbox `customers` table holding strictly fake PII-like strings.
+2. Enable Sensitive Data Protection on the eligible instance.
+3. Classify email and phone as Medium/High appropriately.
+4. Configure DMS masking policies.
+5. Create a QA user permitted only masked reads in DMS SQLConsole.
+6. Query via DMS and verify masked output.
+7. Query via **direct JDBC** using an authorized test DB user to observe raw values still reside in the table.
+8. Avoid mistaking DMS UI masking for direct-connection protection; lock down native DB privileges and provide static masked datasets where needed.
+9. Revoke temporary grants and verify audits.
 
-**Chỉ dùng fake values.** Không tìm cách dùng direct JDBC vào production để vượt cơ chế masking.
+**Use synthetic values only.** Never attempt direct JDBC bypasses against production.
 
-### 32.2. Với DataWorks Data Security Guard
+### 32.2. With DataWorks Data Security Guard
 
-1. Tạo MaxCompute/Hologres sandbox dataset được hỗ trợ.
+1. Create an eligible MaxCompute/Hologres sandbox dataset.
 2. Configure classification/detection rules.
-3. Chọn **dynamic display/engine masking** scenario.
-4. Tạo rule và chuyển **Active**.
-5. Với page display scenarios, bật workspace masking setting nếu được yêu cầu.
-6. Kiểm tra người dùng có/không có allowlist.
-7. Chuyển sang Data Integration static scenario và đối chiếu **destination đã được biến đổi**.
-8. Ghi rõ tính năng nào chỉ áp dụng ở UI, engine hay output table.
+3. Pick a **dynamic display/engine masking** scenario.
+4. Create the rule and flip it to **Active**.
+5. For display scenarios, enable workspace-level masking if required.
+6. Test both allowlisted and non-allowlisted users.
+7. Switch to a Data Integration static scenario and inspect the **transformed destination table**.
+8. Document clearly which controls enforce at UI, engine, or output-table layers.
 
-Nếu workspace edition/region không hỗ trợ, mô tả design/review mà **không giả vờ đã chạy Cloud**.
+If your workspace edition or region lacks support, submit the design/review notes **without pretending to have run Cloud tasks**.
 
-## 33. Case study: nền tảng thương mại điện tử dùng Alibaba Cloud
+## 33. Case Study: E-Commerce Platform on Alibaba Cloud
 
-### 33.1. Hiện trạng giả định
+### 33.1. Hypothetical Baseline
 
-Một nền tảng bán hàng:
-- Spring Boot trên ACK.
-- RDS lưu customers/orders/payments.
-- OSS lưu hóa đơn và hình ảnh sản phẩm.
-- MaxCompute/Hologres chứa báo cáo.
-- DataWorks làm ETL.
-- QA cần chạy migration test, coupon logic và performance tests trên 100.000 orders.
-- Team muốn có dataset mới mỗi tuần, nhưng không được đưa PII vào non-prod.
+An e-commerce platform runs:
+- Spring Boot on ACK.
+- RDS storing `customers`, `orders`, and `payments`.
+- OSS storing invoices and product images.
+- MaxCompute/Hologres serving reports.
+- DataWorks running ETL.
+- QA needs migration, coupon-logic, and 100k-order performance tests refreshed weekly without exposing PII to non-prod.
 
-### 33.2. Kiến trúc đề xuất
+### 33.2. Proposed Architecture
 
 ~~~mermaid
 flowchart TD
@@ -1452,153 +1451,153 @@ flowchart TD
     AUD -.-> TEST
 ~~~
 
-### 33.3. Thiết kế test dataset
+### 33.3. Test Dataset Design
 
-- **Customers:** synthetic IDs và fake contacts; bỏ password/token.
-- **Orders:** giữ phân phối quantity/amount/status nhưng dùng synthetic FK.
-- **Payments:** mô phỏng trạng thái/currency/amount, không copy gateway tokens/card data.
-- **Addresses:** fake region group, không giữ số nhà/định danh chính xác.
-- **OSS:** thay invoice file và ảnh chứa thông tin người thật bằng synthetic.
-- **Event stream:** đổi webhook destinations, chặn egress external.
-- **Analytics:** chỉ nạp dataset đã mask lên test MaxCompute/Hologres; không trộn với real data.
-- **Performance:** thêm synthetic hot merchant và late events để tái hiện skew.
+- **Customers:** synthetic IDs and non-routable contacts; passwords/tokens stripped.
+- **Orders:** retain quantity/amount/status distributions with synthetic FKs.
+- **Payments:** simulate statuses/currencies/amounts without PSP tokens or card data.
+- **Addresses:** mock region groups without real street numbers or coordinates.
+- **OSS:** replace invoices and personal images with synthetic files.
+- **Event streams:** point webhooks to mock endpoints; block external egress.
+- **Analytics:** load strictly masked datasets into test MaxCompute/Hologres—never mix with live data.
+- **Performance:** inject synthetic hot merchants and late events to reproduce skew.
 
-### 33.4. Acceptance criteria
+### 33.4. Acceptance Criteria
 
-| Điều kiện | Thử nghiệm |
+| Condition | Verification |
 | --- | --- |
-| Không lộ PII trong staging | Scanner + manual review sample + records đặc biệt |
-| Không dùng credentials thật | Secrets scan và app config review |
-| Không gửi message/payment thật | Network egress + mocks test |
-| Không thiếu FK | Orphan SQL = 0 |
-| Số tiền đúng | Aggregates/business invariants |
-| Có edge cases | Unicode, NULL, long notes, duplicates, skew |
-| Developer không truy cập prod | IAM/DB role/network negative test |
-| Dataset có TTL | Expiry metadata và cleanup dry-run |
-| Có thể refresh an toàn | Schema drift test và re-run gates |
-| Audit đầy đủ | Ticket, policy version, task result, cleanup |
+| Zero PII in staging | Automated scan + manual sample review + edge-case inspection |
+| Zero live credentials | Secret scan and app config review |
+| Zero real notifications/charges | Egress blocks + mock adapter verification |
+| Zero broken FKs | Orphan SQL count = 0 |
+| Accurate amounts | Aggregate and business invariant checks |
+| Edge cases present | Unicode, `NULL`, long notes, duplicates, skew |
+| Developers blocked from prod | Negative IAM, DB-role, and network tests |
+| Dataset carries TTL | Expiry metadata + cleanup dry-run |
+| Safe refresh path | Schema-drift gate + full gate re-run |
+| Complete audit trail | Ticket, policy version, job result, cleanup proof |
 
-### 33.5. Nếu phát hiện lỗi từ một record đặc biệt
+### 33.5. Handling Bugs Triggered by a Specific Customer Record
 
-Thay vì gửi screenshot chứa email/địa chỉ thật vào issue:
-1. Ghi lại **cấu trúc lỗi** (ví dụ Unicode combining marks, độ dài field, null).
-2. Tạo **synthetic fixture nhỏ nhất** tái hiện bug.
-3. Gắn test case ID, không gắn personal identifier.
-4. Sửa code, thêm unit/integration regression.
-5. Chỉ dùng masked subset có approval nếu fixture không đủ.
+Instead of pasting customer emails or addresses into bug tickets:
+1. Capture the **structural pattern** (e.g., Unicode combining marks, string length, null field).
+2. Craft the **smallest synthetic fixture** reproducing the defect.
+3. Link by test case ID rather than customer identifier.
+4. Fix the code and add unit/integration regression tests.
+5. Escalate to an approved masked subset only if minimal synthetic fixtures cannot isolate the flaw.
 
-## 34. Troubleshooting và các ngộ nhận
+## 34. Troubleshooting and Misconceptions
 
-### 34.1. Bảng xử lý lỗi
+### 34.1. Error Remediation Table
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Likely Cause | Action |
 | --- | --- | --- |
-| DMS Test Data Generation không thấy database | Engine không hỗ trợ hoặc thiếu permission | Kiểm tra danh sách DB types và roles |
-| Task tạo >1 triệu rows bị từ chối | Giới hạn mỗi task | Chia task trên target sandbox và plan FK |
-| DMS generated orders bị FK lỗi | Customer ID không được tham chiếu đúng | Sinh parent trước, mapping và validation |
-| DMS hiển thị masked nhưng JDBC thấy raw | DMS only qua proxy/UI scope | Restrict DB user, static mask dataset |
-| DataWorks rule không tác dụng | Chưa Active, sai scene, thiếu workspace setting | Review edition/engine, activate rule |
-| DSC task không tìm source | Region/asset authorization/format không hỗ trợ | Xem supported assets và quyền |
-| DSC static task source/target trùng | Destination chọn sai | Dừng task, review, không overwrite |
-| Dataset test lộ PII qua notes | Detection chỉ xét structured columns | Scan free text, suppress và re-run |
-| Email giả vẫn gửi mail | Fake domain có thể route hoặc mail adapter là production | Dùng example.invalid + mock mail + egress block |
-| Payment test tạo charge thật | Dùng PSP credentials/endpoint production | Revoke, đổi sandbox credentials, incident response |
-| Join giữa orders/customers hỏng | Mapping FK không nhất quán | Deterministic mapping/surrogate IDs |
-| Unique violation sau masking | Nhiều values thành một token | Collision checks, namespace, unique generator |
-| Performance test nhanh quá mức | Dataset phân phối đều, không đủ size/skew | Dùng synthetic statistical model |
-| Dataset mới xuất hiện raw field | Schema drift và fail-open pipeline | Fail closed, classify new column |
-| Xóa table nhưng data vẫn còn | OSS exports/snapshots/logs | Asset inventory và retention cleanup |
-| HMAC token vẫn link được | Pseudonymization còn linkability | Scope key/namespace, generalize, risk review |
-| Mất chính sách sau chuyển region | Feature support khác nhau | Check support matrix, không tự chuyển dữ liệu |
-| Non-prod cost tăng | Bản clone hết hạn không dọn | TTL cleanup, billing alerts |
+| DMS Test Data Generation doesn’t show DB | Unsupported engine or missing grant | Verify supported DB list and roles |
+| Task >1M rows rejected | Per-task row cap | Split tasks on sandbox and orchestrate FKs |
+| DMS-generated orders hit FK errors | Unaligned parent customer IDs | Generate parents first; map and validate |
+| DMS shows masked yet JDBC sees raw | DMS governs proxy/UI path only | Lock down native DB grants; static-mask non-prod |
+| DataWorks rule has no effect | Inactive rule, wrong scenario, missing workspace setting | Verify edition/engine; set rule Active |
+| DSC task cannot see source | Unsupported region/asset auth/format | Check asset support matrix and authorizations |
+| DSC static source and destination match | Misconfigured target | Abort immediately, review, never overwrite source |
+| Staging leaks PII inside `notes` | Detection covered structured columns only | Scan free text, suppress/mask, re-run gates |
+| Fake emails still trigger mail delivery | Routable domain or live mail adapter | Use `example.invalid` + mock mail + egress block |
+| Payment test creates real charge | Live PSP credentials/endpoint left active | Revoke immediately, swap to sandbox creds, open incident |
+| `orders`/`customers` joins break | Inconsistent FK mapping | Use deterministic mapping / surrogate IDs |
+| Unique violation post-masking | Distinct inputs collided onto one token | Add collision checks, namespaces, unique generators |
+| Performance test runs unrealistically fast | Uniform synthetic data lacking size/skew | Build statistical synthetic skew model |
+| Refreshed dataset exposes raw new column | Schema drift on fail-open pipeline | Enforce fail-closed schema check and classify |
+| Dropped table yet data lingers | OSS exports/snapshots/logs | Run full asset inventory and retention cleanup |
+| HMAC tokens remain linkable | Pseudonymization preserves correlation | Scope keys/namespaces, generalize, review risk |
+| Masking disappears after region change | Regional feature parity differs | Verify support matrix before migrating data |
+| Non-prod storage bills climb | Expired clones never deleted | Automate TTL cleanup and billing alerts |
 
-### 34.2. Những ngộ nhận nguy hiểm
+### 34.2. Dangerous Misconceptions
 
-| Ngộ nhận | Sự thật |
+| Misconception | Reality |
 | --- | --- |
-| “Che email là dữ liệu đã anonymous” | Quasi-identifiers và liên kết vẫn có thể nhận diện |
-| “SHA256(email) chắc chắn không thể đoán ra email” | Email/phone có domain nhỏ, dễ dictionary attack |
-| “Có KMS encryption thì developer không thể biết dữ liệu gốc” | Nếu developer có decrypt permission, vẫn đọc được |
-| “DMS masked SQLConsole bảo vệ mọi JDBC app” | DMS policy không tự bao trùm third-party direct DB |
-| “DataWorks rule tạo là chạy” | Rule có thể mặc định Inactive và thiếu setting |
-| “DSC static mask cập nhật trực tiếp source” | Theo DSC docs, ghi output đã mask tới destination |
-| “Random mask mỗi bảng là đủ” | Có thể phá FK và unique constraints |
-| “Synthetic data do AI tạo luôn không có PII” | Generative model có thể ghi nhớ/reproduce |
-| “Ẩn hình bằng rectangle trong PDF là xóa text” | Text/layers/metadata có thể còn |
-| “Staging không có Internet thì không có dữ liệu nhạy cảm” | DB dumps/logs, quyền nội bộ vẫn gây rủi ro |
-| “Xóa bảng là xóa hết dữ liệu” | Backups, object versions và exports có thể tồn tại |
-| “Có 95% fields masked thì đã đạt an toàn” | Một field chưa mask có thể lộ bí mật nghiêm trọng |
-| “Test data chỉ tạo một lần” | Schema drift, refresh và retention cần quản lý liên tục |
-| “Một policy chung cho mọi quốc gia và dịch vụ” | Phải xét jurisdiction, asset/edition/region support |
+| “Masking email makes the dataset anonymous.” | Quasi-identifiers and linkages still identify individuals. |
+| “`SHA256(email)` can never be reversed.” | Low-entropy emails/phones fall rapidly to dictionary attacks. |
+| “KMS encryption prevents developers from seeing raw data.” | Anyone holding decryption permissions still reads cleartext. |
+| “DMS SQLConsole masking protects every JDBC app.” | DMS policies do not intercept direct third-party DB connections. |
+| “Creating a DataWorks rule enforces it automatically.” | Rules may default to Inactive and require workspace toggles. |
+| “DSC static masking edits the source in place.” | Per DSC docs, static masking writes masked copies to a target. |
+| “Independent random masking per table suffices.” | Breaks foreign keys and unique constraints. |
+| “AI-generated synthetic data never contains PII.” | Generative models can memorize and emit real records. |
+| “Drawing a black box in a PDF deletes underlying text.” | Underlying text, layers, and metadata often remain intact. |
+| “Staging lacks Internet access so raw data is safe.” | DB dumps, logs, and internal permissions still leak data. |
+| “Dropping the table deletes all data.” | Backups, object versions, and exports retain copies. |
+| “95% field masking coverage is safe enough.” | The unmasked 5% can leak critical passwords or tokens. |
+| “Test data is built once.” | Schema drift, refreshes, and retention require ongoing management. |
+| “One masking policy works across all countries and tools.” | Must adapt to legal jurisdictions and asset/edition/region matrices. |
 
-## 35. Checklist đưa vào vận hành
+## 35. Operational Checklist
 
-- [ ] Có data owner, test purpose và source scope rõ.
-- [ ] Ưu tiên synthetic-only trước khi xin production subset.
-- [ ] Có phân loại dữ liệu cho RDS/OSS/warehouse/logs/attachments.
-- [ ] Quản lý DMS/DataWorks/DSC theo đúng scope, edition và region.
-- [ ] Không hứa DMS display masking bảo vệ JDBC direct access.
-- [ ] Chỉ tạo static-masked dataset trong trusted zone được bảo vệ.
-- [ ] Destination tách production bằng account/VPC/bucket/DB thích hợp.
-- [ ] Có masking rule cho PII trực tiếp, quasi-ID, free text và JSON.
-- [ ] Không copy password hash, keys, refresh tokens, OTP, payment secrets.
-- [ ] Có synthetic names, non-routable contacts và test-only PSP identities.
-- [ ] Bảo toàn PK/FK/uniqueness/business invariants.
-- [ ] Có deterministic mapping theo phạm vi đúng, không publish mapping vault.
-- [ ] HMAC/KMS secrets được quản lý riêng và không nằm trong test dataset.
-- [ ] Có scanner và negative tests, manual review theo rủi ro.
-- [ ] Có schema drift gate; unknown column phải được phân loại trước publish.
-- [ ] Có tests về rare groups/re-identification/linkability.
-- [ ] Test dataset giữ skew/cardinality/NULL/time distributions cần thiết.
-- [ ] CI/logging không xuất nguyên raw values và secrets.
-- [ ] Non-prod không gửi email/SMS/payment/webhooks thật.
-- [ ] Có approval, ticket, run ID, masking policy version và QA result.
-- [ ] QA/dev được cấp đúng quyền sanitized destination, không production source.
-- [ ] Có TTL, cleanup owner và kiểm tra snapshots/OSS exports/CI artifacts.
-- [ ] Có theo dõi cost và resource tags theo dataset.
-- [ ] Có incident runbook khi tìm thấy unmasked PII.
-- [ ] Định kỳ review lại policies, permissions, source schema và compliance requirements.
+- [ ] Assign clear data owner, test purpose, and source scope.
+- [ ] Exhaust synthetic-only approaches before requesting production subsets.
+- [ ] Classify data across RDS, OSS, warehouses, logs, and attachments.
+- [ ] Verify DMS/DataWorks/DSC scopes, editions, and regions.
+- [ ] Never promise DMS display masking protects direct JDBC connections.
+- [ ] Build static-masked datasets solely inside protected processing zones.
+- [ ] Isolate destinations from production via separate accounts/VPCs/buckets/DBs.
+- [ ] Cover direct PII, quasi-IDs, free text, and JSON with masking rules.
+- [ ] Strip/replace password hashes, keys, refresh tokens, OTPs, and payment secrets.
+- [ ] Use synthetic names, non-routable contacts, and sandbox PSP IDs.
+- [ ] Preserve PKs, FKs, uniqueness, and business invariants.
+- [ ] Scope deterministic mappings tightly; never publish mapping vaults.
+- [ ] Isolate HMAC/KMS secrets outside test datasets.
+- [ ] Enforce scanners, negative tests, and risk-based manual reviews.
+- [ ] Enforce schema-drift gates blocking unknown columns until classified.
+- [ ] Test rare quasi-ID groups, re-identification, and linkability.
+- [ ] Preserve needed skew, cardinality, `NULL`, and temporal distributions.
+- [ ] Scrub raw values and secrets from CI and app logs.
+- [ ] Verify non-prod blocks real emails, SMS, payments, and webhooks.
+- [ ] Archive approvals, tickets, run IDs, masking versions, and QA outcomes.
+- [ ] Grant QA/dev access strictly to sanitized targets, never production sources.
+- [ ] Assign TTLs, cleanup owners, and cover snapshots, OSS exports, and CI artifacts.
+- [ ] Track dataset costs and resource tags.
+- [ ] Maintain an incident runbook for unmasked PII discoveries.
+- [ ] Periodically audit policies, permissions, source schemas, and compliance rules.
 
-## 36. Câu hỏi ôn tập
+## 36. Review Questions
 
-1. Vì sao static masking phù hợp tạo bản sao test hơn dynamic display masking?
-2. DMS Test Data Generation có giới hạn số bảng mỗi task và số dòng như thế nào?
-3. Khi source customer_id xuất hiện ở năm bảng, làm cách nào để giữ FK mà không publish mapping gốc?
-4. Vì sao hash email không đồng nghĩa dữ liệu đã anonymous?
-5. Hãy nêu một tình huống rủi ro từ hai quasi-identifiers dù đã xóa họ tên.
-6. Làm thế nào để bảo đảm staging không gửi email/SMS và charge thật?
-7. Vì sao một dashboard DataWorks thấy masked value nhưng JDBC app có thể thấy raw?
-8. Một field JSON mới xuất hiện sau migration có nên được publish khi chưa có classification rule?
-9. Khi dataset bị phát hiện có PII, cần tìm các bản sao ngoài database ở đâu?
-10. Những metric nào chứng minh dataset vừa an toàn vừa đủ thực tế để performance test?
-11. DSC khác DataWorks static masking và DMS field masking ra sao?
-12. Vì sao phải kiểm tra hỗ trợ theo region, edition, engine và Marketplace channel?
-13. Một test dataset mới mỗi đêm có cần chạy lại privacy gate hay chỉ kiểm tra lần đầu?
-14. Khi nào một masked subset vẫn có nguy cơ bị tái định danh?
-15. Vì sao kiểm tra cleanup phải bao gồm snapshots/OSS object versions và audit?
+1. Why is static masking preferable to dynamic display masking for building test databases?
+2. What table-per-task and row-count limits apply to DMS Test Data Generation?
+3. When source `customer_id` appears in five tables, how do you preserve FKs without publishing raw mappings?
+4. Why does hashing emails not make a dataset anonymous?
+5. Give an example of re-identification risk from two quasi-identifiers after removing full names.
+6. How do you guarantee staging cannot send real emails/SMS or issue live charges?
+7. Why can a DataWorks dashboard show masked output while a JDBC app reads raw values?
+8. Should a new JSON column added in a migration be published before classification?
+9. When PII leaks into a dataset, where else outside the database must you search for copies?
+10. Which metrics prove a dataset is both safe and realistic for performance testing?
+11. How do DSC static masking, DataWorks static masking, and DMS field masking differ?
+12. Why check product support by region, edition, engine, and Marketplace channel?
+13. Does a nightly refreshed test dataset need to re-run privacy gates every night, or only on day one?
+14. When does a masked subset still carry re-identification risk?
+15. Why must cleanup verification include snapshots, OSS object versions, and audits?
 
-## 37. Tài liệu tham khảo chính thức và ghi chú phiên bản
+## 37. Official Reference Documentation and Version Notes
 
-Các nguồn chính thức dưới đây được đối chiếu với mốc cập nhật trong năm **2026**; khi triển khai cần kiểm tra lại tài liệu/Console của tài khoản, region, edition và engine version.
+The official references below reflect **2026** updates; re-verify Console options and docs for your exact account, region, edition, and engine version prior to rollout.
 
-1. [DMS — Test data generation](https://www.alibabacloud.com/help/en/dms/generate-test-data) — thuật toán Random/Custom/Enumeration, ticket approval, một table/task và tối đa 1 triệu rows/task.
-2. [DMS — Field sensitivity level](https://www.alibabacloud.com/help/en/dms/product-overview/field-security-level) — Low/Medium/High và giới hạn bảo vệ qua DMS/DMS proxy.
-3. [DMS — Manage sensitive data](https://www.alibabacloud.com/help/en/dms/manage-sensitive-data) — cấp quyền Query/Export/Change, plaintext/masked, expiry và revoke.
-4. [DataWorks — Data Security Guard overview](https://www.alibabacloud.com/help/en/dataworks/user-guide/data-security-guard/) — phân loại, masking, watermark, risk monitoring, audit.
-5. [DataWorks — Getting started with Data Security Guard](https://www.alibabacloud.com/help/en/dataworks/user-guide/getting-started-with-data-security-guard) — workflow detection/masking/risk.
-6. [DataWorks — Sensitive data classification](https://www.alibabacloud.com/help/en/dataworks/user-guide/mange-data-sensitivity-levels) — categories/levels và custom templates.
-7. [DataWorks — Sensitive data detection rules](https://www.alibabacloud.com/help/en/dataworks/user-guide/identify-sensitive-data) — custom sensitive field types, rules và detection tasks.
-8. [DataWorks — Configure a data masking rule](https://www.alibabacloud.com/help/en/dataworks/user-guide/configure-a-data-masking-rule/) — masking scenarios, edition limit, allowlist, kích hoạt Active.
-9. [DataWorks — Masking scenarios](https://www.alibabacloud.com/help/en/dataworks/user-guide/overview-of-data-desensitization-capability) — dynamic page/engine masking và static Data Integration masking.
-10. [DataWorks — Risk identification](https://www.alibabacloud.com/help/en/dataworks/user-guide/risk-identification-rule-management) — risk rules cho access/export/operation.
-11. [DataWorks — Data classification and grading](https://www.alibabacloud.com/help/en/dataworks/user-guide/data-classification-grading) — data assets/labels/levels và governance.
+1. [DMS — Test data generation](https://www.alibabacloud.com/help/en/dms/generate-test-data) — Random/Custom/Enumeration algorithms, ticket approvals, 1 table/task, and 1M rows/task cap.
+2. [DMS — Field sensitivity level](https://www.alibabacloud.com/help/en/dms/product-overview/field-security-level) — Low/Medium/High and DMS/proxy enforcement scope.
+3. [DMS — Manage sensitive data](https://www.alibabacloud.com/help/en/dms/manage-sensitive-data) — Query/Export/Change grants, plaintext/masked modes, expiry, and revocation.
+4. [DataWorks — Data Security Guard overview](https://www.alibabacloud.com/help/en/dataworks/user-guide/data-security-guard/) — classification, masking, watermarks, risk monitoring, auditing.
+5. [DataWorks — Getting started with Data Security Guard](https://www.alibabacloud.com/help/en/dataworks/user-guide/getting-started-with-data-security-guard) — detection/masking/risk workflow.
+6. [DataWorks — Sensitive data classification](https://www.alibabacloud.com/help/en/dataworks/user-guide/mange-data-sensitivity-levels) — categories/levels and custom templates.
+7. [DataWorks — Sensitive data detection rules](https://www.alibabacloud.com/help/en/dataworks/user-guide/identify-sensitive-data) — custom sensitive field types, rules, and detection tasks.
+8. [DataWorks — Configure a data masking rule](https://www.alibabacloud.com/help/en/dataworks/user-guide/configure-a-data-masking-rule/) — masking scenarios, edition limits, allowlists, setting Active.
+9. [DataWorks — Masking scenarios](https://www.alibabacloud.com/help/en/dataworks/user-guide/overview-of-data-desensitization-capability) — dynamic page/engine masking vs. static Data Integration masking.
+10. [DataWorks — Risk identification](https://www.alibabacloud.com/help/en/dataworks/user-guide/risk-identification-rule-management) — risk rules for access/export/operations.
+11. [DataWorks — Data classification and grading](https://www.alibabacloud.com/help/en/dataworks/user-guide/data-classification-grading) — asset labels/levels and governance.
 12. [DSC — What is Data Security Center?](https://www.alibabacloud.com/help/en/dsc/data-security-center/product-overview/what-is-data-security-center) — inventory, classification, audit, risk detection, image masking.
-13. [DSC — Configure and execute data masking](https://www.alibabacloud.com/help/en/dsc/data-security-center/user-guide/data-de-identification) — static/dynamic masking, nguồn/đích và algorithms.
-14. [DSC — Does static data masking modify raw data?](https://www.alibabacloud.com/help/en/dsc/data-security-center/support/data-de-identification-1) — static output không sửa source và hỗ trợ định dạng theo sản phẩm.
-15. [DSC — Classify and grade sensitive data](https://www.alibabacloud.com/help/en/dsc/data-security-center/getting-started/quick-start) — quét tài sản có phân quyền.
-16. [DSC — Supported regions](https://www.alibabacloud.com/help/en/dsc/data-security-center/product-overview/supported-regions) — giới hạn region/feature, bao gồm OceanBase Cloud Marketplace chưa hỗ trợ trong DSC asset scope mô tả.
-17. [DataWorks — New data security getting started](https://www.alibabacloud.com/help/en/dataworks/user-guide/new-user-guidance) — giới hạn edition, region và feature set mới năm 2026.
+13. [DSC — Configure and execute data masking](https://www.alibabacloud.com/help/en/dsc/data-security-center/user-guide/data-de-identification) — static/dynamic masking, sources/destinations, and algorithms.
+14. [DSC — Does static data masking modify raw data?](https://www.alibabacloud.com/help/en/dsc/data-security-center/support/data-de-identification-1) — static outputs leave source unchanged across supported formats.
+15. [DSC — Classify and grade sensitive data](https://www.alibabacloud.com/help/en/dsc/data-security-center/getting-started/quick-start) — authorized asset scanning.
+16. [DSC — Supported regions](https://www.alibabacloud.com/help/en/dsc/data-security-center/product-overview/supported-regions) — regional/feature limits, including OceanBase Cloud Marketplace exclusion in DSC asset scope.
+17. [DataWorks — New data security getting started](https://www.alibabacloud.com/help/en/dataworks/user-guide/new-user-guidance) — 2026 edition, region, and new security feature constraints.
 
-**Lưu ý:** Dynamic masking của **DSC ExecDatamask** là API thao tác trên JSON data theo rules; không đồng nhất với **DMS SQLConsole masking** hoặc **DataWorks engine-level masking**. Phạm vi DataWorks Data Security Guard có thể khác theo feature version/edition; các static masking destinations của DSC có giới hạn source/format. Nếu dịch vụ hoặc vùng chưa hỗ trợ, không thử bypass bằng cách cấp quyền public cho tài sản chứa dữ liệu thật.
+**Note:** DSC `ExecDatamask` dynamic masking operates via API on JSON payloads per rules; never equate it with **DMS SQLConsole masking** or **DataWorks engine-level masking**. DataWorks Data Security Guard coverage varies by feature version/edition, and DSC static masking targets carry source/format limits. If a service or region lacks support, never work around it by granting public access to live production datasets.
 
-**Kết luận:** Quản lý dữ liệu thử nghiệm an toàn trên Alibaba Cloud bắt đầu bằng **giảm dữ liệu thật**, ưu tiên **synthetic test data**, và chỉ lấy **masked subset** khi có mục đích, phê duyệt và vùng xử lý được bảo vệ. **DMS** giúp sinh dữ liệu giả và quản lý quyền trường nhạy cảm qua luồng DMS; **DataWorks Data Security Guard** cung cấp detection/masking theo scenario; **DSC** có static masking để tạo dataset đích và dynamic API riêng. Nhưng công cụ không tự giải quyết **FK integrity, re-identification risk, secrets, outbound side effects, schema drift, backups và cleanup**. Một dataset chỉ sẵn sàng cho dev/test khi **privacy gate, quality gate, access gate và lifecycle gate** cùng đạt, có audit và khả năng thu hồi/xóa đúng hạn.
+**Conclusion:** Safe test-data management on Alibaba Cloud starts by **minimizing real data**, defaulting to **synthetic test data**, and extracting **masked subsets** only with clear purpose, approval, and a protected processing zone. **DMS** aids synthetic generation and proxy-scoped field governance; **DataWorks Data Security Guard** supplies scenario-based discovery/masking; **DSC** delivers static masking to clean destinations plus a separate dynamic API. Still, tools never automatically guarantee **FK integrity, zero re-identification risk, stripped secrets, isolated outbound side effects, schema-drift protection, backup hygiene, or timely cleanup**. A test dataset is ready only when **privacy, quality, access, and lifecycle gates** all pass with auditable expiration and deletion.

@@ -1,16 +1,16 @@
-# Phối hợp kiểm thử từ phía cung cấp với phía sử dụng hợp đồng
+# Coordinating Provider-Side and Consumer-Side Contract Testing
 
-Trong kiến trúc có nhiều dịch vụ, một thay đổi ở API hoặc thông điệp có thể làm hỏng hệ thống khác dù dịch vụ vừa thay đổi vẫn vượt qua kiểm thử nội bộ. Consumer (bên sử dụng) kỳ vọng một giao diện và hành vi cụ thể; provider (bên cung cấp) triển khai giao diện đó. Kiểm thử hợp đồng giúp hai phía xác minh rằng những kỳ vọng và khả năng cung cấp vẫn tương thích.
+In a multi-service architecture, a change to an API or message can break another system even when the changed service still passes its internal tests. The consumer expects a specific interface and behavior; the provider implements that interface. Contract testing helps both sides verify that expectations and provided capabilities remain compatible.
 
-Để có bằng chứng đáng tin cậy, kiểm thử cần được phối hợp từ cả hai phía. Consumer mô tả các tương tác mà nó thực sự cần và kiểm tra cách ứng dụng sử dụng phản hồi. Provider xác minh triển khai thật đáp ứng những tương tác đã thỏa thuận trong các trạng thái dữ liệu phù hợp. Kết quả và phiên bản hợp đồng cần được chia sẻ để nhóm biết consumer nào tương thích với provider nào trước khi triển khai.
+For reliable evidence, testing must be coordinated from both sides. The consumer describes the interactions it actually needs and checks how the application handles responses. The provider verifies that the real implementation satisfies those agreed interactions under appropriate data states. Results and contract versions must be shared so teams know which consumer is compatible with which provider before deployment.
 
-## 1. Hợp đồng API là gì?
+## 1. What Is an API Contract?
 
-Hợp đồng API mô tả cách hai hệ thống giao tiếp tại một ranh giới. Với API đồng bộ, hợp đồng thường xác định phương thức, đường dẫn, header, xác thực, định dạng yêu cầu, phản hồi, mã trạng thái, lỗi và các quy tắc dữ liệu. Với giao tiếp bất đồng bộ, hợp đồng có thể mô tả topic hoặc queue, schema thông điệp, metadata, khóa định tuyến, thứ tự, xác nhận và ngữ nghĩa xử lý.
+An API contract describes how two systems communicate across a boundary. For synchronous APIs, contracts typically define methods, paths, headers, authentication, request format, responses, status codes, errors, and data rules. For asynchronous communication, contracts may describe topics or queues, message schemas, metadata, routing keys, ordering, acknowledgements, and processing semantics.
 
-Hợp đồng tập trung vào hành vi có thể quan sát được ở ranh giới. Nó không cần mô tả cách provider lưu dữ liệu hoặc tổ chức lớp bên trong, trừ khi chi tiết đó ảnh hưởng đến giao diện đã cam kết.
+A contract focuses on observable behavior at the boundary. It does not need to describe how the provider stores data or organizes internal layers unless those details affect the committed interface.
 
-Ví dụ, một consumer cần lấy trạng thái đơn hàng có thể yêu cầu:
+For example, a consumer needing an order's status might request:
 
 ```http
 GET /orders/ORD-42
@@ -18,7 +18,7 @@ Accept: application/json
 Authorization: Bearer <token>
 ```
 
-Và mong đợi phản hồi:
+And expect the response:
 
 ```http
 HTTP/1.1 200 OK
@@ -32,107 +32,107 @@ Content-Type: application/json
 }
 ```
 
-Hợp đồng cần làm rõ ý nghĩa của `status`, đơn vị của `total`, định dạng `currency`, hành vi khi đơn không tồn tại, yêu cầu xác thực và các trường có thể vắng mặt hoặc nhận giá trị null. Chỉ ghi một ví dụ JSON là chưa đủ nếu các quy tắc này vẫn mơ hồ.
+The contract must clarify the meaning of `status`, the unit of `total`, the format of `currency`, behavior when the order does not exist, authentication requirements, and which fields may be absent or null. Writing only a JSON example is insufficient if these rules remain ambiguous.
 
-## 2. Vai trò của consumer và provider
+## 2. Roles of Consumer and Provider
 
-**Consumer** là ứng dụng hoặc dịch vụ gọi API hay nhận thông điệp từ provider. Consumer hiểu rõ dữ liệu và hành vi mà luồng nghiệp vụ của nó cần. Trách nhiệm chính gồm:
+**The Consumer** is the application or service calling an API or receiving messages from a provider. The consumer understands the data and behavior its business flow needs. Key responsibilities include:
 
-- Xác định các tương tác thực sự được sử dụng, không mô tả mọi khả năng của API nếu ứng dụng không phụ thuộc vào chúng.
-- Đưa ra yêu cầu và phản hồi mong đợi, bao gồm trường bắt buộc, trường tùy chọn, kiểu dữ liệu và các trường hợp lỗi liên quan.
-- Kiểm tra ứng dụng xử lý đúng phản hồi, lỗi và trạng thái được mô tả.
-- Tạo và công bố hợp đồng có phiên bản để provider có thể xác minh.
-- Cập nhật hợp đồng khi nhu cầu consumer thay đổi và phối hợp với provider về khả năng tương thích.
+- Defining the interactions actually used, rather than describing every capability of the API if the application does not depend on them.
+- Specifying expected requests and responses, including required fields, optional fields, data types, and relevant error cases.
+- Testing that the application properly handles the described responses, errors, and states.
+- Generating and publishing a versioned contract so the provider can verify it.
+- Updating the contract when consumer needs change and coordinating compatibility with the provider.
 
-**Provider** là dịch vụ cung cấp API hoặc phát thông điệp cho consumer. Provider hiểu rõ dữ liệu, quy tắc nghiệp vụ và trạng thái nội bộ cần thiết để tạo ra phản hồi. Trách nhiệm chính gồm:
+**The Provider** is the service exposing the API or emitting messages to consumers. The provider understands the data, business rules, and internal state needed to produce responses. Key responsibilities include:
 
-- Duy trì giao diện và hành vi đã công bố.
-- Xác minh triển khai thật đáp ứng các hợp đồng consumer đã công bố.
-- Chuẩn bị trạng thái dữ liệu kiểm thử đại diện cho các tình huống hợp đồng.
-- Kiểm tra các thay đổi API, schema và hành vi lỗi trước khi phát hành.
-- Trao đổi với consumer khi hợp đồng mâu thuẫn, quá chặt hoặc yêu cầu hành vi provider không thể cam kết.
+- Maintaining the published interface and behavior.
+- Verifying the real implementation satisfies published consumer contracts.
+- Preparing test data states representative of contract scenarios.
+- Checking changes to APIs, schemas, and error behavior before release.
+- Communicating with consumers when contracts conflict, are overly strict, or require behavior the provider cannot commit to.
 
-Trong một tổ chức, một dịch vụ có thể vừa là consumer của dịch vụ khác vừa là provider cho nhiều consumer. Vì vậy, vai trò được xác định theo từng ranh giới giao tiếp, không phải theo tên đội hoặc sản phẩm.
+Within an organization, one service can be both a consumer of another service and a provider to multiple consumers. Therefore, roles are defined per communication boundary rather than by team or product name.
 
-## 3. Vì sao cần kiểm thử từ cả hai phía?
+## 3. Why Is Testing Needed from Both Sides?
 
-Consumer và provider nhìn cùng một giao diện từ hai góc độ khác nhau. Chỉ kiểm thử phía consumer thường sử dụng mock server hoặc test double được tạo từ kỳ vọng của chính consumer. Nó cho biết ứng dụng consumer xử lý một phản hồi giả định như thế nào, nhưng không chứng minh provider thật trả về phản hồi đó.
+Consumers and providers view the same interface from two different perspectives. Testing only the consumer side typically relies on a mock server or test double generated from the consumer's own expectations. It shows how the consumer application handles an assumed response, but does not prove the real provider returns that response.
 
-Chỉ kiểm thử phía provider có thể chứng minh endpoint đáp ứng một số kiểm thử do provider thiết kế. Tuy nhiên, các kiểm thử đó có thể bỏ sót cách consumer thực sự gọi API hoặc những trường mà consumer phụ thuộc.
+Testing only the provider side can prove an endpoint satisfies tests designed by the provider. However, those tests may miss how consumers actually call the API or which fields consumers depend on.
 
-Phối hợp hai phía giúp khép kín khoảng trống này:
+Coordinating both sides closes this gap:
 
-1. Consumer ghi nhận tương tác và dữ liệu mà ứng dụng cần.
-2. Consumer chạy kiểm thử với phản hồi mô phỏng để xác minh cách sử dụng hợp đồng.
-3. Hợp đồng được chia sẻ để provider lấy đúng kỳ vọng cần xác minh.
-4. Provider chạy hợp đồng với triển khai thật và trạng thái dữ liệu được chuẩn bị.
-5. Kết quả xác minh được công bố để consumer và quy trình phát hành tra cứu.
-6. Hai phía kiểm tra khả năng tương thích giữa phiên bản consumer và provider dự kiến triển khai.
+1. The consumer records the interactions and data the application needs.
+2. The consumer runs tests against simulated responses to verify contract usage.
+3. The contract is shared so the provider pulls the exact expectations to verify.
+4. The provider runs the contract against the real implementation and prepared data states.
+5. Verification results are published so consumers and release pipelines can query them.
+6. Both sides check compatibility between the consumer and provider versions planned for deployment.
 
-Quy trình này giảm nguy cơ hai phía tự giả định khác nhau về cùng một API. Nó cũng tạo phản hồi nhanh hơn so với việc chỉ phát hiện sai khác trong một bài kiểm thử đầu cuối lớn sau khi nhiều dịch vụ đã được triển khai cùng nhau.
+This workflow reduces the risk of both sides making different assumptions about the same API. It also provides faster feedback than discovering mismatches only in a large end-to-end test after multiple services have been deployed together.
 
-## 4. Consumer-driven contract testing
+## 4. Consumer-Driven Contract Testing
 
-Consumer-driven contract testing (kiểm thử hợp đồng do consumer dẫn dắt) bắt đầu từ nhu cầu của ứng dụng sử dụng API. Mỗi consumer mô tả những tương tác cần thiết và công bố hợp đồng để provider xác minh.
+Consumer-driven contract testing starts from the needs of the application consuming the API. Each consumer describes its required interactions and publishes contracts for the provider to verify.
 
-Ví dụ, một dịch vụ giao diện đơn hàng chỉ cần đọc mã đơn, trạng thái và tổng tiền. Hợp đồng của consumer có thể không phụ thuộc vào các trường nội bộ khác mà provider trả về. Khi đó, provider có thể thêm trường mới mà không làm hỏng consumer, miễn là các quy tắc tương thích được giữ nguyên.
+For example, an order UI service only needs to read order ID, status, and total amount. The consumer's contract does not need to depend on other internal fields returned by the provider. The provider can then add new fields without breaking that consumer, as long as compatibility rules are preserved.
 
-Ưu điểm của cách tiếp cận này:
+Benefits of this approach:
 
-- Hợp đồng phản ánh cách consumer thực sự sử dụng API.
-- Provider có thể biết thay đổi nào sẽ ảnh hưởng đến từng consumer.
-- Tránh yêu cầu mọi consumer phải kiểm tra toàn bộ schema lớn nếu chỉ dùng một phần nhỏ.
-- Có thể chạy xác minh tự động trong CI trước khi hợp nhất hoặc phát hành.
+- Contracts reflect how consumers actually use the API.
+- The provider can see which changes will affect which consumers.
+- Avoids forcing every consumer to test an entire large schema when using only a small subset.
+- Verification can run automatically in CI before merging or releasing.
 
-Điểm cần quản lý là hợp đồng phải phản ánh đúng nhu cầu và không được biến thành bản sao tùy tiện của mock. Nếu consumer ghi kỳ vọng quá rộng hoặc đưa chi tiết triển khai vào hợp đồng, provider sẽ bị ràng buộc bởi những điều không phải cam kết giao diện.
+The key management concern is that contracts must reflect real needs rather than turning into arbitrary copies of mocks. If a consumer records overly broad expectations or puts implementation details into the contract, the provider becomes constrained by things that are not interface commitments.
 
-## 5. Quy trình tạo hợp đồng từ phía consumer
+## 5. Consumer-Side Contract Creation Workflow
 
-Một quy trình thực hành phía consumer có thể gồm các bước:
+A practical consumer-side workflow may include:
 
-1. **Xác định tương tác:** chọn API hoặc thông điệp mà một luồng nghiệp vụ thực sự sử dụng.
-2. **Mô tả yêu cầu:** xác định phương thức, đường dẫn, header, xác thực, tham số, kiểu dữ liệu và các trường bắt buộc.
-3. **Mô tả phản hồi:** xác định trạng thái thành công, cấu trúc dữ liệu, trường tùy chọn, lỗi và điều kiện xuất hiện của từng phản hồi.
-4. **Chuẩn bị dữ liệu ví dụ:** tạo ví dụ nhỏ, rõ nghĩa, đủ đại diện cho hành vi consumer cần.
-5. **Chạy consumer test:** sử dụng mock server hoặc công cụ kiểm thử hợp đồng để kiểm tra consumer gửi đúng yêu cầu và xử lý phản hồi như mong đợi.
-6. **Sinh và công bố hợp đồng:** lưu hợp đồng có định danh, phiên bản consumer, provider, môi trường hoặc nhánh nguồn phù hợp.
-7. **Yêu cầu provider xác minh:** chia sẻ hợp đồng cùng ngữ cảnh và trạng thái cần chuẩn bị.
+1. **Identify interactions:** select the APIs or messages actually used by a business flow.
+2. **Describe requests:** define method, path, headers, authentication, parameters, data types, and required fields.
+3. **Describe responses:** define success statuses, data structures, optional fields, errors, and conditions for each response.
+4. **Prepare example data:** create small, meaningful examples representative enough for the behavior the consumer needs.
+5. **Run consumer tests:** use a mock server or contract testing tool to verify the consumer sends the right requests and handles responses as expected.
+6. **Generate and publish the contract:** store the contract with its identifier, consumer version, provider, environment, or source branch as appropriate.
+7. **Request provider verification:** share the contract along with the context and states that need to be prepared.
 
-Ví dụ, consumer có thể kiểm tra rằng khi nhận `200 OK` với `status: PAID`, ứng dụng hiển thị đơn đã thanh toán; khi nhận `404`, ứng dụng hiển thị thông báo đơn không tồn tại; khi nhận `503`, ứng dụng đưa ra trạng thái thử lại phù hợp. Những phản hồi cần có phải xuất phát từ luồng nghiệp vụ và cách ứng dụng xử lý thật.
+For example, a consumer can test that on receiving `200 OK` with `status: PAID`, the application displays the order as paid; on `404`, it shows a not-found message; on `503`, it presents an appropriate retry state. Required responses must stem from real business flows and how the application actually handles them.
 
-Consumer test không nên chỉ kiểm tra rằng mock được gọi. Nó cần xác minh yêu cầu được tạo đúng và ứng dụng phản ứng đúng với phản hồi đã mô tả. Với các trường không ảnh hưởng đến consumer, tránh tạo ràng buộc không cần thiết.
+Consumer tests should not merely check that the mock was called. They must verify requests are constructed properly and the application reacts accurately to the described responses. For fields that do not affect the consumer, avoid imposing unnecessary constraints.
 
-## 6. Quy trình xác minh hợp đồng từ phía provider
+## 6. Provider-Side Contract Verification Workflow
 
-Provider lấy hợp đồng đã công bố và chạy chúng với triển khai provider thực tế. Một quy trình thường gồm:
+The provider retrieves published contracts and runs them against the actual provider implementation. A typical workflow includes:
 
-1. **Lấy phiên bản hợp đồng:** xác định consumer, phiên bản hợp đồng, nhánh hoặc build đang được kiểm tra.
-2. **Chuẩn bị provider state:** tạo dữ liệu và trạng thái ban đầu để phản hồi có thể được tái tạo. Ví dụ, chuẩn bị đơn `ORD-42` ở trạng thái `PAID`.
-3. **Khởi chạy provider:** dùng cấu hình và thành phần thật phù hợp với mục tiêu kiểm thử; các phụ thuộc khác có thể được kiểm soát nếu không thuộc ranh giới đang đánh giá.
-4. **Phát lại tương tác:** gửi yêu cầu được mô tả trong hợp đồng và so sánh phản hồi thực tế với kỳ vọng.
-5. **Kiểm tra các trường hợp lỗi:** xác minh phản hồi lỗi và hành vi liên quan như xác thực, không tìm thấy dữ liệu hoặc phụ thuộc không sẵn sàng.
-6. **Công bố kết quả:** gắn kết quả với phiên bản provider, hợp đồng và build cụ thể để quy trình triển khai có thể tra cứu.
-7. **Xử lý sai khác:** phân tích xem lỗi nằm ở consumer expectation, hợp đồng, dữ liệu kiểm thử hay triển khai provider; thống nhất thay đổi với bên liên quan.
+1. **Retrieve contract versions:** identify the consumer, contract version, branch, or build under test.
+2. **Prepare provider state:** create initial data and state so responses can be reproduced. For example, set up order `ORD-42` in `PAID` status.
+3. **Start the provider:** use real components and configuration matching the test objective; other dependencies may be controlled if outside the boundary being evaluated.
+4. **Replay interactions:** send requests described in the contract and compare actual responses against expectations.
+5. **Check error cases:** verify error responses and related behavior such as authentication, missing data, or unavailable dependencies.
+6. **Publish results:** tag results with the specific provider version, contract, and build so deployment processes can query them.
+7. **Resolve mismatches:** analyze whether the fault lies in consumer expectations, the contract, test data, or the provider implementation; agree on changes with stakeholders.
 
-### Provider state
+### Provider State
 
-Provider state là điều kiện dữ liệu hoặc trạng thái được thiết lập trước khi chạy một tương tác hợp đồng. Nó mô tả bối cảnh cần có, ví dụ:
+Provider state is the data condition or state set up before running a contract interaction. It describes the required context, for example:
 
-- Đơn hàng `ORD-42` tồn tại và đã thanh toán.
-- Đơn hàng có mã không tồn tại.
-- Người dùng có quyền đọc đơn hàng.
-- Token đã hết hạn.
-- Một giao dịch đang ở trạng thái chờ đối soát.
+- Order `ORD-42` exists and has been paid.
+- An order ID does not exist.
+- The user has permission to read the order.
+- The token has expired.
+- A transaction is pending reconciliation.
 
-Provider state giúp kết quả kiểm thử không phụ thuộc vào thứ tự chạy hoặc dữ liệu còn sót lại từ trường hợp trước. Mỗi tương tác cần tự chuẩn bị và dọn dẹp trạng thái phù hợp. Không nên phụ thuộc vào dữ liệu production hoặc tài khoản cá nhân.
+Provider state ensures test results do not depend on execution order or leftover data from previous cases. Each interaction should set up and clean up its own appropriate state. Never rely on production data or personal accounts.
 
-Provider state là cơ chế thiết lập dữ liệu kiểm thử, không phải một phần của API production. Việc thiết lập có thể thông qua fixture, API hỗ trợ kiểm thử, script hoặc hook của framework, tùy kiến trúc và công cụ.
+Provider state is a test data setup mechanism, not part of the production API. Setup may use fixtures, test-support APIs, scripts, or framework hooks, depending on architecture and tooling.
 
-## 7. Ví dụ hợp đồng và xác minh hai phía
+## 7. Example of a Contract and Two-Sided Verification
 
-Giả sử `Order Web` là consumer và `Order Service` là provider. Consumer cần lấy thông tin đơn hàng để hiển thị trạng thái.
+Suppose `Order Web` is the consumer and `Order Service` is the provider. The consumer needs to retrieve order details to display status.
 
-Hợp đồng minh họa:
+Illustrative contract:
 
 ```yaml
 consumer: OrderWeb
@@ -155,194 +155,194 @@ response:
     currency: VND
 ```
 
-Đây là mô tả minh họa, không phải cú pháp bắt buộc của một công cụ cụ thể. Trong hợp đồng thực tế cần xác định rõ kiểu dữ liệu, quy tắc khớp, trường bắt buộc, header, xác thực và các giá trị có thể thay đổi.
+This is an illustrative description, not mandatory syntax for a specific tool. Real contracts must clearly specify data types, matching rules, required fields, headers, authentication, and values that may vary.
 
-Phía consumer chạy với mock server để xác minh rằng `OrderWeb` gọi `GET /orders/ORD-42`, gửi header cần thiết và xử lý phản hồi `PAID` đúng. Phía provider thiết lập provider state có đơn `ORD-42`, sau đó chạy tương tác với endpoint thật của `Order Service` để kiểm tra phản hồi có đáp ứng hợp đồng không.
+The consumer side runs against a mock server to verify `OrderWeb` calls `GET /orders/ORD-42`, sends required headers, and properly handles the `PAID` response. The provider side sets up the provider state with order `ORD-42`, then runs the interaction against `Order Service`'s real endpoint to verify the response satisfies the contract.
 
-Nếu consumer test đạt nhưng provider verification thất bại vì trường `currency` bị thiếu, hai phía cần xác định đây là trường provider đã cam kết hay kỳ vọng consumer mới được thêm. Nếu consumer thực sự cần trường này và provider có thể cung cấp, cập nhật triển khai hoặc hợp đồng. Nếu yêu cầu chưa được thống nhất, cần làm rõ hợp đồng trước khi thay đổi mã.
+If the consumer test passes but provider verification fails because the `currency` field is missing, both sides must determine whether this is a field the provider committed to or a newly added consumer expectation. If the consumer truly needs the field and the provider can supply it, update the implementation or contract. If the requirement is not yet agreed, clarify the contract before changing code.
 
-## 8. Kiểm thử hợp đồng đồng bộ và bất đồng bộ
+## 8. Synchronous and Asynchronous Contract Testing
 
-### API đồng bộ
+### Synchronous APIs
 
-Với HTTP hoặc RPC, hợp đồng thường mô tả yêu cầu, phản hồi và các trường hợp lỗi. Các điểm cần xác minh gồm:
+For HTTP or RPC, contracts typically describe requests, responses, and error cases. Points to verify include:
 
-- Phương thức, đường dẫn hoặc tên phương thức RPC.
-- Header, metadata, xác thực và quyền truy cập.
-- Kiểu, định dạng, đơn vị, giới hạn và quy tắc null của dữ liệu.
-- Mã trạng thái hoặc loại lỗi và ý nghĩa của chúng.
-- Các trường bắt buộc, tùy chọn và giá trị mặc định.
-- Hành vi khi tài nguyên không tồn tại, yêu cầu không hợp lệ hoặc phụ thuộc gặp lỗi.
+- Method, path, or RPC method name.
+- Headers, metadata, authentication, and access permissions.
+- Data types, formats, units, constraints, and null rules.
+- Status codes or error types and their meanings.
+- Required fields, optional fields, and default values.
+- Behavior when a resource does not exist, a request is invalid, or a dependency fails.
 
-### Thông điệp bất đồng bộ
+### Asynchronous Messaging
 
-Với message broker hoặc event stream, producer và consumer không trao đổi một yêu cầu và phản hồi trực tiếp. Hợp đồng cần xác định cấu trúc thông điệp và ngữ nghĩa xử lý.
+With message brokers or event streams, producers and consumers do not exchange a direct request and response. Contracts must define message structure and processing semantics.
 
-Ví dụ, `Order Service` phát sự kiện `OrderPaid`; `Billing Service` tiêu thụ sự kiện đó để tạo chứng từ. Hợp đồng có thể mô tả:
+For example, `Order Service` emits an `OrderPaid` event; `Billing Service` consumes that event to generate an invoice. The contract may describe:
 
-- Tên sự kiện và phiên bản schema.
-- ID sự kiện, ID đơn hàng, thời điểm, tiền tệ và số tiền.
-- Trường bắt buộc, trường tùy chọn và quy tắc mở rộng.
-- Khóa partition hoặc routing nếu có ý nghĩa với thứ tự xử lý.
-- Ngữ nghĩa giao nhận, xử lý trùng lặp và khả năng thử lại.
-- Hành vi khi consumer nhận trường chưa biết hoặc schema không hợp lệ.
+- Event name and schema version.
+- Event ID, order ID, timestamp, currency, and amount.
+- Required fields, optional fields, and extensibility rules.
+- Partition or routing keys if significant for processing order.
+- Delivery semantics, duplicate handling, and retry capabilities.
+- Behavior when a consumer receives unknown fields or invalid schemas.
 
-Kiểm thử hợp đồng có thể xác minh producer phát đúng cấu trúc và consumer có thể phân tích thông điệp theo hợp đồng. Tuy nhiên, cần thêm kiểm thử tích hợp với broker để xác minh cấu hình topic, serialization thực tế, acknowledgement, retry và dead-letter queue.
+Contract tests can verify that the producer emits the right structure and the consumer can parse messages per the contract. However, integration tests with a broker are still needed to verify topic configuration, real serialization, acknowledgements, retries, and dead-letter queues.
 
-## 9. Quản lý thay đổi và tương thích phiên bản
+## 9. Managing Changes and Version Compatibility
 
-Một hợp đồng không chỉ là tài liệu tại một thời điểm. Nó cần được quản lý cùng phiên bản consumer, provider và các lần phát hành. Khi API thay đổi, nhóm phải biết consumer nào đang sử dụng giao diện và phiên bản nào còn được hỗ trợ.
+A contract is not just a point-in-time document. It must be managed alongside consumer versions, provider versions, and releases. When an API changes, teams must know which consumers use the interface and which versions remain supported.
 
-### Thay đổi thường tương thích
+### Usually Compatible Changes
 
-Trong nhiều thiết kế, các thay đổi sau có thể tương thích ngược nếu quy tắc hợp đồng cho phép:
+In many designs, the following changes can be backward-compatible if contract rules permit:
 
-- Thêm trường phản hồi tùy chọn mà consumer cũ bỏ qua được.
-- Thêm endpoint mới mà không thay đổi endpoint hiện có.
-- Thêm loại thông tin mà consumer không cần hiểu vẫn xử lý được.
-- Mở rộng khả năng xử lý ở provider mà không thay đổi ý nghĩa của dữ liệu cũ.
+- Adding an optional response field that legacy consumers can ignore.
+- Adding a new endpoint without changing existing endpoints.
+- Adding information types that consumers do not need to understand in order to keep processing.
+- Expanding provider capabilities without altering the meaning of legacy data.
 
-Không nên mặc định mọi trường hợp đều tương thích. Một consumer có thể từ chối trường lạ, schema có thể cấm thuộc tính bổ sung hoặc trường mới có thể thay đổi ý nghĩa nghiệp vụ. Cần xác minh theo quy tắc parser và hợp đồng thực tế.
+Never assume every case is automatically compatible. A consumer may reject unknown fields, a schema may forbid additional properties, or a new field may alter business meaning. Verify against actual parser rules and contracts.
 
-### Thay đổi có nguy cơ phá vỡ tương thích
+### Changes Risking Compatibility Breaks
 
-Các thay đổi sau thường cần phối hợp và kế hoạch chuyển đổi:
+The following changes typically require coordination and a migration plan:
 
-- Xóa hoặc đổi tên trường mà consumer đang sử dụng.
-- Đổi kiểu dữ liệu, định dạng, đơn vị hoặc ý nghĩa của trường.
-- Làm một trường tùy chọn trở thành bắt buộc.
-- Đổi mã trạng thái hoặc cấu trúc lỗi mà consumer phụ thuộc.
-- Thay đổi quy tắc xác thực, quyền truy cập hoặc yêu cầu header.
-- Xóa endpoint, đổi đường dẫn hoặc thay đổi phương thức.
-- Đổi schema thông điệp theo cách consumer cũ không thể phân tích.
+- Removing or renaming a field that a consumer uses.
+- Changing a field's data type, format, unit, or meaning.
+- Making an optional field required.
+- Changing status codes or error structures that consumers depend on.
+- Changing authentication rules, access permissions, or header requirements.
+- Removing an endpoint, changing a path, or changing an HTTP method.
+- Changing a message schema in a way old consumers cannot parse.
 
-Với thay đổi phá vỡ tương thích, có thể dùng chiến lược:
+For breaking changes, a strategy can be used:
 
-1. Thêm giao diện hoặc trường mới trong khi giữ hành vi cũ.
-2. Cập nhật consumer để đọc hoặc chuyển sang giao diện mới.
-3. Kiểm thử cả consumer cũ và mới với provider trong giai đoạn chuyển tiếp.
-4. Theo dõi mức sử dụng giao diện cũ và thông báo thời điểm ngừng hỗ trợ.
-5. Chỉ loại bỏ giao diện cũ khi các consumer đã chuyển đổi hoặc có quyết định rõ ràng về ngoại lệ.
+1. Add the new interface or fields while preserving old behavior.
+2. Update consumers to read or switch to the new interface.
+3. Test both old and new consumers against the provider during the transition period.
+4. Monitor usage of the old interface and announce the deprecation deadline.
+5. Remove the old interface only after consumers have migrated or explicit exception decisions are made.
 
-### Ma trận tương thích
+### Compatibility Matrix
 
-Trước khi phát hành provider, nhóm nên xác định những phiên bản consumer nào phải tiếp tục hoạt động. Có thể dùng ma trận tương thích để ghi nhận kết quả:
+Before releasing a provider, teams should identify which consumer versions must continue working. A compatibility matrix can record results:
 
 | Provider version | Consumer A v1 | Consumer A v2 | Consumer B v3 |
 | --- | --- | --- | --- |
 | Provider v4 | PASS | PASS | PASS |
-| Provider v5 candidate | PASS | PASS | Chưa xác minh |
+| Provider v5 candidate | PASS | PASS | Not yet verified |
 
-Bảng trên chỉ là ví dụ về cách trình bày. Trạng thái phải lấy từ kết quả xác minh thực tế; không điền PASS khi chưa chạy kiểm thử. Ma trận giúp nhận diện trường hợp provider mới tương thích với một số consumer nhưng chưa có bằng chứng cho consumer khác.
+The table above is only a presentation example. Statuses must come from actual verification results; never mark PASS without running tests. The matrix helps identify cases where a new provider is compatible with some consumers but lacks evidence for others.
 
-## 10. Tích hợp kiểm thử hợp đồng vào CI/CD
+## 10. Integrating Contract Testing into CI/CD
 
-Kiểm thử hợp đồng có thể được tích hợp vào pipeline để phát hiện sai khác sớm. Một luồng phổ biến:
+Contract testing can be integrated into pipelines to detect mismatches early. A common flow:
 
 ```mermaid
 flowchart TD
-    A[Consumer thay đổi] --> B[Chạy consumer contract test]
-    B --> C{Hợp đồng hợp lệ?}
-    C -- Không --> D[Sửa consumer hoặc kỳ vọng]
-    C -- Có --> E[Công bố hợp đồng có phiên bản]
-    E --> F[Provider lấy hợp đồng]
-    F --> G[Thiết lập provider state]
-    G --> H[Chạy provider verification]
-    H --> I{Xác minh đạt?}
-    I -- Không --> J[Phân tích sai khác và phối hợp hai phía]
-    I -- Có --> K[Công bố kết quả theo build]
-    K --> L[Kiểm tra ma trận tương thích]
-    L --> M[Đánh giá điều kiện triển khai]
+    A[Consumer changes] --> B[Run consumer contract tests]
+    B --> C{Contract valid?}
+    C -- No --> D[Fix consumer or expectations]
+    C -- Yes --> E[Publish versioned contract]
+    E --> F[Provider retrieves contract]
+    F --> G[Set up provider state]
+    G --> H[Run provider verification]
+    H --> I{Verification passed?}
+    I -- No --> J[Analyze mismatch and coordinate both sides]
+    I -- Yes --> K[Publish results per build]
+    K --> L[Check compatibility matrix]
+    L --> M[Evaluate deployment readiness]
 ```
 
-Ở phía consumer, pipeline chạy khi thay đổi cách gọi API, xử lý dữ liệu hoặc kỳ vọng. Ở phía provider, pipeline có thể chạy khi thay đổi endpoint, schema, logic nghiệp vụ, xác thực hoặc phụ thuộc liên quan.
+On the consumer side, the pipeline runs when changing API calls, data handling, or expectations. On the provider side, the pipeline can run when changing endpoints, schemas, business logic, authentication, or related dependencies.
 
-Kết quả cần được gắn với commit hoặc build, phiên bản hợp đồng, phiên bản provider, provider state và môi trường. Nếu chỉ lưu một nhãn “contract tests passed” mà không biết kiểm tra hợp đồng nào với phiên bản nào, kết quả khó hỗ trợ quyết định triển khai.
+Results must be tied to the commit or build, contract version, provider version, provider state, and environment. Simply storing a generic "contract tests passed" label without knowing which contract was tested against which version makes it hard to support deployment decisions.
 
-Với nhiều consumer, provider có thể lấy tất cả hợp đồng đang được hỗ trợ từ một kho hoặc broker hợp đồng. Pipeline nên xác minh tập hợp hợp đồng cần thiết theo chính sách tương thích. Cần quản lý hợp đồng lỗi thời, nhánh chưa phát hành và consumer đã ngừng hoạt động để tránh kiểm tra nhầm phiên bản.
+With multiple consumers, the provider can fetch all currently supported contracts from a contract repository or broker. The pipeline should verify the required set of contracts according to compatibility policy. Stale contracts, unreleased branches, and retired consumers must be managed to avoid verifying the wrong versions.
 
-## 11. Công cụ và cách tổ chức
+## 11. Tools and Organization
 
-Có nhiều công cụ hỗ trợ kiểm thử hợp đồng. Ví dụ, Pact hỗ trợ consumer-driven contract testing và provider verification; OpenAPI có thể mô tả hợp đồng HTTP; AsyncAPI có thể mô tả giao tiếp dựa trên thông điệp. Việc chọn công cụ phụ thuộc giao thức, kiến trúc, cách quản lý phiên bản và pipeline hiện có.
+Many tools support contract testing. For example, Pact supports consumer-driven contract testing and provider verification; OpenAPI can describe HTTP contracts; AsyncAPI can describe message-based communication. Tool selection depends on protocols, architecture, versioning practices, and existing pipelines.
 
-Không nên xem một định dạng tài liệu hoặc công cụ là bằng chứng tự động rằng hai hệ thống tương thích. Cần chạy kiểm thử với hợp đồng, triển khai và trạng thái dữ liệu cụ thể. Một tài liệu OpenAPI hợp lệ có thể không phản ánh chính xác hành vi hiện tại nếu không được kiểm tra với implementation.
+Never treat a documentation format or tool as automatic proof that two systems are compatible. Tests must be run against specific contracts, implementations, and data states. A valid OpenAPI document may not accurately reflect current behavior unless checked against the implementation.
 
-Để phối hợp hiệu quả, nhóm có thể thống nhất:
+To coordinate effectively, teams can agree on:
 
-- Nơi lưu trữ hợp đồng và quy tắc đặt tên.
-- Cách định danh consumer, provider, phiên bản và nhánh.
-- Ai được quyền công bố hoặc thay đổi hợp đồng.
-- Cách chuẩn bị provider state và dữ liệu kiểm thử.
-- Điều kiện pipeline cần đạt trước khi merge hoặc deploy.
-- Thời hạn lưu kết quả và cách loại bỏ hợp đồng không còn sử dụng.
-- Quy trình thông báo khi thay đổi phá vỡ tương thích.
+- Where contracts are stored and naming conventions.
+- How consumers, providers, versions, and branches are identified.
+- Who has permission to publish or modify contracts.
+- How provider states and test data are prepared.
+- Pipeline gates required before merging or deploying.
+- Result retention periods and how obsolete contracts are retired.
+- Notification procedures for breaking changes.
 
-## 12. Giới hạn của kiểm thử hợp đồng
+## 12. Limitations of Contract Testing
 
-Kiểm thử hợp đồng cung cấp bằng chứng tại ranh giới giao tiếp. Nó không thay thế mọi loại kiểm thử khác.
+Contract testing provides evidence at the communication boundary. It does not replace all other types of testing.
 
-- Nó không chứng minh toàn bộ luồng nghiệp vụ giữa tất cả dịch vụ hoạt động đúng trong production.
-- Nó không tự xác minh cấu hình mạng, DNS, TLS, firewall, broker hoặc hạ tầng triển khai nếu các thành phần đó không nằm trong môi trường kiểm thử.
-- Nó không chứng minh hiệu năng, khả năng chịu tải, bảo mật toàn diện hoặc độ tin cậy dài hạn.
-- Nó không bảo đảm mọi consumer đã công bố hợp đồng đều đại diện cho toàn bộ consumer đang hoạt động.
-- Nó không bảo đảm ngữ nghĩa nghiệp vụ đúng nếu hợp đồng được viết sai hoặc quá hẹp.
-- Nó không thay thế kiểm thử tích hợp, hệ thống, kiểm thử bảo mật và giám sát vận hành.
+- It does not prove the entire business workflow across all services works properly in production.
+- It does not automatically verify network configuration, DNS, TLS, firewalls, brokers, or deployment infrastructure if those components are outside the test environment.
+- It does not prove performance, load capacity, comprehensive security, or long-term reliability.
+- It does not guarantee that consumers who published contracts represent every active consumer.
+- It does not guarantee correct business semantics if the contract is written incorrectly or too narrowly.
+- It does not replace integration testing, system testing, security testing, and operational monitoring.
 
-Vì vậy, nên kết hợp kiểm thử hợp đồng với kiểm thử thành phần, kiểm thử tích hợp có chọn lọc, kiểm thử đầu cuối cho luồng rủi ro cao và giám sát sau triển khai. Hợp đồng giúp thu hẹp khoảng trống tại giao diện; các hoạt động khác cung cấp bằng chứng cho hành vi và điều kiện ngoài phạm vi đó.
+Therefore, combine contract testing with component testing, selective integration testing, end-to-end testing for high-risk flows, and post-deployment monitoring. Contracts narrow gaps at interfaces; other activities provide evidence for behavior and conditions beyond that scope.
 
-## 13. Những sai lầm thường gặp khi phối hợp hai phía
+## 13. Common Pitfalls in Two-Sided Coordination
 
-- **Consumer chỉ kiểm thử với mock:** provider thật có thể trả về schema hoặc mã trạng thái khác với mock.
-- **Provider chỉ kiểm thử endpoint theo dữ liệu nội bộ:** có thể bỏ sót cách consumer thực sự gọi hoặc xử lý phản hồi.
-- **Hợp đồng mô tả toàn bộ schema dù consumer không dùng:** làm tăng ràng buộc và khiến thay đổi không cần thiết trở nên khó khăn.
-- **Provider state phụ thuộc dữ liệu dùng chung:** kết quả không ổn định theo thứ tự chạy hoặc môi trường.
-- **Không kiểm tra lỗi và quyền truy cập:** hợp đồng chỉ bao phủ phản hồi thành công nên bỏ qua các trường hợp consumer phải xử lý.
-- **Không quản lý phiên bản:** không biết hợp đồng thuộc build nào hoặc consumer nào còn sử dụng.
-- **Xóa API ngay sau khi provider verification mới đạt:** consumer cũ có thể vẫn đang triển khai và cần thời gian chuyển đổi.
-- **Coi contract test là end-to-end test:** bỏ qua các rủi ro về hạ tầng, cấu hình và chuỗi nghiệp vụ thực tế.
-- **Không có chủ sở hữu khi hợp đồng thất bại:** hai phía đổ lỗi cho nhau thay vì cùng xác định kỳ vọng, trạng thái dữ liệu và phản hồi thực tế.
+- **Consumer testing only with mocks:** the real provider may return different schemas or status codes than the mock.
+- **Provider testing endpoints only with internal data:** may miss how consumers actually call or handle responses.
+- **Describing the entire schema even when unused by the consumer:** increases coupling and makes unnecessary changes difficult.
+- **Provider states relying on shared data:** produces flaky results depending on execution order or environment.
+- **Skipping error and access-control checks:** contracts only cover happy-path responses and omit scenarios consumers must handle.
+- **Not managing versions:** unclear which build a contract belongs to or which consumers still use it.
+- **Deleting an API immediately after new provider verification passes:** older consumers may still be deployed and need time to transition.
+- **Treating contract tests as end-to-end tests:** overlooking infrastructure, configuration, and real business chain risks.
+- **No ownership when a contract fails:** both sides blame each other instead of jointly identifying expectations, data state, and actual responses.
 
-## 14. Checklist phối hợp kiểm thử hợp đồng
+## 14. Contract Testing Coordination Checklist
 
-**Phía consumer**
+**Consumer Side**
 
-- [ ] Tương tác được chọn phản ánh một luồng nghiệp vụ thực sự sử dụng API hoặc thông điệp.
-- [ ] Yêu cầu, phản hồi, lỗi, header, xác thực và quy tắc dữ liệu được mô tả rõ.
-- [ ] Consumer test xác minh cả yêu cầu được gửi và cách ứng dụng xử lý phản hồi.
-- [ ] Hợp đồng được công bố với định danh và phiên bản có thể truy nguyên.
+- [ ] Selected interactions reflect a business flow that actually uses the API or message.
+- [ ] Requests, responses, errors, headers, authentication, and data rules are clearly described.
+- [ ] Consumer tests verify both the outgoing request and how the application handles the response.
+- [ ] Contracts are published with traceable identifiers and versions.
 
-**Phía provider**
+**Provider Side**
 
-- [ ] Provider verification chạy với triển khai provider thực tế.
-- [ ] Provider state tạo dữ liệu xác định, độc lập và có thể tái tạo.
-- [ ] Các trường hợp thành công, lỗi và quyền truy cập cần thiết được xác minh.
-- [ ] Kết quả gắn với phiên bản provider, hợp đồng và build cụ thể.
+- [ ] Provider verification runs against the real provider implementation.
+- [ ] Provider state creates deterministic, independent, and reproducible data.
+- [ ] Required success, error, and access-control cases are verified.
+- [ ] Results are linked to specific provider, contract, and build versions.
 
-**Phối hợp và phát hành**
+**Coordination and Release**
 
-- [ ] Có nơi chia sẻ hợp đồng và kết quả cho cả hai phía.
-- [ ] Ma trận tương thích bao gồm các consumer còn được hỗ trợ.
-- [ ] Thay đổi có nguy cơ phá vỡ tương thích có kế hoạch chuyển đổi.
-- [ ] Pipeline có điều kiện rõ ràng trước khi merge hoặc deploy.
-- [ ] Giới hạn của kiểm thử hợp đồng được bổ sung bằng kiểm thử tích hợp, hệ thống hoặc giám sát phù hợp.
+- [ ] A shared location exists for contracts and results accessible to both sides.
+- [ ] The compatibility matrix includes all still-supported consumers.
+- [ ] Changes risking compatibility breaks have a transition plan.
+- [ ] The pipeline enforces clear gates before merging or deploying.
+- [ ] Contract testing limitations are supplemented by appropriate integration, system, or monitoring checks.
 
-## 15. Những điểm cần ghi nhớ
+## 15. Key Takeaways
 
-- Hợp đồng mô tả hành vi giao tiếp có thể quan sát được giữa consumer và provider.
-- Consumer xác định những tương tác ứng dụng thực sự cần; provider xác minh triển khai thật đáp ứng các tương tác đó.
-- Consumer test với mock server không thay thế provider verification; provider test riêng cũng không thay thế hợp đồng phản ánh nhu cầu consumer.
-- Provider state tạo điều kiện dữ liệu xác định để phát lại tương tác hợp đồng.
-- Cần quản lý phiên bản hợp đồng, phiên bản consumer/provider và ma trận tương thích trước khi triển khai.
-- Với thông điệp bất đồng bộ, hợp đồng cần mô tả schema và ngữ nghĩa xử lý; kiểm thử broker vẫn cần thiết cho các đặc tính hạ tầng.
-- Kiểm thử hợp đồng tập trung vào ranh giới giao tiếp, không chứng minh toàn bộ hành vi end-to-end, hiệu năng hoặc bảo mật.
+- Contracts describe observable communication behavior between consumers and providers.
+- Consumers define the interactions their applications actually need; providers verify that real implementations satisfy those interactions.
+- Consumer tests with mock servers do not replace provider verification; standalone provider tests do not replace contracts reflecting consumer needs.
+- Provider state establishes deterministic data conditions to replay contract interactions.
+- Contract versions, consumer/provider versions, and compatibility matrices must be managed before deployment.
+- For asynchronous messaging, contracts must describe schemas and processing semantics; broker tests remain necessary for infrastructure characteristics.
+- Contract testing focuses on the communication boundary and does not prove full end-to-end behavior, performance, or security.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Vì sao cần phối hợp kiểm thử từ phía consumer và provider thay vì chỉ kiểm thử một phía?
-2. Hợp đồng API cần mô tả những thông tin nào ngoài một ví dụ JSON phản hồi?
-3. Provider state là gì và vì sao mỗi tương tác nên tự chuẩn bị trạng thái dữ liệu?
-4. Một consumer test đạt với mock server nhưng provider verification thất bại. Bạn sẽ điều tra những khả năng nào?
-5. Hãy phân biệt thay đổi API thường tương thích với thay đổi có nguy cơ phá vỡ consumer hiện tại.
-6. Với một sự kiện bất đồng bộ, hợp đồng cần mô tả những gì và những hành vi nào vẫn cần kiểm thử tích hợp với broker?
-7. Vì sao contract testing không thể thay thế kiểm thử end-to-end hoặc kiểm thử hiệu năng?
-8. Hãy đề xuất một luồng CI/CD để công bố hợp đồng, xác minh provider và kiểm tra ma trận tương thích trước khi triển khai.
+1. Why is it necessary to coordinate testing from both the consumer and provider sides rather than testing only one side?
+2. What information must an API contract describe beyond a sample JSON response?
+3. What is provider state, and why should each interaction set up its own data state?
+4. A consumer test passes with a mock server, but provider verification fails. What possibilities will you investigate?
+5. Distinguish API changes that are typically compatible from changes that risk breaking existing consumers.
+6. For an asynchronous event, what must the contract describe, and which behaviors still require integration testing with a broker?
+7. Why can contract testing not replace end-to-end testing or performance testing?
+8. Propose a CI/CD workflow to publish contracts, run provider verification, and check the compatibility matrix before deployment.

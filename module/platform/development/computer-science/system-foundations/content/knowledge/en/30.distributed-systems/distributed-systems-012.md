@@ -1,329 +1,329 @@
-# Giới hạn phạm vi: khi nào một máy hoặc một cơ sở dữ liệu là đủ
+# Scope Boundaries: When One Machine or One Database Is Enough
 
-Trong module **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS**, người học kết nối cách máy tính thực thi chương trình, quản lý bộ nhớ, lưu trữ và truyền thông tin để giải thích hiệu năng, đồng bộ và độ tin cậy. Chương **Nền tảng phân tán** giúp người học hiểu cách nhiều máy phối hợp, nhưng trước khi chọn kiến trúc đó cần trả lời một câu hỏi cơ bản: hệ thống có thật sự cần phân tán hay một máy và một cơ sở dữ liệu đã đáp ứng yêu cầu?
+In the **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS** module, learners connect how computers execute programs, manage memory, handle storage, and transmit information to explain performance, synchronization, and reliability. The **Distributed Foundations** chapter explains how multiple machines coordinate, yet before adopting such an architecture, a fundamental question must be answered: does the system genuinely need to be distributed, or do one machine and one database already meet the requirements?
 
-Một hệ thống đơn giản có thể dễ phát triển, dễ kiểm thử, dễ triển khai và dễ vận hành hơn một hệ thống gồm nhiều dịch vụ, hàng đợi, bản sao dữ liệu và cơ chế đồng bộ. Phân tán có thể tăng khả năng mở rộng hoặc chịu lỗi, nhưng cũng tạo thêm giao tiếp qua mạng, độ trễ, lỗi từng phần, dữ liệu trùng lặp và công việc vận hành. Quyết định đúng phụ thuộc vào tải, giới hạn tài nguyên, yêu cầu sẵn sàng, vị trí người dùng, tốc độ tăng trưởng và năng lực của đội ngũ.
+A simple system can be easier to develop, test, deploy, and operate than one spanning multiple services, queues, data replicas, and synchronization mechanisms. Distribution can increase scalability or fault tolerance, but also adds network communication, latency, partial failures, duplicated data, and operational toil. The right decision depends on load, resource limits, availability needs, user distribution, growth rate, and team capability.
 
-## 1. Xác định “một máy” và “một cơ sở dữ liệu” nghĩa là gì
+## 1. Defining What "One Machine" and "One Database" Mean
 
-Trong bài này, **một máy** là một nút tính toán chính đang chạy ứng dụng hoặc một nhóm chức năng chính của hệ thống. Máy đó có thể chạy nhiều tiến trình, container hoặc dịch vụ nội bộ. Việc một máy chạy nhiều tiến trình không tự biến hệ thống thành hệ phân tán.
+In this lesson, **one machine** is a primary compute node running the application or a core set of system capabilities. That machine may run multiple processes, containers, or internal services. Running multiple processes on a single machine does not automatically turn a system into a distributed system.
 
-**Một cơ sở dữ liệu** là một hệ quản trị dữ liệu có một điểm ghi chính và một miền giao dịch nhất quán cho ứng dụng. Cơ sở dữ liệu đó có thể chứa nhiều schema, bảng hoặc tenant. Một cụm cơ sở dữ liệu có nhiều node, bản sao hoặc phân vùng vật lý vẫn là một cơ sở dữ liệu logic đối với ứng dụng, nhưng đã có các vấn đề phân tán ở tầng triển khai.
+**One database** is a data management system with one primary write point and one consistent transaction domain for the application. That database may hold multiple schemas, tables, or tenants. A database cluster with multiple nodes, replicas, or physical partitions remains one logical database to the application while already introducing distributed concerns at the deployment layer.
 
-Các cách triển khai thường gặp:
+Common deployment layouts:
 
-| Cách triển khai | Đặc điểm | Độ phức tạp chính |
+| Deployment Layout | Characteristics | Primary Complexity |
 |---|---|---|
-| Một máy chạy ứng dụng và DB | Ít thành phần, giao tiếp nội bộ hoặc loopback | Cạnh tranh CPU, RAM, I/O giữa ứng dụng và DB; cùng miền lỗi phần cứng |
-| Một máy ứng dụng, một máy DB | Tách tài nguyên ứng dụng và dữ liệu | Cần mạng và quản lý hai máy; DB vẫn là một điểm ghi chính |
-| Nhiều máy ứng dụng, một DB chính | Có thể tăng năng lực xử lý request ở tầng ứng dụng | Tổng kết nối và tải truy vấn dồn về DB |
-| Một DB chính và một bản sao dự phòng | Có thể cải thiện khả năng phục hồi hoặc đọc tùy cấu hình | Cần replication, giám sát độ trễ bản sao và quy trình failover |
-| Nhiều DB phân vùng hoặc nhiều dịch vụ dữ liệu | Tách tải hoặc quyền sở hữu dữ liệu | Cần định tuyến, đồng bộ, xử lý giao dịch liên dịch vụ và vận hành phức tạp hơn |
+| One machine running app and DB | Few components, local or loopback communication | CPU, RAM, and I/O contention between app and DB; single hardware failure domain |
+| One app machine, one DB machine | Isolates application and data resources | Requires networking and managing two machines; DB remains a single write point |
+| Multiple app machines, one primary DB | Scales request handling at the application tier | Total connections and query load converge on the DB |
+| One primary DB and one standby replica | Improves recoverability or read serving depending on config | Needs replication, replica lag monitoring, and failover procedures |
+| Multiple partitioned DBs or data services | Splits load or data ownership | Needs routing, sync, cross-service transactions, and higher operational complexity |
 
-Một máy chủ vật lý có thể chạy nhiều VM hoặc container, nhưng các workload đó vẫn có thể cùng chia sẻ một miền lỗi phần cứng. Ngược lại, hai máy có thể tạo thành hệ thống phân tán dù chỉ chạy một ứng dụng và một cơ sở dữ liệu. Hãy phân biệt số tiến trình, số máy, số điểm ghi và số miền lỗi khi mô tả kiến trúc.
+A single physical host can run multiple VMs or containers, yet those workloads still share a hardware failure domain. Conversely, two machines can form a distributed system even when running only one application and one database. Distinguish process count, machine count, write points, and failure domains when describing architecture.
 
-## 2. “Đủ” nghĩa là đáp ứng yêu cầu trong giới hạn đã đặt
+## 2. "Enough" Means Meeting Requirements Within Set Boundaries
 
-Một máy hoặc một DB là đủ khi nó đáp ứng các yêu cầu đã thống nhất trong điều kiện tải dự kiến và có thể dự đoán được. Không cần tối đa hóa số request mỗi giây hay loại bỏ mọi độ trễ; cần đạt mức dịch vụ mà sản phẩm thực sự cần.
+One machine or one DB is enough when it meets agreed-upon requirements under expected, predictable load. There is no need to maximize requests per second or eliminate every millisecond of latency; the goal is achieving the service level the product actually requires.
 
-Trước khi chọn kiến trúc, hãy xác định:
+Before choosing an architecture, define:
 
-- **Chức năng:** hệ thống cần thực hiện những luồng nghiệp vụ nào, dữ liệu nào phải được đọc hoặc ghi.
-- **Tải:** số người dùng, request mỗi giây, số tác vụ nền, kích thước dữ liệu và mức tăng theo thời gian.
-- **Độ trễ:** thời gian phản hồi mục tiêu, thường theo percentile như p95 hoặc p99 thay vì chỉ dùng trung bình. p95 là mốc mà 95% request hoàn tất trong khoảng thời gian đó hoặc nhanh hơn; p99 dùng mốc 99%.
-- **Thông lượng:** lượng công việc hệ thống phải hoàn thành trong một đơn vị thời gian.
-- **Độ sẵn sàng:** thời gian gián đoạn có thể chấp nhận, thời gian phục hồi và mức mất dữ liệu cho phép; các mục tiêu này thường được mô tả bằng SLO (Service Level Objective, mục tiêu mức dịch vụ), RTO (thời gian phục hồi) và RPO (mức mất dữ liệu tối đa có thể chấp nhận).
-- **Tính nhất quán:** dữ liệu nào phải được đọc ngay sau khi ghi, giao dịch nào cần nguyên tử.
-- **Phạm vi địa lý:** người dùng và nguồn dữ liệu tập trung ở một khu vực hay phân bố trên nhiều vùng.
-- **Ràng buộc vận hành:** ngân sách, nhân lực trực, khả năng quan sát, sao lưu, cập nhật và khôi phục.
+- **Functionality:** which business workflows the system must execute, and which data must be read or written.
+- **Load:** user counts, requests per second, background job volume, data size, and growth over time.
+- **Latency:** target response time, typically expressed by percentiles like p95 or p99 rather than averages alone. p95 is the threshold within which 95% of requests finish; p99 uses the 99% threshold.
+- **Throughput:** amount of work the system must complete per unit of time.
+- **Availability:** acceptable outage duration, recovery time, and tolerated data loss; these targets are often stated via SLOs (Service Level Objectives), RTO (Recovery Time Objective), and RPO (maximum tolerated data loss).
+- **Consistency:** which data must be read immediately after writing, and which transactions require atomicity.
+- **Geographic scope:** whether users and data sources are concentrated in one region or spread across regions.
+- **Operational constraints:** budget, on-call staffing, observability, backups, upgrades, and recovery.
 
-Một hệ thống nội bộ chỉ hoạt động trong giờ hành chính có thể chấp nhận khởi động lại trong thời gian bảo trì. Một dịch vụ thanh toán công khai có thể cần thời gian gián đoạn rất thấp và quy trình khôi phục đã được diễn tập. Hai hệ thống có tải tương tự vẫn có thể cần kiến trúc khác nhau vì yêu cầu sẵn sàng khác nhau.
+An internal system active only during business hours may tolerate restarts during maintenance windows. A public payment service may require minimal downtime and rehearsed recovery procedures. Two systems with similar traffic can still demand different architectures due to differing availability requirements.
 
-## 3. Dấu hiệu một máy có thể đáp ứng tốt
+## 3. Signs One Machine Can Serve Well
 
-Một máy thường phù hợp khi tải có quy mô vừa phải, phần lớn công việc có thể xử lý trên cùng nút và tài nguyên có thể tăng thêm bằng cách nâng cấp máy. Các dấu hiệu thuận lợi gồm:
+One machine usually fits when load is moderate, most work executes on the same node, and capacity can grow by upgrading the machine. Favorable indicators include:
 
-1. **Tải nằm trong năng lực đo được:** CPU, RAM, lưu trữ và mạng vẫn còn khoảng dự phòng ở giờ cao điểm.
-2. **Độ trễ đáp ứng mục tiêu:** p95/p99 ổn định, hàng đợi không tăng liên tục và các tác vụ hoàn thành đúng hạn.
-3. **Dữ liệu vừa với một nút lưu trữ:** dung lượng, tốc độ I/O, bộ nhớ cache và tốc độ sao lưu phù hợp với tốc độ tăng dữ liệu.
-4. **Không cần mở rộng độc lập nhiều phần:** ứng dụng, worker và DB chưa có nhu cầu tăng quy mô rất khác nhau.
-5. **Người dùng tập trung về địa lý:** một vùng triển khai đáp ứng được độ trễ và yêu cầu truy cập.
-6. **Thời gian gián đoạn có thể chấp nhận:** một sự cố máy có thể được xử lý bằng khôi phục từ backup hoặc thay thế máy trong thời gian mục tiêu.
-7. **Giao dịch cần tính nguyên tử ở một DB:** phần lớn nghiệp vụ có thể thực hiện trong một transaction mà không cần phối hợp nhiều kho dữ liệu.
+1. **Load sits within measured capacity:** CPU, RAM, storage, and network still retain headroom at peak hours.
+2. **Latency meets targets:** p95/p99 remain stable, queues do not grow continuously, and tasks finish on time.
+3. **Data fits on one storage node:** capacity, I/O speed, cache memory, and backup speed keep pace with data growth.
+4. **No need to scale parts independently:** app, workers, and DB do not yet have vastly diverging growth trajectories.
+5. **Users are geographically concentrated:** a single deployment region satisfies latency and access needs.
+6. **Outage time is acceptable:** a host failure can be handled by restoring from backup or replacing the host within target time.
+7. **Transactions need single-DB atomicity:** most business operations execute inside one transaction without coordinating multiple data stores.
 
-Ví dụ, một ứng dụng quản lý tài sản cho một văn phòng có vài trăm người dùng, lượng giao dịch vừa phải và yêu cầu khôi phục trong vài giờ có thể chạy tốt trên một máy ứng dụng cùng một DB server. Tách thành nhiều dịch vụ và phân mảnh dữ liệu ngay từ đầu có thể tạo thêm công việc triển khai, giám sát và xử lý lỗi mà chưa đem lại lợi ích tương xứng.
+For example, an office asset-management app with a few hundred users, moderate transactions, and a recovery target of a few hours can run smoothly on one app host and one DB server. Splitting into multiple services and sharding data up front adds deployment, monitoring, and failure-handling work without commensurate benefits.
 
-## 4. Một cơ sở dữ liệu có thể là lựa chọn tốt khi nào?
+## 4. When Is One Database a Good Choice?
 
-Một DB chính thường phù hợp khi dữ liệu có quan hệ chặt chẽ, giao dịch cần cập nhật nhiều bảng nguyên tử và tải đọc/ghi vẫn nằm trong khả năng của một máy DB.
+A single primary DB usually fits when data is tightly relational, transactions update multiple tables atomically, and read/write load fits within one DB server's capacity.
 
-Một cơ sở dữ liệu tập trung đem lại một số lợi thế:
+A centralized database brings clear advantages:
 
-- **Giao dịch đơn giản:** có thể dùng transaction ACID (tính nguyên tử, nhất quán, cô lập và bền vững) để cập nhật nhiều bảng và bảo đảm các ràng buộc trong cùng một hệ quản trị.
-- **Truy vấn linh hoạt:** join và tổng hợp dữ liệu có thể thực hiện trực tiếp, không cần gọi nhiều dịch vụ để ghép kết quả.
-- **Một nguồn dữ liệu có thẩm quyền:** giảm số bản sao nghiệp vụ mà ứng dụng phải đối chiếu.
-- **Sao lưu và phục hồi tập trung:** một quy trình backup/restore có thể bao phủ phần lớn dữ liệu nghiệp vụ.
-- **Vận hành dễ theo dõi:** ít điểm ghi, ít đường truyền dữ liệu và ít cơ chế đồng bộ hơn.
+- **Simple transactions:** ACID transactions (atomicity, consistency, isolation, durability) update multiple tables and enforce constraints within one engine.
+- **Flexible queries:** joins and aggregations run directly without calling multiple services to stitch results together.
+- **Single authoritative data source:** fewer business data copies for the application to reconcile.
+- **Centralized backup and recovery:** one backup/restore workflow covers most business data.
+- **Simpler operational tracking:** fewer write points, fewer data pipelines, and fewer synchronization mechanisms.
 
-Điều này không có nghĩa một DB duy nhất không có giới hạn. CPU, bộ nhớ, dung lượng lưu trữ, IOPS, băng thông, số kết nối, khóa và tốc độ ghi đều hữu hạn. Một bảng hoặc chỉ mục lớn có thể trở thành điểm nóng dù toàn DB chưa sử dụng hết tài nguyên. Cần đo đúng điểm nghẽn trước khi quyết định tách dữ liệu.
+This does not mean a single DB has no limits. CPU, memory, disk space, IOPS, bandwidth, connection counts, locks, and write throughput are all finite. One large table or index can become a bottleneck even before the whole DB exhausts resources. Measure the exact bottleneck before deciding to split data.
 
-## 5. Đo tải trước khi thêm máy
+## 5. Measure Load Before Adding Machines
 
-Không nên quyết định phân tán chỉ từ số lượng người dùng đăng ký hoặc một con số request tổng. Hãy đo tải thực tế trong các giai đoạn bình thường, cao điểm, batch và sau khi triển khai phiên bản mới.
+Never decide to distribute based solely on registered user counts or a single aggregate request metric. Measure actual load during normal periods, peak traffic, batch windows, and post-release periods.
 
-### Ở tầng ứng dụng
+### At the Application Layer
 
-- Request mỗi giây và số request đồng thời.
-- p50, p95, p99 của thời gian phản hồi theo endpoint.
-- CPU, bộ nhớ, garbage collection hoặc page fault tùy runtime.
-- Số worker đang bận, độ dài hàng đợi và số tác vụ chờ.
-- Tỷ lệ lỗi, timeout, retry và request bị từ chối.
-- Thời gian xử lý theo từng bước, ví dụ xác thực, gọi DB, gọi API ngoài và serialize response.
+- Requests per second and concurrent requests.
+- p50, p95, and p99 response times per endpoint.
+- CPU, memory, garbage collection, or page faults depending on runtime.
+- Busy worker counts, queue lengths, and waiting tasks.
+- Error rates, timeouts, retries, and rejected requests.
+- Processing time by stage, such as authentication, DB queries, external API calls, and response serialization.
 
-### Ở tầng cơ sở dữ liệu
+### At the Database Layer
 
-- CPU, RAM khả dụng, cache hit, I/O latency, IOPS và dung lượng.
-- Số kết nối active/idle, thời gian chờ lấy connection và thời gian giữ connection.
-- Query chậm, lock wait, deadlock, transaction dài và số lần rollback.
-- Tốc độ đọc/ghi, WAL (write-ahead log, nhật ký ghi trước) hoặc log phát sinh, checkpoint và thời gian backup.
-- Kích thước dữ liệu, index, tốc độ tăng và thời gian phục hồi dự kiến.
+- CPU, available RAM, cache hit rate, I/O latency, IOPS, and disk usage.
+- Active/idle connections, connection acquisition wait time, and connection hold time.
+- Slow queries, lock waits, deadlocks, long transactions, and rollback counts.
+- Read/write rates, WAL (write-ahead log) or log generation rate, checkpoints, and backup duration.
+- Data size, index size, growth rate, and projected restore time.
 
-### Ở tầng máy và mạng
+### At the Machine and Network Layer
 
-- CPU utilization theo thời gian và mức bão hòa ở giờ cao điểm.
-- Bộ nhớ khả dụng, swap, áp lực bộ nhớ và nguy cơ OOM.
-- Dung lượng đĩa còn lại, độ trễ đọc/ghi và hàng đợi I/O.
-- Lưu lượng mạng, lỗi truyền, độ trễ giữa các thành phần và giới hạn băng thông.
-- Mức sử dụng file descriptor, socket và các giới hạn hệ điều hành liên quan.
+- CPU utilization over time and peak saturation levels.
+- Available memory, swap usage, memory pressure, and OOM risk.
+- Remaining disk space, read/write latency, and I/O queues.
+- Network traffic, transmission errors, inter-component latency, and bandwidth limits.
+- File descriptor usage, sockets, and relevant OS limits.
 
-Một ảnh chụp tại thời điểm duy nhất có thể bỏ lỡ sự cố ngắn hoặc tải theo chu kỳ. Nên lưu chuỗi thời gian, gắn nhãn theo phiên bản ứng dụng và đối chiếu metric với log, trace để tìm thành phần làm request chậm.
+A single point-in-time snapshot can miss brief incidents or periodic spikes. Store time-series metrics, tag by application version, and correlate metrics with logs and traces to pinpoint what slows requests down.
 
-## 6. Ước lượng nhu cầu đồng thời
+## 6. Estimating Concurrency Needs
 
-Định luật Little giúp liên hệ thông lượng, thời gian xử lý và số công việc đang nằm trong hệ thống:
+Little's Law relates throughput, residence time, and work in progress inside a system:
 
 \[
 L = \lambda \times W
 \]
 
-Trong đó:
+Where:
 
-- \(L\) là số công việc trung bình đang được xử lý hoặc chờ trong phạm vi đo.
-- \(\lambda\) là tốc độ công việc hoàn tất trong trạng thái ổn định, ví dụ request mỗi giây.
-- \(W\) là thời gian trung bình một công việc ở trong phạm vi đo, tính bằng giây.
+- \(L\) is the average number of tasks being processed or waiting within the measured boundary.
+- \(\lambda\) is the completion rate in steady state, e.g., requests per second.
+- \(W\) is the average time a task spends within the measured boundary, in seconds.
 
-Ví dụ, một dịch vụ xử lý 80 request mỗi giây và mỗi request mất trung bình 0,15 giây trong hệ thống. Số request trung bình đang xử lý hoặc chờ là:
+For example, a service handles 80 requests per second and each request spends an average of 0.15 seconds in the system. The average concurrent requests in flight or waiting is:
 
 \[
 L = 80 \times 0.15 = 12
 \]
 
-Con số này không trực tiếp cho biết cần 12 worker hay 12 máy. Nó cho biết quy mô công việc đồng thời trong phạm vi đã đo. Nếu thời gian chờ DB tăng từ 20 ms lên 200 ms, tổng thời gian request tăng và số request đang tồn tại trong hệ thống cũng tăng dù tốc độ đến không đổi.
+This number does not directly dictate 12 workers or 12 machines. It indicates concurrency scale within the measured scope. If DB wait time jumps from 20 ms to 200 ms, total request duration rises and in-flight concurrency increases even if arrival rate stays constant.
 
-Để lập kế hoạch, cần kiểm thử tải ở mức dự kiến và mức đột biến, quan sát độ trễ cùng tài nguyên. Đừng giả định CPU 100% là mục tiêu tốt: ở gần bão hòa, một lượng tải tăng nhỏ có thể làm hàng đợi và độ trễ tăng mạnh. Cũng không nên chọn máy chỉ dựa vào CPU; ứng dụng có thể bị giới hạn bởi RAM, I/O, khóa DB hoặc mạng trước khi CPU đạt mức cao.
+For capacity planning, load-test at expected and burst levels while observing latency and resources. Do not treat 100% CPU as a healthy target: near saturation, a tiny load increase causes queues and latency to spike sharply. Nor should machines be sized by CPU alone; applications may bottleneck on RAM, I/O, DB locks, or networking long before CPU runs high.
 
-## 7. Tăng quy mô một máy trước khi phân tán
+## 7. Scaling One Machine Before Distributing
 
-**Mở rộng theo chiều dọc (vertical scaling)** là tăng tài nguyên của một máy: CPU mạnh hơn, thêm RAM, lưu trữ nhanh hơn hoặc tăng băng thông. Đây thường là bước hợp lý khi một nút còn có thể nâng cấp và kiến trúc hiện tại vẫn đáp ứng yêu cầu.
+**Vertical scaling** increases a single machine's resources: faster CPUs, more RAM, faster storage, or higher bandwidth. This is often a sensible step while a node can still be upgraded and the current architecture meets requirements.
 
-Trước hoặc cùng lúc nâng cấp phần cứng, có thể cải thiện hiệu quả bằng cách:
+Before or alongside hardware upgrades, improve efficiency by:
 
-- Tối ưu thuật toán và cấu trúc dữ liệu để giảm công việc CPU và cấp phát bộ nhớ.
-- Dùng index phù hợp, xem execution plan và tránh truy vấn đọc nhiều dữ liệu không cần thiết.
-- Phân trang kết quả, xử lý batch có giới hạn và tránh tải toàn bộ tập dữ liệu vào RAM.
-- Cache kết quả đọc phù hợp với chính sách nhất quán và thời hạn dữ liệu.
-- Dùng connection pool, giới hạn đồng thời và rút ngắn transaction.
-- Chuyển tác vụ không cần hoàn thành trong request sang hàng đợi hoặc worker nền có giới hạn.
-- Nén dữ liệu truyền, giảm payload và tránh gọi dịch vụ ngoài dư thừa.
+- Optimizing algorithms and data structures to reduce CPU work and memory allocations.
+- Adding appropriate indexes, inspecting execution plans, and avoiding queries that scan unnecessary data.
+- Paginating results, bounding batch sizes, and avoiding loading entire datasets into RAM.
+- Caching read results aligned with consistency policies and freshness bounds.
+- Using connection pools, concurrency limits, and shorter transactions.
+- Offloading work not required within the synchronous request to bounded background queues or workers.
+- Compressing payloads, trimming response sizes, and eliminating redundant external service calls.
 
-Vertical scaling có giới hạn: phần cứng lớn nhất vẫn có trần, nâng cấp có thể cần downtime và một máy vẫn là một miền lỗi chính. Nhưng nếu một máy đã đáp ứng được tải và yêu cầu sẵn sàng, việc tăng thêm node có thể tạo ra nhiều vấn đề hơn lợi ích.
+Vertical scaling has limits: the largest hardware still has a ceiling, upgrades may require downtime, and one machine remains a single primary failure domain. Yet if one machine meets load and availability goals, adding nodes can create more problems than benefits.
 
-## 8. Khi nào nên tách ứng dụng khỏi DB?
+## 8. When Should the Application Be Separated from the DB?
 
-Nếu ứng dụng và DB cùng chạy trên một máy, chúng tranh chấp CPU, RAM, đĩa và băng thông I/O. Khi một workload tăng đột biến, nó có thể làm phần còn lại chậm theo. Tách ứng dụng và DB thành hai máy là một bước mở rộng ngang theo thành phần, dù DB vẫn có một điểm ghi chính.
+When application and DB run on the same machine, they compete for CPU, RAM, disk, and I/O bandwidth. A spike in one workload can slow down the other. Separating application and DB onto two machines is a component-level horizontal split, even though the DB still has a single write point.
 
-Việc tách thường có ích khi:
+Separation helps when:
 
-- DB cần RAM hoặc I/O ổn định và không muốn worker ứng dụng cạnh tranh cùng tài nguyên.
-- Ứng dụng cần tăng CPU hoặc số replica độc lập với DB.
-- Cần áp dụng chính sách bảo mật, backup hoặc vận hành riêng cho tầng dữ liệu.
-- Tải ứng dụng thay đổi mạnh nhưng tải DB ít thay đổi, hoặc ngược lại.
+- The DB needs predictable RAM or I/O without application workers contending for the same resources.
+- The application needs more CPU or independent replicas separate from the DB.
+- Separate security, backup, or operational policies are needed for the data tier.
+- Application load fluctuates heavily while DB load remains steady, or vice versa.
 
-Đổi lại, ứng dụng phải giao tiếp với DB qua mạng. Cần cấu hình timeout, TLS hoặc mạng riêng phù hợp, giới hạn kết nối, xử lý lỗi kết nối và theo dõi độ trễ. Tách hai máy không tự động làm DB chịu tải tốt hơn; nó chỉ cô lập tài nguyên và cho phép quản lý từng tầng độc lập.
+In return, the application must talk to the DB over the network. Configure timeouts, TLS or private networking, connection limits, connection error handling, and latency monitoring. Splitting onto two machines does not automatically increase DB capacity; it isolates resources and lets each tier be managed independently.
 
-## 9. Dấu hiệu một nút đã gần giới hạn
+## 9. Signs a Node Is Approaching Its Limits
 
-Một nút có thể chưa hỏng nhưng đã gần giới hạn vận hành. Các dấu hiệu đáng chú ý:
+A node may not have failed yet while nearing operational limits. Key warning signs:
 
-- Độ trễ p95/p99 tăng theo tải dù phiên bản ứng dụng và dữ liệu không đổi.
-- Hàng đợi tăng liên tục và không trở về mức bình thường sau giờ cao điểm.
-- CPU, RAM, I/O hoặc network duy trì gần bão hòa trong thời gian dài.
-- DB có nhiều lock wait, transaction dài hoặc connection chờ.
-- Sao lưu, restore, migration hoặc vacuum không hoàn tất trong cửa sổ thời gian cho phép.
-- Mỗi lần tăng tải nhỏ đều cần tăng tài nguyên lớn hoặc làm SLO bị vi phạm.
-- Không còn đủ dung lượng cho tăng trưởng dữ liệu, chỉ mục, log và bản sao lưu.
+- p95/p99 latency climbs with load even though code and data remain unchanged.
+- Queues grow steadily and fail to drain back to normal after peak hours.
+- CPU, RAM, I/O, or network stay near saturation for extended windows.
+- DB exhibits frequent lock waits, long transactions, or queued connections.
+- Backups, restores, migrations, or vacuums fail to finish within allowed windows.
+- Every small load bump demands major capacity increases or breaches SLOs.
+- Insufficient headroom remains for growth in data, indexes, logs, and backups.
 
-Một metric cao riêng lẻ chưa đủ kết luận phải phân tán. Ví dụ, CPU cao nhưng độ trễ và hàng đợi vẫn trong mục tiêu có thể là sử dụng tài nguyên hiệu quả. Ngược lại, CPU thấp nhưng DB lock wait cao vẫn có thể làm hệ thống chậm. Hãy liên kết metric với SLO và loại công việc thực tế.
+A single high metric alone does not prove distribution is required. High CPU while latency and queues remain well within targets may simply reflect efficient utilization. Conversely, low CPU alongside high DB lock waits still stalls the system. Tie metrics to SLOs and actual workload profiles.
 
-## 10. Khi nào cần nhiều máy hoặc nhiều cơ sở dữ liệu?
+## 10. When Are Multiple Machines or Multiple Databases Needed?
 
-Phân tán trở nên đáng cân nhắc khi có một yêu cầu cụ thể mà một nút không thể đáp ứng hợp lý bằng tối ưu hoặc nâng cấp. Một số trường hợp điển hình:
+Distribution becomes worth considering when a concrete requirement cannot be met reasonably by optimizing or upgrading a single node. Typical drivers include:
 
-### Nhu cầu thông lượng vượt khả năng một nút
+### Throughput Exceeds One Node's Capability
 
-Nếu tải đã tối ưu vẫn vượt năng lực CPU, bộ nhớ, I/O hoặc kết nối của một máy, có thể thêm nhiều instance ứng dụng để xử lý song song. Nếu DB trở thành nút thắt, có thể xem xét read replica, partitioning hoặc sharding tùy kiểu truy cập và yêu cầu dữ liệu.
+If optimized workloads still exceed one machine's CPU, memory, I/O, or connection capacity, multiple application instances can run in parallel. If the DB becomes the bottleneck, evaluate read replicas, partitioning, or sharding depending on access patterns and data requirements.
 
-### Cần khả năng chịu lỗi cao hơn
+### Higher Fault Tolerance Requirements
 
-Nếu một máy hỏng làm toàn dịch vụ ngừng hoạt động lâu hơn mức cho phép, cần có dự phòng ở miền lỗi khác. Có thể dùng standby, replication, failover tự động hoặc triển khai nhiều instance qua các vùng độc lập. Tuy nhiên, dự phòng phải có quy trình phát hiện lỗi, chuyển vai trò, kiểm tra tính nhất quán và diễn tập phục hồi.
+If a single machine failure causes downtime longer than tolerated, redundancy in another failure domain is required. Options include standby nodes, replication, automatic failover, or multi-zone instances. Redundancy still demands failure detection, role switching, consistency verification, and recovery drills.
 
-### Người dùng phân bố trên nhiều vùng địa lý
+### Geographically Distributed Users
 
-Nếu người dùng ở nhiều khu vực và độ trễ tới một vùng trung tâm không đạt yêu cầu, có thể cần edge, regional deployment hoặc bản sao dữ liệu gần người dùng. Cách này phát sinh bài toán định tuyến, đồng bộ và xử lý xung đột khi nhiều vùng cùng ghi.
+If users span multiple regions and latency to one central region fails requirements, edge deployments, regional deployments, or local data copies may be needed. This introduces routing, synchronization, and multi-region write conflict handling.
 
-### Các thành phần cần mở rộng độc lập
+### Components Needing Independent Scaling
 
-Nếu API, xử lý ảnh, tìm kiếm và tác vụ nền có mức tải hoặc yêu cầu tài nguyên khác nhau, có thể tách chúng thành dịch vụ hoặc worker riêng. Mỗi thành phần được cấp tài nguyên theo nhu cầu. Đổi lại, hệ thống cần giao tiếp mạng, hợp đồng API, retry, timeout, giám sát và xử lý lỗi từng phần.
+If API serving, image processing, search, and background tasks have vastly different load profiles or resource needs, separating them into distinct services or workers lets each scale on its own terms. In exchange, the system needs network calls, API contracts, retries, timeouts, monitoring, and partial-failure handling.
 
-### Dữ liệu hoặc tốc độ ghi vượt giới hạn một DB
+### Data Size or Write Throughput Exceeds One DB
 
-Khi một DB đã được tối ưu và nâng cấp nhưng vẫn không đáp ứng dung lượng, tốc độ ghi hoặc yêu cầu phân vùng địa lý, có thể cân nhắc partitioning hoặc sharding. Đây là bước có chi phí cao vì ứng dụng phải biết dữ liệu nằm ở đâu, truy vấn liên phân vùng phức tạp hơn và giao dịch nhiều phân vùng khó quản lý hơn.
+Once a single DB has been optimized and scaled vertically yet still cannot meet storage size, write throughput, or regional data placement rules, evaluate partitioning or sharding. This carries high cost because applications must track where data lives, cross-partition queries get harder, and multi-partition transactions become complex.
 
-## 11. Những lựa chọn trung gian trước khi sharding
+## 11. Intermediate Options Before Sharding
 
-Không phải mọi vấn đề của DB đều cần nhiều DB độc lập. Có một số bước trung gian:
+Not every DB bottleneck calls for multiple independent databases. Intermediate steps include:
 
-| Lựa chọn | Giải quyết vấn đề | Chi phí hoặc giới hạn |
+| Option | Problem Solved | Costs or Limits |
 |---|---|---|
-| Tối ưu truy vấn và index | Giảm CPU, I/O và thời gian giữ khóa | Cần hiểu workload và duy trì index |
-| Tăng tài nguyên DB | Tăng khả năng xử lý trên một nút | Có trần phần cứng và có thể cần downtime |
-| Cache | Giảm số lần đọc DB cho dữ liệu phù hợp | Cần xử lý hết hạn, invalidation và dữ liệu cũ |
-| Read replica | Phân tải một phần truy vấn đọc | Có replication lag; không phù hợp mọi truy vấn cần đọc ngay sau ghi |
-| Hàng đợi và worker | Tách công việc nền khỏi request đồng bộ, làm phẳng tải | Xử lý bất đồng bộ, retry, thứ tự và idempotency |
-| Partitioning trong một DB | Tổ chức dữ liệu lớn thành các phân vùng dễ quản lý hơn | Cần chọn khóa phân vùng và tránh phân vùng lệch tải |
-| Sharding | Chia dữ liệu và tải ghi giữa nhiều DB node | Định tuyến, giao dịch liên shard, di chuyển dữ liệu và vận hành phức tạp |
+| Query and index tuning | Reduces CPU, I/O, and lock duration | Requires workload understanding and index maintenance |
+| Scaling DB hardware | Increases single-node capacity | Hardware ceiling and potential downtime |
+| Caching | Cuts DB reads for cacheable data | Must manage expiration, invalidation, and stale data |
+| Read replicas | Offloads a portion of read queries | Replication lag; unsuitable for reads needing immediate post-write freshness |
+| Queues and workers | Decouples background work from sync requests, smooths spikes | Async handling, retries, ordering, and idempotency |
+| Single-DB partitioning | Organizes large tables into manageable partitions | Needs partition key selection and skew avoidance |
+| Sharding | Splits data and write load across multiple DB nodes | Routing, cross-shard transactions, data migration, operational complexity |
 
-Read replica không tự động làm mọi truy vấn nhanh hơn. Nếu ứng dụng ghi liên tục hoặc cần đọc dữ liệu vừa ghi với độ mới tuyệt đối, độ trễ replication có thể khiến replica không phù hợp. Cache cũng không phù hợp với mọi dữ liệu; trạng thái tài chính hoặc tồn kho cần chính sách nhất quán rõ ràng.
+Read replicas do not automatically speed up every query. When applications write heavily or require strict post-write freshness, replication lag can disqualify replicas. Caching does not fit every dataset either; financial balances or inventory counts require explicit consistency policies.
 
-## 12. Cái giá của phân tán
+## 12. The Cost of Distribution
 
-Khi chuyển từ một nút sang nhiều nút, mạng trở thành một phần của đường đi xử lý. Mạng có thể chậm, mất gói, phân vùng hoặc làm một thành phần không thể truy cập trong khi các thành phần khác vẫn hoạt động. Hệ thống phải xử lý các trạng thái trung gian và kết quả không chắc chắn.
+Moving from one node to multiple nodes puts the network directly on the execution path. Networks can be slow, drop packets, partition, or make one component unreachable while others keep running. Systems must handle intermediate states and uncertain outcomes.
 
-Những vấn đề thường xuất hiện gồm:
+Recurring challenges include:
 
-- **Độ trễ giao tiếp:** gọi một dịch vụ khác tốn thời gian và có thể cộng dồn qua nhiều hop.
-- **Lỗi từng phần:** API có thể hoạt động trong khi DB, queue hoặc một node khác không sẵn sàng.
-- **Nhất quán dữ liệu:** các bản sao có thể cập nhật không cùng thời điểm; đọc ở replica có thể thấy dữ liệu cũ.
-- **Giao dịch liên dịch vụ:** một nghiệp vụ cần cập nhật nhiều DB không còn được bảo vệ bằng một transaction cục bộ duy nhất.
-- **Trùng lặp và thứ tự thông điệp:** message có thể được gửi lại, đến trễ hoặc xử lý nhiều lần; consumer cần idempotency và cơ chế theo dõi.
-- **Vận hành:** cần service discovery, cấu hình, secrets, logging, tracing, metric, cảnh báo, triển khai và rollback nhiều thành phần.
-- **Kiểm thử:** lỗi mạng, failover, replica lag và trạng thái phục hồi khó tái hiện hơn trong môi trường đơn máy.
+- **Communication latency:** calling another service adds latency that compounds across hops.
+- **Partial failures:** an API may stay up while a DB, queue, or peer node goes down.
+- **Data consistency:** copies may update at different times; reading a replica can return stale data.
+- **Cross-service transactions:** workflows spanning multiple DBs are no longer protected by one local transaction.
+- **Message duplication and ordering:** messages can arrive late, repeat, or arrive out of order; consumers need idempotency and tracking.
+- **Operations:** requires service discovery, configuration, secrets, logging, tracing, metrics, alerting, deployments, and rollbacks across components.
+- **Testing:** network faults, failovers, replica lag, and recovery states are harder to reproduce than single-machine tests.
 
-Một hệ phân tán tốt phải có lý do rõ ràng cho từng ranh giới. Nếu tách dịch vụ chỉ để chia thư mục mã nguồn, nhưng các phần luôn phải gọi nhau đồng bộ và cập nhật cùng dữ liệu, chi phí mạng và phối hợp có thể vượt lợi ích.
+A well-designed distributed system has clear justification for every boundary. Splitting services solely to organize source directories when components must always call each other synchronously and mutate the same data creates network and coordination costs outweighing the benefits.
 
-## 13. Tính sẵn sàng khác với khả năng mở rộng
+## 13. Availability Differs from Scalability
 
-Hai mục tiêu này thường bị nhầm lẫn:
+These two goals are frequently confused:
 
-- **Khả năng mở rộng (scalability):** hệ thống xử lý được nhiều công việc hơn khi tăng tài nguyên hoặc số node.
-- **Tính sẵn sàng (availability):** hệ thống tiếp tục cung cấp dịch vụ trong khoảng thời gian yêu cầu, kể cả khi có lỗi được dự kiến.
+- **Scalability:** the system handles more work when adding resources or nodes.
+- **Availability:** the system continues delivering service over the required timeframe despite expected failures.
 
-Thêm nhiều máy ứng dụng có thể tăng thông lượng nhưng không loại bỏ điểm lỗi duy nhất nếu tất cả vẫn phụ thuộc vào một DB không có phương án phục hồi phù hợp. Ngược lại, một DB chính có standby có thể cải thiện khả năng phục hồi nhưng chưa chắc tăng thông lượng ghi.
+Adding application servers increases throughput without eliminating a single point of failure if all servers depend on one unprotected DB. Conversely, adding a standby DB improves recoverability without necessarily increasing write throughput.
 
-Backup, replication và high availability cũng là các khái niệm khác nhau:
+Backups, replication, and high availability are also distinct concepts:
 
-- **Backup** là bản sao dùng để khôi phục dữ liệu sau mất mát hoặc hỏng dữ liệu. Backup không tự động tiếp nhận lưu lượng khi máy chính hỏng.
-- **Replication** là quá trình truyền thay đổi từ node nguồn sang node đích. Bản sao có thể phục vụ đọc hoặc làm standby tùy cấu hình.
-- **Failover** là chuyển dịch vụ sang node dự phòng khi node chính không còn phục vụ được. Cần tránh split-brain, tức hai node cùng nghĩ mình là điểm ghi chính.
-- **High availability** là thiết kế tổng thể gồm dự phòng, phát hiện lỗi, chuyển đổi, giám sát và diễn tập để đáp ứng mục tiêu gián đoạn.
+- **Backup** is a copy used to restore data after loss or corruption. Backups do not automatically serve traffic when the primary host fails.
+- **Replication** is propagating changes from a source node to target nodes. Replicas may serve reads or act as standbys depending on configuration.
+- **Failover** is shifting service to a backup node when the primary can no longer serve. Split-brain—two nodes both believing they are the primary writer—must be prevented.
+- **High availability** is the holistic design combining redundancy, failure detection, failover, monitoring, and drills to meet outage targets.
 
-Ngay cả hệ thống một DB cũng cần backup và kiểm thử restore. Nếu thời gian khôi phục cho phép là vài giờ, backup và quy trình khôi phục có thể đáp ứng. Nếu yêu cầu chuyển đổi trong vài giây hoặc vài phút, cần đánh giá standby và failover; điều đó làm kiến trúc có thêm thành phần phân tán.
+Even a single-DB system needs backups and restore tests. If recovery targets allow hours, backups and restore procedures may suffice. If switching over within seconds or minutes is required, evaluate standbys and failover, which introduces distributed components to the architecture.
 
-## 14. Khung quyết định chọn kiến trúc
+## 14. Architecture Selection Decision Framework
 
-Có thể dùng trình tự sau trước khi thêm node hoặc tách DB:
+Walk through this sequence before adding nodes or splitting DBs:
 
 ```mermaid
 flowchart TD
-    A[Xác định tải, SLO và yêu cầu dữ liệu] --> B[Đo hệ thống hiện tại]
-    B --> C{Đang vi phạm SLO?}
-    C -->|Không| D[Giữ kiến trúc và tiếp tục theo dõi]
-    C -->|Có| E[Tìm điểm nghẽn cụ thể]
-    E --> F{Có thể tối ưu hoặc tăng tài nguyên một nút?}
-    F -->|Có| G[Tối ưu query, code, cache hoặc nâng cấp máy]
+    A[Define load, SLOs, and data requirements] --> B[Measure current system]
+    B --> C{Breaching SLOs?}
+    C -->|No| D[Keep current architecture and continue monitoring]
+    C -->|Yes| E[Find specific bottleneck]
+    E --> F{Can optimize or scale a single node?}
+    F -->|Yes| G[Tune queries, code, cache, or upgrade machine]
     G --> B
-    F -->|Không| H{Yêu cầu cần giải quyết là gì?}
-    H --> I[Thông lượng: scale ứng dụng, replica đọc hoặc phân vùng]
-    H --> J[Sẵn sàng: standby, failover, nhiều miền lỗi]
-    H --> K[Địa lý: triển khai vùng hoặc dữ liệu gần người dùng]
-    H --> L[Độc lập tải: tách worker hoặc dịch vụ]
-    I --> M[Đánh giá nhất quán, lỗi từng phần và vận hành]
+    F -->|No| H{Which requirement must be solved?}
+    H --> I[Throughput: scale app, read replicas, or partition]
+    H --> J[Availability: standby, failover, multiple fault domains]
+    H --> K[Geography: regional deployment or data near users]
+    H --> L[Load isolation: separate workers or services]
+    I --> M[Evaluate consistency, partial failures, and operations]
     J --> M
     K --> M
     L --> M
-    M --> N[Kiểm thử tải và diễn tập lỗi]
-    N --> O[So sánh lợi ích với chi phí]
+    M --> N[Load test and rehearse failures]
+    N --> O[Weigh benefits against costs]
 ```
 
-Một quyết định có thể được ghi lại bằng bảng ngắn:
+A decision can be captured in a brief table:
 
-| Câu hỏi | Nếu câu trả lời là “có” | Hướng xem xét |
+| Question | If Answer Is "Yes" | Direction to Consider |
 |---|---|---|
-| Một nút đáp ứng SLO ở tải đỉnh và tăng trưởng dự kiến? | Có | Giữ kiến trúc đơn giản, theo dõi khoảng dự phòng tài nguyên (headroom) |
-| Điểm nghẽn có thể giải quyết bằng tối ưu hoặc nâng cấp? | Có | Tối ưu hoặc scale theo chiều dọc trước |
-| Ứng dụng và DB tranh chấp tài nguyên? | Có | Tách tầng ứng dụng và dữ liệu |
-| Chỉ đọc mới là phần tải vượt năng lực? | Có | Cache hoặc read replica sau khi xét độ mới dữ liệu |
-| Một node hỏng gây downtime vượt mục tiêu? | Có | Dự phòng, replication và failover |
-| Dữ liệu hoặc tốc độ ghi vượt khả năng một DB sau tối ưu? | Có | Đánh giá partitioning hoặc sharding |
-| Người dùng ở nhiều vùng cần độ trễ thấp? | Có | Xem xét regional deployment và chiến lược dữ liệu |
-| Đội ngũ chưa thể vận hành thêm các thành phần? | Có | Giảm phạm vi, tự động hóa và xây năng lực trước khi mở rộng kiến trúc |
+| Does one node meet SLOs at peak load and projected growth? | Yes | Keep architecture simple; track resource headroom |
+| Can the bottleneck be solved via optimization or upgrades? | Yes | Optimize or scale vertically first |
+| Are app and DB contending for resources? | Yes | Separate application and data tiers |
+| Is read load alone exceeding capacity? | Yes | Caching or read replicas after checking freshness requirements |
+| Does one node failure cause downtime exceeding target? | Yes | Redundancy, replication, and failover |
+| Do data size or write rates exceed one optimized DB? | Yes | Evaluate partitioning or sharding |
+| Do users across regions need low latency? | Yes | Evaluate regional deployment and data strategy |
+| Is the team unready to operate more components? | Yes | Reduce scope, automate, and build capability before expanding architecture |
 
-Quyết định nên gắn với một giả thuyết có thể kiểm chứng, ví dụ: “Read replica sẽ giảm p95 của truy vấn báo cáo vì tải đọc đang chiếm phần lớn I/O của DB chính”. Sau khi triển khai, đo lại cùng loại tải để xác nhận giả thuyết. Tránh dùng những mục tiêu chung chung như “kiến trúc phải hiện đại” làm lý do phân tán.
+Decisions should rest on testable hypotheses, such as: "A read replica will lower reporting query p95 because read load drives most of the primary DB's I/O." After deploying, re-measure the same workload to verify the hypothesis. Avoid vague justifications like "the architecture needs to be modern" as reasons to distribute.
 
-## 15. Ví dụ: ứng dụng quản lý đơn hàng cho một cửa hàng
+## 15. Example: Store Order-Management Application
 
-Một cửa hàng có một ứng dụng quản lý sản phẩm, đơn hàng và tồn kho. Mỗi đơn hàng cập nhật trạng thái đơn và giảm số lượng tồn kho trong cùng một giao dịch. Người dùng chủ yếu ở một địa điểm, tải cao điểm ổn định và DB hiện tại đáp ứng độ trễ mục tiêu.
+A store runs an application managing products, orders, and inventory. Each order updates order status and decrements inventory within a single transaction. Users are mostly in one location, peak load is steady, and the current DB meets latency targets.
 
-Ở giai đoạn này, một ứng dụng và một DB quan hệ có thể là lựa chọn phù hợp. Transaction giúp cập nhật đơn hàng và tồn kho nguyên tử; truy vấn có thể join sản phẩm, đơn hàng và khách hàng; backup có thể được thực hiện tập trung. Đội ngũ ít thành phần cần triển khai và giám sát.
+At this stage, one application and one relational DB can be an appropriate choice. Transactions update orders and inventory atomically; queries join products, orders, and customers; backups run centrally. The team has few components to deploy and monitor.
 
-Sau một thời gian, cửa hàng mở thêm kênh bán trực tuyến và lượng đọc tăng mạnh. Trước tiên cần đo xem tải đọc có chiếm phần lớn DB hay không, tối ưu truy vấn và cache dữ liệu danh mục. Nếu báo cáo đọc nặng ảnh hưởng tới giao dịch ghi, có thể chuyển báo cáo sang read replica hoặc kho phân tích riêng, sau khi chấp nhận độ trễ đồng bộ phù hợp.
+Later, the store opens an online channel and read traffic surges. First, measure whether reads dominate DB load, optimize queries, and cache catalog data. If heavy reporting reads hurt write transactions, move reporting to a read replica or separate analytics store once acceptable sync lag is agreed upon.
 
-Nếu lượng người dùng tăng khiến tầng API trở thành nút thắt nhưng DB vẫn còn dư năng lực, có thể chạy nhiều replica ứng dụng phía sau load balancer và giữ một DB chính. Nếu DB ghi trở thành nút thắt sau khi tối ưu, lúc đó mới đánh giá partitioning hoặc sharding dựa trên khóa phân vùng, kiểu truy vấn và yêu cầu giao dịch. Mỗi bước mở rộng giải quyết một giới hạn đã đo được.
+If user growth makes the API tier a bottleneck while the DB still has spare capacity, run multiple application replicas behind a load balancer while keeping one primary DB. Only if write traffic saturates the DB after tuning should partitioning or sharding be evaluated based on partition keys, query patterns, and transaction requirements. Each scaling step addresses a measured limit.
 
-Nếu cửa hàng cần dịch vụ hoạt động liên tục khi máy DB hỏng, cần thêm standby hoặc cơ chế HA (high availability, tính sẵn sàng cao) và diễn tập failover. Đây là nhu cầu về tính sẵn sàng, khác với nhu cầu tăng thông lượng. Backup vẫn cần thiết để khôi phục sau lỗi logic hoặc xóa nhầm dữ liệu.
+If the store requires uninterrupted operation if the DB host fails, add a standby or HA setup and rehearse failover. That is an availability need, distinct from throughput scaling. Backups remain essential to recover from logic bugs or accidental deletions.
 
-## 16. Những sai lầm khi quyết định phân tán
+## 16. Mistakes When Deciding to Distribute
 
-- **Tách dịch vụ quá sớm:** thêm nhiều deployable unit khi tải, ranh giới nghiệp vụ và quyền sở hữu dữ liệu chưa rõ.
-- **Dùng số người dùng làm thước đo duy nhất:** số người dùng không cho biết request đồng thời, kiểu truy vấn hoặc tải nền.
-- **Đánh đồng CPU thấp với hệ thống còn khỏe:** ứng dụng có thể đang chờ DB lock, I/O, network hoặc pool connection.
-- **Tăng máy nhưng không tìm điểm nghẽn:** thêm replica ứng dụng không giúp nếu tất cả request vẫn chờ cùng một DB đang bão hòa.
-- **Tạo read replica nhưng không xét replication lag:** báo cáo hoặc màn hình vừa ghi có thể hiển thị dữ liệu cũ.
-- **Sharding chỉ để chia bảng lớn:** nếu truy vấn thường xuyên cần ghép dữ liệu giữa shard, chi phí phối hợp có thể rất cao.
-- **Coi backup là HA:** backup hỗ trợ phục hồi dữ liệu nhưng không tự động tiếp nhận request.
-- **Bỏ qua chi phí vận hành:** mỗi node và dịch vụ mới cần giám sát, cập nhật, bảo mật, backup hoặc quy trình phục hồi phù hợp.
-- **Không thử phục hồi:** cấu hình dự phòng chưa được diễn tập có thể không hoạt động khi sự cố thật xảy ra.
+- **Splitting services prematurely:** adding deployable units before load, business boundaries, and data ownership are clear.
+- **Using user count as the sole metric:** user count reveals nothing about concurrent requests, query patterns, or background load.
+- **Equating low CPU with a healthy system:** the app might be waiting on DB locks, I/O, networks, or connection pools.
+- **Adding machines without finding the bottleneck:** adding app replicas does not help if every request waits on the same saturated DB.
+- **Adding read replicas without accounting for replication lag:** reports or post-write screens may display stale data.
+- **Sharding merely to split a big table:** if queries frequently join across shards, coordination overhead can become severe.
+- **Treating backups as HA:** backups restore data, but do not automatically take over live requests.
+- **Ignoring operational cost:** every new node and service requires monitoring, patching, security, backups, or recovery workflows.
+- **Never testing recovery:** un-rehearsed redundancy setups often fail during real incidents.
 
-## 17. Tự kiểm tra
+## 17. Self-Check
 
-**Tình huống 1:** Một ứng dụng nội bộ có 200 người dùng, p95 thấp hơn mục tiêu, CPU và I/O còn dư ở giờ cao điểm, dữ liệu tăng chậm. Có cần chuyển ngay sang microservices và sharding không?
+**Scenario 1:** An internal app has 200 users, p95 below target, spare CPU and I/O at peak hours, and slow data growth. Should it move immediately to microservices and sharding?
 
-**Gợi ý:** Chưa có bằng chứng về giới hạn cần giải quyết. Một máy ứng dụng và một DB có thể đáp ứng tốt; tiếp tục theo dõi tải và tăng trưởng là hợp lý.
+**Hint:** There is no evidence of a limit needing resolution. One app host and one DB can serve well; continuing to monitor load and growth is reasonable.
 
-**Tình huống 2:** Nhiều replica ứng dụng đã được thêm nhưng p99 vẫn tăng. DB cho thấy lock wait và truy vấn chậm tăng mạnh. Vì sao scale tầng ứng dụng không giải quyết được?
+**Scenario 2:** Multiple app replicas were added yet p99 keeps rising. DB metrics show surging lock waits and slow queries. Why did scaling the app tier fail to fix it?
 
-**Gợi ý:** Tất cả replica vẫn dùng chung DB. Tăng replica có thể tăng số truy vấn đồng thời và làm DB chịu áp lực lớn hơn. Cần tối ưu query, transaction và giới hạn đồng thời trước khi xem xét phân vùng dữ liệu.
+**Hint:** All replicas share the same DB. Adding replicas can increase concurrent queries and put heavier pressure on the DB. Tune queries, transactions, and concurrency limits before considering data partitioning.
 
-**Tình huống 3:** Một hệ thống có thông lượng ghi thấp nhưng yêu cầu chuyển sang máy dự phòng trong vòng một phút nếu máy chính hỏng. Đây là bài toán gì?
+**Scenario 3:** A system has low write throughput yet requires switching to a backup host within one minute if the primary fails. What kind of problem is this?
 
-**Gợi ý:** Đây chủ yếu là yêu cầu sẵn sàng và thời gian phục hồi, không phải tăng thông lượng. Cần đánh giá standby, replication, failover, split-brain và diễn tập khôi phục.
+**Hint:** Primarily an availability and recovery-time requirement, not throughput scaling. Evaluate standby, replication, failover, split-brain prevention, and recovery drills.
 
-**Tình huống 4:** Một ứng dụng có người dùng ở nhiều quốc gia và yêu cầu dữ liệu phản hồi rất nhanh tại từng khu vực. Vì sao triển khai nhiều vùng có thể làm bài toán khó hơn?
+**Scenario 4:** An application has users across multiple countries requiring very fast responses in each region. Why can multi-region deployment complicate the problem?
 
-**Gợi ý:** Cần định tuyến tới vùng phù hợp, sao chép dữ liệu, xử lý độ trễ đồng bộ, xung đột ghi và sự cố liên vùng. Lợi ích về độ trễ phải được cân nhắc với chi phí nhất quán và vận hành.
+**Hint:** Requires routing to the right region, replicating data, handling sync lag, write conflicts, and cross-region outages. Latency gains must be weighed against consistency and operational costs.
 
-**Tình huống 5:** Trước khi thêm read replica, cần biết điều gì?
+**Scenario 5:** Before adding a read replica, what must be known?
 
-**Gợi ý:** Xác định tỷ lệ đọc/ghi, loại truy vấn có thể chuyển, yêu cầu đọc ngay sau ghi, mức replication lag chấp nhận được, năng lực DB chính và cách ứng dụng chọn nguồn đọc.
+**Hint:** Determine read/write ratio, which queries can be offloaded, read-after-write requirements, tolerated replication lag, primary DB capacity, and how the application selects read targets.
 
-Khi biết xác định SLO, đo tải và tìm đúng điểm nghẽn, người học có thể chọn giữ một máy, nâng cấp một nút, tách tầng, thêm bản sao hoặc phân vùng dữ liệu theo nhu cầu thực tế. Năng lực thiết kế hệ thống phân tán bắt đầu từ việc nhận ra lúc nào chưa cần phân tán và chỉ chấp nhận độ phức tạp mới khi lợi ích có thể đo lường được.
+By defining SLOs, measuring load, and pinpointing bottlenecks, learners can choose to stay on one machine, upgrade a node, separate tiers, add replicas, or partition data based on real needs. Distributed systems design begins with recognizing when distribution is unnecessary and accepting new complexity only for measurable gain.

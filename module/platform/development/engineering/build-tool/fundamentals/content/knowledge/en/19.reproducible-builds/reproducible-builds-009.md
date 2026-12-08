@@ -1,36 +1,36 @@
-# So sánh checksum và truy tìm nguyên nhân artifact khác nhau
+# Comparing Checksums and Tracing Why Artifacts Differ
 
-Trong một quy trình build có thể xuất hiện nhiều bản artifact được tạo từ cùng một mã nguồn: bản build trên máy lập trình viên, bản build trên CI, bản tải từ repository hoặc bản được chuyển sang môi trường triển khai. Nếu các file này có kích thước khác nhau hoặc không có cùng checksum, nhóm cần xác định chúng có thực sự khác nội dung hay chỉ khác metadata đóng gói.
+In a build workflow, multiple copies of an artifact can exist from the same source code: a build on a developer's machine, a build on CI, a copy downloaded from a repository, or a copy promoted to a deployment environment. If these files differ in size or do not share the same checksum, the team must determine whether they genuinely differ in content or only in packaging metadata.
 
-**Checksum** là giá trị được tính từ nội dung của một file bằng thuật toán băm. So sánh checksum giúp xác định hai file có cùng byte hay không. Tuy nhiên, checksum chỉ cho biết sự khác biệt; nó không tự giải thích vì sao artifact khác nhau, ai đã tạo ra artifact hoặc artifact có đúng với mã nguồn dự kiến hay không.
+A **checksum** is a value computed from a file's contents using a hash algorithm. Comparing checksums tells you whether two files have identical bytes. However, a checksum only detects differences; it does not by itself explain why artifacts differ, who built the artifact, or whether the artifact matches expected source code.
 
-Để truy tìm nguyên nhân, cần kết hợp checksum với thông tin nguồn, cấu hình build, dependency đã phân giải, môi trường thực thi và việc so sánh cấu trúc bên trong archive. Đây là một phần quan trọng của tính tái lập: cùng source, dependency và điều kiện build được kiểm soát nên tạo ra artifact có nội dung giống nhau.
+To trace the root cause, combine checksums with source info, build configuration, resolved dependencies, execution environment, and comparison of internal archive structure. This is a key part of reproducibility: identical source, dependencies, and controlled build conditions should yield identical artifact contents.
 
-## 1. Checksum là gì?
+## 1. What Is a Checksum?
 
-Checksum là một giá trị được tính từ dữ liệu đầu vào. Trong quy trình phát hành phần mềm, người ta thường dùng hàm băm mật mã như SHA-256 để tạo dấu vân tay cho artifact.
+A checksum is a value computed from input data. In software release workflows, cryptographic hash functions such as SHA-256 are commonly used to create a fingerprint for an artifact.
 
-Ví dụ, file `order-service.jar` có thể tạo ra một chuỗi SHA-256 như:
+For example, `order-service.jar` might produce a SHA-256 string like:
 
 ```text
 9a1d...e42c  order-service.jar
 ```
 
-Chuỗi thực tế có độ dài 64 ký tự hex đối với SHA-256. Chỉ cần một byte trong file thay đổi, giá trị băm gần như chắc chắn sẽ khác.
+An actual SHA-256 string is 64 hexadecimal characters long. Changing even a single byte in the file will almost certainly change the hash value.
 
-Checksum có một số đặc điểm:
+Checksums have several properties:
 
-- Cùng một nội dung đầu vào và cùng thuật toán sẽ tạo ra cùng một giá trị băm.
-- Giá trị băm có độ dài cố định, không phụ thuộc kích thước file.
-- Không thể suy ngược thực tế nội dung ban đầu từ checksum như giải mã một bản mã.
-- Một thay đổi nhỏ trong dữ liệu thường tạo ra giá trị băm rất khác.
-- Với hàm băm mật mã mạnh như SHA-256, việc tìm hai nội dung khác nhau có cùng hash được xem là không khả thi về mặt thực tế trong các tình huống kiểm tra thông thường.
+- The same input content and the same algorithm produce the same hash value.
+- The hash value has a fixed length, independent of file size.
+- You cannot practically reverse-engineer original content from a checksum like decrypting ciphertext.
+- A tiny change in data typically produces a vastly different hash value.
+- With strong cryptographic hashes like SHA-256, finding two different payloads with the same hash is considered practically infeasible in normal verification scenarios.
 
-Checksum không phải mã hóa và cũng không phải chữ ký số. Nó là phép đo nhận diện nội dung theo byte.
+A checksum is neither encryption nor a digital signature. It is a byte-level content identifier.
 
-## 2. Vì sao cần so sánh checksum của artifact?
+## 2. Why Compare Artifact Checksums?
 
-Giả sử một ứng dụng được build trên CI rồi tải xuống máy triển khai. Nhóm muốn xác nhận file nhận được chính là file đã được tạo và phát hành.
+Suppose an application is built on CI and then downloaded onto a deployment host. The team wants to confirm that the received file is the exact file built and published.
 
 ```text
 Source + Build configuration
@@ -48,41 +48,41 @@ Source + Build configuration
     Downloaded JAR --------> SHA-256: H2
 ```
 
-Nếu `H1` bằng `H2`, hai file có cùng nội dung byte theo thuật toán đã dùng. Điều đó giúp phát hiện file bị thay đổi hoặc hỏng trong quá trình lưu trữ, truyền tải hay sao chép.
+If `H1` equals `H2`, both files have identical byte contents under the chosen algorithm. This catches files modified or corrupted during storage, transfer, or copying.
 
-Các trường hợp checksum hữu ích:
+Cases where checksums are useful:
 
-- So sánh artifact được tạo trên hai máy build.
-- Xác nhận file tải từ repository giống file đã phát hành.
-- Kiểm tra file không bị thay đổi sau khi chuyển giữa các môi trường.
-- Phát hiện sự khác biệt giữa artifact của hai commit hoặc hai pipeline.
-- Xác nhận cache hoặc bước copy đã cung cấp đúng file mong đợi.
-- Ghi nhận định danh nội dung của artifact trong release manifest hoặc hồ sơ phát hành.
+- Comparing artifacts produced on two build machines.
+- Confirming a file downloaded from a repository matches the published file.
+- Verifying a file was not altered after moving across environments.
+- Detecting differences between artifacts of two commits or two pipelines.
+- Confirming a cache or copy step supplied the expected file.
+- Recording an artifact's content identifier in a release manifest or release record.
 
-Checksum đặc biệt hữu ích khi cần chứng minh hai file giống nhau theo byte. Nếu hash khác nhau, bước tiếp theo là tìm xem byte nào khác và thay đổi bắt nguồn từ đâu.
+Checksums are especially helpful when proving two files are byte-identical. If hashes differ, the next step is finding which bytes differ and where the change originated.
 
-## 3. Tính checksum bằng SHA-256
+## 3. Computing Checksums with SHA-256
 
 ### 3.1. Linux
 
-Trên nhiều hệ thống Linux có lệnh `sha256sum`:
+Many Linux systems provide `sha256sum`:
 
 ```bash
-# Tạo checksum
+# Compute checksum
 sha256sum order-service.jar
 
-# Lưu checksum ra file bên cạnh artifact
+# Save checksum to a sidecar file next to the artifact
 sha256sum order-service.jar > order-service.jar.sha256
 
-# Kiểm tra file theo checksum đã lưu
+# Verify file against saved checksum
 sha256sum -c order-service.jar.sha256
 ```
 
-Nếu file không thay đổi, lệnh kiểm tra thường hiển thị `OK`. Nếu nội dung khác, kết quả sẽ báo `FAILED` hoặc trạng thái tương ứng.
+If the file has not changed, verification typically prints `OK`. If content differs, it reports `FAILED` or a corresponding status.
 
 ### 3.2. macOS
 
-Có thể dùng `shasum`:
+You can use `shasum`:
 
 ```bash
 shasum -a 256 order-service.jar
@@ -90,17 +90,17 @@ shasum -a 256 order-service.jar > order-service.jar.sha256
 shasum -a 256 -c order-service.jar.sha256
 ```
 
-Tham số `-a 256` chọn SHA-256. Không nên chỉ dựa vào tên file checksum; cần chắc chắn thuật toán được ghi rõ và giống nhau ở cả hai phía.
+The `-a 256` flag selects SHA-256. Do not rely only on the checksum filename; ensure the algorithm is explicitly specified and matches on both sides.
 
 ### 3.3. Windows PowerShell
 
-PowerShell cung cấp `Get-FileHash`:
+PowerShell provides `Get-FileHash`:
 
 ```powershell
 Get-FileHash .\order-service.jar -Algorithm SHA256
 ```
 
-Kết quả có các trường `Algorithm`, `Hash` và `Path`. Có thể tính cho hai artifact:
+Output includes `Algorithm`, `Hash`, and `Path` fields. You can compute hashes for two artifacts:
 
 ```powershell
 $first = Get-FileHash .\build-a\order-service.jar -Algorithm SHA256
@@ -109,104 +109,104 @@ $second = Get-FileHash .\build-b\order-service.jar -Algorithm SHA256
 $first.Hash -eq $second.Hash
 ```
 
-Kết quả `True` cho biết hai file có cùng SHA-256; `False` cho biết chúng khác nhau theo byte.
+`True` indicates both files have the same SHA-256; `False` indicates they differ at the byte level.
 
-### 3.4. Chọn thuật toán phù hợp
+### 3.4. Choosing the Right Algorithm
 
-Đối với kiểm tra artifact hiện nay, ưu tiên SHA-256 hoặc thuật toán mạnh hơn được tổ chức hỗ trợ. Tránh dùng MD5 hoặc SHA-1 làm cơ chế xác thực bảo mật vì chúng không còn đáp ứng yêu cầu chống va chạm mật mã hiện đại.
+For modern artifact verification, prefer SHA-256 or stronger algorithms supported by your organization. Avoid MD5 or SHA-1 for security verification because they no longer meet modern collision-resistance requirements.
 
-CRC32 hoặc checksum đơn giản có thể phát hiện một số lỗi truyền tải ngẫu nhiên, nhưng không phù hợp để xác thực artifact trước nguy cơ bị cố ý thay đổi. Khi quy trình yêu cầu tính toàn vẹn có ý nghĩa bảo mật, hãy dùng hash mật mã và nguồn checksum đáng tin cậy.
+CRC32 or simple checksums can catch some accidental transmission errors, but are unsuitable for verifying artifacts against intentional tampering. When a workflow requires security-meaningful integrity, use cryptographic hashes and a trusted checksum source.
 
-## 4. Đọc kết quả so sánh checksum
+## 4. Interpreting Checksum Comparison Results
 
-Giả sử hai lần build tạo ra:
+Suppose two builds produce:
 
 ```text
 Build A: 2f3a...9b10
 Build B: 2f3a...9b10
 ```
 
-Hai artifact giống nhau theo byte với SHA-256. Có thể tiếp tục dùng artifact đã xác minh theo quy trình phát hành.
+Both artifacts are byte-identical under SHA-256. You can proceed with using the verified artifact per release workflow.
 
-Nếu kết quả là:
+If the result is:
 
 ```text
 Build A: 2f3a...9b10
 Build B: 81ce...41af
 ```
 
-Hai file khác nhau. Chưa thể kết luận mã nguồn khác, dependency khác hay có lỗi bảo mật. Hash chỉ cho biết nội dung byte không giống nhau.
+The two files differ. You cannot yet conclude source code differs, dependencies differ, or a security issue occurred. The hash only indicates the byte contents are not identical.
 
-Nên phân biệt ba trường hợp:
+Distinguish three cases:
 
-1. **Checksum giống nhau:** hai file giống nhau theo byte; đây là bằng chứng mạnh về tính đồng nhất nội dung.
-2. **Checksum khác nhưng nội dung sau giải nén giống nhau:** có thể khác metadata archive như timestamp, thứ tự entry, cách nén hoặc phần metadata bên ngoài nội dung file.
-3. **Checksum khác và có entry bên trong khác nhau:** cần xác định entry nào thay đổi, sau đó truy tìm nguồn sinh ra entry đó.
+1. **Matching checksums:** both files are byte-identical; this is strong evidence of content uniformity.
+2. **Differing checksums, identical extracted contents:** archive metadata may differ, such as timestamps, entry order, compression, or metadata outside file content.
+3. **Differing checksums with differing internal entries:** identify which entry changed, then trace the source generating that entry.
 
-Một JAR là ZIP archive. Vì vậy, hai JAR có thể chứa cùng `.class` và resource nhưng khác byte do thời gian sửa file được ghi trong ZIP header hoặc thứ tự entry. Ngược lại, hai archive có cùng số lượng entry và kích thước gần nhau vẫn có thể chứa bytecode khác.
+A JAR is a ZIP archive. Thus, two JARs can contain identical `.class` files and resources yet differ in bytes due to file modification times stored in ZIP headers or entry ordering. Conversely, two archives with the same entry count and nearly identical sizes can still contain different bytecode.
 
-## 5. Checksum không chứng minh nguồn gốc artifact
+## 5. Checksums Do Not Prove Artifact Provenance
 
-Giả sử một máy chủ cung cấp hai file:
+Suppose a server provides two files:
 
 ```text
 order-service.jar
 order-service.jar.sha256
 ```
 
-Người nhận tải cả hai file từ cùng một nguồn rồi tính hash. Nếu giá trị khớp, file JAR phù hợp với checksum mà nguồn đó cung cấp. Nhưng nếu nguồn bị xâm nhập và kẻ tấn công thay cả JAR lẫn file checksum, phép kiểm tra vẫn có thể thành công.
+A recipient downloads both files from the same source and computes the hash. If values match, the JAR matches the checksum supplied by that source. However, if the source is compromised and an attacker replaces both the JAR and the checksum file, the check will still pass.
 
-Vì vậy, cần phân biệt:
+Therefore, distinguish:
 
-| Cơ chế | Trả lời câu hỏi nào? | Giới hạn |
+| Mechanism | Question Answered | Limitation |
 |---|---|---|
-| Checksum/hash | File có cùng nội dung byte với giá trị hash tham chiếu không? | Không tự chứng minh ai tạo hoặc công bố hash |
-| Chữ ký số | Nội dung có được ký bởi khóa tương ứng với chứng thư/khóa công khai đã tin cậy không? | Cần quản lý khóa và chuỗi tin cậy đúng |
-| Build provenance/attestation | Artifact được tạo từ nguồn, quy trình và môi trường nào? | Cần hệ thống tạo và xác minh provenance đáng tin cậy |
-| Reproducible build | Có thể tạo lại artifact tương đương byte từ đầu vào đã kiểm soát không? | Cần kiểm soát cả nguồn, dependency và yếu tố môi trường ảnh hưởng output |
+| Checksum/hash | Does the file have the same bytes as the reference hash? | Does not prove who created or published the hash |
+| Digital signature | Was the content signed by the key matching a trusted certificate/public key? | Requires proper key management and trust chains |
+| Build provenance/attestation | Which source, process, and environment produced the artifact? | Requires a trustworthy provenance generation and verification system |
+| Reproducible build | Can a byte-equivalent artifact be recreated from controlled inputs? | Requires controlling source, dependencies, and output-affecting environment factors |
 
-Nếu cần xác nhận artifact do tổ chức phát hành, hãy lấy checksum từ một kênh được xác thực độc lập hoặc xác minh chữ ký số/attestation. Không coi một file `.sha256` đặt cạnh artifact trên cùng nguồn không tin cậy là bằng chứng đầy đủ về nguồn gốc.
+When confirming an artifact came from your organization, obtain checksums via an independently authenticated channel or verify digital signatures/attestations. Do not treat a `.sha256` file sitting next to an artifact on an untrusted source as sufficient proof of origin.
 
-## 6. Checksum và chữ ký số JAR
+## 6. Checksums and JAR Digital Signatures
 
-JAR hỗ trợ ký nội dung bằng công cụ `jarsigner`. Chữ ký số giúp xác minh nội dung được ký và danh tính khóa ký theo trust policy.
+JARs support content signing via `jarsigner`. Digital signatures verify signed content and signer key identity per trust policy.
 
-Kiểm tra chữ ký:
+Verify signature:
 
 ```bash
 jarsigner -verify -verbose -certs order-service.jar
 ```
 
-Để kết quả có ý nghĩa, cần xem thông tin signer, chứng thư, trạng thái tin cậy và cảnh báo của công cụ. Việc một archive có chữ ký hợp lệ về mặt toán học không tự động chứng minh signer là tổ chức mà người nhận tin cậy.
+For meaningful results, inspect signer details, certificates, trust status, and tool warnings. A mathematically valid signature on an archive does not automatically mean the signer is an organization the recipient trusts.
 
-Chữ ký số và checksum có thể được dùng cùng nhau:
+Digital signatures and checksums can be used together:
 
-- SHA-256 giúp so sánh hoặc xác nhận nội dung file theo một giá trị đã biết.
-- Chữ ký số giúp xác minh file được ký bởi khóa tương ứng.
-- Provenance bổ sung thông tin về source commit, build workflow, builder và đầu vào.
+- SHA-256 compares or confirms file content against a known value.
+- Digital signatures verify the file was signed by the corresponding key.
+- Provenance adds details about source commit, build workflow, builder, and inputs.
 
-Nếu chỉnh sửa entry trong một JAR đã ký, chữ ký của entry đó có thể không còn hợp lệ. Vì vậy, thứ tự phát hành thường là hoàn tất đóng gói, ký artifact, sau đó tính checksum của file cuối cùng để công bố. Khi điều tra tính tái lập, cũng có thể so sánh JAR trước bước ký để tách khác biệt do đóng gói khỏi khác biệt do quy trình ký.
+Modifying an entry inside a signed JAR invalidates that entry's signature. Therefore, release workflows typically finish packaging, sign the artifact, and then compute the checksum of the final file for publication. When investigating reproducibility, also compare JARs before the signing step to separate packaging differences from signing differences.
 
-## 7. So sánh artifact trước khi tìm nguyên nhân
+## 7. Verifying the Right Artifacts Before Tracing Causes
 
-Trước tiên, hãy chắc chắn đang so sánh đúng hai file:
+First ensure you are comparing the right two files:
 
-- Cùng loại artifact, ví dụ cả hai đều là JAR ứng dụng, không so JAR với ZIP distribution.
-- Cùng mô-đun và cùng classifier.
-- Cùng phiên bản hoặc cùng source commit nếu mục tiêu là kiểm tra tính tái lập.
-- Đã hoàn tất mọi bước đóng gói và ký theo cùng quy trình.
-- Không vô tình so một file cũ trong cache với artifact mới.
+- Same artifact type (e.g., both are application JARs, not comparing a JAR against a ZIP distribution).
+- Same module and same classifier.
+- Same version or same source commit if testing reproducibility.
+- All packaging and signing steps completed using the same process.
+- Not accidentally comparing an old cached file against a fresh artifact.
 
-Ghi lại tên, kích thước, thời gian tạo, đường dẫn và checksum của từng file. Thông tin này giúp tránh so nhầm artifact trước/sau khi ký hoặc nhầm output của một task với output phát hành.
+Record each file's name, size, creation time, path, and checksum. This prevents accidentally comparing a pre-signed artifact with a post-signed one or mistaking an intermediate task output for the release artifact.
 
-Ví dụ Linux:
+Linux example:
 
 ```bash
 ls -l build-a/order-service.jar build-b/order-service.jar
 sha256sum build-a/order-service.jar build-b/order-service.jar
 ```
 
-Ví dụ PowerShell:
+PowerShell example:
 
 ```powershell
 Get-Item .\build-a\order-service.jar, .\build-b\order-service.jar |
@@ -215,13 +215,13 @@ Get-Item .\build-a\order-service.jar, .\build-b\order-service.jar |
 Get-FileHash .\build-a\order-service.jar, .\build-b\order-service.jar -Algorithm SHA256
 ```
 
-Thời gian file trên filesystem không nhất thiết là timestamp được lưu bên trong archive. Không dùng `LastWriteTime` làm bằng chứng duy nhất về thời điểm nội dung được tạo.
+Filesystem timestamps are not necessarily the timestamps stored inside the archive. Do not use `LastWriteTime` as the sole evidence of when contents were built.
 
-## 8. Truy tìm khác biệt bên trong JAR/ZIP
+## 8. Tracing Differences Inside a JAR/ZIP
 
-### 8.1. Liệt kê entry
+### 8.1. Listing Entries
 
-Dùng `jar tf` để xem danh sách entry:
+Use `jar tf` to inspect the entry list:
 
 ```bash
 jar tf build-a/order-service.jar > entries-a.txt
@@ -229,22 +229,22 @@ jar tf build-b/order-service.jar > entries-b.txt
 diff -u entries-a.txt entries-b.txt
 ```
 
-Nếu danh sách khác nhau, có entry được thêm, xóa hoặc đổi tên. Nếu danh sách giống nhau, nội dung byte của một hoặc nhiều entry vẫn có thể khác.
+If lists differ, entries were added, removed, or renamed. If lists match, the byte contents of one or more entries may still differ.
 
-### 8.2. Xem kích thước và metadata archive
+### 8.2. Inspecting Sizes and Archive Metadata
 
-Với công cụ ZIP như `unzip` hoặc `zipinfo`:
+With ZIP utilities like `unzip` or `zipinfo`:
 
 ```bash
 unzip -lv build-a/order-service.jar
 unzip -lv build-b/order-service.jar
 ```
 
-Có thể quan sát kích thước nén, kích thước chưa nén và timestamp của entry. Nếu nội dung entry có vẻ giống nhau nhưng metadata khác, timestamp hoặc cách nén có thể là nguyên nhân khiến checksum toàn archive khác.
+You can observe compressed size, uncompressed size, and entry timestamps. If entry contents appear identical while metadata differs, timestamps or compression method may explain why archive checksums differ.
 
-### 8.3. Giải nén và so sánh từng entry
+### 8.3. Extracting and Comparing Every Entry
 
-Có thể giải nén hai JAR vào hai thư mục riêng:
+Extract both JARs into separate directories:
 
 ```bash
 mkdir extracted-a extracted-b
@@ -253,119 +253,119 @@ unzip -q build-b/order-service.jar -d extracted-b
 diff -ru extracted-a extracted-b
 ```
 
-Nếu `diff` không báo khác biệt, các entry đã giải nén giống nhau theo nội dung mà công cụ so sánh. Archive vẫn có thể khác do ZIP metadata hoặc cách sắp xếp/nén entry.
+If `diff` reports no differences, extracted entries are identical according to the comparison tool. The archives can still differ due to ZIP metadata or how entries were ordered/compressed.
 
-Nếu có khác biệt, output sẽ chỉ ra file nào khác. Hãy bắt đầu với entry nhỏ và dễ hiểu như `META-INF/MANIFEST.MF`, properties, JSON hoặc resource được sinh tự động. Với `.class`, cần dùng công cụ phân tích bytecode hoặc so sánh output biên dịch để xác định thay đổi.
+If differences appear, output pinpoints which files differ. Start with small, readable entries like `META-INF/MANIFEST.MF`, properties, JSON, or auto-generated resources. For `.class` files, use bytecode analysis tools or compare compilation outputs to pinpoint the change.
 
-### 8.4. Dùng công cụ so sánh chuyên sâu
+### 8.4. Using Deep Comparison Tools
 
-`diffoscope` là một công cụ có thể phân tích archive lồng nhau và chỉ ra khác biệt ở nhiều lớp như ZIP, JAR, manifest, file văn bản và binary. Khi có sẵn trong môi trường:
+`diffoscope` can inspect nested archives and surface differences across layers such as ZIP, JAR, manifests, text files, and binaries. When available in your environment:
 
 ```bash
 diffoscope build-a/order-service.jar build-b/order-service.jar
 ```
 
-Nó có thể giúp rút ngắn quá trình tìm entry khác nhau. Output của công cụ vẫn cần được diễn giải cùng thông tin build; một khác biệt về timestamp có thể là nhiễu đóng gói, trong khi khác biệt trong class hoặc resource có thể phản ánh đầu vào thực sự khác.
+It speeds up locating differing entries. Tool output still needs interpretation alongside build info; a timestamp diff might be packaging noise, whereas a class or resource diff may reflect genuinely different inputs.
 
-## 9. Những nguyên nhân thường làm artifact khác nhau
+## 9. Common Causes of Differing Artifacts
 
-### 9.1. Timestamp trong archive
+### 9.1. Timestamps in Archives
 
-JAR/ZIP có thể lưu thời gian sửa của entry. Nếu build A tạo file lúc 10:00 và build B tạo cùng file lúc 11:00, archive có thể khác byte dù nội dung `.class` không đổi.
+JARs/ZIPs can store entry modification times. If build A creates a file at 10:00 and build B creates the same file at 11:00, the archives can differ in bytes even when `.class` contents do not change.
 
-Các timestamp có thể đến từ:
+Timestamps can originate from:
 
-- Thời gian file nguồn hoặc file được copy.
-- Thời gian tạo file sinh ra trong task.
-- Timestamp được ghi vào ZIP entry.
-- Build time được nhúng trong manifest hoặc resource.
+- Source files or copied file timestamps.
+- Creation time of files generated in tasks.
+- Timestamps written into ZIP entries.
+- Build time embedded in manifests or resources.
 
-Để có archive tái lập, cần chuẩn hóa timestamp thay vì dùng thời gian hiện tại của máy build.
+For reproducible archives, normalize timestamps instead of using the build machine's current time.
 
-### 9.2. Thứ tự entry trong archive
+### 9.2. Entry Order in Archives
 
-Nếu thứ tự file được duyệt từ filesystem hoặc collection không ổn định, hai lần đóng gói có thể ghi entry theo thứ tự khác nhau. Nội dung giải nén giống nhau nhưng byte của archive khác.
+If files are traversed from a filesystem or unstable collection order, two packaging runs can write entries in different orders. Extracted contents match while archive bytes differ.
 
-Build nên sắp xếp đầu vào archive theo thứ tự xác định. Gradle cung cấp tùy chọn archive reproducibility; các plugin Maven cũng cần cấu hình và phiên bản hỗ trợ output tái lập.
+Builds should sort archive inputs deterministically. Gradle provides archive reproducibility options; Maven plugins also require configuration and versions supporting reproducible outputs.
 
-### 9.3. Dependency version hoặc artifact khác nhau
+### 9.3. Different Dependency Versions or Artifacts
 
-Hai máy có thể phân giải version khác nhau nếu build dùng version động như `1.+`, `latest.release`, metadata thay đổi hoặc repository không nhất quán. Dependency cùng tọa độ cũng có thể bị thay thế bởi artifact khác nếu repository nội bộ hoặc cache chứa nội dung không giống nhau.
+Two machines can resolve different versions if the build uses dynamic versions like `1.+`, `latest.release`, changing metadata, or inconsistent repositories. Dependencies with the same coordinates can also be replaced by different artifacts if an internal repository or cache holds differing content.
 
-Hãy kiểm tra:
+Inspect:
 
-- Version được khai báo và version thực tế được chọn.
-- Dependency constraints, platform/BOM và resolution rules.
+- Declared versions vs. actually selected versions.
+- Dependency constraints, platforms/BOMs, and resolution rules.
 - Dependency lock state.
-- Repository và mirror được sử dụng.
+- Repositories and mirrors used.
 - Checksum verification metadata.
-- Artifact classifier, variant và packaging.
+- Artifact classifier, variant, and packaging.
 
-### 9.4. Build tool, plugin hoặc JDK khác nhau
+### 9.4. Different Build Tool, Plugins, or JDK
 
-Gradle/Maven version khác nhau, plugin version khác nhau hoặc JDK/compiler khác nhau có thể tạo output khác. Compiler có thể thay đổi bytecode, metadata hoặc cách ghi debug information giữa các version.
+Different Gradle/Maven versions, different plugin versions, or different JDKs/compilers can produce different outputs. Compilers can change bytecode, metadata, or how debug information is emitted across versions.
 
-Hãy so sánh Wrapper, Maven Wrapper, plugin version, JDK chạy build, Java toolchain, compiler options và release target. Chỉ ghi “đều dùng Java 21” chưa đủ; vendor hoặc bản cập nhật JDK có thể khác và plugin cũng có thể thay đổi.
+Compare the Wrapper, Maven Wrapper, plugin versions, build-running JDK, Java toolchain, compiler options, and release target. Saying "both use Java 21" is not enough; JDK vendor or patch updates can differ, and plugins can change too.
 
-### 9.5. Đường dẫn tuyệt đối và thông tin môi trường bị nhúng
+### 9.5. Embedded Absolute Paths and Environment Info
 
-Generated source, resource hoặc debug metadata có thể ghi đường dẫn workspace:
+Generated sources, resources, or debug metadata may record workspace paths:
 
 ```text
 C:\agent\_work\42\s\src\main\java\...
 ```
 
-hoặc:
+or:
 
 ```text
 /home/runner/work/order-service/order-service/src/main/java/...
 ```
 
-Nếu hai máy dùng workspace khác nhau và compiler/task ghi đường dẫn đó vào output, `.class` hoặc generated file có thể khác nhau. Cần xem compiler debug options, source map, generated metadata và khả năng chuẩn hóa đường dẫn của toolchain.
+If two machines use different workspaces and the compiler/task writes that path into output, `.class` or generated files can differ. Check compiler debug options, source maps, generated metadata, and toolchain path-normalization capabilities.
 
-### 9.6. Thời gian, timezone, locale và biến môi trường
+### 9.6. Time, Timezone, Locale, and Environment Variables
 
-Task sinh file có thể dùng `new Date()`, thời gian hiện tại, timezone, locale hoặc biến môi trường. Ví dụ, file `build-info.properties` chứa:
+File-generating tasks might use `new Date()`, current time, timezone, locale, or environment variables. For example, a `build-info.properties` file containing:
 
 ```properties
 build.time=2026-11-13T08:00:00Z
 build.host=runner-17
 ```
 
-Hai lần build sẽ khác nhau dù source giống nhau. Nếu thông tin build time/host cần thiết cho vận hành, cần quyết định có chấp nhận artifact không tái lập hay không, hoặc chuyển thông tin đó vào provenance/attestation bên ngoài artifact.
+Two builds will differ even on identical source. If build time/host info is needed for operations, decide whether to accept non-reproducible artifacts or move that information into provenance/attestations outside the artifact.
 
-Một số công cụ hỗ trợ biến môi trường `SOURCE_DATE_EPOCH` để dùng timestamp chuẩn hóa, nhưng không phải mọi Gradle plugin, Maven plugin hoặc task tự viết đều tự động tuân theo. Chỉ dựa vào biến này khi công cụ cụ thể có hỗ trợ và đã xác nhận hành vi.
+Some tools honor the `SOURCE_DATE_EPOCH` environment variable to apply a normalized timestamp, though not every Gradle plugin, Maven plugin, or custom task obeys it automatically. Rely on this variable only when the specific tool supports it and its behavior has been verified.
 
-### 9.7. Generated files và thứ tự xử lý
+### 9.7. Generated Files and Processing Order
 
-Task sinh mã, resource hoặc metadata có thể tạo output khác nhau nếu:
+Tasks generating code, resources, or metadata can yield different outputs if:
 
-- Dữ liệu đầu vào được lấy theo thứ tự không xác định.
-- Task phụ thuộc trạng thái hoặc file còn sót từ build trước.
-- File được sinh từ API bên ngoài có dữ liệu thay đổi.
-- Generator version khác nhau.
-- Task đọc thời gian, hostname, username hoặc thư mục làm việc.
-- File encoding hoặc line ending khác nhau.
+- Input data is collected in non-deterministic order.
+- Tasks depend on state or leftover files from earlier builds.
+- Files are generated from external APIs whose data changes.
+- Generator versions differ.
+- Tasks read time, hostname, username, or working directory.
+- File encoding or line endings differ.
 
-Để tái lập, cần làm cho input đầy đủ và tường minh, sắp xếp dữ liệu trước khi ghi, chỉ định encoding, tránh đọc trạng thái ẩn và dùng generator version cố định.
+For reproducibility, make inputs complete and explicit, sort data before writing, specify encoding, avoid reading hidden state, and pin generator versions.
 
-### 9.8. Manifest và metadata phát hành
+### 9.8. Manifests and Release Metadata
 
-Manifest có thể chứa `Build-Jdk`, `Implementation-Version`, `Build-Time`, `Created-By` hoặc thuộc tính do plugin thêm vào. Nếu các giá trị này thay đổi, JAR khác checksum ngay cả khi `.class` giống nhau.
+Manifests can include `Build-Jdk`, `Implementation-Version`, `Build-Time`, `Created-By`, or plugin-added attributes. If these values change, JARs get different checksums even when `.class` files match.
 
-Hãy so sánh manifest trước khi nghi ngờ compiler. Nếu metadata cần phản ánh thời điểm hoặc builder, có thể lưu trong provenance riêng; nếu cần nằm trong JAR, phải xác định rõ giá trị có được chuẩn hóa hay không.
+Compare manifests before suspecting the compiler. If metadata must reflect time or builder identity, store it in separate provenance; if it must live inside the JAR, decide explicitly whether values are normalized.
 
-### 9.9. Ký số artifact
+### 9.9. Artifact Signing
 
-Ký JAR thêm metadata/chữ ký vào archive. Nếu quy trình ký hoặc timestamping khác nhau, file cuối cùng có thể có checksum khác dù nội dung trước khi ký giống nhau.
+Signing a JAR adds metadata/signatures to the archive. If signing processes or timestamping differ, final files can have different checksums even when pre-signed contents match.
 
-Khi điều tra, so sánh artifact trước bước ký nếu có thể, rồi xác minh riêng chữ ký của artifact cuối. Không chỉnh sửa JAR sau khi ký trừ khi ký lại theo quy trình hợp lệ.
+When investigating, compare artifacts before the signing step if possible, then verify the final artifact's signature separately. Never modify a JAR after signing unless re-signing via a valid process.
 
-## 10. Tạo archive tái lập với Gradle
+## 10. Creating Reproducible Archives with Gradle
 
-Gradle cung cấp thuộc tính cho archive task để chuẩn hóa thứ tự entry và timestamp.
+Gradle provides properties on archive tasks to normalize entry ordering and timestamps.
 
-Ví dụ Groovy DSL:
+Groovy DSL example:
 
 ```groovy
 import org.gradle.api.tasks.bundling.AbstractArchiveTask
@@ -376,7 +376,7 @@ tasks.withType(AbstractArchiveTask).configureEach {
 }
 ```
 
-Ví dụ Kotlin DSL:
+Kotlin DSL example:
 
 ```kotlin
 import org.gradle.api.tasks.bundling.AbstractArchiveTask
@@ -387,20 +387,20 @@ tasks.withType<AbstractArchiveTask>().configureEach {
 }
 ```
 
-Hai thiết lập có ý nghĩa:
+Meaning of these two settings:
 
-- `preserveFileTimestamps = false`: không giữ timestamp gốc của file đầu vào trong archive theo cách làm archive thay đổi giữa các lần build.
-- `reproducibleFileOrder = true`: sắp xếp entry theo thứ tự xác định khi đóng gói.
+- `preserveFileTimestamps = false`: do not preserve original input file timestamps in the archive in a way that varies across builds.
+- `reproducibleFileOrder = true`: sort entries deterministically during packaging.
 
-Các archive task hiện đại có thể đã dùng giá trị mặc định tái lập, tùy phiên bản Gradle và task. Khai báo tường minh giúp chính sách dễ nhìn và nhất quán, nhưng cần kiểm tra plugin/task tùy chỉnh có tôn trọng các thuộc tính đó hay không.
+Modern archive tasks may already use reproducible defaults depending on Gradle version and task. Explicit declaration makes policy visible and consistent, though you must check whether custom plugins/tasks respect those properties.
 
-Hai thuộc tính này chỉ chuẩn hóa một phần đóng gói. Nếu task đã sinh ra file nội dung khác nhau hoặc dependency khác nhau, archive vẫn khác. Cần xử lý cả nguồn đầu vào và các task sinh file.
+These two properties normalize only part of packaging. If tasks already generated files with differing contents or resolved different dependencies, the archive will still differ. Fix input sources and file-generating tasks too.
 
-## 11. Tạo archive tái lập với Maven
+## 11. Creating Reproducible Archives with Maven
 
-Maven Archiver và các plugin đóng gói hỗ trợ thuộc tính `project.build.outputTimestamp` để chuẩn hóa timestamp trong archive.
+Maven Archiver and packaging plugins support the `project.build.outputTimestamp` property to normalize timestamps in archives.
 
-Ví dụ trong `pom.xml`:
+Example in `pom.xml`:
 
 ```xml
 <properties>
@@ -419,146 +419,146 @@ Ví dụ trong `pom.xml`:
 </build>
 ```
 
-Giá trị timestamp ở ví dụ được cố định. Trong quy trình thực tế, nhóm có thể lấy một timestamp ổn định từ source revision nếu plugin và quy trình đã cấu hình hỗ trợ. Không dùng thời gian hiện tại của mỗi lần build nếu mục tiêu là byte-for-byte reproducibility.
+The timestamp in the example is fixed. In real workflows, teams can derive a stable timestamp from the source revision if plugins and workflow are configured to support it. Do not use each build's current time if byte-for-byte reproducibility is the goal.
 
-Để kết quả ổn định hơn, cần khóa version Maven plugin và kiểm tra các plugin khác cũng tạo archive hoặc generated resource. `project.build.outputTimestamp` không tự chuẩn hóa mọi file mà một plugin bất kỳ tạo ra.
+For greater stability, pin Maven plugin versions and check other plugins that also create archives or generated resources. `project.build.outputTimestamp` does not automatically normalize every file produced by arbitrary plugins.
 
-## 12. Kiểm soát dependency để hai lần build dùng cùng đầu vào
+## 12. Controlling Dependencies So Two Builds Use the Same Inputs
 
-### 12.1. Dùng version cụ thể
+### 12.1. Using Explicit Versions
 
-Tránh khai báo dependency bằng version động trong build cần tái lập:
+Avoid declaring dependencies with dynamic versions in builds needing reproducibility:
 
 ```groovy
-// Dễ thay đổi theo thời điểm
+// Can change over time
 implementation 'com.example:client:1.+'
 
-// Version cụ thể
+// Explicit version
 implementation 'com.example:client:1.4.2'
 ```
 
-Version cụ thể làm cho yêu cầu rõ ràng hơn, nhưng repository vẫn có thể trả về artifact nội dung khác nhau nếu artifact bị thay thế. Do đó, cần kết hợp với checksum verification khi yêu cầu tính toàn vẹn cao.
+Explicit versions make requirements clearer, yet a repository can still return different artifact content if an artifact is replaced. Therefore, combine with checksum verification when high integrity is needed.
 
-### 12.2. Dependency locking
+### 12.2. Dependency Locking
 
-Gradle dependency locking ghi nhận version đã được chọn cho các configuration được khóa. Điều này giúp các lần build sau không tự chọn version mới chỉ vì metadata repository thay đổi.
+Gradle dependency locking records selected versions for locked configurations. This prevents future builds from picking new versions merely because repository metadata changed.
 
-Locking trả lời câu hỏi “version nào được phân giải?”. Nó không tự xác nhận file JAR tải về có byte giống lần trước. Để kiểm tra nội dung artifact, dùng dependency verification.
+Locking answers "which version was resolved?". It does not verify that the downloaded JAR has the same bytes as before. To check artifact content, use dependency verification.
 
-### 12.3. Dependency verification
+### 12.3. Dependency Verification
 
-Gradle dependency verification cho phép xác minh checksum hoặc chữ ký của dependency đã tải. Có thể tạo file metadata ban đầu bằng lệnh:
+Gradle dependency verification verifies checksums or signatures of downloaded dependencies. Generate an initial metadata file with:
 
 ```bash
 ./gradlew --write-verification-metadata sha256 build
 ```
 
-Gradle ghi nhận thông tin verification cho các artifact được resolve trong quá trình chạy. File thường nằm ở:
+Gradle records verification data for artifacts resolved during the run. The file typically lives at:
 
 ```text
 gradle/verification-metadata.xml
 ```
 
-Nhóm cần review metadata được tạo, xác nhận checksum/signature đúng nguồn, rồi commit file này. Khi build sau đó phân giải dependency, Gradle có thể kiểm tra artifact theo metadata đã tin cậy.
+Teams must review generated metadata, confirm checksums/signatures come from trusted sources, and commit the file. When later builds resolve dependencies, Gradle checks artifacts against trusted metadata.
 
-Không nên tự động tin mọi checksum được ghi nhận trong một lần build nếu nguồn repository hoặc máy build chưa được xác minh. Nếu artifact đã bị thay thế trước khi metadata được tạo, checksum mới có thể chỉ ghi nhận nội dung không mong muốn.
+Do not blindly trust every checksum recorded during a build if the repository source or build machine has not been verified. If an artifact was tampered with before metadata generation, new checksums would only record unwanted content.
 
-### 12.4. Khác biệt giữa locking và verification
+### 12.4. Differences Between Locking and Verification
 
-| Cơ chế | Kiểm soát | Không tự giải quyết |
+| Mechanism | Controls | Does Not Solve By Itself |
 |---|---|---|
-| Version Catalog | Nơi khai báo alias và version | Không khóa nội dung artifact tải về |
-| Platform/BOM/constraints | Version tương thích hoặc ràng buộc trong graph | Không xác minh checksum artifact |
-| Dependency locking | Version đã được chọn trong configuration | Không chứng minh nội dung JAR đúng |
-| Dependency verification | Checksum/chữ ký artifact đã phân giải | Không tự chọn version hoặc chứng minh source build |
-| Reproducible build | Khả năng tạo lại output giống nhau từ đầu vào được kiểm soát | Không tự xác nhận builder hoặc nguồn phát hành đáng tin cậy |
+| Version Catalog | Where aliases and versions are declared | Does not lock downloaded artifact content |
+| Platform/BOM/constraints | Compatible or constrained versions in the graph | Does not verify artifact checksums |
+| Dependency locking | Selected versions in configurations | Does not prove JAR content is valid |
+| Dependency verification | Checksums/signatures of resolved artifacts | Does not select versions or prove build source |
+| Reproducible build | Ability to recreate identical output from controlled inputs | Does not prove builder or publishing source is trustworthy |
 
-Các cơ chế này bổ sung cho nhau. Một build có thể dùng catalog, BOM, locking và verification cùng lúc.
+These mechanisms complement one another. A build can use catalogs, BOMs, locking, and verification together.
 
-## 13. Thu thập thông tin môi trường khi hai artifact khác nhau
+## 13. Collecting Environmental Info When Two Artifacts Differ
 
-Khi hai máy build tạo checksum khác nhau, hãy ghi lại đầu vào của từng lần build trước khi thay đổi cấu hình.
+When two build machines produce different checksums, capture each build's inputs before changing configuration.
 
-Thông tin cần so sánh:
+Information to compare:
 
-| Nhóm | Thông tin cần ghi nhận |
+| Group | Information to Record |
 |---|---|
-| Source | Git commit, branch/tag, trạng thái working tree, generated source và submodule |
-| Build tool | Gradle Wrapper hoặc Maven Wrapper version |
-| Runtime build | JDK version, vendor, JVM options |
-| Toolchain/compiler | Java toolchain, compiler release/options, annotation processor |
-| Plugin | Version plugin Gradle/Maven và plugin đóng gói |
-| Dependency | Version graph, lockfile, repository, checksum verification metadata |
-| Hệ điều hành | OS, kiến trúc CPU, filesystem và khác biệt đường dẫn |
-| Locale/time | Timezone, locale, encoding, line ending và biến môi trường liên quan |
-| Build command | Task/phase, profile, project property và tham số truyền vào |
-| Output | Đường dẫn, kích thước, checksum và trạng thái trước/sau khi ký |
+| Source | Git commit, branch/tag, working tree state, generated source, and submodules |
+| Build tool | Gradle Wrapper or Maven Wrapper version |
+| Build runtime | JDK version, vendor, JVM options |
+| Toolchain/compiler | Java toolchain, compiler release/options, annotation processors |
+| Plugins | Gradle/Maven plugin versions and packaging plugins |
+| Dependencies | Version graph, lockfile, repositories, checksum verification metadata |
+| Operating system | OS, CPU architecture, filesystem, and path differences |
+| Locale/time | Timezone, locale, encoding, line endings, and relevant environment variables |
+| Build command | Tasks/phases, profiles, project properties, and passed arguments |
+| Output | Path, size, checksum, and pre/post-signing state |
 
-Các lệnh cơ bản:
+Basic commands:
 
 ```bash
-# Commit và trạng thái source
+# Commit and source status
 git rev-parse HEAD
 git status --short
 
-# Gradle và JVM đang chạy Gradle
+# Gradle and JVM running Gradle
 ./gradlew --version
 
-# Maven và JVM đang chạy Maven
+# Maven and JVM running Maven
 ./mvnw --version
 
-# Java runtime mặc định trong shell
+# Default Java runtime in shell
 java -version
 ```
 
-Hai máy có thể dùng cùng commit nhưng working tree khác do file chưa commit, generated source hoặc file được tạo bởi script local. Vì vậy, `git status --short` là thông tin quan trọng, không chỉ `git rev-parse HEAD`.
+Two machines can share the same commit while having different working trees due to uncommitted files, generated sources, or files produced by local scripts. Thus `git status --short` is essential, not just `git rev-parse HEAD`.
 
-## 14. Quy trình điều tra artifact khác checksum
+## 14. Investigation Process for Differing Artifact Checksums
 
-Có thể dùng quy trình tuần tự sau để tránh thay đổi nhiều biến cùng lúc.
+Follow this sequential workflow to avoid changing multiple variables at once.
 
-### Bước 1: xác nhận đúng hai artifact
+### Step 1: Confirm the Right Two Artifacts
 
-Ghi lại đường dẫn, kích thước, loại artifact, version, classifier và trạng thái ký. Xác nhận cả hai được tạo từ cùng commit nếu đang kiểm tra reproducibility.
+Record path, size, artifact type, version, classifier, and signing state. Confirm both were built from the same commit if checking reproducibility.
 
-### Bước 2: tính lại SHA-256
+### Step 2: Recompute SHA-256
 
-Tính checksum trên cả hai file bằng cùng công cụ/thuật toán. Nếu checksum giống nhau, khác biệt quan sát ban đầu có thể do nhầm file hoặc công cụ so sánh. Nếu khác, tiếp tục.
+Compute checksums on both files with the same tool/algorithm. If checksums match, the initially observed difference may have come from mixing up files or comparison tools. If they differ, proceed.
 
-### Bước 3: kiểm tra nguồn và cấu hình build
+### Step 3: Check Source and Build Configuration
 
-So sánh Git commit, working tree, Wrapper, JDK, toolchain, plugin version, project properties, build profiles và dependency locks. Xác nhận repository và dependency metadata không thay đổi.
+Compare Git commit, working tree, Wrapper, JDK, toolchain, plugin versions, project properties, build profiles, and dependency locks. Confirm repositories and dependency metadata did not change.
 
-### Bước 4: xem cấu trúc archive
+### Step 4: Inspect Archive Structure
 
-Liệt kê entry bằng `jar tf`, xem timestamp/kích thước bằng `unzip -lv` hoặc công cụ ZIP tương đương. Nếu entry order hoặc timestamp khác, kiểm tra thiết lập reproducible archive.
+List entries with `jar tf` and check timestamps/sizes with `unzip -lv` or an equivalent ZIP tool. If entry order or timestamps differ, inspect reproducible archive settings.
 
-### Bước 5: giải nén và tìm entry khác
+### Step 5: Extract and Locate Differing Entries
 
-Giải nén hai artifact vào hai thư mục riêng rồi so sánh đệ quy. Nếu chỉ manifest hoặc metadata khác, tìm task/plugin tạo metadata đó. Nếu `.class` khác, kiểm tra compiler, toolchain, annotation processor, compiler options và generated source. Nếu dependency JAR khác, kiểm tra dependency graph và repository.
+Extract both artifacts into separate directories and compare recursively. If only the manifest or metadata differs, locate the task/plugin generating that metadata. If `.class` files differ, inspect compiler, toolchain, annotation processors, compiler options, and generated source. If dependency JARs differ, inspect the dependency graph and repositories.
 
-### Bước 6: truy ngược nguồn tạo entry
+### Step 6: Trace Back to the Entry's Producer
 
-Với từng entry khác, xác định task tạo hoặc copy nó. Kiểm tra input, output, thời gian, environment variable, locale, đường dẫn workspace và dữ liệu lấy từ hệ thống ngoài. Tìm phần đầu tiên có khác biệt thay vì chỉ xử lý file archive cuối cùng.
+For each differing entry, identify which task created or copied it. Inspect inputs, outputs, time, environment variables, locale, workspace paths, and external system data. Fix the earliest point of divergence rather than patching the final archive file.
 
-### Bước 7: chuẩn hóa và build lại
+### Step 7: Normalize and Rebuild
 
-Sửa nguyên nhân gốc như timestamp, thứ tự file, version dependency, generator hoặc biến môi trường. Tạo hai build sạch với cùng đầu vào trong hai môi trường độc lập.
+Fix root causes such as timestamps, file ordering, dependency versions, generators, or environment variables. Run two clean builds with identical inputs in two independent environments.
 
-### Bước 8: xác nhận lại và lưu bằng chứng
+### Step 8: Re-Verify and Save Evidence
 
-So sánh SHA-256 lần nữa, lưu commit, build command, toolchain, dependency lock/verification metadata và checksum artifact. Nếu phát hành, xác minh chữ ký và provenance theo chính sách tổ chức.
+Compare SHA-256 again, and save commit, build command, toolchain, dependency lock/verification metadata, and artifact checksums. For releases, verify signatures and provenance per organizational policy.
 
-## 15. Ví dụ điều tra một JAR khác checksum
+## 15. Example Investigation of a JAR Checksum Mismatch
 
-Giả sử CI A và CI B đều build commit `abc123` và tạo `order-service.jar`. Kết quả:
+Suppose CI A and CI B both build commit `abc123` and produce `order-service.jar`. Results:
 
 ```text
 CI A: SHA-256 = 8f0a...a120
 CI B: SHA-256 = b713...d941
 ```
 
-Nhóm xác nhận cả hai working tree sạch, Wrapper và JDK giống nhau. Sau đó liệt kê entry:
+The team confirms both working trees are clean, and Wrapper and JDK match. Next, list entries:
 
 ```bash
 jar tf ci-a/order-service.jar > entries-a.txt
@@ -566,14 +566,14 @@ jar tf ci-b/order-service.jar > entries-b.txt
 diff -u entries-a.txt entries-b.txt
 ```
 
-Danh sách entry giống nhau. Tiếp tục xem metadata ZIP:
+Entry lists are identical. Next, inspect ZIP metadata:
 
 ```bash
 unzip -lv ci-a/order-service.jar
 unzip -lv ci-b/order-service.jar
 ```
 
-Phát hiện timestamp của nhiều entry khác nhau. Giải nén hai archive và so sánh nội dung:
+Entry timestamps differ across many entries. Extract both archives and compare contents:
 
 ```bash
 mkdir a b
@@ -582,32 +582,32 @@ unzip -q ci-b/order-service.jar -d b
 diff -ru a b
 ```
 
-Không có khác biệt nội dung entry. Điều này cho thấy nguyên nhân có thể nằm ở metadata archive. Nhóm chuẩn hóa timestamp và thứ tự entry trong archive task, build lại từ source giống nhau rồi tính checksum lần nữa.
+No entry content differences appear. This shows the cause likely lies in archive metadata. The team normalizes timestamps and entry order in the archive task, rebuilds from identical source, and recomputes checksums.
 
-Nếu sau đó checksum vẫn khác và `diff -ru` chỉ ra `META-INF/MANIFEST.MF`, nhóm cần tìm thuộc tính manifest được sinh từ build time, hostname hoặc plugin version. Nếu entry khác là `.class`, phải tiếp tục kiểm tra compiler và generated source thay vì kết luận do timestamp ZIP.
+If checksums still differ afterward and `diff -ru` points to `META-INF/MANIFEST.MF`, the team looks for manifest attributes generated from build time, hostname, or plugin version. If the differing entry is a `.class` file, they inspect compiler and generated source instead of assuming ZIP timestamps.
 
-Ví dụ này cho thấy checksum là bước phát hiện, còn việc so sánh archive giúp khoanh vùng và việc truy nguồn entry mới giải thích được nguyên nhân.
+This example shows that checksums detect mismatches, archive comparison isolates them, and tracing the entry producer explains the cause.
 
-## 16. Phân biệt khác biệt vô hại và khác biệt có ý nghĩa
+## 16. Distinguishing Harmless Differences from Meaningful Differences
 
-Không phải mọi khác biệt byte đều có cùng mức độ rủi ro.
+Not every byte difference carries the same risk level.
 
-| Loại khác biệt | Ví dụ | Cách đánh giá |
+| Difference Type | Example | How to Evaluate |
 |---|---|---|
-| Metadata archive | ZIP timestamp, entry order, compression metadata | Có thể không ảnh hưởng hành vi, nhưng làm checksum khác và phá tính tái lập byte |
-| Metadata build | Build time, hostname, Created-By | Cần xác định có chủ ý hay là thông tin môi trường bị nhúng ngoài ý muốn |
-| Resource | Properties, JSON, template, service descriptor | Có thể thay đổi cấu hình hoặc hành vi runtime |
-| Bytecode | `.class` khác nhau | Cần xem compiler, source, generated code và dependency API |
-| Dependency | JAR thư viện hoặc version khác | Có thể thay đổi hành vi, API, bảo mật và runtime |
-| Chữ ký | Entry chữ ký hoặc timestamp ký khác | Cần xác minh signer, trạng thái chữ ký và quy trình ký |
+| Archive metadata | ZIP timestamps, entry order, compression metadata | May not affect behavior, yet changes checksums and breaks byte reproducibility |
+| Build metadata | Build time, hostname, `Created-By` | Determine whether intentional or unintended environment leakage |
+| Resources | Properties, JSON, templates, service descriptors | Can alter runtime configuration or behavior |
+| Bytecode | Differing `.class` files | Inspect compiler, source, generated code, and dependency APIs |
+| Dependencies | Differing library JARs or versions | Can change behavior, APIs, security, and runtime |
+| Signatures | Differing signature entries or signing timestamps | Verify signer, signature status, and signing process |
 
-Nếu hai archive giải nén giống nhau nhưng checksum khác, chúng không giống nhau theo byte. Nếu yêu cầu phát hành là byte-for-byte reproducible, khác biệt metadata vẫn là vấn đề cần xử lý. Nếu mục tiêu chỉ là tương đương chức năng, nhóm có thể đánh giá metadata archive là khác biệt không ảnh hưởng hành vi, nhưng cần có bằng chứng và chính sách rõ ràng.
+If two archives extract identically while having different checksums, they are not byte-identical. If release requirements demand byte-for-byte reproducibility, metadata differences remain an issue to fix. If the goal is only functional equivalence, the team may judge archive metadata differences as non-behavioral, backed by clear evidence and policy.
 
-Không nên bỏ qua khác biệt trong `.class` hoặc resource chỉ vì test vẫn pass. Test có thể chưa bao phủ đường chạy bị ảnh hưởng, và một dependency khác có thể tạo ra lỗ hổng hoặc thay đổi hành vi chưa được kiểm tra.
+Do not ignore differences in `.class` files or resources simply because tests pass. Tests may not cover affected code paths, and a different dependency can introduce vulnerabilities or untested behavioral changes.
 
-## 17. Checksum trong quy trình phát hành và lưu trữ
+## 17. Checksums in Release and Storage Workflows
 
-Một release pipeline có thể thực hiện các bước:
+A release pipeline can perform these steps:
 
 ```text
 Checkout exact source revision
@@ -631,67 +631,67 @@ Calculate SHA-256 of final file
 Publish artifact + checksum + provenance
 ```
 
-Checksum cần được tính trên đúng file cuối cùng mà người nhận tải xuống. Nếu ký JAR sau khi tính checksum, chữ ký sẽ thay đổi file và checksum trước đó không còn đại diện cho artifact cuối.
+The checksum must be computed on the exact final file recipients download. If a JAR is signed after computing the checksum, signing alters the file and the earlier checksum no longer represents the final artifact.
 
-Nên lưu cùng release:
+Store alongside the release:
 
-- Tên và version artifact.
-- SHA-256 của file cuối.
-- Source commit hoặc tag.
-- Build tool/Wrapper và JDK/toolchain.
-- Dependency lock và verification metadata liên quan.
-- Thông tin signer/chữ ký nếu có.
-- Build provenance hoặc pipeline run ID.
+- Artifact name and version.
+- SHA-256 of the final file.
+- Source commit or tag.
+- Build tool/Wrapper and JDK/toolchain.
+- Relevant dependency lock and verification metadata.
+- Signer/signature details if applicable.
+- Build provenance or pipeline run ID.
 
-Khi người nhận tải artifact, họ tính hash và so sánh với giá trị đã được cung cấp qua kênh tin cậy. Nếu có chữ ký, họ xác minh chữ ký theo trust policy của tổ chức.
+When recipients download the artifact, they compute the hash and compare it against the value provided via a trusted channel. If signed, they verify the signature against the organization's trust policy.
 
-## 18. Những sai lầm thường gặp
+## 18. Common Mistakes
 
-- **Cho rằng checksum khác luôn có nghĩa mã nguồn khác.** Timestamp, entry order hoặc manifest có thể làm archive khác byte.
-- **Cho rằng checksum giống chứng minh artifact an toàn.** Nó chỉ chứng minh khớp với hash tham chiếu; cần nguồn tham chiếu đáng tin cậy.
-- **Dùng MD5/SHA-1 cho yêu cầu xác thực mới.** Ưu tiên SHA-256 hoặc thuật toán mạnh được tổ chức chấp thuận.
-- **Chỉ so kích thước file.** Hai file cùng kích thước vẫn có thể khác nội dung.
-- **Chỉ xem tên entry.** Cùng danh sách entry không có nghĩa byte bên trong giống nhau.
-- **Bỏ qua dependency metadata.** Cùng source nhưng dependency được phân giải khác có thể tạo artifact khác.
-- **Chỉ kiểm tra Wrapper mà quên JDK và plugin.** Build tool cố định không có nghĩa compiler và mọi plugin đều giống nhau.
-- **Dùng thời gian hiện tại trong generated resource.** Output sẽ thay đổi ở mỗi lần build.
-- **Tính checksum trước khi ký rồi công bố cho file sau khi ký.** Hash không còn khớp artifact cuối.
-- **Coi mọi khác biệt metadata là vô hại.** Cần xác định mục tiêu là byte reproducibility hay tương đương chức năng và đánh giá theo mục tiêu đó.
-- **Tin checksum tải từ cùng nguồn không xác thực.** Nếu nguồn bị thay đổi, cả artifact lẫn checksum có thể bị thay thế.
+- **Assuming differing checksums always mean differing source code.** Timestamps, entry order, or manifests can make archives differ at the byte level.
+- **Assuming matching checksums prove an artifact is safe.** It only proves it matches a reference hash; the reference source must be trusted.
+- **Using MD5/SHA-1 for new verification requirements.** Prefer SHA-256 or stronger organization-approved algorithms.
+- **Comparing only file sizes.** Two files of identical size can still have different contents.
+- **Inspecting only entry names.** Identical entry lists do not mean internal bytes are identical.
+- **Ignoring dependency metadata.** Same source with differently resolved dependencies produces different artifacts.
+- **Checking only the Wrapper while forgetting JDK and plugins.** Fixed build tool versions do not mean compiler and plugins are identical.
+- **Using current time in generated resources.** Output changes on every build.
+- **Computing checksums before signing and publishing them for the signed file.** Hashes will no longer match the final artifact.
+- **Treating all metadata differences as harmless.** Define whether the goal is byte reproducibility or functional equivalence and evaluate accordingly.
+- **Trusting checksums downloaded from the same unverified source.** If the source is compromised, both artifact and checksum can be swapped.
 
-## 19. Bài tập vận dụng
+## 19. Applied Exercise
 
-Một dự án Gradle build cùng commit trên hai runner. Hai file `application.jar` có kích thước bằng nhau nhưng SHA-256 khác nhau.
+A Gradle project builds the same commit on two runners. Both `application.jar` files have identical sizes yet different SHA-256 checksums.
 
-Hãy lập kế hoạch điều tra:
+Draft an investigation plan:
 
-1. Cần xác nhận những thông tin nào để chắc chắn đang so sánh cùng artifact và cùng source revision?
-2. Dùng lệnh nào để tính SHA-256 trên Linux, macOS và Windows?
-3. Vì sao checksum khác chưa đủ kết luận bytecode khác?
-4. Dùng `jar tf` và công cụ ZIP nào để so sánh danh sách entry, timestamp và kích thước?
-5. Nếu giải nén hai JAR cho nội dung giống nhau, những yếu tố archive nào có thể làm checksum khác?
-6. Nếu `META-INF/MANIFEST.MF` khác, cần tìm những thông tin nào được nhúng vào manifest?
-7. Nếu một `.class` khác, cần kiểm tra compiler, JDK, toolchain và generated source như thế nào?
-8. Gradle có thể chuẩn hóa timestamp và thứ tự archive bằng những thuộc tính nào?
-9. Maven dùng property nào để đặt output timestamp ổn định?
-10. Dependency locking và dependency verification khác nhau ở điểm nào?
-11. Vì sao checksum không thay thế chữ ký số hoặc build provenance?
-12. Nên tính checksum ở thời điểm nào nếu artifact được ký trước khi phát hành?
+1. Which details must be confirmed to ensure you are comparing the same artifact and same source revision?
+2. Which commands compute SHA-256 on Linux, macOS, and Windows?
+3. Why is a differing checksum insufficient to conclude bytecode differs?
+4. How do you use `jar tf` and which ZIP tools compare entry lists, timestamps, and sizes?
+5. If extracting both JARs gives identical contents, which archive factors could cause differing checksums?
+6. If `META-INF/MANIFEST.MF` differs, which embedded details should you look for?
+7. If a `.class` file differs, how should you check the compiler, JDK, toolchain, and generated source?
+8. Which properties does Gradle use to normalize archive timestamps and ordering?
+9. Which property does Maven use to set a stable output timestamp?
+10. How do dependency locking and dependency verification differ?
+11. Why do checksums not replace digital signatures or build provenance?
+12. At what point should checksums be computed if artifacts are signed before release?
 
-Thực hành bằng cách build cùng source hai lần, tính checksum, liệt kê nội dung JAR và giải nén so sánh. Sau đó thay đổi timestamp hoặc thêm một file generated chứa thời gian hiện tại để quan sát checksum thay đổi. Chuẩn hóa đầu vào, build lại và kiểm tra liệu hai artifact có cùng checksum hay không.
+Practice by building the same source twice, computing checksums, listing JAR entries, and extracting to compare. Then vary timestamps or add a generated file containing the current time to observe checksums change. Normalize inputs, rebuild, and check whether both artifacts produce matching checksums.
 
-## 20. Nguyên tắc duy trì tính tái lập
+## 20. Principles for Maintaining Reproducibility
 
-- Dùng source revision rõ ràng và build từ working tree sạch.
-- Cố định Gradle/Maven Wrapper, plugin version, JDK và compiler/toolchain.
-- Quản lý dependency version bằng version cụ thể, platform/BOM và dependency locking khi phù hợp.
-- Xác minh checksum hoặc chữ ký của dependency từ nguồn đáng tin cậy.
-- Chuẩn hóa timestamp và thứ tự entry trong archive.
-- Tránh nhúng thời gian hiện tại, hostname, username, đường dẫn workspace hoặc biến môi trường không kiểm soát vào output.
-- Sắp xếp input collection và xác định encoding/line ending khi sinh file.
-- So sánh artifact ở cả mức archive và mức nội dung entry.
-- Tách khác biệt do đóng gói, compiler, dependency và bước ký để truy tìm đúng nguồn.
-- Tính checksum sau bước cuối cùng làm thay đổi artifact và lưu giá trị cùng release metadata.
-- Dùng chữ ký số và provenance khi cần xác nhận nguồn gốc artifact.
+- Use an explicit source revision and build from a clean working tree.
+- Pin Gradle/Maven Wrapper, plugin versions, JDK, and compiler/toolchain.
+- Manage dependency versions with explicit versions, platforms/BOMs, and dependency locking when appropriate.
+- Verify dependency checksums or signatures from trusted sources.
+- Normalize timestamps and entry order in archives.
+- Avoid embedding current time, hostname, username, workspace paths, or uncontrolled environment variables in output.
+- Sort input collections and specify encoding/line endings when generating files.
+- Compare artifacts at both the archive level and entry-content level.
+- Isolate differences from packaging, compiler, dependencies, and signing to trace the exact source.
+- Compute checksums after the final step that modifies the artifact and store the value with release metadata.
+- Use digital signatures and provenance when confirming artifact origin is required.
 
-Checksum giúp trả lời liệu hai artifact có giống nhau theo byte hay không. Khi chúng khác nhau, việc kiểm tra cấu trúc archive, so sánh từng entry và đối chiếu nguồn build sẽ chỉ ra khác biệt bắt nguồn từ timestamp, metadata, dependency, compiler hay môi trường. Kết hợp các bước này giúp nhóm kiểm soát tính toàn vẹn của artifact và tiến gần hơn đến quy trình build có thể tái lập.
+Checksums answer whether two artifacts are byte-identical. When they differ, inspecting archive structure, comparing individual entries, and cross-checking build inputs reveals whether the divergence came from timestamps, metadata, dependencies, compiler, or environment. Combining these steps helps teams safeguard artifact integrity and move toward a reproducible build process.

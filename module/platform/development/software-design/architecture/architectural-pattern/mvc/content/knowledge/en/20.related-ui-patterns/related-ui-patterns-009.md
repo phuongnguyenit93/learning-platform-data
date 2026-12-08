@@ -1,53 +1,53 @@
-# Tiêu chí chọn mẫu theo độ phức tạp của tương tác
+# Criteria for Choosing a Pattern Based on Interaction Complexity
 
-Khi xây dựng giao diện web, **Model–View–Controller (MVC)** là một cách tổ chức phổ biến để tách phần tiếp nhận tương tác, trạng thái/dữ liệu và trình bày. Tuy nhiên, MVC không phải lựa chọn duy nhất. Tùy độ phức tạp của màn hình và luồng tương tác, nhóm phát triển có thể dùng Page Controller, Front Controller, Application Controller, Model–View–Presenter (MVP), Model–View–ViewModel (MVVM) hoặc Presentation–Abstraction–Control (PAC). Các mẫu này giải quyết những vấn đề ở phạm vi khác nhau và có thể được kết hợp.
+When building web interfaces, **Model–View–Controller (MVC)** is a common organization for separating interaction intake, state/data, and presentation. However, MVC is not the only option. Depending on screen and interaction-flow complexity, teams may use Page Controller, Front Controller, Application Controller, Model–View–Presenter (MVP), Model–View–ViewModel (MVVM), or Presentation–Abstraction–Control (PAC). These patterns solve problems at different scopes and can be combined.
 
-Điều quan trọng là chọn mẫu dựa trên **độ phức tạp thực tế của tương tác**: một trang chỉ hiển thị và nhận một form đơn giản cần ít cơ chế điều phối; một quy trình nhiều bước, nhiều trạng thái, nhiều vùng giao diện đồng bộ hoặc nhiều client cần ranh giới và cơ chế quản lý state rõ hơn. Dùng quá ít cấu trúc khiến Controller hoặc component phình to; dùng quá nhiều pattern cho màn hình đơn giản lại làm tăng số lớp, luồng gọi và chi phí bảo trì.
+The key is choosing a pattern based on **actual interaction complexity**: a page that merely displays data and handles one simple form needs minimal coordination machinery; a multi-step workflow, multi-state screen, synchronized multi-region UI, or multi-client system needs clearer boundaries and state management. Too little structure bloats Controllers or components; too many patterns on a simple screen increase class count, call indirection, and maintenance cost.
 
-Bài học này phân loại các mẫu UI liên quan, giải thích phạm vi của từng mẫu, so sánh cách tổ chức state và điều phối tương tác, rồi đưa ra quy trình chọn mẫu theo nhu cầu. Ví dụ sử dụng ứng dụng web và Java/Spring ở phía server, đồng thời đề cập các framework UI phía client.
+This lesson classifies related UI patterns, explains each pattern's scope, compares how state and interaction coordination are structured, and lays out a needs-based selection process. Examples use web applications and Java/Spring on the server, while also addressing client-side UI frameworks.
 
-## 1. Bắt đầu từ độ phức tạp của tương tác
+## 1. Starting from Interaction Complexity
 
-Độ phức tạp của giao diện không chỉ được quyết định bởi số lượng component hoặc số dòng code. Một màn hình có ít nút nhưng nhiều trạng thái phụ thuộc lẫn nhau có thể khó thiết kế hơn một trang dài chỉ hiển thị dữ liệu.
+UI complexity is not determined solely by component count or lines of code. A screen with few buttons yet many interdependent states can be harder to design than a long page that simply displays data.
 
-Hãy xem xét các chiều sau:
+Consider these dimensions:
 
-- **Số lượng hành động:** người dùng có thể xem, tạo, sửa, xóa hay thực hiện nhiều hành động có điều kiện?
-- **Số trạng thái:** giao diện có loading, empty, validation error, success, conflict, offline hoặc trạng thái chưa xác định không?
-- **Quan hệ giữa các vùng:** thay đổi ở một vùng có cập nhật vùng khác hay nhiều panel cùng phản ánh một dữ liệu không?
-- **Luồng nhiều bước:** người dùng có thể đi tới, quay lại, tạm lưu hoặc tiếp tục một quy trình không?
-- **Điều phối:** có nhiều use case, quyền, quy tắc điều hướng hoặc tác vụ bất đồng bộ cần phối hợp không?
-- **Tái sử dụng:** nhiều màn hình có dùng chung workflow hoặc logic trình bày không?
-- **Khả năng kiểm thử:** logic tương tác có thể kiểm tra độc lập với DOM, HTTP hoặc framework không?
-- **Phạm vi client:** giao diện được render trên server, chạy trong browser hay có cả mobile/API client?
+- **Number of actions:** can users view, create, edit, delete, or trigger multiple conditional actions?
+- **Number of states:** does the UI have loading, empty, validation error, success, conflict, offline, or indeterminate states?
+- **Cross-region relationships:** does changing one region update another, or do multiple panels reflect the same data?
+- **Multi-step flows:** can users move forward, go back, save drafts, or resume a workflow?
+- **Coordination:** are there multiple use cases, permissions, navigation rules, or async tasks to orchestrate?
+- **Reusability:** do multiple screens share workflows or presentation logic?
+- **Testability:** must interaction logic be tested independently of DOM, HTTP, or framework?
+- **Client scope:** is the UI server-rendered, browser-based, or accompanied by mobile/API clients?
 
-Một vài ví dụ:
+Some examples:
 
-| Mức tương tác | Ví dụ | Nhu cầu cấu trúc thường gặp |
+| Interaction Level | Examples | Typical Structural Needs |
 |---|---|---|
-| Đơn giản | Trang chi tiết, form chỉnh sửa ít trường | Controller và View rõ ràng; validation và service riêng |
-| Trung bình | Danh sách có filter, sort, pagination, nhiều thao tác | Điều phối route/use case, ViewModel và state URL rõ ràng |
-| Phức tạp | Wizard nhiều bước, form phụ thuộc nhiều trường | State machine hoặc workflow service, draft state và validation theo bước |
-| Tương tác cao | Dashboard nhiều vùng cập nhật độc lập, drag-and-drop | Component state, event handling và presenter/view-model phù hợp |
-| Rất phức tạp | Ứng dụng làm việc nhiều tab, offline, realtime hoặc nhiều client | Ranh giới state/use case rõ, đồng bộ và xử lý xung đột có chủ đích |
+| Simple | Detail page, edit form with few fields | Clear Controller and View; separate validation and services |
+| Moderate | List with filters, sorting, pagination, multiple actions | Clear route/use-case coordination, ViewModel, and URL state |
+| Complex | Multi-step wizard, forms with cross-field dependencies | State machine or workflow service, draft state, step validation |
+| Highly interactive | Dashboard with independently updating panels, drag-and-drop | Component state, event handling, and suitable presenter/view-model |
+| Very complex | Multi-tab workspace, offline, real-time, or multiple clients | Explicit state/use-case boundaries, deliberate sync and conflict handling |
 
-Các mức này là hướng dẫn, không phải thang đo cứng. Hãy xem xét số trạng thái và mối liên hệ giữa chúng trước khi quyết định pattern.
+These levels are guidelines, not a rigid scale. Examine the number of states and their relationships before deciding on a pattern.
 
-## 2. Nhóm pattern UI giải quyết những vấn đề khác nhau
+## 2. UI Pattern Groups Solve Different Problems
 
-Các tên pattern thường được nhắc cạnh MVC không phải tất cả đều thay thế MVC trực tiếp. Có thể chia chúng thành ba nhóm:
+The pattern names frequently mentioned alongside MVC are not all direct replacements for MVC. They fall into three groups:
 
-1. **Pattern điều phối request/navigation:** Page Controller, Front Controller và Application Controller.
-2. **Pattern phân chia trách nhiệm trình bày:** MVC, MVP, MVVM và PAC.
-3. **Pattern tổ chức việc dựng View:** Template View, Transform View và Two-Step View.
+1. **Request/navigation coordination patterns:** Page Controller, Front Controller, and Application Controller.
+2. **Presentation responsibility-splitting patterns:** MVC, MVP, MVVM, and PAC.
+3. **View-construction patterns:** Template View, Transform View, and Two-Step View.
 
-Một ứng dụng có thể dùng Front Controller để tiếp nhận request, Page Controller để xử lý từng trang, Application Controller để điều phối workflow và một biến thể MVC/MVP/MVVM để tổ chức phần tương tác của từng màn hình. Pattern cần được chọn theo vấn đề cụ thể, không phải theo tên gọi.
+An application can use Front Controller to accept requests, Page Controller to handle individual pages, Application Controller to coordinate workflows, and an MVC/MVP/MVVM variant to organize screen interactions. Choose patterns by the concrete problem, not by name alone.
 
-## 3. Page Controller: mỗi trang có một bộ điều khiển
+## 3. Page Controller: One Controller per Page
 
-**Page Controller** tổ chức logic xử lý theo từng trang hoặc endpoint. Một Controller chịu trách nhiệm nhận request của trang đó, lấy dữ liệu, xử lý hành động và chọn response.
+**Page Controller** organizes processing logic by individual page or endpoint. One Controller is responsible for receiving that page's requests, fetching data, handling actions, and selecting a response.
 
-Ví dụ trong Spring MVC:
+Example in Spring MVC:
 
 ```java
 @Controller
@@ -67,110 +67,110 @@ class ProductPageController {
 }
 ```
 
-Mỗi trang có Controller riêng hoặc một nhóm handler có trách nhiệm rõ ràng. Page Controller phù hợp khi:
+Each page has its own Controller or a clearly scoped group of handlers. Page Controller fits when:
 
-- Mỗi trang có luồng request tương đối độc lập.
-- Logic điều phối không quá phức tạp.
-- Các hành động gắn rõ với URL và HTTP method.
-- Muốn dễ tìm nơi xử lý một trang cụ thể.
+- Each page has a relatively independent request flow.
+- Coordination logic is not overly complex.
+- Actions map cleanly to URLs and HTTP methods.
+- You want an easy way to locate where a specific page is handled.
 
-Ưu điểm là đơn giản, dễ hiểu và phù hợp với server-rendered MVC. Khi một trang có quá nhiều hành động hoặc nhiều trang chia sẻ workflow phức tạp, Controller có thể phình to. Khi đó nên tách use case/application service hoặc một lớp điều phối chuyên biệt.
+The advantage is simplicity, clarity, and natural alignment with server-rendered MVC. When one page accumulates too many actions or multiple pages share complex workflows, the Controller can bloat. At that point, extract use cases/application services or a dedicated coordinator.
 
-Page Controller không có nghĩa mọi logic nghiệp vụ được đặt trong Controller. Nó chỉ mô tả cách tổ chức entry point theo trang; Controller vẫn nên chuyển quy tắc nghiệp vụ sang tầng ứng dụng/miền.
+Page Controller does not mean placing all business logic inside Controllers. It only describes organizing entry points per page; Controllers should still delegate business rules to the application/domain layer.
 
-## 4. Front Controller: một điểm tiếp nhận request chung
+## 4. Front Controller: A Single Shared Request Entry Point
 
-**Front Controller** đưa các request đi qua một điểm xử lý trung tâm trước khi chuyển đến handler phù hợp. Điểm trung tâm có thể xử lý các chức năng chung như:
+**Front Controller** funnels requests through a central handler before dispatching to the appropriate target. The central hub can handle cross-cutting concerns such as:
 
-- Ánh xạ route và chọn handler.
-- Authentication và authorization ở mức giao thức.
-- Logging, tracing và correlation ID.
-- Locale, encoding và một số metadata chung.
-- Exception mapping hoặc các bước xử lý xuyên suốt.
+- Route mapping and handler selection.
+- Protocol-level authentication and authorization.
+- Logging, tracing, and correlation IDs.
+- Locale, encoding, and shared metadata.
+- Exception mapping or cross-cutting pipeline steps.
 
-Trong Spring MVC, `DispatcherServlet` là ví dụ điển hình của Front Controller. Nó nhận request, phối hợp handler mapping, handler adapter, converter và view resolver để thực thi handler.
+In Spring MVC, `DispatcherServlet` is a classic Front Controller. It receives requests and coordinates handler mappings, handler adapters, converters, and view resolvers to execute handlers.
 
 ```mermaid
 flowchart TD
     R[HTTP Request] --> F[Front Controller / DispatcherServlet]
-    F --> X[Filters và interceptor]
+    F --> X[Filters and interceptors]
     X --> M[Handler Mapping]
     M --> C[Page Controller / Handler]
     C --> S[Application Service]
-    S --> D[Domain và Repository]
-    C --> V[View hoặc Response DTO]
+    S --> D[Domain and Repository]
+    C --> V[View or Response DTO]
     V --> F
     F --> O[HTTP Response]
 ```
 
-Front Controller phù hợp khi nhiều route cần một pipeline chung và hệ thống cần quản lý các mối quan tâm xuyên suốt nhất quán. Nó giảm việc lặp lại xử lý chung trong từng Page Controller.
+Front Controller fits when many routes require a common pipeline and the system needs consistent handling of cross-cutting concerns. It avoids duplicating shared request setup across every Page Controller.
 
-Không nên biến Front Controller thành một “siêu Controller” chứa toàn bộ logic của mọi trang. Vai trò của nó là điều phối pipeline và phân phối request; logic riêng của use case vẫn thuộc handler/application service phù hợp.
+Do not turn a Front Controller into a "super Controller" holding logic for every page. Its role is pipeline orchestration and request dispatching; use-case logic still belongs in the appropriate handlers/application services.
 
-## 5. Application Controller: điều phối use case hoặc workflow
+## 5. Application Controller: Coordinating Use Cases or Workflows
 
-**Application Controller** là pattern điều phối hành động ở mức ứng dụng. Nó nhận một yêu cầu trình bày và quyết định use case nào cần chạy, bước nào tiếp theo, hoặc response/view nào được chọn. Nó thường hữu ích khi nhiều trang hoặc nhiều entry point cùng thực hiện một workflow.
+**Application Controller** coordinates actions at the application level. It receives a presentation request and decides which use case to run, which step comes next, or which response/view to select. It is especially useful when multiple pages or entry points execute a shared workflow.
 
-Ví dụ, quy trình tạo đơn hàng có thể gồm:
+For example, an order creation workflow might involve:
 
-1. Chọn khách hàng.
-2. Chọn sản phẩm và số lượng.
-3. Xác nhận địa chỉ giao hàng.
-4. Xem lại và gửi đơn.
+1. Selecting a customer.
+2. Selecting products and quantities.
+3. Confirming the shipping address.
+4. Reviewing and submitting the order.
 
-Một Application Controller hoặc workflow coordinator có thể điều phối bước hiện tại, kiểm tra điều kiện chuyển bước và quyết định bước tiếp theo. Các quy tắc cốt lõi như tồn kho, giá hoặc trạng thái đơn vẫn cần được kiểm tra ở tầng nghiệp vụ.
+An Application Controller or workflow coordinator can track the current step, check transition conditions, and decide the next step. Core rules such as inventory, pricing, or order status must still be checked in the business layer.
 
-### Page Controller và Application Controller khác nhau thế nào?
+### How Do Page Controller and Application Controller Differ?
 
-| Tiêu chí | Page Controller | Application Controller |
+| Criterion | Page Controller | Application Controller |
 |---|---|---|
-| Phạm vi | Một trang hoặc endpoint | Một use case/workflow có thể đi qua nhiều trang |
-| Trách nhiệm | Xử lý request của trang | Điều phối hành động và bước tiếp theo |
-| Tái sử dụng | Thường gắn với trang cụ thể | Có thể dùng chung giữa nhiều entry point |
-| Phù hợp | CRUD, trang chi tiết, form đơn giản | Wizard, quy trình phê duyệt, workflow nhiều bước |
-| Rủi ro | Controller trang phình to | Lớp điều phối trở thành trung tâm quá lớn nếu chứa nghiệp vụ |
+| Scope | One page or endpoint | A use case/workflow that may span multiple pages |
+| Responsibility | Handles page requests | Coordinates actions and next steps |
+| Reusability | Usually tied to a specific page | Can be shared across multiple entry points |
+| Best suited for | CRUD, detail pages, simple forms | Wizards, approval flows, multi-step workflows |
+| Risk | Page controller bloats | Coordinator becomes an oversized hub if it absorbs business logic |
 
-Không phải mọi form nhiều bước đều cần Application Controller. Nếu mỗi bước đơn giản và không chia sẻ workflow, Page Controller cùng application service có thể đủ. Chỉ thêm coordinator khi nó làm rõ state transition hoặc giảm trùng lặp thực sự.
+Not every multi-step form needs an Application Controller. If each step is simple and workflows are not shared, Page Controllers plus application services may suffice. Add a coordinator only when it clarifies state transitions or removes real duplication.
 
-## 6. MVC: Controller điều phối, Model giữ trạng thái, View trình bày
+## 6. MVC: Controller Coordinates, Model Holds State, View Presents
 
-MVC phù hợp với ứng dụng có luồng tương tác request/response rõ ràng. Controller nhận input và gọi use case; Model đại diện dữ liệu/trạng thái; View trình bày kết quả.
+MVC fits applications with clear request/response interaction flows. The Controller receives input and invokes use cases; the Model represents data/state; the View presents results.
 
-Trong web MVC server-rendered, một request thường tạo response HTML mới. Trạng thái có thể nằm trong URL, request, session hoặc backend. View được render từ dữ liệu do Controller chuẩn bị.
+In server-rendered web MVC, a request typically produces a new HTML response. State can live in the URL, request, session, or backend. The View renders from data prepared by the Controller.
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
+    actor User as User
     participant Browser as Browser / View
     participant Controller
     participant Model as Model / Application
     participant Store as Repository
 
-    User->>Browser: Gửi form
+    User->>Browser: Submit form
     Browser->>Controller: HTTP POST
-    Controller->>Controller: Bind và validate input
-    Controller->>Model: Gọi use case
-    Model->>Store: Đọc/ghi dữ liệu
-    Store-->>Model: Kết quả
+    Controller->>Controller: Bind and validate input
+    Controller->>Model: Invoke use case
+    Model->>Store: Read/write data
+    Store-->>Model: Result
     Model-->>Controller: Result / View data
-    Controller-->>Browser: Redirect hoặc render View
-    Browser-->>User: Hiển thị kết quả
+    Controller-->>Browser: Redirect or render View
+    Browser-->>User: Display result
 ```
 
-MVC thường là lựa chọn tự nhiên khi:
+MVC is usually a natural choice when:
 
-- Mỗi hành động tương ứng với request và response rõ ràng.
-- Server có thể render HTML hoặc trả DTO cho client.
-- Trạng thái tương tác được quản lý qua URL/request/session hoặc một state store có ranh giới.
-- Logic trình bày không quá phụ thuộc vào việc nhiều component cùng đồng bộ tức thời.
+- Each action corresponds to a clear request and response.
+- The server can render HTML or return DTOs to clients.
+- Interactive state is managed via URL/request/session or a bounded state store.
+- Presentation logic does not rely heavily on multiple components synchronizing instantaneously.
 
-Nếu giao diện chỉ cần form và danh sách thông thường, MVC thường đã đủ. Không cần thêm Presenter hoặc ViewModel theo nghĩa MVVM chỉ để đổi tên các lớp hiện có.
+If a UI only needs ordinary forms and lists, MVC is usually enough. There is no need to add Presenters or MVVM-style ViewModels merely to rename existing classes.
 
-## 7. MVP: Presenter điều khiển View qua hợp đồng rõ ràng
+## 7. MVP: Presenter Drives View Through an Explicit Contract
 
-**Model–View–Presenter (MVP)** tách logic trình bày khỏi View bằng một Presenter. View thường là một giao diện (interface) mà Presenter gọi để yêu cầu hiển thị dữ liệu hoặc trạng thái. Presenter nhận sự kiện từ View, gọi Model/service và quyết định View cần thể hiện gì.
+**Model–View–Presenter (MVP)** separates presentation logic from the View using a Presenter. The View is typically an interface the Presenter calls to display data or state. The Presenter receives events from the View, calls the Model/service, and decides what the View should show.
 
-Luồng khái quát:
+High-level flow:
 
 ```mermaid
 flowchart LR
@@ -182,7 +182,7 @@ flowchart LR
     V --> U
 ```
 
-Ví dụ pseudocode Java:
+Java pseudocode example:
 
 ```java
 interface LoginView {
@@ -206,26 +206,26 @@ class LoginPresenter {
             loginService.login(username, password);
             view.showHome();
         } catch (InvalidCredentialsException ex) {
-            view.showError("Tên đăng nhập hoặc mật khẩu chưa đúng.");
+            view.showError("Incorrect username or password.");
         }
     }
 }
 ```
 
-Ví dụ chỉ minh họa quan hệ giữa Presenter và View; xử lý bất đồng bộ, trạng thái loading và lỗi thực tế cần được thiết kế theo framework.
+This example only illustrates the relationship between Presenter and View; real-world async handling, loading states, and errors must be designed according to the framework.
 
-MVP phù hợp khi:
+MVP fits when:
 
-- Logic trình bày có nhiều nhánh và cần test độc lập với UI framework.
-- View có thể được thay thế hoặc mock dễ dàng.
-- Nhiều hành động cần phối hợp nhưng muốn giữ View mỏng.
-- Ứng dụng desktop/mobile hoặc UI framework không cung cấp data binding thuận tiện.
+- Presentation logic has many branches and must be tested independently of the UI framework.
+- The View can be easily swapped or mocked.
+- Multiple actions must be coordinated while keeping the View thin.
+- Desktop/mobile apps or UI frameworks do not provide convenient data binding.
 
-Nhược điểm là Presenter có thể chứa quá nhiều logic và trở nên khó bảo trì. Nếu Presenter gọi View method cho mọi chi tiết nhỏ, hợp đồng View có thể phình to và hai bên gắn chặt với nhau.
+The drawback is that the Presenter can accumulate too much logic and become hard to maintain. If the Presenter calls View methods for every minor detail, the View contract bloats and the two sides become tightly coupled.
 
-## 8. MVVM: ViewModel cung cấp state cho View
+## 8. MVVM: ViewModel Supplies State for the View
 
-**Model–View–ViewModel (MVVM)** đưa ViewModel vào giữa Model và View. ViewModel cung cấp dữ liệu và trạng thái trình bày theo dạng mà View có thể bind. View quan sát thay đổi ở ViewModel và cập nhật giao diện thông qua data binding hoặc reactive state.
+**Model–View–ViewModel (MVVM)** places a ViewModel between the Model and View. The ViewModel provides presentation data and state in a bindable form. The View observes changes on the ViewModel and updates the UI via data binding or reactive state.
 
 ```mermaid
 flowchart LR
@@ -234,17 +234,17 @@ flowchart LR
     U[User interaction] --> V
 ```
 
-ViewModel có thể chứa:
+A ViewModel may contain:
 
-- Giá trị đang hiển thị trong form.
-- Trạng thái loading, success và error.
-- Các lựa chọn được chuẩn bị cho dropdown.
-- Lệnh hoặc action mà View có thể kích hoạt.
-- Dữ liệu đã định dạng hoặc trạng thái hiển thị.
+- Values currently displayed in a form.
+- Loading, success, and error states.
+- Prepared options for dropdowns.
+- Commands or actions the View can trigger.
+- Formatted data or display flags.
 
-ViewModel không nên thay thế Domain Model hoặc tự quyết định quy tắc nghiệp vụ có thẩm quyền. Nó tổ chức state và hành động cho giao diện; service/domain vẫn chịu trách nhiệm use case và bất biến.
+A ViewModel should not replace the Domain Model or make authoritative business decisions. It organizes state and actions for the UI; services/domain remain responsible for use cases and invariants.
 
-Ví dụ TypeScript pseudocode:
+TypeScript pseudocode example:
 
 ```typescript
 type ScreenState =
@@ -268,33 +268,33 @@ class ProfileViewModel {
     } catch {
       this.state = {
         kind: "error",
-        message: "Chưa thể tải hồ sơ. Hãy thử lại."
+        message: "Unable to load profile. Please try again."
       };
     }
   }
 }
 ```
 
-Đây là mô hình khái niệm, không gắn với một framework reactive cụ thể. Trong ứng dụng thật, state cần được thông báo cho View qua cơ chế quan sát của framework hoặc thư viện state.
+This is a conceptual model not tied to a specific reactive framework. In a real app, state changes must notify the View through the framework's or state library's observation mechanism.
 
-MVVM phù hợp khi:
+MVVM fits when:
 
-- Giao diện có nhiều state cần đồng bộ với nhiều component.
-- Framework hỗ trợ data binding/reactive observation tốt.
-- Cần tách logic trình bày khỏi DOM hoặc component tree.
-- UI có nhiều trạng thái bất đồng bộ, filter phụ thuộc và validation tương tác.
+- The UI has rich state that must stay synchronized across multiple components.
+- The framework has strong data binding or reactive observation support.
+- Presentation logic needs separation from the DOM or component tree.
+- The UI has many async states, dependent filters, and interactive validation.
 
-MVVM có thể trở nên nặng nếu mỗi component nhỏ đều có một ViewModel riêng, hoặc ViewModel biến thành bản sao toàn bộ backend. Hãy tạo ViewModel khi nó giúp tổ chức state và hành vi trình bày có ý nghĩa.
+MVVM can become heavy if every tiny component gets its own ViewModel, or if the ViewModel turns into a mirror of the entire backend. Introduce ViewModels when they help organize meaningful presentation state and behavior.
 
-## 9. PAC: chia giao diện thành các agent phối hợp
+## 9. PAC: Dividing UI into Collaborating Agents
 
-**Presentation–Abstraction–Control (PAC)** tổ chức hệ thống giao diện thành các agent. Mỗi agent có:
+**Presentation–Abstraction–Control (PAC)** organizes a UI system into agents. Each agent has:
 
-- **Presentation:** phần hiển thị và nhận tương tác cục bộ.
-- **Abstraction:** dữ liệu và trạng thái mà agent quản lý.
-- **Control:** điều phối giữa Presentation và Abstraction, đồng thời phối hợp với agent khác.
+- **Presentation:** visual rendering and local interaction intake.
+- **Abstraction:** data and state managed by the agent.
+- **Control:** coordination between Presentation and Abstraction, plus communication with other agents.
 
-PAC thường phù hợp với giao diện lớn, phân cấp hoặc có nhiều vùng tương tác tương đối độc lập. Ví dụ, một ứng dụng điều khiển có nhiều panel: bản đồ, danh sách thiết bị, biểu đồ và bảng cảnh báo. Mỗi vùng có state riêng nhưng cần phối hợp qua một cấu trúc agent.
+PAC typically fits large, hierarchical UIs or UIs with multiple relatively independent interactive regions. For example, an operations console might have a map, device list, charts, and alert table. Each region owns its state yet coordinates through an agent hierarchy.
 
 ```mermaid
 flowchart TD
@@ -309,253 +309,253 @@ flowchart TD
     C --> CP[Presentation / Abstraction / Control]
 ```
 
-PAC có thể giúp chia nhỏ một UI lớn thành các phần tự quản lý, nhưng chi phí phối hợp giữa agent, đồng bộ state và luồng sự kiện có thể cao. Với dashboard thông thường, component architecture cùng state management có thể đơn giản hơn.
+PAC can break a huge UI into self-managed pieces, yet the overhead of inter-agent coordination, state synchronization, and event flow can be high. For typical dashboards, component architecture with state management is often simpler.
 
-## 10. Các pattern tổ chức việc dựng View
+## 10. View-Construction Patterns
 
-Ngoài pattern điều phối và phân chia trách nhiệm, có những pattern tập trung vào cách tạo representation.
+Beyond coordination and responsibility-splitting patterns, some patterns focus on how representations are produced.
 
 ### Template View
 
-Template View dùng template có cấu trúc sẵn và chèn dữ liệu vào các vị trí tương ứng. Thymeleaf, JSP và nhiều template engine hỗ trợ cách tiếp cận này.
+Template View uses a predefined template structure and inserts data into designated slots. Thymeleaf, JSP, and many template engines support this approach.
 
-Phù hợp với server-rendered HTML, trang có cấu trúc rõ và nội dung thay đổi theo Model/ViewModel. Template nên tập trung trình bày, tránh nhúng quy tắc nghiệp vụ phức tạp.
+It fits server-rendered HTML, well-structured pages, and content driven by a Model/ViewModel. Templates should focus on presentation and avoid embedding complex business rules.
 
 ### Transform View
 
-Transform View chuyển dữ liệu nguồn thành representation bằng một bước biến đổi. Ví dụ, một serializer chuyển DTO thành JSON hoặc XML. Cách này phù hợp với API response, feed và export.
+Transform View converts source data into a representation via a transformation step. For example, a serializer transforms a DTO into JSON or XML. This suits API responses, feeds, and exports.
 
 ### Two-Step View
 
-Two-Step View chia việc dựng trang thành hai bước: tạo một representation tổng quát rồi áp dụng layout/theme hoặc bước biến đổi cuối. Nó hữu ích khi nhiều trang chia sẻ bố cục hoặc cần nhiều skin/format từ cùng dữ liệu.
+Two-Step View splits page rendering into two stages: building a generic logical representation, then applying a layout/theme or final transformation step. It is helpful when many pages share layouts or require multiple skins/formats from the same data.
 
-Các pattern này không thay thế MVC. Chúng mô tả cách View hoặc response được tạo sau khi Controller và tầng ứng dụng đã chuẩn bị dữ liệu.
+These patterns do not replace MVC. They describe how the View or response is produced after the Controller and application layer have prepared the data.
 
-## 11. So sánh các pattern chính
+## 11. Comparing the Key Patterns
 
-| Pattern | Trọng tâm | Nơi giữ logic trình bày | Khi phù hợp |
+| Pattern | Focus | Where Presentation Logic Lives | When Appropriate |
 |---|---|---|---|
-| Page Controller | Xử lý theo trang/endpoint | Controller của từng trang và service liên quan | Trang độc lập, luồng đơn giản đến vừa |
-| Front Controller | Pipeline request chung | Điểm tiếp nhận chung và handler chuyên biệt | Nhiều route cần xử lý xuyên suốt thống nhất |
-| Application Controller | Điều phối workflow/use case | Lớp điều phối ứng dụng | Nhiều bước hoặc nhiều trang cùng workflow |
-| MVC | Tách input, state/model và presentation | Controller, Model và View theo vai trò | Request/response và server-rendered UI |
-| MVP | Tách logic trình bày khỏi View | Presenter | UI cần test độc lập, View đơn giản |
-| MVVM | Đồng bộ state giữa View và ViewModel | ViewModel và data binding | UI reactive, nhiều state liên kết |
-| PAC | Chia UI lớn thành agent phối hợp | Control/Abstraction của từng agent | UI phân cấp, nhiều vùng tương tác độc lập |
-| Template View | Dựng representation từ template | Template engine | Server-rendered HTML |
-| Transform View | Biến đổi dữ liệu thành representation | Serializer/transformer | JSON, XML, export |
+| Page Controller | Per-page/endpoint handling | Each page's Controller and related services | Independent pages, simple-to-moderate flows |
+| Front Controller | Shared request pipeline | Central entry point and specialized handlers | Multiple routes needing uniform cross-cutting handling |
+| Application Controller | Workflow/use-case coordination | Application coordination layer | Multi-step or multi-page workflows |
+| MVC | Separating input, state/model, and presentation | Controller, Model, and View by role | Request/response and server-rendered UI |
+| MVP | Separating presentation logic from View | Presenter | UI needing independent tests with a simple View |
+| MVVM | Syncing state between View and ViewModel | ViewModel and data binding | Reactive UIs with interconnected state |
+| PAC | Splitting large UI into collaborating agents | Control/Abstraction of each agent | Hierarchical UIs with many independent regions |
+| Template View | Rendering representations from templates | Template engine | Server-rendered HTML |
+| Transform View | Transforming data into representations | Serializer/transformer | JSON, XML, exports |
 
-Một số pattern thuộc các cấp độ khác nhau nên có thể cùng xuất hiện trong một ứng dụng. Ví dụ, Spring `DispatcherServlet` là Front Controller; từng endpoint dùng Page Controller; một workflow nhiều bước được điều phối bởi Application Service; template Thymeleaf đóng vai trò Template View.
+Several patterns operate at different levels and can appear together in one application. For example, Spring's `DispatcherServlet` is a Front Controller; each endpoint uses a Page Controller; a multi-step workflow is coordinated by an Application Service; Thymeleaf templates act as Template Views.
 
-## 12. Server-rendered MVC hay Single-Page Application?
+## 12. Server-Rendered MVC or Single-Page Application?
 
-Lựa chọn giữa server-rendered UI và SPA ảnh hưởng đến nơi quản lý state và cách điều phối tương tác, nhưng đây không phải lựa chọn trực tiếp giữa MVC và MVVM.
+Choosing between server-rendered UI and an SPA affects where state is managed and how interactions are coordinated, though it is not a direct choice between MVC and MVVM.
 
-### Server-rendered MVC
+### Server-Rendered MVC
 
-Server nhận request và render HTML cho mỗi lần điều hướng hoặc submit form. Phù hợp khi:
+The server receives requests and renders HTML on each navigation or form submission. Suitable when:
 
-- Nội dung có thể được tạo từ request/response.
-- SEO, tải trang ban đầu và khả năng hoạt động với JavaScript tối thiểu quan trọng.
-- Luồng form và điều hướng tương đối tuyến tính.
-- Nhóm muốn tập trung logic giao tiếp ở backend.
+- Content can be generated cleanly from request/response.
+- SEO, initial page load, and functioning with minimal JavaScript matter.
+- Form and navigation flows are relatively linear.
+- The team prefers keeping interaction logic on the backend.
 
 ### SPA
 
-SPA tải một ứng dụng client, sau đó thay đổi nội dung và route trong browser mà không tải lại toàn bộ document ở mỗi điều hướng. Phù hợp khi:
+An SPA loads a client application, then updates content and routes inside the browser without reloading the entire document on every navigation. Suitable when:
 
-- Tương tác liên tục và nhiều vùng UI cập nhật độc lập.
-- Client cần quản lý state phức tạp hoặc offline.
-- Có nhiều thao tác bất đồng bộ và chuyển màn hình nhanh.
-- Có API backend được thiết kế như hợp đồng độc lập.
+- Interactions are continuous and multiple UI regions update independently.
+- The client must manage complex state or offline behavior.
+- There are many async operations and rapid screen transitions.
+- There is a backend API designed as an independent contract.
 
-SPA thường dùng component architecture cùng một biến thể MVVM, unidirectional data flow hoặc state management library. Tuy vậy, server vẫn cần xác thực, authorization, validation và quy tắc nghiệp vụ; state phía client không phải nguồn sự thật.
+SPAs typically use component architecture alongside an MVVM variant, unidirectional data flow, or a state management library. Even then, the server must still enforce authentication, authorization, validation, and business rules; client state is never the source of truth.
 
-### So sánh
+### Comparison
 
-| Tiêu chí | Server-rendered MVC | SPA |
+| Criterion | Server-Rendered MVC | SPA |
 |---|---|---|
-| Điều hướng | Request mới hoặc redirect | Client router và history API |
-| Render | Chủ yếu trên server | Chủ yếu trong browser |
-| State UI | URL, request, session và một phần client | Component/store/view-model |
-| Validation | Server là thẩm quyền; client có thể hỗ trợ | Client phản hồi nhanh; server vẫn xác minh |
-| Tương tác realtime | Có thể dùng nhưng cần bổ sung | Thường thuận tiện hơn khi UI cập nhật liên tục |
-| Tải ban đầu | Có thể trả HTML đầy đủ | Cần tải bundle và khởi tạo app, tùy SSR/hydration |
-| Độ phức tạp | Backend điều phối nhiều hơn | Client state, routing và API contract phức tạp hơn |
+| Navigation | New request or redirect | Client router and history API |
+| Rendering | Primarily on server | Primarily in browser |
+| UI state | URL, request, session, and some client state | Components/stores/view-models |
+| Validation | Server is authoritative; client may assist | Fast client feedback; server still verifies |
+| Real-time updates | Possible, but requires additions | Often more convenient when UI updates continuously |
+| Initial load | Can return complete HTML | Must load bundle and initialize app, unless SSR/hydration |
+| Complexity | More backend coordination | More complex client state, routing, and API contracts |
 
-Có thể dùng hybrid: server render nội dung ban đầu, sau đó hydrate component; hoặc chỉ dùng SPA cho một khu vực có tương tác cao trong một ứng dụng server-rendered.
+Hybrid setups are possible: the server renders initial content and hydrates components, or an SPA is used only for one highly interactive area within a server-rendered app.
 
-## 13. Tiêu chí chọn pattern theo độ phức tạp
+## 13. Criteria for Selecting Patterns by Complexity
 
-Thay vì bắt đầu bằng tên pattern, hãy xác định đặc điểm tương tác và chọn cơ chế tối thiểu đáp ứng được.
+Instead of starting with pattern names, identify interaction characteristics and pick the minimal mechanism that satisfies them.
 
-| Dấu hiệu của bài toán | Pattern/cơ chế nên cân nhắc | Lý do |
+| Problem Signal | Pattern/Mechanism to Consider | Rationale |
 |---|---|---|
-| Mỗi URL có một handler và form đơn giản | Page Controller + MVC | Ít điều phối, dễ theo dõi |
-| Nhiều route cần authentication, logging và exception pipeline chung | Front Controller | Tập trung cross-cutting request handling |
-| Nhiều trang cùng tham gia một workflow | Application Controller/workflow coordinator | Quản lý bước và transition tại một nơi |
-| Logic trình bày nhiều nhưng View cần đơn giản và dễ mock | MVP | Presenter có thể test độc lập với View |
-| Nhiều component phản ứng theo cùng state và framework hỗ trợ binding | MVVM hoặc reactive ViewModel | State có thể quan sát và đồng bộ rõ ràng |
-| Giao diện có nhiều vùng độc lập, phân cấp và phối hợp | PAC hoặc component architecture có boundaries | Giới hạn state và điều phối theo vùng |
-| Nhiều trang chia sẻ layout/theme | Template View hoặc Two-Step View | Tái sử dụng cách dựng representation |
-| API cần JSON/XML theo hợp đồng | Transform View/serializer | Tách dữ liệu khỏi representation |
-| Nội dung và form chủ yếu theo request/response | Server-rendered MVC | Trạng thái và điều hướng đơn giản hơn |
-| UI tương tác liên tục, nhiều state phía client | SPA với MVVM/unidirectional state | Phù hợp vòng đời component và state client |
+| Each URL has one handler and simple forms | Page Controller + MVC | Minimal coordination, easy to follow |
+| Many routes need shared auth, logging, and exception pipeline | Front Controller | Centralizes cross-cutting request handling |
+| Multiple pages participate in one workflow | Application Controller/workflow coordinator | Manages steps and transitions in one place |
+| Rich presentation logic, yet View must stay simple and mockable | MVP | Presenter can be tested independently of View |
+| Many components react to shared state and framework supports binding | MVVM or reactive ViewModel | State is observable and cleanly synchronized |
+| UI has many independent, hierarchical, collaborating regions | PAC or component architecture with boundaries | Scopes state and coordination per region |
+| Many pages share layouts/themes | Template View or Two-Step View | Reuses representation construction |
+| API needs JSON/XML per contract | Transform View/serializer | Decouples data from representation |
+| Content and forms are primarily request/response | Server-rendered MVC | Simpler state and navigation |
+| Continuous interactive UI, rich client state | SPA with MVVM/unidirectional state | Fits component lifecycles and client state |
 
-### Một số câu hỏi quyết định
+### Decision Questions
 
-1. **Mỗi hành động có thể mô tả bằng một request độc lập không?** Nếu có, Page Controller/MVC thường đủ.
-2. **Nhiều request có thuộc cùng một workflow nhiều bước không?** Nếu có, cân nhắc Application Controller hoặc workflow state machine.
-3. **Có logic trình bày cần kiểm thử độc lập với UI không?** Nếu có, MVP hoặc ViewModel có thể hữu ích.
-4. **Nhiều component cần quan sát cùng một state không?** Nếu có, MVVM hoặc unidirectional state flow có thể phù hợp.
-5. **Có nhiều vùng UI độc lập nhưng phải phối hợp không?** Nếu có, tách component/agent và định nghĩa contract sự kiện.
-6. **Nội dung có cần được chia sẻ/bookmark/điều hướng bằng URL không?** Nếu có, đưa state điều hướng vào URL thay vì giấu toàn bộ trong bộ nhớ component.
-7. **Logic nào thực sự là nghiệp vụ?** Đưa nó vào application/domain, không để Presenter hoặc ViewModel trở thành nơi quyết định có thẩm quyền.
-8. **Pattern có giảm độ phức tạp tổng thể không?** Nếu chỉ thêm interface và lớp chuyển tiếp mà không tạo ranh giới hữu ích, chưa cần thêm pattern.
+1. **Can each action be modeled as an independent request?** If yes, Page Controller/MVC is usually enough.
+2. **Do multiple requests belong to one multi-step workflow?** If yes, consider Application Controller or a workflow state machine.
+3. **Is there presentation logic needing UI-independent testing?** If yes, MVP or a ViewModel can help.
+4. **Do multiple components need to observe the same state?** If yes, MVVM or unidirectional state flow may fit.
+5. **Are there multiple independent UI regions that must coordinate?** If yes, separate components/agents and define event contracts.
+6. **Must content be shareable/bookmarkable/navigable by URL?** If yes, keep navigation state in the URL rather than hiding it all in component memory.
+7. **Which logic is truly business logic?** Put it in application/domain layers; never let Presenters or ViewModels become authoritative decision makers.
+8. **Does the pattern reduce overall complexity?** If it only adds interfaces and pass-through layers without useful boundaries, hold off.
 
-## 14. Ví dụ lựa chọn cho ba tình huống
+## 14. Selection Examples for Three Scenarios
 
-### Tình huống A: Form cập nhật hồ sơ
+### Scenario A: Profile Update Form
 
-Người dùng mở trang hồ sơ, sửa tên và email, gửi form rồi nhận thông báo thành công hoặc lỗi validation. Tương tác tuyến tính, ít state liên kết.
+The user opens a profile page, edits name and email, submits the form, and sees a success message or validation errors. Linear interaction, little coupled state.
 
-Lựa chọn phù hợp:
+Appropriate choice:
 
-- Server-rendered MVC với Page Controller.
-- Form Object/Request DTO để bind và validate.
-- Application service để cập nhật hồ sơ.
-- ViewModel để render lại form và lỗi.
-- Post/Redirect/Get sau khi lưu thành công.
+- Server-rendered MVC with Page Controller.
+- Form Object/Request DTO for binding and validation.
+- Application service to update the profile.
+- ViewModel to re-render the form and errors.
+- Post/Redirect/Get after successful save.
 
-Không cần thêm MVP, MVVM hoặc Application Controller nếu không có logic tương tác đáng kể.
+No need to add MVP, MVVM, or Application Controller when there is no substantial interactive logic.
 
-### Tình huống B: Wizard đăng ký nhiều bước
+### Scenario B: Multi-Step Registration Wizard
 
-Người dùng đi qua các bước thông tin cá nhân, xác minh, chọn gói và xác nhận. Có thể quay lại, lưu nháp, session hết hạn hoặc tiếp tục sau khi đăng nhập.
+The user steps through personal info, verification, plan selection, and confirmation. They can go back, save drafts, experience session expiry, or resume after logging in.
 
-Lựa chọn cần cân nhắc:
+Choices to consider:
 
-- Application Controller/workflow service để điều phối bước.
-- State machine mô tả transition hợp lệ.
-- Draft state phía server có ID, quyền truy cập và expiry.
-- ViewModel hoặc MVP/MVVM nếu mỗi bước có nhiều tương tác cục bộ.
-- Server validation ở từng bước và kiểm tra toàn bộ trước khi hoàn tất.
+- Application Controller/workflow service to coordinate steps.
+- State machine describing valid transitions.
+- Server-side draft state with ID, access permissions, and expiry.
+- ViewModel or MVP/MVVM if individual steps have rich local interaction.
+- Server validation per step and full validation before final completion.
 
-Không nên để ViewModel tự quyết định rằng đăng ký đã hoàn tất hoặc bỏ qua bước xác minh. Backend cần xác nhận trạng thái workflow.
+Do not let a ViewModel decide that registration is complete or skip the verification step. The backend must confirm workflow state.
 
-### Tình huống C: Dashboard điều khiển vận hành
+### Scenario C: Operations Control Dashboard
 
-Dashboard có bản đồ, biểu đồ, danh sách thiết bị và cảnh báo. Nhiều vùng cập nhật độc lập theo dữ liệu realtime; người dùng có thể lọc, chọn và thực hiện hành động.
+The dashboard shows a map, charts, a device list, and alerts. Multiple regions update independently from real-time data; users can filter, select, and trigger actions.
 
-Lựa chọn cần cân nhắc:
+Choices to consider:
 
-- SPA/component architecture cho cập nhật vùng UI độc lập.
-- MVVM hoặc unidirectional data flow để quản lý state có thể quan sát.
-- Tách state theo feature/panel và định nghĩa event contract.
-- Dùng Application Service/API cho use case; backend kiểm tra quyền và trạng thái.
-- PAC chỉ khi phân cấp agent thực sự giúp quản lý nhiều vùng tương tác.
+- SPA/component architecture for independent UI region updates.
+- MVVM or unidirectional data flow for observable state management.
+- Split state by feature/panel and define event contracts.
+- Application Services/APIs for use cases; backend verifies permissions and state.
+- PAC only if an agent hierarchy genuinely helps manage many interactive regions.
 
-Không nhất thiết dùng PAC chỉ vì dashboard có nhiều panel. Component boundary cùng store/event model đơn giản có thể đủ.
+Do not adopt PAC merely because a dashboard has multiple panels. Component boundaries with a simple store/event model may be sufficient.
 
-## 15. Tránh chọn pattern theo xu hướng
+## 15. Avoid Choosing Patterns by Trend
 
-Các lỗi lựa chọn thường gặp:
+Common selection mistakes:
 
-### Dùng MVVM cho mọi màn hình
+### Using MVVM for Every Screen
 
-Một trang tĩnh hoặc form đơn giản có thể trở nên nặng với nhiều ViewModel, binding và state abstraction. Dùng MVVM khi state và tương tác thực sự cần được quản lý theo cách đó.
+Static pages or simple forms become heavy with extra ViewModels, bindings, and state abstractions. Use MVVM when state and interaction genuinely benefit from it.
 
-### Dùng MVC nhưng để Controller xử lý mọi thứ
+### Using MVC While Letting the Controller Handle Everything
 
-MVC không yêu cầu Controller chứa nghiệp vụ. Controller nên điều phối request; application/domain xử lý use case và quy tắc.
+MVC does not mean Controllers hold business logic. Controllers should coordinate requests; application/domain layers handle use cases and rules.
 
-### Dùng Application Controller cho mỗi nút bấm
+### Using Application Controller for Every Button Click
 
-Một lớp điều phối workflow có ích khi nhiều bước cần phối hợp. Với hành động độc lập, nó có thể chỉ tạo thêm lớp chuyển tiếp.
+A workflow coordinator helps when multiple steps must coordinate. For independent actions, it often adds pure pass-through boilerplate.
 
-### Dùng Front Controller như một nơi chứa toàn bộ logic
+### Using Front Controller as a Bucket for All Logic
 
-Front Controller nên quản lý pipeline chung và phân phối request. Logic riêng cần nằm trong handler và use case phù hợp.
+Front Controller should manage the shared pipeline and dispatch requests. Feature-specific logic belongs in the appropriate handlers and use cases.
 
-### Dùng MVP nhưng Presenter biết quá nhiều về View cụ thể
+### Using MVP While the Presenter Knows Too Much About Concrete Views
 
-Presenter có thể trở nên khó tái sử dụng và khó test nếu nó phụ thuộc DOM, widget hoặc framework. Hãy định nghĩa View contract ở mức hành vi cần thiết.
+Presenters become hard to reuse and test if they depend on DOM, widgets, or frameworks. Define the View contract at the behavioral level needed.
 
-### Dùng ViewModel như Domain Model
+### Using ViewModel as Domain Model
 
-ViewModel phục vụ state và presentation. Không dùng nó làm nguồn sự thật cho quyền, giá, tồn kho hoặc trạng thái nghiệp vụ.
+ViewModels serve state and presentation. Never use them as the source of truth for permissions, pricing, inventory, or business status.
 
-### Tách quá nhiều component/agent
+### Splitting Too Many Components/Agents
 
-Mỗi ranh giới bổ sung tạo chi phí truyền state, event và xử lý lỗi. Chỉ tách khi component có trách nhiệm và vòng đời tương đối độc lập.
+Every extra boundary adds state-passing, event, and error-handling overhead. Split only when components have relatively independent responsibilities and lifecycles.
 
-## 16. Cách phát triển pattern theo từng giai đoạn
+## 16. Evolving Patterns in Stages
 
-Không cần dự đoán mọi độ phức tạp ngay từ đầu. Có thể tiến hóa cấu trúc khi nhu cầu thực tế xuất hiện.
+You do not need to predict every bit of complexity upfront. Structure can evolve as real needs emerge.
 
 ```mermaid
 flowchart TD
-    A[Trang đơn giản] --> B[Page Controller + MVC]
-    B --> C{Có nhiều route cần pipeline chung?}
-    C -- Có --> D[Front Controller]
-    C -- Không --> E{Có workflow nhiều bước?}
+    A[Simple page] --> B[Page Controller + MVC]
+    B --> C{Multiple routes need a shared pipeline?}
+    C -- Yes --> D[Front Controller]
+    C -- No --> E{Multi-step workflow?}
     D --> E
-    E -- Có --> F[Application Controller / Workflow]
-    E -- Không --> G{Logic trình bày hoặc state phức tạp?}
+    E -- Yes --> F[Application Controller / Workflow]
+    E -- No --> G{Complex presentation logic or state?}
     F --> G
-    G -- Cần test logic View độc lập --> H[MVP hoặc Presenter]
-    G -- Nhiều state reactive --> I[MVVM / Unidirectional State]
-    G -- Nhiều vùng UI phối hợp --> J[Component boundaries / PAC khi cần]
+    G -- Need UI-independent View logic tests --> H[MVP or Presenter]
+    G -- Rich reactive state --> I[MVVM / Unidirectional State]
+    G -- Multiple coordinated UI regions --> J[Component boundaries / PAC when needed]
 ```
 
-Sơ đồ gợi ý cách suy nghĩ theo vấn đề; không phải lộ trình bắt buộc. Một hệ thống có thể dùng Front Controller ngay từ framework, trong khi từng màn hình vẫn đơn giản. Cũng có thể kết hợp MVC phía server với MVVM trong một widget client.
+This diagram suggests a problem-driven thought process, not a mandatory roadmap. A system may get a Front Controller from its framework from day one while individual screens stay simple. You can also combine server-side MVC with MVVM inside a client widget.
 
-### Refactor khi có dấu hiệu cụ thể
+### Refactor When Specific Signals Appear
 
-- Controller dài vì điều phối nhiều use case: tách application service/workflow.
-- View có nhiều logic trạng thái: tạo ViewModel hoặc Presenter.
-- Nhiều component tự đồng bộ cùng dữ liệu: đưa state vào một store hoặc ViewModel có ranh giới.
-- Logic UI khó test vì gắn chặt DOM: tách logic trình bày khỏi View.
-- Nhiều route lặp middleware: dùng pipeline/Front Controller hoặc cấu hình framework chung.
-- Các trang dựng response giống nhau: trích template/transformer dùng chung.
+- Controllers grow long coordinating multiple use cases: extract application services/workflows.
+- Views accumulate state conditionals: introduce a ViewModel or Presenter.
+- Multiple components manually sync the same data: centralize state in a bounded store or ViewModel.
+- UI logic is hard to test because it is coupled to DOM: extract presentation logic from the View.
+- Multiple routes duplicate middleware: use a pipeline/Front Controller or shared framework config.
+- Pages construct responses identically: extract shared templates/transformers.
 
-Refactor nên giữ nguyên hành vi quan sát được, có test bảo vệ các luồng quan trọng và chỉ tách phần đang gây khó khăn.
+Refactoring should preserve observable behavior, be backed by tests on critical flows, and extract only the part causing friction.
 
-## 17. Kiểm thử theo pattern đã chọn
+## 17. Testing According to the Chosen Pattern
 
-Pattern ảnh hưởng đến nơi đặt logic, vì vậy cũng ảnh hưởng đến chiến lược kiểm thử.
+Patterns shape where logic lives, so they also shape testing strategy.
 
-| Pattern | Kiểm thử trọng tâm |
+| Pattern | Testing Focus |
 |---|---|
-| Page Controller/MVC | Route, binding, validation, status, ViewModel và redirect |
-| Front Controller | Pipeline chung, filter/interceptor, exception mapping, tracing và security |
-| Application Controller | Workflow transition, quyền, bước kế tiếp và trường hợp resume/cancel |
-| MVP | Presenter với mock View contract và fake service |
-| MVVM | ViewModel state transition, command, async loading và binding contract |
-| PAC | Agent isolation, event contract, phối hợp và cập nhật state giữa agent |
-| Template View | Render đúng dữ liệu, escape output, accessibility và layout |
-| Transform View | Schema/serialization, content type và compatibility |
+| Page Controller/MVC | Routing, binding, validation, status, ViewModel, and redirects |
+| Front Controller | Shared pipeline, filters/interceptors, exception mapping, tracing, and security |
+| Application Controller | Workflow transitions, permissions, next steps, and resume/cancel cases |
+| MVP | Presenter with mock View contract and fake services |
+| MVVM | ViewModel state transitions, commands, async loading, and binding contracts |
+| PAC | Agent isolation, event contracts, coordination, and inter-agent state updates |
+| Template View | Rendering accurate data, output escaping, accessibility, and layout |
+| Transform View | Schema/serialization, content types, and compatibility |
 
-Không cần test implementation của framework. Hãy test hành vi mà pattern giúp tổ chức. Ví dụ, với MVVM, cần xác minh ViewModel chuyển từ loading sang success/error; với Application Controller, cần xác minh người dùng không thể nhảy qua bước bắt buộc.
+You do not need to test framework internals. Test the behaviors the pattern organizes. For instance, with MVVM, verify the ViewModel transitions from loading to success/error; with Application Controller, verify users cannot skip mandatory steps.
 
-## 18. Tiêu chí đánh giá sau khi chọn pattern
+## 18. Evaluation Criteria After Choosing a Pattern
 
-Sau khi triển khai, hãy kiểm tra:
+After implementation, check:
 
-- Có thể tìm thấy nơi xử lý một hành động mà không phải lần theo quá nhiều lớp không?
-- State có một nguồn quản lý rõ ràng hay bị sao chép giữa View, Controller, session và store?
-- Quy tắc nghiệp vụ có được bảo vệ ở backend/domain không?
-- View có thể thay đổi mà không phải sửa logic nghiệp vụ không?
-- Logic trình bày có thể test độc lập ở mức phù hợp không?
-- Nhiều component có giao tiếp qua contract rõ ràng không?
-- Có xử lý loading, empty, error, retry, conflict và cancellation không?
-- Pattern có giúp giảm duplication hoặc coupling không?
-- Chi phí số lớp, boilerplate và điều phối có tương xứng với lợi ích không?
+- Can you locate where an action is handled without tracing through excessive layers?
+- Does state have one clear owner, or is it duplicated across View, Controller, session, and store?
+- Are business rules enforced on the backend/domain?
+- Can the View change without modifying business logic?
+- Can presentation logic be tested independently at the appropriate level?
+- Do multiple components communicate through explicit contracts?
+- Are loading, empty, error, retry, conflict, and cancellation cases handled?
+- Does the pattern reduce duplication or coupling?
+- Are class count, boilerplate, and coordination overhead justified by the benefits?
 
-Nếu pattern làm cho một thay đổi nhỏ phải sửa nhiều file và truyền qua nhiều lớp không tạo giá trị, hãy xem lại ranh giới. Kiến trúc tốt cần làm cho thay đổi thường gặp trở nên dễ hiểu và có thể kiểm soát.
+If a pattern forces a small change to touch many files and pass through layers that add no value, revisit the boundaries. Good architecture makes common changes clear and controllable.
 
-## Kết luận
+## Conclusion
 
-Các mẫu UI liên quan MVC giải quyết những vấn đề ở những cấp độ khác nhau. Page Controller tổ chức xử lý theo trang; Front Controller tạo pipeline request chung; Application Controller điều phối workflow; MVC phân chia input, state và presentation; MVP tách logic trình bày vào Presenter; MVVM quản lý state qua ViewModel; PAC chia giao diện lớn thành các agent phối hợp; Template/Transform/Two-Step View tổ chức cách tạo representation.
+UI patterns related to MVC solve problems at different levels. Page Controller organizes per-page handling; Front Controller provides a shared request pipeline; Application Controller coordinates workflows; MVC separates input, state, and presentation; MVP extracts presentation logic into a Presenter; MVVM manages state through a ViewModel; PAC splits large UIs into collaborating agents; Template/Transform/Two-Step View structure representation generation.
 
-Hãy chọn mẫu dựa trên số trạng thái, mức độ phụ thuộc giữa các vùng UI, số bước workflow, nhu cầu tái sử dụng và khả năng kiểm thử. Trang đơn giản thường chỉ cần MVC với Page Controller. Workflow nhiều bước có thể cần Application Controller hoặc state machine. Giao diện reactive phức tạp có thể phù hợp với MVP, MVVM hoặc component state architecture. Pattern chỉ tạo giá trị khi nó làm rõ trách nhiệm và giảm chi phí thay đổi; không nên thêm lớp chỉ để theo một xu hướng thiết kế.
+Choose patterns based on state count, coupling between UI regions, workflow steps, reuse needs, and testability. Simple pages usually need only MVC with Page Controllers. Multi-step workflows may call for Application Controllers or state machines. Complex reactive UIs may fit MVP, MVVM, or component state architectures. A pattern creates value only when it clarifies responsibilities and lowers the cost of change; do not add layers merely to follow a design trend.

@@ -1,38 +1,38 @@
-# Truyền property, param và reference giữa các lần gọi
+# Passing Properties, Params, and References Across Invocations
 
-Khi một dự án Ant được chia thành nhiều build file hoặc nhiều module, một build có thể gọi build khác để biên dịch, kiểm thử hoặc đóng gói từng phần. Các lần gọi này cần chia sẻ thông tin như phiên bản phát hành, thư mục output, cấu hình môi trường và các đối tượng dữ liệu như classpath hoặc fileset.
+When an Ant project is split into multiple build files or multiple modules, one build may invoke another to compile, test, or package individual parts. These invocations need to share information such as release versions, output directories, environment configurations, and data objects such as classpaths or filesets.
 
-Ant có ba cơ chế thường gặp cho việc này:
+Ant has three common mechanisms for this:
 
-- **Property** truyền các giá trị cấu hình như chuỗi, phiên bản và đường dẫn.
-- **Param** là phần tử lồng trong task `<antcall>`, dùng để truyền property cho target được gọi.
-- **Reference** truyền một đối tượng data type đã được đăng ký bằng `id`, chẳng hạn `path`, sang project hoặc target được gọi khi cơ chế đó hỗ trợ.
+- **Property** passes configuration values such as strings, versions, and paths.
+- **Param** is a nested element inside the `<antcall>` task, used to pass properties to the called target.
+- **Reference** passes a data type object registered with an `id`, such as a `path`, to the called project or target when that mechanism supports it.
 
-Cần phân biệt gọi target trong cùng build, gọi một build file con và gọi nhiều build file theo lô. Mỗi trường hợp có phạm vi property và reference khác nhau. Hiểu đúng phạm vi giúp tránh lỗi thiếu property, dùng nhầm classpath và cấu hình child build không thể ghi đè như mong đợi.
+It is important to distinguish invoking a target within the same build, invoking a child build file, and invoking multiple build files in batch. Each case has a different property and reference scope. Understanding the scope correctly avoids missing property errors, using the wrong classpath, and child build configurations failing to override as expected.
 
-## 1. Phân biệt property, param và reference
+## 1. Distinguishing Property, Param, and Reference
 
-### 1.1. Property là giá trị cấu hình
+### 1.1. Property Is a Configuration Value
 
-Property của Ant lưu một giá trị như chuỗi, số, phiên bản hoặc đường dẫn. Ví dụ:
+An Ant property stores a value such as a string, number, version, or path. For example:
 
 ~~~xml
 <property name="release.version" value="2.5.0" />
 <property name="dist.dir" location="${basedir}/dist" />
 ~~~
 
-Trong task, property được dùng bằng cú pháp `${tên-property}`:
+Inside tasks, properties are used with `${property-name}` syntax:
 
 ~~~xml
 <echo message="Release: ${release.version}" />
 <mkdir dir="${dist.dir}" />
 ~~~
 
-Property phù hợp với dữ liệu đơn giản. Nó không phải một đối tượng classpath hoặc fileset, và không thể thay thế reference ID.
+Properties are suited for simple data. They are not classpath or fileset objects, and they cannot replace a reference ID.
 
-### 1.2. Param truyền property qua antcall
+### 1.2. Param Passes Properties via antcall
 
-Khi dùng task `<antcall>` để gọi một target khác trong cùng build file, có thể truyền giá trị bằng phần tử `<param>`:
+When using the `<antcall>` task to invoke another target in the same build file, values can be passed using `<param>` elements:
 
 ~~~xml
 <target name="release">
@@ -42,11 +42,11 @@ Khi dùng task `<antcall>` để gọi một target khác trong cùng build file
 </target>
 ~~~
 
-Target `package` có thể đọc `${package.variant}`. Param là cách đặt giá trị đầu vào cho lần gọi target đó. Nó không phải một biến có thể thay đổi qua lại sau khi target bắt đầu chạy.
+The `package` target can read `${package.variant}`. Param is a way to supply input values for that target invocation. It is not a mutable variable that can be changed back and forth after the target starts running.
 
-### 1.3. Reference truyền một đối tượng dữ liệu
+### 1.3. Reference Passes a Data Object
 
-Một số data type của Ant có thể được đăng ký bằng `id` rồi tham chiếu bằng `refid`. Ví dụ:
+Certain Ant data types can be registered with `id` and then referenced using `refid`. For example:
 
 ~~~xml
 <path id="shared.compile.path">
@@ -55,7 +55,7 @@ Một số data type của Ant có thể được đăng ký bằng `id` rồi t
 </path>
 ~~~
 
-Đối tượng `shared.compile.path` có thể được dùng trong task hỗ trợ phần tử `classpath`:
+The `shared.compile.path` object can be used in tasks supporting a `classpath` element:
 
 ~~~xml
 <javac srcdir="src/main/java"
@@ -65,23 +65,23 @@ Một số data type của Ant có thể được đăng ký bằng `id` rồi t
 </javac>
 ~~~
 
-Khi gọi một project khác, Ant có thể chuyển reference một cách tường minh qua phần tử `<reference>`. Không phải mọi object hay mọi task đều hỗ trợ truyền reference; data type phải có khả năng được sao chép hoặc dùng trong project đích.
+When invoking another project, Ant can transfer references explicitly through `<reference>` elements. Not every object or task supports passing references; the data type must support being copied or used in the target project.
 
-### 1.4. Bảng so sánh
+### 1.4. Comparison Table
 
-| Cơ chế | Truyền gì? | Cú pháp thường gặp | Ví dụ |
+| Mechanism | What it passes | Common syntax | Example |
 |---|---|---|---|
-| Property | Giá trị cấu hình | `<property name="..." value="..."/>` | `release.version=2.5.0` |
-| Param | Property cho target được gọi bằng antcall | `<param name="..." value="..."/>` | `package.variant=full` |
-| Reference | Đối tượng data type có ID | `<reference refid="..." torefid="..."/>` | Path classpath dùng chung |
+| Property | Configuration value | `<property name="..." value="..."/>` | `release.version=2.5.0` |
+| Param | Property for a target invoked via antcall | `<param name="..." value="..."/>` | `package.variant=full` |
+| Reference | Data type object with an ID | `<reference refid="..." torefid="..."/>` | Shared classpath path |
 
-Property và param truyền giá trị. Reference truyền một đối tượng dữ liệu. Không viết `${shared.compile.path}` để lấy một path object; hãy dùng `refid` ở vị trí được hỗ trợ.
+Properties and params pass values. References pass a data object. Do not write `${shared.compile.path}` to retrieve a path object; use `refid` where supported.
 
-## 2. Phạm vi project và nguyên tắc kế thừa
+## 2. Project Scope and Inheritance Principles
 
-Khi Ant gọi một build file khác bằng task `<ant>`, build file con chạy trong một Ant project riêng. Project con có bảng property và bảng reference riêng. Các giá trị hoặc reference từ project cha chỉ có mặt trong project con theo quy tắc kế thừa và truyền dữ liệu của task gọi.
+When Ant invokes another build file using the `<ant>` task, the child build file runs in a separate Ant project. The child project has its own property table and reference table. Values or references from the parent project are present in the child project only according to the invoking task's inheritance and passing rules.
 
-Sơ đồ khái quát:
+Conceptual diagram:
 
 ~~~text
 Parent Ant project
@@ -101,15 +101,15 @@ Parent Ant project
                   +-- child-local targets and data types
 ~~~
 
-Một target được gọi bằng `depends` vẫn chạy trong cùng project và dùng cùng property/reference. Một target được gọi bằng `<antcall>` chạy trong một project thực thi mới, với các property/reference được truyền theo quy tắc của antcall.
+A target invoked via `depends` still runs in the same project and uses the same properties and references. A target invoked via `<antcall>` runs in a new execution project, with properties and references passed according to antcall's rules.
 
-Ant property thông thường là bất biến: sau khi một property đã được thiết lập, các lần khai báo thông thường tiếp theo không ghi đè giá trị đó. Vì vậy, phải thiết kế tên property và quy tắc kế thừa rõ ràng, nhất là khi child build cần giá trị riêng.
+Regular Ant properties are immutable: once a property is set, subsequent regular declarations do not overwrite that value. Therefore, property names and inheritance rules must be designed clearly, especially when a child build needs its own values.
 
-## 3. Gọi build file con bằng task ant
+## 3. Invoking a Child Build File with the ant Task
 
-### 3.1. Cấu trúc dự án nhiều module
+### 3.1. Multi-Module Project Structure
 
-Giả sử một dự án có build file chính và hai module:
+Suppose a project has a main build file and two modules:
 
 ~~~text
 enterprise-app/
@@ -126,7 +126,7 @@ enterprise-app/
         └── src/
 ~~~
 
-Build file gốc điều phối các module. Mỗi module có thể có target compile và package riêng. Task `<ant>` gọi build file con:
+The root build file orchestrates the modules. Each module can have its own compile and package targets. The `<ant>` task invokes a child build file:
 
 ~~~xml
 <target name="build-catalog">
@@ -136,19 +136,19 @@ Build file gốc điều phối các module. Mỗi module có thể có target c
 </target>
 ~~~
 
-Các thuộc tính quan trọng:
+Key attributes:
 
-- `antfile`: build file cần gọi.
-- `dir`: thư mục làm việc/base directory của build file con.
-- `target`: target cần thực thi trong build file con.
-- `inheritAll`: điều khiển việc kế thừa property.
-- `inheritRefs`: điều khiển việc kế thừa reference.
+- `antfile`: build file to invoke.
+- `dir`: working directory/base directory of the child build file.
+- `target`: target to execute in the child build file.
+- `inheritAll`: controls property inheritance.
+- `inheritRefs`: controls reference inheritance.
 
-Nếu bỏ `target`, Ant sử dụng default target của build file con. Nên chỉ rõ target khi build cha cần một hành động cụ thể.
+If `target` is omitted, Ant uses the child build file's default target. Specify the target explicitly when the parent build needs a specific action.
 
-### 3.2. Child build dùng property được truyền từ cha
+### 3.2. Child Build Using Properties Passed from Parent
 
-Build file cha:
+Parent build file:
 
 ~~~xml
 <project name="enterprise-app" default="package-all" basedir=".">
@@ -171,7 +171,7 @@ Build file cha:
 </project>
 ~~~
 
-Build file con `modules/catalog/build.xml`:
+Child build file `modules/catalog/build.xml`:
 
 ~~~xml
 <project name="catalog" default="package">
@@ -181,19 +181,19 @@ Build file con `modules/catalog/build.xml`:
         <echo message="Module: ${module.name}" />
         <echo message="Output: ${module.output.dir}" />
         <mkdir dir="${module.output.dir}" />
-        <!-- Compile và đóng gói module catalog -->
+        <!-- Compile and package the catalog module -->
     </target>
 
 </project>
 ~~~
 
-Với `inheritAll="true"`, các property của project cha được truyền sang project con theo quy tắc của Ant. Các property khai báo lồng trong task `<ant>` cũng được cung cấp cho lần gọi con. Nhờ vậy, child build có thể dùng version chung và nhận thêm tên module hoặc thư mục output riêng.
+With `inheritAll="true"`, properties of the parent project are passed to the child project according to Ant's rules. Properties declared nested inside `<ant>` are also supplied to the child invocation. Thus, the child build can use the shared version and also receive its own module name or output directory.
 
-Hãy dùng `basedir` hoặc đường dẫn tuyệt đối khi cần đường dẫn ổn định. Thuộc tính `dir` quyết định thư mục làm việc của child build; các đường dẫn tương đối trong child build thường được hiểu theo base directory của project con.
+Use `basedir` or absolute paths when stable paths are needed. The `dir` attribute determines the working directory of the child build; relative paths in the child build are normally resolved against the child project's base directory.
 
-### 3.3. Truyền property tường minh
+### 3.3. Passing Properties Explicitly
 
-Có thể truyền một giá trị cụ thể qua phần tử property lồng trong `<ant>`:
+Specific values can be passed through nested property elements inside `<ant>`:
 
 ~~~xml
 <ant antfile="${basedir}/modules/billing/build.xml"
@@ -207,33 +207,33 @@ Có thể truyền một giá trị cụ thể qua phần tử property lồng t
 </ant>
 ~~~
 
-Cách này hữu ích khi muốn child build chỉ nhận các giá trị mà nó thực sự cần. Tuy nhiên, với `inheritAll="false"`, các user properties như tham số truyền bằng `-D` vẫn được kế thừa theo quy tắc của Ant; property thông thường do build file cha định nghĩa cần được truyền tường minh nếu child cần dùng.
+This is useful when you want the child build to receive only the values it actually needs. However, with `inheritAll="false"`, user properties such as parameters passed via `-D` are still inherited according to Ant's rules; regular properties defined by the parent build file must be passed explicitly if the child needs them.
 
-Đặt `inheritAll` thành false không có nghĩa là không thể truyền property. Các phần tử property lồng trong task vẫn có thể cung cấp dữ liệu cho child build.
+Setting `inheritAll` to false does not mean properties cannot be passed. Nested property elements in the task can still supply data to the child build.
 
-## 4. Điều khiển inheritAll
+## 4. Controlling inheritAll
 
 ### 4.1. inheritAll=true
 
-Mặc định, task `<ant>` dùng `inheritAll="true"`. Các property của project cha được kế thừa vào project con, cùng với user properties. Đây là cách thuận tiện khi nhiều module cần dùng chung các giá trị như version, thư mục gốc hoặc profile.
+By default, the `<ant>` task uses `inheritAll="true"`. Properties of the parent project are inherited into the child project, along with user properties. This is convenient when multiple modules need to share values such as version, root directory, or profile.
 
-Ưu điểm:
+Advantages:
 
-- Ít phải khai báo lại property.
-- Child build có thể dùng cấu hình chung.
-- Thích hợp với hệ thống module được thiết kế cùng một bộ property.
+- Fewer property re-declarations.
+- Child build can use shared configuration.
+- Suitable for module systems designed around a single set of properties.
 
-Rủi ro:
+Risks:
 
-- Child build có thể phụ thuộc ngầm vào nhiều property của cha.
-- Property cùng tên trong child có thể không có tác dụng vì giá trị đã được truyền sang và Ant property là bất biến.
-- Module khó chạy độc lập nếu thiếu cấu hình mà trước đây nó nhận ngầm từ parent.
+- Child build may implicitly depend on many parent properties.
+- Properties with the same name in the child may have no effect because values were already passed across and Ant properties are immutable.
+- Modules become hard to run standalone if they lack configuration previously received implicitly from the parent.
 
 ### 4.2. inheritAll=false
 
-Khi đặt `inheritAll="false"`, các property thông thường của project cha không được tự động kế thừa; các user properties vẫn được truyền. Những giá trị khác cần thiết nên được truyền rõ bằng phần tử property hoặc propertyset.
+When `inheritAll="false"` is set, regular properties of the parent project are not automatically inherited; user properties are still passed. Other needed values should be passed explicitly using property or propertyset elements.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <ant antfile="modules/report/build.xml"
@@ -245,24 +245,24 @@ Ví dụ:
 </ant>
 ~~~
 
-Cách này tạo hợp đồng đầu vào rõ ràng cho module report. Nếu sau này parent có thêm property riêng, child không tự động phụ thuộc vào nó.
+This creates an explicit input contract for the report module. If the parent later adds its own private properties, the child does not automatically depend on them.
 
-### 4.3. Chọn chính sách phù hợp
+### 4.3. Choosing the Appropriate Policy
 
-| Trường hợp | Cách chọn |
+| Case | Choice |
 |---|---|
-| Các module luôn dùng chung cấu hình gốc và được quản lý như một hệ thống | Có thể dùng inheritAll=true |
-| Module cần chạy độc lập và chỉ nhận vài đầu vào xác định | Dùng inheritAll=false và truyền property tường minh |
-| CI truyền version bằng -D | User property vẫn được kế thừa; có thể truyền lại rõ nếu muốn thể hiện hợp đồng |
-| Parent có nhiều property nội bộ không liên quan child | Dùng inheritAll=false để giảm phụ thuộc ngầm |
+| Modules always share root configuration and are managed as one system | `inheritAll=true` can be used |
+| Module needs to run standalone and only accepts a few defined inputs | Use `inheritAll=false` and pass properties explicitly |
+| CI passes version via `-D` | User properties are still inherited; can also be passed explicitly to document the contract |
+| Parent has many internal properties unrelated to the child | Use `inheritAll=false` to reduce implicit coupling |
 
-Đối với dự án lớn, truyền tường minh thường làm ranh giới module dễ hiểu hơn. Nếu dùng inheritAll=true, nên tài liệu hóa các property mà child build thực sự phụ thuộc.
+For large projects, explicit passing usually makes module boundaries easier to understand. If using `inheritAll=true`, document which properties the child build actually depends on.
 
-## 5. Dùng propertyset để truyền một nhóm property
+## 5. Using propertyset to Pass a Group of Properties
 
-Khi cần truyền nhiều property theo một quy tắc, task `<ant>` hỗ trợ nested `<propertyset>`. Propertyset chọn một nhóm property theo tên, prefix hoặc quy tắc lọc.
+When you need to pass multiple properties matching a rule, the `<ant>` task supports nested `<propertyset>`. A propertyset selects a group of properties by name, prefix, or filtering rule.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <property name="release.version" value="2.5.0" />
@@ -283,19 +283,19 @@ Ví dụ:
 </target>
 ~~~
 
-Trong ví dụ, child nhận các property có prefix `release.` và property `build.number`. Property `internal.debug` không được chọn bởi propertyset này.
+In this example, the child receives properties prefixed with `release.` and the `build.number` property. The `internal.debug` property is not selected by this propertyset.
 
-Propertyset hữu ích khi có một nhóm property dùng chung theo convention. Hãy tránh chọn quá rộng như toàn bộ property nếu mục tiêu là giới hạn hợp đồng giữa parent và child.
+Propertyset is useful when there is a group of shared properties following a convention. Avoid selecting overly broadly—such as all properties—if the goal is to restrict the contract between parent and child.
 
-Tên và khả năng lọc property phụ thuộc cú pháp Ant của nested propertyset. Khi dùng các selector nâng cao, hãy kiểm tra tài liệu phiên bản Ant mà dự án cố định.
+Property names and filtering capabilities depend on Ant's syntax for nested propertyset. When using advanced selectors, check the documentation for the Ant version pinned by the project.
 
-## 6. Truyền reference giữa các project
+## 6. Passing References Between Projects
 
-### 6.1. Vì sao cần reference?
+### 6.1. Why Are References Needed?
 
-Một path classpath có thể chứa nhiều JAR và thư mục. Nếu mỗi child build phải khai báo lại từng mục, cấu hình dễ bị lệch giữa các module.
+A classpath path can contain many JARs and directories. If each child build has to re-declare every entry, configurations easily drift between modules.
 
-Build file cha có thể định nghĩa reference:
+The parent build file can define a reference:
 
 ~~~xml
 <path id="shared.compile.path">
@@ -304,7 +304,7 @@ Build file cha có thể định nghĩa reference:
 </path>
 ~~~
 
-Sau đó truyền reference vào build file con:
+Then pass the reference into the child build file:
 
 ~~~xml
 <ant antfile="${basedir}/modules/catalog/build.xml"
@@ -316,13 +316,13 @@ Sau đó truyền reference vào build file con:
 </ant>
 ~~~
 
-Ở đây:
+Here:
 
-- `refid` là ID của đối tượng trong project cha.
-- `torefid` là tên ID mà project con sẽ dùng.
-- Child build có thể tham chiếu đối tượng bằng `refid="module.compile.path"`.
+- `refid` is the ID of the object in the parent project.
+- `torefid` is the ID name the child project will use.
+- The child build can reference the object with `refid="module.compile.path"`.
 
-Build file con:
+Child build file:
 
 ~~~xml
 <target name="compile">
@@ -334,25 +334,25 @@ Build file con:
 </target>
 ~~~
 
-Đây là cách truyền path có chủ đích mà không cần child tự dựng lại danh sách JAR.
+This is an intentional way to pass a path without requiring the child to rebuild the JAR list itself.
 
-### 6.2. Điều kiện và giới hạn của reference
+### 6.2. Conditions and Limitations of References
 
-Reference khác property. Một reference ID chỉ có ý nghĩa trong bảng reference của project mà nó được đăng ký. Nó không tự xuất hiện trong child project nếu không được kế thừa hoặc truyền.
+References differ from properties. A reference ID only has meaning within the reference table of the project in which it is registered. It does not automatically appear in a child project unless inherited or passed.
 
-Không phải mọi object đều có thể truyền an toàn giữa project. Data type phải hỗ trợ cơ chế reference/copy phù hợp. Các đối tượng có trạng thái gắn chặt với project cha hoặc chứa tài nguyên không thể chia sẻ có thể không phù hợp.
+Not every object can be safely transferred between projects. The data type must support an appropriate reference/copy mechanism. Objects with state tightly bound to the parent project or containing unshareable resources may not be suitable.
 
-Khi truyền reference:
+When passing references:
 
-- Kiểm tra ID nguồn đã được khai báo trước khi task gọi chạy.
-- Dùng `torefid` để đặt tên rõ ràng trong project đích.
-- Đảm bảo task trong child nhận đúng loại data type.
-- Tránh dùng một reference như nơi lưu trạng thái có thể bị thay đổi giữa các module.
-- Nếu child cần cấu hình khác, tạo path/fileset riêng thay vì giả định reference dùng chung có thể được sửa độc lập.
+- Verify the source ID is declared before the invoking task runs.
+- Use `torefid` to assign a clear name in the target project.
+- Ensure tasks in the child accept the right data type.
+- Avoid using a reference as mutable state shared across modules.
+- If a child needs a different configuration, create a separate path/fileset instead of assuming a shared reference can be modified independently.
 
 ### 6.3. inheritRefs
 
-Mặc định, task `<ant>` không kế thừa toàn bộ reference của project cha. Thuộc tính `inheritRefs="true"` yêu cầu Ant truyền các reference theo cơ chế kế thừa của task:
+By default, the `<ant>` task does not inherit all references of the parent project. The `inheritRefs="true"` attribute instructs Ant to pass references according to the task's inheritance mechanism:
 
 ~~~xml
 <ant antfile="modules/catalog/build.xml"
@@ -361,9 +361,9 @@ Mặc định, task `<ant>` không kế thừa toàn bộ reference của projec
      inheritRefs="true" />
 ~~~
 
-Khi dùng cách này, child có thể nhận các reference đủ điều kiện từ parent theo ID tương ứng. Tuy nhiên, truyền toàn bộ reference có thể tạo phụ thuộc ngầm và khiến child khó chạy độc lập.
+When used this way, the child can receive eligible references from the parent under their corresponding IDs. However, passing all references can create implicit dependencies and make the child hard to run standalone.
 
-Đối với một module chỉ cần một hoặc hai path cụ thể, nested `<reference>` thường thể hiện hợp đồng rõ hơn:
+For a module that only needs one or two specific paths, nested `<reference>` usually expresses the contract more clearly:
 
 ~~~xml
 <ant antfile="modules/catalog/build.xml"
@@ -375,15 +375,15 @@ Khi dùng cách này, child có thể nhận các reference đủ điều kiện
 </ant>
 ~~~
 
-Không nhầm `inheritRefs` với `inheritAll`: một thuộc tính điều khiển reference, thuộc tính còn lại điều khiển property. Bật kế thừa property không đồng nghĩa reference cũng được truyền.
+Do not confuse `inheritRefs` with `inheritAll`: one attribute controls references, while the other controls properties. Enabling property inheritance does not mean references are passed as well.
 
-## 7. Truyền param và reference với antcall
+## 7. Passing Params and References with antcall
 
-### 7.1. antcall gọi target trong cùng build file
+### 7.1. antcall Invoking a Target in the Same Build File
 
-Task `<antcall>` gọi một target khác trong cùng build file, nhưng tạo ngữ cảnh project thực thi mới cho lần gọi đó. Nó không giống việc khai báo `depends`.
+The `<antcall>` task invokes another target in the same build file, but creates a new execution project context for that call. It is not the same as declaring `depends`.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <target name="package">
@@ -397,11 +397,11 @@ Ví dụ:
 </target>
 ~~~
 
-Khi chạy `ant release`, target package được gọi với property `package.variant` có giá trị full trong lần gọi đó.
+When running `ant release`, the `package` target is invoked with the `package.variant` property having the value `full` for that invocation.
 
-### 7.2. Truyền nhiều param
+### 7.2. Passing Multiple Params
 
-Có thể truyền nhiều tham số:
+Multiple parameters can be passed:
 
 ~~~xml
 <target name="release">
@@ -413,7 +413,7 @@ Có thể truyền nhiều tham số:
 </target>
 ~~~
 
-Target package dùng các property này để điều khiển cách đóng gói:
+The `package` target uses these properties to control how packaging behaves:
 
 ~~~xml
 <target name="package">
@@ -423,11 +423,11 @@ Target package dùng các property này để điều khiển cách đóng gói:
 </target>
 ~~~
 
-Các param được truyền cho lần gọi target và được xử lý như property của project con. Vì property bất biến, không nên coi param là biến tạm có thể gán lại nhiều lần trong cùng một ngữ cảnh.
+Params are passed for the target invocation and treated as properties of the child project. Because properties are immutable, do not treat params as temporary variables that can be reassigned multiple times within the same context.
 
-### 7.3. Truyền reference qua antcall
+### 7.3. Passing References via antcall
 
-Nếu target được gọi cần một data type đã định nghĩa, có thể dùng nested reference:
+If the called target needs an already-defined data type, you can use a nested reference:
 
 ~~~xml
 <path id="package.path">
@@ -445,11 +445,11 @@ Nếu target được gọi cần một data type đã định nghĩa, có thể
 
 <target name="package">
     <echo message="Creating package variant: ${package.variant}" />
-    <!-- Task sử dụng child.package.path -->
+    <!-- Task using child.package.path -->
 </target>
 ~~~
 
-Trong target package, reference được dùng tại vị trí phù hợp, ví dụ:
+In the `package` target, the reference is used in an appropriate place, for example:
 
 ~~~xml
 <path id="archive.classpath">
@@ -457,24 +457,24 @@ Trong target package, reference được dùng tại vị trí phù hợp, ví d
 </path>
 ~~~
 
-Khi dùng antcall, cần cân nhắc kỹ vì target được gọi trong project context mới. Nếu chỉ muốn chạy nhiều bước tuần tự trong cùng một project và chia sẻ property/reference hiện tại, `depends` thường rõ ràng hơn.
+When using antcall, consider carefully because the target is invoked in a new project context. If you simply want to run multiple sequential steps within the same project and share current properties/references, `depends` is usually clearer.
 
-### 7.4. inheritAll và inheritRefs với antcall
+### 7.4. inheritAll and inheritRefs with antcall
 
-`<antcall>` cũng có chính sách kế thừa property và reference. Mặc định, property được kế thừa; reference không được kế thừa tự động theo cùng cách. Có thể kiểm soát bằng `inheritAll` và `inheritRefs`, đồng thời truyền property bằng `<param>` và reference bằng `<reference>`.
+`<antcall>` also has property and reference inheritance policies. By default, properties are inherited; references are not automatically inherited in the same way. This can be controlled using `inheritAll` and `inheritRefs`, while passing properties with `<param>` and references with `<reference>`.
 
-Hãy dùng param để biểu diễn các đầu vào riêng của lần gọi và reference để chuyển data type cần thiết. Nếu target chỉ cần dependency cố định, không cần dùng antcall để truyền dữ liệu vòng quanh; dùng target dependency trong cùng project.
+Use params to express invocation-specific inputs and references to transfer needed data types. If a target only needs a fixed dependency, do not use antcall to pass data around in circles; use target dependencies within the same project.
 
-## 8. Khi nào dùng depends, antcall hay ant?
+## 8. When to Use depends, antcall, or ant?
 
-| Cơ chế | Dùng khi | Phạm vi thực thi |
+| Mechanism | When to use | Execution scope |
 |---|---|---|
-| `depends` | Target cần target khác chạy trước trong cùng build | Cùng project, cùng property/reference |
-| `antcall` | Cần gọi lại một target trong cùng build với một tập property/param riêng | Project context mới cho lần gọi |
-| `ant` | Cần gọi build file/module khác | Project con riêng |
-| `subant` | Cần gọi cùng một target hoặc build file trên nhiều module/thư mục con | Nhiều child project |
+| `depends` | A target needs another target to run first in the same build | Same project, same properties/references |
+| `antcall` | Need to re-invoke a target in the same build with a dedicated set of properties/params | New project context for the invocation |
+| `ant` | Need to invoke another build file/module | Separate child project |
+| `subant` | Need to invoke the same target or build file across multiple modules/subdirectories | Multiple child projects |
 
-Ví dụ dùng `depends`:
+Example using `depends`:
 
 ~~~xml
 <target name="compile" />
@@ -482,9 +482,9 @@ Ví dụ dùng `depends`:
 <target name="package" depends="test" />
 ~~~
 
-Không cần truyền property hay reference giữa các target vì chúng chạy trong cùng project.
+There is no need to pass properties or references between targets because they run in the same project.
 
-Ví dụ dùng `ant` để gọi module độc lập:
+Example using `ant` to invoke an independent module:
 
 ~~~xml
 <ant antfile="modules/catalog/build.xml"
@@ -492,7 +492,7 @@ Ví dụ dùng `ant` để gọi module độc lập:
      target="package" />
 ~~~
 
-Ví dụ dùng `antcall` khi cùng một target cần được gọi với một tham số khác:
+Example using `antcall` when the same target needs to be invoked with a different parameter:
 
 ~~~xml
 <antcall target="package">
@@ -500,13 +500,13 @@ Ví dụ dùng `antcall` khi cùng một target cần được gọi với một
 </antcall>
 ~~~
 
-Không lạm dụng antcall để tạo nhiều biến thể của target nếu có thể mô hình hóa chúng bằng target riêng hoặc property đầu vào rõ ràng. Nhiều lần antcall có thể làm đồ thị build khó theo dõi và tạo cảm giác property được chia sẻ như biến mutable trong khi thực tế là các project context riêng.
+Do not overuse antcall to create many target variants if they can be modeled as separate targets or explicit input properties. Numerous antcall invocations can make the build graph hard to follow and give the illusion that properties are shared mutable variables when in reality they belong to separate project contexts.
 
-## 9. Điều phối nhiều module bằng subant
+## 9. Orchestrating Multiple Modules with subant
 
-Task `<subant>` hỗ trợ gọi build file trong nhiều thư mục con. Nó hữu ích khi một repository có nhiều module độc lập và cần chạy cùng một target trên từng module.
+The `<subant>` task supports invoking build files across multiple subdirectories. It is useful when a repository has many independent modules and needs to run the same target on each module.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <target name="compile-all-modules">
@@ -521,32 +521,32 @@ Ví dụ:
 </target>
 ~~~
 
-Fileset chọn các build file trong thư mục con modules. Subant gọi target compile trên từng build file được chọn. Property lồng truyền version cho từng child build.
+The fileset selects build files in the `modules` subdirectories. Subant invokes the `compile` target on each selected build file. The nested property passes the version to each child build.
 
-Tên thuộc tính của subant cần theo cú pháp của task và phiên bản Ant được dự án sử dụng; ví dụ trên dùng các thuộc tính thường gặp của task subant. Hãy xác nhận tài liệu tương ứng nếu build dùng thêm `inheritrefs`, `genericantfile` hoặc buildpath.
+Attribute names of `subant` must match the syntax of the task and the Ant version used by the project; the example above uses common attributes of the subant task. Confirm the corresponding documentation if the build also uses `inheritrefs`, `genericantfile`, or buildpath.
 
-### 9.1. Cấu trúc module cần nhất quán
+### 9.1. Module Structure Must Be Consistent
 
-Nếu dùng subant để chạy hàng loạt, các module nên có một hợp đồng target thống nhất, ví dụ:
+If using subant for batch execution, modules should have a uniform target contract, for example:
 
-- `clean`: xóa output do module tạo.
-- `compile`: biên dịch mã nguồn.
-- `test`: chạy test.
-- `package`: tạo artifact module.
+- `clean`: delete outputs produced by the module.
+- `compile`: compile source code.
+- `test`: run tests.
+- `package`: produce module artifact.
 
-Một module thiếu target được gọi có thể khiến subant thất bại. Hãy thống nhất cấu trúc build file và tên target giữa các module hoặc tạo một lớp điều phối phù hợp.
+A module missing the invoked target can cause subant to fail. Standardize the build file structure and target names across modules or create an appropriate orchestration layer.
 
-### 9.2. Dừng khi một module thất bại
+### 9.2. Stopping When a Module Fails
 
-Với release pipeline, thường đặt `failonerror="true"` để lỗi ở một module làm lần điều phối thất bại. Nếu cho phép tiếp tục để thu thập báo cáo từ tất cả module, hãy xử lý trạng thái lỗi rõ ràng và bảo đảm bước package tổng hợp không chạy khi module bắt buộc thất bại.
+For a release pipeline, `failonerror="true"` is normally set so an error in one module fails the orchestration run. If continuing is allowed in order to collect reports from all modules, handle error status explicitly and ensure the aggregated packaging step does not run when a required module failed.
 
-Không nên để build tổng hợp báo thành công chỉ vì subant đã thử gọi mọi module. Kết quả của từng child build cần được phản ánh vào mã thoát cuối cùng của job.
+Do not let an aggregated build report success merely because subant tried invoking every module. Each child build's outcome should be reflected in the job's final exit code.
 
-## 10. Property precedence và các lỗi do bất biến
+## 10. Property Precedence and Immutability Pitfalls
 
-Ant property thường chỉ được thiết lập một lần. Điều này ảnh hưởng trực tiếp đến việc truyền property giữa các lần gọi.
+Ant properties are normally set only once. This directly affects passing properties across invocations.
 
-Ví dụ parent truyền:
+For example, parent passes:
 
 ~~~xml
 <property name="release.channel" value="stable" />
@@ -558,17 +558,17 @@ Ví dụ parent truyền:
 </ant>
 ~~~
 
-Không nên dựa vào ví dụ như trên để giả định child có thể ghi đè một giá trị đã được truyền từ parent. Nếu property cùng tên đã có trong child project do inheritance, giá trị truyền sang có thể đã được thiết lập trước khi build file con khai báo property. Khi một property đã có, khai báo thông thường sau đó không thay đổi nó.
+Do not rely on examples like the above to assume a child can override a value already passed from the parent. If a property with the same name already exists in the child project due to inheritance, the transferred value may already be set before the child build file declares its property. Once a property exists, a subsequent regular declaration does not change it.
 
-Để tránh xung đột:
+To avoid conflicts:
 
-- Chọn một nguồn có thẩm quyền cho mỗi property.
-- Dùng tên riêng cho property local của module.
-- Nếu cần giá trị khác nhau giữa các module, truyền tên property riêng hoặc một property đầu vào có ý nghĩa rõ ràng.
-- Dùng `inheritAll="false"` khi child không cần toàn bộ property thông thường của parent.
-- Không dùng property như biến đếm hoặc biến trạng thái có thể cập nhật nhiều lần.
+- Choose one authoritative source for each property.
+- Use distinct names for module-local properties.
+- If different values are needed across modules, pass a distinct property name or an input property with a clear meaning.
+- Use `inheritAll="false"` when the child does not need all regular properties of the parent.
+- Do not use properties as counters or state variables updated multiple times.
 
-Ví dụ tách tên:
+Example of separating names:
 
 ~~~xml
 <property name="release.channel" value="stable" />
@@ -581,20 +581,20 @@ Ví dụ tách tên:
 </ant>
 ~~~
 
-Child build đọc `module.package.channel` cho cấu hình riêng, trong khi `release.channel` vẫn có thể là metadata chung được truyền nếu cần.
+The child build reads `module.package.channel` for its own configuration, while `release.channel` can still serve as shared metadata passed if needed.
 
-## 11. Truyền đường dẫn và xử lý basedir
+## 11. Passing Paths and Handling basedir
 
-Một lỗi thường gặp trong dự án nhiều module là truyền đường dẫn tương đối nhưng child build lại chạy với base directory khác.
+A common mistake in multi-module projects is passing a relative path while the child build runs with a different base directory.
 
-Giả sử parent có:
+Suppose the parent has:
 
 ~~~xml
 <property name="repo.root" location="${basedir}" />
 <property name="dist.root" location="${repo.root}/dist" />
 ~~~
 
-Khi gọi child:
+When invoking the child:
 
 ~~~xml
 <ant antfile="${repo.root}/modules/catalog/build.xml"
@@ -606,20 +606,20 @@ Khi gọi child:
 </ant>
 ~~~
 
-Dùng `location` giúp Ant chuẩn hóa giá trị đường dẫn thành đường dẫn tuyệt đối. Điều này giảm phụ thuộc vào thư mục hiện tại khi chạy lệnh Ant từ terminal hoặc CI.
+Using `location` lets Ant normalize the path value into an absolute path. This reduces dependence on the current working directory when running Ant commands from a terminal or CI.
 
-Cần phân biệt:
+Distinguish:
 
-- `basedir` của parent: thư mục gốc project cha.
-- `dir` trong task ant: thư mục làm việc/base directory cho child build.
-- `antfile`: file build được gọi.
-- `location` trong property: tạo property đường dẫn dựa trên vị trí được chỉ định.
+- Parent's `basedir`: root directory of the parent project.
+- `dir` in the `ant` task: working directory/base directory for the child build.
+- `antfile`: build file being invoked.
+- `location` in property: creates a path property based on the specified location.
 
-Không nên ghép thủ công các dấu phân cách `/` hoặc `\` theo hệ điều hành khi Ant có thể chuẩn hóa đường dẫn qua `location` và `basedir`.
+Do not manually concatenate OS-specific `/` or `\` separators when Ant can normalize paths through `location` and `basedir`.
 
-## 12. Ví dụ tổng hợp: parent truyền property và path cho hai module
+## 12. Comprehensive Example: Parent Passing Properties and a Path to Two Modules
 
-Build file gốc:
+Root build file:
 
 ~~~xml
 <project name="multi-module" default="package-all" basedir=".">
@@ -671,7 +671,7 @@ Build file gốc:
 </project>
 ~~~
 
-Mỗi module build file có thể dùng cùng hợp đồng đầu vào:
+Each module build file can use the same input contract:
 
 ~~~xml
 <project name="module" default="package">
@@ -687,74 +687,73 @@ Mỗi module build file có thể dùng cùng hợp đồng đầu vào:
 
     <target name="package" depends="compile">
         <mkdir dir="${module.output.dir}" />
-        <!-- Tạo artifact module và đặt vào module.output.dir -->
+        <!-- Create module artifact and place it in module.output.dir -->
         <echo message="Packaging ${module.name} version ${module.version}" />
     </target>
 
 </project>
 ~~~
 
-Build file module không cần biết toàn bộ cấu hình nội bộ của parent. Nó chỉ cần các đầu vào đã thống nhất: module.name, module.version, module.output.dir và reference module.compile.path.
+The module build file does not need to know the parent's entire internal configuration. It only needs the agreed inputs: `module.name`, `module.version`, `module.output.dir`, and reference `module.compile.path`.
 
-Ví dụ này giả định hai module có cùng cấu trúc source và cùng cần shared classpath. Nếu module billing có dependency riêng, hãy bổ sung path của nó trong child build hoặc truyền reference riêng; không nên thêm mọi thư viện của mọi module vào path dùng chung.
+This example assumes both modules share the same source layout and need the same shared classpath. If the `billing` module has its own dependencies, add its paths inside the child build or pass a separate reference; do not dump every library of every module into the shared path.
 
-## 13. Bảo trì hợp đồng giữa các build file
+## 13. Maintaining the Contract Between Build Files
 
-Khi nhiều nhóm sở hữu các module khác nhau, cần ghi rõ hợp đồng giữa parent và child:
+When multiple teams own different modules, explicitly document the contract between parent and child:
 
-| Thành phần | Ví dụ | Trách nhiệm |
+| Component | Example | Responsibility |
 |---|---|---|
-| Target đầu vào | `package` | Child phải cung cấp target này |
-| Property bắt buộc | `module.version` | Parent truyền version |
-| Property đầu ra | `module.output.dir` | Child tạo artifact tại vị trí đã thống nhất |
-| Reference bắt buộc | `module.compile.path` | Parent cung cấp classpath dùng chung |
-| Dependency nội bộ | JAR hoặc module API | Child khai báo thêm dependency riêng |
-| Trạng thái lỗi | mã thoát khác 0 | Child phải làm lần gọi thất bại khi package không thành công |
+| Entry target | `package` | Child must provide this target |
+| Required property | `module.version` | Parent passes the version |
+| Output property | `module.output.dir` | Child creates the artifact at the agreed location |
+| Required reference | `module.compile.path` | Parent provides the shared classpath |
+| Internal dependencies | JAR or module API | Child declares its own additional dependencies |
+| Failure status | non-zero exit code | Child must fail the invocation when packaging does not succeed |
 
-Nên tài liệu hóa:
+Document:
 
-- Property nào bắt buộc và property nào tùy chọn.
-- Giá trị hợp lệ và đơn vị của từng property.
-- Reference nào được truyền, thuộc loại data type gì.
-- Target nào parent được phép gọi.
-- Child tạo output ở đâu và theo tên nào.
-- Quy ước mã thoát và cách báo lỗi.
-- Phiên bản Ant/JDK tối thiểu.
+- Which properties are required and which are optional.
+- Valid values and units for each property.
+- Which references are passed and of what data type.
+- Which targets the parent is allowed to invoke.
+- Where the child produces output and under what name.
+- Exit code conventions and error reporting.
+- Minimum Ant/JDK versions.
 
-Khi thay đổi tên property hoặc ID reference, cập nhật cả build file cha, child build và tài liệu hợp đồng trong cùng một thay đổi. Đổi tên một phía có thể làm build chỉ thất bại khi target tương ứng được gọi.
+When renaming a property or reference ID, update the parent build file, child build, and contract documentation in the same change. Renaming only one side can cause the build to fail only when the corresponding target is invoked.
 
-## 14. Các lỗi thường gặp
+## 14. Common Errors
 
-| Biểu hiện | Nguyên nhân có thể xảy ra | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Child build không thấy property của parent | `inheritAll=false` hoặc property không được truyền tường minh | Thêm nested property/propertyset hoặc bật kế thừa phù hợp |
-| Child không dùng được version truyền từ command line | Gọi build với tên property khác hoặc giá trị không được truyền | Kiểm tra `-D`, tên property và inheritance |
-| Property trong child không ghi đè giá trị parent | Property đã được thiết lập trước; Ant property bất biến | Dùng tên property riêng hoặc thiết kế lại nguồn giá trị |
-| Reference không tồn tại trong child | Reference không được kế thừa mặc định hoặc thiếu nested reference | Dùng `inheritRefs` có chủ đích hoặc nested `<reference>` |
-| Task con báo sai kiểu reference | ID được truyền trỏ tới data type không phù hợp | Kiểm tra data type và vị trí sử dụng `refid` |
-| Module dùng sai thư mục output | Đường dẫn tương đối được hiểu theo basedir khác | Dùng `location`, `dir` và property đường dẫn rõ ràng |
-| antcall làm target chạy trong trạng thái khó đoán | Lạm dụng antcall và dựa vào property/reference ngầm | Dùng `depends` cho dependency cố định và truyền đầu vào rõ |
-| Một module lỗi nhưng build tổng hợp vẫn thành công | Cấu hình bỏ qua lỗi hoặc không kiểm tra trạng thái child | Dùng fail-on-error behavior phù hợp và kiểm tra mã thoát |
-| subant không tìm thấy module | Fileset không khớp build.xml hoặc cấu trúc module không đồng nhất | Kiểm tra include, thư mục gốc và target của từng module |
-| Module chạy được độc lập nhưng lỗi khi gọi từ parent | Child đang phụ thuộc ngầm vào property/reference của parent | Khai báo hợp đồng đầu vào và test child độc lập |
-| Parent và child dùng các giá trị version khác nhau | Property cùng tên được thiết lập ở nhiều nguồn | Chọn một nguồn có thẩm quyền và truyền nhất quán |
+| Child build does not see parent property | `inheritAll=false` or property not explicitly passed | Add nested property/propertyset or enable appropriate inheritance |
+| Child cannot use version passed from command line | Build invoked with a different property name or value not passed | Check `-D`, property names, and inheritance |
+| Property in child does not override parent value | Property already set earlier; Ant properties are immutable | Use a distinct property name or redesign value source |
+| Reference does not exist in child | Reference not inherited by default or missing nested reference | Use `inheritRefs` intentionally or nested `<reference>` |
+| Child task reports wrong reference type | Passed ID points to an incompatible data type | Check data type and where `refid` is used |
+| Module uses wrong output directory | Relative path resolved against a different basedir | Use `location`, `dir`, and explicit path properties |
+| antcall makes target run in unpredictable state | Overusing antcall and relying on implicit properties/references | Use `depends` for fixed dependencies and pass inputs explicitly |
+| One module errors yet aggregated build succeeds | Configured to ignore errors or child status not checked | Use proper fail-on-error behavior and check exit codes |
+| subant cannot find modules | Fileset does not match `build.xml` or inconsistent module structure | Check includes, root directory, and each module's targets |
+| Module runs standalone but fails when called from parent | Child implicitly depends on parent properties/references | Declare input contract and test child standalone |
+| Parent and child use different version values | Same property name set from multiple sources | Choose one authoritative source and pass consistently |
 
-Khi điều tra, hãy kiểm tra lần lượt tên target, thư mục làm việc, property đầu vào và reference ID. Log của Ant thường cho biết build file con nào đang chạy; có thể dùng `-verbose` để quan sát thêm quá trình gọi task.
+When investigating, check target names, working directories, input properties, and reference IDs in order. Ant's log usually indicates which child build file is running; `-verbose` can be used to observe task invocations in more detail.
 
-## 15. Nguyên tắc thiết kế
+## 15. Design Principles
 
-- Dùng `depends` khi target chỉ cần chạy trước trong cùng project.
-- Dùng `ant` khi cần gọi build file/module có project context riêng.
-- Dùng `antcall` khi thực sự cần gọi target với đầu vào riêng; không dùng thay cho mọi dependency.
-- Dùng property cho giá trị đơn giản như version, tên module và đường dẫn.
-- Dùng param trong `antcall` để truyền property cho lần gọi target.
-- Dùng reference cho data type như path khi task hỗ trợ truyền reference.
-- Hiểu rõ `inheritAll` và `inheritRefs` là hai cơ chế độc lập.
-- Dùng `inheritAll="false"` khi muốn child chỉ nhận cấu hình được chọn.
-- Truyền reference tường minh khi child chỉ cần một số đối tượng cụ thể.
-- Nhớ property của Ant là bất biến; tránh thiết kế như biến có thể ghi đè.
-- Chuẩn hóa đường dẫn bằng `basedir`, `dir` và `location`.
-- Chuẩn hóa hợp đồng target/property/reference giữa các module.
+- Use `depends` when a target simply needs to run beforehand in the same project.
+- Use `ant` when you need to invoke a build file/module with its own project context.
+- Use `antcall` when you genuinely need to invoke a target with dedicated inputs; do not use it in place of every dependency.
+- Use properties for simple values such as versions, module names, and paths.
+- Use params in `antcall` to pass properties for a target invocation.
+- Use references for data types such as paths when the task supports passing references.
+- Clearly understand that `inheritAll` and `inheritRefs` are two independent mechanisms.
+- Use `inheritAll="false"` when you want the child to receive only selected configuration.
+- Pass references explicitly when the child only needs a few specific objects.
+- Remember that Ant properties are immutable; avoid designing them like overridable variables.
+- Normalize paths using `basedir`, `dir`, and `location`.
+- Standardize target/property/reference contracts across modules.
 
-Khi property, param và reference được dùng đúng mục đích, các build file có thể phối hợp mà vẫn giữ ranh giới module rõ ràng. Parent chịu trách nhiệm điều phối và cung cấp đầu vào; child chịu trách nhiệm thực hiện target theo hợp đồng đã công bố. Cách tổ chức này giúp build nhiều dự án dễ kiểm soát hơn và giảm phụ thuộc ngầm giữa các module.
-
+When properties, params, and references are used for their intended purposes, build files can collaborate while keeping module boundaries clear. The parent is responsible for orchestrating and supplying inputs; the child is responsible for executing targets according to the published contract. This organization makes multi-project builds easier to control and reduces implicit coupling between modules.

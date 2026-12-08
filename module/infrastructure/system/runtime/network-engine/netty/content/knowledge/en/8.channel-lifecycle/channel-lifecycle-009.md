@@ -1,168 +1,168 @@
-# closeFuture và theo dõi kết thúc kết nối
+# closeFuture and Tracking Connection Termination
 
-## 1. Vì sao cần biết chính xác khi nào Channel kết thúc?
+## 1. Why Must You Know Exactly When a Channel Terminates?
 
-Trong Netty, tạo một `Channel`, gửi dữ liệu thành công và **biết rằng kết nối đã đóng** là ba sự kiện khác nhau. Một TCP server có thể đang lắng nghe trong khi hàng nghìn kết nối con đến rồi rời đi. Nếu ứng dụng không theo dõi đúng vòng đời của từng channel, nó dễ để lại trạng thái phiên, tài nguyên, timer, bộ đệm `ByteBuf` hoặc phép đếm kết nối sai.
+In Netty, creating a `Channel`, successfully sending data, and **knowing that the connection has closed** are three different events. A TCP server may remain listening while thousands of child connections arrive and depart. If the application does not properly track each channel's lifecycle, it easily leaves behind stale session state, resources, timers, `ByteBuf` buffers, or incorrect connection counts.
 
-Trong module **RUNTIME_NETWORK_ENGINE_NETTY**, chúng ta xây dựng client/server mạng bất đồng bộ, hiểu `EventLoop`, `ChannelPipeline`, handler, codec, TCP/UDP, reference counting, backpressure, TLS và kiểm thử `EmbeddedChannel`. Chủ đề **`closeFuture()`** là điểm nối giữa kiến trúc bất đồng bộ và trách nhiệm dọn tài nguyên khi kết nối kết thúc.
+In the **RUNTIME_NETWORK_ENGINE_NETTY** module, we build asynchronous network clients/servers and understand `EventLoop`, `ChannelPipeline`, handlers, codecs, TCP/UDP, reference counting, backpressure, TLS, and `EmbeddedChannel` testing. The topic of **`closeFuture()`** is the bridge between asynchronous architecture and the responsibility of cleaning up resources when a connection ends.
 
-Ba câu hỏi cần tách bạch:
+Three questions must be kept separate:
 
-1. **Ai yêu cầu đóng?** Client, server, handler, timeout, lỗi I/O hoặc quá trình tắt dịch vụ?
-2. **Khi nào Netty đã hoàn tất việc đóng channel?** Có thể quan sát bằng `Channel.closeFuture()`.
-3. **Ứng dụng cần làm gì sau khi đóng?** Hủy tác vụ gắn với connection, bỏ state phiên, cập nhật metric, giải phóng tài nguyên do ứng dụng sở hữu và xử lý request chưa hoàn tất.
+1. **Who requested closing?** The client, server, handler, timeout, I/O error, or service shutdown?
+2. **When has Netty finished closing the channel?** Observable via `Channel.closeFuture()`.
+3. **What must the application do after closing?** Cancel tasks bound to the connection, discard session state, update metrics, release application-owned resources, and handle unfinished requests.
 
-**Định nghĩa cốt lõi:** `closeFuture()` là một `ChannelFuture` được Netty cung cấp để **thông báo khi Channel đóng**. Gọi `closeFuture()` **không ra lệnh đóng channel**. Muốn yêu cầu đóng, gọi `channel.close()` hoặc `ctx.close()`; muốn theo dõi kết thúc, dùng listener trên `closeFuture()` hoặc chờ future ở thread thích hợp.
+**Core definition:** `closeFuture()` is a `ChannelFuture` provided by Netty to **notify when a Channel closes**. Calling `closeFuture()` **does not command the channel to close**. To request closing, call `channel.close()` or `ctx.close()`; to track termination, attach a listener to `closeFuture()` or await the future on an appropriate thread.
 
-## 2. Phân biệt close(), closeFuture() và close của một thao tác ghi
+## 2. Distinguishing close(), closeFuture(), and Closing on a Write Operation
 
-Ba đoạn code gần giống nhưng ý nghĩa khác nhau:
+Three similar-looking snippets carry different meanings:
 
 ~~~java
-// 1. YÊU CẦU đóng Channel theo cơ chế bất đồng bộ.
+// 1. REQUEST closing the Channel asynchronously.
 ChannelFuture closeOperation = channel.close();
 
-// 2. QUAN SÁT khi Channel đóng, bất kể ai khởi phát.
+// 2. OBSERVE when the Channel closes, regardless of who initiated it.
 ChannelFuture closed = channel.closeFuture();
 
-// 3. GỬI phản hồi cuối, sau đó yêu cầu đóng Channel.
+// 3. SEND a final reply, then request closing the Channel.
 channel.writeAndFlush("BYE\n")
     .addListener(ChannelFutureListener.CLOSE);
 ~~~
 
-| API hoặc sự kiện | Ý nghĩa | Khi nào sử dụng |
+| API or event | Meaning | When to use |
 | --- | --- | --- |
-| `channel.close()` | Yêu cầu đóng channel; trả `ChannelFuture` theo dõi thao tác đóng được yêu cầu | Server chủ động ngắt kết nối, shutdown hoặc xử lý lỗi |
-| `ctx.close()` | Phát sự kiện đóng outbound từ vị trí handler hiện tại trong pipeline | Một handler muốn yêu cầu đóng qua pipeline |
-| `channel.closeFuture()` | Future báo **khi chính channel này kết thúc** | Quản lý vòng đời, theo dõi disconnect, đợi server dừng |
-| `channelInactive()` | Callback inbound khi channel chuyển sang trạng thái không active | Dọn trạng thái theo connection trong pipeline |
-| `channelUnregistered()` | Callback khi channel không còn đăng ký với event loop | Theo dõi thay đổi registration; không nên tự đồng nhất với đóng |
-| `ChannelFutureListener.CLOSE` | Đóng channel sau khi thao tác gắn listener hoàn tất, kể cả kết quả thất bại | Gửi câu trả lời cuối rồi đóng |
-| `ChannelFutureListener.CLOSE_ON_FAILURE` | Chỉ đóng channel khi thao tác gắn listener thất bại | Ghi phản hồi thông thường, ngắt khi write lỗi |
+| `channel.close()` | Requests closing the channel; returns a `ChannelFuture` tracking the requested close operation | Server proactively disconnects, shutdown, or error handling |
+| `ctx.close()` | Emits an outbound close event from the current handler's position in the pipeline | A handler wants to request closing through the pipeline |
+| `channel.closeFuture()` | Future reporting **when this specific channel terminates** | Lifecycle management, tracking disconnects, waiting for server shutdown |
+| `channelInactive()` | Inbound callback when the channel transitions to inactive state | Clean up per-connection state inside the pipeline |
+| `channelUnregistered()` | Callback when the channel is no longer registered with an event loop | Track registration changes; do not automatically equate with closing |
+| `ChannelFutureListener.CLOSE` | Closes the channel after the attached operation completes, even if it failed | Send a final answer and then close |
+| `ChannelFutureListener.CLOSE_ON_FAILURE` | Closes the channel only when the attached operation fails | Ordinary reply writes, disconnecting on write errors |
 
-### closeFuture không phải một lệnh
+### closeFuture Is Not a Command
 
 ~~~java
 ChannelFuture observed = channel.closeFuture();
 
-// Chỉ đăng ký theo dõi; kết nối vẫn có thể đang mở.
+// Only registers an observer; the connection may still be open.
 observed.addListener((ChannelFutureListener) future -> {
     onConnectionClosed(future.channel());
 });
 ~~~
 
-Trong đoạn trên, `onConnectionClosed(...)` là hàm do ứng dụng định nghĩa. Nếu không có ai gọi close và kết nối vẫn hoạt động, listener chưa có lý do để chạy.
+In the snippet above, `onConnectionClosed(...)` is an application-defined function. If no one calls close and the connection stays healthy, the listener has no reason to run yet.
 
-**Một future đóng được chia sẻ theo vòng đời của channel:** nhiều thành phần có thể gắn listener lên `channel.closeFuture()` để biết khi channel kết thúc. Không cần tạo thread chờ cho từng kết nối; Netty sẽ kích hoạt listener theo cơ chế future/executor khi channel đóng.
+**A single close future is shared across the channel's lifecycle:** multiple components can attach listeners to `channel.closeFuture()` to learn when the channel ends. There is no need to spawn a waiting thread per connection; Netty triggers listeners via its future/executor mechanism upon channel closure.
 
-### Kết quả một lần ghi khác với kết quả đóng
+### Result of a Write Differs from Result of a Close
 
-Một lệnh `writeAndFlush()` trả future của **thao tác ghi**, còn `closeFuture()` báo **vòng đời channel**. Một thao tác ghi có thể thành công khi kết nối vẫn mở nhiều giờ. Ngược lại, channel có thể đóng vì lỗi mạng dù ứng dụng chưa gọi `close()`.
+A `writeAndFlush()` call returns the future of **a write operation**, whereas `closeFuture()` reports **the channel lifecycle**. A write operation can succeed while the connection remains open for hours. Conversely, a channel can close due to a network error even if the application never called `close()`.
 
-Ngay cả khi future ghi thành công, điều đó **không chứng minh** phía client đã nhận, giải mã hoặc xử lý phản hồi nghiệp vụ. Nếu cần bảo đảm, giao thức ứng dụng phải có response, acknowledgement, request ID và xử lý retry/idempotency phù hợp.
+Even when a write future succeeds, that **does not prove** the client received, decoded, or processed the business reply. When guarantees are needed, the application protocol must include responses, acknowledgments, request IDs, and appropriate retry/idempotency handling.
 
-## 3. Vòng đời Channel: registered, active, inactive, closed
+## 3. Channel Lifecycle: registered, active, inactive, closed
 
-Hình dung một TCP child channel được tạo sau khi server accept client:
+Picture a TCP child channel created after the server accepts a client:
 
 ~~~text
-Channel được tạo
+Channel created
       |
       v
-Đăng ký với EventLoop
+Registered with EventLoop
       |           channelRegistered()
       v
-TCP connection hoạt động
+TCP connection active
       |           channelActive()
       |
-      +---- nhận dữ liệu -> channelRead() / channelReadComplete()
+      +---- receive data -> channelRead() / channelReadComplete()
       |                       |
       |                    decoder / handler / outbound write
       |
-      +---- đóng chủ động / peer đóng / lỗi / timeout
+      +---- proactive close / peer close / error / timeout
       |
       v
-Không còn active
-      |           channelInactive() khi trạng thái active kết thúc
+No longer active
+      |           channelInactive() when active state ends
       v
-Channel đóng, closeFuture hoàn tất
+Channel closed, closeFuture completes
       |
       v
-Không còn đăng ký
-                  channelUnregistered() khi deregister
+No longer registered
+                  channelUnregistered() on deregister
 ~~~
 
-Sơ đồ giúp định hướng, **không phải cam kết thứ tự tuyệt đối của mọi callback và listener trong mọi transport**. Điều kiện active, cách đăng ký, đóng và thứ tự thông báo còn phụ thuộc loại `Channel`, trạng thái lúc đóng và đường đi nội bộ. Không thiết kế logic dựa vào suy đoán rằng `channelInactive()`, listener `closeFuture()` và `channelUnregistered()` luôn xảy ra đúng một thứ tự cố định.
+This diagram provides orientation, **not a guarantee of absolute ordering across every callback and listener in every transport**. Active conditions, registration, closing, and notification order also depend on `Channel` type, state when closing, and internal execution paths. Do not build logic assuming `channelInactive()`, `closeFuture()` listeners, and `channelUnregistered()` always fire in one fixed sequence.
 
-### Ý nghĩa của các trạng thái
+### Meaning of the States
 
-| Trạng thái/API | Cách hiểu |
+| State / API | How to interpret |
 | --- | --- |
-| `channel.isOpen()` | Channel vẫn mở ở mức abstraction của Netty; khi đóng hoàn toàn sẽ thành false |
-| `channel.isRegistered()` | Channel đang được đăng ký với một EventLoop |
-| `channel.isActive()` | Channel đang ở trạng thái có thể hoạt động theo semantics của transport; với TCP thường là đã kết nối |
-| `channel.closeFuture().isDone()` | Channel đã báo hoàn tất vòng đời đóng; là tín hiệu phù hợp để quan sát kết thúc |
-| `channel.isWritable()` | Tín hiệu khả năng ghi chịu ảnh hưởng bởi hàng đợi outbound và các điều kiện khác; **không** có nghĩa channel còn kết nối |
-| `channel.id()` | Định danh Netty của channel, hữu ích cho log/metric theo connection |
+| `channel.isOpen()` | Channel is still open at Netty's abstraction level; becomes false once fully closed |
+| `channel.isRegistered()` | Channel is currently registered with an EventLoop |
+| `channel.isActive()` | Channel is in an operational state per transport semantics; for TCP typically connected |
+| `channel.closeFuture().isDone()` | Channel has reported completion of its close lifecycle; suitable signal for observing termination |
+| `channel.isWritable()` | Writability signal affected by outbound queue and other conditions; **does not** mean the channel is still connected |
+| `channel.id()` | Netty identifier of the channel, useful for per-connection logs/metrics |
 
-Không nên liên tục polling `isActive()` trong một vòng lặp để phát hiện client ngắt kết nối. Theo dõi lifecycle event và `closeFuture()` thường dễ kiểm soát và ít chi phí hơn.
+Never continuously poll `isActive()` in a loop to detect client disconnects. Tracking lifecycle events and `closeFuture()` is far easier to control and much cheaper.
 
-### Đóng phía đọc không phải luôn là đóng toàn bộ kết nối
+### Closing the Read Side Is Not Always Closing the Entire Connection
 
-TCP cho phép **half-close**: một đầu ngừng gửi nhưng vẫn có thể nhận byte ở chiều ngược lại. Khi cấu hình cho phép xử lý half-closure, Netty có thể phát sự kiện về input shutdown thay vì ngay lập tức xem toàn bộ channel đã đóng. Vì vậy:
+TCP permits **half-close**: one side stops sending while still able to receive bytes in the opposite direction. When configured to allow half-closure, Netty can emit an input-shutdown event instead of immediately treating the whole channel as closed. Therefore:
 
-- Đừng đồng nhất “peer không gửi thêm byte” với “toàn bộ channel đã close”.
-- `closeFuture()` chỉ hoàn tất khi **channel thật sự đóng**, không phải chỉ vì một chiều TCP đã shutdown.
-- Nếu giao thức cần hỗ trợ half-close, cần thiết kế luồng phản hồi/đóng chiều còn lại, cấu hình phù hợp và kiểm thử với socket thật.
+- Do not equate "peer stops sending bytes" with "entire channel closed."
+- `closeFuture()` completes only when **the channel is truly closed**, not merely because one TCP direction shut down.
+- If the protocol requires supporting half-close, design the reply/close flow for the remaining direction, configure appropriately, and test with real sockets.
 
-Đối với UDP, một channel bind cổng không đại diện cho một TCP connection có handshake với từng peer. `closeFuture()` của `NioDatagramChannel` báo khi **datagram channel** đóng, không báo “sender A vừa rời phiên”.
+For UDP, a channel bound to a port does not represent a handshaked TCP connection per peer. `NioDatagramChannel.closeFuture()` notifies when **the datagram channel** closes, not "sender A just left the session."
 
-## 4. Phân biệt server channel và child channel
+## 4. Distinguishing Server Channel and Child Channel
 
-Một server Netty sử dụng `ServerBootstrap` thường có hai cấp vòng đời:
+A Netty server using `ServerBootstrap` typically has two lifecycle levels:
 
 ~~~text
 ServerBootstrap.bind(9000)
           |
           v
 Server Channel (NioServerSocketChannel)
-          |           closeFuture: server ngừng lắng nghe
+          |           closeFuture: server stopped listening
           |
           +-- Child A (NioSocketChannel)
-          |      closeFuture: A đã đóng
+          |      closeFuture: A closed
           |
           +-- Child B (NioSocketChannel)
-          |      closeFuture: B đã đóng
+          |      closeFuture: B closed
           |
           +-- Child C (NioSocketChannel)
-                 closeFuture: C đã đóng
+                 closeFuture: C closed
 ~~~
 
-**Chờ `serverChannel.closeFuture()` không đồng nghĩa đã chờ tất cả accepted child channel đóng.** Đóng listening channel ngừng nhận các kết nối mới, nhưng các kết nối con đã được chấp nhận có thể còn hoạt động. Để dừng dịch vụ có kiểm soát, cần theo dõi/điều phối vòng đời của cả server channel và các child channel.
+**Waiting on `serverChannel.closeFuture()` does not mean waiting for all accepted child channels to close.** Closing the listening channel stops accepting new connections, yet already-accepted child connections can remain active. For controlled service shutdown, track/coordinate the lifecycle of both the server channel and child channels.
 
-Ví dụ ở thread `main`:
+Example on the `main` thread:
 
 ~~~java
 Channel server = bootstrap.bind(9000).sync().channel();
 
-// Chờ cho tới khi listening channel được đóng bởi một bên nào đó.
-// Đây là thao tác blocking, phù hợp tại thread main quản lý vòng đời.
+// Wait until the listening channel is closed by someone.
+// This is a blocking operation, suitable on the main lifecycle-management thread.
 server.closeFuture().sync();
 ~~~
 
-Lệnh `sync()` ở đây không phải “đóng server”; nó **đợi** `closeFuture`. Nếu không có cơ chế nào gọi `server.close()` (ví dụ shutdown hook hoặc quản trị), `main` có thể tiếp tục chờ vô thời hạn trong khi server chạy — đây là điều thường được mong đợi ở server lâu dài.
+`sync()` here does not "close the server"; it **waits** for `closeFuture`. If nothing ever calls `server.close()` (such as a shutdown hook or admin command), `main` may wait indefinitely while the server runs—which is typically expected for a long-running server.
 
-**Tuyệt đối tránh** chờ `closeFuture().sync()` ngay trên I/O `EventLoop` của channel: thread điều phối I/O bị giữ, có thể gây deadlock hoặc Netty báo `BlockingOperationException`.
+**Strictly avoid** waiting on `closeFuture().sync()` directly on the channel's I/O `EventLoop`: the thread driving I/O is blocked, risking deadlock or Netty throwing `BlockingOperationException`.
 
-## 5. Theo dõi đóng bằng listener bất đồng bộ
+## 5. Tracking Closure with Asynchronous Listeners
 
-Với kết nối con, có thể gắn listener ngay khi `ChannelInitializer` tạo pipeline:
+For child connections, listeners can be attached right when `ChannelInitializer` builds the pipeline:
 
 ~~~java
 @Override
 protected void initChannel(SocketChannel ch) {
     ch.closeFuture().addListener((ChannelFutureListener) future -> {
-        // Callback này được kích hoạt khi child channel đã đóng.
+        // This callback triggers when the child channel has closed.
         closedConnectionCounter.incrementAndGet();
     });
 
@@ -174,34 +174,34 @@ protected void initChannel(SocketChannel ch) {
 }
 ~~~
 
-Đây là khung minh họa: `closedConnectionCounter`, `BusinessHandler` và phần khởi tạo bootstrap được ứng dụng định nghĩa. Bộ đếm có thể là `AtomicLong` hoặc một metric recorder thread-safe, nhẹ.
+This is an illustrative skeleton: `closedConnectionCounter`, `BusinessHandler`, and bootstrap initialization are application-defined. The counter can be an `AtomicLong` or a lightweight, thread-safe metric recorder.
 
-### Listener chạy trên thread nào?
+### Which Thread Does the Listener Run On?
 
-Netty thường thực thi callback của `ChannelFuture` qua executor gắn với channel, thường là event loop; nếu future đã hoàn tất lúc đăng ký listener, Netty có thể kích hoạt callback ngay hoặc sắp lịch thông báo tùy executor/ngữ cảnh.
+Netty normally executes `ChannelFuture` callbacks on the executor bound to the channel, typically the event loop; if the future is already complete when registering the listener, Netty may invoke the callback immediately or schedule notification depending on executor/context.
 
-Do đó cần coi callback như **đoạn công việc ngắn, không chặn**:
+Therefore, treat the callback as **short, non-blocking work**:
 
-- Nên cập nhật counter, xóa một mục trong map có cấu trúc thread-safe hoặc phát tín hiệu cleanup.
-- Không gọi JDBC đồng bộ, HTTP client blocking, `Thread.sleep()`, `Future.get()` hoặc ghi log đồng bộ nặng trực tiếp trong callback.
-- Nếu cleanup phải chờ dịch vụ ngoài, chuyển sang executor có giới hạn và theo dõi kết quả riêng.
-- Giả định callback có thể chạy đồng thời với những công việc ở thread khác; bảo vệ state chia sẻ hoặc đưa thao tác về đúng executor.
+- Update counters, remove an entry from a thread-safe map, or signal cleanup.
+- Never invoke synchronous JDBC, blocking HTTP clients, `Thread.sleep()`, `Future.get()`, or heavy synchronous logging directly inside the callback.
+- If cleanup must wait on external services, offload to a bounded executor and track results separately.
+- Assume the callback may run concurrently with work on other threads; protect shared state or dispatch operations onto the proper executor.
 
-**Không nên để listener giữ reference lớn không cần thiết** (ví dụ tập hợp payload hay `ByteBuf`). Listener được giữ cho đến khi hoàn tất vòng đời của channel; nếu reference không được dọn đúng, nó kéo dài thời gian sống của tài nguyên.
+**Do not let listeners hold unnecessary large references** (e.g., payload collections or `ByteBuf`s). Listeners are retained until the channel lifecycle ends; uncleaned references extend resource lifetimes.
 
-## 6. Kết hợp channelInactive và closeFuture như thế nào?
+## 6. How to Combine channelInactive and closeFuture?
 
-Cả hai đều hữu ích, nhưng phục vụ những góc nhìn hơi khác:
+Both are useful, serving slightly different viewpoints:
 
-| Tín hiệu | Phù hợp cho |
+| Signal | Best suited for |
 | --- | --- |
-| `channelInactive(ChannelHandlerContext)` | Phản ứng từ **bên trong pipeline**: dừng công việc theo connection, xóa state, báo handler kế tiếp |
-| `channelUnregistered(ChannelHandlerContext)` | Theo dõi việc rời event loop; phân biệt với sự kiện đóng nếu ứng dụng tự quản registration |
-| `channel.closeFuture().addListener(...)` | Theo dõi kết thúc **từ bên ngoài handler**: registry, metric, supervisor hoặc quản lý vòng đời |
-| `closeFuture().sync()` | Đợi một channel kết thúc trên **thread quản lý, không phải event loop** |
-| `ChannelGroup` | Gom nhiều channel, quản lý danh sách và phát thao tác chung trong shutdown |
+| `channelInactive(ChannelHandlerContext)` | Reacting **inside the pipeline**: stop connection-scoped work, clear state, notify downstream handlers |
+| `channelUnregistered(ChannelHandlerContext)` | Tracking departure from the event loop; distinguish from close if the app manages registration manually |
+| `channel.closeFuture().addListener(...)` | Tracking termination **from outside handlers**: registries, metrics, supervisors, or lifecycle managers |
+| `closeFuture().sync()` | Waiting for a channel to end on a **management thread, never the event loop** |
+| `ChannelGroup` | Grouping multiple channels, managing membership, and issuing bulk shutdown actions |
 
-Ví dụ handler giữ trạng thái phiên:
+Example handler holding session state:
 
 ~~~java
 final class SessionHandler extends ChannelInboundHandlerAdapter {
@@ -227,15 +227,15 @@ final class SessionHandler extends ChannelInboundHandlerAdapter {
 }
 ~~~
 
-Đây là khung code: `SessionState`, `cancelOutstandingTasks()` và `releaseOwnedResources()` là thành phần do ứng dụng cung cấp. Handler trên không tự biến công việc bất đồng bộ đang chạy thành “đã hủy xong”. Nếu có task hoặc callback đã được chuyển sang executor khác, chúng cần kiểm tra trạng thái hủy và quyền sở hữu tài nguyên.
+This is a code skeleton: `SessionState`, `cancelOutstandingTasks()`, and `releaseOwnedResources()` are application-provided components. The handler above does not magically force running async work into "already canceled." If tasks or callbacks were dispatched to other executors, they must check cancellation state and resource ownership.
 
-**Không cleanup cùng một tài nguyên hai lần** khi bạn vừa dùng `channelInactive()`, vừa gắn `closeFuture()`. Chẳng hạn, để handler chịu trách nhiệm giải phóng `ByteBuf`/session theo connection, còn listener ở supervisor chỉ giảm metric hoặc xóa registry. Nếu hai bên đều có thể kích hoạt cleanup, thiết kế thao tác idempotent hoặc một cờ trạng thái an toàn.
+**Do not clean up the same resource twice** when using both `channelInactive()` and `closeFuture()`. For example, let the handler release per-connection `ByteBuf`s/sessions while the supervisor's listener only decrements metrics or updates a registry. If both sides can trigger cleanup, make operations idempotent or guard with a safe state flag.
 
-## 7. Ví dụ Netty 4.x: server theo dõi kết nối và đóng sau phản hồi cuối
+## 7. Netty 4.x Example: Server Tracking Connections and Closing After Final Reply
 
-Ví dụ sau là TCP server theo dòng. Khi client gửi `PING\n`, server trả `PONG\n` và **giữ kết nối mở**. Khi client gửi `QUIT\n`, server gửi `BYE\n` rồi **đóng sau khi thao tác ghi kết thúc**. Mỗi child channel có listener `closeFuture()` để cập nhật metric. `ChannelGroup` lưu những kết nối đang được theo dõi và hỗ trợ dọn khi dừng server.
+The example below is a line-based TCP server. When the client sends `PING\n`, the server replies `PONG\n` and **keeps the connection open**. When the client sends `QUIT\n`, the server sends `BYE\n` and **closes once the write operation finishes**. Each child channel has a `closeFuture()` listener to update metrics. `ChannelGroup` tracks live connections and aids cleanup on server shutdown.
 
-Cần có các module **Netty 4.x** tương ứng trong classpath.
+Requires the corresponding **Netty 4.x** modules on the classpath.
 
 ~~~java
 import io.netty.bootstrap.ServerBootstrap;
@@ -279,10 +279,10 @@ public final class ConnectionLifecycleServer {
                 .childHandler(new ChannelInitializer<SocketChannel>() {
                     @Override
                     protected void initChannel(SocketChannel ch) {
-                        // Group tự loại child channel khỏi danh sách khi đóng.
+                        // Group automatically removes child channel when closed.
                         CLIENTS.add(ch);
 
-                        // Quan sát kết thúc của CHÍNH child channel.
+                        // Observe termination of THIS child channel.
                         ch.closeFuture().addListener(
                             (ChannelFutureListener) future ->
                                 CLOSED_TOTAL.incrementAndGet()
@@ -299,19 +299,19 @@ public final class ConnectionLifecycleServer {
                     }
                 });
 
-            // Chờ bind ở main, không chờ từ trong EventLoop.
+            // Wait for bind on main, never inside an EventLoop.
             server = bootstrap.bind(9000).sync().channel();
             System.out.println("Listening on " + server.localAddress());
 
-            // Server tiếp tục chạy cho đến khi listener bị đóng.
+            // Server keeps running until the listener is closed.
             server.closeFuture().sync();
         } finally {
             if (server != null && server.isOpen()) {
                 server.close().sync();
             }
 
-            // Demo: đóng tất cả kết nối con còn tồn tại.
-            // Đây là "force close", KHÔNG phải drain nghiệp vụ đầy đủ.
+            // Demo: close all remaining child connections.
+            // This is a "force close", NOT a full business drain.
             CLIENTS.close().awaitUninterruptibly();
 
             workers.shutdownGracefully().sync();
@@ -329,7 +329,7 @@ public final class ConnectionLifecycleServer {
         protected void channelRead0(
                 ChannelHandlerContext ctx, String request) {
             if ("QUIT".equals(request)) {
-                // Chờ thao tác ghi cuối hoàn tất rồi đóng channel.
+                // Wait for final write to complete, then close channel.
                 ctx.writeAndFlush("BYE\n")
                     .addListener(ChannelFutureListener.CLOSE);
                 return;
@@ -338,7 +338,7 @@ public final class ConnectionLifecycleServer {
             String response = "PING".equals(request)
                 ? "PONG\n" : "UNKNOWN\n";
 
-            // Lỗi ghi thì đóng; ghi thành công thì vẫn mở kết nối.
+            // Close on write error; keep connection open if write succeeds.
             ctx.writeAndFlush(response)
                 .addListener(ChannelFutureListener.CLOSE_ON_FAILURE);
         }
@@ -349,7 +349,7 @@ public final class ConnectionLifecycleServer {
             if (evt instanceof IdleStateEvent
                     && ((IdleStateEvent) evt).state()
                         == IdleState.READER_IDLE) {
-                // Chính sách demo: ngắt kết nối nếu 90 giây không đọc.
+                // Demo policy: disconnect after 90 seconds with no reads.
                 ctx.close();
                 return;
             }
@@ -359,89 +359,89 @@ public final class ConnectionLifecycleServer {
         @Override
         public void exceptionCaught(
                 ChannelHandlerContext ctx, Throwable cause) {
-            // Production: log có cấu trúc và không block EventLoop.
+            // Production: structured logging without blocking EventLoop.
             ctx.close();
         }
     }
 }
 ~~~
 
-### Lần theo hai tình huống
+### Tracing Both Scenarios
 
-**Tình huống A — client gửi PING:**
+**Scenario A — Client sends PING:**
 
 ~~~text
 Client                  Netty child Channel
   |                            |
   |------ PING\n ------------->| LineBasedFrameDecoder -> StringDecoder
-  |                            | RequestHandler nhận "PING"
+  |                            | RequestHandler receives "PING"
   |<----- PONG\n --------------| writeAndFlush + CLOSE_ON_FAILURE
   |                            |
-  |                            | Channel vẫn active nếu ghi thành công
-  |------ PING\n ------------->| Có thể tiếp tục trao đổi
+  |                            | Channel remains active if write succeeds
+  |------ PING\n ------------->| Can continue exchanging messages
 ~~~
 
-**Tình huống B — client gửi QUIT:**
+**Scenario B — Client sends QUIT:**
 
 ~~~text
 Client                  Netty child Channel
   |                            |
   |------ QUIT\n ------------->| RequestHandler
   |                            | writeAndFlush("BYE\n")
-  |<----- BYE\n ---------------| thao tác ghi hoàn tất
+  |<----- BYE\n ---------------| write operation completes
   |                            | ChannelFutureListener.CLOSE
   |                            v
-  |                        channel đóng
+  |                        channel closes
   |                            |
-  |                    closeFuture hoàn tất
+  |                    closeFuture completes
   |                            |
-  |                    CLIENTS tự loại child
-  |                    CLOSED_TOTAL tăng
+  |                    CLIENTS auto-removes child
+  |                    CLOSED_TOTAL increments
 ~~~
 
-Lưu ý: việc ghi được Netty báo thành công và gọi close **không bảo đảm** ứng dụng ở phía client đã đọc hoặc xử lý `BYE`. Nếu giao thức đòi hỏi xác nhận nghiệp vụ cuối, cần thiết kế trao đổi có ACK riêng, timeout và trạng thái xử lý phù hợp.
+Note: Netty reporting the write succeeded and calling close **does not guarantee** the client application read or processed `BYE`. If the protocol requires final business confirmation, design a dedicated ACK exchange, timeouts, and appropriate processing states.
 
-### Các điểm kỹ thuật cần đọc đúng
+### Technical Points to Read Carefully
 
-1. `CLIENTS` chứa **child channels**, không chứa server listening channel. Khi child đóng, `ChannelGroup` tự bỏ nó khỏi tập theo dõi.
-2. Listener `closeFuture()` cập nhật tổng số lần child channel đóng; nó không thực hiện DB cleanup hoặc log đồng bộ nặng trên event loop.
-3. `IdleStateHandler` phát sự kiện idle. Chính `RequestHandler.userEventTriggered()` quyết định đóng; **IdleStateHandler không tự đóng kết nối chỉ vì phát idle event**.
-4. `LineBasedFrameDecoder` xử lý ranh giới message của TCP stream. Một lần đọc socket không đồng nghĩa một request hoàn chỉnh.
-5. `SimpleChannelInboundHandler<String>` nhận chuỗi đã giải mã; không cần tự release một `ByteBuf` inbound.
-6. `server.closeFuture().sync()` chạy ở thread `main`. Không chuyển câu lệnh chờ này vào callback event loop.
-7. Nhánh `finally` đóng những child còn tồn tại bằng `CLIENTS.close()`, rồi dừng group. Đó là ví dụ **dọn tài nguyên khi tắt**, không phải một quy trình drain request, đợi ACK hoặc hoàn tất giao dịch.
+1. `CLIENTS` holds **child channels**, not the server listening channel. When a child closes, `ChannelGroup` automatically removes it from the tracked set.
+2. The `closeFuture()` listener updates the total count of closed child channels; it does not run DB cleanup or heavy synchronous logging on the event loop.
+3. `IdleStateHandler` emits idle events. `RequestHandler.userEventTriggered()` decides to close; **`IdleStateHandler` does not automatically close connections merely for emitting idle events**.
+4. `LineBasedFrameDecoder` handles message boundaries of the TCP stream. One socket read does not equal one complete request.
+5. `SimpleChannelInboundHandler<String>` receives decoded strings; there is no need to manually release an inbound `ByteBuf`.
+6. `server.closeFuture().sync()` runs on the `main` thread. Never move this blocking wait into an event loop callback.
+7. The `finally` block closes remaining children via `CLIENTS.close()`, then stops groups. This is an example of **shutdown resource cleanup**, not a workflow for draining requests, awaiting ACKs, or finishing transactions.
 
-## 8. Khi nào nên đóng, và khi nào chỉ nên theo dõi?
+## 8. When Should You Close, and When Should You Only Observe?
 
-Đóng kết nối là **quyết định giao thức và vận hành**, không phải việc cần làm vô điều kiện sau mỗi request:
+Closing a connection is a **protocol and operational decision**, not something to do unconditionally after every request:
 
-| Tình huống | Hành động có thể phù hợp |
+| Situation | Potentially appropriate action |
 | --- | --- |
-| Client gửi lệnh kết thúc phiên theo protocol | Gửi thông điệp cuối (nếu cần), gắn listener đóng sau khi write hoàn tất |
-| Parser nhận frame vượt giới hạn | Báo lỗi hoặc đóng theo quy tắc giao thức; không giữ dữ liệu vô hạn |
-| Không có dữ liệu trong thời gian dài | Dùng heartbeat/idle policy; quyết định đóng sau ngưỡng phù hợp |
-| Lỗi transport không thể phục hồi | Ghi nhận lỗi, đóng channel và dọn state |
-| Server chuẩn bị shutdown | Ngừng accept, drain công việc, đóng child và dừng EventLoopGroup |
-| Yêu cầu thông thường trên kết nối TCP lâu dài | Trả response và tiếp tục nhận request, không tự đóng |
-| Client tạm thời chậm đọc | Áp dụng backpressure; chưa chắc cần đóng ngay |
-| TLS đang trao đổi qua kết nối | Tuân theo vòng đời bảo mật và chính sách đóng TLS phù hợp |
+| Client sends protocol session-end command | Send final message (if needed), attach close listener after write completion |
+| Parser receives oversized frame | Report error or close per protocol rules; do not hold unbounded data |
+| No data for an extended period | Use heartbeat/idle policy; decide to close past appropriate threshold |
+| Unrecoverable transport error | Log error, close channel, and clean up state |
+| Server preparing for shutdown | Stop accepting, drain work, close children, and stop EventLoopGroups |
+| Normal request on long-lived TCP connection | Return response and keep accepting requests, do not auto-close |
+| Client temporarily slow to read | Apply backpressure; not necessarily close immediately |
+| TLS exchanging over connection | Follow security lifecycle and appropriate TLS close policy |
 
-**`ChannelFutureListener.CLOSE_ON_FAILURE` khác `CLOSE`:** cái thứ nhất chỉ yêu cầu đóng khi future ghi lỗi; cái thứ hai yêu cầu đóng khi thao tác hoàn tất dù thành công hay thất bại. Không dùng `CLOSE` cho mọi response của một giao thức cho phép nhiều request trên cùng kết nối.
+**`ChannelFutureListener.CLOSE_ON_FAILURE` differs from `CLOSE`:** the former only requests closing when the write future fails; the latter requests closing once the operation finishes whether it succeeded or failed. Never use `CLOSE` on every response in a protocol allowing multiple requests over the same connection.
 
-## 9. Phát hiện client biến mất: closeFuture chưa đủ cho kết nối im lặng
+## 9. Detecting Disappeared Clients: closeFuture Is Not Enough for Silent Connections
 
-Một vấn đề phổ biến: thiết bị đột ngột mất điện hoặc mạng bị chia cắt, không gửi FIN/RST tới server. TCP stack phía server có thể **chưa biết** peer đã biến mất. Trong thời gian đó:
+A common problem: a device suddenly loses power or the network partitions without sending FIN/RST to the server. The server's TCP stack may **not know yet** that the peer vanished. Meanwhile:
 
-- `channel.isActive()` có thể vẫn là `true`.
-- `closeFuture()` vẫn chưa hoàn tất.
-- Có thể không có `channelInactive()`.
-- Một lần `writeAndFlush()` không nhất thiết lập tức báo lỗi; dữ liệu có thể nằm trong buffer.
+- `channel.isActive()` may remain `true`.
+- `closeFuture()` has not completed yet.
+- No `channelInactive()` may have fired.
+- A `writeAndFlush()` does not necessarily fail immediately; data may sit in buffers.
 
-**Do đó `closeFuture()` là tín hiệu đóng khi Netty/transport đã biết channel đóng, không phải phép dò mạng bảo đảm phát hiện tức thời mọi sự cố.**
+**Therefore, `closeFuture()` is a signal emitted when Netty/transport already knows the channel closed, not a network probe guaranteeing instant detection of every failure.**
 
-### IdleStateHandler và ứng dụng tự quyết định
+### IdleStateHandler and Application-Level Decisions
 
-Với kết nối yêu cầu nhận heartbeat mỗi 30 giây, có thể cấu hình `IdleStateHandler(readerIdleTimeSeconds, writerIdleTimeSeconds, allIdleTimeSeconds)`. Ví dụ:
+For connections requiring a heartbeat every 30 seconds, you can configure `IdleStateHandler(readerIdleTimeSeconds, writerIdleTimeSeconds, allIdleTimeSeconds)`. Example:
 
 ~~~java
 pipeline.addLast(new IdleStateHandler(60, 0, 0));
@@ -452,7 +452,7 @@ pipeline.addLast(new ChannelInboundHandlerAdapter() {
         if (evt instanceof IdleStateEvent
                 && ((IdleStateEvent) evt).state()
                     == IdleState.READER_IDLE) {
-            ctx.close(); // Chính sách ứng dụng: không nhận dữ liệu 60 giây.
+            ctx.close(); // App policy: no data received for 60 seconds.
             return;
         }
         super.userEventTriggered(ctx, evt);
@@ -460,45 +460,45 @@ pipeline.addLast(new ChannelInboundHandlerAdapter() {
 });
 ~~~
 
-Nếu giao thức có heartbeat chủ động, server có thể gửi `PING` và chỉ đóng khi không nhận `PONG` hợp lệ sau deadline, thay vì đóng chỉ vì một chu kỳ đọc idle. Heartbeat cần chống trường hợp client có dữ liệu bất kỳ nhưng đã ngừng phản hồi handshake/application ping.
+If the protocol uses active heartbeats, the server can send `PING` and close only when no valid `PONG` arrives by a deadline, rather than closing purely for a single read-idle period. Heartbeats should also catch cases where a client sends arbitrary noise yet stopped responding to handshake/application pings.
 
-### TCP keepalive không thay thế timeout nghiệp vụ
+### TCP Keepalive Does Not Replace Business Timeouts
 
-Có thể bật `ChannelOption.SO_KEEPALIVE` cho accepted child channel. Tuy nhiên, ngưỡng phát hiện thường do OS quyết định và có thể rất dài, khác mục tiêu application heartbeat. Không kỳ vọng một cấu hình keepalive mặc định sẽ tự phát hiện tất cả peer chết trong vài giây.
+`ChannelOption.SO_KEEPALIVE` can be enabled on accepted child channels. However, detection thresholds are normally dictated by the OS and can be very long, differing from application heartbeat goals. Do not expect default keepalive settings to detect all dead peers within seconds.
 
-### Khi cần phân biệt mất mạng và client đóng chủ động
+### When You Must Distinguish Network Loss from Client-Initiated Close
 
-Ứng dụng thường chỉ suy ra một tập tín hiệu:
+Applications usually infer from a set of signals:
 
-- Client chủ động gửi message `QUIT`: server đã thấy yêu cầu kết thúc theo **giao thức ứng dụng**.
-- Server nhận FIN: phía kia đã kết thúc luồng gửi TCP; không nhất thiết là ứng dụng client đã hoàn tất mọi công việc.
-- Socket bị reset: có lỗi kết nối/đóng bất thường.
-- Idle timeout: **không thấy hoạt động** trong khoảng quy định; đây chưa phải bằng chứng client đã chết.
-- Connection close future hoàn tất: Netty đã đóng channel; không tự cung cấp đầy đủ “ai là bên gây lỗi” hay mã nguyên nhân nghiệp vụ.
+- Client proactively sent `QUIT`: server observed a termination request in the **application protocol**.
+- Server received FIN: peer closed its TCP send stream; not necessarily that the client application finished all work.
+- Socket reset: a connection error / abnormal close occurred.
+- Idle timeout: **no activity observed** within the configured window; not yet proof the client crashed.
+- Connection close future completed: Netty closed the channel; does not automatically specify "who caused the fault" or a business reason code.
 
-Muốn thống kê nguyên nhân rõ ràng, có thể lưu **lý do đóng do ứng dụng xác định** trên một state per-channel hoặc attribute trước khi chủ động đóng, đồng thời ghi nhận exception/idle event. Không tự đoán nguyên nhân từ việc `closeFuture()` hoàn tất.
+To record clear reason statistics, store an **application-determined close reason** in per-channel state or an attribute before proactively closing, while also recording observed exceptions/idle events. Never guess the cause solely from `closeFuture()` completing.
 
-## 10. Dọn tài nguyên đúng sau khi connection đóng
+## 10. Proper Resource Cleanup After Connection Closure
 
-Khi channel kết thúc, ứng dụng phải xác định những tài nguyên **thuộc sở hữu của connection** và tài nguyên **dùng chung toàn server**.
+When a channel ends, the application must distinguish resources **owned by that connection** from resources **shared across the server**.
 
-| Tài nguyên | Có cần cleanup theo connection? | Lưu ý |
+| Resource | Needs per-connection cleanup? | Notes |
 | --- | --- | --- |
-| Session state / attribute per-channel | Có, nếu giữ tài nguyên/tham chiếu lớn | Không giữ state đã hết hạn trong registry ngoài channel |
-| Timer riêng cho session | Có | Hủy scheduled task và xử lý race với callback đã chạy |
-| Request đang chờ kết quả nghiệp vụ | Có | Mark canceled/timeout, tránh phản hồi vào channel đã đóng |
-| `ByteBuf` đã `retain()` cho xử lý về sau | Có | `release()` đúng số lần retain, không double release |
-| Metrics active connections | Có | Đếm tăng/giảm tại điểm thống nhất, tránh double decrement |
-| `EventLoopGroup` dùng chung | **Không** đóng khi chỉ một child đóng | Chỉ shutdown theo vòng đời server |
-| Shared DB connection pool / HTTP client | **Không** đóng vì một child disconnect | Chỉ đóng theo vòng đời service, trừ tài nguyên dành riêng cho phiên |
-| Pipeline handler dùng chung có state mutable | Thiết kế lại | Tránh giữ state theo client trong singleton handler không an toàn |
+| Per-channel session state / attributes | Yes, if holding resources/large references | Never leave expired state in external registries |
+| Session-specific timers | Yes | Cancel scheduled tasks and handle races with already-running callbacks |
+| Requests awaiting business results | Yes | Mark canceled/timed out, avoid replying to closed channel |
+| `ByteBuf` retained via `retain()` for later work | Yes | `release()` exact number of retains, no double-release |
+| Active connection metrics | Yes | Increment/decrement at a unified point, avoid double decrement |
+| Shared `EventLoopGroup` | **Do not** close when just one child closes | Only shut down according to server lifecycle |
+| Shared DB connection pool / HTTP client | **Do not** close on a single child disconnect | Only close per service lifecycle, except session-dedicated resources |
+| Shared pipeline handler with mutable state | Redesign | Avoid holding per-client state in unsafe singleton handlers |
 
-### ByteBuf và reference counting
+### ByteBuf and Reference Counting
 
-Một `ByteBuf` inbound có thể là đối tượng reference-counted. Nếu handler đưa nó sang worker xử lý sau, phải quyết định ownership:
+An inbound `ByteBuf` can be a reference-counted object. If a handler hands it to a worker for later processing, ownership must be clear:
 
 ~~~java
-// Khung minh họa bên trong handler nhận ByteBuf:
+// Illustrative skeleton inside a handler receiving ByteBuf:
 ByteBuf retained = incoming.retainedDuplicate();
 
 try {
@@ -515,13 +515,13 @@ try {
 }
 ~~~
 
-Các thành phần `incoming`, `workerExecutor` và `processOnWorker` do ứng dụng định nghĩa. Với `SimpleChannelInboundHandler<ByteBuf>` mặc định auto-release message gốc sau callback, giữ `retainedDuplicate()` để worker sử dụng sau đó là một cách chuyển quyền sở hữu; **tránh nhiều thread đồng thời sửa nội dung vùng nhớ được chia sẻ**. Nếu client đóng trước khi worker hoàn tất, worker vẫn phải giải phóng buffer của chính nó trong `finally`.
+`incoming`, `workerExecutor`, and `processOnWorker` are defined by the application. Since `SimpleChannelInboundHandler<ByteBuf>` auto-releases the original message after the callback by default, holding `retainedDuplicate()` for the worker transfers ownership; **avoid multiple threads concurrently modifying shared memory**. Even if the client closes before the worker finishes, the worker must still release its own buffer in `finally`.
 
-Đóng channel **không tự làm biến mất mọi `ByteBuf` mà ứng dụng đã giữ riêng**. Phải bảo đảm cleanup độc lập với việc network channel còn sống hay không.
+Closing a channel **does not automatically make every `ByteBuf` held separately by the application vanish**. Cleanup must remain guaranteed regardless of whether the network channel is still alive.
 
-### Idempotent cleanup
+### Idempotent Cleanup
 
-Có thể dùng một cờ nguyên tử nếu một cùng nguồn tài nguyên có thể được dọn từ nhiều callback:
+An atomic flag can be used if the same resource set may be cleaned up from multiple callbacks:
 
 ~~~java
 private final AtomicBoolean cleaned = new AtomicBoolean();
@@ -530,75 +530,75 @@ void cleanupOnce() {
     if (!cleaned.compareAndSet(false, true)) {
         return;
     }
-    // Dọn những resource mà đối tượng này thực sự sở hữu.
+    // Clean up resources genuinely owned by this object.
     cancelTimers();
     releaseOwnedBuffers();
     removeSessionMapping();
 }
 ~~~
 
-Đây là khung code; tên hàm dọn do ứng dụng cung cấp. Thao tác dọn cần được thiết kế đúng ownership, không phụ thuộc việc trạng thái `isActive()` của channel có đổi trước hay sau callback khác.
+This is a code skeleton; cleanup method names are provided by the application. Cleanup must follow exact ownership, independent of whether the channel's `isActive()` flips before or after another callback.
 
-## 11. Đóng có kiểm soát: send last response, drain và shutdown
+## 11. Controlled Shutdown: Send Last Response, Drain, and Shut Down
 
-Một server sản xuất thường cần quy trình shutdown rõ ràng hơn `clients.close()` ngay lập tức.
+A production server typically needs a clearer shutdown workflow than calling `clients.close()` immediately.
 
-### 11.1. Ngừng nhận kết nối mới
+### 11.1. Stop Accepting New Connections
 
-Trước hết, đóng **server listening channel** để ngừng accept client mới:
+First, close the **server listening channel** to stop accepting new clients:
 
 ~~~java
 serverChannel.close().addListener(
     (ChannelFutureListener) f -> {
-        // Tín hiệu: listener đã kết thúc. Không chặn tại callback này.
+        // Signal: listener has stopped. Do not block inside this callback.
     }
 );
 ~~~
 
-Đóng listener **không buộc** mọi child channel ngừng ngay; những client đã được accept còn có thể cần hoàn tất công việc.
+Closing the listener **does not force** every child channel to stop immediately; already-accepted clients may still need to finish work.
 
-### 11.2. Ngừng nhận thêm request hoặc thông báo đóng dịch vụ
+### 11.2. Stop Accepting More Requests or Announce Service Shutdown
 
-Theo hợp đồng ứng dụng, có thể:
+Depending on application contracts, you can:
 
-- Đặt cờ server draining; từ chối hoặc ngừng nhận yêu cầu mới.
-- Gửi thông báo như `SERVER_SHUTTING_DOWN` nếu giao thức hỗ trợ.
-- Giới hạn thời gian drain và số request in-flight.
-- Tạm ngừng đọc từ một số channel theo chiến lược backpressure có điều kiện; đừng tắt `AUTO_READ` mà không có cách khôi phục hoặc kết thúc.
+- Set a server draining flag; reject or stop accepting new requests.
+- Send notices like `SERVER_SHUTTING_DOWN` if the protocol supports it.
+- Bound the drain window and in-flight request count.
+- Pause reads on certain channels under a conditional backpressure strategy; never turn off `AUTO_READ` without a path to resume or terminate.
 
-### 11.3. Chờ công việc cần thiết, xử lý timeout
+### 11.3. Wait for Essential Work, Handle Timeouts
 
-Chờ **ngoài I/O EventLoop** hoặc dùng callback bất đồng bộ. Nếu có deadline, khi hết hạn phải có chính sách rõ cho những request chưa hoàn thành. Đừng đợi mãi một task bên ngoài đã mất kết nối.
+Wait **outside the I/O EventLoop** or use asynchronous callbacks. When a deadline is configured, define an explicit policy for unfinished requests upon expiration. Never wait forever on an external task whose connection is lost.
 
-### 11.4. Đóng child và giải phóng event loop
+### 11.4. Close Children and Release Event Loops
 
-Sau khi drain hoặc hết deadline, yêu cầu đóng những child còn lại. Dùng `ChannelGroup` để quản lý tập hợp và đóng theo nhóm:
+After draining or hitting the deadline, request closing remaining children. Use `ChannelGroup` to manage the set and close as a group:
 
 ~~~java
-// Thực hiện trong thread điều phối shutdown, không trên I/O EventLoop:
+// Execute on the shutdown-coordinator thread, never on an I/O EventLoop:
 ChannelGroupFuture result = clients.close();
 result.awaitUninterruptibly();
 
-// Chỉ sau khi đã quản lý vòng đời channel:
+// Only after channel lifecycles have been handled:
 workerGroup.shutdownGracefully().sync();
 bossGroup.shutdownGracefully().sync();
 ~~~
 
-Đoạn này giả định `clients`, `workerGroup` và `bossGroup` do ứng dụng tạo; cần import `ChannelGroupFuture`. Lưu ý **`clients.close()` là yêu cầu đóng, không tự làm drain toàn bộ nghiệp vụ**; drain phải xảy ra trước nếu đó là yêu cầu.
+This snippet assumes `clients`, `workerGroup`, and `bossGroup` were created by the application; `ChannelGroupFuture` must be imported. Note that **`clients.close()` is a close request, not an automatic drain of all business work**; draining must happen beforehand if required.
 
-`EventLoopGroup.shutdownGracefully()` có cơ chế shutdown các executor/task của Netty, nhưng không thay thế việc định nghĩa điều kiện nghiệp vụ đã xử lý hết, dữ liệu nào cần lưu và liệu client đã nhận response cuối hay chưa.
+`EventLoopGroup.shutdownGracefully()` shuts down Netty's executors/tasks, yet does not replace defining when business work is finished, which data must be persisted, or whether clients received final responses.
 
-### TLS và close_notify
+### TLS and close_notify
 
-Với TLS, ngoài vòng đời TCP còn có vòng đời phiên mã hóa và quy tắc đóng bảo mật. `SslHandler` phụ trách xử lý TLS trong pipeline; một kết nối đóng có thể cần trao đổi TLS `close_notify` tùy cách khởi tạo/đóng và yêu cầu giao thức. **`closeFuture()` chỉ báo Netty Channel đã đóng**, không phải bằng chứng peer đã đọc thông điệp ứng dụng cuối hoặc TLS close_notify đã được phía kia xử lý đúng.
+With TLS, beyond the TCP lifecycle there is also the encrypted session lifecycle and secure close rules. `SslHandler` manages TLS in the pipeline; closing a connection may require exchanging TLS `close_notify` depending on how closure is initiated and protocol requirements. **`closeFuture()` only reports that the Netty Channel closed**, not proof that the peer read the final application message or properly handled TLS close_notify.
 
-Khi cần đảm bảo hành vi TLS cụ thể, phải kiểm thử handshake, kết thúc TLS và lỗi mạng với channel thực; không dựa vào mỗi `isDone()`.
+When specific TLS behavior must be guaranteed, test handshakes, TLS termination, and network errors on real channels; never rely solely on `isDone()`.
 
-## 12. Kiểm thử closeFuture bằng EmbeddedChannel
+## 12. Testing closeFuture with EmbeddedChannel
 
-`EmbeddedChannel` thích hợp để kiểm tra logic đóng, listener và một số callback của pipeline mà không cần TCP socket thật.
+`EmbeddedChannel` is well suited to testing close logic, listeners, and pipeline callbacks without real TCP sockets.
 
-Ví dụ Netty 4.x:
+Netty 4.x example:
 
 ~~~java
 import io.netty.channel.ChannelFuture;
@@ -618,12 +618,12 @@ public final class CloseFutureCheck {
                 (ChannelFutureListener) f ->
                     notifications.incrementAndGet());
 
-            // Chỉ lấy closeFuture không đóng channel.
+            // Simply retrieving closeFuture does not close the channel.
             if (observedClose.isDone()) {
                 throw new AssertionError("Already closed unexpectedly");
             }
 
-            // Yêu cầu đóng một lần.
+            // Request closing once.
             ChannelFuture closeOperation = channel.close();
             channel.runPendingTasks();
 
@@ -645,103 +645,103 @@ public final class CloseFutureCheck {
 }
 ~~~
 
-Test này kiểm tra rằng việc **đăng ký listener không tự đóng channel**, còn yêu cầu `close()` khiến `closeFuture()` hoàn tất trong môi trường EmbeddedChannel. Nó **không mô phỏng** chính xác FIN/RST, TCP half-close, TLS close_notify hoặc một peer mất mạng âm thầm.
+This test verifies that **registering a listener does not automatically close the channel**, whereas calling `close()` causes `closeFuture()` to complete inside the EmbeddedChannel environment. It **does not simulate** exact FIN/RST, TCP half-close, TLS close_notify, or a silently dropped peer.
 
-Một test khác nên kiểm tra handler dùng `writeAndFlush("BYE\n").addListener(CLOSE)`: outbound response phải đúng, rồi channel được đóng sau completion. Khi kiểm thử `ByteBuf` outbound nhận từ `EmbeddedChannel.readOutbound()`, test phải `release()` buffer đã lấy ra.
+Another test should verify a handler using `writeAndFlush("BYE\n").addListener(CLOSE)`: the outbound reply must be accurate, and the channel must close upon completion. When inspecting outbound `ByteBuf`s obtained from `EmbeddedChannel.readOutbound()`, the test must `release()` each retrieved buffer.
 
-### Kiểm thử bằng TCP socket thật
+### Testing with Real TCP Sockets
 
-Để xác minh disconnect thực tế, nên có integration test:
+To verify real disconnects, write integration tests:
 
-1. Khởi động server trên cổng tạm do OS cấp, chẳng hạn bind địa chỉ `127.0.0.1:0`.
-2. Kết nối bằng JDK `Socket` hoặc Netty client; nhận và kiểm tra response.
-3. Đóng socket client bình thường; xác nhận server child `closeFuture()` hoàn tất trong timeout có kiểm soát.
-4. Ngắt bất thường/RST trong test riêng nếu môi trường hỗ trợ; so sánh lý do lỗi mà handler quan sát được.
-5. Kiểm tra server listener vẫn hoạt động khi một child đóng.
-6. Đóng listener; xác nhận theo dõi được listener closeFuture, child channels được xử lý theo chính sách shutdown và event loop group được dừng.
-7. Có test idle policy trên socket thật; đừng kỳ vọng mọi tình huống mất mạng được phát hiện tức thì.
+1. Start the server on an OS-assigned ephemeral port, e.g., bind `127.0.0.1:0`.
+2. Connect using a JDK `Socket` or Netty client; receive and verify responses.
+3. Close the client socket normally; confirm the server child's `closeFuture()` completes within a controlled timeout.
+4. Trigger abnormal disconnect/RST in a separate test if the environment permits; compare error causes observed by the handler.
+5. Verify the server listener stays active when one child closes.
+6. Close the listener; confirm the listener closeFuture is observed, child channels follow the shutdown policy, and event loop groups shut down.
+7. Include idle-policy tests on real sockets; do not expect every network drop to be detected instantly.
 
-**Tránh viết test chỉ sleep một khoảng rồi kết luận.** Dùng future/latch có timeout phù hợp **trên thread test**, kết hợp điều kiện và số đếm kết nối; không gọi `sync()` từ thread I/O đang phục vụ chính channel đó.
+**Avoid writing tests that simply sleep and assert.** Use timeout-bounded futures/latches **on the test thread**, paired with conditions and connection counts; never call `sync()` from the I/O thread serving that channel.
 
-## 13. Ghi nhận số liệu và chẩn đoán
+## 13. Metrics and Diagnostics
 
-Nếu một service gặp rò rỉ session hoặc “kết nối vẫn active dù client đã biến mất”, nên ghi nhận các chỉ số:
+If a service suffers session leaks or "connections remain active even though clients vanished," record these metrics:
 
-| Chỉ số/sự kiện | Mục đích |
+| Metric / event | Purpose |
 | --- | --- |
-| Số accepted child channels | Xác định tốc độ kết nối mới |
-| Số active child channels | Theo dõi tổng kết nối đang hoạt động |
-| Tổng số child closeFuture hoàn tất | Đếm số connection lifecycle đã kết thúc |
-| Nguyên nhân đóng do ứng dụng gắn nhãn | Phân biệt QUIT, idle, parser error, shutdown, write failure |
-| Thời gian mỗi kết nối tồn tại | Phát hiện connection đóng quá nhanh hoặc sống quá lâu |
-| Pending requests / session state còn giữ | Tìm tài nguyên chưa được dọn sau disconnect |
-| `Channel.isWritable()` và write queue | Phát hiện client chậm và áp lực outbound |
-| Event-loop lag và worker queue | Chẩn đoán callback cleanup/handler gây nghẽn |
-| TLS handshake/close errors | Kiểm tra lỗi bảo mật và quá trình kết thúc phiên |
+| Accepted child channels count | Measure rate of new connections |
+| Active child channels count | Track total active connections |
+| Total completed child closeFutures | Count finished connection lifecycles |
+| Application-tagged close reasons | Distinguish QUIT, idle, parser error, shutdown, write failure |
+| Per-connection lifetime | Spot connections closing too fast or hanging too long |
+| Retained pending requests / session state | Find uncleaned resources after disconnect |
+| `Channel.isWritable()` and write queues | Detect slow clients and outbound pressure |
+| Event-loop lag and worker queues | Diagnose blocking cleanup/handler callbacks |
+| TLS handshake/close errors | Inspect security errors and session teardown |
 
-**Chọn một điểm thống nhất để tăng/giảm connection gauge.** Nếu tăng trong `channelActive()`, hãy giảm tương ứng trong `channelInactive()` có bảo vệ trạng thái, hoặc dùng registry mà chính sách thêm/bỏ rõ ràng. Không đồng thời giảm gauge trong cả `channelInactive()` và listener `closeFuture()` rồi vô tình đếm hai lần.
+**Pick one unified point to increment/decrement the connection gauge.** If incremented in `channelActive()`, decrement correspondingly in `channelInactive()` with state protection, or use a registry with clear add/remove rules. Never decrement the gauge in both `channelInactive()` and a `closeFuture()` listener and accidentally double-count.
 
-Một sai lầm khác là gắn label metric với mỗi `channel.id()`: số lượng kết nối rất lớn có thể khiến metric cardinality tăng mạnh. ID nên dùng trong log/trace cần thiết, còn metric tổng hợp nên theo transport, vai trò server/client, nguyên nhân đóng hoặc nhóm dịch vụ.
+Another pitfall is tagging metric labels with each `channel.id()`: high connection counts cause metric cardinality explosions. Use IDs in logs/traces where needed, and aggregate metrics by transport, server/client role, close reason, or service group.
 
-## 14. Những nhầm lẫn thường gặp
+## 14. Common Misunderstandings
 
-| Nhầm lẫn | Điều đúng cần nhớ |
+| Misunderstanding | Truth to remember |
 | --- | --- |
-| “Gọi `channel.closeFuture()` là đóng channel.” | Chỉ lấy future quan sát; muốn đóng phải gọi `close()` hoặc một thao tác tương ứng |
-| “`channel.close()` luôn đóng tức thì trước khi hàm trả về.” | Đây là API bất đồng bộ, cần quan sát future khi cần xác nhận |
-| “Listener của closeFuture có thể làm JDBC đồng bộ.” | Callback có thể chạy trên event loop; giữ ngắn, offload việc chặn |
-| “`closeFuture().sync()` phù hợp trong bất kỳ handler nào.” | Đừng chờ đồng bộ trên I/O event loop của channel |
-| “Server closeFuture hoàn tất nghĩa là mọi client đã đóng.” | Listener và accepted child có vòng đời khác nhau |
-| “`channelInactive()` và `channelUnregistered()` là một sự kiện.” | Inactive phản ánh trạng thái active; unregistered phản ánh việc rời event loop |
-| “TCP client im lặng thì closeFuture phải hoàn tất ngay.” | Peer chết âm thầm có thể chưa được TCP phát hiện |
-| “`IdleStateHandler` tự đóng client khi idle.” | Nó phát idle event; ứng dụng quyết định phản ứng |
-| “`CLOSE` và `CLOSE_ON_FAILURE` như nhau.” | CLOSE đóng khi write hoàn tất; CLOSE_ON_FAILURE chỉ đóng khi thất bại |
-| “Viết xong response và đóng nghĩa là client đã xử lý.” | Future ghi không xác nhận xử lý của peer |
-| “Đóng channel tự release mọi ByteBuf giữ ở worker.” | Buffer do ứng dụng retain vẫn cần release đúng ownership |
-| “`EmbeddedChannel` đủ kiểm thử mất mạng và TLS close_notify.” | Cần integration test trên socket/TLS thật cho hành vi transport |
-| “UDP channel closeFuture báo khi một thiết bị ngừng gửi.” | Nó báo chính UDP channel đóng, không phải từng peer |
+| "Calling `channel.closeFuture()` closes the channel." | Only fetches the observer future; to close, call `close()` or an equivalent action |
+| "`channel.close()` always closes immediately before returning." | It is an asynchronous API; observe its future when confirmation is needed |
+| "A `closeFuture` listener can perform synchronous JDBC." | Callbacks can run on the event loop; keep short and offload blocking work |
+| "`closeFuture().sync()` is fine inside any handler." | Never wait synchronously on the channel's I/O event loop |
+| "Server `closeFuture` completing means all clients closed." | Listener and accepted children have independent lifecycles |
+| "`channelInactive()` and `channelUnregistered()` are one event." | Inactive reflects active status; unregistered reflects leaving the event loop |
+| "If a TCP client goes silent, `closeFuture` must complete instantly." | A silently dead peer may not be detected by TCP yet |
+| "`IdleStateHandler` automatically closes idle clients." | It emits idle events; the application decides how to react |
+| "`CLOSE` and `CLOSE_ON_FAILURE` are the same." | CLOSE closes upon write completion; CLOSE_ON_FAILURE closes only on failure |
+| "Writing the response and closing means the client processed it." | Write futures do not confirm peer processing |
+| "Closing the channel auto-releases every ByteBuf held on workers." | Buffers retained by the app still require explicit release per ownership |
+| "`EmbeddedChannel` suffices to test network loss and TLS `close_notify`." | Integration tests on real sockets/TLS are needed for transport behavior |
+| "A UDP channel's `closeFuture` notifies when one device stops sending." | It reports the UDP channel itself closing, not individual peers |
 
-## 15. Bài tập tình huống
+## 15. Scenario Exercises
 
-**Tình huống 1.** Server gọi `channel.closeFuture().addListener(...)` để theo dõi client, nhưng không bao giờ gọi `close()`. Một client vẫn gửi request đều đặn.
+**Scenario 1.** A server calls `channel.closeFuture().addListener(...)` to monitor a client, yet never calls `close()`. A client keeps sending requests steadily.
 
-**Kết luận:** listener sẽ tiếp tục chờ tới khi channel thật sự đóng. Việc gắn listener không can thiệp kết nối.
+**Conclusion:** the listener keeps waiting until the channel actually closes. Attaching a listener does not interfere with the connection.
 
-**Tình huống 2.** Server trả `PONG\n` bằng `ctx.writeAndFlush(response).addListener(CLOSE)`. Client muốn gửi nhiều `PING` trên cùng TCP connection.
+**Scenario 2.** A server replies `PONG\n` via `ctx.writeAndFlush(response).addListener(CLOSE)`. The client wants to send multiple `PING`s over the same TCP connection.
 
-**Vấn đề:** mỗi lần phản hồi sẽ đóng channel. Nếu giao thức cần kết nối lâu dài, dùng ghi thông thường và chỉ `CLOSE_ON_FAILURE` nếu muốn đóng khi ghi lỗi.
+**Problem:** every reply closes the channel. If the protocol expects a long-lived connection, perform a normal write and use only `CLOSE_ON_FAILURE` to close on write errors.
 
-**Tình huống 3.** Khi đóng listening channel vì rolling deployment, một số client vẫn đang gửi dữ liệu. Vì sao?
+**Scenario 3.** While closing the listening channel for a rolling deployment, some clients keep sending data. Why?
 
-**Giải thích:** server channel không phải các child channel. Cần thêm quy trình drain/close riêng cho accepted connections.
+**Explanation:** the server channel is not the child channels. A separate drain/close procedure for accepted connections is needed.
 
-**Tình huống 4.** Thiết bị IoT rút điện, không gửi FIN/RST; server không có idle timeout. Sau 10 giây, `isActive()` vẫn true.
+**Scenario 4.** An IoT device loses power without sending FIN/RST; the server has no idle timeout. After 10 seconds, `isActive()` is still true.
 
-**Giải thích:** TCP chưa phát hiện peer đã biến mất. Sử dụng heartbeat/idle policy, deadline ứng dụng và, nếu phù hợp, TCP keepalive. Không dựa vào closeFuture làm bộ dò mất mạng tức thì.
+**Explanation:** TCP has not detected the peer vanished. Use heartbeats/idle policies, application deadlines, and, if appropriate, TCP keepalive. Never rely on `closeFuture` as an instant network-loss detector.
 
-**Tình huống 5.** Listener closeFuture giảm active connection gauge, còn `channelInactive()` cũng giảm gauge tương ứng.
+**Scenario 5.** A `closeFuture` listener decrements the active connection gauge, while `channelInactive()` also decrements it.
 
-**Vấn đề:** đếm hai lần. Phải chọn một cơ chế accounting hoặc bảo vệ cleanup idempotent.
+**Problem:** double counting. Choose a single accounting mechanism or protect cleanup idempotently.
 
-**Tình huống 6.** Worker nhận `ByteBuf.retain()` rồi channel đóng trước khi worker xử lý xong. Ai release bộ đệm?
+**Scenario 6.** A worker receives `ByteBuf.retain()`, and then the channel closes before the worker finishes. Who releases the buffer?
 
-**Trả lời:** bên sở hữu reference đã retain phải release khi kết thúc/hủy công việc; closeFuture không thay thế việc đó.
+**Answer:** whichever party owns the retained reference must release it when finishing/canceling work; `closeFuture` does not replace that responsibility.
 
-**Tình huống 7.** Một server UDP bind cổng 9999 nhận datagram từ hai thiết bị. Thiết bị A ngừng gửi; `NioDatagramChannel.closeFuture()` có hoàn tất không?
+**Scenario 7.** A UDP server bound to port 9999 receives datagrams from two devices. Device A stops sending; does `NioDatagramChannel.closeFuture()` complete?
 
-**Không.** Channel UDP vẫn mở để nhận từ B; cần timeout/session logic theo peer nếu muốn theo dõi trạng thái thiết bị.
+**No.** The UDP channel stays open to receive from B; per-peer timeout/session logic is needed to track device state.
 
-### Checklist triển khai
+### Implementation Checklist
 
-- [ ] Phân biệt future thao tác `close()` với future vòng đời `closeFuture()`.
-- [ ] Biết server listener và từng child channel phải được theo dõi riêng.
-- [ ] Gắn listener ngắn, không block event loop; dùng `channelInactive()` để cleanup trong pipeline.
-- [ ] Gửi response cuối bằng `writeAndFlush(...).addListener(CLOSE)` khi giao thức yêu cầu đóng sau phản hồi.
-- [ ] Không tự động đóng mọi connection chỉ vì một lần xử lý request hoàn tất.
-- [ ] Dùng idle/heartbeat để phát hiện peer im lặng theo SLA thay vì chờ closeFuture vô hạn.
-- [ ] Dọn session, timer, pending task và `ByteBuf` đúng ownership, tránh double cleanup.
-- [ ] Có quy trình ngừng accept, drain, close children rồi shutdown EventLoopGroup.
-- [ ] Có kiểm thử `EmbeddedChannel` cho logic callback và socket thật cho FIN/RST, timeout, TLS.
-- [ ] Ghi số active/closed connections và nguyên nhân đóng ở nơi thống nhất.
+- [ ] Distinguish the `close()` operation future from the `closeFuture()` lifecycle future.
+- [ ] Know that the server listener and each child channel must be tracked separately.
+- [ ] Attach brief listeners that do not block the event loop; use `channelInactive()` for pipeline cleanup.
+- [ ] Send final responses with `writeAndFlush(...).addListener(CLOSE)` when the protocol requires closing after replying.
+- [ ] Do not automatically close every connection simply because one request finished.
+- [ ] Use idle/heartbeats to detect silent peers per SLA rather than waiting forever on `closeFuture`.
+- [ ] Clean up sessions, timers, pending tasks, and `ByteBuf`s by ownership, avoiding double cleanup.
+- [ ] Follow the sequence: stop accepting, drain, close children, then shut down EventLoopGroups.
+- [ ] Test callback logic with `EmbeddedChannel` and FIN/RST, timeouts, and TLS with real sockets.
+- [ ] Record active/closed connection counts and close reasons from one consistent location.
 
-**Ghi nhớ:** `close()` **yêu cầu đóng**, `closeFuture()` **thông báo khi channel đã đóng**, còn `channelInactive()` là **sự kiện lifecycle trong pipeline**. Ba công cụ bổ sung cho nhau. Để theo dõi kết thúc kết nối đúng trong Netty, phải phân biệt server/child channel, tránh blocking event loop, có chính sách idle/timeout và dọn tài nguyên theo ownership; khi shutdown còn phải quyết định cách xử lý các request chưa hoàn thành thay vì chỉ chờ một future.
+**Takeaway:** `close()` **requests closing**, `closeFuture()` **notifies when the channel closed**, and `channelInactive()` is **a lifecycle event inside the pipeline**. The three tools complement one another. To properly track connection termination in Netty, separate server/child channels, avoid blocking the event loop, establish idle/timeout policies, and clean up resources by ownership; during shutdown, decide explicitly how unfinished requests are handled rather than just awaiting a single future.

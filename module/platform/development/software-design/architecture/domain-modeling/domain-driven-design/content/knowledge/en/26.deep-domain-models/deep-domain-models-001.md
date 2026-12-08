@@ -1,58 +1,58 @@
-# Phát hiện khái niệm ngầm từ quy tắc và ngoại lệ lặp lại
+# Discovering Implicit Concepts from Repeated Rules and Exceptions
 
-Một mô hình miền ban đầu thường bắt đầu bằng những khái niệm dễ nhìn thấy như Customer, Order, Product hoặc Subscription. Khi nghiệp vụ được khám phá sâu hơn, đội phát triển thường gặp những điều kiện lặp lại ở nhiều nơi: cùng một nhóm kiểm tra trạng thái, thời hạn, loại hợp đồng, quyền lợi hoặc ngoại lệ. Nếu chỉ thêm từng câu lệnh if vào các service, mô hình dần trở thành tập hợp các trường dữ liệu và nhánh điều kiện rời rạc.
+An initial domain model often starts with visible concepts such as Customer, Order, Product, or Subscription. As the domain is explored more deeply, the development team often encounters conditions repeated across multiple places: the same set of checks on status, duration, contract type, entitlements, or exceptions. If developers only keep adding `if` statements to services, the model gradually turns into a collection of scattered data fields and conditional branches.
 
-Trong Domain-Driven Design (DDD), những quy tắc và ngoại lệ lặp lại có thể là dấu hiệu cho thấy một khái niệm miền chưa được gọi tên. Khái niệm đó có thể là một chính sách, khoảng thời gian, điều kiện đủ tư cách, vòng đời, cách phân loại hoặc một quyết định nghiệp vụ. Khi được mô hình hóa đúng, nó gom các quy tắc có cùng ý nghĩa vào một nơi, giúp chuyên gia nghiệp vụ và đội phát triển cùng hiểu một khái niệm, đồng thời làm cho mô hình thể hiện được lý do đằng sau quyết định.
+In Domain-Driven Design (DDD), repeated rules and exceptions can be a sign of an unnamed domain concept. That concept might be a policy, a time period, an eligibility condition, a lifecycle, a classification, or a business decision. When modeled properly, it groups rules that share the same meaning into one place, helps domain experts and the development team share a common understanding of the concept, and makes the model express the rationale behind a decision.
 
-Bài học này dùng quy trình hủy thuê bao để minh họa cách phát hiện khái niệm ngầm từ các quy tắc và ngoại lệ lặp lại, đặt tên cho chúng, chọn cách biểu diễn phù hợp và kiểm chứng mô hình với chuyên gia nghiệp vụ. Các chính sách trong ví dụ chỉ nhằm minh họa kỹ thuật mô hình hóa; quy tắc thực tế phải được xác nhận với chủ sở hữu nghiệp vụ.
+This lesson uses a subscription cancellation flow to illustrate how to discover implicit concepts from repeated rules and exceptions, name them, choose an appropriate representation, and validate the model with domain experts. The policies in the example are solely for illustrating modeling techniques; actual rules must be confirmed with the business owner.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận biết quy tắc và ngoại lệ lặp lại đang che giấu một khái niệm miền.
-- Phân biệt việc trùng lặp câu lệnh với việc thật sự có cùng ý nghĩa nghiệp vụ.
-- Khám phá thuật ngữ bằng ví dụ, phản ví dụ và câu hỏi cho chuyên gia nghiệp vụ.
-- Chuyển nhóm điều kiện rời rạc thành Value Object, Policy, Specification, Domain Service hoặc state machine phù hợp.
-- Thiết kế mô hình diễn đạt được cả quyết định và lý do của quyết định.
-- Đặt khái niệm vào đúng Aggregate và Bounded Context.
-- Tránh tạo abstraction quá sớm hoặc một lớp policy tổng quát không có ý nghĩa.
-- Kiểm chứng mô hình bằng decision table, unit test và ví dụ nghiệp vụ.
-- Nhận biết khi nào mô hình đã đủ sâu để đơn giản hóa cách diễn đạt nghiệp vụ.
+- Recognize repeated rules and exceptions that conceal a domain concept.
+- Distinguish between code statement duplication and genuinely sharing the same business meaning.
+- Discover terminology using examples, counterexamples, and questions for domain experts.
+- Turn scattered groups of conditions into an appropriate Value Object, Policy, Specification, Domain Service, or state machine.
+- Design a model that expresses both the decision and the reason for the decision.
+- Place concepts in the right Aggregate and Bounded Context.
+- Avoid premature abstraction or meaningless generic policy classes.
+- Validate the model using decision tables, unit tests, and business examples.
+- Recognize when a model is deep enough to simplify how the business is expressed.
 
-## 1. Khái niệm ngầm là gì?
+## 1. What Is an Implicit Concept?
 
-Khái niệm ngầm (implicit concept) là một ý niệm nghiệp vụ đang ảnh hưởng đến nhiều quyết định nhưng chưa được biểu diễn rõ trong mô hình hoặc ngôn ngữ chung.
+An implicit concept is a business idea that influences multiple decisions but is not yet explicitly represented in the model or the ubiquitous language.
 
-Nó thường xuất hiện dưới dạng:
+It often shows up as:
 
-- Nhiều service cùng kiểm tra một nhóm điều kiện.
-- Một số nhánh ngoại lệ lặp lại theo loại hợp đồng, khách hàng hoặc thời điểm.
-- Nhiều field primitive phải được kết hợp mới tạo thành một ý nghĩa.
-- Một nhóm trạng thái và chuyển tiếp được xử lý rải rác.
-- Một quyết định cần giải thích bằng nhiều câu nhưng trong code chỉ còn một boolean.
-- Chuyên gia nghiệp vụ thường dùng một từ để mô tả nhiều quy tắc liên quan, trong khi code không có khái niệm tương ứng.
+- Multiple services checking the same group of conditions.
+- Several exception branches repeated by contract type, customer, or timing.
+- Multiple primitive fields having to be combined to form a single meaning.
+- A group of statuses and transitions handled in scattered places.
+- A decision that takes several sentences to explain, yet in code is reduced to a single boolean.
+- Domain experts regularly using one term to describe several related rules, while the code has no corresponding concept.
 
-Ví dụ, hệ thống thuê bao có thể kiểm tra:
+For example, a subscription system might check:
 
-- Thuê bao đang dùng thử hay đã trả phí.
-- Khách hàng đang ở gói tháng, gói năm hay hợp đồng doanh nghiệp.
-- Yêu cầu hủy được gửi trước hay sau ngày gia hạn.
-- Có đang trong thời hạn thông báo hủy hay không.
-- Có được hoàn tiền cho phần dịch vụ chưa sử dụng hay không.
-- Hủy có hiệu lực ngay hay vào cuối chu kỳ thanh toán.
+- Whether the subscription is on a trial or paid.
+- Whether the customer is on a monthly plan, an annual plan, or an enterprise contract.
+- Whether the cancellation request was submitted before or after the renewal date.
+- Whether it is within the cancellation notice period.
+- Whether a refund is granted for the unused portion of the service.
+- Whether cancellation takes effect immediately or at the end of the billing cycle.
 
-Nếu các kiểm tra này xuất hiện trong controller, billing service, support tool và batch job, có thể hệ thống đang thiếu một khái niệm như **Cancellation Terms** (điều khoản hủy) hoặc **Cancellation Policy** (chính sách hủy).
+If these checks appear across controllers, billing services, support tools, and batch jobs, the system may be missing a concept such as **Cancellation Terms** or **Cancellation Policy**.
 
-Khái niệm ngầm không nhất thiết là một Entity mới. Nó có thể là một Value Object, một chính sách, một quy tắc chuyển trạng thái hoặc một Domain Service. Mục tiêu là tìm đúng ý nghĩa nghiệp vụ, không phải tăng số lượng class.
+An implicit concept does not necessarily become a new Entity. It could be a Value Object, a policy, a state transition rule, or a Domain Service. The goal is to find the right business meaning, not to increase the number of classes.
 
-## 2. Dấu hiệu từ quy tắc và ngoại lệ lặp lại
+## 2. Signals from Repeated Rules and Exceptions
 
-Không phải cứ thấy hai đoạn code giống nhau là phải tạo abstraction. Điều đáng quan tâm là các đoạn code có cùng lý do nghiệp vụ và cùng cách thay đổi hay không.
+Seeing two similar pieces of code does not automatically mean you must create an abstraction. What matters is whether those pieces of code share the same business reason and change for the same reasons.
 
-### Quy tắc giống nhau xuất hiện ở nhiều nơi
+### The Same Rule Appearing in Multiple Places
 
-Ví dụ:
+For example:
 
 ```java
 // SubscriptionController
@@ -74,92 +74,92 @@ if (subscription.isTrial()
 }
 ```
 
-Đoạn code có vẻ giống nhau, nhưng chưa đủ dữ kiện để biết cả ba nơi đang diễn đạt cùng một quy tắc. Một nơi có thể quyết định thời điểm kết thúc dịch vụ; nơi khác tính số tiền hoàn; nơi thứ ba quyết định quyền của nhân viên hỗ trợ. Cần hỏi xem chúng đang dùng cùng một chính sách hay chỉ tình cờ kiểm tra cùng hai field.
+The code looks similar, but there is not yet enough evidence to know whether all three places express the same rule. One place may decide when service ends; another calculates the refund amount; the third determines what options a support agent has. You need to ask whether they use the same policy or merely happen to check the same two fields.
 
-### Ngoại lệ liên tục được thêm vào
+### Exceptions Continuously Added
 
-Một dấu hiệu mạnh hơn là mỗi lần có loại khách hàng hoặc hợp đồng mới, nhiều nhánh if phải được sửa cùng lúc:
+A stronger signal is when every new customer type or contract type requires modifying multiple `if` branches at the same time:
 
-- Gói dùng thử được hủy ngay.
-- Gói tháng kết thúc vào cuối chu kỳ đã trả tiền.
-- Gói năm có thời hạn xem xét sau gia hạn.
-- Hợp đồng doanh nghiệp cần báo trước.
-- Một số hợp đồng có điều khoản riêng được phê duyệt.
+- Trial plans can be cancelled immediately.
+- Monthly plans end at the close of the paid cycle.
+- Annual plans have a review window after renewal.
+- Enterprise contracts require advance notice.
+- Some contracts have separately approved special terms.
 
-Khi ngoại lệ xuất hiện thường xuyên, câu hỏi không còn là “thêm if ở đâu?” mà là “đang có một khái niệm hoặc chính sách nào quyết định các trường hợp này?”.
+When exceptions appear frequently, the question is no longer "where do we add another `if`?" but "what concept or policy is governing these cases?"
 
-### Boolean và primitive bắt đầu mang ý nghĩa quá lớn
+### Booleans and Primitives Carrying Too Much Meaning
 
-Các field như `isTrial`, `isEnterprise`, `daysSinceRenewal`, `hasRefund`, `cancelImmediately` có thể là dấu hiệu mô hình chưa diễn đạt đủ khái niệm.
+Fields like `isTrial`, `isEnterprise`, `daysSinceRenewal`, `hasRefund`, and `cancelImmediately` can be signs that the model does not yet express enough concepts.
 
-Ví dụ, một boolean `cancelImmediately` không giải thích vì sao hủy ngay, có hiệu lực từ thời điểm nào, ai được phép chọn và có cần hoàn tiền không. Một `CancellationDecision` có cấu trúc rõ sẽ biểu đạt được nhiều thông tin hơn.
+For instance, a boolean `cancelImmediately` does not explain why cancellation is immediate, from what point in time it takes effect, who is allowed to choose it, or whether a refund is needed. A clearly structured `CancellationDecision` expresses much more information.
 
-### Một quy tắc cần nhiều dữ kiện để giải thích
+### A Rule Requires Many Facts to Explain
 
-Nếu chuyên gia phải nói “trong trường hợp khách hàng đang ở gói năm, nếu yêu cầu được gửi trong khoảng thời gian sau gia hạn và hợp đồng không thuộc nhóm ngoại lệ...” thì có thể đang mô tả một cửa sổ hoặc điều khoản có tên riêng.
+If a domain expert has to say "when the customer is on an annual plan, if the request is submitted within the period after renewal and the contract is not in the exception group...", they may be describing a named window or term.
 
-Hãy lắng nghe danh từ và cụm từ mà chuyên gia thường dùng: thời hạn thông báo, thời gian gia hạn, thời gian xem xét, ngày hiệu lực, quyền hoàn tiền, điều khoản đặc biệt. Những cụm từ đó có thể dẫn đến Value Object hoặc Policy cụ thể.
+Listen for the nouns and phrases experts use regularly: notice period, renewal period, review window, effective date, refund entitlement, special terms. Those phrases can lead to specific Value Objects or Policies.
 
-## 3. Khám phá khái niệm qua ví dụ và phản ví dụ
+## 3. Discovering Concepts Through Examples and Counterexamples
 
-Không nên bắt đầu bằng việc chọn design pattern. Hãy bắt đầu bằng cách thu thập tình huống thực tế và hiểu lý do của từng quyết định.
+Do not start by picking a design pattern. Start by collecting real-world scenarios and understanding the reason behind each decision.
 
-### Lập bảng tình huống
+### Building a Scenario Table
 
-Giả sử chuyên gia mô tả chính sách hủy thuê bao minh họa như sau:
+Suppose a domain expert describes an illustrative subscription cancellation policy as follows:
 
-| Tình huống | Thời điểm hủy có hiệu lực | Hoàn tiền | Lý do |
+| Scenario | Effective Cancellation Time | Refund | Reason |
 | --- | --- | --- | --- |
-| Đang dùng thử | Ngay khi yêu cầu được chấp nhận | Không cần hoàn khoản chưa thu | Có thể dừng thử nghiệm ngay |
-| Gói tháng đã thanh toán | Cuối chu kỳ hiện tại | Không hoàn phần chu kỳ còn lại | Quyền sử dụng đã được cấp cho chu kỳ |
-| Gói năm trong cửa sổ sau gia hạn | Ngay sau khi chấp nhận | Có thể hoàn phần chưa sử dụng theo điều khoản | Có thời hạn xem xét riêng |
-| Hợp đồng doanh nghiệp | Sau thời hạn báo trước | Theo điều khoản hợp đồng | Cần thời gian chuyển giao dịch vụ |
-| Hợp đồng có ngoại lệ được phê duyệt | Theo quyết định đã phê duyệt | Theo quyết định đã phê duyệt | Điều khoản riêng có chủ sở hữu |
+| On trial | Immediately when request is accepted | No refund for uncollected charges | Trial can be stopped immediately |
+| Paid monthly plan | End of current cycle | No refund for remaining cycle | Usage right has been granted for the cycle |
+| Annual plan within post-renewal window | Immediately after acceptance | Unused portion may be refunded per terms | Has a dedicated review period |
+| Enterprise contract | After notice period | Per contract terms | Requires time for service transition |
+| Contract with approved exception | Per approved decision | Per approved decision | Custom terms have an owner |
 
-Bảng này không phải mô hình cuối cùng. Nó là công cụ để khám phá những điểm chưa rõ.
+This table is not the final model. It is a tool to uncover ambiguities.
 
-### Hỏi về lý do, ranh giới và ngoại lệ
+### Asking About Reasons, Boundaries, and Exceptions
 
-Với mỗi dòng, hãy hỏi chuyên gia:
+For each row, ask the domain expert:
 
-- Vì sao trường hợp này được xử lý khác?
-- Ai có quyền quyết định ngoại lệ?
-- Thời hạn bắt đầu từ sự kiện nào: ngày đăng ký, ngày kích hoạt hay ngày gia hạn?
-- Ngày cuối cùng có được tính không?
-- Thời điểm hủy là lúc yêu cầu được nhận hay lúc chu kỳ kết thúc?
-- Nếu yêu cầu đến đúng thời điểm ranh giới thì áp dụng quy tắc nào?
-- Nếu khách hàng đổi gói giữa chu kỳ thì điều khoản nào có hiệu lực?
-- Điều khoản có thay đổi theo thời gian không?
-- Có cần lưu lại phiên bản chính sách đã dùng cho quyết định trước đây không?
+- Why is this case handled differently?
+- Who has the authority to approve an exception?
+- Which event starts the period: sign-up date, activation date, or renewal date?
+- Is the final day included?
+- Is the cancellation timestamp when the request is received or when the cycle ends?
+- If a request arrives exactly on the boundary, which rule applies?
+- If the customer switches plans mid-cycle, which terms are in effect?
+- Do terms change over time?
+- Do we need to store the policy version used for past decisions?
 
-Các câu trả lời giúp phát hiện các khái niệm như Billing Period, Renewal Window, Notice Period, Refund Entitlement và Approved Exception.
+The answers help uncover concepts such as Billing Period, Renewal Window, Notice Period, Refund Entitlement, and Approved Exception.
 
-### Tìm phản ví dụ
+### Finding Counterexamples
 
-Một mô hình chỉ giải thích trường hợp thành công là chưa đủ. Hãy tìm trường hợp gần giống nhưng kết quả khác:
+A model that only explains the happy path is not enough. Look for cases that look similar yet yield different outcomes:
 
-- Hai khách hàng cùng gói năm, nhưng một người vừa gia hạn còn người kia đã qua cửa sổ xem xét.
-- Hai yêu cầu được gửi cùng ngày, nhưng một yêu cầu đến trước thời điểm chốt theo múi giờ hợp đồng.
-- Một thuê bao dùng thử nhưng đã chuyển sang gói trả phí.
-- Một hợp đồng doanh nghiệp có phụ lục thay đổi thời hạn báo trước.
-- Một yêu cầu hủy được chấp nhận nhưng khoản hoàn tiền đang chờ kiểm tra.
+- Two customers on the same annual plan, where one just renewed and the other is past the review window.
+- Two requests submitted on the same day, where one arrives before the cutoff time in the contract's time zone.
+- A trial subscription that has already converted to a paid plan.
+- An enterprise contract with an addendum modifying the notice period.
+- A cancellation request that is accepted while the refund is pending review.
 
-Phản ví dụ giúp xác định chính xác điều kiện nào tạo nên khác biệt. Nếu không có phản ví dụ, đội phát triển dễ gom các trường hợp khác nghĩa vào một abstraction chung.
+Counterexamples pinpoint exactly which condition makes the difference. Without counterexamples, the development team easily lumps cases with different meanings into a single shared abstraction.
 
-## 4. Từ điều kiện rời rạc đến khái niệm Cancellation Terms
+## 4. From Scattered Conditions to the Cancellation Terms Concept
 
-Sau khi thu thập tình huống, có thể nhận thấy nhiều quyết định đều dựa trên một nhóm điều khoản có liên hệ:
+After collecting scenarios, you may notice that many decisions rely on a related group of terms:
 
-- Loại hợp đồng.
-- Thời hạn báo trước.
-- Cửa sổ xem xét sau gia hạn.
-- Thời điểm có hiệu lực.
-- Quy tắc hoàn tiền.
-- Phiên bản điều khoản được áp dụng.
+- Contract type.
+- Notice period.
+- Post-renewal review window.
+- Effective time.
+- Refund rule.
+- Applied terms version.
 
-Nhóm này có thể được mô hình hóa thành **Cancellation Terms**. Đây là một khái niệm có cấu trúc và ý nghĩa riêng, thay vì một tập field rời rạc.
+This group can be modeled as **Cancellation Terms**. It is a concept with its own structure and meaning, rather than a collection of disconnected fields.
 
-Ví dụ:
+For example:
 
 ```java
 public record CancellationTerms(
@@ -178,7 +178,7 @@ public enum RefundRule {
 }
 ```
 
-Các kiểu thành phần cũng diễn đạt ý nghĩa miền:
+The component types also express domain meaning:
 
 ```java
 public record NoticePeriod(Period value) {
@@ -214,29 +214,29 @@ public record RenewalReviewWindow(Duration value) {
 }
 ```
 
-Thay vì truyền `int noticeDays`, `long reviewHours` và một `String timezone` qua nhiều hàm, mô hình có thể diễn đạt rõ đây là thời hạn thông báo, cửa sổ xem xét và múi giờ hợp đồng.
+Instead of passing `int noticeDays`, `long reviewHours`, and a `String timezone` across many methods, the model clearly states that these are a notice period, a review window, and a contract time zone.
 
-Value Object nên bất biến và bảo vệ điều kiện hợp lệ của chính nó. Tuy nhiên, không nên tạo wrapper cho mọi primitive nếu nó không mang ý nghĩa miền hoặc không có quy tắc cần bảo vệ.
+Value Objects should be immutable and protect their own validity invariants. However, do not create wrappers for every primitive if it carries no domain meaning or has no rule to enforce.
 
-### Khái niệm mới có thể làm thay đổi ngôn ngữ
+### New Concepts Can Change the Language
 
-Sau khi mô hình hóa, cuộc trao đổi có thể chuyển từ:
+After modeling, conversations can shift from:
 
-“Gói Enterprise thì cộng thêm 30 ngày, trừ khi khách hàng có ngoại lệ.”
+"Enterprise plans add 30 days, unless the customer has an exception."
 
-sang:
+to:
 
-“Thuê bao này áp dụng Notice Period theo Cancellation Terms của hợp đồng; trường hợp ngoại lệ phải có Approved Cancellation Exception.”
+"This subscription applies the Notice Period from the contract's Cancellation Terms; exception cases must have an Approved Cancellation Exception."
 
-Cách diễn đạt thứ hai cho thấy các khái niệm và trách nhiệm rõ hơn. Nó giúp chuyên gia kiểm tra xem mô hình có đúng ý nghĩa hay không.
+The second phrasing makes the concepts and responsibilities clearer. It helps experts verify whether the model captures the intended meaning.
 
-## 5. Mô hình hóa quyết định bằng Policy
+## 5. Modeling Decisions with a Policy
 
-Cancellation Terms mô tả điều khoản. Nhưng use case vẫn cần quyết định áp dụng điều khoản đó cho một thuê bao và một yêu cầu cụ thể.
+Cancellation Terms describe the terms. Yet the use case still needs to decide how to apply those terms to a specific subscription and request.
 
-Đây là nơi một **Policy** có thể phù hợp. Policy biểu diễn một quy tắc hoặc chiến lược quyết định có tên trong ngôn ngữ miền.
+This is where a **Policy** can fit. A Policy represents a named decision rule or strategy in the domain language.
 
-Một policy có thể trả về quyết định đầy đủ:
+A policy can return a complete decision:
 
 ```java
 public record CancellationRequest(
@@ -261,7 +261,7 @@ public record CancellationDenied(
 ) implements CancellationDecision {}
 ```
 
-Hợp đồng policy:
+Policy contract:
 
 ```java
 public interface CancellationPolicy {
@@ -280,7 +280,7 @@ public interface RefundCalculator {
 }
 ```
 
-Một implementation minh họa:
+An illustrative implementation:
 
 ```java
 public final class StandardCancellationPolicy
@@ -369,35 +369,35 @@ public final class StandardCancellationPolicy
 }
 ```
 
-Đây là code minh họa cấu trúc, các hàm tính thời gian và hoàn tiền cần được triển khai theo chính sách thực tế. Trong production, không nên hard-code mọi loại gói trong một lớp nếu các điều khoản có thể được cấu hình, thay đổi độc lập hoặc do những nhóm nghiệp vụ khác nhau sở hữu.
+This code illustrates the structure; time and refund calculation functions must be implemented according to actual business policy. In production, you should not hard-code every plan kind in a single class if terms can be configured, change independently, or are owned by different business groups.
 
-### Vì sao policy trả về quyết định thay vì boolean?
+### Why Does a Policy Return a Decision Instead of a Boolean?
 
-Một hàm `canCancel()` chỉ trả lời có hoặc không. Nhưng nghiệp vụ cần biết thêm:
+A `canCancel()` method only answers yes or no. Yet the business needs to know more:
 
-- Hủy có hiệu lực lúc nào?
-- Có khoản hoàn nào không?
-- Điều khoản nào được áp dụng?
-- Vì sao yêu cầu được chấp nhận hoặc từ chối?
-- Phiên bản chính sách nào tạo ra kết quả?
+- When does cancellation take effect?
+- Is there any refund?
+- Which terms were applied?
+- Why was the request accepted or rejected?
+- Which policy version produced the result?
 
-`CancellationDecision` lưu kết quả có ý nghĩa, giúp application layer thực thi đúng bước tiếp theo và giúp audit giải thích quyết định.
+`CancellationDecision` captures a meaningful result, helping the application layer execute the right next step and helping audits explain the decision.
 
-## 6. Phân biệt Policy, Specification và Domain Service
+## 6. Distinguishing Policy, Specification, and Domain Service
 
-Các mẫu này có thể cùng tham gia mô hình hóa nhưng trả lời những câu hỏi khác nhau.
+These patterns can participate together in modeling, yet they answer different questions.
 
-| Mẫu | Câu hỏi chính | Kết quả điển hình |
+| Pattern | Primary Question | Typical Result |
 | --- | --- | --- |
-| Value Object | Khái niệm hoặc giá trị này có ý nghĩa và quy tắc gì? | Một giá trị bất biến, ví dụ NoticePeriod |
-| Policy | Theo quy tắc nào cần ra quyết định? | Decision, terms hoặc hành động được chọn |
-| Specification | Đối tượng có thỏa một điều kiện xác định không? | true/false, có thể kết hợp |
-| Domain Service | Hành vi miền nào cần phối hợp nhiều đối tượng và không thuộc tự nhiên về một Entity? | Kết quả hoặc thay đổi miền |
-| State Machine | Trạng thái nào được phép chuyển sang trạng thái nào? | Transition hợp lệ hoặc bị từ chối |
+| Value Object | What meaning and rules does this concept or value carry? | An immutable value, e.g., NoticePeriod |
+| Policy | According to which rules should a decision be made? | Decision, terms, or chosen action |
+| Specification | Does the object satisfy a specific condition? | true/false, composable |
+| Domain Service | Which domain behavior coordinates multiple objects and does not naturally belong to one Entity? | Domain result or state change |
+| State Machine | Which state transitions are allowed from one state to another? | Valid transition or rejection |
 
-### Khi nào dùng Specification?
+### When to Use a Specification?
 
-Nếu một điều kiện có tên và có thể được tái sử dụng độc lập, Specification có thể phù hợp:
+If a condition is named and can be reused independently, a Specification may fit:
 
 ```java
 public interface Specification<T> {
@@ -422,17 +422,17 @@ public final class WithinRenewalReviewWindow
 }
 ```
 
-Specification trả lời một câu hỏi. Nó không nhất thiết phải tính refund, chọn effective date hoặc quyết định bước tiếp theo. Nếu code bắt đầu ghép hàng chục specification thành một policy phức tạp mà không có ngôn ngữ nghiệp vụ rõ, hãy xem lại abstraction.
+A Specification answers a single question. It does not necessarily calculate a refund, pick an effective date, or decide the next step. If code starts chaining dozens of specifications into a complex policy without clear domain language, re-evaluate the abstraction.
 
-### Khi nào dùng Domain Service?
+### When to Use a Domain Service?
 
-Nếu việc tính quyết định cần phối hợp Subscription, lịch thanh toán, điều khoản hợp đồng và lịch sử giao dịch, một Domain Service có thể phù hợp. Nó vẫn phải sử dụng các khái niệm miền có tên, không biến thành lớp tiện ích chứa các hàm if tổng quát.
+If computing a decision requires coordinating Subscription, billing schedule, contract terms, and transaction history, a Domain Service may fit. It should still use named domain concepts rather than turning into a utility class containing generic `if` helpers.
 
-### Khi nào dùng state machine?
+### When to Use a State Machine?
 
-Nếu các ngoại lệ liên quan đến trạng thái và chuyển tiếp, hãy mô hình hóa vòng đời thay vì chỉ thêm điều kiện vào policy.
+If exceptions relate to states and transitions, model the lifecycle rather than merely adding conditions to a policy.
 
-Ví dụ:
+For example:
 
 ```mermaid
 stateDiagram-v2
@@ -446,57 +446,57 @@ stateDiagram-v2
     SUSPENDED --> CANCELLED: cancellation accepted
 ```
 
-State machine giúp trả lời trạng thái nào được phép chuyển tiếp. Policy quyết định điều khoản và thời điểm; Aggregate bảo vệ transition. Không nên để cả ba cùng sở hữu một quy tắc theo những cách khác nhau.
+A state machine helps answer which state transitions are permitted. Policy decides the terms and timing; Aggregate protects the transition. All three should not simultaneously own the same rule in conflicting ways.
 
-## 7. Đặt khái niệm vào đúng Aggregate và Bounded Context
+## 7. Placing Concepts in the Right Aggregate and Bounded Context
 
-Khi phát hiện khái niệm ngầm, cần xác định ai sở hữu nó.
+When an implicit concept is discovered, you must determine who owns it.
 
-Trong Subscription Context:
+In the Subscription Context:
 
-- Subscription sở hữu vòng đời thuê bao.
-- Cancellation Terms xác định điều khoản hủy được áp dụng.
-- Cancellation Policy quyết định thời điểm và kết quả theo điều khoản.
-- Subscription Aggregate bảo vệ việc chuyển sang CANCELLATION_SCHEDULED hoặc CANCELLED.
+- Subscription owns the subscription lifecycle.
+- Cancellation Terms define the applicable cancellation terms.
+- Cancellation Policy decides timing and outcome according to the terms.
+- The Subscription Aggregate protects transitions to `CANCELLATION_SCHEDULED` or `CANCELLED`.
 
-Billing Context có thể có Refund Policy riêng để quyết định cách thực hiện khoản hoàn tiền. Dù hai context cùng dùng từ “refund”, quy tắc và ý nghĩa có thể khác nhau. Subscription quyết định quyền lợi theo hợp đồng; Billing thực hiện và ghi nhận giao dịch hoàn tiền.
+The Billing Context may have its own Refund Policy to decide how to execute the refund. Even though both contexts use the word "refund," the rules and meanings can differ. Subscription decides contractual entitlement; Billing executes and records the refund transaction.
 
-Không nên tạo một `UniversalPolicy` hoặc một thư viện domain dùng chung chỉ vì hai context có field tên giống nhau. Chia sẻ thuật ngữ ở mức cần thiết qua Integration Contract, nhưng để mỗi context giữ mô hình và quyền quyết định của nó.
+You should not create a `UniversalPolicy` or a shared domain library just because two contexts have similarly named fields. Share terminology as needed via an Integration Contract, while letting each context keep its own model and decision authority.
 
-### Một khái niệm có thể là Entity, Value Object hoặc Policy tùy vòng đời
+### A Concept Can Be an Entity, Value Object, or Policy Depending on Lifecycle
 
-- Nếu điều khoản có identity, lịch sử sửa đổi và được quản lý độc lập, nó có thể là Entity hoặc Aggregate riêng.
-- Nếu điều khoản là tập giá trị bất biến gắn với hợp đồng, nó có thể là Value Object.
-- Nếu khái niệm mô tả cách đưa ra quyết định, nó có thể là Policy.
-- Nếu nó chỉ biểu diễn điều kiện đủ/không đủ, nó có thể là Specification.
+- If terms have identity, modification history, and are managed independently, they may be a separate Entity or Aggregate.
+- If terms are an immutable set of values attached to a contract, they may be a Value Object.
+- If the concept describes how to make a decision, it may be a Policy.
+- If it only represents an eligibility/ineligibility condition, it may be a Specification.
 
-Không quyết định kiểu đối tượng chỉ dựa trên tên. Hãy hỏi nó có identity không, ai thay đổi nó, vòng đời ra sao và bất biến nào cần bảo vệ.
+Do not decide the object type based solely on its name. Ask whether it has identity, who changes it, what its lifecycle looks like, and which invariants must be protected.
 
-## 8. Giữ lại phiên bản chính sách đã tạo ra quyết định
+## 8. Preserving the Policy Version That Produced a Decision
 
-Một quy tắc có thể thay đổi theo thời gian. Ví dụ, Notice Period của hợp đồng mới là 30 ngày, còn hợp đồng cũ là 45 ngày. Nếu hệ thống chỉ đọc cấu hình hiện tại khi xử lý một yêu cầu cũ, nó có thể áp dụng sai điều khoản.
+A rule can change over time. For example, the Notice Period for new contracts is 30 days, while older contracts have 45 days. If the system only reads current configuration when processing an old request, it may apply the wrong terms.
 
-Có hai cách thường gặp:
+There are two common approaches:
 
-- Lưu snapshot các điều khoản có hiệu lực trên Subscription/Contract khi ký hoặc kích hoạt.
-- Lưu policyVersion và các tham chiếu đủ để tái dựng chính xác chính sách đã áp dụng.
+- Store a snapshot of the effective terms on the Subscription/Contract at signing or activation.
+- Store `policyVersion` and sufficient references to reconstruct the exact policy that was applied.
 
-Một quyết định nên có dữ liệu giải thích:
+A decision should include explanatory data:
 
-- subscriptionId.
-- requestedAt.
-- effectiveAt.
-- policyVersion.
-- reasonCode.
+- `subscriptionId`.
+- `requestedAt`.
+- `effectiveAt`.
+- `policyVersion`.
+- `reasonCode`.
 - refund decision/reference.
-- actor hoặc nguồn yêu cầu.
-- thời điểm quyết định được ghi nhận.
+- actor or request source.
+- timestamp when the decision was recorded.
 
-Thời điểm yêu cầu nên được application layer ghi nhận từ một `Clock` đáng tin cậy rồi truyền vào domain request; không mặc định tin timestamp tùy ý do client gửi. Nếu điều khoản có hiệu lực theo ngày, cần phân biệt ngày nghiệp vụ với thời điểm hệ thống ghi nhận. Không dùng `LocalDate.now()` hoặc timezone mặc định của server cho mọi hợp đồng. Dùng `Clock` được inject để kiểm thử và xác định múi giờ theo điều khoản.
+The request timestamp should be recorded by the application layer from a trusted `Clock` and passed into the domain request; do not blindly trust an arbitrary client-supplied timestamp. If terms take effect by calendar date, distinguish the business date from the system recording timestamp. Do not use `LocalDate.now()` or the server's default timezone for all contracts. Use an injected `Clock` for testing and determine the timezone from the terms.
 
-### Khoảng thời gian cần quy ước ranh giới
+### Time Windows Need Defined Boundaries
 
-Một cửa sổ từ thời điểm A đến B nên quy định rõ có bao gồm B hay không. Có thể dùng khoảng nửa mở `[A, B)` để một thời điểm chỉ thuộc một khoảng, tránh hai policy cùng áp dụng ở ranh giới.
+A window from time A to B should clearly specify whether B is included. You can use a half-open interval `[A, B)` so that an instant belongs to only one interval, avoiding two policies applying at the boundary.
 
 ```java
 public record TimeWindow(Instant startsAt, Instant endsAt) {
@@ -513,11 +513,11 @@ public record TimeWindow(Instant startsAt, Instant endsAt) {
 }
 ```
 
-Quy tắc thời gian cần được chuyên gia xác nhận, đặc biệt khi hợp đồng dùng ngày lịch, múi giờ địa phương, ngày nghỉ hoặc thời điểm chốt thanh toán.
+Time rules must be confirmed with domain experts, especially when contracts use calendar dates, local timezones, holidays, or billing cutoff times.
 
-## 9. Từ mô hình nông đến mô hình sâu
+## 9. From a Shallow Model to a Deep Model
 
-Một mô hình nông thường phản ánh dữ liệu nhưng để quy tắc quan trọng nằm ở service bên ngoài:
+A shallow model often mirrors data while leaving critical rules in external services:
 
 ```java
 public void cancel(Subscription subscription, Instant now) {
@@ -543,9 +543,9 @@ public void cancel(Subscription subscription, Instant now) {
 }
 ```
 
-Đoạn code trộn nhiều quyết định: điều kiện được hủy, thời điểm hiệu lực, trạng thái, hoàn tiền và tích hợp thanh toán. Khi có thêm ngoại lệ, phương thức sẽ tiếp tục dài ra và khó kiểm thử.
+This code mixes multiple decisions: cancellation eligibility, effective time, status, refunds, and payment integration. As more exceptions arrive, the method keeps growing and becomes hard to test.
 
-Mô hình sâu làm rõ các khái niệm:
+A deep model clarifies the concepts:
 
 ```java
 CancellationDecision decision =
@@ -561,55 +561,55 @@ subscription.scheduleCancellation(approved);
 repository.save(subscription);
 ```
 
-Application layer điều phối; Policy diễn đạt cách ra quyết định; Subscription Aggregate bảo vệ transition. Việc thực hiện refund có thể được chuyển thành command hoặc event cho Billing sau khi quyết định được commit, theo quy trình phù hợp.
+The application layer orchestrates; the Policy expresses how decisions are made; the Subscription Aggregate protects the transition. Executing the refund can become a command or event sent to Billing after the decision is committed, following the appropriate workflow.
 
-Mô hình sâu không nhất thiết có nhiều class hơn. Nó sâu khi một lời gọi thể hiện được nhiều ý nghĩa miền và các quy tắc quan trọng đã được đặt đúng chỗ.
+A deep model does not necessarily have more classes. It is deep when a single call expresses rich domain meaning and important rules sit in the right place.
 
-## 10. Dùng ngoại lệ để tìm khái niệm, không để nhân bản nhánh if
+## 10. Using Exceptions to Find Concepts, Not to Duplicate `if` Branches
 
-Ngoại lệ thường bộc lộ một chiều phân loại chưa được mô hình hóa. Ví dụ, “hợp đồng doanh nghiệp được xử lý khác” có thể cho thấy hệ thống cần khái niệm Contract Terms. Nhưng không nên tạo một subclass cho mỗi khách hàng đặc biệt nếu ngoại lệ chỉ là dữ liệu được phê duyệt.
+Exceptions often reveal an unmodeled dimension of classification. For example, "enterprise contracts are handled differently" may indicate the system needs a Contract Terms concept. Yet you should not create a subclass for every special customer if the exception is merely approved data.
 
-Hãy phân loại ngoại lệ:
+Classify exceptions:
 
-- **Khác biệt ổn định theo loại nghiệp vụ:** có thể là loại policy hoặc chiến lược.
-- **Khác biệt theo dữ liệu hợp đồng:** có thể là Value Object/Entity chứa terms.
-- **Khác biệt theo trạng thái:** có thể là state transition hoặc invariant.
-- **Ngoại lệ được phê duyệt:** có thể là Approved Exception với identity, người duyệt, lý do và thời hạn.
-- **Khác biệt do thời điểm:** có thể là Time Window, Effective Date hoặc Temporal Policy.
-- **Khác biệt do nguồn sự kiện:** có thể là quy tắc xử lý command từ actor khác nhau.
+- **Stable differences by business type:** may be a policy type or strategy.
+- **Differences by contract data:** may be a Value Object/Entity holding terms.
+- **Differences by state:** may be a state transition or invariant.
+- **Approved exceptions:** may be an Approved Exception with identity, approver, reason, and expiration.
+- **Differences by timing:** may be a Time Window, Effective Date, or Temporal Policy.
+- **Differences by event source:** may be rules handling commands from different actors.
 
-Một ngoại lệ chỉ nên trở thành một khái niệm riêng khi có ý nghĩa, chủ sở hữu và vòng đời đủ rõ. Nếu không, nó có thể chỉ là một tham số hoặc một điều kiện của policy hiện tại.
+An exception should become a separate concept only when its meaning, owner, and lifecycle are sufficiently clear. Otherwise, it may simply be a parameter or condition of the existing policy.
 
-## 11. Kiểm chứng khái niệm với chuyên gia nghiệp vụ
+## 11. Validating Concepts with Domain Experts
 
-Sau khi tạo mô hình, hãy quay lại các tình huống ban đầu và nhờ chuyên gia xác nhận:
+After creating the model, return to the original scenarios and ask experts to confirm:
 
-- Tên Cancellation Terms có đúng cách họ gọi điều khoản không?
-- Notice Period có cùng ý nghĩa cho hợp đồng tháng và doanh nghiệp không?
-- Renewal Review Window bắt đầu từ thời điểm nào?
-- Refund Rule có thuộc quyết định hủy hay thuộc quy trình Billing?
-- Ai được phê duyệt Approved Exception?
-- Khi policy thay đổi, hợp đồng hiện tại có giữ điều khoản cũ không?
-- Có trường hợp nào trong bảng ví dụ mà mô hình chưa giải thích được?
+- Does the name Cancellation Terms match how they refer to the terms?
+- Does Notice Period mean the same thing for monthly and enterprise contracts?
+- When does the Renewal Review Window start?
+- Does the Refund Rule belong to the cancellation decision or the Billing process?
+- Who is authorized to approve an Approved Exception?
+- When a policy changes, do existing contracts retain the old terms?
+- Are there any cases in the example table that the model cannot yet explain?
 
-Nếu chuyên gia phải giải thích lại bằng những thuật ngữ khác hoàn toàn với mô hình, có thể nhóm đang áp đặt tên kỹ thuật thay vì khám phá ngôn ngữ miền.
+If experts have to re-explain things using terms completely different from the model, the team may be imposing technical names rather than discovering the domain language.
 
-Một mô hình tốt làm cho cuộc hội thoại ngắn hơn và chính xác hơn. Chuyên gia có thể nói “thuê bao này đang trong Notice Period” hoặc “yêu cầu nằm ngoài Renewal Review Window”, còn đội phát triển hiểu được quyết định và trạng thái tương ứng.
+A good model makes conversations shorter and more precise. Experts can say "this subscription is within its Notice Period" or "the request is outside the Renewal Review Window," and developers understand the corresponding decision and state.
 
-## 12. Kiểm thử quy tắc và ngoại lệ
+## 12. Testing Rules and Exceptions
 
-Các quy tắc được khám phá từ ví dụ nên trở thành test case. Một decision table giúp bảo đảm các nhánh không bị bỏ sót:
+Rules discovered from examples should become test cases. A decision table helps ensure no branches are missed:
 
-| Plan | Trạng thái | Thời điểm yêu cầu | Kết quả mong đợi |
+| Plan | Status | Request Time | Expected Outcome |
 | --- | --- | --- | --- |
-| Trial | TRIAL | Trước trial end | Hủy ngay |
-| Monthly | ACTIVE | Trong chu kỳ đã trả | Hủy cuối chu kỳ |
-| Annual | ACTIVE | Trong renewal window | Áp dụng refund rule |
-| Annual | ACTIVE | Ngoài renewal window | Hủy theo điều khoản cuối chu kỳ |
-| Enterprise | ACTIVE | Bất kỳ lúc hợp lệ | Áp dụng notice period |
-| Bất kỳ | CANCELLED | Sau khi đã hủy | Từ chối hoặc trả kết quả idempotent theo use case |
+| Trial | TRIAL | Before trial end | Cancel immediately |
+| Monthly | ACTIVE | Within paid period | Cancel at end of period |
+| Annual | ACTIVE | Within renewal window | Apply refund rule |
+| Annual | ACTIVE | Outside renewal window | Cancel per end-of-period terms |
+| Enterprise | ACTIVE | Any valid time | Apply notice period |
+| Any | CANCELLED | After already cancelled | Reject or return idempotent result per use case |
 
-Ví dụ test cho khoảng thời gian:
+Example test for a time window:
 
 ```java
 class TimeWindowTest {
@@ -628,67 +628,67 @@ class TimeWindowTest {
 }
 ```
 
-Các loại kiểm thử hữu ích:
+Useful test categories:
 
-- **Example-based tests:** xác nhận từng trường hợp và ngoại lệ đã thống nhất.
-- **Boundary tests:** thời điểm ngay trước, đúng tại và ngay sau ranh giới.
-- **Property-based tests:** các thuộc tính luôn đúng, ví dụ effectiveAt không sớm hơn requestedAt nếu chính sách yêu cầu.
-- **Aggregate tests:** trạng thái không thể chuyển sang CANCELLED khi transition không được phép.
-- **Policy tests:** cùng input và cùng policy version cho cùng quyết định.
-- **Contract tests:** kết quả tích hợp và error code được công bố đúng.
-- **Regression tests:** ngoại lệ cũ vẫn giữ đúng hành vi sau khi thêm policy mới.
+- **Example-based tests:** verify each agreed scenario and exception.
+- **Boundary tests:** instants right before, exactly at, and right after a boundary.
+- **Property-based tests:** properties that always hold, e.g., `effectiveAt` is never earlier than `requestedAt` if policy requires.
+- **Aggregate tests:** status cannot transition to `CANCELLED` when the transition is disallowed.
+- **Policy tests:** same input and same policy version produce the same decision.
+- **Contract tests:** integration outcomes and error codes are published accurately.
+- **Regression tests:** legacy exceptions retain expected behavior after adding a new policy.
 
-Test không thay thế việc xác nhận quy tắc với chuyên gia. Một test có thể cố định một hiểu lầm nếu ví dụ ban đầu sai.
+Tests do not replace confirming rules with experts. A test can cement a misunderstanding if the initial example was wrong.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-- **Tạo abstraction chỉ vì code trùng nhau:** hai đoạn điều kiện giống nhau có thể mang ý nghĩa nghiệp vụ khác nhau.
-- **Đặt tên khái niệm theo cấu trúc code:** tên như `ConditionGroup2` hoặc `CommonValidator` không giúp chuyên gia hiểu mô hình.
-- **Dùng một boolean cho quyết định nhiều chiều:** `canCancel` không nói thời điểm hiệu lực, hoàn tiền hoặc lý do.
-- **Để mọi quy tắc trong Application Service:** Aggregate và Policy mất vai trò bảo vệ, quy tắc dễ bị bỏ qua bởi caller khác.
-- **Tạo một God Policy:** một lớp xử lý mọi loại hợp đồng và mọi ngoại lệ sẽ trở thành nơi tập trung logic khó thay đổi.
-- **Tạo subclass cho từng ngoại lệ dữ liệu:** điều khoản theo hợp đồng có thể phù hợp hơn với Value Object hoặc cấu hình có phiên bản.
-- **Dùng Specification cho mọi if:** không phải điều kiện nào cũng cần một class riêng.
-- **Nhầm Policy với Specification:** Specification kiểm tra điều kiện; Policy có thể đưa ra quyết định và kết quả phong phú hơn.
-- **Bỏ qua thời gian và timezone:** quy tắc đúng ngày nhưng sai múi giờ có thể tạo quyết định sai.
-- **Không lưu policy version:** khó giải thích vì sao cùng một yêu cầu ở hai thời điểm có kết quả khác nhau.
-- **Dùng một mô hình chung cho mọi Bounded Context:** cùng từ “Cancellation” có thể mang ý nghĩa khác trong Subscription, Billing và Support.
-- **Mô hình hóa quá sớm:** chưa có đủ ví dụ và phản ví dụ đã tạo một abstraction cứng sẽ khiến mô hình khó thay đổi.
+- **Creating abstractions just because code looks duplicated:** two identical conditional snippets may carry different business meanings.
+- **Naming concepts after code structure:** names like `ConditionGroup2` or `CommonValidator` do not help experts understand the model.
+- **Using a boolean for a multi-dimensional decision:** `canCancel` does not state effective time, refund, or reason.
+- **Leaving all rules in Application Services:** Aggregates and Policies lose their protective role, and rules are easily bypassed by other callers.
+- **Creating a God Policy:** one class handling every contract type and every exception becomes a tangled hub that is hard to change.
+- **Creating subclasses for each data exception:** contract-specific terms may fit better as a Value Object or versioned configuration.
+- **Using Specification for every `if`:** not every condition needs its own class.
+- **Confusing Policy with Specification:** Specification checks a condition; Policy can make decisions and return richer outcomes.
+- **Ignoring time and timezones:** a rule with the right date but wrong timezone can produce wrong decisions.
+- **Not storing the policy version:** makes it hard to explain why the same request produced different outcomes at two different times.
+- **Using one shared model across all Bounded Contexts:** the same word "Cancellation" can carry different meanings in Subscription, Billing, and Support.
+- **Modeling too early:** creating a rigid abstraction before having enough examples and counterexamples makes the model hard to evolve.
 
-## 14. Quy trình phát hiện và làm sâu mô hình
+## 14. Process for Discovering and Deepening the Model
 
-Khi thấy quy tắc hoặc ngoại lệ lặp lại, hãy thực hiện theo trình tự:
+When you see repeated rules or exceptions, follow this sequence:
 
-1. **Thu thập tình huống thật.** Ghi lại các ví dụ thành công, thất bại và ngoại lệ.
-2. **Nhóm theo lý do nghiệp vụ.** Phân biệt đoạn code giống nhau với quyết định có cùng ý nghĩa.
-3. **Tìm thuật ngữ của chuyên gia.** Hỏi họ gọi quy tắc, thời hạn, điều khoản hoặc quyết định đó là gì.
-4. **Tìm phản ví dụ.** Xác định ranh giới khiến hai trường hợp gần giống có kết quả khác.
-5. **Xác định chủ sở hữu.** Làm rõ Aggregate và Bounded Context nào chịu trách nhiệm.
-6. **Chọn dạng mô hình.** Value Object cho giá trị có ý nghĩa; Policy cho quyết định; Specification cho điều kiện; Domain Service cho hành vi phối hợp; state machine cho vòng đời.
-7. **Đặt tên bằng ngôn ngữ miền.** Tên phải giúp chuyên gia và developer cùng hiểu.
-8. **Viết decision table.** Liệt kê input, điều kiện, kết quả, lý do và thời điểm.
-9. **Kiểm chứng với chuyên gia.** Đi qua cả ví dụ và phản ví dụ.
-10. **Đưa quy tắc vào mô hình.** Bảo đảm caller không thể bỏ qua bất biến.
-11. **Viết test và quan sát.** Kiểm thử ranh giới, policy version và các ngoại lệ.
-12. **Điều chỉnh khi hiểu biết mới xuất hiện.** Mô hình miền tiến hóa theo khám phá, không phải bản thiết kế cố định một lần.
+1. **Collect real scenarios.** Record success, failure, and exception examples.
+2. **Group by business reason.** Distinguish similar-looking code from decisions sharing the same meaning.
+3. **Find the expert's terminology.** Ask what they call the rule, duration, terms, or decision.
+4. **Find counterexamples.** Pinpoint the boundary causing two similar cases to produce different outcomes.
+5. **Identify the owner.** Clarify which Aggregate and Bounded Context hold responsibility.
+6. **Choose the model form.** Value Object for meaningful values; Policy for decisions; Specification for conditions; Domain Service for coordinating behavior; state machine for lifecycles.
+7. **Name using domain language.** Names must be understood by both experts and developers.
+8. **Write a decision table.** List inputs, conditions, outcomes, reasons, and timing.
+9. **Validate with experts.** Walk through both examples and counterexamples.
+10. **Bring rules into the model.** Ensure callers cannot bypass invariants.
+11. **Write tests and observe.** Test boundaries, policy versions, and exceptions.
+12. **Adjust as new understanding emerges.** A domain model evolves through discovery, not as a one-time fixed blueprint.
 
-Checklist review:
+Review checklist:
 
-- [ ] Có quy tắc hoặc ngoại lệ lặp lại với cùng ý nghĩa nghiệp vụ?
-- [ ] Đã xác nhận bằng ví dụ và phản ví dụ?
-- [ ] Khái niệm mới có tên trong ngôn ngữ của chuyên gia?
-- [ ] Có xác định rõ chủ sở hữu và Bounded Context?
-- [ ] Dạng mô hình được chọn phù hợp với identity, vòng đời và trách nhiệm?
-- [ ] Quy tắc không bị sao chép ở nhiều application service?
-- [ ] Quyết định có thể giải thích bằng reason code và policy version?
-- [ ] Quy tắc thời gian có ranh giới và timezone rõ?
-- [ ] Aggregate bảo vệ transition và invariant?
-- [ ] Có test cho ngoại lệ và thời điểm biên?
-- [ ] Mô hình có đơn giản hóa cách diễn đạt nghiệp vụ?
-- [ ] Không tạo abstraction chỉ để làm code trông đồng nhất?
+- [ ] Are there repeated rules or exceptions sharing the same business meaning?
+- [ ] Have they been confirmed with examples and counterexamples?
+- [ ] Does the new concept have a name in the expert's language?
+- [ ] Are ownership and Bounded Context clearly defined?
+- [ ] Does the chosen model form match identity, lifecycle, and responsibilities?
+- [ ] Are rules free from duplication across multiple application services?
+- [ ] Can decisions be explained using reason codes and policy versions?
+- [ ] Do time rules have clear boundaries and timezones?
+- [ ] Does the Aggregate protect transitions and invariants?
+- [ ] Are there tests for exceptions and boundary times?
+- [ ] Does the model simplify how the business is expressed?
+- [ ] Have you avoided creating abstractions merely to make code look uniform?
 
-## Kết luận
+## Conclusion
 
-Quy tắc và ngoại lệ lặp lại thường là manh mối cho một khái niệm miền chưa được gọi tên. Hãy dùng tình huống thực tế, phản ví dụ và hội thoại với chuyên gia để khám phá ý nghĩa trước khi chọn cách triển khai. Một nhóm điều kiện có thể trở thành Value Object, Policy, Specification, Domain Service hoặc state machine tùy vào câu hỏi mà nó trả lời và vòng đời mà nó sở hữu.
+Repeated rules and exceptions are often clues pointing to an unnamed domain concept. Use real scenarios, counterexamples, and conversations with experts to uncover meaning before choosing an implementation form. A group of conditions may become a Value Object, Policy, Specification, Domain Service, or state machine depending on the question it answers and the lifecycle it owns.
 
-Mô hình sâu không được đo bằng số lượng lớp hay pattern. Nó được nhận biết qua khả năng diễn đạt rõ quyết định nghiệp vụ, giữ quy tắc ở đúng Aggregate/Bounded Context và làm cho ngoại lệ trở nên có tên, có lý do, có thể kiểm thử. Khi code chuyển từ những nhánh if rời rạc sang các khái niệm mà chuyên gia thực sự sử dụng, mô hình trở thành công cụ để hiểu và thay đổi nghiệp vụ an toàn hơn.
+A deep model is not measured by the number of classes or patterns. It is recognized by its ability to clearly express business decisions, keep rules in the right Aggregate/Bounded Context, and give exceptions names, reasons, and tests. When code shifts from scattered `if` branches to concepts that experts actually use, the model becomes a tool for understanding and evolving the business more safely.

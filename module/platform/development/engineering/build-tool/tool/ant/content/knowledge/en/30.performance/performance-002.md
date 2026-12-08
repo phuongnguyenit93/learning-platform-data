@@ -1,43 +1,43 @@
-# Giảm quét thư mục rộng và tái sử dụng tập tệp phù hợp trong Apache Ant
+# Reducing Broad Directory Scans and Reusing Appropriate File Collections in Apache Ant
 
-Apache Ant thường xử lý tài nguyên bằng cách chọn tệp từ một cây thư mục: tìm các đường dẫn khớp mẫu, loại trừ những mục không cần thiết rồi chuyển kết quả cho task như `copy`, `zip`, `jar`, `delete` hoặc `move`. Nếu chọn thư mục quá rộng, đặc biệt là toàn bộ repository chứa source, thư viện, dữ liệu test, cache và đầu ra build, Ant có thể dành nhiều thời gian chỉ để tìm tệp. Bên cạnh đó, nhiều task dùng các cấu hình gần giống nhau khiến khó kiểm soát phạm vi quét và dễ sinh trùng lặp.
+Apache Ant commonly processes resources by selecting files from a directory tree: matching paths against patterns, excluding unwanted entries, and passing the result to tasks such as `copy`, `zip`, `jar`, `delete`, or `move`. Selecting an overly broad directory—especially an entire repository containing sources, libraries, test data, caches, and build outputs—can cause Ant to spend significant time just finding files. In addition, having many tasks repeat near-identical configurations makes scan scope hard to control and easily introduces duplication.
 
-Bài học này trình bày cách **thu hẹp phạm vi tìm tệp**, **tái sử dụng định nghĩa FileSet, PatternSet khi thích hợp**, và lựa chọn loại tập tài nguyên đúng nhu cầu. Trọng tâm là hiệu năng của build Ant: giảm công việc duyệt thư mục không cần thiết trong khi giữ đúng tập đầu vào của mỗi task.
+This lesson explains how to **narrow file-search scope**, **reuse `FileSet` and `PatternSet` definitions when appropriate**, and select the right resource collection type for the job. The focus is Ant build performance: reducing unnecessary directory traversal while keeping each task's exact input set intact.
 
-## 1. Vì sao quét thư mục rộng có thể làm build chậm?
+## 1. Why Broad Directory Scans Slow Down Builds
 
-Xét một tập tệp đơn giản:
+Consider a simple file set:
 
 ```xml
 <fileset dir="." includes="**/*"/>
 ```
 
-`dir="."` chỉ tới thư mục gốc tương đối với `basedir` hiện hành; `**/*` là mẫu rất rộng, bao phủ nhiều cấp thư mục. Tùy cấu trúc project, phép chọn này có thể xem xét cả thư mục `build`, `dist`, `lib`, `node_modules`, dữ liệu lưu trữ, thư mục được tạo bởi công cụ khác, và những nhánh không phục vụ task.
+`dir="."` points to the root directory relative to the current `basedir`; `**/*` is a very broad pattern spanning arbitrary directory depths. Depending on the project structure, this selection may traverse `build`, `dist`, `lib`, `node_modules`, archived data, directories created by other tools, and branches irrelevant to the task.
 
-Cần phân biệt ba loại thời gian:
+Three kinds of time should be distinguished:
 
-1. **Thời gian tìm và chọn tệp:** duyệt cây thư mục, kiểm tra metadata, so khớp `includes`/`excludes` và selector.
-2. **Thời gian xử lý tệp:** copy, nén, đọc nội dung, tạo JAR hoặc biên dịch; ngay cả khi tập đầu vào đã tối ưu, các bước này vẫn có chi phí thật.
-3. **Thời gian thực hiện lại:** những task độc lập có thể tiếp tục duyệt hoặc xử lý cùng một cây; việc dùng chung cấu hình không mặc nhiên tạo cache dùng chung.
+1. **File discovery and selection time:** traversing the directory tree, checking metadata, matching `includes`/`excludes`, and evaluating selectors.
+2. **File processing time:** copying, compressing, reading contents, building JARs, or compiling; even with an optimal input set, these steps carry real cost.
+3. **Repeated execution time:** independent tasks may traverse or process the same tree repeatedly; sharing a configuration does not automatically create a shared result cache.
 
-Chi phí duyệt còn phụ thuộc số lượng tệp, độ sâu thư mục, tốc độ ổ đĩa, ổ mạng, symbolic link, antivirus và kiểu selector. Không có công thức cố định “mỗi fileset mất bao nhiêu mili giây”; nên quan sát target thực tế trước và sau khi chỉnh cấu hình.
+Traversal cost also depends on file count, directory depth, disk speed, network drives, symbolic links, antivirus software, and selector types. There is no fixed formula such as "every fileset takes X milliseconds"; observe the actual target before and after adjusting configurations.
 
-## 2. Cách `FileSet` chọn đường dẫn
+## 2. How `FileSet` Selects Paths
 
-`<fileset>` là kiểu dữ liệu Ant thường dùng để chọn các tệp trong một thư mục gốc. Các thuộc tính quan trọng:
+`<fileset>` is the Ant data type commonly used to select files under a root directory. Key attributes:
 
-| Thành phần | Tác dụng | Gợi ý |
-| --- | --- | --- |
-| `dir` | Thư mục gốc để tìm tệp | Chọn gần nhất với dữ liệu cần xử lý |
-| `includes` hoặc `<include>` | Mẫu tên được chấp nhận | Chỉ rõ những loại tệp và nhánh cần thiết |
-| `excludes` hoặc `<exclude>` | Mẫu phải loại bỏ | Loại nhánh tạm, dữ liệu không cần phát hành |
-| `defaultexcludes` | Bật/tắt các loại trừ mặc định | Giữ giá trị mặc định nếu không có lý do cụ thể |
-| `followsymlinks` | Điều khiển việc đi theo liên kết tượng trưng | Cân nhắc khi link dẫn đến cây lớn |
-| `id` / `refid` | Đặt tên và tham chiếu định nghĩa | Dùng khi nhiều task cần cùng tập file |
+| Component | Effect | Recommendation |
+|---|---|---|
+| `dir` | Root directory for finding files | Choose the directory closest to the data being processed |
+| `includes` or `<include>` | Accepted filename patterns | Specify only the required file types and subtrees |
+| `excludes` or `<exclude>` | Patterns to omit | Exclude temporary branches and non-release data |
+| `defaultexcludes` | Enables/disables default exclusions | Keep the default unless there is a specific reason |
+| `followsymlinks` | Controls whether symbolic links are traversed | Consider carefully when links point to large trees |
+| `id` / `refid` | Names and references a definition | Use when multiple tasks need the exact same file set |
 
-Mẫu được hiểu **tương đối với thư mục `dir`**, không phải tương đối với đường dẫn của build script nếu hai thư mục khác nhau. `*` khớp trong một thành phần đường dẫn; `**` có thể khớp nhiều cấp thư mục.
+Patterns are interpreted **relative to the `dir` directory**, not relative to the build script's location if the two differ. `*` matches within a single path segment; `**` can match across multiple directory levels.
 
-Ví dụ một project:
+Consider a project layout:
 
 ```text
 shop/
@@ -58,21 +58,21 @@ shop/
     └── archive/
 ```
 
-Nếu task chỉ cần XML cấu hình ở `src/main/resources/config`, hai cách viết sau có ý nghĩa khác nhau về phạm vi duyệt:
+If a task only needs XML configuration files in `src/main/resources/config`, these two definitions differ significantly in scan scope:
 
 ```xml
-<!-- Quá rộng: quét từ gốc repository -->
+<!-- Too broad: scans from the repository root -->
 <fileset dir="." includes="**/*.xml"/>
 
-<!-- Hẹp: chỉ cần xét cây config -->
+<!-- Narrow: inspects only the config tree -->
 <fileset dir="src/main/resources/config" includes="**/*.xml"/>
 ```
 
-Cách thứ hai tránh cho task phải xem xét các nhánh dữ liệu không liên quan. Nguyên tắc ưu tiên là **chọn `dir` hẹp trước, rồi dùng mẫu để chọn tệp trong phạm vi đó**. Mẫu include cụ thể giúp xác định kết quả, nhưng không nên được xem là giải pháp thay thế hoàn toàn cho việc chọn đúng gốc quét.
+The second approach prevents the task from inspecting unrelated data branches. The guiding principle is **pick a narrow `dir` first, then use patterns to select files within that scope**. Specific include patterns clarify what is selected, but should not be treated as a full substitute for choosing the right scan root.
 
-## 3. Hạn chế quét các thư mục nguồn, thư viện và đầu ra không cần thiết
+## 3. Avoiding Unnecessary Scans of Source, Library, and Output Directories
 
-Ví dụ một task copy tài nguyên nhưng đang lấy nguồn từ cả repository:
+Consider a resource-copy task that currently pulls from the entire repository:
 
 ```xml
 <target name="copy-resources">
@@ -85,9 +85,9 @@ Ví dụ một task copy tài nguyên nhưng đang lấy nguồn từ cả repos
 </target>
 ```
 
-Nếu `build/resources` chứa file `.properties` của lần chạy trước, nó cũng có thể trở thành đầu vào theo cấu hình rộng này. Ngoài mất thời gian, cách chọn đó còn dễ trộn file cũ hoặc file từ những module khác.
+If `build/resources` contains `.properties` files from a previous run, those files can also become inputs under this broad configuration. Aside from wasting time, this broad selection risks mixing stale files or files from other modules.
 
-Thu hẹp gốc quét và loại phần không thuộc bản phát hành:
+Narrow the scan root and exclude non-release directories:
 
 ```xml
 <target name="copy-resources">
@@ -102,9 +102,9 @@ Thu hẹp gốc quét và loại phần không thuộc bản phát hành:
 </target>
 ```
 
-Bây giờ thư mục `build`, `dist`, `lib` và `data` nằm ngoài vùng chọn. Task chỉ tìm trong thư mục tài nguyên chính.
+Now `build`, `dist`, `lib`, and `data` sit completely outside the selection scope. The task only searches inside the main resources directory.
 
-Nếu chưa thể đổi `dir` vì yêu cầu nghiệp vụ cần nhiều nhánh khác nhau, có thể dùng excludes rõ ràng:
+If changing `dir` is not immediately possible because requirements span multiple branches, use explicit excludes:
 
 ```xml
 <fileset dir="." includes="**/*.properties,**/*.xml">
@@ -115,9 +115,9 @@ Nếu chưa thể đổi `dir` vì yêu cầu nghiệp vụ cần nhiều nhánh
 </fileset>
 ```
 
-Excludes hữu ích để bỏ bớt nhánh trong một cây lớn, nhưng cấu trúc đầu vào hẹp vẫn dễ hiểu hơn việc bổ sung liên tục các ngoại lệ cho một gốc quá rộng.
+Excludes help trim branches from a large tree, though a narrow input structure remains easier to reason about than continually adding exclusions to an overly broad root.
 
-### Viết mẫu theo đúng gốc
+### Writing Patterns Relative to the Root
 
 ```xml
 <fileset dir="src/main/resources">
@@ -128,11 +128,11 @@ Excludes hữu ích để bỏ bớt nhánh trong một cây lớn, nhưng cấu
 </fileset>
 ```
 
-Ở ví dụ này, không cần ghi `src/main/resources/config/**/*.xml` trong `<include>` vì phần `src/main/resources` đã là `dir`. Nhầm lẫn này có thể làm tập kết quả rỗng và gây hiểu nhầm là Ant không tìm thấy tệp.
+In this example, you do not write `src/main/resources/config/**/*.xml` inside `<include>` because `src/main/resources` is already specified as `dir`. Repeating that prefix results in an empty selection and can create the false impression that Ant cannot find the files.
 
-Ant còn có danh sách loại trừ mặc định cho một số file tạm hoặc metadata quản lý phiên bản. Không nên mặc định danh sách ấy bao gồm thư mục `build`, `dist` hay cache riêng của mọi project. Nếu đặt `defaultexcludes="no"`, Ant có thể chọn thêm những file vốn bị loại; chỉ dùng khi đó là yêu cầu thật sự.
+Ant also maintains default exclusions for certain temporary files and version-control metadata. Do not assume that list automatically covers `build`, `dist`, or project-specific caches. Setting `defaultexcludes="no"` causes Ant to pick up files normally ignored; use it only when genuinely required.
 
-Trong cây có symbolic link trỏ đến vị trí lớn, có thể cân nhắc:
+In trees containing symbolic links pointing to large locations, you may consider:
 
 ```xml
 <fileset dir="src/main/resources"
@@ -140,11 +140,11 @@ Trong cây có symbolic link trỏ đến vị trí lớn, có thể cân nhắc
          followsymlinks="false"/>
 ```
 
-Lựa chọn này thay đổi tập file được chọn nếu dữ liệu cần thiết nằm sau symlink; vì vậy phải dựa trên cấu trúc nguồn chứ không tắt theo thói quen.
+This option changes which files are selected if needed data resides behind a symlink; base this decision on the actual source layout rather than disabling it by habit.
 
-## 4. Tái sử dụng `FileSet` với `id` và `refid`
+## 4. Reusing `FileSet` with `id` and `refid`
 
-Khi nhiều task cần **cùng thư mục gốc và cùng quy tắc lựa chọn**, tạo FileSet dùng chung để chỉ định một lần:
+When multiple tasks require **the exact same root directory and selection rules**, define a shared `FileSet` once:
 
 ```xml
 <project name="shop-resources" default="assemble" basedir=".">
@@ -181,27 +181,27 @@ Khi nhiều task cần **cùng thư mục gốc và cùng quy tắc lựa chọn
 </project>
 ```
 
-Chạy:
+Run:
 
 ```bash
 ant -f build.xml assemble
 ```
 
-Hai task sử dụng cùng tập tài nguyên phát hành. Nếu thay đổi loại file được phép đóng gói, chỉnh tại `release.resources` để cả hai task có cùng định nghĩa. Điều này giảm cấu hình lặp, tránh khác biệt giữa các bước và giúp nhận ra tập đầu vào có được chọn quá rộng hay không.
+Both tasks use the same set of release resources. If the allowed packaged file types change, editing `release.resources` keeps both tasks aligned. This reduces duplicate configuration, prevents drift between steps, and makes it easier to spot if an input set is overly broad.
 
-**Giới hạn cần hiểu rõ:** `refid` tái sử dụng **định nghĩa chọn file**, không bảo đảm Ant quét cây thư mục đúng một lần rồi dùng cache kết quả cho mọi task. Tùy task và thời điểm truy cập, hệ thống có thể thực hiện lại việc lấy tập file. Tối ưu hiệu năng vẫn cần giảm phạm vi `dir` và bỏ những task xử lý dư thừa.
+**An important limitation to understand:** `refid` reuses the **file-selection definition**, not a guarantee that Ant scans the directory tree once and caches the result across all tasks. Depending on the task and when it accesses the collection, Ant may evaluate the file set again. Performance optimization still requires narrowing `dir` and removing redundant processing tasks.
 
-Một tham chiếu FileSet nên dùng riêng `refid`:
+A `FileSet` reference should use `refid` on its own:
 
 ```xml
 <fileset refid="release.resources"/>
 ```
 
-Không gắn thêm `dir`, `includes` hoặc các `<exclude>` cho chính phần tử tham chiếu. Nếu muốn một biến thể khác, khai báo FileSet riêng hoặc chia sẻ quy tắc chọn file qua PatternSet.
+Do not attach extra `dir`, `includes`, or `<exclude>` elements to the referencing element itself. If you need a variation, declare a separate `FileSet` or share selection rules through a `PatternSet`.
 
-## 5. Tái sử dụng `PatternSet` khi các thư mục khác nhau
+## 5. Reusing `PatternSet` Across Different Directories
 
-Một repository nhiều module có thể dùng cùng quy tắc chọn file nhưng thư mục nguồn khác nhau:
+A multi-module repository may share file selection rules across different source directories:
 
 ```text
 shop/
@@ -209,7 +209,7 @@ shop/
 └── api/src/main/java/
 ```
 
-Không cần tạo một FileSet gốc `."` để tìm khắp repository. Hãy định nghĩa mẫu chung rồi ghép với mỗi thư mục cụ thể:
+There is no need to create a single `FileSet` rooted at `.` to search the entire repository. Define a shared pattern and pair it with each specific directory:
 
 ```xml
 <project name="multi-module" default="snapshot">
@@ -238,18 +238,18 @@ Không cần tạo một FileSet gốc `."` để tìm khắp repository. Hãy �
 </project>
 ```
 
-`PatternSet` diễn đạt **quy tắc tên**, còn `FileSet` diễn đạt **quy tắc tên áp dụng vào một gốc thư mục**. Tách hai khái niệm này giúp mỗi module quét vùng nguồn của chính nó nhưng vẫn tuân theo quy tắc chung.
+`PatternSet` expresses **naming rules**, whereas `FileSet` expresses **naming rules applied to a directory root**. Separating these two concepts lets each module scan only its own source area while adhering to common rules.
 
-| Nhu cầu | Cấu trúc nên chọn | Vì sao |
-| --- | --- | --- |
-| Nhiều task dùng cùng tệp trong cùng gốc | `FileSet id/refid` | Chia sẻ toàn bộ định nghĩa |
-| Nhiều module dùng cùng mẫu trong gốc khác nhau | `PatternSet id/refid` + FileSet riêng | Không ép quét một thư mục gốc quá rộng |
-| Chỉ cần vài tệp có tên cố định | `FileList` hoặc đường dẫn cụ thể | Không cần quét theo mẫu |
-| Cần classpath chứa thư mục, JAR | `Path` với `pathelement`/FileSet JAR | Dùng đúng kiểu dữ liệu của task |
+| Need | Structure to choose | Why |
+|---|---|---|
+| Multiple tasks use the same files under the same root | `FileSet id/refid` | Shares the entire definition |
+| Multiple modules use the same patterns under different roots | `PatternSet id/refid` + separate `FileSet`s | Avoids scanning an overly broad root directory |
+| Only a few known, fixed filenames are needed | `FileList` or explicit paths | Avoids glob-based directory scanning |
+| Need a classpath with directories and JARs | `Path` with `pathelement` / JAR `FileSet` | Uses the data type expected by the task |
 
-## 6. Khi nào nên dùng `FileList` hoặc đường dẫn tường minh?
+## 6. When to Use `FileList` or Explicit Paths
 
-Không phải lúc nào `FileSet` cũng là lựa chọn tối ưu. Nếu cần đúng một vài file cấu hình đã biết tên, mô tả trực tiếp thường đơn giản hơn:
+`FileSet` is not always the optimal choice. If you need a specific set of configuration files whose names are already known, listing them directly is simpler:
 
 ```xml
 <project name="fixed-config" default="copy-config">
@@ -264,20 +264,20 @@ Không phải lúc nào `FileSet` cũng là lựa chọn tối ưu. Nếu cần 
 </project>
 ```
 
-`FileList` liệt kê những tên file cố định và không dựa vào glob để phát hiện file đang có trong cây. Vì tên file đã được khai báo, cần chú ý nếu một mục không tồn tại: task sử dụng tập tài nguyên phải xử lý tình huống đó theo cơ chế của nó. Nếu cần tự phát hiện file tùy theo trạng thái thư mục, `FileSet` mới là lựa chọn phù hợp.
+`FileList` enumerates fixed filenames and does not rely on globbing to discover files in the tree. Because filenames are explicitly declared, pay attention if an entry does not exist: the consuming task will handle missing entries according to its own semantics. If you need dynamic discovery based on directory contents, `FileSet` remains the right choice.
 
-Với một file, có thể dùng trực tiếp:
+For a single file, specify it directly:
 
 ```xml
 <copy file="config/app.properties"
       tofile="build/config/app.properties"/>
 ```
 
-Không cần viết `<fileset dir="." includes="**/app.properties"/>` để tìm một đường dẫn mà cấu hình đã biết chắc.
+There is no need to write `<fileset dir="." includes="**/app.properties"/>` to locate a path that configuration already knows directly.
 
-## 7. Chọn đúng loại tập tệp theo task
+## 7. Choosing the Right Collection Type per Task
 
-Các task Ant không có cùng giao diện nhận đầu vào. Nhiều task như `copy` và `zip` nhận các tập tài nguyên lồng bên trong; task `javac` thường dùng `srcdir` cùng các mẫu include/exclude:
+Ant tasks do not share a single identical input interface. Many tasks like `copy` and `zip` accept nested resource collections; `javac` commonly uses `srcdir` with include/exclude patterns:
 
 ```xml
 <target name="compile">
@@ -290,9 +290,9 @@ Các task Ant không có cùng giao diện nhận đầu vào. Nhiều task như
 </target>
 ```
 
-Cấu hình nguồn Java cụ thể giúp tránh để trình biên dịch xem những nhánh không thuộc source chính. Không nên mặc định có thể đặt một `<fileset>` ở mọi vị trí của mọi task; cần dùng đúng cú pháp task hỗ trợ.
+Specifying the Java source scope keeps the compiler from inspecting branches outside main sources. Do not assume you can drop a `<fileset>` anywhere inside any task; use the syntax supported by each task.
 
-Nếu cần nhiều JAR làm classpath, có thể định nghĩa `Path`:
+When multiple JARs are needed for a classpath, define a `Path`:
 
 ```xml
 <path id="compile.classpath">
@@ -310,22 +310,22 @@ Nếu cần nhiều JAR làm classpath, có thể định nghĩa `Path`:
 </target>
 ```
 
-`includes="*.jar"` chỉ chọn JAR trực tiếp trong `lib`; nếu có thư mục con cần chọn, dùng mẫu phù hợp như `**/*.jar`. Với JAR luôn có đường dẫn cố định, `<pathelement location="lib/library.jar"/>` có thể rõ ràng hơn quét cả kho thư viện.
+`includes="*.jar"` selects JARs directly inside `lib`; if subdirectories must be included, use an appropriate pattern such as `**/*.jar`. For a JAR at a fixed path, `<pathelement location="lib/library.jar"/>` can be clearer than scanning an entire library directory.
 
-## 8. Tránh selector đắt và task quét trùng
+## 8. Avoiding Expensive Selectors and Duplicate Scanning Tasks
 
-Ant hỗ trợ selector chọn tài nguyên theo nhiều điều kiện như kích thước, thời gian sửa đổi hoặc nội dung. Một số selector chỉ cần metadata, một số phải mở tệp và kiểm tra nội dung. Với cây lớn, chi phí kiểm tra nhiều tệp có thể cao hơn việc so tên.
+Ant supports selectors that filter resources by conditions such as size, modification time, or content. Some selectors need only metadata, while others must open files and inspect contents. On large trees, inspecting many files can cost far more than filename matching.
 
-Ví dụ, nếu mục tiêu là chọn XML trong `config`, nên ưu tiên:
+For example, if the goal is to select XML files in `config`, prefer:
 
 ```xml
 <fileset dir="src/main/resources/config"
          includes="**/*.xml"/>
 ```
 
-Không nên chọn toàn bộ project rồi thêm nhiều bước kiểm tra nội dung chỉ để lọc xuống đúng thư mục. Chỉ thêm selector khi nó phản ánh yêu cầu của quy trình.
+Do not select the entire project and add content-inspection filters just to narrow down to the right directory. Add selectors only when they reflect genuine build requirements.
 
-Các target khác nhau cũng có thể làm công việc lặp:
+Different targets can also perform duplicate work:
 
 ```text
 src/main/resources
@@ -337,9 +337,9 @@ src/main/resources
        +--> another-copy     --> build/resources
 ```
 
-Hai task đầu tạo hai dạng đầu ra khác nhau; việc cả hai đọc cùng nguồn có thể hợp lý. Task cuối copy lại đến đúng đích cũ có khả năng là công việc dư thừa. Hãy kiểm tra quan hệ `depends`, những lời gọi `antcall` hoặc việc CI gọi nhiều target liên tiếp để không lặp lại cùng bước.
+The first two tasks produce two different outputs; having both read the same source can be reasonable. The final task copying again to the same destination is likely redundant work. Inspect `depends` relationships, `antcall` invocations, or sequential target calls in CI to avoid repeating the same step.
 
-Task `copy` có thể bỏ qua file đích đã đủ mới trong những cấu hình thông thường. Ví dụ:
+The `copy` task can skip destination files that are already up to date under typical settings. For example:
 
 ```xml
 <copy todir="build/resources" overwrite="false">
@@ -348,13 +348,13 @@ Task `copy` có thể bỏ qua file đích đã đủ mới trong những cấu 
 </copy>
 ```
 
-Tuy nhiên, logic bỏ qua file chưa cần copy **khác với** việc không quét để biết file nào thuộc tập nguồn. Một target “nhanh” ở lần chạy thứ hai có thể nhanh vì file đích đã mới, không nhất thiết vì các mẫu chọn file đã tối ưu.
+However, skipping files that do not need copying **is not the same as** skipping the scan to determine which files belong to the source set. A target that looks "fast" on a second run may be fast because destination files are already up to date, not necessarily because file selection patterns are optimal.
 
-Giữ tệp sinh ra khỏi cây nguồn cũng rất quan trọng. Nếu `build` nằm dưới thư mục nguồn đang được quét, số file ứng viên có thể tăng theo các lần build; đồng thời có nguy cơ lấy lại file đầu ra làm đầu vào ở lần sau.
+Keeping generated files out of the source tree is also critical. If `build` resides inside a scanned source directory, the number of candidate files can grow across runs, while creating the risk of feeding output files back in as inputs on subsequent runs.
 
-## 9. Tập tệp tái sử dụng cần đúng ngữ nghĩa
+## 9. Keeping Reusable File Collections Semantically Accurate
 
-Không nên tạo một FileSet thật rộng chỉ để mọi target đều tham chiếu được. Tài nguyên phục vụ test, tài nguyên phát hành và thư viện chạy ứng dụng có vai trò khác nhau:
+Do not create one huge `FileSet` just so every target can reference it. Test resources, release resources, and runtime libraries serve distinct roles:
 
 ```xml
 <fileset id="release.assets" dir="src/main/resources">
@@ -369,13 +369,13 @@ Không nên tạo một FileSet thật rộng chỉ để mọi target đều th
 </fileset>
 ```
 
-Task đóng gói dùng `release.assets`; task test dùng `test.fixtures`. Như vậy, mỗi task chỉ duyệt và xử lý tập dữ liệu phù hợp. Đặt `id` theo vai trò giúp nhận ra tham chiếu sai, chẳng hạn copy `test.fixtures` vào bản phát hành.
+Packaging tasks use `release.assets`; test tasks use `test.fixtures`. This ensures each task traverses and processes only the appropriate dataset. Naming `id` values by role also helps catch accidental misuse, such as copying `test.fixtures` into a release package.
 
-Nếu quy tắc giống một phần, có thể chia sẻ một `PatternSet` và bổ sung các include/exclude cho từng `FileSet`. Tái sử dụng có lợi khi cấu hình thực sự cùng ý nghĩa, không phải khi cố rút ngắn XML bằng mọi giá.
+If rules overlap partially, share a `PatternSet` and add specific includes/excludes per `FileSet`. Reuse pays off when configurations share genuine meaning, not when shortening XML at any cost.
 
-## 10. Ví dụ tổng hợp: tổ chức nguồn hẹp, mẫu dùng chung và tập dùng chung
+## 10. Combined Example: Narrow Roots, Shared Patterns, and Shared Sets
 
-Giả sử repository có cấu trúc:
+Suppose a repository has this layout:
 
 ```text
 project/
@@ -387,7 +387,7 @@ project/
 └── dist/
 ```
 
-Một bản cấu hình cho công việc stage và đóng gói tài nguyên:
+A configuration for staging and packaging resources:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -397,7 +397,7 @@ Một bản cấu hình cho công việc stage và đóng gói tài nguyên:
     <property name="build.dir" location="build"/>
     <property name="dist.dir" location="dist"/>
 
-    <!-- Mẫu chung, có thể áp dụng cho các thư mục khác nhau. -->
+    <!-- Shared pattern, reusable across different directories. -->
     <patternset id="text.resources">
         <include name="**/*.properties"/>
         <include name="**/*.xml"/>
@@ -405,13 +405,13 @@ Một bản cấu hình cho công việc stage và đóng gói tài nguyên:
         <exclude name="**/*.bak"/>
     </patternset>
 
-    <!-- Tập tài nguyên phát hành được nhiều task dùng chung. -->
+    <!-- Release resource collection shared across multiple tasks. -->
     <fileset id="main.text.resources" dir="${main.resources}">
         <patternset refid="text.resources"/>
         <exclude name="draft/**"/>
     </fileset>
 
-    <!-- Tập test có gốc khác, chỉ dùng khi cần. -->
+    <!-- Test collection with a separate root, used only when needed. -->
     <fileset id="test.text.resources" dir="${test.resources}">
         <patternset refid="text.resources"/>
     </fileset>
@@ -444,77 +444,77 @@ Một bản cấu hình cho công việc stage và đóng gói tài nguyên:
 </project>
 ```
 
-Gọi `ant -f build.xml dist` sẽ thực hiện công việc cho tài nguyên chính và tạo archive, còn `stage-test` có gốc riêng và không thuộc phụ thuộc của `dist`. Cả hai bước phát hành dùng chung một định nghĩa `main.text.resources`, không cần sao chép nhiều lần các mẫu chọn tệp. Tùy cấu trúc thật của dự án, có thể thay thư mục và pattern mà vẫn giữ nguyên nguyên tắc lựa chọn.
+Invoking `ant -f build.xml dist` processes main resources and creates the archive, while `stage-test` has its own root and is not a dependency of `dist`. Both release steps share the `main.text.resources` definition without duplicating file-selection patterns. Depending on the actual project structure, directories and patterns can be changed while preserving the same selection principles.
 
-## 11. Đo lường hiệu năng có ý nghĩa
+## 11. Measuring Performance Meaningfully
 
-Cần đo đúng target, trong điều kiện tương đương, trước khi kết luận một cách viết `fileset` cải thiện hiệu năng.
+Measure the target under comparable conditions before concluding that a `fileset` change improves performance.
 
-Trên PowerShell:
+In PowerShell:
 
 ```powershell
 Measure-Command { ant -f build.xml stage-main }
 ```
 
-Trên hệ thống có lệnh `time`:
+On systems with `time`:
 
 ```bash
 time ant -f build.xml stage-main
 ```
 
-Nếu cần điều tra những công việc được thực thi, chạy:
+To inspect which operations were executed, run:
 
 ```bash
 ant -f build.xml -verbose stage-main
 ```
 
-`-verbose` cho nhiều thông tin hơn nhưng bản thân nó tăng lượng log; không nên coi một lần chạy verbose là thước đo duy nhất. Phương pháp đánh giá phù hợp là:
+`-verbose` gives more detail, but it increases logging output itself; do not treat a verbose run as the sole benchmark. A sound evaluation method is:
 
-1. Ghi nhận target, kích thước dữ liệu, trạng thái thư mục đích và thời gian trước khi đổi cấu hình.
-2. Thu hẹp `dir`, chọn mẫu phù hợp, chia riêng tài nguyên theo nhiệm vụ và loại bước xử lý lặp không cần thiết.
-3. Chạy lại cùng target với dữ liệu và điều kiện tương đương; phân biệt build sạch với build tăng dần (đích đã có).
-4. Đối chiếu thời gian và kiểm tra tập đầu ra thực tế; nếu không nhanh hơn, xem xét chi phí nén, copy, biên dịch, ổ mạng hoặc selector.
+1. Record the target, dataset size, destination directory state, and timing before changing configuration.
+2. Narrow `dir`, choose appropriate patterns, separate resources by role, and remove redundant processing steps.
+3. Re-run the same target under comparable data and conditions; distinguish clean builds from incremental builds (where destinations already exist).
+4. Compare timings and inspect actual output sets; if it is no faster, examine compression, copying, compilation, network drives, or selectors.
 
-Một phép đo đơn lẻ có thể chịu ảnh hưởng lớn từ cache của hệ điều hành, antivirus hoặc lần đầu tạo dữ liệu. Dùng vài lượt đo trong cùng trạng thái giúp so sánh có cơ sở hơn.
+A single measurement can be heavily influenced by OS file caches, antivirus activity, or first-time directory creation. Multiple runs under the same state provide a much more reliable comparison.
 
-## 12. Các lỗi cấu hình thường gặp
+## 12. Common Configuration Mistakes
 
-### Exclude nhiều nhưng vẫn quét rộng
+### Adding Many Excludes While Still Scanning Broadly
 
 ```xml
 <fileset dir="." includes="**/*"
          excludes="build/**,dist/**,data/**"/>
 ```
 
-Nếu chỉ cần `src/main/resources/config`, hãy chuyển `dir` sang đó. Loại trừ một vài nhánh từ gốc không có nghĩa chỉ còn duyệt đúng cây cần xử lý.
+If you only need `src/main/resources/config`, move `dir` there. Excluding several branches from the root does not mean only the target subtree is traversed.
 
-### Dùng `refid` nhưng build không nhanh hơn
+### Using `refid` Without Seeing Faster Builds
 
 ```xml
 <fileset id="all.resources" dir="." includes="**/*"/>
 ```
 
-`refid` giúp chia sẻ định nghĩa, không bảo đảm kết quả scan được cache giữa các task. Cần tạo FileSet hẹp và xét xem có task nào xử lý trùng hoặc selector nào quá đắt.
+`refid` shares the definition, not a guaranteed cached scan result across tasks. You still need narrow `FileSet` definitions and to check whether tasks do duplicate work or use expensive selectors.
 
-### Không tìm thấy tệp do ghi sai pattern
+### Missing Files Due to Miswritten Patterns
 
 ```xml
 <fileset dir="src/main/resources"
          includes="src/main/resources/config/*.xml"/>
 ```
 
-Mẫu được hiểu tương đối với `dir`, vì vậy tiền tố bị lặp. Nên dùng `includes="config/*.xml"` khi chỉ cần XML trực tiếp dưới `config`, hoặc `config/**/*.xml` khi cần cả các thư mục con.
+Patterns are evaluated relative to `dir`, so the prefix is duplicated here. Use `includes="config/*.xml"` for XML files directly under `config`, or `config/**/*.xml` when subdirectories are also needed.
 
-### Bản phát hành thiếu hoặc thừa file
+### Release Packages Missing or Including Extra Files
 
-Khi thu hẹp `dir` hoặc thêm `excludes`, tập tài nguyên thay đổi. Nếu file nằm ngoài vùng chọn, nó sẽ không còn vào archive. Ngược lại, dùng một tập quá rộng có thể đưa fixture test hoặc file tạm vào gói phát hành. Cần đối chiếu nội dung đích với nhu cầu từng target, không chỉ nhìn vào việc `BUILD SUCCESSFUL`.
+When narrowing `dir` or adding `excludes`, the selected resource set changes. If a file falls outside the selection, it will no longer enter the archive. Conversely, an overly broad collection can pull test fixtures or temporary files into release packages. Verify destination contents against each target's requirements rather than relying solely on `BUILD SUCCESSFUL`.
 
-### File nguồn và file sinh ra lẫn nhau
+### Mixing Source Files and Generated Files
 
-Nếu `copy` hoặc `zip` có nguồn là `dir="."` trong khi thư mục `build`/`dist` cũng nằm dưới cùng gốc, có nguy cơ lựa chọn artifact cũ. Tách thư mục nguồn và kết quả, hoặc đặt nguồn ở một subtree cụ thể để không kéo các file sinh ra trở lại vòng build.
+If `copy` or `zip` uses `dir="."` while `build`/`dist` live under the same root, stale artifacts risk being picked up. Separate source and output directories, or anchor sources in a dedicated subtree so generated files are never pulled back into the build loop.
 
-## 13. Kết luận thực hành
+## 13. Practical Conclusion
 
-Với Ant, cách giảm chi phí quét tệp hiệu quả nhất thường bắt đầu bằng việc chọn **đúng thư mục gốc và đúng tập đầu vào**. Dùng `includes`/`excludes` rõ ràng, tránh quét cả repository khi chỉ cần một module, giữ đầu ra build ngoài vùng nguồn được xét và hạn chế công việc lặp. Khi cùng một tập file được nhiều task sử dụng, `FileSet id/refid` giúp cấu hình nhất quán; nếu nhiều thư mục dùng chung quy tắc, `PatternSet` phù hợp hơn; nếu chỉ có tên tệp cố định, dùng `FileList` hoặc đường dẫn tường minh.
+In Ant, the most effective way to reduce file-scanning overhead usually starts with selecting **the right root directory and the right input set**. Use explicit `includes`/`excludes`, avoid scanning the entire repository when only one module is needed, keep build outputs outside scanned source trees, and eliminate redundant work. When multiple tasks consume the exact same files, `FileSet id/refid` keeps configuration consistent; when multiple directories share rules, `PatternSet` fits better; when filenames are fixed and known, use `FileList` or explicit paths.
 
-Hãy nhớ rằng **tái sử dụng mô tả tập tệp không đồng nghĩa với chỉ quét một lần**. Thu hẹp cây thư mục, giảm những bước xử lý trùng và đo đúng target mới cho thấy lợi ích thực tế của thay đổi đối với hiệu năng build.
+Remember that **reusing a file-collection description does not mean scanning only once**. Narrowing directory trees, cutting duplicate processing steps, and measuring the right targets reveal the real performance benefit of your changes.

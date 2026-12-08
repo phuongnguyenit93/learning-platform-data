@@ -1,135 +1,135 @@
-# Timeout, lỗi kết nối và trạng thái kết quả chưa xác định
+# Timeouts, Connection Errors, and Unknown Outcomes
 
-> **Chương:** Nền tảng mạng  
+> **Chapter:** Networking Fundamentals  
 > **Module:** RUNTIME_NETWORK_ENGINE_NETTY  
-> **Bối cảnh:** Client/server bất đồng bộ dùng Netty, đặc biệt là TCP, EventLoop, Channel, pipeline, ChannelFuture và chính sách xử lý lỗi.
+> **Context:** Asynchronous clients/servers using Netty, specifically TCP, EventLoop, Channel, pipeline, ChannelFuture, and error-handling policies.
 
-Một ứng dụng mạng có thể gửi yêu cầu thành công nhưng không nhận được phản hồi. Điều đó **không đủ để khẳng định yêu cầu đã thất bại**: server có thể chưa thấy yêu cầu, đang xử lý, đã xử lý xong nhưng mất phản hồi, hoặc kết nối bị ngắt giữa chừng. Đây là vấn đề cơ bản khi thiết kế hệ thống phân tán, và xuất hiện trực tiếp trong các ứng dụng Netty.
+A network application can send a request successfully yet receive no response. That **is not enough to conclude the request failed**: the server may never have seen the request, may still be processing it, may have finished processing with the reply lost, or the connection may have dropped mid-flight. This is a fundamental problem in distributed systems design, and it surfaces directly in Netty applications.
 
-Bài này giải thích cách đặt timeout đúng phạm vi, quan sát lỗi kết nối và phân biệt **kết quả được xác nhận** với **kết quả chưa xác định** (*unknown outcome*). Kiến thức này hỗ trợ việc xây dựng client/server Netty dùng EventLoop, Channel, pipeline handler, codec và transport TCP/UDP; đồng thời liên hệ đến ByteBuf, backpressure, TLS, EmbeddedChannel và yêu cầu không chặn EventLoop.
+This lesson explains how to scope timeouts properly, observe connection errors, and distinguish **confirmed outcomes** from **unknown outcomes**. This knowledge supports building Netty clients/servers using EventLoop, Channel, pipeline handlers, codecs, and TCP/UDP transports; it also ties into ByteBuf, backpressure, TLS, EmbeddedChannel, and the rule against blocking the EventLoop.
 
-## 1. Timeout là giới hạn thời gian chờ, không phải kết luận nghiệp vụ
+## 1. A Timeout Is a Wait Limit, Not a Business Conclusion
 
-Timeout diễn đạt rằng **một điều kiện mong đợi đã không được quan sát trước hạn**. Nó không tự chứng minh đối tác chưa thực hiện thao tác.
+A timeout expresses that **an expected condition was not observed before the deadline**. It does not prove the peer failed to execute the operation.
 
-Ví dụ: client gửi lệnh chuyển 1.000.000 đồng, server ghi nhận giao dịch thành công rồi gửi phản hồi. Phản hồi bị mất do đường truyền ngắt ngay sau khi server commit. Client hết thời hạn chờ và báo timeout. Nếu client lập tức gửi lại lệnh như một giao dịch mới, người dùng có thể bị chuyển tiền hai lần.
+For example: a client sends a command to transfer 1,000,000 VND, the server commits the transaction and sends a reply. The reply is lost because the link drops right after the server commits. The client hits its wait limit and reports a timeout. If the client immediately resends the command as a brand-new transaction, the user may be charged twice.
 
-Phân biệt ba nhóm trạng thái:
+Distinguish three state groups:
 
-| Trạng thái | Có bằng chứng gì? | Hành động điển hình |
+| State | What evidence exists? | Typical action |
 | --- | --- | --- |
-| **SUCCESS đã xác nhận** | Nhận được phản hồi thành công hợp lệ, khớp mã yêu cầu | Trả kết quả, lưu dấu xác nhận |
-| **FAILURE đã xác nhận** | Nhận được phản hồi thất bại có ý nghĩa từ phía xử lý, hoặc biết chắc yêu cầu chưa được gửi trong lần thử này | Phân loại lỗi và quyết định có thử lại không |
-| **UNKNOWN / chưa xác định** | Không có xác nhận cuối cùng; yêu cầu có thể đã đi tới hoặc đã được xử lý | Tra cứu trạng thái bằng mã yêu cầu, hoặc retry an toàn bằng idempotency key |
+| **Confirmed SUCCESS** | Received a valid success response matching the request ID | Return result, record confirmation |
+| **Confirmed FAILURE** | Received a meaningful failure response from the processor, or know for certain the request was never sent on this attempt | Classify error and decide whether to retry |
+| **UNKNOWN outcome** | No final confirmation; the request may have arrived or already been executed | Query status using the request ID, or safely retry with an idempotency key |
 
-Không được gom cả ba vào một kiểu ngoại lệ chung rồi tự động retry. Cần lưu riêng **lỗi truyền thông**, **trạng thái tiến độ**, **trạng thái nghiệp vụ cuối cùng** và **mức độ chắc chắn** của kết luận.
+Never lump all three into a single generic exception and blindly auto-retry. Keep separate records for **transport error**, **progress state**, **final business state**, and **confidence level** of the conclusion.
 
-## 2. Có nhiều loại timeout trong cùng một kết nối
+## 2. Multiple Timeouts Exist Within a Single Connection
 
-Một lời gọi API có thể trải qua tra cứu DNS, bắt tay TCP, bắt tay TLS, ghi yêu cầu, chờ phản hồi và giải mã thông điệp. Mỗi giai đoạn có giới hạn thời gian và cơ chế quan sát khác nhau.
+An API call can pass through DNS lookup, TCP handshake, TLS handshake, writing the request, waiting for the response, and decoding the message. Each stage has distinct time limits and observation mechanisms.
 
-| Loại timeout | Mục tiêu giới hạn | Cách tiếp cận trong Netty | Không được suy ra |
+| Timeout type | What it bounds | Netty approach | Do not infer |
 | --- | --- | --- | --- |
-| **DNS/resolve timeout** | Thời gian phân giải hostname, nếu có | Đặt trong tổng deadline, quản lý resolver tùy triển khai | TCP đã kết nối |
-| **Connect timeout** | Thời gian hoàn thành kết nối TCP | **ChannelOption.CONNECT_TIMEOUT_MILLIS** và kết quả **connectFuture** | Server ứng dụng đã nhận hoặc xử lý một request |
-| **TLS handshake timeout** | Thời gian hoàn tất bắt tay TLS | **SslHandler** có cấu hình handshake timeout và handshake future | Giao thức ứng dụng đã xác thực/hoàn tất nghiệp vụ |
-| **Write timeout** | Thời gian thao tác ghi outbound của Netty chưa hoàn tất | **WriteTimeoutHandler** khi chính sách cần | Peer đã đọc hoặc commit dữ liệu |
-| **Read timeout** | Khoảng thời gian không quan sát dữ liệu inbound | **ReadTimeoutHandler** | Một yêu cầu cụ thể đã thất bại; lưu lượng khác có thể làm bộ đếm đọc được đặt lại |
-| **Idle timeout** | Thời gian Channel không có đọc/ghi/hoặc cả hai | **IdleStateHandler**, xử lý **IdleStateEvent** theo chính sách | Kết nối chắc chắn đã chết |
-| **Request/response deadline** | Tổng thời gian một yêu cầu được phép chờ phản hồi cuối | Lập lịch timeout cho từng request bằng **EventLoop.schedule** | Yêu cầu chưa được xử lý nếu quá hạn |
-| **TCP keepalive / retransmission** | Phát hiện một số kiểu mất kết nối ở tầng TCP | Socket option và cơ chế hệ điều hành | Có SLA phản hồi ở tầng ứng dụng |
+| **DNS/resolve timeout** | Hostname resolution time, if applicable | Include within overall deadline, manage resolver per implementation | TCP is connected |
+| **Connect timeout** | Time to establish TCP connection | **ChannelOption.CONNECT_TIMEOUT_MILLIS** and **connectFuture** result | App server received or processed a request |
+| **TLS handshake timeout** | Time to finish TLS handshake | **SslHandler** configured with handshake timeout and handshake future | App protocol is authenticated/business-ready |
+| **Write timeout** | Time Netty's outbound write remains incomplete | **WriteTimeoutHandler** when policy requires | Peer read or committed the data |
+| **Read timeout** | Period with no inbound data observed | **ReadTimeoutHandler** | A specific request failed; other traffic can reset the read timer |
+| **Idle timeout** | Time Channel sees no reads, writes, or both | **IdleStateHandler**, handle **IdleStateEvent** per policy | Connection is definitely dead |
+| **Request/response deadline** | Total time a single request may wait for its final reply | Schedule per-request timer via **EventLoop.schedule** | Request was not executed if deadline expires |
+| **TCP keepalive / retransmission** | Detecting certain dead-connection cases at TCP layer | Socket options and OS mechanisms | Application-level response SLA |
 
-**Connect timeout** thường chỉ bao phủ việc thiết lập TCP, không nhất thiết bao phủ toàn bộ DNS, TLS và thời gian queue. **ReadTimeoutHandler** giới hạn thời gian im lặng của Channel, còn **request deadline** giới hạn một yêu cầu cụ thể; hai loại này khác nhau đáng kể trên kết nối có nhiều yêu cầu đồng thời.
+**Connect timeout** generally covers only TCP setup, not necessarily DNS, TLS, and queue time. **ReadTimeoutHandler** bounds Channel silence, whereas **request deadline** bounds one specific request; those two differ significantly on connections carrying multiple concurrent requests.
 
-Trong Netty 4.1, **ReadTimeoutHandler** và **WriteTimeoutHandler** có hành vi mặc định báo ngoại lệ timeout và đóng Channel khi timeout. **IdleStateHandler** phát sự kiện nhàn rỗi cho handler phía sau tự quyết định gửi heartbeat, log, hoặc đóng kênh. Nếu bạn cần xử lý timeout mà vẫn duy trì kết nối, hãy chọn và cấu hình handler theo hành vi thực tế mong muốn.
+In Netty 4.1, **ReadTimeoutHandler** and **WriteTimeoutHandler** by default throw a timeout exception and close the Channel on timeout. **IdleStateHandler** emits an idle event for downstream handlers to decide whether to send a heartbeat, log, or close the channel. When you need to handle timeouts while keeping a connection alive, pick and configure handlers matching the behavior you actually want.
 
-### Ví dụ về budget thời gian
+### Example of a Time Budget
 
-Một thao tác có deadline đầu-cuối 2.000 ms có thể dùng một phần ngân sách cho DNS, connect, TLS, ghi và chờ kết quả. Nếu DNS mất 400 ms và connect mất 600 ms thì chỉ còn tối đa 1.000 ms cho các giai đoạn còn lại; không nên **tự cấp lại** 2.000 ms cho từng chặng nếu hợp đồng nói toàn bộ thao tác chỉ được mất 2.000 ms.
+An operation with an end-to-end deadline of 2,000 ms spends part of its budget on DNS, connect, TLS, writing, and waiting for the result. If DNS takes 400 ms and connect takes 600 ms, at most 1,000 ms remains for the remaining stages; do not **re-grant** a fresh 2,000 ms to each hop if the contract states the whole operation must finish within 2,000 ms.
 
-Lưu *deadline tuyệt đối* theo đồng hồ đơn điệu (chẳng hạn dựa trên **System.nanoTime()** trong một tiến trình) giúp tránh cộng dồn timeout qua các lần retry. Khi chuyển deadline giữa các máy, cân nhắc sai lệch đồng hồ; thường chuyển **thời lượng còn lại** và chính sách giới hạn thay vì giả định đồng hồ các máy đồng bộ tuyệt đối. Timer chạy trên EventLoop có thể được thực thi muộn nếu EventLoop đang quá tải; mốc 2.000 ms là giới hạn kỳ vọng theo chính sách, không phải cam kết timer chạy chính xác tới mili giây.
+Tracking an *absolute deadline* using a monotonic clock (such as **System.nanoTime()** within a single process) prevents timeout creep across retries. When propagating deadlines across machines, account for clock skew; typically pass **remaining duration** and capping policies rather than assuming perfectly synchronized clocks. Timers scheduled on an EventLoop may fire late if the EventLoop is overloaded; the 2,000 ms mark is a policy limit, not a millisecond-exact execution guarantee.
 
-## 3. Các điểm lỗi trong vòng đời một yêu cầu
+## 3. Failure Points in a Request Lifecycle
 
-Một request TCP đi qua nhiều vùng trạng thái, mỗi vùng cho phép mức kết luận khác nhau:
+A TCP request passes through several state zones, each permitting different conclusions:
 
 ~~~mermaid
 flowchart TD
-    A[Chưa có kết nối] --> B{Connect thành công?}
-    B -- Không --> C[Không gửi request trên kết nối này]
-    B -- Có --> D[Đóng gói và yêu cầu writeAndFlush]
-    D --> E{Nhận phản hồi cuối hợp lệ?}
-    E -- Thành công --> F[SUCCESS đã xác nhận]
-    E -- Thất bại nghiệp vụ --> G[FAILURE đã xác nhận]
-    E -- Timeout / mất kết nối --> H[UNKNOWN: cần đối soát]
-    D --> I{Write/Channel lỗi?}
-    I -- Có, không chứng minh chưa nhận --> H
+    A[Not connected] --> B{Connect succeeded?}
+    B -- No --> C[Request not sent on this connection]
+    B -- Yes --> D[Encode and call writeAndFlush]
+    D --> E{Valid final reply received?}
+    E -- Success --> F[Confirmed SUCCESS]
+    E -- Business failure --> G[Confirmed FAILURE]
+    E -- Timeout / disconnect --> H[UNKNOWN: reconciliation needed]
+    D --> I{Write/Channel error?}
+    I -- Yes, does not prove unreceived --> H
 ~~~
 
-Mũi tên **writeAndFlush → phản hồi** biểu diễn một tiến trình kéo dài; lỗi write có thể xảy ra trong khi nhiều byte đã được hệ điều hành nhận hoặc đã lên mạng. Vì thế, đối với thao tác gây tác dụng phụ, hãy xử lý thất bại ghi sau khi bắt đầu gửi như **có thể chưa xác định** nếu không có bằng chứng mạnh hơn.
+The **writeAndFlush → reply** arrow spans an extended process; a write failure can occur after many bytes were already accepted by the OS or sent onto the wire. Thus, for operations with side effects, treat write failures occurring after initiating the send as **potentially unknown** unless stronger evidence exists.
 
-### Những tình huống cần phân biệt
+### Situations to Distinguish
 
-1. **Connect thất bại trước khi gửi request.** Ví dụ host từ chối cổng TCP hoặc connect timeout. Nếu đây là kênh mới và ứng dụng chưa gọi write cho request, request đó **chưa được gửi trên kênh này**. Có thể thử kết nối lại theo chính sách.
-2. **WriteFuture báo thành công.** Thao tác outbound của Netty hoàn tất theo ngữ nghĩa của transport; đây **không phải** xác nhận server đã đọc byte, giải mã thông điệp hay commit giao dịch.
-3. **WriteFuture báo lỗi sau khi đã yêu cầu ghi.** Có thể xảy ra lỗi khi đang đẩy dữ liệu ra mạng. Không mặc định suy ra server chưa từng nhìn thấy yêu cầu.
-4. **Read timeout sau khi gửi.** Không có phản hồi trong thời hạn; có thể do server chậm, mạng mất gói, phản hồi bị thất lạc hoặc chính client không kịp xử lý.
-5. **Channel đóng bất ngờ.** Client có thể nhận **channelInactive** hoặc ngoại lệ I/O. TCP FIN/RST không cho biết lệnh nghiệp vụ đã được xử lý hay chưa.
-6. **Nhận phản hồi hợp lệ có correlation ID.** Đây là chứng cứ mạnh nhất ở phía client cho một kết quả ứng dụng; mức tin cậy còn phụ thuộc định nghĩa phản hồi của giao thức (ví dụ ACK “đã nhận vào hàng đợi” khác ACK “đã commit”).
+1. **Connect fails before sending the request.** For example, the host refuses the TCP port or connect times out. If this is a fresh channel and the app has not yet called write for the request, that request **was not sent on this channel**. Reconnecting per policy is safe for that attempt.
+2. **WriteFuture reports success.** Netty's outbound operation completed per transport semantics; this is **not** confirmation that the server read the bytes, decoded the message, or committed the transaction.
+3. **WriteFuture fails after requesting a write.** An error may occur while pushing bytes to the network. Never automatically assume the server never saw the request.
+4. **Read timeout after sending.** No reply arrived in time; the server may be slow, the network may have dropped packets, the reply may be lost, or the client itself may be lagging.
+5. **Channel closes unexpectedly.** The client may observe **channelInactive** or an I/O exception. TCP FIN/RST does not tell whether the business command was executed.
+6. **Valid reply arrives with matching correlation ID.** This is the client's strongest evidence of an application outcome; exact confidence still depends on the protocol's reply definition (e.g., an ACK meaning "queued" differs from an ACK meaning "committed").
 
-Một lỗi TCP là thông tin về **đường truyền**. Kết quả của một thao tác như “trừ tiền”, “ghi đơn hàng”, “phát sự kiện” là thông tin về **nghiệp vụ**. Hai loại thông tin phải được mô hình hóa riêng.
+A TCP error is information about the **transport path**. The outcome of an operation like "debit funds", "create order", or "publish event" is **business** information. Both must be modeled separately.
 
-## 4. Netty cung cấp tín hiệu nào?
+## 4. What Signals Does Netty Provide?
 
-### 4.1. ChannelFuture là kết quả thao tác I/O cục bộ
+### 4.1. `ChannelFuture` Is a Local I/O Operation Result
 
-Các thao tác như **connect**, **bind**, **writeAndFlush** và **close** thường trả về **ChannelFuture**. Có thể đăng ký listener để xử lý khi thao tác hoàn tất:
+Operations such as **connect**, **bind**, **writeAndFlush**, and **close** typically return a **ChannelFuture**. Register a listener to handle completion:
 
 ~~~java
 ChannelFuture connectFuture = bootstrap.connect("127.0.0.1", 9000);
 connectFuture.addListener((ChannelFutureListener) future -> {
     if (future.isSuccess()) {
         Channel channel = future.channel();
-        // Kết nối sẵn sàng; tiếp tục giao thức ứng dụng.
+        // Connection ready; proceed with application protocol.
     } else {
         Throwable cause = future.cause();
-        // Phân loại lỗi connect; request chưa được gửi trên Channel này.
+        // Classify connect error; request was not sent on this Channel.
     }
 });
 ~~~
 
-**future.isSuccess()** trong ví dụ trên nghĩa là thao tác kết nối hoàn tất thành công; nó không nói server đã sẵn sàng xử lý yêu cầu nghiệp vụ. Với write, future thành công cũng không phải ACK của ứng dụng. Muốn biết kết quả xử lý, cần **phản hồi ở tầng ứng dụng**, có thể gắn với mã request.
+**future.isSuccess()** above means the connect operation finished successfully; it does not say the server is ready for business requests. For writes, a successful future is likewise not an application ACK. To learn the processing result, you need an **application-layer reply**, typically tied to a request ID.
 
-### 4.2. Handler theo dõi trạng thái kênh
+### 4.2. Handlers Observing Channel State
 
-- **channelActive**: kết nối/Channel active; bắt đầu trao đổi giao thức khi phù hợp.
-- **channelInactive**: kênh không còn active; xử lý mọi yêu cầu còn pending theo mức chắc chắn hiện có.
-- **exceptionCaught**: nơi quan sát các ngoại lệ được chuyển qua pipeline; cần log nguyên nhân và thực hiện chính sách dọn dẹp/đóng kênh.
-- **userEventTriggered**: có thể nhận **IdleStateEvent**; timeout request riêng thường đi bằng timer riêng.
-- **channelWritabilityChanged**: quan sát backpressure; kênh chưa writable cảnh báo nguy cơ tích tụ hàng đợi outbound.
+- **channelActive**: connection/Channel is active; start protocol exchange when appropriate.
+- **channelInactive**: channel is no longer active; resolve all pending requests according to current certainty.
+- **exceptionCaught**: observes exceptions propagated down the pipeline; log root causes and run cleanup/close policies.
+- **userEventTriggered**: can receive **IdleStateEvent**; per-request timeouts usually use dedicated timers.
+- **channelWritabilityChanged**: observes backpressure; an unwritable channel warns of outbound queue buildup.
 
-Không phải mọi lỗi đều đến qua **exceptionCaught**. Lỗi **connect** còn nằm trên connect future; lỗi **write** phải được kiểm tra trên write future; timer tự lập lịch cần có đường xử lý riêng. Mỗi loại lỗi phải có đúng vị trí quan sát để tránh bỏ sót.
+Not every error arrives through **exceptionCaught**. **Connect** errors also live on the connect future; **write** errors must be checked on the write future; custom scheduled timers need their own handling path. Each error class must be observed at the right place so nothing is missed.
 
-### 4.3. Dòng byte TCP và khung thông điệp
+### 4.3. TCP Byte Stream vs. Message Framing
 
-TCP là một **dòng byte**, không giữ ranh giới từng request. Client có thể gửi một thông điệp bằng nhiều write và server nhận trong nhiều read, hoặc nhiều thông điệp bị gộp trong một lượt đọc. Dùng codec có đóng khung, ví dụ **LineBasedFrameDecoder** hoặc **LengthFieldBasedFrameDecoder**, trước khi cố gắng gắn response với request.
+TCP is a **byte stream** and does not preserve request boundaries. A client may send one message with multiple writes and the server read it in multiple chunks, or multiple messages may merge in one read. Use a framing codec, such as **LineBasedFrameDecoder** or **LengthFieldBasedFrameDecoder**, before matching responses to requests.
 
-Với UDP, datagram có ranh giới gói nhưng gói có thể mất, trùng hoặc đến sai thứ tự. Timeout chờ phản hồi UDP cũng tạo trạng thái UNKNOWN nếu giao thức chưa có ACK và quy tắc chống trùng tương ứng.
+With UDP, datagrams have packet boundaries, yet packets can be lost, duplicated, or reordered. A timeout waiting for a UDP reply also yields an UNKNOWN state if the protocol lacks ACKs and deduplication rules.
 
-## 5. Ví dụ Netty: một request có deadline và kết quả UNKNOWN
+## 5. Netty Example: A Request with a Deadline and an UNKNOWN Outcome
 
-Giả sử server giao tiếp qua TCP bằng giao thức dòng minh họa:
+Suppose a server communicates over TCP using an illustrative line protocol:
 
 ~~~text
 Client -> REQ|<requestId>|<operation>\n
 Server -> RESP|<requestId>|<result>\n
 ~~~
 
-**requestId** dùng để ghép phản hồi với yêu cầu; với lệnh có tác dụng phụ, phía server cần dùng chính requestId (hoặc idempotency key riêng) để chống thực thi lặp. Ví dụ này minh họa **client Netty 4.1.x**; server cần thực sự hỗ trợ định dạng trên. Vì payload có dấu phân cách, mã minh họa chỉ phù hợp với các trường đầu vào đã được kiểm soát; hệ thống thực tế nên có schema rõ ràng, escape hoặc codec nhị phân.
+**requestId** correlates replies to requests; for commands with side effects, the server must use that requestId (or a dedicated idempotency key) to prevent duplicate execution. This example illustrates a **Netty 4.1.x client**; the server must actually speak the format above. Because the payload uses a delimiter character, this illustrative code suits only controlled inputs; real systems should use an explicit schema, escaping, or a binary codec.
 
-Trong hệ thống có retry và multiplexing, nên phân biệt **correlation ID** dành cho từng lần gửi với **idempotency key** ổn định của cùng một ý định nghiệp vụ. Mẫu tối giản bên dưới dùng một requestId để minh họa; không tái sử dụng mã này trên cùng Channel sau khi đã timeout vì response cũ có thể đến muộn và bị ghép nhầm với lần gửi mới.
+In systems with retries and multiplexing, separate the **correlation ID** for each transmission attempt from the stable **idempotency key** representing the business intent. The minimal sample below uses a single requestId for clarity; never reuse the same ID on the same Channel after a timeout because a late reply could arrive and get mismatched with the new attempt.
 
-Client lưu các request đang chờ trong handler của **một Channel**. Mọi thao tác trên map pending được đưa về **cùng EventLoop** để tránh tranh chấp trạng thái. Không gọi **sync()**, **await()**, hay **Thread.sleep()** trong callback.
+The client tracks pending requests inside **one Channel's** handler. All mutations of the pending map are routed onto the **same EventLoop** to avoid state races. Never call **sync()**, **await()**, or **Thread.sleep()** inside callbacks.
 
 ~~~java
 import io.netty.bootstrap.Bootstrap;
@@ -160,7 +160,7 @@ public final class TimeoutAwareNettyClient {
         }
     }
 
-    // Mỗi ClientHandler thuộc về đúng một Channel.
+    // Each ClientHandler belongs to strictly one Channel.
     static final class ClientHandler extends SimpleChannelInboundHandler<String> {
         private static final class Pending {
             final CompletableFuture<String> result;
@@ -180,20 +180,20 @@ public final class TimeoutAwareNettyClient {
             CompletableFuture<String> result = new CompletableFuture<>();
             if (timeoutMillis <= 0) {
                 result.completeExceptionally(
-                    new IllegalArgumentException("timeoutMillis phải > 0"));
+                    new IllegalArgumentException("timeoutMillis must be > 0"));
                 return result;
             }
 
             channel.eventLoop().execute(() -> {
                 if (!channel.isActive()) {
-                    // Chưa ghi request trên kênh này.
+                    // Request not written to this channel.
                     result.completeExceptionally(
-                        new IllegalStateException("Channel chưa active"));
+                        new IllegalStateException("Channel not active"));
                     return;
                 }
                 if (pending.containsKey(requestId)) {
                     result.completeExceptionally(
-                        new IllegalArgumentException("requestId đang được dùng"));
+                        new IllegalArgumentException("requestId already in use"));
                     return;
                 }
 
@@ -201,15 +201,15 @@ public final class TimeoutAwareNettyClient {
                 pending.put(requestId, entry);
 
                 entry.timer = channel.eventLoop().schedule(
-                    () -> finishUnknown(requestId, "Quá deadline phản hồi"),
+                    () -> finishUnknown(requestId, "Response deadline exceeded"),
                     timeoutMillis, TimeUnit.MILLISECONDS);
 
                 channel.writeAndFlush(
                     "REQ|" + requestId + "|" + operation + "\n"
                 ).addListener((ChannelFutureListener) future -> {
                     if (!future.isSuccess()) {
-                        // Lỗi ghi KHÔNG đủ chứng minh server chưa xử lý.
-                        finishUnknown(requestId, "WriteFuture thất bại: "
+                        // Write error is NOT enough to prove server never processed it.
+                        finishUnknown(requestId, "WriteFuture failed: "
                             + future.cause());
                     }
                 });
@@ -228,9 +228,9 @@ public final class TimeoutAwareNettyClient {
 
         @Override
         protected void channelRead0(ChannelHandlerContext ctx, String frame) {
-            // Phản hồi dạng RESP|id|result, decoder đã bỏ ký tự xuống dòng.
+            // Reply format RESP|id|result, decoder already stripped line ending.
             if (!frame.startsWith("RESP|")) {
-                return; // Sản phẩm thực tế cần policy cho frame không hợp lệ.
+                return; // Real systems need a policy for invalid frames.
             }
             int separator = frame.indexOf('|', 5);
             if (separator < 0) {
@@ -244,13 +244,13 @@ public final class TimeoutAwareNettyClient {
                 entry.timer.cancel(false);
                 entry.result.complete(value);
             }
-            // Phản hồi đến muộn hoặc không còn pending: bỏ qua/ghi metric.
+            // Late reply or no longer pending: ignore/record metric.
         }
 
         @Override
         public void channelInactive(ChannelHandlerContext ctx) {
             for (String id : new ArrayList<>(pending.keySet())) {
-                finishUnknown(id, "Kết nối đóng trước khi có phản hồi");
+                finishUnknown(id, "Connection closed before reply arrived");
             }
             ctx.fireChannelInactive();
         }
@@ -260,8 +260,8 @@ public final class TimeoutAwareNettyClient {
             if (event instanceof IdleStateEvent) {
                 IdleStateEvent idle = (IdleStateEvent) event;
                 if (idle.state() == IdleState.READER_IDLE) {
-                    System.err.println("Không có dữ liệu inbound gần đây");
-                    // Ứng dụng có thể gửi heartbeat hoặc chủ động đóng.
+                    System.err.println("No recent inbound data");
+                    // App could send a heartbeat or close proactively.
                 }
             }
             ctx.fireUserEventTriggered(event);
@@ -270,7 +270,7 @@ public final class TimeoutAwareNettyClient {
         @Override
         public void exceptionCaught(ChannelHandlerContext ctx, Throwable cause) {
             cause.printStackTrace();
-            ctx.close(); // channelInactive sẽ kết thúc các pending request.
+            ctx.close(); // channelInactive will fail all pending requests.
         }
     }
 
@@ -298,7 +298,7 @@ public final class TimeoutAwareNettyClient {
         client.connect("127.0.0.1", 9000)
             .addListener((ChannelFutureListener) future -> {
                 if (!future.isSuccess()) {
-                    System.err.println("Không kết nối được: " + future.cause());
+                    System.err.println("Connect failed: " + future.cause());
                     group.shutdownGracefully();
                     return;
                 }
@@ -308,11 +308,11 @@ public final class TimeoutAwareNettyClient {
                 handler.send(ch, id, "GET_ACCOUNT", 2000)
                     .whenComplete((reply, error) -> {
                         if (error instanceof UnknownOutcomeException) {
-                            System.err.println("UNKNOWN, cần đối soát: " + error);
+                            System.err.println("UNKNOWN, reconciliation needed: " + error);
                         } else if (error != null) {
-                            System.err.println("Lỗi cục bộ trước gửi: " + error);
+                            System.err.println("Local error before send: " + error);
                         } else {
-                            System.out.println("Phản hồi: " + reply);
+                            System.out.println("Reply: " + reply);
                         }
                         ch.close();
                         group.shutdownGracefully();
@@ -322,127 +322,127 @@ public final class TimeoutAwareNettyClient {
 }
 ~~~
 
-### Phân tích các quyết định trong mã
+### Analyzing Design Decisions in the Code
 
-1. **CONNECT_TIMEOUT_MILLIS** bảo vệ giai đoạn thiết lập TCP. Connect future được kiểm tra riêng; lỗi trước khi gửi request trên kênh này không đồng nghĩa với một request trước đó đã thất bại.
-2. **LineBasedFrameDecoder** đảm bảo handler nhìn thấy một response nguyên vẹn theo dòng thay vì các mảnh byte tùy ý. Giới hạn 8.192 byte bảo vệ khỏi frame quá dài.
-3. **IdleStateHandler** chỉ thông báo không có inbound trong khoảng 15 giây; **deadline 2 giây** trong **send** mới quyết định request này đã quá thời gian chờ.
-4. **EventLoop.schedule** cùng với map **pending** gắn requestId với timer và future kết quả. Nếu response đến trước hạn, hủy timer và hoàn thành future; nếu timeout xảy ra trước, đánh dấu UNKNOWN.
-5. **channelInactive** xử lý mọi request còn chờ; một lần reconnect sau đó phải có logic khôi phục/đối soát riêng.
-6. **WriteFuture** được quan sát qua listener, không chặn EventLoop. Khi thất bại, mã dùng UNKNOWN vì thời điểm thực tế phía server nhìn thấy dữ liệu không được chứng minh.
-7. Response đến sau deadline không tự ý hoàn thành request đã báo timeout. Hệ thống thực tế có thể ghi nhận response muộn để đối soát, nhưng cần hợp đồng rõ với caller.
+1. **CONNECT_TIMEOUT_MILLIS** guards TCP setup. The connect future is checked separately; an error before sending a request on this channel does not mean a previous request failed.
+2. **LineBasedFrameDecoder** ensures the handler sees one complete line response rather than arbitrary byte chunks. The 8,192-byte limit protects against oversized frames.
+3. **IdleStateHandler** only notifies after 15 seconds with no inbound traffic; the **2-second deadline** in **send** decides whether this specific request timed out.
+4. **EventLoop.schedule** together with the **pending** map ties requestId to its timer and result future. If the reply arrives on time, cancel the timer and complete the future; if the timeout fires first, mark UNKNOWN.
+5. **channelInactive** resolves every remaining pending request; a subsequent reconnect requires dedicated recovery/reconciliation logic.
+6. **WriteFuture** is observed via listener without blocking the EventLoop. On failure, the code reports UNKNOWN because whether the server saw any bytes is unproven.
+7. A response arriving after the deadline does not overwrite an already-timed-out request. Real systems may log late replies for reconciliation, under a clear contract with the caller.
 
-Trong mã, mốc 2 giây bắt đầu khi request được đăng ký vào EventLoop, sau bước connect. Nếu yêu cầu SLA đầu-cuối (gồm cả DNS, TCP connect và TLS), caller cần tính deadline từ trước khi kết nối và truyền phần thời gian còn lại cho từng bước.
+In this code, the 2-second mark starts when the request is registered on the EventLoop after connecting. If an end-to-end SLA applies (covering DNS, TCP connect, and TLS), the caller must compute the deadline before connecting and pass remaining time down to each stage.
 
-Mẫu này tập trung vào **phân loại timeout và tính bất đồng bộ**. Nó chưa xử lý đầy đủ hủy thao tác từ caller, hàng đợi giới hạn, reconnect, yêu cầu trên nhiều Channel, phân quyền, chống message giả, TLS, hoặc đóng bộ tài nguyên khi event executor đã bị shutdown. **Không dùng nguyên mã để gửi giao dịch tài chính**; phải kết hợp server idempotency và protocol xác nhận bền vững.
+This pattern focuses on **timeout classification and asynchrony**. It does not yet cover caller cancellation, bounded queues, reconnects, multi-Channel routing, authorization, anti-spoofing, TLS, or shutting down cleanly if the event executor is already terminated. **Do not use this code verbatim for financial transactions**; pair it with server idempotency and durable confirmation protocols.
 
-## 6. Retry thế nào để không gây tác dụng phụ hai lần?
+## 6. How to Retry Without Triggering Side Effects Twice
 
-Khi một request chuyển sang UNKNOWN, retry không tự động an toàn. Cần xác định loại thao tác:
+When a request enters UNKNOWN, retrying is not automatically safe. Classify the operation:
 
-| Ví dụ thao tác | Tính chất | Chiến lược thường phù hợp |
+| Example operation | Property | Typical suitable strategy |
 | --- | --- | --- |
-| Đọc số dư hoặc lấy cấu hình | Thường là truy vấn không có tác dụng phụ | Có thể retry có giới hạn khi lỗi tạm thời; cân nhắc độ nhất quán |
-| Ghi cùng một giá trị tuyệt đối | Có thể thiết kế idempotent theo trạng thái đích | Retry với cùng điều kiện/version hoặc mã yêu cầu |
-| Tăng bộ đếm một đơn vị | Không idempotent nếu phát lại nguyên lệnh | Dùng operation ID và chống trùng tại server |
-| Tạo đơn hàng, chuyển tiền, gửi email | Có tác dụng phụ; retry ngây thơ dễ tạo bản sao | Idempotency key bền vững + truy vấn trạng thái/đối soát |
-| Xử lý bản tin trong hệ thống có thứ tự nghiêm ngặt | Có thể phụ thuộc các thao tác trước | Phục hồi thứ tự, sequence number và trạng thái phiên |
+| Read balance or fetch config | Usually side-effect-free query | Bounded retries on transient errors; consider consistency requirements |
+| Write an absolute target value | Can be made idempotent by target state | Retry with same condition/version or request ID |
+| Increment a counter by one | Not idempotent if replayed raw | Use an operation ID and server-side deduplication |
+| Create order, transfer money, send email | Has side effects; naive retry creates duplicates | Durable idempotency key + status query / reconciliation |
+| Message processing in strict-order systems | May depend on prior operations | Order recovery, sequence numbers, and session state |
 
-**Idempotency** nghĩa là lặp lại cùng một yêu cầu có cùng khóa không làm phát sinh thêm tác dụng phụ vượt quá một lần theo hợp đồng. Một idempotency key chỉ hiệu quả khi server thực sự thực thi quy tắc chống trùng. Một thiết kế thường gặp:
+**Idempotency** means repeating the same request with the same key causes no additional side effects beyond one execution per the contract. An idempotency key only works if the server actually enforces deduplication. A common design:
 
-1. Client tạo **requestId** duy nhất cho *ý định nghiệp vụ*, lưu bền vững khi cần; giữ nguyên key cho các lần retry của cùng ý định.
-2. Server kiểm tra key trong kho dữ liệu có ràng buộc duy nhất; nếu đã hoàn tất, trả lại kết quả đã lưu thay vì thực hiện lại.
-3. Nếu key đang được xử lý, server trả trạng thái đang chạy hoặc cho client tra cứu sau; cần định nghĩa hành vi khi request trùng đến đồng thời.
-4. Việc ghi dấu key, trạng thái kết quả và tác dụng phụ phải được điều phối nguyên tử khi có thể (ví dụ trong cùng transaction), hoặc dùng quy trình phục hồi bền vững khi thao tác đi qua hệ thống ngoài.
-5. Kho lưu idempotency phải có **TTL/retention** đủ dài so với thời gian retry; hết hạn khóa sớm có thể làm thao tác cũ bị thực hiện lần hai.
+1. The client generates a unique **requestId** for the *business intent*, persisting it when needed; it keeps the same key across retries of that intent.
+2. The server checks the key in a datastore with a uniqueness constraint; if already finished, it returns the stored result instead of executing again.
+3. If the key is still in progress, the server returns an in-progress status or lets the client query later; concurrent duplicate arrivals must have defined behavior.
+4. Recording the key, outcome state, and side effects should be coordinated atomically when possible (e.g., within the same transaction), or use durable recovery workflows when crossing external systems.
+5. The idempotency store needs a **TTL/retention** long enough to outlive retry windows; expiring keys early risks re-executing an old operation.
 
 ~~~mermaid
 sequenceDiagram
-    participant C as Client Netty
+    participant C as Netty Client
     participant S as Server
-    participant D as Kho trạng thái
-    C->>S: REQ(id=abc, tạo đơn)
-    S->>D: Lưu abc và đơn hàng (transaction)
-    D-->>S: Commit thành công
-    S--xC: RESP(id=abc, đơn đã tạo) bị mất
-    Note over C: Hết deadline: UNKNOWN
-    C->>S: Truy vấn trạng thái abc / retry với abc
-    S->>D: Tra cứu abc
-    D-->>S: Đã hoàn tất; orderId=42
-    S-->>C: Kết quả cũ; orderId=42
+    participant D as State Store
+    C->>S: REQ(id=abc, create order)
+    S->>D: Save abc and order (transaction)
+    D-->>S: Commit succeeded
+    S--xC: RESP(id=abc, order created) lost
+    Note over C: Deadline expires: UNKNOWN
+    C->>S: Query status abc / retry with abc
+    S->>D: Look up abc
+    D-->>S: Completed; orderId=42
+    S-->>C: Stored result; orderId=42
 ~~~
 
-Ví dụ minh họa một triển khai có khả năng tra cứu kết quả bền vững. Giao thức ở mục trước chỉ có dạng REQ/RESP; để hỗ trợ đối soát thực tế, cần **định nghĩa thêm thao tác GET_STATUS** hoặc API trạng thái phù hợp. “Exactly once” ở tầng nghiệp vụ không xuất hiện chỉ vì Netty gửi thành công hoặc TCP giao byte có thứ tự.
+This illustrates an implementation with durable result lookup. The protocol in the previous section only had REQ/RESP; practical reconciliation requires **defining a GET_STATUS operation** or equivalent status API. Business-level "exactly once" does not emerge just because Netty's write succeeded or TCP delivers ordered bytes.
 
-### Backoff, giới hạn lần thử và circuit breaker
+### Backoff, Retry Caps, and Circuit Breakers
 
-Với lỗi có thể retry, đặt **số lần thử tối đa**, **deadline tổng**, **exponential backoff kèm jitter** và khả năng **ngừng thử** khi downstream quá tải. Ví dụ các khoảng đợi 100 ms, 200 ms, 400 ms được làm ngẫu nhiên trong biên thích hợp sẽ giảm nguy cơ nhiều client cùng gửi lại một lúc.
+For retryable errors, enforce a **max attempt count**, **overall deadline**, **exponential backoff with jitter**, and the ability to **stop retrying** when downstream is overloaded. For instance, randomized delays around 100 ms, 200 ms, and 400 ms reduce the risk of synchronized retry storms across clients.
 
-Tránh retry ngay trong **exceptionCaught** bằng một vòng lặp bận. Dùng scheduler hoặc thành phần retry chuyên dụng; kiểm tra deadline tổng trước mỗi lần thử. Nếu có hàng đợi outbound tồn đọng và **Channel.isWritable()** đang false, phát thêm bản sao yêu cầu có thể làm tăng áp lực bộ nhớ và gia tăng timeout dây chuyền. Không nên tự retry lệnh gây tác dụng phụ khi chưa có cơ chế chống trùng hoặc hướng dẫn người dùng kiểm tra trạng thái.
+Never retry inside **exceptionCaught** in a tight loop. Use a scheduler or dedicated retry component; check the overall deadline before each attempt. If outbound queues are backed up and **Channel.isWritable()** is false, firing more duplicate requests increases memory pressure and cascading timeouts. Never auto-retry commands with side effects unless deduplication exists or the user is guided to check status first.
 
-## 7. Lỗi kết nối và quản lý vòng đời Channel
+## 7. Connection Errors and Channel Lifecycle Management
 
-### TCP FIN, RST và kết nối nửa mở
+### TCP FIN, RST, and Half-Open Connections
 
-- **FIN** thể hiện một chiều truyền dữ liệu TCP đang được đóng bình thường; ứng dụng cần quản lý vòng đời Channel và hoàn tất/dọn dẹp yêu cầu pending.
-- **RST** biểu thị kết nối bị reset; có thể gặp ngoại lệ đọc/ghi hoặc đóng Channel, nhưng không khẳng định ứng dụng phía xa đã xử lý gì.
-- **Half-open connection** xảy ra khi một phía mất kết nối mà phía kia chưa phát hiện (ví dụ mất điện hoặc đứt mạng). **SO_KEEPALIVE** của TCP có thể hỗ trợ phát hiện trong một số điều kiện, nhưng thời gian mặc định của hệ điều hành thường không phù hợp SLA API ngắn.
-- **Heartbeat ứng dụng** giúp kiểm tra tiến độ của phiên, song việc trả lời heartbeat không chứng minh request nghiệp vụ cụ thể đã commit.
+- **FIN** indicates normal closure of one TCP transmission direction; the application must manage Channel lifecycle and resolve/clean up pending requests.
+- **RST** indicates an aborted/reset connection; it may surface as read/write exceptions or Channel closure, without telling what the remote app already executed.
+- **Half-open connection** occurs when one side loses connectivity without the other noticing (e.g., power loss or cable cut). TCP **SO_KEEPALIVE** can help detect this under certain conditions, but default OS intervals are usually far too long for short API SLAs.
+- **Application heartbeats** verify session liveness, though a heartbeat reply does not prove any specific business request committed.
 
-Với TLS, handshake thất bại cần được phân loại trước khi gửi dữ liệu ứng dụng, và các lỗi SSL/TLS khi phiên đã hoạt động cũng có thể làm các request đang chờ rơi vào UNKNOWN. Đặt **SslHandler** đúng thứ tự trong pipeline để mã hóa/giải mã, quản lý handshake deadline và không thực hiện I/O chặn trong callback.
+With TLS, handshake failures must be classified before sending application data, and mid-session SSL/TLS errors can likewise leave pending requests UNKNOWN. Place **SslHandler** in the right pipeline position for encryption/decryption, enforce handshake deadlines, and avoid blocking I/O in callbacks.
 
-### Bảng xử lý các tín hiệu điển hình
+### Table of Typical Signal Handling
 
-| Tín hiệu | Quan sát ở đâu? | Cách diễn giải an toàn |
+| Signal | Where observed? | Safe interpretation |
 | --- | --- | --- |
-| Connect refused hoặc connect timeout | Listener của connect future | Không gửi request qua lần kết nối chưa thành công này |
-| Write future thất bại | Listener của write future | Kiểm tra lỗi transport; nếu đã yêu cầu ghi một lệnh gây side effect thì cần coi có thể UNKNOWN |
-| ReadTimeoutException | Pipeline nếu dùng ReadTimeoutHandler | Channel im lặng quá giới hạn; không đủ xác định kết quả request |
-| WriteTimeoutException | Pipeline nếu dùng WriteTimeoutHandler | Write chưa hoàn tất đúng hạn; không đủ xác định peer có nhận phần dữ liệu hay không |
-| IdleStateEvent | userEventTriggered | Kênh nhàn rỗi theo điều kiện theo dõi; ứng dụng quyết định heartbeat/đóng |
-| channelInactive | Handler inbound | Dọn dẹp trạng thái Channel; phân loại lại toàn bộ request pending |
-| Response hợp lệ khớp requestId | Handler inbound sau codec | Hoàn thành request theo ngữ nghĩa phản hồi của ứng dụng |
+| Connect refused or connect timeout | Connect future listener | No request was sent on this failed connection attempt |
+| Write future failed | Write future listener | Inspect transport error; if a side-effecting command was written, treat as potentially UNKNOWN |
+| ReadTimeoutException | Pipeline when using ReadTimeoutHandler | Channel idle past threshold; insufficient to determine request outcome |
+| WriteTimeoutException | Pipeline when using WriteTimeoutHandler | Write did not complete in time; insufficient to know whether peer received partial data |
+| IdleStateEvent | userEventTriggered | Channel idle per watch condition; app decides heartbeat/close |
+| channelInactive | Inbound handler | Clean up Channel state; reclassify all pending requests |
+| Valid response matching requestId | Inbound handler after codec | Complete request per application reply semantics |
 
-Luôn kiểm tra **cause** thực tế khi có lỗi: mất kết nối, từ chối kết nối, đóng cục bộ, decoder lỗi, timeout hay handshake lỗi cần cách điều tra khác nhau. Tuy nhiên, **thông báo ngoại lệ không thay thế được bằng chứng về commit ở server**.
+Always inspect the actual **cause** on error: connection lost, connection refused, local close, decoder error, timeout, or handshake error each call for different investigations. However, **an exception message is never proof of server commit state**.
 
-## 8. Quản lý bộ nhớ và độ trễ dưới tải cao
+## 8. Managing Memory and Latency Under High Load
 
-Tình trạng timeout hàng loạt có thể đến từ chính client: EventLoop bị chặn, hàng đợi xử lý dài, bộ đệm outbound đầy hoặc GC pause lớn. Vì vậy, tăng timeout vô hạn có thể che khuất lỗi gốc.
+Widespread timeouts can originate on the client itself: blocked EventLoops, long work queues, full outbound buffers, or large GC pauses. Blindly raising timeouts can mask the root bug.
 
-Với Netty:
+In Netty:
 
-- Không gọi **Future.sync()/await()**, truy vấn database đồng bộ, **Thread.sleep()** hay tác vụ CPU nặng trên EventLoop; chuyển công việc chặn sang executor có giới hạn và trả kết quả bất đồng bộ.
-- Với **ByteBuf** có reference counting, xác định ai sở hữu buffer sau khi gửi hoặc chuyển tiếp. Tránh giữ ByteBuf sau khi đã **release()**; nếu cần dùng sau callback của **SimpleChannelInboundHandler**, phải quản lý **retain()/release()** hoặc sao chép dữ liệu phù hợp.
-- Dùng **WriteBufferWaterMark**, **channelWritabilityChanged** và **Channel.isWritable()** để điều tiết nguồn tạo bản tin. Deadline cho request phải tính cả thời gian chờ trong queue, nếu SLA quy định đầu-cuối.
-- Giới hạn số pending request, kích thước frame và số lượng kết nối. Nếu map pending hoặc hàng đợi tăng vô hạn, sự cố client chậm có thể biến thành cạn bộ nhớ.
-- Gắn correlation ID trên log client/server, phân biệt **connect latency**, **write latency**, **response latency**, **timeout count**, **in-flight count**, **late response count**, **retry count** và **unknown outcome count**.
+- Never call **Future.sync()/await()**, synchronous database queries, **Thread.sleep()**, or heavy CPU work on an EventLoop; offload blocking tasks to a bounded executor and return results asynchronously.
+- For reference-counted **ByteBuf**s, track buffer ownership after writes or forwarding. Never access a ByteBuf after **release()**; if retaining beyond **SimpleChannelInboundHandler**'s callback, manage **retain()/release()** or copy appropriately.
+- Use **WriteBufferWaterMark**, **channelWritabilityChanged**, and **Channel.isWritable()** to throttle message generation. Request deadlines should include queue wait time if the SLA covers end-to-end.
+- Bound pending request maps, frame sizes, and connection counts. If pending maps or queues grow unboundedly, a slow peer can trigger out-of-memory failures.
+- Attach correlation IDs to client/server logs, separating **connect latency**, **write latency**, **response latency**, **timeout count**, **in-flight count**, **late response count**, **retry count**, and **unknown outcome count**.
 
-Khả năng xử lý nhiều kết nối nhờ EventLoop chỉ có ý nghĩa khi callback ngắn và hệ thống kiểm soát lượng công việc đang chờ.
+The EventLoop's ability to handle many connections only holds when callbacks stay short and pending work is bounded.
 
-## 9. Kiểm thử lỗi và kết quả chưa xác định
+## 9. Testing Failures and Unknown Outcomes
 
-Không chỉ kiểm thử “kết nối thành công và nhận phản hồi”, hãy chủ động tạo các trường hợp thất bại:
+Do not test only "connect succeeds and reply arrives"—deliberately inject failures:
 
-| Kịch bản kiểm thử | Kết quả client mong đợi | Điều cần khẳng định |
+| Test scenario | Expected client result | What to verify |
 | --- | --- | --- |
-| Server không lắng nghe trước connect | Connect future thất bại | Không tạo pending request hoặc thực hiện business retry ngoài ý muốn |
-| Server lắng nghe nhưng không trả lời | Request deadline hết hạn → UNKNOWN | Timer giải phóng pending; EventLoop vẫn xử lý các Channel khác |
-| Server xử lý xong nhưng bỏ phản hồi | UNKNOWN rồi tra cứu được kết quả | Retry cùng idempotency key không tạo tác dụng phụ mới |
-| Response đến sau deadline | Vẫn giữ trạng thái timeout đã trả cho caller | Không hoàn thành future hai lần; có metric response muộn |
-| Server đóng socket trong lúc có pending | channelInactive → UNKNOWN | Mọi pending được kết thúc/dọn dẹp |
-| Nhiều request trên cùng kết nối, response đảo thứ tự | Mỗi request được khớp đúng response | Không dựa vào thứ tự gửi khi giao thức cho phép multiplexing |
-| Client gửi nhanh, server đọc chậm | Hàng đợi outbound tăng và writable thay đổi | Có chính sách backpressure và giới hạn bộ nhớ |
-| Tác vụ handler chặn EventLoop | Deadline/độ trễ tăng bất thường | Phát hiện và chuyển phần blocking ra executor |
+| Server not listening on connect | Connect future fails | No pending request created and no unintended business retries |
+| Server listening but never replies | Request deadline expires → UNKNOWN | Timer frees pending entry; EventLoop continues serving other Channels |
+| Server executes then drops reply | UNKNOWN then status lookup succeeds | Retrying with same idempotency key causes no new side effect |
+| Reply arrives after deadline | Timeout state returned to caller preserved | Future not completed twice; late-response metric recorded |
+| Server closes socket while pending | channelInactive → UNKNOWN | All pending entries resolved/cleaned up |
+| Multiple requests on same connection, replies out of order | Each request matches its own reply | No reliance on send order when protocol allows multiplexing |
+| Client sends fast, server reads slowly | Outbound queue grows and writability flips | Backpressure policy and memory caps engage |
+| Handler task blocks EventLoop | Deadlines/latencies spike abnormally | Detected and blocking work moved to executor |
 
-**EmbeddedChannel** thích hợp kiểm tra handler, codec, việc giải phóng ByteBuf và cách phản ứng với sự kiện inbound/outbound trong bộ nhớ. Với timer, cần kiểm soát thời gian mô phỏng và các tác vụ đã lập lịch theo API test đang dùng. Để kiểm tra kết nối TCP, mất kết nối, TLS và backpressure end-to-end, cần bổ sung integration test với server thật hoặc môi trường có khả năng tiêm lỗi mạng.
+**EmbeddedChannel** works well for verifying handlers, codecs, `ByteBuf` releases, and responses to inbound/outbound events in memory. For timers, control simulated time and scheduled tasks using appropriate testing APIs. To test real TCP connects, disconnects, TLS, and end-to-end backpressure, add integration tests with a real server or fault-injection environment.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. **connectFuture.isSuccess()** và **writeFuture.isSuccess()** xác nhận điều gì? Chúng chưa xác nhận điều gì?
-2. Server đã commit một giao dịch nhưng phản hồi bị mất. Vì sao lỗi phía client phải được gắn nhãn UNKNOWN?
-3. Trên một kết nối có nhiều request đang chạy, vì sao chỉ dùng **ReadTimeoutHandler** không thay thế được deadline theo requestId?
-4. Khi client retry cùng idempotency key, server cần những quy tắc lưu trữ và đồng bộ nào để hạn chế thực thi trùng?
-5. Nếu EventLoop bị block 5 giây, timer 2 giây có còn chạy đúng lúc không? Cần theo dõi metric nào?
-6. Với giao thức UDP, điều gì thay đổi về khả năng phát hiện gói mất, trùng và đảo thứ tự?
+1. What do **connectFuture.isSuccess()** and **writeFuture.isSuccess()** confirm? What do they fail to confirm?
+2. A server committed a transaction, yet the reply was lost. Why must the client label the error UNKNOWN?
+3. On a connection with multiple concurrent requests, why doesn't **ReadTimeoutHandler** replace per-requestId deadlines?
+4. When a client retries with the same idempotency key, what storage and synchronization rules does the server need to prevent duplicate execution?
+5. If an EventLoop is blocked for 5 seconds, will a 2-second timer still fire on time? Which metrics should be monitored?
+6. With UDP, what changes regarding detecting lost, duplicate, and out-of-order packets?
 
-**Điểm cần ghi nhớ:** Timeout chỉ cho biết **thiếu xác nhận trong thời gian cho phép**. Lỗi TCP, ChannelFuture và các handler timeout hỗ trợ quan sát đường truyền, còn kết quả nghiệp vụ cần được chứng minh bằng protocol phản hồi, correlation ID, idempotency và cơ chế đối soát. Khi không có chứng cứ đầy đủ, hãy duy trì trạng thái **UNKNOWN** và phục hồi theo chính sách an toàn.
+**Key takeaway:** A timeout only tells you **confirmation was missing within the allotted time**. TCP errors, `ChannelFuture`, and timeout handlers help observe the transport, whereas business outcomes must be proven via protocol replies, correlation IDs, idempotency, and reconciliation mechanisms. Without sufficient proof, keep the state as **UNKNOWN** and recover safely per policy.

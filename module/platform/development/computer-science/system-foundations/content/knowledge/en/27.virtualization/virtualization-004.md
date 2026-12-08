@@ -1,479 +1,478 @@
-# Ảo hóa bộ nhớ, bảng trang lồng nhau và chi phí dịch địa chỉ
+# Memory Virtualization, Nested Page Tables, and Address Translation Overhead
 
-## Vì sao ảo hóa bộ nhớ cần thêm một tầng dịch?
+## Why Does Memory Virtualization Require an Extra Translation Layer?
 
-Mỗi tiến trình thường sử dụng **địa chỉ ảo (virtual address)**. Hệ điều hành ánh xạ địa chỉ ảo sang địa chỉ vật lý mà tiến trình có thể sử dụng, đồng thời bảo vệ không gian địa chỉ giữa các tiến trình. Cơ chế này cho phép chương trình dùng không gian địa chỉ riêng mà không cần biết vị trí thực của dữ liệu trong RAM.
+Every process typically uses **virtual addresses**. The operating system maps virtual addresses to physical addresses that the process can use, while protecting address spaces between processes. This mechanism allows a program to use its own address space without knowing the physical location of data in RAM.
 
-Trong máy ảo, hệ điều hành khách (*guest OS*) cũng cần thực hiện chức năng đó. Guest tin rằng nó đang quản lý một vùng bộ nhớ vật lý riêng, nhưng vùng bộ nhớ mà guest nhìn thấy thực chất chỉ là một phần tài nguyên do hypervisor cấp. Hypervisor phải ánh xạ vùng địa chỉ vật lý của guest sang RAM vật lý của máy chủ.
+Inside a virtual machine, the *guest OS* also needs to perform this function. The guest believes it manages a dedicated physical memory region, yet the memory the guest sees is actually only a portion of resources allocated by the hypervisor. The hypervisor must map guest physical address regions to the server's physical RAM.
 
-Vì vậy, truy cập bộ nhớ trong VM thường có hai tầng dịch:
+Therefore, memory accesses inside a VM typically involve two translation layers:
 
-1. Guest OS dịch địa chỉ ảo của tiến trình sang địa chỉ vật lý guest.
-2. Hypervisor và phần cứng dịch địa chỉ vật lý guest sang địa chỉ vật lý của máy chủ.
+1. The guest OS translates process virtual addresses to guest physical addresses.
+2. The hypervisor and hardware translate guest physical addresses to host physical addresses.
 
-Cơ chế này được gọi là **nested paging**, **two-dimensional paging** hoặc **second-level address translation** tùy tài liệu và nền tảng. Intel triển khai hỗ trợ phần cứng phổ biến bằng **Extended Page Tables (EPT)**; AMD dùng **Nested Page Tables (NPT)**, còn thường được gọi là Rapid Virtualization Indexing (RVI) trong tài liệu AMD.
+This mechanism is called **nested paging**, **two-dimensional paging**, or **second-level address translation**, depending on the literature and platform. Intel provides common hardware support via **Extended Page Tables (EPT)**; AMD uses **Nested Page Tables (NPT)**, also commonly referred to as Rapid Virtualization Indexing (RVI) in AMD documentation.
 
-Hai tầng dịch giúp guest OS tiếp tục quản lý bộ nhớ theo mô hình thông thường, trong khi hypervisor giữ quyền kiểm soát RAM vật lý. Đổi lại, CPU có thể phải thực hiện thêm công việc khi dịch địa chỉ, đặc biệt khi TLB không chứa ánh xạ cần thiết. Hiểu cơ chế này giúp giải thích vì sao một VM có đủ vCPU và RAM cấu hình vẫn có thể chậm do page walk, cache miss, memory pressure hoặc truy cập NUMA từ xa.
+Two translation layers allow the guest OS to continue managing memory under its standard model, while the hypervisor retains control over physical RAM. In return, the CPU may perform extra work during address translation, especially when the TLB does not hold the needed mapping. Understanding this mechanism helps explain why a VM with sufficient configured vCPUs and RAM can still run slowly due to page walks, cache misses, memory pressure, or remote NUMA accesses.
 
-## Ba loại địa chỉ cần phân biệt
+## Three Address Types to Distinguish
 
-Khi đọc tài liệu về ảo hóa bộ nhớ, cần phân biệt ba loại địa chỉ:
+When reading about memory virtualization, distinguish three address types:
 
-| Ký hiệu | Tên | Ý nghĩa |
+| Symbol | Name | Meaning |
 |---|---|---|
-| GVA | Guest Virtual Address | Địa chỉ ảo mà tiến trình bên trong guest sử dụng |
-| GPA | Guest Physical Address | Địa chỉ vật lý trong không gian bộ nhớ mà guest OS nhìn thấy |
-| HPA | Host Physical Address | Địa chỉ RAM vật lý thực trên máy chủ |
+| GVA | Guest Virtual Address | Virtual address used by a process inside the guest |
+| GPA | Guest Physical Address | Physical address in the memory space seen by the guest OS |
+| HPA | Host Physical Address | Actual physical RAM address on the host server |
 
-Có thể mô tả đường đi như sau:
+The path can be illustrated as follows:
 
 ~~~mermaid
 flowchart LR
-    A["GVA<br/>Địa chỉ ảo của tiến trình"] -->|"Bảng trang guest"| B["GPA<br/>Địa chỉ vật lý guest"]
-    B -->|"EPT / NPT"| C["HPA<br/>Địa chỉ RAM máy chủ"]
-    C --> D["RAM vật lý"]
+    A["GVA<br/>Process virtual address"] -->|"Guest page tables"| B["GPA<br/>Guest physical address"]
+    B -->|"EPT / NPT"| C["HPA<br/>Host RAM address"]
+    C --> D["Physical RAM"]
 ~~~
 
-Ví dụ, một tiến trình trong guest truy cập GVA 0x4000. Guest page table có thể ánh xạ trang chứa địa chỉ đó đến GPA 0xA000. Sau đó EPT/NPT ánh xạ GPA 0xA000 đến HPA 0x12000. Các địa chỉ chỉ minh họa quan hệ ánh xạ; giá trị thật phụ thuộc hệ thống và kích thước trang.
+For example, a process inside a guest accesses GVA `0x4000`. The guest page table might map the page containing that address to GPA `0xA000`. Then EPT/NPT maps GPA `0xA000` to HPA `0x12000`. These addresses only illustrate the mapping relationship; actual values depend on the system and page size.
 
-Điều quan trọng là **GPA không phải địa chỉ RAM vật lý thật**. Guest OS có thể xem GPA như địa chỉ vật lý của máy tính riêng, nhưng hypervisor vẫn quyết định GPA nào được ánh xạ tới HPA nào, với quyền đọc/ghi/thực thi nào.
+Crucially, **a GPA is not a real physical RAM address**. The guest OS may treat GPAs as physical addresses of its own computer, yet the hypervisor still decides which GPA maps to which HPA, and with which read/write/execute permissions.
 
-## Ôn lại bộ nhớ ảo và bảng trang của guest
+## Reviewing Virtual Memory and Guest Page Tables
 
-### Địa chỉ ảo và phân trang
+### Virtual Addresses and Paging
 
-Một chương trình thường tạo địa chỉ ảo. Bộ quản lý bộ nhớ của hệ điều hành sử dụng bảng trang (*page table*) để ánh xạ các trang ảo sang khung trang vật lý (*page frame*).
+A program typically generates virtual addresses. The operating system's memory manager uses a **page table** to map virtual pages to physical **page frames**.
 
-Địa chỉ ảo được chia thành:
+A virtual address is split into:
 
-- **Page number:** chỉ số trang dùng để tra cứu bảng trang.
-- **Page offset:** vị trí byte bên trong trang.
+- **Page number:** page index used for page table lookup.
+- **Page offset:** byte position within the page.
 
-Với trang 4 KiB, offset cần 12 bit vì \(2^{12}=4096\). Phần còn lại của địa chỉ dùng để xác định trang ảo và các cấp bảng trang.
+With a 4 KiB page, the offset requires 12 bits because \(2^{12}=4096\). The remaining bits of the address identify the virtual page and page table levels.
 
-Bảng trang cũng lưu thuộc tính bảo vệ, chẳng hạn trang có thể đọc, ghi hoặc thực thi hay không; trang có hiện diện trong bộ nhớ hay không; và một số bit trạng thái khác. Nếu ánh xạ không hợp lệ hoặc quyền truy cập bị vi phạm, CPU phát sinh page fault để hệ điều hành xử lý.
+Page tables also store protection attributes, such as whether a page is readable, writable, or executable; whether the page is present in memory; and several status bits. If a mapping is invalid or access permissions are violated, the CPU raises a page fault for the operating system to handle.
 
-### Bảng trang nhiều cấp
+### Multi-Level Page Tables
 
-Không gian địa chỉ ảo hiện đại thường rất lớn. Nếu dùng một bảng trang phẳng chứa mục cho mọi trang, cấu trúc này sẽ tiêu tốn bộ nhớ ngay cả khi tiến trình chỉ sử dụng một phần nhỏ không gian địa chỉ. Bảng trang nhiều cấp chỉ cần tạo các bảng con cho vùng địa chỉ đang dùng.
+Modern virtual address spaces are typically very large. Using a flat page table holding an entry for every page would waste memory even when a process uses only a small fraction of its address space. Multi-level page tables only allocate sub-tables for address ranges actually in use.
 
-Trên x86-64 với cấu hình phân trang bốn cấp phổ biến, địa chỉ tuyến tính được chia thành các chỉ số để tra cứu PML4, PDPT, PD và PT, cùng offset. Cấu hình năm cấp cũng tồn tại trên các CPU và hệ điều hành hỗ trợ. Không phải mọi kiến trúc đều dùng đúng tên hoặc số cấp này.
+On x86-64 with common four-level paging, a linear address is split into indices to look up PML4, PDPT, PD, and PT, plus the offset. Five-level configurations also exist on supported CPUs and operating systems. Not every architecture uses these exact names or level counts.
 
 ~~~mermaid
 flowchart TD
-    VA["Địa chỉ ảo guest"] --> L4["Cấp 4: PML4"]
-    L4 --> L3["Cấp 3: PDPT"]
-    L3 --> L2["Cấp 2: Page Directory"]
-    L2 --> L1["Cấp 1: Page Table"]
-    L1 --> PF["Khung trang guest (GPA)"]
+    VA["Guest virtual address"] --> L4["Level 4: PML4"]
+    L4 --> L3["Level 3: PDPT"]
+    L3 --> L2["Level 2: Page Directory"]
+    L2 --> L1["Level 1: Page Table"]
+    L1 --> PF["Guest page frame (GPA)"]
 ~~~
 
-Khi tra cứu thành công, guest OS có được GPA tương ứng. Trong máy vật lý không ảo hóa, GPA ở đây tương đương địa chỉ vật lý mà phần cứng sử dụng. Trong VM, GPA còn cần được dịch qua tầng EPT/NPT để đến HPA.
+When the lookup succeeds, the guest OS obtains the corresponding GPA. On a non-virtualized physical machine, the GPA here corresponds to the physical address used by hardware. Inside a VM, the GPA still needs to be translated through the EPT/NPT layer to reach the HPA.
 
-## Second-level address translation: EPT và NPT
+## Second-Level Address Translation: EPT and NPT
 
-### EPT/NPT làm nhiệm vụ gì?
+### What Do EPT/NPT Do?
 
-EPT/NPT là các bảng trang do hypervisor thiết lập để ánh xạ GPA sang HPA. CPU kiểm tra bảng này khi truy cập RAM từ guest. Hypervisor có thể thay đổi ánh xạ để cấp phát, thu hồi hoặc bảo vệ bộ nhớ của VM.
+EPT/NPT are page tables established by the hypervisor to map GPA to HPA. The CPU consults these tables when accessing RAM from a guest. The hypervisor can modify mappings to allocate, reclaim, or protect VM memory.
 
-Các bảng EPT/NPT lưu thông tin như:
+EPT/NPT tables store information such as:
 
-- HPA tương ứng với GPA;
-- trang có được đọc, ghi hoặc thực thi hay không;
-- thuộc tính bộ nhớ và một số trạng thái truy cập;
-- các bit hỗ trợ theo dõi trang đã truy cập hoặc đã bị ghi, nếu phần cứng hỗ trợ và hypervisor sử dụng.
+- the HPA corresponding to a GPA;
+- whether the page is readable, writable, or executable;
+- memory attributes and certain access states;
+- bits supporting accessed or dirty page tracking, if hardware supports them and the hypervisor uses them.
 
-EPT/NPT tạo thêm một ranh giới bảo vệ. Ngay cả khi guest OS có lỗi hoặc cố truy cập GPA ngoài vùng được cấp, phần cứng vẫn kiểm tra ánh xạ tầng hai trước khi cho phép truy cập HPA. Guest không thể tự sửa EPT/NPT để chiếm RAM của VM khác.
+EPT/NPT establish an extra protection boundary. Even if the guest OS has a bug or attempts to access a GPA outside its allocated range, hardware still checks the second-level mapping before permitting HPA access. The guest cannot modify EPT/NPT itself to seize RAM from another VM.
 
-### Intel EPT và AMD NPT
+### Intel EPT and AMD NPT
 
-| Cơ chế | Nền tảng | Vai trò |
+| Mechanism | Platform | Role |
 |---|---|---|
-| EPT | Intel VT-x | Dịch GPA sang HPA bằng bảng trang tầng hai |
-| NPT / RVI | AMD-V | Dịch GPA sang HPA bằng bảng trang lồng nhau |
-| Shadow page tables | Cơ chế phần mềm do hypervisor duy trì | Tạo bảng ánh xạ hiệu lực từ GVA đến HPA thay cho việc dựa trực tiếp vào nested paging |
+| EPT | Intel VT-x | Translates GPA to HPA via second-level page tables |
+| NPT / RVI | AMD-V | Translates GPA to HPA via nested page tables |
+| Shadow page tables | Software mechanism maintained by hypervisor | Builds an effective mapping table from GVA to HPA instead of relying directly on nested paging |
 
-EPT và NPT khác nhau ở chi tiết kiến trúc và cách cấu hình, nhưng cùng giải quyết bài toán: guest có bảng trang riêng, còn hypervisor kiểm soát ánh xạ cuối cùng đến RAM vật lý.
+EPT and NPT differ in architectural details and configuration, but solve the same problem: the guest has its own page tables, while the hypervisor controls the final mapping to physical RAM.
 
-### Quyền truy cập được kiểm tra qua cả hai tầng
+### Permissions Are Checked Across Both Layers
 
-Một truy cập bộ nhớ phải thỏa mãn quyền ở cả bảng trang guest và bảng trang tầng hai. Chẳng hạn, nếu guest cho phép ghi vào GPA nhưng EPT chỉ cho phép đọc, CPU vẫn phải chặn thao tác ghi. Tầng hai có thể siết quyền hơn guest; nó không thể được dùng để mở rộng quyền mà guest đã từ chối.
+A memory access must satisfy permissions in both the guest page table and the second-level page table. For instance, if the guest allows writing to a GPA but EPT only allows reading, the CPU must still block the write. The second level can tighten permissions relative to the guest; it cannot be used to grant permissions the guest denied.
 
-Điều này quan trọng cho cách ly VM và bảo vệ bộ nhớ hypervisor. EPT/NPT cũng hỗ trợ quyền thực thi, giúp hypervisor ngăn thực thi mã từ một số vùng bộ nhớ guest tùy chính sách.
+This is vital for VM isolation and hypervisor memory protection. EPT/NPT also support execute permissions, helping the hypervisor prevent code execution from certain guest memory regions according to policy.
 
-## Một lần truy cập bộ nhớ diễn ra thế nào?
+## How Does a Memory Access Happen?
 
-Giả sử một luồng trong VM đọc dữ liệu tại GVA chưa có trong TLB. CPU cần tìm ánh xạ trước khi đọc dữ liệu.
+Suppose a thread inside a VM reads data at a GVA not yet in the TLB. The CPU must locate the mapping before reading the data.
 
-Một luồng khái niệm:
+Conceptual flow:
 
-1. CPU kiểm tra TLB để tìm ánh xạ GVA tương ứng.
-2. Nếu TLB miss, phần cứng bắt đầu page walk trên bảng trang guest.
-3. Các mục bảng trang guest được đọc. Vì địa chỉ dùng để truy cập những mục này là GPA, mỗi lần đọc mục bảng trang guest cũng phải được dịch qua EPT/NPT.
-4. Khi tìm được GPA của trang dữ liệu, CPU tiếp tục dịch GPA sang HPA qua EPT/NPT.
-5. CPU kiểm tra quyền truy cập và thực hiện thao tác đọc tại HPA.
-6. Ánh xạ có thể được lưu trong TLB hoặc các bộ đệm dịch địa chỉ để những lần truy cập sau nhanh hơn.
+1. The CPU checks the TLB for the corresponding GVA mapping.
+2. On a TLB miss, hardware starts a page walk on the guest page tables.
+3. Guest page table entries are read. Because the addresses used to access these entries are GPAs, each read of a guest page table entry must also be translated via EPT/NPT.
+4. Once the data page's GPA is found, the CPU translates that GPA to an HPA via EPT/NPT.
+5. The CPU checks access permissions and performs the read at the HPA.
+6. The mapping may be cached in the TLB or translation caches so subsequent accesses are faster.
 
 ~~~mermaid
 flowchart TD
-    A["CPU nhận GVA"] --> B{"TLB hit?"}
-    B -->|"Có"| C["Lấy ánh xạ đã lưu"]
-    B -->|"Không"| D["Page walk bảng trang guest"]
-    D --> E["Mỗi lần đọc PTE guest cần dịch GPA qua EPT/NPT"]
-    E --> F["Tìm GPA của trang dữ liệu"]
-    F --> G["Dịch GPA sang HPA"]
-    G --> H["Kiểm tra quyền và truy cập RAM"]
+    A["CPU receives GVA"] --> B{"TLB hit?"}
+    B -->|"Yes"| C["Retrieve cached translation"]
+    B -->|"No"| D["Walk guest page tables"]
+    D --> E["Each guest PTE read requires translating GPA via EPT/NPT"]
+    E --> F["Find data page GPA"]
+    F --> G["Translate GPA to HPA"]
+    G --> H["Check permissions and access RAM"]
     C --> H
-    H --> I["Cập nhật / sử dụng TLB và bộ đệm dịch"]
+    H --> I["Update / use TLB and translation caches"]
 ~~~
 
-Sơ đồ lược giản để thể hiện quan hệ phụ thuộc. CPU thực tế có thể dùng page-walk cache, cache dữ liệu và các tối ưu phần cứng để tránh phải đọc lại mọi cấp bảng trang từ RAM.
+The diagram is simplified to show dependencies. Real CPUs may use page-walk caches, data caches, and hardware optimizations to avoid reading every page table level from RAM repeatedly.
 
-### Vì sao nested page walk có thể tốn kém?
+### Why Can a Nested Page Walk Be Expensive?
 
-Trong hệ thống không ảo hóa, khi TLB miss, CPU phải đọc các cấp bảng trang để tìm địa chỉ vật lý. Trong VM có EPT/NPT, mỗi lần phần cứng đọc một mục bảng trang guest, địa chỉ của mục đó là GPA và cần dịch qua tầng hai.
+In a non-virtualized system, on a TLB miss, the CPU reads page table levels to find the physical address. In a VM with EPT/NPT, each time hardware reads a guest page table entry, that entry's address is a GPA and must be translated through the second level.
 
-Vì thế, một page walk guest có thể kéo theo nhiều lần tra cứu EPT/NPT. Với bảng trang nhiều cấp ở cả hai tầng, số lần tham chiếu bộ nhớ trong trường hợp không có cache có thể tăng đáng kể so với page walk một tầng. Không nên suy ra một con số cố định cho mọi CPU: số cấp, kích thước trang, TLB, page-walk cache, cache CPU và cách phần cứng triển khai đều ảnh hưởng.
+Consequently, one guest page walk can trigger multiple EPT/NPT lookups. With multi-level page tables at both layers, the number of memory references in an uncached scenario can increase significantly compared to a single-level page walk. One should not assume a single fixed number for all CPUs: level counts, page sizes, TLBs, page-walk caches, CPU caches, and hardware implementations all affect the total.
 
-Ví dụ, nếu guest dùng bảng trang bốn cấp và EPT cũng dùng bốn cấp, việc đọc từng mục của bảng trang guest có thể cần một lần dịch EPT riêng. Các bộ đệm dịch và cache thường giữ lại kết quả trung gian, nên truy cập thực tế không nhất thiết phải thực hiện toàn bộ chuỗi tra cứu từ đầu ở mỗi lần TLB miss.
+For example, if a guest uses four-level page tables and EPT also uses four levels, reading each guest page table entry can require a separate EPT walk. Translation caches and CPU caches commonly retain intermediate results, so actual accesses do not necessarily traverse the full lookup chain from scratch on every TLB miss.
 
-Chi phí lớn nhất thường xuất hiện khi workload có nhiều TLB miss, working set lớn, truy cập bộ nhớ không có tính cục bộ hoặc thường xuyên thay đổi ánh xạ. Nếu TLB hit, CPU có thể dùng ánh xạ đã dịch và tránh phần lớn chi phí page walk.
+The highest overhead typically appears when a workload experiences frequent TLB misses, has a large working set, exhibits poor memory locality, or frequently modifies mappings. On a TLB hit, the CPU uses the cached translation and avoids most page-walk overhead.
 
-## TLB và các bộ đệm dịch địa chỉ
+## TLB and Translation Caches
 
-### TLB là gì?
+### What Is the TLB?
 
-**Translation Lookaside Buffer (TLB)** là bộ nhớ đệm nhỏ, tốc độ cao lưu các ánh xạ địa chỉ gần đây. TLB giúp CPU không phải tra cứu toàn bộ bảng trang cho mọi lần truy cập.
+The **Translation Lookaside Buffer (TLB)** is a small, high-speed cache storing recent address translations. The TLB prevents the CPU from walking full page tables on every memory access.
 
-Trong VM, phần cứng cần đảm bảo ánh xạ được gắn với đúng ngữ cảnh. Cùng một GVA có thể ánh xạ đến GPA khác nhau trong hai VM; cùng một GPA có thể ánh xạ đến HPA khác nhau giữa các VM. Vì vậy, TLB phải phân biệt không gian địa chỉ và ngữ cảnh ảo hóa.
+Inside a VM, hardware must ensure translations are tagged with the proper context. The same GVA can map to different GPAs in two VMs; the same GPA can map to different HPAs across VMs. Therefore, the TLB must distinguish address spaces and virtualization contexts.
 
-Các cơ chế như **Address Space ID (ASID)**, **Process-Context ID (PCID)** hoặc **Virtual Processor ID (VPID)** giúp gắn mục TLB với ngữ cảnh phù hợp tùy kiến trúc. Khi chuyển tiến trình hoặc VM, CPU có thể giữ lại một số mục đã gắn tag thay vì xóa toàn bộ TLB, nếu phần cứng và hypervisor dùng đúng cơ chế.
+Mechanisms such as **Address Space ID (ASID)**, **Process-Context ID (PCID)**, or **Virtual Processor ID (VPID)** tag TLB entries with the appropriate context depending on architecture. When switching processes or VMs, the CPU can retain tagged entries instead of flushing the entire TLB, provided hardware and hypervisor use the mechanism properly.
 
-### TLB hit và TLB miss
+### TLB Hit and TLB Miss
 
-- **TLB hit:** tìm thấy ánh xạ cần thiết; CPU có thể tiếp tục kiểm tra quyền và truy cập dữ liệu nhanh.
-- **TLB miss:** không có ánh xạ phù hợp; phần cứng cần thực hiện page walk hoặc dùng cơ chế xử lý tương ứng.
-- **Page fault:** ánh xạ không tồn tại, trang chưa hiện diện hoặc quyền truy cập bị vi phạm; hệ điều hành/hypervisor phải xử lý. TLB miss không đồng nghĩa page fault.
+- **TLB hit:** the required translation is found; the CPU proceeds quickly to permission checks and data access.
+- **TLB miss:** no matching translation is present; hardware performs a page walk or invokes the corresponding handler.
+- **Page fault:** the mapping does not exist, the page is not present, or access permissions are violated; the OS/hypervisor must handle it. A TLB miss is not the same as a page fault.
 
-Sự khác nhau này rất quan trọng. Một TLB miss thường chỉ là thiếu mục cache và có thể được xử lý tự động bằng page walk. Page fault là sự kiện về tính hợp lệ hoặc trạng thái của ánh xạ, có thể cần can thiệp của kernel hoặc hypervisor.
+This distinction is critical. A TLB miss is usually just a cache miss handled automatically by a page walk. A page fault is an event regarding mapping validity or state, which may require kernel or hypervisor intervention.
 
-### Page-walk cache
+### Page-Walk Cache
 
-CPU có thể lưu các kết quả trung gian khi tra cứu các cấp bảng trang. Bộ đệm này thường được gọi là page-walk cache hoặc paging-structure cache. Nếu lần truy cập tiếp theo dùng chung các cấp bảng trang, CPU có thể bỏ qua một số lần đọc bộ nhớ.
+CPUs can cache intermediate results while walking page table levels. These caches are commonly called page-walk caches or paging-structure caches. If a subsequent access shares upper page table levels, the CPU can skip several memory reads.
 
-Các bộ đệm này giảm chi phí nested page walk, nhưng không loại bỏ mọi độ trễ. Khi workload chuyển sang vùng địa chỉ mới hoặc bảng trang thay đổi, một phần dữ liệu cache có thể không còn hữu ích.
+These caches reduce nested page-walk overhead, though they do not eliminate all latency. When a workload moves to a new address region or page tables change, portions of cached data may no longer be useful.
 
-### Invalidation và TLB shootdown
+### Invalidation and TLB Shootdown
 
-Khi hệ điều hành hoặc hypervisor thay đổi ánh xạ, mục TLB cũ có thể không còn đúng. CPU phải vô hiệu hóa các mục liên quan hoặc dùng cơ chế generation/tag để tránh dùng ánh xạ cũ.
+When the OS or hypervisor modifies mappings, stale TLB entries may become invalid. The CPU must invalidate affected entries or use generation/tag mechanisms to avoid using stale translations.
 
-Trên máy nhiều lõi, cùng một không gian địa chỉ có thể được sử dụng bởi nhiều lõi. Việc yêu cầu các lõi loại bỏ mục TLB liên quan thường được gọi là **TLB shootdown**. Quá trình đồng bộ và gửi thông báo giữa các lõi có thể tốn thời gian, nhất là khi ánh xạ thay đổi thường xuyên.
+On multi-core machines, the same address space may be used across multiple cores. Asking other cores to discard relevant TLB entries is commonly called a **TLB shootdown**. Cross-core synchronization and signaling can be time-consuming, especially when mappings change frequently.
 
-Trong môi trường ảo hóa còn có ánh xạ tầng hai. Thay đổi EPT/NPT có thể cần invalidation tương ứng theo cơ chế phần cứng như INVEPT/INVLPGA tùy nền tảng. Hypervisor phải đảm bảo không lõi nào tiếp tục dùng bản dịch cũ sau khi thay đổi quyền hoặc thu hồi vùng RAM.
+Virtualization also has second-level mappings. Modifying EPT/NPT may require corresponding invalidation via hardware instructions such as `INVEPT` or `INVLPGA` depending on the platform. The hypervisor must ensure no core continues using stale translations after changing permissions or reclaiming RAM regions.
 
-## Shadow page tables và nested paging
+## Shadow Page Tables and Nested Paging
 
-Trước khi CPU hỗ trợ EPT/NPT rộng rãi, hypervisor thường dùng **shadow page tables** để tạo ánh xạ mà phần cứng có thể sử dụng trực tiếp.
+Before CPUs widely supported EPT/NPT, hypervisors commonly used **shadow page tables** to build mappings that hardware could use directly.
 
-### Shadow page tables hoạt động ra sao?
+### How Do Shadow Page Tables Work?
 
-Guest OS vẫn duy trì bảng trang của riêng nó, nhưng hypervisor theo dõi các thay đổi và xây dựng bảng trang bóng ánh xạ GVA trực tiếp đến HPA. CPU dùng bảng trang bóng để dịch địa chỉ. Hypervisor cần đảm bảo bảng bóng luôn phản ánh đúng ánh xạ và quyền mà guest yêu cầu, đồng thời không cho guest vượt ranh giới bộ nhớ được cấp.
+The guest OS still maintains its own page tables, while the hypervisor tracks changes and constructs shadow page tables mapping GVA directly to HPA. The CPU uses the shadow page tables for address translation. The hypervisor must ensure shadow tables accurately mirror the mappings and permissions requested by the guest while preventing the guest from exceeding its allocated memory boundaries.
 
-Một cách triển khai có thể đánh dấu các trang chứa bảng trang guest ở chế độ khiến thao tác cập nhật tạo trap/VM exit. Hypervisor quan sát thay đổi rồi cập nhật bảng bóng. Cách làm này có thể tạo chi phí đáng kể khi guest thay đổi bảng trang thường xuyên.
+One implementation marks pages containing guest page tables so updates trigger a trap/VM exit. The hypervisor observes the change and updates the shadow table. This approach can create substantial overhead when the guest modifies page tables frequently.
 
-### So sánh shadow paging và nested paging
+### Comparing Shadow Paging and Nested Paging
 
-| Tiêu chí | Shadow page tables | EPT/NPT |
+| Criterion | Shadow Page Tables | EPT/NPT |
 |---|---|---|
-| Ánh xạ phần cứng dùng | Bảng bóng GVA → HPA | Guest page table GVA → GPA, rồi EPT/NPT GPA → HPA |
-| Theo dõi thay đổi của guest | Hypervisor phải giám sát và đồng bộ bảng bóng | Phần cứng hỗ trợ dịch hai tầng; hypervisor quản lý bảng tầng hai |
-| Chi phí chính | Trap/VM exit khi guest sửa bảng trang, duy trì bảng bóng | Nested page walk khi TLB miss và quản lý bảng tầng hai |
-| Hỗ trợ phần cứng | Có thể dùng trên nền tảng thiếu nested paging | Cần CPU hỗ trợ EPT/NPT |
-| Đặc điểm | Có thể hiệu quả với một số workload nhưng quản lý phức tạp | Giảm nhiều chi phí đồng bộ shadow table, thường phù hợp CPU hiện đại |
+| Mapping used by hardware | Shadow table GVA → HPA | Guest page table GVA → GPA, then EPT/NPT GPA → HPA |
+| Tracking guest changes | Hypervisor must monitor and synchronize shadow tables | Hardware supports two-level translation; hypervisor manages second-level tables |
+| Primary overhead | Trap/VM exit when guest edits page tables, maintaining shadow tables | Nested page walk on TLB miss and managing second-level tables |
+| Hardware support | Usable on platforms lacking nested paging | Requires CPU support for EPT/NPT |
+| Characteristics | Can be effective for certain workloads but complex to manage | Eliminates much shadow-table synchronization overhead, generally suited to modern CPUs |
 
-Nested paging không có nghĩa là không còn chi phí dịch địa chỉ. Nó chuyển phần lớn công việc ánh xạ hai tầng cho phần cứng, nhưng TLB miss vẫn có thể đắt hơn một lần dịch đơn tầng.
+Nested paging does not mean zero address translation overhead. It shifts most two-layer mapping work to hardware, yet TLB misses can still be costlier than single-level translation.
 
-## Phân biệt page fault của guest và EPT/NPT violation
+## Distinguishing Guest Page Faults from EPT/NPT Violations
 
-Trong VM, một truy cập bộ nhớ có thể thất bại ở hai tầng khác nhau.
+Inside a VM, a memory access can fail at two different layers.
 
-### Guest page fault
+### Guest Page Fault
 
-Guest page fault xảy ra khi bảng trang do guest OS quản lý không có ánh xạ hợp lệ hoặc quyền truy cập trong guest bị vi phạm. Ví dụ:
+A guest page fault occurs when the page table managed by the guest OS lacks a valid mapping or guest permissions are violated. For example:
 
-- tiến trình truy cập địa chỉ chưa được ánh xạ;
-- trang đã bị đưa ra swap và cần được nạp lại;
-- tiến trình ghi vào trang chỉ đọc;
-- tiến trình thực thi mã từ vùng không được phép thực thi.
+- a process accesses an unmapped address;
+- a page was swapped out and must be loaded back;
+- a process writes to a read-only page;
+- a process executes code from a non-executable region.
 
-Trong cấu hình thông thường, CPU báo page fault cho guest OS xử lý. Guest kernel có thể cấp phát trang, nạp dữ liệu, copy-on-write hoặc gửi tín hiệu lỗi cho tiến trình. Không phải guest page fault nào cũng khiến hypervisor phải xử lý.
+In normal configurations, the CPU delivers the page fault to the guest OS to handle. The guest kernel may allocate a page, load data, perform copy-on-write, or send an error signal to the process. Not every guest page fault requires hypervisor intervention.
 
-### EPT violation hoặc NPT fault
+### EPT Violation or NPT Fault
 
-EPT violation xảy ra khi GPA không có ánh xạ tầng hai phù hợp hoặc thao tác đọc/ghi/thực thi vi phạm quyền EPT. Đây là vấn đề ở ranh giới do hypervisor quản lý. CPU thường tạo VM exit để hypervisor xử lý.
+An EPT violation occurs when a GPA lacks an appropriate second-level mapping or a read/write/execute operation violates EPT permissions. This is an issue at the boundary managed by the hypervisor. The CPU typically generates a VM exit for the hypervisor to handle.
 
-Hypervisor có thể:
+The hypervisor can:
 
-- cấp phát hoặc ánh xạ trang host phù hợp;
-- điều chỉnh quyền nếu truy cập hợp lệ theo chính sách;
-- xử lý cơ chế theo dõi dirty page hoặc copy-on-write;
-- từ chối truy cập nếu guest vượt phạm vi được cấp;
-- báo lỗi hoặc kết thúc VM trong trường hợp cấu hình sai hay vi phạm nghiêm trọng.
+- allocate or map an appropriate host page;
+- adjust permissions if the access is valid per policy;
+- handle dirty-page tracking or copy-on-write mechanisms;
+- deny access if the guest exceeds its allocated bounds;
+- report an error or terminate the VM in cases of misconfiguration or severe violation.
 
-EPT violation không nhất thiết có nghĩa VM độc hại. Nó có thể xuất hiện trong cơ chế hợp lệ như cấp phát bộ nhớ theo nhu cầu, copy-on-write hoặc theo dõi truy cập; một số nền tảng cũng có thể dùng thay đổi ánh xạ tầng hai trong quy trình reclaim bộ nhớ. Cần xem nguyên nhân, địa chỉ, quyền truy cập và log hypervisor trước khi kết luận.
+An EPT violation does not necessarily mean the VM is malicious. It can occur during legitimate mechanisms such as demand allocation, copy-on-write, or access tracking; some platforms also modify second-level mappings during memory reclamation workflows. Examine the reason, address, permissions, and hypervisor logs before drawing conclusions.
 
-### Bảng so sánh
+### Comparison Table
 
-| Tình huống | Tầng phát hiện | Thành phần thường xử lý |
+| Situation | Detecting Layer | Typically Handling Component |
 |---|---|---|
-| GVA chưa được guest ánh xạ | Guest page table | Guest OS |
-| Guest ghi vào trang chỉ đọc theo chính sách guest | Guest page table | Guest OS hoặc tiến trình nhận lỗi |
-| GPA chưa có ánh xạ HPA | EPT/NPT | Hypervisor |
-| Guest truy cập GPA ngoài vùng được cấp | EPT/NPT | Hypervisor từ chối hoặc xử lý theo chính sách |
-| Guest page table bị thay đổi nhưng shadow table chưa cập nhật | Shadow paging | Hypervisor đồng bộ bảng bóng |
+| GVA not yet mapped by guest | Guest page table | Guest OS |
+| Guest writes to a page marked read-only by guest policy | Guest page table | Guest OS or faulting process |
+| GPA lacks an HPA mapping | EPT/NPT | Hypervisor |
+| Guest accesses a GPA outside its allocated region | EPT/NPT | Hypervisor denies or handles per policy |
+| Guest page table modified before shadow table updated | Shadow paging | Hypervisor synchronizes shadow table |
 
-## Các nguồn chi phí dịch địa chỉ trong VM
+## Sources of Address Translation Overhead in VMs
 
-Chi phí dịch địa chỉ không chỉ đến từ một phép tra cứu EPT. Nhiều yếu tố kết hợp:
+Translation overhead does not stem from a single EPT lookup alone. Multiple factors combine:
 
-### 1. TLB miss và nested page walk
+### 1. TLB Misses and Nested Page Walks
 
-TLB miss yêu cầu phần cứng tra cứu bảng trang. Với nested paging, việc đọc các mục bảng trang guest còn cần dịch địa chỉ tầng hai. Workload có working set lớn hơn phạm vi TLB hoặc truy cập ngẫu nhiên có thể tạo nhiều miss hơn.
+A TLB miss requires hardware to walk page tables. With nested paging, reading guest page table entries also requires second-level translation. Workloads with working sets larger than TLB reach or random access patterns can generate more misses.
 
-### 2. Cache miss trong quá trình page walk
+### 2. Cache Misses During Page Walks
 
-Các mục bảng trang nằm trong bộ nhớ. Nếu cache CPU không chứa chúng, page walker phải truy cập cache cấp thấp hoặc RAM. Độ trễ RAM cao hơn nhiều so với TLB hit, nên một page walk lạnh có thể gây đình trệ pipeline.
+Page table entries reside in memory. If CPU caches do not hold them, the page walker must access lower-level caches or RAM. RAM latency is much higher than a TLB hit, so a cold page walk can stall the pipeline.
 
-### 3. Page fault và VM exit
+### 3. Page Faults and VM Exits
 
-Khi trang chưa được cấp hoặc ánh xạ tầng hai chưa tồn tại, hypervisor có thể phải xử lý VM exit, cấp phát RAM hoặc cập nhật bảng trang. Việc chuyển quyền điều khiển, xử lý và quay lại guest tạo thêm độ trễ.
+When a page is not yet allocated or a second-level mapping does not exist, the hypervisor may have to handle a VM exit, allocate RAM, or update page tables. Control transfer, handling, and resuming the guest add latency.
 
-### 4. Thay đổi ánh xạ và invalidation
+### 4. Mapping Changes and Invalidation
 
-Guest OS và hypervisor có thể thường xuyên tạo/hủy mapping, thay đổi quyền hoặc di chuyển trang. TLB invalidation và đồng bộ giữa nhiều lõi có thể tạo chi phí.
+The guest OS and hypervisor may frequently create/destroy mappings, change permissions, or migrate pages. TLB invalidation and cross-core synchronization can add overhead.
 
-### 5. Áp lực bộ nhớ và paging
+### 5. Memory Pressure and Paging
 
-Nếu guest thiếu RAM, guest OS có thể swap trang ra đĩa. Nếu host cũng thiếu RAM, hypervisor/host có thể thu hồi hoặc paging các trang backing cho VM. Khi cả hai tầng cùng paging, dữ liệu có thể bị chuyển qua lại giữa RAM và storage, gây độ trễ lớn.
+If the guest lacks RAM, the guest OS may swap pages to disk. If the host also lacks RAM, the hypervisor/host may reclaim or page out the VM's backing pages. When both layers page simultaneously, data can bounce between RAM and storage, causing severe latency.
 
-### 6. Truy cập NUMA từ xa
+### 6. Remote NUMA Access
 
-Trên máy chủ NUMA, vCPU có thể chạy ở một node trong khi trang RAM backing VM nằm ở node khác. Truy cập bộ nhớ từ xa thường có độ trễ cao hơn và băng thông khác so với truy cập RAM cục bộ. Vấn đề này không phải bản thân page walk, nhưng làm mọi lần truy cập RAM — kể cả truy cập bảng trang — chậm hơn.
+On NUMA servers, a vCPU may run on one node while backing RAM pages reside on another node. Remote memory access typically incurs higher latency and different bandwidth than local RAM access. This issue is not the page walk itself, yet it slows every RAM access—including page table reads.
 
-## Bộ nhớ lớn (huge pages) giúp giảm chi phí thế nào?
+## How Do Huge Pages Reduce Overhead?
 
-### Trang lớn là gì?
+### What Are Huge Pages?
 
-Trang cơ bản trên nhiều hệ thống là 4 KiB. CPU và hệ điều hành còn hỗ trợ các trang lớn như 2 MiB hoặc 1 GiB trên một số cấu hình x86-64. Kích thước và hỗ trợ thực tế tùy kiến trúc, hệ điều hành và hypervisor.
+The base page size on many systems is 4 KiB. CPUs and operating systems also support larger pages such as 2 MiB or 1 GiB on certain x86-64 configurations. Actual sizes and support depend on architecture, OS, and hypervisor.
 
-Trang lớn giúp một mục TLB đại diện cho vùng bộ nhớ rộng hơn. Ví dụ, một mục ánh xạ trang 2 MiB bao phủ số byte gấp 512 lần trang 4 KiB. Vì vậy, cùng một working set có thể cần ít mục TLB hơn.
+Huge pages allow a single TLB entry to cover a much wider memory region. For instance, an entry mapping a 2 MiB page covers 512 times as many bytes as a 4 KiB page. Thus, the same working set can require fewer TLB entries.
 
-### Lợi ích đối với nested paging
+### Benefits for Nested Paging
 
-Nếu guest dùng trang lớn và EPT/NPT cũng có thể ánh xạ vùng HPA liên tục bằng trang lớn, phần cứng có thể bỏ qua một số cấp bảng trang thấp. Điều này giảm số mục bảng trang phải đọc và giảm áp lực lên TLB/page-walk cache.
+If the guest uses huge pages and EPT/NPT can also map contiguous HPA regions with huge pages, hardware can skip lower page table levels. This reduces the number of page table entries read and relieves pressure on TLB and page-walk caches.
 
-Lợi ích có thể gồm:
+Benefits can include:
 
-- tăng TLB reach, tức tổng dung lượng bộ nhớ được bao phủ bởi các mục TLB;
-- giảm số lần TLB miss với workload có working set lớn;
-- giảm số cấp page walk trong một số trường hợp;
-- giảm metadata bảng trang và chi phí quản lý mapping;
-- cải thiện hiệu năng workload nhạy với độ trễ bộ nhớ.
+- increased TLB reach—the total memory capacity covered by TLB entries;
+- fewer TLB misses for workloads with large working sets;
+- fewer page-walk levels in certain cases;
+- reduced page-table metadata and mapping management overhead;
+- improved performance for memory-latency-sensitive workloads.
 
-### Trade-off của huge pages
+### Trade-Offs of Huge Pages
 
-Huge pages không phải lúc nào cũng tốt hơn:
+Huge pages are not always better:
 
-- cấp phát vùng liên tục lớn có thể khó khi RAM bị phân mảnh;
-- một tiến trình chỉ dùng một phần nhỏ trang lớn vẫn có thể chiếm cả vùng cấp phát;
-- copy-on-write, memory sharing hoặc ballooning có thể cần chia tách trang lớn;
-- quyền bảo vệ ở phạm vi nhỏ có thể khó biểu diễn hơn;
-- dùng quá nhiều huge pages có thể làm giảm tính linh hoạt của bộ nhớ.
+- allocating large contiguous regions can be difficult when RAM is fragmented;
+- a process using only a small part of a huge page may still hold the entire allocated region;
+- copy-on-write, memory sharing, or ballooning may require splitting huge pages;
+- fine-grained protection permissions are harder to express;
+- overusing huge pages can reduce memory flexibility.
 
-Cần chọn kích thước trang dựa trên workload và nền tảng. Cơ sở dữ liệu hoặc VM có vùng bộ nhớ lớn, truy cập ổn định có thể hưởng lợi; workload nhỏ, phân mảnh hoặc cần cấp phát linh hoạt có thể không.
+Choose page sizes based on workload and platform. Databases or VMs with large, stable working sets can benefit; small, fragmented workloads or those needing flexible allocation may not.
 
-## Memory overcommit, ballooning và host paging
+## Memory Overcommit, Ballooning, and Host Paging
 
-### Memory overcommit
+### Memory Overcommit
 
-Hypervisor có thể cấu hình tổng RAM cho các VM lớn hơn lượng RAM vật lý. Đây là **memory overcommit**. Cách này tận dụng thực tế nhiều VM không dùng hết RAM cùng lúc, nhưng tạo rủi ro khi nhu cầu tăng đồng thời.
+A hypervisor can configure total VM RAM larger than physical RAM. This is **memory overcommit**. It exploits the fact that many VMs do not use all RAM simultaneously, but introduces risk when demand rises concurrently.
 
-Ví dụ, host có 64 GiB RAM nhưng tổng cấu hình cho các VM là 100 GiB. Điều đó không có nghĩa 100 GiB dữ liệu luôn nằm trong RAM; hypervisor phải dựa trên mức sử dụng, chính sách reclaim và các cơ chế bộ nhớ để đáp ứng.
+For example, a host has 64 GiB of RAM while total configured RAM across VMs is 100 GiB. That does not mean 100 GiB of data always sits in RAM; the hypervisor relies on actual usage, reclamation policies, and memory mechanisms to satisfy demand.
 
 ### Ballooning
 
-**Ballooning** dùng driver bên trong guest để phối hợp thu hồi một phần bộ nhớ. Khi hypervisor cần RAM, nó yêu cầu balloon driver trong guest chiếm các trang mà guest có thể nhả. Guest OS xem các trang đó như bộ nhớ đang được sử dụng và có thể thu hồi cache hoặc swap các trang khác để đáp ứng yêu cầu.
+**Ballooning** uses a driver inside the guest to coordinate reclaiming memory. When the hypervisor needs RAM, it asks the balloon driver inside the guest to allocate pages the guest can release. The guest OS views those pages as occupied and may reclaim caches or swap other pages to satisfy the request.
 
-Ballooning cho phép hypervisor thu hồi RAM mà guest OS vẫn tham gia quản lý bộ nhớ của chính nó. Tuy nhiên, nếu guest đã chịu áp lực bộ nhớ, ballooning có thể khiến guest phải swap hoặc làm ứng dụng chậm.
+Ballooning lets the hypervisor reclaim RAM while keeping the guest OS involved in managing its own memory. However, if the guest is already under memory pressure, ballooning can force the guest to swap or slow down applications.
 
-### Host paging và double paging
+### Host Paging and Double Paging
 
-Nếu host không đủ RAM, nó có thể paging các trang backing VM ra storage. Guest OS cũng có thể swap trang riêng của nó ra đĩa ảo. Khi cả hai tầng cùng swap, một lần truy cập dữ liệu có thể cần host nạp trang chứa dữ liệu VM trước, rồi guest mới đọc trang dữ liệu bên trong. Tình huống này đôi khi được gọi là **double paging** và có thể làm hiệu năng suy giảm mạnh.
+If the host lacks RAM, it can page VM backing pages out to storage. The guest OS can also swap its own pages out to virtual disk. When both layers swap, accessing data may require the host to fetch the page holding VM memory first, before the guest reads the inner page. This scenario is sometimes called **double paging** and can severely degrade performance.
 
-Không phải mọi hypervisor đều dùng host paging giống nhau; một số nền tảng có cơ chế reclaim, compression, ballooning hoặc reservation riêng. Điều quan trọng là giám sát cả áp lực RAM ở host lẫn guest, không chỉ nhìn số RAM cấu hình.
+Not every hypervisor handles host paging identically; some platforms have dedicated reclaim, compression, ballooning, or reservation mechanisms. The key is monitoring memory pressure on both host and guest, rather than looking solely at configured RAM numbers.
 
-### Memory sharing và deduplication
+### Memory Sharing and Deduplication
 
-Một số nền tảng có thể chia sẻ các trang có nội dung giống nhau giữa VM bằng cơ chế copy-on-write. Điều này giảm lượng RAM cần dùng khi nhiều VM có trang giống nhau, chẳng hạn cùng hệ điều hành hoặc thư viện.
+Some platforms can share pages with identical content across VMs via copy-on-write. This reduces RAM usage when multiple VMs hold identical pages, such as the same OS or libraries.
 
-Khi một VM ghi vào trang đang chia sẻ, hypervisor tạo bản riêng để giữ cách ly. Memory sharing có chi phí quét/so sánh và có thể tạo các cân nhắc bảo mật do quan sát thời gian hoặc tranh chấp tài nguyên. Vì vậy, chính sách chia sẻ trang tùy thuộc nền tảng và yêu cầu bảo mật.
+When a VM writes to a shared page, the hypervisor creates a private copy to preserve isolation. Memory sharing incurs scanning/comparison CPU overhead and can raise security considerations due to timing observations or resource contention. Consequently, page-sharing policies depend on the platform and security requirements.
 
-## NUMA và vị trí đặt bộ nhớ của VM
+## NUMA and VM Memory Placement
 
-Máy chủ nhiều socket thường có kiến trúc **NUMA (Non-Uniform Memory Access)**. Mỗi node NUMA có CPU và RAM cục bộ; CPU truy cập RAM ở node khác qua liên kết giữa các socket, thường có độ trễ cao hơn.
+Multi-socket servers usually have a **NUMA (Non-Uniform Memory Access)** architecture. Each NUMA node has local CPUs and local RAM; CPUs access RAM on other nodes across inter-socket interconnects, typically with higher latency.
 
-Trong môi trường ảo hóa, hypervisor có thể cố gắng đặt vCPU và RAM của VM gần nhau. Nếu vCPU chạy trên node 0 nhưng phần lớn trang backing nằm ở node 1, các lần truy cập bộ nhớ có thể đi qua liên kết NUMA và chậm hơn.
+In virtualized environments, the hypervisor may try to place a VM's vCPUs and RAM close together. If vCPUs run on node 0 while most backing pages sit on node 1, memory accesses may cross the NUMA interconnect and run slower.
 
-Một số khái niệm liên quan:
+Related concepts:
 
-- **vNUMA:** topology NUMA ảo được trình bày cho guest để guest OS có thể lập lịch và phân bổ bộ nhớ theo cấu trúc gần đúng của host.
-- **NUMA locality:** mức độ vCPU truy cập RAM cục bộ so với RAM từ node khác.
-- **Memory affinity:** chính sách ưu tiên đặt bộ nhớ gần CPU hoặc node cụ thể.
-- **CPU pinning:** ràng buộc vCPU vào CPU vật lý; có thể giúp workload nhạy độ trễ nhưng làm giảm linh hoạt lập lịch.
+- **vNUMA:** virtual NUMA topology exposed to the guest so the guest OS can schedule and allocate memory aligned with the host's approximate layout.
+- **NUMA locality:** the degree to which vCPUs access local RAM versus remote-node RAM.
+- **Memory affinity:** policy favoring placing memory near specific CPUs or nodes.
+- **CPU pinning:** binding vCPUs to physical CPUs; can help latency-sensitive workloads at the expense of scheduling flexibility.
 
-vNUMA chỉ hữu ích nếu topology guest trình bày phù hợp với cách hypervisor đặt tài nguyên. Cấu hình vNUMA không hợp lý có thể khiến guest phân bổ bộ nhớ sai node hoặc làm tăng truy cập từ xa.
+vNUMA is only helpful if the topology presented to the guest matches how the hypervisor places resources. An unsuitable vNUMA configuration can cause the guest to allocate memory on the wrong node or increase remote accesses.
 
-## Nested virtualization có giống nested paging không?
+## Is Nested Virtualization the Same as Nested Paging?
 
-Hai thuật ngữ có chữ “nested” nhưng chỉ hai khái niệm khác nhau:
+Both terms contain "nested," yet refer to different concepts:
 
-- **Nested paging:** dịch địa chỉ hai tầng trong một VM: GVA → GPA → HPA.
-- **Nested virtualization:** chạy một hypervisor bên trong một VM, để hypervisor cấp hai (L1) có thể tạo VM cấp ba (L2).
+- **Nested paging:** two-level address translation inside a VM: GVA → GPA → HPA.
+- **Nested virtualization:** running a hypervisor inside a VM, so a second-level hypervisor (L1) can run third-level VMs (L2).
 
-Trong nested virtualization, việc dịch địa chỉ có thể có thêm một tầng logic nữa. CPU và hypervisor phải phối hợp để ánh xạ bộ nhớ của L2 qua môi trường L1 rồi đến RAM host. Phần cứng hiện đại có thể hỗ trợ một số cơ chế tối ưu, nhưng nested virtualization thường phức tạp hơn và có thêm chi phí so với VM thông thường.
+In nested virtualization, address translation can acquire yet another logical layer. CPUs and hypervisors must coordinate to map L2 memory through the L1 environment and then to host RAM. Modern hardware can support some optimizations, but nested virtualization is typically more complex and carries extra overhead compared to standard VMs.
 
-Ví dụ, một nhà phát triển có thể chạy KVM trong một VM để thử nghiệm tạo VM con. Đây là nested virtualization. Còn EPT/NPT mà VM đó dùng để dịch địa chỉ guest sang host là nested paging.
+For example, a developer might run KVM inside a VM to test creating child VMs. That is nested virtualization. Meanwhile, the EPT/NPT used by that VM to translate guest addresses to host addresses is nested paging.
 
-## Ước lượng ảnh hưởng đến hiệu năng
+## Estimating Performance Impact
 
-Có thể dùng mô hình đơn giản để hiểu chi phí trung bình của dịch địa chỉ:
+A simple model illustrates average address translation cost:
 
 \[
 T_{\text{avg}} \approx T_{\text{hit}} +
 r_{\text{miss}}\times T_{\text{walk}}
 \]
 
-Trong đó:
+Where:
 
-- \(T_{\text{hit}}\) là chi phí truy cập khi TLB hit;
-- \(r_{\text{miss}}\) là tỷ lệ TLB miss;
-- \(T_{\text{walk}}\) là chi phí page walk trung bình khi miss.
+- \(T_{\text{hit}}\) is the access cost on a TLB hit;
+- \(r_{\text{miss}}\) is the TLB miss rate;
+- \(T_{\text{walk}}\) is the average page-walk cost on a miss.
 
-Mô hình này giản lược vì một số page walk có thể chồng lấp, được cache hoặc bị ảnh hưởng bởi page fault. Trong VM, \(T_{\text{walk}}\) có thể cao hơn do nested translation.
+This model is simplified because some page walks can overlap, be cached, or incur page faults. Inside a VM, \(T_{\text{walk}}\) can be higher due to nested translation.
 
-Ví dụ minh họa: giả sử một workload có TLB hit cost 1 đơn vị, tỷ lệ miss 5% và page-walk cost trung bình 20 đơn vị. Chi phí trung bình theo mô hình là:
+Illustrative example: suppose a workload has a TLB hit cost of 1 unit, a 5% miss rate, and an average page-walk cost of 20 units. Average cost per the model is:
 
 \[
 T_{\text{avg}} \approx 1 + 0.05 \times 20 = 2
 \]
 
-Nếu huge pages và locality tốt làm tỷ lệ miss giảm còn 1%, với cùng chi phí walk giả định:
+If huge pages and good locality reduce the miss rate to 1%, with the same assumed walk cost:
 
 \[
 T_{\text{avg}} \approx 1 + 0.01 \times 20 = 1.2
 \]
 
-Các con số chỉ dùng để minh họa phép tính, không đại diện benchmark của một CPU cụ thể. Tỷ lệ TLB miss, chi phí walk và khả năng chồng lấp cần được đo trên hệ thống thực.
+These numbers only illustrate the calculation and do not represent benchmarks of any specific CPU. TLB miss rates, walk costs, and overlap behavior must be measured on real systems.
 
-Ngoài dịch địa chỉ, thời gian truy cập còn chịu ảnh hưởng của cache data, độ trễ RAM, NUMA, contention, I/O và việc guest/host paging. Do đó, không nên kết luận một VM chậm chỉ vì có hai tầng dịch.
+Beyond address translation, access time is also affected by data caches, RAM latency, NUMA, contention, I/O, and guest/host paging. Therefore, do not conclude a VM is slow solely because of two translation layers.
 
-## Đo lường và chẩn đoán chi phí bộ nhớ ảo hóa
+## Measuring and Diagnosing Virtualized Memory Overhead
 
-### Những gì cần quan sát
+### What to Observe
 
-Khi VM có hiệu năng bộ nhớ thấp, nên kiểm tra theo nhiều tầng:
+When a VM shows poor memory performance, inspect across multiple layers:
 
-| Tầng | Chỉ số hoặc dấu hiệu | Câu hỏi cần trả lời |
+| Layer | Metrics or Indicators | Questions to Answer |
 |---|---|---|
-| Guest OS | Page fault, swap-in/swap-out, working set, memory pressure | Guest có thiếu RAM hoặc truy cập trang không hiện diện không? |
-| CPU | TLB miss, page-walk cycles, cache miss, stall cycles | CPU mất thời gian dịch địa chỉ hay chờ dữ liệu? |
-| Hypervisor | Ballooning, host paging, memory reservation, EPT/NPT faults | Hypervisor có đang thu hồi RAM hoặc xử lý nhiều lỗi ánh xạ không? |
-| Host | RAM khả dụng, swap, NUMA locality, memory bandwidth | Host có quá tải hoặc đặt bộ nhớ xa vCPU không? |
-| Ứng dụng | Latency, throughput, working set, pattern truy cập | Workload có truy cập ngẫu nhiên hoặc working set quá lớn không? |
+| Guest OS | Page faults, swap-in/swap-out, working set, memory pressure | Is the guest short on RAM or accessing non-resident pages? |
+| CPU | TLB misses, page-walk cycles, cache misses, stall cycles | Is the CPU spending time translating addresses or waiting for data? |
+| Hypervisor | Ballooning, host paging, memory reservation, EPT/NPT faults | Is the hypervisor reclaiming RAM or handling many mapping faults? |
+| Host | Available RAM, swap, NUMA locality, memory bandwidth | Is the host overloaded or placing memory far from vCPUs? |
+| Application | Latency, throughput, working set, access patterns | Does the workload access randomly or have an oversized working set? |
 
-### Công cụ quan sát trên Linux
+### Observation Tools on Linux
 
-Một số lệnh có thể hỗ trợ khảo sát:
+Several commands can help investigate:
 
 ~~~bash
-# Xem thông tin bộ nhớ và swap của host/guest
+# Inspect host/guest memory and swap
 free -h
 vmstat 1
 
-# Xem topology CPU và NUMA
+# Inspect CPU and NUMA topology
 lscpu
 numactl --hardware
 
-# Xem thống kê NUMA của hệ thống
+# Inspect system NUMA statistics
 numastat
 
-# Xem một số bộ đếm hiệu năng CPU (tùy CPU/kernel và quyền)
+# Inspect CPU performance counters (depends on CPU/kernel and permissions)
 perf stat -e cycles,instructions,cache-misses,page-faults -- ./workload
 ~~~
 
-Các bộ đếm TLB/page-walk cụ thể khác nhau theo thế hệ CPU và tên sự kiện của perf. Có thể cần tra danh sách sự kiện mà CPU đang hỗ trợ trước khi dùng. Với host chạy KVM, một số phiên bản perf có nhóm sự kiện ảo hóa như perf kvm stat, nhưng khả năng quan sát phụ thuộc kernel, cấu hình và quyền.
+Specific TLB/page-walk counters vary across CPU generations and `perf` event names. You may need to look up supported events for your CPU before using them. On KVM hosts, some `perf` versions provide virtualization event groups like `perf kvm stat`, though observability depends on kernel, configuration, and permissions.
 
-Trong guest, free và vmstat chỉ cho thấy góc nhìn của guest. Cần đối chiếu với công cụ quản trị hypervisor để biết host có đang ballooning, swap hoặc overcommit hay không.
+Inside a guest, `free` and `vmstat` only show the guest's perspective. Cross-check with hypervisor management tools to see whether the host is ballooning, swapping, or overcommitting.
 
-### Một quy trình kiểm tra có kiểm soát
+### A Controlled Testing Process
 
-1. Chạy cùng workload trên host và trong VM với dữ liệu đầu vào tương đương.
-2. Đo thời gian thực thi, throughput và độ trễ; lặp lại để giảm ảnh hưởng nhiễu.
-3. Theo dõi RAM, swap, page fault và tải CPU ở cả host lẫn guest.
-4. Kiểm tra TLB miss/page-walk events nếu phần cứng và công cụ hỗ trợ.
-5. Kiểm tra NUMA locality, ballooning và host paging.
-6. Thay đổi một yếu tố mỗi lần, chẳng hạn kích thước trang, mức RAM cấp cho VM hoặc mức overcommit.
-7. Đo lại và so sánh kết quả, đồng thời xác minh workload vẫn cho ra dữ liệu đúng.
+1. Run the same workload on the host and inside the VM with equivalent input data.
+2. Measure execution time, throughput, and latency; repeat runs to reduce noise.
+3. Monitor RAM, swap, page faults, and CPU load on both host and guest.
+4. Check TLB miss/page-walk events if supported by hardware and tools.
+5. Check NUMA locality, ballooning, and host paging.
+6. Change one factor at a time, such as page size, allocated VM RAM, or overcommit ratio.
+7. Re-measure and compare results while verifying the workload still produces correct outputs.
 
-Không nên thay đổi đồng thời nhiều thông số rồi kết luận nguyên nhân. Hiệu năng bộ nhớ có thể phụ thuộc cache, CPU frequency, NUMA, I/O và tải của các VM khác.
+Do not change multiple parameters at once and infer causality. Memory performance can depend on caches, CPU frequency, NUMA, I/O, and loads from other VMs.
 
-## Các cách giảm chi phí dịch địa chỉ
+## Ways to Reduce Address Translation Overhead
 
-### Giảm TLB miss
+### Reducing TLB Misses
 
-- dùng working set phù hợp với bộ nhớ;
-- cải thiện tính cục bộ không gian và thời gian trong chương trình;
-- tránh cấu trúc dữ liệu quá phân mảnh khi workload nhạy với TLB;
-- cân nhắc huge pages cho vùng bộ nhớ lớn và ổn định;
-- tránh thay đổi mapping không cần thiết.
+- Keep working sets sized appropriately for available memory;
+- Improve spatial and temporal locality in programs;
+- Avoid overly fragmented data structures for TLB-sensitive workloads;
+- Consider huge pages for large, stable memory regions;
+- Avoid unnecessary mapping changes.
 
-### Giảm page fault và VM exit
+### Reducing Page Faults and VM Exits
 
-- cấp đủ RAM cho workload;
-- tránh overcommit quá mức;
-- theo dõi ballooning và host paging;
-- dùng driver và guest tools phù hợp;
-- hạn chế thao tác tạo/hủy mapping liên tục nếu có thể;
-- cấu hình reservation cho VM quan trọng khi nền tảng hỗ trợ và có đủ tài nguyên.
+- Allocate sufficient RAM for the workload;
+- Avoid excessive overcommit;
+- Monitor ballooning and host paging;
+- Use appropriate drivers and guest tools;
+- Limit continuous mapping creation/destruction if possible;
+- Configure memory reservations for critical VMs when supported and capacity permits.
 
-### Cải thiện locality
+### Improving Locality
 
-- đặt vCPU và RAM gần cùng NUMA node khi phù hợp;
-- dùng vNUMA đúng với topology host;
-- tránh pinning quá cứng nếu làm scheduler mất khả năng cân bằng;
-- theo dõi băng thông bộ nhớ và contention giữa VM.
+- Place vCPUs and RAM on the same NUMA node when appropriate;
+- Align vNUMA with host topology;
+- Avoid rigid pinning if it prevents the scheduler from balancing load;
+- Monitor memory bandwidth and inter-VM contention.
 
-### Cân nhắc huge pages và memory reservation
+### Weighing Huge Pages and Memory Reservations
 
-Huge pages có thể tăng TLB reach và giảm page walk, nhưng cần RAM liên tục và có thể làm giảm tính linh hoạt. Memory reservation giúp bảo đảm một phần RAM cho VM, nhưng giảm lượng tài nguyên host có thể chia sẻ cho VM khác. Hãy chọn dựa trên yêu cầu độ trễ, tính ổn định của working set và khả năng cấp phát thực tế.
+Huge pages can increase TLB reach and cut page walks, but require contiguous RAM and can reduce flexibility. Memory reservations guarantee RAM for a VM, yet reduce host memory shareable across other VMs. Choose based on latency requirements, working set stability, and actual allocation capacity.
 
-## Những hiểu lầm thường gặp
+## Common Misconceptions
 
-- **“GPA là địa chỉ RAM vật lý thật.”** GPA chỉ là địa chỉ vật lý trong góc nhìn của guest; EPT/NPT mới ánh xạ GPA sang HPA.
-- **“Nested paging nghĩa là chạy hypervisor trong hypervisor.”** Nested paging là dịch địa chỉ hai tầng; nested virtualization mới là chạy một hypervisor bên trong VM.
-- **“Mỗi lần TLB miss đều là page fault.”** TLB miss thường được xử lý bằng page walk; page fault xảy ra khi ánh xạ không hiện diện hoặc quyền truy cập không hợp lệ.
-- **“EPT/NPT loại bỏ mọi chi phí dịch địa chỉ.”** EPT/NPT chuyển việc dịch hai tầng cho phần cứng, nhưng TLB miss vẫn có thể cần nested page walk.
-- **“Mọi EPT violation đều là tấn công.”** Violation có thể xuất hiện trong cấp phát theo nhu cầu, copy-on-write hoặc cơ chế quản lý bộ nhớ hợp lệ; cần xem ngữ cảnh.
-- **“Cấp thêm RAM cấu hình luôn làm VM nhanh hơn.”** Nếu host thiếu RAM hoặc overcommit quá cao, thêm RAM cho VM có thể làm áp lực host tăng.
-- **“Huge pages luôn tốt hơn trang 4 KiB.”** Trang lớn có trade-off về phân mảnh, cấp phát, copy-on-write và tính linh hoạt.
-- **“Guest báo còn nhiều RAM nghĩa là host cũng còn nhiều RAM.”** Guest không nhất thiết nhìn thấy áp lực bộ nhớ ở host; cần kiểm tra cả hai tầng.
-- **“Chỉ cần xem page fault trong guest để chẩn đoán.”** Cần xem thêm TLB miss, EPT/NPT fault, ballooning, host paging và NUMA locality.
+- **"GPA is a real physical RAM address."** GPA is only a physical address from the guest's perspective; EPT/NPT map GPA to HPA.
+- **"Nested paging means running a hypervisor inside a hypervisor."** Nested paging is two-level address translation; nested virtualization is running a hypervisor inside a VM.
+- **"Every TLB miss is a page fault."** A TLB miss is typically resolved by a page walk; a page fault occurs when a mapping is absent or access permissions are invalid.
+- **"EPT/NPT eliminate all address translation overhead."** EPT/NPT offload two-level translation to hardware, yet TLB misses can still require nested page walks.
+- **"Every EPT violation is an attack."** Violations can occur during demand allocation, copy-on-write, or valid memory management mechanisms; examine context.
+- **"Adding more configured RAM always makes a VM faster."** If the host lacks RAM or overcommit is too high, giving a VM more RAM can raise host pressure.
+- **"Huge pages are always better than 4 KiB pages."** Large pages involve trade-offs in fragmentation, allocation, copy-on-write, and flexibility.
+- **"The guest reporting plenty of free RAM means the host also has plenty of RAM."** A guest does not necessarily see host memory pressure; check both layers.
+- **"Checking guest page faults alone is enough to diagnose."** Also inspect TLB misses, EPT/NPT faults, ballooning, host paging, and NUMA locality.
 
-## Ghi nhớ
+## Key Takeaways
 
-Trong VM, địa chỉ bộ nhớ thường được dịch qua hai tầng: **GVA → GPA** bằng bảng trang của guest OS và **GPA → HPA** bằng EPT/NPT do hypervisor quản lý. Cơ chế này cho phép guest quản lý không gian địa chỉ như một máy riêng trong khi hypervisor vẫn kiểm soát RAM vật lý và ranh giới cách ly.
+Inside a VM, memory addresses are typically translated through two layers: **GVA → GPA** via guest OS page tables and **GPA → HPA** via hypervisor-managed EPT/NPT. This mechanism lets the guest manage its address space like a standalone machine while the hypervisor controls physical RAM and isolation boundaries.
 
-Khi TLB hit, CPU có thể dùng ánh xạ đã cache. Khi TLB miss, page walk guest có thể kéo theo các lần dịch EPT/NPT bổ sung; page-walk cache và cache CPU giúp giảm chi phí. Guest page fault được guest OS xử lý trong trường hợp thông thường, còn EPT/NPT violation thường gây VM exit để hypervisor xử lý. Shadow page tables là cách tiếp cận khác, trong đó hypervisor duy trì ánh xạ bóng GVA→HPA.
+On a TLB hit, the CPU uses the cached translation. On a TLB miss, a guest page walk can trigger additional EPT/NPT translations; page-walk caches and CPU caches help reduce overhead. Guest page faults are handled by the guest OS in standard cases, whereas EPT/NPT violations typically trigger VM exits for the hypervisor. Shadow page tables are an alternative approach in which the hypervisor maintains shadow GVA→HPA mappings.
 
-Hiệu năng còn phụ thuộc huge pages, TLB reach, memory overcommit, ballooning, host paging và NUMA locality. Để chẩn đoán cần quan sát đồng thời guest, hypervisor và host; đo workload thực tế; sau đó điều chỉnh một yếu tố mỗi lần. Hiểu các tầng dịch và chi phí của chúng giúp giải thích độ trễ bộ nhớ, khả năng mở rộng và hiệu năng của hệ thống ảo hóa.
-
+Performance also depends on huge pages, TLB reach, memory overcommit, ballooning, host paging, and NUMA locality. Diagnosing issues requires observing guest, hypervisor, and host together; measuring actual workloads; and tuning one factor at a time. Understanding translation layers and their costs helps explain memory latency, scalability, and performance in virtualized systems.

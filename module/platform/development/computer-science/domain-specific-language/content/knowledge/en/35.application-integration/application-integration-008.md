@@ -1,35 +1,35 @@
-# Xử lý lỗi tích hợp trong DSL
+# Integration Error Handling in DSLs
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vì sao lỗi thường xuất hiện tại ranh giới giữa ứng dụng và hệ thống bên ngoài.
-- Phân loại lỗi tích hợp theo nguồn gốc, khả năng phục hồi và tác động nghiệp vụ.
-- Thiết kế mô hình lỗi thống nhất để adapter, connector và workflow cùng sử dụng.
-- Phân biệt lỗi kết nối, timeout, lỗi giao thức, lỗi xác thực, lỗi dữ liệu và lỗi nghiệp vụ.
-- Chọn chính sách retry phù hợp với idempotency, backoff, jitter và deadline.
-- Áp dụng circuit breaker, bulkhead, rate limiting và backpressure để bảo vệ hệ thống.
-- Xử lý partial failure, kết quả không chắc chắn và thao tác phân tán bằng compensation hoặc Saga.
-- Ánh xạ lỗi của hệ thống ngoài thành lỗi miền có thể hiểu và xử lý trong DSL.
-- Thiết kế log, metric, distributed trace và audit để điều tra sự cố.
-- Kiểm thử khả năng phục hồi bằng fault injection, timeout giả lập và tình huống lỗi thực tế.
+- Explain why errors commonly arise at boundaries between applications and external systems.
+- Classify integration errors by origin, recoverability, and business impact.
+- Design a unified error model shared across adapters, connectors, and workflows.
+- Distinguish connection errors, timeouts, protocol errors, authentication errors, data errors, and business errors.
+- Choose retry policies aligned with idempotency, backoff, jitter, and deadlines.
+- Apply circuit breakers, bulkheads, rate limiting, and backpressure to protect systems.
+- Handle partial failures, uncertain outcomes, and distributed operations via compensation or Sagas.
+- Map external system errors into domain errors understandable and handleable within a DSL.
+- Design logs, metrics, distributed traces, and audits for incident investigation.
+- Test resilience using fault injection, simulated timeouts, and realistic failure scenarios.
 
-## 1. Lỗi tích hợp là gì?
+## 1. What Are Integration Errors?
 
-Lỗi tích hợp (integration error) xảy ra khi một ứng dụng giao tiếp với một thành phần khác nhưng quá trình trao đổi hoặc xử lý không diễn ra như mong đợi. Thành phần bên ngoài có thể là REST API, SOAP service, message broker, database, hệ thống thanh toán, dịch vụ định danh, nền tảng lưu trữ hoặc một ứng dụng nội bộ khác.
+An integration error occurs when an application communicates with another component and the exchange or processing does not proceed as expected. The external component may be a REST API, SOAP service, message broker, database, payment system, identity service, storage platform, or another internal application.
 
-Ví dụ, một workflow xử lý đơn hàng có thể gọi ba hệ thống:
+For example, an order-processing workflow may call three systems:
 
-1. Dịch vụ kho để giữ sản phẩm.
-2. Cổng thanh toán để xác thực giao dịch.
-3. Dịch vụ vận chuyển để tạo yêu cầu giao hàng.
+1. An inventory service to reserve items.
+2. A payment gateway to authorize the transaction.
+3. A shipping service to create a delivery request.
 
-Một lời gọi có thể thất bại vì mạng mất kết nối, dịch vụ quá tải, thông tin xác thực hết hạn, payload không còn tương thích hoặc nghiệp vụ từ chối yêu cầu. Những lỗi này có nguồn gốc và cách xử lý khác nhau.
+A call may fail due to network disconnection, service overload, expired credentials, incompatible payloads, or business-rule rejection. These errors differ in root cause and handling.
 
-Trong DSL tích hợp ứng dụng, xử lý lỗi cần được biểu diễn như một phần của luồng thực thi. Người thiết kế phải chỉ rõ lỗi nào có thể retry, lỗi nào cần chuyển sang nhánh xử lý khác, khi nào cần fallback, khi nào cần dừng quy trình và khi nào phải thực hiện hành động bù.
+In an application integration DSL, error handling must be modeled as part of the execution flow. Designers must specify which errors can be retried, which branch to alternative paths, when to fall back, when to halt the workflow, and when compensating actions are needed.
 
-Ví dụ cú pháp minh họa:
+Illustrative syntax example:
 
 ~~~text
 integration "reserve_inventory" {
@@ -50,121 +50,121 @@ integration "reserve_inventory" {
 }
 ~~~
 
-Cú pháp thực tế tùy DSL, nhưng contract cần diễn đạt được lỗi, policy và hành vi sau lỗi một cách rõ ràng.
+Actual syntax varies by DSL, but the contract must clearly express errors, policies, and post-error behavior.
 
-## 2. Vì sao ranh giới tích hợp dễ phát sinh lỗi?
+## 2. Why Are Integration Boundaries Error-Prone?
 
-Một lời gọi nội bộ và một lời gọi qua ranh giới ứng dụng có đặc điểm khác nhau. Khi gọi một hệ thống khác, ứng dụng không kiểm soát hoàn toàn trạng thái, tốc độ, khả năng sẵn sàng và phiên bản của hệ thống đó.
+Internal calls and cross-application calls have different characteristics. Calling an external system means the application lacks complete control over that system's state, speed, availability, and versions.
 
-Các nguyên nhân phổ biến:
+Common causes:
 
-- **Network failure:** mất kết nối, DNS lỗi, TLS handshake thất bại hoặc kết nối bị reset.
-- **Timeout:** hệ thống ngoài phản hồi chậm hơn thời gian chờ cho phép.
-- **Service unavailable:** dịch vụ đang bảo trì, quá tải hoặc bị restart.
-- **Rate limit:** client gửi quá nhiều request trong một khoảng thời gian.
-- **Authentication failure:** token hết hạn, chữ ký sai hoặc credential bị thu hồi.
-- **Authorization failure:** danh tính hợp lệ nhưng không có quyền thực hiện thao tác.
-- **Protocol error:** request hoặc response không đúng giao thức hay media type.
-- **Schema mismatch:** field bị đổi tên, sai kiểu, thiếu dữ liệu hoặc phiên bản contract không tương thích.
-- **Business rejection:** hệ thống nhận request nhưng từ chối theo quy tắc nghiệp vụ.
-- **Data conflict:** tài nguyên đã thay đổi, version không còn khớp hoặc khóa bị trùng.
-- **Partial failure:** một phần thao tác thành công nhưng phần khác thất bại.
-- **Unknown outcome:** client không biết server đã thực hiện thao tác hay chưa vì response bị mất.
+- **Network failure:** lost connectivity, DNS errors, TLS handshake failures, or connection resets.
+- **Timeout:** the external system responds more slowly than the allowed wait duration.
+- **Service unavailable:** the service is under maintenance, overloaded, or restarting.
+- **Rate limit:** the client sends too many requests within a time window.
+- **Authentication failure:** expired tokens, invalid signatures, or revoked credentials.
+- **Authorization failure:** valid identity lacking permission for the operation.
+- **Protocol error:** request or response violates the protocol or media type.
+- **Schema mismatch:** renamed fields, wrong types, missing data, or incompatible contract versions.
+- **Business rejection:** the system receives the request but rejects it per business rules.
+- **Data conflict:** resource changed, version mismatch, or duplicate key.
+- **Partial failure:** part of an operation succeeded while another part failed.
+- **Unknown outcome:** the client cannot tell whether the server executed the operation because the response was lost.
 
-### 2.1. Hệ thống ngoài có thể thành công dù client thấy lỗi
+### 2.1. External Systems Can Succeed Even When Clients See Errors
 
-Giả sử client gửi yêu cầu tạo thanh toán. Cổng thanh toán xử lý thành công, nhưng kết nối bị đứt trước khi response về client. Client nhận timeout và không biết giao dịch đã được tạo hay chưa.
+Suppose a client sends a payment creation request. The payment gateway processes it successfully, but the connection drops before the response returns. The client gets a timeout and cannot tell whether the transaction was created.
 
-Nếu client gửi lại một request mới mà không có idempotency key, khách hàng có thể bị tính tiền hai lần.
+If the client sends a new request without an idempotency key, the customer could be charged twice.
 
-Đây là lý do timeout không đồng nghĩa với thao tác thất bại. Hệ thống cần phân biệt:
-- Chắc chắn chưa gửi request.
-- Đã gửi nhưng không nhận được response.
-- Đã nhận response thành công.
-- Đã nhận response lỗi rõ ràng.
-- Không thể xác định kết quả và cần đối soát.
+This is why a timeout does not equal a failed operation. Systems must distinguish:
+- Definitely never sent the request.
+- Sent, but received no response.
+- Received a success response.
+- Received an explicit error response.
+- Cannot determine outcome and requires reconciliation.
 
-### 2.2. Lỗi là điều bình thường trong hệ thống phân tán
+### 2.2. Failure Is Normal in Distributed Systems
 
-Không thể giả định mạng luôn ổn định, service luôn sẵn sàng hoặc hai hệ thống luôn cập nhật cùng lúc. Một integration framework tốt thiết kế cho lỗi có thể xảy ra và xác định hành vi khi lỗi xuất hiện.
+You cannot assume networks are always stable, services are always available, or two systems update simultaneously. A solid integration framework plans for failures and defines behavior when they occur.
 
-### 2.3. Lỗi cần được phân loại trước khi xử lý
+### 2.3. Errors Must Be Classified Before Handling
 
-Không nên retry mọi lỗi. Retry lỗi xác thực thường không giúp ích; retry một thao tác tạo dữ liệu không idempotent có thể tạo bản ghi trùng; bỏ qua lỗi nghiệp vụ có thể làm sai quyết định.
+Never retry every error. Retrying authentication failures rarely helps; retrying non-idempotent writes can create duplicate records; ignoring business errors can corrupt decisions.
 
-## 3. Phân loại lỗi tích hợp
+## 3. Classifying Integration Errors
 
-Phân loại rõ giúp policy được chọn đúng và giúp người vận hành hiểu nguyên nhân.
+Clear classification enables selecting the right policies and helps operators diagnose root causes.
 
-### 3.1. Lỗi tạm thời (transient)
+### 3.1. Transient Errors
 
-Lỗi có thể tự hết sau một khoảng thời gian:
-- Connection reset.
-- Temporary DNS failure.
-- Service unavailable trong thời gian ngắn.
-- Rate limit có thời hạn.
-- Một số lỗi database deadlock.
-- Timeout do tải đột biến.
+Errors that may resolve after waiting:
+- Connection resets.
+- Temporary DNS failures.
+- Brief service unavailability.
+- Time-bounded rate limits.
+- Certain database deadlock errors.
+- Timeouts from traffic spikes.
 
-Có thể retry nếu operation an toàn và vẫn còn deadline.
+Can be retried if the operation is safe and deadline remains.
 
-### 3.2. Lỗi lâu dài hoặc không thể retry (permanent)
+### 3.2. Permanent or Non-Retryable Errors
 
-Lỗi thường không tự hết nếu giữ nguyên request:
-- Field bắt buộc bị thiếu.
-- Sai định dạng dữ liệu.
-- Resource không tồn tại.
-- Operation không được hỗ trợ.
-- Business rule từ chối.
-- Credential bị thu hồi.
-- Caller không có quyền.
+Errors that generally will not resolve with the exact same request:
+- Missing required fields.
+- Malformed data formats.
+- Nonexistent resources.
+- Unsupported operations.
+- Business rule rejections.
+- Revoked credentials.
+- Unauthorized callers.
 
-Cần sửa input, cấu hình hoặc quyền trước khi thử lại.
+Inputs, configuration, or permissions must be fixed before trying again.
 
-### 3.3. Lỗi hạ tầng (infrastructure)
+### 3.3. Infrastructure Errors
 
-Lỗi liên quan mạng, DNS, TLS, connection pool, broker, database hoặc tài nguyên runtime. Một số lỗi hạ tầng là transient; một số là cấu hình sai kéo dài.
+Errors involving networks, DNS, TLS, connection pools, brokers, databases, or runtime resources. Some infrastructure errors are transient; others stem from persistent misconfigurations.
 
-### 3.4. Lỗi giao thức (protocol)
+### 3.4. Protocol Errors
 
-Ví dụ:
-- HTTP status không nằm trong contract.
-- Response không đúng Content-Type.
-- JSON không parse được.
-- SOAP Fault.
-- Message không đúng envelope.
-- Header bắt buộc bị thiếu.
+Examples:
+- HTTP status outside the contract.
+- Response with wrong `Content-Type`.
+- Unparseable JSON.
+- SOAP Faults.
+- Invalid message envelopes.
+- Missing required headers.
 
-Adapter cần chuyển lỗi giao thức thành mô hình lỗi thống nhất.
+Adapters must translate protocol errors into the unified error model.
 
-### 3.5. Lỗi xác thực và phân quyền
+### 3.5. Authentication and Authorization Errors
 
-401 thường biểu thị thông tin xác thực thiếu hoặc không hợp lệ. 403 biểu thị danh tính đã được xác thực nhưng không có quyền. Với các protocol khác, mã lỗi có thể khác nhưng semantics cần được giữ khi ánh xạ.
+401 typically indicates missing or invalid credentials. 403 indicates an authenticated identity lacking permissions. Other protocols use different codes, yet semantics must be preserved during mapping.
 
-### 3.6. Lỗi dữ liệu và schema
+### 3.6. Data and Schema Errors
 
-Một hệ thống ngoài có thể trả dữ liệu sai kiểu, thiếu field, enum mới hoặc timestamp không đúng format. Đây có thể là lỗi contract, dữ liệu nguồn hoặc thay đổi phiên bản.
+An external system may return wrong types, missing fields, new enum values, or badly formatted timestamps. This may indicate contract errors, bad source data, or version changes.
 
-### 3.7. Lỗi nghiệp vụ
+### 3.7. Business Errors
 
-Ví dụ:
-- Không đủ số dư.
-- Không còn hàng.
-- Đơn hàng đã ở trạng thái terminal.
-- Khách hàng không đủ điều kiện.
-- Giao dịch vượt hạn mức.
+Examples:
+- Insufficient balance.
+- Out of stock.
+- Order already in a terminal state.
+- Ineligible customer.
+- Transaction exceeds limit.
 
-Lỗi nghiệp vụ thường không nên retry tự động nếu trạng thái hoặc input không thay đổi.
+Business errors should normally not be retried automatically unless state or inputs change.
 
-### 3.8. Lỗi một phần
+### 3.8. Partial Failures
 
-Một batch có thể xử lý thành công 8 trong 10 phần tử. Một workflow song song có thể có hai nhánh thành công và một nhánh thất bại. Không nên gộp các trạng thái này thành một lỗi duy nhất mà bỏ mất kết quả đã có.
+A batch may succeed on 8 out of 10 items. A parallel workflow may have two branches succeed and one fail. Never collapse these into a single failure that discards completed work.
 
-## 4. Mô hình lỗi thống nhất
+## 4. Unified Error Model
 
-Mỗi connector có thể nhận lỗi theo định dạng riêng. Một lớp tích hợp nên chuẩn hóa chúng thành một mô hình chung để workflow không phải phụ thuộc vào chi tiết của từng nhà cung cấp.
+Each connector may receive errors in its own format. An integration layer should normalize them into a common model so workflows do not depend on vendor-specific details.
 
-Một kiểu lỗi minh họa:
+Illustrative error type:
 
 ~~~text
 IntegrationError {
@@ -183,57 +183,57 @@ IntegrationError {
 }
 ~~~
 
-### 4.1. Error code
+### 4.1. Error Codes
 
-Error code là định danh ổn định để chương trình phân nhánh. Không nên dùng message tự do làm điều kiện logic vì message có thể đổi theo ngôn ngữ hoặc phiên bản.
+Error codes are stable identifiers for program branching. Never branch on free-form message strings, as messages can change across locales or versions.
 
-Ví dụ:
-- INTEGRATION_TIMEOUT.
-- CONNECTION_UNAVAILABLE.
-- AUTHENTICATION_FAILED.
-- RATE_LIMITED.
-- INVALID_RESPONSE.
-- SCHEMA_MISMATCH.
-- RESOURCE_CONFLICT.
-- BUSINESS_REJECTED.
-- UNKNOWN_OUTCOME.
+Examples:
+- `INTEGRATION_TIMEOUT`.
+- `CONNECTION_UNAVAILABLE`.
+- `AUTHENTICATION_FAILED`.
+- `RATE_LIMITED`.
+- `INVALID_RESPONSE`.
+- `SCHEMA_MISMATCH`.
+- `RESOURCE_CONFLICT`.
+- `BUSINESS_REJECTED`.
+- `UNKNOWN_OUTCOME`.
 
-### 4.2. Category
+### 4.2. Categories
 
-Category gom các lỗi có hành vi tương tự:
-- TRANSIENT.
-- PERMANENT.
-- AUTHENTICATION.
-- AUTHORIZATION.
-- VALIDATION.
-- BUSINESS.
-- PROTOCOL.
-- CAPACITY.
-- UNKNOWN.
+Categories group errors with similar handling behavior:
+- `TRANSIENT`.
+- `PERMANENT`.
+- `AUTHENTICATION`.
+- `AUTHORIZATION`.
+- `VALIDATION`.
+- `BUSINESS`.
+- `PROTOCOL`.
+- `CAPACITY`.
+- `UNKNOWN`.
 
-Một error code có thể thuộc một category. Category hỗ trợ policy tổng quát, còn code hỗ trợ xử lý cụ thể.
+An error code belongs to a category. Categories support general policies, while codes support specific handling.
 
 ### 4.3. Retryable
 
-Thuộc tính retryable là gợi ý từ adapter hoặc connector. Workflow vẫn cần xem xét idempotency, deadline và retry budget trước khi retry.
+The `retryable` flag is a hint from the adapter or connector. Workflows still must evaluate idempotency, deadlines, and retry budgets before retrying.
 
-Không nên hiểu retryable = true là lệnh bắt buộc retry. Nó chỉ cho biết lỗi có thể tạm thời.
+Never interpret `retryable = true` as a mandatory instruction to retry. It only signals that the failure may be temporary.
 
 ### 4.4. Retry-After
 
-Một số service trả thời gian chờ trước khi thử lại. Adapter nên giữ lại thông tin này dưới dạng duration hoặc instant đã chuẩn hóa. Retry policy có thể kết hợp Retry-After với backoff cục bộ.
+Some services return a wait duration before retrying. Adapters should preserve this as a normalized duration or instant. Retry policies can combine `Retry-After` with local backoff.
 
-### 4.5. Cause chain
+### 4.5. Cause Chains
 
-Cause chain giữ lỗi gốc để điều tra, ví dụ IntegrationTimeout do SocketTimeout do ConnectionReset. Cần giới hạn độ sâu và loại bỏ dữ liệu nhạy cảm khỏi message.
+Cause chains preserve underlying errors for investigation, such as `IntegrationTimeout` caused by `SocketTimeout` caused by `ConnectionReset`. Limit chain depth and scrub sensitive data from messages.
 
-### 4.6. Message dành cho người dùng và message dành cho vận hành
+### 4.6. User-Facing vs. Operational Messages
 
-Không nên dùng cùng một chuỗi lỗi nội bộ cho cả API response và log. Message người dùng cần dễ hiểu, không tiết lộ hạ tầng. Log kỹ thuật có thể chứa mã lỗi, service, operation và nguyên nhân đã được lọc an toàn.
+Never use the exact same internal error string for both API responses and logs. User messages should be clear without exposing infrastructure details. Technical logs can retain sanitized codes, services, operations, and root causes.
 
-## 5. Lớp adapter và ranh giới lỗi
+## 5. Adapter Layer and Error Boundaries
 
-Adapter chuyển đổi giữa mô hình nội bộ và protocol của hệ thống ngoài.
+Adapters translate between the internal model and external system protocols.
 
 ~~~text
 Workflow DSL
@@ -251,113 +251,113 @@ Protocol Client
 External System
 ~~~
 
-### 5.1. Adapter chịu trách nhiệm gì?
+### 5.1. What Is the Adapter Responsible For?
 
-Adapter thường:
-- Serialize request theo contract ngoài.
-- Gửi request qua HTTP, message broker hoặc protocol khác.
-- Xác thực và gắn metadata.
-- Parse response.
-- Kiểm tra status và schema.
-- Chuyển lỗi ngoài thành IntegrationError.
-- Giữ correlation ID và external request ID.
-- Áp dụng timeout cấp transport nếu phù hợp.
+Adapters typically:
+- Serialize requests per external contract.
+- Send requests via HTTP, message brokers, or other protocols.
+- Authenticate and attach metadata.
+- Parse responses.
+- Check statuses and schemas.
+- Convert external errors into `IntegrationError`.
+- Preserve correlation IDs and external request IDs.
+- Enforce transport-level timeouts where appropriate.
 
-### 5.2. Không để workflow phụ thuộc lỗi riêng của vendor
+### 5.2. Keep Workflows Independent of Vendor-Specific Errors
 
-Nếu mỗi workflow phải kiểm tra các mã lỗi riêng của từng nhà cung cấp, logic tích hợp sẽ bị phân tán và khó thay thế connector.
+If every workflow checks vendor-specific error codes directly, integration logic scatters and connectors become hard to replace.
 
-Adapter nên ánh xạ lỗi vendor thành code nội bộ ổn định. Chi tiết vendor vẫn có thể được lưu trong cause hoặc details đã lọc.
+Adapters should map vendor errors to stable internal codes. Vendor details can remain inside sanitized `cause` or `details`.
 
-### 5.3. Anti-corruption layer
+### 5.3. Anti-Corruption Layer
 
-Anti-corruption layer ngăn mô hình dữ liệu và lỗi của hệ thống ngoài làm biến dạng domain model nội bộ. Nó chuyển đổi thuật ngữ, trạng thái, kiểu dữ liệu và semantics giữa hai hệ thống.
+An anti-corruption layer prevents external data models and errors from distorting internal domain models. It translates terminology, statuses, data types, and semantics between systems.
 
-Ví dụ, provider trả trạng thái PAYMENT_DECLINED, còn domain model nội bộ dùng PaymentRejected với reason code được chuẩn hóa.
+For instance, a provider returns `PAYMENT_DECLINED`, while the internal domain model uses `PaymentRejected` with standardized reason codes.
 
-### 5.4. Contract rõ ràng
+### 5.4. Explicit Contracts
 
-Integration contract cần xác định operation, request schema, response schema, error schema, timeout mặc định, authentication, retry semantics và version. Adapter không nên tự đoán hành vi khi contract thiếu thông tin.
+Integration contracts must define operations, request schemas, response schemas, error schemas, default timeouts, authentication, retry semantics, and versions. Adapters should not guess behavior when contracts omit details.
 
-## 6. Ánh xạ lỗi từ protocol sang domain
+## 6. Mapping Protocol Errors to Domain Errors
 
-Một hệ thống ngoài có thể dùng HTTP, SOAP, gRPC hoặc message broker. Mỗi protocol có cách biểu diễn lỗi khác nhau.
+External systems may use HTTP, SOAP, gRPC, or message brokers. Each protocol represents errors differently.
 
 ### 6.1. HTTP
 
-HTTP status code là tín hiệu quan trọng nhưng không đủ để xác định toàn bộ semantics.
+HTTP status codes are important signals, yet insufficient to capture full semantics alone.
 
-Ví dụ:
-- 400 có thể là lỗi request.
-- 401 là authentication.
-- 403 là authorization.
-- 404 là không tìm thấy.
-- 409 là conflict.
-- 429 là rate limit.
-- 500 hoặc 503 có thể là lỗi server tạm thời hoặc không rõ.
-- 504 có thể biểu thị gateway timeout.
+Examples:
+- 400 may indicate a bad request.
+- 401 is authentication.
+- 403 is authorization.
+- 404 is not found.
+- 409 is conflict.
+- 429 is rate limiting.
+- 500 or 503 may indicate temporary or unknown server errors.
+- 504 may indicate gateway timeout.
 
-Adapter cần đọc thêm error body và contract của provider để phân loại chính xác.
+Adapters must also inspect the error body and provider contract to classify accurately.
 
-### 6.2. SOAP Fault
+### 6.2. SOAP Faults
 
-SOAP có thể trả Fault code, reason và detail. Adapter nên parse các trường này, ánh xạ Fault code sang error category và giữ correlation hoặc provider request ID nếu có.
+SOAP can return Fault codes, reasons, and details. Adapters should parse these fields, map Fault codes to error categories, and retain correlation or provider request IDs if present.
 
 ### 6.3. gRPC
 
-gRPC có status code như UNAVAILABLE, DEADLINE_EXCEEDED, INVALID_ARGUMENT, PERMISSION_DENIED và NOT_FOUND. Không nên ánh xạ tất cả status khác OK thành cùng một lỗi generic.
+gRPC defines status codes such as `UNAVAILABLE`, `DEADLINE_EXCEEDED`, `INVALID_ARGUMENT`, `PERMISSION_DENIED`, and `NOT_FOUND`. Never map all non-`OK` statuses to a single generic error.
 
-### 6.4. Message broker
+### 6.4. Message Brokers
 
-Broker có thể báo:
-- Publish failure.
-- Negative acknowledgement.
-- Consumer timeout.
-- Message lock expired.
-- Poison message.
-- Dead-letter routing failure.
+Brokers may report:
+- Publish failures.
+- Negative acknowledgements.
+- Consumer timeouts.
+- Expired message locks.
+- Poison messages.
+- Dead-letter routing failures.
 
-Lỗi publish khác với lỗi xử lý message ở consumer. Cần giữ rõ giai đoạn nào thất bại.
+Publish errors differ from consumer message-processing errors. Keep clear which stage failed.
 
-### 6.5. Database
+### 6.5. Databases
 
-Database error có thể gồm constraint violation, deadlock, serialization failure, connection loss hoặc query timeout. Một số có thể retry transaction; một số cần sửa dữ liệu hoặc query.
+Database errors can include constraint violations, deadlocks, serialization failures, connection drops, or query timeouts. Some allow retrying transactions; others require fixing data or queries.
 
-### 6.6. Bảng ánh xạ minh họa
+### 6.6. Illustrative Mapping Table
 
-| Lỗi ngoài | Lỗi nội bộ | Hành vi thường cân nhắc |
+| External error | Internal error | Typical handling to consider |
 |---|---|---|
-| HTTP 429 | RATE_LIMITED | Chờ theo Retry-After |
-| HTTP 503 | TEMPORARY_UNAVAILABLE | Retry có giới hạn |
-| HTTP 401 | AUTHENTICATION_FAILED | Refresh credential nếu được phép |
-| HTTP 403 | AUTHORIZATION_FAILED | Dừng và báo quyền |
-| HTTP 409 | RESOURCE_CONFLICT | Đọc lại hoặc xử lý conflict |
-| gRPC DEADLINE_EXCEEDED | INTEGRATION_TIMEOUT | Kiểm tra unknown outcome |
-| gRPC INVALID_ARGUMENT | INVALID_REQUEST | Sửa payload |
-| DB deadlock | TRANSIENT_DATABASE_CONFLICT | Retry transaction an toàn |
-| Invalid JSON | INVALID_RESPONSE | Báo lỗi contract, không retry mù |
+| HTTP 429 | RATE_LIMITED | Wait per Retry-After |
+| HTTP 503 | TEMPORARY_UNAVAILABLE | Bounded retry |
+| HTTP 401 | AUTHENTICATION_FAILED | Refresh credentials if permitted |
+| HTTP 403 | AUTHORIZATION_FAILED | Halt and report permission error |
+| HTTP 409 | RESOURCE_CONFLICT | Reload or resolve conflict |
+| gRPC DEADLINE_EXCEEDED | INTEGRATION_TIMEOUT | Check for unknown outcome |
+| gRPC INVALID_ARGUMENT | INVALID_REQUEST | Fix payload |
+| DB deadlock | TRANSIENT_DATABASE_CONFLICT | Safely retry transaction |
+| Invalid JSON | INVALID_RESPONSE | Report contract error, do not retry blindly |
 
-Bảng này chỉ là quy tắc khởi đầu. Semantics cuối cùng phải theo contract của từng operation.
+This table is only a starting rule. Final semantics must follow each operation's contract.
 
-## 7. Timeout và deadline
+## 7. Timeouts and Deadlines
 
-Timeout giới hạn thời gian một thao tác được phép chờ. Không có timeout, một workflow có thể bị treo vô hạn khi hệ thống ngoài không phản hồi.
+Timeouts cap how long an operation may wait. Without timeouts, a workflow can hang indefinitely when an external system stops responding.
 
-### 7.1. Connect timeout
+### 7.1. Connect Timeout
 
-Connect timeout giới hạn thời gian thiết lập kết nối. Nó khác với thời gian chờ response sau khi kết nối đã được tạo.
+Caps the time allowed to establish a connection. Separate from waiting for a response after connecting.
 
-### 7.2. Read timeout
+### 7.2. Read Timeout
 
-Read timeout giới hạn thời gian chờ dữ liệu phản hồi hoặc khoảng thời gian giữa các lần nhận dữ liệu, tùy client library.
+Caps the time waiting for response data or between data packets, depending on the client library.
 
-### 7.3. Total request timeout
+### 7.3. Total Request Timeout
 
-Total timeout giới hạn tổng thời gian operation, bao gồm các bước cần thiết theo semantics của client. Đây thường là giới hạn quan trọng đối với workflow.
+Caps overall operation time across required steps per client semantics. This is usually the critical bound for workflows.
 
-### 7.4. Deadline propagation
+### 7.4. Deadline Propagation
 
-Nếu workflow có deadline 30 giây và đã dùng 12 giây ở các bước trước, operation tiếp theo chỉ còn khoảng 18 giây. Truyền deadline còn lại xuống connector và service con giúp tránh tiếp tục xử lý sau khi kết quả không còn hữu ích.
+If a workflow has a 30-second deadline and spent 12 seconds on earlier steps, the next operation only has roughly 18 seconds left. Propagating remaining deadlines down to connectors and sub-services prevents continuing work after results are no longer useful.
 
 ~~~text
 workflow "submit_order" {
@@ -371,21 +371,21 @@ workflow "submit_order" {
 }
 ~~~
 
-### 7.5. Timeout lồng nhau
+### 7.5. Nested Timeouts
 
-Timeout của client, gateway, service và workflow cần được cấu hình có quan hệ rõ. Nếu gateway timeout sau 10 giây nhưng client chờ 60 giây, client có thể chờ một kết quả không bao giờ đến từ gateway.
+Timeouts across clients, gateways, services, and workflows must align cleanly. If a gateway times out after 10 seconds while a client waits 60 seconds, the client waits for a response that will never arrive from the gateway.
 
-### 7.6. Timeout không chứng minh server chưa thực hiện
+### 7.6. Timeout Does Not Prove Server Inaction
 
-Nếu request đã tới server, server có thể tiếp tục xử lý sau khi client timeout. Với operation có tác dụng phụ, cần idempotency key hoặc query trạng thái để giải quyết kết quả không chắc chắn.
+If a request reached the server, the server may continue processing after the client times out. For operations with side effects, use idempotency keys or status queries to resolve uncertain outcomes.
 
-### 7.7. Chọn timeout
+### 7.7. Choosing Timeouts
 
-Timeout nên dựa trên latency thực tế, SLA, deadline của workflow và khả năng của hệ thống đích. Timeout quá ngắn tạo lỗi giả; timeout quá dài giữ tài nguyên và làm chậm phục hồi.
+Timeouts should reflect real latency, SLAs, workflow deadlines, and target system capacity. Overly short timeouts cause false errors; overly long timeouts tie up resources and slow recovery.
 
-## 8. Retry có kiểm soát
+## 8. Controlled Retries
 
-Retry là gửi lại operation sau một lỗi được xem là có thể phục hồi.
+Retries re-send an operation after an error considered recoverable.
 
 ~~~text
 retry {
@@ -397,44 +397,44 @@ retry {
 }
 ~~~
 
-### 8.1. Chỉ retry lỗi phù hợp
+### 8.1. Retry Only Appropriate Errors
 
-Có thể cân nhắc retry:
-- Connection reset.
-- Temporary unavailable.
-- Một số timeout.
-- Rate limit sau thời gian chờ.
-- Một số lỗi conflict tạm thời có thể giải quyết bằng retry transaction.
+Candidates to retry:
+- Connection resets.
+- Temporary unavailability.
+- Certain timeouts.
+- Rate limits after waiting.
+- Certain transient conflicts resolvable by retrying transactions.
 
-Không nên retry mù:
-- Invalid input.
-- Authentication bị thu hồi.
-- Authorization denied.
-- Business rejection.
-- Schema mismatch.
-- Unsupported operation.
+Avoid blindly retrying:
+- Invalid inputs.
+- Revoked authentication.
+- Authorization denials.
+- Business rejections.
+- Schema mismatches.
+- Unsupported operations.
 
-### 8.2. Exponential backoff
+### 8.2. Exponential Backoff
 
-Thời gian chờ tăng theo số lần thử:
+Wait times grow with attempt count:
 
 \[
 delay_n = \min(maxDelay,\ initialDelay \times 2^{n-1})
 \]
 
-Ví dụ initialDelay 200 ms:
-- Lần retry 1: 200 ms.
-- Lần retry 2: 400 ms.
-- Lần retry 3: 800 ms.
-- Lần retry 4: 1.6 giây.
+Example with `initialDelay` = 200 ms:
+- Retry 1: 200 ms.
+- Retry 2: 400 ms.
+- Retry 3: 800 ms.
+- Retry 4: 1.6 seconds.
 
-Giới hạn maxDelay để thời gian chờ không tăng vô hạn.
+Cap `maxDelay` so wait times do not grow unboundedly.
 
 ### 8.3. Jitter
 
-Nếu nhiều client cùng retry theo lịch giống nhau, chúng có thể tạo một đợt tải mới cùng thời điểm. Jitter thêm độ ngẫu nhiên vào delay để phân tán request.
+If many clients retry on identical schedules, they can trigger synchronized load spikes. Jitter adds randomness to delays to spread requests out.
 
-Một dạng full jitter:
+One form of full jitter:
 
 \[
 delay = random(0,\ cappedExponentialDelay)
@@ -442,37 +442,37 @@ delay = random(0,\ cappedExponentialDelay)
 
 ### 8.4. Retry-After
 
-Nếu server gửi Retry-After, client nên tôn trọng hướng dẫn đó trong giới hạn deadline và policy của mình. Không nên retry sớm hơn chỉ vì backoff cục bộ nhỏ hơn.
+If the server sends `Retry-After`, clients should honor it within their deadline and policy limits. Never retry sooner just because local backoff is shorter.
 
-### 8.5. Max attempts
+### 8.5. Max Attempts
 
-Cần xác định maxAttempts có bao gồm lần gọi đầu hay chỉ số lần retry. Ví dụ maxAttempts = 3 thường có nghĩa tối đa ba lần gọi tổng cộng, nhưng DSL phải nói rõ.
+Clarify whether `maxAttempts` includes the initial call or only retry attempts. For example, `maxAttempts = 3` commonly means up to three total calls, though the DSL must document it explicitly.
 
-### 8.6. Retry budget
+### 8.6. Retry Budgets
 
-Retry budget giới hạn tổng số retry trong một khoảng thời gian hoặc trên một tỷ lệ request. Khi service đang quá tải, retry budget giúp tránh khuếch đại tải.
+Retry budgets cap total retries within a period or as a ratio of requests. When a service is overloaded, retry budgets prevent amplifying load.
 
-### 8.7. Retry phải tôn trọng deadline
+### 8.7. Retries Must Respect Deadlines
 
-Không bắt đầu một lần retry nếu thời gian còn lại không đủ để thực hiện operation và trả kết quả hữu ích.
+Never start a retry if remaining time is insufficient to execute the operation and return a useful result.
 
-### 8.8. Tránh retry ở nhiều tầng
+### 8.8. Avoid Retrying at Multiple Layers
 
-Nếu client, gateway, adapter và service đều retry ba lần, một request có thể tạo ra rất nhiều lời gọi. Chọn một tầng chịu trách nhiệm retry chính hoặc thiết kế ngân sách tổng thể.
+If client, gateway, adapter, and service all retry three times, one request can trigger a massive multiplication of calls. Designate a single layer primarily responsible for retries or budget retries globally.
 
-## 9. Idempotency và kết quả không chắc chắn
+## 9. Idempotency and Uncertain Outcomes
 
-Idempotency là thuộc tính quan trọng khi retry operation có tác dụng phụ.
+Idempotency is critical when retrying operations with side effects.
 
-### 9.1. Idempotent operation
+### 9.1. Idempotent Operations
 
-Một operation idempotent có thể được thực hiện lặp lại mà trạng thái cuối cùng không thay đổi so với thực hiện một lần, theo semantics đã định.
+An idempotent operation can be repeated while leaving final state identical to running it once, per defined semantics.
 
-GET thường idempotent. PUT có thể idempotent nếu nó đặt tài nguyên về một biểu diễn xác định. POST tạo thanh toán thường không idempotent nếu không có cơ chế hỗ trợ.
+GET is typically idempotent. PUT can be idempotent when setting a resource to a fixed representation. POST creating a payment is typically not idempotent without explicit support.
 
-### 9.2. Idempotency key
+### 9.2. Idempotency Keys
 
-Client gửi key duy nhất cho một thao tác logic:
+Clients send a unique key per logical operation:
 
 ~~~http
 POST /payments
@@ -486,38 +486,38 @@ Content-Type: application/json
 }
 ~~~
 
-Server lưu kết quả theo key. Khi nhận request lặp với cùng key và cùng nội dung, server có thể trả lại kết quả trước đó.
+The server stores results by key. On receiving a repeated request with the same key and identical content, the server can return the previous result.
 
-### 9.3. Key và payload không khớp
+### 9.3. Key and Payload Mismatches
 
-Nếu cùng key được gửi với payload khác, server nên trả conflict hoặc lỗi tương ứng. Không nên âm thầm xem đây là cùng một thao tác.
+If the same key arrives with a different payload, the server should return a conflict or error. Never silently treat it as the same operation.
 
-### 9.4. Deduplication window
+### 9.4. Deduplication Windows
 
-Server cần định nghĩa thời gian lưu key và kết quả. Sau khi key hết hạn, request cũ có thể bị xem như thao tác mới. Client cần biết giới hạn này.
+Servers must define how long keys and results are retained. Once a key expires, an older request might be treated as new. Clients must understand this window.
 
-### 9.5. Unknown outcome
+### 9.5. Unknown Outcomes
 
-Nếu client timeout sau khi gửi request:
-1. Dùng cùng idempotency key để retry nếu contract hỗ trợ.
-2. Hoặc truy vấn trạng thái operation bằng external reference.
-3. Chỉ tạo thao tác mới khi đã xác định thao tác cũ chưa thành công hoặc đã được xử lý an toàn.
+If a client times out after sending a request:
+1. Retry using the same idempotency key if the contract supports it.
+2. Or query operation status using an external reference.
+3. Only initiate a new operation once confirmed the previous one did not succeed or was safely resolved.
 
-### 9.6. Exactly-once
+### 9.6. Exactly-Once
 
-Trong hệ thống phân tán, không nên hứa exactly-once execution một cách chung chung. Thực tế thường kết hợp at-least-once delivery, idempotent processing, deduplication và transaction boundary để đạt hiệu ứng nghiệp vụ một lần trong phạm vi xác định.
+In distributed systems, never broadly promise exactly-once execution. In practice, at-least-once delivery is combined with idempotent processing, deduplication, and transaction boundaries to achieve a single business effect within a defined scope.
 
-## 10. Circuit breaker
+## 10. Circuit Breakers
 
-Circuit breaker ngăn ứng dụng tiếp tục gọi một service đang liên tục thất bại.
+Circuit breakers prevent applications from continuously calling a consistently failing service.
 
-### 10.1. Ba trạng thái
+### 10.1. Three States
 
-- **CLOSED:** request được phép đi qua; lỗi được thống kê.
-- **OPEN:** request bị chặn ngay hoặc trả lỗi nhanh.
-- **HALF_OPEN:** cho một số request thử nghiệm đi qua để kiểm tra service đã phục hồi chưa.
+- **CLOSED:** requests pass through; failures are counted.
+- **OPEN:** requests are blocked immediately or fail fast.
+- **HALF_OPEN:** lets a limited number of test requests through to check whether the service has recovered.
 
-Luồng trạng thái:
+State flow:
 
 ~~~text
 CLOSED
@@ -535,41 +535,41 @@ HALF_OPEN
 OPEN
 ~~~
 
-### 10.2. Ngưỡng mở circuit
+### 10.2. Trip Thresholds
 
-Circuit có thể mở khi tỷ lệ lỗi vượt ngưỡng trong một cửa sổ thời gian, số lỗi liên tiếp vượt giới hạn hoặc latency quá cao. Cần bỏ qua các lỗi không phản ánh sức khỏe service, chẳng hạn validation error từ client.
+A circuit can open when error rates cross a threshold in a time window, consecutive errors exceed a limit, or latency spikes excessively. Exclude errors that do not reflect service health, such as client validation errors.
 
-### 10.3. Reset timeout
+### 10.3. Reset Timeout
 
-Sau một khoảng thời gian, circuit chuyển HALF_OPEN để thử service. Nếu probe thành công, circuit đóng lại. Nếu thất bại, circuit mở lại.
+After a cooldown period, the circuit transitions to `HALF_OPEN` to test the service. If probes succeed, it closes; if they fail, it opens again.
 
-### 10.4. Fallback khi circuit mở
+### 10.4. Fallbacks When Open
 
-Workflow có thể dùng cache nếu dữ liệu đủ mới, trả trạng thái pending, chuyển sang manual processing, dùng provider dự phòng hoặc từ chối nhanh với lỗi tạm thời.
+Workflows can use cached data if fresh enough, return a pending status, route to manual processing, switch to a backup provider, or fail fast with a temporary error.
 
-Fallback phải phù hợp nghiệp vụ. Không nên dùng dữ liệu cũ cho một thao tác cần độ chính xác tuyệt đối.
+Fallbacks must fit business needs. Never serve stale data for operations requiring absolute accuracy.
 
-### 10.5. Circuit breaker không thay thế timeout
+### 10.5. Circuit Breakers Do Not Replace Timeouts
 
-Một request đơn lẻ vẫn có thể treo nếu không có timeout. Circuit breaker thường cần timeout để phát hiện lỗi và cần metrics để đánh giá sức khỏe.
+Individual requests can still hang without timeouts. Circuit breakers usually rely on timeouts to detect failures and metrics to assess health.
 
-### 10.6. Circuit breaker theo dependency
+### 10.6. Per-Dependency Circuit Breakers
 
-Có thể dùng breaker riêng theo service, operation hoặc endpoint. Breaker quá rộng có thể chặn cả operation khỏe mạnh; breaker quá nhỏ có thể tạo quá nhiều state và khó vận hành.
+Use separate breakers per service, operation, or endpoint. Too broad a breaker blocks healthy operations; too granular creates excessive state and operational complexity.
 
-## 11. Bulkhead và giới hạn concurrency
+## 11. Bulkheads and Concurrency Limits
 
-Bulkhead cô lập tài nguyên để sự cố ở một dependency không làm sụp toàn bộ ứng dụng.
+Bulkheads isolate resources so failures in one dependency cannot bring down the entire application.
 
-### 11.1. Connection pool riêng
+### 11.1. Separate Connection Pools
 
-Dịch vụ thanh toán và dịch vụ báo cáo có thể dùng connection pool riêng. Khi báo cáo chậm, nó không chiếm hết connection của thanh toán.
+Payment and reporting services can use separate connection pools. When reporting slows down, it cannot exhaust payment connections.
 
-### 11.2. Worker pool riêng
+### 11.2. Separate Worker Pools
 
-Các integration có đặc điểm latency khác nhau có thể dùng worker pool riêng hoặc quota riêng.
+Integrations with distinct latency profiles can use separate worker pools or separate quotas.
 
-### 11.3. Giới hạn in-flight request
+### 11.3. Limiting In-Flight Requests
 
 ~~~text
 integration "payment" {
@@ -578,72 +578,72 @@ integration "payment" {
 }
 ~~~
 
-Khi đạt giới hạn, request mới có thể chờ, bị từ chối nhanh hoặc được đưa vào queue bền vững theo policy.
+When limits are reached, new requests can wait, fail fast, or enter a durable queue per policy.
 
-### 11.4. Queue limit
+### 11.4. Queue Limits
 
-Queue không giới hạn có thể làm bộ nhớ tăng vô hạn và khiến request chờ lâu hơn deadline. Queue limit giúp hệ thống từ chối sớm khi không còn khả năng xử lý.
+Unbounded queues allow memory to grow without limit and force requests to wait past deadlines. Queue limits let systems reject early when capacity is exhausted.
 
-### 11.5. Bulkhead và fairness
+### 11.5. Bulkheads and Fairness
 
-Quota theo tenant hoặc workflow giúp một khách hàng không chiếm toàn bộ capacity của dependency.
+Per-tenant or per-workflow quotas prevent a single customer from consuming an entire dependency's capacity.
 
-## 12. Rate limiting và backpressure
+## 12. Rate Limiting and Backpressure
 
-Rate limiting giới hạn tốc độ request. Backpressure điều chỉnh tốc độ producer theo khả năng xử lý của consumer.
+Rate limiting caps request rates. Backpressure throttles producer speed to match consumer processing capacity.
 
-### 12.1. Rate limit
+### 12.1. Rate Limits
 
-Provider có thể cho phép 100 request mỗi phút. Vượt giới hạn có thể trả 429 hoặc một mã lỗi riêng.
+A provider may allow 100 requests per minute. Exceeding the limit may return 429 or a custom error code.
 
-### 12.2. Token bucket
+### 12.2. Token Bucket
 
-Token bucket cho phép một lượng request bùng nổ trong giới hạn bucket, đồng thời duy trì tốc độ trung bình. Mỗi request tiêu thụ một token; token được bổ sung theo thời gian.
+Token buckets allow bursts up to bucket capacity while maintaining an average rate. Each request consumes a token; tokens refill over time.
 
-### 12.3. Leaky bucket
+### 12.3. Leaky Bucket
 
-Leaky bucket xử lý request theo tốc độ ổn định, giúp làm phẳng burst. Nó có thể phù hợp với hệ thống cần tải đều.
+Leaky buckets process requests at a steady rate, smoothing bursts. Suits systems requiring uniform load.
 
 ### 12.4. Backpressure
 
-Nếu consumer xử lý chậm, producer nên giảm tốc độ gửi hoặc tạm dừng phát sinh thêm công việc. Với stream hoặc message queue, backpressure giúp tránh buffer tăng vô hạn.
+If consumers fall behind, producers should slow down or pause generating new work. For streams or message queues, backpressure prevents unbounded buffer growth.
 
-### 12.5. Phối hợp với retry
+### 12.5. Coordinating with Retries
 
-Retry làm tăng lượng request. Rate limiting và retry policy phải được thiết kế cùng nhau. Nếu provider đang trả 429, retry ngay có thể làm tình trạng tệ hơn.
+Retries increase request volume. Rate limiting and retry policies must be designed together. If a provider returns 429, immediate retries worsen the overload.
 
-## 13. Fallback và chế độ suy giảm
+## 13. Fallbacks and Degraded Mode
 
-Fallback là hành vi thay thế khi dependency chính không sẵn sàng.
+A fallback is an alternative behavior when the primary dependency is unavailable.
 
-Ví dụ:
-- Đọc từ cache khi dịch vụ catalog tạm thời lỗi.
-- Dùng phương thức giao hàng mặc định khi dịch vụ tính phí không phản hồi.
-- Lưu yêu cầu vào queue để xử lý sau.
-- Chuyển một quyết định sang manual review.
-- Trả kết quả một phần và đánh dấu dữ liệu còn thiếu.
+Examples:
+- Reading from cache when the catalog service briefly fails.
+- Using a default shipping method when the rate calculator stops responding.
+- Enqueueing requests for later processing.
+- Routing decisions to manual review.
+- Returning partial results while flagging missing data.
 
-### 13.1. Fallback cần được định nghĩa theo nghiệp vụ
+### 13.1. Business-Defined Fallbacks
 
-Fallback giá vận chuyển bằng 0 có thể gây thất thoát. Fallback dùng giá ước tính có thể chấp nhận nếu response ghi rõ đó là provisional quote.
+Falling back to a shipping fee of 0 can cause financial loss. Falling back to an estimated fee may be acceptable if the response explicitly marks it as a provisional quote.
 
-### 13.2. Cache fallback
+### 13.2. Cache Fallbacks
 
-Cần xác định TTL, độ cũ tối đa được chấp nhận, cache miss behavior, cách đánh dấu dữ liệu stale và có được dùng cache cho thao tác ghi hay không.
+Define TTL, maximum acceptable staleness, cache miss behavior, stale-data flags, and whether cached data may ever inform write operations.
 
-### 13.3. Degraded mode
+### 13.3. Degraded Mode
 
-Một ứng dụng có thể tiếp tục một số chức năng khi một dependency lỗi. DSL nên cho phép biểu diễn rõ phần chức năng nào bị suy giảm và phần nào phải dừng.
+An application can continue serving certain features while a dependency fails. The DSL should clearly express which features degrade and which must halt.
 
-### 13.4. Không che giấu lỗi
+### 13.4. Never Mask Errors
 
-Nếu fallback được sử dụng, log và response nên ghi nhận trạng thái degraded. Nếu không, người vận hành có thể nghĩ hệ thống đang hoạt động bình thường trong khi dữ liệu bị cũ hoặc thiếu.
+When a fallback activates, logs and responses should record the degraded status. Otherwise, operators may believe the system is healthy while serving stale or incomplete data.
 
-## 14. Partial failure và batch integration
+## 14. Partial Failures and Batch Integration
 
-Một operation tích hợp có thể chứa nhiều phần tử. Không phải tất cả đều thành công hoặc thất bại cùng nhau.
+An integration operation may involve multiple items. Not all items necessarily succeed or fail together.
 
-Ví dụ request batch:
+Example batch request:
 
 ~~~json
 {
@@ -655,7 +655,7 @@ Ví dụ request batch:
 }
 ~~~
 
-Response một phần:
+Partial response:
 
 ~~~json
 {
@@ -671,87 +671,87 @@ Response một phần:
 }
 ~~~
 
-### 14.1. Atomic batch
+### 14.1. Atomic Batches
 
-Atomic batch bảo đảm toàn bộ thao tác thành công hoặc không thao tác nào được commit. Điều này chỉ có thể thực hiện nếu hệ thống hỗ trợ transaction phù hợp.
+Atomic batches guarantee all items succeed or none commit. This works only if the target system supports an appropriate transaction mechanism.
 
-### 14.2. Non-atomic batch
+### 14.2. Non-Atomic Batches
 
-Non-atomic batch cho phép mỗi phần tử có kết quả riêng. Client cần đọc từng kết quả và chỉ retry phần thất bại.
+Non-atomic batches permit per-item outcomes. Clients must inspect individual results and retry only failed items.
 
-### 14.3. Không retry toàn bộ batch một cách mù quáng
+### 14.3. Do Not Blindly Retry Entire Batches
 
-Nếu hai phần tử đã thành công và một phần tử lỗi, gửi lại toàn bộ batch có thể tạo tác dụng phụ trùng. Dùng item ID, idempotency key theo phần tử hoặc endpoint kiểm tra trạng thái.
+If two items succeeded and one failed, resending the whole batch can duplicate side effects. Use item IDs, per-item idempotency keys, or status-lookup endpoints.
 
-### 14.4. Kết quả một phần trong workflow
+### 14.4. Partial Results in Workflows
 
-Workflow có thể lưu kết quả thành công, đưa phần thất bại vào retry queue và tiếp tục khi đạt điều kiện. Cần có policy rõ cho trường hợp không bao giờ đạt đủ kết quả.
+Workflows can persist successful results, send failed items to a retry queue, and continue once conditions are met. Define clear policies for items that never succeed.
 
-## 15. Transaction và lỗi phân tán
+## 15. Distributed Transactions and Failures
 
-Một transaction database thường không bao phủ được nhiều hệ thống độc lập. Khi tích hợp nhiều service, cần xác định consistency model và cách phục hồi.
+A single database transaction typically cannot span independent systems. When integrating multiple services, define consistency models and recovery paths.
 
-### 15.1. Local transaction
+### 15.1. Local Transactions
 
-Một adapter có thể dùng transaction trong một database để cập nhật trạng thái nội bộ và ghi outbox event cùng lúc.
+An adapter can use a transaction in one database to update internal state and write an outbox event together.
 
-### 15.2. Distributed transaction
+### 15.2. Distributed Transactions
 
-Một số hệ thống hỗ trợ distributed transaction hoặc two-phase commit. Cơ chế này có thể giữ tính nguyên tử nhưng tăng coupling, latency và yêu cầu hỗ trợ từ mọi participant.
+Some systems support distributed transactions or two-phase commit. This preserves atomicity at the cost of coupling, latency, and universal participant support.
 
-### 15.3. Saga
+### 15.3. Sagas
 
-Saga chia quy trình thành nhiều local transaction. Mỗi bước có thể có compensation để xử lý khi bước sau thất bại.
+Sagas divide processes into local transactions. Each step can define compensation to run when a later step fails.
 
-Ví dụ:
-1. Giữ hàng.
+For example:
+1. Reserve stock.
 2. Authorize payment.
-3. Tạo shipment.
+3. Create shipment.
 4. Commit order.
 
-Nếu bước tạo shipment thất bại, workflow có thể void payment và release inventory theo policy.
+If shipment creation fails, the workflow can void payment and release inventory per policy.
 
-### 15.4. Compensation không phải rollback hoàn hảo
+### 15.4. Compensation Is Not Perfect Rollback
 
-Một email đã gửi không thể thu hồi. Một khoản tiền đã capture có thể cần refund thay vì xóa transaction. Compensation là hành động nghiệp vụ mới và có thể thất bại.
+An email already sent cannot be unsent. Captured funds may require a refund rather than deleting a transaction. Compensation is a new business action and can itself fail.
 
-### 15.5. Thứ tự compensation
+### 15.5. Compensation Order
 
-Có thể chạy bù theo thứ tự ngược với các bước đã commit hoặc theo dependency graph. Không nên giả định mọi compensation đều có thể chạy song song.
+Compensations can run in reverse commit order or along a dependency graph. Never assume all compensations can safely run in parallel.
 
-### 15.6. Manual recovery
+### 15.6. Manual Recovery
 
-Nếu compensation thất bại, lưu trạng thái cần can thiệp và cung cấp thao tác vận hành có audit. Không đánh dấu Saga thành công chỉ vì đã gửi yêu cầu compensation.
+If compensation fails, persist an intervention-required state and provide audited operational controls. Never mark a Saga successful simply because a compensation request was sent.
 
-## 16. Outbox, Inbox và message delivery
+## 16. Outbox, Inbox, and Message Delivery
 
-Message broker có thể giao message nhiều lần hoặc consumer có thể crash trong lúc xử lý.
+Message brokers may deliver messages multiple times, or consumers may crash mid-processing.
 
-### 16.1. Transactional outbox
+### 16.1. Transactional Outbox
 
-Ứng dụng ghi business state và event vào cùng một database transaction. Một publisher riêng đọc outbox rồi gửi event tới broker.
+The application writes business state and events in the same database transaction. A separate publisher reads the outbox and sends events to the broker.
 
-Điều này tránh tình huống database commit thành công nhưng event không được publish vì process crash ở giữa.
+This avoids situations where the database commits but the event never publishes due to a mid-flight crash.
 
-### 16.2. Inbox và deduplication
+### 16.2. Inbox and Deduplication
 
-Consumer lưu message ID đã xử lý. Khi nhận message trùng, consumer có thể bỏ qua hoặc trả lại kết quả trước đó theo semantics.
+Consumers persist processed message IDs. When receiving duplicates, consumers can skip processing or return prior results per semantics.
 
-### 16.3. Acknowledgement
+### 16.3. Acknowledgements
 
-Chỉ acknowledge message sau khi xử lý và commit theo quy tắc đã định. Ack quá sớm có thể làm mất message; ack quá muộn có thể tạo redelivery.
+Acknowledge messages only after processing and committing per policy. Acking too early risks losing messages; acking too late causes redeliveries.
 
-### 16.4. Poison message
+### 16.4. Poison Messages
 
-Message luôn gây lỗi có thể bị retry vô hạn. Sau ngưỡng nhất định, chuyển nó sang dead-letter queue cùng error metadata để điều tra và replay sau khi sửa mapping.
+Messages that always fail can retry endlessly. After a threshold, move them to a dead-letter queue along with error metadata for investigation and replay after mapping fixes.
 
 ### 16.5. Ordering
 
-Nếu các event phải được xử lý theo thứ tự, cần partition key hoặc sequence number. Retry và redelivery có thể làm thứ tự thay đổi nếu không có cơ chế phù hợp.
+If events must be processed in order, use partition keys or sequence numbers. Retries and redeliveries can alter order without safeguards.
 
-## 17. Ánh xạ lỗi sang luồng DSL
+## 17. Mapping Errors to DSL Flows
 
-DSL nên cho phép chọn nhánh theo error code, category hoặc trạng thái retryable.
+DSLs should allow branching by error code, category, or retryable status.
 
 ~~~text
 integration "get_customer" {
@@ -772,33 +772,33 @@ integration "get_customer" {
 }
 ~~~
 
-### 17.1. Match theo error code
+### 17.1. Match by Error Code
 
-Match theo code ổn định và rõ ràng. Không match theo message text vì message có thể thay đổi.
+Match against stable, explicit codes. Never match against message text, as messages can change.
 
-### 17.2. Match theo category
+### 17.2. Match by Category
 
-Category hữu ích khi muốn policy chung cho nhiều connector, ví dụ mọi lỗi TRANSIENT đều được đưa qua retry policy mặc định.
+Categories help apply uniform policies across connectors, such as routing all `TRANSIENT` errors through a default retry policy.
 
-### 17.3. Thứ tự handler
+### 17.3. Handler Precedence
 
-Nếu handler có thể match cả category lẫn code cụ thể, DSL cần quy định thứ tự ưu tiên. Thường handler cụ thể hơn được xét trước, sau đó mới đến handler tổng quát.
+If handlers can match both a category and a specific code, the DSL must define precedence. Typically specific handlers run before general handlers.
 
-### 17.4. Catch và rethrow
+### 17.4. Catch and Rethrow
 
-Handler có thể xử lý lỗi, chuyển đổi lỗi hoặc rethrow. Cần giữ cause chain để không mất nguyên nhân gốc.
+Handlers can resolve, transform, or rethrow errors. Preserve cause chains so original causes are not lost.
 
-### 17.5. Error scope
+### 17.5. Error Scope
 
-Một lỗi có thể được xử lý ở operation cụ thể, integration block, workflow step, toàn workflow hoặc global runtime policy. Policy cục bộ nên override policy chung theo quy tắc rõ ràng.
+Errors can be handled per operation, integration block, workflow step, entire workflow, or global runtime policy. Local policies should override general ones under clear rules.
 
-### 17.6. Error handler không được che lỗi ngoài ý muốn
+### 17.6. Error Handlers Must Not Suppress Unintended Errors
 
-Một handler otherwise có thể ghi log và chuyển sang fallback, nhưng nếu mọi lỗi đều bị biến thành thành công giả, hệ thống sẽ khó phát hiện dữ liệu sai. Cần phân biệt recovered error và suppressed error.
+An `otherwise` handler may log and fall back, yet turning every error into a fake success makes data bugs invisible. Distinguish recovered errors from suppressed errors.
 
-## 18. Ví dụ DSL cho retry và circuit breaker
+## 18. DSL Example for Retries and Circuit Breakers
 
-Một integration block có thể khai báo nhiều policy:
+An integration block can declare multiple policies:
 
 ~~~text
 integration "shipping_quote" {
@@ -843,43 +843,43 @@ integration "shipping_quote" {
 }
 ~~~
 
-### 18.1. Phối hợp policy
+### 18.1. Policy Coordination
 
-Timeout xác định thời gian chờ của mỗi lần gọi. Retry quyết định có thử lại hay không. Circuit breaker quyết định có cho phép request đi qua dependency đang lỗi hay không. Fallback quyết định hành vi thay thế nếu không thể lấy kết quả chính.
+Timeouts bound the wait per attempt. Retries decide whether to try again. Circuit breakers decide whether requests are allowed through to a failing dependency. Fallbacks decide alternative behavior when primary results are unavailable.
 
-### 18.2. Tránh retry khi circuit đã mở
+### 18.2. Avoid Retrying When Circuit Is Open
 
-Nếu circuit OPEN, request thường bị fail fast. Không nên tiếp tục retry liên tục bên trong cùng operation khi breaker đang chặn dependency.
+If the circuit is `OPEN`, requests typically fail fast. Do not keep retrying inside the same operation while the breaker blocks the dependency.
 
-### 18.3. Fallback phải ghi trạng thái
+### 18.3. Fallbacks Must Record Status
 
-Nếu dùng cache, kết quả nên có metadata như source = CACHE và stale = true để workflow biết dữ liệu không đến từ provider trực tiếp.
+When using cache, results should include metadata like `source = CACHE` and `stale = true` so the workflow knows the data did not come directly from the provider.
 
-## 19. Authentication refresh và lỗi credential
+## 19. Authentication Refresh and Credential Errors
 
-Credential có thể hết hạn hoặc bị thu hồi trong lúc workflow đang chạy.
+Credentials can expire or be revoked while workflows run.
 
-### 19.1. Token refresh
+### 19.1. Token Refresh
 
-Nếu access token hết hạn và có refresh token hợp lệ, connector có thể refresh rồi retry một lần. Cần tránh nhiều worker đồng thời refresh cùng một credential và ghi đè token mới.
+If an access token expires and a valid refresh token exists, the connector can refresh and retry once. Prevent multiple workers from refreshing the same credential concurrently and overwriting newer tokens.
 
-### 19.2. Không retry vô hạn
+### 19.2. Do Not Retry Infinitely
 
-Nếu refresh token bị thu hồi, retry không giúp ích. Workflow cần dừng, yêu cầu cấu hình lại credential hoặc chuyển sang quy trình xử lý phù hợp.
+If the refresh token is revoked, retrying achieves nothing. The workflow must halt, request reconfiguration, or route to an appropriate resolution flow.
 
-### 19.3. Secret rotation
+### 19.3. Secret Rotation
 
-Khi secret được rotate, connector nên hỗ trợ version hoặc key reference. Log không được ghi secret thô.
+When secrets rotate, connectors should support versions or key references. Logs must never print raw secrets.
 
-### 19.4. Permission change
+### 19.4. Permission Changes
 
-Một token có thể hợp lệ nhưng quyền đã thay đổi. Đây là lỗi authorization, cần báo quyền thiếu thay vì retry.
+A token may be valid while permissions have changed. This is an authorization error; report missing permissions rather than retrying.
 
-## 20. Schema mismatch và lỗi dữ liệu
+## 20. Schema Mismatches and Data Errors
 
-Integration contract có thể lệch với response thực tế.
+Integration contracts can drift from actual responses.
 
-Ví dụ DSL mong đợi:
+Suppose the DSL expects:
 
 ~~~text
 type PaymentResponse {
@@ -889,7 +889,7 @@ type PaymentResponse {
 }
 ~~~
 
-Nhưng provider trả:
+Yet the provider returns:
 
 ~~~json
 {
@@ -899,55 +899,55 @@ Nhưng provider trả:
 }
 ~~~
 
-Có thể cần adapter mapping:
-- id thành paymentId.
-- state thành status.
-- amount string thành Decimal.
+Adapter mapping may be needed:
+- `id` to `paymentId`.
+- `state` to `status`.
+- `amount` string to `Decimal`.
 
-### 20.1. Missing required field
+### 20.1. Missing Required Fields
 
-Nếu paymentId không có, adapter không nên tạo ID rỗng và tiếp tục như thành công. Cần báo INVALID_RESPONSE hoặc SCHEMA_MISMATCH.
+If `paymentId` is missing, the adapter must not invent an empty ID and continue as success. Report `INVALID_RESPONSE` or `SCHEMA_MISMATCH`.
 
-### 20.2. Unknown enum
+### 20.2. Unknown Enums
 
-Provider có thể thêm trạng thái mới. Cần quyết định:
-- Chấp nhận unknown enum dưới dạng UNKNOWN.
-- Giữ raw value để xử lý sau.
-- Từ chối response nếu trạng thái ảnh hưởng quyết định an toàn.
+Providers may add new statuses. Decide whether to:
+- Accept unknown enums as `UNKNOWN`.
+- Preserve the raw value for later handling.
+- Reject the response if the status affects safety-critical decisions.
 
-### 20.3. Type coercion
+### 20.3. Type Coercion
 
-Chuyển chuỗi thành số có thể hợp lệ nếu contract cho phép. Không nên ép kiểu âm thầm khi dữ liệu mơ hồ hoặc mất precision.
+Converting numeric strings to numbers can be valid if the contract allows it. Never coerce silently when data is ambiguous or loses precision.
 
-### 20.4. Version compatibility
+### 20.4. Version Compatibility
 
-Adapter có thể hỗ trợ nhiều version provider thông qua mapping riêng. Không nên để thay đổi của provider lan vào domain model nội bộ.
+Adapters can support multiple provider versions via separate mappings. Never let provider changes leak into internal domain models.
 
-### 20.5. Quarantine dữ liệu lỗi
+### 20.5. Quarantining Bad Data
 
-Message hoặc record không parse được có thể được đưa vào quarantine hoặc dead-letter storage để điều tra và replay sau khi sửa mapping.
+Unparseable messages or records can be routed to quarantine or dead-letter storage for investigation and replay after mapping fixes.
 
-## 21. Security và thông tin lỗi
+## 21. Security and Error Information
 
-Lỗi tích hợp có thể chứa dữ liệu nhạy cảm như URL nội bộ, request body, access token hoặc thông tin khách hàng.
+Integration errors can contain sensitive data such as internal URLs, request bodies, access tokens, or customer information.
 
-### 21.1. Không log secret
+### 21.1. Never Log Secrets
 
-Không ghi:
-- Authorization header.
-- Password.
-- API key.
-- Refresh token.
-- Private key.
-- Session cookie.
+Never log:
+- Authorization headers.
+- Passwords.
+- API keys.
+- Refresh tokens.
+- Private keys.
+- Session cookies.
 
-Nếu cần điều tra, ghi credential identifier hoặc version thay vì secret.
+For investigations, log credential identifiers or versions instead of secrets.
 
 ### 21.2. Redaction
 
-Redaction loại bỏ hoặc che field nhạy cảm trước khi ghi log hoặc trả lỗi.
+Redaction removes or masks sensitive fields before logging or returning errors.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -957,43 +957,43 @@ Ví dụ:
 }
 ~~~
 
-### 21.3. Error response công khai
+### 21.3. Public Error Responses
 
-API nên trả mã lỗi ổn định, thông điệp an toàn, correlation ID và hướng dẫn hành động phù hợp. Không trả stack trace, hostname nội bộ hoặc query chứa secret.
+APIs should return stable error codes, safe messages, correlation IDs, and appropriate action guidance. Never return stack traces, internal hostnames, or queries containing secrets.
 
-### 21.4. Tenant isolation
+### 21.4. Tenant Isolation
 
-Không để error details của tenant này xuất hiện trong response hoặc log mà tenant khác có thể truy cập.
+Prevent one tenant's error details from appearing in responses or logs accessible to another tenant.
 
-### 21.5. Replay và dữ liệu nhạy cảm
+### 21.5. Replays and Sensitive Data
 
-Khi lưu request để retry hoặc replay, cần mã hóa, giới hạn retention và kiểm soát quyền truy cập. Payload có thể chứa dữ liệu cá nhân hoặc thông tin thanh toán.
+When storing requests for retry or replay, encrypt them, bound retention, and enforce access controls. Payloads may contain personal data or payment details.
 
-## 22. Observability: log, metric và trace
+## 22. Observability: Logs, Metrics, and Traces
 
-Khi một workflow thất bại ở hệ thống ngoài, cần trả lời được operation nào lỗi, request nào liên quan và trạng thái nghiệp vụ đã đến đâu.
+When a workflow fails on an external system, you must be able to answer which operation failed, which request was involved, and how far business state progressed.
 
-### 22.1. Structured logging
+### 22.1. Structured Logging
 
-Một log event nên có các trường:
-- timestamp.
-- workflowId.
-- operationId.
-- integrationName.
-- externalSystem.
-- attempt.
-- errorCode.
-- category.
-- duration.
-- correlationId.
-- traceId.
-- outcome.
+A log event should carry fields such as:
+- `timestamp`.
+- `workflowId`.
+- `operationId`.
+- `integrationName`.
+- `externalSystem`.
+- `attempt`.
+- `errorCode`.
+- `category`.
+- `duration`.
+- `correlationId`.
+- `traceId`.
+- `outcome`.
 
 ### 22.2. Metrics
 
-Các metric hữu ích:
-- Request count theo dependency và operation.
-- Error rate theo category.
+Useful metrics:
+- Request count by dependency and operation.
+- Error rate by category.
 - Timeout rate.
 - Retry count.
 - Circuit state.
@@ -1004,71 +1004,71 @@ Các metric hữu ích:
 - Unknown outcome count.
 - Compensation failure count.
 
-### 22.3. Distributed tracing
+### 22.3. Distributed Tracing
 
-Một trace có thể bao gồm workflow span, integration operation span, HTTP client span, provider span nếu có instrumentation, retry attempt span và compensation span.
+A trace can cover workflow spans, integration operation spans, HTTP client spans, provider spans (when instrumented), retry attempt spans, and compensation spans.
 
-Trace ID và correlation ID giúp nối sự kiện qua nhiều service.
+Trace IDs and correlation IDs connect events across services.
 
-### 22.4. External request ID
+### 22.4. External Request IDs
 
-Nếu provider trả request ID, lưu nó cùng lỗi. Khi liên hệ nhà cung cấp, ID này giúp họ tra log phía server.
+If the provider returns a request ID, store it alongside errors. When contacting the vendor, that ID helps them locate server-side logs.
 
-### 22.5. Audit
+### 22.5. Auditing
 
-Với thao tác tài chính hoặc thay đổi dữ liệu quan trọng, audit cần ghi ai hoặc service nào khởi tạo, operation, resource, kết quả, thời điểm và rule version. Audit không nhất thiết chứa toàn bộ payload.
+For financial or critical data-changing operations, audits must capture who or which service initiated it, the operation, resource, outcome, timestamp, and rule version. Audits do not necessarily store full payloads.
 
-### 22.6. Alert
+### 22.6. Alerting
 
-Alert nên dựa trên tỷ lệ lỗi, latency, queue backlog hoặc số workflow bị mắc kẹt. Không nên cảnh báo riêng từng lỗi transient nếu hệ thống tự phục hồi bình thường.
+Alerts should trigger on error rates, latency, queue backlogs, or stuck workflow counts. Avoid alerting on individual transient errors if the system recovers normally.
 
-## 23. Dead-letter queue và quy trình xử lý lỗi thủ công
+## 23. Dead-Letter Queues and Manual Error Handling
 
-Một message hoặc operation có thể thất bại sau nhiều lần retry.
+A message or operation may still fail after all retry attempts.
 
-### 23.1. Dead-letter queue
+### 23.1. Dead-Letter Queues
 
-Dead-letter queue lưu message không thể xử lý theo policy bình thường. Metadata nên bao gồm message ID, original destination, attempt count, error code, first/last failure time, correlation ID và payload reference an toàn.
+A dead-letter queue stores messages unprocessable under normal policies. Metadata should include message ID, original destination, attempt count, error code, first/last failure times, correlation ID, and a safe payload reference.
 
-### 23.2. Manual review
+### 23.2. Manual Review
 
-Một số lỗi nghiệp vụ cần con người quyết định, ví dụ thiếu chứng từ hoặc xung đột dữ liệu không thể tự giải quyết.
+Some business errors require human judgment, such as missing documents or data conflicts that cannot be resolved automatically.
 
 ### 23.3. Replay
 
-Replay đưa một message hoặc operation trở lại luồng xử lý. Cần xác định schema version, idempotency key, kết quả đã commit, khả năng replay sau khi policy thay đổi và quyền được phép replay.
+Replay puts a message or operation back into processing. Verify schema versions, idempotency keys, already-committed results, compatibility after policy changes, and replay permissions.
 
-### 23.4. Không replay mù
+### 23.4. Do Not Replay Blindly
 
-Nếu lỗi do dữ liệu sai hoặc thao tác đã thành công nhưng response bị mất, replay có thể làm hỏng trạng thái hoặc tạo tác dụng phụ trùng. Cần kiểm tra trạng thái trước khi replay.
+If the failure stemmed from bad data or an operation that already succeeded before its response was lost, replaying can corrupt state or cause duplicate side effects. Check status before replaying.
 
-## 24. Tích hợp đồng bộ và bất đồng bộ
+## 24. Synchronous and Asynchronous Integration
 
-Cách xử lý lỗi phụ thuộc vào kiểu giao tiếp.
+Error handling depends on the communication model.
 
-### 24.1. Synchronous request-response
+### 24.1. Synchronous Request-Response
 
-Client chờ response trong cùng call. Timeout và retry là policy phổ biến. Unknown outcome cần được giải quyết bằng idempotency hoặc status lookup.
+The client waits for the response within the same call. Timeouts and retries are common policies. Unknown outcomes must be resolved via idempotency or status lookups.
 
-### 24.2. Asynchronous message
+### 24.2. Asynchronous Messaging
 
-Producer publish message và nhận acknowledgement từ broker. Consumer xử lý sau đó. Lỗi có thể dẫn đến redelivery, retry queue hoặc dead-letter queue.
+Producers publish messages and receive broker acknowledgements. Consumers process later. Errors lead to redeliveries, retry queues, or dead-letter queues.
 
-### 24.3. Callback và webhook
+### 24.3. Callbacks and Webhooks
 
-Server ngoài gọi ngược vào endpoint của ứng dụng. Ứng dụng cần xác thực chữ ký, chống replay, deduplicate event và trả acknowledgement nhanh.
+External servers call back into application endpoints. The application must verify signatures, prevent replays, deduplicate events, and acknowledge quickly.
 
 ### 24.4. Polling
 
-Client định kỳ hỏi trạng thái job. Cần backoff để không tạo tải quá lớn và xác định khi nào dừng polling.
+Clients periodically query job status. Use backoff to avoid overload and define termination conditions for polling.
 
-### 24.5. Webhook retry
+### 24.5. Webhook Retries
 
-Provider có thể gửi lại webhook nếu không nhận 2xx. Consumer cần idempotent theo event ID vì cùng event có thể đến nhiều lần.
+Providers may resend webhooks if they do not receive a 2xx response. Consumers must be idempotent by event ID because identical events can arrive repeatedly.
 
-## 25. Workflow lỗi và compensation
+## 25. Workflow Errors and Compensation
 
-Một DSL quy trình có thể mô tả lỗi ở từng bước và policy phục hồi.
+A workflow DSL can specify per-step error handling and recovery policies.
 
 ~~~text
 workflow "fulfill_order" {
@@ -1099,145 +1099,145 @@ workflow "fulfill_order" {
 }
 ~~~
 
-### 25.1. Step state
+### 25.1. Step States
 
-Mỗi step nên có trạng thái như PENDING, RUNNING, SUCCEEDED, FAILED, RETRYING, COMPENSATING, COMPENSATED hoặc NEEDS_ATTENTION.
+Each step should carry states such as `PENDING`, `RUNNING`, `SUCCEEDED`, `FAILED`, `RETRYING`, `COMPENSATING`, `COMPENSATED`, or `NEEDS_ATTENTION`.
 
-### 25.2. Compensation registry
+### 25.2. Compensation Registry
 
-Runtime cần biết step nào đã thực hiện tác dụng phụ và compensation tương ứng. Không gọi compensation cho step chưa commit hoặc không có side effect.
+The runtime must know which steps produced side effects and their corresponding compensations. Never invoke compensation for steps that did not commit or caused no side effects.
 
-### 25.3. Failure boundary
+### 25.3. Failure Boundaries
 
-Có thể chia workflow thành các transaction boundary. Sau mỗi boundary, checkpoint trạng thái và quyết định cách phục hồi.
+Workflows can be partitioned into transaction boundaries. After each boundary, checkpoint state and determine recovery actions.
 
-### 25.4. Manual override
+### 25.4. Manual Overrides
 
-Người vận hành có thể cần retry, skip, compensate hoặc mark resolved. Các thao tác này cần kiểm tra quyền và audit.
+Operators may need to retry, skip, compensate, or mark resolved. These operations require permission checks and auditing.
 
-### 25.5. Trạng thái không chắc chắn
+### 25.5. Uncertain States
 
-Nếu call payment timeout, không được tự đánh dấu payment FAILED. Có thể cần trạng thái UNKNOWN và bước query provider trước khi tiếp tục hoặc compensation.
+If a payment call times out, never automatically mark payment `FAILED`. Use an `UNKNOWN` state and query the provider before proceeding or compensating.
 
-## 26. Kiểm thử xử lý lỗi tích hợp
+## 26. Testing Integration Error Handling
 
-Kiểm thử không chỉ xác nhận đường thành công. Cần mô phỏng các lỗi có thể xảy ra ở ranh giới hệ thống.
+Testing must verify more than the happy path. Simulate realistic failures at system boundaries.
 
-### 26.1. Unit test cho error mapping
+### 26.1. Unit Tests for Error Mapping
 
-Cung cấp response hoặc exception mẫu từ provider và xác nhận adapter tạo đúng IntegrationError:
-- HTTP 429 thành RATE_LIMITED.
-- HTTP 401 thành AUTHENTICATION_FAILED.
-- Timeout thành INTEGRATION_TIMEOUT.
-- JSON sai thành INVALID_RESPONSE.
+Feed sample provider responses or exceptions and confirm the adapter builds the right `IntegrationError`:
+- HTTP 429 to `RATE_LIMITED`.
+- HTTP 401 to `AUTHENTICATION_FAILED`.
+- Timeout to `INTEGRATION_TIMEOUT`.
+- Malformed JSON to `INVALID_RESPONSE`.
 
-### 26.2. Retry test
+### 26.2. Retry Tests
 
-Dùng fake clock và fake client để kiểm tra số lần thử, delay tăng đúng, jitter trong khoảng cho phép, Retry-After được tôn trọng, không retry lỗi permanent và dừng khi hết deadline.
+Use fake clocks and fake clients to check attempt counts, backoff progression, jitter bounds, `Retry-After` honoring, skipping permanent errors, and stopping at deadlines.
 
-### 26.3. Idempotency test
+### 26.3. Idempotency Tests
 
-Gửi cùng operation nhiều lần với cùng key. Xác nhận không tạo tác dụng phụ trùng. Gửi cùng key với payload khác và xác nhận conflict.
+Submit the same operation multiple times with the same key and verify no duplicate side effects occur. Submit the same key with a different payload and verify conflict detection.
 
-### 26.4. Circuit breaker test
+### 26.4. Circuit Breaker Tests
 
-Kiểm tra CLOSED, OPEN và HALF_OPEN. Xác nhận request bị chặn khi OPEN, probe có giới hạn và circuit đóng lại sau khi service phục hồi.
+Test `CLOSED`, `OPEN`, and `HALF_OPEN`. Confirm requests are blocked when `OPEN`, probes are bounded, and the circuit closes after service recovery.
 
-### 26.5. Bulkhead test
+### 26.5. Bulkhead Tests
 
-Làm một dependency chậm và xác nhận nó không chiếm toàn bộ worker hoặc connection của dependency khác.
+Slow down one dependency and confirm it does not exhaust workers or connections belonging to another dependency.
 
-### 26.6. Partial failure test
+### 26.6. Partial Failure Tests
 
-Cho một số item thành công và một số item lỗi. Xác nhận response giữ đúng kết quả từng item và retry chỉ phần cần thiết.
+Make some batch items succeed and others fail. Verify responses preserve per-item results and retries target only failed items.
 
-### 26.7. Contract test
+### 26.7. Contract Tests
 
-Kiểm tra schema request/response, error code, status mapping và version compatibility với provider giả lập hoặc môi trường contract.
+Verify request/response schemas, error codes, status mappings, and version compatibility against simulated providers or contract environments.
 
-### 26.8. Fault injection
+### 26.8. Fault Injection
 
-Cố ý tạo network disconnect, latency tăng, DNS failure, invalid JSON, HTTP 500/503/429, credential hết hạn, duplicate message, broker unavailable và database deadlock.
+Intentionally inject network disconnects, increased latency, DNS failures, invalid JSON, HTTP 500/503/429, expired credentials, duplicate messages, unavailable brokers, and database deadlocks.
 
-### 26.9. Crash recovery test
+### 26.9. Crash Recovery Tests
 
-Dừng process ở các thời điểm:
-- Trước khi gửi request.
-- Sau khi gửi nhưng trước response.
-- Sau khi provider thành công nhưng trước khi lưu kết quả.
-- Sau khi commit outbox.
-- Trong lúc compensation.
+Kill processes at key points:
+- Before sending a request.
+- After sending, before receiving a response.
+- After the provider succeeds, before saving the result.
+- After committing the outbox.
+- Mid-compensation.
 
-Xác nhận resume và deduplication không tạo tác dụng phụ trùng.
+Verify resuming and deduplication prevent duplicate side effects.
 
-### 26.10. Chaos testing
+### 26.10. Chaos Testing
 
-Trong môi trường được kiểm soát, tạo lỗi ngẫu nhiên hoặc gián đoạn dependency để đánh giá khả năng phục hồi ở cấp workflow. Cần có giới hạn blast radius và tiêu chí dừng thử nghiệm.
+In controlled environments, introduce random failures or dependency disruptions to evaluate workflow-level resilience. Limit blast radius and define stop criteria.
 
-## 27. Những lỗi thiết kế thường gặp
+## 27. Common Design Mistakes
 
-### 27.1. Retry mọi lỗi
+### 27.1. Retrying Every Error
 
-Retry validation, authentication hoặc business rejection chỉ tạo tải thêm và không sửa nguyên nhân. Phân loại lỗi trước khi retry.
+Retrying validation, authentication, or business rejections merely adds load without fixing the cause. Classify errors before retrying.
 
-### 27.2. Timeout quá dài hoặc không có timeout
+### 27.2. Overly Long Timeouts or No Timeouts
 
-Request treo giữ tài nguyên và làm workflow không thể tiến triển. Dùng timeout theo operation và deadline tổng.
+Hung requests hold resources and stall workflows. Apply per-operation timeouts and overall deadlines.
 
-### 27.3. Retry không có backoff
+### 27.3. Retrying Without Backoff
 
-Retry ngay lập tức có thể khuếch đại sự cố. Dùng exponential backoff, jitter và retry budget.
+Immediate retries amplify incidents. Use exponential backoff, jitter, and retry budgets.
 
-### 27.4. Retry thao tác không idempotent
+### 27.4. Retrying Non-Idempotent Operations
 
-Một thao tác tạo dữ liệu hoặc thanh toán có thể bị thực hiện hai lần. Dùng idempotency key, status lookup hoặc deduplication.
+Data creation or payment operations can execute twice. Use idempotency keys, status lookups, or deduplication.
 
-### 27.5. Không phân biệt timeout với thất bại chắc chắn
+### 27.5. Failing to Separate Timeouts from Definite Failures
 
-Timeout có thể tạo unknown outcome. Trước khi tạo request mới, cần kiểm tra trạng thái thao tác cũ.
+Timeouts can yield unknown outcomes. Check the status of the prior operation before issuing a new request.
 
-### 27.6. Circuit breaker dùng sai ngưỡng
+### 27.6. Misconfiguring Circuit Breaker Thresholds
 
-Nếu tính cả lỗi validation từ client, breaker có thể mở dù provider khỏe. Chỉ tính các lỗi phản ánh tình trạng dependency.
+Counting client validation errors can trip the breaker even when the provider is healthy. Count only errors reflecting dependency health.
 
-### 27.7. Fallback che giấu dữ liệu stale
+### 27.7. Fallbacks Hiding Stale Data
 
-Dùng cache mà không đánh dấu dữ liệu cũ khiến downstream tin rằng dữ liệu mới. Gắn metadata và giới hạn tuổi dữ liệu.
+Serving cached values without marking them stale misleads downstream systems into thinking data is fresh. Attach metadata and age limits.
 
-### 27.8. Nuốt lỗi trong adapter
+### 27.8. Swallowing Errors in Adapters
 
-Adapter trả object rỗng khi parse thất bại khiến workflow tưởng operation thành công. Hãy phát IntegrationError rõ ràng.
+Adapters returning empty objects on parse failures trick workflows into thinking operations succeeded. Emit explicit `IntegrationError`s.
 
-### 27.9. Log toàn bộ payload
+### 27.9. Logging Full Payloads
 
-Payload có thể chứa secret hoặc dữ liệu cá nhân. Redact trước khi log và giới hạn retention.
+Payloads may carry secrets or personal data. Redact before logging and bound retention.
 
-### 27.10. Compensation không được kiểm soát
+### 27.10. Uncontrolled Compensation
 
-Compensation có thể thất bại hoặc tạo side effect mới. Cần trạng thái, retry, audit và manual recovery.
+Compensation can fail or produce new side effects. Track state, retries, audits, and manual recovery.
 
-## 28. Quy trình thiết kế xử lý lỗi tích hợp
+## 28. Integration Error-Handling Design Process
 
-Một quy trình thực tế:
+A practical process:
 
-1. Liệt kê dependency, operation và protocol.
-2. Xác định error taxonomy cho từng connector.
-3. Định nghĩa mô hình IntegrationError thống nhất.
-4. Ánh xạ lỗi ngoài sang error code và category nội bộ.
-5. Chọn timeout, deadline và deadline propagation.
-6. Xác định lỗi retryable và yêu cầu idempotency.
-7. Thiết kế backoff, jitter, retry budget và Retry-After.
-8. Cấu hình circuit breaker, bulkhead, rate limit và queue limit.
-9. Quy định fallback, partial success và manual review.
-10. Thiết kế transaction boundary, outbox/inbox và compensation.
-11. Bảo vệ secret, payload và tenant context.
-12. Bổ sung structured log, metrics, trace và audit.
-13. Viết unit, contract, fault injection và recovery tests.
-14. Theo dõi production metrics và điều chỉnh policy theo dữ liệu thực tế.
+1. List dependencies, operations, and protocols.
+2. Define error taxonomies for each connector.
+3. Define a unified `IntegrationError` model.
+4. Map external errors to internal error codes and categories.
+5. Choose timeouts, deadlines, and deadline propagation.
+6. Identify retryable errors and idempotency requirements.
+7. Design backoff, jitter, retry budgets, and `Retry-After`.
+8. Configure circuit breakers, bulkheads, rate limits, and queue limits.
+9. Establish fallbacks, partial success handling, and manual review.
+10. Design transaction boundaries, outbox/inbox, and compensation.
+11. Protect secrets, payloads, and tenant contexts.
+12. Add structured logs, metrics, traces, and audits.
+13. Write unit, contract, fault injection, and recovery tests.
+14. Monitor production metrics and tune policies from real data.
 
-## 29. Ví dụ tổng hợp: tích hợp thanh toán và kho
+## 29. Comprehensive Example: Payment and Inventory Integration
 
-Một workflow xác nhận đơn hàng cần giữ hàng và authorize thanh toán.
+An order-confirmation workflow must reserve inventory and authorize payment.
 
 ~~~text
 workflow "confirm_order" {
@@ -1291,72 +1291,72 @@ workflow "confirm_order" {
 }
 ~~~
 
-### 29.1. Lỗi tồn kho
+### 29.1. Inventory Errors
 
-Nếu provider trả OUT_OF_STOCK, đây là business rejection. Không retry tự động theo cùng input. Workflow từ chối đơn hoặc đề nghị người dùng thay đổi số lượng.
+If the provider returns `OUT_OF_STOCK`, it is a business rejection. Do not retry automatically with the same inputs. The workflow rejects the order or prompts the user to adjust quantities.
 
-### 29.2. Lỗi tạm thời của kho
+### 29.2. Temporary Inventory Errors
 
-Nếu kết nối bị reset trước khi có kết quả, retry có thể được thực hiện với cùng idempotency key. Nếu provider đã giữ hàng, key giúp tránh giữ trùng khi provider hỗ trợ.
+If the connection resets before a result returns, retries can run using the same idempotency key. If the provider already reserved items, the key prevents duplicate reservations when supported.
 
-### 29.3. Thanh toán bị từ chối
+### 29.3. Payment Declined
 
-Nếu payment provider trả PAYMENT_DECLINED rõ ràng, workflow chạy compensation để giải phóng hàng đã giữ.
+If the payment provider explicitly returns `PAYMENT_DECLINED`, the workflow runs compensation to release reserved stock.
 
-### 29.4. Thanh toán timeout
+### 29.4. Payment Timeout
 
-Nếu timeout xảy ra, trạng thái thanh toán có thể là UNKNOWN. Workflow truy vấn trạng thái theo idempotency key hoặc external reference trước khi retry hay compensation.
+If a timeout occurs, payment status may be `UNKNOWN`. The workflow queries status by idempotency key or external reference before retrying or compensating.
 
-### 29.5. Dịch vụ thanh toán mất kết nối kéo dài
+### 29.5. Prolonged Payment Service Outage
 
-Circuit breaker có thể mở, workflow fail fast hoặc chuyển sang payment_attention. Các request mới không tiếp tục tạo tải lên dependency đang lỗi.
+The circuit breaker can open, failing fast or routing to `payment_attention`. New requests stop adding load to the failing dependency.
 
-### 29.6. Quan sát
+### 29.6. Observability
 
-Log và trace liên kết order ID, workflow ID, operation key, attempt, external request ID và error code. Không ghi token hoặc dữ liệu thanh toán nhạy cảm.
+Logs and traces link order ID, workflow ID, operation key, attempt, external request ID, and error code. Never log tokens or sensitive payment details.
 
-## 30. Bài tập tự kiểm tra
+## 30. Self-Check Exercises
 
-### Bài 1: Phân loại lỗi
+### Exercise 1: Error Classification
 
-Một API trả 429, 401, 409 và 503. Hãy phân loại từng lỗi và giải thích lỗi nào có thể retry, điều kiện cần có là gì.
+An API returns 429, 401, 409, and 503. Classify each error and explain which ones can be retried and under what conditions.
 
-### Bài 2: Unknown outcome
+### Exercise 2: Unknown Outcomes
 
-Client gọi API tạo thanh toán nhưng timeout. Hãy mô tả vì sao không thể kết luận giao dịch thất bại và thiết kế cách tra cứu hoặc retry an toàn.
+A client calls a payment creation API and times out. Explain why you cannot conclude the transaction failed, and design a safe lookup or retry mechanism.
 
-### Bài 3: Error model
+### Exercise 3: Error Model
 
-Thiết kế IntegrationError có error code, category, retryable, retryAfter, correlationId, externalRequestId và cause. Giải thích trường nào phục vụ logic, trường nào phục vụ vận hành.
+Design an `IntegrationError` with error code, category, retryable, retryAfter, correlationId, externalRequestId, and cause. Explain which fields drive control logic and which aid operations.
 
-### Bài 4: Retry policy
+### Exercise 4: Retry Policy
 
-Một service trả 503 không ổn định. Hãy chọn max attempts, exponential backoff, jitter, max delay và deadline. Giải thích cách tránh retry storm.
+An unstable service returns 503. Choose max attempts, exponential backoff, jitter, max delay, and deadline. Explain how to avoid retry storms.
 
-### Bài 5: Circuit breaker
+### Exercise 5: Circuit Breakers
 
-Mô tả trạng thái CLOSED, OPEN và HALF_OPEN. Đưa ra một ngưỡng minh họa và giải thích vì sao không nên tính lỗi validation vào failure rate.
+Describe `CLOSED`, `OPEN`, and `HALF_OPEN` states. Give illustrative thresholds and explain why validation errors should not count toward failure rates.
 
-### Bài 6: Bulkhead
+### Exercise 6: Bulkheads
 
-Một ứng dụng gọi dịch vụ thanh toán và dịch vụ báo cáo. Hãy thiết kế worker pool, connection pool và queue limit để lỗi báo cáo không làm ảnh hưởng thanh toán.
+An application calls a payment service and a reporting service. Design worker pools, connection pools, and queue limits so reporting failures do not affect payments.
 
-### Bài 7: Partial failure
+### Exercise 7: Partial Failures
 
-Một batch 100 phần tử có 95 phần tử thành công và 5 phần tử lỗi. Hãy thiết kế response, retry strategy và idempotency key theo item.
+A batch of 100 items has 95 successes and 5 failures. Design the response, retry strategy, and per-item idempotency keys.
 
-### Bài 8: Saga và compensation
+### Exercise 8: Sagas and Compensation
 
-Workflow giữ hàng, authorize payment rồi tạo shipment. Nếu shipment thất bại, hãy xác định compensation cần chạy và cách xử lý nếu compensation cũng lỗi.
+A workflow reserves stock, authorizes payment, and creates a shipment. If shipment creation fails, determine what compensation runs and how to handle a compensation failure.
 
-### Bài 9: Message delivery
+### Exercise 9: Message Delivery
 
-Một consumer xử lý message rồi crash trước khi acknowledgement. Hãy giải thích redelivery, inbox deduplication và cách tránh xử lý tác dụng phụ hai lần.
+A consumer processes a message and crashes before acknowledging. Explain redelivery, inbox deduplication, and how to avoid applying side effects twice.
 
-### Bài 10: Observability và testing
+### Exercise 10: Observability and Testing
 
-Lập kế hoạch log, metric, trace và fault injection cho một connector. Nêu cách kiểm tra timeout, invalid response, credential expiry, circuit breaker và crash recovery.
+Plan logging, metrics, tracing, and fault injection for a connector. Explain how to test timeouts, invalid responses, expired credentials, circuit breakers, and crash recovery.
 
-## Kết luận
+## Conclusion
 
-Xử lý lỗi tích hợp là phần thiết yếu của DSL kết nối các ứng dụng và dịch vụ độc lập. Một thiết kế đáng tin cậy bắt đầu bằng error taxonomy và mô hình lỗi thống nhất, sau đó ánh xạ lỗi protocol thành lỗi domain có ý nghĩa. Timeout, retry, backoff, jitter, idempotency, circuit breaker, bulkhead và backpressure phối hợp để bảo vệ hệ thống khi dependency chậm hoặc không sẵn sàng. Với thao tác có tác dụng phụ, cần phân biệt timeout với kết quả thất bại chắc chắn, đồng thời dùng deduplication, outbox/inbox hoặc Saga và compensation để phục hồi. Structured logging, metrics, distributed tracing, audit và fault injection giúp giải thích sự cố và kiểm chứng rằng workflow vẫn giữ được trạng thái nhất quán khi một phần tích hợp gặp lỗi.
+Integration error handling is essential for DSLs connecting independent applications and services. A reliable design begins with an error taxonomy and unified error model, then maps protocol errors into meaningful domain errors. Timeouts, retries, backoff, jitter, idempotency, circuit breakers, bulkheads, and backpressure coordinate to protect systems when dependencies slow down or become unavailable. For operations with side effects, timeouts must be distinguished from definite failures, using deduplication, outbox/inbox, or Sagas and compensation to recover. Structured logging, metrics, distributed tracing, auditing, and fault injection make incidents explainable and prove workflows preserve consistent state when part of an integration fails.

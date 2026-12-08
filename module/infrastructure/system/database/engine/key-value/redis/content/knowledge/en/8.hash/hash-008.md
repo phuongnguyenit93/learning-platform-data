@@ -1,10 +1,10 @@
-# Mã hóa nội bộ, kích thước trường và chi phí bộ nhớ của Redis Hash
+# Internal Encoding, Field Size, and Memory Overhead of Redis Hashes
 
-## 1. Vì sao hai Hash có cùng số trường lại tiêu tốn bộ nhớ khác nhau?
+## 1. Why Do Two Hashes with the Same Field Count Consume Different Memory?
 
-Redis là hệ thống dữ liệu khóa–giá trị trong bộ nhớ. Bên cạnh String, Set, Sorted Set và Streams, **Hash** là kiểu dữ liệu phù hợp để lưu nhiều cặp *field–value* dưới một khóa, chẳng hạn thông tin hồ sơ người dùng, thuộc tính sản phẩm hoặc các bộ đếm liên quan tới một thực thể.
+Redis is an in-memory key–value data system. Alongside String, Set, Sorted Set, and Streams, **Hash** is a data type suited for storing multiple *field–value* pairs under a single key, such as user profiles, product attributes, or counters tied to an entity.
 
-Ví dụ:
+Example:
 
 ```redis
 HSET user:42 name "An" age "25" city "Ha Noi"
@@ -12,54 +12,54 @@ HGET user:42 name
 HGETALL user:42
 ```
 
-Từ phía ứng dụng, `user:42` là một khóa có ba trường. Nhưng ở bên trong, Redis không nhất thiết dùng cùng một cấu trúc để lưu mọi Hash. Cách mã hóa dữ liệu (*internal encoding*) có thể thay đổi dựa trên số lượng trường, kích thước từng tên trường/giá trị và phiên bản hoặc cấu hình máy chủ.
+From the application's perspective, `user:42` is a single key with three fields. Internally, however, Redis does not necessarily use the same structure to store every Hash. The internal encoding (*internal encoding*) can vary based on field count, field name and value byte sizes, and server version or configuration.
 
-Điều này quan trọng vì một Hash có vài trường ngắn thường có thể lưu rất gọn, trong khi một Hash có nhiều trường hoặc chỉ **một trường/giá trị quá dài** có thể chuyển sang cấu trúc sử dụng nhiều bộ nhớ hơn. Cấu trúc được chọn cũng ảnh hưởng chi phí truy xuất và cập nhật.
+This matters because a Hash with a few short fields can be stored very compactly, whereas a Hash with many fields—or even **a single overly long field or value**—can transition to a structure that consumes more memory. The chosen structure also affects lookup and update costs.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt **kiểu dữ liệu Hash ở mức lệnh** với **mã hóa vật lý bên trong Redis**.
-- Giải thích cơ chế lưu gọn bằng `listpack`, cấu trúc `hashtable` và những điều kiện có thể làm Redis chuyển mã hóa.
-- Hiểu vì sao **số byte của field/value**, số trường, TTL và các chi phí cấp phát có ảnh hưởng tới bộ nhớ.
-- Sử dụng `OBJECT ENCODING`, `HLEN`, `HSTRLEN`, `MEMORY USAGE` và công cụ thống kê để kiểm chứng trên máy chủ thực tế.
-- Thiết kế Hash hợp lý trong cache, hồ sơ dữ liệu và ứng dụng Java, đồng thời nhận biết khi nào nên tách hoặc gộp khóa.
+- Distinguish the **command-level Hash data type** from **physical encoding inside Redis**.
+- Explain compact storage with `listpack`, the `hashtable` structure, and conditions that trigger Redis encoding transitions.
+- Understand how **field/value byte length**, field count, TTL, and allocation overhead affect memory.
+- Use `OBJECT ENCODING`, `HLEN`, `HSTRLEN`, `MEMORY USAGE`, and server statistics to inspect a live server.
+- Design Hashes effectively for caches, entity profiles, and Java applications, and recognize when to split or combine keys.
 
-## 2. Hash có hai tầng cần phân biệt
+## 2. Two Layers of a Hash to Distinguish
 
-Nhìn từ giao thức Redis, Hash là một kiểu dữ liệu với các lệnh như `HSET`, `HGET`, `HMGET`, `HDEL`, `HINCRBY`, `HLEN`, `HSCAN`. Các lệnh ấy giữ nguyên ý nghĩa cho dù Redis thay đổi cách tổ chức bộ nhớ ở phía dưới.
+Viewed through the Redis protocol, a Hash is a data type supporting commands like `HSET`, `HGET`, `HMGET`, `HDEL`, `HINCRBY`, `HLEN`, and `HSCAN`. Those commands preserve their semantics even as Redis changes how it organizes memory underneath.
 
 ```text
-Tên khóa Redis: user:42
+Redis key name: user:42
          |
          v
-  Redis object kiểu HASH
+  Redis object of type HASH
          |
-         +---- Mã hóa gọn cho Hash nhỏ: listpack
+         +---- Compact encoding for small Hashes: listpack
          |      [name, An, age, 25, city, Ha Noi]
          |
-         +---- Mã hóa phục vụ nhiều trường: hashtable
+         +---- Encoding for many fields: hashtable
                 name  -> An
                 age   -> 25
                 city  -> Ha Noi
 ```
 
-Ở Redis 7.0 trở lên, Hash nhỏ không cần tính năng đặc biệt thường có thể dùng **`listpack`**. Các Redis cũ từng dùng **`ziplist`**; đây là tên cấu trúc trước đó, không nên áp dụng cứng cho mọi bản Redis. Hash lớn hơn hoặc vượt giới hạn lưu gọn có thể được mã hóa bằng **`hashtable`**. Những phiên bản hỗ trợ tính năng mới, chẳng hạn hết hạn theo từng field, có thể có thêm chi tiết/mã hóa cần kiểm tra trên chính máy chủ.
+In Redis 7.0 and later, small Hashes without special features commonly use **`listpack`**. Older Redis versions used **`ziplist`**; that was an earlier structure name and should not be assumed across all Redis versions. Larger Hashes or those exceeding compact thresholds can be encoded as **`hashtable`**. Versions supporting newer features such as per-field expiration may involve additional internal details/encodings worth verifying on the server itself.
 
-**Cách xem:**
+**How to inspect:**
 
 ```redis
 TYPE user:42
 OBJECT ENCODING user:42
 ```
 
-`TYPE` trả kiểu dữ liệu ở mức Redis, ví dụ `hash`; `OBJECT ENCODING` trả tên mã hóa nội bộ, ví dụ `listpack` hoặc `hashtable`. Một khóa vẫn là `hash` trong cả hai trường hợp. Mã hóa là chi tiết thực thi, có thể thay đổi khi nội dung thay đổi hoặc khi nâng cấp Redis; ứng dụng không nên phụ thuộc vào một tên mã hóa để quyết định tính đúng đắn của nghiệp vụ.
+`TYPE` returns the Redis-level data type, such as `hash`; `OBJECT ENCODING` returns the internal encoding name, such as `listpack` or `hashtable`. The key remains `hash` in both cases. Encoding is an implementation detail that can change as contents change or when upgrading Redis; applications should never depend on an encoding name for business correctness.
 
-## 3. `listpack`: lưu gọn các cặp field–value
+## 3. `listpack`: Compact Storage of Field–Value Pairs
 
-Với Hash nhỏ, Redis có thể lưu dữ liệu trong một vùng nhớ liên tục, xếp xen kẽ tên trường và giá trị. Định dạng `listpack` có metadata để duyệt từng phần tử và có thể biểu diễn một số giá trị số nguyên theo dạng tiết kiệm byte.
+For small Hashes, Redis can store data inside a contiguous memory region, alternating field names and values. The `listpack` format includes metadata for traversing entries and can store certain integer values in byte-saving encodings.
 
 ```text
-Hash user:42 (minh họa logic của listpack)
+Hash user:42 (logical illustration of listpack)
 
 ┌────────────┬─────────┬───────────┬─────────┬───────────┬──────────────┐
 │ "name"     │ "An"    │ "age"     │ "25"    │ "city"    │ "Ha Noi"     │
@@ -67,11 +67,11 @@ Hash user:42 (minh họa logic của listpack)
     field       value     field       value     field         value
 ```
 
-**Ưu điểm:** ít con trỏ và cấu trúc cấp phát riêng cho mỗi cặp; nhờ vậy các Hash nhỏ với tên trường/giá trị ngắn có thể tiết kiệm nhiều bộ nhớ so với lưu từng thuộc tính dưới một khóa Redis riêng biệt.
+**Advantages:** fewer pointers and separate per-pair heap allocations; as a result, small Hashes with short field names and values can save substantial memory compared to storing each attribute as a separate Redis key.
 
-**Đánh đổi:** để tìm một field, Redis có thể phải duyệt các phần tử bên trong vùng nhớ gọn. Với Hash nhỏ, chi phí này thường chấp nhận được; với nhiều field, việc tìm kiếm/cập nhật có thể tốn thêm công việc. Thao tác mở rộng vùng liên tục đôi khi cần di chuyển dữ liệu.
+**Trade-offs:** to locate a field, Redis may have to scan entries inside the compact region. For small Hashes, this cost is generally acceptable; with many fields, lookups and updates can take more work. Growing a contiguous region can also require reallocating and copying memory.
 
-Ví dụ hồ sơ gọn:
+Compact profile example:
 
 ```redis
 HSET lab:hash:compact id "42" name "An" active "1"
@@ -79,65 +79,65 @@ HLEN lab:hash:compact
 OBJECT ENCODING lab:hash:compact
 ```
 
-Trên Redis dùng `listpack` cho Hash nhỏ và chưa bị thay đổi cấu hình, kết quả có thể là `3` và `listpack`. Kết quả cần **quan sát thực tế**; không nên khẳng định mọi Redis và mọi trường hợp đều phải trả mã hóa đó.
+On a Redis instance using `listpack` for small Hashes with default settings, results may be `3` and `listpack`. Results must be **observed directly**; do not assert that every Redis server and situation must return that exact encoding.
 
-### Trường ngắn chưa chắc chi phí bằng số ký tự nhìn thấy
+### Short-Looking Fields May Cost More Bytes Than Visible Characters
 
-Redis xử lý tên field và giá trị dưới dạng **chuỗi byte**. Cách mã hóa ký tự của client quyết định số byte phải lưu. Ví dụ một giá trị có dấu tiếng Việt khi gửi dưới UTF-8 có thể chiếm nhiều byte hơn số ký tự hiển thị; chuỗi số nguyên phù hợp có thể được mã hóa gọn hơn chuỗi văn bản cùng độ dài.
+Redis treats field names and values as **byte strings**. The client's character encoding determines how many bytes are stored. For example, a Vietnamese string with diacritics encoded in UTF-8 occupies more bytes than its visible character count; conversely, qualifying integer strings may be encoded more compactly than text strings of the same length.
 
-Kích thước bộ nhớ không bằng phép cộng đơn giản `length(field) + length(value)`, vì còn metadata của định dạng và chi phí của khóa Redis.
+Memory footprint does not equal the simple sum `length(field) + length(value)`, because format metadata and Redis key overhead also apply.
 
-## 4. `hashtable`: tối ưu thao tác với nhiều field
+## 4. `hashtable`: Optimizing Operations for Many Fields
 
-Khi Hash trở nên lớn, Redis có thể dùng một bảng băm để ánh xạ từng tên trường tới giá trị tương ứng.
+When a Hash grows large, Redis can use a hash table to map each field name to its corresponding value.
 
 ```text
 Redis key: catalog:product:42
                 |
            Hash object
                 |
-          Internal dict
-          /     |      \
-       bucket bucket  bucket ...
+           Internal dict
+           /     |      \
+        bucket bucket  bucket ...
           |      |       |
-        field -> value (các cặp được phân bổ qua bảng băm)
+        field -> value (entries distributed via hash table)
 ```
 
-**Ưu điểm:** tra cứu và cập nhật field riêng lẻ thường có độ phức tạp trung bình gần `O(1)`, phù hợp với Hash có nhiều trường. **Chi phí:** bảng băm cần các bucket, con trỏ, phần tử quản lý và những vùng cấp phát khác; ngoài payload của field/value, nó có overhead cao hơn so với cách lưu gọn trong nhiều tình huống.
+**Advantages:** individual field lookups and updates generally have average complexity near `O(1)`, suited for Hashes with many fields. **Costs:** a hash table needs buckets, pointers, entry structs, and separate allocations; beyond field/value payloads, it carries higher overhead than compact encoding in many scenarios.
 
-| Yếu tố | Hash nhỏ, mã hóa gọn như `listpack` | Hash mã hóa `hashtable` |
+| Factor | Small Hash, compact encoding like `listpack` | `hashtable`-encoded Hash |
 | --- | --- | --- |
-| Tổ chức dữ liệu | Field/value nằm gần nhau trong vùng nhớ liên tục. | Các phần tử được quản lý qua bảng băm. |
-| Overhead trên mỗi field | Thường thấp hơn. | Thường cao hơn do metadata và các vùng cấp phát. |
-| Truy xuất một field | Có thể phải duyệt trong danh sách gọn. | Tra cứu bằng hash, trung bình gần `O(1)`. |
-| Phù hợp nhất | Ít field, field/value ngắn. | Nhiều field hoặc nội dung vượt ngưỡng mã hóa gọn. |
-| Quan sát | `OBJECT ENCODING`. | `OBJECT ENCODING`. |
+| Data layout | Fields/values packed contiguously in memory. | Entries managed through a hash table. |
+| Per-field overhead | Typically lower. | Typically higher due to metadata and separate allocations. |
+| Single-field lookup | May require scanning through the compact list. | Hash lookup, near `O(1)` average. |
+| Best suited for | Few fields, short field names and values. | Many fields or content exceeding compact thresholds. |
+| Inspection | `OBJECT ENCODING`. | `OBJECT ENCODING`. |
 
-Độ phức tạp trong tài liệu lệnh thường mô tả hành vi tổng quát. Hiệu năng thực tế còn chịu ảnh hưởng của mã hóa, số field, kích thước giá trị, sự phân mảnh bộ nhớ, tải máy chủ và lượng dữ liệu trả về qua mạng.
+Complexity figures in command documentation describe general asymptotic behavior. Actual performance also depends on encoding, field count, value sizes, memory fragmentation, server load, and network response size.
 
-## 5. Khi nào Redis chuyển từ `listpack` sang `hashtable`?
+## 5. When Does Redis Transition from `listpack` to `hashtable`?
 
-Trên các phiên bản Redis dùng cách mã hóa này, hai tham số thường gặp là:
+On Redis versions using this encoding, two common configuration parameters are:
 
 ```redis
 CONFIG GET hash-max-listpack-entries
 CONFIG GET hash-max-listpack-value
 ```
 
-Trong nhiều bản Redis 7.x/8.x, cấu hình mặc định thường là:
+In many Redis 7.x/8.x releases, typical defaults are:
 
 ```text
 hash-max-listpack-entries = 512
 hash-max-listpack-value   = 64
 ```
 
-Đây là **ngưỡng cấu hình thường gặp**, không phải quy tắc cố định của mọi máy chủ. Nhà cung cấp Redis, phiên bản, cấu hình hoặc các tính năng Hash bổ sung có thể làm kết quả thực tế khác. Lệnh `CONFIG GET` có thể bị chặn bởi ACL hoặc dịch vụ được quản lý.
+These are **common configuration thresholds**, not fixed rules across all servers. Managed providers, Redis versions, custom configs, or extra Hash features can change actual behavior. `CONFIG GET` may also be restricted by ACLs or managed services.
 
-- **`hash-max-listpack-entries`**: số cặp field–value tối đa để Hash đủ điều kiện sử dụng mã hóa gọn. Khi số field vượt ngưỡng, Redis có thể chuyển sang `hashtable`.
-- **`hash-max-listpack-value`**: giới hạn kích thước **tính bằng byte** của **mỗi tên field hoặc mỗi giá trị** để đủ điều kiện lưu gọn. Không phải giới hạn tổng byte của cả Hash và cũng không phải giới hạn riêng độ dài giá trị.
-- Vượt **một trong hai** điều kiện có thể khiến Redis chuyển mã hóa; không cần đồng thời vượt cả hai.
+- **`hash-max-listpack-entries`**: maximum number of field–value pairs allowed for a Hash to remain eligible for compact encoding. Exceeding this count can trigger conversion to `hashtable`.
+- **`hash-max-listpack-value`**: size limit **in bytes** of **any individual field name or value** to remain eligible for compact storage. It is neither a limit on total Hash bytes nor solely on value length.
+- Exceeding **either** threshold can cause Redis to convert the encoding; both do not have to be exceeded simultaneously.
 
-Ví dụ với ngưỡng giá trị là 64 byte, chỉ một value dài hơn 64 byte cũng có thể làm một Hash đang gọn chuyển thành `hashtable`, dù Hash chỉ có hai field.
+For example, with a 64-byte value threshold, a single value longer than 64 bytes can turn a compact Hash into a `hashtable`, even if the Hash has only two fields.
 
 ```redis
 HSET lab:hash:wide id "42"
@@ -147,11 +147,11 @@ HSTRLEN lab:hash:wide description
 OBJECT ENCODING lab:hash:wide
 ```
 
-Nếu cấu hình đúng như giả định và mã hóa ban đầu là `listpack`, `OBJECT ENCODING` sau khi thêm trường `description` thường chuyển sang `hashtable`. Hãy dùng `HSTRLEN` để kiểm tra byte của giá trị, thay vì đếm ký tự bằng mắt.
+Under those assumed defaults and an initial `listpack` encoding, `OBJECT ENCODING` after adding `description` normally switches to `hashtable`. Use `HSTRLEN` to inspect byte length of a value rather than eyeballing character count.
 
-### Một chiều chuyển đổi và tác động khi xóa field
+### One-Way Conversion and the Effect of Deleting Fields
 
-Trong nhiều triển khai Redis, khi Hash được chuyển từ cấu trúc gọn sang `hashtable`, xóa bớt các field bằng `HDEL` **không tự động chuyển trở lại `listpack`**. Vì vậy một Hash chỉ còn rất ít trường vẫn có thể dùng nhiều bộ nhớ hơn một Hash mới được tạo với cùng nội dung.
+In many Redis implementations, once a Hash converts from a compact structure to `hashtable`, removing fields with `HDEL` **does not automatically convert it back to `listpack`**. Consequently, a Hash left with very few fields can still consume more memory than a newly created Hash with identical contents.
 
 ```redis
 HDEL lab:hash:wide description
@@ -159,33 +159,33 @@ HLEN lab:hash:wide
 OBJECT ENCODING lab:hash:wide
 ```
 
-Đổi cấu hình ngưỡng cũng không bảo đảm mã hóa của mọi Hash hiện có được xây dựng lại ngay. Khi cần đánh giá tiết kiệm bộ nhớ, đo trên **dữ liệu thực, phiên bản thực và trạng thái sau cả quá trình cập nhật**, thay vì chỉ tính từ số field cuối cùng.
+Changing threshold settings also does not guarantee existing Hashes are immediately re-encoded. When evaluating memory savings, measure on **real data, real versions, and post-update steady state**, not just from final field counts.
 
-Việc xây dựng lại một Hash để đổi cách mã hóa có thể liên quan tới giá trị, TTL, tính đồng thời và thời điểm chuyển đổi. Không thực hiện thao tác tái tạo toàn bộ trên môi trường đang phục vụ lưu lượng chỉ nhằm tiết kiệm vài byte khi chưa có số liệu chứng minh.
+Rebuilding a Hash solely to change its encoding involves considerations around values, TTL, concurrency, and cutover timing. Do not rebuild all production keys under live traffic merely to save a few bytes without measured justification.
 
-## 6. Kích thước tên field và value ảnh hưởng thế nào?
+## 6. How Do Field Name and Value Sizes Matter?
 
-**Tên field cũng là dữ liệu được lưu.** Một thiết kế lặp tên rất dài trên hàng triệu Hash có thể tiêu tốn đáng kể bộ nhớ, dù mỗi giá trị chỉ một vài byte.
+**Field names are stored data too.** Repeating very long field names across millions of Hashes can consume substantial memory, even if each value is only a few bytes.
 
-Giả sử ứng dụng có 1.000.000 hồ sơ:
+Suppose an application stores 1,000,000 profiles:
 
-| Cách đặt field | Ví dụ | Nhận xét |
+| Field naming style | Example | Observation |
 | --- | --- | --- |
-| Tên ngắn, rõ nghĩa | `name`, `age`, `city` | Ít byte; dễ đọc và duy trì. |
-| Tên dài không cần thiết | `customer_primary_display_name` | Lặp nhiều lần qua các Hash và có thể làm vượt ngưỡng. |
-| Mã rút gọn quá mức | `n`, `a`, `c` | Tiết kiệm thêm byte nhưng giảm khả năng đọc và gây khó khăn khi thay đổi schema. |
-| Value lớn | `description` chứa tài liệu nhiều KB | Có thể phá lợi ích lưu gọn; tăng băng thông khi đọc toàn Hash. |
+| Short, clear names | `name`, `age`, `city` | Few bytes; easy to read and maintain. |
+| Unnecessarily long names | `customer_primary_display_name` | Repeated across all Hashes and may exceed thresholds. |
+| Overly abbreviated codes | `n`, `a`, `c` | Saves extra bytes but hurts readability and complicates schema changes. |
+| Large values | `description` holding multi-KB text | Can negate compact storage; inflates full-Hash reads. |
 
-Với **10 field**, tên trung bình **12 byte** và value trung bình **30 byte**, riêng dữ liệu thô ước tính:
+With **10 fields**, average name **12 bytes**, and average value **30 bytes**, raw payload alone is roughly:
 
 ```text
-10 x (12 + 30) = 420 byte/Hash
-1.000.000 Hash x 420 byte = 420.000.000 byte payload thô
+10 x (12 + 30) = 420 bytes/Hash
+1,000,000 Hashes x 420 bytes = 420,000,000 bytes raw payload
 ```
 
-Đó **chưa phải bộ nhớ Redis thực dùng**. Còn có tên khóa, cấu trúc Redis object, metadata listpack/dict, cấp phát bộ nhớ, bảng băm, TTL (nếu có), và phần bộ nhớ cho vận hành server. Ngược lại, một số giá trị số có thể được mã hóa gọn hơn chuỗi byte ban đầu. Chỉ dùng phép tính thô để ước lượng xu hướng, không dùng làm số định cỡ sản xuất.
+That is **not yet total Redis RAM usage**. You also have key names, Redis object structs, listpack/dict metadata, allocator overhead, hash table buckets, TTL (if set), and server operational overhead. Conversely, some numeric values may encode more compactly than their initial byte strings. Use rough math only to estimate trends, not for final production capacity sizing.
 
-### `HSTRLEN` đo value, không đo tên field
+### `HSTRLEN` Measures the Value, Not the Field Name
 
 ```redis
 HSET lab:hash:length text "Viet Nam" greeting "Xin chào"
@@ -194,11 +194,11 @@ HSTRLEN lab:hash:length greeting
 HSTRLEN lab:hash:length missing
 ```
 
-`HSTRLEN key field` trả **số byte của value** thuộc field đã cho; nếu field/khóa không tồn tại thì trả `0`. Nó **không** trả độ dài tên field và cũng không đếm số ký tự Unicode theo cách người dùng nhìn thấy. Ví dụ `"Xin chào"` bằng UTF-8 có số byte lớn hơn số ký tự do dấu tiếng Việt.
+`HSTRLEN key field` returns **the byte count of the field's value**; if the field or key does not exist, it returns `0`. It does **not** return the field name's length, nor does it count perceived Unicode characters. For instance, `"Xin chào"` in UTF-8 takes more bytes than characters because of the Vietnamese diacritic.
 
-Tên field lớn cần được đo từ dữ liệu tạo key/client theo đơn vị byte (chẳng hạn byte UTF-8), vì `HSTRLEN` không hỗ trợ tính độ dài tên field.
+Large field names must be measured in bytes (e.g., UTF-8 bytes) from client/key-generation inputs, since `HSTRLEN` does not report field-name length.
 
-### Field chứa số và bộ đếm
+### Numeric Fields and Counters
 
 ```redis
 HSET lab:hash:counters views 100 likes 2
@@ -206,13 +206,13 @@ HINCRBY lab:hash:counters views 1
 HINCRBY lab:hash:counters likes 5
 ```
 
-Redis Hash có thể lưu giá trị thể hiện số nguyên để dùng với `HINCRBY`, nhưng đó vẫn là các giá trị của **field trong Hash**, không phải từng key Redis độc lập. Một số mã hóa gọn có thể lưu biểu diễn số nguyên tiết kiệm hơn; không suy luận tỷ lệ tiết kiệm chính xác nếu chưa đo.
+A Redis Hash can hold integer-formatted values for use with `HINCRBY`, though they are still **fields inside a Hash**, not separate Redis keys. Compact encodings may store integer representations more efficiently; do not assume exact savings ratios without measuring.
 
-## 7. Đo chi phí bộ nhớ bằng các lệnh Redis
+## 7. Measuring Memory Cost with Redis Commands
 
-### Bước 1: xác định phiên bản và cấu hình thực tế
+### Step 1: Identify Actual Version and Configuration
 
-Trên Redis thử nghiệm, với quyền phù hợp:
+On a test Redis instance with appropriate permissions:
 
 ```redis
 INFO server
@@ -220,9 +220,9 @@ CONFIG GET hash-max-listpack-entries
 CONFIG GET hash-max-listpack-value
 ```
 
-Điểm cần ghi nhận: phiên bản Redis, nhà cung cấp nếu có, giá trị của hai ngưỡng, và có tính năng ảnh hưởng tới cấu trúc Hash hay không. Nếu `CONFIG GET` bị từ chối, ghi rõ giới hạn quyền, không suy đoán rằng máy chủ dùng cấu hình mặc định.
+Note the Redis version, provider if applicable, the two threshold values, and whether any enabled features affect Hash layout. If `CONFIG GET` is denied, record the permission limit rather than assuming default settings.
 
-### Bước 2: tạo Hash nhỏ để có đường cơ sở
+### Step 2: Create a Small Hash for Baseline
 
 ```redis
 HSET lab:hash:small id "42" name "An" active "1"
@@ -232,14 +232,14 @@ OBJECT ENCODING lab:hash:small
 MEMORY USAGE lab:hash:small SAMPLES 0
 ```
 
-- `HLEN` là số field đang có.
-- `OBJECT ENCODING` cho biết dạng lưu trữ nội bộ của chính khóa đó.
-- `MEMORY USAGE key` trả **ước tính byte bộ nhớ Redis cấp phát** cho khóa cùng giá trị và overhead liên quan. Với cấu trúc gồm nhiều phần tử, `SAMPLES 0` yêu cầu lấy mẫu toàn bộ phần tử lồng nhau khi tính; việc quan sát có thể tốn thêm CPU.
-- `MEMORY USAGE` trả `nil` nếu khóa không tồn tại; không thể dùng số đo đó thay cho tổng RSS của tiến trình hoặc dung lượng tối đa cần cấp phát.
+- `HLEN` is the current field count.
+- `OBJECT ENCODING` reveals the internal storage representation for that key.
+- `MEMORY USAGE key` returns the **estimated memory bytes allocated by Redis** for the key, its value, and related overhead. For multi-element structures, `SAMPLES 0` inspects all nested entries when estimating; inspection can cost extra CPU.
+- `MEMORY USAGE` returns `nil` if the key does not exist; do not confuse that measurement with process RSS or total capacity required.
 
-Lệnh `MEMORY USAGE` có từ Redis 4.0. Nếu môi trường giới hạn quyền truy vấn bộ nhớ, ghi nhận hạn chế thay vì coi kết quả thiếu là 0 byte.
+`MEMORY USAGE` was added in Redis 4.0. If the environment restricts memory inspection commands, note that limitation instead of treating a missing measurement as 0 bytes.
 
-### Bước 3: thay đổi một yếu tố để xem mã hóa
+### Step 3: Change One Factor to Observe Encoding Shifts
 
 ```redis
 HSET lab:hash:long id "42"
@@ -251,92 +251,92 @@ OBJECT ENCODING lab:hash:long
 MEMORY USAGE lab:hash:long SAMPLES 0
 ```
 
-Nếu thấy mã hóa đổi từ `listpack` thành `hashtable`, cần phân biệt hai nguyên nhân làm `MEMORY USAGE` tăng: **payload vừa dài hơn**, và **overhead của cấu trúc đã thay đổi**. Để so sánh công bằng, tạo một Hash khác có cùng nội dung nhưng khác lịch sử thay đổi, hoặc chạy nhiều mẫu dữ liệu và đo sau khi cả hai đạt trạng thái ổn định.
+If encoding switches from `listpack` to `hashtable`, separate two drivers of the `MEMORY USAGE` increase: **the payload itself became larger**, and **structural overhead changed**. For a fair comparison, create another Hash with the same contents but a different mutation history, or run multiple samples and measure after both reach steady state.
 
-### Bước 4: xem chỉ số bộ nhớ toàn máy chủ
+### Step 4: Check Server-Wide Memory Metrics
 
 ```redis
 INFO memory
 INFO keyspace
 ```
 
-`INFO memory` có thể cho biết `used_memory`, `used_memory_rss`, `mem_fragmentation_ratio` và các chi tiết khác tùy phiên bản. `INFO keyspace` báo thống kê số khóa theo database. Hai nhóm số liệu này giúp xác định xu hướng ở cấp server, nhưng không tự cho biết một field cụ thể đang tiêu tốn bao nhiêu byte.
+`INFO memory` reports `used_memory`, `used_memory_rss`, `mem_fragmentation_ratio`, and other version-dependent details. `INFO keyspace` reports key statistics per database. Together they show server-level trends, though they do not tell you how many bytes a single specific field consumes.
 
-| Phép đo | Phạm vi | Không nên diễn giải thành |
+| Measurement | Scope | Do not misinterpret as |
 | --- | --- | --- |
-| `HLEN key` | Số field trong một Hash. | Số byte của Hash. |
-| `HSTRLEN key field` | Số byte **giá trị field**. | Tổng byte cả field + value + overhead. |
-| `OBJECT ENCODING key` | Tên mã hóa đang được Redis sử dụng. | Cam kết mã hóa sẽ không thay đổi. |
-| `MEMORY USAGE key` | Bộ nhớ ước tính của khóa và giá trị trong Redis. | Toàn bộ RAM vật lý/chi phí persistence của riêng key. |
-| `INFO memory` | Thống kê bộ nhớ máy chủ. | Chi phí chính xác của một Hash riêng lẻ. |
+| `HLEN key` | Number of fields in one Hash. | Byte size of the Hash. |
+| `HSTRLEN key field` | Byte length of **the field's value**. | Total bytes of field + value + overhead. |
+| `OBJECT ENCODING key` | Internal encoding name currently used by Redis. | A promise that the encoding will never change. |
+| `MEMORY USAGE key` | Estimated Redis memory for the key and value. | Total physical RAM / persistence cost of that key alone. |
+| `INFO memory` | Server-wide memory statistics. | Exact cost of one individual Hash. |
 
-**Gợi ý đo lường:** so sánh nhiều Hash có cùng trường và cùng giá trị, chỉ thay đổi chiều dài field hoặc số lượng field; ghi lại phiên bản và mã hóa, rồi tính chênh lệch bộ nhớ trên mỗi đối tượng. Kết quả cần lấy ở nhiều quy mô, vì overhead bảng băm, allocator và rehash có thể tạo các bước nhảy thay vì tăng tuyến tính đều.
+**Measurement tip:** compare multiple Hashes with the same fields and values, varying only field length or field count; record version and encoding, then compute per-object memory differences. Measure across multiple scales, because hash table buckets, allocators, and rehashing create step jumps rather than smooth linear growth.
 
-## 8. Một Hash lớn hay nhiều String riêng biệt?
+## 8. One Large Hash or Multiple Separate Strings?
 
-Hai cách biểu diễn một hồ sơ:
+Two ways to model a profile:
 
 ```text
-Phương án A: một Redis Hash
+Option A: one Redis Hash
   key = user:42
   fields = name, age, city, status
 
-Phương án B: nhiều Redis String
+Option B: multiple Redis Strings
   user:42:name
   user:42:age
   user:42:city
   user:42:status
 ```
 
-Một Hash nhỏ có thể tiết kiệm bộ nhớ do **chỉ cần một Redis key** và chia sẻ phần metadata ở cấp key; đồng thời giảm số lệnh phải gửi khi ghi/đọc nhiều field cùng lúc (`HSET` nhiều cặp, `HMGET`). Tuy nhiên, phương án B cho phép đặt TTL và quản lý quyền/định tuyến theo từng key linh hoạt hơn trong một số bài toán.
+A small Hash can save memory because it needs **only one Redis key** and shares key-level metadata, while also reducing command counts when reading/writing several fields together (multi-pair `HSET`, `HMGET`). However, Option B allows independent TTLs, per-key permissions, and per-key routing flexibility in certain workloads.
 
-| Yêu cầu | Một Hash | Nhiều String |
+| Requirement | One Hash | Multiple Strings |
 | --- | --- | --- |
-| Nhiều thuộc tính nhỏ, cùng vòng đời | Thường có lợi. | Nhiều tên khóa và metadata hơn. |
-| Đọc một vài thuộc tính | `HGET`/`HMGET`. | `GET`/`MGET`, cần xem giới hạn hash slot nếu dùng Cluster. |
-| Đọc toàn bộ đối tượng | `HGETALL` phù hợp với Hash vừa/nhỏ. | Cần lấy nhiều key, có thể phức tạp hơn. |
-| TTL của toàn đối tượng | `EXPIRE user:42 ...`. | Đặt TTL cho từng key. |
-| TTL khác nhau cho từng field | Phụ thuộc tính năng Hash field expiration ở phiên bản triển khai; không mặc định có trong mọi Redis. | Các key riêng có thể có TTL riêng. |
-| Trường rất lớn hoặc tăng không giới hạn | Có nguy cơ tăng bộ nhớ/độ trễ cho một key. | Có thể tách cấu trúc và giới hạn theo truy cập thực tế. |
-| Phân bổ trên Cluster | Toàn Hash nằm trên slot của **một key**. | Các key có thể trải trên nhiều slot nếu thiết kế phù hợp. |
+| Many small attributes, shared lifecycle | Usually advantageous. | More key names and metadata. |
+| Reading a few attributes | `HGET`/`HMGET`. | `GET`/`MGET`, mind hash slot limits in Cluster. |
+| Reading the entire object | `HGETALL` fits small/medium Hashes. | Must fetch multiple keys; can be more complex. |
+| Whole-object TTL | `EXPIRE user:42 ...`. | Set TTL on every key. |
+| Different TTLs per field | Depends on Hash field expiration in deployed version; not available in all Redis releases. | Individual keys can have distinct TTLs. |
+| Very large fields or unbounded growth | Risks memory/latency spikes on one key. | Can split structures and bound per real access pattern. |
+| Cluster distribution | Entire Hash resides on **one key's** slot. | Keys can spread across slots if designed appropriately. |
 
-### TTL cấp khóa và TTL cấp field
+### Key-Level TTL vs. Field-Level TTL
 
-Trên Redis truyền thống, `EXPIRE user:42 300` đặt TTL **cho cả Hash**, không cho một field cụ thể. Khi key hết hạn, tất cả field đều hết hiệu lực. Redis mới hơn có các lệnh hết hạn theo field (ví dụ `HEXPIRE` trên những phiên bản hỗ trợ), nhưng chức năng này và overhead đi kèm phải được kiểm tra ở **máy chủ đang dùng**; không nên mặc định là mọi deployment Redis 6/7 đều hỗ trợ.
+In traditional Redis, `EXPIRE user:42 300` sets a TTL **for the whole Hash**, not for one specific field. When the key expires, all fields expire. Newer Redis versions offer per-field expiration commands (such as `HEXPIRE` on supported versions), yet availability and associated overhead must be verified on **your actual server**; do not assume every Redis 6/7 deployment supports them.
 
-Nếu cần TTL độc lập cho từng trường trên hệ thống cũ, cân nhắc tách thành những key riêng; nếu không, ứng dụng phải tự định nghĩa cách lưu và kiểm tra thời hạn của từng field, kèm cơ chế dọn dữ liệu, vốn phức tạp hơn.
+If independent per-field TTLs are needed on older systems, consider splitting into separate keys; otherwise the application must store and check field expiration timestamps manually alongside cleanup logic, which adds complexity.
 
-### Hash lớn và truy cập nóng
+### Large Hashes and Hot Access
 
-Một Hash gồm hàng chục nghìn field có thể trở thành **big key**. Dù `HGET` chỉ lấy một field, một thao tác `HGETALL` sẽ tạo phản hồi lớn, tăng băng thông và thời gian xử lý. Nếu mọi hoạt động đều dồn về một key, key đó có thể thành **hot key**, gây chênh lệch tải giữa các node Redis Cluster.
+A Hash with tens of thousands of fields can become a **big key**. Even though `HGET` fetches a single field, an `HGETALL` produces a massive response, spiking bandwidth and processing time. If all traffic converges on one key, it can become a **hot key**, causing uneven load across Redis Cluster nodes.
 
-Đừng gộp toàn bộ dữ liệu của một khách hàng, một tenant hoặc toàn ứng dụng vào một Hash khổng lồ chỉ để giảm overhead key. Nên chia theo thực thể hoặc nhóm truy cập thực tế, kiểm soát số field tối đa và dự kiến cách xử lý khi kích thước tăng.
+Do not merge all data for a customer, a tenant, or the entire application into one giant Hash merely to save key metadata overhead. Partition by entity or real access group, bound maximum field counts, and plan for growth.
 
-## 9. Ảnh hưởng đến chi phí các lệnh Hash
+## 9. Impact on Hash Command Costs
 
-| Lệnh | Công việc chính | Ghi chú hiệu năng |
+| Command | Primary work | Performance notes |
 | --- | --- | --- |
-| `HGET key field` | Tìm và trả một field. | Với listpack có thể phải duyệt; với hashtable thường tra cứu trung bình gần `O(1)`. |
-| `HSET key field value` | Thêm/sửa một field. | Có thể làm vùng gọn lớn lên hoặc kích hoạt chuyển mã hóa. |
-| `HDEL key field [field ...]` | Xóa field được chỉ định. | Không giả định xóa xong Redis tự chuyển lại mã hóa gọn. |
-| `HMGET key field [field ...]` | Đọc tập field đã biết. | Khối lượng công việc và phản hồi tăng theo số field được yêu cầu. |
-| `HGETALL key` | Trả mọi cặp field–value. | Công việc và dữ liệu trả về tăng theo số field; thận trọng với big key. |
-| `HLEN key` | Trả số field. | Không nói lên dung lượng bộ nhớ. |
-| `HSCAN key cursor` | Quét dần field/value. | Cần xử lý cursor, lặp phần tử và dữ liệu biến động; không phải snapshot. |
-| `HINCRBY key field n` | Tăng số nguyên ở field. | Phù hợp bộ đếm cùng nhóm; phải xét khả năng tăng tải lên một key. |
+| `HGET key field` | Locate and return one field. | May scan in listpack; near `O(1)` average hash lookup in hashtable. |
+| `HSET key field value` | Add/modify one field. | May grow compact buffer or trigger encoding conversion. |
+| `HDEL key field [field ...]` | Remove specified fields. | Do not assume deletion automatically reverts encoding to compact form. |
+| `HMGET key field [field ...]` | Read known subset of fields. | Work and reply size scale with requested field count. |
+| `HGETALL key` | Return all field–value pairs. | Work and returned data scale with total fields; caution with big keys. |
+| `HLEN key` | Return field count. | Does not reflect memory usage. |
+| `HSCAN key cursor` | Incrementally scan fields/values. | Must handle cursor, duplicate entries, and concurrent edits; not a snapshot. |
+| `HINCRBY key field n` | Increment integer field. | Suited for grouped counters; watch single-key write contention. |
 
-`HSCAN` giúp tránh đọc toàn bộ Hash quá lớn trong một phản hồi. Thông thường cần gọi tiếp với cursor trả về cho tới khi cursor bằng `0`; `COUNT` chỉ là gợi ý. Với Hash mã hóa gọn, lần gọi đầu có thể trả nhiều hoặc toàn bộ phần tử dù đã truyền `COUNT`, vì thuật toán quét có những tối ưu theo mã hóa. Vì vậy vẫn cần giới hạn kích thước Hash ở mức thiết kế.
+`HSCAN` avoids reading a huge Hash in one response. Typically you keep calling with the returned cursor until it returns `0`; `COUNT` is only a hint. On compact-encoded Hashes, the first call may return many or all entries despite a small `COUNT` because the scan algorithm optimizes for the encoding. Therefore, Hash sizes should still be bounded by design.
 
 ```redis
 HSCAN user:42 0 COUNT 10
 HMGET user:42 name age
 ```
 
-Để chẩn đoán sản xuất, đo độ trễ ở phân vị cao, kích thước phản hồi, số field và tải Redis. Không rút kết luận chỉ từ việc `HGET` được mô tả là nhanh ở mức độ phức tạp trung bình.
+For production diagnostics, measure high-percentile latency, response sizes, field counts, and Redis load. Do not draw conclusions solely because `HGET` is described as fast in average complexity.
 
-## 10. Thiết kế Hash thực tế cho ứng dụng Java
+## 10. Practical Hash Design for Java Applications
 
-Ví dụ dịch vụ Java lưu hồ sơ người dùng vào một Hash:
+Example Java service storing a user profile in a Hash:
 
 ```text
 Key:  profile:user:42
@@ -346,7 +346,7 @@ Fields:
   level  -> "3"
 ```
 
-Với Lettuce, ứng dụng có thể ghi nhiều field qua `HSET`, đọc theo nhu cầu và đặt TTL cho toàn khóa:
+With Lettuce, the application can write multiple fields with `HSET`, read selectively, and set a whole-key TTL:
 
 ```java
 import io.lettuce.core.RedisClient;
@@ -377,36 +377,36 @@ public class HashMemoryExample {
 }
 ```
 
-Ví dụ sử dụng Java hiện đại và API Lettuce tương ứng; cần điều chỉnh phiên bản thư viện, cấu hình bảo mật/TLS, cách kết nối và chiến lược lỗi cho môi trường thực tế. Để đo byte sử dụng, có thể chạy `MEMORY USAGE lab:profile:user:42` bằng `redis-cli` trên cùng server nếu được cấp quyền, tránh gắn lệnh chẩn đoán này vào mọi request ứng dụng.
+This example uses modern Java and the Lettuce API; adapt library version, security/TLS configuration, connection pooling, and error handling for real deployments. To measure allocated bytes, run `MEMORY USAGE lab:profile:user:42` via `redis-cli` on the same server if permitted—do not embed diagnostic commands into every application request.
 
-**Nguyên tắc thiết kế:**
+**Design guidelines:**
 
-1. Chọn một Hash cho các field thường được truy cập cùng nhau và có cùng vòng đời.
-2. Dùng tên field ngắn gọn nhưng còn dễ hiểu; chú ý kích thước **byte** và encoding ở phía Java client.
-3. Không lưu tài liệu rất lớn trong một field chỉ vì đối tượng logic có quan hệ với Hash; cân nhắc một key riêng cho dữ liệu có kích thước và tần suất truy cập khác hẳn.
-4. Theo dõi `HLEN`, kích thước value, `MEMORY USAGE` và độ trễ với mẫu dữ liệu thực trước khi tối ưu ngưỡng.
-5. Xác định TTL cho toàn bộ Hash hoặc từng field nếu máy chủ hỗ trợ; tránh làm mất hạn sống ngoài ý muốn.
-6. Với Redis Cluster, một Hash là **một key và một hash slot**; không kỳ vọng field của cùng Hash được phân phối sang các node khác nhau.
+1. Group fields that are frequently accessed together and share the same lifecycle into one Hash.
+2. Use short yet readable field names; pay attention to **byte** size and encoding in the Java client.
+3. Do not store huge documents inside a field just because they logically belong to the entity; consider a separate key for data with starkly different sizes and access patterns.
+4. Monitor `HLEN`, value sizes, `MEMORY USAGE`, and latency with realistic data samples before tuning thresholds.
+5. Set TTL for the whole Hash—or per field if supported by your server—to prevent unintended indefinite retention.
+6. In Redis Cluster, a Hash is **one key and one hash slot**; do not expect fields of the same Hash to spread across different nodes.
 
-## 11. Lỗi thường gặp và cách chẩn đoán
+## 11. Common Issues and Diagnostics
 
-| Hiện tượng | Nguyên nhân có thể xảy ra | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| Hash chỉ có vài field nhưng `OBJECT ENCODING` là `hashtable`. | Trước đó đã vượt ngưỡng; giá trị/tên field dài; cấu hình hoặc phiên bản khác. | Xem lịch sử ghi nếu có, `CONFIG GET`, `HSTRLEN`, `OBJECT ENCODING`. |
-| Thêm một field làm tăng bộ nhớ đột ngột. | Vượt ngưỡng số field hoặc byte, chuyển cấu trúc; hoặc cấp phát/bảng băm thay đổi. | Đo trước/sau bằng `MEMORY USAGE`, xem mã hóa. |
-| `HDEL` nhiều field nhưng bộ nhớ giảm ít. | Mã hóa không tự chuyển về gọn; allocator giữ vùng nhớ; Hash còn overhead. | Kiểm tra `OBJECT ENCODING`, `MEMORY USAGE`, `INFO memory`. |
-| `HSTRLEN` không bằng số ký tự Java hiển thị. | Đơn vị của Redis là byte, UTF-8 có nhiều byte cho một số ký tự. | So sánh byte UTF-8, không đếm ký tự hiển thị. |
-| `MEMORY USAGE` không giống chênh lệch RSS. | RSS còn gồm allocator, phân mảnh và nhiều thành phần server. | Đối chiếu `INFO memory` và mẫu theo thời gian. |
-| `HGETALL` gây độ trễ hoặc phản hồi rất lớn. | Hash có quá nhiều field/giá trị lớn. | Chỉ lấy field cần thiết bằng `HMGET`, cân nhắc phân chia key. |
-| `CONFIG GET` hoặc `MEMORY USAGE` trả `NOPERM`. | ACL/dịch vụ giới hạn quyền chẩn đoán. | Dùng tài khoản giám sát được cấp phép, không nới quyền ứng dụng tùy tiện. |
-| Một giá trị dài làm mất lợi ích gọn của cả Hash. | Ngưỡng xét từng field **hoặc** value. | Tách dữ liệu lớn, kiểm tra ngưỡng và đo lại với mẫu thực. |
-| Dùng TTL trên Hash mà chỉ muốn xóa một field. | `EXPIRE` áp dụng cho cả key. | Xem khả năng field expiration trên phiên bản đang chạy hoặc tách key. |
+| Hash has only a few fields yet `OBJECT ENCODING` is `hashtable`. | Previously exceeded threshold; long field name/value; different config or version. | Inspect write history if available, `CONFIG GET`, `HSTRLEN`, `OBJECT ENCODING`. |
+| Adding one field causes a sudden memory jump. | Crossed field-count or byte threshold triggering structural conversion; or allocator/hash-table resize. | Measure before/after with `MEMORY USAGE`, inspect encoding. |
+| Deleting many fields with `HDEL` barely reduces memory. | Encoding does not automatically revert to compact; allocator retains arenas; Hash retains overhead. | Inspect `OBJECT ENCODING`, `MEMORY USAGE`, `INFO memory`. |
+| `HSTRLEN` differs from Java String character length. | Redis measures bytes; UTF-8 uses multiple bytes for some characters. | Compare UTF-8 byte lengths, not visible character count. |
+| `MEMORY USAGE` does not match RSS delta. | RSS also includes allocator pools, fragmentation, and other server components. | Correlate with `INFO memory` and sample over time. |
+| `HGETALL` causes high latency or huge replies. | Hash has too many fields or large values. | Fetch only needed fields with `HMGET`; consider key partitioning. |
+| `CONFIG GET` or `MEMORY USAGE` returns `NOPERM`. | ACL or managed service restricts diagnostic commands. | Use an authorized monitoring account; do not overly broaden app permissions. |
+| One long value ruins compact storage for the whole Hash. | Threshold checks each field name **or** value. | Split out large blobs, check thresholds, and re-measure with real samples. |
+| Using Hash TTL when wanting to expire just one field. | `EXPIRE` applies to the entire key. | Check field-expiration support on your version or split into separate keys. |
 
-## 12. Bài thực hành kiểm chứng mã hóa và bộ nhớ
+## 12. Hands-On Lab: Verifying Encoding and Memory
 
-Thực hiện trên **Redis thử nghiệm**, không dùng các key trùng dữ liệu có giá trị. Mục tiêu là quan sát, không cố đạt một số byte “chuẩn” cố định.
+Run on a **test Redis instance**, avoiding keys that collide with valuable data. The goal is observation, not hitting an exact fixed byte number.
 
-### Bài A: đo Hash nhỏ
+### Lab A: Measuring a Small Hash
 
 ```redis
 HSET lab:exercise:small f1 "1" f2 "2" f3 "3"
@@ -415,9 +415,9 @@ OBJECT ENCODING lab:exercise:small
 MEMORY USAGE lab:exercise:small SAMPLES 0
 ```
 
-Ghi nhận số field, tên mã hóa và số byte. Thử thêm các field ngắn bằng `HSET`; sau mỗi lần thêm, quan sát `HLEN` và `MEMORY USAGE`. Nếu không có quyền dùng `MEMORY USAGE`, có thể vẫn quan sát các lệnh được phép và ghi rõ giới hạn của bài thực hành.
+Record field count, encoding name, and byte usage. Try adding short fields with `HSET`; after each addition, inspect `HLEN` and `MEMORY USAGE`. If `MEMORY USAGE` is restricted, observe the permitted commands and note the lab limitation.
 
-### Bài B: thay đổi chiều dài value
+### Lab B: Varying Value Length
 
 ```redis
 HSET lab:exercise:wide f1 "1"
@@ -428,9 +428,9 @@ OBJECT ENCODING lab:exercise:wide
 MEMORY USAGE lab:exercise:wide SAMPLES 0
 ```
 
-Đối chiếu độ dài value với `hash-max-listpack-value` của server. Vì sao có thể chỉ thêm một field mà mã hóa lại thay đổi? Nếu ngưỡng thực tế khác 64 byte, điều chỉnh dữ liệu thử nghiệm theo kết quả cấu hình thay vì cho rằng ví dụ luôn phải chuyển mã hóa.
+Compare the value length against the server's `hash-max-listpack-value`. Why can adding just one field switch the encoding? If the server's actual threshold differs from 64 bytes, adjust your test payload according to the observed config rather than assuming the example must always convert.
 
-### Bài C: xóa field và xem mã hóa có đổi lại không
+### Lab C: Deleting the Field and Checking Whether Encoding Reverts
 
 ```redis
 HDEL lab:exercise:wide description
@@ -439,31 +439,31 @@ OBJECT ENCODING lab:exercise:wide
 MEMORY USAGE lab:exercise:wide SAMPLES 0
 ```
 
-So sánh với Hash mới chỉ chứa `f1 = 1`. Từ kết quả, giải thích vì sao **hai Hash có cùng nội dung logic vẫn có thể khác chi phí bộ nhớ** nếu lịch sử cập nhật dẫn tới cấu trúc nội bộ khác nhau.
+Compare against a fresh Hash containing only `f1 = 1`. Based on the results, explain why **two Hashes with identical logical content can have different memory costs** if their mutation histories produced different internal structures.
 
-### Bài D: đưa ra quyết định thiết kế
+### Lab D: Making a Design Decision
 
-Một dịch vụ Java cần lưu 1 triệu đối tượng, mỗi đối tượng có 8 trường ngắn và một trường `description` dài 2 KB. Hãy đề xuất ít nhất hai phương án:
+A Java service needs to store 1 million objects, each with 8 short fields and one 2 KB `description` field. Propose at least two options:
 
-- Giữ mọi field trong cùng Hash.
-- Đặt các field nhỏ vào Hash và lưu `description` dưới key riêng.
+- Keep all fields in the same Hash.
+- Put the small fields in a Hash and store `description` under a separate key.
 
-So sánh số key, khả năng duy trì mã hóa gọn, TTL, số lệnh cần đọc, độ trễ khi tải toàn bộ đối tượng và cách phân phối dữ liệu nếu chạy Cluster. Không kết luận phương án nào tiết kiệm bộ nhớ hơn tuyệt đối khi chưa đo trên workload thực.
+Compare key counts, ability to preserve compact encoding, TTL, read command counts, latency when loading the full object, and data distribution under Cluster. Do not declare one option universally more memory-efficient without measuring on the actual workload.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Vì sao `TYPE key` vẫn trả `hash` khi `OBJECT ENCODING key` đổi từ `listpack` thành `hashtable`?
-2. Hai ngưỡng `hash-max-listpack-entries` và `hash-max-listpack-value` khác nhau ở điều gì?
-3. Một value có 30 ký tự Unicode có luôn chiếm 30 byte không?
-4. `HSTRLEN` có đo số byte của tên field không?
-5. Vì sao xóa field có thể không làm mã hóa quay về `listpack`?
-6. `HLEN` và `MEMORY USAGE` trả lời những câu hỏi khác nhau thế nào?
-7. Vì sao một Hash rất lớn có thể gây vấn đề khi dùng `HGETALL` hoặc trong Redis Cluster?
-8. Nếu cần TTL khác nhau cho từng thuộc tính, cần kiểm tra gì trước khi chọn một Hash?
-9. Vì sao không thể dùng một công thức overhead cố định cho mọi phiên bản Redis và mọi giá trị Hash?
+1. Why does `TYPE key` still return `hash` when `OBJECT ENCODING key` changes from `listpack` to `hashtable`?
+2. How do the two thresholds `hash-max-listpack-entries` and `hash-max-listpack-value` differ?
+3. Does a value with 30 Unicode characters always occupy 30 bytes?
+4. Does `HSTRLEN` measure the byte length of the field name?
+5. Why might deleting fields fail to revert encoding back to `listpack`?
+6. What different questions do `HLEN` and `MEMORY USAGE` answer?
+7. Why can a very large Hash cause problems for `HGETALL` or in Redis Cluster?
+8. If different TTLs are required per attribute, what must you verify before picking a single Hash?
+9. Why is there no single fixed overhead formula across all Redis versions and all Hash payloads?
 
-## 13. Kết luận
+## 13. Conclusion
 
-Redis Hash là một kiểu dữ liệu ở tầng lệnh, còn cách lưu bên trong phụ thuộc **số field, số byte của field/value, cấu hình và phiên bản server**. Mã hóa gọn như `listpack` giúp giảm overhead với nhiều đối tượng nhỏ; `hashtable` thuận lợi cho tra cứu/cập nhật ở quy mô lớn hơn nhưng thường dùng nhiều bộ nhớ phụ trợ.
+A Redis Hash is one data type at the command layer, while its internal storage depends on **field count, byte sizes of fields and values, configuration, and server version**. Compact encodings such as `listpack` cut overhead across many small objects; `hashtable` supports lookups and updates at larger scales while typically consuming more structural memory.
 
-Đối với thiết kế hệ thống và ứng dụng Java, nên chọn kích thước Hash theo cách dữ liệu được truy cập và hết hạn, rồi đo bằng `OBJECT ENCODING`, `HLEN`, `HSTRLEN`, `MEMORY USAGE` và số liệu bộ nhớ toàn server. Cần kiểm tra cả **lịch sử phát triển của Hash**, khả năng truy cập đồng thời, big key và giới hạn phân phối theo hash slot, thay vì tối ưu chỉ theo số trường nhìn thấy.
+For system design and Java applications, size Hashes around how data is accessed and expired, then verify with `OBJECT ENCODING`, `HLEN`, `HSTRLEN`, `MEMORY USAGE`, and server-wide memory stats. Check **Hash growth history**, concurrent access patterns, big-key risks, and hash-slot distribution limits rather than optimizing solely on visible field counts.

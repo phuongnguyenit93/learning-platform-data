@@ -1,115 +1,115 @@
-# Nén không mất dữ liệu, nén mất dữ liệu và giới hạn khả năng nén
+# Lossless Compression, Lossy Compression, and Limits of Compressibility
 
-Một tài liệu 100 MB đôi khi có thể được nén xuống còn vài MB, nhưng một ảnh JPEG 100 MB có thể hầu như không giảm thêm khi đưa vào ZIP. Một bản nhạc có thể được mã hóa nhỏ hơn nhiều nếu chấp nhận mất bớt tín hiệu, trong khi dữ liệu kế toán không được phép thay đổi dù chỉ một chữ số. Những trường hợp này đặt ra ba câu hỏi nền tảng: **nén dựa vào điều gì, mất mát nào được phép và tại sao không thể nén mọi dữ liệu thành một tệp nhỏ hơn?**
+A 100 MB document can sometimes be compressed down to a few MB, whereas a 100 MB JPEG image barely shrinks when placed inside a ZIP archive. A music track can be encoded much smaller if some signal loss is acceptable, while accounting records must never change by even a single digit. These cases raise three fundamental questions: **what does compression rely on, what losses are permissible, and why can't every piece of data be compressed into a smaller file?**
 
-Trong khoa học máy tính, **nén dữ liệu** (*data compression*) là quá trình biểu diễn dữ liệu bằng ít bit hơn theo một quy ước mã hóa và giải mã. Nén gắn trực tiếp với chủ đề **thông tin và biểu diễn**: dãy bit được lưu hoặc truyền không nhất thiết phải giống biểu diễn ban đầu, miễn bộ giải mã có thể tạo lại đúng thứ mà hợp đồng yêu cầu. Tùy hợp đồng đó, ta phân biệt **nén không mất dữ liệu** (*lossless compression*) và **nén mất dữ liệu** (*lossy compression*).
+In computer science, **data compression** is the process of representing data in fewer bits according to an encoding and decoding convention. Compression ties directly to **information and representation**: the stored or transmitted bit sequence does not have to match the original representation as long as the decoder can reproduce whatever the contract requires. Depending on that contract, we distinguish **lossless compression** from **lossy compression**.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Mô tả quá trình nén–giải nén và phân biệt việc **khôi phục chính xác** với **tái tạo gần đúng**.
-2. Giải thích các ý tưởng nén bằng lặp lại, từ điển, mã có độ dài thay đổi và lượng tử hóa.
-3. Đọc và tính tỷ số nén, phần trăm tiết kiệm dung lượng, đồng thời đánh giá tác động của chi phí phụ và chất lượng.
-4. Chứng minh bằng lập luận đếm vì sao **không thể có một thuật toán nén không mất dữ liệu làm ngắn mọi chuỗi bit**.
-5. Hiểu vai trò của entropy trong giới hạn nén trung bình, và phân biệt kết quả lý thuyết với một tệp cụ thể.
-6. Chọn chiến lược nén phù hợp cho tệp, ảnh, âm thanh, mạng, cơ sở dữ liệu và các tác vụ đòi hỏi tính chính xác.
+1. Describe the compression–decompression process and distinguish **exact recovery** from **approximate reconstruction**.
+2. Explain compression ideas using repetition, dictionaries, variable-length codes, and quantization.
+3. Read and compute compression ratio and space savings percentage, while assessing overhead and quality impact.
+4. Prove via a counting argument why **no lossless compression algorithm can shorten every bit string**.
+5. Understand entropy's role in average compression limits and distinguish theoretical results from individual files.
+6. Choose suitable compression strategies for files, images, audio, networks, databases, and accuracy-critical workloads.
 
-## 1. Mô hình nén và giải nén
+## 1. Compression and Decompression Model
 
-Một hệ thống nén gồm **bộ mã hóa** (*encoder/compressor*) và **bộ giải mã** (*decoder/decompressor*):
+A compression system consists of an **encoder/compressor** and a **decoder/decompressor**:
 
 ```mermaid
 flowchart LR
-    A["Dữ liệu gốc x"] --> B["Encoder / nén"]
-    B --> C["Biểu diễn nén c"]
-    C --> D["Decoder / giải nén"]
-    D --> E["Dữ liệu tái tạo x̂"]
-    F["Quy ước mã, tham số,\ntừ điển nếu cần"] -.-> B
+    A["Original data x"] --> B["Encoder / compressor"]
+    B --> C["Compressed representation c"]
+    C --> D["Decoder / decompressor"]
+    D --> E["Reconstructed data x̂"]
+    F["Code convention, parameters,\ndictionary if needed"] -.-> B
     F -.-> D
 ```
 
-Viết dưới dạng hàm:
+Written in functional form:
 
 ```text
 c = Encode(x)
 x̂ = Decode(c)
 ```
 
-Ký hiệu `x̂` (đọc là *x mũ*) là dữ liệu tái tạo. Tùy kỹ thuật nén, ta có hai điều kiện:
+The notation `x̂` (read *x-hat*) denotes the reconstructed data. Depending on the compression method, two conditions apply:
 
-- **Không mất dữ liệu:** `Decode(Encode(x)) = x` với mọi đầu vào hợp lệ thuộc miền mà codec hỗ trợ. Nếu đơn vị đầu vào là dãy byte, mọi byte phải được khôi phục chính xác.
-- **Mất dữ liệu:** có thể có `Decode(Encode(x)) ≠ x`. Bộ giải mã chỉ cần tái tạo một phiên bản đáp ứng **mức sai khác được chấp nhận** theo mục đích sử dụng.
+- **Lossless:** `Decode(Encode(x)) = x` for all valid inputs in the codec's supported domain. If the input unit is a byte sequence, every byte must be recovered identically.
+- **Lossy:** it is possible that `Decode(Encode(x)) ≠ x`. The decoder only needs to reconstruct a version meeting an **acceptable level of distortion** for the intended use.
 
-Hai phương pháp đều có thể tạo ra tệp nhỏ hơn; khác biệt quyết định nằm ở **khả năng phục hồi**. Đuôi tên tệp, tên thư viện hoặc giá trị «quality» không thay thế được việc hiểu loại dữ liệu được bảo toàn.
+Both approaches can produce smaller files; the decisive difference lies in **recoverability**. File extensions, library names, or "quality" sliders are no substitute for knowing what kind of data is preserved.
 
-### Cần xác định chính xác «dữ liệu gốc» là gì
+### Precisely Defining What "Original Data" Means
 
-Trong một số định dạng, đơn vị được bảo toàn là **dãy byte của tệp đầu vào**. Với ảnh không mất dữ liệu, đơn vị có thể là **các giá trị pixel sau khi đã giải mã về mô hình màu xác định**; việc chuyển đổi giữa các định dạng ảnh có thể làm thay đổi metadata, cấu trúc tệp hoặc hệ màu dù giá trị hình ảnh trông tương đương.
+In some formats, the preserved unit is the **input file's byte sequence**. For lossless images, the unit may be **pixel values decoded into a defined color model**; converting across image formats can alter metadata, container layout, or color profiles even when visual pixel data remains equivalent.
 
-Ví dụ:
+Examples:
 
-- Nén một tệp văn bản bằng gzip rồi giải nén phải cho lại **đúng dãy byte gốc**.
-- Mã hóa các mẫu âm thanh PCM thành FLAC rồi giải mã phải cho lại **các mẫu PCM ban đầu** theo đặc tả mã hóa; nếu nguồn vốn là MP3 đã mất dữ liệu, chuyển nó sang FLAC không thể phục hồi tín hiệu trước khi nén MP3.
-- Đổi JPEG sang PNG tạo ra ảnh được lưu tiếp theo cách không mất dữ liệu đối với pixel đầu vào ở thời điểm chuyển đổi, nhưng **không phục hồi các chi tiết đã mất khi ảnh được tạo thành JPEG**.
+- Compressing a text file with gzip and decompressing must return the **exact original byte sequence**.
+- Encoding PCM audio samples into FLAC and decoding must return the **original PCM samples** per the encoding specification; if the source was already a lossy MP3, converting it to FLAC cannot restore signal lost during MP3 encoding.
+- Converting JPEG to PNG creates an image stored losslessly relative to the pixels decoded at conversion time, yet **does not restore details lost when the JPEG was created**.
 
-Vì vậy, khi nói «không mất dữ liệu», luôn hỏi **khôi phục chính xác đối tượng nào và từ bước nào của quy trình?**
+Therefore, whenever saying "lossless," always ask: **recovering what exact object, and from which stage of the pipeline?**
 
-## 2. Vì sao dữ liệu có thể nén?
+## 2. Why Is Data Compressible?
 
-Dữ liệu thường chứa **mẫu lặp, thiên lệch tần suất, quan hệ dự đoán được hoặc phần chi tiết không cần thiết cho mục tiêu**. Bộ nén khai thác một hay nhiều đặc điểm đó:
+Data often contains **repeated patterns, skewed symbol frequencies, predictable relationships, or fine detail unnecessary for the goal**. Compressors exploit one or more of these traits:
 
-| Đặc điểm trong dữ liệu | Ý tưởng khai thác | Ví dụ |
+| Trait in Data | Exploitation Idea | Example |
 | --- | --- | --- |
-| Có nhiều ký tự/byte giống nhau liên tiếp | Lưu giá trị và số lần lặp | `AAAAAABBB` → `6A3B` trong một mã minh họa |
-| Cụm từ xuất hiện lặp ở nhiều vị trí | Tham chiếu lần xuất hiện trước hoặc lưu vào từ điển | Các cụm giống nhau trong tài liệu/log |
-| Một số ký hiệu phổ biến hơn nhiều ký hiệu khác | Gán mã ngắn cho ký hiệu thường gặp | Mã Huffman |
-| Giá trị kế tiếp có thể dự đoán từ giá trị trước | Lưu phần khác biệt hoặc phần dư dự đoán | Dãy số, ảnh, mẫu âm thanh |
-| Chỉ cần tín hiệu tái tạo gần đúng | Bỏ hoặc làm thô các sai khác ít quan trọng | Lượng tử hóa hệ số ảnh/âm thanh |
+| Many identical consecutive bytes/characters | Store value and repeat count | `AAAAAABBB` → `6A3B` in an illustrative code |
+| Substrings repeating in multiple places | Reference earlier occurrence or store in dictionary | Repeated phrases in documents/logs |
+| Some symbols far more frequent than others | Assign short codes to frequent symbols | Huffman coding |
+| Next value predictable from previous values | Store differences or prediction residuals | Numeric sequences, images, audio samples |
+| Only approximate reconstruction needed | Drop or coarsen minor variations | Coefficient quantization in images/audio |
 
-**Lặp lại** và **tính dự đoán được** tạo ra dư thừa về biểu diễn. Nhưng không phải thứ trông «có quy luật» đối với con người thì bộ nén cụ thể cũng phát hiện được. Cần một thuật toán phù hợp và còn phải tính chi phí lưu mã, siêu dữ liệu, từ điển hoặc bảng xác suất.
+**Repetition** and **predictability** create representational redundancy. However, not everything that looks "patterned" to humans is detectable by a given compressor. It requires a fitting algorithm, plus accounting for the cost of storing code tables, metadata, dictionaries, or probability tables.
 
-Một bộ nén không «tạo ra thông tin từ hư không». Nó chọn **cách mô tả ngắn hơn** cho một tập dữ liệu có cấu trúc, hoặc quyết định bỏ bớt những phân biệt không cần giữ ở đầu ra.
+A compressor does not "create information out of thin air." It chooses a **shorter description** for structured datasets, or deliberately discards distinctions unnecessary in the output.
 
-## 3. Nén không mất dữ liệu: giữ nguyên mọi byte theo hợp đồng
+## 3. Lossless Compression: Preserving Every Byte by Contract
 
-**Nén không mất dữ liệu** phù hợp khi bất kỳ sai khác nào đều có thể làm hỏng nội dung hoặc thay đổi ý nghĩa: mã nguồn, tài liệu, bản ghi giao dịch, dữ liệu nghiên cứu cần đối chiếu chính xác, gói phần mềm, dữ liệu đầu vào cho thuật toán.
+**Lossless compression** fits whenever any alteration would corrupt content or change meaning: source code, documents, transaction records, research data requiring exact comparison, software packages, and inputs to algorithms.
 
-Một bộ nén không mất dữ liệu có thể dùng nhiều kỹ thuật. Dưới đây là ba ý tưởng tiêu biểu.
+A lossless compressor may employ multiple techniques. Below are three representative ideas.
 
-### 3.1. Mã hóa độ dài đoạn lặp (Run-Length Encoding – RLE)
+### 3.1. Run-Length Encoding (RLE)
 
-Xét chuỗi byte:
-
-```text
-Gốc:       AAAAAABBBCC
-Số byte:   11
-```
-
-Nếu mã mỗi đoạn lặp bằng một cặp **(số lần lặp, byte)**, ta được:
+Consider the byte string:
 
 ```text
-Các đoạn:       (6,A)   (3,B)   (2,C)
-Biểu diễn nén:  06 41  03 42  02 43   [hex]
-Số byte:        6
+Original:    AAAAAABBBCC
+Byte count:  11
 ```
 
-Trong biểu diễn trên, `41`, `42`, `43` theo hệ 16 là các byte ASCII của `A`, `B`, `C`. Mỗi số đếm chiếm một byte và có giá trị từ 1 đến 255. Vì vậy kết quả có **6 byte**, nhỏ hơn **11 byte** đầu vào; ví dụ chưa tính header hay các thông tin định dạng khác.
-
-Ngược lại:
+Encoding each run as a **(count, byte)** pair gives:
 
 ```text
-Gốc:       ABC
-Số byte:   3
-Sau RLE:   01 41  01 42  01 43   [hex]
-Số byte:   6
+Runs:        (6,A)   (3,B)   (2,C)
+Compressed:  06 41  03 42  02 43   [hex]
+Byte count:  6
 ```
 
-**RLE làm dữ liệu dài ra** khi không có đoạn lặp đủ dài. Đây là một ví dụ trực quan rằng thuật toán nén không phải lúc nào cũng mang lại dung lượng nhỏ hơn.
+Here `41`, `42`, `43` in hex are the ASCII bytes for `A`, `B`, `C`. Each count takes one byte covering 1 to 255. Thus the output takes **6 bytes**, smaller than the **11-byte** input; headers and other format metadata are omitted in this example.
 
-### 3.2. Cài đặt RLE trên byte bằng Python
+Conversely:
 
-Đoạn mã sau dùng cặp byte `(count, value)`. Đoạn lặp dài hơn 255 được chia thành nhiều cặp; đầu ra của bộ giải mã được giới hạn để minh họa cách xử lý đầu vào nén không đáng tin cậy.
+```text
+Original:    ABC
+Byte count:  3
+After RLE:   01 41  01 42  01 43   [hex]
+Byte count:  6
+```
+
+**RLE lengthens data** when runs are not long enough. This directly illustrates that compression algorithms do not always shrink size.
+
+### 3.2. Implementing Byte-Level RLE in Python
+
+The code below uses `(count, value)` byte pairs. Runs longer than 255 split into multiple pairs; decoder output is capped to illustrate handling untrusted compressed inputs.
 
 ```python
 def rle_encode(data: bytes) -> bytes:
@@ -134,18 +134,18 @@ def rle_encode(data: bytes) -> bytes:
 
 def rle_decode(encoded: bytes, max_output: int = 1_000_000) -> bytes:
     if len(encoded) % 2 != 0:
-        raise ValueError("Chuỗi RLE phải gồm các cặp byte")
+        raise ValueError("RLE sequence must consist of byte pairs")
     if type(max_output) is not int or max_output < 0:
-        raise ValueError("max_output phải là số nguyên không âm")
+        raise ValueError("max_output must be a non-negative integer")
 
     result = bytearray()
     for i in range(0, len(encoded), 2):
         count = encoded[i]
         value = encoded[i + 1]
         if count == 0:
-            raise ValueError("Số lần lặp phải lớn hơn 0")
+            raise ValueError("Run count must be greater than 0")
         if len(result) + count > max_output:
-            raise ValueError("Dữ liệu giải nén vượt giới hạn cho phép")
+            raise ValueError("Decompressed data exceeds allowed limit")
         result.extend(bytes([value]) * count)
 
     return bytes(result)
@@ -162,311 +162,311 @@ short = b"ABC"
 print(len(short), len(rle_encode(short)))  # 3 6
 
 long_run = b"A" * 300
-print(rle_encode(long_run).hex())  # ff412d41 (255 A, rồi 45 A)
+print(rle_encode(long_run).hex())  # ff412d41 (255 A's, then 45 A's)
 ```
 
-Trong chương trình, `rle_encode` xử lý lần lượt `n` byte nên thời gian `O(n)`. `rle_decode` xử lý các cặp đầu vào và tạo các byte đầu ra, vì thế thời gian và bộ nhớ đầu ra tỉ lệ với **kích thước sau giải nén**, có thể lớn hơn rất nhiều kích thước dữ liệu nén. Mã chỉ nhằm minh họa RLE; một định dạng lưu trữ thực còn cần đặc tả phiên bản, header, tính tương thích và các giới hạn tài nguyên.
+In this program, `rle_encode` processes `n` bytes sequentially in `O(n)` time. `rle_decode` reads input pairs and writes output bytes, so its time and output memory scale with **decompressed size**, which can far exceed compressed size. This code only illustrates RLE; a real storage format also needs version fields, headers, compatibility rules, and resource limits.
 
-### 3.3. Mã Huffman: ký hiệu thường gặp dùng mã ngắn
+### 3.3. Huffman Coding: Short Codes for Frequent Symbols
 
-Trong mã Huffman, một bộ mã không mất dữ liệu được xây dựng dựa trên **tần suất hoặc xác suất** của các ký hiệu. Các ký hiệu phổ biến thường được gán chuỗi bit ngắn hơn, các ký hiệu ít gặp nhận chuỗi dài hơn. Các từ mã tạo thành **mã tiền tố** (*prefix code*): không có mã của ký hiệu nào là tiền tố của mã ký hiệu khác, nhờ vậy bộ giải mã phân tách chuỗi bit một cách duy nhất.
+In Huffman coding, a lossless code is constructed based on symbol **frequencies or probabilities**. Frequent symbols receive shorter bit strings, while rare symbols receive longer ones. Codewords form a **prefix code**: no symbol's codeword is a prefix of another's, enabling the decoder to split bit streams unambiguously.
 
-Ví dụ mã tiền tố hợp lệ cho bốn ký hiệu có thể là:
+An example valid prefix code for four symbols:
 
-| Ký hiệu | Mã bit | Độ dài |
+| Symbol | Bit code | Length |
 | --- | --- | ---: |
 | A | `0` | 1 |
 | B | `10` | 2 |
 | C | `110` | 3 |
 | D | `111` | 3 |
 
-Với bảng mã trên, `ABAC` trở thành `0 10 0 110`, tổng cộng **7 bit** cho bốn ký hiệu. Kết quả này chỉ minh họa mã hóa, **chưa** tính chi phí lưu hoặc truyền bảng mã, dấu kết thúc và đóng gói bit vào byte. Một bảng mã có ý nghĩa khi được dùng đủ lâu để tiết kiệm vượt chi phí phụ.
+With this table, `ABAC` becomes `0 10 0 110`, totaling **7 bits** for four symbols. This only illustrates encoding, **excluding** the overhead of storing or transmitting the code table, end-of-stream markers, and byte alignment. A code table pays off when used long enough for savings to outweigh overhead.
 
-Huffman **không dựa trên việc xóa ký hiệu**. Bộ giải mã cần nhận đủ thông tin về cây/bảng mã và chuỗi bit để khôi phục đúng từng ký hiệu.
+Huffman coding **never relies on deleting symbols**. The decoder must receive full information about the code tree/table and bitstream to restore every symbol accurately.
 
-### 3.4. LZ và nén từ điển: tham chiếu chuỗi lặp
+### 3.4. LZ and Dictionary Compression: Referencing Repeated Strings
 
-Họ thuật toán **Lempel–Ziv (LZ)** khai thác sự lặp lại của **chuỗi con**, không chỉ một ký hiệu. Thay vì lưu nguyên cụm ký tự xuất hiện nhiều lần, bộ nén có thể lưu một tham chiếu đến vị trí xuất hiện trước đó với độ dài tương ứng, hoặc dùng từ điển được cả hai phía xây dựng theo quy tắc thống nhất.
+The **Lempel–Ziv (LZ)** family exploits repeated **substrings**, not just single symbols. Instead of repeating a multi-character phrase appearing many times, the compressor stores a reference to an earlier position and match length, or uses a dictionary maintained identically by both sides.
 
-Ví dụ trong văn bản có cụm `"khoa học máy tính"` lặp nhiều lần, các lần sau có thể mã hóa như một tham chiếu ngắn nếu chi phí của tham chiếu thấp hơn việc ghi lại toàn bộ cụm từ. Bộ giải mã khôi phục từ nội dung đã giải mã trước đó hoặc từ điển phù hợp.
+For instance, if `"computer science"` repeats many times in a text, later occurrences can be encoded as short back-references whenever the reference costs fewer bits than writing the full phrase again. The decoder reconstructs text from previously decoded output or the synchronized dictionary.
 
-Các định dạng thực thường **kết hợp nhiều kỹ thuật**: biến đổi dữ liệu để lộ mẫu, dò chuỗi lặp, rồi mã hóa các ký hiệu thu được bằng mã entropy. **DEFLATE** kết hợp cơ chế LZ77 và mã Huffman; nó được dùng trong các luồng gzip và nhiều mục lưu trữ ZIP. Tên «ZIP» là định dạng lưu trữ có thể sử dụng nhiều phương pháp, vì vậy không nên mặc định mọi tệp ZIP đều được nén bằng cùng một codec.
+Real formats often **combine techniques**: transforming data to expose patterns, matching repeated strings, and encoding resulting symbols with entropy coding. **DEFLATE** combines LZ77 matching with Huffman coding; it powers gzip streams and many ZIP entries. Note that "ZIP" is an archive container supporting multiple methods, so never assume every ZIP file uses the exact same codec.
 
-### 3.5. Các ứng dụng và định dạng thường gặp
+### 3.5. Common Applications and Formats
 
-| Dữ liệu | Lựa chọn không mất dữ liệu thường gặp | Cần hiểu đúng |
+| Data | Common Lossless Choices | What to Understand Properly |
 | --- | --- | --- |
-| Tài liệu, mã nguồn, tệp chương trình | ZIP, gzip, zstd | Giải nén về dữ liệu gốc; hiệu quả tùy nội dung và cấu hình |
-| Ảnh | PNG, chế độ lossless của WebP hoặc AVIF | Bảo toàn dữ liệu hình ảnh theo điều kiện định dạng/chuyển đổi; metadata có thể cần xử lý riêng |
-| Âm thanh PCM | FLAC, ALAC | Tái tạo các mẫu âm thanh gốc được mã hóa |
-| Dữ liệu dạng cột | Nén từ điển, run-length, delta và mã bit | Bộ mã thường được chọn theo kiểu và phân bố của từng cột |
-| Giao tiếp, lưu trữ | Nén luồng hoặc khối | Cần cân đối độ trễ, bộ nhớ và khả năng truy cập ngẫu nhiên |
+| Documents, source code, binaries | ZIP, gzip, zstd | Decompresses to exact input bytes; effectiveness varies with content and settings |
+| Images | PNG, lossless WebP or AVIF | Preserves image data per format/conversion rules; metadata may need separate handling |
+| PCM audio | FLAC, ALAC | Reconstructs the exact encoded audio samples |
+| Columnar data | Dictionary, run-length, delta, and bit packing | Codecs are typically selected per column type and distribution |
+| Transport, storage | Stream or block compression | Must balance latency, memory, and random access |
 
-Không mất dữ liệu **không đồng nghĩa không có chi phí**: bộ nén/giải nén dùng CPU và RAM, cần thời gian, và đôi khi đầu ra lớn hơn đầu vào.
+Lossless **does not mean zero cost**: compressors and decompressors consume CPU and RAM, take time, and can occasionally expand inputs.
 
-## 4. Nén mất dữ liệu: chấp nhận sai khác có kiểm soát
+## 4. Lossy Compression: Accepting Controlled Distortion
 
-**Nén mất dữ liệu** tận dụng việc nhiều ứng dụng không cần khôi phục mọi chi tiết của tín hiệu gốc. Với hình ảnh, âm thanh và video, có những thay đổi ít ảnh hưởng đến cảm nhận trong một bối cảnh sử dụng nhất định. Khi thiết kế codec, ta cân đối **tốc độ bit/dung lượng** với **độ méo** (*distortion*).
+**Lossy compression** leverages the fact that many applications do not need every microscopic detail of the original signal. For images, audio, and video, certain changes barely affect human perception in a given usage context. Codec designers balance **bitrate/size** against **distortion**.
 
-Nén mất dữ liệu không chỉ là «bỏ vài byte cuối». Quy trình thường phân tích tín hiệu, biểu diễn lại bằng hệ số hoặc đặc trưng, rồi **lượng tử hóa** hoặc loại bỏ bớt chi tiết trước bước mã hóa không mất dữ liệu của biểu diễn đã giản lược.
+Lossy compression is not simply "dropping the last few bytes." Pipelines typically analyze the signal, re-express it in transform coefficients or features, and then **quantize** or discard fine detail prior to lossless entropy coding of the simplified representation.
 
-### 4.1. Ví dụ lượng tử hóa đơn giản
+### 4.1. Simple Quantization Example
 
-Giả sử có bốn giá trị cường độ, mỗi giá trị thuộc tập số nguyên **0–15**, cần **4 bit** để lưu chính xác. Dãy ban đầu:
+Suppose we have four intensity values, each an integer in **0–15**, requiring **4 bits** for exact storage. Original sequence:
 
 ```text
-Giá trị gốc:       9   10   11   12
-Số bit thô:        4 + 4 + 4 + 4 = 16 bit
+Original values:   9   10   11   12
+Raw bit count:     4 + 4 + 4 + 4 = 16 bits
 ```
 
-Chia miền 0–15 thành bốn khoảng và chỉ giữ **chỉ số khoảng**:
+Divide 0–15 into four bins and store only the **bin index**:
 
-| Giá trị đầu vào | Khoảng | Chỉ số lưu bằng 2 bit | Giá trị tái tạo minh họa |
+| Input Value | Bin | 2-bit Stored Index | Illustrative Reconstructed Value |
 | --- | --- | --- | --- |
 | 9 | 8–11 | `10` | 8 |
 | 10 | 8–11 | `10` | 8 |
 | 11 | 8–11 | `10` | 8 |
 | 12 | 12–15 | `11` | 12 |
 
-Giờ chỉ cần **2 bit mỗi giá trị**, tức **8 bit** cho bốn giá trị theo quy tắc cố định này; dữ liệu tái tạo là `[8, 8, 8, 12]` thay vì `[9, 10, 11, 12]`. Bốn giá trị ban đầu không thể khôi phục chính xác từ các chỉ số khoảng: mọi giá trị từ 8 đến 11 cùng nhận mã `10`.
+Now we need only **2 bits per value**, or **8 bits** for all four values under this fixed rule; reconstructed data is `[8, 8, 8, 12]` instead of `[9, 10, 11, 12]`. The four original values cannot be restored exactly from the bin indices: every value from 8 to 11 maps to `10`.
 
-Lượng tử hóa tạo **ánh xạ nhiều giá trị gốc về một giá trị đại diện**. Đó chính là nơi xuất hiện mất mát. Ví dụ chỉ minh họa tỷ lệ 16 so với 8 bit cho các giá trị, chưa bao gồm phần mô tả quy tắc và chi phí định dạng. Bộ mã ảnh/âm thanh thực dùng các mô hình phức tạp hơn và không nhất thiết lượng tử hóa trực tiếp từng giá trị thô như vậy.
+Quantization creates a **many-to-one mapping onto a representative value**. That is precisely where loss occurs. This example illustrates only the 16-vs-8-bit ratio for the values, omitting rule metadata and container costs. Real image/audio codecs use far richer transforms and rarely quantize raw samples directly like this.
 
-### 4.2. Các dạng mất mát khác nhau
+### 4.2. Different Forms of Loss
 
-| Loại dữ liệu | Điều thường được giản lược | Rủi ro dễ nhận thấy |
+| Data Type | Typically Simplified | Visible/Audible Risks |
 | --- | --- | --- |
-| Ảnh | Chi tiết tần số cao, độ chính xác màu hoặc các hệ số sau biến đổi | Mờ chi tiết, khối vuông, viền giả, mất chữ nhỏ |
-| Âm thanh | Những thành phần mà mô hình tri giác dự đoán khó nhận ra | Nhiễu méo, mất chi tiết âm, âm thanh không tự nhiên |
-| Video | Chi tiết không gian và thời gian, sai số dự đoán giữa các khung hình | Nhòe chuyển động, tạo khối, vệt hoặc mất chi tiết |
-| Dữ liệu đo lường | Làm tròn/lượng tử hóa giá trị | Sai ngưỡng, sai thống kê hoặc mất sự kiện hiếm |
+| Images | High-frequency details, color precision, or transform coefficients | Blurred detail, blocking, ringing, unreadable small text |
+| Audio | Components predicted to be masked by perceptual models | Distortion noise, lost transients, unnatural timbre |
+| Video | Spatial/temporal detail and inter-frame prediction residuals | Motion smear, macroblocking, banding, lost detail |
+| Sensor measurements | Value rounding/quantization | Threshold errors, skewed statistics, missed rare events |
 
-**Mức độ chấp nhận được** phải dựa trên tác vụ. Ảnh nền trang web có thể chịu được một số sai khác nhìn khó nhận thấy; ảnh tài liệu chứa chữ nhỏ, ảnh y khoa, bản vẽ kỹ thuật hoặc bản ghi đo chính xác có thể yêu cầu bảo toàn khác. Một biến đổi «trông giống» chưa chắc bảo toàn những chi tiết cần cho thuật toán nhận dạng hay đánh giá.
+**Acceptability** depends on the task. Web background photos can tolerate subtle imperceptible shifts; document scans with tiny text, medical imaging, CAD drawings, or precision measurement logs have stricter fidelity demands. A transformation that "looks similar" may still erase features needed by downstream analysis or evaluation algorithms.
 
-### 4.3. Những định dạng phổ biến
+### 4.3. Common Formats
 
-- **JPEG** thông thường là nén ảnh mất dữ liệu, dùng các bước biến đổi và lượng tử hóa. Chọn mức chất lượng cao hơn thường tăng kích thước và giảm méo nhưng không mặc nhiên khôi phục đúng ảnh gốc.
-- **MP3, AAC, Opus** là các codec âm thanh thường dùng theo cách mất dữ liệu, tối ưu theo các đặc điểm cảm nhận.
-- **WebP, AVIF** có cả chế độ mất dữ liệu và không mất dữ liệu; chỉ nhìn phần mở rộng không đủ xác định chế độ của một tệp cụ thể.
-- **PNG** là định dạng ảnh nén không mất dữ liệu đối với dữ liệu ảnh được biểu diễn trong tệp; quá trình tiền xử lý trước khi lưu PNG vẫn có thể đã làm mất thông tin.
-- Một **định dạng chứa** như MP4 có thể chứa các luồng được mã hóa bằng nhiều codec; tên phần mở rộng là thông tin về vỏ chứa, không tự mô tả hoàn toàn cách nén từng luồng.
+- **JPEG** is normally lossy image compression using transforms and quantization. Higher quality settings raise file size and cut distortion, yet do not automatically restore the exact original image.
+- **MP3, AAC, Opus** are audio codecs commonly used in lossy mode, tuned to perceptual models.
+- **WebP, AVIF** support both lossy and lossless modes; file extension alone cannot tell which mode a file uses.
+- **PNG** is lossless relative to the image pixel data encoded into the file; preprocessing before PNG encoding may still have lost information.
+- A **container format** like MP4 holds streams encoded with various codecs; the container extension alone does not fully describe how each stream is compressed.
 
-### 4.4. Nén nhiều lần có thể tích lũy mất mát
+### 4.4. Repeated Lossy Re-Encoding Accumulates Distortion
 
-Nếu mở một ảnh JPEG rồi lưu thành JPEG nhiều lần, mỗi lần mã hóa mất dữ liệu **có thể** thêm sai khác, tùy codec, tham số và quá trình xử lý. Không nên xem «mức quality 90» là lời cam kết giữ đúng 90% thông tin, cũng không phải một đơn vị chất lượng thống nhất giữa các codec.
+Repeatedly opening a JPEG and re-saving it as JPEG **can** add distortion each generation, depending on codec, parameters, and edits. Never treat "quality 90" as a promise of keeping 90% of information, nor as a uniform unit across different codecs.
 
-Để chỉnh sửa lâu dài, thường nên giữ **bản gốc hoặc bản trung gian không mất dữ liệu**, sau đó xuất các phiên bản mất dữ liệu theo nhu cầu phân phối. Nén mất dữ liệu là **quyết định xuất bản hoặc lưu trữ có chủ đích**, không phải thao tác hoàn toàn đảo ngược.
+For long-term editing, keep a **lossless master or intermediate**, and export lossy versions solely for delivery. Lossy compression is a **deliberate publishing or archival choice**, not a cleanly reversible step.
 
-## 5. Đánh giá hiệu quả: dung lượng, chất lượng và chi phí
+## 5. Evaluating Effectiveness: Size, Quality, and Cost
 
-Một kết quả nén cần được đánh giá theo **nhiều chiều**. Chỉ so sánh số byte có thể bỏ sót chi phí xử lý và mức mất mát ảnh hưởng đến tác vụ.
+Compression outcomes must be evaluated across **multiple dimensions**. Comparing byte counts alone ignores compute costs and distortion affecting the task.
 
-### 5.1. Tỷ số nén và mức tiết kiệm
+### 5.1. Compression Ratio and Space Savings
 
-Gọi:
+Let:
 
-- `S_goc`: kích thước ban đầu, tính bằng byte;
-- `S_nen`: kích thước sau nén, gồm cả metadata cần để giải mã.
+- `S_goc`: original size, in bytes;
+- `S_nen`: compressed size, including metadata needed for decoding.
 
-Ta định nghĩa:
-
-```text
-Tỷ số nén R = S_goc / S_nen
-
-Tỷ lệ tiết kiệm (%) = (1 - S_nen / S_goc) × 100%
-```
-
-Ví dụ một tệp **1 MiB** (1.048.576 byte) giảm xuống **256 KiB** (262.144 byte):
+We define:
 
 ```text
-R = 1.048.576 / 262.144 = 4
-Tiết kiệm = (1 - 262.144 / 1.048.576) × 100% = 75%
+Compression ratio R = S_goc / S_nen
+
+Space savings (%) = (1 - S_nen / S_goc) × 100%
 ```
 
-Ta nói tỷ số nén là **4:1** hoặc tiết kiệm **75% dung lượng**. Nếu đầu ra lớn hơn đầu vào thì `R < 1` và tỷ lệ tiết kiệm âm; điều đó hoàn toàn có thể xảy ra với tệp ngắn hoặc dữ liệu khó nén. Khi `S_goc = 0` hoặc `S_nen = 0`, các công thức tỷ số tương ứng cần được xử lý riêng, không chia cho 0.
+For example, a **1 MiB** (1,048,576 bytes) file shrunk to **256 KiB** (262,144 bytes):
 
-### 5.2. Chất lượng tái tạo
+```text
+R = 1,048,576 / 262,144 = 4
+Savings = (1 - 262,144 / 1,048,576) × 100% = 75%
+```
 
-Với nén mất dữ liệu, cần đo sai khác giữa tín hiệu gốc `x` và tái tạo `x̂`. Một phép đo đơn giản cho dãy `N` giá trị số là **sai số bình phương trung bình**:
+We say the compression ratio is **4:1**, or **75% space savings**. If output exceeds input, `R < 1` and space savings are negative; that happens routinely on short files or incompressible inputs. When `S_goc = 0` or `S_nen = 0`, handle ratio formulas explicitly without dividing by zero.
+
+### 5.2. Reconstruction Quality
+
+For lossy compression, measure the difference between original signal `x` and reconstructed `x̂`. A simple metric for a sequence of `N` numeric values is **mean squared error**:
 
 ```text
 MSE = (1/N) × Σ (x_i - x̂_i)²
 ```
 
-Ở ví dụ lượng tử hóa phần 4, `x = [9, 10, 11, 12]` và `x̂ = [8, 8, 8, 12]`:
+In the Section 4 quantization example, `x = [9, 10, 11, 12]` and `x̂ = [8, 8, 8, 12]`:
 
 ```text
-MSE = (1² + 2² + 3² + 0²) / 4 = 14/4 = 3,5
+MSE = (1² + 2² + 3² + 0²) / 4 = 14/4 = 3.5
 ```
 
-MSE bằng 0 khi các giá trị so sánh giống nhau, nhưng **không đo trực tiếp chất lượng cảm nhận**. Với ảnh có thể gặp PSNR, SSIM; với âm thanh và video có các phép đo cảm nhận hoặc đánh giá theo tác vụ. Mỗi chỉ số có phạm vi phù hợp và giới hạn. Một ảnh có điểm số tốt theo thước đo tổng quát vẫn có thể làm mờ ký tự quan trọng đối với OCR hoặc làm sai kết quả kiểm tra kỹ thuật.
+MSE is 0 when compared values match identically, yet it **does not directly measure perceptual quality**. Images may use PSNR or SSIM; audio and video have perceptual metrics or task-based evaluation. Every metric has valid scopes and blind spots. An image scoring well on a general metric can still blur tiny text needed for OCR or skew engineering inspections.
 
-**Rate–distortion** (*đánh đổi tốc độ bit và sai khác*) đặt câu hỏi: muốn giảm số bit xuống một mức nhất định thì phải chấp nhận sai khác bao nhiêu, hoặc muốn giới hạn sai khác ở mức cho phép thì cần tối thiểu bao nhiêu bit theo mô hình nguồn và thước đo đã chọn. Đây là cách tư duy cốt lõi của nén mất dữ liệu.
+**Rate–distortion** reasoning asks: to shrink bits down to a target budget, how much distortion must be accepted; or to keep distortion below a bound, how many bits are minimally needed under the source model and metric? This is the core mindset of lossy compression.
 
-### 5.3. Chi phí thực thi
+### 5.3. Execution Costs
 
-| Tiêu chí | Vì sao quan trọng |
+| Criterion | Why It Matters |
 | --- | --- |
-| Tốc độ nén | Ảnh hưởng thời gian tạo tệp, sao lưu, xuất bản hoặc gửi dữ liệu |
-| Tốc độ giải nén | Ảnh hưởng thời gian mở ứng dụng, phát nội dung hoặc truy vấn |
-| RAM và CPU | Thuật toán phức tạp có thể không phù hợp với thiết bị nhỏ |
-| Năng lượng | Nén mạnh hơn không nhất thiết tiết kiệm pin nếu chi phí CPU lớn |
-| Độ trễ và truyền trực tuyến | Phải cân đối việc chờ đủ dữ liệu để nén với khả năng xử lý từng luồng |
-| Truy cập ngẫu nhiên | Một định dạng nén theo khối giúp truy xuất một phần dữ liệu mà không giải nén toàn bộ |
-| Khả năng tương thích | Bên nhận phải có codec, phiên bản và tham số giải mã phù hợp |
+| Compression speed | Affects time to create files, back up, publish, or send data |
+| Decompression speed | Affects app startup, media playback, or query latency |
+| RAM and CPU | Heavy algorithms may overwhelm constrained devices |
+| Energy | Stronger compression may not save battery if CPU cost spikes |
+| Latency and streaming | Must balance buffering enough data to compress vs. streaming responsiveness |
+| Random access | Block-compressed formats let readers fetch slices without decompressing everything |
+| Compatibility | Receivers must have matching codecs, versions, and decode parameters |
 
-Nén tốt nhất trong một môi trường không nhất thiết tốt nhất ở môi trường khác. Máy chủ có CPU nhàn rỗi và đường truyền chậm có thể hưởng lợi từ nén mạnh; còn một ứng dụng cần phản hồi tức thì có thể ưu tiên giải nén nhanh và truy cập theo khối.
+The best compression in one environment is not always best in another. A server with spare CPU and a slow link benefits from strong compression; an interactive app needing instant response may favor fast decompression and block-level random access.
 
-## 6. Giới hạn căn bản: không thể nén nhỏ mọi dãy bit
+## 6. Fundamental Limit: Not Every Bit Sequence Can Shrink
 
-Ta muốn kiểm tra một tuyên bố: **«Có một thuật toán không mất dữ liệu luôn biến mọi dãy n bit thành dãy ngắn hơn n bit.»** Tuyên bố này không thể đúng với mọi đầu vào.
+Consider the claim: **"There exists a lossless algorithm that turns every n-bit sequence into a sequence shorter than n bits."** That claim cannot hold for all inputs.
 
-### 6.1. Chứng minh bằng nguyên lý ngăn kéo
+### 6.1. Proof by the Pigeonhole Principle
 
-Giả sử mọi dãy đầu vào đều dài đúng `n` bit.
+Assume all input sequences have length exactly `n` bits.
 
-1. Số dãy đầu vào khác nhau là **`2^n`**.
-2. Số dãy bit đầu ra có độ dài **nhỏ hơn `n`** là:
+1. The number of distinct inputs is **`2^n`**.
+2. The number of output bit strings with length **strictly less than `n`** is:
 
    ```text
    2⁰ + 2¹ + ⋯ + 2ⁿ⁻¹ = 2ⁿ - 1
    ```
 
-3. Một phương pháp nén không mất dữ liệu có bộ giải mã xác định phải ánh xạ **các đầu vào khác nhau** sang **các chuỗi mã khác nhau**. Nếu hai đầu vào khác nhau nhận cùng mã nén, bộ giải mã không thể biết phải khôi phục đầu vào nào.
-4. Nhưng có **`2^n`** đầu vào và chỉ **`2^n − 1`** chuỗi đầu ra ngắn hơn `n` bit. Theo **nguyên lý ngăn kéo**, ít nhất hai đầu vào buộc phải dùng cùng mã nếu tất cả đều ngắn hơn.
+3. A lossless compressor with a deterministic decoder must map **distinct inputs** to **distinct compressed codes**. If two different inputs shared the same compressed code, the decoder could not know which input to restore.
+4. Yet there are **`2^n`** inputs and only **`2^n − 1`** shorter outputs. By the **pigeonhole principle**, at least two inputs would collide if every output were shorter.
 
-Vậy **không có bộ nén không mất dữ liệu nào làm ngắn tất cả chuỗi độ dài `n`**, khi đầu ra phải tự chứa đủ thông tin cho một bộ giải mã xác định. Một số chuỗi phải giữ nguyên độ dài hoặc dài hơn (chẳng hạn do cờ định dạng và header).
+Hence **no lossless compressor can shorten all length-`n` strings** when outputs must be self-contained for deterministic decoding. Some strings must stay the same length or grow longer (e.g., due to format flags and headers).
 
-**Ví dụ rất nhỏ:** có 8 chuỗi dài 3 bit: `000`, `001`, `010`, `011`, `100`, `101`, `110`, `111`. Chỉ có 1 chuỗi dài 0 bit, 2 chuỗi dài 1 bit và 4 chuỗi dài 2 bit, tổng là **7** chuỗi ngắn hơn 3 bit. Không thể gán 8 đầu vào vào 7 mã ngắn mà vẫn khôi phục duy nhất.
+**Tiny example:** there are 8 strings of length 3 bits: `000`, `001`, `010`, `011`, `100`, `101`, `110`, `111`. There are only 1 string of 0 bits, 2 strings of 1 bit, and 4 strings of 2 bits, totaling **7** strings shorter than 3 bits. You cannot assign 8 inputs into 7 shorter codes while remaining uniquely invertible.
 
-Lập luận này **không** nói rằng tệp nào cũng không thể nén hoặc rằng không được nén mạnh một nhóm tệp. Nó chỉ bác bỏ lời hứa **nén nhỏ mọi đầu vào mà không mất dữ liệu**. Nếu một thuật toán làm ngắn được nhiều trường hợp, sẽ có những trường hợp khác không được lợi hoặc phải mang thêm thông tin.
+This argument does **not** say no file can compress or that a class of files cannot shrink dramatically. It simply refutes promising **lossless shrinkage on every input**. If an algorithm shortens many cases, other cases gain nothing or expand.
 
-### 6.2. Vì sao các chuỗi «ngẫu nhiên» khó nén?
+### 6.2. Why Are "Random" Sequences Hard to Compress?
 
-Một chuỗi có ít cấu trúc mà **bộ mã hiện tại phát hiện được** thường không có cách mô tả ngắn hơn chuỗi gốc. Với các bit độc lập, đồng xác suất 0 và 1, không có ký hiệu nào xuất hiện ưu thế hay có quy luật dự đoán; các phương pháp phổ biến khó đạt mức nén ổn định.
+A string with little structure **detectable by the current encoder** typically has no shorter description than itself. With independent, equally likely 0 and 1 bits, no symbol dominates and no predictive pattern holds; standard compressors struggle to achieve consistent shrinkage.
 
-Điều này không có nghĩa ta có thể khẳng định một tệp bất kỳ là «ngẫu nhiên tuyệt đối» chỉ vì một công cụ nén không làm nó nhỏ đi. Kết quả còn tùy thuật toán, độ dài, tham số, định dạng, chi phí phụ và cấu trúc mà công cụ chưa khai thác.
+This does not prove an arbitrary file is "truly random" just because a compressor fails to shrink it. Outcomes depend on algorithm, length, parameters, format overhead, and structure the tool did not exploit.
 
-Dữ liệu **đã được nén hiệu quả** hoặc **đã mã hóa bằng thuật toán mật mã phù hợp** thường khó nén thêm bằng bộ nén tổng quát. Thử ZIP chồng nhiều lần lên một tệp vốn đã nén có thể chỉ khiến dung lượng tăng do header. Đó là hệ quả thực tế của việc lượng dư thừa dễ khai thác đã giảm, không phải định luật rằng mọi dữ liệu từng được nén đều tuyệt đối không thể nén thêm.
+Data that is **already well compressed** or **encrypted with a sound cipher** resists further shrinking by general-purpose compressors. Running ZIP repeatedly over an already-compressed file often inflates it due to added headers. That reflects reduced exploitable redundancy, not a law claiming previously compressed data can never be compressed further.
 
-## 7. Entropy và giới hạn nén trung bình
+## 7. Entropy and Average Compression Limits
 
-Lập luận đếm ở trên áp dụng cho **mọi chuỗi đầu vào có độ dài cố định**. Một góc nhìn khác là: nếu các ký hiệu xuất hiện theo một **phân bố xác suất**, có thể kỳ vọng mã hóa chúng trung bình ngắn đến đâu?
+The counting argument above applies to **all fixed-length inputs**. Another perspective asks: if symbols follow a **probability distribution**, how short can we expect their average encoding to be?
 
-### 7.1. Entropy Shannon
+### 7.1. Shannon Entropy
 
-Với biến ngẫu nhiên rời rạc `X` nhận các giá trị `x_i` với xác suất `p_i`, entropy là:
-
-```text
-H(X) = -Σ p_i × log₂(p_i)   [bit/ký hiệu]
-```
-
-Các hạng có xác suất bằng 0 được xem đóng góp 0 theo giới hạn. Entropy mô tả **mức bất định trung bình** về ký hiệu trước khi biết kết quả, trong mô hình xác suất đã chọn; đây **không phải thước đo ý nghĩa hay giá trị kinh doanh** của dữ liệu.
-
-Ví dụ nguồn phát ra ký hiệu `A` với xác suất `0,75` và `B` với xác suất `0,25`:
+For a discrete random variable `X` taking values `x_i` with probabilities `p_i`, entropy is:
 
 ```text
-H(X) = -0,75 log₂(0,75) - 0,25 log₂(0,25)
-     ≈ 0,811 bit/ký hiệu
+H(X) = -Σ p_i × log₂(p_i)   [bits/symbol]
 ```
 
-Nếu hai ký hiệu đồng xác suất `0,5` và `0,5`, entropy bằng **1 bit/ký hiệu**. Nguồn lệch xác suất có entropy thấp hơn và thường có cơ hội mã hóa hiệu quả hơn nếu khai thác được phân bố đó.
+Zero-probability terms contribute 0 by limit convention. Entropy measures **average uncertainty** about the symbol prior to observation under the chosen probability model; it is **not a measure of meaning or business value**.
 
-### 7.2. Entropy không đồng nghĩa mọi ký hiệu được lưu bằng 0,811 bit
+Example source emitting `A` with probability `0.75` and `B` with probability `0.25`:
 
-Với **mã tiền tố giải mã riêng từng ký hiệu A/B**, mỗi ký hiệu cần ít nhất một bit trong ví dụ hai ký hiệu, dù entropy chỉ khoảng `0,811`. Khi mã hóa **các khối nhiều ký hiệu** hoặc dùng kỹ thuật mã hóa entropy phù hợp, độ dài **trung bình trên mỗi ký hiệu** có thể tiến gần hơn entropy theo các điều kiện lý thuyết.
+```text
+H(X) = -0.75 log₂(0.75) - 0.25 log₂(0.25)
+     ≈ 0.811 bits/symbol
+```
 
-Phát biểu chuẩn xác: đối với nguồn không nhớ với phân bố đã biết, entropy là **cận dưới cho số bit trung bình trên mỗi ký hiệu** của mã không mất dữ liệu có tính giải mã phù hợp, khi xét mô hình mã hóa lý tưởng. Thuật toán thực tế còn chịu **chi phí biểu diễn bảng mã, mô hình xác suất, header và độ dài hữu hạn**. Với nguồn có phụ thuộc giữa các ký hiệu, phải xét cấu trúc phụ thuộc hoặc **tốc độ entropy**, không chỉ entropy của một ký hiệu riêng lẻ.
+If both symbols are equally likely (`0.5` and `0.5`), entropy equals **1 bit/symbol**. Skewed distributions have lower entropy and offer opportunities for tighter average encoding when exploited.
 
-Đừng áp dụng máy móc `H(X)` cho một tệp cụ thể rồi kết luận «đây là dung lượng nén tối thiểu tuyệt đối». Giá trị này phụ thuộc **mô hình xác suất**; một tệp đơn lẻ có thể có các mẫu đặc biệt, và một bộ nén cụ thể có thể không tiến gần cận dưới.
+### 7.2. Entropy Does Not Mean Every Symbol Stores in 0.811 Bits
 
-### 7.3. Entropy, tính ngẫu nhiên và khả năng nén
+With a **prefix code decoding each A/B symbol individually**, every symbol requires at least one bit in this two-symbol case, even though entropy is roughly `0.811`. When encoding **multi-symbol blocks** or using suitable entropy coders, the **average bits per symbol** can approach entropy under theoretical conditions.
 
-| Tình huống | Dự đoán hợp lý | Giới hạn của dự đoán |
+Precise statement: for a memoryless source with known distribution, entropy is the **lower bound on average bits per symbol** of any uniquely decodable lossless code under an ideal encoding model. Real algorithms also incur **overhead for code tables, probability models, headers, and finite length**. For sources with inter-symbol dependencies, consider dependency structure or **entropy rate**, not single-symbol marginal entropy alone.
+
+Never apply `H(X)` mechanically to one specific file and declare "this is the absolute minimum compressed size." Entropy depends on the **probability model**; an individual file may have special structure, and a given compressor may not reach the bound.
+
+### 7.3. Entropy, Randomness, and Compressibility
+
+| Situation | Reasonable Expectation | Limit of Expectation |
 | --- | --- | --- |
-| Dữ liệu có chuỗi lặp dài | RLE/LZ có thể hiệu quả | Phải tính cả chi phí mã và kiểu lặp |
-| Ký hiệu có xác suất lệch đáng kể | Mã entropy có cơ hội giảm độ dài trung bình | Cần mô hình tần suất/nguồn phù hợp |
-| Bit gần như độc lập và đồng xác suất | Khó nén trung bình bằng mã không mất dữ liệu | Không chứng minh từng chuỗi riêng biệt đều không nén được |
-| Đã được nén hoặc mã hóa tốt | Thường ít cải thiện khi nén tiếp | Có ngoại lệ do dữ liệu/codec/định dạng |
-| Cho phép sai khác | Có thể giảm số bit mạnh hơn qua lượng tử hóa và mô hình tri giác | Không còn bảo đảm khôi phục chính xác |
+| Data with long repeated runs | RLE/LZ can be effective | Must count code overhead and run structure |
+| Strongly skewed symbol probabilities | Entropy coding can cut average length | Requires accurate frequency/source model |
+| Nearly independent, equiprobable bits | Hard to shrink on average losslessly | Does not prove every individual string is incompressible |
+| Already compressed or well encrypted | Usually little further gain | Exceptions exist depending on data/codec/format |
+| Distortion permitted | Can cut bits far further via quantization and perceptual models | Exact original recovery no longer guaranteed |
 
-Ranh giới giữa **nén không mất dữ liệu** và **nén mất dữ liệu** vì thế quan trọng: cho phép mất dữ liệu nghĩa là ta không còn bắt buộc phân biệt mọi chuỗi đầu vào khác nhau ở đầu ra, nên lập luận phải dùng một mô hình về mức sai khác có thể chấp nhận.
+The boundary between **lossless** and **lossy** compression thus matters deeply: permitting loss means we no longer have to distinguish every distinct input at the output, shifting analysis to acceptable distortion models.
 
-## 8. Chọn giải pháp nén theo mục đích sử dụng
+## 8. Choosing a Compression Strategy by Use Case
 
-Có thể bắt đầu bằng câu hỏi: **bên nhận có cần khôi phục chính xác dữ liệu ở mức đã xác định không?**
+Start by asking: **does the receiver need exact recovery at the defined level?**
 
 ```mermaid
 flowchart TD
-    A["Xác định đối tượng cần bảo toàn"] --> B{"Cần phục hồi chính xác?"}
-    B -- "Có" --> C["Chọn nén không mất dữ liệu"]
-    B -- "Không" --> D["Xác định sai khác chấp nhận được"]
-    D --> E["Chọn codec mất dữ liệu và thước đo chất lượng"]
-    C --> F["Thử trên dữ liệu đại diện"]
+    A["Identify object to preserve"] --> B{"Need exact recovery?"}
+    B -- "Yes" --> C["Choose lossless compression"]
+    B -- "No" --> D["Define acceptable distortion"]
+    D --> E["Choose lossy codec and quality metric"]
+    C --> F["Test on representative data"]
     E --> F
-    F --> G["Đo kích thước, tốc độ, RAM và chất lượng"]
-    G --> H{"Đáp ứng hợp đồng và giới hạn tài nguyên?"}
-    H -- "Không" --> I["Điều chỉnh codec, mức nén hoặc phạm vi"]
+    F --> G["Measure size, speed, RAM, and quality"]
+    G --> H{"Meets contract and resource limits?"}
+    H -- "No" --> I["Adjust codec, level, or scope"]
     I --> F
-    H -- "Có" --> J["Đưa vào quy trình và theo dõi"]
+    H -- "Yes" --> J["Deploy in pipeline and monitor"]
 ```
 
-### Một số trường hợp thực tế
+### Real-World Cases
 
-| Trường hợp | Lựa chọn gợi ý | Lý do |
+| Case | Suggested Choice | Reason |
 | --- | --- | --- |
-| Sao lưu cơ sở dữ liệu, mã nguồn, hóa đơn điện tử | Không mất dữ liệu | Sai một byte có thể làm hỏng cấu trúc, thay đổi tính toán hoặc chứng cứ |
-| Log cần điều tra chính xác | Không mất dữ liệu, bảo toàn ngữ cảnh | Cần khôi phục bản ghi và truy vết nguồn/thời điểm |
-| Ảnh chụp sản phẩm để hiển thị web | Có thể dùng codec mất dữ liệu phù hợp | Ưu tiên dung lượng/trải nghiệm, nhưng phải xem chữ và chi tiết quan trọng |
-| Hình vẽ giao diện nhiều chữ, đường nét | Thường thử PNG hoặc lossless WebP/AVIF | Các sai khác ở viền chữ có thể dễ thấy; cần đo trên ảnh thực |
-| Lưu bản thu âm gốc để biên tập lâu dài | Không mất dữ liệu như FLAC với PCM nguồn | Giữ mẫu âm thanh cho hậu kỳ |
-| Phát trực tuyến âm thanh/video | Thường dùng codec mất dữ liệu | Băng thông và độ trễ là ưu tiên; chọn mức chất lượng theo thiết bị và nội dung |
-| Dữ liệu cảm biến phục vụ tính toán chính xác | Không mất dữ liệu hoặc lượng tử hóa theo giới hạn sai số được phê duyệt | Sai số nhỏ cũng có thể đổi quyết định ngưỡng hoặc kết quả khoa học |
+| Database backups, source code, e-invoices | Lossless | A single altered byte can break structure, alter math, or invalidate records |
+| Forensic audit logs | Lossless, preserving context | Must recover exact records and trace provenance/timestamps |
+| Product photos for web display | Suitable lossy codec | Prioritizes size/UX, while checking text and key details |
+| UI screenshots with crisp text and lines | Often test PNG or lossless WebP/AVIF | Artifacts near text edges show easily; measure on real images |
+| Archiving master audio for long-term editing | Lossless like FLAC for source PCM | Preserves samples for post-production |
+| Streaming audio/video | Usually lossy codecs | Bandwidth and latency dominate; tune quality per device and content |
+| Sensor readings for precision calculation | Lossless or approved bounded quantization | Small errors can flip threshold decisions or scientific results |
 
-**Không có codec tốt nhất cho mọi dữ liệu.** Trước khi chọn, hãy đo trên **mẫu đại diện** và xét định dạng cần hỗ trợ. Một tệp chỉ có vài chục byte có thể tăng kích thước khi thêm header, dù cùng thuật toán nén rất tốt trên tệp lớn.
+**No single codec is best for all data.** Before deciding, benchmark on **representative samples** and check format support. A file of a few dozen bytes may expand when headers are added, even with an algorithm that shines on large files.
 
-## 9. Kết nối với hệ điều hành, mạng và cơ sở dữ liệu
+## 9. Connections to Operating Systems, Networks, and Databases
 
-### 9.1. Truyền dữ liệu qua mạng
+### 9.1. Network Data Transfer
 
-Trong HTTP, một phản hồi có thể dùng `Content-Encoding: gzip` để thông báo nội dung đã được mã hóa nén và cần giải mã tương ứng; `Content-Type` mô tả loại nội dung sau khi giải mã ở mức liên quan. Nếu máy chủ gửi JSON rồi gzip nó, bên nhận phải giải mã gzip trước khi phân tích JSON.
+In HTTP, a response can carry `Content-Encoding: gzip` to signal compressed content requiring matching decompression, while `Content-Type` describes the underlying media type at the relevant layer. If a server sends gzipped JSON, the client must decompress gzip before parsing JSON.
 
 ```text
-Đối tượng JSON
+JSON object
   → UTF-8 bytes
   → gzip compression
-  → truyền trên mạng
+  → network transmission
   → gzip decompression
   → UTF-8 decoding
   → JSON parsing
-  → đối tượng dữ liệu
+  → data object
 ```
 
-**Thời gian truyền** có thể giảm khi nén giúp gửi ít byte hơn, nhưng tổng thời gian còn phụ thuộc CPU nén/giải nén, băng thông, kích thước gói và độ trễ mạng. Một kết quả nén nhỏ hơn không tự bảo đảm toàn bộ yêu cầu HTTP nhanh hơn.
+**Transfer time** can drop when compression sends fewer bytes, yet total latency also depends on compression/decompression CPU, bandwidth, packet sizing, and network latency. Smaller compressed output does not automatically guarantee a faster overall HTTP request.
 
-### 9.2. Tệp và hệ điều hành
+### 9.2. Files and Operating Systems
 
-Một hệ thống tệp có thể hỗ trợ nén trong suốt: ứng dụng đọc **byte đã được giải nén**, còn bộ phận lưu trữ quản lý biểu diễn nén. Công cụ sao lưu có thể nén thêm ở mức tệp hoặc khối. Ở cả hai trường hợp, việc đọc/ghi còn chịu chi phí bộ nhớ, CPU và I/O của thiết bị.
+A filesystem can support transparent compression: applications read **decompressed bytes**, while storage manages compressed representations. Backup tools can add file- or block-level compression. In both cases, reads/writes still incur memory, CPU, and device I/O costs.
 
-Một luồng nén lớn thường cần chiến lược **theo khối** hoặc **streaming** để giới hạn RAM và có thể xử lý dữ liệu từng phần. Nếu một tệp nén phải được giải nén từ đầu để đọc vài byte giữa tệp, truy cập ngẫu nhiên có thể chậm hơn so với định dạng chia khối có chỉ mục.
+Large compressed streams usually need **block-based** or **streaming** strategies to bound RAM and process incrementally. If an archive must decompress from byte 0 just to read a slice in the middle, random access can be far slower than indexed block formats.
 
-### 9.3. Cơ sở dữ liệu và cấu trúc dữ liệu
+### 9.3. Databases and Data Structures
 
-Một cột có nhiều giá trị lặp, như mã trạng thái hoặc quốc gia, có thể phù hợp với **mã từ điển**; một cột thời gian tăng dần có thể tận dụng **mã delta**; chuỗi cùng giá trị liền nhau có thể tận dụng **RLE**. Cách sắp xếp dữ liệu và kiểu cột ảnh hưởng mạnh đến hiệu quả nén.
+A column with many repeated values, like status codes or country codes, fits **dictionary encoding**; monotonically rising timestamps fit **delta encoding**; consecutive identical values fit **RLE**. Sort order and column types strongly impact compression ratio.
 
-Tuy nhiên, mục tiêu của cơ sở dữ liệu không chỉ là dung lượng. Cần xét **truy vấn chọn lọc, cập nhật, đọc ngẫu nhiên, giải nén theo trang/khối và tính nhất quán giao dịch**. Nén mạnh toàn bộ một tệp dữ liệu có thể khiến thao tác truy vấn từng bản ghi trở nên đắt đỏ nếu phải giải nén quá nhiều.
+However, databases care about more than size. Consider **selective queries, updates, random reads, page/block decompression, and transactional consistency**. Tightly compressing an entire file can make single-record lookups expensive if huge blocks must be decompressed.
 
-### 9.4. Thứ tự nén và mã hóa
+### 9.4. Order of Compression and Encryption
 
-Dữ liệu được mã hóa tốt thường trông khó dự đoán hơn đối với bộ nén tổng quát, nên hệ thống hay **nén trước rồi mã hóa** khi phù hợp. Tuy nhiên, trong giao thức có dữ liệu bí mật cùng dữ liệu do kẻ khác điều khiển, **độ dài sau nén** có thể vô tình tiết lộ thông tin; một số thiết kế truyền thông cần tránh dùng chung ngữ cảnh nén hoặc xử lý rủi ro này theo mô hình đe dọa.
+Well-encrypted data looks unpredictable to general compressors, so pipelines typically **compress before encrypting** when appropriate. However, in protocols mixing secrets with attacker-controlled input, **compressed length** can inadvertently leak secrets; designs may avoid shared compression contexts or mitigate this per threat model.
 
-Nén và mã hóa thực hiện **hai nhiệm vụ khác nhau**: nén giảm biểu diễn; mã hóa bảo vệ tính bí mật theo thiết kế mật mã. Dữ liệu «nén khó đọc» không được xem là đã bảo mật.
+Compression and encryption serve **two different purposes**: compression shrinks representation; encryption protects confidentiality cryptographically. "Compressed and hard to read" is not encrypted security.
 
-## 10. Tính toàn vẹn và an toàn khi giải nén
+## 10. Integrity and Safety During Decompression
 
-### 10.1. Kiểm tra dữ liệu được khôi phục
+### 10.1. Verifying Recovered Data
 
-Để xác nhận một vòng nén không mất dữ liệu trên dãy byte, phép thử đơn giản là:
+To confirm a lossless round-trip on byte sequences, a straightforward test is:
 
 ```python
 import gzip
@@ -478,103 +478,103 @@ restored = gzip.decompress(compressed)
 assert restored == original
 ```
 
-Khi cần so sánh tệp lớn, có thể so sánh **hash mật mã của đúng dãy byte** trước và sau giải nén (chẳng hạn SHA-256), đồng thời bảo đảm cả hai giá trị hash được tính trên đúng nội dung mong muốn. Hash giúp **phát hiện sai khác với xác suất rất cao** và tiết kiệm việc giữ hai tệp trong bộ nhớ; nó không thay thế quy trình xác thực nguồn gốc hay chống giả mạo nếu không có thiết kế an toàn tương ứng.
+For huge files, compare **cryptographic hashes of the exact byte sequences** before compression and after decompression (e.g., SHA-256), ensuring both hashes cover the intended content. Hashing **detects discrepancies with very high probability** without holding both files in memory; it does not replace provenance authentication or anti-tampering without proper security design.
 
-Một định dạng có checksum nội bộ có thể phát hiện lỗi truyền/lưu trữ ở mức được thiết kế; checksum **không tự đồng nghĩa** với chữ ký số hoặc tính xác thực của bên tạo tệp.
+Internal format checksums detect accidental transit/storage corruption as designed; checksums **do not equal** digital signatures or publisher authentication.
 
-### 10.2. Nén nhỏ không có nghĩa giải nén nhỏ
+### 10.2. Small Compressed Input Can Mean Huge Decompressed Output
 
-Một tệp chứa nội dung lặp rất nhiều có thể được nén cực nhỏ nhưng bung ra thành lượng dữ liệu khổng lồ. Các **compression bomb** hoặc **decompression bomb** có thể tiêu tốn bộ nhớ, ổ đĩa hoặc CPU khi được xử lý thiếu giới hạn.
+Highly repetitive content can compress tiny yet expand into enormous data. **Compression bombs** (or **decompression bombs**) can exhaust memory, disk, or CPU if unpacked without limits.
 
-Với dữ liệu nén đến từ nguồn không tin cậy, nên xác định:
+For compressed inputs from untrusted sources, enforce:
 
-- Giới hạn **kích thước sau giải nén** và tổng tài nguyên được phép dùng.
-- Giới hạn **thời gian xử lý**, số phần tử/tệp và độ sâu lưu trữ lồng nhau nếu có.
-- Cách báo lỗi khi dữ liệu bị hỏng, thiếu hoặc vượt giới hạn.
-- Cơ chế kiểm tra đường dẫn đầu ra khi giải nén archive để không ghi ra ngoài thư mục cho phép.
+- Limits on **decompressed size** and total allowed resource consumption.
+- Limits on **processing time**, item/file counts, and archive nesting depth.
+- Clean error handling when data is corrupted, truncated, or exceeds limits.
+- Output path validation when unpacking archives so files cannot write outside the target directory.
 
-Ví dụ hàm `rle_decode` ở phần 3 dùng `max_output` để giới hạn tổng byte tái tạo. Đây mới chỉ là một biện pháp minh họa, không thay thế đầy đủ các giới hạn về thời gian, số lượng mục và chính sách ghi tệp của hệ thống thực.
+`rle_decode` in Section 3 uses `max_output` to cap reconstructed bytes. That is only an illustrative guard, not a substitute for full time, item-count, and filesystem write controls in production systems.
 
-## 11. Các nhầm lẫn thường gặp
+## 11. Common Misconceptions
 
-| Khẳng định | Vấn đề | Hiểu đúng |
+| Claim | Issue | Accurate Understanding |
 | --- | --- | --- |
-| «Nén nghĩa là chắc chắn nhỏ hơn» | Với dữ liệu khó nén, header và mã phụ có thể làm tệp lớn hơn | Phải đo kích thước thực sau nén |
-| «Lossless thì không bao giờ mất bất kỳ metadata nào» | Quy trình chuyển định dạng có thể thay đổi metadata hoặc hệ màu ngoài đối tượng được codec bảo toàn | Xác định đối tượng và phạm vi cần bảo toàn |
-| «Đổi JPEG sang PNG làm hình nét lại như gốc» | Dữ liệu mất trong lần mã hóa JPEG không thể tự phục hồi | PNG chỉ giữ tiếp tín hiệu được đưa vào lúc chuyển |
-| «ZIP lần thứ hai sẽ luôn tiếp tục giảm dung lượng» | Tệp sau nén thường ít dư thừa dễ khai thác | Có thể không giảm hoặc tăng dung lượng |
-| «Entropy 0,8 nghĩa là mọi ký hiệu luôn mã được bằng 0,8 bit» | Entropy là cận trung bình theo mô hình nguồn; có giới hạn mã từng ký hiệu | Xét mã theo khối/nguồn và chi phí phụ |
-| «Không có thuật toán nào nén được chuỗi bit ngẫu nhiên cụ thể» | Không thể bảo đảm nén mọi chuỗi; từng chuỗi riêng biệt vẫn có thể có mã ngắn trong một hệ nào đó | Phân biệt bảo đảm cho tất cả đầu vào với trường hợp cụ thể |
-| «Chất lượng 90 nghĩa là giữ 90% dữ liệu» | Thang quality khác nhau theo codec, không biểu diễn phần trăm dữ liệu được giữ | Dùng phép đo chất lượng và kiểm tra theo tác vụ |
-| «Nén tệp là đã mã hóa bảo mật» | Nén không cung cấp cơ chế bảo vệ bí mật | Dùng mã hóa và xác thực phù hợp khi cần |
+| "Compressing always makes files smaller" | On incompressible data, headers and codes can expand files | Measure actual post-compression size |
+| "Lossless never loses any metadata" | Format conversions can alter metadata or color profiles outside the codec's preserved target | Identify the exact object and scope preserved |
+| "Converting JPEG to PNG makes it sharp like the original" | Information lost during JPEG encoding cannot self-restore | PNG only preserves pixels fed into it at conversion time |
+| "Zipping a second time keeps shrinking size" | Compressed files retain little exploitable redundancy | May fail to shrink or grow larger |
+| "Entropy 0.8 means every symbol stores in 0.8 bits" | Entropy is an average source bound; per-symbol codes face integer limits | Consider block/source coding and overhead |
+| "No algorithm can compress a specific random bit string" | No algorithm can shrink *all* strings; individual strings can still have short codes in some system | Distinguish universal guarantees from single cases |
+| "Quality 90 means keeping 90% of data" | Quality scales vary by codec, not percentage of data kept | Use quality metrics and task-specific inspection |
+| "Compressing a file encrypts it" | Compression provides no confidentiality protection | Use proper encryption and authentication when needed |
 
-## 12. Bài tập tự luyện
+## 12. Practice Exercises
 
-### Bài 1 — Dự đoán kết quả RLE
+### Exercise 1 — Predicting RLE Output
 
-Với cách mã hóa mỗi đoạn lặp bằng hai byte `(count, value)`, hãy dự đoán kích thước sau nén cho:
+Using two-byte `(count, value)` run encoding, predict the compressed size for:
 
-1. `b"AAAAAAAAAA"` (10 byte giống nhau).
-2. `b"ABCDEFGH"` (8 byte khác nhau).
-3. `b"AAABBBCCC"` (ba đoạn, mỗi đoạn ba byte).
+1. `b"AAAAAAAAAA"` (10 identical bytes).
+2. `b"ABCDEFGH"` (8 distinct bytes).
+3. `b"AAABBBCCC"` (three runs of three bytes each).
 
-**Đáp án đối chiếu:** lần lượt **2**, **16** và **6** byte, chưa tính header. Trong ví dụ thứ hai RLE tăng gấp đôi dung lượng vì mỗi byte riêng lẻ vẫn cần một cặp.
+**Reference answer:** **2**, **16**, and **6** bytes respectively, excluding headers. In the second case, RLE doubles size because every single byte still needs a pair.
 
-### Bài 2 — Tính tỷ số nén
+### Exercise 2 — Computing Compression Ratio
 
-Một tệp có kích thước 800 KiB, sau nén còn 200 KiB. Tính tỷ số nén và phần trăm tiết kiệm. Nếu tệp 200 KiB này lại tăng thành 204 KiB sau khi được nén lần nữa, lần nén thứ hai có giúp giảm kích thước không?
+An 800 KiB file compresses down to 200 KiB. Compute the compression ratio and space savings percentage. If the 200 KiB file grows to 204 KiB when compressed a second time, did the second pass reduce size?
 
-**Đáp án đối chiếu:** lần đầu **4:1**, tiết kiệm **75%**. Lần tiếp theo **tăng 4 KiB** so với dữ liệu đầu vào của vòng hai, nên không đem lại lợi ích về dung lượng.
+**Reference answer:** first pass **4:1**, saving **75%**. The second pass **grew by 4 KiB** relative to its input, offering no space benefit.
 
-### Bài 3 — Chọn nén theo hợp đồng dữ liệu
+### Exercise 3 — Choosing Compression by Data Contract
 
-Với các mục sau, hãy chọn **cần lossless** hay **có thể xem xét lossy**, rồi giải thích:
+For each item, choose **must be lossless** or **lossy may be considered**, and explain why:
 
-- Bản sao lưu mã nguồn một phần mềm.
-- Ảnh bìa bài viết web.
-- Tệp chứa kết quả xét điểm học viên.
-- Bản ghi cảm biến dùng để phát hiện vượt ngưỡng an toàn.
+- Backup of software source code.
+- Cover banner image for a web article.
+- File containing student exam grading results.
+- Sensor logs used for safety-threshold detection.
 
-**Gợi ý:** mã nguồn và kết quả xét điểm đòi hỏi độ chính xác; ảnh bìa có thể chấp nhận sai khác nếu đạt yêu cầu hiển thị; với cảm biến phải xác định sai số được phép và rủi ro tại ngưỡng trước khi chấp nhận bất kỳ lượng tử hóa mất dữ liệu nào.
+**Hint:** source code and exam results require exactness; cover banners can accept distortion if visual standards hold; for sensors, define acceptable error and threshold risks before allowing any lossy quantization.
 
-### Bài 4 — Giới hạn khả năng nén
+### Exercise 4 — Limits of Compressibility
 
-Vì sao một thuật toán nén không mất dữ liệu không thể biến **mọi chuỗi 4 bit** thành chuỗi ngắn hơn 4 bit? Hãy đếm số đầu vào và số chuỗi đầu ra có độ dài 0, 1, 2 hoặc 3 bit.
+Why cannot a lossless compressor turn **every 4-bit string** into a string shorter than 4 bits? Count inputs and outputs of length 0, 1, 2, or 3 bits.
 
-**Đáp án:** có **16** chuỗi đầu vào, trong khi số mã ngắn hơn là `1 + 2 + 4 + 8 = 15`. Không thể ánh xạ 16 chuỗi vào 15 mã và vẫn giải mã duy nhất.
+**Answer:** there are **16** input strings, whereas shorter codes total `1 + 2 + 4 + 8 = 15`. You cannot map 16 inputs into 15 codes and still decode uniquely.
 
-### Bài 5 — Entropy và phân bố
+### Exercise 5 — Entropy and Distribution
 
-So sánh hai nguồn ký hiệu `A/B`:
+Compare two `A/B` symbol sources:
 
-- Nguồn I: `P(A)=P(B)=0,5`.
-- Nguồn II: `P(A)=0,9`, `P(B)=0,1`.
+- Source I: `P(A)=P(B)=0.5`.
+- Source II: `P(A)=0.9`, `P(B)=0.1`.
 
-Nguồn nào có entropy nhỏ hơn và có triển vọng nén trung bình tốt hơn nếu bộ mã biết phân bố?
+Which source has lower entropy and better average compression prospects if the encoder knows the distribution?
 
-**Gợi ý:** nguồn II có entropy xấp xỉ **0,469 bit/ký hiệu**, nhỏ hơn **1 bit/ký hiệu** của nguồn I. Không nên suy ra rằng mỗi ký hiệu A hoặc B riêng lẻ được mã hóa thành ít hơn một bit bằng mã tiền tố trên một ký hiệu.
+**Hint:** Source II has entropy roughly **0.469 bits/symbol**, lower than Source I's **1 bit/symbol**. Do not infer that each individual A or B symbol encodes in under one bit using a single-symbol prefix code.
 
-### Bài 6 — Xác định đối tượng cần bảo toàn
+### Exercise 6 — Identifying the Object to Preserve
 
-Một người nhận ảnh JPEG có nhiễu nén, chuyển sang PNG, rồi thông báo «đã lưu lossless nên ảnh đã trở về bản gốc». Hãy chỉ ra lỗi lập luận và đề xuất quy trình lưu trữ khi cần bảo toàn tín hiệu để chỉnh sửa nhiều lần.
+Someone receives a JPEG with compression artifacts, converts it to PNG, and announces "it's saved lossless now so it's back to original." Point out the logical flaw and propose a workflow when preserving signals for repeated editing.
 
-**Gợi ý:** PNG có thể bảo toàn ảnh **đã giải mã từ JPEG**, nhưng không tái tạo chi tiết bị mất trước đó. Nên giữ bản gốc chất lượng cao hoặc bản trung gian không mất dữ liệu và chỉ xuất bản JPEG/WebP/AVIF mất dữ liệu khi có nhu cầu.
+**Hint:** PNG preserves the **JPEG-decoded image** losslessly, without restoring previously lost details. Retain high-quality originals or lossless intermediates, exporting lossy JPEG/WebP/AVIF only for delivery.
 
-### Bài 7 — Truyền dữ liệu qua mạng
+### Exercise 7 — Network Data Transfer
 
-Một ứng dụng gửi JSON dài 2 KiB. Bật nén gzip khiến gói nội dung giảm còn 900 byte nhưng tăng thêm thời gian nén/giải nén. Hãy nêu những thông tin cần đo để biết tổng thời gian phản hồi có giảm không.
+An application sends a 2 KiB JSON payload. Enabling gzip shrinks the body to 900 bytes while adding compression/decompression time. List what must be measured to know whether total response time decreases.
 
-**Gợi ý:** đo thời gian nén, giải nén, băng thông hiệu dụng, độ trễ mạng, mức sử dụng CPU và kích thước phản hồi thực gồm các chi phí giao thức liên quan. Kết quả phụ thuộc môi trường, không thể kết luận chỉ từ số byte.
+**Hint:** measure compression time, decompression time, effective bandwidth, network latency, CPU load, and full response size including relevant protocol headers. Outcomes are environment-dependent and cannot be concluded from payload bytes alone.
 
-## 13. Bảng kiểm trước khi lựa chọn nén
+## 13. Checklist Before Choosing Compression
 
-1. **Đối tượng cần giữ:** cần khôi phục byte gốc, pixel/mẫu tín hiệu, hay chỉ chất lượng đủ cho một tác vụ?
-2. **Tính chính xác:** có thể chấp nhận sai số nào, tại phần dữ liệu nào và theo phép đo nào?
-3. **Đặc điểm nguồn:** có chuỗi lặp, thiên lệch tần suất, phụ thuộc giữa các ký hiệu hoặc dữ liệu đã nén không?
-4. **Chi phí phụ:** kích thước sau nén đã bao gồm header, bảng mã, từ điển và các thông tin giải mã cần thiết chưa?
-5. **Hiệu năng:** tốc độ nén/giải nén, RAM, CPU, độ trễ, năng lượng và truy cập ngẫu nhiên có phù hợp không?
-6. **Tương thích:** bên nhận có giải mã đúng codec, phiên bản, tham số và mô hình dữ liệu không?
-7. **Kiểm chứng:** đã đối chiếu dữ liệu sau giải nén với đối tượng cần bảo toàn, hoặc kiểm tra chất lượng theo tiêu chí chấp nhận chưa?
-8. **An toàn:** có giới hạn tài nguyên khi giải nén và bảo vệ dữ liệu nhạy cảm trong quy trình truyền/lưu không?
+1. **Target to preserve:** must we restore original bytes, pixels/samples, or merely task-sufficient quality?
+2. **Accuracy:** what distortion is acceptable, in which parts of the data, and by which metric?
+3. **Source traits:** are there repeated runs, skewed frequencies, inter-symbol dependencies, or already-compressed data?
+4. **Overhead:** does compressed size account for headers, code tables, dictionaries, and decode metadata?
+5. **Performance:** do compression/decompression speed, RAM, CPU, latency, energy, and random access fit constraints?
+6. **Compatibility:** can receivers decode the exact codec, version, parameters, and data model?
+7. **Verification:** has decompressed output been checked against the target to preserve, or verified against quality criteria?
+8. **Safety:** are decompression resource limits enforced and sensitive payloads protected throughout storage/transit?
 
-**Ghi nhớ:** nén không mất dữ liệu tìm cách **biểu diễn ngắn hơn nhưng khôi phục chính xác**; nén mất dữ liệu giảm thêm dung lượng bằng cách **cho phép gộp những giá trị khác nhau thành biểu diễn chung**, đánh đổi độ chính xác lấy dung lượng. Về mặt toán học, không thể làm ngắn **tất cả** các chuỗi bit mà vẫn giải mã được từng chuỗi duy nhất. Vì vậy, lựa chọn nén luôn phải xuất phát từ **đặc điểm dữ liệu, hợp đồng khôi phục, chất lượng yêu cầu và chi phí hệ thống**.
+**Key takeaway:** lossless compression seeks a **shorter representation with exact recovery**; lossy compression shrinks size further by **allowing distinct values to collapse onto shared representatives**, trading accuracy for space. Mathematically, no algorithm can shorten **all** bit strings while keeping every string uniquely decodable. Compression choices must always start from **data traits, recovery contracts, quality requirements, and system costs**.

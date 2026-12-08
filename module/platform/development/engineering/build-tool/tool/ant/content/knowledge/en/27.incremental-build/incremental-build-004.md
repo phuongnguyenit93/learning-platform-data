@@ -1,76 +1,76 @@
-# Quản lý nhóm nguồn và đầu ra bằng dependset
+# Managing Groups of Sources and Outputs with dependset
 
-Trong một build Ant, một đầu ra đôi khi phụ thuộc vào nhiều tệp đầu vào cùng lúc. Ví dụ, một bộ tài liệu HTML có thể được tạo từ nhiều tệp XML, một stylesheet XSLT chính, các stylesheet được import, DTD hoặc XSD và cả build file. Nếu bất kỳ đầu vào nào thay đổi, toàn bộ nhóm HTML có thể cần được tạo lại.
+In an Ant build, an output sometimes depends on multiple input files simultaneously. For example, a set of HTML documentation pages may be generated from multiple XML files, a main XSLT stylesheet, imported stylesheets, DTDs or XSDs, and the build file itself. If any input changes, the entire group of HTML files may need to be regenerated.
 
-Task `<dependset>` hỗ trợ loại quan hệ phụ thuộc này. Nó so sánh một nhóm tệp nguồn với một nhóm tệp đích. Nếu phát hiện bất kỳ tệp đích nào cũ hơn bất kỳ nguồn nào, Ant xóa toàn bộ nhóm tệp đích. Sau đó, task tạo đầu ra như `<xslt>`, `<copy>` hoặc một công cụ khác có thể tạo lại các tệp đã bị xóa.
+The `<dependset>` task supports this kind of dependency relationship. It compares a group of source files against a group of target files. If it detects that any target file is older than any source file, Ant deletes the entire group of target files. Then, an output-generating task such as `<xslt>`, `<copy>`, or another tool can recreate the deleted files.
 
-Điểm quan trọng là `dependset` chỉ quản lý tính hợp lệ của nhóm đầu ra bằng cách xóa các tệp cũ. Nó không tự biên dịch, chuyển đổi hoặc tạo lại chúng. Build phải có bước tiếp theo để sinh đầu ra.
+The key point is that `dependset` only manages the validity of an output group by deleting stale files. It does not compile, transform, or recreate them itself. The build must have a subsequent step to generate the outputs.
 
-## 1. Khi nào cần dependset?
+## 1. When Is dependset Needed?
 
-Nhiều task Ant có khả năng tự kiểm tra đầu vào và đầu ra của chúng. Ví dụ, `<javac>` kiểm tra thời gian sửa đổi của mã nguồn và class tương ứng; `<copy>` và `<xslt>` cũng có cơ chế xử lý đầu ra cũ theo cách riêng.
+Many Ant tasks can inspect their own inputs and outputs. For example, `<javac>` checks modification times of source code and corresponding classes; `<copy>` and `<xslt>` also have their own mechanisms for handling stale outputs.
 
-Tuy nhiên, có những quan hệ phụ thuộc mà task tạo đầu ra không biết hoặc không thể tự xác định. Ví dụ:
+However, there are dependency relationships that an output-generating task does not know about or cannot determine on its own. For example:
 
-- Nhiều trang HTML cùng phụ thuộc vào một stylesheet chung.
-- Một tài liệu XML phụ thuộc vào DTD hoặc XSD được tham chiếu gián tiếp.
-- Một nhóm báo cáo phụ thuộc vào nhiều tệp cấu hình.
-- Các tệp sinh ra phụ thuộc vào một script generator hoặc build file.
-- Nhiều tệp đầu ra phải được giữ đồng bộ với một tập hợp dữ liệu đầu vào.
+- Multiple HTML pages all depend on a shared stylesheet.
+- An XML document depends on an indirectly referenced DTD or XSD.
+- A group of reports depends on multiple configuration files.
+- Generated files depend on a generator script or the build file.
+- Multiple output files must be kept synchronized with a set of input data.
 
-Nếu task tạo đầu ra chỉ kiểm tra một phần nguồn, nó có thể không biết một tệp phụ trợ đã thay đổi. `dependset` cho phép khai báo thêm những quan hệ đó ở cấp build.
+If the output-generating task inspects only part of the sources, it may not know that an auxiliary file has changed. `dependset` allows declaring those additional relationships at the build level.
 
-Ví dụ, task XSLT có thể biết tệp XML và stylesheet được truyền trực tiếp, nhưng không nhất thiết theo dõi đầy đủ DTD hoặc stylesheet được import theo cách dự án cần. Ta có thể khai báo các tệp phụ thuộc đó trong dependset.
+For example, the XSLT task may know about the XML file and the directly passed stylesheet, but not necessarily track DTDs or imported stylesheets in the way the project requires. Those dependent files can be declared in dependset.
 
-## 2. Cách dependset hoạt động
+## 2. How dependset Works
 
-Một dependset có hai nhóm:
+A dependset has two groups:
 
-- **Source files:** các tệp đầu vào có thể làm cho kết quả trở nên cũ.
-- **Target files:** các tệp đầu ra cần bị xóa khi phát hiện không còn hợp lệ theo thời gian sửa đổi.
+- **Source files:** input files that can make results stale.
+- **Target files:** output files that must be deleted when determined to be no longer valid based on modification times.
 
-Task so sánh từng nguồn với các tệp đích. Nếu bất kỳ target nào cũ hơn bất kỳ source nào, toàn bộ target set sẽ bị xóa.
+The task compares each source against the target files. If any target is older than any source, the entire target set is deleted.
 
 ~~~text
-Nhóm nguồn
+Source group
   +-- input-1.xml
   +-- input-2.xml
   +-- main.xsl
   +-- common.xsl
   +-- catalog.dtd
           |
-          | so sánh thời gian sửa đổi
+          | compare modification times
           v
-Nhóm đầu ra
+Output group
   +-- input-1.html
   +-- input-2.html
   +-- index.html
 
-Nếu một nguồn mới hơn một target:
-  -> xóa toàn bộ nhóm target
-  -> task tạo đầu ra chạy lại
+If one source is newer than one target:
+  -> delete the entire target group
+  -> output-generating task runs again
 ~~~
 
-Ví dụ, nếu `common.xsl` thay đổi, mọi trang HTML được khai báo trong targetfileset có thể cần tạo lại. Dependset xóa toàn bộ nhóm HTML để bước XSLT tiếp theo sinh lại chúng.
+For example, if `common.xsl` changes, every HTML page declared in `targetfileset` may need regeneration. Dependset deletes the entire HTML group so the subsequent XSLT step regenerates them.
 
-Đây là cơ chế theo nhóm, không phải cơ chế ghép từng nguồn với một đầu ra tương ứng. Nếu một nguồn thay đổi, tất cả target trong nhóm bị xóa, kể cả những target riêng lẻ có thể không phụ thuộc trực tiếp vào nguồn đó.
+This is a group-level mechanism, not a mechanism that pairs each source with a single corresponding output. If one source changes, all targets in the group are deleted, even individual targets that might not directly depend on that source.
 
-## 3. Cú pháp và các phần tử lồng
+## 3. Syntax and Nested Elements
 
-Task `dependset` nhận các nhóm nguồn và đích thông qua các phần tử lồng:
+The `dependset` task accepts source and target groups via nested elements:
 
-| Phần tử | Loại dữ liệu | Vai trò |
+| Element | Data Type | Role |
 |---|---|---|
-| `srcfileset` | FileSet | Chọn các tệp nguồn theo thư mục và include/exclude |
-| `srcfilelist` | FileList | Liệt kê tường minh các tệp nguồn |
-| `targetfileset` | FileSet | Chọn các tệp đích sẽ được kiểm tra và có thể bị xóa |
-| `targetfilelist` | FileList | Liệt kê tường minh các tệp đích |
-| `sources` | Resource collection | Nhóm nguồn tổng hợp, được hỗ trợ từ Ant 1.7 |
-| `targets` | Path | Nhóm đường dẫn tệp đích, được hỗ trợ từ Ant 1.7 |
+| `srcfileset` | FileSet | Selects source files by directory and include/exclude patterns |
+| `srcfilelist` | FileList | Explicitly lists source files |
+| `targetfileset` | FileSet | Selects target files to be checked and potentially deleted |
+| `targetfilelist` | FileList | Explicitly lists target files |
+| `sources` | Resource collection | General source collection, supported since Ant 1.7 |
+| `targets` | Path | Target file path group, supported since Ant 1.7 |
 
-Cần có ít nhất một nhóm nguồn và một nhóm đích. Có thể khai báo nhiều fileset hoặc filelist cho mỗi phía.
+At least one source group and one target group are required. Multiple filesets or filelists can be declared on each side.
 
-Một ví dụ cơ bản:
+A basic example:
 
 ~~~xml
 <dependset>
@@ -83,24 +83,24 @@ Một ví dụ cơ bản:
 </dependset>
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Tất cả XML trong `src/xml` là nguồn.
-- Tất cả XSL trong `src/xsl` là nguồn.
-- Tất cả HTML trong `build/html` là đích.
-- Nếu có quan hệ cũ theo thời gian giữa bất kỳ nguồn nào và bất kỳ đích nào, toàn bộ HTML được chọn sẽ bị xóa.
+- All XML files in `src/xml` are sources.
+- All XSL files in `src/xsl` are sources.
+- All HTML files in `build/html` are targets.
+- If a stale time relationship exists between any source and any target, all selected HTML files are deleted.
 
-Task không có thuộc tính `srcdir` hoặc `destdir` như một số task xử lý thư mục. Phạm vi nguồn và đích được xác định bằng các phần tử lồng.
+The task does not have `srcdir` or `destdir` attributes like some directory-processing tasks. Source and target scopes are defined via nested elements.
 
-## 4. Phân biệt FileSet và FileList
+## 4. Distinguishing FileSet and FileList
 
-Đây là lựa chọn quan trọng khi xây dựng dependset.
+This is an important choice when constructing a dependset.
 
-### 4.1. FileSet: chọn các tệp đang tồn tại theo mẫu
+### 4.1. FileSet: Selecting Existing Files by Pattern
 
-FileSet phù hợp khi muốn chọn các tệp khớp mẫu và không coi một tệp không tồn tại là lỗi phụ thuộc. FileSet chỉ đưa các tệp thực tế khớp include/exclude vào tập hợp.
+FileSet is suitable when you want to select files matching patterns and do not treat a nonexistent file as a dependency failure. FileSet includes only files that actually exist and match include/exclude patterns.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <dependset>
@@ -111,13 +111,13 @@ Ví dụ:
 </dependset>
 ~~~
 
-Nếu một tệp XSD không tồn tại, nó không được chọn vào source fileset. Vì vậy, việc thiếu tệp không tự động được coi là nguồn mới hơn. Nếu XSD là đầu vào bắt buộc, hãy kiểm tra sự tồn tại riêng bằng `<available>` và `<fail>`.
+If an XSD file does not exist, it is not selected into the source fileset. Thus, a missing file is not automatically treated as a newer source. If the XSD is a required input, check its existence separately with `<available>` and `<fail>`.
 
-### 4.2. FileList: liệt kê rõ các tệp bắt buộc
+### 4.2. FileList: Explicitly Listing Required Files
 
-FileList phù hợp khi muốn khai báo chính xác các tệp và coi việc một tệp được liệt kê nhưng không tồn tại là trạng thái cũ.
+FileList is suitable when you want to declare exact files and treat a listed file that does not exist as a stale state.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <dependset>
@@ -128,24 +128,24 @@ Ví dụ:
 </dependset>
 ~~~
 
-Nếu một tệp trong danh sách nguồn hoặc đích không tồn tại, dependset coi nhóm target cần được xóa. Điều này hữu ích khi danh sách tệp là hợp đồng cố định của build và việc thiếu bất kỳ tệp nào cũng có nghĩa đầu ra không còn đáng tin cậy.
+If a file in the source or target list does not exist, dependset considers that the target group needs to be deleted. This is useful when the file list is a fixed contract of the build and missing any file means the outputs are no longer trustworthy.
 
-### 4.3. So sánh nhanh
+### 4.3. Quick Comparison
 
-| Nhu cầu | Nên dùng |
+| Need | Recommended |
 |---|---|
-| Chọn mọi tệp đang tồn tại theo wildcard | FileSet |
-| Bỏ qua tệp không tồn tại ngoài dự kiến | FileSet |
-| Khai báo một danh sách tệp cố định | FileList |
-| Coi tệp được liệt kê nhưng bị thiếu là đầu vào/đầu ra cũ | FileList |
-| Lọc theo include/exclude | FileSet |
-| Kiểm tra đúng một nhóm file name đã biết | FileList |
+| Select all existing files by wildcard | FileSet |
+| Ignore unexpectedly nonexistent files | FileSet |
+| Declare a fixed list of files | FileList |
+| Treat a listed but missing file as stale input/output | FileList |
+| Filter by include/exclude | FileSet |
+| Check an exact group of known file names | FileList |
 
-Nếu tệp nguồn bắt buộc bị thiếu, dependset có thể xóa target nhưng không tự báo lỗi cấu hình theo cách mà một bước validation riêng thực hiện. Sau đó, generator có thể thất bại vì thiếu nguồn. Nếu muốn thông báo lỗi sớm và rõ ràng, thêm `available` và `fail` trước dependset.
+If a required source file is missing, dependset may delete targets without reporting a configuration error in the way a dedicated validation step would. Then, the generator may fail due to the missing source. To report errors early and clearly, add `available` and `fail` before dependset.
 
-## 5. Ví dụ: tạo lại toàn bộ tài liệu HTML khi nguồn thay đổi
+## 5. Example: Regenerating All HTML Documentation When Sources Change
 
-Giả sử dự án tạo HTML từ XML và XSLT:
+Suppose a project generates HTML from XML and XSLT:
 
 ~~~text
 docs/
@@ -164,15 +164,15 @@ build/
     └── reference.html
 ~~~
 
-Các trang HTML phụ thuộc vào:
+The HTML pages depend on:
 
-- Mỗi tệp XML tương ứng.
-- Stylesheet chính `main.xsl`.
-- Stylesheet dùng chung `common.xsl`.
-- DTD được dùng trong tài liệu.
-- Build file, nếu thay đổi cấu hình xử lý.
+- Each corresponding XML file.
+- The main stylesheet `main.xsl`.
+- The shared stylesheet `common.xsl`.
+- The DTD used in the documents.
+- The build file, if processing configuration changes.
 
-Có thể viết:
+You can write:
 
 ~~~xml
 <property name="docs.xml.dir" location="${basedir}/docs/xml" />
@@ -204,15 +204,15 @@ Có thể viết:
 </target>
 ~~~
 
-Trước khi chạy XSLT, dependset kiểm tra các đầu vào. Nếu có nguồn mới hơn bất kỳ tệp HTML nào, toàn bộ HTML đã chọn bị xóa. Sau đó, task XSLT chạy và tạo lại các trang đầu ra.
+Before running XSLT, dependset checks the inputs. If any source is newer than any HTML file, all selected HTML files are deleted. Then, the XSLT task runs and regenerates the output pages.
 
-Thuộc tính `verbose="true"` yêu cầu Ant ghi thông tin về các target bị xóa và lý do xóa. Thuộc tính này hữu ích khi điều tra vì sao cả nhóm đầu ra được tạo lại. `verbose` được hỗ trợ từ Ant 1.8.0; nếu dự án dùng phiên bản cũ hơn, hãy kiểm tra tương thích hoặc bỏ thuộc tính này.
+The `verbose="true"` attribute tells Ant to log information about deleted targets and the reason for deletion. This attribute is helpful when investigating why the entire output group was regenerated. `verbose` has been supported since Ant 1.8.0; if the project uses an older version, verify compatibility or omit this attribute.
 
-Ví dụ giả định các nguồn, stylesheet và DTD tồn tại. Nếu DTD bắt buộc nhưng bị thiếu, bước kiểm tra riêng nên báo lỗi trước khi chạy XSLT.
+The example assumes sources, stylesheets, and DTD exist. If the DTD is required but missing, a separate validation step should report an error before running XSLT.
 
-## 6. Ví dụ: một đầu ra phụ thuộc vào nhiều cấu hình
+## 6. Example: A Single Output Depending on Multiple Configurations
 
-Một tệp cấu hình XML sinh ra có thể phụ thuộc vào nhiều file properties, schema và build script.
+A generated XML configuration file may depend on multiple properties files, a schema, and the build script.
 
 ~~~xml
 <property name="config.src.dir"
@@ -236,19 +236,19 @@ Một tệp cấu hình XML sinh ra có thể phụ thuộc vào nhiều file pr
                         files="application-config.xml" />
     </dependset>
 
-    <!-- Gọi generator thực tế để tạo application-config.xml. -->
+    <!-- Invoke the actual generator to produce application-config.xml. -->
 </target>
 ~~~
 
-Trong ví dụ, generator được gọi sau dependset. Comment chỉ đánh dấu vị trí cần tích hợp task hoặc chương trình tạo cấu hình của dự án; nó không phải task thực thi.
+In this example, the generator is invoked after dependset. The comment merely marks where the project's configuration-generation task or program should be integrated; it is not an executable task.
 
-Nếu một trong các nguồn thay đổi, tệp `application-config.xml` bị xóa. Generator phải tạo lại tệp đó. Nếu generator không được gọi hoặc không tạo được output, build cần thất bại thay vì tiếp tục package một cấu hình thiếu.
+If one of the sources changes, `application-config.xml` is deleted. The generator must recreate that file. If the generator is not called or fails to produce the output, the build should fail rather than continuing to package a missing configuration.
 
-## 7. Xử lý nhiều nhóm đầu ra độc lập
+## 7. Handling Multiple Independent Output Groups
 
-Không phải mọi output đều phụ thuộc vào cùng một tập nguồn. Nếu gộp tất cả target vào một dependset, thay đổi nhỏ ở một nhóm nguồn có thể xóa những đầu ra không liên quan.
+Not all outputs depend on the same set of sources. If all targets are lumped into a single dependset, a small change in one source group can delete unrelated outputs.
 
-Ví dụ dự án có tài liệu API và báo cáo vận hành:
+For example, a project has API documentation and operational reports:
 
 ~~~xml
 <target name="invalidate-api-docs">
@@ -274,15 +274,15 @@ Ví dụ dự án có tài liệu API và báo cáo vận hành:
 </target>
 ~~~
 
-Mỗi dependset quản lý một nhóm đầu ra riêng. Nếu cấu hình báo cáo thay đổi, chỉ nhóm PDF bị xóa; tài liệu API không bị ảnh hưởng.
+Each dependset manages a separate group of outputs. If report configuration changes, only the PDF group is deleted; API documentation is unaffected.
 
-Hãy chia nhóm theo ranh giới phụ thuộc thực tế. Nhóm càng lớn thì càng dễ phải tạo lại nhiều đầu ra; nhóm quá nhỏ lại làm build file dài và khó quản lý. Mục tiêu là để mỗi nhóm target có chung tập nguồn có thể làm nó cũ.
+Divide groups along actual dependency boundaries. The larger a group is, the more likely unnecessary outputs get regenerated; groups that are too small make the build file verbose and harder to maintain. The goal is for each target group to share the set of sources that can invalidate it.
 
-## 8. dependset không ghép từng nguồn với từng đích
+## 8. dependset Does Not Pair Individual Sources with Individual Targets
 
-Một điểm dễ hiểu nhầm là dependset không tạo quan hệ một-một theo tên file hoặc đường dẫn tương đối.
+A common misconception is that dependset creates a one-to-one relationship by file name or relative path.
 
-Giả sử có:
+Suppose you have:
 
 ~~~text
 sources/
@@ -294,7 +294,7 @@ targets/
 └── b.html
 ~~~
 
-Khai báo:
+The declaration:
 
 ~~~xml
 <dependset>
@@ -303,35 +303,35 @@ Khai báo:
 </dependset>
 ~~~
 
-không có nghĩa:
+does NOT mean:
 
-- a.xml chỉ kiểm tra với a.html.
-- b.xml chỉ kiểm tra với b.html.
+- `a.xml` is checked only against `a.html`.
+- `b.xml` is checked only against `b.html`.
 
-Thay vào đó, mỗi nguồn được so sánh với nhóm target. Nếu bất kỳ target nào cũ hơn bất kỳ nguồn nào, tất cả target trong nhóm bị xóa.
+Instead, each source is compared against the target group. If any target is older than any source, all targets in the group are deleted.
 
-Nếu cần kiểm tra quan hệ một-một hoặc theo mapper, hãy dùng cơ chế phù hợp hơn như `<uptodate>`, mapper hoặc khả năng incremental có sẵn của task tạo đầu ra. Dependset phù hợp khi tất cả target được coi là một nhóm đồng bộ phụ thuộc vào tất cả nguồn.
+If you need one-to-one or mapped checking, use a more appropriate mechanism such as `<uptodate>`, a mapper, or the built-in incremental capability of the output-generating task. Dependset is appropriate when all targets are treated as a synchronized group depending on all sources.
 
-## 9. Phân biệt dependset với depend và uptodate
+## 9. Distinguishing dependset from depend and uptodate
 
-Các task này đều liên quan đến dependency hoặc trạng thái cũ, nhưng mục đích khác nhau:
+These tasks all deal with dependencies or staleness, but their purposes differ:
 
-| Task | Phạm vi | Hành động |
+| Task | Scope | Action |
 |---|---|---|
-| `dependset` | Nhóm file nguồn và nhóm file đích bất kỳ | Xóa toàn bộ nhóm target nếu một quan hệ nguồn/đích bị cũ |
-| `depend` | Quan hệ phụ thuộc giữa các Java class | Phân tích bytecode và xóa class phụ thuộc vào class đã cũ để buộc biên dịch lại |
-| `uptodate` | Kiểm tra một hoặc nhiều nguồn so với đích, thường có mapper | Thiết lập property cho biết đích đã cập nhật hay chưa |
-| `javac` | Mã nguồn Java và class output | Tự quyết định source nào cần biên dịch theo cơ chế của task |
+| `dependset` | Arbitrary group of source files and group of target files | Deletes the entire target group if any source/target relationship is stale |
+| `depend` | Dependency relationships between Java classes | Analyzes bytecode and deletes classes depending on stale classes to force recompilation |
+| `uptodate` | Checks one or more sources against targets, often with a mapper | Sets a property indicating whether targets are up to date |
+| `javac` | Java source code and class outputs | Decides which sources need compilation using the task's mechanism |
 
-Dùng `dependset` khi quan hệ phụ thuộc không thể suy ra trực tiếp từ tên file hoặc nội dung mà task tạo đầu ra biết được. Dùng `depend` khi cần phân tích phụ thuộc giữa Java class. Dùng `uptodate` khi muốn đặt property hoặc điều kiện để quyết định một target có cần chạy hay không.
+Use `dependset` when dependencies cannot be inferred directly from file names or content known to the output-generating task. Use `depend` when Java class dependency analysis is needed. Use `uptodate` when you want to set a property or condition to decide whether a target needs to run.
 
-Ví dụ, không nên thay cơ chế incremental của javac bằng dependset cho toàn bộ thư mục class nếu mục tiêu là chỉ biên dịch lại những lớp thay đổi. Dependset có thể xóa toàn bộ nhóm class target và khiến javac biên dịch lại nhiều hơn cần thiết.
+For example, do not replace javac's incremental mechanism with dependset over the entire classes directory if the goal is to recompile only changed classes. Dependset can delete the entire group of target classes and force javac to recompile more than necessary.
 
-## 10. Thứ tự thực thi: dependset phải chạy trước generator
+## 10. Execution Order: dependset Must Run Before the Generator
 
-Dependset chỉ xóa target. Vì vậy, nó phải được thực hiện trước task tạo lại output.
+Dependset only deletes targets. Therefore, it must be executed before the task that regenerates outputs.
 
-Một target đúng thứ tự:
+A properly ordered target setup:
 
 ~~~xml
 <target name="prepare-generated-files">
@@ -354,17 +354,17 @@ Một target đúng thứ tự:
 </target>
 ~~~
 
-Target `generate` phụ thuộc `prepare-generated-files`, nên dependset chạy trước. Sau khi target fileset bị xóa, XSLT có thể tạo lại các file còn thiếu.
+The `generate` target depends on `prepare-generated-files`, so dependset runs first. After the target fileset is deleted, XSLT can recreate the missing files.
 
-Nếu đặt dependset sau XSLT, build có thể tạo đầu ra rồi lập tức xóa chúng. Nếu không có target tạo lại sau dependset, output sẽ biến mất và các bước package tiếp theo có thể thất bại.
+If dependset is placed after XSLT, the build could generate outputs and immediately delete them. If there is no regeneration target after dependset, outputs will disappear and subsequent packaging steps may fail.
 
-## 11. Xử lý đầu vào hoặc đầu ra bị thiếu
+## 11. Handling Missing Inputs or Outputs
 
-### 11.1. FileList coi tệp bị thiếu là cũ
+### 11.1. FileList Treats Missing Files as Stale
 
-Khi dùng FileList, một tệp được liệt kê nhưng không tồn tại khiến toàn bộ target set bị xóa. Đây là hành vi hữu ích khi các file đó bắt buộc phải tham gia vào kết quả.
+When using FileList, a listed file that does not exist causes the entire target set to be deleted. This behavior is useful when those files must participate in the result.
 
-Tuy nhiên, dependset không thay thế validation. Nếu tệp nguồn bắt buộc bị thiếu, generator có thể thất bại sau đó. Để báo lỗi dễ hiểu, thêm kiểm tra:
+However, dependset does not replace validation. If a required source file is missing, the generator may fail later. To report a clear error, add a check:
 
 ~~~xml
 <target name="validate-schema">
@@ -376,35 +376,35 @@ Tuy nhiên, dependset không thay thế validation. Nếu tệp nguồn bắt bu
 </target>
 ~~~
 
-Sau đó cho target sử dụng dependset phụ thuộc vào validation.
+Then make the target using dependset depend on validation.
 
-### 11.2. FileSet bỏ qua file không tồn tại
+### 11.2. FileSet Ignores Nonexistent Files
 
-FileSet chỉ chọn những tệp đang tồn tại và khớp mẫu. Nếu một tệp mong đợi bị xóa khỏi source tree, fileset có thể không đưa nó vào nhóm nguồn. Khi sự thiếu vắng đó phải làm đầu ra được tạo lại hoặc phải báo lỗi, dùng FileList cho tệp cố định hoặc thêm bước validation riêng.
+FileSet selects only existing files matching patterns. If an expected file is deleted from the source tree, the fileset may exclude it from the source group. When that absence must cause outputs to be regenerated or raise an error, use FileList for fixed files or add a dedicated validation step.
 
-### 11.3. Target bị thiếu
+### 11.3. Missing Targets
 
-Nếu target được liệt kê rõ bằng FileList nhưng không tồn tại, dependset coi nhóm target cần được làm mới. Nếu targetfileset chỉ chọn các file hiện có, các file không tồn tại không nằm trong tập hợp được chọn; task tạo đầu ra tiếp theo vẫn cần có khả năng tạo các file thiếu.
+If a target is explicitly listed via FileList but does not exist, dependset treats the target group as needing refresh. If `targetfileset` selects only existing files, nonexistent files are not in the selected set; the subsequent output-generating task still needs to be capable of creating the missing files.
 
-Với output bắt buộc, hãy kiểm tra sau generator bằng `available` và `fail` để chắc chắn file thực sự đã được tạo.
+For required outputs, verify after the generator using `available` and `fail` to ensure the file was actually produced.
 
-## 12. So sánh thời gian sửa đổi và giới hạn của timestamp
+## 12. Modification Time Comparison and Timestamp Limitations
 
-Dependset dựa vào thời gian sửa đổi của tệp, không so sánh nội dung hoặc checksum. Vì vậy:
+Dependset relies on file modification times rather than comparing contents or checksums. Therefore:
 
-- Thay đổi nội dung nhưng giữ nguyên timestamp có thể không được phát hiện.
-- Sao chép tệp có thể làm timestamp thay đổi tùy cách copy.
-- Hệ thống tệp có độ chính xác timestamp khác nhau.
-- Đồng hồ giữa các máy hoặc nguồn dữ liệu có thể không đồng bộ.
-- Archive được giải nén có thể giữ hoặc đặt lại timestamp tùy công cụ.
+- Content changes that preserve timestamps may not be detected.
+- Copying files may alter timestamps depending on how copying is performed.
+- Filesystems vary in timestamp precision.
+- Clocks between machines or data sources may be out of sync.
+- Extracted archives may preserve or reset timestamps depending on the tool.
 
-Nếu build phụ thuộc vào nội dung chính xác, checksum hoặc hash-based verification có thể cần thiết ở một bước riêng. Dependset phù hợp với build incremental dựa trên timestamp trong môi trường có quy trình cập nhật tệp nhất quán.
+If the build depends on exact contents, checksum or hash-based verification may be needed in a separate step. Dependset is suited to timestamp-based incremental builds in environments with consistent file update workflows.
 
-Không nên coi dependset là cơ chế phát hiện mọi thay đổi nội dung. Nếu quy trình tạo artifact tải nguồn từ hệ thống khác hoặc đồng bộ giữa máy có clock lệch, hãy cân nhắc bước xác minh bổ sung.
+Do not treat dependset as a mechanism that detects every content change. If artifact generation pulls sources from another system or synchronizes across machines with skewed clocks, consider an additional verification step.
 
-## 13. Dùng verbose để chẩn đoán
+## 13. Using verbose for Diagnostics
 
-Thuộc tính `verbose` giúp xem lý do target bị xóa:
+The `verbose` attribute helps show why targets were deleted:
 
 ~~~xml
 <dependset verbose="true">
@@ -417,28 +417,28 @@ Thuộc tính `verbose` giúp xem lý do target bị xóa:
 </dependset>
 ~~~
 
-Ở chế độ verbose, Ant ghi các target bị xóa và thông tin về nguồn/đích khiến nhóm được xem là cũ. Điều này hữu ích khi build bất ngờ tạo lại toàn bộ output.
+In verbose mode, Ant logs the deleted targets and information about the sources/targets that caused the group to be considered stale. This is useful when a build unexpectedly regenerates all outputs.
 
-Nếu build log quá dài, chỉ bật verbose trong lúc điều tra hoặc trong job chẩn đoán. Thuộc tính này không thay đổi quy tắc so sánh, chỉ tăng thông tin log.
+If the build log becomes too long, enable verbose only during investigation or in diagnostic jobs. This attribute does not alter comparison rules; it only increases log output.
 
-## 14. Những trường hợp không nên dùng dependset
+## 14. Cases Where dependset Should Not Be Used
 
-Không nên dùng dependset nếu:
+Do not use dependset if:
 
-- Mỗi nguồn chỉ ảnh hưởng đến một đầu ra riêng và task đã có cơ chế incremental chính xác.
-- Cần chỉ xóa những target tương ứng với nguồn đã thay đổi.
-- Cần so sánh nội dung thay vì timestamp.
-- Đầu ra không thể được tạo lại tự động sau khi bị xóa.
-- Nhóm target chứa file người dùng tạo hoặc dữ liệu không thể tái tạo.
-- Không có cách xác định rõ thư mục và mẫu target an toàn.
+- Each source affects only a single separate output and the task already has an accurate incremental mechanism.
+- Only targets corresponding to changed sources should be deleted.
+- Content comparison is needed instead of timestamps.
+- Outputs cannot be automatically regenerated after deletion.
+- The target group contains user-created files or non-reproducible data.
+- There is no safe, clear way to define the target directory and patterns.
 
-Vì dependset xóa cả nhóm target, hãy chắc chắn tất cả tệp trong nhóm đều là đầu ra do build quản lý và có thể tạo lại. Không đưa tệp nguồn, dữ liệu người dùng hoặc artifact đã phát hành vào targetfileset.
+Because dependset deletes the entire target group, ensure all files in the group are build-managed outputs that can be regenerated. Never include source files, user data, or released artifacts in `targetfileset`.
 
-Nếu chỉ cần xóa một nhóm cache được tái tạo dễ dàng, dependset có thể phù hợp. Nếu target là báo cáo đã được người dùng chỉnh sửa thủ công, việc xóa nhóm sẽ gây mất dữ liệu.
+If you only need to clear a group of easily regenerated caches, dependset may be appropriate. If targets are manually edited user reports, deleting the group will cause data loss.
 
-## 15. Ví dụ tổng hợp với target verify và generate
+## 15. Complete Example with Verify and Generate Targets
 
-Build file sau thể hiện đầy đủ thứ tự kiểm tra nguồn, xóa output cũ, tạo lại tài liệu và xác nhận kết quả:
+The following build file demonstrates the full sequence of checking sources, deleting stale outputs, regenerating documentation, and verifying results:
 
 ~~~xml
 <project name="documentation-build" default="generate-docs" basedir=".">
@@ -502,52 +502,51 @@ Build file sau thể hiện đầy đủ thứ tự kiểm tra nguồn, xóa out
 </project>
 ~~~
 
-Đây là ví dụ cấu trúc. Nếu tên HTML được tạo từ tên XML theo một quy tắc khác, hãy điều chỉnh đường dẫn kiểm tra cuối cùng. Nếu có nhiều tài liệu đầu vào, kiểm tra toàn bộ danh sách output bắt buộc thay vì chỉ một file đại diện.
+This is a structural example. If HTML file names are derived from XML file names by a different rule, adjust the final verification path. If there are multiple input documents, check the full list of required outputs rather than only one representative file.
 
-Target `validate-doc-inputs` bảo đảm các nguồn cố định có mặt. Target `prepare-doc-output` chạy dependset trước generator. Target `generate-docs` tạo HTML và xác nhận output quan trọng tồn tại.
+The `validate-doc-inputs` target ensures fixed sources are present. The `prepare-doc-output` target runs dependset before the generator. The `generate-docs` target generates HTML and confirms that the critical output exists.
 
-## 16. Các lỗi thường gặp
+## 16. Common Pitfalls
 
-| Biểu hiện | Nguyên nhân có thể xảy ra | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Toàn bộ output bị xóa dù chỉ một nguồn thay đổi | Dependset có tính chất invalidation theo nhóm | Chia thành nhiều nhóm target có nguồn phụ thuộc riêng |
-| Nguồn bắt buộc bị thiếu nhưng dependset không phản ứng | Nguồn được chọn bằng FileSet nên file không tồn tại không nằm trong tập hợp | Dùng FileList cho file cố định hoặc thêm available/fail |
-| Target không được tạo lại sau khi bị xóa | Dependset chỉ xóa, không sinh output | Đặt generator sau dependset và khai báo thứ tự target |
-| Build tạo lại output ở mọi lần chạy | Timestamp nguồn luôn mới hơn target hoặc target không được tạo | Kiểm tra timestamp, đường dẫn và thư mục output |
-| Thay đổi nội dung nhưng không làm target bị xóa | Timestamp không đổi hoặc có độ chính xác không đủ | Dùng checksum hoặc cơ chế kiểm tra nội dung riêng |
-| Một nhóm output không liên quan cũng bị xóa | Gộp nhiều quan hệ độc lập vào cùng targetfileset | Tách dependset theo nhóm phụ thuộc |
-| Không thấy lý do target bị xóa | Chưa bật verbose | Dùng verbose trong lúc điều tra |
-| FileList gây invalidation dù file không tồn tại | FileList coi tệp được liệt kê nhưng bị thiếu là out-of-date | Xác nhận file phải tồn tại hoặc chuyển sang FileSet nếu muốn bỏ qua |
-| Build không báo thiếu file nguồn rõ ràng | Dependset chỉ invalidates target, không phải bước validation nghiệp vụ | Dùng available và fail trước dependset |
-| Targetfileset vô tình chọn cả dữ liệu người dùng | Include quá rộng hoặc trỏ sai thư mục | Giới hạn thư mục output và mẫu file có thể tái tạo |
+| All outputs deleted even though only one source changed | Dependset invalidates by group | Split into multiple target groups with separate source dependencies |
+| Required source is missing yet dependset does not react | Sources selected via FileSet so nonexistent files are not in the set | Use FileList for fixed files or add available/fail |
+| Targets are not recreated after deletion | Dependset only deletes, it does not generate outputs | Place generator after dependset and declare target ordering |
+| Build regenerates outputs on every run | Source timestamps are always newer than targets or targets are not produced | Check timestamps, paths, and output directory |
+| Content changed yet targets were not deleted | Timestamps unchanged or insufficient precision | Use checksums or a custom content-check mechanism |
+| Unrelated output group was also deleted | Combined independent relationships into the same targetfileset | Separate dependsets by dependency group |
+| Cannot see why targets were deleted | verbose is not enabled | Enable verbose during investigation |
+| FileList causes invalidation even though file does not exist | FileList treats listed but missing files as out-of-date | Confirm file must exist or switch to FileSet if it should be ignored |
+| Build does not report missing source file clearly | Dependset only invalidates targets, not business validation | Use available and fail before dependset |
+| Targetfileset accidentally selects user data | Overly broad include or pointing to wrong directory | Restrict output directory and patterns to regenerable files |
 
-## 17. Checklist sử dụng dependset
+## 17. Checklist for Using dependset
 
-- [ ] Đã xác định rõ nhóm nguồn có thể làm đầu ra cũ.
-- [ ] Đã xác định các target đều là output do build quản lý và có thể tạo lại.
-- [ ] Đã chọn FileSet hay FileList theo chính sách xử lý file thiếu.
-- [ ] Đã khai báo ít nhất một nhóm nguồn và một nhóm đích.
-- [ ] Đã hiểu rằng một quan hệ cũ sẽ xóa toàn bộ nhóm target.
-- [ ] Đã chia các nhóm target độc lập để tránh invalidation quá rộng.
-- [ ] Đã đặt dependset trước task tạo output.
-- [ ] Đã có bước generator chạy sau khi target bị xóa.
-- [ ] Đã xác thực riêng các nguồn bắt buộc.
-- [ ] Đã kiểm tra output sau generator.
-- [ ] Đã bật verbose khi cần điều tra việc xóa target.
-- [ ] Đã cân nhắc giới hạn của timestamp và nhu cầu checksum.
+- [ ] Clearly identified the source group that can invalidate outputs.
+- [ ] Confirmed all targets are build-managed outputs that can be regenerated.
+- [ ] Chosen FileSet or FileList according to missing-file handling policy.
+- [ ] Declared at least one source group and one target group.
+- [ ] Understood that one stale relationship deletes the entire target group.
+- [ ] Split independent target groups to avoid overly broad invalidation.
+- [ ] Placed dependset before output-generating tasks.
+- [ ] Included a generator step running after targets are deleted.
+- [ ] Validated required sources separately.
+- [ ] Verified outputs after the generator.
+- [ ] Enabled verbose when investigating target deletions.
+- [ ] Considered timestamp limitations and checksum requirements.
 
-## 18. Nguyên tắc duy trì
+## 18. Maintenance Principles
 
-- Dùng dependset cho các quan hệ phụ thuộc theo nhóm mà task tạo đầu ra không tự theo dõi đầy đủ.
-- Khai báo nguồn bằng srcfileset hoặc srcfilelist và đích bằng targetfileset hoặc targetfilelist.
-- Dùng FileSet để chọn file tồn tại theo mẫu; dùng FileList khi file được liệt kê nhưng bị thiếu phải làm nhóm output cũ.
-- Nhớ rằng một target cũ hơn bất kỳ source nào sẽ khiến toàn bộ nhóm target bị xóa.
-- Không coi dependset là task tạo output hoặc kiểm tra nội dung.
-- Đặt generator sau dependset và bảo đảm generator có thể tạo lại mọi file bị xóa.
-- Chia nhóm nguồn/đích theo ranh giới phụ thuộc thực tế.
-- Không đưa file người dùng hoặc dữ liệu không thể tái tạo vào target set.
-- Dùng verbose để xem lý do invalidation khi cần.
-- Bổ sung validation hoặc checksum nếu timestamp không đủ để bảo đảm kết quả.
+- Use dependset for group-level dependencies that output-generating tasks do not fully track on their own.
+- Declare sources with `srcfileset` or `srcfilelist` and targets with `targetfileset` or `targetfilelist`.
+- Use FileSet to select existing files by pattern; use FileList when listed but missing files must invalidate the output group.
+- Remember that a target older than any source causes the entire target group to be deleted.
+- Do not treat dependset as an output-generating or content-checking task.
+- Place the generator after dependset and ensure the generator can recreate every deleted file.
+- Split source/target groups along real dependency boundaries.
+- Never place user files or non-reproducible data in the target set.
+- Use verbose to inspect invalidation reasons when needed.
+- Add validation or checksums if timestamps alone are insufficient to guarantee results.
 
-`dependset` hữu ích khi nhiều đầu ra cần được làm mới cùng nhau vì chúng phụ thuộc vào một nhóm nguồn chung. Khi xác định đúng phạm vi fileset/filelist, hiểu rõ hành vi xóa toàn bộ nhóm và đặt generator đúng sau bước kiểm tra, build Ant có thể quản lý các dependency gián tiếp mà task tạo đầu ra không tự nhận biết.
-
+`dependset` is useful when multiple outputs must be refreshed together because they depend on a shared group of sources. By accurately scoping filesets/filelists, understanding group-wide deletion behavior, and placing generators right after the check step, an Ant build can manage indirect dependencies that output-generating tasks do not recognize automatically.

@@ -1,206 +1,206 @@
-# Entitlement grant — Cấp quyền sử dụng tính năng từ căn cứ nghiệp vụ hợp lệ
+# Entitlement grant — Granting feature usage rights from valid business grounds
 
-## 1. Mục tiêu và phạm vi
+## 1. Purpose and scope
 
-Trong chương **Entitlement Rules** của module bảo mật logic nghiệp vụ, **entitlement grant** là việc cấp cho một chủ thể quyền sử dụng một tính năng hoặc quyền lợi, dựa trên căn cứ nghiệp vụ được hệ thống chấp nhận. Căn cứ có thể là một kỳ thuê bao có hiệu lực, hợp đồng, chương trình dùng thử hoặc ngoại lệ đã được phê duyệt.
+In the **Entitlement Rules** chapter of the business logic security module, an **entitlement grant** is the granting of a right to use a feature or benefit to a subject, based on business grounds accepted by the system. The grounds may be an active subscription period, a contract, a trial program, or an approved exception.
 
-Một grant an toàn cần trả lời được: **cấp cho ai, tính năng nào, trong phạm vi nào, từ khi nào đến khi nào, dựa vào nguồn nào và do thẩm quyền nào thực hiện?** Nếu thiếu những ràng buộc đó, một request hợp lệ về cú pháp có thể tạo quyền cho sai workspace, cấp thêm tính năng ngoài gói hoặc kéo dài thời hạn bằng cách gửi lại sự kiện.
+A secure grant must answer: **granted to whom, which feature, under what scope, from when until when, based on what source, and executed by what authority?** Without these constraints, a syntactically valid request could grant rights to the wrong workspace, grant extra features outside a plan, or extend validity by replaying events.
 
-Bài dùng sản phẩm SaaS giả định: workspace mua quyền `REPORT_EXPORT` để xuất báo cáo nâng cao. Schema và quy tắc minh họa tập trung vào entitlement dạng bật/tắt; quyền theo số ghế hoặc số lượt được phân biệt khi cần, nhưng không được coi là đã được triển khai đầy đủ trong schema này.
+This lesson uses a hypothetical SaaS product: a workspace purchases the `REPORT_EXPORT` right to export advanced reports. The illustrative schema and rules focus on boolean toggle entitlements; seat-based or usage-count-based rights are distinguished where necessary, but are not considered fully implemented in this schema.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt grant, quyền đang có hiệu lực, role người dùng và feature flag.
-- Xác định nguồn có thẩm quyền cấp entitlement và bảo vệ quan hệ giữa nguồn với chủ thể nhận quyền.
-- Thiết kế bất biến, state machine, transaction và idempotency để chống cấp sai hoặc cấp trùng.
-- Xử lý thời hạn, nhiều nguồn cấp, sự kiện đến muộn và việc thu hồi quyền.
-- Kiểm thử tình huống đổi ID, bỏ qua phê duyệt, replay và race condition.
+- Distinguish between a grant, an effective entitlement, a user role, and a feature flag.
+- Identify authoritative sources for granting entitlements and protect the relationship between the source and the receiving subject.
+- Design invariants, state machines, transactions, and idempotency to prevent incorrect or duplicate grants.
+- Handle validity periods, multiple grant sources, late-arriving events, and entitlement revocation.
+- Test scenarios involving ID tampering, approval bypass, replay, and race conditions.
 
-## 2. Grant không đồng nghĩa với mọi quyền truy cập
+## 2. A grant is not equivalent to all access rights
 
-### 2.1. Bốn khái niệm cần tách biệt
+### 2.1. Four concepts to keep separate
 
-| Khái niệm | Câu hỏi nó trả lời | Ví dụ |
+| Concept | Question it answers | Example |
 | --- | --- | --- |
-| Entitlement grant | Có căn cứ nào cấp tính năng cho chủ thể này? | Hợp đồng H cấp `REPORT_EXPORT` cho workspace A trong một năm |
-| Effective entitlement | Ở thời điểm hiện tại, tính năng có đang được phép sử dụng không? | Grant còn hạn, nguồn chưa bị đình chỉ và workspace không bị chặn |
-| Authorization của actor | Người gọi có được thao tác trên dữ liệu hoặc đối tượng đó không? | Lan được xuất báo cáo của workspace A, nhưng không được đọc báo cáo B |
-| Feature flag | Tính năng có được triển khai hoặc mở trong ngữ cảnh vận hành này không? | Chức năng xuất báo cáo đang được mở cho khu vực triển khai tương ứng |
+| Entitlement grant | On what basis is this feature granted to this subject? | Contract H grants `REPORT_EXPORT` to workspace A for one year |
+| Effective entitlement | At the current time, is the feature allowed to be used? | The grant is still valid, the source is not suspended, and the workspace is not blocked |
+| Actor authorization | Is the caller permitted to perform the operation on that data or object? | Lan may export reports of workspace A, but may not read reports of B |
+| Feature flag | Is the feature deployed or enabled in this operational context? | The report export capability is enabled for the corresponding deployment region |
 
-Workspace có entitlement không có nghĩa mọi thành viên đều được xuất mọi báo cáo. Actor có role quản trị cũng không tự tạo ra quyền lợi thương mại mà workspace chưa được cấp. Feature flag dùng để rollout tính năng không phải bằng chứng khách hàng đã mua tính năng đó.
+A workspace having an entitlement does not mean every member may export every report. An actor holding an administrative role also does not automatically create commercial entitlements that the workspace has not been granted. A feature flag used to roll out a feature is not proof that the customer has purchased that feature.
 
-Một điều kiện thực thi minh họa:
+An illustrative enforcement condition:
 
 ```text
 can_export(actor, report, now) =
-    actor được phép EXPORT đúng report
-    AND report thuộc đúng workspace/tenant
-    AND workspace có effective entitlement REPORT_EXPORT tại now
-    AND các điều kiện vận hành bắt buộc đều đạt
+    actor is permitted to EXPORT the exact report
+    AND report belongs to the right workspace/tenant
+    AND workspace has effective entitlement REPORT_EXPORT at now
+    AND all mandatory operational conditions are satisfied
 ```
 
-Không thay AND bằng OR, chẳng hạn cho phép thao tác chỉ vì actor là admin hoặc feature flag đang bật.
+Do not replace AND with OR, such as allowing the operation merely because the actor is an admin or the feature flag is enabled.
 
-OWASP khuyến nghị từ chối mặc định và kiểm tra quyền trên mọi request. Đối với entitlement, kiểm tra quyền dữ liệu của actor vẫn phải được thực hiện ở điểm sử dụng tính năng, ngoài việc xác định quyền lợi của workspace. [Nguồn: OWASP Authorization](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+OWASP recommends denying by default and checking permissions on every request. For entitlements, actor-level data authorization must still be enforced at the point of feature use, in addition to evaluating the workspace's entitlement. [Source: OWASP Authorization](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
 
-### 2.2. Chủ thể nhận quyền có thể khác người thanh toán và người thao tác
+### 2.2. The receiving subject may differ from the payer and the operator
 
 ```text
-actor_id           = người hoặc workload thực hiện hành động
-billing_account_id = tài khoản chịu nghĩa vụ thanh toán
-workspace_id       = chủ thể nhận entitlement trong ví dụ
-source_id          = căn cứ nghiệp vụ được phép cấp quyền
-feature_key        = định danh tính năng ổn định
+actor_id           = person or workload performing the action
+billing_account_id = account bearing payment obligations
+workspace_id       = entitlement-receiving subject in the example
+source_id          = business basis authorized to grant rights
+feature_key        = stable feature identifier
 ```
 
-Một tài khoản thanh toán có thể mua cho nhiều workspace, nhưng quan hệ phân bổ phải được backend quản lý. Biết ID của một hóa đơn hoặc quản lý billing account chưa chắc được quyền gán mọi dòng mua hàng sang workspace tùy ý.
+One billing account may purchase for multiple workspaces, but the allocation relationship must be managed by the backend. Knowing an invoice ID or managing a billing account does not necessarily grant permission to assign any purchased line item to an arbitrary workspace.
 
-Trong hệ thống cấp quyền theo cá nhân, chủ thể có thể là user hoặc tài khoản tổ chức. Khi đó cần mô hình đúng loại chủ thể và phạm vi. Không lấy `actor_id` làm chủ thể nhận quyền chỉ vì đó là người bấm nút mua.
+In systems that grant rights to individuals, the subject may be a user or an organization account. In that case, the correct subject type and scope must be modeled. Do not use `actor_id` as the entitlement-receiving subject merely because that person clicked the purchase button.
 
-## 3. Căn cứ nào được phép tạo grant?
+## 3. What grounds are allowed to create a grant?
 
-### 3.1. Định nghĩa nguồn cấp có thẩm quyền
+### 3.1. Defining authoritative grant sources
 
-| Loại nguồn | Bằng chứng nghiệp vụ cần có | Đầu vào chưa đủ để cấp quyền |
+| Source type | Required business evidence | Insufficient input to grant |
 | --- | --- | --- |
-| Mua hàng hoặc thuê bao | Giao dịch đã đạt điều kiện áp dụng; đúng khách hàng, sản phẩm và kỳ quyền lợi | Redirect thành công từ trình duyệt hoặc field `paid=true` |
-| Dùng thử | Quyết định trial hợp lệ và quyền lợi một lần đã được giữ/tiêu thụ đúng chính sách | Cookie chưa từng dùng hoặc email mới |
-| Hợp đồng | Hợp đồng hoặc phụ lục có hiệu lực, đúng chủ thể và phạm vi tính năng | Số hợp đồng tự khai trong request |
-| Cấp thủ công | Phê duyệt còn hiệu lực, đúng chủ thể, tính năng, thời hạn và thẩm quyền | Một chuỗi `reason` hoặc cờ `force=true` |
-| Chương trình khuyến mại | Quy tắc chiến dịch, điều kiện tham gia và lịch sử hưởng lợi hợp lệ | Mã ưu đãi tồn tại nhưng chưa xác minh quyền nhận |
+| Purchase or subscription | Transaction has met applicability conditions; matching customer, product, and entitlement period | Successful browser redirect or a `paid=true` field |
+| Trial | Valid trial decision and one-time benefit properly reserved/consumed according to policy | Unused cookie or a new email address |
+| Contract | Active contract or addendum, matching subject and feature scope | Self-declared contract number in the request |
+| Manual grant | Active approval, matching subject, feature, validity period, and authority | A `reason` string or a `force=true` flag |
+| Promotional campaign | Campaign rules, eligibility conditions, and valid benefit history | Promo code exists without verifying eligibility |
 
-Không bắt buộc mọi grant đều có thanh toán tiền mặt. Một hợp đồng công nợ hoặc trial có thể là nguồn hợp lệ. Chính sách phải xác định bằng chứng nào đủ cho từng loại nguồn, thay vì dùng một boolean `isPaid` cho mọi trường hợp.
+Not every grant requires a cash payment. An invoiced contract or a trial can be a valid source. Policy must specify what evidence suffices for each source type, rather than using a single `isPaid` boolean for every case.
 
-Trong bài, hệ thống chuẩn hóa các bằng chứng này thành `grant_source`: nguồn nội bộ có định danh ổn định, chủ thể đích, trạng thái, phiên bản, khoảng hiệu lực và snapshot ánh xạ tính năng. Chỉ dịch vụ có thẩm quyền cho từng loại nguồn mới được tạo hoặc xác nhận bản ghi đó. Việc đổi tên một payload thành `grant_source` không tự làm nó đáng tin cậy.
+In this lesson, the system normalizes these pieces of evidence into `grant_source`: an internal source with a stable identifier, target subject, state, version, validity interval, and a snapshot of feature mappings. Only the service authoritative for each source type may create or confirm that record. Renaming a payload field to `grant_source` does not make it trustworthy.
 
-### 3.2. Tách quyền kỹ thuật khỏi quyền cấp nghiệp vụ
+### 3.2. Separating technical privileges from business granting authority
 
-Một workload có kết nối cơ sở dữ liệu không nên được tự cấp mọi tính năng cho mọi tenant. Điểm cấp quyền cần kiểm tra ít nhất:
+A workload with database connectivity should not be able to grant any feature to any tenant on its own. The granting point must verify at least:
 
-- Danh tính service hoặc nhân viên đang yêu cầu.
-- Loại nguồn, tenant và hành động mà danh tính đó được phép xử lý.
-- Nguồn cấp đã được xác minh và chưa bị thu hồi hoặc thay thế ngoài chính sách.
-- Quan hệ nguồn–chủ thể nhận quyền và danh sách tính năng được nguồn cho phép.
-- Phạm vi thời gian, số lượng hoặc giới hạn khác của quyền lợi.
+- The identity of the requesting service or staff member.
+- The source type, tenant, and actions that identity is permitted to handle.
+- That the grant source is verified and has not been revoked or superseded outside policy.
+- The source-to-subject relationship and the list of features permitted by the source.
+- The time range, quantity, or other limits of the benefit.
 
-Ví dụ, worker trial được cấp tính năng trial đã cấu hình; nó không được dùng một `sourceId` của hợp đồng Enterprise để cấp quyền vĩnh viễn. Nhân viên hỗ trợ có thể tạo đề nghị ngoại lệ nhưng chưa chắc có quyền phê duyệt hoặc áp dụng chính đề nghị đó.
+For example, a trial worker may grant configured trial features; it must not use an Enterprise contract's `sourceId` to grant perpetual rights. A support agent may create an exception request, but might not have authority to approve or apply that request themselves.
 
-Mã nguồn phải tính lại những giá trị nhạy cảm từ dữ liệu phía server và thực thi đúng quy trình. OWASP mô tả đây là yêu cầu cốt lõi để tránh lạm dụng luồng nghiệp vụ, ngay cả khi request được xác thực và không chứa lỗi injection. [Nguồn: OWASP Business Logic Security](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html).
+Source code must recompute sensitive values from server-side data and enforce the proper workflow. OWASP describes this as a core requirement to prevent business logic abuse, even when requests are authenticated and contain no injection flaws. [Source: OWASP Business Logic Security](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html).
 
-## 4. Các bất biến của thao tác cấp quyền
+## 4. Invariants of the granting operation
 
-### 4.1. Đúng tenant, chủ thể và nguồn
+### 4.1. Correct tenant, subject, and source
 
-Với mô hình nguồn chỉ cấp cho một workspace:
+In a model where a source grants only to a single workspace:
 
 ```text
 trusted_tenant = grant_source.tenant = entitlement_grant.tenant
 
 trusted_workspace = grant_source.workspace = entitlement_grant.workspace
 
-grant.feature_key thuộc tập tính năng của đúng source_item
+grant.feature_key belongs to the feature set of the exact source_item
 
 grant.valid_from >= source.valid_from
 
 grant.valid_until <= source.valid_until
-    khi source có thời điểm kết thúc hữu hạn
+    when the source has a finite end time
 ```
 
-Nếu nguồn không có ngày kết thúc, việc cấp quyền vô thời hạn vẫn phải được chính sách cho phép rõ ràng. Không biến giá trị thiếu thành quyền vĩnh viễn theo mặc định.
+If a source has no end date, granting indefinite rights must still be explicitly permitted by policy. Do not turn a missing value into a perpetual right by default.
 
-Khoảng hiệu lực dùng quy ước nửa mở `[valid_from, valid_until)`: có quyền tại thời điểm bắt đầu, hết quyền đúng thời điểm kết thúc. Mốc thời gian được xác định ở backend và lưu dưới dạng có múi giờ; không lấy đồng hồ trình duyệt làm căn cứ.
+The validity interval uses the half-open convention `[valid_from, valid_until)`: entitled at the start time, no longer entitled at the exact end time. Timestamps are determined on the backend and stored with time zones; do not rely on the browser clock.
 
-Một grace period, nếu có, phải được mô hình hóa trong quyền nguồn hoặc chính sách đã chấp thuận. Không tự cộng thêm vài ngày vào mọi grant sau khi nguồn hết hạn.
+A grace period, if any, must be modeled in the source entitlement or an approved policy. Do not automatically add a few days to every grant after the source expires.
 
-### 4.2. Một hiệu ứng cho một quyền lợi gốc
+### 4.2. One effect per root benefit
 
-Khóa nghiệp vụ minh họa:
+Illustrative business key:
 
 ```text
 (tenant_id, source_id, source_item_key, feature_key)
 ```
 
-Trong thiết kế này, `source_id` đã cố định workspace; `source_item_key` là dòng quyền lợi ổn định trong nguồn. Cùng dòng nguồn và tính năng chỉ tạo một grant, bất kể client đổi idempotency key hoặc cùng sự kiện được giao nhiều lần.
+In this design, `source_id` already fixes the workspace; `source_item_key` is the stable benefit line within the source. The same source line and feature produce only one grant, regardless of whether the client changes the idempotency key or the same event is delivered multiple times.
 
-Không đưa `event_id` của từng lần thông báo hoặc `policy_version` vào khóa duy nhất nếu chúng làm cùng quyền lợi gốc trở thành nhiều grant mới. Phiên bản chính sách cần được lưu để giải thích quyết định, nhưng một lần phát hành policy không tự cho phép phát lại mọi quyền lợi.
+Do not include a notification's `event_id` or `policy_version` in the unique key if doing so turns the same root benefit into multiple new grants. The policy version should be stored to explain the decision, but publishing a new policy does not automatically authorize re-issuing all benefits.
 
-Nguồn định kỳ cần định danh kỳ quyền lợi rõ ràng. Ví dụ, một kỳ thuê bao mới có thể là nguồn mới được backend tạo từ kỳ thanh toán tương ứng. Một phương án khác là gia hạn grant hiện có bằng lệnh sửa đổi có phiên bản. Đây là hai thiết kế có ngữ nghĩa riêng; retry cấp quyền ban đầu không được âm thầm trở thành lệnh gia hạn.
+Recurring sources need explicit entitlement period identifiers. For example, a new subscription period can be a new source created by the backend from the corresponding billing period. Another approach is extending an existing grant via a versioned modification command. These are two designs with distinct semantics; retrying an initial grant must not silently become a renewal command.
 
-### 4.3. Dữ liệu grant không tự thay đổi theo lần retry
+### 4.3. Grant data must not mutate on retries
 
 ```text
-retry cùng một lệnh -> cùng biên nhận, không thêm grant
+retry of the same command -> same receipt, no additional grant
 
-cùng khóa nghiệp vụ, cùng điều khoản -> đã được cấp trước đó
+same business key, same terms -> already granted previously
 
-cùng khóa nghiệp vụ, khác điều khoản -> xung đột hoặc cần lệnh sửa đổi
+same business key, different terms -> conflict or requires a modification command
 
-replay sau thu hồi -> không chuyển grant về trạng thái được cấp
+replay after revocation -> must not transition the grant back to issued state
 ```
 
-Một lỗi phổ biến là đặt `valid_until = now + 14 ngày` mỗi lần nhận lại sự kiện trial. Người gọi có thể kéo dài dùng thử dù hệ thống chỉ có một dòng grant. Thời hạn phải đến từ kỳ quyền lợi đã xác định hoặc từ lệnh gia hạn có thẩm quyền.
+A common bug is setting `valid_until = now + 14 days` every time a trial event is re-received. A caller can extend the trial even when the system has only one grant row. The validity period must come from a defined entitlement period or an authorized renewal command.
 
-## 5. Bản ghi được cấp và quyền đang có hiệu lực
+## 5. Issued records and effective entitlements
 
-### 5.1. Trạng thái lưu trữ tối giản
+### 5.1. Minimal persisted states
 
-Bài dùng ba trạng thái bền vững:
+This lesson uses three durable states:
 
-| Trạng thái grant | Ý nghĩa |
+| Grant state | Meaning |
 | --- | --- |
-| `ISSUED` | Đã cấp theo căn cứ hợp lệ; còn phải xét thời gian, nguồn và chủ thể |
-| `SUSPENDED` | Đang tạm đình chỉ; chỉ được tiếp tục qua lệnh có thẩm quyền |
-| `REVOKED` | Đã thu hồi dứt điểm grant này; retry không được khôi phục |
+| `ISSUED` | Granted on valid grounds; still subject to time, source, and subject checks |
+| `SUSPENDED` | Temporarily suspended; may only be resumed via an authorized command |
+| `REVOKED` | Permanently revoked for this grant; retries must not restore it |
 
 ```mermaid
 stateDiagram-v2
-    [*] --> ISSUED: Cấp từ nguồn hợp lệ
-    ISSUED --> SUSPENDED: Đình chỉ có căn cứ
-    SUSPENDED --> ISSUED: Tiếp tục bằng lệnh hợp lệ
-    ISSUED --> REVOKED: Thu hồi
-    SUSPENDED --> REVOKED: Thu hồi
+    [*] --> ISSUED: Issued from valid source
+    ISSUED --> SUSPENDED: Suspended with valid cause
+    SUSPENDED --> ISSUED: Resumed via valid command
+    ISSUED --> REVOKED: Revoked
+    SUSPENDED --> REVOKED: Revoked
     REVOKED --> [*]
 ```
 
-Trong mô hình này, “chưa đến hạn”, “đang có hiệu lực” và “đã hết hạn” là kết quả tính theo thời gian, không cần chờ job sửa state. Grant `ISSUED` có `valid_until` đã qua không còn cho phép sử dụng tính năng dù job dọn dữ liệu chưa chạy.
+In this model, "not yet active", "currently active", and "expired" are time-computed outcomes, without waiting for a state-updating job. An `ISSUED` grant whose `valid_until` has passed no longer permits feature usage even if the cleanup job has not yet run.
 
-Tiếp tục một grant `SUSPENDED` phải kiểm tra lại nguồn, thời hạn và phiên bản. `REVOKED` là trạng thái cuối; nếu nghiệp vụ thực sự cấp lại thì cần căn cứ mới hoặc quy trình tái cấp được mô hình hóa rõ, không gọi lại endpoint cấp cũ.
+Resuming a `SUSPENDED` grant must re-verify the source, validity period, and version. `REVOKED` is a terminal state; if the business genuinely re-grants access, it requires new grounds or an explicitly modeled re-issuance workflow, rather than calling the old issuance endpoint again.
 
-### 5.2. Công thức quyền có hiệu lực
+### 5.2. Effective entitlement formula
 
-Với entitlement boolean của một workspace:
+For a workspace's boolean entitlement:
 
 ```text
 usable(grant, time) =
     grant.state == ISSUED
     AND grant.valid_from <= time
-    AND (grant.valid_until là vô hạn OR time < grant.valid_until)
-    AND nguồn của grant đang được chấp thuận
-    AND thời gian vẫn thuộc phạm vi quyền của nguồn
+    AND (grant.valid_until is infinite OR time < grant.valid_until)
+    AND the grant's source is approved
+    AND time is still within the source's validity range
 
 has_feature(workspace, feature, time) =
-    workspace không bị chặn
-    AND tồn tại ít nhất một grant usable cho feature
+    workspace is not blocked
+    AND there exists at least one usable grant for the feature
 ```
 
-Nếu hệ thống còn có lệnh cấm theo tính năng hoặc chính sách an toàn khác, thứ tự ưu tiên phải được công bố; không tự dùng quy tắc “allow thắng tất cả”. Ví dụ minh họa áp dụng chặn toàn workspace trước khi xét các grant.
+If the system also has feature-level bans or other safety policies, the precedence order must be published; do not arbitrarily apply an "allow wins all" rule. The illustrative example applies workspace-wide blocking before evaluating grants.
 
-### 5.3. Nhiều nguồn hợp lệ không phải là cấp trùng
+### 5.3. Multiple valid sources are not duplicate grants
 
-Workspace A có hai nguồn cấp `REPORT_EXPORT`:
+Workspace A has two sources granting `REPORT_EXPORT`:
 
 ```text
-G1: thuê bao Team, hiệu lực đến cuối tháng
-G2: hợp đồng bổ sung, hiệu lực đến cuối năm
+G1: Team subscription, valid until end of month
+G2: Add-on contract, valid until end of year
 ```
 
-Thu hồi G1 không làm mất tính năng nếu G2 vẫn hợp lệ. Vì vậy, không xử lý mọi sự kiện hủy thuê bao bằng lệnh toàn cục `feature_enabled=false`. Phải kết thúc đúng nguồn hoặc grant rồi tính lại quyền từ các nguồn còn lại.
+Revoking G1 does not remove the feature if G2 remains valid. Therefore, do not handle every subscription cancellation event with a global `feature_enabled=false` command. You must terminate the specific source or grant and recompute entitlements from the remaining sources.
 
-Với quyền định lượng, cần quy tắc kết hợp riêng. Hai gói cơ bản không nhất thiết cộng số ghế; add-on có thể được cộng theo chính sách, còn hai nguồn thay thế có thể dùng mức lớn nhất. Schema boolean của bài chưa bảo vệ việc tiêu thụ quota hay cấp từng seat; các thao tác đó còn cần phép giữ và trừ nguyên tử.
+For quantitative entitlements, separate combination rules are needed. Two base plans do not necessarily add seat counts together; add-ons may be additive per policy, while two alternative sources may take the maximum. This lesson's boolean schema does not yet protect quota consumption or per-seat allocation; those operations also require atomic reservation and deduction.
 
-## 6. Thiết kế API để người gọi không tự tạo căn cứ
+## 6. Designing APIs so callers cannot fabricate grounds
 
-### 6.1. Endpoint dễ bị lạm dụng
+### 6.1. An easily abused endpoint
 
 ```http
 POST /api/entitlements/grant
@@ -215,9 +215,9 @@ Content-Type: application/json
 }
 ```
 
-Ngay cả khi người gọi đã đăng nhập, những dữ liệu này không chứng minh workspace B có quyền nhận tính năng. `approvedBy` do client gửi không phải phê duyệt; `expiresAt=null` không tự chứng minh quyền vĩnh viễn.
+Even when the caller is authenticated, these fields do not prove workspace B is entitled to receive the feature. A client-sent `approvedBy` is not an approval; `expiresAt=null` does not prove a perpetual right.
 
-Ví dụ không an toàn:
+An insecure example:
 
 ```java
 if (request.paid() || currentUser.isAdmin()) {
@@ -225,11 +225,11 @@ if (request.paid() || currentUser.isAdmin()) {
 }
 ```
 
-Đoạn này trộn quyền quản trị của actor với căn cứ thương mại, tin dữ liệu client và cho phép lựa chọn chủ thể ngoài phạm vi.
+This snippet conflates the actor's administrative role with commercial grounds, trusts client data, and allows out-of-scope subject selection.
 
-### 6.2. Cấp quyền từ nguồn đã xác nhận
+### 6.2. Granting from a confirmed source
 
-Một lệnh nội bộ hẹp hơn:
+A narrower internal command:
 
 ```http
 POST /internal/grant-sources/SOURCE-A/entitlement-issuances
@@ -241,15 +241,15 @@ Content-Type: application/json
 }
 ```
 
-Service xác thực workload, tìm nguồn trong tenant mà workload được xử lý, rồi lấy workspace, source item, feature và thời hạn từ dữ liệu server. Chuỗi `/internal` trong URL không phải cơ chế bảo mật; route vẫn cần xác thực và kiểm tra thẩm quyền.
+The service authenticates the workload, looks up the source within the tenant the workload is permitted to handle, and retrieves the workspace, source items, features, and validity period from server data. The `/internal` segment in the URL is not a security mechanism; the route still requires authentication and authorization checks.
 
-Trong ví dụ này, endpoint cấp quyền tạo tập grant được nguồn cho phép, thay vì nhận danh sách tính năng tùy ý. Nếu nghiệp vụ cần chọn một phần quyền lợi, lựa chọn đó cũng phải được đối chiếu với nguồn và giới hạn còn lại.
+In this example, the issuance endpoint creates the set of grants permitted by the source rather than accepting an arbitrary list of features. If the business requires selecting a subset of benefits, that selection must also be validated against the source and remaining limits.
 
-Cấp thủ công nên bắt đầu từ đề nghị ngoại lệ chứa workspace, tập tính năng, phạm vi thời gian và căn cứ. Luồng phê duyệt phải ràng buộc chính dữ liệu đó. Thay workspace hoặc kéo dài thời hạn sau phê duyệt không được dùng lại phê duyệt cũ.
+Manual grants should start from an exception proposal containing the workspace, feature set, time range, and justification. The approval workflow must bind to that exact data. Changing the workspace or extending the validity period after approval must not reuse the old approval.
 
-## 7. Schema minh họa cho nguồn và grant
+## 7. Illustrative schema for sources and grants
 
-DDL sau dùng PostgreSQL. Nó chỉ mô hình hóa entitlement boolean cho workspace. Các bảng danh tính, membership, catalog, command, audit và outbox được giả định đã tồn tại; khi triển khai cần nối khóa ngoại và giới hạn quyền ghi phù hợp.
+The following DDL uses PostgreSQL. It models only boolean workspace entitlements. Identity, membership, catalog, command, audit, and outbox tables are assumed to exist; during implementation, add appropriate foreign keys and write-privilege restrictions.
 
 ```sql
 CREATE TABLE entitlement_subject (
@@ -308,22 +308,22 @@ CREATE TABLE entitlement_grant (
 );
 ```
 
-Những điểm bảo vệ và giới hạn:
+Protections and limitations:
 
-- Khóa ngoại ghép ràng buộc grant với đúng tenant, nguồn và workspace của nguồn. Đổi workspace trên grant không thể trỏ sang workspace khác của cùng nguồn.
-- Unique theo `kind, source_ref` giúp một căn cứ gốc không bị nhập thành nhiều nguồn chỉ do hệ thống nhận lại thông báo. `source_ref` phải định danh quyền lợi gốc trong phạm vi đúng môi trường và tài khoản tích hợp.
-- Unique trên grant áp dụng cho cả bản ghi đã thu hồi. Không dùng partial index chỉ dành cho grant đang có hiệu lực nếu mục tiêu là ngăn replay khôi phục quyền đã bị thu hồi.
-- JSON `feature_snapshot` cần schema và kiểm tra nghiệp vụ; kiểu JSONB không tự chứng minh nội dung được catalog cho phép.
-- Quan hệ feature–source item, giới hạn thời gian giữa nguồn và grant, cùng thẩm quyền người cấp vẫn phải được điểm thực thi kiểm tra. DDL này chưa tự bảo đảm chúng.
-- Workspace đích của một nguồn và định danh quyền lợi gốc không được sửa bằng CRUD thông thường. Chuyển quyền sang workspace khác cần luồng phân bổ hoặc chuyển giao riêng.
+- The composite foreign key binds the grant to the exact tenant, source, and workspace of the source. Changing the workspace on a grant cannot point to another workspace under the same source.
+- Uniqueness on `kind, source_ref` prevents a single root basis from being imported as multiple sources simply because the system re-receives notifications. `source_ref` must identify the root benefit within the correct environment and integration account.
+- Uniqueness on grants applies to revoked records as well. Do not use a partial index covering only active grants if the goal is to prevent replays from restoring revoked rights.
+- The `feature_snapshot` JSON requires schema and business validation; the JSONB type does not itself prove its contents are permitted by the catalog.
+- The feature–source item relationship, time bounds between source and grant, and issuer authority must still be checked at enforcement points. This DDL does not automatically guarantee them.
+- A source's target workspace and root benefit identifier must not be modified via ordinary CRUD. Moving rights to another workspace requires a dedicated allocation or transfer workflow.
 
-PostgreSQL cung cấp `NOT NULL`, `UNIQUE`, `CHECK` và khóa ngoại cho những loại ràng buộc khác nhau. `CHECK` không bảo đảm điều kiện phụ thuộc dữ liệu ở các dòng khác; không dùng nó thay cho giao thức cập nhật nguồn và grant nhất quán. [Nguồn: PostgreSQL 18 — Constraints](https://www.postgresql.org/docs/18/ddl-constraints.html).
+PostgreSQL provides `NOT NULL`, `UNIQUE`, `CHECK`, and foreign keys for different kinds of constraints. `CHECK` does not enforce conditions that depend on data in other rows; do not use it as a substitute for a consistent source-and-grant update protocol. [Source: PostgreSQL 18 — Constraints](https://www.postgresql.org/docs/18/ddl-constraints.html).
 
-## 8. Transaction và idempotency khi cấp quyền
+## 8. Transactions and idempotency when granting
 
-### 8.1. Hai lớp chống trùng
+### 8.1. Two layers of deduplication
 
-**Idempotency theo lệnh** giúp retry cùng yêu cầu trả lại cùng biên nhận. Ví dụ:
+**Command-level idempotency** ensures retrying the same request returns the same receipt. For example:
 
 ```text
 command_scope = (tenant_id, issuer_id, operation, idempotency_key)
@@ -333,26 +333,26 @@ request_hash = hash(canonical_encode(
 ))
 ```
 
-Actor hoặc workload được xác thực lại trước khi đọc biên nhận. Cùng key nhưng đổi nguồn hoặc phiên bản kỳ vọng phải bị từ chối xung đột. Fingerprint của lệnh dựa trên yêu cầu ban đầu, không được tính lại từ trạng thái hiện tại của nguồn sau khi lệnh trước đã hoàn tất.
+The actor or workload is re-authenticated before reading the receipt. Reusing the same key with a different source or expected version must be rejected as a conflict. The command fingerprint is based on the original request, not recomputed from the source's current state after the previous command has completed.
 
-**Tính duy nhất theo quyền lợi** dùng khóa nghiệp vụ trên grant. Nó tiếp tục ngăn cấp trùng khi người gọi đổi key, đổi worker hoặc khi hai event khác ID mô tả cùng quyền lợi.
+**Benefit-level uniqueness** uses the business key on the grant. It continues to prevent duplicate grants when the caller changes the key, switches workers, or when two events with different IDs describe the same benefit.
 
-Tương tự, inbox chống nhận lại cùng event chỉ là một lớp. Inbox không thay unique của grant hoặc sự ổn định của nguồn gốc quyền lợi.
+Similarly, an inbox that deduplicates re-delivered events is only one layer. An inbox does not replace grant uniqueness or stability of the root benefit source.
 
-### 8.2. Khóa chủ thể và nguồn trước khi quyết định
+### 8.2. Lock the subject and source before deciding
 
-Giả sử một transaction cấp quyền chạy đồng thời với transaction thu hồi nguồn. Nếu kiểm tra nguồn ở ngoài transaction, luồng cấp có thể dựa trên dữ liệu cũ rồi ghi một grant mới sau thu hồi.
+Suppose a granting transaction runs concurrently with a source revocation transaction. If the source check occurs outside the transaction, the granting flow might rely on stale data and insert a new grant after revocation.
 
-Một quy ước trong cùng cơ sở dữ liệu:
+A convention within the same database:
 
 ```text
-khóa quyền issuer nếu chính sách cần phối hợp thu hồi thẩm quyền
--> khóa entitlement_subject
--> khóa grant_source
--> nhận/đọc command và ghi grant theo thứ tự ổn định
+lock issuer permission if policy requires coordinating authority revocation
+-> lock entitlement_subject
+-> lock grant_source
+-> claim/read command and write grants in a consistent order
 ```
 
-Các luồng sửa nguồn, đình chỉ, thu hồi và cấp quyền đều phải theo giao thức tương thích. Khóa subject cũng tạo điểm phối hợp cho projection và các thao tác sử dụng quyền cần nguyên tử.
+Flows that modify sources, suspend, revoke, and issue grants must all follow a compatible protocol. Locking the subject also provides a coordination point for projections and entitlement-consuming operations that require atomicity.
 
 ```sql
 SELECT tenant_id, workspace_id, state, entitlement_version
@@ -370,13 +370,13 @@ WHERE tenant_id = :trusted_tenant_id
 FOR UPDATE;
 ```
 
-Nếu nguồn chưa tồn tại, không được coi truy vấn không trả dòng là đã khóa được “không gian nguồn”. Tạo nguồn cần unique key ổn định hoặc dòng điều phối thích hợp. Tương tự, chỉ khóa grant hiện hữu không bảo vệ trường hợp grant chưa được tạo.
+If the source does not yet exist, a query returning zero rows must not be treated as having locked "source space". Creating a source requires a stable unique key or an appropriate coordination row. Similarly, locking only existing grants does not protect the case where a grant has not yet been created.
 
-PostgreSQL giữ khóa dòng `FOR UPDATE` đến cuối transaction và khiến các thao tác ghi hoặc khóa xung đột phải chờ. Cần thống nhất thứ tự khóa, xử lý deadlock và tránh chờ dịch vụ mạng khi đang giữ khóa. [Nguồn: PostgreSQL 18 — Explicit Locking](https://www.postgresql.org/docs/18/explicit-locking.html).
+PostgreSQL holds `FOR UPDATE` row locks until the end of the transaction and forces conflicting writes or locks to wait. Lock ordering must be standardized, deadlocks handled, and waiting on network services while holding locks avoided. [Source: PostgreSQL 18 — Explicit Locking](https://www.postgresql.org/docs/18/explicit-locking.html).
 
-### 8.3. Insert không đồng nghĩa tự động cho phép ghi đè
+### 8.3. Insert does not imply automatic overwrite permission
 
-Sau khi đã kiểm tra nguồn và tạo các candidate từ snapshot phía server:
+After verifying the source and deriving candidates from the server-side snapshot:
 
 ```sql
 INSERT INTO entitlement_grant (
@@ -393,41 +393,41 @@ DO NOTHING
 RETURNING id;
 ```
 
-Nếu không nhận được dòng mới, đọc grant theo cùng khóa nghiệp vụ và so sánh điều khoản cấp gốc. Cùng fingerprint là quyền lợi đã được cấp; không cập nhật `state='ISSUED'`, không đặt lại ngày hết hạn. Khác fingerprint cần báo xung đột hoặc đi qua lệnh sửa đổi có thẩm quyền.
+If no new row is returned, read the grant by the same business key and compare the original issuance terms. Matching fingerprints mean the benefit was already granted; do not update `state='ISSUED'`, and do not reset the expiration date. Different fingerprints must report a conflict or go through an authorized modification command.
 
-`issue_fingerprint` bao gồm chủ thể, source item, feature, khoảng hiệu lực và snapshot điều khoản cấp. Nó phản ánh điều khoản **lúc cấp**, không phải state hiện tại của grant. Vì vậy, grant đã bị thu hồi vẫn có thể được nhận diện là đã cấp trước đây mà không được khôi phục.
+`issue_fingerprint` includes the subject, source item, feature, validity interval, and a snapshot of issuance terms. It reflects the terms **at issuance**, not the grant's current state. Thus, a revoked grant can still be recognized as having been previously issued without being restored.
 
-PostgreSQL `ON CONFLICT` xử lý xung đột dựa trên ràng buộc duy nhất. `DO NOTHING` chỉ bỏ thao tác insert bị trùng; ứng dụng vẫn phải quyết định bản ghi cũ có đúng ngữ nghĩa yêu cầu hay không. [Nguồn: PostgreSQL 18 — INSERT](https://www.postgresql.org/docs/18/sql-insert.html).
+PostgreSQL `ON CONFLICT` resolves conflicts based on unique constraints. `DO NOTHING` only skips the duplicate insert; the application must still decide whether the existing record matches the requested semantics. [Source: PostgreSQL 18 — INSERT](https://www.postgresql.org/docs/18/sql-insert.html).
 
-### 8.4. Những gì phải commit cùng nhau
+### 8.4. What must commit together
 
-Trong transaction cấp quyền cục bộ:
+Within a local granting transaction:
 
-1. Xác minh thẩm quyền và phạm vi issuer.
-2. Khóa subject và nguồn; xác minh phiên bản, trạng thái và căn cứ.
-3. Nhận lệnh idempotency hoặc trả biên nhận cũ đã được phép đọc.
-4. Tạo đúng tập grant từ nguồn và kiểm tra toàn bộ xung đột.
-5. Nếu có thay đổi, tăng `entitlement_version` của subject.
-6. Lưu kết quả command, audit nghiệp vụ và outbox nếu có consumer bên ngoài.
-7. Commit trước khi phản hồi thành công.
+1. Verify issuer authority and scope.
+2. Lock subject and source; verify version, state, and grounds.
+3. Claim the idempotency command or return the previously stored receipt if authorized to read it.
+4. Create the exact set of grants from the source and check all conflicts.
+5. If changes occurred, increment the subject's `entitlement_version`.
+6. Persist the command result, business audit, and outbox if external consumers exist.
+7. Commit before returning success.
 
-Nếu một nguồn cấp nhiều tính năng như một gói nguyên tử, lỗi ở tính năng cuối phải rollback cả tập, thay vì trả thành công khi chỉ cấp một phần. Nếu sản phẩm chủ ý cho phép cấp một phần, cần operation và trạng thái tiến triển riêng để thể hiện điều đó.
+If a source grants multiple features as an atomic bundle, failure on the last feature must roll back the entire set rather than returning success after partial issuance. If the product intentionally allows partial issuance, separate operations and progress states are needed to represent that.
 
-Không phát sự kiện ra broker trước commit rồi hy vọng transaction sẽ thành công. Outbox giúp đồng bộ việc ghi grant và lịch phát sự kiện; consumer vẫn cần xử lý giao trùng.
+Do not publish events to a broker before commit and hope the transaction succeeds. An outbox keeps grant writes and event publishing schedules synchronized; consumers still need to handle duplicate deliveries.
 
-## 9. Phác thảo service Java
+## 9. Java service sketch
 
-Đây là mã giả Java, minh họa hợp đồng repository và thứ tự kiểm tra; không phải lớp có thể chép vào chạy ngay. Ví dụ giả định nguồn đã được xác minh và lưu trong cùng cơ sở dữ liệu với grant.
+This is Java pseudocode illustrating the repository contract and check ordering; it is not a class ready to copy and run. The example assumes the source is already verified and stored in the same database as the grants.
 
 ```java
 record IssueRequest(long expectedSourceVersion) {}
 
 IssueReceipt issue(TrustedIssuer ctx, UUID sourceId,
                    String key, IssueRequest request) {
-    // Toàn bộ thân hàm chạy trong một transaction cục bộ.
+    // The entire method body runs inside a single local transaction.
     validateKeyAndVersion(key, request.expectedSourceVersion());
 
-    // Chỉ đọc thông tin định tuyến bất biến trong phạm vi issuer.
+    // Read only immutable routing information within the issuer's scope.
     SourceRoute route = sources.lookupAuthorizedRoute(ctx, sourceId);
     IssuerPermission permission = authority.lockIssuePermission(ctx, route);
     Subject subject = subjects.lockScoped(ctx.tenantId(), route.workspaceId());
@@ -443,7 +443,7 @@ IssueReceipt issue(TrustedIssuer ctx, UUID sourceId,
         return command.storedReceipt();
     }
 
-    // Những điều kiện sau áp dụng cho việc thực thi một lệnh mới.
+    // The following conditions apply to executing a new command.
     requireSubjectAllowsNewGrants(subject);
     requireExpectedSourceVersion(source, request.expectedSourceVersion());
     requireConfirmedSource(source);
@@ -459,7 +459,7 @@ IssueReceipt issue(TrustedIssuer ctx, UUID sourceId,
         InsertOutcome outcome = grants.insertOrLoadByBusinessKey(candidate, ctx);
         if (!outcome.inserted()) {
             requireSameOriginalIssueTerms(outcome.existing(), candidate);
-            // Không sửa state, scope hoặc thời hạn của grant hiện hữu.
+            // Do not modify state, scope, or validity of the existing grant.
         }
         issuedIds.add(outcome.grantId());
         changed |= outcome.inserted();
@@ -472,23 +472,23 @@ IssueReceipt issue(TrustedIssuer ctx, UUID sourceId,
     IssueReceipt receipt = IssueReceipt.recorded(issuedIds);
     commands.complete(command, receipt);
     audit.recordIssuance(ctx, permission, source, receipt, changed);
-    return receipt; // Commit rồi mới gửi biên nhận ra ngoài.
+    return receipt; // Commit before sending the receipt externally.
 }
 ```
 
-Biên nhận nói những grant nào đã được ghi nhận, không bảo đảm chúng vẫn đang có hiệu lực ở mọi thời điểm sau đó. Retry sau thu hồi có thể nhận biên nhận lịch sử cũ; việc sử dụng tính năng phải kiểm tra effective entitlement hiện tại.
+The receipt states which grants were recorded; it does not guarantee they remain active at every subsequent point in time. Retries after revocation may receive the old historical receipt; feature usage must check current effective entitlements.
 
-Xử lý replay trước các điều kiện chỉ đúng ở lần thực thi đầu giúp tránh từ chối nhầm lệnh đã hoàn tất sau khi nguồn thay đổi. Tuy nhiên, quyền được đọc biên nhận vẫn cần kiểm tra theo chính sách hiện tại.
+Handling replays before conditions that only hold on first execution avoids erroneously rejecting an already-completed command after the source changes. However, permission to read the receipt must still be checked against current policy.
 
-`deriveFromTrustedSnapshot` không được đi gọi mạng trong transaction đang giữ khóa. Snapshot cần được chuẩn hóa từ nguồn có thẩm quyền ở bước trước, hoặc việc lấy dữ kiện ngoài phải dùng giao thức kiểm tra phiên bản và đối soát được thiết kế riêng.
+`deriveFromTrustedSnapshot` must not make network calls inside a transaction holding locks. The snapshot should be normalized from an authoritative source in a prior step, or fetching external facts must use a dedicated version-checking and reconciliation protocol.
 
-Một lệnh sửa thời hạn, tiếp tục sau đình chỉ hoặc thay ánh xạ tính năng phải có loại operation, kiểm tra phiên bản và điều khoản riêng. Không giấu những thay đổi đó trong `insertOrLoadByBusinessKey`.
+Commands that modify validity periods, resume after suspension, or change feature mappings must have their own operation types, version checks, and terms. Do not hide such changes inside `insertOrLoadByBusinessKey`.
 
-## 10. Thực thi quyền tại điểm sử dụng tính năng
+## 10. Enforcing entitlements at the point of feature use
 
-### 10.1. Tính quyền từ nguồn hiện tại
+### 10.1. Computing rights from current sources
 
-Một truy vấn boolean tham khảo:
+A reference boolean query:
 
 ```sql
 SELECT EXISTS (
@@ -514,175 +514,175 @@ SELECT EXISTS (
 ) AS entitled;
 ```
 
-`authorized_workspace_id` đến từ đối tượng đã được kiểm tra quyền, không phải workspace bất kỳ trong body. `server_required_feature` là tính năng mà thao tác thực sự yêu cầu; client không được thay bằng một tính năng miễn phí để vượt kiểm tra.
+`authorized_workspace_id` comes from the object that has already been authorized, not an arbitrary workspace from the request body. `server_required_feature` is the feature the operation actually requires; the client must not substitute a free feature to bypass the check.
 
-`decision_time` phải đến từ đồng hồ backend được lựa chọn nhất quán. Với PostgreSQL, cần chú ý hàm thời gian theo transaction có thể phản ánh đầu transaction; thao tác nhạy cảm chạy lâu nên có thời điểm kiểm tra phù hợp tại điểm quyết định, thay vì mặc nhiên dùng thời gian cũ.
+`decision_time` must come from a consistently chosen backend clock. In PostgreSQL, note that transaction-scoped time functions can reflect the start of the transaction; long-running sensitive operations should take an appropriate check timestamp at the decision point rather than implicitly using an old timestamp.
 
-Truy vấn này không thay kiểm tra role, membership hoặc quyền đối với bản báo cáo. Nó cũng chưa khóa các dòng để tạo tính nguyên tử giữa kiểm tra và một hiệu ứng ghi tiếp theo.
+This query does not replace role, membership, or report-level permission checks. It also does not lock rows to provide atomicity between the check and a subsequent write effect.
 
-### 10.2. Kiểm tra rồi sử dụng cũng có thể bị tranh chấp
+### 10.2. Check-then-use can also race
 
-Nếu thao tác xuất báo cáo được xếp hàng, quyền hợp lệ khi tạo job có thể đã bị thu hồi khi job chạy hoặc khi người dùng tải kết quả.
+If a report export operation is queued, an entitlement valid when creating the job may have been revoked by the time the job runs or when the user downloads the result.
 
-Cần quy định điểm quyết định:
+Decision points must be defined:
 
-- Job có được tiếp tục nếu được nhận trước thu hồi hay phải dừng?
-- Kết quả đã tạo có được công bố hoặc tải xuống sau thu hồi không?
-- Hết hạn trong lúc xử lý được giải quyết ra sao?
+- Should a job continue if accepted before revocation, or must it stop?
+- May an already generated result be published or downloaded after revocation?
+- How is expiration during processing handled?
 
-Với một hiệu ứng ghi trong cùng cơ sở dữ liệu, có thể khóa subject trước khi kiểm tra và giữ khóa đến khi ghi. Luồng thu hồi cũng phải tranh chấp trên subject đó để tạo thứ tự chấp nhận rõ ràng. Chỉ đặt `@Transactional` quanh hai thao tác nhưng không phối hợp khóa chưa tự tạo bảo đảm này.
+For a write effect in the same database, you can lock the subject before checking and hold the lock until writing. The revocation flow must also contend on that subject to establish a clear acceptance ordering. Simply placing `@Transactional` around two operations without coordinating locks does not automatically provide this guarantee.
 
-Với job chạy lâu, nên kiểm tra lại quyền actor, nguồn, thời gian và phiên bản cần thiết trước bước công bố hoặc tải kết quả theo chính sách. Chỉ so sánh `entitlement_version` là chưa đủ: quyền có thể hết hạn theo thời gian mà không có transaction nào tăng version.
+For long-running jobs, re-check actor permissions, source, time, and required versions before publishing or downloading results according to policy. Comparing only `entitlement_version` is insufficient: an entitlement can expire over time without any transaction incrementing the version.
 
-Một URL tải trực tiếp đã ký có thể tiếp tục dùng đến khi URL hết hạn nếu hạ tầng không hỗ trợ thu hồi. Muốn thu hồi nhanh hơn cần thiết kế điểm kiểm tra tải, token hoặc cơ chế hạ tầng tương ứng; không thể hứa thu hồi tức thời chỉ bằng việc sửa một dòng grant.
+A pre-signed direct download URL may remain usable until the URL expires if the infrastructure does not support revocation. To revoke faster, design a download check gate, token, or corresponding infrastructure mechanism; instant revocation cannot be promised solely by updating a grant row.
 
-## 11. Sự kiện, projection và thu hồi quyền
+## 11. Events, projections, and entitlement revocation
 
-### 11.1. Không để sự kiện cũ cấp lại quyền
+### 11.1. Prevent old events from re-granting access
 
-Giả sử trình tự nghiệp vụ:
+Consider the business sequence:
 
 ```text
-Nguồn được xác nhận -> grant được cấp -> nguồn kết thúc -> grant hết hiệu lực
+Source confirmed -> grant issued -> source ended -> grant deactivated
 ```
 
-Sau đó, một thông báo “đã xác nhận” cũ được giao lại. Consumer không được tạo nguồn mới với ID ngẫu nhiên, đặt lại nguồn `CONFIRMED` hoặc upsert grant về `ISSUED` mà bỏ qua trạng thái hiện hành.
+Later, an old "confirmed" notification is re-delivered. The consumer must not create a new source with a random ID, reset the source to `CONFIRMED`, or upsert the grant back to `ISSUED` while ignoring the current state.
 
-Cần hai lớp bảo vệ:
+Two layers of defense are needed:
 
-1. Inbox nhận diện lần giao trùng trong đúng phạm vi provider account và môi trường.
-2. Nguồn gốc quyền lợi, phiên bản và chuyển trạng thái ngăn hiệu ứng nghiệp vụ trùng hoặc đi lùi.
+1. An inbox that detects duplicate deliveries within the exact provider account and environment scope.
+2. Root benefit provenance, versions, and state transitions that prevent duplicate or backward business effects.
 
-Nếu nguồn cung cấp có revision đáng tin cậy, áp dụng theo quy tắc revision của nguồn đó. Event ID hoặc thời gian tạo event không mặc nhiên là một sequence đầy đủ. Nếu provider không có revision phù hợp, cần đọc trạng thái có thẩm quyền, tuần tự hóa/đối soát theo đối tượng và công bố giới hạn nhất quán; transaction cục bộ không tạo được thứ tự hoàn hảo cho hệ thống bên ngoài.
+If the provider supplies a trustworthy revision, apply it according to that source's revision rules. Event IDs or event creation timestamps are not inherently complete sequences. If the provider lacks an adequate revision, read the authoritative state, serialize/reconcile by object, and document consistency bounds; local transactions do not create total ordering for external systems.
 
-Stripe là một ví dụ thực tế: webhook có thể được giao trùng và không bảo đảm thứ tự đến. Ứng dụng cần xác thực nguồn sự kiện, nhận diện event trùng và tránh phụ thuộc vào thứ tự mạng để quyết định quyền. [Nguồn: Stripe — Webhooks](https://docs.stripe.com/webhooks).
+Stripe is a practical example: webhooks may be delivered more than once and arrival order is not guaranteed. Applications must verify event authenticity, deduplicate events, and avoid relying on network ordering to decide entitlements. [Source: Stripe — Webhooks](https://docs.stripe.com/webhooks).
 
-### 11.2. Projection phục vụ đọc không nên là một boolean thiếu nguồn
+### 11.2. Read projections should not be a sourceless boolean
 
-Một projection `effective_entitlement` có thể giúp đọc nhanh, nhưng cần lưu hoặc truy vết được grant và nguồn đóng góp. Khi G1 bị thu hồi, phải tính lại từ các nguồn còn lại thay vì lật tắt toàn tính năng.
+An `effective_entitlement` projection can speed up reads, but it needs to store or trace the contributing grants and sources. When G1 is revoked, the system must recompute from the remaining sources rather than flipping the entire feature off.
 
-Trong một thiết kế tính projection cùng cơ sở dữ liệu, có thể cập nhật grant, projection và version trong cùng transaction. Nếu projection được cập nhật bất đồng bộ, phải chấp nhận và giới hạn độ trễ, đồng thời có cách kiểm tra nguồn tin cậy hơn cho thao tác cần thu hồi nhanh.
+In a design that computes projections in the same database, grants, projections, and versions can be updated in the same transaction. If projections are updated asynchronously, latency must be accepted and bounded, with a more authoritative check path for operations requiring fast revocation.
 
-Tài liệu Stripe Entitlements minh họa ánh xạ sản phẩm sang tính năng, thông báo thay đổi entitlement và truy xuất danh sách entitlement hiện tại để provisioning trong ứng dụng. Khi tích hợp, vẫn cần ánh xạ customer ngoài hệ thống tới đúng chủ thể nội bộ. Tài liệu cũng nêu summary webhook chỉ chứa tối đa 10 entitlement; danh sách dài hơn cần được lấy đầy đủ qua phân trang. [Nguồn: Stripe — Entitlements](https://docs.stripe.com/billing/entitlements?dashboard-or-api=api).
+Stripe Entitlements documentation illustrates mapping products to features, notifying on entitlement changes, and retrieving active entitlement lists for in-app provisioning. When integrating, external customers still need to be mapped to the exact internal subject. The documentation also notes that webhook summaries contain at most 10 entitlements; longer lists must be fetched completely via pagination. [Source: Stripe — Entitlements](https://docs.stripe.com/billing/entitlements?dashboard-or-api=api).
 
-Không coi một trang dữ liệu thiếu mục là bằng chứng quyền đó đã bị thu hồi. Chỉ đối chiếu phần vắng mặt sau khi biết đã nhận đủ tập dữ liệu theo ngữ nghĩa snapshot của provider. Nếu dữ liệu có thể thay đổi trong lúc phân trang và API không cung cấp snapshot nhất quán, cần xử lý sự không chắc chắn và đối soát lại thay vì hứa kết quả tức thời tuyệt đối.
+Do not treat a page of data missing an item as proof that the entitlement was revoked. Only reconcile absences after confirming the full dataset has been received according to the provider's snapshot semantics. If data can change during pagination and the API does not provide a consistent snapshot, handle the uncertainty and reconcile rather than promising absolute instant accuracy.
 
-### 11.3. Cache phải giới hạn cả độ cũ và thời gian hiệu lực
+### 11.3. Caches must bound both staleness and validity time
 
-Cache quyền cần khóa đúng tenant, chủ thể và feature. Nếu cache còn chứa quyết định theo actor hoặc scope dữ liệu, những chiều đó cũng phải được ràng buộc phù hợp.
+Entitlement caches must be keyed by the exact tenant, subject, and feature. If the cache also stores decisions by actor or data scope, those dimensions must also be bound appropriately.
 
-Một TTL cố định 15 phút có thể cho phép dùng quyền đã hết hạn hoặc đã thu hồi trong khoảng đó. Cần thiết kế:
+A fixed 15-minute TTL can allow expired or revoked entitlements to be used during that window. You need to design:
 
-- Thời hạn cache không vượt mốc thay đổi thời gian tiếp theo có ảnh hưởng, gồm ngày bắt đầu hoặc kết thúc grant/nguồn.
-- Invalidation hoặc version cho thay đổi chủ động như revoke, suspend hoặc block.
-- Quy tắc đọc nguồn chính hoặc kiểm tra mới cho thao tác cần bảo đảm thu hồi chặt hơn.
-- Cách xử lý cache/service lỗi; không tự trả `true` vì timeout.
+- Cache lifetime not exceeding the next time-based transition that has an effect, including grant or source start/end dates.
+- Invalidation or versioning for active changes such as revoke, suspend, or block.
+- Rules for reading the primary source or performing fresh checks for operations requiring tighter revocation guarantees.
+- Handling of cache/service errors; never default to returning `true` on timeout.
 
-Version chỉ hữu ích nếu việc kiểm tra độ mới của version cũng đáng tin cậy. Đọc grant cũ và version cũ từ cùng replica đang trễ không chứng minh quyền chưa bị thu hồi. Thời hạn token ngắn giúp giới hạn cửa sổ cũ, nhưng không tạo thu hồi tức thời cho token đã phát.
+Versions are only useful if checking version freshness is also reliable. Reading an old grant and an old version from the same lagging replica does not prove the entitlement has not been revoked. Short token lifetimes limit the staleness window, but do not provide instant revocation for already-issued tokens.
 
-## 12. Sửa đổi, ngoại lệ và tình huống nhiều nguồn
+## 12. Modifications, exceptions, and multi-source scenarios
 
-### 12.1. Gia hạn phải có căn cứ mới hoặc lệnh sửa có phiên bản
+### 12.1. Renewals require new grounds or a versioned modification command
 
-Một lệnh gia hạn cần xác minh nguồn cho phép thời gian mới, quyền người thực hiện và `expectedGrantVersion`. Việc tăng `valid_until` không được xuất phát từ số ngày client yêu cầu hoặc thời gian hiện tại của lần retry.
+A renewal command must verify that the source permits the new period, the operator's authority, and `expectedGrantVersion`. Extending `valid_until` must not originate from a client-requested number of days or the current timestamp of a retry.
 
-Khi catalog thay đổi, grant đã cấp có thể giữ điều khoản cũ hoặc chuyển sang điều khoản mới theo chính sách. Cần lưu mapping revision và triển khai migration được phê duyệt; không âm thầm suy ra mọi khách hàng cũ có tính năng mới chỉ vì mapping hiện tại rộng hơn.
+When the catalog changes, existing grants may retain old terms or migrate to new terms per policy. Mapping revisions must be stored and approved migrations implemented; do not silently infer that all legacy customers have a new feature merely because the current mapping is broader.
 
-### 12.2. Hủy hoặc hoàn tiền phải tác động đúng quyền lợi
+### 12.2. Cancellations or refunds must affect the exact benefit
 
-Hoàn một add-on không nhất thiết hủy gói cơ bản. Hủy một nguồn không đồng nghĩa xóa mọi grant của chủ thể. Luồng xử lý phải tìm lại đúng nguồn gốc và tính lại effective entitlement theo chính sách.
+Refunding an add-on does not necessarily cancel the base plan. Canceling one source does not mean deleting all of the subject's grants. The handler must locate the exact root source and recompute effective entitlements according to policy.
 
-Nếu nguồn bị thu hẹp thời gian hoặc đình chỉ, việc đọc quyền phải phản ánh thay đổi theo bảo đảm nhất quán đã định nghĩa. Không chỉ sửa hóa đơn hoặc subscription mà quên cập nhật trạng thái nguồn quyền đang được hệ thống sử dụng.
+If a source is shortened or suspended, entitlement reads must reflect the change according to the defined consistency guarantees. Do not only update the invoice or subscription while forgetting to update the grant source state used by the system.
 
-Giữ lịch sử grant đã thu hồi phục vụ giải thích, chống replay và đối soát. Xóa dòng để “làm sạch” có thể khiến một thông báo cũ tạo lại quyền lợi như lần đầu.
+Keeping history of revoked grants supports explainability, replay prevention, and reconciliation. Deleting rows to "clean up" can cause an old notification to re-create the benefit as if for the first time.
 
-### 12.3. Cấp thủ công cần giới hạn rõ
+### 12.3. Manual grants require clear boundaries
 
-Một đề nghị thủ công có thể gồm:
+A manual proposal can include:
 
 ```text
 workspace + feature allowlist + valid_from + valid_until
-người đề nghị + người phê duyệt + căn cứ
-thời hạn phê duyệt + số lần áp dụng + phiên bản dữ liệu được duyệt
+requester + approver + justification
+approval expiration + application count limit + approved data version
 ```
 
-Nếu chính sách yêu cầu phân tách nhiệm vụ, backend phải bảo đảm người đề nghị khác người phê duyệt. Lệnh áp dụng xác minh danh tính thật từ session, không dùng `approvedBy` trong request. Feature wildcard hoặc quyền không hết hạn cần thẩm quyền riêng nếu sản phẩm cho phép.
+If policy requires separation of duties, the backend must ensure the requester differs from the approver. The apply command verifies the real identity from the session, not `approvedBy` from the request. Wildcard features or non-expiring entitlements require separate authority if the product permits them.
 
-Quyền truy cập hệ thống hỗ trợ không nên kéo theo quyền cấp không giới hạn. Migration và job phục hồi cũng cần nguồn, version và audit; một script nội bộ có thể vi phạm bất biến giống endpoint công khai.
+Access to support systems should not imply unlimited granting privileges. Migrations and recovery jobs also need sources, versions, and audits; an internal script can violate invariants just like a public endpoint.
 
-## 13. Kiểm thử tình huống tấn công logic
+## 13. Testing logic attack scenarios
 
-Chuẩn bị hai tenant, mỗi tenant có ít nhất hai workspace. Tạo nguồn đã xác nhận, nguồn chờ xử lý, nguồn hết hạn, nguồn đã đình chỉ; có workspace nhận cùng feature từ hai nguồn khác nhau. Chuẩn bị actor người dùng, quản trị workspace, nhân viên hỗ trợ và workload có phạm vi cấp khác nhau.
+Prepare two tenants, each with at least two workspaces. Create a confirmed source, a pending source, an expired source, and a suspended source; have a workspace receive the same feature from two different sources. Prepare regular user actors, workspace admins, support staff, and workloads with differing grant scopes.
 
-| Tình huống | Kết quả phải quan sát được |
+| Scenario | Observable outcome required |
 | --- | --- |
-| Actor đổi workspace hoặc source ID ngoài phạm vi | Từ chối; không tạo grant và không lộ dữ liệu nguồn ngoài quyền |
-| Nguồn của tenant A ghép grant sang tenant B | Không commit được quan hệ sai tenant |
-| Nguồn gắn workspace A nhưng request chọn B trong cùng tenant | Không cấp quyền cho B |
-| Worker trial chọn nguồn hợp đồng hoặc tính năng ngoài allowlist | Từ chối theo thẩm quyền và mapping |
-| Chèn `paid`, `approvedBy`, `state`, `validUntil=null` | Không tạo căn cứ hay quyền lợi từ field tự khai |
-| Áp dụng đề nghị thủ công chưa được duyệt hoặc đã đổi nội dung | Không tạo grant |
-| Cấp quyền trước khi nguồn đạt điều kiện nghiệp vụ | Không cấp chỉ vì checkout hoặc operation đã được tạo |
-| Cùng command/key/payload gửi nhiều lần | Một hiệu ứng và cùng biên nhận đã lưu |
-| Cùng key nhưng đổi source hoặc expected version | Xung đột; không thực hiện yêu cầu mới |
-| Cùng quyền lợi nhưng đổi key hoặc đổi event ID | Unique theo nguồn–dòng–feature tiếp tục ngăn cấp trùng |
-| Cùng khóa nghiệp vụ nhưng khác thời hạn hoặc điều khoản | Báo xung đột hoặc yêu cầu lệnh sửa đổi; không âm thầm ghi đè |
-| Replay trial nhiều ngày liên tiếp | Ngày hết hạn không trượt theo thời điểm retry |
-| Replay sau khi grant bị thu hồi | Grant không chuyển lại `ISSUED`; biên nhận lịch sử không cấp quyền hiện tại |
-| Cấp và thu hồi nguồn đồng thời | Trạng thái cuối tuân thủ thứ tự quyết định; không còn quyền khả dụng từ nguồn đã kết thúc |
-| Cấp gói có nhiều feature rồi lỗi ở feature cuối | Rollback cả tập trong mô hình cấp nguyên tử |
-| Hết hạn đúng `valid_until` nhưng job chưa chạy | Không sử dụng được tính năng tại hoặc sau mốc kết thúc |
-| Thu hồi G1 trong khi G2 vẫn cấp cùng feature | Feature vẫn khả dụng nhờ G2 nếu các điều kiện khác đạt |
-| Thu hồi nguồn cuối hoặc block workspace | Không tiếp tục dùng feature qua projection/cache ngoài cửa sổ đã cam kết |
-| Người không có quyền đọc báo cáo dùng workspace có entitlement | Bị kiểm tra quyền dữ liệu chặn |
-| Feature flag bật nhưng không có grant hợp lệ | Không được dùng tính năng có yêu cầu entitlement |
-| Job bắt đầu trước thu hồi, công bố kết quả sau thu hồi | Tuân thủ chính sách kiểm tra tại điểm công bố/tải đã định nghĩa |
-| Webhook cũ đến sau sự kiện kết thúc nguồn | Không đi lùi trạng thái hoặc khôi phục grant |
-| Snapshot thiếu trang phân trang | Không thu hồi các quyền chỉ vì không nằm trong trang đã tải |
-| Cache hoặc nguồn dữ kiện lỗi | Không tự cấp quyền; lỗi được xử lý theo chính sách và có thể quan sát |
+| Actor tampers with workspace or source ID outside scope | Rejected; no grant created and no out-of-scope source data leaked |
+| Tenant A source attached to a grant for tenant B | Cannot commit a cross-tenant relationship |
+| Source tied to workspace A but request picks B in same tenant | No grant issued to B |
+| Trial worker picks a contract source or a feature outside allowlist | Rejected based on authority and mapping |
+| Inject `paid`, `approvedBy`, `state`, `validUntil=null` | No grounds or benefits created from self-declared fields |
+| Apply an unapproved manual proposal or one modified after approval | No grant created |
+| Grant rights before the source meets business conditions | Not issued merely because checkout or operation was created |
+| Same command/key/payload sent multiple times | One effect and the same stored receipt |
+| Same key but changed source or expected version | Conflict; new request not executed |
+| Same benefit but changed key or event ID | Uniqueness on source–item–feature continues to block duplicate grants |
+| Same business key but different validity or terms | Reports conflict or requires modification command; does not silently overwrite |
+| Replay trial over multiple consecutive days | Expiration date does not slide with retry timestamps |
+| Replay after grant revocation | Grant does not transition back to `ISSUED`; historical receipt does not grant current access |
+| Concurrent source grant and revocation | Final state obeys decision order; no usable right remains from an ended source |
+| Granting a multi-feature bundle fails on the last feature | Rolls back the entire set in an atomic issuance model |
+| Expires at exact `valid_until` while cleanup job has not run | Feature cannot be used at or after the end timestamp |
+| Revoke G1 while G2 still grants the same feature | Feature remains usable via G2 if other conditions are met |
+| Revoke the last source or block workspace | Feature cannot continue to be used via projection/cache beyond the committed window |
+| User without report read permission uses an entitled workspace | Blocked by data authorization checks |
+| Feature flag enabled without a valid grant | Cannot use a feature that requires an entitlement |
+| Job starts before revocation, publishes result after revocation | Obeys defined check policy at publish/download |
+| Old webhook arrives after source-ended event | Does not regress state or restore grant |
+| Snapshot missing a paginated page | Does not revoke entitlements merely because they were not in the loaded page |
+| Cache or fact source fails | Does not auto-grant; error is handled per policy and observable |
 
-Kiểm thử race condition cần hai transaction hoặc client chạy thật và barrier tại điểm tranh chấp. Chạy tuần tự hai lần không chứng minh cơ chế khóa hoặc unique hoạt động đúng trong tình huống cạnh tranh.
+Race condition tests require two real concurrent transactions or clients and a barrier at the contention point. Running twice sequentially does not prove locking or uniqueness works under concurrency.
 
-Sau khi các transaction kết thúc, đối chiếu trên snapshot nhất quán:
+After transactions finish, reconcile on a consistent snapshot:
 
 ```text
-không có hai grant cùng khóa nghiệp vụ
+no two grants share the same business key
 
-mọi grant liên kết đúng tenant, workspace và nguồn
+every grant links to the right tenant, workspace, and source
 
-mọi grant được cấp có bằng chứng về mapping và điều khoản tại thời điểm cấp
+every issued grant has evidence of mapping and terms at issuance
 
-mọi quyền đang được cho phép có ít nhất một nguồn/grant còn hợp lệ
-    và không bị chính sách chặn áp dụng
+every currently permitted right has at least one still-valid source/grant
+    and is not blocked by an applicable deny policy
 
-replay không thay state, scope hoặc thời hạn của grant cũ
+replays do not alter state, scope, or validity of old grants
 
-projection và cache hội tụ theo version/thời gian đã công bố
+projections and caches converge according to published version/time rules
 ```
 
-## 14. Audit, đối soát và checklist thiết kế
+## 14. Audit, reconciliation, and design checklist
 
-Audit nên cho biết tenant, workspace, issuer, loại nguồn, source ref, source item, feature, khoảng hiệu lực, source version, mapping revision, grant ID, command ID và trạng thái trước/sau. Với ngoại lệ, lưu liên kết đề nghị và phê duyệt.
+Audits should record tenant, workspace, issuer, source kind, source ref, source item, feature, validity interval, source version, mapping revision, grant ID, command ID, and before/after states. For exceptions, store links to the proposal and approval.
 
-Audit nghiệp vụ của thay đổi đã commit nên đi cùng transaction hoặc outbox phù hợp. Log chẩn đoán trước commit không phải bằng chứng grant đã được cấp thành công. Hạn chế quyền đọc audit và không ghi token, bí mật tích hợp hoặc toàn bộ hồ sơ nhạy cảm khi không cần.
+Business audits of committed changes should accompany the transaction or appropriate outbox. Diagnostic logs before commit are not proof that a grant was successfully issued. Restrict read access to audits and avoid logging tokens, integration secrets, or full sensitive profiles when unnecessary.
 
-Đối soát nên phát hiện grant sai nguồn, grant có điều khoản vượt nguồn lúc cấp, nguồn đã kết thúc nhưng projection vẫn cho phép, quyền chỉ tồn tại trong cache hoặc những lần cấp thủ công vượt phạm vi. Phân biệt grant đang lưu lịch sử với grant đang có hiệu lực để tránh báo nhầm mọi bản ghi hết hạn là lỗi.
+Reconciliation should detect grants with invalid sources, grants whose terms exceeded the source at issuance, ended sources where projections still allow access, rights existing only in cache, or out-of-scope manual grants. Distinguish historical grants from active grants to avoid falsely flagging every expired record as a bug.
 
-Khi sửa sai lệch, dùng luồng có căn cứ và dấu vết. Không xóa toàn bộ grant rồi nhập lại từ một snapshot chưa đầy đủ; thao tác đó có thể làm mất bằng chứng thu hồi hoặc mở đường cho replay.
+When fixing discrepancies, use a justified and audited workflow. Do not delete all grants and re-import from an incomplete snapshot; doing so can destroy revocation evidence or open the door to replays.
 
-- [ ] Chủ thể nhận quyền được phân biệt với actor và billing account.
-- [ ] Mỗi grant có nguồn có thẩm quyền, source item và phạm vi thời gian rõ ràng.
-- [ ] Mọi đường cấp quyền kiểm tra issuer, tenant, chủ thể đích và allowlist tính năng.
-- [ ] Giá trị nhạy cảm lấy từ server; request không tự xác nhận thanh toán hoặc phê duyệt.
-- [ ] Unique theo quyền lợi gốc bảo vệ cả grant đã thu hồi.
-- [ ] Idempotency kiểm tra fingerprint, nhưng không thay quy tắc duy nhất nghiệp vụ.
-- [ ] Retry không kéo dài thời hạn hoặc khôi phục trạng thái đã thu hồi.
-- [ ] Grant, version, audit và outbox commit hoặc rollback nhất quán.
-- [ ] Điểm sử dụng xét đồng thời quyền actor và effective entitlement.
-- [ ] Hết hạn được kiểm tra theo thời gian, không phụ thuộc job dọn dữ liệu.
-- [ ] Nhiều nguồn và quyền định lượng có quy tắc kết hợp được định nghĩa rõ.
-- [ ] Webhook, projection, cache và job dài có giới hạn độ trễ/thu hồi rõ ràng.
-- [ ] Cấp thủ công, gia hạn và migration dùng operation có thẩm quyền riêng.
-- [ ] Kiểm thử bao gồm đổi ID, replay, bỏ bước, cạnh tranh và lỗi giữa transaction.
+- [ ] Receiving subject is separated from actor and billing account.
+- [ ] Every grant has an authoritative source, source item, and explicit time bounds.
+- [ ] Every granting path checks issuer, tenant, target subject, and feature allowlist.
+- [ ] Sensitive values come from the server; requests cannot self-confirm payment or approval.
+- [ ] Uniqueness on the root benefit protects revoked grants as well.
+- [ ] Idempotency checks the fingerprint, without replacing business uniqueness rules.
+- [ ] Retries do not extend validity or restore revoked states.
+- [ ] Grants, versions, audits, and outbox commit or roll back atomically.
+- [ ] Points of use evaluate both actor permissions and effective entitlements.
+- [ ] Expiration is checked by time, independent of cleanup jobs.
+- [ ] Multiple sources and quantitative rights have explicitly defined combination rules.
+- [ ] Webhooks, projections, caches, and long jobs have explicit latency/revocation bounds.
+- [ ] Manual grants, renewals, and migrations use dedicated authorized operations.
+- [ ] Tests cover ID tampering, replay, step skipping, concurrency, and mid-transaction failures.
 
-Một entitlement grant được bảo vệ khi **đúng nguồn, đúng chủ thể, đúng tính năng, đúng phạm vi và đúng thời hạn**. Hệ thống phải giữ được những điều kiện đó từ lúc cấp đến lúc sử dụng, đồng thời giải thích được mỗi lần quyền bắt đầu, thay đổi hoặc chấm dứt.
+An entitlement grant is protected when it has the **right source, right subject, right feature, right scope, and right validity period**. The system must preserve those conditions from issuance through usage, while remaining able to explain every time a right begins, changes, or ends.

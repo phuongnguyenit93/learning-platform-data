@@ -1,45 +1,45 @@
-# Đặt, xóa, kiểm tra và duyệt các bit đang bật
+# Setting, Clearing, Testing, and Iterating Over Set Bits
 
-## 1. Bài toán: quản lý một tập trạng thái bằng bit
+## 1. Problem: Managing a Set of States Using Bits
 
-Giả sử một dịch vụ có 128 tính năng được đánh số từ 0 đến 127. Mỗi tài khoản có thể bật hoặc tắt từng tính năng. Ta cần trả lời nhanh bốn câu hỏi:
+Suppose a service has 128 features numbered from 0 to 127. Each account can enable or disable each feature. We need quick answers to four questions:
 
-1. **Đặt bit (set):** bật tính năng ở vị trí i.
-2. **Xóa bit (clear):** tắt tính năng ở vị trí i.
-3. **Kiểm tra bit (test):** tính năng ở vị trí i có đang bật không?
-4. **Duyệt bit đang bật:** liệt kê đúng các vị trí có giá trị 1.
+1. **Set bit:** turn on the feature at position i.
+2. **Clear bit:** turn off the feature at position i.
+3. **Test bit:** is the feature at position i currently enabled?
+4. **Iterate over set bits:** list exactly the positions whose value is 1.
 
-Có thể dùng mảng boolean, tập hợp chỉ số (set) hoặc **dãy bit (bit sequence/bitset)**. Dãy bit biểu diễn mỗi trạng thái bằng một bit, nên thích hợp khi các vị trí nằm trong một **miền chỉ số nguyên không âm đã biết** và số lượng vị trí có thể khá lớn.
+We could use a boolean array, an index set, or a **bit sequence / bitset**. A bitset represents each state with a single bit, making it well suited when positions lie within a **known non-negative integer universe** and the number of positions can be fairly large.
 
-Trong module **COMPUTER_SCIENCE_DATA_STRUCTURES**, người học xây dựng nền tảng qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; phân tích bất biến, thao tác, độ phức tạp thời gian và bộ nhớ để chọn cấu trúc phù hợp. Ở chương **Chuỗi và dãy bit**, bài này làm rõ cách dùng biểu diễn bit để tối ưu lưu trạng thái, cũng như điều kiện để các phép toán thực sự hiệu quả.
+In the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, learners build foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs; analyzing invariants, operations, time complexity, and space complexity to select suitable structures. Within the **Strings and Bit Sequences** chapter, this lesson clarifies how bit representations optimize state storage as well as the conditions under which operations are truly efficient.
 
-**Mục tiêu học tập:** Sau bài học, bạn có thể biểu diễn tập chỉ số bằng bit; viết đúng phép đặt, xóa, kiểm tra; giải thích hai cách duyệt toàn bộ vị trí và duyệt riêng bit 1; sử dụng kỹ thuật **lowbit**; phân tích chi phí trên một từ máy và trên bitset nhiều từ; tránh sai sót về chỉ số, độ rộng, kiểu có dấu và bit thừa.
+**Learning objectives:** After this lesson, you will be able to represent an index set using bits; write set, clear, and test operations accurately; explain both scanning all positions and iterating only over `1` bits; use the **lowbit** technique; analyze costs on one machine word and multi-word bitsets; and avoid mistakes involving indices, widths, signed types, and trailing padding bits.
 
-## 2. Mô hình biểu diễn: vị trí i ứng với bit thứ i
+## 2. Representation Model: Position i Maps to Bit i
 
-Giả sử có U vị trí hợp lệ: \(0,1,\ldots,U-1\). Đặt bit ở vị trí i bằng 1 nghĩa là phần tử i **thuộc tập**; đặt bằng 0 nghĩa là phần tử i **không thuộc tập**.
+Suppose there are U valid positions: \(0,1,\ldots,U-1\). Setting bit i to 1 means element i **belongs to the set**; setting it to 0 means element i **does not belong to the set**.
 
-Với một số nguyên không âm M, bit thứ i là hệ số của \(2^i\) trong biểu diễn nhị phân. Chẳng hạn:
+In a non-negative integer M, bit i is the coefficient of \(2^i\) in its binary representation. For example:
 
 ~~~text
-Chỉ số bit:     7  6  5  4  3  2  1  0
-Giá trị bit:    0  0  1  0  1  0  1  0
+Bit index:      7  6  5  4  3  2  1  0
+Bit value:      0  0  1  0  1  0  1  0
                 \______M = 00101010₂____/
 
-Các vị trí đang bật: {1, 3, 5}
-Giá trị số nguyên: 2¹ + 2³ + 2⁵ = 42
+Active positions: {1, 3, 5}
+Integer value: 2¹ + 2³ + 2⁵ = 42
 ~~~
 
-**Quy ước trong bài:** đánh số bit từ **0**, bit 0 là bit có trọng số nhỏ nhất (least significant bit, LSB). Một dãy bit lưu trong nhiều từ máy vẫn giữ quy ước chỉ số logic này, bất kể cách biểu diễn byte trong bộ nhớ của phần cứng.
+**Convention in this lesson:** bits are 0-indexed, where bit 0 is the least significant bit (LSB). A bit sequence stored across multiple machine words keeps this same logical index convention, regardless of hardware byte ordering in memory.
 
-Hai dạng lưu trữ phổ biến:
+Two common storage forms:
 
-| Dạng | Ý tưởng | Khi nào phù hợp? |
+| Form | Idea | When suitable? |
 | --- | --- | --- |
-| **Bitmask trong một số nguyên** | Dùng các phép toán bit trên một giá trị nguyên | Cờ trạng thái, tập chỉ số nhỏ, phép hợp/giao nhanh |
-| **Bitset nhiều từ máy** | Chia U bit thành các từ 32/64 bit hoặc kiểu tương đương | Miền chỉ số lớn, truy cập từng bit trong vùng nhớ gọn |
+| **Bitmask in a single integer** | Use bitwise ops on one integer value | Status flags, small index sets, fast union/intersection |
+| **Multi-word bitset** | Split U bits across 32/64-bit words or equivalent | Large index universe, per-bit access in compact memory |
 
-Với bitset nhiều từ **w bit mỗi từ**, chỉ số i tương ứng với:
+In a multi-word bitset with **w bits per word**, index i corresponds to:
 
 \[
 \operatorname{wordIndex}(i)=\left\lfloor i/w\right\rfloor,
@@ -47,106 +47,106 @@ Với bitset nhiều từ **w bit mỗi từ**, chỉ số i tương ứng với
 \operatorname{bitOffset}(i)=i\bmod w.
 \]
 
-Ví dụ với w = 64, vị trí 70 nằm trong **từ thứ 1**, tại **offset 6**, vì \(70=1\cdot64+6\). Với U = 130, cần \(\lceil130/64\rceil=3\) từ; từ cuối chỉ có hai bit logic hợp lệ (vị trí 128 và 129).
+For instance, with w = 64, position 70 lies in **word 1**, at **offset 6**, since \(70=1\cdot64+6\). With U = 130, we need \(\lceil130/64\rceil=3\) words; the last word holds only two valid logical bits (positions 128 and 129).
 
-## 3. Bất biến nền tảng trước mọi thao tác
+## 3. Foundational Invariants Before Every Operation
 
-Một bitset có kích thước logic U cần giữ ba bất biến:
+A bitset of logical size U must uphold three invariants:
 
-1. **Miền chỉ số:** chỉ chấp nhận \(0\le i<U\).
-2. **Giá trị bit:** mỗi vị trí biểu diễn đúng một trạng thái 0 hoặc 1.
-3. **Bit ngoài miền:** các bit từ vị trí U trở lên không được xuất hiện trong kết quả logic; khi lưu theo nhiều từ, các bit dư của từ cuối phải bằng 0 hoặc được che khi thao tác.
+1. **Index domain:** only \(0\le i<U\) is accepted.
+2. **Bit value:** each position represents exactly one state, 0 or 1.
+3. **Out-of-range bits:** bits at position U and above must never appear in logical results; in multi-word storage, excess bits in the final word must stay 0 or be masked during operations.
 
-Với một mask trong số nguyên không âm, có thể định nghĩa:
+For a mask in a non-negative integer, we can define:
 
 \[
 \text{validMask}=(1\ll U)-1,\qquad
 0\le M\le\text{validMask}.
 \]
 
-Trong đó \(\ll\) là phép dịch trái. Với U = 8, validMask bằng 0b11111111. Nếu một phép toán tạo bit ngoài miền, ta có thể giới hạn bằng:
+Here \(\ll\) is left shift. For U = 8, `validMask` equals `0b11111111`. If an operation can produce bits outside the range, constrain it via:
 
 \[
 M\leftarrow M\ \&\ \text{validMask}.
 \]
 
-Khi dùng bitset làm tập hợp, phép set và clear **không làm thay đổi U**; chúng chỉ thay đổi trạng thái thành viên tại một vị trí hợp lệ. Nếu cần tăng số lượng vị trí cho phép, đó là thao tác **đổi kích thước biểu diễn** riêng.
+When using a bitset as a set, `set` and `clear` **do not alter U**; they only update membership at a valid position. Increasing the count of allowed positions is a separate **resize** operation.
 
-## 4. Bốn phép toán cốt lõi
+## 4. Four Core Operations
 
-Cho mask không âm M và chỉ số i hợp lệ, tạo **mặt nạ một bit**:
+Given non-negative mask M and valid index i, construct a **single-bit mask**:
 
 \[
 b=1\ll i.
 \]
 
-Mặt nạ b chỉ có bit thứ i bằng 1, những bit còn lại bằng 0.
+Mask b has 1 solely at bit i and 0 everywhere else.
 
-| Thao tác | Công thức | Giải thích |
+| Operation | Formula | Explanation |
 | --- | --- | --- |
-| **Set i** | \(M\leftarrow M\ \vert\ b\) | OR biến bit i thành 1, giữ nguyên bit khác |
-| **Clear i** | \(M\leftarrow M\ \&\ \sim b\) | AND với NOT(b) biến bit i thành 0 |
-| **Test i** | \((M\ \&\ b)\ne0\) | Kết quả khác 0 khi bit i đang bật |
-| **Toggle i** (mở rộng) | \(M\leftarrow M\ \oplus\ b\) | XOR đảo riêng bit i |
+| **Set i** | \(M\leftarrow M\ \vert\ b\) | OR sets bit i to 1, leaving other bits unchanged |
+| **Clear i** | \(M\leftarrow M\ \&\ \sim b\) | AND with NOT(b) sets bit i to 0 |
+| **Test i** | \((M\ \&\ b)\ne0\) | Non-zero result when bit i is set |
+| **Toggle i** (extension) | \(M\leftarrow M\ \oplus\ b\) | XOR flips only bit i |
 
-Ký hiệu \(\vert\) là OR, \(\&\) là AND, \(\sim\) là NOT và \(\oplus\) là XOR.
+Symbols \(\vert\), \(\&\), \(\sim\), and \(\oplus\) denote OR, AND, NOT, and XOR, respectively.
 
-### 4.1. Đặt bit: OR với mặt nạ
+### 4.1. Set Bit: OR with Mask
 
 ~~~text
-M      = 0010 0010  (bit 1 và 5 bật)
+M      = 0010 0010  (bits 1 and 5 set)
 1 << 3 = 0000 1000
-M | b  = 0010 1010  (bit 1, 3, 5 bật)
+M | b  = 0010 1010  (bits 1, 3, 5 set)
 ~~~
 
-Nếu bit i đã là 1, đặt lại **không làm thay đổi kết quả**. Tính chất này gọi là **idempotent**: set(set(M, i), i) = set(M, i). Phép set **không phải toggle**.
+If bit i is already 1, setting it again **does not change the result**. This property is **idempotent**: `set(set(M, i), i) = set(M, i)`. `set` is **not toggle**.
 
-### 4.2. Xóa bit: AND với phần bù của mặt nạ
+### 4.2. Clear Bit: AND with Complement of Mask
 
 ~~~text
 M       = 0010 1010
 1 << 3  = 0000 1000
-~b      = 1111 0111  (minh họa trên đúng 8 bit)
+~b      = 1111 0111  (illustrated over exactly 8 bits)
 M & ~b  = 0010 0010
 ~~~
 
-Nếu bit i vốn bằng 0, clear cũng **không làm thay đổi kết quả**. Clear phải giữ nguyên mọi bit khác.
+If bit i was already 0, clearing it likewise **does not change the result**. Clearing must leave all other bits untouched.
 
-**Điểm dễ nhầm:** Trong Python, số nguyên không bị giới hạn cố định ở 8, 32 hay 64 bit. Biểu thức NOT của một số nguyên dương trả số âm theo quy tắc biểu diễn hai bù vô hạn. Dùng **M & ~(1 << i)** vẫn xóa đúng bit trong M không âm; nhưng nếu muốn thao tác **phủ định toàn bộ một dãy U bit**, phải che bằng validMask, không thể chỉ dùng NOT(M) rồi xem là một tập bit hữu hạn.
+**Common pitfall:** In Python, integers are not fixed at 8, 32, or 64 bits. Applying NOT to a positive integer returns a negative integer under infinite-width two's complement semantics. Using **M & ~(1 << i)** still clears the right bit on a non-negative M; however, to **complement an entire U-bit sequence**, you must mask with `validMask` rather than treating `NOT(M)` directly as a finite bitset.
 
-### 4.3. Kiểm tra bit: AND rồi so với 0
+### 4.3. Test Bit: AND Then Compare with 0
 
 ~~~text
 M      = 0010 1010
 1 << 5 = 0010 0000
-M & b  = 0010 0000  -> khác 0: bit 5 bật
+M & b  = 0010 0000  -> non-zero: bit 5 is on
 
 1 << 4 = 0001 0000
-M & b  = 0000 0000  -> bằng 0: bit 4 tắt
+M & b  = 0000 0000  -> zero: bit 4 is off
 ~~~
 
-Kiểm tra **không thay đổi M**. Nếu chỉ cần trạng thái boolean, hãy so kết quả với 0 để tránh nhầm giá trị mặt nạ (ví dụ 32) với giá trị boolean 1.
+Testing **does not modify M**. If a boolean state is needed, compare against 0 or convert to `bool` so a mask value (like 32) is not confused with boolean 1.
 
-### 4.4. Toggle khác set và clear
+### 4.4. Toggle Differs from Set and Clear
 
-Toggle đảo 0 thành 1 và 1 thành 0. Toggle hữu ích cho các bộ công tắc nhưng **không thay cho set** khi yêu cầu là “đảm bảo bit i bật”. Gọi toggle hai lần sẽ trả lại trạng thái ban đầu; gọi set hai lần thì bit vẫn bật.
+Toggle flips 0 to 1 and 1 to 0. Toggle is useful for switches yet **never substitutes for set** when the requirement is "ensure bit i is enabled." Calling toggle twice restores the original state; calling set twice leaves the bit enabled.
 
-## 5. Ví dụ Python: một lớp bitset có kích thước cố định
+## 5. Python Example: A Fixed-Size Bitset Class
 
-Python hỗ trợ số nguyên không âm với số bit lớn tùy nhu cầu và giới hạn bộ nhớ. Ta có thể dùng số nguyên làm mask nhưng cần **kiểm tra chỉ số** để không vô tình bật bit ngoài miền logic.
+Python supports non-negative integers of arbitrary bit length limited only by memory. We can use an integer as a mask while **checking indices** so out-of-range bits are never enabled accidentally.
 
 ~~~python
 class FixedBitSet:
     def __init__(self, size: int):
         if not isinstance(size, int) or isinstance(size, bool) or size < 0:
-            raise ValueError("size phải là số nguyên không âm")
+            raise ValueError("size must be a non-negative integer")
         self._size = size
         self._bits = 0
 
     def _check(self, index: int) -> None:
         if (not isinstance(index, int) or isinstance(index, bool)
                 or not 0 <= index < self._size):
-            raise IndexError("chỉ số bit ngoài miền")
+            raise IndexError("bit index out of range")
 
     def set(self, index: int) -> None:
         self._check(index)
@@ -164,7 +164,7 @@ class FixedBitSet:
         return self._bits.bit_count()
 
     def active_indices(self):
-        # Sinh chỉ số của từng bit bật, theo thứ tự tăng dần.
+        # Yield indices of set bits in ascending order.
         remaining = self._bits
         while remaining:
             lowest = remaining & -remaining
@@ -175,7 +175,7 @@ flags = FixedBitSet(12)
 flags.set(1)
 flags.set(5)
 flags.set(10)
-flags.set(5)                   # Đặt lại bit đã bật: không đổi
+flags.set(5)                   # Setting an already-set bit: no change
 
 assert flags.test(1) is True
 assert flags.test(4) is False
@@ -187,15 +187,15 @@ assert flags.count() == 2
 assert list(flags.active_indices()) == [1, 10]
 ~~~
 
-**Điều cần quan sát:** Cấu trúc không cấp sẵn một đối tượng boolean cho mỗi chỉ số. Thuộc tính _bits lưu giá trị nhị phân; _size giới hạn miền chỉ số. Phương thức active_indices chỉ duyệt **các bit bằng 1**, không trả về những vị trí đang tắt.
+**What to observe:** This structure does not preallocate a boolean object per index. `_bits` stores the binary value; `_size` constrains the index domain. `active_indices` iterates **only the bits equal to 1**, skipping off positions.
 
-Trong Python, phép toán trên số nguyên rất lớn có thể phải xử lý nhiều “limb” nội bộ, nên không nên tự gán mọi phép dịch/AND/OR của số nguyên tùy độ dài là O(1). Phân tích chính xác sẽ được trình bày ở phần độ phức tạp.
+In Python, operations on huge integers process multiple internal "limbs", so do not label every shift/AND/OR on arbitrary-length integers as O(1). Precise analysis appears in the complexity section.
 
-## 6. Duyệt bit đang bật: hai chiến lược
+## 6. Iterating Over Set Bits: Two Strategies
 
-Giả sử U là số vị trí có thể có và k là số bit đang bật, với \(0\le k\le U\).
+Let U be the number of possible positions and k be the number of set bits, with \(0\le k\le U\).
 
-### 6.1. Cách đơn giản: kiểm tra từng vị trí
+### 6.1. Simple Approach: Check Every Position
 
 ~~~python
 def active_by_scanning(mask: int, size: int):
@@ -206,11 +206,11 @@ def active_by_scanning(mask: int, size: int):
 assert list(active_by_scanning(0b00101010, 8)) == [1, 3, 5]
 ~~~
 
-Ưu điểm: dễ đọc, dễ suy luận và phù hợp khi cần **đọc cả bit 0 lẫn bit 1**. Nhược điểm: phải lặp qua **U vị trí** ngay cả khi chỉ có một bit đang bật. Theo mô hình mỗi phép kiểm tra bit có chi phí hằng số, vòng lặp chạy O(U) lần kiểm tra.
+Advantage: easy to read and reason about, and suitable when you need **to inspect both 0 and 1 bits**. Disadvantage: loops over all **U positions** even if only a single bit is set. Under a constant-cost bit-check model, the loop executes O(U) checks.
 
-### 6.2. Cách duyệt bit 1: loại từng bit thấp nhất
+### 6.2. Iterating Only Over `1` Bits: Stripping the Lowest Set Bit
 
-Hai đẳng thức quan trọng với **M > 0**:
+Two key identities for **M > 0**:
 
 \[
 \operatorname{lowbit}(M)=M\ \&\ (-M),
@@ -220,28 +220,28 @@ Hai đẳng thức quan trọng với **M > 0**:
 \operatorname{removeLowbit}(M)=M\ \&\ (M-1).
 \]
 
-Lowbit chỉ giữ lại **bit 1 có vị trí thấp nhất**. Biểu thức thứ hai xóa **đúng bit 1 thấp nhất** mà giữ nguyên các bit 1 cao hơn.
+`lowbit` isolates **the lowest-positioned `1` bit**. The second expression clears **that exact lowest `1` bit** while keeping all higher `1` bits intact.
 
 ~~~text
-M            = 1011 0000  (bit 4, 5, 7 bật)
+M            = 1011 0000  (bits 4, 5, 7 set)
 M - 1        = 1010 1111
-M & (M - 1)  = 1010 0000  (bit 4 đã tắt)
+M & (M - 1)  = 1010 0000  (bit 4 turned off)
 
-M & (-M)     = 0001 0000  (lowbit ứng với vị trí 4)
+M & (-M)     = 0001 0000  (lowbit at position 4)
 ~~~
 
-Thuật toán:
+Algorithm:
 
-1. Chừng nào M khác 0, bit 1 thấp nhất vẫn tồn tại.
-2. Tìm vị trí của lowbit.
-3. Xuất vị trí đó.
-4. Xóa bit vừa xử lý bằng phép AND với M - 1.
-5. Lặp lại tới khi M bằng 0.
+1. While M is non-zero, a lowest `1` bit exists.
+2. Find the position of `lowbit`.
+3. Emit that position.
+4. Clear the processed bit via AND with `M - 1`.
+5. Repeat until M equals 0.
 
 ~~~python
 def iter_set_bits(mask: int):
     if mask < 0:
-        raise ValueError("mask phải không âm")
+        raise ValueError("mask must be non-negative")
 
     while mask:
         lowest = mask & -mask
@@ -253,17 +253,17 @@ assert list(iter_set_bits(0b10110000)) == [4, 5, 7]
 assert list(iter_set_bits(0)) == []
 ~~~
 
-**Bất biến vòng lặp:** Mỗi bước xóa đúng **một bit đang bật**, các bit bật chưa xử lý vẫn giữ nguyên; vì vậy số lần lặp **đúng bằng k**. Các chỉ số được xuất theo thứ tự tăng dần. Đối với một từ máy có độ rộng cố định, nơi phép AND, trừ, tìm bit thấp nhất đều có chi phí hằng số, thời gian duyệt là O(k) sau khi có mặt nạ.
+**Loop invariant:** Each iteration clears exactly **one set bit**, leaving unprocessed set bits untouched; thus the iteration count **equals k**. Indices are emitted in ascending order. On a fixed-width machine word where AND, subtraction, and trailing-zero lookup are constant-time, iteration takes O(k) time once the mask is in hand.
 
-Với **số nguyên độ chính xác tùy ý trong Python**, số lượt lặp vẫn là k nhưng chi phí các phép toán số nguyên có thể phụ thuộc số từ máy cần biểu diễn mask. Vì vậy không được tự suy rằng tổng **thời gian thực tế luôn O(k)** độc lập với U.
+With **Python arbitrary-precision integers**, iteration count is still k, yet each integer operation's cost can depend on the number of machine words representing `mask`. Hence do not assume actual **wall-clock runtime is always O(k)** independent of U.
 
-### 6.3. Vì sao không cần tìm bit 0?
+### 6.3. Why Skip Checking `0` Bits?
 
-Khi đối tượng chỉ cần **danh sách tính năng đang bật**, duyệt từ 0 đến U - 1 có thể tốn nhiều lượt kiểm tra vô ích, nhất là khi U lớn và k nhỏ. Lowbit bỏ qua trực tiếp các đoạn 0 ở mức logic. Nếu bài toán cần xây **mảng boolean dài U** hoặc kiểm tra từng trạng thái, chiến lược quét đủ U vị trí vẫn phù hợp hơn.
+When a caller only needs the **list of enabled features**, looping from 0 to U - 1 wastes many checks, especially when U is large and k is small. `lowbit` logically skips runs of 0s directly. When building a **U-length boolean array** or inspecting every position, scanning all U positions remains appropriate.
 
-## 7. C++20: thao tác với một từ 64 bit
+## 7. C++20: Working with a 64-Bit Word
 
-Trên một **uint64_t**, chỉ số hợp lệ là 0 đến 63. Nên dùng **kiểu không dấu** và mặt nạ có kiểu rõ ràng để tránh nhầm phép dịch trên số có dấu.
+On a **uint64_t**, valid indices are 0 through 63. Use **unsigned types** and explicitly typed masks to avoid signed-shift bugs.
 
 ~~~cpp
 #include <bit>
@@ -274,7 +274,7 @@ Trên một **uint64_t**, chỉ số hợp lệ là 0 đến 63. Nên dùng **ki
 std::vector<unsigned> active_bits(std::uint64_t mask) {
     std::vector<unsigned> result;
     while (mask != 0) {
-        // Chỉ gọi sau khi đã xác nhận mask khác 0.
+        // Call only after verifying mask is non-zero.
         const unsigned index = std::countr_zero(mask);
         result.push_back(index);
         mask &= mask - std::uint64_t{1};
@@ -284,7 +284,7 @@ std::vector<unsigned> active_bits(std::uint64_t mask) {
 
 int main() {
     std::uint64_t flags = 0;
-    const unsigned i = 5; // Chỉ số phải nhỏ hơn 64.
+    const unsigned i = 5; // Index must be less than 64.
     const std::uint64_t bit = std::uint64_t{1} << i;
 
     flags |= bit;                          // Set
@@ -301,19 +301,19 @@ int main() {
 }
 ~~~
 
-**std::countr_zero** đếm số bit 0 liên tiếp từ đầu có trọng số thấp; trên một số khác 0, kết quả chính là **chỉ số bit 1 thấp nhất**. Trong C++20 nó thuộc thư viện **bit**. Hàm **std::popcount** đếm số bit 1.
+**std::countr_zero** counts consecutive trailing zero bits from the least significant end; on a non-zero number, this equals the **index of the lowest `1` bit**. In C++20 it resides in `<bit>`. **std::popcount** counts `1` bits.
 
-**Bẫy quan trọng:** Dịch số 64 bit đi 64 vị trí hoặc hơn là không hợp lệ trong C++, nên phải kiểm tra **i < 64** trước khi tạo mặt nạ. Tránh dùng **1 << i** với 1 là int có dấu rồi cố dịch tới bit cao; ưu tiên **std::uint64_t{1} << i**. Trong ví dụ, i là 5 để minh họa, nhưng API nhận i từ bên ngoài phải xác thực đầy đủ.
+**Critical trap:** Shifting a 64-bit integer by 64 or more positions is undefined behavior in C++, so always check **i < 64** before building a mask. Avoid `1 << i` where `1` is a signed `int` shifted into high bits; prefer **std::uint64_t{1} << i**. In the example, `i` is fixed to 5 for illustration, whereas APIs accepting external `i` must validate thoroughly.
 
-## 8. Bitset nhiều từ 64 bit: xử lý miền lớn
+## 8. Multi-Word 64-Bit Bitsets: Handling Larger Domains
 
-Khi U lớn hơn 64, một lựa chọn là mảng các từ **uint64_t**, mỗi từ giữ 64 vị trí. Vị trí i có:
+When U exceeds 64, one option is an array of **uint64_t** words, each holding 64 positions. Position i has:
 
-- Chỉ số từ: **i / 64**.
-- Vị trí trong từ: **i % 64**.
-- Mặt nạ trong từ: **uint64_t{1} << (i % 64)**.
+- Word index: **i / 64**.
+- In-word position: **i % 64**.
+- In-word mask: **uint64_t{1} << (i % 64)**.
 
-Đoạn mã C++20 sau dùng giao diện minh họa gồm set, clear, test và duyệt các bit đang bật. Tất cả thay đổi đều đi qua kiểm tra chỉ số, nên các bit ngoài miền logic U không bị bật.
+The C++20 code below illustrates `set`, `clear`, `test`, and iterating over set bits. All mutations check indices so bits outside logical domain U are never turned on.
 
 ~~~cpp
 #include <bit>
@@ -384,62 +384,62 @@ int main() {
 }
 ~~~
 
-**Đặc điểm chính:**
+**Key traits:**
 
-- U = 130 dùng ba từ 64 bit, không cần một đối tượng boolean riêng cho mỗi vị trí.
-- Mỗi lần set/clear/test hợp lệ chỉ tìm **một từ** rồi thực hiện phép toán trên nó.
-- Duyệt quét lần lượt các từ và chỉ lặp thêm cho bit đang bật. Từ có giá trị 0 được bỏ qua ngay.
-- Không bit nào ngoài U được tạo bởi các thao tác công khai. Nếu bitset nhận dữ liệu thô từ tệp hoặc từ phép NOT toàn bộ, phải **che bit thừa ở từ cuối** trước khi duyệt.
+- U = 130 uses three 64-bit words, avoiding a separate boolean object per position.
+- Each valid `set`/`clear`/`test` accesses **one word** and performs one bitwise update/read.
+- Iteration scans words sequentially and loops only for set bits inside each word; zero-valued words are skipped immediately.
+- No bits beyond U are introduced by public mutations. If raw bytes are loaded from disk or produced by a whole-word NOT, **mask off trailing excess bits in the final word** before iterating.
 
-Đây là minh họa về cấu trúc; thư viện chuẩn có thể cung cấp bitset tối ưu sẵn như **std::bitset<N>** với N xác định ở thời điểm biên dịch, hoặc **BitSet** trong Java khi cần bitset có thể mở rộng.
+This is a structural illustration; standard libraries offer optimized implementations such as **std::bitset<N>** when N is a compile-time constant, or Java's **BitSet** when dynamic growth is needed.
 
-## 9. Độ phức tạp thời gian và bộ nhớ
+## 9. Time and Space Complexity
 
-Đặt:
+Let:
 
-- U: số vị trí bit logic.
-- w: số bit trên một từ máy (ví dụ 64).
-- W = \(\lceil U/w\rceil\): số từ cần lưu.
-- k: số bit đang bật.
+- U: number of logical bit positions.
+- w: bits per machine word (e.g., 64).
+- W = \(\lceil U/w\rceil\): number of stored words.
+- k: number of set bits.
 
-Trong mô hình các phép toán trên **một từ máy w bit** có chi phí O(1):
+Assuming operations on a **single w-bit machine word** cost O(1):
 
-| Thao tác | Một từ máy, U ≤ w | Bitset W từ | Ghi chú |
+| Operation | Single word, U ≤ w | W-word bitset | Notes |
 | --- | --- | --- | --- |
-| Set một bit | O(1) | O(1) | Xác định từ rồi OR với mặt nạ |
-| Clear một bit | O(1) | O(1) | AND với phần bù mặt nạ |
-| Test một bit | O(1) | O(1) | Đọc một từ và AND |
-| Duyệt từng vị trí | O(U) phép kiểm tra | O(U) phép kiểm tra | Cần đọc cả bit 0 nếu duyệt đủ |
-| Duyệt chỉ bit 1 | O(k) bằng lowbit | O(W + k) | Bitset nhiều từ vẫn phải đi qua các từ rỗng nếu không có chỉ mục phụ |
-| Đếm bit 1 | O(1) nếu có popcount từ máy | O(W) | Duyệt W từ để cộng popcount |
-| Làm rỗng toàn bộ | O(1) với một từ | O(W) | Ghi lại các từ bằng 0 |
-| Bộ nhớ lưu bit | O(1) từ máy | O(W) từ máy, tương đương O(U) bit | Chưa kể metadata/allocator |
+| Set one bit | O(1) | O(1) | Locate word and OR with mask |
+| Clear one bit | O(1) | O(1) | AND with mask complement |
+| Test one bit | O(1) | O(1) | Read one word and AND |
+| Scan every position | O(U) checks | O(U) checks | Must read 0s too if visiting all |
+| Iterate only `1` bits | O(k) with lowbit | O(W + k) | Multi-word bitset still visits empty words unless indexed |
+| Count `1` bits | O(1) with hardware word popcount | O(W) | Scan W words summing popcounts |
+| Clear all bits | O(1) for one word | O(W) | Zero out all words |
+| Bit storage memory | O(1) word | O(W) words, i.e., O(U) bits | Excludes metadata/allocator overhead |
 
-**Lưu ý về Python:** Một số nguyên có độ rộng tùy ý không phải một từ máy cố định. Phép dịch, OR, AND, trừ hay đếm bit trên số rất dài có thể tăng chi phí theo số chữ số máy bên trong; vì vậy bảng O(1) **không áp dụng nguyên xi** cho mặt nạ Python có hàng triệu bit. Đoạn code Python ở trên minh họa đúng thuật toán và số lượt duyệt, còn độ phức tạp thời gian cần tính theo mô hình số nguyên nhiều từ.
+**Python note:** Arbitrary-width integers are not fixed machine words. Shifts, ORs, ANDs, subtractions, and bit counts on huge integers scale with internal limb count; therefore, the O(1) column **does not carry over verbatim** to Python masks spanning millions of bits. The Python snippets above illustrate the algorithm and iteration count accurately, while time complexity must be judged under a multi-word integer model.
 
-### 9.1. Tính chi phí bộ nhớ
+### 9.1. Calculating Memory Cost
 
-Một bitset dày lưu tối thiểu khoảng U bit dữ liệu, tương đương **U/8 byte** trước phần làm tròn theo từ máy và metadata. Chẳng hạn với 1.000.000 vị trí, vùng bit thuần là khoảng 125.000 byte (chưa tính overhead).
+A dense bitset stores at least ~U data bits, or **U/8 bytes** before word-alignment rounding and metadata. For example, 1,000,000 positions take about 125,000 raw data bytes (excluding overhead).
 
-Trong khi đó, một mảng boolean hoặc hash set của chỉ số có thể tốn nhiều byte mỗi phần tử, tùy ngôn ngữ và runtime. Tuy nhiên, **nếu U cực lớn và chỉ vài vị trí được bật**, cấp cả bitset có thể lãng phí; một hash set của k chỉ số hoặc cấu trúc bitset thưa có thể tốt hơn.
+Meanwhile, a boolean array or hash set of indices can consume several bytes per entry depending on language and runtime. However, **if U is gigantic and only a handful of positions are active**, allocating a full bitset wastes space; a hash set of the k indices or a sparse bitset is better.
 
-### 9.2. Duyệt thưa và duyệt dày
+### 9.2. Sparse Versus Dense Traversal
 
-- **Dữ liệu dày:** k gần U; quét theo từ và popcount thường phù hợp, bitset tiết kiệm dung lượng.
-- **Dữ liệu thưa trên miền nhỏ:** lowbit cho phép bỏ qua bit 0, số lượt xử lý bit chỉ bằng k.
-- **Dữ liệu rất thưa trên miền khổng lồ:** quét W từ rỗng vẫn mất O(W); hash set hoặc dạng nén/sparse bitset có thể hợp lý.
+- **Dense data:** k is close to U; word-level scanning and popcount fit well, and bitsets save space.
+- **Sparse data on a small domain:** `lowbit` skips 0 bits directly, executing only k inner iterations.
+- **Ultra-sparse data on a massive domain:** scanning W empty words still costs O(W); a hash set or compressed/sparse bitset makes more sense.
 
-## 10. Các phép toán tập hợp trên bitset
+## 10. Set Operations on Bitsets
 
-Khi một bitset biểu diễn tập hợp các chỉ số, các phép toán bit cũng biểu diễn phép toán tập hợp:
+When a bitset represents a set of indices, bitwise ops represent set operations:
 
-| Phép toán tập hợp | Công thức mask | Ví dụ dùng |
+| Set operation | Mask formula | Example use |
 | --- | --- | --- |
-| **Hợp A ∪ B** | A OR B | Tập quyền được cấp từ hai nhóm |
-| **Giao A ∩ B** | A AND B | Quyền có trong cả hai nhóm |
-| **Hiệu A \ B** | A AND NOT B | Quyền của A nhưng không thuộc B |
-| **Hiệu đối xứng A △ B** | A XOR B | Quyền chỉ có trong đúng một nhóm |
-| **Phần bù trong miền U** | NOT A AND validMask | Các vị trí còn tắt |
+| **Union A ∪ B** | A OR B | Combined permissions granted across two groups |
+| **Intersection A ∩ B** | A AND B | Permissions present in both groups |
+| **Difference A \ B** | A AND NOT B | Permissions in A missing from B |
+| **Symmetric difference A △ B** | A XOR B | Permissions in exactly one of the two groups |
+| **Complement in domain U** | NOT A AND validMask | Positions currently off |
 
 ~~~python
 size = 8
@@ -454,21 +454,21 @@ assert list(iter_set_bits(a ^ b)) == [3, 4]
 assert list(iter_set_bits((~a) & valid_mask)) == [0, 2, 4, 6, 7]
 ~~~
 
-**Tiền điều kiện:** Cả hai bitset phải dùng **cùng cách ánh xạ chỉ số → ý nghĩa** và cùng kích thước logic hoặc quy tắc mở rộng rõ ràng. Nếu bit 3 đại diện cho “quản trị” trong A nhưng là “được xem báo cáo” trong B, phép AND/OR tuy đúng về mặt bit vẫn vô nghĩa về mặt nghiệp vụ.
+**Precondition:** Both bitsets must use the **exact same index → meaning mapping** and identical logical sizes (or explicit alignment rules). If bit 3 means "admin" in A yet "view reports" in B, bitwise AND/OR is syntactically valid yet semantically meaningless.
 
-## 11. Các lỗi phổ biến
+## 11. Common Mistakes
 
-### 11.1. Lẫn chỉ số và mặt nạ
+### 11.1. Confusing Index with Mask
 
-Nếu i = 5, mặt nạ là \(1\ll5=32\), **không phải 5**. Biểu thức M OR 5 bật các vị trí 0 và 2, không phải vị trí 5.
+When i = 5, the mask is \(1\ll5=32\), **not 5**. Writing `M OR 5` sets positions 0 and 2, not position 5.
 
-### 11.2. Truy cập ngoài miền và dịch vượt độ rộng
+### 11.2. Out-of-Bounds Access and Shifting Beyond Width
 
-Bitset U vị trí chỉ chấp nhận i trong khoảng 0 đến U - 1. Với kiểu C++ uint64_t, dịch trái 64 hoặc nhiều hơn là không hợp lệ. Với Python, 1 << 64 hợp lệ về mặt ngôn ngữ nhưng **vẫn sai miền** nếu bitset chỉ có U = 64.
+A U-position bitset accepts i only in `0` to `U - 1`. In C++ `uint64_t`, shifting left by 64 or more is undefined behavior. In Python, `1 << 64` is valid syntax yet **still out of domain** if the bitset has U = 64.
 
-### 11.3. Dùng số nguyên âm làm bitset không giới hạn
+### 11.3. Using Negative Integers as Unbounded Bitsets
 
-Python biểu diễn NOT theo quy tắc hai bù vô hạn: NOT(0) = -1, có thể được hiểu như vô hạn bit 1 khi kết hợp phép AND. Nếu muốn phủ định trong miền U bit, luôn dùng **validMask** để giới hạn:
+Python defines NOT in infinite-width two's complement: `NOT(0) = -1`, effectively infinite `1` bits under AND. To negate within a U-bit domain, always constrain with **validMask**:
 
 ~~~python
 size = 8
@@ -477,46 +477,46 @@ complement = (~bits) & ((1 << size) - 1)
 assert complement == 0b11110101
 ~~~
 
-### 11.4. Nhầm duyệt bit 1 với duyệt mọi vị trí
+### 11.4. Confusing Set-Bit Iteration with Full-Domain Iteration
 
-Hàm duyệt bằng lowbit trả đúng **các vị trí đang bật**. Nó không trả về trạng thái của những bit 0, không bảo đảm một danh sách dài U và không phù hợp nếu người gọi cần kiểm tra đủ mọi vị trí.
+`lowbit` iteration returns only **enabled positions**. It emits nothing for `0` bits, does not guarantee a U-element output, and does not fit callers expecting states at every index.
 
-### 11.5. Quên che bit thừa ở từ cuối
+### 11.5. Forgetting to Mask Excess Bits in the Final Word
 
-Bitset có U = 70 nhưng lưu bằng hai từ 64 bit sẽ có 58 bit **không thuộc miền** ở từ thứ hai. Sau các phép NOT, nạp dữ liệu nhị phân hoặc gộp bitset, cần đảm bảo những bit này được xóa trước khi đếm/duyệt. Nếu không, kết quả có thể chứa chỉ số lớn hơn 69.
+A bitset with U = 70 stored in two 64-bit words leaves 58 **out-of-domain** bits in the second word. After NOT, loading binary buffers, or merging bitsets, ensure those bits are zeroed before counting or iterating; otherwise, indices past 69 can appear.
 
-### 11.6. Nhầm thứ tự bit với thứ tự byte
+### 11.6. Confusing Bit Order with Byte Order
 
-“Bit i” trong thuật toán là vị trí có trọng số \(2^i\). Cách một từ máy được lưu thành byte trong RAM hoặc gửi qua mạng chịu ảnh hưởng **endianness** và giao thức serialization. Khi trao đổi bitset giữa hệ thống, phải thống nhất số bit logic, cách đánh chỉ số và thứ tự byte; không chỉ gửi vùng nhớ thô rồi giả định các bên hiểu giống nhau.
+"Bit i" in algorithms is the position with weight \(2^i\). How a machine word is laid out as bytes in RAM or over a network involves **endianness** and serialization protocols. When exchanging bitsets across systems, agree on logical bit count, bit indexing, and byte order—never transmit raw memory blindly assuming both sides interpret it identically.
 
-### 11.7. Thay đổi cùng một bitset từ nhiều luồng
+### 11.7. Mutating the Same Bitset from Multiple Threads
 
-Hai luồng cùng set/clear trên **cùng một từ** có thể làm mất cập nhật nếu phép đọc–sửa–ghi không được đồng bộ. Khi dùng bitset chia sẻ trong xử lý đồng thời, cần khóa hoặc các phép toán nguyên tử thích hợp theo thiết kế; phép toán bit về mặt cú pháp không mặc nhiên là một cập nhật nguyên tử.
+Two threads calling set/clear on **the same word** can lose updates if read-modify-write is unsynchronized. When sharing bitsets concurrently, use locks or appropriate atomic operations by design; syntactic bitwise operators are not implicitly atomic updates.
 
-## 12. Lựa chọn cấu trúc dữ liệu cho bài toán cụ thể
+## 12. Choosing a Data Structure for a Specific Problem
 
-| Nhu cầu | Cấu trúc thường phù hợp | Lý do |
+| Requirement | Typically suitable structure | Why |
 | --- | --- | --- |
-| Vài chục cờ trạng thái với ID từ 0 | Một mask 32/64 bit | Set/clear/test và hợp/giao rất gọn |
-| Hàng triệu vị trí liên tiếp, phần lớn có thể bật | Bitset nhiều từ | Dùng gần một bit mỗi vị trí |
-| Miền ID rất lớn nhưng chỉ ít ID xuất hiện | Hash set hoặc bitset thưa | Tránh cấp vùng bit theo U |
-| Cần tra cứu đối tượng theo ID kèm metadata | Hash map | Lưu khóa–giá trị, không chỉ bit trạng thái |
-| Cần duyệt các ID theo thứ tự tăng dần | Bitset với active_indices, hoặc cây có thứ tự | Tùy độ lớn miền, mật độ và loại cập nhật |
-| Các ID là chuỗi dài, không ánh xạ sẵn sang số | Hash set/map; hoặc thêm lớp ánh xạ ID → chỉ số | Bitset cần miền chỉ số xác định |
-| Tập đỉnh đồ thị là số nguyên nhỏ | Bitset có thể làm tập visited | Giảm bộ nhớ so với set trong một số trường hợp |
+| A few dozen status flags with 0-based IDs | Single 32/64-bit mask | Set/clear/test and union/intersection are very compact |
+| Millions of contiguous positions, many possibly set | Multi-word bitset | Roughly one bit per position |
+| Huge ID space with very few active IDs | Hash set or sparse bitset | Avoids allocating U bits |
+| Need to look up objects by ID with metadata | Hash map | Stores key–value pairs, not just boolean flags |
+| Need to iterate IDs in ascending order | Bitset with `active_indices`, or ordered tree | Depends on domain size, density, and update mix |
+| IDs are long strings with no pre-assigned integers | Hash set/map; or add ID → index mapping layer | Bitset requires a dense integer domain |
+| Graph vertices are small integers | Bitset can represent `visited` | Reduces memory vs. a set in dense vertex ranges |
 
-Bitset không thay thế hoàn toàn **mảng**, **bảng băm** hay **đồ thị**. Nó lưu hiệu quả một **tập nhãn boolean trên chỉ số**. Nếu bài toán có giá trị phức tạp, cần quan hệ hoặc cần lưu thứ tự đến của phần tử, các cấu trúc khác vẫn cần thiết.
+A bitset does not completely replace **arrays**, **hash tables**, or **graphs**. It efficiently stores a **boolean membership/flag set over indices**. When values are complex, relational, or insertion-ordered, other structures remain necessary.
 
-## 13. Ví dụ tích hợp: tập đỉnh đã thăm trong duyệt đồ thị
+## 13. Integrated Example: Visited Set in Graph Traversal
 
-Với một đồ thị có đỉnh từ 0 đến U - 1, thuật toán BFS/DFS thường cần tập **visited**. Nếu U biết trước và không quá lớn, có thể dùng bitset để đánh dấu các đỉnh đã đi qua. Queue tiếp tục chịu trách nhiệm thứ tự xử lý BFS, còn bitset chỉ lưu trạng thái đã thăm.
+For a graph with vertices 0 through U - 1, BFS/DFS needs a **visited** set. When U is known and manageable, a bitset marks visited vertices while a queue maintains BFS traversal order.
 
 ~~~python
 from collections import deque
 
 def bfs_with_bitset(graph, start, vertex_count):
     if not 0 <= start < vertex_count:
-        raise ValueError("đỉnh bắt đầu không hợp lệ")
+        raise ValueError("invalid start vertex")
     visited = FixedBitSet(vertex_count)
     pending = deque([start])
     visited.set(start)
@@ -527,7 +527,7 @@ def bfs_with_bitset(graph, start, vertex_count):
         order.append(u)
         for v in graph[u]:
             if not 0 <= v < vertex_count:
-                raise ValueError("đỉnh kề ngoài miền")
+                raise ValueError("adjacent vertex out of range")
             if not visited.test(v):
                 visited.set(v)
                 pending.append(v)
@@ -539,67 +539,67 @@ assert order == [0, 1, 2, 3]
 assert seen == [0, 1, 2, 3]
 ~~~
 
-**Liên hệ độ phức tạp:** BFS trên danh sách kề vẫn duyệt các đỉnh/cạnh với chi phí theo O(V + E) trong mô hình thao tác visited O(1). Dùng bitset nhiều từ thay hash set chủ yếu đổi **biểu diễn tập visited** và chi phí bộ nhớ; không làm biến mất công việc đọc cạnh. Trên Python với integer mask rất dài, chi phí kiểm tra bit có thể phụ thuộc độ dài biểu diễn, nên không được áp dụng O(1) một cách máy móc cho mọi V.
+**Complexity note:** Adjacency-list BFS still inspects vertices and edges in O(V + E) time under an O(1) visited-check model. Swapping a hash set for a multi-word bitset mainly changes the **visited representation** and memory footprint; it does not eliminate edge traversal. With Python huge integer masks, bit test cost scales with mask size, so never apply O(1) mechanically for arbitrary V.
 
-## 14. Bài tập thực hành và gợi ý
+## 14. Practice Exercises and Hints
 
-### Bài 1 — Set, clear và test
+### Exercise 1 — Set, Clear, and Test
 
-Cho mask ban đầu 0b00101010 với miền 8 bit. Thực hiện lần lượt: set(4), clear(1), test(5), test(1). Hãy viết mask nhị phân sau mỗi bước và tập vị trí đang bật.
+Start with mask `0b00101010` in an 8-bit domain. Perform sequentially: `set(4)`, `clear(1)`, `test(5)`, `test(1)`. Write the binary mask and set of enabled positions after each step.
 
-**Gợi ý:** Ban đầu {1, 3, 5}; sau set(4) là {1, 3, 4, 5}; sau clear(1) là {3, 4, 5}. Test(5) đúng và test(1) sai.
+**Hint:** Initially `{1, 3, 5}`; after `set(4)`, `{1, 3, 4, 5}`; after `clear(1)`, `{3, 4, 5}`. `test(5)` is true and `test(1)` is false.
 
-### Bài 2 — Duyệt bằng lowbit
+### Exercise 2 — Iterating with Lowbit
 
-Cho M = 0b10110000. Hãy ghi mỗi giá trị của lowbit và M sau khi xóa bit thấp nhất. Có bao nhiêu vòng lặp?
+Given `M = 0b10110000`, trace `lowbit` and `M` after clearing the lowest set bit at each step. How many loop iterations run?
 
-**Gợi ý:** Các vị trí là 4, 5, 7; số vòng lặp đúng bằng số bit 1, tức 3.
+**Hint:** Positions are 4, 5, 7; iteration count equals the number of `1` bits, which is 3.
 
-### Bài 3 — Dãy bit nhiều từ
+### Exercise 3 — Multi-Word Bit Sequences
 
-Một bitset có U = 130, mỗi từ có 64 bit. Xác định wordIndex và bitOffset cho các vị trí 0, 63, 64, 65 và 129. Có bao nhiêu từ, bao nhiêu bit dư ở từ cuối?
+A bitset has U = 130 with 64-bit words. Find `wordIndex` and `bitOffset` for positions 0, 63, 64, 65, and 129. How many words are needed, and how many excess bits exist in the final word?
 
-**Gợi ý:** Cần ba từ; các offset lần lượt 0, 63, 0, 1, 1. Từ cuối có hai bit hợp lệ, vậy có 62 bit dư.
+**Hint:** Three words; offsets are 0, 63, 0, 1, and 1 respectively. The final word has two valid bits, leaving 62 excess bits.
 
-### Bài 4 — Phủ định trong miền hữu hạn
+### Exercise 4 — Complement in a Finite Domain
 
-Cho U = 6 và M = 0b001011. Hãy tính tập các vị trí **tắt**. Tại sao chỉ viết NOT(M) trong Python là chưa đủ?
+Given U = 6 and `M = 0b001011`, compute the set of **off** positions. Why is `NOT(M)` alone insufficient in Python?
 
-**Gợi ý:** Những bit bật là 0, 1, 3; những bit tắt là 2, 4, 5. Cần AND với validMask = 0b111111 để bỏ các bit ngoài miền.
+**Hint:** On bits are 0, 1, 3; off bits are 2, 4, 5. You must AND with `validMask = 0b111111` to strip out-of-domain bits.
 
-### Bài 5 — So sánh bitset và hash set
+### Exercise 5 — Comparing Bitset and Hash Set
 
-Hai hệ thống có miền ID từ 0 đến 10 triệu. Hệ thống A có phần lớn ID đang bật; hệ thống B chỉ có khoảng 100 ID đang bật. Với cùng nhu cầu set/test/duyệt ID bật, hãy đề xuất cấu trúc cho từng hệ thống và nêu điều kiện cần đo.
+Two systems have IDs from 0 to 10 million. System A has most IDs active; System B has only ~100 IDs active. For set/test/iterate-active-IDs workloads, suggest a structure for each system and name what to measure.
 
-**Gợi ý:** A phù hợp bitset dày; B có thể phù hợp hash set/bitset thưa. Cần xét giới hạn bộ nhớ, tần suất truy vấn, cách ánh xạ ID và chi phí duyệt.
+**Hint:** A suits a dense bitset; B suits a hash set or sparse bitset. Measure memory limits, query rate, ID mapping cost, and iteration overhead.
 
-### Bài 6 — Bảo toàn bất biến
+### Exercise 6 — Preserving Invariants
 
-Viết phép **toggle(i)** cho FixedBitSet và một phép **clear_all()**. Thêm kiểm tra chỉ số và bảo đảm không có bit nào ngoài U được tạo ra.
+Implement `toggle(i)` and `clear_all()` for `FixedBitSet`. Include index validation and ensure no bits beyond U can be turned on.
 
-**Gợi ý:** Toggle dùng XOR với một mask một bit; clear_all có thể đặt _bits thành 0.
+**Hint:** `toggle` uses XOR with a single-bit mask; `clear_all` can reset `_bits` to 0.
 
-### Bài 7 — Duyệt đỉnh trong đồ thị
+### Exercise 7 — Graph Vertex Traversal
 
-Thay visited set của BFS bằng bitset với đỉnh số nguyên liên tiếp. Hãy thử đồ thị có đỉnh không đến được và một chu trình, rồi xác nhận không đỉnh nào được đưa vào queue hai lần.
+Replace BFS's visited set with a bitset for contiguous integer vertices. Test a graph containing unreachable vertices and a cycle, verifying no vertex is enqueued twice.
 
-**Gợi ý:** Đặt visited ngay khi **đưa đỉnh vào queue**, không chờ đến lúc lấy ra, để ngăn thêm lặp trong các cạnh hội tụ.
+**Hint:** Mark `visited` immediately when **enqueuing**, not when dequeuing, to prevent duplicate enqueues along converging edges.
 
-## 15. Checklist trước khi dùng thao tác bit
+## 15. Pre-Flight Checklist for Bit Operations
 
-1. **Miền chỉ số:** U là bao nhiêu, có phải 0-based, mọi i có được kiểm tra không?
-2. **Kiểu và độ rộng:** dùng uint64_t, mảng từ hay integer nhiều độ dài? Có nguy cơ dịch vượt độ rộng không?
-3. **Ý nghĩa mặt nạ:** đang truyền chỉ số i hay giá trị \(1\ll i\)?
-4. **Bất biến:** set/clear/test chỉ tác động bit i; các bit ngoài miền luôn bằng 0?
-5. **Duyệt:** cần mọi vị trí, hay chỉ các bit 1? Chi phí dựa vào U, W hay k?
-6. **Độ phức tạp:** đang giả định phép toán từ máy O(1) hay dùng số nguyên nhiều từ?
-7. **Dữ liệu thưa/dày:** cấp U bit có hợp lý so với hash set lưu k chỉ số?
-8. **Phép NOT:** có che phần bù về đúng U bit khi dùng Python hoặc từ cuối?
-9. **Lưu trữ/truyền tải:** đã thống nhất thứ tự byte, chỉ số bit và kích thước logic?
-10. **Cập nhật đồng thời:** có cơ chế đồng bộ nếu nhiều luồng cùng đổi một từ dữ liệu?
+1. **Index domain:** What is U, is it 0-based, and is every `i` validated?
+2. **Types and widths:** Using `uint64_t`, word array, or arbitrary-length integer? Any risk of shifting past type width?
+3. **Mask meaning:** Passing index `i` or value \(1\ll i\)?
+4. **Invariants:** Do `set`/`clear`/`test` affect only bit `i` while out-of-domain bits remain 0?
+5. **Iteration:** Need all positions, or only `1` bits? Does cost scale with U, W, or k?
+6. **Complexity:** Assuming O(1) machine-word ops or using multi-word integers?
+7. **Sparse vs. dense:** Is allocating U bits justified relative to a hash set of k indices?
+8. **NOT operation:** Is complement masked to U bits in Python or final words?
+9. **Storage/wire:** Have byte order, bit indexing, and logical length been agreed upon?
+10. **Concurrent updates:** Is synchronization present if multiple threads modify the same word?
 
-## 16. Tự đánh giá và tổng kết
+## 16. Self-Review and Summary
 
-Hãy tự trả lời: Vì sao OR dùng để set và AND với NOT dùng để clear? Tại sao lặp theo lowbit chỉ cần k lượt xử lý bit nhưng duyệt bitset nhiều từ vẫn có thể tốn O(W + k)? Vì sao một integer mask trong Python không đương nhiên có chi phí thao tác O(1) khi U rất lớn? Khi nào hash set phù hợp hơn một bitset dày?
+Answer for yourself: Why does OR set while AND-NOT clears? Why does `lowbit` iteration take k bit steps yet multi-word bitset traversal still costs O(W + k)? Why does a Python integer mask not automatically give O(1) operations when U is huge? When does a hash set outperform a dense bitset?
 
-**Kết luận:** Đặt, xóa và kiểm tra bit là các phép cập nhật **cục bộ một vị trí**; duyệt bit đang bật có thể thực hiện bằng cách quét miền hoặc liên tiếp loại bỏ **bit 1 thấp nhất**. Khi giữ đúng bất biến về **chỉ số, độ rộng và bit dư**, bitset có thể biểu diễn các tập trạng thái gọn và hỗ trợ nhiều phép toán tập hợp hiệu quả. Lựa chọn giữa mask một từ, bitset nhiều từ và hash set cần dựa trên **U, k, loại thao tác, mô hình thời gian và giới hạn bộ nhớ** của bài toán.
+**Conclusion:** Setting, clearing, and testing bits are **localized single-position updates**; iterating over set bits can scan the domain or repeatedly strip the **lowest `1` bit**. When invariants over **indices, widths, and excess bits** hold, bitsets represent state sets compactly and power fast bulk set operations. Choosing among a single-word mask, multi-word bitset, and hash set must weigh **U, k, operation mix, time model, and memory limits**.

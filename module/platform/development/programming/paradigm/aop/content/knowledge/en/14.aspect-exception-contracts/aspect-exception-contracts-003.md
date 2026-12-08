@@ -1,28 +1,28 @@
-# Giữ nguyên hoặc chuyển đổi ngoại lệ có chủ đích trong AOP
+# Preserving or Intentionally Translating Exceptions in AOP
 
-## 1. Ngoại lệ là một phần của hợp đồng
+## 1. Exceptions Are Part of the Contract
 
-Trong **lập trình hướng khía cạnh (Aspect-Oriented Programming – AOP)**, *advice* có thể quan sát hoặc bao quanh một **join point** được **pointcut** lựa chọn. Khi phương thức thành công, caller nhận **giá trị trả về**; khi thất bại, caller nhận **ngoại lệ** hoặc một cách biểu diễn thất bại khác. Cả hai cùng thuộc **hợp đồng hành vi**.
+In **Aspect-Oriented Programming (AOP)**, *advice* can observe or wrap a **join point** selected by a **pointcut**. When a method succeeds, the caller receives a **return value**; when it fails, the caller receives an **exception** or another failure representation. Both belong to the **behavioral contract**.
 
-Một aspect có thể ghi nhận lỗi, truyền tiếp nguyên trạng, đổi lỗi hạ tầng thành lỗi domain, thử lại hoặc trả kết quả dự phòng. Nhưng việc “bắt được exception” **không tạo quyền thay đổi ngữ nghĩa của API tùy ý**. Nếu method vốn báo `IOException` mà advice biến thành `null` hoặc một exception khác không được hợp đồng chấp nhận, caller có thể xử lý sai dữ liệu, sai quyền hoặc sai trạng thái giao dịch.
+An aspect may record an error, propagate it as-is, translate an infrastructure error into a domain error, retry, or return a fallback result. However, merely "catching an exception" **does not grant license to change the API's semantics arbitrarily**. If a method normally reports `IOException` and an advice turns it into `null` or an exception not accepted by the contract, the caller may mishandle data, permissions, or transaction state.
 
-**Nguyên tắc:** **Giữ nguyên ngoại lệ gốc** là lựa chọn mặc định khi không có lý do cụ thể để thay. **Chuyển đổi** chỉ nên xảy ra tại ranh giới trừu tượng có chính sách rõ, giữ được chẩn đoán, kiểu dữ liệu và những điều caller có quyền kỳ vọng.
+**Rule:** **Preserving the original exception** is the default choice when there is no specific reason to change it. **Translation** should occur only at an abstraction boundary with an explicit policy, preserving diagnostics, types, and what the caller is entitled to expect.
 
-> Bài này trình bày **AOP cơ bản và nâng cao nói chung**, không phụ thuộc bất kỳ công cụ cụ thể nào. “Around”, “after-throwing”, “proceed”, “method call/execution” là khái niệm AOP; API và quyền thay đổi outcome của từng công cụ có thể khác. Java 17+ được dùng để minh họa những giới hạn kiểu ngoại lệ có thể kiểm chứng.
+> This lesson presents **general basic and advanced AOP**, independent of any specific tool. "Around", "after-throwing", "proceed", and "method call/execution" are AOP concepts; APIs and permissions to alter outcomes vary by tool. Java 17+ is used to demonstrate verifiable exception type constraints.
 
-## 2. Năm quyết định khác nhau đối với một Throwable
+## 2. Five Distinct Decisions for a Throwable
 
-| Quyết định | Outcome tới caller | Khi phù hợp |
+| Decision | Outcome to Caller | When Appropriate |
 | --- | --- | --- |
-| **Preserve** | Chính ngoại lệ gốc được throw | Lỗi vẫn đúng contract, advice chỉ quan sát |
-| **Observe and rethrow** | Lỗi gốc sau khi log/metric/audit | Giữ failure semantics, thêm observability |
-| **Translate / map** | Ngoại lệ mới có ngữ nghĩa khác, chứa `cause` gốc | Đi qua ranh giới storage → domain hoặc domain → API |
-| **Recover** | Giá trị fallback hợp lệ thay cho exception | Contract cho phép phục hồi từ loại lỗi cụ thể |
-| **Retry** | Nhiều lần `proceed` rồi return/throw cuối | Lỗi tạm thời, thao tác an toàn lặp, có giới hạn |
+| **Preserve** | The exact original exception is thrown | Error still fits contract; advice only observes |
+| **Observe and rethrow** | Original error after logging/metrics/audit | Keeps failure semantics, adds observability |
+| **Translate / map** | New exception with different semantics, holding original `cause` | Crossing storage -> domain or domain -> API boundary |
+| **Recover** | Valid fallback value instead of exception | Contract allows recovery from a specific error type |
+| **Retry** | Multiple `proceed` calls then final return/throw | Transient error, safe repeatable operation, bounded |
 
-Một advice cũng có thể **chủ động ném lỗi mới** để chặn thao tác theo policy, nhưng đó là loại quyết định khác với việc target đã ném lỗi và advice chỉ đang xử lý nó.
+An advice can also **proactively throw a new error** to block an operation per policy, which is a different decision from the target having thrown an error that the advice is handling.
 
-### Mô hình outcome
+### Outcome Model
 
 ```text
                    proceed()
@@ -39,35 +39,35 @@ Một advice cũng có thể **chủ động ném lỗi mới** để chặn tha
              Final outcome to caller
 ```
 
-Việc thay `Throw(error)` bằng `Return(value)` là một thay đổi lớn của **hợp đồng nghiệp vụ**, ngay cả khi `value` đúng Java type.
+Replacing `Throw(error)` with `Return(value)` is a major change to the **business contract**, even when `value` has the right Java type.
 
-## 3. Đọc hợp đồng của phương thức trước khi xử lý exception
+## 3. Read the Method's Contract Before Handling Exceptions
 
-Xét:
+Consider:
 
 ```java
-// Khai báo minh họa, không phải chương trình độc lập.
+// Illustrative declaration, not a standalone program.
 String readDocument(String id) throws java.io.IOException;
 ```
 
-Caller có thể dựa vào các điều kiện: dữ liệu trả về phải hợp lệ; lỗi I/O được truyền bằng `IOException` hoặc subtype; một tài liệu không tồn tại có thể có nghĩa riêng; side effect không được giả vờ hoàn tất.
+Callers may rely on conditions such as: returned data must be valid; I/O errors are propagated as `IOException` or a subtype; a nonexistent document may have a specific meaning; side effects must not pretend to have completed.
 
-**`throws` chỉ mô tả một phần contract.** Java checked exception kiểm tra compile-time cho một số loại lỗi; nó không mô tả đầy đủ nullability, semantic fallback, tính idempotent hay lỗi runtime.
+**`throws` describes only part of the contract.** Java checked exceptions perform compile-time checking for certain error types; they do not fully describe nullability, semantic fallbacks, idempotency, or runtime errors.
 
-| Nhóm Throwable | Ví dụ | Lưu ý |
+| Throwable Group | Examples | Notes |
 | --- | --- | --- |
-| Checked exception | `IOException`, `SQLException` | Cần tính tương thích với declared throws và caller |
-| Unchecked exception | `IllegalArgumentException`, `IllegalStateException` | Không cần kê `throws`, nhưng vẫn thuộc behavior contract |
-| Error | `OutOfMemoryError`, `LinkageError` | Không nên recover thành success trong một catch tổng quát |
+| Checked exception | `IOException`, `SQLException` | Must remain compatible with declared throws and callers |
+| Unchecked exception | `IllegalArgumentException`, `IllegalStateException` | Need not be listed in `throws`, yet still part of behavioral contract |
+| Error | `OutOfMemoryError`, `LinkageError` | Should not be recovered into success inside a broad catch |
 
-Đừng dùng `catch (Throwable)` để biến mọi `Error` thành giá trị dự phòng. Một around advice có thể bắt `Throwable` nhằm **cleanup và rethrow đúng object**, nhưng quyền quan sát rộng không có nghĩa mọi lỗi đều phục hồi an toàn.
+Do not use `catch (Throwable)` to turn every `Error` into a fallback value. An around advice may catch `Throwable` to **clean up and rethrow the exact object**, but broad observation scope does not mean every error is safe to recover from.
 
-## 4. Giữ nguyên bằng `throw original`
+## 4. Preserving via `throw original`
 
-Một advice chỉ quan sát thất bại có thể viết:
+An advice that only observes failures can be written as:
 
 ```java
-// Pseudocode của around advice; proceed là API giả định của AOP engine.
+// Pseudocode for around advice; proceed is a hypothetical AOP engine API.
 try {
     return proceed();
 } catch (Throwable original) {
@@ -76,32 +76,32 @@ try {
 }
 ```
 
-Nếu `recordFailure` không ném lỗi khác, `throw original` bảo toàn:
+Provided `recordFailure` throws no other error, `throw original` preserves:
 
-- Loại Throwable và object identity.
-- Message và `cause`.
-- Stack trace đã gắn với original.
-- Danh sách suppressed exceptions.
-- Metadata riêng trên Throwable object.
+- Throwable type and object identity.
+- Message and `cause`.
+- Stack trace attached to `original`.
+- List of suppressed exceptions.
+- Custom metadata on the Throwable object.
 
-Không tạo exception mới chỉ để thêm một đoạn message nếu caller đang cần đúng subtype hoặc identity gốc.
+Do not create a new exception merely to add a message prefix if callers need the exact original subtype or identity.
 
-### Những phép biến đổi khác nhau
+### Different Transformations
 
 ```java
-// Minh họa đặt trong scope thích hợp.
-throw original; // Giữ chính object gốc.
+// Illustration placed in an appropriate scope.
+throw original; // Keeps the exact original object.
 
-// Các biểu thức sau CHỈ nên dùng khi có quyết định mapping rõ:
+// The following expressions should ONLY be used under an explicit mapping decision:
 // throw new IOException("mapped", original);
 // throw new IllegalStateException("domain failure", original);
 ```
 
-`new IOException("mapped", original)` giữ cause nhưng tạo **object exception mới** với stack trace của điểm mapping. `new IllegalStateException(...)` còn đổi nhóm checked/unchecked mà caller nhìn thấy.
+`new IOException("mapped", original)` retains the cause yet creates a **new exception object** with the stack trace of the mapping site. `new IllegalStateException(...)` also changes the checked/unchecked category seen by the caller.
 
-**Không nhầm “có cause” với “không đổi ngoại lệ”.**
+**Do not confuse "has a cause" with "exception unchanged".**
 
-## 5. Ghi log rồi truyền tiếp: phân biệt observability và outcome
+## 5. Log Then Propagate: Distinguish Observability from Outcome
 
 ```text
 Target throws IOException
@@ -113,17 +113,17 @@ Advice records event
 Caller receives IOException
 ```
 
-Một logging advice đúng kiểu quan sát **không bắt buộc làm thay đổi** return/throw. Nhưng bản thân logger hoặc audit sink có thể ném lỗi. Nếu nó thất bại ở `catch` hoặc `finally`, caller có thể thấy lỗi sink **thay vì ngoại lệ target**.
+A properly observational logging advice **does not need to alter** the return/throw. Yet the logger or audit sink itself can throw an error. If it fails inside `catch` or `finally`, the caller may see the sink's error **instead of the target's exception**.
 
-Hãy có chính sách:
+Define policies:
 
-- Với metric/log phụ trợ, có thể cần cô lập lỗi sink theo contract.
-- Với audit bắt buộc, lỗi audit có thể phải làm thao tác thất bại.
-- Không im lặng nuốt mọi Throwable, nhất là lỗi nghiêm trọng.
-- Không log argument/return chứa mật khẩu, token hoặc dữ liệu nhạy cảm một cách vô điều kiện.
-- Ghi riêng **lỗi gốc** và **lỗi ghi nhận** khi chẩn đoán.
+- For auxiliary metrics/logs, isolating sink errors may be appropriate per contract.
+- For mandatory auditing, an audit failure may need to fail the operation.
+- Do not silently swallow all `Throwable`s, especially critical errors.
+- Do not unconditionally log arguments/returns containing passwords, tokens, or sensitive data.
+- Record the **original error** and the **recording error** separately for diagnostics.
 
-### `finally` không bảo đảm preserve nếu chính nó throw
+### `finally` Does Not Guarantee Preservation If Itself Throws
 
 ```text
 Target throws OriginalError
@@ -133,11 +133,11 @@ finally cleanup throws CleanupError
 Caller may receive CleanupError
 ```
 
-**Dù có `finally`, outcome vẫn có thể bị thay đổi.** Cần thiết kế cleanup đúng, tránh che thất bại chính bằng một lỗi phụ không mong đợi.
+**Even with `finally`, the outcome can still change.** Design cleanup carefully to avoid masking the primary failure with an unexpected secondary error.
 
-## 6. Translation tại đúng abstraction boundary
+## 6. Translation at the Right Abstraction Boundary
 
-Một chuyển đổi hợp lý:
+A reasonable translation:
 
 ```text
 Storage method
@@ -145,24 +145,24 @@ Storage method
 Domain boundary
   -> DocumentUnavailableException(cause=IOException)
 Application caller
-  -> xử lý "tài liệu chưa thể truy cập"
+  -> handles "document currently unavailable"
 ```
 
-Một domain caller có thể không nên phụ thuộc vào chi tiết filesystem hoặc driver. Nhưng conversion phải có policy rõ:
+A domain caller should perhaps not depend on filesystem or driver details. Still, conversion needs a clear policy:
 
-1. Lỗi gốc nào thuộc category này?
-2. Exception mới thể hiện ý nghĩa nghiệp vụ gì?
-3. Caller biết bắt loại mới không?
-4. Có cần giữ subtype phân biệt not-found, timeout, access-denied?
-5. Cause chain có còn nguyên không?
-6. Error code/retryability có được bảo toàn?
-7. Message public có lộ thông tin hạ tầng không?
-8. Có aspect nào đã map trước đó không?
+1. Which original errors belong to this category?
+2. What business meaning does the new exception express?
+3. Does the caller know to catch the new type?
+4. Is it necessary to keep subtypes distinguishing not-found, timeout, and access-denied?
+5. Is the cause chain intact?
+6. Are error codes/retryability preserved?
+7. Does the public message leak infrastructure details?
+8. Has an inner aspect already mapped the error earlier?
 
-### Mapping tốt giữ `cause`
+### Good Mapping Preserves `cause`
 
 ```java
-// Ví dụ Java trong method được phép throws IOException.
+// Java example inside a method permitted to throw IOException.
 try {
     return storageRead();
 } catch (java.io.IOException original) {
@@ -172,63 +172,63 @@ try {
 }
 ```
 
-Hàm `storageRead()` là hàm nghiệp vụ giả định; đoạn trên minh họa phép translation, chưa phải một chương trình độc lập. `getCause()` trên exception mới dẫn về original.
+`storageRead()` is a hypothetical business function; the snippet illustrates translation and is not a standalone program. `getCause()` on the new exception points back to `original`.
 
-**Đừng chỉ copy chuỗi `original.getMessage()` rồi bỏ object Throwable.** Message có thể đổi theo locale hoặc version và không thay được cause.
+**Do not merely copy the string `original.getMessage()` and drop the Throwable object.** Messages vary by locale or version and cannot replace the cause.
 
-## 7. Duy trì subtype và phân loại lỗi
+## 7. Maintaining Subtypes and Error Classification
 
-`FileNotFoundException` là subtype của `IOException`. Nếu map tất cả `IOException` thành superclass `IOException` mới:
+`FileNotFoundException` is a subtype of `IOException`. If you map all `IOException`s into a new `IOException` superclass:
 
-- Caller vẫn có thể bắt `IOException`.
-- Nhưng caller bắt riêng `FileNotFoundException` có thể không còn bắt được loại đã phát sinh từ target.
-- Các policy retry và metric dựa vào subtype có thể thay đổi.
+- Callers can still catch `IOException`.
+- However, callers catching `FileNotFoundException` specifically will no longer catch the type originated by the target.
+- Retry policies and metrics keyed on subtype may change behavior.
 
-Giữ cùng superclass **không nhất thiết giữ nguyên hợp đồng chi tiết**. Nếu domain cần phân biệt not-found, forbidden, transient outage và corrupt data, mapping nên giữ phân biệt ấy bằng một taxonomy rõ.
+Keeping the same superclass **does not necessarily preserve the detailed contract**. If the domain needs to distinguish not-found, forbidden, transient outage, and corrupt data, mapping should preserve those distinctions using an explicit taxonomy.
 
-Không phân loại theo `getMessage().contains("timeout")` nếu có type/error code đáng tin cậy; chuỗi message không phải giao thức ổn định.
+Do not classify via `getMessage().contains("timeout")` when reliable types or error codes exist; message strings are not stable protocols.
 
-## 8. `cause` và suppressed exceptions
+## 8. `cause` and Suppressed Exceptions
 
-**Cause chain** mô tả quan hệ “ngoại lệ mới được tạo vì lỗi nào”. **Suppressed exceptions** mô tả những lỗi bổ sung, thường thấy khi dọn resource bằng `try-with-resources`.
+The **cause chain** describes "which underlying error caused this new exception to be created". **Suppressed exceptions** describe additional errors, commonly seen when closing resources in `try-with-resources`.
 
 ```java
-// Ví dụ ý tưởng; Resource là AutoCloseable do ứng dụng định nghĩa.
+// Conceptual example; Resource is an application-defined AutoCloseable.
 try (Resource resource = open()) {
     work(resource);
-} // Nếu work và close đều lỗi, close có thể được suppressed.
+} // If both work and close fail, close's error may be suppressed.
 ```
 
-Nếu mapping tạo `DomainError(message, original)`, suppressed exception gắn với `original` vẫn có thể được truy vết **qua cause chain**. Không mặc định `mapped.getSuppressed()` tự chứa cùng danh sách với `original.getSuppressed()`.
+If mapping constructs `DomainError(message, original)`, suppressed exceptions attached to `original` can still be traced **through the cause chain**. Do not assume `mapped.getSuppressed()` automatically contains the same array as `original.getSuppressed()`.
 
-Một phép chuyển đổi giữ cause nhưng **không tự đảm bảo** cùng object identity hay suppressed trực tiếp. Khi cần thông tin chẩn đoán, đọc đúng từng tầng Throwable; đừng tự copy/cắt chuỗi stack trace.
+A translation preserving cause **does not automatically preserve** object identity or direct suppressed errors. For diagnostics, inspect each Throwable layer properly; do not manually copy/truncate stack trace strings.
 
-## 9. Khả năng thay lỗi của từng loại advice
+## 9. Error-Modification Capabilities of Each Advice Type
 
-| Advice | Thích hợp | Điều không nên mặc định |
+| Advice | Suitable For | What Not to Assume |
 | --- | --- | --- |
-| Before | Precondition, policy chặn trước | Đã có lỗi target để quan sát |
-| After-returning | Quan sát thành công | Có thể thay lỗi target bằng return bất kỳ |
-| After-throwing | Log/metric/phân loại lỗi ném ra | Có thể suppress lỗi chỉ bằng `return` của advice |
-| After/finally | Dọn context, đo duration | Cleanup không bao giờ làm thay outcome |
-| Around | Bao quanh `proceed`, preserve/map/recover/retry nếu được hỗ trợ | Mọi engine cho thay return/checked exception vô hạn |
+| Before | Preconditions, pre-call blocking policies | That a target error already exists to observe |
+| After-returning | Observing success | That it can replace a target error with an arbitrary return |
+| After-throwing | Logging/metrics/classifying thrown errors | That it can suppress an error simply by returning from advice |
+| After/finally | Cleaning context, measuring duration | That cleanup never alters the outcome |
+| Around | Wrapping `proceed`, preserve/map/recover/retry if supported | That every engine allows unrestricted return/checked-exception replacement |
 
-**After-throwing thường chỉ được quyền quan sát lỗi**, còn **around** hay hook điều khiển outcome mới phù hợp khi cần biến throw thành return. Có engine cho advice ném exception mới; khả năng cụ thể phải kiểm theo công cụ.
+**After-throwing usually only gets observation rights on errors**, whereas **around** or outcome-controlling hooks are suited when turning a throw into a return. Some engines allow advice to throw a new exception; exact capabilities must be verified against the tool.
 
-**Thứ tự advice** cũng ảnh hưởng: nếu một outer around không `proceed`, những advice bên trong có thể không chạy và target có thể chưa hề phát sinh lỗi.
+**Advice ordering** also matters: if an outer around skips `proceed`, inner advices may not execute and the target may never have thrown an error.
 
-## 10. Ví dụ Java 17+ chạy được: preserve, map, recover và sai checked contract
+## 10. Runnable Java 17+ Example: Preserve, Map, Recover, and Checked Contract Violation
 
-Ví dụ dùng **Java Dynamic Proxy** để mô phỏng interceptor AOP, không dùng thư viện ngoài. Nó làm rõ:
+This example uses a **Java Dynamic Proxy** to simulate an AOP interceptor without external libraries. It demonstrates:
 
-- **PRESERVE:** caller nhận đúng object `IOException` gốc.
-- **MAP_IO:** tạo `IOException` mới, giữ nguyên `cause`.
-- **RECOVER_MISSING:** chỉ phục hồi loại lỗi tài liệu không tồn tại bằng một `String` dự phòng.
-- **BAD_CHECKED:** handler ném `SQLException` không thuộc declared throws; Java Dynamic Proxy bọc thành `UndeclaredThrowableException`.
+- **PRESERVE:** the caller receives the exact original `IOException` object.
+- **MAP_IO:** creates a new `IOException`, preserving `cause`.
+- **RECOVER_MISSING:** recovers only the missing-document error type with a fallback `String`.
+- **BAD_CHECKED:** handler throws `SQLException`, which is outside declared throws; Java Dynamic Proxy wraps it in `UndeclaredThrowableException`.
 
-`BAD_CHECKED` là tình huống **cố tình vi phạm** để học về contract, không phải phương pháp triển khai nên dùng.
+`BAD_CHECKED` is an **intentional violation** for learning about contracts, not an implementation pattern to use.
 
-### 10.1. Tệp `AdviceExceptionContractDemo.java`
+### 10.1. File `AdviceExceptionContractDemo.java`
 
 ```java
 import java.io.FileNotFoundException;
@@ -379,14 +379,14 @@ public class AdviceExceptionContractDemo {
 }
 ```
 
-### 10.2. Biên dịch và chạy
+### 10.2. Compile and Run
 
 ```bash
 javac --release 17 -encoding UTF-8 AdviceExceptionContractDemo.java
 java AdviceExceptionContractDemo
 ```
 
-**Standard output đã được đối chiếu bằng JDK:**
+**Standard output verified against the JDK:**
 
 ```text
 == preserve ==
@@ -428,63 +428,63 @@ caller wrapper UndeclaredThrowableException
 caller underlying SQLException
 ```
 
-### 10.3. Đọc nhánh preserve
+### 10.3. Reading the Preserve Branch
 
-`Documents.load("same")` ném **`SENTINEL`**. Reflection bọc lỗi target bằng `InvocationTargetException`; handler lấy `wrapped.getCause()` rồi `throw original`. Vì caller method khai báo `throws IOException`, proxy truyền Throwable `IOException` phù hợp. Phép so sánh `error == SENTINEL` trả `true`.
+`Documents.load("same")` throws **`SENTINEL`**. Reflection wraps the target error in `InvocationTargetException`; the handler retrieves `wrapped.getCause()` and executes `throw original`. Because the caller method declares `throws IOException`, the proxy passes the matching `IOException` Throwable through. The identity check `error == SENTINEL` returns `true`.
 
-**SENTINEL chỉ dùng cho bài kiểm thử identity.** Trong sản xuất, không nên tái sử dụng một object Throwable chung cho những lỗi độc lập vì stack trace/state/diagnostics có thể gây nhầm.
+**`SENTINEL` is only for identity testing.** In production, do not reuse a shared Throwable instance across independent failures because stack traces, state, and diagnostics would become misleading.
 
-### 10.4. Đọc nhánh mapping
+### 10.4. Reading the Mapping Branch
 
-Policy `MAP_IO` nhận `IOException("offline")` và tạo `IOException("mapped storage failure", original)`. `IOException` mới vẫn phù hợp declared throws, nhưng **khác object gốc**. `getCause()` dẫn về lỗi ban đầu, giúp caller/diagnostics biết nguyên nhân.
+Policy `MAP_IO` receives `IOException("offline")` and creates `IOException("mapped storage failure", original)`. The new `IOException` still satisfies declared throws, yet is a **different object from the original**. `getCause()` points to the initial error, helping callers/diagnostics identify the root cause.
 
-### 10.5. Đọc nhánh recover
+### 10.5. Reading the Recover Branch
 
-`FileNotFoundException` là subtype của `IOException`. Advice chỉ recover khi error đúng subtype và method có tên `load`, rồi trả `"DEFAULT"`. Đây là một **quyết định nghiệp vụ giả định**. Nếu contract coi “thiếu tài liệu” là lỗi bắt buộc hoặc fallback có thể gây hiểu nhầm, policy này **không được dùng**, dù Java type vẫn hợp lệ.
+`FileNotFoundException` is a subtype of `IOException`. The advice recovers only when the error is that exact subtype and the method is named `load`, returning `"DEFAULT"`. This is a **hypothetical business decision**. If the contract treats "missing document" as a mandatory failure or a fallback could mislead callers, this policy **must not be used**, even though the Java type remains valid.
 
-### 10.6. Đọc nhánh sai checked exception
+### 10.6. Reading the Bad Checked Exception Branch
 
-Policy `BAD_CHECKED` cố ném `SQLException` từ handler cho `DocumentPort.load`. Method interface chỉ khai báo `throws IOException`, không khai báo `SQLException`. **Java Dynamic Proxy** sẽ bọc checked exception không được khai báo tương thích trong `UndeclaredThrowableException`.
+Policy `BAD_CHECKED` attempts to throw `SQLException` from the handler for `DocumentPort.load`. The interface method only declares `throws IOException`, not `SQLException`. **Java Dynamic Proxy** wraps an undeclared, incompatible checked exception in `UndeclaredThrowableException`.
 
-Đây là **quy tắc của Java Dynamic Proxy**, không phải lời khẳng định mọi kỹ thuật bytecode weaving có cùng cách bọc. Cần kiểm thử engine/interceptor thực tế.
+This is a **rule of Java Dynamic Proxy**, not a claim that every bytecode-weaving technique wraps in the exact same way. Test your actual engine/interceptor.
 
-### 10.7. Vì sao `finally` xuất hiện trên mọi đường?
+### 10.7. Why Does `finally` Appear on Every Path?
 
-`finally` của handler chạy khi target return, khi propagate/map và khi recover. Nó chỉ in log để minh họa. Nếu `finally` ném một exception khác, Throwable caller thấy có thể bị thay — do đó code sản xuất phải thiết kế cleanup và logging failure policy có chủ đích.
+The handler's `finally` runs when the target returns, when propagating/mapping, and when recovering. It only logs for illustration. If `finally` throws another exception, the Throwable seen by the caller can be replaced—so production code must design cleanup and logging failure policies intentionally.
 
-### 10.8. Giới hạn demo
+### 10.8. Demo Limitations
 
-Đây là proxy trên interface. **Lời gọi trực tiếp vào target bỏ qua handler**. Ví dụ không triển khai pointcut DSL, không weave bytecode target, không retry, không xử lý async completion. Nó chứng minh contract trong một cơ chế Java SE cụ thể, không đại diện mọi engine AOP.
+This is an interface proxy. **Direct calls to the target bypass the handler**. The example does not implement a pointcut DSL, weave target bytecode, retry, or handle async completion. It demonstrates the contract in one specific Java SE mechanism rather than representing every AOP engine.
 
-## 11. Checked exception và giới hạn của API
+## 11. Checked Exceptions and API Boundaries
 
-`String load(String) throws IOException` cho phép caller bắt `IOException` và subtype. Một handler khai báo `throws Throwable` **không tự mở rộng danh sách checked exceptions** của method interface.
+`String load(String) throws IOException` allows callers to catch `IOException` and its subtypes. A handler declaring `throws Throwable` **does not automatically expand the list of checked exceptions** on the interface method.
 
-Trong Java:
+In Java:
 
-- `IOException` có thể được ném từ `load`.
-- `FileNotFoundException` có thể được ném vì thuộc `IOException`.
-- `SQLException` không thuộc hệ `IOException`.
-- `RuntimeException`/`Error` không phải declared checked exceptions.
-- Override method chịu quy tắc Java riêng về danh sách checked exceptions được khai báo.
-- Caller có thể viết `catch` cho subtype có ý nghĩa cụ thể.
+- `IOException` may be thrown from `load`.
+- `FileNotFoundException` may be thrown because it extends `IOException`.
+- `SQLException` is not in the `IOException` hierarchy.
+- `RuntimeException`/`Error` are not declared checked exceptions.
+- Overriding methods are subject to Java's own rules on declared checked exception lists.
+- Callers may write `catch` blocks for meaningful subtypes.
 
-Nếu map `FileNotFoundException` thành superclass `IOException` khác, caller bắt subtype có thể ngừng hoạt động như trước. **Phải phân biệt hợp lệ tại proxy boundary với bảo toàn toàn bộ contract đã được tài liệu hóa.**
+If `FileNotFoundException` is mapped to a generic `IOException` superclass, callers catching the subtype may stop working as before. **Distinguish validity at the proxy boundary from preserving the entire documented contract.**
 
-## 12. Wrapper exception: unwrap có chọn lọc
+## 12. Wrapper Exceptions: Unwrap Selectively
 
-| Wrapper | Nơi thường gặp | Cần lưu ý |
+| Wrapper | Where Commonly Seen | Caveats |
 | --- | --- | --- |
-| `InvocationTargetException` | `Method.invoke` hoặc constructor reflection | `getCause()` là Throwable target thực sự ném |
-| `UndeclaredThrowableException` | Java Dynamic Proxy với checked exception ngoài declared throws | `getUndeclaredThrowable()` lấy lỗi bên trong |
-| `ExecutionException` | `Future.get()` | Lỗi tác vụ nằm trong `getCause()` |
-| `CompletionException` | Completion stage hoặc `join()` | Có thể là lớp bọc cho thất bại async |
-| Domain exception wrapper | Một boundary do ứng dụng quy định | Có thể là chính hợp đồng public, không nên tự unwrap để bỏ domain semantics |
+| `InvocationTargetException` | `Method.invoke` or reflective constructor | `getCause()` is the Throwable actually thrown by the target |
+| `UndeclaredThrowableException` | Java Dynamic Proxy with checked exception outside declared throws | `getUndeclaredThrowable()` retrieves the underlying error |
+| `ExecutionException` | `Future.get()` | Task failure is inside `getCause()` |
+| `CompletionException` | Completion stages or `join()` | May wrap async failures |
+| Domain exception wrapper | An application-defined boundary | May itself be the public contract; do not blindly unwrap and lose domain semantics |
 
-Một helper Reflection hợp lý:
+A reasonable Reflection helper:
 
 ```java
-// Ví dụ minh họa Java, đặt ở class phù hợp.
+// Illustrative Java example, placed in an appropriate class.
 static Object invokeTarget(
         java.lang.reflect.Method method,
         Object target, Object[] args) throws Throwable {
@@ -496,12 +496,12 @@ static Object invokeTarget(
 }
 ```
 
-Không viết quy tắc chung “lặp `getCause()` tới tận cuối rồi ném root cause” cho mọi boundary. Wrapper có thể mang **ngữ nghĩa contract**, và unwrap hết có thể đổi taxonomy caller nhận. Lỗi do chính Reflection sai quyền truy cập/đối số cũng phải được phân biệt với lỗi target.
+Do not write a blanket rule "loop `getCause()` to the very end and throw the root cause" across every boundary. Wrappers can carry **contract semantics**, and unwrapping all the way down can alter the taxonomy callers receive. Reflection errors from bad access or invalid arguments must also be distinguished from target errors.
 
-## 13. Không nuốt lỗi bằng fallback tùy tiện
+## 13. Do Not Swallow Errors with Arbitrary Fallbacks
 
 ```java
-// Pseudocode KHÔNG khuyến nghị.
+// Pseudocode NOT recommended.
 try {
     return proceed();
 } catch (Exception ignored) {
@@ -509,38 +509,38 @@ try {
 }
 ```
 
-Những vấn đề có thể xảy ra:
+Possible issues:
 
-- `null` vi phạm contract non-null.
-- Method trả primitive có thể gây lỗi unboxing.
-- Lỗi mất quyền hoặc hạ tầng offline bị hiểu thành “không có dữ liệu”.
-- Side effects có thể đã chạy nhưng caller tưởng thành công.
-- Monitoring không thấy lỗi, stack trace bị mất.
-- Một ngoại lệ từ logger/cleanup vẫn có thể che hoặc tạo lỗi khác.
+- `null` violates non-null contracts.
+- Primitive-returning methods can suffer unboxing failures.
+- Permission errors or offline infrastructure are misinterpreted as "no data".
+- Side effects may have run while the caller assumes success.
+- Monitoring sees no error, and stack traces are lost.
+- An exception from a logger/cleanup can still mask or create another error.
 
-Một fallback hợp lý chỉ được áp dụng **cho loại lỗi và method cụ thể**, với dữ liệu dự phòng được xác thực. Trả `Optional.empty()` chỉ đúng nếu “không tìm thấy” là trạng thái hợp lệ, không phải cách che mọi lỗi kết nối.
+A sound fallback applies **only to specific error types and methods**, with validated fallback data. Returning `Optional.empty()` is right only if "not found" is a valid state, not as a way to hide every connectivity error.
 
-## 14. Phân loại lỗi theo ngữ nghĩa nghiệp vụ
+## 14. Classifying Errors by Business Semantics
 
-Những loại lỗi cần được phân biệt:
+These error categories should be kept distinct:
 
-1. **Validation:** input hoặc invariant sai; thường không retry.
-2. **Not-found:** resource không tồn tại; có thể map hoặc recover theo contract.
-3. **Authorization/security:** bị từ chối; không recover thành “cho phép”.
-4. **Transient infrastructure:** có thể retry sau backoff nếu thao tác idempotent.
-5. **Permanent infrastructure:** cấu hình/permission/format sai, retry vô ích.
-6. **Programming bug:** cast sai, trạng thái null bất hợp lệ; không giấu thành lỗi “tạm thời”.
-7. **Cancellation/interruption:** tín hiệu điều phối task, cần xử lý riêng.
-8. **VM/system failure:** `Error` hoặc lỗi nghiêm trọng, thường cần propagate.
+1. **Validation:** invalid input or invariant; typically do not retry.
+2. **Not-found:** resource does not exist; may map or recover per contract.
+3. **Authorization/security:** denied; never recover into "allowed".
+4. **Transient infrastructure:** may retry with backoff if the operation is idempotent.
+5. **Permanent infrastructure:** misconfiguration/permission/format error; retrying is futile.
+6. **Programming bug:** bad cast, illegal null state; do not disguise as a "transient" error.
+7. **Cancellation/interruption:** task coordination signal; requires dedicated handling.
+8. **VM/system failure:** `Error` or critical failure; usually needs propagation.
 
-Một advice chung bắt mọi `Exception` rồi biến thành một `DomainException` vô danh làm mất thông tin phân loại. Nếu public boundary cần ẩn chi tiết hạ tầng, nên cung cấp **error code/taxonomy ổn định** thay cho việc chỉ copy message.
+A generic advice catching all `Exception`s and turning them into an anonymous `DomainException` destroys classification. If a public boundary must hide infrastructure details, provide **stable error codes/taxonomy** instead of just copying messages.
 
-## 15. Retry có điều kiện: khác với mapping
+## 15. Conditional Retry: Distinct from Mapping
 
-Một around advice có thể gọi `proceed` nhiều lần khi error được xác định là tạm thời:
+An around advice can call `proceed` multiple times when an error is identified as transient:
 
 ```java
-// Pseudocode minh họa; API proceed và exception tự định nghĩa.
+// Illustrative pseudocode; proceed and exceptions are custom-defined.
 int attempt = 0;
 while (true) {
     attempt++;
@@ -555,20 +555,20 @@ while (true) {
 }
 ```
 
-Các yêu cầu:
+Requirements:
 
-- **Attempt count** thuộc invocation hiện tại, không là field shared trên singleton aspect.
-- Có giới hạn số lần thử và deadline.
-- Có backoff hợp lý.
-- Không retry lỗi validation/authorization.
-- Phải hiểu liệu target **đã tạo side effect** trước khi throw.
-- Có idempotency key hoặc cơ chế chống lặp cho thao tác quan trọng.
-- Cần chính sách xử lý cancellation/interrupt.
-- Cuối cùng preserve hay map exception cũng phải đúng contract caller.
+- **Attempt count** belongs to the current invocation, not a shared field on a singleton aspect.
+- Enforce a maximum attempt limit and deadline.
+- Apply reasonable backoff.
+- Do not retry validation/authorization errors.
+- Understand whether the target **already produced side effects** before throwing.
+- Use an idempotency key or deduplication mechanism for critical operations.
+- Define a policy for cancellation/interruption.
+- Whether the final exception is preserved or mapped must still match the caller contract.
 
-Retry thành công **không có nghĩa các attempt trước không có side effect**. Một thao tác thanh toán có thể đã ghi nhận debit nhưng timeout trước khi phản hồi; retry bừa có nguy cơ ghi hai lần.
+A retry succeeding **does not mean earlier attempts had no side effects**. A payment operation may have debited an account and timed out before responding; blind retries risk double-charging.
 
-### Advice ordering ảnh hưởng retry
+### Advice Ordering Affects Retry
 
 ```text
 OuterMapping
@@ -578,11 +578,11 @@ OuterMapping
       Target throws IOException
 ```
 
-Retry ở trong mapper có thể thấy raw `IOException`. Đảo thứ tự có thể khiến retry chỉ thấy domain exception đã map. Điều kiện chọn retry vì vậy phụ thuộc **precedence** của các around advice.
+Retry inside the mapper can see raw `IOException`. Reversing the order may cause retry to see only the mapped domain exception. Retry selection criteria therefore depend on the **precedence** of the around advices.
 
-## 16. Async: lỗi sau khi method đã return
+## 16. Async: Failures After the Method Has Returned
 
-`CompletableFuture<String> fetchAsync()` có thể trả một **future object bình thường**; task phía sau mới complete exceptionally. Một after-throwing advice **đồng bộ** quanh `fetchAsync()` chưa chắc thấy lỗi completion.
+`CompletableFuture<String> fetchAsync()` can return a **normal future object**; the background task completes exceptionally later. A **synchronous** after-throwing advice around `fetchAsync()` will not necessarily see completion failures.
 
 ```text
 Method call -> Return(CompletableFuture<String>)
@@ -592,20 +592,20 @@ Method call -> Return(CompletableFuture<String>)
            value | error | cancel
 ```
 
-### `exceptionally` là recovery
+### `exceptionally` Is Recovery
 
 ```java
-// Minh họa khi original là CompletableFuture<String>.
+// Illustrative when original is CompletableFuture<String>.
 java.util.concurrent.CompletableFuture<String> recovered =
         original.exceptionally(error -> "DEFAULT");
 ```
 
-Stage mới có thể trở thành success với `"DEFAULT"`, do đó **làm thay đổi outcome**. Chỉ dùng khi contract async cho phép fallback.
+The new stage can complete as a success with `"DEFAULT"`, thereby **altering the outcome**. Use only when the async contract permits fallback.
 
-### `whenComplete` dùng để quan sát nhưng vẫn cần thận trọng
+### `whenComplete` Is for Observation, Yet Requires Care
 
 ```java
-// Minh họa khi original là CompletableFuture<String>.
+// Illustrative when original is CompletableFuture<String>.
 java.util.concurrent.CompletableFuture<String> observed =
         original.whenComplete((value, error) -> {
             if (error != null) {
@@ -614,21 +614,21 @@ java.util.concurrent.CompletableFuture<String> observed =
         });
 ```
 
-`whenComplete` trả stage phụ. Nếu callback `recordFailure` ném lỗi, semantics completion của stage mới có thể bị ảnh hưởng. Nếu chỉ cần quan sát, phải kiểm soát lỗi sink và cancellation.
+`whenComplete` returns a dependent stage. If `recordFailure` throws an error, completion semantics of the new stage can be affected. If only observation is needed, control sink errors and cancellation.
 
-`join()` thường có thể báo thất bại qua `CompletionException`; `get()` thông thường qua `ExecutionException`. Đừng nhầm wrapper async với exception target ném đồng bộ trước lúc method trả future.
+`join()` typically reports failure via `CompletionException`; `get()` typically via `ExecutionException`. Do not confuse async wrappers with exceptions thrown synchronously by the target before returning the future.
 
-## 17. Interrupt và cancellation không phải lỗi retry thông thường
+## 17. Interrupts and Cancellation Are Not Ordinary Retryable Errors
 
-Nếu gặp `InterruptedException` trong blocking operation:
+When encountering `InterruptedException` in a blocking operation:
 
-- Có thể **propagate** theo checked contract.
-- Nếu bắt và không propagate vì API boundary yêu cầu conversion, thường cần **khôi phục interrupt flag** khi phù hợp: `Thread.currentThread().interrupt()`.
-- Không tiếp tục retry vô hạn hoặc chuyển thành success giả.
-- Hành vi cancellation của future/task có semantics riêng, không tự có nghĩa “dữ liệu không tồn tại”.
+- You can **propagate** it per the checked contract.
+- If caught and not propagated because an API boundary requires conversion, generally **restore the interrupt flag** when appropriate: `Thread.currentThread().interrupt()`.
+- Do not keep retrying indefinitely or convert it into fake success.
+- Future/task cancellation has its own semantics and does not automatically mean "data does not exist".
 
 ```java
-// Đoạn Java minh họa trong method thích hợp.
+// Illustrative Java snippet inside an appropriate method.
 try {
     performBlockingWork();
 } catch (InterruptedException original) {
@@ -637,23 +637,23 @@ try {
 }
 ```
 
-`performBlockingWork()` là tên hàm giả định phục vụ giải thích, không phải API Java SE. Đây là **một quyết định conversion**; không áp dụng máy móc nếu method đã có thể khai báo `throws InterruptedException` và caller cần tín hiệu checked gốc.
+`performBlockingWork()` is a hypothetical function name for explanation, not a Java SE API. This is **a conversion decision**; do not apply it mechanically if the method can declare `throws InterruptedException` and the caller needs the original checked signal.
 
-## 18. `Error` và cleanup
+## 18. `Error` and Cleanup
 
-Advice có thể bắt `Throwable` để đảm bảo dọn resource hoặc truyền tiếp nguyên trạng, nhưng không nên mặc nhiên recover `OutOfMemoryError`, `LinkageError`, `StackOverflowError` thành giá trị bình thường. Hệ thống có thể đang ở trạng thái không an toàn để chạy tiếp.
+An advice may catch `Throwable` to ensure resource cleanup or rethrow intact, yet should not routinely recover `OutOfMemoryError`, `LinkageError`, or `StackOverflowError` into normal values. The system may be in an unsafe state to continue running.
 
-Trong tình huống nghiêm trọng:
+In severe situations:
 
-- Tránh logging/serialization tạo quá nhiều resource mới.
-- Giữ cleanup tối thiểu theo khả năng thực tế.
-- Không làm mất Throwable nghiêm trọng bởi một exception mới không cần thiết.
-- Propagate theo chính sách runtime phù hợp.
-- Không dùng blanket catch để che lỗi trong production.
+- Avoid logging/serialization that allocates excessive new resources.
+- Keep cleanup minimal as practically feasible.
+- Do not lose a critical Throwable beneath an unnecessary new exception.
+- Propagate according to appropriate runtime policy.
+- Do not use blanket catches to hide errors in production.
 
-## 19. Nhiều aspect nhìn thấy những lỗi khác nhau
+## 19. Multiple Aspects See Different Errors
 
-Một chuỗi:
+A chain:
 
 ```text
 AuditAround
@@ -665,17 +665,17 @@ AuditAround
       Target
 ```
 
-Một lần target thất bại không có nghĩa tất cả advice nhìn thấy cùng exception:
+One target failure does not mean every advice sees the same exception:
 
-- Target ném `IOException`.
-- Mapper biến thành `DocumentUnavailable`.
-- Retry ở ngoài thấy `DocumentUnavailable` chứ không phải lỗi gốc.
-- Audit ở ngoài ghi lỗi cuối cùng hoặc success nếu outer recover.
-- Nếu một around ngoài **không proceed**, những advice bên trong không chạy.
+- Target throws `IOException`.
+- Mapper turns it into `DocumentUnavailable`.
+- Outer Retry sees `DocumentUnavailable`, not the original error.
+- Outer Audit records the final error, or success if an outer layer recovers.
+- If an outer around **skips proceed**, inner advices do not run.
 
-Cần xác định **ai sở hữu mapping, ai sở hữu retry, ai ghi raw failure và ai ghi final caller outcome**. Nếu mọi aspect đều log full stack trace hoặc map lại, dễ có log trùng và cause chain nhiễu.
+Determine **who owns mapping, who owns retry, who logs raw failures, and who logs the final caller outcome**. If every aspect logs full stack traces or re-maps, duplicate logs and noisy cause chains result.
 
-### Double wrapping
+### Double Wrapping
 
 ```text
 DomainUnavailable("outer")
@@ -683,150 +683,150 @@ DomainUnavailable("outer")
     caused by IOException("offline")
 ```
 
-Nếu hai layer cùng map một lỗi vào cùng domain taxonomy mà không thêm semantics mới, chuỗi wrapper có thể vô ích. Hãy map tại **boundary có chủ đích**, không “mỗi method đều thêm một wrapper”.
+If two layers both map an error into the same domain taxonomy without adding semantics, the wrapper chain becomes redundant. Map at **deliberate boundaries**, rather than "wrapping at every method".
 
-## 20. Lỗi target, lỗi advice và lỗi infrastructure
+## 20. Target Errors, Advice Errors, and Infrastructure Errors
 
-Một exception có thể phát sinh ở:
+An exception can originate from:
 
-- **Target:** business/dependency thực sự lỗi.
-- **Before advice:** validation hoặc authorization từ chối.
-- **Around advice:** policy retry, mapping hoặc bug.
-- **After/finally advice:** logging, cleanup hoặc serialization hỏng.
-- **Proxy/Reflection infrastructure:** invoke sai method, access, cast/checked compatibility.
-- **Bytecode weaving/module loading:** verify/link/runtime helper không phù hợp.
-- **Async continuation:** executor/callback/stage thất bại về sau.
+- **Target:** actual business/dependency failure.
+- **Before advice:** validation or authorization rejection.
+- **Around advice:** retry policy, mapping, or bug.
+- **After/finally advice:** broken logging, cleanup, or serialization.
+- **Proxy/Reflection infrastructure:** wrong method invocation, access, cast/checked compatibility.
+- **Bytecode weaving/module loading:** incompatible verification/linking/runtime helpers.
+- **Async continuation:** executor/callback/stage failing later.
 
-Không map lỗi `IllegalAccessException` do interceptor cấu hình sai thành “tài liệu không tồn tại”. Khi debug, cần xác định **điểm exception được tạo**, số lần `proceed`, thứ tự advice, cause chain và giá trị cuối caller quan sát.
+Do not map an `IllegalAccessException` caused by a misconfigured interceptor into "document not found". When debugging, determine **where the exception was created**, the number of `proceed` calls, advice order, cause chain, and final value observed by the caller.
 
-## 21. Return contract khi recover
+## 21. Return Contracts During Recovery
 
-Một advice có thể trả fallback nếu API cho phép, nhưng phải bảo toàn **return type** lẫn nghiệp vụ:
+An advice can return a fallback if the API allows, while preserving both **return type** and business semantics:
 
-| Return type | Fallback có thể phù hợp | Rủi ro |
+| Return Type | Potentially Suitable Fallback | Risk |
 | --- | --- | --- |
-| `String` | Chuỗi hợp lệ theo contract | `null` hoặc text mặc định làm sai nghĩa |
-| `int` | Primitive đúng miền giá trị | `null` qua proxy gây unboxing error; `0` có thể nghĩa “hết hàng” |
-| `Optional<T>` | `Optional.empty()` khi thật sự not-found | Không thay database outage bằng empty |
-| `List<T>` | Danh sách đã xác thực | List rỗng có thể che timeout |
-| `CompletableFuture<T>` | Stage/future đúng kiểu | Không trả trực tiếp object `T` cho caller |
-| `void` | Không có giá trị caller nhận | Không thể báo thành công bằng một object return |
-| Generic `T` | Giá trị phù hợp kiểu caller dùng | Type erasure có thể hoãn lỗi cast |
+| `String` | Contract-valid string | `null` or default text distorts meaning |
+| `int` | Primitive in valid value range | `null` through proxy causes unboxing error; `0` might mean "out of stock" |
+| `Optional<T>` | `Optional.empty()` when genuinely not-found | Do not substitute database outage with empty |
+| `List<T>` | Validated list | Empty list may hide timeout |
+| `CompletableFuture<T>` | Properly typed stage/future | Do not return a `T` object directly to caller |
+| `void` | No value received by caller | Cannot indicate success via a return object |
+| Generic `T` | Value compatible with caller's type | Type erasure may defer cast error |
 
-Một fallback **hợp lệ về Java type** vẫn có thể sai về authorization, tính toàn vẹn hoặc side effect. Với yêu cầu bảo mật, không bao giờ recover lỗi từ chối quyền thành success.
+A fallback that is **valid by Java type** can still violate authorization, integrity, or side effects. For security requirements, never recover an authorization denial into success.
 
-## 22. Bảo vệ dữ liệu khi chuyển đổi và log exception
+## 22. Protecting Data When Translating and Logging Exceptions
 
-Message/cause có thể chứa:
+Messages and causes can contain:
 
-- Đường dẫn file hoặc host/port nội bộ.
-- Query/cấu hình hạ tầng.
-- Token, password, credential.
-- Identifier khách hàng hoặc dữ liệu cá nhân.
+- File paths or internal host/ports.
+- Queries/infrastructure configuration.
+- Tokens, passwords, credentials.
+- Customer identifiers or personal data.
 - Internal implementation details.
 
-Ở public API boundary có thể cần message và error code an toàn; diagnostics nội bộ có thể giữ cause với **quyền truy cập phù hợp**. Nhưng giữ cause **không cho phép tự serialize toàn bộ chain ra public response**.
+At public API boundaries, safe messages and error codes may be needed; internal diagnostics may retain causes under **appropriate access control**. Keeping `cause` **does not authorize serializing the entire chain into public responses**.
 
-Một error taxonomy đáng tin nên có **mã lỗi ổn định**, retryability và correlation ID phù hợp; caller không nên parse ngẫu nhiên exception message để ra quyết định nghiệp vụ.
+A reliable error taxonomy should have **stable error codes**, retryability indicators, and correlation IDs; callers should not parse arbitrary exception messages to make business decisions.
 
-## 23. Kiểm thử exception contract, không chỉ handler logic
+## 23. Test Exception Contracts, Not Just Handler Logic
 
-| Ca kiểm thử | Điều phải chứng minh |
+| Test Case | What Must Be Proven |
 | --- | --- |
-| Target return bình thường | Advice không tạo lỗi mới |
-| Preserve | Caller nhận Throwable đúng loại/object nếu yêu cầu |
-| Map cùng family checked | Cause gốc còn, type mới hợp contract |
-| Map mất subtype | Test phát hiện caller bắt subtype bị ảnh hưởng |
-| Checked không khai báo ở Java Dynamic Proxy | `UndeclaredThrowableException` theo semantics proxy |
-| Unchecked exception | Propagate/map phù hợp |
-| Error nghiêm trọng | Không bị swallow thành success |
-| Throwable có suppressed exceptions | Có thể truy vết đầy đủ qua cause |
-| Not-found | Recover đúng khi contract cho phép |
-| Storage offline | Không giả làm dữ liệu “không tìm thấy” |
-| Before advice throw | Target có chạy không, after nào được gọi? |
-| Logging/cleanup throw | Có che lỗi gốc không? |
-| Around skip proceed | Outcome cuối và side effects đúng |
-| Retry nhiều lần | Đúng attempt count/idempotency/deadline |
-| Mapping và retry đổi thứ tự | Lỗi ngoài cùng có thể khác |
-| Future complete lỗi | Phân biệt lỗi sync và lỗi async |
-| Interrupt/cancellation | Không mất tín hiệu dừng |
-| Raw target bypass proxy | Policy AOP chỉ áp dụng đúng đường được intercept |
-| Fallback cho primitive/generic/future | Không vi phạm type/caller contract |
-| Sensitive error | Không lộ bí mật ở log/public response |
+| Target returns normally | Advice introduces no new errors |
+| Preserve | Caller receives exact Throwable type/object if required |
+| Map within same checked family | Original cause remains, new type fits contract |
+| Mapping loses subtype | Test detects affected subtype-catching callers |
+| Undeclared checked in Java Dynamic Proxy | `UndeclaredThrowableException` per proxy semantics |
+| Unchecked exception | Propagates/maps appropriately |
+| Critical Error | Not swallowed into success |
+| Throwable with suppressed exceptions | Fully traceable through cause |
+| Not-found | Recovers cleanly when contract allows |
+| Storage offline | Not disguised as "not found" data |
+| Before advice throws | Did target run; which after advices were called? |
+| Logging/cleanup throws | Does it mask the original error? |
+| Around skips proceed | Final outcome and side effects correct |
+| Multiple retries | Right attempt count/idempotency/deadline |
+| Swapping mapping and retry order | Outermost error may differ |
+| Future completes exceptionally | Distinguish sync errors from async errors |
+| Interrupt/cancellation | Stop signal not lost |
+| Raw target bypasses proxy | AOP policy applies only to intercepted path |
+| Fallback for primitive/generic/future | No type/caller contract violations |
+| Sensitive error | No secrets leaked in logs/public responses |
 
-Cần **unit test taxonomy**, **integration test qua AOP engine thật**, và **contract test phía caller**. Unit test một hàm `Throwable map(Throwable)` có thể pass nhưng khi đi qua Java proxy lại gặp lỗi checked exception hoặc type không tương thích.
+You need **taxonomy unit tests**, **integration tests through the real AOP engine**, and **caller-side contract tests**. A unit test on `Throwable map(Throwable)` may pass while crossing a Java proxy fails with checked-exception wrapping or type incompatibility.
 
-## 24. Checklist quyết định preserve/map/recover
+## 24. Checklist for Preserve / Map / Recover Decisions
 
-1. Join point thực sự là call hay execution, và lời gọi có đi qua AOP không?
-2. Method khai báo return type và checked throws như thế nào?
-3. Throwable đến từ target, advice khác, hay infrastructure?
-4. Error type và cause cụ thể là gì?
-5. Lỗi này expected domain, transient hay bug/security/system?
-6. Nếu chỉ quan sát, có thể giữ nguyên object không?
-7. Nếu map, mapping nằm tại abstraction boundary nào?
-8. New Throwable có cause và taxonomy/error code đúng không?
-9. Caller nào phụ thuộc vào subtype checked exception cũ?
-10. Nếu recover, fallback có đúng kiểu và semantics?
-11. Target có side effect nào đã chạy trước failure?
-12. Nếu retry, có idempotency, backoff, limit và cancellation không?
-13. Trong chuỗi advice, mapping nằm trong hay ngoài retry/audit?
-14. Logger/cleanup có thể che lỗi chính không?
-15. Với async, đang xử lý synchronous throw hay future completion?
-16. Có test xác minh **caller thấy gì**, không chỉ advice in gì không?
+1. Is the join point call or execution, and does the invocation actually pass through AOP?
+2. What return type and checked `throws` does the method declare?
+3. Did the Throwable come from the target, another advice, or infrastructure?
+4. What is the specific error type and cause?
+5. Is this error expected domain, transient, or a bug/security/system failure?
+6. If purely observing, can the exact object be preserved?
+7. If mapping, at which abstraction boundary does mapping live?
+8. Does the new Throwable carry the right cause and taxonomy/error code?
+9. Which callers depend on the old checked exception subtype?
+10. If recovering, does the fallback match both type and semantics?
+11. Did the target execute any side effects before failing?
+12. If retrying, are idempotency, backoff, limits, and cancellation handled?
+13. In the advice chain, is mapping inside or outside retry/audit?
+14. Could logger/cleanup mask the primary error?
+15. For async, are you handling a synchronous throw or future completion?
+16. Do tests verify **what the caller sees**, not just what the advice logs?
 
-Chỉ khi trả lời rõ những câu hỏi phù hợp với hệ thống mới nên biến đổi outcome của target.
+Only transform the target's outcome after answering the questions relevant to your system.
 
-## 25. Những sai lầm thường gặp
+## 25. Common Mistakes
 
-1. **Bắt mọi `Exception` rồi trả null.** Che lỗi và có thể phá return contract.
-2. **Tưởng log xong là giữ nguyên lỗi.** Nếu không rethrow/đường finally throw khác, caller có thể không thấy original.
-3. **Đổi mọi lỗi thành `RuntimeException`.** Phá subtype và checked semantics.
-4. **Chỉ sao chép message.** Làm mất cause chain.
-5. **Giữ cause nghĩa là preserve exception identity.** Không: wrapper là object mới.
-6. **After-throwing chắc chắn recover được.** Quyền thay outcome tùy engine.
-7. **Handler `throws Throwable` nên proxy truyền được mọi checked type.** Interface method contract vẫn áp dụng.
-8. **`UndeclaredThrowableException` là loại lỗi nghiệp vụ.** Nó có thể là wrapper kỹ thuật của Java Dynamic Proxy.
-9. **Bất kỳ `IOException` nào cũng có thể retry.** Có lỗi permanent và side effects.
-10. **Lỗi tài liệu thiếu giống storage offline.** Khác semantics.
-11. **`finally` không thể thay outcome.** Exception cleanup có thể che original.
-12. **Suppressed exceptions luôn nằm trực tiếp trên mapped Throwable.** Phải xem object và cause chain.
-13. **Nên unwrap tất cả Throwable tới root.** Có thể xóa domain boundary có ý nghĩa.
-14. **Completion future thành công nếu method return được future.** Task có thể thất bại sau đó.
-15. **`exceptionally` chỉ ghi log.** Nó có thể biến failure thành fallback success.
-16. **Interrupt/cancel nên retry ngay.** Cần giữ tín hiệu điều phối.
-17. **Có fallback đúng kiểu thì đúng nghiệp vụ.** Phải xét tính toàn vẹn, quyền và consistency.
-18. **Mapped exception có thể public nguyên cause vô điều kiện.** Cause/message có thể lộ thông tin.
-19. **Mọi aspect nhìn thấy cùng lỗi gốc.** Precedence/mapping/recovery làm thay đổi outcome.
-20. **Unit test mapper đủ đảm bảo caller contract.** Proxy boundary, weaving, async và type checks cần integration test.
+1. **Catching every `Exception` and returning null.** Masks failures and can break return contracts.
+2. **Assuming logging preserves the error.** Without rethrowing—or if `finally` throws something else—the caller may miss the original error.
+3. **Converting all errors to `RuntimeException`.** Breaks subtypes and checked semantics.
+4. **Copying only the message.** Loses the cause chain.
+5. **Thinking keeping cause preserves exception identity.** No: a wrapper is a new object.
+6. **Assuming after-throwing can always recover.** Outcome replacement depends on the engine.
+7. **Thinking a handler with `throws Throwable` allows proxies to throw any checked type.** The interface method contract still governs.
+8. **Treating `UndeclaredThrowableException` as a business error.** It can be a technical wrapper from Java Dynamic Proxy.
+9. **Assuming any `IOException` is retryable.** Some are permanent, and side effects may have occurred.
+10. **Treating missing-document errors like offline storage.** Different semantics.
+11. **Thinking `finally` cannot alter outcomes.** Cleanup exceptions can mask the original.
+12. **Assuming suppressed exceptions always sit directly on the mapped Throwable.** Inspect both the object and cause chain.
+13. **Unwrapping all Throwables to the root.** Can erase meaningful domain boundaries.
+14. **Treating future return as task success.** The task can fail afterward.
+15. **Thinking `exceptionally` only logs.** It can turn a failure into a fallback success.
+16. **Retrying interrupts/cancellations immediately.** Coordination signals must be respected.
+17. **Assuming a type-correct fallback is business-correct.** Integrity, permissions, and consistency must be checked.
+18. **Unconditionally exposing raw causes in mapped exceptions.** Causes/messages can leak sensitive info.
+19. **Assuming every aspect sees the same original error.** Precedence/mapping/recovery changes outcomes.
+20. **Assuming mapper unit tests suffice for caller contracts.** Proxy boundaries, weaving, async, and type checks require integration tests.
 
-## 26. Bài tập
+## 26. Exercises
 
-1. Chạy `AdviceExceptionContractDemo.java`, đối chiếu toàn bộ stdout.
-2. Vì sao `caller sameIdentity true`? Nếu map thành exception mới, phép `==` có còn true không?
-3. Với `MAP_IO`, kiểm tra message, cause và stack trace ngoài cùng của mapped exception.
-4. Thay `FileNotFoundException` thành `IOException` mới; caller bắt subtype bị ảnh hưởng thế nào?
-5. Đổi `BAD_CHECKED` từ `SQLException` sang `IllegalStateException`; wrapper proxy có giống trước không?
-6. Thêm method interface không khai báo checked throws; thử handler ném `IOException`.
-7. Thêm policy chỉ ghi audit rồi `throw original`, so sánh với policy nuốt lỗi.
-8. Cho audit sink ném lỗi trong `finally` và giải thích Throwable caller thấy.
-9. Tạo một `try-with-resources` mà work và `close` cùng lỗi; quan sát suppressed, sau đó map có cause.
-10. Tạo hai around advice: retry và mapping; đảo thứ tự, đối chiếu lỗi mỗi layer nhận.
-11. Viết policy chỉ retry một subtype lỗi transient, với giới hạn attempt/deadline.
-12. Mô phỏng charge bị timeout sau khi có side effect; vì sao retry cần idempotency key?
-13. Dùng `Optional.empty()` cho not-found nhưng propagate lỗi network; giải thích.
-14. Trả null cho một proxy method trả `int` và kiểm tra lỗi unboxing.
-15. Tạo future hoàn tất lỗi, so sánh `get()` và `join()`.
-16. Gắn `exceptionally(error -> "DEFAULT")` rồi xác định khi nào caller không thấy lỗi nữa.
-17. Gắn `whenComplete` có callback ném exception; kiểm tra semantics stage mới.
-18. Xây taxonomy error code cho ba loại: not-found, forbidden, unavailable, tránh parse message.
-19. Viết test rằng raw target không qua proxy mapping còn wrapped target có policy.
-20. Thiết kế metric tách số attempt thất bại, số caller invocation thất bại và số recovery thành công.
+1. Run `AdviceExceptionContractDemo.java` and verify all stdout lines.
+2. Why is `caller sameIdentity true`? If mapped into a new exception, would `==` still be true?
+3. For `MAP_IO`, inspect the message, cause, and outermost stack trace of the mapped exception.
+4. Change `FileNotFoundException` to a new `IOException`; how are subtype-catching callers affected?
+5. Change `BAD_CHECKED` from `SQLException` to `IllegalStateException`; does the proxy wrapper behave the same?
+6. Add an interface method without checked throws; try throwing `IOException` from the handler.
+7. Add a policy that only logs audit and executes `throw original`; compare with a swallowing policy.
+8. Make the audit sink throw an error in `finally` and explain which Throwable the caller sees.
+9. Create a `try-with-resources` where both work and `close` fail; observe suppressed, then map with cause.
+10. Create two around advices—retry and mapping—reverse their order, and compare the errors each layer receives.
+11. Write a policy that retries only one transient error subtype, with attempt limits and deadlines.
+12. Simulate a charge timing out after side effects; why does retry need an idempotency key?
+13. Use `Optional.empty()` for not-found while propagating network errors; explain why.
+14. Return `null` for a proxy method returning `int` and examine the unboxing failure.
+15. Create a future that completes exceptionally; compare `get()` and `join()`.
+16. Attach `exceptionally(error -> "DEFAULT")` and determine when the caller stops seeing the error.
+17. Attach `whenComplete` with a callback that throws; inspect the resulting stage's semantics.
+18. Build an error-code taxonomy for not-found, forbidden, and unavailable without parsing messages.
+19. Write a test verifying the raw target skips proxy mapping while the wrapped target enforces the policy.
+20. Design metrics separating failed attempts, failed caller invocations, and successful recoveries.
 
-**Tự kiểm tra:** Preserve khác map ở object identity như thế nào? Khi nào nên giữ subtype? Vì sao Java Dynamic Proxy có thể sinh `UndeclaredThrowableException`? Recovery có thể vi phạm non-null/primitive contract ra sao? Cause và suppressed khác nhau thế nào? Khi future return bình thường nhưng completion thất bại, advice nào quan sát được? Retry có thể làm side effect trùng không?
+**Self-check:** How does preserving differ from mapping in object identity? When should subtypes be preserved? Why can Java Dynamic Proxy produce `UndeclaredThrowableException`? How can recovery violate non-null/primitive contracts? How do `cause` and `suppressed` differ? When a future returns normally yet completes exceptionally, which advice can observe it? Can retries duplicate side effects?
 
-## Kết luận
+## Conclusion
 
-**Ngoại lệ là đầu ra có ý nghĩa của một phương thức, không phải thứ advice được phép xóa tùy tiện.** Trong AOP, hãy mặc định **giữ nguyên Throwable gốc** nếu chỉ quan sát. Khi có abstraction boundary rõ, có thể **chuyển đổi có chủ đích**, giữ cause và taxonomy hợp lệ; khi business contract cho phép, có thể **recover** bằng fallback đúng nghĩa; retry chỉ khi có tính idempotent và kiểm soát deadline/cancellation.
+**Exceptions are meaningful method outputs, not artifacts that advice may arbitrarily erase.** In AOP, default to **preserving the original Throwable** when merely observing. At clear abstraction boundaries, you may **translate intentionally**, preserving cause and valid taxonomy; when permitted by the business contract, you may **recover** with a meaningful fallback; retry only with idempotency and deadline/cancellation controls.
 
-Cần phân biệt lỗi target, lỗi advice, wrapper kỹ thuật, lỗi cleanup và thất bại bất đồng bộ. Quyết định cuối phải được xác nhận bằng **giá trị hoặc ngoại lệ mà caller thật sự quan sát**, kể cả qua proxy/weaving, chứ không chỉ bằng dòng log trong advice.
+Distinguish target errors, advice errors, technical wrappers, cleanup errors, and asynchronous failures. Final decisions must be verified against **the values or exceptions the caller actually observes**—including through proxies/weaving—not merely by log lines inside an advice.

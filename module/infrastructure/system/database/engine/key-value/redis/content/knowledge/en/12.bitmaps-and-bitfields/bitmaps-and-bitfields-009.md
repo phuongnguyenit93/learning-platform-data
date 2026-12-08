@@ -1,55 +1,55 @@
-# Dung lượng theo miền chỉ số và rủi ro cấp phát lớn
+# Index-Domain Sizing and Large-Allocation Risks
 
-## 1. Vấn đề cốt lõi: một bit ở xa có thể khiến Redis cấp phát hàng trăm MiB
+## 1. Core Problem: One Distant Bit Can Force Redis to Allocate Hundreds of MiB
 
-Trong Redis, **bitmap** không phải một kiểu dữ liệu độc lập như Hash hay Sorted Set. Các lệnh `SETBIT`, `GETBIT`, `BITCOUNT` và `BITOP` thao tác trên các **bit của một Redis String**. Tương tự, `BITFIELD` cho phép đọc/ghi các trường số nguyên có độ rộng bit xác định ngay bên trong String. Vì vậy, bitmap và bitfield tận dụng khả năng lưu dãy byte gọn của Redis, nhưng cũng chịu giới hạn dung lượng và đặc điểm cấp phát của String.
+In Redis, a **bitmap** is not a standalone data type like Hash or Sorted Set. `SETBIT`, `GETBIT`, `BITCOUNT`, and `BITOP` operate on the **bits of a Redis String**. Similarly, `BITFIELD` reads and writes fixed-width integer fields directly inside a String. Thus, bitmaps and bitfields benefit from Redis's compact byte arrays, while inheriting String size limits and allocation behavior.
 
-Điểm quan trọng nhất của bài học thuộc chương *Bitmap và Bitfield*:
+The central principle of this lesson in *Bitmaps and Bitfields*:
 
-> **Dung lượng bitmap dạng String phụ thuộc vào chỉ số bit cao nhất đã ghi, không phụ thuộc vào số bit đang bằng 1.**
+> **The size of a String-backed bitmap depends on the highest bit index written, not on how many bits equal 1.**
 
-Giả sử ứng dụng đánh dấu người dùng đã đăng nhập:
+Suppose an application marks a user as logged in:
 
 ~~~redis
 SETBIT active:today 3 1
 ~~~
 
-Lệnh chỉ phải lưu ít nhất một byte. Nhưng nếu lấy một ID người dùng rất lớn làm offset:
+That command needs to store at least one byte. Yet if a huge user ID is passed directly as the offset:
 
 ~~~text
 SETBIT active:today 1000000000 1
 ~~~
 
-Redis có thể phải mở rộng String tới **125.000.001 byte**, xấp xỉ **119,2 MiB**, dù mới có **một** bit được bật. Ví dụ thứ hai chỉ nhằm minh họa rủi ro; **không chạy trên Redis dùng chung hoặc production**.
+Redis may have to expand the String to **125,000,001 bytes**, roughly **119.2 MiB**, even though only **one** bit is turned on. The second example only illustrates the risk; **do not run it on shared or production Redis instances**.
 
-Chi phí có thể xuất hiện ở RAM, cấp phát/khởi tạo byte, thời gian xử lý lệnh, snapshot, replication, sao lưu và khả năng phục hồi sau sự cố. Nếu một API nhận offset không kiểm soát từ người dùng, một giá trị đầu vào bất thường có thể gây áp lực bộ nhớ nghiêm trọng.
+Costs surface across RAM, allocation/zero-initialization, command latency, snapshots, replication, backups, and crash recovery. If an API accepts unchecked user-supplied offsets, an abnormal input value can trigger severe memory pressure.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Tính đúng số byte cần thiết từ **miền chỉ số bit**, kể cả khi rất ít bit bằng 1.
-2. Phân biệt `GETBIT` đọc ngoài phạm vi với `SETBIT` hoặc `BITFIELD SET` ghi tại offset lớn.
-3. Hiểu giới hạn Redis String, byte order và offset trong `BITFIELD`.
-4. Dự toán rủi ro với bitmap theo ngày, theo tenant hoặc theo user ID thưa.
-5. Chọn cách ánh xạ ID dày đặc, phân vùng, TTL và cơ chế giới hạn đầu vào.
-6. Chẩn đoán **big key**, độ trễ và phát sinh bộ nhớ bằng các lệnh Redis và ví dụ Java.
+1. Compute required bytes accurately from the **bit index domain**, even when very few bits are 1.
+2. Distinguish out-of-range `GETBIT` reads from `SETBIT` or `BITFIELD SET` writes at high offsets.
+3. Understand Redis String limits, bit ordering, and `BITFIELD` offsets.
+4. Estimate memory risks for daily, per-tenant, or sparse-ID bitmaps.
+5. Design dense ID mappings, partitioning, TTLs, and input guardrails.
+6. Diagnose **big keys**, latency spikes, and memory overhead using Redis commands and Java examples.
 
-## 2. Bitmap Redis được lưu dưới dạng String
+## 2. Redis Bitmaps Are Stored as Strings
 
-Redis đánh số bit từ **0**, bắt đầu ở bit có trọng số cao nhất (*most significant bit*) của byte đầu tiên. Mỗi byte chứa 8 bit:
+Redis numbers bits from **0**, starting at the *most significant bit* of the first byte. Each byte holds 8 bits:
 
 ~~~text
-Chỉ số bit:      0  1  2  3  4  5  6  7 | 8  9 10 11 12 13 14 15
+Bit index:       0  1  2  3  4  5  6  7 | 8  9 10 11 12 13 14 15
 Byte index:      <--------- byte 0 ---->|<---------- byte 1 ---->
-Giá trị ban đầu: 0  0  0  0  0  0  0  0 | 0  0  0  0  0  0  0  0
+Initial value:   0  0  0  0  0  0  0  0 | 0  0  0  0  0  0  0  0
 ~~~
 
-Ví dụ trên một key thử nghiệm:
+Example on a test key:
 
 ~~~redis
 SETBIT lab:bitmap:layout 0 1
-# (integer) 0 - bit cũ
+# (integer) 0 - old bit
 
 SETBIT lab:bitmap:layout 7 1
 # (integer) 0
@@ -76,28 +76,28 @@ BITCOUNT lab:bitmap:layout
 # (integer) 3
 ~~~
 
-Hai byte của value lần lượt có dạng nhị phân:
+The two value bytes in binary are:
 
 ~~~text
 byte 0: 10000001  (0x81)
 byte 1: 10000000  (0x80)
 ~~~
 
-Redis vẫn báo `TYPE lab:bitmap:layout` là `string`, không phải `bitmap`. Vì dữ liệu chứa byte tùy ý, không nên coi `GET lab:bitmap:layout` là văn bản UTF-8 hợp lệ hoặc đưa trực tiếp value qua một bộ giải mã văn bản.
+Redis still reports `TYPE lab:bitmap:layout` as `string`, not `bitmap`. Because the value holds arbitrary bytes, do not treat `GET lab:bitmap:layout` as valid UTF-8 text or pass it straight through a text decoder.
 
-### Đừng nhầm số bit bằng 1 với số byte đã cấp phát
+### Do Not Confuse Number of 1 Bits with Allocated Bytes
 
-`BITCOUNT` trả **số bit bằng 1** trong String. `STRLEN` trả **độ dài String theo byte**. Hai đại lượng khác nhau:
+`BITCOUNT` returns the **count of 1 bits** in the String. `STRLEN` returns the **String length in bytes**. These measure different things:
 
-- Một bitmap dài 100 byte có thể chứa **0** bit bằng 1.
-- Một bitmap dài 100 byte có thể chứa **800** bit bằng 1.
-- Hai bitmap có cùng `BITCOUNT = 1` vẫn có thể khác nhau hàng triệu lần về độ dài nếu bit duy nhất nằm ở offset khác nhau.
+- A 100-byte bitmap can contain **0** bits equal to 1.
+- A 100-byte bitmap can contain **800** bits equal to 1.
+- Two bitmaps both having `BITCOUNT = 1` can differ millions of times in byte length if their single bit sits at different offsets.
 
-`BITCOUNT` không phải lệnh đo bộ nhớ Redis. `STRLEN` cũng chỉ đo độ dài payload; RAM thực tế còn gồm tên khóa, metadata và overhead bộ cấp phát.
+`BITCOUNT` does not measure Redis memory usage. `STRLEN` also measures payload length only; actual RAM includes key name, metadata, and allocator overhead.
 
-## 3. Công thức dung lượng từ offset cao nhất
+## 3. Payload Size Formula from Highest Offset
 
-Gọi `m` là chỉ số bit **lớn nhất đã được ghi** (offset bắt đầu từ 0) trong một bitmap đang tồn tại. Dung lượng payload String tối thiểu để chứa bit đó là:
+Let `m` be the **highest bit index written** (0-based offset) in an existing bitmap. The minimum String payload size to hold that bit is:
 
 \[
 \operatorname{bytes}(m) =
@@ -105,82 +105,82 @@ Gọi `m` là chỉ số bit **lớn nhất đã được ghi** (offset bắt đ
 = \left\lfloor\frac{m}{8}\right\rfloor+1.
 \]
 
-Nếu một miền có đúng `N` chỉ số dày đặc từ `0` đến `N-1`, dung lượng khi dùng đủ miền là:
+If a domain has `N` dense indexes from `0` to `N-1`, the size when using the full domain is:
 
 \[
 \operatorname{bytes}(N)=\left\lceil\frac{N}{8}\right\rceil.
 \]
 
-Hai công thức trông giống nhau nhưng phải xác định chính xác đầu vào là **offset lớn nhất** hay **số lượng phần tử được đánh chỉ số liên tiếp**.
+The two formulas look similar, so make sure whether your input is **the highest offset** or **the count of contiguously indexed items**.
 
-### Bảng tính theo offset ghi lớn nhất
+### Sizing Table by Highest Written Offset
 
-| Offset lớn nhất được ghi | Byte tối thiểu của value | Minh họa |
+| Highest written offset | Minimum value bytes | Illustration |
 |---:|---:|---|
-| `0` | 1 | Một bit đầu tiên vẫn dùng một byte |
-| `7` | 1 | Đủ tám bit trong byte 0 |
-| `8` | 2 | Chạm sang byte thứ hai |
-| `7.999.999` | 1.000.000 | Xấp xỉ 0,95 MiB |
-| `8.000.000` | 1.000.001 | Thêm đúng một byte so với hàng trước |
-| `100.000.000` | 12.500.001 | Xấp xỉ 11,92 MiB |
-| `1.000.000.000` | 125.000.001 | Xấp xỉ 119,21 MiB |
-| `4.294.967.295` | 536.870.912 | 512 MiB: giới hạn String bitmap phổ biến |
+| `0` | 1 | Even the very first bit uses one byte |
+| `7` | 1 | Fills all eight bits of byte 0 |
+| `8` | 2 | Crosses into the second byte |
+| `7,999,999` | 1,000,000 | Roughly 0.95 MiB |
+| `8,000,000` | 1,000,001 | Exactly one more byte than the row above |
+| `100,000,000` | 12,500,001 | Roughly 11.92 MiB |
+| `1,000,000,000` | 125,000,001 | Roughly 119.21 MiB |
+| `4,294,967,295` | 536,870,912 | 512 MiB: common String bitmap limit |
 
-Các số là **dung lượng payload tối thiểu**, chưa gồm overhead Redis và bộ nhớ tạm. Bảng không phải đề xuất chạy thử các offset lớn.
+These figures are **minimum payload sizes**, excluding Redis overhead and temporary memory. The table is not a recommendation to test huge offsets.
 
-### Định dạng số và đơn vị
+### Number Formatting and Units
 
-- **MB** thập phân: 1 MB = 1.000.000 byte.
-- **MiB** nhị phân: 1 MiB = 1.048.576 byte.
-- 512 MiB = 536.870.912 byte.
+- Decimal **MB**: 1 MB = 1,000,000 bytes.
+- Binary **MiB**: 1 MiB = 1,048,576 bytes.
+- 512 MiB = 536,870,912 bytes.
 
-Vì thế một payload 125.000.001 byte tương đương khoảng **125 MB**, nhưng chỉ khoảng **119,21 MiB**. Khi dự toán `maxmemory` hoặc dung lượng replica, phải thống nhất đơn vị.
+Hence a 125,000,001-byte payload is roughly **125 MB**, yet roughly **119.21 MiB**. Always keep units consistent when budgeting `maxmemory` or replica capacity.
 
-## 4. Giới hạn và sự nguy hiểm của offset rất cao
+## 4. Limits and Hazards of Very High Offsets
 
-Các Redis String thông dụng có giới hạn value tối đa **512 MiB**. Với `SETBIT`, miền offset bit hợp lệ truyền thống là:
+Standard Redis Strings have a maximum value size of **512 MiB**. For `SETBIT`, the traditional valid bit-offset range is:
 
 ~~~text
 0 .. 2^32 - 1
 = 0 .. 4,294,967,295
 ~~~
 
-Bit cuối ở offset `2^32 - 1` nằm trong byte thứ `536.870.912`, tức cần một String payload tối đa khoảng 512 MiB. Những môi trường Redis/managed service có phiên bản hoặc giới hạn riêng cần được kiểm tra trước khi vận hành; **không dùng giới hạn kỹ thuật làm hạn mức nghiệp vụ**.
+The final bit at offset `2^32 - 1` resides in byte `536,870,912`, requiring a String payload up to roughly 512 MiB. Verify specific Redis/managed-service versions and limits before running in production; **never use technical ceilings as business quotas**.
 
-Một lệnh viết ở offset lớn có thể:
+A write at a large offset can:
 
-1. Yêu cầu Redis mở rộng value String đến byte chứa bit đó.
-2. Làm vùng mới mở rộng có giá trị **0** ở các bit chưa được ghi.
-3. Tiêu thụ RAM cho toàn khoảng từ đầu String đến vị trí được ghi.
-4. Gây tăng đột biến độ trễ do cấp phát và khởi tạo vùng nhớ.
-5. Thất bại nếu vượt giới hạn hoặc không đủ bộ nhớ; không được giả định ứng dụng sẽ luôn nhận thành công.
+1. Require Redis to extend the String value up to the byte containing that bit.
+2. Zero-fill (`0`) all intermediate unwritten bits in the newly extended region.
+3. Consume RAM for the entire span from the start of the String to the written position.
+4. Cause latency spikes due to allocation and zero-initialization.
+5. Fail if exceeding size limits or out of memory; never assume writes always succeed.
 
-Ví dụ chỉ mang tính giải thích:
+Illustrative example:
 
 ~~~text
-Trước:
-  bitmap có 1 byte, offset 0..7
+Before:
+  1-byte bitmap, offsets 0..7
 
-Ghi SETBIT key 8000000 1:
-  cần floor(8000000 / 8) + 1 = 1,000,001 byte
-  hàng triệu bit ở giữa vẫn có giá trị 0
+Write SETBIT key 8000000 1:
+  needs floor(8000000 / 8) + 1 = 1,000,001 bytes
+  millions of bits in between remain 0
 
-Số bit bằng 1 sau lệnh:
-  có thể chỉ tăng từ 1 lên 2
+Number of 1 bits after command:
+  may only rise from 1 to 2
 
-Dung lượng payload:
-  tăng từ 1 byte lên trên 1 MB
+Payload size:
+  jumps from 1 byte to over 1 MB
 ~~~
 
-### SETBIT có chi phí O(1) không?
+### Is SETBIT Truly O(1)?
 
-Redis mô tả `SETBIT` là thao tác điển hình có độ phức tạp O(1) ở mức vị trí bit. Nhưng **khi String chưa đủ dài, mở rộng tới một offset xa có thể tốn thời gian theo lượng bộ nhớ mới cấp phát**. Không được suy rằng lần ghi đầu vào offset một tỷ luôn nhanh như lần ghi vào offset 5.
+Redis documents `SETBIT` as typically O(1) at the bit-access level. However, **when the String is not yet long enough, expanding to a distant offset takes time proportional to newly allocated memory**. Never assume the first write at offset one billion runs as fast as writing at offset 5.
 
-Ở môi trường production, hãy đo cả latency p95/p99, bộ nhớ đỉnh, tải CPU và ảnh hưởng với các client khác, thay vì chỉ dựa trên độ phức tạp trung bình của lệnh.
+In production, measure p95/p99 latency, peak memory, CPU load, and impact on neighboring clients rather than relying solely on average-case command complexity.
 
-## 5. GETBIT đọc xa không tương đương SETBIT ghi xa
+## 5. Distant GETBIT Reads Differ from Distant SETBIT Writes
 
-Một sự khác biệt giúp chẩn đoán và bảo vệ dữ liệu:
+A crucial distinction for diagnostics and safety:
 
 ~~~redis
 GETBIT lab:bitmap:never-created 8000000
@@ -190,7 +190,7 @@ EXISTS lab:bitmap:never-created
 # (integer) 0
 ~~~
 
-Đọc một bit ở ngoài String hiện có trả `0`, **không tạo hay mở rộng khóa**. Đối với String ngắn, một bit nằm ngoài chiều dài của String cũng được xem như bằng 0 khi đọc:
+Reading a bit past an existing String returns `0` and **neither creates nor extends the key**. On a short String, bits past its length likewise read as 0:
 
 ~~~redis
 SETBIT lab:bitmap:small 1 1
@@ -201,69 +201,69 @@ GETBIT lab:bitmap:small 8000000
 # (integer) 0
 
 STRLEN lab:bitmap:small
-# (integer) 1 - không tăng do GETBIT
+# (integer) 1 - does not grow from GETBIT
 ~~~
 
-Trong khi đó, ghi:
+By contrast, writing:
 
 ~~~redis
 SETBIT lab:bitmap:small 8000000 1
 ~~~
 
-sẽ yêu cầu mở rộng value. **Không thực hiện lệnh ghi này trên instance dùng chung**; chỉ thử trong lab có hạn mức đã dự toán và được kiểm soát.
+forces value expansion. **Do not run that write on shared instances**; test only in a controlled lab with budgeted limits.
 
-Tương tự, `BITFIELD_RO` chỉ đọc và không làm thay đổi value. Với `BITFIELD`, các tiểu lệnh `SET` và `INCRBY` có thể mở rộng String khi target ở vị trí xa. Đọc ra `0` không có nghĩa bit “đã từng được tạo”; đó có thể đơn giản là vùng chưa tồn tại.
+Similarly, `BITFIELD_RO` is read-only and never mutates values. With `BITFIELD`, `SET` and `INCRBY` subcommands expand the String when targeting distant positions. Reading `0` does not mean a bit "was created"; it may simply lie in unallocated space.
 
-## 6. Xóa bit không tự thu nhỏ String
+## 6. Clearing Bits Does Not Automatically Shrink the String
 
-Giả sử một bitmap đã mở rộng đến 1.000.001 byte, rồi ứng dụng xóa bit cuối:
+Suppose a bitmap grew to 1,000,001 bytes, and the app clears the last bit:
 
 ~~~redis
 SETBIT lab:bitmap:large 8000000 0
 ~~~
 
-Phép ghi `0` **không mặc nhiên cắt giảm độ dài String** về một byte. Redis vẫn có thể giữ các byte `0` ở cuối, dù:
+Writing `0` **does not automatically trim the String length** back to one byte. Redis keeps the trailing `0` bytes, even when:
 
 ~~~redis
 BITCOUNT lab:bitmap:large
-# Có thể bằng 0 nếu mọi bit đã được xóa
+# Can be 0 if every bit was cleared
 ~~~
 
-`BITCOUNT = 0` không có nghĩa Redis đang dùng **0 byte** payload. Hãy phân biệt:
+`BITCOUNT = 0` does not mean Redis uses **0 bytes** of payload. Distinguish clearly:
 
-| Quan sát | Câu hỏi được trả lời |
+| Inspection | Question answered |
 |---|---|
-| `BITCOUNT key` | Có bao nhiêu bit bằng 1? |
-| `STRLEN key` | Value String hiện có bao nhiêu byte? |
-| `MEMORY USAGE key` | Redis ước tính tốn bao nhiêu RAM cho key/value? |
-| `EXISTS key` | Khóa có đang tồn tại không? |
-| `TTL key` | Khóa có expiry hay không và còn bao lâu? |
+| `BITCOUNT key` | How many bits equal 1? |
+| `STRLEN key` | How many bytes is the String value currently? |
+| `MEMORY USAGE key` | How much RAM does Redis estimate the key/value uses? |
+| `EXISTS key` | Does the key exist? |
+| `TTL key` | Does the key have an expiry and how much time remains? |
 
-Nếu muốn thực sự thu hồi tài nguyên, ứng dụng cần thiết kế quy trình **thay thế value**, chuyển miền chỉ số, xóa khóa khi hết vòng đời hoặc dùng kiểu dữ liệu khác. `DEL`/`UNLINK` xóa **toàn khóa**, không chỉ các bit `0`. Chỉ xóa sau khi đã xác nhận quyền sở hữu và khả năng phục hồi dữ liệu.
+To genuinely reclaim memory, design a workflow to **replace the value**, shift the index domain, expire/delete the key at end-of-life, or switch data structures. `DEL`/`UNLINK` deletes **the entire key**, not only `0` bits. Delete only after confirming ownership and recovery paths.
 
-## 7. BITFIELD: nhiều giá trị nhỏ trong cùng một String
+## 7. BITFIELD: Multiple Small Values in One String
 
-`BITFIELD` cho phép đóng gói các số nguyên với độ rộng bit tùy chọn vào Redis String:
+`BITFIELD` packs variable-width integers into a Redis String:
 
 ~~~text
 BITFIELD key [GET type offset] [SET type offset value]
              [INCRBY type offset increment] [OVERFLOW WRAP|SAT|FAIL]
 ~~~
 
-Ví dụ đóng gói hai số nguyên không dấu 4 bit:
+Example packing two 4-bit unsigned integers:
 
 ~~~redis
 BITFIELD lab:bitfield:packed SET u4 0 10 SET u4 4 3
-# Hai kết quả là giá trị cũ của từng field, ban đầu thường là 0
+# Both replies are each field's old value, initially 0
 
 BITFIELD_RO lab:bitfield:packed GET u4 0 GET u4 4
-# Lần lượt: 10 và 3
+# Respectively: 10 and 3
 
 STRLEN lab:bitfield:packed
 # (integer) 1
 ~~~
 
-Byte đầu có biểu diễn:
+The first byte has representation:
 
 ~~~text
 1010 0011
@@ -272,107 +272,107 @@ Byte đầu có biểu diễn:
  10    3
 ~~~
 
-Với `BITFIELD`:
+With `BITFIELD`:
 
-- `uN` là số **không dấu** độ rộng `N` bit; ví dụ `u3` chứa giá trị từ `0` đến `7`.
-- `iN` là số **có dấu** theo biểu diễn phù hợp độ rộng bit; ví dụ `i4` biểu diễn từ `-8` đến `7`.
-- Các phiên bản Redis phổ biến hỗ trợ trường không dấu tới 63 bit và trường có dấu tới 64 bit; cần kiểm tra tính tương thích của server/client.
-- `offset` là **vị trí bit**, không phải chỉ số byte.
-- Mỗi tiểu lệnh có thể thao tác một vùng bit; nhiều trường chồng lấn nhau sẽ gây tác dụng phụ khó hiểu.
+- `uN` is an **unsigned** `N`-bit integer; e.g., `u3` holds `0` to `7`.
+- `iN` is a **signed** integer using bit-width representation; e.g., `i4` spans `-8` to `7`.
+- Common Redis versions support unsigned widths up to 63 bits and signed widths up to 64 bits; verify server/client compatibility.
+- `offset` is a **bit position**, not a byte index.
+- Each subcommand accesses a bit slice; overlapping fields produce confusing side effects.
 
-### Offset tuyệt đối và offset theo chỉ số field
+### Absolute Offsets vs. Field-Index Offsets
 
-`BITFIELD` cho phép viết offset dưới dạng một số bit trực tiếp hoặc tiền tố `#`:
+`BITFIELD` accepts raw bit offsets or `#`-prefixed indexes:
 
 ~~~redis
 BITFIELD lab:bitfield:packed GET u4 4
 BITFIELD lab:bitfield:packed GET u4 #1
 ~~~
 
-Hai lệnh truy cập cùng vùng vì `#1` nghĩa là field số 1, với vị trí bit được tính bằng `1 × 4 = 4`. Tổng quát:
+Both commands target the same region because `#1` means field 1, whose bit offset is `1 × 4 = 4`. In general:
 
 \[
 \operatorname{bitOffset} = \operatorname{fieldIndex}\times\operatorname{fieldWidth}.
 \]
 
-**Sai lầm phổ biến:** dùng `#1000000` với `u8` rồi tưởng đó là bit thứ một triệu. Thực tế đây là field thứ một triệu, ở **bit offset 8.000.000**. Nếu ghi, String phải chứa **ít nhất 1.000.001 byte**.
+**Common mistake:** passing `#1000000` with `u8` thinking it means bit one million. In reality it targets field one million, at **bit offset 8,000,000**. Writing there expands the String to **at least 1,000,001 bytes**.
 
-## 8. Dự toán dung lượng BITFIELD từ chiều rộng và chỉ số
+## 8. Estimating BITFIELD Size from Width and Index
 
-Giả sử mỗi user có một trạng thái mã hóa bằng `u3`, gồm 3 bit cho các giá trị `0..7`. Nếu dùng index dày đặc từ `0` đến `N-1`, số bit cần để chứa mọi field:
+Suppose each user has a `u3` status encoding values `0..7`. With dense indexes `0` through `N-1`, total bits required:
 
 \[
 \operatorname{bits} = 3N,\qquad
 \operatorname{bytes}=\left\lceil \frac{3N}{8}\right\rceil.
 \]
 
-Với `N = 1.000.000` user, payload tối thiểu là:
+For `N = 1,000,000` users, minimum payload is:
 
 ~~~text
-3 × 1,000,000 = 3,000,000 bit
-ceil(3,000,000 / 8) = 375,000 byte
+3 × 1,000,000 = 3,000,000 bits
+ceil(3,000,000 / 8) = 375,000 bytes
 ~~~
 
-Nhưng nếu index lớn nhất là **một tỷ**, dù chỉ ghi một field, vị trí field vẫn có thể là hàng tỷ bit:
+However, if the highest index is **one billion**, even writing a single field puts the bit position in the billions:
 
 \[
 \operatorname{bytesForField}(i,w)
 = \left\lceil\frac{w(i+1)}{8}\right\rceil,
 \]
 
-với `i` là chỉ số field bắt đầu từ 0 và `w` là số bit/field.
+where `i` is the 0-based field index and `w` is bits per field.
 
-Không nên quên:
+Keep in mind:
 
-1. `BITFIELD SET` hoặc `INCRBY` tại vị trí xa có thể mở rộng String.
-2. Một giá trị 0 cũng chiếm không gian khi được ghi tại offset xa.
-3. Khoảng trống giữa các field vẫn phải có byte trong String.
-4. Các trường có số bit không chia hết cho 8 có thể nằm trên ranh giới hai byte; tính bằng **bit**, không làm tròn từng field lên byte riêng.
-5. Công thức payload chỉ là cận dưới của RAM. Khi hàng triệu user phân tán vào nhiều key, metadata và allocator còn làm tổng RAM lớn hơn.
+1. `BITFIELD SET` or `INCRBY` at a distant position expands the String.
+2. Even writing `0` occupies space when placed at a distant offset.
+3. Gaps between fields still take up bytes in the String.
+4. Fields whose widths are not multiples of 8 can cross byte boundaries; compute in **bits**, rather than rounding each field up to whole bytes.
+5. Payload formulas give only a RAM lower bound. Spreading millions of users across many keys adds metadata and allocator overhead.
 
-### Giới hạn offset không phải hệ số an toàn
+### Offset Limits Are Not Safety Margins
 
-Một tính toán cho ra vài trăm MiB không có nghĩa Redis có thể nhận thao tác một cách an toàn. Server còn cần bộ nhớ cho các khóa khác, client buffers, replication, fork/copy-on-write và các hoạt động hệ thống. Giới hạn nghiệp vụ nên thấp hơn nhiều so với giới hạn value String tối đa.
+Seeing a calculation come out to a few hundred MiB does not mean Redis can safely absorb that allocation. The server also needs RAM for other keys, client buffers, replication, fork/copy-on-write, and system tasks. Application limits should stay well below the maximum Redis String value size.
 
-## 9. Overflow trong BITFIELD không giải quyết bài toán dung lượng
+## 9. BITFIELD Overflow Modes Do Not Solve Sizing Risks
 
-Redis cung cấp các chế độ tràn cho phép cập nhật số nguyên có độ rộng giới hạn:
+Redis provides overflow policies for fixed-width integer updates:
 
 ~~~redis
 BITFIELD lab:bitfield:counter SET u3 0 7
 BITFIELD lab:bitfield:counter OVERFLOW SAT INCRBY u3 0 1
-# Trả 7, vì u3 không thể vượt 7
+# Returns 7, since u3 cannot exceed 7
 
 BITFIELD lab:bitfield:counter OVERFLOW FAIL INCRBY u3 0 1
-# Trả nil cho tiểu lệnh không thể tăng; dữ liệu không đổi
+# Returns nil for the un-incrementable subcommand; data unchanged
 
 BITFIELD lab:bitfield:counter OVERFLOW WRAP INCRBY u3 0 1
-# Trả 0 theo chế độ vòng lại
+# Returns 0 under wrap-around
 ~~~
 
-Các chế độ:
+Modes:
 
-| Chế độ | Khi vượt phạm vi biểu diễn |
+| Mode | When exceeding representable range |
 |---|---|
-| `WRAP` | Quay vòng theo số bit của field |
-| `SAT` | Bão hòa tại cận min/max |
-| `FAIL` | Không áp dụng thao tác tràn, trả nil cho tiểu lệnh tương ứng |
+| `WRAP` | Wraps around modulo field bit width |
+| `SAT` | Saturates at min/max bound |
+| `FAIL` | Skips overflowing operation and returns nil for that subcommand |
 
-`OVERFLOW` chỉ kiểm soát **giá trị số nguyên trong field**, không tự kiểm soát **field index** hay tổng byte String. Một phép `INCRBY u3 #1000000` vẫn có thể cần cấp phát nhiều bộ nhớ do offset lớn, dù chế độ overflow là `SAT` hoặc `FAIL`.
+`OVERFLOW` controls only **the integer value inside a field**; it does not constrain **field index** or String byte length. Calling `INCRBY u3 #1000000` still triggers huge memory allocation from the distant offset, regardless of whether overflow is `SAT` or `FAIL`.
 
-Trong Redis, `BITFIELD_RO` chỉ dùng cho truy vấn `GET`. Đừng dùng `BITFIELD` dạng ghi chỉ để đọc, nếu API read-only được hỗ trợ và phù hợp với ACL của ứng dụng.
+In Redis, `BITFIELD_RO` is strictly for `GET` queries. Do not use mutating `BITFIELD` just to read when the read-only API is supported and fits your application ACLs.
 
-## 10. Dùng ID bên ngoài làm offset: bẫy của miền thưa
+## 10. Using External IDs as Offsets: The Sparse-Domain Trap
 
-Giả sử cơ sở dữ liệu cấp ID liên tục cho người dùng từ 1 đến 10 triệu. Một bitmap ngày dùng offset bằng ID có thể cần xấp xỉ:
+Suppose a database assigns contiguous user IDs from 1 to 10 million. A daily bitmap indexed directly by ID needs roughly:
 
 ~~~text
-10,000,001 bit / 8 ≈ 1.25 MB trên mỗi ngày
+10,000,001 bits / 8 ≈ 1.25 MB per day
 ~~~
 
-Đây có thể là cách tiết kiệm bộ nhớ nếu ID gần như dày đặc và có giới hạn rõ.
+This can be memory-efficient if IDs are mostly dense and strictly bounded.
 
-Nhưng nếu ID sinh từ một hệ phân tán có khoảng trống lớn:
+However, if IDs come from a distributed generator with wide gaps:
 
 ~~~text
 userId = 12
@@ -380,30 +380,30 @@ userId = 10,000,000
 userId = 1,000,000,000
 ~~~
 
-việc lấy trực tiếp `userId` làm offset khiến payload phải kéo dài đến vị trí của ID lớn nhất. **Chỉ vài user thực sự hoạt động** vẫn có thể làm key rất lớn.
+using `userId` directly as the offset stretches the payload to the largest ID. **Even a handful of active users** can create huge keys.
 
-### ID 64 bit đặc biệt nguy hiểm nếu dùng trực tiếp
+### 64-Bit IDs Are Especially Dangerous Directly as Offsets
 
-Những ID kiểu Snowflake/time-based có thể chứa hàng chục bit biểu diễn thời gian, máy chủ và sequence. ID có giá trị rất lớn không phản ánh số lượng user đang hoạt động. Dùng trực tiếp ID 64 bit làm offset có thể vượt hoàn toàn giới hạn bitmap của Redis.
+Snowflake or time-based IDs pack timestamp, machine, and sequence bits. Massive numeric ID values reflect nothing about active user counts. Passing a 64-bit ID straight as an offset can exceed Redis's bitmap bounds completely.
 
-Ví dụ kiểm tra an toàn phải phân biệt:
+Safety checks must separate:
 
 ~~~text
-Số người dùng trong miền: 500,000
-ID lớn nhất của người dùng: 9,223,372,036,854,000
+Users in domain: 500,000
+Highest user ID: 9,223,372,036,854,000
 ~~~
 
-Không thể dùng `500.000` để dự toán nếu bản thiết kế thực chất dùng ID khổng lồ làm offset. Phải nhìn vào **offset lớn nhất**, không nhìn vào số member thực tế.
+You cannot budget based on `500,000` if the implementation uses that massive ID as the offset. Size estimates must follow **the highest offset**, not the actual member count.
 
-### Hashing ID trực tiếp vào bitmap có an toàn không?
+### Is Hashing IDs Directly into a Bitmap Safe?
 
-Lấy `hash(userId) mod M` để biến ID lớn thành offset nhỏ có nguy cơ **va chạm**: hai user khác nhau có thể cùng bit. Với bitmap dùng làm bằng chứng chính xác “user đã thực hiện hành động”, va chạm có thể tạo **false positive** nghiệp vụ.
+Computing `hash(userId) mod M` to shrink large IDs into small offsets introduces **collision risk**: two distinct users can land on the same bit. If the bitmap serves as exact proof that "user performed action", collisions cause business **false positives**.
 
-Nếu chấp nhận cấu trúc xác suất, Bloom filter là một bài toán riêng và cần tính tỷ lệ false positive. Đừng âm thầm biến một bitmap membership chính xác thành một bộ lọc hash có va chạm mà không thay hợp đồng dữ liệu.
+If probabilistic membership is acceptable, a Bloom filter is its own data structure with explicit false-positive tuning. Never silently turn an exact-membership bitmap into a colliding hash filter without changing the data contract.
 
-## 11. Ánh xạ ID sang miền chỉ số dày đặc
+## 11. Mapping IDs to a Dense Index Domain
 
-Một cách giải quyết là xây ánh xạ ổn định:
+One solution is maintaining a stable mapping:
 
 ~~~text
 external user ID   ->   internal dense index
@@ -413,7 +413,7 @@ user:9918887200    ->   2
 ...
 ~~~
 
-Sau đó:
+Then:
 
 ~~~redis
 SETBIT activity:2026-11-29 0 1
@@ -421,22 +421,22 @@ SETBIT activity:2026-11-29 1 1
 SETBIT activity:2026-11-29 2 1
 ~~~
 
-Ba user chỉ cần một byte payload của bitmap ngày. Tuy nhiên, **ánh xạ ID → index cũng tiêu tốn bộ nhớ và có vòng đời**, nên không thể chỉ báo giá thành của bitmap rồi bỏ qua mapping.
+Three users take just one byte of daily bitmap payload. Still, **the ID → index mapping itself consumes memory and has a lifecycle**, so never report bitmap payload alone while ignoring mapping costs.
 
-Các yêu cầu của mapping:
+Mapping requirements:
 
-- **Duy nhất:** hai ID khác nhau không được nhận cùng index trong cùng miền.
-- **Ổn định:** không thay index khi backend restart hoặc thay version.
-- **Có thẩm quyền:** nhiều instance Java cùng cấp index cần một nguồn cấp số/transaction an toàn.
-- **Khôi phục được:** nếu mapping mất mà bitmap còn, hệ thống không thể biết bit nào thuộc user nào.
-- **Có ranh giới:** xác định tập index theo tenant, cohort, thời gian hoặc shard.
-- **Có chính sách tái sử dụng:** không cấp lại index cũ khi các bitmap còn phụ thuộc index ấy, trừ khi đã xử lý toàn bộ dữ liệu liên quan.
+- **Unique:** two different IDs must never receive the same index within the same domain.
+- **Stable:** indexes must not shift across backend restarts or versions.
+- **Authoritative:** multiple Java instances allocating indexes need a safe source of sequence/transactions.
+- **Recoverable:** if the mapping is lost while bitmaps remain, the system cannot tell which bit belongs to which user.
+- **Scoped:** define index spaces per tenant, cohort, period, or shard.
+- **Reuse policy:** never recycle an old index while historical bitmaps still rely on it, unless all dependent data is handled.
 
-Redis `INCR` có thể cấp một số thứ tự, nhưng phép cấp index và ghi mapping phải được thiết kế để tránh trùng, rơi vào khoảng trống khó kiểm soát hoặc mất ánh xạ khi lỗi giữa các bước. Một số khoảng trống nhỏ không nguy hiểm như một ID nhảy hàng tỷ; quan trọng là **giới hạn offset** có thể dự báo và được duy trì.
+Redis `INCR` can generate sequential numbers, though allocation and mapping persistence must be designed to avoid duplicates, uncontrolled gaps, or lost mappings on mid-step failures. Small gaps are harmless compared to billion-wide jumps; what matters is keeping **offset bounds** predictable and enforced.
 
-## 12. Phân vùng bitmap để hạn chế độ dài của từng key
+## 12. Partitioning Bitmaps to Bound Per-Key Length
 
-Khi miền chỉ số lớn, có thể chia thành các **bucket** cố định. Gọi `B` là số bit tối đa của mỗi bucket:
+When the index space is large, split it into fixed-size **buckets**. Let `B` be the maximum bits per bucket:
 
 \[
 \operatorname{bucketId} = \left\lfloor \frac{\operatorname{index}}{B}\right\rfloor,
@@ -444,7 +444,7 @@ Khi miền chỉ số lớn, có thể chia thành các **bucket** cố định.
 \operatorname{localOffset} = \operatorname{index}\bmod B.
 \]
 
-Ví dụ chọn `B = 8.000.000` bit, tương đương tối đa **1.000.000 byte payload/bucket** khi sử dụng đầy đủ:
+For example, choosing `B = 8,000,000` bits caps each bucket at **1,000,000 payload bytes** when full:
 
 ~~~text
 index = 8,000,005
@@ -455,28 +455,28 @@ key    = active:2026-11-29:bucket:1
 offset = 5
 ~~~
 
-Ứng dụng không gọi `SETBIT active:2026-11-29 8000005 1` trên một key chung, mà gọi:
+Instead of calling `SETBIT active:2026-11-29 8000005 1` on a single key, the app calls:
 
 ~~~redis
 SETBIT active:2026-11-29:bucket:1 5 1
 ~~~
 
-Khi cần số người hoạt động trên toàn bộ miền, có thể tính tổng `BITCOUNT` của các bucket **nếu mỗi user được ánh xạ đúng một bucket và một offset**.
+To count active users across the full domain, sum `BITCOUNT` across buckets **provided each user maps to exactly one bucket and one offset**.
 
-### Bucket không tự chữa dữ liệu quá thưa
+### Bucketing Does Not Cure Overly Sparse Data
 
-Phân bucket giới hạn độ dài **mỗi key** nhưng không đảm bảo tiết kiệm **tổng dung lượng** nếu mỗi ID lớn rơi vào một bucket khác và tạo nhiều key. Mỗi bucket còn có tên khóa, metadata và overhead riêng. Cần chọn đồng thời:
+Bucketing caps **per-key** length, yet does not guarantee **total memory** savings if sparse huge IDs scatter across many buckets and spawn numerous keys. Each bucket carries its own key name, metadata, and overhead. Combine:
 
-1. Ánh xạ ID dày đặc hoặc miền index được kiểm soát.
-2. Kích thước bucket hợp lý cho truy cập và vận hành.
-3. Giới hạn số bucket, ngân sách tổng RAM và TTL.
-4. Cách truy vấn/tổng hợp dữ liệu trên nhiều bucket.
+1. Dense ID mapping or a controlled index space.
+2. Bucket sizes tuned for access and operations.
+3. Limits on bucket count, total RAM budget, and TTLs.
+4. Aggregation/query strategy across multiple buckets.
 
-Việc chia bucket cũng làm phép `BITOP`/`BITCOUNT` kết hợp phức tạp hơn, vì hai bitmap chỉ so sánh bit có ý nghĩa tương đương khi dùng **cùng quy ước index và bucket**.
+Bucketing also complicates `BITOP`/`BITCOUNT` combinations, because two bitmaps compare meaningfully only when they share **the exact same index and bucket conventions**.
 
-## 13. Bitmap theo thời gian: một key mỗi ngày, tuần hay cửa sổ?
+## 13. Time-Based Bitmaps: Per-Day, Per-Week, or Windowed?
 
-Ứng dụng thường dùng bitmap để đánh dấu hoạt động từng ngày:
+Applications often record daily activity with bitmaps:
 
 ~~~text
 active:2026-11-29
@@ -484,39 +484,39 @@ active:2026-11-30
 active:2026-12-01
 ~~~
 
-Với miền `10.000.000` index dày đặc, một key đầy đủ chứa khoảng **1.250.000 byte**, và 365 key như vậy có payload khoảng **456.250.000 byte** (xấp xỉ **435,1 MiB**), chưa tính overhead, replica và các bản copy trong persistence.
+With `10,000,000` dense indexes, one full key holds roughly **1,250,000 bytes**, and 365 keys total roughly **456,250,000 bytes** of payload (about **435.1 MiB**), before metadata overhead, replicas, and persistence copies.
 
-Nếu thay bằng offset rất cao gần một tỷ, **mỗi ngày** có thể dùng xấp xỉ 119 MiB chỉ để biểu diễn miền đó. Nhân cho hàng trăm ngày, bộ nhớ có thể lên nhiều chục GiB dù lượng user thực sự hoạt động thấp.
+If replaced by sparse offsets near one billion, **each day** can consume around 119 MiB just to span that range. Multiplied across hundreds of days, memory climbs to tens of GiB even with low real user counts.
 
-### Chọn khoảng thời gian theo cách truy vấn
+### Choosing Time Granularity by Query Pattern
 
-| Thiết kế | Ưu điểm | Rủi ro |
+| Design | Pros | Risks |
 |---|---|---|
-| Một key/ngày | Truy vấn DAU, TTL từng ngày | Nhiều key trong thời gian dài |
-| Một key/tháng, mỗi bit là một ngày của một user | Giảm số key, truy vấn per-user thuận tiện | Công thức index dễ sai; value có thể rất lớn |
-| Một key/user, các bit là ngày trong năm | Dễ lưu lịch sử hoạt động riêng user | Rất nhiều key và metadata nếu user đông |
-| Bucket theo cohort/ngày | Giới hạn payload mỗi key, phù hợp chia shard | Cần quản lý mapping và tổng hợp nhiều bucket |
-| Set theo ngày | Tự nhiên cho miền user ID thưa | Có thể tốn nhiều RAM hơn bitmap dày đặc |
+| One key/day | Easy DAU queries, per-day TTL | Many keys over long history |
+| One key/month, bits as user-days | Fewer keys, convenient per-user queries | Index math error-prone; value can grow huge |
+| One key/user, bits as days of year | Simple per-user activity history | Huge key and metadata count for many users |
+| Buckets per cohort/day | Caps per-key payload, fits sharding | Requires mapping and multi-bucket aggregation |
+| Set per day | Natural for sparse user IDs | May use more RAM than dense bitmaps |
 
-Đối với chỉ số ngày trong tháng, ví dụ `dayIndex ∈ [0,30]`, **không** dùng Unix timestamp tính bằng giây làm bit offset nếu mục tiêu chỉ là 31 ngày. Phải quy đổi:
+For day-of-month indexes such as `dayIndex ∈ [0,30]`, **never** use Unix seconds directly as the bit offset if you only track 31 days. Convert explicitly:
 
 ~~~text
 dayIndex = daysBetween(periodStart, activityDate)
 ~~~
 
-Nếu dùng cửa sổ vòng (*ring buffer*) và tái sử dụng offset theo ngày `dayIndex mod W`, phải **reset hoặc phân biệt thế hệ dữ liệu** trước khi ghi ngày mới; nếu không, bit 1 của tháng trước có thể bị hiểu nhầm là hoạt động của tháng này.
+If using a ring buffer reusing offsets via `dayIndex mod W`, you must **clear or version-tag** slots before writing the new cycle; otherwise last month's `1` bits get misread as this month's activity.
 
-### TTL theo key, không theo bit
+### TTL Is Per Key, Not Per Bit
 
 ~~~redis
 EXPIRE active:2026-11-29 2592000
 ~~~
 
-Lệnh trên đặt TTL cho **cả bitmap key** (30 ngày), không làm từng bit user hết hạn sau 30 ngày kể từ lúc bật. Nếu mỗi user cần thời gian hết hạn độc lập, phải thiết kế cấu trúc khác hoặc quy trình dọn có tính theo deadline.
+This command sets a 30-day TTL on **the entire bitmap key**, not 30 days independently from when each user bit was set. If each user needs an independent expiry, choose another structure or deadline-based cleanup.
 
-## 14. BITCOUNT, BITPOS, BITOP: chi phí tăng theo chiều dài byte
+## 14. BITCOUNT, BITPOS, and BITOP Scale with Byte Length
 
-Bitmap thường được dùng để tính MAU/DAU hoặc giao/hiệu của những ngày hoạt động:
+Bitmaps are often used for MAU/DAU or multi-day intersections/differences:
 
 ~~~redis
 BITCOUNT active:2026-11-29
@@ -525,84 +525,84 @@ BITOP AND active:both-days active:2026-11-29 active:2026-11-30
 BITCOUNT active:both-days
 ~~~
 
-Về logic:
+Logically:
 
-- `BITCOUNT` đếm bit bằng 1 trong phạm vi dữ liệu được xét.
-- `BITPOS` tìm vị trí bit đầu tiên có giá trị yêu cầu trong phạm vi quét.
-- `BITOP` thực hiện `AND`, `OR`, `XOR` hoặc `NOT` trên các String bitmap và ghi String **kết quả** vào key đích.
+- `BITCOUNT` counts 1 bits within the inspected range.
+- `BITPOS` finds the first bit matching the target value within the scan range.
+- `BITOP` computes `AND`, `OR`, `XOR`, or `NOT` over bitmap Strings and writes the **result** String to a destination key.
 
-Không phải tất cả đều là O(1):
+Not all of these are O(1):
 
-| Lệnh | Chi phí nổi bật | Liên hệ với offset lớn |
+| Command | Dominant cost | Connection to high offsets |
 |---|---|---|
-| `SETBIT` trên String đủ dài | Thường truy cập một bit | Có thể mở rộng rất lớn nếu offset xa |
-| `GETBIT` | Truy cập một bit; đọc vượt chiều dài trả 0 | Không tự mở rộng String |
-| `BITCOUNT` toàn key | Quét byte để đếm bit | Value có nhiều byte 0 vẫn phải được xử lý |
-| `BITPOS` | Có thể quét đến khi gặp bit mục tiêu | Key lớn, nhiều byte 0 có thể tăng công việc |
-| `BITOP` | Xử lý các byte input và ghi key đích | Có thể tạo thêm String lớn |
-| `BITFIELD SET/INCRBY` | Thao tác field; có thể mở rộng value | Field index lớn khiến offset tăng theo width |
+| `SETBIT` on already-sized String | Single-bit access | Can trigger huge expansion if offset is distant |
+| `GETBIT` | Single-bit access; reads past end return 0 | Does not expand String |
+| `BITCOUNT` full key | Scans bytes to count bits | Long runs of `0` bytes still get processed |
+| `BITPOS` | Scans until target bit is found | Large keys with many `0` bytes increase work |
+| `BITOP` | Processes input bytes and writes destination | Can materialize another large String |
+| `BITFIELD SET/INCRBY` | Field update; may expand value | High field index scales offset by width |
 
-### BITOP tạo thêm bộ nhớ, không chỉ tính kết quả tạm
+### BITOP Allocates Additional Memory, Not Just Ephemeral Results
 
-Với `BITOP`, Redis ghi kết quả vào một String đích. Dung lượng kết quả phụ thuộc chiều dài các source; trong các phép toán nhiều key, String kết quả có độ dài tương ứng với source dài nhất. Với `NOT`, chỉ có một source.
+With `BITOP`, Redis writes the result to a destination String. Destination size depends on source lengths; for multi-key operations, the output String matches the longest source. `NOT` takes a single source.
 
-Vì vậy, hai bitmap ngày mỗi key 100 MiB có thể kéo theo một key kết quả xấp xỉ 100 MiB nữa, trước khi tính overhead. Nếu dùng nhiều kết quả trung gian `AND`/`OR` để tính nhiều chỉ số, RAM có thể tăng mạnh.
+Consequently, two 100 MiB daily bitmaps can spawn another ~100 MiB result key before overhead. Computing chains of intermediate `AND`/`OR` keys can multiply RAM consumption rapidly.
 
-`BITOP` không thực hiện phép toán “trên tập các user ID” một cách tự động. Bit offset ở cả hai source phải biểu diễn **cùng một thực thể**; nếu mapping khác nhau giữa các ngày, `AND` có thể cho kết quả sai dù Redis thực thi hoàn toàn chính xác.
+`BITOP` does not automatically operate "on sets of user IDs". Bit offsets in both sources must denote **the same entity**; if mappings shift between days, `AND` returns wrong numbers even while Redis executes accurately.
 
-## 15. Giới hạn phạm vi đọc giúp giảm tải, không làm co key đã lớn
+## 15. Bounded Reads Reduce Scan Load, Not Existing Key Size
 
-Redis hỗ trợ đọc/đếm theo phạm vi:
+Redis supports ranged reads and counts:
 
 ~~~redis
 BITCOUNT lab:bitmap:layout 0 0
-# Đếm byte đầu tiên của bitmap
+# Counts the first byte of the bitmap
 
 GETBIT lab:bitmap:layout 7
 ~~~
 
-Ở các phiên bản hỗ trợ, `BITCOUNT` còn cho phép chọn kiểu chỉ số `BYTE` hoặc `BIT` để làm rõ phạm vi. Khi dùng tùy chọn cụ thể, cần kiểm tra phiên bản Redis.
+On supported versions, `BITCOUNT` also accepts `BYTE` or `BIT` modifiers to clarify ranges. Always verify Redis version compatibility for optional flags.
 
-Giới hạn phạm vi đọc có thể giảm **số byte cần quét** khi nghiệp vụ chỉ cần một đoạn nhỏ. Nhưng nếu trước đó một lệnh `SETBIT` đã làm key tăng lên 100 MiB, truy vấn vài byte không làm giải phóng 100 MiB đó.
+Narrowing read ranges reduces **bytes scanned** when only a slice is needed. However, if an earlier `SETBIT` already inflated the key to 100 MiB, querying a few bytes does not free those 100 MiB.
 
-Lưu ý khi dùng `BITPOS` tìm bit 0: một String có các byte bằng 1 ở mọi vị trí vẫn chịu quy tắc phạm vi và hành vi ngoài biên của lệnh. Đừng suy ra “kết quả vị trí số 0” luôn chứng minh một user tồn tại; cần xác định đúng số bit trong miền hợp lệ và semantics của bit tìm kiếm.
+When using `BITPOS` to search for bit 0, a String filled with `1` bits still obeys range rules and out-of-bounds behavior. Never assume "result 0" automatically proves a user exists; verify valid domain bit bounds and lookup semantics.
 
-## 16. Cấp phát lớn còn ảnh hưởng tới persistence, replication và fork
+## 16. Large Allocations Also Affect Persistence, Replication, and Forking
 
-Một bitmap lớn có thể tạo chi phí vượt xa payload của riêng key:
+A huge bitmap imposes costs well beyond its raw key payload:
 
-### Trên server chính
+### On the Primary Server
 
-- RAM cho value String và metadata.
-- Bộ nhớ tạm trong lúc mở rộng/thay thế value.
-- Latency spike do cấp phát, khởi tạo vùng 0 và sao chép dữ liệu khi cần.
-- Áp lực lên CPU/cache bộ nhớ khi thao tác `BITCOUNT` hoặc `BITOP` trên toàn String.
+- RAM for the String value and metadata.
+- Temporary buffers during value reallocation or replacement.
+- Latency spikes from allocation, zero-filling, and memory copies.
+- CPU and cache pressure during full-String `BITCOUNT` or `BITOP`.
 
-### Trên replica
+### On Replicas
 
-Redis replication thông thường bất đồng bộ. Một khóa bitmap được thay đổi và đồng bộ có thể làm phát sinh lưu lượng, buffer và công việc duy trì dữ liệu trên replica. Khi một replica phải đồng bộ toàn phần, ảnh chụp dataset chứa bitmap lớn cũng góp phần làm tăng khối lượng dữ liệu cần chuyển.
+Redis replication is typically asynchronous. Mutating and replicating large bitmap keys drives bandwidth, replication buffers, and replica memory work. During a full resync, snapshots containing huge bitmaps increase transfer volume significantly.
 
-### Trên persistence
+### On Persistence
 
-RDB và AOF/AOF rewrite có thể phải lưu hoặc tái tạo dữ liệu có payload lớn. Trong các hoạt động nền dựa trên fork, cơ chế **copy-on-write** của hệ điều hành có thể tạo thêm bộ nhớ khi primary tiếp tục thay đổi dữ liệu. Do đó mức RAM cần thiết khi ghi/khôi phục có thể cao hơn nhiều so với chỉ cộng kích thước các bitmap.
+RDB snapshots and AOF/AOF rewrites must persist or rewrite large payloads. During fork-based background saves, OS **copy-on-write** multiplies memory consumption if the primary continues mutating pages. Peak RAM during persistence or recovery can far exceed the sum of bitmap sizes alone.
 
-### Trên mạng và client Java
+### On Network and Java Clients
 
-`GETBIT`/`SETBIT` thông thường chỉ truyền một số rất nhỏ; nhưng `GET key` trên bitmap 100 MiB sẽ truyền toàn bộ value nếu được cho phép. Java client có thể cấp phát buffer và mảng byte lớn; việc cố giải mã bitmap như String UTF-8 cũng không có ý nghĩa nghiệp vụ.
+`GETBIT`/`SETBIT` send tiny messages, whereas `GET key` on a 100 MiB bitmap transfers the full payload if permitted. Java clients then allocate huge buffers and byte arrays, and trying to decode raw bitmap bytes as UTF-8 text serves no business purpose.
 
-**Đừng đánh giá “bitmap ít bit 1” là “không đáng kể về tài nguyên”**. Cần đánh giá độ dài value, lịch sử ghi, retention, tải đọc/ghi và hoạt động persistence của cả deployment.
+**Never equate "a bitmap with few 1 bits" to "negligible resource footprint".** Evaluate value length, write history, retention, read/write traffic, and persistence across the entire deployment.
 
-## 17. maxmemory, eviction và nguy cơ lệnh thất bại
+## 17. maxmemory, Eviction, and Command Failure Risks
 
-Khi Redis chạm giới hạn `maxmemory`, hành vi phụ thuộc cấu hình `maxmemory-policy`:
+When Redis hits `maxmemory`, behavior depends on `maxmemory-policy`:
 
-- Với chính sách `noeviction`, các lệnh có khả năng tăng bộ nhớ có thể bị từ chối.
-- Với chính sách cho phép eviction, Redis có thể loại bỏ những key phù hợp để giải phóng chỗ, khiến cache khác bị mất sớm.
-- Dù có eviction, không được giả định một phép cấp phát cực lớn luôn thành công; tổng tải, memory headroom và giới hạn hệ thống vẫn quyết định khả năng đáp ứng.
+- Under `noeviction`, commands that grow memory can be rejected with errors.
+- Under evicting policies, Redis may evict other eligible keys to make room, prematurely dropping unrelated cache entries.
+- Even with eviction enabled, never assume a massive allocation always succeeds; total load, headroom, and OS limits govern outcomes.
 
-Đặc biệt, một key bitmap cao offset có thể chiếm nhiều RAM, làm giảm không gian dành cho hàng triệu khóa cache nhỏ hơn.
+In particular, one high-offset bitmap can consume RAM equivalent to millions of small cache keys.
 
-### Bộ lệnh kiểm tra có kiểm soát
+### Controlled Diagnostic Commands
 
 ~~~redis
 INFO memory
@@ -613,41 +613,41 @@ MEMORY USAGE lab:bitmap:layout
 STRLEN lab:bitmap:layout
 ~~~
 
-Ý nghĩa:
+Meanings:
 
-- `used_memory`: RAM Redis thống kê đang dùng cho các cấu trúc/overhead liên quan.
-- `used_memory_rss`: góc nhìn RSS từ hệ điều hành; không nhất thiết trùng `used_memory`.
-- `mem_fragmentation_ratio` hoặc các chỉ số fragmentation tương ứng: hỗ trợ phân tích sự khác biệt giữa mức cấp phát và RSS.
-- `evicted_keys`: số key bị loại bởi chính sách eviction, không phải bộ đếm mọi khóa hết hạn.
-- `MEMORY USAGE`: ước tính RAM của một key cụ thể.
-- `STRLEN`: payload String theo byte, không gồm overhead.
+- `used_memory`: RAM tracked by Redis for structures and overhead.
+- `used_memory_rss`: OS-level Resident Set Size; need not match `used_memory`.
+- `mem_fragmentation_ratio` and related fragmentation metrics: help analyze gaps between allocated memory and RSS.
+- `evicted_keys`: keys removed due to eviction policy, not normal TTL expirations.
+- `MEMORY USAGE`: estimated RAM for a specific key.
+- `STRLEN`: String payload bytes, excluding overhead.
 
-`CONFIG GET` và các lệnh quan sát có thể bị hạn chế bởi ACL hoặc dịch vụ managed Redis. Không tự đổi chính sách memory/eviction trên production chỉ để thử một tình huống.
+`CONFIG GET` and inspection commands may be restricted by ACLs or managed Redis services. Never alter memory or eviction policies in production merely to test a hypothesis.
 
-## 18. Rào chắn ở API: đừng nhận offset tùy ý từ input
+## 18. API Guardrails: Never Accept Arbitrary Client Offsets
 
-Một API không an toàn có thể trông như sau:
+An unsafe API might look like:
 
 ~~~text
 POST /api/active?id=1000000000
     -> SETBIT active:today 1000000000 1
 ~~~
 
-Nếu không kiểm tra đầu vào, người gọi có thể liên tục thử offset cực lớn hoặc tạo nhiều key theo ngày/tenant, gây **tăng RAM không dự báo được**.
+Without input validation, callers can probe gigantic offsets or spawn unbounded daily/tenant keys, causing **unpredictable RAM growth**.
 
-Thay vào đó, API phải quản lý ranh giới:
+Instead, enforce boundaries in the API:
 
-1. **Xác thực và phân quyền:** người dùng không được tự chọn miền index của tenant khác.
-2. **Chuẩn hóa ID:** ánh xạ ID bên ngoài sang index dày đặc hoặc bucket do server cấp.
-3. **Giới hạn độ lớn:** kiểm tra index nguyên, không âm và nằm trong `MAX_INDEX` của thiết kế.
-4. **Giới hạn tốc độ/quota:** chặn việc tạo quá nhiều key, bucket hoặc cập nhật bất thường.
-5. **Dự toán trước:** ước lượng số byte tối đa từ offset và bề rộng field.
-6. **Bảo vệ thao tác:** dùng deadline, timeout, metrics và memory headroom.
-7. **Xử lý thất bại:** nhận diện lỗi Redis và không coi bit đã được cập nhật khi lệnh bị từ chối.
+1. **Authentication and authorization:** callers must not pick another tenant's index space.
+2. **ID normalization:** map external IDs to server-allocated dense indexes or buckets.
+3. **Bounds validation:** enforce integer, non-negative indexes within design `MAX_INDEX`.
+4. **Rate limits and quotas:** block anomalous bursts of key/bucket creation or writes.
+5. **Pre-write sizing checks:** calculate maximum bytes from offset and field width.
+6. **Operational protections:** enforce deadlines, timeouts, metrics, and memory headroom.
+7. **Failure handling:** catch Redis errors and never treat rejected writes as applied.
 
-### Kiểm tra range trước khi nhân offset
+### Range Check Before Multiplying Offsets
 
-Ví dụ khi một trường rộng `w` bit:
+For a field of width `w` bits:
 
 ~~~text
 if index < 0 or index >= MAX_FIELD_COUNT:
@@ -661,19 +661,19 @@ if requiredBytes > MAX_VALUE_BYTES:
     reject
 ~~~
 
-Trong Java, phép nhân hai `int` trước khi gán sang `long` có thể đã bị **tràn số nguyên**. Hãy chuyển toán hạng sang `long` trước khi nhân và dùng phép toán kiểm tra overflow nếu đầu vào có thể lớn. Đối với API cung cấp user ID, không để client chọn một `index` chưa được kiểm tra từ mapping có thẩm quyền.
+In Java, multiplying two `int`s before assigning to `long` can **overflow in 32-bit arithmetic**. Cast operands to `long` before multiplying and check for overflow on large inputs. For user-ID APIs, never let clients supply an unchecked `index` bypassing the authoritative mapping.
 
-## 19. Redis Cluster: phân vùng, slot và hot key
+## 19. Redis Cluster: Partitioning, Slots, and Hot Keys
 
-Redis Cluster phân phối dữ liệu theo **key/hash slot**, không tự chia **một bitmap String** thành nhiều shard. Một key bitmap lớn vẫn nằm trên node chịu trách nhiệm slot của key đó.
+Redis Cluster distributes data by **key/hash slot**, never splitting **a single bitmap String** across shards. A massive bitmap key stays entirely on the node owning its slot.
 
-Nếu mỗi ngày có một bitmap chứa hàng trăm MiB, node sở hữu key có thể bị:
+If daily bitmaps reach hundreds of MiB, the owning node can suffer:
 
-- Tăng latency khi ghi offset lớn hoặc chạy `BITCOUNT`/`BITOP`.
-- Tập trung memory/CPU, trở thành **hot shard** dù tổng RAM cluster còn dư.
-- Có nguy cơ failover và đồng bộ lại tốn tài nguyên do key lớn.
+- Latency spikes during high-offset writes, `BITCOUNT`, or `BITOP`.
+- Concentrated memory/CPU pressure, turning into a **hot shard** even while cluster-wide RAM has free capacity.
+- Expensive failover and resynchronization caused by large keys.
 
-### Chia theo bucket và địa chỉ slot
+### Bucketing and Slot Placement
 
 ~~~text
 active:2026-11-29:bucket:0
@@ -681,9 +681,9 @@ active:2026-11-29:bucket:1
 active:2026-11-29:bucket:2
 ~~~
 
-Tùy tên khóa, các bucket có thể được phân phối trên những slot khác nhau. Điều đó có lợi cho phân tán tải; nhưng các lệnh như `BITOP` yêu cầu **các key tham gia lệnh multi-key nằm cùng slot**.
+Depending on key names, buckets can spread across different hash slots, distributing load. However, commands like `BITOP` require **all keys in a multi-key command to share the same slot**.
 
-Nếu cần giao/OR của cùng một bucket qua nhiều ngày:
+To compute intersections/unions for a single bucket across days:
 
 ~~~text
 active:{bucket-0}:2026-11-29
@@ -691,40 +691,40 @@ active:{bucket-0}:2026-11-30
 active:{bucket-0}:both
 ~~~
 
-Các key có chung hash tag `{bucket-0}` đi vào cùng slot, cho phép tính bitmap giữa hai ngày cho **bucket 0** trong cluster. Nhưng đừng đặt **mọi bucket** vào cùng một hash tag, vì như vậy sẽ gom chúng lên cùng một shard và mất lợi ích phân tán tải.
+Keys sharing hash tag `{bucket-0}` map to the same slot, allowing multi-day bitmap operations for **bucket 0** inside the cluster. Never put **every bucket** under the same hash tag, or all buckets collapse onto one shard and lose horizontal distribution.
 
-Muốn tổng hợp toàn cluster, cần tính theo từng bucket rồi cộng kết quả ở tầng ứng dụng, với quy tắc nhất quán về mapping, thời điểm chụp và duplicate. Không có một lệnh Redis Cluster tự động thực hiện `BITOP` trên các key ở những slot bất kỳ mà vẫn giữ atomicity của một lệnh.
+To aggregate across the cluster, compute per bucket and sum at the application layer, accounting consistently for mapping, snapshot timing, and duplicates. Redis Cluster has no single built-in command to run `BITOP` atomically across keys in arbitrary slots.
 
-## 20. Khi nào nên dùng Set, Hash, Sorted Set hoặc cấu trúc xác suất?
+## 20. When to Use Set, Hash, Sorted Set, or Probabilistic Structures
 
-Bitmap rất tiết kiệm nếu miền index nhỏ, dày đặc và ổn định. Nhưng một số workload phù hợp hơn với các cấu trúc khác:
+Bitmaps are highly economical when the index space is small, dense, and stable. Other workloads fit different structures better:
 
-| Nhu cầu | Bitmap/Bitfield | Giải pháp cân nhắc |
+| Requirement | Bitmap / Bitfield | Structure to consider |
 |---|---|---|
-| 10 triệu index dày đặc, kiểm tra có/không | Hiệu quả: khoảng 1,25 MB/key khi dùng đầy miền | Bitmap |
-| Vài nghìn ID ngẫu nhiên trong miền 64-bit | Offset thưa có thể vượt giới hạn String | Set chứa ID thực |
-| Cần giá trị trường theo ID và cập nhật một số field | Bitfield chỉ hợp với số nguyên độ rộng cố định | Hash |
-| Cần thứ tự thời gian, điểm, xếp hạng | Bitmap không có score/timestamp cho từng member | Sorted Set |
-| Cần lịch sử sự kiện với consumer group/ack | Bitmap chỉ biểu diễn trạng thái hiện tại | Streams |
-| Chấp nhận false positive để kiểm tra khả năng thuộc tập | Bitmap hash đơn giản khó kiểm soát va chạm | Bloom filter với cấu hình phù hợp |
-| Cần số lượng phần tử phân biệt xấp xỉ | Bitmap trực tiếp đòi mapping chính xác | HyperLogLog nếu chấp nhận ước lượng |
-| Cần lưu blob nhị phân lớn | Bitmap không có lợi nếu không truy cập theo bit | Object storage hoặc Redis String phù hợp giới hạn |
+| 10 million dense indexes, yes/no check | Efficient: ~1.25 MB/key at full density | Bitmap |
+| A few thousand random IDs in 64-bit space | Sparse offsets may exceed String limits | Set storing actual IDs |
+| Per-ID field values with selective field updates | Bitfield suits only fixed-width integers | Hash |
+| Time ordering, scores, leaderboards | Bitmaps lack per-member scores/timestamps | Sorted Set |
+| Event log with consumer groups/acks | Bitmaps reflect current state only | Streams |
+| Approximate membership tolerating false positives | Simple hash bitmaps poorly control collisions | Properly sized Bloom filter |
+| Approximate distinct counts | Exact bitmaps require exact mapping | HyperLogLog if estimation is acceptable |
+| Large binary blobs | Bitmaps offer no gain without bit-level access | Object storage or bounded Redis String |
 
-### So sánh tổng chi phí, không chỉ payload một key
+### Comparing Total Cost, Not Just One Key's Payload
 
-Ví dụ, một Set chứa vài nghìn ID dài 20 byte sẽ có overhead mỗi member; nhưng có thể vẫn tốt hơn bitmap cần 125 MiB chỉ vì ID cao nhất là một tỷ. Với miền 10 triệu index dày đặc, bitmap 1,25 MB có thể tiết kiệm hơn nhiều so với Set chứa hàng triệu member.
+For example, a Set of a few thousand 20-byte IDs incurs per-member overhead, yet still beats a 125 MiB bitmap caused solely by a maximum ID of one billion. Conversely, for 10 million dense indexes, a 1.25 MB bitmap is far smaller than a Set holding millions of members.
 
-Vì vậy, câu hỏi lựa chọn cấu trúc không phải “Bitmap hay Set nhanh hơn?”, mà là:
+Therefore, the design question is not "Is Bitmap faster than Set?", but:
 
-> **Miền chỉ số có dày đặc, ổn định, có thể ánh xạ chính xác và cần phép toán bit hay không?**
+> **Is the index domain dense, stable, accurately mappable, and reliant on bitwise operations?**
 
-Nếu câu trả lời là “không”, dùng Set/Hash hoặc nguồn dữ liệu khác có thể đơn giản và ít rủi ro hơn.
+If "no", a Set, Hash, or alternative data store is usually simpler and safer.
 
-## 21. Case study: người dùng hoạt động mỗi ngày
+## 21. Case Study: Daily Active Users
 
-Một hệ thống học tập muốn tính **Daily Active Users (DAU)** bằng bitmap theo ngày.
+A learning platform wants to track **Daily Active Users (DAU)** with daily bitmaps.
 
-### Thiết kế có rủi ro
+### Risky Design
 
 ~~~text
 Key: active:<date>
@@ -732,50 +732,50 @@ Offset: externalUserId
 Value: bit 0/1
 ~~~
 
-Nếu ID đến từ nhiều hệ thống và có giá trị rất lớn, mỗi bitmap ngày có thể tăng tới hàng chục/hàng trăm MiB.
+If IDs come from external systems with huge values, each daily bitmap can bloat to tens or hundreds of MiB.
 
-### Thiết kế có kiểm soát
+### Controlled Design
 
 ~~~text
 External userId -> stable dense userIndex
 userIndex      -> bucketId, localOffset
 Key            -> active:<date>:bucket:<bucketId>
-Value          -> bitmap tại localOffset
-Retention      -> TTL theo nhu cầu báo cáo
+Value          -> bitmap at localOffset
+Retention      -> TTL per reporting policy
 ~~~
 
-Quy trình:
+Workflow:
 
-1. Xác định user ID từ token đã được xác thực.
-2. Tra mapping do hệ thống kiểm soát để lấy `userIndex`.
-3. Kiểm tra `userIndex` nằm trong miền cho phép và mapping không bị tái sử dụng sai.
-4. Tính bucket và localOffset bằng công thức cố định.
+1. Extract user ID from an authenticated token.
+2. Look up `userIndex` in the system-controlled mapping.
+3. Verify `userIndex` lies within allowed bounds and has not been improperly reused.
+4. Compute `bucketId` and `localOffset` deterministically.
 5. `SETBIT key localOffset 1`.
-6. Đặt hoặc duy trì TTL của key theo chính sách; không giả định việc ghi bit tự đặt TTL.
-7. Tính DAU bằng tổng `BITCOUNT` của các bucket **không chồng lấn index**.
+6. Set or maintain key TTL per policy; never assume bit writes assign TTL.
+7. Compute DAU by summing `BITCOUNT` across **non-overlapping** buckets.
 
-### Tính người hoạt động ở cả hai ngày
+### Counting Users Active on Both Days
 
-Nếu mapping theo bucket **giống nhau giữa các ngày**, có thể:
+If bucket mappings **remain identical across days**, you can run:
 
 ~~~text
 BITOP AND tmp:<bucket>:both day1:<bucket> day2:<bucket>
 BITCOUNT tmp:<bucket>:both
 ~~~
 
-và cộng kết quả của các bucket. Trên Cluster, các key trong mỗi phép `BITOP` cần cùng hash slot. Khóa `tmp` phải có TTL hoặc được dọn sau khi dùng. Nếu mapping thay đổi khiến user có offset khác nhau giữa hai ngày, phép AND sẽ cho kết quả sai.
+and sum the bucket counts. In Cluster, keys in each `BITOP` must share a hash slot. `tmp` keys must carry a TTL or be cleaned up afterward. If mappings shift so a user lands at different offsets on the two days, `AND` produces wrong counts.
 
-### Giới hạn và tính đúng số liệu
+### Limitations and Metric Accuracy
 
-- User có thể hoạt động ở nhiều thời điểm nhưng bit chỉ ghi nhận **đã hoạt động**.
-- Không có thứ tự các lần hoạt động trong một bit.
-- `BITCOUNT` không cho biết user nào đã hoạt động nếu không có mapping.
-- Snapshot các bucket được đọc lần lượt không phải ảnh chụp nguyên tử toàn cluster; số DAU trong lúc có request mới có thể thay đổi.
-- Cần thống nhất múi giờ và thời điểm chuyển ngày để tránh tính nhầm kỳ báo cáo.
+- Users may act multiple times, yet the bit records only **was active**.
+- No ordering of events is preserved in one bit.
+- `BITCOUNT` cannot identify which users were active without the mapping.
+- Reading buckets sequentially does not produce a cluster-wide atomic snapshot; DAU may shift during live traffic.
+- Standardize timezone and day-rollover cutoffs to prevent misattributing reporting periods.
 
-## 22. Case study: đóng gói counter nhỏ bằng BITFIELD
+## 22. Case Study: Packing Small Counters with BITFIELD
 
-Giả sử mỗi item cần một trạng thái nhỏ `0..7`. Có thể lưu một `u3` theo index:
+Suppose each item needs a small state `0..7`. You can pack one `u3` per item index:
 
 ~~~text
 item index 0 -> bits 0..2
@@ -784,7 +784,7 @@ item index 2 -> bits 6..8
 ...
 ~~~
 
-Đặt giá trị cho item 2:
+Write item 2's value:
 
 ~~~redis
 BITFIELD lab:bitfield:status SET u3 #2 5
@@ -792,19 +792,19 @@ BITFIELD_RO lab:bitfield:status GET u3 #2
 # 5
 ~~~
 
-Một triệu item dày đặc dùng ít nhất khoảng **375.000 byte** payload thay vì mỗi item cần một key riêng. Tuy nhiên:
+One million dense items use at least roughly **375,000 bytes** of payload instead of a separate key per item. However:
 
-- Muốn truy vấn tất cả item có trạng thái 5, BITFIELD không có index ngược tự động.
-- Muốn thao tác số nguyên ngoài `0..7` phải thay bề rộng trường hoặc schema.
-- Một index cao thưa vẫn tạo vùng byte 0 lớn.
-- TTL áp dụng cho toàn key, không cho từng field.
-- Nếu nhiều tác vụ cùng cập nhật một field, `BITFIELD INCRBY` trên server nguyên tử cho một lệnh, nhưng quy tắc nghiệp vụ bổ sung vẫn cần được kiểm tra cùng thao tác.
+- To query all items currently in state 5, `BITFIELD` has no automatic inverted index.
+- Supporting values outside `0..7` requires changing field width or schema.
+- One sparse high index still creates a massive zero-byte gap.
+- TTL applies to the whole key, not individual fields.
+- If multiple workers update a field, `BITFIELD INCRBY` is atomic for a single command on the server, though additional business invariants must still be validated alongside the operation.
 
-Với workflow cần tìm tất cả phần tử có một trạng thái cụ thể, một Hash/Set theo trạng thái có thể dễ truy vấn và vận hành hơn dù tiêu tốn thêm RAM.
+For workflows needing to find all items in a specific state, per-state Hashes or Sets can be far easier to query and operate despite higher RAM usage.
 
-## 23. Java Lettuce: rào chắn miền chỉ số trước SETBIT
+## 23. Java Lettuce: Index-Domain Guardrails Before SETBIT
 
-Ví dụ dưới đây cho Redis lab cục bộ. Điểm quan trọng là **không nhận trực tiếp một offset không kiểm tra**; ví dụ yêu cầu index đã được ánh xạ bởi hệ thống:
+Example for local lab Redis. The key principle is **never accepting an unchecked offset directly**; the example expects a system-mapped index:
 
 ~~~java
 import io.lettuce.core.RedisClient;
@@ -812,7 +812,7 @@ import io.lettuce.core.api.StatefulRedisConnection;
 import io.lettuce.core.api.sync.RedisCommands;
 
 public class BoundedBitmapExample {
-    // 8 triệu bit tương đương tối đa 1.000.000 byte payload/bucket.
+    // 8 million bits equals at most 1,000,000 payload bytes per bucket.
     private static final long BITS_PER_BUCKET = 8_000_000L;
 
     private static long checkedLocalOffset(long denseIndex) {
@@ -830,10 +830,10 @@ public class BoundedBitmapExample {
     }
 
     public static void main(String[] args) {
-        // Giả định đây là index đã ánh xạ bởi server, không phải userId tùy ý.
+        // Assumed to be a server-mapped index, not an arbitrary userId.
         long denseIndex = 8_000_005L;
 
-        // Bảo vệ tổng miền đã được cấp phát bởi hệ thống.
+        // Enforce the system's allocated index domain.
         long allocatedIndexCount = 16_000_000L;
         if (denseIndex >= allocatedIndexCount) {
             throw new IllegalArgumentException("Index outside allocated domain");
@@ -847,7 +847,7 @@ public class BoundedBitmapExample {
         try (StatefulRedisConnection<String, String> connection = client.connect()) {
             RedisCommands<String, String> redis = connection.sync();
 
-            // Không xóa/reset key dùng chung trong chương trình mẫu.
+            // Do not delete/reset shared keys in sample code.
             Long oldBit = redis.setbit(key, localOffset, 1);
             Long currentBit = redis.getbit(key, localOffset);
             Long byteLength = redis.strlen(key);
@@ -863,22 +863,22 @@ public class BoundedBitmapExample {
 }
 ~~~
 
-Đoạn code minh họa cách tính bucket và local offset. Trong production cần:
+This snippet demonstrates bucket and local-offset math. In production, you also need:
 
-- Dùng mapping ID có thẩm quyền, xác thực tenant và ràng buộc **tổng số bucket**.
-- Tạo key với quy tắc tên, TTL và partition phù hợp Redis standalone/Cluster.
-- Cấu hình username/password/TLS từ secret/config; không để lộ bí mật trong mã nguồn.
-- Xử lý lỗi Redis như thiếu RAM, timeout, failover, mất kết nối và nghiệp vụ retry.
-- Đo RAM tổng của các bucket, không chỉ kích thước một key.
-- Kiểm tra phương thức Lettuce theo phiên bản client đang sử dụng.
+- Authoritative ID mapping, tenant checks, and a **total bucket cap**.
+- Key naming, TTLs, and partitioning aligned with Redis standalone/Cluster.
+- Credentials/TLS loaded from secrets/config; never hardcode secrets in source code.
+- Error handling for OOM, timeouts, failover, disconnects, and retry logic.
+- Total RAM tracking across all buckets, not just one key's size.
+- Verifying exact Lettuce method signatures for your client version.
 
-**Chú ý:** `redis.setbit` trả giá trị cũ của bit; đừng nhầm `oldBit = 0` với lệnh thất bại. Một lần đặt bit bằng 1 có thể thành công khi bit trước đó là 0, hoặc thành công mà bit đã là 1.
+**Note:** `redis.setbit` returns the old bit value; never mistake `oldBit = 0` for command failure. Setting a bit to 1 succeeds whether the prior bit was 0 or already 1.
 
-## 24. Bài thực hành an toàn trên Redis lab
+## 24. Safe Hands-On Exercises on Lab Redis
 
-Không chạy phép ghi ở offset hàng trăm triệu hoặc tối đa String để “kiểm tra thử”. Dùng key `lab:` và offset nhỏ, quan sát công thức thay vì tạo big key.
+Never write at offsets of hundreds of millions or near String limits just "to test". Use `lab:` keys and small offsets, checking formulas mathematically rather than creating big keys.
 
-### Bài A — Byte đầu và byte thứ hai
+### Exercise A — First Byte and Second Byte
 
 ~~~redis
 SETBIT lab:exercise:a 0 1
@@ -889,9 +889,9 @@ STRLEN lab:exercise:a
 BITCOUNT lab:exercise:a
 ~~~
 
-**Kỳ vọng:** `STRLEN` lần đầu là 1 byte, sau khi ghi bit 8 là 2 byte; `BITCOUNT` bằng 3.
+**Expected:** `STRLEN` is 1 byte initially and 2 bytes after writing bit 8; `BITCOUNT` equals 3.
 
-### Bài B — Đọc xa không cấp phát
+### Exercise B — Distant Read Does Not Allocate
 
 ~~~redis
 SETBIT lab:exercise:b 2 1
@@ -900,15 +900,15 @@ GETBIT lab:exercise:b 8000000
 STRLEN lab:exercise:b
 ~~~
 
-**Kỳ vọng:** `GETBIT` trả 0 và `STRLEN` vẫn bằng 1. So sánh với dự toán nếu **ghi** tại offset 8 triệu, nhưng không chạy lệnh ghi xa.
+**Expected:** `GETBIT` returns 0 and `STRLEN` remains 1. Compare with the estimated footprint if **writing** at offset 8 million, without running the distant write.
 
-### Bài C — Tính dung lượng theo miền
+### Exercise C — Domain Sizing Calculation
 
-Một hệ thống có 2.400.000 index liên tiếp `0..2.399.999`, mỗi index dùng 1 bit. Bao nhiêu byte payload tối thiểu khi đã ghi tới index cuối?
+A system has 2,400,000 contiguous indexes `0..2,399,999`, 1 bit each. What is the minimum payload in bytes once the final index is written?
 
-**Đáp án:** `ceil(2.400.000 / 8) = 300.000 byte`. Nếu chỉ 100 user hoạt động nhưng offset cao nhất từng ghi vẫn là `2.399.999`, payload vẫn có thể là 300.000 byte.
+**Answer:** `ceil(2,400,000 / 8) = 300,000 bytes`. Even if only 100 users are active while the highest written offset remains `2,399,999`, the payload can still be 300,000 bytes.
 
-### Bài D — BITFIELD đóng gói số nhỏ
+### Exercise D — BITFIELD Packing Small Integers
 
 ~~~redis
 BITFIELD lab:exercise:d SET u4 0 10 SET u4 4 3
@@ -916,9 +916,9 @@ BITFIELD_RO lab:exercise:d GET u4 0 GET u4 #1
 STRLEN lab:exercise:d
 ~~~
 
-**Kỳ vọng:** đọc lại 10 và 3; value dài 1 byte. Tại sao `#1` trỏ tới offset 4 với `u4`? Vì field index được nhân với độ rộng 4 bit.
+**Expected:** reads back 10 and 3; value length is 1 byte. Why does `#1` point to offset 4 with `u4`? Because field index multiplies by the 4-bit width.
 
-### Bài E — Kiểm chứng tràn giá trị
+### Exercise E — Verifying Value Overflow
 
 ~~~redis
 BITFIELD lab:exercise:e SET u3 0 7
@@ -926,9 +926,9 @@ BITFIELD lab:exercise:e OVERFLOW SAT INCRBY u3 0 1
 BITFIELD_RO lab:exercise:e GET u3 0
 ~~~
 
-**Kỳ vọng:** giá trị sau vẫn là 7. Giải thích vì sao điều kiện overflow **không bảo vệ** khỏi ghi field tại index quá xa.
+**Expected:** value remains 7. Explain why overflow protection **does not guard against** writing a field at an overly distant index.
 
-### Bài F — BITCOUNT khác STRLEN
+### Exercise F — BITCOUNT vs. STRLEN
 
 ~~~redis
 SETBIT lab:exercise:f 15 1
@@ -939,70 +939,70 @@ BITCOUNT lab:exercise:f
 STRLEN lab:exercise:f
 ~~~
 
-**Kỳ vọng:** `BITCOUNT` lần lượt là 1 rồi 0; `STRLEN` vẫn bằng 2 trước và sau xóa bit.
+**Expected:** `BITCOUNT` returns 1 then 0; `STRLEN` remains 2 both before and after clearing the bit.
 
-### Bài G — Chọn bitmap hay Set?
+### Exercise G — Bitmap or Set?
 
-Cho hai miền:
+Given two domains:
 
-1. 5.000.000 thiết bị có index dày đặc từ 0 đến 4.999.999.
-2. 1.000 thiết bị đang hoạt động có ID 64-bit lớn và thưa.
+1. 5,000,000 devices with dense indexes from 0 to 4,999,999.
+2. 1,000 active devices with large, sparse 64-bit IDs.
 
-**Gợi ý:** trường hợp 1 có thể dùng bitmap với payload xấp xỉ `625.000 byte` khi dùng hết miền. Trường hợp 2 có thể hợp với Set hơn vì offset theo ID gốc vượt giới hạn; nếu muốn bitmap phải có mapping/bucket được quản lý.
+**Hint:** case 1 works well with a bitmap using roughly `625,000 bytes` of payload when fully utilized. Case 2 fits a Set better because raw IDs exceed offset limits; using a bitmap would require managed mapping and bucketing.
 
-### Bài H — Thiết kế cửa sổ 30 ngày
+### Exercise H — Designing a 30-Day Window
 
-Thiết kế một bitmap đánh dấu hoạt động của một user trong tháng theo `dayIndex`. Trình bày:
+Design a bitmap tracking one user's monthly activity using `dayIndex`. Explain:
 
-- Cách tính `dayIndex` từ ngày bắt đầu kỳ.
-- Cách xử lý ngày ngoài khoảng `0..29`.
-- Cách reset hoặc thay key khi chuyển kỳ.
-- Vì sao `SETBIT key unixTimestamp 1` là lỗi thiết kế trong trường hợp này.
+- How to compute `dayIndex` from the period start date.
+- How to handle dates outside `0..29`.
+- How to reset or rotate keys across periods.
+- Why `SETBIT key unixTimestamp 1` is a design flaw here.
 
-**Đáp án gợi ý:** dùng offset theo số ngày trong kỳ; giới hạn đầu vào; dùng key khác cho từng kỳ hoặc xóa/reset theo chính sách; không lấy timestamp thô làm offset.
+**Hint:** derive offset from day count within the period; validate input bounds; rotate keys per period or clear per policy; never pass raw timestamps as offsets.
 
-## 25. Những hiểu lầm thường gặp
+## 25. Common Misconceptions
 
-| Hiểu lầm | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| “Bitmap có đúng một bit 1 nên chỉ tốn một bit.” | String chứa mọi byte tới **offset cao nhất đã ghi**. |
-| “BITCOUNT bằng 0 nghĩa là key không dùng RAM.” | Byte chứa bit 0 vẫn có thể được cấp phát; xem `STRLEN`/`MEMORY USAGE`. |
-| “GETBIT tại offset rất cao cũng tạo big key.” | Đọc ngoài phạm vi trả 0, không tự mở rộng String. |
-| “SETBIT tại offset rất cao luôn O(1) thực tế.” | Nếu phải mở rộng String, cấp phát/khởi tạo có thể gây độ trễ đáng kể. |
-| “Ghi bit 0 ở cuối sẽ thu nhỏ bitmap.” | Ghi 0 không tự xóa các byte đã cấp phát. |
-| “Bitmap là kiểu Redis riêng.” | Bitmap và Bitfield sử dụng nền tảng Redis String. |
-| “BITFIELD u8 #100 nghĩa là bit thứ 100.” | `#100` là field thứ 100; offset bit = `100 × 8`. |
-| “OVERFLOW SAT giúp tránh lệnh ghi ở index lớn.” | Overflow kiểm soát **giá trị field**, không giới hạn offset. |
-| “Số user ít nghĩa là bitmap luôn nhỏ.” | Dung lượng phụ thuộc miền index; ID thưa gây lãng phí. |
-| “Hash ID thành offset luôn chính xác.” | Hash mod miền có thể va chạm và tạo false positive. |
-| “Một bitmap được Redis Cluster tự chia nhiều shard.” | Một key thuộc một hash slot/node; phải tự phân bucket. |
-| “Chia bucket luôn giảm tổng RAM.” | Chia key tăng metadata, dữ liệu thưa vẫn cần mapping/budget. |
-| “BITOP chỉ trả một số và không tạo dữ liệu mới.” | `BITOP` ghi **String kết quả**, có thể tạo key lớn. |
-| “BITOP của hai ngày đúng dù mapping ID khác nhau.” | Cùng offset phải biểu diễn cùng entity ở mọi bitmap. |
-| “EXPIRE từng bit độc lập.” | TTL áp dụng cho toàn khóa; không có expiry riêng cho mỗi bit. |
-| “Một lệnh SETBIT thành công đồng nghĩa dữ liệu đã durable trên mọi replica.” | Atomicity của lệnh khác persistence và replication. |
-| “Redis còn RAM trống là có thể ghi offset bất kỳ.” | Còn giới hạn String, headroom, bộ nhớ tạm và nguy cơ latency spike. |
+| "The bitmap has only one 1 bit, so it uses only one bit." | The String stores all bytes up to **the highest written offset**. |
+| "BITCOUNT = 0 means the key uses no RAM." | Zero-byte ranges may still be allocated; check `STRLEN`/`MEMORY USAGE`. |
+| "GETBIT at a huge offset also creates a big key." | Reading out of bounds returns 0 without expanding the String. |
+| "SETBIT at a huge offset is always O(1) in practice." | Expanding the String incurs allocation and zero-fill latency. |
+| "Writing bit 0 at the end shrinks the bitmap." | Writing 0 does not automatically free allocated bytes. |
+| "Bitmap is a separate Redis type." | Bitmaps and Bitfields are built on Redis Strings. |
+| "BITFIELD u8 #100 means bit 100." | `#100` is field 100; bit offset = `100 × 8`. |
+| "OVERFLOW SAT prevents writes at huge indexes." | Overflow controls **field values**, not offset bounds. |
+| "Few users means the bitmap is always tiny." | Size follows index domain; sparse IDs waste memory. |
+| "Hashing IDs into offsets is always exact." | Modulo hashing causes collisions and false positives. |
+| "Redis Cluster auto-shards one bitmap across nodes." | One key lives in one hash slot/node; partition into buckets manually. |
+| "Bucketing always reduces total RAM." | Splitting keys adds metadata; sparse data still needs mapping and budgets. |
+| "BITOP just returns a number without creating data." | `BITOP` writes a **destination String**, potentially a large key. |
+| "BITOP across two days works even if ID mappings differ." | Same offset must represent the same entity across all bitmaps. |
+| "EXPIRE applies independently to each bit." | TTL applies to the whole key; individual bits have no independent expiry. |
+| "One successful SETBIT means durable on all replicas." | Command atomicity differs from persistence and replication. |
+| "As long as Redis has free RAM, any offset is fine." | String limits, headroom, temporary buffers, and latency spikes still apply. |
 
-## 26. Checklist triển khai bitmap/bitfield an toàn
+## 26. Safe Bitmap/Bitfield Implementation Checklist
 
-- [ ] Miền chỉ số là **dày đặc** hay **thưa**? Đã xác định offset/field index lớn nhất thực tế chưa?
-- [ ] Đã tính payload bằng `floor(maxOffset / 8) + 1` cho bitmap và công thức theo `fieldWidth` cho bitfield chưa?
-- [ ] Đã phân biệt rõ MB với MiB và tính cả overhead RAM?
-- [ ] Offset đến từ mapping đáng tin cậy hay client có thể tùy ý truyền vào?
-- [ ] Có giới hạn index, số bucket, kích thước value và tổng ngân sách memory không?
-- [ ] `BITFIELD #index` có được nhân đúng theo field width không?
-- [ ] Đã xét trường hợp ghi `0` vẫn mở rộng key, xóa bit không tự thu nhỏ String chưa?
-- [ ] Đã tránh đọc nguyên value bằng `GET` khi chỉ cần `GETBIT` hoặc `BITFIELD_RO` chưa?
-- [ ] Các phép `BITCOUNT`/`BITOP` có được giới hạn theo phạm vi và số lần gọi không?
-- [ ] Mapping index có ổn định giữa các ngày/tenant và qua restart/failover không?
-- [ ] TTL/retention áp dụng cho toàn key, và có lộ trình dọn key kết quả tạm không?
-- [ ] Với Redis Cluster, các key tham gia `BITOP` có cùng slot khi cần không?
-- [ ] Có giám sát `STRLEN`, `MEMORY USAGE`, `INFO memory`, eviction và p95/p99 latency không?
-- [ ] Đã tính chi phí RDB/AOF rewrite, replica và memory peak vào kế hoạch capacity chưa?
-- [ ] Workload rất thưa có được so sánh với Set, Hash, Sorted Set hoặc bộ lọc xác suất phù hợp không?
+- [ ] Is the index space **dense** or **sparse**? Have you identified the actual maximum offset/field index?
+- [ ] Did you compute payload via `floor(maxOffset / 8) + 1` for bitmaps and `fieldWidth` formulas for bitfields?
+- [ ] Did you distinguish MB from MiB and include RAM overhead?
+- [ ] Do offsets come from a trusted mapping, or can clients pass arbitrary values?
+- [ ] Are bounds enforced on indexes, bucket counts, value sizes, and total memory budget?
+- [ ] Is `BITFIELD #index` properly scaled by field width?
+- [ ] Did you account for writing `0` still expanding keys, and clearing bits not shrinking Strings?
+- [ ] Did you avoid fetching whole values with `GET` when `GETBIT` or `BITFIELD_RO` suffices?
+- [ ] Are `BITCOUNT`/`BITOP` calls bounded in range and call frequency?
+- [ ] Are index mappings stable across days, tenants, restarts, and failovers?
+- [ ] Is key-level TTL/retention configured, with cleanup for temporary `BITOP` result keys?
+- [ ] On Redis Cluster, do keys participating in `BITOP` share a hash slot when required?
+- [ ] Are `STRLEN`, `MEMORY USAGE`, `INFO memory`, evictions, and p95/p99 latency monitored?
+- [ ] Are RDB/AOF rewrite, replication, and peak memory costs included in capacity planning?
+- [ ] Were very sparse workloads compared against Sets, Hashes, Sorted Sets, or probabilistic filters?
 
-## 27. Tổng kết
+## 27. Summary
 
-Bitmap và Bitfield giúp Redis biểu diễn trạng thái nhị phân hoặc số nguyên nhỏ **rất gọn khi miền chỉ số dày đặc và được kiểm soát**. Nhưng các lệnh ghi tại offset xa buộc Redis String phải mở rộng tới byte chứa vị trí đó; số bit bằng 1 ít **không bảo đảm** dữ liệu chiếm ít RAM. `BITFIELD` còn nhân chỉ số field với độ rộng, khiến lỗi chọn `#index` có thể làm offset tăng nhanh hơn dự kiến.
+Bitmaps and Bitfields let Redis represent binary flags or small integers **very compactly when the index space is dense and controlled**. However, writes at distant offsets force a Redis String to expand up to the byte containing that position; having few 1 bits **does not guarantee** low RAM usage. `BITFIELD` further multiplies field indexes by field width, so a `#index` mistake grows offsets even faster.
 
-Để thiết kế an toàn, hãy dự toán từ **offset/field index lớn nhất**, xác thực và ràng buộc input, sử dụng mapping ID dày đặc hoặc bucket phù hợp, quản lý TTL, đo độ dài byte và RAM, đồng thời xét áp lực replication, persistence, Redis Cluster và client Java. Nếu miền ID thưa hoặc cần truy vấn theo thuộc tính, **Set/Hash/Sorted Set/Streams** có thể là lựa chọn đúng hơn bitmap; ưu tiên mô hình dữ liệu phù hợp và ngân sách bộ nhớ có thể dự báo, thay vì chỉ tối ưu số bit trên giấy.
+To design safely, budget from **the highest offset/field index**, validate and bound all inputs, use dense ID mappings or appropriate buckets, manage TTLs, monitor byte length and RAM, and evaluate replication, persistence, Redis Cluster, and Java client impacts. Whenever the ID space is sparse or attribute queries are required, **Sets, Hashes, Sorted Sets, or Streams** may be the right choice over bitmaps; favor predictable data models and memory budgets over optimizing theoretical bit counts on paper.

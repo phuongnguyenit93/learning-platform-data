@@ -1,110 +1,110 @@
-# Đối chiếu với một mô hình tham chiếu đơn giản
+# Differential Testing Against a Simple Reference Model
 
-Khi tự cài đặt một cấu trúc dữ liệu, một câu hỏi khó là làm sao biết mọi thao tác đều đúng. Một mảng động có thể trả đúng kết quả ở ví dụ nhỏ nhưng sai khi resize; một hash table có thể lookup đúng trước khi xảy ra collision nhưng làm mất key sau khi xóa; một heap có thể trả đúng phần tử đầu tiên nhưng vi phạm thứ tự sau nhiều lần push/pop. **Đối chiếu với mô hình tham chiếu (differential testing)** giải quyết vấn đề bằng cách chạy cùng một chuỗi thao tác trên hai hệ thống: cấu trúc đang kiểm thử và một mô hình đơn giản có hành vi dễ tin cậy.
+When implementing a data structure from scratch, a hard question is how to be sure every operation is correct. A dynamic array may pass small examples yet fail on resize; a hash table may look up keys before collisions occur yet drop keys after deletion; a heap may return the right first element yet violate ordering after multiple pushes and pops. **Differential testing against a reference model** solves this by running the exact same operation sequence on two systems: the structure under test and a simple model with trustworthy behavior.
 
-Mô hình tham chiếu thường dùng cấu trúc có sẵn hoặc thuật toán trực tiếp, dù chậm hơn. Ví dụ, kiểm thử stack có thể dùng Python list; queue dùng deque; hash map dùng dict; priority queue dùng một list luôn được sắp xếp; disjoint set dùng tập hợp các nhóm. Sau mỗi thao tác, ta so sánh kết quả quan sát được và trạng thái logic của hai bên. Nếu khác nhau, chuỗi thao tác đã tạo ra lỗi.
+The reference model usually uses built-in structures or straightforward algorithms, even if slower. For example, testing a stack can use a Python list; a queue can use `deque`; a hash map can use `dict`; a priority queue can use a sorted list; a disjoint set can use a collection of sets. After each operation, we compare the observable results and logical states of both sides. If they differ, the operation sequence has exposed a bug.
 
-Bài thuộc chương **Kiểm chứng và thực hành** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; đồng thời học bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài này tập trung vào **đối chiếu với một mô hình tham chiếu đơn giản**, gồm oracle, operation trace, model-based testing, kiểm tra invariant, sinh dữ liệu ngẫu nhiên có seed, thu nhỏ ca lỗi và giới hạn của phương pháp.
+This lesson belongs to the **Verification and Practice** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds data structure foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, along with invariants, operations, and time/space complexity for selecting suitable structures. This lesson focuses on **differential testing against a simple reference model**, covering oracles, operation traces, model-based testing, invariant checking, seeded random generation, failure shrinking, and method limitations.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích differential testing và vai trò của reference model/oracle.
-2. Chọn mô hình tham chiếu đơn giản cho stack, queue, map, heap, cây và disjoint set.
-3. Mô tả hợp đồng thao tác trước khi viết test.
-4. Tạo operation trace dùng chung cho implementation và model.
-5. So sánh cả giá trị trả về, exception và trạng thái sau mỗi thao tác.
-6. Sinh chuỗi thao tác ngẫu nhiên nhưng tái lập được bằng seed.
-7. Kết hợp differential testing với invariant và metamorphic testing.
-8. Phân biệt lỗi implementation với khác biệt semantics giữa hai API.
-9. Thu nhỏ chuỗi thao tác để tạo ca kiểm thử tối thiểu.
-10. Thiết kế oracle độc lập để tránh lặp lại cùng một lỗi thuật toán.
-11. Nhận biết giới hạn của test ngẫu nhiên và mô hình tham chiếu.
-12. Tổ chức regression test để lỗi đã phát hiện không quay lại.
+1. Explain differential testing and the role of a reference model/oracle.
+2. Choose simple reference models for stacks, queues, maps, heaps, trees, and disjoint sets.
+3. Specify operation contracts before writing tests.
+4. Create a shared operation trace for both the implementation and the model.
+5. Compare return values, exceptions, and post-operation states after every step.
+6. Generate random operation sequences reproducible via seeds.
+7. Combine differential testing with invariants and metamorphic testing.
+8. Distinguish implementation bugs from semantic differences between two APIs.
+9. Shrink operation traces to produce minimal failing test cases.
+10. Design independent oracles to avoid repeating the same algorithmic bug.
+11. Recognize limitations of random testing and reference models.
+12. Organize regression tests so discovered bugs never return.
 
-## 2. Mô hình tham chiếu là gì?
+## 2. What Is a Reference Model?
 
-Mô hình tham chiếu là một cách triển khai đơn giản dùng để xác định kết quả mong đợi. Nó đóng vai trò **oracle**: với cùng đầu vào và cùng chuỗi thao tác, oracle cho biết hành vi đúng theo hợp đồng đã chọn.
+A reference model is a simple implementation used to determine expected results. It acts as an **oracle**: given the same inputs and operation sequence, the oracle specifies correct behavior per the chosen contract.
 
-Ví dụ, nếu đang kiểm thử một min-heap tự cài đặt, mô hình tham chiếu có thể là một list được sắp xếp sau mỗi lần chèn. Khi cần lấy phần tử nhỏ nhất, mô hình lấy phần tử ở đầu list. Cách này chậm hơn heap, nhưng dễ đọc và dễ kiểm chứng.
+For example, when testing a custom min-heap, the reference model can be a list kept sorted after every insertion. When extracting the minimum, the model pops the front element. This is slower than a heap, yet easy to read and verify.
 
 ```text
-                Cùng một operation trace
+                Same operation trace
                          |
                 +--------+--------+
                 |                 |
                 v                 v
         Implementation       Reference model
-        (cấu trúc cần test)   (oracle đơn giản)
+      (structure under test) (simple oracle)
                 |                 |
                 v                 v
-         Kết quả + state     Kết quả + state
+        Result + state       Result + state
                 |                 |
                 +--------+--------+
                          |
                          v
-                  So sánh từng bước
+                  Step-by-step compare
                     /         \
-                 Bằng nhau   Khác nhau
-                    |           |
-                  Tiếp tục    Ghi trace lỗi
+                 Equal       Different
+                   |             |
+                Continue     Record trace
 ```
 
-Mô hình không cần có hiệu năng tốt. Nó cần:
+A model does not need high performance. It needs:
 
-- Có semantics giống hợp đồng của cấu trúc đang kiểm thử.
-- Đủ đơn giản để có thể tin tưởng và review.
-- Dùng một cách biểu diễn độc lập với implementation chính.
-- Cho phép quan sát trạng thái hoặc kết quả cần so sánh.
+- Semantics matching the contract of the structure under test.
+- Enough simplicity to be trusted and easily reviewed.
+- A representation independent of the main implementation.
+- Observable state or outcomes suitable for comparison.
 
-## 3. Implementation và oracle phải độc lập
+## 3. Implementation and Oracle Must Be Independent
 
-Nếu cả hai bên dùng cùng thuật toán, cùng helper hoặc cùng logic xử lý biên, một lỗi thiết kế có thể xuất hiện ở cả hai và test vẫn xanh.
+If both sides use the same algorithm, helpers, or boundary logic, a design flaw can appear in both and tests will still pass.
 
-Ví dụ:
+Examples:
 
-| Implementation cần test | Mô hình tham chiếu đơn giản |
+| Implementation Under Test | Simple Reference Model |
 |---|---|
-| Dynamic array tự quản lý capacity | Python list |
-| Linked queue | collections.deque |
-| Open-addressing hash table | dict |
-| Binary heap | List luôn được sắp xếp |
-| Binary search tree | Sorted list và binary search |
-| Disjoint set / Union-Find | Danh sách các tập hợp rời nhau |
-| Trie | Set các chuỗi đã thêm |
-| Graph adjacency structure | Set các cặp đỉnh/cạnh |
+| Dynamic array managing capacity manually | Python list |
+| Linked queue | `collections.deque` |
+| Open-addressing hash table | `dict` |
+| Binary heap | Always-sorted list |
+| Binary search tree | Sorted list with binary search |
+| Disjoint set / Union-Find | List of disjoint sets |
+| Trie | Set of inserted strings |
+| Graph adjacency structure | Set of vertex/edge pairs |
 
-Oracle có thể dùng một cấu trúc khác với implementation. Ví dụ, không nên kiểm thử heap bằng một heap thứ hai có cùng thuật toán; dùng sorted list sẽ độc lập hơn.
+The oracle can use a completely different structure from the implementation. For instance, do not test a heap with a second heap using the same algorithm; using a sorted list is far more independent.
 
-## 4. Bắt đầu từ hợp đồng thao tác
+## 4. Start from the Operation Contract
 
-Trước khi viết oracle, hãy xác định chính xác API và semantics. Cùng tên thao tác có thể có quy ước khác nhau:
+Before writing an oracle, define the exact API and semantics. Identical operation names can follow different conventions:
 
-- Pop trên stack rỗng trả exception hay sentinel?
-- Queue có cho phép giá trị null/None không?
-- Map delete key không tồn tại trả false, None hay exception?
-- Heap có cho phép phần tử trùng không?
-- Comparator có xác định thứ tự ổn định khi hai phần tử bằng nhau không?
-- Iterator có được phép tiếp tục khi cấu trúc bị sửa không?
+- Does popping an empty stack raise an exception or return a sentinel?
+- Does the queue allow `null`/`None` values?
+- Does deleting a missing key from a map return `false`, `None`, or raise an exception?
+- Does a heap allow duplicate elements?
+- Does the comparator define a stable order when two elements tie?
+- May an iterator continue after the structure is mutated?
 
-Không thể kết luận implementation sai nếu mô hình và implementation đang tuân theo hai hợp đồng khác nhau. Viết hợp đồng trước, sau đó cho cả hai phía thực hiện cùng quy ước.
+You cannot conclude an implementation is buggy if the model and implementation follow different contracts. Write the contract first, then make both sides obey the same conventions.
 
-## 5. So sánh ba lớp kết quả
+## 5. Compare Three Outcome Layers
 
-Một phép đối chiếu đầy đủ nên xem xét:
+A thorough comparison should inspect:
 
-1. **Return value:** giá trị hoặc trạng thái trả về của thao tác.
-2. **Exception:** thao tác không hợp lệ có ném đúng loại lỗi không?
-3. **Observable state:** sau thao tác, nội dung logic có giống nhau không?
+1. **Return value:** the value or status returned by the operation.
+2. **Exception:** did an invalid operation throw the expected error type?
+3. **Observable state:** after the operation, do logical contents match?
 
-Chỉ so sánh return value là chưa đủ. Ví dụ, hash table có thể trả đúng value cho key vừa chèn nhưng vô tình làm mất một key khác do collision. Kiểm tra toàn bộ tập key/value sau mỗi bước sẽ phát hiện lỗi đó sớm.
+Comparing return values alone is insufficient. For example, a hash table might return the right value for a newly inserted key while accidentally dropping another key due to a collision. Inspecting the entire key/value set after each step catches that early.
 
-Không nhất thiết so sánh byte nội bộ, capacity hay layout bộ nhớ. Hai cấu trúc có thể biểu diễn cùng một trạng thái logic bằng cách khác nhau.
+There is no need to compare raw internal bytes, capacity, or memory layout. Two structures can represent the same logical state in different ways.
 
-## 6. Operation trace
+## 6. Operation Traces
 
-Operation trace là chuỗi thao tác được biểu diễn thành dữ liệu. Ví dụ cho stack:
+An operation trace is a sequence of operations represented as data. Example for a stack:
 
 ```text
 [
@@ -118,26 +118,26 @@ Operation trace là chuỗi thao tác được biểu diễn thành dữ liệu.
 ]
 ```
 
-Trace này được chạy trên cả stack thật và mô hình list. Nếu khác nhau ở bước 6, ta biết lỗi xuất hiện sau một chuỗi cụ thể thay vì phải đoán từ kết quả cuối.
+This trace runs on both the real stack and the list model. If they diverge at step 6, we know the bug occurs after a specific sequence rather than guessing from a final outcome.
 
-Trace có thể được lưu lại thành JSON hoặc dạng văn bản để tái chạy. Với test ngẫu nhiên, luôn ghi seed và trace đầy đủ khi thất bại.
+Traces can be saved as JSON or text for replay. In randomized tests, always record the seed and full trace on failure.
 
-## 7. So sánh sau mỗi thao tác
+## 7. Compare After Every Operation
 
-Giả sử hai bên bắt đầu ở trạng thái rỗng. Với từng operation:
+Suppose both sides start empty. For each operation:
 
-1. Gọi thao tác trên implementation.
-2. Gọi thao tác tương ứng trên oracle.
-3. Chuẩn hóa return value hoặc exception.
-4. So sánh hai kết quả.
-5. So sánh trạng thái quan sát được.
-6. Kiểm tra invariant riêng của implementation.
+1. Invoke the operation on the implementation.
+2. Invoke the corresponding operation on the oracle.
+3. Normalize return values or exceptions.
+4. Compare both outcomes.
+5. Compare observable states.
+6. Check the implementation's internal invariants.
 
-So sánh từng bước giúp tìm lỗi gần thời điểm nó xuất hiện. Nếu chỉ so sánh sau 10.000 thao tác, trạng thái đã sai từ lâu và operation gây lỗi có thể khó xác định.
+Step-by-step comparison catches bugs close to where they occur. Comparing only after 10,000 operations means the state may have been corrupt long ago, obscuring the offending call.
 
-## 8. Reference model cho stack
+## 8. Reference Model for a Stack
 
-Stack tuân theo LIFO: phần tử được push sau cùng sẽ được pop trước. Python list có thể làm mô hình:
+A stack follows LIFO: the last element pushed is popped first. A Python list serves as a model:
 
 ```python
 class StackModel:
@@ -161,11 +161,11 @@ class StackModel:
         return tuple(reversed(self.items))
 ```
 
-Mô hình dùng list và thao tác ở cuối list. Nó không cần mô phỏng capacity, resize hoặc cách lưu node của implementation.
+The model uses a list operating at the end. It does not simulate capacity, resizing, or node storage.
 
-## 9. Reference model cho queue
+## 9. Reference Model for a Queue
 
-Queue tuân theo FIFO: phần tử vào trước được lấy ra trước. Dùng deque làm oracle:
+A queue follows FIFO: the first element inserted is removed first. Use `deque` as an oracle:
 
 ```python
 from collections import deque
@@ -192,11 +192,11 @@ class QueueModel:
         return tuple(self.items)
 ```
 
-Deque là mô hình phù hợp cho queue vì thao tác ở hai đầu rõ ràng. Nếu implementation cần test là circular buffer hoặc linked queue, hai cách biểu diễn độc lập giúp phát hiện lỗi wrap-around, head/tail và xử lý queue rỗng.
+`deque` fits well because both ends have clear operations. If the implementation under test is a circular buffer or linked queue, two independent representations uncover wrap-around, `head`/`tail`, and empty-queue bugs.
 
-## 10. Reference model cho map
+## 10. Reference Model for a Map
 
-Map ánh xạ key tới value. Dict có thể làm oracle cho custom hash table:
+A map associates keys with values. `dict` works as an oracle for a custom hash table:
 
 ```python
 class MapModel:
@@ -224,11 +224,11 @@ class MapModel:
         return dict(self.data)
 ```
 
-Ví dụ trên định nghĩa rõ get trả về cặp (found, value), nhờ vậy phân biệt key không tồn tại với key có value là None. Nếu API thật dùng sentinel hoặc exception, adapter cần chuyển cả hai phía về cùng semantics.
+This example defines `get` to return `(found, value)`, distinguishing a missing key from a key mapped to `None`. If the real API uses a sentinel or exception, adapters must normalize both sides to identical semantics.
 
-## 11. Reference model cho min-heap
+## 11. Reference Model for a Min-Heap
 
-Một list được giữ theo thứ tự tăng dần là oracle đơn giản cho min-heap:
+A list kept in ascending order is a simple oracle for a min-heap:
 
 ```python
 from bisect import insort
@@ -255,27 +255,27 @@ class MinHeapModel:
         return tuple(self.items)
 ```
 
-Chèn vào list có thứ tự tốn O(n), pop đầu list cũng tốn O(n). Điều đó chấp nhận được trong test với dữ liệu nhỏ. Mục tiêu là có oracle dễ hiểu để kiểm tra heap có trả phần tử nhỏ nhất đúng thứ tự không.
+Inserting into a sorted list costs O(n), and popping from the front also costs O(n). That is acceptable in small-data tests. The goal is a readable oracle verifying whether the heap returns minimums in the right order.
 
-## 12. Reference model cho cây tìm kiếm
+## 12. Reference Model for a Search Tree
 
-Với BST chứa khóa phân biệt, một sorted list là mô hình tham chiếu:
+For a BST with distinct keys, a sorted list is a reference model:
 
-- Insert: dùng binary search tìm vị trí, sau đó chèn vào list.
+- Insert: binary search for position, then insert into the list.
 - Contains: binary search.
-- Delete: tìm khóa và xóa khỏi list.
-- Minimum/maximum: lấy phần tử đầu/cuối.
-- Rank: vị trí lower_bound.
-- Select(i): lấy phần tử ở index i.
+- Delete: find key and remove from the list.
+- Minimum/maximum: read first/last element.
+- Rank: `lower_bound` position.
+- `Select(i)`: read element at index `i`.
 
-Sorted list có thể chậm O(n) khi insert/delete do phải dịch phần tử, nhưng nó đơn giản hơn logic pointer, rotation và metadata của cây. Khi kiểm thử BST cân bằng, AVL hoặc Red-Black Tree, oracle không cần tái tạo cân bằng.
+A sorted list takes O(n) on insert/delete due to shifting, yet is far simpler than tree pointers, rotations, and metadata. When testing balanced BSTs, AVL, or Red-Black Trees, the oracle need not replicate balancing.
 
-## 13. Reference model cho Disjoint Set Union
+## 13. Reference Model for Disjoint Set Union
 
-Với Union-Find, mô hình đơn giản là một danh sách các tập hợp rời nhau:
+For Union-Find, a simple model is a list of disjoint sets:
 
 ```text
-Ban đầu:
+Initially:
 {0} {1} {2} {3} {4}
 
 union(0, 2):
@@ -288,11 +288,11 @@ union(2, 3):
 {0, 1, 2, 3} {4}
 ```
 
-Oracle tìm tập chứa u và tập chứa v; nếu khác nhau thì gộp hai tập. find(u)==find(v) trong implementation phải tương đương với việc u và v nằm trong cùng một tập của oracle. Mô hình O(n) cho mỗi thao tác nhưng rất dễ kiểm tra.
+The oracle locates the sets containing `u` and `v`; if distinct, it merges them. `find(u) == find(v)` in the implementation must correspond to `u` and `v` sitting in the same set in the oracle. This model is O(n) per operation but effortless to verify.
 
-## 14. Adapter: nối API khác nhau vào cùng harness
+## 14. Adapters: Bridging Different APIs into One Harness
 
-Implementation và oracle có thể đặt tên method hoặc cách trả kết quả khác nhau. Adapter chuyển chúng về một giao diện test chung:
+The implementation and oracle may differ in method names or return conventions. An adapter translates them to a shared test interface:
 
 ```text
 Operation trace
@@ -312,22 +312,22 @@ SUT API   Model API
   Compare result/state
 ```
 
-Adapter chỉ nên chuyển đổi giao diện và cách biểu diễn kết quả. Không nên chứa lại thuật toán của implementation, nếu không oracle sẽ mất tính độc lập.
+Adapters should only convert interfaces and outcome representations. Never re-implement the structure's algorithm inside an adapter, or the oracle loses independence.
 
-## 15. Chuẩn hóa return value và exception
+## 15. Normalizing Return Values and Exceptions
 
-Một thao tác có thể trả kết quả hoặc ném exception. Có thể chuẩn hóa thành hai dạng:
+An operation can return a value or throw an exception. Normalize outcomes into two forms:
 
-- ("return", value)
-- ("raise", exception_type)
+- `("return", value)`
+- `("raise", exception_type)`
 
-Khi so sánh exception, thường chỉ so loại exception được hợp đồng yêu cầu. So message quá chặt có thể làm test phụ thuộc câu chữ của runtime. Nếu API cam kết error code cụ thể, hãy so error code.
+When comparing exceptions, typically match only the exception type required by contract. Comparing exact message strings can tie tests tightly to runtime wording. If the API promises a specific error code, compare the error code.
 
-Ví dụ: cả hai stack đều phải ném IndexError khi pop rỗng. Nếu implementation trả None còn oracle ném IndexError, đó là khác biệt contract và test phải thất bại.
+For example, both stacks must raise `IndexError` when popping empty. If the implementation returns `None` while the oracle raises `IndexError`, that is a contract mismatch and the test must fail.
 
-## 16. Harness đối chiếu tổng quát
+## 16. A General Differential Harness
 
-Một harness có thể nhận hai đối tượng, trace và hai hàm quan sát trạng thái:
+A harness takes both objects, a trace, and two state observers:
 
 ```python
 from copy import deepcopy
@@ -348,8 +348,8 @@ def compare_trace(
     observe_model,
 ):
     for step, (method_name, args) in enumerate(trace):
-        # Mỗi phía nhận một bản sao để một thao tác mutate argument
-        # không làm thay đổi đầu vào mà phía còn lại sắp nhận.
+        # Each side receives a copy so an argument-mutating operation
+        # does not alter the input the other side is about to receive.
         actual_args = deepcopy(args)
         expected_args = deepcopy(args)
         actual = capture(
@@ -375,13 +375,13 @@ def compare_trace(
             )
 ```
 
-Hàm capture giúp so sánh cả return và exception. Nếu thao tác ném lỗi, state vẫn được quan sát sau đó; điều này giúp phát hiện trường hợp thao tác thất bại nhưng đã làm hỏng cấu trúc trước khi ném.
+`capture` enables comparing both returns and exceptions. If an operation throws, state is still observed afterward; this catches bugs where an operation fails after partially corrupting the structure.
 
-Trong test thực tế, nên bắt các exception mà hợp đồng cho phép. Không nên bắt BaseException vì như vậy có thể che giấu KeyboardInterrupt hoặc SystemExit.
+In production tests, catch only contract-allowed exceptions. Avoid catching `BaseException`, which can swallow `KeyboardInterrupt` or `SystemExit`.
 
-## 17. Chạy trace trên stack
+## 17. Running a Trace on a Stack
 
-Để harness hoạt động, implementation cần có cùng tên thao tác và adapter quan sát stack từ trên xuống dưới. Dùng linked stack làm implementation và Python list làm oracle để hai cách biểu diễn độc lập:
+For the harness to work, the implementation needs matching operation names and an observer reading the stack top-to-bottom. Use a linked stack as the implementation and a Python list as the oracle so representations remain independent:
 
 ```python
 class _StackNode:
@@ -437,7 +437,7 @@ trace = [
     ("push", (2,)),
     ("pop", ()),
     ("pop", ()),
-    ("pop", ()),  # cả hai phía phải ném IndexError và giữ state rỗng
+    ("pop", ()),  # both sides must raise IndexError and keep empty state
 ]
 
 compare_trace(
@@ -449,11 +449,11 @@ compare_trace(
 )
 ```
 
-Trace có thể được viết thủ công hoặc sinh tự động. Dùng cùng adapter cho mọi lần chạy để bảo đảm so sánh cùng thứ tự quan sát. Với argument là object mutable không thể deepcopy, hãy tạo hai input độc lập bằng factory; không truyền cùng một object cho hai phía nếu một thao tác có thể sửa nó.
+Traces can be hand-written or auto-generated. Use the same adapter across runs to ensure identical observation ordering. For mutable arguments that cannot be deep-copied, construct two independent inputs via a factory; never pass the same mutable object to both sides if an operation might modify it.
 
-## 18. Sinh trace ngẫu nhiên có thể tái lập
+## 18. Generating Reproducible Random Traces
 
-Random testing khám phá nhiều tổ hợp thao tác mà ví dụ thủ công khó bao phủ. Luôn dùng seed cố định khi chạy test:
+Random testing explores operation combinations hard to cover manually. Always use a fixed seed when running tests:
 
 ```python
 import random
@@ -474,175 +474,175 @@ def make_stack_trace(seed, operation_count):
 trace = make_stack_trace(seed=2026, operation_count=500)
 ```
 
-Seed giúp tái tạo cùng chuỗi thao tác khi test thất bại. Không dùng random global state chung giữa nhiều test vì thứ tự chạy test có thể làm thay đổi dữ liệu được sinh.
+Seeds reproduce the exact failing sequence. Never rely on global random state shared across tests, as test execution order could alter generated data.
 
-## 19. Model-based testing: sinh thao tác theo trạng thái
+## 19. Model-Based Testing: State-Aware Generation
 
-Model-based testing dùng chính trạng thái oracle để quyết định thao tác nào được sinh tiếp theo. Ví dụ:
+Model-based testing uses the oracle's state to decide which operation to generate next. For instance:
 
-- Nếu stack rỗng, có thể push hoặc thử pop để kiểm tra exception.
-- Nếu queue không rỗng, có thể dequeue hoặc front.
-- Nếu map có key, có thể update/delete key đó.
-- Nếu heap không rỗng, có thể pop; nếu rỗng, thử pop để kiểm tra contract.
+- If stack is empty, push or test pop to verify the exception.
+- If queue is non-empty, dequeue or check front.
+- If map contains keys, update or delete an existing key.
+- If heap is non-empty, pop; if empty, try pop to check contract.
 
-Sinh thao tác có điều kiện giúp tạo nhiều chuỗi hợp lệ, đồng thời vẫn có thể chủ động thêm thao tác biên không hợp lệ. Oracle là nguồn sự thật để biết trạng thái hiện tại, không dùng trạng thái nội bộ của implementation để quyết định trace.
+Conditional generation produces meaningful valid sequences while still allowing intentional invalid edge calls. The oracle is the source of truth for current state; do not inspect internal implementation state to guide trace generation.
 
-## 20. Bao phủ trạng thái biên
+## 20. Covering Boundary States
 
-Test nên có cả chuỗi phổ biến và chuỗi biên:
+Tests should include both common and boundary sequences:
 
-| Cấu trúc | Trạng thái cần kiểm tra |
+| Structure | States to Test |
 |---|---|
-| Dynamic array | Rỗng, capacity 0/1, đầy, resize, shrink, insert đầu/cuối |
-| Linked list | Rỗng, một node, xóa head/tail, xóa node duy nhất |
-| Stack | Pop/peek rỗng, push nhiều, pop tới rỗng |
-| Queue/deque | Wrap-around, đầy, rỗng, enqueue/dequeue xen kẽ |
-| Hash table | Collision, tombstone, resize, key trùng, delete key thiếu |
-| BST | Khóa nhỏ nhất/lớn nhất, node lá, một con, hai con |
-| Heap | Phần tử trùng, tăng/giảm key, pop tới rỗng |
-| Union-Find | Union cùng component, union lặp, phần tử chưa nối |
-| Trie | Chuỗi rỗng, prefix, chuỗi trùng, ký tự biên |
+| Dynamic array | Empty, capacity 0/1, full, resize, shrink, insert head/tail |
+| Linked list | Empty, single node, delete head/tail, delete sole node |
+| Stack | Empty pop/peek, many pushes, pop down to empty |
+| Queue/deque | Wrap-around, full, empty, interleaved enqueue/dequeue |
+| Hash table | Collisions, tombstones, resize, duplicate keys, delete missing key |
+| BST | Min/max key, leaf node, one child, two children |
+| Heap | Duplicate elements, increase/decrease key, pop down to empty |
+| Union-Find | Union same component, repeated union, unconnected elements |
+| Trie | Empty string, prefixes, duplicate strings, boundary characters |
 
-Random testing có thể không sinh đúng tình huống resize tại capacity cụ thể hoặc collision có chủ đích. Hãy kết hợp trace được thiết kế thủ công với trace ngẫu nhiên.
+Random testing may miss resizing at exact capacities or deliberate collisions. Combine hand-crafted boundary traces with random traces.
 
-## 21. Kiểm tra invariant song song với oracle
+## 21. Checking Invariants Alongside the Oracle
 
-Oracle trả lời “kết quả có giống mô hình không?”. Invariant trả lời “cấu trúc nội bộ có còn hợp lệ không?”. Hai cách kiểm tra bổ sung cho nhau.
+The oracle answers "does the result match the model?". Invariants answer "is the internal structure still valid?". Both checks complement each other.
 
-Ví dụ:
+Examples:
 
-- Dynamic array: 0≤size≤capacity; mọi phần tử logic nằm trong vùng hợp lệ.
-- Linked list: số node đếm được bằng size; tail.next là null.
-- Stack: size khớp số phần tử; thứ tự pop là LIFO.
-- Queue vòng: head/tail/size nhất quán và không đọc ô chưa khởi tạo.
-- Hash table: mọi key đang sống có thể được tìm thấy theo probe sequence.
-- BST: inorder traversal tăng nghiêm ngặt nếu key duy nhất.
-- Heap: parent không lớn hơn child trong min-heap.
-- Union-Find: find(u)==find(v) khi và chỉ khi oracle xếp chúng cùng nhóm.
+- Dynamic array: `0 <= size <= capacity`; all logical elements reside in valid bounds.
+- Linked list: counted nodes equal `size`; `tail.next` is null.
+- Stack: `size` matches element count; pop order is LIFO.
+- Circular queue: `head`/`tail`/`size` are consistent and uninitialized slots are never read.
+- Hash table: every live key is reachable via its probe sequence.
+- BST: inorder traversal strictly increases when keys are unique.
+- Heap: parent <= child in a min-heap.
+- Union-Find: `find(u) == find(v)` iff the oracle places them in the same group.
 
-Một cấu trúc có thể trả đúng vài truy vấn nhưng đã vi phạm invariant, khiến lỗi chỉ lộ ra ở thao tác sau. Kiểm tra invariant sau mỗi bước giúp bắt lỗi sớm.
+A structure can answer a few queries right yet already violate an invariant that surfaces only later. Checking invariants after every step catches bugs early.
 
-## 22. So sánh thứ tự và nội dung đúng semantics
+## 22. Comparing Order and Contents Per Semantics
 
-Không phải mọi cấu trúc đều cam kết thứ tự duyệt:
+Not every structure guarantees traversal order:
 
-- Với map không có ordering contract, so sánh mapping theo key/value, không so thứ tự iteration.
-- Với set, so tập phần tử, không so thứ tự.
-- Với ordered map hoặc BST, phải so thứ tự nếu API cam kết.
-- Với heap, không so toàn bộ mảng nội bộ; so min/pop sequence hoặc heap property.
-- Với graph không có thứ tự adjacency, so tập cạnh; nếu thứ tự cạnh có ý nghĩa thì so list.
+- For an unordered map, compare key/value mappings, not iteration order.
+- For a set, compare sets of elements, not order.
+- For an ordered map or BST, compare order if the API promises it.
+- For a heap, do not compare the internal array directly; compare min/pop sequence or heap property.
+- For an unordered adjacency graph, compare edge sets; if edge order matters, compare lists.
 
-So sánh quá chặt có thể tạo false failure; so sánh quá lỏng có thể bỏ sót lỗi. Chọn phép quan sát đúng với hợp đồng công khai.
+Over-strict comparisons create false failures; overly loose checks miss bugs. Pick observations matching the public contract.
 
-## 23. Duplicate và equality
+## 23. Duplicates and Equality
 
-Các cấu trúc xử lý phần tử trùng khác nhau:
+Structures handle duplicates differently:
 
-- Set loại bỏ phần tử trùng.
-- Multiset giữ số lần xuất hiện.
-- Map ghi đè value cho key đã tồn tại.
-- Priority queue thường cho phép nhiều phần tử có cùng priority.
-- BST có thể từ chối duplicate, đếm multiplicity hoặc đặt duplicate về một phía.
+- Sets discard duplicates.
+- Multisets preserve occurrence counts.
+- Maps overwrite values for existing keys.
+- Priority queues typically permit multiple elements with equal priority.
+- BSTs may reject duplicates, count multiplicity, or place duplicates on one side.
 
-Oracle phải dùng cùng semantics. Nếu heap cho phép duplicate, mô hình sorted list cũng phải giữ mọi lần xuất hiện. Nếu map overwrite key, oracle không được thêm một entry mới cho cùng key.
+The oracle must use matching semantics. If a heap permits duplicates, the sorted-list model must retain every occurrence. If a map overwrites keys, the oracle must not add a second entry for the same key.
 
-Với object tùy chỉnh, phân biệt equality và identity. Nếu API dùng equality theo giá trị, oracle cần so theo equality; nếu API quản lý node theo identity, test cần kiểm tra identity ở đúng chỗ.
+For custom objects, distinguish equality from identity. If the API uses value equality, the oracle compares by equality; if the API tracks nodes by identity, tests must check identity where appropriate.
 
-## 24. Metamorphic testing
+## 24. Metamorphic Testing
 
-Đôi khi khó biết output chính xác cho một input lớn, nhưng ta biết quan hệ phải đúng giữa nhiều lần chạy. Đó là **metamorphic relation**.
+Sometimes exact output for a large input is hard to compute, yet relationships across multiple runs must hold. Those are **metamorphic relations**.
 
-Ví dụ:
+Examples:
 
-- Push x rồi pop ngay phải trả x nếu không có thao tác xen giữa.
-- Enqueue x rồi dequeue ngay phải trả x nếu queue trước đó không đổi.
-- Union(u,v) hai lần có cùng kết quả partition như union một lần.
-- Insert key vào set hai lần không làm tăng size lần thứ hai.
-- Sort một dãy đã sort không thay đổi dãy.
-- Heap pop toàn bộ phải tạo ra dãy không giảm.
-- Reverse hai lần phải khôi phục thứ tự ban đầu.
+- Pushing x then immediately popping must return x with no intervening operations.
+- Enqueuing x then immediately dequeuing must return x if the queue was empty beforehand.
+- Calling `union(u, v)` twice yields the same partition as calling it once.
+- Inserting an existing key into a set twice does not increase size on the second insert.
+- Sorting an already sorted sequence leaves it unchanged.
+- Popping an entire heap yields a non-decreasing sequence.
+- Reversing twice restores the original order.
 
-Metamorphic test không thay thế oracle; nó tạo thêm góc kiểm tra độc lập, đặc biệt hữu ích khi oracle khó xây.
+Metamorphic tests do not replace oracles; they add an independent angle, especially helpful when an oracle is hard to construct.
 
-## 25. Thu nhỏ trace khi có lỗi
+## 25. Shrinking Traces on Failure
 
-Một trace ngẫu nhiên có thể dài hàng nghìn thao tác. Khi phát hiện sai khác, mục tiêu là tìm chuỗi ngắn nhất vẫn tái hiện lỗi:
+A random trace may span thousands of operations. Upon finding a mismatch, the goal is finding the shortest sequence still reproducing the bug:
 
-1. Lưu seed, trace và bước đầu tiên sai khác.
-2. Thử bỏ một đoạn thao tác.
-3. Chạy lại test; nếu lỗi còn, giữ trace ngắn hơn.
-4. Lặp lại với các đoạn nhỏ hơn.
-5. Rút gọn giá trị đầu vào, ví dụ số lớn thành 0, 1 hoặc -1.
-6. Giữ lại trace tối thiểu và thêm thành regression test cố định.
+1. Save the seed, trace, and first diverging step.
+2. Try removing a chunk of operations.
+3. Re-run from a fresh state; if the error persists, keep the shorter trace.
+4. Repeat with smaller chunks.
+5. Simplify input values, e.g., large numbers to 0, 1, or -1.
+6. Retain the minimal trace and add it as a fixed regression test.
 
-Quá trình này gọi là shrinking hoặc delta debugging. Một property-testing framework có thể tự shrink danh sách thao tác và giá trị. Với harness tự viết, có thể xóa từng chunk rồi thử lại.
+This process is called shrinking or delta debugging. Property-testing frameworks often shrink command lists and values automatically. In a custom harness, you can drop slices iteratively and retest.
 
-## 26. Ví dụ lỗi collision trong hash table
+## 26. Example: Collision Bug in a Hash Table
 
-Giả sử hash table dùng open addressing và xóa bằng tombstone. Một trace nhỏ:
+Suppose an open-addressing hash table deletes via tombstones. A short trace:
 
 ```text
 put(A, 10)
-put(B, 20)      # A và B collision
+put(B, 20)      # A and B collide
 delete(A)
 get(B)
 ```
 
-Kết quả đúng của get(B) vẫn là 20. Nếu implementation dừng probe ngay khi gặp slot đã xóa, nó có thể báo không tìm thấy B. Oracle dict vẫn giữ B, nên differential test phát hiện lỗi.
+The right outcome for `get(B)` is still 20. If the implementation halts probing immediately upon hitting a deleted slot, it reports B missing. The `dict` oracle keeps B, so differential testing catches the bug.
 
-Ví dụ này cho thấy một lỗi không xuất hiện ở thao tác insert/get đơn giản; nó cần chuỗi collision rồi delete rồi lookup.
+This shows a bug invisible in simple insert/get checks; it requires collision, then deletion, then lookup.
 
-## 27. Ví dụ lỗi wrap-around trong circular queue
+## 27. Example: Wrap-Around Bug in a Circular Queue
 
-Circular queue thường có buffer kích thước C và index quay về đầu khi chạm cuối:
+A circular queue typically uses a buffer of size C with indices wrapping back to zero at the end:
 
 \[
 next(i)=(i+1)\bmod C.
 \]
 
-Trace nên buộc head/tail vượt qua cuối buffer:
+Traces should force `head`/`tail` past the buffer end:
 
 ```text
 enqueue(A)
 enqueue(B)
 enqueue(C)
-dequeue()       # lấy A
-enqueue(D)      # ghi vào vùng đầu buffer
+dequeue()       # takes A
+enqueue(D)      # writes at start of buffer
 dequeue()       # B
 dequeue()       # C
 dequeue()       # D
 ```
 
-Một implementation sai có thể ghi đè phần tử chưa lấy hoặc tính size sai khi head==tail. Oracle deque cho thứ tự FIFO chính xác để đối chiếu.
+A buggy implementation might overwrite an unpopped element or miscompute `size` when `head == tail`. A `deque` oracle supplies the exact FIFO order for comparison.
 
-## 28. Ví dụ heap và kiểm tra đa tập
+## 28. Example: Heap and Multiset Verification
 
-Với heap, chỉ kiểm tra phần tử pop tiếp theo chưa đủ. Cần kiểm tra:
+For a heap, checking only the next popped element is insufficient. Verify:
 
-- Tất cả phần tử đã push nhưng chưa pop vẫn tồn tại.
-- Không có phần tử thừa hoặc mất.
-- Pop liên tiếp tạo thứ tự không giảm.
-- Peek không làm thay đổi heap.
+- All pushed-but-unpopped elements remain present.
+- No extra or missing elements exist.
+- Consecutive pops produce non-decreasing order.
+- Peek does not mutate the heap.
 
-Có thể so multiset bằng Counter hoặc sorted list. Không so trực tiếp mảng nội bộ của heap với sorted list vì hai cách lưu có layout khác nhau.
+Compare multisets using `Counter` or a sorted list. Do not compare a heap's raw internal array directly against a sorted list, as their layouts differ.
 
-## 29. Kiểm tra cây tìm kiếm bằng nhiều quan sát
+## 29. Checking a Search Tree via Multiple Observations
 
-Với BST, đối chiếu sorted list cho kết quả của:
+For a BST, comparing with a sorted list checks results of:
 
-- contains(key)
-- insert(key)
-- delete(key)
-- minimum/maximum
-- rank(key)
-- select(index)
-- range(low, high)
+- `contains(key)`
+- `insert(key)`
+- `delete(key)`
+- `minimum`/`maximum`
+- `rank(key)`
+- `select(index)`
+- `range(low, high)`
 
-Ngoài ra, kiểm tra invariant bằng inorder traversal. Nếu API có subtree size, kiểm tra metadata bằng cách tính lại số node từ dưới lên. Một cây có thứ tự đúng nhưng metadata sai có thể làm rank/select trả kết quả sai.
+Additionally, verify invariants via inorder traversal. If the API tracks subtree sizes, verify metadata by recounting nodes bottom-up. A tree with valid order yet stale metadata can return wrong `rank`/`select` results.
 
-## 30. Kiểm tra graph bằng mô hình cạnh đơn giản
+## 30. Checking a Graph with a Simple Edge Model
 
-Graph có thể được mô hình hóa bằng set các cạnh:
+A graph can be modeled as a set of edges:
 
 ```python
 class GraphModel:
@@ -667,73 +667,73 @@ class GraphModel:
         return set(self.edges)
 ```
 
-Mô hình này thích hợp cho graph không có cạnh song song và không cần lưu trọng số. Nếu graph hỗ trợ multigraph, self-loop, edge ID hoặc trọng số, oracle phải mở rộng để giữ đầy đủ semantics đó.
+This model fits simple unweighted graphs without parallel edges. If the graph supports multigraphs, self-loops, edge IDs, or weights, extend the oracle to preserve those semantics fully.
 
-## 31. Kiểm thử thao tác lỗi và không làm thay đổi state
+## 31. Testing Failing Operations and State Preservation
 
-Một thao tác thất bại thường phải giữ nguyên trạng thái:
+A failed operation must usually leave state unchanged:
 
-- Pop stack rỗng không làm size âm.
-- Delete key thiếu không làm thay đổi các key khác.
-- Insert dữ liệu không hợp lệ không để lại node dở dang.
-- Index ngoài phạm vi không làm dịch chuyển phần tử.
-- Union với vertex không hợp lệ phải theo đúng contract, không nối nhầm component.
+- Popping an empty stack does not make size negative.
+- Deleting a missing key does not affect other keys.
+- Inserting invalid data leaves no half-built nodes behind.
+- Out-of-bounds indices do not shift elements.
+- Unioning an invalid vertex obeys the contract without merging unrelated components.
 
-Trong harness, sau khi so exception, tiếp tục so state. Đây là cách phát hiện lỗi “ném exception sau khi đã sửa một phần”.
+In the harness, after comparing exceptions, keep comparing state. This catches "throws an exception after partially mutating state" bugs.
 
-## 32. Kiểm tra snapshot, iterator và version
+## 32. Testing Snapshots, Iterators, and Versions
 
-Một số cấu trúc trả iterator hoặc snapshot. Hợp đồng cần xác định:
+Some structures return iterators or snapshots. Contracts must specify:
 
-- Iterator có fail-fast khi cấu trúc thay đổi không?
-- Iterator có snapshot semantics hay đọc dữ liệu live?
-- Snapshot cũ có giữ nguyên sau update không?
-- Iterator có được dùng sau khi xóa node hoặc đóng resource không?
+- Is the iterator fail-fast when the structure mutates?
+- Does the iterator have snapshot semantics or live-read semantics?
+- Do old snapshots stay intact after updates?
+- May an iterator be used after node deletion or resource close?
 
-Reference model có thể giữ một bản copy của trạng thái tại thời điểm tạo snapshot. Sau đó cập nhật implementation và model; iterator snapshot cũ vẫn phải trả cùng nội dung nếu contract yêu cầu snapshot.
+A reference model can retain a copy of state at snapshot creation time. Then mutate both implementation and model; the old snapshot iterator must still yield identical contents if snapshot semantics are required.
 
-Không dùng một iterator đang bị invalidated để so sánh. Trước hết xác định hành vi iterator sau mutation theo tài liệu API.
+Never compare using an invalidated iterator. First clarify post-mutation iterator behavior per API documentation.
 
-## 33. Độ phức tạp của oracle
+## 33. Oracle Complexity
 
-Oracle thường chậm hơn implementation:
+Oracles are typically slower than target implementations:
 
-| Cấu trúc | Implementation mục tiêu | Oracle đơn giản |
+| Structure | Target Implementation | Simple Oracle |
 |---|---|---|
 | Stack | O(1) push/pop | List append/pop O(1) amortized |
-| Queue vòng | O(1) enqueue/dequeue | Deque O(1) ở hai đầu |
-| Hash table | O(1) trung bình | Dict O(1) trung bình |
+| Circular queue | O(1) enqueue/dequeue | Deque O(1) at both ends |
+| Hash table | O(1) average | Dict O(1) average |
 | Heap | O(log n) push/pop | Sorted list O(n) |
-| BST cân bằng | O(log n) lookup/update | Sorted list insert/delete O(n) |
-| Union-Find | Gần O(1) amortized | Scan nhóm O(n) |
+| Balanced BST | O(log n) lookup/update | Sorted list insert/delete O(n) |
+| Union-Find | Near O(1) amortized | Group scan O(n) |
 
-Điều đó không phải vấn đề nếu test dùng kích thước nhỏ và vừa. Đừng dùng oracle chậm để benchmark hiệu năng. Tách correctness testing khỏi performance testing.
+This is fine if tests use small and medium sizes. Never use slow oracles to benchmark performance. Separate correctness testing from performance testing.
 
-## 34. Hạn chế và rủi ro của differential testing
+## 34. Limitations and Risks of Differential Testing
 
-Differential testing rất hữu ích nhưng không chứng minh chương trình hoàn toàn đúng:
+Differential testing is powerful but does not prove total correctness:
 
-- Oracle cũng có thể có bug.
-- Hai bên có thể cùng hiểu sai contract.
-- Random generator có thể bỏ sót trạng thái hiếm.
-- Adapter có thể chuẩn hóa sai và che giấu khác biệt.
-- So sánh state có thể bỏ qua một invariant không quan sát được.
-- Kết quả đúng trên input nhỏ không chứng minh độ phức tạp hoặc memory safety.
-- Test tuần tự không chứng minh cấu trúc thread-safe.
+- Oracles can also contain bugs.
+- Both sides might misread the contract identically.
+- Random generators can miss rare states.
+- Adapters can normalize incorrectly and mask discrepancies.
+- State comparisons may overlook an unobservable invariant.
+- Passing on small inputs proves neither complexity bounds nor memory safety.
+- Sequential tests do not prove thread safety.
 
-Giảm rủi ro bằng cách dùng oracle độc lập, ví dụ cố định đã review, invariant, metamorphic relation, fuzzing, boundary tests và stress tests riêng.
+Mitigate risks using independent oracles, reviewed fixed examples, invariants, metamorphic relations, fuzzing, boundary tests, and separate stress tests.
 
-## 35. Tổ chức regression test
+## 35. Organizing Regression Tests
 
-Mỗi khi tìm được lỗi:
+Whenever a bug is discovered:
 
-1. Rút gọn trace thành ca nhỏ.
-2. Đặt tên test theo invariant bị vi phạm.
-3. Ghi input/seed cố định.
-4. Giữ test chạy nhanh và độc lập.
-5. Không xóa test sau khi sửa lỗi.
+1. Shrink the trace to a minimal case.
+2. Name the test after the violated invariant.
+3. Record fixed inputs/seeds.
+4. Keep the test fast and independent.
+5. Never delete the test after fixing the bug.
 
-Ví dụ tên test:
+Example test names:
 
 ```text
 test_hash_table_lookup_survives_tombstone_before_collision
@@ -743,102 +743,102 @@ test_bst_delete_two_children_preserves_rank
 test_union_same_component_is_idempotent
 ```
 
-Một bộ regression tốt mô tả những lỗi hệ thống từng gặp, không chỉ liệt kê các method.
+A strong regression suite documents historical system bugs rather than merely listing method names.
 
-## 36. Những lỗi thường gặp khi viết oracle
+## 36. Common Pitfalls When Writing Oracles
 
-| Lỗi | Hậu quả | Cách đúng |
+| Mistake | Consequence | Right Approach |
 |---|---|---|
-| Oracle dùng cùng thuật toán với SUT | Hai bên có thể cùng sai | Dùng cách biểu diễn độc lập |
-| Chỉ so kết quả cuối | Khó tìm bước gây lỗi | So sau từng thao tác |
-| Không xác định semantics empty/error | Test báo sai hoặc bỏ lỗi | Viết contract trước |
-| So thứ tự iteration không được bảo đảm | False failure | So theo set/map semantics |
-| Bỏ qua duplicate | Sai size hoặc số lần xuất hiện | Chọn set/multiset/map đúng contract |
-| Không kiểm tra state sau exception | Bỏ sót partial mutation | So state ngay cả khi thao tác lỗi |
-| Random không có seed | Không tái tạo được lỗi | Ghi seed và trace |
-| Trace quá dài không shrink | Debug khó | Delta debugging/shrinking |
-| Oracle quá lớn | Test chậm | Giữ test data nhỏ, oracle trực tiếp |
-| Chỉ test random | Bỏ sót boundary hiếm | Thêm test biên có chủ đích |
-| Dùng correctness test để đo tốc độ | Kết luận hiệu năng sai | Benchmark riêng |
-| Dùng test tuần tự để kết luận thread-safe | Không phát hiện race | Stress/concurrency test riêng |
+| Oracle uses same algorithm as SUT | Both can share the same bug | Use an independent representation |
+| Compare only final outcome | Hard to locate failing step | Compare after every operation |
+| Unspecified empty/error semantics | False failures or missed bugs | Write contract first |
+| Compare unguaranteed iteration order | False failures | Compare per set/map semantics |
+| Ignore duplicates | Wrong size or occurrence counts | Pick set/multiset/map per contract |
+| Skip state check after exception | Misses partial mutations | Compare state even when operations fail |
+| Unseeded randomness | Non-reproducible failures | Log seed and trace |
+| Unshrunk long traces | Hard debugging | Delta debugging/shrinking |
+| Overly heavy oracle | Slow tests | Keep test data small, oracle direct |
+| Random tests only | Misses rare boundaries | Add targeted boundary tests |
+| Using correctness tests for timing | Misleading performance conclusions | Separate benchmarks |
+| Concluding thread-safety from sequential tests | Misses data races | Dedicated stress/concurrency tests |
 
-## 37. Bài tập vận dụng
+## 37. Practice Exercises
 
-**Bài 1 — Chọn oracle.** Cấu trúc nào phù hợp làm oracle cho một circular queue?
+**Exercise 1 — Choosing an Oracle.** Which structure makes a good oracle for a circular queue?
 
-**Gợi ý:** collections.deque.
+**Hint:** `collections.deque`.
 
-**Bài 2 — Chọn oracle.** Cấu trúc nào đơn giản để kiểm tra min-heap?
+**Exercise 2 — Choosing an Oracle.** Which simple structure checks a min-heap?
 
-**Gợi ý:** Một sorted list, chèn bằng bisect.insort và pop ở đầu.
+**Hint:** A sorted list, inserting via `bisect.insort` and popping from the front.
 
-**Bài 3 — Contract.** Vì sao phải thống nhất hành vi pop trên stack rỗng trước khi đối chiếu?
+**Exercise 3 — Contract.** Why agree on pop behavior on an empty stack before comparing?
 
-**Gợi ý:** Nếu một bên trả sentinel và bên kia ném exception, hai semantics khác nhau; cần xác định hợp đồng.
+**Hint:** If one returns a sentinel and the other throws an exception, their semantics differ; a shared contract is required.
 
-**Bài 4 — Trace.** Tạo trace ngắn làm lộ lỗi tombstone trong open-addressing hash table.
+**Exercise 4 — Trace.** Craft a short trace exposing a tombstone bug in an open-addressing hash table.
 
-**Gợi ý:** Insert hai key collision, xóa key đầu, lookup key sau.
+**Hint:** Insert two colliding keys, delete the first, look up the second.
 
-**Bài 5 — State.** Vì sao cần so trạng thái sau mỗi thao tác thay vì chỉ so kết quả cuối?
+**Exercise 5 — State.** Why compare state after every operation instead of only at the end?
 
-**Gợi ý:** Lỗi có thể xảy ra sớm nhưng chỉ làm sai kết quả của thao tác về sau.
+**Hint:** A bug may occur early yet only corrupt return values on later operations.
 
-**Bài 6 — Random seed.** Seed cố định giúp ích gì?
+**Exercise 6 — Random Seed.** How does a fixed seed help?
 
-**Gợi ý:** Tái tạo đúng chuỗi thao tác gây lỗi.
+**Hint:** Reproduces the exact operation sequence that triggered the failure.
 
-**Bài 7 — Invariant.** Nêu invariant của min-heap.
+**Exercise 7 — Invariant.** State the min-heap invariant.
 
-**Gợi ý:** Mỗi node cha không lớn hơn các node con.
+**Hint:** Each parent node is no greater than its child nodes.
 
-**Bài 8 — Duplicate.** Vì sao oracle cho heap phải giữ các phần tử trùng?
+**Exercise 8 — Duplicates.** Why must a heap oracle retain duplicate elements?
 
-**Gợi ý:** Priority queue thường cho phép cùng một giá trị xuất hiện nhiều lần.
+**Hint:** Priority queues typically allow the same value to appear multiple times.
 
-**Bài 9 — Shrinking.** Trace 1.000 thao tác làm test fail. Bước đầu để tìm ca nhỏ là gì?
+**Exercise 9 — Shrinking.** A 1,000-operation trace fails a test. What is the first step to find a smaller case?
 
-**Gợi ý:** Thử bỏ từng đoạn thao tác và chạy lại để xem lỗi còn không.
+**Hint:** Try removing chunks of operations and re-running to see if the failure persists.
 
-**Bài 10 — Metamorphic.** Quan hệ nào phải đúng nếu push(x) được theo ngay bởi pop() và không có thao tác xen giữa?
+**Exercise 10 — Metamorphic.** What relation must hold if `push(x)` is immediately followed by `pop()` with no intervening operations?
 
-**Gợi ý:** Pop phải trả lại x.
+**Hint:** `pop()` must return `x`.
 
-**Bài 11 — Giới hạn.** Vì sao differential testing tuần tự không chứng minh thread safety?
+**Exercise 11 — Limitations.** Why does sequential differential testing not prove thread safety?
 
-**Gợi ý:** Nó không tạo interleaving giữa các luồng và không kiểm tra race.
+**Hint:** It creates no thread interleavings and checks no data races.
 
-**Bài 12 — Regression.** Khi đã tìm được bug wrap-around trong queue, nên lưu lại điều gì?
+**Exercise 12 — Regression.** Once a queue wrap-around bug is found, what should be saved?
 
-**Gợi ý:** Trace tối thiểu thành test cố định để ngăn lỗi quay lại.
+**Hint:** The minimal trace as a fixed test to prevent the bug from returning.
 
-## 38. Checklist đối chiếu với mô hình tham chiếu
+## 38. Differential Testing Checklist
 
-Trước khi hoàn tất một bộ test, hãy kiểm tra:
+Before finalizing a test suite, verify:
 
-1. **Contract:** semantics của thao tác và lỗi đã rõ?
-2. **Oracle:** mô hình có đơn giản và độc lập?
-3. **Adapter:** chuyển API có giữ nguyên semantics?
-4. **Trace:** cùng chuỗi thao tác chạy trên hai bên?
-5. **Outcome:** so return value và exception?
-6. **State:** so trạng thái quan sát được sau mỗi bước?
-7. **Invariant:** kiểm tra bất biến riêng của implementation?
-8. **Boundary:** có empty, singleton, duplicate, full và resize?
-9. **Random:** có seed và trace tái lập?
-10. **Model-based:** thao tác có được sinh theo trạng thái oracle?
-11. **Metamorphic:** có kiểm tra các quan hệ độc lập?
-12. **Shrinking:** có cách rút gọn trace gây lỗi?
-13. **Regression:** lỗi cũ đã trở thành test cố định?
-14. **Semantics:** thứ tự, equality và duplicate có đúng contract?
-15. **Performance:** correctness test được tách khỏi benchmark?
-16. **Concurrency:** có stress test riêng nếu cấu trúc được dùng đa luồng?
-17. **Reproducibility:** log seed, input, version và bước đầu tiên sai?
-18. **Oracle review:** có test độc lập xác nhận chính oracle?
+1. **Contract:** are operation and error semantics clear?
+2. **Oracle:** is the model simple and independent?
+3. **Adapter:** does API translation preserve semantics?
+4. **Trace:** does the exact same operation sequence run on both sides?
+5. **Outcome:** are both return values and exceptions compared?
+6. **State:** is observable state compared after each step?
+7. **Invariant:** are implementation-specific invariants checked?
+8. **Boundary:** are empty, singleton, duplicate, full, and resize cases covered?
+9. **Random:** are seeds and traces reproducible?
+10. **Model-based:** are operations generated based on oracle state?
+11. **Metamorphic:** are independent relations checked?
+12. **Shrinking:** is there a way to minimize failing traces?
+13. **Regression:** have past bugs become fixed tests?
+14. **Semantics:** do ordering, equality, and duplicates match the contract?
+15. **Performance:** are correctness tests separated from benchmarks?
+16. **Concurrency:** are dedicated stress tests present if used multi-threaded?
+17. **Reproducibility:** are seed, input, version, and first failing step logged?
+18. **Oracle review:** are there independent tests verifying the oracle itself?
 
-## 39. Tổng kết
+## 39. Summary
 
-**Đối chiếu với mô hình tham chiếu là cách kiểm tra một cấu trúc dữ liệu bằng cách chạy cùng operation trace trên implementation và một oracle đơn giản, độc lập.** Stack có thể đối chiếu với list, queue với deque, map với dict, heap với sorted list, BST với sorted list và Union-Find với danh sách các tập hợp rời nhau. Sau mỗi thao tác, hãy so kết quả, exception và trạng thái logic; đồng thời kiểm tra invariant riêng của cấu trúc.
+**Differential testing against a reference model verifies a data structure by running the same operation trace on the implementation and a simple, independent oracle.** A stack can be tested against a list, a queue against `deque`, a map against `dict`, a heap against a sorted list, a BST against a sorted list, and Union-Find against a list of disjoint sets. After each operation, compare outcomes, exceptions, and logical states, while checking the structure's own invariants.
 
-Trace ngẫu nhiên có seed giúp khám phá chuỗi thao tác khó đoán và tái tạo lỗi. Model-based testing sinh thao tác dựa trên trạng thái oracle; metamorphic testing bổ sung quan hệ phải đúng; shrinking rút trace dài thành ca tối thiểu để đưa vào regression suite. Oracle cần đơn giản và độc lập, nhưng vẫn phải tuân theo đúng contract của API.
+Seeded random traces explore unpredictable sequences and reproduce bugs. Model-based testing generates operations guided by oracle state; metamorphic testing adds independent relations; shrinking condenses long traces into minimal regression cases. Oracles must remain simple and independent, yet obey the exact API contract.
 
-Differential testing không thay thế review, proof, benchmark hoặc concurrency stress test. Nó đặc biệt mạnh trong việc tìm lỗi tương tác giữa nhiều thao tác—như collision rồi delete, wrap-around, resize hoặc cập nhật metadata—mà ví dụ đơn lẻ thường bỏ sót. **Một mô hình tham chiếu dễ tin cậy biến hành vi mong đợi thành thứ có thể so sánh tự động ở từng bước.**
+Differential testing does not replace reviews, proofs, benchmarks, or concurrency stress tests. It excels at finding multi-operation interaction bugs—such as collision followed by deletion, wrap-around, resizing, or metadata updates—that isolated examples routinely miss. **A trustworthy reference model turns expected behavior into something automatically comparable at every step.**

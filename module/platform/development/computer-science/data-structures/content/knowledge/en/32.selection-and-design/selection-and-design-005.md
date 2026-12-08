@@ -1,31 +1,31 @@
-# Đánh đổi giữa bảo đảm xấu nhất, kỳ vọng và khấu hao
+# Trade-offs Between Worst-Case, Expected, and Amortized Guarantees
 
-Khi chọn một cấu trúc dữ liệu hoặc thuật toán, chỉ nhìn vào một con số độ phức tạp có thể dẫn tới quyết định sai. Một thao tác có thể rất nhanh trong phần lớn trường hợp nhưng đôi lúc chậm; một thao tác khác có thể chậm riêng lẻ nhưng rẻ khi xét cả chuỗi thao tác. Vì vậy cần phân biệt ba kiểu bảo đảm:
+When choosing a data structure or algorithm, looking at only a single complexity number can lead to the wrong decision. One operation may be very fast in most cases yet occasionally slow; another may be individually slow yet cheap when considering an entire sequence of operations. Therefore, three types of guarantees must be distinguished:
 
-- **Bảo đảm xấu nhất (worst-case):** giới hạn chi phí cho trường hợp tốn kém nhất.
-- **Bảo đảm kỳ vọng (expected):** giới hạn chi phí trung bình theo một nguồn ngẫu nhiên hoặc phân bố xác suất đã nêu rõ.
-- **Bảo đảm khấu hao (amortized):** giới hạn chi phí trung bình trên một chuỗi thao tác, kể cả khi có thao tác riêng lẻ rất đắt.
+- **Worst-case guarantee:** bounds the cost of the most expensive case.
+- **Expected guarantee:** bounds the average cost with respect to an explicitly stated source of randomness or probability distribution.
+- **Amortized guarantee:** bounds the average cost per operation over a sequence of operations, even when individual operations are very expensive.
 
-Ba khái niệm này trả lời những câu hỏi khác nhau. Worst-case giúp đặt giới hạn cho độ trễ; expected mô tả hiệu năng khi giả định về ngẫu nhiên hoặc dữ liệu được đáp ứng; amortized giải thích vì sao một thao tác đắt hiếm gặp vẫn có thể làm cho cả chuỗi thao tác rẻ. Một thuật toán có thể đồng thời có nhiều loại bảo đảm, chẳng hạn thao tác append trên hash table có thể có chi phí khấu hao O(1) cho việc mở rộng bảng và thời gian kỳ vọng O(1) cho xử lý va chạm khi hàm băm phân bố tốt.
+These three concepts answer different questions. Worst-case sets an upper bound on latency; expected describes performance when assumptions about randomness or data are met; amortized explains why a rare expensive operation can still leave an entire sequence of operations cheap. An algorithm can hold multiple guarantees simultaneously; for example, appending/inserting into a hash table can have amortized O(1) cost for table expansion and expected O(1) time for collision handling when the hash function distributes well.
 
-Bài học thuộc module **COMPUTER_SCIENCE_DATA_STRUCTURES**. Module xây dựng nền tảng về mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị, đồng thời rèn cách đọc bất biến và đánh giá độ phức tạp thời gian, bộ nhớ để lựa chọn cấu trúc phù hợp. Việc hiểu rõ ba loại bảo đảm giúp chọn cấu trúc theo yêu cầu thực tế: giới hạn độ trễ, thông lượng, tính ổn định và chi phí của cả vòng đời dữ liệu.
+This lesson belongs to the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, while practicing reading invariants and evaluating time and memory complexity to select suitable structures. Understanding these three guarantee types helps select structures based on real-world requirements: latency bounds, throughput, stability, and full lifecycle cost.
 
-## 1. Ba câu hỏi khác nhau khi đọc độ phức tạp
+## 1. Three Different Questions When Reading Complexity
 
-Giả sử một ứng dụng thực hiện m thao tác trên cấu trúc dữ liệu. Ta cần hỏi:
+Suppose an application executes m operations on a data structure. We should ask:
 
-1. **Một thao tác tệ nhất có thể tốn bao nhiêu?** Đây là câu hỏi worst-case.
-2. **Nếu có ngẫu nhiên hoặc một phân bố đầu vào cụ thể, chi phí trung bình là bao nhiêu?** Đây là câu hỏi expected hoặc average-case.
-3. **Tổng chi phí của cả chuỗi m thao tác bị chặn thế nào?** Đây là câu hỏi amortized.
+1. **What is the most a single operation can cost?** This is the worst-case question.
+2. **Given randomness or a specific input distribution, what is the average cost?** This is the expected or average-case question.
+3. **How is the total cost of the entire sequence of m operations bounded?** This is the amortized question.
 
-Không nên thay thế câu trả lời của câu hỏi này bằng câu trả lời của câu hỏi khác. Một thao tác có expected O(1) không có nghĩa mọi lần gọi đều mất O(1). Một thao tác có amortized O(1) cũng có thể mất O(n) ở một lần cụ thể. Ngược lại, worst-case O(log n) cho mỗi thao tác là một bảo đảm mạnh hơn về độ trễ từng lần, nhưng cấu trúc đạt bảo đảm đó có thể cần nhiều metadata hoặc thao tác cập nhật phức tạp hơn.
+Do not substitute the answer to one question for another. An operation with expected O(1) does not mean every call takes O(1). An operation with amortized O(1) can still take O(n) on a specific call. Conversely, worst-case O(log n) per operation is a stronger per-call latency guarantee, though structures achieving it may require extra metadata or more complex update steps.
 
-### 1.1. Ví dụ trực quan: mảng động
+### 1.1. Intuitive Example: Dynamic Array
 
-Mảng động giữ một vùng nhớ liên tục có sức chứa capacity. Khi còn chỗ, append chỉ ghi một phần tử mới. Khi mảng đầy, nó cấp phát vùng lớn hơn, sao chép các phần tử cũ rồi thêm phần tử mới.
+A dynamic array holds a contiguous memory block of capacity `capacity`. While space remains, append simply writes a new element. When the array is full, it allocates a larger block, copies the old elements, and adds the new element.
 
 ~~~text
-Trước khi đầy:
+Before full:
 capacity = 4
 [A, B, C, D]
 
@@ -34,29 +34,29 @@ capacity = 8
 [A, B, C, D, E, _, _, _]
 ~~~
 
-Lần append làm mảng đầy có thể phải sao chép n phần tử, nên chi phí riêng lẻ là O(n). Nhưng việc mở rộng chỉ xảy ra sau một số lượng append tăng theo cấp số nhân. Trên một chuỗi append, tổng số phần tử được sao chép là O(m), vì thế chi phí khấu hao mỗi append là O(1).
+The append that fills the array may have to copy n elements, so its individual cost is O(n). However, expansions occur only after exponentially increasing numbers of appends. Over a sequence of appends, the total number of elements copied is O(m), making the amortized cost per append O(1).
 
-Ví dụ này cho thấy tại sao cần nói rõ loại bảo đảm. Nếu chỉ viết append là O(1), người đọc có thể hiểu nhầm đó là worst-case cho từng lần gọi.
+This example illustrates why the guarantee type must be stated explicitly. Writing only that append is O(1) can mislead readers into thinking it is worst-case per call.
 
-## 2. Bảo đảm xấu nhất (worst-case)
+## 2. Worst-Case Guarantee
 
-Worst-case của một thao tác là chi phí lớn nhất có thể xảy ra trong phạm vi đầu vào và trạng thái mà ta xét. Với đầu vào kích thước n, nếu thao tác có worst-case O(log n), ta có một giới hạn tăng theo logarit ngay cả trong trường hợp bất lợi nhất.
+The worst-case of an operation is the maximum cost that can occur within the scope of inputs and states under consideration. For an input of size n, if an operation has worst-case O(log n), we have a logarithmic growth bound even in the most unfavorable case.
 
-### 2.1. Khi nào worst-case quan trọng?
+### 2.1. When Does Worst-Case Matter?
 
-- Hệ thống điều khiển hoặc thời gian thực cần giới hạn độ trễ.
-- API công khai phải chống đầu vào được tạo có chủ đích để làm chậm hệ thống.
-- Hệ thống có deadline, SLA hoặc ngân sách thời gian nghiêm ngặt.
-- Tác vụ chạy trong vòng lặp cần tránh một lần dừng quá lâu.
-- Ta cần chứng minh hiệu năng độc lập với phân bố đầu vào.
+- Control or real-time systems requiring bounded latency.
+- Public APIs that must resist inputs crafted deliberately to slow down the system.
+- Systems with strict deadlines, SLAs, or time budgets.
+- Tasks running inside loops where a long pause must be avoided.
+- Cases where performance must be proven independent of input distribution.
 
-Worst-case không đảm bảo thời gian chạy thực tế luôn giống nhau. Nó chỉ giới hạn mức tăng theo mô hình phân tích. Hệ số hằng, cache miss, cấp phát, I/O và lập lịch vẫn ảnh hưởng thời gian đo được.
+Worst-case does not guarantee identical real-world runtime on every execution. It only bounds growth under the analytical model. Constant factors, cache misses, allocations, I/O, and scheduling still affect measured time.
 
-### 2.2. Ví dụ: cây tìm kiếm cân bằng
+### 2.2. Example: Balanced Search Trees
 
-AVL tree và Red-Black tree duy trì bất biến cân bằng để chiều cao luôn là O(log n). Tìm kiếm, chèn và xóa có worst-case O(log n), nếu tính các thao tác trên cây và tái cân bằng theo mô hình chuẩn.
+AVL trees and Red-Black trees maintain balance invariants so height stays O(log n). Search, insertion, and deletion have worst-case O(log n), counting tree operations and rebalancing in the standard model.
 
-Một cây nhị phân tìm kiếm không cân bằng có thể trở thành một chuỗi:
+An unbalanced binary search tree can degenerate into a chain:
 
 ~~~text
 10
@@ -68,207 +68,207 @@ Một cây nhị phân tìm kiếm không cân bằng có thể trở thành m�
          40
 ~~~
 
-Khi đó tìm kiếm có thể phải đi qua n nút, tức O(n). Cây cân bằng trả thêm chi phí xoay và duy trì metadata để tránh trường hợp suy biến này.
+In that case, searching may traverse n nodes, i.e., O(n). Balanced trees pay extra rotation and metadata maintenance costs to avoid this degenerate case.
 
-### 2.3. Worst-case không phải lúc nào cũng là lựa chọn nhanh nhất
+### 2.3. Worst-Case Is Not Always the Fastest Option
 
-Một cấu trúc có worst-case tốt có thể có:
+A structure with good worst-case bounds may have:
 
-- Nút lớn hơn và nhiều metadata hơn.
-- Nhiều nhánh điều kiện hơn trong mỗi thao tác.
-- Chi phí cấp phát hoặc cập nhật cao hơn.
-- Locality bộ nhớ kém hơn một cấu trúc đơn giản.
+- Larger nodes and more metadata.
+- More conditional branches per operation.
+- Higher allocation or update costs.
+- Worse memory locality than a simpler structure.
 
-Ví dụ, hash table thường có truy cập kỳ vọng rất nhanh, trong khi cây cân bằng cho giới hạn O(log n) ổn định. Với tập khóa phù hợp và không có đầu vào đối kháng, hash table có thể nhanh hơn trên thực tế. Nếu đầu vào không đáng tin cậy hoặc cần giới hạn rõ ràng, cây cân bằng có thể là lựa chọn phù hợp hơn.
+For example, hash tables typically offer very fast expected access, while balanced trees provide a steady O(log n) bound. With a suitable key set and no adversarial inputs, a hash table can be faster in practice. When inputs are untrusted or explicit bounds are needed, a balanced tree may be a better fit.
 
-## 3. Bảo đảm kỳ vọng (expected)
+## 3. Expected Guarantee
 
-Expected complexity là kỳ vọng toán học của chi phí theo một nguồn ngẫu nhiên được xác định. Nguồn ngẫu nhiên có thể đến từ:
+Expected complexity is the mathematical expectation of cost with respect to a defined source of randomness. Randomness can come from:
 
-- Thuật toán chọn ngẫu nhiên một pivot hoặc thứ tự xử lý.
-- Cấu trúc được xây dựng bằng các mức ngẫu nhiên.
-- Mô hình xác suất của dữ liệu đầu vào.
-- Hàm băm hoặc seed ngẫu nhiên được giả định phân bố tốt.
+- An algorithm randomly choosing a pivot or processing order.
+- A structure built using random levels.
+- A probabilistic model of input data.
+- A hash function or random seed assumed to distribute well.
 
-Nếu T là biến ngẫu nhiên biểu diễn chi phí, kỳ vọng là:
+If T is the random variable representing cost, the expectation is:
 
 ~~~text
 E[T] = sum over outcomes (probability(outcome) × cost(outcome))
 ~~~
 
-Một giới hạn expected O(f(n)) nói rằng giá trị trung bình theo mô hình xác suất đang dùng tăng không nhanh hơn f(n). Nó không loại trừ một kết quả riêng lẻ có chi phí lớn hơn nhiều.
+An expected O(f(n)) bound states that the mean under the probabilistic model grows no faster than f(n). It does not rule out an individual outcome with a much higher cost.
 
-### 3.1. Expected khác average-case như thế nào?
+### 3.1. How Expected Differs from Average-Case
 
-Hai cách gọi này thường bị dùng lẫn nhau, nhưng nên nêu rõ biến nào được lấy trung bình:
+These two terms are often used interchangeably, but the variable being averaged should be stated clearly:
 
-- **Expected theo ngẫu nhiên của thuật toán:** giữ đầu vào cố định, lấy kỳ vọng theo các lựa chọn ngẫu nhiên của thuật toán.
-- **Average-case theo phân bố đầu vào:** lấy trung bình theo một phân bố đầu vào đã chọn, thuật toán có thể hoàn toàn xác định.
+- **Expected over algorithm randomness:** keep the input fixed and take the expectation over the algorithm's random choices.
+- **Average-case over input distribution:** average over a chosen input distribution; the algorithm itself may be completely deterministic.
 
-Ví dụ, randomized quicksort có expected O(n log n) với một đầu vào cố định nếu pivot được chọn ngẫu nhiên độc lập theo quy tắc phù hợp. Average-case của quicksort xác định lại phụ thuộc phân bố thứ tự đầu vào và cách chọn pivot.
+For example, randomized quicksort has expected O(n log n) for any fixed input if pivots are chosen independently at random according to a suitable rule. The average-case of deterministic quicksort instead depends on the input ordering distribution and pivot selection rule.
 
-Nếu không nêu giả định xác suất, câu “trung bình O(1)” không đủ chính xác để đánh giá một cấu trúc dữ liệu.
+Without stating probabilistic assumptions, “average O(1)” is not precise enough to evaluate a data structure.
 
-### 3.2. Ví dụ: hash table
+### 3.2. Example: Hash Table
 
-Với chaining, mỗi bucket giữ một danh sách các phần tử có cùng chỉ số băm. Gọi n là số khóa và m là số bucket; hệ số tải là:
+With chaining, each bucket holds a list of elements sharing the same hash index. Let n be the number of keys and m the number of buckets; the load factor is:
 
 ~~~text
 alpha = n / m
 ~~~
 
-Nếu hàm băm phân bố khóa tương đối đều, độ dài bucket kỳ vọng tỷ lệ với alpha. Khi giữ alpha ở mức hằng số, tìm kiếm, chèn và xóa có thời gian kỳ vọng O(1).
+If the hash function distributes keys fairly evenly, expected bucket length is proportional to alpha. Keeping alpha bounded by a constant gives expected O(1) time for lookup, insert, and delete.
 
-Nhưng nếu mọi khóa rơi vào cùng một bucket, thao tác có thể phải duyệt n phần tử, tức worst-case O(n). Vì vậy:
+However, if all keys land in the same bucket, an operation may have to scan n elements, giving worst-case O(n). Thus:
 
-- Expected O(1) dựa trên giả định phân bố băm phù hợp.
-- Worst-case vẫn có thể là O(n).
-- Giữ hệ số tải thấp và mở rộng bảng giúp duy trì hiệu năng thường gặp, nhưng không tự chứng minh worst-case O(1).
+- Expected O(1) relies on an appropriate hash distribution assumption.
+- Worst-case can still be O(n).
+- Keeping load factor low and expanding the table maintains typical performance, but does not by itself prove worst-case O(1).
 
-Với dữ liệu do người dùng kiểm soát, các khóa có thể được chọn để tạo nhiều va chạm nếu hàm băm yếu hoặc seed công khai. Hàm băm có khóa ngẫu nhiên làm giảm khả năng tấn công có chủ đích, nhưng cần chọn thư viện và chính sách phù hợp; không nên xem đó là chứng minh tuyệt đối rằng không thể có va chạm.
+With user-controlled data, keys can be chosen to cause many collisions if the hash function is weak or the seed is public. Keyed or randomized hash functions reduce the risk of deliberate attacks, though appropriate libraries and policies must be chosen; they should not be treated as an absolute proof that collisions cannot occur.
 
-### 3.3. Ví dụ: randomized quicksort
+### 3.3. Example: Randomized Quicksort
 
-Quicksort chọn pivot, phân hoạch mảng thành phần nhỏ hơn và lớn hơn pivot rồi đệ quy trên hai phần.
+Quicksort chooses a pivot, partitions the array into elements smaller and larger than the pivot, and recurses on both parts.
 
-- Nếu pivot chia mảng gần cân bằng, độ sâu đệ quy khoảng O(log n).
-- Nếu pivot liên tục là phần tử nhỏ nhất hoặc lớn nhất, tổng công việc có thể là O(n²).
-- Nếu chọn pivot ngẫu nhiên, với một đầu vào cố định, expected số phép so sánh là O(n log n).
+- If pivots split the array nearly evenly, recursion depth is around O(log n).
+- If the pivot is repeatedly the smallest or largest element, total work can be O(n²).
+- If pivots are chosen randomly, for any fixed input, the expected number of comparisons is O(n log n).
 
-Kỳ vọng tốt không xóa bỏ trường hợp xấu. Một lần chạy cụ thể vẫn có thể gặp chuỗi pivot bất lợi.
+A good expectation does not eliminate the worst case. A specific run can still encounter an unfavorable sequence of pivots.
 
-### 3.4. Expected không mô tả đầy đủ độ trễ đuôi
+### 3.4. Expected Does Not Fully Describe Tail Latency
 
-Hai hệ thống có cùng expected latency vẫn có thể khác nhau nhiều ở p99 hoặc p99.9. Ví dụ, một thao tác thường mất 1 ms nhưng thỉnh thoảng mất 2 giây có thể có trung bình thấp trong workload nhẹ, nhưng gây timeout ở một số yêu cầu.
+Two systems with the same expected latency can differ widely at p99 or p99.9. For instance, an operation that usually takes 1 ms yet occasionally takes 2 seconds can have a low mean under light workloads while causing timeouts on some requests.
 
-Khi đánh giá hệ thống tương tác hoặc dịch vụ, hãy xem cả phân vị độ trễ, tỷ lệ timeout và số lần xảy ra trường hợp chậm. Kỳ vọng là một đại lượng hữu ích, nhưng không thay thế phân tích worst-case hoặc tail latency.
+When evaluating interactive systems or services, examine latency percentiles, timeout rates, and the frequency of slow occurrences. Expectation is a useful metric, but it does not replace worst-case or tail-latency analysis.
 
-## 4. Bảo đảm khấu hao (amortized)
+## 4. Amortized Guarantee
 
-Amortized analysis xem xét tổng chi phí của một chuỗi thao tác thay vì chỉ một thao tác riêng lẻ. Nếu mọi chuỗi gồm m thao tác có tổng chi phí O(m), ta nói chi phí khấu hao là O(1) cho mỗi thao tác.
+Amortized analysis examines the total cost of a sequence of operations rather than a single isolated operation. If every sequence of m operations has total cost O(m), we say the amortized cost is O(1) per operation.
 
 ~~~text
 total_cost(operation_1, ..., operation_m) = O(m)
 amortized_cost_per_operation = O(1)
 ~~~
 
-Điểm quan trọng: amortized analysis không cần giả định xác suất. Nó có thể bảo đảm cho mọi chuỗi thao tác hợp lệ, kể cả chuỗi do đối thủ lựa chọn, miễn là các bất biến và mô hình chi phí được xác định.
+Crucially, amortized analysis requires no probabilistic assumptions. It can hold for every valid sequence of operations, including sequences chosen by an adversary, provided the invariants and cost model are well defined.
 
-Một thao tác riêng lẻ vẫn có thể tốn O(n). Bảo đảm khấu hao nói rằng các thao tác đắt đó không thể xuất hiện quá thường xuyên mà không được bù bởi nhiều thao tác rẻ trước hoặc sau.
+An individual operation can still cost O(n). An amortized guarantee states that such expensive operations cannot happen too often without being offset by many cheap operations before or after them.
 
-### 4.1. Amortized không phải average-case
+### 4.1. Amortized Is Not Average-Case
 
-Average-case lấy trung bình theo một phân bố xác suất. Amortized lấy trung bình theo chuỗi thao tác và thường đưa ra giới hạn tổng cho mọi chuỗi.
+Average-case averages over a probability distribution. Amortized averages over a sequence of operations and typically gives a total bound valid for all sequences.
 
-Ví dụ:
+For example:
 
-- Mảng động append có amortized O(1) ngay cả khi không giả định người dùng append theo một phân bố ngẫu nhiên.
-- Hash table lookup có expected O(1) dưới giả định về phân bố băm.
-- Hash table resize có thể có amortized O(1) chi phí mở rộng trên chuỗi chèn, độc lập với việc mỗi lần lookup có phân bố xác suất nào.
+- Dynamic array append has amortized O(1) even without assuming users append according to any random distribution.
+- Hash table lookup has expected O(1) under hash distribution assumptions.
+- Hash table resizing can have amortized O(1) expansion cost over a sequence of inserts, independent of whatever probability distribution individual lookups follow.
 
-Một hệ thống có thể có cả hai loại bảo đảm cùng lúc, nhưng phải phân tích từng nguồn chi phí riêng.
+A system can possess both kinds of guarantees simultaneously, yet each source of cost must be analyzed separately.
 
-## 5. Ba phương pháp phân tích khấu hao
+## 5. Three Methods of Amortized Analysis
 
-Ba kỹ thuật phổ biến là phương pháp tổng hợp (aggregate), phương pháp kế toán (accounting) và phương pháp thế năng (potential).
+Three common techniques are the aggregate method, the accounting method, and the potential method.
 
-### 5.1. Phương pháp tổng hợp
+### 5.1. Aggregate Method
 
-Tính trực tiếp tổng chi phí của m thao tác rồi chia cho m. Nếu tổng chi phí luôn là O(m), chi phí khấu hao mỗi thao tác là O(1).
+Directly compute the total cost of m operations and divide by m. If total cost is always O(m), the amortized cost per operation is O(1).
 
-Phương pháp này thường dễ dùng khi có thể đếm số lần mỗi phần tử bị di chuyển hoặc xử lý.
+This method is often straightforward when you can count how many times each element is moved or processed.
 
-### 5.2. Phương pháp kế toán
+### 5.2. Accounting Method
 
-Gán cho mỗi thao tác một khoản phí khấu hao. Thao tác rẻ có thể trả nhiều hơn chi phí thực tế và để dành phần dư thành credit; thao tác đắt dùng credit đã tích lũy.
+Assign each operation an amortized charge. Cheap operations can pay more than their actual cost and save the surplus as credit; expensive operations spend accumulated credit.
 
-Tổng credit không được âm. Vì vậy, tổng phí khấu hao luôn đủ chi trả tổng chi phí thực tế.
+Total credit must never become negative. Therefore, total amortized charges always suffice to pay for total actual costs.
 
-### 5.3. Phương pháp thế năng
+### 5.3. Potential Method
 
-Định nghĩa một hàm thế năng Phi phản ánh lượng công việc hoặc chi phí tiềm ẩn đang tích lũy trong cấu trúc. Thế năng phải được chọn sao cho không âm, hoặc có một cận dưới hằng số phù hợp.
+Define a potential function Phi reflecting the amount of stored work or latent cost accumulated in the structure. The potential must be chosen to remain non-negative, or have an appropriate constant lower bound.
 
-Với trạng thái D_i sau thao tác i:
+With state D_i after operation i:
 
 ~~~text
 amortized_cost_i = actual_cost_i + Phi(D_i) - Phi(D_(i-1))
 ~~~
 
-Tổng qua m thao tác:
+Summing over m operations:
 
 ~~~text
 sum(amortized_cost_i)
   = sum(actual_cost_i) + Phi(D_m) - Phi(D_0)
 ~~~
 
-Nếu Phi(D_m) không nhỏ hơn một cận dưới cố định, tổng chi phí thực tế được chặn bởi tổng chi phí khấu hao cộng một hằng số ban đầu. Một thao tác rẻ có thể làm thế năng tăng; thao tác đắt làm thế năng giảm để trả cho phần công việc đã tích lũy.
+If Phi(D_m) is never below a fixed lower bound, total actual cost is bounded by total amortized cost plus an initial constant. A cheap operation can increase potential; an expensive operation decreases potential to pay for accumulated work.
 
-## 6. Ví dụ đầy đủ: append trên mảng động
+## 6. Full Example: Append on a Dynamic Array
 
-Giả sử mảng có capacity C và size n. Khi n nhỏ hơn C, append ghi phần tử mới với chi phí O(1). Khi n = C, mảng cấp phát capacity 2C, sao chép C phần tử cũ và ghi phần tử mới.
+Suppose an array has capacity C and size n. When n is less than C, append writes the new element at cost O(1). When n = C, the array allocates capacity 2C, copies the C old elements, and writes the new element.
 
-### 6.1. Tổng số phần tử được sao chép
+### 6.1. Total Elements Copied
 
-Nếu bắt đầu với capacity 1 và thực hiện m lần append, các lần mở rộng xảy ra ở kích thước:
+Starting with capacity 1 and performing m appends, expansions occur at sizes:
 
 ~~~text
 1, 2, 4, 8, 16, ...
 ~~~
 
-Tổng số phần tử đã sao chép trước khi đạt kích thước m bị chặn bởi:
+Total elements copied before reaching size m is bounded by:
 
 ~~~text
 1 + 2 + 4 + ... + 2^k < 2^(k+1) = O(m)
 ~~~
 
-Mỗi append còn có một thao tác ghi phần tử mới, tổng cộng O(m). Vì vậy, tổng chi phí m lần append là O(m), và chi phí khấu hao mỗi append là O(1).
+Each append also writes one new element, totaling O(m). Hence total cost of m appends is O(m), and amortized cost per append is O(1).
 
-### 6.2. Phân tích bằng thế năng
+### 6.2. Potential Analysis
 
-Gọi C là capacity và n là số phần tử hiện có. Chọn hàm thế năng:
+Let C be capacity and n be the current element count. Choose the potential function:
 
 ~~~text
 Phi(n, C) = max(0, 2n - C)
 ~~~
 
-Khi append không cần mở rộng:
+When append does not require expansion:
 
-- Chi phí thực tế là 1 lần ghi.
-- n tăng 1, C giữ nguyên.
-- Thế năng tăng nhiều nhất 2.
-- Chi phí khấu hao không vượt quá 3.
+- Actual cost is 1 write.
+- n increases by 1, C stays unchanged.
+- Potential increases by at most 2.
+- Amortized cost does not exceed 3.
 
-Khi mảng đầy, n = C:
+When the array is full, n = C:
 
-- Chi phí thực tế gồm C lần sao chép và 1 lần ghi, tức C + 1.
-- Sau khi mở rộng, capacity mới là 2C và size là C + 1.
-- Thế năng cũ là C; thế năng mới là 2.
-- Chi phí khấu hao là (C + 1) + 2 - C = 3.
+- Actual cost includes C copies and 1 write, i.e., C + 1.
+- After expansion, new capacity is 2C and size is C + 1.
+- Old potential is C; new potential is 2.
+- Amortized cost is (C + 1) + 2 - C = 3.
 
-Do đó, chi phí khấu hao của append bị chặn bởi hằng số trong mô hình này, dù một lần mở rộng riêng lẻ có chi phí O(n).
+Thus, the amortized cost of append is bounded by a constant in this model, even though an individual expansion costs O(n).
 
-### 6.3. Điều mà amortized O(1) không nói
+### 6.3. What Amortized O(1) Does Not Say
 
-Amortized O(1) không có nghĩa:
+Amortized O(1) does not mean:
 
-- Mọi lần append đều hoàn thành trong cùng một khoảng thời gian.
-- Không có lần cấp phát lớn hoặc pause do allocator.
-- Không có giới hạn bộ nhớ do capacity tăng.
-- Mọi API append trong mọi ngôn ngữ đều có cùng chính sách tăng capacity.
+- Every append finishes in the same amount of time.
+- There are no large allocations or allocator pauses.
+- There are no memory spikes from increased capacity.
+- Every append API in every language shares the same capacity growth policy.
 
-Nó chỉ mô tả tổng số công việc theo mô hình phân tích. Nếu một request có deadline cứng, độ trễ O(n) của lần resize vẫn có thể không chấp nhận được.
+It only describes total work under the analytical model. If a request has a hard deadline, the O(n) latency of a resize can still be unacceptable.
 
-## 7. Ví dụ: stack có multipop
+## 7. Example: Stack with Multipop
 
-Stack hỗ trợ:
+A stack supports:
 
-- push(x): thêm một phần tử.
-- pop(): bỏ một phần tử trên đỉnh.
-- multipop(k): bỏ tối đa k phần tử trên đỉnh.
+- `push(x)`: add one element.
+- `pop()`: remove the top element.
+- `multipop(k)`: remove up to k elements from the top.
 
-Một lần multipop(k) có thể bỏ k phần tử, nên chi phí riêng lẻ là O(k), tối đa O(n).
+A single `multipop(k)` can remove k elements, so its individual cost is O(k), at most O(n).
 
-Nhưng với chuỗi thao tác bắt đầu từ stack rỗng, mỗi phần tử được push đúng một lần và chỉ có thể bị pop một lần. Vì vậy, tổng số lần bỏ phần tử trong tất cả multipop không vượt tổng số lần push:
+However, over a sequence of operations starting from an empty stack, each element is pushed once and can be popped at most once. Therefore, total elements removed across all multipops cannot exceed total pushes:
 
 ~~~text
 total_push_work <= m
@@ -276,233 +276,233 @@ total_pop_work <= total_push_work
 total_cost = O(m)
 ~~~
 
-Chi phí khấu hao của push, pop và multipop là O(1) mỗi thao tác. Kết luận vẫn đúng cho mọi chuỗi thao tác hợp lệ, không cần giả định xác suất về số lần gọi multipop.
+The amortized cost of push, pop, and multipop is O(1) per operation. This conclusion holds for every valid operation sequence without needing probabilistic assumptions on multipop calls.
 
-### 7.1. Phân tích bằng thế năng
+### 7.1. Potential Analysis
 
-Chọn Phi = số phần tử hiện có trong stack.
+Choose Phi = current number of elements in the stack.
 
-- push có chi phí thực tế 1 và làm Phi tăng 1, nên chi phí khấu hao là 2.
-- pop có chi phí thực tế 1 và làm Phi giảm 1, nên chi phí khấu hao là 0.
-- multipop bỏ k phần tử có chi phí thực tế k và làm Phi giảm k, nên chi phí khấu hao là 0.
+- `push` has actual cost 1 and increases Phi by 1, so amortized cost is 2.
+- `pop` has actual cost 1 and decreases Phi by 1, so amortized cost is 0.
+- `multipop` removing k elements has actual cost k and decreases Phi by k, so amortized cost is 0.
 
-Thế năng không âm vì kích thước stack không âm. Phần công việc bỏ phần tử đã được trả trước bởi các thao tác push.
+Potential is non-negative because stack size is non-negative. The work of removing elements was prepaid by the push operations.
 
-## 8. Ví dụ bảo đảm trên các cấu trúc dữ liệu
+## 8. Guarantee Examples Across Data Structures
 
-| Cấu trúc / thao tác | Worst-case | Expected hoặc average-case | Amortized |
+| Structure / Operation | Worst-Case | Expected or Average-Case | Amortized |
 |---|---:|---:|---:|
-| Mảng động: get(i) | O(1) | O(1) | O(1) |
-| Mảng động: append | O(n) khi resize | Không cần giả định ngẫu nhiên | O(1) |
-| Danh sách liên kết đơn: truy cập vị trí i | O(n) | O(n) với vị trí bất kỳ không có phân bố đặc biệt | Không cải thiện chỉ nhờ khấu hao |
-| Hash table: tìm khóa | O(n) | O(1) dưới giả định băm phù hợp và hệ số tải bị chặn | Không tự biến worst-case va chạm thành O(1) |
-| Hash table: chèn có mở rộng | O(n) trong một lần rehash hoặc va chạm | O(1) kỳ vọng nếu băm phân bố tốt | Mở rộng hình học có chi phí O(1) khấu hao |
-| AVL / Red-Black tree: tìm, chèn, xóa | O(log n) | O(log n) | O(log n) |
-| Treap / Skip list: tìm kiếm | O(n) | O(log n) theo ngẫu nhiên cấu trúc | Không phải amortized O(log n) chỉ từ expected bound |
+| Dynamic array: get(i) | O(1) | O(1) | O(1) |
+| Dynamic array: append | O(n) on resize | No random assumption needed | O(1) |
+| Singly linked list: access position i | O(n) | O(n) for arbitrary positions without special distribution | Does not improve from amortization alone |
+| Hash table: key lookup | O(n) | O(1) under suitable hashing and bounded load factor | Does not turn worst-case collisions into O(1) |
+| Hash table: insert with expansion | O(n) during a rehash or collision | O(1) expected if hashing distributes well | Geometric expansion has O(1) amortized cost |
+| AVL / Red-Black tree: search, insert, delete | O(log n) | O(log n) | O(log n) |
+| Treap / Skip list: search | O(n) | O(log n) by structural randomness | Not amortized O(log n) from expected bound alone |
 | Binary heap: insert / extract-min | O(log n) | O(log n) | O(log n) |
-| Union-Find với union by rank và path compression | Một thao tác có thể đi qua O(log n) nút theo rank invariant | Không cần giả định ngẫu nhiên | O(alpha(n)) khấu hao cho mỗi thao tác trong giới hạn chuỗi chuẩn |
+| Union-Find with union by rank and path compression | A single operation can traverse O(log n) nodes by rank invariant | No random assumption needed | O(alpha(n)) amortized per operation in standard sequence bounds |
 
-Bảng này dùng mô hình chi phí chuẩn và giả định được ghi trong từng ô. Không được suy ra rằng một thao tác có cả ba bảo đảm chỉ vì một cột có độ phức tạp nhỏ.
+This table uses standard cost models and the assumptions noted in each cell. One must not infer that an operation holds all three guarantees merely because one column has a small complexity.
 
-### 8.1. AVL và Red-Black tree
+### 8.1. AVL and Red-Black Trees
 
-Cây cân bằng có worst-case O(log n) cho tìm kiếm và cập nhật. Đây là bảo đảm xác định, không phụ thuộc seed ngẫu nhiên hoặc phân bố khóa.
+Balanced trees have worst-case O(log n) for search and updates. This is a deterministic guarantee, independent of random seeds or key distributions.
 
-### 8.2. Treap và Skip list
+### 8.2. Treaps and Skip Lists
 
-Treap và Skip list dùng ngẫu nhiên để tạo chiều cao hoặc mức phân tầng có kỳ vọng tốt. Thao tác thường có expected O(log n), nhưng một cấu hình ngẫu nhiên bất lợi vẫn có thể tạo cấu trúc suy biến và chi phí O(n).
+Treaps and Skip lists use randomness to achieve good expected height or level structures. Operations generally have expected O(log n), though an unfavorable random configuration can still produce a degenerate structure and O(n) cost.
 
 ### 8.3. Union-Find
 
-Union-Find với union by rank/size và path compression có tổng chi phí O((n + m) alpha(n)) khi tính n thao tác khởi tạo và m thao tác union/find; nếu n đã được tính trong tổng số thao tác, thường viết O(m alpha(n)). Đây là bảo đảm khấu hao rất tốt, không phải expected bound dựa trên dữ liệu ngẫu nhiên. Hàm alpha là inverse Ackermann và tăng cực kỳ chậm.
+Union-Find with union by rank/size and path compression has total cost O((n + m) alpha(n)) when counting n initialization operations and m union/find operations; when n is already included in the operation count, it is often written O(m alpha(n)). This is a very strong amortized guarantee, not an expected bound based on random data. The alpha function is the inverse Ackermann function and grows extremely slowly.
 
-### 8.4. Heap nhị phân
+### 8.4. Binary Heap
 
-Với mảng heap có n phần tử, insert và extract-min có worst-case O(log n) vì mỗi thao tác đi qua tối đa chiều cao cây. Peek-min là O(1). Không cần ngẫu nhiên hoặc phân tích khấu hao để đạt các giới hạn này.
+For a heap array of n elements, insert and extract-min have worst-case O(log n) because each operation traverses at most the tree height. Peek-min is O(1). Neither randomness nor amortized analysis is needed to achieve these bounds.
 
-## 9. Ví dụ thuật toán: chọn QuickSort, MergeSort hay HeapSort
+## 9. Algorithm Example: Choosing QuickSort, MergeSort, or HeapSort
 
-Các thuật toán sắp xếp thể hiện rõ đánh đổi giữa tốc độ thường gặp, giới hạn xấu nhất và bộ nhớ phụ.
+Sorting algorithms clearly illustrate trade-offs among typical speed, worst-case bounds, and auxiliary memory.
 
-| Thuật toán | Worst-case thời gian | Expected / average thời gian | Bộ nhớ phụ điển hình |
+| Algorithm | Worst-Case Time | Expected / Average Time | Typical Auxiliary Memory |
 |---|---:|---:|---:|
-| Randomized QuickSort | O(n²) | O(n log n) expected với pivot ngẫu nhiên | O(log n) stack kỳ vọng; có thể O(n) trong trường hợp xấu |
-| MergeSort | O(n log n) | O(n log n) | O(n) cho mảng phụ trong cách cài đặt phổ biến |
-| HeapSort | O(n log n) | O(n log n) | O(1) ngoài mảng nếu cài đặt in-place |
+| Randomized QuickSort | O(n²) | O(n log n) expected with random pivot | O(log n) expected stack; can be O(n) in worst case |
+| MergeSort | O(n log n) | O(n log n) | O(n) for auxiliary array in common implementations |
+| HeapSort | O(n log n) | O(n log n) | O(1) beyond array if implemented in-place |
 
-Nếu cần hiệu năng nhanh trong nhiều workload và chấp nhận xác suất hiếm gặp, randomized QuickSort có thể hấp dẫn. Nếu cần giới hạn worst-case rõ ràng và bộ nhớ phụ ổn định, HeapSort hoặc MergeSort có thể phù hợp hơn.
+If fast performance across many workloads is desired and rare probabilities are acceptable, randomized QuickSort can be appealing. If clear worst-case bounds and predictable auxiliary memory are needed, HeapSort or MergeSort may be more suitable.
 
-Một số thư viện dùng Introsort: bắt đầu bằng quicksort, theo dõi độ sâu đệ quy và chuyển sang heapsort khi nguy cơ suy biến xuất hiện. Cách kết hợp này giữ hiệu năng thường gặp của quicksort đồng thời bảo đảm worst-case O(n log n) cho phần sắp xếp. Chi tiết triển khai và lựa chọn thuật toán phụ thuộc thư viện.
+Some libraries use Introsort: starting with quicksort, tracking recursion depth, and switching to heapsort when degeneration risk appears. This hybrid preserves quicksort's typical performance while guaranteeing worst-case O(n log n) for the sorting phase. Exact implementation details and algorithm choices depend on the library.
 
 ### 9.1. Quickselect
 
-Quickselect tìm phần tử thứ k mà không sắp xếp toàn bộ mảng:
+Quickselect finds the k-th element without sorting the entire array:
 
-- Expected O(n) nếu chọn pivot ngẫu nhiên theo mô hình chuẩn.
-- Worst-case O(n²) nếu liên tục phân hoạch rất lệch.
+- Expected O(n) if pivots are chosen randomly under the standard model.
+- Worst-case O(n²) if partitions are repeatedly highly skewed.
 
-Median of Medians có thể đạt worst-case O(n), nhưng hệ số hằng và độ phức tạp triển khai thường lớn hơn. Nếu đầu vào không đáng tin cậy và giới hạn worst-case quan trọng, đây là một đánh đổi cần cân nhắc.
+Median of Medians can achieve worst-case O(n), though constant factors and implementation complexity are typically higher. If inputs are untrusted and worst-case bounds matter, this is a trade-off worth considering.
 
-## 10. Khi một thao tác có cả expected và amortized
+## 10. When One Operation Has Both Expected and Amortized Guarantees
 
-Một hash table thường kết hợp nhiều cơ chế:
+A hash table typically combines multiple mechanisms:
 
-1. Hàm băm phân phối khóa vào bucket hoặc slot.
-2. Hệ số tải được theo dõi để giữ bảng không quá đầy.
-3. Khi vượt ngưỡng, bảng được cấp phát lớn hơn và các khóa được chèn lại.
+1. A hash function distributes keys across buckets or slots.
+2. Load factor is monitored to keep the table from getting too full.
+3. When a threshold is exceeded, a larger table is allocated and keys are reinserted.
 
-Ta có thể phân tích hai nguồn chi phí riêng:
+We can analyze the two cost sources separately:
 
-- **Va chạm:** tìm kiếm hoặc chèn có expected O(1) dưới giả định phân bố băm tốt và hệ số tải bị chặn.
-- **Mở rộng:** một lần rehash có thể tốn O(n), nhưng mở rộng theo cấp số nhân làm tổng chi phí rehash trên m lần chèn là O(m), tức O(1) khấu hao mỗi lần chèn.
+- **Collisions:** lookup or insert is expected O(1) assuming good hash distribution and bounded load factor.
+- **Expansion:** a single rehash can cost O(n), yet exponential growth keeps total rehash cost over m inserts at O(m), i.e., O(1) amortized per insert.
 
-Vì thế, trong mô hình thông thường, thao tác chèn có expected amortized O(1). Cách nói này cần nêu rõ cả hai giả định: phân bố băm cho chi phí va chạm và chính sách tăng capacity hình học cho chi phí mở rộng.
+Hence, in the standard model, insertion is expected amortized O(1). This statement must explicitly state both assumptions: hash distribution for collision cost and geometric capacity growth for expansion cost.
 
-Nếu kẻ tấn công tạo được nhiều va chạm, phần expected về băm có thể không còn phù hợp. Amortized bound của việc mở rộng bảng vẫn có thể đúng, nhưng nó không cứu được chi phí duyệt một bucket dài O(n).
+If an attacker can engineer many collisions, the expected hashing bound may no longer apply. The amortized bound on table expansion may still hold, yet it cannot rescue the O(n) cost of scanning a long bucket.
 
-## 11. Randomized guarantee và adversary
+## 11. Randomized Guarantees and Adversaries
 
-Expected bound của thuật toán ngẫu nhiên phụ thuộc vào cách mô hình hóa đối thủ.
+The expected bound of a randomized algorithm depends on how the adversary is modeled.
 
-- **Oblivious adversary:** chọn đầu vào trước khi biết các lựa chọn ngẫu nhiên của thuật toán.
-- **Adaptive adversary:** có thể quan sát hành vi hoặc kết quả trước đó rồi chọn bước tiếp theo.
+- **Oblivious adversary:** selects the input before knowing the algorithm's random choices.
+- **Adaptive adversary:** can observe prior behavior or outputs and then choose the next step.
 
-Một chứng minh expected O(log n) cho Skip list hoặc Treap thường giả định các mức hoặc priority được chọn ngẫu nhiên độc lập với thứ tự khóa đầu vào. Nếu đối thủ biết seed hoặc có thể điều khiển priority, giả định đó có thể bị phá vỡ.
+An expected O(log n) proof for a Skip list or Treap generally assumes levels or priorities are chosen randomly and independently of input key order. If an adversary knows the seed or can manipulate priorities, that assumption can be broken.
 
-Một số hệ thống dùng seed bí mật hoặc tái tạo ngẫu nhiên để làm khó việc tạo đầu vào đối kháng. Dù vậy, nếu cần giới hạn độ trễ tuyệt đối, cấu trúc có worst-case xác định thường dễ lập luận hơn.
+Some systems use secret seeds or periodic re-randomization to make crafting adversarial inputs harder. Even so, if absolute latency bounds are required, structures with deterministic worst-case bounds are usually easier to reason about.
 
-### 11.1. Ngẫu nhiên hóa không sửa được mọi worst-case
+### 11.1. Randomization Does Not Fix Every Worst Case
 
-Randomized quicksort có xác suất rất thấp gặp chuỗi pivot xấu khi n lớn, nhưng xác suất không bằng 0. Expected O(n log n) không phải cam kết rằng mọi lần chạy đều có thời gian O(n log n).
+Randomized quicksort has a very low probability of hitting a bad pivot sequence when n is large, yet that probability is non-zero. Expected O(n log n) is not a promise that every single run takes O(n log n) time.
 
-Nếu hệ thống phải đáp ứng deadline cứng, có thể chọn thuật toán worst-case tốt, dùng fallback xác định hoặc giới hạn kích thước đầu vào.
+If a system must meet hard deadlines, you can choose an algorithm with good worst-case bounds, use a deterministic fallback, or bound input sizes.
 
-## 12. Độ trễ từng lần, thông lượng và chi phí khấu hao
+## 12. Per-Call Latency, Throughput, and Amortized Cost
 
-Ba loại bảo đảm có ý nghĩa vận hành khác nhau:
+The three guarantee types carry different operational implications:
 
-- **Worst-case per operation:** hữu ích khi mỗi request có deadline.
-- **Expected per operation:** hữu ích khi đánh giá hiệu năng trung bình theo mô hình xác suất.
-- **Amortized over a sequence:** hữu ích khi thao tác đắt hiếm gặp được bù bởi nhiều thao tác rẻ.
+- **Worst-case per operation:** useful when every request has a deadline.
+- **Expected per operation:** useful when assessing average performance under a probabilistic model.
+- **Amortized over a sequence:** useful when rare expensive operations are offset by many cheap ones.
 
-Một mảng động có thể đạt thông lượng append cao vì chi phí tổng thấp, nhưng một lần resize có thể làm một request chậm. Nếu các lần append nằm trên đường xử lý yêu cầu thời gian thực, có thể cần:
+A dynamic array can achieve high append throughput due to low total cost, yet a single resize can make one request slow. If appends sit on a real-time request path, you may need to:
 
-- Dự trữ capacity trước khi vào giai đoạn deadline.
-- Chia nhỏ việc chuyển dữ liệu qua nhiều bước (incremental migration).
-- Dùng cấu trúc không cần resize toàn bộ tại một thời điểm.
-- Chấp nhận thêm metadata hoặc locality kém hơn để có giới hạn từng thao tác tốt hơn.
+- Reserve capacity before entering a deadline-sensitive phase.
+- Spread data migration across multiple steps (incremental migration).
+- Use a structure that does not require resizing the entire dataset at once.
+- Accept extra metadata or worse locality in exchange for tighter per-operation bounds.
 
-Incremental migration phân tán việc sao chép qua nhiều thao tác, nhưng làm tăng độ phức tạp truy cập vì dữ liệu có thể nằm ở vùng cũ và vùng mới trong giai đoạn chuyển tiếp. Cần xác định bất biến và quy tắc tìm kiếm trong cả hai vùng.
+Incremental migration spreads copying across many operations, yet increases access complexity because data may reside in both the old and new regions during transition. Invariants and lookup rules across both regions must be defined.
 
-## 13. Đánh đổi về bộ nhớ và độ phức tạp triển khai
+## 13. Trade-offs in Memory and Implementation Complexity
 
-Đạt worst-case tốt thường cần duy trì metadata hoặc bất biến cấu trúc. Expected bound có thể cần random seed, bộ sinh số ngẫu nhiên hoặc hàm băm được chọn cẩn thận. Amortized bound có thể dựa vào capacity dư, credit hoặc cấu trúc lưu trữ phụ.
+Achieving good worst-case bounds often requires maintaining metadata or structural invariants. Expected bounds may require random seeds, random number generators, or carefully chosen hash functions. Amortized bounds may rely on spare capacity, credits, or auxiliary storage structures.
 
-| Mục tiêu | Lợi ích | Chi phí hoặc giới hạn |
+| Goal | Benefit | Cost or Limitation |
 |---|---|---|
-| Worst-case chặt | Giới hạn độ trễ và dễ chứng minh | Có thể thêm metadata, thao tác cân bằng hoặc hệ số hằng |
-| Expected tốt | Hiệu năng trung bình cao trong mô hình phù hợp | Phụ thuộc giả định xác suất; vẫn có tail chậm |
-| Amortized tốt | Tổng chi phí chuỗi thao tác thấp | Một số thao tác riêng lẻ vẫn đắt |
-| Kết hợp nhiều bảo đảm | Phù hợp workload phức tạp | Phân tích và triển khai khó hơn |
+| Tight worst-case | Bounds latency and easy to prove | May add metadata, balancing operations, or constant factors |
+| Good expected | High average performance under suitable model | Depends on probabilistic assumptions; slow tail still exists |
+| Good amortized | Low total sequence cost | Some individual operations remain expensive |
+| Combine multiple guarantees | Fits complex workloads | Harder to analyze and implement |
 
-Không nên chọn cấu trúc chỉ dựa trên ký hiệu O. Hãy đo hệ số hằng, cấp phát, cache locality, số lần I/O, tail latency và lượng bộ nhớ phụ trên dữ liệu đại diện.
+Do not choose structures purely by O-notation. Measure constant factors, allocations, cache locality, I/O counts, tail latency, and metadata memory on representative data.
 
-## 14. Quy trình lựa chọn bảo đảm phù hợp
+## 14. Process for Choosing the Right Guarantee
 
-1. **Xác định deadline:** có cần giới hạn thời gian cho từng thao tác hay chỉ cần thông lượng trung bình?
-2. **Xác định nguồn ngẫu nhiên:** kỳ vọng đến từ thuật toán, dữ liệu hay hàm băm? Ai kiểm soát seed và đầu vào?
-3. **Xác định chuỗi thao tác:** có thao tác resize, rebuild, compaction hoặc batch nào tạo chi phí lớn theo chu kỳ không?
-4. **Tách các nguồn chi phí:** tìm kiếm, cập nhật, cấp phát, resize, va chạm và I/O cần được phân tích riêng.
-5. **Xác định đối thủ:** đầu vào có thể bị tạo có chủ đích để làm suy giảm hiệu năng không?
-6. **Đánh giá bộ nhớ:** capacity dư, metadata, bản sao tạm và cấu trúc phụ tốn bao nhiêu?
-7. **Đo tail latency:** ngoài trung bình, xem p95, p99, p99.9 và tỷ lệ timeout.
-8. **Chọn cấu trúc:** cây cân bằng cho worst-case, hash table cho expected lookup dưới giả định phù hợp, mảng động cho append amortized, hoặc cấu trúc kết hợp.
-9. **Kiểm chứng giả định:** thử dữ liệu đã sắp xếp, khóa va chạm, workload burst và chuỗi thao tác dài.
+1. **Identify deadlines:** are per-operation time bounds needed, or only average throughput?
+2. **Identify randomness sources:** does expectation come from the algorithm, data, or hash function? Who controls the seed and inputs?
+3. **Identify operation sequences:** are there periodic resize, rebuild, compaction, or batch operations creating large spikes?
+4. **Separate cost sources:** lookup, update, allocation, resize, collisions, and I/O must be analyzed individually.
+5. **Assess adversaries:** could inputs be crafted deliberately to degrade performance?
+6. **Evaluate memory:** how much do spare capacity, metadata, temporary copies, and auxiliary structures cost?
+7. **Measure tail latency:** beyond the mean, inspect p95, p99, p99.9, and timeout rates.
+8. **Select structure:** balanced tree for worst-case, hash table for expected lookup under suitable assumptions, dynamic array for amortized append, or hybrid structures.
+9. **Validate assumptions:** test sorted data, colliding keys, burst workloads, and long operation sequences.
 
-### 14.1. Ma trận quyết định
+### 14.1. Decision Matrix
 
-| Yêu cầu chính | Hướng lựa chọn thường phù hợp |
+| Primary Requirement | Typical Suitable Direction |
 |---|---|
-| Deadline cứng cho từng thao tác | Ưu tiên worst-case chặt, tránh resize hoặc rebuild không kiểm soát |
-| Nhiều truy vấn khóa, đầu vào đáng tin cậy | Hash table với giả định băm và hệ số tải được quản lý |
-| Nhiều truy vấn khóa, cần giới hạn rõ ràng | AVL, Red-Black tree hoặc B-tree |
-| Append liên tục, cần thông lượng cao | Mảng động với amortized O(1) |
-| Cập nhật theo chuỗi và chi phí nén/cân bằng theo chu kỳ | Phân tích amortized, cân nhắc incremental work |
-| Dữ liệu có thể đối kháng | Tránh phụ thuộc vào giả định phân bố không được bảo vệ |
-| Cần độ trễ đuôi thấp | Đo p99/p99.9 và chọn cấu trúc có giới hạn từng thao tác phù hợp |
+| Hard per-operation deadline | Favor tight worst-case, avoid uncontrolled resizes or rebuilds |
+| Many key queries, trusted input | Hash table with managed hashing and load-factor assumptions |
+| Many key queries, strict bounds needed | AVL, Red-Black tree, or B-tree |
+| Continuous appends, high throughput needed | Dynamic array with amortized O(1) |
+| Sequential updates with periodic compaction/rebalancing | Amortized analysis, consider incremental work |
+| Potentially adversarial data | Avoid relying on unprotected distributional assumptions |
+| Low tail latency needed | Measure p99/p99.9 and pick a structure with suitable per-operation bounds |
 
-Ma trận chỉ là điểm bắt đầu. Cấu trúc cuối cùng cần phù hợp với cả thao tác chính, kích thước dữ liệu, phân bố khóa và giới hạn bộ nhớ.
+The matrix is only a starting point. The final structure must fit primary operations, data size, key distribution, and memory constraints.
 
-## 15. Các lỗi thường gặp
+## 15. Common Mistakes
 
-### Gọi amortized O(1) là worst-case O(1)
+### Calling Amortized O(1) Worst-Case O(1)
 
-Append của mảng động có thể sao chép cả mảng ở một lần resize. Hãy ghi rõ O(1) khấu hao và worst-case O(n) cho một lần append.
+A dynamic array append can copy the entire array during a resize. Explicitly state O(1) amortized and worst-case O(n) for an individual append.
 
-### Gọi expected O(1) là O(1) vô điều kiện
+### Calling Expected O(1) Unconditional O(1)
 
-Hash table phụ thuộc phân bố băm và hệ số tải. Nếu giả định không được bảo đảm, cần ghi rõ worst-case O(n).
+Hash tables depend on hash distribution and load factor. If assumptions are not guaranteed, explicitly note worst-case O(n).
 
-### Nhầm average-case với amortized
+### Confusing Average-Case with Amortized
 
-Average-case phụ thuộc phân bố đầu vào; amortized phân tích tổng chi phí trên chuỗi thao tác. Một bảo đảm amortized có thể đúng cho mọi chuỗi hợp lệ mà không cần phân bố xác suất.
+Average-case depends on an input distribution; amortized analyzes total cost over an operation sequence. An amortized guarantee can hold for every valid sequence without any probability distribution.
 
-### Chỉ báo cáo giá trị trung bình
+### Reporting Only Mean Values
 
-Một expected latency thấp có thể che giấu các lần chậm hiếm gặp. Hãy báo cáo phân vị và worst-case phù hợp với yêu cầu hệ thống.
+A low expected latency can hide rare slow occurrences. Report percentiles and worst-case appropriate to system requirements.
 
-### Bỏ qua giả định của đối thủ
+### Ignoring Adversary Assumptions
 
-Randomized structure có thể mất lợi thế nếu seed bị lộ hoặc đầu vào được điều khiển thích nghi. Hãy nêu rõ mô hình đối thủ và nguồn ngẫu nhiên.
+Randomized structures can lose their advantage if seeds leak or inputs are controlled adaptively. State the adversary model and source of randomness explicitly.
 
-### Cộng nhầm các bảo đảm
+### Adding Guarantees Incorrectly
 
-Một thao tác có chi phí tìm kiếm expected O(1) và resize amortized O(1) không tự động có worst-case O(1). Cần phân tích tổng theo đúng mô hình xác suất và chuỗi thao tác.
+An operation with expected O(1) lookup cost and amortized O(1) resize cost does not automatically have worst-case O(1). Total cost must be analyzed according to the proper probabilistic model and operation sequence.
 
-### Dùng Big-O thay cho benchmark
+### Using Big-O Instead of Benchmarks
 
-Hai cấu trúc cùng O(log n) có thể khác nhiều về số lần cấp phát, cache miss và hệ số hằng. Phân tích lý thuyết và đo thực nghiệm bổ sung cho nhau.
+Two structures both at O(log n) can differ markedly in allocations, cache misses, and constant factors. Theoretical analysis and empirical measurement complement each other.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-### Bài 1
+### Exercise 1
 
-Một mảng động có n phần tử. Lần append tiếp theo làm capacity tăng gấp đôi và phải sao chép n phần tử. Hãy nêu worst-case và amortized cost của append trên chuỗi thao tác.
+A dynamic array has n elements. The next append doubles capacity and must copy n elements. State the worst-case and amortized cost of append over a sequence of operations.
 
-**Đáp án:** Worst-case của lần append resize là O(n). Trên chuỗi m lần append với tăng capacity hình học, tổng số phần tử sao chép là O(m), nên amortized O(1) mỗi append.
+**Answer:** The worst-case of the resizing append is O(n). Over a sequence of m appends with geometric capacity growth, total elements copied is O(m), so amortized cost is O(1) per append.
 
-### Bài 2
+### Exercise 2
 
-Một hash table có n khóa và mọi khóa cùng rơi vào một bucket. Chi phí tìm một khóa là bao nhiêu?
+A hash table has n keys and every key lands in the same bucket. What is the cost of searching for a key?
 
-**Đáp án:** Worst-case O(n) với chaining. Expected O(1) chỉ đúng dưới giả định phân bố băm phù hợp và hệ số tải được giữ ở mức hằng số.
+**Answer:** Worst-case O(n) with chaining. Expected O(1) holds only under suitable hash distribution assumptions and constant-bounded load factor.
 
-### Bài 3
+### Exercise 3
 
-Một stack hỗ trợ multipop(k). Một lần multipop có thể mất O(n). Vì sao chi phí khấu hao mỗi thao tác vẫn là O(1)?
+A stack supports `multipop(k)`. A single multipop can take O(n). Why is the amortized cost per operation still O(1)?
 
-**Đáp án:** Mỗi phần tử chỉ được push một lần và pop tối đa một lần. Tổng số lần bỏ phần tử trên mọi multipop không vượt tổng số lần push; tổng công việc của m thao tác là O(m).
+**Answer:** Each element is pushed once and popped at most once. Total removals across all multipops cannot exceed total pushes; total work for m operations is O(m).
 
-### Bài 4
+### Exercise 4
 
-Randomized quicksort có expected O(n log n). Có thể kết luận thời gian của mọi lần chạy là O(n log n) không?
+Randomized quicksort has expected O(n log n). Can we conclude that every run takes O(n log n) time?
 
-**Đáp án:** Không. Expected là trung bình theo lựa chọn pivot ngẫu nhiên. Một chuỗi pivot bất lợi vẫn có thể tạo worst-case O(n²).
+**Answer:** No. Expected is the average over random pivot choices. An unfavorable pivot sequence can still yield worst-case O(n²).
 
-### Bài 5
+### Exercise 5
 
-Một hệ thống có deadline 5 ms cho từng thao tác append. Mảng động có amortized O(1), nhưng resize có thể sao chép hàng triệu phần tử. Bảo đảm khấu hao có đủ không?
+A system has a 5 ms deadline per append operation. A dynamic array has amortized O(1), yet resizing can copy millions of elements. Is the amortized guarantee sufficient?
 
-**Đáp án:** Không đủ để chứng minh deadline từng thao tác. Cần dự trữ capacity, dùng incremental migration hoặc chọn cấu trúc có giới hạn worst-case phù hợp.
+**Answer:** Insufficient to guarantee per-operation deadlines. You must reserve capacity, use incremental migration, or pick a structure with suitable worst-case bounds.
 
-### Bài 6
+### Exercise 6
 
-Union-Find với union by rank và path compression có O(alpha(n)) khấu hao mỗi thao tác trong chuỗi chuẩn. Có cần giả định các khóa được chọn ngẫu nhiên không?
+Union-Find with union by rank and path compression has O(alpha(n)) amortized cost per operation in standard sequences. Must keys be assumed to be chosen randomly?
 
-**Đáp án:** Không. Đây là kết quả amortized dựa trên cấu trúc và chuỗi thao tác, không phải expected bound dựa trên phân bố đầu vào.
+**Answer:** No. This is an amortized result based on structure and operation sequences, not an expected bound based on input distribution.
 
-## 17. Ghi nhớ
+## 17. Takeaways
 
-Worst-case giới hạn chi phí của trường hợp tệ nhất cho từng thao tác hoặc đầu vào. Expected là kỳ vọng theo một nguồn ngẫu nhiên hay phân bố xác suất được nêu rõ. Amortized giới hạn tổng chi phí trên một chuỗi thao tác và không cần giả định xác suất; một thao tác riêng lẻ vẫn có thể rất đắt.
+Worst-case bounds the cost of the worst case for each operation or input. Expected is the expectation under an explicitly stated source of randomness or probability distribution. Amortized bounds the total cost over a sequence of operations and requires no probabilistic assumptions; an individual operation can still be very expensive.
 
-Mảng động append là ví dụ amortized O(1) nhưng worst-case O(n) ở lần resize. Hash table có lookup expected O(1) dưới giả định băm phù hợp nhưng worst-case O(n). Cây cân bằng có worst-case O(log n); Treap và Skip list thường có expected O(log n); Union-Find có amortized O(alpha(n)) cho chuỗi thao tác chuẩn. Khi thiết kế, hãy nêu rõ giả định, tách từng nguồn chi phí và chọn loại bảo đảm theo deadline, workload, khả năng bị đối kháng, bộ nhớ và độ trễ đuôi mà hệ thống cần.
+Dynamic array append is an example of amortized O(1) with worst-case O(n) on resize. Hash table lookup is expected O(1) under suitable hashing assumptions with worst-case O(n). Balanced trees have worst-case O(log n); Treaps and Skip lists typically have expected O(log n); Union-Find has amortized O(alpha(n)) for standard operation sequences. When designing, state assumptions clearly, separate cost sources, and choose guarantee types according to the deadlines, workload, adversarial risk, memory, and tail latency your system requires.

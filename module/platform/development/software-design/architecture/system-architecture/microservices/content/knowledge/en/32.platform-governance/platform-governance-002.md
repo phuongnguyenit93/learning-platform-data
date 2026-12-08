@@ -1,109 +1,109 @@
-# Mẫu dịch vụ và những cấu hình mặc định cần thiết
+# Service Templates and Essential Default Configurations
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Khi một tổ chức có hàng chục hoặc hàng trăm Microservices, việc mỗi nhóm tự khởi tạo ứng dụng, chọn thư viện, viết Dockerfile, cấu hình log, định nghĩa health check và tạo pipeline CI/CD theo cách riêng sẽ dẫn tới các hệ quả quen thuộc:
+When an organization has dozens or hundreds of Microservices, letting each team initialize applications, choose libraries, write Dockerfiles, configure logging, define health checks, and build CI/CD pipelines independently leads to familiar consequences:
 
-- Một service có tracing nhưng không propagate trace context; service khác chỉ ghi log text không thể tìm theo request.
-- Có service bật HTTPS, giới hạn timeout và quản lý secrets đúng cách; service khác vô tình dùng cấu hình phát triển ở production.
-- Mỗi nhóm đặt tên metrics, route, lỗi API và environment khác nhau, làm dashboard và on-call thiếu nhất quán.
-- Cùng một vấn đề bảo mật hoặc dependency phải được vá riêng ở rất nhiều repository.
-- Nhân sự mới mất nhiều ngày chỉ để tạo bộ khung, triển khai môi trường và biết phải tìm tài liệu ở đâu.
-- Một bản phát hành qua CI thành công nhưng thiếu readiness, graceful shutdown hoặc rollback, gây gián đoạn khi chạy thật.
+- One service has tracing but fails to propagate trace context; another logs plain text that cannot be searched by request.
+- One service enables HTTPS, timeouts, and proper secret management; another accidentally runs development configs in production.
+- Teams name metrics, routes, API errors, and environments differently, making dashboards and on-call inconsistent.
+- The same security or dependency issue has to be patched separately across dozens of repositories.
+- New hires spend days just setting up a skeleton, deploying an environment, and figuring out where documentation lives.
+- A release passes CI but lacks readiness probes, graceful shutdown, or rollback, causing outages in production.
 
-**Mẫu dịch vụ (service template)** là bộ khung và hợp đồng mặc định giúp nhóm phát triển tạo dịch vụ mới theo một **golden path** đã được nền tảng hỗ trợ: có cấu trúc repository, cấu hình chạy, khả năng quan sát, kiểm thử, bảo mật, triển khai và thông tin sở hữu ngay từ đầu.
+A **service template** is a starter skeleton and default contract that helps development teams create new services along a platform-supported **golden path**: including repository structure, runtime configuration, observability, testing, security, deployment, and ownership information right from the start.
 
-Một template tốt không biến mọi dịch vụ thành bản sao cứng nhắc. Nó cung cấp **mặc định an toàn, có thể kiểm chứng và dễ tùy chỉnh trong ranh giới rõ ràng**, để nhóm sản phẩm tập trung vào logic nghiệp vụ thay vì lặp lại công việc nền tảng.
+A good template does not turn every service into a rigid clone. It provides **safe, verifiable defaults that are easy to customize within clear boundaries**, allowing product teams to focus on business logic instead of repeating platform work.
 
-Sau bài học, người đọc có thể:
+After this lesson, the reader will be able to:
 
-1. Phân biệt service template, scaffold, starter/library và nền tảng self-service.
-2. Xác định những cấu hình cần bắt buộc ở mức tổ chức, những giá trị phải lấy từ workload thực và những phần tùy chọn.
-3. Thiết kế skeleton Java/Spring Boot cho một dịch vụ HTTP hoặc message consumer.
-4. Đặt chuẩn về API, validation, errors, idempotency và data ownership.
-5. Chuẩn hóa cấu hình môi trường, secret management và identity.
-6. Đưa logs, metrics, distributed traces, SLI/SLO, probes và runbook vào mặc định.
-7. Thiết kế container, Kubernetes manifests, autoscaling, rollout và graceful shutdown.
-8. Xây CI/CD với kiểm thử, kiểm tra bảo mật, provenance, policy và rollback.
-9. Quản trị phiên bản template, ownership, ngoại lệ và khả năng nâng cấp cho các service đã sinh ra.
-10. Đánh giá hiệu quả nền tảng qua thời gian tạo service, độ tin cậy và công sức bảo trì.
+1. Distinguish service templates, scaffolds, starters/libraries, and self-service platforms.
+2. Identify configurations that should be org-wide mandatory, derived from actual workloads, or optional.
+3. Design a Java/Spring Boot skeleton for an HTTP service or message consumer.
+4. Establish standards for APIs, validation, errors, idempotency, and data ownership.
+5. Standardize environment configuration, secret management, and identity.
+6. Build logs, metrics, distributed traces, SLI/SLOs, probes, and runbooks into defaults.
+7. Design containers, Kubernetes manifests, autoscaling, rollouts, and graceful shutdown.
+8. Build CI/CD with testing, security checks, provenance, policy, and rollback.
+9. Govern template versioning, ownership, exceptions, and upgrade paths for generated services.
+10. Evaluate platform effectiveness via service creation time, reliability, and maintenance effort.
 
-Bối cảnh là Software Design, System Architecture và Microservices, với ví dụ chủ yếu ở Java/Spring Boot, container và Kubernetes. Các YAML/Java/Dockerfile bên dưới là **mẫu giải thích**, phải điều chỉnh và kiểm tra với phiên bản framework, nền tảng, chính sách bảo mật và tải thực trước khi chạy production.
+The context is Software Design, System Architecture, and Microservices, with examples primarily in Java/Spring Boot, containers, and Kubernetes. The YAML/Java/Dockerfile snippets below are **illustrative patterns** that must be adapted and tested against actual framework versions, platforms, security policies, and real traffic before running in production.
 
-## 2. Service template khác gì một ứng dụng mẫu?
+## 2. How Is a Service Template Different from a Sample App?
 
-Một repository demo thường cho thấy cách chạy một endpoint trả Hello World. Service template cần giải quyết **vòng đời lâu dài** của một service.
+A demo repository usually shows how to run a Hello World endpoint. A service template must address the **long-term lifecycle** of a service.
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| Template/scaffold | Tạo repository mới và điền tên/metadata | catalog-service với Maven, src, deploy, docs |
-| Starter/library | Đóng gói code dùng chung để nhiều service cập nhật theo dependency version | HTTP client defaults, logging/tracing config |
-| Platform capability | Dịch vụ nền tảng được vận hành tập trung | Kubernetes, secret manager, API Gateway, telemetry backend |
-| Golden path | Quy trình được khuyến nghị và hỗ trợ đầu-cuối | Create → build → test → deploy → observe → operate |
-| Policy/guardrail | Giới hạn hoặc kiểm tra bắt buộc | Không dùng image chạy root, không hardcode secret |
-| Service catalog | Tập trung metadata và ownership | Owner, repository, runbook, SLO, tier |
-| Reference implementation | Ví dụ chạy được, minh họa contract | Service HTTP cùng một consumer mẫu |
+| Template/scaffold | Create a new repository and populate names/metadata | catalog-service with Maven, src, deploy, docs |
+| Starter/library | Package shared code so services can update via dependency versions | HTTP client defaults, logging/tracing config |
+| Platform capability | Centrally operated platform service | Kubernetes, secret manager, API Gateway, telemetry backend |
+| Golden path | Recommended and supported end-to-end workflow | Create → build → test → deploy → observe → operate |
+| Policy/guardrail | Mandatory boundary or check | No root containers, no hardcoded secrets |
+| Service catalog | Centralize metadata and ownership | Owner, repository, runbook, SLO, tier |
+| Reference implementation | Runnable example illustrating contracts | HTTP service with a sample consumer |
 
-Nếu sao chép toàn bộ logging, retry và security code vào mỗi repo, việc sửa sau này sẽ khó vì các bản copy tách rời. Template chỉ phù hợp cho **khung khởi tạo và những quyết định tại thời điểm sinh repo**. Logic cần cập nhật đồng loạt thường nên nằm trong **thư viện/starter có version rõ** hoặc cơ chế platform được vận hành tập trung.
+Copying all logging, retry, and security code into every repo makes later fixes painful as copies diverge. Templates belong to **initial scaffolding and repo-creation decisions**. Logic that needs fleet-wide updates usually belongs in **versioned libraries/starters** or centrally operated platform mechanisms.
 
-Ngược lại, một starter quá lớn tự động thêm mọi dependency, filter và annotation cũng khiến service khó hiểu, khó nâng cấp. Nên ưu tiên **module nhỏ, chức năng rõ, có cấu hình và tài liệu**.
+Conversely, an oversized starter that auto-wires every dependency, filter, and annotation makes services hard to understand and upgrade. Prefer **small, single-purpose modules with explicit configuration and documentation**.
 
-## 3. Nguyên tắc của golden path
+## 3. Principles of a Golden Path
 
-Một golden path tốt thường có các thuộc tính:
+A good golden path typically has these properties:
 
-- **Dễ đi theo hơn đi đường vòng:** một vài thao tác tạo service chạy được, deploy được và có telemetry.
-- **Secure by default:** không bật debug endpoints nguy hiểm hoặc secret trong mã.
-- **Observable by default:** có metrics, logs, traces, health checks và deployment metadata.
-- **Operable by default:** có ownership, alerts, runbook, rollout/rollback và capacity baseline.
-- **Có ranh giới rõ:** contract API/data và quyền truy cập được định nghĩa.
-- **Có escape hatch:** workload đặc biệt được chọn cấu hình khác qua quy trình ngoại lệ minh bạch.
-- **Tự phục vụ được:** nhóm ứng dụng không phải mở nhiều ticket để tạo service cơ bản.
-- **Có đường nâng cấp:** template/starter thay đổi, các service có thể nhận fix mà không phải viết lại dự án.
-- **Được đo bằng kết quả:** giảm thời gian tạo repo/triển khai, giảm lỗi cấu hình và giảm sự cố lặp.
+- **Easier to follow than to bypass:** a few steps produce a running, deployable service with telemetry.
+- **Secure by default:** no dangerous debug endpoints enabled or secrets in code.
+- **Observable by default:** includes metrics, logs, traces, health checks, and deployment metadata.
+- **Operable by default:** includes ownership, alerts, runbook, rollout/rollback, and capacity baseline.
+- **Clear boundaries:** API/data contracts and access permissions are defined.
+- **Escape hatch available:** special workloads can pick alternative configs through a transparent exception process.
+- **Self-serviceable:** application teams do not have to file multiple tickets to create a basic service.
+- **Upgrade path:** when templates/starters evolve, services can receive fixes without rewriting projects.
+- **Measured by outcomes:** reduces repo creation/deployment time, misconfigurations, and recurring incidents.
 
-**Golden path không phải một quy định tuyệt đối rằng mọi service phải dùng cùng database hoặc cùng chiến lược autoscaling.** Những mặc định phụ thuộc loại workload cần được gắn với service profile.
+**A golden path is not an absolute rule forcing every service to use the same database or autoscaling strategy.** Workload-dependent defaults must be tied to a service profile.
 
-## 4. Phân loại mặc định: bắt buộc, tùy theo workload, tùy chọn
+## 4. Categorizing Defaults: Mandatory, Workload-Dependent, Optional
 
-Nên tách rõ ba mức để tránh biến template thành gánh nặng.
+Separate these three tiers to avoid turning the template into a burden.
 
-| Mức | Ví dụ | Cách quản trị |
+| Tier | Examples | Governance approach |
 |---|---|---|
-| **Bắt buộc / guardrail** | Owner, secret không hardcode, non-root container, tracing correlation, artifact provenance, vulnerability checks | Kiểm tra trong pipeline và policy; ngoại lệ có phê duyệt |
-| **Theo service profile** | HPA target, resource requests, DB pool, retry policy, queue concurrency, SLO ngưỡng | Có giá trị khởi đầu nhưng phải hiệu chỉnh từ workload |
-| **Tùy chọn / opt-in** | Scheduler, Kafka consumer, cache, search, batch processing, gRPC, GraphQL | Chỉ thêm khi nhu cầu nghiệp vụ thực sự tồn tại |
+| **Mandatory / guardrail** | Owner, no hardcoded secrets, non-root container, tracing correlation, artifact provenance, vulnerability checks | Enforced in pipelines and policy; exceptions require approval |
+| **By service profile** | HPA target, resource requests, DB pool, retry policy, queue concurrency, SLO thresholds | Starting values that must be tuned to the workload |
+| **Optional / opt-in** | Scheduler, Kafka consumer, cache, search, batch processing, gRPC, GraphQL | Added only when a real business need exists |
 
-Ví dụ **request timeout** phải có trong mọi service gọi dependency, nhưng giá trị 500 ms hay 3 giây không thể dùng chung máy móc. Cần budget theo end-to-end deadline và đặc tính dependency.
+For example, a **request timeout** must exist in every service calling a dependency, but 500 ms vs. 3 seconds cannot be applied blindly everywhere. It must be budgeted according to end-to-end deadlines and dependency behavior.
 
-Một template nên tránh hai cực đoan: bỏ trống mọi cấu hình khiến nhóm tự đoán, hoặc nhúng hàng trăm tùy chọn vào repo mới khiến không ai hiểu giá trị đang có tác dụng.
+A template should avoid two extremes: leaving all configs blank so teams guess, or embedding hundreds of options into every new repo so nobody understands what is active.
 
-## 5. Metadata tối thiểu trước khi tạo service
+## 5. Minimum Metadata Before Creating a Service
 
-Scaffold cần một số thông tin ở thời điểm tạo, không dựa vào tên repo để suy đoán:
+The scaffold needs certain information at creation time rather than guessing from the repository name:
 
-| Trường | Ví dụ | Mục đích |
+| Field | Example | Purpose |
 |---|---|---|
-| service_name | catalog-service | Tên logic ổn định cho catalog/telemetry |
-| domain | product-catalog | Ngữ cảnh nghiệp vụ |
-| team_owner | catalog-team | Nhóm chịu trách nhiệm |
-| operational_tier | tier-2 | Mức yêu cầu vận hành theo chính sách |
-| runtime_profile | java-http | Bộ mặc định phù hợp workload |
-| repository | org/catalog-service | Nguồn mã |
-| api_style | rest | Kiểu giao tiếp |
-| data_store | postgres | Chỉ bật dependency cần thiết |
-| environment_targets | dev, staging, production | Những môi trường quản lý |
-| contact/on_call | đường dẫn nhóm trực | Điều phối sự cố |
-| data_classification | internal | Phân quyền, retention |
-| cost_center | product-platform | Quản lý chi phí nếu tổ chức sử dụng |
+| service_name | catalog-service | Stable logical name for catalog/telemetry |
+| domain | product-catalog | Business context |
+| team_owner | catalog-team | Accountable team |
+| operational_tier | tier-2 | Operational requirements per policy |
+| runtime_profile | java-http | Workload-appropriate default set |
+| repository | org/catalog-service | Source code location |
+| api_style | rest | Communication style |
+| data_store | postgres | Enable only needed dependencies |
+| environment_targets | dev, staging, production | Managed environments |
+| contact/on_call | on-call group handle | Incident coordination |
+| data_classification | internal | Access control, retention |
+| cost_center | product-platform | Cost management if used by org |
 
-Tên metric service.name, image, repository, Kubernetes labels, service catalog và dashboard phải dẫn về **cùng một service identity**. Không để catalog gọi catalog-service, traces gọi inventory-api và deployment gọi product-backend vì copy-paste.
+The metric `service.name`, container image, repository, Kubernetes labels, service catalog, and dashboards must all point to the **same service identity**. Never let the catalog call it `catalog-service`, traces call it `inventory-api`, and deployments call it `product-backend` due to copy-paste.
 
-Tên hiển thị có thể khác tên kỹ thuật, nhưng mapping phải rõ.
+The display name can differ from the technical name, but the mapping must be explicit.
 
-## 6. Cấu trúc repository mẫu
+## 6. Sample Repository Structure
 
-Một service Java/Spring Boot có thể bắt đầu bằng:
+A Java/Spring Boot service can start with:
 
 ~~~text
 catalog-service/
@@ -159,51 +159,51 @@ catalog-service/
     └── smoke-test.sh
 ~~~
 
-Có thể dùng Gradle, Helm hoặc một mono-repo nếu tổ chức đã chuẩn hóa. Không cần đồng thời tạo Maven và Gradle, Helm và Kustomize, hoặc nhiều CI providers cho một service. **Một đường mặc định chạy được** tốt hơn nhiều bộ cấu hình gần giống nhau.
+Gradle, Helm, or a monorepo can be used if standardized by the organization. Avoid generating both Maven and Gradle, Helm and Kustomize, or multiple CI providers for one service. **One working default path** beats multiple nearly identical config sets.
 
-### 6.1. Phân lớp code
+### 6.1. Code Layering
 
-- **api:** controllers, request/response DTOs, validation, error mapping, API contract.
+- **api:** controllers, request/response DTOs, validation, error mapping, API contracts.
 - **application:** use cases, transaction boundaries, orchestration.
-- **domain:** entities/value objects, invariants, policies nghiệp vụ.
+- **domain:** entities/value objects, invariants, business policies.
 - **infrastructure:** persistence adapters, HTTP clients, messaging, cache.
-- **configuration:** wiring, settings validation, telemetry và security.
+- **configuration:** wiring, settings validation, telemetry, and security.
 
-Phân lớp này không bắt buộc cho mọi service nhỏ, nhưng giúp domain code không phụ thuộc trực tiếp vào framework/HTTP/DB và dễ kiểm thử. Tránh tạo hàng chục abstract classes chỉ để đúng sơ đồ.
+This layering is not mandatory for every tiny service, but it keeps domain code decoupled from frameworks/HTTP/DB and makes testing easier. Avoid creating dozens of abstract classes solely to match a diagram.
 
-## 7. Chọn service profile trước khi sinh cấu hình
+## 7. Selecting a Service Profile Before Generating Configs
 
-Một template có thể cung cấp nhiều profile:
+A template can offer multiple profiles:
 
-| Profile | Mục đích | Mặc định đáng chú ý |
+| Profile | Purpose | Notable defaults |
 |---|---|---|
-| java-http | REST/gRPC API phục vụ người dùng | Readiness, timeouts, HTTP metrics, request validation |
-| java-worker | Consumer hàng đợi | Ack/retry/DLQ, idempotency, shutdown drain |
-| java-scheduler | Tác vụ định kỳ | Concurrency/leader election, job history |
-| java-batch | Batch hữu hạn | Checkpoint, retries, deadline, Job controller |
-| java-streaming | Xử lý stream có state | Lag, partition ownership, checkpoint/recovery |
-| java-library | Thư viện dùng chung | Không tạo Deployment, kiểm tra API compatibility |
-| gateway-adapter | Kết nối bên thứ ba | Quota, circuit breaker, credential rotation |
+| java-http | User-facing REST/gRPC API | Readiness, timeouts, HTTP metrics, request validation |
+| java-worker | Queue consumer | Ack/retry/DLQ, idempotency, shutdown drain |
+| java-scheduler | Periodic task | Concurrency/leader election, job history |
+| java-batch | Finite batch job | Checkpoints, retries, deadline, Job controller |
+| java-streaming | Stateful stream processing | Lag, partition ownership, checkpoint/recovery |
+| java-library | Shared library | No Deployment generated, API compatibility checks |
+| gateway-adapter | Third-party integration | Quota, circuit breaker, credential rotation |
 
-Không ép worker có cùng probes, HTTP port, HPA CPU target và routing như API. Cũng không bật Kafka/PostgreSQL/Redis mặc định nếu service không dùng. Mọi thành phần mới tăng chi phí vận hành và bề mặt bảo mật.
+Do not force a worker to share the same probes, HTTP port, HPA CPU target, and routing as an API. Likewise, do not enable Kafka/PostgreSQL/Redis by default if the service does not use them. Every extra component adds operational cost and security surface.
 
-## 8. Cấu hình ứng dụng: externalized, typed và kiểm tra từ đầu
+## 8. Application Configuration: Externalized, Typed, and Validated Early
 
-Cấu hình khác nhau theo môi trường nên được cung cấp từ môi trường runtime, config service, Kubernetes ConfigMap hoặc secret manager, thay vì hardcode.
+Environment-specific configuration should come from the runtime environment, config service, Kubernetes ConfigMap, or secret manager instead of being hardcoded.
 
-Nhóm cấu hình thường gặp:
+Common configuration groups:
 
-- service identity và environment.
+- Service identity and environment.
 - HTTP port, server timeouts, graceful shutdown.
-- Endpoint của dependency và connection pool.
-- Retry/backoff/circuit breaker/bulkhead.
+- Dependency endpoints and connection pools.
+- Retry/backoff/circuit breaker/bulkhead settings.
 - Metrics/traces/log sampling.
-- Database pool/migration, nếu có.
+- Database pool/migration settings, if applicable.
 - Feature flags, rollout cohorts.
-- Business constraints không nhạy cảm.
-- Secrets và credentials chỉ qua kênh bảo mật.
+- Non-sensitive business constraints.
+- Secrets and credentials strictly via secure channels.
 
-Ví dụ application.yaml cho profile HTTP:
+Example `application.yaml` for an HTTP profile:
 
 ~~~yaml
 spring:
@@ -239,11 +239,11 @@ app:
     max-page-size: 100
 ~~~
 
-Đây là cấu hình mẫu. Tên property, hỗ trợ virtual threads và actuator endpoints tùy Spring Boot version/dependencies; những thuộc tính chưa có hiệu lực trong runtime đang dùng cần được xác nhận trước production. Không tự bật mọi management endpoint ở Internet.
+This is a sample configuration. Property names, virtual thread support, and actuator endpoints depend on the Spring Boot version/dependencies; unverified properties in the target runtime must be confirmed before production. Never expose all management endpoints to the Internet.
 
-### 8.1. Typed configuration
+### 8.1. Typed Configuration
 
-Một cách để không rải giá trị magic string trong code là bind vào đối tượng cấu hình:
+One way to avoid scattering magic strings in code is binding to configuration objects:
 
 ~~~java
 import java.time.Duration;
@@ -267,16 +267,16 @@ public record PaginationProperties(
 ) {}
 ~~~
 
-Cần enable configuration properties scanning/binding theo dự án. Với property không có binding hoặc validation sai, **fail fast lúc startup** để tránh service chạy với một mặc định nguy hiểm mà người vận hành không biết.
+Enable configuration properties scanning/binding per project setup. For unbound properties or invalid values, **fail fast at startup** so the service does not run with dangerous defaults unknown to operators.
 
-Không thay sự quản trị cấu hình bằng cách đặt default cho secret rỗng rồi cho service tiếp tục hoạt động với quyền bất định.
+Do not bypass config governance by setting an empty default for a secret and letting the service continue running with undefined permissions.
 
-### 8.2. Mô hình ưu tiên cấu hình
+### 8.2. Configuration Precedence Model
 
-Quy định rõ nguồn nào có quyền ghi đè, ví dụ:
+Clearly specify which sources can override others, for example:
 
 ~~~text
-Artifact defaults (an toàn, không chứa secret)
+Artifact defaults (safe, no secrets)
           |
           v
 Environment config / ConfigMap
@@ -288,95 +288,95 @@ Secret manager / mounted secret
 Documented rollout-specific overrides
 ~~~
 
-Hệ thống framework có thứ tự precedence riêng; cần ghi rõ thứ tự thực tế và tránh trộn command-line, system properties và file theo cách khó truy dấu. Mỗi thay đổi config production nên có audit record/config revision; version code có thể không đổi nhưng hành vi thay đổi đáng kể.
+Frameworks have their own precedence rules; document the actual order and avoid mixing command-line flags, system properties, and files in ways that are hard to trace. Every production config change should have an audit record/config revision; code version might stay unchanged while behavior changes significantly.
 
-## 9. Secret management: tuyệt đối không mặc định secret cố định
+## 9. Secret Management: Never Default to Static Secrets
 
-Những giá trị như DB password, API token, private key, signing secret hoặc OAuth client secret không nên đặt trong:
+Values like DB passwords, API tokens, private keys, signing secrets, or OAuth client secrets must never be placed in:
 
-- application.yaml được commit vào Git.
-- Dockerfile với ENV chứa secret.
-- CI logs hoặc artifact metadata công khai.
-- URL query parameter.
-- Exception message và structured logs.
-- Kubernetes ConfigMap không có kiểm soát truy cập phù hợp.
-- Ví dụ tài liệu có secret thật.
+- `application.yaml` committed to Git.
+- Dockerfiles with `ENV` containing secrets.
+- CI logs or public artifact metadata.
+- URL query parameters.
+- Exception messages and structured logs.
+- Kubernetes ConfigMaps without proper access controls.
+- Documentation examples containing real secrets.
 
-Một hướng mặc định:
+A default approach:
 
-1. Nguồn secret là secret manager hoặc cơ chế tích hợp tổ chức.
-2. Service có workload identity/service account với quyền tối thiểu.
-3. Secret được inject qua file mount hoặc cơ chế được chấp thuận.
-4. Có version/rotation policy và khả năng reload/restart phù hợp.
-5. Quyền đọc chỉ cấp cho namespace/workload cần dùng.
-6. Logs và traces redaction thông tin nhạy cảm.
-7. Production không có fallback sang credential phát triển.
+1. The source of secrets is a secret manager or org-integrated mechanism.
+2. Services run with least-privilege workload identities/service accounts.
+3. Secrets are injected via file mounts or approved mechanisms.
+4. Versioning/rotation policies and reload/restart capabilities are in place.
+5. Read permissions are granted only to the required namespace/workload.
+6. Logs and traces redact sensitive data.
+7. Production has no fallback to development credentials.
 
-Kubernetes Secret không mặc nhiên bảo đảm mã hóa at rest hoặc least privilege; điều đó phụ thuộc cấu hình cluster, RBAC, KMS và quy trình. Template nên sử dụng cách tích hợp secret của platform thay vì yêu cầu mỗi team tự chọn.
+Kubernetes Secrets do not by default guarantee encryption at rest or least privilege; that depends on cluster config, RBAC, KMS, and processes. Templates should use the platform's secret integration rather than asking each team to invent one.
 
-## 10. Authentication và authorization phải có ranh giới rõ
+## 10. Authentication and Authorization Must Have Clear Boundaries
 
-Một service cần biết **người gọi là ai** và **người đó có được thực hiện hành động trên tài nguyên cụ thể hay không**.
+A service needs to know **who the caller is** and **whether they are allowed to perform the action on the specific resource**.
 
-- Authentication: xác minh principal, workload identity hoặc token.
-- Authorization: áp dụng scope/role, tenant boundary và các quy tắc theo tài nguyên.
-- Service-to-service: ưu tiên workload identity/mTLS hoặc token có audience/scope phù hợp tùy nền tảng.
-- User-facing: xác thực qua gateway/identity provider, nhưng dịch vụ sở hữu dữ liệu vẫn cần kiểm tra quyền nghiệp vụ.
-- Audit: ghi kết quả từ chối quyền với ID có kiểm soát, không ghi raw token.
+- Authentication: verify principal, workload identity, or token.
+- Authorization: enforce scopes/roles, tenant boundaries, and resource-level rules.
+- Service-to-service: prefer workload identity/mTLS or tokens with appropriate audience/scopes per platform.
+- User-facing: authenticate via gateway/identity provider, though the data-owning service must still enforce business permissions.
+- Audit: log permission denials with controlled IDs, never raw tokens.
 
-**Gateway đã xác thực không thay thế authorization tại service sở hữu dữ liệu**. Ví dụ GET /orders/123 phải kiểm tra đơn đó thuộc principal/tenant có quyền xem, không chỉ kiểm tra có JWT.
+**Gateway authentication does not replace authorization at the data-owning service.** For example, `GET /orders/123` must verify that order belongs to the authorized principal/tenant, not just check for a valid JWT.
 
-Các default nên có:
+Essential defaults:
 
-- Deny by default cho đường không được public.
-- Một danh sách endpoint public được khai báo rõ.
-- Token validation gồm issuer, audience, expiry, signature theo contract.
-- Không tin X-User-Id hoặc X-Tenant-Id do client tự gửi trừ khi được gateway tin cậy ký/xác nhận theo kiến trúc.
-- Có cơ chế tách service identity và end-user identity.
-- Kiểm tra truy cập cấp resource và tenant.
-- Không sử dụng authorization bằng tên route đơn thuần khi domain policy phức tạp.
-- Security tests cho 401/403, tenant isolation và direct object access.
+- Deny by default for non-public routes.
+- Explicitly declared list of public endpoints.
+- Token validation checking issuer, audience, expiry, and signature per contract.
+- Never trust client-supplied `X-User-Id` or `X-Tenant-Id` headers unless cryptographically signed/verified by a trusted gateway per architecture.
+- Mechanisms separating service identity from end-user identity.
+- Resource-level and tenant-level access checks.
+- Do not rely solely on route-name authorization when domain policies are complex.
+- Security tests for 401/403, tenant isolation, and direct object access.
 
-Template không thể đoán mọi quy tắc nghiệp vụ, nên cung cấp **extension points cho domain policy** và test helpers thay vì hardcode một role ADMIN có quyền tất cả.
+Templates cannot guess all business rules, so provide **extension points for domain policies** and test helpers rather than hardcoding an all-powerful `ADMIN` role.
 
-## 11. API contract: nhất quán mà không làm nghèo nghiệp vụ
+## 11. API Contracts: Consistent Without Impoverishing Business Semantics
 
-Mẫu HTTP API nên cung cấp:
+An HTTP API template should provide:
 
-- OpenAPI specification và đường quản lý version.
-- Route naming và HTTP semantics.
-- Request validation tại boundary.
-- Response/error contract thống nhất.
-- Correlation/request ID, trace context.
-- Pagination/filtering/sorting có giới hạn.
-- Deadline/timeout và giới hạn kích thước payload.
-- Khả năng xử lý idempotent requests khi cần.
-- Compatibility rules và deprecation process.
-- Test contract và schema.
+- OpenAPI specification and versioning path.
+- Route naming and HTTP semantics.
+- Request validation at the boundary.
+- Unified response/error contract.
+- Correlation/request IDs and trace context.
+- Bounded pagination/filtering/sorting.
+- Deadlines/timeouts and payload size limits.
+- Support for idempotent requests where needed.
+- Compatibility rules and deprecation processes.
+- Contract and schema tests.
 
-### 11.1. Dùng HTTP status đúng nghĩa
+### 11.1. Use HTTP Status Codes Properly
 
-Một số ví dụ:
+Examples:
 
-| Mã | Ý nghĩa điển hình | Lưu ý |
+| Code | Typical meaning | Notes |
 |---|---|---|
-| 200 | Truy vấn/cập nhật thành công có body | Không thay cho mọi kết quả nghiệp vụ |
-| 201 | Tạo resource | Có thể kèm Location |
-| 202 | Đã chấp nhận xử lý async | Không đồng nghĩa job hoàn tất |
-| 204 | Thành công không cần body | Không gửi body giả |
-| 400 | Request không hợp lệ về cú pháp/semantics đầu vào | Mô tả rõ lỗi |
-| 401 | Chưa xác thực hợp lệ | Không lộ token |
-| 403 | Đã biết principal nhưng không đủ quyền | Không tiết lộ tài nguyên nhạy cảm |
-| 404 | Resource không tìm thấy hoặc theo policy che giấu | Phải nhất quán |
-| 409 | Conflict với trạng thái hiện tại | Ví dụ cập nhật version cũ |
-| 422 | Không xử lý được nội dung hợp lệ về cú pháp | Theo API contract |
-| 429 | Vượt rate limit | Có thể dùng Retry-After |
-| 500 | Lỗi không mong đợi của server | Dùng error correlation |
-| 503 | Tạm không thể phục vụ | Không che thành HTTP 200 |
+| 200 | Successful query/update with body | Do not substitute for all business outcomes |
+| 201 | Resource created | Can include Location header |
+| 202 | Accepted for async processing | Does not mean the job is finished |
+| 204 | Success with no body | Do not send a dummy body |
+| 400 | Invalid input syntax/semantics | Describe the error clearly |
+| 401 | Missing/invalid authentication | Do not leak tokens |
+| 403 | Known principal with insufficient permissions | Do not disclose sensitive resources |
+| 404 | Resource not found or hidden per policy | Must be consistent |
+| 409 | Conflict with current state | E.g., stale version update |
+| 422 | Syntactically valid content cannot be processed | Per API contract |
+| 429 | Rate limit exceeded | Can include Retry-After |
+| 500 | Unexpected server error | Include error correlation |
+| 503 | Temporarily unavailable | Never mask as HTTP 200 |
 
-Một template có thể hỗ trợ kiểu Problem Details cho lỗi HTTP, nhưng không đè toàn bộ lỗi domain thành một mã 500.
+A template can support Problem Details for HTTP errors, rather than collapsing all domain errors into a generic 500.
 
-### 11.2. Ví dụ problem response
+### 11.2. Example Problem Response
 
 ~~~json
 {
@@ -389,9 +389,9 @@ Một template có thể hỗ trợ kiểu Problem Details cho lỗi HTTP, nhưn
 }
 ~~~
 
-Trace ID là một extension field minh họa, không phải field chuẩn bắt buộc của Problem Details. Không đưa stack trace, SQL statement hoặc credential vào body production.
+`traceId` is an illustrative extension field, not a mandatory standard field of Problem Details. Never include stack traces, SQL statements, or credentials in production response bodies.
 
-### 11.3. Validation tại biên
+### 11.3. Validation at the Boundary
 
 ~~~java
 import jakarta.validation.constraints.Max;
@@ -405,32 +405,32 @@ public record CreateCatalogItemRequest(
 ) {}
 ~~~
 
-Validation cơ bản bảo vệ shape/range đầu vào. Domain phải tiếp tục kiểm tra các invariant như SKU unique, currency hợp lệ, quyền thao tác và state transition. Giá tiền nên dùng kiểu đơn vị rõ (minor units/Decimal theo contract), không dùng float tùy tiện.
+Basic validation protects input shape/ranges. The domain layer must still enforce invariants such as SKU uniqueness, valid currency, operation permissions, and state transitions. Monetary amounts should use explicit unit types (minor units/Decimal per contract), never arbitrary floats.
 
-## 12. Pagination và bảo vệ tài nguyên
+## 12. Pagination and Resource Protection
 
-Một mặc định nên giới hạn lượng dữ liệu trả về:
+A default should cap the amount of data returned:
 
 ~~~text
 GET /catalog/items?pageSize=50&cursor=opaque-token
 ~~~
 
-Gợi ý:
+Recommendations:
 
-- Max page size có giới hạn được document.
-- Cursor-based pagination phù hợp với tập dữ liệu lớn/thay đổi liên tục khi thiết kế đúng.
-- Đảm bảo ordering ổn định và cursor không cho phép vượt quyền tenant.
-- Không chấp nhận sort theo trường bất kỳ nếu tạo query không có index.
-- Query timeout, body size và search complexity phải có ngân sách.
-- Với export lớn, dùng asynchronous jobs và object storage thay vì một HTTP request giữ mở nhiều phút.
+- Documented maximum page size limit.
+- Cursor-based pagination suits large/frequently changing datasets when properly designed.
+- Ensure stable ordering and verify cursors cannot bypass tenant boundaries.
+- Reject sorting by arbitrary fields if it causes unindexed queries.
+- Query timeouts, body sizes, and search complexity must be budgeted.
+- For large exports, use asynchronous jobs and object storage rather than holding an HTTP request open for minutes.
 
-Không tạo default trả toàn bộ bảng khi request không truyền limit. Một API ban đầu chỉ có 100 hàng có thể trở thành triệu hàng sau vài năm.
+Never default to returning an entire table when no limit is passed. An API that starts with 100 rows can grow to millions over a few years.
 
-## 13. Idempotency và tính đúng đắn giao dịch
+## 13. Idempotency and Transactional Correctness
 
-POST không tự idempotent. Trong hệ phân tán, client timeout có thể xảy ra **sau khi server commit thành công nhưng trước khi client thấy response**. Khi client retry, cùng một thao tác có thể được thực hiện hai lần.
+`POST` is not inherently idempotent. In distributed systems, a client timeout can occur **after the server commits successfully but before the client receives the response**. When the client retries, the same operation could execute twice.
 
-Với operation tạo đơn hoặc thanh toán, template nên cung cấp hướng dẫn hỗ trợ idempotency key:
+For order creation or payment operations, the template should guide idempotency key support:
 
 ~~~text
 Client:
@@ -438,35 +438,35 @@ Client:
   Idempotency-Key: 9bd6-example
 
 Service:
-  1. Xác thực người gọi và scope
-  2. Kiểm tra key trong phạm vi tenant/principal
-  3. Kiểm tra payload fingerprint nếu key đã tồn tại
-  4. Nếu đã hoàn tất, trả lại kết quả phù hợp
-  5. Nếu chưa có, thực hiện transaction một lần
-  6. Lưu kết quả/commit theo thiết kế
+  1. Authenticate caller and scope
+  2. Check key within tenant/principal scope
+  3. Verify payload fingerprint if key already exists
+  4. If already completed, return the appropriate stored result
+  5. If absent, execute the transaction once
+  6. Persist result/commit per design
 ~~~
 
-Cần xác định TTL của key, phạm vi uniqueness, hành vi khi request cùng key chạy đồng thời và policy khi payload khác. Không coi Redis SET đơn giản là đủ ngăn duplicate đối với mọi thao tác tài chính.
+Define key TTL, uniqueness scope, behavior for concurrent requests with the same key, and policy when the payload differs. Never treat a simple Redis `SET` as sufficient duplicate prevention for all financial operations.
 
-**Transaction boundary** phải thuộc use case. Không để template tự bọc tất cả HTTP requests trong transaction vì có thể giữ DB connection suốt thời gian gọi external dependency.
+**Transaction boundaries** belong to the use case. Never let a template wrap all HTTP requests in a database transaction, as that can hold DB connections open across external dependency calls.
 
-## 14. Mặc định khi gọi dependency: timeout và deadline
+## 14. Dependency Call Defaults: Timeouts and Deadlines
 
-Một trong những thiếu sót thường gặp ở dịch vụ mới là client HTTP không có timeout hợp lý. Khi dependency chậm, số request đang chờ có thể tăng đến khi cạn thread pool, connection pool hoặc bộ nhớ.
+One of the most common omissions in new services is an HTTP client lacking sensible timeouts. When a dependency slows down, waiting requests pile up until thread pools, connection pools, or memory are exhausted.
 
-Mỗi outbound client nên định nghĩa:
+Every outbound client should define:
 
 - Connect timeout.
 - Response/read timeout.
 - Overall request deadline.
-- Connection pool max/idle timeout.
+- Connection pool max/idle timeouts.
 - Concurrency/bulkhead limit.
-- Retry policy theo operation và failure class.
-- Metrics per dependency: latency, errors, retries, active/waiting connections.
-- Correlation/tracing context và propagation policy.
-- TLS/server identity theo yêu cầu.
+- Retry policy by operation and failure class.
+- Per-dependency metrics: latency, errors, retries, active/waiting connections.
+- Correlation/tracing context and propagation policy.
+- TLS/server identity verification as required.
 
-Ví dụ:
+Example:
 
 ~~~text
 End-to-end request deadline: 2000 ms
@@ -476,46 +476,46 @@ Checkout local work:         200 ms
 Inventory dependency:        300 ms
 Payment dependency:          800 ms
 Order persistence:           300 ms
-Dự phòng:                    300 ms
+Reserve buffer:              300 ms
 ~~~
 
-Đây là ngân sách minh họa cho một đường đi lý tưởng; phải xét bước song song và phân bố tail latency. **Không để mỗi tầng gọi nhau đặt timeout 5 giây trong khi yêu cầu ngoài cùng chỉ cho phép 2 giây**.
+This is an illustrative budget for an ideal sequential path; parallel steps and tail latency distributions must be factored in. **Never set a 5-second timeout at every hop when the outer request only allows 2 seconds.**
 
-### 14.1. Retry có giới hạn
+### 14.1. Bounded Retries
 
-Không retry vô hạn và không retry mọi 4xx. Một ví dụ policy cho request idempotent:
+Do not retry infinitely, and do not retry all 4xx errors. Example policy for an idempotent request:
 
 ~~~text
 maxAttempts: 2
 initialBackoff: 100 ms
 backoffMultiplier: 2
 jitter: enabled
-retryable: timeout kết nối tạm thời hoặc 503 theo contract
-notRetryable: input validation, 401, 403, 409 theo business semantics
-deadline: phải còn đủ ngân sách trước khi retry
+retryable: transient connect timeout or 503 per contract
+notRetryable: input validation, 401, 403, 409 per business semantics
+deadline: sufficient budget must remain before retrying
 ~~~
 
-Policy phải dựa trên dependency contract. HTTP 429 có thể kèm Retry-After và quota cần tôn trọng; retry ngay có thể làm outage nặng hơn. Với thao tác có side effect, phải bảo đảm idempotency trước khi retry.
+The policy must follow the dependency's contract. HTTP 429 may include `Retry-After` and quota constraints to respect; immediate retries can worsen an outage. For operations with side effects, ensure idempotency before retrying.
 
-### 14.2. Tránh retry amplification
+### 14.2. Avoiding Retry Amplification
 
-Nếu Gateway, Checkout và Payment mỗi tầng retry 3 lần, trong kịch bản xấu một request có thể dẫn tới rất nhiều attempts ở dependency cuối. Template nên cung cấp hướng dẫn retry **ở một tầng có thông tin đầy đủ nhất**, dùng deadline propagation và retry budget chung khi khả thi.
+If Gateway, Checkout, and Payment each retry 3 times, in the worst case a single request can trigger a cascade of attempts at the final dependency. Templates should guide retrying **at the single layer with the fullest context**, using deadline propagation and shared retry budgets where feasible.
 
-### 14.3. Circuit breaker, bulkhead và rate limiting
+### 14.3. Circuit Breakers, Bulkheads, and Rate Limiting
 
-Đây là các cơ chế giảm blast radius:
+These mechanisms limit blast radius:
 
-- Circuit breaker ngừng gọi dependency đang lỗi nhiều.
-- Bulkhead giới hạn công việc đồng thời để một dependency không chiếm hết tài nguyên.
-- Rate limiting bảo vệ cả service lẫn upstream quota.
-- Load shedding từ chối hoặc giảm chất lượng dịch vụ có kiểm soát khi quá tải.
-- Fallback chỉ khi có semantics an toàn.
+- Circuit breakers stop calling heavily failing dependencies.
+- Bulkheads cap concurrent work so one dependency cannot consume all resources.
+- Rate limiting protects both the service and upstream quotas.
+- Load shedding rejects or degrades work under overload in a controlled manner.
+- Fallbacks only when semantics are safe.
 
-Không tự bật fallback trả dữ liệu giả cho Payment hoặc Inventory. Fallback phải được domain owner quyết định, test và ghi nhận độ suy giảm chất lượng.
+Never auto-enable fake-data fallbacks for Payment or Inventory. Fallbacks must be decided by the domain owner, tested, and documented with quality degradation expectations.
 
-## 15. Structured logging: bản ghi có thể tìm kiếm
+## 15. Structured Logging: Searchable Records
 
-Một template nên xuất structured logs (ví dụ JSON) với tên field thống nhất:
+A template should output structured logs (e.g., JSON) with consistent field names:
 
 ~~~json
 {
@@ -533,25 +533,25 @@ Một template nên xuất structured logs (ví dụ JSON) với tên field th�
 }
 ~~~
 
-Giá trị ví dụ không phải log sự kiện thật.
+Example values do not represent a real event log.
 
-Các nguyên tắc:
+Principles:
 
-- Timestamp UTC hoặc có timezone; thống nhất format.
-- Không cần thêm trace ID thủ công ở mọi statement nếu logger/collector có thể lấy từ MDC/context.
-- Có error code/class ổn định thay vì dựa hoàn toàn trên text.
-- Không log password, token, cookie, dữ liệu thẻ và payload cá nhân.
-- Log level theo môi trường và feature, tránh bật DEBUG production vô thời hạn.
-- Log sampling/rate limiting cho lỗi lặp gây bùng log và chi phí.
-- Không nuốt exception im lặng; tránh log cùng exception 5 lần ở các tầng.
-- Không dùng user ID, order ID làm metric label, nhưng có thể đưa một mã correlation đã được kiểm soát vào log theo chính sách.
-- Có retention, access control và audit ở backend logging.
+- UTC or timezone-aware timestamps with a unified format.
+- Avoid manually passing trace IDs in every log statement if loggers/collectors extract them from MDC/context.
+- Use stable error codes/classes instead of relying solely on text messages.
+- Never log passwords, tokens, cookies, card data, or personal payloads.
+- Configure log levels per environment and feature; avoid leaving production at `DEBUG` indefinitely.
+- Apply log sampling/rate limiting for repetitive errors that spike log volume and cost.
+- Never swallow exceptions silently; avoid logging the same exception five times across layers.
+- Never use user IDs or order IDs as metric labels, though a controlled correlation ID may appear in logs per policy.
+- Enforce retention, access control, and auditing in the logging backend.
 
-Template có thể thêm middleware tự động gắn service/version/request outcome và một structured exception mapper, còn message nghiệp vụ nên do đội service viết.
+Templates can include middleware that automatically attaches service/version/request outcome and a structured exception mapper, while business messages are authored by service teams.
 
-## 16. Distributed tracing là mặc định kiến trúc
+## 16. Distributed Tracing as an Architectural Default
 
-Một request có thể đi qua:
+A request may traverse:
 
 ~~~text
 Client -> Gateway -> Catalog -> Pricing -> Inventory
@@ -559,19 +559,19 @@ Client -> Gateway -> Catalog -> Pricing -> Inventory
                           +----> Database
 ~~~
 
-Nếu trace context không được propagate, đội vận hành chỉ có những spans rời rạc. Nên tích hợp OpenTelemetry SDK/agent phù hợp và kiểm chứng:
+If trace context is not propagated, operators end up with disconnected spans. Integrate the appropriate OpenTelemetry SDK/agent and verify:
 
-- Inbound SERVER spans.
-- Outbound HTTP/gRPC CLIENT spans.
-- Database/messaging spans khi thích hợp.
-- W3C Trace Context propagation cho HTTP nếu đó là chuẩn đã chọn.
-- Context propagation qua async executor, reactive flow hoặc messaging.
-- service.name, service.version và environment metadata.
-- Sampling policy và exporter/collector health.
-- Span attributes/operation names ổn định, không chứa ID động.
-- Span events cho transaction milestones, retries hoặc queue wait cần thiết.
+- Inbound `SERVER` spans.
+- Outbound HTTP/gRPC `CLIENT` spans.
+- Database/messaging spans where appropriate.
+- W3C Trace Context propagation for HTTP if chosen as the standard.
+- Context propagation across async executors, reactive flows, or messaging.
+- `service.name`, `service.version`, and environment metadata.
+- Sampling policies and exporter/collector health.
+- Stable span attributes/operation names free of dynamic IDs.
+- Span events for transaction milestones, retries, or relevant queue waits.
 
-Ví dụ cấu hình môi trường:
+Example environment configuration:
 
 ~~~text
 OTEL_SERVICE_NAME=catalog-service
@@ -580,30 +580,30 @@ OTEL_TRACES_SAMPLER=parentbased_traceidratio
 OTEL_TRACES_SAMPLER_ARG=0.1
 ~~~
 
-Các biến chỉ minh họa một cách cấu hình OpenTelemetry; cần xác minh agent/SDK, sampling policy và endpoint thực tế. Tỷ lệ 0,1 không phải lựa chọn mặc định cho mọi ứng dụng: service ít traffic hoặc cần incident tracing có thể phải dùng sampling khác, kết hợp tail sampling khi hạ tầng hỗ trợ.
+These variables illustrate one way to configure OpenTelemetry; verify the actual agent/SDK, sampling policy, and endpoint. A 0.1 ratio is not right for every app: low-traffic services or incident tracing may need different sampling, combined with tail sampling where supported.
 
-Không tạo custom span cho mỗi vòng lặp/item, gây overhead và chi phí. Trace phải giúp tìm critical path, không biến thành bản sao đầy đủ của log.
+Do not create custom spans for every loop iteration or item, which adds overhead and cost. Traces should illuminate the critical path, not duplicate every log line.
 
-## 17. Metrics và SLI/SLO: đo kết quả thay vì chỉ đo CPU
+## 17. Metrics and SLI/SLO: Measuring Outcomes Instead of Just CPU
 
-Template HTTP thường nên có một số métrics cốt lõi:
+An HTTP template should typically include core metrics:
 
-| Loại | Metric/định nghĩa gợi ý | Câu hỏi |
+| Category | Suggested metric/definition | Question |
 |---|---|---|
-| Request traffic | RPS theo route template | Bao nhiêu request đến? |
-| HTTP reliability | 5xx/timeouts/tỷ lệ request không đạt contract | Có lỗi kỹ thuật không? |
-| Latency | Histogram theo route/status | p50/p95/p99 thay đổi ra sao? |
-| Saturation | CPU, memory, thread/connection pool | Có chạm giới hạn? |
-| Dependency | Client calls, latency, retry, 429 | Service nào gây chậm? |
-| Messaging | Consumer lag, queue age, redelivery | Job có trễ không? |
-| Business correctness | Tỷ lệ hoàn tất use case đúng | Có kết quả sai dù HTTP 200? |
-| Runtime | GC pause, JVM heap, restarts | Có vấn đề runtime? |
+| Request traffic | RPS per route template | How many requests are arriving? |
+| HTTP reliability | 5xx/timeouts/non-contract response ratio | Are technical failures occurring? |
+| Latency | Histogram by route/status | How are p50/p95/p99 changing? |
+| Saturation | CPU, memory, thread/connection pools | Are limits being approached? |
+| Dependency | Client calls, latency, retries, 429s | Which service is causing slowdowns? |
+| Messaging | Consumer lag, queue age, redeliveries | Are jobs falling behind? |
+| Business correctness | Ratio of correctly completed use cases | Are results wrong despite HTTP 200? |
+| Runtime | GC pauses, JVM heap, restarts | Are there runtime issues? |
 
-Prometheus metric labels nên có số giá trị hữu hạn: service, environment, route template, method, status class, dependency. **Không gắn userId, orderId, raw URL, timestamp hay traceId vào metric labels** vì cardinality và rủi ro dữ liệu.
+Prometheus metric labels must have bounded cardinality: service, environment, route template, method, status class, dependency. **Never put `userId`, `orderId`, raw URLs, timestamps, or `traceId` into metric labels** due to cardinality explosion and data exposure risks.
 
-### 17.1. Ví dụ PromQL
+### 17.1. PromQL Examples
 
-Giả định Spring/Micrometer exporter cung cấp classic histogram http_server_requests_seconds theo labels job và status. Tên metric/nhãn cần điều chỉnh theo exporter thực tế.
+Assuming a Spring/Micrometer exporter provides a classic histogram `http_server_requests_seconds` with labels `job` and `status`. Metric/label names must be adjusted to match the actual exporter.
 
 Request rate:
 
@@ -632,32 +632,32 @@ histogram_quantile(
 )
 ~~~
 
-Mẫu số 0 hoặc series thiếu không có nghĩa "không lỗi". Khi dùng native histogram hoặc metric naming khác, cú pháp query đổi; template nên cung cấp dashboard dựa trên những metric thật sự được ứng dụng xuất.
+A zero denominator or missing series does not mean "zero errors". When using native histograms or different metric naming, query syntax changes; templates should provide dashboards aligned with the metrics actually emitted by the app.
 
-### 17.2. Không định nghĩa SLO giống nhau cho mọi service
+### 17.2. Do Not Define Identical SLOs for Every Service
 
-Ví dụ cho một endpoint tương tác:
+Example for an interactive endpoint:
 
 ~~~text
-SLI: tỷ lệ GET /catalog/items hợp lệ trả kết quả đúng dưới 500 ms.
-SLO: 99% good requests trong 28 ngày.
+SLI: ratio of valid GET /catalog/items returning correct results under 500 ms.
+SLO: 99% good requests over 28 days.
 ~~~
 
-Với worker xử lý queue, SLI nên là tỷ lệ jobs hoàn tất trong deadline và đúng kết quả, không phải chỉ enqueue HTTP 202 nhanh.
+For a queue worker, the SLI should be the ratio of jobs completed within deadline and with correct results, not merely fast HTTP 202 enqueuing.
 
-Template nên yêu cầu service owner điền SLI/SLO và impact tier, cung cấp dashboard/runbook skeleton; không tự chốt một con số p95 500 ms cho mọi hệ thống.
+Templates should require the service owner to fill in SLIs/SLOs and impact tiers, providing dashboard/runbook skeletons; never lock in a hard 500 ms p95 for every system.
 
-## 18. Health probes: startup, readiness, liveness
+## 18. Health Probes: Startup, Readiness, Liveness
 
-Health checks cần có semantics thống nhất:
+Health checks need consistent semantics:
 
-**Startup probe:** ứng dụng đã vượt giai đoạn khởi động hay chưa; hữu ích cho Java service cold start lâu.
+**Startup probe:** whether the application has finished starting up; useful for Java services with long cold starts.
 
-**Readiness probe:** instance sẵn sàng nhận request mới chưa. Khi chưa ready, load balancer không nên gửi request tới Pod.
+**Readiness probe:** whether the instance is ready to accept new requests. When not ready, the load balancer should not route requests to the Pod.
 
-**Liveness probe:** tiến trình bị kẹt nghiêm trọng và cần restart không. Không nên phụ thuộc cứng vào mọi dependency ngoài, để tránh restart storm khi database hay provider chung outage.
+**Liveness probe:** whether the process is severely stuck and needs restarting. Should not hard-depend on all external dependencies, avoiding restart storms when a database or shared provider suffers an outage.
 
-Một ví dụ cấu hình Actuator (có thể khác theo framework version):
+Example Actuator configuration (may vary by framework version):
 
 ~~~yaml
 management:
@@ -672,49 +672,49 @@ management:
         include: health,info,prometheus
 ~~~
 
-Đường readiness/liveness cụ thể phụ thuộc actuator path và cổng quản lý. Nếu management port khác application port, kiểm tra readiness trên port quản lý có thể không phát hiện app listener bị lỗi; cần cân nhắc exposed probe endpoint trên app port hoặc một kiểm tra bổ sung phù hợp.
+Exact readiness/liveness paths depend on actuator paths and the management port. If the management port differs from the application port, checking readiness on the management port may miss an app listener failure; consider exposing a probe endpoint on the app port or an appropriate complementary check.
 
-Không biến readiness thành bài integration test gọi tất cả downstream mỗi vài giây. Hàng trăm pod có thể cùng đánh dependency rơi vào trạng thái xấu. Readiness nên phản ánh điều kiện có thể phục vụ request **an toàn theo hợp đồng**.
+Never turn readiness into an integration test calling every downstream service every few seconds. Hundreds of Pods could simultaneously hammer a degraded dependency. Readiness should reflect whether the service can serve requests **safely per its contract**.
 
-## 19. Graceful shutdown để deploy/scale không cắt công việc
+## 19. Graceful Shutdown So Deploys/Scaling Don't Drop Work
 
-Khi Kubernetes terminate Pod, hệ thống cần chuyển request khỏi Pod và chờ công việc đang thực hiện hoàn tất hoặc được hủy có kiểm soát.
+When Kubernetes terminates a Pod, the system must drain requests away from the Pod and wait for in-flight work to finish or cancel cleanly.
 
 ~~~text
 SIGTERM / termination begins
           |
           v
-Ngừng nhận request/job mới
+Stop accepting new requests/jobs
           |
           v
-Load balancer/queue coordinator cập nhật routing
+Load balancer/queue coordinator updates routing
           |
           v
-Drain in-flight requests / hoàn tất hoặc checkpoint jobs
+Drain in-flight requests / complete or checkpoint jobs
           |
           v
-Flush telemetry và đóng pool/resources
+Flush telemetry and close pools/resources
           |
           v
-Process exit trước grace period
+Process exits before grace period
 ~~~
 
-Các yếu tố cần kiểm tra:
+Factors to verify:
 
-- terminationGracePeriodSeconds phù hợp.
-- Spring graceful shutdown và timeout phase.
-- HTTP keep-alive/HTTP2, gRPC stream hoặc WebSocket.
-- Message ack chỉ sau khi xử lý thành công theo semantics.
-- Bounded in-flight jobs và checkpoint/resume nếu job dài.
-- Tránh đóng connection pool trước khi request cuối hoàn tất.
-- Readiness và việc loại endpoint khỏi router có thể có độ trễ.
-- Shutdown không làm mất dữ liệu hoặc tạo side effects trùng.
+- Adequate `terminationGracePeriodSeconds`.
+- Spring graceful shutdown and phase timeout.
+- HTTP keep-alive/HTTP2, gRPC streams, or WebSockets.
+- Message ack only after successful processing per semantics.
+- Bounded in-flight jobs and checkpoint/resume for long jobs.
+- Avoid closing connection pools before the last request completes.
+- Readiness propagation and endpoint removal from routers can have delay.
+- Shutdown does not lose data or trigger duplicate side effects.
 
-Đặt sleep cố định vài giây có thể giúp một trường hợp nhưng không thay thế thiết kế drain và kiểm thử thực tế.
+Adding a fixed few-second sleep may help one edge case, but does not replace proper drain design and real testing.
 
-## 20. Container: image nhỏ, bất biến và không chạy root
+## 20. Containers: Small, Immutable, and Non-Root Images
 
-Một Dockerfile mẫu từ artifact jar đã build:
+A sample Dockerfile from a pre-built JAR artifact:
 
 ~~~dockerfile
 FROM eclipse-temurin:21-jre
@@ -728,27 +728,27 @@ EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Ví dụ chỉ nêu các nguyên tắc; image tag và artifact path phải khớp build thực. Production nên pin base image digest, cập nhật CVEs, tạo SBOM, thiết lập image signing/provenance và xây ở CI có nguồn tin cậy.
+This example illustrates principles; image tags and artifact paths must match the real build. Production should pin base image digests, patch CVEs, generate SBOMs, enable image signing/provenance, and build in trusted CI.
 
-Các defaults:
+Defaults:
 
-- Không chạy root nếu không cần.
-- Không bake secrets vào image hoặc build args bị lưu trong layers.
-- Không cần package manager/shell trong runtime image nếu có thể loại bỏ an toàn.
-- Có .dockerignore để tránh gửi target, .git, secrets hoặc dữ liệu không liên quan.
-- Chỉ mở port thật sự cần.
-- Graceful shutdown khi nhận SIGTERM.
-- Build artifact reproducible/traceable theo chính sách.
-- Tách runtime và build environment.
-- Có read-only root filesystem nếu ứng dụng chịu được, mount tmp dir cần thiết.
-- Capabilities tối thiểu, seccomp/AppArmor theo cluster policy.
-- Không bắt buộc một runtime image cụ thể cho mọi ngôn ngữ/workload.
+- Do not run as root unless strictly needed.
+- Never bake secrets into images or build args stored in layers.
+- Exclude package managers/shells from runtime images if safely removable.
+- Include `.dockerignore` to avoid sending `target`, `.git`, secrets, or unrelated data.
+- Expose only strictly necessary ports.
+- Graceful shutdown on `SIGTERM`.
+- Reproducible/traceable build artifacts per policy.
+- Separate runtime and build environments.
+- Use a read-only root filesystem if the app tolerates it, mounting required tmp dirs.
+- Minimal capabilities, seccomp/AppArmor per cluster policy.
+- Do not mandate one specific runtime image for every language/workload.
 
-Non-root user cần quyền đọc jar và thư mục tạm nếu runtime sử dụng; cấu hình đúng filesystem permissions để không khiến Pod crash khi khởi động.
+Non-root users need read permissions on the JAR and temp directory if used by the runtime; configure filesystem permissions properly so Pods don't crash on startup.
 
-## 21. Kubernetes Deployment mẫu
+## 21. Sample Kubernetes Deployment
 
-Một Deployment khởi đầu có thể chứa các guardrails vận hành quan trọng:
+A starter Deployment can embed key operational guardrails:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -820,25 +820,25 @@ spec:
                 - ALL
 ~~~
 
-YAML này chỉ là mảnh Deployment minh họa, chưa đủ để apply nếu service account, cluster policy, artifact và cấu hình management port chưa có. Runtime dùng filesystem tạm phải được cấp writable volume khi bật readOnlyRootFilesystem. CPU/memory values chỉ là điểm khởi đầu, không phải năng lực đã được kiểm thử.
+This YAML is only an illustrative Deployment fragment and is insufficient to apply without a service account, cluster policy, artifact, and management port config. Runtimes using temporary files must be given a writable volume when `readOnlyRootFilesystem` is enabled. CPU/memory values are starting points, not load-tested capacity.
 
-Có thể thêm:
+Additions to consider:
 
-- Service và Gateway/Ingress routing.
-- ConfigMap/Secret references theo chính sách.
-- PodDisruptionBudget cho critical services.
-- Topology spread để tránh dồn Pod vào một node/AZ.
-- HPA/VPA theo workload profile.
-- NetworkPolicy cho ingress/egress tối thiểu.
-- ServiceMonitor/PodMonitor hoặc collector scraping theo platform.
-- External secret injection, workload identity.
-- ResourceQuota/LimitRange và namespace governance.
+- Service and Gateway/Ingress routing.
+- ConfigMap/Secret references per policy.
+- PodDisruptionBudget for critical services.
+- Topology spread to avoid concentrating Pods on one node/AZ.
+- HPA/VPA per workload profile.
+- NetworkPolicy for minimal ingress/egress.
+- ServiceMonitor/PodMonitor or collector scraping per platform.
+- External secret injection and workload identity.
+- ResourceQuota/LimitRange and namespace governance.
 
-Không thêm tất cả cấu hình Kubernetes vào một Deployment file khó duy trì. Tách base và environment overlays, tránh drift giữa staging/production.
+Do not cram all Kubernetes configs into one hard-to-maintain Deployment file. Separate base and environment overlays to avoid drift between staging and production.
 
-## 22. Service và network policies
+## 22. Services and Network Policies
 
-Một Service nội bộ có thể có dạng:
+An internal Service might look like:
 
 ~~~yaml
 apiVersion: v1
@@ -855,32 +855,32 @@ spec:
       targetPort: http
 ~~~
 
-Chỉ các service cần public Internet mới nên có Gateway/Ingress public và policy rõ. Những API quản trị, actuator hoặc database không nên tự động public theo mặc định.
+Only services needing public Internet exposure should have a public Gateway/Ingress and explicit policy. Admin APIs, actuators, or databases must not be publicly exposed by default.
 
-NetworkPolicy có thể giới hạn các chiều ingress/egress, nhưng hiệu lực phụ thuộc CNI và cluster configuration. Một rule "deny all" mà chưa mở DNS, telemetry, secret manager hoặc dependency hợp lệ có thể khiến service không khởi động. Nên cung cấp policy profile đã kiểm thử, không phát tán một YAML "bảo mật" chưa biết có thực thi không.
+NetworkPolicy can restrict ingress/egress directions, though enforcement depends on the CNI and cluster configuration. A "deny all" rule that forgets to allow DNS, telemetry, secret managers, or valid dependencies can prevent a service from starting. Provide tested policy profiles rather than distributing a "security" YAML whose enforcement is unverified.
 
-### 22.1. TLS và service identity
+### 22.1. TLS and Service Identity
 
-Các default có thể gồm TLS từ edge tới ingress và mTLS cho service-to-service khi nền tảng hỗ trợ và rủi ro cần thiết. Chỉ mã hóa đường truyền chưa đủ: phải xác thực peer identity, rotate certificate và giới hạn authorization.
+Defaults can include TLS from edge to ingress and mTLS for service-to-service when supported by the platform and warranted by risk. Transport encryption alone is not enough: verify peer identity, rotate certificates, and enforce authorization.
 
-Không hardcode việc bỏ kiểm tra certificate trong HTTP client để môi trường dev chạy nhanh. Việc thay trust store cần quản trị theo từng environment.
+Never hardcode disabling certificate verification in HTTP clients to make dev run faster. Trust store overrides should be governed per environment.
 
-## 23. Resource requests, limits và autoscaling
+## 23. Resource Requests, Limits, and Autoscaling
 
-Template có thể đưa **resource baseline** để scheduler đặt Pod, nhưng phải yêu cầu đội service hiệu chỉnh bằng load test và workload characteristics.
+Templates can provide a **resource baseline** so the scheduler can place Pods, while requiring service teams to calibrate via load testing and workload characteristics.
 
-Ví dụ một API CPU-bound và một API I/O-bound có thể cần scale signals khác nhau:
+For example, a CPU-bound API and an I/O-bound API may need different scaling signals:
 
-| Workload | Tín hiệu scale nên xem | Giới hạn cần kiểm tra |
+| Workload | Scaling signal to watch | Limits to check |
 |---|---|---|
-| HTTP CPU-heavy | CPU utilization so với requests, RPS/Pod | CPU throttling, startup time |
-| HTTP I/O-bound | In-flight requests, concurrency, RPS/Pod | DB/provider quota, connection pool |
+| HTTP CPU-heavy | CPU utilization vs. requests, RPS/Pod | CPU throttling, startup time |
+| HTTP I/O-bound | In-flight requests, concurrency, RPS/Pod | DB/provider quotas, connection pools |
 | Queue consumer | Queue depth, oldest age, processing rate | Partition count, idempotency, DLQ |
 | Long-lived connections | Active sessions, memory, concurrency | Sticky sessions, drain |
 | Batch | Remaining work, deadline, throughput/worker | Shared dependency quota |
-| Stateful service | Workload-specific, có controller phù hợp | Quorum/storage consistency |
+| Stateful service | Workload-specific, with suitable controller | Quorum/storage consistency |
 
-Ví dụ HPA với CPU làm tín hiệu khởi đầu cho API phù hợp:
+Example HPA with CPU as a starting signal for a suitable API:
 
 ~~~yaml
 apiVersion: autoscaling/v2
@@ -906,69 +906,69 @@ spec:
       stabilizationWindowSeconds: 300
 ~~~
 
-CPU 65%, min 3 và max 15 là ví dụ, không phải tổ chức nào cũng dùng được. Thêm Pod không giải quyết dependency bị nghẽn và còn làm tăng DB connections hoặc request tới provider. Phải đo SLO và capacity end-to-end.
+65% CPU, min 3, and max 15 are examples, not universal values. Adding Pods does not fix a bottlenecked dependency and will increase DB connections or provider requests. Measure SLOs and capacity end-to-end.
 
 ### 23.1. PodDisruptionBudget
 
-PDB giúp giới hạn gián đoạn tự nguyện theo chính sách Kubernetes, ví dụ khi bảo trì node. Nó **không** bảo đảm tránh mọi dạng outage hoặc mọi thao tác deletion/rollout. Cần hiểu tương tác giữa PDB, rolling update, maxUnavailable và cluster capacity.
+PDB helps limit voluntary disruptions under Kubernetes policies, such as node maintenance. It does **not** guarantee immunity from all outages or arbitrary deletion/rollout operations. Understand how PDB, rolling updates, `maxUnavailable`, and cluster capacity interact.
 
-### 23.2. Multi-zone placement
+### 23.2. Multi-Zone Placement
 
-Dịch vụ quan trọng có thể cần topology spread hoặc anti-affinity để không đặt mọi replica trên một node/failure domain. Tuy nhiên nếu ràng buộc quá cứng khi cluster thiếu node, Pod có thể Pending. Phải cân bằng availability với khả năng schedule và node autoscaler.
+Critical services may need topology spread constraints or anti-affinity so replicas are not all placed on one node/failure domain. However, overly rigid constraints when a cluster lacks nodes can leave Pods `Pending`. Balance availability against schedulability and node autoscaling.
 
-## 24. Database: migrations, pool và ownership
+## 24. Databases: Migrations, Pools, and Ownership
 
-Không phải service nào cũng cần database. Nếu có, template nên cung cấp một module/pattern:
+Not every service needs a database. If it does, the template should provide a module/pattern covering:
 
-- Schema do service sở hữu.
-- Migration tool phù hợp như Flyway/Liquibase hoặc cơ chế chuẩn tổ chức.
-- Migration versioned, reviewable và được chạy có kiểm soát.
-- Connection pool với min/max/timeout theo capacity database.
-- Transaction boundaries ở use case.
-- Retry cho database theo semantics, không retry toàn bộ transaction vô giới hạn.
-- Backup/restore và disaster recovery thuộc owner/platform rõ.
-- Data access với least privilege.
+- Schema owned by the service.
+- Appropriate migration tool like Flyway/Liquibase or org-standard mechanism.
+- Versioned, reviewable, and controlled migrations.
+- Connection pool with min/max/timeouts sized to database capacity.
+- Transaction boundaries at the use-case layer.
+- Database retries per semantics, never blindly retrying entire transactions.
+- Clear backup/restore and disaster recovery ownership across service/platform.
+- Least-privilege data access.
 - DB telemetry: pool wait, active connections, query latency, locks.
-- Test bằng DB engine tương thích với production, không chỉ in-memory fake cho mọi case.
+- Tests using a production-compatible DB engine, not only in-memory fakes for all cases.
 
-### 24.1. Expand-and-contract migration
+### 24.1. Expand-and-Contract Migrations
 
-Trong rolling/canary, version cũ và mới có thể cùng chạy. Một schema change phá vỡ backward compatibility sẽ gây lỗi hoặc khiến rollback bất khả thi.
+During rolling/canary deployments, old and new versions run side by side. A backward-incompatible schema change causes errors or makes rollback impossible.
 
-Quy trình phổ biến:
+Common workflow:
 
-1. Expand: thêm column/table/constraint ở dạng cả v1 và v2 dùng được.
-2. Deploy code biết đọc/ghi thích ứng giai đoạn chuyển tiếp.
-3. Backfill dữ liệu có kiểm soát và reconciliation.
-4. Chuyển traffic/feature flag.
-5. Xác nhận không còn consumer phụ thuộc schema cũ.
-6. Contract: loại bỏ phần cũ ở một lần thay đổi riêng.
+1. Expand: add columns/tables/constraints compatible with both v1 and v2.
+2. Deploy code that reads/writes adaptively for the transition period.
+3. Backfill data in a controlled manner with reconciliation.
+4. Shift traffic/feature flags.
+5. Verify no consumers still depend on the old schema.
+6. Contract: remove legacy parts in a separate change.
 
-Template nên đưa checklist và migration testing, không mặc định "startup app tự chạy ALTER TABLE production" cho mọi tổ chức.
+Templates should provide checklists and migration tests rather than defaulting to "app startup runs `ALTER TABLE` in production" for every organization.
 
-### 24.2. Connection pool không scale vô hạn
+### 24.2. Connection Pools Do Not Scale Infinitely
 
-Ví dụ 20 Pods, mỗi Pod pool tối đa 40 connections tạo tiềm năng 800 DB connections. Nếu database chịu được 300 kết nối, autoscaling service có thể gây saturation. Max pool/Pod phải được chọn cùng maxReplicas và capacity database.
+For example, 20 Pods each with a max pool of 40 connections can open 800 DB connections. If the database handles 300 connections, autoscaling the service can saturate it. Max pool per Pod must be chosen alongside `maxReplicas` and database capacity.
 
-## 25. Messaging profile: event contracts và xử lý at-least-once
+## 25. Messaging Profile: Event Contracts and At-Least-Once Processing
 
-Một consumer skeleton cần khác HTTP controller.
+A consumer skeleton needs to differ from an HTTP controller.
 
-Những mặc định quan trọng:
+Important defaults:
 
-- Event envelope có eventId, eventType, version, occurredAt và correlation context.
-- Consumer group/partition key theo domain.
-- Schema versioning/compatibility và contract tests.
-- Bounded concurrency và processing timeout.
-- Ack/offset chỉ theo semantics sau khi xử lý thành công.
-- Retry có giới hạn, backoff/jitter và DLQ/quarantine.
-- Idempotency khi broker redeliver.
-- Xử lý poison message và khả năng replay.
-- Metrics processing rate, lag, queue age, retry/DLQ.
-- Graceful shutdown và checkpoint nếu công việc dài.
-- Kiểm soát PII/retention trong event payload.
+- Event envelope containing `eventId`, `eventType`, version, `occurredAt`, and correlation context.
+- Consumer group/partition key per domain.
+- Schema versioning/compatibility and contract tests.
+- Bounded concurrency and processing timeouts.
+- Ack/offset commits only per semantics after successful processing.
+- Bounded retries, backoff/jitter, and DLQ/quarantine.
+- Idempotency on broker redelivery.
+- Poison message handling and replay capability.
+- Metrics for processing rate, lag, queue age, retries/DLQ.
+- Graceful shutdown and checkpointing for long tasks.
+- PII/retention controls on event payloads.
 
-Ví dụ event envelope:
+Example event envelope:
 
 ~~~json
 {
@@ -986,17 +986,17 @@ Ví dụ event envelope:
 }
 ~~~
 
-Đây là schema minh họa. Không mặc định broker cho exactly-once end-to-end, ngay cả khi nó hỗ trợ transaction trong phạm vi broker. External side effects và database sink vẫn cần idempotency hoặc coordinated processing.
+This is an illustrative schema. Never assume a broker guarantees end-to-end exactly-once delivery, even if it supports broker-scoped transactions. External side effects and database sinks still require idempotency or coordinated processing.
 
-### 25.1. Transactional outbox
+### 25.1. Transactional Outbox
 
-Nếu một use case commit database state và publish event, cần tránh dual-write không nguyên tử. Template có thể cung cấp một outbox module/pattern, nhưng đừng ép mọi service phải có outbox table khi không phát domain event.
+If a use case commits database state and publishes an event, avoid non-atomic dual writes. Templates can offer an outbox module/pattern, but do not force every service to have an outbox table if it publishes no domain events.
 
-Khi outbox relay phát lại sau crash, consumer có thể nhận event trùng; event_id và deduplication vẫn cần thiết.
+When an outbox relay replays after a crash, consumers can receive duplicate events; `event_id` and deduplication remain essential.
 
-## 26. CI/CD mặc định: từ source tới artifact có bằng chứng
+## 26. Default CI/CD: From Source to Evidenced Artifacts
 
-Một pipeline chuẩn có thể có:
+A standard pipeline can include:
 
 ~~~text
 Pull request
@@ -1032,66 +1032,66 @@ Production rollout (rolling/canary/blue-green)
 Post-deploy observation + catalog update
 ~~~
 
-Một pipeline tốt là **một đường phát hành có kiểm soát**, không phải chỉ build jar và push image.
+A good pipeline is **a controlled release path**, not just building a JAR and pushing an image.
 
-Các thiết lập:
+Key settings:
 
-- Protected branch và code review.
-- Least-privilege CI identity, không dùng secret dài hạn nếu có lựa chọn identity federation phù hợp.
-- Dependencies được lock hoặc quản trị phiên bản.
-- Build artifact traceable tới commit/run.
-- Không dùng image tag mutable để làm bằng chứng rollback.
-- Kết quả scanner có policy xử lý severity và false positive rõ.
-- Secrets không in ra logs.
-- Không chạy untrusted code với quyền truy cập production secret.
-- Deployment cần đúng environment, approver và audit trail theo risk tier.
-- Rollback target và runbook có thể tìm ngay khi có sự cố.
+- Protected branches and code reviews.
+- Least-privilege CI identities; avoid long-lived secrets when identity federation is available.
+- Locked or version-governed dependencies.
+- Build artifacts traceable to commit/run.
+- Never use mutable image tags as rollback evidence.
+- Scanner outputs with clear severity handling and false-positive policies.
+- Secrets never printed to logs.
+- Never run untrusted code with access to production secrets.
+- Deployments require appropriate environment, approvers, and audit trail per risk tier.
+- Rollback targets and runbooks immediately discoverable during incidents.
 
-Không được tin chỉ vì CI xanh là service đúng với production traffic và data. Cần thêm observability, progressive rollout và business correctness.
+Never assume a green CI run means the service works under production traffic and data. Combine it with observability, progressive rollouts, and business correctness checks.
 
-## 27. Testing pyramid và các kiểm thử bắt buộc
+## 27. Testing Pyramid and Mandatory Checks
 
-| Lớp kiểm thử | Trả lời câu hỏi |
+| Test layer | Question answered |
 |---|---|
-| Unit tests | Domain logic và validation đúng? |
-| Component tests | Controller/application behavior đúng? |
-| Integration tests | DB/messaging/external adapters hoạt động? |
-| Contract tests | API/event tương thích producer-consumer? |
-| Security tests | Authn/authz, tenant isolation, input boundary? |
-| Migration tests | Schema cũ/mới cùng hoạt động khi rollout? |
-| Smoke tests | Artifact vừa deploy có phục vụ các luồng cơ bản? |
-| Load/performance tests | SLO/throughput dưới tải đại diện? |
-| Resilience tests | Khi dependency timeout/429, service giảm tác động đúng? |
-| Recovery tests | Rollback, replay và restore có hoạt động? |
+| Unit tests | Are domain logic and validation correct? |
+| Component tests | Is controller/application behavior correct? |
+| Integration tests | Do DB/messaging/external adapters work? |
+| Contract tests | Are APIs/events compatible between producer and consumer? |
+| Security tests | Authn/authz, tenant isolation, input boundaries? |
+| Migration tests | Do old/new schemas work together during rollout? |
+| Smoke tests | Does the newly deployed artifact serve basic flows? |
+| Load/performance tests | Do SLOs/throughput hold under representative load? |
+| Resilience tests | When dependencies time out/429, does the service degrade properly? |
+| Recovery tests | Do rollback, replay, and restore work? |
 
-### 27.1. Unit test không cần chạy cả cluster
+### 27.1. Unit Tests Don't Need a Full Cluster
 
-Service template nên cho phép domain/application tests chạy nhanh và độc lập. Những bài cần DB hoặc broker thực có thể dùng Testcontainers hoặc môi trường integration được chuẩn hóa. Không test SQL production chỉ với một in-memory DB có semantics khác rồi tin rằng migrations và locks đã được kiểm chứng.
+Service templates should let domain/application tests run fast and independently. Tests needing a real DB or broker can use Testcontainers or standardized integration environments. Never test production SQL solely against an in-memory DB with different semantics and assume migrations and locks are verified.
 
-### 27.2. Contract tests giảm lỗi version chéo
+### 27.2. Contract Tests Reduce Cross-Version Failures
 
-Trong Microservices, mỗi service triển khai độc lập, nên consumer v1 có thể gọi producer v2 và ngược lại. Kiểm thử contract giúp phát hiện field bị xóa/đổi nghĩa hoặc event schema không tương thích trước khi rollout.
+In Microservices, each service deploys independently, so consumer v1 may call producer v2 and vice versa. Contract testing catches removed fields, semantic changes, or incompatible event schemas before rollout.
 
-### 27.3. Kiểm thử sự cố như một phần chất lượng
+### 27.3. Testing Failure Modes as Part of Quality
 
-Một service HTTP cần kiểm tra không treo vô hạn khi upstream ngừng phản hồi. Một queue consumer cần kiểm tra redelivery không tạo side effect trùng. Một service có database cần kiểm tra transaction/rollback và connection pool exhaustion ở mức phù hợp.
+An HTTP service must test that it does not hang indefinitely when an upstream stops responding. A queue consumer must test that redelivery does not create duplicate side effects. A database-backed service must test transactions/rollbacks and connection pool exhaustion appropriately.
 
-Template tạo **khung test và helpers**, còn failure modes cụ thể phải do team dựa trên dependency thật để viết.
+Templates provide **test frameworks and helpers**, while specific failure modes must be written by teams based on their real dependencies.
 
-## 28. IaC, deployment và quản trị môi trường
+## 28. IaC, Deployment, and Environment Governance
 
-Một nguyên tắc quan trọng: cấu hình dev, staging và production cần có quan hệ và khác biệt được giải thích.
+An important principle: dev, staging, and production configs must have clear relationships and documented differences.
 
-Có thể dùng:
+Options include:
 
 - Kustomize base + overlays.
-- Helm chart với values/schema.
-- Terraform/Pulumi hoặc IaC tương ứng cho cloud resources.
-- GitOps controller để reconcile workload.
-- Policy as code cho guardrails.
-- External secret operator/workload identity.
+- Helm charts with values/schema.
+- Terraform/Pulumi or equivalent IaC for cloud resources.
+- GitOps controllers to reconcile workloads.
+- Policy-as-code for guardrails.
+- External secret operators/workload identity.
 
-Một layout:
+A layout:
 
 ~~~text
 deploy/
@@ -1106,25 +1106,25 @@ deploy/
     └── production/
 ~~~
 
-Không để cùng một giá trị maxReplicas/timeout/DB pool áp dụng mù cho ba môi trường. Nhưng cũng không cho từng môi trường cấu hình theo kiểu không thể truy vết. Mỗi override cần có lý do, owner và khả năng review.
+Do not blindly apply identical `maxReplicas`/timeout/DB pool values across all three environments. Nor should each environment be configured untraceably. Every override needs a reason, an owner, and reviewability.
 
-### 28.1. Promotion cùng artifact
+### 28.1. Promoting the Same Artifact
 
-Lý tưởng là cùng một immutable artifact được kiểm thử rồi promote qua các môi trường; chỉ cấu hình môi trường thay đổi có kiểm soát. Tránh rebuild từ source vào phút cuối khi triển khai production rồi sử dụng binary khác với staging.
+Ideally, the same immutable artifact is tested and promoted across environments; only environment configuration changes in a controlled way. Avoid rebuilding from source at the last minute when deploying to production and running a different binary from staging.
 
-### 28.2. Version và rollback
+### 28.2. Versioning and Rollback
 
-Deployment record nên lưu source SHA, build ID, image digest, config revision, deployment ID, region và rollout stage. Rollback artifact không nhất thiết rollback database migration hay dữ liệu đã ghi; runbook phải nêu giới hạn.
+Deployment records should capture source SHA, build ID, image digest, config revision, deployment ID, region, and rollout stage. Rolling back an artifact does not necessarily roll back database migrations or written data; runbooks must state these limits.
 
-### 28.3. Progressive delivery
+### 28.3. Progressive Delivery
 
-Đối với service quan trọng, template có thể tạo mặc định canary/rollout guardrails; nhưng policy tăng traffic theo tỷ lệ và thời gian cần hiệu chỉnh với SLO, lưu lượng và risk tier.
+For critical services, templates can include default canary/rollout guardrails; however, traffic-shift rates and durations must be calibrated to SLOs, traffic volume, and risk tier.
 
-Ví dụ một canary 1% của service có 20 request/ngày không có đủ mẫu để suy luận an toàn trong 5 phút. Ngược lại, lỗi correctness trong thanh toán có thể buộc dừng ngay dù ít request.
+For example, a 1% canary on a service receiving 20 requests/day lacks enough sample size to infer safety in 5 minutes. Conversely, a payment correctness bug may warrant an immediate halt even on very few requests.
 
-## 29. Service ownership và catalog
+## 29. Service Ownership and Catalog
 
-Mọi service nên có một hồ sơ tối thiểu:
+Every service should have a minimum profile:
 
 ~~~yaml
 apiVersion: platform.example.invalid/v1
@@ -1144,25 +1144,25 @@ spec:
   dataClassification: internal
 ~~~
 
-Đây là **schema metadata minh họa**, không phải Kubernetes CustomResource có sẵn. Nền tảng có thể dùng Backstage catalog hoặc hệ thống riêng; cần chuyển đổi field/schema theo tool được chọn.
+This is an **illustrative metadata schema**, not a built-in Kubernetes CustomResource. Platforms may use Backstage catalog or a custom system; translate fields/schemas to match the chosen tool.
 
-Hồ sơ nên chỉ ra:
+The profile should specify:
 
-- Ai chịu trách nhiệm khi service lỗi.
-- Service phục vụ nghiệp vụ nào.
-- Repository, dashboard, traces, alert rules ở đâu.
-- API/event contract và dependencies.
-- Runbook và rollback strategy.
-- SLO, tier, on-call rotation.
-- Data owner và phân loại thông tin.
+- Who is accountable when the service fails.
+- What business capability the service supports.
+- Where the repository, dashboards, traces, and alert rules live.
+- API/event contracts and dependencies.
+- Runbook and rollback strategy.
+- SLOs, tier, and on-call rotation.
+- Data owner and information classification.
 - Deployment environments.
-- Thời điểm review ownership gần nhất.
+- Last ownership review timestamp.
 
-Không để owner là tên một nhân viên đã rời tổ chức mà không có nhóm kế thừa. Ownership cần được review định kỳ và cập nhật khi tái tổ chức.
+Never leave an individual who has left the organization as owner without a successor team. Ownership must be periodically reviewed and updated during reorganizations.
 
-## 30. Runbook được tạo ngay từ ngày đầu
+## 30. Runbooks Created from Day One
 
-Một runbook mặc định không nên là file rỗng chỉ có chữ TODO. Nó có thể cung cấp cấu trúc với các thao tác và đường dẫn cần điền trước production:
+A default runbook should not be an empty file containing only "TODO". It can provide a structure with steps and links to fill in before production:
 
 ~~~markdown
 # Catalog Service Runbook
@@ -1185,11 +1185,11 @@ Một runbook mặc định không nên là file rỗng chỉ có chữ TODO. N�
 - DB pool exhaustion:
 
 ## Triage
-1. Xác nhận user/business impact.
-2. Kiểm tra deployment/config/flag gần đây.
-3. So traffic, error, latency, saturation theo version.
-4. Mở trace lỗi/chậm đại diện.
-5. Kiểm tra dependencies.
+1. Confirm user/business impact.
+2. Check recent deployments/configs/flags.
+3. Compare traffic, errors, latency, and saturation by version.
+4. Open representative failing/slow traces.
+5. Check dependencies.
 
 ## Mitigation
 - Pause rollout:
@@ -1206,358 +1206,358 @@ Một runbook mặc định không nên là file rỗng chỉ có chữ TODO. N�
 - Escalation contacts:
 ~~~
 
-Trong chính service README không nên gắn status nội bộ của worker; đây là ví dụ cấu trúc runbook thuộc bài học. Các lệnh thật cần có xác nhận quyền và môi trường, không đặt câu lệnh xóa dữ liệu production vào runbook tự động chạy khi chưa qua phê duyệt.
+Do not embed internal worker status inside a service README itself; this is a lesson example of a runbook structure. Real commands require permission and environment verification; never place unapproved production data-deletion commands into auto-runnable runbooks.
 
-### 30.1. Operational readiness review
+### 30.1. Operational Readiness Review
 
-Trước production, team nên biết ai nhận alert, có khả năng rollback và có ít nhất một dashboard giúp trả lời "người dùng có đang thành công không?".
+Before production, the team should know who receives alerts, be able to roll back, and have at least one dashboard answering "are users succeeding?".
 
-## 31. Template versioning và nâng cấp
+## 31. Template Versioning and Upgrades
 
-Đây là phần nhiều tổ chức bỏ sót: tạo service mới rất nhanh nhưng sau hai năm có hàng chục service khác nhau do template được copy tại nhiều thời điểm.
+Many organizations miss this: creating new services is fast, yet two years later dozens of services diverge because templates were copied at different points in time.
 
-Phân biệt:
+Distinguish:
 
-- **Template version:** phiên bản skeleton và generator.
-- **Starter/library version:** phiên bản code dùng chung được cập nhật như dependency.
+- **Template version:** version of the skeleton and generator.
+- **Starter/library version:** version of shared code updated as a dependency.
 - **Runtime version:** JDK/Spring Boot/container base.
-- **Platform API version:** contract của CI, deploy manifests, telemetry, secret manager.
-- **Service release version:** phiên bản business service cụ thể.
+- **Platform API version:** contracts for CI, deploy manifests, telemetry, secret managers.
+- **Service release version:** version of the specific business service.
 
-Một bản template mới không tự cập nhật những repository được sinh ra trước đó.
+A new template release does not automatically update previously generated repositories.
 
-### 31.1. Chiến lược nâng cấp
+### 31.1. Upgrade Strategy
 
-1. Giữ phần dùng chung trong thư viện/starter có semantic version và changelog.
-2. Dùng dependency update automation có kiểm soát, kèm test matrix.
-3. Định nghĩa upgrade guides cho breaking changes.
-4. Có codemod/migration scripts cho thay đổi cấu trúc repository, nhưng chạy có review.
-5. Theo dõi service nào dùng version quá cũ và rủi ro tương ứng.
-6. Giữ compatibility window rõ, không buộc mọi service nâng ngay trong một đêm.
-7. Với security patch nghiêm trọng, có quy trình rollout nhanh và xác minh.
-8. Deprecate template profile cũ theo lịch thông báo và lối chuyển đổi.
+1. Keep shared code in semantically versioned libraries/starters with changelogs.
+2. Use controlled dependency update automation paired with test matrices.
+3. Write upgrade guides for breaking changes.
+4. Provide codemods/migration scripts for repo structure changes, executed under review.
+5. Track which services run outdated versions and their associated risks.
+6. Maintain clear compatibility windows without forcing overnight upgrades across all services.
+7. For critical security patches, establish a fast rollout and verification process.
+8. Deprecate old template profiles with advance notice and migration paths.
 
-### 31.2. Kiểm thử chính template
+### 31.2. Testing the Template Itself
 
-Một service generator cần test:
+A service generator must test:
 
-- Sinh repo với các tên/dấu gạch hợp lệ.
-- Không để placeholder chưa được thay vào artifact cuối.
-- Dùng được với tên package nhiều cấp.
-- Build/test sạch trên CI.
-- Chạy local với profile dev được hỗ trợ.
-- Container khởi động non-root.
-- Probes trả kết quả đúng.
-- Metrics/traces/logs xuất tới test collector.
-- Deploy staging theo pipeline mẫu.
-- Không có secret hardcoded hoặc permission quá rộng.
-- Mọi profile opt-in đều có smoke test.
+- Generating repos with various valid names/hyphens.
+- No unreplaced placeholders left in generated artifacts.
+- Working with multi-level package names.
+- Clean build/tests on CI.
+- Running locally with the supported dev profile.
+- Container starting as non-root.
+- Probes returning expected results.
+- Metrics/traces/logs exporting to a test collector.
+- Deploying to staging via the sample pipeline.
+- No hardcoded secrets or overly broad permissions.
+- Every opt-in profile has smoke tests.
 
-Template là **một sản phẩm của platform team**, cần version, release notes, tests và support giống một thư viện sản xuất.
+A template is **a platform team product**, requiring versioning, release notes, tests, and support just like a production library.
 
-## 32. Governance: policy như code, ngoại lệ có thời hạn
+## 32. Governance: Policy-as-Code and Time-Bound Exceptions
 
-Quản trị hiệu quả phải trả lời "điều gì bắt buộc, kiểm tra ở đâu, và ai có thể chấp nhận ngoại lệ?".
+Effective governance must answer "what is mandatory, where is it checked, and who can approve exceptions?".
 
-Ví dụ policy:
+Example policies:
 
-| Quy tắc | Nơi kiểm tra | Bằng chứng |
+| Rule | Enforcement point | Evidence |
 |---|---|---|
-| Không commit secrets | PR pipeline | Secret scan report |
-| Image không chạy root | Build/deploy policy | Security context scan |
-| Artifact có provenance | Release pipeline | Build attestation |
-| Service có owner | Catalog validation | Metadata hợp lệ |
-| Có health probes | Manifest validation | Runtime smoke test |
-| Resource requests | Admission/manifest lint | Deployment configuration |
-| Có CI kiểm thử | Branch protection/pipeline | Test result |
-| Có SLO và runbook cho tier cao | Readiness review | Links và reviewer |
-| Không public admin endpoints | Network/security policy | Route validation |
-| Không dùng dependency đã bị cấm | Dependency policy | Audit report |
+| No committed secrets | PR pipeline | Secret scan report |
+| Non-root container image | Build/deploy policy | Security context scan |
+| Artifact provenance | Release pipeline | Build attestation |
+| Service has owner | Catalog validation | Valid metadata |
+| Health probes defined | Manifest validation | Runtime smoke test |
+| Resource requests set | Admission/manifest lint | Deployment configuration |
+| CI tests present | Branch protection/pipeline | Test results |
+| SLO and runbook for high tiers | Readiness review | Links and reviewer |
+| No public admin endpoints | Network/security policy | Route validation |
+| No banned dependencies | Dependency policy | Audit report |
 
-Không biến policy thành một tập "checkbox" không liên quan tới rủi ro. Ví dụ bắt buộc HPA cho một cronjob chạy 10 phút mỗi đêm có thể không có ý nghĩa.
+Do not turn policies into a set of "checkboxes" disconnected from risk. For instance, requiring an HPA on a 10-minute nightly cronjob makes little sense.
 
-### 32.1. Quản lý ngoại lệ
+### 32.1. Exception Management
 
-Một ngoại lệ tốt có:
+A good exception includes:
 
-- Service, policy và lý do kỹ thuật.
-- Risk assessment và tác động.
-- Biện pháp giảm thiểu tạm thời.
-- Owner và người phê duyệt đúng thẩm quyền.
-- Ngày hết hạn và thời điểm review.
-- Kế hoạch trở lại golden path.
+- Service, policy, and technical justification.
+- Risk assessment and impact.
+- Temporary compensating controls.
+- Owner and properly authorized approver.
+- Expiration date and review date.
+- Plan to return to the golden path.
 
-Không dùng một biến môi trường SKIP_SECURITY_CHECKS=true không giới hạn trên mọi repository để "đơn giản hóa". Exception phải rõ ràng, có thời hạn và được audit.
+Never use an unrestricted `SKIP_SECURITY_CHECKS=true` environment variable across repositories to "simplify things". Exceptions must be explicit, time-bound, and audited.
 
-### 32.2. Ranh giới tự chủ của team sản phẩm
+### 32.2. Product Team Autonomy Boundaries
 
-Platform team sở hữu cơ chế và guardrails chung. Service team sở hữu logic nghiệp vụ, SLO và lựa chọn phù hợp trong không gian được phép. Không nên buộc mọi thay đổi nhỏ phải có platform team viết hộ, vì điều đó làm giảm lợi ích self-service.
+The platform team owns shared mechanisms and guardrails. Service teams own business logic, SLOs, and choices within permitted bounds. Never require the platform team to write every small change for product teams, as that undermines self-service.
 
-## 33. Developer experience: chạy local và tạo service mới
+## 33. Developer Experience: Local Run and New Service Creation
 
-Một luồng tự phục vụ lý tưởng:
+An ideal self-service flow:
 
 ~~~text
-Developer mở service generator / internal developer portal
+Developer opens service generator / internal developer portal
        |
        v
-Chọn profile: java-http
+Select profile: java-http
        |
        v
-Nhập service name, domain, owner, environment
+Enter service name, domain, owner, environment
        |
        v
-Generator tạo repository từ template version cụ thể
+Generator creates repository from specific template version
        |
        v
-CI build/test và kiểm tra policy
+CI builds/tests and checks policies
        |
        v
-Chạy local với dependency test
+Run locally with test dependencies
        |
        v
-Deploy staging sandbox
+Deploy to staging sandbox
        |
        v
-Nhận link API docs, dashboard, traces, logs
+Receive links to API docs, dashboard, traces, logs
        |
        v
-Service readiness review và production rollout
+Service readiness review and production rollout
 ~~~
 
-Các trải nghiệm nên có:
+Experiences to provide:
 
-- Hướng dẫn bắt đầu ngắn, chính xác và chạy được.
-- Một lệnh build/test/local run ổn định.
-- Không cần credential production để phát triển local.
-- Dev secrets hoặc local mocks có scope an toàn.
-- Dữ liệu mẫu không chứa thông tin khách hàng thật.
-- Lỗi generator có thông báo và cách xử lý rõ.
-- Hướng dẫn thêm dependency profile mà không phá cấu hình chung.
-- Cơ chế hỗ trợ, feedback và đề xuất cải tiến template.
+- Short, accurate, runnable getting-started guide.
+- Stable single command for build/test/local run.
+- No production credentials required for local development.
+- Safely scoped dev secrets or local mocks.
+- Sample data free of real customer information.
+- Generator errors with clear messages and remediation steps.
+- Guidance for adding dependency profiles without breaking shared configs.
+- Support, feedback, and template improvement channels.
 
-Time-to-first-deploy có thể là KPI hữu ích, nhưng phải tính từ lúc user khởi tạo service đến khi service thực sự có thể phục vụ và quan sát được ở staging, không chỉ lúc repository được tạo.
+Time-to-first-deploy can be a useful KPI, but must measure from service initialization until the service genuinely serves and emits telemetry in staging—not merely when the repository is created.
 
-## 34. Tạo service mới không có nghĩa tạo Microservice mới là đúng
+## 34. Creating Services Easily Does Not Mean Every Feature Should Be a Microservice
 
-Một nền tảng thuận tiện có thể dẫn đến "microservice sprawl": mỗi chức năng nhỏ sinh một service riêng dù chưa có ranh giới domain tốt, tăng chi phí mạng, deploy, dữ liệu và on-call.
+An overly convenient platform can cause "microservice sprawl": spawning a separate service for every tiny feature without clean domain boundaries, inflating network, deployment, data, and on-call overhead.
 
-Trước khi dùng template, nên hỏi:
+Before using a template, ask:
 
-- Đây là bounded context độc lập hay một module của service hiện tại?
-- Có nhu cầu release/scale/ownership độc lập thật không?
-- Dữ liệu thuộc service nào và có transaction liên kết phức tạp không?
-- API giữa hai module có ổn định không?
-- Số lượng service mới có làm tăng call graph và latency đáng kể không?
-- Team có khả năng vận hành 24/7 và xử lý incident không?
-- Có thể đạt mục tiêu bằng modular monolith hoặc thư viện không?
+- Is this an independent bounded context or a module of an existing service?
+- Is there a genuine need for independent release, scaling, or ownership?
+- Which service owns the data, and are there complex cross-entity transactions?
+- Is the API between the two modules stable?
+- Will adding a service significantly increase the call graph and latency?
+- Can the team operate it 24/7 and handle incidents?
+- Could the goal be achieved with a modular monolith or library?
 
-**Template chuẩn hóa cách tạo và vận hành service; nó không thay thế quyết định kiến trúc nên hay không nên tách service.**
+**Templates standardize how services are created and operated; they do not replace the architectural decision of whether to split a service.**
 
-## 35. Các chỉ số để đánh giá service template
+## 35. Metrics for Evaluating Service Templates
 
-Một chương trình platform nên đo hiệu quả thay vì chỉ đếm số repo sinh ra.
+A platform program should measure outcomes instead of merely counting generated repositories.
 
-| Chỉ số | Điều cần biết |
+| Metric | What to learn |
 |---|---|
-| Time to first successful staging deploy | Service mới mất bao lâu để chạy và có telemetry? |
-| Golden path adoption | Bao nhiêu service dùng profile được hỗ trợ? |
-| Upgrade lag | Bao nhiêu service chậm cập nhật runtime/starter security? |
-| Security guardrail coverage | Tỷ lệ service có policy và bằng chứng đúng? |
-| Observability coverage | Bao nhiêu service có traces/metrics/logs theo chuẩn? |
-| Operational readiness | Tier phù hợp có owner, SLO, runbook, on-call? |
-| Incident recurrence | Những lỗi cấu hình lặp lại có giảm? |
-| Deployment rollback success | Có thể khôi phục khi bản mới lỗi? |
-| Developer satisfaction | Template có dễ dùng, lỗi khó hiểu ở đâu? |
-| Maintenance cost | Bao nhiêu công sức platform phải hỗ trợ/correct drift? |
-| Production SLO | Khả năng tin cậy thật của các service dùng template |
-| Exception aging | Ngoại lệ nào quá hạn hoặc không được review? |
+| Time to first successful staging deploy | How long does a new service take to run and emit telemetry? |
+| Golden path adoption | How many services use supported profiles? |
+| Upgrade lag | How many services lag behind on runtime/starter security updates? |
+| Security guardrail coverage | Percentage of services with policies and valid evidence? |
+| Observability coverage | How many services emit standard traces/metrics/logs? |
+| Operational readiness | Do relevant tiers have owners, SLOs, runbooks, on-call? |
+| Incident recurrence | Are repeated misconfiguration incidents decreasing? |
+| Deployment rollback success | Can services recover when a new release fails? |
+| Developer satisfaction | Is the template easy to use; where are error messages confusing? |
+| Maintenance cost | How much platform effort goes into supporting/fixing drift? |
+| Production SLO | Actual reliability of services using the template |
+| Exception aging | Which exceptions are overdue or unreviewed? |
 
-Cần xem chất lượng và độ khó của workload khi so sánh. Một service high-tier với payment integration có thể cần nhiều bước kiểm thử hơn một internal service đơn giản; time-to-deploy chậm hơn không nhất thiết phản ánh template kém.
+Account for workload quality and complexity when comparing. A high-tier service with payment integrations may require more test stages than a simple internal service; a longer time-to-deploy does not automatically reflect a poor template.
 
-## 36. Anti-patterns thường gặp
+## 36. Common Anti-Patterns
 
-1. **Copy một repo cũ làm template:** mang theo secret, cấu hình lỗi, dependency không dùng.
-2. **Template chỉ có Hello World:** thiếu deployment, observability, ownership.
-3. **Bắt buộc mọi service dùng một database/broker:** coupling và vận hành thừa.
-4. **Hardcode production defaults vào source:** thay môi trường khó và nguy hiểm.
-5. **Bật actuator/admin endpoints public:** tăng bề mặt tấn công.
-6. **Không đặt timeout cho HTTP clients:** thread/pool exhaustion khi dependency lỗi.
-7. **Retry vô hạn hoặc retry tất cả lỗi:** khuếch đại outage.
-8. **Chỉ có HTTP error metric:** bỏ qua business correctness và queue completion.
-9. **Chỉ dùng liveness không có readiness:** nhận traffic quá sớm khi pod khởi động.
-10. **Readiness phụ thuộc tất cả external systems:** một outage chung rút mọi pod khỏi routing.
-11. **Container chạy root mặc định:** không đáp ứng least privilege khi không cần.
-12. **Không có resource requests:** scheduling/HPA thiếu cơ sở.
-13. **Mỗi service tự chọn log fields và trace protocol:** observability phân mảnh.
-14. **Không có migration compatibility:** rolling update phá version cũ.
-15. **Tất cả errors trả HTTP 200:** alert và client semantics sai.
-16. **Template tạo Kafka consumer nhưng không idempotent:** redelivery gây side effects trùng.
-17. **Không có rollback target bất biến:** không biết đang quay về image nào.
-18. **Không có ownership và runbook:** service orphaned khi incident.
-19. **Copy code dùng chung thay vì versioned library:** sửa bug phải ghép thủ công hàng chục repo.
-20. **Template không có migration path:** repo mới tốt, repo cũ lạc hậu mãi.
-21. **Policy chỉ chạy trong pipeline tùy chọn:** dễ bỏ qua guardrails.
-22. **Gắn quá nhiều policy cứng:** đội phát triển phải tìm workaround thay vì theo golden path.
-23. **Không kiểm thử generator:** service mới không build hoặc placeholders chưa thay.
-24. **Đo template bằng số lượng services tạo ra:** khuyến khích chia nhỏ vô nghĩa.
-25. **Không xác định data classification:** log/warehouse sao chép PII không kiểm soát.
+1. **Copying an old repo as a template:** brings along secrets, outdated configs, and unused dependencies.
+2. **Hello-World-only templates:** lack deployment, observability, and ownership.
+3. **Forcing every service onto one database/broker:** unnecessary coupling and operational overhead.
+4. **Hardcoding production defaults in source:** makes environment switching hard and risky.
+5. **Exposing actuator/admin endpoints publicly:** expands attack surface.
+6. **Omitting HTTP client timeouts:** thread/pool exhaustion when dependencies fail.
+7. **Infinite retries or retrying all errors:** amplifies outages.
+8. **HTTP error metrics only:** misses business correctness and queue completion.
+9. **Liveness without readiness:** receives traffic too early during Pod startup.
+10. **Readiness depending on all external systems:** one shared outage removes every Pod from routing.
+11. **Containers running as root by default:** violates least privilege unnecessarily.
+12. **Missing resource requests:** undermines scheduling and HPA.
+13. **Each service inventing log fields and trace protocols:** fragments observability.
+14. **No migration compatibility:** rolling updates break older versions.
+15. **Returning HTTP 200 for all errors:** breaks alerting and client semantics.
+16. **Templates generating non-idempotent Kafka consumers:** redeliveries cause duplicate side effects.
+17. **No immutable rollback target:** unclear which image to revert to.
+18. **Missing ownership and runbooks:** services are orphaned during incidents.
+19. **Copy-pasting shared code instead of versioned libraries:** bug fixes require manual edits across dozens of repos.
+20. **Templates with no migration path:** new repos stay clean while older repos rot.
+21. **Policies running only in optional pipelines:** guardrails are easily skipped.
+22. **Overly rigid policies:** teams invent workarounds instead of following the golden path.
+23. **Untested generators:** newly generated services fail to build or retain unreplaced placeholders.
+24. **Measuring templates by service count:** encourages pointless fragmentation.
+25. **Missing data classification:** logs/warehouses copy PII uncontrollably.
 
-## 37. Bài tập thực hành
+## 37. Practice Exercises
 
-### Bài 1 — Chọn defaults theo workload
+### Exercise 1 — Choosing Defaults by Workload
 
-Một service A là REST API CPU-heavy, service B là Kafka worker có 8 partitions, service C là cron job chạy mỗi đêm. Có nên để cả ba mặc định HPA CPU 65%, maxReplicas 20, Service/Ingress public?
+Service A is a CPU-heavy REST API, Service B is an 8-partition Kafka worker, and Service C is a nightly cron job. Should all three default to 65% CPU HPA, `maxReplicas: 20`, and public Service/Ingress?
 
-**Đáp án:** Không. API A có thể dùng CPU HPA nếu benchmark chứng minh phù hợp; Kafka B nên xem consumer lag, số partition, throughput, idempotency và DLQ; cron C thường dùng Job/CronJob với concurrency/deadline/checkpoint, không cần public ingress. Template nên có profile khác nhau.
+**Answer:** No. API A may use CPU HPA if benchmarks validate it; Kafka B should watch consumer lag, partition count, throughput, idempotency, and DLQ; cron C typically uses a Job/CronJob with concurrency/deadline/checkpoint and needs no public ingress. Templates should offer distinct profiles.
 
-### Bài 2 — Timeout
+### Exercise 2 — Timeouts
 
-Gateway có deadline 1,5 giây, Checkout gọi Inventory (300 ms), Payment (1.000 ms), Order DB (200 ms), còn local processing 250 ms theo trình tự tuần tự.
+The Gateway has a 1.5s deadline. Checkout sequentially calls Inventory (300 ms), Payment (1,000 ms), Order DB (200 ms), plus 250 ms local processing.
 
-Tổng tối thiểu xấp xỉ 1.750 ms, lớn hơn deadline 1.500 ms. Cần xem lại thiết kế, song song hóa bước không phụ thuộc, cache hợp lệ, tăng SLO có cơ sở hoặc đổi workflow async. Không sửa bằng cách cho mỗi dependency timeout 5 giây.
+The minimum sum is roughly 1,750 ms, exceeding the 1,500 ms deadline. Redesign by parallelizing independent steps, caching appropriately, justifying an SLO increase, or switching to an async workflow. Never "fix" it by giving every dependency a 5-second timeout.
 
-### Bài 3 — Retry và idempotency
+### Exercise 3 — Retries and Idempotency
 
-Một payment POST có khả năng tạo side effect. Client timeout trước khi nhận response nhưng server có thể đã commit. Template có nên retry tự động?
+A payment `POST` can cause side effects. The client times out before receiving a response, yet the server may have committed. Should the template retry automatically?
 
-**Đáp án:** Chỉ khi contract hỗ trợ idempotency/retry an toàn. Phải giữ cùng idempotency key, có overall deadline và xử lý trường hợp trạng thái không chắc chắn bằng tra cứu/reconciliation phù hợp.
+**Answer:** Only when the contract supports safe idempotency/retries. Preserve the same idempotency key, respect the overall deadline, and resolve uncertain states via status lookup/reconciliation.
 
-### Bài 4 — Config drift
+### Exercise 4 — Config Drift
 
-Staging dùng provider sandbox, production dùng provider thật. Một developer commit endpoint sandbox vào application.yaml làm default và production không override.
+Staging uses a sandbox provider while production uses the live provider. A developer commits the sandbox endpoint into `application.yaml` as a default and production fails to override it.
 
-**Câu hỏi:** Thiết kế template tránh lỗi này thế nào?
+**Question:** How should the template prevent this error?
 
-**Gợi ý:** Tách externalized config theo environment, validate các required properties tại startup, cấm fallback nguy hiểm ở production, test manifest và cấu hình policy trong CI, dùng config revision/audit.
+**Hint:** Separate externalized config per environment, validate required properties at startup, prohibit dangerous fallbacks in production, test manifests and config policies in CI, and use config revisions/audits.
 
-### Bài 5 — Non-root container
+### Exercise 5 — Non-Root Containers
 
-Template chạy non-root nhưng framework cần ghi temp files vào /tmp, còn Pod bật readOnlyRootFilesystem.
+The template runs non-root, yet the framework needs to write temp files to `/tmp` while the Pod enables `readOnlyRootFilesystem`.
 
-**Câu hỏi:** Hướng xử lý đúng?
+**Question:** What is the proper fix?
 
-**Gợi ý:** Cấp writable emptyDir cho temp path được kiểm soát, đặt quyền phù hợp, không tắt toàn bộ security context chỉ để app chạy. Kiểm tra disk usage và cleanup.
+**Hint:** Mount a writable `emptyDir` for the controlled temp path with appropriate permissions rather than disabling the entire security context just to make the app start. Monitor disk usage and cleanup.
 
-### Bài 6 — Ownership
+### Exercise 6 — Ownership
 
-Một service mới đã deploy nhưng không có runbook, owner hoặc dashboard; sau ba tháng xảy ra lỗi và không ai biết tìm ai.
+A new service deploys without a runbook, owner, or dashboard; three months later it fails and nobody knows who to contact.
 
-**Câu hỏi:** Guardrail nào nên nằm trong golden path?
+**Question:** Which guardrails belong in the golden path?
 
-**Gợi ý:** Service catalog metadata/owner bắt buộc, links telemetry, runbook skeleton và operational readiness check trước production; không chỉ xác nhận CI build.
+**Hint:** Mandatory service catalog metadata/owner, telemetry links, runbook skeleton, and operational readiness checks before production—not just checking CI builds.
 
-### Bài 7 — Template version drift
+### Exercise 7 — Template Version Drift
 
-Platform đã sửa một lỗi security trong starter. 30 service dùng starter phiên bản cũ.
+The platform fixed a security bug in the starter. 30 services still use older starter versions.
 
-**Câu hỏi:** Chỉ sửa template generator có đủ không?
+**Question:** Is updating the template generator sufficient?
 
-**Đáp án:** Không. Generator ảnh hưởng repo mới; cần đường nâng cấp dependency, automation tạo PR, compatibility tests, tracking adoption và quy trình ưu tiên patch.
+**Answer:** No. The generator only affects new repos; you need dependency upgrade paths, automated PRs, compatibility tests, adoption tracking, and prioritized patching workflows.
 
-### Bài 8 — API correctness
+### Exercise 8 — API Correctness
 
-Một service trả HTTP 200 với body message="error" khi database timeout.
+A service returns HTTP 200 with a body containing `message="error"` when the database times out.
 
-**Câu hỏi:** Hậu quả?
+**Question:** What are the consequences?
 
-**Gợi ý:** Client có thể coi request thành công; metrics/alerts theo HTTP status bỏ lọt sự cố; retries/circuit breaker và SLO tính sai. Cần dùng status/error semantics nhất quán với domain outcome.
+**Hint:** Clients may treat the request as successful; HTTP-status-based metrics/alerts miss the outage; retries/circuit breakers and SLOs miscalculate. Use status/error semantics aligned with domain outcomes.
 
-### Bài 9 — Quản lý ngoại lệ
+### Exercise 9 — Exception Management
 
-Một legacy service không thể chạy non-root ngay vì thư viện cũ cần ghi vào một thư mục chỉ root có quyền.
+A legacy service cannot immediately run non-root because an old library writes to a root-only directory.
 
-**Câu hỏi:** Nên bỏ policy cho toàn tổ chức không?
+**Question:** Should the policy be dropped organization-wide?
 
-**Đáp án:** Không. Tạo exception có owner, lý do, risk, thời hạn, biện pháp tạm và kế hoạch cải tạo, trong khi mặc định non-root vẫn áp dụng cho phần còn lại.
+**Answer:** No. Create an exception with an owner, justification, risk assessment, expiration date, compensating controls, and remediation plan, while keeping non-root defaults for everything else.
 
-### Bài 10 — Chọn service hay module
+### Exercise 10 — Service vs. Module
 
-Một team muốn tách một lớp formatter nhỏ thành microservice vì generator tạo repo chỉ mất vài phút. Điều gì cần cân nhắc?
+A team wants to split a small formatter class into its own microservice because the generator creates a repo in minutes. What should they consider?
 
-**Gợi ý:** Bounded context, ownership, scaling, call overhead, latency, reliability, deploy/on-call/data boundaries. Có thể giữ như một module hoặc thư viện thay vì tạo một failure domain mới.
+**Hint:** Bounded context, ownership, scaling, call overhead, latency, reliability, and deploy/on-call/data boundaries. Keeping it as a module or library avoids creating a new failure domain.
 
-## 38. Checklist service template trước khi phát hành
+## 38. Pre-Release Service Template Checklist
 
-### Cấu trúc và contract
+### Structure and Contracts
 
-- [ ] Generator tạo repository từ metadata tên/domain/owner hợp lệ.
-- [ ] Có một hệ build chuẩn và không chứa placeholder chưa thay.
-- [ ] Build sạch, unit/integration tests chạy được.
-- [ ] API/event contract được version và có compatibility rules.
-- [ ] Có validation, error mapping và pagination/input limits.
-- [ ] Có cơ chế idempotency/pattern cho operation có side effects.
-- [ ] Không bắt buộc dependencies không liên quan tới profile.
+- [ ] Generator creates a repository from valid name/domain/owner metadata.
+- [ ] Standard build system with no unreplaced placeholders.
+- [ ] Clean build; unit/integration tests pass.
+- [ ] API/event contracts versioned with compatibility rules.
+- [ ] Validation, error mapping, and pagination/input limits present.
+- [ ] Idempotency mechanism/pattern included for side-effecting operations.
+- [ ] No unrelated dependencies forced onto profiles that don't need them.
 
-### Runtime và bảo mật
+### Runtime and Security
 
-- [ ] Cấu hình externalized và fail fast với required settings.
-- [ ] Không có secret hardcoded hoặc secret production fallback.
-- [ ] Identity/authentication/authorization theo policy.
-- [ ] Outbound clients có timeout, retries bounded và telemetry.
-- [ ] Container non-root và least privilege.
-- [ ] Image artifact traceable, có vulnerability scan.
-- [ ] Management endpoints không public ngoài ý muốn.
-- [ ] Resource requests, lifecycle/shutdown và probes phù hợp.
+- [ ] Externalized configuration failing fast on required settings.
+- [ ] No hardcoded secrets or production credential fallbacks.
+- [ ] Identity/authentication/authorization per policy.
+- [ ] Outbound clients have timeouts, bounded retries, and telemetry.
+- [ ] Non-root container with least privilege.
+- [ ] Traceable image artifact with vulnerability scanning.
+- [ ] Management endpoints not inadvertently public.
+- [ ] Appropriate resource requests, lifecycle/shutdown, and probes.
 
-### Quan sát và vận hành
+### Observability and Operations
 
-- [ ] Logs cấu trúc, không chứa token/PII nhạy cảm.
-- [ ] Metrics theo route và dependency, có cardinality policy.
-- [ ] Tracing xuyên HTTP/async và service metadata.
-- [ ] SLO/runbook/owner/catalog links được điền trước production.
-- [ ] Deployment markers và rollback target có thể tìm.
-- [ ] HPA/queue profile được cấu hình theo tải thực, không copy target mù.
-- [ ] Graceful shutdown không làm mất request/job.
-- [ ] Smoke tests và test resilience failure mode quan trọng.
+- [ ] Structured logs free of tokens/sensitive PII.
+- [ ] Metrics by route and dependency with a cardinality policy.
+- [ ] Tracing across HTTP/async boundaries with service metadata.
+- [ ] SLO/runbook/owner/catalog links populated before production.
+- [ ] Deployment markers and discoverable rollback targets.
+- [ ] HPA/queue profile tuned to actual load, not blindly copied targets.
+- [ ] Graceful shutdown does not drop requests/jobs.
+- [ ] Smoke tests and key resilience failure-mode tests present.
 
-### Delivery và governance
+### Delivery and Governance
 
-- [ ] PR checks, branch protection và release pipeline được kiểm thử.
-- [ ] Artifact được promote với provenance/digest rõ.
-- [ ] Staging deployment chạy được và có telemetry.
-- [ ] Production rollout có guardrail/approval theo tier.
-- [ ] Manifests/IaC và policy checks có owner.
-- [ ] Có đường nâng cấp template/starter và changelog.
-- [ ] Có ngoại lệ được phê duyệt và thời hạn.
-- [ ] Có người nhận feedback và hỗ trợ phát sinh từ template.
+- [ ] PR checks, branch protection, and release pipelines tested.
+- [ ] Artifacts promoted with clear provenance/digests.
+- [ ] Staging deployment works and emits telemetry.
+- [ ] Production rollouts include tier-based guardrails/approvals.
+- [ ] Manifests/IaC and policy checks have owners.
+- [ ] Upgrade paths for templates/starters and changelogs exist.
+- [ ] Approved, time-bound exceptions where needed.
+- [ ] Designated recipients for template feedback and support.
 
-## 39. Gợi ý quy trình áp dụng trong tổ chức
+## 39. Suggested Adoption Roadmap
 
-### Giai đoạn 1 — Chọn một golden path hẹp
+### Phase 1 — Pick a Narrow Golden Path
 
-Bắt đầu bằng profile HTTP Java/Spring Boot dùng nhiều nhất. Phỏng vấn vài team, thu thập lỗi cấu hình/sự cố đã gặp, chọn guardrails có giá trị rõ. Không tạo một "universal microservice framework" ngay từ đầu.
+Start with the most common Java/Spring Boot HTTP profile. Interview several teams, collect past misconfigurations/incidents, and select high-value guardrails. Avoid building a "universal microservice framework" upfront.
 
-### Giai đoạn 2 — Tạo reference service và kiểm thử như sản phẩm
+### Phase 2 — Build a Reference Service and Test Like a Product
 
-Generator phải tạo một service có thể build, chạy local và deploy staging, có request validation, telemetry, probes, non-root image và README đúng. Chạy kiểm thử template qua mọi đường tạo repo.
+The generator must produce a service that builds, runs locally, and deploys to staging with request validation, telemetry, probes, non-root image, and accurate README. Test the template across all repo generation paths.
 
-### Giai đoạn 3 — Thí điểm với service thật
+### Phase 3 — Pilot with Real Services
 
-Cho một hoặc hai team tạo service mới, ghi time-to-first-deploy, lỗi họ gặp, bước cần hỗ trợ, nơi nào muốn escape hatch. Sửa template theo feedback có cơ sở.
+Have one or two teams create new services, recording time-to-first-deploy, errors encountered, steps requiring help, and where escape hatches were desired. Refine the template from evidence-based feedback.
 
-### Giai đoạn 4 — Tách reusable libraries khỏi scaffold
+### Phase 4 — Extract Reusable Libraries from the Scaffold
 
-Đưa retry/logging/telemetry/security helpers phù hợp vào versioned starters hoặc platform capabilities. Không copy cùng 1.000 dòng vào mọi repo nếu có thể cập nhật qua dependency version.
+Move retry/logging/telemetry/security helpers into versioned starters or platform capabilities. Avoid copying the same 1,000 lines into every repo when updates can ship via dependency versions.
 
-### Giai đoạn 5 — Mở rộng profiles có chọn lọc
+### Phase 5 — Selectively Expand Profiles
 
-Thêm queue-worker, scheduler, batch khi nhu cầu lặp đủ lớn. Mỗi profile có tests, docs, dashboard và owner.
+Add queue-worker, scheduler, and batch profiles when demand recurs sufficiently. Each profile gets tests, docs, dashboards, and an owner.
 
-### Giai đoạn 6 — Quản trị nâng cấp và độ lệch
+### Phase 6 — Govern Upgrades and Drift
 
-Đặt minimum supported versions, dependency automation, security patch rollout và service catalog. Theo dõi service nào dùng defaults cũ và hỗ trợ nâng theo mức độ rủi ro.
+Set minimum supported versions, dependency automation, security patch rollouts, and a service catalog. Track services on older defaults and support upgrades by risk level.
 
-### Giai đoạn 7 — Đo tác động
+### Phase 7 — Measure Impact
 
-Theo dõi time-to-production, incident patterns, adoption, upgrade lag, platform support burden, security compliance và developer feedback. Loại bỏ cấu hình gây phiền mà không giảm rủi ro, bổ sung guardrail khi có bằng chứng từ sự cố.
+Track time-to-production, incident patterns, adoption, upgrade lag, platform support burden, security compliance, and developer feedback. Remove annoying configs that don't reduce risk, and add guardrails backed by incident evidence.
 
-## 40. Ghi nhớ
+## 40. Takeaways
 
-**Service template** không chỉ là bộ file để tạo endpoint đầu tiên. Nó là điểm bắt đầu của hợp đồng vận hành một Microservice: identity, API, data ownership, configuration, secrets, security, observability, resource planning, deployment, rollback, tests và trách nhiệm hỗ trợ.
+A **service template** is not merely a bundle of files to spin up a first endpoint. It is the starting point of a Microservice's operational contract: identity, APIs, data ownership, configuration, secrets, security, observability, resource planning, deployment, rollback, tests, and support responsibilities.
 
-Có những mặc định nên bắt buộc như non-root container, không hardcode secret, tracing correlation, cấu hình có validation, artifact provenance và ownership. Có những thông số phải dựa trên workload, chẳng hạn CPU/memory requests, HPA target, connection pool size, retry budget và SLO. Có những thành phần chỉ được opt-in khi thực sự cần như Kafka, cache, scheduler hoặc database.
+Some defaults should be mandatory—such as non-root containers, no hardcoded secrets, tracing correlation, validated config, artifact provenance, and ownership. Other parameters must be workload-driven, such as CPU/memory requests, HPA targets, connection pool sizes, retry budgets, and SLOs. Still other components should be strictly opt-in when genuinely needed, such as Kafka, caches, schedulers, or databases.
 
-Một golden path tốt phải giảm công việc lặp mà không giấu complexity thiết yếu, dễ nâng cấp theo phiên bản, có kiểm thử của chính template và có cơ chế ngoại lệ có trách nhiệm. Nó giúp các team **tự chủ trong logic nghiệp vụ nhưng cùng tuân theo những chuẩn an toàn và vận hành có giá trị**.
+A good golden path reduces repetitive work without hiding essential complexity, upgrades cleanly via versioning, tests the template itself, and provides an accountable exception mechanism. It empowers teams with **autonomy in business logic while adhering to valuable safety and operational standards**.
 
-**Nguyên tắc cốt lõi: chuẩn hóa phần lặp lại và các ranh giới rủi ro, không chuẩn hóa mù mọi quyết định kiến trúc. Mọi service mới nên bắt đầu với bảo mật, quan sát, triển khai và ownership đáng tin cậy — rồi được hiệu chỉnh theo thực tế của workload và SLO.**
+**Core principle: standardize the repetitive parts and risk boundaries, not blindly every architectural decision. Every new service should start with reliable security, observability, deployment, and ownership—then be tuned to real workloads and SLOs.**

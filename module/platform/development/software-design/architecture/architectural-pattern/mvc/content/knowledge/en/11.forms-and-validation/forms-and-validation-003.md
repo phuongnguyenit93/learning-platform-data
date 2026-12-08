@@ -1,77 +1,77 @@
-# Kiểm tra cấu trúc dữ liệu tại ranh giới giao diện
+# Validating Data Structure at the Interface Boundary
 
-## Mục tiêu
+## Objectives
 
-Ranh giới giao diện là nơi dữ liệu từ bên ngoài đi vào ứng dụng: người dùng gửi biểu mẫu HTML, frontend gửi JSON, hoặc một client gọi API. Dữ liệu ở ranh giới này chưa đáng tin cậy. Nó có thể thiếu trường, sai kiểu, vượt giới hạn, chứa định dạng không hợp lệ hoặc được gửi với mục đích khác với thiết kế ban đầu.
+The interface boundary is where external data enters the application: a user submits an HTML form, a frontend sends JSON, or a client calls an API. Data at this boundary is untrusted. It may miss fields, have wrong types, exceed limits, contain invalid formats, or be sent with an intent different from the original design.
 
-Trong MVC, Controller và các thành phần binding/validation của framework chịu trách nhiệm kiểm tra dữ liệu đầu vào ở ranh giới. Việc kiểm tra này giúp phát hiện sớm lỗi cấu trúc và trả phản hồi dễ hiểu cho client. Những quy tắc nghiệp vụ như một khóa học còn chỗ hay người dùng có quyền đăng ký hay không vẫn cần được thực thi ở application service và Model/domain.
+In MVC, the Controller and framework binding/validation components are responsible for validating input data at the boundary. This check catches structural errors early and returns clear responses to the client. Business rules—such as whether a course still has seats available or whether a user is eligible to enroll—must still be enforced in the application service and Model/domain.
 
-Bài học này tập trung vào cách xác định hợp đồng đầu vào, kiểm tra kiểu và cấu trúc, xác thực nhiều trường, hiển thị lỗi, bảo vệ ranh giới và kiểm thử. Các ví dụ sử dụng Java, Spring MVC và Jakarta Bean Validation.
+This lesson focuses on defining input contracts, checking types and structure, validating multiple fields, displaying errors, protecting the boundary, and testing. Examples use Java, Spring MVC, and Jakarta Bean Validation.
 
-Sau khi học, người học có thể:
+After completing this lesson, learners will be able to:
 
-- Phân biệt parsing/binding, validation cấu trúc và quy tắc nghiệp vụ.
-- Thiết kế request DTO hoặc form object với giới hạn dữ liệu rõ ràng.
-- Kiểm tra kiểu, trường bắt buộc, độ dài, miền giá trị và dữ liệu lồng nhau.
-- Xử lý quy tắc phụ thuộc nhiều trường mà không đưa nghiệp vụ vào template.
-- Trả lỗi phù hợp cho form HTML và API JSON.
-- Ngăn mass assignment và các đầu vào vượt quá phạm vi hợp đồng.
-- Kiểm thử validation ở cả mức đối tượng và HTTP endpoint.
+- Distinguish parsing/binding, structural validation, and business rules.
+- Design request DTOs or form objects with clear data boundaries.
+- Validate types, required fields, lengths, value ranges, and nested data.
+- Handle multi-field rules without putting business logic into templates.
+- Return appropriate errors for HTML forms and JSON APIs.
+- Prevent mass assignment and inputs exceeding the contract scope.
+- Test validation at both the object and HTTP endpoint levels.
 
-## 1. Vì sao phải kiểm tra dữ liệu tại ranh giới?
+## 1. Why Validate Data at the Boundary?
 
-Giả sử một người học gửi biểu mẫu đăng ký khóa học với các trường:
+Suppose a learner submits a course registration form with these fields:
 
-- Mã khóa học.
-- Địa chỉ email.
-- Số người tham gia.
-- Ngày bắt đầu.
+- Course code.
+- Email address.
+- Number of attendees.
+- Start date.
 
-Trình duyệt có thể kiểm tra một số điều kiện như trường bắt buộc, kiểu email hoặc giá trị số. Tuy nhiên, client có thể bị tắt JavaScript, dùng một công cụ HTTP khác, sửa HTML hoặc gửi request thủ công. Vì vậy, server phải tự kiểm tra mọi dữ liệu đến từ bên ngoài.
+The browser can check conditions such as required fields, email type, or numeric values. However, the client may disable JavaScript, use another HTTP tool, modify the HTML, or craft requests manually. Therefore, the server must independently validate all incoming external data.
 
-Dữ liệu không hợp lệ có thể gây ra nhiều vấn đề:
+Invalid data can cause many problems:
 
-- Không chuyển đổi được chuỗi thành số, ngày hoặc mã định danh.
-- Gây lỗi khi lưu dữ liệu do vượt độ dài cột hoặc vi phạm ràng buộc.
-- Làm giao diện hiển thị sai khi trường bắt buộc bị thiếu.
-- Tạo đầu vào bất thường cho các phép tính.
-- Khiến endpoint xử lý những trường mà client không được phép thay đổi.
-- Tăng tải hoặc tiêu tốn tài nguyên nếu request quá lớn.
+- Failing to convert strings into numbers, dates, or identifiers.
+- Causing persistence errors due to column length overflow or constraint violations.
+- Causing UI rendering issues when required fields are missing.
+- Producing unexpected inputs for calculations.
+- Allowing endpoints to process fields the client is not permitted to modify.
+- Increasing load or exhausting resources if requests are overly large.
 
-Kiểm tra tại ranh giới giúp ứng dụng từ chối dữ liệu sai cấu trúc trước khi dữ liệu đi sâu vào các lớp xử lý. Nó cũng tạo ra một hợp đồng rõ ràng: client biết cần gửi trường nào, kiểu gì, giới hạn bao nhiêu và lỗi được trả ra sao.
+Boundary validation lets the application reject malformed data before it travels deep into processing layers. It also establishes a clear contract: clients know which fields to send, their types, limits, and how errors are returned.
 
-### Client-side validation và server-side validation
+### Client-Side Validation vs. Server-Side Validation
 
-Client-side validation cải thiện trải nghiệm người dùng bằng cách báo lỗi sớm, chẳng hạn đánh dấu trường email chưa đúng định dạng ngay khi nhập. Server-side validation bảo vệ ứng dụng và bảo đảm mọi client đều tuân theo cùng hợp đồng.
+Client-side validation improves user experience by providing early feedback, such as flagging a malformed email field as the user types. Server-side validation protects the application and ensures all clients adhere to the same contract.
 
-Hai phía có thể cùng kiểm tra một số điều kiện, nhưng kết quả từ trình duyệt không được xem là bằng chứng dữ liệu hợp lệ. Server luôn phải kiểm tra lại.
+Both sides may check some of the same conditions, but results from the browser must never be treated as proof of valid data. The server must always re-validate.
 
-## 2. Phân biệt parsing, validation cấu trúc và quy tắc nghiệp vụ
+## 2. Distinguishing Parsing, Structural Validation, and Business Rules
 
-Các bước kiểm tra đầu vào có mục đích khác nhau. Tách chúng giúp chọn đúng vị trí xử lý và trả đúng loại lỗi.
+Input verification steps serve different purposes. Separating them helps choose the right processing location and return the right error type.
 
-| Bước | Câu hỏi | Ví dụ | Nơi thường xử lý |
+| Step | Question | Example | Typical Handling Location |
 |---|---|---|---|
-| Parsing / binding | Có đọc và chuyển dữ liệu thành kiểu mong muốn được không? | Chuỗi abc không chuyển được thành số nguyên; JSON sai cú pháp | HTTP message converter, data binder, Controller boundary |
-| Validation cấu trúc | Giá trị có đúng ràng buộc của hợp đồng đầu vào không? | Email không rỗng; số người tham gia từ 1 đến 4; mã không vượt 20 ký tự | Request DTO, form object, Bean Validation |
-| Quy tắc nghiệp vụ | Thao tác có hợp lệ trong trạng thái hiện tại của hệ thống không? | Khóa học còn chỗ; đợt đăng ký đang mở; người học chưa đăng ký trước đó | Application service, domain model hoặc domain service |
-| Phân quyền | Người gọi có được thực hiện thao tác trên tài nguyên này không? | Người dùng chỉ sửa hồ sơ của chính mình | Security layer và application service |
+| Parsing / binding | Can the data be read and converted to the expected type? | `"abc"` cannot convert to integer; malformed JSON syntax | HTTP message converter, data binder, Controller boundary |
+| Structural validation | Do values satisfy the input contract constraints? | Non-empty email; attendee count from 1 to 4; code at most 20 characters | Request DTO, form object, Bean Validation |
+| Business rules | Is the operation valid in the current system state? | Course has open seats; registration window is open; learner not already registered | Application service, domain model, or domain service |
+| Authorization | Is the caller permitted to perform this action on this resource? | Users can only edit their own profiles | Security layer and application service |
 
-Ví dụ, attendeeCount có thể phải là số nguyên từ 1 đến 4. Đây là ràng buộc cấu trúc. Nhưng nếu khóa học chỉ còn một chỗ, yêu cầu đăng ký bốn người có thể đúng kiểu và đúng miền giá trị biểu mẫu nhưng vẫn vi phạm nghiệp vụ. Quy tắc sức chứa phải được kiểm tra trong ca sử dụng dựa trên dữ liệu hiện tại.
+For example, `attendeeCount` might be constrained to an integer from 1 to 4. That is a structural constraint. Yet if a course has only one seat left, a request registering four people has valid types and form range but still violates business rules. Capacity rules must be checked inside the use case using current data.
 
-Tương tự, courseCode có thể đúng định dạng nhưng khóa học không tồn tại hoặc đã đóng đăng ký. Không nên đưa truy vấn cơ sở dữ liệu vào annotation validation chỉ để kiểm tra những điều kiện phụ thuộc trạng thái hệ thống. Hãy giữ kiểm tra cấu trúc ở ranh giới và kiểm tra nghiệp vụ tại nơi thực thi ca sử dụng.
+Similarly, `courseCode` may have a valid format while the course does not exist or registration is closed. Do not place database queries inside validation annotations just to check system-state-dependent conditions. Keep structural checks at the boundary and business checks where the use case executes.
 
-### Validation không phải là phân quyền
+### Validation Is Not Authorization
 
-Một request có thể chứa mọi trường hợp lệ nhưng người gửi vẫn không có quyền thao tác. Ví dụ, một profileId đúng định dạng UUID không chứng minh người dùng được phép sửa hồ sơ đó. Server phải xác thực danh tính và kiểm tra quyền trên tài nguyên độc lập với validation dữ liệu.
+A request may contain entirely valid fields while the sender still lacks permission to act. For example, a `profileId` in valid UUID format does not prove the user is allowed to edit that profile. The server must authenticate identity and check resource permissions independently of data validation.
 
-## 3. Định nghĩa hợp đồng đầu vào bằng DTO hoặc form object
+## 3. Defining the Input Contract with a DTO or Form Object
 
-Không nên bind trực tiếp request vào entity lưu trữ. Entity thường có nhiều thuộc tính nội bộ như trạng thái, người tạo, thời điểm thanh toán hoặc quan hệ với các đối tượng khác. Nếu client có thể gửi những trường này, ứng dụng có nguy cơ cho phép sửa dữ liệu ngoài ý muốn.
+Do not bind requests directly into persistence entities. Entities often carry internal properties such as status, creator, payment timestamp, or relationships to other objects. If clients can submit these fields, the application risks unintended data modification.
 
-Thay vào đó, hãy tạo một request DTO hoặc form object chỉ chứa các trường mà thao tác cụ thể cho phép.
+Instead, create a request DTO or form object containing only the fields permitted for that specific operation.
 
-Ví dụ:
+Example:
 
     public record CreateRegistrationRequest(
             String courseCode,
@@ -80,30 +80,30 @@ Ví dụ:
             LocalDate startDate) {
     }
 
-DTO này thể hiện hợp đồng tạo đăng ký. Nó không có registrationStatus, createdBy, paidAt hoặc approvedAt, vì client không được tự quyết định những giá trị đó.
+This DTO expresses the registration creation contract. It has no `registrationStatus`, `createdBy`, `paidAt`, or `approvedAt`, because clients must not decide those values.
 
-### Mỗi thao tác có thể cần một DTO riêng
+### Each Operation May Need Its Own DTO
 
-Một DTO dùng chung cho tạo mới, cập nhật và quản trị có thể chứa quá nhiều trường tùy chọn và quy tắc khó hiểu. Thường nên định nghĩa theo use case:
+A single DTO shared across creation, updates, and administration can accumulate too many optional fields and confusing rules. It is usually better to define them per use case:
 
-- CreateRegistrationRequest: các trường cần khi tạo đăng ký.
-- UpdateContactRequest: các trường được phép cập nhật thông tin liên hệ.
-- RegistrationResponse: dữ liệu được phép trả về.
-- RegistrationForm: dữ liệu mà một trang HTML cần nhận và hiển thị lỗi.
+- `CreateRegistrationRequest`: fields required when creating a registration.
+- `UpdateContactRequest`: fields permitted when updating contact info.
+- `RegistrationResponse`: data allowed to be returned.
+- `RegistrationForm`: data an HTML page needs to receive and display errors for.
 
-Không nhất thiết phải tạo nhiều lớp nếu biểu mẫu thực sự đơn giản và có cùng hợp đồng. Hãy chọn cấu trúc giúp giới hạn quyền ghi và làm rõ ý nghĩa từng request.
+There is no need to create extra classes if forms are genuinely simple and share the exact same contract. Choose a structure that limits write permissions and clarifies the intent of each request.
 
-### Allowlist trường được phép nhận
+### Allowlisting Accepted Fields
 
-Thiết kế DTO theo danh sách cho phép (allowlist): chỉ khai báo các trường mà client có quyền gửi. Không dùng một entity lớn rồi cố gắng chặn vài trường nhạy cảm bằng danh sách loại trừ.
+Design DTOs using an allowlist approach: declare only the fields clients are authorized to send. Do not use a large entity and try to block a few sensitive fields with a denylist.
 
-Với JSON, chính sách về trường không được khai báo cũng cần rõ ràng. Một số cấu hình serializer bỏ qua trường lạ; cấu hình khác từ chối request. Dù chọn cách nào, ứng dụng không được âm thầm bind trường lạ vào thuộc tính nội bộ. Nếu cần từ chối trường không biết, hãy cấu hình message converter/serializer và kiểm thử hành vi đó.
+For JSON, the policy for undeclared fields must also be clear. Some serializer configurations ignore unknown fields; others reject the request. Whichever you choose, the application must never silently bind unknown fields into internal properties. If unknown fields should be rejected, configure the message converter/serializer and test that behavior.
 
-## 4. Kiểm tra trường đơn bằng Jakarta Bean Validation
+## 4. Validating Single Fields with Jakarta Bean Validation
 
-Jakarta Bean Validation cung cấp annotation để mô tả các ràng buộc phổ biến. Trong Spring Boot, dự án thường cần dependency validation tương ứng để các annotation được thực thi.
+Jakarta Bean Validation provides annotations to declare common constraints. In Spring Boot, projects typically need the corresponding validation dependency for annotations to be enforced.
 
-Một request DTO có thể khai báo:
+A request DTO can declare:
 
     public record CreateRegistrationRequest(
             @NotBlank
@@ -125,39 +125,39 @@ Một request DTO có thể khai báo:
             LocalDate startDate) {
     }
 
-Ý nghĩa:
+Meaning:
 
-- @NotBlank: chuỗi phải có ít nhất một ký tự không phải khoảng trắng.
-- @Size(max = 20): giới hạn độ dài mã khóa học.
-- @Email: kiểm tra cấu trúc địa chỉ email theo validator đang dùng.
-- @NotNull: trường phải có giá trị.
-- @Min và @Max: giới hạn giá trị số.
-- @Future: ngày phải nằm trong tương lai.
+- `@NotBlank`: string must contain at least one non-whitespace character.
+- `@Size(max = 20)`: limits course code length.
+- `@Email`: checks email address structure using the active validator.
+- `@NotNull`: field must have a value.
+- `@Min` and `@Max`: bound numeric values.
+- `@Future`: date must be in the future.
 
-Một số điểm cần nhớ:
+Points to remember:
 
-- @Size, @Min, @Max, @Email thường xem null là hợp lệ; kết hợp với @NotNull hoặc @NotBlank nếu trường bắt buộc.
-- @NotEmpty yêu cầu chuỗi, collection hoặc map không rỗng; với chuỗi chỉ chứa khoảng trắng, nó không thay thế @NotBlank.
-- @Positive và @PositiveOrZero phù hợp với nhiều trường số.
-- @DecimalMin và @DecimalMax có thể giới hạn giá trị thập phân.
-- @Past, @PastOrPresent, @Future và @FutureOrPresent biểu diễn một số ràng buộc thời gian thông dụng.
-- @Pattern kiểm tra chuỗi theo biểu thức chính quy, nhưng pattern phải phù hợp với quy tắc thực tế.
+- `@Size`, `@Min`, `@Max`, and `@Email` generally treat `null` as valid; combine with `@NotNull` or `@NotBlank` when a field is required.
+- `@NotEmpty` requires a string, collection, or map to be non-empty; for whitespace-only strings, it does not replace `@NotBlank`.
+- `@Positive` and `@PositiveOrZero` fit many numeric fields.
+- `@DecimalMin` and `@DecimalMax` bound decimal values.
+- `@Past`, `@PastOrPresent`, `@Future`, and `@FutureOrPresent` express common temporal constraints.
+- `@Pattern` checks strings against a regular expression, though the pattern must match real-world rules.
 
-Không nên dùng một biểu thức chính quy quá chặt cho email hoặc số điện thoại rồi từ chối những giá trị hợp lệ theo chuẩn quốc tế. Validation cấu trúc nên kiểm tra điều ứng dụng thực sự cần, còn xác minh một địa chỉ email có nhận được thư hay không là một bước xác minh khác.
+Avoid overly strict regular expressions for emails or phone numbers that reject internationally valid values. Structural validation should check what the application actually needs, while verifying whether an email inbox can receive mail is a separate verification step.
 
-### Chọn kiểu dữ liệu phù hợp
+### Choosing Appropriate Data Types
 
-Dùng Integer hoặc Long thay vì kiểu primitive nếu cần phân biệt trường bị thiếu với giá trị 0. Primitive không thể biểu diễn null, nên binding có thể tạo giá trị mặc định gây khó hiểu.
+Use `Integer` or `Long` instead of primitive types when needing to distinguish a missing field from `0`. Primitives cannot represent `null`, so binding may produce misleading default values.
 
-Dùng LocalDate cho ngày lịch và Instant hoặc OffsetDateTime cho thời điểm có offset. Chọn kiểu dữ liệu giúp giới hạn những giá trị có thể biểu diễn và tránh tự xử lý chuỗi ngày giờ trong Controller.
+Use `LocalDate` for calendar dates and `Instant` or `OffsetDateTime` for timestamps with an offset. Choosing proper types restricts representable values and avoids manual date/time string parsing in the Controller.
 
-Với số tiền, dùng BigDecimal và quy định rõ scale, đơn vị tiền tệ cùng giới hạn. Đừng dùng double cho phép tính tiền cần độ chính xác thập phân.
+For monetary amounts, use `BigDecimal` and specify scale, currency, and limits clearly. Never use `double` for monetary calculations requiring decimal accuracy.
 
-## 5. Kiểm tra object lồng nhau và collection
+## 5. Validating Nested Objects and Collections
 
-Request thường chứa cấu trúc lồng nhau, chẳng hạn địa chỉ liên hệ hoặc danh sách mặt hàng. Để kiểm tra các trường bên trong, cần kích hoạt validation theo tầng bằng @Valid.
+Requests often contain nested structures, such as a contact address or a list of line items. To validate inner fields, enable cascading validation with `@Valid`.
 
-Ví dụ:
+Example:
 
     public record ContactAddress(
             @NotBlank
@@ -194,39 +194,39 @@ Ví dụ:
             List<@NotNull @Valid RegistrationItemRequest> items) {
     }
 
-Ở đây:
+Here:
 
-- @NotNull yêu cầu địa chỉ phải có mặt.
-- @Valid yêu cầu validator đi tiếp vào các trường của ContactAddress.
-- @NotEmpty yêu cầu danh sách có ít nhất một phần tử.
-- @Size(max = 20) giới hạn số phần tử để request không tạo danh sách quá lớn.
-- @NotNull @Valid trên phần tử kiểm tra từng item và các trường bên trong item.
+- `@NotNull` requires the address to be present.
+- `@Valid` instructs the validator to recurse into `ContactAddress` fields.
+- `@NotEmpty` requires the list to contain at least one element.
+- `@Size(max = 20)` caps the number of elements so requests cannot create overly large lists.
+- `@NotNull @Valid` on elements validates each item and its inner fields.
 
-Giới hạn số lượng phần tử và kích thước request là quan trọng. Một danh sách hợp lệ về kiểu vẫn có thể chứa hàng trăm nghìn phần tử và tiêu tốn bộ nhớ hoặc thời gian xử lý. Hãy kết hợp giới hạn DTO với giới hạn request body ở tầng HTTP/server.
+Limiting element counts and request sizes is critical. A type-valid list could still contain hundreds of thousands of elements and exhaust memory or processing time. Combine DTO limits with request body limits at the HTTP/server layer.
 
-### Kiểm tra collection
+### Validating Collections
 
-Ngoài số phần tử, có thể cần kiểm tra:
+Beyond element count, you may need to check:
 
-- Không có phần tử null.
-- Không có mã trùng lặp trong cùng request.
-- Mỗi phần tử có số lượng hợp lệ.
-- Chuỗi trong mỗi phần tử không vượt giới hạn.
-- Thứ tự phần tử có ý nghĩa hay không.
+- No `null` elements.
+- No duplicate codes within the same request.
+- Each element has a valid quantity.
+- Strings within each element do not exceed limits.
+- Whether element order is meaningful.
 
-Nếu cần kiểm tra trùng lặp hoặc một điều kiện phụ thuộc nhiều phần tử, hãy viết một validator cấp lớp hoặc bước kiểm tra rõ ràng trước khi gọi use case. Tránh để template tự lặp và kiểm tra danh sách bằng nhiều biểu thức phức tạp.
+If you need to check for duplicates or conditions spanning multiple elements, write a class-level validator or an explicit check before calling the use case. Avoid letting templates loop and check lists with complex expressions.
 
-## 6. Kiểm tra quan hệ giữa nhiều trường
+## 6. Validating Multi-Field Relationships
 
-Một số ràng buộc chỉ có thể xác định khi xem nhiều trường cùng lúc. Ví dụ, ngày kết thúc phải sau ngày bắt đầu; phương thức thanh toán yêu cầu một trường tương ứng; hoặc người dùng phải cung cấp ít nhất một trong hai cách liên hệ.
+Some constraints can only be evaluated by inspecting multiple fields together. For example, end date must be after start date; payment method requires a corresponding field; or the user must provide at least one of two contact methods.
 
-Với điều kiện đơn giản, có thể dùng một thuộc tính kiểm tra bổ sung:
+For simple conditions, an additional check property can be used:
 
     public record DateRangeRequest(
             @NotNull LocalDate startDate,
             @NotNull LocalDate endDate) {
 
-        @AssertTrue(message = "Ngày kết thúc phải sau hoặc bằng ngày bắt đầu")
+        @AssertTrue(message = "End date must be on or after start date")
         public boolean isDateRangeValid() {
             return startDate == null
                     || endDate == null
@@ -234,17 +234,17 @@ Với điều kiện đơn giản, có thể dùng một thuộc tính kiểm tr
         }
     }
 
-Phương thức trả về true khi một trong hai trường còn thiếu để các annotation @NotNull báo lỗi riêng. Khi cả hai trường có mặt, nó kiểm tra quan hệ ngày.
+The method returns `true` when either field is missing so `@NotNull` annotations report missing-field errors separately. When both fields are present, it validates the date relationship.
 
-Với quy tắc phức tạp hơn, nên tạo class-level constraint riêng bằng @Constraint và ConstraintValidator. Validator có thể tạo lỗi gắn với một trường cụ thể hoặc lỗi cấp object. Điều này giúp thông báo hiển thị đúng vị trí hơn.
+For more complex rules, create a dedicated class-level constraint using `@Constraint` and `ConstraintValidator`. The validator can attach errors to a specific field or as an object-level error, helping messages appear in the right place.
 
-Không nên đặt quy tắc phụ thuộc cơ sở dữ liệu, quyền hoặc trạng thái hệ thống vào class-level Bean Validation. Ví dụ, kiểm tra “mã khóa học có tồn tại và còn mở đăng ký không” thuộc ca sử dụng. Bean Validation phù hợp nhất với những điều kiện cấu trúc và nhất quán của chính dữ liệu request.
+Do not put rules depending on the database, permissions, or system state into class-level Bean Validation. For example, checking "whether the course code exists and is still open for registration" belongs in the use case. Bean Validation is best suited for structural and consistency conditions of the request data itself.
 
-## 7. Xử lý validation trong Spring MVC cho biểu mẫu HTML
+## 7. Handling Validation in Spring MVC for HTML Forms
 
-Với biểu mẫu server-side, Spring MVC có thể bind dữ liệu request vào form object và chạy Bean Validation khi tham số được đánh dấu @Valid.
+For server-side forms, Spring MVC can bind request data into a form object and run Bean Validation when the parameter is annotated with `@Valid`.
 
-Ví dụ:
+Example:
 
     public record RegistrationForm(
             @NotBlank
@@ -295,28 +295,28 @@ Ví dụ:
                     form.attendeeCount());
 
             redirectAttributes.addFlashAttribute(
-                    "message", "Đăng ký thành công");
+                    "message", "Registration succeeded");
 
             return "redirect:/registrations";
         }
     }
 
-BindingResult phải đứng ngay sau tham số được đánh dấu @Valid hoặc @Validated để Controller nhận được lỗi binding và validation của đối tượng đó.
+`BindingResult` must immediately follow the parameter annotated with `@Valid` or `@Validated` so the Controller receives binding and validation errors for that object.
 
-Luồng xử lý:
+Processing flow:
 
-1. GET hiển thị form với dữ liệu ban đầu.
-2. POST bind các trường vào RegistrationForm.
-3. Spring thực hiện conversion và validation.
-4. Nếu có lỗi, Controller trả lại cùng View để hiển thị lỗi.
-5. Nếu dữ liệu hợp lệ về cấu trúc, Controller gọi use case.
-6. Khi thành công, ứng dụng chuyển hướng và hiển thị thông báo.
+1. GET displays the form with initial data.
+2. POST binds fields into `RegistrationForm`.
+3. Spring performs conversion and validation.
+4. If errors exist, the Controller returns the same View to display errors.
+5. If data is structurally valid, the Controller invokes the use case.
+6. Upon success, the application redirects and displays a notice.
 
-Lỗi conversion cũng có thể xuất hiện trong BindingResult. Ví dụ, người dùng gửi chữ vào trường số nguyên. Đây là lỗi binding, không phải lỗi nghiệp vụ.
+Conversion errors can also appear in `BindingResult`. For instance, a user submits text in an integer field. This is a binding error, not a business error.
 
-### Hiển thị lỗi trong Thymeleaf
+### Displaying Errors in Thymeleaf
 
-Một template có thể liên kết input với form object và hiển thị lỗi cạnh trường:
+A template can bind inputs to the form object and display errors next to fields:
 
     <form th:action="@{/registrations}"
           th:object="${form}"
@@ -331,31 +331,31 @@ Một template có thể liên kết input với form object và hiển thị l�
         <p id="email-error"
            th:if="${#fields.hasErrors('email')}"
            th:errors="*{email}">
-            Email không hợp lệ
+            Invalid email
         </p>
 
-        <label for="courseCode">Mã khóa học</label>
+        <label for="courseCode">Course Code</label>
         <input id="courseCode"
                type="text"
                th:field="*{courseCode}">
 
         <p th:if="${#fields.hasErrors('courseCode')}"
            th:errors="*{courseCode}">
-            Mã khóa học không hợp lệ
+            Invalid course code
         </p>
 
-        <button type="submit">Đăng ký</button>
+        <button type="submit">Register</button>
     </form>
 
-th:field giữ liên kết giữa input và form object, đồng thời hỗ trợ hiển thị lại giá trị đã nhập. th:errors hiển thị lỗi gắn với trường. Với ứng dụng dùng Spring Security và session/cookie, cần giữ CSRF protection cho form thay đổi dữ liệu theo cấu hình framework.
+`th:field` maintains the binding between the input and the form object and supports re-displaying entered values. `th:errors` displays errors attached to the field. For applications using Spring Security and sessions/cookies, keep CSRF protection enabled for state-changing forms as configured by the framework.
 
-Nên có label gắn với từng input và liên kết lỗi bằng aria-describedby hoặc cơ chế tương đương. Người dùng dùng trình đọc màn hình cần biết trường nào có lỗi và cách sửa.
+Attach a `label` to each input and link errors with `aria-describedby` or an equivalent mechanism. Screen reader users need to know which field has an error and how to fix it.
 
-## 8. Xử lý validation cho API JSON
+## 8. Handling Validation for JSON APIs
 
-Với API, request body được chuyển thành DTO bởi HTTP message converter. @Valid yêu cầu chạy Bean Validation sau khi body được parse thành công.
+For APIs, the request body is converted into a DTO by an HTTP message converter. `@Valid` triggers Bean Validation after the body is parsed successfully.
 
-Ví dụ:
+Example:
 
     @RestController
     @RequestMapping("/api/registrations")
@@ -381,13 +381,13 @@ Ví dụ:
         }
     }
 
-Nếu JSON sai cú pháp hoặc không chuyển được kiểu dữ liệu, phương thức có thể chưa được gọi. Spring thường ánh xạ lỗi đọc body thành 400 Bad Request. Nếu JSON parse thành công nhưng vi phạm annotation validation, Spring thường phát sinh MethodArgumentNotValidException cho tham số @Valid @RequestBody.
+If the JSON is syntactically invalid or types cannot be converted, the method may not be invoked at all. Spring typically maps body read errors to `400 Bad Request`. If JSON parses successfully but violates validation annotations, Spring typically raises `MethodArgumentNotValidException` for `@Valid @RequestBody` parameters.
 
-### Chuẩn hóa lỗi API
+### Standardizing API Errors
 
-Không nên để mỗi Controller tự tạo một cấu trúc lỗi khác nhau. Có thể dùng @RestControllerAdvice để ánh xạ lỗi validation thành response thống nhất.
+Do not let every Controller invent a different error structure. `@RestControllerAdvice` can map validation errors into a consistent response.
 
-Ví dụ:
+Example:
 
     public record FieldViolation(
             String field,
@@ -418,104 +418,104 @@ Ví dụ:
 
             ValidationErrorResponse body = new ValidationErrorResponse(
                     "VALIDATION_FAILED",
-                    "Dữ liệu gửi lên chưa hợp lệ",
+                    "Submitted data is invalid",
                     violations);
 
             return ResponseEntity.badRequest().body(body);
         }
     }
 
-Response có thể có dạng:
+The response may look like:
 
     {
       "code": "VALIDATION_FAILED",
-      "message": "Dữ liệu gửi lên chưa hợp lệ",
+      "message": "Submitted data is invalid",
       "violations": [
         {
           "field": "email",
-          "message": "phải là địa chỉ email hợp lệ"
+          "message": "must be a well-formed email address"
         },
         {
           "field": "attendeeCount",
-          "message": "phải nhỏ hơn hoặc bằng 4"
+          "message": "must be less than or equal to 4"
         }
       ]
     }
 
-Đây là một hợp đồng lỗi minh họa. API có thể chọn Problem Details theo RFC 9457 và thêm một trường mở rộng như violations. Điều quan trọng là status, mã lỗi, tên trường và thông điệp phải nhất quán, đồng thời không tiết lộ chi tiết nội bộ.
+This is an illustrative error contract. An API may adopt Problem Details per RFC 9457 and include an extension field like `violations`. What matters is that status codes, error codes, field names, and messages are consistent and do not reveal internal details.
 
-Với lỗi parse JSON, có thể xử lý HttpMessageNotReadableException để trả mã lỗi khác như MALFORMED_REQUEST. Với lỗi method parameter validation trong các phiên bản Spring mới, cần xem xét HandlerMethodValidationException tùy chữ ký controller và phiên bản framework. Hãy kiểm thử cả lỗi body lẫn lỗi tham số path/query.
+For JSON parse errors, `HttpMessageNotReadableException` can be handled to return another error code such as `MALFORMED_REQUEST`. For method parameter validation errors in newer Spring versions, consider `HandlerMethodValidationException` depending on controller signatures and framework version. Test both body errors and path/query parameter errors.
 
-### 400 hay 422?
+### 400 or 422?
 
-Nhiều ứng dụng dùng 400 Bad Request cho lỗi parsing và validation cấu trúc. Một số API chọn 422 Unprocessable Content cho nội dung hợp cú pháp nhưng không thỏa điều kiện xử lý theo hợp đồng. Cả hai cách cần được quy định rõ và dùng nhất quán. Đừng để client phải đoán loại lỗi qua nội dung chuỗi message.
+Many applications use `400 Bad Request` for both parsing and structural validation errors. Some APIs choose `422 Unprocessable Content` when syntax is valid but the content fails contract validation rules. Either approach must be clearly specified and used consistently. Never force clients to guess the error category by parsing message text.
 
-## 9. Chuẩn hóa dữ liệu và kiểm tra định dạng
+## 9. Data Normalization and Format Checking
 
-Validation xác định dữ liệu có đáp ứng hợp đồng hay không. Normalization chuẩn hóa cách biểu diễn dữ liệu để các giá trị tương đương được xử lý nhất quán. Hai bước này liên quan nhưng không giống nhau.
+Validation determines whether data satisfies the contract. Normalization standardizes data representation so equivalent values are processed consistently. These two steps are related but distinct.
 
-Ví dụ, tên người dùng có thể được trim khoảng trắng ở đầu và cuối. Mã định danh không phân biệt chữ hoa/thường có thể được chuẩn hóa theo quy tắc của hệ thống. Tuy nhiên, không phải trường nào cũng nên thay đổi.
+For example, user names may have leading and trailing whitespace trimmed. Case-insensitive identifiers may be normalized according to system rules. However, not every field should be altered.
 
-Một số nguyên tắc:
+Guidelines:
 
-- Xác định rõ trường nào được trim hoặc chuẩn hóa.
-- Giữ bản gốc nếu ứng dụng cần hiển thị nguyên văn.
-- Không tự động xóa ký tự có thể có ý nghĩa trong tên hoặc địa chỉ.
-- Không trim, đổi chữ hoa/thường hoặc biến đổi mật khẩu.
-- Không dùng regex quá chặt để giả định mọi tên, email hoặc số điện thoại đều theo một mẫu đơn giản.
-- Chuẩn hóa trước khi so sánh hoặc lưu theo quy tắc miền nghiệp vụ đã công bố.
-- Kiểm tra giới hạn sau khi normalization nếu giới hạn áp dụng lên giá trị chuẩn hóa.
+- Explicitly define which fields are trimmed or normalized.
+- Preserve the original value if the application needs to display it verbatim.
+- Do not automatically strip characters that may carry meaning in names or addresses.
+- Do not trim, change case, or transform passwords.
+- Do not use overly restrictive regexes assuming every name, email, or phone number fits a simple pattern.
+- Normalize before comparing or storing according to published domain rules.
+- Check length/range limits after normalization if limits apply to the normalized value.
 
-Với Unicode, một chuỗi có thể có nhiều cách mã hóa tương đương về mặt hiển thị. Nếu hệ thống so sánh định danh hoặc chống trùng, cần xác định chính sách normalization phù hợp. Không nên tùy tiện chuẩn hóa mọi nội dung văn bản vì có thể làm thay đổi ý nghĩa hoặc dữ liệu gốc.
+With Unicode, a string can have multiple visually equivalent encodings. If the system compares identifiers or prevents duplicates, define an appropriate normalization policy. Avoid blindly normalizing arbitrary prose text as it may alter meaning or original data.
 
-### Kiểm tra số điện thoại
+### Checking Phone Numbers
 
-Không nên mặc định số điện thoại chỉ có 10 chữ số hoặc luôn bắt đầu bằng một đầu số cố định. Nếu sản phẩm hỗ trợ nhiều quốc gia, hãy dùng thư viện và quy tắc phù hợp, lưu kèm mã quốc gia khi cần. Validation cấu trúc có thể kiểm tra độ dài và ký tự cho phép, còn việc số điện thoại có thực sự thuộc về người dùng cần một bước xác minh riêng.
+Do not assume phone numbers always have 10 digits or start with a fixed prefix. If the product supports multiple countries, use an appropriate library and rules, storing the country code when needed. Structural validation can check length and allowed characters, while proving a phone number actually belongs to the user requires a separate verification step.
 
-## 10. Giới hạn request và kiểm tra tệp tải lên
+## 10. Request Limits and File Upload Validation
 
-Một request có thể đúng cấu trúc nhưng quá lớn. Ranh giới HTTP cần giới hạn:
+A request may be structurally valid yet excessively large. The HTTP boundary must enforce limits on:
 
-- Tổng kích thước request body.
-- Độ dài từng trường chuỗi.
-- Số phần tử trong collection.
-- Kích thước từng tệp tải lên.
-- Số tệp trong một request.
-- Thời gian xử lý và mức độ phức tạp của các phép kiểm tra.
+- Total request body size.
+- Length of each string field.
+- Number of elements in collections.
+- Size of each uploaded file.
+- Number of files per request.
+- Processing time and complexity of validation checks.
 
-Với file upload, không chỉ dựa vào tên file hoặc Content-Type do client gửi vì những giá trị này có thể bị giả mạo. Cần kiểm tra giới hạn kích thước, phần mở rộng theo allowlist, loại nội dung thực tế bằng cách phù hợp, và quét mã độc nếu rủi ro của sản phẩm yêu cầu. Tệp nên được lưu ở vị trí không thể thực thi trực tiếp như mã ứng dụng; tên lưu trữ nên do server tạo thay vì tin tên đường dẫn client gửi.
+For file uploads, do not rely solely on client-sent filenames or `Content-Type` headers, as these can be spoofed. Enforce size limits, extension allowlists, actual content type verification by appropriate means, and malware scanning if product risk requires it. Store files in a location that cannot be directly executed as application code; generate storage filenames on the server instead of trusting client-supplied paths.
 
-Không nên đọc toàn bộ file lớn vào bộ nhớ chỉ để kiểm tra vài thuộc tính. Dùng streaming và giới hạn tài nguyên theo cấu hình server.
+Do not load entire large files into memory just to inspect a few properties. Use streaming and configure resource limits at the server level.
 
-## 11. Validation không thay thế các biện pháp bảo mật khác
+## 11. Validation Does Not Replace Other Security Controls
 
-Validation giúp giới hạn dữ liệu đầu vào nhưng không tự giải quyết mọi lỗ hổng.
+Validation narrows input data but does not automatically solve all vulnerabilities.
 
-### Chống mass assignment
+### Preventing Mass Assignment
 
-Nếu client gửi thêm trường role, ownerId, status hoặc approved, server không được tự động bind các trường đó vào entity. DTO allowlist và việc thiết lập các trường nhạy cảm từ security context hoặc quy tắc server giúp ngăn sửa dữ liệu trái phép.
+If a client sends extra fields like `role`, `ownerId`, `status`, or `approved`, the server must not automatically bind them into an entity. Allowlisted DTOs and setting sensitive fields from the security context or server rules prevent unauthorized data modification.
 
-### Chống SQL injection
+### Preventing SQL Injection
 
-Kiểm tra chuỗi đầu vào theo định dạng không thay thế prepared statement hoặc parameterized query. Không nối chuỗi request trực tiếp vào SQL. Với trường sắp xếp động, chỉ cho phép các tên cột hoặc lựa chọn đã nằm trong allowlist.
+Format validation on input strings does not replace prepared statements or parameterized queries. Never concatenate request strings directly into SQL. For dynamic sorting fields, permit only column names or choices present in an allowlist.
 
-### Chống XSS
+### Preventing XSS
 
-Một chuỗi vượt qua validation vẫn có thể chứa HTML hoặc JavaScript độc hại. Khi hiển thị lại trong View, phải escape theo đúng ngữ cảnh. Validation không phải cơ chế output encoding.
+A string that passes validation can still contain malicious HTML or JavaScript. When rendering back into a View, escape according to context. Validation is not an output encoding mechanism.
 
-### CSRF và quyền truy cập
+### CSRF and Access Control
 
-Form dùng session/cookie cần cơ chế CSRF phù hợp. Endpoint vẫn phải xác thực và phân quyền trên server. Không coi việc ẩn nút hoặc kiểm tra một trường trong form là bằng chứng người dùng được phép thực hiện thao tác.
+Forms using sessions/cookies require appropriate CSRF protection. Endpoints must still enforce authentication and authorization on the server. Do not treat hiding a button or validating a form field as proof that a user is authorized to act.
 
-### Không trả lỗi chứa dữ liệu nhạy cảm
+### Avoiding Sensitive Data in Errors
 
-Thông điệp lỗi nên nêu trường nào cần sửa và quy tắc ở mức người dùng hiểu được. Tránh trả lại nguyên giá trị nhạy cảm, token, stack trace hoặc chi tiết nội bộ. Với log server, cần tránh ghi mật khẩu, token và dữ liệu cá nhân không cần thiết.
+Error messages should state which field needs fixing and the rule in user-friendly terms. Avoid echoing back sensitive values, tokens, stack traces, or internal details. In server logs, avoid recording passwords, tokens, and unnecessary personal data.
 
-## 12. Tổ chức validation theo use case
+## 12. Organizing Validation by Use Case
 
-Một số hệ thống có các nhóm thao tác với yêu cầu khác nhau. Ví dụ, tạo tài khoản cần mật khẩu; cập nhật hồ sơ không nhất thiết yêu cầu gửi lại mật khẩu. Có thể dùng validation groups, nhưng không nên lạm dụng một DTO lớn chứa nhiều trường tùy chọn chỉ để phục vụ mọi trường hợp.
+Some systems have operation groups with differing requirements. For example, creating an account requires a password; updating a profile does not necessarily require resending the password. Validation groups can be used, though one large DTO packed with optional fields should not be overused just to serve all cases.
 
-Jakarta Bean Validation hỗ trợ group:
+Jakarta Bean Validation supports groups:
 
     public interface CreateOperation {}
     public interface UpdateOperation {}
@@ -535,23 +535,23 @@ Jakarta Bean Validation hỗ trợ group:
             String displayName) {
     }
 
-Spring có thể kích hoạt group thông qua @Validated(CreateOperation.class) hoặc group phù hợp ở endpoint. Cần lưu ý group mặc định và group sequence nếu ứng dụng dùng nhiều tầng validation.
+Spring can activate groups via `@Validated(CreateOperation.class)` or an appropriate group at the endpoint. Be mindful of the default group and group sequences when using layered validation.
 
-Nếu hai use case có hợp đồng khác nhau đáng kể, hai DTO riêng thường dễ đọc và an toàn hơn. Validation groups hữu ích khi cấu trúc dữ liệu thực sự được chia sẻ và khác biệt chỉ nằm ở một số ràng buộc.
+If two use cases have substantially different contracts, two separate DTOs are usually easier to read and safer. Validation groups are useful when the data structure is genuinely shared and differences lie only in a few constraints.
 
-### Validation phụ thuộc vào locale hoặc ngữ cảnh
+### Locale- or Context-Dependent Validation
 
-Một số thông điệp validation cần dịch theo ngôn ngữ người dùng. Có thể dùng message key trong annotation và cấu hình message source. Không nên hardcode toàn bộ thông điệp tiếng Việt vào validator nếu ứng dụng cần đa ngôn ngữ.
+Some validation messages need translation according to the user's language. Use message keys in annotations and configure a message source. Do not hardcode all messages in one language inside validators if the application requires multilingual support.
 
-Thông điệp cho người dùng nên dễ hiểu, chỉ rõ cách sửa. Mã lỗi ổn định nên được tách khỏi message để client có thể xử lý mà không phụ thuộc ngôn ngữ.
+User-facing messages should be clear and show how to fix the error. Stable error codes should be kept separate from message text so clients can handle errors independently of language.
 
-## 13. Kiểm thử validation
+## 13. Testing Validation
 
-Validation cần được kiểm thử ở hai mức: kiểm thử DTO/validator và kiểm thử HTTP endpoint.
+Validation should be tested at two levels: DTO/validator tests and HTTP endpoint tests.
 
-### Unit test cho DTO
+### Unit Testing DTOs
 
-Có thể dùng jakarta.validation.Validator để kiểm tra các constraint:
+Use `jakarta.validation.Validator` to verify constraints:
 
     @Test
     void rejectsInvalidRegistrationInput() {
@@ -573,11 +573,11 @@ Có thể dùng jakarta.validation.Validator để kiểm tra các constraint:
         }
     }
 
-Unit test này xác nhận constraint trên DTO hoạt động. Với custom validator hoặc cross-field constraint, cần kiểm thử cả trường hợp hợp lệ và không hợp lệ, gồm trường bị thiếu và các giá trị biên.
+This unit test verifies that DTO constraints are active. For custom validators or cross-field constraints, test both valid and invalid cases, including missing fields and boundary values.
 
-### Kiểm thử qua MockMvc
+### Testing with MockMvc
 
-Một endpoint API có thể được kiểm thử bằng request JSON sai:
+An API endpoint can be tested with an invalid JSON request:
 
     mockMvc.perform(post("/api/registrations")
             .contentType(MediaType.APPLICATION_JSON)
@@ -593,69 +593,69 @@ Một endpoint API có thể được kiểm thử bằng request JSON sai:
         .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
         .andExpect(jsonPath("$.violations").isArray());
 
-Với form HTML, cần kiểm tra:
+For HTML forms, verify:
 
-- Trường sai được bind vào đúng form object.
-- View được render lại thay vì gọi use case.
-- Giá trị hợp lệ mà người dùng đã nhập được giữ lại.
-- Lỗi xuất hiện cạnh trường tương ứng.
-- Request thành công gọi use case và chuyển hướng theo thiết kế.
+- Invalid fields bind to the right form object.
+- The View is re-rendered instead of invoking the use case.
+- Valid values entered by the user are preserved.
+- Errors appear next to the corresponding fields.
+- Valid requests invoke the use case and redirect as designed.
 
-### Các trường hợp biên nên có
+### Boundary Cases to Cover
 
-| Dữ liệu | Trường hợp cần kiểm tra |
+| Data | Cases to Test |
 |---|---|
-| Chuỗi | null, rỗng, chỉ có khoảng trắng, đúng giới hạn, vượt giới hạn, Unicode |
-| Số | thiếu, sai kiểu, âm, 0, giá trị tối thiểu/tối đa, vượt giới hạn |
-| Ngày giờ | sai định dạng, thiếu, quá khứ/tương lai, biên múi giờ |
-| Collection | rỗng, một phần tử, tối đa, vượt tối đa, phần tử null, trùng lặp |
-| Object lồng nhau | thiếu object, thiếu trường con, trường con sai |
-| JSON | sai cú pháp, sai kiểu, thiếu trường, trường lạ theo chính sách |
-| Quyền | ID hợp lệ nhưng người gọi không có quyền trên tài nguyên |
+| Strings | `null`, empty, whitespace-only, exact limit, over limit, Unicode |
+| Numbers | Missing, wrong type, negative, `0`, min/max boundary, out of range |
+| Dates/times | Wrong format, missing, past/future, time zone boundaries |
+| Collections | Empty, single item, maximum, over maximum, `null` element, duplicates |
+| Nested objects | Missing object, missing child field, invalid child field |
+| JSON | Malformed syntax, wrong type, missing field, unknown field per policy |
+| Permissions | Valid ID, but caller lacks permission on the resource |
 
-Không chỉ kiểm thử trường hợp sai. Cần có trường hợp hợp lệ sát giới hạn để tránh validator từ chối nhầm dữ liệu được phép.
+Do not test only invalid cases. Include valid cases right at the boundary to avoid rejecting permitted inputs accidentally.
 
-## 14. Dấu hiệu validation đang đặt sai chỗ
+## 14. Signs Validation Is in the Wrong Place
 
-Hãy xem xét thiết kế lại khi:
+Consider refactoring when:
 
-- Template chứa nhiều biểu thức kiểm tra định dạng hoặc giới hạn dữ liệu.
-- Controller tự viết các chuỗi if lặp lại để kiểm tra mọi trường.
-- Entity được bind trực tiếp từ request body.
-- Một validator truy vấn database để quyết định quy tắc nghiệp vụ.
-- Client-side validation là nơi duy nhất kiểm tra đầu vào.
-- Lỗi validation được trả bằng một cấu trúc khác nhau ở từng endpoint.
-- Một request có thể gửi collection hoặc file không giới hạn.
-- Thông điệp lỗi tiết lộ dữ liệu nội bộ hoặc gây khó hiểu cho người dùng.
-- Validation và phân quyền bị gộp thành một điều kiện duy nhất.
+- Templates contain many expressions checking formats or data limits.
+- Controllers manually write repetitive `if` chains to validate every field.
+- Persistence entities are bound directly from request bodies.
+- A validator queries the database to decide business rules.
+- Client-side validation is the only place checking input.
+- Validation errors are returned in different formats across endpoints.
+- A single request can send unbounded collections or files.
+- Error messages leak internal data or confuse users.
+- Validation and authorization are merged into a single condition.
 
-Một cách refactor:
+A refactoring approach:
 
-1. Liệt kê trường đầu vào và giới hạn của từng trường theo hợp đồng.
-2. Tạo request DTO/form object chỉ gồm các trường được phép gửi.
-3. Chuyển ràng buộc cấu trúc thành Bean Validation hoặc validator phù hợp.
-4. Chuyển điều kiện nghiệp vụ sang application/domain layer.
-5. Chuẩn hóa cách ánh xạ lỗi cho HTML và JSON.
-6. Bổ sung giới hạn request, collection và file ở tầng HTTP.
-7. Viết test cho DTO, endpoint và các trường hợp biên.
+1. List input fields and limits per contract.
+2. Create a request DTO / form object containing only allowed fields.
+3. Convert structural constraints into Bean Validation or appropriate validators.
+4. Move business conditions to the application/domain layer.
+5. Standardize error mapping for HTML and JSON.
+6. Add request, collection, and file limits at the HTTP layer.
+7. Write tests for DTOs, endpoints, and boundary cases.
 
-## 15. Quy trình thiết kế kiểm tra tại ranh giới giao diện
+## 15. Boundary Validation Design Process
 
-Khi xây dựng một biểu mẫu hoặc endpoint mới, có thể đi theo trình tự:
+When building a new form or endpoint, follow this sequence:
 
-1. Xác định client và mục đích của request: form HTML, API JSON hay một giao diện khác.
-2. Liệt kê trường bắt buộc, kiểu dữ liệu, độ dài, miền giá trị và quy ước null.
-3. Tạo DTO/form object theo allowlist, không bind entity lưu trữ.
-4. Xác định bước parsing/binding và các lỗi chuyển đổi có thể xảy ra.
-5. Thêm constraint cho trường đơn, object lồng nhau và collection.
-6. Xác định quy tắc phụ thuộc nhiều trường; dùng class-level validator khi phù hợp.
-7. Đưa quy tắc nghiệp vụ và phân quyền về lớp chịu trách nhiệm tương ứng.
-8. Chọn cách trả lỗi phù hợp với HTML hoặc API và bảo đảm thông điệp dễ hiểu.
-9. Giới hạn kích thước request, chuỗi, danh sách và tệp.
-10. Kiểm thử dữ liệu hợp lệ, không hợp lệ, trường hợp biên và quyền truy cập.
+1. Identify the client and request purpose: HTML form, JSON API, or another interface.
+2. List required fields, types, lengths, value ranges, and `null` conventions.
+3. Create an allowlisted DTO/form object; do not bind persistence entities.
+4. Identify the parsing/binding step and possible conversion errors.
+5. Add constraints for single fields, nested objects, and collections.
+6. Identify multi-field dependent rules; use a class-level validator when appropriate.
+7. Place business rules and authorization in their responsible layers.
+8. Choose an error response style suitable for HTML or API and ensure clear messages.
+9. Limit request size, strings, lists, and files.
+10. Test valid data, invalid data, boundary cases, and access control.
 
-## Kết luận
+## Conclusion
 
-Kiểm tra cấu trúc dữ liệu tại ranh giới giao diện giúp ứng dụng chỉ tiếp nhận những request phù hợp với hợp đồng đã công bố. Parsing/binding chuyển dữ liệu thô thành kiểu có thể xử lý; validation kiểm tra trường bắt buộc, định dạng, độ dài, miền giá trị và cấu trúc lồng nhau. Các quy tắc phụ thuộc trạng thái nghiệp vụ và quyền truy cập cần được kiểm tra ở application/domain và security layer.
+Validating data structure at the interface boundary ensures the application only accepts requests matching its published contract. Parsing/binding transforms raw data into processable types; validation checks required fields, formats, lengths, ranges, and nested structures. Rules depending on business state and access permissions must be checked in the application/domain and security layers.
 
-Trong MVC, Controller phối hợp binding và validation, sau đó gọi use case khi dữ liệu ở ranh giới hợp lệ. DTO giới hạn trường client được phép gửi; View hoặc API response trình bày lỗi theo cách dễ hiểu. Kết hợp kiểm tra phía client để cải thiện trải nghiệm với kiểm tra phía server để bảo vệ ứng dụng giúp dữ liệu đi vào các lớp bên trong có cấu trúc rõ ràng và đáng tin cậy hơn.
+In MVC, the Controller coordinates binding and validation, then invokes the use case once boundary data is valid. DTOs restrict which fields clients may send; Views or API responses present errors clearly. Combining client-side checks for better UX with server-side checks to protect the application keeps data entering inner layers structured and reliable.

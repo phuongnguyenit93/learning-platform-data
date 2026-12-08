@@ -1,49 +1,49 @@
-# Lập lịch tác vụ, hàng đợi trì hoãn và giới hạn đúng giờ với Redis
+# Task Scheduling, Delayed Queues, and Timeliness Bounds with Redis
 
-## 1. Tình huống thực tế và mục tiêu bài học
+## 1. Real-World Scenarios and Lesson Objectives
 
-Một ứng dụng thương mại điện tử sử dụng Redis cùng Java/Spring cần thực hiện những công việc không nên chạy ngay khi nhận yêu cầu:
+An e-commerce application using Redis with Java/Spring needs to execute tasks that should not run immediately upon request arrival:
 
-- Sau khi tạo đơn chưa thanh toán, **15 phút sau** phải kiểm tra trạng thái và hủy giữ chỗ nếu vẫn chưa thanh toán.
-- Khi gọi dịch vụ email thất bại, hệ thống cần **thử lại sau 30 giây, 2 phút, 10 phút**, thay vì retry liên tục.
-- Mỗi sáng lúc **08:00 theo múi giờ nghiệp vụ**, ứng dụng tạo một đợt nhắc nhở.
-- Yêu cầu gửi mã OTP có thời hạn **trước 10:05**; sau thời điểm đó, gửi mã chậm không còn ý nghĩa.
-- Hệ thống muốn 99,9% tác vụ được bắt đầu **không muộn hơn 2 giây** sau mốc đã hẹn, đồng thời phải phát hiện các tác vụ không đạt yêu cầu.
+- After creating an unpaid order, **15 minutes later** it must check status and release the reservation if still unpaid.
+- When calling an email service fails, the system must **retry after 30 seconds, 2 minutes, and 10 minutes** instead of hammering retries continuously.
+- Every morning at **08:00 in the business time zone**, the application generates a batch of reminders.
+- An OTP request expires **before 10:05**; delivering a code late past that point makes no sense.
+- The system wants 99.9% of tasks to start **no later than 2 seconds** after their scheduled time, while detecting tasks that miss that mark.
 
-Các trường hợp này có ba khái niệm khác nhau:
+These cases involve three distinct concepts:
 
-1. **Lập lịch (scheduling):** xác định công việc nào được phép khởi chạy và từ khi nào.
-2. **Hàng đợi trì hoãn (delayed queue):** giữ công việc chờ tới mốc thời gian rồi chuyển vào luồng xử lý.
-3. **Giới hạn đúng giờ (deadline và timeliness SLO):** định nghĩa muộn bao nhiêu thì coi là vi phạm, hoặc công việc phải bị từ chối/hủy sau thời hạn nào.
+1. **Scheduling:** determining which task is eligible to run and starting when.
+2. **Delayed queue:** holding work until a target timestamp, then moving it into the active processing flow.
+3. **Timeliness bounds (deadlines and timeliness SLOs):** defining how late constitutes a violation, or after what cutoff a task must be rejected/canceled.
 
-Redis phù hợp để xây dựng các mẫu này với **Sorted Set**, **Streams**, **Lua/Redis Functions**, String có TTL và các phép cập nhật nguyên tử. Tuy nhiên, **Redis không phải bộ định thời thời gian thực**: không có bảo đảm mọi lệnh được kích hoạt đúng từng mili giây khi máy chủ quá tải, mạng lỗi hoặc hệ thống failover. Muốn đảm bảo ý nghĩa nghiệp vụ, cần phân biệt thời điểm tới hạn, thời gian bắt đầu thực tế, giới hạn thực thi và cơ chế phục hồi.
+Redis supports building these patterns via **Sorted Sets**, **Streams**, **Lua/Redis Functions**, Strings with TTL, and atomic updates. However, **Redis is not a real-time timer**: there is no guarantee every task triggers to the exact millisecond under server overload, network faults, or failover. To preserve business semantics, separate due timestamps, actual start times, execution limits, and recovery mechanisms.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Biểu diễn lịch bằng Sorted Set với điểm số là Unix timestamp; không dùng TTL của key như một lịch tác vụ chính xác.
-- Chuyển phần tử tới hạn vào Redis Stream một cách nguyên tử theo giới hạn của Redis, rồi cho consumer xử lý và xác nhận.
-- Thiết kế retry, exponential backoff, dead-letter, chống xử lý lặp và thu hồi tác vụ.
-- Phân tích cửa sổ lỗi giữa database, Redis, worker và dịch vụ bên ngoài.
-- Xây dựng hệ thống đo **schedule lag**, deadline miss, pending entries, consumer lag và kiểm thử tải/failover.
+- Represent schedules using Sorted Sets scored by Unix timestamps, rather than relying on key TTLs as exact schedulers.
+- Move due items into a Redis Stream atomically within Redis's guarantees, then consume and acknowledge them.
+- Design retries, exponential backoff, dead-letter handling, deduplication, and task cancellation.
+- Analyze failure windows across the database, Redis, workers, and external services.
+- Instrument **schedule lag**, deadline misses, pending entries, consumer lag, and run load/failover tests.
 
-Phạm vi thuộc module `DATABASE_ENGINE_KEY_VALUE_REDIS`, sử dụng các tính năng Redis liên quan đến Sorted Set, Stream, TTL, giao dịch, replication, clustering và Java client. Ví dụ chạy ở Redis thử nghiệm `127.0.0.1:6380`; đường dẫn, tên queue và thông số là minh họa, không phải cấu hình được đề xuất nguyên xi cho production.
+Scope falls under the `DATABASE_ENGINE_KEY_VALUE_REDIS` module, using Redis Sorted Sets, Streams, TTL, transactions, replication, clustering, and Java clients. Examples run against test Redis `127.0.0.1:6380`; paths, queue names, and numbers are illustrative, not copy-paste production settings.
 
-## 2. Ngữ nghĩa thời gian cần thống nhất
+## 2. Time Semantics to Align On
 
-Một tác vụ thường có các mốc sau:
+A scheduled task typically tracks these timestamps:
 
-| Tên | Ý nghĩa | Ví dụ |
+| Name | Meaning | Example |
 | --- | --- | --- |
-| `createdAt` | Thời điểm tác vụ được tạo | Đơn hàng tạo lúc 10:00 |
-| `dueAt` / `notBefore` | Mốc **sớm nhất** tác vụ được phép khởi chạy | Hủy giữ chỗ **từ** 10:15 |
-| `startedAt` | Thời điểm worker thực sự bắt đầu xử lý | Worker nhận việc lúc 10:15:01.2 |
-| `finishedAt` | Thời điểm có kết quả cuối cùng | Kiểm tra và cập nhật DB xong lúc 10:15:02.6 |
-| `latestStartAt` | Hạn muộn nhất còn hữu ích để **bắt đầu** | Phải bắt đầu gửi OTP trước 10:05 |
-| `latestFinishAt` | Hạn muộn nhất cần **hoàn thành** | Phải hoàn tất đối soát trước 11:00 |
-| `attempt` | Số lần thử để thành công | Lần 2 sau timeout |
-| `leaseUntil` | Thời hạn quyền xử lý hiện tại của worker | Worker mất kết nối quá lâu sẽ bị coi là hết lease |
+| `createdAt` | When the task was created | Order created at 10:00 |
+| `dueAt` / `notBefore` | **Earliest** instant the task is eligible to run | Cancel hold **from** 10:15 |
+| `startedAt` | When a worker actually began processing | Worker picked up job at 10:15:01.2 |
+| `finishedAt` | When a final outcome was reached | DB checked and updated at 10:15:02.6 |
+| `latestStartAt` | Latest cutoff where **starting** is still useful | Must begin sending OTP before 10:05 |
+| `latestFinishAt` | Latest cutoff to **complete** work | Must finish reconciliation before 11:00 |
+| `attempt` | Attempt count toward success | Attempt 2 after timeout |
+| `leaseUntil` | Expiration of the current worker's processing right | Disconnected worker loses lease after this limit |
 
-Cần đo riêng:
+Measure these separately:
 
 \[
 \begin{aligned}
@@ -53,52 +53,52 @@ Cần đo riêng:
 \end{aligned}
 \]
 
-Một tác vụ bắt đầu trước `latestStartAt` vẫn có thể trễ `latestFinishAt`. Do đó, “thực hiện đúng giờ” không nên chỉ đo bằng số lần `ZPOPMIN` hoặc `XREADGROUP` trả kết quả. Ví dụ **SLO minh họa**: “Trong mọi cửa sổ 30 ngày, 99,9% job hợp lệ bắt đầu trong 2.000 ms kể từ `dueAt`; không gửi thông báo sau `latestStartAt`; mọi job vi phạm đều được ghi nhận và đối soát.” Cần định nghĩa rõ tập job áp dụng, thời gian quan sát, cách tính khi Redis/worker mất kết nối và chính sách loại trừ sự cố được phê duyệt.
+A task starting before `latestStartAt` can still miss `latestFinishAt`. Thus, "on-time execution" should not be measured merely by `ZPOPMIN` or `XREADGROUP` counts. Illustrative **example SLO**: "In any 30-day window, 99.9% of eligible jobs start within 2,000 ms of `dueAt`; never send notifications past `latestStartAt`; every violated job is logged and reconciled." Clearly specify eligible jobs, observation window, outage accounting, and approved incident exclusions.
 
-### UTC, múi giờ nghiệp vụ và DST
+### UTC, Business Time Zones, and DST
 
-Lưu **thời điểm thực thi một lần** dưới dạng Unix epoch milliseconds (UTC), ví dụ một số nguyên dùng làm score trong Sorted Set. Unix timestamp đo một **instant** nên tránh nhập nhằng múi giờ trong hàng đợi.
+Store **one-off execution instants** as Unix epoch milliseconds (UTC), e.g., integers stored as Sorted Set scores. Unix timestamps measure an exact **instant**, avoiding time-zone ambiguity inside queues.
 
-Lịch lặp “08:00 mỗi ngày tại `Asia/Ho_Chi_Minh`” phải được tính từ **ngày, giờ và múi giờ nghiệp vụ**, rồi chuyển từng lần chạy thành một instant UTC. Với các múi giờ có daylight saving time (DST), một giờ địa phương có thể bị bỏ qua hoặc lặp hai lần. Chính sách cho lịch bị trùng/mất giờ phải được quyết định ở tầng ứng dụng. Không giả định “chạy sau mỗi 24 giờ” luôn tương đương “08:00 mỗi ngày theo địa phương”.
+A recurring schedule like "08:00 daily in `Asia/Ho_Chi_Minh`" must be computed from **date, time of day, and business time zone**, then converted per occurrence into a UTC instant. In time zones observing daylight saving time (DST), a local hour can be skipped or occur twice. Application rules must decide how to handle skipped/duplicated hours. Never assume "run every 24 hours" always equals "08:00 local time every day."
 
-`dueAt` không đồng nghĩa TTL: nếu phần tử nằm trong Sorted Set, nó chỉ tới hạn khi scheduler quan sát score và chuyển trạng thái. Bản thân Redis **không tự lấy phần tử khỏi Sorted Set đúng tại score đó**.
+`dueAt` is not TTL: an item sitting in a Sorted Set becomes due only when a scheduler observes its score and transitions state. Redis itself **never pops items out of a Sorted Set automatically at their score timestamp**.
 
-## 3. Chọn kiến trúc theo độ bền và mức chấp nhận trễ
+## 3. Choosing Architecture by Durability and Latency Tolerance
 
-| Cách làm | Phù hợp với | Giới hạn cần hiểu |
+| Approach | Suited For | Limitations to Understand |
 | --- | --- | --- |
-| Job scheduler của ứng dụng + database | Lịch định kỳ quan trọng, yêu cầu bền vững và truy vết | Phải thiết kế đồng bộ giữa scheduler instance, locking và giao việc |
-| Redis Sorted Set làm delayed queue | Nhiều job ngắn, cần truy xuất job tới hạn nhanh, độ trễ chấp nhận được | ZSET lưu thứ tự, **không** có ACK/pending/retry |
-| Redis Stream + consumer group | Xử lý job đã sẵn sàng, phân tải worker, có pending và ACK | Stream không tự kích hoạt theo `dueAt` |
-| **ZSET + Stream** | Cần trì hoãn trước khi giao tới worker có ACK | Phải di chuyển an toàn, chống trùng và đo backlog |
-| Database job table + Redis ZSET/Stream | Tác vụ quan trọng, không được mất sau Redis restart/failover | Cần outbox/reconciliation và trạng thái trong DB |
-| Nền tảng scheduler/queue chuyên dụng | Lịch phức tạp, SLA nghiêm, điều phối retry và observability sẵn có | Thêm hạ tầng, cần so sánh tính năng/cam kết theo triển khai |
+| Application job scheduler + database | Critical recurring schedules needing durability and auditability | Must coordinate multiple scheduler instances, locking, and dispatch |
+| Redis Sorted Set as delayed queue | Many short jobs needing fast due-item lookup with tolerable lag | ZSET orders items; **lacks** ACKs/pending/retries |
+| Redis Stream + consumer group | Processing ready jobs, load-balancing workers, pending tracking & ACKs | Streams do not trigger automatically at `dueAt` |
+| **ZSET + Stream** | Delaying jobs before handing off to ACKed workers | Must move safely, deduplicate, and monitor backlog |
+| Database job table + Redis ZSET/Stream | Critical tasks that must survive Redis restarts/failovers | Needs outbox/reconciliation and DB-backed state |
+| Dedicated scheduler/queue platform | Complex schedules, strict SLAs, built-in retry/observability | Extra infrastructure; compare semantics per deployment |
 
-Với tác vụ thanh toán, hoàn kho, gia hạn quyền hoặc sự kiện duy nhất **không được phép mất**, Redis có thể làm bộ tăng tốc lập lịch và giao việc, nhưng nên giữ **bản ghi job bền vững và trạng thái cuối** tại database hoặc nền tảng queue bảo đảm phù hợp.
+For payments, inventory release, entitlement renewals, or unique events **that must not be lost**, Redis can accelerate scheduling and dispatch while **durable job records and final states** stay in a database or suitably durable queue platform.
 
-Sơ đồ kiến trúc:
+Architecture diagram:
 
 ```mermaid
 flowchart LR
-    A[API hoặc event nghiệp vụ] --> B[DB transaction và job record]
+    A[API or business event] --> B[DB transaction and job record]
     B --> C[Outbox publisher]
     C --> D[Redis ZSET: dueAt]
     D --> E[Scheduler poll + Lua]
     E --> F[Redis Stream: ready]
     F --> G[Consumer group: workers]
-    G --> H[DB CAS, kiểm tra deadline và thực thi]
+    G --> H[DB CAS, deadline check, and execution]
     H --> I[ACK / retry / DLQ]
     I --> B
-    J[Metrics và reconciliation] --> B
+    J[Metrics and reconciliation] --> B
     J --> D
     J --> F
 ```
 
-Đối với demo thuần Redis có thể bỏ DB/outbox, nhưng khi đó job có thể mất theo các rủi ro persistence/failover của Redis; cần ghi rõ đây là **giới hạn kiến trúc**.
+Pure Redis demos can omit the DB/outbox, yet jobs can then be lost under Redis persistence/failover risks; document that clearly as an **architectural limit**.
 
-## 4. Mẫu Sorted Set: score là thời điểm được phép chạy
+## 4. Sorted Set Pattern: Score as Earliest Eligible Time
 
-Sorted Set gồm **member duy nhất** và **score số thực**. Ta dùng:
+A Sorted Set holds **unique members** paired with **floating-point scores**. We store:
 
 ```text
 dq:{billing}:due    (Sorted Set)
@@ -107,37 +107,37 @@ dq:{billing}:due    (Sorted Set)
   job-003  -> dueAtMs
 ```
 
-Điểm số Unix milliseconds hiện nay nằm trong miền số nguyên được IEEE-754 double biểu diễn chính xác (nhỏ hơn `2^53`), phù hợp làm score. Member là **ID của một lần chạy cụ thể**, không nên chứa payload nhạy cảm. Metadata như `deadline`, phiên bản và trạng thái nên ở database/job store hoặc cấu trúc riêng có chính sách lưu bền rõ ràng.
+Current Unix millisecond timestamps sit well inside the exact integer range of IEEE-754 doubles (under `2^53`), making them suitable scores. Members should be **the ID of a specific execution**, avoiding sensitive payloads. Metadata like `deadline`, version, and status belong in the database/job store or a separate structure with explicit durability rules.
 
-### 4.1. Xếp lịch và đọc phần tử đến hạn
+### 4.1. Scheduling and Reading Due Items
 
-Lệnh dưới dùng mốc `1893456000000` (2030-01-01T00:00:00Z) để minh họa cú pháp:
+Commands below use `1893456000000` (2030-01-01T00:00:00Z) to illustrate syntax:
 
 ```bash
-# Redis riêng để thử nghiệm, không dùng queue production.
+# Dedicated test Redis; never touch production queues.
 redis-cli -p 6380 ZADD 'dq:{billing}:due' NX 1893456000000 job-001
 redis-cli -p 6380 ZSCORE 'dq:{billing}:due' job-001
 redis-cli -p 6380 ZRANGE 'dq:{billing}:due' 0 -1 WITHSCORES
 
-# Khi nowMs >= dueAtMs, query đến hạn theo score.
-# Ví dụ số cố định chỉ để diễn giải, không thay cho đồng hồ runtime.
+# Once nowMs >= dueAtMs, query due items by score.
+# Fixed number is only for illustration, never hardcode instead of runtime clock.
 redis-cli -p 6380 ZRANGE 'dq:{billing}:due' '-inf' 1893456000000 \
   BYSCORE LIMIT 0 10
 ```
 
-Các lệnh:
+Commands:
 
-- `ZADD key NX score member`: chỉ tạo nếu member chưa tồn tại; thích hợp để tránh xếp cùng một `jobId` hai lần trong ZSET.
-- `ZADD key XX score member`: chỉ cập nhật score của member đã tồn tại; có thể dùng cho reschedule nếu trạng thái ở nguồn cho phép.
-- `ZSCORE`: xem mốc dự kiến của job.
-- `ZRANGE key -inf nowMs BYSCORE LIMIT 0 N`: đọc tối đa N job tới hạn, theo score tăng dần (Redis 6.2+). Trên phiên bản cũ dùng cú pháp `ZRANGEBYSCORE` tương đương.
-- `ZCARD`/`ZCOUNT`: số job chờ và số job đến hạn.
+- `ZADD key NX score member`: adds only if member is absent; helps prevent scheduling the same `jobId` twice in the ZSET.
+- `ZADD key XX score member`: updates score only for existing members; useful for rescheduling when source state permits.
+- `ZSCORE`: inspect a job's scheduled timestamp.
+- `ZRANGE key -inf nowMs BYSCORE LIMIT 0 N`: read up to N due jobs in ascending score order (Redis 6.2+). Older versions use `ZRANGEBYSCORE`.
+- `ZCARD`/`ZCOUNT`: total queued jobs and currently due jobs.
 
-**Không sử dụng `ZPOPMIN` một mình để chạy job đến hạn.** Lệnh này lấy và xóa phần tử có score thấp nhất **ngay cả khi score còn ở tương lai**. Nếu pop xong mới kiểm tra `dueAt` và worker chết trước khi thêm lại, job bị mất. Cũng không dùng chuỗi rời `ZRANGE → ZREM → xử lý` khi nhiều scheduler có thể chạy đồng thời: nếu không có điều phối, cùng một job có thể được nhiều worker nhận hoặc bị mất sau khi xóa.
+**Never use `ZPOPMIN` alone to run due jobs.** It pops the lowest-scored member **even if its score is still in the future**. Popping first, checking `dueAt`, and crashing before re-inserting loses the job. Also never use separate `ZRANGE → ZREM → process` across concurrent schedulers: without coordination, multiple workers can pick up the same job or lose it after deletion.
 
-### 4.2. Thời điểm gửi việc phải dựa trên đồng hồ có kiểm soát
+### 4.2. Dispatch Timing Must Rely on Controlled Clocks
 
-Nhiều ứng dụng chạy ở các host có thể chênh lệch đồng hồ. Khi poll ZSET, có thể lấy `TIME` từ Redis để dùng một mốc chung **trong phạm vi Redis node**. `TIME` trả Unix seconds và microseconds; phải chuyển sang milliseconds đúng cách:
+Application hosts can suffer clock drift. When polling the ZSET, reading Redis `TIME` provides a shared clock **within the Redis node**. `TIME` returns Unix seconds and microseconds; convert properly to milliseconds:
 
 ```lua
 local t = redis.call("TIME")
@@ -146,28 +146,28 @@ local nowMs = tonumber(t[1]) * 1000
 return nowMs
 ```
 
-Redis TIME vẫn phụ thuộc đồng hồ hệ điều hành của node; failover sang node có clock khác có thể làm thay đổi thời điểm các job được coi là đến hạn. Đồng bộ NTP, giám sát clock offset và dùng ranh giới ở database khi cần thời hạn nghiệp vụ chính xác. Với quy trình đòi hỏi không chạy sớm, worker nên kiểm tra lại mốc `dueAt` theo **nguồn thời gian có thẩm quyền** trước tác dụng phụ.
+Redis `TIME` still depends on the node's OS clock; failing over to a node with a skewed clock shifts when jobs appear due. Use NTP sync, clock-offset monitoring, and DB boundaries for strict business deadlines. When processes must never run early, workers should re-check `dueAt` against an **authoritative time source** before causing side effects.
 
-## 5. Chuyển từ hàng đợi trì hoãn sang hàng đợi sẵn sàng
+## 5. Moving from Delayed Queue to Ready Queue
 
-Mục tiêu là tách hai trách nhiệm:
+Goal: separate two responsibilities:
 
-- **ZSET** giữ ID và mốc tới hạn; một scheduler duyệt lô những job có `dueAt <= now`.
-- **Stream** giữ các thông điệp đã sẵn sàng, giao qua consumer group, theo dõi pending và xác nhận hoàn tất.
+- **ZSET** holds IDs and due timestamps; a scheduler polls batches where `dueAt <= now`.
+- **Stream** holds ready messages delivered via consumer groups with pending tracking and ACKs.
 
-Redis hỗ trợ Lua script thực thi không bị xen ngang bởi lệnh khác trên **cùng instance**. Các key script dùng trong Redis Cluster phải thuộc cùng hash slot. Ví dụ:
+Redis Lua scripts run without other commands interleaving on **the same instance**. In Redis Cluster, keys touched by a script must share a hash slot. Example:
 
 ```text
 dq:{billing}:due      # Redis Sorted Set
 dq:{billing}:ready    # Redis Stream
 ```
 
-### 5.1. Lua: chuyển một lô job đến hạn
+### 5.1. Lua: Moving a Batch of Due Jobs
 
 ```lua
 -- KEYS[1] = dq:{billing}:due      (Sorted Set)
 -- KEYS[2] = dq:{billing}:ready    (Stream)
--- ARGV[1] = số job tối đa mỗi lần chuyển, ví dụ 100
+-- ARGV[1] = max jobs per batch, e.g., 100
 local batch = tonumber(ARGV[1])
 if not batch or batch < 1 or batch > 1000 then
     return redis.error_reply("invalid batch")
@@ -184,7 +184,7 @@ local moved = 0
 for _, jobId in ipairs(dueIds) do
     local score = redis.call("ZSCORE", KEYS[1], jobId)
     if score then
-        -- Ghi vào Stream TRƯỚC khi xóa khỏi ZSET.
+        -- Write to Stream BEFORE removing from ZSET.
         redis.call("XADD", KEYS[2], "*",
             "jobId", jobId, "dueAtMs", score)
         redis.call("ZREM", KEYS[1], jobId)
@@ -194,45 +194,45 @@ end
 return moved
 ```
 
-Ở điều kiện hoạt động bình thường, một scheduler đang chạy script sẽ không bị scheduler khác xen ngang; job được đưa sang Stream rồi mới bị xóa khỏi Sorted Set. **Thứ tự `XADD → ZREM` được chọn có chủ đích**: nếu `XADD` thất bại do lỗi cấp phát bộ nhớ, job vẫn còn trong ZSET; nếu đã `XADD` nhưng `ZREM` không hoàn tất vì một lỗi runtime hiếm gặp, job có thể xuất hiện ở cả hai nơi và được giao trùng. Worker cần idempotency.
+Under normal conditions, one scheduler running the script cannot be interleaved by another; jobs enter the Stream before leaving the Sorted Set. **The `XADD → ZREM` order is intentional**: if `XADD` fails due to OOM, the job remains in the ZSET; if `XADD` succeeds yet `ZREM` fails on a rare runtime error, the job appears in both places and gets delivered twice. Workers need idempotency.
 
-**Ranh giới của tính nguyên tử:** Lua chặn xen ngang giữa các lệnh Redis, nhưng **không cung cấp rollback tự động** khi script xảy ra lỗi sau một lệnh ghi thành công. Cũng không cung cấp giao dịch nguyên tử với database, SMTP, HTTP API hay broker ngoài Redis. Một quá trình Redis crash/failover có thể làm mất thay đổi chưa được ghi bền vững hoặc chưa đến replica. Vì vậy, script này giúp giảm race và ưu tiên tránh mất việc trong phạm vi Redis, **không thể tuyên bố exactly-once toàn hệ thống**.
+**Atomicity boundary:** Lua prevents interleaving between Redis commands, yet **does not automatically roll back** earlier writes if a mid-script error occurs. Nor does it span atomic transactions across databases, SMTP, HTTP APIs, or external brokers. A Redis crash/failover can drop unpersisted or unreplicated writes. Therefore, this script reduces races and favors avoiding lost jobs within Redis, **without claiming system-wide exactly-once execution**.
 
-Nếu job cần hủy/đổi lịch khi scheduler đang chuyển:
+If a job is canceled or rescheduled while the scheduler moves it:
 
-- Việc xóa/reschedule trên ZSET phải phối hợp với trạng thái/version trong job store.
-- Sau khi đã đưa vào Stream, chỉ xóa ZSET không thể “thu hồi” message. Worker cần xác minh lại trạng thái `CANCELLED`, `scheduledVersion` và deadline từ nguồn trước khi thực thi.
-- Không tái dùng một `jobId` cho nhiều lịch chạy khác nhau; tạo `executionId`/`generation` riêng để phân biệt lần thực thi.
+- Removing/rescheduling in the ZSET must coordinate with status/version in the job store.
+- Once added to the Stream, deleting from the ZSET cannot "recall" the message. Workers must re-verify `CANCELLED` status, `scheduledVersion`, and deadlines at the source before running.
+- Never reuse one `jobId` across multiple scheduled runs; issue distinct `executionId`/`generation` values per run.
 
-### 5.2. Tại sao không dùng key expiry notification làm scheduler?
+### 5.2. Why Not Use Key Expiry Notifications as a Scheduler?
 
-Một cách làm dễ bị hấp dẫn:
+An appealing but flawed pattern:
 
 ```text
 SET scheduled:job-001 payload EX 900
 SUBSCRIBE __keyevent@0__:expired
 ```
 
-Nhưng sự kiện keyspace notifications sử dụng ngữ nghĩa Pub/Sub, không phải hàng đợi bền vững. Khi subscriber mất kết nối, sự kiện có thể bị mất; khi Redis restart, trạng thái có thể thay đổi; sự kiện hết hạn **không nhất thiết được phát đúng lúc đồng hồ tới hạn**, vì Redis xóa key khi quá trình expiration xử lý. Không dùng cách này làm nguồn kích hoạt duy nhất cho thanh toán, hoàn kho, hết hạn hợp đồng hoặc công việc có deadline nghiêm ngặt.
+Keyspace notifications use Pub/Sub semantics, not a durable queue. Disconnected subscribers miss events; Redis restarts alter state; expiration events **do not fire at the exact instant TTL hits zero**, since Redis deletes keys when active/passive expiration runs. Never rely on this as the sole trigger for payments, inventory release, contract expiration, or strict-deadline jobs.
 
-TTL nên dùng để **dọn metadata/idempotency sau thời gian giữ cần thiết**, còn due timestamp, ready queue và trạng thái job cần được quản lý riêng.
+Use TTL to **clean up metadata/idempotency markers after retention expires**, while managing due timestamps, ready queues, and job states explicitly.
 
-## 6. Stream và consumer group: giao việc, pending và ACK
+## 6. Streams and Consumer Groups: Dispatch, Pending, and ACK
 
-Sau khi scheduler chuyển job vào Stream, tạo consumer group trước khi có message hoặc đặt cách đọc tồn đọng phù hợp:
+Once the scheduler moves jobs into the Stream, create the consumer group ahead of messages or choose the proper initial read offset:
 
 ```bash
-# Ví dụ Redis thử nghiệm 6380; tạo group tại ID 0 để có thể đọc lịch sử.
+# Test Redis 6380; create group at ID 0 so existing history can be read.
 redis-cli -p 6380 XGROUP CREATE 'dq:{billing}:ready' billing-workers 0 MKSTREAM
 
-# Worker w1 đọc các message chưa giao cho consumer trong group.
+# Worker w1 reads messages not yet delivered to any consumer in the group.
 redis-cli -p 6380 XREADGROUP GROUP billing-workers w1 \
   COUNT 10 BLOCK 2000 STREAMS 'dq:{billing}:ready' '>'
 ```
 
-Nếu group đã tồn tại, `XGROUP CREATE` trả lỗi `BUSYGROUP`; handler triển khai nên coi đây là trường hợp đã khởi tạo, không tạo group liên tục. Đặt group tại `$` chỉ nhận những message được thêm **sau thời điểm tạo group**, vì thế có thể bỏ qua backlog đã có trước đó nếu dùng sai.
+If the group already exists, `XGROUP CREATE` returns `BUSYGROUP`; startup handlers should treat that as already initialized rather than recreating continuously. Creating a group at `$` receives only messages added **after creation**, risking skipping prior backlog if misused.
 
-Luồng xử lý một message:
+Processing flow for one message:
 
 ```mermaid
 sequenceDiagram
@@ -241,54 +241,54 @@ sequenceDiagram
     participant R as Redis ZSET + Stream
     participant W as Worker
     participant D as Job DB
-    S->>R: Lua chuyển due job sang Stream
+    S->>R: Lua moves due jobs to Stream
     W->>R: XREADGROUP(... >)
     R-->>W: streamId, jobId, dueAtMs
-    W->>D: Lấy job + kiểm tra version/deadline
-    W->>D: Claim theo trạng thái/lease
-    D-->>W: Được quyền xử lý / đã xong / đã hủy
-    W->>W: Thực thi có idempotency
-    W->>D: Ghi trạng thái kết quả
+    W->>D: Fetch job + check version/deadline
+    W->>D: Claim by status/lease
+    D-->>W: Permitted / already done / canceled
+    W->>W: Execute idempotently
+    W->>D: Persist outcome state
     W->>R: XACK streamId
 ```
 
-Các trạng thái Streams cần phân biệt:
+Stream states to distinguish:
 
-- Message **mới**: được nhận với `XREADGROUP ... STREAMS key >`.
-- Message **pending**: đã được giao cho consumer trong group nhưng chưa `XACK`. Khi worker chết, message không biến mất ngay; nó nằm trong Pending Entries List (PEL) và cần cơ chế recovery.
-- `XACK stream group id`: xác nhận đã xử lý thành công trong group, làm entry không còn pending; **không tự xóa entry khỏi Stream**.
-- `XPENDING`: theo dõi lượng message pending, consumer và thời gian idle.
-- `XAUTOCLAIM` (Redis 6.2+): chuyển quyền sở hữu các pending message đủ idle sang consumer khác để xử lý lại.
+- **New** messages: read via `XREADGROUP ... STREAMS key >`.
+- **Pending** messages: delivered to a consumer in the group but not yet `XACK`ed. If a worker dies, the message stays in the Pending Entries List (PEL) for recovery.
+- `XACK stream group id`: marks processing complete in the group, removing it from pending; **does not delete the entry from the Stream**.
+- `XPENDING`: inspects pending counts, consumers, and idle times.
+- `XAUTOCLAIM` (Redis 6.2+): transfers ownership of sufficiently idle pending messages to another consumer for reprocessing.
 
-Ví dụ:
+Example:
 
 ```bash
 redis-cli -p 6380 XPENDING 'dq:{billing}:ready' billing-workers
 
-# Trong lab, worker recovery-1 nhận lại các entry pending idle >= 60 giây.
+# In lab, recovery-1 reclaims entries pending idle >= 60 seconds.
 redis-cli -p 6380 XAUTOCLAIM 'dq:{billing}:ready' \
   billing-workers recovery-1 60000 0-0 COUNT 10
 
-# Chỉ ACK sau khi xác nhận công việc đã hoàn tất hoặc được bỏ qua hợp lệ.
-# Thay 1890000000000-0 bằng stream ID thật từ kết quả XREADGROUP.
+# Only ACK after confirming work finished or was safely skipped.
+# Replace 1890000000000-0 with the real stream ID from XREADGROUP.
 redis-cli -p 6380 XACK 'dq:{billing}:ready' billing-workers \
   1890000000000-0
 ```
 
-`min-idle-time` phải lớn hơn thời gian xử lý bình thường hoặc dựa trên cơ chế heartbeat/lease. Nếu quá ngắn, worker B claim công việc trong lúc worker A còn đang thực thi, dẫn tới xử lý trùng. `XAUTOCLAIM` là cơ chế khôi phục **at-least-once**, không khóa độc quyền tác dụng phụ bên ngoài.
+`min-idle-time` must exceed normal processing duration or tie to heartbeats/leases. If too short, worker B reclaims work while worker A is still running, causing duplicate processing. `XAUTOCLAIM` provides **at-least-once** recovery, not exclusive locks on external side effects.
 
-### 6.1. Không cắt Stream làm mất pending chưa xử lý
+### 6.1. Never Trim Away Unprocessed Pending Entries
 
-`XADD ... MAXLEN`, `XTRIM` hoặc chính sách retention có thể xóa entry khỏi Stream. Cần chọn retention lớn hơn mức backlog, thời gian sự cố, thời gian retry và nhu cầu kiểm toán; theo dõi PEL và khả năng reclaim. Xóa sớm một entry đang pending khiến khôi phục việc dựa vào payload của entry đó không còn khả dụng. Với business-critical job, job ID và payload cần nằm ở database/job store bền vững để có thể dựng lại và đối soát.
+`XADD ... MAXLEN`, `XTRIM`, or retention policies can remove entries from the Stream. Size retention larger than backlog, outage duration, retry span, and audit needs, while monitoring PEL size and reclaim health. Trimming an active pending entry destroys payload recovery from the Stream. For business-critical jobs, keep job IDs and payloads in a durable database/job store for reconstruction and reconciliation.
 
-Nếu yêu cầu quy trình diễn ra giữa nhiều Redis node/Cluster slot, đảm bảo ZSET và Stream mà script truy cập nằm **cùng slot**. Một queue duy nhất có traffic lớn có thể thành hot slot; cân nhắc chia theo tenant/bucket/hash tag thành nhiều queue và nhiều scheduler worker, chấp nhận phải tổng hợp metrics qua các queue.
+When spanning Redis nodes/Cluster slots, keep the ZSET and Stream used by Lua in **the same slot**. One high-volume queue can become a hot slot; shard across queues by tenant/bucket/hash tag with multiple scheduler workers, aggregating metrics across queues.
 
-## 7. Thiết kế trạng thái tác vụ và nguồn sự thật
+## 7. Task State Design and Source of Truth
 
-Một hàng trong database giúp giải quyết việc “job đã thật sự chạy chưa?” tốt hơn việc chỉ nhìn ZSET/Stream:
+A database row answers "did this job actually run?" far better than inspecting ZSET/Stream alone:
 
 ```sql
--- Ví dụ PostgreSQL, lược đồ minh họa để thảo luận.
+-- PostgreSQL example, illustrative schema for discussion.
 CREATE TABLE scheduled_jobs (
     execution_id UUID PRIMARY KEY,
     job_type TEXT NOT NULL,
@@ -315,10 +315,10 @@ ON scheduled_jobs (due_at)
 WHERE status IN ('SCHEDULED', 'RETRY_WAIT');
 ```
 
-Mọi thao tác cập nhật trạng thái nên có điều kiện nhằm tránh mất cập nhật. Ví dụ bắt đầu chạy khi job đã tới hạn và chưa bị hủy:
+All state transitions should be conditional to avoid lost updates. For example, starting a run once due and uncanceled:
 
 ```sql
--- Transaction SQL, kiểm tra lease và deadline tại database.
+-- SQL transaction checking lease and deadline at the database.
 UPDATE scheduled_jobs
 SET status = 'RUNNING',
     attempt_count = attempt_count + 1,
@@ -333,13 +333,13 @@ WHERE execution_id = :execution_id
 RETURNING execution_id, version, attempt_count;
 ```
 
-Nếu không trả hàng nào, worker phải đọc trạng thái để xác định job đã hoàn thành, bị hủy, chưa tới hạn hay đã quá hạn. Không cứ thấy event trong Stream là thực thi tác dụng phụ.
+If zero rows return, the worker reads current status to tell whether the job succeeded, was canceled, is not yet due, or expired. Never perform side effects solely because a message arrived from the Stream.
 
-**Lease SQL vẫn không tự ngăn worker A chạy sau khi lease hết hạn** nếu A bị tạm dừng lâu rồi tiếp tục. Worker B có thể nhận lease mới. Những thao tác ngoại vi cần idempotency key theo `execution_id`, hoặc fencing token/version được hệ thống đích kiểm tra. Khi hệ thống đích không hỗ trợ kiểm tra, phải thiết kế quy trình reconcile/compensation và chấp nhận rằng “exactly once” chưa được bảo đảm.
+**A SQL lease still cannot stop worker A from running past lease expiry** if A pauses long and resumes. Worker B can take a new lease. External calls need idempotency keys keyed by `execution_id`, or target-verified fencing tokens/versions. When external targets lack checks, design reconciliation/compensation and accept that "exactly once" is not guaranteed.
 
-### 7.1. Ranh giới commit DB → Redis
+### 7.1. The DB Commit → Redis Boundary
 
-Nếu API thực hiện:
+If an API executes:
 
 ```text
 INSERT scheduled_jobs
@@ -347,160 +347,160 @@ COMMIT DB
 ZADD Redis
 ```
 
-Process có thể chết giữa `COMMIT` và `ZADD`, khiến job nằm trong DB nhưng không được xếp lịch. Đổi ngược thứ tự (`ZADD` trước commit) lại có thể khiến worker thấy job chưa tồn tại hoặc transaction SQL rollback.
+Crashing between `COMMIT` and `ZADD` leaves a job in the DB that is never scheduled. Reversing the order (`ZADD` before commit) risks workers seeing a missing job or SQL rolling back.
 
-Giải pháp cho job không được phép thất lạc:
+Solution for jobs that must not be lost:
 
-1. Trong **một transaction DB**, ghi job và event vào **transactional outbox**.
-2. Publisher đọc outbox đã commit và gọi `ZADD NX` cho đúng `executionId` vào ZSET. Gửi lặp phải an toàn; đánh dấu event đã publish theo quy trình chịu được crash.
-3. Có một **reconciliation worker** quét job ở trạng thái `SCHEDULED`/`RETRY_WAIT` chưa được xử lý sau ngưỡng cho phép; nếu ZSET/Stream mất trạng thái, tái lập theo DB.
-4. Worker chỉ thực hiện tác dụng phụ khi claim DB hợp lệ, kiểm tra deadline/idempotency, rồi cập nhật kết quả.
+1. In **one DB transaction**, write both the job and an event to a **transactional outbox**.
+2. A publisher reads committed outbox rows and calls `ZADD NX` for that `executionId` into the ZSET. Duplicate publishing must be safe; mark outbox rows published in a crash-safe flow.
+3. A **reconciliation worker** scans `SCHEDULED`/`RETRY_WAIT` jobs unaddressed past a threshold, rebuilding schedules from the DB if ZSET/Stream lost state.
+4. Workers perform side effects only after a valid DB claim, checking deadlines/idempotency, then persist results.
 
 ```mermaid
 flowchart TD
     A[BEGIN DB transaction] --> B[INSERT job + outbox event]
     B --> C[COMMIT]
     C --> D[Publisher ZADD NX]
-    D --> E[Scheduler chuyển tới Stream]
-    E --> F[Worker claim DB]
-    F --> G{Job hợp lệ và còn hạn?}
-    G -->|Có| H[Thực thi idempotent]
-    G -->|Không| I[Bỏ qua hoặc ghi EXPIRED/CANCELLED]
-    H --> J[Ghi kết quả + ACK]
+    D --> E[Scheduler moves to Stream]
+    E --> F[Worker claims in DB]
+    F --> G{Valid and within deadline?}
+    G -->|Yes| H[Idempotent execution]
+    G -->|No| I[Skip or record EXPIRED/CANCELLED]
+    H --> J[Persist outcome + ACK]
     I --> J
     K[Reconciliation] --> B
     K --> D
     K --> F
 ```
 
-**Cảnh báo khi phục hồi:** nếu Stream đã chuyển job nhưng DB chưa cập nhật vì worker chưa chạy, reconciliation có thể nhìn job `SCHEDULED` và xếp lại vào ZSET, tạo thêm một bản giao việc. Giao thức phải chấp nhận **at-least-once**, kiểm soát version/claim idempotent; không dựa vào giả định một job chỉ xuất hiện ở một nơi tại mọi thời điểm.
+**Recovery caveat:** if the Stream already moved a job before the worker updated the DB, reconciliation might see `SCHEDULED` and re-add it to the ZSET, creating a duplicate delivery. Protocols must tolerate **at-least-once** delivery using versioned/idempotent claims rather than assuming a job lives in only one place at any moment.
 
-## 8. Retry, backoff, dead-letter và giới hạn số lần thử
+## 8. Retries, Backoff, Dead-Letter Queues, and Attempt Limits
 
-Không nên retry tất cả lỗi theo cùng một chính sách. Lỗi mạng tạm thời, timeout hoặc HTTP 503 có thể thử lại; dữ liệu đầu vào sai, quyền truy cập bị thu hồi hoặc quá deadline thường **không** nên retry.
+Never retry all errors identically. Transient network errors, timeouts, or HTTP 503s can retry; invalid input, revoked permissions, or missed deadlines normally should **not**.
 
-Exponential backoff có giới hạn và jitter:
+Capped exponential backoff with jitter:
 
 \[
 \text{baseDelay}_n=\min(\text{maxDelay},\,\text{initialDelay}\times2^{n-1})
 \]
 
-Ví dụ `initialDelay = 30 giây`, `maxDelay = 10 phút`:
+Example with `initialDelay = 30 seconds`, `maxDelay = 10 minutes`:
 
-| Lần retry | Base delay | Khoảng thực tế nếu chọn full jitter 0–100% |
+| Retry Attempt | Base Delay | Actual Range with 0–100% Full Jitter |
 | --- | ---: | --- |
-| 1 | 30 giây | 0–30 giây |
-| 2 | 60 giây | 0–60 giây |
-| 3 | 120 giây | 0–120 giây |
-| 4 | 240 giây | 0–240 giây |
-| 5 trở đi | tăng đến 600 giây rồi chặn | không vượt 600 giây |
+| 1 | 30 seconds | 0–30 seconds |
+| 2 | 60 seconds | 0–60 seconds |
+| 3 | 120 seconds | 0–120 seconds |
+| 4 | 240 seconds | 0–240 seconds |
+| 5 onward | grows up to 600 seconds cap | never exceeds 600 seconds |
 
-Full jitter làm giảm nhiều worker retry đồng loạt. Nếu deadline là giới hạn cứng, phải kiểm tra `nextRetryAt <= latestStartAt` hoặc thời gian hoàn tất dự kiến còn nằm trong `latestFinishAt`; không xếp retry một công việc đã hết giá trị.
+Full jitter avoids thundering-herd retries across workers. When deadlines are hard bounds, check `nextRetryAt <= latestStartAt` or verify expected completion fits inside `latestFinishAt`; never schedule retries for expired work.
 
-Trong Redis Stream, các cách retry phổ biến:
+Common retry mechanisms with Redis Streams:
 
-- **Để pending và reclaim:** worker chưa `XACK`, sau một khoảng idle được `XAUTOCLAIM`; dễ triển khai nhưng không tự tạo lịch backoff chính xác. Muốn backoff theo từng lần cần lưu `nextRetryAt` và consumer phải tôn trọng.
-- **Đưa về delayed ZSET rồi ACK:** lưu trạng thái retry và `nextRetryAt` ở DB, xếp lịch lại vào ZSET, cuối cùng xác nhận message cũ. Trong phạm vi cùng Redis node, có thể dùng một Lua script thực hiện `ZADD` **trước** `XACK`. Nếu DB/Redis ngắt giữa các bước, job vẫn có thể được giao trùng; claim và idempotency tại nguồn xử lý giải quyết.
-- **DLQ (dead-letter queue):** khi quá số lần thử hoặc gặp lỗi không thể phục hồi, lưu job/chi tiết lỗi ở nơi tra cứu được; xác định ai điều tra, khi nào replay và bảo vệ payload nhạy cảm.
+- **Leave pending and reclaim:** worker skips `XACK`, allowing `XAUTOCLAIM` after idle timeout; easy to build, though exact per-attempt backoff is awkward unless `nextRetryAt` is stored and respected by consumers.
+- **Return to delayed ZSET then ACK:** persist retry status and `nextRetryAt` in DB, re-add to ZSET, then ACK the old Stream message. On the same Redis node, one Lua script can run `ZADD` **before** `XACK`. If DB/Redis fails mid-way, duplicates can occur—handled by source claims and idempotency.
+- **DLQ (dead-letter queue):** after max attempts or non-recoverable errors, store job and error details in an inspectable store; define who investigates, when to replay, and protect sensitive payloads.
 
-Quy tắc quan trọng: **ACK sau khi đã có trạng thái cuối hoặc đã bàn giao retry bền vững**, không ACK ngay khi worker nhận message. Nếu ACK xong rồi mới xử lý và process chết, không còn pending entry để recovery.
+Golden rule: **ACK only after persisting a final status or durable retry handoff**, never immediately when popping the message. ACKing upfront and crashing loses the pending entry for recovery.
 
-## 9. Chống trùng và giới hạn của “exactly once”
+## 9. Deduplication and Limits of "Exactly Once"
 
-Giả sử worker gọi API gửi email:
+Suppose a worker calls an email API:
 
 ```text
-1. Worker nhận stream message.
-2. Provider nhận email và trả 202 Accepted.
-3. Worker chết trước khi ghi SUCCEEDED và XACK.
-4. Consumer khác reclaim rồi gọi gửi email lần nữa.
+1. Worker reads stream message.
+2. Provider accepts email and returns 202 Accepted.
+3. Worker crashes before writing SUCCEEDED and XACK.
+4. Another consumer reclaims and sends the email again.
 ```
 
-Redis không biết tác dụng phụ ở provider đã xảy ra. Ngay cả khi `XADD`/`ZREM` nguyên tử và job DB chỉ claim được một lần tại một thời điểm, hệ thống ngoài Redis vẫn có thể đã xử lý request trước khi client mất kết nối.
+Redis has no idea the external provider already acted. Even with atomic `XADD`/`ZREM` and single-claim DB locks, an external system can execute a request right before the client disconnects.
 
-Đối với mọi tác vụ có tác dụng phụ, áp dụng:
+For every job with side effects, apply:
 
-- **Idempotency key ổn định:** ví dụ `executionId` gửi kèm tới payment/mail provider khi provider hỗ trợ. Đừng sinh key mới cho mỗi retry.
-- **State transition có CAS/unique constraint:** bảng kết quả có khóa duy nhất theo job/business event, cập nhật phiên bản và kiểm tra trạng thái.
-- **Không tái phát mù quáng:** nếu không biết kết quả lần trước, tra cứu trạng thái bên provider hoặc sổ cái nghiệp vụ trước khi thử lại.
-- **Fencing cho lease:** các worker dùng version/ticket để dịch vụ lưu trữ đích từ chối worker đã hết quyền.
-- **Không tuyên bố exactly once end-to-end** nếu hệ thống đích không hỗ trợ hoặc không có giao thức kiểm soát tác dụng phụ.
+- **Stable idempotency keys:** e.g., sending `executionId` to payment/mail providers that support it. Never generate fresh keys on retries.
+- **CAS state transitions / unique constraints:** result tables with unique keys per job/business event, checking versions and states.
+- **No blind replays:** when an outcome is unknown, query the provider or business ledger before retrying.
+- **Fenced leases:** workers pass versions/tickets so target stores reject expired holders.
+- **Never claim end-to-end exactly-once** unless the target supports it or a verified side-effect protocol exists.
 
-Mục tiêu thực tế phổ biến là **at-least-once delivery + idempotent processing**, có truy vết và cơ chế đối soát khi hiệu ứng ngoài hệ thống không rõ kết quả.
+The practical norm is **at-least-once delivery + idempotent processing**, backed by audit trails and reconciliation when external outcomes are uncertain.
 
-## 10. Hủy, đổi lịch và lịch định kỳ
+## 10. Cancellation, Rescheduling, and Recurring Cron Schedules
 
-### 10.1. Hủy tác vụ
+### 10.1. Canceling Tasks
 
-API đánh dấu `CANCELLED` ở database bằng transaction, sau đó có thể `ZREM` job khỏi ZSET để giảm tải scheduler. Nếu job đã vào Stream, message vẫn có thể được giao; worker phải **kiểm tra trạng thái DB trước tác dụng phụ** và ACK công việc đã bị hủy.
+The API marks `CANCELLED` in the DB via transaction, then optionally calls `ZREM` on the ZSET to save scheduler work. If the job already entered the Stream, the message may still be delivered; workers must **check DB status before side effects** and ACK canceled jobs.
 
-**Race khó tránh:** worker đã claim/đã bắt đầu gọi provider trước khi yêu cầu hủy commit. Hủy không thể hoàn tác tự động mọi tác dụng phụ. Hệ thống phải định nghĩa thời điểm hủy còn hiệu lực và trạng thái `CANCELLATION_REQUESTED` nếu có quá trình chạy dài.
+**Unavoidable race:** a worker may claim or call the provider right before cancellation commits. Cancellation cannot automatically undo committed external effects. Define cutoff points and `CANCELLATION_REQUESTED` states for long-running workflows.
 
-### 10.2. Reschedule
+### 10.2. Rescheduling
 
-Không sửa trực tiếp score Redis như nguồn quyết định duy nhất. Cập nhật `dueAt` và `version` trong DB; outbox phát event xếp lại đúng generation. Nếu event cũ tới muộn, publisher/worker kiểm tra version để không ghi đè lịch mới.
+Never mutate Redis scores as the sole authority. Update `dueAt` and `version` in the DB; the outbox emits a reschedule event for the right generation. If an old event arrives late, publisher/worker version checks prevent overwriting the newer schedule.
 
-Ví dụ job hẹn 10:00 được chuyển thành 10:30, nhưng một event lịch cũ đã có trong Stream: worker không thực hiện lúc 10:00, vì DB hiện có `dueAt=10:30` và version mới. Sau khi đến 10:30 mới claim được. Nếu cần xếp lịch lại trong Redis, dùng `ZADD XX`/`ZADD` phù hợp với trạng thái, đồng thời bảo đảm event cũ không thể “đưa ngược” score.
+For example, a job moved from 10:00 to 10:30 might still have a 10:00 event in the Stream: the worker refuses to run at 10:00 because the DB shows `dueAt=10:30` and a higher version. It becomes eligible only at 10:30. When updating Redis directly, use `ZADD XX`/`ZADD` aligned with state so stale events cannot push scores backward.
 
-### 10.3. Lịch lặp và cron
+### 10.3. Recurring Schedules and Cron
 
-Một lịch định kỳ thường gồm **định nghĩa lịch** (`scheduleId`, timezone, cron expression, policy miss) và nhiều **lần chạy** (`executionId`, `dueAt` cụ thể). Không sử dụng cùng một job ID cho tất cả lần chạy:
+A recurring schedule splits **schedule definition** (`scheduleId`, time zone, cron expression, misfire policy) from **occurrences** (`executionId`, concrete `dueAt`). Never reuse one job ID across occurrences:
 
 ```text
 scheduleId = daily-summary
 timezone = Asia/Ho_Chi_Minh
-cron = 0 8 * * *              # ví dụ cú pháp cron 5 trường
-occurrence-2026-11-29-08-00 -> executionId=A, dueAt UTC cụ thể
-occurrence-2026-11-30-08-00 -> executionId=B, dueAt UTC cụ thể
+cron = 0 8 * * *              # example 5-field cron syntax
+occurrence-2026-11-29-08-00 -> executionId=A, concrete UTC dueAt
+occurrence-2026-11-30-08-00 -> executionId=B, concrete UTC dueAt
 ```
 
-Giữa các thư viện cron, cú pháp có thể có 5, 6 hoặc 7 trường; cần đối chiếu parser thực tế (Spring thường có trường giây). Tính thời điểm chạy tiếp theo bằng thư viện thời gian phù hợp, rồi tạo một `executionId` mới với **unique key `(scheduleId, occurrenceInstant)`** trong DB để chống tạo trùng khi nhiều scheduler cùng khởi tạo.
+Cron libraries vary across 5, 6, or 7 fields; match your parser (Spring typically adds seconds). Compute next fire times with a time-zone-aware library, then insert a fresh `executionId` guarded by a **unique `(scheduleId, occurrenceInstant)` constraint** in the DB to stop multiple schedulers from spawning duplicate occurrences.
 
-Khi ứng dụng dừng 3 giờ, mỗi schedule phải có chính sách *misfire*:
+If the system is down for 3 hours, each schedule needs a *misfire* policy:
 
-| Chính sách | Cách hiểu | Phù hợp |
+| Policy | Meaning | Suitable For |
 | --- | --- | --- |
-| `SKIP` | Bỏ lượt đã lỡ, chỉ chạy từ lượt tiếp theo | Thông báo thời điểm cụ thể đã không còn ý nghĩa |
-| `RUN_ONCE_NOW` | Gộp nhiều lượt lỡ thành một lượt gần nhất | Refresh tổng hợp, công việc không cần lặp đủ |
-| `CATCH_UP_ALL` | Chạy lại mọi lượt lỡ | Hạch toán theo mốc, nhưng cần rate limit và idempotency |
-| `FAIL_AND_ALERT` | Không chạy muộn; ghi vi phạm và yêu cầu can thiệp | Deadline nghiệp vụ nghiêm |
+| `SKIP` | Drop missed runs, wait for next future run | Time-sensitive alerts that lost relevance |
+| `RUN_ONCE_NOW` | Coalesce missed runs into one immediate run | Summary refreshes where running every missed slot is unnecessary |
+| `CATCH_UP_ALL` | Run every missed occurrence | Period accounting, requiring rate limits and idempotency |
+| `FAIL_AND_ALERT` | Do not run late; log violation and alert operators | Strict business deadlines |
 
-Không tự gọi một lượt đã “xử lý đúng giờ” chỉ vì hệ thống đã chạy bù sau nhiều giờ.
+Never label a catch-up run hours later as "processed on time."
 
-## 11. Deadline: lúc nào được chạy, lúc nào phải từ chối?
+## 11. Deadlines: When to Run vs. When to Reject
 
-Hình dung job gửi OTP được tạo lúc 10:00, `dueAt=10:00:30` và `latestStartAt=10:05`. Nếu worker nhận lúc 10:06, **không gửi OTP** chỉ để làm sạch queue. Thao tác gửi đã quá hạn và có thể làm người dùng hiểu sai về hiệu lực của mã.
+Imagine an OTP job created at 10:00 with `dueAt=10:00:30` and `latestStartAt=10:05`. If a worker receives it at 10:06, **do not send the OTP** just to drain the queue. Delivering an expired code confuses users about validity.
 
-Một state machine đơn giản:
+A simple state machine:
 
 ```mermaid
 stateDiagram-v2
     [*] --> SCHEDULED
-    SCHEDULED --> RUNNING: đến dueAt + claim hợp lệ
-    SCHEDULED --> CANCELLED: yêu cầu hủy
-    SCHEDULED --> EXPIRED: vượt latestStartAt
-    RUNNING --> SUCCEEDED: hoàn tất
-    RUNNING --> RETRY_WAIT: lỗi tạm thời + còn deadline
-    RUNNING --> FAILED: lỗi không thể phục hồi / hết retry
-    RUNNING --> EXPIRED: đã quá hạn theo chính sách
-    RETRY_WAIT --> RUNNING: đến thời điểm retry + claim
-    RETRY_WAIT --> EXPIRED: vượt deadline
+    SCHEDULED --> RUNNING: dueAt reached + valid claim
+    SCHEDULED --> CANCELLED: cancel requested
+    SCHEDULED --> EXPIRED: past latestStartAt
+    RUNNING --> SUCCEEDED: completed
+    RUNNING --> RETRY_WAIT: transient error + within deadline
+    RUNNING --> FAILED: non-recoverable error / retries exhausted
+    RUNNING --> EXPIRED: expired per policy
+    RETRY_WAIT --> RUNNING: retry time reached + claimed
+    RETRY_WAIT --> EXPIRED: past deadline
     SUCCEEDED --> [*]
     CANCELLED --> [*]
     EXPIRED --> [*]
     FAILED --> [*]
 ```
 
-Tách hai trường hợp:
+Separate two checks:
 
-- **Hạn bắt đầu (`latestStartAt`):** kiểm tra **trước** khi phát tác dụng phụ; job quá hạn nên chuyển `EXPIRED`/DLQ theo chính sách.
-- **Hạn hoàn thành (`latestFinishAt`):** có thể cần timeout, hủy có hợp tác và compensation. Timeout Java/HTTP **không chắc chắn đã dừng tác vụ ở dịch vụ đích**; phải đối soát kết quả.
+- **Start deadline (`latestStartAt`):** verify **before** side effects; transition overdue jobs to `EXPIRED`/DLQ per policy.
+- **Finish deadline (`latestFinishAt`):** may need timeouts, cooperative cancellation, and compensation. Client HTTP timeouts **do not prove the target service stopped**; reconcile outcomes.
 
-Một câu hỏi cần quyết định: khi đã bắt đầu đúng hạn nhưng hoàn thành trễ, ta tiếp tục, hủy hay đánh dấu vi phạm và bù trừ? Không có đáp án chung cho email, thanh toán, giải phóng chỗ đặt và báo cáo.
+Design choice required: once started on time but running past finish deadline, do you finish, abort, or flag a violation and compensate? Email, payments, booking releases, and reports have different answers.
 
-### 11.1. Có thể cam kết chạy chính xác đúng mốc không?
+### 11.1. Can Exact On-Time Execution Be Guaranteed?
 
-Không. Scheduler phải poll hoặc được đánh thức; Redis có thể bận, JVM có thể GC pause, OS có thể lên lịch muộn, mạng có RTT, process có thể crash. Độ trễ quan sát là tổ hợp:
+No. Schedulers poll or wake; Redis can be busy, JVMs hit GC pauses, OS schedulers lag, networks add RTT, and processes crash. Observed lag combines:
 
 \[
 T_{\text{lag}}
@@ -511,16 +511,16 @@ T_{\text{worker}}+
 T_{\text{clockError}}.
 \]
 
-Đây là mô hình để phân tích, không phải công thức cộng tuyệt đối cho mọi đường thực thi. Chẳng hạn scheduler poll mỗi 500 ms cho độ trễ chờ poll trong điều kiện bình thường tối đa khoảng 500 ms nếu không có backlog; nhưng **không tạo một giới hạn cứng 500 ms** khi process bị dừng hoặc failover.
+This is an analytical model, not a strict additive formula across every path. For instance, a 500 ms polling loop adds up to ~500 ms poll wait normally without backlog, yet **cannot promise a hard 500 ms bound** during process stalls or failovers.
 
-Nếu hệ thống yêu cầu deadline cứng, hãy định nghĩa phương án an toàn khi không thể thực thi đúng giờ: từ chối thao tác quá hạn, đối soát tại DB, cơ chế dự phòng độc lập và cảnh báo, thay vì cố coi `TTL` hoặc cron là lời hứa thời gian thực.
+For hard deadlines, define safe behavior when timeliness cannot be met: reject overdue actions, reconcile in the DB, use independent fallbacks, and alert—instead of treating `TTL` or cron as real-time promises.
 
-## 12. Java/Spring: triển khai lớp scheduler ở mức ứng dụng
+## 12. Java/Spring: Application-Level Scheduler Implementation
 
-Ví dụ mã sau cho thấy cách gọi Redis Lua script bằng Spring Data Redis; giả định các lớp dependency được inject và nội dung script nằm trong `RedisScript<Long> dispatchDueScript` được cấu hình qua resource Java. Đây là **ví dụ phần lõi**, không phải service production hoàn chỉnh.
+The snippet below shows invoking a Redis Lua script via Spring Data Redis; dependencies are injected and the script resides in a `RedisScript<Long> dispatchDueScript` bean loaded from Java resources. This is a **core example**, not a full production service.
 
 ```java
-// Java 17+, Spring Data Redis; imports và cấu hình bean đã được lược bỏ.
+// Java 17+, Spring Data Redis; imports and bean configuration omitted.
 @Service
 class RedisDueJobDispatcher {
     private final StringRedisTemplate redis;
@@ -533,7 +533,7 @@ class RedisDueJobDispatcher {
         this.dispatchDueScript = dispatchDueScript;
     }
 
-    // Có thể có nhiều dispatcher: script chống xen ngang trên cùng slot.
+    // Multiple dispatchers may run: script prevents interleaving on the same slot.
     @Scheduled(fixedDelayString = "${jobs.scheduler.poll-ms:500}")
     public void dispatchReadyJobs() {
         Long count = redis.execute(
@@ -544,28 +544,28 @@ class RedisDueJobDispatcher {
         if (count == null) {
             throw new IllegalStateException("Redis script did not return count");
         }
-        // Metrics: count, latency, backlog và lỗi của scheduler.
+        // Metrics: count, latency, backlog, and scheduler errors.
     }
 }
 ```
 
-`@EnableScheduling` phải được bật trong cấu hình Spring. Nếu nhiều scheduler instance đều chạy một script, chúng sẽ tuần tự truy cập cùng một Redis node/slot, giảm việc chuyển cùng job trùng do polling; nhưng **không** giải quyết job trùng do Redis failover, retry, bug quản lý trạng thái và lỗi sau khi đã ghi một phần. Với queue rất lớn, đặt giới hạn batch và poll frequency có đo đạc; đừng chạy một script quá dài vì Lua có thể chặn các lệnh khác.
+`@EnableScheduling` must be enabled in Spring configuration. If multiple dispatcher instances run the script, Redis serializes access on that slot, reducing duplicate polling transfers—yet **does not** eliminate duplicates from Redis failover, retries, state bugs, or partial-write failures. For huge queues, tune batch sizes and poll intervals with measurements; avoid long-running scripts that block other Redis commands.
 
-Worker xử lý Stream có thể sử dụng Spring Data Redis Stream listener container, Lettuce/Jedis hoặc vòng `XREADGROUP`. Pseudocode xử lý nên theo thứ tự:
+Stream workers can use Spring Data Redis Stream listener containers, Lettuce/Jedis, or an `XREADGROUP` loop. Processing pseudocode should follow this sequence:
 
 ```java
 void handle(ReadyMessage message) {
-    // Nguồn trạng thái có thẩm quyền: DB, không phải chỉ Stream payload.
+    // Authoritative state source: DB, not just Stream payload.
     Job job = jobRepository.get(message.executionId());
 
     if (job.isTerminal() || job.isCancelled()) {
-        stream.ack(message.streamId());  // Skip hợp lệ
+        stream.ack(message.streamId());  // Safe skip
         return;
     }
 
     if (job.isBeforeDueAt() || job.isPastLatestStart()) {
-        // Trường hợp chưa tới hạn: bàn giao lại theo dueAt hiện tại;
-        // trường hợp quá hạn: đánh dấu EXPIRED theo transaction DB.
+        // Not due yet: hand off back per current dueAt;
+        // past due: mark EXPIRED via DB transaction.
         reconcileScheduleOrExpire(job);
         stream.ackAfterDurableHandoff(message.streamId());
         return;
@@ -578,7 +578,7 @@ void handle(ReadyMessage message) {
         return;
     }
 
-    // Provider hoặc DB đích phải hỗ trợ chống trùng khi có retry.
+    // Target provider or DB must support deduplication on retries.
     ExternalResult result = executor.execute(
         claim.job(), claim.executionIdAsIdempotencyKey()
     );
@@ -587,24 +587,24 @@ void handle(ReadyMessage message) {
 }
 ```
 
-Các method như `ackAfterDurableHandoff` là **mã giả thể hiện điều kiện nghiệp vụ**. Khi triển khai thật, phải quyết định giao thức update DB/Redis, trạng thái `RUNNING` bị treo và recovery. Không dùng việc `XACK` trả về thành công làm bằng chứng tác dụng phụ trong DB/provider đã hoàn tất.
+Methods like `ackAfterDurableHandoff` are **pseudocode expressing business conditions**. Real code must handle DB/Redis update ordering, stuck `RUNNING` states, and recovery. Never treat `XACK` success as proof DB/provider side effects completed.
 
-### 12.1. Timeout và cancellation token
+### 12.1. Timeouts and Cancellation Tokens
 
-Ví dụ worker có deadline 10:05 nhưng HTTP client timeout lúc 10:04:59: timeout chỉ nói phía client **chưa nhận kết quả**, chưa chứng minh provider chưa thực hiện. Retry cần giữ cùng idempotency key hoặc tra cứu trạng thái trước. Với công việc dài, có thể dùng DB lease heartbeat và kiểm tra cancellation token giữa các bước; job hết lease cần được worker cũ dừng có hợp tác. Nếu tác vụ không hỗ trợ hủy, phải thiết kế bù trừ thay vì hứa “hủy tức thì”.
+Suppose a worker has a 10:05 deadline and its HTTP client times out at 10:04:59: a timeout only says the client **missed the reply**, not that the provider skipped the work. Retries must preserve the same idempotency key or query status first. For long jobs, combine DB lease heartbeats with cooperative cancellation checks between steps; expired-lease workers must stop cooperatively. If operations cannot cancel, design compensation rather than promising "instant abort."
 
-## 13. Redis Cluster, replication, persistence và những cửa sổ lỗi
+## 13. Redis Cluster, Replication, Persistence, and Failure Windows
 
-### 13.1. Đặt key cùng slot và phân phối tải
+### 13.1. Same-Slot Keys and Load Distribution
 
-Lua ở phần 5 dùng đồng thời ZSET và Stream nên hai key phải cùng hash tag:
+The Lua script in section 5 touches both ZSET and Stream, so both keys must share a hash tag:
 
 ```text
 dq:{billing}:due
 dq:{billing}:ready
 ```
 
-Một slot có thể trở thành bottleneck nếu toàn bộ hàng triệu job đều đi qua một scheduler primary. Có thể chia thành các queue/nhóm:
+One slot becomes a bottleneck if millions of jobs funnel through a single scheduler primary. Shard into numbered queues/groups:
 
 ```text
 dq:{billing-00}:due / dq:{billing-00}:ready
@@ -612,110 +612,110 @@ dq:{billing-01}:due / dq:{billing-01}:ready
 ...
 ```
 
-Chọn shard theo tenant hoặc hash của execution ID rồi đảm bảo mọi lần reschedule, cancel, retry đều route về shard đúng. Không giả định Sorted Set trên nhiều shard có một **thứ tự toàn cục**; nếu cần fairness, phải xây điều phối thêm. Việc thêm primary giúp phân tải khi các queue được phân tán, không làm một hot key duy nhất tự chạy song song.
+Pick shards by tenant or hash of `executionId`, ensuring reschedules, cancellations, and retries route to the exact same shard. Do not assume Sorted Sets across shards maintain **global order**; if global fairness is needed, add extra coordination. Adding primaries scales only across distributed queues, not one hot key.
 
-### 13.2. Redis failover có thể mất thao tác mới nhất
+### 13.2. Redis Failover Can Lose Latest Writes
 
-Replication Redis thông thường là bất đồng bộ; một primary đã trả ACK cho `ZADD` hoặc `XADD` có thể chưa kịp gửi thay đổi cho replica được promote. Persistence RDB/AOF có các mức cam kết khác nhau; `appendfsync everysec` giảm mất dữ liệu trong nhiều tình huống nhưng không phải bảo đảm không mất lệnh sau mọi lỗi. `WAIT` giúp chờ một số replica nhận ghi nhưng không biến transaction DB + Redis thành một commit nguyên tử hay bảo đảm fsync.
+Redis replication is normally asynchronous; a primary ACKing `ZADD` or `XADD` may crash before the promoted replica receives it. RDB/AOF settings vary in durability; `appendfsync everysec` limits loss in many scenarios without guaranteeing zero command loss across every crash. `WAIT` waits for replica receipts without turning DB + Redis into one atomic commit or guaranteeing fsync.
 
-Đối với job quan trọng:
+For critical jobs:
 
-1. Ghi job và event outbox tại nguồn bền vững trước.
-2. Dùng Redis để tăng tốc xác định job tới hạn và giao việc.
-3. Có **reconciliation** độc lập tìm job không có kết quả sau deadline, ngay cả khi Redis ZSET/Stream trống vì sự cố.
-4. Đối soát effect bên ngoài theo `executionId` để biết có cần retry hay không.
+1. Persist jobs and outbox events in a durable source first.
+2. Use Redis to accelerate due-time detection and worker dispatch.
+3. Run independent **reconciliation** scanning for jobs missing outcomes past deadlines, even if Redis ZSET/Stream were wiped.
+4. Reconcile external effects by `executionId` before retrying irreversible actions.
 
-### 13.3. Ma trận lỗi và hồi phục
+### 13.3. Failure and Recovery Matrix
 
-| Điểm lỗi | Hậu quả có thể | Xử lý an toàn |
+| Failure Point | Possible Consequence | Safe Handling |
 | --- | --- | --- |
-| DB commit job, process chết trước `ZADD` | Redis thiếu lịch | Outbox/reconciliation xếp lại job |
-| `ZADD` thành công, response timeout | Publisher không biết đã xếp | Retry với cùng job ID và version; không tạo execution mới |
-| Scheduler lấy job, `XADD` lỗi | Job vẫn trong ZSET nếu script ghi Stream trước rồi xóa | Retry chuyển; cảnh báo Redis OOM/ACL |
-| `XADD` thành công, lỗi trước `ZREM` | Có thể có job trong cả Stream và ZSET | Worker/idempotency xử lý trùng; reconciliation |
-| Worker chết trước `XACK` | Message nằm pending | `XAUTOCLAIM` hoặc recovery, idempotent processing |
-| Provider đã xử lý nhưng worker chưa ghi DB | Có nguy cơ tác dụng phụ lặp | Tra cứu provider hoặc retry với idempotency key |
-| Worker xử lý lâu hơn lease | Hai worker có thể cùng nghĩ mình được phép | Fencing/version; kiểm tra quyền trước ghi tại nguồn đích |
-| Failover mất `ZADD`/`XADD` gần nhất | Job chậm hoặc mất khỏi queue Redis | Dựng lại từ DB, đo deadline miss |
-| Xóa/trim Stream quá sớm | Entry pending có thể không còn nội dung | Retention đủ dài; payload/job state bền vững |
-| Redis đồng hồ lệch sau failover | Job được coi là đến hạn sớm/muộn | NTP, kiểm tra due/deadline tại nguồn có thẩm quyền |
-| Job đã bị hủy nhưng Stream còn message | Worker vẫn thấy việc | Kiểm tra DB status/version trước side effect |
+| DB commits job, process dies before `ZADD` | Schedule missing from Redis | Outbox/reconciliation re-enqueues job |
+| `ZADD` succeeds, reply times out | Publisher unsure if queued | Retry with same job ID and version; do not spawn new execution |
+| Scheduler picks job, `XADD` errors | Job stays in ZSET if script writes Stream first | Retry move; alert on Redis OOM/ACL |
+| `XADD` succeeds, error before `ZREM` | Job exists in both Stream and ZSET | Worker/idempotency handles duplicate; reconciliation |
+| Worker crashes before `XACK` | Message remains pending | `XAUTOCLAIM` or recovery, idempotent processing |
+| Provider acted, worker crashed before DB write | Risk of duplicate side effect | Query provider or retry with idempotency key |
+| Worker outlasts lease | Two workers think they own job | Fencing/versioning; target checks authority before writing |
+| Failover loses recent `ZADD`/`XADD` | Job delayed or dropped from Redis queue | Rebuild from DB, track deadline misses |
+| Stream trimmed too aggressively | Pending entries lose payload | Keep retention generous; durable payload/state in DB |
+| Redis clock skews after failover | Jobs trigger early or late | NTP, verify due/deadline at authoritative source |
+| Job canceled, message still in Stream | Worker still sees event | Check DB status/version before side effects |
 
-Độ tin cậy phải được kiểm tra trong điều kiện **tải nền thực**, bao gồm BGSAVE, AOF rewrite, replica full sync, failover và resharding. Benchmark chỉ lúc Redis rỗng và không persistence không đại diện production.
+Reliability must be tested under **realistic background load**, including `BGSAVE`, AOF rewrites, replica full syncs, failovers, and resharding. Benchmarks on idle Redis without persistence do not represent production.
 
-## 14. Kế hoạch capacity và khả năng xử lý đúng hạn
+## 14. Capacity Planning and On-Time Throughput
 
-Giả sử cao điểm có `6.000` job/phút đến hạn, mỗi job cần trung bình 80 ms xử lý ở worker (thời gian bao gồm I/O tới provider), độ dài queue và số worker cần thiết không thể ước lượng chỉ từ Redis ops/s.
+Suppose peak due rate is `6,000` jobs/minute, averaging 80 ms per job at the worker (including provider I/O); queue length and worker counts cannot be sized from Redis ops/s alone.
 
-Theo Little's Law trong điều kiện ổn định:
+By Little's Law in steady state:
 
 \[
 L=\lambda W.
 \]
 
-Tốc độ đến \(\lambda=6{,}000/60=100\) job/giây; với thời gian xử lý trung bình \(W=0.08\) giây, số job **đang xử lý đồng thời trung bình** khoảng `8`. Đó là giới hạn lý thuyết của workload trung bình, **không** có nghĩa tám worker là đủ cho p99, burst, retry và downtime.
+Arrival rate \(\lambda=6{,}000/60=100\) jobs/second; with average service time \(W=0.08\) seconds, average **concurrently active jobs** is ~`8`. That is a theoretical average lower bound—**not** enough workers for p99, bursts, retries, or downtime.
 
-Nếu muốn dự phòng khi có peak gấp ba lần (300 job/giây) và mục tiêu không vượt 60% công suất worker, mỗi worker thực thi một job tại một thời điểm, số worker ước lượng:
+To handle a 3× peak (300 jobs/second) at ≤60% worker utilization with one job per worker:
 
 \[
 N\ge \left\lceil\frac{300\times0.08}{0.60}\right\rceil=40.
 \]
 
-Đây chỉ là phép tính ban đầu dựa vào **thời gian xử lý trung bình và giả thiết độc lập**. Cần đo p95/p99, biến động provider, retry rate, bộ nhớ, connection pool, concurrency limit theo API và khả năng DB cập nhật trạng thái. Nếu provider chỉ cho 20 request đồng thời, tăng lên 40 worker không chắc giải quyết queue lag.
+This initial estimate assumes **mean processing time and independence**. Factor in p95/p99 tails, provider jitter, retry rates, memory, connection pools, API concurrency caps, and DB status-update throughput. If the provider caps concurrency at 20, spinning up 40 workers will not cure queue lag.
 
-Các chỉ số quan trọng:
+Key metrics to watch:
 
-- **Scheduler backlog:** `ZCARD` của mỗi due queue.
-- **Overdue backlog:** `ZCOUNT key -inf nowMs`, theo từng queue/tenant.
-- **Schedule lag:** p50/p95/p99 từ `startedAt - dueAt`, tính bằng **thời gian bắt đầu thực tế của job** (không dùng thời điểm `XADD` thay thế).
-- **Ready stream lag:** số message chưa xử lý theo group, PEL size, tuổi pending lớn nhất.
-- **Retry/attempt:** tỷ lệ thất bại tạm thời, số attempt, `nextRetryAt`, DLQ, retry exhausted.
-- **Deadline miss:** số/tỷ lệ job `latestStartAt`/`latestFinishAt` bị vượt; có khả năng phân nhóm theo job type và mức ưu tiên.
-- **Độ bền:** outbox lag, reconciliation sửa thiếu lịch, failover, latency Redis, CPU, RSS, persistence và network.
+- **Scheduler backlog:** `ZCARD` per due queue.
+- **Overdue backlog:** `ZCOUNT key -inf nowMs`, per queue/tenant.
+- **Schedule lag:** p50/p95/p99 of `startedAt - dueAt`, using **actual job start time** (never `XADD` time).
+- **Ready stream lag:** unread messages per group, PEL size, max pending age.
+- **Retries/attempts:** transient failure rate, attempt counts, `nextRetryAt`, DLQ, exhausted retries.
+- **Deadline misses:** count/rate exceeding `latestStartAt`/`latestFinishAt`, grouped by job type and priority.
+- **Durability:** outbox lag, reconciliation fixes, failovers, Redis latency, CPU, RSS, persistence, network.
 
-Với deadline chặt, đo **phân vị độ trễ và số job quá hạn thực tế** quan trọng hơn QPS trung bình. Một nhóm job tới hạn cùng lúc có thể tạo burst mạnh dù tổng job/ngày không lớn.
+With tight deadlines, **latency percentiles and actual overdue counts** matter far more than average QPS. Thousands of jobs sharing one due timestamp create steep bursts even at modest daily totals.
 
-### 14.1. Polling và batch
+### 14.1. Polling and Batching
 
-Nếu dùng poll 500 ms và batch 100, một vòng tốt có thể chuyển tối đa 100 job; với 6.000 job/phút (100 job/giây), throughput dispatch danh nghĩa cao hơn tải trung bình. Tuy nhiên, nếu nhiều nghìn job cùng tới hạn, một vòng batch sẽ để lại backlog; dispatcher có thể chạy thêm vòng ngắn khi chuyển đủ batch để giảm lag, kèm giới hạn CPU và script runtime.
+With a 500 ms poll and batch 100, one good pass moves up to 100 jobs; at 6,000 jobs/minute (100/sec), nominal dispatch matches average load. Yet if thousands of jobs fall due simultaneously, one batch leaves backlog; dispatchers can loop immediately whenever a full batch is moved to cut lag, capped by CPU and script runtime limits.
 
-Không đặt batch hàng chục nghìn trong một Lua script kéo dài vì Redis thực thi script không cho lệnh khác xen ngang. Thử các mức `batch=50, 100, 200` và poll interval khác nhau, đo Redis command latency lẫn số job bị trễ.
+Never pass batches of tens of thousands into one long Lua script because Redis blocks other commands during script execution. Benchmark `batch=50, 100, 200` across poll intervals, tracking both Redis command latency and late-job counts.
 
-## 15. Kịch bản kiểm thử có kiểm soát
+## 15. Controlled Test Scenarios
 
-### 15.1. Test theo thời gian và tải
+### 15.1. Time and Load Tests
 
-| Kịch bản | Cách tạo | Kết quả cần chứng minh |
+| Scenario | How to Trigger | What to Prove |
 | --- | --- | --- |
-| Job chưa tới hạn | `dueAt=now+30s`, poll liên tục | Không chuyển vào ready trước due theo đồng hồ đã thống nhất |
-| Job đến hạn | `dueAt<=now`, hai scheduler song song | Bình thường mỗi job được chuyển một lần; worker chấp nhận duplicate khi lỗi |
-| Burst đồng thời | 10.000 job cùng `dueAt` | Lag p99, backlog và deadline miss dưới ngưỡng SLO |
-| Worker crash trước ACK | Claim job, thực hiện tới checkpoint, kill worker | Job nằm pending và được reclaim, không gây effect trùng |
-| Lỗi SMTP/API tạm thời | Trả 503/timeout có kiểm soát | Retry theo backoff+jitter, không chạy sau deadline |
-| Job đã hết hạn | `latestStartAt < now` | Không gọi provider, ghi EXPIRED/violation |
-| Cancel sau khi vào Stream | Cập nhật DB CANCELLED | Worker đọc event nhưng không thực thi effect |
-| Reschedule gần due | Sửa `dueAt` + version khi scheduler đang poll | Không chạy lịch cũ; lịch mới chỉ chạy đúng generation |
-| Redis failover | Đổi primary trong lab | Phát hiện thiếu job; reconciliation phục hồi từ DB |
-| Clock skew | Cấu hình clock test giả lập/khác offset | Nguồn thời gian và kiểm tra lại deadline giữ hành vi theo hợp đồng |
-| Stream trim quá nhỏ | Tạo pending rồi trim trong lab | Cảnh báo và phục hồi job từ DB |
-| Cron qua DST | Timezone có chuyển DST, nhiều occurrence | Policy skip/duplicate được thực thi đúng |
+| Not yet due | `dueAt=now+30s`, poll continuously | Not moved to ready before due per agreed clock |
+| Job becomes due | `dueAt<=now`, two parallel schedulers | Normally moved once; workers tolerate duplicates under faults |
+| Concurrent burst | 10,000 jobs sharing `dueAt` | p99 lag, backlog, and deadline misses stay within SLO |
+| Worker crash before ACK | Claim job, run to checkpoint, kill worker | Stays pending and gets reclaimed without duplicate effects |
+| Transient SMTP/API error | Inject controlled 503/timeouts | Retries with backoff+jitter, stops past deadline |
+| Expired job | `latestStartAt < now` | Provider never called; logged as EXPIRED/violation |
+| Cancel after Stream entry | Set DB `CANCELLED` | Worker reads event but triggers no side effect |
+| Reschedule near due | Update `dueAt` + version mid-poll | Old run skipped; new schedule fires only on right generation |
+| Redis failover | Switch primary in lab | Missing jobs detected; reconciliation restores from DB |
+| Clock skew | Configure mocked/offset test clocks | Time source and deadline checks preserve contract |
+| Stream trimmed too small | Hold pending entries and trim in lab | Alerts fire and jobs recover from DB |
+| Cron across DST | Time zone crossing DST across occurrences | Skip/duplicate policy executes accurately |
 
-Không dùng `FLUSHALL`, `DEBUG`, ngắt Redis production hay chạy load test phá dữ liệu trên hệ thống đang phục vụ khách hàng. Kịch bản failover, clock skew và lỗi persistence phải thực hiện trên môi trường riêng và có thể khôi phục.
+Never run `FLUSHALL`, `DEBUG`, kill production Redis, or run destructive load tests against live customer systems. Failover, clock-skew, and persistence-loss drills belong in isolated, recoverable environments.
 
-### 15.2. Test concurrency bằng barrier
+### 15.2. Barrier Concurrency Tests
 
-Khi có hai dispatcher và một job tới hạn, dùng test harness với `CountDownLatch` để đồng bộ cả hai gọi Lua script gần như đồng thời, rồi đọc Stream và ZSET. Đối với điều kiện bình thường, job phải rời ZSET và xuất hiện trong Stream một lần; test fault injection của trường hợp sau `XADD` trước `ZREM` phải chấp nhận duplicate và kiểm chứng idempotency ở worker.
+With two dispatchers and one due job, synchronize both with a `CountDownLatch` to call the Lua script nearly simultaneously, then inspect Stream and ZSET. Normally the job leaves ZSET and enters Stream once; fault-injection testing between `XADD` and `ZREM` must tolerate duplicates and verify worker idempotency.
 
-Với worker, cố ý tạm dừng sau khi provider đã nhận kết quả nhưng trước khi ACK, sau đó dùng `XAUTOCLAIM` phục hồi. Assert không có hai order/payment record cho cùng `executionId`; chỉ kiểm tra số Stream message là không đủ.
+For workers, pause right after the provider responds and before `XACK`, then recover via `XAUTOCLAIM`. Assert zero duplicate orders/payments for the same `executionId`; counting Stream messages alone proves nothing.
 
-### 15.3. Test deadline
+### 15.3. Deadline Tests
 
-Chọn SLO rõ ràng (ví dụ `99.9% lag <= 2s`) rồi kiểm thử đủ thời lượng với tải nền, burst, retries, periodic AOF rewrite và redis failover. Mỗi lần chạy ghi:
+Define a concrete SLO (e.g., `99.9% lag <= 2s`) and test across sustained load, bursts, retries, periodic AOF rewrites, and Redis failovers. Record each run:
 
 ```yaml
 test_id: delayed-queue-20261129-a
 environment: staging
-redis_version: "ghi-lai-INFO-server-thuc-te"
+redis_version: "record-actual-INFO-server"
 queue: "dq:{billing}:due"
 worker_group: "billing-workers"
 load:
@@ -738,66 +738,66 @@ measurements:
 decision: "pending"
 ```
 
-Giá trị `null` có nghĩa **chưa đo**, không phải đã đạt. Nếu công cụ đo cho phép, lưu histogram và dòng thời gian theo UTC cho mỗi job type; báo cáo tỷ lệ chậm theo **thời gian job bắt đầu**, không chỉ thời gian publisher ghi Stream.
+`null` means **not yet measured**, not passed. Where tooling permits, store histograms and UTC timelines per job type, reporting lag from **actual job start time** rather than publisher Stream writes.
 
-## 16. Vận hành, bảo mật và runbook sự cố
+## 16. Operations, Security, and Incident Runbook
 
-### 16.1. Quyền truy cập
+### 16.1. Access Control
 
-- Dùng ACL giới hạn key prefix và lệnh cho API publisher, scheduler, worker và hệ quan sát theo đúng vai trò. Một consumer không cần quyền `FLUSHALL` hay `CONFIG SET`.
-- Kết nối TLS khi cần, tránh Redis public Internet, giới hạn firewall và bảo vệ credential bằng secret manager.
-- Member ZSET và nội dung Stream thường xuất hiện trong log/backup: dùng `executionId` khó đoán, đặt payload nhạy cảm ở kho phù hợp, không lưu token thanh toán/mật khẩu trong queue.
-- Khi dùng Lua script, key được khai báo qua `KEYS`, không tự quét toàn keyspace hay tạo key ngoài phạm vi ACL một cách ngầm định.
+- Use ACLs scoping key prefixes and commands separately for API publishers, schedulers, workers, and observability tools. Consumers never need `FLUSHALL` or `CONFIG SET`.
+- Enforce TLS where needed, keep Redis off the public Internet, restrict firewalls, and manage credentials in a secret manager.
+- ZSET members and Stream entries appear in logs/backups: use opaque `executionId` values, keep sensitive payloads in secure stores, and never store payment tokens or passwords in queues.
+- In Lua scripts, pass keys explicitly via `KEYS` rather than scanning keyspaces or implicitly accessing keys outside ACL scopes.
 
-### 16.2. Runbook khi backlog tăng
+### 16.2. Runbook When Backlog Grows
 
-1. Xác định độ trễ thuộc giai đoạn nào: ZSET overdue, scheduler dispatch, Stream pending, worker throughput hay provider chậm.
-2. Kiểm tra Redis CPU/memory/latency, `INFO persistence`, network, failover và các lệnh có thời gian thực thi cao.
-3. Đọc `ZCARD`, `ZCOUNT` (tại mốc now thực tế), `XINFO GROUPS`, `XPENDING`, retry count, outbox lag và DB state theo cùng timestamp.
-4. Nếu scheduler treo, khởi động lại với giới hạn batch và rate limit; nếu worker treo, reclaim pending khi lease timeout đủ lớn, tránh hai worker làm cùng effect.
-5. Ưu tiên các job có `latestStartAt` gần hoặc đã hết hạn theo chính sách. **Không xả mù toàn bộ job quá hạn** vào provider để “hết backlog”.
-6. Reconcile DB với queue; khôi phục job thiếu bằng execution ID giữ nguyên, đối soát với provider trước khi retry các thao tác không đảo ngược.
-7. Ghi tỷ lệ deadline miss thực tế và nguyên nhân, cập nhật capacity/polling/retry sau khi sự cố được giải quyết.
+1. Pinpoint where lag sits: overdue ZSET, scheduler dispatch, Stream pending, worker throughput, or slow providers.
+2. Check Redis CPU/memory/latency, `INFO persistence`, networking, failovers, and slow commands.
+3. Read `ZCARD`, `ZCOUNT` (at real `now`), `XINFO GROUPS`, `XPENDING`, retry counts, outbox lag, and DB states at the same timestamp.
+4. If dispatchers stalled, restart with bounded batches and rate limits; if workers hung, reclaim pending entries once lease timeouts safely pass so two workers never cause duplicate effects.
+5. Prioritize jobs nearing or past `latestStartAt` per policy. **Never blindly flush overdue jobs** into providers just to clear backlog.
+6. Reconcile DB against queues; restore missing jobs preserving original `executionId`, and verify provider status before retrying irreversible steps.
+7. Record actual deadline-miss rates and root causes, then tune capacity/polling/retries after recovery.
 
-Nếu quá thời hạn không thể chạy công việc có tác dụng phụ, ghi `EXPIRED` hoặc trạng thái cần can thiệp tại DB và phát cảnh báo. Đừng dùng `DEL` ZSET để “dọn” công việc chưa biết kết quả; nó có thể che mất bằng chứng quan trọng.
+Once past the cutoff for safe side effects, record `EXPIRED` or an intervention status in the DB and alert. Never run `DEL` on a ZSET to "clear" jobs with unknown outcomes—that erases crucial evidence.
 
-## 17. Checklist thiết kế trước khi triển khai
+## 17. Pre-Deployment Design Checklist
 
-- [ ] Phân biệt `dueAt`, `latestStartAt`, `latestFinishAt`, TTL của metadata và định nghĩa độ trễ SLO.
-- [ ] Lưu thời điểm thực thi dưới dạng instant UTC; lịch lặp giữ timezone và chính sách DST/misfire.
-- [ ] Chọn Redis ZSET theo score `dueAtMs`; không dùng key expiration Pub/Sub như scheduler bền vững.
-- [ ] Có cơ chế dispatch giới hạn batch và nguyên tử trong Redis; ghi vào Stream **trước** khi xóa ZSET, worker xử lý trùng.
-- [ ] Stream có consumer group, `XACK`, `XPENDING`/`XAUTOCLAIM`, retention và recovery.
-- [ ] Job quan trọng có DB/source of truth, outbox và reconciliation khi Redis/process crash.
-- [ ] Worker kiểm tra status, due, version, deadline ở nguồn trước side effect; không dùng event Stream làm bằng chứng đủ.
-- [ ] Retry có phân loại lỗi, backoff/jitter, giới hạn attempt, DLQ và đường xử lý vi phạm deadline.
-- [ ] Có idempotency key/fencing hoặc cơ chế đối soát tác dụng phụ; không tuyên bố exactly once trên toàn hệ thống.
-- [ ] Cancel/reschedule/cron occurrence có version và execution ID; event cũ không thể kích hoạt công việc đã hủy.
-- [ ] Trong Cluster, các key Lua cùng slot; queue được phân tán và đo hot shard khi cần mở rộng.
-- [ ] Giám sát schedule lag p95/p99, overdue backlog, stream pending, tuổi outbox, deadline miss, retry và failover.
-- [ ] Đã chạy kiểm thử concurrent dispatch, worker crash, provider timeout, failover, time skew và backlog burst.
+- [ ] Distinguished `dueAt`, `latestStartAt`, `latestFinishAt`, metadata TTL, and timeliness SLOs.
+- [ ] Execution instants stored in UTC; recurring schedules preserve time zone and DST/misfire rules.
+- [ ] Redis ZSET scored by `dueAtMs`; never relying on key-expiration Pub/Sub as a durable scheduler.
+- [ ] Atomic, batch-bounded Redis dispatch writes to Stream **before** removing from ZSET; workers tolerate duplicates.
+- [ ] Stream uses consumer groups, `XACK`, `XPENDING`/`XAUTOCLAIM`, retention sizing, and recovery.
+- [ ] Critical jobs use DB source of truth, outbox, and reconciliation for Redis/process crashes.
+- [ ] Workers check status, due time, version, and deadlines at the source before side effects; Stream events alone are never sufficient proof.
+- [ ] Retries classify errors, apply backoff/jitter, cap attempts, route to DLQ, and handle deadline misses.
+- [ ] Idempotency keys/fencing or side-effect reconciliation enforced; never claiming system-wide exactly-once.
+- [ ] Cancellations/reschedules/cron occurrences carry versions and execution IDs; stale events cannot trigger canceled work.
+- [ ] In Cluster, Lua keys share a slot; queues are sharded and hot shards monitored for scaling.
+- [ ] Instrumented p95/p99 schedule lag, overdue backlog, stream pending, outbox age, deadline misses, retries, and failovers.
+- [ ] Tested concurrent dispatch, worker crashes, provider timeouts, failovers, clock skew, and backlog bursts.
 
-## 18. Bài tập vận dụng
+## 18. Practice Exercises
 
-**Bài 1 — Chọn cấu trúc:** Một job có `dueAt=10:15`, `latestStartAt=10:20`. Hãy mô tả key ZSET, score, Stream event và điều kiện worker phải kiểm tra. Giải thích vì sao TTL 15 phút của một key không đủ để tạo job đáng tin cậy.
+**Exercise 1 — Choosing structures:** A job has `dueAt=10:15` and `latestStartAt=10:20`. Describe the ZSET key, score, Stream event, and conditions workers must check. Explain why a 15-minute key TTL cannot build a reliable scheduler.
 
-**Bài 2 — Phân tích atomicity:** Viết timeline khi scheduler làm `ZREM` rồi `XADD` và Redis crash giữa hai bước. Sửa bằng Lua `XADD` rồi `ZREM`; trình bày vì sao vẫn cần idempotency khi lỗi runtime.
+**Exercise 2 — Analyzing atomicity:** Trace the timeline if a scheduler executes `ZREM` before `XADD` and Redis crashes in between. Fix it with Lua `XADD` then `ZREM`, and explain why worker idempotency is still required on runtime errors.
 
-**Bài 3 — Retry:** Job gọi API SMS thất bại lần đầu lúc 10:00, retry 30 giây rồi 60 giây, `latestStartAt=10:01`. Lần retry nào còn được phép khởi chạy? Khi nhận timeout sau khi provider có thể đã xử lý, worker nên làm gì?
+**Exercise 3 — Retries:** An SMS API job fails at 10:00 with retries at 30 seconds then 60 seconds, and `latestStartAt=10:01`. Which retry is still eligible to start? On timeout where the provider may have acted, what should the worker do?
 
-**Bài 4 — Consumer crash:** Worker A đã gọi payment provider thành công nhưng chết trước `XACK`; worker B dùng `XAUTOCLAIM` nhận lại. Nêu chính sách idempotency/cơ sở dữ liệu cần có để tránh thu tiền lần hai.
+**Exercise 4 — Consumer crash:** Worker A succeeded in calling a payment provider but crashed before `XACK`; worker B reclaims via `XAUTOCLAIM`. State the idempotency and database safeguards needed to avoid charging twice.
 
-**Bài 5 — Lịch định kỳ:** Lập lịch nhắc nhở mỗi ngày lúc 08:00 tại `Asia/Ho_Chi_Minh`. Thiết kế `scheduleId`, `executionId`, unique constraint và chính sách misfire nếu hệ thống ngừng 3 ngày.
+**Exercise 5 — Recurring schedules:** Schedule a daily reminder at 08:00 `Asia/Ho_Chi_Minh`. Design `scheduleId`, `executionId`, unique constraints, and misfire policy if the system goes down for 3 days.
 
-**Bài 6 — Capacity:** Tại giờ cao điểm có 300 job/giây; thời gian xử lý trung bình 80 ms, mỗi worker xử lý một job tại một thời điểm, target utilization 60%. Tính số worker lý thuyết ban đầu rồi nêu các yếu tố khiến p99/deadline miss vẫn có thể thất bại.
+**Exercise 6 — Capacity:** Peak arrival is 300 jobs/sec; average execution is 80 ms, one job per worker, target utilization 60%. Compute initial theoretical worker count, then list factors that can still break p99/deadline SLOs.
 
-**Bài 7 — Đo SLA:** Một nhóm 10.000 job được xếp đúng `dueAt`, nhưng 1.000 job bắt đầu muộn quá 2 giây. Tính tỷ lệ deadline miss và so với SLO `99.9% start lag <=2s`; xác định bước hệ thống cần kiểm tra để khắc phục.
+**Exercise 7 — Measuring SLA:** Out of 10,000 jobs scheduled at `dueAt`, 1,000 start more than 2 seconds late. Compute the deadline-miss rate, compare against an SLO of `99.9% start lag <= 2s`, and identify pipeline stages to investigate.
 
-## Tài liệu tham khảo
+## References
 
 - [Redis — Sorted Sets](https://redis.io/docs/latest/develop/data-types/sorted-sets/)
 - [Redis — ZADD](https://redis.io/docs/latest/commands/zadd/)
-- [Redis — ZRANGE và BYSCORE](https://redis.io/docs/latest/commands/zrange/)
+- [Redis — ZRANGE and BYSCORE](https://redis.io/docs/latest/commands/zrange/)
 - [Redis — Redis Streams](https://redis.io/docs/latest/develop/data-types/streams/)
 - [Redis — XREADGROUP](https://redis.io/docs/latest/commands/xreadgroup/)
 - [Redis — XACK](https://redis.io/docs/latest/commands/xack/)

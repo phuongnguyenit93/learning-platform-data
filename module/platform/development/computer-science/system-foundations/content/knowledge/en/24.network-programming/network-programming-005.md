@@ -1,99 +1,99 @@
-# select, poll, epoll, kqueue và I/O readiness ở mức khái niệm
+# select, poll, epoll, kqueue, and Conceptual I/O Readiness
 
-Một server có thể phục vụ hàng nghìn kết nối mạng cùng lúc. Nếu tạo một luồng riêng cho từng socket, chi phí bộ nhớ, lập lịch và đồng bộ có thể tăng nhanh. Một cách tổ chức khác là dùng **I/O multiplexing**: một luồng theo dõi nhiều file descriptor, chờ cho đến khi một hoặc nhiều socket có thể đọc, ghi hoặc cần xử lý sự kiện.
+A server may need to serve thousands of network connections concurrently. Spawning a separate thread per socket can rapidly increase memory, scheduling, and synchronization costs. Another way to organize a server is **I/O multiplexing**: a single thread monitors multiple file descriptors, waiting until one or more sockets are ready for reading, writing, or event handling.
 
-Trên Unix-like, các giao diện thường gặp là `select()`, `poll()`, `epoll` trên Linux và `kqueue` trên BSD/macOS. Chúng đều giúp chương trình nhận biết **readiness** của nhiều descriptor, nhưng khác nhau về cách đăng ký descriptor, cách kernel theo dõi sự kiện, chi phí khi số lượng kết nối lớn và khả năng mở rộng sang các loại sự kiện khác.
+On Unix-like systems, common interfaces are `select()`, `poll()`, `epoll` on Linux, and `kqueue` on BSD/macOS. They all let a program detect **readiness** across many descriptors, though they differ in how descriptors are registered, how the kernel tracks events, cost at high connection counts, and extensibility to other event types.
 
-Điểm quan trọng nhất là readiness không phải completion. Khi một socket báo readable, chương trình biết rằng thao tác đọc có thể tiến triển mà không phải chờ dữ liệu mới theo cách thông thường; điều đó không có nghĩa toàn bộ thông điệp ứng dụng đã đến. Khi socket báo writable, một phần dữ liệu có thể được ghi mà không block; điều đó không bảo đảm toàn bộ buffer sẽ được gửi trong một lần.
+The most important point is that readiness is not completion. When a socket reports readable, the program knows a read operation can make progress without blocking in the usual way; it does not mean a complete application message has arrived. When a socket reports writable, some data can be written without blocking; it does not guarantee the entire buffer will be sent in a single call.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích I/O multiplexing và vì sao server cần theo dõi nhiều socket cùng lúc.
-- Phân biệt readiness notification với asynchronous I/O completion.
-- Mô tả cách `select()`, `poll()`, `epoll` và `kqueue` báo sự kiện.
-- So sánh cách đăng ký descriptor, tập sự kiện, timeout và khả năng mở rộng.
-- Phân biệt level-triggered và edge-triggered notification.
-- Giải thích vì sao socket non-blocking phù hợp với event loop.
-- Xử lý partial read/write, `EAGAIN`, EOF, error và hangup.
-- Thiết kế vòng lặp sự kiện đơn giản cho server nhiều kết nối.
-- Nhận diện các lỗi thường gặp như bỏ sót sự kiện, busy loop và đóng descriptor sai thời điểm.
+- Explain I/O multiplexing and why servers need to monitor many sockets simultaneously.
+- Distinguish readiness notification from asynchronous I/O completion.
+- Describe how `select()`, `poll()`, `epoll`, and `kqueue` report events.
+- Compare descriptor registration, event sets, timeouts, and scalability.
+- Distinguish level-triggered and edge-triggered notifications.
+- Explain why non-blocking sockets pair naturally with an event loop.
+- Handle partial reads/writes, `EAGAIN`, EOF, errors, and hangups.
+- Design a simple event loop for a multi-connection server.
+- Recognize common bugs such as missed events, busy loops, and closing descriptors at the wrong time.
 
-## 1. Vấn đề: chờ nhiều socket cùng lúc
+## 1. The Problem: Waiting on Multiple Sockets Simultaneously
 
-Giả sử server có 10.000 client đang kết nối. Mỗi socket có thể ở một trong các trạng thái:
+Suppose a server has 10,000 connected clients. Each socket may be in one of several states:
 
-- Đang chờ client gửi dữ liệu.
-- Có dữ liệu đã đến và có thể đọc.
-- Có dữ liệu đang chờ gửi nhưng socket buffer hiện chưa đủ chỗ.
-- Peer đã đóng một chiều kết nối hoặc kết nối gặp lỗi.
-- Một kết nối mới đang chờ được `accept()` trên listening socket.
+- Waiting for the client to send data.
+- Having arrived data available to read.
+- Having outgoing data queued while the socket buffer lacks space.
+- Peer closed one direction of the connection or encountered an error.
+- A new connection waiting to be accepted via `accept()` on the listening socket.
 
-Nếu chương trình chỉ gọi `recv()` blocking trên socket thứ nhất, luồng có thể chờ lâu trong khi socket thứ hai, thứ ba đã có dữ liệu. Có thể tạo một luồng cho mỗi kết nối, nhưng cách đó có chi phí stack, scheduler, context switch và đồng bộ. Với số lượng kết nối lớn, chi phí này có thể đáng kể.
+If a program simply calls blocking `recv()` on the first socket, the thread can block for a long time even while the second and third sockets already have data. You could spawn a thread per connection, but that incurs stack, scheduler, context-switch, and synchronization costs. At high connection counts, those costs can become significant.
 
-I/O multiplexing cho phép một luồng chờ nhiều descriptor cùng lúc. Kernel thông báo descriptor nào đang ở trạng thái phù hợp để chương trình thực hiện I/O. Chương trình sau đó xử lý từng sự kiện và quay lại chờ.
+I/O multiplexing allows one thread to wait on many descriptors at once. The kernel notifies which descriptors are in a suitable state for the program to perform I/O. The program then handles each event and goes back to waiting.
 
 ```mermaid
 flowchart TD
-    APP[Event loop của server] --> WAIT[select / poll / epoll_wait / kevent]
-    WAIT --> K[Kernel theo dõi nhiều descriptor]
+    APP[Server event loop] --> WAIT[select / poll / epoll_wait / kevent]
+    WAIT --> K[Kernel monitors multiple descriptors]
     K --> S1[Socket A: readable]
     K --> S2[Socket B: writable]
     K --> S3[Socket C: hangup/error]
-    S1 --> EVENTS[Danh sách sự kiện sẵn sàng]
+    S1 --> EVENTS[List of ready events]
     S2 --> EVENTS
     S3 --> EVENTS
-    EVENTS --> HANDLE[Event loop xử lý từng sự kiện]
+    EVENTS --> HANDLE[Event loop processes each event]
     HANDLE --> WAIT
 ```
 
-Các API này không tự đọc dữ liệu thay ứng dụng. Chúng chỉ cho biết khi nào ứng dụng nên thử thao tác I/O tương ứng.
+These APIs do not read data on behalf of the application. They only indicate when the application should attempt the corresponding I/O operation.
 
-## 2. Readiness là gì?
+## 2. What Is Readiness?
 
-Một descriptor được xem là **readable** khi thao tác đọc có thể tiến triển mà không phải chờ dữ liệu mới theo cách blocking thông thường. Với socket TCP, điều này có thể xảy ra khi:
+A descriptor is considered **readable** when a read operation can progress without blocking for new data in the usual way. For a TCP socket, this can happen when:
 
-- Có ít nhất một phần dữ liệu đã nhận trong receive buffer.
-- Peer đã đóng kết nối theo chiều gửi; `recv()` có thể trả về `0` sau khi dữ liệu còn lại được đọc hết.
-- Có điều kiện lỗi cần được ứng dụng quan sát.
-- Listening socket có kết nối mới đang chờ để `accept()`.
+- At least some received data is in the receive buffer.
+- The peer has closed its sending direction; `recv()` may return `0` after any remaining data is read.
+- An error condition needs to be observed by the application.
+- A listening socket has a new connection waiting to be accepted via `accept()`.
 
-Một descriptor được xem là **writable** khi thao tác ghi có thể tiến triển mà không block. Với socket TCP, send buffer còn chỗ thường khiến socket writable. Tuy nhiên, chỉ một phần dữ liệu có thể được chấp nhận; không có cam kết rằng toàn bộ buffer ứng dụng sẽ được gửi trong một lần `send()`.
+A descriptor is considered **writable** when a write operation can progress without blocking. For a TCP socket, available space in the send buffer usually makes the socket writable. However, only part of the data may be accepted; there is no guarantee the entire application buffer will be sent in a single `send()` call.
 
-Readiness là trạng thái tại thời điểm kernel kiểm tra hoặc báo sự kiện. Trạng thái có thể thay đổi trước khi ứng dụng gọi `recv()` hoặc `send()`. Ví dụ, một luồng khác có thể đọc hết dữ liệu trước, hoặc send buffer có thể đầy do một thao tác khác. Vì vậy, event loop thường kết hợp readiness multiplexing với **non-blocking socket** và luôn xử lý kết quả thực tế của system call.
+Readiness is the state at the moment the kernel checks or reports the event. That state can change before the application calls `recv()` or `send()`. For example, another thread might drain the data first, or the send buffer might fill from another operation. Consequently, event loops usually combine readiness multiplexing with **non-blocking sockets** and always check the actual return value of system calls.
 
-### Readable không đồng nghĩa có một thông điệp hoàn chỉnh
+### Readable Does Not Mean a Complete Message Is Ready
 
-TCP cung cấp luồng byte, không giữ ranh giới giữa các lần `send()`. Nếu client gửi header ở một lần và body ở lần tiếp theo, server có thể nhận header trước, một phần body sau hoặc cả hai cùng lúc. Readiness chỉ cho biết có thể đọc một lượng byte nào đó; giao thức ứng dụng phải tự xác định thông điệp đã đủ hay chưa.
+TCP provides a byte stream, without preserving boundaries between `send()` calls. If a client sends headers in one call and body in the next, the server may receive headers first, part of the body later, or both together. Readiness only indicates some bytes can be read; the application protocol must decide whether a message is complete.
 
-### Writable không đồng nghĩa gửi xong
+### Writable Does Not Mean Sending Is Finished
 
-Nếu ứng dụng muốn gửi 64 KiB nhưng socket chỉ còn chỗ cho 8 KiB, `send()` có thể chỉ chấp nhận 8 KiB. Phần còn lại cần được giữ trong output buffer của ứng dụng và gửi tiếp khi socket báo writable. Nếu luôn đăng ký writable trong khi không có dữ liệu chờ gửi, socket có thể liên tục được báo sẵn sàng và event loop tiêu thụ CPU vô ích.
+If an application wants to send 64 KiB while the socket only has room for 8 KiB, `send()` may accept only 8 KiB. The rest must stay in the application's output buffer and be sent later when the socket becomes writable. Continuously registering writable interest when no data is waiting to be sent causes the socket to repeatedly report ready and wastes CPU in the event loop.
 
-## 3. Readiness multiplexing khác asynchronous completion
+## 3. Readiness Multiplexing vs. Asynchronous Completion
 
-Hai mô hình này dễ bị nhầm lẫn:
+These two models are easily confused:
 
-| Mô hình | Kernel thông báo điều gì? | Việc tiếp theo của ứng dụng |
+| Model | What Does the Kernel Notify? | Next Step for Application |
 |---|---|---|
-| Readiness notification | Descriptor có thể đọc/ghi hoặc có sự kiện cần xử lý | Gọi `read()`, `recv()`, `write()`, `send()` hoặc `accept()` |
-| Completion notification | Một thao tác I/O đã được gửi trước đó đã hoàn tất hoặc thất bại | Thu nhận kết quả hoàn tất và xử lý số byte/lỗi |
+| Readiness notification | Descriptor can read/write or has an event to handle | Call `read()`, `recv()`, `write()`, `send()`, or `accept()` |
+| Completion notification | A previously submitted I/O operation finished or failed | Collect completion result and handle byte count/error |
 
-`select()`, `poll()`, `epoll` và `kqueue` thường được dùng theo mô hình readiness. Một số API khác, như IOCP trên Windows hoặc các thao tác completion của `io_uring` trên Linux, có thể dùng mô hình completion. Chi tiết từng API có thể hỗ trợ nhiều kiểu hoạt động, nhưng cần phân biệt rõ ý nghĩa sự kiện mà chương trình nhận được.
+`select()`, `poll()`, `epoll`, and `kqueue` are typically used in the readiness model. Other APIs, such as IOCP on Windows or completion-based operations of `io_uring` on Linux, can use the completion model. Specific APIs may support multiple modes of operation, so you must distinguish the exact meaning of the events received.
 
-Ví dụ:
+For example:
 
-- Readiness: “Socket này có dữ liệu để đọc; hãy gọi `recv()`.”
-- Completion: “Yêu cầu đọc 4096 byte mà bạn đã gửi trước đó đã hoàn tất; kết quả là 2048 byte.”
+- Readiness: "This socket has data to read; call `recv()`."
+- Completion: "The 4096-byte read request you submitted earlier has completed; result is 2048 bytes."
 
-Với readiness, ứng dụng quyết định thao tác I/O và xử lý partial result. Với completion, ứng dụng nhận kết quả của yêu cầu I/O đã được đăng ký trước đó.
+With readiness, the application invokes the I/O operation and handles partial results. With completion, the application receives the outcome of a previously registered I/O request.
 
-## 4. `select()`: theo dõi các tập descriptor
+## 4. `select()`: Monitoring Descriptor Sets
 
-`select()` là giao diện POSIX lâu đời để chờ nhiều descriptor có trạng thái đọc, ghi hoặc exceptional condition.
+`select()` is a long-standing POSIX interface for waiting on multiple descriptors for read, write, or exceptional conditions.
 
-Chữ ký khái quát:
+Conceptual signature:
 
 ```c
 int select(int nfds,
@@ -103,13 +103,13 @@ int select(int nfds,
            struct timeval *timeout);
 ```
 
-- `readfds`: các descriptor cần theo dõi khả năng đọc.
-- `writefds`: các descriptor cần theo dõi khả năng ghi.
-- `exceptfds`: các điều kiện ngoại lệ được API định nghĩa, thường liên quan đến out-of-band data trên socket.
-- `nfds`: giá trị lớn nhất trong các descriptor được theo dõi cộng một.
-- `timeout`: thời gian chờ tối đa; `NULL` thường có nghĩa chờ vô hạn.
+- `readfds`: descriptors to monitor for readability.
+- `writefds`: descriptors to monitor for writability.
+- `exceptfds`: API-defined exceptional conditions, typically related to out-of-band data on sockets.
+- `nfds`: the highest monitored descriptor value plus one.
+- `timeout`: maximum wait duration; `NULL` typically means wait indefinitely.
 
-### Cách dùng
+### Usage
 
 ```c
 fd_set readfds;
@@ -124,21 +124,21 @@ int ready = select(listener_fd + 1,
                    &readfds, NULL, NULL, &timeout);
 ```
 
-Nếu `ready > 0`, chương trình dùng `FD_ISSET()` để xác định descriptor nào đã sẵn sàng. Nếu `ready == 0`, timeout đã hết. Nếu `ready == -1`, cần kiểm tra `errno`, thường xử lý `EINTR` nếu system call bị tín hiệu làm gián đoạn.
+If `ready > 0`, the program uses `FD_ISSET()` to check which descriptors are ready. If `ready == 0`, the timeout expired. If `ready == -1`, inspect `errno`, typically handling `EINTR` if a signal interrupted the system call.
 
-### Điểm cần nhớ
+### Key Points to Remember
 
-- `fd_set` là tập bit có kích thước giới hạn bởi `FD_SETSIZE` trong cách triển khai phổ biến; giới hạn thường gặp trên glibc là 1024 descriptor nhưng không nên coi con số đó là chuẩn POSIX cho mọi nền tảng.
-- `nfds` là descriptor lớn nhất cộng một, không phải tổng số descriptor.
-- Các tập `fd_set` có thể bị sửa để chỉ còn các descriptor sẵn sàng; chương trình phải tạo lại tập trước mỗi lần gọi.
-- Trên Linux, giá trị `timeval` có thể bị cập nhật; để mã dễ chuyển nền tảng, nên khởi tạo lại timeout trước mỗi lần gọi.
-- Mỗi lần gọi thường cần kiểm tra lại các descriptor trong tập, nên chi phí tăng theo số descriptor được theo dõi.
+- `fd_set` is a bitset bounded in size by `FD_SETSIZE` in common implementations; a common glibc limit is 1024 descriptors, though that figure should not be treated as a universal POSIX standard across all platforms.
+- `nfds` is the highest descriptor plus one, not the total number of descriptors.
+- The `fd_set` sets are modified in place to contain only ready descriptors; the program must rebuild the sets before each call.
+- On Linux, `timeval` may be modified; for portable code, reinitialize the timeout before every call.
+- Each call typically rescans the descriptors in the sets, so overhead grows with the number of monitored descriptors.
 
-`select()` phù hợp với ví dụ nhỏ, chương trình cần tính tương thích rộng hoặc các descriptor có giá trị nằm dưới giới hạn của `fd_set`. Giới hạn tập bit và chi phí quét khiến nó kém thuận tiện cho server có rất nhiều kết nối.
+`select()` suits small examples, programs needing broad compatibility, or descriptors whose values stay below the `fd_set` limit. Its bitset limit and scanning cost make it inconvenient for servers with very large connection counts.
 
-## 5. `poll()`: mảng `pollfd` linh hoạt hơn
+## 5. `poll()`: A More Flexible `pollfd` Array
 
-`poll()` có mục tiêu tương tự `select()` nhưng dùng mảng cấu trúc thay vì `fd_set`.
+`poll()` shares the same goal as `select()` but uses an array of structs instead of `fd_set`.
 
 ```c
 struct pollfd {
@@ -150,12 +150,12 @@ struct pollfd {
 int poll(struct pollfd *fds, nfds_t nfds, int timeout_ms);
 ```
 
-- `fd`: descriptor cần theo dõi.
-- `events`: các sự kiện ứng dụng quan tâm, ví dụ `POLLIN` hoặc `POLLOUT`.
-- `revents`: các sự kiện kernel báo lại.
-- `timeout_ms`: timeout tính bằng mili giây; giá trị âm thường biểu thị chờ vô hạn.
+- `fd`: descriptor to monitor.
+- `events`: events the application cares about, such as `POLLIN` or `POLLOUT`.
+- `revents`: events reported back by the kernel.
+- `timeout_ms`: timeout in milliseconds; a negative value usually means wait indefinitely.
 
-Ví dụ:
+Example:
 
 ```c
 struct pollfd fds[2];
@@ -171,44 +171,44 @@ fds[1].revents = 0;
 int ready = poll(fds, 2, 5000);
 if (ready > 0) {
     if (fds[0].revents & POLLIN) {
-        // Có kết nối mới chờ accept().
+        // New connection waiting for accept().
     }
     if (fds[1].revents & POLLIN) {
-        // Có thể thử recv() trên client_fd.
+        // Can attempt recv() on client_fd.
     }
 }
 ```
 
-### Các cờ thường gặp
+### Common Flags
 
-| Cờ | Ý nghĩa khái quát |
+| Flag | General Meaning |
 |---|---|
-| `POLLIN` | Có thể đọc hoặc có dữ liệu cần nhận |
-| `POLLOUT` | Có thể ghi một phần dữ liệu mà không block |
-| `POLLERR` | Có điều kiện lỗi trên descriptor |
-| `POLLHUP` | Đầu bên kia đã đóng hoặc hangup được báo |
-| `POLLNVAL` | Descriptor không hợp lệ |
-| `POLLPRI` | Có dữ liệu ưu tiên/out-of-band theo ngữ nghĩa API |
+| `POLLIN` | Readable or data available to receive |
+| `POLLOUT` | Can write some data without blocking |
+| `POLLERR` | Error condition on the descriptor |
+| `POLLHUP` | Peer closed or hangup reported |
+| `POLLNVAL` | Invalid descriptor |
+| `POLLPRI` | Priority/out-of-band data available per API semantics |
 
-Một số cờ như `POLLERR`, `POLLHUP` và `POLLNVAL` có thể được trả về trong `revents` ngay cả khi ứng dụng không yêu cầu chúng trong `events`. Khi có `POLLHUP`, dữ liệu đã nhận vẫn có thể còn trong buffer; ứng dụng nên đọc dữ liệu còn lại trước khi xử lý EOF.
+Flags such as `POLLERR`, `POLLHUP`, and `POLLNVAL` can be returned in `revents` even if the application did not request them in `events`. When `POLLHUP` occurs, previously received data may still be in the buffer; the application should read remaining data before handling EOF.
 
-### Ưu điểm và giới hạn
+### Advantages and Limitations
 
-`poll()` không có giới hạn `FD_SETSIZE` kiểu `fd_set`; mảng có thể chứa số lượng descriptor lớn hơn nếu hệ thống cho phép. Tuy nhiên, mỗi lần chờ chương trình vẫn truyền mảng và kernel thường phải xem xét các mục trong mảng. Khi có rất nhiều descriptor nhưng chỉ một số nhỏ sẵn sàng, chi phí quét toàn bộ danh sách có thể trở thành bottleneck.
+`poll()` avoids the `fd_set`-style `FD_SETSIZE` limit; the array can hold a larger number of descriptors if the system permits. However, on each wait the program still passes the array and the kernel typically inspects every entry. When there are many descriptors and only a few are ready, scanning the entire list can become a bottleneck.
 
-## 6. `epoll`: giao diện sự kiện của Linux
+## 6. `epoll`: Linux's Event Interface
 
-`epoll` là cơ chế I/O event notification trên Linux. Thay vì gửi lại toàn bộ danh sách descriptor trong mỗi lần chờ, chương trình tạo một epoll instance, đăng ký hoặc thay đổi quan tâm bằng `epoll_ctl()`, rồi chờ sự kiện bằng `epoll_wait()`.
+`epoll` is Linux's I/O event notification mechanism. Instead of passing the full descriptor list on every wait, the program creates an epoll instance, adds or modifies interest using `epoll_ctl()`, and waits for events with `epoll_wait()`.
 
-Các thao tác chính:
+Key operations:
 
-- `epoll_create1()`: tạo epoll instance.
-- `epoll_ctl()`: thêm, sửa hoặc xóa descriptor khỏi interest list.
-- `epoll_wait()`: chờ và lấy các sự kiện sẵn sàng.
+- `epoll_create1()`: creates an epoll instance.
+- `epoll_ctl()`: adds, modifies, or removes a descriptor from the interest list.
+- `epoll_wait()`: waits for and retrieves ready events.
 
-Kernel duy trì **interest list** (các descriptor đã đăng ký) và danh sách sự kiện sẵn sàng để trả về. Điều này giúp tránh phải quét lại toàn bộ tập descriptor ở phía ứng dụng trong mỗi lần chờ. `epoll` thường phù hợp với server Linux có nhiều kết nối và tỷ lệ descriptor sẵn sàng thấp.
+The kernel maintains an **interest list** (registered descriptors) and returns a ready event list. This avoids rescanning the entire descriptor set from the application side on every wait. `epoll` is typically well suited for Linux servers with many connections and a low ratio of active-to-idle descriptors.
 
-### Ví dụ đăng ký socket
+### Socket Registration Example
 
 ```c
 int epfd = epoll_create1(EPOLL_CLOEXEC);
@@ -218,7 +218,7 @@ ev.events = EPOLLIN;
 ev.data.fd = client_fd;
 
 if (epoll_ctl(epfd, EPOLL_CTL_ADD, client_fd, &ev) == -1) {
-    // Xử lý errno.
+    // Handle errno.
 }
 
 struct epoll_event events[128];
@@ -227,48 +227,48 @@ int n = epoll_wait(epfd, events, 128, 5000);
 for (int i = 0; i < n; i++) {
     int fd = events[i].data.fd;
     uint32_t flags = events[i].events;
-    // Xử lý sự kiện của fd.
+    // Handle event for fd.
 }
 ```
 
-Trong chương trình thực tế cần kiểm tra lỗi của `epoll_create1()`, `epoll_ctl()` và `epoll_wait()`, đồng thời quản lý vòng đời descriptor cẩn thận. Có thể lưu con trỏ hoặc token trong `data.ptr`/`data.u64` thay cho chỉ số fd, nhưng phải bảo đảm đối tượng vẫn còn hợp lệ khi event được xử lý.
+In production programs, check errors from `epoll_create1()`, `epoll_ctl()`, and `epoll_wait()`, and carefully manage descriptor lifecycles. You can store a pointer or token in `data.ptr`/`data.u64` instead of an fd integer, but you must ensure the referenced object remains valid when the event is processed.
 
-### Interest list và ready list
+### Interest List and Ready List
 
-`epoll_ctl()` thay đổi interest list: descriptor nào được theo dõi và loại sự kiện nào được quan tâm. Khi trạng thái descriptor đáp ứng điều kiện, kernel đánh dấu sự kiện sẵn sàng. `epoll_wait()` trả về một batch sự kiện thay vì buộc ứng dụng quét mọi descriptor đã đăng ký.
+`epoll_ctl()` updates the interest list: which descriptors are monitored and which event types matter. When a descriptor's state satisfies the condition, the kernel marks the event ready. `epoll_wait()` returns a batch of ready events rather than forcing the application to scan every registered descriptor.
 
-Đây là lý do `epoll` thường có hiệu năng tốt hơn `select()`/`poll()` khi số lượng kết nối rất lớn nhưng chỉ một phần nhỏ có sự kiện tại mỗi thời điểm. Tuy nhiên, không nên diễn giải điều này thành cam kết O(1) cho mọi workload. Chi phí còn phụ thuộc số sự kiện, cách đăng ký, tranh chấp, loại descriptor và hành vi ứng dụng.
+This explains why `epoll` generally outperforms `select()`/`poll()` when connection counts are very large and only a small fraction have events at any moment. However, do not interpret this as an unconditional O(1) guarantee for all workloads. Actual cost also depends on event counts, registration patterns, contention, descriptor types, and application behavior.
 
-## 7. Level-triggered và edge-triggered
+## 7. Level-Triggered and Edge-Triggered
 
-`epoll` hỗ trợ hai kiểu thông báo quan trọng:
+`epoll` supports two important notification modes:
 
-- **Level-triggered (LT):** sự kiện tiếp tục được báo khi điều kiện readiness vẫn còn đúng.
-- **Edge-triggered (ET):** sự kiện được báo khi trạng thái chuyển từ chưa sẵn sàng sang sẵn sàng; ứng dụng phải chủ động xử lý hết dữ liệu hiện có.
+- **Level-triggered (LT):** events continue to be reported as long as the readiness condition remains true.
+- **Edge-triggered (ET):** events are reported when state transitions from not-ready to ready; the application must proactively drain all available data.
 
-### Level-triggered
+### Level-Triggered
 
-Đây là chế độ mặc định của `epoll` và gần với cách `select()`/`poll()` được sử dụng. Nếu socket vẫn còn dữ liệu chưa đọc, lần `epoll_wait()` tiếp theo có thể tiếp tục báo readable. Điều này dễ viết và ít rủi ro bỏ sót dữ liệu hơn, nhưng event loop có thể nhận cùng sự kiện nhiều lần nếu chỉ xử lý một phần dữ liệu rồi quay lại chờ.
+This is the default mode of `epoll` and is close to how `select()`/`poll()` are used. If a socket still has unread data, the next `epoll_wait()` can keep reporting it readable. This is simpler to write and less likely to miss data, though the event loop may receive the same event multiple times if it only processes part of the data before waiting again.
 
-### Edge-triggered
+### Edge-Triggered
 
-ET thường được bật bằng `EPOLLET`. Nếu ứng dụng chỉ đọc một phần dữ liệu rồi quay lại `epoll_wait()`, có thể không nhận thêm thông báo mới vì socket vẫn ở trạng thái readable; không có chuyển trạng thái mới xảy ra. Vì vậy, với ET, ứng dụng cần dùng non-blocking descriptor và lặp `recv()` cho đến khi nhận `EAGAIN` hoặc `EWOULDBLOCK`.
+ET is enabled with `EPOLLET`. If the application reads only part of the data and returns to `epoll_wait()`, it may not receive another notification because the socket remains readable; no new state transition occurs. Therefore, with ET, applications must use non-blocking descriptors and loop `recv()` until `EAGAIN` or `EWOULDBLOCK` is returned.
 
-Nếu event loop giới hạn số byte hoặc thời gian xử lý mỗi kết nối để bảo đảm fairness, nó không thể đơn giản bỏ phần dữ liệu còn lại rồi chờ một edge mới. Nó cần giữ trạng thái rằng socket vẫn còn công việc và tiếp tục xử lý ở vòng lặp kế tiếp, hoặc dùng một chiến lược scheduling tương đương.
+If the event loop caps bytes or time spent per connection to preserve fairness, it cannot simply leave remaining data and wait for a new edge. It must track that the socket still has pending work and continue on the next iteration, or use an equivalent scheduling strategy.
 
-Mẫu xử lý:
+Handling pattern:
 
 ```c
 for (;;) {
     ssize_t n = recv(fd, buffer, sizeof buffer, 0);
 
     if (n > 0) {
-        // Đưa n byte vào bộ phân tích giao thức.
+        // Feed n bytes into protocol parser.
         continue;
     }
 
     if (n == 0) {
-        // Peer đã đóng chiều gửi; xử lý EOF.
+        // Peer closed sending direction; handle EOF.
         break;
     }
 
@@ -276,44 +276,44 @@ for (;;) {
         continue;
     }
     if (errno == EAGAIN || errno == EWOULDBLOCK) {
-        // Đã đọc hết dữ liệu hiện sẵn sàng.
+        // Drained all currently available data.
         break;
     }
 
-    // Lỗi thực sự; xử lý và đóng kết nối theo chính sách.
+    // Real error; handle and close connection per policy.
     break;
 }
 ```
 
-Đoạn mã giả định `fd` là non-blocking và `buffer` được khai báo phù hợp. Nếu xử lý EOF hoặc lỗi, chương trình còn cần cập nhật trạng thái kết nối, hủy đăng ký sự kiện và giải phóng tài nguyên đúng cách.
+This snippet assumes `fd` is non-blocking and `buffer` is appropriately declared. On EOF or error, the program must also update connection state, unregister events, and release resources cleanly.
 
-### So sánh LT và ET
+### Comparing LT and ET
 
-| Đặc điểm | Level-triggered | Edge-triggered |
+| Characteristic | Level-triggered | Edge-triggered |
 |---|---|---|
-| Thời điểm báo | Khi điều kiện readiness đang đúng | Khi có chuyển trạng thái sang ready |
-| Nếu chỉ đọc một phần dữ liệu | Có thể được báo lại ở lần chờ sau | Có thể không có edge mới; dữ liệu còn lại vẫn nằm trong buffer |
-| Độ phức tạp xử lý | Dễ triển khai hơn | Cần drain đến `EAGAIN` và quản lý trạng thái chặt chẽ |
-| Cách dùng phổ biến | Event loop tổng quát, dễ bảo trì | Workload cần giảm số lần notification và chấp nhận logic phức tạp hơn |
+| When notified | While readiness condition holds | On state transition to ready |
+| If only partial data is read | Can be notified again on next wait | May get no new edge; remaining data stays in buffer |
+| Implementation complexity | Simpler to implement | Must drain to `EAGAIN` and track state carefully |
+| Common usage | General-purpose, maintainable event loops | Workloads needing fewer notifications and willing to handle tighter logic |
 
-`EPOLLONESHOT` là một chế độ khác: sau khi sự kiện được giao, descriptor bị vô hiệu hóa khỏi notification cho đến khi ứng dụng rearm bằng `EPOLL_CTL_MOD`. Nó thường hữu ích khi nhiều worker chia sẻ event loop và cần tránh xử lý đồng thời cùng một descriptor.
+`EPOLLONESHOT` is another mode: after an event is delivered, the descriptor is disabled from notifications until the application rearms it with `EPOLL_CTL_MOD`. This is often useful when multiple workers share an event loop and need to avoid processing the same descriptor concurrently.
 
-## 8. `kqueue`: event notification trên BSD và macOS
+## 8. `kqueue`: Event Notification on BSD and macOS
 
-`kqueue` là cơ chế event notification có trên các hệ BSD và macOS. Nó tạo một kernel event queue, cho phép ứng dụng đăng ký nhiều loại sự kiện thông qua **filter**.
+`kqueue` is the event notification mechanism on BSD systems and macOS. It creates a kernel event queue, allowing applications to register many event types via **filters**.
 
-Một số filter thường gặp:
+Common filters:
 
-- `EVFILT_READ`: descriptor có dữ liệu đọc hoặc trạng thái đọc cần xử lý.
-- `EVFILT_WRITE`: descriptor có khả năng ghi.
-- `EVFILT_VNODE`: thay đổi liên quan đến file hoặc vnode theo khả năng nền tảng.
-- `EVFILT_PROC`: sự kiện liên quan đến tiến trình trên hệ thống hỗ trợ.
-- `EVFILT_SIGNAL`: sự kiện tín hiệu.
-- `EVFILT_TIMER`: sự kiện timer trên nền tảng hỗ trợ.
+- `EVFILT_READ`: descriptor has readable data or read state to handle.
+- `EVFILT_WRITE`: descriptor is writable.
+- `EVFILT_VNODE`: changes related to files or vnodes per platform capabilities.
+- `EVFILT_PROC`: process-related events on supported systems.
+- `EVFILT_SIGNAL`: signal events.
+- `EVFILT_TIMER`: timer events on supported platforms.
 
-`kqueue()` tạo queue; `kevent()` có thể đồng thời gửi danh sách thay đổi (*changelist*) và nhận danh sách sự kiện (*eventlist*). Mỗi thay đổi dùng một `struct kevent` với identifier, filter, flags và dữ liệu phụ.
+`kqueue()` creates the queue; `kevent()` can simultaneously submit a list of changes (*changelist*) and retrieve a list of triggered events (*eventlist*). Each entry uses a `struct kevent` with identifier, filter, flags, and auxiliary data.
 
-### Ví dụ đăng ký sự kiện đọc
+### Read Event Registration Example
 
 ```c
 int kq = kqueue();
@@ -336,214 +336,214 @@ int n = kevent(kq,
                &timeout);
 ```
 
-Trong thực tế cần kiểm tra `kqueue()` và `kevent()` trả lỗi, xử lý `EINTR`, rồi xem từng event. `EV_ADD` đăng ký filter; `EV_DELETE` xóa; `EV_ENABLE` và `EV_DISABLE` bật/tắt; `EV_ONESHOT` xóa đăng ký sau khi giao sự kiện; `EV_CLEAR` yêu cầu hành vi kiểu clear/edge theo ngữ nghĩa filter.
+In practice, check errors from `kqueue()` and `kevent()`, handle `EINTR`, and inspect each event. `EV_ADD` registers the filter; `EV_DELETE` removes it; `EV_ENABLE` and `EV_DISABLE` toggle it; `EV_ONESHOT` removes registration after delivery; `EV_CLEAR` requests clear/edge-style semantics depending on the filter.
 
-### Các cờ và trạng thái cần chú ý
+### Flags and States to Watch
 
-- `EV_EOF` báo điều kiện EOF hoặc đóng ở filter liên quan; dữ liệu còn có thể đọc được tùy loại descriptor và trạng thái buffer.
-- `EV_ERROR` cho biết có lỗi trong quá trình xử lý sự kiện hoặc thay đổi; trường `data` có thể chứa mã lỗi theo ngữ nghĩa API.
-- `EV_CLEAR` làm sự kiện được clear sau khi được giao, vì vậy ứng dụng cần xử lý đúng trạng thái còn tồn tại trước khi chờ tiếp.
-- `EV_ONESHOT` xóa filter sau khi sự kiện được giao.
+- `EV_EOF` indicates EOF or close condition on the associated filter; remaining data may still be readable depending on descriptor type and buffer state.
+- `EV_ERROR` indicates an error processing an event or change; the `data` field may hold an error code per API semantics.
+- `EV_CLEAR` resets event state after delivery, so the application must handle remaining conditions before waiting again.
+- `EV_ONESHOT` deletes the filter after the event is delivered.
 
-`kqueue` không phải bản sao tên khác của `epoll`. Cả hai cùng giải quyết event notification nhưng có API, mô hình filter và chi tiết ngữ nghĩa riêng. `kqueue` có thể theo dõi thêm sự kiện file, process, signal và timer qua cùng một cơ chế.
+`kqueue` is not merely `epoll` under another name. Both solve event notification, but they have distinct APIs, filter models, and semantic details. `kqueue` can also monitor file, process, signal, and timer events through the same mechanism.
 
-## 9. So sánh select, poll, epoll và kqueue
+## 9. Comparing select, poll, epoll, and kqueue
 
-| Tiêu chí | `select()` | `poll()` | `epoll` | `kqueue` |
+| Criterion | `select()` | `poll()` | `epoll` | `kqueue` |
 |---|---|---|---|---|
-| Nền tảng | POSIX và nhiều hệ Unix | POSIX và nhiều hệ Unix | Linux | BSD, macOS và hệ tương thích |
-| Cách mô tả descriptor | Các tập bit `fd_set` | Mảng `pollfd` | Đăng ký interest qua `epoll_ctl()` | Đăng ký filter qua `kevent()` |
-| Truyền danh sách mỗi lần chờ | Có | Có | Không cần gửi lại toàn bộ interest list | Changelist chỉ gửi các thay đổi; eventlist nhận sự kiện |
-| Giới hạn kiểu `FD_SETSIZE` | Có trong cách triển khai phổ biến | Không có giới hạn fd_set cố định | Theo giới hạn tài nguyên/kernel | Theo giới hạn tài nguyên/kernel |
-| Chi phí khi chờ nhiều fd | Thường phải quét tập | Thường phải quét mảng | Kernel duy trì interest/ready list | Kernel duy trì event filters/queue |
-| Loại sự kiện | Read/write/exception | Read/write và cờ trạng thái | Read/write/error/hangup cùng flags Linux | Nhiều filter: read/write/file/process/signal/timer... |
-| Trigger mode | Readiness theo trạng thái | Readiness theo trạng thái | LT và ET | Tùy filter, có `EV_CLEAR` và các cờ tương ứng |
+| Platform | POSIX and many Unix systems | POSIX and many Unix systems | Linux | BSD, macOS, and compatible systems |
+| Descriptor representation | `fd_set` bitsets | `pollfd` array | Interest registration via `epoll_ctl()` | Filter registration via `kevent()` |
+| Pass list every wait | Yes | Yes | No need to resend full interest list | Changelist sends only changes; eventlist receives events |
+| `FD_SETSIZE`-style limit | Yes in common implementations | No fixed fd_set limit | Governed by resource/kernel limits | Governed by resource/kernel limits |
+| Cost with many fds | Usually scans set | Usually scans array | Kernel maintains interest/ready lists | Kernel maintains event filters/queue |
+| Event types | Read/write/exception | Read/write and status flags | Read/write/error/hangup plus Linux flags | Many filters: read/write/file/process/signal/timer... |
+| Trigger mode | State-based readiness | State-based readiness | LT and ET | Filter-dependent, includes `EV_CLEAR` and related flags |
 
-Không có API tốt nhất cho mọi chương trình. `select()` có tính phổ biến và đơn giản nhưng giới hạn fd_set; `poll()` linh hoạt hơn nhưng vẫn có chi phí quét; `epoll` phù hợp server Linux nhiều kết nối; `kqueue` cung cấp mô hình sự kiện rộng trên BSD/macOS. Framework đa nền tảng thường cung cấp một lớp trừu tượng để chọn backend phù hợp theo hệ điều hành.
+No single API is best for every program. `select()` is portable and simple but constrained by `fd_set`; `poll()` is more flexible but still pays scanning costs; `epoll` fits high-connection Linux servers; `kqueue` provides a broad event model on BSD/macOS. Cross-platform event-loop libraries typically provide an abstraction layer that selects the right backend for each operating system.
 
-## 10. Vì sao thường kết hợp với non-blocking socket?
+## 10. Why Pair with Non-Blocking Sockets?
 
-Một event loop nhận được thông báo readable rồi gọi `recv()`. Giữa thời điểm thông báo và lúc gọi `recv()`, trạng thái có thể thay đổi. Nếu socket blocking, luồng event loop có thể bị kẹt chờ dữ liệu, làm các socket khác không được xử lý.
+An event loop receives a readable notification and then calls `recv()`. Between the notification and the `recv()` call, state can change. If the socket is blocking, the event-loop thread could get stuck waiting for data, stalling all other sockets.
 
-Với non-blocking socket:
+With non-blocking sockets:
 
-- Nếu có dữ liệu, `recv()` trả về một phần hoặc toàn bộ dữ liệu hiện có.
-- Nếu không có dữ liệu, `recv()` trả `-1` với `EAGAIN` hoặc `EWOULDBLOCK` thay vì chờ.
-- Nếu peer đóng chiều gửi và buffer đã cạn, `recv()` trả `0`.
-- Nếu có lỗi, system call trả lỗi phù hợp.
+- If data is present, `recv()` returns part or all of the available data.
+- If no data is present, `recv()` returns `-1` with `EAGAIN` or `EWOULDBLOCK` instead of waiting.
+- If the peer closed its sending direction and the buffer is empty, `recv()` returns `0`.
+- If an error occurs, the system call returns the appropriate error.
 
-Non-blocking I/O giữ event loop phản hồi tốt khi trạng thái thay đổi. Tuy nhiên, ứng dụng phải quản lý output buffer, partial I/O và trạng thái kết nối.
+Non-blocking I/O keeps the event loop responsive when state shifts. However, the application must manage output buffers, partial I/O, and connection states.
 
-### Partial read và framing
+### Partial Reads and Framing
 
-`recv()` có thể trả ít byte hơn số byte yêu cầu. Ứng dụng cần đưa các byte đó vào parser và xác định thông điệp đã hoàn chỉnh hay chưa. Các cách framing phổ biến gồm độ dài cố định, delimiter hoặc trường length-prefix. Không được giả định một lần `recv()` tương ứng một lần `send()` của peer.
+`recv()` may return fewer bytes than requested. The application must feed those bytes into a parser and determine whether a message is complete. Common framing approaches include fixed lengths, delimiters, or length-prefix fields. Never assume one `recv()` corresponds to one `send()` from the peer.
 
-### Partial write và backpressure
+### Partial Writes and Backpressure
 
-`send()` có thể chỉ chấp nhận một phần buffer. Event loop cần giữ phần chưa gửi trong output queue. Khi queue còn dữ liệu nhưng socket chưa writable, đăng ký theo dõi write readiness; khi queue rỗng, bỏ quan tâm writable để tránh nhận sự kiện liên tục.
+`send()` may accept only part of a buffer. The event loop must keep unsent bytes in an output queue. When the queue holds data and the socket is not yet writable, register write readiness; when the queue becomes empty, unregister write interest to avoid continuous wakeups.
 
-Đây là một cách xử lý backpressure: nếu client nhận chậm, server không nên tích lũy dữ liệu vô hạn trong RAM. Có thể đặt giới hạn output queue, giảm tốc độ tạo dữ liệu hoặc đóng kết nối theo chính sách.
+This is one way to handle backpressure: if a client reads slowly, the server should not accumulate data endlessly in RAM. Output queue limits can be enforced, data generation slowed, or connections closed per policy.
 
-## 11. Một event loop điển hình
+## 11. A Typical Event Loop
 
-Một server readiness-based thường tổ chức như sau:
+A readiness-based server is usually structured as follows:
 
-1. Tạo listening socket, đặt non-blocking và đăng ký read readiness.
-2. Gọi API chờ sự kiện với timeout phù hợp.
-3. Khi listening socket readable, lặp `accept()` cho đến `EAGAIN`; mỗi client mới được đặt non-blocking và đăng ký theo dõi.
-4. Khi client readable, lặp `recv()` đến `EAGAIN`, xử lý EOF/lỗi và đưa byte vào parser.
-5. Khi có dữ liệu cần gửi, thêm vào output queue và đăng ký write readiness.
-6. Khi client writable, gửi phần dữ liệu còn lại; nếu queue rỗng thì bỏ đăng ký write readiness.
-7. Xử lý hangup/error, hủy đăng ký và đóng socket theo đúng vòng đời.
-8. Quay lại chờ sự kiện tiếp theo.
+1. Create a listening socket, set it non-blocking, and register read readiness.
+2. Call the event-wait API with an appropriate timeout.
+3. When the listening socket is readable, loop `accept()` until `EAGAIN`; set each new client socket non-blocking and register it for monitoring.
+4. When a client socket is readable, loop `recv()` until `EAGAIN`, handle EOF/errors, and feed bytes to the parser.
+5. When data needs to be sent, append it to the output queue and register write readiness.
+6. When a client socket is writable, send remaining data; if the queue empties, unregister write readiness.
+7. Handle hangup/error events, unregister, and close sockets following proper lifecycle order.
+8. Return to waiting for the next events.
 
 ```mermaid
 flowchart TD
-    START[Tạo nonblocking listener] --> REG[Đăng ký read readiness]
-    REG --> WAIT[Chờ sự kiện]
-    WAIT --> WHICH{Descriptor nào?}
-    WHICH -->|Listener readable| ACCEPT[Lặp accept đến EAGAIN]
-    ACCEPT --> NEW[Đặt client nonblocking, đăng ký read]
+    START[Create nonblocking listener] --> REG[Register read readiness]
+    REG --> WAIT[Wait for events]
+    WAIT --> WHICH{Which descriptor?}
+    WHICH -->|Listener readable| ACCEPT[Loop accept until EAGAIN]
+    ACCEPT --> NEW[Set client nonblocking, register read]
     NEW --> WAIT
-    WHICH -->|Client readable| READ[Lặp recv, parse byte]
-    READ --> EOF{EOF hoặc lỗi?}
-    EOF -->|Không| WAIT
-    EOF -->|Có| CLOSE[Hủy đăng ký và đóng socket]
+    WHICH -->|Client readable| READ[Loop recv, parse bytes]
+    READ --> EOF{EOF or error?}
+    EOF -->|No| WAIT
+    EOF -->|Yes| CLOSE[Unregister and close socket]
     CLOSE --> WAIT
-    WHICH -->|Client writable| WRITE[Gửi output queue]
-    WRITE --> EMPTY{Queue rỗng?}
-    EMPTY -->|Có| UNREG[Bỏ theo dõi write]
-    EMPTY -->|Không| WAIT
+    WHICH -->|Client writable| WRITE[Flush output queue]
+    WRITE --> EMPTY{Queue empty?}
+    EMPTY -->|Yes| UNREG[Unregister write interest]
+    EMPTY -->|No| WAIT
     UNREG --> WAIT
 ```
 
-Đây là mô hình đơn giản. Server thực tế còn cần timeout theo kết nối, giới hạn queue, xử lý TLS, graceful shutdown, logging, fairness và cơ chế đánh thức event loop khi worker thread tạo dữ liệu cần gửi.
+This is a simplified model. Real servers also need per-connection timeouts, queue limits, TLS handling, graceful shutdown, logging, fairness, and a mechanism to wake up the event loop when worker threads produce data to send.
 
-## 12. Xử lý accept, EOF, error và hangup
+## 12. Handling Accept, EOF, Errors, and Hangups
 
-### Listening socket
+### Listening Socket
 
-Khi listening socket readable, có ít nhất một kết nối đang chờ để accept theo trạng thái backlog. Với non-blocking listener, event loop nên lặp `accept()` đến khi trả `EAGAIN`/`EWOULDBLOCK`; nếu chỉ accept một kết nối rồi quay lại chờ trong edge-triggered mode, các kết nối còn trong backlog có thể không tạo edge mới.
+When the listening socket is readable, at least one connection is waiting to be accepted per backlog state. With a non-blocking listener, the event loop should loop `accept()` until `EAGAIN`/`EWOULDBLOCK`; accepting only one connection and returning to wait in edge-triggered mode can leave remaining backlog connections without triggering a new edge.
 
-Các socket mới nên được cấu hình non-blocking ngay khi tạo nếu nền tảng hỗ trợ `accept4(..., SOCK_NONBLOCK | SOCK_CLOEXEC)`, hoặc đặt cờ ngay sau `accept()`. Cũng cần xử lý `EINTR` và lỗi tài nguyên tạm thời.
+New sockets should be configured non-blocking upon creation if the platform supports `accept4(..., SOCK_NONBLOCK | SOCK_CLOEXEC)`, or flagged immediately after `accept()`. Also handle `EINTR` and transient resource errors.
 
-### EOF và half-close
+### EOF and Half-Close
 
-TCP là full-duplex. Peer có thể đóng chiều gửi bằng FIN trong khi vẫn có thể nhận dữ liệu ở chiều ngược lại. Khi buffer nhận đã cạn, `recv()` trả `0`, báo EOF cho chiều nhận. Ứng dụng có thể vẫn cần gửi response cuối cùng trước khi đóng hoàn toàn socket.
+TCP is full-duplex. A peer can close its sending direction with FIN while remaining able to receive data in the reverse direction. When the receive buffer empties, `recv()` returns `0`, reporting EOF for the receive direction. The application may still need to send a final response before completely closing the socket.
 
-`EPOLLRDHUP` trên Linux có thể báo peer đóng hoặc shutdown chiều ghi; `EPOLLHUP`/`POLLHUP` và `EV_EOF` có ngữ nghĩa riêng của từng API. Không nên đóng ngay chỉ vì thấy hangup mà chưa xử lý dữ liệu còn trong receive buffer.
+`EPOLLRDHUP` on Linux can signal that the peer closed or shut down its writing direction; `EPOLLHUP`/`POLLHUP` and `EV_EOF` have API-specific semantics. Never close immediately upon seeing hangup without draining data still in the receive buffer.
 
-### Error
+### Errors
 
-Với `poll()`, cần kiểm tra `POLLERR`, `POLLHUP` và `POLLNVAL`. Với `epoll`, kiểm tra `EPOLLERR`, `EPOLLHUP` và có thể `EPOLLRDHUP`. Trên Linux, có thể đọc `SO_ERROR` bằng `getsockopt()` để lấy lỗi pending trên socket. Với `kqueue`, kiểm tra `EV_ERROR` và `EV_EOF` theo filter.
+With `poll()`, check `POLLERR`, `POLLHUP`, and `POLLNVAL`. With `epoll`, check `EPOLLERR`, `EPOLLHUP`, and possibly `EPOLLRDHUP`. On Linux, `SO_ERROR` can be read via `getsockopt()` to retrieve pending socket errors. With `kqueue`, check `EV_ERROR` and `EV_EOF` per filter.
 
-Sự kiện báo lỗi không thay thế việc kiểm tra kết quả `recv()`, `send()` hoặc `accept()`. System call thực tế vẫn là nơi ứng dụng nhận số byte hoặc mã lỗi cụ thể.
+Error event flags do not replace checking the return values of `recv()`, `send()`, or `accept()`. The actual system call remains where the application observes byte counts or specific error codes.
 
-## 13. Timeout và tín hiệu
+## 13. Timeouts and Signals
 
-Event loop thường cần timeout để thực hiện việc định kỳ như kiểm tra deadline, đóng kết nối idle hoặc phát heartbeat. Các API dùng đơn vị và kiểu dữ liệu khác nhau:
+An event loop often needs a timeout to perform periodic tasks such as checking deadlines, closing idle connections, or sending heartbeats. APIs use different units and types:
 
-- `select()` nhận `struct timeval` với giây và microsecond.
-- `poll()` nhận số mili giây.
-- `epoll_wait()` nhận số mili giây.
-- `kevent()` nhận `struct timespec` với giây và nanosecond.
+- `select()` takes `struct timeval` with seconds and microseconds.
+- `poll()` takes milliseconds.
+- `epoll_wait()` takes milliseconds.
+- `kevent()` takes `struct timespec` with seconds and nanoseconds.
 
-Timeout có thể bị ảnh hưởng bởi độ phân giải timer, scheduler và tải hệ thống; không nên coi thời gian thực tế luôn chính xác tuyệt đối bằng giá trị yêu cầu.
+Timeouts can be affected by timer resolution, the scheduler, and system load; do not assume actual elapsed time will always match the requested duration exactly.
 
-Tín hiệu có thể làm system call chờ trả về `EINTR`. POSIX cung cấp `pselect()` để thay đổi signal mask một cách nguyên tử trong lúc chờ; Linux có thêm `ppoll()` với mục đích tương tự. Các API này giúp tránh race giữa kiểm tra tín hiệu và bắt đầu chờ. Chương trình phải quyết định rõ tín hiệu nào được xử lý trong handler, tín hiệu nào được chuyển thành sự kiện cho event loop.
+Signals can cause waiting system calls to return `EINTR`. POSIX provides `pselect()` to atomically update the signal mask while waiting; Linux adds `ppoll()` for the same purpose. These APIs avoid races between checking signals and starting to wait. Programs must clearly decide which signals are handled in signal handlers and which are converted into events for the event loop.
 
-## 14. Quản lý vòng đời descriptor và concurrency
+## 14. Descriptor Lifecycle Management and Concurrency
 
-Một event loop phải bảo đảm descriptor còn hợp lệ khi sự kiện được xử lý. Nếu một socket bị đóng nhưng event cũ vẫn còn trong batch, số fd có thể được hệ điều hành tái sử dụng cho socket khác. Nếu chương trình chỉ dựa vào số fd, nó có nguy cơ xử lý nhầm sự kiện cho kết nối mới.
+An event loop must ensure a descriptor is still valid when an event is processed. If a socket is closed while an old event remains in the batch, the OS may reuse that fd number for a new socket. If the program relies solely on the fd number, it risks dispatching an event to the wrong connection.
 
-Một số nguyên tắc hữu ích:
+Helpful rules:
 
-- Xác định rõ thành phần nào sở hữu việc đăng ký và đóng mỗi descriptor.
-- Xóa hoặc vô hiệu hóa registration trước khi giải phóng đối tượng liên quan, theo quy tắc API.
-- Dùng token hoặc generation counter trong dữ liệu gắn với event để nhận diện phiên bản kết nối.
-- Không giữ con trỏ đến đối tượng đã giải phóng trong `epoll_event.data.ptr` hoặc `kevent.udata`.
-- Nếu nhiều thread cùng thao tác trên một socket, thiết kế ownership và đồng bộ rõ ràng.
-- Với `EPOLLONESHOT`, rearm sau khi worker hoàn tất xử lý theo đúng giao thức nội bộ.
+- Define clearly which component owns registration and closure for each descriptor.
+- Remove or disable registrations before freeing the associated object, per API rules.
+- Store a token or generation counter in event-associated data to identify the connection instance.
+- Never keep pointers to freed objects in `epoll_event.data.ptr` or `kevent.udata`.
+- If multiple threads interact with one socket, design ownership and synchronization explicitly.
+- With `EPOLLONESHOT`, rearm after a worker finishes processing according to the internal protocol.
 
-`epoll` và `kqueue` có thể được chia sẻ giữa nhiều thread, nhưng điều đó không tự làm ứng dụng thread-safe. Kernel quản lý notification; ứng dụng vẫn phải đồng bộ trạng thái protocol, buffer và vòng đời kết nối.
+`epoll` and `kqueue` can be shared across threads, but that alone does not make an application thread-safe. The kernel manages notifications; the application must still synchronize protocol state, buffers, and connection lifecycles.
 
-## 15. Các giới hạn và trường hợp đặc biệt
+## 15. Limitations and Edge Cases
 
-**Regular file thường luôn readable/writable.** Dữ liệu của tệp thông thường không có cùng hành vi chờ readiness như socket. `select()`/`poll()` có thể báo regular file luôn sẵn sàng, còn `epoll_ctl()` trên regular file thường thất bại với `EPERM` vì epoll không phù hợp để theo dõi chúng như socket. I/O tệp bất đồng bộ cần cơ chế khác nếu muốn tránh chờ.
+**Regular files usually report always readable/writable.** Ordinary file data does not share socket readiness waiting behavior. `select()`/`poll()` may report regular files as always ready, while `epoll_ctl()` on a regular file typically fails with `EPERM` because epoll is not suited for monitoring regular files like sockets. Asynchronous file I/O requires different mechanisms to avoid blocking.
 
-**Readiness không bảo đảm thao tác thành công.** Một socket báo writable vẫn có thể gặp lỗi khi `send()`; một socket báo readable có thể trả EOF hoặc lỗi.
+**Readiness does not guarantee operation success.** A socket reported writable can still fail on `send()`; a socket reported readable can return EOF or an error.
 
-**Một event không phải một packet hay message.** TCP readiness liên quan đến byte stream trong socket buffer, không bảo toàn ranh giới packet hoặc message ứng dụng.
+**One event is not one packet or message.** TCP readiness reflects the byte stream in the socket buffer, without preserving packet or application message boundaries.
 
-**Edge-triggered dễ bỏ sót nếu không drain.** Phải xử lý đến `EAGAIN`/`EWOULDBLOCK`, kể cả accept queue và receive buffer.
+**Edge-triggered easily misses work if not drained.** You must process up to `EAGAIN`/`EWOULDBLOCK`, including both the accept queue and receive buffer.
 
-**Theo dõi writable liên tục có thể gây busy loop.** Chỉ đăng ký write readiness khi thực sự có dữ liệu chờ gửi.
+**Continuous writable monitoring can cause a busy loop.** Only register write readiness when data is actually waiting to be sent.
 
-**Không phải API nào cũng đa nền tảng.** `epoll` là Linux-specific; `kqueue` có trên BSD/macOS; `select()`/`poll()` phổ biến hơn trên Unix-like.
+**Not every API is cross-platform.** `epoll` is Linux-specific; `kqueue` exists on BSD/macOS; `select()`/`poll()` are more broadly available on Unix-like systems.
 
-## 16. Chọn API nào?
+## 16. Which API Should You Choose?
 
-Có thể chọn dựa trên môi trường và tải:
+Choose based on environment and workload:
 
-- Dùng `select()` cho ví dụ nhỏ, ít descriptor hoặc yêu cầu tương thích đơn giản; cần chú ý `FD_SETSIZE` và việc dựng lại tập.
-- Dùng `poll()` khi muốn tránh `fd_set` và cần giao diện đơn giản với mảng descriptor; vẫn cần cân nhắc chi phí quét danh sách lớn.
-- Dùng `epoll` cho server Linux có nhiều socket đồng thời, đặc biệt khi số descriptor sẵn sàng tại mỗi thời điểm chỉ là một phần nhỏ.
-- Dùng `kqueue` trên BSD/macOS khi cần event queue và nhiều loại filter ngoài socket.
-- Dùng thư viện event loop đa nền tảng nếu muốn cùng một mô hình ứng dụng chạy trên nhiều hệ điều hành; thư viện có thể chọn backend tương ứng.
+- Use `select()` for small examples, few descriptors, or simple portability requirements; mind `FD_SETSIZE` and rebuilding sets.
+- Use `poll()` when avoiding `fd_set` and wanting a simple descriptor-array interface; still consider scanning costs on large lists.
+- Use `epoll` for Linux servers with many concurrent sockets, especially when only a small fraction are active at a time.
+- Use `kqueue` on BSD/macOS when needing an event queue and multiple filter types beyond sockets.
+- Use a cross-platform event-loop library if you want the same application model across operating systems; the library can pick the appropriate backend.
 
-Hiệu năng cuối cùng còn phụ thuộc số kết nối hoạt động, lượng sự kiện, kích thước dữ liệu, thuật toán parser, TLS, scheduler, số worker và cách quản lý buffer. Chọn API nhanh hơn không thể bù cho event loop có busy loop hoặc output queue tăng vô hạn.
+Final performance also depends on active connection count, event volume, data sizes, parser algorithms, TLS, scheduling, worker count, and buffer management. Picking a faster API cannot compensate for an event loop with a busy loop or unbounded output queues.
 
-## 17. Quan sát và kiểm tra chương trình
+## 17. Observing and Inspecting the Program
 
-Trên Linux, có thể dùng các công cụ sau để hiểu hoạt động của event loop:
+On Linux, the following tools help examine event-loop behavior:
 
 ```bash
 ss -tan
 strace -f -e trace=select,poll,epoll_create1,epoll_ctl,epoll_wait ./server
 ```
 
-- `ss -tan` hiển thị trạng thái các socket TCP.
-- `strace` cho thấy ứng dụng gọi API chờ nào, timeout ra sao và system call trả về bao nhiêu sự kiện.
-- `perf` có thể giúp phân tích CPU time và nơi event loop tiêu thụ chu kỳ.
-- Log ứng dụng nên ghi số kết nối đang hoạt động, số byte đọc/ghi, chiều dài queue, số lần `EAGAIN`, timeout và lỗi.
+- `ss -tan` shows TCP socket states.
+- `strace` reveals which wait API the application calls, what timeouts it passes, and how many events system calls return.
+- `perf` helps analyze CPU time and where the event loop spends cycles.
+- Application logs should record active connections, bytes read/written, queue depths, `EAGAIN` counts, timeouts, and errors.
 
-Không nên bật tracing nặng trên production mà không cân nhắc overhead. Có thể tái tạo tải trong môi trường kiểm thử, tăng dần số kết nối và đo latency/throughput để so sánh backend.
+Avoid enabling heavy tracing in production without considering overhead. Reproduce load in a test environment, ramp up connection counts, and measure latency/throughput to compare backends.
 
-## 18. Những nhầm lẫn thường gặp
+## 18. Common Misconceptions
 
-**Cho rằng readiness nghĩa là dữ liệu đã đọc xong.** Readiness chỉ cho biết có thể thử I/O; system call có thể trả một phần dữ liệu.
+**Assuming readiness means data is completely read.** Readiness only tells you an I/O call can be attempted; the system call may return partial data.
 
-**Cho rằng một lần `recv()` tương ứng một message.** TCP là byte stream; ứng dụng cần framing riêng.
+**Assuming one `recv()` corresponds to one message.** TCP is a byte stream; applications need their own framing.
 
-**Cho rằng `select()` và `poll()` nhớ đăng ký qua các lần gọi.** Chương trình thường phải truyền lại tập descriptor hoặc mảng theo mỗi lần chờ.
+**Assuming `select()` and `poll()` remember registrations across calls.** Programs typically must re-pass the descriptor sets or array on each wait.
 
-**Cho rằng `epoll` luôn có độ phức tạp O(1).** Nó tránh quét toàn bộ interest list trong nhiều workload, nhưng chi phí vẫn phụ thuộc số sự kiện và hoạt động kernel.
+**Assuming `epoll` always has O(1) complexity.** It avoids scanning the entire interest list in many workloads, yet cost still depends on event count and kernel work.
 
-**Cho rằng edge-triggered chỉ cần xử lý một lần mỗi event.** Cần drain đến `EAGAIN`; nếu không, dữ liệu còn lại có thể không tạo edge mới.
+**Assuming edge-triggered only needs one read per event.** You must drain until `EAGAIN`; otherwise remaining data may produce no new edge.
 
-**Cho rằng socket writable nghĩa là luôn gửi được toàn bộ output buffer.** `send()` có thể partial; ứng dụng phải giữ phần còn lại.
+**Assuming a writable socket always sends the whole output buffer.** `send()` can be partial; the application must retain the remainder.
 
-**Cho rằng `POLLHUP` hoặc `EPOLLHUP` luôn có nghĩa không còn dữ liệu.** Dữ liệu nhận trước đó vẫn có thể nằm trong buffer và cần được đọc.
+**Assuming `POLLHUP` or `EPOLLHUP` always means no data remains.** Previously received data may still sit in the buffer and must be read.
 
-**Cho rằng `epoll`/`kqueue` tự quản lý vòng đời kết nối.** Chúng báo sự kiện; ứng dụng vẫn phải quản lý parser, buffer, timeout và đóng socket.
+**Assuming `epoll`/`kqueue` manage connection lifecycles automatically.** They report events; the application must still manage parsers, buffers, timeouts, and socket closure.
 
-## 19. Quy trình xây dựng event loop an toàn
+## 19. Workflow for Building a Safe Event Loop
 
-Khi triển khai server readiness-based, hãy làm theo trình tự:
+When implementing a readiness-based server, follow this sequence:
 
-1. Tạo listening socket và đặt non-blocking.
-2. Tạo backend sự kiện phù hợp với nền tảng.
-3. Đăng ký read readiness cho listener.
-4. Khi có kết nối mới, accept đến `EAGAIN`, đặt socket non-blocking và đăng ký.
-5. Khi readable, đọc đến `EAGAIN`, phân tích byte theo framing của ứng dụng và xử lý EOF/error.
-6. Khi có dữ liệu gửi, đưa vào output queue và chỉ bật write readiness khi queue không rỗng.
-7. Khi writable, gửi đến khi queue rỗng hoặc `EAGAIN`; bỏ theo dõi writable nếu không còn dữ liệu.
-8. Quản lý timeout, tín hiệu, cancellation và backpressure.
-9. Hủy registration và giải phóng đối tượng đúng thứ tự khi kết nối kết thúc.
-10. Đo latency, throughput, số event, queue depth và mức sử dụng CPU dưới tải đại diện.
+1. Create the listening socket and set it non-blocking.
+2. Create the event backend appropriate for the platform.
+3. Register read readiness on the listener.
+4. On new connections, accept until `EAGAIN`, set sockets non-blocking, and register them.
+5. On readable sockets, read until `EAGAIN`, parse bytes according to application framing, and handle EOF/errors.
+6. When data is ready to send, enqueue it in the output queue and enable write readiness only while the queue is non-empty.
+7. On writable sockets, send until the queue is empty or `EAGAIN`; unregister write interest once empty.
+8. Manage timeouts, signals, cancellation, and backpressure.
+9. Unregister and free objects in the proper order when connections terminate.
+10. Measure latency, throughput, event counts, queue depth, and CPU usage under representative load.
 
-Một event loop đáng tin cậy cần xử lý cả đường thành công và các trạng thái ranh giới: partial I/O, peer half-close, lỗi socket, tín hiệu, timeout, descriptor bị tái sử dụng và client gửi chậm.
+A reliable event loop must handle both the happy path and boundary states: partial I/O, peer half-close, socket errors, signals, timeouts, reused descriptors, and slow senders.
 
-## Ghi nhớ
+## Key Takeaways
 
-`select()`, `poll()`, `epoll` và `kqueue` là các giao diện I/O multiplexing giúp một luồng chờ readiness của nhiều descriptor. `select()` dùng các tập bit có giới hạn; `poll()` dùng mảng nhưng vẫn thường quét danh sách; `epoll` đăng ký interest list và trả ready events trên Linux; `kqueue` dùng filter/event queue trên BSD và macOS. Readiness cho biết thao tác có thể tiến triển, không phải thao tác đã hoàn tất hay message đã đầy đủ. Kết hợp non-blocking socket với event loop giúp tránh một socket chặn toàn bộ luồng. Level-triggered tiếp tục báo khi điều kiện còn đúng; edge-triggered yêu cầu drain đến `EAGAIN`. Ứng dụng phải xử lý partial read/write, EOF, error, hangup, timeout, backpressure và vòng đời descriptor. Chọn API theo nền tảng và workload, rồi đo dưới tải thực tế.
+`select()`, `poll()`, `epoll`, and `kqueue` are I/O multiplexing interfaces that allow one thread to wait on readiness across many descriptors. `select()` uses bounded bitsets; `poll()` uses an array but still scans the list; `epoll` registers an interest list and returns ready events on Linux; `kqueue` uses filters and event queues on BSD and macOS. Readiness indicates an operation can make progress, not that an operation completed or a message is whole. Pairing non-blocking sockets with an event loop keeps one socket from stalling the whole thread. Level-triggered keeps firing while conditions hold; edge-triggered requires draining to `EAGAIN`. Applications must handle partial reads/writes, EOF, errors, hangups, timeouts, backpressure, and descriptor lifecycles. Choose an API for the platform and workload, then benchmark under realistic load.

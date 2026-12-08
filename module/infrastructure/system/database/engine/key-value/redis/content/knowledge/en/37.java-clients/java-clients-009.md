@@ -1,125 +1,125 @@
-# Tách kết nối đọc replica và kiểm soát dữ liệu cũ
+# Separating Replica Read Connections and Controlling Stale Data
 
-## Mục tiêu và tình huống
+## Objectives and Scenario
 
-Trong chương **Java và máy khách**, bài này giải thích cách chuyển một phần lượt đọc Redis sang replica mà vẫn giữ rõ hợp đồng về dữ liệu cũ. Mục tiêu không chỉ là cấu hình “read replica”, mà còn xác định request nào được đọc cũ, request nào phải đi tới primary và ứng dụng làm gì khi không đạt mức mới cần thiết.
+In the **Java and Clients** chapter, this lesson explains how to offload part of Redis reads to replicas while keeping a clear contract on stale data. The goal is not just configuring "read replica," but also determining which requests may read stale data, which must go to the primary, and what the application does when required freshness is not met.
 
-Tình huống điển hình:
-
-```text
-Người dùng đổi tên từ An thành Bình.
-Primary nhận ghi và trả thành công.
-Request tiếp theo được đọc từ replica chưa nhận ghi.
-Giao diện lại hiển thị An.
-```
-
-Redis replication mặc định bất đồng bộ. Ghi được primary xác nhận không có nghĩa mọi replica đã sẵn sàng trả giá trị mới. Xem [Redis replication](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/).
-
-Sau bài học, bạn có thể:
-
-- Phân loại yêu cầu đọc theo mức chịu cũ.
-- Tách connection theo chính sách routing trong Java.
-- Hiểu đúng các lựa chọn `ReadFrom` của Lettuce.
-- Dùng phiên bản dữ liệu và đường fallback để thực hiện một hợp đồng đọc rõ ràng.
-- Đánh giá replica miss, cache nhiều tầng, failover, WAIT và các chỉ số lag.
-
-Ví dụ dùng Java 17 trở lên và Lettuce 7.9.0.RELEASE làm mốc API. Cần đối chiếu phiên bản client, topology và dịch vụ Redis thật khi áp dụng.
-
-## 1. Replica giúp chia tải đọc, đồng thời tạo thêm trạng thái cần xét
-
-### 1.1. Dòng thời gian replication
+Typical scenario:
 
 ```text
-T0 primary có version 10, replica có version 10
-T1 ứng dụng ghi version 11 vào primary
-T2 primary trả kết quả ghi thành công
-T3 request GET tới replica -> có thể vẫn trả version 10
-T4 replica nhận và áp dụng thay đổi -> có version 11
+User changes name from An to Binh.
+Primary accepts write and returns success.
+Next request reads from a replica that has not yet received the write.
+The UI displays An again.
 ```
 
-Độ trễ giữa các mốc thay đổi theo tải, network, quá trình đồng bộ và tình trạng node. Không có một thời gian ngủ cố định sau ghi luôn đủ cho mọi lần đọc.
+Redis replication is asynchronous by default. A write acknowledged by the primary does not mean every replica is immediately ready to return the new value. See [Redis replication](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/).
+
+After this lesson, you can:
+
+- Classify read requests by staleness tolerance.
+- Separate connections by routing policy in Java.
+- Understand Lettuce's `ReadFrom` options accurately.
+- Use data versions and fallback paths to enforce an explicit read contract.
+- Evaluate replica misses, multi-tier caching, failover, WAIT, and lag metrics.
+
+Examples use Java 17 or higher and Lettuce 7.9.0.RELEASE as the API baseline. Check your actual client version, topology, and Redis service when applying.
+
+## 1. Replicas Share Read Load While Introducing Extra State to Consider
+
+### 1.1. Replication Timeline
+
+```text
+T0 primary has version 10, replica has version 10
+T1 application writes version 11 to primary
+T2 primary returns write success
+T3 GET request to replica -> may still return version 10
+T4 replica receives and applies change -> now has version 11
+```
+
+Lag between milestones varies with load, network, synchronization state, and node health. No fixed post-write sleep duration is always enough for every read.
 
 ```mermaid
 flowchart LR
-    W[Java ghi dữ liệu] --> P[Primary]
-    P -->|replication bất đồng bộ| R1[Replica 1]
-    P -->|replication bất đồng bộ| R2[Replica 2]
-    C[Đọc cần dữ liệu mới] --> P
-    E[Đọc chấp nhận dữ liệu cũ] --> R1
+    W[Java writes data] --> P[Primary]
+    P -->|async replication| R1[Replica 1]
+    P -->|async replication| R2[Replica 2]
+    C[Reads needing fresh data] --> P
+    E[Reads tolerating stale data] --> R1
     E --> R2
 ```
 
-### 1.2. Các yêu cầu nhất quán khác nhau
+### 1.2. Different Consistency Requirements
 
-| Yêu cầu | Ý nghĩa |
+| Requirement | Meaning |
 |---|---|
-| Đọc chấp nhận cũ | Có thể trả một trạng thái trước đó theo hợp đồng ứng dụng |
-| Read-your-writes | Sau một ghi đã được chấp nhận, phiên đọc không được lùi trước ghi đó |
-| Monotonic reads | Một người đọc đã thấy version 12 không được quay lại version 10 |
-| Giới hạn độ cũ | Có yêu cầu định lượng về mức trễ hoặc phiên bản tối thiểu |
-| Đọc để ra quyết định ghi | Trạng thái đọc phải được kiểm tra cùng điều kiện cập nhật phù hợp |
+| Stale-tolerant read | May return an earlier state per application contract |
+| Read-your-writes | After an accepted write, reads must not regress before that write |
+| Monotonic reads | A reader that has seen version 12 must not revert to version 10 |
+| Bounded staleness | Quantitative requirement on lag or minimum version |
+| Read-for-write decision | Read state must be checked alongside appropriate update conditions |
 
-`ReadFrom.REPLICA_PREFERRED` là quy tắc chọn node, không phải cách tự thực hiện tất cả yêu cầu trong bảng. Đọc từ một replica khác nhau qua các lần có thể tạo cảm giác dữ liệu đi lùi.
+`ReadFrom.REPLICA_PREFERRED` is a node-selection rule, not a way to automatically satisfy every requirement in the table. Reading from different replicas across requests can create the appearance of data moving backward.
 
-### 1.3. Đọc primary có giới hạn nào?
+### 1.3. What Are the Limits of Primary Reads?
 
-Đọc primary hiện tại tránh độ trễ replication của replica trong hoạt động bình thường. Nhưng không nên suy thành “hệ thống không thể mất một ghi đã xác nhận”: failover, network partition và cấu hình lưu bền vẫn cần được xét riêng. Replication bất đồng bộ có thể để lại cửa sổ mất dữ liệu sau sự cố. Xem [Redis replication](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/).
+Reading the current primary avoids replica replication lag during normal operation. However, do not jump to "the system can never lose a confirmed write": failover, network partitions, and persistence settings still need separate analysis. Asynchronous replication can leave a data-loss window after an incident. See [Redis replication](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/).
 
-Cũng không được nhầm “mới nhất trong Redis” với “mới nhất ở database nguồn”. Nếu Redis là cache cập nhật trễ từ nguồn khác, primary Redis vẫn có thể chứa một bản cũ so với nguồn chuẩn.
+Also never confuse "latest in Redis" with "latest in the source database." If Redis is a cache updated lazily from another source, the Redis primary can still hold an older copy than the source of truth.
 
-## 2. Phân loại lượt đọc trước khi cấu hình client
+## 2. Classify Reads Before Configuring the Client
 
-| Lượt đọc | Chính sách thường cân nhắc | Lý do |
+| Read Pattern | Policy Typically Considered | Rationale |
 |---|---|---|
-| Danh sách gợi ý hoặc bảng thống kê gần đúng | Replica nếu độ cũ được chấp nhận | Không trực tiếp quyết định một bất biến quan trọng |
-| Xem lại dữ liệu vừa cập nhật | Primary hoặc đọc có minimumVersion | Tránh giao diện quay về trạng thái trước ghi |
-| Kiểm tra quyền vừa bị thu hồi | Nguồn có thẩm quyền theo hợp đồng | Dữ liệu cũ có thể cho phép một hành động không còn hợp lệ |
-| Kiểm tra khóa rồi quyết định chiếm khóa | Thao tác nguyên tử tại primary | Một GET replica không chứng minh khóa đang trống |
-| Tăng counter, lấy job, ghi trạng thái | Đường ghi/điều phối phù hợp tại primary | Đây không phải đọc thuần túy để chia tải |
-| Đối soát một thao tác ghi chưa rõ kết quả | Nơi giữ bằng chứng có thẩm quyền | Replica chưa có marker không chứng minh thao tác chưa chạy |
-| Báo không tồn tại và tạo negative cache | Cần chính sách xác nhận riêng | Replica có thể chưa nhận lần tạo key |
+| Suggestion lists or approximate stats | Replica if staleness is acceptable | Does not directly decide a critical invariant |
+| Viewing just-updated data | Primary or read with `minimumVersion` | Prevents UI from reverting to pre-write state |
+| Checking recently revoked permissions | Authoritative source per contract | Stale data could permit an action no longer valid |
+| Checking a lock before acquiring it | Atomic operation on primary | A replica GET does not prove the lock is free |
+| Incrementing counters, taking jobs, writing state | Appropriate write/coordination path on primary | Not pure reads for load offloading |
+| Reconciling an unknown-outcome write | Store holding authoritative evidence | A replica lacking a marker does not prove the write never ran |
+| Reporting missing and creating negative cache | Needs separate confirmation policy | Replica may not yet have received key creation |
 
-Các dòng là hướng suy luận, không phải mặc định cho mọi tổ chức. Cần ghi rõ hậu quả của việc trả dữ liệu cũ, thời gian cho phép và khả năng sửa sai.
+These rows are reasoning guides, not universal defaults. Document the impact of returning stale data, allowable time windows, and correction paths.
 
-Một tên phương thức như `findById` chưa nói đủ semantics. Có thể cần API ứng dụng rõ hơn:
+A method name like `findById` does not express semantics well enough. You may need clearer application APIs:
 
 ```text
-findForDisplay(id)              // chấp nhận đọc cũ theo hợp đồng
-findAfterWrite(id, minVersion)  // không trả thấp hơn phiên bản đã được biết
-loadForDecision(id)             // dùng nguồn có thẩm quyền và điều kiện cập nhật
+findForDisplay(id)              // stale read allowed per contract
+findAfterWrite(id, minVersion)  // never return below known version
+loadForDecision(id)             // uses authoritative source and update conditions
 ```
 
-Tên và kiểu trả về giúp tầng gọi nhận ra sự đánh đổi thay vì mọi GET âm thầm đi replica.
+Naming and return types help callers recognize trade-offs instead of silently sending every GET to replicas.
 
-## 3. ReadFrom của Lettuce: chọn node, không tự đo freshness nghiệp vụ
+## 3. Lettuce `ReadFrom`: Node Selection, Not Business Freshness Measurement
 
-| Cấu hình | Ý nghĩa chính |
+| Setting | Core Meaning |
 |---|---|
-| `ReadFrom.UPSTREAM` | Chỉ đọc từ primary/upstream |
-| `ReadFrom.UPSTREAM_PREFERRED` | Ưu tiên primary, có thể đọc replica khi primary không khả dụng |
-| `ReadFrom.REPLICA` | Chỉ chọn replica cho đọc theo cơ chế client |
-| `ReadFrom.REPLICA_PREFERRED` | Ưu tiên replica, fallback primary nếu không có replica khả dụng |
-| `ReadFrom.ANY` | Có thể chọn primary hoặc replica |
-| `ReadFrom.LOWEST_LATENCY` | Chọn theo số đo latency của cơ chế topology, không theo version dữ liệu |
+| `ReadFrom.UPSTREAM` | Read only from primary/upstream |
+| `ReadFrom.UPSTREAM_PREFERRED` | Prefer primary, may read replica if primary unavailable |
+| `ReadFrom.REPLICA` | Select only replicas for reads per client mechanics |
+| `ReadFrom.REPLICA_PREFERRED` | Prefer replicas, fall back to primary if no replica available |
+| `ReadFrom.ANY` | May choose primary or replica |
+| `ReadFrom.LOWEST_LATENCY` | Choose by topology mechanism's latency measurement, not data version |
 
-Định nghĩa tham chiếu tại [Lettuce ReadFrom](https://raw.githubusercontent.com/redis/lettuce/7.9.0.RELEASE/src/main/java/io/lettuce/core/ReadFrom.java).
+Reference definitions at [Lettuce ReadFrom](https://raw.githubusercontent.com/redis/lettuce/7.9.0.RELEASE/src/main/java/io/lettuce/core/ReadFrom.java).
 
-### Những suy luận không được tự thêm vào tên cấu hình
+### Inferences You Must Not Add to Option Names
 
-- `REPLICA_PREFERRED` không có nghĩa “replica chỉ được dùng nếu trễ dưới 100 ms”.
-- `UPSTREAM_PREFERRED` không đồng nghĩa chỉ đọc primary trong mọi tình huống.
-- `LOWEST_LATENCY` không đồng nghĩa mới nhất; số đo độ trễ và mức dữ liệu đã áp dụng là hai đại lượng khác nhau.
-- `REPLICA` không phải cơ chế phân quyền cấm gọi phương thức ghi trong ứng dụng.
+- `REPLICA_PREFERRED` does not mean "use replica only if lag is under 100 ms."
+- `UPSTREAM_PREFERRED` does not mean reading only primary in every situation.
+- `LOWEST_LATENCY` does not mean freshest; latency measurements and applied data version are two different quantities.
+- `REPLICA` is not a permission check forbidding write methods in the application.
 
-Với Master/Replica API, các thao tác không phải đọc vẫn được dispatch theo đường primary tương ứng. Cần kiểm tra cách client phân loại command, đặc biệt với script hoặc command tùy biến. Xem [Lettuce High-Availability and Sharding](https://redis.github.io/lettuce/ha-sharding/).
+With the Master/Replica API, non-read operations are still dispatched along the corresponding primary path. Check how the client classifies commands, especially for scripts or custom commands. See [Lettuce High-Availability and Sharding](https://redis.github.io/lettuce/ha-sharding/).
 
-Không cấu hình replica có thể ghi để làm đường tắt cho lỗi `READONLY`. Read-only replica bảo vệ khỏi ghi nhầm, nhưng không thay thế ACL và bảo mật network. Xem [Read-only replicas](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/).
+Do not configure writable replicas as a shortcut around `READONLY` errors. Read-only replicas protect against accidental writes, but do not replace ACLs and network security. See [Read-only replicas](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/).
 
-## 4. Tách connection theo hợp đồng đọc
+## 4. Separating Connections by Read Contract
 
-### 4.1. Vì sao không đổi policy theo từng request?
+### 4.1. Why Not Switch Policy Per Request?
 
-Cách dễ gây tranh chấp:
+A pattern prone to race conditions:
 
 ```java
 sharedConnection.setReadFrom(ReadFrom.UPSTREAM);
@@ -127,20 +127,20 @@ String fresh = sharedConnection.sync().get(key);
 sharedConnection.setReadFrom(ReadFrom.REPLICA_PREFERRED);
 ```
 
-Một request khác có thể dùng connection ở giữa các bước. Việc connection có khả năng chia sẻ giữa nhiều thread không làm các lần thay đổi policy của nhiều request thành một phạm vi cô lập.
+Another request can use the connection between steps. The fact that a connection can be shared across threads does not turn per-request policy changes into an isolated scope.
 
-Nên tạo các connection logic riêng với chính sách được đặt lúc khởi tạo:
+Create separate logical connections with policies set at initialization:
 
 ```text
-primaryConnection  -> UPSTREAM, phục vụ ghi và đọc cần mới
-replicaConnection  -> REPLICA_PREFERRED hoặc REPLICA, phục vụ đọc chịu cũ
+primaryConnection  -> UPSTREAM, serving writes and reads needing freshness
+replicaConnection  -> REPLICA_PREFERRED or REPLICA, serving stale-tolerant reads
 ```
 
-Giữ policy ổn định trong quá trình dùng. Nếu cần thay đổi vận hành, thực hiện bằng cơ chế cấu hình có kiểm soát thay vì gắn với một request ngẫu nhiên.
+Keep policies stable during operation. If an operational change is needed, perform it via controlled configuration rather than tying it to an arbitrary request.
 
-### 4.2. Ví dụ Sentinel với hai connection
+### 4.2. Sentinel Example with Two Connections
 
-Dependency Maven:
+Maven dependency:
 
 ```xml
 <dependency>
@@ -150,7 +150,7 @@ Dependency Maven:
 </dependency>
 ```
 
-Ví dụ yêu cầu môi trường thử nghiệm đã có Sentinel và primary được giám sát với tên `mymaster`. Địa chỉ local và không xác thực chỉ phục vụ minh họa:
+The example requires a test environment already running Sentinel and a monitored primary named `mymaster`. Local unauthenticated addresses are for illustration only:
 
 ```java
 import io.lettuce.core.ReadFrom;
@@ -198,31 +198,31 @@ public final class ReplicaRoutingDemo {
 }
 ```
 
-Hai kết quả có thể giống nhau khi replication đã bắt kịp. Bài học không yêu cầu phải thấy stale ở mọi lần chạy. Muốn quan sát khác biệt, cần môi trường mô phỏng trễ có kiểm soát.
+Both results may look identical when replication has caught up. The lesson does not require observing staleness on every run. To observe differences, you need an environment simulating controlled lag.
 
-Cách kết nối và khả năng theo dõi failover của MasterReplica được mô tả trong [Lettuce Connect](https://redis.io/docs/latest/develop/clients/lettuce/connect/) và [MasterReplica API](https://raw.githubusercontent.com/redis/lettuce/7.9.0.RELEASE/src/main/java/io/lettuce/core/masterreplica/MasterReplica.java).
+How MasterReplica connects and tracks failover is documented in [Lettuce Connect](https://redis.io/docs/latest/develop/clients/lettuce/connect/) and [MasterReplica API](https://raw.githubusercontent.com/redis/lettuce/7.9.0.RELEASE/src/main/java/io/lettuce/core/masterreplica/MasterReplica.java).
 
-Trong hệ thống thật, cấu hình nhiều endpoint Sentinel, xác thực Redis/Sentinel, TLS và timeout theo môi trường. Sentinel và các node dữ liệu có thể có thông tin xác thực khác nhau; không mặc định một password luôn áp dụng cho cả hai.
+In real systems, configure multiple Sentinel endpoints, Redis/Sentinel authentication, TLS, and timeouts per environment. Sentinels and data nodes can have different credentials; do not assume one password always applies to both.
 
-### 4.3. Connection logic không luôn tương đương một socket
+### 4.3. One Logical Connection Does Not Always Equal One Socket
 
-Một Master/Replica connection có thể quản lý nhiều connection tới các node. Hai connection logic để tách policy có thể tạo thêm socket và tài nguyên theo topology. Cần tính số instance Java, số node, giới hạn connection và thời gian khởi tạo.
+A Master/Replica connection can manage multiple underlying node connections. Two logical connections separating policies can create extra sockets and resources across the topology. Account for Java instances, node counts, connection limits, and startup time.
 
-Một nhóm connection đọc replica không tự bảo đảm phân bố đều trên mọi replica theo tỷ lệ mong muốn. Cần đo routing thực tế của client và workload.
+A pool/group of replica-reading connections does not automatically guarantee even distribution across every replica in desired proportions. Measure actual client routing and workload.
 
-## 5. Topology quyết định cách định tuyến và phục hồi
+## 5. Topology Determines Routing and Recovery
 
-### 5.1. Standalone có replica khác Sentinel
+### 5.1. Standalone with Replicas Differs from Sentinel
 
-Khi dùng MasterReplica với một endpoint standalone để khám phá topology, không nên suy rằng client đã có đầy đủ cơ chế phát hiện và theo dõi mọi thay đổi như Sentinel. Các chế độ topology có khả năng cập nhật khác nhau.
+When using MasterReplica with a standalone endpoint for topology discovery, do not infer the client has the full change-detection and tracking mechanisms of Sentinel. Topology modes differ in refresh capability.
 
-Sentinel-managed MasterReplica có cơ chế nhận thay đổi primary theo Sentinel. Thiết lập static hoặc khám phá standalone cần được đánh giá riêng khi node đổi vai trò. Xem [MasterReplica topology discovery](https://raw.githubusercontent.com/redis/lettuce/7.9.0.RELEASE/src/main/java/io/lettuce/core/masterreplica/MasterReplica.java).
+Sentinel-managed MasterReplica has mechanisms to receive primary changes from Sentinel. Static setups or standalone discovery need separate evaluation when nodes switch roles. See [MasterReplica topology discovery](https://raw.githubusercontent.com/redis/lettuce/7.9.0.RELEASE/src/main/java/io/lettuce/core/masterreplica/MasterReplica.java).
 
-Nếu chỉ mở hai client vào hai IP cố định rồi đặt tên biến là primary/replica, sau failover tên biến có thể không còn phản ánh vai trò thật. Không dựa vào nhãn trong code để xác minh topology.
+If you just open two clients to two fixed IPs and name the variables `primary`/`replica`, after failover the variable names may no longer reflect actual roles. Do not rely on code variable names to determine topology.
 
-### 5.2. Redis Cluster dùng client và connection phù hợp
+### 5.2. Redis Cluster Uses the Appropriate Client and Connection
 
-Với Cluster, dùng `RedisClusterClient` và connection cluster-aware. Chính sách đọc được đặt trên connection cluster tương ứng; cùng một nguyên tắc tách đường đọc có thể áp dụng:
+With Cluster, use `RedisClusterClient` and cluster-aware connections. Read policy is set on the corresponding cluster connection; the same read-path separation principle applies:
 
 ```java
 StatefulRedisClusterConnection<String, String> primaryReads =
@@ -234,45 +234,45 @@ primaryReads.setReadFrom(ReadFrom.UPSTREAM);
 replicaReads.setReadFrom(ReadFrom.REPLICA_PREFERRED);
 ```
 
-Đoạn này là phần khởi tạo minh họa, cần được bao trong vòng đời tài nguyên đầy đủ. Phải đóng cả hai connection và client ở nơi sở hữu chúng.
+This snippet illustrates initialization and must sit inside a complete resource lifecycle. Both connections and the client must be closed by their owner.
 
-Replica thuộc từng shard; đọc nhiều key còn phụ thuộc slot và cách client phân phối command. Không có một primary toàn cục duy nhất cho mọi key trong Cluster. `READONLY` cho phép connection tới Cluster replica đọc dữ liệu có thể cũ; client cluster-aware quản lý giao thức theo cách tương ứng. Xem [READONLY](https://redis.io/docs/latest/commands/readonly/) và [Lettuce HA/Sharding](https://redis.github.io/lettuce/ha-sharding/).
+Replicas belong to individual shards; multi-key reads also depend on slots and how the client distributes commands. There is no single global primary for all keys in Cluster. `READONLY` lets a connection to a Cluster replica read potentially stale data; cluster-aware clients manage the protocol accordingly. See [READONLY](https://redis.io/docs/latest/commands/readonly/) and [Lettuce HA/Sharding](https://redis.github.io/lettuce/ha-sharding/).
 
-Địa chỉ node được topology công bố phải truy cập được từ JVM. Một endpoint bootstrap truy cập được không chứng minh mọi địa chỉ primary/replica sau khám phá đều hợp lệ qua NAT, DNS hoặc TLS.
+Node addresses announced by topology must be reachable from the JVM. A reachable bootstrap endpoint does not prove every discovered primary/replica address works across NAT, DNS, or TLS.
 
-## 6. Kiểm soát read-your-writes và dữ liệu đi lùi
+## 6. Controlling Read-Your-Writes and Backward-Moving Data
 
-### 6.1. Cách đơn giản: đường primary sau ghi
+### 6.1. Simple Approach: Primary Path After Writes
 
-Sau khi ghi thành công, một phiên có thể đọc từ đường primary cho các thao tác liên quan. Cách này tránh đọc replica trễ trong hoạt động bình thường.
+After a successful write, a session can read from the primary path for related operations. This avoids lagging replicas during normal operation.
 
-Tuy nhiên, “đọc primary trong 2 giây rồi quay lại replica” chỉ là một heuristic nếu không có bằng chứng replica đã bắt kịp. Một sự cố có thể làm lag vượt hai giây. Cần nêu đây là tối ưu xác suất chứ không phải bảo đảm cứng.
+However, "read primary for 2 seconds then switch back to replicas" is only a heuristic without evidence that replicas have caught up. An incident can make lag exceed two seconds. State this as a probabilistic optimization, not a hard guarantee.
 
-Có thể trả ngay trạng thái đã được chấp nhận trong response ghi để giao diện không phải lập tức đọc lại. Điều đó không thay thế kiểm tra cho các request sau hoặc cho thiết bị khác.
+You can return the accepted state directly in the write response so the UI does not have to re-read immediately. That does not replace checks for subsequent requests or other devices.
 
-### 6.2. Mang minimumVersion theo ngữ cảnh
+### 6.2. Carrying `minimumVersion` in Context
 
-Nếu nguồn cấp version có thẩm quyền và không tái sử dụng version, sau ghi phiên bản 12, caller giữ một yêu cầu:
+If a version source is authoritative and never reuses versions, after writing version 12 the caller carries a requirement:
 
 ```text
-đọc object profile-42 với version tối thiểu 12
+read object profile-42 with minimum version 12
 ```
 
-Đường đọc thử replica. Nếu thấy version thấp hơn hoặc thiếu dữ liệu, fallback primary trong ngân sách. Nếu primary cũng không đáp ứng, báo không thể thực hiện hợp đồng, không im lặng trả version 10.
+The read path tries a replica. If a lower version or missing data is seen, fall back to the primary within budget. If the primary also cannot satisfy it, report contract failure rather than silently returning version 10.
 
-Minimum version thường có phạm vi theo đối tượng. Không so version của đơn hàng A với đơn hàng B. Nếu dữ liệu có thể reset/rebuild, cần thêm epoch hoặc namespace phiên bản để tránh so sánh hai lịch sử không tương thích.
+Minimum version is usually scoped per object. Do not compare order A's version with order B's. If data can be reset/rebuilt, add an epoch or versioned namespace to avoid comparing incompatible histories.
 
-### 6.3. Đọc payload và version cùng một trạng thái
+### 6.3. Read Payload and Version from the Same State
 
-Không nên đọc version từ primary rồi payload từ replica và ghép thành “payload version 12”. Hai lệnh trên hai node có thể nói về hai trạng thái khác nhau.
+Do not read the version from the primary and the payload from a replica and stitch them into "version 12 payload." Two commands on two nodes can describe two different states.
 
-Ví dụ lưu một Hash nhỏ với `version` và `payload`, writer cập nhật các field liên quan cùng một HSET hoặc cơ chế nguyên tử phù hợp. Reader lấy một snapshot bằng một lệnh `HGETALL`. Chỉ dùng cách này với cấu trúc có kích thước đã được giới hạn; `HGETALL` có chi phí theo số field. Xem [HGETALL](https://redis.io/docs/latest/commands/hgetall/).
+For example, store a small Hash with `version` and `payload`, where writers update related fields in a single `HSET` or suitable atomic mechanism. Readers fetch one snapshot with a single `HGETALL`. Only use this for bounded-size structures; `HGETALL` scales with field count. See [HGETALL](https://redis.io/docs/latest/commands/hgetall/).
 
-Cập nhật version cũng cần được kiểm soát. Hai writer không được tự đọc một version rồi cùng ghi phiên bản kế tiếp mà thiếu CAS, script, transaction hoặc cơ chế nguồn tương ứng.
+Version updates must also be controlled. Two writers must not read a version and both write the next version without CAS, scripts, transactions, or an authoritative source mechanism.
 
-## 7. Ví dụ đọc theo phiên bản tối thiểu
+## 7. Example of Minimum-Version Reading
 
-Đoạn Java dưới đây minh họa một service đã được cấp hai giao diện sync với policy cố định. Nó chỉ fallback khi replica thiếu hoặc thấp version; lỗi kết nối được truyền ra để tầng vận hành hoặc policy khác quyết định, thay vì bị che như cache miss.
+The Java snippet below illustrates a service supplied with two fixed-policy sync interfaces. It only falls back when the replica is missing data or below version; connection errors propagate for operational layers or another policy to decide, rather than being masked as cache misses.
 
 ```java
 import io.lettuce.core.api.sync.RedisCommands;
@@ -327,167 +327,167 @@ public final class VersionedProfileReader {
 }
 ```
 
-Điều kiện để mẫu có ý nghĩa:
+Conditions for this pattern to be meaningful:
 
-- Writer và reader dùng cùng hợp đồng version, payload và namespace.
-- Version phản ánh trạng thái nghiệp vụ có thẩm quyền, không chỉ timestamp tùy ý.
-- Những field cần nhất quán được cập nhật như cùng một trạng thái.
-- Tầng gọi phân biệt “không đạt freshness” với một kết quả không tồn tại hợp lệ.
-- Tổng deadline bao phủ cả lần thử replica lẫn fallback, không cho mỗi lần một ngân sách đầy đủ độc lập.
+- Writers and readers share the same version, payload, and namespace contract.
+- Versions reflect authoritative business state, not arbitrary timestamps.
+- Fields needing consistency are updated as a single state.
+- Callers distinguish "freshness not met" from a valid non-existent outcome.
+- Total deadline covers both the replica attempt and fallback, rather than giving each an independent full budget.
 
-Ví dụ không bắt mọi exception và retry vô hạn. Nếu muốn fallback khi replica gặp một lỗi tạm thời, cần thêm phân loại lỗi, đo số lần và giới hạn tải primary. Không xem lỗi schema hoặc WRONGTYPE như tín hiệu dữ liệu cũ thông thường.
+The example does not catch all exceptions and retry infinitely. If you want to fall back when a replica hits a transient error, add error classification, count attempts, and bound primary load. Never treat schema errors or `WRONGTYPE` as ordinary stale-data signals.
 
-Mẫu bảo vệ ngưỡng version đã biết; nó không chứng minh không có version mới hơn đang tồn tại ở nguồn. Nếu caller chưa biết phiên bản tối thiểu, cần hợp đồng khác cho mức dữ liệu được phép trả.
+The pattern guards a known version threshold; it does not prove no newer version exists at the source. If the caller does not know a minimum version, a different contract for allowed return freshness is needed.
 
-## 8. Replica miss, TTL và cache nhiều tầng
+## 8. Replica Misses, TTL, and Multi-Tier Caching
 
-### 8.1. Không thấy ở replica không đồng nghĩa không tồn tại
-
-```text
-Primary vừa tạo profile-43
-Replica chưa nhận lần tạo
-GET replica -> thiếu
-Ứng dụng trả 404 và negative-cache 5 phút
-```
-
-Một khoảng lag ngắn có thể bị biến thành một lỗi hiển thị kéo dài. Với luồng cần độ chính xác, xác nhận miss ở primary hoặc nguồn chuẩn trước khi kết luận và lưu negative cache.
-
-Ngược lại, nếu hợp đồng cho phép bỏ lỡ tạm thời, có thể chọn trả kết quả thiếu, nhưng phải ghi rõ đây là đánh đổi có chủ đích. Không để tầng truy cập dữ liệu tự quyết định thay nghiệp vụ.
-
-### 8.2. TTL không phải thước đo độ mới
-
-TTL nói về thời hạn tồn tại của key theo semantics Redis. Một giá trị còn TTL 60 giây không chứng minh nó chứa thay đổi mới nhất của primary hoặc database nguồn.
-
-`updatedAt` trong payload cũng không tự đo replication lag. Một đối tượng không thay đổi trong nhiều ngày có timestamp cũ nhưng vẫn là dữ liệu hiện tại. Một heartbeat mới của replica cũng không chứng minh mọi request đang được route tới đúng node đã áp dụng version cần thiết.
-
-### 8.3. L1 cache có thể khuếch đại dữ liệu cũ
-
-Ứng dụng Java thường có cache cục bộ trong JVM. Nếu đọc một bản cũ từ replica rồi đặt vào L1 với TTL dài, độ cũ mà người dùng thấy có thể lớn hơn lag replication ban đầu.
-
-Tình huống khác:
+### 8.1. Missing on a Replica Does Not Mean Non-Existent
 
 ```text
-JVM A bắt đầu đọc version 10 từ replica
-Primary đã có version 11, thông báo invalidation được xử lý
-Kết quả version 10 về muộn và lại được đưa vào L1
+Primary just created profile-43
+Replica has not yet received the creation
+GET replica -> missing
+Application returns 404 and negative-caches for 5 minutes
 ```
 
-Cần cơ chế phù hợp như so version khi put cache, quản lý generation của invalidation hoặc đồng bộ lại từ nguồn chuẩn. Chỉ thêm Pub/Sub invalidation không tự khử mọi race hoặc mọi lần bỏ lỡ khi reconnect.
+A brief lag spike can be turned into a prolonged display error. For accuracy-sensitive flows, confirm misses on the primary or authoritative source before concluding absence and writing negative caches.
 
-### 8.4. Đừng dùng dữ liệu cũ để ghi đè dữ liệu mới
+Conversely, if the contract allows temporary misses, you can choose to return a missing result, provided this is documented as a deliberate trade-off. Never let the data-access layer make that decision on behalf of business logic.
 
-Đọc object version 10 từ replica, sửa một field rồi ghi toàn bộ object vào primary có thể làm mất các thay đổi ở version 11. Cần CAS/version check hoặc thao tác cập nhật nghiệp vụ thích hợp tại nơi ghi.
+### 8.2. TTL Is Not a Freshness Measure
 
-Các quyết định như cấp quyền, chiếm khóa hoặc kiểm tra tồn kho không nên thực hiện theo quy trình `GET replica -> quyết định -> SET primary` nếu yêu cầu bất biến cần được bảo vệ nguyên tử.
+TTL describes key lifetime under Redis semantics. A value with 60 seconds of TTL left does not prove it holds the latest change from the primary or source database.
 
-## 9. WAIT giúp gì và không giúp gì?
+`updatedAt` inside a payload does not measure replication lag on its own either. An object unchanged for days has an old timestamp while still being current data. A recent replica heartbeat also does not prove every request is routed to a node that has applied the needed version.
 
-Trên cùng một connection thực tới primary, có thể thực hiện một ghi rồi chờ replica xác nhận theo lệnh:
+### 8.3. L1 Caches Can Amplify Stale Data
+
+Java applications often have local in-JVM caches. Reading a stale copy from a replica and storing it in L1 with a long TTL can expose users to staleness greater than the original replication lag.
+
+Another scenario:
+
+```text
+JVM A starts reading version 10 from replica
+Primary already has version 11; invalidation message is processed
+Delayed version 10 response arrives and gets inserted into L1
+```
+
+You need appropriate mechanisms such as version checks on cache put, invalidation generations, or re-syncing from the authoritative source. Merely adding Pub/Sub invalidation does not eliminate all races or missed messages during reconnects.
+
+### 8.4. Do Not Overwrite Newer Data with Stale Data
+
+Reading version 10 from a replica, editing one field, and writing the whole object back to the primary can lose changes from version 11. Use CAS/version checks or appropriate business-level updates at write time.
+
+Decisions like granting permissions, acquiring locks, or checking inventory should not follow `GET replica -> decide -> SET primary` when invariants require atomic protection.
+
+## 9. What `WAIT` Helps With and What It Does Not
+
+On the same physical connection to the primary, you can write and wait for replica acknowledgment using:
 
 ```text
 SET demo:{freshness}:name Binh
 WAIT 1 500
 ```
 
-`WAIT 1 500` chờ theo semantics lệnh cho một replica xác nhận các ghi trước đó của connection, trong giới hạn 500 ms. Nó không hoàn tác SET nếu không đạt số xác nhận. Xem [WAIT](https://redis.io/docs/latest/commands/wait/).
+`WAIT 1 500` waits per command semantics for one replica to acknowledge prior writes on that connection, up to 500 ms. It does not roll back `SET` if the acknowledgment count is not met. See [WAIT](https://redis.io/docs/latest/commands/wait/).
 
-Không suy ra từ kết quả đó rằng mọi GET replica sau này đều mới:
+Do not infer from that result that every subsequent replica GET is fresh:
 
-- Có thể có nhiều replica nhưng chỉ một replica đã xác nhận.
-- Đường `ReadFrom` có thể chọn replica khác.
-- Topology có thể đổi giữa ghi, WAIT và đọc.
-- Một logical connection hoặc pool không tự chứng minh các bước dùng đúng connection vật lý theo yêu cầu lệnh.
-- Failover và lưu bền vẫn có giới hạn riêng.
+- Multiple replicas may exist while only one acknowledged.
+- The `ReadFrom` path may pick a different replica.
+- Topology may change between write, `WAIT`, and read.
+- A logical connection or pool does not automatically prove steps used the exact physical connection required by the command.
+- Failover and persistence still carry their own limits.
 
-WAIT không biến replication Redis thành strong consistency cho mọi trường hợp. Nếu cần read-your-writes, đọc primary hoặc kiểm tra version vẫn phải được thiết kế đúng. Nếu cần một bảo đảm dữ liệu nghiêm ngặt hơn, phải đánh giá toàn bộ mô hình lưu trữ và lỗi cần hỗ trợ.
+`WAIT` does not turn Redis replication into strong consistency across all cases. If read-your-writes is required, primary reads or version checks must still be designed properly. If stricter data guarantees are required, evaluate the full storage model and supported failure modes.
 
-## 10. Đo lag và freshness mà không suy quá mức
+## 10. Measuring Lag and Freshness Without Over-Inferring
 
-### 10.1. Thông tin vận hành
+### 10.1. Operational Information
 
-Trên các endpoint dữ liệu phù hợp:
+On appropriate data endpoints:
 
 ```text
 INFO replication
 ROLE
 ```
 
-`INFO replication` hỗ trợ quan sát vai trò, link, tiến trình đồng bộ và replication offsets theo phiên bản. `ROLE` cho biết vai trò và thông tin replication tương ứng. Xem [INFO](https://redis.io/docs/latest/commands/info/) và [ROLE](https://redis.io/docs/latest/commands/role/).
+`INFO replication` helps inspect roles, links, sync progress, and replication offsets by version. `ROLE` shows role and corresponding replication details. See [INFO](https://redis.io/docs/latest/commands/info/) and [ROLE](https://redis.io/docs/latest/commands/role/).
 
-Các chỉ số cần quan tâm gồm:
+Metrics to watch include:
 
-- Replica có kết nối với primary và đang sync hay không.
-- Khoảng cách offset trong cùng lịch sử replication và shard.
-- Thời điểm hoặc tuổi cập nhật theo cơ chế giám sát.
-- Latency, lỗi và số request thực tế tới từng node.
-- Số lần primary/replica đổi vai trò và thời gian client cập nhật topology.
+- Whether the replica is connected to the primary and in sync.
+- Offset gap within the same replication history and shard.
+- Update timestamp or age per monitoring mechanisms.
+- Latency, errors, and actual request counts to each node.
+- Primary/replica role-change counts and client topology-update durations.
 
-Offset là vị trí trong luồng replication, không phải số mili giây. Không so offset giữa các lịch sử hoặc shard không tương thích rồi diễn giải thành độ cũ. Link đang up hoặc vừa có I/O không tự chứng minh dữ liệu của một key đã đạt minimumVersion.
+Offsets are positions in the replication stream, not milliseconds. Do not compare offsets across incompatible histories or shards and interpret them as staleness duration. A link being up or having recent I/O does not prove a specific key has reached `minimumVersion`.
 
-### 10.2. Đo từ góc nhìn ứng dụng
+### 10.2. Measuring from the Application's Perspective
 
-Có thể tạo probe có version/timestamp trên namespace giám sát riêng và đo lúc các đường đọc nhìn thấy thay đổi. Cần tính sai số đồng hồ và không dùng probe như bằng chứng rằng mọi key luôn tươi trong cùng giới hạn.
+You can create probes with versions/timestamps on a dedicated monitoring namespace and measure when read paths observe changes. Account for clock skew and never use a probe as proof that every key stays fresh within the same bound.
 
-Quan trọng hơn là đo kết quả thực tế:
+More importantly, measure actual outcomes:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Số đọc thấp hơn minimumVersion | Replica chưa đạt mức cần biết |
-| Tỷ lệ replica miss được primary xác nhận là tồn tại | False negative từ đường replica |
-| Tỷ lệ fallback và latency fallback | Chi phí của hợp đồng freshness |
-| Số không đạt freshness dù đã fallback | Sự cố, failover, thiếu dữ liệu hoặc sai hợp đồng version |
-| Lượt đọc theo route thực tế | Có thật sự giảm tải primary không? |
-| Tuổi dữ liệu người dùng quan sát | Tác động tổng hợp của replication và các tầng cache |
+| Reads below `minimumVersion` | Replica has not reached the required known level |
+| Rate of replica misses confirmed present on primary | False negatives from the replica path |
+| Fallback rate and fallback latency | Cost of the freshness contract |
+| Counts failing freshness even after fallback | Outage, failover, missing data, or broken version contract |
+| Reads by actual route | Is primary load truly reduced? |
+| User-observed data age | Combined effect of replication and cache tiers |
 
-Không chỉ đo latency GET: một câu trả lời nhanh nhưng sai hợp đồng freshness vẫn là lỗi.
+Do not measure GET latency alone: a fast reply that violates the freshness contract is still a failure.
 
-### 10.3. Kiểm soát fallback để không làm primary quá tải
+### 10.3. Bounding Fallback So the Primary Is Not Overloaded
 
-Nếu mọi replica lag hoặc lỗi cùng lúc, toàn bộ traffic có thể dồn về primary. Cần dự phòng tải, giới hạn concurrency, circuit breaker hoặc chính sách giảm chất lượng dịch vụ cho những lượt đọc được phép.
+If all replicas lag or fail simultaneously, all traffic can shift to the primary. Plan capacity headroom, concurrency limits, circuit breakers, or graceful degradation policies for eligible reads.
 
-Với request bắt buộc đạt minimumVersion, khi không có năng lực để bảo đảm, nên trả một kết quả lỗi có ý nghĩa theo hợp đồng thay vì âm thầm trả bản cũ. Với request chỉ để hiển thị thống kê gần đúng, có thể chọn một chính sách khác. Phân loại ở tầng nghiệp vụ giúp thực hiện sự khác biệt này.
+For requests strictly requiring `minimumVersion`, when capacity to guarantee it is unavailable, return a meaningful error per contract rather than silently returning a stale copy. For requests only displaying approximate stats, a different policy can apply. Classifying at the business layer enables this distinction.
 
-## 11. Thử nghiệm trên môi trường riêng
+## 11. Testing in a Private Environment
 
-### Thử nghiệm A: đọc ngay sau ghi
+### Experiment A: Reading Immediately After Writing
 
-Ghi liên tiếp các version tăng dần và đọc bằng hai connection policy khác nhau. Ghi lại route, version đã ghi và version quan sát. Khi replication nhanh, hai đường có thể luôn giống trong một lần thử ngắn; đó chưa phải bằng chứng không có stale trong mọi điều kiện.
+Write ascending versions sequentially and read via two different connection policies. Record route, written version, and observed version. When replication is fast, both paths may match in a short test; that is not yet proof of zero staleness under all conditions.
 
-### Thử nghiệm B: replication trễ hoặc gián đoạn
+### Experiment B: Delayed or Disrupted Replication
 
-Dùng công cụ mô phỏng network hoặc môi trường thử nghiệm có khả năng điều khiển link. Không thay đổi topology của hệ thống thật chỉ để tạo lag.
+Use network simulation tools or a test environment capable of controlling links. Never alter a production system's topology just to induce lag.
 
-Kiểm tra: replica có còn trả dữ liệu theo cấu hình, ứng dụng có phát hiện thấp version, fallback có hoạt động và tổng deadline có được giữ không. Chính sách `replica-serve-stale-data` cần được hiểu theo trạng thái link/sync; nó không phải một SLA độ cũ theo từng key.
+Verify: whether replicas still serve data per configuration, whether the app detects lower versions, whether fallback triggers, and whether total deadlines hold. `replica-serve-stale-data` policy must be understood in terms of link/sync state; it is not a per-key staleness SLA.
 
-### Thử nghiệm C: miss giả và L1 cache
+### Experiment C: False Misses and L1 Cache
 
-Tạo key mới trong lúc replica bị trễ. Kiểm tra ứng dụng không tạo negative cache dài hạn từ một miss chưa được xác nhận trong luồng cần chính xác. Thử phản hồi cũ về sau invalidation và quan sát cơ chế so version khi put L1.
+Create a new key while a replica is lagging. Verify the application does not populate a long-lived negative cache from an unconfirmed miss on accuracy-sensitive flows. Test a stale response arriving after invalidation and observe version checks on L1 insertion.
 
-### Thử nghiệm D: failover
+### Experiment D: Failover
 
-Trong một cụm thử nghiệm được phép, chuyển primary và kiểm tra client cập nhật topology. Quan sát request đang bay, dữ liệu đã xác nhận trước sự cố và ngưỡng version mà reader yêu cầu.
+In an authorized test cluster, switch primaries and verify client topology updates. Observe in-flight requests, writes confirmed before the incident, and version thresholds required by readers.
 
-Nếu primary mới không còn version đã biết, reader phải báo không đạt hợp đồng; việc “đọc primary” không được dùng để che sự thiếu hụt này.
+If the new primary no longer has the known version, the reader must report contract failure; "reading primary" must not be used to hide that loss.
 
-### Thử nghiệm E: tải fallback
+### Experiment E: Fallback Load
 
-Mô phỏng mọi lượt đọc cần fallback và đo CPU/latency/queue của primary cùng JVM. Xác định chính sách khi primary không còn đủ năng lực, trước khi bật replica routing cho lượng traffic lớn.
+Simulate all reads falling back and measure CPU/latency/queues on both the primary and JVMs. Define policy for when the primary lacks headroom before enabling replica routing for high traffic.
 
-## 12. Hồ sơ chính sách đọc cần hoàn thành
+## 12. Read Policy Profile to Complete
 
-Với mỗi nhóm thao tác, ghi:
+For each operation group, record:
 
 ```text
-Mục đích đọc:
-Nguồn có thẩm quyền:
-Mức dữ liệu cũ được phép:
-ReadFrom và topology sử dụng:
-Có yêu cầu read-your-writes hoặc monotonic reads không:
-Cách tạo và truyền minimumVersion:
-Cách xử lý replica miss, lỗi và version thấp:
-Ngân sách fallback và giới hạn tải primary:
-Chính sách L1/negative cache:
-Chỉ số freshness, cảnh báo và thử lỗi đã thực hiện:
+Read purpose:
+Authoritative source:
+Allowed staleness level:
+ReadFrom and topology used:
+Whether read-your-writes or monotonic reads are required:
+How minimumVersion is generated and propagated:
+How replica misses, errors, and lower versions are handled:
+Fallback budget and primary load limit:
+L1/negative cache policy:
+Freshness metrics, alerts, and fault tests performed:
 ```
 
-Tách connection tạo ra các đường routing rõ ràng. Tính đúng của lượt đọc đến từ hợp đồng dữ liệu, bằng chứng phiên bản, chính sách fallback và khả năng phục hồi khi topology thay đổi. Những phần đó cần được thiết kế cùng nhau trước khi coi replica là một tối ưu chỉ cần bật cấu hình.
+Separating connections creates clear routing paths. Read correctness comes from data contracts, version evidence, fallback policies, and recovery capability when topology changes. These pieces must be designed together before treating replicas as a configuration-only optimization.

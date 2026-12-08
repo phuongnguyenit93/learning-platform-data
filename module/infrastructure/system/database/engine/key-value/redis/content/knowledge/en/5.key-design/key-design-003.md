@@ -1,70 +1,70 @@
-# TYPE, EXISTS và kiểm tra vòng đời dữ liệu
+# TYPE, EXISTS, and Data Lifecycle Inspection
 
-## 1. Vì sao thiết kế khóa phải quan tâm đến cả kiểu và vòng đời?
+## 1. Why Must Key Design Consider Both Type and Lifecycle?
 
-Redis là hệ thống dữ liệu khóa–giá trị. Một khóa có thể trỏ đến **String, Hash, List, Set, Sorted Set hoặc Stream**. Redis cũng quản lý thông tin hết hạn (TTL) và có thể xóa khóa khi ứng dụng yêu cầu, khi khóa hết hạn hoặc khi chính sách bộ nhớ buộc phải loại bỏ dữ liệu.
+Redis is a key–value data system. A key can point to a **String, Hash, List, Set, Sorted Set, or Stream**. Redis also manages expiration metadata (TTL) and can remove a key when the application requests it, when the key expires, or when memory policy forces data eviction.
 
-Khi phát triển ứng dụng Java dùng Redis để làm cache, bộ đếm, giỏ hàng, phiên đăng nhập, hàng đợi hoặc lưu trạng thái nghiệp vụ, câu hỏi không dừng ở “khóa tên gì?”:
+When developing Java applications that use Redis for caching, counters, shopping carts, login sessions, queues, or business state, the questions do not stop at "what is the key named?":
 
-- Khóa hiện có **tồn tại** hay đã biến mất?
-- Khóa đang chứa **kiểu dữ liệu** nào, và lệnh sắp gọi có phù hợp với kiểu đó không?
-- Khóa có **thời gian sống** hay có thể tồn tại vô hạn?
-- Khi một khóa biến mất, đó là do **chưa từng được tạo, bị xóa, hết hạn hay bị eviction**?
-- Một bước kiểm tra `TYPE`/`EXISTS` có đủ để bảo đảm điều kiện vẫn đúng khi ứng dụng ghi tiếp không?
+- Does the key currently **exist** or has it disappeared?
+- Which **data type** does the key hold, and is the command about to be called valid for that type?
+- Does the key have a **lifetime** or can it live indefinitely?
+- When a key disappears, was it **never created, deleted, expired, or evicted**?
+- Is a `TYPE`/`EXISTS` check enough to guarantee the condition still holds when the application writes next?
 
-Trong phần *Thiết kế khóa*, hai lệnh trọng tâm là:
+In the *Key Design* section, two central commands are:
 
-| Lệnh | Trả lời câu hỏi | Giá trị thường thấy |
+| Command | Question Answered | Typical Values |
 |---|---|---|
-| `TYPE key` | Khóa này đang chứa kiểu dữ liệu Redis nào? | `string`, `hash`, `list`, `set`, `zset`, `stream` hoặc `none` |
-| `EXISTS key [key ...]` | Có bao nhiêu khóa được chỉ định đang tồn tại? | Số nguyên không âm |
+| `TYPE key` | Which Redis data type does this key currently hold? | `string`, `hash`, `list`, `set`, `zset`, `stream`, or `none` |
+| `EXISTS key [key ...]` | How many of the specified keys currently exist? | Non-negative integer |
 
-Để kiểm tra **vòng đời**, cần kết hợp thêm `TTL`, `PTTL`, `EXPIRE`, `PERSIST`, `DEL`, `UNLINK` và các công cụ quan sát phù hợp. `TYPE` và `EXISTS` không cho biết toàn bộ lịch sử của một khóa.
+To inspect **lifecycle**, you must combine them with `TTL`, `PTTL`, `EXPIRE`, `PERSIST`, `DEL`, `UNLINK`, and appropriate observability tools. `TYPE` and `EXISTS` do not reveal a key's full history.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Chạy `TYPE` và `EXISTS`, đọc đúng kết quả với khóa có/không có dữ liệu.
-2. Phân biệt khóa chưa tồn tại, khóa không có TTL và khóa sắp hết hạn.
-3. Kiểm tra vòng đời một khóa từ lúc tạo, cập nhật, gán TTL, hết hạn tới khi bị xóa.
-4. Xử lý lỗi `WRONGTYPE` và nhận biết kiểm tra rồi ghi là hai thao tác khác nhau.
-5. Chẩn đoán khóa “biến mất” trong cache, session hoặc hàng đợi mà không dùng các lệnh quét nguy hiểm trên production.
+1. Run `TYPE` and `EXISTS`, and interpret results accurately whether data is present or absent.
+2. Distinguish between a nonexistent key, a key without a TTL, and a key about to expire.
+3. Inspect a key's lifecycle from creation, update, and TTL assignment through expiration and deletion.
+4. Handle `WRONGTYPE` errors and recognize that checking and writing are two separate operations.
+5. Diagnose "disappearing" keys in caches, sessions, or queues without running dangerous scan commands in production.
 
-## 2. Khóa, giá trị và metadata: ba khái niệm cần tách
+## 2. Key, Value, and Metadata: Three Concepts to Separate
 
-Một khóa Redis có thể được hình dung như sau:
+A Redis key can be visualized as follows:
 
 ~~~text
-Tên khóa            Kiểu Redis       Giá trị              Hết hạn
+Key Name            Redis Type       Value                Expiration
 ---------------     -------------    -----------------    --------------------
-user:42:profile      hash             {name, email, ...}   Không có TTL
-cache:product:42     string           JSON sản phẩm        Sau 300 giây
-cart:42:items        hash             {sku -> quantity}    Sau 1800 giây
-ranking:weekly       zset             member + score       Theo lịch dọn dữ liệu
-events:orders        stream           các entry theo ID    Theo retention/trim
+user:42:profile      hash             {name, email, ...}   No TTL
+cache:product:42     string           Product JSON         In 300 seconds
+cart:42:items        hash             {sku -> quantity}    In 1800 seconds
+ranking:weekly       zset             member + score       Per cleanup schedule
+events:orders        stream           entries by ID        Per retention/trim
 ~~~
 
-**Tên khóa** là chuỗi byte dùng để xác định một đối tượng trong logical database đang chọn. **Kiểu** mô tả cấu trúc dữ liệu mà Redis dùng cho giá trị; **TTL** là trạng thái hết hạn được quản lý gắn với khóa, không phải một field mặc định bên trong Hash hay một thuộc tính của JSON.
+The **key name** is a byte string identifying an object in the selected logical database. The **type** describes the data structure Redis uses for the value; **TTL** is expiration state managed alongside the key, not a default field inside a Hash or a JSON property.
 
-Vì vậy:
+Therefore:
 
-- `TYPE cache:product:42` trả `string`, dù String đó chứa JSON.
-- `TYPE user:42:profile` trả `hash`, dù Hash có trường `name`, `email`.
-- Một khóa tồn tại mà **không có TTL** vẫn có thể bị `DEL`, `UNLINK`, `FLUSHDB` hoặc eviction tùy chính sách.
-- Hai khóa có cùng tên trong **hai logical database** khác nhau trên Redis standalone là hai đối tượng khác nhau. Redis Cluster chỉ hỗ trợ DB `0`.
+- `TYPE cache:product:42` returns `string`, even if that String holds JSON.
+- `TYPE user:42:profile` returns `hash`, even if the Hash has `name` and `email` fields.
+- An existing key **without a TTL** can still be removed by `DEL`, `UNLINK`, `FLUSHDB`, or eviction depending on policy.
+- Two keys with the same name in **two different logical databases** on standalone Redis are two separate objects. Redis Cluster only supports DB `0`.
 
-Trong ứng dụng, tên khóa nên phản ánh **miền dữ liệu, định danh và mục đích sử dụng**. Ví dụ `cache:product:42` diễn đạt khác với `orders:42`, dù cả hai đều có thể là String.
+In applications, key names should reflect the **data domain, identifier, and usage purpose**. For example, `cache:product:42` expresses a different intent than `orders:42`, even though both may be Strings.
 
-## 3. TYPE: xác định kiểu dữ liệu của một khóa
+## 3. TYPE: Identifying a Key's Data Type
 
-Cú pháp:
+Syntax:
 
 ~~~redis
 TYPE key
 ~~~
 
-Ví dụ lab:
+Lab example:
 
 ~~~redis
 SET lab:key:message "hello"
@@ -75,7 +75,7 @@ RPUSH lab:key:queue task-1
 XADD lab:key:events * event "created"
 ~~~
 
-Kiểm tra:
+Verification:
 
 ~~~redis
 TYPE lab:key:message
@@ -100,30 +100,30 @@ TYPE lab:key:missing
 # none
 ~~~
 
-Kết quả `none` nghĩa là **Redis không thấy khóa đang tồn tại** tại thời điểm lệnh được xử lý. Redis không phân biệt trong kết quả này giữa khóa chưa từng được tạo, vừa bị xóa, đã hết hạn hay đã bị loại bỏ do thiếu bộ nhớ.
+The result `none` means **Redis sees no existing key** at the moment the command is processed. In this response, Redis does not distinguish between a key that was never created, recently deleted, expired, or evicted due to memory pressure.
 
-`TYPE` là lệnh tra cứu kiểu của một khóa, có độ phức tạp thông thường **O(1)**. Tuy nhiên, gọi `TYPE` trước mỗi lần đọc/ghi có thể tăng số lượt trao đổi mạng không cần thiết. Với các khóa do một dịch vụ quản lý và có schema đã xác định, ứng dụng nên biết trước kiểu dự kiến; chỉ dùng `TYPE` khi cần chẩn đoán, khám phá dữ liệu hoặc kiểm tra đầu vào có thể không đáng tin cậy.
+`TYPE` looks up a key's type with typical complexity **O(1)**. However, calling `TYPE` before every read/write adds unnecessary network round-trips. For keys managed by a single service with a defined schema, the application should already know the expected type; use `TYPE` only for diagnostics, data exploration, or validating potentially untrusted inputs.
 
-### TYPE không cho biết schema nghiệp vụ
+### TYPE Does Not Reveal Business Schema
 
-`TYPE user:42:profile` trả `hash` nhưng không khẳng định Hash có đủ các field `name`, `email` hay đúng kiểu dữ liệu nghiệp vụ. Tương tự, `TYPE cache:product:42` trả `string` nhưng không xác minh được chuỗi có phải JSON hợp lệ.
+`TYPE user:42:profile` returns `hash` but does not confirm that the Hash contains `name` and `email` fields or valid business data types. Likewise, `TYPE cache:product:42` returns `string` without verifying whether the string is valid JSON.
 
-Redis cũng có thể được mở rộng bằng module tạo các kiểu dữ liệu riêng; tên kiểu trả về cho dữ liệu module không nhất thiết thuộc sáu kiểu chuẩn trên. Khi thiết kế và chẩn đoán, hãy đối chiếu với các module thực sự được cài trên instance.
+Redis can also be extended with modules that introduce custom data types; the type name returned for module data may not belong to the six standard types above. During design and diagnostics, verify against the modules actually installed on the instance.
 
-## 4. EXISTS: kiểm tra một hoặc nhiều khóa
+## 4. EXISTS: Checking One or More Keys
 
-Cú pháp:
+Syntax:
 
 ~~~redis
 EXISTS key [key ...]
 ~~~
 
-Với **một khóa**, kết quả là:
+For **a single key**, the result is:
 
-- `1` nếu khóa tồn tại tại thời điểm kiểm tra.
-- `0` nếu khóa không tồn tại hoặc đã hết hạn và không còn được nhìn thấy như khóa hợp lệ.
+- `1` if the key exists at the time of inspection.
+- `0` if the key does not exist or has expired and is no longer visible as a valid key.
 
-Ví dụ:
+Example:
 
 ~~~redis
 SET lab:exists:one "present"
@@ -134,25 +134,25 @@ EXISTS lab:exists:missing
 # (integer) 0
 ~~~
 
-Với **nhiều đối số**, `EXISTS` trả **số khóa được đếm là tồn tại**, không phải một boolean chung:
+With **multiple arguments**, `EXISTS` returns **the count of keys found to exist**, not a single combined boolean:
 
 ~~~redis
 EXISTS lab:exists:one lab:exists:missing
 # (integer) 1
 ~~~
 
-Một điểm dễ bỏ qua: **tên khóa lặp lại được đếm nhiều lần**.
+An easily overlooked detail: **repeated key names are counted multiple times**.
 
 ~~~redis
 EXISTS lab:exists:one lab:exists:one
 # (integer) 2
 ~~~
 
-Do đó không nên mặc định “kết quả của EXISTS nhiều khóa bằng số khóa phân biệt đang tồn tại” nếu danh sách đầu vào có thể trùng lặp. Khi cần số khóa phân biệt, hãy chuẩn hóa danh sách trước hoặc tổ chức phép đếm theo mục tiêu ứng dụng.
+Therefore, do not assume "the result of multi-key EXISTS equals the number of distinct existing keys" if the input list may contain duplicates. When you need the distinct key count, deduplicate the list first or structure the count according to the application's goal.
 
-Về độ phức tạp, `EXISTS` trên N đối số là **O(N)**. Nó phù hợp để kiểm tra một số khóa cụ thể nhưng không phải công cụ để liệt kê mọi khóa trong database.
+In terms of complexity, `EXISTS` across N arguments is **O(N)**. It is suitable for checking specific keys, not for enumerating every key in a database.
 
-### EXISTS khác GET như thế nào?
+### How EXISTS Differs from GET
 
 ~~~redis
 SET lab:exists:empty ""
@@ -160,34 +160,34 @@ EXISTS lab:exists:empty
 # (integer) 1
 
 GET lab:exists:empty
-# Chuỗi rỗng, không phải khóa thiếu
+# Empty string, not a missing key
 
 GET lab:exists:missing
 # (nil)
 ~~~
 
-Khóa có giá trị chuỗi rỗng vẫn **tồn tại**. Ở tầng Java, cần phân biệt “không tìm thấy khóa” với “tìm thấy String rỗng”; không được viết logic coi mọi giá trị falsy/rỗng là không tồn tại.
+A key holding an empty string still **exists**. In the Java layer, distinguish "key not found" from "empty String found"; never write logic that treats any falsy/empty value as nonexistent.
 
-Lệnh `GET` chỉ dùng được với kiểu String; nếu khóa đang là Hash hoặc List, `GET` có thể trả lỗi `WRONGTYPE`. `EXISTS` và `TYPE` không cần biết cấu trúc bên trong giá trị.
+`GET` only works on the String type; if the key is a Hash or List, `GET` can return a `WRONGTYPE` error. `EXISTS` and `TYPE` do not depend on the internal structure of the value.
 
-## 5. TTL và PTTL: khóa còn sống bao lâu?
+## 5. TTL and PTTL: How Long Will a Key Live?
 
-`TYPE`/`EXISTS` trả trạng thái **hiện tại**. Muốn biết khóa có tự hết hạn không, dùng:
+`TYPE`/`EXISTS` report the **current** state. To check whether a key will expire automatically, use:
 
 ~~~redis
 TTL key
 PTTL key
 ~~~
 
-`TTL` trả thời gian còn lại tính bằng **giây**; `PTTL` trả thời gian còn lại tính bằng **mili giây**. Giá trị giảm theo thời gian, nên không kỳ vọng một phép đọc lặp lại luôn trả đúng cùng con số.
+`TTL` returns the remaining time in **seconds**; `PTTL` returns the remaining time in **milliseconds**. Values decrease over time, so do not expect repeated reads to return the exact same number.
 
-| Giá trị trả về | Diễn giải |
+| Return Value | Interpretation |
 |---|---|
-| Số không âm | Khóa tồn tại và đang có thời gian hết hạn; đơn vị là giây với `TTL`, mili giây với `PTTL` |
-| `-1` | Khóa tồn tại nhưng **không có thời gian hết hạn** |
-| `-2` | Khóa **không tồn tại** |
+| Non-negative integer | Key exists and has an expiration; unit is seconds for `TTL`, milliseconds for `PTTL` |
+| `-1` | Key exists but **has no expiration** |
+| `-2` | Key **does not exist** |
 
-Ví dụ:
+Example:
 
 ~~~redis
 SET lab:ttl:temp "cached" EX 120
@@ -196,9 +196,9 @@ TYPE lab:ttl:temp
 EXISTS lab:ttl:temp
 # (integer) 1
 TTL lab:ttl:temp
-# Một số giây còn lại, thường gần 120 lúc vừa tạo
+# Remaining seconds, typically near 120 right after creation
 PTTL lab:ttl:temp
-# Một số mili giây còn lại
+# Remaining milliseconds
 
 SET lab:ttl:forever "persistent-until-deleted"
 TTL lab:ttl:forever
@@ -208,35 +208,35 @@ TTL lab:ttl:missing
 # (integer) -2
 ~~~
 
-Không dùng giá trị `-1` để kết luận Redis bị lỗi TTL. `-1` chỉ cho biết khóa đang không có expiry. Nhưng nếu khóa đó **theo thiết kế phải có TTL** (ví dụ session, token đăng nhập, cache tạm), đây là tín hiệu đáng kiểm tra vì khóa có thể tồn tại lâu hơn dự kiến.
+Do not interpret `-1` as a Redis TTL error. `-1` simply indicates the key currently has no expiry. However, if that key **is supposed to have a TTL by design** (such as a session, login token, or temporary cache), `-1` is a signal worth investigating because the key may persist longer than intended.
 
-### TTL không phải đồng hồ chính xác cho mọi tác vụ
+### TTL Is Not a Precision Clock for Every Task
 
-Một khóa hết hạn về mặt thời gian sẽ không được xem là khóa hợp lệ khi truy cập. Redis có thể xóa các khóa hết hạn thông qua cơ chế **thụ động** (khi truy cập) và **chủ động** (quét theo lịch). Sự kiện xóa/notification có thể đến muộn so với mốc TTL đã hết; không nên dùng thời điểm nhận sự kiện expired làm lịch hẹn chính xác đến mili giây.
+A time-expired key is no longer treated as valid upon access. Redis removes expired keys via **passive** (on access) and **active** (scheduled sampling) mechanisms. Deletion/notification events can arrive later than the exact expiration timestamp; do not rely on expired event arrival as a millisecond-accurate timer.
 
-Nếu cần độ chính xác cao cho logic nghiệp vụ, hãy lưu/kiểm tra deadline thích hợp và dùng một cơ chế scheduling được thiết kế cho yêu cầu đó, thay vì giả định Redis phát sự kiện đúng vào khoảnh khắc TTL chạm `0`.
+If business logic requires high precision, store/check an explicit deadline and use a scheduling mechanism built for that requirement, rather than assuming Redis emits an event the exact instant TTL hits `0`.
 
-## 6. Vòng đời một khóa: từ tạo đến biến mất
+## 6. Key Lifecycle: From Creation to Disappearance
 
-Một vòng đời cơ bản:
+A basic lifecycle:
 
 ~~~mermaid
 flowchart LR
-    A["Chưa tồn tại"] -->|"SET / HSET / SADD ..."| B["Đang tồn tại"]
-    B -->|"EXPIRE / SET EX / PEXPIRE"| C["Có thời hạn"]
+    A["Does not exist"] -->|"SET / HSET / SADD ..."| B["Exists"]
+    B -->|"EXPIRE / SET EX / PEXPIRE"| C["Has expiration"]
     C -->|"PERSIST"| B
-    C -->|"Gia hạn TTL"| C
-    C -->|"Hết hạn"| D["Không tồn tại"]
+    C -->|"Extend TTL"| C
+    C -->|"Expires"| D["Does not exist"]
     B -->|"DEL / UNLINK"| D
     C -->|"DEL / UNLINK"| D
-    B -->|"Eviction nếu chính sách cho phép"| D
-    C -->|"Eviction nếu chính sách cho phép"| D
-    D -->|"Ghi khóa mới"| B
+    B -->|"Eviction if policy allows"| D
+    C -->|"Eviction if policy allows"| D
+    D -->|"Write new key"| B
 ~~~
 
-Sơ đồ mô tả các trạng thái người dùng Redis quan sát được; không thể dựa vào `TYPE none` hay `EXISTS 0` để biết **nhánh nào** đã làm khóa biến mất.
+The diagram shows states observable by a Redis user; you cannot tell from `TYPE none` or `EXISTS 0` alone **which branch** caused the key to disappear.
 
-### Mô phỏng từng giai đoạn
+### Simulating Each Stage
 
 ~~~redis
 EXISTS lab:lifecycle
@@ -249,19 +249,19 @@ TTL lab:lifecycle
 # (integer) -1
 
 EXPIRE lab:lifecycle 60
-# (integer) 1 nếu đặt thời hạn thành công
+# (integer) 1 if expiration was set successfully
 
 TTL lab:lifecycle
-# Một số giây còn lại
+# Remaining seconds
 
 PERSIST lab:lifecycle
-# (integer) 1 nếu đã xóa thời hạn hiện có
+# (integer) 1 if existing expiration was removed
 
 TTL lab:lifecycle
 # (integer) -1
 
 DEL lab:lifecycle
-# (integer) 1 nếu khóa tồn tại và được xóa
+# (integer) 1 if key existed and was deleted
 
 TYPE lab:lifecycle
 # none
@@ -270,49 +270,49 @@ TTL lab:lifecycle
 # (integer) -2
 ~~~
 
-Vòng đời thực tế còn chịu ảnh hưởng của các hoạt động cập nhật, overwrite, rename, restore, restart/failover và chính sách eviction; cần hiểu rõ những yếu tố này trước khi thiết kế TTL.
+Real-world lifecycles are also affected by updates, overwrites, renames, restores, restarts/failovers, and eviction policies; understand these factors thoroughly before designing TTLs.
 
-## 7. Gán, gia hạn và xóa TTL đúng cách
+## 7. Setting, Extending, and Clearing TTLs Properly
 
-Các lệnh quản lý thời hạn phổ biến:
+Common expiration management commands:
 
-| Lệnh | Ý nghĩa | Ví dụ |
+| Command | Meaning | Example |
 |---|---|---|
-| `EXPIRE key seconds` | Đặt thời gian sống tương đối theo giây | `EXPIRE cache:item 60` |
-| `PEXPIRE key milliseconds` | Đặt thời gian sống tương đối theo mili giây | `PEXPIRE cache:item 1500` |
-| `EXPIREAT key unix-time-seconds` | Đặt thời điểm hết hạn tuyệt đối theo Unix time (giây) | `EXPIREAT cache:item 1893456000` |
-| `PEXPIREAT key unix-time-milliseconds` | Đặt thời điểm hết hạn tuyệt đối theo Unix time (mili giây) | `PEXPIREAT cache:item 1893456000000` |
-| `PERSIST key` | Xóa thông tin hết hạn, giữ giá trị | `PERSIST cache:item` |
-| `TTL key` / `PTTL key` | Đọc thời gian còn lại | `TTL cache:item` |
+| `EXPIRE key seconds` | Set relative lifetime in seconds | `EXPIRE cache:item 60` |
+| `PEXPIRE key milliseconds` | Set relative lifetime in milliseconds | `PEXPIRE cache:item 1500` |
+| `EXPIREAT key unix-time-seconds` | Set absolute expiration timestamp in Unix time (seconds) | `EXPIREAT cache:item 1893456000` |
+| `PEXPIREAT key unix-time-milliseconds` | Set absolute expiration timestamp in Unix time (milliseconds) | `PEXPIREAT cache:item 1893456000000` |
+| `PERSIST key` | Remove expiration while keeping the value | `PERSIST cache:item` |
+| `TTL key` / `PTTL key` | Read remaining lifetime | `TTL cache:item` |
 
-`EXPIRE` thường trả `1` nếu thao tác đặt TTL được áp dụng, `0` nếu không áp dụng (chẳng hạn khóa không tồn tại hoặc không thỏa điều kiện tùy chọn). Đặt thời hạn không dương, hoặc deadline tuyệt đối đã qua, có thể khiến Redis xóa khóa ngay. Hãy xác minh công thức deadline nếu nhận từ ứng dụng.
+`EXPIRE` normally returns `1` if the TTL was applied, `0` if not applied (for instance, the key does not exist or did not satisfy an optional condition). Setting a non-positive timeout, or an absolute deadline in the past, can cause Redis to delete the key immediately. Validate deadline calculations when values come from application logic.
 
-### Đặt giá trị và thời hạn trong một lệnh
+### Setting Value and Expiration in a Single Command
 
-Khi khởi tạo một cache/session mới, tránh viết:
+When initializing a new cache/session, avoid writing:
 
 ~~~redis
 SET cache:product:42 "..."
 EXPIRE cache:product:42 300
 ~~~
 
-Nếu ứng dụng chết giữa hai lệnh, khóa có thể tồn tại mà **không có TTL**. Ưu tiên:
+If the application crashes between the two commands, the key can persist **without a TTL**. Prefer:
 
 ~~~redis
 SET cache:product:42 "{\"price\":15000}" EX 300
 ~~~
 
-Redis thực hiện cập nhật giá trị và gán TTL trong **cùng một lệnh nguyên tử**. Với trường hợp chỉ được phép tạo khóa mới:
+Redis performs the value update and TTL assignment in **one atomic command**. When the key must only be created if absent:
 
 ~~~redis
 SET lock:batch:42 "owner-token" NX PX 30000
 ~~~
 
-`NX` bảo đảm chỉ ghi nếu khóa chưa có tại thời điểm Redis xử lý lệnh; `PX` gán thời hạn theo mili giây. Việc dùng khóa này như distributed lock còn cần token sở hữu, cơ chế giải phóng có điều kiện và xử lý hết hạn; không nên coi `SET NX` là toàn bộ thuật toán khóa phân tán.
+`NX` ensures the write happens only if the key does not exist when Redis executes the command; `PX` sets the expiration in milliseconds. Using this key as a distributed lock also requires an ownership token, conditional release, and expiration handling; do not treat `SET NX` as a complete distributed locking algorithm.
 
-### Điều kiện EXPIRE trong Redis hiện đại
+### Conditional EXPIRE in Modern Redis
 
-Redis hỗ trợ các tùy chọn điều kiện `NX`, `XX`, `GT`, `LT` cho `EXPIRE` trên các phiên bản hỗ trợ (ví dụ Redis 7 trở lên):
+Redis supports `NX`, `XX`, `GT`, `LT` conditional options on `EXPIRE` in supported versions (for example, Redis 7 and later):
 
 ~~~redis
 EXPIRE lab:ttl:temp 120 NX
@@ -321,60 +321,60 @@ EXPIRE lab:ttl:temp 240 GT
 EXPIRE lab:ttl:temp 30 LT
 ~~~
 
-- `NX`: chỉ đặt thời hạn nếu khóa **chưa có expiry**.
-- `XX`: chỉ đặt thời hạn nếu khóa **đã có expiry**.
-- `GT`: chỉ thay đổi khi hạn mới **lớn hơn** hạn hiện tại.
-- `LT`: chỉ thay đổi khi hạn mới **nhỏ hơn** hạn hiện tại.
+- `NX`: set expiration only if the key **has no expiry**.
+- `XX`: set expiration only if the key **already has an expiry**.
+- `GT`: update only if the new expiration is **greater than** the current one.
+- `LT`: update only if the new expiration is **less than** the current one.
 
-Một khóa không có TTL được xem như có thời gian hết hạn vô hạn khi so sánh `GT`/`LT`; vì vậy `GT` không dùng để đặt TTL lần đầu cho khóa đang tồn tại vô hạn. Dùng `NX` hoặc `EXPIRE` thông thường nếu muốn gán TTL khi chưa có.
+A key without a TTL is treated as having an infinite expiration time for `GT`/`LT` comparisons; therefore `GT` will not set an initial TTL on a persistent key. Use `NX` or a plain `EXPIRE` if you want to assign a TTL when none exists.
 
-**Lưu ý:** các ví dụ liên tiếp có thể trả `0` hoặc `1` khác nhau tùy TTL hiện có và thời gian trôi qua. Khi thử, nên tạo lại khóa cụ thể để kiểm tra độc lập từng điều kiện.
+**Note:** consecutive examples may return `0` or `1` differently depending on the existing TTL and elapsed time. When testing, recreate specific keys to verify each condition independently.
 
-## 8. Cập nhật giá trị có thể giữ TTL hoặc làm mất TTL
+## 8. Value Updates Can Preserve or Clear TTL
 
-Không phải lệnh ghi nào cũng xử lý expiry giống nhau.
+Not all write commands handle expiration the same way.
 
-### SET thường xóa TTL cũ
+### Plain SET Clears Previous TTL
 
 ~~~redis
 SET lab:update:string "version-1" EX 120
 TTL lab:update:string
-# > 0 nếu chưa hết hạn
+# > 0 if not yet expired
 
 SET lab:update:string "version-2"
 TTL lab:update:string
 # (integer) -1
 ~~~
 
-`SET` ghi đè giá trị và **mặc định làm mất TTL cũ**. Nếu không chú ý, đoạn code cập nhật cache/session có thể vô tình tạo một khóa không bao giờ hết hạn.
+`SET` overwrites the value and **clears the old TTL by default**. Without care, cache/session update code can accidentally create a key that never expires.
 
-Khi phiên bản Redis hỗ trợ:
+When the Redis version supports it:
 
 ~~~redis
 SET lab:update:string "version-3" KEEPTTL
 TTL lab:update:string
-# Giữ expiry hiện có, nếu trước lệnh khóa có TTL
+# Preserves existing expiry if the key had a TTL before the command
 ~~~
 
-`KEEPTTL` giữ thời hạn hiện có khi cập nhật String, nhưng **không tự tạo TTL mới** cho khóa vốn không có expiry. Khi cần đặt lại thời gian sống, dùng `SET ... EX/PX` phù hợp.
+`KEEPTTL` retains the existing expiration when updating a String, but **does not create a new TTL** on a key that had no expiry. When you need to reset the lifetime, use `SET ... EX/PX` appropriately.
 
-### HSET, INCR và các thao tác sửa tại chỗ thường giữ TTL
+### HSET, INCR, and In-Place Mutations Usually Preserve TTL
 
 ~~~redis
 HSET lab:update:hash item:42 1
 EXPIRE lab:update:hash 180
 HINCRBY lab:update:hash item:42 1
 TTL lab:update:hash
-# Vẫn có TTL nếu khóa chưa hết hạn
+# Still has TTL if the key has not expired
 ~~~
 
-Các thao tác sửa cấu trúc dữ liệu tại chỗ thường **không xóa expiry đang có**. Tương tự, `INCR` trên một String số có TTL thường giữ hạn cũ. Điều này phù hợp với cache/session muốn thời hạn cố định theo thời điểm tạo, nhưng không phù hợp nếu nghiệp vụ cần gia hạn theo lần truy cập cuối; khi đó phải thiết kế thao tác gia hạn riêng.
+In-place data structure mutations normally **do not remove an existing expiry**. Likewise, `INCR` on a numeric String with a TTL usually keeps the old expiration. This works well for caches/sessions intended to have a fixed lifetime from creation, but not when business rules require sliding expiration from last access; in that case, an explicit refresh operation must be designed.
 
-Các lệnh ghi đè, đổi tên hoặc thay thế toàn bộ khóa có quy tắc khác nhau. Ví dụ `RENAME` chuyển giá trị **kèm expiry của khóa nguồn** sang tên đích. Hãy kiểm tra ngữ nghĩa từng lệnh khi viết logic ảnh hưởng đến TTL.
+Commands that overwrite, rename, or replace an entire key follow different rules. For example, `RENAME` transfers the value **along with the source key's expiry** to the destination name. Check each command's semantics when writing logic that affects TTL.
 
-## 9. TYPE và EXISTS không phải khóa giao dịch
+## 9. TYPE and EXISTS Are Not Transaction Locks
 
-Giả sử hệ thống giỏ hàng muốn chỉ tạo Hash nếu chưa tồn tại:
+Suppose a cart service wants to create a Hash only if it does not already exist:
 
 ~~~text
 Client A: EXISTS cart:42:items -> 0
@@ -383,9 +383,9 @@ Client A: HSET cart:42:items sku-1 2
           -> WRONGTYPE
 ~~~
 
-Từng lệnh `EXISTS` và `HSET` là thao tác nguyên tử riêng, nhưng **kết quả kiểm tra của A có thể lỗi thời** khi A gửi lệnh tiếp theo.
+Each `EXISTS` and `HSET` command is atomic on its own, but **A's check result can become stale** by the time A sends its next command.
 
-Một biến thể tương tự:
+A similar variant:
 
 ~~~text
 Client A: TYPE cart:42:items -> hash
@@ -395,33 +395,33 @@ Client A: HGETALL cart:42:items
           -> WRONGTYPE
 ~~~
 
-Do đó:
+Therefore:
 
-- Dùng `TYPE` và `EXISTS` để **quan sát/chẩn đoán** hoặc hỗ trợ luồng không cần ràng buộc thời điểm.
-- Khi một điều kiện và hành động phải đúng cùng thời điểm, ưu tiên **lệnh nguyên tử tích hợp** như `SET ... NX`, `HSETNX` hoặc một Lua script/Redis Function.
-- Nếu nghiệp vụ cần đọc nhiều giá trị để quyết định, xem xét `WATCH` + `MULTI/EXEC` với xử lý retry, hoặc logic chạy phía server.
-- Ứng dụng vẫn cần xử lý lỗi `WRONGTYPE`, khóa vừa hết hạn hoặc lỗi quyền; kiểm tra trước không thay thế kiểm tra lỗi sau.
+- Use `TYPE` and `EXISTS` for **observation/diagnostics** or flows without strict timing constraints.
+- When a condition and action must hold simultaneously, prefer **built-in atomic commands** like `SET ... NX`, `HSETNX`, or a Lua script/Redis Function.
+- If business logic must read multiple values before deciding, consider `WATCH` + `MULTI/EXEC` with retry handling, or server-side logic.
+- The application still needs to handle `WRONGTYPE`, keys that just expired, or permission errors; pre-checks do not replace post-command error handling.
 
-### Ví dụ: Chỉ tạo nếu chưa tồn tại
+### Example: Create Only If Absent
 
-**Dễ gặp race condition:**
+**Prone to race conditions:**
 
 ~~~text
 IF EXISTS job:42 == 0:
     SET job:42 "pending"
 ~~~
 
-**Đúng hơn:**
+**Better:**
 
 ~~~redis
 SET job:42 "pending" NX EX 600
 ~~~
 
-Lệnh trên quyết định sự tồn tại và tạo khóa có TTL ngay trong **một lần thực thi**. `EXISTS` không cần đi trước lệnh này.
+This command checks existence and creates the key with a TTL in **a single execution**. `EXISTS` does not need to precede it.
 
-## 10. WRONGTYPE: khi lệnh không phù hợp kiểu dữ liệu
+## 10. WRONGTYPE: When a Command Does Not Match the Data Type
 
-Redis không tự chuyển một Hash thành String khi ứng dụng đọc:
+Redis does not automatically convert a Hash into a String when read by an application:
 
 ~~~redis
 HSET lab:wrongtype name "Redis"
@@ -435,49 +435,49 @@ HGET lab:wrongtype name
 # "Redis"
 ~~~
 
-Các nguyên nhân phổ biến:
+Common causes:
 
-1. Hai dịch vụ dùng **trùng tên khóa** nhưng mỗi bên giả định kiểu khác nhau.
-2. Một phiên bản ứng dụng đổi schema từ String JSON sang Hash nhưng không đổi prefix/version khóa.
-3. Lệnh ghi đè như `SET` thay toàn bộ giá trị Hash/List trước đây bằng String.
-4. Lỗi cấu hình trỏ tới logical database hoặc Redis instance không đúng.
-5. Một job dọn/migrate dữ liệu tái tạo khóa theo kiểu mới trong lúc phiên bản cũ vẫn chạy.
+1. Two services use **the same key name** while assuming different types.
+2. An application release changes schema from a JSON String to a Hash without changing the key prefix/version.
+3. An overwrite command like `SET` replaces an existing Hash/List value with a String.
+4. Misconfiguration pointing to the wrong logical database or Redis instance.
+5. A cleanup/migration job recreates keys in the new type while older code is still running.
 
-Hướng khắc phục phải dựa trên **quyền sở hữu và vòng đời khóa**:
+Remediation must be grounded in **key ownership and lifecycle**:
 
 ~~~text
-1. Xác nhận đúng Redis instance và DB.
-2. TYPE khóa lỗi để xem kiểu thực tế.
-3. Kiểm tra tên khóa/prefix/schema mà dịch vụ đang dùng.
-4. Kiểm tra ứng dụng nào tạo hoặc sửa khóa.
-5. Thiết kế chuyển đổi dữ liệu và tương thích phiên bản.
-6. Chỉ xóa/tái tạo khóa sau khi biết dữ liệu có thể khôi phục.
+1. Confirm the right Redis instance and DB.
+2. Run TYPE on the failing key to inspect its actual type.
+3. Check the key name/prefix/schema the service expects.
+4. Identify which application created or modified the key.
+5. Plan data conversion and version compatibility.
+6. Delete/recreate the key only after verifying data can be recovered.
 ~~~
 
-Không dùng `DEL` hay `FLUSHDB` tùy tiện để “sửa” `WRONGTYPE`. Nếu khóa là dữ liệu chính, thao tác xóa có thể làm mất dữ liệu nghiệp vụ. Cũng không nên dựa vào `TYPE` trước `GET` để chữa triệt để race condition, vì kiểu có thể thay đổi giữa hai lệnh.
+Do not blindly run `DEL` or `FLUSHDB` to "fix" `WRONGTYPE`. If the key holds primary data, deleting it can destroy business records. Nor should you rely on calling `TYPE` before `GET` to eliminate race conditions, since the type can change between the two commands.
 
-## 11. Khóa biến mất: nguyên nhân không chỉ là TTL
+## 11. Disappearing Keys: Causes Beyond TTL
 
-Khi `TYPE key` trả `none` hoặc `EXISTS key` trả `0`, ít nhất các nhóm nguyên nhân sau cần được xem xét:
+When `TYPE key` returns `none` or `EXISTS key` returns `0`, at least the following categories of causes should be considered:
 
-| Khả năng | Dấu hiệu | Cách xác minh |
+| Possibility | Signs | How to Verify |
 |---|---|---|
-| Khóa chưa từng được tạo | Không có log tạo khóa; ứng dụng chưa chạy luồng ghi | Theo dõi luồng ghi, key naming và kết quả lệnh tạo |
-| Khóa hết hạn | Trước đó có `EXPIRE`/`SET EX` hoặc TTL ngắn | Kiểm tra chính sách TTL, log ứng dụng, sự kiện hết hạn nếu đã bật |
-| Khóa bị xóa tường minh | Luồng cleanup/logout/invalidation gọi `DEL`/`UNLINK` | Kiểm tra log thao tác, audit ở tầng ứng dụng |
-| Bị eviction khi thiếu bộ nhớ | Redis đạt giới hạn và có chính sách eviction | `INFO stats` với `evicted_keys`, `CONFIG GET maxmemory-policy` |
-| Khóa đã được đổi tên hoặc thay thế | `RENAME`/migration đổi không gian khóa | Kiểm tra mã chuyển đổi và quy ước đặt tên |
-| Đọc sai DB/instance/shard | Kết nối mới chọn DB khác, môi trường khác hoặc sai routing | Đối chiếu host, port, `SELECT`, topology, client config |
-| Restart/failover làm mất ghi gần đây | Persistence/replication không giữ được ghi mới | `INFO persistence`, log restart/failover, chính sách AOF/RDB |
-| Khóa có kiểu khác nên ứng dụng “không thấy” | Lỗi `WRONGTYPE` hoặc deserialize thất bại được xử lý như cache miss | Đọc lỗi thực tế và chạy `TYPE` để phân biệt |
+| Key was never created | No creation logs; application never ran write path | Trace write flow, key naming, and creation command results |
+| Key expired | Earlier `EXPIRE`/`SET EX` or short TTL | Check TTL policy, app logs, and expired events if enabled |
+| Key explicitly deleted | Cleanup/logout/invalidation flow called `DEL`/`UNLINK` | Check operation logs and application-level audit |
+| Evicted due to memory pressure | Redis hit limit and has an eviction policy | `INFO stats` for `evicted_keys`, `CONFIG GET maxmemory-policy` |
+| Key was renamed or replaced | `RENAME`/migration changed the keyspace | Check migration code and naming conventions |
+| Reading wrong DB/instance/shard | New connection picked different DB, environment, or wrong routing | Verify host, port, `SELECT`, topology, client config |
+| Restart/failover lost recent writes | Persistence/replication did not retain recent writes | `INFO persistence`, restart/failover logs, AOF/RDB policy |
+| Key has different type so app "misses" it | `WRONGTYPE` or deserialization failure handled as cache miss | Read actual errors and run `TYPE` to distinguish |
 
-**TTL và eviction là hai cơ chế khác nhau.** TTL quy định hết hạn theo thời gian; eviction quy định Redis có thể loại bỏ khóa vì áp lực bộ nhớ, phụ thuộc `maxmemory` và `maxmemory-policy`. Với các chính sách `allkeys-*`, khóa **không có TTL** vẫn có thể bị eviction.
+**TTL and eviction are two distinct mechanisms.** TTL governs time-based expiration; eviction governs whether Redis can discard keys due to memory pressure, depending on `maxmemory` and `maxmemory-policy`. Under `allkeys-*` policies, keys **without a TTL** can still be evicted.
 
-`EXISTS 0` không chứa thông tin nguyên nhân mất khóa. Muốn biết lý do, cần dữ liệu giám sát, log nghiệp vụ hoặc cơ chế sự kiện đã được cấu hình từ trước.
+`EXISTS 0` carries no information about why a key is missing. Determining the cause requires monitoring metrics, business logs, or event mechanisms configured beforehand.
 
-## 12. Quan sát vòng đời dữ liệu mà không quét toàn bộ production
+## 12. Observing Data Lifecycle Without Scanning All of Production
 
-Với một khóa cụ thể, bộ lệnh kiểm tra ban đầu là:
+For a specific key, the initial diagnostic command set is:
 
 ~~~redis
 TYPE cache:product:42
@@ -486,7 +486,7 @@ TTL cache:product:42
 PTTL cache:product:42
 ~~~
 
-Với ứng dụng lớn, nên bổ sung quan sát ở mức tổng hợp và quét theo lô:
+For large applications, supplement with aggregate and batch-based observation:
 
 ### INFO keyspace
 
@@ -494,121 +494,121 @@ Với ứng dụng lớn, nên bổ sung quan sát ở mức tổng hợp và qu
 INFO keyspace
 ~~~
 
-Ví dụ minh họa kết quả:
+Illustrative output:
 
 ~~~text
 # Keyspace
 db0:keys=12000,expires=9800,avg_ttl=245000
 ~~~
 
-Thông tin `keys`, `expires` và `avg_ttl` giúp hình dung số lượng khóa, số khóa có expiry và TTL trung bình (đơn vị thường là mili giây). Đây là **thống kê toàn database**, không nói chính xác khóa `cache:product:42` có tồn tại hay không.
+`keys`, `expires`, and `avg_ttl` give an overview of key count, keys with an expiry, and average TTL (typically in milliseconds). These are **database-wide statistics**; they do not tell you whether `cache:product:42` specifically exists.
 
-### Dùng SCAN thay cho KEYS khi khám phá khóa
+### Use SCAN Instead of KEYS When Discovering Keys
 
-`KEYS pattern` có thể quét cả không gian khóa một cách chặn xử lý trong thời gian đáng kể khi dataset lớn; không nên dùng `KEYS *` tùy tiện trên production.
+`KEYS pattern` can scan the entire keyspace in a blocking manner for a significant duration on large datasets; avoid arbitrary `KEYS *` usage in production.
 
-Sử dụng `SCAN` theo cursor:
+Use cursor-based `SCAN`:
 
 ~~~redis
 SCAN 0 MATCH cache:product:* COUNT 100
 ~~~
 
-Lệnh trả một cursor mới và danh sách khóa ở lượt hiện tại. Lặp với cursor mới đến khi Redis trả cursor `0` để kết thúc **một vòng quét**.
+The command returns a new cursor and the current batch of keys. Repeat with the new cursor until Redis returns cursor `0` to finish **one scan pass**.
 
-Redis hỗ trợ lọc theo kiểu trong `SCAN` ở các phiên bản tương thích:
+Redis supports filtering by type in `SCAN` on compatible versions:
 
 ~~~redis
 SCAN 0 MATCH app:cart:* TYPE hash COUNT 100
 ~~~
 
-Lưu ý:
+Notes:
 
-- `COUNT` là gợi ý số lượng công việc, **không bảo đảm** mỗi lượt trả đúng 100 khóa.
-- `SCAN` có thể trả một lượt **rỗng** dù cursor chưa về `0`; vẫn phải tiếp tục.
-- Một khóa có thể xuất hiện **nhiều lần** trong một vòng quét.
-- Khi dữ liệu đang thay đổi, kết quả **không phải snapshot nhất quán**; khóa thêm/xóa trong quá trình quét có thể được nhìn thấy hoặc bỏ qua tùy thời điểm.
-- Trong Redis Cluster, việc quan sát toàn bộ keyspace cần xét nhiều node/shard; `SCAN` trên một node không tự động là toàn bộ cluster.
-- Việc lấy được danh sách tên khóa không đồng nghĩa mọi khóa vẫn còn khi gọi `TYPE`/`TTL` sau đó.
+- `COUNT` is a work hint, **not a guarantee** of returning exactly 100 keys per iteration.
+- `SCAN` can return an **empty** batch before the cursor reaches `0`; keep iterating.
+- A key may appear **multiple times** during a single scan pass.
+- While data is changing, results are **not a consistent snapshot**; keys added or deleted mid-scan may be seen or missed depending on timing.
+- In Redis Cluster, observing the full keyspace requires checking multiple nodes/shards; `SCAN` on one node does not automatically cover the entire cluster.
+- Obtaining a list of key names does not mean every key will still exist when you call `TYPE`/`TTL` afterward.
 
-CLI cũng có cách lặp SCAN thuận tiện:
+The CLI also offers a convenient SCAN loop option:
 
 ~~~bash
 redis-cli --scan --pattern 'cache:product:*'
 ~~~
 
-Chỉ dùng khi có quyền và trong phạm vi được phép; tránh xuất ra danh sách khóa có nội dung nhạy cảm hoặc tạo tải quét không kiểm soát.
+Use only when authorized and within permitted scope; avoid printing key lists containing sensitive content or generating uncontrolled scan load.
 
-## 13. Có nên bật thông báo keyspace để theo dõi khóa hết hạn?
+## 13. Should You Enable Keyspace Notifications to Track Expired Keys?
 
-Redis hỗ trợ **keyspace notifications** để phát sự kiện liên quan đến thao tác với khóa. Chẳng hạn các sự kiện expired có thể được đăng ký qua kênh Pub/Sub. Trong môi trường lab, người quản trị có thể cấu hình notification cho sự kiện hết hạn:
+Redis supports **keyspace notifications** to publish events related to key operations. For instance, expired events can be subscribed to via Pub/Sub channels. In a lab environment, an administrator can configure notifications for expiration events:
 
 ~~~redis
 CONFIG SET notify-keyspace-events Ex
 SUBSCRIBE __keyevent@0__:expired
 ~~~
 
-`E` bật nhóm kênh keyevent; `x` bật sự kiện expired. Ví dụ trên giả định đang theo dõi logical database `0`. Đây là thay đổi cấu hình runtime có thể ảnh hưởng hoạt động của instance, chỉ nên thực hiện trong môi trường đã được cấp phép. Một số dịch vụ managed Redis có thể không hỗ trợ `CONFIG SET`.
+`E` enables keyevent channels; `x` enables expired events. The example assumes logical database `0` is being observed. This is a runtime configuration change that can affect instance behavior and should only be performed in authorized environments. Some managed Redis services may restrict `CONFIG SET`.
 
-Trong terminal khác:
+In another terminal:
 
 ~~~redis
 SET lab:notify:temp "x" EX 2
 ~~~
 
-Khi Redis thực sự xử lý việc xóa khóa đã hết hạn, subscriber có thể nhận tên khóa. Tuy nhiên:
+When Redis actually processes the removal of the expired key, subscribers may receive the key name. However:
 
-1. Notification sử dụng cơ chế **Pub/Sub**, không lưu lại sự kiện cho subscriber đã ngắt kết nối.
-2. Thông báo expired được phát khi Redis **xóa** khóa hết hạn, không có bảo đảm phát chính xác vào thời điểm TTL chạm 0.
-3. Sự kiện hết hạn không được dùng làm nguồn duy nhất cho tác vụ quan trọng như thu tiền, hoàn kho hoặc xử lý thanh toán.
-4. Trong mô hình cluster/replication, phải hiểu phạm vi nguồn sự kiện và node mình đang subscribe; không nên mặc định một subscriber nhận đủ sự kiện từ mọi node.
+1. Notifications use **Pub/Sub**, which does not buffer events for disconnected subscribers.
+2. Expired notifications are emitted when Redis **deletes** the expired key, with no guarantee of firing at the exact instant TTL hits 0.
+3. Expiration events must not be used as the sole trigger for critical tasks like billing, inventory release, or payment processing.
+4. In cluster/replication topologies, you must understand event scope and which node you subscribe to; never assume a single subscriber receives all events from every node.
 
-Với workflow cần giao nhận tin cậy, nên thiết kế trạng thái/queue/Streams hoặc scheduler riêng và xử lý retry, idempotency thay vì dựa hoàn toàn vào notification.
+For workflows requiring reliable delivery, design explicit state/queues/Streams or a dedicated scheduler with retries and idempotency rather than relying entirely on notifications.
 
-## 14. Thiết kế key naming, kiểu dữ liệu và TTL cùng nhau
+## 14. Designing Key Naming, Data Types, and TTLs Together
 
-Một quy ước đặt tên khóa hữu ích có thể là:
+A helpful key naming convention can look like:
 
 ~~~text
 <app>:<domain>:<entity-id>:<purpose>[:<version>]
 ~~~
 
-Ví dụ:
+Examples:
 
-| Tên khóa | Kiểu dự kiến | Vòng đời đề xuất theo nhu cầu minh họa |
+| Key Name | Expected Type | Illustrative Suggested Lifecycle |
 |---|---|---|
-| `shop:product:42:cache:v1` | String JSON | TTL 5 phút; bản gốc ở database |
-| `shop:user:42:session` | String hoặc Hash | TTL theo thời hạn phiên |
-| `shop:cart:42:items` | Hash | TTL khi giỏ hàng được xem là tạm thời |
-| `shop:ranking:week:2026-W48` | Sorted Set | TTL hoặc quy trình dọn sau kỳ xếp hạng |
-| `shop:orders:events` | Stream | Retention/trim theo quy tắc xử lý sự kiện |
+| `shop:product:42:cache:v1` | JSON String | 5-minute TTL; source of truth in database |
+| `shop:user:42:session` | String or Hash | TTL matching session duration |
+| `shop:cart:42:items` | Hash | TTL when cart is treated as temporary |
+| `shop:ranking:week:2026-W48` | Sorted Set | TTL or cleanup job after ranking period |
+| `shop:orders:events` | Stream | Retention/trimming per event processing rules |
 
-Các thời hạn trên là **ví dụ thiết kế**, không phải giá trị chuẩn áp dụng cho mọi ứng dụng. Quyết định TTL cần dựa vào độ mới dữ liệu, bảo mật, tần suất truy cập, chi phí tái tạo và nghiệp vụ khi khóa biến mất.
+These lifetimes are **design examples**, not universal defaults. TTL choices must consider data freshness, security, access frequency, rebuild cost, and business impact when a key disappears.
 
-### Checklist thiết kế trước khi tạo khóa
+### Pre-Creation Key Design Checklist
 
-- **Ai sở hữu khóa?** Dịch vụ nào được tạo/sửa/xóa?
-- **Kiểu Redis là gì?** String, Hash, Set, List, Sorted Set hay Stream?
-- **Schema nghiệp vụ ở đâu?** Với String JSON/Hash, làm sao quản lý phiên bản và tương thích?
-- **TTL nào phù hợp?** Không TTL, TTL từ lúc tạo hay gia hạn khi có hoạt động?
-- **Khi mất khóa thì sao?** Tải lại được từ nguồn khác, bắt đăng nhập lại, hay mất trạng thái quan trọng?
-- **Ai dọn dữ liệu?** TTL, job cleanup, retention/trim hay thao tác người dùng?
-- **Có nhiều instance ứng dụng cùng sửa không?** Nếu có, ràng buộc nào cần được thực thi nguyên tử?
-- **Có dùng Redis Cluster không?** Đặt hash tag hợp lý nếu cần thao tác nhiều khóa cùng slot.
+- **Who owns the key?** Which service is allowed to create/modify/delete it?
+- **What is the Redis type?** String, Hash, Set, List, Sorted Set, or Stream?
+- **Where does the business schema live?** For JSON Strings/Hashes, how are versions and compatibility managed?
+- **What TTL fits?** No TTL, TTL from creation, or sliding renewal on activity?
+- **What happens if the key is lost?** Reloadable from another source, forces re-login, or loses critical state?
+- **Who cleans up the data?** TTL, cleanup job, retention/trim, or user action?
+- **Do multiple app instances modify it concurrently?** If so, which constraints must be enforced atomically?
+- **Is Redis Cluster used?** Set appropriate hash tags if multi-key operations need the same slot.
 
-Prefix và version trong tên khóa giúp giảm va chạm kiểu khi triển khai nhiều phiên bản ứng dụng. Tuy nhiên, prefix **không tự tạo cách ly bảo mật**; ACL và ranh giới hạ tầng vẫn cần thiết.
+Prefixes and versions in key names help reduce type collisions when multiple application versions are deployed. However, prefixes **do not create security isolation on their own**; ACLs and infrastructure boundaries remain necessary.
 
-## 15. Ví dụ thực tế: kiểm tra giỏ hàng có TTL
+## 15. Practical Example: Checking a Shopping Cart with TTL
 
-Giả sử ứng dụng Java lưu số lượng sản phẩm trong Hash `shop:cart:42:items`. Giỏ hàng chỉ có hiệu lực trong 30 phút tính từ lần cập nhật.
+Suppose a Java application stores product quantities in a Hash `shop:cart:42:items`. The cart is valid for 30 minutes from the last update.
 
-Khởi tạo:
+Initialization:
 
 ~~~redis
 HSET shop:cart:42:items sku-101 2 sku-202 1
 EXPIRE shop:cart:42:items 1800
 ~~~
 
-Kiểm tra:
+Inspection:
 
 ~~~redis
 TYPE shop:cart:42:items
@@ -618,22 +618,22 @@ EXISTS shop:cart:42:items
 # (integer) 1
 
 HGETALL shop:cart:42:items
-# Các cặp sku -> quantity
+# sku -> quantity pairs
 
 TTL shop:cart:42:items
-# Số giây còn lại
+# Remaining seconds
 ~~~
 
-Khi người dùng thêm sản phẩm:
+When a user adds an item:
 
 ~~~redis
 HINCRBY shop:cart:42:items sku-101 1
 EXPIRE shop:cart:42:items 1800
 ~~~
 
-**Vấn đề:** hai lệnh cuối không tạo thành đơn vị nguyên tử. Nếu ứng dụng dừng sau `HINCRBY` nhưng trước `EXPIRE`, TTL có thể không được gia hạn như mong muốn. Nếu giữa hai lệnh có client khác xóa và tạo lại khóa, `EXPIRE` có thể áp dụng lên phiên bản dữ liệu mới. Khi nghiệp vụ cần gộp cả điều kiện tăng số lượng và gia hạn TTL vào cùng lần xử lý, cân nhắc Lua/Redis Function hoặc giao dịch phù hợp.
+**The issue:** the last two commands do not form an atomic unit. If the application stops after `HINCRBY` but before `EXPIRE`, the TTL may not be renewed as intended. If another client deletes and recreates the key between the two commands, `EXPIRE` may apply to the new data version. When business logic requires combining quantity increment and TTL renewal in one step, consider Lua/Redis Functions or an appropriate transaction.
 
-Ví dụ script thực hiện hai thao tác cùng một lần trên một Redis server:
+Example script executing both operations together on a Redis server:
 
 ~~~redis
 EVAL "
@@ -643,9 +643,9 @@ return quantity
 " 1 shop:cart:42:items sku-101 1 1800
 ~~~
 
-Script trên giả định khóa chưa bị đổi sang kiểu khác và các tham số hợp lệ. Redis **không rollback tự động** những thay đổi đã thực hiện trước khi script gặp lỗi runtime; vì thế trong ứng dụng thật cần xác thực dữ liệu và kiểu phù hợp trước các thao tác ghi có thể thất bại.
+This script assumes the key has not changed type and arguments are valid. Redis **does not automatically roll back** changes made prior to a runtime error inside a script; therefore, production applications must validate inputs and types before write operations that could fail.
 
-Các lệnh kiểm tra:
+Inspection commands:
 
 ~~~redis
 TYPE shop:cart:42:items
@@ -653,11 +653,11 @@ EXISTS shop:cart:42:items
 TTL shop:cart:42:items
 ~~~
 
-giúp chẩn đoán trạng thái sau thao tác, nhưng không tự chứng minh mọi quy tắc nghiệp vụ đã đúng trong quá trình cập nhật.
+help diagnose post-operation state, but do not by themselves prove that all business invariants held during updates.
 
-## 16. Ví dụ Java Lettuce: kiểm tra kiểu, tồn tại và TTL
+## 16. Java Lettuce Example: Checking Type, Existence, and TTL
 
-Trong Java, ứng dụng có thể sử dụng Lettuce để truy vấn metadata của khóa mà không phải biết kiểu nội dung trước:
+In Java, an application can use Lettuce to query key metadata without knowing the value's type in advance:
 
 ~~~java
 import io.lettuce.core.RedisClient;
@@ -671,7 +671,7 @@ public class RedisKeyLifecycleDemo {
             RedisCommands<String, String> redis = connection.sync();
             String key = "lab:java:cache:42";
 
-            // Vừa tạo khóa, vừa gán thời hạn trong một lệnh.
+            // Create the key and set its expiration in a single command.
             redis.setex(key, 60, "cached-product");
 
             String type = redis.type(key);
@@ -694,17 +694,17 @@ public class RedisKeyLifecycleDemo {
 }
 ~~~
 
-Ví dụ giả định Redis lab cục bộ không yêu cầu xác thực. Khi triển khai thật, truyền user/password, TLS và topology thông qua cấu hình client. Với Redis Cluster, dùng Lettuce cluster client và chú ý định tuyến khóa.
+This example assumes a local lab Redis instance without authentication. In real deployments, configure username/password, TLS, and topology via client settings. With Redis Cluster, use the Lettuce cluster client and pay attention to key routing.
 
-Không nên gọi `TYPE` + `EXISTS` + `TTL` trước **mọi lần đọc cache** chỉ để đảm bảo an toàn. Mỗi lệnh tiêu tốn một thao tác Redis và thông tin có thể thay đổi giữa các lệnh. Với cache thông thường, ứng dụng thường thử `GET` trực tiếp, xử lý cache miss, và chỉ kiểm tra metadata khi cần chẩn đoán. Nếu cần một ảnh chụp trạng thái nhiều thuộc tính tại cùng thời điểm, phải thiết kế thao tác nguyên tử trên server phù hợp.
+Do not call `TYPE` + `EXISTS` + `TTL` before **every cache read** just to be safe. Each command costs a Redis operation, and state can change between commands. For typical caches, applications try `GET` directly, handle cache misses, and inspect metadata only when diagnosing issues. If you need a consistent multi-attribute snapshot at one instant, design an appropriate atomic server-side operation.
 
-## 17. Thực hành kiểm chứng theo từng trạng thái
+## 17. State-by-State Verification Practice
 
-Các bài sau được thiết kế cho `redis-cli` trên một Redis **môi trường thử nghiệm**, sử dụng prefix `lab:`. Không chạy lệnh xóa toàn DB hoặc thay chính sách eviction của production.
+The following exercises are designed for `redis-cli` on a **test Redis environment**, using the `lab:` prefix. Do not run full-DB flush commands or alter production eviction policies.
 
-### Bài A — Nhận diện kiểu của sáu cấu trúc dữ liệu
+### Exercise A — Identify the Types of Six Data Structures
 
-Tạo từng kiểu:
+Create each type:
 
 ~~~redis
 SET lab:exercise:string "v"
@@ -715,22 +715,22 @@ ZADD lab:exercise:zset 1 a
 XADD lab:exercise:stream * event created
 ~~~
 
-Chạy `TYPE` cho từng tên khóa. Vì sao `TYPE lab:exercise:string` trả `string` ngay cả khi giá trị bên trong là JSON?
+Run `TYPE` on each key name. Why does `TYPE lab:exercise:string` return `string` even when the value inside is JSON?
 
-**Đáp án gợi ý:** Redis chỉ biết cấu trúc lưu trữ ở cấp key. JSON trong String là nội dung do ứng dụng serialize; không phải kiểu Redis core riêng.
+**Suggested answer:** Redis only tracks storage structures at the key level. JSON inside a String is serialized application content, not a separate core Redis type.
 
-### Bài B — Kiểm tra EXISTS với đối số lặp
+### Exercise B — Check EXISTS with Repeated Arguments
 
 ~~~redis
 SET lab:exercise:exists "yes"
 EXISTS lab:exercise:exists lab:exercise:exists lab:exercise:missing
 ~~~
 
-**Kỳ vọng:** trả `2`. Vì sao giá trị không phải `1` dù chỉ có một tên khóa phân biệt tồn tại?
+**Expected:** returns `2`. Why is the value not `1` even though only one distinct key exists?
 
-**Đáp án:** Redis đếm mỗi đối số `EXISTS` được tìm thấy, kể cả đối số trùng lặp.
+**Answer:** Redis counts every `EXISTS` argument found, including duplicate arguments.
 
-### Bài C — Đọc ba trạng thái TTL
+### Exercise C — Read the Three TTL States
 
 ~~~redis
 SET lab:exercise:ttl "temporary" EX 30
@@ -741,9 +741,9 @@ TTL lab:exercise:no-ttl
 TTL lab:exercise:missing
 ~~~
 
-**Kỳ vọng:** lần lượt là một số giây không âm, `-1` và `-2` (nếu khóa thứ nhất chưa hết hạn). Thử `PERSIST lab:exercise:ttl` rồi đọc lại `TTL` để quan sát sự thay đổi.
+**Expected:** a non-negative number of seconds, `-1`, and `-2` respectively (assuming the first key has not yet expired). Try `PERSIST lab:exercise:ttl` and read `TTL` again to observe the change.
 
-### Bài D — Kiểm tra SET làm mất TTL
+### Exercise D — Verify That SET Clears TTL
 
 ~~~redis
 SET lab:exercise:update "one" EX 60
@@ -752,9 +752,9 @@ SET lab:exercise:update "two"
 TTL lab:exercise:update
 ~~~
 
-**Kỳ vọng:** TTL chuyển từ số giây còn lại sang `-1`. Thử khởi tạo lại bằng `SET ... EX` rồi cập nhật bằng `SET ... KEEPTTL` trên phiên bản Redis hỗ trợ để so sánh.
+**Expected:** TTL changes from remaining seconds to `-1`. Try re-initializing with `SET ... EX` and updating with `SET ... KEEPTTL` on a supported Redis version to compare.
 
-### Bài E — Phân biệt TYPE none và nguyên nhân mất khóa
+### Exercise E — Distinguish TYPE none from Cause of Key Loss
 
 ~~~redis
 SET lab:exercise:gone "value"
@@ -764,37 +764,37 @@ EXISTS lab:exercise:gone
 TTL lab:exercise:gone
 ~~~
 
-**Kỳ vọng:** `none`, `0`, `-2`. Nếu chỉ có ba kết quả cuối mà không thấy `DEL` trước đó, có thể kết luận khóa bị xóa chủ động hay hết hạn không?
+**Expected:** `none`, `0`, `-2`. Given only those last three results without seeing the prior `DEL`, can you conclude whether the key was actively deleted or expired?
 
-**Đáp án:** Không. Các lệnh hiện trạng không chứa lịch sử nguyên nhân. Cần xem log nghiệp vụ, persistence/eviction metrics hoặc notification đã được cấu hình trước sự kiện.
+**Answer:** No. Current-state commands carry no history of causes. You must inspect business logs, persistence/eviction metrics, or notifications configured prior to the event.
 
-### Bài F — Tìm khóa theo prefix bằng SCAN
+### Exercise F — Find Keys by Prefix Using SCAN
 
 ~~~redis
 SCAN 0 MATCH lab:exercise:* COUNT 20
 ~~~
 
-Thử lặp lại với cursor được trả về cho đến khi cursor về `0`. Ghi nhận có thể nhận lượt rỗng hoặc số khóa khác `COUNT`. Bài này giúp hiểu `SCAN` là cơ chế duyệt tăng dần, **không phải snapshot tuyệt đối**.
+Repeat with the returned cursor until the cursor returns to `0`. Note that you may receive empty batches or counts differing from `COUNT`. This exercise demonstrates that `SCAN` is an incremental iterator, **not an absolute snapshot**.
 
-## 18. Checklist chẩn đoán và các hiểu lầm thường gặp
+## 18. Diagnostic Checklist and Common Misconceptions
 
-| Hiểu lầm | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| “`TYPE none` nghĩa là khóa chưa từng được tạo.” | Chỉ nghĩa là hiện không tồn tại; nguyên nhân có thể là chưa tạo, xóa, hết hạn, eviction hoặc mất dữ liệu. |
-| “`EXISTS a b` luôn trả 0 hoặc 1.” | Trả số đối số tương ứng với khóa tồn tại; có thể lớn hơn 1. |
-| “`EXISTS key key` trả 1.” | Nếu khóa tồn tại, Redis có thể trả 2 vì tính cả đối số lặp. |
-| “`TTL -1` nghĩa là khóa đã hết hạn.” | `-1` là khóa còn tồn tại **không có TTL**; `-2` là khóa không tồn tại. |
-| “Mọi lệnh cập nhật đều giữ TTL.” | `SET` mặc định xóa TTL cũ; các lệnh sửa tại chỗ như `HSET`/`INCR` thường giữ TTL. |
-| “Đã kiểm tra `EXISTS` thì `SET` kế tiếp không thể bị cạnh tranh.” | Hai lệnh riêng biệt; dùng lệnh điều kiện nguyên tử khi cần. |
-| “Khóa không có TTL thì không thể bị mất.” | Vẫn có thể bị xóa, eviction, mất dữ liệu khi sự cố/failover. |
-| “`SCAN` trả đủ và chỉ một lần mọi khóa.” | Có thể lặp hoặc bỏ qua khóa biến động trong vòng quét; không phải snapshot. |
-| “Expired event đúng lúc TTL về 0 và luôn được lưu lại.” | Redis phát khi khóa được xóa; keyspace notification dùng Pub/Sub và có thể bị bỏ lỡ. |
-| “`TYPE hash` chứng minh đủ field và đúng schema.” | TYPE chỉ biết kiểu Redis, không xác minh cấu trúc nghiệp vụ. |
+| "`TYPE none` means the key was never created." | It only means it does not exist right now; causes include never created, deleted, expired, evicted, or data loss. |
+| "`EXISTS a b` always returns 0 or 1." | It returns the count of existing key arguments; it can be greater than 1. |
+| "`EXISTS key key` returns 1." | If the key exists, Redis can return 2 because it counts repeated arguments. |
+| "`TTL -1` means the key has expired." | `-1` means the key still exists **without a TTL**; `-2` means the key does not exist. |
+| "All update commands preserve TTL." | `SET` clears the old TTL by default; in-place mutations like `HSET`/`INCR` usually preserve TTL. |
+| "Once `EXISTS` is checked, the subsequent `SET` cannot race." | They are two separate commands; use atomic conditional commands when required. |
+| "Keys without a TTL can never be lost." | They can still be deleted, evicted, or lost during crashes/failovers. |
+| "`SCAN` returns every key once and completely." | It can repeat or miss keys changing mid-scan; it is not a snapshot. |
+| "Expired events fire right at TTL 0 and are always saved." | Redis emits them when deleting the key; keyspace notifications use Pub/Sub and can be missed. |
+| "`TYPE hash` proves all fields exist with the right schema." | TYPE only reports the Redis type, not business structure validation. |
 
-Một quy trình chẩn đoán thực tế nên đi theo thứ tự: **xác nhận instance/DB → kiểm tra TYPE → kiểm tra EXISTS/TTL → đối chiếu tên khóa và kỳ vọng schema → xem log/metrics nguồn ghi/xóa → kiểm tra race condition và persistence**. Chỉ khi hiểu rõ quyền sở hữu dữ liệu mới sửa hoặc xóa khóa.
+A practical diagnostic workflow should follow this order: **verify instance/DB → check TYPE → check EXISTS/TTL → verify key name and schema expectations → review write/delete source logs/metrics → check race conditions and persistence**. Modify or delete keys only once data ownership is clearly understood.
 
-## 19. Tổng kết
+## 19. Summary
 
-Trong Redis, **`TYPE` trả kiểu của khóa**, **`EXISTS` trả số khóa đang tồn tại**, còn **`TTL`/`PTTL` cho biết khóa có expiry và thời gian sống còn lại**. Ba nhóm lệnh bổ sung cho nhau để quan sát hiện trạng nhưng không đủ để khẳng định **lịch sử**, **nguyên nhân biến mất** hoặc **tính đúng đắn giữa nhiều lệnh đồng thời**.
+In Redis, **`TYPE` returns a key's type**, **`EXISTS` returns how many specified keys exist**, and **`TTL`/`PTTL` indicate whether a key has an expiration and its remaining lifetime**. These three command groups complement each other for observing current state, but cannot establish **history**, **why a key disappeared**, or **correctness across concurrent commands**.
 
-Thiết kế khóa tốt luôn xác định rõ **namespace, kiểu dữ liệu, schema, người sở hữu, chính sách TTL, cách xóa/khôi phục và yêu cầu nguyên tử**. Những quyết định này giúp quản lý dữ liệu String, Hash, Set, Sorted Set và Streams một cách nhất quán, giảm lỗi `WRONGTYPE`, tránh khóa cache tồn tại vô hạn ngoài ý muốn và hỗ trợ chẩn đoán hiệu năng, replication hoặc Redis Cluster khi hệ thống mở rộng.
+Good key design always clearly defines **namespace, data type, schema, owner, TTL policy, deletion/recovery strategy, and atomicity requirements**. These decisions help manage String, Hash, Set, Sorted Set, and Stream data consistently, reduce `WRONGTYPE` errors, prevent cache keys from living indefinitely by accident, and support diagnostics for performance, replication, or Redis Cluster as the system scales.

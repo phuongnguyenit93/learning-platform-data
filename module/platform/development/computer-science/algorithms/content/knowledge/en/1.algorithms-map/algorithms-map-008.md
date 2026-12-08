@@ -1,63 +1,63 @@
-# Phân biệt thuật toán, cấu trúc dữ liệu và phân tích thuật toán
+# Distinguishing Algorithms, Data Structures, and Algorithm Analysis
 
-Trong bản đồ kiến thức về thuật toán, ba khái niệm **thuật toán (algorithm)**, **cấu trúc dữ liệu (data structure)** và **phân tích thuật toán (algorithm analysis)** luôn liên quan với nhau nhưng trả lời ba câu hỏi khác nhau:
+Within the algorithms knowledge map, three concepts—**algorithm**, **data structure**, and **algorithm analysis**—are always interconnected yet answer three distinct questions:
 
-- **Thuật toán:** Giải bài toán **bằng những bước nào** để nhận được kết quả đúng?
-- **Cấu trúc dữ liệu:** **Tổ chức và truy cập dữ liệu ra sao** để các bước đó thực hiện được?
-- **Phân tích thuật toán:** Giải pháp **đúng đến đâu, tốn bao nhiêu thời gian và bộ nhớ** khi quy mô đầu vào thay đổi?
+- **Algorithm:** **By what steps** do we solve the problem to obtain the right result?
+- **Data structure:** **How is data organized and accessed** so those steps can execute?
+- **Algorithm analysis:** **How correct is the solution, and how much time and memory does it consume** as input size scales?
 
-Ví dụ, với yêu cầu “mảng số nguyên có phần tử trùng nhau hay không?”, ta có thể kiểm tra từng cặp phần tử hoặc dùng một tập hợp để ghi nhớ các giá trị đã thấy. Đây là **hai thuật toán/chiến lược xử lý**; mảng và tập hợp là **cấu trúc dữ liệu**; so sánh thời gian O(n²) với thời gian kỳ vọng O(n) và bộ nhớ phụ O(1) với O(n) là **phân tích thuật toán**.
+For example, given the question "does an integer array contain duplicate elements?", we can check every pair of elements or use a set to remember values already seen. Those are **two algorithms/processing strategies**; the array and the set are **data structures**; comparing `O(n²)` time against `O(n)` expected time and `O(1)` vs. `O(n)` auxiliary space is **algorithm analysis**.
 
-## 1. Định nghĩa và ranh giới
+## 1. Definitions and Boundaries
 
-| Khái niệm | Bản chất | Câu hỏi cần trả lời | Ví dụ |
+| Concept | Essence | Questions to Answer | Examples |
 | --- | --- | --- | --- |
-| Thuật toán | Quy trình có các bước được xác định rõ, biến đầu vào thành đầu ra thỏa yêu cầu | Làm gì, theo thứ tự nào, điều kiện dừng là gì? | Tìm kiếm tuyến tính, tìm kiếm nhị phân, duyệt đồ thị BFS, sắp xếp trộn |
-| Cấu trúc dữ liệu | Cách biểu diễn, lưu trữ, liên kết và cung cấp thao tác trên dữ liệu | Dữ liệu nằm ở đâu, truy cập/thêm/xóa/tra cứu như thế nào? | Mảng, danh sách liên kết, ngăn xếp, hàng đợi, bảng băm, cây, đồ thị |
-| Phân tích thuật toán | Hoạt động lập luận, đo đạc và đánh giá tính đúng đắn cùng tài nguyên của giải pháp | Khi n tăng, thời gian/bộ nhớ tăng thế nào; giả định nào cần có? | Chứng minh tính đúng đắn, tính O(n log n), đo benchmark, xét ca xấu nhất |
+| Algorithm | A procedure with well-defined steps that transforms input into output meeting requirements | What to do, in what order, and what is the stopping condition? | Linear search, binary search, BFS graph traversal, merge sort |
+| Data structure | How data is represented, stored, linked, and exposes operations | Where does data live, and how are access/insert/delete/lookup performed? | Array, linked list, stack, queue, hash table, tree, graph |
+| Algorithm analysis | Reasoning about, measuring, and evaluating correctness and resource usage of a solution | As `n` grows, how do time/memory grow; what assumptions are needed? | Correctness proofs, `O(n log n)` bounds, benchmarking, worst-case analysis |
 
-**Thuật toán không đồng nghĩa với đoạn mã.** Một thuật toán là ý tưởng quy trình độc lập ngôn ngữ; Java, Python hoặc pseudocode chỉ là cách biểu diễn và hiện thực quy trình đó. Một chương trình có thể kết hợp nhiều thuật toán và nhiều cấu trúc dữ liệu.
+**An algorithm is not synonymous with a code snippet.** An algorithm is a language-independent procedural idea; Java, Python, or pseudocode are merely ways to express and implement that procedure. One program can combine multiple algorithms and multiple data structures.
 
-**Cấu trúc dữ liệu không đồng nghĩa với tập dữ liệu cụ thể.** Dãy `[4, 7, 4]` là dữ liệu, còn kiểu mảng `int[]` là cách tổ chức dữ liệu. Trong Java, `Set<Integer>` biểu diễn hợp đồng “không chứa phần tử trùng nhau”; `HashSet<Integer>` là một cách hiện thực hợp đồng đó dựa trên bảng băm. Chọn cấu trúc dữ liệu là chọn các thao tác, chi phí và ràng buộc phù hợp với bài toán.
+**A data structure is not synonymous with a specific dataset.** The sequence `[4, 7, 4]` is data, whereas the array type `int[]` is a way of organizing data. In Java, `Set<Integer>` represents the contract "contains no duplicate elements"; `HashSet<Integer>` is one implementation of that contract backed by a hash table. Choosing a data structure means picking operations, costs, and constraints that fit the problem.
 
-**Phân tích thuật toán không phải là một cách giải thay thế.** Nó đánh giá một thuật toán **trong bối cảnh cấu trúc dữ liệu và các giả định cụ thể**. Thuật toán phải được lập luận là đúng trước khi kết luận chạy nhanh; một chương trình trả kết quả sai trong O(1) vẫn không giải được bài toán.
+**Algorithm analysis is not an alternative solution method.** It evaluates an algorithm **within the context of specific data structures and assumptions**. An algorithm must be argued correct before concluding it is fast; a program returning wrong answers in `O(1)` still fails to solve the problem.
 
-## 2. Cùng bài toán, hai lựa chọn thuật toán và cấu trúc dữ liệu
+## 2. Same Problem, Two Choices of Algorithm and Data Structure
 
-**Đề bài:** Cho mảng `numbers` gồm n số nguyên; trả về `true` nếu tồn tại hai vị trí khác nhau có cùng giá trị. Không yêu cầu trả về vị trí hoặc danh sách giá trị trùng.
+**Problem:** Given an array `numbers` of `n` integers, return `true` if there exist two distinct positions with the same value. Returning the positions or duplicate values is not required.
 
-### Cách A: So sánh từng cặp
+### Approach A: Pairwise Comparison
 
-Duyệt từng vị trí `i`; với mỗi `i`, duyệt `j > i` và so sánh `numbers[i] == numbers[j]`. Nếu có cặp bằng nhau, trả về `true`; nếu duyệt hết, trả về `false`.
+Iterate over each index `i`; for each `i`, iterate `j > i` and compare `numbers[i] == numbers[j]`. If any pair matches, return `true`; if all pairs are checked without a match, return `false`.
 
-- **Thuật toán:** Duyệt và so sánh mọi cặp chưa xét, dừng sớm khi tìm thấy một cặp trùng.
-- **Cấu trúc dữ liệu:** Chỉ mảng đầu vào; không cần tập hợp phụ.
-- **Phân tích:** Trường hợp không có phần tử trùng, số lần so sánh là `(n − 1) + (n − 2) + ... + 1 = n(n − 1)/2`, nên thời gian xấu nhất **O(n²)**; bộ nhớ phụ **O(1)**. Nếu hai phần tử đầu tiên trùng nhau, có thể dừng sau một lần so sánh.
+- **Algorithm:** Traverse and compare all unexamined pairs, stopping early upon finding a duplicate pair.
+- **Data structure:** Only the input array; no auxiliary collection needed.
+- **Analysis:** When no duplicates exist, the number of comparisons is `(n − 1) + (n − 2) + ... + 1 = n(n − 1)/2`, giving **O(n²)** worst-case time and **O(1)** auxiliary space. If the first two elements match, it can stop after one comparison.
 
-### Cách B: Dùng tập hợp các giá trị đã gặp
+### Approach B: Using a Set of Seen Values
 
-Quét mảng từ trái sang phải. Với mỗi phần tử, thử thêm vào `HashSet`; nếu thao tác `add` trả về `false` thì giá trị đã có và ta trả về `true`. Hết vòng lặp mà chưa gặp trùng thì trả về `false`.
+Scan the array from left to right. For each element, try adding it to a `HashSet`; if `add` returns `false`, the value is already present and we return `true`. If the loop completes without duplicates, return `false`.
 
-- **Thuật toán:** Quét một lượt và kiểm tra phần tử đã xuất hiện hay chưa.
-- **Cấu trúc dữ liệu:** Mảng đầu vào **và** `HashSet<Integer>` dùng để ghi nhớ các phần tử đã gặp.
-- **Phân tích:** Trung bình/kỳ vọng, thao tác tra cứu và thêm phần tử trong bảng băm gần O(1) mỗi lần, nên tổng thời gian kỳ vọng **O(n)**; bộ nhớ phụ **O(n)** trong trường hợp các giá trị đều khác nhau. Tính chất O(1) là giả định về hàm băm, phân bố khóa và hiện thực, không phải bảo đảm tuyệt đối cho mọi tình huống.
+- **Algorithm:** Single-pass scan checking whether each element has appeared before.
+- **Data structure:** The input array **and** a `HashSet<Integer>` storing seen elements.
+- **Analysis:** On average/in expectation, hash table lookup and insertion take near `O(1)` each, giving **O(n)** expected total time and **O(n)** auxiliary space when all values are distinct. The `O(1)` property relies on assumptions about the hash function, key distribution, and implementation, rather than an absolute worst-case guarantee across all inputs.
 
-Hai cách giải đều đúng, nhưng **đổi cấu trúc dữ liệu hỗ trợ đã đổi chi phí thời gian–bộ nhớ**. Với n nhỏ hoặc giới hạn bộ nhớ chặt, so sánh cặp có thể phù hợp; với n lớn và có đủ bộ nhớ, cách dùng tập hợp thường tốt hơn.
+Both approaches are correct, yet **changing the supporting data structure changed the time–space trade-off**. For small `n` or tight memory limits, pairwise comparison may fit well; for large `n` with sufficient memory, the set-based approach is typically better.
 
-## 3. Cùng cấu trúc dữ liệu, hai thuật toán khác nhau
+## 3. Same Data Structure, Two Different Algorithms
 
-Giữ nguyên cấu trúc dữ liệu là **mảng `int[]`** và đổi bài toán thành “tìm chỉ số của giá trị `target`”.
+Keep the data structure as an **`int[]` array** and change the problem to "find the index of value `target`."
 
-- **Tìm kiếm tuyến tính (linear search):** Xem lần lượt từ đầu đến cuối. Hoạt động trên cả mảng chưa sắp xếp; thời gian xấu nhất O(n), bộ nhớ phụ O(1).
-- **Tìm kiếm nhị phân (binary search):** So sánh với phần tử giữa, loại bỏ một nửa khoảng tìm kiếm sau mỗi bước. Đòi hỏi mảng **đã được sắp xếp theo đúng thứ tự so sánh**; thời gian xấu nhất O(log n), bộ nhớ phụ O(1) với bản lặp.
+- **Linear search:** Check elements sequentially from start to end. Works on unsorted arrays; `O(n)` worst-case time, `O(1)` auxiliary space.
+- **Binary search:** Compare against the middle element, discarding half the search space each step. Requires the array to be **sorted in the exact comparison order**; `O(log n)` worst-case time, `O(1)` auxiliary space for the iterative version.
 
-Điểm khác nhau nằm ở **thuật toán**, dù cả hai cùng thao tác trên mảng. Điều kiện “đã sắp xếp” là **tiền điều kiện**, không tự xuất hiện chỉ vì chọn tìm kiếm nhị phân. Nếu mảng ban đầu chưa sắp xếp và chỉ cần tìm một lần, việc sắp xếp trước còn phát sinh chi phí; tuyến tính có thể hợp lý hơn.
+The difference lies in the **algorithm**, even though both operate on an array. The "sorted" condition is a **precondition**—it does not magically hold just because binary search was chosen. If the original array is unsorted and only one lookup is needed, sorting first adds cost; linear search may be more reasonable.
 
-Cũng cần xác định chính xác đầu ra: hàm tuyến tính dưới đây trả về **vị trí xuất hiện đầu tiên**, trong khi tìm kiếm nhị phân thông thường chỉ bảo đảm trả về **một vị trí hợp lệ** nếu có nhiều giá trị bằng nhau. Khi đặc tả yêu cầu “vị trí đầu tiên”, thuật toán nhị phân phải được điều chỉnh.
+Output specifications must also be precise: the linear function below returns the **first occurrence index**, whereas standard binary search only guarantees returning **some valid index** when duplicates exist. When the specification requires the "first index," binary search must be adapted.
 
-## 4. Ví dụ Java 17+ chạy được
+## 4. Runnable Java 17+ Example
 
-Lưu toàn bộ đoạn mã sau vào tệp `AlgorithmVsDataStructure.java`, sau đó chạy lệnh `javac AlgorithmVsDataStructure.java` và `java AlgorithmVsDataStructure`.
+Save all the code below to `AlgorithmVsDataStructure.java`, then run `javac AlgorithmVsDataStructure.java` and `java AlgorithmVsDataStructure`.
 
 ```java
 import java.util.HashSet;
@@ -126,7 +126,7 @@ public class AlgorithmVsDataStructure {
 }
 ```
 
-Kết quả chuẩn:
+Standard output:
 
 ```text
 Nested loops: true
@@ -137,80 +137,80 @@ Binary search (7): 3
 Binary search (8): -1
 ```
 
-**Giải thích:** Mảng `numbers` có hai số 3, nên cả hai cách phát hiện trùng trả về `true`. Mảng `unique` có các giá trị khác nhau nên trả về `false`. Trong `sorted`, giá trị 7 nằm ở chỉ số 3 (chỉ số bắt đầu từ 0); giá trị 8 không có nên nhận `-1`.
+**Explanation:** `numbers` contains two `3`s, so both duplicate checks return `true`. `unique` has distinct values, so it returns `false`. In `sorted`, value `7` is at index `3` (0-based); value `8` is absent, returning `-1`.
 
-Một số chi tiết đáng chú ý:
+Several notable details:
 
-1. `HashSet.add(x)` trả về `false` khi tập hợp đã chứa `x`; ví dụ không cần thực hiện riêng `contains(x)` rồi `add(x)`.
-2. Mảng `int[]` là dữ liệu đầu vào ở cả hai cách phát hiện trùng; chỉ cách B tạo thêm `HashSet<Integer>`. Việc dùng `Integer` có boxing và chi phí bộ nhớ thực tế.
-3. Công thức `left + (right - left) / 2` tránh cộng trực tiếp `left + right` có thể tràn số nguyên với chỉ số rất lớn.
-4. Hàm tìm kiếm nhị phân chỉ đúng khi `sorted` tăng dần. Thay nó bằng mảng chưa sắp xếp có thể cho kết quả sai dù mã biên dịch và chạy bình thường.
-5. Các hàm đều không thay đổi mảng đầu vào. Nếu một giải pháp chọn sắp xếp tại chỗ, yêu cầu “được phép thay đổi đầu vào hay không” phải được xem xét riêng.
+1. `HashSet.add(x)` returns `false` when the set already contains `x`; the example avoids calling `contains(x)` separately followed by `add(x)`.
+2. The `int[]` array is the input data in both duplicate checks; only Approach B creates an extra `HashSet<Integer>`. Using `Integer` involves boxing and real memory overhead.
+3. The formula `left + (right - left) / 2` avoids adding `left + right` directly, which could overflow `int` for very large indices.
+4. `binarySearch` is only correct when `sorted` is non-decreasing. Passing an unsorted array can yield wrong answers even though the code compiles and runs normally.
+5. None of the functions mutate the input array. If a solution sorts in place, whether "mutating the input is allowed" must be checked separately.
 
-## 5. Phân tích thuật toán như thế nào?
+## 5. How Is Algorithm Analysis Performed?
 
-Trước khi gắn ký hiệu Big O, cần xác định **mô hình đầu vào**, **thao tác chính**, **đường đi thực thi** và **tài nguyên cần tính**.
+Before attaching Big-O notation, specify the **input model**, **dominant operations**, **execution paths**, and **resources measured**.
 
-| Giải pháp | Điều kiện áp dụng | Thời gian xấu nhất / kỳ vọng | Bộ nhớ phụ |
+| Solution | Applicability Condition | Worst-Case / Expected Time | Auxiliary Space |
 | --- | --- | --- | --- |
-| Kiểm tra trùng bằng hai vòng lặp | Mọi mảng số nguyên | O(n²) xấu nhất | O(1) |
-| Kiểm tra trùng với `HashSet` | Có thể cấp phát bộ nhớ cho tập đã gặp | O(n) kỳ vọng với thao tác băm trung bình O(1); không khẳng định bảo đảm xấu nhất O(n) | O(n) |
-| Tìm kiếm tuyến tính | Mảng bất kỳ | O(n) xấu nhất | O(1) |
-| Tìm kiếm nhị phân lặp | Mảng đã sắp xếp | O(log n) xấu nhất | O(1) |
+| Duplicate check via nested loops | Any integer array | `O(n²)` worst case | `O(1)` |
+| Duplicate check via `HashSet` | Memory available for seen set | `O(n)` expected with `O(1)` average hashing; no worst-case `O(n)` claim | `O(n)` |
+| Linear search | Any array | `O(n)` worst case | `O(1)` |
+| Iterative binary search | Sorted array | `O(log n)` worst case | `O(1)` |
 
-Ở đây **n là số phần tử trong mảng** và “bộ nhớ phụ” là bộ nhớ dùng thêm ngoài đầu vào, không tính không gian đã tồn tại của chính mảng.
+Here **`n` is the number of elements in the array**, and "auxiliary space" is extra memory allocated beyond the input, excluding the pre-existing space of the array itself.
 
-- **Thời gian:** Với hai vòng lặp, cộng số cặp phải xét trong ca xấu nhất. Với HashSet, có tối đa n lần thêm/kiểm tra và mỗi lần có chi phí tra cứu băm. Với tìm kiếm nhị phân, kích thước khoảng ứng viên từ n giảm còn khoảng n/2, n/4, ... cho đến 0 hoặc tìm thấy.
-- **Trường hợp tốt nhất, xấu nhất, trung bình/kỳ vọng:** Đó là các góc nhìn khác nhau; không được tự thay “kỳ vọng O(n)” bằng “chắc chắn O(n)”. Dữ liệu, va chạm băm và cách cài đặt có thể ảnh hưởng đến hiệu năng.
-- **Bộ nhớ:** Hai vòng lặp và tìm kiếm nhị phân lặp chỉ dùng vài biến đếm/chỉ số. HashSet phải giữ các giá trị đã thấy, nên chi phí phụ tăng theo n; ngoài độ phức tạp tiệm cận còn có overhead của đối tượng, ô băm và bộ nhớ máy.
-- **Tiền xử lý và số lượng truy vấn:** Nếu dữ liệu chưa sắp xếp, chi phí sắp xếp phải tính vào tổng giải pháp trước khi dùng nhị phân. Với một lần tìm kiếm, quét tuyến tính O(n) có thể rẻ hơn việc sắp xếp rồi tìm. Với rất nhiều truy vấn trên dữ liệu ít thay đổi, đầu tư tiền xử lý có thể đáng giá.
-- **Đo lường:** Big O mô tả xu hướng theo quy mô và các giả định, không phải thời gian chạy bằng mili giây. Benchmark còn phụ thuộc JVM warm-up/JIT, phân bố đầu vào, kích thước dữ liệu, GC và phần cứng. Khi đo, phải dùng cùng dữ liệu/điều kiện để so sánh công bằng.
+- **Time:** With nested loops, sum the pairs examined in the worst case. With `HashSet`, there are at most `n` insertions/checks, each incurring hash lookup cost. With binary search, the candidate interval size shrinks from `n` to roughly `n/2`, `n/4`, ... down to `0` or until found.
+- **Best, worst, and average/expected cases:** These are different perspectives; never replace "expected `O(n)`" with "guaranteed `O(n)`." Data patterns, hash collisions, and implementation details affect performance.
+- **Space:** Nested loops and iterative binary search use only a few counters/indices. `HashSet` stores seen values, so auxiliary cost scales with `n`; beyond asymptotic bounds, there is object, bucket, and JVM memory overhead.
+- **Preprocessing and query count:** If data is unsorted, sorting cost must be included in the overall solution before running binary search. For one lookup, an `O(n)` linear scan can be cheaper than sorting then searching. For many lookups on static data, investing in preprocessing can pay off.
+- **Benchmarking:** Big-O describes scaling trends under assumptions, not runtime in milliseconds. Benchmarks depend on JVM warm-up/JIT, input distribution, data size, GC, and hardware. Always compare under identical data and conditions.
 
-### Tính đúng đắn là một câu hỏi riêng
+### Correctness Is a Separate Question
 
-Có thể lập luận ngắn gọn bằng **bất biến vòng lặp**:
+We can reason concisely via **loop invariants**:
 
-- Hai vòng lặp: trước mỗi lượt so sánh, những cặp đã duyệt đều khác nhau; nếu gặp một cặp bằng nhau thì trả về `true` là đúng. Duyệt hết mọi cặp mà không thấy bằng nhau chứng tỏ không có phần tử trùng.
-- HashSet: ngay trước khi xử lý một phần tử, `seen` chứa đúng các giá trị đã duyệt trước đó. `add` thất bại khi và chỉ khi giá trị hiện tại đã xuất hiện; vì vậy kết luận trùng là đúng. Nếu xử lý hết mà không thất bại, các giá trị đều phân biệt.
-- Tìm kiếm nhị phân: trong mảng tăng dần, nếu mục tiêu còn tồn tại thì một vị trí phù hợp luôn nằm trong khoảng `[left, right]`. Sau khi so sánh với phần tử giữa, nửa bị loại không thể chứa mục tiêu. Khoảng rỗng nghĩa là không có mục tiêu.
+- Nested loops: before each comparison, all previously checked pairs differed; if an equal pair is found, returning `true` is correct. Checking every pair without finding equality proves there are no duplicates.
+- `HashSet`: right before processing an element, `seen` contains the exact values encountered earlier. `add` fails if and only if the current value already appeared; hence a duplicate conclusion is right. Finishing without a failure means all values are distinct.
+- Binary search: in an ascending array, if the target exists, a matching position always stays inside `[left, right]`. After comparing with the midpoint, the discarded half cannot contain the target. An empty interval means the target is absent.
 
-Lập luận trên giải thích **vì sao giải pháp đúng**; phân tích số lượt thực hiện và bộ nhớ giải thích **nó tốn bao nhiêu tài nguyên**. Hai loại lập luận bổ sung cho nhau.
+The reasoning above explains **why the solution is correct**; counting iterations and space explains **how many resources it costs**. The two arguments complement each other.
 
-## 6. Chọn cấu trúc dữ liệu và thuật toán trong thực tế
+## 6. Choosing Data Structures and Algorithms in Practice
 
-Một trình tự giải quyết bài toán có thể dùng cho hầu hết các chủ đề sau này:
+A problem-solving sequence applicable to most subsequent topics:
 
-1. **Phát biểu chính xác đầu vào, đầu ra và ràng buộc:** Có cho phép thay đổi dữ liệu không? Cần một phần tử, mọi phần tử hay vị trí đầu tiên? Có phần tử trùng không? Dữ liệu đã được sắp xếp chưa?
-2. **Xác định thao tác chủ đạo:** Chủ yếu tra cứu thành viên, thêm/xóa ở đầu/cuối, truy cập bằng chỉ số, lấy phần tử nhỏ nhất hay duyệt theo thứ tự?
-3. **Chọn cấu trúc dữ liệu theo thao tác:** Mảng thuận tiện cho truy cập theo chỉ số; HashSet hợp với kiểm tra đã xuất hiện; hàng đợi hỗ trợ xử lý theo FIFO; heap hỗ trợ lấy phần tử ưu tiên. Mỗi cấu trúc có chi phí và ngữ nghĩa riêng.
-4. **Thiết kế thuật toán trên cấu trúc đã chọn:** Nêu ý tưởng, điều kiện dừng, bất biến và kết quả mong đợi trước khi tối ưu mã.
-5. **Phân tích toàn bộ chi phí:** Tính cả khởi tạo cấu trúc, chuyển đổi, tiền xử lý, số lần truy vấn, thời gian xấu nhất/kỳ vọng và bộ nhớ phụ. Xét thêm tính dễ hiểu, khả năng bảo trì, đặc điểm dữ liệu thực tế.
-6. **Kiểm thử và đo khi cần:** Thử mảng rỗng, một phần tử, tất cả phần tử giống nhau, không có phần tử trùng, và dữ liệu rất lớn. Đo thực nghiệm nếu chênh lệch hiệu năng ảnh hưởng quyết định.
+1. **State exact inputs, outputs, and constraints:** Is mutating input allowed? Do we need one element, all elements, or the first position? Are duplicates possible? Is data already sorted?
+2. **Identify dominant operations:** Mostly membership checks, head/tail insertions/deletions, indexed access, minimum extraction, or ordered traversal?
+3. **Pick data structures by operations:** Arrays suit indexed access; `HashSet` suits membership checks; queues support FIFO processing; heaps support priority extraction. Each structure carries distinct costs and semantics.
+4. **Design the algorithm on the chosen structure:** State the idea, termination condition, invariant, and expected output before optimizing code.
+5. **Analyze total cost:** Account for structure setup, conversion, preprocessing, query counts, worst/expected time, and auxiliary space. Also consider clarity, maintainability, and real data traits.
+6. **Test and measure when needed:** Test empty arrays, single element, all identical elements, no duplicates, and very large inputs. Benchmark empirically if performance differences drive the choice.
 
-Chẳng hạn, cấu trúc `Set` tự loại trùng, nhưng **không phù hợp** nếu yêu cầu giữ lại mọi bản sao và tần suất xuất hiện; lúc đó `Map<Integer, Integer>` để đếm hoặc một thuật toán quét kết hợp bộ đếm có thể phù hợp hơn. Câu hỏi về **đầu ra** quyết định lựa chọn, chứ không có cấu trúc dữ liệu “nhanh nhất” cho mọi bài toán.
+For instance, a `Set` automatically deduplicates, making it **unsuitable** if all copies and frequencies must be preserved; in that case, a `Map<Integer, Integer>` for counts or a scan with counters fits better. The **output** requirement drives the choice—there is no single "fastest data structure" for every problem.
 
-## 7. Các nhầm lẫn phổ biến
+## 7. Common Misconceptions
 
-- **“Thuật toán là `HashSet`.”** Chưa chính xác: HashSet là cấu trúc dữ liệu; “duyệt từng phần tử, thử thêm vào tập và dừng khi thêm thất bại” là thuật toán sử dụng HashSet.
-- **“Đổi từ `int[]` sang `ArrayList<Integer>` là tự động nhanh hơn.”** Không đúng: cần xét thao tác nào là nút thắt. Cả hai đều cho phép truy cập phần tử theo chỉ số với thời gian O(1), nhưng cách lưu trữ, chi phí boxing và hành vi thêm/xóa khác nhau.
-- **“Có Big O nhỏ hơn thì luôn chạy nhanh hơn.”** Không chắc với dữ liệu nhỏ, hằng số lớn, chi phí cấp phát và đặc điểm phần cứng. Big O bỏ qua nhiều hằng số và không thay thế benchmark.
-- **“Tìm kiếm nhị phân áp dụng cho mọi mảng.”** Sai nếu thiếu tiền điều kiện đã sắp xếp. Độ phức tạp O(log n) không có ý nghĩa nếu kết quả sai.
-- **“HashSet luôn O(1) cho mỗi thao tác.”** Đây là mô tả hiệu năng trung bình/kỳ vọng thông dụng, phụ thuộc giả định về băm và hiện thực; không nên coi là bảo đảm tuyệt đối.
-- **“Phân tích chỉ là Big O của một vòng lặp.”** Cần tính toàn bộ đường đi, vòng lặp lồng nhau, lời gọi hàm, cấu trúc dữ liệu phụ, tiền xử lý, bất biến và trường hợp biên.
-- **“Kết quả boolean giống nhau nghĩa là hai thuật toán tương đương trong mọi yêu cầu.”** Nếu đổi yêu cầu sang trả về chỉ số đầu tiên, thứ tự xuất hiện, số lần lặp hoặc giữ nguyên đầu vào, hai cách có thể cần sửa đổi khác nhau.
+- **"The algorithm is `HashSet`."** Inaccurate: `HashSet` is a data structure; "iterate over each element, attempt to insert into the set, and stop when insertion fails" is an algorithm using `HashSet`.
+- **"Switching from `int[]` to `ArrayList<Integer>` is automatically faster."** False: examine which operation is the bottleneck. Both support `O(1)` indexed access, yet storage layout, boxing cost, and add/remove behavior differ.
+- **"Smaller Big-O always runs faster."** Not guaranteed for small data, large constants, allocation costs, and hardware behavior. Big-O hides constant factors and does not replace benchmarks.
+- **"Binary search works on any array."** Wrong without the sorted precondition. `O(log n)` complexity means nothing if the answer is wrong.
+- **"`HashSet` is always `O(1)` per operation."** This describes common average/expected performance under hashing and implementation assumptions; do not treat it as an absolute guarantee.
+- **"Analysis is just the Big-O of one loop."** Account for all execution paths, nested loops, function calls, auxiliary structures, preprocessing, invariants, and edge cases.
+- **"Same boolean return value means two algorithms are equivalent for all requirements."** If requirements change to returning the first index, preserving occurrence order, counting repetitions, or keeping input unmodified, the two approaches may need different changes.
 
-## 8. Tự kiểm tra
+## 8. Self-Check
 
-**Câu 1.** Một thuật toán dùng mảng và hai vòng lặp để tìm phần tử trùng. Hãy phân loại: “hai vòng lặp so sánh cặp” là gì; `int[]` là gì; “O(n²) và O(1) bộ nhớ phụ” là gì?
+**Question 1.** An algorithm uses an array and two nested loops to detect duplicates. Classify: what is "two nested loops comparing pairs"; what is `int[]`; what is "`O(n²)` and `O(1)` auxiliary space"?
 
-**Đáp án:** Lần lượt là **thuật toán**, **cấu trúc dữ liệu** và **kết quả phân tích tài nguyên của thuật toán**.
+**Answer:** Respectively: the **algorithm**, the **data structure**, and the **result of resource analysis of the algorithm**.
 
-**Câu 2.** Vì sao thay tìm kiếm tuyến tính bằng tìm kiếm nhị phân không chỉ là thao tác “tối ưu Big O”?
+**Question 2.** Why is replacing linear search with binary search not merely "optimizing Big-O"?
 
-**Đáp án:** Tìm kiếm nhị phân đòi hỏi dữ liệu đã sắp xếp và có thể không trả về vị trí đầu tiên nếu có nhiều phần tử bằng nhau. Phải bảo đảm tiền điều kiện và đặc tả kết quả, đồng thời tính chi phí sắp xếp nếu cần.
+**Answer:** Binary search requires sorted data and may not return the first occurrence when duplicates exist. You must guarantee the precondition and output specification, while accounting for sorting cost if needed.
 
-**Câu 3.** Với mảng rất lớn, muốn phát hiện trùng và có đủ bộ nhớ, chọn chiến lược nào? Nếu bộ nhớ phụ gần như bằng không?
+**Question 3.** For a very large array, if you want to detect duplicates and have enough memory, which strategy do you pick? What if auxiliary memory is nearly zero?
 
-**Đáp án:** Có thể ưu tiên quét với HashSet vì thời gian kỳ vọng O(n), đổi lại O(n) bộ nhớ phụ. Khi bộ nhớ phụ bị giới hạn nghiêm ngặt, so sánh từng cặp dùng O(1) bộ nhớ phụ nhưng thời gian xấu nhất O(n²). Nếu được phép sửa đổi hoặc tạo bản sao của dữ liệu, có thể xét hướng sắp xếp rồi so sánh phần tử kề nhau, nhưng phải phân tích chi phí và tác động lên dữ liệu.
+**Answer:** Prefer scanning with a `HashSet` for `O(n)` expected time in exchange for `O(n)` auxiliary memory. When auxiliary memory is strictly limited, pairwise comparison uses `O(1)` auxiliary space at `O(n²)` worst-case time. If mutating or copying the data is permitted, sorting then comparing adjacent elements can also be considered, after analyzing its cost and data impact.
 
-**Ghi nhớ:** Thuật toán mô tả **cách giải**; cấu trúc dữ liệu quyết định **cách lưu và thao tác với dữ liệu**; phân tích thuật toán giải thích **tính đúng đắn, thời gian và bộ nhớ**. Quyết định kỹ thuật tốt luôn xem xét cả ba cùng với yêu cầu cụ thể.
+**Key Takeaway:** An algorithm describes **how to solve**; a data structure dictates **how data is stored and manipulated**; algorithm analysis explains **correctness, time, and memory**. Sound engineering decisions always evaluate all three together against concrete requirements.

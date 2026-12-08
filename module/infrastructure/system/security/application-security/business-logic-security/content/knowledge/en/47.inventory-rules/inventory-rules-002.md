@@ -1,96 +1,96 @@
-# Số lượng khả dụng (Available quantity)
+# Available quantity
 
-## 1. Available quantity là số lượng còn được phép cấp thêm
+## 1. Available quantity is the amount still permitted for additional allocation
 
-Trong chương Inventory Rules, **available quantity** là số lượng mà hệ thống còn có thể giữ hoặc cam kết thêm cho một yêu cầu mới, trong một phạm vi tồn kho và theo một chính sách xác định. Con số này không nhất thiết bằng số hàng đang nằm trong kho.
+In the Inventory Rules chapter, **available quantity** is the amount the system can still reserve or commit for a new request, within a specific inventory scope and under a defined policy. This figure does not necessarily equal the physical goods sitting in the warehouse.
 
-Một kho có mười sản phẩm vẫn có thể chỉ còn hai sản phẩm khả dụng nếu phần còn lại đã được giữ cho checkout khác, phân bổ cho đơn đã xác nhận hoặc dành làm tồn an toàn. Ngược lại, số lượng hiển thị trên trang sản phẩm không tạo ra quyền lấy hàng nếu tồn kho có thẩm quyền đã thay đổi.
+A warehouse holding ten units may still have only two available units if the rest are held for another checkout, allocated to confirmed orders, or set aside as safety stock. Conversely, the quantity displayed on a product page does not grant a right to claim goods if authoritative inventory has changed.
 
-Đây là bài toán bảo mật logic nghiệp vụ vì người gọi có thể sửa số lượng, tạo nhiều yêu cầu song song, giữ hàng hàng loạt hoặc phát lại lệnh hủy/xuất kho. Nếu hệ thống kiểm tra sai hoặc cộng/trừ nhiều lần, một request đúng cú pháp vẫn có thể gây bán vượt, tạo tồn giả hoặc giải phóng hàng đã thuộc đơn khác.
+This is a business logic security problem because callers can alter quantities, send parallel requests, hoard stock in bulk, or replay cancel/ship commands. If the system checks improperly or adds/subtracts multiple times, a syntactically valid request can still cause overselling, create phantom stock, or release goods belonging to another order.
 
-Bài học tập trung vào các bất biến về lượng khả dụng, state machine của reservation, quyền theo đối tượng, transaction, idempotency và kiểm thử tấn công logic. Các mô hình, ngưỡng và tên trạng thái trong bài là lựa chọn minh họa, không phải định nghĩa bắt buộc của mọi phần mềm kho.
+This lesson focuses on availability invariants, reservation state machines, object-level permissions, transactions, idempotency, and logic abuse testing. The models, thresholds, and state names here are illustrative choices, not mandatory definitions for every warehouse software system.
 
-### 1.1. Đừng dùng một từ “stock” cho nhiều đại lượng
+### 1.1. Do not use one word "stock" for multiple quantities
 
-| Đại lượng | Ý nghĩa trong mô hình bài học |
+| Quantity | Meaning in the lesson's model |
 | --- | --- |
-| Tồn vật lý tổng | Hàng thực tế đang ở địa điểm, có thể gồm hàng lỗi hoặc chờ kiểm tra |
-| Tồn có thể bán tại kho | Hàng vật lý đủ điều kiện bán, kể cả phần đã giữ hoặc đã phân bổ nhưng chưa xuất |
-| Lượng đang giữ | Hàng được reservation tạm thời chiếm cho checkout hoặc luồng tương đương |
-| Lượng đã cam kết | Hàng phân bổ cho đơn đã xác nhận nhưng chưa ghi nhận xuất kho |
-| Tồn an toàn | Phần đệm mà chính sách không cho cấp cho yêu cầu mới thông thường |
-| Lượng khả dụng hiện tại | Phần còn có thể cấp thêm từ nguồn hàng hiện có theo chính sách |
-| Hàng dự kiến về | Nguồn cung trong tương lai, chưa phải hàng hiện có có thể bán ngay |
+| Total physical stock | Actual goods at the location, possibly including damaged or pending-inspection items |
+| Sellable stock at warehouse | Physical goods eligible for sale, including reserved or allocated portions not yet shipped |
+| Held quantity | Goods temporarily claimed by a reservation for checkout or an equivalent flow |
+| Committed quantity | Goods allocated to confirmed orders not yet recorded as shipped |
+| Safety stock | Buffer that policy withholds from normal new requests |
+| Current available quantity | Portion still allocatable from existing supply under policy |
+| Incoming expected stock | Future supply, not yet on-hand stock immediately sellable |
 
-Nếu một hệ thống gọi “on hand” là toàn bộ tồn vật lý gồm hàng chờ kiểm tra, công thức phải trừ thêm phần không đủ điều kiện. Trong bài, biến H bên dưới đã chỉ gồm hàng đủ điều kiện bán, nên không trừ hàng lỗi lần thứ hai.
+If a system defines "on hand" as total physical stock including items pending inspection, the formula must also subtract ineligible items. In this lesson, the variable H below already includes only sellable-eligible goods, so defective goods are not subtracted a second time.
 
-## 2. Chốt công thức và các giả định
+## 2. Fixing the formula and assumptions
 
-### 2.1. Mô hình một bucket tồn kho
+### 2.1. Single inventory bucket model
 
-Với một bucket, đặt:
+For one bucket, define:
 
 ```text
-H = sellable_on_hand: tồn hiện có đủ điều kiện bán, chưa xuất khỏi kho
-R = held_qty: lượng đang giữ bởi các reservation còn chiếm hàng
-C = allocated_qty: lượng đã cam kết/phân bổ nhưng chưa xuất
-S = safety_qty: lượng đệm không cấp thêm theo chính sách thông thường
+H = sellable_on_hand: current stock eligible for sale, not yet shipped from warehouse
+R = held_qty: quantity held by active reservations still claiming stock
+C = allocated_qty: quantity committed/allocated but not yet shipped
+S = safety_qty: buffer not allocatable under normal policy
 
 A_raw = H - R - C - S
 ```
 
-Trong mô hình này, R và C là hai phần không chồng lấn. Khi xác nhận một reservation, chuyển lượng từ R sang C; không giữ nguyên R rồi cộng thêm C cho cùng một hàng.
+In this model, R and C are two non-overlapping portions. When confirming a reservation, move the quantity from R to C; do not keep R unchanged and also add C for the same goods.
 
-Một yêu cầu mới có lượng q chỉ được cấp khi:
+A new request with quantity q may only be fulfilled when:
 
 ```text
 q > 0
-AND bucket đang được phép cấp hàng
+AND the bucket is enabled for allocation
 AND A_raw >= q
 ```
 
-Hệ thống phải kiểm tra điều kiện và ghi nhận việc chiếm q một cách nguyên tử. Một phép tính A đúng nhưng được thực hiện trên dữ liệu cũ vẫn có thể dẫn đến bán vượt.
+The system must check the condition and record claiming q atomically. An accurate calculation of A performed on stale data can still lead to overselling.
 
-### 2.2. Ví dụ số để thấy tác động từng bước
+### 2.2. Numerical example showing step-by-step effects
 
-Giả sử ban đầu H = 12, R = 3, C = 2, S = 1:
+Suppose initially H = 12, R = 3, C = 2, S = 1:
 
-| Thao tác nối tiếp | H | R | C | S | A_raw |
-| --- | --- | --- | --- | --- | --- |
-| Trạng thái ban đầu | 12 | 3 | 2 | 1 | 6 |
-| Checkout mới giữ thêm 4 | 12 | 7 | 2 | 1 | 2 |
-| Xác nhận chính reservation 4 đó | 12 | 3 | 6 | 1 | 2 |
-| Xuất 4 hàng đã cam kết đó | 8 | 3 | 2 | 1 | 2 |
-| Giải phóng reservation cũ 3 | 8 | 0 | 2 | 1 | 5 |
+| Sequential operation | H | R | C | S | A_raw |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Initial state | 12 | 3 | 2 | 1 | 6 |
+| New checkout holds 4 more | 12 | 7 | 2 | 1 | 2 |
+| Confirm that reservation of 4 | 12 | 3 | 6 | 1 | 2 |
+| Ship those 4 committed units | 8 | 3 | 2 | 1 | 2 |
+| Release old reservation of 3 | 8 | 0 | 2 | 1 | 5 |
 
-Xác nhận reservation không tạo thêm hàng khả dụng vì chỉ chuyển R sang C. Xuất hàng đã cam kết cũng không làm A giảm lần nữa: H và C cùng giảm. Nếu lúc xuất hàng chỉ giảm H nhưng quên giảm C, hệ thống sẽ giữ thiếu khả dụng so với lịch sử thực tế.
+Confirming a reservation does not create additional available stock because it only shifts R to C. Shipping committed goods also does not reduce A again: both H and C decrease together. If shipping reduces H while forgetting to reduce C, the system will understate availability relative to actual history.
 
-### 2.3. Giá trị âm cần được giải thích, không che mất
+### 2.3. Negative values must be explained, not hidden
 
-Trong trạng thái bình thường của mô hình không cho bán vượt, R + C + S không vượt H. Tuy nhiên, kiểm kê, hư hỏng hoặc thay đổi chính sách có thể khiến A_raw âm sau khi các nghĩa vụ đã tồn tại.
+Under normal operation of a no-oversell model, R + C + S does not exceed H. However, cycle counts, damage, or policy changes can cause A_raw to turn negative after obligations already exist.
 
-Có thể hiển thị `max(0, A_raw)` cho người mua để không hiện số âm, nhưng phải giữ và theo dõi giá trị gốc. Không sửa dữ liệu bằng cách đặt H bằng R + C + S để làm công thức trở về 0.
+You may display `max(0, A_raw)` to buyers so negative numbers are not shown, but the raw value must be retained and tracked. Do not alter data by setting H equal to R + C + S just to make the formula return to 0.
 
-Phân biệt:
+Distinguish:
 
 ```text
-Thiếu so với đệm/chính sách: max(0, R + C + S - H)
-Thiếu so với nghĩa vụ hàng: max(0, R + C - H)
+Shortage against buffer/policy: max(0, R + C + S - H)
+Shortage against stock obligations: max(0, R + C - H)
 ```
 
-Nếu chỉ thiếu phần tồn an toàn, chưa chắc các đơn hiện có đã thiếu hàng. Nếu R + C lớn hơn H, cần xử lý nghĩa vụ giữ/cam kết đang vượt nguồn hàng thực. Cả hai trường hợp đều không được cấp thêm theo điều kiện thông thường của bài.
+If only safety stock is short, existing orders may not necessarily lack physical goods. If R + C exceeds H, held/committed obligations exceeding real supply must be resolved. In both cases, no new allocations are permitted under the lesson's normal conditions.
 
-### 2.4. Phân biệt available hiện tại với available-to-promise tương lai
+### 2.4. Distinguishing current availability from future available-to-promise
 
-Nguồn hàng dự kiến về có thể được dùng để hứa giao ở một ngày tương lai theo một mô hình available-to-promise riêng. Mô hình đó cần thời điểm nhận dự kiến, độ chắc chắn nguồn cung, nhu cầu đã hứa và chính sách rủi ro.
+Expected incoming supply may be used to promise delivery on a future date under a separate available-to-promise model. That model needs expected receipt timing, supply certainty, promised demand, and risk policy.
 
-Không cộng mọi purchase order đang mở vào H rồi cho khách đặt hàng như hàng đã có sẵn. Backorder hoặc pre-order phải là chính sách tường minh, có quyền và workflow tương ứng; không phải một cờ `ignoreStock=true` do client tự bật.
+Do not add every open purchase order into H and let customers order as if the goods are already on hand. Backorder or pre-order must be an explicit policy with corresponding permissions and workflows; not a client-toggled `ignoreStock=true` flag.
 
-## 3. Phạm vi tồn kho và đơn vị phải khớp
+## 3. Inventory scope and units must match
 
-### 3.1. Khóa định danh bucket
+### 3.1. Bucket identifier key
 
-Số khả dụng chỉ có nghĩa khi đi kèm phạm vi. Một khóa có thể gồm:
+Availability is only meaningful alongside its scope. A key may include:
 
 ```text
 InventoryKey = (
@@ -103,96 +103,96 @@ InventoryKey = (
 )
 ```
 
-Tùy sản phẩm có thể gộp hoặc tách một số chiều. Điều quan trọng là thống nhất chiều nào làm nguồn cấp hàng độc lập. Hai màu hoặc kích cỡ khác nhau không được dùng chung tồn chỉ vì cùng mã sản phẩm cha.
+Depending on the product, some dimensions may be combined or split. What matters is consistency on which dimensions form an independent supply source. Two different colors or sizes must not share stock merely because they share a parent product code.
 
-Kho A có hàng không có nghĩa đơn chỉ được nhận tại kho B có hàng. Hàng ký gửi của chủ sở hữu X không mặc nhiên được dùng cho người bán Y. Mọi phép cộng giữa bucket phải dựa trên chính sách fulfillment và quyền sử dụng nguồn hàng rõ ràng.
+Stock at warehouse A does not mean an order restricted to pickup at warehouse B has stock. Consignment goods of owner X are not automatically usable by seller Y. Any summation across buckets must rely on explicit fulfillment policies and source usage rights.
 
-### 3.2. Chuyển đơn vị trên server
+### 3.2. Server-side unit conversion
 
-Nếu khách mua hai thùng, mỗi thùng gồm sáu đơn vị, nhu cầu cơ sở là mười hai. Tỷ lệ quy đổi phải lấy từ catalog có thẩm quyền và được gắn phiên bản phù hợp, không nhận `unitsPerBox` tùy ý từ client.
+If a customer buys two cases of six units each, base demand is twelve. The conversion ratio must come from an authoritative, properly versioned catalog, not from an arbitrary `unitsPerBox` passed by the client.
 
-Với hàng đếm chiếc, số lượng phải là số nguyên dương trong giới hạn nghiệp vụ. Không ép `1.9` thành một, không chấp nhận số âm như một cách “trả lại hàng”, và không chuyển một số quá lớn sang kiểu hẹp làm tràn.
+For countable items, quantities must be positive integers within business limits. Do not coerce `1.9` to one, do not accept negative numbers as a way to "return goods", and do not cast an oversized number into a narrower type causing overflow.
 
-Với hàng theo cân nặng/thể tích, dùng độ chính xác và bước lượng được quy định. Không sử dụng sai số số thực nhị phân để quyết định có đủ một lượng sát ngưỡng hay không. Phép làm tròn phải theo chính sách hàng hóa, không theo cách có lợi tùy ý cho request.
+For weight/volume goods, use specified precision and step increments. Do not rely on binary floating-point inaccuracies to decide whether stock suffices near a boundary. Rounding must follow merchandise policy, not an arbitrary method favoring the request.
 
-Kiểm tra phép nhân quy đổi và cộng nhiều dòng bằng phép toán phát hiện tràn hoặc kiểu số đủ khả năng biểu diễn. Giới hạn request riêng chưa đủ nếu tổng nhiều dòng hoặc một bundle có thể vượt miền giá trị.
+Check conversion multiplication and multi-line summation using overflow-detecting arithmetic or sufficiently wide numeric types. Per-request limits alone are insufficient if the sum across lines or a bundle can overflow the value domain.
 
-## 4. Mô hình đe dọa và các bất biến
+## 4. Threat model and invariants
 
-### 4.1. Những cách lạm dụng thường gặp
+### 4.1. Common abuse patterns
 
-| Cách lạm dụng | Hậu quả nếu thiếu kiểm soát |
+| Abuse pattern | Consequence without controls |
 | --- | --- |
-| Gửi số lượng âm, 0, quá lớn hoặc sai đơn vị | Tăng tồn giả, tràn số hoặc bỏ qua kiểm tra |
-| Gửi `availableQuantity` hoặc `warehouseId` không được phép | Client tự quyết định nguồn cấp hàng |
-| Mở nhiều tab tranh sản phẩm cuối | Nhiều đơn cùng nhận một lượng hàng |
-| Lặp SKU ở nhiều dòng để qua giới hạn từng dòng | Nhu cầu tổng lớn hơn lượng được kiểm tra |
-| Phát lại cancel/release | Cùng một reservation được giải phóng nhiều lần |
-| Gọi xuất kho lặp hoặc giả event kho | Trừ tồn hoặc thay trạng thái không có căn cứ |
-| Đổi SKU, kho hoặc lượng sau khi đã giữ | Reservation cũ bị sử dụng cho nhu cầu mới |
-| Dùng nhiều key để giữ hàng hàng loạt | Chiếm nguồn hàng, gây từ chối phục vụ người khác |
-| Sửa tồn an toàn hoặc kiểm kê trái quyền | Mở thêm khả dụng ngoài chính sách đã duyệt |
-| Dùng cache/replica trễ để chốt | Chấp nhận dựa trên lượng đã bị người khác chiếm |
+| Sending negative, 0, oversized, or mismatched-unit quantities | Inflates phantom stock, overflows numbers, or bypasses checks |
+| Sending unauthorized `availableQuantity` or `warehouseId` | Client decides the supply source |
+| Opening multiple tabs to race for the last item | Multiple orders claim the same unit |
+| Repeating a SKU across multiple lines to bypass per-line limits | Total demand exceeds checked limit |
+| Replaying cancel/release | The same reservation is released multiple times |
+| Repeatedly calling ship or spoofing warehouse events | Deducts stock or changes state without basis |
+| Changing SKU, warehouse, or quantity after holding | Old reservation is used for new demand |
+| Using multiple keys to hoard stock in bulk | Monopolizes supply, causing denial of service to others |
+| Unauthorized safety stock or cycle count adjustments | Unlocks extra availability outside approved policy |
+| Relying on stale cache/replica to confirm | Accepts orders based on stock already claimed by others |
 
-### 4.2. Các bất biến đề xuất
+### 4.2. Proposed invariants
 
-| Mã | Bất biến |
+| ID | Invariant |
 | --- | --- |
-| Q1 | Mọi yêu cầu chiếm hàng có lượng dương, đúng đơn vị và đúng bucket |
-| Q2 | Quyền actor được kiểm tra trên tenant, checkout/đơn và nguồn hàng liên quan |
-| Q3 | Yêu cầu mới chỉ được cấp nếu đủ A_raw tại điểm quyết định nguyên tử |
-| Q4 | Cùng một lượng không đồng thời bị tính vào cả R và C |
-| Q5 | R và C khớp với lượng chưa giải quyết trong reservation/allocation tương ứng |
-| Q6 | Mỗi thay đổi trạng thái chỉ gây tác dụng lượng đúng một lần |
-| Q7 | Thay nhu cầu hoặc kế hoạch giao hàng phải điều chỉnh giữ chỗ một cách nhất quán |
-| Q8 | Không giải phóng hàng trong khi còn nghĩa vụ thanh toán/xuất hàng chưa được xác định an toàn |
-| Q9 | Bucket, reservation, lịch sử và sự kiện cục bộ cùng commit/rollback trong phạm vi transaction |
-| Q10 | Điều chỉnh tồn thực tế không được dùng để che thiếu hụt hay tạo nguồn cung không có căn cứ |
+| Q1 | Every stock-claiming request has positive quantity, valid unit, and right bucket |
+| Q2 | Actor permissions are checked on tenant, checkout/order, and relevant stock sources |
+| Q3 | A new request is granted only if A_raw suffices at the atomic decision point |
+| Q4 | The same quantity is not simultaneously counted in both R and C |
+| Q5 | R and C match unresolved quantities in corresponding reservations/allocations |
+| Q6 | Each state transition applies its quantity effect exactly once |
+| Q7 | Changing demand or shipping plans adjusts holds consistently |
+| Q8 | Stock is not released while payment/shipping obligations remain unresolved safely |
+| Q9 | Bucket, reservation, history, and local events commit/roll back together in transaction scope |
+| Q10 | Physical stock adjustments cannot hide shortages or create unbacked supply |
 
-Các nguyên tắc kiểm tra giá trị quan trọng trên server, bảo vệ workflow và chống race condition được trình bày trong [OWASP Business Logic Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html). Q1–Q10 là cách cụ thể hóa cho mô hình tồn kho của bài.
+Principles for server-side validation of critical values, workflow protection, and race-condition defense are covered in the [OWASP Business Logic Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html). Q1–Q10 concretize these for this lesson's inventory model.
 
-## 5. State machine và quy tắc cộng/trừ
+## 5. State machine and add/subtract rules
 
-### 5.1. Vòng đời reservation tối giản
+### 5.1. Minimal reservation lifecycle
 
 ```mermaid
 stateDiagram-v2
-    [*] --> HELD: Giu hang khi du kha dung
-    HELD --> COMMITTED: Xac nhan nghia vu don hang
-    HELD --> RELEASED: Huy giu hang an toan
-    HELD --> EXPIRED: Het han va du dieu kien giai phong
-    COMMITTED --> SHIPPED: Xuat du luong da cam ket
-    COMMITTED --> CANCELLED: Xac nhan chua xuat va cho phep huy
+    [*] --> HELD: Hold when availability suffices
+    HELD --> COMMITTED: Confirm order obligation
+    HELD --> RELEASED: Safely cancel hold
+    HELD --> EXPIRED: Expired and eligible for release
+    COMMITTED --> SHIPPED: Ship full committed quantity
+    COMMITTED --> CANCELLED: Confirmed unshipped and allowed to cancel
 ```
 
-Sơ đồ mô tả một lượng được xử lý toàn phần để dễ theo dõi. Nếu cho phép giao một phần, cần lưu lượng held, committed, shipped và released theo từng dòng hoặc các allocation con. Một nhãn trạng thái duy nhất không đủ diễn đạt tất cả tổ hợp giao một phần.
+The diagram depicts a quantity handled in full for clarity. If partial fulfillment is allowed, held, committed, shipped, and released quantities must be tracked per line or via sub-allocations. A single status label cannot express all partial-fulfillment combinations.
 
-### 5.2. Tác dụng lượng của từng nghiệp vụ
+### 5.2. Quantity effects of each operation
 
-| Nghiệp vụ với lượng q | Thay đổi H | Thay đổi R | Thay đổi C | Thay đổi A_raw |
-| --- | --- | --- | --- | --- |
-| Nhận hàng đã được chấp nhận bán | +q | 0 | 0 | +q |
-| Giữ hàng mới | 0 | +q | 0 | -q |
-| Xác nhận chính lượng đang giữ | 0 | -q | +q | 0 |
-| Giải phóng hoặc hết hạn giữ hợp lệ | 0 | -q | 0 | +q |
-| Xuất hàng đã cam kết | -q | 0 | -q | 0 |
-| Hủy allocation chưa xuất, được phép giải phóng | 0 | 0 | -q | +q |
-| Chuyển hàng đủ bán sang chờ kiểm tra/lỗi | -q | 0 | 0 | -q |
-| Tăng tồn an toàn thêm q | 0 | 0 | 0 | -q |
+| Operation with quantity q | H change | R change | C change | A_raw change |
+| --- | ---: | ---: | ---: | ---: |
+| Receive goods approved for sale | `+q` | 0 | 0 | `+q` |
+| New reservation | 0 | `+q` | 0 | `-q` |
+| Confirm held quantity | 0 | `-q` | `+q` | 0 |
+| Valid release or hold expiration | 0 | `-q` | 0 | `+q` |
+| Ship committed goods | `-q` | 0 | `-q` | 0 |
+| Cancel unshipped, releasable allocation | 0 | 0 | `-q` | `+q` |
+| Move sellable stock to inspection/damaged | `-q` | 0 | 0 | `-q` |
+| Increase safety stock by q | 0 | 0 | 0 | `-q` |
 
-Mỗi dòng giả định q thuộc đúng lượng được xử lý và không vượt lượng còn lại của nguồn. Không giảm R theo số lượng client gửi nếu reservation chỉ còn giữ ít hơn.
+Each row assumes q belongs to the exact processed quantity and does not exceed the source's remaining amount. Do not decrease R by a client-sent quantity if the reservation holds less.
 
-Xuất hàng đã cam kết không được giảm thêm một cột “available” độc lập lần nữa nếu A đã được suy ra từ H, R, C, S. Nếu lưu A như projection, phải cập nhật theo cùng định nghĩa và có khả năng đối soát.
+Shipping committed goods must not decrease an independent "available" column again if A is derived from H, R, C, S. If A is stored as a projection, it must be updated under the same definition and be reconcilable.
 
-### 5.3. Hết hạn là một lệnh có điều kiện
+### 5.3. Expiration is a conditional command
 
-`expiresAt` trôi qua không tự làm bộ đếm thay đổi. Job hết hạn hoặc đường dọn đồng bộ phải kiểm tra trạng thái nguồn, thời gian và nghĩa vụ liên quan, rồi giảm R cùng transaction với việc chuyển trạng thái.
+`expiresAt` passing does not automatically change counters. An expiration job or synchronous cleanup path must verify source state, time, and related obligations, then decrement R in the same transaction as the state transition.
 
-Job và request xác nhận có thể tranh nhau. Bên thắng quyết định theo state machine; bên còn lại không được thực hiện tác dụng lượng lần hai. Nếu đang có thanh toán hoặc xử lý kho chưa rõ kết quả, cần trạng thái/giao thức giữ nghĩa vụ riêng thay vì tự coi HELD đã an toàn để giải phóng.
+The job and a confirmation request can race. The winner is decided by the state machine; the loser must not apply quantity effects a second time. If payment or warehouse handling is in an uncertain state, a dedicated state/protocol must hold the obligation rather than assuming HELD is safe to release.
 
-## 6. Hợp đồng API và quyền theo đối tượng
+## 6. API contracts and object-level permissions
 
-Một API giữ hàng có thể nhận ý định:
+A reservation API can accept an intent:
 
 ```http
 POST /checkouts/co_42/inventory-reservations
@@ -205,35 +205,35 @@ Content-Type: application/json
 }
 ```
 
-Các SKU, lượng và lựa chọn giao hàng đã được quản lý trong checkout. Backend tải lại snapshot đó, chuẩn hóa nhu cầu và chọn nguồn hàng theo chính sách. Client không gửi một số `availableQuantity` làm căn cứ cấp hàng.
+SKUs, quantities, and delivery options are already managed in checkout. The backend reloads that snapshot, normalizes demand, and selects supply sources per policy. The client does not send an `availableQuantity` number as the basis for allocation.
 
-Nếu API cho phép gửi trực tiếp dòng hàng, vẫn phải kiểm tra SKU thuộc catalog/tenant phù hợp, lượng hợp lệ, quyền sử dụng kho và tính tương thích với đơn. `fulfillmentNodeId` do khách chọn chỉ là yêu cầu lựa chọn, không tự chứng minh node đó phục vụ đơn hoặc có hàng.
+If an API allows submitting line items directly, it must still check that SKUs belong to the right catalog/tenant, quantities are valid, warehouse usage is permitted, and items are compatible with the order. A customer-selected `fulfillmentNodeId` is only a preference, not proof that the node serves the order or holds stock.
 
-Nhân viên có quyền xem tồn chưa chắc có quyền điều chỉnh H, thay S, chuyển chủ sở hữu hoặc hủy allocation. Các lệnh điều chỉnh cần quyền, reason code, tham chiếu nguồn và phê duyệt khi chính sách yêu cầu.
+Staff permitted to view stock do not necessarily have permission to adjust H, change S, transfer owners, or cancel allocations. Adjustment commands require permissions, reason codes, source references, and approval when policy demands.
 
-Không bind request chung vào entity bucket. Những trường như `heldQty`, `allocatedQty`, `state`, `ignoreStock`, `forceRelease` hoặc `approvedAdjustment` do server quyết định qua lệnh chuyên biệt.
+Do not bind generic requests directly into bucket entities. Fields such as `heldQty`, `allocatedQty`, `state`, `ignoreStock`, `forceRelease`, or `approvedAdjustment` are decided by the server through specialized commands.
 
-Khi release, commit hoặc ship, truy vấn reservation/allocation theo tenant và kiểm tra quan hệ với checkout/đơn. Một reservationId khó đoán không thay thế quyền theo đối tượng.
+When releasing, committing, or shipping, query the reservation/allocation by tenant and verify its relationship to the checkout/order. An unguessable `reservationId` does not replace object-level permissions.
 
-## 7. Kiểm tra và giữ hàng phải nguyên tử
+## 7. Checking and reserving must be atomic
 
-### 7.1. Mẫu check-then-act có race condition
+### 7.1. Check-then-act pattern with race condition
 
 ```java
-// Ví dụ có lỗ hổng, không dùng làm mẫu triển khai.
+// Vulnerable example; do not use as an implementation pattern.
 Inventory stock = repository.findBySku(skuId);
 if (stock.availableQuantity() >= requestedQuantity) {
     repository.increaseHeld(skuId, requestedQuantity);
 }
 ```
 
-Nếu còn một sản phẩm, hai transaction có thể cùng đọc A = 1 rồi cùng giữ một sản phẩm. Việc mỗi request có transaction riêng chưa đủ bảo vệ điều kiện chung.
+If one item remains, two transactions can both read A = 1 and both reserve one item. Each request having its own transaction is not enough to protect the shared condition.
 
-Khóa trong bộ nhớ một instance không bảo vệ request đi qua instance khác hoặc job ghi kho. Đường cập nhật từ hệ thống quản trị, import và đồng bộ kho cũng phải tuân thủ giao thức bảo vệ dữ liệu.
+In-memory locks on one instance do not protect requests hitting another instance or warehouse sync jobs. Updates from admin systems, imports, and warehouse syncs must also follow the data protection protocol.
 
-### 7.2. Cập nhật có điều kiện trên bucket có thẩm quyền
+### 7.2. Conditional update on an authoritative bucket
 
-Một schema rút gọn cho bucket:
+A simplified schema for a bucket:
 
 ```sql
 CREATE TABLE inventory_balance (
@@ -255,9 +255,9 @@ CREATE TABLE inventory_balance (
 );
 ```
 
-Đây chỉ là phần schema phục vụ ví dụ. Chủ sở hữu, điều kiện/lô và đơn vị của bucket phải được quản lý bằng metadata và ràng buộc phù hợp. Giới hạn một nghìn tỷ đơn vị cơ sở là miền minh họa để các phép cộng/trừ BIGINT ở đây không tràn; sản phẩm cần chọn miền theo đơn vị thực tế của mình.
+This is only a schema excerpt for the example. Bucket owner, condition/lot, and unit must be managed with appropriate metadata and constraints. The one-trillion base-unit cap is an illustrative bound so `BIGINT` addition/subtraction here does not overflow; products must pick bounds suited to their actual units.
 
-Giữ q hàng bằng:
+Reserve q items using:
 
 ```sql
 UPDATE inventory_balance
@@ -272,23 +272,23 @@ WHERE tenant_id = :tenant_id
 RETURNING held_qty, revision;
 ```
 
-Chỉ coi đã giữ thành công nếu có đúng một hàng trả về. Không có hàng có thể do không tồn tại, không được cấp hàng hoặc không đủ lượng; service ánh xạ lỗi theo thông tin được phép công bố.
+Only treat the reservation as successful if exactly one row is returned. Zero rows may mean missing bucket, allocation disabled, or insufficient quantity; the service maps errors according to disclosable information.
 
-Trong PostgreSQL READ COMMITTED, một UPDATE tranh cùng hàng có thể chờ transaction trước rồi đánh giá lại điều kiện WHERE trên phiên bản đã cập nhật. Đây là cơ sở cho mẫu cập nhật có điều kiện trên một bucket; xem [PostgreSQL 18 — Transaction Isolation](https://www.postgresql.org/docs/18/transaction-iso.html).
+In PostgreSQL `READ COMMITTED`, an `UPDATE` contending on the same row can wait for the prior transaction and re-evaluate the `WHERE` condition against the updated row version. This is the basis for conditional updates on a bucket; see [PostgreSQL 18 — Transaction Isolation](https://www.postgresql.org/docs/18/transaction-iso.html).
 
-Tăng R, ghi reservation, liên kết checkout, ghi lịch sử và outbox phải cùng transaction. Nếu ghi reservation lỗi, rollback phần tăng R. Không trả thành công trước khi commit đã hoàn tất.
+Incrementing R, writing the reservation, linking checkout, writing history, and writing the outbox must share the same transaction. If writing the reservation fails, roll back the R increment. Do not return success before commit completes.
 
-### 7.3. Khóa rõ ràng và phạm vi bảo vệ
+### 7.3. Explicit locking and protection scope
 
-Có thể dùng `SELECT ... FOR UPDATE` trên những bucket cần cấp hàng rồi kiểm tra/cập nhật. Khóa hàng chỉ bảo vệ các hàng và loại xung đột tương ứng, không tự bảo vệ mọi bucket của cùng SKU hoặc một hàng chưa tồn tại. Xem [PostgreSQL 18 — Explicit Locking](https://www.postgresql.org/docs/18/explicit-locking.html).
+`SELECT ... FOR UPDATE` can be used on buckets needed for fulfillment before checking and updating. Row locks only protect those rows and corresponding conflict types; they do not automatically protect all buckets of the same SKU or a row that does not yet exist. See [PostgreSQL 18 — Explicit Locking](https://www.postgresql.org/docs/18/explicit-locking.html).
 
-Với bucket không tồn tại, không tự khởi tạo H từ request đặt hàng. Tạo nguồn tồn là một nghiệp vụ nhận/khởi tạo kho có quyền riêng. Nếu có luồng khởi tạo hợp lệ đồng thời, dùng khóa duy nhất và xử lý xung đột phù hợp; `ON CONFLICT` được mô tả trong [PostgreSQL 18 — INSERT](https://www.postgresql.org/docs/18/sql-insert.html).
+For non-existent buckets, do not auto-initialize H from an ordering request. Creating stock sources is a warehouse receiving/initialization operation with separate permissions. If valid concurrent initialization flows exist, use unique keys and proper conflict handling; `ON CONFLICT` is described in [PostgreSQL 18 — INSERT](https://www.postgresql.org/docs/18/sql-insert.html).
 
-## 8. Reservation, lịch sử lượng và idempotency
+## 8. Reservations, quantity history, and idempotency
 
-### 8.1. Mỗi lượng chiếm phải có chủ
+### 8.1. Every claimed quantity must have an owner
 
-Reservation nên liên kết:
+A reservation should link:
 
 ```text
 reservationId + tenantId
@@ -297,34 +297,34 @@ checkoutRevision + fulfillmentPlanVersion
 state + revision + expiresAt
 lines:
   bucketId + skuId + baseUnit
-  held/committed/shipped/released quantities theo mô hình được chọn
+  held/committed/shipped/released quantities per chosen model
 sourceCommandReference
 ```
 
-Mô hình đơn giản có thể dùng các allocation con bất biến theo lượng và chuyển trạng thái toàn phần. Mô hình giao từng phần cần theo dõi lượng còn lại rõ ràng. Không kết hợp một status “đã hủy” với bộ đếm vẫn giữ hàng mà không có lý do nghiệp vụ.
+A simple model can use quantity-immutable sub-allocations and whole-unit state transitions. Partial-fulfillment models must track remaining quantities clearly. Do not combine a "cancelled" status with counters that still hold stock without a business justification.
 
-Lịch sử lượng cần tham chiếu nghiệp vụ, chẳng hạn receipt line, reservation transition, shipment line hoặc approved adjustment. Ràng buộc duy nhất của sự kiện nghiệp vụ giúp ngăn một dòng xuất/nhận được áp dụng lại qua hai bản tin khác ID giao nhận.
+Quantity history needs business references, such as receipt line, reservation transition, shipment line, or approved adjustment. Business-event uniqueness constraints help prevent a ship/receipt line from being reapplied via two messages with different delivery IDs.
 
-### 8.2. Phân biệt retry và nhu cầu mới
+### 8.2. Distinguishing retries from new demand
 
-Key idempotency có thể đặt trong phạm vi `(tenant, actor, operation, key)`. Fingerprint chứa checkout, revision và các tham số ý định đã chuẩn hóa, không chứa đồng hồ hiện tại.
+An idempotency key can be scoped by `(tenant, actor, operation, key)`. The fingerprint contains the checkout, revision, and normalized intent parameters, excluding the current wall clock.
 
-| Tình huống | Xử lý |
+| Situation | Handling |
 | --- | --- |
-| Cùng key, cùng fingerprint, đã thành công | Kiểm tra quyền rồi trả kết quả đã lưu, không tăng R |
-| Cùng key, khác nội dung | Từ chối xung đột key |
-| Request trước đang chạy | Chờ có giới hạn hoặc phản hồi retry theo hợp đồng |
-| Key khác cho cùng lần giữ nghiệp vụ | Ràng buộc checkout/application ngăn giữ thêm không được phép |
-| Ý định mới thực sự | Vẫn kiểm tra A và giới hạn giữ hàng |
-| Key hết hạn lưu | Reservation và lịch sử nghiệp vụ vẫn bảo vệ tác dụng đã thực hiện |
+| Same key, same fingerprint, already succeeded | Check permissions then return saved result, do not increase R |
+| Same key, different content | Reject key conflict |
+| Previous request still in flight | Wait with a bound or return a retry response per contract |
+| Different key for the same business hold attempt | Checkout/application constraints prevent unauthorized additional holds |
+| Truly new intent | Still check A and hold limits |
+| Key storage expired | Reservations and business history still protect executed effects |
 
-Lưu kết quả thành công cùng transaction với reservation. Replay không tự gia hạn expiresAt và không làm reservation đã hết hạn trở lại có hiệu lực.
+Persist the success result in the same transaction as the reservation. Replays do not automatically extend `expiresAt` and do not make an expired reservation valid again.
 
-Idempotency cũng không ngăn một người dùng tạo nhiều checkout hợp lệ để chiếm hết hàng. Cần thêm chính sách số lượng tối đa mỗi lần giữ, tổng lượng đang giữ theo khách hàng, thời hạn và điều kiện gia hạn. Các hạn mức đó phải được bảo vệ ở phạm vi dùng chung nếu cần bảo đảm cứng.
+Idempotency also does not stop one user from creating many valid checkouts to exhaust stock. Additional policies are needed for max quantity per hold, total active held quantity per customer, expiration, and renewal conditions. Those quotas must be enforced in a shared scope when hard guarantees are required.
 
-## 9. Mã giả Java cho lệnh giữ nhiều dòng hàng
+## 9. Java pseudocode for a multi-line reservation command
 
-Ví dụ dưới đây giả định các bucket liên quan cùng nằm trong một cơ sở dữ liệu. Đây là mã giả định hướng thiết kế, không phải lớp Java có thể biên dịch độc lập. Các helper về planner, khóa, transaction và idempotency phải được hiện thực theo hợp đồng tương ứng.
+The example below assumes relevant buckets reside in a single database. This is design-oriented pseudocode, not a standalone compilable Java class. Helpers for planner, locking, transactions, and idempotency must be implemented per their contracts.
 
 ```java
 ReservationResult reserveInventory(Actor actor,
@@ -339,7 +339,7 @@ ReservationResult reserveInventory(Actor actor,
     Fingerprint fingerprint = fingerprintOf(
         tenant.id(), checkoutId, command);
 
-    // Chỉ trả kết quả cho caller sau khi commit thành công.
+    // Return result to caller only after successful commit.
     return tx.required(() -> {
         CommandSlot slot = commands.claimOrLoadForUpdate(
             tenant.id(), actor.id(), "RESERVE_INVENTORY",
@@ -359,11 +359,11 @@ ReservationResult reserveInventory(Actor actor,
 
         RoutingPolicy policy = routingPolicies.lockEffectiveFor(checkout);
         Demand demand = quantities.normalizeExpandAndAggregate(
-            checkout, policy); // chuyển đơn vị, bundle, dòng SKU trùng
+            checkout, policy); // convert units, bundles, duplicate SKU lines
         AllocationPlan plan = planner.proposeAuthorizedPlan(
             tenant, checkout, demand, policy);
 
-        // Khóa theo một thứ tự ổn định dùng chung cho mọi đường ghi.
+        // Lock in a stable order shared across all write paths.
         List<InventoryBalance> balances = inventory.lockAllInKeyOrder(
             tenant.id(), plan.distinctBucketKeys());
 
@@ -393,211 +393,211 @@ ReservationResult reserveInventory(Actor actor,
 }
 ```
 
-Những điểm bắt buộc khi chuyển mã giả thành hiện thực:
+Mandatory points when translating pseudocode into an implementation:
 
-- Plan được đề xuất chưa phải lời hứa có hàng. Sau khi lấy khóa, phải kiểm tra lại đúng bucket, quyền sử dụng, chính sách và lượng đáp ứng.
-- Mỗi bucket xuất hiện một lần trong nhu cầu tổng. Nếu plan thay đổi và cần thêm khóa ngoài tập đã lấy, nên rollback rồi lập lại theo giao thức, tránh giữ thêm khóa tùy thứ tự.
-- Mọi luồng lấy cả khóa bucket và hạn mức giữ hàng phải dùng cùng thứ tự. Thứ tự minh họa ở đây không tự áp dụng được nếu đường release/confirm làm ngược lại.
-- Mỗi cập nhật giữ hàng yêu cầu đúng một hàng thành công. Nếu dòng thứ ba thiếu hàng sau khi hai dòng đầu đã cập nhật, rollback toàn bộ khi chính sách yêu cầu giữ đủ cả đơn.
-- `attachReservationConditionally` kiểm tra revision và gắn reservation với đúng nhu cầu/phiên bản kế hoạch. Giá trị `expected...` không thay thế snapshot server.
-- Mọi helper ghi dữ liệu dùng cùng transaction. Không gọi WMS, cổng thanh toán hoặc broker trong vòng giữ khóa rồi kỳ vọng rollback cục bộ hoàn tác được tác dụng ngoài.
+- A proposed plan is not yet a guarantee of stock. After acquiring locks, re-verify the exact buckets, usage rights, policy, and fulfillable quantities.
+- Each bucket appears once in aggregated demand. If the plan changes and needs extra locks outside the acquired set, roll back and replan under protocol rather than taking additional locks in arbitrary order.
+- Every flow acquiring both bucket locks and hold limits must use the same order. The order illustrated here does not protect anything if release/confirm takes locks in reverse order.
+- Each reserve update requires exactly one row to succeed. If the third line is short after the first two updated, roll back the entire transaction when policy requires all-or-nothing order fulfillment.
+- `attachReservationConditionally` verifies the revision and links the reservation to the right demand/plan version. `expected...` values do not replace the server snapshot.
+- All data-writing helpers share the same transaction. Do not call WMS, payment gateways, or brokers while holding locks and expect local rollback to undo external side effects.
 
-Nếu có deadlock hoặc serialization failure, retry toàn bộ transaction với giới hạn phù hợp và giữ nguyên idempotency cho cùng ý định. Không lặp riêng câu UPDATE cuối trong một transaction đã lỗi.
+If a deadlock or serialization failure occurs, retry the entire transaction with a proper bound while preserving idempotency for the same intent. Do not retry only the final `UPDATE` inside an already-failed transaction.
 
-## 10. Xác nhận, hết hạn và tác dụng bất đồng bộ
+## 10. Confirmation, expiration, and asynchronous side effects
 
-### 10.1. Reservation chỉ bảo vệ đúng nhu cầu đã giữ
+### 10.1. Reservations protect only the demand they held
 
-Tại bước xác nhận đơn, kiểm tra reservation thuộc đúng tenant, khách hàng/checkout, SKU, lượng, đơn vị, nguồn hàng và phiên bản kế hoạch được phép. Một reservation giữ SKU-A không được dùng để chốt SKU-B vì hai sản phẩm có cùng giá.
+At order confirmation, verify that the reservation belongs to the right tenant, customer/checkout, SKU, quantity, unit, supply source, and permitted plan version. A reservation holding SKU-A must not be used to confirm SKU-B just because both products have the same price.
 
-Nếu khách tăng lượng từ hai lên ba, cần giữ thêm một theo transaction hoặc thay reservation theo quy trình đã chọn. Không sửa lượng trên order line rồi giữ nguyên reservation cũ. Nếu giảm lượng, phần dư được giải phóng một lần, có lịch sử.
+If the customer increases quantity from two to three, reserve one more in a transaction or replace the reservation per the chosen workflow. Do not edit the order line quantity while keeping the old reservation untouched. If decreasing quantity, the excess is released once with history recorded.
 
-Đổi địa chỉ hoặc phương thức giao có thể làm kế hoạch kho không còn hợp lệ. Cần xác nhận kho cũ vẫn phục vụ được hoặc thực hiện chuyển giữ sang kho mới. Không giải phóng kho cũ trước rồi tuyên bố đã giữ ở kho mới khi bước sau có thể thất bại.
+Changing address or delivery method can invalidate the warehouse plan. Confirm the old warehouse can still serve it or execute a hold transfer to the new warehouse. Do not release the old warehouse first and claim the new warehouse is held when the second step might fail.
 
-### 10.2. Bổ sung trạng thái cho thanh toán chưa rõ kết quả
+### 10.2. Adding states for uncertain payment outcomes
 
-Vòng đời tối giản cần được mở rộng nếu có thao tác ngoài hệ thống:
+The minimal lifecycle must be extended if external system operations exist:
 
-| Trạng thái mở rộng | Lượng thuộc nhóm nào? | Ý nghĩa |
+| Extended state | Which group holds the quantity? | Meaning |
 | --- | --- | --- |
-| PAYMENT_PENDING | R | Đã bắt đầu payment attempt, chưa xác định nghĩa vụ đơn cuối cùng |
-| REVIEW | R hoặc C theo giai đoạn gốc đã lưu | Chờ đối soát; không tự coi đã hết nghĩa vụ |
-| SHIPPING_PENDING | C | Đã gửi yêu cầu xuất cho kho, chưa biết chắc kết quả |
+| `PAYMENT_PENDING` | R | Payment attempt started; final order obligation not yet determined |
+| `REVIEW` | R or C per saved original stage | Awaiting reconciliation; do not assume obligation ended |
+| `SHIPPING_PENDING` | C | Ship request sent to warehouse; outcome not yet certain |
 
-Trước khi gọi thanh toán, chuyển HELD sang PAYMENT_PENDING có điều kiện, trong transaction và trước khi phát tác dụng ngoài. Job hết hạn thông thường chỉ được xử lý HELD đủ điều kiện, không quét mọi trạng thái có expiresAt cũ rồi giảm R.
+Before calling payment, conditionally transition `HELD` to `PAYMENT_PENDING` in a transaction before emitting external side effects. Normal expiration jobs must only process eligible `HELD` records, not scan every state with an old `expiresAt` and decrement R.
 
-Nếu payment timeout, không suy ra đã thất bại. Có thể tiền đã thu nhưng response bị mất. Giữ nghĩa vụ trong trạng thái thích hợp, truy vấn/đối soát bằng payment attempt ổn định và dùng idempotency với nhà cung cấp.
+If payment times out, do not infer failure. Funds may have been captured while the response was lost. Keep the obligation in an appropriate state, query/reconcile with a stable payment attempt ID, and use idempotency with the provider.
 
-Khi có kết quả đáng tin, chuyển R sang C hoặc giải phóng theo chính sách. Ghi nhận đơn, reservation và lượng cùng transaction cục bộ; tác dụng ngoài tiếp tục cần giao thức phối hợp riêng.
+Once a reliable result arrives, move R to C or release per policy. Record order, reservation, and quantities in the same local transaction; external side effects continue to require dedicated coordination protocols.
 
-### 10.3. Hủy đơn không chứng minh hàng chưa xuất
+### 10.3. Order cancellation does not prove goods have not shipped
 
-Với COMMITTED hoặc SHIPPING_PENDING, chỉ trả C về khả dụng khi đã xác nhận việc hủy có hiệu lực và hàng không còn nghĩa vụ xuất. Một request hủy từ khách hoặc timeout WMS không đủ làm căn cứ tăng A.
+For `COMMITTED` or `SHIPPING_PENDING`, return C to available only after confirming cancellation took effect and the goods no longer carry a shipping obligation. A customer cancel request or WMS timeout is not sufficient basis to increase A.
 
-Nếu WMS có thể đã xuất hàng, cần đối soát trước. Không vừa giải phóng allocation vừa cho phép sự kiện xuất tới muộn hoàn tất cùng lượng mà không xử lý xung đột.
+If WMS may have already shipped the goods, reconcile first. Do not both release the allocation and allow a late ship event to complete for the same quantity without conflict handling.
 
-Khi xuất q hàng đã cam kết, kiểm tra q không vượt lượng chưa xuất, giảm H và C đúng q, đồng thời ghi shipment line duy nhất. Bản tin xuất lặp không được trừ H/C lần nữa.
+When shipping q committed units, verify q does not exceed unshipped quantity, decrement H and C by exact q, and record a single shipment line. Duplicate shipment messages must not subtract H/C again.
 
-### 10.4. Hết hạn không đồng nghĩa đồng hồ ứng dụng tự quyết
+### 10.4. Expiration is not decided arbitrarily by application clocks
 
-Dùng nguồn thời gian tin cậy cho quyết định hết hạn, lấy thời điểm sau các bước chờ khóa có liên quan. Quy định rõ trường hợp bằng expiresAt đã bị coi hết hạn hay chưa; ví dụ `decisionTime >= expiresAt` không còn được xác nhận như một HELD bình thường.
+Use a trusted time source for expiration decisions, sampled after relevant lock waits. Clearly define whether equality with `expiresAt` is already expired; for example, `decisionTime >= expiresAt` can no longer be confirmed as a normal `HELD`.
 
-Nếu confirm và expiry cùng tranh một reservation, chỉ một chuyển trạng thái hợp lệ được commit. Không giảm R trước rồi mới kiểm tra confirm đã chuyển nó sang C hay chưa.
+If confirm and expiry contend for one reservation, only one valid state transition may commit. Do not decrement R first and only then check whether confirm already transitioned it to C.
 
-## 11. Nhiều SKU, bundle và nhiều kho
+## 11. Multiple SKUs, bundles, and multiple warehouses
 
-### 11.1. Tổng hợp nhu cầu trước khi kiểm tra
+### 11.1. Aggregate demand before checking
 
-Hai dòng cùng SKU, mỗi dòng ba đơn vị, là nhu cầu sáu đơn vị. Nếu A bằng bốn, kiểm tra từng dòng độc lập trên cùng snapshot có thể cho cả hai qua.
+Two lines of the same SKU, three units each, constitute demand for six units. If A equals four, checking each line independently on the same snapshot may let both pass.
 
-Trước cấp hàng, mở rộng bundle, chuyển về đơn vị cơ sở rồi tổng hợp theo tài nguyên thực sự dùng chung. Nếu có điều kiện theo lô, hạn dùng hoặc loại hàng, không gộp mất các ràng buộc đó.
+Before allocating, expand bundles, convert to base units, and aggregate by truly shared resources. If lot, expiration, or stock condition constraints apply, do not merge away those constraints.
 
-### 11.2. Bundle phụ thuộc thành phần
+### 11.2. Bundles depend on components
 
-Giả sử một bộ KIT cần hai A và một B. Khi chỉ xét một loại KIT, lượng có thể lắp từ nguồn chưa bị chiếm là:
+Suppose a KIT requires two A and one B. Considering only one KIT type, the quantity assembleable from unclaimed supply is:
 
 ```text
 available(KIT) = min(floor(available(A) / 2), available(B))
 ```
 
-Công thức là gợi ý cho plan, không thay việc giữ cả A và B nguyên tử. Nếu cùng đơn mua thêm A lẻ, phải cộng nhu cầu A của KIT và A lẻ trước kiểm tra. Hai bundle dùng chung thành phần cũng không được coi là có nguồn riêng độc lập.
+This formula is a planning hint, not a substitute for atomically reserving both A and B. If the same order also buys loose A, A demand from KIT and loose A must be summed before checking. Two bundles sharing a component must likewise not be treated as having independent sources.
 
-Phiên bản cấu trúc bundle phải được xác định. Đổi định mức thành phần sau khi giữ không được làm reservation tự đại diện cho một cấu trúc mới.
+Bundle structure version must be fixed. Changing component ratios after holding must not cause an existing reservation to represent a new structure.
 
-### 11.3. Tổng khả dụng toàn mạng không đảm bảo một kế hoạch giao hợp lệ
+### 11.3. Network-wide total availability does not guarantee a valid fulfillment plan
 
-Kho A có hai, kho B có ba không có nghĩa đơn cần bốn sẽ được đáp ứng nếu chính sách yêu cầu xuất toàn bộ từ một kho. Ngược lại, nếu cho tách giao, phải giữ đúng phần tại mỗi kho và công bố hành vi tách giao phù hợp.
+Warehouse A having two and warehouse B having three does not mean an order needing four can be fulfilled if policy requires shipping everything from one warehouse. Conversely, if split fulfillment is allowed, exact portions must be reserved at each warehouse and split behavior properly surfaced.
 
-Một tổng như `sum(max(0, A_raw của từng node))` chỉ hữu ích khi các node thực sự đủ điều kiện phục vụ nhu cầu, không đếm trùng nguồn và chính sách cho phép pooling. Không dùng tổng đó để bỏ qua hạn dùng, chủ sở hữu, kênh bán hoặc ràng buộc vận chuyển.
+A sum like `sum(max(0, A_raw of each node))` is only useful when those nodes are actually eligible to serve the demand, do not double-count sources, and policy permits pooling. Do not use that sum to ignore expiration dates, owners, sales channels, or shipping constraints.
 
-### 11.4. Chuyển kho không tạo nguồn hàng hai lần
+### 11.4. Warehouse transfers do not double-create supply
 
-Hàng đang chuyển từ A sang B không được đồng thời được tính là H có thể bán tại cả hai nơi. Khi xuất chuyển, giảm nguồn đủ bán của A theo workflow; phía B chỉ tăng H khi có nghiệp vụ nhận và chấp nhận hàng phù hợp.
+Goods in transit from A to B must not simultaneously count as sellable H in both locations. Upon dispatch, decrement A's sellable stock per workflow; B's H only increases after an appropriate receiving and acceptance operation.
 
-Nếu cho phép hứa giao dựa trên hàng đang chuyển, đó là một nguồn cung tương lai được theo dõi riêng, không phải lý do cộng sớm vào available hiện tại ở cả hai kho.
+If promising delivery based on in-transit stock is allowed, that is a future supply tracked separately, not a reason to add early to current availability at both warehouses.
 
-## 12. Kiểm kê, hàng lỗi và hàng trả về
+## 12. Cycle counts, damaged goods, and returns
 
-### 12.1. Tồn thực tế phải được ghi nhận dù phát sinh thiếu hụt
+### 12.1. Physical stock reality must be recorded even when shortages arise
 
-Giả sử H = 8, R = 3, C = 4, S = 1 nên A_raw bằng 0. Sau kiểm kê, chỉ còn sáu đơn vị đủ bán. Nếu giữ nguyên các nghĩa vụ thì A_raw bằng -2, và R + C lớn hơn H một đơn vị.
+Suppose H = 8, R = 3, C = 4, S = 1 so A_raw equals 0. After a cycle count, only six sellable units remain. Keeping existing obligations makes A_raw equal -2, and R + C exceeds H by one unit.
 
-Đó là một sự kiện thiếu hụt cần xử lý, không phải lý do tăng H giả hoặc xóa reservation không có căn cứ. Có thể tạm chặn cấp thêm cho bucket, mở quy trình phân bổ lại, bổ sung hàng, liên hệ xử lý đơn hoặc hủy theo chính sách.
+This is a shortage event to handle, not a reason to invent fake H or delete reservations without basis. You can temporarily block new allocations on the bucket and open workflows to reallocate, replenish, contact order handlers, or cancel per policy.
 
-Schema minh họa không đặt CHECK rằng H luôn lớn hơn R + C + S, vì điều đó có thể ngăn ghi nhận sự thật kiểm kê sau khi đã cam kết. Điều kiện cấp mới vẫn chặn bán thêm. Hệ thống cần phân biệt ràng buộc cấp mới với quy trình xử lý thiếu hụt đã phát sinh.
+The illustrative schema does not enforce a `CHECK` that H always exceeds R + C + S, because that could block recording physical count truths after commitments exist. New-allocation conditions still block additional sales. Systems must separate new-allocation constraints from workflows resolving existing shortages.
 
-Điều chỉnh H hoặc S cần actor được phép, nguồn chứng từ, reason code và revision/khóa phù hợp. Nếu thay S làm khả dụng giảm, không tự xóa nghĩa vụ cũ để công thức trông hợp lệ.
+Adjusting H or S requires an authorized actor, supporting documents, reason codes, and proper revisions/locks. If changing S reduces availability, do not automatically delete old obligations to make the formula look valid.
 
-### 12.2. Hoàn tiền không tự tăng tồn có thể bán
+### 12.2. Refunds do not automatically increase sellable stock
 
-Khách được hoàn tiền chưa có nghĩa hàng đã về kho. Khi nhận lại hàng, có thể phải đưa vào bucket chờ kiểm tra. Chỉ tăng H của bucket đủ bán sau khi quy trình kiểm tra cho phép.
+A customer receiving a refund does not mean goods have returned to the warehouse. When goods are received back, they may need to go into a pending-inspection bucket. Only increase H of the sellable bucket after the inspection workflow approves it.
 
-Hàng hỏng, đã mở niêm phong hoặc không còn đủ điều kiện không được đưa thẳng vào sellable_on_hand bằng một sự kiện `refundSucceeded`. Giữ riêng lịch sử hoàn tiền, nhận hàng và kết quả kiểm tra.
+Damaged, unsealed, or ineligible goods must not be placed directly into `sellable_on_hand` by a `refundSucceeded` event. Keep refund history, receiving records, and inspection results separate.
 
-Nếu sự kiện nhận hàng trả về bị giao lặp, ràng buộc nghiệp vụ trên return receipt line ngăn tăng H lần nữa. Sửa kết quả kiểm tra cần một điều chỉnh có lịch sử, không xóa giao dịch gốc rồi nhập lại tùy ý.
+If a return-receipt event is delivered multiple times, business constraints on the return receipt line prevent incrementing H again. Correcting an inspection result requires an audited adjustment, not deleting the original transaction and re-entering arbitrarily.
 
-### 12.3. Đối soát các nguồn lượng
+### 12.3. Reconciling quantity sources
 
-Với phạm vi và thời kỳ xác định, H phải đối soát được từ số dư đầu, các lần nhận đủ bán, xuất, chuyển và điều chỉnh. R/C phải đối soát được từ nghĩa vụ còn mở của các reservation/allocation tương ứng.
+For a defined scope and period, H must reconcile from opening balance, sellable receipts, shipments, transfers, and adjustments. R/C must reconcile from open obligations of corresponding reservations/allocations.
 
-Không trộn hai hợp đồng khác nhau của WMS và ứng dụng. Nếu WMS đã trừ hàng khỏi chỉ số “có thể bán” ngay khi picking, còn ứng dụng vẫn trừ C theo mô hình chưa xuất, lấy trực tiếp số đó làm H sẽ trừ hai lần. Adapter cần hiểu rõ ý nghĩa từng trường và thời điểm dịch chuyển lượng.
+Do not mix two different contracts between WMS and the application. If WMS already deducts goods from its "sellable" metric at picking time, while the application still subtracts C under a pre-ship model, taking that number directly as H will deduct twice. Adapters must clearly understand the meaning of each field and when quantities transition.
 
-## 13. Cache, sự kiện và nhiều dịch vụ
+## 13. Caches, events, and multiple services
 
-### 13.1. Số hiển thị chỉ là thông tin tại một thời điểm
+### 13.1. Displayed numbers are point-in-time information
 
-Trang sản phẩm hoặc search index có thể hiển thị số khả dụng từ projection/cache. Chúng có thể cũ sau một lần giữ hàng khác. Tại lệnh reserve, vẫn kiểm tra nguồn tồn có thẩm quyền.
+Product pages or search indexes may display availability from projections/caches. They can become stale immediately after another hold. At the reserve command, always check the authoritative inventory source.
 
-Snapshot/version trong response giúp truy vết nhưng không đóng băng hàng cho khách. Nếu muốn cam kết, cần reservation có định danh và thời hạn, không chỉ một response `available=5`.
+A snapshot/version in a response aids tracing but does not freeze stock for the customer. To commit, a reservation with an identifier and expiration is required, not merely a response `available=5`.
 
-Đừng cache theo SKU đơn lẻ nếu kết quả còn phụ thuộc tenant, node, chủ sở hữu, điều kiện hàng, đơn vị, kênh hoặc vùng giao. Cũng không nên công bố chi tiết mọi bucket nội bộ cho actor không có quyền xem.
+Do not cache by SKU alone if results also depend on tenant, node, owner, stock condition, unit, channel, or delivery region. Also avoid exposing internal bucket details to actors without viewing permission.
 
-### 13.2. Delta và snapshot có cách áp dụng khác nhau
+### 13.2. Deltas and snapshots apply differently
 
-Một sự kiện `shipped 2` là delta; một bản tin `onHand = 10 at version 34` là snapshot. Không áp snapshot bằng phép cộng, và không gán delta thành số dư tuyệt đối.
+A `shipped 2` event is a delta; an `onHand = 10 at version 34` message is a snapshot. Do not apply a snapshot via addition, and do not assign a delta as an absolute balance.
 
-Consumer cần nhận diện giao lặp bằng eventId và khóa nghiệp vụ của nghiệp vụ kho; nhận biết sự kiện cũ hoặc thiếu đoạn bằng revision/sequence có thẩm quyền. Khi có khoảng trống chưa giải thích được, tải lại hoặc đối soát thay vì đoán số dư.
+Consumers must detect duplicate delivery using `eventId` and warehouse business keys, and detect stale events or gaps using authoritative revisions/sequences. When unexplained gaps occur, reload or reconcile instead of guessing balances.
 
-Nếu dùng outbox, ghi sự kiện cùng thay đổi bucket/reservation trong transaction. Phát tin có thể lặp; consumer cần idempotency cho tác dụng của mình. EventId chỉ chống cùng một bản tin, không thay thế ràng buộc shipment/receipt line khi hai bản tin khác nhau phản ánh cùng nghiệp vụ.
+If using an outbox, write events alongside bucket/reservation changes in the transaction. Delivery can repeat; consumers need idempotency for their effects. `EventId` only prevents replaying the exact same message, not replacing shipment/receipt line constraints when two distinct messages represent the same business event.
 
-### 13.3. Không có transaction chung thì cần giao thức giữ chỗ riêng
+### 13.3. Without a shared transaction, a dedicated hold protocol is needed
 
-Nếu tồn của nhiều kho nằm ở các dịch vụ hoặc shard khác nhau, transaction cục bộ của checkout không làm các thay đổi kia nguyên tử. Có thể cần coordinator, reservation theo từng nguồn, xác nhận/bù trừ và đối soát.
+If stock across warehouses lives in separate services or shards, checkout's local transaction does not make those other updates atomic. A coordinator, per-source reservations, confirm/compensate steps, and reconciliation may be required.
 
-Không trả thành công “đã giữ đủ toàn đơn” trước khi có bằng chứng cho tất cả phần bắt buộc. Nếu một phần thất bại, giải phóng phần đã giữ theo lệnh idempotent; trong lúc bù trừ chưa hoàn tất, không coi nguồn hàng đó đã chắc chắn tự do.
+Do not return "all order items held" success before having evidence for all mandatory parts. If one part fails, release already-held parts via idempotent commands; while compensation is incomplete, do not assume that supply is definitely free.
 
-Hai vùng triển khai ghi độc lập vào cùng một lượng tồn logic có thể cùng bán đơn vị cuối. Muốn giữ giới hạn cứng, cần một nguồn cấp quyền nhất quán hoặc phân bổ trước các phần quyền bán không chồng lấn, kèm giao thức chuyển quyền. Đồng bộ sự kiện về sau không tự ngăn bán vượt ở thời điểm quyết định.
+Two deployment regions writing independently to the same logical inventory can both sell the last unit. To enforce a hard limit, a single consistent authority or pre-allocated non-overlapping selling quotas with a transfer protocol is required. Eventual event synchronization cannot prevent overselling at decision time.
 
-## 14. Kiểm thử các tình huống tấn công logic
+## 14. Testing logic abuse scenarios
 
-Đây là ma trận kiểm thử đề xuất cho phần hiện thực. Nội dung không có nghĩa mã giả và SQL trong bài đã được chạy hoặc đã vượt qua kiểm thử.
+This is a suggested test matrix for implementations. It does not imply that pseudocode and SQL in this lesson have been executed or tested.
 
-| Tình huống | Thao tác | Kết quả cần quan sát |
+| Scenario | Operation | Expected observable result |
 | --- | --- | --- |
-| Giữ đúng lượng khả dụng | q bằng A_raw dương | Giữ thành công, A_raw về 0 |
-| Vượt lượng một đơn vị | q bằng A_raw + 1 | Không giữ, không có thay đổi từng phần |
-| Hai request tranh hàng cuối | Hai transaction cùng giữ một khi A = 1 | Chỉ một lần giữ được commit |
-| Nhiều instance | Gửi qua các instance khác nhau | Cùng bảo toàn nguồn tồn có thẩm quyền |
-| Lượng âm hoặc 0 | Gửi -1, 0 | Từ chối trước tác dụng lượng |
-| Sai miền số | Số quá lớn, tràn quy đổi hoặc số lẻ cho hàng đếm | Không làm tròn/cast thành lượng được chấp nhận |
-| Sai đơn vị | Sửa tỷ lệ thùng/chiếc từ client | Quy đổi theo catalog có thẩm quyền |
-| Lặp SKU nhiều dòng | Tổng nhu cầu vượt A dù từng dòng không vượt | Kiểm tra sau tổng hợp, không cấp vượt |
-| Bundle dùng chung thành phần | Mua KIT và linh kiện lẻ | Thành phần được giữ theo tổng nhu cầu thực |
-| Khác tenant/chủ hàng | Dùng bucket hoặc reservation ngoài phạm vi | Từ chối, không chiếm hoặc giải phóng trái quyền |
-| Sai variant/kho | Chọn ID khác sau khi đã giữ | Không dùng reservation cũ cho nhu cầu mới |
-| Thiếu bucket | Gửi SKU/node chưa có số dư | Không tự tạo nguồn H từ request bán hàng |
-| Giữ nhiều SKU | Dòng cuối thiếu sau khi dòng đầu đã cập nhật | Rollback toàn bộ nếu yêu cầu giữ đủ cả đơn |
-| Retry sau mất response | Commit reserve rồi gửi lại cùng key | Cùng reservationId, R không tăng |
-| Cùng key khác payload | Đổi checkout/revision | Xung đột key |
-| Key khác cho cùng lần giữ | Gửi nhiều key cùng application | Không tạo nghĩa vụ trùng trái chính sách |
-| Release lặp | Hủy cùng reservation hai lần | R chỉ giảm lượng còn được phép đúng một lần |
-| Confirm lặp | Xác nhận lại cùng reservation | R → C một lần, không trừ khả dụng lần hai |
-| Ship lặp | Giao lại shipment event hoặc eventId khác cùng shipment line | H/C chỉ giảm một lần |
-| Expiry tranh confirm | Hai transaction cùng xử lý HELD | Chỉ một chuyển trạng thái hợp lệ thắng |
-| Thanh toán timeout | Kết quả payment chưa rõ | Không giải phóng hàng rồi cấp lại tùy tiện |
-| Hủy khi kho chưa rõ đã xuất | WMS timeout, khách yêu cầu cancel | Không trả C về khả dụng khi còn nghĩa vụ chưa xác định |
-| Đổi lượng sau giữ | Tăng/giảm order line | Điều chỉnh reservation nhất quán và kiểm tra phần tăng |
-| Đổi kế hoạch giao | Chuyển kho/địa chỉ/phương thức | Chỉ chốt khi nguồn giữ còn phù hợp |
-| Cache trễ | Cache báo còn hàng sau khi nguồn đã hết | Lệnh reserve vẫn từ chối đúng |
-| Snapshot/event đảo thứ tự | Bản tin tồn cũ tới sau bản mới | Không ghi đè số dư mới bằng dữ liệu cũ |
-| Kiểm kê thiếu | H giảm xuống dưới nghĩa vụ/đệm | Ghi nhận thiếu hụt, chặn cấp mới, không tạo H giả |
-| Hoàn tiền chưa nhận hàng | Refund thành công nhưng hàng chưa về | Không tăng H đủ bán |
-| Nhận hàng trả lỗi | Hàng nhận lại không đủ điều kiện | Không đưa vào bucket đủ bán |
-| Nhận/chuyển kho bị lặp | Giao lại receipt/transfer event | Không cộng nguồn hai lần |
-| Tấn công giữ hàng | Tạo nhiều checkout hoặc gia hạn liên tục | Tuân hạn mức giữ và quy tắc gia hạn đã định nghĩa |
+| Reserve exact available quantity | q equals positive A_raw | Hold succeeds, A_raw becomes 0 |
+| Exceed quantity by one unit | q equals A_raw + 1 | Not reserved, no partial changes |
+| Two requests race for last item | Two transactions both hold one when A = 1 | Only one hold commits |
+| Multiple instances | Send through different instances | Equally preserves authoritative stock source |
+| Negative or 0 quantity | Send -1, 0 | Rejected before quantity effects |
+| Invalid numeric domain | Oversized number, conversion overflow, or decimal for countable item | Not rounded/cast into an accepted quantity |
+| Wrong unit | Modify case/unit ratio from client | Converted using authoritative catalog |
+| Repeated SKU across lines | Total demand exceeds A though individual lines do not | Checked after aggregation, no over-allocation |
+| Bundle sharing component | Buy KIT and loose components | Component held for true combined demand |
+| Different tenant/owner | Use out-of-scope bucket or reservation | Rejected, no unauthorized claim or release |
+| Wrong variant/warehouse | Pick different ID after holding | Old reservation not used for new demand |
+| Missing bucket | Send SKU/node without balance | Does not auto-create H from sales request |
+| Multi-SKU hold | Last line short after first lines updated | Roll back all if policy requires full-order hold |
+| Retry after lost response | Commit reserve then resend same key | Same reservationId, R does not increase |
+| Same key, different payload | Change checkout/revision | Key conflict |
+| Different key for same hold | Send multiple keys for same application | No duplicate policy-violating obligations created |
+| Duplicate release | Cancel same reservation twice | R decreases by allowed amount exactly once |
+| Duplicate confirm | Re-confirm same reservation | R → C once, availability not deducted twice |
+| Duplicate ship | Redeliver shipment event or different eventId for same shipment line | H/C decreased only once |
+| Expiry racing confirm | Two transactions process HELD concurrently | Only one valid state transition wins |
+| Payment timeout | Payment outcome uncertain | Does not arbitrarily release and re-allocate stock |
+| Cancel while warehouse ship status unknown | WMS timeout, customer requests cancel | Does not return C to available while obligation uncertain |
+| Change quantity after hold | Increase/decrease order line | Adjusts reservation consistently and checks increment |
+| Change delivery plan | Switch warehouse/address/method | Confirms only when hold source remains valid |
+| Stale cache | Cache reports stock after source depleted | Reserve command still rejects properly |
+| Out-of-order snapshot/event | Older stock message arrives after newer one | Does not overwrite newer balance with stale data |
+| Cycle count shortage | H drops below obligations/buffer | Records shortage, blocks new holds, does not invent H |
+| Refund without receipt | Refund succeeds without goods returning | Does not increase sellable H |
+| Receive defective return | Returned goods ineligible | Not placed into sellable bucket |
+| Duplicate warehouse receipt/transfer | Redeliver receipt/transfer event | Source not added twice |
+| Stock hoarding attack | Create many checkouts or renew continuously | Enforces defined hold limits and renewal rules |
 
-Test đồng thời cần connection/transaction độc lập và barrier/latch để cố định điểm tranh chấp. Một vòng lặp gọi API tuần tự không kiểm tra được cuộc đua giữa hai lần đọc và ghi.
+Concurrency tests need independent connections/transactions and barriers/latches to pin contention points. A sequential loop calling APIs does not test races between two reads and writes.
 
-Ngoài status code, kiểm tra số dư H/R/C/S, A_raw, reservation, shipment/receipt line, checkout revision, lịch sử và outbox. Nếu giao từng phần, kiểm tra cả lượng còn lại của từng allocation, không chỉ status tổng của đơn.
+Beyond status codes, verify H/R/C/S balances, A_raw, reservations, shipment/receipt lines, checkout revision, history, and outbox. With partial fulfillment, check remaining quantities on each allocation, not only overall order status.
 
-Một số thuộc tính có thể kiểm tra theo nhiều chuỗi thao tác:
+Properties testable across diverse operation sequences:
 
 ```text
-Sau mỗi lần cấp mới đã commit:
-    cấp đúng q dương từ một nguồn đủ khả dụng tại điểm quyết định
-    không vượt phạm vi và đơn vị được phép
+After each committed new allocation:
+    granted exact positive q from a source with sufficient availability at decision time
+    did not exceed permitted scope and unit
 
-Với một dòng nhu cầu không thay đổi, trong mô hình giao từng phần:
-    lượng yêu cầu = lượng còn giữ
-                    + lượng đã cam kết chưa xuất
-                    + lượng đã xuất
-                    + lượng đã giải phóng/hủy
+For an unchanged demand line, in a partial-fulfillment model:
+    requested quantity = remaining held
+                       + committed unshipped
+                       + shipped
+                       + released/cancelled
 
-R = tổng lượng chiếm giữ còn mở trong bucket
-C = tổng lượng cam kết chưa xuất trong bucket
+R = sum of open held claims in the bucket
+C = sum of unshipped committed claims in the bucket
 
-Replay một chuyển trạng thái đã hoàn tất:
-    không thay đổi lượng thêm lần nữa
+Replaying a completed state transition:
+    does not mutate quantities a second time
 ```
 
-Thuộc tính A_raw không âm chỉ áp dụng khi giả định nguồn hàng và chính sách không bị điều chỉnh xuống dưới nghĩa vụ/đệm. Với test kiểm kê thiếu, kết quả đúng có thể là A_raw âm kèm quy trình xử lý, chứ không phải từ chối ghi nhận sự thật tồn kho.
+The non-negative A_raw property applies only under the assumption that supply and policy were not adjusted below obligations/buffer. For shortage tests, the right result may be negative A_raw with a handling workflow, rather than refusing to record inventory reality.
 
-## 15. Audit, vận hành và các điểm cần ghi nhớ
+## 15. Audit, operations, and key takeaways
 
-Audit nên liên kết actor/service identity, tenant, bucket, SKU, đơn vị, checkout/đơn, reservation, nghiệp vụ kho và revision. Ghi các delta cùng số dư/phiên bản cần thiết để giải thích một lượng đã đi đâu, dựa trên lý do và nguồn chứng từ nào.
+Audits should link actor/service identity, tenant, bucket, SKU, unit, checkout/order, reservation, warehouse operation, and revision. Record deltas along with needed balances/versions to explain where a quantity went, on what basis, and under which source document.
 
-Theo dõi A_raw âm, chênh lệch R/C với lịch sử, reservation giữ lâu, thanh toán/kho cần đối soát, lượng release bất thường, sự kiện kho trùng và độ trễ projection. Hạn chế quyền sửa số dư trực tiếp; khi cần sửa do sự cố, dùng thao tác có lý do và audit thay vì cập nhật im lặng.
+Monitor negative A_raw, R/C discrepancies against history, long-held reservations, payments/warehouse records needing reconciliation, abnormal release volumes, duplicate warehouse events, and projection lag. Restrict direct balance-edit permissions; when incident fixes are needed, use reasoned, audited operations rather than silent updates.
 
-Available quantity là kết quả của **nguồn hàng đủ điều kiện**, **các nghĩa vụ đang chiếm hàng** và **chính sách cấp mới** trong một phạm vi xác định. Nó không phải một tham số client được phép quyết định, cũng không phải một lời hứa chỉ vì đã từng hiển thị trên màn hình.
+Available quantity is the product of **eligible supply**, **stock-claiming obligations**, and **allocation policy** within a defined scope. It is neither a client-controllable parameter nor a promise merely because it was once displayed on screen.
 
-Muốn bảo vệ quy tắc này, cần tính đúng lượng, cấp hàng nguyên tử, quản lý reservation bằng state machine và làm mỗi tác dụng cộng/trừ idempotent. Khi dữ liệu thực tế, thanh toán hoặc kho bên ngoài phát sinh bất định, giữ được lịch sử và nghĩa vụ chính xác là điều kiện để phục hồi mà không tạo tồn giả hoặc bán vượt.
+Protecting this rule requires computing quantities accurately, allocating atomically, managing reservations via a state machine, and making every add/subtract effect idempotent. When physical data, payments, or external warehouses introduce uncertainty, preserving accurate history and obligations is the prerequisite for recovering without creating phantom stock or overselling.

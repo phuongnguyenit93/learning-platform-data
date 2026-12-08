@@ -1,27 +1,27 @@
-# Truyền đối số bằng arg và tránh lỗi tách chuỗi lệnh trong Apache Ant
+# Passing Arguments with arg and Avoiding Command String Splitting Errors in Apache Ant
 
-Khi build file Ant cần chạy một chương trình bên ngoài, task exec cho phép chỉ định chương trình cần khởi chạy và truyền các đối số cho chương trình đó. Cách truyền đối số quyết định chương trình nhận được bao nhiêu tham số, mỗi tham số chứa nội dung gì và những đường dẫn có dấu cách được xử lý ra sao.
+When an Ant build file needs to run an external program, the `exec` task lets you specify the program to launch and pass arguments to it. How arguments are passed determines how many parameters the program receives, what each parameter contains, and how paths with spaces are handled.
 
-Một lỗi phổ biến là ghép toàn bộ lệnh thành một chuỗi rồi đưa vào arg line. Khi chuỗi có dấu cách, dấu nháy, ký tự đặc biệt hoặc đường dẫn dài, Ant có thể tách thành những đối số khác với ý định. Cách ổn định hơn là khai báo executable riêng và truyền từng đối số bằng một phần tử arg.
+A common mistake is concatenating the entire command into one string and putting it into `arg line`. When the string contains spaces, quotes, special characters, or long paths, Ant may split it into arguments different from what was intended. A more reliable approach is declaring `executable` separately and passing each argument with its own `arg` element.
 
-Bài học này tập trung vào task exec, các dạng arg, cách xử lý khoảng trắng và ký tự đặc biệt, cách truyền danh sách đường dẫn, kiểm soát mã thoát và những trường hợp cần gọi shell một cách có chủ đích.
+This lesson focuses on the `exec` task, the forms of `arg`, handling whitespace and special characters, passing path lists, controlling exit codes, and cases where a shell needs to be invoked intentionally.
 
-## 1. Chương trình bên ngoài và đối số dòng lệnh
+## 1. External Programs and Command-Line Arguments
 
-Một tiến trình thường được khởi chạy với hai thành phần:
+A process is typically launched with two parts:
 
-- **Executable**: chương trình hoặc file thực thi cần chạy.
-- **Arguments**: các đối số được truyền cho chương trình đó.
+- **Executable**: the program or executable file to run.
+- **Arguments**: the arguments passed to that program.
 
-Ví dụ lệnh:
+Example command:
 
 ~~~bash
 java -jar "tools/report generator.jar" --output "build/reports/final report.html"
 ~~~
 
-Có thể hiểu thành các thành phần:
+This can be broken down into parts:
 
-| Vị trí | Giá trị |
+| Position | Value |
 |---|---|
 | Executable | java |
 | Argument 1 | -jar |
@@ -29,9 +29,9 @@ Có thể hiểu thành các thành phần:
 | Argument 3 | --output |
 | Argument 4 | build/reports/final report.html |
 
-Dấu nháy kép trong ví dụ shell giúp shell gom phần có dấu cách thành một đối số. Khi cấu hình trực tiếp bằng Ant, bạn không cần tự thêm dấu nháy để giữ một giá trị có khoảng trắng thành một đối số. Phần tử arg sẽ xác định ranh giới đối số.
+Double quotes in the shell example tell the shell to group the part with spaces into a single argument. When configuring directly in Ant, you do not need to add quotes yourself to keep a value with spaces as one argument. The `arg` element defines the argument boundaries.
 
-Ví dụ tương đương trong Ant:
+Equivalent example in Ant:
 
 ~~~xml
 <exec executable="java" failonerror="true">
@@ -42,13 +42,13 @@ Ví dụ tương đương trong Ant:
 </exec>
 ~~~
 
-Ở đây, mỗi phần tử arg tạo một đối số riêng. Đối số chứa dấu cách vẫn được truyền như một giá trị duy nhất.
+Here, each `arg` element creates a separate argument. Arguments containing spaces are still passed as a single value.
 
-## 2. Task exec trong Apache Ant
+## 2. The exec Task in Apache Ant
 
-Task exec chạy một chương trình bên ngoài Ant. Bạn chỉ định chương trình bằng thuộc tính executable, rồi khai báo các đối số bằng những phần tử arg lồng bên trong.
+The `exec` task runs a program outside Ant. You specify the program with the `executable` attribute, then declare the arguments using nested `arg` elements.
 
-Cấu trúc cơ bản:
+Basic structure:
 
 ~~~xml
 <exec executable="program-name"
@@ -59,24 +59,24 @@ Cấu trúc cơ bản:
 </exec>
 ~~~
 
-Các thuộc tính thường dùng:
+Commonly used attributes:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| executable | Tên hoặc đường dẫn chương trình cần chạy. |
-| dir | Thư mục làm việc của tiến trình con. |
-| failonerror | Nếu là true, build thất bại khi chương trình trả mã thoát khác 0. |
-| failifexecutionfails | Quyết định Ant có thất bại nếu không thể khởi chạy chương trình hay không. |
-| timeout | Giới hạn thời gian chạy, tính bằng mili giây. |
-| output | File nhận standard output. |
-| error | File nhận standard error. |
-| outputproperty | Property nhận standard output. |
-| errorproperty | Property nhận standard error. |
-| resultproperty | Property nhận mã thoát của chương trình. |
-| newenvironment | Điều khiển việc dùng môi trường tiến trình mới hay kế thừa môi trường hiện tại. |
-| spawn | Chạy tiến trình theo cách tách khỏi tiến trình Ant, không chờ kết quả theo luồng thông thường. |
+| executable | Name or path of the program to run. |
+| dir | Working directory of the child process. |
+| failonerror | If `true`, the build fails when the program returns a non-zero exit code. |
+| failifexecutionfails | Controls whether Ant fails if it cannot launch the program. |
+| timeout | Execution time limit, in milliseconds. |
+| output | File receiving standard output. |
+| error | File receiving standard error. |
+| outputproperty | Property receiving standard output. |
+| errorproperty | Property receiving standard error. |
+| resultproperty | Property receiving the program's exit code. |
+| newenvironment | Controls whether to use a new process environment or inherit the current environment. |
+| spawn | Runs the process detached from the Ant process, without waiting for the result in the normal flow. |
 
-Ví dụ:
+Example:
 
 ~~~xml
 <exec executable="git"
@@ -87,21 +87,21 @@ Ví dụ:
 </exec>
 ~~~
 
-Ant chạy Git trong thư mục làm việc của project và truyền hai đối số status và --short.
+Ant runs Git in the project's working directory and passes the two arguments `status` and `--short`.
 
-### 2.1. executable không phải một chuỗi lệnh hoàn chỉnh
+### 2.1. executable Is Not a Complete Command String
 
-Thuộc tính executable chỉ nên chứa tên hoặc đường dẫn của chương trình. Không nối các đối số vào cùng thuộc tính.
+The `executable` attribute should contain only the program's name or path. Do not append arguments to the same attribute.
 
-Không nên viết:
+Do not write:
 
 ~~~xml
 <exec executable="git status --short"/>
 ~~~
 
-Ant sẽ tìm chương trình có tên tương ứng với toàn bộ giá trị đó, thay vì hiểu git là executable và phần còn lại là arguments.
+Ant will look for a program whose name matches that entire value, rather than treating `git` as the executable and the rest as arguments.
 
-Hãy viết:
+Write instead:
 
 ~~~xml
 <exec executable="git" failonerror="true">
@@ -110,11 +110,11 @@ Hãy viết:
 </exec>
 ~~~
 
-Cách tách này cũng giúp thay đổi từng tham số dễ dàng hơn.
+This separation also makes changing individual parameters easier.
 
-### 2.2. Đường dẫn executable có dấu cách
+### 2.2. Executable Paths with Spaces
 
-Nếu đường dẫn chương trình chứa khoảng trắng, đặt toàn bộ đường dẫn vào thuộc tính executable:
+If the program path contains spaces, put the entire path in the `executable` attribute:
 
 ~~~xml
 <property name="tool.exe"
@@ -125,15 +125,15 @@ Nếu đường dẫn chương trình chứa khoảng trắng, đặt toàn bộ
 </exec>
 ~~~
 
-Không cần tự bọc giá trị executable trong dấu nháy kép. Ant nhận đường dẫn như một giá trị thuộc tính và xử lý việc khởi chạy tiến trình.
+Do not wrap the `executable` value in double quotes yourself. Ant takes the path as an attribute value and handles process startup.
 
-Khi có thể, dùng property với location để tạo đường dẫn đầy đủ. Điều này giảm phụ thuộc vào thư mục hiện tại và tránh lỗi khi build được gọi từ vị trí khác.
+When possible, use a property with `location` to construct the full path. This reduces dependence on the current directory and avoids errors when the build is invoked from another location.
 
-### 2.3. Thư mục làm việc với dir
+### 2.3. Working Directory with dir
 
-Thuộc tính dir chỉ định thư mục làm việc của tiến trình con. Nó ảnh hưởng đến cách chương trình bên ngoài diễn giải các đường dẫn tương đối mà chương trình nhận được.
+The `dir` attribute specifies the child process's working directory. It affects how the external program interprets relative paths it receives.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <exec executable="git"
@@ -143,15 +143,15 @@ Ví dụ:
 </exec>
 ~~~
 
-Git chạy trong thư mục module-a. Thư mục làm việc của tiến trình con không đồng nghĩa với việc thay đổi basedir của toàn bộ Ant project.
+Git runs in the `module-a` directory. Changing the child process's working directory does not change `basedir` for the entire Ant project.
 
-Nếu một đường dẫn đầu vào cần trỏ đến đúng file bất kể dir, hãy tạo property đường dẫn đầy đủ bằng location rồi truyền property đó qua arg value.
+If an input path needs to point to the exact file regardless of `dir`, create a full-path property using `location` and pass that property via `arg value`.
 
-## 3. Dùng arg value để truyền một đối số
+## 3. Using arg value to Pass a Single Argument
 
-value là cách nên ưu tiên khi truyền từng đối số riêng. Mỗi phần tử arg value biểu thị một đối số, kể cả khi giá trị chứa khoảng trắng.
+`value` is the preferred way to pass each individual argument. Each `arg value` element represents one argument, even when the value contains spaces.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <exec executable="report-tool" failonerror="true">
@@ -163,37 +163,37 @@ Ví dụ:
 </exec>
 ~~~
 
-Chương trình nhận năm đối số:
+The program receives five arguments:
 
-1. generate
-2. --title
-3. Monthly Sales Report
-4. --format
-5. html
+1. `generate`
+2. `--title`
+3. `Monthly Sales Report`
+4. `--format`
+5. `html`
 
-Giá trị Monthly Sales Report là một đối số duy nhất vì nó nằm trong một phần tử arg value.
+The value `Monthly Sales Report` is a single argument because it resides inside a single `arg value` element.
 
-### 3.1. Không cần thêm dấu nháy kép quanh value
+### 3.1. No Need to Add Double Quotes Around value
 
-Ví dụ đúng:
+Correct example:
 
 ~~~xml
 <arg value="Monthly Sales Report"/>
 ~~~
 
-Không nên viết:
+Do not write:
 
 ~~~xml
 <arg value="&quot;Monthly Sales Report&quot;"/>
 ~~~
 
-Trong ví dụ thứ hai, dấu nháy được mã hóa thành nội dung của đối số. Chương trình có thể nhận dấu nháy như ký tự thực sự thay vì chỉ nhận phần văn bản ở giữa.
+In the second example, the quotes are encoded into the argument's content. The program may receive the quotes as literal characters rather than just the text inside them.
 
-Khi dùng arg value, ranh giới đối số đã được xác định bởi cấu trúc XML. Không cần thêm dấu nháy như khi gõ lệnh trong shell.
+When using `arg value`, argument boundaries are already defined by the XML structure. There is no need to add quotes as you would when typing a command in a shell.
 
-### 3.2. Truyền đường dẫn có khoảng trắng
+### 3.2. Passing Paths with Spaces
 
-Giả sử project có cấu trúc:
+Suppose the project has the following structure:
 
 ~~~text
 project/
@@ -204,7 +204,7 @@ project/
     └── monthly reports/
 ~~~
 
-Khai báo đường dẫn:
+Declare the paths:
 
 ~~~xml
 <property name="input.file"
@@ -213,7 +213,7 @@ Khai báo đường dẫn:
           location="build/monthly reports/sales summary.html"/>
 ~~~
 
-Truyền vào chương trình:
+Pass them to the program:
 
 ~~~xml
 <exec executable="report-tool" failonerror="true">
@@ -224,23 +224,23 @@ Truyền vào chương trình:
 </exec>
 ~~~
 
-Mỗi đường dẫn là một đối số độc lập, dù chứa nhiều khoảng trắng. Ant không cần bạn tự nối dấu nháy kép vào giá trị.
+Each path is an independent argument, even if it contains multiple spaces. Ant does not require you to manually append double quotes to the value.
 
-### 3.3. Truyền đối số rỗng
+### 3.3. Passing an Empty Argument
 
-Một số chương trình phân biệt giữa không có đối số và một đối số có giá trị rỗng. Nếu chương trình cần nhận chuỗi rỗng, có thể khai báo:
+Some programs distinguish between no argument and an argument with an empty value. If the program needs to receive an empty string, you can declare:
 
 ~~~xml
 <arg value=""/>
 ~~~
 
-Điều này khác với việc bỏ hẳn phần tử arg. Hãy chỉ truyền đối số rỗng khi giao diện dòng lệnh của chương trình yêu cầu.
+This is different from omitting the `arg` element altogether. Only pass an empty argument when the program's command-line interface requires it.
 
-## 4. Dùng arg line và nguyên nhân dễ tách sai
+## 4. Using arg line and Why It Splits Incorrectly Easily
 
-line nhận một chuỗi giống dòng lệnh rồi phân tích chuỗi đó thành nhiều đối số. Cách này có thể hữu ích với cấu hình cũ, nhưng dễ gây nhầm lẫn khi chuỗi có dấu cách, dấu nháy hoặc ký tự đặc biệt.
+`line` takes a command-line-like string and parses that string into multiple arguments. This can be useful for legacy configurations, but easily causes confusion when the string has spaces, quotes, or special characters.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <exec executable="report-tool" failonerror="true">
@@ -248,9 +248,9 @@ Ví dụ:
 </exec>
 ~~~
 
-Ant phân tích chuỗi line thành nhiều đối số theo quy tắc tách dòng lệnh. Dấu nháy kép trong chuỗi có thể được dùng để gom các từ thành một đối số. Tuy nhiên, khi lệnh phức tạp, việc phải lồng dấu nháy XML, dấu nháy của command line và cú pháp của shell khiến cấu hình khó đọc và dễ sai.
+Ant parses the `line` string into multiple arguments according to command-line splitting rules. Double quotes inside the string can be used to group words into one argument. However, when commands get complex, nesting XML quotes, command-line quotes, and shell syntax makes configuration hard to read and error-prone.
 
-Nên viết lại thành:
+Rewrite it as:
 
 ~~~xml
 <exec executable="report-tool" failonerror="true">
@@ -262,53 +262,53 @@ Nên viết lại thành:
 </exec>
 ~~~
 
-Cách viết này thể hiện ranh giới từng đối số trực tiếp trong XML.
+This style expresses each argument's boundary directly in XML.
 
-### 4.1. Vì sao line dễ tạo lỗi?
+### 4.1. Why Does line Easily Produce Errors?
 
-Giả sử bạn viết:
+Suppose you write:
 
 ~~~xml
 <arg line="--message Build completed successfully"/>
 ~~~
 
-Chuỗi này được phân tích thành nhiều đối số:
+This string is parsed into multiple arguments:
 
-- --message
-- Build
-- completed
-- successfully
+- `--message`
+- `Build`
+- `completed`
+- `successfully`
 
-Nếu chương trình mong đợi một giá trị duy nhất sau --message, nó có thể báo lỗi hoặc chỉ đọc từ đầu tiên.
+If the program expects a single value after `--message`, it may report an error or only read the first word.
 
-Viết bằng value:
+Written with `value`:
 
 ~~~xml
 <arg value="--message"/>
 <arg value="Build completed successfully"/>
 ~~~
 
-Bây giờ chương trình nhận đúng một giá trị cho tùy chọn message.
+Now the program receives the exact single value for the `message` option.
 
-### 4.2. Khi nào vẫn cần line?
+### 4.2. When Is line Still Needed?
 
-Có thể gặp build file cũ sử dụng line, hoặc cần tương thích với một cấu hình command line đã có. Khi giữ lại line, hãy nhớ:
+You may encounter legacy build files using `line`, or need compatibility with an existing command-line configuration. When keeping `line`, remember:
 
-- Chuỗi được phân tích thành nhiều đối số.
-- Dấu nháy dùng để nhóm từ thuộc về quy tắc phân tích của Ant.
-- Dấu nháy bên ngoài của XML chỉ dùng để bao thuộc tính.
-- Cú pháp của shell không tự động được áp dụng cho line.
-- Không nên nối dữ liệu người dùng vào một chuỗi line rồi hy vọng việc tách luôn đúng.
+- The string is parsed into multiple arguments.
+- Quotes used to group words belong to Ant's parsing rules.
+- Outer XML quotes only delimit the attribute.
+- Shell syntax is not automatically applied to `line`.
+- Do not concatenate user data into a `line` string and expect splitting to always be right.
 
-Với build file mới, ưu tiên nhiều phần tử arg value riêng biệt. Chỉ dùng line khi có lý do tương thích rõ ràng và chuỗi đã được kiểm soát.
+For new build files, prefer multiple separate `arg value` elements. Only use `line` when there is a clear compatibility reason and the string is controlled.
 
-## 5. Các dạng arg khác: file, path và pathref
+## 5. Other Forms of arg: file, path, and pathref
 
-Ngoài value và line, Ant cung cấp những cách truyền dữ liệu phù hợp với file và path.
+Besides `value` and `line`, Ant provides ways to pass data tailored to files and paths.
 
 ### 5.1. arg file
 
-Dùng file khi đối số là đường dẫn file:
+Use `file` when the argument is a file path:
 
 ~~~xml
 <exec executable="file-inspector" failonerror="true">
@@ -317,13 +317,13 @@ Dùng file khi đối số là đường dẫn file:
 </exec>
 ~~~
 
-Đây là cách diễn đạt rõ rằng đối số tiếp theo là một file. Có thể dùng value nếu muốn truyền chính xác một chuỗi đường dẫn. Chọn một cách thống nhất trong build file để người đọc dễ nhận biết.
+This clearly expresses that the next argument is a file. You can use `value` if you want to pass an exact path string. Choose one consistent style in the build file so readers recognize it easily.
 
 ### 5.2. arg path
 
-path truyền một path dưới dạng một đối số, với các phần tử được phân tách bằng ký tự phân cách path của hệ điều hành hiện tại.
+`path` passes a path as a single argument, with elements separated by the current operating system's path separator character.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <path id="tool.classpath">
@@ -339,17 +339,17 @@ Ví dụ:
 </exec>
 ~~~
 
-Nếu dùng trực tiếp path, có thể viết:
+If using `path` directly, you can write:
 
 ~~~xml
 <arg path="lib/core.jar;lib/reporting.jar"/>
 ~~~
 
-Tuy nhiên, dấu phân cách path khác nhau giữa các hệ điều hành. Path reference giúp Ant tự xử lý cách ghép đường dẫn phù hợp.
+However, path separators differ across operating systems. A path reference lets Ant handle joining the paths appropriately.
 
 ### 5.3. arg pathref
 
-pathref tham chiếu đến một path đã được khai báo bằng id:
+`pathref` references a `path` already declared with an `id`:
 
 ~~~xml
 <path id="runtime.path">
@@ -366,23 +366,23 @@ pathref tham chiếu đến một path đã được khai báo bằng id:
 </exec>
 ~~~
 
-Đây là cách hữu ích khi cùng một classpath được sử dụng ở nhiều task hoặc target. Khi thư viện thay đổi, bạn cập nhật path một lần thay vì sửa từng chuỗi lệnh.
+This is useful when the same classpath is used across multiple tasks or targets. When libraries change, you update the `path` once instead of editing every command string.
 
-### 5.4. Path là một đối số, không phải nhiều đối số
+### 5.4. A Path Is One Argument, Not Multiple Arguments
 
-Khi dùng:
+When using:
 
 ~~~xml
 <arg pathref="runtime.path"/>
 ~~~
 
-Ant tạo một giá trị path đã ghép và truyền nó như một đối số. Nếu chương trình yêu cầu mỗi thư viện là một đối số riêng, hãy tạo từng phần tử arg value tương ứng thay vì dùng một path.
+Ant produces a single joined path value and passes it as one argument. If the program requires each library as a separate argument, create corresponding individual `arg value` elements instead of using a single `path`.
 
-Cần đọc giao diện dòng lệnh của chương trình để xác định nó mong đợi một đối số classpath hay danh sách đối số riêng.
+Read the program's command-line interface to determine whether it expects one classpath argument or a list of separate arguments.
 
-## 6. Ví dụ gọi công cụ có tùy chọn và đường dẫn phức tạp
+## 6. Example Calling a Tool with Complex Options and Paths
 
-Giả sử một công cụ đóng gói nhận các tham số:
+Suppose a packaging tool takes the parameters:
 
 ~~~text
 packager build
@@ -392,7 +392,7 @@ packager build
     --verbose
 ~~~
 
-Build file Ant:
+Ant build file:
 
 ~~~xml
 <project name="external-tool-demo" default="package" basedir=".">
@@ -425,9 +425,9 @@ Build file Ant:
 </project>
 ~~~
 
-Các giá trị có khoảng trắng vẫn được truyền đúng vì mỗi giá trị nằm trong một arg value. timeout giới hạn thời gian thực thi ở 120.000 mili giây. Nếu chương trình chạy quá lâu, Ant xử lý theo cấu hình timeout của task.
+Values with spaces are still passed properly because each value is inside one `arg value`. `timeout` limits execution time to 120,000 milliseconds. If the program runs too long, Ant handles it according to the task's timeout configuration.
 
-Để kiểm tra đường dẫn trước khi chạy công cụ, có thể dùng task available:
+To check paths before running the tool, you can use the `available` task:
 
 ~~~xml
 <target name="package" depends="check-input">
@@ -449,13 +449,13 @@ Các giá trị có khoảng trắng vẫn được truyền đúng vì mỗi gi
 </target>
 ~~~
 
-Ví dụ này minh họa việc xác nhận thư mục nguồn trước khi chạy chương trình bên ngoài. Trong build thực tế, hãy bảo đảm target tạo thư mục nguồn được khai báo trong dependency nếu thư mục đó là đầu ra của một bước trước.
+This example illustrates validating the source directory before running an external program. In a real build, ensure the target that creates the source directory is declared in dependencies if that directory is the output of a previous step.
 
-## 7. Phân biệt exec với java
+## 7. Distinguishing exec from java
 
-Ant có task java dành riêng cho việc chạy một lớp Java hoặc một module Java. Task exec dùng để chạy chương trình bên ngoài nói chung, bao gồm cả executable Java nếu bạn chủ động gọi lệnh java.
+Ant has the `java` task specifically for running a Java class or Java module. The `exec` task is used to run external programs in general, including the Java executable if you intentionally invoke the `java` command.
 
-Ví dụ dùng task java:
+Example using the `java` task:
 
 ~~~xml
 <java classname="com.example.Main"
@@ -469,7 +469,7 @@ Ví dụ dùng task java:
 </java>
 ~~~
 
-Ví dụ dùng exec để gọi Java launcher:
+Example using `exec` to invoke the Java launcher:
 
 ~~~xml
 <exec executable="java" failonerror="true">
@@ -481,15 +481,15 @@ Ví dụ dùng exec để gọi Java launcher:
 </exec>
 ~~~
 
-Nếu mục tiêu là chạy lớp Java, task java thường thuận tiện hơn vì Ant hiểu trực tiếp class name, module và classpath. Dùng exec khi cần gọi một executable cụ thể hoặc cần mô phỏng chính xác cách chạy công cụ bên ngoài.
+If the goal is to run a Java class, the `java` task is usually more convenient because Ant natively understands class names, modules, and classpaths. Use `exec` when you need to invoke a specific executable or closely simulate how an external tool is run.
 
-Dù dùng task nào, nguyên tắc truyền đối số vẫn giống nhau: mỗi arg value là một đối số riêng, và giá trị có dấu cách không cần tự thêm dấu nháy.
+Whichever task is used, the principle for passing arguments remains the same: each `arg value` is a separate argument, and values with spaces do not need extra quotes added manually.
 
-## 8. Ant không tự chạy lệnh qua shell
+## 8. Ant Does Not Automatically Run Commands Through a Shell
 
-Một điểm quan trọng: task exec thường khởi chạy executable trực tiếp. Ant không mặc định gửi toàn bộ chuỗi qua shell để shell diễn giải các toán tử như pipe, chuyển hướng hoặc wildcard.
+An important point: the `exec` task normally launches the executable directly. Ant does not by default send the entire string through a shell for the shell to interpret operators such as pipes, redirects, or wildcards.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <exec executable="echo">
@@ -497,24 +497,24 @@ Ví dụ:
 </exec>
 ~~~
 
-Đối số được truyền cho chương trình echo. Ký tự && không tự động có nghĩa là chạy hai lệnh nối tiếp qua shell.
+The argument is passed to the `echo` program. The `&&` characters do not automatically mean running two chained commands through a shell.
 
-Tương tự, các ký tự sau không mặc nhiên được shell xử lý khi truyền trực tiếp cho executable:
+Similarly, the following characters are not automatically processed by a shell when passed directly to an executable:
 
-- |
-- >
-- &
-- *
-- $()
-- ;
+- `|`
+- `>`
+- `&`
+- `*`
+- `$()`
+- `;`
 
-Kết quả cụ thể phụ thuộc vào chương trình được gọi. Một số chương trình có thể tự diễn giải các ký tự này như cú pháp riêng, nhưng đó là hành vi của chương trình, không phải shell của hệ điều hành.
+The exact result depends on the invoked program. Some programs may interpret these characters using their own syntax, but that is the program's behavior, not the operating system shell's.
 
-### 8.1. Nếu cần pipe hoặc chuyển hướng, phải gọi shell rõ ràng
+### 8.1. If Pipes or Redirects Are Needed, Invoke the Shell Explicitly
 
-Nếu thật sự cần shell, hãy chỉ định shell làm executable và truyền cú pháp shell cho nó.
+If a shell is genuinely needed, specify the shell as `executable` and pass shell syntax to it.
 
-Ví dụ trên hệ thống Unix:
+Example on Unix systems:
 
 ~~~xml
 <exec executable="sh" failonerror="true">
@@ -523,9 +523,9 @@ Ví dụ trên hệ thống Unix:
 </exec>
 ~~~
 
-Ở đây sh là executable. Đối số thứ nhất là -c, đối số thứ hai là toàn bộ chuỗi lệnh mà shell sẽ phân tích.
+Here `sh` is the executable. The first argument is `-c`, and the second argument is the entire command string that the shell will parse.
 
-Trên Windows, có thể gọi cmd.exe với /c, nhưng quy tắc quote và escape của cmd khác shell Unix:
+On Windows, you can invoke `cmd.exe` with `/c`, though cmd's quoting and escaping rules differ from Unix shells:
 
 ~~~xml
 <exec executable="cmd.exe" failonerror="true">
@@ -535,34 +535,34 @@ Trên Windows, có thể gọi cmd.exe với /c, nhưng quy tắc quote và esca
 </exec>
 ~~~
 
-/d tắt việc chạy các lệnh AutoRun của cmd, còn /c yêu cầu cmd thực hiện chuỗi lệnh rồi thoát. Với pipeline Windows phức tạp, nên đặt lệnh vào file .cmd hoặc .bat riêng và gọi file đó bằng Ant thay vì xây dựng một chuỗi quote lồng nhiều tầng.
+`/d` disables running cmd's AutoRun commands, while `/c` tells cmd to execute the command string and exit. For complex Windows pipelines, put commands in a separate `.cmd` or `.bat` file and call that file from Ant instead of building a multi-level nested quote string.
 
-### 8.2. Không ghép dữ liệu không tin cậy vào shell command
+### 8.2. Do Not Concatenate Untrusted Data into a Shell Command
 
-Khi gọi sh -c hoặc cmd /c, shell sẽ phân tích chuỗi lệnh. Nếu chèn dữ liệu tùy ý từ bên ngoài vào chuỗi này, ký tự đặc biệt có thể biến thành cú pháp lệnh.
+When calling `sh -c` or `cmd /c`, the shell parses the command string. If arbitrary external data is inserted into this string, special characters can become command syntax.
 
-Ví dụ, một tên file chứa dấu chấm phẩy hoặc dấu & có thể làm thay đổi cách shell diễn giải chuỗi nếu được nối trực tiếp vào command.
+For example, a filename containing a semicolon or `&` can change how the shell interprets the string if concatenated directly into the command.
 
-Khi chỉ cần truyền dữ liệu cho chương trình, hãy gọi executable trực tiếp và dùng từng arg value. Chỉ dùng shell khi thực sự cần tính năng của shell và dữ liệu đưa vào chuỗi shell đã được kiểm soát hoặc xử lý đúng theo quy tắc của shell đó.
+When you only need to pass data to a program, invoke the executable directly and use individual `arg value` elements. Only use a shell when shell features are truly required and the data placed into the shell string is controlled or properly escaped according to that shell's rules.
 
-## 9. Ký tự đặc biệt trong XML và trong đối số
+## 9. Special Characters in XML and in Arguments
 
-Có hai lớp cú pháp cần phân biệt:
+There are two syntax layers to distinguish:
 
-1. Cú pháp XML dùng để đọc build file.
-2. Cách chương trình đích diễn giải đối số sau khi Ant truyền nó.
+1. XML syntax used to read the build file.
+2. How the target program interprets the argument after Ant passes it.
 
-Một số ký tự phải được escape trong XML:
+Certain characters must be escaped in XML:
 
-| Ký tự muốn truyền | Cách viết trong thuộc tính XML |
+| Character to Pass | How to Write in an XML Attribute |
 |---|---|
-| & | &amp; |
-| < | &lt; |
-| > | &gt; |
-| " bên trong giá trị được bao bằng " | &quot; |
-| ' | &apos; (khi cần) |
+| & | `&amp;` |
+| < | `&lt;` |
+| > | `&gt;` |
+| " inside a "-delimited value | `&quot;` |
+| ' | `&apos;` (when needed) |
 
-Ví dụ:
+Example:
 
 ~~~xml
 <exec executable="search-tool" failonerror="true">
@@ -573,35 +573,35 @@ Ví dụ:
 </exec>
 ~~~
 
-Sau khi XML được phân tích, chương trình nhận nội dung có dấu & và > như các ký tự bình thường trong đối số.
+After XML is parsed, the program receives content containing `&` and `>` as normal characters within the argument.
 
-Escape XML không giống escape shell. &amp; giúp XML hợp lệ; nó không biến & thành một toán tử hoặc ký tự đặc biệt theo quy tắc của shell.
+XML escaping is not the same as shell escaping. `&amp;` keeps the XML valid; it does not turn `&` into a shell operator or special character.
 
-### 9.1. Dấu nháy là dữ liệu hay cú pháp?
+### 9.1. Are Quotes Data or Syntax?
 
-Khi viết:
+When writing:
 
 ~~~xml
 <arg value="A report for finance"/>
 ~~~
 
-Dấu nháy kép ở hai đầu chỉ là dấu phân cách thuộc tính XML, không nằm trong đối số.
+The double quotes at both ends are merely XML attribute delimiters, not part of the argument.
 
-Nếu chương trình thực sự cần nhận dấu nháy kép như ký tự dữ liệu, bạn có thể viết:
+If the program actually needs to receive double quotes as data characters, you can write:
 
 ~~~xml
 <arg value="&quot;A report for finance&quot;"/>
 ~~~
 
-Khi đó, giá trị đối số bao gồm cả hai dấu nháy kép. Chỉ làm điều này nếu giao diện chương trình yêu cầu dấu nháy là một phần của dữ liệu.
+Then the argument value includes both double quotes. Only do this if the program's interface requires quotes as part of the data.
 
-## 10. Kiểm soát mã thoát của chương trình
+## 10. Controlling Program Exit Codes
 
-Một chương trình bên ngoài thường trả về mã thoát (exit code). Theo quy ước phổ biến, mã 0 biểu thị thành công và mã khác 0 biểu thị một trạng thái lỗi hoặc kết quả đặc biệt. Tuy nhiên, ý nghĩa cụ thể phụ thuộc vào chương trình.
+An external program normally returns an exit code. By common convention, code `0` indicates success and a non-zero code indicates an error state or special result. However, the exact meaning depends on the program.
 
-### 10.1. Dùng failonerror để dừng build
+### 10.1. Using failonerror to Fail the Build
 
-Nếu mọi mã thoát khác 0 đều được xem là lỗi, đặt:
+If every non-zero exit code is treated as an error, set:
 
 ~~~xml
 <exec executable="validator"
@@ -611,13 +611,13 @@ Nếu mọi mã thoát khác 0 đều được xem là lỗi, đặt:
 </exec>
 ~~~
 
-Khi chương trình trả mã khác 0, Ant báo lỗi và build không tiếp tục target theo luồng thông thường.
+When the program returns a non-zero code, Ant reports an error and the build does not continue the target along the normal flow.
 
-Đây là lựa chọn phù hợp với compiler, formatter hoặc công cụ đóng gói mà lỗi thực thi cần làm build thất bại.
+This is the right choice for compilers, formatters, or packaging tools whose execution failure must fail the build.
 
-### 10.2. Lấy mã thoát bằng resultproperty
+### 10.2. Capturing the Exit Code with resultproperty
 
-Có trường hợp mã thoát khác 0 là một kết quả có ý nghĩa chứ không phải lỗi nghiêm trọng. Khi đó, đặt failonerror="false" và nhận mã thoát bằng resultproperty:
+There are cases where a non-zero exit code is a meaningful result rather than a fatal error. In that case, set `failonerror="false"` and capture the exit code with `resultproperty`:
 
 ~~~xml
 <exec executable="validator"
@@ -628,7 +628,7 @@ Có trường hợp mã thoát khác 0 là một kết quả có ý nghĩa chứ
 </exec>
 ~~~
 
-Sau đó kiểm tra mã thoát:
+Then check the exit code:
 
 ~~~xml
 <target name="verify-validator">
@@ -648,20 +648,20 @@ Sau đó kiểm tra mã thoát:
 </target>
 ~~~
 
-Trong ví dụ này, Ant tự quyết định build có thất bại hay không dựa trên property được tạo từ mã thoát.
+In this example, Ant itself decides whether the build fails based on the property created from the exit code.
 
-Lưu ý rằng property Ant thông thường chỉ được đặt một lần trong một project. Nếu target có thể được chạy nhiều lần với kết quả khác nhau trong cùng một lượt build, không nên dựa vào việc ghi đè cùng một resultproperty.
+Note that standard Ant properties are set only once within a project. If a target can be run multiple times with different results in the same build run, do not rely on overwriting the same `resultproperty`.
 
-### 10.3. Phân biệt không khởi chạy được với chương trình trả lỗi
+### 10.3. Distinguishing Launch Failure from Program-Returned Error
 
-Có hai tình huống khác nhau:
+There are two different situations:
 
-- **Không thể khởi chạy executable**: ví dụ đường dẫn sai, file không tồn tại hoặc hệ điều hành từ chối khởi chạy.
-- **Executable đã chạy nhưng trả mã khác 0**: chương trình thực thi và chủ động trả về trạng thái lỗi hoặc kết quả đặc biệt.
+- **Unable to launch the executable**: for example, wrong path, missing file, or operating system refuses to start it.
+- **Executable ran but returned a non-zero code**: the program executed and actively returned an error state or special result.
 
-failifexecutionfails điều khiển hành vi khi Ant không thể khởi chạy tiến trình. failonerror điều khiển phản ứng với mã thoát khác 0.
+`failifexecutionfails` controls behavior when Ant cannot launch the process. `failonerror` controls the reaction to a non-zero exit code.
 
-Ví dụ cấu hình rõ ràng:
+Explicit configuration example:
 
 ~~~xml
 <exec executable="${tool.executable}"
@@ -671,13 +671,13 @@ Ví dụ cấu hình rõ ràng:
 </exec>
 ~~~
 
-Nếu công cụ bắt buộc phải có, hãy để lỗi không khởi chạy làm build thất bại. Nếu công cụ là tùy chọn, có thể chọn chính sách khác và kiểm tra sự tồn tại của executable trước khi gọi.
+If the tool is mandatory, let a launch failure fail the build. If the tool is optional, you can choose another policy and check whether the executable exists before calling it.
 
-## 11. Thu thập standard output và standard error
+## 11. Collecting Standard Output and Standard Error
 
-Khi chạy công cụ bên ngoài, bạn có thể muốn lưu thông tin chương trình in ra để chẩn đoán hoặc dùng trong bước tiếp theo.
+When running an external tool, you may want to save what the program prints for diagnostics or use in subsequent steps.
 
-### 11.1. Ghi output vào file
+### 11.1. Writing Output to Files
 
 ~~~xml
 <exec executable="compiler"
@@ -689,15 +689,15 @@ Khi chạy công cụ bên ngoài, bạn có thể muốn lưu thông tin chươ
 </exec>
 ~~~
 
-output nhận standard output, còn error nhận standard error. Hãy tạo thư mục log trước khi chạy:
+`output` receives standard output, and `error` receives standard error. Create the log directory before running:
 
 ~~~xml
 <mkdir dir="build/logs"/>
 ~~~
 
-### 11.2. Lưu output vào property
+### 11.2. Storing Output in Properties
 
-Có thể dùng outputproperty và errorproperty:
+You can use `outputproperty` and `errorproperty`:
 
 ~~~xml
 <exec executable="version-tool"
@@ -710,15 +710,15 @@ Có thể dùng outputproperty và errorproperty:
 <echo message="Tool information: ${tool.version.text}"/>
 ~~~
 
-Cách này hữu ích khi output ngắn và cần dùng tiếp trong build. Với output lớn, hãy ghi ra file để tránh đưa nội dung dài vào property và log.
+This is useful when output is short and needed later in the build. For large outputs, write to a file to avoid putting long content into properties and logs.
 
-Standard output và standard error là hai luồng khác nhau. Một số chương trình ghi thông báo tiến độ vào stderr dù thao tác thành công, nên không nên mặc định rằng stderr luôn có nghĩa chương trình thất bại.
+Standard output and standard error are two separate streams. Some programs write progress messages to stderr even when the operation succeeds, so do not assume that stderr always means the program failed.
 
-## 12. Biến môi trường và thư mục làm việc
+## 12. Environment Variables and Working Directory
 
-Một tiến trình con kế thừa môi trường của Ant theo cấu hình mặc định. Bạn có thể bổ sung hoặc ghi đè biến môi trường bằng phần tử env.
+A child process inherits Ant's environment under the default configuration. You can add or override environment variables using `env` elements.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <exec executable="node"
@@ -732,17 +732,17 @@ Ví dụ:
 </exec>
 ~~~
 
-Trong ví dụ, Node chạy trong thư mục project, nhận hai biến môi trường và các đối số được truyền riêng.
+In the example, Node runs in the project directory, receives two environment variables, and gets the arguments passed separately.
 
-Thuộc tính newenvironment ảnh hưởng đến việc kế thừa môi trường hiện tại. Nếu đặt newenvironment="true", tiến trình sử dụng môi trường được khai báo mới thay vì mặc định kế thừa toàn bộ môi trường của Ant. Khi dùng chế độ này, cần khai báo đủ biến môi trường mà công cụ cần, chẳng hạn PATH nếu chương trình phụ thuộc vào các executable khác.
+The `newenvironment` attribute affects inheritance of the current environment. If `newenvironment="true"` is set, the process uses a newly declared environment instead of inheriting Ant's entire environment by default. When using this mode, declare all environment variables the tool needs, such as `PATH` if the program depends on other executables.
 
-Không nên đặt newenvironment="true" nếu bạn chỉ muốn thêm một hoặc hai biến. Mặc định kế thừa môi trường rồi bổ sung các phần tử env thường đơn giản hơn.
+Do not set `newenvironment="true"` if you only want to add one or two variables. Keeping default inheritance and adding `env` elements is usually simpler.
 
-## 13. Xử lý timeout và tiến trình chạy nền
+## 13. Handling Timeouts and Background Processes
 
-### 13.1. Giới hạn thời gian chạy
+### 13.1. Limiting Execution Time
 
-Có thể đặt timeout để tránh build bị treo vô thời hạn:
+You can set `timeout` to prevent the build from hanging indefinitely:
 
 ~~~xml
 <exec executable="integration-test-runner"
@@ -753,15 +753,15 @@ Có thể đặt timeout để tránh build bị treo vô thời hạn:
 </exec>
 ~~~
 
-Giá trị 300000 là 300.000 mili giây, tương đương 5 phút.
+The value `300000` is 300,000 milliseconds, equivalent to 5 minutes.
 
-Chọn timeout dựa trên thời gian chạy bình thường của công cụ và môi trường CI. Timeout quá ngắn có thể làm build thất bại giả; timeout quá dài làm chậm việc phát hiện tiến trình bị treo.
+Choose `timeout` based on the tool's normal execution time and the CI environment. Too short a timeout can cause false build failures; too long a timeout delays detecting a hung process.
 
-### 13.2. spawn chạy tiến trình tách khỏi Ant
+### 13.2. spawn Runs a Process Detached from Ant
 
-Thuộc tính spawn="true" yêu cầu Ant khởi chạy tiến trình theo cách không chờ tiến trình hoàn tất như thông thường. Cách này phù hợp với một số chương trình nền cần tiếp tục chạy sau khi Ant chuyển sang bước khác.
+The `spawn="true"` attribute tells Ant to launch the process in a way that does not wait for the process to finish normally. This fits certain background programs that need to keep running after Ant moves on to the next step.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <exec executable="local-server"
@@ -771,70 +771,70 @@ Ví dụ:
 </exec>
 ~~~
 
-Khi dùng spawn, Ant không thể theo dõi kết quả hoàn tất theo cách thông thường. Không nên dùng spawn cho compiler, test runner hoặc công cụ đóng gói mà target tiếp theo cần biết chắc tiến trình đã hoàn thành.
+When using `spawn`, Ant cannot monitor completion results in the normal way. Do not use `spawn` for compilers, test runners, or packaging tools where the next target needs to know for sure that the process has completed.
 
-Nếu cần khởi chạy server cho integration test, phải có cách chờ server sẵn sàng và dừng server sau khi test. Chỉ đặt spawn rồi chạy test ngay có thể dẫn đến lỗi do server chưa khởi động xong.
+If you need to launch a server for integration tests, there must be a way to wait for the server to become ready and stop the server after tests finish. Simply setting `spawn` and immediately running tests can fail because the server has not finished starting up.
 
-## 14. Các lỗi tách đối số thường gặp
+## 14. Common Argument-Splitting Pitfalls
 
-### 14.1. Một giá trị bị tách thành nhiều đối số
+### 14.1. A Single Value Gets Split into Multiple Arguments
 
-Nguyên nhân: dùng line với chuỗi có khoảng trắng mà không nhóm các từ theo đúng cú pháp.
+Cause: using `line` with a string containing spaces without grouping words according to proper syntax.
 
-Cách khắc phục: dùng một arg value cho mỗi đối số cần truyền.
+Fix: use one `arg value` per argument to pass.
 
-### 14.2. Đường dẫn chứa khoảng trắng bị hiểu sai
+### 14.2. Paths Containing Spaces Are Misinterpreted
 
-Nguyên nhân: ghép đường dẫn vào một chuỗi command line và để parser tách theo dấu cách.
+Cause: embedding the path in a command-line string and letting the parser split on spaces.
 
-Cách khắc phục:
+Fix:
 
 ~~~xml
 <arg value="${output.file}"/>
 ~~~
 
-Không cần tự nối dấu nháy kép vào giá trị.
+Do not manually append double quotes to the value.
 
-### 14.3. Đưa cả đối số vào executable
+### 14.3. Putting Arguments into executable
 
-Nguyên nhân: viết executable thành tool --option value.
+Cause: writing `executable` as `tool --option value`.
 
-Cách khắc phục: chỉ đặt tên chương trình trong executable, sau đó khai báo từng đối số bằng arg.
+Fix: put only the program name in `executable`, then declare each argument with `arg`.
 
-### 14.4. Nhầm cú pháp XML với cú pháp shell
+### 14.4. Confusing XML Syntax with Shell Syntax
 
-Nguyên nhân: cho rằng &amp;, dấu nháy hoặc dấu > trong XML có cùng ý nghĩa với shell.
+Cause: assuming `&amp;`, quotes, or `>` in XML have the same meaning as in a shell.
 
-Cách khắc phục: escape XML để build file hợp lệ; chỉ gọi shell khi thật sự cần shell diễn giải toán tử.
+Fix: escape XML to keep the build file valid; only invoke a shell when you genuinely need the shell to interpret operators.
 
-### 14.5. Dùng wildcard nhưng mong shell tự mở rộng
+### 14.5. Using Wildcards Expecting the Shell to Expand Them
 
-Khi gọi trực tiếp executable, chuỗi *.jar thường được truyền nguyên vẹn cho chương trình. Shell không tự mở rộng wildcard nếu Ant không gọi shell.
+When invoking an executable directly, a string like `*.jar` is usually passed verbatim to the program. The shell does not automatically expand wildcards if Ant does not invoke a shell.
 
-Nếu muốn truyền danh sách file cụ thể, hãy dùng fileset hoặc path để Ant xác định danh sách, rồi xây dựng đối số theo định dạng mà công cụ đích yêu cầu.
+If you want to pass a specific list of files, use `fileset` or `path` so Ant resolves the list, then build arguments in the format expected by the target tool.
 
-### 14.6. Lệnh chạy được trên máy phát triển nhưng thất bại trên CI
+### 14.6. Command Works Locally but Fails in CI
 
-Một số nguyên nhân:
+Possible causes:
 
-- executable không nằm trong PATH của CI.
-- Đường dẫn tương đối được tính từ thư mục làm việc khác.
-- Tên file hoặc thư mục có khoảng trắng.
-- Công cụ phụ thuộc biến môi trường chưa được thiết lập.
-- Dấu phân cách path khác nhau giữa Windows và Unix.
-- Phiên bản công cụ trên CI khác với máy phát triển.
+- `executable` is not on CI's `PATH`.
+- Relative paths are resolved from a different working directory.
+- File or directory names contain spaces.
+- The tool depends on an unset environment variable.
+- Path separators differ between Windows and Unix.
+- Tool version in CI differs from the developer's machine.
 
-Hãy dùng property location cho đường dẫn quan trọng, đặt dir rõ ràng và kiểm tra executable trong môi trường CI.
+Use `location` properties for important paths, set `dir` explicitly, and verify the executable in the CI environment.
 
-### 14.7. Dùng sai mã thoát
+### 14.7. Misinterpreting Exit Codes
 
-Một số chương trình dùng mã thoát khác 0 cho kết quả như không có thay đổi hoặc không tìm thấy. Nếu failonerror="true", Ant sẽ xem đó là lỗi build.
+Some programs use non-zero exit codes for results like "no changes" or "not found". If `failonerror="true"`, Ant will treat that as a build error.
 
-Hãy đọc tài liệu của chương trình để hiểu mã thoát. Nếu mã khác 0 là trạng thái hợp lệ, dùng resultproperty và kiểm tra rõ từng trường hợp.
+Read the program's documentation to understand exit codes. If a non-zero code is a valid status, use `resultproperty` and inspect each case explicitly.
 
-## 15. Mẫu build file thực tế
+## 15. Practical Build File Pattern
 
-Ví dụ sau kết hợp executable, đối số có khoảng trắng, path reference, output, mã thoát và dependency giữa các target.
+The following example combines `executable`, arguments with spaces, a path reference, output, exit codes, and target dependencies.
 
 ~~~xml
 <project name="external-command-build" default="verify" basedir=".">
@@ -890,7 +890,7 @@ Ví dụ sau kết hợp executable, đối số có khoảng trắng, path refe
 </project>
 ~~~
 
-Luồng xử lý:
+Execution flow:
 
 ~~~text
 prepare
@@ -902,44 +902,43 @@ run-report
 verify
 ~~~
 
-Target prepare tạo thư mục đầu ra. Target run-report gọi chương trình bên ngoài với các đối số riêng biệt và ghi log. Target verify kiểm tra file báo cáo đã được tạo.
+Target `prepare` creates output directories. Target `run-report` calls the external program with separate arguments and records logs. Target `verify` checks that the report file was created.
 
-Các đường dẫn chứa dấu cách vẫn là một đối số nhờ arg file. Classpath được ghép theo quy tắc path của hệ điều hành bằng pathref. Nếu công cụ báo lỗi hoặc trả mã thoát khác 0, Ant dừng ở target run-report.
+Paths containing spaces remain single arguments thanks to `arg file`. The classpath is joined according to the operating system's path rules via `pathref`. If the tool reports an error or returns a non-zero exit code, Ant stops at the `run-report` target.
 
-Các đường dẫn JAR và executable trong ví dụ chỉ là cấu trúc minh họa. Hãy thay bằng vị trí công cụ thực tế của dự án.
+The JAR and executable paths in this example are illustrative structures. Replace them with your project's actual tool locations.
 
-## 16. Quy trình lựa chọn cách truyền đối số
+## 16. Workflow for Choosing How to Pass Arguments
 
-Khi viết một task exec, có thể làm theo trình tự:
+When writing an `exec` task, you can follow this sequence:
 
-1. Xác định chính xác executable cần chạy.
-2. Đặt executable riêng trong thuộc tính executable.
-3. Liệt kê các đối số theo đúng thứ tự mà chương trình yêu cầu.
-4. Dùng một arg value cho mỗi đối số.
-5. Dùng arg file cho đường dẫn file hoặc arg pathref cho danh sách path.
-6. Dùng property location cho đường dẫn cần ổn định và tránh phụ thuộc thư mục hiện tại.
-7. Đặt dir nếu chương trình cần chạy trong một thư mục cụ thể.
-8. Chọn failonerror hoặc resultproperty theo ý nghĩa mã thoát của chương trình.
-9. Chỉ gọi shell nếu cần pipe, redirect hoặc tính năng shell khác.
-10. Nếu dùng shell, truyền chuỗi lệnh như một đối số riêng cho shell và tránh ghép dữ liệu không tin cậy vào chuỗi đó.
-11. Chạy build trên hệ điều hành mục tiêu để xác nhận executable, đường dẫn, biến môi trường và quy tắc phân tách path.
+1. Identify the exact executable to run.
+2. Put only the executable in the `executable` attribute.
+3. List arguments in the exact order required by the program.
+4. Use one `arg value` for each argument.
+5. Use `arg file` for file paths or `arg pathref` for path lists.
+6. Use `location` properties for stable paths and to avoid depending on the current directory.
+7. Set `dir` if the program needs to run in a specific directory.
+8. Choose `failonerror` or `resultproperty` according to the meaning of the program's exit codes.
+9. Only invoke a shell if pipes, redirects, or other shell features are needed.
+10. If using a shell, pass the command string as a single separate argument to the shell and avoid concatenating untrusted data into that string.
+11. Run the build on the target operating system to verify executable, paths, environment variables, and path-splitting rules.
 
-Điểm quan trọng nhất là giữ ranh giới giữa executable và từng argument rõ ràng trong build file. Khi cấu hình được biểu diễn thành các phần tử XML riêng, bạn có thể đọc, sửa và chẩn đoán lệnh mà không phải tự phân tích một chuỗi command line dài.
+The most important point is keeping a clear boundary between `executable` and each `argument` in the build file. When configuration is represented as separate XML elements, you can read, edit, and diagnose commands without manually parsing a long command-line string.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-- Task exec chạy một chương trình bên ngoài Ant.
-- executable chỉ chứa tên hoặc đường dẫn chương trình, còn đối số được khai báo riêng.
-- Mỗi arg value truyền một đối số duy nhất, kể cả khi giá trị chứa dấu cách.
-- arg line phân tích một chuỗi thành nhiều đối số và dễ gây lỗi khi có nhiều tầng quote; ưu tiên các phần tử arg value.
-- arg file phù hợp với đường dẫn file; arg path và arg pathref truyền danh sách đường dẫn theo quy tắc hệ điều hành.
-- dir đặt thư mục làm việc của tiến trình con.
-- Ant không mặc định dùng shell để diễn giải pipe, redirect, wildcard hoặc toán tử.
-- Ký tự đặc biệt phải được escape đúng ở lớp XML; điều đó không thay thế quy tắc escape của shell.
-- failonerror xử lý mã thoát khác 0; failifexecutionfails xử lý trường hợp không khởi chạy được chương trình.
-- resultproperty, outputproperty và errorproperty giúp thu thập kết quả từ tiến trình.
-- Chỉ dùng spawn khi không cần chờ tiến trình hoàn tất theo luồng thông thường.
-- Khi cần shell, gọi shell rõ ràng và kiểm soát nội dung command string.
+- The `exec` task runs a program external to Ant.
+- `executable` contains only the program's name or path, while arguments are declared separately.
+- Each `arg value` passes a single argument, even when the value contains spaces.
+- `arg line` parses a string into multiple arguments and easily causes errors with multi-layer quoting; prefer `arg value` elements.
+- `arg file` fits file paths; `arg path` and `arg pathref` pass path lists using operating system rules.
+- `dir` sets the working directory of the child process.
+- Ant does not use a shell by default to interpret pipes, redirects, wildcards, or operators.
+- Special characters must be properly escaped at the XML layer; that does not replace shell escaping rules.
+- `failonerror` handles non-zero exit codes; `failifexecutionfails` handles inability to launch the program.
+- `resultproperty`, `outputproperty`, and `errorproperty` help collect results from the process.
+- Only use `spawn` when you do not need to wait for the process to complete in the normal flow.
+- When a shell is required, invoke the shell explicitly and control the command string's contents.
 
-Khi truyền đối số bằng các phần tử arg riêng, build file Ant sẽ ít gặp lỗi do tách chuỗi, xử lý đường dẫn có khoảng trắng ổn định hơn và dễ chạy nhất quán giữa máy phát triển với môi trường CI.
-
+When passing arguments via separate `arg` elements, Ant build files suffer fewer string-splitting bugs, handle paths with spaces reliably, and run consistently between developer machines and CI environments.

@@ -1,15 +1,15 @@
-# Khai báo yêu cầu phân giải phụ thuộc của goal trong Maven
+# Declaring Goal Dependency Resolution Requirements in Maven
 
-## 1. Bài toán: goal của Maven plugin cần những dependency nào?
+## 1. The Problem: Which Dependencies Does a Maven Plugin Goal Need?
 
-Bạn đang viết một Maven plugin có hai goal:
+You are writing a Maven plugin with two goals:
 
-- `collect-graph`: phân tích danh sách tọa độ `groupId:artifactId:version` và các dependencies bắc cầu của một project, **không cần mở nội dung JAR**.
-- `list-runtime-files`: kiểm tra các file dependency JAR mà ứng dụng cần lúc chạy, nên phải có đường dẫn artifact thực sự.
+- `collect-graph`: analyzes the list of `groupId:artifactId:version` coordinates and transitive dependencies of a project, **without needing to open JAR contents**.
+- `list-runtime-files`: inspects the dependency JAR files that the application needs at runtime, so it must have the actual artifact file paths.
 
-Cả hai goal đều sử dụng `MavenProject`, nhưng chúng cần Maven chuẩn bị dữ liệu theo **hai mức khác nhau**. Nếu không khai báo, một goal có thể nhìn thấy đồ thị chưa đủ hoặc nhận `Artifact#getFile() == null`. Nếu khai quá rộng, Maven phải tải nhiều artifact ngoài nhu cầu, gây chậm, khó hoạt động offline hoặc thất bại ở phase sớm.
+Both goals use `MavenProject`, yet they need Maven to prepare data at **two different levels**. If undeclared, a goal may see an incomplete graph or receive `Artifact#getFile() == null`. If declared too broadly, Maven must download unneeded artifacts, causing slowdowns, breaking offline usage, or failing in an early phase.
 
-Maven cho phép tác giả plugin mô tả nhu cầu ngay trong `@Mojo`:
+Maven lets plugin authors express this requirement directly in `@Mojo`:
 
 ```java
 @Mojo(
@@ -18,7 +18,7 @@ Maven cho phép tác giả plugin mô tả nhu cầu ngay trong `@Mojo`:
 )
 ```
 
-và:
+and:
 
 ```java
 @Mojo(
@@ -27,42 +27,42 @@ và:
 )
 ```
 
-Ý nghĩa quan trọng:
+Key distinction:
 
-> **Collection** dựng thông tin về dependency graph và tọa độ artifacts; **resolution** còn cố tìm/tải nội dung artifacts để goal có thể sử dụng files. Phải khai báo đúng yêu cầu ở cấp **Mojo/goal**, không phải chỉ ở POM dependency của plugin.
+> **Collection** builds information about the dependency graph and artifact coordinates; **resolution** also attempts to locate/download the artifact files so the goal can use those files. Requirements must be declared at the **Mojo/goal** level, not just in the plugin's POM dependencies.
 
-Bài thuộc nhóm **Mở rộng Maven**. Ví dụ được viết theo **Maven 3.9.x**, **Java 17** và **Maven Plugin Tools 3.16.0**, đối chiếu với hướng dẫn phát triển plugin của Apache Maven năm 2026. Đây là kiến thức dành cho **người phát triển Maven plugin**, không chỉ người cấu hình dependency của một ứng dụng.
+This lesson belongs to **Extending Maven**. Examples are written for **Maven 3.9.x**, **Java 17**, and **Maven Plugin Tools 3.16.0**, aligned with Apache Maven plugin development guidelines in 2026. This material is for **Maven plugin developers**, not only users configuring application dependencies.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài, bạn có thể:
-1. Phân biệt dependency graph collection và artifact file resolution.
-2. Khai báo `requiresDependencyCollection`, `requiresDependencyResolution` bằng `@Mojo` và `ResolutionScope`.
-3. Biết mỗi enum scope tương ứng những loại dependencies nào trong Maven 3.
-4. Hiểu tại sao `@Mojo` không tự buộc một goal chạy ở lifecycle phase.
-5. Biết cách lấy dependencies qua `MavenProject#getArtifacts()`, và kiểm `Artifact#getFile()` an toàn.
-6. Phân biệt dependencies của **project đang được build** với dependencies của **chính Maven plugin**.
-7. Tạo được plugin Java 17 thực tế có hai goal và descriptor `META-INF/maven/plugin.xml`.
-8. Tạo consumer project có compile/runtime/test dependencies và so sánh outputs.
-9. Hiểu vì sao Maven có thể báo resolution error **trước khi** gọi `execute()`.
-10. Tránh phân giải phạm vi quá rộng ở phase sớm hoặc trên reactor multi-module chưa build.
-11. Kiểm descriptor và debug bằng Maven Help Plugin, Maven Dependency Plugin và logs.
-12. Viết tests/integration checks để bảo đảm scope và file requirements đúng.
+After this lesson, you will be able to:
+1. Distinguish dependency graph collection from artifact file resolution.
+2. Declare `requiresDependencyCollection` and `requiresDependencyResolution` using `@Mojo` and `ResolutionScope`.
+3. Know which dependency scopes each enum constant covers in Maven 3.
+4. Understand why `@Mojo` does not automatically force a goal to run in a lifecycle phase.
+5. Retrieve dependencies via `MavenProject#getArtifacts()` and safely check `Artifact#getFile()`.
+6. Distinguish dependencies of the **project being built** from dependencies of the **Maven plugin itself**.
+7. Build a real Java 17 plugin with two goals and a `META-INF/maven/plugin.xml` descriptor.
+8. Create a consumer project with compile/runtime/test dependencies and compare outputs.
+9. Understand why Maven can report a resolution error **before** invoking `execute()`.
+10. Avoid overly broad scope resolution in early phases or across unbuilt multi-module reactors.
+11. Inspect descriptors and debug with the Maven Help Plugin, Maven Dependency Plugin, and logs.
+12. Write tests/integration checks to verify scope and file requirements are accurate.
 
-## 2. Collection và resolution: khác nhau ngay từ trách nhiệm của Maven
+## 2. Collection vs. Resolution: Differing in Maven's Responsibility
 
-### 2.1. Dependency collection là gì?
+### 2.1. What Is Dependency Collection?
 
-Một Maven dependency có ít nhất những đặc điểm như:
-- groupId, artifactId, version;
-- extension/type và classifier nếu có;
-- scope như compile, runtime, test, provided, system;
-- metadata từ POM, dependencyManagement, exclusions và optional;
-- quan hệ bắc cầu trong dependency graph.
+A Maven dependency has at least attributes such as:
+- `groupId`, `artifactId`, `version`;
+- extension/type and classifier if any;
+- scope such as `compile`, `runtime`, `test`, `provided`, `system`;
+- metadata from POMs, `dependencyManagement`, exclusions, and `optional`;
+- transitive relationships in the dependency graph.
 
-Để **collect**, Maven Resolver đọc project model và các POM/metadata cần thiết, chọn versions, áp dụng mediation/filters và dựng tập dependencies. Nó có thể phải truy cập repository để lấy **POM descriptors và metadata**, nhưng **không bắt buộc tải file JAR thực thi**.
+To **collect**, Maven Resolver reads the project model and necessary POMs/metadata, selects versions, applies mediation/filters, and constructs the dependency set. It may contact repositories for **POM descriptors and metadata**, but **is not required to download executable JAR files**.
 
-Ví dụ:
+Example:
 
 ```text
 app:1.0
@@ -74,11 +74,11 @@ app:1.0
     └── junit-jupiter-engine
 ```
 
-Đây là **sơ đồ rút gọn**, không phải toàn bộ graph đã được Maven giải quyết: JUnit còn các transitive components khác và versions phụ thuộc POM/mediation. Nếu goal chỉ cần in tọa độ, việc tải mọi JAR là không cần thiết.
+This is an **abbreviated diagram**, not the entire graph resolved by Maven: JUnit has additional transitive components and versions depend on POM/mediation. If a goal only prints coordinates, downloading every JAR is unnecessary.
 
-### 2.2. Dependency resolution là gì?
+### 2.2. What Is Dependency Resolution?
 
-**Resolve** đi xa hơn collection: Maven phải làm cho những artifacts thuộc scope yêu cầu có các nội dung files tương ứng, ví dụ `commons-lang3-3.14.0.jar` trong local repository. Với MavenProject, `Artifact#getFile()` có thể chỉ tới file/directory đã được phân giải.
+**Resolve** goes further than collection: Maven must make the actual files corresponding to artifacts in the requested scope available, e.g., `commons-lang3-3.14.0.jar` in the local repository. On `MavenProject`, `Artifact#getFile()` can point to the resolved file/directory.
 
 ```text
 project POM + dependency graph
@@ -96,44 +96,44 @@ project POM + dependency graph
        actual artifact files
 ```
 
-Resolution có thể yêu cầu Maven tải artifacts, kiểm repository/mirror, xác nhận checksum theo policy, ghi local cache, hoặc sử dụng reactor outputs. Nếu artifact bị thiếu và Maven không thể tải nó, goal có thể **không được gọi**.
+Resolution may require Maven to download artifacts, check repositories/mirrors, verify checksums per policy, populate the local cache, or use reactor outputs. If an artifact is missing and Maven cannot fetch it, the goal may **never be invoked**.
 
-### 2.3. Bảng so sánh
+### 2.3. Comparison Table
 
-| Đặc tính | `requiresDependencyCollection` | `requiresDependencyResolution` |
+| Property | `requiresDependencyCollection` | `requiresDependencyResolution` |
 | --- | --- | --- |
-| Mục tiêu | Biết những dependencies/transitive coordinates nào tồn tại | Có files thực tế của dependencies thuộc scope |
-| Đọc POM và metadata | Có thể cần | Có thể cần |
-| Tải JAR dependencies | Không được yêu cầu chỉ bởi collection | Có thể cần nếu local cache chưa có |
-| `Artifact#getFile()` | Có thể `null` | Thường có file/dir thích hợp khi resolution thành công |
-| Dùng cho | License list theo tọa độ, inventory/graph, phân tích phiên bản | Copy/extract JAR, bytecode scan, mở artifact files |
-| Ưu điểm | Ít tải binary hơn; phù hợp một số phase sớm | Goal có thể làm việc với contents của artifact |
-| Giới hạn | Không được giả định files sẵn | Có thể fail/chậm nếu thiếu artifact |
-| Kiểu khai báo | `@Mojo(requiresDependencyCollection = ...)` | `@Mojo(requiresDependencyResolution = ...)` |
+| Purpose | Know which dependencies/transitive coordinates exist | Have actual files for dependencies in scope |
+| Reads POMs and metadata | May be needed | May be needed |
+| Downloads dependency JARs | Not required by collection alone | May be needed if absent from local cache |
+| `Artifact#getFile()` | May be `null` | Usually has an appropriate file/dir when resolution succeeds |
+| Use cases | Coordinate-based license lists, inventory/graph, version analysis | Copy/extract JARs, bytecode scanning, opening artifact files |
+| Advantage | Fewer binary downloads; suitable for some early phases | Goal can operate on artifact contents |
+| Limitation | Must not assume files are present | May fail/slow down if artifacts are missing |
+| Declaration syntax | `@Mojo(requiresDependencyCollection = ...)` | `@Mojo(requiresDependencyResolution = ...)` |
 
-**Điểm dễ nhầm:** collection **không có nghĩa offline**. Nếu POM của transitive dependency chưa được cache, Maven vẫn có thể liên hệ remote repository để lấy POM/metadata. Khác biệt chỉ là nó **không yêu cầu tải binary JAR** cho mọi dependency.
+**Common misconception:** collection **does not mean offline**. If a transitive dependency's POM is not yet cached, Maven may still contact a remote repository to fetch POMs/metadata. The only difference is that it **does not require downloading binary JARs** for every dependency.
 
-### 2.4. Collection-only vẫn có thể nhìn thấy file
+### 2.4. Collection-Only May Still See Files
 
-Nếu trước đó một phase/goal khác đã phân giải dependency, trong một lần chạy Maven có thể đã có file trong local cache và các `Artifact` có thể trỏ tới file. Vì vậy kết luận đúng là **file không được bảo đảm**, không phải “mọi `getFile()` luôn `null` khi dùng collection”.
+If an earlier phase or goal already resolved dependencies, a single Maven run may already have files in the local cache and `Artifact` objects may point to them. Thus the accurate statement is that **files are not guaranteed**, not "every `getFile()` is always `null` under collection."
 
-Để viết plugin chắc chắn:
-- nếu chỉ in tọa độ: **không cần gọi `getFile()`**;
-- nếu phải đọc contents: **khai `requiresDependencyResolution` phù hợp**;
-- nếu đọc path tùy điều kiện: kiểm `null`/`exists()`, và xử lý lỗi có thông điệp rõ.
+To write reliable plugins:
+- if you only print coordinates: **do not call `getFile()`**;
+- if you must read contents: **declare an appropriate `requiresDependencyResolution`**;
+- if you inspect paths conditionally: check `null`/`exists()`, and fail with a clear error message.
 
-## 3. Cấu hình ở cấp Mojo: Annotation, Descriptor và Maven Core
+## 3. Mojo-Level Configuration: Annotations, Descriptor, and Maven Core
 
-### 3.1. @Mojo
+### 3.1. `@Mojo`
 
-Apache Maven Plugin Tools cung cấp annotation:
+Apache Maven Plugin Tools provides the annotations:
 
 ```java
 import org.apache.maven.plugins.annotations.Mojo;
 import org.apache.maven.plugins.annotations.ResolutionScope;
 ```
 
-Ví dụ:
+Example:
 
 ```java
 @Mojo(
@@ -146,11 +146,11 @@ public final class InspectMojo extends AbstractMojo {
 }
 ```
 
-Trong lúc build Maven plugin, `maven-plugin-plugin` đọc annotations và tạo descriptor `META-INF/maven/plugin.xml` trong plugin JAR. **Maven sử dụng descriptor để biết yêu cầu của goal trước khi gọi mã Java**.
+During the Maven plugin build, `maven-plugin-plugin` reads annotations and generates the descriptor `META-INF/maven/plugin.xml` inside the plugin JAR. **Maven uses this descriptor to know the goal's requirements before calling Java code**.
 
-`@Mojo` là metadata khai báo, không phải một lời gọi API tải dependencies bên trong `execute()`.
+`@Mojo` is declarative metadata, not an API call that downloads dependencies inside `execute()`.
 
-### 3.2. requiresDependencyResolution
+### 3.2. `requiresDependencyResolution`
 
 ```java
 @Mojo(
@@ -159,11 +159,11 @@ Trong lúc build Maven plugin, `maven-plugin-plugin` đọc annotations và tạ
 )
 ```
 
-Đánh dấu rằng khi goal bắt đầu, Maven cần phân giải dependencies thuộc runtime classpath scope. Các JAR cần tải (nếu chưa có) được chuẩn bị **trước** khi mã của goal kiểm `Artifact#getFile()`.
+Signals that before the goal starts, Maven must resolve dependencies belonging to the runtime classpath scope. Required JARs (if not already present) are prepared **before** the goal's code checks `Artifact#getFile()`.
 
-Đừng chọn `ResolutionScope.TEST` chỉ vì nó “bao trùm tất cả”. Với goal runtime-only, `TEST` có thể buộc tải JUnit/Surefire-related **project test dependencies** dù không liên quan mục tiêu, gây chậm và tăng nguy cơ lỗi repo.
+Do not pick `ResolutionScope.TEST` just because it "covers everything." For a runtime-only goal, `TEST` can force downloading JUnit/Surefire-related **project test dependencies** unrelated to the task, slowing builds and increasing repository failure surface.
 
-### 3.3. requiresDependencyCollection
+### 3.3. `requiresDependencyCollection`
 
 ```java
 @Mojo(
@@ -172,24 +172,24 @@ Trong lúc build Maven plugin, `maven-plugin-plugin` đọc annotations và tạ
 )
 ```
 
-Chọn khi goal cần thông tin **toàn bộ tập dependencies của test classpath**, nhưng không mở file JAR. Đây là lựa chọn tự nhiên cho một goal in tọa độ hoặc phân tích dependency scopes.
+Choose this when the goal needs information on **the entire test-classpath dependency set**, without opening JAR files. It is the natural choice for a goal printing coordinates or analyzing dependency scopes.
 
-### 3.4. Nếu không khai báo thì sao?
+### 3.4. What If Undeclared?
 
-Với Java annotation `@Mojo` trong Maven Plugin Tools 3.16.0, mặc định:
+With the Java `@Mojo` annotation in Maven Plugin Tools 3.16.0, the defaults are:
 
 ```text
 requiresDependencyResolution = NONE
 requiresDependencyCollection = NONE
 ```
 
-**Chú ý phân biệt tài liệu:** Một số tài liệu plugin descriptor cũ mô tả default của trường descriptor `requiresDependencyResolution` theo cách lịch sử; mặc định **annotation** `@Mojo` hiện hành là `ResolutionScope.NONE`. Khi viết code Java dựa trên annotations, dùng Javadocs đúng version và kiểm **descriptor thực tế** sau khi build, không suy từ bảng doc cũ.
+**Documentation note:** Some older plugin descriptor docs describe the default of the descriptor field `requiresDependencyResolution` differently for historical reasons; the current `@Mojo` **annotation** default is `ResolutionScope.NONE`. When writing Java code with annotations, consult the exact version's Javadocs and inspect the **actual descriptor** after building rather than relying on old doc tables.
 
-Nếu goal chỉ đọc `project.getName()`, `project.getBuild().getDirectory()` hay xử lý config không cần dependencies, **NONE là đúng** và tránh việc Maven làm thêm việc không cần.
+If a goal only reads `project.getName()`, `project.getBuild().getDirectory()`, or processes config without needing dependencies, **`NONE` is right** and avoids unnecessary Maven work.
 
-### 3.5. @Mojo không tự gọi goal theo lifecycle
+### 3.5. `@Mojo` Does Not Automatically Invoke a Goal in the Lifecycle
 
-`@Mojo(defaultPhase = LifecyclePhase.VERIFY)` chỉ đặt **default phase** của goal trong descriptor. Nó **không tự động khiến plugin goal chạy** khi người dùng chỉ thêm plugin vào POM. Muốn chạy theo lifecycle cần execution binding phù hợp:
+`@Mojo(defaultPhase = LifecyclePhase.VERIFY)` only sets the goal's **default phase** in the descriptor. It **does not automatically cause the plugin goal to run** when a user merely adds the plugin to a POM. Running via the lifecycle requires an appropriate execution binding:
 
 ```xml
 <executions>
@@ -203,26 +203,26 @@ Nếu goal chỉ đọc `project.getName()`, `project.getBuild().getDirectory()`
 </executions>
 ```
 
-Đây là **fragment plugin configuration**, cần được đặt dưới `<build><plugins><plugin>` của consumer POM. Đừng copy fragment vào plugin source POM rồi kỳ vọng nó tự áp dụng cho mọi downstream projects.
+This is a **plugin configuration fragment** to place under `<build><plugins><plugin>` in the consumer POM. Do not paste it into the plugin source POM expecting it to apply to every downstream project automatically.
 
-## 4. ResolutionScope: các enum constants cần nhớ
+## 4. `ResolutionScope`: Enum Constants to Remember
 
-Theo `org.apache.maven.plugins.annotations.ResolutionScope` (Plugin Tools 3.16.0):
+Per `org.apache.maven.plugins.annotations.ResolutionScope` (Plugin Tools 3.16.0):
 
-| Enum | Descriptor value | Dependencies được yêu cầu trong Maven 3 |
+| Enum | Descriptor Value | Dependencies Requested in Maven 3 |
 | --- | --- | --- |
-| `NONE` | Không yêu cầu | Không yêu cầu collection/resolution |
-| `COMPILE` | `compile` | compile + system + provided |
-| `RUNTIME` | `runtime` | compile + runtime |
-| `TEST` | `test` | compile + system + provided + runtime + test |
-| `COMPILE_PLUS_RUNTIME` | `compile+runtime` | compile + system + provided + runtime |
-| `RUNTIME_PLUS_SYSTEM` | `runtime+system` | compile + system + runtime |
+| `NONE` | Not requested | No collection/resolution requested |
+| `COMPILE` | `compile` | `compile` + `system` + `provided` |
+| `RUNTIME` | `runtime` | `compile` + `runtime` |
+| `TEST` | `test` | `compile` + `system` + `provided` + `runtime` + `test` |
+| `COMPILE_PLUS_RUNTIME` | `compile+runtime` | `compile` + `system` + `provided` + `runtime` |
+| `RUNTIME_PLUS_SYSTEM` | `runtime+system` | `compile` + `system` + `runtime` |
 
-**COMPILE_PLUS_RUNTIME và RUNTIME_PLUS_SYSTEM** được ghi trong Javadocs là các kết hợp đặc thù Maven 3. Khi thiết kế plugin dùng cả Maven 3 và 4, cần kiểm API/compatibility docs của runtime Maven 4, không mặc định copy enum behavior từ Maven 3.
+**`COMPILE_PLUS_RUNTIME` and `RUNTIME_PLUS_SYSTEM`** are documented in Javadocs as Maven 3–specific combinations. When designing plugins targeting both Maven 3 and 4, check Maven 4 runtime API/compatibility docs instead of blindly copying enum behavior from Maven 3.
 
-### 4.1. Phân biệt ngưỡng scope với scope của một dependency
+### 4.1. Scope Threshold vs. a Single Dependency's Scope
 
-Trong consumer POM:
+In a consumer POM:
 
 ```xml
 <dependency>
@@ -233,31 +233,31 @@ Trong consumer POM:
 </dependency>
 ```
 
-`<scope>runtime</scope>` là cách người dùng khai **scope của một dependency**. Còn `ResolutionScope.RUNTIME` trong `@Mojo` là yêu cầu của **goal đối với tập dependencies cần chuẩn bị**.
+`<scope>runtime</scope>` declares **a single dependency's scope**. In contrast, `ResolutionScope.RUNTIME` in `@Mojo` specifies the **goal's requirement for the set of dependencies to prepare**.
 
-Cả hai có liên hệ nhưng **không phải cùng một cấu hình**. Đặt `@Mojo(...RUNTIME)` không sửa `scope` trong POM. Và filter thủ công trong `execute()` không khiến Maven biết phải resolve những JAR chưa có.
+They are related but **not the same configuration**. Setting `@Mojo(...RUNTIME)` does not rewrite `<scope>` in the POM. And manually filtering inside `execute()` does not tell Maven to resolve missing JARs beforehand.
 
-### 4.2. COMPILE không tự bao gồm runtime
+### 4.2. `COMPILE` Does Not Automatically Include `runtime`
 
-Tên enum dễ đánh lừa. Theo Maven Plugin Tools:
+The enum name can mislead. Per Maven Plugin Tools:
 
-- `COMPILE` = compile + system + provided.
-- `RUNTIME` = compile + runtime.
-- `TEST` = mọi nhóm chính.
+- `COMPILE` = `compile` + `system` + `provided`.
+- `RUNTIME` = `compile` + `runtime`.
+- `TEST` = all main groups.
 
-Nếu plugin cần compile dependencies và cả runtime-only artifacts nhưng **không cần test**, hãy cân nhắc `COMPILE_PLUS_RUNTIME` trên Maven 3. Nếu plugin chỉ cần classpath của ứng dụng khi chạy, `RUNTIME` thường thích hợp hơn.
+If a plugin needs compile dependencies plus runtime-only artifacts **without test**, consider `COMPILE_PLUS_RUNTIME` on Maven 3. If it only needs the application's execution classpath, `RUNTIME` is usually more appropriate.
 
-### 4.3. TEST không có nghĩa chỉ lấy dependencies scope test
+### 4.3. `TEST` Does Not Mean "Only `test`-Scoped Dependencies"
 
-`ResolutionScope.TEST` yêu cầu tập dependencies đủ cho **test classpath**, nên bao gồm compile/runtime/provided/system lẫn test. Một goal dùng `TEST` có thể làm tăng download chi phí đáng kể so với `RUNTIME`. Đừng nhầm `TEST` là bộ lọc chỉ lấy artifacts có `<scope>test</scope>`.
+`ResolutionScope.TEST` requests the dependency set sufficient for the **test classpath**, so it includes `compile`, `runtime`, `provided`, `system`, and `test`. A goal using `TEST` can add significant download overhead compared to `RUNTIME`. Do not mistake `TEST` for a filter returning only artifacts with `<scope>test</scope>`.
 
-## 5. Project thực hành: Maven plugin có hai goal độc lập
+## 5. Hands-On Project: A Maven Plugin with Two Independent Goals
 
-Chúng ta tạo một plugin thật với packaging `maven-plugin` và một consumer project riêng. Bài ví dụ **có thể build/install/run** trên Maven 3.9.16, JDK 17 và có khả năng tải dependencies từ Maven Central (hoặc mirror được cấu hình).
+We create a real plugin with `maven-plugin` packaging and a separate consumer project. This example **can be built/installed/run** on Maven 3.9.16 and JDK 17 with access to Maven Central (or a configured mirror).
 
-Project name dùng dạng `scope-inspector-maven-plugin` theo convention không chiếm tiền tố `maven-...-plugin` dành cho plugins chính thức của Apache Maven.
+The project name uses `scope-inspector-maven-plugin` per the convention of not claiming the `maven-...-plugin` prefix reserved for official Apache Maven plugins.
 
-### 5.1. Cấu trúc dự án
+### 5.1. Project Structure
 
 ```text
 maven-goal-resolution-lab/
@@ -272,9 +272,9 @@ maven-goal-resolution-lab/
     └── src/test/java/dev/example/consumer/ConsumerMainTest.java
 ```
 
-Đây là hai Maven projects **độc lập**, không phải một reactor Maven multi-module; mục đích là tách việc **biên dịch plugin** và **sử dụng plugin**. Ta chạy `mvn install` cho plugin rồi chạy Maven CLI với full plugin coordinates trong consumer.
+These are two **independent** Maven projects, not a multi-module Maven reactor; the goal is to separate **building the plugin** from **consuming the plugin**. We run `mvn install` on the plugin and then invoke Maven CLI with full plugin coordinates in the consumer.
 
-### 5.2. POM của Maven plugin (đầy đủ)
+### 5.2. Maven Plugin POM (Complete)
 
 File `scope-inspector-maven-plugin/pom.xml`:
 
@@ -344,22 +344,22 @@ File `scope-inspector-maven-plugin/pom.xml`:
 </project>
 ```
 
-**Giải thích POM plugin:**
+**Plugin POM explanation:**
 
-- `<packaging>maven-plugin</packaging>` kích hoạt lifecycle thích hợp để tạo Maven plugin descriptor.
-- `maven-plugin-api` cung cấp `AbstractMojo`, `MojoExecutionException`, logger.
-- `maven-core` cung cấp `MavenProject`. Ví dụ truy cập artifact model qua `org.apache.maven.artifact.Artifact`.
-- `maven-plugin-annotations` cung cấp `@Mojo`, `@Parameter`, `ResolutionScope`.
-- Cả API/Core/Annotations đều `provided` vì Maven host cung cấp runtime API; không bundle một bản Maven Core mới vào plugin JAR một cách không cần thiết.
-- `maven-plugin-plugin:3.16.0` sinh `META-INF/maven/plugin.xml` từ annotations; không cần tự viết descriptor.
-- `goalPrefix=scope-inspector` thuận lợi khi dùng short plugin prefix; bài sử dụng **full coordinates** để tránh ambiguity.
-- `maven.compiler.release=17` nghĩa là plugin này yêu cầu Java runtime tương thích Java 17; không cam kết chạy trên Java 8/11.
-- `maven-api.version=3.9.16` ghim theo Maven 3.9.16. Khi muốn hỗ trợ bản Maven 3 cũ hơn, build/test với **Maven API tối thiểu** và CI matrix phù hợp, tránh vô tình gọi API mới chỉ có trong 3.9.16.
-- `<prerequisites><maven>3.9.0</maven>` dành cho project plugin, không phải convention tùy tiện cho project Java application.
+- `<packaging>maven-plugin</packaging>` activates the lifecycle needed to generate the Maven plugin descriptor.
+- `maven-plugin-api` provides `AbstractMojo`, `MojoExecutionException`, logger.
+- `maven-core` provides `MavenProject`. The example accesses artifact models via `org.apache.maven.artifact.Artifact`.
+- `maven-plugin-annotations` provides `@Mojo`, `@Parameter`, `ResolutionScope`.
+- API/Core/Annotations are all `provided` because the Maven host supplies the runtime APIs; do not unnecessarily bundle another copy of Maven Core inside the plugin JAR.
+- `maven-plugin-plugin:3.16.0` generates `META-INF/maven/plugin.xml` from annotations; no need to hand-write the descriptor.
+- `goalPrefix=scope-inspector` helps when using a short plugin prefix; this lesson uses **full coordinates** to avoid ambiguity.
+- `maven.compiler.release=17` means the plugin requires a Java 17-compatible runtime; it does not promise Java 8/11 support.
+- `maven-api.version=3.9.16` pins against Maven 3.9.16. To support older Maven 3 releases, build/test against the **minimum Maven API** and an appropriate CI matrix, avoiding APIs introduced only in 3.9.16.
+- `<prerequisites><maven>3.9.0</maven>` is for plugin projects, not an arbitrary convention for Java application projects.
 
-### 5.3. CollectGraphMojo.java — thu thập tọa độ, không yêu cầu JAR
+### 5.3. `CollectGraphMojo.java` — Collecting Coordinates Without Requiring JARs
 
-Đường dẫn `scope-inspector-maven-plugin/src/main/java/dev/example/training/plugin/CollectGraphMojo.java`:
+Path `scope-inspector-maven-plugin/src/main/java/dev/example/training/plugin/CollectGraphMojo.java`:
 
 ```java
 package dev.example.training.plugin;
@@ -420,22 +420,22 @@ public final class CollectGraphMojo extends AbstractMojo {
 }
 ```
 
-**Tại sao code này thực hiện đúng ý định?**
+**Why does this code match the intent?**
 
-1. `@Mojo(name = "collect-graph")` đăng ký goal tên `collect-graph`.
-2. `requiresDependencyCollection = ResolutionScope.TEST` yêu cầu collection ở phạm vi đầy đủ cho test classpath.
-3. `@Parameter(defaultValue = "${project}", readonly = true, required = true)` đưa MavenProject hiện tại vào field; nó **không phải annotation cấp dependency scope**.
-4. `project.getArtifacts()` trả tập artifacts tương ứng với phạm vi mà Maven đã chuẩn bị cho goal, bao gồm transitive dependencies đã chọn theo rules Maven.
-5. Sorting theo `Artifact#getId()` để thứ tự log ổn định, vì `Set` không bảo đảm thứ tự hiển thị.
-6. Goal **không gọi `getFile()`**, không đọc JAR, không copy artifact và không yêu cầu resolution.
-7. Kết quả in tên/version/scope thực tế từ Maven, không hard-code số dependencies.
-8. `threadSafe=true` hợp lý ở đây vì goal không ghi trạng thái chia sẻ, không dùng static mutable state và chỉ log dữ liệu MavenProject. Plugin tác động vào filesystem/network sẽ cần review kỹ trước khi tự nhận thread-safe.
+1. `@Mojo(name = "collect-graph")` registers the goal named `collect-graph`.
+2. `requiresDependencyCollection = ResolutionScope.TEST` requests collection across the full test classpath.
+3. `@Parameter(defaultValue = "${project}", readonly = true, required = true)` injects the current `MavenProject` into the field; it is **not a dependency-scope annotation**.
+4. `project.getArtifacts()` returns the set of artifacts Maven prepared for the goal, including transitive dependencies selected by Maven rules.
+5. Sorting by `Artifact#getId()` keeps log order deterministic, since `Set` does not guarantee display order.
+6. The goal **does not call `getFile()`**, read JARs, copy artifacts, or request resolution.
+7. Output prints actual names/versions/scopes from Maven without hardcoding dependency counts.
+8. `threadSafe=true` is valid here because the goal writes no shared state, uses no static mutable state, and only logs `MavenProject` data. Plugins touching the filesystem/network require thorough review before claiming thread safety.
 
-**Lưu ý:** `project.getArtifacts()` phản ánh tập dependencies đã được Maven chuẩn bị và lọc theo thực thi thực tế. Nó không phải raw POM text, không nhất thiết giữ tất cả candidates từng bị mediation loại bỏ. Muốn xem một graph đầy đủ gồm conflicts/omissions và vì sao chúng bị chọn/bỏ, dùng Maven Resolver APIs phù hợp hoặc dependency analysis tools thay vì coi `Set<Artifact>` là toàn bộ lý lịch mediation.
+**Note:** `project.getArtifacts()` reflects the dependencies Maven prepared and filtered for the actual execution. It is not raw POM text and does not necessarily retain every candidate eliminated by mediation. To see a full graph with conflicts/omissions and why each was kept or dropped, use appropriate Maven Resolver APIs or dependency analysis tools instead of treating `Set<Artifact>` as the full mediation history.
 
-### 5.4. ListRuntimeFilesMojo.java — yêu cầu artifact files
+### 5.4. `ListRuntimeFilesMojo.java` — Requiring Artifact Files
 
-Đường dẫn `scope-inspector-maven-plugin/src/main/java/dev/example/training/plugin/ListRuntimeFilesMojo.java`:
+Path `scope-inspector-maven-plugin/src/main/java/dev/example/training/plugin/ListRuntimeFilesMojo.java`:
 
 ```java
 package dev.example.training.plugin;
@@ -505,19 +505,19 @@ public final class ListRuntimeFilesMojo extends AbstractMojo {
 }
 ```
 
-**Những lựa chọn kỹ thuật có chủ đích:**
+**Intentional technical choices:**
 
-- Goal yêu cầu `RUNTIME`, nên Maven chuẩn bị **compile + runtime** dependencies, không chủ động kéo test-only artifacts.
-- `Artifact#getFile()` có ý nghĩa tại đây vì goal thực sự cần tham chiếu file/directory.
-- Kiểm `file != null` và `file.exists()` làm lỗi rõ hơn nếu artifact đặc biệt, repo hoặc reactor output không như kỳ vọng.
-- Không dùng `file.isFile()` vì trong một số reactor/build situations đường dẫn artifact đại diện một thư mục output hợp lệ. Nếu mục tiêu thực sự yêu cầu **JAR archive file**, plugin cần kiểm `type/extension` và `isFile()` theo use case cụ thể.
-- `file.getAbsolutePath()` phụ thuộc OS, local repository và working directory. Bài không đưa một stdout “chính xác” giả cho các đường dẫn này.
-- Sorting giúp log dễ đối chiếu giữa hai lần chạy trong cùng resolution state.
-- Nếu Maven không resolve được artifact, thông thường lỗi sẽ xảy ra **trước** `execute()`. Đoạn kiểm trong code chỉ là defense-in-depth, không thay yêu cầu annotation.
+- The goal requests `RUNTIME`, so Maven prepares **compile + runtime** dependencies without proactively fetching test-only artifacts.
+- `Artifact#getFile()` makes sense here because the goal genuinely needs file/directory references.
+- Checking `file != null` and `file.exists()` gives clearer errors if a special artifact, repo, or reactor output behaves unexpectedly.
+- Avoids `file.isFile()` because in certain reactor/build scenarios an artifact path legitimately points to an output directory. If a use case strictly requires a **JAR archive file**, check `type`/`extension` and `isFile()` specifically.
+- `file.getAbsolutePath()` depends on OS, local repository, and working directory. This lesson avoids fabricating a fake "exact" stdout for those paths.
+- Sorting makes logs easy to compare across two runs in the same resolution state.
+- If Maven cannot resolve an artifact, failure normally happens **before** `execute()`. The checks in code are defense-in-depth, not a substitute for the annotation requirement.
 
-### 5.5. Hai goal trong một plugin nhưng có yêu cầu khác nhau
+### 5.5. Two Goals in One Plugin with Different Requirements
 
-Một Maven plugin là một artifact chứa nhiều Mojos. Mỗi Mojo có thể tự chọn:
+A Maven plugin is a single artifact containing multiple Mojos. Each Mojo chooses its own requirements:
 
 ```text
 scope-inspector-maven-plugin:1.0.0
@@ -529,11 +529,11 @@ scope-inspector-maven-plugin:1.0.0
            requiresDependencyResolution = RUNTIME
 ```
 
-Không cần ép cả plugin dùng chung `TEST` resolution. **Maven đọc metadata của goal được gọi**, vì vậy goal chỉ cần tọa độ không gây yêu cầu tải binary của goal khác.
+You do not need to force the whole plugin to use `TEST` resolution. **Maven reads metadata for the invoked goal**, so a coordinate-only goal does not trigger binary downloads required by another goal.
 
-## 6. Project consumer: dependencies có compile, runtime và test
+## 6. Consumer Project: Compile, Runtime, and Test Dependencies
 
-### 6.1. pom.xml consumer đầy đủ
+### 6.1. Complete Consumer `pom.xml`
 
 File `scope-inspector-consumer/pom.xml`:
 
@@ -597,15 +597,15 @@ File `scope-inspector-consumer/pom.xml`:
 </project>
 ```
 
-**Ba loại dependencies để so sánh:**
+**Three dependency scopes to compare:**
 
-- `commons-lang3:3.14.0` mặc định **compile**. Nó thuộc cả RUNTIME classpath set.
-- `slf4j-api:2.0.13` ghi `<scope>runtime</scope>`. Nó thuộc `ResolutionScope.RUNTIME` nhưng không thuộc `COMPILE`.
-- `junit-jupiter:5.11.4` ghi `test`. Nó xuất hiện trong tập `TEST` collection, cùng transitive test dependencies, nhưng **không thuộc runtime-only resolution**.
+- `commons-lang3:3.14.0` defaults to **`compile`**. It belongs to the `RUNTIME` classpath set as well.
+- `slf4j-api:2.0.13` specifies `<scope>runtime</scope>`. It belongs to `ResolutionScope.RUNTIME` but not `COMPILE`.
+- `junit-jupiter:5.11.4` specifies `test`. It appears in the `TEST` collection set along with transitive test dependencies, yet **is excluded from runtime-only resolution**.
 
-Đây là ví dụ phân loại, không yêu cầu app gọi Commons Lang/SLF4J APIs để minh họa scope. Các artifacts vẫn được Maven xử lý dựa trên khai báo POM. Với project production, nên loại dependency không sử dụng để giảm supply-chain/size, nhưng ở đây chúng được đưa vào có chủ đích cho bài thực hành.
+This is a classification example; the app does not need to call Commons Lang/SLF4J APIs to demonstrate scopes. Maven still processes the artifacts based on POM declarations. In production projects, remove unused dependencies to reduce supply-chain/size footprint, whereas here they are included intentionally for the lab.
 
-### 6.2. ConsumerMain.java
+### 6.2. `ConsumerMain.java`
 
 File `scope-inspector-consumer/src/main/java/dev/example/consumer/ConsumerMain.java`:
 
@@ -632,9 +632,9 @@ public final class ConsumerMain {
 }
 ```
 
-Chương trình chỉ dùng Java standard library; nhờ đó lệnh chạy `java -cp target/classes` không cần liệt kê dependency JAR ở CLI. `Locale.ROOT` giúp output nhất quán giữa các hệ điều hành. Tính đúng của chương trình **không phụ thuộc** thành công của plugin goals — chúng là bước Maven analysis riêng.
+The program uses only the Java standard library, so `java -cp target/classes` needs no dependency JARs on the CLI. `Locale.ROOT` keeps output consistent across operating systems. Program correctness **does not depend on** the plugin goals succeeding—they are separate Maven analysis steps.
 
-### 6.3. ConsumerMainTest.java
+### 6.3. `ConsumerMainTest.java`
 
 File `scope-inspector-consumer/src/test/java/dev/example/consumer/ConsumerMainTest.java`:
 
@@ -667,96 +667,96 @@ final class ConsumerMainTest {
 }
 ```
 
-Có **3 JUnit Jupiter tests**. `maven-surefire-plugin:3.5.2` phát hiện test class `*Test` theo naming convention. Nếu Maven test log nói “Tests run: 0” thì không được coi là đúng kết quả kỳ vọng.
+There are **3 JUnit Jupiter tests**. `maven-surefire-plugin:3.5.2` discovers `*Test` classes by naming convention. If Maven test output says `Tests run: 0`, that must not be treated as the expected result.
 
-## 7. Build, tạo descriptor, install plugin và gọi hai goal
+## 7. Building, Generating the Descriptor, Installing the Plugin, and Running Both Goals
 
-### 7.1. Kiểm môi trường
+### 7.1. Checking the Environment
 
-Chạy:
+Run:
 
 ```bash
 mvn -version
 java -version
 ```
 
-Ví dụ yêu cầu Maven **3.9.16** và Java **17+**. Source plugin đã được compile để nhắm Java 17; `@Mojo` annotations/Plugin Tools 3.16.0 và Maven API 3.9.16 là các dependencies có version xác định. Nếu chỉ có Maven 3.8, bạn không ở môi trường đã kiểm cho bài và có thể không dùng được mọi API/feature.
+The example requires Maven **3.9.16** and Java **17+**. The plugin source is compiled targeting Java 17; `@Mojo` annotations/Plugin Tools 3.16.0 and Maven API 3.9.16 are fixed-version dependencies. If you only have Maven 3.8, you are not in the tested environment for this lesson and may lack required APIs/features.
 
-### 7.2. Build và install plugin trong local Maven repository
+### 7.2. Building and Installing the Plugin in the Local Maven Repository
 
-Từ thư mục `scope-inspector-maven-plugin`:
+From `scope-inspector-maven-plugin`:
 
 ```bash
 mvn -B -ntp clean install
 ```
 
-Maven sẽ:
-1. Tải dependencies của **plugin project** theo POM plugin.
-2. Biên dịch hai classes Mojo.
-3. Dùng `maven-plugin-plugin` tạo `META-INF/maven/plugin.xml`.
-4. Đóng gói `scope-inspector-maven-plugin-1.0.0.jar`.
-5. Install JAR/POM/metadata vào local repository.
+Maven will:
+1. Download dependencies of the **plugin project** per the plugin POM.
+2. Compile both Mojo classes.
+3. Run `maven-plugin-plugin` to generate `META-INF/maven/plugin.xml`.
+4. Package `scope-inspector-maven-plugin-1.0.0.jar`.
+5. Install the JAR/POM/metadata into the local repository.
 
-Đây là lệnh local **không publish Maven Central**. `mvn install` là cần thiết cho consumer độc lập tìm plugin theo coordinates đã ghim.
+This is a local command **that does not publish to Maven Central**. `mvn install` is required so the independent consumer can locate the plugin by its pinned coordinates.
 
-Kiểm JAR có descriptor:
+Verify the JAR contains the descriptor:
 
 ```bash
 jar tf target/scope-inspector-maven-plugin-1.0.0.jar
 ```
 
-Trong danh sách phải có:
+The listing must include:
 
 ```text
 META-INF/maven/plugin.xml
 ```
 
-Ngoài ra có classes:
+And the classes:
 
 ```text
 dev/example/training/plugin/CollectGraphMojo.class
 dev/example/training/plugin/ListRuntimeFilesMojo.class
 ```
 
-Đây là các **dòng có thể xuất hiện trong output của `jar tf`**, không phải toàn bộ output chính xác: thứ tự entry, directory entries và metadata khác phụ thuộc JAR build.
+These are **lines expected to appear in `jar tf` output**, not the entire exact output: entry order, directory entries, and other metadata depend on the JAR build.
 
-### 7.3. Build consumer độc lập
+### 7.3. Building the Independent Consumer
 
-Từ thư mục `scope-inspector-consumer`:
+From `scope-inspector-consumer`:
 
 ```bash
 mvn -B -ntp clean verify
 java -cp target/classes dev.example.consumer.ConsumerMain
 ```
 
-Với Maven Central/mirror truy cập được, kết quả Maven test kỳ vọng được tóm tắt:
+With Maven Central or a mirror reachable, the expected Maven test summary is:
 
 ```text
 Tests run: 3, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ```
 
-Đây là phần tóm tắt, **không phải toàn bộ Maven console log**.
+This is a summary excerpt, **not the full Maven console log**.
 
-**Stdout chính xác** của ứng dụng Java:
+**Exact stdout** of the Java application:
 
 ```text
 scope=runtime
 ```
 
-Nếu phải build offline, các dependencies/plugins phải có sẵn trong local repository. `mvn -o` có thể thất bại vì artifact POM/JAR chưa từng được tải; lỗi offline không tự chứng minh annotation sai.
+If building offline, dependencies/plugins must already exist in the local repository. `mvn -o` can fail if a POM/JAR artifact was never downloaded; an offline failure does not by itself prove an annotation is wrong.
 
-### 7.4. Gọi collect-graph
+### 7.4. Invoking `collect-graph`
 
-Trong consumer directory:
+In the consumer directory:
 
 ```bash
 mvn -B -ntp dev.example.training:scope-inspector-maven-plugin:1.0.0:collect-graph
 ```
 
-Maven sẽ kiểm descriptor và chuẩn bị **dependency collection cho TEST scope**, rồi gọi `CollectGraphMojo.execute()`.
+Maven reads the descriptor, prepares **dependency collection for `TEST` scope**, and invokes `CollectGraphMojo.execute()`.
 
-Đầu ra **minh họa, chỉ trích các dòng đại diện**:
+**Illustrative output showing only representative lines:**
 
 ```text
 [INFO] COORD org.apache.commons:commons-lang3:3.14.0 scope=compile
@@ -764,59 +764,59 @@ Maven sẽ kiểm descriptor và chuẩn bị **dependency collection cho TEST s
 [INFO] COORD org.slf4j:slf4j-api:2.0.13 scope=runtime
 ```
 
-Ngoài ba dòng này còn có thể có **transitive JUnit/artifact entries**, và thứ tự log thật được sort bằng `Artifact#getId()`, không nhất thiết trùng thứ tự ba dòng minh họa. Không hard-code “Collected artifacts: 3” vì số lượng lớn hơn do transitive graph. Kết luận cần kiểm là **TEST collection bao gồm test dependencies** nhưng không phải tải binary JAR chỉ vì annotation này.
+Beyond these three lines there may also be **transitive JUnit/artifact entries**, and the actual log order is sorted by `Artifact#getId()`, not necessarily matching the order of those three illustrative lines. Do not hardcode `Collected artifacts: 3`, since the count is larger due to the transitive graph. The takeaway to verify is that **`TEST` collection includes test dependencies** without requiring binary JAR downloads solely because of this annotation.
 
-### 7.5. Gọi list-runtime-files
+### 7.5. Invoking `list-runtime-files`
 
 ```bash
 mvn -B -ntp dev.example.training:scope-inspector-maven-plugin:1.0.0:list-runtime-files
 ```
 
-Maven chuẩn bị artifacts trong **RUNTIME scope** rồi gọi `ListRuntimeFilesMojo.execute()`.
+Maven prepares artifacts in **`RUNTIME` scope** and calls `ListRuntimeFilesMojo.execute()`.
 
-Kết quả điển hình có các dòng mang cấu trúc:
+Typical output contains lines shaped like:
 
 ```text
 [INFO] FILE org.apache.commons:commons-lang3:3.14.0 scope=compile => .../commons-lang3-3.14.0.jar
 [INFO] FILE org.slf4j:slf4j-api:2.0.13 scope=runtime => .../slf4j-api-2.0.13.jar
 ```
 
-Đây là **placeholder đường dẫn** và chỉ là ví dụ dòng log, không phải stdout nguyên văn. Đường dẫn local Maven repository thay đổi theo OS/username/mirror, và log có thể còn nhiều entries tùy dependency resolution. **JUnit test-only artifact không được yêu cầu bởi RUNTIME scope**, dù có thể đã được tải trước đó khi chạy `verify`.
+These use **path placeholders** and are sample log lines only, not verbatim stdout. The local Maven repository path varies by OS/username/mirror, and the log may include additional entries depending on dependency resolution. **JUnit test-only artifacts are not requested by `RUNTIME` scope**, even if they were downloaded earlier during `verify`.
 
-### 7.6. So sánh trực tiếp collection và resolution
+### 7.6. Directly Comparing Collection and Resolution
 
-Trong hai lần chạy:
-- `collect-graph` in tọa độ, **không dùng file paths**;
-- `list-runtime-files` in file paths và yêu cầu file tồn tại;
-- `collect-graph` dùng `TEST`, nên có thể liệt kê JUnit;
-- `list-runtime-files` dùng `RUNTIME`, nên không yêu cầu JUnit test-only;
-- Nếu trước đó chạy consumer `verify`, các JAR test đã được tải rồi, vì vậy **không lấy số HTTP requests ở lần gọi sau làm chứng minh** về bản chất collection. Thực hiện quan sát trên local repository cách ly nếu cần đo network, nhưng tránh xóa cache chính.
+Across both runs:
+- `collect-graph` prints coordinates and **uses no file paths**;
+- `list-runtime-files` prints file paths and requires files to exist;
+- `collect-graph` uses `TEST`, so it can list JUnit;
+- `list-runtime-files` uses `RUNTIME`, so it does not require test-only JUnit;
+- If consumer `verify` already ran beforehand, test JARs were already downloaded, so **do not use HTTP request counts on a subsequent call as proof** of collection behavior. Observe inside an isolated local repository if you want to measure network activity, while avoiding deleting your main cache.
 
-## 8. Kiểm descriptor: Annotation đã được Maven ghi ra sao?
+## 8. Inspecting the Descriptor: How Maven Recorded the Annotations
 
-### 8.1. Vì sao cần plugin.xml?
+### 8.1. Why Is `plugin.xml` Needed?
 
-Maven cần biết goal requirements **trước khi thực thi code**. JAR plugin chứa descriptor tại:
+Maven needs to know goal requirements **before executing code**. The plugin JAR contains the descriptor at:
 
 ```text
 META-INF/maven/plugin.xml
 ```
 
-Maven Plugin Plugin sinh descriptor trong `process-classes` của packaging `maven-plugin`, rồi bundle nó vào JAR. Vì thế sửa annotation Java nhưng **không rebuild/install plugin** sẽ khiến consumer tiếp tục dùng descriptor cũ.
+Maven Plugin Plugin generates the descriptor during `process-classes` for `maven-plugin` packaging and bundles it into the JAR. Thus editing Java annotations **without rebuilding/reinstalling the plugin** leaves consumers using the stale descriptor.
 
-### 8.2. Đọc descriptor từ JAR
+### 8.2. Reading the Descriptor from the JAR
 
-Có thể giải nén JAR vào một directory tạm có kiểm soát rồi mở `META-INF/maven/plugin.xml`, hoặc dùng lệnh Maven Help Plugin để xem goal metadata. Ví dụ trong consumer:
+You can extract the JAR into a controlled temporary directory and open `META-INF/maven/plugin.xml`, or run Maven Help Plugin to inspect goal metadata. For example, in `consumer`:
 
 ```bash
 mvn -B -ntp org.apache.maven.plugins:maven-help-plugin:3.5.1:describe -Dplugin=dev.example.training:scope-inspector-maven-plugin:1.0.0 -Dgoal=collect-graph -Ddetail
 ```
 
-`maven-help-plugin:describe` giúp xem yêu cầu goal và parameters từ plugin metadata. Bạn cũng có thể đổi `-Dgoal=list-runtime-files` để đối chiếu.
+`maven-help-plugin:describe` displays goal requirements and parameters from plugin metadata. You can also pass `-Dgoal=list-runtime-files` to compare.
 
-### 8.3. Descriptor fragment mong đợi
+### 8.3. Expected Descriptor Fragments
 
-**Mẫu dưới đây chỉ là fragment** của `plugin.xml`, không phải descriptor đầy đủ:
+**The snippets below are fragments** of `plugin.xml`, not the full descriptor:
 
 ```xml
 <mojo>
@@ -826,7 +826,7 @@ mvn -B -ntp org.apache.maven.plugins:maven-help-plugin:3.5.1:describe -Dplugin=d
 </mojo>
 ```
 
-Với goal thứ hai:
+For the second goal:
 
 ```xml
 <mojo>
@@ -836,29 +836,29 @@ Với goal thứ hai:
 </mojo>
 ```
 
-Sự hiện diện của đúng element/value mới là điều cần kiểm; descriptor có nhiều trường khác, và một số trường không yêu cầu có thể vắng mặt. Không tự chèn fragment này bằng tay vào plugin JAR để “sửa” annotation; hãy sửa source, build/install và kiểm artifact được dùng thật.
+Presence of the right element/value is what to verify; the descriptor includes many other fields, and unrequested fields may be omitted. Do not manually insert these fragments into the plugin JAR to "patch" annotations; fix the source, rebuild/install, and verify the actual artifact in use.
 
-### 8.4. Xem effective plugin version
+### 8.4. Checking the Effective Plugin Version
 
-Lệnh gọi full coordinates:
+Invoking with full coordinates:
 
 ```bash
 mvn dev.example.training:scope-inspector-maven-plugin:1.0.0:collect-graph
 ```
 
-đảm bảo dùng version plugin `1.0.0`, thay vì một bản khác bị Maven plugin prefix/version resolution chọn. Khi debug “đã sửa @Mojo nhưng behavior không đổi”, kiểm:
-- đang chạy đúng version/canonical GAV;
-- plugin JAR được install lại sau sửa;
-- local repository không chứa duplicate/stale version;
-- consumer Maven đang dùng đúng `settings.xml`/repository;
-- không có plugin version override ở POM/parent;
-- descriptor trong **đúng JAR** chứa attributes kỳ vọng.
+ensures plugin version `1.0.0` is used, rather than another version chosen by Maven plugin prefix/version resolution. When debugging "I edited `@Mojo` but behavior didn't change," check:
+- running the exact version/canonical GAV;
+- plugin JAR was reinstalled after edits;
+- local repository has no duplicate/stale version;
+- consumer Maven uses the expected `settings.xml`/repository;
+- no plugin version override in POM/parent;
+- descriptor inside the **exact JAR** contains the expected attributes.
 
-## 9. Mối quan hệ với lifecycle phase
+## 9. Relationship with Lifecycle Phases
 
-### 9.1. Phân giải xảy ra trước execute()
+### 9.1. Resolution Happens Before `execute()`
 
-Thứ tự khái quát:
+General order:
 
 ```text
 User invokes Maven goal
@@ -884,13 +884,13 @@ Configure/inject Mojo @Parameter fields
 Call execute()
 ```
 
-Đó là lý do một goal có thể **không in được log đầu tiên trong execute()** khi Maven thất bại phân giải dependency. Nếu muốn xử lý trường hợp missing JAR “mềm” bên trong goal, không thể chỉ `catch` bên trong `execute()` khi lỗi xảy ra **trước lúc method được gọi**.
+This is why a goal may **not even print its first log line inside `execute()`** when Maven fails dependency resolution. If you want to handle missing JARs "softly" inside the goal, you cannot just `catch` inside `execute()` when the error happens **before the method is called**.
 
-Nếu use case cần danh sách unresolved coordinates, chọn collection-only hoặc gọi Maven Resolver APIs thích hợp với error handling riêng, không ép full resolution bằng annotation.
+If your use case needs a list of unresolved coordinates, choose collection-only or invoke appropriate Maven Resolver APIs with custom error handling instead of forcing full resolution via annotation.
 
-### 9.2. Early phase và reactor modules chưa package
+### 9.2. Early Phases and Unpackaged Reactor Modules
 
-Giả sử reactor:
+Suppose a reactor:
 
 ```text
 root/
@@ -899,18 +899,18 @@ root/
 └── app/     (depends on library)
 ```
 
-Một goal yêu cầu `ResolutionScope.TEST` ở `validate` hoặc `generate-sources` có thể đòi các JAR của sibling module **chưa được compile/package**. Maven Dependency Plugin tài liệu hóa tình huống này: `dependency:resolve` có thể thất bại khi module chưa build, còn `dependency:collect` chỉ cần POM information nên hữu ích hơn ở phase sớm.
+A goal requesting `ResolutionScope.TEST` at `validate` or `generate-sources` may demand JARs from sibling modules **that have not yet been compiled/packaged**. Maven Dependency Plugin documents this scenario: `dependency:resolve` can fail when modules are unbuilt, whereas `dependency:collect` only needs POM information and is therefore more suitable in early phases.
 
-Giải pháp tùy trường hợp:
-- Goal chỉ cần coordinates → `requiresDependencyCollection`.
-- Goal cần JAR → chạy sau lifecycle phase đã tạo/resolve artifacts phù hợp, ví dụ `package` rồi goal.
-- Thiết kế Maven reactor build order/dependencies rõ ràng.
-- Không bind goal có full resolution quá sớm nếu outputs chưa tồn tại.
-- Nếu có vòng phụ thuộc modules, sửa graph; không chữa bằng cách đổi scope tùy tiện.
+Solutions depending on the case:
+- Goal only needs coordinates -> `requiresDependencyCollection`.
+- Goal needs JARs -> run after a lifecycle phase that has produced/resolved the artifacts, e.g., `package` then the goal.
+- Design Maven reactor build order/dependencies clearly.
+- Do not bind full-resolution goals too early when outputs do not yet exist.
+- If there is a module dependency cycle, fix the graph rather than tweaking scopes arbitrarily.
 
-### 9.3. @Mojo.defaultPhase không buộc chạy tự động
+### 9.3. `@Mojo.defaultPhase` Does Not Force Automatic Execution
 
-Ví dụ:
+Example:
 
 ```java
 @Mojo(
@@ -920,46 +920,46 @@ Ví dụ:
 )
 ```
 
-Nếu consumer không bind plugin goal vào execution, `mvn verify` không tự gọi `audit` chỉ vì defaultPhase đã đặt. Default phase giúp một số plugin configurations/descriptor mechanisms xác định phase khi execution đã có. Cần chỉ định `<executions>` trong POM consumer khi muốn tự chạy mỗi build.
+If the consumer does not bind the plugin goal to an execution, `mvn verify` will not automatically call `audit` merely because `defaultPhase` is set. Default phase helps certain plugin configuration/descriptor mechanisms choose a phase once an execution exists. Specify `<executions>` in the consumer POM when you want it to run automatically on every build.
 
-### 9.4. requiresProject khác dependency requirements
+### 9.4. `requiresProject` vs. Dependency Requirements
 
-`@Mojo(requiresProject = true)` (mặc định của goal) nói plugin cần một MavenProject từ POM. Nó **không đồng nghĩa** project dependencies được resolve. Ngược lại, goal không cần project có thể chạy ngoài project directory, nhưng không thể truy cập `MavenProject.getArtifacts()` như khi đang build một project thực.
+`@Mojo(requiresProject = true)` (the goal default) states that the plugin needs a `MavenProject` from a POM. It **does not imply** project dependencies are resolved. Conversely, a goal with `requiresProject = false` can run outside a project directory, yet cannot access `MavenProject.getArtifacts()` as when building an actual project.
 
-Nếu goal phân tích dependency graph, nên giữ `requiresProject=true` (mặc định) và khai collection/resolution rõ ràng.
+If a goal analyzes the dependency graph, keep `requiresProject=true` (default) and declare collection/resolution explicitly.
 
-## 10. MavenProject, Artifact và classpath APIs
+## 10. `MavenProject`, `Artifact`, and Classpath APIs
 
-### 10.1. getArtifacts()
+### 10.1. `getArtifacts()`
 
-Trong Maven 3:
+In Maven 3:
 
 ```java
 Set<Artifact> artifacts = project.getArtifacts();
 ```
 
-được dùng để lấy các dependency artifacts tương ứng với kết quả Maven đã chuẩn bị cho project và execution context, thường bao gồm dependencies bắc cầu. **Đừng dùng nó như một Maven Resolver raw dependency tree đầy đủ**: candidates bị dependency mediation loại bỏ có thể không còn ở tập cuối.
+retrieves the dependency artifacts corresponding to what Maven prepared for the project and execution context, typically including transitive dependencies. **Do not treat it as a complete raw Maven Resolver dependency tree**: candidates eliminated by dependency mediation may no longer appear in the final set.
 
-Với collection-only goal, ưu tiên đọc `groupId`, `artifactId`, `version`, `scope`, `type`, `classifier`. Không giả định `getFile()` luôn khác null.
+For collection-only goals, prefer reading `groupId`, `artifactId`, `version`, `scope`, `type`, `classifier`. Do not assume `getFile()` is always non-null.
 
-### 10.2. getDependencyArtifacts() và direct declarations
+### 10.2. `getDependencyArtifacts()` and Direct Declarations
 
-`MavenProject` cũng có `getDependencyArtifacts()` liên quan tập dependency artifacts do project model khai báo trực tiếp. Trong Maven 3, API/lifecycle có những trạng thái lazy loading; nếu cần phân biệt **direct declarations** và resolved transitive dependencies thật chính xác, hãy xác minh Maven version/phase và thử nghiệm với project nhiều mức.
+`MavenProject` also has `getDependencyArtifacts()` related to the set of dependency artifacts declared directly by the project model. In Maven 3, APIs/lifecycles have lazy-loading states; if you need to accurately distinguish **direct declarations** from resolved transitive dependencies, verify against your Maven version/phase and test with multi-level projects.
 
-**Không dùng `project.getDependencyArtifacts()` thay `getArtifacts()` rồi tuyên bố tự nhiên thu được mọi transitive artifacts**. Muốn biết nguồn/đường đi của một dependency, dùng Maven Resolver dependency graph APIs hoặc kiểm `mvn dependency:tree`.
+**Do not substitute `project.getDependencyArtifacts()` for `getArtifacts()` assuming it naturally yields all transitive artifacts.** To trace the origin/path of a dependency, use Maven Resolver dependency graph APIs or check `mvn dependency:tree`.
 
-### 10.3. Classpath elements
+### 10.3. Classpath Elements
 
-MavenProject còn có các phương thức như:
+`MavenProject` also provides methods such as:
 - `getCompileClasspathElements()`;
 - `getRuntimeClasspathElements()`;
 - `getTestClasspathElements()`.
 
-Những API này trả danh sách path dùng cho classpath theo mục đích riêng, có thể bao gồm output directories của project. Cần goal requirements phù hợp với các paths nó muốn tiêu thụ. **Artifact#getFile() và classpath elements không phải một danh sách đồng nhất**: classpath thường có cả output directory của chính project, trong khi `project.getArtifacts()` chỉ tập dependency artifacts.
+These APIs return path lists for the respective classpath, which can include the project's own output directories. Goals must declare requirements matching the paths they intend to consume. **`Artifact#getFile()` and classpath elements are not identical lists**: classpath elements typically include the project's own output directory, whereas `project.getArtifacts()` only covers dependency artifacts.
 
-### 10.4. Plugin dependencies không phải project dependencies
+### 10.4. Plugin Dependencies Are Not Project Dependencies
 
-Trong plugin POM ta khai:
+In the plugin POM we declared:
 
 ```xml
 <dependency>
@@ -970,29 +970,29 @@ Trong plugin POM ta khai:
 </dependency>
 ```
 
-Đây là dependency của **Maven plugin project** để compile Mojo. Nó không làm consumer tự có Maven Core trong runtime dependency graph.
+This is a dependency of the **Maven plugin project** to compile the Mojo. It does not put Maven Core into the consumer's runtime dependency graph.
 
-Ngược lại, consumer POM có `commons-lang3`, `slf4j-api`, `junit-jupiter`. Hai `@Mojo` annotations điều khiển Maven chuẩn bị **consumer project dependencies**, không phải “tự tải dependency của plugin”.
+Conversely, the consumer POM has `commons-lang3`, `slf4j-api`, and `junit-jupiter`. The two `@Mojo` annotations instruct Maven to prepare **consumer project dependencies**, not "auto-download the plugin's own dependencies."
 
-Plugin dependencies được Maven resolve để nạp plugin class realm; đó là **một hoạt động khác** với project dependency collection/resolution của goal.
+Plugin dependencies are resolved by Maven to populate the plugin class realm; that is a **separate operation** from the goal's project dependency collection/resolution.
 
-### 10.5. requiresDependencyResolution không thêm dependency vào project
+### 10.5. `requiresDependencyResolution` Does Not Add Dependencies to a Project
 
-Nếu consumer POM không khai SLF4J, việc đặt `ResolutionScope.RUNTIME` **không tự sinh SLF4J vào graph**. Annotation chỉ nói “hãy chuẩn bị những dependency **đang có** thuộc scope này”. Nó cũng không chuyển `test` dependency sang `runtime`, và không sửa direct/transitive relationships.
+If a consumer POM does not declare SLF4J, setting `ResolutionScope.RUNTIME` **will not inject SLF4J into the graph**. The annotation merely says "prepare the **existing** dependencies belonging to this scope." Nor does it promote a `test` dependency to `runtime` or alter direct/transitive relationships.
 
-## 11. Khi nào dùng NONE, COMPILE, RUNTIME hay TEST?
+## 11. When to Use `NONE`, `COMPILE`, `RUNTIME`, or `TEST`?
 
-### 11.1. Chỉ đọc MavenProject metadata
+### 11.1. Reading Only `MavenProject` Metadata
 
-Một goal in project version hoặc build directory:
+A goal printing project version or build directory:
 
 ```java
 @Mojo(name = "print-version")
 ```
 
-Không cần collection/resolution. Đó là `NONE` mặc định. Việc chọn `TEST` chỉ làm Maven tải thêm dependencies để rồi không dùng.
+Needs no collection/resolution. That is the default `NONE`. Picking `TEST` only makes Maven download extra dependencies that go unused.
 
-### 11.2. Tạo dependency inventory/licensing theo tọa độ
+### 11.2. Generating a Coordinate-Based Dependency Inventory/License List
 
 ```java
 @Mojo(
@@ -1001,9 +1001,9 @@ Không cần collection/resolution. Đó là `NONE` mặc định. Việc chọn
 )
 ```
 
-Phù hợp khi bạn muốn biết coordinate names, scope, versions mà không cần kiểm bytes JAR. Nhưng một license checker thực tế có thể phải đọc artifact POM/license metadata hoặc JAR license files; cần phân tích **đầu vào thật của goal** để quyết định collection đã đủ chưa.
+Suitable when you want coordinate names, scopes, and versions without inspecting JAR bytes. However, a real license checker might need to read artifact POM/license metadata or JAR license files; analyze the **goal's true inputs** to decide whether collection suffices.
 
-### 11.3. Quét bytecode phục vụ production runtime
+### 11.3. Scanning Bytecode for Production Runtime
 
 ```java
 @Mojo(
@@ -1012,29 +1012,29 @@ Phù hợp khi bạn muốn biết coordinate names, scope, versions mà không 
 )
 ```
 
-Nếu goal cần mở file JAR runtime, chọn `RUNTIME`. Nếu nó muốn quét test libraries luôn, chuyển sang `TEST` và chấp nhận download rộng hơn.
+If the goal must open runtime JAR files, choose `RUNTIME`. If it also needs to scan test libraries, switch to `TEST` and accept broader downloads.
 
-### 11.4. Compiler/annotation processing
+### 11.4. Compiler/Annotation Processing
 
-Một goal phân tích compile-only/provided dependencies có thể cần `COMPILE`. Nếu nó dùng cả runtime-only jars, cân nhắc `COMPILE_PLUS_RUNTIME` trong Maven 3. Sự khác nhau dựa vào classpath sets thực, không dựa tên goal.
+A goal analyzing compile-only/`provided` dependencies may need `COMPILE`. If it also needs runtime-only JARs, consider `COMPILE_PLUS_RUNTIME` in Maven 3. Base the choice on actual classpath sets rather than goal names.
 
-### 11.5. Copy mọi dependency JAR vào một thư mục
+### 11.5. Copying All Dependency JARs into a Directory
 
-Nếu goal cần cả test artifacts, chọn full `TEST` resolution. Tuy nhiên không dùng `TEST` khi chỉ muốn deploy production runtime JARs, vì test-only code không thuộc runtime distribution thông thường.
+If the goal needs test artifacts too, select full `TEST` resolution. However, do not use `TEST` when you only want to deploy production runtime JARs, as test-only code does not belong in standard runtime distributions.
 
-### 11.6. Sử dụng cả collection và resolution
+### 11.6. Using Both Collection and Resolution
 
-Tập yêu cầu chung có thể được khai bằng cả hai attributes cho cùng Mojo, nhưng **không nên lặp cả hai một cách máy móc**. Với một goal chỉ dùng resolved files của phạm vi nhất định, `requiresDependencyResolution` thường diễn đạt trực tiếp nhu cầu và resolution cũng dựa trên graph. Nếu goal có một tập collection khác với tập files muốn resolve, phải xác minh cách Maven version thực thi hai thuộc tính và `MavenProject` được populate, rồi viết integration tests. Đừng suy rằng Maven hợp nhất scopes theo một phép toán tùy ý mà không kiểm.
+Both attributes can be declared on the same Mojo, though **you should not blindly duplicate both**. For a goal that uses resolved files of a given scope, `requiresDependencyResolution` usually expresses the need directly and resolution already operates on the graph. If a goal genuinely needs a different collection scope than its resolution file scope, verify how your Maven version handles both attributes and populates `MavenProject`, and write integration tests. Do not assume Maven merges scopes by some arbitrary rule without testing.
 
-## 12. Lỗi thường gặp khi khai báo scope sai
+## 12. Common Errors When Declaring Scopes Incorrectly
 
-### 12.1. Goal chỉ khai NONE nhưng đọc getArtifacts()
+### 12.1. Goal Declares `NONE` Yet Reads `getArtifacts()`
 
-Nếu goal không yêu cầu collection/resolution, tập `project.getArtifacts()` có thể chưa được chuẩn bị đủ tùy context. Một run đi sau lifecycle phase khác có thể tình cờ hoạt động, trong khi gọi goal trực tiếp từ đầu lại không. **Đừng phụ thuộc vào thứ tự may mắn**: khai needs bằng annotation.
+If a goal requests neither collection nor resolution, `project.getArtifacts()` may be unprepared depending on context. A run following another lifecycle phase may work by accident, while invoking the goal directly from scratch fails. **Do not depend on lucky ordering**: declare requirements via annotation.
 
-### 12.2. Collection-only nhưng mở file JAR
+### 12.2. Collection-Only Yet Opens JAR Files
 
-Code sai ý nghĩa:
+Conceptually wrong code:
 
 ```java
 @Mojo(
@@ -1046,19 +1046,19 @@ public class OpenJarMojo extends AbstractMojo {
 }
 ```
 
-Đoạn trên là **anti-pattern fragment**, không phải class hoàn chỉnh. Collection cung cấp tọa độ, không bảo đảm files. Nếu goal thực sự đọc bytes, đổi sang resolution requirement tương ứng.
+This is an **anti-pattern fragment**, not a complete class. Collection provides coordinates, not guaranteed files. If the goal actually reads bytes, switch to the appropriate resolution requirement.
 
-### 12.3. Resolving TEST mọi lúc
+### 12.3. Resolving `TEST` Every Time
 
-Một plugin chỉ cần compile classpath nhưng dùng `TEST` có thể làm download JUnit/Mockito/Testcontainers hoặc dependencies lớn không cần thiết. CI sẽ chậm và có thể fail khi test repository offline dù production artifacts đã có. Đổi xuống `COMPILE` hoặc `RUNTIME` nếu đáp ứng use case, rồi kiểm actual graph và tests.
+A plugin needing only the compile classpath that specifies `TEST` can download JUnit/Mockito/Testcontainers or huge unneeded dependencies. CI slows down and may fail if test repositories are offline even when production artifacts are available. Lower to `COMPILE` or `RUNTIME` if that fits the use case, then verify the actual graph and tests.
 
-### 12.4. Full resolution ở validate khi sibling artifacts chưa tồn tại
+### 12.4. Full Resolution at `validate` Before Sibling Artifacts Exist
 
-Maven báo không tìm được reactor artifact khi plugin chạy quá sớm. **Collection-only** phù hợp với goal không cần JAR; nếu phải inspect JAR thì chuyển execution phase sang khi outputs đã tạo và modules xây theo đúng graph.
+Maven reports a missing reactor artifact when the plugin runs too early. **Collection-only** suits goals that do not need JARs; if JAR inspection is required, move the execution phase after outputs exist and modules build in graph order.
 
-### 12.5. Tưởng phải dùng @Component để nhận MavenProject
+### 12.5. Thinking `@Component` Must Be Used to Receive `MavenProject`
 
-Để lấy MavenProject trong Maven 3 Mojo, pattern phổ biến:
+To obtain `MavenProject` in a Maven 3 Mojo, the common pattern is:
 
 ```java
 @Parameter(
@@ -1069,263 +1069,263 @@ Maven báo không tìm được reactor artifact khi plugin chạy quá sớm. *
 private MavenProject project;
 ```
 
-`@Parameter` với expression `${project}` cho Maven Plugin Manager inject MavenProject vào goal. `@Component` dùng để inject service/role khác, không nên đổi lung tung. Khi chuyển sang Maven 4 new plugin APIs/DI, cần kiểm migration docs.
+`@Parameter` with expression `${project}` tells the Maven Plugin Manager to inject `MavenProject` into the goal. `@Component` injects other services/roles and should not be swapped casually. When migrating to Maven 4's new plugin APIs/DI, consult migration docs.
 
-### 12.6. Bỏ scope provided cho Maven APIs
+### 12.6. Omitting `provided` Scope on Maven APIs
 
-Nếu một plugin POM đóng gói một Maven Core version không tương thích vào plugin class realm, có thể gây classloading/version conflicts. Khai Maven API/Core và annotations theo hướng dẫn plugin authoring, thường `provided`, rồi test trên các Maven versions muốn hỗ trợ.
+If a plugin POM bundles an incompatible Maven Core version inside the plugin class realm, classloading/version conflicts can occur. Declare Maven API/Core and annotations per plugin authoring guidelines—typically `provided`—and test across supported Maven versions.
 
-### 12.7. Chạy plugin prefix nhưng Maven chọn sai plugin
+### 12.7. Running a Plugin Prefix and Maven Picks the Wrong Plugin
 
-Lệnh `mvn scope-inspector:collect-graph` yêu cầu prefix mapping có thể không được cấu hình hoặc Maven chọn version khác. Trong tutorial dùng full coordinates:
+The command `mvn scope-inspector:collect-graph` requires prefix mapping that may not be configured, or Maven may select another version. In tutorials, use full coordinates:
 
 ```bash
 mvn dev.example.training:scope-inspector-maven-plugin:1.0.0:collect-graph
 ```
 
-Nếu muốn short prefix, cần POM/pluginGroups/metadata phù hợp. **Tên artifact tuân convention không tự bảo đảm prefix resolution**.
+If you want a short prefix, configure POM/`pluginGroups`/metadata appropriately. **An artifact name following the convention does not automatically guarantee prefix resolution**.
 
-## 13. Phân giải dependency chịu ảnh hưởng của POM, Maven Resolver và repository
+## 13. Dependency Resolution Is Influenced by POM, Maven Resolver, and Repositories
 
-### 13.1. Dependency mediation
+### 13.1. Dependency Mediation
 
-Maven có thể gặp nhiều versions của cùng một artifact trong transitive graph. Dependency mediation (nearest definition, tie handling) quyết định version được chọn, và `dependencyManagement` có thể điều khiển versions. Hai goal của bài sẽ thấy **artifacts Maven đã chọn**, không phải tất cả candidate versions.
+Maven can encounter multiple versions of the same artifact in the transitive graph. Dependency mediation (nearest definition, tie handling) determines the winning version, and `dependencyManagement` can govern versions. Both goals in this lesson see the **artifacts Maven selected**, not all candidate versions.
 
-Đừng tự “sửa” selected version trong plugin log rồi khẳng định đó là artifact đang dùng. Nếu cần phân tích conflicts, kết hợp `mvn dependency:tree` và Maven Resolver graph details.
+Do not manually "patch" a selected version in plugin logs claiming it is the active artifact. To analyze conflicts, combine `mvn dependency:tree` and Maven Resolver graph details.
 
-### 13.2. Optional và exclusions
+### 13.2. Optional and Exclusions
 
-`<optional>true</optional>` và `<exclusions>` trên đường phụ thuộc có thể làm một transitive dependency không xuất hiện trong graph. `requiresDependencyResolution = TEST` **không buộc Maven bỏ qua exclusions**. Nó chỉ yêu cầu files cho những artifacts còn lại trong phạm vi đã chọn.
+`<optional>true</optional>` and `<exclusions>` along a dependency path can keep a transitive dependency out of the graph. `requiresDependencyResolution = TEST` **does not force Maven to ignore exclusions**. It only requests files for the artifacts remaining in the selected scope.
 
-### 13.3. Repositories, mirrors và offline
+### 13.3. Repositories, Mirrors, and Offline Mode
 
-Cả collection và resolution có thể cần:
-- POM descriptors và metadata;
-- repository mirrors từ `settings.xml`;
-- authentication cho private repository;
+Both collection and resolution may require:
+- POM descriptors and metadata;
+- repository mirrors from `settings.xml`;
+- authentication for private repositories;
 - Maven Resolver cache;
-- plugin artifact và dependencies của plugin.
+- the plugin artifact and the plugin's own dependencies.
 
-Trong offline mode (`mvn -o`), collection có thể fail nếu transitive POM còn thiếu dù người dùng tưởng “không tải JAR nên chạy offline”. Resolution yêu cầu thêm binaries, nên càng dễ fail nếu cache lạnh.
+In offline mode (`mvn -o`), collection can fail if a transitive POM is missing, even though users think "no JAR download means it runs offline." Resolution additionally demands binaries, making failures even more likely on a cold cache.
 
-### 13.4. Snapshot và dynamic versions
+### 13.4. Snapshots and Dynamic Versions
 
-SNAPSHOT metadata hoặc version ranges có thể làm dependency graph khác qua thời gian. Khi troubleshoot goal:
-- ghi Maven/JDK/plugin versions;
-- kiểm `settings.xml`/mirror;
-- so `mvn dependency:tree`;
-- xem `-U`/updatePolicy nếu cần refresh SNAPSHOT metadata;
-- tránh release artifacts dựa mutable dependencies thiếu quản trị;
-- không thay tọa độ dependency chỉ để né download error mà chưa biết root cause.
+SNAPSHOT metadata or version ranges can change the dependency graph over time. When troubleshooting a goal:
+- record Maven/JDK/plugin versions;
+- check `settings.xml`/mirrors;
+- compare `mvn dependency:tree`;
+- check `-U`/`updatePolicy` if SNAPSHOT metadata needs refreshing;
+- avoid release artifacts depending on unmanaged mutable dependencies;
+- do not change dependency coordinates merely to dodge a download error without finding the root cause.
 
-## 14. Tối ưu hiệu năng và tính đúng
+## 14. Optimizing Performance and Correctness
 
-### 14.1. Không giải quyết quá rộng
+### 14.1. Do Not Over-Resolve
 
-Một goal có thể in một dòng `project.getVersion()` mà khai `ResolutionScope.TEST`. Maven tải dependencies và validate repositories **trước khi** in dòng đó, làm CLI chậm hoặc thất bại không liên quan. Sửa annotation về `NONE` sẽ phù hợp hơn.
+A goal that merely prints a line with `project.getVersion()` might mistakenly declare `ResolutionScope.TEST`. Maven downloads dependencies and validates repositories **before** printing that line, slowing the CLI or failing for unrelated reasons. Changing the annotation to `NONE` is far better.
 
-### 14.2. Collection tiết kiệm gì?
+### 14.2. What Does Collection Save?
 
-Với local Maven cache lạnh:
-- Collection đọc POM/metadata để tính graph.
-- Resolution đọc POM/metadata **và phải có binary JAR files** cho scope.
-- Nếu graph rất lớn, collection thường ít bytes chuyển hơn.
+With a cold local Maven cache:
+- Collection reads POMs/metadata to compute the graph.
+- Resolution reads POMs/metadata **and must obtain binary JAR files** for the scope.
+- For very large graphs, collection typically transfers far fewer bytes.
 
-Nhưng collection vẫn có chi phí graph mediation, transitive metadata I/O, HTTP nếu POM chưa cache. Đừng ghi benchmark định lượng kiểu “nhanh hơn 70%” khi chưa đo. Với cache đã warm, khác biệt có thể rất nhỏ.
+However, collection still incurs graph mediation, transitive metadata I/O, and HTTP requests for uncached POMs. Never quote quantitative benchmarks like "70% faster" without measuring. With a warm cache, the difference may be minimal.
 
-### 14.3. Lựa chọn scope tương ứng
+### 14.3. Choosing the Matching Scope
 
-`RUNTIME` sẽ thường ít dependencies hơn `TEST`. Không có quy tắc lúc nào cũng ít hơn vì graph và scopes thực thay đổi. Đo actual counts/downloads/CI timing trước và sau khi sửa annotation; đừng đo chỉ một build cold download.
+`RUNTIME` usually has fewer dependencies than `TEST`. There is no universal rule that it is always smaller, because real graphs and scopes vary. Measure actual counts, downloads, and CI timings before and after changing annotations; do not generalize from a single cold-download build.
 
-### 14.4. Tránh gọi Resolver APIs thừa
+### 14.4. Avoid Redundant Resolver API Calls
 
-Nếu Maven đã đáp ứng annotation requirement và goal chỉ cần selected artifacts, sử dụng dữ liệu MavenProject được chuẩn bị. Đừng tự làm một vòng remote resolution riêng cho cùng dependencies nếu không có lý do. Resolver APIs cấp thấp hữu ích khi cần alternate repositories, classifiers, dependency graph conflict analysis hoặc custom error handling — nhưng phải có tests về version mediation, scopes và error behaviors.
+If Maven has already satisfied the annotation requirement and the goal only needs selected artifacts, use the prepared `MavenProject` data. Do not run a separate remote resolution pass for the exact same dependencies without reason. Low-level Resolver APIs are useful when you need alternate repositories, classifiers, conflict graph analysis, or custom error handling—but back them with tests for version mediation, scopes, and error behaviors.
 
-### 14.5. Artifact files là dữ liệu không hoàn toàn tin cậy
+### 14.5. Artifact Files Are Untrusted Data
 
-Một goal phân giải JAR files rồi mở nội dung của chúng phải coi dependency content là **input không tin cậy**:
-- kiểm archive paths, zip slip khi extract;
-- giới hạn kích thước/decompression;
-- không tự chạy code của dependency chỉ để “scan” nếu không cần;
-- kiểm checksum/signature/provenance theo security policy;
-- không đọc tài nguyên ngoài scope hoặc secrets của CI;
-- không log private repository tokens.
+A goal that resolves JAR files and opens their contents must treat dependency contents as **untrusted input**:
+- check archive paths and prevent Zip Slip when extracting;
+- bound file sizes and decompression;
+- do not execute dependency code just to "scan" it unnecessarily;
+- verify checksums/signatures/provenance per security policy;
+- do not read out-of-scope resources or CI secrets;
+- do not log private repository tokens.
 
-Dependency resolution tự nó không bảo đảm artifacts không có malicious code.
+Dependency resolution itself does not guarantee artifacts are free of malicious code.
 
-## 15. Testing Maven plugin theo đúng goal requirement
+## 15. Testing a Maven Plugin According to Goal Requirements
 
-### 15.1. Tests chỉ cho logic chưa đủ
+### 15.1. Logic-Only Tests Are Insufficient
 
-Một unit test trực tiếp gọi `new CollectGraphMojo().execute()` có thể không có MavenProject injection/descriptor behavior, vì `@Mojo` được Maven sử dụng để chuẩn bị execution context. Nếu chỉ mock field, test không chứng minh Maven đã thu thập/resolved dependencies thật trước khi chạy.
+A unit test directly calling `new CollectGraphMojo().execute()` lacks `MavenProject` injection and descriptor behavior, because `@Mojo` is used by Maven to prepare the execution context. Mocking the field alone does not prove Maven collected/resolved real dependencies before running.
 
-Cần **integration test** với một consumer POM và Maven runtime mục tiêu.
+An **integration test** using a consumer POM and the target Maven runtime is essential.
 
-### 15.2. Test matrix tối thiểu
+### 15.2. Minimum Test Matrix
 
-| Case | Setup | Kỳ vọng |
+| Case | Setup | Expectation |
 | --- | --- | --- |
-| Collection TEST | Consumer có compile/runtime/test dependencies | Có tọa độ test dependency |
-| Resolution RUNTIME | Consumer có commons, slf4j, JUnit | Có file compile/runtime, không yêu cầu test-only |
-| Missing artifact binary | Artifact chưa có và repo không truy cập | Resolution error trước execute |
-| POM metadata thiếu | Offline và cache chưa có transitive POM | Collection cũng có thể fail |
-| Goal NONE | Không cần dependency metadata | Không buộc resolve project deps |
-| Maven profiles | Activate profile thêm dependency | Graph tương ứng thay |
-| Exclusion | Exclude một transitive artifact | Artifact bị loại khỏi selected set |
-| Reactor early phase | Goal bind trước package sibling | Có thể fail full resolution; collection phù hợp hơn |
-| Updated plugin version | Rebuild/refresh local plugin JAR | Descriptor mới có đúng requirement |
-| Parallel reactor | `-T 2` với plugin state | Không shared mutable state hoặc file race |
+| `TEST` collection | Consumer with compile/runtime/test dependencies | Includes test dependency coordinates |
+| `RUNTIME` resolution | Consumer with commons, slf4j, JUnit | Has compile/runtime files, does not request test-only |
+| Missing artifact binary | Uncached artifact and unreachable repo | Resolution error before `execute` |
+| Missing POM metadata | Offline with uncached transitive POM | Collection can also fail |
+| `NONE` goal | Does not need dependency metadata | Does not force resolving project deps |
+| Maven profiles | Active profile adds a dependency | Graph changes accordingly |
+| Exclusion | Excludes a transitive artifact | Artifact omitted from selected set |
+| Reactor early phase | Goal bound before sibling packaging | Full resolution may fail; collection fits better |
+| Updated plugin version | Rebuild/refresh local plugin JAR | Updated descriptor reflects new requirement |
+| Parallel reactor | `-T 2` with plugin state | No shared mutable state or file races |
 
-### 15.3. Dùng Maven Invoker Plugin cho production plugin
+### 15.3. Using Maven Invoker Plugin for Production Plugins
 
-Apache Maven Plugin Testing có nhiều chiến lược; trong dự án thật có thể dùng Maven Invoker Plugin hoặc Maven Plugin Testing Harness để thực thi một số sample projects và assert logs/artifacts. Bài này cho **hai project tách rời** để người học chạy CLI và quan sát. Không có test automation cho plugin descriptor trong POM mẫu; muốn khẳng định hỗ trợ nhiều Maven versions cần CI integration matrix.
+Apache Maven Plugin Testing offers several strategies; real projects can use the Maven Invoker Plugin or Maven Plugin Testing Harness to run sample projects and assert logs/artifacts. This lesson provides **two separate projects** so learners can run the CLI and observe directly. There is no automated descriptor test in the sample POM; claiming multi-Maven-version support requires a CI integration matrix.
 
-### 15.4. Assert những gì trong integration test?
+### 15.4. What to Assert in Integration Tests?
 
-Với plugin thật:
-- Descriptor có `requiresDependencyCollection=test` ở collect goal.
-- Descriptor có `requiresDependencyResolution=runtime` ở file goal.
-- `collect-graph` không yêu cầu artifact files và log test-only coordinate.
-- `list-runtime-files` có runtime artifact paths hợp lệ, không yêu cầu test-only files.
-- Build không chạy lại plugin cũ.
-- Lỗi thiếu artifact được phân loại đúng ở tầng Maven dependency resolution.
-- Output và log không chứa tokens/secrets.
-- Reactor compatibility được test nếu plugin khai hỗ trợ reactor.
+For a real plugin:
+- Descriptor contains `requiresDependencyCollection=test` on the collect goal.
+- Descriptor contains `requiresDependencyResolution=runtime` on the file goal.
+- `collect-graph` does not demand artifact files and logs the test-only coordinate.
+- `list-runtime-files` has valid runtime artifact paths and does not require test-only files.
+- The build does not run a stale cached plugin.
+- Missing artifact failures are properly classified at the Maven dependency resolution layer.
+- Output and logs contain no tokens/secrets.
+- Reactor compatibility is tested if reactor support is claimed.
 
-## 16. Troubleshooting: goal không thấy dependency hoặc Maven fail
+## 16. Troubleshooting: Goal Missing Dependencies or Maven Failing
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Likely Cause | Action |
 | --- | --- | --- |
-| `getArtifacts()` trống khi gọi goal trực tiếp | Chưa khai collection/resolution | Đặt `@Mojo` requirement phù hợp |
-| `Artifact#getFile() == null` | Chỉ collection hoặc chưa resolve file | Dùng requiresDependencyResolution nếu cần bytes |
-| Không thấy JUnit ở goal RUNTIME | JUnit thuộc test scope | Nếu cần test files, chọn TEST |
-| Goal TEST kéo nhiều jars không dùng | Yêu cầu quá rộng | Hạ scope theo use case |
-| Có coordinates nhưng không có JAR | Collection-only được thực thi đúng | Không coi là bug nếu goal không cần files |
-| Download timeout trước khi log execute | Maven đang resolve dependencies trước goal | Kiểm repo/network/mirror |
-| Offline collection fail | POM/metadata chưa cached | Làm warm metadata hoặc điều chỉnh offline policy |
-| Offline resolution fail | Binary artifacts chưa cached | Pre-resolve binaries/kiểm repository |
-| Reactor module artifact missing | Goal chạy trước khi module package | Chạy phase muộn hơn hoặc collection-only |
-| Annotation đổi nhưng behavior không đổi | Plugin JAR/descriptor cũ | Rebuild/install và kiểm GAV/plugin.xml |
-| Compiler error `MavenProject` not found | Thiếu maven-core dependency | Khai Maven Core API provided |
-| Compiler error `@Mojo` not found | Thiếu maven-plugin-annotations | Khai Plugin Tools Annotations provided |
-| Plugin không có goal | Descriptor không được tạo | `maven-plugin` packaging, plugin-plugin lifecycle |
-| Could not find goal | Goal name sai hoặc stale descriptor | Kiểm `plugin.xml` và full coordinates |
-| Wrong plugin selected by prefix | PluginGroups/metadata/versions | Gọi full plugin GAV:goal |
-| `NullPointerException` trên `getFile()` | Assumption về file sai | Check null và khai resolution |
-| Dep graph thiếu artifact đã exclude | POM exclusions/optional | Kiểm dependency:tree/POM graph |
-| Conflict version khác kỳ vọng | Dependency mediation/management | effective POM + dependency:tree |
-| Test CLI rất chậm | TEST resolution tải quá nhiều | Chọn phạm vi nhỏ nhất |
-| Plugin classloading lỗi | Maven API/Core bundled xung đột | Scope provided, test Maven versions |
-| Goal không chạy cùng verify | Chưa có execution binding | Cấu hình executions/phase |
-| Multi-module chạy nhiều lần | Mojo per-module mặc định | Phân biệt aggregator vs per-module |
-| `-T` báo plugin không thread-safe | Chưa khai/test threadSafe | Chỉ bật khi thực sự an toàn |
-| Output chứa path khác ở Windows | Local cache/path khác | Đừng hard-code file absolute path |
-| CI thiếu private repo credential | Mirror/settings server ID thiếu | Cấp read-only access phù hợp |
-| Plugin resolve thành công nhưng scan fail | JAR malformed/too large | Validate archive content và bounded scan |
+| `getArtifacts()` empty on direct goal call | Neither collection nor resolution declared | Set the right `@Mojo` requirement |
+| `Artifact#getFile() == null` | Collection-only or file not resolved | Use `requiresDependencyResolution` if bytes needed |
+| JUnit missing in `RUNTIME` goal | JUnit is `test`-scoped | Choose `TEST` if test files are required |
+| `TEST` goal pulls many unused JARs | Requirement overly broad | Narrow scope to fit use case |
+| Coordinates present yet no JAR | Collection-only worked as designed | Do not treat as bug if goal needs no files |
+| Download timeout before first `execute` log | Maven resolving dependencies before goal | Check repo/network/mirror |
+| Offline collection fails | POM/metadata uncached | Warm metadata or adjust offline policy |
+| Offline resolution fails | Binary artifacts uncached | Pre-resolve binaries/check repository |
+| Reactor module artifact missing | Goal runs before module packages | Move to later phase or use collection-only |
+| Annotation changed but behavior didn't | Stale plugin JAR/descriptor | Rebuild/install and check GAV/`plugin.xml` |
+| Compiler error `MavenProject` not found | Missing `maven-core` dependency | Declare Maven Core API `provided` |
+| Compiler error `@Mojo` not found | Missing `maven-plugin-annotations` | Declare Plugin Tools Annotations `provided` |
+| Plugin has no goals | Descriptor not generated | Check `maven-plugin` packaging, plugin-plugin lifecycle |
+| `Could not find goal` | Wrong goal name or stale descriptor | Check `plugin.xml` and full coordinates |
+| Wrong plugin selected by prefix | `pluginGroups`/metadata/versions | Invoke full plugin `GAV:goal` |
+| `NullPointerException` on `getFile()` | Bad assumption about file presence | Check null and declare resolution |
+| Dep graph missing excluded artifact | POM exclusions/optional | Check `dependency:tree`/POM graph |
+| Conflict version differs from expected | Dependency mediation/management | Check effective POM + `dependency:tree` |
+| Test CLI very slow | `TEST` resolution downloading too much | Choose minimal scope |
+| Plugin classloading error | Conflicting bundled Maven API/Core | Use `provided` scope, test Maven versions |
+| Goal does not run with `verify` | Missing execution binding | Configure `executions`/phase |
+| Multi-module runs multiple times | Per-module Mojo by default | Distinguish aggregator vs. per-module |
+| `-T` warns plugin not thread-safe | `threadSafe` not declared/tested | Enable only when genuinely safe |
+| Output contains different Windows paths | Different local cache/paths | Do not hardcode absolute file paths |
+| CI missing private repo credentials | Missing mirror/settings server ID | Grant appropriate read-only access |
+| Plugin resolves fine yet scan fails | Malformed/oversized JAR | Validate archive contents and bound scan |
 
-### 16.1. Runbook đề xuất
+### 16.1. Recommended Runbook
 
-1. Xác nhận goal đang được gọi bằng **full GAV** của đúng plugin version.
-2. Xem plugin JAR có `META-INF/maven/plugin.xml` hay không.
-3. Đối chiếu descriptor requirement với source `@Mojo`.
-4. Kiểm Maven runtime version/JDK và `settings.xml`.
-5. Xem lỗi xảy ra **trước hay trong `execute()`**; thêm một log đầu execute nếu cần.
-6. So `mvn dependency:tree` của consumer để biết selected dependencies.
-7. So `@Mojo` scope với use case: chỉ tọa độ hay cần file bytes?
-8. Với JAR missing, kiểm cache/repository/offline/mirror.
-9. Với reactor, kiểm phase, dependency ordering và module outputs.
-10. Sửa annotation hoặc lifecycle phase, rebuild/install plugin, chạy lại integration case.
-11. Không chuyển lên TEST scope hoặc thêm repository credentials chỉ để “xử lý tạm” khi không cần.
-12. Kiểm kết quả/hiệu năng sau sửa, bổ sung integration tests chống tái phát.
+1. Confirm the goal is invoked with the **full GAV** of the right plugin version.
+2. Check whether the plugin JAR contains `META-INF/maven/plugin.xml`.
+3. Cross-check descriptor requirements against `@Mojo` in source.
+4. Check Maven runtime version/JDK and `settings.xml`.
+5. Determine whether failure happens **before or inside `execute()`**; add a log line at the start of `execute()` if needed.
+6. Run `mvn dependency:tree` on the consumer to see selected dependencies.
+7. Compare `@Mojo` scope against the use case: coordinates only or file bytes?
+8. For missing JARs, check cache/repository/offline/mirrors.
+9. For reactors, check phase, dependency ordering, and module outputs.
+10. Update the annotation or lifecycle phase, rebuild/install the plugin, and re-run the integration case.
+11. Do not bump to `TEST` scope or add extra repository credentials as a "quick workaround" when unneeded.
+12. Verify results/performance after fixing and add regression integration tests.
 
-## 17. Bài tập tự đánh giá
+## 17. Self-Assessment Exercises
 
-**1.** Goal chỉ in `project.getVersion()` nên khai requirement nào? **NONE** (không cần collection/resolution).
+**1.** Which requirement should a goal declare if it only prints `project.getVersion()`? **`NONE`** (no collection/resolution needed).
 
-**2.** Goal cần groupId/artifactId/version của toàn test graph nhưng không mở JAR? **`requiresDependencyCollection = ResolutionScope.TEST`**.
+**2.** Goal needs `groupId`/`artifactId`/`version` of the whole test graph without opening JARs? **`requiresDependencyCollection = ResolutionScope.TEST`**.
 
-**3.** Goal mở JAR để kiểm bytecode runtime libraries? **`requiresDependencyResolution = ResolutionScope.RUNTIME`**.
+**3.** Goal opens JARs to inspect bytecode of runtime libraries? **`requiresDependencyResolution = ResolutionScope.RUNTIME`**.
 
-**4.** Collection-only có luôn hoạt động offline không? **Không.** Có thể cần POM/metadata chưa cache.
+**4.** Does collection-only always work offline? **No.** It may need uncached POMs/metadata.
 
-**5.** Collection-only bảo đảm mọi `Artifact#getFile()` khác null? **Không.** File có thể null.
+**5.** Does collection-only guarantee every `Artifact#getFile()` is non-null? **No.** Files may be null.
 
-**6.** Resolution-only khi artifact chưa có và remote không truy cập được sẽ fail lúc nào? Thường **trước `execute()`**.
+**6.** When resolution-only cannot find an uncached artifact and remote is unreachable, when does it fail? Usually **before `execute()`**.
 
-**7.** `ResolutionScope.COMPILE` có bao gồm runtime-only dependency không? **Không.**
+**7.** Does `ResolutionScope.COMPILE` include runtime-only dependencies? **No.**
 
-**8.** `ResolutionScope.RUNTIME` bao gồm scope nào? **compile và runtime** trong Maven 3.
+**8.** Which scopes does `ResolutionScope.RUNTIME` include in Maven 3? **`compile` and `runtime`**.
 
-**9.** `ResolutionScope.TEST` có chỉ lấy test dependencies? **Không.** Nó gồm compile, provided, system, runtime và test.
+**9.** Does `ResolutionScope.TEST` fetch only test dependencies? **No.** It includes `compile`, `provided`, `system`, `runtime`, and `test`.
 
-**10.** Muốn cả compile/provided/system/runtime nhưng không test trong Maven 3 dùng gì? **COMPILE_PLUS_RUNTIME**.
+**10.** Want `compile`/`provided`/`system`/`runtime` without `test` in Maven 3—what do you use? **`COMPILE_PLUS_RUNTIME`**.
 
-**11.** Tác giả plugin có nên khai `TEST` cho mọi goal vì nó mạnh nhất? **Không.** Tốn tải và tăng failure surface.
+**11.** Should a plugin author declare `TEST` on every goal because it is the strongest? **No.** It wastes downloads and widens the failure surface.
 
-**12.** Goal resolution có tự tạo dependency không nằm trong consumer POM? **Không.** Chỉ chuẩn bị selected dependencies đã có.
+**12.** Does goal resolution invent dependencies absent from the consumer POM? **No.** It only prepares existing selected dependencies.
 
-**13.** `maven-core` trong plugin POM có tự thêm vào runtime dependencies của consumer không? **Không.** Đó là plugin implementation dependency.
+**13.** Does `maven-core` in the plugin POM add itself to the consumer's runtime dependencies? **No.** That is a plugin implementation dependency.
 
-**14.** Cần MavenProject trong Mojo field khai thế nào? **`@Parameter(defaultValue = "${project}", readonly = true, required = true)`**.
+**14.** How is `MavenProject` declared on a Mojo field? **`@Parameter(defaultValue = "${project}", readonly = true, required = true)`**.
 
-**15.** `@Mojo(defaultPhase=VERIFY)` có khiến plugin tự chạy khi thêm vào POM? **Không** nếu chưa có execution binding phù hợp.
+**15.** Does `@Mojo(defaultPhase=VERIFY)` make a plugin auto-run when added to a POM? **No**, not without an appropriate execution binding.
 
-**16.** Descriptor được tạo ở đâu? **`META-INF/maven/plugin.xml`** trong plugin JAR.
+**16.** Where is the descriptor generated? **`META-INF/maven/plugin.xml`** inside the plugin JAR.
 
-**17.** Khi đổi annotation nhưng consumer vẫn dùng requirement cũ, kiểm gì? Plugin version/JAR/descriptor và lần `mvn install`.
+**17.** After changing an annotation, the consumer still uses the old requirement—what to check? Plugin version/JAR/descriptor and whether `mvn install` ran.
 
-**18.** `project.getArtifacts()` có chứa mọi candidates bị version conflict loại bỏ không? **Không được bảo đảm**; đó là selected/resolved set.
+**18.** Does `project.getArtifacts()` contain every candidate discarded by version conflicts? **Not guaranteed**; it is the selected/resolved set.
 
-**19.** Maven Dependency Plugin có goal minh họa collection-only chính thức? **`dependency:collect`**.
+**19.** Which official Maven Dependency Plugin goal illustrates collection-only? **`dependency:collect`**.
 
-**20.** Maven Dependency Plugin có goal full resolution? **`dependency:resolve`**.
+**20.** Which Maven Dependency Plugin goal performs full resolution? **`dependency:resolve`**.
 
-**21.** Vì sao plugin:descriptor requirements được xử lý trước execute? Maven cần chuẩn bị dependency context theo metadata trước khi gọi Mojo.
+**21.** Why are `plugin:descriptor` requirements processed before `execute`? Maven must prepare dependency context per metadata before calling the Mojo.
 
-**22.** Khi phải xử lý missing artifact như một thông tin thay vì fail ngay, có nên full resolve bằng annotation không? Có thể chọn collection-only hoặc Resolver APIs tùy use case, kèm error handling rõ.
+**22.** When a missing artifact must be reported as data rather than failing immediately, should you use annotation-driven full resolution? Prefer collection-only or Resolver APIs depending on the use case, with explicit error handling.
 
-**23.** `getRuntimeClasspathElements()` có giống hoàn toàn `getArtifacts()` không? **Không**; classpath có thể gồm output dir của project.
+**23.** Is `getRuntimeClasspathElements()` identical to `getArtifacts()`? **No**; the classpath can include the project's output dir.
 
-**24.** Một goal được khai threadSafe=true có nghĩa gì? Tác giả khẳng định an toàn trong Maven parallel build, phải kiểm thực tế state/file concurrency.
+**24.** What does `@Mojo(threadSafe=true)` mean? The author asserts safety under Maven parallel builds; actual state/file concurrency must still be verified.
 
-**25.** Khi thấy `BUILD FAILURE` trước log đầu goal, nên debug gì? Plugin descriptor, dependency resolution/repository, phase và Maven runtime.
+**25.** When seeing `BUILD FAILURE` before the goal's first log line, what should you debug? Plugin descriptor, dependency resolution/repositories, phase, and Maven runtime.
 
-## 18. Checklist cho người viết Maven plugin
+## 18. Checklist for Maven Plugin Authors
 
-- [ ] Xác định goal cần **tọa độ** hay **actual artifact files**.
-- [ ] Khai `requiresDependencyCollection` khi chỉ cần graph metadata.
-- [ ] Khai `requiresDependencyResolution` khi phải mở/copy/scan file.
-- [ ] Dùng `ResolutionScope` nhỏ nhất đủ mục đích: NONE/COMPILE/RUNTIME/TEST hoặc combinations Maven 3.
-- [ ] Không nhầm `TEST` với “chỉ test dependencies”.
-- [ ] Không nhầm `requiresDependencyResolution` với `<scope>` của dependency trong POM.
-- [ ] Không dùng annotation để cố thêm dependencies không khai báo.
-- [ ] Plugin POM dùng `maven-plugin` packaging.
-- [ ] Có `maven-plugin-annotations` và Maven API/Core dependencies scope provided.
-- [ ] Maven Plugin Plugin sinh descriptor từ annotations.
-- [ ] Kiểm chính xác `META-INF/maven/plugin.xml` sau build.
-- [ ] Gọi plugin bằng full GAV để tránh wrong version.
-- [ ] `MavenProject` được inject qua `@Parameter(defaultValue="${project}")`.
-- [ ] Không giả định `project.getArtifacts()` có mọi graph candidates.
-- [ ] Không dùng `getFile()` trong collection-only goal khi chưa kiểm trạng thái.
-- [ ] Với goal cần JAR files, kiểm file null/exists và file type.
-- [ ] Ghi rõ lifecycle execution binding và phase nếu muốn chạy tự động.
-- [ ] Không bind full-resolution goal quá sớm khi reactor modules chưa package.
-- [ ] Biết lỗi có thể xảy ra trước `execute()`.
-- [ ] Kiểm offline/mirrors/private repositories, không tăng privileges tùy tiện.
-- [ ] Test per-module/aggregator và parallel execution khi hỗ trợ multi-module.
-- [ ] Có integration test cho scope, transitive graph và missing artifact scenarios.
-- [ ] Không tốn TEST resolution nếu goal chỉ dùng runtime dependencies.
-- [ ] Không đọc/execute JAR contents không tin cậy ngoài yêu cầu goal.
-- [ ] Kiểm Java/Maven version compatibility trước publish plugin.
-- [ ] Lưu tài liệu plugin goals và behavior của artifacts/missing files.
+- [ ] Determine whether the goal needs **coordinates** or **actual artifact files**.
+- [ ] Declare `requiresDependencyCollection` when only graph metadata is needed.
+- [ ] Declare `requiresDependencyResolution` when files must be opened/copied/scanned.
+- [ ] Use the smallest `ResolutionScope` sufficient for the goal: `NONE`/`COMPILE`/`RUNTIME`/`TEST` or Maven 3 combinations.
+- [ ] Do not confuse `TEST` with "only test dependencies."
+- [ ] Do not confuse `requiresDependencyResolution` with a dependency's `<scope>` in a POM.
+- [ ] Do not try to use annotations to inject undeclared dependencies.
+- [ ] Plugin POM uses `maven-plugin` packaging.
+- [ ] `maven-plugin-annotations` and Maven API/Core dependencies use `provided` scope.
+- [ ] Maven Plugin Plugin generates the descriptor from annotations.
+- [ ] Verify exact `META-INF/maven/plugin.xml` after building.
+- [ ] Invoke the plugin using full GAV to avoid wrong versions.
+- [ ] Inject `MavenProject` via `@Parameter(defaultValue="${project}")`.
+- [ ] Do not assume `project.getArtifacts()` holds all graph candidates.
+- [ ] Do not use `getFile()` in a collection-only goal without checking state.
+- [ ] For goals needing JAR files, check file null/`exists` and file type.
+- [ ] Explicitly specify lifecycle execution binding and phase if auto-run is desired.
+- [ ] Do not bind full-resolution goals too early before reactor modules are packaged.
+- [ ] Remember failures can occur before `execute()`.
+- [ ] Test offline/mirrors/private repositories without raising privileges unnecessarily.
+- [ ] Test per-module/aggregator and parallel execution when supporting multi-module builds.
+- [ ] Include integration tests for scopes, transitive graphs, and missing artifact scenarios.
+- [ ] Do not waste `TEST` resolution if the goal only uses runtime dependencies.
+- [ ] Do not read/execute untrusted JAR contents beyond goal requirements.
+- [ ] Verify Java/Maven version compatibility before publishing the plugin.
+- [ ] Document plugin goals and behavior for artifacts/missing files.
 
-## 19. Kết luận
+## 19. Conclusion
 
-**Khai báo requirement đúng là một phần của hợp đồng giữa Maven Core và Maven plugin goal.** Goal chỉ cần dependency graph nên dùng `requiresDependencyCollection`; goal cần nội dung JAR nên dùng `requiresDependencyResolution`. `ResolutionScope` xác định **classpath set mà Maven cần chuẩn bị**, không phải bộ lọc tùy ý hay cơ chế thay đổi scope của consumer POM.
+**Declaring the right requirement is part of the contract between Maven Core and a Maven plugin goal.** Goals needing only the dependency graph should use `requiresDependencyCollection`; goals needing JAR contents should use `requiresDependencyResolution`. `ResolutionScope` specifies **which classpath set Maven must prepare**, not an arbitrary filter or a mechanism to rewrite consumer POM scopes.
 
-Khai **thiếu** khiến goal phụ thuộc tình cờ vào trạng thái những phases đã chạy và dễ gặp `getFile() == null`; khai **quá rộng** khiến build tải thêm artifacts, chậm hoặc fail sớm ở repository. Cách kiểm tốt nhất là viết plugin có descriptor rõ ràng, sử dụng consumer project thử với compile/runtime/test dependencies, đối chiếu `plugin.xml`, chạy goal trực tiếp và có integration tests cho trường hợp thiếu file/multi-module.
+Declaring **too little** leaves a goal accidentally dependent on earlier phases and prone to `getFile() == null`; declaring **too much** causes extra artifact downloads, slowdowns, or premature repository failures. The best verification is writing a plugin with a clear descriptor, testing it against a consumer project with compile/runtime/test dependencies, checking `plugin.xml`, running goals directly, and adding integration tests for missing-file and multi-module cases.
 
-### Tài liệu chính thức
+### Official Documentation
 
 - [Apache Maven — Guide to Developing Java Plugins](https://maven.apache.org/guides/plugin/guide-java-plugin-development)
 - [Apache Maven Plugin Tools — Using Java Annotations](https://maven.apache.org/plugin-tools/maven-plugin-plugin/examples/using-annotations.html)

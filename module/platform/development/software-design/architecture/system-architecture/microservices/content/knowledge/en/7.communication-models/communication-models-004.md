@@ -1,58 +1,58 @@
-# Điều phối tập trung và phối hợp qua sự kiện
+# Centralized Orchestration and Event-Based Choreography
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một nghiệp vụ trong Microservices thường không thể hoàn thành chỉ bằng thao tác trong một dịch vụ. Đặt hàng cần liên hệ Ordering, Inventory, Payments, Shipping; phát hành hợp đồng cần phối hợp Customer, Billing, Document và Notification. Các dịch vụ có thể lưu dữ liệu riêng, gặp lỗi độc lập và không thể mặc nhiên dùng một giao dịch cơ sở dữ liệu duy nhất.
+A business process in Microservices often cannot be completed solely by operations inside a single service. Placing an order requires coordinating Ordering, Inventory, Payments, and Shipping; issuing a contract requires coordinating Customer, Billing, Document, and Notification. Services may store data separately, fail independently, and cannot inherently share a single database transaction.
 
-Hai cách tổ chức sự phối hợp thường gặp là:
+Two common ways to organize coordination are:
 
-- **Điều phối tập trung (orchestration):** một thành phần điều phối biết trạng thái workflow, quyết định bước tiếp theo và gửi lệnh đến dịch vụ chịu trách nhiệm.
-- **Phối hợp qua sự kiện (choreography):** các dịch vụ phản ứng với sự kiện nghiệp vụ do dịch vụ khác công bố, không cần một thành phần duy nhất chỉ đạo toàn bộ chuỗi.
+- **Orchestration:** a coordinating component knows the workflow state, decides the next step, and sends commands to the responsible service.
+- **Choreography:** services react to business events published by other services, without a single component directing the entire chain.
 
-Cả hai là cách **tổ chức tương tác và trách nhiệm ra quyết định**. Sự khác nhau không nằm ở việc có hay không dùng message broker: một orchestrator vẫn có thể gửi command và nhận event qua broker; một kiến trúc choreography vẫn cần broker hoặc hạ tầng chuyển phát. Có broker ở giữa không làm nghiệp vụ trở thành điều phối tập trung.
+Both are ways to **organize interactions and decision-making responsibility**. The difference does not lie in whether a message broker is used: an orchestrator can send commands and receive events over a broker; a choreography architecture still needs a broker or delivery infrastructure. Having a broker in the middle does not turn a business process into centralized orchestration.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt orchestrator, command, business event, event consumer và coordinator state.
-2. Vẽ cùng một workflow dưới dạng orchestration hoặc choreography.
-3. Hiểu Saga, giao dịch cục bộ, bù trừ, idempotency, outbox và eventual consistency.
-4. Đánh giá các hệ quả đối với coupling, khả năng thay đổi, vận hành, xử lý lỗi và quan sát.
-5. Chọn hoặc kết hợp hai cách theo độ phức tạp nghiệp vụ và mức độ tự chủ dịch vụ.
+1. Distinguish orchestrator, command, business event, event consumer, and coordinator state.
+2. Diagram the same workflow as orchestration or choreography.
+3. Understand Sagas, local transactions, compensation, idempotency, outboxes, and eventual consistency.
+4. Evaluate implications for coupling, evolvability, operations, failure handling, and observability.
+5. Choose or combine both styles according to business complexity and service autonomy.
 
-## 1. Bối cảnh: Một nghiệp vụ đi qua nhiều dịch vụ
+## 1. Context: A Business Flow Spanning Multiple Services
 
-Giả sử khách đặt một sản phẩm. Hệ thống cần:
+Suppose a customer orders a product. The system needs to:
 
-1. Tạo đơn hàng ở trạng thái PENDING.
-2. Giữ hàng trong kho.
-3. Khởi tạo hoặc xác nhận thanh toán.
-4. Xác nhận đơn và khởi động giao hàng.
-5. Nếu một bước thất bại, giải phóng nguồn lực đã giữ và chuyển đơn về trạng thái phù hợp.
+1. Create the order in PENDING state.
+2. Reserve stock in inventory.
+3. Initiate or authorize payment.
+4. Confirm the order and start shipping.
+5. If a step fails, release reserved resources and move the order to an appropriate state.
 
-Một mô hình triển khai minh họa:
+Illustrative deployment model:
 
 ~~~text
-           Khách hàng
+           Customer
                |
                v
-          Ordering
+           Ordering
           /   |    \
          v    v     v
     Inventory Payments Shipping
        DB        DB       DB
 ~~~
 
-Từng dịch vụ sở hữu dữ liệu và quy tắc riêng. Việc Ordering đã tạo đơn trong database không thể tự đảm bảo Inventory đã giữ hàng hoặc Payments đã xác nhận tiền. Khi có lỗi timeout, một dịch vụ thậm chí chưa biết dịch vụ khác đã thực hiện thành công hay chưa.
+Each service owns its own data and rules. Ordering creating an order in its database cannot guarantee Inventory reserved stock or Payments confirmed funds. When a timeout occurs, one service may not even know whether another succeeded.
 
-Vì vậy phải có thiết kế cho **ai quyết định bước tiếp theo, ai biết tiến độ, thông tin nào được công bố, và ai xử lý phục hồi**.
+Therefore, design decisions are needed for **who decides the next step, who tracks progress, what information is published, and who handles recovery**.
 
-Khái niệm orchestration/choreography nói về cách đưa ra những quyết định đó. Chúng khác với câu hỏi liệu giao tiếp có dùng HTTP, gRPC hay Kafka; HTTP có thể dùng trong một orchestrator, còn Kafka có thể dùng cho cả hai cách.
+Orchestration and choreography describe how those decisions are structured. They are distinct from whether transport uses HTTP, gRPC, or Kafka; HTTP can be used inside an orchestrator, and Kafka can support either approach.
 
-## 2. Điều phối tập trung (orchestration) là gì?
+## 2. What Is Centralized Orchestration?
 
-Trong orchestration, một thành phần điều phối workflow biết các bước chính và trạng thái tiến trình. Nó yêu cầu từng dịch vụ thực hiện công việc cụ thể và xử lý kết quả để chọn hành động tiếp theo.
+In orchestration, a workflow coordinator knows the major steps and progress state. It asks each service to perform specific work and evaluates outcomes to pick the next action.
 
-Ví dụ:
+Example:
 
 ~~~text
                     Order Orchestrator
@@ -75,57 +75,57 @@ Ví dụ:
                   - Mark failed/pending
 ~~~
 
-Trong một workflow checkout đơn giản:
-- Orchestrator yêu cầu Inventory giữ hàng.
-- Khi nhận thành công, orchestrator yêu cầu Payments xác thực giao dịch.
-- Khi thanh toán thành công, orchestrator yêu cầu Ordering xác nhận đơn.
-- Nếu Payments từ chối, orchestrator yêu cầu Inventory giải phóng reservation.
+In a simple checkout workflow:
+- Orchestrator instructs Inventory to reserve stock.
+- Upon success, orchestrator instructs Payments to authorize the transaction.
+- Upon payment success, orchestrator instructs Ordering to confirm the order.
+- If Payments declines, orchestrator instructs Inventory to release the reservation.
 
-Đặc điểm chính là **trình tự và điều kiện chuyển bước được thể hiện rõ tại coordinator**.
+The defining trait is that **step sequence and transition conditions are explicitly expressed in the coordinator**.
 
-### 2.1. Orchestrator thường giữ những thông tin nào?
+### 2.1. What information does an orchestrator typically store?
 
-- Định danh tiến trình: workflowId/sagaId, orderId và correlationId.
-- Bước hiện tại và lịch sử sự kiện/kết quả đã xử lý.
-- Trạng thái: STARTED, INVENTORY_RESERVED, PAYMENT_PENDING, COMPLETED, COMPENSATING, FAILED...
-- Lệnh cần gửi và trạng thái giao hàng/đợi phản hồi.
-- Deadline, timeout, retry policy và bước cần bù trừ.
-- Phiên bản định nghĩa workflow để không nhầm quy trình cũ và mới.
-- Thông tin phục hồi sau khi instance điều phối bị restart.
+- Process identifiers: workflowId/sagaId, orderId, and correlationId.
+- Current step and history of processed events/results.
+- Status: STARTED, INVENTORY_RESERVED, PAYMENT_PENDING, COMPLETED, COMPENSATING, FAILED...
+- Commands to send and delivery/awaiting-reply states.
+- Deadlines, timeouts, retry policies, and required compensating steps.
+- Workflow definition version to avoid mixing old and new flows.
+- Recovery data after a coordinator instance restarts.
 
-Trạng thái này cần được lưu bền vững nếu workflow sống lâu hoặc có thể có sự cố. Một biến trong bộ nhớ của một process không phải phương án đủ cho quy trình thanh toán có thể kéo dài qua nhiều phút và nhiều lần deploy.
+This state must be persisted durably if the workflow is long-lived or vulnerable to crashes. An in-memory variable in one process is not enough for a payment workflow that can span several minutes and multiple deployments.
 
-### 2.2. Orchestrator có phải “dịch vụ trung tâm biết mọi nghiệp vụ” không?
+### 2.2. Is the orchestrator a “central service that knows all business rules”?
 
-Không nên. Orchestrator sở hữu **logic quy trình liên dịch vụ**, không thay các dịch vụ ra quyết định về bất biến nội bộ.
+It should not be. The orchestrator owns **cross-service process logic**, not internal invariant decisions belonging to individual services.
 
-Ví dụ:
-- Inventory quyết định có đủ tồn và có thể giữ hàng hay không.
-- Payments quyết định một kết quả PSP có hợp lệ để xác thực/ghi nhận tiền hay không.
-- Ordering quyết định trạng thái đơn nào được phép chuyển.
-- Orchestrator quyết định sau khi nhận InventoryReserved thì gửi AuthorizePayment, hoặc sau PaymentRejected thì kích hoạt ReleaseInventory.
+For example:
+- Inventory decides whether stock is sufficient and can be reserved.
+- Payments decides whether a PSP result is valid to authorize/capture funds.
+- Ordering decides which order state transitions are legal.
+- Orchestrator decides that after receiving InventoryReserved it sends AuthorizePayment, or after PaymentRejected it triggers ReleaseInventory.
 
-Orchestrator nên biết **hợp đồng** và **trạng thái workflow**; nó không nên đọc trực tiếp các bảng chi tiết của Inventory/Payments để tự áp quy tắc thay cho chúng.
+The orchestrator should know **contracts** and **workflow state**; it should not read Inventory/Payments detail tables directly to enforce their rules for them.
 
-### 2.3. Công nghệ không quyết định mô hình
+### 2.3. Technology does not determine the model
 
-Orchestrator có thể:
-- Gọi HTTP/gRPC tuần tự và nhận response.
-- Gửi command lên message broker, chờ event kết quả.
-- Dùng workflow engine hỗ trợ timer, retry và lưu state bền vững.
-- Là một application service/process manager được viết trong dịch vụ sở hữu quy trình.
+An orchestrator can:
+- Make sequential HTTP/gRPC calls and inspect responses.
+- Send commands to a message broker and wait for outcome events.
+- Use a workflow engine providing timers, retries, and durable state storage.
+- Be an application service/process manager inside the service owning the workflow.
 
-Không phải cứ dùng công cụ workflow là đã có một kiến trúc phù hợp; cần xác định ownership, contract và cách phục hồi trạng thái.
+Simply adopting a workflow tool does not yield a sound architecture; ownership, contracts, and state recovery still must be defined.
 
-## 3. Phối hợp qua sự kiện (choreography) là gì?
+## 3. What Is Event-Based Choreography?
 
-Trong choreography, không có một coordinator riêng quyết định từng bước của toàn bộ quy trình. Mỗi dịch vụ:
-1. Làm phần việc mà mình sở hữu.
-2. Công bố một **sự kiện nghiệp vụ** khi có thay đổi quan trọng.
-3. Các dịch vụ quan tâm tự chọn hành động dựa trên sự kiện nhận được.
-4. Kết quả hành động có thể tạo ra sự kiện mới.
+In choreography, no single coordinator decides every step of the overall process. Each service:
+1. Performs the work it owns.
+2. Publishes a **business event** when a significant change occurs.
+3. Interested services decide what actions to take upon receiving the event.
+4. Action outcomes may produce new events.
 
-Ví dụ:
+Example:
 
 ~~~text
 Ordering                Inventory                 Payments
@@ -145,13 +145,13 @@ Confirm order              (other consumers may react)
    +---- OrderConfirmed ---> Shipping / Notification
 ~~~
 
-Trong sơ đồ này, Ordering không ra lệnh chi tiết “Inventory hãy làm bước 2 rồi Payments làm bước 3”; Inventory và Payments phản ứng theo contract sự kiện. Mỗi nơi biết những điều kiện và hành động của chính mình.
+In this diagram, Ordering does not explicitly command “Inventory do step 2 and then Payments do step 3”; Inventory and Payments react according to event contracts. Each participant knows its own preconditions and actions.
 
-Cần lưu ý đây chỉ là một **thiết kế minh họa**. Một lựa chọn khác có thể để Payments chỉ phản ứng sau khi nhận InventoryReserved; hoặc để Ordering phát một event riêng chỉ khi đơn đủ điều kiện thanh toán. Phải làm rõ ai sở hữu trạng thái đơn và ai chịu trách nhiệm khi toàn bộ tiến trình không hoàn tất.
+Note that this is only an **illustrative design**. An alternative could have Payments react only after InventoryReserved, or have Ordering emit a separate event only once the order qualifies for payment. It must be clear who owns order state and who is responsible when the overall workflow stalls.
 
-### 3.1. Event mô tả điều đã xảy ra
+### 3.1. Events describe what has happened
 
-Các ví dụ event:
+Event examples:
 - OrderPlaced
 - InventoryReserved
 - InventoryReservationRejected
@@ -160,22 +160,22 @@ Các ví dụ event:
 - OrderConfirmed
 - OrderCancelled
 
-Event cần có ý nghĩa rõ trong mô hình nghiệp vụ. Nó thường ở thì quá khứ, diễn đạt sự thật đã được ghi nhận. Một event không nên ngụy trang mệnh lệnh như “DoPaymentNow” mà không làm rõ ai điều hành quy trình.
+An event must have a clear meaning in the business model. It is usually past-tense, expressing a recorded fact. An event should not disguise an imperative command like “DoPaymentNow” while leaving process ownership unclear.
 
-### 3.2. Choreography không có nghĩa không ai chịu trách nhiệm
+### 3.2. Choreography does not mean nobody is responsible
 
-Không có coordinator toàn cục không đồng nghĩa workflow “tự chạy rồi tự đúng”. Vẫn phải có:
-- Dịch vụ có thẩm quyền về trạng thái cuối của business entity, ví dụ Ordering.
-- Quy tắc kết thúc hoặc hủy: đơn được xác nhận khi những sự kiện nào đã xảy ra?
-- Cách xử lý sự kiện đến trễ, trùng, đảo thứ tự hoặc không bao giờ đến.
-- Ownership cho hợp đồng event, schema, version và dead-letter.
-- Quan sát end-to-end để biết một orderId đang dừng ở đâu.
+Having no global coordinator does not mean the workflow “just runs and stays right on its own”. You still need:
+- An authoritative service for the business entity’s final state, e.g., Ordering.
+- Completion or cancellation rules: which events must have occurred for an order to be confirmed?
+- Handling for late, duplicate, out-of-order, or missing events.
+- Ownership for event contracts, schemas, versions, and dead-letter queues.
+- End-to-end observability to locate where a given orderId stopped.
 
-Choreography phân tán logic workflow sang nhiều consumer. Nó giảm nhu cầu một coordinator nhưng làm luồng điều khiển khó thấy tại một chỗ nếu thiếu công cụ và kỷ luật vận hành.
+Choreography distributes workflow logic across multiple consumers. It removes the need for a coordinator, yet makes control flow harder to inspect in one place without proper tooling and operational discipline.
 
-## 4. So sánh cùng một nghiệp vụ dưới hai cách
+## 4. Comparing the Same Business Process Under Both Approaches
 
-### 4.1. Orchestration: một nơi quyết định luồng
+### 4.1. Orchestration: one place decides the flow
 
 ~~~text
 Client → Checkout Orchestrator
@@ -192,9 +192,9 @@ Client → Checkout Orchestrator
          COMPLETED
 ~~~
 
-Orchestrator có thể biết mọi bước cần chờ, timer nào đang hoạt động và compensation nào phải gọi.
+The orchestrator knows every awaited step, active timer, and required compensation.
 
-### 4.2. Choreography: mỗi dịch vụ phản ứng với sự kiện
+### 4.2. Choreography: each service reacts to events
 
 ~~~text
 Ordering --OrderPlaced----------> Inventory
@@ -204,94 +204,94 @@ Ordering --OrderConfirmed------> Shipping
 Shipping --ShipmentCreated-----> Notification
 ~~~
 
-Không có một thành phần phát hành toàn bộ command; logic nằm trong consumer của Inventory, Payments, Ordering và Shipping. Nếu PaymentRejected, một hoặc nhiều consumer phù hợp phải thực thi rollback nghiệp vụ theo các quy tắc thống nhất.
+No single component issues every command; logic lives in the consumers of Inventory, Payments, Ordering, and Shipping. If PaymentRejected occurs, one or more appropriate consumers must execute business rollback according to agreed rules.
 
-### 4.3. Bảng khác biệt quan trọng
+### 4.3. Key differences table
 
-| Khía cạnh | Điều phối tập trung | Phối hợp qua sự kiện |
+| Aspect | Orchestration | Choreography |
 | --- | --- | --- |
-| Nơi thể hiện trình tự | Coordinator/workflow definition | Logic phân tán qua các consumer |
-| Tín hiệu thường dùng | Command và result/event | Business/integration event |
-| Quyết định bước tiếp | Orchestrator | Dịch vụ nhận event |
-| Theo dõi tiến độ | Có thể tập trung ở workflow state | Cần ghép sự kiện và state nhiều dịch vụ |
-| Đổi quy trình nhiều bước | Sửa chủ yếu coordinator và hợp đồng cần thiết | Có thể phải sửa nhiều consumer và hợp đồng |
-| Mức kết dính | Coordinator biết các participant | Các participant bị kết dính qua event schema và thời điểm |
-| Khả năng thêm phản ứng mới | Thường cần lệnh hoặc bước mới nếu là workflow chính | Consumer mới có thể subscribe event hiện có |
-| Kiểm soát timeout/bù trừ | Dễ tập trung chính sách | Phải phối hợp quy tắc phân tán rõ |
-| Rủi ro chính | Coordinator phình to hoặc thành nút phụ thuộc | Luồng ẩn, vòng lặp event, khó debug |
-| Hạ tầng | Có thể HTTP, gRPC, queue, workflow engine | Thường broker/event bus nhưng không bắt buộc |
-| Độ nhất quán | Tùy giao thức và transaction strategy | Tùy semantics, thường eventual consistency |
-| Nhân bản triển khai | Coordinator có thể scale với state bền vững | Consumer có thể scale độc lập theo event |
+| Where sequence is expressed | Coordinator/workflow definition | Logic distributed across consumers |
+| Typical signals | Commands and results/events | Business/integration events |
+| Next-step decision | Orchestrator | Event-receiving service |
+| Progress tracking | Centralized in workflow state | Requires correlating events and states across services |
+| Changing a multi-step flow | Primarily modify coordinator and needed contracts | May require updating multiple consumers and contracts |
+| Coupling | Coordinator knows participants | Participants couple via event schemas and timing |
+| Adding new reactions | Often needs a new step/command if part of core workflow | New consumers can subscribe to existing events |
+| Timeout/compensation control | Easier to centralize policy | Requires explicitly coordinated distributed rules |
+| Main risk | Coordinator bloats or becomes a dependency bottleneck | Hidden flows, event loops, difficult debugging |
+| Infrastructure | Can use HTTP, gRPC, queues, or workflow engine | Commonly broker/event bus, though not strictly required |
+| Consistency | Depends on protocol and transaction strategy | Depends on semantics; typically eventual consistency |
+| Deployment scaling | Coordinator scales with durable state | Consumers scale independently by event |
 
-Không nên đánh giá bằng câu “phương án nào ít thành phần hơn”. Số lượng process, broker, storage, trạng thái và độ phức tạp vận hành đều ảnh hưởng tổng chi phí.
+Do not judge solely by asking “which option has fewer components?”. Process count, brokers, storage, state, and operational complexity all affect total cost.
 
-## 5. Command và event: phân biệt trước khi thiết kế
+## 5. Commands vs. Events: Distinguish Before Designing
 
-**Command** thể hiện ý định yêu cầu một chủ thể thực hiện việc gì:
+A **command** expresses intent asking an actor to perform something:
 - ReserveInventory(orderId, sku, quantity)
 - AuthorizePayment(orderId, amount)
 - ReleaseReservation(reservationId)
 
-**Event** mô tả điều đã xảy ra:
+An **event** describes what happened:
 - InventoryReserved(orderId, reservationId)
 - PaymentAuthorized(orderId, paymentId)
 - ReservationReleased(orderId)
 
-| Đặc tính | Command | Event |
+| Property | Command | Event |
 | --- | --- | --- |
-| Nghĩa | “Hãy thực hiện…” | “Đã xảy ra…” |
-| Chủ thể nhận | Thường xác định rõ chủ thể chịu trách nhiệm | Có thể nhiều subscriber |
-| Ownership | Bên yêu cầu phối hợp với bên thực hiện | Bên phát công bố sự thật của mình |
-| Kết quả | Có success, rejection, unknown hoặc completion event | Consumer tự xử lý theo policy |
-| Ví dụ | CapturePayment | PaymentCaptured |
-| Nguy cơ | Coordinator biết quá nhiều API chi tiết | Consumer bị phụ thuộc vào sự kiện của bên phát |
+| Meaning | “Please execute…” | “Has occurred…” |
+| Receiver | Usually an identified responsible party | Potentially multiple subscribers |
+| Ownership | Requester coordinates with executor | Publisher announces its own fact |
+| Outcomes | Success, rejection, unknown, or completion event | Consumers handle according to policy |
+| Example | CapturePayment | PaymentCaptured |
+| Risk | Coordinator knows too many detailed APIs | Consumers become coupled to publisher’s events |
 
-Nếu có một component nhận tất cả event rồi ra lệnh cho từng service, về ngữ nghĩa đó vẫn có thể là **orchestration qua messaging**. Ngược lại, mỗi service trực tiếp gửi command cho service kế tiếp không tự chứng minh kiến trúc đã choreography; cần nhìn vào nơi sở hữu quyết định workflow.
+If one component consumes all events and issues commands to every service, semantically that can still be **orchestration over messaging**. Conversely, each service directly sending a command to the next service does not prove choreography; look at where workflow decisions reside.
 
-Một event như OrderPlaced không đồng nghĩa “đã thu tiền”. Consumer không được suy diễn những bảo đảm chưa được contract công bố.
+An event such as OrderPlaced does not mean “money was collected”. Consumers must not infer guarantees not stated in the published contract.
 
-## 6. Saga: hoàn thành giao dịch nghiệp vụ xuyên ranh giới
+## 6. Saga: Completing a Business Transaction Across Boundaries
 
-Một workflow nhiều dịch vụ thường không thể dùng cùng một ACID transaction bao phủ tất cả database và API ngoài. **Saga** là cách tổ chức chuỗi giao dịch cục bộ, trong đó mỗi bước commit dữ liệu thuộc dịch vụ của mình; khi bước sau thất bại, hệ thống thực hiện hành động bù trừ nếu cần và nếu nghiệp vụ cho phép.
+A multi-service workflow usually cannot share a single ACID transaction covering all databases and external APIs. A **Saga** organizes a sequence of local transactions where each step commits data inside its own service; if a later step fails, the system runs compensating actions where needed and permitted by the business.
 
-Một saga có thể được xây dựng bằng:
-- **Orchestration saga:** coordinator yêu cầu từng bước và quyết định compensation.
-- **Choreography saga:** mỗi dịch vụ phát/nhận sự kiện để thực hiện bước hoặc bù trừ.
+A saga can be built via:
+- **Orchestration saga:** a coordinator requests each step and decides compensations.
+- **Choreography saga:** services emit/consume events to advance steps or run compensations.
 
-Saga không phải tính năng “rollback toàn hệ thống như transaction SQL”. Đã gửi email thì không thể “unsend” theo nghĩa tuyệt đối; đã capture tiền có thể phải hoàn tiền, tạo một giao dịch mới; đã giao hàng có thể cần quy trình trả hàng, không đơn giản đảo trạng thái.
+A saga is not a “system-wide SQL-style rollback”. Once an email is sent, it cannot be truly “unsent”; once funds are captured, a refund creates a new transaction; once goods ship, a return process is needed rather than a simple status flip.
 
-### 6.1. Các bước cục bộ và bù trừ
+### 6.1. Local steps and compensations
 
-Ví dụ:
+Example:
 
-| Bước tiến | Chủ thể | Hành động bù trừ khả dĩ |
+| Forward step | Actor | Possible compensating action |
 | --- | --- | --- |
-| Tạo đơn PENDING | Ordering | Hủy đơn với lý do nghiệp vụ |
-| Giữ tồn kho | Inventory | Giải phóng reservation |
-| Authorize thanh toán | Payments | Void authorization nếu được hỗ trợ |
-| Capture thanh toán | Payments | Refund, tùy trạng thái và chính sách |
-| Tạo shipment | Shipping | Hủy shipment nếu chưa giao; sau đó có thể là return |
+| Create PENDING order | Ordering | Cancel order with business reason |
+| Reserve stock | Inventory | Release reservation |
+| Authorize payment | Payments | Void authorization if supported |
+| Capture payment | Payments | Refund, depending on state and policy |
+| Create shipment | Shipping | Cancel shipment if not dispatched; otherwise return flow |
 
-Không phải mọi bước đều có compensation hoàn toàn đảo ngược. Cần phân loại **reversible**, **compensatable** và **irreversible/pivot step** theo chính sách nghiệp vụ.
+Not every step has a perfectly reversible compensation. Classify steps as **reversible**, **compensatable**, or **irreversible/pivot steps** per business policy.
 
-### 6.2. Saga không đảm bảo cách ly toàn cục
+### 6.2. Sagas do not provide global isolation
 
-Các dịch vụ có thể thấy trạng thái tạm thời trước khi saga kết thúc, chẳng hạn tồn kho đã được giữ nhưng thanh toán chưa được xác nhận. Đó là thực tế của eventual consistency và transaction cục bộ.
+Services may observe intermediate states before a saga finishes—such as stock reserved while payment is unconfirmed. That is a reality of eventual consistency and local transactions.
 
-Cần quyết định:
-- Người dùng được thấy trạng thái nào khi xử lý?
-- Một reservation hết hạn sau bao lâu?
-- Có cho đặt lệnh khác trong lúc đơn PENDING không?
-- Khi event đến chậm hoặc payment response không rõ thì làm gì?
-- Ai sở hữu trạng thái “đơn đã hoàn tất”?
+Decisions required:
+- Which statuses may users see while processing?
+- How long before a reservation expires?
+- Can other commands be placed while the order is PENDING?
+- What happens when events arrive late or payment responses are ambiguous?
+- Who owns the “order completed” state?
 
-Một quy trình Saga tốt cần **mô hình trạng thái nghiệp vụ tường minh**, thay vì coi những trạng thái trung gian là lỗi bất thường.
+A good Saga needs an **explicit business state model**, rather than treating intermediate states as abnormal errors.
 
-## 7. Ví dụ đầy đủ: Orchestrated checkout saga
+## 7. Full Example: Orchestrated Checkout Saga
 
-Giả sử Ordering sở hữu đơn hàng, Inventory giữ hàng, Payments gọi nhà cung cấp thanh toán. Một coordinator thuộc boundary Checkout lưu workflow state riêng.
+Suppose Ordering owns orders, Inventory reserves stock, and Payments calls the payment provider. A coordinator inside the Checkout boundary persists its own workflow state.
 
-### 7.1. Đường thành công
+### 7.1. Happy path
 
 ~~~text
 (1) CheckoutRequested
@@ -312,9 +312,9 @@ Giả sử Ordering sở hữu đơn hàng, Inventory giữ hàng, Payments gọ
         +---- event OrderConfirmed ----> Shipping/Notification
 ~~~
 
-OrderCreated/PENDING có thể được tạo trước khi bắt đầu saga hoặc là một bước của saga, tùy nguồn sự thật và API contract. Thành công của saga phải được xác định bằng trạng thái đã được những dịch vụ có thẩm quyền xác nhận.
+OrderCreated/PENDING can be created before starting the saga or as a step within it, depending on the source of truth and API contract. Saga success must be determined by states confirmed by the authoritative services.
 
-### 7.2. Khi thanh toán bị từ chối
+### 7.2. When payment is declined
 
 ~~~text
 ReserveInventory → InventoryReserved
@@ -334,32 +334,32 @@ Ordering: MarkOrderCancelled
 Saga: COMPENSATED / FAILED
 ~~~
 
-**PaymentRejected** là một kết quả nghiệp vụ có thể kết luận, khác với **PaymentTimeout**. Với timeout, PSP có thể đã xác nhận tiền nhưng response bị mất. Không nên lập tức refund hoặc gửi thanh toán lần hai khi chưa biết kết quả.
+**PaymentRejected** is a conclusive business outcome, unlike **PaymentTimeout**. On timeout, the PSP may have authorized funds while the response was lost. Do not immediately refund or submit a second charge while the outcome is unknown.
 
-### 7.3. Khi coordinator bị restart
+### 7.3. When the coordinator restarts
 
-Nếu workflow state chỉ là một chuỗi lệnh trong RAM, restart giữa lúc Payments đang xử lý có thể làm mất tiến độ. Coordinator cần khả năng:
-- Ghi bền trạng thái và action đang chờ.
-- Khôi phục workflow theo workflowId.
-- Nhận lại result/event mà không thực hiện bước tiếp theo hai lần.
-- Có timer/schedule để phát hiện timeout hoặc trạng thái chờ lâu.
-- Reconcile với trạng thái có thẩm quyền khi kết quả không chắc chắn.
+If workflow state is just an instruction sequence in RAM, restarting while Payments is processing loses progress. The coordinator needs:
+- Durable persistence of state and pending actions.
+- Workflow recovery by workflowId.
+- Ability to receive redelivered results/events without executing the next step twice.
+- Timers/schedules to detect timeouts or stalled states.
+- Reconciliation with authoritative state when outcomes are uncertain.
 
-Nếu dùng một workflow engine, các tính năng durable execution cần được cấu hình và kiểm chứng; chỉ đưa code vào engine không tự bảo đảm idempotency của side effect ngoài.
+If using a workflow engine, durable execution features must be configured and tested; merely placing code inside an engine does not guarantee idempotency of external side effects.
 
-### 7.4. Tránh coordinator thành “god service”
+### 7.4. Avoiding a “god service” coordinator
 
-Điều phối chỉ nên biết **khi nào và vì sao** gửi command. Nó không được tự tính tiền, quyết định số lượng tồn hợp lệ, hoặc thay thế domain validation của mỗi participant.
+The coordinator should only know **when and why** to send commands. It must not calculate totals itself, decide valid stock quantities, or replace each participant’s domain validation.
 
-Các dịch vụ vẫn phải từ chối command vi phạm invariant, kể cả khi command do coordinator gửi đến.
+Services must still reject commands that violate invariants, even when sent by the coordinator.
 
-## 8. Ví dụ đầy đủ: Choreographed checkout saga
+## 8. Full Example: Choreographed Checkout Saga
 
-Cùng nghiệp vụ có thể tổ chức bằng các event contract:
+The same business process can be structured using event contracts:
 
 ~~~text
 Ordering:
-  transaction local -> Order(PENDING)
+  local transaction -> Order(PENDING)
   publish OrderPlaced
                 |
                 v
@@ -389,62 +389,62 @@ Ordering consumer:
 publish OrderConfirmed / OrderCancelled
 ~~~
 
-Nếu PaymentRejected nhưng đã giữ hàng, cần một subscriber hoặc process thuộc boundary chịu trách nhiệm **giải phóng reservation**. Có thể để Inventory subscribe PaymentRejected/OrderCancelled; hoặc Ordering gửi một command release. Cả hai cần xác định ownership và tránh event cycle.
+If PaymentRejected happens after stock was reserved, a subscriber or bounded process must **release the reservation**. Inventory can subscribe to PaymentRejected/OrderCancelled, or Ordering can emit a release command. Both options require clear ownership and avoiding event cycles.
 
-### 8.1. Mặt thuận lợi
+### 8.1. Strengths
 
-- Có thể thêm Notification subscriber để gửi email sau OrderConfirmed mà không sửa luồng cốt lõi ở Ordering.
-- Các dịch vụ có thể tự scale và deploy theo nhu cầu của mình.
-- Nhiều business reaction độc lập có thể nghe cùng một event.
-- Publisher không cần biết mọi consumer hiện tại.
+- Can add a Notification subscriber to send email after OrderConfirmed without modifying Ordering’s core flow.
+- Services can scale and deploy independently based on their needs.
+- Multiple independent business reactions can listen to the same event.
+- Publishers do not need to know all current consumers.
 
-### 8.2. Mặt khó
+### 8.2. Challenges
 
-- Workflow logic nằm rải rác: đặt event nào chạy trước, ai kết thúc toàn bộ quy trình?
-- Một consumer mới có thể vô tình tạo phản ứng phụ hoặc chuỗi event vòng lặp.
-- Thay business process có thể cần cập nhật nhiều consumer.
-- Khi event thất lạc/đang chờ ở DLQ, tiến trình có thể treo không có ai tự phát hiện.
-- Cần correlation, trạng thái quan sát, retry, bù trừ và chủ thể chịu trách nhiệm rõ.
+- Workflow logic is scattered: which event runs first, and who closes the overall workflow?
+- A new consumer can accidentally create side effects or cyclic event chains.
+- Changing the business process may require updating multiple consumers.
+- When events go missing or sit in a DLQ, processes may hang with nobody automatically noticing.
+- Requires correlation, observable state, retries, compensation, and clear accountability.
 
-Choreography không loại bỏ yêu cầu thiết kế một process model. Nó chỉ phân phối các quyết định thay vì tập trung vào một coordinator.
+Choreography does not eliminate the need to design a process model. It simply distributes decisions instead of centralizing them in a coordinator.
 
-## 9. So sánh coupling: tường minh và ngầm
+## 9. Comparing Coupling: Explicit vs. Implicit
 
-Orchestration và choreography không có bên nào “không coupling”.
+Neither orchestration nor choreography is “coupling-free”.
 
 **Orchestration coupling:**
-- Coordinator phụ thuộc vào capability và contract của participant.
-- Điều kiện chuyển bước được viết tập trung nên dễ nhìn.
-- Đổi tên command, đổi semantics result hoặc thêm bước có thể đòi sửa workflow.
-- Participant ít phải biết trình tự tổng thể; chỉ thực hiện năng lực được yêu cầu.
+- Coordinator depends on participant capabilities and contracts.
+- Transition rules are written centrally, making them easy to inspect.
+- Renaming commands, changing result semantics, or adding steps may require workflow edits.
+- Participants need minimal awareness of overall sequence; they just fulfill requested capabilities.
 
 **Choreography coupling:**
-- Publisher và consumer gắn qua event schema và business semantics.
-- Consumer thường phụ thuộc vào giả định event nào sẽ xuất hiện, lúc nào và có thể xuất hiện nhiều lần hay không.
-- Khi chỉnh workflow, có thể phải sửa nhiều event handler.
-- Một publisher không cần biết danh tính consumer, nhưng đổi nghĩa event vẫn có thể phá các downstream.
+- Publishers and consumers are bound by event schemas and business semantics.
+- Consumers often depend on assumptions about which events appear, when they appear, and whether they can repeat.
+- Modifying a workflow may require editing multiple event handlers.
+- Publishers do not know consumer identities, yet changing event semantics can break downstream services.
 
-Ví dụ nếu Shipping nghe trực tiếp PaymentAuthorized để tạo shipment, nó có thể gửi hàng trước khi Ordering xác nhận đơn và Inventory bảo đảm trạng thái giữ hàng. Đây là một **coupling ngữ nghĩa không được thể hiện trong kiểu dữ liệu**: Shipping giả định payment success đồng nghĩa đơn sẵn sàng giao.
+For instance, if Shipping listens directly to PaymentAuthorized to create a shipment, it could ship items before Ordering confirms the order and Inventory secures stock. That is **semantic coupling unexpressed in data types**: Shipping assumes payment success means the order is ready to ship.
 
-Thiết kế tốt nên có sự kiện ở đúng điểm quyết định, chẳng hạn OrderReadyForFulfillment được Ordering công bố sau khi tất cả điều kiện cần đã đạt.
+Good design places events at proper decision points—such as OrderReadyForFulfillment published by Ordering once all prerequisites are met.
 
-## 10. Ai là nguồn sự thật của trạng thái cuối?
+## 10. Who Is the Source of Truth for Final State?
 
-Một hệ thống dùng event có thể có nhiều bản sao/trạng thái tổng hợp, nhưng từng sự thật nghiệp vụ quan trọng cần có chủ thể sở hữu.
+An event-based system may have many replicas or aggregated views, yet each key business fact needs a single authoritative owner.
 
-Ví dụ:
-- Inventory xác nhận ReservationStatus theo reservationId.
-- Payments xác nhận PaymentStatus theo paymentId.
-- Ordering quyết định OrderStatus có được chuyển sang CONFIRMED hay không dựa trên các kết quả cần thiết.
-- Shipping quyết định ShipmentStatus dựa trên quá trình giao hàng.
+Examples:
+- Inventory confirms ReservationStatus by reservationId.
+- Payments confirms PaymentStatus by paymentId.
+- Ordering decides whether OrderStatus transitions to CONFIRMED based on required outcomes.
+- Shipping decides ShipmentStatus based on delivery progress.
 
-Orchestrator giữ **workflow state**, nhưng không nhất thiết là nguồn sự thật của mọi business entity. Một dashboard hiển thị tiến độ tổng hợp có thể đọc workflow projection; khi quyết định thu tiền/hủy đơn, vẫn cần hợp đồng có thẩm quyền.
+The orchestrator holds **workflow state**, not necessarily the source of truth for every business entity. A dashboard displaying aggregated progress can read a workflow projection; when deciding to capture funds or cancel an order, authoritative contracts are still needed.
 
-Trong choreography, Ordering có thể nghe InventoryReserved và PaymentAuthorized để xác nhận đơn. Nhưng một lỗi rất hay gặp là giả định event đến đúng thứ tự hoặc đúng một lần. Ordering phải bảo vệ transition với state machine và điều kiện đã thỏa.
+In choreography, Ordering may listen to InventoryReserved and PaymentAuthorized to confirm an order. A common bug is assuming events arrive in order or exactly once. Ordering must guard transitions with a state machine and verify conditions are satisfied.
 
-## 11. Thiết kế state machine cho workflow
+## 11. Designing a Workflow State Machine
 
-Dù dùng mô hình nào, nên thể hiện trạng thái rõ. Ví dụ:
+Whichever model you choose, represent states explicitly. Example:
 
 ~~~text
                         CREATED
@@ -464,31 +464,31 @@ Dù dùng mô hình nào, nên thể hiện trạng thái rõ. Ví dụ:
           COMPLETED  CANCELLED
 ~~~
 
-Mô hình cụ thể phải đến từ nghiệp vụ. Trạng thái “timeout” đôi khi không phải thất bại cuối: nên có WAITING_RECONCILIATION hoặc PAYMENT_UNKNOWN.
+The concrete model must reflect business rules. A “timeout” state is sometimes not a terminal failure: include WAITING_RECONCILIATION or PAYMENT_UNKNOWN.
 
-Một transition cần xác định:
-- Trigger và dữ liệu cần thiết.
-- Điều kiện guard.
-- Side effect phải thực hiện.
-- Phản ứng khi trigger lặp, đến muộn hoặc không hợp lệ.
-- Deadline và chính sách phục hồi.
-- Có thể hủy/bù trừ hay đã vượt pivot step.
+Each transition should specify:
+- Trigger and required data.
+- Guard conditions.
+- Side effects to execute.
+- Behavior when triggers repeat, arrive late, or are invalid.
+- Deadlines and recovery policies.
+- Whether cancellation/compensation is possible or a pivot step was crossed.
 
-State machine giúp kiểm soát cả hai cách điều phối: orchestration có thể dùng nó ở coordinator; choreography có thể dùng state machine cục bộ của từng dịch vụ và một projection để theo dõi toàn bộ.
+State machines tame both styles: orchestration uses them in the coordinator; choreography uses local state machines per service plus a projection for end-to-end tracking.
 
-## 12. Đảm bảo lưu state và phát sự kiện: transactional outbox
+## 12. Guaranteeing State Persistence and Event Emission: Transactional Outbox
 
-Một lỗi kinh điển:
+A classic bug:
 
 ~~~text
-1. Database commit Order(PENDING) thành công
-2. Process crash trước khi publish OrderPlaced
-3. Không ai biết để giữ tồn kho / xử lý tiếp
+1. Database commits Order(PENDING) successfully
+2. Process crashes before publishing OrderPlaced
+3. Nobody knows to reserve inventory / continue processing
 ~~~
 
-Nếu đảo thứ tự publish trước commit, consumer có thể thấy event của một đơn mà database cuối cùng không lưu.
+Reversing the order to publish before commit exposes consumers to events for an order the database never saved.
 
-**Transactional outbox** giải quyết khoảng trống này bằng cách ghi thay đổi nghiệp vụ và bản ghi outbox trong cùng một giao dịch cục bộ:
+**Transactional outbox** closes this gap by writing business changes and outbox rows in the same local transaction:
 
 ~~~text
 Ordering local DB transaction:
@@ -506,9 +506,9 @@ Message broker
 Consumers
 ~~~
 
-Outbox giúp ghi bền **ý định phát event** cùng trạng thái ứng dụng. Relay có thể gửi lại một event sau crash; consumer phải xử lý idempotent. Outbox không tự bảo đảm “toàn hệ thống xử lý chính xác một lần”.
+The outbox durably records the **intent to emit an event** alongside application state. The relay may resend an event after a crash; consumers must be idempotent. An outbox does not automatically guarantee “system-wide exactly-once processing”.
 
-### Ví dụ SQL minh họa
+### Illustrative SQL example
 
 ~~~sql
 BEGIN;
@@ -528,22 +528,22 @@ INSERT INTO outbox_events (
 COMMIT;
 ~~~
 
-Cú pháp chỉ mô tả ý tưởng. Hệ thống thật cần unique key, xử lý concurrent transactions, khả năng claim/poll outbox an toàn, retry, backoff và lưu metadata cần thiết.
+The syntax only illustrates the idea. Production systems need unique keys, concurrent transaction handling, safe outbox claiming/polling, retries, backoff, and required metadata.
 
-Trong orchestration, coordinator cũng có thể dùng outbox để ghi **workflow state + command pending** trước khi gửi command. Mô hình outbox không dành riêng cho choreography.
+In orchestration, coordinators can also use an outbox to write **workflow state + pending commands** before dispatching commands. The outbox pattern is not exclusive to choreography.
 
-## 13. Idempotency và sự kiện lặp
+## 13. Idempotency and Duplicate Events
 
-Message broker và network thường có thể giao hàng ít nhất một lần (at-least-once) hoặc làm client retry do timeout. Cùng một ReserveInventory có thể xuất hiện hai lần. Nếu cứ trừ tồn thêm lần nữa thì sẽ bán thiếu hoặc giữ hàng quá mức.
+Message brokers and networks typically deliver at least once or cause clients to retry on timeouts. The same ReserveInventory can arrive twice. Subtracting stock again would undersell or over-reserve.
 
-Một consumer an toàn cần có quy tắc:
-- Có định danh event/command bền vững.
-- Biết mình đã xử lý định danh đó chưa.
-- Bảo vệ thao tác domain và ghi nhận đã xử lý trong transaction thích hợp.
-- Nếu nhận lại thì trả/ghi lại kết quả tương thích mà không thực hiện side effect lần hai.
-- Không giả định mọi side effect bên ngoài cũng transaction được với database.
+A safe consumer needs rules:
+- Have a stable event/command identifier.
+- Know whether that identifier has already been processed.
+- Guard domain operations and record completion inside the appropriate transaction.
+- On redelivery, return/record a compatible outcome without repeating side effects.
+- Never assume external side effects participate in the database transaction.
 
-Ví dụ bảng inbox:
+Inbox table example:
 
 ~~~sql
 CREATE TABLE processed_messages (
@@ -554,96 +554,96 @@ CREATE TABLE processed_messages (
 );
 ~~~
 
-Pseudo-flow trong một transaction cục bộ:
+Pseudo-flow inside a local transaction:
 
 ~~~text
 BEGIN
-  nếu (consumer_name, message_id) đã xử lý:
+  if (consumer_name, message_id) already processed:
       COMMIT; acknowledge; return
 
   validate command/event
-  apply domain transition một cách nguyên tử
+  apply domain transition atomically
   insert processed_messages(consumer_name, message_id)
-  insert outbox event nếu cần
+  insert outbox event if needed
 COMMIT
 ACK message
 ~~~
 
-Nếu nhiều consumer xử lý cùng ID đồng thời, chỉ một ràng buộc unique hay thao tác atomic thực sự mới ngăn được race. Cần xác minh semantics của DB, retry và transaction isolation.
+If multiple consumers process the same ID concurrently, only a true unique constraint or atomic operation prevents races. Verify DB semantics, retries, and transaction isolation.
 
-**Idempotency theo message ID** không luôn đủ để chống hai yêu cầu nghiệp vụ trùng nhưng có message ID khác nhau. Với thanh toán/đặt hàng, có thể cần thêm business idempotency key, unique orderId hoặc payment intent có thẩm quyền.
+**Message-ID idempotency** does not always stop two duplicate business requests carrying different message IDs. Payments/orders may also require a business idempotency key, unique orderId, or authoritative payment intent.
 
-### 13.1. “Exactly once” cần diễn đạt chính xác
+### 13.1. “Exactly once” must be stated precisely
 
-Một số broker hỗ trợ giao dịch hoặc exactly-once processing trong phạm vi nhất định. Điều đó không có nghĩa một lời gọi HTTP đến PSP hoặc một cập nhật trên database khác tự động trở thành một phần của cùng giao dịch.
+Some brokers support transactions or exactly-once processing within bounded scopes. That does not mean an HTTP call to a PSP or an update to another database becomes part of the same transaction.
 
-Khi thiết kế workflow, nên nêu rõ phạm vi cam kết:
-- Phát/nhận message trong broker.
-- Ghi local DB và outbox.
-- Gọi provider bên ngoài.
-- Bất biến nghiệp vụ sau retry.
+When designing workflows, state guarantee boundaries clearly:
+- Producing/consuming messages within the broker.
+- Writing local DB and outbox.
+- Calling external providers.
+- Business invariants under retries.
 
-Mục tiêu thực tế thường là **hiệu ứng nghiệp vụ không bị nhân đôi** thông qua idempotency, deduplication, versioning và reconcile.
+The practical goal is **non-duplicated business effects** via idempotency, deduplication, versioning, and reconciliation.
 
-## 14. Thứ tự sự kiện, stale event và concurrency
+## 14. Event Ordering, Stale Events, and Concurrency
 
-Trong choreography, event của cùng một đơn có thể:
-- Đến muộn do retry.
-- Đến nhiều lần.
-- Đến khác thứ tự dự kiến.
-- Được xử lý song song bởi các instance consumer.
+In choreography, events for the same order can:
+- Arrive late due to retries.
+- Arrive multiple times.
+- Arrive out of expected order.
+- Be processed concurrently across consumer instances.
 
-Ví dụ PaymentAuthorized đến trước InventoryReserved do hai topic/partition khác nhau. Không nên vì thiếu event kia mà tự xác nhận đơn.
+For instance, PaymentAuthorized arrives before InventoryReserved across two different topics/partitions. Do not confirm the order without the other prerequisite.
 
-Một phương pháp:
-1. Sử dụng orderId làm correlation key.
-2. Lưu những điều kiện đã hoàn tất cho từng orderId.
-3. Chỉ chuyển order sang CONFIRMED khi đủ điều kiện và transition hợp lệ.
-4. Dùng version/sequence hoặc optimistic locking để ngăn cập nhật cũ ghi đè state mới.
-5. Nếu quá hạn chưa đạt điều kiện, kích hoạt timeout/reconciliation theo chính sách.
+One approach:
+1. Use orderId as the correlation key.
+2. Persist completed preconditions per orderId.
+3. Transition the order to CONFIRMED only when all conditions hold and the transition is valid.
+4. Use versions/sequences or optimistic locking to stop stale updates from overwriting newer state.
+5. If conditions remain unmet past a deadline, trigger timeout/reconciliation per policy.
 
-**Event ordering** thường chỉ được bảo đảm trong phạm vi cụ thể của broker, như một partition theo key. Không suy diễn thành thứ tự toàn cục giữa mọi topic và mọi service.
+**Event ordering** is typically guaranteed only within a broker-specific scope, such as a partition by key. Never extrapolate that into global ordering across all topics and services.
 
-Orchestration cũng có vấn đề tương tự khi coordinator gửi hai command song song rồi nhận response lệch thứ tự. Coordinator phải giữ state theo workflowId và kiểm tra mỗi result còn hợp lệ với bước hiện tại hay không.
+Orchestration faces the same issue when a coordinator sends two commands in parallel and receives replies out of order. The coordinator must hold state per workflowId and verify each result remains valid for the current step.
 
-## 15. Timeout, retry và trạng thái chưa biết
+## 15. Timeouts, Retries, and Unknown State
 
-Một phản hồi không đến đúng hạn không cho biết chắc thao tác thất bại.
+A response failing to arrive on time does not prove the operation failed.
 
-Ví dụ:
+Example:
 
 ~~~text
 Orchestrator → AuthorizePayment
                      |
-                PSP xử lý xong
+                PSP finishes processing
                      |
-               Response bị mất
+               Response lost
                      |
-Orchestrator nhận TIMEOUT
+Orchestrator receives TIMEOUT
 ~~~
 
-Nếu gửi AuthorizePayment mới với key khác, người dùng có thể bị giữ tiền hai lần. Nếu hủy đơn ngay, nghiệp vụ có thể mâu thuẫn với trạng thái PSP đã authorize.
+Sending a new AuthorizePayment with a different key may double-hold customer funds. Canceling the order immediately may conflict with the PSP’s already-authorized state.
 
-Cần quy trình:
-- Gửi stable idempotency key tới PSP khi contract hỗ trợ.
-- Khi timeout, đánh dấu kết quả UNKNOWN/RECONCILING.
-- Tra cứu trạng thái bằng paymentId/reference có thẩm quyền.
-- Xử lý webhook/event đến muộn và duplicate.
-- Chỉ xác nhận/void/refund sau khi đã kiểm tra trạng thái phù hợp.
-- Có timer, retry với exponential backoff và giới hạn số lần.
-- Có manual intervention path khi không thể phân giải tự động.
+Required workflow:
+- Send a stable idempotency key to the PSP when supported by contract.
+- On timeout, mark the outcome UNKNOWN/RECONCILING.
+- Query status using the authoritative paymentId/reference.
+- Handle late and duplicate webhooks/events.
+- Only confirm/void/refund after checking actual state.
+- Use timers and retries with exponential backoff and attempt caps.
+- Provide a manual intervention path when automated resolution fails.
 
-Chính sách này áp dụng cho cả orchestration và choreography. Sự khác biệt chủ yếu ở **nơi điều phối việc reconcile và nơi lưu tiến độ**.
+This policy applies to both orchestration and choreography. The primary difference is **where reconciliation is coordinated and where progress is stored**.
 
-## 16. Orchestrator không đồng nghĩa synchronous call chain
+## 16. Orchestrator Does Not Mean Synchronous Call Chain
 
-Một hiểu lầm là orchestration luôn như sau:
+A common misconception is that orchestration always looks like:
 
 ~~~text
 A -> B HTTP -> C HTTP -> D HTTP -> response
 ~~~
 
-Một chuỗi gọi đồng bộ như vậy có thể tạo latency và lỗi dây chuyền. Orchestration hiện đại thường dùng command bất đồng bộ, event kết quả, timer và state bền vững:
+Such synchronous chains create latency and cascading failures. Modern orchestration commonly uses asynchronous commands, outcome events, timers, and durable state:
 
 ~~~text
 Orchestrator --command: ReserveInventory--> Broker --> Inventory
@@ -652,13 +652,13 @@ Orchestrator --command: AuthorizePayment---> Broker --> Payments
 Orchestrator <--event: PaymentAuthorized---- Broker <-- Payments
 ~~~
 
-Bản chất vẫn là một thành phần **quyết định bước nào thực hiện tiếp**, dù transport là asynchronous.
+In essence, one component still **decides which step runs next**, even though transport is asynchronous.
 
-Ngược lại, choreography cũng có thể dùng HTTP cho một số thao tác truy vấn cục bộ, dù quy trình nghiệp vụ chính được kích hoạt bằng event. Không nên dùng tên giao thức để kết luận mô hình workflow.
+Conversely, choreography can still use HTTP for certain local queries even when the main business process is event-triggered. Do not infer workflow architecture from protocol names.
 
-## 17. Ví dụ cấu trúc Java/Spring Boot cho orchestration
+## 17. Java/Spring Boot Structure Example for Orchestration
 
-Một tổ chức package minh họa:
+Illustrative package layout:
 
 ~~~text
 checkout-service/
@@ -681,9 +681,9 @@ checkout-service/
   config/
 ~~~
 
-Orchestrator có thể coi mỗi business workflow là một state machine. Những participant như Inventory và Payments tiếp tục có domain và application use cases riêng.
+The orchestrator can model each business workflow as a state machine. Participants like Inventory and Payments keep their own domain and application use cases.
 
-### 17.1. Pseudocode hướng Java
+### 17.1. Java-oriented pseudocode
 
 ~~~java
 public enum CheckoutStep {
@@ -725,13 +725,13 @@ public final class CheckoutCoordinator {
         this.outbox = outbox;
     }
 
-    // Gọi trong một giao dịch cục bộ phù hợp.
+    // Invoked inside an appropriate local transaction.
     public void onInventoryResult(InventoryResult result) {
         CheckoutWorkflow wf =
                 workflows.loadForUpdate(result.workflowId());
 
         if (wf.step() != CheckoutStep.WAITING_INVENTORY) {
-            return; // kết quả trùng/cũ được xử lý theo policy riêng
+            return; // duplicate/stale result handled per separate policy
         }
 
         if (result.reserved()) {
@@ -747,20 +747,20 @@ public final class CheckoutCoordinator {
 }
 ~~~
 
-Các kiểu CheckoutWorkflow và method được rút gọn để diễn đạt **điểm lưu workflow state và command intent**. Đây không phải đoạn code chạy độc lập đầy đủ: cần xây transaction boundary, idempotency/dedup, version lock, timer, schema, participant contract và error path thực tế. Nếu đã có workflow engine, có thể biểu diễn các transition trong định nghĩa workflow thay vì tự cài repository.
+CheckoutWorkflow types and methods are abbreviated to highlight **where workflow state and command intents are persisted**. This is not standalone runnable code: real implementations need transaction boundaries, idempotency/deduplication, version locks, timers, schemas, participant contracts, and real failure paths. If a workflow engine is available, transitions can be expressed in workflow definitions instead of writing a custom repository.
 
-### 17.2. Điều phối thuộc service nào?
+### 17.2. Which service owns the orchestrator?
 
-Có thể đặt coordinator tại:
-- Dịch vụ sở hữu trải nghiệm/quy trình chính, ví dụ Ordering hoặc Checkout.
-- Một workflow/process service riêng khi quy trình có vòng đời độc lập và được nhiều hệ thống sử dụng.
-- Một workflow engine được vận hành như nền tảng chung, nhưng mỗi domain team vẫn sở hữu định nghĩa workflow của mình.
+A coordinator can reside in:
+- The service owning the primary experience/process, such as Ordering or Checkout.
+- A dedicated workflow/process service when the process has an independent lifecycle spanning multiple systems.
+- A shared workflow engine platform, where each domain team still owns its own workflow definitions.
 
-Không nên mặc định tạo một “super orchestrator” sở hữu mọi workflow trong công ty. Nó có thể trở thành điểm nghẽn tổ chức và triển khai.
+Avoid creating a single “super orchestrator” owning every workflow across the company by default. It can become an organizational and deployment bottleneck.
 
-## 18. Ví dụ Spring Boot cho choreography
+## 18. Spring Boot Example for Choreography
 
-Một consumer của Inventory xử lý OrderPlaced, bảo vệ reservation rồi ghi event kết quả vào outbox.
+An Inventory consumer processes OrderPlaced, enforces reservation invariants, and writes the outcome event to its outbox.
 
 ~~~java
 @Component
@@ -781,18 +781,18 @@ public final class OrderPlacedListener {
 }
 ~~~
 
-Use case (minh họa trách nhiệm):
+Use case (illustrating responsibilities):
 
 ~~~text
 ReserveForOrderUseCase:
-  - Kiểm tra eventId/orderId đã xử lý chưa.
-  - Bảo vệ invariant tồn kho qua transaction/conditional update.
-  - Lưu reservation hoặc kết quả từ chối.
-  - Ghi InventoryReserved / InventoryReservationRejected vào outbox.
-  - Commit local transaction, sau đó listener mới ACK đúng policy.
+  - Check whether eventId/orderId was already processed.
+  - Protect stock invariant via transaction/conditional update.
+  - Persist reservation or rejection outcome.
+  - Write InventoryReserved / InventoryReservationRejected to outbox.
+  - Commit local transaction, then listener ACKs per policy.
 ~~~
 
-Với một consumer của Payments:
+For a Payments consumer:
 
 ~~~java
 @Component
@@ -813,78 +813,78 @@ public final class InventoryReservedListener {
 }
 ~~~
 
-Đoạn code chỉ minh họa cách các event kích hoạt application use case. Trong production cần định nghĩa schema rõ ràng, tương thích phiên bản, security, durable inbox/outbox, retry và đối soát thanh toán. Sự kiện chỉ thông báo “hàng đã giữ”, không tự chứa một lời bảo đảm thanh toán đã thành công.
+These snippets only illustrate how events trigger application use cases. Production systems need clear schemas, version compatibility, security, durable inbox/outbox, retries, and payment reconciliation. The event only announces “stock reserved”; it carries no guarantee that payment has succeeded.
 
-## 19. Phân biệt broker, event bus, mediator và orchestrator
+## 19. Distinguishing Broker, Event Bus, Mediator, and Orchestrator
 
-Các thuật ngữ thường bị lẫn:
+Commonly confused terms:
 
-| Thành phần | Vai trò chính | Có tự quyết định workflow không? |
+| Component | Primary role | Decides workflow logic? |
 | --- | --- | --- |
-| Message broker | Nhận, lưu/chuyển phát message theo cơ chế của broker | Không tự quyết định nghiệp vụ |
-| Event bus | Kênh phân phối các thông báo sự kiện cho subscriber | Không, trừ khi được gắn thêm logic nghiệp vụ |
-| API gateway | Nhận, định tuyến, bảo vệ giao tiếp đầu vào | Không nên là coordinator cho business saga dài |
-| Orchestrator | Lưu state và chọn bước nghiệp vụ tiếp theo | Có |
-| Process manager | Theo dõi một tiến trình lâu dài và ra quyết định theo event | Có thể là một dạng orchestration |
-| Event handler/consumer | Phản ứng với event theo trách nhiệm cục bộ | Có quyết định cục bộ; không nhất thiết chỉ đạo toàn bộ |
-| Workflow engine | Hạ tầng thực thi workflow, timer, state, retry | Thực thi quy tắc do ứng dụng cấu hình/định nghĩa |
+| Message broker | Receives, stores/routes messages per broker mechanics | Does not make business decisions |
+| Event bus | Channel distributing event notifications to subscribers | No, unless business logic is attached |
+| API gateway | Accepts, routes, and secures inbound calls | Should not coordinate long business sagas |
+| Orchestrator | Stores state and chooses the next business step | Yes |
+| Process manager | Tracks a long-lived process and decides based on events | Can be a form of orchestration |
+| Event handler/consumer | Reacts to events per local responsibility | Makes local decisions; does not necessarily direct the whole flow |
+| Workflow engine | Infrastructure executing workflows, timers, state, retries | Executes rules configured/defined by the application |
 
-Kafka là hạ tầng truyền/ghi message; việc dùng Kafka không chứng minh đã có event-driven business choreography. Ngược lại, một orchestrator được triển khai qua Kafka vẫn là orchestration nếu điều phối logic nằm ở đó.
+Kafka is message transport/storage infrastructure; using Kafka does not prove event-driven business choreography exists. Conversely, an orchestrator implemented over Kafka is still orchestration if coordination logic resides there.
 
-## 20. Khi nào orchestration phù hợp hơn?
+## 20. When Is Orchestration a Better Fit?
 
-Orchestration thường đáng cân nhắc khi:
+Orchestration is often worth considering when:
 
-1. **Workflow nhiều bước với điều kiện rẽ nhánh rõ:** ví dụ hoàn tiền một phần, xác nhận rủi ro, giữ hàng, chọn carrier và chuyển trạng thái theo chính sách.
-2. **Cần theo dõi tiến độ end-to-end:** nhân viên hỗ trợ muốn biết đơn đang chờ bước nào, đến hạn khi nào và ai cần xử lý.
-3. **Bù trừ phức tạp:** mỗi lỗi cần hành động khác nhau tùy các bước đã hoàn thành.
-4. **Có deadline, timer, retry và manual approval:** chờ thanh toán 15 phút, cấp quyền sau kiểm duyệt, escalation khi SLA sắp hết.
-5. **Quy trình có owner cụ thể:** một team chịu trách nhiệm về trạng thái hoàn thành xuyên nhiều participant.
-6. **Cần thay đổi thứ tự bước mà không sửa nhiều participant:** thêm fraud check trước capture, đổi thứ tự authorization và reservation tùy sản phẩm.
+1. **Multi-step workflows have explicit branching:** e.g., partial refunds, risk checks, stock holds, carrier selection, and policy-driven transitions.
+2. **End-to-end progress tracking is needed:** support staff need to see which step an order is awaiting, when it expires, and who must act.
+3. **Complex compensations:** different failures require different actions depending on previously completed steps.
+4. **Deadlines, timers, retries, and manual approvals:** waiting 15 minutes for payment, granting access after review, escalating near SLA breaches.
+5. **The process has a dedicated owner:** one team is accountable for completion state across participants.
+6. **Step order changes without modifying many participants:** adding a fraud check before capture, swapping authorization and reservation order by product type.
 
-Đổi lại, coordinator cần vận hành bền vững, có high availability phù hợp, quản lý version workflow và tránh coupling không cần thiết với chi tiết của participant.
+In exchange, the coordinator needs reliable operations, suitable high availability, workflow version management, and avoidance of unnecessary coupling to participant internals.
 
-### Dấu hiệu coordinator quá phức tạp
+### Signs of an over-complex coordinator
 
-- Nó giữ copy đầy đủ domain model của mọi dịch vụ.
-- Nó đọc trực tiếp DB của participant.
-- Mọi thay đổi nhỏ ở domain bắt buộc sửa coordinator dù contract không đổi.
-- Nó quyết định thay cho participant liệu một inventory reservation có hợp lệ hay không.
-- Tất cả workflow của nhiều bộ phận nằm trong một service khổng lồ và phải deploy cùng nhau.
+- It keeps full copies of every service’s domain model.
+- It reads participant databases directly.
+- Every small domain change forces coordinator edits even when contracts do not change.
+- It decides on behalf of a participant whether an inventory reservation is valid.
+- All workflows from many departments live inside one giant service that must deploy together.
 
-Khi đó cần xem lại ownership và phân ranh giới quy trình.
+At that point, revisit ownership and process boundaries.
 
-## 21. Khi nào choreography phù hợp hơn?
+## 21. When Is Choreography a Better Fit?
 
-Choreography thường phù hợp khi:
+Choreography often fits when:
 
-1. **Phản ứng độc lập đối với sự kiện đã xảy ra:** OrderConfirmed dẫn tới gửi email, cập nhật analytics, tạo loyalty points.
-2. **Có nhiều subscriber không cần biết nhau:** thêm reporting consumer không cần thay publisher.
-3. **Dịch vụ có boundary và ownership rõ:** mỗi domain tự quyết định logic phản ứng, không cần một luồng điều khiển duy nhất.
-4. **Chấp nhận eventual consistency:** projection cập nhật sau, dữ liệu tìm kiếm và analytics chậm một khoảng.
-5. **Sự kiện là business fact ổn định:** hợp đồng có ý nghĩa rõ, không cần rò rỉ cấu trúc nội bộ của publisher.
-6. **Có năng lực vận hành event-driven:** schema governance, outbox, retry, DLQ, tracing, monitoring và kiểm thử chuỗi event.
+1. **Independent reactions to a past event:** OrderConfirmed triggers email sending, analytics updates, and loyalty point grants.
+2. **Multiple subscribers that need no awareness of one another:** adding a reporting consumer requires no publisher changes.
+3. **Services have clear boundaries and ownership:** each domain decides its own reaction logic without needing a single control loop.
+4. **Eventual consistency is acceptable:** projections update later; search and analytics lag briefly.
+5. **Events represent stable business facts:** contracts carry clear meaning without leaking publisher internals.
+6. **Event-driven operational maturity exists:** schema governance, outbox, retries, DLQs, tracing, monitoring, and event-chain testing.
 
-Choreography dễ phù hợp cho các **phản ứng phụ độc lập** hơn là các workflow có quá nhiều rẽ nhánh, điều kiện hoàn thành và compensation. Tuy nhiên vẫn có thể sử dụng cho các Saga tương đối đơn giản với ownership rõ ràng.
+Choreography fits **independent side reactions** better than workflows packed with branching, completion rules, and compensations. Still, it can work for relatively simple Sagas with clear ownership.
 
-### Dấu hiệu choreography bị lạm dụng
+### Signs of overused choreography
 
-- Muốn hiểu luồng đặt hàng phải mở code của mười consumer khác nhau.
-- Nhiều event có tên giống command nhưng không có owner tổng thể.
-- Thay một bước quy trình bắt buộc thay hàng loạt service.
-- Hai consumer phát event kích hoạt lẫn nhau gây vòng lặp.
-- Không ai phát hiện order treo ở trạng thái PENDING.
-- Event schema phụ thuộc trực tiếp vào JPA entity hoặc bảng DB.
+- Understanding the order flow requires opening code across ten different consumers.
+- Many events are named like commands with no overall owner.
+- Changing one workflow step forces changes across a whole suite of services.
+- Two consumers emit events triggering each other in a loop.
+- Nobody notices orders hanging in PENDING state.
+- Event schemas couple directly to JPA entities or DB tables.
 
-Khi ấy nên cân nhắc tập trung một phần workflow vào process manager hoặc orchestrator, giữ các event thuần để công bố kết quả.
+When that happens, consider consolidating part of the workflow into a process manager or orchestrator, keeping events purely for publishing outcomes.
 
-## 22. Kết hợp hai cách trong một hệ thống
+## 22. Combining Both Approaches in One System
 
-Trong thực tế, **hybrid** thường là lựa chọn hợp lý:
-- Orchestrator điều hành **critical path** của checkout.
-- Các participant phát event khi command đã được thực thi.
-- Notification, Search, Analytics và Loyalty subscribe OrderConfirmed độc lập.
-- Một số domain khác có choreography riêng, miễn semantics rõ.
+In practice, **hybrid** is often the sensible choice:
+- An orchestrator runs the **critical path** of checkout.
+- Participants emit events when commands execute.
+- Notification, Search, Analytics, and Loyalty subscribe to OrderConfirmed independently.
+- Other domains may use choreography where semantics remain clean.
 
 ~~~text
                   Checkout Orchestrator
@@ -904,52 +904,52 @@ Trong thực tế, **hybrid** thường là lựa chọn hợp lý:
                 consumer   consumer consumer
 ~~~
 
-Đây là một ví dụ phân chia trách nhiệm, không bắt buộc mỗi consumer hay orchestrator là một deploy riêng. Trong mô hình này:
-- **Coordinator** chịu trách nhiệm quy trình tới OrderConfirmed.
-- **Participant** giữ bất biến của miền mình.
-- **Events** mô tả các kết quả đã có thể công bố.
-- **Downstream consumers** phản ứng độc lập và không nên ảnh hưởng kết quả checkout trừ khi business contract yêu cầu.
+This illustrates responsibility division, without mandating that every consumer or orchestrator be a separate deployment. In this model:
+- **Coordinator** owns the process up to OrderConfirmed.
+- **Participants** protect their own domain invariants.
+- **Events** describe publishable outcomes.
+- **Downstream consumers** react independently and should not affect checkout outcomes unless required by business contract.
 
-Cách kết hợp này tránh bắt critical flow phụ thuộc vào mọi hành động phụ như gửi email hoặc cập nhật dashboard, đồng thời giúp giữ một nguồn quan sát rõ cho trạng thái đặt hàng.
+This combination avoids coupling the critical flow to auxiliary actions like sending emails or updating dashboards, while retaining a clear observability view of order state.
 
-## 23. Các tiêu chí lựa chọn nên đo
+## 23. Measurable Selection Criteria
 
-Bảng sau giúp chuyển tranh luận kiến trúc thành quyết định có căn cứ.
+The following table helps turn architectural debates into evidence-based decisions:
 
-| Tiêu chí | Câu hỏi đánh giá | Tín hiệu thường nghiêng về |
+| Criterion | Evaluation question | Signal usually favors |
 | --- | --- | --- |
-| Mức phức tạp | Có nhiều nhánh, timeout, compensation không? | Orchestration |
-| Phản ứng độc lập | Nhiều hệ thống chỉ cần nghe một sự thật đã xảy ra? | Choreography |
-| Ownership workflow | Một nhóm chịu trách nhiệm end-to-end? | Orchestration |
-| Độc lập thay đổi | Các consumer thêm/bớt liên tục mà publisher không cần biết? | Choreography |
-| Quan sát tiến độ | Cần một dashboard trạng thái từng bước, SLA/timer? | Orchestration thuận tiện hơn |
-| Tải bất đồng bộ | Nhiều consumer xử lý background với workload khác nhau? | Choreography/event-driven |
-| Coupling hiện có | Có cần sửa nhiều service khi đổi thứ tự bước? | Cân nhắc orchestration |
-| Rủi ro lỗi | Compensation khó, có trạng thái UNKNOWN? | Orchestration thường dễ kiểm soát |
-| Năng lực vận hành | Team có broker governance, tracing, DLQ, replay không? | Ảnh hưởng mạnh đến choreography |
-| Latency mục tiêu | Có yêu cầu trả kết quả ngay hay chấp nhận trạng thái PENDING? | Quyết định sync/async, không quyết định duy nhất orchestration/choreography |
+| Complexity | Many branches, timeouts, compensations? | Orchestration |
+| Independent reactions | Multiple systems just reacting to a past fact? | Choreography |
+| Workflow ownership | One team accountable end-to-end? | Orchestration |
+| Independent change | Consumers added/removed frequently without publisher awareness? | Choreography |
+| Progress visibility | Need a single dashboard for step status, SLAs/timers? | Orchestration is more convenient |
+| Async load | Multiple consumers running background workloads differently? | Choreography/event-driven |
+| Current coupling | Must edit many services to reorder steps? | Consider orchestration |
+| Failure risk | Difficult compensations, UNKNOWN states? | Orchestration is usually easier to control |
+| Operational capability | Does the team have broker governance, tracing, DLQ, replay? | Strongly influences choreography |
+| Target latency | Immediate response needed vs. PENDING tolerated? | Drives sync/async, not strictly orchestration vs. choreography |
 
-Không nên mặc định choreography “scale vô hạn” hay orchestration “luôn chậm”. Một coordinator có thể scale ngang với workflow state bền vững; một choreography có thể nghẽn ở database consumer hoặc message partition. Hiệu năng phải được đo theo workload, throughput, latency và thời gian hoàn tất nghiệp vụ.
+Never assume choreography “scales infinitely” or orchestration “is always slow”. A coordinator can scale horizontally with durable workflow state; choreography can bottleneck on consumer databases or message partitions. Measure performance by workload, throughput, latency, and business completion time.
 
-## 24. Độ tin cậy khi broker hoặc dịch vụ bị lỗi
+## 24. Reliability When Brokers or Services Fail
 
-Cả hai cách cần định nghĩa rõ failure behavior.
+Both approaches need explicit failure behavior.
 
-| Sự cố | Orchestration | Choreography |
+| Failure | Orchestration | Choreography |
 | --- | --- | --- |
-| Participant tạm thời không phản hồi | Coordinator lưu trạng thái, timeout/retry/reconcile | Consumer giữ message/offset và retry theo policy |
-| Coordinator chết giữa quy trình | Phục hồi từ durable workflow state | Không có coordinator chung, nhưng từng consumer phải khôi phục state |
-| Event bị gửi lặp | Coordinator/result consumer deduplicate | Mỗi subscriber idempotent |
-| Event bị gửi trễ/đảo thứ tự | Kiểm tra state và version tại coordinator | Kiểm tra state và version ở consumer liên quan |
-| Compensation thất bại | Coordinator có timer và retry/manual path | Phải có subscriber/owner theo dõi compensation |
-| Một consumer xuống dài | Critical step có thể chờ; workflow hiện trạng thái | Broker giữ backlog nếu chính sách lưu trữ cho phép, consumer bắt kịp sau |
-| Hợp đồng event đổi không tương thích | Result/command adapters có thể lỗi | Nhiều consumer có thể lỗi đồng loạt |
+| Participant temporarily unresponsive | Coordinator persists state, timeout/retry/reconcile | Consumer retains message/offset and retries per policy |
+| Coordinator crashes mid-flow | Recovers from durable workflow state | No shared coordinator, though each consumer must recover state |
+| Duplicate event delivery | Coordinator/result consumer deduplicates | Every subscriber is idempotent |
+| Late/out-of-order events | Check state and version in coordinator | Check state and version in relevant consumers |
+| Compensation failure | Coordinator has timers and retry/manual path | A subscriber/owner must track compensation |
+| One consumer down for a long time | Critical step may wait; workflow shows status | Broker retains backlog per retention policy; consumer catches up later |
+| Incompatible event contract change | Result/command adapters may fail | Multiple consumers may fail simultaneously |
 
-Với broker, cần xem retention, delivery semantics, offset/ack và cách replay. Một message đã ACK nhưng consumer chưa commit nghiệp vụ có thể bị mất tác dụng; một message commit nghiệp vụ nhưng chưa ACK có thể được gửi lại. Điều này giải thích vì sao local transaction, inbox/outbox và idempotency quan trọng.
+With brokers, check retention, delivery semantics, offsets/acks, and replay behavior. A message ACKed before a business commit can be lost; a business commit before an ACK can be redelivered. That explains why local transactions, inbox/outbox, and idempotency matter.
 
-## 25. Quan sát luồng end-to-end
+## 25. End-to-End Flow Observability
 
-Một thao tác qua nhiều dịch vụ cần có dấu vết thống nhất. Những trường hữu ích trong command/event envelope:
+An operation spanning multiple services needs consistent traceability. Useful fields in a command/event envelope:
 
 ~~~json
 {
@@ -968,226 +968,226 @@ Một thao tác qua nhiều dịch vụ cần có dấu vết thống nhất. Nh
 }
 ~~~
 
-Ví dụ chỉ là một contract mẫu; trong hệ thống thực phải quản trị PII, kích thước payload, version compatibility và nguồn thời gian đáng tin cậy.
+This is only a sample contract; production systems must govern PII, payload size, version compatibility, and reliable time sources.
 
-Ý nghĩa:
-- **eventId:** định danh duy nhất để deduplicate event.
-- **workflowId:** nối các bước của cùng một tiến trình.
-- **correlationId:** nối logs/traces theo một request hoặc business transaction.
-- **causationId:** chỉ ra event/command nào làm phát sinh hành động hiện tại.
-- **aggregateId:** định danh thực thể để partition/order theo key khi cần.
-- **schemaVersion:** hỗ trợ thay đổi contract có kiểm soát.
+Meaning:
+- **eventId:** unique identifier to deduplicate events.
+- **workflowId:** connects steps of the same process.
+- **correlationId:** links logs/traces across a request or business transaction.
+- **causationId:** identifies which event/command spawned the current action.
+- **aggregateId:** entity identifier for key-based partitioning/ordering when needed.
+- **schemaVersion:** supports controlled contract evolution.
 
-Với orchestration, dashboard có thể đọc workflow state trực tiếp. Với choreography, thường cần dựng projection hoặc truy vấn trace từ nhiều service. Cả hai nên có:
-- Structured logs theo correlationId, orderId, workflowId.
-- Distributed tracing cho cả RPC và messaging context.
-- Metric về pending workflows, age của event trong queue, DLQ, retry, compensation và business failure.
-- Alert khi một trạng thái tồn tại quá deadline được thỏa thuận.
-- Khả năng truy vấn “order-471 đang ở bước nào?” bằng dữ liệu có thẩm quyền.
+With orchestration, dashboards can read workflow state directly. With choreography, you often need a projection or trace queries across services. Both should have:
+- Structured logs by correlationId, orderId, and workflowId.
+- Distributed tracing spanning both RPC and messaging contexts.
+- Metrics for pending workflows, queue event age, DLQs, retries, compensations, and business failures.
+- Alerts when a state persists beyond an agreed deadline.
+- Ability to query “which step is order-471 on?” from authoritative data.
 
-Không đưa toàn bộ thông tin nhạy cảm hoặc token vào event chỉ vì thuận tiện debug. Các consumer có quyền truy cập khác nhau nên event contract phải giới hạn dữ liệu cần thiết.
+Do not dump sensitive fields or tokens into events merely for debugging convenience. Consumers have different access levels, so event contracts must restrict payloads to necessary data.
 
-## 26. Bảo mật và tính tin cậy của sự kiện
+## 26. Security and Event Trustworthiness
 
-Trong hệ thống đa dịch vụ, broker và API không tự làm cho message đáng tin về nghiệp vụ.
+In multi-service systems, brokers and APIs do not inherently make messages trustworthy in business terms.
 
-Cần xác định:
-- Publisher nào được quyền phát sự kiện OrderConfirmed hoặc PaymentCaptured?
-- Consumer có kiểm tra schema, version và nguồn phát không?
-- Có cơ chế ACL theo topic, mTLS hoặc xác thực service-to-service không?
-- Dữ liệu cá nhân trong payload có vượt nhu cầu của consumer không?
-- Có chống replay và lệnh trùng gây hiệu ứng tài chính không?
-- Trong orchestration, ai có quyền gửi command hoàn tiền hoặc hủy shipment?
-- Có audit log cho quyết định nhạy cảm và human override không?
+Verify:
+- Which publisher is authorized to emit OrderConfirmed or PaymentCaptured?
+- Do consumers validate schemas, versions, and originators?
+- Are topic ACLs, mTLS, or service-to-service authentication enforced?
+- Does personal data in payloads exceed consumer needs?
+- Are replay attacks and duplicate financial commands prevented?
+- In orchestration, who is authorized to send refund or shipment cancellation commands?
+- Are audit logs recorded for sensitive decisions and human overrides?
 
-Ví dụ một thông điệp PaymentAuthorized giả không được khiến Ordering tự chuyển đơn sang CONFIRMED nếu nguồn phát không đáng tin hoặc trạng thái giao dịch chưa được Payments xác nhận theo contract.
+For example, a forged PaymentAuthorized message must never cause Ordering to mark an order CONFIRMED if the sender is untrusted or Payments has not verified the transaction per contract.
 
-Bảo mật phải đi cùng invariant của domain: xác thực message là cần thiết, nhưng chưa đủ để biết một business transition là hợp lệ.
+Security must pair with domain invariants: message authentication is necessary, yet insufficient on its own to prove a business transition is valid.
 
-## 27. Kiểm thử orchestration và choreography
+## 27. Testing Orchestration and Choreography
 
 ### 27.1. Orchestration
 
-Nên kiểm thử các transition của coordinator:
-- InventoryReserved → gửi AuthorizePayment.
-- InventoryRejected → không gọi thanh toán, kết thúc/hủy theo policy.
-- PaymentRejected → gửi compensation.
-- PaymentTimeout → chuyển sang UNKNOWN/RECONCILING, không tự nhân đôi tiền.
-- Result trùng → không thực hiện bước kế tiếp hai lần.
-- Crash/restart → khôi phục đúng trạng thái và command còn chờ.
-- Workflow cũ chạy tiếp đúng version khi triển khai định nghĩa mới.
+Test coordinator transitions:
+- InventoryReserved → sends AuthorizePayment.
+- InventoryRejected → does not call payment; closes/cancels per policy.
+- PaymentRejected → sends compensation.
+- PaymentTimeout → moves to UNKNOWN/RECONCILING without double-charging.
+- Duplicate results → does not execute the next step twice.
+- Crash/restart → restores exact state and pending commands.
+- In-flight older workflows continue running on the right version after deploying a new definition.
 
-Mock/fake port phù hợp cho unit test, nhưng cần integration test thực cho workflow persistence, broker, timer và transaction boundary.
+Mock/fake ports work for unit tests, yet real integration tests are needed for workflow persistence, brokers, timers, and transaction boundaries.
 
 ### 27.2. Choreography
 
-Nên kiểm thử mỗi consumer:
-- Đúng loại event, đúng schema → áp dụng business transition hợp lệ.
-- Event trùng, đến trễ, đảo thứ tự → hiệu ứng vẫn đúng.
-- Local DB commit nhưng relay chưa publish → outbox gửi lại.
-- Consumer lỗi giữa xử lý và ACK → retry không nhân đôi.
-- Event không hợp lệ/không thể xử lý → DLQ và alert đúng.
-- Schema version mới/cũ → consumer tương thích trong thời gian triển khai lệch.
-- Nhiều consumer cùng phản ứng → không có vòng lặp hoặc side effect ngoài dự kiến.
+Test every consumer:
+- Right event type and schema → applies valid business transition.
+- Duplicate, late, out-of-order events → outcome stays correct.
+- Local DB commit before relay publishes → outbox resends.
+- Consumer crashes between processing and ACK → retry does not duplicate effects.
+- Invalid/unprocessable event → DLQ and proper alerting.
+- Old/new schema versions → compatible consumers during skewed deployments.
+- Multiple reacting consumers → no cycles or unintended side effects.
 
-Contract tests giữa publisher và consumer giúp phát hiện trường bị đổi tên, enum mới, hành vi thay đổi mà unit test riêng của từng service không nhận ra.
+Contract tests between publishers and consumers catch renamed fields, new enums, and changed behaviors that isolated service unit tests miss.
 
-### 27.3. End-to-end và chaos test
+### 27.3. End-to-end and chaos testing
 
-Chạy workflow ở các kịch bản:
+Exercise workflows under scenarios:
 1. Happy path.
-2. Inventory thiếu hàng.
+2. Insufficient inventory.
 3. Payment rejected.
-4. Payment đã thành công nhưng phản hồi bị mất.
-5. Broker tạm ngừng rồi phục hồi.
-6. Consumer hoặc coordinator restart giữa quá trình.
-7. Duplicate và out-of-order event.
-8. Compensation thất bại rồi hồi phục.
-9. Một workflow kéo dài vượt deadline.
-10. Triển khai phiên bản mới khi vẫn còn workflow cũ.
+4. Payment succeeded but response lost.
+5. Temporary broker outage and recovery.
+6. Consumer or coordinator restart mid-flow.
+7. Duplicate and out-of-order events.
+8. Compensation failure followed by recovery.
+9. Workflow exceeding its deadline.
+10. Deploying a new version while older workflows are in flight.
 
-Đánh giá cả **business correctness**, không chỉ “HTTP trả 200” hay “message được tiêu thụ”. Ví dụ một đơn bị hủy phải có trạng thái reservation và payment phù hợp, không tồn tại side effect bị bỏ quên.
+Evaluate **business correctness**, not just “HTTP returned 200” or “message consumed”. For instance, a canceled order must leave consistent reservation and payment states with no orphaned side effects.
 
-## 28. Lộ trình chuyển đổi khi hệ thống đã có chuỗi RPC dài
+## 28. Migration Path When a System Already Has Long RPC Chains
 
-Giả sử hệ thống ban đầu như sau:
+Suppose a system initially looks like:
 
 ~~~text
 Gateway -> Ordering -> Inventory -> Payments -> Shipping
-                  (nhiều HTTP call chờ đồng bộ)
+                  (multiple synchronous blocking HTTP calls)
 ~~~
 
-Một lỗi tại Payments có thể kéo dài response và làm giữ tài nguyên ở Ordering. Không nhất thiết phải chuyển mọi thứ sang choreography ngay.
+A failure in Payments can stall responses and tie up Ordering resources. You do not need to rewrite everything to choreography at once.
 
-Có thể tiến hành:
+Steps to take:
 
-1. **Phân loại bước bắt buộc trước phản hồi:** bước nào quyết định trực tiếp sự thành công mà người dùng cần biết ngay; bước nào có thể chuyển sang PENDING?
-2. **Làm rõ dữ liệu sở hữu và transaction:** ghi state cục bộ, loại bỏ giả định rollback toàn hệ thống.
-3. **Định nghĩa command/event contract:** không publish thẳng JPA entity; có định danh và version.
-4. **Thêm state machine cho workflow:** xác định trạng thái chưa hoàn tất, timeout, bù trừ và reconcile.
-5. **Áp dụng outbox/inbox cho đường chuyển trạng thái cần độ tin cậy cao.**
-6. **Chọn nơi giữ workflow logic:** orchestrator nếu cần điều phối chặt; event consumers nếu phản ứng độc lập.
-7. **Thiết lập metrics/tracing, kiểm thử duplicate và failure path.**
-8. **Tách các side effect phụ:** notification, analytics, search projection qua event nếu phù hợp.
-9. **Đo lại latency, throughput, tỷ lệ đơn hoàn tất, số đơn treo và chi phí vận hành.**
+1. **Classify steps required before responding:** which steps directly determine immediate acceptance the user must know now; which can transition to PENDING?
+2. **Clarify data ownership and transactions:** persist state locally and drop assumptions of system-wide rollback.
+3. **Define command/event contracts:** never publish raw JPA entities; include IDs and versions.
+4. **Add a workflow state machine:** define incomplete states, timeouts, compensations, and reconciliation.
+5. **Apply outbox/inbox on state transitions needing high reliability.**
+6. **Choose where workflow logic lives:** orchestrator when tight coordination is needed; event consumers for independent reactions.
+7. **Set up metrics/tracing and test duplicates and failure paths.**
+8. **Decouple secondary side effects:** notifications, analytics, and search projections via events where suitable.
+9. **Re-measure latency, throughput, completion rate, stuck orders, and operational cost.**
 
-Mục tiêu là cải thiện đúng vấn đề: giảm coupling bất lợi, hạn chế lỗi dây chuyền và bảo vệ invariant. Việc dùng message broker chỉ là một công cụ thực hiện.
+The goal is fixing the actual problem: reducing harmful coupling, limiting cascading failures, and protecting invariants. Using a message broker is merely an implementation tool.
 
-## 29. Các sai lầm phổ biến
+## 29. Common Misconceptions
 
-### “Có Kafka nghĩa là choreography”
+### “Having Kafka means choreography”
 
-Sai. Kafka chuyển message. Nếu một coordinator nhận result và ra lệnh bước kế tiếp, logic vẫn là orchestration.
+False. Kafka transports messages. If a coordinator consumes results and commands the next step, the logic is still orchestration.
 
-### “Orchestration bắt buộc gọi HTTP đồng bộ”
+### “Orchestration requires synchronous HTTP calls”
 
-Sai. Coordinator có thể gửi command bất đồng bộ, chờ event và dùng durable workflow state.
+False. A coordinator can dispatch asynchronous commands, wait for events, and persist durable workflow state.
 
-### “Choreography nghĩa là không có business process owner”
+### “Choreography means no business process owner”
 
-Sai. Mỗi trạng thái nghiệp vụ có owner; việc hoàn tất workflow vẫn phải được xác định và quan sát.
+False. Every business state has an owner; workflow completion must still be defined and monitored.
 
-### “Eventual consistency nghĩa là có thể để dữ liệu sai tùy ý”
+### “Eventual consistency means data can stay arbitrarily wrong”
 
-Sai. Nó cho phép trạng thái tạm thời ở các nơi khác nhau, nhưng business invariant và mức chấp nhận độ trễ phải được xác định. Bán vượt tồn hoặc ghi nhận tiền sai không thể biện minh chỉ bằng nhãn eventual.
+False. It permits temporary state differences across locations, yet business invariants and acceptable lag bounds must be defined. Overselling stock or misrecording money cannot be excused by labeling it eventual.
 
-### “Saga là distributed ACID transaction”
+### “A Saga is a distributed ACID transaction”
 
-Sai. Saga là chuỗi local transaction và compensation; side effect ngoài có thể không đảo ngược hoàn toàn và trạng thái trung gian có thể quan sát được.
+False. A Saga is a chain of local transactions and compensations; external side effects may not be fully reversible and intermediate states are observable.
 
-### “Một event chỉ phát một lần”
+### “An event is emitted only once”
 
-Không nên giả định. Network, broker và retry có thể tạo duplicate. Thiết kế idempotency ở nơi thực thi side effect.
+Never assume this. Networks, brokers, and retries produce duplicates. Design idempotency where side effects execute.
 
-### “Timeout nghĩa là thao tác thất bại”
+### “Timeout means the operation failed”
 
-Không chắc. Có thể kết quả đã thành công nhưng phản hồi bị mất. Với thanh toán cần trạng thái UNKNOWN và reconcile.
+Uncertain. The action may have succeeded while the response was lost. For payments, use UNKNOWN and reconcile.
 
-### “Thêm consumer không ảnh hưởng ai”
+### “Adding a consumer affects nobody”
 
-Một consumer mới có thể tạo tải, gọi API, phát event mới, tạo chu trình hoặc ảnh hưởng quyền truy cập dữ liệu. Choreography giúp giảm coupling về danh tính consumer nhưng không loại bỏ coupling nghiệp vụ.
+A new consumer can add load, call APIs, emit new events, introduce cycles, or raise data-access concerns. Choreography reduces coupling to consumer identities but does not remove business coupling.
 
-### “Tập trung workflow làm hệ thống luôn dễ bảo trì hơn”
+### “Centralizing workflows always makes systems easier to maintain”
 
-Không đúng nếu orchestrator trở thành nơi chứa mọi domain rule của mọi dịch vụ, gây nghẽn team và deploy. Cần phân tách trách nhiệm.
+False if the orchestrator absorbs domain rules from every service, bottlenecking teams and deployments. Separate responsibilities properly.
 
-### “Chia nhỏ mọi bước thành event là tốt”
+### “Splitting every step into events is always better”
 
-Nếu các bước bắt buộc phải thực hiện nguyên tử trong cùng một bounded context, chia thành nhiều event có thể chỉ làm tăng eventual consistency, độ trễ và recovery logic. Không nên phân tán vì lý do hình thức.
+If steps must run atomically within one bounded context, splitting them into events only adds eventual consistency, latency, and recovery logic. Do not distribute purely for appearances.
 
-## 30. Checklist lựa chọn cách phối hợp
+## 30. Checklist for Choosing Coordination Style
 
-Trước khi quyết định, hãy trả lời:
+Before deciding, answer:
 
-- [ ] Đã xác định rõ bounded context, owner và dữ liệu có thẩm quyền của từng bước chưa?
-- [ ] Workflow có bao nhiêu trạng thái, nhánh và deadline?
-- [ ] Những bước nào cần phản hồi đồng bộ, những bước nào có thể bất đồng bộ?
-- [ ] Có trạng thái PENDING/UNKNOWN và đường reconcile khi kết quả không chắc chắn không?
-- [ ] Từng side effect có thể đảo ngược hoặc bù trừ tới mức nào?
-- [ ] Ai chịu trách nhiệm khi toàn bộ quy trình bị treo?
-- [ ] Event có diễn đạt business fact, command có người nhận và ý nghĩa rõ không?
-- [ ] Mỗi bước có idempotency key và khả năng nhận event trùng không?
-- [ ] DB commit và việc publish command/event đã có cơ chế đảm bảo tương ứng chưa?
-- [ ] Có xử lý message đến muộn hoặc khác thứ tự không?
-- [ ] Có thể tìm tiến độ một orderId từ logs/state/traces trong thời gian chấp nhận được không?
-- [ ] Có schema versioning, consumer contract test, retry/DLQ và alert không?
-- [ ] Lợi ích giảm coupling hoặc tăng tự chủ có lớn hơn chi phí vận hành phân tán không?
-- [ ] Nếu dùng hybrid, ranh giới giữa critical path và reaction phụ đã được nêu rõ chưa?
+- [ ] Are bounded contexts, owners, and authoritative data defined for every step?
+- [ ] How many states, branches, and deadlines does the workflow have?
+- [ ] Which steps require synchronous responses, and which can be asynchronous?
+- [ ] Are PENDING/UNKNOWN states and reconciliation paths defined for uncertain outcomes?
+- [ ] How reversible or compensatable is each side effect?
+- [ ] Who is accountable when the entire process gets stuck?
+- [ ] Do events express business facts and commands have clear receivers and meanings?
+- [ ] Does every step have idempotency keys and duplicate-event protection?
+- [ ] Are DB commits and command/event publication reliably paired?
+- [ ] Are late or out-of-order messages handled?
+- [ ] Can the progress of an orderId be traced across logs/state/traces within an acceptable time?
+- [ ] Are schema versioning, consumer contract tests, retries/DLQs, and alerts in place?
+- [ ] Do decoupling or autonomy gains outweigh distributed operational costs?
+- [ ] If using hybrid, is the boundary between critical path and auxiliary reactions clearly stated?
 
-## 31. Bài tập tình huống
+## 31. Scenario Exercises
 
-### Bài tập 1 — Nhận diện mô hình
+### Exercise 1 — Identify the pattern
 
-Một dịch vụ Checkout nhận OrderCreated, gửi ReserveInventory, chờ InventoryReserved, rồi gửi AuthorizePayment. Khi PaymentRejected, Checkout gửi ReleaseInventory và đánh dấu thất bại.
+A Checkout service receives OrderCreated, sends ReserveInventory, awaits InventoryReserved, and then sends AuthorizePayment. Upon PaymentRejected, Checkout sends ReleaseInventory and marks the workflow failed.
 
-**Câu hỏi:** Đây là orchestration hay choreography, dù dùng Kafka cho tất cả message?
+**Question:** Is this orchestration or choreography, even if Kafka transports all messages?
 
-**Gợi ý:** Đây là orchestration vì Checkout giữ state và quyết định từng bước. Broker chỉ là phương tiện truyền command/event.
+**Guidance:** This is orchestration because Checkout holds state and decides each step. The broker is merely the transport for commands and events.
 
-### Bài tập 2 — Thêm email xác nhận
+### Exercise 2 — Adding confirmation email
 
-Sau OrderConfirmed, EmailService và AnalyticsService đều cần phản ứng độc lập. Nếu EmailService ngừng hoạt động, không nên khiến đơn đã xác nhận bị rollback.
+After OrderConfirmed, both EmailService and AnalyticsService need to react independently. If EmailService goes down, already confirmed orders must not be rolled back.
 
-**Câu hỏi:** Phương thức phối hợp nào hợp lý và điều gì cần đảm bảo?
+**Question:** Which coordination pattern fits and what must be guaranteed?
 
-**Gợi ý:** Công bố OrderConfirmed qua integration event có schema/version, dùng outbox tại Ordering và idempotent consumer. Email/Analytics xử lý async, có retry/DLQ; critical state không phụ thuộc gửi email.
+**Guidance:** Publish OrderConfirmed as a versioned integration event using an outbox in Ordering and idempotent consumers. Email/Analytics process asynchronously with retries/DLQs; critical order state does not depend on email delivery.
 
-### Bài tập 3 — Thanh toán timeout
+### Exercise 3 — Payment timeout
 
-Checkout gửi AuthorizePayment và nhận timeout. Người dùng đã được ngân hàng giữ tiền nhưng webhook đến muộn.
+Checkout sends AuthorizePayment and gets a timeout. The user’s bank already placed a hold on funds, and the webhook arrives late.
 
-**Câu hỏi:** Vì sao không nên lập tức gửi payment mới hoặc cancel cứng?
+**Question:** Why should you avoid immediately sending a new payment or hard-canceling?
 
-**Gợi ý:** Kết quả là UNKNOWN, không phải rejected. Dùng stable idempotency key, tra cứu payment intent, xử lý webhook idempotent và reconcile trước khi chốt trạng thái.
+**Guidance:** The outcome is UNKNOWN, not rejected. Use a stable idempotency key, query the payment intent, handle the webhook idempotently, and reconcile before finalizing state.
 
-### Bài tập 4 — Event đến đảo thứ tự
+### Exercise 4 — Out-of-order events
 
-Ordering nhận PaymentAuthorized trước InventoryReserved.
+Ordering receives PaymentAuthorized before InventoryReserved.
 
-**Câu hỏi:** Có thể confirm order ngay không?
+**Question:** Can the order be confirmed immediately?
 
-**Gợi ý:** Chỉ khi điều kiện nghiệp vụ cho phép. Nếu cần cả hai, lưu trạng thái đã nhận payment và chờ inventory; kiểm tra transition và version để tránh event muộn ghi đè.
+**Guidance:** Only if business rules allow it. If both are required, record payment received and wait for inventory; enforce valid transitions and version checks so late events do not overwrite newer state.
 
-### Bài tập 5 — Chuyển từ choreography sang orchestration
+### Exercise 5 — Moving from choreography to orchestration
 
-Một quy trình hoàn tiền hiện phân tán qua bảy consumer. Đổi thứ tự bước thường làm hỏng nhiều service; khi refund bị treo rất khó biết ai chịu trách nhiệm.
+A refund workflow is currently scattered across seven consumers. Reordering steps frequently breaks multiple services; when a refund stalls, it is unclear who is responsible.
 
-**Câu hỏi:** Có lý do chuyển một phần sang orchestration không?
+**Question:** Is there a case for moving part of it to orchestration?
 
-**Gợi ý:** Có thể tập trung trạng thái workflow, deadline và compensation vào process manager, giữ mỗi participant tự bảo vệ domain rules và tiếp tục công bố business event cho consumer độc lập.
+**Guidance:** Yes—centralize workflow state, deadlines, and compensation into a process manager, keep participants guarding their own domain rules, and continue publishing business events for independent consumers.
 
-### Bài tập 6 — Thiết kế hybrid
+### Exercise 6 — Hybrid design
 
-Một hệ thống có quy trình tạo đơn với bước giữ tồn và thanh toán nhạy cảm, đồng thời cần loyalty points, email và tìm kiếm.
+An order-creation workflow involves sensitive stock reservation and payment steps, while also needing loyalty points, emails, and search indexing.
 
-**Câu hỏi:** Nên áp dụng một mô hình duy nhất cho tất cả hay tách critical path với side effects?
+**Question:** Should one model govern everything, or should the critical path be separated from side effects?
 
-**Gợi ý:** Có thể dùng orchestrator cho core Saga và event choreography cho loyalty/email/search. Nêu rõ thời điểm OrderConfirmed được công bố, owner và các chính sách reliability.
+**Guidance:** Use an orchestrator for the core Saga and event choreography for loyalty/email/search. Explicitly define when OrderConfirmed is published, ownership, and reliability policies.
 
-## 32. Kết luận
+## 32. Conclusion
 
-**Orchestration** làm rõ một nơi điều khiển tiến trình: ai đang chờ, bước nào tiếp theo, khi nào timeout và cần bù trừ ra sao. Nó đặc biệt hữu ích cho workflow có nhiều nhánh, thời gian chờ và điều kiện hoàn thành. **Choreography** cho phép các dịch vụ phản ứng với business events, thích hợp với những hoạt động có thể phát triển độc lập và chấp nhận eventual consistency, nhưng đòi hỏi quản trị hợp đồng và khả năng quan sát tốt.
+**Orchestration** makes progress control explicit in one place: what is awaited, what comes next, when timeouts fire, and how compensation runs. It is especially useful for workflows with many branches, wait periods, and completion rules. **Choreography** lets services react to business events, fitting activities that evolve independently and tolerate eventual consistency, while demanding strong contract governance and observability.
 
-Hai mô hình **không đối lập tuyệt đối** và không được phân biệt chỉ bằng HTTP so với Kafka. Một kiến trúc có thể điều phối tập trung phần nghiệp vụ trọng yếu, đồng thời công bố event để các chức năng khác phản ứng độc lập.
+The two models **are not mutually exclusive** and are not defined by HTTP versus Kafka. An architecture can centrally orchestrate core business steps while publishing events for independent reactions.
 
-Để cả hai hoạt động đáng tin cậy, phải thiết kế rõ **nguồn sự thật, local transaction, state machine, timeout/UNKNOWN, idempotency, outbox/inbox, compensation, correlation và recovery**. Câu hỏi quyết định không phải “cách nào hiện đại hơn”, mà là “nơi nào nên sở hữu quyết định workflow để nghiệp vụ đúng, dễ thay đổi và có thể vận hành khi lỗi xảy ra?”.
+For either to operate reliably, explicitly design **sources of truth, local transactions, state machines, timeouts/UNKNOWN handling, idempotency, outbox/inbox, compensation, correlation, and recovery**. The decisive question is not “which approach is more modern?”, but “where should workflow decisions live so the business stays correct, evolvable, and operable under failure?”.

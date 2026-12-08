@@ -1,237 +1,237 @@
-# Đo lường kết quả nghiệp vụ (Business outcome metric)
+# Business outcome metric
 
-## 1. Kết quả kỹ thuật chưa nói hết kết quả nghiệp vụ
+## 1. Technical outcomes do not tell the whole business outcome
 
-Trong chương **Observability**, business outcome metric là số đo mô tả kết quả có ý nghĩa đối với quy trình nghiệp vụ: đơn đã được chấp nhận hợp lệ, khoản hoàn đã được xác nhận, yêu cầu bị chặn vì vi phạm quy tắc, hoặc quy trình còn mắc ở một trạng thái chưa hoàn tất.
+In the **Observability** chapter, a business outcome metric is a measurement that describes a meaningful outcome for the business workflow: an order has been validly accepted, a refund has been confirmed, a request has been blocked for violating a rule, or a workflow remains stuck in an incomplete state.
 
-Một API trả `200 OK` vẫn có thể vừa chấp nhận số tiền bị sửa, bỏ qua phê duyệt hoặc thực hiện thao tác trên đối tượng không thuộc quyền người gọi. Ngược lại, `202 Accepted` có thể là kết quả đúng của việc tiếp nhận hoàn tiền bất đồng bộ, trong khi tiền chưa được hoàn. Chỉ nhìn tỷ lệ phản hồi thành công, độ trễ và mức dùng CPU sẽ không phân biệt được những trường hợp này.
+An API returning `200 OK` may still have just accepted a tampered amount, bypassed approval, or operated on an object outside the caller's authorization. Conversely, `202 Accepted` may be the correct outcome for asynchronous refund intake, while the money has not yet been refunded. Looking only at response success rates, latency, and CPU usage will not distinguish these cases.
 
-Trong bảo mật logic nghiệp vụ, số đo cần giúp trả lời:
+In business logic security, measurements need to help answer:
 
-- Hệ thống tạo ra bao nhiêu kết quả nghiệp vụ hợp lệ, và còn bao nhiêu quy trình chưa biết kết quả?
-- Có thay đổi nào vi phạm business invariant, như hoàn vượt số tiền đã thanh toán hoặc thực thi khi thiếu phê duyệt?
-- Các lần thử sai quyền theo đối tượng, sửa giá và gửi lặp có bị chặn đúng không?
-- Một sự thay đổi trên dashboard là hành vi bất thường hay lỗi thu thập, retry và xử lý bất đồng bộ?
+- How many valid business outcomes does the system produce, and how many workflows still have unknown outcomes?
+- Are there any changes that violate business invariants, such as refunding more than the paid amount or executing without approval?
+- Are object-level authorization probes, price tampering attempts, and duplicate submissions being blocked properly?
+- Is a shift on a dashboard anomalous behavior or a collection error, retry, and asynchronous processing artifact?
 
-**Metric giúp phát hiện và định lượng vấn đề; việc bảo vệ quy tắc vẫn phải được thực hiện trong luồng xử lý nghiệp vụ.** Không dùng cảnh báo “hoàn tiền vượt hạn mức” để thay thế kiểm tra hạn mức trong transaction.
+**Metrics help detect and quantify issues; rule enforcement must still occur in the business processing path.** Do not use a "refund exceeded limit" alert to replace a limit check inside the transaction.
 
-## 2. Định nghĩa kết quả từ state machine
+## 2. Defining outcomes from the state machine
 
-### 2.1. Chọn đúng mốc có ý nghĩa
+### 2.1. Choose meaningful milestones
 
-Xét quy trình hoàn tiền minh họa:
+Consider an illustrative refund workflow:
 
 ```mermaid
 stateDiagram-v2
     [*] --> REQUESTED
-    REQUESTED --> REJECTED: Không đáp ứng quy tắc
-    REQUESTED --> APPROVED: Đủ điều kiện phê duyệt
-    APPROVED --> SUBMISSION_PENDING: Giữ chỗ hạn mức và tạo lệnh gửi
-    SUBMISSION_PENDING --> PROCESSING: Đang làm việc với cổng thanh toán
-    PROCESSING --> CONFIRMED: Kết quả hoàn tiền đã được xác nhận
-    PROCESSING --> FAILED_FINAL: Thất bại đã được xác minh
-    REQUESTED --> CANCELLED: Hủy theo quy tắc
-    APPROVED --> CANCELLED: Hủy trước khi gửi
+    REQUESTED --> REJECTED: Does not meet rules
+    REQUESTED --> APPROVED: Meets approval conditions
+    APPROVED --> SUBMISSION_PENDING: Reserve limit and create submission command
+    SUBMISSION_PENDING --> PROCESSING: Interacting with payment gateway
+    PROCESSING --> CONFIRMED: Refund outcome confirmed
+    PROCESSING --> FAILED_FINAL: Failure verified
+    REQUESTED --> CANCELLED: Cancelled per rules
+    APPROVED --> CANCELLED: Cancelled before submission
     REJECTED --> [*]
     CONFIRMED --> [*]
     FAILED_FINAL --> [*]
     CANCELLED --> [*]
 ```
 
-Đây là mô hình giả định để giải thích cách đo; một sản phẩm có thể cần thêm trạng thái. Nếu timeout khiến chưa biết cổng thanh toán đã xử lý hay chưa, quy trình vẫn ở trạng thái chờ xác minh phù hợp, không tự chuyển sang `FAILED_FINAL` rồi gửi một khoản mới.
+This is a hypothetical model to explain how to measure; a real product may need additional states. If a timeout leaves it unknown whether the payment gateway processed the request, the workflow stays in an appropriate verification-pending state rather than automatically transitioning to `FAILED_FINAL` and submitting a new refund.
 
-Các mốc khác nhau trả lời những câu hỏi khác nhau:
+Different milestones answer different questions:
 
-| Mốc | Có thể khẳng định | Chưa thể khẳng định |
+| Milestone | What can be asserted | What cannot yet be asserted |
 | --- | --- | --- |
-| Yêu cầu được tạo | Có một đối tượng quy trình mới được lưu | Yêu cầu hợp lệ hoặc đã được duyệt |
-| Yêu cầu được duyệt | Điều kiện phê duyệt ở bước đó đã được đáp ứng | Tiền đã được hoàn |
-| Đã giữ chỗ và tạo lệnh gửi | Hệ thống đã cam kết bước xử lý nội bộ | Cổng thanh toán đã xác nhận kết quả |
-| Khoản hoàn được xác nhận | Có kết quả hoàn tiền theo tiêu chí xác nhận của hệ thống | Toàn bộ trải nghiệm khách hàng đều tốt |
-| Yêu cầu bị từ chối | Một quyết định từ chối đã được ghi nhận | Hệ thống chắc chắn đang bị tấn công |
+| Request created | A new workflow object has been persisted | The request is valid or has been approved |
+| Request approved | Approval conditions at that step were satisfied | The money has been refunded |
+| Reserved and submission created | The system committed the internal processing step | The payment gateway confirmed the outcome |
+| Refund confirmed | A refund outcome exists according to the system's confirmation criteria | The entire customer experience was good |
+| Request rejected | A rejection decision was recorded | The system is definitely under attack |
 
-Một metric tên `refund_success_total` quá mơ hồ nếu nhóm API hiểu là “đã tiếp nhận”, còn nhóm vận hành hiểu là “đã xác nhận hoàn tiền”. Cần đặt tên và mô tả theo mốc cụ thể, chẳng hạn `business_refund_confirmed_total`.
+A metric named `refund_success_total` is too ambiguous if the API team interprets it as "accepted" while the operations team interprets it as "refund confirmed." Name and describe it after a specific milestone, such as `business_refund_confirmed_total`.
 
-### 2.2. Phân biệt lần thử và quy trình
+### 2.2. Distinguish attempts from workflows
 
-Một người dùng có thể nhấn nút ba lần do mất kết nối, tạo ba lần gọi API nhưng chỉ một yêu cầu hoàn tiền. Một worker cũng có thể nhận lại cùng thông điệp nhiều lần. Các trường hợp đó không tạo thêm kết quả nghiệp vụ nếu hệ thống xử lý idempotency đúng.
+A user may click a button three times due to a lost connection, generating three API calls but only one refund request. A worker may also receive the same message multiple times. Those cases do not create additional business outcomes if the system handles idempotency properly.
 
-Vì vậy, cần tách ít nhất hai đơn vị:
+Therefore, separate at least two units:
 
-- **Lần thử xử lý lệnh:** dùng để quan sát lưu lượng, retry, từ chối và xung đột.
-- **Đối tượng hoặc bước chuyển nghiệp vụ duy nhất:** dùng để đếm quy trình mới, kết quả cuối và giá trị tiền thực tế.
+- **Command processing attempt:** used to observe traffic, retries, rejections, and conflicts.
+- **Unique business object or transition:** used to count new workflows, terminal outcomes, and actual monetary value.
 
-Khóa idempotency hỗ trợ nhận diện cùng ý định trong phạm vi hợp đồng API. Nó không thay thế state machine: dùng khóa mới cũng không được làm một yêu cầu đã gửi trở thành được phép gửi thêm lần nữa.
+An idempotency key helps identify the same intent within the scope of the API contract. It does not replace the state machine: using a new key must still not make an already-submitted request eligible to be submitted again.
 
-## 3. Viết hợp đồng metric trước khi instrument
+## 3. Write a metric contract before instrumenting
 
-Mỗi metric cần có một định nghĩa đủ cụ thể để hai nhóm độc lập có thể đếm ra cùng kết quả.
+Each metric needs a definition concrete enough for two independent teams to count the same result.
 
-| Nội dung hợp đồng | Câu hỏi cần trả lời |
+| Contract item | Questions to answer |
 | --- | --- |
-| Ý nghĩa nghiệp vụ | Đang đo tiếp nhận, giữ chỗ, xác nhận hay từ chối? |
-| Đơn vị quan sát | Một request, một quy trình, một lần chuyển trạng thái hay một phát hiện vi phạm? |
-| Nguồn có thẩm quyền | Dữ liệu đã commit, ledger, kết quả đối soát hay bộ đếm tại API? |
-| Thời điểm tính | Sau commit nào, sau xác nhận nào; dùng thời gian sự kiện hay thời gian nhận? |
-| Quy tắc duy nhất | Điều gì ngăn retry, phát lại hoặc chạy lại job làm tăng số đếm? |
-| Phạm vi và đơn vị đo | Hành động nào; số lượng, giây hay số tiền theo từng tiền tệ? |
-| Chiều phân tích | Những nhãn hữu hạn nào cần thiết và được phép? |
-| Kết quả chưa rõ | Quy trình pending, timeout và dữ liệu đến muộn được xử lý ra sao? |
-| Hiệu chỉnh | Làm gì khi có đối soát hoặc sửa một kết quả đã công bố? |
-| Độ mới và độ bao phủ | Làm sao biết pipeline không bị dừng hoặc bỏ sót nguồn? |
+| Business meaning | Is it measuring intake, reservation, confirmation, or rejection? |
+| Observation unit | One request, one workflow, one state transition, or one violation finding? |
+| Authoritative source | Committed data, ledger, reconciliation results, or API counters? |
+| Counting point | After which commit, after which confirmation; event time or ingestion time? |
+| Uniqueness rule | What prevents retries, replays, or job reruns from inflating the count? |
+| Scope and unit | Which actions; count, seconds, or monetary amount per currency? |
+| Analysis dimensions | Which bounded labels are necessary and allowed? |
+| Unknown outcomes | How are pending workflows, timeouts, and late-arriving data handled? |
+| Corrections | What happens when reconciling or correcting a previously published outcome? |
+| Freshness and coverage | How do you know the pipeline is not stalled or missing sources? |
 
-Ví dụ hợp đồng cho `business_refund_confirmed_total`:
+Example contract for `business_refund_confirmed_total`:
 
 ```text
-Ý nghĩa: số khoản hoàn lần đầu đạt trạng thái CONFIRMED đã được xác minh.
-Đơn vị: một refund_id tại bước chuyển sang CONFIRMED hợp lệ.
-Nguồn: sự kiện bền vững xuất phát từ thay đổi nghiệp vụ đã commit.
-Duy nhất: producer + loại sự kiện + refund_id + phiên bản chuyển trạng thái.
-Không tính: nhận request, retry, replay, giữ chỗ, timeout chưa rõ kết quả.
-Nhãn: channel thuộc danh mục hữu hạn; không dùng refund_id làm nhãn.
-Hiệu chỉnh: có sự kiện hiệu chỉnh và quy trình đối soát riêng.
-Độ mới: theo dõi tồn đọng và thời gian áp dụng sự kiện vào projection.
+Meaning: number of refunds reaching the verified CONFIRMED state for the first time.
+Unit: one refund_id at a valid transition to CONFIRMED.
+Source: durable event originating from a committed business change.
+Uniqueness: producer + event type + refund_id + transition version.
+Excluded: request intake, retries, replays, reservations, timeouts with unknown outcome.
+Labels: channel from a bounded catalog; do not use refund_id as a label.
+Corrections: separate correction events and reconciliation process.
+Freshness: monitor backlog and time to apply events into the projection.
 ```
 
-Từ “thành công” phải đi kèm tiêu chí có thể kiểm chứng. Với hoàn tiền, tiêu chí xác nhận phụ thuộc giao thức thanh toán của sản phẩm; không mặc định mọi phản hồi mạng thành công đều là bằng chứng tiền đã được hoàn.
+The word "success" must be accompanied by verifiable criteria. For refunds, confirmation criteria depend on the product's payment protocol; do not assume every successful network response is proof that money was refunded.
 
-## 4. Chọn loại metric và chiều phân tích
+## 4. Choosing metric types and dimensions
 
-### 4.1. Một bộ metric minh họa
+### 4.1. An illustrative metric set
 
-Các tên dưới đây là quy ước minh họa, không phải tên bắt buộc của một thư viện.
+The names below are illustrative conventions, not mandatory names from any library.
 
-| Metric | Loại | Đơn vị và ý nghĩa |
+| Metric | Type | Unit and meaning |
 | --- | --- | --- |
-| `business_command_attempts_total` | Counter | Số lần xử lý lệnh theo disposition hữu hạn như `accepted`, `replayed`, `rejected`, `error`, `unknown` |
-| `business_refund_started_total` | Counter | Số đối tượng quy trình hoàn tiền mới đã commit, mỗi đối tượng tính một lần |
-| `business_refund_terminal_outcomes_total` | Counter | Số quy trình lần đầu đạt kết quả cuối, theo `confirmed`, `rejected`, `failed_final`, `cancelled` |
-| `business_refund_inflight` | Gauge | Số quy trình hiện ở từng trạng thái chưa kết thúc |
-| `business_refund_duration_seconds` | Histogram | Phân bố thời gian từ tạo yêu cầu đến kết quả cuối, phân theo outcome |
-| `business_rule_rejections_total` | Counter | Số lần thử bị chặn theo mã quy tắc do server xác định |
-| `business_invariant_violations_total` | Counter | Số phát hiện mới đã được xác minh về trạng thái vi phạm invariant |
-| `business_refund_confirmed_amount_minor_total` | Counter | Tổng số tiền hoàn được xác nhận, tính theo đơn vị tiền nhỏ nhất và tách tiền tệ |
-| `business_outbox_pending` | Gauge | Số sự kiện bền vững đang chờ chuyển tiếp hoặc áp dụng, theo stream đã định nghĩa |
-| `business_event_projection_lag_seconds` | Gauge | Tuổi của sự kiện cũ nhất đang chờ áp dụng trong stream |
-| `business_telemetry_last_reconciled_timestamp_seconds` | Gauge | Timestamp lần đối soát thành công gần nhất của stream |
+| `business_command_attempts_total` | Counter | Number of command processing attempts by bounded disposition such as `accepted`, `replayed`, `rejected`, `error`, `unknown` |
+| `business_refund_started_total` | Counter | Number of new committed refund workflow objects, counted once per object |
+| `business_refund_terminal_outcomes_total` | Counter | Number of workflows reaching a terminal outcome for the first time, by `confirmed`, `rejected`, `failed_final`, `cancelled` |
+| `business_refund_inflight` | Gauge | Number of workflows currently in each non-terminal state |
+| `business_refund_duration_seconds` | Histogram | Distribution of duration from request creation to terminal outcome, segmented by outcome |
+| `business_rule_rejections_total` | Counter | Number of blocked attempts by server-determined rule code |
+| `business_invariant_violations_total` | Counter | Number of newly verified invariant violation state findings |
+| `business_refund_confirmed_amount_minor_total` | Counter | Total confirmed refund amount, in smallest currency unit and separated by currency |
+| `business_outbox_pending` | Gauge | Number of durable events waiting to be forwarded or applied, by defined stream |
+| `business_event_projection_lag_seconds` | Gauge | Age of the oldest unapplied event in the stream |
+| `business_telemetry_last_reconciled_timestamp_seconds` | Gauge | Timestamp of the stream's most recent successful reconciliation |
 
-Counter biểu diễn số tích lũy tăng dần trong một vòng đời đo; tốc độ và số tăng trong một khoảng thời gian được suy ra từ các mẫu quan sát. Gauge mô tả trạng thái hiện tại và có thể tăng hoặc giảm. Histogram giữ phân bố quan sát, không chỉ một giá trị trung bình.
+A counter represents a monotonically increasing cumulative value over a measurement lifecycle; rates and deltas over an interval are derived from observed samples. A gauge describes current state and can increase or decrease. A histogram retains the distribution of observations, not just an average.
 
-`business_command_attempts_total` là số đo ở đường vào, có thể thiếu các request bị lỗi trước khi đi tới điểm instrument. Nó không tự trở thành nguồn chính xác cho sổ nghiệp vụ. Metric kết quả bền vững cần dựa trên các sự kiện hoặc bản ghi được thiết kế cho mục đích đó.
+`business_command_attempts_total` is an ingress measurement and may miss requests that fail before reaching the instrumentation point. It does not by itself become the authoritative source for a business ledger. Durable outcome metrics need to rely on events or records designed for that purpose.
 
-Nếu đã dùng `business_refund_terminal_outcomes_total{outcome="confirmed"}`, có thể suy ra số khoản xác nhận từ chính series này. Không bắt buộc tạo thêm một counter `business_refund_confirmed_total` độc lập rồi để hai bộ đếm lệch nhau.
+If `business_refund_terminal_outcomes_total{outcome="confirmed"}` is already used, the number of confirmed refunds can be derived directly from that series. There is no requirement to create an extra independent `business_refund_confirmed_total` counter and risk the two counters diverging.
 
-### 4.2. Giữ nhãn hữu hạn và xuất phát từ server
+### 4.2. Keep labels bounded and server-sourced
 
-Nhãn hữu ích có thể là `action`, `outcome`, `channel`, `rule_code` và `currency`, với danh mục được kiểm soát. Không đưa `user_id`, `order_id`, `refund_id`, token, correlation ID, địa chỉ email hoặc lý do văn bản tự do vào nhãn metric.
+Useful labels may include `action`, `outcome`, `channel`, `rule_code`, and `currency`, with controlled catalogs. Do not put `user_id`, `order_id`, `refund_id`, tokens, correlation IDs, email addresses, or free-text reasons into metric labels.
 
-Mỗi tổ hợp nhãn tạo ra một chuỗi thời gian riêng. Ví dụ, 4 hành động × 5 kết quả × 3 kênh đã có thể tạo 60 tổ hợp trước khi nhân với môi trường và các chiều khác. Histogram còn phát sinh nhiều series cho các bucket và số tích lũy. Thêm nhãn có hàng triệu giá trị làm chi phí và khả năng truy vấn trở nên khó kiểm soát.
+Every label combination creates a separate time series. For example, 4 actions × 5 outcomes × 3 channels already produces 60 combinations before multiplying by environment and other dimensions. Histograms also generate multiple series for buckets and cumulative sums. Adding labels with millions of values makes cost and queryability unmanageable.
 
-Các ID phục vụ điều tra nên nằm trong log, trace hoặc bản ghi audit có phân quyền. Nếu hệ thống hỗ trợ liên kết từ điểm metric sang một trace mẫu, liên kết đó cũng cần kiểm soát truy cập và không thay thế dữ liệu audit đầy đủ.
+IDs needed for investigation belong in access-controlled logs, traces, or audit records. If the system supports linking from a metric data point to a sample trace, that link also requires access control and does not replace complete audit data.
 
-Mã kết quả và mã quy tắc phải do server lựa chọn. Không cho client gửi `outcome=confirmed`, tự khai `tenant_id` đáng tin cậy, hoặc biến một chuỗi tùy ý thành tên nhãn. Danh mục mã lỗi nên có giá trị gom nhóm cho đầu vào không hợp lệ, tránh phát sinh series mới theo từng chuỗi do kẻ tấn công tạo.
+Outcome codes and rule codes must be selected by the server. Do not let clients send `outcome=confirmed`, self-assert a trusted `tenant_id`, or turn an arbitrary string into a label name. Error code catalogs should have a grouping value for invalid inputs to prevent creating new series per attacker-supplied string.
 
-Không cần thêm tenant làm nhãn ở mọi metric. Khi phải phân tích theo tenant có số lượng lớn, có thể dùng báo cáo trên kho dữ liệu được phân quyền, phân nhóm hữu hạn hoặc cơ chế truy vấn phù hợp khác. Dashboard metric cũng có thể tiết lộ số giao dịch và giá trị kinh doanh, nên phải có giới hạn truy cập.
+Tenant does not need to be added as a label on every metric. When analysis is required across a large number of tenants, use reports over an access-controlled data store, bounded bucketing, or another suitable query mechanism. Metric dashboards can also reveal transaction volume and business value, so access restrictions must be in place.
 
-## 5. Tỷ lệ kết quả cần đúng mẫu số và cửa sổ thời gian
+## 5. Outcome ratios require matching denominators and time windows
 
-### 5.1. Không chia hai nhóm không tương ứng
+### 5.1. Do not divide two mismatched groups
 
-Giả sử trong 10 phút có 20 yêu cầu hoàn tiền mới được tạo, trong khi 90 khoản hoàn cũ được xác nhận. Phép chia `90 / 20 = 450%` không phải tỷ lệ hoàn tiền thành công. Tử số và mẫu số thuộc các nhóm quy trình khác nhau.
+Suppose in 10 minutes 20 new refund requests are created, while 90 older refunds are confirmed. Dividing `90 / 20 = 450%` is not a refund success rate. The numerator and denominator belong to different workflow cohorts.
 
-Có hai cách nhìn phổ biến, cần đặt tên rõ:
+There are two common perspectives, which must be named clearly:
 
-- **Theo sự kiện trong cửa sổ:** trong 10 phút đã xuất hiện bao nhiêu kết quả cuối của từng loại? Cách này mô tả nhịp xử lý hiện tại, có thể bao gồm yêu cầu được tạo từ trước.
-- **Theo cohort:** trong các yêu cầu được tạo trong cùng một khoảng thời gian, đến một thời điểm chốt có bao nhiêu yêu cầu đạt mỗi kết quả? Cách này mô tả kết quả của cùng một nhóm đầu vào.
+- **Event-based within a window:** within 10 minutes, how many terminal outcomes of each type occurred? This describes current processing throughput and may include requests created earlier.
+- **Cohort-based:** among requests created within the same time interval, how many reached each outcome by a cutoff time? This describes outcomes for the same input group.
 
-Ví dụ, một cohort có 100 yêu cầu; sau thời gian quan sát đã có:
+For example, a cohort has 100 requests; after the observation period:
 
-| Trạng thái | Số yêu cầu |
+| State | Request count |
 | --- | ---: |
 | `CONFIRMED` | 70 |
 | `REJECTED` | 10 |
 | `FAILED_FINAL` | 5 |
 | `CANCELLED` | 5 |
-| Chưa kết thúc | 10 |
+| Non-terminal | 10 |
 
-Tỷ lệ đã xác nhận trên toàn cohort là `70 / 100 = 70%`. Tỷ trọng xác nhận trong các kết quả đã kết thúc là `70 / 90 ≈ 77,8%`. Nếu chỉ xét hai kết quả thanh toán cuối `CONFIRMED` và `FAILED_FINAL`, tỷ lệ là `70 / 75 ≈ 93,3%`.
+The confirmed rate across the entire cohort is `70 / 100 = 70%`. The share of confirmed among finalized outcomes is `70 / 90 ≈ 77.8%`. If considering only the two terminal payment outcomes `CONFIRMED` and `FAILED_FINAL`, the ratio is `70 / 75 ≈ 93.3%`.
 
-Cả ba phép tính đều có thể hữu ích, nhưng trả lời ba câu hỏi khác nhau. Không trình bày số thứ ba như tỷ lệ hoàn tất của toàn bộ cohort vì nó loại bỏ yêu cầu bị từ chối, bị hủy và đang chờ.
+All three calculations can be useful, but they answer three different questions. Do not present the third number as the completion rate of the entire cohort because it excludes rejected, cancelled, and pending requests.
 
-Với mỗi tỷ lệ, cần công bố:
+For every ratio, publish:
 
 ```text
-Tử số và mẫu số thuộc những trạng thái nào?
-Đơn vị có phải cùng một quy trình duy nhất không?
-Khoảng thời gian chọn cohort và thời điểm chốt là gì?
-Dữ liệu pending, đến muộn, bị hủy và chưa xác định được xử lý ra sao?
-Nếu mẫu số bằng 0 thì hiển thị không có dữ liệu, hay theo quy ước nào?
+Which states belong in the numerator and denominator?
+Is the unit the same unique workflow?
+What are the cohort selection window and cutoff time?
+How are pending, late-arriving, cancelled, and indeterminate data handled?
+If the denominator is 0, is "no data" displayed, or what convention applies?
 ```
 
-Không gán 100% thành công cho khoảng thời gian không có yêu cầu. Cũng cần hiển thị số tuyệt đối đi cùng tỷ lệ: 1/1 và 10.000/10.000 đều là 100% nhưng cung cấp mức bằng chứng khác nhau.
+Do not assign 100% success to an interval with no requests. Also display absolute counts alongside ratios: 1/1 and 10,000/10,000 are both 100% yet provide very different levels of evidence.
 
-### 5.2. Từ chối đúng không phải thất bại của bảo mật
+### 5.2. Valid rejections are not security failures
 
-Tỷ lệ chấp nhận giảm có thể do hệ thống đang chặn đúng một đợt thử sửa giá. Tỷ lệ chấp nhận tăng cũng có thể do một bản phát hành làm mất kiểm tra quyền hoặc phê duyệt. Vì vậy, không tối ưu mọi chỉ số theo mục tiêu “càng nhiều thành công càng tốt”.
+A drop in acceptance rate may mean the system is properly blocking a wave of price-tampering attempts. A rise in acceptance rate may also mean a release dropped an authorization or approval check. Therefore, do not optimize every metric toward "more successes is always better."
 
-Cần xem đồng thời kết quả hợp lệ, lý do từ chối, vi phạm invariant, lưu lượng thử và độ trễ. Việc xác định một yêu cầu có phải hoạt động hợp lệ hay không còn cần ngữ cảnh và điều tra; không suy ra chỉ từ HTTP status hoặc một nhãn do client gửi.
+View valid outcomes, rejection reasons, invariant violations, attempt volume, and latency together. Determining whether a request is legitimate activity still requires context and investigation; do not infer it solely from an HTTP status or a client-sent label.
 
-### 5.3. Sự kiện đến muộn và dữ liệu tiền tệ
+### 5.3. Late-arriving events and monetary data
 
-Một counter tăng khi projection áp dụng sự kiện thường mô tả thời điểm hệ thống đo nhìn thấy sự kiện. Nó không tự chuyển sự kiện về đúng cửa sổ thời gian nghiệp vụ trong quá khứ. Nếu cần báo cáo theo ngày phát sinh, nên dùng dữ liệu có `occurred_at`, quy tắc chốt và khả năng cập nhật báo cáo khi sự kiện đến muộn.
+A counter incremented when a projection applies an event typically reflects when the measurement system saw the event. It does not automatically move the event back into its historical business time window. If reporting by occurrence day is needed, use data with `occurred_at`, cutoff rules, and the ability to update reports when late events arrive.
 
-Không cộng trực tiếp giá trị VND và USD, cũng không lấy số tiền hoàn trong tuần chia số tiền bán của một nhóm đơn không tương ứng rồi gọi đó là tỷ lệ của cohort. Muốn so sánh giá trị, phải thống nhất nhóm đối tượng, tiền tệ, đơn vị, mốc thời gian và cách xử lý điều chỉnh.
+Do not directly add VND and USD amounts, and do not divide refund amounts in a week by sales amounts of a mismatched order group and call that a cohort ratio. To compare values, align the object set, currency, unit, timestamp boundary, and adjustment handling.
 
-Metric tiền là tín hiệu quan sát. Sổ cái hoặc dữ liệu nghiệp vụ có cơ chế đối soát mới là căn cứ cho tính toán tài chính của sản phẩm; một bộ đếm trên dashboard không thay thế chúng.
+Monetary metrics are observability signals. A ledger or reconciled business dataset is the basis for the product's financial accounting; a counter on a dashboard does not replace it.
 
-## 6. Phân biệt bị chặn và vi phạm đã xảy ra
+## 6. Distinguish blocked attempts from violations that occurred
 
-Hai metric dễ bị hiểu lẫn là số lần bị từ chối và số trạng thái vi phạm invariant.
+Two easily confused metrics are the number of rejections and the number of states violating an invariant.
 
-| Tín hiệu | Ví dụ | Ý nghĩa |
+| Signal | Example | Meaning |
 | --- | --- | --- |
-| Quy tắc đã chặn một lần thử | Thiếu phê duyệt, sai quyền trên đối tượng, khóa idempotency xung đột | Có đầu vào không được chấp nhận; cần xét ngữ cảnh để biết nguyên nhân |
-| Invariant bị vi phạm trong dữ liệu đã commit | Tổng hoàn và giữ chỗ vượt khoản được hoàn; thực thi không có phê duyệt hợp lệ tại thời điểm thực thi | Có dấu hiệu kiểm soát thất bại hoặc dữ liệu bị sai; cần xác minh và xử lý |
-| Tín hiệu quy trình bất thường | Nhiều khoản sát ngưỡng phê duyệt, nhiều retry, tồn đọng tăng | Là dấu hiệu điều tra, chưa tự chứng minh vi phạm |
+| Rule blocked an attempt | Missing approval, object authorization failure, idempotency key conflict | Unaccepted input occurred; context is needed to determine the cause |
+| Invariant violated in committed data | Total refunded and reserved exceeds refundable amount; executed without valid approval at execution time | Indicates control failure or corrupted data; requires verification and remediation |
+| Anomalous workflow signal | Many amounts just below approval threshold, high retries, growing backlog | An investigation signal; does not by itself prove a violation |
 
-Một số invariant có thể theo dõi trong ví dụ:
+Some invariants that can be monitored in the example:
 
 ```text
 refunded_amount + reserved_refund_amount <= refundable_amount
-mỗi refund_request chỉ có một bước gửi đang có hiệu lực
-thao tác yêu cầu phê duyệt phải có quyết định phê duyệt đúng phạm vi
-người yêu cầu và người duyệt khác nhau khi chính sách yêu cầu tách biệt
-mọi kết quả xác nhận có thể nối tới một lệnh và một đối tượng hợp lệ
+each refund_request has at most one active submission step
+actions requiring approval have an approval decision with the matching scope
+requester and approver are distinct when policy requires separation of duties
+every confirmed outcome links to a valid command and object
 ```
 
-Phép kiểm tra phê duyệt lịch sử phải dùng dữ liệu và chính sách ở thời điểm thực thi. Một phê duyệt bị thu hồi hôm nay không tự chứng minh giao dịch hôm qua sai nếu khi đó nó còn hiệu lực và chính sách cho phép. Tương tự, kiểm tra giá đơn hàng phải đối chiếu quyết định định giá và ưu đãi áp dụng lúc chốt, không so máy móc với giá catalog hiện tại.
+Historical approval checks must use the data and policy effective at execution time. An approval revoked today does not automatically prove yesterday's transaction was wrong if it was valid then and policy allowed it. Similarly, checking order prices must compare against the pricing decision and promotions applied at checkout, not mechanically compare against current catalog prices.
 
-Nếu một job quét mỗi phút đều nhìn thấy cùng một trạng thái sai, không nên tăng counter “vi phạm mới” mỗi phút. Có thể lưu một phát hiện với khóa ổn định theo invariant và đối tượng/phiên bản hoặc một quy tắc nhận diện đợt vi phạm; counter chỉ tăng khi có phát hiện mới. Số phát hiện còn mở có thể là gauge riêng. ID đối tượng nằm trong kho phát hiện có phân quyền, không nằm trong nhãn metric.
+If a scan job sees the same invalid state every minute, do not increment a "new violations" counter every minute. Store a finding with a stable key per invariant and object/version or a violation-episode identification rule; increment the counter only on new findings. Open findings can be a separate gauge. Object IDs live in an access-controlled findings store, not in metric labels.
 
-Một bộ kiểm tra độc lập với chính nhánh xử lý có thể tìm ra điểm mù của instrumentation. Nếu endpoint bỏ qua kiểm tra quyền và cũng bỏ qua đoạn code ghi metric từ chối, số từ chối bằng 0 không cho biết hệ thống an toàn.
+A verification check independent of the processing branch itself can uncover instrumentation blind spots. If an endpoint skips the authorization check and also skips the code that records rejection metrics, zero rejections do not indicate the system is safe.
 
-## 7. Thu thập từ thay đổi đã commit và xử lý trùng
+## 7. Collecting from committed changes and deduplicating
 
-### 7.1. Ranh giới đáng tin cậy
+### 7.1. Trustworthy boundary
 
-Với kết quả quan trọng, một cách thiết kế là lưu thay đổi nghiệp vụ và outbox trong cùng transaction. Consumer đọc sự kiện bền vững rồi cập nhật projection phục vụ metric.
+For critical outcomes, one design is to persist the business change and the outbox in the same transaction. A consumer reads the durable events and updates a projection for metrics.
 
 ```mermaid
 flowchart LR
-    A[Lệnh nghiệp vụ] --> B[Kiểm tra quyền, invariant và state machine]
-    B --> C[Transaction: thay đổi và outbox]
-    C --> D[Sự kiện đã commit]
-    D --> E[Projection có chống trùng]
-    E --> F[Exporter và kho metric]
-    G[Dữ liệu nghiệp vụ và đối soát độc lập] --> H[Kiểm tra thiếu, trùng và sai kết quả]
+    A[Business command] --> B[Check authorization, invariants, and state machine]
+    B --> C[Transaction: changes and outbox]
+    C --> D[Committed event]
+    D --> E[Deduplicating projection]
+    E --> F[Exporter and metric store]
+    G[Business data and independent reconciliation] --> H[Check missing, duplicate, and wrong outcomes]
     H --> E
 ```
 
-Sơ đồ thể hiện đường đếm kết quả đã commit. Metric lần thử ở API là một đường quan sát khác và không được cộng tùy ý vào số kết quả nghiệp vụ.
+The diagram shows the path for counting committed outcomes. API attempt metrics are a separate observation path and must not be arbitrarily added to business outcome counts.
 
-Nếu tăng bộ đếm trước commit, transaction rollback vẫn có thể để lại một “thành công” giả. Nếu chỉ tăng bộ đếm trong bộ nhớ sau commit, tiến trình có thể chết ở giữa và làm mất lần tăng đó. Outbox giúp lưu bền vững ý định phát sự kiện cùng thay đổi; việc giao nhận và áp dụng sau đó vẫn cần retry, chống trùng và giám sát.
+If a counter is incremented before commit, a transaction rollback can still leave behind a false "success." If a counter is only incremented in memory after commit, the process can crash in between and lose that increment. An outbox durably persists the intent to emit an event alongside the change; subsequent delivery and application still require retries, deduplication, and monitoring.
 
-Một sự kiện đầu vào cho projection có thể có cấu trúc như sau:
+An input event for the projection can have the following structure:
 
 ```json
 {
@@ -254,13 +254,13 @@ Một sự kiện đầu vào cho projection có thể có cấu trúc như sau:
 }
 ```
 
-`refund_id` và `tenant_id` giúp kiểm chứng, chống trùng và điều tra trong dữ liệu sự kiện, nhưng không vì vậy mà phải xuất chúng thành nhãn metric. Nguồn sự kiện cần được xác thực và phân quyền xuất bản. Một JSON có trường `producer` đúng tên không tự trở thành sự kiện đáng tin cậy.
+`refund_id` and `tenant_id` enable verification, deduplication, and investigation within the event payload, but that does not mean exporting them as metric labels. Event sources must be authenticated and authorized to publish. A JSON payload with a matching `producer` field does not automatically make an event trustworthy.
 
-Timestamp dùng tính thời gian nghiệp vụ phải có nguồn và quy ước nhất quán. Không dùng thời gian do client tự khai làm căn cứ duy nhất. Chênh lệch đồng hồ hoặc timestamp sai cần được phát hiện, thay vì âm thầm đổi thời lượng âm thành 0 để che vấn đề.
+Timestamps used to compute business durations must have consistent sources and conventions. Do not rely on client-reported timestamps as the sole basis. Clock skew or invalid timestamps must be detected rather than silently clamping negative durations to 0 to hide the issue.
 
-### 7.2. Minh họa projection bằng mã giả Java
+### 7.2. Illustrative projection in Java pseudocode
 
-Trong ví dụ, một đối tượng hoàn tiền chỉ có một kết quả cuối trong vòng đời đã định nghĩa. Nếu sản phẩm cho phép mở lại quy trình, cần mô hình vòng đời và hiệu chỉnh riêng, không tự coi mọi lần chạm trạng thái cuối là một khoản hoàn mới.
+In the example, a refund object has only one terminal outcome within the defined lifecycle. If a product allows reopening a workflow, a separate lifecycle and adjustment model is required rather than treating every entry into a terminal state as a new refund.
 
 ```java
 ApplyResult applyTerminalOutcome(RefundTerminalEvent event) {
@@ -274,8 +274,8 @@ ApplyResult applyTerminalOutcome(RefundTerminalEvent event) {
 
         boolean newFact = terminalFacts.insertIfAbsent(fact.refundId(), fact);
         if (!newFact) {
-            // Cùng kết quả có thể bị phát lại với envelope khác.
-            // Nội dung mâu thuẫn phải được tách ra để điều tra.
+            // The same outcome may be replayed with a different envelope.
+            // Conflicting content must be quarantined for investigation.
             terminalFacts.requireSameBusinessFact(fact);
             appliedEvents.record(event);
             return ApplyResult.DUPLICATE;
@@ -298,162 +298,162 @@ ApplyResult applyTerminalOutcome(RefundTerminalEvent event) {
 }
 ```
 
-Đây là mã giả mô tả thiết kế, không phải ví dụ chạy độc lập. Các điều kiện quan trọng gồm:
+This is pseudocode describing design, not a standalone runnable example. Key conditions include:
 
-- Có ràng buộc duy nhất ở cơ sở dữ liệu cho sự kiện đã áp dụng và fact kết quả cuối, kể cả khi nhiều consumer xử lý đồng thời. Không dùng thao tác “kiểm tra rồi thêm” không được bảo vệ.
-- Nếu cùng `event_id` có payload khác, phải phát hiện xung đột thay vì bỏ qua. Nếu cùng một quy trình có hai kết quả cuối mâu thuẫn, không ghi đè kết quả cũ hoặc cộng thêm một thành công; cần luồng xử lý xung đột và đối soát.
-- Fact, dấu đã xử lý, tổng tích lũy và bucket histogram bền vững cùng cập nhật trong transaction của projection. `durableCounters` ở đây là dữ liệu tích lũy tại kho projection, không phải lệnh tăng một counter bên ngoài rồi mong nó rollback theo cơ sở dữ liệu.
-- Exporter đọc dữ liệu đã commit. Không có bước “đánh dấu xong rồi gửi increment qua mạng” được coi là nguyên tử nếu hai hệ thống không có bảo đảm tương ứng.
-- Mapper kiểm tra outcome thuộc danh mục, trạng thái hợp lệ, tiền tệ, số tiền và dữ liệu thời gian cần thiết. Chỉ dựa vào một nhãn `confirmed` trong thông điệp là chưa đủ.
-- Sự kiện không hợp lệ hoặc mâu thuẫn cần được cách ly và cảnh báo theo chính sách; không để retry vô hạn một thông điệp lỗi làm đứng toàn bộ stream mà không ai biết.
+- Database uniqueness constraints exist for applied events and terminal outcome facts, even under concurrent consumer processing. Do not use unprotected check-then-insert operations.
+- If the same `event_id` has a different payload, a conflict must be detected rather than ignored. If the same workflow has two conflicting terminal outcomes, do not overwrite the old outcome or add another success; route it to a conflict-handling and reconciliation flow.
+- Facts, processed markers, cumulative totals, and durable histogram buckets update together inside the projection transaction. `durableCounters` here refers to cumulative state stored in the projection store, not an external counter increment call expected to roll back with the database.
+- The exporter reads committed data. There is no atomic "mark done and send increment over the network" step if the two systems lack corresponding guarantees.
+- The mapper validates that outcome belongs to the catalog, state is valid, and currency, amount, and required timestamps are valid. Relying solely on a `confirmed` label in the message is insufficient.
+- Invalid or conflicting events must be quarantined and alerted per policy; do not let an infinite retry on a bad message stall the entire stream unnoticed.
 
-Cơ chế trên bảo vệ phần áp dụng fact trong phạm vi transaction được thiết kế. Nó không tự bảo đảm “đúng một lần” cho mọi tác dụng phụ giữa nhiều hệ thống.
+This mechanism protects fact application within the scope of the designed transaction. It does not automatically guarantee "exactly once" for all side effects across multiple systems.
 
-### 7.3. Restart, shard và xây dựng lại projection
+### 7.3. Restarts, sharding, and rebuilding projections
 
-Nếu xuất counter từ bộ nhớ, phải xử lý reset khi tiến trình khởi động lại. Nếu xuất tổng từ kho bền vững, cần tránh cộng trùng cùng một tổng do nhiều replica cùng được scrape như các nguồn độc lập. Khi chia shard, mỗi shard phải đại diện một phần dữ liệu không chồng lặp trước khi tổng hợp.
+If counters are exported from memory, process restarts and resets must be handled. If exporting totals from a durable store, avoid double-counting the same total across multiple replicas scraped as independent sources. When sharded, each shard must represent a non-overlapping partition of the data before aggregation.
 
-Chạy lại lịch sử để xây dựng projection không được làm tăng lại counter của hệ đang phục vụ. Có thể xây projection mới tách biệt, đối soát và chuyển nguồn một cách có kiểm soát. Thời hạn giữ dấu chống trùng phải phù hợp khả năng replay; xóa dấu quá sớm rồi đọc lại lịch sử sẽ gây đếm thừa.
+Replaying history to rebuild a projection must not re-increment the serving system's live counters. Build a separate new projection, reconcile it, and switch sources in a controlled manner. Deduplication marker retention must match replay capabilities; purging markers too early and then re-reading history will cause overcounting.
 
-Histogram phải có bucket phù hợp độ dài quy trình, có thể từ giây đến giờ tùy sản phẩm. Không lấy trung bình các p95 của từng instance để suy ra p95 toàn hệ thống; cần tổng hợp phân bố theo cơ chế histogram được dùng.
+Histograms must have buckets suited to workflow durations, which may range from seconds to hours depending on the product. Do not average per-instance p95 values to derive a system-wide p95; aggregate distributions according to the histogram mechanism in use.
 
-## 8. Theo dõi độ đúng và độ mới của chính telemetry
+## 8. Monitoring the accuracy and freshness of telemetry itself
 
-Dashboard có thể trông rất yên bình chỉ vì consumer đã dừng. Số vi phạm bằng 0 chỉ có ý nghĩa khi biết dữ liệu vẫn được thu thập và kiểm tra với độ bao phủ phù hợp.
+A dashboard can look completely peaceful simply because a consumer has stopped. Zero violations is only meaningful when you know data is still being collected and checked with appropriate coverage.
 
-Cần quan sát ít nhất:
+Monitor at least:
 
-- Số sự kiện còn chờ và tuổi sự kiện cũ nhất chưa áp dụng.
-- Thời điểm projection áp dụng thành công hoặc đối soát thành công gần nhất.
-- Số thông điệp lỗi, xung đột schema, bị cách ly và retry.
-- Phạm vi dữ liệu đã quét so với phạm vi phải quét trong lần kiểm tra invariant.
-- Chênh lệch giữa dữ liệu nghiệp vụ có thẩm quyền và fact đã áp dụng, theo cùng mốc chốt.
+- Number of pending events and age of the oldest unapplied event.
+- Timestamp of the most recent successful projection apply or reconciliation.
+- Number of malformed messages, schema conflicts, quarantined messages, and retries.
+- Scope of data scanned versus scope required to scan in invariant checks.
+- Discrepancies between authoritative business data and applied facts, at the same cutoff point.
 
-Lag bằng 0 khi không có sự kiện chờ chỉ đáng tin nếu bộ thu thập đang hoạt động và đã kiểm tra nguồn. Không có mẫu metric hoặc exporter mất kết nối không đồng nghĩa không có tồn đọng.
+Zero lag when there are no pending events is only trustworthy if the collector is running and has checked the source. Missing metric samples or a disconnected exporter does not mean zero backlog.
 
-Đối soát cần thống nhất watermark hoặc mốc thời gian. Nếu vừa có kết quả nghiệp vụ commit nhưng sự kiện chưa đến projection, chênh lệch tạm thời không nhất thiết là mất dữ liệu. Chỉ so các phần dữ liệu đã đủ điều kiện xuất hiện ở cả hai phía, đồng thời theo dõi phần chưa theo kịp.
+Reconciliation must align on a watermark or timestamp boundary. If a business outcome just committed but the event has not yet reached the projection, a temporary discrepancy is not necessarily data loss. Compare only the slices eligible to appear on both sides, while tracking the portion that has not caught up.
 
-Đối với thao tác bắt buộc có audit, thay đổi và dữ liệu audit tối thiểu vẫn phải tuân thủ bảo đảm của luồng nghiệp vụ. Kho metric phân tích từ xa tạm hỏng không nhất thiết phải chặn toàn bộ hoạt động; có thể giữ sự kiện bền vững để chuyển tiếp sau. Việc tiếp tục hay hạn chế một hành động phải theo chính sách vận hành và mức bảo đảm đã thiết kế, không suy từ việc dashboard có hiển thị được hay không.
+For actions requiring mandatory audit, business changes and minimum audit data must still uphold the business path's guarantees. A temporarily degraded remote analytics metric store does not necessarily have to block all operations; events can be held durably for later forwarding. Whether to continue or restrict an action must follow operational policy and designed guarantees, not whether a dashboard can currently render.
 
-## 9. Dashboard và cảnh báo gắn với quyết định vận hành
+## 9. Dashboards and alerts tied to operational decisions
 
-### 9.1. Một dashboard nên cho thấy điều gì?
+### 9.1. What should a dashboard show?
 
-| Nhóm quan sát | Nội dung nên đặt cạnh nhau | Câu hỏi cần trả lời |
+| Observation group | Content to place side by side | Question to answer |
 | --- | --- | --- |
-| Kết quả cuối | Số `confirmed`, `rejected`, `failed_final`, `cancelled` và lưu lượng đầu vào | Thay đổi nằm ở bước nào của quy trình? |
-| Quy trình chưa xong | Số inflight theo trạng thái và tuổi của nhóm đang chờ | Có điểm tắc hoặc kết quả chưa xác định bị bỏ quên không? |
-| Kiểm soát nghiệp vụ | Từ chối theo mã quy tắc và phát hiện invariant đã xác minh | Kiểm soát đang chặn đầu vào hay đã để trạng thái sai đi qua? |
-| Thực hiện lặp | Lần thử `replayed`, xung đột khóa, phát lại sự kiện | Tăng lưu lượng có thực sự tạo thêm giao dịch không? |
-| Giá trị nghiệp vụ | Tổng tiền xác nhận theo từng currency và dữ liệu đối soát | Mức ảnh hưởng có lớn hơn điều số lượng giao dịch thể hiện không? |
-| Chất lượng telemetry | Lag, tồn đọng, lỗi projection, lần đối soát gần nhất | Có thể tin độ mới và độ đầy đủ của các panel phía trên không? |
+| Terminal outcomes | Counts of `confirmed`, `rejected`, `failed_final`, `cancelled` and ingress volume | At which step of the workflow did the change occur? |
+| Incomplete workflows | Inflight counts by state and age of waiting items | Is there a bottleneck or forgotten indeterminate outcomes? |
+| Business controls | Rejections by rule code and verified invariant findings | Are controls blocking bad inputs or letting invalid states through? |
+| Repeated execution | `replayed` attempts, key conflicts, event replays | Is rising traffic actually creating more transactions? |
+| Business value | Confirmed monetary totals by currency and reconciliation data | Is the impact larger than transaction counts suggest? |
+| Telemetry quality | Lag, backlog, projection errors, last reconciliation | Can we trust the freshness and completeness of the panels above? |
 
-Thời lượng của các quy trình đã kết thúc dễ bỏ sót các quy trình mắc kẹt lâu nhất vì chúng chưa tạo quan sát vào histogram. Vì vậy, cần đặt phân bố thời lượng cạnh tuổi của nhóm inflight. p95 đẹp hơn trong khi số yêu cầu bị kẹt tăng không nhất thiết là cải thiện.
+Durations of completed workflows easily miss the longest-stuck workflows because those have not yet recorded an observation into the histogram. Therefore, place the duration distribution alongside the age of inflight items. A prettier p95 while stuck requests increase is not necessarily an improvement.
 
-Nếu trình bày funnel, phải nói rõ đó là funnel của cùng cohort hay số sự kiện ở từng bước trong một cửa sổ. Các cột theo cửa sổ độc lập không bắt buộc giảm dần vì chúng có thể đến từ các cohort khác nhau.
+If presenting a funnel, state clearly whether it is a funnel of the same cohort or event counts at each step within a window. Independent windowed bars do not strictly have to decrease monotonically because they can come from different cohorts.
 
-### 9.2. Cảnh báo theo ý nghĩa, không chỉ theo một phần trăm
+### 9.2. Alert on meaning, not just a percentage
 
-Ví dụ về các điều kiện cảnh báo:
+Examples of alert conditions:
 
-| Điều kiện | Cách diễn giải ban đầu | Hướng kiểm tra |
+| Condition | Initial interpretation | Investigation direction |
 | --- | --- | --- |
-| Có phát hiện mới về hoàn vượt số dư hoặc thiếu phê duyệt lúc thực thi | Có khả năng quy tắc quan trọng bị phá vỡ | Xác minh fact, phạm vi ảnh hưởng và hành động đã commit |
-| Từ chối do sai quyền tăng cùng lưu lượng lần thử | Có thể có lạm dụng, tích hợp sai hoặc thay đổi phân quyền | Phân theo action, mã lỗi hữu hạn và bối cảnh phát hành |
-| Nhiều khoản sát ngưỡng phê duyệt trong cùng nhóm liên quan | Có thể có hành vi chia nhỏ để tránh kiểm soát | Điều tra trên dữ liệu chi tiết được phân quyền, kiểm tra quy tắc tổng hợp |
-| Inflight và tuổi chờ tăng, kết quả cuối giảm | Có thể có sự cố xử lý hoặc đối tác | Kiểm tra outbox, worker, trạng thái chưa rõ và đối soát |
-| Số kết quả giảm đồng thời projection lag tăng | Có thể do đường đo chậm, chưa đủ cơ sở nói nghiệp vụ giảm | Kiểm tra pipeline trước khi kết luận xu hướng |
-| Giá trị tiền tăng bất thường nhưng số lượng không tăng tương ứng | Có thể có giao dịch lớn hoặc sửa giá/số tiền | Kiểm tra dữ liệu định giá và phê duyệt theo thời điểm |
+| New finding of refund exceeding balance or missing approval at execution | Critical rule may have been broken | Verify facts, blast radius, and committed actions |
+| Authorization rejections rising alongside attempt traffic | Possible abuse, misintegration, or permission change | Break down by action, bounded error code, and release context |
+| Many amounts just below approval threshold in related group | Possible structuring to evade controls | Investigate in access-controlled detailed data, check aggregate rules |
+| Inflight and waiting age rising while terminal outcomes drop | Possible processing or partner outage | Check outbox, workers, unknown states, and reconciliation |
+| Outcome count drops while projection lag rises | Measurement pipeline may be slow; insufficient basis to say business volume dropped | Check pipeline before concluding a trend |
+| Monetary value spikes without corresponding count increase | Possible large transactions or price/amount tampering | Check pricing data and point-in-time approvals |
 
-Một ngưỡng minh họa như “từ chối vượt 20% trong 5 phút khi có ít nhất 100 lần thử” cần được hiệu chỉnh theo sản phẩm. Tử số và mẫu số phải cùng action, phạm vi và cửa sổ. Nếu mỗi lần thử có thể tạo nhiều mã quy tắc thất bại, tổng số mã thất bại không phải số lần thử bị từ chối; tỷ lệ có thể vượt 100%. Có thể dùng disposition của lần thử hoặc một mã nguyên nhân chính duy nhất cho tỷ lệ, còn thống kê mọi quy tắc thất bại là một metric khác.
+An illustrative threshold such as "rejections exceed 20% in 5 minutes with at least 100 attempts" must be calibrated to the product. Numerator and denominator must share the same action, scope, and window. If each attempt can produce multiple failed rule codes, the sum of failed codes is not the number of rejected attempts; the ratio could exceed 100%. Use attempt disposition or a single primary cause code for the ratio, while keeping all failed-rule statistics in a separate metric.
 
-Với dữ liệu ít, ưu tiên xem số tuyệt đối và cửa sổ phù hợp. Với vi phạm invariant nghiêm trọng đã xác minh, một trường hợp cũng có thể đáng xử lý, thay vì đợi đủ số lượng để vượt ngưỡng thống kê. Các giá trị ngưỡng ở đây chỉ minh họa cách suy nghĩ, không phải cấu hình chung cho mọi hệ thống.
+With low volume, prioritize absolute counts and appropriate windows. For serious verified invariant violations, even a single case may warrant action rather than waiting for enough volume to clear a statistical threshold. Threshold values here illustrate the reasoning, not a universal configuration for all systems.
 
-Không tự động dừng toàn bộ hoàn tiền chỉ vì tỷ lệ từ chối tăng. Nếu có cơ chế hạn chế hoặc tạm dừng một hành động, phải xác định trước điều kiện, phạm vi, người chịu trách nhiệm, cách phục hồi và ảnh hưởng tới các yêu cầu đang xử lý.
+Do not automatically halt all refunds simply because the rejection rate rises. If a mechanism exists to throttle or pause an action, predefine its conditions, scope, owner, recovery procedure, and impact on in-progress requests.
 
-### 9.3. Từ cảnh báo tới bằng chứng
+### 9.3. From alert to evidence
 
-Một luồng xử lý cảnh báo có thể gồm:
+An alert-handling flow can include:
 
-1. Kiểm tra exporter, projection lag, phạm vi quét và mốc đối soát để xác định độ tin cậy của số đo.
-2. Xác định action, outcome, thời gian và phạm vi ảnh hưởng bằng các chiều đã được kiểm soát.
-3. Truy vấn log, trace hoặc audit được phân quyền để tìm những đối tượng và quyết định cụ thể; không mở rộng nhãn metric để chứa mọi ID.
-4. Đối chiếu trạng thái, phiên bản, quyết định giá, phê duyệt và tác dụng phụ thực tế. Với hoàn tiền, phân biệt giữ chỗ với xác nhận từ đối tác.
-5. Xác định đó là lỗi đo, lỗi nghiệp vụ, sự cố phụ thuộc hay dấu hiệu lạm dụng. Một cảnh báo có thể do nhiều nguyên nhân kết hợp.
-6. Thực hiện biện pháp theo quy trình vận hành đã cho phép, lưu dấu vết xử lý và đối soát sau khắc phục.
+1. Check exporter, projection lag, scan coverage, and reconciliation watermark to establish measurement trustworthiness.
+2. Identify action, outcome, time range, and affected scope using controlled dimensions.
+3. Query access-controlled logs, traces, or audits to find specific objects and decisions; do not expand metric labels to hold every ID.
+4. Cross-check states, versions, pricing decisions, approvals, and real side effects. For refunds, distinguish reservations from partner confirmations.
+5. Determine whether it is a measurement bug, business logic bug, dependency outage, or abuse indicator. One alert can stem from multiple combined causes.
+6. Take action per authorized operational runbooks, preserve investigation trails, and reconcile after remediation.
 
-## 10. Ví dụ tính số khi có retry và phát lại sự kiện
+## 10. Numerical example with retries and event replays
 
-Giả sử yêu cầu `RFD-42` được tạo đúng một lần, đã được duyệt và có số tiền 450.000 VND. Chỉ xét các lần gọi action `REFUND_SUBMIT`:
+Suppose request `RFD-42` was created exactly once, has been approved, and has an amount of 450,000 VND. Consider only calls to the `REFUND_SUBMIT` action:
 
-1. Lần gửi đầu giữ chỗ thành công và trả trạng thái đã tiếp nhận.
-2. Client không nhận được phản hồi nên gửi lại cùng khóa hai lần; hệ thống trả kết quả đã lưu.
-3. Worker xử lý và xác nhận hoàn tiền. Sự kiện xác nhận được giao tới consumer hai lần nhưng có cùng định danh.
-4. Một lần gọi khác dùng khóa mới để gửi lại chính yêu cầu đã kết thúc; state machine từ chối.
+1. The first submission reserves successfully and returns an accepted status.
+2. The client does not receive the response and resends with the same key twice; the system returns the stored result.
+3. A worker processes and confirms the refund. The confirmation event is delivered to the consumer twice with the same identity.
+4. Another call uses a new key to resubmit the already-finished request; the state machine rejects it.
 
-Sau khi pipeline đã bắt kịp, số đo mong muốn là:
+Once the pipeline has caught up, the desired measurements are:
 
-| Số đo | Giá trị hoặc mức tăng |
+| Measurement | Value or increment |
 | --- | ---: |
-| Lần thử submit với disposition `accepted` | 1 |
-| Lần thử submit với disposition `replayed` | 2 |
-| Lần thử submit với disposition `rejected` | 1 |
-| Quy trình hoàn tiền mới được tạo | 1 |
-| Kết quả cuối `confirmed` | 1 |
-| Tổng tiền xác nhận bằng VND | 450.000 |
-| Quan sát thời lượng cho quy trình này | 1 |
-| Quy trình này còn inflight | 0 |
+| Submit attempts with disposition `accepted` | 1 |
+| Submit attempts with disposition `replayed` | 2 |
+| Submit attempts with disposition `rejected` | 1 |
+| New refund workflows started | 1 |
+| Terminal outcome `confirmed` | 1 |
+| Confirmed amount total in VND | 450,000 |
+| Duration observations for this workflow | 1 |
+| This workflow still inflight | 0 |
 
-Counter tạo quy trình đến từ bước tạo yêu cầu, không phải từ bốn lần submit. Hai lần giao sự kiện cũng không tạo hai khoản xác nhận. Nếu số tiền xác nhận tăng thành 900.000 chỉ vì consumer nhận lại thông điệp, đó là lỗi đường đo, không phải bằng chứng tự động rằng khách hàng được hoàn hai lần. Phải đối chiếu ledger hoặc kết quả thanh toán để xác định tác dụng phụ thật.
+The workflow-started counter comes from the request creation step, not from the four submit calls. Two event deliveries also do not produce two confirmations. If the confirmed amount increases to 900,000 merely because the consumer redelivered a message, that is a measurement pipeline bug, not automatic proof that the customer was refunded twice. Reconcile against the ledger or payment outcomes to establish actual side effects.
 
-Ngược lại, một bộ metric đúng không cứu được implementation nghiệp vụ sai. Nếu hai khóa mới thực sự tạo hai khoản hoàn trái quy tắc, cần sửa state machine, kiểm soát đồng thời và idempotency ở đường xử lý; không chỉ sửa dashboard để bỏ bớt sự kiện.
+Conversely, accurate metrics do not rescue a broken business implementation. If two new keys genuinely create two unauthorized refunds, fix the state machine, concurrency control, and idempotency on the processing path; do not merely tweak the dashboard to filter out events.
 
-## 11. Kiểm thử metric trong các tình huống tấn công logic
+## 11. Testing metrics in logic attack scenarios
 
-Kiểm thử nên xác nhận đồng thời trạng thái thật, sự kiện bền vững, số tăng của metric và dữ liệu dùng điều tra. Các dòng dưới đây là gợi ý thiết kế kiểm thử cho ứng dụng.
+Tests should verify actual state, durable events, metric increments, and investigative data simultaneously. The rows below are test design suggestions for applications.
 
-| Tình huống | Kết quả nghiệp vụ cần giữ | Điều cần xác nhận ở metric |
+| Scenario | Business outcome to preserve | What to verify in metrics |
 | --- | --- | --- |
-| Sửa giá trên client rồi gọi API | Server định giá hoặc từ chối theo quy tắc; không nhận giá tùy ý | Không ghi thành công hợp lệ từ giá client; có tín hiệu từ chối nếu bị chặn |
-| Gửi đối tượng thuộc tenant hoặc người dùng khác | Không thay đổi trái quyền | Tín hiệu sai quyền dùng mã hữu hạn; không lộ ID hay dữ liệu nhạy cảm trong nhãn |
-| Bỏ qua phê duyệt hoặc dùng phê duyệt sai phạm vi | Không thực thi thao tác cần duyệt | Từ chối và kết quả cuối được phân biệt; không tăng số xác nhận |
-| Gửi lại cùng khóa sau mất phản hồi | Chỉ có một thay đổi nghiệp vụ | Có thể tăng lần thử replay, không tăng lại kết quả hoặc giá trị tiền |
-| Gửi cùng đối tượng bằng khóa mới | State machine vẫn ngăn thực hiện lặp | Không có kết quả cuối thứ hai chỉ vì khóa thay đổi |
-| Hai lệnh đồng thời tranh cùng hạn mức | Tổng giữ chỗ và đã hoàn không vượt invariant | Số chấp nhận khớp thay đổi đã commit, không đếm cả transaction thua cuộc như thành công |
-| Transaction rollback sau khi chuẩn bị event | Không có thay đổi đã commit và outbox tương ứng | Không có kết quả thành công từ transaction rollback |
-| Consumer chết sau khi cập nhật projection nhưng trước xác nhận nhận tin | Khi nhận lại, fact không được áp dụng thêm | Counter, số tiền và histogram không tăng lần thứ hai |
-| Cùng event ID nhưng payload bị thay đổi | Không tin hoặc ghi đè nội dung mâu thuẫn | Có đường cách ly/cảnh báo, không âm thầm cộng số mới |
-| Một refund có hai terminal event mâu thuẫn | Được giữ lại để đối soát, không giả là hai quy trình | Phát hiện xung đột và giữ rõ fact đang được sử dụng |
-| Projection dừng nhưng API vẫn chạy | Nghiệp vụ theo bảo đảm đã thiết kế; sự kiện còn bền vững | Dashboard thể hiện lag, dữ liệu cũ hoặc thiếu dữ liệu thay vì tuyên bố 0 vi phạm |
-| Hàng loạt reason hoặc ID tùy ý từ client | Không ảnh hưởng danh mục nhãn | Số series không tăng theo từng chuỗi do người gọi gửi |
-| Sự kiện đến muộn hoặc đảo thứ tự | Kết quả và phiên bản được xử lý theo hợp đồng | Báo cáo event-time và số nhận hiện tại không bị đánh đồng |
-| Job kiểm tra lặp lại cùng trạng thái sai | Một phát hiện còn mở, không hàng nghìn sự cố mới | Counter phát hiện mới không tăng ở mỗi lần quét cùng lỗi |
-| Xây dựng lại projection từ lịch sử | Không thay đổi tác dụng phụ nghiệp vụ | Không trộn bộ đếm đang phục vụ với lần nạp lại lịch sử |
+| Tamper price on client and call API | Server prices or rejects per rules; never accepts arbitrary price | No valid success recorded from client price; rejection signal emitted if blocked |
+| Submit object belonging to another tenant or user | No unauthorized modification | Authorization failure signal uses bounded code; no IDs or sensitive data leaked in labels |
+| Bypass approval or use out-of-scope approval | Do not execute approval-required action | Rejections and terminal outcomes are distinct; confirmed count does not increment |
+| Resend with same key after lost response | Only one business change occurs | Replay attempts may increment, outcomes and monetary value do not increment again |
+| Resubmit same object with a new key | State machine still prevents duplicate execution | No second terminal outcome just because the key changed |
+| Two concurrent commands contend for same limit | Total reserved and refunded does not exceed invariant | Accepted count matches committed changes, losing transaction is not counted as success |
+| Transaction rolls back after preparing event | No committed change and no corresponding outbox | No success outcome recorded from rolled-back transaction |
+| Consumer crashes after updating projection but before ack | On redelivery, fact is not re-applied | Counters, monetary totals, and histograms do not increment a second time |
+| Same event ID with altered payload | Do not trust or overwrite conflicting content | Quarantined/alerted path triggered, new numbers not silently added |
+| One refund has two conflicting terminal events | Held for reconciliation, not treated as two workflows | Conflict detected and active fact kept clear |
+| Projection stops while API keeps running | Business operates per designed guarantees; events stay durable | Dashboard shows lag, stale data, or missing data instead of claiming 0 violations |
+| Flood of arbitrary reasons or IDs from client | Does not affect label catalog | Series count does not grow per caller-supplied string |
+| Late-arriving or out-of-order events | Outcomes and versions handled per contract | Event-time reports and current ingestion counts are not conflated |
+| Scan job repeatedly sees same invalid state | One open finding, not thousands of new incidents | New-findings counter does not increment on every scan of the same error |
+| Rebuild projection from history | Does not alter business side effects | Live serving counters are not mixed with historical backfill |
 
-Kiểm thử đồng thời cần tạo tranh chấp thật ở ranh giới kiểm tra/cập nhật, không chỉ gửi hai request tuần tự. Kiểm thử consumer cần mô phỏng lỗi đúng giữa các bước commit và xác nhận giao nhận. Kiểm thử nhãn cần thử nhiều giá trị đầu vào khác nhau để phát hiện đường tạo cardinality không giới hạn.
+Concurrency tests must create real contention at the check/update boundary rather than merely sending two sequential requests. Consumer tests must simulate crashes right between commit and delivery acknowledgment. Label tests must send diverse input values to uncover unbounded cardinality paths.
 
-Không dùng số phản hồi API làm oracle duy nhất. Sau thử nghiệm, phải đối chiếu dữ liệu có thẩm quyền và đợi projection bắt kịp theo điều kiện xác định, thay vì dùng một khoảng sleep tùy ý rồi coi số metric là kết luận cuối.
+Do not use API response counts as the sole oracle. After testing, cross-check authoritative data and wait for projections to catch up under deterministic conditions rather than sleeping an arbitrary duration and treating metric numbers as the final verdict.
 
-## 12. Giới hạn cần hiểu khi diễn giải kết quả
+## 12. Limitations to understand when interpreting results
 
-**Counter không phải bảng lịch sử có thể sửa tùy ý.** Nếu phát hiện một kết quả đã công bố sai, không đơn giản giảm counter đi một đơn vị hoặc trừ số tiền vào counter vốn phải tăng dần. Cần sự kiện hiệu chỉnh, dữ liệu đối soát và cách báo cáo giá trị ròng phù hợp. Bản gốc, lần hiệu chỉnh và lý do phải có thể truy vết; tổng đã xác nhận thô và giá trị ròng sau điều chỉnh là hai đại lượng khác nhau.
+**Counters are not historical tables you can edit arbitrarily.** If a previously published outcome is found to be wrong, do not simply decrement a counter by one or subtract an amount from a counter meant to increase monotonically. Use correction events, reconciliation data, and an appropriate net-value reporting method. Originals, adjustments, and reasons must be traceable; raw confirmed totals and net adjusted values are two different quantities.
 
-**Số lượng không phản ánh đầy đủ mức thiệt hại.** Một giao dịch lớn có thể đáng chú ý hơn nhiều giao dịch nhỏ. Vì vậy, cần xem cả số lượng, giá trị và phạm vi đối tượng, nhưng vẫn giữ đúng tiền tệ và quyền truy cập dữ liệu.
+**Counts do not fully reflect damage.** One large transaction can matter more than many small ones. Therefore, look at counts, values, and object scope together while preserving currency separation and data access controls.
 
-**Một số tổng hợp có thể che mất nhóm gặp vấn đề.** Tỷ lệ toàn hệ thống ổn định trong khi một kênh hoặc một phiên bản triển khai giảm mạnh. Chỉ thêm các chiều thực sự hữu ích, hữu hạn; với phân tích chi tiết hơn, chuyển sang nguồn dữ liệu thích hợp thay vì mở nhãn vô hạn.
+**Certain aggregations can hide failing segments.** A system-wide rate may appear stable while a specific channel or deployment version drops sharply. Add only genuinely useful, bounded dimensions; for finer-grained analysis, switch to an appropriate data source rather than opening unbounded labels.
 
-**Không phải mọi dữ liệu đều được lấy mẫu giống nhau.** Trace được lấy mẫu có thể giúp tìm ví dụ điều tra nhưng không tự đại diện chính xác cho số giao dịch thực tế. Nếu cần một metric toàn bộ kết quả, nguồn tính phải có độ bao phủ phù hợp; không đếm trace mẫu rồi gọi đó là tổng nghiệp vụ nếu không có phương pháp ước lượng và giới hạn rõ ràng.
+**Not all data is sampled equally.** Sampled traces can help find examples to investigate, but they do not automatically represent exact transaction totals. If a complete-outcome metric is needed, the computation source must have matching coverage; do not count sampled traces and call that a business total without clear estimation methods and bounds.
 
-**Không nhìn thấy cảnh báo không chứng minh không có lạm dụng.** Có thể có điểm mù instrumentation, quy tắc chưa được kiểm tra hoặc hành vi vẫn nằm trong quyền kỹ thuật nhưng trái mục đích nghiệp vụ. Metric cần được kết hợp với thiết kế invariant, audit, kiểm thử và điều tra theo ngữ cảnh.
+**Seeing no alerts does not prove there is no abuse.** There may be instrumentation blind spots, unchecked rules, or behavior technically within permissions that violates business intent. Metrics must be combined with invariant design, audits, testing, and context-aware investigation.
 
-## 13. Nguyên tắc thiết kế cần giữ
+## 13. Design principles to uphold
 
-Để business outcome metric có ích cho bảo mật logic nghiệp vụ, cần giữ mối liên hệ từ **quy tắc và state machine**, qua **thay đổi đã commit**, tới **sự kiện có thể kiểm chứng** và **số đo có hợp đồng rõ ràng**.
+For business outcome metrics to be useful for business logic security, maintain the chain from **rules and state machines**, through **committed changes**, to **verifiable events** and **measurements with clear contracts**.
 
-1. Đặt tên theo mốc nghiệp vụ thực tế; tách tiếp nhận, phê duyệt, giữ chỗ và xác nhận kết quả.
-2. Tách lần thử request khỏi quy trình và bước chuyển duy nhất. Retry không tự tạo thêm thành công.
-3. Phân biệt quy tắc đã chặn với invariant đã bị phá vỡ; mỗi tín hiệu dẫn tới cách xử lý khác nhau.
-4. Tỷ lệ phải có cùng đơn vị, phạm vi, cohort hoặc cửa sổ thời gian; hiển thị pending và số tuyệt đối.
-5. Đếm từ nguồn có thẩm quyền, chống trùng bằng dữ liệu bền vững và đối soát đường đo với nghiệp vụ.
-6. Giữ nhãn hữu hạn, không tin outcome do client khai và không đưa dữ liệu nhạy cảm vào metric.
-7. Theo dõi độ mới, độ bao phủ và lỗi của telemetry trước khi dùng dashboard để kết luận hệ thống an toàn.
+1. Name metrics after actual business milestones; separate intake, approval, reservation, and outcome confirmation.
+2. Separate request attempts from unique workflows and transitions. Retries do not create additional successes.
+3. Distinguish blocked rules from broken invariants; each signal leads to a different response.
+4. Ratios must share the same unit, scope, cohort, or time window; display pending counts and absolute numbers.
+5. Count from authoritative sources, deduplicate using durable data, and reconcile the measurement pipeline against business state.
+6. Keep labels bounded, do not trust client-asserted outcomes, and do not place sensitive data in metrics.
+7. Monitor telemetry freshness, coverage, and errors before using a dashboard to conclude the system is safe.

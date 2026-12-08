@@ -1,184 +1,184 @@
-# Xác thực, phân quyền và ghi nhận truy cập
+# Authentication, Authorization, and Access Auditing
 
-Một hệ thống cần biết **ai đang yêu cầu sử dụng tài nguyên**, **người đó được phép làm gì** và **điều gì đã xảy ra trong quá trình sử dụng**. Ba câu hỏi này tương ứng với xác thực (*authentication*), phân quyền (*authorization*) và ghi nhận/kiểm toán truy cập (*auditing* hoặc *accounting*). Chúng phối hợp để bảo vệ tài khoản, dữ liệu, thiết bị và dịch vụ trong một máy tính hoặc trong hệ thống phân tán.
+A system needs to know **who is requesting to use a resource**, **what that party is allowed to do**, and **what happened during usage**. These three questions correspond to *authentication*, *authorization*, and *auditing* (or *accounting*). They work together to protect accounts, data, devices, and services on a single computer or in a distributed system.
 
-Bài học thuộc chương **Bảo vệ hệ thống** của module **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS**. Các cơ chế này dựa trên tiến trình, luồng, bộ nhớ, hệ điều hành, mạng và lưu trữ: kernel kiểm tra quyền của tiến trình, dịch vụ xác minh danh tính, API áp dụng chính sách truy cập, còn hệ thống log ghi lại sự kiện để điều tra và vận hành. Hiểu chúng giúp thiết kế dịch vụ an toàn, giới hạn tác động của lỗi hoặc tài khoản bị chiếm và truy vết sự cố đáng tin cậy.
+This lesson belongs to the **System Protection** chapter of the **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS** module. These mechanisms build on processes, threads, memory, operating systems, networking, and storage: the kernel checks process permissions, services verify identities, APIs enforce access policies, and logging systems record events for investigation and operations. Understanding them helps design secure services, limit the impact of bugs or compromised accounts, and trace incidents reliably.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt xác thực danh tính, phân quyền hành động và ghi nhận sự kiện.
-- Mô tả principal, subject, resource, action, credential và policy.
-- Giải thích mật khẩu, xác thực đa yếu tố, session và token ở mức hệ thống.
-- So sánh RBAC, ABAC, ACL, DAC và MAC; áp dụng nguyên tắc đặc quyền tối thiểu.
-- Mô tả cách hệ điều hành và ứng dụng kiểm tra quyền truy cập.
-- Thiết kế bản ghi audit có ích cho điều tra nhưng hạn chế dữ liệu nhạy cảm.
-- Lần theo một yêu cầu từ đăng nhập đến khi được cho phép hoặc từ chối và được ghi nhận.
+- Distinguish identity authentication, action authorization, and event auditing.
+- Describe principal, subject, resource, action, credential, and policy.
+- Explain passwords, multi-factor authentication, sessions, and tokens at the system level.
+- Compare RBAC, ABAC, ACL, DAC, and MAC; apply the principle of least privilege.
+- Describe how the operating system and applications perform access control checks.
+- Design audit records useful for investigation while limiting sensitive data.
+- Trace a request from login through allow or deny decision and audit recording.
 
-## 1. Ba câu hỏi bảo vệ một tài nguyên
+## 1. Three Questions Protecting a Resource
 
-Hãy xét một nhân viên mở hồ sơ khách hàng trên một dịch vụ nội bộ. Hệ thống cần thực hiện ba việc:
+Consider an employee opening a customer record on an internal service. The system needs to perform three tasks:
 
-1. **Xác thực:** kiểm tra người gửi yêu cầu có thực sự là tài khoản đã khai báo hay không, ví dụ xác minh mật khẩu và yếu tố thứ hai.
-2. **Phân quyền:** kiểm tra tài khoản đó có được phép đọc hồ sơ cụ thể trong ngữ cảnh hiện tại hay không.
-3. **Ghi nhận:** lưu sự kiện đăng nhập, quyết định cho phép/từ chối và thao tác quan trọng để có thể giám sát hoặc điều tra sau này.
+1. **Authentication:** verify whether the requester is truly the declared account, for example by verifying a password and a second factor.
+2. **Authorization:** check whether that account is permitted to read the specific record in the current context.
+3. **Auditing:** store the login event, the allow/deny decision, and important actions so they can be monitored or investigated later.
 
-Ba khái niệm có quan hệ nhưng không thay thế nhau:
+The three concepts are related but do not replace one another:
 
-| Khái niệm | Câu hỏi | Kết quả điển hình |
+| Concept | Question | Typical Outcome |
 | --- | --- | --- |
-| Xác thực (*authentication*) | Bạn là ai? Bằng chứng có hợp lệ không? | Danh tính đã xác minh hoặc đăng nhập thất bại |
-| Phân quyền (*authorization*) | Danh tính này được làm gì với tài nguyên nào? | Allow, deny hoặc quyết định theo chính sách |
-| Ghi nhận/kiểm toán (*auditing/accounting*) | Ai đã làm gì, khi nào, ở đâu và kết quả ra sao? | Bản ghi sự kiện có thể tra cứu và đối chiếu |
+| Authentication | Who are you? Is the proof valid? | Verified identity or failed login |
+| Authorization | What is this identity allowed to do with which resource? | Allow, deny, or policy-based decision |
+| Auditing / accounting | Who did what, when, where, and with what result? | Queryable and correlatable event record |
 
-Một người dùng đã đăng nhập thành công **không mặc nhiên được quyền làm mọi việc**. Ngược lại, một quyết định cho phép hợp lệ vẫn cần được ghi nhận nếu thao tác thuộc nhóm quan trọng. Log cũng không tự ngăn một yêu cầu trái phép; nó hỗ trợ phát hiện, điều tra và chứng minh điều đã xảy ra.
+A user who has logged in successfully is **not automatically entitled to do everything**. Conversely, a valid allow decision still needs to be recorded if the operation is sensitive. Logs also do not prevent an unauthorized request by themselves; they support detection, investigation, and proving what happened.
 
-### 1.1. Các thành phần trong mô hình truy cập
+### 1.1. Components in an Access Model
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 | --- | --- | --- |
-| Principal | Thực thể có danh tính trong hệ thống | Người dùng, dịch vụ, máy hoặc workload |
-| Subject | Principal đang thực hiện một yêu cầu | Tiến trình chạy dưới tài khoản `app-user` |
-| Credential | Bằng chứng được dùng để xác thực | Mật khẩu, khóa riêng, passkey, chứng thư |
-| Resource / object | Tài nguyên cần bảo vệ | Tệp, bảng dữ liệu, API, thiết bị |
-| Action / operation | Thao tác được yêu cầu | Đọc, ghi, xóa, phê duyệt, cấu hình |
-| Policy | Quy tắc quyết định quyền | Chỉ quản lý nhóm mới được duyệt yêu cầu |
-| Context | Thông tin môi trường ảnh hưởng quyết định | Thời gian, thiết bị, vị trí mạng, mức rủi ro |
-| Audit event | Bản ghi về một sự kiện có ý nghĩa | Người dùng bị từ chối khi đọc tài liệu |
+| Principal | Entity with an identity in the system | User, service, machine, or workload |
+| Subject | Principal currently executing a request | Process running under account `app-user` |
+| Credential | Evidence used for authentication | Password, private key, passkey, certificate |
+| Resource / object | Asset to be protected | File, database table, API, device |
+| Action / operation | Requested operation | Read, write, delete, approve, configure |
+| Policy | Rule governing permissions | Only team managers may approve requests |
+| Context | Environmental information affecting decisions | Time, device, network location, risk level |
+| Audit event | Record of a meaningful event | User denied when reading a document |
 
-Trong mô hình đơn giản, một quyết định có thể viết:
+In a simple model, a decision can be written as:
 
 ```text
 Decision = Policy(subject, action, resource, context)
 ```
 
-Ví dụ: subject `employee-42` yêu cầu action `read` trên resource `customer-17`. Chính sách có thể cho phép nếu người dùng thuộc nhóm hỗ trợ khách hàng, hồ sơ thuộc phạm vi được giao và phiên làm việc còn hợp lệ. Kết quả không chỉ phụ thuộc tên tài khoản mà còn phụ thuộc tài nguyên và ngữ cảnh.
+For example: subject `employee-42` requests action `read` on resource `customer-17`. The policy may allow if the user belongs to customer support, the record falls within their assigned scope, and the session is still valid. The outcome depends not only on account name, but also on the resource and context.
 
-## 2. Xác thực: kiểm tra danh tính bằng chứng
+## 2. Authentication: Verifying Identity with Evidence
 
-Xác thực là quá trình kiểm tra một principal kiểm soát hoặc sở hữu một hay nhiều bằng chứng được gắn với danh tính. Hệ thống cần biết **bằng chứng nào được chấp nhận**, **cách xác minh** và **cách xử lý khi bằng chứng bị mất hoặc bị lộ**.
+Authentication is the process of verifying that a principal controls or possesses one or more pieces of evidence bound to an identity. The system needs to know **which evidence is accepted**, **how to verify it**, and **how to handle lost or compromised evidence**.
 
-### 2.1. Các nhóm yếu tố xác thực
+### 2.1. Authentication Factor Categories
 
-Các yếu tố thường được chia thành:
+Factors are commonly divided into:
 
-- **Thứ bạn biết:** mật khẩu, PIN hoặc câu bí mật.
-- **Thứ bạn có:** thiết bị bảo mật, token phần cứng, điện thoại hoặc khóa riêng được giữ an toàn.
-- **Thứ thuộc về bạn:** đặc điểm sinh trắc học như vân tay hoặc khuôn mặt.
+- **Something you know:** password, PIN, or secret answer.
+- **Something you have:** security device, hardware token, phone, or securely held private key.
+- **Something you are:** biometric traits such as fingerprint or face.
 
-Hai bước xác minh không tự động là xác thực đa yếu tố. Nếu cả hai bước đều là mật khẩu và câu hỏi bí mật, chúng vẫn thuộc cùng nhóm “thứ bạn biết”. **MFA (Multi-Factor Authentication)** yêu cầu kết hợp ít nhất hai nhóm yếu tố độc lập.
+Two verification steps are not automatically multi-factor authentication. If both steps are a password and a security question, they still belong to the same "something you know" category. **MFA (Multi-Factor Authentication)** requires combining at least two independent factor categories.
 
-| Phương pháp | Yếu tố chính | Điểm mạnh | Giới hạn |
+| Method | Primary Factor | Strengths | Limitations |
 | --- | --- | --- | --- |
-| Mật khẩu | Thứ bạn biết | Phổ biến, dễ triển khai | Dễ bị đoán, tái sử dụng, phishing hoặc rò rỉ |
-| TOTP qua ứng dụng xác thực | Thứ bạn có (thiết bị sinh mã) | Không cần mạng di động tại thời điểm sinh mã | Mã có thời hạn ngắn nhưng vẫn có thể bị phishing/relay |
-| SMS OTP | Quyền nhận tin nhắn/thiết bị | Dễ tiếp cận | Rủi ro SIM swap, chuyển tiếp và phụ thuộc nhà mạng |
-| Khóa bảo mật FIDO2/WebAuthn | Thứ bạn có, thường kết hợp PIN/biometric cục bộ | Có khả năng chống phishing theo ràng buộc origin | Cần hỗ trợ nền tảng và quy trình khôi phục |
-| Sinh trắc học | Thứ thuộc về bạn | Thuận tiện trên thiết bị cá nhân | Không phải bí mật có thể thay mới dễ dàng; thường cần yếu tố/thiết bị bảo vệ đi kèm |
+| Password | Something you know | Ubiquitous, easy to deploy | Easy to guess, reuse, phish, or leak |
+| TOTP via authenticator app | Something you have (code-generating device) | Does not require cellular network at code generation time | Short-lived codes can still be phished/relayed |
+| SMS OTP | Right to receive SMS/device | Accessible | Risks of SIM swap, forwarding, and carrier dependence |
+| FIDO2/WebAuthn security key | Something you have, often combined with local PIN/biometric | Phishing-resistant via origin binding | Requires platform support and recovery procedures |
+| Biometrics | Something you are | Convenient on personal devices | Not a secret that can easily be rotated; usually requires accompanying protecting device/factor |
 
-Sinh trắc học thường được dùng để mở khóa một credential trên thiết bị, thay vì gửi mẫu vân tay/khuôn mặt thô tới mọi dịch vụ. Thiết kế tốt giảm việc tập trung dữ liệu sinh trắc học và cung cấp phương án khôi phục khi cảm biến không hoạt động.
+Biometrics are commonly used to unlock a credential on a device rather than sending raw fingerprint/face templates to every service. Good design avoids centralizing biometric data and provides a recovery path when a sensor fails.
 
-### 2.2. Mật khẩu cần được lưu như thế nào?
+### 2.2. How Should Passwords Be Stored?
 
-Máy chủ không nên lưu mật khẩu người dùng dưới dạng văn bản thuần hoặc mã hóa có thể giải ngược để lấy lại mật khẩu. Thay vào đó, hệ thống lưu **password hash** được tạo bằng hàm băm chuyên dụng cho mật khẩu, có salt riêng cho từng bản ghi.
+A server should not store user passwords in plaintext or reversible encryption that allows recovering the password. Instead, the system stores a **password hash** generated by a purpose-built password hashing function, with a unique salt per record.
 
-Một quy trình khái quát:
+An overview flow:
 
 ```text
-Khi đăng ký/đổi mật khẩu:
+On registration/password change:
   password + salt + cost parameters
       -> password hashing function
-      -> lưu algorithm, parameters, salt, derived hash
+      -> store algorithm, parameters, salt, derived hash
 
-Khi đăng nhập:
-  password người dùng nhập
-      + salt/parameters đã lưu
-      -> tính lại hash
-      -> so sánh an toàn với hash đã lưu
+On login:
+  user-entered password
+      + stored salt/parameters
+      -> recompute hash
+      -> constant-time/safe comparison with stored hash
 ```
 
-Các lựa chọn phổ biến gồm **Argon2id**, **scrypt**, **bcrypt** và **PBKDF2** khi được cấu hình phù hợp. Đây là các hàm có chủ đích tốn tài nguyên để làm việc đoán mật khẩu hàng loạt đắt hơn. Không dùng MD5, SHA-1 hoặc SHA-256 đơn thuần làm password hash: chúng quá nhanh đối với mục đích này. Salt không cần bí mật; nó giúp mỗi mật khẩu có đầu ra riêng và làm giảm hiệu quả của bảng tra cứu dựng sẵn.
+Common choices include **Argon2id**, **scrypt**, **bcrypt**, and **PBKDF2** when configured appropriately. These are intentionally resource-intensive functions to make bulk password guessing expensive. Do not use plain MD5, SHA-1, or SHA-256 as a password hash: they are far too fast for this purpose. A salt does not need to be secret; it ensures each password produces a distinct output and reduces the effectiveness of precomputed lookup tables.
 
-Các tham số cost cần được điều chỉnh theo khả năng máy chủ và kiểm tra định kỳ. Hệ thống cũng cần giới hạn thử đăng nhập, phát hiện hành vi bất thường, hỗ trợ mật khẩu dài và tránh quy tắc thành phần quá cứng khiến người dùng chọn mật khẩu dễ đoán.
+Cost parameters should be tuned to server capacity and reviewed periodically. The system also needs to rate-limit login attempts, detect anomalous behavior, support long passwords, and avoid overly rigid composition rules that push users toward predictable passwords.
 
-**Không ghi mật khẩu, mã OTP, khóa riêng, access token hoặc session cookie vào log.** Log lỗi đăng nhập chỉ nên ghi những thông tin cần thiết để giám sát, ví dụ tài khoản được thử, thời điểm, nguồn kết nối ở mức chính sách cho phép và mã kết quả.
+**Do not log passwords, OTP codes, private keys, access tokens, or session cookies.** Failed login logs should record only what is necessary for monitoring, such as the attempted account, timestamp, connection source within policy limits, and outcome code.
 
-### 2.3. MFA, passkey và chống phishing
+### 2.3. MFA, Passkeys, and Phishing Resistance
 
-MFA làm giảm nguy cơ một mật khẩu bị lộ dẫn đến chiếm tài khoản, nhưng không phải mọi MFA có sức chống phishing như nhau:
+MFA reduces the risk that a leaked password leads to account takeover, but not all MFA methods have equal phishing resistance:
 
-- Mã OTP nhập thủ công có thể bị trang giả mạo thu thập rồi chuyển tiếp trong thời gian còn hiệu lực.
-- Thông báo push có thể bị lạm dụng bằng cách gửi liên tục để người dùng chấp thuận nhầm.
-- FIDO2/WebAuthn gắn thông tin xác thực với origin của website; trình duyệt và authenticator không ký cho một origin giả mạo khác theo cùng cách. Đây là cơ chế chống phishing mạnh hơn OTP nhập tay.
+- Manually entered OTP codes can be captured by a phishing site and replayed while still valid.
+- Push notifications can be abused through repeated prompts (*MFA fatigue*) to trick users into approving by mistake.
+- FIDO2/WebAuthn binds credentials to the website's origin; the browser and authenticator will not sign for a different spoofed origin in the same way. This provides stronger phishing resistance than manually typed OTPs.
 
-Hệ thống nên cung cấp phương án khôi phục an toàn: mã dự phòng được lưu có kiểm soát, thiết bị dự phòng hoặc quy trình xác minh danh tính phù hợp. Quy trình khôi phục yếu có thể trở thành đường vòng bỏ qua MFA.
+Systems should provide secure recovery methods: controlled backup codes, backup devices, or appropriate identity verification workflows. A weak recovery process can become a bypass around MFA.
 
-### 2.4. Đăng nhập, session và token
+### 2.4. Login, Sessions, and Tokens
 
-Sau khi xác thực thành công, dịch vụ thường tạo **session** hoặc cấp **token** để người dùng không phải gửi lại mật khẩu ở mọi yêu cầu.
+After successful authentication, a service typically creates a **session** or issues a **token** so the user does not have to send their password on every request.
 
-- **Session:** trạng thái đăng nhập được quản lý phía máy chủ; trình duyệt thường giữ một session identifier trong cookie.
-- **Access token:** credential có thời hạn và phạm vi quyền nhất định, được client gửi tới API.
-- **Refresh token:** credential dùng để lấy access token mới; cần được bảo vệ chặt chẽ và có cơ chế thu hồi/rotation phù hợp.
+- **Session:** server-managed login state; the browser typically holds a session identifier in a cookie.
+- **Access token:** credential with a defined lifetime and permission scope, sent by the client to an API.
+- **Refresh token:** credential used to obtain new access tokens; must be strongly protected with appropriate revocation/rotation mechanisms.
 
-Một cookie session an toàn cho ứng dụng web thường cân nhắc các thuộc tính `Secure`, `HttpOnly` và `SameSite`, thời hạn hợp lý, xoay session sau khi đăng nhập/nâng quyền và thu hồi khi đăng xuất hoặc có dấu hiệu bị chiếm. Token cần được giới hạn audience, scope, thời hạn và khả năng thu hồi theo thiết kế. Không nên lưu token dài hạn ở nơi dễ bị JavaScript hoặc ứng dụng khác đọc nếu có phương án an toàn hơn.
+A secure session cookie for web applications typically considers `Secure`, `HttpOnly`, and `SameSite` attributes, reasonable lifetimes, session rotation after login/privilege elevation, and revocation on logout or suspected compromise. Tokens should be bounded by audience, scope, lifetime, and revocation capability by design. Long-lived tokens should not be stored where JavaScript or other apps can easily read them if a safer option exists.
 
-**Đăng nhập không phải quyết định quyền vĩnh viễn.** Quyền có thể thay đổi, tài khoản có thể bị khóa, session có thể hết hạn và một yêu cầu nhạy cảm có thể cần xác thực lại (*step-up authentication*).
+**Logging in is not a permanent permission decision.** Permissions can change, accounts can be locked, sessions can expire, and sensitive requests may require re-authentication (*step-up authentication*).
 
-### 2.5. Danh tính liên kết và đăng nhập một lần
+### 2.5. Federated Identity and Single Sign-On
 
-Trong tổ chức, một hệ thống định danh có thể xác thực người dùng rồi cung cấp thông tin danh tính cho nhiều ứng dụng:
+Within an organization, an identity system can authenticate users and supply identity assertions to multiple applications:
 
-- **SAML 2.0** thường dùng assertion để hỗ trợ đăng nhập liên kết trong môi trường doanh nghiệp.
-- **OpenID Connect (OIDC)** bổ sung lớp định danh trên OAuth 2.0, dùng ID token để truyền thông tin xác thực người dùng tới client.
-- **OAuth 2.0** chủ yếu là framework ủy quyền cho client truy cập tài nguyên; bản thân OAuth 2.0 không phải giao thức đăng nhập người dùng.
+- **SAML 2.0** typically uses assertions to support federated login in enterprise environments.
+- **OpenID Connect (OIDC)** adds an identity layer on top of OAuth 2.0, using ID tokens to convey user authentication information to clients.
+- **OAuth 2.0** is primarily an authorization framework for clients accessing resources; OAuth 2.0 itself is not a user login protocol.
 
-Ứng dụng nhận assertion/token cần xác minh chữ ký, issuer, audience, thời hạn và các điều kiện giao thức. Chỉ giải mã một JWT không có nghĩa token hợp lệ; việc xác minh phải kiểm tra chữ ký và claim theo cấu hình tin cậy. Ứng dụng cũng cần ánh xạ danh tính bên ngoài sang tài khoản/role nội bộ có kiểm soát.
+Applications receiving assertions/tokens must verify the signature, issuer, audience, expiration, and protocol conditions. Simply decoding a JWT does not mean the token is valid; verification must check the signature and claims against trusted configuration. Applications must also map external identities to internal accounts/roles in a controlled manner.
 
-## 3. Phân quyền: quyết định ai được làm gì
+## 3. Authorization: Deciding Who Can Do What
 
-Sau xác thực, hệ thống cần quyết định một subject có thể thực hiện action nào trên resource nào. **Phân quyền** là kiểm tra chính sách tại thời điểm yêu cầu, dựa trên danh tính đã xác minh và các thuộc tính liên quan.
+After authentication, the system must decide which action a subject can perform on which resource. **Authorization** is checking policy at request time, based on the verified identity and relevant attributes.
 
-### 3.1. Nguyên tắc đặc quyền tối thiểu
+### 3.1. Principle of Least Privilege
 
-**Least privilege** yêu cầu mỗi người dùng, tiến trình và dịch vụ chỉ có quyền cần thiết để hoàn thành nhiệm vụ trong khoảng thời gian cần thiết.
+**Least privilege** requires that every user, process, and service hold only the permissions needed to complete its task for the duration needed.
 
-Ví dụ:
+Examples:
 
-- Dịch vụ báo cáo chỉ cần quyền đọc bảng dữ liệu đã tổng hợp; không cần quyền quản trị cơ sở dữ liệu.
-- Tiến trình web không cần chạy dưới tài khoản root nếu chỉ phục vụ HTTP.
-- Nhân viên hỗ trợ có thể xem hồ sơ được giao nhưng không tự phê duyệt hoàn tiền vượt hạn mức.
-- Một tác vụ triển khai chỉ cần quyền cập nhật dịch vụ được giao trong cửa sổ triển khai.
+- A reporting service only needs read access to aggregated tables; it does not need database admin permissions.
+- A web process does not need to run as `root` just to serve HTTP.
+- A support agent can view assigned records without being able to self-approve refunds above a threshold.
+- A deployment job only needs permission to update its assigned service during the deployment window.
 
-Nguyên tắc liên quan:
+Related principles:
 
-- **Default deny:** mặc định từ chối nếu không có quy tắc cho phép rõ ràng.
-- **Need to know:** chỉ cấp quyền xem dữ liệu cần cho nhiệm vụ.
-- **Separation of duties:** tách các bước nhạy cảm giữa nhiều vai trò để giảm nguy cơ một người tự thực hiện toàn bộ quy trình.
-- **Just-in-time access:** cấp quyền nâng cao trong thời gian ngắn khi có lý do và phê duyệt phù hợp.
-- **Periodic review:** rà soát và thu hồi quyền không còn cần thiết.
+- **Default deny:** deny by default unless an explicit allow rule exists.
+- **Need to know:** grant read access only to data required for the task.
+- **Separation of duties:** split sensitive steps across multiple roles to reduce the risk of a single person executing an entire sensitive workflow alone.
+- **Just-in-time access:** grant elevated privileges briefly with justification and proper approval.
+- **Periodic review:** review and revoke permissions that are no longer needed.
 
-Đặc quyền tối thiểu giảm phạm vi thiệt hại khi tài khoản bị chiếm hoặc phần mềm có lỗ hổng. Nó cũng giảm lỗi vận hành do một tiến trình có quá nhiều quyền.
+Least privilege limits the blast radius when an account is compromised or software has a vulnerability. It also reduces operational errors caused by over-privileged processes.
 
-### 3.2. RBAC: phân quyền theo vai trò
+### 3.2. RBAC: Role-Based Access Control
 
-**Role-Based Access Control (RBAC)** gán quyền cho vai trò, sau đó gán người dùng hoặc workload vào vai trò. Người dùng nhận quyền thông qua vai trò thay vì phải gán từng quyền trực tiếp.
+**Role-Based Access Control (RBAC)** assigns permissions to roles, and then assigns users or workloads to roles. Users receive permissions through roles rather than direct individual assignment.
 
-Ví dụ:
+Example:
 
-| Vai trò | Quyền |
+| Role | Permissions |
 | --- | --- |
-| `viewer` | Đọc báo cáo |
-| `analyst` | Đọc dữ liệu phân tích, tạo báo cáo |
-| `approver` | Phê duyệt yêu cầu trong hạn mức |
-| `admin` | Quản lý cấu hình và tài khoản theo phạm vi quản trị |
+| `viewer` | Read reports |
+| `analyst` | Read analytics data, create reports |
+| `approver` | Approve requests within limit |
+| `admin` | Manage configurations and accounts within admin scope |
 
-Một người có thể mang nhiều vai trò nếu tổ chức cho phép. RBAC dễ quản lý khi tổ chức có nhiệm vụ tương đối ổn định, nhưng có thể sinh quá nhiều vai trò nếu mọi khác biệt nhỏ đều được mã hóa thành một role riêng (*role explosion*).
+A user may hold multiple roles if the organization permits. RBAC is easy to manage when organizational duties are relatively stable, but can produce too many roles if every minor variation is encoded as a separate role (*role explosion*).
 
-### 3.3. ABAC: phân quyền theo thuộc tính
+### 3.3. ABAC: Attribute-Based Access Control
 
-**Attribute-Based Access Control (ABAC)** quyết định dựa trên thuộc tính của subject, resource, action và environment/context.
+**Attribute-Based Access Control (ABAC)** makes decisions based on attributes of the subject, resource, action, and environment/context.
 
-Ví dụ chính sách:
+Example policy:
 
 ```text
 ALLOW read customer_record
@@ -187,35 +187,35 @@ AND subject.account_status == "active"
 AND context.device_trust == "managed"
 ```
 
-ABAC diễn đạt được các điều kiện theo dữ liệu và ngữ cảnh linh hoạt hơn RBAC. Đổi lại, policy có thể phức tạp, khó kiểm tra hết mọi tổ hợp và phụ thuộc chất lượng thuộc tính. Cần có nguồn dữ liệu đáng tin cậy, quy tắc ưu tiên khi các policy xung đột và log giải thích quyết định.
+ABAC expresses data- and context-dependent conditions more flexibly than RBAC. In return, policies can become complex, hard to test across all combinations, and dependent on attribute quality. Reliable attribute sources, precedence rules when policies conflict, and decision-explaining logs are required.
 
-RBAC và ABAC có thể kết hợp: role xác định nhóm quyền cơ bản, thuộc tính giới hạn tài nguyên và điều kiện cụ thể.
+RBAC and ABAC can be combined: roles define baseline permission groups, while attributes constrain specific resources and conditions.
 
-### 3.4. DAC, MAC, ACL và capability
+### 3.4. DAC, MAC, ACL, and Capabilities
 
-Một số mô hình khác thường gặp:
+Other common models and mechanisms include:
 
-| Mô hình/cơ chế | Cách quyết định | Ví dụ |
+| Model / Mechanism | How Decisions Are Made | Example |
 | --- | --- | --- |
-| DAC (Discretionary Access Control) | Chủ sở hữu tài nguyên có thể cấp quyền theo quy tắc hệ thống | Owner cấp quyền đọc tệp cho group |
-| MAC (Mandatory Access Control) | Chính sách trung tâm và nhãn bảo mật chi phối quyền; người dùng không tùy ý nới lỏng | Nhãn phân loại dữ liệu và clearance |
-| ACL (Access Control List) | Danh sách principal/group và quyền gắn với tài nguyên | ACL của tệp hoặc bucket |
-| Capability | Quyền được biểu diễn bằng một tham chiếu/token có khả năng truy cập đối tượng | File descriptor đã mở hoặc capability trong hệ thống |
+| DAC (Discretionary Access Control) | Resource owner can grant permissions according to system rules | Owner grants file read permission to a group |
+| MAC (Mandatory Access Control) | Central policy and security labels govern permissions; users cannot arbitrarily relax them | Data classification labels and clearance |
+| ACL (Access Control List) | List of principals/groups and permissions attached to a resource | File or bucket ACL |
+| Capability | Permission represented as an unforgeable reference/token granting object access | Open file descriptor or system capability |
 
-ACL là cách biểu diễn/quản lý quyền gắn với đối tượng; DAC/MAC mô tả mô hình kiểm soát rộng hơn. Một file descriptor trên Unix có thể được xem như một capability hạn chế: tiến trình được trao một handle tới đối tượng đã mở, với các quyền mà kernel đã kiểm tra lúc mở và các ràng buộc tiếp theo.
+An ACL is a way to represent/manage permissions attached to an object; DAC/MAC describe broader control models. A Unix file descriptor can be seen as a limited capability: the process is given a handle to an already-opened object, with the permissions checked by the kernel at open time and subsequent constraints.
 
-### 3.5. Quyết định allow/deny và thứ tự đánh giá
+### 3.5. Allow/Deny Decisions and Evaluation Order
 
-Một bộ kiểm tra quyền cần xác định:
+An authorization checker needs to determine:
 
-1. Danh tính subject đã xác minh có còn hiệu lực không?
-2. Resource được yêu cầu là đối tượng nào và thuộc tenant/phạm vi nào?
-3. Action được yêu cầu là gì?
-4. Policy nào áp dụng? Có điều kiện về role, thuộc tính, thời gian hoặc thiết bị không?
-5. Có quy tắc từ chối, hạn chế hoặc yêu cầu phê duyệt nào ưu tiên hơn không?
-6. Kết quả được thực thi ở đâu và có được ghi nhận không?
+1. Is the verified subject identity still valid?
+2. Which object is the requested resource, and which tenant/scope does it belong to?
+3. What is the requested action?
+4. Which policies apply? Are there role, attribute, time, or device conditions?
+5. Do any explicit deny, restriction, or approval rules take precedence?
+6. Where is the decision enforced, and is it recorded?
 
-Một mô hình đơn giản:
+A simple model:
 
 ```text
 if identity_is_valid(subject)
@@ -226,152 +226,152 @@ else:
        DENY
 ```
 
-Trong hệ thống thật, chính sách có thể có deny override, explicit deny, kế thừa quyền, điều kiện ràng buộc và quyết định từ nhiều dịch vụ. Cần định nghĩa rõ quy tắc xung đột thay vì để kết quả phụ thuộc thứ tự xử lý ngẫu nhiên.
+In real systems, policies may have deny overrides, explicit denies, permission inheritance, conditional constraints, and decisions from multiple services. Conflict resolution rules must be explicitly defined rather than letting outcomes depend on accidental evaluation order.
 
-## 4. Quyền truy cập ở cấp hệ điều hành
+## 4. Access Control at the Operating System Level
 
-Hệ điều hành cung cấp cơ chế thực thi quyền cho tiến trình. Trong Unix/Linux, tiến trình có user ID (UID), group ID (GID), effective IDs và các capability; file system lưu mode bits và có thể có ACL. Kernel kiểm tra các thuộc tính này khi tiến trình thực hiện thao tác.
+The operating system provides mechanisms to enforce permissions for processes. In Unix/Linux, a process has a user ID (UID), group ID (GID), effective IDs, and capabilities; the filesystem stores mode bits and potentially ACLs. The kernel checks these attributes when a process performs operations.
 
-### 4.1. Owner, group và permission bits
+### 4.1. Owner, Group, and Permission Bits
 
-Quyền cơ bản của một tệp Unix/Linux thường có ba nhóm:
+Basic permissions on a Unix/Linux file typically have three classes:
 
-- **Owner:** người sở hữu tệp.
-- **Group:** nhóm sở hữu tệp.
-- **Others:** các người dùng còn lại.
+- **Owner:** the user owning the file.
+- **Group:** the group owning the file.
+- **Others:** all remaining users.
 
-Mỗi nhóm có quyền đọc (`r`), ghi (`w`) và thực thi (`x`). Ví dụ:
+Each class has read (`r`), write (`w`), and execute (`x`) permissions. Example:
 
 ```text
 -rwxr-x--- 1 alice developers 4096 report.sh
 ```
 
-Diễn giải:
+Interpretation:
 
-| Nhóm | Quyền | Ý nghĩa với file thông thường |
+| Class | Permissions | Meaning for Regular Files |
 | --- | --- | --- |
-| Owner (`alice`) | `rwx` | Đọc, ghi, thực thi |
-| Group (`developers`) | `r-x` | Đọc và thực thi |
-| Others | `---` | Không có quyền |
+| Owner (`alice`) | `rwx` | Read, write, execute |
+| Group (`developers`) | `r-x` | Read and execute |
+| Others | `---` | No permissions |
 
-Với thư mục, `x` có nghĩa là quyền *search/traverse* (đi qua/tra cứu tên bên trong), `r` cho phép liệt kê tên mục khi kết hợp với quyền phù hợp, còn `w` cho phép thay đổi mục trong thư mục khi có `x`. Vì vậy, quyền thư mục không hoàn toàn giống quyền file.
+For directories, `x` means *search/traverse* permission (passing through/looking up names inside), `r` allows listing entry names when combined with appropriate permissions, and `w` allows modifying directory entries when `x` is also present. Therefore, directory permissions are not identical to file permissions.
 
-### 4.2. UID, GID và quyền hiệu lực của tiến trình
+### 4.2. UID, GID, and Effective Process Privileges
 
-Khi tiến trình truy cập tệp, kernel dùng credentials của tiến trình (như real/effective UID, group list và capability) cùng quyền của đối tượng để ra quyết định. Chương trình có thể chạy với UID hiệu lực khác UID thực trong một số trường hợp được cấu hình đặc biệt; đây là lý do cần kiểm soát chặt chương trình setuid và quyền nâng cao.
+When a process accesses a file, the kernel uses the process credentials (such as real/effective UID, group list, and capabilities) together with the object's permissions to make a decision. A program can run with an effective UID different from its real UID in specially configured cases; this is why `setuid` programs and elevated privileges must be tightly controlled.
 
-`root` có quyền rộng trong mô hình Unix truyền thống, nhưng Linux chia một số quyền quản trị thành **capabilities** để có thể cấp một tập quyền hẹp hơn. Ví dụ, một tiến trình có thể cần quyền bind vào cổng đặc quyền hoặc quản lý một namespace mà không cần toàn bộ quyền root. Capabilities cần được cấp tối thiểu và đánh giá cùng các cơ chế sandbox khác.
+`root` has broad privileges in the traditional Unix model, but Linux splits some administrative privileges into **capabilities** so a narrower set of permissions can be granted. For example, a process might need permission to bind to a privileged port or manage a namespace without needing full root powers. Capabilities should be granted minimally and evaluated alongside other sandboxing mechanisms.
 
-### 4.3. Ví dụ quan sát quyền trên Linux
+### 4.3. Example of Observing Permissions on Linux
 
-Các lệnh sau chỉ đọc thông tin hiện có:
+The following commands only read existing information:
 
 ```bash
-# Danh tính và nhóm của shell hiện tại
+# Identity and groups of the current shell
 id
 
-# Quyền, owner và group của tệp
+# Permissions, owner, and group of a file
 ls -l /etc/hosts
 
-# ACL mở rộng nếu công cụ và filesystem hỗ trợ
+# Extended ACLs if supported by tools and filesystem
 getfacl /etc/hosts
 
-# Thông tin capability của tiến trình hiện tại (nếu procfs cung cấp)
+# Capability information of the current process (if exposed by procfs)
 grep '^Cap' /proc/self/status
 ```
 
-`ls -l` chỉ hiển thị mode bits cơ bản; ACL mở rộng có thể bổ sung quyền cho người dùng/nhóm cụ thể. Nếu ACL có mặt, một dấu `+` thường xuất hiện sau chuỗi quyền trong nhiều cách hiển thị. Cần xem ACL thực tế để hiểu kết quả truy cập.
+`ls -l` only shows basic mode bits; extended ACLs can add permissions for specific users/groups. When an ACL is present, a `+` sign often appears after the permission string in many listings. Inspect actual ACLs to understand access outcomes.
 
-### 4.4. Kiểm tra quyền không chỉ diễn ra khi đăng nhập
+### 4.4. Access Checks Do Not Happen Only at Login
 
-Kernel kiểm tra quyền tại thao tác cần bảo vệ, ví dụ mở tệp, ghi socket, thay đổi thuộc tính hoặc gọi một syscall quản trị. Ứng dụng cũng phải kiểm tra quyền ở lớp nghiệp vụ: người dùng có thể mở được kết nối tới API nhưng vẫn không được sửa một hồ sơ cụ thể.
+The kernel checks permissions at the protected operation, such as opening a file, writing to a socket, changing attributes, or calling an administrative syscall. Applications must also check permissions at the business logic layer: a user may be able to open a connection to an API yet still not be allowed to edit a specific record.
 
-Không nên chỉ ẩn nút giao diện để bảo vệ thao tác. Client có thể bị sửa đổi hoặc gọi API trực tiếp. **Server phải kiểm tra quyền trên mỗi yêu cầu nhạy cảm**, và cần kiểm tra quyền ở phạm vi đối tượng (object-level authorization) để tránh lỗi truy cập dữ liệu của người khác.
+Do not rely merely on hiding UI buttons to protect operations. Clients can be modified or APIs called directly. **The server must check authorization on every sensitive request**, and must perform object-level authorization checks to prevent accessing other users' data.
 
-## 5. Xác thực và phân quyền trong ứng dụng mạng
+## 5. Authentication and Authorization in Network Applications
 
-Một dịch vụ web thường xử lý yêu cầu qua nhiều bước:
+A web service typically processes a request through several steps:
 
-1. Client gửi credential hoặc token qua kênh bảo vệ như TLS.
-2. Thành phần xác thực kiểm tra credential, chữ ký token, thời hạn và issuer/audience theo loại cơ chế.
-3. Dịch vụ tạo principal/context đã xác minh cho yêu cầu.
-4. Middleware hoặc lớp nghiệp vụ kiểm tra quyền đối với action và resource cụ thể.
-5. Dịch vụ thực hiện thao tác nếu được phép; nếu không, trả lỗi phù hợp.
-6. Hệ thống ghi nhận sự kiện bảo mật và kết quả theo chính sách audit.
+1. Client sends credentials or a token over a protected channel such as TLS.
+2. Authentication component verifies credentials, token signature, expiration, and issuer/audience depending on the mechanism.
+3. Service constructs a verified principal/context for the request.
+4. Middleware or business logic checks permissions for the specific action and resource.
+5. Service executes the operation if permitted; otherwise, returns an appropriate error.
+6. System records the security event and outcome per audit policy.
 
-Ví dụ, token có claim `role=analyst` không có nghĩa người dùng được đọc mọi bảng trong mọi tenant. API cần kiểm tra tenant, quyền trên resource và điều kiện dữ liệu. Nếu client gửi một ID hồ sơ khác, server phải xác minh người dùng có quyền trên chính hồ sơ đó.
+For example, a token containing claim `role=analyst` does not mean the user can read every table in every tenant. The API must check tenant, resource permissions, and data conditions. If a client sends a different record ID, the server must verify the user has permission on that exact record.
 
-### 5.1. Authentication và authorization phải được kiểm tra riêng
+### 5.1. Authentication and Authorization Must Be Checked Separately
 
-Một luồng API khái quát:
+A high-level API flow:
 
 ```text
 Request + credential/token
           |
           v
-Xác minh danh tính và hiệu lực credential
+Verify identity and credential validity
           |
-       thất bại -----------------> 401 Unauthorized
+        failed ------------------> 401 Unauthorized
           |
-        thành công
+       succeeded
           v
-Kiểm tra action + resource + policy
+Check action + resource + policy
           |
-       bị từ chối ---------------> 403 Forbidden
+        denied ------------------> 403 Forbidden
           |
-        được phép
+        allowed
           v
-Thực thi thao tác và ghi audit event
+Execute operation and record audit event
 ```
 
-Trong HTTP, `401` thường báo thiếu hoặc không có credential xác thực hợp lệ (kèm cơ chế challenge thích hợp); `403` thường báo máy chủ hiểu yêu cầu nhưng từ chối thực hiện do quyền. Một ứng dụng có thể cố tình dùng phản hồi khác để tránh tiết lộ tài nguyên có tồn tại hay không. Quyết định mã phản hồi cần cân bằng khả năng sử dụng và chống dò tìm thông tin.
+In HTTP, `401` typically indicates missing or invalid authentication credentials (alongside an appropriate challenge mechanism); `403` typically indicates the server understood the request but refuses to authorize it. An application may intentionally use a different response to avoid disclosing whether a resource exists. Status code choices should balance usability against information probing.
 
-### 5.2. Tránh lỗi confused deputy và kiểm tra phạm vi đối tượng
+### 5.2. Avoiding Confused Deputy and Checking Object Scope
 
-**Confused deputy** xảy ra khi một thành phần có quyền cao bị người gọi lợi dụng để thực hiện thao tác mà người gọi không được phép. Ví dụ, dịch vụ có quyền đọc mọi tệp nhưng nhận đường dẫn tùy ý từ người dùng rồi trả nội dung mà không kiểm tra phạm vi. Tương tự, API có thể dùng quyền service account rộng để truy vấn hồ sơ chỉ dựa trên ID do client gửi.
+A **confused deputy** occurs when a highly privileged component is tricked by a caller into performing an action the caller is not permitted to perform. For example, a service with permission to read any file accepts an arbitrary path from a user and returns its contents without checking scope. Similarly, an API might use a broad service account to query records solely based on a client-supplied ID.
 
-Biện pháp thiết kế:
+Design countermeasures:
 
-- Gắn danh tính người gọi và phạm vi ủy quyền vào context của yêu cầu.
-- Kiểm tra quyền trên đúng đối tượng và tenant ở phía server.
-- Không tin ID, role hoặc owner do client tự khai báo.
-- Tách service account theo nhiệm vụ và giới hạn quyền của chúng.
-- Truyền ngữ cảnh ủy quyền rõ ràng giữa các dịch vụ; không để một token nội bộ rộng thay thế quyền của người dùng cuối.
+- Bind caller identity and authorization scope to the request context.
+- Check permissions on the exact object and tenant on the server side.
+- Never trust client-declared IDs, roles, or owners.
+- Separate service accounts by task and limit their permissions.
+- Propagate explicit authorization context across services; do not let a broad internal token replace end-user permissions.
 
-## 6. Ghi nhận truy cập và audit trail
+## 6. Access Recording and Audit Trails
 
-**Ghi log** thu thập sự kiện phục vụ vận hành, gỡ lỗi và giám sát. **Audit trail** tập trung vào những hành động quan trọng liên quan danh tính, quyền, dữ liệu và thay đổi cấu hình, với khả năng truy vết và bảo vệ tính toàn vẹn tốt hơn. Hai loại có thể dùng chung hạ tầng nhưng mục tiêu, chính sách lưu trữ và yêu cầu kiểm soát khác nhau.
+**Logging** collects events for operations, debugging, and monitoring. An **audit trail** focuses on significant actions involving identities, permissions, data, and configuration changes, with stronger traceability and integrity protections. Both may share infrastructure, but their goals, retention policies, and control requirements differ.
 
-Một hệ thống có thể ghi nhận:
+A system may record:
 
-- Đăng nhập thành công/thất bại, đăng xuất, khóa hoặc khôi phục tài khoản.
-- Thay đổi mật khẩu, MFA, credential hoặc thông tin xác thực.
-- Cấp, sửa, thu hồi role và quyền.
-- Truy cập dữ liệu nhạy cảm, tải xuống hoặc xuất dữ liệu.
-- Thay đổi cấu hình, policy, firewall hoặc khóa mã hóa.
-- Thao tác quản trị, phê duyệt, xóa dữ liệu hoặc hành động bị từ chối.
+- Successful/failed logins, logouts, account lockouts, or account recoveries.
+- Changes to passwords, MFA, credentials, or authentication settings.
+- Granting, modifying, or revoking roles and permissions.
+- Access to sensitive data, downloads, or data exports.
+- Changes to configuration, policy, firewall rules, or encryption keys.
+- Administrative operations, approvals, data deletions, or denied actions.
 
-Không phải mọi lần đọc một tài nguyên đều cần audit ở cùng mức chi tiết. Cần xác định mục tiêu kiểm soát, mức rủi ro, khối lượng sự kiện và nghĩa vụ lưu trữ để tránh tạo log quá nhiều hoặc thu thập dữ liệu không cần thiết.
+Not every read of a resource needs auditing at the same level of detail. Control objectives, risk levels, event volume, and retention obligations must be defined to avoid excessive logging or collecting unnecessary data.
 
-### 6.1. Một audit event cần có gì?
+### 6.1. What Should an Audit Event Contain?
 
-Một bản ghi hữu ích thường chứa:
+A useful record typically includes:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `event_id` | Định danh duy nhất để tra cứu và chống xử lý trùng |
-| `timestamp` | Thời điểm xảy ra, kèm múi giờ/định dạng thống nhất |
-| `actor` | Principal thực hiện hành động |
-| `subject` / `target` | Người hoặc tài nguyên bị tác động nếu khác actor |
-| `action` | Hành động cụ thể, ví dụ `document.read` |
-| `resource` | Loại và định danh tài nguyên trong phạm vi phù hợp |
-| `decision` | Allow/deny hoặc trạng thái thực thi |
-| `reason_code` | Mã lý do chuẩn hóa, không chứa bí mật |
-| `source` | Dịch vụ, host, client hoặc nguồn yêu cầu |
-| `request_id` | Liên kết log giữa các thành phần của một yêu cầu |
-| `auth_context` | Cơ chế xác thực hoặc mức assurance cần thiết |
+| `event_id` | Unique identifier for lookup and deduplication |
+| `timestamp` | Time of occurrence, with consistent timezone/format |
+| `actor` | Principal performing the action |
+| `subject` / `target` | Affected person or resource if different from actor |
+| `action` | Specific action, e.g., `document.read` |
+| `resource` | Resource type and identifier within an appropriate scope |
+| `decision` | Allow/deny or execution status |
+| `reason_code` | Standardized reason code, containing no secrets |
+| `source` | Service, host, client, or request origin |
+| `request_id` | Links logs across components of a single request |
+| `auth_context` | Authentication mechanism or required assurance level |
 
-Ví dụ một sự kiện từ chối:
+Example of a deny event:
 
 ```json
 {
@@ -395,104 +395,104 @@ Ví dụ một sự kiện từ chối:
 }
 ```
 
-Đây là dữ liệu minh họa. Trong hệ thống thật, định danh resource có thể được băm, thay thế hoặc giảm chi tiết nếu tên/ID trực tiếp có thể tiết lộ dữ liệu nhạy cảm.
+This is illustrative data. In real systems, resource identifiers may be hashed, substituted, or reduced in detail if direct names/IDs could expose sensitive information.
 
-### 6.2. Ghi nhận cả thành công và thất bại
+### 6.2. Recording Both Successes and Failures
 
-Chỉ ghi các thao tác thành công sẽ bỏ sót tín hiệu tấn công như đoán mật khẩu, dò quyền hoặc truy cập dữ liệu trái phép. Chỉ ghi thất bại cũng không giúp điều tra các thay đổi hợp lệ nhưng đáng chú ý.
+Recording only successful operations misses attack signals such as password guessing, permission probing, or unauthorized data access attempts. Recording only failures does not help investigate legitimate yet noteworthy changes.
 
-Tùy mức rủi ro, nên ghi:
+Depending on risk level, record:
 
-- Quyết định allow/deny với action và resource ở mức cần thiết.
-- Thay đổi trạng thái tài khoản, credential, role, policy.
-- Thao tác quản trị và phê duyệt nhạy cảm.
-- Lỗi xác minh token/chữ ký hoặc session hết hạn bằng reason code, tránh log token.
-- Các lần export, download hoặc truy cập khối lượng lớn theo ngưỡng giám sát.
+- Allow/deny decisions with action and resource at the needed level of detail.
+- Changes to account state, credentials, roles, and policies.
+- Administrative operations and sensitive approvals.
+- Token/signature verification errors or expired sessions using reason codes, avoiding logging tokens.
+- Exports, downloads, or high-volume access per monitoring thresholds.
 
-Log ứng dụng, log hệ điều hành, log identity provider, log database và log mạng có thể bổ sung nhau. `request_id`, `trace_id` hoặc một correlation identifier giúp nối sự kiện qua nhiều dịch vụ, nhưng không nên dùng chúng làm bằng chứng danh tính.
+Application logs, OS logs, identity provider logs, database logs, and network logs complement one another. A `request_id`, `trace_id`, or correlation identifier helps stitch events across services, though it should not be used as proof of identity.
 
-### 6.3. Thời gian và thứ tự sự kiện
+### 6.3. Timestamps and Event Ordering
 
-Các máy trong hệ phân tán có thể lệch đồng hồ. Dùng timestamp chuẩn hóa theo UTC và đồng bộ thời gian bằng cơ chế được quản lý (ví dụ NTP) giúp đối chiếu sự kiện giữa máy. Khi cần thứ tự chính xác trong một tiến trình, có thể bổ sung sequence number hoặc monotonic time vì đồng hồ hệ thống có thể được điều chỉnh.
+Machines in a distributed system can experience clock skew. Using standardized UTC timestamps and managed time synchronization (e.g., NTP) helps correlate events across machines. When exact ordering within a process is needed, sequence numbers or monotonic time can supplement wall-clock time because system clocks can be adjusted.
 
-Timestamp đơn lẻ không luôn chứng minh thứ tự nhân quả giữa các máy. Với thao tác qua nhiều dịch vụ, correlation ID, span/trace và quan hệ sự kiện (request/response) giúp tái dựng luồng tốt hơn.
+A timestamp alone does not always prove causal order across machines. For multi-service operations, correlation IDs, spans/traces, and event relationships (request/response) help reconstruct the flow better.
 
-### 6.4. Bảo vệ tính toàn vẹn và tính sẵn sàng của log
+### 6.4. Protecting Log Integrity and Availability
 
-Nếu kẻ tấn công có thể xóa hoặc sửa log sau khi chiếm máy, log không còn là nguồn bằng chứng đáng tin cậy. Một số biện pháp:
+If an attacker can delete or alter logs after compromising a machine, logs are no longer a reliable source of evidence. Countermeasures include:
 
-- Gửi log tới hệ thống tập trung qua kênh bảo vệ, tách khỏi quyền quản trị của ứng dụng ghi log.
-- Dùng quyền ghi một chiều hoặc mô hình append-only khi phù hợp; hạn chế ai có thể xóa, sửa hoặc đổi chính sách lưu trữ.
-- Bảo vệ kho log bằng mã hóa, kiểm soát truy cập, sao lưu và giám sát thao tác quản trị.
-- Với yêu cầu cao, dùng lưu trữ bất biến/WORM, chữ ký hoặc chuỗi hash để phát hiện sửa đổi; cần quản lý khóa và quy trình xác minh.
-- Theo dõi mất log, độ trễ chuyển log, dung lượng, lỗi agent và thay đổi cấu hình pipeline.
+- Sending logs to a centralized system over a protected channel, separated from the administrative privileges of the logging application.
+- Using write-once or append-only models where suitable; restricting who can delete, modify, or change retention policies.
+- Protecting log stores with encryption, access control, backups, and monitoring of administrative actions.
+- For high-assurance requirements, using immutable/WORM storage, signatures, or hash chains to detect tampering; keys and verification procedures must be managed properly.
+- Monitoring log drops, forwarding latency, storage capacity, agent errors, and pipeline configuration changes.
 
-Hash chain có thể giúp phát hiện việc sửa/xóa bản ghi nếu thiết kế và khóa được bảo vệ đúng, nhưng không tự bảo vệ log nếu kẻ tấn công kiểm soát cả nguồn, khóa ký và hệ thống lưu trữ. Cần phân tách quyền và sao chép sự kiện ra miền quản trị độc lập.
+A hash chain can help detect record modification/deletion if designed and keyed properly, but does not by itself protect logs if an attacker controls the source, signing keys, and storage system. Privileges must be separated and events replicated to an independent administrative domain.
 
-### 6.5. Bảo vệ quyền riêng tư và dữ liệu nhạy cảm
+### 6.5. Protecting Privacy and Sensitive Data
 
-Audit cần đủ chi tiết để điều tra nhưng không nên trở thành kho dữ liệu nhạy cảm thứ hai. Tránh ghi:
+Audits need enough detail for investigation without becoming a secondary store of sensitive data. Avoid logging:
 
-- Mật khẩu, mã OTP, private key, access/refresh token, session cookie.
-- Nội dung đầy đủ của hồ sơ, tài liệu hoặc thông điệp nếu chỉ cần ghi loại thao tác và ID tham chiếu.
-- Dữ liệu cá nhân vượt quá mục tiêu kiểm soát.
-- Thông tin bí mật trong query string, exception hoặc header tùy tiện.
+- Passwords, OTP codes, private keys, access/refresh tokens, and session cookies.
+- Full contents of records, documents, or messages when only the action type and reference ID are needed.
+- Personal data beyond the control objective.
+- Secret information in query strings, exceptions, or arbitrary headers.
 
-Nên có chính sách phân loại log, quyền đọc log, thời hạn lưu, xóa/ẩn danh theo yêu cầu pháp lý và mục đích sử dụng. Log cũng có thể chứa dữ liệu do người dùng kiểm soát; cần chuẩn hóa hoặc escape ký tự để tránh log injection và giả mạo dòng sự kiện.
+There should be policies for log classification, read access, retention periods, and deletion/anonymization according to legal requirements and intended use. Logs can also contain user-controlled data; characters should be normalized or escaped to prevent log injection and event line forging.
 
-## 7. Luồng hoàn chỉnh: từ đăng nhập đến ghi audit
+## 7. Complete Flow: From Login to Audit Recording
 
-Xét một người dùng truy cập API để xem báo cáo:
+Consider a user accessing an API to view a report:
 
-1. Người dùng gửi thông tin đăng nhập qua TLS.
-2. Identity service kiểm tra mật khẩu bằng password hash và xác minh yếu tố MFA.
-3. Dịch vụ tạo session hoặc cấp token với subject, thời hạn và scope phù hợp.
-4. Client gửi yêu cầu `report.read` kèm session/token.
-5. API xác minh session/token, kiểm tra trạng thái tài khoản và tạo security context.
-6. Policy engine kiểm tra role/attribute, phạm vi tenant và quyền trên báo cáo cụ thể.
-7. Nếu được phép, API truy xuất dữ liệu; nếu bị từ chối, API không trả nội dung.
-8. Hệ thống ghi audit event chứa actor, action, resource, decision, timestamp và request ID.
-9. Log được chuyển tới nơi tập trung để giám sát, cảnh báo và lưu trữ theo chính sách.
+1. The user submits login credentials over TLS.
+2. The identity service checks the password via its password hash and verifies the MFA factor.
+3. The service creates a session or issues a token with appropriate subject, lifetime, and scope.
+4. The client sends a `report.read` request with the session/token.
+5. The API verifies the session/token, checks account status, and creates a security context.
+6. The policy engine checks roles/attributes, tenant scope, and permissions on the specific report.
+7. If allowed, the API retrieves the data; if denied, the API returns no content.
+8. The system records an audit event containing actor, action, resource, decision, timestamp, and request ID.
+9. Logs are forwarded to a centralized location for monitoring, alerting, and policy-based retention.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant I as Identity service
     participant A as API
     participant P as Policy engine
     participant D as Database
     participant L as Audit pipeline
     U->>I: Credential + MFA
-    I->>I: Xác minh danh tính
+    I->>I: Verify identity
     I-->>U: Session / token
     U->>A: report.read + session/token
-    A->>A: Xác minh session/token
+    A->>A: Verify session/token
     A->>P: Subject + action + resource + context
     P-->>A: Allow / deny
     alt Allow
-        A->>D: Đọc báo cáo trong phạm vi quyền
-        D-->>A: Dữ liệu được phép
-        A-->>U: Kết quả
+        A->>D: Read report within permission scope
+        D-->>A: Permitted data
+        A-->>U: Result
     else Deny
-        A-->>U: Từ chối
+        A-->>U: Deny
     end
     A->>L: Audit event + decision
 ```
 
-Trong triển khai thực tế, sự kiện xác thực có thể được ghi bởi identity service, quyết định phân quyền bởi API/policy engine và thao tác dữ liệu bởi dịch vụ dữ liệu. Chúng cần chung correlation ID hoặc thông tin liên kết để điều tra, nhưng mỗi thành phần chỉ nên ghi những dữ liệu mà nó biết và được phép lưu.
+In real deployments, authentication events may be logged by the identity service, authorization decisions by the API/policy engine, and data operations by the data service. They need a shared correlation ID or linking metadata for investigation, while each component should log only the data it knows and is permitted to store.
 
-## 8. Ví dụ thực hành: kiểm tra quyền trên tệp
+## 8. Practical Example: Checking File Permissions
 
-Giả sử một tiến trình chạy dưới tài khoản `reporter` cần đọc `/srv/reports/monthly.csv`. Kernel đánh giá credentials của tiến trình và quyền trên từng thành phần đường dẫn, gồm quyền traverse của thư mục và quyền đọc tệp. Một ví dụ quyền:
+Suppose a process running under account `reporter` needs to read `/srv/reports/monthly.csv`. The kernel evaluates process credentials and permissions on every path component, including directory traverse permission and file read permission. Example permissions:
 
 ```text
 drwxr-x--- root report-team /srv/reports
 -rw-r----- root report-team monthly.csv
 ```
 
-Tài khoản `reporter` chỉ đọc được nếu thuộc nhóm `report-team` (hoặc có ACL/capability/cơ chế khác cho phép) và có quyền traverse trên các thư mục cha. Nếu chỉ có quyền đọc tệp nhưng không có quyền `x` trên thư mục, tiến trình vẫn không thể đi tới tệp theo đường dẫn.
+The `reporter` account can read the file only if it belongs to group `report-team` (or has another permitting ACL/capability/mechanism) and has traverse permission on parent directories. If it has file read permission but lacks `x` permission on the directory, the process still cannot reach the file along that path.
 
-Có thể quan sát thông tin bằng:
+Information can be observed with:
 
 ```bash
 id reporter
@@ -501,102 +501,102 @@ ls -l /srv/reports/monthly.csv
 getfacl /srv/reports/monthly.csv
 ```
 
-Các lệnh trên chỉ đọc thông tin. Kết quả thực tế còn phụ thuộc namespace, mount options, ACL, SELinux/AppArmor, capabilities và chính sách của hệ thống. Quyền Unix truyền thống không phải lớp kiểm soát duy nhất trên Linux.
+These commands only read information. Actual outcomes also depend on namespaces, mount options, ACLs, SELinux/AppArmor, capabilities, and system policies. Traditional Unix permissions are not the only control layer on Linux.
 
-### 8.1. Mandatory Access Control: SELinux và AppArmor
+### 8.1. Mandatory Access Control: SELinux and AppArmor
 
-Các hệ thống Linux có thể bổ sung MAC bằng module bảo mật:
+Linux systems can supplement access control with MAC via security modules:
 
-- **SELinux** áp dụng nhãn và policy để kiểm soát tương tác giữa process domain và object type.
-- **AppArmor** dùng profile gắn với chương trình để giới hạn đường dẫn, capability và các thao tác được phép.
+- **SELinux** applies labels and policies to control interactions between a process domain and an object type.
+- **AppArmor** uses profiles attached to programs to restrict permitted paths, capabilities, and operations.
 
-Một tệp có mode bits cho phép đọc vẫn có thể bị SELinux/AppArmor từ chối. Khi điều tra, cần xem log audit hoặc log bảo mật của hệ thống để xác định lớp policy nào đưa ra quyết định.
+A file whose mode bits permit reading can still be denied by SELinux/AppArmor. When investigating, check system audit logs or security logs to identify which policy layer made the decision.
 
-## 9. Rủi ro thường gặp và biện pháp giảm thiểu
+## 9. Common Risks and Mitigations
 
-| Rủi ro | Điều gì có thể xảy ra? | Kiểm soát phù hợp |
+| Risk | What Can Happen? | Appropriate Controls |
 | --- | --- | --- |
-| Credential stuffing | Kẻ tấn công thử mật khẩu rò rỉ từ dịch vụ khác | MFA, phát hiện đăng nhập bất thường, giới hạn tốc độ, mật khẩu không tái sử dụng |
-| Phishing | Người dùng nhập credential vào trang giả | Passkey/WebAuthn, đào tạo, kiểm tra domain và quy trình báo cáo |
-| Session theft | Cookie/token bị lấy cắp và tái sử dụng | TLS, cookie flags, thời hạn ngắn hợp lý, rotation, thu hồi và phát hiện bất thường |
-| Privilege creep | Người dùng giữ quyền cũ sau khi đổi nhiệm vụ | Rà soát định kỳ, quy trình joiner/mover/leaver, JIT access |
-| Broken object-level authorization | Người dùng đổi ID để đọc/sửa tài nguyên của người khác | Kiểm tra quyền ở server trên từng resource và tenant |
-| Service account quá rộng | Một dịch vụ bị xâm nhập có thể truy cập nhiều hệ thống | Danh tính riêng theo workload, scope hẹp, secret rotation |
-| Audit log bị sửa/xóa | Mất bằng chứng và khó phát hiện xâm nhập | Log tập trung, quyền tách biệt, immutable storage và giám sát pipeline |
-| Log chứa bí mật | Token/password bị lộ qua hệ thống log | Redaction, schema allowlist, kiểm tra log và giới hạn người đọc |
-| Quy trình khôi phục yếu | Kẻ tấn công bỏ qua MFA qua kênh recovery | Xác minh mạnh, thông báo thay đổi, thu hồi session và audit |
+| Credential stuffing | Attackers test passwords leaked from other services | MFA, anomalous login detection, rate limiting, non-reused passwords |
+| Phishing | Users enter credentials on spoofed sites | Passkey/WebAuthn, training, domain verification, and reporting procedures |
+| Session theft | Cookies/tokens are stolen and reused | TLS, cookie flags, reasonably short lifetimes, rotation, revocation, and anomaly detection |
+| Privilege creep | Users retain old permissions after changing duties | Periodic review, joiner/mover/leaver process, JIT access |
+| Broken object-level authorization | Users change IDs to read/modify others' resources | Server-side authorization checks per resource and tenant |
+| Overly broad service account | One compromised service can access many systems | Dedicated identity per workload, narrow scopes, secret rotation |
+| Audit log tampering/deletion | Loss of evidence and difficulty detecting intrusion | Centralized logs, separated privileges, immutable storage, and pipeline monitoring |
+| Secrets in logs | Tokens/passwords exposed via logging systems | Redaction, schema allowlists, log testing, and restricted readers |
+| Weak recovery process | Attackers bypass MFA through recovery channels | Strong verification, change notifications, session revocation, and auditing |
 
-### 9.1. Kiểm soát không chỉ nằm ở mật khẩu
+### 9.1. Control Is Not Just About Passwords
 
-An toàn tài khoản là một vòng đời:
+Account security is a lifecycle:
 
-1. **Cấp danh tính:** xác minh người hoặc workload, cấp định danh duy nhất.
-2. **Cấp credential:** tạo và đăng ký credential theo quy trình an toàn.
-3. **Xác thực:** kiểm tra credential, MFA và rủi ro phiên.
-4. **Cấp quyền:** gán role/attribute cần thiết và phê duyệt quyền nhạy cảm.
-5. **Giám sát:** ghi nhận sự kiện, phát hiện hành vi bất thường.
-6. **Thay đổi/thu hồi:** cập nhật quyền khi đổi vai trò, thu hồi credential/session khi có sự cố hoặc nghỉ việc.
+1. **Provision identity:** verify the person or workload, issue a unique identifier.
+2. **Issue credential:** create and enroll credentials via secure procedures.
+3. **Authenticate:** verify credentials, MFA, and session risk.
+4. **Authorize:** assign needed roles/attributes and approve sensitive permissions.
+5. **Monitor:** record events and detect anomalous behavior.
+6. **Modify/revoke:** update permissions when roles change, revoke credentials/sessions on incident or departure.
 
-Nếu một tài khoản nhân viên đã nghỉ việc nhưng token còn hiệu lực dài ngày, việc vô hiệu hóa mật khẩu có thể chưa đủ. Hệ thống cần cơ chế thu hồi session/token, kiểm soát refresh token và đồng bộ trạng thái tài khoản giữa các dịch vụ.
+If a departed employee's account still has long-lived valid tokens, simply disabling the password may be insufficient. The system needs session/token revocation mechanisms, refresh token controls, and account state synchronization across services.
 
-## 10. Thiết kế chính sách và quy trình audit có thể vận hành
+## 10. Designing Operational Policies and Audit Workflows
 
-Khi xây dựng hệ thống xác thực, phân quyền và audit, có thể đi theo các bước:
+When building an authentication, authorization, and audit system, follow these steps:
 
-1. **Liệt kê tài nguyên và mức nhạy cảm:** dữ liệu cá nhân, bí mật kinh doanh, cấu hình, tài khoản quản trị, thiết bị.
-2. **Xác định principal:** người dùng, nhóm, dịch vụ, workload, máy và danh tính bên ngoài.
-3. **Liệt kê action:** read, create, update, delete, export, approve, administer.
-4. **Chọn mô hình quyền:** RBAC cho vai trò ổn định; ABAC khi cần thuộc tính/ngữ cảnh; ACL hoặc capability cho quyền gắn với đối tượng.
-5. **Đặt mặc định từ chối và quyền tối thiểu:** định nghĩa rõ trường hợp allow, deny và xử lý xung đột.
-6. **Chọn assurance xác thực:** yêu cầu MFA/passkey hoặc xác thực lại cho thao tác nhạy cảm.
-7. **Xác định sự kiện audit:** những lần đăng nhập, thay đổi quyền, truy cập dữ liệu và thao tác quản trị cần ghi.
-8. **Bảo vệ log:** tập trung, phân quyền, đồng bộ thời gian, giữ tính toàn vẹn và thời hạn lưu phù hợp.
-9. **Kiểm thử và rà soát:** thử cả trường hợp được phép và bị từ chối, kiểm tra quyền theo object/tenant, đánh giá log có đủ để tái dựng sự kiện.
+1. **Inventory resources and sensitivity:** personal data, business secrets, configurations, admin accounts, devices.
+2. **Identify principals:** users, groups, services, workloads, machines, and external identities.
+3. **Enumerate actions:** read, create, update, delete, export, approve, administer.
+4. **Choose permission models:** RBAC for stable roles; ABAC when attributes/context are needed; ACLs or capabilities for object-bound permissions.
+5. **Set default deny and least privilege:** clearly define allow, deny, and conflict handling.
+6. **Choose authentication assurance:** require MFA/passkeys or re-authentication for sensitive operations.
+7. **Define audit events:** which logins, permission changes, data accesses, and administrative actions must be logged.
+8. **Protect logs:** centralize, restrict access, synchronize time, preserve integrity, and set appropriate retention.
+9. **Test and review:** test both allowed and denied cases, check object/tenant permissions, and verify logs are sufficient to reconstruct events.
 
-Một chính sách tốt phải trả lời được: ai có quyền, trên loại tài nguyên nào, thực hiện thao tác gì, trong điều kiện nào, ai phê duyệt và làm thế nào thu hồi. Nếu không giải thích được quyết định allow/deny, chính sách sẽ khó vận hành và khó kiểm toán.
+A good policy must answer: who has permission, on which resource type, to perform which action, under what conditions, who approved it, and how it is revoked. If an allow/deny decision cannot be explained, the policy will be hard to operate and audit.
 
-## 11. Những nhầm lẫn phổ biến
+## 11. Common Misconceptions
 
-| Nhận định dễ nhầm | Cách hiểu chính xác |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Đăng nhập thành công nghĩa là có quyền truy cập mọi dữ liệu.” | Xác thực xác minh danh tính; phân quyền vẫn phải kiểm tra theo action và resource. |
-| “Hai bước đăng nhập luôn là MFA.” | Hai bước cùng thuộc một nhóm yếu tố vẫn chưa phải đa yếu tố. |
-| “Hash mật khẩu bằng SHA-256 là đủ.” | Cần password hashing function chuyên dụng có salt và cost phù hợp. |
-| “JWT giải mã được là token hợp lệ.” | Phải xác minh chữ ký, issuer, audience, thời hạn và các claim cần thiết. |
-| “Ẩn nút Delete trên giao diện là đủ bảo vệ.” | Server phải kiểm tra quyền cho mọi yêu cầu nhạy cảm, kể cả khi client gọi trực tiếp API. |
-| “RBAC và ACL là cùng một thứ.” | RBAC gán quyền qua vai trò; ACL là danh sách quyền gắn với đối tượng. |
-| “Log có nghĩa là hệ thống đã ngăn hành động trái phép.” | Log ghi nhận sự kiện; cơ chế authorization mới quyết định allow/deny. |
-| “Ghi càng nhiều dữ liệu vào log càng tốt.” | Thu thập quá mức làm tăng rủi ro riêng tư, rò rỉ bí mật và chi phí; cần dữ liệu tối thiểu có mục đích. |
-| “Có log trên máy chủ là đủ chống sửa đổi.” | Kẻ chiếm máy có thể xóa log cục bộ; cần sao chép và bảo vệ độc lập. |
+| "Successful login means access to all data." | Authentication verifies identity; authorization must still check by action and resource. |
+| "Two login steps always count as MFA." | Two steps from the same factor category are not multi-factor. |
+| "Hashing passwords with SHA-256 is enough." | A dedicated password hashing function with salt and appropriate cost is required. |
+| "A decodable JWT is a valid token." | Signature, issuer, audience, expiration, and required claims must be verified. |
+| "Hiding the Delete button in the UI is enough protection." | The server must check permissions for every sensitive request, even when clients call APIs directly. |
+| "RBAC and ACL are the same thing." | RBAC assigns permissions via roles; an ACL is a permission list attached to an object. |
+| "Logging means the system prevented unauthorized action." | Logs record events; authorization mechanisms decide allow/deny. |
+| "The more data written to logs, the better." | Over-collection increases privacy risk, secret exposure, and cost; log minimal purposeful data. |
+| "Having logs on the host is enough against tampering." | An attacker compromising the host can delete local logs; replicate and protect them independently. |
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**Câu 1.** Một người dùng đã xác thực thành công nhưng yêu cầu xóa hồ sơ bị từ chối. Hệ thống đang thực hiện cơ chế nào?
+**Question 1.** A user has authenticated successfully, but a request to delete a record is rejected. Which mechanism is the system enforcing?
 
-**Trả lời:** Phân quyền. Danh tính đã được xác minh, nhưng policy không cho phép action `delete` trên resource đó trong ngữ cảnh hiện tại.
+**Answer:** Authorization. Identity has been verified, but policy does not allow the `delete` action on that resource in the current context.
 
-**Câu 2.** Vì sao lưu password hash cần salt riêng cho từng tài khoản?
+**Question 2.** Why does storing password hashes require a unique salt per account?
 
-**Trả lời:** Salt làm cho cùng một mật khẩu ở hai tài khoản tạo đầu ra khác nhau và làm giảm hiệu quả của bảng hash dựng sẵn. Salt không thay thế hàm băm mật khẩu chậm/có cost.
+**Answer:** A salt ensures the same password across two accounts yields different outputs and reduces the effectiveness of precomputed hash tables. Salt does not replace a slow/costly password hashing function.
 
-**Câu 3.** Một token JWT có chữ ký hợp lệ nhưng `audience` không phải API đang nhận. API có nên chấp nhận không?
+**Question 3.** A JWT has a valid signature, but its `audience` is not the receiving API. Should the API accept it?
 
-**Trả lời:** Không. Token phải được cấp cho đúng audience và đáp ứng các claim/thời hạn theo cấu hình tin cậy; chữ ký hợp lệ riêng lẻ chưa đủ.
+**Answer:** No. The token must be issued for the right audience and satisfy required claims/expiration per trusted configuration; a valid signature alone is insufficient.
 
-**Câu 4.** Vì sao một dịch vụ có quyền đọc mọi hồ sơ không nên nhận ID hồ sơ tùy ý từ client rồi trả dữ liệu?
+**Question 4.** Why should a service with permission to read all records not accept an arbitrary record ID from a client and return data?
 
-**Trả lời:** Dịch vụ có thể trở thành confused deputy, dùng quyền của chính nó để vượt qua quyền của người gọi. Cần kiểm tra quyền người dùng cuối trên đúng hồ sơ và tenant.
+**Answer:** The service can become a confused deputy, using its own privileges to bypass the caller's permissions. End-user permissions must be checked on the specific record and tenant.
 
-**Câu 5.** Một audit event ghi `decision=deny` nhưng không có actor, action hoặc resource. Hạn chế là gì?
+**Question 5.** An audit event logs `decision=deny` without actor, action, or resource. What is the limitation?
 
-**Trả lời:** Khó xác định ai đã yêu cầu thao tác nào trên tài nguyên nào, khiến sự kiện ít giá trị điều tra. Schema cần đủ trường định danh và liên kết nhưng tránh chứa bí mật.
+**Answer:** It is hard to tell who requested which operation on which resource, making the event of little investigative value. The schema needs sufficient identifying and correlation fields while avoiding secrets.
 
-**Câu 6.** Vì sao log cần được chuyển tới hệ thống độc lập?
+**Question 6.** Why must logs be forwarded to an independent system?
 
-**Trả lời:** Nếu chỉ lưu cục bộ, kẻ tấn công kiểm soát máy có thể sửa hoặc xóa bằng chứng. Lưu tập trung với quyền tách biệt và kiểm soát tính toàn vẹn giúp tăng độ tin cậy.
+**Answer:** If stored only locally, an attacker controlling the machine can alter or delete evidence. Centralized storage with separated privileges and integrity controls increases trustworthiness.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Xác thực** kiểm tra danh tính bằng credential; **phân quyền** quyết định principal được thực hiện action nào trên resource nào; **audit** ghi lại các sự kiện quan trọng để giám sát và điều tra. Xác thực mạnh cần quản lý credential, MFA, session và token an toàn. Phân quyền cần đặc quyền tối thiểu, mặc định từ chối và kiểm tra ở phía server theo đúng đối tượng. Audit cần schema rõ, thời gian có thể đối chiếu, tính toàn vẹn, quyền truy cập và thời hạn lưu hợp lý.
+**Authentication** verifies identity using credentials; **authorization** decides which action a principal may perform on which resource; **auditing** records significant events for monitoring and investigation. Strong authentication requires secure management of credentials, MFA, sessions, and tokens. Authorization requires least privilege, default deny, and server-side object-level checks. Auditing requires a clear schema, correlatable timestamps, integrity, controlled access, and sensible retention.
 
-Ba cơ chế tạo thành vòng kiểm soát liên tục trong hệ điều hành và dịch vụ phân tán: xác minh người gọi, giới hạn quyền thực thi, rồi ghi nhận kết quả. Khi thiết kế hoặc điều tra sự cố, hãy kiểm tra riêng danh tính, policy, nơi thực thi quyền và đường đi của log; điều đó giúp xác định chính xác một yêu cầu đã được cho phép, bị từ chối hay vượt qua ranh giới bảo vệ.
+These three mechanisms form a continuous control loop in operating systems and distributed services: verify the caller, constrain execution privileges, and record outcomes. When designing or investigating incidents, inspect identity, policy, enforcement points, and log paths separately; this helps pinpoint whether a request was allowed, denied, or bypassed a protection boundary.

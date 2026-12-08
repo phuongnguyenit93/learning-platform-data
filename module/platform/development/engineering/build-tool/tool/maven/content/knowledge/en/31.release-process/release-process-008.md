@@ -1,32 +1,32 @@
-# Chính sách không thay thế artifact release đã công bố
+# Policy Against Replacing Published Release Artifacts
 
-## 1. Release bất biến là gì?
+## 1. What Is Release Immutability?
 
-Trong Maven, một **release artifact đã công bố** phải tiếp tục đại diện cho đúng nội dung và metadata đã được phát hành. Không được biên dịch một JAR mới rồi ghi đè file có cùng `groupId:artifactId:version` chỉ vì muốn sửa bug, đổi dependency hoặc làm lại build.
+In Maven, a **published release artifact** must continue to represent the exact content and metadata that were originally released. You must never compile a fresh JAR and overwrite a file with the same `groupId:artifactId:version` merely to fix a bug, change a dependency, or redo a build.
 
-Ví dụ, tọa độ:
+For example, the coordinates:
 
 ```text
 dev.training.release:release-guard-lab:1.0.0
 ```
 
-đã được publish cho các consumer. Nếu code cần sửa, nhóm phát triển nên tạo **release version mới**, chẳng hạn `1.0.1`, và yêu cầu consumer nâng cấp khi phù hợp. Không thay `release-guard-lab-1.0.0.jar` bằng nội dung khác vẫn mang nhãn `1.0.0`.
+have already been published to consumers. If the code needs fixing, the development team should create a **new release version**, such as `1.0.1`, and ask consumers to upgrade when appropriate. Never replace `release-guard-lab-1.0.0.jar` with different contents still labeled `1.0.0`.
 
-Đây là **release immutability** hoặc **no redeploy of published release**. Maven Central quy định: sau khi một component đã release và publish, publisher không được thay đổi nội dung component; khi bản đã công bố có bug, cần công bố version mới. Tham khảo [Sonatype Central FAQ](https://central.sonatype.org/faq/can-i-change-a-component/) và [Apache Maven guide to Central](https://maven.apache.org/repository/guide-central-repository-upload).
+This is **release immutability**, or **no redeploy of published releases**. Maven Central stipulates: once a component is released and published, the publisher cannot modify the component's contents; when a published version has a bug, a new version must be published. See [Sonatype Central FAQ](https://central.sonatype.org/faq/can-i-change-a-component/) and [Apache Maven guide to Central](https://maven.apache.org/repository/guide-central-repository-upload).
 
-**Quan trọng:** một shell script kiểm tra tồn tại, một khóa CI hoặc một Java check phía client không đủ để đảm bảo quy tắc. Hosted **release repository phải chặn overwrite trên server**, vì có thể nhiều CI jobs hoặc người dùng cùng upload. Trong Sonatype Nexus Repository, chính sách thích hợp là **Deployment Policy: Disable redeploy**. Tài liệu: <https://help.sonatype.com/en/configurable-repository-fields.html>.
+**Important:** a shell existence check, a CI lock, or a client-side Java check is insufficient to enforce this rule. The hosted **release repository must block overwrites on the server**, because multiple CI jobs or users could upload concurrently. In Sonatype Nexus Repository, the appropriate policy is **Deployment Policy: Disable redeploy**. Documentation: <https://help.sonatype.com/en/configurable-repository-fields.html>.
 
-Bài này trình bày nguyên nhân kỹ thuật, Maven coordinates, SNAPSHOT đối chiếu với release, repository policy, Maven Deploy/Release Plugin, quy trình staged publication, xử lý failure/partial upload, mô-đun reactor và **lab Java 17 + Maven** minh họa lần ghi đầu thành công nhưng cùng version bị từ chối khi ghi lần thứ hai.
+This lesson covers technical reasons, Maven coordinates, SNAPSHOT vs. release, repository policies, Maven Deploy/Release Plugins, staged publication workflows, failure/partial-upload handling, reactor modules, and a **Java 17 + Maven lab** demonstrating a successful first write followed by rejection of a second write at the same version.
 
-## 2. Cùng GAV phải trỏ tới cùng release contract
+## 2. Same GAV Must Point to the Same Release Contract
 
-Một Maven project dùng các tọa độ:
+A Maven project uses these coordinates:
 
-- **groupId**: namespace, ví dụ `dev.training.release`.
-- **artifactId**: tên gói, ví dụ `release-guard-lab`.
-- **version**: số hiệu release, ví dụ `1.0.0`.
+- **groupId**: namespace, e.g. `dev.training.release`.
+- **artifactId**: package name, e.g. `release-guard-lab`.
+- **version**: release number, e.g. `1.0.0`.
 
-Maven còn dùng extension/type và classifier để phân biệt file. Một release có thể chứa:
+Maven also uses extension/type and classifier to distinguish files. A release may contain:
 
 ```text
 dev/training/release/release-guard-lab/1.0.0/
@@ -34,76 +34,76 @@ dev/training/release/release-guard-lab/1.0.0/
     release-guard-lab-1.0.0.jar
     release-guard-lab-1.0.0-sources.jar
     release-guard-lab-1.0.0-javadoc.jar
-    checksums hoặc signatures tùy repository policy
+    checksums or signatures per repository policy
 ```
 
-**Không chỉ JAR phải bất biến.** File `.pom` mô tả dependencies/transitive graph cho Maven Resolver. Sources/Javadoc, classified artifacts, chữ ký và checksums đều là thành phần có ý nghĩa trong release distribution.
+**Not only the JAR must be immutable.** The `.pom` file describes dependencies/transitive graph for Maven Resolver. Sources/Javadoc, classified artifacts, signatures, and checksums are all meaningful parts of the release distribution.
 
-Nếu một publisher thay file POM nhưng giữ JAR, một consumer dùng `1.0.0` ở thời điểm khác nhau có thể resolve dependency versions/scopes khác nhau. Vì vậy, **sửa POM cũ cũng là thay một bản release đã công bố**.
+If a publisher replaces the POM while keeping the JAR, consumers using `1.0.0` at different times can resolve different dependency versions/scopes. Therefore, **editing an old POM also alters a published release**.
 
-Một nuance: `maven-metadata.xml` ở cấp artifact có thể được repository cập nhật để ghi nhận **version mới `1.0.1`**. Việc update index version **không** cho phép thay binary hoặc POM ở thư mục `1.0.0`.
+One nuance: artifact-level `maven-metadata.xml` may be updated by the repository to record a **new version `1.0.1`**. Updating that version index **does not** permit altering the binary or POM inside the `1.0.0` directory.
 
-### 2.1. Phân biệt classifier và một version mới
+### 2.1. Classifiers vs. a New Version
 
-Các artifacts `release-guard-lab-1.0.0-sources.jar` hoặc `...-javadoc.jar` dùng classifier nhưng vẫn thuộc component version `1.0.0`. Không suy ra rằng có quyền thêm/thay classifier sau final-publication chỉ vì main JAR không đổi. Quyền bổ sung file vào component đã published phụ thuộc provider policy; Maven Central giữ component đã công bố bất biến.
+Artifacts like `release-guard-lab-1.0.0-sources.jar` or `...-javadoc.jar` use classifiers yet still belong to component version `1.0.0`. Do not assume you can add/replace a classifier after final publication just because the main JAR did not change. Whether files can be added to a published component depends on provider policy; Maven Central keeps published components immutable.
 
-Muốn phát hành một bản sửa cùng API, hãy tạo version mới và xuất bản **một tập artifacts nhất quán**: JAR, POM, sources/Javadoc và các signatures theo yêu cầu.
+To ship a fix on the same API, create a new version and publish **a consistent set of artifacts**: JAR, POM, sources/Javadoc, and required signatures.
 
-### 2.2. Cùng checksum có được deploy lại không?
+### 2.2. Can Identical Checksums Be Redeployed?
 
-Không nên. Hosted repository có **Disable redeploy** có thể từ chối request upload cùng tọa độ kể cả khi bytes giống nhau. Nếu đã publish bản giống hệt, không cần gửi lại. Nếu bytes khác, càng không được phép ghi đè.
+They should not be. A hosted repository with **Disable redeploy** can reject an upload request for the same coordinates even when bytes are identical. If the exact same release is already published, there is no need to resend it. If bytes differ, overwriting is strictly unacceptable.
 
-## 3. Tại sao không thay release?
+## 3. Why Not Replace Releases?
 
 ### 3.1. Reproducibility
 
-Giả sử hai ứng dụng đều phụ thuộc `library:1.0.0`:
+Suppose two applications both depend on `library:1.0.0`:
 
 ```text
-consumer-A (máy đã cache) -> library:1.0.0 -> bytes A
-consumer-B (máy mới)      -> library:1.0.0 -> bytes B
+consumer-A (cached machine) -> library:1.0.0 -> bytes A
+consumer-B (fresh machine)  -> library:1.0.0 -> bytes B
 ```
 
-Nếu thư viện bị overwrite trên remote, cùng version dẫn đến hai behaviors. Chẩn đoán `NoSuchMethodError`, classpath conflict, bug bảo mật hoặc sự cố production trở nên không đáng tin: version không còn định danh nội dung cụ thể.
+If the library is overwritten on the remote, the same version yields two different behaviors. Diagnosing `NoSuchMethodError`, classpath conflicts, security bugs, or production incidents becomes unreliable: the version no longer identifies specific contents.
 
-Immutable releases là điều kiện nền tảng cho reproducible build. Tuy nhiên, để tái lập **bit-for-bit** còn phải pin Java/Maven versions, plugins, dependencies, generated resources và tránh timestamps nondeterministic.
+Immutable releases are a foundation for reproducible builds. However, achieving **bit-for-bit** reproducibility also requires pinning Java/Maven versions, plugins, dependencies, generated resources, and avoiding non-deterministic timestamps.
 
-### 3.2. Maven cache và repository proxies
+### 3.2. Maven Caches and Repository Proxies
 
-Một artifact có thể tồn tại ở:
+An artifact may exist in:
 - Local Maven repository `~/.m2/repository`.
-- Cache của CI runner.
-- Nexus/Artifactory proxy và repository group.
-- Các mirrors hoặc môi trường offline.
+- CI runner caches.
+- Nexus/Artifactory proxies and repository groups.
+- Mirrors or offline environments.
 
-Khi remote cho phép overwrite, mỗi cache có thể giữ bản khác nhau. Không thể sửa lịch sử build bằng cách yêu cầu mọi consumer xóa cache. **Không thay nội dung published version ngay từ đầu** tránh trạng thái phân kỳ này.
+When a remote permits overwrites, each cache can hold a different version. You cannot fix build history by asking every consumer to wipe their caches. **Never changing published version contents in the first place** prevents this divergence.
 
-### 3.3. Provenance, signatures và SBOM
+### 3.3. Provenance, Signatures, and SBOMs
 
-Một release có thể đã được QA và:
-- Đính kèm checksum SHA-256.
-- Ký số.
-- Được phân tích vulnerability/license.
-- Ghi vào SBOM.
-- Liên kết với Git commit/tag và build run ID.
+A release may already have passed QA and been:
+- Paired with a SHA-256 checksum.
+- Digitally signed.
+- Analyzed for vulnerabilities/licenses.
+- Recorded in an SBOM.
+- Linked to a Git commit/tag and build run ID.
 
-Nếu cùng GAV được thay nội dung, các bằng chứng này không còn trỏ tới cùng bytes. **Hash và chữ ký là phương tiện kiểm chứng**, còn server-side deny-overwrite là hàng rào ngăn thay release.
+If the same GAV has its contents replaced, this evidence no longer points to the same bytes. **Hashes and signatures are verification mechanisms**, while server-side deny-overwrite is the barrier preventing release replacement.
 
-### 3.4. API compatibility
+### 3.4. API Compatibility
 
-Nếu thay JAR `1.0.0` để thêm/bỏ method mà không tăng version, consumer có thể bị lỗi binary compatibility dù không đổi `pom.xml`. Hãy dùng version mới, release notes và consumer tests. Version mới có phải patch/minor/major hay không phụ thuộc Semantic Versioning hoặc chính sách phiên bản riêng của dự án.
+If you replace JAR `1.0.0` to add/remove a method without bumping the version, consumers can suffer binary compatibility errors despite an unchanged `pom.xml`. Use a new version, release notes, and consumer tests. Whether the new version is patch, minor, or major depends on Semantic Versioning or the project's version policy.
 
-## 4. Release khác SNAPSHOT
+## 4. Release vs. SNAPSHOT
 
-| Khía cạnh | Release `1.0.0` | Development `1.0.1-SNAPSHOT` |
+| Aspect | Release `1.0.0` | Development `1.0.1-SNAPSHOT` |
 | --- | --- | --- |
-| Mục đích | Phiên bản đã chốt | Bản đang phát triển |
-| Chính sách nội dung | Immutable sau publish | Có thể cập nhật theo snapshot workflow |
-| Repository thường dùng | Hosted releases | Hosted snapshots |
-| Maven resolution | GAV cố định | Metadata có thể trỏ tới snapshot build mới |
-| Cho phép deploy lại base version | Không với immutable release | Tùy snapshot repository policy |
+| Purpose | Locked version | Version under development |
+| Content policy | Immutable after publish | Updatable via snapshot workflow |
+| Typical repository | Hosted releases | Hosted snapshots |
+| Maven resolution | Fixed GAV | Metadata may point to newer snapshot build |
+| Redeploy same base version allowed | No for immutable releases | Depends on snapshot repository policy |
 
-Một snapshot repository có thể chứa:
+A snapshot repository may contain:
 
 ```text
 release-guard-lab/1.0.1-SNAPSHOT/
@@ -112,65 +112,65 @@ release-guard-lab/1.0.1-SNAPSHOT/
     maven-metadata.xml
 ```
 
-Đây là **tên minh họa**. Maven base `1.0.1-SNAPSHOT` có thể resolve đến timestamped build khác khi metadata được cập nhật. Không đồng nhất việc có nhiều snapshot builds với quyền thay một released `1.0.0.jar`.
+These are **illustrative names**. Maven's base `1.0.1-SNAPSHOT` can resolve to different timestamped builds when metadata updates. Never equate having multiple snapshot builds with permission to alter a released `1.0.0.jar`.
 
-**Pre-release `1.0.0-rc1` hoặc `1.0.0-beta1` không kết thúc bằng `-SNAPSHOT`**. Khi publish vào releases repository bất biến, chúng cũng không nên bị ghi đè. Nếu RC1 cần sửa, tạo RC2/version khác.
+**Pre-releases like `1.0.0-rc1` or `1.0.0-beta1` do not end with `-SNAPSHOT`**. When published to an immutable releases repository, they must not be overwritten either. If RC1 needs fixes, create RC2 or another version.
 
-### 4.1. Dynamic versions làm giảm độ ổn định
+### 4.1. Dynamic Versions Reduce Stability
 
-Một project dùng version ranges, placeholders `LATEST`/`RELEASE` hoặc SNAPSHOT dependencies có thể nhận graph thay đổi qua thời gian. Có thể dùng Maven Enforcer `banDynamicVersions` và `requireReleaseVersion` trong release policy; các rules đó **không thay thế** Disable redeploy ở remote repository.
+A project using version ranges, `LATEST`/`RELEASE` placeholders, or SNAPSHOT dependencies can receive a changing graph over time. Maven Enforcer's `banDynamicVersions` and `requireReleaseVersion` can be used in release policies; those rules **do not replace** Disable redeploy on the remote repository.
 
-## 5. Maven Central và Nexus: chính sách ở server
+## 5. Maven Central and Nexus: Server-Side Policies
 
 ### 5.1. Maven Central
 
-Central FAQ nêu rõ: component đã released/published không thể bị thay đổi; lỗi phải được sửa bằng version mới. Phân biệt:
-- **Staging/validation trước publication**: có thể được provider cho drop/retry theo workflow được ghi tài liệu.
-- **Final public publication**: component đã công bố không được sửa như một thao tác nâng cấp thông thường.
+Central FAQ explicitly states: released/published components cannot be altered; bugs must be fixed via a new version. Distinguish:
+- **Staging/validation before publication**: providers may allow drop/retry per documented workflows.
+- **Final public publication**: published components cannot be edited as a routine update.
 
-Nếu sau publish phát hiện CVE, malformed POM hoặc bug nghiêm trọng, phát hành version mới và tạo advisory, thông báo consumers. Nếu cần xử lý ngoại lệ, làm việc với provider/security team theo thủ tục được cấp phép, không sửa trực tiếp storage.
+If a CVE, malformed POM, or severe bug is discovered after publish, release a new version, publish an advisory, and notify consumers. If exceptional action is required, coordinate with the provider/security team via authorized procedures rather than directly editing storage.
 
 ### 5.2. Nexus Deployment Policy
 
-Nexus hosted repository có:
-- **Disable redeploy**: một component chỉ deploy một lần; upload lại bị từ chối.
-- **Allow redeploy**: có thể overwrite component.
-- **Read-only**: không nhận upload.
+Nexus hosted repositories offer:
+- **Disable redeploy**: a component can be deployed only once; re-uploads are rejected.
+- **Allow redeploy**: overwrites are permitted.
+- **Read-only**: accepts no uploads.
 
-Chọn **Disable redeploy** cho Maven releases repository. Snapshot repository có thể sử dụng cơ chế thích hợp riêng. Trong Artifactory/sản phẩm khác, tên setting có thể khác; tìm chính sách **reject overwrite of existing release components** và kiểm tra trên repository sandbox, không thử đè release thật.
+Select **Disable redeploy** for Maven releases repositories. Snapshot repositories can use their own appropriate setting. In Artifactory/other products, setting names may vary; look for **reject overwrite of existing release components** and verify on a sandbox repository, never by attempting to overwrite a real release.
 
-### 5.3. Server-side guard chặn race
+### 5.3. Server-Side Guards Prevent Races
 
-Hai jobs cùng làm:
+Two jobs acting simultaneously:
 
 ```text
-Job A: HEAD -> chưa có -> upload 1.0.0
-Job B: HEAD -> chưa có -> upload 1.0.0
+Job A: HEAD -> absent -> upload 1.0.0
+Job B: HEAD -> absent -> upload 1.0.0
 ```
 
-Preflight `HEAD`/`GET` không an toàn tuyệt đối do **TOCTOU**: trạng thái có thể thay giữa bước kiểm tra và upload. Ngoài ra `HEAD` có thể bị 403/404 vì auth/proxy, hoặc file JAR chưa có trong khi POM đã có.
+Preflight `HEAD`/`GET` is not completely safe due to **TOCTOU**: state can change between the check and the upload. Furthermore, `HEAD` can return 403/404 due to auth/proxies, or the JAR might be absent while the POM is already present.
 
-Repository phải **từ chối ngay lúc ghi lại một release đã tồn tại**. CI lock và preflight là biện pháp hỗ trợ, không phải thay thế server policy. Không cấp CI publisher quyền admin để tự đổi repository sang Allow redeploy khi upload bị từ chối.
+The repository must **reject overwriting an existing release right at write time**. CI locks and preflights are supporting measures, not substitutes for server policy. Never grant CI publishers admin rights to temporarily switch a repository to Allow redeploy when an upload is rejected.
 
-## 6. Maven Deploy Plugin và các vòng đời
+## 6. Maven Deploy Plugin and Lifecycles
 
-Phân biệt:
+Distinguish:
 
-| Lệnh | Ý nghĩa |
+| Command | Meaning |
 | --- | --- |
-| `mvn clean verify` | Compile/tests/verify, chưa publish |
-| `mvn install` | Cài artifact vào **local repository** |
-| `mvn deploy` | Chạy default lifecycle đến phase deploy, gồm các phases trước |
-| `mvn deploy:deploy` | Gọi trực tiếp goal upload, không tự chạy đầy đủ previous lifecycle |
-| `mvn deploy:deploy-file` | Upload file độc lập theo tọa độ |
-| `mvn release:prepare` | Chuẩn bị source versions/SCM tag |
-| `mvn release:perform` | Checkout tagged source, build/deploy theo release workflow |
+| `mvn clean verify` | Compile/tests/verify, no publishing |
+| `mvn install` | Install artifact into **local repository** |
+| `mvn deploy` | Run default lifecycle through deploy phase, including prior phases |
+| `mvn deploy:deploy` | Invoke upload goal directly without running prior lifecycle automatically |
+| `mvn deploy:deploy-file` | Upload a standalone file by coordinates |
+| `mvn release:prepare` | Prepare source versions/SCM tag |
+| `mvn release:perform` | Check out tagged source, build/deploy per release workflow |
 
-**Maven Deploy Plugin là công cụ upload**, không phải nơi quyết định release immutable. Nếu target cho phép redeploy, Maven Deploy Plugin không bảo vệ bạn khỏi việc thay version cũ.
+**Maven Deploy Plugin is an upload tool**, not what enforces release immutability. If the target allows redeploys, Maven Deploy Plugin will not stop you from replacing an old version.
 
-### 6.1. distributionManagement
+### 6.1. `distributionManagement`
 
-Một POM production có thể chứa:
+A production POM may contain:
 
 ```xml
 <distributionManagement>
@@ -185,21 +185,21 @@ Một POM production có thể chứa:
 </distributionManagement>
 ```
 
-Đây là **snippet minh họa**; `example.invalid` không hoạt động. Với hệ thống thật, cấu hình `<server><id>` tương ứng trong Maven `settings.xml` hoặc CI secret manager. Không đưa mật khẩu/token vào source POM/log.
+This is an **illustrative snippet**; `example.invalid` does not work. For real systems, configure matching `<server><id>` entries in Maven `settings.xml` or a CI secret manager. Never put passwords/tokens into source POMs/logs.
 
-Maven Deploy Plugin 3.x hỗ trợ `-DaltDeploymentRepository=id::url` nhưng đó không phải đường bypass release policy. Cũng không được upload cùng GAV khác bytes sang một repository khác để né Disable redeploy: consumers dùng mirrors khác nhau sẽ có cùng version nhưng khác nội dung.
+Maven Deploy Plugin 3.x supports `-DaltDeploymentRepository=id::url`, yet that is not a way to bypass release policy. Nor may you upload different bytes under the same GAV to a second repository to circumvent Disable redeploy: consumers using different mirrors would get different contents for the same version.
 
-### 6.2. install không phải deploy
+### 6.2. `install` Is Not `deploy`
 
-`mvn install` ghi vào `~/.m2/repository` hoặc local repository được cấu hình. Local repository có thể được Maven sử dụng làm cache hoặc nơi lưu artifacts vừa build; **nó không bảo đảm release immutability giống public repository**.
+`mvn install` writes to `~/.m2/repository` or the configured local repository. The local repository serves as Maven's cache or storage for locally built artifacts; **it does not enforce release immutability like a public repository**.
 
-`mvn -U` hoặc xóa local cache chỉ ảnh hưởng resolution/caching, không tạo quyền overwrite ở hosted remote. Đừng cố “fix” server redeploy denial bằng cách dọn `~/.m2`.
+Running `mvn -U` or deleting local caches only affects resolution/caching; it does not grant overwrite rights on a hosted remote. Never try to "fix" a server redeploy denial by clearing `~/.m2`.
 
-## 7. Maven Release Plugin, tag và staged publication
+## 7. Maven Release Plugin, Tags, and Staged Publication
 
-Maven Release Plugin hỗ trợ hai bước:
-1. `release:prepare` kiểm tra working copy/versions và các điều kiện release, đổi source POM từ SNAPSHOT sang release version, chạy test, commit/tag SCM và chuyển development sang version tiếp theo.
-2. `release:perform` checkout source theo SCM tag/release descriptor rồi build và deploy.
+Maven Release Plugin supports two steps:
+1. `release:prepare` checks working copy/versions and release conditions, converts source POMs from SNAPSHOT to release version, runs tests, commits/tags SCM, and bumps development to the next version.
+2. `release:perform` checks out source from the SCM tag/release descriptor, then builds and deploys.
 
 ```text
 1.0.0-SNAPSHOT
@@ -220,11 +220,11 @@ release:perform
 release 1.0.0 immutable
 ```
 
-Những tên versions/tags này là **ví dụ**, không phải default bắt buộc cho mọi project. Release Plugin cần SCM configuration hợp lệ. **release:rollback không hoàn tác một component đã public trên Central**; nó xử lý những thay đổi preparation được hỗ trợ, không sửa published artifacts.
+These version/tag names are **examples**, not mandatory defaults for every project. Release Plugin requires valid SCM configuration. **`release:rollback` does not undo a component already public on Central**; it handles supported preparation changes, not published artifacts.
 
-### 7.1. Staging trước final publish
+### 7.1. Staging Before Final Publish
 
-Một quy trình an toàn:
+A safe workflow:
 
 ```text
 tag -> build -> tests -> staging
@@ -240,15 +240,15 @@ tag -> build -> tests -> staging
                immutable releases repository
 ```
 
-Nếu lỗi khi component **chưa public**, dùng chức năng drop/retry staging của provider. Sau final-publication, mọi sửa code/POM phải đi qua **version mới**. Tránh rebuild bytes khác sau khi reviewer đã approve một staged artifact; nếu bắt buộc rebuild, kiểm tra checksum/provenance và reproducibility.
+If an error occurs while the component is **not yet public**, use the provider's drop/retry staging feature. After final publication, any code/POM fix must go through a **new version**. Avoid rebuilding different bytes after reviewers have approved a staged artifact; if a rebuild is unavoidable, verify checksums/provenance and reproducibility.
 
-## 8. Lab Java 17: mô phỏng từ chối thay release
+## 8. Java 17 Lab: Simulating Rejection of Release Replacement
 
-**An toàn:** lab này không dùng Maven Central/Nexus credentials, không cấu hình remote deployment và **không gọi `mvn deploy`**. Ta build Maven JAR và dùng một class Java để copy file tới thư mục **`sandbox-repository`** với `StandardOpenOption.CREATE_NEW`. Lần đầu tạo thành công, lần hai cùng version bị từ chối.
+**Safe:** this lab uses no Maven Central/Nexus credentials, configures no remote deployment, and **never invokes `mvn deploy`**. We build a Maven JAR and use a Java class to copy the file to a **`sandbox-repository`** directory with `StandardOpenOption.CREATE_NEW`. The first write succeeds; a second write at the same version is rejected.
 
-Đây là **mô phỏng một-file no-overwrite**, không phải Maven repository manager: không tự sinh published POM, checksums, signatures, metadata hoặc atomic publication nhiều files. Production phải dùng repository server policy.
+This is a **single-file no-overwrite simulation**, not a Maven repository manager: it does not generate published POMs, checksums, signatures, metadata, or atomic multi-file publication. Production must use repository server policies.
 
-### 8.1. Cây file
+### 8.1. File Tree
 
 ```text
 release-guard-lab/
@@ -260,10 +260,10 @@ release-guard-lab/
 │   │   └── NoOverwritePublisher.java
 │   └── test/java/dev/training/release/
 │       └── PriceCalculatorTest.java
-└── sandbox-repository/  (tạo sau khi chạy demo)
+└── sandbox-repository/  (created after running the demo)
 ```
 
-Chuẩn bị Linux/macOS:
+Linux/macOS setup:
 
 ```bash
 mkdir -p release-guard-lab/src/main/java/dev/training/release
@@ -279,11 +279,11 @@ New-Item -ItemType Directory -Force -Path "release-guard-lab/src/test/java/dev/t
 Set-Location release-guard-lab
 ```
 
-Từ đây mọi lệnh chạy ở root `release-guard-lab`. Cần JDK 17+, Maven 3.9.x, có thể lấy JUnit/plugins từ Maven Central/mirror nếu local cache chưa có.
+From here, run all commands at the `release-guard-lab` root. Requires JDK 17+, Maven 3.9.x, and access to fetch JUnit/plugins from Maven Central/mirror if not cached locally.
 
-### 8.2. POM hoàn chỉnh
+### 8.2. Complete POM
 
-Tệp `pom.xml`:
+File `pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -340,11 +340,11 @@ Tệp `pom.xml`:
 </project>
 ```
 
-POM **không có `<distributionManagement>`**, vì không cần remote target. Plugin versions được ghim để baseline rõ; `3.1.4` là một version đã phát hành của Deploy Plugin, **không khẳng định là mới nhất**. Goal deploy không được gọi trong lab.
+The POM **has no `<distributionManagement>`** because no remote target is needed. Plugin versions are pinned for a clear baseline; `3.1.4` is a released version of Deploy Plugin, **not claimed to be the latest**. The `deploy` goal is not invoked in the lab.
 
-### 8.3. PriceCalculator.java
+### 8.3. `PriceCalculator.java`
 
-Tệp `src/main/java/dev/training/release/PriceCalculator.java`:
+File `src/main/java/dev/training/release/PriceCalculator.java`:
 
 ```java
 package dev.training.release;
@@ -364,11 +364,11 @@ public final class PriceCalculator {
 }
 ```
 
-`Math.multiplyExact` bảo đảm lỗi overflow được phát hiện, thay vì âm thầm trả một số sai.
+`Math.multiplyExact` ensures overflows are caught rather than silently returning an incorrect value.
 
-### 8.4. App.java
+### 8.4. `App.java`
 
-Tệp `src/main/java/dev/training/release/App.java`:
+File `src/main/java/dev/training/release/App.java`:
 
 ```java
 package dev.training.release;
@@ -385,15 +385,15 @@ public final class App {
 }
 ```
 
-Stdout Java chính xác:
+Exact Java stdout:
 
 ```text
 total=375
 ```
 
-### 8.5. PriceCalculatorTest.java
+### 8.5. `PriceCalculatorTest.java`
 
-Tệp `src/test/java/dev/training/release/PriceCalculatorTest.java`:
+File `src/test/java/dev/training/release/PriceCalculatorTest.java`:
 
 ```java
 package dev.training.release;
@@ -424,11 +424,11 @@ class PriceCalculatorTest {
 }
 ```
 
-Ba JUnit Jupiter tests kiểm tra phép tính, input âm và overflow.
+Three JUnit Jupiter tests verify arithmetic, negative inputs, and overflow.
 
-### 8.6. NoOverwritePublisher.java
+### 8.6. `NoOverwritePublisher.java`
 
-Tệp `src/main/java/dev/training/release/NoOverwritePublisher.java`:
+File `src/main/java/dev/training/release/NoOverwritePublisher.java`:
 
 ```java
 package dev.training.release;
@@ -485,16 +485,16 @@ public final class NoOverwritePublisher {
 }
 ```
 
-Phân tích:
-- `FILE_PATH` cố định theo tọa độ của lab.
-- `CREATE_NEW` chỉ tạo file khi target chưa có, không dùng `REPLACE_EXISTING`.
-- Không cần `Files.exists` trước; nếu dùng kiểm tra rồi ghi có thể bị race TOCTOU.
-- Lần thứ hai gặp `FileAlreadyExistsException`, in stderr và exit `3`.
-- Copy JAR được thực hiện qua `InputStream.transferTo` của JDK.
+Analysis:
+- `FILE_PATH` is fixed to the lab's coordinates.
+- `CREATE_NEW` creates the file only when the target does not exist, avoiding `REPLACE_EXISTING`.
+- No `Files.exists` check beforehand; checking then writing would invite a TOCTOU race.
+- The second run hits `FileAlreadyExistsException`, prints to stderr, and exits with `3`.
+- Copying the JAR uses JDK's `InputStream.transferTo`.
 
-**Giới hạn:** nếu process bị kill giữa khi copy, file local có thể chưa đủ bytes. Demo không có transaction hay temporary-file promotion; không xử lý symlink trust và không đủ để làm Maven component store. Nó chỉ giải thích chính sách no-overwrite trên một file path.
+**Limitation:** if the process is killed mid-copy, the local file may be incomplete. The demo lacks transactions or temporary-file promotion, does not handle symlink trust, and is not sufficient as a Maven component store. It merely illustrates a no-overwrite policy on a single file path.
 
-### 8.7. Build baseline
+### 8.7. Baseline Build
 
 ```bash
 mvn -version
@@ -502,69 +502,69 @@ mvn -B -ntp clean verify
 java -cp target/classes dev.training.release.App
 ```
 
-Sau build thành công, JAR ở `target/release-guard-lab-1.0.0.jar`. Surefire dự kiến chạy 3 tests:
+After a successful build, the JAR is at `target/release-guard-lab-1.0.0.jar`. Surefire is expected to run 3 tests:
 
 ```text
 Tests run: 3, Failures: 0, Errors: 0, Skipped: 0
 ```
 
-Đây là thống kê, không phải toàn bộ Maven log. `java -cp` in chính xác:
+This is a summary, not the full Maven log. `java -cp` prints exactly:
 
 ```text
 total=375
 ```
 
-Không dùng `java -jar` vì manifest không có Main-Class; `-cp target/classes` là đúng với lab.
+Do not use `java -jar` since the manifest has no `Main-Class`; `-cp target/classes` is appropriate for the lab.
 
-### 8.8. Publish giả lần thứ nhất
+### 8.8. First Simulated Publish
 
-Khi `sandbox-repository` chưa chứa file tương ứng:
+When `sandbox-repository` does not yet contain the file:
 
 ```bash
 java -cp target/classes dev.training.release.NoOverwritePublisher target/release-guard-lab-1.0.0.jar sandbox-repository
 ```
 
-Stdout chính xác:
+Exact stdout:
 
 ```text
 PUBLISHED dev.training.release:release-guard-lab:1.0.0
 ```
 
-File được tạo tại:
+File created at:
 
 ```text
 sandbox-repository/dev/training/release/release-guard-lab/1.0.0/release-guard-lab-1.0.0.jar
 ```
 
-Đây **chỉ là sandbox local**, không phải một Maven remote repository được publish đầy đủ.
+This is **only a local sandbox**, not a fully published Maven remote repository.
 
-### 8.9. Publish giả lần thứ hai
+### 8.9. Second Simulated Publish
 
-**Không xóa sandbox giữa hai lần.** Chạy lại cùng command:
+**Do not delete the sandbox between runs.** Run the exact same command again:
 
 ```bash
 java -cp target/classes dev.training.release.NoOverwritePublisher target/release-guard-lab-1.0.0.jar sandbox-repository
 ```
 
-Stderr chính xác:
+Exact stderr:
 
 ```text
 REJECTED dev.training.release:release-guard-lab:1.0.0: already published
 ```
 
-Exit code **3**, có chủ đích. Trong PowerShell có thể đọc `$LASTEXITCODE`, trong Bash dùng `echo $?` ngay sau lệnh. Nếu lần đầu đã báo REJECTED thì sandbox có file từ thí nghiệm trước; không ghi đè, dùng một sandbox mới khi muốn chạy lại.
+Exit code **3**, intentionally. In PowerShell inspect `$LASTEXITCODE`; in Bash run `echo $?` immediately after the command. If the first attempt already reported `REJECTED`, the sandbox held a file from a prior experiment; do not overwrite—use a fresh sandbox to rerun.
 
-### 8.10. Thay code nhưng không nâng version
+### 8.10. Changing Code Without Bumping Version
 
-Thử sửa phép tính hoặc lời in trong Java source, build lại bằng `mvn clean verify` nhưng **giữ POM version 1.0.0**. Publisher vẫn từ chối target `.../1.0.0/...jar` đã tồn tại. Đây là hành vi mong muốn, dù nội dung JAR mới khác hay giống bytes cũ.
+Try modifying the calculation or printed text in the Java source, rebuild with `mvn clean verify`, yet **keep POM version `1.0.0`**. The publisher still rejects the existing target `.../1.0.0/...jar`. This is the desired behavior, whether the new JAR's bytes differ from or match the old bytes.
 
-**Maven clean xóa `target` nhưng không xóa `sandbox-repository`** bên cạnh `src`; điều này giúp thấy version đã “công bố” vẫn được giữ sau rebuild.
+**`mvn clean` deletes `target` without touching `sandbox-repository`** next to `src`, showing that the "published" version remains preserved across rebuilds.
 
-### 8.11. Phiên bản mới mới là cách sửa
+### 8.11. A New Version Is the Only Proper Fix
 
-Trong release process thật, nâng version `1.0.0` thành `1.0.1` (nếu phù hợp policy), build/test lại, đưa artifacts vào `.../1.0.1/` và publish qua server no-redeploy. **Không dùng nguyên class demo hard-coded 1.0.0 để xuất bản 1.0.1**; nó không phải Maven Deploy Plugin thay thế.
+In a real release process, bump version `1.0.0` to `1.0.1` (if allowed by policy), rebuild/retest, place artifacts under `.../1.0.1/`, and publish via a no-redeploy server. **Do not use the demo class with hardcoded `1.0.0` to publish `1.0.1`**; it is not a replacement for Maven Deploy Plugin.
 
-### 8.12. So checksum trong sandbox
+### 8.12. Comparing Checksums in the Sandbox
 
 Linux/macOS:
 
@@ -580,45 +580,45 @@ Get-FileHash -Algorithm SHA256 -Path "target/release-guard-lab-1.0.0.jar"
 Get-FileHash -Algorithm SHA256 -Path "sandbox-repository/dev/training/release/release-guard-lab/1.0.0/release-guard-lab-1.0.0.jar"
 ```
 
-Nếu JAR source chưa được build lại từ khi copy, hash phải giống. Không đưa một giá trị checksum giả vì bytes phụ thuộc build thực tế. Checksums giúp so nội dung, không cấp quyền overwrite.
+If the source JAR has not been rebuilt since copying, the hashes must match. Do not invent a sample checksum value since bytes depend on the actual build. Checksums compare contents; they do not grant overwrite permission.
 
 ```gitignore
 /target/
 /sandbox-repository/
 ```
 
-Đây là một mẫu `.gitignore` cho lab, giúp không commit generated outputs.
+This is a sample `.gitignore` for the lab to avoid committing generated outputs.
 
-## 9. Khi deployment lỗi: không retry mù
+## 9. When Deployment Fails: Do Not Blindly Retry
 
-Remote upload thường gồm nhiều files: JAR, POM, metadata, checksums, signatures, classified artifacts. Client có thể timeout **sau khi server đã nhận một số file**. Không thể suy ra upload chưa xảy ra chỉ vì Maven báo lỗi.
+Remote uploads typically consist of multiple files: JAR, POM, metadata, checksums, signatures, and classified artifacts. The client can time out **after the server has already received some files**. Never infer that an upload did not occur simply because Maven reported an error.
 
-Quy trình:
-1. Giữ build logs/checksums.
-2. Xác nhận repository ID và GAV.
-3. Kiểm tra component state qua API/UI được cấp quyền.
-4. Phân biệt staging chưa publish với final published.
-5. Kiểm tra JAR/POM/classifiers nào đã được nhận.
-6. Với staged deployment, xử lý drop/retry theo provider docs.
-7. Với release đã published, không overwrite; nếu có lỗi, version mới hoặc provider-approved incident workflow.
-8. Không đổi repository URL hoặc xóa cache để bypass no-redeploy.
+Procedure:
+1. Preserve build logs/checksums.
+2. Confirm repository ID and GAV.
+3. Inspect component state via an authorized API/UI.
+4. Distinguish unpublished staging from final published state.
+5. Check which JAR/POM/classifiers were received.
+6. For staged deployments, drop/retry per provider docs.
+7. For already published releases, do not overwrite; if buggy, use a new version or a provider-approved incident workflow.
+8. Never switch repository URLs or wipe caches to bypass no-redeploy.
 
-| Triệu chứng | Có thể do | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| "Redeploy not allowed" | GAV/component đã tồn tại | Dừng; không upload lại |
-| `401` | Auth không hợp lệ | Kiểm tra server ID/CI secret |
-| `403` | Thiếu quyền hoặc policy | Đọc response, không tự cấp admin |
-| `400` | Validation/POM/signature/policy | Sửa staging nếu chưa published |
-| `409` | Component conflict | Tra trạng thái version |
-| HTTP `429`/`5xx` hoặc timeout | Rate limit/server, upload không rõ kết quả | Tra state trước retry |
-| Repo releases từ chối SNAPSHOT | Sai repository/policy | Dùng snapshot repository |
-| Releases bị gửi vào snapshots repo | distributionManagement sai | Sửa endpoint trước public release |
+| "Redeploy not allowed" | GAV/component already exists | Stop; do not re-upload |
+| `401` | Invalid auth | Check server ID/CI secret |
+| `403` | Missing permissions or policy | Read response; never grant admin blindly |
+| `400` | Validation/POM/signature/policy | Fix staging if not yet published |
+| `409` | Component conflict | Query version state |
+| HTTP `429`/`5xx` or timeout | Rate limit/server, upload outcome unclear | Query state before retrying |
+| Releases repo rejects SNAPSHOT | Wrong repository/policy | Use snapshot repository |
+| Releases sent to snapshots repo | Wrong `distributionManagement` | Fix endpoint before public release |
 
-**HTTP code không cố định giữa mọi repository providers.** Đừng lập luận rằng mọi `409` đều đồng nghĩa một release hoàn chỉnh đã xuất bản, hoặc mọi `403` đều do password sai.
+**HTTP status codes are not uniform across all repository providers.** Do not assume every `409` means a complete release was published, or every `403` means a wrong password.
 
-## 10. Multi-module reactor: phát hành từng phần
+## 10. Multi-Module Reactor: Partial Publishing
 
-Một reactor:
+A reactor:
 
 ```text
 parent (pom)
@@ -627,11 +627,11 @@ service (jar -> core)
 app (jar -> service)
 ```
 
-Nếu `mvn deploy` tuần tự, `core`/`service` có thể đã deploy trước khi `app` fail tests. Khi đó repository chứa một phần artifacts còn whole-reactor release chưa đạt. Chính sách immutable vẫn bảo vệ các artifact đã được công bố; nó không khiến quá trình publish của reactor trở thành một giao dịch all-or-nothing.
+If `mvn deploy` runs sequentially, `core`/`service` may already deploy before `app` fails tests. The repository then holds partial artifacts while the whole-reactor release failed. Immutability still protects published artifacts; it does not make reactor publishing an all-or-nothing transaction.
 
-### 10.1. deployAtEnd
+### 10.1. `deployAtEnd`
 
-Maven Deploy Plugin có tham số `deployAtEnd`:
+Maven Deploy Plugin has the `deployAtEnd` parameter:
 
 ```xml
 <plugin>
@@ -644,48 +644,48 @@ Maven Deploy Plugin có tham số `deployAtEnd`:
 </plugin>
 ```
 
-**Đây là snippet cho một dự án multi-module thực tế, không cần thêm vào POM lab.** Nó có thể trì hoãn upload để giảm rủi ro publish trước khi module khác fail. Tuy nhiên:
-- Một batch upload có thể fail giữa chừng.
-- Files/repositories đã nhận không được rollback tự động.
-- Một module không bind deploy đứng sau vẫn có thể fail sau batch.
-- Project nào có `deployAtEnd=false` có thể deploy ngay.
-- External approvals/scan nằm ngoài invocation vẫn có thể chưa hoàn tất.
+**This snippet is for a real multi-module project; do not add it to the lab POM.** It can defer uploads to reduce the risk of publishing before another module fails. However:
+- A batch upload can still fail mid-way.
+- Already-received files/repositories are not automatically rolled back.
+- A downstream module with deploy skipped can still fail after the batch.
+- A module with `deployAtEnd=false` can deploy immediately.
+- External approvals/scans outside the invocation may still be incomplete.
 
-**deployAtEnd không phải atomic transaction.** Với whole-reactor release, dùng staging repository và promotion policy, kiểm thử toàn bộ module trước publication, so hashes/manifest và tổ chức approval.
+**`deployAtEnd` is not an atomic transaction.** For whole-reactor releases, use staging repositories and promotion policies, test all modules before publication, compare hashes/manifests, and enforce approvals.
 
-## 11. Khi phát hiện bug sau final publish
+## 11. When a Bug Is Found After Final Publish
 
-Đừng thay phiên bản cũ. Hướng xử lý:
-1. Xác định GAV và các consumer bị ảnh hưởng.
-2. Đánh giá bug, CVE, API compatibility hoặc POM metadata sai.
-3. Công bố advisory/release notes theo mức độ và chính sách.
-4. Sửa code/POM trên branch mới.
-5. Chọn version **chưa từng publish**.
-6. Chạy unit, integration, consumer tests và security checks.
-7. Tạo tag mới, build/scan/sign/publish version mới.
-8. Cập nhật BOMs, docs và hướng dẫn nâng cấp.
-9. Theo dõi adoption và xử lý sản phẩm đang dùng version cũ.
-10. Nếu cần “rollback”, chuyển ứng dụng sang một version trước đã kiểm chứng, **không ghi đè artifact đã công bố**.
+Never replace the old version. Steps to take:
+1. Identify the affected GAV and consumers.
+2. Assess the bug, CVE, API compatibility, or bad POM metadata.
+3. Publish an advisory/release notes matching severity and policy.
+4. Fix code/POM on a new branch.
+5. Pick a **never-published** version.
+6. Run unit, integration, consumer tests, and security checks.
+7. Create a new tag, build/scan/sign/publish the new version.
+8. Update BOMs, docs, and upgrade guides.
+9. Track adoption and address products still using the old version.
+10. If a "rollback" is needed, revert applications to an earlier verified version—**never overwrite the published artifact**.
 
-Maven Central không cho chỉnh sửa bản public như một hành động thông thường. Nếu cần takedown/quarantine vì rủi ro nghiêm trọng, chỉ dùng cơ chế được repository provider và security/legal team cho phép.
+Maven Central does not allow editing public releases as a routine action. If takedown/quarantine is required due to severe risk, use only mechanisms authorized by the repository provider and security/legal teams.
 
-### 11.1. Những cách làm cần tránh
+### 11.1. Practices to Avoid
 
-- Rebuild `1.0.0` rồi upload đè.
-- Đổi POM `1.0.0` để chữa dependency mà giữ binary.
-- Dùng `mvn -U` hoặc xóa `~/.m2` như thể đó là quyền redeploy.
-- Đổi Git tag `v1.0.0` sang commit khác sau publish.
-- Bật Allow redeploy tạm thời trên releases repository.
-- Đăng một JAR khác cùng GAV ở repository thứ hai.
-- Bỏ tests/quality gates để đưa hotfix ra nhanh.
-- Xóa trực tiếp object/blob storage để lách policy.
-- Xem `release:rollback` là công cụ xóa published component.
+- Rebuilding `1.0.0` and overwriting it.
+- Editing POM `1.0.0` to fix a dependency while keeping the binary.
+- Using `mvn -U` or deleting `~/.m2` as if that granted redeploy rights.
+- Moving Git tag `v1.0.0` to another commit after publishing.
+- Temporarily enabling Allow redeploy on the releases repository.
+- Publishing a different JAR with the same GAV on a second repository.
+- Skipping tests/quality gates to rush a hotfix out.
+- Deleting objects directly from blob/object storage to bypass policy.
+- Treating `release:rollback` as a tool to delete published components.
 
-Mỗi việc trên gây mất tính nhất quán, provenance hoặc gây nhầm lẫn consumers.
+Each of these breaks consistency, provenance, or confuses consumers.
 
-## 12. CI release checklist
+## 12. CI Release Checklist
 
-Một pipeline có thể theo thứ tự:
+A pipeline may follow this order:
 
 ```text
 Source tag + unique GAV
@@ -707,117 +707,117 @@ Immutable server-side releases repository
 Consumer smoke test + audit record
 ```
 
-Danh sách cần đối chiếu:
-- [ ] Version release là version mới, chưa public.
-- [ ] Git tag/commit không bị rewrite.
-- [ ] Maven/JDK/build-plugin versions được ghim.
-- [ ] Không dùng SNAPSHOT/dynamic dependency trái release policy.
-- [ ] Tests và quality gates chạy trên đúng commit.
-- [ ] JAR, POM, classifiers, sources/Javadocs, checksums/signatures nhất quán.
-- [ ] Staging chưa public có thể được drop/retry theo provider docs.
-- [ ] Release repository dùng **no redeploy**; publisher không thể tự hạ policy.
-- [ ] CI preflight có bổ trợ nhưng không là hàng rào duy nhất.
-- [ ] Concurrency protection ngăn hai job cùng publish GAV.
-- [ ] Approval chỉ cho artifacts đã kiểm thử.
-- [ ] Multi-module deploy không được nhầm là atomic.
-- [ ] Timeout được điều tra thay vì retry mù.
-- [ ] Logs không lộ credentials.
-- [ ] Release manifest lưu GAV, source tag, hash và build run ID.
-- [ ] Consumer smoke test resolve đúng published POM/JAR.
-- [ ] Có quy trình remediate bằng **version mới** thay vì overwrite.
+Checklist items to verify:
+- [ ] Release version is new and unpublished.
+- [ ] Git tag/commit is never rewritten.
+- [ ] Maven/JDK/build-plugin versions are pinned.
+- [ ] No SNAPSHOT/dynamic dependencies violating release policy.
+- [ ] Tests and quality gates run on the exact commit.
+- [ ] JAR, POM, classifiers, sources/Javadocs, checksums/signatures are consistent.
+- [ ] Unpublished staging can be dropped/retried per provider docs.
+- [ ] Release repository enforces **no redeploy**; publishers cannot downgrade the policy.
+- [ ] CI preflight supplements, rather than replaces, server enforcement.
+- [ ] Concurrency protection stops two jobs from publishing the same GAV.
+- [ ] Approval covers only tested artifacts.
+- [ ] Multi-module deploy is not assumed to be atomic.
+- [ ] Timeouts are investigated instead of blindly retried.
+- [ ] Logs do not expose credentials.
+- [ ] Release manifest records GAV, source tag, hashes, and build run ID.
+- [ ] Consumer smoke test resolves the published POM/JAR cleanly.
+- [ ] Remediation process uses a **new version** instead of overwriting.
 
-## 13. Câu hỏi ôn tập và đáp án
+## 13. Review Questions and Answers
 
-**Câu 1.** Release immutability là gì?
+**Question 1.** What is release immutability?
 
-**Đáp án:** Sau khi công bố, cùng GAV phải tiếp tục đại diện cho cùng release artifact/files; không thay bytes/metadata bằng bản khác.
+**Answer:** Once published, the same GAV must continue to represent the exact same release artifact/files; bytes/metadata cannot be replaced with another build.
 
-**Câu 2.** Maven Central có cho thay `1.0.0.jar` đã public không?
+**Question 2.** Does Maven Central allow replacing an already public `1.0.0.jar`?
 
-**Đáp án:** Không. Phát hành version mới khi có bug.
+**Answer:** No. Publish a new version when a bug occurs.
 
-**Câu 3.** GAV viết tắt ba thành phần gì?
+**Question 3.** What three components does GAV stand for?
 
-**Đáp án:** groupId, artifactId, version.
+**Answer:** `groupId`, `artifactId`, `version`.
 
-**Câu 4.** POM có cần giữ bất biến không?
+**Question 4.** Must the POM also stay immutable?
 
-**Đáp án:** Có. Nó điều khiển dependency graph của consumer.
+**Answer:** Yes. It governs the consumer's dependency graph.
 
-**Câu 5.** Vì sao snapshot khác release?
+**Question 5.** How do snapshots differ from releases?
 
-**Đáp án:** Snapshot có metadata trỏ tới các timestamped builds mới theo development policy; release version cần cố định.
+**Answer:** Snapshots have metadata pointing to newer timestamped builds per development policy; release versions must remain fixed.
 
-**Câu 6.** Nexus policy nào chặn redeploy?
+**Question 6.** Which Nexus policy blocks redeploys?
 
-**Đáp án:** Disable redeploy.
+**Answer:** Disable redeploy.
 
-**Câu 7.** Preflight HEAD đủ chống overwrite chưa?
+**Question 7.** Is a preflight `HEAD` check enough to prevent overwrites?
 
-**Đáp án:** Chưa. Có race TOCTOU và có thể bypass; cần server enforcement.
+**Answer:** No. It suffers from TOCTOU races and can be bypassed; server enforcement is required.
 
-**Câu 8.** `mvn install` có publish remote không?
+**Question 8.** Does `mvn install` publish remotely?
 
-**Đáp án:** Không; nó cài vào local Maven repository.
+**Answer:** No; it installs into the local Maven repository.
 
-**Câu 9.** `mvn deploy` có tự tạo immutability không?
+**Question 9.** Does `mvn deploy` automatically enforce immutability?
 
-**Đáp án:** Không, policy thuộc server.
+**Answer:** No, policy belongs on the server.
 
-**Câu 10.** `release:rollback` có undo release đã public Central không?
+**Question 10.** Does `release:rollback` undo a release already public on Central?
 
-**Đáp án:** Không.
+**Answer:** No.
 
-**Câu 11.** Lab `App.main` in chính xác gì?
+**Question 11.** What does the lab `App.main` print exactly?
 
-**Đáp án:** `total=375`.
+**Answer:** `total=375`.
 
-**Câu 12.** Lab có mấy unit tests?
+**Question 12.** How many unit tests are in the lab?
 
-**Đáp án:** Ba.
+**Answer:** Three.
 
-**Câu 13.** Publisher lab dùng option NIO gì?
+**Question 13.** Which NIO option does the lab publisher use?
 
-**Đáp án:** `CREATE_NEW`.
+**Answer:** `CREATE_NEW`.
 
-**Câu 14.** Lần publish demo đầu in gì?
+**Question 14.** What does the first demo publish print?
 
-**Đáp án:** `PUBLISHED dev.training.release:release-guard-lab:1.0.0`.
+**Answer:** `PUBLISHED dev.training.release:release-guard-lab:1.0.0`.
 
-**Câu 15.** Lần thứ hai in gì và exit code nào?
+**Question 15.** What does the second run print and with what exit code?
 
-**Đáp án:** `REJECTED dev.training.release:release-guard-lab:1.0.0: already published` trên stderr, exit `3`.
+**Answer:** `REJECTED dev.training.release:release-guard-lab:1.0.0: already published` on stderr, exit `3`.
 
-**Câu 16.** Publisher demo có tạo Maven POM và metadata repository thật không?
+**Question 16.** Does the demo publisher create real Maven POM and repository metadata?
 
-**Đáp án:** Không, chỉ copy một JAR vào sandbox.
+**Answer:** No, it only copies one JAR into the sandbox.
 
-**Câu 17.** Nếu upload timeout, có nên retry toàn bộ release ngay không?
+**Question 17.** If an upload times out, should you immediately retry the whole release?
 
-**Đáp án:** Không, phải kiểm tra component state/staging/files đã nhận.
+**Answer:** No, inspect component state/staging/received files first.
 
-**Câu 18.** `deployAtEnd=true` bảo đảm không partial deploy không?
+**Question 18.** Does `deployAtEnd=true` guarantee no partial deploy?
 
-**Đáp án:** Không. Nó trì hoãn deploy nhưng không transactional.
+**Answer:** No. It defers deploy, yet is not transactional.
 
-**Câu 19.** Hai repositories cùng GAV nhưng khác bytes gây vấn đề gì?
+**Question 19.** What problem occurs if two repositories hold the same GAV with different bytes?
 
-**Đáp án:** Consumer có thể nhận behavior khác dưới cùng version tùy mirror, phá reproducibility.
+**Answer:** Consumers can receive different behavior under the same version depending on mirror, breaking reproducibility.
 
-**Câu 20.** Có được thay GAV cũ khi phát hiện CVE không?
+**Question 20.** Can an old GAV be replaced when a CVE is discovered?
 
-**Đáp án:** Không. Tạo advisory và phiên bản mới, dùng provider-approved incident process khi cần.
+**Answer:** No. Issue an advisory and a new version, using a provider-approved incident process when needed.
 
-## 14. Nguồn chính thức
+## 14. Official Sources
 
-- [Sonatype Central — Can I change a component?](https://central.sonatype.org/faq/can-i-change-a-component/): bản release đã công bố không sửa/xóa, bugfix phải phát hành version mới.
-- [Apache Maven — Uploading Artifacts to Central](https://maven.apache.org/repository/guide-central-repository-upload): release requirements và tính bất biến.
+- [Sonatype Central — Can I change a component?](https://central.sonatype.org/faq/can-i-change-a-component/): published releases cannot be edited/deleted; bugfixes must publish a new version.
+- [Apache Maven — Uploading Artifacts to Central](https://maven.apache.org/repository/guide-central-repository-upload): release requirements and immutability.
 - [Nexus Repository — Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html): Disable redeploy / Allow redeploy / Read-only.
-- [Apache Maven Deploy Plugin — Usage](https://maven.apache.org/plugins/maven-deploy-plugin/usage.html): deploy lifecycle, distributionManagement, deploy-file.
-- [Apache Maven Deploy Plugin — deploy:deploy](https://maven.apache.org/plugins/maven-deploy-plugin/deploy-mojo.html): deployAtEnd và các tùy chọn.
+- [Apache Maven Deploy Plugin — Usage](https://maven.apache.org/plugins/maven-deploy-plugin/usage.html): deploy lifecycle, `distributionManagement`, `deploy-file`.
+- [Apache Maven Deploy Plugin — deploy:deploy](https://maven.apache.org/plugins/maven-deploy-plugin/deploy-mojo.html): `deployAtEnd` and options.
 - [Apache Maven — Introduction to Repositories](https://maven.apache.org/guides/introduction/introduction-to-repositories): local/remote, snapshot/release.
 - [Apache Maven — Settings Reference](https://maven.apache.org/settings.html): credentials, mirrors, repository policies.
 - [Apache Maven — Release Plugin](https://maven.apache.org/components/maven-release/maven-release-plugin/): prepare/perform, SCM versions.
-- [Apache Maven — Releasing](https://maven.apache.org/guides/mini/guide-releasing.html): phát hành bằng Maven.
-- [Apache Maven Enforcer — Ban Dynamic Versions](https://maven.apache.org/enforcer/enforcer-rules/banDynamicVersions.html): chính sách dependency versions.
+- [Apache Maven — Releasing](https://maven.apache.org/guides/mini/guide-releasing.html): releasing with Maven.
+- [Apache Maven Enforcer — Ban Dynamic Versions](https://maven.apache.org/enforcer/enforcer-rules/banDynamicVersions.html): dependency version policy.
 - [Apache Maven — Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): verify/install/deploy phases.

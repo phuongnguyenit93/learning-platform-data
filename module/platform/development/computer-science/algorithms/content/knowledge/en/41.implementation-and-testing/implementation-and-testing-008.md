@@ -1,67 +1,67 @@
-# Kiểm thử trường hợp rỗng, nhỏ nhất, lớn nhất và phần tử trùng
+# Testing Empty, Minimum, Maximum, and Duplicate Cases
 
-## 1. Mục tiêu của kiểm thử biên
+## 1. Goal of Boundary Testing
 
-Một thuật toán có thể vượt hàng trăm dữ liệu ngẫu nhiên mà vẫn sai khi nhận **mảng rỗng**, **đúng một phần tử**, **giá trị bằng giới hạn kiểu số**, **độ dài chạm Nmax**, hoặc **nhiều phần tử có cùng khóa**. Đây là các điểm chuyển trạng thái của điều kiện vòng lặp, chỉ số mảng, phép so sánh và số lần xuất hiện.
+An algorithm can pass hundreds of random inputs and still fail on an **empty array**, a **single element**, **values at numeric-type limits**, **lengths hitting Nmax**, or **many elements sharing the same key**. These are the transition points for loop conditions, array indices, comparisons, and occurrence counts.
 
-**Boundary-value testing** tìm lỗi tại các ranh giới có khả năng thay đổi hành vi. **Equivalence partitioning** chia miền input thành nhóm có đặc điểm giống nhau; ta chọn vài đại diện rồi đặc biệt kiểm tra những giá trị ở sát mép. Hai kỹ thuật này cần phối hợp, chứ không chỉ ném thêm số random.
+**Boundary-value testing** hunts bugs at thresholds capable of altering behavior. **Equivalence partitioning** splits the input domain into groups sharing similar characteristics; we pick representatives and specifically test values right at the edges. Both techniques must work together rather than merely throwing in more random numbers.
 
-Bài sử dụng các thuật toán trên **mảng int đã sắp tăng không giảm** để minh họa:
+This lesson uses algorithms on **int arrays sorted in nondecreasing order** to illustrate:
 
-- `lowerBound(A,x)`: chỉ số đầu tiên có A[i]≥x; nếu không có trả n.
-- `upperBound(A,x)`: chỉ số đầu tiên có A[i]>x; nếu không có trả n.
-- `countEqual(A,x)`: số occurrence của x, bằng upperBound−lowerBound.
-- `uniqueSorted(A)`: các khóa phân biệt theo thứ tự tăng.
-- `intersectDistinct(A,B)`: giao tập khóa của hai mảng sorted, không lặp.
+- `lowerBound(A,x)`: first index with A[i]≥x; returns n if none exists.
+- `upperBound(A,x)`: first index with A[i]>x; returns n if none exists.
+- `countEqual(A,x)`: number of occurrences of x, equal to `upperBound−lowerBound`.
+- `uniqueSorted(A)`: distinct keys in ascending order.
+- `intersectDistinct(A,B)`: set intersection of two sorted arrays without duplicates.
 
-Các ví dụ Java 17 không cần thư viện ngoài JDK. Phần test dùng oracle khác thuật toán gốc, vét cạn dãy nhỏ, kiểm ngẫu nhiên bằng seed cố định, kiểm hợp đồng null/unsorted và stress n=200.000.
+The Java 17 examples require no libraries outside the JDK. The test suite uses an oracle from a different algorithm, exhaustive enumeration of small arrays, fixed-seed random tests, null/unsorted contract checks, and an n=200,000 stress test.
 
-## 2. Các trục biên phải tách biệt
+## 2. Boundary Axes Must Be Separated
 
-Có ít nhất bốn trục độc lập:
+There are at least four independent axes:
 
-**Rỗng:** số phần tử n=0. Mảng rỗng `new int[0]` hợp lệ có thể khác hoàn toàn `null`; không nên gộp hai loại khi thiết kế test.
+**Empty:** element count n=0. A valid empty array `new int[0]` can differ completely from `null`; never conflate the two in test design.
 
-**Kích thước nhỏ nhất:** thường n=1 hoặc n=2 nếu đề cấm rỗng; các điều kiện `i+1<n`, đoạn [0,n), điểm đầu và cuối có thể trở nên đặc biệt.
+**Minimum size:** typically n=1 or n=2 if empty is disallowed; conditions like `i+1<n`, range [0,n), first, and last become special.
 
-**Kích thước lớn nhất:** n=Nmax theo bài toán, có thể tạo áp lực độ phức tạp, bộ nhớ, stack và thời gian. Nmax không nhất thiết là 200.000 hay Integer.MAX_VALUE.
+**Maximum size:** n=Nmax per problem constraints, stressing complexity, memory, stack, and runtime. Nmax is not necessarily 200,000 or `Integer.MAX_VALUE`.
 
-**Giá trị và multiplicity:** `Integer.MIN_VALUE`/`Integer.MAX_VALUE` kiểm overflow so sánh; các giá trị âm, 0 và nhiều duplicate kiểm ngữ nghĩa set/bag và vòng lặp tiến con trỏ.
+**Values and multiplicity:** `Integer.MIN_VALUE`/`Integer.MAX_VALUE` test comparison overflow; negative values, 0, and heavy duplicates test set/bag semantics and pointer advancement.
 
-Một ca n=200.000 chỉ chứa 0 thử tải kích thước nhưng không thử value extremes. Một ca gồm hai khóa MIN/MAX thử value extremes nhưng không thử tải kích thước. Vì vậy cần cả hai.
+A case of n=200,000 filled with 0s tests scale without testing value extremes. A case holding two MIN/MAX keys tests value extremes without testing scale. You need both.
 
-## 3. Hợp đồng hợp lệ và không hợp lệ
+## 3. Valid and Invalid Contracts
 
-Trước khi kiểm bất kỳ output nào, mô tả input contract:
+Before asserting any output, specify the input contract:
 
-| Thuộc tính | Hợp đồng của ví dụ | Expected |
+| Property | Example Contract | Expected |
 |---|---|---|
-| Dữ liệu | Mảng int tăng không giảm | Duplicate hợp lệ |
-| Mảng rỗng | Hợp lệ | Bound 0; unique và giao trả [] |
-| Null | Không hợp lệ | NullPointerException |
-| Input unsorted | Vi phạm precondition | Validator riêng từ chối |
-| Tìm x không tồn tại | Hợp lệ | Trả vị trí chèn, không đọc A[n] |
-| Kiểu kết quả giao | Set distinct | Mỗi khóa chỉ một lần |
-| Side effect | Hàm không mutate input | Input sau gọi giống trước |
-| Index bound | Miền kết quả [0,n] | n có thể là đáp án |
-| Lỗi kiểm thử | AssertionError hoặc ngoại lệ kỳ vọng | Không in PASS khi test fail |
+| Data | Nondecreasing `int` array | Duplicates allowed |
+| Empty array | Valid | Bound 0; unique and intersection return [] |
+| Null | Invalid | `NullPointerException` |
+| Unsorted input | Precondition violation | Dedicated validator rejects |
+| Searching for absent x | Valid | Returns insertion point, never reads A[n] |
+| Intersection output type | Distinct set | Each shared key appears once |
+| Side effects | Function does not mutate input | Input after call matches before |
+| Index bounds | Result domain [0,n] | n can be a valid answer |
+| Test failure | `AssertionError` or expected exception | Never print PASS when a test fails |
 
-Một hàm binary search O(log n) có thể **giả định sortedness** để tránh phải kiểm toàn mảng O(n) trước mỗi lần tìm kiếm. Đối với input từ bên ngoài chưa tin cậy, dùng một bước `requireSorted` O(n) độc lập trước khi gọi nhiều truy vấn.
+An O(log n) binary search function may **assume sortedness** to avoid an O(n) scan on every lookup. For untrusted external inputs, call a standalone O(n) `requireSorted` step once before running queries.
 
-Với API khác, n=0 có thể không hợp lệ. Khi ấy test n=0 phải kiểm **đúng cách báo lỗi**, không tự ép mọi API chấp nhận rỗng.
+In other APIs, n=0 may be invalid. There, tests for n=0 must verify **proper error reporting** rather than forcing every API to accept empty inputs.
 
-## 4. Mảng rỗng, null và một phần tử
+## 4. Empty Arrays, Null, and Singletons
 
-Trong Java:
+In Java:
 
 ```java
-int[] empty = new int[0]; // độ dài 0
-int[] missing = null;     // không có mảng
+int[] empty = new int[0]; // length 0
+int[] missing = null;     // no array
 ```
 
-Một API trả tập giá trị có thể trả [] khi input empty, nhưng `min(empty)` cần một chính sách rõ vì không có giá trị min. Một API truy vấn graph không có đỉnh không thể cho phép start=0 là đỉnh hợp lệ.
+An API returning a collection of values can return [] on empty input, whereas `min(empty)` needs an explicit policy since no minimum exists. A graph query API cannot allow start=0 as a valid vertex on a zero-vertex graph.
 
-Đối với lower/upper bound, vòng while có điều kiện `lo<hi` và hi=n. Với n=0, điều kiện sai ngay, trả 0 an toàn. Với n=1 và A=[5]:
+For lower/upper bound, the `while` loop checks `lo<hi` with `hi=n`. When n=0, the condition is immediately false and returns 0 safely. For n=1 and A=[5]:
 
 | Target | Lower | Upper |
 |---:|---:|---:|
@@ -69,50 +69,50 @@ Một API trả tập giá trị có thể trả [] khi input empty, nhưng `min
 | 5 | 0 | 1 |
 | 6 | 1 | 1 |
 
-Nếu chỉ test n=1 với x=5, có thể bỏ lỗi khi query nằm bên trái hoặc bên phải giá trị duy nhất. Nếu chỉ test n=0, có thể bỏ lỗi điều kiện mid trên n=1. Cần cả hai.
+Testing n=1 only with x=5 misses bugs when queries fall left or right of the lone element. Testing only n=0 misses midpoint bugs on n=1. Both are needed.
 
-**Lỗi cơ bản cần phát hiện:**
+**Basic bug to catch:**
 
 ```java
-int first = a[0];         // lỗi nếu n=0
-int last = a[a.length-1]; // lỗi nếu n=0
+int first = a[0];         // fails if n=0
+int last = a[a.length-1]; // fails if n=0
 ```
 
-Phương án sửa phụ thuộc hợp đồng: trả tập rỗng, dùng Optional, hay ném ngoại lệ, không có một sentinel 0 đúng cho mọi loại bài.
+The right fix depends on the contract: return empty, use `Optional`, or throw an exception — no single sentinel 0 fits every problem.
 
-## 5. Biên chỉ số và đoạn nửa mở
+## 5. Index Boundaries and Half-Open Ranges
 
-Với dãy có n phần tử, truy cập từng phần tử có index từ 0 đến n−1. Còn đoạn nửa mở [l,r) có điều kiện **0≤l≤r≤n**:
+In an n-element array, element accesses span indices 0 through n−1. A half-open interval [l,r) satisfies **0≤l≤r≤n**:
 
-- [0,0), [n,n): đoạn rỗng hợp lệ.
-- [0,n): toàn bộ mảng.
-- [n−1,n): phần tử cuối nếu n>0.
-- [−1,0), [0,n+1), [3,2): không hợp lệ.
+- [0,0), [n,n): valid empty ranges.
+- [0,n): full array.
+- [n−1,n): last element when n>0.
+- [−1,0), [0,n+1), [3,2): invalid.
 
-Nếu một hàm trả **vị trí chèn** trong [0,n], kết quả n là hợp lệ nhưng không được dùng làm `A[n]`. Lỗi off-by-one thường phát sinh do nhầm [l,r] với [l,r) hoặc do viết `i<=n` trong vòng duyệt phần tử.
+When a function returns an **insertion point** in [0,n], n is valid as an insertion point yet must never index `A[n]`. Off-by-one bugs commonly stem from confusing [l,r] with [l,r) or writing `i<=n` in an element loop.
 
-Khi kiểm lời giải, so expected **chỉ số chính xác**; không chỉ kiểm vị trí trả về có giá trị bằng target, bởi lowerBound còn đòi **vị trí đầu tiên**.
+When checking solutions, assert **exact expected indices**; checking merely whether the value at the returned index equals target is insufficient because `lowerBound` requires **the first index**.
 
-## 6. Giá trị nhỏ nhất/lớn nhất và overflow
+## 6. Minimum/Maximum Values and Overflow
 
-Trong Java, int có giới hạn từ −2³¹ đến 2³¹−1. Nhiều comparator sai khi dùng phép trừ:
+In Java, `int` spans −2³¹ to 2³¹−1. Many comparators fail when subtracting:
 
 ```java
-int wrong = a - b;              // có thể overflow
+int wrong = a - b;              // can overflow
 int order = Integer.compare(a,b);
 ```
 
-Ví dụ a=Integer.MIN_VALUE, b=Integer.MAX_VALUE; phép trừ có thể tràn và sai dấu. Các test số nhỏ không phát hiện được.
+For example, `a=Integer.MIN_VALUE`, `b=Integer.MAX_VALUE`: subtraction overflows and flips sign. Small-number tests miss this.
 
-Tương tự, tránh midpoint `(lo+hi)/2` nếu lo+hi có thể vượt int:
+Similarly, avoid midpoint `(lo+hi)/2` where `lo+hi` can exceed `int`:
 
 ```java
 int mid = lo + (hi - lo) / 2;
 ```
 
-Với 0≤lo≤hi≤n, phép tính này không cộng trực tiếp hai chỉ số có độ lớn lớn.
+With 0≤lo≤hi≤n, this avoids adding two large indices directly.
 
-Nếu bài cần cộng nhiều int, chuyển sang long **trước khi cộng**, không phải sau:
+When summing multiple `int` values, widen to `long` **before adding**, not after:
 
 ```java
 long sum = 0L;
@@ -120,46 +120,46 @@ for (int value : a) sum += value;
 long pair = (long) a[0] + a[1];
 ```
 
-`long pair=a[0]+a[1]` vẫn tính phần cộng bằng int trước khi chuyển kiểu. Test ở giá trị cực trị có thể phân biệt hai trường hợp.
+`long pair=a[0]+a[1]` still adds in `int` before widening. Extreme-value tests expose this distinction.
 
-### 6.1. Hai cận lớn nhất độc lập
+### 6.1. Two Independent Upper Bounds
 
-**Kích thước lớn** tìm lỗi O(n²), OOM, stack overflow, dung lượng output. **Giá trị lớn** tìm lỗi tràn số và sentinel. Tạo cả ca dài toàn duplicate lẫn ca rất ngắn chứa MIN/MAX. Không thử cấp phát mảng vượt tài nguyên chỉ để chứng minh giới hạn hệ thống; test validation của Nmax ở lớp API riêng.
+**Large size** uncovers O(n²), OOM, stack overflow, and output-size issues. **Large values** uncover arithmetic overflow and sentinel collisions. Include both long duplicate-heavy arrays and tiny arrays containing MIN/MAX. Do not attempt to allocate arrays exceeding system resources merely to prove machine limits; test Nmax validation at the API boundary separately.
 
-## 7. Phần tử trùng: set, bag, stability và thứ tự
+## 7. Duplicates: Sets, Bags, Stability, and Order
 
-Một khóa có thể xuất hiện 0,1,2 hoặc nhiều lần. Tùy toán tử:
+A key can appear 0, 1, 2, or many times. Depending on the operator:
 
-- Set: [2,2,2] có một khóa distinct 2.
-- Multiset/bag: [2,2,2] có ba occurrence.
-- Binary search bất kỳ: với [1,2,2,2,5], chỉ số 1,2,3 đều là vị trí có giá trị 2; nhưng **lowerBound phải trả 1** và upperBound phải trả 4.
-- Sorting stability: nếu nhiều bản ghi cùng key nhưng payload/ID khác nhau, có thể cần giữ thứ tự gốc.
-- Inner join: hai occurrence trái và ba occurrence phải tạo **sáu cặp**; giao distinct chỉ ghi một khóa.
+- Set: [2,2,2] has one distinct key 2.
+- Multiset/bag: [2,2,2] has three occurrences.
+- Arbitrary binary search: in [1,2,2,2,5], indices 1, 2, 3 all hold 2; yet **`lowerBound` must return 1** and `upperBound` must return 4.
+- Sorting stability: when records share a key with distinct payloads/IDs, preserving original relative order may be required.
+- Inner join: two left occurrences and three right occurrences yield **six pairs**; distinct intersection emits the key once.
 
-Các nhóm test trùng điển hình:
+Representative duplicate test shapes:
 
 ```text
-[]                   rỗng
-[7]                  một phần tử
-[7,7]                hai giá trị bằng nhau
-[7,7,7,7]            tất cả bằng nhau
-[1,1,2,3]            duplicate ở đầu
-[1,2,3,3]            duplicate ở cuối
-[1,2,2,3,3,4]        nhiều nhóm trùng
-[MIN,MIN,0,MAX,MAX]  trùng ở cực trị int
+[]                   empty
+[7]                  single element
+[7,7]                two equal values
+[7,7,7,7]            all equal
+[1,1,2,3]            duplicates at start
+[1,2,3,3]            duplicates at end
+[1,2,2,3,3,4]        multiple duplicate groups
+[MIN,MIN,0,MAX,MAX]  duplicates at int extremes
 ```
 
-Một lỗi hai con trỏ là khi head bằng nhau mà không tăng chỉ số, gây vòng không dừng; lỗi khác là tăng một con trỏ nhưng vẫn ghi nhiều lần trái hợp đồng distinct.
+One classic two-pointer bug fails to advance an index on equal heads, causing an infinite loop; another advances one pointer yet emits duplicates violating a distinct contract.
 
-## 8. Binary search với lowerBound và upperBound
+## 8. Binary Search with `lowerBound` and `upperBound`
 
-Cho A tăng không giảm, định nghĩa:
+Given nondecreasing A:
 
-- lowerBound(A,x): i nhỏ nhất thỏa A[i]≥x hoặc n nếu không có.
-- upperBound(A,x): i nhỏ nhất thỏa A[i]>x hoặc n nếu không có.
-- countEqual(A,x)=upperBound−lowerBound.
+- `lowerBound(A,x)`: smallest i with A[i]≥x, or n if none.
+- `upperBound(A,x)`: smallest i with A[i]>x, or n if none.
+- `countEqual(A,x)=upperBound−lowerBound`.
 
-Pseudocode lowerBound:
+`lowerBound` pseudocode:
 
 ```text
 lo=0; hi=n
@@ -170,15 +170,15 @@ while lo<hi:
 return lo
 ```
 
-UpperBound đổi điều kiện thành `A[mid]<=x`. Đặc biệt, nếu tất cả các phần tử đều nhỏ hơn target, cả lower và upper sẽ trả n.
+`upperBound` changes the condition to `A[mid]<=x`. In particular, if all elements are smaller than target, both `lower` and `upper` return n.
 
-**Bất biến lowerBound:** mọi chỉ số j<lo có A[j]<x; mọi j≥hi có A[j]≥x. Khi A[mid]<x, toàn bộ prefix tới mid đều <x nên lo=mid+1 đúng. Nếu A[mid]≥x, toàn bộ suffix từ mid đều ≥x nên hi=mid đúng. Khoảng tìm kiếm thu hẹp mỗi lần; khi lo=hi ta nhận chỉ số đầu tiên ≥x.
+**`lowerBound` invariant:** every index j<lo has A[j]<x; every j≥hi has A[j]≥x. When A[mid]<x, the entire prefix through `mid` is <x so `lo=mid+1` holds. When A[mid]≥x, the entire suffix from `mid` onward is ≥x so `hi=mid` holds. The interval shrinks every step; at `lo=hi` we get the first index ≥x.
 
-**Complexity:** thời gian O(log(n+1)), bộ nhớ O(1). Hàm không tự kiểm sortedness O(n) trong mỗi query, vì làm thế phá cam kết O(log n).
+**Complexity:** time O(log(n+1)), space O(1). The function does not scan O(n) to verify sortedness on every query, as that would violate the O(log n) promise.
 
-### 8.1. Mẫu boundary cụ thể
+### 8.1. Concrete Boundary Matrix
 
-Với A=[1,2,2,2,5], test x=0,1,2,3,5,6:
+With A=[1,2,2,2,5], test x=0,1,2,3,5,6:
 
 | x | lower | upper | count |
 |---:|---:|---:|---:|
@@ -189,35 +189,35 @@ Với A=[1,2,2,2,5], test x=0,1,2,3,5,6:
 | 5 | 4 | 5 | 1 |
 | 6 | 5 | 5 | 0 |
 
-Nếu test chỉ dùng target đang tồn tại, bỏ qua 0,3,6 thì một số lỗi vị trí chèn có thể không bị bắt.
+Testing only targets present in the array while skipping 0, 3, 6 misses insertion-point bugs.
 
-## 9. Loại duplicate trong dãy đã sort
+## 9. Deduplicating a Sorted Sequence
 
-Vì các giá trị bằng nhau nằm cạnh nhau, hàm distinct có thể quét một lượt:
+Because equal values are adjacent, `distinct` runs in a single scan:
 
 ```text
 output=[]
 for value in A:
-    if output rỗng hoặc output.last!=value:
+    if output empty or output.last!=value:
         output.append(value)
 return output
 ```
 
-**Bất biến:** sau prefix A[0..i), output chứa đúng các giá trị phân biệt của prefix, theo thứ tự tăng và không lặp. Nếu giá trị tiếp theo bằng output cuối, bỏ là đúng; nếu khác, thêm một giá trị mới.
+**Invariant:** after prefix A[0..i), `output` contains the exact distinct values of the prefix in strictly increasing order without repeats. If the next value equals the last output value, skipping is right; otherwise, append a new distinct value.
 
-Thời gian O(n), bộ nhớ output O(d) với d là số khóa distinct. Empty cho []; singleton giữ nguyên; mọi giá trị giống nhau cho mảng một phần tử.
+Time O(n), output space O(d) where d is distinct key count. Empty yields []; singleton stays unchanged; all-equal yields a one-element array.
 
-Ba thuộc tính quan trọng:
+Three key properties:
 
 1. **Idempotence:** D(D(A))=D(A).
-2. **Conservation of values:** tập giá trị của D(A) bằng tập giá trị của A.
-3. **Strict order:** các phần tử liền nhau trong D(A) tăng nghiêm ngặt.
+2. **Conservation of values:** the value set of D(A) equals that of A.
+3. **Strict order:** adjacent elements in D(A) are strictly increasing.
 
-Nếu hàm có hợp đồng không sửa input, test phải clone trước khi gọi và đối chiếu lại sau.
+If the contract forbids mutating input, tests must clone beforehand and compare afterward.
 
-## 10. Giao distinct hai dãy sorted
+## 10. Distinct Intersection of Two Sorted Sequences
 
-Giữ con trỏ i trong A, j trong B. Khi A[i]<B[j], A[i] không thể có ở phần B chưa đọc vì mọi giá trị tiếp theo ≥B[j]; tiến i. Khi A[i]>B[j], tiến j. Khi bằng, đó là khóa chung: chỉ thêm nếu khác giá trị vừa xuất, rồi tiến cả i và j.
+Keep pointer i in A and j in B. When A[i]<B[j], A[i] cannot appear in the unread tail of B since all remaining values there are ≥B[j]; advance i. When A[i]>B[j], advance j. When equal, it is a shared key: append only if different from the last emitted value, then advance both i and j.
 
 ```text
 i=0; j=0; output=[]
@@ -225,74 +225,74 @@ while i<len(A) and j<len(B):
     if A[i]<B[j]: i++
     else if A[i]>B[j]: j++
     else:
-        if output rỗng hoặc output.last!=A[i]:
+        if output empty or output.last!=A[i]:
             output.append(A[i])
         i++;j++
 return output
 ```
 
-Vòng lặp luôn tăng một con trỏ, nên kết thúc sau O(n+m) bước. Output tối đa min(n,m) phần tử và sắp tăng nghiêm ngặt.
+Every iteration advances at least one pointer, terminating in O(n+m) steps. Output has at most min(n,m) elements in strictly increasing order.
 
-**Chứng minh đúng:** bất biến mọi khóa nhỏ hơn min(headA,headB) đã được quyết định đúng. Khi a<b, không có đối tác a phía B ở phần sau; khi bằng nhau, khóa nằm trong cả hai tập. Duplicate được kiểm bằng output cuối, nên xuất đúng một lần.
+**Correctness proof:** invariant: every key smaller than `min(headA,headB)` has been decided accurately. When a<b, no match for `a` exists further in B; when equal, the key belongs to both sets. Duplicate suppression checks the last output element, emitting each shared key once.
 
-**Cảnh báo:** đây là giao theo **set semantics**. Với INTERSECT ALL, số lần xuất khóa x là min(countA(x),countB(x)), không phải một.
+**Warning:** this is intersection under **set semantics**. For `INTERSECT ALL`, the multiplicity of x is `min(countA(x),countB(x))`, not one.
 
-## 11. Oracle độc lập
+## 11. Independent Oracles
 
-Một test không được lấy **chính hàm đang thử** làm công thức tạo expected. Nếu cả hai lần gọi dùng cùng một lỗi, phép so có thể cùng sai mà vẫn PASS.
+A test must never reuse **the function under test** to compute expected outputs. If both calls share the same bug, the comparison can pass despite being wrong.
 
-Các oracle của chương trình Java là:
+Oracles in the Java program:
 
-- LowerBound: quét từ đầu để tìm vị trí đầu tiên ≥x.
-- UpperBound: quét từ đầu để tìm vị trí đầu tiên >x.
-- Count: đếm trực tiếp mọi occurrence bằng vòng for.
-- Unique: thêm các giá trị vào `TreeSet<Integer>` rồi xuất theo thứ tự.
-- Intersection: hai `TreeSet` và phép `retainAll`, khác hoàn toàn hai con trỏ.
-- No mutation: clone input rồi so `Arrays.equals` sau khi chạy.
+- `LowerBound`: linear scan from the start for the first position ≥x.
+- `UpperBound`: linear scan from the start for the first position >x.
+- `Count`: direct loop counting every occurrence.
+- `Unique`: insert values into `TreeSet<Integer>` and emit in sorted order.
+- `Intersection`: two `TreeSet`s with `retainAll`, completely independent of two pointers.
+- No mutation: clone inputs and verify `Arrays.equals` after execution.
 
-Các oracle này có thể tốn O(n) hoặc O(n log n); điều đó hợp lý trong test vì dữ liệu nhỏ và logic độc lập quan trọng hơn tốc độ oracle.
+These oracles may run in O(n) or O(n log n); that is appropriate in tests where datasets are small and independent logic matters more than oracle speed.
 
-### 11.1. Metamorphic testing
+### 11.1. Metamorphic Testing
 
-Ngoài oracle, ta còn kiểm quan hệ giữa các input/output:
+Beyond oracles, verify relationships between inputs and outputs:
 
-- D(D(A))=D(A) (idempotent).
-- I(A,B)=I(B,A) (giao hoán).
+- D(D(A))=D(A) (idempotence).
+- I(A,B)=I(B,A) (commutativity).
 - I(A,A)=D(A).
 - I(A,[])=[].
-- LowerBound≤UpperBound và đều ở [0,n].
-- Nếu chèn thêm một occurrence của khóa đã có, distinct không đổi nhưng count của khóa tăng 1.
-- Nếu dịch tất cả giá trị và target cùng hằng số mà không overflow, vị trí bound không đổi.
+- `LowerBound≤UpperBound` and both lie in [0,n].
+- Inserting another occurrence of an existing key leaves `distinct` unchanged while increasing that key's `count` by 1.
+- Shifting all values and target by the same constant without overflow leaves bound positions unchanged.
 
-Thuộc tính biến hình (**metamorphic**) giúp mở rộng kiểm thử nhưng không thay oracle độc lập hay những case có expected cụ thể.
+**Metamorphic** properties broaden coverage, though they do not replace independent oracles or concrete expected-value cases.
 
-## 12. Exhaustive testing miền nhỏ
+## 12. Exhaustive Small-Domain Testing
 
-Chọn domain {−1,0,1}. Với mảng độ dài n có 3ⁿ dãy raw. Nếu xét n=0..6, tổng số là:
+Pick domain `{−1,0,1}`. There are 3ⁿ raw arrays of length n. Over n=0..6, the total is:
 
-**1+3+9+27+81+243+729 = 1.093 dãy**.
+**1+3+9+27+81+243+729 = 1,093 arrays**.
 
-Sinh từng dãy theo chữ số cơ số 3, sort rồi kiểm lower/upper, count và unique. Dù nhiều dãy raw sau sort trở thành giống nhau, không gây hại cho kiểm thử.
+Generate each sequence in base 3, sort it, then test lower/upper bounds, counts, and unique. Even though distinct raw sequences sort to identical sorted arrays, that does not harm coverage.
 
-Với hai input của phép giao, dùng độ dài 0..4 để chi phí vừa phải. Số dãy là:
+For two-array intersection, use lengths 0..4 to keep runtime moderate. Array count is:
 
 **1+3+9+27+81=121**.
 
-Test mọi cặp cho **121²=14.641 cặp**. Mỗi cặp kiểm TreeSet oracle, giao hoán, giao với chính nó và input không bị thay đổi.
+Testing every pair yields **121²=14,641 pairs**. Each pair checks the `TreeSet` oracle, commutativity, self-intersection, and input immutability.
 
-**Tại sao không vét cạn tới n=100?** Vì số ca tăng theo 3ⁿ; nên vét cạn nhỏ để kiểm các pattern tinh tế rồi thêm random/stress trên miền lớn hơn.
+**Why not exhaustively test up to n=100?** Because counts grow as 3ⁿ; use exhaustive testing on small sizes to catch subtle patterns, then pair with random and stress tests at larger scales.
 
-## 13. Random testing có seed
+## 13. Seeded Random Testing
 
-Chương trình sinh **4.000 cặp mảng**, mỗi bên dài 0..80. Giá trị lấy từ domain có số âm, 0 lặp nhiều lần, ±1 và cả Integer.MIN_VALUE/MAX_VALUE. Sau `Arrays.sort`, các input thỏa tiền điều kiện sorted.
+The program generates **4,000 array pairs**, each of length 0..80. Values are drawn from a domain weighted with negatives, repeated zeros, ±1, and `Integer.MIN_VALUE`/`MAX_VALUE`. After `Arrays.sort`, inputs satisfy the sorted precondition.
 
-`Random(542L)` bảo đảm khi chạy lại cùng code/seed thì tạo cùng chuỗi ca. Một lỗi random phải được lưu lại thành **regression test** với seed, trial index và input cụ thể. Có thể giảm dãy lỗi bằng cách xóa phần tử không cần thiết hoặc giảm độ lớn giá trị tới khi còn phản ví dụ nhỏ.
+`Random(542L)` guarantees re-running the same code and seed reproduces the exact test sequence. Save any random failure as a **regression test** recording seed, trial index, and concrete input. Shrink failing arrays by removing unnecessary elements or reducing value magnitudes until a minimal counterexample remains.
 
-Không thể nói 4.000 ca PASS chứng minh mọi input đều đúng. Khả năng phát hiện lỗi phụ thuộc cấu trúc generator; đừng chỉ lấy số random dương khác nhau mà bỏ qua duplicate, âm và cực trị.
+4,000 passing cases do not prove all inputs work. Bug-finding power depends on generator design; never sample only distinct positive numbers while missing duplicates, negatives, and extremes.
 
-## 14. Stress input lớn
+## 14. Large-Input Stress Testing
 
-Bản demo dùng n=200.000, gồm 100.000 phần tử MIN, 99.999 số 0 và một MAX. Expected:
+The demo uses n=200,000, consisting of 100,000 `MIN`s, 99,999 `0`s, and one `MAX`. Expected:
 
 ```text
 lowerBound(MIN)=0
@@ -303,70 +303,68 @@ countEqual(MAX)=1
 uniqueSorted length=3
 ```
 
-Nó kiểm cùng lúc số lượng lớn, nhóm duplicate khổng lồ, và hai giá trị cực trị. Tuy nhiên n=200.000 chỉ là **mức stress minh họa**, không phải giới hạn của mọi bài toán hay của Java.
+This simultaneously exercises large scale, massive duplicate runs, and both extreme `int` values. Note that n=200,000 is an **illustrative stress size**, not a universal limit for all problems or Java.
 
-Để xác nhận hiệu năng, nên thử nhiều kích thước theo cấp số nhân trong ngân sách CPU/RAM, warm-up JVM, tách thời gian oracle khỏi thuật toán, theo dõi memory/GC, và đối chiếu với phân tích O(log n), O(n), O(n+m) chứ không chỉ nhìn một lần đo.
+To validate performance properly, measure exponentially increasing sizes within CPU/RAM budgets, warm up the JVM, separate oracle time from algorithm time, monitor memory/GC, and compare against O(log n), O(n), O(n+m) bounds rather than a single timing measurement.
 
-## 15. Input sai hợp đồng và validation
+## 15. Contract Violations and Validation
 
-Một API low-level có thể dựa vào precondition sorted để thực hiện binary search O(log n). Nếu muốn phòng input từ file/HTTP chưa kiểm, dùng `requireSorted` O(n) **một lần** trước chuỗi truy vấn.
+A low-level API can rely on a sorted precondition for O(log n) binary search. To guard untrusted file/HTTP inputs, invoke `requireSorted` in O(n) **once** prior to a batch of queries.
 
-- Null: `Objects.requireNonNull` ném NullPointerException.
-- Rỗng: input hợp lệ với các thuật toán mẫu.
-- Dữ liệu giảm thứ tự: `requireSorted` ném IllegalArgumentException.
-- Index vượt miền: các API access riêng cần kiểm và báo lỗi.
-- Kích thước vượt Nmax: nên kiểm trước khi cấp phát quá lớn.
+- Null: `Objects.requireNonNull` throws `NullPointerException`.
+- Empty: valid input for these sample algorithms.
+- Decreasing pair: `requireSorted` throws `IllegalArgumentException`.
+- Out-of-range indices: element-access APIs must check and reject.
+- Sizes exceeding Nmax: validate before huge allocations.
 
-Đừng tuyên bố hàm binary search O(log n) nếu lén quét toàn input O(n) ở mỗi query. Cũng không nên đặt expected cho input invalid mà hàm low-level **không** hứa tự kiểm.
+Never claim a binary search is O(log n) if it secretly scans the entire array in O(n) on every query. Nor should you assert expectations on invalid inputs that a low-level function explicitly **does not** promise to check.
 
-### 15.1. Java assert có thể bị tắt
+### 15.1. Java `assert` Can Be Disabled
 
-`assert expression;` của Java mặc định có thể không chạy nếu không bật `-ea`. Chương trình cuối bài dùng hàm `check` ném AssertionError rõ ràng và chạy được ngay bằng lệnh `java EdgeCaseAlgorithmTests`, không phụ thuộc cờ bổ sung.
+Java's `assert expression;` is skipped by default unless `-ea` is enabled. The program at the end uses a `check` helper throwing `AssertionError` directly, running reliably via `java EdgeCaseAlgorithmTests` without extra JVM flags.
 
-## 16. Độ phức tạp và chiến lược kiểm thử
+## 16. Complexity and Testing Strategy
 
-| Phép toán | Thời gian | Bộ nhớ thêm |
+| Operation | Time | Extra Memory |
 |---|---|---|
-| lowerBound / upperBound | O(log(n+1)) | O(1) |
-| countEqual | O(log(n+1)) | O(1) |
-| uniqueSorted | O(n) | O(d) output |
-| intersectDistinct | O(n+m) | O(min(n,m)) output |
-| requireSorted | O(n) | O(1) |
-| Oracle linear scan | O(n) mỗi query | O(1) |
-| TreeSet oracle | O(n log n) tổng quát | O(d) |
-| Exhaustive small | Theo số pattern | Input nhỏ |
-| Stress | Theo thuật toán được test | RAM phù hợp |
+| `lowerBound` / `upperBound` | O(log(n+1)) | O(1) |
+| `countEqual` | O(log(n+1)) | O(1) |
+| `uniqueSorted` | O(n) | O(d) output |
+| `intersectDistinct` | O(n+m) | O(min(n,m)) output |
+| `requireSorted` | O(n) | O(1) |
+| Linear scan oracle | O(n) per query | O(1) |
+| `TreeSet` oracle | O(n log n) overall | O(d) |
+| Small exhaustive | Proportional to pattern count | Small inputs |
+| Stress | Per algorithm under test | Within RAM budget |
 
-Không lấy số ca PASS hay line coverage làm chứng minh tính đúng tuyệt đối. Phối hợp bất biến, oracle, ca biên, lỗi ngoại lệ và kiểm tải.
+Never treat PASS counts or line coverage as absolute proof of correctness. Combine invariants, oracles, boundary cases, exception checks, and load tests.
 
-## 17. Những mẫu regression cần giữ
+## 17. Regression Fixtures Worth Keeping
 
-| Mã | Input | Expected |
+| Code | Input | Expected |
 |---|---|---|
-| E0 | lowerBound([],7) | 0 |
-| E1 | uniqueSorted([]) | [] |
-| E2 | I([],[1,2]) | [] |
-| S0 | lowerBound([5],4) | 0 |
-| S1 | lowerBound([5],5) | 0 |
-| S2 | lowerBound([5],6) | 1 |
-| D0 | countEqual([2,2,2],2) | 3 |
-| D1 | uniqueSorted([2,2,2]) | [2] |
-| D2 | I([1,1,2,3,3],[1,2,2,3]) | [1,2,3] |
-| V0 | lowerBound([MIN,MAX],MIN) | 0 |
-| V1 | upperBound([MIN,MAX],MAX) | 2 |
-| N0 | lowerBound([1,3,5],4) | 2 |
-| N1 | lowerBound([1,3,5],6) | 3 |
-| C0 | requireSorted([2,1]) | IllegalArgumentException |
-| C1 | lowerBound(null,0) | NullPointerException |
-| L0 | Input dài 200.000 | Bound và distinct đúng mục 14 |
+| E0 | `lowerBound([],7)` | 0 |
+| E1 | `uniqueSorted([])` | [] |
+| E2 | `I([],[1,2])` | [] |
+| S0 | `lowerBound([5],4)` | 0 |
+| S1 | `lowerBound([5],5)` | 0 |
+| S2 | `lowerBound([5],6)` | 1 |
+| D0 | `countEqual([2,2,2],2)` | 3 |
+| D1 | `uniqueSorted([2,2,2])` | [2] |
+| D2 | `I([1,1,2,3,3],[1,2,2,3])` | [1,2,3] |
+| V0 | `lowerBound([MIN,MAX],MIN)` | 0 |
+| V1 | `upperBound([MIN,MAX],MAX)` | 2 |
+| N0 | `lowerBound([1,3,5],4)` | 2 |
+| N1 | `lowerBound([1,3,5],6)` | 3 |
+| C0 | `requireSorted([2,1])` | `IllegalArgumentException` |
+| C1 | `lowerBound(null,0)` | `NullPointerException` |
+| L0 | Length 200,000 input | Bounds & distinct per Sec. 14 |
 
-Nếu một ca từng phát hiện bug, không xóa nó sau khi sửa; đưa thành regression fixture ổn định.
+Whenever a test catches a real bug, never delete it after fixing; preserve it as a permanent regression fixture.
 
+## 18. Self-Running Java 17 Suite: Boundary Data Testing
 
-
-## 18. Java 17 tự chạy: kiểm thử dữ liệu biên
-
-Lưu tệp `EdgeCaseAlgorithmTests.java` dưới đây. Chương trình dùng hàm `check` và `same` để ném AssertionError khi lỗi, vì thế **không phụ thuộc cờ `-ea`** của Java. Oracle trong test chủ động dùng thuật toán khác với code được kiểm.
+Save the file `EdgeCaseAlgorithmTests.java` below. The program uses `check` and `same` to throw `AssertionError` directly on failure, so it **does not depend on Java's `-ea` flag**. Oracles deliberately use algorithms distinct from the code under test.
 
 ```java
 import java.util.ArrayList;
@@ -694,14 +692,14 @@ public final class EdgeCaseAlgorithmTests {
 }
 ```
 
-### 18.1. Biên dịch và chạy
+### 18.1. Compile and Run
 
 ```bash
 javac -encoding UTF-8 EdgeCaseAlgorithmTests.java
 java EdgeCaseAlgorithmTests
 ```
 
-**Stdout khi tất cả ca vượt qua:**
+**Stdout when all cases pass:**
 
 ```text
 Case empty: PASS
@@ -716,178 +714,178 @@ Large repeated input length 200000: PASS
 All edge-case checks: PASS
 ```
 
-Nếu một ca sai, AssertionError hoặc ngoại lệ không kỳ vọng sẽ dừng chương trình trước dòng kết luận cuối. Đây là hành vi thích hợp trong CI.
+If any case fails, `AssertionError` or an unexpected exception aborts execution before the final summary line. That is the right behavior for CI.
 
-### 18.2. Ý nghĩa từng nhóm test
+### 18.2. Meaning of Each Test Group
 
-**Case empty:** không truy cập phần tử đầu của mảng rỗng; lower/upper trả 0, unique/giao trả [].
+**Case empty:** avoids reading element 0 of an empty array; lower/upper return 0, unique/intersection return [].
 
-**Case singleton:** bắt lỗi nhầm khi chỉ có một phần tử. Ba target trước, bằng và sau giá trị đầu vào cho ba vị trí/giá trị khác nhau.
+**Case singleton:** catches bugs specific to single-element arrays. Three targets below, equal to, and above the element produce distinct positions/results.
 
-**Case duplicates:** nhóm trùng ở cả hai luồng, đếm đúng ba occurrence của 0 nhưng giao distinct chỉ giữ khóa chung một lần.
+**Case duplicates:** duplicate runs in both streams count three occurrences of 0 accurately while distinct intersection emits each shared key once.
 
-**Case integer extremes:** xác nhận MIN_VALUE/MAX_VALUE không làm sai comparator, first/last bounds và khả năng đếm.
+**Case integer extremes:** verifies `MIN_VALUE`/`MAX_VALUE` never break comparators, first/last bounds, or counts.
 
-**Null / unsorted contracts:** rỗng hợp lệ, null bị từ chối, và validator báo lỗi khi có cặp giảm. Hàm lowerBound giữ O(log n) vì không quét toàn dãy ở mỗi query.
+**Null / unsorted contracts:** empty is valid, `null` is rejected, and the validator catches decreasing pairs. `lowerBound` stays O(log n) without scanning the array per query.
 
-**Exhaustive arrays:** 1.093 dãy sorted sinh từ {−1,0,1}, kiểm bound/count với quét tuyến tính, unique với TreeSet, idempotence và no-mutation.
+**Exhaustive arrays:** 1,093 sorted arrays generated from `{−1,0,1}` verifying bounds/counts against linear scan, unique against `TreeSet`, idempotence, and no-mutation.
 
-**Exhaustive pairs:** 14.641 cặp dãy ngắn, đối chiếu TreeSet intersection; kiểm giao hoán, self-intersection và mảng nguồn không đổi.
+**Exhaustive pairs:** 14,641 short-array pairs verified against `TreeSet` intersection; checks commutativity, self-intersection, and untouched sources.
 
-**Random:** 4.000 cặp mảng 0..80 phần tử, thiên về duplicate, số âm, 0 và hai giới hạn int; dùng cùng các oracle.
+**Random:** 4,000 pairs of 0..80-element arrays biased toward duplicates, negatives, 0, and both `int` extremes using the same oracles.
 
-**Large repeated:** 200.000 phần tử gồm ba nhóm lớn, kiểm vị trí 0, 100.000, 199.999 và n qua các bound.
+**Large repeated:** 200,000 elements in three large groups verifying positions 0, 100,000, 199,999, and `n` across bounds.
 
-### 18.3. Không nhận số test PASS là chứng minh tuyệt đối
+### 18.3. Do Not Mistake Test PASS Counts for Absolute Proof
 
-Đếm được 4.000 ca PASS không bảo đảm tất cả input đúng. Nó chỉ khẳng định những input đã kiểm phù hợp oracle trong phiên chạy đó. Hãy kết hợp:
+4,000 PASS cases do not guarantee all inputs are bug-free. They establish only that the tested inputs matched the oracle in that run. Combine:
 
-- Chứng minh invariant của thuật toán.
-- Vét cạn miền nhỏ.
-- Random đa dạng có seed.
-- Case biên thủ công có expected.
-- Stress và benchmark trong ngân sách tài nguyên.
-- Regression fixture cho mọi lỗi từng được tìm thấy.
+- Algorithmic invariant proofs.
+- Small-domain exhaustive checks.
+- Seeded diverse random cases.
+- Handwritten boundary cases with explicit expected outputs.
+- Budgeted stress and benchmark tests.
+- Regression fixtures for every bug ever found.
 
-Nếu chuyển sang JUnit 5, có thể dùng parameterized tests cho bảng ca ở mục 17 và thư viện property-based cho generator/shrinking; điều quan trọng là giữ **ngữ nghĩa hợp đồng và oracle độc lập**, không phải tên framework.
+If porting to JUnit 5, parameterized tests fit the table in Section 17 and property-based libraries provide generators/shrinking; what matters is preserving **clear contracts and independent oracles**, not the framework name.
 
-## 19. Lỗi kiểm thử phổ biến
+## 19. Common Testing Mistakes
 
-| Sai lầm | Vì sao nguy hiểm | Cách tránh |
+| Mistake | Why It Is Dangerous | How to Avoid |
 |---|---|---|
-| Chỉ test n≥10 | Không chạm rỗng/singleton | n=0/1/2 và Nmax |
-| Coi null như empty | Che lỗi API | Hai loại case riêng |
-| Chỉ test target có trong mảng | Bỏ vị trí chèn | Target trước min, giữa, sau max |
-| Chỉ check giá trị tại index | Không bắt first occurrence | So exact lower/upper |
-| Không test all-equal | Bỏ lỗi xử lý duplicate | [x,x,x,...] |
-| Nhầm set với multiset | Count sai | Ghi rõ distinct hoặc bag |
-| So số bằng a-b | Integer overflow | Integer.compare |
-| Lấy midpoint bằng (lo+hi)/2 | Có thể overflow | lo+(hi-lo)/2 |
-| Chuyển int sang long sau cộng | Overflow trước chuyển | Cast trước phép cộng |
-| Dùng chính hàm đang test làm oracle | Hai lần cùng sai vẫn PASS | Linear scan/TreeSet |
-| Không kiểm input mutation | Hàm làm hỏng nguồn | Clone và so |
-| Sinh random chưa sorted | Vi phạm precondition | Sort dữ liệu trước gọi |
-| Random chỉ có khóa dương khác nhau | Không có negative/duplicate/extreme | Biased domain |
-| Random không seed | Lỗi khó tái lập | Lưu seed/trial/input |
-| Xóa test sau khi sửa bug | Bug tái phát | Giữ regression case |
-| Stress tới mức OOM runner | CI không ổn định | Ngân sách riêng |
-| Chỉ một kích thước stress | Không chứng minh complexity | Benchmark nhiều n |
-| Dùng Java assert nhưng không bật -ea | Assert không chạy | check hoặc JUnit |
-| Catch tất cả rồi in PASS | Che exception thực | Chỉ bắt đúng loại kỳ vọng |
-| Chỉ so output length | Giá trị/order có thể sai | Arrays.equals |
-| Coi coverage 100% là đúng | Chưa có dữ liệu biên | Kết hợp oracle và boundary |
-| Không tính tiền điều kiện | Test có kỳ vọng sai | Hợp đồng trước test |
-| Benchmark gồm cả oracle | Đo hiệu năng nhầm | Tách thuật toán và test |
+| Testing only n≥10 | Misses empty/singleton bugs | Test n=0/1/2 and Nmax |
+| Treating `null` like empty | Masks API bugs | Separate test categories |
+| Testing only present targets | Misses insertion points | Targets <min, between, >max |
+| Checking only `a[idx]==target` | Misses first occurrence | Assert exact lower/upper |
+| Skipping all-equal arrays | Misses duplicate-loop bugs | Test [x,x,x,...] |
+| Confusing set with multiset | Wrong counts | State distinct vs. bag explicitly |
+| Comparing via `a-b` | Integer overflow | Use `Integer.compare` |
+| Midpoint via `(lo+hi)/2` | Can overflow | Use `lo+(hi-lo)/2` |
+| Casting `int` to `long` after adding | Overflows before cast | Cast before adding |
+| Reusing function under test as oracle | Both fail together and PASS | Linear scan / `TreeSet` |
+| Not checking input mutation | Function corrupts source | Clone and compare afterward |
+| Generating unsorted random arrays | Violates precondition | Sort inputs before calling |
+| Random only with distinct positive keys | Misses negatives/duplicates/extremes | Use biased domains |
+| Unseeded randomness | Failures impossible to replay | Log seed/trial/input |
+| Deleting tests after fixing a bug | Bug regresses later | Keep regression cases |
+| Stressing until CI runner hits OOM | Unstable CI | Separate resource budgets |
+| Benchmarking at a single size | Fails to verify complexity | Benchmark across multiple n |
+| Relying on Java `assert` without `-ea` | Assertions silently skipped | Use `check` or JUnit |
+| Catching everything and printing PASS | Hides real exceptions | Catch only expected exception type |
+| Checking only output length | Values/order can be wrong | Use `Arrays.equals` |
+| Equating 100% coverage with correctness | Still misses boundary inputs | Combine oracles and boundaries |
+| Ignoring preconditions | Tests expect wrong behavior | Define contract before tests |
+| Including oracle time in benchmark | Mismeasures algorithm runtime | Separate algorithm and tests |
 
-## 20. Bài tập có đáp án
+## 20. Exercises with Answers
 
-**Bài 1.** lowerBound([],5) là gì? *Đáp án:* 0.
+**Exercise 1.** What is `lowerBound([],5)`? *Answer:* 0.
 
-**Bài 2.** upperBound([],5)? *Đáp án:* 0.
+**Exercise 2.** `upperBound([],5)`? *Answer:* 0.
 
-**Bài 3.** uniqueSorted([])? *Đáp án:* [].
+**Exercise 3.** `uniqueSorted([])`? *Answer:* [].
 
-**Bài 4.** Giao [] và [1,2]? *Đáp án:* [].
+**Exercise 4.** Intersection of [] and [1,2]? *Answer:* [].
 
-**Bài 5.** lowerBound([7],6)? *Đáp án:* 0.
+**Exercise 5.** `lowerBound([7],6)`? *Answer:* 0.
 
-**Bài 6.** lowerBound([7],8)? *Đáp án:* 1.
+**Exercise 6.** `lowerBound([7],8)`? *Answer:* 1.
 
-**Bài 7.** upperBound([7],7)? *Đáp án:* 1.
+**Exercise 7.** `upperBound([7],7)`? *Answer:* 1.
 
-**Bài 8.** countEqual([2,2,2],2)? *Đáp án:* 3.
+**Exercise 8.** `countEqual([2,2,2],2)`? *Answer:* 3.
 
-**Bài 9.** lowerBound([1,2,2,2,5],2)? *Đáp án:* 1.
+**Exercise 9.** `lowerBound([1,2,2,2,5],2)`? *Answer:* 1.
 
-**Bài 10.** upperBound([1,2,2,2,5],2)? *Đáp án:* 4.
+**Exercise 10.** `upperBound([1,2,2,2,5],2)`? *Answer:* 4.
 
-**Bài 11.** countEqual([1,2,2,2,5],2)? *Đáp án:* 3.
+**Exercise 11.** `countEqual([1,2,2,2,5],2)`? *Answer:* 3.
 
-**Bài 12.** lowerBound([1,3,5],4)? *Đáp án:* 2.
+**Exercise 12.** `lowerBound([1,3,5],4)`? *Answer:* 2.
 
-**Bài 13.** lowerBound([1,3,5],6)? *Đáp án:* 3.
+**Exercise 13.** `lowerBound([1,3,5],6)`? *Answer:* 3.
 
-**Bài 14.** uniqueSorted([3,3,3])? *Đáp án:* [3].
+**Exercise 14.** `uniqueSorted([3,3,3])`? *Answer:* [3].
 
-**Bài 15.** Giao [1,1,2,3,3] và [1,2,2,3]? *Đáp án:* [1,2,3].
+**Exercise 15.** Intersection of [1,1,2,3,3] and [1,2,2,3]? *Answer:* [1,2,3].
 
-**Bài 16.** Tại sao cần test Integer.MIN_VALUE và MAX_VALUE? *Đáp án:* phát hiện comparator overflow và các sentinel sai.
+**Exercise 16.** Why test `Integer.MIN_VALUE` and `MAX_VALUE`? *Answer:* exposes comparator overflow and faulty sentinels.
 
-**Bài 17.** Midpoint an toàn cho binary search? *Đáp án:* lo+(hi-lo)/2.
+**Exercise 17.** Safe midpoint for binary search? *Answer:* `lo+(hi-lo)/2`.
 
-**Bài 18.** new int[0] có giống null không? *Đáp án:* không.
+**Exercise 18.** Is `new int[0]` the same as `null`? *Answer:* no.
 
-**Bài 19.** Nếu hợp đồng yêu cầu n≥1, test n=0 kỳ vọng gì? *Đáp án:* báo lỗi input phù hợp, không bắt buộc trả [].
+**Exercise 19.** If the contract requires n≥1, what should a test for n=0 expect? *Answer:* the appropriate input error, not necessarily returning [].
 
-**Bài 20.** D(D(A)) bằng gì? *Đáp án:* D(A).
+**Exercise 20.** What does D(D(A)) equal? *Answer:* D(A).
 
-**Bài 21.** I(A,B) và I(B,A) có bằng nhau theo set semantics? *Đáp án:* có.
+**Exercise 21.** Are I(A,B) and I(B,A) equal under set semantics? *Answer:* yes.
 
-**Bài 22.** I(A,A) bằng gì? *Đáp án:* D(A).
+**Exercise 22.** What does I(A,A) equal? *Answer:* D(A).
 
-**Bài 23.** Oracle cho binary search? *Đáp án:* quét tuyến tính độc lập.
+**Exercise 23.** Oracle for binary search? *Answer:* independent linear scan.
 
-**Bài 24.** Oracle cho distinct và giao? *Đáp án:* TreeSet.
+**Exercise 24.** Oracle for distinct and intersection? *Answer:* `TreeSet`.
 
-**Bài 25.** Domain ba giá trị, n=0..6 có bao nhiêu dãy? *Đáp án:* 1.093.
+**Exercise 25.** With a 3-value domain and n=0..6, how many arrays exist? *Answer:* 1,093.
 
-**Bài 26.** Domain ba giá trị, n=0..4 có bao nhiêu dãy? *Đáp án:* 121.
+**Exercise 26.** With a 3-value domain and n=0..4, how many arrays exist? *Answer:* 121.
 
-**Bài 27.** Tổng số cặp từ 121 dãy? *Đáp án:* 14.641.
+**Exercise 27.** Total ordered pairs from 121 arrays? *Answer:* 14,641.
 
-**Bài 28.** Random seed có lợi gì? *Đáp án:* tái lập input để debug.
+**Exercise 28.** Benefit of a fixed random seed? *Answer:* deterministic replay for debugging.
 
-**Bài 29.** Random 4.000 ca PASS có chứng minh không còn lỗi? *Đáp án:* không.
+**Exercise 29.** Do 4,000 passing random cases prove no bugs remain? *Answer:* no.
 
-**Bài 30.** Test n=200.000 có tương đương test MAX_VALUE không? *Đáp án:* không, một là kích thước, một là giá trị.
+**Exercise 30.** Is testing n=200,000 equivalent to testing `MAX_VALUE`? *Answer:* no; one tests scale, the other tests value extremes.
 
-**Bài 31.** Vì sao cần so mảng nguồn trước/sau? *Đáp án:* phát hiện mutation ngoài hợp đồng.
+**Exercise 31.** Why compare source arrays before and after? *Answer:* catches out-of-contract mutation.
 
-**Bài 32.** Java assert mặc định có luôn chạy? *Đáp án:* không, nếu thiếu -ea.
+**Exercise 32.** Does Java `assert` always run by default? *Answer:* no, not without `-ea`.
 
-**Bài 33.** Khi fuzz tìm ra lỗi, nên lưu gì? *Đáp án:* seed, trial, input phản ví dụ rồi shrink và thêm regression.
+**Exercise 33.** When fuzzing finds a bug, what should be saved? *Answer:* seed, trial, failing input, then shrink and add a regression test.
 
-**Bài 34.** Vì sao duplicate khi inner join khác giao distinct? *Đáp án:* join xuất mọi cặp khớp, giao distinct chỉ một khóa.
+**Exercise 34.** Why do duplicates differ between inner join and distinct intersection? *Answer:* inner join emits all matching pairs, whereas distinct intersection emits each shared key once.
 
-**Bài 35.** Đồ thị một đỉnh, không cạnh, BFS từ đỉnh đó có thể thăm bao nhiêu? *Đáp án:* một.
+**Exercise 35.** In a 1-vertex graph with no edges, how many vertices does BFS from that vertex visit? *Answer:* one.
 
-**Bài 36.** Input rỗng được coi đã sorted không? *Đáp án:* theo thứ tự không giảm, nó không có cặp vi phạm; còn hợp lệ hay không phụ thuộc hợp đồng n.
+**Exercise 36.** Is an empty input considered sorted? *Answer:* under nondecreasing order, it has no violating pair; validity still depends on the n contract.
 
-## 21. Áp dụng sang các loại thuật toán khác
+## 21. Applying to Other Algorithm Domains
 
-**Chuỗi:** chuỗi rỗng, một ký tự, tất cả ký tự giống nhau, pattern dài hơn text, pattern rỗng theo contract, Unicode normalization và surrogate pair. Java String.length() đếm UTF-16 code units, không luôn là số ký tự cảm nhận.
+**Strings:** empty string, single character, all identical characters, pattern longer than text, empty pattern per contract, Unicode normalization, and surrogate pairs. Java `String.length()` counts UTF-16 code units, not always perceived characters.
 
-**Đồ thị:** 0/1 đỉnh, đỉnh cô lập, không cạnh, self-loop, cạnh song song, đồ thị đầy đủ có kiểm giới hạn, trọng số âm/0/lớn. Với Dijkstra, trọng số âm vi phạm tiền điều kiện; cần test rejection hoặc chọn thuật toán khác.
+**Graphs:** 0/1 vertex, isolated vertices, no edges, self-loops, parallel edges, complete graphs within bounds, negative/zero/large weights. For Dijkstra, negative weights violate preconditions; test rejection or switch algorithms.
 
-**Cây:** một nút, cây đường dài, cây sao, cây cân bằng, key trùng, truy vấn root/leaf và hai nút giống nhau. Cây đường dài dễ làm DFS đệ quy tràn stack dù cây cân bằng cùng n chạy tốt.
+**Trees:** single node, long path tree, star tree, balanced tree, duplicate keys, root/leaf queries, and identical nodes. Long path trees easily overflow recursive DFS stacks even when balanced trees of the same n run fine.
 
-**DP:** n=0/1, base cases, không có nghiệm, nhiều nghiệm tối ưu, kết quả hợp lệ bằng 0, sentinel vô cùng, overflow khi cộng chi phí.
+**DP:** n=0/1, base cases, infeasible cases, multiple optimal solutions, valid zero results, infinity sentinels, and cost addition overflow.
 
-**Sắp xếp:** mảng rỗng, singleton, toàn bằng nhau, đã tăng, giảm hoàn toàn, số âm và cực trị; nếu yêu cầu stable, gắn ID cho các bản ghi key trùng rồi kiểm thứ tự.
+**Sorting:** empty arrays, singletons, all equal, sorted, reverse-sorted, negatives, and extremes; if stability is required, attach IDs to equal-key records and check relative order.
 
-**API:** offset 0, limit 0/1/max, trang cuối một phần tử, kết quả rỗng, duplicate ID, null, giá trị không hợp lệ, boundary timestamp.
+**APIs:** offset 0, limit 0/1/max, single-element last page, empty results, duplicate IDs, null, invalid values, and boundary timestamps.
 
-Mọi lĩnh vực đều cần chốt hợp đồng trước khi kết luận một ca biên đúng hay sai.
+Every domain requires locking down the contract before judging whether a boundary case passes or fails.
 
-## 22. Checklist hoàn thành QA
+## 22. QA Completion Checklist
 
-1. Phân biệt empty, null, min valid size và max valid size.
-2. Kiểm n=0,1,2 và Nmax/Nmax−1 khi phù hợp.
-3. Kiểm index 0,n−1,n,−1 theo semantics.
-4. Kiểm MIN/MAX value, số âm, 0 và khóa không có.
-5. Kiểm all-equal và duplicate ở đầu/giữa/cuối.
-6. Có expected cụ thể cho first/last occurrence.
-7. Dùng oracle độc lập, không tự xác nhận bằng cùng thuật toán.
-8. Kiểm idempotence/giao hoán/no-mutation.
-9. Vét cạn miền nhỏ và random có seed.
-10. Lưu phản ví dụ khi phát hiện lỗi.
-11. Test input invalid bằng đúng loại ngoại lệ hợp đồng.
-12. Stress cỡ lớn trong giới hạn tài nguyên.
-13. Không để oracle làm sai benchmark thuật toán.
-14. Đảm bảo assertion thực sự chạy.
-15. Giữ regression test sau khi sửa lỗi.
-16. Không coi số case PASS là chứng minh toán học.
-17. Đối chiếu với chứng minh bất biến và độ phức tạp.
-18. Kiểm rõ set, multiset và stability khi có duplicate.
+1. Separate empty, null, minimum valid size, and maximum valid size.
+2. Check n=0, 1, 2 and Nmax/Nmax−1 where applicable.
+3. Check indices 0, n−1, n, −1 according to semantics.
+4. Check MIN/MAX values, negatives, 0, and absent keys.
+5. Check all-equal and duplicates at start/middle/end.
+6. Specify concrete expected values for first/last occurrence.
+7. Use independent oracles, never self-checking with the same algorithm.
+8. Verify idempotence, commutativity, and no-mutation.
+9. Run small-domain exhaustive checks and seeded random tests.
+10. Save counterexamples when failures occur.
+11. Verify invalid inputs throw the exact contracted exception types.
+12. Run large-scale stress tests within resource budgets.
+13. Never let oracle overhead distort algorithm benchmarks.
+14. Ensure assertions actually execute.
+15. Retain regression tests after fixing bugs.
+16. Never treat PASS counts as a mathematical proof.
+17. Cross-check against invariant proofs and complexity bounds.
+18. Verify set, multiset, and stability semantics under duplicates.
 
-**Kết luận:** kiểm thử trường hợp rỗng, nhỏ nhất, lớn nhất và phần tử trùng giúp phát hiện những sai sót khó nhìn thấy ở dữ liệu thông thường. Cách làm hiệu quả là kết hợp **hợp đồng rõ**, **bảng ca biên**, **oracle độc lập**, **vét cạn input nhỏ**, **random có seed** và **stress có ngân sách**. Không chỉ đo có crash hay không: cần kiểm đúng kết quả, bất biến, ngoại lệ và side effect.
+**Conclusion:** testing empty, minimum, maximum, and duplicate cases uncovers flaws invisible in ordinary data. The effective recipe combines **clear contracts**, **boundary matrices**, **independent oracles**, **small-input exhaustive checks**, **seeded random tests**, and **budgeted stress tests**. Do not just check whether a program crashes: verify exact results, invariants, exceptions, and side effects.

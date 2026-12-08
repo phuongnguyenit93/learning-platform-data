@@ -1,81 +1,81 @@
-# Zero-copy: những lần sao chép có thể tránh và các điều kiện áp dụng
+# Zero-Copy: Avoidable Copies and Conditions for Applicability
 
-Khi một ứng dụng đọc file, gửi dữ liệu qua mạng hoặc trao đổi dữ liệu với thiết bị, dữ liệu thường đi qua nhiều vùng nhớ. Mỗi lần sao chép giữa các buffer có thể tiêu tốn chu kỳ CPU, băng thông bộ nhớ và thời gian. Với tải I/O lớn, chi phí sao chép có thể trở thành nút thắt dù thiết bị lưu trữ hoặc mạng vẫn còn khả năng xử lý thêm dữ liệu.
+When an application reads a file, sends data over a network, or exchanges data with a device, data often traverses multiple memory regions. Each copy between buffers can consume CPU cycles, memory bandwidth, and time. Under heavy I/O loads, copy overhead can become a bottleneck even when the storage or network device still has headroom.
 
-Zero-copy là nhóm kỹ thuật tổ chức đường đi dữ liệu để tránh những lần sao chép payload không cần thiết giữa các buffer. Hệ điều hành có thể chuyển tham chiếu đến các trang nhớ, ánh xạ cùng vùng nhớ vào nhiều không gian địa chỉ hoặc cho thiết bị truy cập buffer bằng DMA. Nhờ đó CPU giảm công việc copy byte và có thể dành thời gian cho xử lý khác.
+Zero-copy refers to a family of techniques for organizing data paths to avoid unnecessary payload copies between buffers. The operating system can transfer references to memory pages, map the same memory region into multiple address spaces, or let devices access buffers via DMA. Consequently, the CPU avoids byte-copying work and can devote cycles to other tasks.
 
-Zero-copy không có nghĩa dữ liệu không di chuyển qua bus, không có lần đọc/ghi bộ nhớ hay không cần đồng bộ. Thiết bị vẫn phải đọc hoặc ghi dữ liệu; CPU vẫn phải quản lý quyền sở hữu buffer, địa chỉ DMA, thời điểm hoàn tất và tính nhất quán. Hiệu quả phụ thuộc vào loại thiết bị, driver, hệ điều hành, kích thước dữ liệu và cách ứng dụng sử dụng buffer.
+Zero-copy does not mean data stops moving across buses, no memory reads/writes occur, or no synchronization is needed. Devices still must read or write data; the CPU still manages buffer ownership, DMA addresses, completion timing, and consistency. Effectiveness depends on device type, driver, OS, payload size, and how the application uses buffers.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích một lần sao chép payload khác với thao tác DMA như thế nào.
-- Phân tích đường đi dữ liệu trong mô hình đọc file rồi gửi socket truyền thống.
-- Mô tả cách sendfile, splice, mmap, MSG_ZEROCOPY, io_uring, AF_XDP và RDMA giảm sao chép.
-- Nhận diện điều kiện về buffer, thiết bị, driver, vòng đời dữ liệu và đồng bộ để zero-copy hoạt động.
-- Đánh giá chi phí pin bộ nhớ, ánh xạ DMA, cache, NUMA và các trường hợp phải fallback sang copy.
-- Chọn kỹ thuật phù hợp và đo hiệu quả trên workload thực tế.
+- Explain how a payload copy differs from a DMA operation.
+- Analyze the data path in the traditional read-file-then-send-socket pattern.
+- Describe how sendfile, splice, mmap, MSG_ZEROCOPY, io_uring, AF_XDP, and RDMA reduce copies.
+- Identify conditions on buffers, devices, drivers, data lifetimes, and synchronization required for zero-copy to work.
+- Evaluate costs of memory pinning, DMA mapping, caches, NUMA, and fallback-to-copy scenarios.
+- Choose an appropriate technique and measure effectiveness on real workloads.
 
-## 1. Sao chép dữ liệu trong đường đi I/O
+## 1. Data Copying Along the I/O Path
 
-Một lần sao chép (copy) xảy ra khi nội dung của một vùng nhớ được đọc rồi ghi sang một vùng nhớ khác. Ví dụ, hàm memcpy() sao chép một dãy byte từ buffer nguồn sang buffer đích. CPU hoặc một engine chuyên dụng thực hiện việc đọc và ghi đó; dù CPU không trực tiếp copy, dữ liệu vẫn phải đi qua hệ thống bộ nhớ.
+A copy occurs when the contents of one memory region are read and written to another memory region. For example, memcpy() copies a byte sequence from a source buffer to a destination buffer. The CPU or a specialized engine performs those reads and writes; even if the CPU does not copy directly, data still traverses the memory subsystem.
 
-Cần phân biệt ba hoạt động:
+Three operations must be distinguished:
 
-- **Copy giữa các buffer:** payload được ghi từ vùng nhớ này sang vùng nhớ khác. Copy thường tiêu tốn băng thông bộ nhớ và có thể làm nóng hoặc đẩy dữ liệu khỏi cache CPU.
-- **DMA (Direct Memory Access):** thiết bị hoặc bộ điều khiển DMA đọc/ghi RAM mà không yêu cầu CPU copy từng byte. DMA vẫn di chuyển dữ liệu qua bus và hệ thống bộ nhớ.
-- **Chia sẻ hoặc chuyển tham chiếu:** nhiều thành phần cùng truy cập một vùng nhớ hoặc kernel chuyển quyền sở hữu/tham chiếu đến trang nhớ. Cách này có thể tránh copy payload nhưng đòi hỏi quản lý vòng đời và quyền truy cập.
+- **Buffer-to-buffer copy:** payload is written from one memory region to another. Copies consume memory bandwidth and can warm or evict CPU caches.
+- **DMA (Direct Memory Access):** a device or DMA controller reads/writes RAM without requiring the CPU to copy every byte. DMA still moves data across buses and memory subsystems.
+- **Sharing or reference transfer:** multiple components access one memory region, or the kernel transfers ownership/references to memory pages. This can avoid copying payloads, though it requires careful lifetime and permission management.
 
-### Đường đi truyền thống: đọc file rồi gửi qua TCP
+### Traditional Path: Reading a File Then Sending Over TCP
 
-Giả sử ứng dụng đọc một file từ ổ đĩa rồi gửi nội dung qua socket. Với I/O có buffer thông thường, một đường đi phổ biến có thể gồm:
+Suppose an application reads a file from disk and sends its contents over a socket. With ordinary buffered I/O, a typical path may involve:
 
-1. Bộ điều khiển lưu trữ đọc dữ liệu từ thiết bị và DMA dữ liệu vào page cache của kernel.
-2. Lời gọi read() copy dữ liệu từ page cache sang buffer của tiến trình người dùng.
-3. Lời gọi write() hoặc send() copy dữ liệu từ buffer người dùng vào buffer socket trong kernel.
-4. Driver mạng chuẩn bị descriptor và NIC dùng DMA để đọc dữ liệu từ bộ nhớ trước khi phát frame.
+1. The storage controller reads data from the device and DMAs it into the kernel's page cache.
+2. A read() call copies data from the page cache into the user process's buffer.
+3. A write() or send() call copies data from the user buffer into the kernel's socket buffer.
+4. The network driver prepares descriptors and the NIC uses DMA to read data from memory before transmitting frames.
 
-Trong mô hình này, CPU thường thực hiện hai lần copy payload: kernel sang user và user trở lại kernel. Hai thao tác DMA ở hai đầu là hoạt động chuyển dữ liệu giữa thiết bị và RAM, không phải hai lần CPU memcpy. Đường đi thực tế có thể khác tùy filesystem, cache, driver, giao thức và phần cứng.
+In this model, the CPU typically executes two payload copies: kernel to user, and user back to kernel. The two DMA transfers at both ends move data between devices and RAM, rather than being two CPU memcpy operations. Actual paths can vary depending on filesystem, cache, driver, protocol, and hardware.
 
 ~~~mermaid
 flowchart TD
-    A[Ổ đĩa] -->|DMA đọc| B[Page cache của kernel]
-    B -->|copy 1: read| C[Buffer của ứng dụng]
-    C -->|copy 2: send hoặc write| D[Buffer socket của kernel]
-    D -->|DMA đọc| E[Card mạng]
-    E --> F[Mạng]
+    A[Disk] -->|DMA read| B[Kernel page cache]
+    B -->|copy 1: read| C[Application buffer]
+    C -->|copy 2: send or write| D[Kernel socket buffer]
+    D -->|DMA read| E[Network card]
+    E --> F[Network]
 ~~~
 
-Mỗi copy payload có thể làm tăng lượng dữ liệu phải đọc/ghi trong hệ thống bộ nhớ. Nếu ứng dụng gửi một file nhiều gigabyte, việc copy hai lần có thể tiêu tốn đáng kể băng thông RAM và chu kỳ CPU. Nếu có nhiều luồng I/O đồng thời, áp lực lên cache và memory controller cũng tăng.
+Each payload copy increases the bytes read/written across the memory subsystem. If an application sends a multi-gigabyte file, copying twice can consume substantial RAM bandwidth and CPU cycles. With many concurrent I/O streams, pressure on caches and memory controllers climbs as well.
 
-Tuy nhiên, copy không phải lúc nào cũng xấu. Copy tạo ra buffer riêng, giúp ứng dụng có thể sửa dữ liệu, giải phóng buffer nguồn sớm hoặc tách quyền sở hữu giữa các thành phần. Zero-copy thường phải đánh đổi những tiện ích này bằng quy tắc quản lý bộ nhớ chặt chẽ hơn.
+Yet copying is not always bad. Copying gives the application an isolated buffer, letting it modify data, release source buffers early, or separate ownership across components. Zero-copy usually trades those conveniences for stricter memory management rules.
 
-## 2. Zero-copy thực sự loại bỏ điều gì?
+## 2. What Does Zero-Copy Actually Eliminate?
 
-Zero-copy thường nhằm loại bỏ copy payload giữa các vùng buffer mà kernel và ứng dụng có thể chia sẻ hoặc tham chiếu an toàn. Nó không nhất thiết loại bỏ:
+Zero-copy typically aims to eliminate payload copies between buffer regions that the kernel and application can safely share or reference. It does not necessarily eliminate:
 
-- DMA giữa thiết bị và RAM.
-- Đọc/ghi dữ liệu từ RAM vào cache hoặc từ cache ra RAM.
-- Việc tạo descriptor, metadata, packet header hay cấu trúc quản lý.
-- Chuyển đổi định dạng, mã hóa, nén, kiểm tra checksum hoặc phân mảnh dữ liệu.
-- Các bản copy fallback khi đường đi không hỗ trợ chia sẻ trang nhớ.
-- Chi phí page fault, pin/unpin trang, ánh xạ IOMMU và đồng bộ cache.
+- DMA between devices and RAM.
+- Reading/writing data between RAM and caches.
+- Building descriptors, metadata, packet headers, or management structures.
+- Format conversion, encryption, compression, checksums, or data segmentation.
+- Fallback copies when a path does not support page sharing.
+- Overhead of page faults, page pinning/unpinning, IOMMU mapping, and cache synchronization.
 
-Vì vậy, khi nói một API là zero-copy, cần xác định rõ copy nào được tránh, trong đường đi nào và trên tổ hợp kernel/driver/phần cứng nào. Một API có thể cung cấp đường zero-copy khi đủ điều kiện nhưng vẫn dùng copy trong một số trường hợp.
+Therefore, when calling an API "zero-copy," specify exactly which copy is avoided, along which path, and on which combination of kernel/driver/hardware. An API may offer a zero-copy path when conditions align yet fall back to copying in other cases.
 
-### So sánh các cách tiếp cận
+### Comparing Approaches
 
-| Cách làm | Copy payload có thể tránh | Điều vẫn cần làm |
+| Approach | Payload copies potentially avoided | What is still required |
 |---|---|---|
-| read() rồi send() | Không tránh được hai copy phổ biến trong mô hình nêu trên | CPU copy giữa page cache, user buffer và socket buffer |
-| sendfile() | Có thể tránh copy page cache sang user rồi copy ngược vào socket | Kernel quản lý tham chiếu trang, socket buffer và DMA của NIC |
-| splice() qua pipe | Có thể chuyển tham chiếu trang giữa các endpoint hỗ trợ | Cần pipe và endpoint tương thích; có thể fallback |
-| mmap() | Tránh copy page cache sang buffer riêng của ứng dụng | Page fault, ánh xạ trang; send() thông thường vẫn có thể copy |
-| MSG_ZEROCOPY | Có thể tránh copy payload từ user buffer vào kernel socket buffer | Pin/giữ trang, DMA, thông báo hoàn tất và quản lý buffer |
-| AF_XDP zero-copy hoặc RDMA | Có thể cho NIC DMA trực tiếp vào/ra vùng buffer ứng dụng đã đăng ký | Cần phần cứng/driver hỗ trợ, đăng ký bộ nhớ và quản lý ownership |
+| read() then send() | Avoids neither of the two common copies above | CPU copies across page cache, user buffer, and socket buffer |
+| sendfile() | Can avoid page cache to user and back to socket copies | Kernel manages page references, socket buffers, and NIC DMA |
+| splice() through pipe | Can transfer page references between supported endpoints | Requires pipe and compatible endpoints; may fall back |
+| mmap() | Avoids copying page cache into a private app buffer | Page faults, page mapping; ordinary send() may still copy |
+| MSG_ZEROCOPY | Can avoid copying payload from user buffer to kernel socket buffer | Pinning/holding pages, DMA, completion alerts, buffer management |
+| AF_XDP zero-copy or RDMA | Can let NIC DMA directly to/from registered app buffers | Hardware/driver support, memory registration, ownership management |
 
-## 3. sendfile: truyền dữ liệu file qua socket trong kernel
+## 3. sendfile: Sending File Data to a Socket Inside the Kernel
 
-sendfile() cho phép chuyển dữ liệu từ một file descriptor sang một file descriptor khác mà không buộc ứng dụng đọc payload vào buffer người dùng rồi gửi lại. Trường hợp thường gặp là gửi file từ filesystem qua TCP socket.
+sendfile() transfers data from one file descriptor to another without forcing the application to read the payload into a user buffer and send it again. A common case is sending a filesystem file over a TCP socket.
 
 ~~~c
 #include <sys/sendfile.h>
@@ -99,10 +99,10 @@ ssize_t send_file(int socket_fd, int file_fd, off_t *offset, size_t length) {
         }
 
         if (n == 0) {
-            break;  // Đã đến cuối file
+            break;  // End of file reached
         }
 
-        // Mã thực tế phải xử lý EINTR, EAGAIN và lỗi khác.
+        // Production code must handle EINTR, EAGAIN, and other errors.
         return -1;
     }
 
@@ -110,30 +110,30 @@ ssize_t send_file(int socket_fd, int file_fd, off_t *offset, size_t length) {
 }
 ~~~
 
-Ứng dụng chỉ yêu cầu kernel chuyển một đoạn file sang socket. Với đường đi hỗ trợ zero-copy, kernel có thể tham chiếu đến các trang trong page cache khi tạo packet buffer; NIC đọc các trang đó bằng DMA. Nhờ vậy, payload không cần đi qua buffer trung gian của ứng dụng.
+The application simply asks the kernel to transfer a file range to a socket. On a supported zero-copy path, the kernel can reference page cache pages directly when building packet buffers; the NIC reads those pages via DMA. Thus, payloads avoid traversing an intermediate application buffer.
 
-sendfile() đặc biệt hữu ích cho máy chủ HTTP, máy chủ tải file, proxy hoặc dịch vụ chuyển tiếp nội dung tĩnh. Ứng dụng không cần biến đổi từng byte payload nên kernel có thể chuyển dữ liệu trực tiếp hơn.
+sendfile() is particularly well suited for HTTP servers, file servers, proxies, or static content relays. Because the application does not transform payload bytes, the kernel can move data more directly.
 
-Một số giới hạn cần lưu ý:
+Limitations to note:
 
-- sendfile() có thể trả về ít byte hơn số byte yêu cầu; ứng dụng phải tiếp tục cho đến khi gửi đủ hoặc gặp lỗi.
-- Socket không blocking có thể trả EAGAIN; ứng dụng cần chờ socket sẵn sàng rồi tiếp tục.
-- Không phải mọi cặp file descriptor hoặc mọi filesystem đều hỗ trợ cùng một đường tối ưu.
-- Mã hóa, nén, biến đổi nội dung hoặc xử lý theo từng byte có thể làm mất lợi thế của sendfile(), trừ khi hệ thống có đường offload tương ứng.
-- Kernel hoặc driver có thể phải dùng copy fallback khi không thể tham chiếu trang nguồn trực tiếp.
+- sendfile() may return fewer bytes than requested; the application must loop until all bytes are sent or an error occurs.
+- Nonblocking sockets can return EAGAIN; the application must wait until the socket is ready and continue.
+- Not every file descriptor pair or filesystem supports the same optimized path.
+- Encryption, compression, content transformation, or byte-level inspection can negate sendfile() benefits unless corresponding offload paths exist.
+- The kernel or driver may fall back to copying when source pages cannot be referenced directly.
 
-## 4. splice: chuyển dữ liệu qua pipe
+## 4. splice: Moving Data Through a Pipe
 
-splice() là lời gọi Linux cho phép chuyển dữ liệu giữa các file descriptor mà không cần copy qua buffer người dùng. Ít nhất một đầu của thao tác splice() phải là pipe. Kernel có thể chuyển các tham chiếu đến trang nhớ qua pipe buffer thay vì sao chép payload.
+splice() is a Linux call that transfers data between file descriptors without copying through a user-space buffer. At least one end of a splice() operation must be a pipe. The kernel can pass page references via pipe buffers instead of copying payloads.
 
-Ví dụ về luồng file sang socket:
+Example file-to-socket flow:
 
 ~~~c
 int pipefd[2];
 pipe(pipefd);
 
-/* Ví dụ rút gọn: mã thực tế phải lặp để xử lý partial transfer,
-   EINTR, EAGAIN, EOF và đóng các file descriptor đúng lúc. */
+/* Abbreviated example: real code must loop for partial transfers,
+   handle EINTR, EAGAIN, EOF, and close file descriptors properly. */
 ssize_t n = splice(file_fd, NULL, pipefd[1], NULL, length, 0);
 if (n > 0) {
     ssize_t sent = splice(
@@ -142,15 +142,15 @@ if (n > 0) {
 }
 ~~~
 
-Pipe ở đây là một cấu trúc trung gian trong kernel. Dữ liệu được đưa vào pipe dưới dạng pipe buffer; nếu endpoint hỗ trợ, kernel có thể chuyển tham chiếu trang đến socket mà không copy toàn bộ payload sang buffer người dùng.
+Here the pipe acts as an internal kernel intermediary. Data enters the pipe as pipe buffers; if the endpoint supports it, the kernel can pass page references to the socket without copying the whole payload into a user buffer.
 
-splice() hữu ích khi xây dựng proxy hoặc pipeline chuyển dữ liệu giữa các file descriptor. Tuy nhiên, khả năng zero-copy phụ thuộc vào loại endpoint và cách driver triển khai. Nếu một endpoint không hỗ trợ trao đổi tham chiếu trang, kernel có thể phải copy dữ liệu. Pipe cũng tiêu thụ tài nguyên quản lý và làm luồng xử lý phức tạp hơn.
+splice() is useful for proxies or pipelines forwarding data between file descriptors. However, zero-copy capability depends on endpoint types and driver implementation. If an endpoint does not support page reference exchange, the kernel may have to copy data. Pipes also consume management resources and complicate control flow.
 
-sendfile() thường đơn giản hơn khi chỉ cần gửi file qua socket. splice() linh hoạt hơn khi cần nối nhiều endpoint qua pipe hoặc xây dựng pipeline trong kernel.
+sendfile() is usually simpler when just sending a file over a socket. splice() is more flexible when connecting multiple endpoints through pipes or building in-kernel pipelines.
 
-## 5. mmap: ánh xạ file vào không gian địa chỉ tiến trình
+## 5. mmap: Mapping a File into Process Address Space
 
-mmap() ánh xạ một vùng file vào không gian địa chỉ ảo của tiến trình. Thay vì gọi read() để copy dữ liệu từ page cache vào một buffer riêng, tiến trình truy cập trực tiếp các trang được ánh xạ.
+mmap() maps a file region into a process's virtual address space. Instead of calling read() to copy data from the page cache into a private buffer, the process accesses mapped pages directly.
 
 ~~~c
 #include <sys/mman.h>
@@ -173,171 +173,171 @@ void *mapped = mmap(
 
 if (mapped != MAP_FAILED) {
     const unsigned char *data = mapped;
-    /* Đọc hoặc phân tích dữ liệu qua data. */
+    /* Read or parse data via data pointer. */
     munmap(mapped, (size_t)st.st_size);
 }
 close(fd);
 ~~~
 
-Đây là khung minh họa, đã lược bỏ xử lý lỗi của open() và fstat(). Chương trình thực tế phải kiểm tra các lời gọi này, xử lý file rỗng vì mmap() với độ dài 0 không hợp lệ, kiểm tra MAP_FAILED và chỉ gọi munmap() cho vùng ánh xạ đã tạo thành công.
+This is an illustrative skeleton omitting error checks on open() and fstat(). Production programs must check those calls, handle empty files since zero-length mmap() is invalid, check MAP_FAILED, and call munmap() only on successfully created mappings.
 
-Ánh xạ file có thể tránh copy từ page cache sang buffer người dùng. Khi tiến trình chạm vào một trang chưa hiện diện trong page table, CPU có thể phát sinh page fault; kernel thiết lập ánh xạ và nạp trang nếu cần. Sau đó, CPU đọc dữ liệu qua địa chỉ ảo đã ánh xạ.
+Mapping a file avoids copying from the page cache into a user buffer. When the process touches a page not yet present in page tables, the CPU may trigger a page fault; the kernel sets up the mapping and loads the page if needed. Afterward, the CPU reads data via mapped virtual addresses.
 
-mmap() không tự động làm cho toàn bộ đường truyền trở thành zero-copy. Nếu ứng dụng lấy dữ liệu từ vùng mmap rồi gọi send() thông thường, kernel vẫn có thể copy payload vào buffer socket. Để giảm copy ở bước gửi, cần kết hợp với API hoặc đường truyền hỗ trợ phù hợp, chẳng hạn sendfile() khi nguồn là file hoặc cơ chế gửi zero-copy trên socket.
+mmap() does not automatically make an entire transmission path zero-copy. If an application reads from an mmap region and calls an ordinary send(), the kernel may still copy the payload into socket buffers. To cut copies on send, pair with appropriate APIs or paths, such as sendfile() when the source is a file or zero-copy socket send mechanisms.
 
-mmap() phù hợp khi ứng dụng cần truy cập ngẫu nhiên, đọc nhiều vùng của file hoặc chia sẻ dữ liệu qua ánh xạ. Cần lưu ý:
+mmap() fits when an application needs random access, reads multiple file regions, or shares data via mappings. Keep in mind:
 
-- Truy cập file quá lớn hoặc phân tán có thể gây nhiều page fault.
-- Kích thước file có thể thay đổi trong lúc ánh xạ; truy cập vùng bị truncate có thể gây SIGBUS trên Linux.
-- MAP_PRIVATE và MAP_SHARED có ngữ nghĩa khác nhau khi ghi.
-- Việc ánh xạ tránh copy không loại bỏ nhu cầu quản lý quyền truy cập, đồng bộ và vòng đời file descriptor.
+- Accessing huge or scattered files can trigger many page faults.
+- File size can change while mapped; accessing a truncated region can raise SIGBUS on Linux.
+- MAP_PRIVATE and MAP_SHARED have different write semantics.
+- Avoiding copies via mapping does not remove the need to manage permissions, synchronization, and file descriptor lifetimes.
 
-## 6. Zero-copy khi gửi socket: MSG_ZEROCOPY và io_uring
+## 6. Zero-Copy on Socket Send: MSG_ZEROCOPY and io_uring
 
-### MSG_ZEROCOPY trên Linux
+### MSG_ZEROCOPY on Linux
 
-Với send() thông thường, kernel thường copy dữ liệu từ buffer của ứng dụng vào bộ nhớ quản lý socket để ứng dụng có thể tái sử dụng buffer ngay sau khi lời gọi hoàn tất. Cờ MSG_ZEROCOPY cho phép một số socket trên Linux gửi dữ liệu bằng cách giữ và tham chiếu các trang của buffer người dùng thay vì copy payload ngay lập tức.
+With ordinary send(), the kernel usually copies data from the application buffer into socket-managed memory so the application can reuse its buffer immediately after the call returns. The MSG_ZEROCOPY flag lets certain Linux sockets send data by holding and referencing user buffer pages instead of copying the payload immediately.
 
-Ứng dụng thường cần bật tùy chọn SO_ZEROCOPY trên socket, sau đó gửi với MSG_ZEROCOPY. Kernel có thể pin hoặc giữ các trang liên quan trong thời gian NIC còn cần đọc chúng. Khi buffer đã có thể được tái sử dụng, kernel gửi thông báo hoàn tất qua error queue của socket.
+The application typically enables the SO_ZEROCOPY socket option and then sends with MSG_ZEROCOPY. The kernel pins or retains the relevant pages while the NIC still needs to read them. Once the buffer can be safely reused, the kernel delivers a completion notification via the socket's error queue.
 
-Một vòng đời đơn giản:
+A simple lifecycle:
 
-1. Ứng dụng cấp phát và điền dữ liệu vào buffer.
-2. Ứng dụng gửi buffer với MSG_ZEROCOPY.
-3. Kernel giữ quyền tham chiếu đến buffer; ứng dụng không được sửa hoặc giải phóng vùng nhớ đó.
-4. NIC đọc dữ liệu qua DMA và truyền packet.
-5. Kernel thông báo hoàn tất qua error queue.
-6. Ứng dụng nhận thông báo và mới tái sử dụng hoặc giải phóng buffer tương ứng.
+1. Application allocates and fills buffer.
+2. Application sends buffer with MSG_ZEROCOPY.
+3. Kernel holds references to the buffer; application must not modify or free it.
+4. NIC reads data via DMA and transmits packets.
+5. Kernel signals completion via the error queue.
+6. Application reads the notification and only then reuses or frees the buffer.
 
-Điểm quan trọng là việc send() trả về số byte đã nhận xử lý không đồng nghĩa buffer đã có thể được sửa ngay. Ứng dụng phải xử lý thông báo hoàn tất theo quy ước của API. Nếu ghi đè buffer quá sớm, dữ liệu gửi ra có thể bị thay đổi hoặc hỏng.
+Crucially, send() returning the accepted byte count does not mean the buffer is immediately modifiable. The application must process completion alerts per API contract. Overwriting the buffer too early can corrupt transmitted data.
 
-MSG_ZEROCOPY có chi phí pin trang, quản lý completion và thông báo. Với gói nhỏ, overhead này có thể lớn hơn chi phí copy; kernel có thể chọn copy fallback. Kỹ thuật thường có lợi hơn với payload lớn và tải gửi đủ cao để bù chi phí quản lý.
+MSG_ZEROCOPY incurs page-pinning, completion-tracking, and notification costs. For small packets, this overhead can exceed copying cost, and the kernel may fall back to copying. The technique generally pays off for large payloads and high send rates justifying management overhead.
 
-### io_uring và thao tác gửi zero-copy
+### io_uring and Zero-Copy Sends
 
-io_uring cung cấp giao diện I/O bất đồng bộ dựa trên submission queue và completion queue. Một số thao tác gửi, như IORING_OP_SEND_ZC trên các phiên bản kernel hỗ trợ, cho phép sử dụng đường gửi zero-copy và thông báo riêng khi buffer đã hết thời gian được kernel/NIC tham chiếu.
+io_uring provides an asynchronous I/O interface built on submission and completion queues. Certain send operations, such as IORING_OP_SEND_ZC on supported kernel versions, enable a zero-copy send path with a separate notification once the kernel/NIC finishes referencing the buffer.
 
-Cần phân biệt đăng ký buffer với zero-copy. Đăng ký buffer giúp kernel biết trước vùng nhớ, có thể giảm chi phí pin/unpin hoặc thiết lập lặp lại. Bản thân việc đăng ký không bảo đảm một thao tác I/O sẽ tránh copy payload. Ứng dụng phải chọn đúng opcode và tuân thủ completion semantics của thao tác đó.
+Distinguish buffer registration from zero-copy. Registering buffers lets the kernel pre-map memory regions, reducing repeated pin/unpin or setup overhead. Registration alone does not guarantee an I/O operation avoids payload copies. Applications must choose the proper opcode and follow its completion semantics.
 
-io_uring hữu ích khi dịch vụ có nhiều I/O đồng thời và muốn giảm overhead syscall hoặc quản lý completion tập trung. Zero-copy là một tùy chọn của đường dữ liệu, không phải thuộc tính tự động của mọi thao tác io_uring.
+io_uring is valuable when services manage high concurrency and want lower syscall overhead or centralized completion handling. Zero-copy is an option on specific data paths, not an automatic trait of every io_uring operation.
 
-## 7. Zero-copy ở phía nhận: AF_XDP, DPDK và RDMA
+## 7. Zero-Copy on the Receive Side: AF_XDP, DPDK, and RDMA
 
-Đường nhận mạng truyền thống thường có NIC DMA packet vào buffer do driver quản lý, sau đó kernel xử lý packet và cuối cùng copy payload qua socket receive buffer sang buffer người dùng khi ứng dụng gọi recv(). Với tải packet cao, copy cuối cùng có thể trở thành chi phí đáng kể.
+On traditional network receive paths, the NIC DMAs packets into driver-managed buffers, the kernel processes packets, and finally payloads are copied from socket receive buffers into user buffers when the application calls recv(). At high packet rates, that final copy becomes significant.
 
-Một số kiến trúc cho phép NIC DMA trực tiếp vào vùng nhớ ứng dụng đã đăng ký hoặc chia sẻ:
+Several architectures allow the NIC to DMA directly into registered or shared application memory:
 
 ### AF_XDP
 
-AF_XDP là socket family trên Linux dành cho xử lý packet tốc độ cao. Ứng dụng quản lý vùng nhớ UMEM và các ring để trao đổi buffer giữa ứng dụng và kernel/driver. Ở chế độ zero-copy, NIC có thể DMA packet trực tiếp vào UMEM nếu driver và phần cứng hỗ trợ. Nếu không có hỗ trợ phù hợp, hệ thống có thể dùng chế độ copy.
+AF_XDP is a Linux socket family for high-speed packet processing. The application manages a UMEM memory area and rings to exchange buffers with the kernel/driver. In zero-copy mode, the NIC can DMA packets directly into UMEM if supported by driver and hardware. Without support, the system can run in copy mode.
 
-AF_XDP phù hợp với các ứng dụng cần kiểm soát packet ở mức thấp như load balancer, firewall hoặc hệ thống đo lường mạng. Đổi lại, ứng dụng phải quản lý ring, buffer ownership, queue và backpressure cẩn thận.
+AF_XDP suits low-level packet applications such as load balancers, firewalls, or network telemetry. In return, the application must carefully manage rings, buffer ownership, queues, and backpressure.
 
 ### DPDK
 
-DPDK cho phép ứng dụng xử lý packet trong user space qua poll-mode driver. Buffer thường được cấp phát từ memory pool, thường dùng hugepage và được đăng ký/map cho DMA. NIC có thể DMA packet trực tiếp vào buffer của ứng dụng. Cách này giảm một phần đường đi qua networking stack của kernel, nhưng ứng dụng phải tự đảm nhận nhiều chức năng như quản lý queue, packet, timer và tích hợp với hệ điều hành.
+DPDK enables packet processing in user space via poll-mode drivers. Buffers are usually allocated from memory pools—often using hugepages—and registered/mapped for DMA. The NIC can DMA packets straight into application buffers. This bypasses part of the kernel networking stack, requiring the application to take over queue management, packet handling, timers, and OS integration.
 
-DPDK có thể yêu cầu dành riêng lõi CPU, bộ nhớ và quyền truy cập thiết bị. Đây là lựa chọn phù hợp cho một số hệ thống mạng hiệu năng cao, nhưng chi phí vận hành và tích hợp lớn hơn socket thông thường.
+DPDK may require dedicated CPU cores, memory, and direct device access. It fits certain high-performance networking systems, though operational and integration costs are higher than standard sockets.
 
 ### RDMA
 
-RDMA (Remote Direct Memory Access) cho phép NIC truy cập vùng nhớ đã đăng ký của máy cục bộ hoặc máy từ xa theo các giao thức và cơ chế bảo vệ tương ứng. Với RDMA, ứng dụng đăng ký vùng nhớ, tạo queue pair và gửi work request. NIC thực hiện truyền dữ liệu mà CPU không cần copy payload qua nhiều buffer trung gian.
+RDMA (Remote Direct Memory Access) allows NICs to access registered memory on local or remote machines under corresponding protocols and protection mechanisms. With RDMA, applications register memory regions, create queue pairs, and post work requests. The NIC transfers data without the CPU copying payloads across intermediate buffers.
 
-RDMA không có nghĩa bộ nhớ hoàn toàn không được truy cập hay dữ liệu không đi qua mạng. Bộ nhớ phải được đăng ký và bảo vệ; NIC vẫn thực hiện DMA; ứng dụng vẫn phải đồng bộ completion và ownership. RDMA phù hợp với cụm tính toán, lưu trữ phân tán và workload cần độ trễ thấp hoặc throughput cao.
+RDMA does not mean memory is unprotected or data skips the network. Memory must be registered and protected; the NIC still performs DMA; applications still synchronize completions and ownership. RDMA fits compute clusters, distributed storage, and workloads needing ultra-low latency or high throughput.
 
-## 8. DMA, IOMMU và quản lý buffer
+## 8. DMA, IOMMU, and Buffer Management
 
-Zero-copy thường dựa vào DMA để thiết bị đọc hoặc ghi trực tiếp vào RAM. Tuy nhiên, driver không thể tùy ý đưa địa chỉ ảo của tiến trình cho thiết bị. Thiết bị cần một địa chỉ DMA hợp lệ, có thể khác địa chỉ vật lý CPU nhìn thấy.
+Zero-copy often relies on DMA so devices read or write RAM directly. However, drivers cannot hand raw process virtual addresses to hardware. Devices require valid DMA addresses, which may differ from CPU physical addresses.
 
-Trong Linux, driver dùng DMA API để ánh xạ buffer cho thiết bị. DMA API phối hợp với kiến trúc, IOMMU và yêu cầu cache coherence để tạo địa chỉ DMA phù hợp và đồng bộ dữ liệu khi cần. Một driver không nên tự giả định địa chỉ CPU, địa chỉ vật lý và địa chỉ DMA giống nhau.
+In Linux, drivers use the DMA API to map buffers for devices. The DMA API coordinates with architecture rules, IOMMU, and cache coherence requirements to produce proper DMA addresses and synchronize data when needed. A driver must never assume CPU addresses, physical addresses, and DMA addresses are identical.
 
-IOMMU có thể giới hạn thiết bị chỉ truy cập những vùng bộ nhớ đã được ánh xạ. Đây là lớp bảo vệ quan trọng, đặc biệt khi thiết bị có thể thực hiện DMA và ứng dụng đăng ký buffer trực tiếp. Nếu ánh xạ sai hoặc vùng nhớ không còn hợp lệ trong khi DMA vẫn diễn ra, hệ thống có thể gặp lỗi dữ liệu hoặc lỗi thiết bị.
+An IOMMU can restrict devices to access only explicitly mapped memory regions. This is a critical protection layer, especially when hardware performs DMA and applications register buffers directly. Invalid mappings or memory freed while DMA continues can corrupt data or trigger device faults.
 
-### Buffer ownership và thời điểm hoàn tất
+### Buffer Ownership and Completion Timing
 
-Trong đường DMA, ownership của buffer cần được xác định rõ:
+On DMA paths, buffer ownership must be clearly tracked:
 
-- Trước khi gửi, ứng dụng hoặc kernel sở hữu buffer và chuẩn bị dữ liệu.
-- Khi đã bàn giao cho thiết bị, thiết bị có thể đọc hoặc ghi buffer theo chiều DMA đã cấu hình.
-- Trong lúc DMA đang diễn ra, CPU không được tùy ý sửa hoặc giải phóng buffer.
-- Khi nhận completion, driver hoặc ứng dụng thực hiện bước đồng bộ cần thiết rồi mới tái sử dụng buffer.
+- Before submission, the application or kernel owns the buffer and prepares data.
+- Once handed to the device, the device may read or write the buffer per the configured DMA direction.
+- While DMA is in flight, the CPU must not arbitrarily modify or free the buffer.
+- Upon completion, the driver or application performs required synchronization steps before reusing the buffer.
 
-Trên hệ thống DMA không coherent, việc đồng bộ cache có thể cần thao tác cụ thể trước hoặc sau DMA. Trên hệ thống coherent, phần cứng hỗ trợ nhất quán cache nhưng driver vẫn phải tuân thủ DMA API và memory ordering. Không được tự suy luận rằng mọi nền tảng đều có cùng hành vi cache.
+On non-coherent DMA systems, cache synchronization may require explicit operations before or after DMA. On coherent systems, hardware maintains cache consistency, yet drivers must still follow the DMA API and memory ordering. Never assume all platforms share identical cache behavior.
 
-### Scatter-gather và giới hạn thiết bị
+### Scatter-Gather and Hardware Limits
 
-Dữ liệu ứng dụng có thể nằm trên nhiều trang không liên tiếp. Thiết bị hỗ trợ scatter-gather có thể nhận danh sách các đoạn nhớ thay vì yêu cầu một buffer vật lý liên tục. Nếu thiết bị hoặc driver giới hạn số đoạn, kích thước segment, boundary hay alignment, kernel có thể phải gom dữ liệu vào bounce buffer hoặc thực hiện copy.
+Application data may span multiple non-contiguous pages. Devices supporting scatter-gather can accept a list of memory segments instead of demanding one physically contiguous buffer. If the device or driver caps segment counts, segment sizes, boundaries, or alignment, the kernel may have to pack data into a bounce buffer or copy.
 
-Các điều kiện thường gặp:
+Common requirements:
 
-- Địa chỉ và độ dài đáp ứng alignment của thiết bị hoặc API.
-- Số segment và kích thước từng segment nằm trong giới hạn DMA.
-- Trang nhớ còn được giữ trong suốt thời gian thiết bị truy cập.
-- IOMMU có thể ánh xạ các vùng nhớ với quyền đọc/ghi đúng chiều.
-- Cache được đồng bộ theo yêu cầu của nền tảng.
-- Thiết bị, driver và protocol stack hỗ trợ đường truyền không copy.
+- Addresses and lengths satisfy device or API alignment.
+- Segment count and per-segment size fit DMA limits.
+- Pages stay pinned throughout device access.
+- IOMMU can map regions with proper read/write permissions per direction.
+- Caches are synchronized as required by the platform.
+- Device, driver, and protocol stack all support the copy-free path.
 
-## 9. Những điều kiện quyết định zero-copy có hiệu quả
+## 9. Conditions Determining Whether Zero-Copy Pays Off
 
-Zero-copy có lợi khi tiết kiệm từ các lần copy lớn hơn chi phí quản lý vùng nhớ và đồng bộ. Những điều kiện sau thường quyết định kết quả.
+Zero-copy pays off when savings from avoided copies outweigh memory-management and synchronization costs. These factors usually decide the outcome.
 
-### Kích thước và số lượng buffer
+### Buffer Sizes and Volume
 
-Copy một buffer nhỏ có thể rất nhanh vì dữ liệu nằm trong cache và memcpy được tối ưu bằng vector instruction. Chi phí pin trang, đăng ký buffer, tạo descriptor hoặc chờ completion có thể lớn hơn lợi ích. Zero-copy thường có lợi hơn khi payload lớn, số lần truyền nhiều hoặc CPU đang bị giới hạn bởi copy.
+Copying small buffers can be very fast because data sits in CPU cache and memcpy uses vectorized instructions. Costs of page pinning, buffer registration, descriptor setup, or waiting for completions can exceed copy savings. Zero-copy generally benefits larger payloads, high transfer counts, or workloads bottlenecked by copy CPU overhead.
 
-Không có ngưỡng kích thước đúng cho mọi hệ thống. Cần đo trên CPU, NIC, kernel, driver và workload thực tế.
+No single size threshold works for all systems. Measure on your actual CPU, NIC, kernel, driver, and workload.
 
-### Vòng đời và tính bất biến của dữ liệu
+### Data Lifetime and Immutability
 
-Khi kernel hoặc thiết bị giữ tham chiếu đến buffer, ứng dụng phải giữ buffer còn sống và không sửa nội dung trong thời gian đó. Một API có thể yêu cầu completion notification trước khi buffer được tái sử dụng. Nếu ứng dụng không thể giữ buffer lâu như vậy, việc copy sang buffer do kernel quản lý có thể đơn giản và an toàn hơn.
+While the kernel or device holds references to a buffer, the application must keep it alive and refrain from altering its contents. APIs may require waiting for completion notifications before buffer reuse. If the application cannot hold buffers that long, copying into kernel-managed buffers can be simpler and safer.
 
-### Bộ nhớ được pin và áp lực RAM
+### Pinned Memory and RAM Pressure
 
-Để thiết bị DMA vào/ra buffer, kernel có thể phải pin hoặc giữ trang không được di chuyển/thu hồi trong một khoảng thời gian. Pin quá nhiều hoặc quá lâu làm giảm khả năng reclaim bộ nhớ, tăng áp lực RAM và có thể ảnh hưởng hệ thống khác. Dịch vụ phải giới hạn số byte đang bay (in-flight), số buffer đã đăng ký và thời gian giữ buffer.
+For a device to DMA directly to/from buffers, the kernel may need to pin or lock pages against migration or reclaim temporarily. Pinning too much memory or holding pins too long reduces memory reclaimability, raises RAM pressure, and can destabilize other processes. Services must bound in-flight bytes, registered buffer counts, and retention durations.
 
-### Thiết bị, driver và giao thức hỗ trợ
+### Device, Driver, and Protocol Support
 
-Zero-copy phụ thuộc cả đường đi. Một filesystem có thể hỗ trợ sendfile tốt nhưng một endpoint khác không hỗ trợ. NIC có thể hỗ trợ scatter-gather nhưng giới hạn segment. Driver có thể cần copy khi xử lý checksum, phân mảnh hoặc chuyển đổi định dạng. Khi thiếu hỗ trợ, kernel có thể fallback để bảo đảm tính đúng đắn.
+Zero-copy depends on the whole path. A filesystem might support sendfile well while another endpoint does not. A NIC might support scatter-gather with segment limits. Drivers might copy for checksums, fragmentation, or format conversion. When support is missing, the kernel falls back to copying for correctness.
 
-### Biến đổi dữ liệu và bảo mật
+### Data Transformation and Security
 
-Nếu ứng dụng cần nén, mã hóa, chuyển định dạng hoặc sửa header trong payload, dữ liệu có thể phải được đọc và ghi lại. Một số offload như checksum, segmentation hoặc kernel TLS có thể giữ được đường truyền hiệu quả, nhưng phụ thuộc nền tảng và cấu hình.
+If the application must compress, encrypt, reformat, or rewrite headers inside the payload, data may need to be read and rewritten anyway. Offloads such as checksums, segmentation, or kernel TLS can keep paths efficient, depending on platform and setup.
 
-Buffer dùng chung hoặc được đăng ký cho DMA cũng cần được bảo vệ. Ứng dụng phải kiểm tra phạm vi và quyền truy cập, tránh để thiết bị hoặc thành phần khác đọc/ghi vùng nhớ chứa dữ liệu nhạy cảm. IOMMU, quyền mapping và quy trình unregister/unmap là một phần của ranh giới an toàn.
+Shared or DMA-registered buffers also require protection. Applications must validate ranges and permissions so devices or other components cannot read/write sensitive memory. IOMMU, mapping rights, and unregister/unmap procedures form part of the security boundary.
 
-### NUMA và vị trí bộ nhớ
+### NUMA and Memory Placement
 
-Trên máy nhiều socket, buffer có thể nằm ở node NUMA khác với CPU hoặc NIC đang xử lý. Zero-copy tránh memcpy nhưng có thể khiến thiết bị hoặc CPU truy cập bộ nhớ từ xa, tăng độ trễ và tiêu thụ liên kết liên socket. Đôi khi copy một lần sang vùng nhớ gần NIC hoặc CPU đích lại nhanh hơn việc giữ một buffer ở vị trí không thuận lợi.
+On multi-socket machines, a buffer may sit on a different NUMA node from the handling CPU or NIC. Zero-copy avoids memcpy yet can force the device or CPU to access remote memory, adding latency and consuming inter-socket links. Sometimes copying once into memory local to the target NIC or CPU outperforms leaving a buffer on a remote node.
 
-## 10. Khi nào nên dùng kỹ thuật nào?
+## 10. When to Use Which Technique?
 
-| Nhu cầu | Kỹ thuật nên xem xét | Lý do và điều kiện |
+| Need | Technique to consider | Rationale and conditions |
 |---|---|---|
-| Gửi file tĩnh qua TCP | sendfile() | Đường đi đơn giản, kernel có thể tham chiếu trang file trực tiếp |
-| Chuyển dữ liệu giữa file, pipe và socket | splice() | Nối endpoint qua pipe, tránh buffer trung gian của ứng dụng nếu endpoint hỗ trợ |
-| Đọc ngẫu nhiên hoặc phân tích file lớn | mmap() | Truy cập trang file qua địa chỉ ảo, tránh copy read vào buffer riêng |
-| Gửi payload lớn từ buffer do ứng dụng tạo | MSG_ZEROCOPY hoặc IORING_OP_SEND_ZC | Giảm copy vào socket buffer; cần giữ buffer đến completion |
-| Nhận packet tốc độ cao | AF_XDP zero-copy hoặc DPDK | NIC có thể DMA vào vùng buffer ứng dụng; yêu cầu driver/phần cứng và quản lý queue |
-| Truyền dữ liệu giữa các máy hoặc node tính toán | RDMA | NIC truy cập vùng nhớ đã đăng ký; phù hợp với workload và hạ tầng hỗ trợ |
-| I/O file cần bỏ qua page cache | O_DIRECT | Có thể giảm cache pollution; không tự động bảo đảm zero-copy và có yêu cầu alignment |
+| Send static files over TCP | sendfile() | Simple path; kernel can reference file pages directly |
+| Forward data across files, pipes, sockets | splice() | Connects endpoints via pipe, avoiding app buffers if supported |
+| Random reads or parsing large files | mmap() | Accesses file pages via virtual addresses, skipping private read copies |
+| Send large app-generated payloads | MSG_ZEROCOPY or IORING_OP_SEND_ZC | Cuts socket buffer copies; must hold buffer until completion |
+| High-rate packet receive | AF_XDP zero-copy or DPDK | NIC can DMA into app buffers; needs driver/hardware and queue management |
+| Cross-machine or compute-node transfers | RDMA | NIC accesses registered memory; fits supported workloads and fabrics |
+| File I/O bypassing page cache | O_DIRECT | Reduces cache pollution; does not guarantee zero-copy and requires alignment |
 
-O_DIRECT là ví dụ quan trọng về một khái niệm dễ nhầm. Nó yêu cầu I/O trực tiếp giữa filesystem và vùng nhớ của ứng dụng theo các ràng buộc nhất định, thường bỏ qua page cache. Tuy nhiên, filesystem hoặc driver vẫn có thể dùng bounce buffer, và thao tác DMA vẫn cần ánh xạ, đồng bộ. Do đó, direct I/O không đồng nghĩa zero-copy.
+O_DIRECT is an important example of an often-confused concept. It requests direct I/O between filesystem and application memory under specific constraints, typically skipping the page cache. However, the filesystem or driver may still use bounce buffers, and DMA still requires mapping and synchronization. Hence, direct I/O does not equal zero-copy.
 
-## 11. Đo lường và xác minh lợi ích
+## 11. Measuring and Verifying Benefits
 
-Không nên đánh giá zero-copy chỉ bằng số lần gọi API hoặc nhãn của một tùy chọn. Hãy đo toàn bộ đường đi và so sánh với baseline có cùng workload.
+Never evaluate zero-copy purely by API call count or option names. Measure the full path and compare against a baseline under the same workload.
 
-Một quy trình đánh giá hợp lý:
+A sound evaluation procedure:
 
-1. Chọn workload đại diện: kích thước file, packet, số kết nối, số luồng, tốc độ gửi/nhận và thời gian chạy.
-2. Đo baseline với read()/write() hoặc send()/recv() thông thường.
-3. Thay đổi một yếu tố mỗi lần, chẳng hạn dùng sendfile() hoặc MSG_ZEROCOPY.
-4. Đo throughput, latency trung vị và tail latency, CPU time, số byte copy nếu công cụ hỗ trợ, memory pressure và số buffer đang in-flight.
-5. Thử nhiều kích thước payload để xác định điểm mà chi phí quản lý bắt đầu được bù bởi lượng copy tiết kiệm.
-6. Lặp lại với tải đồng thời, trạng thái cache nóng/lạnh và vị trí NUMA khác nhau.
-7. Kiểm tra fallback và thông báo completion, không chỉ đo trường hợp lý tưởng.
+1. Select a representative workload: file/packet sizes, connections, threads, send/receive rates, and duration.
+2. Measure a baseline using standard read()/write() or send()/recv().
+3. Change one factor at a time, e.g., switching to sendfile() or MSG_ZEROCOPY.
+4. Measure throughput, median and tail latency, CPU time, copy bytes if supported by tools, memory pressure, and in-flight buffers.
+5. Test multiple payload sizes to locate where copy savings overtake management overhead.
+6. Repeat under concurrent load, warm/cold cache states, and varying NUMA placements.
+7. Check fallbacks and completion notifications, not just ideal cases.
 
-Một số công cụ trên Linux:
+Useful Linux tools:
 
 ~~~sh
 perf stat -e cycles,instructions,cache-misses ./benchmark
@@ -346,48 +346,47 @@ cat /proc/interrupts
 ethtool -S eth0
 ~~~
 
-perf stat cung cấp số liệu CPU và cache ở mức tổng quát. strace -c cho thấy số lượng và thời gian system call, nhưng không đo chính xác số byte memcpy trong mọi đường đi. ethtool -S có thể hiển thị bộ đếm driver/NIC tùy thiết bị. Để xác định chính xác copy path, cần kết hợp tracing, profiling kernel, tài liệu driver và phép đo ứng dụng.
+perf stat gives high-level CPU and cache metrics. strace -c shows syscall counts and timings, though it does not measure memcpy bytes across all paths. ethtool -S can show driver/NIC counters depending on hardware. To confirm exact copy paths, combine kernel tracing, profiling, driver docs, and application metrics.
 
-Cũng cần theo dõi tính đúng đắn: dữ liệu nhận có khớp dữ liệu gửi không, buffer có bị tái sử dụng sớm không, completion có bị bỏ sót không, và hệ thống có tăng pin memory hoặc lỗi DMA khi tải cao không. Một kết quả throughput tốt nhưng làm tăng tail latency hoặc áp lực bộ nhớ có thể không phù hợp với dịch vụ sản xuất.
+Also verify correctness: do received bytes match sent bytes, are buffers reused prematurely, are completions missed, and does pinned memory or DMA error rate spike under heavy load? Higher throughput at the expense of tail latency or memory stability may be unsuitable for production services.
 
-## 12. Các lỗi thường gặp
+## 12. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Likely cause | Remedy |
 |---|---|---|
-| Dùng sendfile() nhưng CPU vẫn copy nhiều | Endpoint hoặc driver không hỗ trợ đường tham chiếu trang; có fallback | Kiểm tra loại file descriptor, kernel, driver và tracing |
-| MSG_ZEROCOPY làm ứng dụng phức tạp nhưng không nhanh hơn | Payload nhỏ hoặc chi phí pin/completion cao | Đo theo kích thước; dùng copy cho payload nhỏ |
-| Dữ liệu gửi bị sai hoặc thay đổi | Ứng dụng sửa buffer trước khi nhận completion | Giữ buffer bất biến đến khi được phép tái sử dụng |
-| Bộ nhớ tăng cao khi tải mạng lớn | Quá nhiều buffer đang được pin hoặc chưa nhận completion | Giới hạn dữ liệu in-flight và xử lý completion đầy đủ |
-| DMA ghi dữ liệu không nhất quán | Thiếu đồng bộ cache hoặc dùng sai DMA API | Dùng DMA API đúng chiều và đồng bộ theo kiến trúc |
-| Zero-copy chậm hơn copy một lần | Buffer nằm xa NUMA node của thiết bị hoặc CPU | Đặt buffer gần thiết bị, đo affinity và NUMA placement |
-| O_DIRECT trả lỗi alignment | Địa chỉ, độ dài hoặc offset không đáp ứng yêu cầu | Kiểm tra giới hạn alignment của filesystem và thiết bị |
-| Driver dùng bounce buffer | Thiết bị không thể DMA trực tiếp vùng nhớ đã cung cấp | Kiểm tra giới hạn DMA, scatter-gather và IOMMU mapping |
+| Using sendfile() yet CPU still copies heavily | Endpoint or driver lacks page-reference path; fallback triggered | Inspect descriptor types, kernel, driver, and tracing |
+| MSG_ZEROCOPY adds complexity without speedup | Small payloads or high pin/completion overhead | Benchmark by size; keep copying for small payloads |
+| Sent data is corrupted or altered | Application modified buffer before completion | Keep buffer immutable until reuse notification arrives |
+| Memory usage climbs under heavy network load | Too many pinned buffers or unhandled completions | Bound in-flight bytes and drain completions completely |
+| Inconsistent DMA data | Missing cache sync or wrong DMA API usage | Use DMA API with right direction and sync per architecture |
+| Zero-copy slower than single copy | Buffer sits on remote NUMA node from device/CPU | Place buffers near device, measure affinity and NUMA placement |
+| O_DIRECT fails with alignment errors | Address, length, or offset violates requirements | Check filesystem and device alignment constraints |
+| Driver uses bounce buffers | Device cannot DMA directly to provided memory | Check DMA limits, scatter-gather, and IOMMU mappings |
 
-## 13. Những điểm cần nhớ
+## 13. Key Points to Remember
 
-- Zero-copy giảm các lần copy payload giữa buffer; nó không loại bỏ DMA, bus transfer, metadata hay đồng bộ.
-- DMA cho phép thiết bị đọc/ghi RAM mà không cần CPU copy từng byte, nhưng driver vẫn phải quản lý địa chỉ DMA và ownership.
-- read() rồi send() thường có copy từ page cache sang user buffer và từ user buffer sang socket buffer.
-- sendfile() và splice() có thể giữ dữ liệu trong kernel và chuyển tham chiếu trang giữa các endpoint hỗ trợ.
-- mmap() tránh copy từ page cache vào buffer riêng, nhưng send() thông thường vẫn có thể copy dữ liệu vào socket.
-- MSG_ZEROCOPY và thao tác gửi zero-copy của io_uring yêu cầu ứng dụng giữ buffer đến khi nhận completion phù hợp.
-- AF_XDP, DPDK và RDMA có thể đưa NIC DMA trực tiếp vào/ra buffer ứng dụng đã đăng ký khi phần cứng và driver hỗ trợ.
-- Pin bộ nhớ, IOMMU, cache coherence, scatter-gather, alignment, NUMA và vòng đời buffer quyết định tính đúng đắn và hiệu quả.
-- O_DIRECT không đồng nghĩa với zero-copy; đường direct I/O vẫn có thể cần bounce buffer.
-- Chỉ nên chọn zero-copy sau khi đo workload thực tế và so sánh cả throughput, latency, CPU, bộ nhớ và độ phức tạp vận hành.
+- Zero-copy reduces payload copies between buffers; it does not remove DMA, bus transfers, metadata, or synchronization.
+- DMA lets devices read/write RAM without CPU byte copying, yet drivers still manage DMA addresses and ownership.
+- read() then send() usually copies from page cache to user buffer and from user buffer to socket buffer.
+- sendfile() and splice() can keep data inside the kernel and pass page references across supported endpoints.
+- mmap() avoids copying from the page cache into a separate buffer, though ordinary send() afterward may still copy into sockets.
+- MSG_ZEROCOPY and io_uring zero-copy sends require keeping buffers untouched until the proper completion arrives.
+- AF_XDP, DPDK, and RDMA allow NICs to DMA directly to/from registered application buffers when hardware and drivers support them.
+- Memory pinning, IOMMU, cache coherence, scatter-gather, alignment, NUMA, and buffer lifetimes govern correctness and efficiency.
+- O_DIRECT does not equal zero-copy; direct I/O paths can still require bounce buffers.
+- Adopt zero-copy only after measuring real workloads across throughput, latency, CPU, memory, and operational complexity.
 
-## 14. Tự kiểm tra cách hiểu
+## 14. Check Your Understanding
 
-1. Trong đường đi read() rồi send() của một file, hai lần copy payload phổ biến diễn ra giữa những vùng nhớ nào?
-2. Vì sao DMA từ ổ đĩa vào page cache không được tính là CPU memcpy?
-3. sendfile() có thể tránh những lần copy nào khi gửi file qua TCP? Khi nào kernel vẫn có thể fallback sang copy?
-4. mmap() tránh copy trong bước nào, và vì sao gọi send() thông thường sau đó vẫn có thể tạo một lần copy khác?
-5. Ứng dụng gửi buffer bằng MSG_ZEROCOPY. Vì sao không được sửa hoặc giải phóng buffer ngay khi send() trả về?
-6. Đăng ký buffer trong io_uring có tự động bảo đảm zero-copy cho mọi thao tác không? Hãy giải thích.
-7. Một NIC hỗ trợ DMA nhưng không hỗ trợ đủ scatter-gather. Điều gì có thể xảy ra với đường zero-copy?
-8. Vì sao pin quá nhiều trang nhớ có thể làm giảm độ ổn định toàn hệ thống?
-9. Một ứng dụng xử lý packet cần độ trễ thấp có thể cân nhắc AF_XDP hoặc DPDK trong những điều kiện nào?
-10. Vì sao O_DIRECT không đồng nghĩa với zero-copy?
+1. In the read() then send() file path, between which memory regions do the two common payload copies happen?
+2. Why is DMA from disk into the page cache not counted as a CPU memcpy?
+3. Which copies can sendfile() avoid when sending a file over TCP? When might the kernel still fall back to copying?
+4. At which step does mmap() avoid copying, and why can calling ordinary send() afterward still incur another copy?
+5. An application sends a buffer using MSG_ZEROCOPY. Why must it not modify or free the buffer right when send() returns?
+6. Does registering buffers in io_uring automatically guarantee zero-copy for every operation? Explain.
+7. A NIC supports DMA but lacks sufficient scatter-gather support. What might happen on a zero-copy path?
+8. Why can pinning too many memory pages degrade overall system stability?
+9. Under what conditions might a low-latency packet-processing application consider AF_XDP or DPDK?
+10. Why does O_DIRECT not mean zero-copy?
 
-Hãy vận dụng các câu hỏi này để lần theo đường đi của dữ liệu từ thiết bị đến RAM, qua kernel và ứng dụng, rồi đến thiết bị đích. Khi xác định được mỗi lần copy, mỗi lần DMA và thời điểm chuyển quyền sở hữu buffer, bạn có thể đánh giá chính xác kỹ thuật zero-copy nào phù hợp với một đường I/O cụ thể.
-
+Apply these questions to trace data from device to RAM, through kernel and application, and out to a target device. By identifying every copy, DMA transfer, and buffer ownership handoff, you can accurately evaluate which zero-copy technique suits a specific I/O path.
